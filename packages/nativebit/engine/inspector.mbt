@@ -229,11 +229,24 @@ pub fn Scene::capture_inspector_snapshot(
   host_caps : UInt32,
   stale~ : Bool = false,
 ) -> InspectorSnapshot {
-  let (audit_hard_count, audit_warn_count) = if base_packet.length() > 0 {
+  self.capture_inspector_report(base_packet, sidecar_bytes, host_caps, stale~).0
+}
+
+///|
+/// Keep the findings from the same audit as the snapshot counts. This avoids
+/// reading a later, possibly mutated scene when the inspector displays a frame.
+pub fn Scene::capture_inspector_report(
+  self : Scene,
+  base_packet : FixedArray[Byte],
+  sidecar_bytes : FixedArray[Byte],
+  host_caps : UInt32,
+  stale~ : Bool = false,
+) -> (InspectorSnapshot, Array[AuditIssue]) {
+  let (audit_hard_count, audit_warn_count, issues) = if base_packet.length() > 0 {
     let rep = audit_scene_ext(self, base_packet, sidecar_bytes, host_caps)
-    (rep.hard_count(), rep.warn_count())
+    (rep.hard_count(), rep.warn_count(), rep.issues)
   } else {
-    (0, 0)
+    (0, 0, [])
   }
 
   let hit_by_pk : Map[UInt64, AcceptedHitEntry] = Map([])
@@ -301,19 +314,22 @@ pub fn Scene::capture_inspector_snapshot(
     )
   }
 
-  {
-    accepted_frame_id: self.accepted_frame_id,
-    stale: stale || self.mutated_since_accept,
-    negotiated_caps,
-    node_count: nodes.length(),
-    hit_count: self.accepted_hits.length(),
-    layer_count,
-    active_spring_count,
-    audit_hard_count,
-    audit_warn_count,
-    nodes,
-    rclip_floats,
-  }
+  (
+    {
+      accepted_frame_id: self.accepted_frame_id,
+      stale: stale || self.mutated_since_accept,
+      negotiated_caps,
+      node_count: nodes.length(),
+      hit_count: self.accepted_hits.length(),
+      layer_count,
+      active_spring_count,
+      audit_hard_count,
+      audit_warn_count,
+      nodes,
+      rclip_floats,
+    },
+    issues,
+  )
 }
 
 ///|

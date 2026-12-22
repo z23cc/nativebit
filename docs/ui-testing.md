@@ -97,3 +97,34 @@ Web 运行器在全新浏览器上下文加载打包使用的站点文件，拦�
 - [NSH 的测试与追踪](https://github.com/longbridge/nsh/blob/5d7c37b268119ba23f282ad4245dc8bb477836a0/website/docs/testing-and-trace.md)启发统一工程入口。六条命令共用已有 SDK 校验、独立工作目录和应用构建，按平台声明支持范围。
 - [Rune 的开发工具](https://github.com/anomalyco/rune/blob/98d376e20a28eae2e04c77de868925f5721d88b0/crates/rune/README.md#L362)启发截图、语义定位和脚本组合。工具直接读已提交的 NBAX，输入通过浏览器送入真实应用。自动化工具可以先读树再生成步骤。
 - [GPUI 的视觉回归工作流](https://github.com/zed-industries/gpui/blob/b0c463b31c2548c3387f92b499a9b180a73968be/.github/workflows/visual.yml)启发同环境图像比对和可审阅的差异。NativeBit 在绘制提交处采集帧，macOS 复用现有离屏宿主。运行时、平台适配和脚本驱动各自独立，NBFP 与 NBAX 版本保持不变。
+
+## 工作台 Inspector
+
+在 macOS 源码仓库中运行 `moon run --target native apps/workbench`，按 Option+Command+I 打开独立检查窗口。再按一次关闭并释放采集记录。也可以运行 `moon run --target native apps/workbench -- --script inspector-ext` 检查快照和窗口隔离。
+
+1. 在工作台点击一个控件，进入 **Trace**。最新输入排在上方。选择一条记录即可暂停到事件分派时最近一次被宿主接受的帧。排队输入记录的是实际分派时的帧。目标存在时会打开 **Box & Props**。
+2. 在 **Tree** 选择组件，或点击 **Box & Props** 中的缩略图查看布局、呈现和裁剪矩形。缩略图按快照几何选取节点。它不保存屏幕像素。
+3. 用 **Previous** 和 **Next** 比较相邻帧，查看 **Perf & Audit** 中的节点数、活动弹簧和审计明细。带节点的检查项可以跳到对应组件。按 **Live** 恢复跟随。暂停只固定检查窗口中的快照，工作台继续运行。
+4. 若事件对应的帧已淘汰，检查窗口会提示该帧不可用。重新触发操作即可。不要把其他帧中相同下标的节点当作原目标。
+
+采集默认关闭。`SignalInspector::set_capture(true)` 后，`frames()` 按时间顺序列出最多 8 帧。合计超过 8192 个节点或 65536 个圆角裁剪浮点数时会提前淘汰旧帧，始终保留最新帧。`frame(id)` 返回独立副本，`issues(id)` 最多返回前 64 项，计数仍按完整报告显示。拒绝提交不会写入历史。关闭采集会清空缓存。
+
+工作台用 `InputTrace` 保留最近 128 条输入。连续命中同一目标的滚轮事件或拖动移动合并为一条，记录首个事件的帧号。事件只含序号、类型、帧号、目标和可选的组件键，不含输入文本、按键码或剪贴板内容。事件数量仍可反映输入频率。快照本身可能含组件的文本预览。
+
+## Signal 回放查询
+
+使用 `@signal_replay.eval_agent_line(replay, cursor, line)`，为每个回放会话保留一个 `AgentCursor`。示例中的坐标以逻辑点表示。
+
+```text
+trace on
+frame 1000 accepted
+query inspector
+query pick 130 10
+frame 2000 accepted
+ptr down x=130 y=10
+query trace
+trace clear
+trace off
+```
+
+有效查询会先提交尚未结束的回放帧。重复查询空闲场景不会触发新提交。`query inspector` 返回帧号和统计，`query pick` 返回节点身份、键及呈现矩形，未命中时返回 `pick=none`。没有已接受帧或场景已变化时，这两个查询返回错误。`query trace` 按时间顺序输出最近 64 条事件。追踪控制命令不会提交帧。`clear` 清空记录并继续编号，`off` 释放该会话持有的追踪器。

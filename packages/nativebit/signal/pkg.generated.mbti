@@ -185,6 +185,17 @@ pub(all) struct InputFilterSpec {
 pub fn InputFilterSpec::apply(Self, String) -> (String, Int32)
 pub fn InputFilterSpec::default() -> Self
 
+pub struct InputTrace {
+  // private fields
+}
+pub fn InputTrace::attach(Self) -> Bool
+pub fn InputTrace::clear(Self) -> Unit
+pub fn InputTrace::detach(Self) -> Unit
+pub fn InputTrace::events(Self) -> Array[TraceEvent]
+pub fn InputTrace::is_attached(Self) -> Bool
+pub fn InputTrace::new(SceneDriver, capacity? : Int32) -> Self
+pub fn InputTrace::revision(Self) -> UInt64
+
 #derive(Eq, @debug.Debug)
 pub(all) struct KeyInput {
   key_code : UInt32
@@ -519,6 +530,31 @@ pub fn TextBuffer::set_text(Self, String, dirty? : Bool) -> Bool
 pub fn TextBuffer::state(Self) -> @engine.TextEditState
 pub fn TextBuffer::text(Self) -> String
 pub fn TextBuffer::unmark(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub struct TraceEvent {
+  seq : UInt64
+  kind : TraceKind
+  accepted_frame : UInt32
+  target : @engine.StableId?
+  key : UInt64?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TraceKind {
+  PointerDown
+  PointerMove
+  PointerUp
+  PointerCancel
+  Wheel
+  Key
+  ImeMarked
+  ImeCommit
+  ImeUnmark
+  Paste
+  Ax
+}
+pub fn TraceKind::name(Self) -> String
 
 pub struct VarListHandle {
   // private fields

@@ -7,6 +7,7 @@ import {
   "z23cc/nativebit/host/menu_codec",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_inspector",
   "z23cc/nativebit/signal_persist",
   "z23cc/nativebit/signal_replay",
   "z23cc/nativebit/signal_work",
@@ -159,9 +160,10 @@ pub struct InspectorPanel {
 pub fn InspectorPanel::active_tab(Self) -> Int32
 pub fn InspectorPanel::driver(Self) -> @signal.SceneDriver
 pub fn InspectorPanel::host(Self) -> @runtime_abi.RuntimeHost
-pub fn InspectorPanel::load(platform~ : String, width? : Float, height? : Float, dark? : Bool, snapshot? : @engine.InspectorSnapshot?) -> Self raise
+pub fn InspectorPanel::load(platform~ : String, source? : @signal_inspector.SignalInspector, width? : Float, height? : Float, dark? : Bool, snapshot? : @engine.InspectorSnapshot?) -> Self raise
 pub fn InspectorPanel::set_dark(Self, Bool) -> Unit
 pub fn InspectorPanel::show(Self, @engine.InspectorSnapshot?) -> Unit
+pub fn InspectorPanel::show_trace(Self, Array[@signal.TraceEvent]) -> Unit
 pub fn InspectorPanel::shown(Self) -> @engine.InspectorSnapshot?
 pub fn InspectorPanel::tab_rect(Self, Int32) -> @nativebit.Rect?
 

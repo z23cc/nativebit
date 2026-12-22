@@ -1,8 +1,8 @@
 ///|
 /// The read-only Inspector panel on the Signal frontend: a header with the
-/// shown frame and its freshness, and three pages over one immutable
+/// shown frame and its freshness, and four pages over one immutable
 /// `InspectorSnapshot` (the node tree, the selected node's box and props, and
-/// the frame's performance and audit counts). It reads the snapshot only
+/// audit findings and recent input). It reads the snapshot only
 /// through `snapshot`, a reactive read the caller feeds from its window's
 /// `signal_inspector` capture, so this package depends on neither.
 
@@ -224,6 +224,10 @@ pub fn Ui::inspector_panel(
   selected~ : @signal.Signal[Int32],
   height~ : () -> Double = () => 620.0,
   focusable~ : Bool = true,
+  pinned~ : () -> Bool = () => false,
+  issues~ : () -> Array[@engine.AuditIssue] = () => [],
+  trace~ : () -> Array[@signal.TraceEvent] = () => [],
+  on_trace? : (@signal.TraceEvent) -> Bool,
 ) -> @signal.NodeHandle {
   let layout = () => {
     ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(height()))),
@@ -253,7 +257,16 @@ pub fn Ui::inspector_panel(
   self.text(
     sc,
     head,
-    () => status.get().0,
+    () => {
+      if pinned() {
+        match snapshot() {
+          Some(frame) => "Frame #\{frame.accepted_frame_id} [PAUSED]"
+          None => status.get().0
+        }
+      } else {
+        status.get().0
+      }
+    },
     size=self.metrics.peek().label_size_pt,
     color=p => p.accent,
   )
@@ -270,6 +283,7 @@ pub fn Ui::inspector_panel(
       { key: inspector_tab_tree, label: "Tree", disabled: false, },
       { key: inspector_tab_props, label: "Box & Props", disabled: false, },
       { key: inspector_tab_perf, label: "Perf & Audit", disabled: false, },
+      { key: inspector_tab_trace, label: "Trace", disabled: false, },
     ],
     () => tab.get(),
     k => tab.set(k),
@@ -329,6 +343,7 @@ pub fn Ui::inspector_panel(
       |> ignore
     },
     label="Scene nodes",
+    focusable~,
   )
   sc.effect(() => tree_list.set_viewport_h(tree_viewport_h()) |> ignore)
   self.text(
@@ -349,11 +364,138 @@ pub fn Ui::inspector_panel(
   let props = self.inspector_kv_page(sc, body, part_key(key, 0x50524F50UL), 9, i => {
     picked().map(n => inspector_props(n)[i])
   })
+  self.inspector_geometry(
+    sc,
+    props,
+    part_key(key, 0x47454F4DUL),
+    snapshot,
+    selected~,
+  )
+  |> ignore
   let perf = self.inspector_kv_page(sc, body, part_key(key, 0x50455246UL), 7, i => {
-    snapshot().map(s => inspector_perf(s)[i])
+    if i == 1 && pinned() {
+      Some(("Snapshot State", "PAUSED"))
+    } else {
+      snapshot().map(s => inspector_perf(s)[i])
+    }
   })
+  let select_target = (target : @engine.StableId?) => {
+    guard target is Some(id) && snapshot() is Some(s) else { return false }
+    for i, n in s.nodes {
+      if n.id == id {
+        selected.set(i)
+        tab.set(inspector_tab_props)
+        return true
+      }
+    }
+    false
+  }
+  let audit_rows = sc.memo(() => issues())
+  let audit_status : @signal.Signal[(UInt32, String)?] = sc.signal(None)
+  self.text(
+    sc,
+    perf,
+    () => {
+      let count = audit_rows.get().length()
+      if count == 0 {
+        return ""
+      }
+      "First \{count} findings · Select to inspect"
+    },
+    size=11.0,
+    color=p => p.text_muted,
+  )
+  |> ignore
+  self.inspector_log(
+    sc,
+    perf,
+    part_key(key, 0x49535355UL),
+    "Audit findings",
+    focusable,
+    () => audit_rows.get().length(),
+    () => (height() - 380.0).max(28.0),
+    i => {
+      let frame = snapshot().map(s => s.accepted_frame_id).unwrap_or(0U)
+      (frame.to_uint64() << 32) | (i + 1).to_uint64()
+    },
+    i => inspector_issue(audit_rows.get()[i]),
+    i => {
+      if snapshot() is Some(frame) && !select_target(audit_rows.get()[i].node) {
+        audit_status.set(
+          Some((frame.accepted_frame_id, audit_rows.get()[i].detail)),
+        )
+      } else {
+        audit_status.set(None)
+      }
+    },
+  )
+  self.text(
+    sc,
+    perf,
+    () => {
+      match (snapshot(), audit_status.get()) {
+        (Some(f), Some((id, detail))) if f.accepted_frame_id == id => detail
+        _ => ""
+      }
+    },
+    size=11.0,
+    color=p => p.text_muted,
+  )
+  |> ignore
+  let events = self.add_box(sc, body, part_key(key, 0x54524143UL), layout={
+    ..@engine.LayoutStyle::default(),
+    direction: Column,
+    gap: 6.0,
+  })
+  let rows = sc.memo(() => trace().rev())
+  let message = sc.signal("")
+  self.text(
+    sc,
+    events,
+    () => {
+      if rows.get().is_empty() {
+        "Waiting for input in the inspected window"
+      } else if message.get() != "" {
+        message.get()
+      } else {
+        "Latest input first · Select an event to inspect its frame"
+      }
+    },
+    size=11.0,
+    color=p => p.text_muted,
+  )
+  |> ignore
+  self.inspector_log(
+    sc,
+    events,
+    part_key(key, 0x494E5054UL),
+    "Recent input",
+    focusable,
+    () => rows.get().length(),
+    tree_viewport_h,
+    i => rows.get()[i].seq,
+    i => inspector_event(rows.get()[i]),
+    i => {
+      let e = rows.get()[i]
+      let found = match on_trace {
+        Some(open) => open(e)
+        None =>
+          snapshot()
+          .map(s => s.accepted_frame_id == e.accepted_frame)
+          .unwrap_or(false)
+      }
+      if !found {
+        message.set("Frame #\{e.accepted_frame} is no longer available")
+      } else if !select_target(e.target) {
+        message.set("Frame #\{e.accepted_frame} · No target node")
+      } else {
+        message.set("")
+      }
+    },
+  )
   sc.effect(() => {
     let t = tab.get()
+    self.driver.set_hidden(events, t != inspector_tab_trace) |> ignore
     self.driver.set_hidden(tree, t != inspector_tab_tree) |> ignore
     self.driver.set_hidden(props, t != inspector_tab_props) |> ignore
     self.driver.set_hidden(perf, t != inspector_tab_perf) |> ignore

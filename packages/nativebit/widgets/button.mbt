@@ -7,6 +7,7 @@ fn return_chord() -> UInt32 {
 /// A push button. Pointer, Space and Return fire `on_press`; Return is bound on the button
 /// itself so a focused button takes it before an ancestor's default action. `primary` fills with
 /// the accent. A disabled button draws as one and is not focusable, clickable or in the Tab order.
+/// Set focusable=false for a mouse-only auxiliary window.
 pub fn Ui::button(
   self : Ui,
   sc : @signal.Scope,
@@ -16,6 +17,7 @@ pub fn Ui::button(
   on_press : () -> Unit,
   enabled~ : () -> Bool = always,
   primary~ : Bool = false,
+  focusable~ : Bool = true,
   layout~ : (@engine.LayoutStyle) -> @engine.LayoutStyle = identity_layout,
 ) -> @signal.NodeHandle {
   let node = self.add_box(sc, parent, key)
@@ -38,7 +40,7 @@ pub fn Ui::button(
   }
   node.bind_paint(() => Some(style().paint(self.metrics.get().radius(Md))))
   node.bind_style_deltas(() => style().deltas(2.0))
-  node.bind_control_flags(() => control_flags(enabled(), 0U))
+  node.bind_control_flags(() => control_flags(enabled(), 0U, focusable~))
   let text = self.add_text(
     sc,
     node,

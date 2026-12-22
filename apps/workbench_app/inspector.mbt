@@ -7,6 +7,10 @@ pub let wb_inspector_panel_key : UInt64 = wb_key("wb-inspector-panel")
 ///|
 priv struct PanelState {
   snapshot : @signal.Signal[@engine.InspectorSnapshot?]
+  trace : @signal.Signal[Array[@signal.TraceEvent]]
+  frames : @signal.Signal[Array[UInt32]]
+  pinned : @signal.Signal[Bool]
+  issues : @signal.Signal[Array[@engine.AuditIssue]]
   dark : @signal.Signal[Bool]
   selected : @signal.Signal[Int32]
 }
@@ -16,7 +20,9 @@ priv struct PanelState {
 /// pages of the snapshot its host shows. The panel shapes and lays out in its own window, so
 /// reading it never touches the inspected window.
 pub struct InspectorPanel {
+  priv source : @signal_inspector.SignalInspector?
   priv host : @runtime_abi.RuntimeHost
+  priv mut trace : Array[@signal.TraceEvent]
   priv mut snapshot : @engine.InspectorSnapshot?
   priv mut dark : Bool
   priv mut state : PanelState?
@@ -26,6 +32,7 @@ pub struct InspectorPanel {
 /// A panel ready for a `width` × `height` point window, showing `snapshot` once mounted.
 pub fn InspectorPanel::load(
   platform~ : String,
+  source? : @signal_inspector.SignalInspector,
   width~ : Float = 420.0,
   height~ : Float = 620.0,
   dark~ : Bool = true,
@@ -42,7 +49,14 @@ pub fn InspectorPanel::load(
       platform~,
     ),
   )
-  let panel : InspectorPanel = { host, snapshot, dark, state: None, }
+  let panel : InspectorPanel = {
+    host,
+    source,
+    trace: [],
+    snapshot,
+    dark,
+    state: None,
+  }
   let rc = host.load_static(panel)
   guard rc == 0 else { fail("inspector panel: load failed with \{rc}") }
   panel
@@ -66,7 +80,27 @@ pub fn InspectorPanel::show(
 ) -> Unit {
   self.snapshot = snapshot
   guard self.state is Some(s) else { return }
-  self.driver().invoke_app(() => s.snapshot.set(snapshot))
+  self
+  .driver()
+  .invoke_app(() => {
+    if self.source is Some(src) {
+      s.frames.set(src.frames())
+    }
+    if !s.pinned.peek() {
+      self.display(s, snapshot, false)
+    }
+  })
+}
+
+///|
+/// Input dispatch can happen without an accepted redraw.
+pub fn InspectorPanel::show_trace(
+  self : InspectorPanel,
+  events : Array[@signal.TraceEvent],
+) -> Unit {
+  self.trace = events.copy()
+  guard self.state is Some(s) else { return }
+  self.driver().invoke_app(() => s.trace.set(self.trace))
 }
 
 ///|
@@ -81,7 +115,10 @@ pub fn InspectorPanel::set_dark(self : InspectorPanel, dark : Bool) -> Unit {
 pub fn InspectorPanel::shown(
   self : InspectorPanel,
 ) -> @engine.InspectorSnapshot? {
-  self.snapshot
+  match self.state {
+    Some(s) => s.snapshot.peek()
+    None => self.snapshot
+  }
 }
 
 ///|
@@ -104,6 +141,10 @@ impl @runtime_abi.BundlePort for InspectorPanel with fn mount(self, _, _) {
   let ui = @widgets.Ui::new(d, owner, palette=palette(self.dark))
   let s : PanelState = {
     snapshot: owner.signal(self.snapshot),
+    trace: owner.signal(self.trace),
+    frames: owner.signal(self.source.map(src => src.frames()).unwrap_or([])),
+    pinned: owner.signal(false),
+    issues: owner.signal(self.findings(self.snapshot)),
     dark: owner.signal(self.dark),
     selected: owner.signal(0),
   }
@@ -112,17 +153,35 @@ impl @runtime_abi.BundlePort for InspectorPanel with fn mount(self, _, _) {
   root.bind_layout(() => {
     ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
     overflow: Clip,
+    direction: Column,
   })
   root.bind_paint(() => {
     Some({ ..@engine.PaintStyle::default(), bg: ui.palette.get().bg_surface, })
   })
+  if self.source is Some(src) {
+    self.mount_controls(ui, owner, root, s, src)
+  }
   ui.inspector_panel(
     owner,
     root,
     wb_inspector_panel_key,
     () => s.snapshot.get(),
     selected=s.selected,
-    height=() => d.watch_viewport().1.to_double(),
+    issues=() => s.issues.get(),
+    trace=() => s.trace.get(),
+    on_trace=event => {
+      guard self.source is Some(src) &&
+        src.frame(event.accepted_frame) is Some(frame) else {
+        return false
+      }
+      self.display(s, Some(frame), true)
+      true
+    },
+    pinned=() => s.pinned.get(),
+    height=() => {
+      (d.watch_viewport().1.to_double() -
+      (if self.source is Some(_) { 40.0 } else { 0.0 })).max(0.0)
+    },
     // The panel's window never becomes key: it answers the mouse only, as Elm's did.
     focusable=false,
   )
@@ -158,15 +217,15 @@ impl @runtime_abi.BundlePort for InspectorPanel with fn close(_) {
 ///|
 /// The Inspector widget's tab keys, in page order (`packages/nativebit/widgets/inspector_panel.mbt`).
 let inspector_tab_keys : FixedArray[UInt64] = [
-  0x494E535054524545UL, 0x494E535050524F50UL, 0x494E535050455246UL,
+  0x494E535054524545UL, 0x494E535050524F50UL, 0x494E535050455246UL, 0x494E535054524143UL,
 ]
 
 ///|
-/// The shown page: `0` the tree, `1` box and props, `2` perf and audit, `-1` before the mount.
+/// The shown page: `0` the tree, `1` box and props, `2` perf and audit, `3` input trace, `-1` before the mount.
 pub fn InspectorPanel::active_tab(self : InspectorPanel) -> Int32 {
   let d = self.driver()
   let scene = d.scene()
-  let pages = [0x54524545UL, 0x50524F50UL, 0x50455246UL]
+  let pages = [0x54524545UL, 0x50524F50UL, 0x50455246UL, 0x54524143UL]
   for i, salt in pages {
     let id = scene.find_unique_by_key(
       @widgets.part_key(wb_inspector_panel_key, salt),

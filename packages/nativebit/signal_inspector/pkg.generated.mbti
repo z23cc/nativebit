@@ -14,7 +14,10 @@ import {
 pub struct SignalInspector {
   // private fields
 }
+pub fn SignalInspector::frame(Self, UInt32) -> @engine.InspectorSnapshot?
+pub fn SignalInspector::frames(Self) -> Array[UInt32]
 pub fn SignalInspector::is_capturing(Self) -> Bool
+pub fn SignalInspector::issues(Self, UInt32) -> Array[@engine.AuditIssue]
 pub fn SignalInspector::new(@signal.WorkbenchExt) -> Self
 pub fn SignalInspector::set_capture(Self, Bool) -> Unit
 pub fn SignalInspector::snapshot(Self) -> @engine.InspectorSnapshot?

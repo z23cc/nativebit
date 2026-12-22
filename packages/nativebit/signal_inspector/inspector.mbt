@@ -13,6 +13,7 @@ pub struct SignalInspector {
   priv scene : @engine.Scene
   priv mut capture : Bool
   priv mut frozen : @engine.InspectorSnapshot?
+  priv history : Array[CapturedFrame]
   priv mut last_refused : Bool
   priv empty : FixedArray[Byte]
 }
@@ -26,13 +27,13 @@ pub fn SignalInspector::new(ext : @signal.WorkbenchExt) -> SignalInspector {
     scene: ext.driver().scene(),
     capture: false,
     frozen: None,
+    history: [],
     last_refused: false,
     empty: FixedArray::make(0, b'\x00'),
   }
   ext.attach(
     @signal.ExtPart::new(on_submit=res => insp.on_submit(res), teardown=() => {
-      insp.capture = false
-      insp.frozen = None
+      insp.set_capture(false)
     }),
   )
   insp
@@ -57,14 +58,16 @@ fn SignalInspector::freeze(
   guard self.ext.last_accepted() is Some((base, sidecar, _)) else {
     return None
   }
-  Some(
-    self.scene.capture_inspector_snapshot(
-      base,
-      sidecar.unwrap_or(self.empty),
-      self.ext.accepted_host_caps(),
-      stale=false,
-    ),
+  let (snap, issues) = self.scene.capture_inspector_report(
+    base,
+    sidecar.unwrap_or(self.empty),
+    self.ext.accepted_host_caps(),
+    stale=false,
   )
+  if self.capture {
+    self.retain_frame(snap, issues)
+  }
+  Some(snap)
 }
 
 ///|
@@ -73,6 +76,7 @@ pub fn SignalInspector::set_capture(self : SignalInspector, on : Bool) -> Unit {
   self.capture = on
   if !on {
     self.frozen = None
+    self.history.clear()
   }
 }
 

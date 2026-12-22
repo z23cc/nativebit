@@ -29,6 +29,10 @@ pub fn fuzzy_match_score(String, String) -> Int32?
 
 pub fn inspector_caps_label(UInt32) -> String
 
+pub fn inspector_geometry_layout(@engine.InspectorSnapshot?, Int32, Float, Float) -> InspectorGeometryLayout
+
+pub fn inspector_geometry_pick(@engine.InspectorSnapshot, InspectorGeometryLayout, Float, Float) -> Int32?
+
 pub fn inspector_perf(@engine.InspectorSnapshot) -> Array[(String, String)]
 
 pub fn inspector_props(@engine.InspectorNode) -> Array[(String, String)]
@@ -247,6 +251,19 @@ pub(all) struct DataGridSort {
 pub(all) enum DataGridSortDir {
   Ascending
   Descending
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InspectorGeometryLayout {
+  has_snapshot : Bool
+  has_selection : Bool
+  scene_viewport : @nativebit.Rect
+  viewport_w : Float
+  viewport_h : Float
+  scale : Float
+  layout_rect : @nativebit.Rect?
+  presented_rect : @nativebit.Rect?
+  clip_rect : @nativebit.Rect?
 }
 
 #derive(Eq, @debug.Debug)
@@ -522,7 +539,7 @@ pub struct Ui {
   // private fields
 }
 pub fn Ui::adaptive_columns(Self, @signal.Scope, min_width~ : Float, gap? : Float, max_columns? : Int32, width? : () -> Float) -> @signal.Memo[Int32]
-pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, focusable? : Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::code_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, CodeEditor, width~ : Float, height~ : Float, find_open? : () -> Bool, size? : () -> (Float, Float)) -> @signal.NodeHandle
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
@@ -535,9 +552,10 @@ pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String,
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]
-pub fn Ui::inspector_panel(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32], height? : () -> Double, focusable? : Bool) -> @signal.NodeHandle
+pub fn Ui::inspector_geometry(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32]) -> @signal.NodeHandle
+pub fn Ui::inspector_panel(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32], height? : () -> Double, focusable? : Bool, pinned? : () -> Bool, issues? : () -> Array[@engine.AuditIssue], trace? : () -> Array[@signal.TraceEvent], on_trace? : (@signal.TraceEvent) -> Bool) -> @signal.NodeHandle
 pub fn Ui::is_compact(Self, Float) -> Bool
-pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
+pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, focusable? : Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, anchor_key? : UInt64, placement? : @engine.Placement, width? : Float, topmost? : Bool, on_close? : () -> Unit) -> Unit
 pub fn Ui::new(@signal.SceneDriver, @signal.Scope, palette? : Palette, metrics? : Metrics) -> Self
 pub fn Ui::new_box(Self, @signal.Scope, UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle

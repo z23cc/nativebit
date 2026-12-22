@@ -209,6 +209,8 @@ pub struct SceneDriver {
   /// The extension slot (`frame_ext.mbt`) and the packet its `encode` staged.
   priv mut ext : FrameExtHook?
   priv mut staged_ext : StagedExtPacket?
+  /// The attached input trace, if any (`trace.mbt`).
+  priv mut trace : TraceHook?
 }
 
 ///|
@@ -305,6 +307,7 @@ pub fn SceneDriver::new(
     focus_floor: 0U,
     ext: None,
     staged_ext: None,
+    trace: None,
   }
 }
 

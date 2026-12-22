@@ -16,6 +16,7 @@ pub struct RowState {
 /// moves `active` to it and then calls `on_activate`. A focused list shows the focus ring. A
 /// disabled list takes no focus and its rows are neither enabled nor pressable.
 ///
+/// Set focusable=false for a pointer-only auxiliary panel.
 /// With `row_key` and `index_of` the rows show keyed records (rule G): a click or AX Press acts on
 /// the record the row showed in the accepted frame, at the row that record is at now, and does
 /// nothing when the record has left the list. Keyboard activation acts on the cursor row as it is.
@@ -37,6 +38,7 @@ pub fn Ui::list(
   row_key? : (Int32) -> UInt64,
   index_of? : (UInt64) -> Int32?,
   enabled~ : () -> Bool = always,
+  focusable~ : Bool = true,
   label~ : String = "",
   overscan~ : Int32 = 8,
   stride~ : Int32 = 4,
@@ -103,7 +105,9 @@ pub fn Ui::list(
   self.driver.on_row(list, pick) |> ignore
   list
   .node()
-  .bind_control_flags(() => control_flags(enabled(), @engine.ctrl_virtual_list))
+  .bind_control_flags(() => {
+    control_flags(enabled(), @engine.ctrl_virtual_list, focusable~)
+  })
   list
   .node()
   .bind_style_deltas(() => {

@@ -819,6 +819,9 @@ fn SceneDriver::apply_pointer(
     s.seq != seq_id {
     return
   }
+  if self.trace is Some(t) {
+    (t.pointer)(phase, button, x, y)
+  }
   if phase is Down {
     self.presses = self.presses + 1U
   }
@@ -888,6 +891,9 @@ fn SceneDriver::apply_scroll(
     if hit.is_present() && !l.eligible(hit) {
       return false
     }
+  }
+  if self.trace is Some(t) {
+    (t.node)(Wheel, self.hit_accepted(x, y, false))
   }
   let moved = match self.ext {
     Some({ scroll: Some(f), .. }) =>
@@ -1113,6 +1119,9 @@ fn SceneDriver::apply_key_inner(
     ev.ime_session != self.ime_session {
     self.log.stale_ime = self.log.stale_ime + 1
     return L0
+  }
+  if self.trace is Some(t) {
+    (t.node)(Key, self.input_focus())
   }
   let field = self.focused_field()
   // L1, composing: consume unconditionally.
@@ -1435,6 +1444,9 @@ fn SceneDriver::apply_ime_marked(
   replace_len : Int32,
 ) -> Bool {
   guard self.ime_target(session) is Some(b) else { return false }
+  if self.trace is Some(t) {
+    (t.node)(ImeMarked, unpack_id(self.ime_owner))
+  }
   // Over a selection or an explicit range a composition also edits committed text.
   self.edit_field(Plain(b, self.owner_key()), _ => {
     b.edit(replace_start, replace_len, text, true, sel_start, sel_len, clauses)
@@ -1473,6 +1485,9 @@ fn SceneDriver::apply_ime_commit(
   replace_len : Int32,
 ) -> Bool {
   guard self.ime_target(session) is Some(b) else { return false }
+  if self.trace is Some(t) {
+    (t.node)(ImeCommit, unpack_id(self.ime_owner))
+  }
   self.edit_field(Plain(b, self.owner_key()), _ => {
     b.commit_range(text, replace_start, replace_len) |> ignore
     true
@@ -1494,6 +1509,9 @@ pub fn SceneDriver::push_ime_unmark(
 ///|
 fn SceneDriver::apply_ime_unmark(self : SceneDriver, session : UInt32) -> Bool {
   guard self.ime_target(session) is Some(b) else { return false }
+  if self.trace is Some(t) {
+    (t.node)(ImeUnmark, unpack_id(self.ime_owner))
+  }
   self.edit_field(Plain(b, self.owner_key()), _ => {
     b.unmark() |> ignore
     true
@@ -1522,6 +1540,9 @@ pub fn SceneDriver::push_paste(self : SceneDriver, text : String) -> Bool {
 fn SceneDriver::apply_paste(self : SceneDriver, text : String) -> Bool {
   match self.focused_field() {
     Some(f) => {
+      if self.trace is Some(t) {
+        (t.node)(Paste, self.input_focus())
+      }
       self.intend(Paste)
       self.edit_field(f, fr => {
         match fr {
@@ -1602,6 +1623,9 @@ fn SceneDriver::apply_ax_id(
     self.layer_ok(id) &&
     self.ax_reachable(id) else {
     return false
+  }
+  if self.trace is Some(t) {
+    (t.node)(Ax, id)
   }
   // An AX Press on a data row acts on the record its published frame showed (rule G2).
   self.input_record = match self.publish {

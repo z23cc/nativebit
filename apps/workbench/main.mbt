@@ -215,6 +215,8 @@ fn wb_cycle_priv_color(tick : Int32) -> @nb.Color {
 priv struct LiveInspector {
   id : UInt32
   panel : InspectorPanel
+  trace : @signal.InputTrace
+  mut revision : UInt64
   mut last_push_ns : UInt64
   mut last_token : (UInt32, Bool)?
   mut pending : Bool
@@ -548,6 +550,10 @@ fn Live::open_inspector(
 ) -> Unit raise {
   guard self.inspector is None else { return }
   self.inspect.set_capture(true)
+  errdefer self.inspect.set_capture(false)
+  let trace = @signal.InputTrace::new(self.main.driver())
+  guard trace.attach() else { fail("Input tracing is already active") }
+  errdefer trace.detach()
   let snapshot = self.inspect.snapshot()
   let panel = InspectorPanel::load(
     platform="macos",
@@ -555,9 +561,9 @@ fn Live::open_inspector(
     height=620.0,
     dark=self.main.dark(),
     snapshot~,
+    source=self.inspect,
   )
   let opened = Ref(0U)
-  errdefer self.inspect.set_capture(false)
   let id = m.open(
     () => panel.host(),
     title="NativeBit Inspector",
@@ -568,6 +574,7 @@ fn Live::open_inspector(
     on_close_done=() => {
       if self.inspector is Some(insp) && insp.id == opened.val {
         self.inspector = None
+        trace.detach()
         self.inspect.set_capture(false)
       }
     },
@@ -576,6 +583,8 @@ fn Live::open_inspector(
   self.inspector = Some({
     id,
     panel,
+    trace,
+    revision: trace.revision(),
     last_push_ns: @macos_host.host_now_ns(),
     last_token: Some(self.inspect.token()),
     pending: false,
@@ -589,7 +598,8 @@ fn Live::sync_inspector(self : Live, now_ns : UInt64) -> Unit {
   guard self.inspector is Some(insp) else { return }
   insp.panel.set_dark(self.main.dark())
   let token = self.inspect.token()
-  if insp.last_token == Some(token) {
+  let revision = insp.trace.revision()
+  if insp.last_token == Some(token) && insp.revision == revision {
     insp.pending = false
     return
   }
@@ -598,13 +608,16 @@ fn Live::sync_inspector(self : Live, now_ns : UInt64) -> Unit {
     insp.pending = true
     return
   }
-  let snapshot = self.inspect.snapshot()
-  insp.last_token = Some(token)
-  insp.pending = false
-  if snapshot != insp.panel.shown() {
-    insp.panel.show(snapshot)
-    insp.last_push_ns = now_ns
+  if insp.last_token != Some(token) {
+    insp.last_token = Some(token)
+    insp.panel.show(self.inspect.snapshot())
   }
+  if revision != insp.revision {
+    insp.revision = revision
+    insp.panel.show_trace(insp.trace.events())
+  }
+  insp.pending = false
+  insp.last_push_ns = now_ns
 }
 
 ///|

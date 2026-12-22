@@ -19,6 +19,7 @@ The [same workbench](apps/workbench_app/app.mbt) runs on macOS, Windows x64 and 
 | Customize controls | [Signal widgets](packages/nativebit/widgets/) share keyboard behavior and accessibility across themes |
 | Manage tabs and requests | [RequestLab](https://github.com/z23cc/RequestLab) demonstrates [concurrent requests](docs/phase7.md#79-并发任务组) on macOS and Web with its pinned 0.1.0 SDK |
 | Coordinate macOS and Windows peers | Run two counters on [macOS](docs/phase7.md#716-macos-多窗口) or [Windows](docs/phase7.md#717-windows-多窗口) with independent state and [send a message to the other window](apps/peers_app/app.mbt) |
+| Inspect a frame | Open the [macOS Inspector](docs/ui-testing.md#工作台-inspector) with Option+Command+I to browse accepted frames, select a component and trace input |
 | Check an interaction | [Capture screenshots and replay UI tests](docs/ui-testing.md) in Chromium and WebKit, or capture a native macOS first frame |
 | Bind a form to a Webbit operation | Try the [Issues client](https://github.com/z23cc/op_binding/tree/main/examples/web_preview) with a local HTTP server |
 | Compare Signal and TSX | Run the [same workloads](#signal-and-tsx-benchmarks) and inspect frame output and timing separately |

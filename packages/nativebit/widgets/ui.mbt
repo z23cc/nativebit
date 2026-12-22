@@ -167,10 +167,18 @@ fn Ui::bind_text_style(
 }
 
 ///|
-/// Focusable while enabled; disabled drops focus, click and Tab together.
-fn control_flags(enabled : Bool, extra : UInt32) -> UInt32 {
+/// Mouse-only panels can opt out of focus. Otherwise focusable while enabled. Disabled drops focus, click and Tab together.
+fn control_flags(
+  enabled : Bool,
+  extra : UInt32,
+  focusable~ : Bool = true,
+) -> UInt32 {
   if enabled {
-    @engine.ctrl_focusable | extra
+    if focusable {
+      @engine.ctrl_focusable | extra
+    } else {
+      extra
+    }
   } else {
     @engine.ctrl_disabled | (extra & @engine.ctrl_virtual_list)
   }

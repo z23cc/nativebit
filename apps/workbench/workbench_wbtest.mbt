@@ -489,15 +489,17 @@ test "Phase 3 P3.3b workbench variable-height VirtualList CoreText+Metal audit a
   let mut t_ns = 1_000_000UL
   let settle = (n : Int32) => {
     for _i = 0; _i < n; _i = _i + 1 {
-      let _ = wbt_gpu_frame(wb, shaper, target, t_ns)
+      // The simulated clock advances faster than Metal can free upload slots.
+      // Only count completed frames toward the layout budget.
+      assert_eq(wbt_gpu_frame(wb, shaper, target, t_ns), Some(Accepted))
+      assert_true(target.wait_timing() is Some(_))
       t_ns = t_ns + 16_000_000UL
       if !wbt_needs_frame(wb) {
         break
       }
     }
   }
-  assert_eq(wbt_gpu_frame(wb, shaper, target, t_ns), Some(Accepted))
-  t_ns = t_ns + 16_000_000UL
+  settle(1)
 
   // Switch to variable-height VirtualList mode and render until converged.
   wb.run_command(@wb_app.wb_cmd_toggle_var_vl)
@@ -561,8 +563,7 @@ test "Phase 3 P3.3b workbench variable-height VirtualList CoreText+Metal audit a
   // O(1) Append 100,000 rows + jump to bottom -> converges cleanly with 0 Hard / 0 Warn!
   wbt_click_key(wb, wb_key("wb-var-append100k"), t_ns, 2U)
   wbt_click_key(wb, wb_key("wb-var-anchor"), t_ns + 10_000UL, 3U)
-  let _ = wbt_gpu_frame(wb, shaper, target, t_ns)
-  t_ns = t_ns + 16_000_000UL
+  settle(1)
   // The anchor switch remounts the list in its new mode.
   let list = wb.var_list().unwrap()
   list.scroll_to(1.0e12)

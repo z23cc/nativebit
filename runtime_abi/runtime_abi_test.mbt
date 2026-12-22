@@ -360,12 +360,21 @@ test "list subscriptions update retained slots after shrink and regrowth" {
   let single =
     #|[{"id":"b","title":"Moved","priority":1,"needs_review":true}]
   let original = replace(both)
+  let before = scene.live_node_count()
+  let removed_inner = scene.children_ids(original[1])[0]
+  let removed_slots = scene.children_ids(removed_inner)
   assert_eq(labels(original[0]), ["First", "P3", ""])
   let shrunk = replace(single)
   assert_eq(shrunk, [original[0]])
   assert_false(scene.is_valid(original[1]))
+  assert_false(scene.is_valid(removed_inner))
+  for slot in removed_slots {
+    assert_false(scene.is_valid(slot))
+  }
+  assert_eq(before - scene.live_node_count(), 2 + removed_slots.length())
   assert_eq(labels(shrunk[0]), ["Moved", "P1", "REVIEW"])
   let grown = replace(both)
+  assert_eq(scene.live_node_count(), before)
   assert_eq(labels(grown[0]), ["First", "P3", ""])
   assert_eq(labels(grown[1]), ["Second", "", "REVIEW"])
   let swapped =

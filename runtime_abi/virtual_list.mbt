@@ -181,11 +181,19 @@ fn RuntimeHost::bind_mounted_rows(
 }
 
 ///|
+let row_content_layout : @engine.LayoutStyle = {
+  ..@engine.LayoutStyle::default(),
+  direction: Row,
+  align_items: Center,
+  flex_grow: 1.0,
+  gap: 8.0,
+}
+
+///|
 /// Builds one row of a template list. Runs inside the list's window commit —
 /// in MoonBit, with no call into script — whenever a row enters the window.
 fn RuntimeHost::render_row(
   self : RuntimeHost,
-  rsc : @signal.Scope,
   row : @signal.NodeHandle,
   idx : Int32,
   tpl : RowTemplate,
@@ -200,31 +208,28 @@ fn RuntimeHost::render_row(
     scene.set_paint(row.id(), Some(paint)) |> ignore
   }
   let row_key_base = row.key()
-  let inner = @signal.NodeHandle::box(
-    rsc,
-    scene,
+  // A template has a fixed child structure. The row owns the whole subtree,
+  // including on a rejected window commit. Only the row needs a scoped handle.
+  let inner = scene.create_box(
     @signal.virtual_list_row_key(row_key_base, 0),
-    layout={
-      ..@engine.LayoutStyle::default(),
-      direction: Row,
-      align_items: Center,
-      flex_grow: 1.0,
-      gap: 8.0,
-    },
+    row_content_layout,
   )
-  row.append(inner) |> ignore
+  guard scene.append_child(row.id(), inner) else {
+    scene.remove_subtree(inner) |> ignore
+    return
+  }
   for i, slot in tpl.slots {
     let spec = self.style(slot.style_id).unwrap_or_else(StyleSpec::default)
-    let t = @signal.NodeHandle::text(
-      rsc,
-      scene,
+    let t = scene.create_text(
       @signal.virtual_list_row_key(row_key_base, i + 1),
+      spec.layout,
       slot_text(src, idx, slot),
-      style=spec.text,
-      layout=spec.layout,
+      spec.text,
       paint?=spec.paint,
     )
-    inner.append(t) |> ignore
+    if !scene.append_child(inner, t) {
+      scene.remove_subtree(t) |> ignore
+    }
   }
   if action_id > 0 {
     self.driver.register_action(row, action_id, payload=() => {
@@ -276,9 +281,7 @@ pub fn RuntimeHost::nb_rt_mount_vlist(
     row_h=tpl.row_height_pt,
     viewport_h~,
     () => row_count(source.get()),
-    (rsc, row, idx) => {
-      self.render_row(rsc, row, idx, tpl, source, selected, action_id)
-    },
+    (_, row, idx) => self.render_row(row, idx, tpl, source, selected, action_id),
   )
   self.bind_mounted_rows(list, tpl, source, selected)
   self.driver.track_virtual_list(list)

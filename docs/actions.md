@@ -1,10 +1,34 @@
-# 命令面板与多标签应用
+# 快捷键、命令面板与多标签应用
 
 [Studio](../apps/studio/view.mbt) 给出了多文档窗口的完整示例。先确定命令编号与文档身份，再把快捷键、菜单和命令面板接到同一组应用操作。
+
+## 用一份绑定驱动按键与提示
+
+[工作台](../apps/workbench_app/commands.mbt)用 `UInt32` 标识命令，[Studio](../apps/studio/view.mbt) 直接传递带文档路径的 `Msg`。两者都使用 [Shortcut](../packages/nativebit/widgets/shortcut.mbt)。下面的 `owner` 是持有快捷键的节点，`execute` 负责处理命令编号。
+
+```moonbit
+let jump = @widgets.Shortcut::primary(@engine.mod_ctrl, 'j', 12U).unwrap()
+let bindings = [jump]
+driver.on_keys(owner, () => bindings.map(k => k.bind(execute))) |> ignore
+let hint = @widgets.shortcut_label(bindings, 12U)
+let menu = @widgets.menu_action(1UL, "跳转", 12U, shortcut_label=hint)
+let command = @widgets.CommandItem::new(12U, "跳转", shortcut_label=hint)
+```
+
+例中的固定组合显示为 `Ctrl+J`。跨平台应用应传入宿主的主修饰键，使用 `mod_meta` 时显示为 `⌘J`。用户配置的键位需要处理 `None`，只有可打印 ASCII 字符配合 Ctrl 或 Command 才能用这个构造器。F6、Escape 等功能键继续使用 `chord_key`。
+
+把文档命令注册在编辑器上，把窗口命令注册在根节点上。同一组合键优先交给当前焦点所在的控件。提示从相应作用域的绑定表中取首个匹配项。切换文档后，Studio 还会核对绑定时的文档身份。
 
 ## 从声明到执行
 
 用 `CommandItem::new` 指定稳定的命令编号与显示名称。把 `CommandPaletteModel::closed()` 放进当前窗口的 Signal，调用 [Ui::command_palette](../packages/nativebit/widgets/command_palette.mbt)，由 `items` 提供可选命令，`on_run` 根据编号执行操作。过滤会改变显示顺序，因此不能把列表位置当作命令编号。可用性取决于当前文档时，执行前再核对一次。
+
+在 `items` 内读取 Signal 的 `get()`，更新数据时发布新值。查询不变时，重排后仍按 ID 选中原命令。若命令消失，选中位置会收进新的有效范围。查询改变后从首项开始。方向键和翻页复用当前排序，输入法组字期间保留已提交文本的结果。
+
+## 选择合适的控件
+
+- [分段选择与单选组](../packages/nativebit/widgets/checkable.mbt)共用 `Choice`、单选语义和焦点逻辑。短标签可用等宽的 `segmented_control`。长标签可用纵向的 `radio_group`。Tab 进入选中项，方向键跳过禁用项。切换内容面板时仍应使用标签页。
+- [Select](../packages/nativebit/widgets/select.mbt) 适合较长的固定选项集。挂载期间保持选项及顺序不变。展开后，`visible_rows` 决定挂载多少行。Page Up 和 Page Down 只在展开时翻页。回车确认，Escape 取消。参见 [Gallery](../apps/gallery_app/gallery.mbt) 的 Choices 和 Schedule。
 
 ## 标签的所有权
 
@@ -15,3 +39,10 @@
 为独立面板创建 `Scope::child()`。面板卸载时调用 `dispose()`，保留在窗口级的文档状态仍可用于重新挂载。需要随面板取消的工作可以交给 [FrameWork::tasks](../packages/nativebit/signal_work/tasks.mbt)。需要在后台继续的工作由窗口持有，收到回执时核对文档 ID 和任务编号。可运行 [任务测试](../packages/nativebit/signal_work/tasks_test.mbt) 查看作用域释放和迟到回执的处理。
 
 旧版 `ActionCatalog` 与 `ModuleSet` 的示例保存在[迁移前的指南](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/docs/actions.md)。
+
+## 设计取舍与验证
+
+- [Rune 的分段控件](https://github.com/anomalyco/rune/blob/5179a24ce6bba6f65c10e61da08bfb32ce054dca/crates/rune-headless/src/segmented.rs)按选择含义复用已有行为。[NSH 的示例](https://github.com/longbridge/nsh/blob/58f2f6415d38ed36bb25d62bee5037da32301e80/examples/nsh-gallery-ui/segmented.tsx)展示了等宽排列。NativeBit 在这里支持单选，共用单选组的焦点与无障碍绑定，样式由当前主题提供。
+- [Rune Listbox](https://github.com/anomalyco/rune/blob/5179a24ce6bba6f65c10e61da08bfb32ce054dca/crates/rune-headless/src/listbox.rs)和 [NSH Listbox](https://github.com/longbridge/nsh/blob/58f2f6415d38ed36bb25d62bee5037da32301e80/crates/nsh-base/src/listbox.rs)区分高亮、禁用与确认。NativeBit 让焦点留在触发器上，用窗口内的选项创建行，滚动时保留重叠行。测试比较 100 项与 10,000 项在相同可见行数下的订阅数，并在关闭后检查释放。
+- [NSH 的命令搜索](https://github.com/longbridge/nsh/blob/58f2f6415d38ed36bb25d62bee5037da32301e80/crates/nsh-base/src/command.rs)启发了增量过滤。仅当数据源不变且新查询延长旧查询时，才对上次命中的项重新评分。退格或换源后全量计算，分数相同且标题等长时仍按原始顺序排列。
+- [GPUI 的动作](https://github.com/zed-industries/gpui/blob/3a887c8b1ecff68d0783a5383626f877ffda44fb/docs/src/concepts/actions.md)和[焦点分发](https://github.com/zed-industries/gpui/blob/3a887c8b1ecff68d0783a5383626f877ffda44fb/docs/src/concepts/focus.md)将操作与触发方式分开。NativeBit 沿用 Signal 的 `on_keys`，由节点的作用域负责注销。测试对焦点内外的同一组合键分别验证处理者。

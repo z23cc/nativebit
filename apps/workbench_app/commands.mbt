@@ -129,12 +129,7 @@ pub let wb_menu_cmd_toggle_peer2 : UInt32 = 204U
 ///|
 /// A keyboard shortcut of the workbench: the chord, the command it runs and the label hints
 /// show for it.
-#derive(Eq, Debug)
-pub(all) struct WbShortcut {
-  chord : UInt32
-  command : UInt32
-  label : String
-}
+pub type WbShortcut = @widgets.Shortcut[UInt32]
 
 ///|
 /// The native macOS `NSMenu` bar of a workbench `Peer` window (`docs/phase3-spec.md` §2.2.1),
@@ -311,46 +306,18 @@ pub fn wb_context_menu_snapshot(
 }
 
 ///|
-/// The macOS label of a primary-modifier chord on a letter, as `⇧⌘T`.
-fn wb_mac_label(shift : Bool, key : Char) -> String {
-  if shift {
-    "⇧⌘\{key}"
-  } else {
-    "⌘\{key}"
-  }
-}
-
-///|
 fn wb_shortcut(
   primary_mod : UInt32,
   key : Char,
   command : UInt32,
   shift~ : Bool = false,
 ) -> WbShortcut {
-  let ctrl = primary_mod == @engine.mod_ctrl
-  let primary = if ctrl { @engine.mod_ctrl } else { @engine.mod_meta }
-  let mods = if shift { primary | @engine.mod_shift } else { primary }
-  let chord = @engine.chord_char(mods, key)
-  let label = if ctrl {
-    if shift {
-      "Ctrl+Shift+\{key}"
-    } else {
-      "Ctrl+\{key}"
-    }
+  let primary = if primary_mod == @engine.mod_ctrl {
+    @engine.mod_ctrl
   } else {
-    wb_mac_label(shift, key)
+    @engine.mod_meta
   }
-  { chord, command, label, }
-}
-
-///|
-fn wb_shortcut_label(shortcuts : Array[WbShortcut], command : UInt32) -> String {
-  for shortcut in shortcuts {
-    if shortcut.command == command {
-      return shortcut.label
-    }
-  }
-  ""
+  @widgets.Shortcut::primary(primary, key, command, shift~).unwrap()
 }
 
 ///|
@@ -392,61 +359,49 @@ pub fn wb_command_items() -> Array[@widgets.CommandItem] {
 fn wb_commands_with_shortcuts(
   shortcuts : Array[WbShortcut],
 ) -> Array[@widgets.CommandItem] {
-  let item = (id : UInt32, title : String, subtitle : String, shortcut : Bool) => {
+  let item = (id : UInt32, title : String, subtitle : String) => {
     @widgets.CommandItem::new(
       id,
       title,
       subtitle~,
-      shortcut_label=if shortcut {
-        wb_shortcut_label(shortcuts, id)
-      } else {
-        ""
-      },
+      shortcut_label=@widgets.shortcut_label(shortcuts, id),
     )
   }
   [
     item(
       wb_cmd_toggle_theme, "切换深浅色主题 · Toggle Theme", "dark light appearance",
-      true,
     ),
     item(
-      wb_cmd_jump_top, "列表顶部 #0 · Jump Top", "virtual list top row 0", false,
+      wb_cmd_jump_top, "列表顶部 #0 · Jump Top", "virtual list top row 0",
     ),
     item(
       wb_cmd_jump_mid, "列表中部 #50,000 · Jump Mid", "virtual list middle 50k",
-      false,
     ),
     item(
       wb_cmd_jump_bot, "列表底部 #99,999 · Jump Bottom", "virtual list bottom end",
-      false,
     ),
     item(
       wb_cmd_toggle_streams, "启动/暂停后台流 · Toggle StreamGate", "stream replace append",
-      true,
     ),
     item(
       wb_cmd_cancel_stream, "取消当前流世代 · Cancel Stream", "stream cancel epoch",
-      false,
     ),
     item(
       wb_cmd_next_epoch, "递增流世代 · Next Stream Epoch", "stream epoch",
-      false,
     ),
     item(
       wb_cmd_toggle_menu, "打开工作台菜单 · Open Menu", "nested menu popover",
-      true,
     ),
     item(
       wb_cmd_clear_search, "清空搜索框 · Clear Search", "search input clear",
-      false,
     ),
     item(
       wb_cmd_toggle_var_vl, "切换可变高 VirtualList / 100k 定高 · Toggle Variable Height VL",
-      "p33b sparse avl variable height chat", true,
+      "p33b sparse avl variable height chat",
     ),
     item(
       wb_cmd_toggle_surface_demo, "切换实时 Metal SurfaceQuad 演示 · Toggle GPU Surface Demo",
-      "p34 metal 3-slot offscreen surface shared private", true,
+      "p34 metal 3-slot offscreen surface shared private",
     ),
   ]
 }
@@ -461,42 +416,35 @@ fn wb_menu_with_shortcuts(
   menu_id : UInt64,
   shortcuts : Array[WbShortcut],
 ) -> Array[@widgets.MenuItem] {
+  let action = (id : UInt64, label : String, command : UInt32) => {
+    @widgets.menu_action(
+      id,
+      label,
+      command,
+      shortcut_label=@widgets.shortcut_label(shortcuts, command),
+    )
+  }
   if menu_id == wb_menu_root_id {
     [
-      @widgets.menu_action(
-        1UL,
-        "命令面板…",
-        wb_cmd_open_palette,
-        shortcut_label=wb_shortcut_label(shortcuts, wb_cmd_open_palette),
-      ),
+      action(1UL, "命令面板…", wb_cmd_open_palette),
       @widgets.menu_submenu(2UL, "导航跳转", wb_menu_nav_id),
       @widgets.menu_separator(3UL),
       @widgets.menu_submenu(4UL, "后台流控制", wb_menu_stream_id),
       @widgets.menu_separator(5UL),
-      @widgets.menu_action(
-        6UL,
-        "切换深浅色主题",
-        wb_cmd_toggle_theme,
-        shortcut_label=wb_shortcut_label(shortcuts, wb_cmd_toggle_theme),
-      ),
+      action(6UL, "切换深浅色主题", wb_cmd_toggle_theme),
       @widgets.menu_action(7UL, "禁用占位项", 999U, disabled=true),
     ]
   } else if menu_id == wb_menu_nav_id {
     [
-      @widgets.menu_action(11UL, "列表顶部 #0", wb_cmd_jump_top),
-      @widgets.menu_action(12UL, "列表中部 #50,000", wb_cmd_jump_mid),
-      @widgets.menu_action(13UL, "列表底部 #99,999", wb_cmd_jump_bot),
+      action(11UL, "列表顶部 #0", wb_cmd_jump_top),
+      action(12UL, "列表中部 #50,000", wb_cmd_jump_mid),
+      action(13UL, "列表底部 #99,999", wb_cmd_jump_bot),
     ]
   } else if menu_id == wb_menu_stream_id {
     [
-      @widgets.menu_action(
-        21UL,
-        "切换后台流",
-        wb_cmd_toggle_streams,
-        shortcut_label=wb_shortcut_label(shortcuts, wb_cmd_toggle_streams),
-      ),
-      @widgets.menu_action(22UL, "取消当前世代", wb_cmd_cancel_stream),
-      @widgets.menu_action(23UL, "递增世代 Epoch+", wb_cmd_next_epoch),
+      action(21UL, "切换后台流", wb_cmd_toggle_streams),
+      action(22UL, "取消当前世代", wb_cmd_cancel_stream),
+      action(23UL, "递增世代 Epoch+", wb_cmd_next_epoch),
     ]
   } else {
     []

@@ -997,7 +997,7 @@ fn choice_panels(
   let delivery = card(s, sc, right, m => pick(m, 176.0, 202.0, 326.0))
   let heading = label(s, sc, delivery, () => "Delivery", 20.0, primary_text)
   s.ui.driver.set_ax_hidden(heading, true) |> ignore
-  s.ui.radio_group(
+  s.ui.segmented_control(
     sc,
     delivery,
     key_delivery,
@@ -1379,7 +1379,7 @@ fn shortcuts(
     [
       ("Tab", "Move focus"),
       ("Space", "Toggle"),
-      ("↑ ↓", "Select"),
+      ("← →", "Select"),
       ("Home / End", "First / last"),
     ]
   } else {

@@ -556,7 +556,7 @@ fn Workbench::execute(self : Workbench, cmd : UInt32) -> Unit {
     let (next, _) = @widgets.command_palette_update(
       s.palette.peek(),
       Open,
-      wb_command_items(),
+      wb_commands_with_shortcuts(self.shortcuts()),
       "",
     )
     s.palette.set(next)

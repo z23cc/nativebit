@@ -136,9 +136,11 @@ python3 scripts/nativebit.py run "../Gallery" --target web
 - Edit **Display name** and press Enter. The disabled field shows the last submitted value.
 - Open **Sort**, use the arrow keys to skip the disabled item, then press Enter or Escape. Pick a color in the virtual list and switch themes. The selection follows the color when the order changes. Use **Sort → Disable list** to try navigating past a disabled list.
 - Tab to **Basics**, then use the Left and Right arrow keys to switch sections. **History** is disabled. Home and End select the first and last available tabs.
-- In **Choices**, press Space to toggle **Email alerts**. Tab enters **Delivery** once. Arrow keys move the selection between **Daily** and **Instant**, skipping **Hourly**. Turn **Enable alerts** off and back on to see the previous choices restored.
-- In **Schedule**, open **Time zone** with Space or Enter. Press Down to move from London to Tokyo, skipping Paris. The preview keeps London until you confirm with Enter or Space. Escape, Tab and clicking outside cancel the change.
+- In **Choices**, press Space to toggle **Email alerts**. Tab enters the **Delivery** segmented control once. Left and Right move the selection between **Daily** and **Instant**, skipping **Hourly**. Turn **Enable alerts** off and back on to see the previous choices restored.
+- In **Schedule**, open **Time zone** with Space or Enter. Press Down to move from London to Tokyo, skipping Paris. Page Up and Page Down move by one page while the list is open. The preview keeps London until you confirm with Enter or Space. Escape, Tab and clicking outside cancel the change.
 - In **Layers**, hover over or focus **Review changes** to see its tooltip. Press Escape to hide the tip, then open the dialog. Tab and Shift+Tab cycle between **Cancel** and **Save**. Escape returns focus to **Review changes**. Save shows a status message. Try **Show toast** twice, then **Dismiss toast**.
+
+Use `Ui::segmented_control` for a few short, mutually exclusive choices, `Ui::radio_group` for longer labels, and `Ui::select` for large option sets. The [interaction guide](docs/actions.md) shows how to share shortcut labels and handlers across a window, its menus and its command palette.
 
 All four templates use the Signal entry points and publish NBAX v5. Pair the Web build with the JavaScript host from the same SDK.
 

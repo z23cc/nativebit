@@ -415,3 +415,41 @@ test "a command can move focus away from the opener after palette dismissal" {
   assert_eq(focused, [(1U, true)])
   assert_true(f.is_focused(target))
 }
+
+///|
+test "palette keeps the active command by id on reorder and navigation reuses the search" {
+  let f = layered_fx()
+  let model = f.scope.signal(@widgets.CommandPaletteModel::closed())
+  let all = palette_items()
+  let source = f.scope.signal(all)
+  let ran : Array[UInt32] = []
+  let mut reads = 0
+  assert_true(
+    f.ui.command_palette(
+      f.scope,
+      50UL,
+      model,
+      () => {
+        reads = reads + 1
+        source.get()
+      },
+      id => ran.push(id),
+      visible_rows=2,
+    ),
+  )
+  f.frame()
+  model.set({ ..@widgets.CommandPaletteModel::closed(), open: true, })
+  f.frame()
+  let opened = reads
+  f.step_key(@engine.vk_down)
+  source.set([all[0], all[2], all[3], all[1]])
+  f.frame()
+  assert_eq((model.peek().active, model.peek().top), (3, 2))
+  let active = f.ax().filter(n => n.role == 20U && has(n.flags, ax_active))
+  assert_eq(active.map(n => n.label), ["Save File"])
+  f.step_key(@engine.vk_up)
+  f.step_key(@engine.vk_down)
+  f.step_key(@engine.vk_return)
+  assert_eq(ran, [2U])
+  assert_eq(reads, opened + 1)
+}

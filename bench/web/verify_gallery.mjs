@@ -149,6 +149,15 @@ async function verifyChoices(page, shot) {
     await assertSettled(page);
     assert.equal(await count(), before + Number(handled), String(target));
   };
+  const checkSegments = async () => {
+    const boxes = await Promise.all(radios.map(radio => radio.boundingBox()));
+    const first = boxes[0];
+    for (const [i, box] of boxes.entries()) {
+      assert(box && box.width > 0 && Math.abs(box.width - first.width) <= 1);
+      assert.equal(box.y, first.y);
+      if (i) assert(box.x >= boxes[i - 1].x + boxes[i - 1].width);
+    }
+  };
   const checkDependents = async (alerts, wantsEmail, wantsDesktop, radio) => {
     await checked(master, alerts);
     for (const target of dependents) await enabled(target, alerts && target !== hourly);
@@ -178,6 +187,7 @@ async function verifyChoices(page, shot) {
   await checkDependents(true, true, false, 2);
   await enabled(sound, false);
   await checked(sound, false);
+  await checkSegments();
   await shot("choices-light");
 
   await press("Tab", "Space");
@@ -255,6 +265,7 @@ async function verifyChoices(page, shot) {
   await selected(2);
   await press("Home");
   await selected(0);
+  await checkSegments();
   await shot("choices-wide");
 }
 

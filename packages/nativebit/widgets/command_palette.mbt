@@ -1,5 +1,5 @@
 ///|
-/// One command a palette offers. `id` is what the palette hands back when it runs.
+/// One command a palette offers. Use a unique, stable `id` even when the items reorder.
 #derive(Eq, Debug)
 pub(all) struct CommandItem {
   id : UInt32
@@ -128,14 +128,31 @@ pub fn filter_commands(
   items : Array[CommandItem],
   query : String,
 ) -> Array[CommandMatch] {
-  let q = trim_spaces(query)
+  rank_commands(items, trim_spaces(query), None)
+}
+
+///|
+fn rank_commands(
+  items : Array[CommandItem],
+  q : String,
+  candidates : Array[CommandMatch]?,
+) -> Array[CommandMatch] {
   if q.is_empty() {
     return items.mapi((i, it) => { index: i, id: it.id, score: 0, })
   }
   let q_raw = string_to_codepoints(q)
   let q_folded = q_raw.map(fold_ascii_cp)
   let out : Array[CommandMatch] = []
-  for i, it in items {
+  let count = match candidates {
+    Some(ms) => ms.length()
+    None => items.length()
+  }
+  for pos in 0..<count {
+    let i = match candidates {
+      Some(ms) => ms[pos].index
+      None => pos
+    }
+    let it = items[i]
     let title_score = fuzzy_match_codepoints(q_raw, q_folded, it.title).map(s => {
       s + 20
     })
@@ -258,12 +275,22 @@ pub fn command_palette_update(
       active: -1,
       top: 0,
     }
-    return (opened.at("", filter_commands(items, "").length(), rows), Idle)
+    return (opened.at("", items.length(), rows), Idle)
   }
   if !model.open {
     return (model, Idle)
   }
-  let matches = filter_commands(items, query)
+  palette_transition(model, ev, filter_commands(items, query), query, rows)
+}
+
+///|
+fn palette_transition(
+  model : CommandPaletteModel,
+  ev : CommandPaletteEvent,
+  matches : Array[CommandMatch],
+  query : String,
+  rows : Int32,
+) -> (CommandPaletteModel, CommandPaletteOutcome) {
   let total = matches.length()
   let m = model.at(query, total, rows)
   let moved = fn(
@@ -294,6 +321,39 @@ pub fn command_palette_update(
 }
 
 ///|
+/// With a longer prefix every subsequence match was also a match before.
+/// Re-score the survivors using their original indices for deterministic ties.
+fn palette_search(
+  scope : @signal.Scope,
+  source : @signal.Memo[Array[CommandItem]],
+  committed : @signal.Memo[String],
+) -> @signal.Memo[Array[CommandMatch]] {
+  let mut last_source : Array[CommandItem] = []
+  let mut last_query = ""
+  let mut last_matches : Array[CommandMatch] = []
+  scope.memo(() => {
+    let items = source.get()
+    let q = trim_spaces(committed.get())
+    let narrowed = physical_equal(items, last_source) &&
+      !last_query.is_empty() &&
+      q.has_prefix(last_query[:])
+    let result = rank_commands(
+      items,
+      q,
+      if narrowed {
+        Some(last_matches)
+      } else {
+        None
+      },
+    )
+    last_source = items
+    last_query = q
+    last_matches = result
+    result
+  })
+}
+
+///|
 /// The palette layer's margin inside the window.
 let palette_margin_pt : Float = 12.0
 
@@ -321,7 +381,8 @@ fn palette_chords() -> Array[(UInt32, CommandPaletteEvent)] {
 ///|
 /// A themed command palette keyed `key`: a modal panel named `title`, open while `model` says so.
 /// The caller opens it by dispatching `Open` through `command_palette_update` (or writing an open
-/// model) and owns `items`, a reactive read.
+/// model) and owns `items`, a reactive read. Keep ids unique and stable. While the query
+/// stays the same, reordering items preserves the active id if it is still present.
 ///
 /// Each opening starts a fresh query field that takes focus; focus returns to the opener when
 /// the palette closes. Typing filters the results (`filter_commands` over the committed text, so
@@ -343,14 +404,6 @@ pub fn Ui::command_palette(
   visible_rows~ : Int32 = 8,
 ) -> Bool {
   let rows = visible_rows.max(1)
-  // Replaced on every opening; read by `dispatch` outside the layer's own scope.
-  let query_buffer : Ref[@signal.TextBuffer?] = Ref(None)
-  let query = () => {
-    match query_buffer.val {
-      Some(b) => b.text()
-      None => ""
-    }
-  }
   // The results that fit the window now, at most `rows`: the window less the layer margins, the
   // panel's padding and border, the header, the field and the gaps between them.
   let fit = sc.signal(rows)
@@ -368,21 +421,6 @@ pub fn Ui::command_palette(
     let n = n.clamp(min=1, max=rows)
     fit.set_if_changed(n) |> ignore
     n
-  }
-  let dispatch = (ev : CommandPaletteEvent) => {
-    let (next, outcome) = command_palette_update(
-      model.peek(),
-      ev,
-      items(),
-      query(),
-      visible_rows=refit(),
-    )
-    model.set_if_changed(next) |> ignore
-    if outcome is Run(id) {
-      // After this input settles: the layer is gone and focus is back where the palette was
-      // opened, so `on_run` may move focus itself.
-      self.driver.push_app_input(sc, () => on_run(id)) |> ignore
-    }
   }
   let spec = @signal.LayerSpec::new(
     key,
@@ -402,33 +440,58 @@ pub fn Ui::command_palette(
       |> ignore
       refit() |> ignore
       let buffer = @signal.TextBuffer::new(s)
-      query_buffer.val = Some(buffer)
-      // The committed query, read so that every edit wakes the reader.
-      let committed = () => {
+      let committed = s.memo(() => {
         buffer.display() |> ignore
         buffer.text()
-      }
-      let matches = s.memo(() => {
-        let all = items()
-        filter_commands(all, committed()).map(m => all[m.index])
       })
+      let source = s.memo(() => items().copy())
+      let matches = palette_search(s, source, committed)
       let total = () => matches.get().length()
-      // A new committed query starts again from the first result, in the model itself, so going
-      // back to an earlier query does not bring its old cursor back. A composition commits
-      // nothing and moves nothing.
+      // Synchronize on input too: a source can change before the next effect flush.
+      let mut previous : Array[CommandMatch] = []
+      let reconcile = (ms : Array[CommandMatch], q : String, count : Int32) => {
+        let m = model.peek()
+        let mut next = m.at(q, ms.length(), count)
+        if m.query == q && !physical_equal(previous, ms) {
+          if previous.get(m.active) is Some(old) {
+            if ms.search_by(hit => hit.id == old.id) is Some(index) {
+              next = { ..m, active: index, }.at(q, ms.length(), count)
+            }
+          }
+        }
+        previous = ms
+        next
+      }
       s.effect(() => {
-        let q = committed()
-        let n = total()
+        let q = committed.get()
+        let ms = matches.get()
         s
         .graph()
         .untrack(() => {
-          let m = model.peek()
-          if m.open && m.query != q {
-            model.set(m.at(q, n, refit()))
+          if model.peek().open {
+            model.set_if_changed(reconcile(ms, q, refit())) |> ignore
           }
         })
       })
-      let view = () => model.get().at(committed(), total(), fit.get())
+      let dispatch = (ev : CommandPaletteEvent) => {
+        guard model.peek().open else { return }
+        let q = committed.peek()
+        let ms = matches.peek()
+        let count = refit()
+        let (next, outcome) = palette_transition(
+          reconcile(ms, q, count),
+          ev,
+          ms,
+          q,
+          count,
+        )
+        model.set_if_changed(next) |> ignore
+        if outcome is Run(id) {
+          // Restore focus before letting the command move it again.
+          self.driver.push_app_input(sc, () => on_run(id)) |> ignore
+        }
+      }
+      let view = () => model.get().at(committed.get(), total(), fit.get())
       let panel = self.add_box(s, mount, part_key(key, 0x50414C5F424F4459UL))
       panel.bind_layout(() => {
         let m = self.metrics.get()
@@ -524,7 +587,7 @@ pub fn Ui::command_palette(
             let ms = matches.get()
             let r = row()
             if r >= 0 && r < ms.length() {
-              Some(ms[r])
+              Some(source.get()[ms[r].index])
             } else {
               None
             }
@@ -628,6 +691,8 @@ pub fn Ui::command_palette(
         })
       }
     },
-    on_dismiss=reason => dispatch(Dismiss(reason)),
+    on_dismiss=_ => {
+      model.set_if_changed({ ..model.peek(), open: false, }) |> ignore
+    },
   )
 }

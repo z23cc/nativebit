@@ -399,3 +399,75 @@ test "Tab closes a list opened by AX when the select is the only stop" {
     assert_false(model.peek().open)
   }
 }
+
+///|
+fn select_window_cost(size : Int32) -> Int32 raise {
+  let f = fx()
+  let options = Array::makei(size, i => {
+    @widgets.SelectOption::new(
+      (i + 100).to_uint64(),
+      "Zone \{i}",
+      disabled=i == 4,
+    )
+  })
+  let selected = f.scope.signal(100UL)
+  let model = f.scope.signal(@widgets.SelectModel::closed())
+  let trigger = make_select(f, selected, model, options~, rows=4)
+  f.frame()
+  let baseline = f.scope.graph().live_subscriptions()
+  f.click(trigger)
+  f.frame()
+  let mounted = f.scope.graph().live_subscriptions()
+  let retained = f.scene().find_unique_by_key(opt_key(103UL))
+  assert_true(f.scene().is_valid(retained))
+  for _ in 0..<4 {
+    f.step_key(@engine.vk_down)
+  }
+  assert_eq((model.peek().active, model.peek().top), (5, 2))
+  assert_eq(f.scene().find_unique_by_key(opt_key(103UL)), retained)
+  f.step_key(@engine.vk_end)
+  assert_eq(model.peek().active, size - 1)
+  assert_eq(f.ax().filter(r => r.role == 20U).length(), 4)
+  assert_false(f.scene().is_valid(retained))
+  assert_eq(f.scope.graph().live_subscriptions(), mounted)
+  f.step_key(@engine.vk_return)
+  assert_eq(selected.peek(), (size + 99).to_uint64())
+  assert_eq(f.scope.graph().live_subscriptions(), baseline)
+  assert_true(f.is_focused(trigger))
+  mounted - baseline
+}
+
+///|
+test "Select subscriptions follow the viewport, keep overlapping rows and release on close" {
+  let small = select_window_cost(100)
+  assert_true(small > 0)
+  assert_eq(select_window_cost(10000), small)
+}
+
+///|
+test "Select pages only while open and skips disabled rows when entering a page" {
+  let f = fx()
+  let selected = f.scope.signal(31UL)
+  let model = f.scope.signal(@widgets.SelectModel::closed())
+  let options = [zones[0], zones[3], zones[1], zones[2]]
+  let trigger = make_select(f, selected, model, options~, rows=2)
+  let mut ancestor = 0
+  f.driver.on_keys(f.root, () => {
+    [(@engine.chord_key(0U, @engine.vk_page_down), () => ancestor += 1)]
+  })
+  |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  f.step_key(@engine.vk_page_down)
+  assert_eq(ancestor, 1)
+  f.step_key(@engine.vk_return)
+  f.step_key(@engine.vk_page_down)
+  assert_eq((model.peek().top, model.peek().active), (2, 3))
+  assert_eq(ancestor, 1)
+  assert_eq(selected.peek(), 31UL)
+  assert_true(f.is_focused(trigger))
+  f.step_key(@engine.vk_page_up)
+  assert_eq((model.peek().top, model.peek().active), (0, 1))
+  f.step_key(@engine.vk_return)
+  assert_eq(selected.peek(), 34UL)
+}

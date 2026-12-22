@@ -71,6 +71,8 @@ pub fn select_update(SelectModel, SelectEvent, Array[SelectOption], UInt64, visi
 
 pub fn select_window_top(Int32, Int32, Int32, Int32) -> Int32
 
+pub fn[A : Eq] shortcut_label(Array[Shortcut[A]], A) -> String
+
 pub fn slider_update(SliderModel, SliderEvent, min? : Double, max? : Double, step? : Double, page_steps? : Int32) -> (SliderModel, SliderOutcome)
 
 pub fn split_pane_update(SplitPaneModel, SplitPaneEvent, min_pt? : Float, max_pt~ : Float, step_pt? : Float, page_pt? : Float) -> (SplitPaneModel, SplitPaneOutcome)
@@ -367,6 +369,15 @@ pub(all) enum SelectOutcome {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct Shortcut[A] {
+  chord : UInt32
+  command : A
+  label : String
+}
+pub fn[A] Shortcut::bind(Self[A], (A) -> Unit) -> (UInt32, () -> Unit)
+pub fn[A] Shortcut::primary(UInt32, Char, A, shift? : Bool) -> Self[A]?
+
+#derive(Eq, @debug.Debug)
 pub(all) enum SliderEvent {
   DragStart(Double)
   DragMove(Double)
@@ -501,6 +512,7 @@ pub fn Ui::next_key(Self) -> UInt64
 pub fn Ui::progress(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Float) -> @signal.NodeHandle
 pub fn Ui::radio_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, direction? : @engine.FlexDirection, gap? : Float) -> @signal.NodeHandle
 pub fn Ui::row(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::segmented_control(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::set_metrics(Self, Metrics) -> Unit
 pub fn Ui::set_palette(Self, Palette) -> Unit

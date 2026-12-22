@@ -232,3 +232,46 @@ test "radio publishes group and choice roles with checked and focusable state" {
   assert_false(has_any(hourly.flags, ax_enabled | ax_press | ax_checked))
   assert_false(has(f.ax_by_key(21UL).flags, ax_checked))
 }
+
+///|
+test "segments fill one row, rove past disabled options and expose the selected radio" {
+  let f = fx()
+  let selected = f.scope.signal(21UL)
+  let enabled = f.scope.signal(true)
+  let group = f.ui.segmented_control(
+    f.scope,
+    f.root,
+    20UL,
+    "View",
+    [
+      @widgets.Choice::new(21UL, "Day"),
+      @widgets.Choice::new(22UL, "Week", disabled=true),
+      @widgets.Choice::new(23UL, "Month"),
+    ],
+    () => selected.get(),
+    k => selected.set(k),
+    enabled=() => enabled.get(),
+  )
+  f.frame()
+  let rect = (k : UInt64) => {
+    f.scene().abs_rect(f.scene().find_unique_by_key(k)).unwrap()
+  }
+  let first = rect(21UL)
+  let last = rect(23UL)
+  assert_true(first.w > 0.0 && first.x + first.w <= rect(22UL).x)
+  assert_eq((first.w, first.y), (last.w, last.y))
+  assert_eq(f.ax_of(group).role, 12U)
+  assert_eq(f.press(@engine.vk_tab), L4)
+  assert_true(f.on(21UL))
+  assert_eq(f.press(@engine.vk_right), L2_5)
+  assert_true(f.on(23UL))
+  assert_eq(selected.get(), 23UL)
+  assert_true(has(f.ax_by_key(23UL).flags, ax_checked | ax_enabled))
+  f.click_key(22UL)
+  assert_eq(selected.get(), 23UL)
+  enabled.set(false)
+  f.frame()
+  assert_false(has_any(f.ax_by_key(21UL).flags, ax_enabled | ax_press))
+  f.click_key(21UL)
+  assert_eq(selected.get(), 23UL)
+}

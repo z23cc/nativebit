@@ -434,18 +434,23 @@ fn Studio::editor_keys(self : Studio) -> Array[(UInt32, () -> Unit)] {
   guard self.documents.get(self.path) is Some(doc) else { return [] }
   let path = self.path
   let key = doc.key
-  let run = (msg : Msg) => () => self.send(FromEditor(key, msg))
+  let send = (msg : Msg) => self.send(FromEditor(key, msg))
+  let primary = (key : Char, msg : Msg) => {
+    @widgets.Shortcut::primary(@engine.mod_meta, key, msg).unwrap().bind(send)
+  }
   let keys = [
-    (@engine.chord_char(@engine.mod_meta, 's'), run(Save(path))),
-    (@engine.chord_char(@engine.mod_meta, 'w'), run(CloseBuffer(path))),
-    (@engine.chord_char(@engine.mod_meta, 'p'), run(OpenPicker)),
-    (@engine.chord_key(0U, @engine.vk_f6), run(NextBuffer)),
+    primary('s', Save(path)),
+    primary('w', CloseBuffer(path)),
+    primary('p', OpenPicker),
+    (@engine.chord_key(0U, @engine.vk_f6), () => send(NextBuffer)),
   ]
   if self.native_toolbar {
-    keys.push((@engine.chord_char(@engine.mod_meta, 'f'), run(ToggleFind)))
+    keys.push(primary('f', ToggleFind))
   }
   if self.find_open {
-    keys.push((@engine.chord_key(0U, @engine.vk_escape), run(ToggleFind)))
+    keys.push(
+      (@engine.chord_key(0U, @engine.vk_escape), () => send(ToggleFind)),
+    )
   }
   keys
 }

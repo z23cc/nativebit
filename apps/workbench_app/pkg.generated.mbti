@@ -2,7 +2,6 @@
 package "z23cc/nativebit_apps/workbench_app"
 
 import {
-  "moonbitlang/core/debug",
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host/menu_codec",
@@ -77,9 +76,9 @@ pub let wb_editor_initial_rows : Int32
 
 pub let wb_editor_key : UInt64
 
-pub fn wb_editor_shortcuts() -> Array[WbShortcut]
+pub fn wb_editor_shortcuts() -> Array[@widgets.Shortcut[UInt32]]
 
-pub fn wb_editor_shortcuts_for_mod(UInt32) -> Array[WbShortcut]
+pub fn wb_editor_shortcuts_for_mod(UInt32) -> Array[@widgets.Shortcut[UInt32]]
 
 pub fn wb_editor_text(String) -> String
 
@@ -137,9 +136,9 @@ pub let wb_row_h_pt : Double
 
 pub let wb_search_key : UInt64
 
-pub fn wb_shortcuts() -> Array[WbShortcut]
+pub fn wb_shortcuts() -> Array[@widgets.Shortcut[UInt32]]
 
-pub fn wb_shortcuts_for_mod(UInt32) -> Array[WbShortcut]
+pub fn wb_shortcuts_for_mod(UInt32) -> Array[@widgets.Shortcut[UInt32]]
 
 pub let wb_stream_append_id : UInt32
 
@@ -165,13 +164,6 @@ pub fn InspectorPanel::set_dark(Self, Bool) -> Unit
 pub fn InspectorPanel::show(Self, @engine.InspectorSnapshot?) -> Unit
 pub fn InspectorPanel::shown(Self) -> @engine.InspectorSnapshot?
 pub fn InspectorPanel::tab_rect(Self, Int32) -> @nativebit.Rect?
-
-#derive(Eq, @debug.Debug)
-pub(all) struct WbShortcut {
-  chord : UInt32
-  command : UInt32
-  label : String
-}
 
 pub struct Workbench {
   // private fields
@@ -232,5 +224,6 @@ pub fn Workbench::vl_selected(Self) -> Int32
 pub fn Workbench::work(Self) -> @signal_work.FrameWork
 
 // Type aliases
+pub type WbShortcut = @widgets.Shortcut[UInt32]
 
 // Traits

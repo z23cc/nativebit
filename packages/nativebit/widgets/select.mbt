@@ -11,6 +11,8 @@ fn select_chords(open : Bool) -> Array[(UInt32, SelectEvent)] {
     (@engine.chord_key(0U, @engine.vk_end), Edge(true)),
   ]
   if open {
+    b.push((@engine.chord_key(0U, @engine.vk_page_up), Page(-1)))
+    b.push((@engine.chord_key(0U, @engine.vk_page_down), Page(1)))
     b.push((@engine.chord_key(0U, @engine.vk_escape), Close))
     b.push((@engine.chord_key(0U, @engine.vk_space), Confirm))
   }
@@ -26,7 +28,7 @@ fn select_chords(open : Bool) -> Array[(UInt32, SelectEvent)] {
 /// Focus stays on the trigger while the list is open. Click toggles the list and Space opens a
 /// closed one; Return and, while open, Space confirm the active option (Return opens a closed list
 /// without committing); Tab, Shift+Tab and a press outside close it; Up/Down step, Home/End
-/// jump, and Esc closes, bound only while open. A list longer than `visible_rows` shows a window
+/// jump, PageUp/PageDown page an open list, and Esc closes it. A list longer than `visible_rows` shows a window
 /// that follows the active option, with ▴/▾ page buttons around it. `disabled` options are
 /// drawn but never active, picked or focusable. AX: the trigger is a combo box named `label`
 /// whose value is the selected option, the list a list box that belongs to it.
@@ -120,7 +122,7 @@ pub fn Ui::select(
       },
     ]
   })
-  let shown = () => {
+  let selected_label = sc.memo(() => {
     let k = selected()
     for opt in options {
       if opt.key == k {
@@ -128,7 +130,8 @@ pub fn Ui::select(
       }
     }
     ""
-  }
+  })
+  let shown = () => selected_label.get()
   let value_text = self.add_text(
     sc,
     trigger,
@@ -186,10 +189,10 @@ pub fn Ui::select(
         (entry.0, () => dispatch(ev))
       })
     },
-    // Holding an arrow, Home or End keeps stepping; Return, Space and Esc act once.
+    // Navigation keys may repeat; Return, Space and Esc act once.
     repeat=chord => {
       select_chords(true).any(entry => {
-        entry.0 == chord && entry.1 is (Step(_) | Edge(_))
+        entry.0 == chord && entry.1 is (Step(_) | Edge(_) | Page(_))
       })
     },
   )
@@ -299,112 +302,105 @@ pub fn Ui::select(
     self.driver.set_ax_role(list, Some(ListBox)) |> ignore
     self.driver.set_ax_label(list, label) |> ignore
     self.driver.set_ax_owner(list, Some(trigger)) |> ignore
-    for i, opt in options {
-      @signal.show_in(
-        panel_scope,
-        list,
-        () => {
-          let t = top()
-          i >= t && i < t + rows
-        },
-        row_scope => {
-          let item = self.new_box(
-            row_scope,
-            part_key(key, opt.key + 0x4F5054UL),
-          )
-          item.bind_layout(() => {
-            let m = self.metrics.get()
-            {
-              ..@engine.LayoutStyle::default().with_h(
-                Pt(Float::from_double(m.row_h_pt)),
-              ),
-              direction: Row,
-              align_items: Center,
-              flex_shrink: 0.0,
-              gap: m.padding_pt,
-              pad_l: m.padding_pt,
-              pad_r: m.padding_pt,
-            }
-          })
-          let is_selected = () => selected() == opt.key
-          let is_active = () => current() == i
-          item.bind_paint(() => {
-            let p = self.palette.get()
-            Some({
-              ..@engine.PaintStyle::default(),
-              bg: if is_active() && !opt.disabled {
-                p.bg_active
-              } else {
-                @nb.Color::transparent()
-              },
-              radius: @nb.Corners::all(4.0),
-            })
-          })
-          item.bind_style_deltas(() => {
-            if opt.disabled {
-              []
-            } else {
-              [
-                {
-                  mask: @engine.StateMask::hover(),
-                  patch: @engine.patch().bg(self.palette.get().bg_hover),
-                },
-              ]
-            }
-          })
-          item.bind_control_flags(() => {
-            if opt.disabled {
-              @engine.ctrl_disabled
-            } else {
-              0U
-            }
-          })
-          let text = self.add_text(
-            row_scope,
-            item,
-            0UL,
-            () => opt.label,
-            size=m => m.font_size_pt,
-            color=p => {
-              if opt.disabled {
-                p.text_disabled
-              } else {
-                p.text_primary
-              }
-            },
-            layout={
-              ..@engine.LayoutStyle::default(),
-              flex_grow: 1.0,
-              flex_shrink: 1.0,
-              overflow: Clip,
-            },
-          )
-          let mark = self.add_text(
-            row_scope,
-            item,
-            0UL,
-            () => if is_selected() { "✓" } else { "" },
-            size=m => m.font_size_pt,
-            color=p => if opt.disabled { p.text_disabled } else { p.accent },
-            layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
-          )
-          self.driver.set_ax_hidden(text, true) |> ignore
-          self.driver.set_ax_hidden(mark, true) |> ignore
-          if !opt.disabled {
-            self.driver.on_action(item, () => dispatch(Pick(opt.key))) |> ignore
+    // Options are fixed for this mount. Only the visible indices own row scopes.
+    let first = panel_scope.memo(top)
+    @signal.for_each_in(
+      panel_scope,
+      list,
+      () => {
+        let start = first.get()
+        Array::makei(rows.min(n - start), offset => (start + offset).to_uint64())
+      },
+      (row_scope, index) => {
+        let i = index.to_int()
+        let opt = options[i]
+        let item = self.new_box(row_scope, part_key(key, opt.key + 0x4F5054UL))
+        item.bind_layout(() => {
+          let m = self.metrics.get()
+          {
+            ..@engine.LayoutStyle::default().with_h(
+              Pt(Float::from_double(m.row_h_pt)),
+            ),
+            direction: Row,
+            align_items: Center,
+            flex_shrink: 0.0,
+            gap: m.padding_pt,
+            pad_l: m.padding_pt,
+            pad_r: m.padding_pt,
           }
-          self.driver.set_ax_label(item, opt.label) |> ignore
-          row_scope.effect(() => {
-            self.driver.set_ax_role(
-              item,
-              Some(ListOption(is_selected(), is_active())),
-            )
-            |> ignore
+        })
+        let is_selected = () => selected() == opt.key
+        let is_active = () => current() == i
+        item.bind_paint(() => {
+          let p = self.palette.get()
+          Some({
+            ..@engine.PaintStyle::default(),
+            bg: if is_active() && !opt.disabled {
+              p.bg_active
+            } else {
+              @nb.Color::transparent()
+            },
+            radius: @nb.Corners::all(4.0),
           })
-          item
-        },
-      )
-    }
+        })
+        item.bind_style_deltas(() => {
+          if opt.disabled {
+            []
+          } else {
+            [
+              {
+                mask: @engine.StateMask::hover(),
+                patch: @engine.patch().bg(self.palette.get().bg_hover),
+              },
+            ]
+          }
+        })
+        item.bind_control_flags(() => {
+          if opt.disabled {
+            @engine.ctrl_disabled
+          } else {
+            0U
+          }
+        })
+        let text = self.add_text(
+          row_scope,
+          item,
+          0UL,
+          () => opt.label,
+          size=m => m.font_size_pt,
+          color=p => if opt.disabled { p.text_disabled } else { p.text_primary },
+          layout={
+            ..@engine.LayoutStyle::default(),
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            overflow: Clip,
+          },
+        )
+        let mark = self.add_text(
+          row_scope,
+          item,
+          0UL,
+          () => if is_selected() { "✓" } else { "" },
+          size=m => m.font_size_pt,
+          color=p => if opt.disabled { p.text_disabled } else { p.accent },
+          layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
+        )
+        self.driver.set_ax_hidden(text, true) |> ignore
+        self.driver.set_ax_hidden(mark, true) |> ignore
+        if !opt.disabled {
+          self.driver.on_action(item, () => dispatch(Pick(opt.key))) |> ignore
+        }
+        self.driver.set_ax_label(item, opt.label) |> ignore
+        row_scope.effect(() => {
+          self.driver.set_ax_role(
+            item,
+            Some(ListOption(is_selected(), is_active())),
+          )
+          |> ignore
+        })
+        item
+      },
+    )
     if n > rows {
       pager(false)
     }

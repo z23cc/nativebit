@@ -296,7 +296,10 @@ fn Workbench::action_button(
   let s = self.st()
   // A keyed button survives a compact <-> wide switch, so it reads the width live.
   let compact = () => s.geometry(self.unified_titlebar).compact
-  let palette_key = wb_shortcut_label(self.shortcuts(), wb_cmd_open_palette)
+  let palette_key = @widgets.shortcut_label(
+    self.shortcuts(),
+    wb_cmd_open_palette,
+  )
   let (label, accent, run) : (() -> String, () -> Bool, () -> Unit) = if key ==
     wb_menu_anchor_key {
     (
@@ -358,7 +361,10 @@ fn Workbench::build_titlebar(
 ) -> Unit {
   let s = self.st()
   let unified = self.unified_titlebar
-  let palette_key = wb_shortcut_label(self.shortcuts(), wb_cmd_open_palette)
+  let palette_key = @widgets.shortcut_label(
+    self.shortcuts(),
+    wb_cmd_open_palette,
+  )
   let bar = self.new_box(
     sc,
     root,
@@ -997,7 +1003,10 @@ fn Workbench::build_editor_pane(
   let s = self.st()
   let unified = self.unified_titlebar
   let d = self.driver()
-  let palette_key = wb_shortcut_label(self.shortcuts(), wb_cmd_open_palette)
+  let palette_key = @widgets.shortcut_label(
+    self.shortcuts(),
+    wb_cmd_open_palette,
+  )
   let search_card = self.new_box(
     sc,
     pane,
@@ -1085,7 +1094,7 @@ fn Workbench::build_editor_pane(
     style
   }
   let editor_keys = wb_editor_shortcuts_for_mod(self.primary_mod).map(k => {
-    (k.chord, () => self.execute(k.command))
+    k.bind(cmd => self.execute(cmd))
   })
   let (outer, field) = d
     .mount_code_field(
@@ -1203,7 +1212,7 @@ fn Workbench::build_surface_pane(
 ) -> Unit {
   let s = self.st()
   let unified = self.unified_titlebar
-  let surface_key = wb_shortcut_label(
+  let surface_key = @widgets.shortcut_label(
     self.shortcuts(),
     wb_cmd_toggle_surface_demo,
   )
@@ -1654,7 +1663,7 @@ fn Workbench::build(
     ),
   ]
   d.on_keys(root, () => {
-    let out = shortcuts.map(k => (k.chord, () => self.execute(k.command)))
+    let out = shortcuts.map(k => k.bind(cmd => self.execute(cmd)))
     out.append(extra)
     out
   })

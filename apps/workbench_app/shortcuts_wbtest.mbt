@@ -24,3 +24,19 @@ test "workbench shortcuts and hints use the host primary modifier" {
     )
   }
 }
+
+///|
+test "a remapped shortcut drives the same menu, palette and handler" {
+  let jump = @widgets.Shortcut::primary(@engine.mod_ctrl, 'j', wb_cmd_jump_mid).unwrap()
+  let menu = wb_menu_with_shortcuts(wb_menu_nav_id, [jump])
+  let palette = wb_commands_with_shortcuts([jump])
+  let mut command = 0U
+  let (chord, run) = jump.bind(id => command = id)
+  assert_eq(chord, @engine.chord_char(@engine.mod_ctrl, 'j'))
+  run()
+  assert_eq(command, wb_cmd_jump_mid)
+  assert_eq(palette[2].id, command)
+  assert_eq(menu[1].shortcut_label, "Ctrl+J")
+  assert_eq(palette[2].shortcut_label, menu[1].shortcut_label)
+  assert_eq(menu[0].shortcut_label, "")
+}

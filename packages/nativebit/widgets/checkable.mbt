@@ -11,7 +11,7 @@ let switch_track_h_pt : Float = 20.0
 let switch_knob_pt : Float = 14.0
 
 ///|
-/// One choice of a radio group or of tabs. `key` must be non-zero and unique within the group.
+/// One choice of a radio group, segmented control or tabs. `key` must be non-zero and unique within the group.
 #derive(Eq, Debug)
 pub struct Choice {
   key : UInt64
@@ -65,6 +65,7 @@ fn Ui::check_label(
   label : String,
   enabled : () -> Bool,
   grow~ : Bool = false,
+  solid~ : () -> Bool = () => false,
 ) -> @signal.NodeHandle {
   let node = self.add_text(
     sc,
@@ -72,7 +73,15 @@ fn Ui::check_label(
     key,
     () => label,
     size=m => m.font_size_pt,
-    color=p => if enabled() { p.text_primary } else { p.text_disabled },
+    color=p => {
+      if solid() {
+        p.control_style(Solid, disabled=!enabled()).foreground
+      } else if enabled() {
+        p.text_primary
+      } else {
+        p.text_disabled
+      }
+    },
     layout={
       ..@engine.LayoutStyle::default(),
       flex_shrink: 1.0,
@@ -285,20 +294,11 @@ pub fn Ui::radio_group(
     direction,
     gap,
   })
-  self.scene().set_focus_group(group.id(), @engine.focus_group_roving_both)
-  |> ignore
-  group.bind_control_flags(() => {
-    if enabled() {
-      0U
-    } else {
-      @engine.ctrl_disabled
-    }
-  })
-  self.driver.set_ax_role(group, Some(RadioGroup)) |> ignore
-  self.driver.set_ax_label(group, label) |> ignore
-  for choice in choices {
-    let item_on = () => enabled() && !choice.disabled
-    let is_selected = () => selected() == choice.key
+  self.bind_choices(sc, group, label, choices, selected, on_select, enabled, (
+    choice,
+    item_on,
+    is_selected,
+  ) => {
     let row = self.check_row(sc, group, choice.key, item_on)
     self.indicator(
       sc,
@@ -316,6 +316,110 @@ pub fn Ui::radio_group(
       item_on,
     )
     |> ignore
+    row
+  })
+}
+
+///|
+/// A horizontal single-choice group. Each segment gets an equal share of the
+/// available width. Supply short labels and stable non-zero keys as for radio_group.
+pub fn Ui::segmented_control(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  choices : Array[Choice],
+  selected : () -> UInt64,
+  on_select : (UInt64) -> Unit,
+  enabled~ : () -> Bool = always,
+) -> @signal.NodeHandle {
+  let group = self.add_box(sc, parent, key)
+  group.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_h(
+      Pt(self.metrics.get().control_h() + 6.0),
+    ),
+    direction: Row,
+    flex_shrink: 0.0,
+    gap: 2.0,
+    pad_l: 3.0,
+    pad_r: 3.0,
+    pad_t: 3.0,
+    pad_b: 3.0,
+  })
+  group.bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      bg: self.palette.get().bg_input,
+      radius: @nb.Corners::all(self.metrics.get().radius_pt + 3.0),
+    })
+  })
+  self.bind_choices(sc, group, label, choices, selected, on_select, enabled, (
+    choice,
+    item_on,
+    is_selected,
+  ) => {
+    let row = self.add_box(sc, group, choice.key, layout={
+      ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
+      direction: Row,
+      align_items: Center,
+      justify_content: Center,
+      flex_grow: 1.0,
+    })
+    let style = () => {
+      self.palette
+      .get()
+      .control_style(
+        if is_selected() {
+          Solid
+        } else {
+          Ghost
+        },
+        disabled=!item_on(),
+      )
+    }
+    row.bind_paint(() => Some(style().paint(self.metrics.get().radius_pt)))
+    row.bind_style_deltas(() => style().deltas(0.0))
+    self.check_label(
+      sc,
+      row,
+      part_key(choice.key, 0x4C41424CUL),
+      choice.label,
+      item_on,
+      solid=is_selected,
+    )
+    |> ignore
+    row
+  })
+}
+
+///|
+fn Ui::bind_choices(
+  self : Ui,
+  sc : @signal.Scope,
+  group : @signal.NodeHandle,
+  label : String,
+  choices : Array[Choice],
+  selected : () -> UInt64,
+  on_select : (UInt64) -> Unit,
+  enabled : () -> Bool,
+  build : (Choice, () -> Bool, () -> Bool) -> @signal.NodeHandle,
+) -> @signal.NodeHandle {
+  self.scene().set_focus_group(group.id(), @engine.focus_group_roving_both)
+  |> ignore
+  group.bind_control_flags(() => {
+    if enabled() {
+      0U
+    } else {
+      @engine.ctrl_disabled
+    }
+  })
+  self.driver.set_ax_role(group, Some(RadioGroup)) |> ignore
+  self.driver.set_ax_label(group, label) |> ignore
+  for choice in choices {
+    let item_on = () => enabled() && !choice.disabled
+    let is_selected = () => selected() == choice.key
+    let row = build(choice, item_on, is_selected)
     row.bind_control_flags(() => {
       control_flags(
         item_on(),

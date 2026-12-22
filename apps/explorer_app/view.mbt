@@ -362,33 +362,31 @@ fn View::body(
     overflow: Clip,
   })
   self.label(sc, side, () => "FILES", 12.0, muted_text) |> ignore
-  // The tree lays out at the sidebar's width, so the rows it publishes (and
-  // their AX bounds) end where the sidebar does: a new width remounts it.
-  let tree_key = sc.memo(() => {
-    let s = self.state()
-    (s.tree_reset << 32) | s.sidebar.reinterpret_as_uint().to_uint64()
-  })
+  // Only a new file set resets keyboard navigation. Resizing keeps row identity.
   self.keyed(
     sc,
     side,
-    () => tree_key.get(),
+    () => @widgets.part_key(199UL, self.state().tree_reset),
     (tsc, holder, _) => {
-      self.ui.tree(
+      let files = tsc.memo(() => items(self.state()))
+      // Reserve the two insets, the section label and its gap.
+      let height = () => (self.frame.get().body_h - 56.0).to_double()
+      let tree = self.ui.tree_view(
         tsc,
         holder,
         199UL,
         "Files",
-        () => items(self.state()),
+        () => files.get(),
         () => file_key(self.state().current),
+        viewport_h=height(),
         on_select=k => self.send(TreeSelect(k)),
         on_expand=_ => self.send(TreeExpanded(true)),
         on_collapse=_ => self.send(TreeExpanded(false)),
-        width_pt=self.st.state.peek().sidebar - 16.0,
       )
-      |> ignore
+      tsc.effect(() => tree.set_viewport_h(height()) |> ignore)
     },
     layout=() => {
-      ..@engine.LayoutStyle::default(),
+      ..@engine.LayoutStyle::default().with_w(Pt(self.state().sidebar - 16.0)),
       direction: Column,
       overflow: Clip,
     },
@@ -775,22 +773,28 @@ fn View::table(
 ) -> Unit {
   let ui = self.ui
   let d = ui.driver
-  let columns = [@widgets.DataGridColumn::new(1UL, "Line", width_pt=74.0)]
+  let columns = [
+    @widgets.DataGridColumn::new(1UL, "Line", width_pt=74.0, sortable=true),
+  ]
   if matches {
-    columns.push(@widgets.DataGridColumn::new(2UL, "File", width_pt=164.0))
+    columns.push(
+      @widgets.DataGridColumn::new(2UL, "File", width_pt=164.0, sortable=true),
+    )
   }
-  columns.push(@widgets.DataGridColumn::new(3UL, "Text"))
-  let widths = sc.memo(() => {
-    let right = self.frame.get().right
-    let cols = columns.map(c => {
-      if c.id == 2UL && right < 440.0 {
-        { ..c, width_pt: 96.0, }
+  columns.push(@widgets.DataGridColumn::new(3UL, "Text", sortable=true))
+  let layout = @widgets.DataGridLayout::new(
+    sc,
+    columns,
+    () => self.frame.get().right,
+    column_width=id => {
+      if id == 2UL && self.frame.get().right < 440.0 {
+        Some(96.0)
       } else {
-        c
+        None
       }
-    })
-    @widgets.data_grid_column_widths(cols, right)
-  })
+    },
+  )
+  let widths = layout.widths
   let grid = self.boxed(
     sc,
     content,
@@ -801,96 +805,16 @@ fn View::table(
     },
     key=table_key,
   )
-  let header = self.boxed(sc, grid, () => {
-    ..@engine.LayoutStyle::default().with_w(Pt(self.frame.get().right)),
-    direction: Row,
-    flex_shrink: 0.0,
-    overflow: Clip,
-  })
-  header.bind_paint(() => {
-    Some({ ..@engine.PaintStyle::default(), bg: ui.palette.get().bg_elevated, })
-  })
-  let sortable = () => self.state().batch is None
-  for i, col in columns {
-    let cell = self.boxed(
-      sc,
-      header,
-      () => {
-        ..@engine.LayoutStyle::default()
-        .with_w(Pt(widths.get()[i]))
-        .with_h(Pt(Float::from_double(line_pitch))),
-        direction: Row,
-        align_items: Center,
-        flex_shrink: 0.0,
-        overflow: Clip,
-        pad_l: 8.0,
-        pad_r: 8.0,
-      },
-      key=@widgets.data_grid_header_key(table_key, col.id),
-    )
-    let dir = () => {
-      match self.state().grid.sort {
-        Some(s) if s.column == col.id => Some(s.dir)
-        _ => None
-      }
-    }
-    let text = ui.text(
-      sc,
-      cell,
-      () => {
-        match dir() {
-          Some(Ascending) => col.title + " ↑"
-          Some(Descending) => col.title + " ↓"
-          None => col.title
-        }
-      },
-      size=12.0,
-      color=p => if dir() is Some(_) { p.text_primary } else { p.text_muted },
-      layout={ ..@engine.LayoutStyle::default(), overflow: Clip, },
-    )
-    let toggle = () => if sortable() { self.send(Table(ToggleSort(col.id))) }
-    cell.bind_control_flags(() => {
-      if sortable() {
-        @engine.ctrl_focusable
-      } else {
-        @engine.ctrl_disabled
-      }
-    })
-    cell.bind_style_deltas(() => {
-      let p = ui.palette.get()
-      [
-        {
-          mask: @engine.StateMask::focus_visible(),
-          patch: @engine.patch().outline(2.0, p.focus_ring, offset_pt=0.0),
-        },
-        {
-          mask: @engine.StateMask::active(),
-          patch: @engine.patch().bg(p.bg_active),
-        },
-        {
-          mask: @engine.StateMask::hover(),
-          patch: @engine.patch().bg(p.bg_hover),
-        },
-      ]
-    })
-    d.on_action(cell, toggle, keys=() => {
-      [(@engine.chord_key(0U, @engine.vk_return), toggle)]
-    })
-    |> ignore
-    d.set_ax_role(cell, Some(Button)) |> ignore
-    d.set_ax_hidden(text, true) |> ignore
-    sc.effect(() => {
-      d.set_ax_label(
-        cell,
-        match dir() {
-          Some(Ascending) => col.title + ", sorted ascending"
-          Some(Descending) => col.title + ", sorted descending"
-          None => col.title
-        },
-      )
-      |> ignore
-    })
-  }
+  ui.data_grid_header(
+    sc,
+    grid,
+    table_key,
+    layout,
+    () => self.state().grid.sort,
+    id => self.send(Table(ToggleSort(id))),
+    enabled=() => self.state().batch is None,
+  )
+  |> ignore
   ui.divider(sc, grid) |> ignore
   let rows = self.rows
   let total = () => rows.get().0.length()

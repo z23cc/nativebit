@@ -18,9 +18,39 @@
 
 [Ui::select](../packages/nativebit/widgets/select.mbt) 通过稳定键读取和提交选项。命令搜索使用[命令面板](actions.md)，过滤和高亮行为可对照[测试](../packages/nativebit/widgets/command_palette_test.mbt)。
 
+当用户需要输入关键词时，改用 [Ui::combo_box](../packages/nativebit/widgets/combo_box.mbt)。它要求分层根节点。触发器显示已选值，打开后焦点进入浮层中的独立搜索框。输入法组字期间保留当前结果。使用上下键或翻页按钮浏览，回车确认，Escape 或 Tab 取消并返回触发器。只有确认后才会调用 `on_pick`。
+
+```moonbit
+let city = sc.signal(1UL)
+let model = sc.signal(@widgets.SelectModel::closed())
+let cities = [
+  @widgets.SelectOption::new(1UL, "London"),
+  @widgets.SelectOption::new(2UL, "Tokyo"),
+  @widgets.SelectOption::new(3UL, "Sydney"),
+]
+ui.combo_box(
+  sc, parent, 90UL, "City", () => cities, () => city.get(),
+  key => city.set(key), model, search_label="Find a city",
+) |> ignore
+```
+
+## 虚拟表格
+
+[Ui::data_grid](../packages/nativebit/widgets/data_grid.mbt) 把表头和可见行放在同一个横向滚动区内。列 ID 和顺序在创建时确定。用 `width` 和 `height` 读取当前视口尺寸，`column_width` 按列 ID 返回覆盖宽度。返回 `None` 恢复该列的初始宽度，非正值表示与其他弹性列均分剩余宽度。Home 和 End 移到首尾，Page Up 和 Page Down 按当前可见高度翻页。
+
+把 `cursor` 和 `selection` 分别绑定到两个 `Signal[UInt64?]`，保存活动行和已选行的稳定键。排序和过滤后，`row_key` 与 `index_of` 必须对应同一份数据。过滤掉当前行时保留键，清空选择时写入 `None`。需要自定义行内容和滚动行为时，可像 [Explorer](../apps/explorer_app/view.mbt) 一样复用 `DataGridLayout` 和 `Ui::data_grid_header`。
+
+## 文件树
+
+小型目录可用 [Ui::tree](../packages/nativebit/widgets/tree.mbt)。大目录用 `Ui::tree_view` 并传入 `viewport_h`，窗口变化时用返回值的 `set_viewport_h` 更新可见高度。预先按父节点在前的顺序排列 `TreeItem`，为每项分配非零唯一键。应用负责更新展开状态与选中键。若子项按需加载，可在 `on_expand` 中读取并插入它们。对大量数据，在传入控件前缓存列表，避免每次读取都重新生成。
+
+方向键和翻页跳过禁用项。收起分支时，焦点跟随可见祖先。无障碍树以列表和选项表示各行，分支按钮名称包含展开或折叠操作。当前 NBAX 不传递树的层级。
+
 ## 弹层与菜单
 
 [菜单](../packages/nativebit/widgets/menu.mbt)通过命令编号回调应用。[浮层](../packages/nativebit/widgets/overlays.mbt)负责弹出内容。关闭弹层后应检查焦点是否返回触发控件。
+
+[Ui::popover](../packages/nativebit/widgets/popover.mbt) 将非模态面板锚定到带唯一键的触发控件。由应用保存打开状态，在 `on_dismiss` 中将它设为 `false`。默认情况下，Escape、点击外部或锚点消失都会请求关闭。面板内容使用 `build` 提供的作用域，关闭时释放。用 `label` 为面板命名。可在宽屏 Gallery 的 Layers 页打开 Preview message，检查焦点进入、选择消息与取消。
 
 ## 验证
 

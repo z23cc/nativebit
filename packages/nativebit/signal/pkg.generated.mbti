@@ -41,6 +41,7 @@ pub(all) enum AxRole {
   Row
   Menu
   MenuItem
+  Dialog
   CheckBox(Bool)
   RadioGroup
   RadioButton(Bool)

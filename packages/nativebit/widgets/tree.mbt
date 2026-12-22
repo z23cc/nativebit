@@ -83,13 +83,15 @@ pub(all) enum TreeOutcome {
 }
 
 ///|
-/// Normalized view of the items: clamped depths, the visible row indices in order, and each
-/// item's visible position (-1 when hidden under a collapsed ancestor).
+/// Normalized view of the items: clamped depths, the visible row indices in order, each item's
+/// visible position (-1 when hidden under a collapsed ancestor), and the first item index for
+/// each non-zero key for O(1) lookups.
 #derive(Eq)
 priv struct TreeLayout {
   depths : Array[Int32]
   visible : Array[Int32]
   pos : Array[Int32]
+  index_by_key : Map[UInt64, Int32]
 }
 
 ///|
@@ -98,10 +100,14 @@ fn tree_layout(items : Array[TreeItem]) -> TreeLayout {
   let depths : Array[Int32] = Array::make(n, 0)
   let pos : Array[Int32] = Array::make(n, -1)
   let visible : Array[Int32] = []
+  let index_by_key : Map[UInt64, Int32] = Map([])
   let mut prev = -1
   // Depth of the shallowest visible collapsed row whose subtree is being skipped (-1 = none).
   let mut hide = -1
   for i, item in items {
+    if item.key != 0UL && !index_by_key.contains(item.key) {
+      index_by_key[item.key] = i
+    }
     let d = if item.depth < 0 {
       0
     } else if item.depth > prev + 1 {
@@ -121,7 +127,7 @@ fn tree_layout(items : Array[TreeItem]) -> TreeLayout {
       hide = d
     }
   }
-  { depths, visible, pos, }
+  { depths, visible, pos, index_by_key, }
 }
 
 ///|
@@ -130,16 +136,11 @@ fn tree_enabled(items : Array[TreeItem], i : Int32) -> Bool {
 }
 
 ///|
-fn tree_find(items : Array[TreeItem], key : UInt64) -> Int32 {
+fn tree_find_in(layout : TreeLayout, key : UInt64) -> Int32 {
   if key == 0UL {
     return -1
   }
-  for i, item in items {
-    if item.key == key {
-      return i
-    }
-  }
-  -1
+  layout.index_by_key.get(key).unwrap_or(-1)
 }
 
 ///|
@@ -164,14 +165,14 @@ fn tree_active(
   active : UInt64,
   selected : UInt64,
 ) -> Int32 {
-  let mut i = tree_find(items, active)
+  let mut i = tree_find_in(layout, active)
   while i >= 0 && layout.pos[i] < 0 {
     i = tree_parent(layout, i)
   }
   if tree_enabled(items, i) {
     return i
   }
-  let s = tree_find(items, selected)
+  let s = tree_find_in(layout, selected)
   if s >= 0 && layout.pos[s] >= 0 && tree_enabled(items, s) {
     s
   } else {
@@ -275,7 +276,17 @@ pub fn tree_update(
   items : Array[TreeItem],
   selected : UInt64,
 ) -> (TreeModel, TreeOutcome) {
-  let layout = tree_layout(items)
+  tree_update_with_layout(model, event, items, tree_layout(items), selected)
+}
+
+///|
+fn tree_update_with_layout(
+  model : TreeModel,
+  event : TreeEvent,
+  items : Array[TreeItem],
+  layout : TreeLayout,
+  selected : UInt64,
+) -> (TreeModel, TreeOutcome) {
   let cur = tree_active(items, layout, model.active, selected)
   let cur_pos = if cur >= 0 { layout.pos[cur] } else { -1 }
   let stay : (TreeModel, TreeOutcome) = (tree_focus(items, cur), Idle)
@@ -308,26 +319,17 @@ pub fn tree_update(
           Leaf => stay
           Expanded => {
             let d = layout.depths[cur]
-            let mut end = cur + 1
-            while end < items.length() && layout.depths[end] > d {
-              end = end + 1
-            }
-            // Visible descendants occupy the positions right after `cur`.
-            let last_pos = if end > cur + 1 {
-              let mut p = -1
-              for j = cur + 1; j < end; j = j + 1 {
-                if layout.pos[j] >= 0 {
-                  p = layout.pos[j]
-                }
+            // Stop at the first enabled visible descendant or the next sibling.
+            let mut child = -1
+            for pos = cur_pos + 1; pos < layout.visible.length(); pos = pos + 1 {
+              let i = layout.visible[pos]
+              if layout.depths[i] <= d {
+                break
               }
-              p
-            } else {
-              -1
-            }
-            let child = if last_pos >= 0 {
-              tree_scan(items, layout, cur_pos + 1, last_pos + 1, false)
-            } else {
-              -1
+              if tree_enabled(items, i) {
+                child = i
+                break
+              }
             }
             if child >= 0 {
               (tree_focus(items, child), Idle)
@@ -354,7 +356,7 @@ pub fn tree_update(
         }
       }
     Click(key) => {
-      let i = tree_find(items, key)
+      let i = tree_find_in(layout, key)
       if i >= 0 && layout.pos[i] >= 0 && tree_enabled(items, i) {
         tree_select(items, i)
       } else {
@@ -362,7 +364,7 @@ pub fn tree_update(
       }
     }
     Toggle(key) => {
-      let i = tree_find(items, key)
+      let i = tree_find_in(layout, key)
       if i >= 0 &&
         layout.pos[i] >= 0 &&
         tree_enabled(items, i) &&
@@ -412,20 +414,21 @@ pub fn Ui::tree(
   let active : @signal.Signal[UInt64] = sc.signal(initial_active)
   let layout = sc.memo(() => tree_layout(items()))
   // The effective active row, as an item index, or -1.
-  let current = () => {
+  let current = sc.memo(() => {
     if !enabled() {
       -1
     } else {
       tree_active(items(), layout.get(), active.get(), selected())
     }
-  }
+  })
   let dispatch = (event : TreeEvent) => {
     guard enabled() else { return }
     let its = items()
-    let (model, outcome) = tree_update(
+    let (model, outcome) = tree_update_with_layout(
       { active: active.peek(), },
       event,
       its,
+      layout.get(),
       selected(),
     )
     active.set_if_changed(model.active) |> ignore
@@ -447,36 +450,9 @@ pub fn Ui::tree(
     pad_t: 4.0,
     pad_b: 4.0,
   })
-  root.bind_paint(() => {
-    let p = self.palette.get()
-    Some({
-      ..@engine.PaintStyle::default(),
-      bg: p.bg_surface,
-      border_color: p.border,
-      radius: @nb.Corners::all(self.metrics.get().radius_pt),
-    })
-  })
-  root.bind_control_flags(() => control_flags(enabled(), 0U))
-  root.bind_style_deltas(() => {
-    if enabled() {
-      [
-        {
-          mask: @engine.StateMask::focus_visible(),
-          patch: @engine.patch().outline(
-            2.0,
-            self.palette.get().focus_ring,
-            offset_pt=2.0,
-          ),
-        },
-      ]
-    } else {
-      []
-    }
-  })
-  self.driver.set_ax_role(root, Some(ListBox)) |> ignore
-  self.driver.set_ax_label(root, label) |> ignore
+  self.bind_tree_root(root, label, enabled, 0U)
   let position = () => {
-    let i = current()
+    let i = current.get()
     if i >= 0 {
       layout.get().pos[i]
     } else {
@@ -529,238 +505,520 @@ pub fn Ui::tree(
   }
   // The item index a row key stands for right now, or -1 while the row is leaving.
   let index_of = (k : UInt64) => {
-    let its = items()
-    for i in layout.get().visible {
-      if tree_row_key(its[i], i) == k {
-        return i
+    let lay = layout.get()
+    let i = tree_find_in(lay, k)
+    if i >= 0 && lay.pos[i] >= 0 {
+      return i
+    }
+    if (k & 0x8000_0000_0000_0000UL) != 0UL {
+      let its = items()
+      let idx = (k & 0xFFFF_FFFFUL).to_int()
+      if idx >= 0 &&
+        idx < its.length() &&
+        lay.pos[idx] >= 0 &&
+        its[idx].key == 0UL {
+        return idx
       }
     }
     -1
   }
+  let rows : TreeRows = {
+    items,
+    layout,
+    current,
+    selected,
+    enabled,
+    indent_pt,
+    dispatch,
+  }
   @signal.for_each_in(sc, root, visible_keys, (row_scope, k) => {
     let row = self.new_box(row_scope, part_key(key, k))
-    // Reads of a row that is leaving fall back to a harmless default.
-    let item = () => {
-      let i = index_of(k)
-      let its = items()
-      if i >= 0 && i < its.length() {
-        Some((i, its[i]))
-      } else {
-        None
-      }
-    }
-    let on = () => {
-      enabled() &&
-      (
-        (item() is Some((i, it)) && tree_enabled(items(), i) && it.key != 0UL) ||
-        false
-      )
-    }
-    let is_selected = () => {
-      match item() {
-        Some((_, it)) => it.key != 0UL && it.key == selected()
-        None => false
-      }
-    }
-    let is_active = () => {
-      match item() {
-        Some((i, _)) => i == current()
-        None => false
-      }
-    }
-    row.bind_layout(() => {
-      let m = self.metrics.get()
-      {
-        ..@engine.LayoutStyle::default().with_h(
-          Pt(Float::from_double(m.row_h_pt)),
-        ),
-        direction: Row,
-        align_items: Center,
-        flex_shrink: 0.0,
-        border_width: 1.0,
-        gap: m.padding_pt * 0.5,
-        pad_l: m.padding_pt * 0.5,
-        pad_r: m.padding_pt * 0.5,
-      }
-    })
-    row.bind_paint(() => {
-      let p = self.palette.get()
-      Some({
-        ..@engine.PaintStyle::default(),
-        bg: if is_selected() {
-          p.bg_selected
-        } else {
-          @nb.Color::transparent()
-        },
-        border_color: if is_active() && on() {
-          p.focus_ring
-        } else {
-          @nb.Color::transparent()
-        },
-        radius: @nb.Corners::all(4.0),
-      })
-    })
-    row.bind_style_deltas(() => {
-      if on() {
-        [
-          {
-            mask: @engine.StateMask::hover(),
-            patch: @engine.patch().bg(
-              if is_selected() {
-                self.palette.get().bg_selected
-              } else {
-                self.palette.get().bg_hover
-              },
-            ),
-          },
-        ]
-      } else {
-        []
-      }
-    })
-    row.bind_control_flags(() => if on() { 0U } else { @engine.ctrl_disabled })
-    let fg = (p : Palette) => {
-      if is_selected() {
-        @nb.Color::rgb(255, 255, 255)
-      } else if on() {
-        p.text_primary
-      } else {
-        p.text_disabled
-      }
-    }
-    let indent = self.new_box(row_scope, 0UL)
-    indent.bind_layout(() => {
-      let depth = match item() {
-        Some((i, _)) => layout.get().depths[i]
-        None => 0
-      }
-      {
-        ..@engine.LayoutStyle::default().with_w(
-          Pt(indent_pt * Float::from_int(depth)),
-        ),
-        flex_shrink: 0.0,
-      }
-    })
-    row.append(indent) |> ignore
-    self.driver.set_ax_hidden(indent, true) |> ignore
-    let disc = self.new_box(row_scope, part_key(key, k ^ 0x545245455F444953UL))
-    disc.bind_layout(() => {
-      ..@engine.LayoutStyle::default()
-      .with_w(Pt(tree_disclosure_pt))
-      .with_h(Pt(tree_disclosure_pt)),
-      direction: Row,
-      align_items: Center,
-      justify_content: Center,
-      flex_shrink: 0.0,
-    })
-    disc.bind_paint(() => {
-      Some({ ..@engine.PaintStyle::default(), radius: @nb.Corners::all(4.0), })
-    })
-    let is_branch = () => {
-      match item() {
-        Some((_, it)) => !(it.branch is Leaf)
-        None => false
-      }
-    }
-    disc.bind_style_deltas(() => {
-      if on() && is_branch() {
-        [
-          {
-            mask: @engine.StateMask::hover(),
-            patch: @engine.patch().bg(self.palette.get().bg_hover),
-          },
-        ]
-      } else {
-        []
-      }
-    })
-    row.append(disc) |> ignore
-    // A leaf keeps the disclosure slot as part of its row: a press there acts as one on the row,
-    // as the Elm tree's inert placeholder does, instead of landing on a disabled button.
-    disc.bind_control_flags(() => if on() { 0U } else { @engine.ctrl_disabled })
-    let glyph = self.new_text(
+    self.bind_tree_row(
       row_scope,
-      0UL,
-      () => {
-        match item() {
-          Some((_, { branch: Collapsed, .. })) => "▸"
-          Some((_, { branch: Expanded, .. })) => "▾"
-          _ => ""
-        }
-      },
-      size=m => m.label_size_pt,
-      color=p => if on() { p.text_muted } else { p.text_disabled },
-      layout=@engine.LayoutStyle::default(),
+      row,
+      rows,
+      () => index_of(k),
+      part_key(key, k ^ 0x545245455F444953UL),
     )
-    disc.append(glyph) |> ignore
-    self.driver.set_ax_hidden(glyph, true) |> ignore
-    self.driver.on_action(disc, () => {
-      match item() {
-        Some((_, { branch: Leaf, key, .. })) => dispatch(Click(key))
-        Some((_, it)) => dispatch(Toggle(it.key))
-        None => ()
-      }
-    })
-    |> ignore
-    row_scope.effect(() => {
-      self.driver.set_ax_hidden(disc, !is_branch()) |> ignore
-      self.driver.set_ax_role(disc, Some(Button)) |> ignore
-      let (verb, name) = match item() {
-        Some((_, it)) =>
-          (
-            if it.branch is Collapsed {
-              "Expand "
-            } else {
-              "Collapse "
-            },
-            it.label,
-          )
-        None => ("", "")
-      }
-      self.driver.set_ax_label(disc, verb + name) |> ignore
-    })
-    let text = self.new_text(
-      row_scope,
-      0UL,
-      () => {
-        match item() {
-          Some((_, it)) => it.label
-          None => ""
-        }
-      },
-      size=m => m.font_size_pt,
-      color=fg,
-      layout={
-        ..@engine.LayoutStyle::default(),
-        flex_grow: 1.0,
-        flex_shrink: 1.0,
-        overflow: Clip,
-      },
-    )
-    row.append(text) |> ignore
-    self.driver.set_ax_hidden(text, true) |> ignore
-    self.driver.on_action(row, () => {
-      if item() is Some((_, it)) {
-        dispatch(Click(it.key))
-      }
-    })
-    |> ignore
-    row_scope.effect(() => {
-      self.driver.set_ax_role(
-        row,
-        Some(ListOption(is_selected(), is_active() && on())),
-      )
-      |> ignore
-      self.driver.set_ax_label(
-        row,
-        match item() {
-          Some((_, it)) => it.label
-          None => ""
-        },
-      )
-      |> ignore
-    })
     row
   })
   root
+}
+
+///|
+/// Controlled expandable tree over the fixed-height virtual list for large directory trees.
+/// Only the visible window of rows (plus `overscan`) is ever mounted, and every mounted row
+/// resolves its item, depth, selection and focus state in O(1) via the memoized `TreeLayout`.
+///
+/// Keyboard navigation reuses `tree_update` and the virtual list's cursor reveal: Up, Down,
+/// PageUp and PageDown skip disabled rows and scroll the active row into view; Home, End, Left
+/// and Right navigate/expand/collapse and reveal the target row; Space and Return select the
+/// active row even when off-screen. Pointer and AX actions capture the item's key at press time
+/// so row shifts between press and release never retarget another item.
+pub fn Ui::tree_view(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  items : () -> Array[TreeItem],
+  selected : () -> UInt64,
+  viewport_h~ : Double,
+  on_select~ : (UInt64) -> Unit = ignore_key,
+  on_expand~ : (UInt64) -> Unit = ignore_key,
+  on_collapse~ : (UInt64) -> Unit = ignore_key,
+  enabled~ : () -> Bool = always,
+  indent_pt~ : Float = 16.0,
+  initial_active~ : UInt64 = 0UL,
+  overscan~ : Int32 = 8,
+  stride~ : Int32 = 4,
+) -> @signal.VirtualListHandle {
+  let active_key : @signal.Signal[UInt64] = sc.signal(initial_active)
+  let layout = sc.memo(() => tree_layout(items()))
+  let current = sc.memo(() => {
+    if !enabled() {
+      -1
+    } else {
+      tree_active(items(), layout.get(), active_key.get(), selected())
+    }
+  })
+  let active_pos = sc.memo(() => {
+    let i = current.get()
+    if i >= 0 {
+      layout.get().pos[i]
+    } else {
+      -1
+    }
+  })
+  let initial_pos = sc.graph().untrack(() => active_pos.get())
+  let cursor_pos = sc.signal(initial_pos)
+  let seen_cursor = Ref(initial_pos)
+  let holder : Ref[@signal.VirtualListHandle?] = Ref(None)
+  let set_cursor = (pos : Int32) => {
+    seen_cursor.val = pos
+    if holder.val is Some(l) {
+      self.driver.set_list_cursor(l, pos)
+    } else {
+      cursor_pos.set_if_changed(pos) |> ignore
+    }
+  }
+  let dispatch = (event : TreeEvent) => {
+    guard enabled() else { return }
+    let its = items()
+    let lay = layout.get()
+    let (model, outcome) = tree_update_with_layout(
+      { active: active_key.peek(), },
+      event,
+      its,
+      lay,
+      selected(),
+    )
+    active_key.set_if_changed(model.active) |> ignore
+    let resolved_idx = tree_active(its, lay, model.active, selected())
+    let resolved_pos = if resolved_idx >= 0 {
+      lay.pos[resolved_idx]
+    } else {
+      -1
+    }
+    set_cursor(resolved_pos)
+    match outcome {
+      Idle => ()
+      Selected(k) => on_select(k)
+      Expand(k) => on_expand(k)
+      Collapse(k) => on_collapse(k)
+    }
+  }
+  // Keep `active_key` and the virtual list's cursor position synchronized in one effect so
+  // L1a moves (Up/Down/PageUp/PageDown) skip disabled rows while data changes (expand/collapse/
+  // reorder/disable) keep the cursor following the active key.
+  sc.effect(() => {
+    let c = cursor_pos.get()
+    let target_pos = active_pos.get()
+    if c != seen_cursor.val {
+      seen_cursor.val = c
+      if !enabled() {
+        return
+      }
+      let its = items()
+      let lay = layout.get()
+      let (model, _) = tree_update_with_layout(
+        { active: active_key.peek(), },
+        SetActive(c),
+        its,
+        lay,
+        selected(),
+      )
+      active_key.set_if_changed(model.active) |> ignore
+      let resolved_idx = tree_active(its, lay, model.active, selected())
+      let resolved_pos = if resolved_idx >= 0 {
+        lay.pos[resolved_idx]
+      } else {
+        -1
+      }
+      if resolved_pos != c {
+        set_cursor(resolved_pos)
+      }
+    } else if target_pos != c {
+      set_cursor(target_pos)
+    }
+  })
+  let row_h = self.metrics.peek().row_h_pt
+  let rh = Float::from_double(row_h)
+  let total = () => layout.get().visible.length()
+  let rows : TreeRows = {
+    items,
+    layout,
+    current,
+    selected,
+    enabled,
+    indent_pt,
+    dispatch,
+  }
+  let list = @signal.mount_virtual_list(
+    sc,
+    parent,
+    key,
+    row_h~,
+    viewport_h~,
+    total,
+    (row_scope, row, index) => {
+      self.bind_tree_row(
+        row_scope,
+        row,
+        rows,
+        () => {
+          let visible = layout.get().visible
+          if index < visible.length() {
+            visible[index]
+          } else {
+            -1
+          }
+        },
+        0UL,
+        fixed_h=rh,
+      )
+    },
+    overscan~,
+    stride~,
+  )
+  holder.val = Some(list)
+  sc.on_cleanup(() => holder.val = None)
+  self.driver.track_virtual_list(list, cursor=cursor_pos)
+  self.driver.on_row(list, row => dispatch(Activate(row))) |> ignore
+  self.driver.on_keys(
+    list.node(),
+    () => {
+      if enabled() {
+        [
+          (@engine.chord_key(0U, @engine.vk_home), () => dispatch(Edge(false))),
+          (@engine.chord_key(0U, @engine.vk_end), () => dispatch(Edge(true))),
+          (@engine.chord_key(0U, @engine.vk_left), () => dispatch(Left)),
+          (@engine.chord_key(0U, @engine.vk_right), () => dispatch(Right)),
+        ]
+      } else {
+        []
+      }
+    },
+    repeat=_ => true,
+  )
+  |> ignore
+  self.bind_tree_root(list.node(), label, enabled, @engine.ctrl_virtual_list)
+  list
+}
+
+///|
+fn Ui::bind_tree_root(
+  self : Ui,
+  root : @signal.NodeHandle,
+  label : String,
+  enabled : () -> Bool,
+  flags : UInt32,
+) -> Unit {
+  root.bind_paint(() => {
+    let p = self.palette.get()
+    Some({
+      ..@engine.PaintStyle::default(),
+      bg: p.bg_surface,
+      border_color: p.border,
+      radius: @nb.Corners::all(self.metrics.get().radius_pt),
+    })
+  })
+  root.bind_control_flags(() => control_flags(enabled(), flags))
+  root.bind_style_deltas(() => {
+    if enabled() {
+      [
+        {
+          mask: @engine.StateMask::focus_visible(),
+          patch: @engine.patch().outline(
+            2.0,
+            self.palette.get().focus_ring,
+            offset_pt=2.0,
+          ),
+        },
+      ]
+    } else {
+      []
+    }
+  })
+  self.driver.set_ax_role(root, Some(ListBox)) |> ignore
+  self.driver.set_ax_label(root, label) |> ignore
+}
+
+///|
+priv struct TreeRows {
+  items : () -> Array[TreeItem]
+  layout : @signal.Memo[TreeLayout]
+  current : @signal.Memo[Int32]
+  selected : () -> UInt64
+  enabled : () -> Bool
+  indent_pt : Float
+  dispatch : (TreeEvent) -> Unit
+}
+
+///|
+/// Static rows follow their key. A virtual row follows its slot and must capture
+/// the key on press so a later reorder cannot retarget the release.
+fn Ui::bind_tree_row(
+  self : Ui,
+  row_scope : @signal.Scope,
+  row : @signal.NodeHandle,
+  rows : TreeRows,
+  item_index : () -> Int32,
+  disclosure_key : UInt64,
+  fixed_h? : Float,
+) -> Unit {
+  let { items, layout, current, selected, enabled, indent_pt, dispatch, } = rows
+  let row_item = () => {
+    let i = item_index()
+    let its = items()
+    if i >= 0 && i < its.length() {
+      Some((i, layout.get().depths[i], its[i]))
+    } else {
+      None
+    }
+  }
+  let on = () => {
+    enabled() && row_item() is Some((_, _, it)) && !it.disabled && it.key != 0UL
+  }
+  let is_selected = () => {
+    match row_item() {
+      Some((_, _, it)) => it.key != 0UL && it.key == selected()
+      None => false
+    }
+  }
+  let is_active = () => current.get() >= 0 && current.get() == item_index()
+  let is_branch = () => {
+    match row_item() {
+      Some((_, _, it)) => !(it.branch is Leaf)
+      None => false
+    }
+  }
+  row.bind_layout(() => {
+    let m = self.metrics.get()
+    let rh = fixed_h.unwrap_or(Float::from_double(m.row_h_pt))
+    {
+      ..@engine.LayoutStyle::default()
+      .with_h(Pt(rh))
+      .with_min_h(Pt(rh))
+      .with_max_h(Pt(rh)),
+      direction: Row,
+      align_items: Center,
+      flex_grow: 0.0,
+      flex_shrink: 0.0,
+      border_width: 1.0,
+      overflow: Clip,
+      gap: m.padding_pt * 0.5,
+      pad_l: m.padding_pt * 0.5,
+      pad_r: m.padding_pt * 0.5,
+    }
+  })
+  row.bind_paint(() => {
+    let p = self.palette.get()
+    Some({
+      ..@engine.PaintStyle::default(),
+      bg: if is_selected() {
+        p.bg_selected
+      } else {
+        @nb.Color::transparent()
+      },
+      border_color: if is_active() && on() {
+        p.focus_ring
+      } else {
+        @nb.Color::transparent()
+      },
+      radius: @nb.Corners::all(4.0),
+    })
+  })
+  row.bind_style_deltas(() => {
+    if on() {
+      [
+        {
+          mask: @engine.StateMask::hover(),
+          patch: @engine.patch().bg(
+            if is_selected() {
+              self.palette.get().bg_selected
+            } else {
+              self.palette.get().bg_hover
+            },
+          ),
+        },
+      ]
+    } else {
+      []
+    }
+  })
+  row.bind_control_flags(() => if on() { 0U } else { @engine.ctrl_disabled })
+  let record_key = () => {
+    match row_item() {
+      Some((_, _, it)) if it.key != 0UL => Some(it.key)
+      _ => None
+    }
+  }
+  if fixed_h is Some(_) {
+    self.driver.bind_record_key(row, record_key) |> ignore
+  }
+  let pressed_key = () => {
+    if fixed_h is Some(_) && self.driver.input_record() is Some(k) {
+      k
+    } else {
+      record_key().unwrap_or(0UL)
+    }
+  }
+  let fg = (p : Palette) => {
+    if is_selected() {
+      @nb.Color::rgb(255, 255, 255)
+    } else if on() {
+      p.text_primary
+    } else {
+      p.text_disabled
+    }
+  }
+  let indent = self.new_box(row_scope, 0UL)
+  indent.bind_layout(() => {
+    let depth = match row_item() {
+      Some((_, d, _)) => d
+      None => 0
+    }
+    {
+      ..@engine.LayoutStyle::default().with_w(
+        Pt(indent_pt * Float::from_int(depth)),
+      ),
+      flex_shrink: 0.0,
+    }
+  })
+  row.append(indent) |> ignore
+  self.driver.set_ax_hidden(indent, true) |> ignore
+  let disc = self.new_box(row_scope, disclosure_key)
+  disc.bind_layout(() => {
+    ..@engine.LayoutStyle::default()
+    .with_w(Pt(tree_disclosure_pt))
+    .with_h(Pt(tree_disclosure_pt)),
+    direction: Row,
+    align_items: Center,
+    justify_content: Center,
+    flex_shrink: 0.0,
+  })
+  disc.bind_paint(() => {
+    Some({ ..@engine.PaintStyle::default(), radius: @nb.Corners::all(4.0), })
+  })
+  disc.bind_style_deltas(() => {
+    if on() && is_branch() {
+      [
+        {
+          mask: @engine.StateMask::hover(),
+          patch: @engine.patch().bg(self.palette.get().bg_hover),
+        },
+      ]
+    } else {
+      []
+    }
+  })
+  row.append(disc) |> ignore
+  disc.bind_control_flags(() => if on() { 0U } else { @engine.ctrl_disabled })
+  if fixed_h is Some(_) {
+    self.driver.bind_record_key(disc, record_key) |> ignore
+  }
+  let glyph = self.new_text(
+    row_scope,
+    0UL,
+    () => {
+      match row_item() {
+        Some((_, _, { branch: Collapsed, .. })) => "▸"
+        Some((_, _, { branch: Expanded, .. })) => "▾"
+        _ => ""
+      }
+    },
+    size=m => m.label_size_pt,
+    color=p => if on() { p.text_muted } else { p.text_disabled },
+    layout=@engine.LayoutStyle::default(),
+  )
+  disc.append(glyph) |> ignore
+  self.driver.set_ax_hidden(glyph, true) |> ignore
+  self.driver.on_action(disc, () => {
+    let k = pressed_key()
+    if k != 0UL {
+      let lay = layout.get()
+      let its = items()
+      let i = tree_find_in(lay, k)
+      if i >= 0 && lay.pos[i] >= 0 {
+        match its[i].branch {
+          Leaf => dispatch(Click(k))
+          Collapsed | Expanded => dispatch(Toggle(k))
+        }
+      }
+    }
+  })
+  |> ignore
+  row_scope.effect(() => {
+    self.driver.set_ax_hidden(disc, !is_branch()) |> ignore
+    self.driver.set_ax_role(disc, Some(Button)) |> ignore
+    let (verb, name) = match row_item() {
+      Some((_, _, it)) =>
+        (if it.branch is Collapsed { "Expand " } else { "Collapse " }, it.label)
+      None => ("", "")
+    }
+    self.driver.set_ax_label(disc, verb + name) |> ignore
+  })
+  let text = self.new_text(
+    row_scope,
+    0UL,
+    () => {
+      match row_item() {
+        Some((_, _, it)) => it.label
+        None => ""
+      }
+    },
+    size=m => m.font_size_pt,
+    color=fg,
+    layout={
+      ..@engine.LayoutStyle::default(),
+      flex_grow: 1.0,
+      flex_shrink: 1.0,
+      overflow: Clip,
+    },
+  )
+  row.append(text) |> ignore
+  self.driver.set_ax_hidden(text, true) |> ignore
+  self.driver.on_action(row, () => {
+    let k = pressed_key()
+    if k != 0UL {
+      dispatch(Click(k))
+    }
+  })
+  |> ignore
+  row_scope.effect(() => {
+    self.driver.set_ax_role(
+      row,
+      Some(ListOption(is_selected(), is_active() && on())),
+    )
+    |> ignore
+    self.driver.set_ax_label(
+      row,
+      match row_item() {
+        Some((_, _, it)) => it.label
+        None => ""
+      },
+    )
+    |> ignore
+  })
 }

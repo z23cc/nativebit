@@ -1193,7 +1193,31 @@ fn layers_panels(
     layout=grow,
   )
   |> ignore
-  // One overlay at a time, as on the Elm page: the dialog, else the toast, else the tooltip.
+  when(s, sc, feedback, () => !s.mode.get().compact, (scope, box) => {
+    let open = scope.signal(false)
+    let anchor = s.ui.button(scope, box, 58UL, () => "Preview message", () => {
+      s.notice.set(None)
+      open.update(v => !v)
+    })
+    s.ui.popover(
+      scope,
+      59UL,
+      anchor,
+      () => open.get(),
+      (panel_scope, panel) => {
+        for i, message in ["Sync complete", "No connection"] {
+          s.ui.button(panel_scope, panel, 60UL + i.to_uint64(), () => message, () => {
+            open.set(false)
+            announce(s, message)
+          })
+          |> ignore
+        }
+      },
+      _ => open.set(false),
+      label="Sample notifications",
+    )
+    |> ignore
+  })
   s.ui.dialog(
     sc,
     key_dialog,

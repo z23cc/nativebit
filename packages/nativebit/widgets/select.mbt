@@ -206,67 +206,14 @@ pub fn Ui::select(
     self.driver.on_action(panel, () => dispatch(Open)) |> ignore
     self.driver.set_ax_role(panel, Some(Group)) |> ignore
     let pager = (previous : Bool) => {
-      let btn = self.add_box(
+      self.select_pager(
         panel_scope,
         panel,
-        part_key(key, if previous { 0x50475550UL } else { 0x5047444EUL }),
-        layout={
-          ..@engine.LayoutStyle::default().with_h(Pt(page_btn_h_pt)),
-          direction: Row,
-          align_items: Center,
-          justify_content: Center,
-          flex_shrink: 0.0,
-        },
+        key,
+        previous,
+        () => if previous { top() > 0 } else { top() + rows < n },
+        dispatch,
       )
-      let on = () => if previous { top() > 0 } else { top() + rows < n }
-      btn.bind_paint(() => {
-        Some({
-          ..@engine.PaintStyle::default(),
-          radius: @nb.Corners::all(self.metrics.get().radius(Sm)),
-        })
-      })
-      btn.bind_style_deltas(() => {
-        if on() {
-          let p = self.palette.get()
-          [
-            {
-              mask: @engine.StateMask::active(),
-              patch: @engine.patch().bg(p.bg_active),
-            },
-            {
-              mask: @engine.StateMask::hover(),
-              patch: @engine.patch().bg(p.bg_hover),
-            },
-          ]
-        } else {
-          []
-        }
-      })
-      btn.bind_control_flags(() => if on() { 0U } else { @engine.ctrl_disabled })
-      let glyph = self.add_text(
-        panel_scope,
-        btn,
-        0UL,
-        () => if previous { "▴" } else { "▾" },
-        size=m => m.label_size_pt,
-        color=p => if on() { p.text_muted } else { p.text_disabled },
-        layout=@engine.LayoutStyle::default(),
-      )
-      self.driver.set_ax_hidden(glyph, true) |> ignore
-      self.driver.on_action(btn, () => {
-        dispatch(Page(if previous { -1 } else { 1 }))
-      })
-      |> ignore
-      self.driver.set_ax_role(btn, Some(Button)) |> ignore
-      self.driver.set_ax_label(
-        btn,
-        if previous {
-          "Previous options"
-        } else {
-          "Next options"
-        },
-      )
-      |> ignore
     }
     if n > rows {
       pager(true)
@@ -384,4 +331,78 @@ pub fn Ui::select(
     panel
   })
   trigger
+}
+
+///|
+/// The search field or trigger keeps keyboard focus while a page button is pressed.
+fn Ui::select_pager(
+  self : Ui,
+  panel_scope : @signal.Scope,
+  panel : @signal.NodeHandle,
+  key : UInt64,
+  previous : Bool,
+  on : () -> Bool,
+  dispatch : (SelectEvent) -> Unit,
+  size~ : @engine.LayoutStyle = @engine.LayoutStyle::default().with_h(
+    Pt(page_btn_h_pt),
+  ),
+) -> Unit {
+  let btn = self.add_box(
+    panel_scope,
+    panel,
+    part_key(key, if previous { 0x50475550UL } else { 0x5047444EUL }),
+    layout={
+      ..size,
+      direction: Row,
+      align_items: Center,
+      justify_content: Center,
+      flex_shrink: 0.0,
+    },
+  )
+  btn.bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      radius: @nb.Corners::all(self.metrics.get().radius(Sm)),
+    })
+  })
+  btn.bind_style_deltas(() => {
+    if on() {
+      let p = self.palette.get()
+      [
+        {
+          mask: @engine.StateMask::active(),
+          patch: @engine.patch().bg(p.bg_active),
+        },
+        {
+          mask: @engine.StateMask::hover(),
+          patch: @engine.patch().bg(p.bg_hover),
+        },
+      ]
+    } else {
+      []
+    }
+  })
+  btn.bind_control_flags(() => if on() { 0U } else { @engine.ctrl_disabled })
+  let glyph = self.add_text(
+    panel_scope,
+    btn,
+    0UL,
+    () => if previous { "▴" } else { "▾" },
+    size=m => m.label_size_pt,
+    color=p => if on() { p.text_muted } else { p.text_disabled },
+    layout=@engine.LayoutStyle::default(),
+  )
+  self.driver.set_ax_hidden(glyph, true) |> ignore
+  self.driver.on_action(btn, () => dispatch(Page(if previous { -1 } else { 1 })))
+  |> ignore
+  self.driver.set_ax_role(btn, Some(Button)) |> ignore
+  self.driver.set_ax_label(
+    btn,
+    if previous {
+      "Previous options"
+    } else {
+      "Next options"
+    },
+  )
+  |> ignore
 }

@@ -25,6 +25,8 @@ pub(all) enum AxRole {
   Row
   Menu
   MenuItem
+  /// Non-modal dialog (NBAX v1).
+  Dialog
   /// Checked.
   CheckBox(Bool)
   RadioGroup
@@ -62,6 +64,7 @@ fn AxRole::code(self : AxRole) -> UInt32 {
     Row => 7U
     Menu => 8U
     MenuItem => 9U
+    Dialog => 10U
     CheckBox(_) => 11U
     RadioGroup => 12U
     RadioButton(_) => 13U
@@ -82,7 +85,7 @@ fn AxRole::code(self : AxRole) -> UInt32 {
 ///|
 /// Roles that carry only the enabled bit.
 fn AxRole::is_passive(self : AxRole) -> Bool {
-  self is (Status | ErrorMessage | Tooltip | ModalDialog)
+  self is (Status | ErrorMessage | Tooltip | Dialog | ModalDialog)
 }
 
 ///|

@@ -356,6 +356,12 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
   assert.deepEqual(await writes(), [longLine], "copy was replayed after acknowledgement");
 
   const divider = group("Resize sidebar, 232 pt");
+  const sidebarNodes = await Promise.all([tree, treeItem("alpha.txt")].map(async target => {
+    const id = await target.getAttribute("data-nb-id");
+    const box = await target.boundingBox();
+    assert(id && box?.width > 0, `missing sidebar node or width for ${target}`);
+    return { target, id, width: box.width };
+  }));
   const start = await canvasPoint(page, divider);
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
@@ -365,6 +371,12 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
   await attached(movedDivider);
   assert(Math.abs((await canvasPoint(page, movedDivider)).x - start.x - 56) <= 1,
     "split handle did not move with the drag");
+  for (const { target, id, width } of sidebarNodes) {
+    assert.equal(await target.getAttribute("data-nb-id"), id, `${target} remounted during resize`);
+    const box = await target.boundingBox();
+    assert(box && Math.abs(box.width - width - 56) <= 1,
+      `${target} should widen by 56 CSS pixels, got ${width} → ${box?.width}`);
+  }
 
   await click(tab("Settings"));
   await checkSelectedTab("Settings");

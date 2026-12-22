@@ -118,7 +118,7 @@ export function createMirror(container, push) {
     const record = records.get(event.target.closest("[data-nb-id]")?.dataset.nbId);
     if (!record || event.isComposing || event.keyCode === 229) return;
     const code = event.key === " " ? "Space" : event.key;
-    if (record.inModal && !event.ctrlKey && !event.altKey && !event.metaKey &&
+    if (record.inDialog && !event.ctrlKey && !event.altKey && !event.metaKey &&
         (code === "Tab" || code === "Escape" ||
           (record.flags & 4) && (code === "Enter" || code === "Space"))) {
       push("nb_wb_push_key", keyCode(code), modifiers(event), event.repeat ? 2 : 0, 0, "", "");
@@ -128,7 +128,7 @@ export function createMirror(container, push) {
     if ((record.flags & 5) !== 5) return;
     if (record.role !== 18) {
       // Mirror divs have no default keyboard activation.
-      if (record.inModal || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      if (record.inDialog || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       const role = roles[record.role];
       const activate = code === "Enter" && role === "button" ||
         code === "Space" && ["button", "checkbox", "radio", "switch"].includes(role);
@@ -229,8 +229,8 @@ export function createMirror(container, push) {
       }
       const content = value || (n.role === 5 || n.role === 21 || n.role === 22 || n.role === 24 ? n.label : "");
       if (text.data !== content) text.data = content;
-      const inModal = n.role === 23 || Boolean(parent?.inModal);
-      const record = { ...n, el, text, value, left, top, listed, inModal, aria: stateAttributes(n), old };
+      const inDialog = n.role === 10 || n.role === 23 || Boolean(parent?.inDialog);
+      const record = { ...n, el, text, value, left, top, listed, inDialog, aria: stateAttributes(n), old };
       next.set(key, record);
       parents.push(record);
     }
@@ -250,10 +250,10 @@ export function createMirror(container, push) {
     rev = snapshot.rev;
     staged.clear();
     if (live) announce(snapshot.nodes.find(n => n.role === 22));
-    // Only follow modal traversal and restoration for users already in this mirror.
+    // Let the runtime handle dialog focus and restoration. Only role 23 traps Tab.
     const focused = parents[snapshot.focused];
     if (previousFocus && previousFocus.el === active && focused &&
-        (previousFocus.inModal || focused.inModal) && focused.el !== container.ownerDocument.activeElement) {
+        (previousFocus.inDialog || focused.inDialog) && focused.el !== container.ownerDocument.activeElement) {
       syncingFocus = true;
       try { focused.el.focus({ preventScroll: true }); }
       finally { syncingFocus = false; }

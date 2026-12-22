@@ -336,3 +336,323 @@ test "a disabled tree has no Tab stop and no actionable rows or disclosures" {
   f.press(@engine.vk_down) |> ignore
   assert_eq(t.events.val.length(), 0)
 }
+
+///|
+fn make_tree_view(
+  data : Array[@widgets.TreeItem],
+  active~ : UInt64 = 1UL,
+  selected~ : UInt64 = 0UL,
+  enabled~ : Bool = true,
+) -> (
+  TreeFx,
+  @signal.VirtualListHandle,
+  @signal.Signal[Array[@widgets.TreeItem]],
+) raise {
+  let f = fx()
+  let items = f.scope.signal(data)
+  let sel = f.scope.signal(selected)
+  let events = Ref([])
+  let branch = (k : UInt64, state : @widgets.TreeBranch) => {
+    items.set(
+      items
+      .peek()
+      .map(it => if it.key == k { { ..it, branch: state, } } else { it }),
+    )
+  }
+  let tab_stop = () => {
+    let node = f.ui.surface(
+      f.scope,
+      f.root,
+      layout=@engine.LayoutStyle::default().with_h(Pt(12.0)),
+    )
+    node.bind_control_flags(() => @engine.ctrl_focusable)
+    node
+  }
+  let before = tab_stop()
+  let list = f.ui.tree_view(
+    f.scope,
+    f.root,
+    40UL,
+    "Files",
+    () => items.get(),
+    () => sel.get(),
+    viewport_h=f.ui.metrics.peek().row_h_pt * 6.0,
+    overscan=0,
+    stride=1,
+    initial_active=active,
+    enabled=() => enabled,
+    on_select=k => {
+      events.val.push("select \{k}")
+      sel.set(k)
+    },
+    on_expand=k => {
+      events.val.push("expand \{k}")
+      branch(k, Expanded)
+    },
+    on_collapse=k => {
+      events.val.push("collapse \{k}")
+      branch(k, Collapsed)
+    },
+  )
+  let after = tab_stop()
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_true(f.is_focused(before))
+  f.step_key(@engine.vk_tab)
+  assert_true(f.is_focused(if enabled { list.node() } else { after }))
+  ({ f, selected: sel, root: list.node(), events, before, after, }, list, items)
+}
+
+///|
+fn TreeFx::expect_cursor(
+  self : TreeFx,
+  list : @signal.VirtualListHandle,
+  index : Int32,
+  label : String,
+) -> Unit raise {
+  assert_eq(self.f.driver.list_cursor(list), index, msg=label)
+  let (start, end) = list.window()
+  assert_true(start <= index && index < end, msg=label)
+  let rows = self.f.ax().filter(r => r.role == 20U && has(r.flags, ax_active))
+  assert_eq(rows.map(r => r.label), [label])
+}
+
+///|
+fn TreeFx::disclose(self : TreeFx, label : String) -> Unit raise {
+  let button = self.rec(2U, label)
+  assert_true(self.f.driver.push_ax_action_packed(1, button.packed))
+  self.f.frame()
+}
+
+///|
+test "tree_view limits mounted rows, reveals keyboard targets and activates unmounted rows" {
+  let data = Array::makei(10000, i => {
+    @widgets.TreeItem::new((i + 1).to_uint64(), "File \{i}")
+  })
+  let (t, list, _) = make_tree_view(data)
+  assert_eq(list.total_rows(), 10000)
+  assert_true(list.mounted_rows() <= 7)
+  t.expect_cursor(list, 0, "File 0")
+  // Move the viewport independently of the cursor before each keystroke.
+  for
+    (code, target) in [
+      (@engine.vk_down, 1),
+      (@engine.vk_page_down, 7),
+      (@engine.vk_page_up, 1),
+      (@engine.vk_up, 0),
+      (@engine.vk_end, 9999),
+      (@engine.vk_home, 0),
+    ] {
+    list.reveal_row(5000) |> ignore
+    t.f.frame()
+    assert_true(list.row_id(target) is None)
+    assert_true(list.mounted_rows() <= 7)
+    t.f.step_key(code)
+    t.expect_cursor(list, target, "File \{target}")
+    assert_true(list.mounted_rows() <= 7)
+  }
+  t.f.step_key(@engine.vk_end)
+  list.reveal_row(0) |> ignore
+  t.f.frame()
+  assert_true(list.row_id(9999) is None)
+  t.f.step_key(@engine.vk_return)
+  t.f.step_key(@engine.vk_home)
+  t.f.step_key(@engine.vk_space)
+  assert_eq(t.events.val, ["select 10000", "select 1"])
+}
+
+///|
+test "tree_view keyboard and AX disclosures update visible options and keyed selection" {
+  let (t, list, items) = make_tree_view(tree_data(), selected=6UL)
+  let box = t.f.ax_of(list.node())
+  assert_eq((box.role, box.label), (19U, "Files"))
+  let labels = (role : UInt32) => {
+    t.f.ax().filter(r => r.role == role).map(r => r.label)
+  }
+  assert_eq(labels(20U), [
+    "Documents", "Unavailable", "Readme", "Archive", "Notes",
+  ])
+  assert_eq(labels(2U).filter(l => l != ""), [
+    "Collapse Documents", "Expand Archive",
+  ])
+  t.expect_cursor(list, 0, "Documents")
+  t.f.step_key(@engine.vk_left)
+  assert_eq(list.total_rows(), 3)
+  assert_eq(labels(20U), ["Documents", "Archive", "Notes"])
+  assert_true(has(t.rec(20U, "Notes").flags, ax_selected))
+  t.f.step_key(@engine.vk_right)
+  assert_eq(list.total_rows(), 5)
+  assert_eq(labels(20U)[2], "Readme")
+  t.disclose("Expand Archive")
+  assert_eq(list.total_rows(), 6)
+  assert_eq(labels(20U)[4], "Hidden file")
+  assert_true(has(t.rec(20U, "Notes").flags, ax_selected))
+  t.disclose("Collapse Archive")
+  assert_eq(list.total_rows(), 5)
+  assert_false(labels(20U).contains("Hidden file"))
+  items.set([@widgets.TreeItem::new(9UL, "First")] + items.peek())
+  t.f.frame()
+  assert_eq(labels(20U)[5], "Notes")
+  assert_eq(
+    t.f
+    .ax()
+    .filter(r => r.role == 20U && has(r.flags, ax_selected))
+    .map(r => r.label),
+    ["Notes"],
+  )
+  assert_eq(t.events.val, ["collapse 1", "expand 1", "expand 4", "collapse 4"])
+}
+
+///|
+test "tree_view skips inert rows in both directions and reveals a collapsed ancestor" {
+  let data = [
+    @widgets.TreeItem::new(10UL, "First", disabled=true),
+    @widgets.TreeItem::new(1UL, "Root", branch=Expanded),
+    @widgets.TreeItem::new(
+      2UL,
+      "Locked",
+      depth=1,
+      branch=Expanded,
+      disabled=true,
+    ),
+    @widgets.TreeItem::new(0UL, "Zero", depth=2, branch=Expanded),
+  ]
+  for i in 4..<11 {
+    data.push(
+      @widgets.TreeItem::new(
+        (100 + i).to_uint64(),
+        "Skip \{i}",
+        depth=3,
+        disabled=true,
+      ),
+    )
+  }
+  data.push(@widgets.TreeItem::new(3UL, "Child", depth=3))
+  // Keep enough trailing rows that shrinking the list alone cannot reveal Root.
+  for i in 0..<20 {
+    data.push(
+      @widgets.TreeItem::new((200 + i).to_uint64(), "Tail \{i}", disabled=true),
+    )
+  }
+  let (t, list, items) = make_tree_view(data, selected=2UL)
+  assert_true(has(t.rec(20U, "Locked").flags, ax_selected))
+  for name in ["Locked", "Zero"] {
+    for r in [t.rec(20U, name), t.rec(2U, "Collapse " + name)] {
+      assert_false(has_any(r.flags, ax_enabled | ax_press | ax_active))
+      assert_false(t.f.driver.push_ax_action_packed(1, r.packed))
+    }
+  }
+  for
+    (forward, back) in [
+      (@engine.vk_down, @engine.vk_up),
+      (@engine.vk_page_down, @engine.vk_page_up),
+      (@engine.vk_end, @engine.vk_home),
+      (@engine.vk_right, @engine.vk_left),
+    ] {
+    assert_true(list.row_id(11) is None)
+    t.f.step_key(forward)
+    t.expect_cursor(list, 11, "Child")
+    assert_true(list.row_id(1) is None)
+    t.f.step_key(back)
+    t.expect_cursor(list, 1, "Root")
+  }
+  t.f.step_key(@engine.vk_right)
+  t.f.step_key(@engine.vk_space)
+  assert_eq(t.events.val, ["select 3"])
+  items.set(
+    data.map(it => if it.key == 1UL { { ..it, branch: Collapsed, } } else { it }),
+  )
+  t.f.frame()
+  assert_eq(list.total_rows(), 22)
+  t.expect_cursor(list, 1, "Root")
+  assert_eq(t.selected.get(), 3UL)
+  assert_false(t.f.ax().any(r => r.label == "Child"))
+}
+
+///|
+test "tree_view pointer release follows the pressed key or ignores a hidden or removed item" {
+  let (t, list, items) = make_tree_view(tree_data())
+  let press_across = (row : Int32, next : Array[@widgets.TreeItem]) => {
+    let r = t.f.scene().abs_rect(list.row_id(row).unwrap()).unwrap()
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    t.f.driver.push_pointer(x, y, Down)
+    items.set(next)
+    t.f.frame()
+    t.f.driver.push_pointer(x, y, Up)
+    t.f.frame()
+  }
+  // Inserting above Notes leaves Archive under the pointer.
+  press_across(4, [@widgets.TreeItem::new(9UL, "First")] + tree_data())
+  assert_eq(t.events.val, ["select 6"])
+  t.expect_cursor(list, 5, "Notes")
+  let folded = items
+    .peek()
+    .map(it => if it.key == 1UL { { ..it, branch: Collapsed, } } else { it })
+  // Readme is replaced by Notes, then Archive is replaced by Notes.
+  press_across(3, folded)
+  press_across(2, folded.filter(it => it.key != 4UL))
+  assert_eq(t.events.val, ["select 6"])
+}
+
+///|
+fn TreeFx::click_row(
+  self : TreeFx,
+  list : @signal.VirtualListHandle,
+  row : Int32,
+) -> Unit raise {
+  let r = self.f.scene().abs_rect(list.row_id(row).unwrap()).unwrap()
+  self.f.driver.push_pointer(r.x + r.w / 2.0, r.y + r.h / 2.0, Down)
+  self.f.driver.push_pointer(r.x + r.w / 2.0, r.y + r.h / 2.0, Up)
+  self.f.frame()
+}
+
+///|
+test "tree_view has no active row when only disabled and zero keys remain" {
+  let (t, list, _) = make_tree_view(
+    [
+      @widgets.TreeItem::new(2UL, "Locked", branch=Collapsed, disabled=true),
+      @widgets.TreeItem::new(0UL, "Zero", branch=Collapsed),
+    ],
+    active=2UL,
+    selected=2UL,
+  )
+  t.click_row(list, 0)
+  t.click_row(list, 1)
+  assert_true(t.f.is_focused(list.node()))
+  for
+    key in [
+      @engine.vk_down, @engine.vk_return, @engine.vk_right, @engine.vk_space,
+    ] {
+    t.f.step_key(key)
+    assert_eq(t.f.driver.list_cursor(list), -1)
+  }
+  assert_eq(t.events.val.length(), 0)
+  assert_true(has(t.rec(20U, "Locked").flags, ax_selected))
+  assert_false(t.f.ax().any(r => r.role == 20U && has(r.flags, ax_active)))
+}
+
+///|
+test "disabled tree_view skips Tab and ignores row, disclosure and keyboard actions" {
+  let (t, list, _) = make_tree_view(tree_data(), enabled=false, selected=3UL)
+  assert_true(t.f.is_focused(t.after))
+  let controls = t.f
+    .ax()
+    .filter(r => r.role == 20U || (r.role == 2U && r.label != ""))
+  assert_eq(controls.length(), 7)
+  for r in controls {
+    assert_false(has_any(r.flags, ax_enabled | ax_press | ax_active))
+    assert_false(t.f.driver.push_ax_action_packed(1, r.packed))
+  }
+  assert_true(has(t.rec(20U, "Readme").flags, ax_selected))
+  t.click_row(list, 0)
+  for
+    key in [
+      @engine.vk_down, @engine.vk_left, @engine.vk_right, @engine.vk_return, @engine.vk_space,
+    ] {
+    t.f.step_key(key)
+  }
+  assert_false(t.f.is_focused(list.node()))
+  assert_eq(t.events.val.length(), 0)
+  assert_eq(list.total_rows(), 5)
+}

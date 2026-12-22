@@ -233,6 +233,9 @@ pub fn Ui::data_grid_text(
 }
 
 ///|
+/// Column identity is fixed. Width, per-column overrides and viewport height can
+/// follow reactive reads. Cursor and selection hold stable keys, including while
+/// filtered out. A direct body cursor move in the same batch takes precedence.
 /// `render_cell(scope, cell, row, column, state)` fills one cell box whose width, height and
 /// clipping the grid has set. `index_of` is the inverse of `row_key` (`None` when the key is no
 /// longer shown). A click on a row that moved under the pointer since the press does not
@@ -253,12 +256,31 @@ pub fn Ui::data_grid(
   on_activate~ : (UInt64, Int32) -> Unit = ignore_activation,
   row_label? : (Int32) -> String,
   width_pt~ : Float = 480.0,
+  width? : () -> Float,
+  column_width? : (UInt64) -> Float?,
+  height? : () -> Double,
+  selection? : @signal.Signal[UInt64?],
+  cursor? : @signal.Signal[UInt64?],
   overscan~ : Int32 = 8,
   stride~ : Int32 = 4,
 ) -> DataGrid {
-  let widths = data_grid_column_widths(columns, width_pt)
-  let active_key : @signal.Signal[UInt64?] = sc.signal(None)
-  let selected_key : @signal.Signal[UInt64?] = sc.signal(None)
+  let layout = DataGridLayout::new(
+    sc,
+    columns,
+    match width {
+      Some(get) => get
+      None => () => width_pt
+    },
+    column_width?,
+  )
+  let active_key = match cursor {
+    Some(sig) => sig
+    None => sc.signal(None)
+  }
+  let selected_key = match selection {
+    Some(sig) => sig
+    None => sc.signal(None)
+  }
   let active_idx = sc.signal(-1)
   let selected_idx = sc.signal(-1)
   let resolve = (k : UInt64?) => {
@@ -287,7 +309,7 @@ pub fn Ui::data_grid(
   sc.effect(() => {
     let i = active_idx.get()
     let n = total()
-    let follow = resolve(active_key.peek())
+    let follow = resolve(active_key.get())
     if i != seen_idx.val {
       seen_idx.val = i
       let row = @signal.normalize_list_cursor(i, n)
@@ -299,21 +321,213 @@ pub fn Ui::data_grid(
         },
       )
       |> ignore
-    } else if active_key.peek() is Some(_) &&
-      follow != @signal.normalize_list_cursor(i, n) {
+    } else if follow != @signal.normalize_list_cursor(i, n) {
       seen_idx.val = follow
       active_idx.set(follow)
     }
   })
   let root = self.add_box(sc, parent, key)
   root.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_w(Pt(width_pt)),
+    ..@engine.LayoutStyle::default().with_w(Pt(layout.width.get())),
+    direction: Column,
+    flex_shrink: 0.0,
+    overflow: Clip,
+  })
+  // Virtual lists own the vertical axis only. A single outer clip scrolls the
+  // header and all mounted cells together when fixed columns exceed the viewport.
+  let sheet = self.add_box(sc, root, 0UL)
+  sheet.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(Pt(layout.content_width.get())),
     direction: Column,
     flex_shrink: 0.0,
   })
+  let header = self.data_grid_header(sc, sheet, key, layout, sort, id => {
+    let model = DataGridModel::new(sort=sort())
+    if data_grid_update(model, ToggleSort(id), 0, _ => 0UL).1
+      is SortChanged(next) {
+      on_sort(next)
+    }
+  })
+  self.divider(sc, sheet) |> ignore
+  let body = self.list(
+    sc,
+    sheet,
+    data_grid_list_key(key),
+    total,
+    viewport_h~,
+    active=active_idx,
+    selected=selected_idx,
+    (rsc, row, index, state) => {
+      row.bind_layout(() => {
+        ..@engine.LayoutStyle::default().with_h(
+          Pt(Float::from_double(self.metrics.get().row_h_pt)),
+        ),
+        direction: Row,
+        flex_shrink: 0.0,
+      })
+      row.bind_paint(() => {
+        let p = self.palette.get()
+        Some({
+          ..@engine.PaintStyle::default(),
+          bg: if (state.selected)() {
+            p.bg_selected
+          } else if (state.active)() {
+            p.bg_hover
+          } else {
+            p.bg_surface
+          },
+        })
+      })
+      for c in 0..<layout.columns.length() {
+        let cell = self.new_box(rsc, 0UL)
+        cell.bind_layout(() => {
+          ..@engine.LayoutStyle::default().with_w(Pt(layout.widths.get()[c])),
+          direction: Row,
+          align_items: Center,
+          flex_shrink: 0.0,
+          overflow: Clip,
+          pad_l: self.metrics.get().padding_pt,
+          pad_r: self.metrics.get().padding_pt,
+        })
+        row.append(cell) |> ignore
+        render_cell(rsc, cell, index, c, state)
+      }
+      if row_label is Some(f) {
+        rsc.effect(() => self.driver.set_ax_label(row, f(index)) |> ignore)
+      }
+    },
+    on_activate=index => {
+      let k = row_key(index)
+      selected_key.set(Some(k))
+      on_activate(k, index)
+    },
+    // A click acts on the record the row showed, wherever it is now (rule G).
+    row_key~,
+    index_of=k => {
+      match index_of(k) {
+        Some(i) if i >= 0 && i < total() => Some(i)
+        _ => None
+      }
+    },
+    overscan~,
+    stride~,
+  )
+  if height is Some(get) {
+    sc.effect(() => body.set_viewport_h(get()) |> ignore)
+  }
+  // PageUp and PageDown move the cursor by the rows the body shows (at least one), through the
+  // same cursor record, so the row is revealed like any other cursor write. With no cursor the
+  // page counts from the first row.
+  let page = () => {
+    let row_h = self.metrics.peek().row_h_pt
+    let h = match self.driver.scene().abs_rect(body.node().id()) {
+      Some(r) if r.h > 0.0 => r.h.to_double()
+      _ => viewport_h
+    }
+    if row_h > 0.0 {
+      (h / row_h).floor().to_int().max(1)
+    } else {
+      1
+    }
+  }
+  let page_by = (dir : Int32) => {
+    let n = total()
+    guard n > 0 else { return }
+    let cur = self.driver.list_cursor(body).max(0)
+    self.driver.set_list_cursor(
+      body,
+      (cur + dir * page()).clamp(min=0, max=n - 1),
+    )
+  }
+  self.driver.on_keys(
+    body.node(),
+    () => {
+      [
+        (
+          @engine.chord_key(0U, @engine.vk_home),
+          () => if total() > 0 { self.driver.set_list_cursor(body, 0) },
+        ),
+        (
+          @engine.chord_key(0U, @engine.vk_end),
+          () => {
+            if total() > 0 {
+              self.driver.set_list_cursor(body, total() - 1)
+            }
+          },
+        ),
+        (@engine.chord_key(0U, @engine.vk_page_down), () => page_by(1)),
+        (@engine.chord_key(0U, @engine.vk_page_up), () => page_by(-1)),
+      ]
+    },
+    repeat=_ => true,
+  )
+  |> ignore
+  { root, header, body, }
+}
+
+///|
+/// One geometry calculation shared by the header and the visible rows.
+pub struct DataGridLayout {
+  priv columns : Array[DataGridColumn]
+  content_width : @signal.Memo[Float]
+  width : @signal.Memo[Float]
+  widths : @signal.Memo[Array[Float]]
+}
+
+///|
+pub fn DataGridLayout::new(
+  sc : @signal.Scope,
+  columns : Array[DataGridColumn],
+  width : () -> Float,
+  column_width? : (UInt64) -> Float?,
+) -> DataGridLayout {
+  let columns = columns.copy()
+  let available = sc.memo(() => {
+    let w = width()
+    if w.is_finite() && w > 0.0 {
+      w
+    } else {
+      0.0
+    }
+  })
+  let widths = sc.memo(() => {
+    let resolved = match column_width {
+      None => columns
+      Some(get) =>
+        columns.map(col => {
+          match get(col.id) {
+            Some(w) if w.is_finite() => { ..col, width_pt: w, }
+            _ => col
+          }
+        })
+    }
+    data_grid_column_widths(resolved, available.get())
+  })
+  let content_width = sc.memo(() => {
+    let mut used : Float = 0.0
+    for w in widths.get() {
+      used += w
+    }
+    used.max(available.get())
+  })
+  { columns, width: available, widths, content_width, }
+}
+
+///|
+/// A sortable header for data_grid or an application-specific virtual body.
+pub fn Ui::data_grid_header(
+  self : Ui,
+  sc : @signal.Scope,
+  root : @signal.NodeHandle,
+  key : UInt64,
+  layout : DataGridLayout,
+  sort : () -> DataGridSort?,
+  on_toggle : (UInt64) -> Unit,
+  enabled~ : () -> Bool = always,
+) -> @signal.NodeHandle {
   let header = self.add_box(sc, root, 0UL)
   header.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_w(Pt(width_pt)),
+    ..@engine.LayoutStyle::default().with_w(Pt(layout.content_width.get())),
     direction: Row,
     flex_shrink: 0.0,
     // Fixed columns wider than the grid must not paint or hit-test past its edge.
@@ -325,13 +539,13 @@ pub fn Ui::data_grid(
       bg: self.palette.get().bg_elevated,
     })
   })
-  for i, col in columns {
+  for i, col in layout.columns {
     let cell = self.add_box(sc, header, data_grid_header_key(key, col.id))
     cell.bind_layout(() => {
       let m = self.metrics.get()
       {
         ..@engine.LayoutStyle::default()
-        .with_w(Pt(widths[i]))
+        .with_w(Pt(layout.widths.get()[i]))
         .with_h(Pt(Float::from_double(m.row_h_pt))),
         direction: Row,
         align_items: Center,
@@ -363,36 +577,10 @@ pub fn Ui::data_grid(
       layout={ ..@engine.LayoutStyle::default(), overflow: Clip, },
     )
     if col.sortable {
-      let toggle = () => {
-        let model : DataGridModel = {
-          active_key: None,
-          selected_key: None,
-          sort: sort(),
-        }
-        let (_, outcome) = data_grid_update(model, ToggleSort(col.id), 0, _ => {
-          0UL
-        })
-        if outcome is SortChanged(s) {
-          on_sort(s)
-        }
-      }
-      cell.bind_control_flags(() => @engine.ctrl_focusable)
+      let toggle = () => if enabled() { on_toggle(col.id) }
+      cell.bind_control_flags(() => control_flags(enabled(), 0U))
       cell.bind_style_deltas(() => {
-        let p = self.palette.get()
-        [
-          {
-            mask: @engine.StateMask::focus_visible(),
-            patch: @engine.patch().outline(2.0, p.focus_ring, offset_pt=0.0),
-          },
-          {
-            mask: @engine.StateMask::active(),
-            patch: @engine.patch().bg(p.bg_active),
-          },
-          {
-            mask: @engine.StateMask::hover(),
-            patch: @engine.patch().bg(p.bg_hover),
-          },
-        ]
+        self.palette.get().control_style(Ghost, disabled=!enabled()).deltas(0.0)
       })
       self.driver.on_action(cell, toggle, keys=() => [(return_chord(), toggle)])
       |> ignore
@@ -407,104 +595,5 @@ pub fn Ui::data_grid(
       })
     }
   }
-  self.divider(sc, root) |> ignore
-  let body = self.list(
-    sc,
-    root,
-    data_grid_list_key(key),
-    total,
-    viewport_h~,
-    active=active_idx,
-    selected=selected_idx,
-    (rsc, row, index, state) => {
-      row.bind_layout(() => {
-        ..@engine.LayoutStyle::default().with_h(
-          Pt(Float::from_double(self.metrics.get().row_h_pt)),
-        ),
-        direction: Row,
-        flex_shrink: 0.0,
-      })
-      row.bind_paint(() => {
-        let p = self.palette.get()
-        Some({
-          ..@engine.PaintStyle::default(),
-          bg: if (state.selected)() {
-            p.bg_selected
-          } else if (state.active)() {
-            p.bg_hover
-          } else {
-            p.bg_surface
-          },
-        })
-      })
-      for c in 0..<columns.length() {
-        let cell = self.new_box(rsc, 0UL)
-        cell.bind_layout(() => {
-          ..@engine.LayoutStyle::default().with_w(Pt(widths[c])),
-          direction: Row,
-          align_items: Center,
-          flex_shrink: 0.0,
-          overflow: Clip,
-          pad_l: self.metrics.get().padding_pt,
-          pad_r: self.metrics.get().padding_pt,
-        })
-        row.append(cell) |> ignore
-        render_cell(rsc, cell, index, c, state)
-      }
-      if row_label is Some(f) {
-        rsc.effect(() => self.driver.set_ax_label(row, f(index)) |> ignore)
-      }
-    },
-    on_activate=index => {
-      let k = row_key(index)
-      selected_key.set(Some(k))
-      on_activate(k, index)
-    },
-    // A click acts on the record the row showed, wherever it is now (rule G).
-    row_key~,
-    index_of=k => {
-      match index_of(k) {
-        Some(i) if i >= 0 && i < total() => Some(i)
-        _ => None
-      }
-    },
-    overscan~,
-    stride~,
-  )
-  // PageUp and PageDown move the cursor by the rows the body shows (at least one), through the
-  // same cursor record, so the row is revealed like any other cursor write. With no cursor the
-  // page counts from the first row.
-  let page = () => {
-    let row_h = self.metrics.peek().row_h_pt
-    let h = match self.driver.scene().abs_rect(body.node().id()) {
-      Some(r) if r.h > 0.0 => r.h.to_double()
-      _ => viewport_h
-    }
-    if row_h > 0.0 {
-      (h / row_h).floor().to_int().max(1)
-    } else {
-      1
-    }
-  }
-  let page_by = (dir : Int32) => {
-    let n = total()
-    guard n > 0 else { return }
-    let cur = self.driver.list_cursor(body).max(0)
-    self.driver.set_list_cursor(
-      body,
-      (cur + dir * page()).clamp(min=0, max=n - 1),
-    )
-  }
-  self.driver.on_keys(
-    body.node(),
-    () => {
-      [
-        (@engine.chord_key(0U, @engine.vk_page_down), () => page_by(1)),
-        (@engine.chord_key(0U, @engine.vk_page_up), () => page_by(-1)),
-      ]
-    },
-    repeat=_ => true,
-  )
-  |> ignore
-  { root, header, body, }
+  header
 }

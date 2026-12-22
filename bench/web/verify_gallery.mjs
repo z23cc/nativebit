@@ -610,6 +610,33 @@ async function verifyLayers(page, viewport, shot) {
 
   await click(review);
   await click(cancel);
+
+  const opener = button("Preview message");
+  if (width === 960) {
+    const sync = button("Sync complete");
+    await checkFits([opener]);
+    await opener.focus();
+    await assertSettled(page);
+    await press("Enter");
+    await checkFits([sync]);
+    const panel = role("dialog", "Sample notifications");
+    assert.equal(await panel.getAttribute("aria-modal"), null);
+    await checkFocus(sync);
+    await press("Escape");
+    assert.equal(await sync.count(), 0);
+    await checkFocus(opener);
+    assert.equal(await liveText(), "");
+
+    await click(opener);
+    await click(sync);
+    assert.equal(await sync.count(), 0);
+    assert.equal(await liveText(), "Sync complete");
+    await checkFits([toast("Sync complete")]);
+    await click(dismiss);
+  } else {
+    assert.equal(await opener.count(), 0);
+  }
+
   await click(show);
   await click(role("tab", "Schedule"));
   await assertTabPanel(mirror, "Schedule");

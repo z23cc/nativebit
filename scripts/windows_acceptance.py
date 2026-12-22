@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import re
 import statistics
 import subprocess
 import sys
@@ -28,12 +29,62 @@ COUNTERS = ("atlas_mono_pages", "atlas_color_pages", "atlas_evictions",
             "surface_slots_in_flight", "submits_accepted")
 
 
+def check_focus_log(path: Path) -> None:
+    lines = path.read_text(encoding="ascii").splitlines()
+    if not lines or lines[0] != "FOCUS_BEGIN" or lines[-1] != "FOCUS_END":
+        raise ValueError("Incomplete focus session")
+    displays: dict[int, set[str]] = {96: set(), 144: set()}
+    # Intermediate foreground windows are possible while using the task switcher.
+    sequence = ("workbench", "edit", "workbench")
+    step = 0
+    for number, line in enumerate(lines[1:-1], 2):
+        sample = re.fullmatch(
+            r"FOCUS_PROBE focus=(workbench|edit|other) workbench_dpi=(\d+) edit_dpi=(\d+) monitor=(\S+)",
+            line,
+        )
+        if not sample:
+            raise ValueError(f"Malformed focus sample at line {number}")
+        owner, workbench_dpi, edit_dpi, monitor = sample.groups()
+        dpi = int(workbench_dpi)
+        if not dpi or not int(edit_dpi) or monitor == "-":
+            if step < len(sequence):
+                step = 0
+            continue
+        if owner == "workbench" and dpi in displays:
+            displays[dpi].add(monitor)
+        if step < len(sequence) and owner == sequence[step]:
+            step += 1
+    issues = []
+    if not any(a != b for a in displays[96] for b in displays[144]):
+        issues.append("expected focused workbench at 96 and 144 DPI on distinct displays")
+    if step != len(sequence):
+        issues.append("missing workbench -> edit -> workbench focus sequence")
+    if issues:
+        raise ValueError("; ".join(issues))
+    print("Observed mixed DPI and focus return. Verify text, IME and Narrator manually.")
+
+
 def focus_probe(exe: Path, probe: Path) -> int:
-    print("Type K1 in Workbench, switch to the probe and type K2. "
-          "Check both fields and close both windows.", flush=True)
-    with subprocess.Popen([exe]) as workbench:
-        subprocess.run([probe, str(workbench.pid)], check=True)
-        return workbench.wait()
+    with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", dir=Path.cwd(), prefix="focus-",
+                                     suffix=".log", delete=False) as log:
+        print("Move Workbench between 100% and 150% displays. Type K1 in Workbench, "
+              f"K2 in the probe, then return to Workbench. Close both windows. Trace: {log.name}",
+              flush=True)
+        print("FOCUS_BEGIN", file=log, flush=True)
+        with subprocess.Popen([exe]) as workbench:
+            with subprocess.Popen([probe, str(workbench.pid)], stdout=subprocess.PIPE,
+                                  text=True, encoding="ascii") as client:
+                assert client.stdout is not None
+                for line in client.stdout:
+                    print(line, end="", flush=True)
+                    print(line, end="", file=log, flush=True)
+                if status := client.wait():
+                    return status
+            if status := workbench.wait():
+                return status
+        print("FOCUS_END", file=log)
+    check_focus_log(Path(log.name))
+    return 0
 
 
 def present_probe(exe: Path, output: Path) -> None:
@@ -376,6 +427,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--focus-probe", action="store_true")
+    mode.add_argument("--check-focus-log", type=Path, help="Check a recorded focus session offline")
     mode.add_argument("--present-probe", action="store_true")
     mode.add_argument("--bench", nargs="+", choices=(*WORKLOADS, IDLE))
     parser.add_argument("--native", type=Path, default=ROOT / "NativeBit.exe")
@@ -384,6 +436,9 @@ def main() -> int:
     parser.add_argument("--idle-ms", type=int, default=10000, help="W1 idle window per run")
     parser.add_argument("--display", default="", help="GPU, display model and refresh rate for the report")
     args = parser.parse_args()
+    if args.check_focus_log:
+        check_focus_log(args.check_focus_log)
+        return 0
     if sys.platform != "win32":
         parser.error("an interactive Windows desktop is required")
     exe = args.native.resolve()

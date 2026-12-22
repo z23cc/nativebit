@@ -20,10 +20,29 @@ HWND workbench_window() {
   return nullptr;
 }
 
-void report(HWND window, const char *event) {
+void report(HWND window) {
   HWND workbench = workbench_window();
-  printf("FOCUS_PROBE %s workbench_dpi=%u edit_dpi=%u\n", event,
-         workbench ? GetDpiForWindow(workbench) : 0U, GetDpiForWindow(window));
+  GUITHREADINFO gui = {};
+  gui.cbSize = sizeof(gui);
+  const HWND focused = GetGUIThreadInfo(0, &gui) ? gui.hwndFocus : nullptr;
+  const UINT dpi = workbench ? GetDpiForWindow(workbench) : 0U;
+  const UINT edit_dpi = GetDpiForWindow(window);
+  const HMONITOR monitor = workbench ? MonitorFromWindow(workbench, MONITOR_DEFAULTTONULL) : nullptr;
+  const HWND owner = focused == workbench || focused == edit ? focused : nullptr;
+  static HWND last_owner;
+  static HMONITOR last_monitor;
+  static UINT last_dpi, last_edit_dpi;
+  if (last_owner == owner && last_monitor == monitor && last_dpi == dpi && last_edit_dpi == edit_dpi)
+    return;
+  last_owner = owner;
+  last_monitor = monitor;
+  last_dpi = dpi;
+  last_edit_dpi = edit_dpi;
+  MONITORINFOEXA info = {};
+  info.cbSize = sizeof(info);
+  const char *display = monitor && GetMonitorInfoA(monitor, &info) ? info.szDevice : "-";
+  printf("FOCUS_PROBE focus=%s workbench_dpi=%u edit_dpi=%u monitor=%s\n",
+         !owner ? "other" : owner == edit ? "edit" : "workbench", dpi, edit_dpi, display);
   fflush(stdout);
 }
 
@@ -40,14 +59,13 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETFOCUS:
       SetFocus(edit);
       return 0;
-    case WM_ACTIVATE:
-      report(hwnd, LOWORD(wp) == WA_INACTIVE ? "edit-deactivated" : "edit-activated");
-      break;
+    case WM_TIMER:
+      report(hwnd);
+      return 0;
     case WM_DPICHANGED: {
       const RECT &r = *reinterpret_cast<const RECT *>(lp);
       SetWindowPos(hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
                    SWP_NOZORDER | SWP_NOACTIVATE);
-      report(hwnd, "edit-dpi-changed");
       return 0;
     }
     case WM_DESTROY:
@@ -72,6 +90,8 @@ int main(int argc, char **argv) {
                                 WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                                 480, 320, nullptr, nullptr, wc.hInstance, nullptr);
   if (!window) return 1;
+  // The other process can move between displays without activating this window.
+  if (!SetTimer(window, 1, 100, nullptr)) return 1;
   MSG msg;
   BOOL status;
   while ((status = GetMessageW(&msg, nullptr, 0, 0)) > 0) {

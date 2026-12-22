@@ -38,6 +38,49 @@ def idle_result(engine="nativebit", scale=2):
     return data
 
 
+class FocusTests(unittest.TestCase):
+    first = "FOCUS_PROBE focus=workbench workbench_dpi=96 edit_dpi=96 monitor=DISPLAY1\n"
+    edit = "FOCUS_PROBE focus=edit workbench_dpi=96 edit_dpi=96 monitor=DISPLAY1\n"
+    second = "FOCUS_PROBE focus=workbench workbench_dpi=144 edit_dpi=96 monitor=DISPLAY2\n"
+
+    def test_focus_requires_two_displays_and_return_to_workbench(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / "focus.log"
+            for rows, reason in [
+                (self.first + self.edit + self.first, "distinct displays"),
+                (self.first + self.edit + self.second.replace("DISPLAY2", "DISPLAY1"), "distinct displays"),
+                (self.first + self.edit + self.second.replace("144", "0"), "distinct displays"),
+                (self.first + self.second + self.edit, "focus sequence"),
+                (self.first + self.edit.replace("edit_dpi=96", "edit_dpi=0") + self.second, "focus sequence"),
+                (self.first + self.edit.replace("focus=edit", "focus=other") + self.second, "focus sequence"),
+                (self.first + "FOCUS_END\nFOCUS_BEGIN\n" + self.edit + self.second, "Malformed"),
+            ]:
+                with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, reason):
+                    trace.write_text("FOCUS_BEGIN\n" + rows + "FOCUS_END\n", encoding="ascii")
+                    win.check_focus_log(trace)
+
+    def test_capture_and_replay_without_a_windows_desktop(self):
+        popen = subprocess.Popen
+        rows = self.first + self.edit + self.second
+        for exit_code in (0, 2):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as tmp:
+                def launch(command, **kwargs):
+                    code = "pass" if len(command) == 1 else f"print({rows!r}, end=''); raise SystemExit({exit_code})"
+                    return popen([sys.executable, "-c", code], **kwargs)
+
+                with (patch.object(Path, "cwd", return_value=Path(tmp)),
+                      patch.object(win.subprocess, "Popen", side_effect=launch),
+                      redirect_stdout(io.StringIO())):
+                    self.assertEqual(win.focus_probe(Path("test.exe"), Path("probe.exe")), exit_code)
+                trace, = Path(tmp).glob("focus-*.log")
+                if exit_code:
+                    with self.assertRaisesRegex(ValueError, "Incomplete"):
+                        win.check_focus_log(trace)
+                else:
+                    with patch.object(sys, "argv", ["test", "--check-focus-log", str(trace)]):
+                        self.assertEqual(win.main(), 0)
+
+
 class AcceptanceTests(unittest.TestCase):
     def test_dxgi_progress_requires_stable_generation_and_hardware(self):
         def trace(warp, generation, count):

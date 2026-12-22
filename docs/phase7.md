@@ -83,7 +83,7 @@ python3 -B scripts/test_package_app.py
 | 定位环境问题 | `doctor PROJECT` 或 `doctor PROJECT --target web` | 检查文件与工具路径，不调用编译器 |
 | 验证共享逻辑 | `check PROJECT` | 四后端检查和应用测试，Explorer 还运行本机桌面测试 |
 | 验证原生启动 | `probe PROJECT` | 仅适用于实现探针的入口，例如 Counter 和 RequestLab。Windows Counter 可加 `--warp` |
-| 日常开发 | `run PROJECT` 或 `dev PROJECT` | 默认本机桌面，加 `--target web` 则启动本地 Web 服务。`dev` 在保存后冷重启 |
+| 日常开发 | `run PROJECT` 或 `dev PROJECT` | 默认本机桌面，加 `--target web` 则启动本地 Web 服务。`dev` 在桌面重启应用，Web 在同一地址构建成功后刷新页面，失败时保留上次成功版本 |
 | 构建交付物 | `package PROJECT --target web --out-dir DIR` | 指定 `macos`、`windows` 或 `web`，写入新目录 |
 | 记录快照 | `pin PROJECT` | 按清单复核解压目录，写入项目锁文件 |
 | 检查 Web 预览 | `release-check` | 在源码仓库执行，独立于应用验收 |

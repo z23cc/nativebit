@@ -184,7 +184,7 @@ Right-click a row to copy the complete line. Use F2, F3 and F4 to switch between
 
 The Web app reads and decodes files locally in a [module worker](docs/phase6.md#65-后台读取文件). If the worker cannot start, Explorer falls back to FileReader. On both platforms Explorer splits large files across frames and replaces the table only after the whole batch succeeds. **Cancel import** keeps the previous documents. On the desktop you can also press Esc while a file is being read. Only the theme and sidebar width are saved in browser storage. See [Explorer and the new controls](docs/phase6.md) for keyboard behavior and current limits.
 
-Use [restart on save](docs/dev-restart.md) during development. Stop the watcher with Ctrl+C before [packaging](docs/package-app.md) into a new directory.
+Use [restart on save](docs/dev-restart.md) during development. On Web, open the printed URL once. Each successful rebuild reloads the page at the same address. Build errors leave the last working version available. Stop the watcher with Ctrl+C before [packaging](docs/package-app.md) into a new directory.
 
 ```sh
 python3 scripts/nativebit.py dev "../Explorer" --target web

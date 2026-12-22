@@ -5,13 +5,17 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import http.server
 import math
 import os
 import runpy
+import shutil
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -150,12 +154,97 @@ if sys.platform == "win32":
             pass
 
 
+class WebPreview(http.server.ThreadingHTTPServer):
+    def __init__(self, output: Path) -> None:
+        self.output = output
+        self.current: tuple[int, dict[str, bytes], threading.Event] = (0, {}, threading.Event())
+        super().__init__(("127.0.0.1", 0), PreviewHandler)
+
+    def publish(self) -> None:
+        # Read the complete staged site before switching away from the last good build.
+        files = {"/" + path.relative_to(self.output).as_posix(): path.read_bytes()
+                 for path in self.output.rglob("*") if path.is_file()}
+        if not all(files.get(name) for name in ("/index.html", "/app.mjs", "/web.wasm")):
+            raise ValueError("incomplete Web build")
+        previous, _, changed = self.current
+        revision = previous + 1
+        reload_script = f"""<script>
+(() => {{
+  const updates = new EventSource('/__nativebit_updates');
+  updates.onmessage = event => {{
+    if (event.data !== '{revision}') {{
+      updates.close();
+      location.reload();
+    }}
+  }};
+}})();
+</script>
+""".encode()
+        html = files["/index.html"]
+        closing = html.lower().rfind(b"</html>")
+        if closing < 0:
+            closing = len(html)
+        files["/"] = files["/index.html"] = html[:closing] + reload_script + html[closing:]
+        self.current = revision, files, threading.Event()
+        changed.set()
+        print(f"http://127.0.0.1:{self.server_port}/", flush=True)
+
+
+class PreviewHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def do_HEAD(self) -> None:
+        self.serve_asset(head=True)
+
+    def do_GET(self) -> None:
+        try:
+            if self.path == "/__nativebit_updates":
+                self.updates()
+            else:
+                self.serve_asset(head=False)
+        except ConnectionError:
+            pass  # Reloading a tab closes its old requests.
+
+    def serve_asset(self, *, head: bool) -> None:
+        assert isinstance(self.server, WebPreview)
+        path = self.path.partition("?")[0]
+        data = self.server.current[1].get(path)
+        if data is None:
+            self.send_error(404)
+            return
+        mime = {".wasm": "application/wasm", ".mjs": "text/javascript"}
+        self.send_response(200)
+        self.send_header("Content-Type", mime.get(Path(path).suffix, "text/html; charset=utf-8"))
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if not head:
+            self.wfile.write(data)
+
+    def updates(self) -> None:
+        assert isinstance(self.server, WebPreview)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        revision, _, changed = self.server.current
+        self.wfile.write(f"data: {revision}\n\n".encode())
+        while not changed.wait(15):
+            self.wfile.write(b": keep-alive\n\n")
+        self.wfile.write(f"data: {self.server.current[0]}\n\n".encode())
+
+
 class Run:
-    def __init__(self, project: Path, target: str | None, locked: bool = False) -> None:
+    def __init__(self, project: Path, web: WebPreview | None, locked: bool = False) -> None:
         script = Path(__file__).resolve()
-        command = [str(script.with_name("nativebit.py")), "run", str(project)]
-        if target:
-            command += ["--target", target]
+        command = [str(script.with_name("nativebit.py"))]
+        if web is None:
+            command += ["run", str(project)]
+        else:
+            if web.output.exists():
+                shutil.rmtree(web.output)
+            command += ["package", str(project), "--target", "web", "--out-dir", str(web.output)]
         if locked:
             command.append("--locked")
         python = [sys.executable, "-B"]
@@ -208,22 +297,23 @@ class Run:
         self.child.wait()
 
 
-def signal_group(pgid: int, sig: int) -> bool:
-    """Send `sig` to a process group; False once it has no live member.
+if sys.platform != "win32":
+    def signal_group(pgid: int, sig: int) -> bool:
+        """Send `sig` to a process group; False once it has no live member.
 
-    XNU answers EPERM for a group that holds only zombies, which is how the runner's group looks
-    while its leader waits to be reaped; a sandbox that denies signals also answers EPERM while
-    members are alive. Listing the group tells the two apart, as proc_harness does.
-    """
-    try:
-        os.killpg(pgid, sig)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        if live_group_members(pgid):
-            raise
-        return False
+        XNU answers EPERM for a group that holds only zombies, which is how the runner's group looks
+        while its leader waits to be reaped; a sandbox that denies signals also answers EPERM while
+        members are alive. Listing the group tells the two apart, as proc_harness does.
+        """
+        try:
+            os.killpg(pgid, sig)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            if live_group_members(pgid):
+                raise
+            return False
 
 
 def live_group_members(pgid: int) -> list[int]:
@@ -250,7 +340,7 @@ def live_group_members(pgid: int) -> list[int]:
 
 
 def watch(
-    project: Path, target: str | None, interval: float, debounce: float, stopping: Callable[[], bool],
+    project: Path, web: WebPreview | None, interval: float, debounce: float, stopping: Callable[[], bool],
     locked: bool = False,
 ) -> None:
     def wait_for_poll() -> None:
@@ -265,10 +355,8 @@ def watch(
     run = None
     try:
         while not stopping():
-            if run is not None and (status := run.child.poll()) is not None:
-                run.stop()
-                run = None
-                report(f"run exited ({status}); waiting for changes")
+            # A successful build must still correspond to the files on disk.
+            status = run.child.poll() if run is not None else None
             try:
                 current = snapshot(project, output_files)
             except OSError as exc:
@@ -285,6 +373,16 @@ def watch(
                 changed_at = now
             if stopping():
                 break
+            if run is not None and status is not None:
+                run.stop()
+                run = None
+                if web is not None and status == 0 and current == attempted:
+                    try:
+                        web.publish()
+                    except (OSError, ValueError) as exc:
+                        report(f"cannot publish Web build: {exc}; waiting for changes")
+                elif status or web is None:
+                    report(f"run exited ({status}); waiting for changes")
             if current != attempted and (attempted is None or now - changed_at >= debounce):
                 if run is not None:
                     report("project changed; stopping current run")
@@ -294,7 +392,7 @@ def watch(
                 attempted = current
                 report(f"starting run for {project}")
                 try:
-                    run = Run(project, target, locked)
+                    run = Run(project, web, locked)
                 except OSError as exc:
                     report(f"could not start run: {exc}; waiting for changes")
             wait_for_poll()
@@ -312,7 +410,7 @@ def seconds(value: str) -> float:
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("project", type=Path)
-    parser.add_argument("--target", choices=["web"], help="serve a Web build")
+    parser.add_argument("--target", choices=["web"], help="serve one loopback URL and reload the page on successful builds")
     parser.add_argument("--poll-interval", type=seconds, default=0.25, metavar="SECONDS")
     parser.add_argument("--debounce", type=seconds, default=0.4, metavar="SECONDS")
     parser.add_argument("--locked", action="store_true", help="require nativebit.lock on every run")
@@ -340,7 +438,17 @@ def develop(args: argparse.Namespace) -> None:
     signal.signal(signal.SIGTERM, request_stop)
     if sys.platform == "win32":
         signal.signal(signal.SIGBREAK, request_stop)
-    watch(project, args.target, args.poll_interval, args.debounce, stopping, args.locked)
+    if args.target != "web":
+        watch(project, None, args.poll_interval, args.debounce, stopping, args.locked)
+        return
+    with tempfile.TemporaryDirectory(prefix="nativebit-dev-") as tmp, WebPreview(Path(tmp) / "site") as web:
+        thread = threading.Thread(target=web.serve_forever, args=(0.1,), daemon=True)
+        thread.start()
+        try:
+            watch(project, web, args.poll_interval, args.debounce, stopping, args.locked)
+        finally:
+            web.shutdown()
+            thread.join()
 
 
 def main() -> None:

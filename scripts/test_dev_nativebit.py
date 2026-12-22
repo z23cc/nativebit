@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -11,6 +12,7 @@ import time
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
+from urllib.request import urlopen
 
 CLI = Path(__file__).resolve().with_name("dev_nativebit.py")
 POLL = 0.025
@@ -69,6 +71,18 @@ draft.write_text(json.dumps({
     "locks": lock_paths,
 }), encoding="utf-8")
 draft.replace(entry)
+
+if sys.argv[1] == "package":
+    site = Path(sys.argv[sys.argv.index("--out-dir") + 1])
+    site.mkdir()
+    (site / "index.html").write_text("<html>preview</html>", encoding="utf-8")
+    (site / "web.wasm").write_bytes(source.encode())
+    if source == "// building":
+        stay_alive()
+    if source != "// incomplete":
+        (site / "app.mjs").write_text("export {};", encoding="ascii")
+    if source != "// fail":
+        sys.exit(0)
 
 if source == "// fail":
     print("fake build output")
@@ -165,7 +179,10 @@ class DevNativebitTests(unittest.TestCase):
             if len(runs := self.runs()) >= number:
                 self.assertEqual(len(runs), number, runs)
                 run = runs[-1]
-                self.assertEqual(run["args"], ["run", str(self.project), *args])
+                if "--target" in args:
+                    self.assertEqual(run["args"][:-1], ["package", str(self.project), *args, "--out-dir"])
+                else:
+                    self.assertEqual(run["args"], ["run", str(self.project), *args])
                 self.assertTrue(run["no_bytecode"])
                 self.assertEqual(run["source"], source)
                 return run
@@ -213,6 +230,45 @@ class DevNativebitTests(unittest.TestCase):
         self.stop_dev()
         original[self.source.relative_to(self.project)] = b"// final"
         self.assertEqual(self.project_files(), original)
+
+    def test_web_keeps_last_good_site_and_notifies_only_on_publication(self):
+        target = ("--target", "web")
+        self.start_dev(*target)
+        first = self.wait_for_run(1, "// initial", *target)
+        for _ in self.while_running(TIMEOUT):
+            if match := re.search(r"http://127\.0\.0\.1:\d+/", self.log_text()):
+                url = match.group()
+                break
+        else:
+            self.fail(self.log_text())
+
+        def asset(path):
+            with urlopen(url + path, timeout=TIMEOUT) as reply:
+                self.assertEqual(reply.headers["Cache-Control"], "no-store")
+                return reply.read()
+
+        with urlopen(url + "__nativebit_updates", timeout=TIMEOUT) as events:
+            self.assertEqual(events.readline(), b"data: 1\n")
+            self.assertEqual(events.readline(), b"\n")
+            html = asset("")
+            self.assertIn(b"EventSource", html)
+            self.assertIn(b"location.reload()", html)
+            for number, source in enumerate(("// fail", "// incomplete", "// building"), 2):
+                self.edit(source)
+                self.wait_for_run(number, source, *target)
+                self.assert_quiet(number)
+                self.assertEqual(asset("index.html"), html)
+                self.assertEqual(asset("web.wasm"), b"// initial")
+            self.edit("// recovered")
+            self.wait_for_run(5, "// recovered", *target)
+            self.assertEqual(events.readline(), b"data: 2\n")
+            self.assertEqual(asset("web.wasm"), b"// recovered")
+            self.assertNotEqual(asset(""), html)
+        self.stop_dev()
+        with self.assertRaises(OSError):
+            urlopen(url, timeout=TIMEOUT)
+        if os.name == "posix":
+            self.assertFalse(Path(first["args"][-1]).exists())
 
     def test_waits_for_an_edit_after_failed_and_successful_runs(self):
         self.edit("// fail")

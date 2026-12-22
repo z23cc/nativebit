@@ -11,11 +11,12 @@ python3 scripts/nativebit.py dev "../Counter Example"
 python3 scripts/nativebit.py dev "../Counter Example" --target web
 ```
 
-The first command opens a desktop app on macOS or Windows x64. Use the
-second on any supported SDK platform to serve the Web build. Open the
-loopback URL printed by the current run. A Web restart can choose a new port,
-so use the newly printed URL after an edit. Browser storage belongs to the
-origin, which includes the port.
+The first command opens a desktop app on macOS or Windows x64. The second
+serves the Web build on any supported SDK platform. After the first successful
+build, open the printed loopback URL once. Save an edit to reload the page
+automatically. The address stays the same until you stop the watcher.
+Restarting the watcher can change the port and therefore the browser storage
+origin.
 
 ## Watch a pinned project
 
@@ -47,10 +48,16 @@ The watcher accepts `--target web`, `--locked`, `--poll-interval` and `--debounc
 ## What restarts
 
 The tool starts a build immediately. It checks the project directory every
-250 ms and starts a new `nativebit.py run` after observed edits have been
-quiet for at least 400 ms. A restart stops the previous build or app and
-starts a fresh build, so app state starts over. A build error or a closed
-window leaves the watcher running. Save another edit to try again. Press
+250 ms and rebuilds after observed edits have been quiet for at least 400 ms.
+On desktop it stops the previous build or app and starts a fresh `nativebit.py run`.
+On Web it builds a temporary site with `nativebit.py package` and keeps serving
+the last successful build until the new one is ready. A development-only
+script listens for updates over EventSource. Each update reloads the whole
+page, so in-memory app state starts over. If your content security policy
+blocks inline scripts or EventSource, refresh the same URL manually.
+Standalone packages and `run --target web` contain no reload script.
+
+A build error or a closed window leaves the watcher running. Save another edit to try again. Press
 **Ctrl+C** in the watcher terminal to stop it and its build and app
 processes. The watcher does not transfer the open documents, pending tasks or
 Recent list. [Explorer preferences](phase6.md#66-桌面文件选择与偏好) already saved
@@ -61,10 +68,10 @@ on disk can be read on the next launch. Stop the watcher before
 
 For a MoonBit compiler diagnostic, look for a line such as
 `app/counter.mbt:141:17-141:17: error [3002]` followed by the compiler message
-and source excerpt. Fix the file and save it. Wait for a new loopback URL
-before reopening a Web build. If the watcher reports a missing lock instead,
-restore the verified `nativebit.lock` and save again. Rebuilding starts a
-fresh app instance.
+and source excerpt. Fix the file and save it. If the watcher reports a missing
+lock, restore the verified `nativebit.lock`. The open Web tab continues to
+run the previous build during either error. Check the terminal for the
+next successful build before testing your changes.
 
 ## What triggers a build
 

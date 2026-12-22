@@ -1,0 +1,5 @@
+import {
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/widgets",
+  "z23cc/nativebit/dock/signal" @dock,
+}

@@ -37,6 +37,7 @@ PURE_PACKAGES = (
     f"{SDK}/runtime_abi",
     f"{SDK}/http",
     f"{SDK}/workspace",
+    f"{SDK}/extensions",
     f"{SDK}/filetree",
     f"{SDK}/streams",
     f"{SDK}/terminal",

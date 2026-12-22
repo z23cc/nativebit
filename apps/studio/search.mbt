@@ -238,6 +238,7 @@ fn Studio::jump_to_result(
 fn Studio::can_search(self : Studio) -> Bool {
   self.pending_close is None &&
   !self.picker.peek().open &&
+  !self.commands.peek().open &&
   !self.recovery.exit_warning &&
   !self.command.is_composing() &&
   !(self.documents.get(self.path) is Some(doc) && doc.buffer.is_composing())

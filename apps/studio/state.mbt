@@ -34,6 +34,7 @@ priv struct Studio {
   mut work : @signal_work.FrameWork?
   /// A checkpoint written while the write gate was closed, not shown yet.
   mut checkpoint_unseen : Bool
+  commands : @signal.Signal[@widgets.CommandPaletteModel]
   picker : @signal.Signal[@widgets.CommandPaletteModel]
   /// The document whose editor is mounted, and its document field.
   mut mounted : (UInt64, @signal.NodeHandle)?
@@ -95,6 +96,7 @@ fn Studio::new(
     find_open: false,
     work: None,
     checkpoint_unseen: false,
+    commands: owner.signal(@widgets.CommandPaletteModel::closed()),
     picker: owner.signal(@widgets.CommandPaletteModel::closed()),
     mounted: None,
     retired: [],
@@ -144,6 +146,8 @@ priv enum Msg {
   CancelClose(String)
   DiscardAndClose(String)
   ReviewNext(String)
+  OpenCommands(Array[@widgets.CommandItem])
+  ShowPanel(String)
   OpenPicker
   PickBuffer(UInt32)
   FromEditor(UInt64, Msg)
@@ -335,6 +339,8 @@ fn update(s : Studio, msg : Msg) -> Studio {
       }
     CloseWindow =>
       if s.pending_close is None {
+        s.commands.set_if_changed(@widgets.CommandPaletteModel::closed())
+        |> ignore
         s.picker.set_if_changed(@widgets.CommandPaletteModel::closed())
         |> ignore
         s.review_window()
@@ -363,6 +369,24 @@ fn update(s : Studio, msg : Msg) -> Studio {
           s.review_next = s.pending_close is Some(_)
         }
       }
+    OpenCommands(items) =>
+      if s.can_search() {
+        s.focus_editor = false
+        let (model, _) = @widgets.command_palette_update(
+          s.commands.peek(),
+          Open,
+          items,
+          "",
+        )
+        s.commands.set(model)
+      }
+    ShowPanel(id) =>
+      if s.can_search() {
+        s.dock.update(state => state.update(Select(id)))
+        if id == "Editor" {
+          s.request_editor_focus()
+        }
+      }
     OpenPicker =>
       if !s.picker.peek().open && s.can_search() {
         s.focus_editor = false
@@ -385,7 +409,9 @@ fn update(s : Studio, msg : Msg) -> Studio {
         }
       }
     Files(event, path) => {
-      if s.pending_close is Some(_) || s.picker.peek().open {
+      if s.pending_close is Some(_) ||
+        s.picker.peek().open ||
+        s.commands.peek().open {
         return s
       }
       // A list event may have been queued before a watch changed row order.

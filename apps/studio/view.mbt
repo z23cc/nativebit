@@ -900,18 +900,20 @@ fn Studio::overlay_open(self : Studio) -> Bool {
   self.recovery.exit_warning ||
   self.pending_close is Some(_) ||
   self.search.open ||
+  self.commands.get().open ||
   self.picker.get().open
 }
 
 ///|
 /// The Studio window: the dock with its four pages and, above it, at most one of the quit warning,
-/// the close confirmation, project search and the buffer picker.
+/// the close confirmation, project search and the two palettes.
 fn view(
   ui : @widgets.Ui,
   s : Studio,
   sc : @signal.Scope,
   root : @signal.NodeHandle,
-) -> Unit {
+) -> Bool {
+  guard studio_extensions(ui, s, sc) is Some(host) else { return false }
   let page = ui.surface(sc, root, paint=p => {
     s.watch()
     {
@@ -931,12 +933,14 @@ fn view(
   })
   // On the root: with nothing focused, as at launch, only the root's bindings answer.
   ui.driver.on_keys(root, () => {
-    [
+    let keys = host.bindings()
+    keys.push(
       (
-        @engine.chord_char(@engine.mod_meta | @engine.mod_shift, 'f'),
-        () => s.send(OpenSearch),
+        @engine.chord_char(@engine.mod_meta | @engine.mod_shift, 'p'),
+        () => s.send(OpenCommands(host.items())),
       ),
-    ]
+    )
+    keys
   })
   |> ignore
   let bounds = () => {
@@ -950,19 +954,8 @@ fn view(
     100UL,
     s.dock,
     bounds,
-    id => id,
-    (c, body, id) => {
-      let area = () => {
-        s.watch()
-        s.dock.get().content_bounds(id, s.bounds()).unwrap_or(@nb.Rect::zero())
-      }
-      match id {
-        "Files" => files_panel(ui, s, c, body, area)
-        "Terminal" => terminal_panel(ui, s, c, body, area)
-        "Editor" => editor_panel(ui, s, c, body, area)
-        _ => activity_panel(ui, s, c, body)
-      }
-    },
+    id => host.panel_title(id),
+    (c, body, id) => host.mount_panel(c, body, id) |> ignore,
     pill_tabs=true,
   )
   |> ignore
@@ -998,4 +991,13 @@ fn view(
     width=(s.bounds().w - 24).clamp(min=180, max=480),
   )
   |> ignore
+  ui.command_palette(
+    sc,
+    901UL,
+    s.commands,
+    () => host.items(),
+    id => host.run(id) |> ignore,
+    title="Commands",
+    width=(s.bounds().w - 24).clamp(min=180, max=480),
+  )
 }

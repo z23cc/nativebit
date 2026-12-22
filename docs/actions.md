@@ -25,6 +25,41 @@ let command = @widgets.CommandItem::new(12U, "跳转", shortcut_label=hint)
 
 在 `items` 内读取 Signal 的 `get()`，更新数据时发布新值。查询不变时，重排后仍按 ID 选中原命令。若命令消失，选中位置会收进新的有效范围。查询改变后从首项开始。方向键和翻页复用当前排序，输入法组字期间保留已提交文本的结果。
 
+## 按窗口注册扩展
+
+[Studio 的实现](../apps/studio/extensions.mbt)把项目、编辑器和控制台分别注册到一个
+[`ExtensionHost[Msg]`](../packages/nativebit/extensions/host.mbt)。扩展与应用一起编译，
+在同一进程内运行，只适用于受信任的代码。窗口级操作共用一份命令定义。
+跟文档身份绑定的保存、关闭等操作仍由编辑器校验文档编号。
+
+在 `moon.pkg` 中导入 `z23cc/nativebit/extensions`、`z23cc/nativebit/widgets`、
+`z23cc/nativebit/signal`、`z23cc/nativebit/engine`，并将
+`z23cc/nativebit/dock/signal` 别名设为 `@dock`。下面的应用消息是 `ShowLogs`，
+`send` 把它交给应用处理，`build_logs` 在传入的作用域和父节点下创建面板。
+
+```moonbit
+let host = @extensions.ExtensionHost::new(owner, send)
+let keys = @widgets.Shortcut::primary(@engine.mod_meta, 'l', 10U).unwrap()
+let show = @widgets.Command::new(10U, "显示日志", ShowLogs, shortcut=keys)
+let logs = @dock.Panel::new("logs", "日志", build_logs)
+guard host.install("tools", commands=[show], panels=[logs]) else { return }
+host.bind_dock(state)
+driver.on_keys(root, () => host.bindings()) |> ignore
+ui.command_palette(owner, 901UL, model, () => host.items(),
+  id => host.run(id) |> ignore) |> ignore
+```
+
+- 安装前准备好所有面板。把 `dock_view` 的标题和内容回调分别接到
+  `id => host.panel_title(id)` 和 `(sc, body, id) => host.mount_panel(sc, body, id) |> ignore`。
+  只需要命令或面板时可以单独使用 `CommandRegistry` 或 `PanelRegistry`。
+- 同一宿主内，重复的扩展名、命令编号、快捷键或面板编号会使整次安装失败。
+  `enabled` 可读取信号。禁用时保留编号和键位，执行前再次检查。
+  另行绑定的按键由应用自己协调。
+- `activate` 在注册成功后获得扩展的作用域。用 `scope.on_cleanup` 释放订阅和资源。
+  `host.uninstall("tools")` 或关闭窗口会释放该作用域。旧的快捷键回调随注册失效。
+  `run(id)` 查找当前注册，应用应为不同操作分配不同的稳定编号。
+- [工作区恢复](workspace.md)只保存布局与窗口大小。扩展重新加载时由代码提供面板标题和内容。
+
 ## 选择合适的控件
 
 - [分段选择与单选组](../packages/nativebit/widgets/checkable.mbt)共用 `Choice`、单选语义和焦点逻辑。短标签可用等宽的 `segmented_control`。长标签可用纵向的 `radio_group`。Tab 进入选中项，方向键跳过禁用项。切换内容面板时仍应使用标签页。

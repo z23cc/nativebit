@@ -188,7 +188,7 @@ impl @runtime_abi.BundlePort for StudioApp with fn mount(self, _, _) {
   guard @signal_work.FrameWork::install(driver) is Some(work) else { return -1 }
   self.studio.work = Some(work)
   let ui = @widgets.Ui::new(driver, owner, palette=studio_palette())
-  view(ui, self.studio, owner, root)
+  guard view(ui, self.studio, owner, root) else { return -1 }
   if self.background is Some((ready, step)) {
     // A hidden window still checkpoints drafts and keeps the shell flowing; it only draws nothing.
     guard work.on_frame(owner, ready, step, while_hidden=true) else {

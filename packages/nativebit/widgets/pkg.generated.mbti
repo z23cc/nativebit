@@ -130,6 +130,16 @@ pub(all) enum CodeLanguage {
   MoonBit
 }
 
+pub struct Command[A] {
+  id : UInt32
+  title : String
+  action : A
+  subtitle : String
+  shortcut : Shortcut[UInt32]?
+  // private fields
+}
+pub fn[A] Command::new(UInt32, String, A, subtitle? : String, shortcut? : Shortcut[UInt32], enabled? : () -> Bool) -> Self[A]
+
 #derive(Eq, @debug.Debug)
 pub(all) struct CommandItem {
   id : UInt32
@@ -174,6 +184,15 @@ pub(all) enum CommandPaletteOutcome {
   Run(UInt32)
   Closed
 }
+
+pub struct CommandRegistry[A] {
+  // private fields
+}
+pub fn[A] CommandRegistry::bindings(Self[A]) -> Array[(UInt32, () -> Unit)]
+pub fn[A] CommandRegistry::items(Self[A]) -> Array[CommandItem]
+pub fn[A] CommandRegistry::new(@signal.Scope, (A) -> Unit) -> Self[A]
+pub fn[A] CommandRegistry::register(Self[A], @signal.Scope, Array[Command[A]]) -> Bool
+pub fn[A] CommandRegistry::run(Self[A], UInt32) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub struct ControlStyle {

@@ -1,0 +1,30 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/extensions"
+
+import {
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct ExtensionHost[A] {
+  // private fields
+}
+pub fn[A] ExtensionHost::bind_dock(Self[A], @z23cc/nativebit/signal.Signal[@z23cc/nativebit/dock/signal.DockState]) -> Unit
+pub fn[A] ExtensionHost::bindings(Self[A]) -> Array[(UInt32, () -> Unit)]
+pub fn[A] ExtensionHost::ids(Self[A]) -> Array[String]
+pub fn[A] ExtensionHost::install(Self[A], String, commands? : Array[@widgets.Command[A]], panels? : Array[@z23cc/nativebit/dock/signal.Panel], activate? : (@z23cc/nativebit/signal.Scope) -> Unit) -> Bool
+pub fn[A] ExtensionHost::items(Self[A]) -> Array[@widgets.CommandItem]
+pub fn[A] ExtensionHost::mount_panel(Self[A], @z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle, String) -> Bool
+pub fn[A] ExtensionHost::new(@z23cc/nativebit/signal.Scope, (A) -> Unit) -> Self[A]
+pub fn[A] ExtensionHost::panel_ids(Self[A]) -> Array[String]
+pub fn[A] ExtensionHost::panel_title(Self[A], String) -> String
+pub fn[A] ExtensionHost::run(Self[A], UInt32) -> Bool
+pub fn[A] ExtensionHost::uninstall(Self[A], String) -> Bool
+
+// Type aliases
+
+// Traits

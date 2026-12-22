@@ -60,7 +60,7 @@ Builds use the SDK containing the CLI. The CLI creates a temporary workspace und
 
 [Studio](apps/studio/) is a macOS example that combines a watched file tree, a code editor, a local shell and dockable panels. Its [search controller](apps/studio/search.mbt) searches open drafts first, then scans the project in the background. It checks each disk result again before opening it.
 
-Studio puts buffer navigation next to the window title and groups editing, file and project actions in the [AppKit toolbar](docs/studio.md#native-macos-toolbar). Press **⌘F** for Find and Replace or **⇧⌘F** to search the project. On macOS 26 and later, apps linked against the macOS 26 SDK or newer get the system Liquid Glass toolbar. Code, file lists, search results and terminal output keep opaque backgrounds.
+Studio puts buffer navigation next to the window title and groups editing, file and project actions in the [AppKit toolbar](docs/studio.md#native-macos-toolbar). Press **⇧⌘P** for [window commands](docs/studio.md#window-commands), including **Show Activity**. Press **⌘F** for Find and Replace or **⇧⌘F** to search the project. On macOS 26 and later, apps linked against the macOS 26 SDK or newer get the system Liquid Glass toolbar. Code, file lists, search results and terminal output keep opaque backgrounds.
 
 ![NativeBit Studio with a native macOS toolbar above the file browser, editor and terminal](docs/studio-toolbar.png)
 

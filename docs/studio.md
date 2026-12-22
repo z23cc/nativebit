@@ -27,6 +27,17 @@ Select a source file, edit it, open another file, then return to the first. Each
 
 By default the tree starts at the working directory and layout saving is off. Choose an absolute, application-owned layout path in an existing directory outside the project to opt in. The [store](workspace.md) preserves an unreadable or malformed file and uses defaults for that launch. The window manager chooses the window position.
 
+## Window commands
+
+Press **⇧⌘P**, type **Show Activity** and press **Return**. Studio selects
+Activity in its current group, even after you move the tab. **Esc** closes
+the palette without running anything. **Search project** and **⇧⌘F** invoke
+the same action. **⌘P** in the editor opens the separate buffer picker.
+
+The [extension host](../apps/studio/extensions.mbt) registers project, editor
+and console contributions for the lifetime of the window. The panels keep
+their existing IDs so saved layouts still work. See the [registration guide](actions.md).
+
 ## Native macOS toolbar
 
 The toolbar separates navigation from actions. Hover over an icon for its name.

@@ -54,15 +54,9 @@ python3 scripts/build_android_spike.py --run-emu --serial DEVICE_SERIAL --lifecy
 
 ## macOS VoiceOver 错误无障碍核验
 
-在实体 Mac 上用 `nbax_v5=true` 启动宿主，打开任一带 `error~` 的 `text_input_view`。开启 VoiceOver（`Cmd+F5`），用 `VO+方向键` 定位到该输入控件，按下面四步逐项记录朗读内容。桥接只经公开 `NSAccessibility`：错误文本走 `AXHelp`，关联关系走 `AXLinkedUIElements`，无效态翻转投递 `AXInvalidStatusChanged`，`AXValue` 始终只读值本身。
+在对应提交的 `check` 工作流中下载 `NativeBit-macos-ax-acceptance`。也可从源码根目录运行 `python3 -B scripts/package_macos_ax.py`，生成 `_build/dist/NativeBit-macos-ax-acceptance.zip`。包内包含本机架构的程序、构建记录、校验清单和[逐台操作记录表](macos-acceptance.md)。
 
-1. 错误为空时聚焦控件，确认朗读标题与值，且不含任何错误提示。
-2. 触发校验让 `error~` 非空，确认控件被重新朗读时带出错误文本（`VO+Shift+H` 可单独复述 Help），且输入值与选区未被污染。
-3. 用 Accessibility Inspector 选中该控件，核对 `AXHelp` 含错误文本、`AXLinkedUIElements` 含错误文本节点，且该节点的 `AXRoleDescription` 为 `error message`、`AXLinkedUIElements` 反向指回控件。
-4. 清空 `error~`，确认错误文本节点从树中消失、`AXHelp` 不再含错误文本（仅保留 tooltip，如有）。
-5. 单独调用 `ax_invalid(true)` 而不挂错误文本节点，确认 `AXHelp` 仍朗读兜底提示 `Invalid value`（有 tooltip 时拼在其后），清除无效位后恢复原 Help。
-
-多行（`multiline=true`，角色 `AXTextArea`）与单行各走一遍。逐台记录机型、macOS 版本、提交号、UTC 日期时间与实测朗读文本。
+`--check` 走 Signal 输入框、NBAX v5 与 AppKit 的实际发布和按钮回调，检查单行和多行字段的值、选区、错误帮助及双向关联。无效状态翻转的 `AXInvalidStatusChanged` 通知由原生桥接测试覆盖。实际朗读仍需按表检查。滚动中的候选窗另在工作台验证。
 
 ## Safari
 

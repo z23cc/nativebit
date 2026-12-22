@@ -51,6 +51,7 @@ ROOTS = (
     f"{SDK}/platform/windows/signal",
     "examples/signal_min",
     "examples/signal_min_mac",
+    "examples/ax_validation_mac",
     "examples/signal_min_win",
     "apps/peers_app",
     "apps/peers",

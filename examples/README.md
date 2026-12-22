@@ -13,6 +13,7 @@ To see how cancellation works, send a slow request, open a second tab and send a
 - [Peer windows](../apps/peers_app/app.mbt) runs two independent counters on [macOS](../apps/peers/) and [Windows](../apps/peers_win/). Move the smaller window aside, send a point to the other window and close one. The next send reopens its counterpart with a fresh ID. See the [launch commands](../docs/phase7.md#716-macos-多窗口).
 - [Workbench](../apps/workbench_app/) combines a virtual list, text editing and a command palette.
 - [Gallery](../apps/gallery_app/) shows controls, keyboard navigation and accessibility.
+- [macOS form validation](ax_validation_mac/) checks AppKit error messages and links for single-line and multiline fields. See the [VoiceOver checklist](../docs/macos-acceptance.md).
 - [Log viewer](../apps/logviewer_app/) demonstrates search and batched updates in a virtual list.
 - [Explorer](../apps/explorer_app/) opens local files and searches their contents.
 

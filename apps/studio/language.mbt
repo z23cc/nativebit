@@ -91,13 +91,13 @@ fn LanguageSession::close(self : LanguageSession) -> Unit {
 }
 
 ///|
-fn LanguageSession::fallback(self : LanguageSession) -> Unit {
+fn LanguageSession::fallback(self : LanguageSession, reason : String) -> Unit {
   let pending = match self.inbox.pending {
     Some(req) => Some(req)
     None => self.sent
   }
   self.close()
-  self.status.set("Language service unavailable · local only")
+  self.status.set("Language service unavailable (\{reason}) · local only")
   self.assist.diagnose() |> ignore
   if pending is Some(req) {
     self.assist.complete_local(req) |> ignore
@@ -269,7 +269,7 @@ fn LanguageSession::receive(
 fn LanguageSession::pump(self : LanguageSession) -> Unit {
   guard self.active() else { return }
   if self.client is Some(client) && !client.alive() {
-    return self.fallback()
+    return self.fallback("server exited")
   }
   let now = @host.host_now_ns()
   let text = self.editor.text()
@@ -302,7 +302,7 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
     return
   }
   if self.client is None {
-    guard self.start() else { return self.fallback() }
+    guard self.start() else { return self.fallback("launch failed") }
     self.deadline = now + 10000000000UL
   }
   guard self.client is Some(client) else { return }
@@ -322,16 +322,28 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
         "position": lsp_position(req.source, req.end),
       },
     }) else {
-      return self.fallback()
+      return self.fallback("completion send failed")
     }
   }
   if client.poll() is Some(body) {
-    let msg = @json.parse(body[:]) catch { _ => return self.fallback() }
-    guard self.receive(client, msg) else { return self.fallback() }
+    let msg = @json.parse(body[:]) catch {
+      _ => return self.fallback("invalid JSON")
+    }
+    guard self.receive(client, msg) else {
+      return self.fallback("protocol error")
+    }
   }
   if !client.alive() ||
     ((self.checking || self.sent is Some(_)) && now >= self.deadline) {
-    self.fallback()
+    self.fallback(
+      if !client.alive() {
+        "transport closed"
+      } else if self.checking {
+        "check timed out"
+      } else {
+        "completion timed out"
+      },
+    )
   }
 }
 
@@ -372,7 +384,7 @@ fn Studio::editor_assist(
       },
       while_hidden=true,
     ) {
-    session.fallback()
+    session.fallback("no project session")
   }
   session.assist
 }

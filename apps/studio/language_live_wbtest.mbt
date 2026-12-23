@@ -8,7 +8,7 @@ async fn pump_live_language(
   while session.active() && @async.now() < deadline {
     session.pump()
     guard !session.inbox.offline else {
-      fail("moon-lsp unavailable during " + phase)
+      fail(session.status.peek() + " during " + phase)
     }
     if ready() {
       return

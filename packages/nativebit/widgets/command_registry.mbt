@@ -8,9 +8,11 @@ pub struct Command[A] {
   subtitle : String
   shortcut : Shortcut[UInt32]?
   priv enabled : () -> Bool
+  priv checked : (() -> Bool)?
 }
 
 ///|
+/// `checked` is a reactive read for a command that turns something on and off; menus mark it.
 pub fn[A] Command::new(
   id : UInt32,
   title : String,
@@ -18,8 +20,9 @@ pub fn[A] Command::new(
   subtitle~ : String = "",
   shortcut? : Shortcut[UInt32],
   enabled~ : () -> Bool = () => true,
+  checked? : () -> Bool,
 ) -> Command[A] {
-  { id, title, action, subtitle, shortcut, enabled, }
+  { id, title, action, subtitle, shortcut, enabled, checked, }
 }
 
 ///|
@@ -176,6 +179,42 @@ pub fn[A] CommandRegistry::items(
     )
   })
   out
+}
+
+///|
+/// The menu row of command `id`: its title or `label`, its shortcut, and disabled and checked as
+/// the command is now. A command that is not registered gives a disabled row, so a menu keeps its
+/// shape while the part of the app that answers it is away. The row picks `id`, which `run` takes.
+/// A reactive read.
+pub fn[A] CommandRegistry::menu_item(
+  self : CommandRegistry[A],
+  id : UInt32,
+  label~ : String = "",
+) -> MenuItem {
+  let row = (title : String) => if label.is_empty() { title } else { label }
+  let none = menu_action(id.to_uint64(), row(""), id, disabled=true)
+  // A read here would subscribe to a signal that has already been released.
+  guard !self.owner.is_disposed() else { return none }
+  for group in self.groups.get() {
+    for entry in group.entries {
+      if entry.live() is Some(command) && command.id == id {
+        return {
+          ..menu_action(
+            id.to_uint64(),
+            row(command.title),
+            id,
+            shortcut_label=match command.shortcut {
+              Some(shortcut) => shortcut.label
+              None => ""
+            },
+            disabled=!(command.enabled)(),
+          ),
+          checked: command.checked.map(on => on()),
+        }
+      }
+    }
+  }
+  none
 }
 
 ///|

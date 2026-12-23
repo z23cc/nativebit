@@ -23,13 +23,14 @@ priv struct MenuDecl {
 /// opened it. Opening moves focus into the level and closing gives it back.
 ///
 /// Up and Down move the active row and Home and End jump to the ends, skipping separators and
-/// disabled rows; Return runs the active row or opens its submenu; Right opens the active row's
+/// disabled rows; an ASCII letter or digit moves to the next row that starts with it; Return runs the active row or opens its submenu; Right opens the active row's
 /// submenu and Left closes a submenu. Escape (or the primary modifier with `.`) closes the
 /// topmost level only, a press outside every level closes them all, and a press on a row of a
 /// lower level acts on that row. A disabled row is drawn as one and takes no pointer or AX Press.
 /// A submenu whose row is removed, disabled or pointed elsewhere closes, and stays closed.
 ///
 /// AX: each level is a `Menu`, each row other than a separator a `MenuItem` named by its label.
+/// NBAX v5 has no checked state for one, so the name of a checked row says it.
 pub fn Ui::menu(
   self : Ui,
   sc : @signal.Scope,
@@ -50,7 +51,7 @@ pub fn Ui::menu(
     items,
     on_pick,
     on_close,
-    anchor_key,
+    () => anchor_key,
     () => placement,
     width,
     topmost,
@@ -95,7 +96,7 @@ pub fn Ui::context_menu(
     items,
     on_pick,
     on_close,
-    0UL,
+    () => 0UL,
     () => {
       let (x, y) = at.get()
       ViewportOffset(x, y)
@@ -119,6 +120,8 @@ pub fn Ui::context_menu(
 }
 
 ///|
+/// `anchor_key` and `placement` are the root's, read again when `model` changes. `on_edge` hears
+/// Left on the root menu (`-1`) and Right on a row that opens nothing (`1`).
 fn Ui::menu_layers(
   self : Ui,
   sc : @signal.Scope,
@@ -126,10 +129,11 @@ fn Ui::menu_layers(
   items : (UInt64) -> Array[MenuItem],
   on_pick : (UInt32) -> Unit,
   on_close : (() -> Unit)?,
-  anchor_key : UInt64,
+  anchor_key : () -> UInt64,
   placement : () -> @engine.Placement,
   width : Float,
   topmost : Bool,
+  on_edge? : (Int32) -> Unit,
 ) -> Unit {
   let dispatch = (ev : MenuEvent) => {
     // A declaration that is gone runs no application callback (rule J1).
@@ -156,7 +160,7 @@ fn Ui::menu_layers(
           menu_id: lvl.menu_id,
           parent_menu,
           anchor_key: if d == 0 {
-            anchor_key
+            anchor_key()
           } else {
             menu_submenu_anchor_key(
               parent_menu,
@@ -203,7 +207,9 @@ fn Ui::menu_layers(
             )
             |> ignore
           } else {
-            self.menu_panel(ls, mount, decl, items, model, dispatch, width)
+            self.menu_panel(
+              ls, mount, decl, items, model, dispatch, width, on_edge,
+            )
           }
         },
         on_dismiss=reason => dispatch(Dismiss(decl.depth, reason)),
@@ -253,6 +259,7 @@ fn Ui::menu_panel(
   model : @signal.Signal[MenuModel],
   dispatch : (MenuEvent) -> Unit,
   width : Float,
+  on_edge : ((Int32) -> Unit)?,
 ) -> Unit {
   let d = decl.depth
   let menu_id = decl.menu_id
@@ -328,10 +335,57 @@ fn Ui::menu_panel(
     ),
     (chord(@engine.vk_return), activate),
     (chord(@engine.vk_keypad_enter), activate),
-    (chord(@engine.vk_right), () => dispatch(OpenSub(d))),
+    (
+      chord(@engine.vk_right),
+      () => {
+        let rows = items(menu_id)
+        let cur = menu_effective(model.peek(), d, menu_id, rows.length())
+        let opens = cur >= 0 &&
+          menu_selectable(rows[cur]) &&
+          rows[cur].kind is Submenu(_)
+        match on_edge {
+          Some(f) if !opens => f(1)
+          _ => dispatch(OpenSub(d))
+        }
+      },
+    ),
   ]
   if d > 0 {
     keys.push((chord(@engine.vk_left), () => dispatch(Back(d))))
+  } else if on_edge is Some(f) {
+    keys.push((chord(@engine.vk_left), () => f(-1)))
+  }
+  let type_ahead = () => {
+    let chords = items(menu_id).map(item => {
+      if menu_selectable(item) {
+        first_letter_chord(item.label)
+      } else {
+        0U
+      }
+    })
+    let out : Array[(UInt32, () -> Unit)] = []
+    for chord in chords {
+      if chord != 0U && !out.iter().any(k => k.0 == chord) {
+        out.push(
+          (
+            chord,
+            () => {
+              let cur = menu_effective(
+                model.peek(),
+                d,
+                menu_id,
+                chords.length(),
+              )
+              let next = type_ahead_next(chords, cur, chord)
+              if next >= 0 {
+                dispatch(SetActive(d, next))
+              }
+            },
+          ),
+        )
+      }
+    }
+    out
   }
   let repeats = [
     chord(@engine.vk_up),
@@ -339,7 +393,9 @@ fn Ui::menu_panel(
     chord(@engine.vk_page_up),
     chord(@engine.vk_page_down),
   ]
-  self.driver.on_keys(panel, () => keys, repeat=c => repeats.contains(c))
+  self.driver.on_keys(panel, () => [..keys, ..type_ahead()], repeat=c => {
+    repeats.contains(c)
+  })
   |> ignore
   @signal.for_each_in(
     sc,
@@ -451,7 +507,20 @@ fn Ui::menu_row(
     self.driver.set_ax_hidden(row, sep) |> ignore
     self.driver.set_ax_role(row, if sep { None } else { Some(MenuItem) })
     |> ignore
-    self.driver.set_ax_label(row, if sep { "" } else { it.label }) |> ignore
+    self.driver.set_ax_label(
+      row,
+      if sep {
+        ""
+      } else if it.checked is Some(true) {
+        "\{it.label}, checked"
+      } else {
+        it.label
+      },
+    )
+    |> ignore
+  })
+  let checkable = sc.memo(() => {
+    items(menu_id).iter().any(it => it.checked is Some(_))
   })
   @signal.show_in(sc, row, separator, ssc => {
     let line = self.new_box(
@@ -470,6 +539,21 @@ fn Ui::menu_row(
       direction: Row,
       align_items: Center,
       gap: 8.0,
+    })
+    @signal.show_in(lsc, body, () => checkable.get(), csc => {
+      let mark = self.new_text(
+        csc,
+        0UL,
+        () => if item().checked is Some(true) { "✓" } else { "" },
+        size=m => m.font_size_pt,
+        color=p => if disabled() { p.text_disabled } else { p.text_primary },
+        layout={
+          ..@engine.LayoutStyle::default().with_w(Pt(12.0)),
+          flex_shrink: 0.0,
+        },
+      )
+      self.driver.set_ax_hidden(mark, true) |> ignore
+      mark
     })
     let label = self.add_text(
       lsc,

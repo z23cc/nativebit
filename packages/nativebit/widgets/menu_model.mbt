@@ -8,13 +8,15 @@ pub(all) enum MenuItemKind {
 }
 
 ///|
-/// One row of a menu. `id` names the row inside its menu, also across reorders.
+/// One row of a menu. `id` names the row inside its menu, also across reorders. `checked` is
+/// `None` for a row that is not a setting; a menu with one that is keeps room for the mark.
 #derive(Eq, Debug)
 pub(all) struct MenuItem {
   id : UInt64
   label : String
   shortcut_label : String
   disabled : Bool
+  checked : Bool?
   kind : MenuItemKind
 }
 
@@ -25,8 +27,9 @@ pub fn menu_action(
   command : UInt32,
   shortcut_label~ : String = "",
   disabled~ : Bool = false,
+  checked? : Bool,
 ) -> MenuItem {
-  { id, label, shortcut_label, disabled, kind: Action(command), }
+  { id, label, shortcut_label, disabled, checked, kind: Action(command), }
 }
 
 ///|
@@ -36,12 +39,55 @@ pub fn menu_submenu(
   submenu_id : UInt64,
   disabled~ : Bool = false,
 ) -> MenuItem {
-  { id, label, shortcut_label: "▸", disabled, kind: Submenu(submenu_id), }
+  {
+    id,
+    label,
+    shortcut_label: "▸",
+    disabled,
+    checked: None,
+    kind: Submenu(submenu_id),
+  }
 }
 
 ///|
 pub fn menu_separator(id : UInt64) -> MenuItem {
-  { id, label: "", shortcut_label: "", disabled: true, kind: Separator, }
+  {
+    id,
+    label: "",
+    shortcut_label: "",
+    disabled: true,
+    checked: None,
+    kind: Separator,
+  }
+}
+
+///|
+/// The unmodified chord a label is typed ahead by, `0` when it does not start with an ASCII
+/// letter or digit: chords know no other characters.
+fn first_letter_chord(label : String) -> UInt32 {
+  guard label.iter().next() is Some(ch) &&
+    (ch is ('a'..<='z') || ch is ('A'..<='Z') || ch is ('0'..<='9')) else {
+    return 0U
+  }
+  @engine.chord_char(0U, ch)
+}
+
+///|
+/// The next index after `from` that answers `chord`, going round once; `-1` for none.
+fn type_ahead_next(
+  chords : Array[UInt32],
+  from : Int32,
+  chord : UInt32,
+) -> Int32 {
+  let n = chords.length()
+  let start = if from < 0 || from >= n { n - 1 } else { from }
+  for i in 1..<=n {
+    let at = (start + i) % n
+    if chords[at] == chord {
+      return at
+    }
+  }
+  -1
 }
 
 ///|

@@ -1,0 +1,237 @@
+///|
+/// Turns Markdown that was typed right before the caret into what it says, if there is any.
+fn Editor::apply_rules(self : Editor, at_ms : UInt64) -> Unit {
+  ignore(
+    self.step(Rule, at_ms, () => {
+      guard self.caret() is Some((i, at)) && at > 0 else { raise Refused }
+      match self.blocks.list[i].body {
+        Paragraph(text) | Heading(_, text) =>
+          if !self.block_rule(i, text, at) {
+            self.inline_rule(i, text, at)
+          }
+        _ => raise Refused
+      }
+    }),
+  )
+}
+
+///|
+/// Markdown for the block: all that is before the caret. Whether there is any.
+fn Editor::block_rule(
+  self : Editor,
+  i : Int32,
+  text : Inlines,
+  at : Int32,
+) -> Bool raise Stop {
+  // Long enough for a number or the name of a language.
+  if at > 24 || text.style_at(at - 1) is Some({ code: true, .. }) {
+    return false
+  }
+  let block = self.blocks.list[i]
+  let typed = text.text[:at]
+  let is_paragraph = block.body is Paragraph(_)
+  if typed is ("---" | "*** " | "___ ") && is_paragraph && at == text.length() {
+    self.delete_text(i, 0, at)
+    self.insert_block(Divider)
+    return true
+  }
+  guard typed is [.. mark, ' '] else { return false }
+  if mark.length() <= 6 && !mark.is_empty() && mark.iter().all(c => c == '#') {
+    self.delete_text(i, 0, at)
+    self.set_text_kind(i, Heading(HeadingLevel::of(mark.length())))
+    return true
+  }
+  if !is_paragraph {
+    return false
+  }
+  let marker : Marker = match mark {
+    "-" | "*" | "+" => Bullet
+    "[ ]" | "[]" => Task(false)
+    "[x]" | "[X]" => Task(true)
+    ">" => {
+      self.delete_text(i, 0, at)
+      self.toggle_quote()
+      return true
+    }
+    [.. "```", .. language] if at == text.length() &&
+      !language.contains_char('`') => {
+      self.delete_text(i, 0, at)
+      self.set_text_kind(i, Code(language.to_owned()))
+      return true
+    }
+    _ =>
+      match list_number(mark) {
+        Some(n) => Ordered(n)
+        None => return false
+      }
+  }
+  let depth = block.levels.length() - 1
+  let is_head = depth >= 0 &&
+    block.levels[depth] is Item(_, _) &&
+    self.blocks.head_of(i, depth) == i
+  if is_head {
+    // "- [ ] " is typed in an item already.
+    guard marker is Task(_) else { return false }
+    self.delete_text(i, 0, at)
+    let item = Level::Item(block.levels[depth].id(), marker)
+    self.change_levels(i, depth, levels => with_level(levels, depth, item))
+    return true
+  }
+  if block.levels.length() >= max_levels {
+    return false
+  }
+  self.delete_text(i, 0, at)
+  let depth = depth + 1
+  let marker = match marker {
+    Ordered(number) => self.marker_at(i, depth, Ordered, number~)
+    _ => marker
+  }
+  self.set_levels(
+    i,
+    with_new_level(block.levels, depth, Item(self.fresh_id(), marker)),
+  )
+  true
+}
+
+///|
+/// The number in "1." or "1)".
+fn list_number(mark : StringView) -> Int32? {
+  guard mark is [.. digits, '.' | ')'] &&
+    digits.length() is (1..<=9) &&
+    digits.iter().all(c => c is ('0'..<='9')) else {
+    return None
+  }
+  Some(digits.iter().fold(init=0, (n, c) => n * 10 + (c.to_int() - '0')))
+}
+
+///|
+/// What is between two of these takes the style.
+let delimiters : ReadOnlyArray[(String, (Style) -> Style)] = [
+  ("**", style => { ..style, bold: true, }),
+  ("__", style => { ..style, bold: true, }),
+  ("~~", style => { ..style, strike: true, }),
+  ("==", style => { ..style, highlight: Some(Tone(Yellow)), }),
+  ("*", style => { ..style, italic: true, }),
+  ("_", style => { ..style, italic: true, }),
+  ("`", style => { ..style, code: true, }),
+]
+
+///|
+/// Markdown in the text that ends at the caret.
+fn Editor::inline_rule(
+  self : Editor,
+  i : Int32,
+  text : Inlines,
+  at : Int32,
+) -> Unit raise Stop {
+  if text.style_at(at - 1) is Some({ code: true, .. }) {
+    raise Refused
+  }
+  let (from, come) = if text.text.code_unit_at(at - 1) == ')' {
+    link_rule(text, at)
+  } else {
+    delimiter_rule(text, at)
+  }
+  // The text goes on as it was before.
+  let style = self.typing_style()
+  let id = self.blocks.list[i].id
+  self.edit(
+    At({ text: id, offset: from, }),
+    At({ text: id, offset: at, }),
+    Slice::text(come),
+  )
+  self.set_caret(id, from + come.length())
+  self.state = { ..self.state, pending: Some(style), }
+}
+
+///|
+/// Where the Markdown starts, and what it says.
+fn delimiter_rule(text : Inlines, at : Int32) -> (Int32, Inlines) raise Stop {
+  let all = text.text
+  let unit = (i : Int32) => {
+    if i >= 0 && i < all.length() {
+      all.code_unit_at(i).to_int()
+    } else {
+      0
+    }
+  }
+  for one in delimiters {
+    let (mark, f) = one
+    let n = mark.length()
+    let c = mark.code_unit_at(0).to_int()
+    let end = at - n
+    guard end > n &&
+      unit(end) == c &&
+      unit(at - 1) == c &&
+      unit(end - 1) != c &&
+      !is_space(unit(end - 1)) else {
+      continue
+    }
+    let mut p = end - n - 1
+    while p >= 0 && unit(p) != '\n' {
+      if unit(p) == c && unit(p + n - 1) == c {
+        break
+      }
+      p -= 1
+    }
+    // Not in a word, as in snake_case, nor beside another one of its kind.
+    guard p >= 0 &&
+      unit(p) == c &&
+      unit(p + n) != c &&
+      unit(p - 1) != c &&
+      !is_space(unit(p + n)) &&
+      !is_word(unit(p - 1)) &&
+      text.style_at(p) is Some({ code: false, .. }) else {
+      continue
+    }
+    return (p, text.restyled(p + n, end, f))
+  }
+  raise Refused
+}
+
+///|
+/// `[text](address)`, or a picture with `!` before it.
+fn link_rule(text : Inlines, at : Int32) -> (Int32, Inlines) raise Stop {
+  let all = text.text
+  let mut open = at - 2
+  while open > 0 &&
+        !(all.code_unit_at(open) == '(' && all.code_unit_at(open - 1) == ']') {
+    if is_space(all.code_unit_at(open).to_int()) {
+      raise Refused
+    }
+    open -= 1
+  }
+  let mut start = open - 2
+  while start >= 0 && all.code_unit_at(start) != '[' {
+    if all.code_unit_at(start) is (']' | '\n') {
+      raise Refused
+    }
+    start -= 1
+  }
+  guard start >= 0 &&
+    Link::new(all[open + 1:at - 1].to_owned(), title="") is Some(link) else {
+    raise Refused
+  }
+  if start > 0 && all.code_unit_at(start - 1) == '!' {
+    let alt = text.slice(start + 1, open - 1).plain_text()
+    (start - 1, Inlines::atom(Picture(Picture::new(link.url, alt~))))
+  } else if start + 1 < open - 1 {
+    (
+      start,
+      text.restyled(start + 1, open - 1, style => { ..style, link: Some(link), }),
+    )
+  } else {
+    raise Refused
+  }
+}
+
+///|
+fn is_space(unit : Int32) -> Bool {
+  unit is (0x20 | 0x09 | 0x0A | 0xA0 | 0x3000)
+}
+
+///|
+/// Whether it is a letter or a digit of a script that parts words with spaces.
+fn is_word(unit : Int32) -> Bool {
+  unit is ('0'..<='9' | 'A'..<='Z' | 'a'..<='z' | 0xC0..<0x530)
+}

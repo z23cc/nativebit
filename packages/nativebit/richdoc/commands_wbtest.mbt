@@ -1,0 +1,403 @@
+///|
+/// Plays each first text and compares what comes of it.
+fn check_plays(cases : Array[(String, String)]) -> Unit raise {
+  for case in cases {
+    let (keys, drawn) = case
+    assert_eq((keys, played(keys).draw()), (keys, drawn))
+  }
+}
+
+///|
+test "Enter" {
+  check_plays([
+    ("ab⏎c", "ab\nc|"),
+    ("ab←⏎", "a\n|b"),
+    // The text keeps its block at the start.
+    ("ab←←⏎", "\n|ab"),
+    ("# ab⏎c", "# ab\nc|"),
+    ("# ab←⏎", "# a\n# |b"),
+    ("- a⏎b", "- a\n- b|"),
+    ("- ab←←⏎", "- \n- |ab"),
+    ("[x] a⏎b", "[x] a\n[ ] b|"),
+    ("1. a⏎b⏎c", "1. a\n2. b\n3. c|"),
+    // An empty item leaves the list, one level at a time.
+    ("- a⏎⏎b", "- a\nb|"),
+    ("- a⏎⇥b⏎⏎", "- a\n  - b\n- |"),
+    ("- a⏎⇥b⏎⏎⏎", "- a\n  - b\n|"),
+    ("> a⏎b⏎⏎c", "> a\n> b\nc|"),
+    ("a↵b", "a↵b|"),
+    ("```mbt⏎a⏎b", "`mbt` a↵b|"),
+    ("``` a⏎⏎⏎b", "`` a\nb|"),
+  ])
+  // What is in the item stays in it, after the new one.
+  let editor = played("- a⏎⇥b↑⏎")
+  assert_eq(editor.draw(), "- \n- |a\n  - b")
+  editor.play("→⏎")
+  assert_eq(editor.draw(), "- \n- a\n- |\n  - b")
+}
+
+///|
+test "Backspace and Delete" {
+  check_plays([
+    ("ab⌫", "a|"),
+    ("e\u{301}⌫", "|"),
+    ("👍←←⌦", "|"),
+    ("⌫", "|"),
+    ("ab⏎cd←←⌫", "ab|cd"),
+    ("⏎a←⌫", "|a"),
+    ("⏎# a←⌫", "# |a"),
+    ("- a←⌫", "|a"),
+    ("- a⏎b←⌫", "- a\n|b"),
+    ("- a⏎b←⌫⌫", "- a|b"),
+    ("- a⏎⇥b←⌫", "- a\n- |b"),
+    ("> a←⌫", "|a"),
+    ("# ⌫", "# |"),
+    ("# a⌫⌫", "|"),
+    ("a⏎# b←⌫", "a|b"),
+    ("``` a←⌫", "|a"),
+    ("ab⏎cd↑→→⌦", "ab|cd"),
+    ("ab⏎---c←⌫", "ab\n‹---›\nc"),
+    ("ab⏎---c←⌫⌫", "ab|\nc"),
+    ("ab⏎---c⌫⌫", "ab\n‹---›"),
+    ("ab⏎---c⌫⌫x", "ab\nx|"),
+    ("ab⏎---c⌫⌫⏎x", "ab\n---\nx|"),
+  ])
+}
+
+///|
+test "an item takes the place of the one it was in when that loses its head" {
+  let editor = played("x⏎- a⏎⇥b⏎c")
+  assert_eq(editor.draw(), "x\n- a\n  - b\n  - c|")
+  editor.pick((0, 1), (1, 1))
+  assert_true(editor.now(Backspace))
+  assert_eq(editor.draw(), "x|\n- b\n- c")
+  assert_true(editor.undo() is Some(_))
+  assert_eq(editor.draw(), "x‹\n- a›\n  - b\n  - c")
+}
+
+///|
+test "Markdown that is typed" {
+  check_plays([
+    ("### a", "### a|"),
+    ("####### a", "####### a|"),
+    ("* a", "- a|"),
+    ("3) a⏎b", "3. a\n4. b|"),
+    ("1. a⏎⏎2. b", "1. a\n2. b|"),
+    ("- [ ] a", "[ ] a|"),
+    ("- 1. a", "- 1. a|"),
+    ("> - a", "> - a|"),
+    ("--- ", "---\n |"),
+    ("a**b**c", "a**b**c|"),
+    ("a **b**c", "a {b:b}c|"),
+    ("中**文**字", "中{b:文}字|"),
+    ("__b__ _i_ *i* ~~s~~ `c` ==h==", "{b:b} {i:i} {i:i} {s:s} {c:c} {h:h}|"),
+    ("snake_case_ ", "snake_case_ |"),
+    ("2 * 3 * 4", "2 * 3 * 4|"),
+    ("**a", "**a|"),
+    ("****", "****|"),
+    ("[a](https://b.c)d", "{l=https://b.c:a}d|"),
+    ("[a](javascript:b)", "[a](javascript:b)|"),
+    ("![a](https://b.c)d", "[a]d|"),
+    ("``` **b**", "`` **b**|"),
+  ])
+  // Backspace gives back what was typed, and undo does too.
+  let editor = played("**b**")
+  editor.play("⌫")
+  assert_eq(editor.draw(), "**b**|")
+  editor.play("⌫")
+  assert_eq(editor.draw(), "**b*|")
+  let editor = played("# ")
+  ignore(editor.undo())
+  assert_eq(editor.draw(), "# |")
+  editor.play("a")
+  assert_eq(editor.draw(), "# a|")
+  assert_true(editor.block(0) is Some({ body: Paragraph(_), .. }))
+  let editor = played("```a⏎⌫")
+  assert_eq(editor.draw(), "```a|")
+}
+
+///|
+test "styles" {
+  let editor = played("abcd")
+  editor.pick((0, 1), (0, 3))
+  assert_true(editor.now(Toggle(Bold)))
+  assert_eq(editor.draw(), "a{b:‹bc}›d")
+  assert_true(editor.style().bold)
+  editor.pick((0, 0), (0, 3))
+  assert_true(!editor.style().bold)
+  // All of it, when a part has it already.
+  assert_true(editor.now(Toggle(Bold)))
+  assert_eq(editor.draw(), "{b:‹abc}›d")
+  assert_true(editor.now(Toggle(Bold)))
+  assert_eq(editor.draw(), "‹abc›d")
+  assert_true(editor.now(SetColor(Some(Tone(Red)))))
+  assert_true(!editor.now(SetColor(Some(Tone(Red)))))
+  assert_eq(editor.style().color, Some(Tone(Red)))
+  // Nothing in code can have one.
+  let editor = played("``` ab")
+  assert_true(!editor.can(Toggle(Bold)))
+  editor.pick((0, 0), (0, 2))
+  assert_true(!editor.now(Toggle(Bold)))
+}
+
+///|
+test "a style asked for at the caret is for the next text" {
+  let editor = played("a")
+  assert_true(editor.now(Toggle(Bold)))
+  assert_true(editor.style().bold)
+  editor.play("bc")
+  assert_eq(editor.draw(), "a{b:bc}|")
+  assert_true(editor.now(Toggle(Bold)))
+  editor.play("d")
+  assert_eq(editor.draw(), "a{b:bc}d|")
+  // It goes on in the next block, and is off when the caret goes elsewhere.
+  assert_true(editor.now(Toggle(Italic)))
+  editor.play("⏎e")
+  assert_eq(editor.draw(), "a{b:bc}d\n{i:e}|")
+  assert_true(editor.now(Toggle(Italic)))
+  editor.play("←→f")
+  assert_eq(editor.draw(), "a{b:bc}d\n{i:ef}|")
+}
+
+///|
+test "links" {
+  let link = Link::new("https://b.c", title="")
+  let editor = played("abcd")
+  assert_true(!editor.now(SetLink(link)))
+  editor.pick((0, 1), (0, 3))
+  assert_true(editor.now(SetLink(link)))
+  // Text at its end is not in it, text inside is.
+  editor.pick((0, 3), (0, 3))
+  assert_eq(editor.style().link, link)
+  editor.play("x")
+  assert_eq(editor.draw(), "a{l=https://b.c:bc}x|d")
+  editor.pick((0, 2), (0, 2))
+  editor.play("y")
+  assert_eq(editor.draw(), "a{l=https://b.c:by|c}xd")
+  editor.pick((0, 1), (0, 1))
+  editor.play("z")
+  assert_eq(editor.draw(), "az{l=https://b.c:|byc}xd")
+  // At a caret it is for all of the link.
+  editor.pick((0, 3), (0, 3))
+  assert_true(editor.now(SetLink(Link::new("/e", title=""))))
+  assert_eq(editor.draw(), "az{l=/e:b|yc}xd")
+  assert_true(editor.now(SetLink(None)))
+  assert_eq(editor.draw(), "azb|ycxd")
+}
+
+///|
+test "lists" {
+  let editor = played("a⏎b⏎c")
+  editor.pick((0, 0), (2, 1))
+  assert_true(editor.now(ToggleList(Ordered)))
+  assert_eq(editor.draw(), "1. ‹a\n2. b\n3. c›")
+  assert_true(editor.now(ToggleList(Task)))
+  assert_eq(editor.draw(), "[ ] ‹a\n[ ] b\n[ ] c›")
+  assert_true(editor.now(ToggleList(Task)))
+  assert_eq(editor.draw(), "‹a\nb\nc›")
+  assert_true(editor.now(ToggleList(Bullet)))
+  editor.pick((1, 0), (2, 0))
+  assert_true(editor.now(Indent))
+  assert_eq(editor.draw(), "- a\n  - ‹b\n  - ›c")
+  // The second goes out with what follows it in it.
+  let editor = played("- a⏎⇥b⏎c↑⇤")
+  assert_eq(editor.draw(), "- a\n- |b\n  - c")
+  // A paragraph goes into the item before it, and Enter there is an item.
+  let editor = played("- a⏎⏎b⇥")
+  assert_eq(editor.draw(), "- a\n  b|")
+  editor.play("⏎")
+  assert_eq(editor.draw(), "- a\n  b\n- |")
+  assert_true(!played("- a").can(Indent))
+  assert_true(!played("a").can(Outdent))
+}
+
+///|
+test "quotes" {
+  let editor = played("a⏎b⏎c")
+  editor.pick((0, 0), (1, 1))
+  assert_true(editor.now(ToggleQuote))
+  assert_eq(editor.draw(), "> ‹a\n> b›\nc")
+  editor.pick((2, 0), (2, 0))
+  assert_true(editor.now(ToggleQuote))
+  // It is the same quote.
+  assert_eq(shared(editor.blocks.list[1], editor.blocks.list[2]), 1)
+  editor.pick((1, 0), (1, 0))
+  assert_true(editor.now(ToggleQuote))
+  assert_eq(editor.draw(), "> a\n|b\n> c")
+  // Around the whole of a list when a part of two items is selected.
+  let editor = played("- a⏎⇥b⏎⇤c")
+  editor.pick((1, 0), (2, 0))
+  assert_true(editor.now(ToggleQuote))
+  assert_eq(editor.draw(), "> - a\n>   - ‹b\n> - ›c")
+  assert_true(editor.now(ToggleQuote))
+  assert_eq(editor.draw(), "- a\n  - ‹b\n- ›c")
+}
+
+///|
+test "a tick writes one marker into all blocks of the item" {
+  // As two peers leave it: one ticked it, the other parted its paragraph.
+  let editor = Editor::new(
+    Document::new([
+      paragraph(1UL, "a", levels=[Item(20UL, Task(true))]),
+      paragraph(2UL, "b", levels=[Item(20UL, Task(false))]),
+      paragraph(3UL, "c", levels=[Item(20UL, Task(true)), Item(21UL, Bullet)]),
+    ]),
+  )
+  assert_eq(editor.draw(), "[x] |a\n  b\n  - c")
+  clock.val += 1000UL
+  let update = editor.run(SetChecked(2UL, false), at_ms=clock.val)
+  assert_true(update is Some({ changed: [1UL, 3UL], .. }))
+  assert_eq(editor.draw(), "[ ] |a\n  b\n  - c")
+  for block in editor.blocks.list {
+    assert_eq(block.levels[0], Item(20UL, Task(false)))
+  }
+  assert_true(!editor.can(SetChecked(2UL, false)))
+  assert_true(!editor.can(SetChecked(9UL, true)))
+}
+
+///|
+test "kinds" {
+  let editor = played("a⏎b⏎c")
+  editor.pick((0, 0), (1, 0))
+  assert_true(editor.now(SetKind(Heading(H2))))
+  assert_eq(editor.draw(), "## ‹a\n## ›b\nc")
+  // Lines become one piece of code, which can be parted no more.
+  assert_true(editor.now(SetKind(Code("js"))))
+  assert_eq(editor.draw(), "`js` ‹a↵b›\nc")
+  assert_true(editor.now(SetKind(Paragraph)))
+  assert_eq(editor.draw(), "‹a↵b›\nc")
+  // An atom in it shows its label then, and a place behind it stays with its text.
+  let editor = played("a")
+  assert_true(
+    editor.now(InsertAtom(Mention({ kind: "user", id: "1", label: "@ann", }))),
+  )
+  editor.play("b")
+  assert_eq(editor.draw(), "a[@ann]b|")
+  assert_true(editor.now(SetKind(Code(""))))
+  assert_eq(editor.draw(), "`` a@annb|")
+  assert_true(editor.undo() is Some(_))
+  assert_eq(editor.draw(), "a[@ann]b|")
+}
+
+///|
+test "moves" {
+  let editor = played("a⏎b⏎c")
+  assert_true(editor.now(MoveUp))
+  assert_eq(editor.draw(), "a\nc|\nb")
+  assert_true(editor.now(MoveUp))
+  assert_true(!editor.now(MoveUp))
+  assert_true(editor.now(MoveDown))
+  assert_eq(editor.draw(), "a\nc|\nb")
+  // An item goes with what is in it, over all of its neighbor.
+  let editor = played("- a⏎⇥b⏎⇤c⏎⇥d↑")
+  assert_eq(editor.draw(), "- a\n  - b\n- |c\n  - d")
+  assert_true(editor.now(MoveUp))
+  assert_eq(editor.draw(), "- |c\n  - d\n- a\n  - b")
+  // In an item it stays there.
+  editor.pick((1, 0), (1, 0))
+  assert_true(!editor.now(MoveUp))
+  assert_true(!editor.now(MoveDown))
+}
+
+///|
+test "blocks and pictures" {
+  let editor = played("abcd←←")
+  assert_true(editor.now(InsertBlock(Divider)))
+  assert_eq(editor.draw(), "ab\n---\n|cd")
+  let editor = played("ab")
+  assert_true(editor.now(InsertBlock(Picture(Picture::new("p")))))
+  assert_eq(editor.draw(), "ab\n(p)\n|")
+  assert_true(editor.now(InsertBlock(Divider)))
+  assert_eq(editor.draw(), "ab\n(p)\n---\n|")
+  // Text for two atoms leaves the third alone.
+  let editor = Editor::new(
+    Document::new([
+      Block::new(Divider),
+      Block::new(Divider),
+      Block::new(Picture(Picture::new("p"))),
+    ]),
+  )
+  assert_eq(editor.draw(), "‹---›\n---\n(p)")
+  editor.pick((0, 0), (1, 1))
+  editor.play("x")
+  assert_eq(editor.draw(), "x|\n(p)")
+}
+
+///|
+test "what is copied and pasted" {
+  let paste = (from : Editor, to : Editor) => to.now(Paste(from.copy()))
+  let source = played("- ab⏎⇥cd⏎⇤ef")
+  // A piece of one block is text.
+  source.pick((0, 1), (0, 2))
+  let editor = played("# xy←")
+  assert_true(paste(source, editor))
+  assert_eq(editor.draw(), "# xb|y")
+  // From the middle of a block the first piece goes on where it is pasted.
+  source.pick((0, 1), (1, 1))
+  let editor = played("xy←")
+  assert_true(paste(source, editor))
+  assert_eq(editor.draw(), "xb\n- c|y")
+  // Whole items go beside the item, in place of an empty one, and take its inner items.
+  source.pick((0, 0), (2, 2))
+  let editor = played("1. x⏎⇥y↑→")
+  assert_true(paste(source, editor))
+  assert_eq(editor.draw(), "1. x\n- ab\n  - cd\n- ef|\n  1. y")
+  let editor = played("1. ")
+  assert_true(paste(source, editor))
+  assert_eq(editor.draw(), "- ab\n  - cd\n- ef|")
+  // Before the text at the start of a block.
+  let editor = played("xy←←")
+  assert_true(paste(source, editor))
+  assert_eq(editor.draw(), "- ab\n  - cd\n- ef|\nxy")
+  // Only text goes into code.
+  let editor = played("``` ")
+  assert_true(paste(source, editor))
+  assert_eq(editor.draw(), "`` ab↵cd↵ef|")
+  // A divider in the middle of a text parts it.
+  let source = played("---")
+  source.pick((0, 0), (0, 1))
+  let editor = played("xy←")
+  assert_true(paste(source, editor))
+  assert_eq(editor.draw(), "x\n---\n|y")
+}
+
+///|
+test "a pasted item is not the item it was copied from" {
+  let editor = played("- a⏎b")
+  editor.pick((0, 0), (1, 1))
+  let slice = editor.copy()
+  editor.pick((1, 1), (1, 1))
+  assert_true(editor.now(Paste(slice)))
+  assert_eq(editor.draw(), "- a\n- b\n- a\n- b|")
+  let ids = editor.blocks.list.map(b => b.levels[0].id())
+  for i in 0..<4 {
+    for j in 0..<i {
+      assert_true(ids[i] != ids[j])
+    }
+  }
+  // Nor when the two come together.
+  editor.pick((1, 0), (1, 1))
+  assert_true(editor.now(Backspace))
+  assert_true(editor.now(SetChecked(0UL, true)) is false)
+  assert_eq(editor.draw(), "- a\n- |\n- a\n- b")
+}
+
+///|
+test "what a view draws" {
+  let editor = played("a")
+  ignore(
+    editor.now(InsertAtom(Mention({ kind: "user", id: "1", label: "@ann", }))),
+  )
+  editor.play("b")
+  guard editor.shown(editor.blocks.list[0].id) is Some(shown) else {
+    fail("no text")
+  }
+  assert_eq(shown.text, "a@annb")
+  assert_eq([0, 1, 2, 3].map(at => shown.from_source(at)), [0, 1, 5, 6])
+  assert_eq([0, 1, 2, 3, 4, 5, 6].map(at => shown.to_source(at)), [
+    0, 1, 1, 1, 2, 2, 3,
+  ])
+  editor.pick((0, 1), (0, 2))
+  assert_eq(editor.selected_in(editor.blocks.list[0].id), Some((1, 2)))
+  assert_eq(editor.selected_in(99UL), None)
+}

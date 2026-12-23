@@ -37,6 +37,30 @@ pub(all) enum Body {
 pub fn Body::inlines(Self) -> Inlines?
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Command {
+  Enter
+  HardBreak
+  Backspace
+  Delete
+  SelectAll
+  Toggle(Mark)
+  SetColor(Ink?)
+  SetHighlight(Ink?)
+  SetLink(Link?)
+  SetKind(TextKind)
+  ToggleList(ListKind)
+  ToggleQuote
+  SetChecked(UInt64, Bool)
+  Indent
+  Outdent
+  MoveUp
+  MoveDown
+  InsertAtom(Atom)
+  InsertBlock(Body)
+  Paste(Slice)
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Custom {
   kind : String
   data : String
@@ -58,6 +82,33 @@ pub struct Edit {
   // private fields
 }
 pub fn Edit::map(Self, Pos, after~ : Bool) -> Pos
+
+type Editor
+pub fn Editor::apply_remote(Self, Array[Edit]) -> Update?
+pub fn Editor::block(Self, Int32) -> Block?
+pub fn Editor::can(Self, Command) -> Bool
+pub fn Editor::can_redo(Self) -> Bool
+pub fn Editor::can_undo(Self) -> Bool
+pub fn Editor::cancel(Self) -> Update?
+pub fn Editor::commit(Self, String?, at_ms~ : UInt64) -> Update?
+pub fn Editor::compose(Self, String, caret~ : (Int32, Int32), range? : (Pos, Pos), at_ms~ : UInt64) -> Update?
+pub fn Editor::composition(Self) -> (Pos, Pos)?
+pub fn Editor::copy(Self) -> Slice
+pub fn Editor::count(Self) -> Int32
+pub fn Editor::document(Self) -> Document
+pub fn Editor::index_of(Self, UInt64) -> Int32?
+pub fn Editor::insert(Self, String, range? : (Pos, Pos), at_ms~ : UInt64) -> Update?
+pub fn Editor::is_composing(Self) -> Bool
+pub fn Editor::new(Document, site? : UInt32) -> Self
+pub fn Editor::outline(Self, Int32, Int32) -> Array[Array[OutlineLevel]]
+pub fn Editor::redo(Self) -> Update?
+pub fn Editor::run(Self, Command, at_ms~ : UInt64) -> Update?
+pub fn Editor::select(Self, Pos, Pos) -> Unit
+pub fn Editor::selected_in(Self, UInt64) -> (Int32, Int32)?
+pub fn Editor::selection(Self) -> Selection
+pub fn Editor::shown(Self, UInt64) -> Shown?
+pub fn Editor::style(Self) -> Style
+pub fn Editor::undo(Self) -> Update?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Gap {
@@ -109,6 +160,13 @@ pub struct Link {
 }
 pub fn Link::is_absolute(Self) -> Bool
 pub fn Link::new(String, title? : String) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ListKind {
+  Bullet
+  Ordered
+  Task
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Mark {
@@ -172,6 +230,27 @@ pub struct Run {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Selection {
+  Range(Pos, Pos)
+  Atom(UInt64)
+}
+
+pub struct Shown {
+  text : String
+  runs : ReadOnlyArray[ShownRun]
+}
+pub fn Shown::from_source(Self, Int32) -> Int32
+pub fn Shown::to_source(Self, Int32) -> Int32
+
+pub struct ShownRun {
+  start : Int32
+  end : Int32
+  style : Style
+  atom : Atom?
+  // private fields
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Slice {
   head : Inlines
   blocks : ReadOnlyArray[Block]
@@ -195,6 +274,13 @@ pub fn Style::plain() -> Self
 pub fn Style::with_mark(Self, Mark, Bool) -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) enum TextKind {
+  Paragraph
+  Heading(HeadingLevel)
+  Code(String)
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Tone {
   Gray
   Red
@@ -204,6 +290,14 @@ pub(all) enum Tone {
   Blue
   Purple
   Pink
+}
+
+pub struct Update {
+  changed : Array[UInt64]
+  splices : Array[(Int32, Int32, Int32)]
+  context : (Int32, Int32)?
+  edits : Array[Edit]
+  selection : Selection
 }
 
 // Type aliases

@@ -1,0 +1,910 @@
+///|
+/// A kind of block with text.
+#derive(Eq, Debug)
+pub(all) enum TextKind {
+  Paragraph
+  Heading(HeadingLevel)
+  /// Code in this language, which may be "".
+  Code(String)
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum ListKind {
+  Bullet
+  Ordered
+  Task
+}
+
+///|
+/// What a key, a menu or a toolbar asks for. A command works on the selection, and `Editor::run`
+/// refuses one that has nothing to do there.
+#derive(Eq, Debug)
+pub(all) enum Command {
+  /// Parts the block. In an empty item or quote it leaves that, and in code it starts a line.
+  Enter
+  /// Starts a line in the block.
+  HardBreak
+  /// Deletes the selection or the character before the caret. At the start of a block it takes off
+  /// what the block is, one thing at a time, and then joins it to the one before.
+  Backspace
+  /// Deletes the selection or the character after the caret.
+  Delete
+  SelectAll
+  /// Turns a style on, or off when all of the selection has it. At a caret it is for the next text.
+  Toggle(Mark)
+  SetColor(Ink?)
+  SetHighlight(Ink?)
+  /// Links the selection or the link at the caret. Without a link it takes links off.
+  SetLink(Link?)
+  SetKind(TextKind)
+  /// Makes each block an item, or takes them out when all are items of this kind.
+  ToggleList(ListKind)
+  ToggleQuote
+  /// Ticks the task that the block with this id is in, whatever is selected.
+  SetChecked(UInt64, Bool)
+  /// Puts the items into the one before them.
+  Indent
+  Outdent
+  /// Moves the blocks, or the items they start, before the block or item in front of them.
+  MoveUp
+  MoveDown
+  InsertAtom(Atom)
+  /// Puts a block in at the caret.
+  InsertBlock(Body)
+  Paste(Slice)
+}
+
+///|
+/// Does what the command says as one step of the history.
+pub fn Editor::run(
+  self : Editor,
+  command : Command,
+  at_ms~ : UInt64,
+) -> Update? {
+  if command is Backspace && self.state.rule {
+    return self.undo()
+  }
+  let kind : StepKind = match command {
+    Backspace | Delete if self.caret() is Some(_) => Deleting
+    Enter if self.fence() is Some(_) => Rule
+    _ => Other
+  }
+  self.begin()
+  let done = self.step(kind, at_ms, () => self.perform(command))
+  self.finish(done)
+}
+
+///|
+/// Whether `run` would do something. It changes nothing and stops at the first thing that `run`
+/// would do.
+pub fn Editor::can(self : Editor, command : Command) -> Bool {
+  if command is Backspace && self.state.rule {
+    return true
+  }
+  self.work = Work(probe=true)
+  let done = self.step(Other, 0UL, () => self.perform(command))
+  self.begin()
+  done
+}
+
+///|
+fn Editor::perform(self : Editor, command : Command) -> Unit raise Stop {
+  match command {
+    Enter => self.enter()
+    HardBreak => {
+      ignore(self.put(from_clean("\n", self.typing_style())))
+      self.state = { ..self.state, pending: None, }
+    }
+    Backspace =>
+      if self.caret() is Some((i, at)) {
+        self.backspace(i, at)
+      } else {
+        self.delete_selection()
+      }
+    Delete =>
+      if self.caret() is Some((i, at)) {
+        self.delete(i, at)
+      } else {
+        self.delete_selection()
+      }
+    SelectAll => {
+      let blocks = self.blocks
+      let last = blocks.list[blocks.list.length() - 1]
+      let all = blocks.settled(
+        Range({ text: blocks.list[0].id, offset: 0, }, {
+          text: last.id,
+          offset: last.extent(),
+        }),
+      )
+      if all != self.state.selection {
+        self.touch()
+        self.state = { ..self.state, selection: all, pending: None, }
+      }
+    }
+    Toggle(mark) => {
+      let on = !self.style().has(mark)
+      self.restyle(style => style.with_mark(mark, on))
+    }
+    SetColor(color) => self.restyle(style => { ..style, color, })
+    SetHighlight(highlight) => self.restyle(style => { ..style, highlight, })
+    SetLink(link) => self.set_link(link)
+    SetKind(kind) => self.set_kind(kind)
+    ToggleList(kind) => self.toggle_list(kind)
+    ToggleQuote => self.toggle_quote()
+    SetChecked(id, done) => self.set_checked(id, done)
+    Indent => self.indent()
+    Outdent => self.outdent()
+    MoveUp => self.move_blocks(true)
+    MoveDown => self.move_blocks(false)
+    InsertAtom(atom) => {
+      let span = self.blocks.span(self.state.selection)
+      guard !(self.blocks.list[span.first].body is Code(_, _)) else {
+        raise Refused
+      }
+      ignore(self.put(Inlines::atom(atom, style=self.typing_style())))
+      self.state = { ..self.state, pending: None, }
+    }
+    InsertBlock(body) => self.insert_block(Block::new(body).body)
+    Paste(slice) => self.paste(slice)
+  }
+}
+
+///|
+/// The block and the offset of the caret, `None` when something is selected.
+fn Editor::caret(self : Editor) -> (Int32, Int32)? {
+  guard self.state.selection is Range(a, b) && a == b else { return None }
+  self.blocks.find(a.text).map(i => (i, a.offset))
+}
+
+///|
+fn Editor::gaps(self : Editor, span : Span) -> (Gap, Gap) {
+  let gap = (i : Int32, offset : Int32) => {
+    self.blocks.gap({ text: self.blocks.list[i].id, offset, }).unwrap_or(End)
+  }
+  (gap(span.first, span.from), gap(span.last, span.to))
+}
+
+///|
+/// Makes the edit between two gaps. An item that was in one whose head went is then in the place of
+/// that one, for it would draw two markers in one line.
+fn Editor::cut(
+  self : Editor,
+  from : Gap,
+  to : Gap,
+  inserted : Slice,
+) -> Unit raise Stop {
+  let blocks = self.blocks
+  let next = match to {
+    At(pos) => blocks.find(pos.text).map(i => i + 1)
+    Before(id) => blocks.find(id)
+    End => None
+  }
+  let after = next.bind(i => blocks.list.get(i))
+  let mut was = match (next, after) {
+    (Some(i), Some(block)) if i > 0 => shared(blocks.list[i - 1], block)
+    _ => 0
+  }
+  self.edit(from, to, inserted)
+  guard after is Some(block) && blocks.find(block.id) is Some(i) else { return }
+  let mut d = if i > 0 { shared(blocks.list[i - 1], block) } else { 0 }
+  while d < was {
+    let levels = blocks.list[i].levels
+    if levels.get(d) is Some(Item(_, _)) &&
+      levels.get(d + 1) is Some(Item(_, _)) {
+      self.drop_level(i, d)
+      was -= 1
+    } else {
+      d += 1
+    }
+  }
+}
+
+///|
+fn Editor::delete_selection(self : Editor) -> Unit raise Stop {
+  let span = self.blocks.span(self.state.selection)
+  if span.is_caret() {
+    raise Refused
+  }
+  self.touch()
+  let (from, to) = self.gaps(span)
+  let first = self.blocks.list[span.first]
+  self.cut(from, to, no_slice)
+  if first.body.is_text() {
+    self.set_caret(first.id, span.from)
+  } else {
+    self.set_selection(
+      self.blocks.caret_near(
+        (span.first + span.from).min(self.blocks.list.length()),
+        true,
+      ),
+    )
+  }
+  self.state = { ..self.state, pending: None, }
+}
+
+///|
+/// Deletes from one offset to another in the text of a block.
+fn Editor::delete_text(
+  self : Editor,
+  i : Int32,
+  from : Int32,
+  to : Int32,
+) -> Unit raise Stop {
+  let id = self.blocks.list[i].id
+  self.edit(
+    At({ text: id, offset: from, }),
+    At({ text: id, offset: to, }),
+    no_slice,
+  )
+  self.set_caret(id, from)
+  self.state = { ..self.state, pending: None, }
+}
+
+///|
+fn Editor::backspace(self : Editor, i : Int32, at : Int32) -> Unit raise Stop {
+  let blocks = self.blocks
+  let block = blocks.list[i]
+  if at > 0 {
+    let from = @graphemes.prev_boundary(block.body.raw_text(), at)
+    self.delete_text(i, from, at)
+    return
+  }
+  let depth = block.levels.length() - 1
+  if depth >= 0 && blocks.head_of(i, depth) == i {
+    if block.levels[depth] is Item(_, _) {
+      self.lift(i, depth)
+    } else {
+      self.set_levels(i, without(block.levels, depth))
+    }
+    return
+  }
+  if block.body is Code(_, _) ||
+    (block.body is Heading(_, _) && (i == 0 || block.extent() == 0)) {
+    self.set_text_kind(i, Paragraph)
+    return
+  }
+  guard i > 0 else { raise Refused }
+  let before = blocks.list[i - 1]
+  if !before.body.is_text() {
+    self.select_atom_beside(i, before)
+  } else if before.extent() == 0 && before.levels == block.levels {
+    self.cut(Before(before.id), Before(block.id), no_slice)
+  } else {
+    self.join(before, block)
+  }
+}
+
+///|
+fn Editor::delete(self : Editor, i : Int32, at : Int32) -> Unit raise Stop {
+  let blocks = self.blocks
+  let block = blocks.list[i]
+  if at < block.extent() {
+    let to = @graphemes.next_boundary(block.body.raw_text(), at)
+    self.delete_text(i, at, to)
+    return
+  }
+  guard blocks.list.get(i + 1) is Some(next) else { raise Refused }
+  if !next.body.is_text() {
+    self.select_atom_beside(i, next)
+  } else if block.extent() == 0 && block.levels == next.levels {
+    self.cut(Before(block.id), Before(next.id), no_slice)
+    self.set_caret(next.id, 0)
+  } else {
+    self.join(block, next)
+  }
+}
+
+///|
+/// Selects an atom beside block `i`, which goes when there is nothing in it.
+fn Editor::select_atom_beside(
+  self : Editor,
+  i : Int32,
+  atom : Block,
+) -> Unit raise Stop {
+  self.touch()
+  let block = self.blocks.list[i]
+  if block.extent() == 0 {
+    self.cut(Before(block.id), self.blocks.boundary(i + 1), no_slice)
+  }
+  self.state = { ..self.state, selection: Atom(atom.id), pending: None, }
+}
+
+///|
+/// Joins two neighbors with text, with the caret between.
+fn Editor::join(self : Editor, first : Block, next : Block) -> Unit raise Stop {
+  let end : Pos = { text: first.id, offset: first.extent(), }
+  self.cut(At(end), At({ text: next.id, offset: 0, }), no_slice)
+  self.set_caret(end.text, end.offset)
+  self.state = { ..self.state, pending: None, }
+}
+
+///|
+fn Editor::enter(self : Editor) -> Unit raise Stop {
+  let blocks = self.blocks
+  if self.state.selection is Atom(id) {
+    let i = blocks.find(id).unwrap_or(0)
+    self.add_paragraph(i + 1, blocks.list[i].levels)
+    return
+  }
+  let style = self.typing_style()
+  if self.fence() is Some(language) && self.caret() is Some((i, at)) {
+    self.delete_text(i, 0, at)
+    self.set_text_kind(i, Code(language))
+    return
+  }
+  let start = self.start_for_text()
+  let i = blocks.find(start.text).unwrap_or(0)
+  let at = start.offset
+  let block = blocks.list[i]
+  let { levels, body, .. } = block
+  let length = block.extent()
+  let depth = levels.length() - 1
+  if body is Code(_, code) {
+    if at == length && (code == "\n" || code.has_suffix("\n\n")) {
+      self.delete_text(i, (at - 2).max(0), at)
+      self.add_paragraph(i + 1, levels)
+    } else {
+      self.set_caret(block.id, at)
+      ignore(self.put(from_clean("\n", plain_style)))
+    }
+    return
+  }
+  if length == 0 && depth >= 0 {
+    match levels[depth] {
+      Quote(_) => self.set_levels(i, without(levels, depth))
+      Item(_, _) =>
+        if blocks.head_of(i, depth) == i {
+          self.lift(i, depth)
+        } else {
+          self.part_item(i, depth)
+        }
+    }
+    return
+  }
+  let fresh = {
+    ..block,
+    id: self.fresh_id(),
+    levels: if depth >= 0 && levels[depth] is Item(_, _) {
+      with_level(levels, depth, self.next_item(levels[depth]))
+    } else {
+      levels
+    },
+  }
+  if at == 0 && length > 0 {
+    // The text keeps its block, and an empty one goes before it.
+    let is_head = depth < 0 || blocks.head_of(i, depth) == i
+    let above = {
+      ..fresh,
+      levels: if is_head {
+        fresh.levels
+      } else {
+        levels
+      },
+      body: Paragraph(no_inlines),
+    }
+    self.edit(Before(block.id), Before(block.id), {
+      head: no_inlines,
+      blocks: [above],
+    })
+    return
+  }
+  let body = if at == length || body is Paragraph(_) {
+    Body::Paragraph(no_inlines)
+  } else {
+    body.with_inlines(no_inlines)
+  }
+  self.edit(At(start), At(start), {
+    head: no_inlines,
+    blocks: [{ ..fresh, body, }],
+  })
+  if depth >= 0 && levels[depth] is Item(_, _) {
+    self.rehome(i + 2, depth, levels[depth], Some(fresh.levels[depth]))
+  }
+  self.set_caret(fresh.id, 0)
+  // What was asked for goes on in the next block, but not a link.
+  let style = { ..style, link: None, }
+  self.state = {
+    ..self.state,
+    pending: if at == length && style != plain_style {
+      Some(style)
+    } else {
+      None
+    },
+  }
+}
+
+///|
+/// Puts an empty paragraph with the caret before block `i`.
+fn Editor::add_paragraph(
+  self : Editor,
+  i : Int32,
+  levels : ReadOnlyArray[Level],
+) -> Unit raise Stop {
+  let id = self.fresh_id()
+  let gap = self.blocks.boundary(i)
+  self.edit(gap, gap, {
+    head: no_inlines,
+    blocks: [{ id, levels, body: Paragraph(no_inlines), }],
+  })
+  self.state = { ..self.state, pending: None, }
+  self.set_caret(id, 0)
+}
+
+///|
+/// The language when the caret is behind "```" or "```language" and nothing else is in the
+/// paragraph.
+fn Editor::fence(self : Editor) -> String? {
+  guard self.caret() is Some((i, at)) &&
+    self.blocks.list[i].body is Paragraph(text) &&
+    text.is_plain() &&
+    at == text.length() &&
+    text.text is [.. "```", .. language] &&
+    !language.iter().any(c => c is ('`' | ' ' | '\t' | '\n')) else {
+    return None
+  }
+  Some(language.to_owned())
+}
+
+///|
+/// The style that text gets at a selection. `pending` is what was asked for there. Else it is that
+/// of the text it replaces or follows. A link goes on only between two parts of it.
+fn Editor::style_for(self : Editor, span : Span, pending : Style?) -> Style {
+  if pending is Some(style) {
+    return style
+  }
+  guard self.blocks.list[span.first].body
+    is (Paragraph(text) | Heading(_, text)) else {
+    return plain_style
+  }
+  let left = text.style_at(span.from - 1)
+  let right = text.style_at(span.from)
+  let style = match (left, right) {
+    (Some(left), Some(right)) => if span.is_caret() { left } else { right }
+    (Some(style), None) | (None, Some(style)) => style
+    (None, None) => return plain_style
+  }
+  if style.link is None {
+    return style
+  }
+  let end = match self.blocks.list[span.last].body {
+    Paragraph(text) | Heading(_, text) => text.style_at(span.to)
+    _ => None
+  }
+  let holds = (side : Style?) => side is Some(side) && side.link == style.link
+  if holds(left) && holds(end) {
+    style
+  } else {
+    { ..style, link: None, }
+  }
+}
+
+///|
+/// The style of the next text.
+fn Editor::typing_style(self : Editor) -> Style {
+  self.style_for(self.blocks.span(self.state.selection), self.state.pending)
+}
+
+///|
+/// What a toolbar shows: the style of the next text at a caret, with the link that the caret is at,
+/// or what all of the selected text has.
+pub fn Editor::style(self : Editor) -> Style {
+  let span = self.blocks.span(self.state.selection)
+  if span.is_caret() {
+    let style = self.style_for(span, self.state.pending)
+    return { ..style, link: self.link_at_caret().map(found => found.0), }
+  }
+  let mut all : Style? = None
+  for i in span.first..<=span.last {
+    guard self.rich_part(span, i) is Some((text, from, to)) else { continue }
+    for run in text.runs {
+      if run.start < to && run.end > from {
+        let style = match all {
+          Some(style) => style.common(run.style)
+          None => run.style
+        }
+        if style == plain_style {
+          return style
+        }
+        all = Some(style)
+      }
+    }
+  }
+  all.unwrap_or(plain_style)
+}
+
+///|
+fn Style::common(self : Style, other : Style) -> Style {
+  if self == other {
+    return self
+  }
+  {
+    bold: self.bold && other.bold,
+    italic: self.italic && other.italic,
+    underline: self.underline && other.underline,
+    strike: self.strike && other.strike,
+    code: self.code && other.code,
+    link: if self.link == other.link {
+      self.link
+    } else {
+      None
+    },
+    color: if self.color == other.color {
+      self.color
+    } else {
+      None
+    },
+    highlight: if self.highlight == other.highlight {
+      self.highlight
+    } else {
+      None
+    },
+  }
+}
+
+///|
+/// The text of block `i` that can have a style, with the part of it in the span.
+fn Editor::rich_part(
+  self : Editor,
+  span : Span,
+  i : Int32,
+) -> (Inlines, Int32, Int32)? {
+  guard self.blocks.list[i].body is (Paragraph(text) | Heading(_, text)) else {
+    return None
+  }
+  let from = if i == span.first { span.from } else { 0 }
+  let to = if i == span.last { span.to } else { text.length() }
+  if from < to {
+    Some((text, from, to))
+  } else {
+    None
+  }
+}
+
+///|
+/// Changes the style of the selected text, or that of the next text at a caret.
+fn Editor::restyle(self : Editor, f : (Style) -> Style) -> Unit raise Stop {
+  let span = self.blocks.span(self.state.selection)
+  if span.is_caret() {
+    guard !(self.blocks.list[span.first].body is Code(_, _)) else {
+      raise Refused
+    }
+    self.touch()
+    self.state = { ..self.state, pending: Some(f(self.typing_style())), }
+    return
+  }
+  for i in span.first..<=span.last {
+    if self.rich_part(span, i) is Some((text, from, to)) {
+      self.restyle_part(i, text, from, to, f)
+    }
+  }
+}
+
+///|
+fn Editor::restyle_part(
+  self : Editor,
+  i : Int32,
+  text : Inlines,
+  from : Int32,
+  to : Int32,
+  f : (Style) -> Style,
+) -> Unit raise Stop {
+  let id = self.blocks.list[i].id
+  self.edit(
+    At({ text: id, offset: from, }),
+    At({ text: id, offset: to, }),
+    Slice::text(text.restyled(from, to, f)),
+  )
+}
+
+///|
+/// The link that the caret is in or at an end of, and where that starts and ends in the block.
+fn Editor::link_at_caret(self : Editor) -> (Link, Int32, Int32)? {
+  guard self.caret() is Some((i, at)) &&
+    self.blocks.list[i].body is (Paragraph(text) | Heading(_, text)) else {
+    return None
+  }
+  // The link that the runs so far end in.
+  let mut open : (Link, Int32, Int32)? = None
+  for run in text.runs {
+    match (open, run.style.link) {
+      (Some((link, from, _)), Some(next)) if link == next =>
+        open = Some((link, from, run.end))
+      (Some((_, _, to)), _) if to >= at => return open
+      (_, _) if run.start > at => return None
+      (_, Some(link)) => open = Some((link, run.start, run.end))
+      (_, None) => open = None
+    }
+  }
+  open.filter(found => found.2 >= at)
+}
+
+///|
+fn Editor::set_link(self : Editor, link : Link?) -> Unit raise Stop {
+  if self.caret() is Some((i, _)) {
+    guard self.link_at_caret() is Some((_, from, to)) &&
+      self.blocks.list[i].body.inlines() is Some(text) else {
+      raise Refused
+    }
+    self.restyle_part(i, text, from, to, style => { ..style, link, })
+  } else {
+    self.restyle(style => { ..style, link, })
+  }
+}
+
+///|
+/// Gives a block of text another kind.
+fn Editor::set_text_kind(
+  self : Editor,
+  i : Int32,
+  kind : TextKind,
+) -> Unit raise Stop {
+  let block = self.blocks.list[i]
+  let body : Body = match kind {
+    Paragraph => Paragraph(no_inlines)
+    Heading(level) => Heading(level, no_inlines)
+    Code(language) => Code(clean_line(language), "")
+  }
+  if kind is Code(_) && block.body.inlines() is Some(text) {
+    // The labels of atoms first, so that the text is the same before and after the change of kind,
+    // and places in it stay.
+    for run in text.runs.iter().collect().rev() {
+      if run.atom is Some(atom) {
+        self.edit(
+          At({ text: block.id, offset: run.start, }),
+          At({ text: block.id, offset: run.end, }),
+          Slice::text(from_clean(atom.label(), plain_style)),
+        )
+      }
+    }
+  }
+  self.remark(i, { ..block, body, })
+}
+
+///|
+fn Editor::set_kind(self : Editor, kind : TextKind) -> Unit raise Stop {
+  let blocks = self.blocks
+  let span = blocks.span(self.state.selection)
+  let picked = blocks.list[span.first:span.last + 1]
+  let levels = picked[0].levels
+  if kind is Code(language) &&
+    picked.length() > 1 &&
+    picked.iter().all(b => b.body.is_text() && b.levels == levels) &&
+    !picked.iter().all(b => b.body is Code(_, _)) {
+    // Lines beside each other are one piece of code.
+    let id = self.fresh_id()
+    let code = StringBuilder()
+    for i, block in picked {
+      if i > 0 {
+        code.write_char('\n')
+      }
+      if block.body.inlines() is Some(text) {
+        code.write_string(text.plain_text())
+      }
+    }
+    let code = code.to_string()
+    self.edit(Before(picked[0].id), blocks.boundary(span.last + 1), {
+      head: no_inlines,
+      blocks: [{ id, levels, body: Code(clean_line(language), code), }],
+    })
+    self.set_selection(
+      Range({ text: id, offset: 0, }, { text: id, offset: code.length(), }),
+    )
+    return
+  }
+  for i in span.first..<=span.last {
+    if blocks.list[i].body.is_text() {
+      self.set_text_kind(i, kind)
+    }
+  }
+}
+
+///|
+fn Editor::insert_block(self : Editor, body : Body) -> Unit raise Stop {
+  let blocks = self.blocks
+  // Behind an atom that is selected, not in its place.
+  let start = if self.state.selection is Atom(id) {
+    { text: id, offset: 1, }
+  } else {
+    self.start_for_text()
+  }
+  let i = blocks.find(start.text).unwrap_or(0)
+  let block = blocks.list[i]
+  let at = start.offset
+  let fresh = { ..block, id: self.fresh_id(), body, }
+  let come : ReadOnlyArray[Block] = [fresh]
+  let one = { head: no_inlines, blocks: come, }
+  let after = blocks.boundary(i + 1)
+  if block.extent() == 0 {
+    self.edit(Before(block.id), after, one)
+  } else if at == 0 {
+    self.edit(Before(block.id), Before(block.id), one)
+  } else if at == block.extent() {
+    self.edit(after, after, one)
+  } else {
+    let tail = { ..block.mark(), id: self.fresh_id(), }
+    self.edit(At(start), At(start), { head: no_inlines, blocks: [fresh, tail], })
+  }
+  let place = blocks.find(fresh.id).unwrap_or(0)
+  if body.is_text() {
+    self.set_caret(fresh.id, fresh.extent())
+  } else if blocks.list.get(place + 1) is Some(next) && next.body.is_text() {
+    self.set_caret(next.id, 0)
+  } else {
+    self.add_paragraph(place + 1, fresh.levels)
+  }
+  self.state = { ..self.state, pending: None, }
+}
+
+///|
+/// What is selected, to paste it elsewhere or to write it in a format. A block that is selected from
+/// its start comes whole, unless it is alone. Quotes and items around all of it stay behind, unless
+/// all of them is selected.
+pub fn Editor::copy(self : Editor) -> Slice {
+  let list = self.blocks.list
+  let span = self.blocks.span(self.state.selection)
+  let first = list[span.first]
+  let last = list[span.last]
+  if span.first == span.last {
+    return if first.body.inlines() is Some(text) {
+      Slice::text(text.slice(span.from, span.to))
+    } else {
+      { head: no_inlines, blocks: [{ ..first, levels: no_levels, }], }
+    }
+  }
+  let mut common = first.levels.length()
+  for i in (span.first + 1)..<=span.last {
+    common = common.min(shared(list[i - 1], list[i]))
+  }
+  let full = span.from == 0 && span.to == last.extent()
+  while full &&
+        common > 0 &&
+        self.blocks.head_of(span.first, common - 1) == span.first &&
+        self.blocks.end_of(span.last, common - 1) == span.last + 1 {
+    common -= 1
+  }
+  let blocks = []
+  let mut head = no_inlines
+  for i in span.first..<=span.last {
+    let block = list[i]
+    let part = if i == span.first {
+      if !block.body.is_text() && span.from > 0 {
+        continue
+      }
+      if span.from > 0 {
+        head = block.part(span.from, block.extent()).body
+          .inlines()
+          .unwrap_or(no_inlines)
+        continue
+      }
+      block
+    } else if i == span.last && block.body.is_text() {
+      block.part(0, span.to)
+    } else if i == span.last && span.to == 0 {
+      continue
+    } else {
+      block
+    }
+    let levels = ReadOnlyArray::from_array(block.levels[common:])
+    blocks.push({ ..part, levels, })
+  }
+  { head, blocks: ReadOnlyArray::from_array(blocks), }
+}
+
+///|
+fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
+  if slice.is_empty() {
+    raise Refused
+  }
+  let blocks = self.blocks
+  let start = self.start_for_text()
+  let i = blocks.find(start.text).unwrap_or(0)
+  let block = blocks.list[i]
+  let at = start.offset
+  self.set_caret(start.text, at)
+  self.state = { ..self.state, pending: None, }
+  if block.body is Code(_, _) {
+    ignore(self.put(from_clean(slice.raw_text(), plain_style)))
+    return
+  }
+  if slice.blocks.is_empty() {
+    ignore(self.put(slice.head))
+    return
+  }
+  // Items go beside the item that they are pasted into, and other blocks into it.
+  let depth = block.levels.length() - 1
+  let beside = depth >= 0 &&
+    block.levels[depth] is Item(_, _) &&
+    slice.blocks[0].levels.get(0) is Some(Item(_, _))
+  let come = self.renewed(
+    slice.blocks,
+    if beside {
+      block.levels[:depth]
+    } else {
+      block.levels[:]
+    },
+  )
+  let whole = slice.head.is_empty()
+  let is_head = depth >= 0 && blocks.head_of(i, depth) == i
+  let mut follows = true
+  if whole && block.extent() == 0 {
+    self.edit(Before(block.id), blocks.boundary(i + 1), {
+      head: no_inlines,
+      blocks: ReadOnlyArray::from_array(come),
+    })
+  } else if whole && at == 0 {
+    follows = !is_head
+    self.edit(Before(block.id), Before(block.id), {
+      head: no_inlines,
+      blocks: ReadOnlyArray::from_array(come),
+    })
+  } else {
+    let last = come[come.length() - 1]
+    if !last.body.is_text() && at < block.extent() {
+      come.push({ ..block.mark(), id: self.fresh_id(), levels: last.levels, })
+    }
+    self.edit(At(start), At(start), {
+      head: slice.head,
+      blocks: ReadOnlyArray::from_array(come),
+    })
+  }
+  let last = come[come.length() - 1]
+  let next = blocks.find(last.id).unwrap_or(0) + 1
+  if beside && follows {
+    self.rehome(next, depth, block.levels[depth], last.levels.get(depth))
+  }
+  if last.body.is_text() {
+    self.set_caret(last.id, last.extent())
+  } else {
+    self.set_selection(blocks.caret_near(next, false))
+  }
+}
+
+///|
+/// Copies of blocks with new ids for them and for their containers, inside of `around`. So what is
+/// pasted never goes on in what it was copied from.
+fn Editor::renewed(
+  self : Editor,
+  blocks : ReadOnlyArray[Block],
+  around : ArrayView[Level],
+) -> Array[Block] {
+  let ids : Map[UInt64, UInt64] = Map([])
+  let renew = (id : UInt64) => ids.get_or_init(id, () => self.fresh_id())
+  blocks
+  .iter()
+  .map(block => {
+    let levels = around.iter().collect()
+    for level in block.levels {
+      if levels.length() < max_levels {
+        levels.push(
+          match level {
+            Quote(id) => Quote(renew(id))
+            Item(id, marker) => Item(renew(id), marker)
+          },
+        )
+      }
+    }
+    { ..block, id: self.fresh_id(), levels: ReadOnlyArray::from_array(levels), }
+  })
+  .collect()
+}
+
+///|
+/// The text alone, a line or more for each block.
+fn Slice::raw_text(self : Slice) -> String {
+  let out = StringBuilder()
+  out.write_string(self.head.plain_text())
+  for i, block in self.blocks {
+    if i > 0 || !self.head.is_empty() {
+      out.write_char('\n')
+    }
+    match block.body {
+      Paragraph(text) | Heading(_, text) => out.write_string(text.plain_text())
+      Code(_, code) => out.write_string(code)
+      Picture(picture) => out.write_string(picture.alt)
+      Custom(custom) => out.write_string(custom.text)
+      Divider => ()
+    }
+  }
+  out.to_string()
+}

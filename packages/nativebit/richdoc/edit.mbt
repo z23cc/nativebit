@@ -506,7 +506,7 @@ fn Blocks::splice(
     for _ in 0..<grow {
       list.push(come[0])
     }
-    list.blit_to(list, len=rest, src_offset=old, dst_offset=old + grow)
+    list[old:old + rest].blit_to(list, dst_offset=old + grow)
     if grow < 0 {
       list.truncate(old + grow + rest)
     }

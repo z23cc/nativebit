@@ -103,6 +103,82 @@ GIF 只在可见时播放。滚出视口、被隐藏或窗口被遮挡后停在�
 
 Web 上播放第一帧以后的画面需要 `ImageDecoder`。没有它的浏览器停在第一帧。
 
+## 头像
+
+`Ui::avatar` 传入 `image` 后，图片裁成圆形盖住首字母。加载中和失败时仍显示首字母，尺寸始终不变。`Ui::avatar_group` 用 `images` 按位置给出每个人的图片，没有图片的填 `None`。
+
+```moonbit
+ui.avatar(sc, row, () => person.name, image=() => person.photo)
+```
+
+图片按显示尺寸和窗口缩放解码到接近的大小，长列表不会按原图占用显存。这个大小在挂载时确定，窗口之后移到缩放更高的屏幕不会重新解码。
+
+## 缩放与平移
+
+`Ui::zoom_pan` 是一个视口，里面可以放图片、图纸或带控件的页面。状态放在 `ZoomPan` 里，由调用方创建，工具按钮和菜单可以共用。
+
+```moonbit
+let view = @widgets.ZoomPan::new(sc, min=0.1, max=8.0)
+ui.zoom_controls(sc, bar, 20UL, view) |> ignore
+ui.zoom_pan(
+  sc, body, 21UL,
+  () => "平面图",
+  view,
+  (sc, page) => build_plan(sc, page),
+  size=() => (1600.0, 1200.0),
+  layout={ ..@engine.LayoutStyle::default(), flex_grow: 1.0 },
+)
+|> ignore
+```
+
+- 初始为适合窗口，最大 100%，也不超过 `max`。视口改变大小时继续适合，直到缩放或真正移动了内容。
+- `size` 是内容的尺寸，不传时按布局结果测量。
+- `scale()`、`offset()`、`visible_rect()`、`is_fitted()` 是响应式读取。`zoom_to`、`zoom_by`、`pan_by`、`fit`、`actual_size`、`center` 用来控制。
+- 内容比视口小时居中，比视口大时不会离开边缘。没有回弹，也没有动画。
+- 一个 `ZoomPan` 同时只控制一个视口，即先挂载的那个。后挂载的视口用自己的状态，等前一个卸载后再接手。
+- `enabled` 为 false 时，手势和按键不再缩放和平移，里面的控件照常可用，`ZoomPan` 的方法也仍然有效。
+
+| 操作 | 结果 |
+|---|---|
+| 滚轮 | 平移。到达边缘后交给外层滚动。触控板的一次滑动连同惯性始终归最先接手的一方，抬手后再滑才会交给别处 |
+| Ctrl 或 Command 加滚轮 | 以指针为中心缩放。一次滑动是缩放还是平移在开始时就定下，中途松开按键不改变 |
+| 拖动 | 平移。从按钮上开始拖动不会触发按钮，在输入框里拖动仍是选择文字 |
+| 双击空白处 | 在适合窗口和 100% 之间切换 |
+| `+`、`-`、`0`、`1` | 放大、缩小、适合窗口、100% |
+| 方向键、Home | 平移、回到中心。`navigation_keys=false` 时只留 Shift 加方向键 |
+
+焦点在内部的输入框时，按键全部交给输入框。键盘焦点移到看不见的控件，或者打字时光标超出视口，视口会平移过去，嵌套的视口从里到外依次平移。用指针按下或选择文字时，视口不动。
+
+文字只排一次，缩放时按显示大小绘制同一份排版结果，所以换行不变，放大后仍然清晰，光标和选区与字形对齐。图片、图标和画布是拉伸的。
+
+自己处理拖动时，`DragEvent` 的 `x`、`y` 是节点布局时的坐标，`window_x`、`window_y` 是窗口坐标。查找指针下的其他节点（`drop_path`）用窗口坐标。
+
+浏览器把触控板捏合上报为 Ctrl 加滚轮。Web 应用要用 `SignalWebEntry::with_surfaces`，并调用 `input.captureZoom()`，否则 Ctrl 加滚轮缩放的是整个网页。macOS 和 Windows 宿主目前不上报捏合，将来接入时调用 `ZoomPan::zoom_by(factor, center=...)`。
+
+## 图片查看器
+
+`Ui::media_viewer` 在模态层里显示一组图片，需要 `mount_layered_root`。`index` 由调用方保存。
+
+```moonbit
+ui.media_viewer(
+  sc, 30UL,
+  () => open.get(),
+  () => photos.map(p => {
+    @widgets.MediaItem::new(p.source, alt=p.title, caption=p.note, thumb=p.small)
+  }),
+  () => index.get(),
+  i => index.set(i),
+  _ => open.set(false),
+)
+|> ignore
+```
+
+左右方向键、Home 和 End 换图，缩放操作与上一节相同，Esc 或点击外部关闭，焦点回到打开它的控件。只加载当前图片和前后各一张。加载失败的图片显示 `alt` 文字，不影响继续翻看。同一位置换成另一张图片时，重新从适合窗口开始。列表为空时显示 No pictures。
+
+说明文字最多三行，超出部分以省略号结尾，辅助技术仍能读到全文。
+
+窗口宽度达到 720 点、高度达到 400 点时显示缩略图条。它只加载 `thumb`，用的是同一个 `cache`，没有提供时显示序号。
+
 ## 画布
 
 `Ui::canvas` 把一个绘制函数的像素显示在节点上。

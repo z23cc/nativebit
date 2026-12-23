@@ -29,7 +29,7 @@
 | Link | 有 | `Ui::link`，段落里的链接用 `Ui::rich_text` |
 | Copy button | 有 | `Ui::copy_button`，按宿主回执显示结果 |
 | Badge、Kbd | 有 | `Ui::badge`、`Ui::kbd` |
-| Avatar、Avatar group | 部分 | `Ui::avatar`、`Ui::avatar_group` 只画首字母。图片头像等 P34 |
+| Avatar、Avatar group | 有 | `Ui::avatar`、`Ui::avatar_group`，可加图片，加载中和失败时显示首字母，见[图片与画布](images.md#头像) |
 | Card、Description list | 有 | `Ui::card`、`Ui::description_list` |
 
 ## 输入
@@ -121,7 +121,7 @@
 | SVG、Path | 部分 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，配合 `Ui::canvas` 显示，见[矢量绘制](vector.md)。`graphics.svg` 跟随主题和布局 |
 | Gradient、Pattern | 部分 | `vector` 包支持线性、径向、锥形渐变和位图图案，`graphics.gradient_box` 可在子节点后绘制背景，普通方块仍只有纯色 |
 | Rotation | 部分 | `vector` 画布内可旋转，节点变换仍只有平移和缩放 |
-| Zoom pan、Media viewer | P36 | 依赖图片 |
+| Zoom pan、Media viewer | 有 | `Ui::zoom_pan`、`Ui::zoom_controls`、`Ui::media_viewer`，见[图片与画布](images.md#缩放与平移)。原生触控板捏合要等宿主上报 |
 | Timeline、Node graph | P36 | 依赖路径 |
 | Shader | P36 | 各平台着色语言不同，先做预置效果 |
 | Video | 宿主 | 使用系统解码器，经外部表面显示 |

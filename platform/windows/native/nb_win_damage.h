@@ -37,6 +37,7 @@ struct Frame {
   std::vector<NbCmdWire> commands;
   std::vector<NbQuad> quads;
   std::vector<NbSidecarEntry> entries;
+  std::vector<NbSidecarStop> stops;
   std::vector<Rect> ink;
 
   Rect viewport() const {
@@ -81,8 +82,11 @@ inline Rect plan(const Frame &old, const Frame &next) {
       old.font_epoch != next.font_epoch || old.icon_epoch != next.icon_epoch ||
       old.commands.size() != next.commands.size() || old.quads.size() != next.quads.size() ||
       old.entries.size() != next.entries.size() ||
+      old.stops.size() != next.stops.size() ||
       (!next.entries.empty() && std::memcmp(old.entries.data(), next.entries.data(),
-                                            next.entries.size() * sizeof(NbSidecarEntry)))) {
+                                            next.entries.size() * sizeof(NbSidecarEntry))) ||
+      (!next.stops.empty() && std::memcmp(old.stops.data(), next.stops.data(),
+                                          next.stops.size() * sizeof(NbSidecarStop)))) {
     return full;
   }
   Rect region;

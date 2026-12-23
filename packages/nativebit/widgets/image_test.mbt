@@ -214,6 +214,55 @@ test "a failure placeholder is rebuilt when the error changes" {
 }
 
 ///|
+/// A looping 40 by 20 GIF of two 30 ms frames.
+let widget_gif : Bytes = {
+  let frame = b"\x21\xf9\x04\x00\x03\x00\x00\x00\x2c\x00\x00\x00\x00\x28\x00\x14\x00\x00\x02\x01\x00\x00"
+  b"GIF89a\x28\x00\x14\x00\x00\x00\x00\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00" +
+  frame +
+  frame +
+  b"\x3b"
+}
+
+///|
+test "an animation rests while only the empty part of its box is in sight" {
+  let (f, pixels) = picture_fx()
+  let scene = f.scene()
+  let pt = fn(w : Float, h : Float) {
+    @engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h))
+  }
+  let clip = f.ui.new_box(f.scope, 50UL, layout={
+    ..pt(40.0, 30.0),
+    direction: Column,
+    overflow: Clip,
+  })
+  assert_true(f.root.append(clip))
+  // The picture is at 40 to 60 points of 100.
+  let node = f.ui.image(f.scope, clip, () => Data("gif", widget_gif), alt="", layout={
+    ..pt(40.0, 100.0),
+    flex_shrink: 0.0,
+  })
+  let at = fn(ms : UInt64, y : Float) raise {
+    scene.set_scroll_offset(clip.id(), 0.0, y)
+    f.driver.set_frame_time_ns(ms * 1_000_000UL)
+    f.picture_frames()
+  }
+  at(1000UL, 35.0)
+  let picture = scene.children_ids(node.id())[0]
+  assert_true(scene.node_surface(picture) is Some(_))
+  assert_eq(f.driver.picture_wait_ms(-1), 30)
+  let uploads = pixels.upload_count()
+  at(1010UL, 65.0)
+  assert_eq(f.driver.picture_wait_ms(-1), -1)
+  f.driver.set_frame_time_ns(5_000_000_000UL)
+  assert_eq(f.driver.picture_wait_ms(-1), -1)
+  assert_false(f.driver.ext_needs_frame())
+  assert_eq(pixels.upload_count(), uploads)
+  at(5010UL, 35.0)
+  assert_eq(pixels.upload_count(), uploads + 1)
+  assert_eq(f.driver.picture_wait_ms(-1), 30)
+}
+
+///|
 test "Ui.canvas attaches the drawing to a labelled node of the requested size" {
   let (f, pixels) = picture_fx()
   let node = f.ui.canvas(

@@ -547,7 +547,30 @@ test "a file is counted once, given with put or shown at two sizes" {
 }
 
 ///|
-test "a picture without a deadline, a lane or a host never spins" {
+test "a window without its host protects nothing in a shared cache" {
+  let cache = @signal.ImageCache::new(budget_bytes=500L)
+  let pixels = @engine.MockPixelPort::new()
+  let images = @engine.MockImagePort::new()
+  let open = fn(key : String) {
+    let (driver, root, _) = canvas_window()
+    driver.set_surface_host(Some(@signal.SurfaceHost::new(pixels, images~)))
+    let node = image_box(driver, root.scope(), 2UL)
+    root.append(node) |> ignore
+    driver.bind_image(node, () => Data(key, png(8, 4)), cache~) |> ignore
+    settle_image(driver)
+    driver
+  }
+  let one = open("a")
+  let two = open("b")
+  assert_eq(pixels.live_count(), 2)
+  // Its nodes are still mounted.
+  one.set_surface_host(None)
+  settle_image(two)
+  assert_eq(pixels.live_count(), 1)
+}
+
+///|
+test "a picture that does not decode holds nothing and asks for no frame" {
   let (driver, root, pixels, images, cache) = image_window()
   let node = image_box(driver, root.scope(), 2UL)
   assert_true(root.append(node))

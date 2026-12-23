@@ -135,7 +135,7 @@ priv struct ImageUse {
   mut visible : Bool
   /// The node takes its size from the picture.
   mut sizes : Bool
-  /// Visible, and motion is not reduced.
+  /// The picture itself is visible, and motion is not reduced.
   mut moving : Bool
 }
 
@@ -1027,9 +1027,22 @@ fn SceneDriver::image_desk(self : SceneDriver, cache : ImageCache) -> ImageDesk 
     ready: d => desk.ready(d),
     settle: d => desk.settle(d),
     pending: d => desk.pending(d),
-    close: () => cache.leave(desk.mark),
+    close: () => desk.close(),
   })
   desk
+}
+
+///|
+/// The window takes its host away. Its nodes may stay mounted, but show nothing
+/// from here on.
+fn ImageDesk::close(self : ImageDesk) -> Unit {
+  for v in self.views {
+    v.use_.fresh = false
+    v.use_.visible = false
+    v.use_.sizes = false
+    v.use_.moving = false
+  }
+  self.cache.leave(self.mark)
 }
 
 ///|
@@ -1210,8 +1223,9 @@ fn ImageView::leave(self : ImageView) -> Unit {
 }
 
 ///|
-/// Whether the window shows some of the node, whether its layout waits for the
-/// picture's size, and whether an animation may play.
+/// Whether the window shows some of the frame, whether its layout waits for the
+/// picture's size, and whether an animation may play: the picture itself, not
+/// only the empty part of its frame, is in sight.
 fn ImageView::sight(
   self : ImageView,
   d : SceneDriver,
@@ -1221,7 +1235,10 @@ fn ImageView::sight(
   let id = self.frame.id()
   let visible = d.scene.in_view(id, d.vw, d.vh)
   let empty = !(d.scene.abs_rect(id) is Some(r) && r.w > 0.0 && r.h > 0.0)
-  (visible, self.auto_size || empty, visible && !d.is_still(host))
+  let moving = visible &&
+    !d.is_still(host) &&
+    d.scene.in_view(self.node.id(), d.vw, d.vh)
+  (visible, self.auto_size || empty, moving)
 }
 
 ///|
@@ -1320,8 +1337,11 @@ fn ImageView::paint(
 ///|
 /// When the next frame is due, `None` while there is none: the decoder wakes
 /// the window for one on its way, and one without a lane waits for that too.
+/// Only where `paint` would play it: a deadline nothing takes up is a wait of
+/// zero for ever.
 fn ImageView::due_ns(self : ImageView, d : SceneDriver) -> UInt64? {
   guard self.use_.visible &&
+    d.picture_size(self.node.id(), d.last_scale) is Some(_) &&
     d.surface_host() is Some(host) &&
     !d.is_still(host) &&
     self.shows is Some((file, entry)) &&

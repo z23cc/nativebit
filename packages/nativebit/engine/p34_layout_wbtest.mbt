@@ -1,0 +1,226 @@
+///|
+fn wrap_box(
+  scene : Scene,
+  parent : StableId,
+  key : UInt64,
+  style : LayoutStyle,
+) -> StableId raise {
+  let child = scene.create_box(key, style)
+  assert_true(scene.append_child(parent, child))
+  child
+}
+
+///|
+fn wrap_tree() -> Scene raise {
+  let scene = Scene::new()
+  let full = LayoutStyle::default().with_w(Pct(100.0))
+  let root = scene.create_box(1UL, { ..full, pad_t: 2.0, pad_b: 3.0, })
+  assert_true(scene.set_root_node(root))
+  let column = wrap_box(scene, root, 2UL, full)
+  let row = wrap_box(scene, column, 3UL, {
+    ..full,
+    direction: Row,
+    flex_wrap: true,
+    gap: 4.0,
+  })
+  ignore(wrap_box(scene, row, 4UL, cull_fixed(40.0, 10.0)))
+  ignore(wrap_box(scene, row, 5UL, cull_fixed(56.0, 16.0)))
+  ignore(wrap_box(scene, column, 6UL, cull_fixed(10.0, 7.0)))
+  scene
+}
+
+///|
+test "Row wraps one point past exact fit and resizes auto-height ancestors in both directions" {
+  let scene = wrap_tree()
+  let shaper = DeterministicMetricsShaper::new()
+  let widths : Array[Float] = [100.0, 99.0, 100.0]
+  for width in widths {
+    scene.layout(width, 200.0, shaper)
+    scene.clear_dirty(dirty_layout)
+    let fresh = wrap_tree()
+    fresh.layout(width, 200.0, DeterministicMetricsShaper::new())
+    for key in [1UL, 2UL, 3UL, 4UL, 5UL, 6UL] {
+      assert_eq(
+        scene.layout_rect(scene.find_by_key(key)),
+        fresh.layout_rect(fresh.find_by_key(key)),
+      )
+    }
+    let row_h : Float = if width == 100.0 { 16.0 } else { 30.0 }
+    let second = scene.layout_rect(scene.find_by_key(5UL)).unwrap()
+    if width == 100.0 {
+      assert_eq((second.x, second.y), (44.0, 0.0))
+    } else {
+      assert_eq((second.x, second.y), (0.0, 14.0))
+    }
+    assert_eq(scene.layout_rect(scene.find_by_key(3UL)).unwrap().h, row_h)
+    assert_eq(scene.layout_rect(scene.find_by_key(6UL)).unwrap().y, row_h)
+    assert_eq(scene.layout_rect(scene.find_by_key(2UL)).unwrap().h, row_h + 7.0)
+    assert_eq(scene.layout_rect(scene.root_id()).unwrap().h, row_h + 12.0)
+  }
+}
+
+///|
+test "Row flexes each line separately and measures nested wraps at the placed widths" {
+  let scene = Scene::new()
+  let row : LayoutStyle = {
+    ..LayoutStyle::default().with_w(Pt(100.0)),
+    direction: Row,
+    flex_wrap: true,
+  }
+  let root = scene.create_box(1UL, { ..row, gap: 4.0, })
+  assert_true(scene.set_root_node(root))
+  let grow : LayoutStyle = { ..row.with_w(Pt(30.0)), flex_grow: 1.0, }
+  let first = wrap_box(scene, root, 2UL, grow)
+  let second = wrap_box(scene, root, 3UL, { ..grow, flex_grow: 3.0, })
+  let third = wrap_box(scene, root, 4UL, row.with_w(Pt(120.0)))
+  // Growing 30 to 39 fits two 19pt items. Shrinking 120 to 100 splits two 55pt items.
+  ignore(wrap_box(scene, first, 5UL, cull_fixed(19.0, 10.0)))
+  ignore(wrap_box(scene, first, 6UL, cull_fixed(19.0, 10.0)))
+  ignore(wrap_box(scene, third, 7UL, cull_fixed(55.0, 10.0)))
+  let last = wrap_box(scene, third, 8UL, cull_fixed(55.0, 10.0))
+  scene.layout(100.0, 200.0, DeterministicMetricsShaper::new())
+  assert_eq(scene.abs_rect(first), Some(@nb.Rect::new(0.0, 0.0, 39.0, 10.0)))
+  assert_eq(scene.abs_rect(second), Some(@nb.Rect::new(43.0, 0.0, 57.0, 10.0)))
+  assert_eq(scene.abs_rect(third), Some(@nb.Rect::new(0.0, 14.0, 100.0, 20.0)))
+  assert_eq(scene.layout_rect(last).unwrap().y, 10.0)
+  assert_eq(scene.layout_rect(root).unwrap().h, 34.0)
+}
+
+///|
+test "Row counts gaps around a zero-size item and places an unshrinkable oversized item alone" {
+  let scene = Scene::new()
+  let root = scene.create_box(1UL, {
+    ..LayoutStyle::default().with_w(Pt(50.0)),
+    direction: Row,
+    flex_wrap: true,
+    gap: 3.0,
+  })
+  assert_true(scene.set_root_node(root))
+  let big = wrap_box(scene, root, 2UL, cull_fixed(60.0, 9.0))
+  ignore(wrap_box(scene, root, 3UL, cull_fixed(22.0, 10.0)))
+  let zero = wrap_box(scene, root, 4UL, cull_fixed(0.0, 0.0))
+  let last = wrap_box(scene, root, 5UL, cull_fixed(22.0, 8.0))
+  scene.layout(50.0, 100.0, DeterministicMetricsShaper::new())
+  assert_eq(scene.abs_rect(big), Some(@nb.Rect::new(0.0, 0.0, 60.0, 9.0)))
+  let z = scene.layout_rect(zero).unwrap()
+  assert_eq((z.x, z.y, z.w, z.h), (25.0, 12.0, 0.0, 0.0))
+  assert_eq(scene.abs_rect(last), Some(@nb.Rect::new(28.0, 12.0, 22.0, 8.0)))
+  let r = scene.layout_rect(root).unwrap()
+  assert_eq((r.h, r.content_w), (22.0, 60.0))
+}
+
+///|
+test "align_self inherits and overrides cross-axis alignment in Row and Column" {
+  let directions : Array[FlexDirection] = [Row, Column]
+  let modes : Array[AlignSelf] = [Auto, Start, Center, End, Stretch]
+  let offsets : Array[Float] = [30.0, 0.0, 15.0, 30.0, 0.0]
+  for direction in directions {
+    let scene = Scene::new()
+    let root = scene.create_box(1UL, {
+      ..cull_fixed(40.0, 40.0),
+      direction,
+      align_items: End,
+    })
+    assert_true(scene.set_root_node(root))
+    let children : Array[StableId] = []
+    for i, align_self in modes {
+      let cross : Dim = if align_self is Stretch { Auto } else { Pt(10.0) }
+      let style = if direction is Row {
+        cull_fixed(8.0, 0.0).with_h(cross)
+      } else {
+        cull_fixed(0.0, 8.0).with_w(cross)
+      }
+      children.push(
+        wrap_box(scene, root, i.to_uint64() + 2UL, { ..style, align_self, }),
+      )
+    }
+    scene.layout(40.0, 40.0, DeterministicMetricsShaper::new())
+    for i, child in children {
+      let r = scene.layout_rect(child).unwrap()
+      let (offset, size) = if direction is Row {
+        (r.y, r.h)
+      } else {
+        (r.x, r.w)
+      }
+      assert_eq(offset, offsets[i])
+      assert_eq(size, if modes[i] is Stretch { 40.0 } else { 10.0 })
+    }
+  }
+}
+
+///|
+test "reconcile updates auto height and line alignment after single-field edits" {
+  let scene = Scene::new()
+  let shaper = DeterministicMetricsShaper::new()
+  let build = (flex_wrap : Bool, align_self : AlignSelf) => {
+    let arena = FrameArena::new()
+    let style : LayoutStyle = {
+      ..LayoutStyle::default().with_w(Pt(50.0)),
+      direction: Row,
+      flex_wrap,
+      align_items: Start,
+    }
+    let row = arena.push_box(-1, 1UL, style, None, -1, -1)
+    let _ = arena.push_box(row, 2UL, cull_fixed(50.0, 20.0), None, -1, -1)
+    let _ = arena.push_box(row, 3UL, cull_fixed(25.0, 12.0), None, -1, -1)
+    let child : LayoutStyle = { ..cull_fixed(25.0, 4.0), align_self, }
+    let _ = arena.push_box(row, 4UL, child, None, -1, -1)
+    arena.set_root(row)
+    scene.reconcile(arena)
+    scene.layout(50.0, 100.0, shaper)
+    scene.clear_dirty(dirty_layout)
+  }
+  build(false, Auto)
+  let root = scene.root_id()
+  let last = scene.find_by_key(4UL)
+  assert_eq(scene.layout_rect(root).unwrap().h, 20.0)
+  assert_eq(scene.layout_rect(last).unwrap().y, 0.0)
+  build(true, Auto)
+  assert_eq(scene.layout_rect(root).unwrap().h, 32.0)
+  assert_eq(scene.layout_rect(last).unwrap().y, 20.0)
+  build(true, End)
+  assert_eq(scene.layout_rect(last).unwrap().y, 28.0)
+  build(false, End)
+  assert_eq(scene.layout_rect(root).unwrap().h, 20.0)
+  assert_eq(scene.layout_rect(last).unwrap().y, 16.0)
+}
+
+///|
+test "changing only flex_wrap reflows a fixed boundary and only align_self repositions it" {
+  let scene = Scene::new()
+  let shaper = DeterministicMetricsShaper::new()
+  let root = scene.create_box(1UL, {
+    ..cull_fixed(100.0, 80.0),
+    align_items: Start,
+  })
+  assert_true(scene.set_root_node(root))
+  let style : LayoutStyle = {
+    ..cull_fixed(60.0, 40.0),
+    direction: Row,
+    overflow: Clip,
+  }
+  let row = wrap_box(scene, root, 2UL, style)
+  ignore(wrap_box(scene, row, 3UL, cull_fixed(40.0, 12.0)))
+  let last = wrap_box(scene, row, 4UL, cull_fixed(40.0, 10.0))
+  scene.layout(100.0, 80.0, shaper)
+  scene.clear_dirty(dirty_layout)
+  assert_true(scene.is_relayout_boundary(row.idx))
+  assert_eq(scene.layout_rect(last).unwrap().x, 40.0)
+  let wrapped : LayoutStyle = { ..style, flex_wrap: true, }
+  assert_true(scene.set_layout(row, wrapped))
+  scene.layout(100.0, 80.0, shaper)
+  assert_eq(scene.abs_rect(last), Some(@nb.Rect::new(0.0, 12.0, 40.0, 10.0)))
+  scene.clear_dirty(dirty_layout)
+  assert_true(scene.is_relayout_boundary(row.idx))
+  let aligned : LayoutStyle = { ..wrapped, align_self: End, }
+  assert_true(scene.set_layout(row, aligned))
+  scene.layout(100.0, 80.0, shaper)
+  assert_eq(scene.abs_rect(last), Some(@nb.Rect::new(40.0, 12.0, 40.0, 10.0)))
+  scene.clear_dirty(dirty_layout)
+  let before = scene.layout_work()
+  scene.reset_measure_cache_stats()
+  assert_false(scene.set_layout(row, aligned))
+  scene.layout(100.0, 80.0, shaper)
+  assert_eq(scene.layout_work(), before)
+  assert_eq(scene.measure_cache_stats(), (0, 0))
+}

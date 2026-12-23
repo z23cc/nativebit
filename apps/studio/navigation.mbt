@@ -1,6 +1,7 @@
 ///|
 priv enum NavigationAction {
   Definition
+  References
   Signature
   History(Bool)
   Dismiss
@@ -86,10 +87,15 @@ fn Studio::navigate(self : Studio, action : NavigationAction) -> Unit {
   guard !session.inbox.offline else {
     return session.notify("Language service unavailable")
   }
+  if action is References && !self.reference_source_current(doc) {
+    return session.notify("Save or reload this file before finding references")
+  }
   let (start, _) = doc.buffer.selection_range()
   session.query = Some({
     rpc_name: if action is Definition {
       "textDocument/definition"
+    } else if action is References {
+      "textDocument/references"
     } else {
       "textDocument/hover"
     },
@@ -173,11 +179,30 @@ fn Studio::show_symbol(
       symbol_info(answer).unwrap_or("No symbol information"),
     )
   }
+  if query.rpc_name == "textDocument/references" {
+    return self.show_references(session, origin, query, answer)
+  }
   guard definition_location(session.root, answer) is Some((path, range)) else {
     return session.notify("No unique definition in this project")
   }
+  self.jump_to_symbol(session, query.offset, path, range, reference=false)
+}
+
+///|
+fn Studio::jump_to_symbol(
+  self : Studio,
+  session : LanguageSession,
+  offset : Int32,
+  path : String,
+  range : Json,
+  reference~ : Bool,
+) -> Unit {
   let existing = self.documents.get(path)
-  let stale = "Definition changed · check the target"
+  let stale = if reference {
+    "Reference changed · search again"
+  } else {
+    "Definition changed · check the target"
+  }
   let doc = match existing {
     Some(doc) => {
       if path != self.path {
@@ -209,8 +234,8 @@ fn Studio::show_symbol(
   let target = doc.buffer.text()
   guard definition_range(target, range) is Some(selection) &&
     (
-      path == self.path ||
-      matches_reference(origin.buffer.text(), query.offset, target, selection)
+      (!reference && path == self.path) ||
+      matches_reference(session.editor.text(), offset, target, selection)
     ) else {
     if existing is None {
       doc.text.close()

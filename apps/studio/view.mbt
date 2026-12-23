@@ -452,6 +452,12 @@ fn Studio::editor_keys(self : Studio) -> Array[(UInt32, () -> Unit)] {
     )
     keys.push(
       (
+        @engine.chord_key(@engine.mod_ctrl, @engine.vk_f12),
+        () => send(Navigate(References)),
+      ),
+    )
+    keys.push(
+      (
         @engine.chord_key(@engine.mod_shift, @engine.vk_f12),
         () => send(Navigate(Signature)),
       ),
@@ -593,6 +599,25 @@ fn editor_panel(
       })
       doc.text.retain_until(c) |> ignore
       let assist = ui.driver.graph().untrack(() => s.editor_assist(c, doc))
+      if s.language is Some(session) &&
+        physical_equal(session.editor, doc.buffer) {
+        ui.command_palette(
+          c,
+          902UL,
+          session.references,
+          () => {
+            match session.results {
+              Some(results) => results.items
+              None => []
+            }
+          },
+          id => s.pick_reference(session, id),
+          title="Project references",
+          placeholder="Filter by file or line",
+          width=(s.bounds().w - 24).clamp(min=180, max=560),
+        )
+        |> ignore
+      }
       let field = ui.code_editor(
         c,
         frame,
@@ -955,6 +980,7 @@ fn Studio::overlay_open(self : Studio) -> Bool {
   self.recovery.exit_warning ||
   self.pending_close is Some(_) ||
   self.search.open ||
+  (self.language is Some(session) && session.references.get().open) ||
   self.commands.get().open ||
   self.picker.get().open
 }

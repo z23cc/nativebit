@@ -25,6 +25,8 @@ priv struct LanguageSession {
   mut checking : Bool
   revision : @signal.Memo[Int32]
   notice : @signal.Signal[(Int32, String)?]
+  references : @signal.Signal[@widgets.CommandPaletteModel]
+  mut results : ReferenceResults?
   mut query : SymbolQuery?
   mut index_ready : Bool
   mut serial : Int32
@@ -60,6 +62,8 @@ fn LanguageSession::new(
   let session : LanguageSession = {
     revision,
     notice: scope.signal(None),
+    references: scope.signal(@widgets.CommandPaletteModel::closed()),
+    results: None,
     query: None,
     editor,
     assist,
@@ -307,14 +311,18 @@ fn LanguageSession::send_lookup(
   self.serial += 1
   self.deadline = now +
     (if self.index_ready { 10_000_000_000UL } else { 45_000_000_000UL })
+  let params : Map[String, Json] = {
+    "textDocument": { "uri": Json::string(self.uri) },
+    "position": lsp_position(self.source, offset),
+  }
+  if rpc_name == "textDocument/references" {
+    params["context"] = { "includeDeclaration": true }
+  }
   rpc(client, {
     "jsonrpc": "2.0",
     "id": Json::number(self.serial.to_double()),
     "method": Json::string(rpc_name),
-    "params": {
-      "textDocument": { "uri": Json::string(self.uri) },
-      "position": lsp_position(self.source, offset),
-    },
+    "params": Json::object(params),
   })
 }
 

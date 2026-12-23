@@ -1,6 +1,7 @@
 ///|
 async fn with_live_navigation(
   run : async (LifecycleReplay, Int32) -> Unit,
+  saved~ : Bool = false,
 ) -> Unit {
   guard @env.get_env_var("NATIVEBIT_TEST_MOON_LSP") is Some(executable) &&
     !executable.is_empty() &&
@@ -14,6 +15,15 @@ async fn with_live_navigation(
   let root = @fs.realpath(tmp[:])
   for file in ["moon.mod", "moon.pkg", "sample.mbt", "lib.mbt"] {
     @fs.write_text(root + "/" + file, @fs.read_text(project + "/" + file))
+  }
+  let prefix = "pub fn sample() -> Int { project_"
+  let draft = prefix + "answer() }\n"
+  if saved {
+    @fs.write_text(root + "/sample.mbt", draft)
+    @fs.write_text(
+      root + "/other.mbt",
+      "pub fn other() -> Int { project_answer() }\n",
+    )
   }
   let tree = @filetree.Tree::new()
   complete_listing(tree, "", [
@@ -29,18 +39,18 @@ async fn with_live_navigation(
   let source = studio.documents["sample.mbt"]
   let original = source.buffer.text()
   let library = @fs.read_text(root + "/lib.mbt")
-  let prefix = "pub fn sample() -> Int { project_"
-  let draft = prefix + "answer() }\n"
   let caret = prefix.length()
-  assert_true(source.buffer.buffer().set_text(draft, dirty=true))
+  if !saved {
+    assert_true(source.buffer.buffer().set_text(draft, dirty=true))
+  }
   ignore(source.buffer.set_selections([(caret, caret)]))
   let replay = LifecycleReplay::new(studio)
   ignore(replay.focus_editor())
   assert_eq(source.buffer.selection_range(), (caret, caret))
-  assert_true(source.dirty())
+  assert_eq(source.dirty(), !saved)
   run(replay, caret)
   assert_eq(studio.documents["sample.mbt"].buffer.text(), draft)
-  assert_true(studio.documents["sample.mbt"].dirty())
+  assert_eq(studio.documents["sample.mbt"].dirty(), !saved)
   assert_eq(@fs.read_text(root + "/sample.mbt"), original)
   assert_eq(@fs.read_text(root + "/lib.mbt"), library)
 }
@@ -188,4 +198,96 @@ async test "F12 never selects a different symbol after the indexed sibling moved
     }
     @fs.write_text(path, before)
   })
+}
+
+///|
+async fn open_live_references(replay : LifecycleReplay) -> Unit {
+  replay.key(@engine.vk_f12, modifiers=@engine.mod_ctrl)
+  wait_live_navigation(replay, "project references", () => {
+    replay
+    .nodes()
+    .any(n => n.label == "Project references" && n.role is ModalDialog) ||
+    replay.nodes().any(n => n.label == "No references in this project")
+  })
+  assert_true(replay.node("Project references").role is ModalDialog)
+  assert_true(replay.node("Filter by file or line").focused)
+}
+
+///|
+async test "Studio references include declarations, filter callers and preserve navigation history" {
+  with_live_navigation(
+    (replay, caret) => {
+      let s = replay.studio
+      let editor = replay.node("Code editor")
+      open_live_references(replay)
+      assert_true(replay.node("lib.mbt:1:8").role is ListOption(_, true))
+      assert_true(replay.node("other.mbt:1:25").role is ListOption(_, false))
+      assert_true(replay.node("sample.mbt:1:26").role is ListOption(_, false))
+      replay.key(@engine.vk_escape, interps=[
+        Selector(@engine.sel_cancel_operation),
+      ])
+      replay.assert_editor_focus(editor)
+      assert_true(s.back.is_empty())
+      open_live_references(replay)
+      replay.key(@engine.key_code_synthetic_ime, chars="other", interps=[
+        InsertText(-1, 0, "other"),
+      ])
+      assert_true(replay.node("other.mbt:1:25").role is ListOption(_, true))
+      replay.key(@engine.vk_return, chars="\r", interps=[
+        Selector(@engine.sel_insert_newline),
+      ])
+      assert_eq(s.path, "other.mbt")
+      assert_true(replay.node("Code editor").focused)
+      assert_eq(
+        s.documents[s.path].buffer.buffer().selected_text(),
+        "project_answer",
+      )
+      replay.key(27U, modifiers=@engine.mod_ctrl, chars="-")
+      assert_eq(s.path, "sample.mbt")
+      assert_eq(s.documents[s.path].buffer.selection_range(), (caret, caret))
+      assert_eq(
+        @fs.read_text(s.root + "/other.mbt"),
+        "pub fn other() -> Int { project_answer() }\n",
+      )
+    },
+    saved=true,
+  )
+}
+
+///|
+async test "Studio references never use disk positions for a dirty origin" {
+  with_live_navigation((replay, caret) => {
+    let s = replay.studio
+    replay.key(@engine.vk_f12, modifiers=@engine.mod_ctrl)
+    assert_true(
+      replay
+      .nodes()
+      .any(n => n.label == "Save or reload this file before finding references"),
+    )
+    assert_true(s.language.unwrap().query is None)
+    assert_eq(s.documents[s.path].buffer.selection_range(), (caret, caret))
+  })
+}
+
+///|
+async test "Studio rechecks a reference destination at activation" {
+  with_live_navigation(
+    (replay, caret) => {
+      let s = replay.studio
+      open_live_references(replay)
+      let path = s.root + "/lib.mbt"
+      let old = @fs.read_text(path)
+      @fs.write_text(path, "pub fn another_symbol() -> Int { 43 }\n" + old)
+      replay.key(@engine.vk_return)
+      assert_eq(s.path, "sample.mbt")
+      assert_true(s.back.is_empty())
+      assert_true(s.documents.get("lib.mbt") is None)
+      assert_true(
+        replay.nodes().any(n => n.label == "Reference changed · search again"),
+      )
+      assert_eq(s.documents[s.path].buffer.selection_range(), (caret, caret))
+      @fs.write_text(path, old)
+    },
+    saved=true,
+  )
 }

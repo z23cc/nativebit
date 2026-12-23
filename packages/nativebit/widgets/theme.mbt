@@ -226,9 +226,11 @@ pub fn Palette::tone_soft(self : Palette, tone : Tone) -> @nb.Color {
 
 ///|
 /// The fill behind selected read-only text. It lets the surface through, so text keeps its own
-/// color on it in light and dark.
+/// color on it in light and dark. Hosts that blend in linear light show the same share of the
+/// accent far brighter on a dark surface, where links in the accent would drown in it.
 pub fn Palette::selection(self : Palette) -> @nb.Color {
-  self.accent.with_opacity(0.3)
+  let dark = self.text_primary.g() > self.bg_surface.g()
+  self.accent.with_opacity(if dark { 0.18 } else { 0.3 })
 }
 
 ///|

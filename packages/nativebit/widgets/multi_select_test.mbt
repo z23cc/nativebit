@@ -1,0 +1,280 @@
+///|
+fn multi_options() -> Array[@widgets.SelectOption] {
+  [
+    @widgets.SelectOption::new(1UL, "Lime"),
+    @widgets.SelectOption::new(2UL, "Apple"),
+    @widgets.SelectOption::new(3UL, "Apricot"),
+    @widgets.SelectOption::new(4UL, "Grape", disabled=true),
+  ]
+}
+
+///|
+priv struct MultiFixture {
+  f : Fx
+  selected : @signal.Signal[Array[UInt64]]
+  model : @signal.Signal[@widgets.SelectModel]
+}
+
+///|
+fn multi_fixture(
+  keys : Array[UInt64],
+  enabled~ : Bool = true,
+) -> MultiFixture raise {
+  let f = layered_fx()
+  let selected = f.scope.signal(keys)
+  let model = f.scope.signal(@widgets.SelectModel::closed())
+  f.ui.multi_select(
+    f.scope,
+    f.root,
+    50UL,
+    "Fruit",
+    multi_options,
+    () => selected.get(),
+    ks => selected.set(ks),
+    model,
+    max_tags=2,
+    enabled=() => enabled,
+  )
+  |> ignore
+  f.frame()
+  { f, selected, model, }
+}
+
+///|
+fn MultiFixture::search_ap(self : MultiFixture) -> Unit raise {
+  let f = self.f
+  f.click_key(50UL)
+  f.frame()
+  assert_true(self.model.get().open && f.on(combo_field))
+  f.driver.push_key(@signal.KeyInput::text("ap")) |> ignore
+  f.frame()
+}
+
+///|
+test "multi select toggles matches in pick order without losing the popup or query" {
+  let t = multi_fixture([99UL])
+  let f = t.f
+  t.search_ap()
+  f.step_key(@engine.vk_return)
+  assert_eq(t.selected.get(), [99UL, 2UL])
+  for expected in [[99UL, 2UL, 3UL], [99UL, 2UL]] {
+    f.click_key(combo_slot(1))
+    f.frame()
+    assert_eq(t.selected.get(), expected)
+    assert_true(t.model.get().open && f.on(combo_field))
+    assert_eq(f.ax_by_key(combo_field).value, "ap")
+  }
+  f.step_key(@engine.vk_escape)
+  assert_false(t.model.get().open)
+  assert_true(f.on(50UL))
+  let rec = f.ax_by_key(50UL)
+  assert_eq(rec.role, 18U)
+  assert_eq(rec.label, "Fruit")
+  assert_eq(rec.value, "Apple")
+}
+
+///|
+test "multi select adds enabled query matches and Clear keeps locked choices" {
+  let t = multi_fixture([1UL, 3UL])
+  let f = t.f
+  t.search_ap()
+  f.click_key(part_key_of(50UL, 0x4D53414CUL))
+  f.frame()
+  assert_eq(t.selected.get(), [1UL, 3UL, 2UL])
+  assert_eq(f.ax_by_key(combo_field).value, "ap")
+  t.selected.set([1UL, 4UL, 2UL])
+  f.frame()
+  f.click_key(part_key_of(50UL, 0x4D53434CUL))
+  f.frame()
+  assert_eq(t.selected.get(), [4UL])
+  assert_true(t.model.get().open)
+}
+
+///|
+fn multi_remove(k : UInt64) -> UInt64 {
+  part_key_of(part_key_of(50UL, part_key_of(k, 0x54414700UL)), 0x58425554UL)
+}
+
+///|
+test "multi select shows overflow, removes a tag without opening and honors trigger shortcuts" {
+  let t = multi_fixture([4UL, 2UL, 1UL, 3UL])
+  let f = t.f
+  assert_eq(f.ax_by_key(50UL).value, "Grape, Apple, Lime, Apricot")
+  assert_true(input_scene_text(f.scene(), f.scene().root_id()).contains("+2"))
+  assert_false(f.scene().find_unique_by_key(multi_remove(4UL)).is_present())
+  f.click_key(multi_remove(2UL))
+  f.frame()
+  assert_eq(t.selected.get(), [4UL, 1UL, 3UL])
+  assert_false(t.model.get().open)
+  f.driver.focus_id(f.scene().find_unique_by_key(50UL)) |> ignore
+  f.step_key(@engine.vk_backspace)
+  assert_eq(t.selected.get(), [4UL, 1UL])
+  let mods = f.driver.primary_mod()
+  f.driver.push_key(@signal.KeyInput::chord(mods, 'a')) |> ignore
+  f.frame()
+  assert_eq(t.selected.get(), [4UL, 1UL, 2UL, 3UL])
+  f.press(@engine.vk_backspace, mods~) |> ignore
+  f.frame()
+  assert_eq(t.selected.get(), [4UL])
+  assert_false(t.model.get().open)
+}
+
+///|
+test "disabled multi select cannot open or drop tags" {
+  let t = multi_fixture([1UL], enabled=false)
+  let f = t.f
+  assert_false(has(f.ax_by_key(50UL).flags, ax_enabled))
+  f.click_key(multi_remove(1UL))
+  f.click_key(50UL)
+  f.step_key(@engine.vk_backspace)
+  assert_false(t.model.get().open)
+  assert_eq(t.selected.get(), [1UL])
+}
+
+///|
+test "standalone tag exposes its label and remove button and accepts Delete" {
+  let f = fx()
+  let removed = Ref(0)
+  let tag = f.ui.tag(f.scope, f.root, 80UL, () => "Urgent", on_remove=() => {
+    removed.val += 1
+  })
+  f.frame()
+  assert_eq(f.ax_of(tag).label, "Urgent")
+  let close = part_key_of(80UL, 0x58425554UL)
+  assert_eq(f.ax_by_key(close).label, "Remove Urgent")
+  f.step_key(@engine.vk_tab)
+  assert_true(f.is_focused(tag))
+  f.step_key(@engine.vk_forward_delete)
+  assert_eq(removed.val, 1)
+  f.click_key(close)
+  assert_eq(removed.val, 2)
+}
+
+///|
+test "tag group occupies one Tab stop and deletion prefers the following then preceding tag" {
+  let f = fx()
+  let tags = f.scope.signal([
+    @widgets.Choice::new(1UL, "A"),
+    @widgets.Choice::new(2UL, "B", disabled=true),
+    @widgets.Choice::new(3UL, "C"),
+    @widgets.Choice::new(4UL, "D"),
+  ])
+  let removed = []
+  f.ui.tag_group(f.scope, f.root, 80UL, "Tags", () => tags.get(), k => {
+    removed.push(k)
+    tags.set(tags.get().filter(t => t.key != k))
+  })
+  |> ignore
+  f.ui.button(f.scope, f.root, 81UL, () => "Next", () => ()) |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(part_key_of(80UL, 1UL)))
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(81UL))
+  f.press(@engine.vk_tab, mods=@engine.mod_shift) |> ignore
+  f.frame()
+  f.step_key(@engine.vk_right)
+  assert_true(f.on(part_key_of(80UL, 2UL)))
+  f.step_key(@engine.vk_backspace)
+  assert_true(removed.is_empty())
+  f.step_key(@engine.vk_right)
+  f.step_key(@engine.vk_backspace)
+  assert_true(f.on(part_key_of(80UL, 4UL)))
+  f.step_key(@engine.vk_forward_delete)
+  assert_true(f.on(part_key_of(80UL, 2UL)))
+  assert_eq(removed, [3UL, 4UL])
+  f.step_key(@engine.vk_left)
+  assert_true(f.on(part_key_of(80UL, 1UL)))
+}
+
+///|
+fn mount_input_set(f : Fx, base : UInt64) -> Unit {
+  let s = f.scope
+  let p = f.root
+  f.ui.calendar(s, p, base, "Date", () => Some(cal_day(1)), _ => ()) |> ignore
+  f.ui.range_calendar(
+    s,
+    p,
+    base + 1UL,
+    "Stay",
+    () => None,
+    _ => (),
+    min=cal_day(1),
+  )
+  |> ignore
+  f.ui.range_slider(s, p, base + 2UL, "Price", () => (0.2, 0.8), _ => ())
+  |> ignore
+  f.ui.number_input(s, p, base + 3UL, "Count", () => 3.0, _ => ()) |> ignore
+  f.ui.otp_input(s, p, base + 4UL, "Code", () => "123", _ => (), groups=[3, 3])
+  |> ignore
+  f.ui.time_field(
+    s,
+    p,
+    base + 5UL,
+    "Time",
+    () => clock_time(12, 0),
+    _ => (),
+    seconds=true,
+    hour12=true,
+  )
+  |> ignore
+  f.ui.shortcut_input(
+    s,
+    p,
+    base + 6UL,
+    "Open",
+    () => @engine.chord_key(0U, @engine.vk_f1),
+    _ => (),
+  )
+  |> ignore
+  f.ui.multi_select(
+    s,
+    p,
+    base + 7UL,
+    "Fruit",
+    multi_options,
+    () => [1UL],
+    _ => (),
+    s.signal(@widgets.SelectModel::closed()),
+  )
+  |> ignore
+  f.ui.tag(s, p, base + 8UL, () => "A", on_remove=() => ()) |> ignore
+  f.ui.tag_group(
+    s,
+    p,
+    base + 9UL,
+    "Group",
+    () => [@widgets.Choice::new(1UL, "A")],
+    _ => (),
+  )
+  |> ignore
+}
+
+///|
+test "two copies of each input mount together with unique keys for their parts" {
+  let f = layered_fx(h=3200.0)
+  mount_input_set(f, 100UL)
+  mount_input_set(f, 200UL)
+  f.frame()
+  f.frame()
+  assert_eq(f.scene().duplicate_key_count(), 0)
+  for i in 0..<10 {
+    for base in [100UL, 200UL] {
+      assert_true(
+        f.scene().find_unique_by_key(base + i.to_uint64()).is_present(),
+      )
+    }
+  }
+}
+
+///|
+test "idle inputs request neither a frame nor a wakeup" {
+  let f = layered_fx(h=1600.0)
+  mount_input_set(f, 100UL)
+  for now in [100UL, 120UL, 140UL, 5000UL] {
+    f.driver.set_frame_time(now)
+    f.frame()
+  }
+  assert_false(f.driver.needs_frame())
+  assert_eq(f.driver.work_wait_ms(5000UL, -1), -1)
+}

@@ -1,0 +1,137 @@
+///|
+fn cal_day(day : Int32) -> @widgets.CalendarDate {
+  @widgets.CalendarDate::new(2024, 1, day).unwrap()
+}
+
+///|
+test "calendar arrows move a day or a week and week edges follow the first column" {
+  let starts : Array[(@widgets.WeekStart, Int32)] = [
+    (Monday, 8),
+    (Sunday, 7),
+    (Saturday, 6),
+  ]
+  for (week_start, first) in starts {
+    let f = fx()
+    let picks = []
+    f.ui.calendar(
+      f.scope,
+      f.root,
+      10UL,
+      "Day",
+      () => None,
+      d => picks.push(d.day),
+      week_start~,
+      today=() => Some(cal_day(10)),
+    )
+    |> ignore
+    f.frame()
+    f.step_key(@engine.vk_tab)
+    assert_true(f.on(10UL))
+    assert_true(
+      f.ax().any(r => r.label == "2024-01-10, today" && has(r.flags, ax_active)),
+    )
+    for
+      key in [
+        @engine.vk_right, @engine.vk_down, @engine.vk_left, @engine.vk_up, @engine.vk_home,
+        @engine.vk_end,
+      ] {
+      f.step_key(key)
+      f.step_key(@engine.vk_return)
+    }
+    assert_eq(picks, [11, 18, 17, 10, first, first + 6])
+  }
+}
+
+///|
+test "calendar paging clamps the day across months and leap years" {
+  for
+    (down, shift, expected) in [
+      (true, false, "2024-02-29"),
+      (false, false, "2023-12-31"),
+      (true, true, "2025-02-28"),
+      (false, true, "2023-02-28"),
+    ] {
+    let f = fx()
+    let date = if shift {
+      @widgets.CalendarDate::new(2024, 2, 29).unwrap()
+    } else {
+      cal_day(31)
+    }
+    let picks = []
+    f.ui.calendar(f.scope, f.root, 10UL, "Day", () => Some(date), d => {
+      picks.push(d.iso())
+    })
+    |> ignore
+    f.frame()
+    f.step_key(@engine.vk_tab)
+    let key = if down { @engine.vk_page_down } else { @engine.vk_page_up }
+    f.press(key, mods=if shift { @engine.mod_shift } else { 0U }) |> ignore
+    f.frame()
+    assert_true(picks.is_empty())
+    f.step_key(@engine.vk_space)
+    assert_eq(picks, [expected])
+  }
+}
+
+///|
+test "calendar bounds stop the cursor and a refused day cannot be picked" {
+  let f = fx()
+  let picks = []
+  let enabled = f.scope.signal(true)
+  let node = f.ui.calendar(
+    f.scope,
+    f.root,
+    10UL,
+    "Day",
+    () => None,
+    d => picks.push(d.day),
+    min=cal_day(9),
+    max=cal_day(11),
+    selectable=d => d.day != 10,
+    enabled=() => enabled.get(),
+  )
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  for key in [@engine.vk_left, @engine.vk_right, @engine.vk_down] {
+    f.step_key(key)
+    f.step_key(@engine.vk_return)
+  }
+  assert_eq(picks, [9, 11])
+  click_calendar_item(f, "2024-01-10", enabled=false)
+  enabled.set(false)
+  f.frame()
+  assert_false(has(f.ax_of(node).flags, ax_enabled))
+  f.step_key(@engine.vk_space)
+  click_calendar_item(f, "2024-01-11", enabled=false)
+  assert_eq(picks, [9, 11])
+}
+
+///|
+test "range calendar sorts either order, drops a half range on Escape and restarts across unavailable days" {
+  let f = fx()
+  let picks = []
+  f.ui.range_calendar(
+    f.scope,
+    f.root,
+    10UL,
+    "Stay",
+    () => None,
+    r => picks.push((r.start.day, r.end.day)),
+    min=cal_day(1),
+    selectable=d => d.day != 10,
+  )
+  |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_eq(f.press(@engine.vk_escape), Unhandled)
+  f.step_key(@engine.vk_return)
+  assert_eq(f.press(@engine.vk_escape), L3)
+  f.frame()
+  assert_eq(f.press(@engine.vk_escape), Unhandled)
+  for day in [3, 5, 7, 4, 9, 11] {
+    click_calendar_item(f, cal_day(day).iso())
+  }
+  assert_eq(picks, [(3, 5), (4, 7)])
+  click_calendar_item(f, cal_day(14).iso())
+  assert_eq(picks, [(3, 5), (4, 7), (11, 14)])
+}

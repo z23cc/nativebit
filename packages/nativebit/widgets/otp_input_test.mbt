@@ -1,0 +1,181 @@
+///|
+priv struct OtpFixture {
+  f : Fx
+  value : @signal.Signal[String]
+  changes : Array[String]
+  complete : Array[String]
+}
+
+///|
+fn otp_fixture(
+  kind~ : @widgets.OtpKind = Digits,
+  masked~ : Bool = false,
+  accept~ : Bool = true,
+  enabled~ : Bool = true,
+  error~ : String = "",
+) -> OtpFixture raise {
+  let f = fx()
+  let value = f.scope.signal("")
+  let changes = []
+  let complete = []
+  f.ui.otp_input(
+    f.scope,
+    f.root,
+    60UL,
+    "Code",
+    () => value.get(),
+    text => {
+      changes.push(text)
+      if accept {
+        value.set(text)
+      }
+    },
+    on_complete=text => complete.push(text),
+    kind~,
+    masked~,
+    groups=[3, 3],
+    error=() => error,
+    enabled=() => enabled,
+  )
+  |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  { f, value, changes, complete, }
+}
+
+///|
+fn OtpFixture::type_code(self : OtpFixture, text : String) -> Unit raise {
+  self.f.driver.push_key(@signal.KeyInput::text(text)) |> ignore
+  self.f.frame()
+}
+
+///|
+fn OtpFixture::edit(self : OtpFixture, selector : UInt32) -> Unit raise {
+  self.f.driver.push_key(@signal.KeyInput::selector(selector)) |> ignore
+  self.f.frame()
+}
+
+///|
+test "OTP filters typed characters, advances and overwrites the middle or a clicked cell" {
+  let t = otp_fixture()
+  let f = t.f
+  assert_true(f.on(60UL))
+  for s in ["1", "x", "２", "3", "4", "5", "6"] {
+    t.type_code(s)
+  }
+  assert_eq(t.changes, ["1", "12", "123", "1234", "12345", "123456"])
+  assert_eq(t.complete, ["123456"])
+  t.edit(@engine.sel_move_left)
+  t.edit(@engine.sel_move_left)
+  t.type_code("9")
+  assert_eq(t.value.get(), "123496")
+  f.click_key(part_key_of(60UL, 0x43454C01UL))
+  f.frame()
+  t.type_code("7")
+  assert_eq(t.complete, ["123456", "123496", "173496"])
+  t.edit(@engine.sel_move_right)
+  t.edit(@engine.sel_delete_backward)
+  assert_eq(t.value.get(), "17496")
+  assert_eq(f.ax_by_key(60UL).value, "17496")
+  let alpha = otp_fixture(kind=Alphanumeric)
+  alpha.type_code("ab-Ｃ０４z")
+  assert_eq(alpha.complete, ["ABC04Z"])
+}
+
+///|
+test "OTP paste takes a whole code, truncates extras and only user edits complete it" {
+  let t = otp_fixture()
+  let f = t.f
+  for
+    (paste, expected) in [
+      ("123-456", "123456"),
+      ("98765432", "987654"),
+      ("22 33 44", "223344"),
+    ] {
+    assert_true(f.driver.push_paste(paste))
+    f.frame()
+    assert_eq(t.value.get(), expected)
+    assert_eq(f.ax_by_key(60UL).value, expected)
+  }
+  t.value.set("555555")
+  f.frame()
+  assert_eq(f.ax_by_key(60UL).value, "555555")
+  assert_eq(t.changes, ["123456", "987654", "223344"])
+  assert_eq(t.complete, t.changes)
+}
+
+///|
+test "OTP waits for IME commit and restores a value refused by the caller" {
+  let t = otp_fixture()
+  let d = t.f.driver
+  let session = d.ime_session()
+  assert_true(d.push_ime_marked("１２３４５６", session~))
+  t.f.frame()
+  assert_true(t.changes.is_empty() && t.complete.is_empty())
+  assert_true(d.push_ime_commit("１２３４５６", session~))
+  t.f.frame()
+  assert_eq(t.changes, ["123456"])
+  assert_eq(t.complete, t.changes)
+  let refused = otp_fixture(accept=false)
+  refused.value.set("12")
+  refused.f.frame()
+  refused.type_code("3456")
+  assert_eq(refused.changes, ["123456"])
+  assert_true(refused.complete.is_empty())
+  assert_eq(refused.f.ax_by_key(60UL).value, "12")
+}
+
+///|
+fn input_scene_text(
+  scene : @engine.Scene,
+  id : @engine.StableId,
+) -> Array[String] {
+  let texts = []
+  if scene.text_of(id) is Some((s, _)) {
+    texts.push(s)
+  }
+  for child in scene.children_ids(id) {
+    for s in input_scene_text(scene, child) {
+      texts.push(s)
+    }
+  }
+  texts
+}
+
+///|
+test "masked OTP shows grouped dots and keeps digits out of every AX and scene text node" {
+  let t = otp_fixture(masked=true)
+  let f = t.f
+  for s in ["12", "34", "56"] {
+    t.type_code(s)
+    let texts = input_scene_text(f.scene(), f.scene().root_id())
+    assert_eq(texts.filter(text => text == "–").length(), 1)
+    assert_eq(
+      texts.filter(text => text == "•").length(),
+      t.value.get().length(),
+    )
+    for r in f.ax() {
+      texts.push(r.label)
+      texts.push(r.value)
+    }
+    for text in texts {
+      assert_false(text.to_array().any(c => c >= '0' && c <= '9'))
+    }
+  }
+  assert_eq(t.complete, ["123456"])
+}
+
+///|
+test "disabled OTP rejects edits and exposes its error" {
+  let t = otp_fixture(enabled=false, error="Expired")
+  let f = t.f
+  let rec = f.ax_by_key(60UL)
+  assert_eq(rec.label, "Code")
+  assert_true(has(rec.flags, ax_invalid))
+  assert_false(has(rec.flags, ax_enabled))
+  assert_true(f.ax().any(r => r.role == 24U && r.label == "Expired"))
+  f.click_key(part_key_of(60UL, 0x43454C00UL))
+  t.type_code("123456")
+  assert_false(f.on(60UL))
+  assert_true(t.changes.is_empty() && t.complete.is_empty())
+}

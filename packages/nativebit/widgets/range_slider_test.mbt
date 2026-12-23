@@ -1,0 +1,161 @@
+///|
+let range_low : UInt64 = part_key_of(20UL, 0x4C4F5720UL)
+
+///|
+let range_high : UInt64 = part_key_of(20UL, 0x48494748UL)
+
+///|
+priv struct RangeFixture {
+  f : Fx
+  value : @signal.Signal[(Double, Double)]
+  enabled : @signal.Signal[Bool]
+  changes : Array[(Double, Double)]
+  commits : Array[(Double, Double)]
+}
+
+///|
+fn range_fixture(
+  step~ : Double = 1.0,
+  distance~ : Double = 0.0,
+) -> RangeFixture raise {
+  let f = fx()
+  let value = f.scope.signal((20.0, 80.0))
+  let enabled = f.scope.signal(true)
+  let changes = []
+  let commits = []
+  f.ui.range_slider(
+    f.scope,
+    f.root,
+    20UL,
+    "Price",
+    () => value.get(),
+    pair => {
+      changes.push(pair)
+      value.set(pair)
+    },
+    on_commit=pair => commits.push(pair),
+    enabled=() => enabled.get(),
+    max=100.0,
+    step~,
+    min_distance=distance,
+  )
+  |> ignore
+  f.frame()
+  { f, value, enabled, changes, commits, }
+}
+
+///|
+test "range slider tabs between thumbs, pages and stops on the nearest legal grid points" {
+  for (step, unit, gap) in [(0.0, 1.0, 13.0), (2.5, 2.5, 15.0)] {
+    let t = range_fixture(step~, distance=13.0)
+    let f = t.f
+    f.step_key(@engine.vk_tab)
+    assert_true(f.on(range_low))
+    f.step_key(@engine.vk_right)
+    f.step_key(@engine.vk_page_up)
+    f.step_key(@engine.vk_end)
+    f.step_key(@engine.vk_home)
+    assert_eq(t.commits, [
+      (20.0 + unit, 80.0),
+      (20.0 + 11.0 * unit, 80.0),
+      (80.0 - gap, 80.0),
+      (0.0, 80.0),
+    ])
+    f.step_key(@engine.vk_tab)
+    assert_true(f.on(range_high))
+    f.step_key(@engine.vk_home)
+    assert_eq(t.value.get(), (0.0, gap))
+    f.step_key(@engine.vk_page_up)
+    f.step_key(@engine.vk_down)
+    assert_eq(t.value.get(), (0.0, gap + 9.0 * unit))
+    f.step_key(@engine.vk_end)
+    assert_eq(t.value.get(), (0.0, 100.0))
+    assert_eq(t.changes, t.commits)
+  }
+}
+
+///|
+test "range slider equal values leave both thumbs reachable even at the ends" {
+  let t = range_fixture(step=0.0)
+  let f = t.f
+  for v in [0.0, 43.25, 100.0] {
+    t.value.set((v, v))
+    f.frame()
+    for
+      (key, edge) in [
+        (range_low, @engine.vk_end),
+        (range_high, @engine.vk_home),
+      ] {
+      f.click_key(key)
+      f.frame()
+      assert_true(f.on(key))
+      f.step_key(edge)
+      assert_eq(t.value.get(), (v, v))
+    }
+  }
+  assert_true(t.changes.is_empty())
+}
+
+///|
+test "range slider track presses move and focus the nearer thumb, keys wait until release" {
+  let t = range_fixture()
+  let f = t.f
+  let r = f.key_rect(20UL)
+  let y = r.y + r.h / 2.0
+  for (key, fraction) in [(range_low, 0.4F), (range_high, 0.6F)] {
+    let x = r.x + r.w * fraction
+    let before = t.value.get()
+    f.driver.push_pointer(x, y, Down)
+    f.frame()
+    let after = t.value.get()
+    assert_true(f.on(key))
+    if key == range_low {
+      assert_true(after.0 > before.0 && after.1 == before.1)
+    } else {
+      assert_true(after.0 == before.0 && after.1 < before.1)
+    }
+    f.step_key(@engine.vk_home)
+    assert_eq(t.value.get(), after)
+    assert_eq(t.changes.length(), t.commits.length() + 1)
+    f.driver.push_pointer(x, y, Up)
+    f.frame()
+    assert_eq(t.commits, t.changes)
+  }
+}
+
+///|
+test "range slider stops at the other thumb and restores the pair on Escape, Cancel or disable" {
+  for action in ["Escape", "Cancel", "Disable", "Release"] {
+    let t = range_fixture()
+    let f = t.f
+    let low = f.key_rect(range_low)
+    let high = f.key_rect(range_high)
+    let y = low.y + low.h / 2.0
+    let x = high.x + high.w
+    f.driver.push_pointer(low.x + 3.0, y, Down)
+    assert_true(t.changes.is_empty())
+    f.driver.push_pointer(x, y, Move)
+    f.frame()
+    assert_eq(t.value.get(), (80.0, 80.0))
+    match action {
+      "Escape" => assert_eq(f.press(@engine.vk_escape), L1)
+      "Cancel" => f.driver.push_pointer(x, y, Cancel)
+      "Disable" => {
+        t.enabled.set(false)
+        f.frame()
+        f.driver.push_pointer(x, y, Move)
+        assert_false(has(f.ax_by_key(range_low).flags, ax_enabled))
+      }
+      _ => ()
+    }
+    f.driver.push_pointer(x, y, Up)
+    f.frame()
+    assert_false(f.driver.dragging())
+    if action == "Release" {
+      assert_eq(t.commits, [(80.0, 80.0)])
+    } else {
+      assert_eq(t.value.get(), (20.0, 80.0))
+      assert_true(t.commits.is_empty())
+    }
+  }
+}

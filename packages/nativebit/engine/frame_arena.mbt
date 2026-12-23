@@ -9,8 +9,7 @@ struct FrameArena {
   last_child : Array[Int32]
   next_sibling : Array[Int32]
   layouts : Array[LayoutStyle]
-  paint_idx : Array[Int32]
-  paints : Array[PaintStyle]
+  paints : Array[PaintStyle?]
   text_idx : Array[Int32]
   texts : Array[String]
   text_styles : Array[TextStyle]
@@ -42,7 +41,6 @@ pub fn FrameArena::new() -> FrameArena {
     last_child: [],
     next_sibling: [],
     layouts: [],
-    paint_idx: [],
     paints: [],
     text_idx: [],
     texts: [],
@@ -72,7 +70,6 @@ pub fn FrameArena::clear(self : FrameArena) -> Unit {
   self.last_child.clear()
   self.next_sibling.clear()
   self.layouts.clear()
-  self.paint_idx.clear()
   self.paints.clear()
   self.text_idx.clear()
   self.texts.clear()
@@ -183,14 +180,7 @@ pub fn FrameArena::push_box(
   self.last_child.push(-1)
   self.next_sibling.push(-1)
   self.layouts.push(layout)
-  match paint {
-    Some(p) => {
-      let pidx = self.paints.length()
-      self.paints.push(p)
-      self.paint_idx.push(pidx)
-    }
-    None => self.paint_idx.push(-1)
-  }
+  self.paints.push(paint)
   self.text_idx.push(-1)
   self.action_scope.push(action_scope)
   self.action_slot.push(action_slot)
@@ -236,14 +226,7 @@ pub fn FrameArena::push_text(
   self.last_child.push(-1)
   self.next_sibling.push(-1)
   self.layouts.push(layout)
-  match paint {
-    Some(p) => {
-      let pidx = self.paints.length()
-      self.paints.push(p)
-      self.paint_idx.push(pidx)
-    }
-    None => self.paint_idx.push(-1)
-  }
+  self.paints.push(paint)
   let tidx = self.texts.length()
   self.texts.push(text)
   self.text_styles.push(style)
@@ -1428,15 +1411,7 @@ fn Scene::write_node_fields(
   self.kinds[slot] = arena.kinds[arena_idx]
   self.parents[slot] = parent_slot
   self.apply_slot_layout(slot, new_layout)
-  let pidx = arena.paint_idx[arena_idx]
-  self.apply_slot_paint(
-    slot,
-    if pidx >= 0 {
-      Some(arena.paints[pidx])
-    } else {
-      None
-    },
-  )
+  self.apply_slot_paint(slot, arena.paints[arena_idx])
   self.apply_slot_text(slot, new_text)
   if tidx >= 0 {
     self.apply_slot_text_style(slot, new_style)

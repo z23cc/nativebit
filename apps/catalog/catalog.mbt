@@ -18,9 +18,10 @@ let sidebar_pt : Float = 190.0
 let breakpoint : Float = 640.0
 
 ///|
-/// What a page builder works with.
+/// What a page builder works with. `open` names an overlay that starts open.
 priv struct Demo {
   ui : @widgets.Ui
+  open : String
 }
 
 ///|
@@ -46,6 +47,13 @@ fn pages() -> Array[Page] {
     },
     { id: 104UL, slug: "feedback", title: "Feedback", build: feedback_page, },
     { id: 105UL, slug: "inputs", title: "Inputs", build: inputs_page, },
+    { id: 201UL, slug: "overlays", title: "Overlays", build: overlays_page, },
+    {
+      id: 202UL,
+      slug: "navigation",
+      title: "Navigation",
+      build: navigation_page,
+    },
   ]
 }
 
@@ -55,16 +63,20 @@ struct Catalog {
   host : @runtime_abi.RuntimeHost
   start : UInt64
   start_dark : Bool
+  start_open : String
 }
 
 ///|
-/// Opens on the page `page` names by slug, or on the first one.
+/// Opens on the page `page` names by slug, or on the first one. `open` starts one of its overlays
+/// open, for a snapshot: `menubar`, `menu`, `sheet`, `sheet-bottom`, `hover` or `toasts` on the
+/// overlays page and `detail` on the navigation page.
 pub fn Catalog::load(
   platform~ : String,
   width~ : Float = 960.0,
   height~ : Float = 720.0,
   page~ : String = "",
   dark~ : Bool = false,
+  open~ : String = "",
 ) -> Catalog raise {
   let host = @runtime_abi.RuntimeHost::new(
     @signal.SceneDriver::new(
@@ -84,7 +96,7 @@ pub fn Catalog::load(
     Some(p) => p.id
     None => all[0].id
   }
-  let app : Catalog = { host, start, start_dark: dark, }
+  let app : Catalog = { host, start, start_dark: dark, start_open: open, }
   let rc = host.load_static(app)
   guard rc == 0 else { fail("catalog: load failed with \{rc}") }
   app
@@ -150,7 +162,7 @@ fn Catalog::build(
 ) -> Unit {
   let driver = self.host.driver()
   let ui = @widgets.Ui::new(driver, owner)
-  let demo : Demo = { ui, }
+  let demo : Demo = { ui, open: self.start_open, }
   let all = pages()
   let dark = owner.signal(self.start_dark)
   let current = owner.signal(self.start)

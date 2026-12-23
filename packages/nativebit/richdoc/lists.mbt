@@ -144,14 +144,26 @@ fn Editor::part_item(
 /// Takes the item of block `i` at `depth` out by one level. From an item in an item it becomes the
 /// one after that, and what followed it in there is in it now. From a list on its own its blocks
 /// are in no item any more.
-fn Editor::lift(self : Editor, i : Int32, depth : Int32) -> Unit raise Stop {
+///
+/// The items beside it up to block `last` are to go out as well, so they do not go into it.
+fn Editor::lift(
+  self : Editor,
+  i : Int32,
+  depth : Int32,
+  last~ : Int32 = -1,
+) -> Unit raise Stop {
   let blocks = self.blocks
   if depth > 0 && blocks.list[i].levels[depth - 1] is Item(_, _) {
     let outer = blocks.list[i].levels[depth - 1]
     let item = blocks.level_of(i, depth)
     let end = blocks.end_of(i, depth)
     self.drop_from(i, depth, depth - 1)
-    self.rehome(end, depth - 1, outer, Some(item))
+    let next_too = end <= last &&
+      blocks.list[end].item_depth() == Some(depth) &&
+      blocks.list[end].levels[depth - 1].is_same(outer)
+    if !next_too {
+      self.rehome(end, depth - 1, outer, Some(item))
+    }
   } else {
     self.drop_level(i, depth)
   }
@@ -203,7 +215,16 @@ fn Editor::each_item(
 
 ///|
 fn Editor::outdent(self : Editor) -> Unit raise Stop {
-  self.each_item((i, depth) => self.lift(i, depth))
+  let last = self.blocks.span(self.state.selection).last
+  let mut done = 0UL
+  self.each_item((i, depth) => {
+    // What follows the last one may be in it by now.
+    let id = self.blocks.list[i].levels[depth].id()
+    if id != done {
+      self.lift(i, depth, last~)
+      done = id
+    }
+  })
 }
 
 ///|
@@ -240,7 +261,8 @@ fn Editor::indent(self : Editor) -> Unit raise Stop {
         return
       }
     }
-    let item = blocks.level_of(head - 1, depth)
+    // Not `level_of`, which walks over all that went into it before.
+    let item = blocks.list[head - 1].levels[depth]
     self.change_levels(i, depth, levels => with_new_level(levels, depth, item))
   })
 }

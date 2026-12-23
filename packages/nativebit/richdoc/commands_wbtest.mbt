@@ -202,6 +202,13 @@ test "lists" {
   // The second goes out with what follows it in it.
   let editor = played("- a⏎⇥b⏎c↑⇤")
   assert_eq(editor.draw(), "- a\n- |b\n  - c")
+  // Several go out beside each other, and what follows the last goes into it.
+  let editor = played("- a⏎⇥b⏎c⏎d")
+  editor.pick((1, 0), (2, 1))
+  assert_true(editor.now(Outdent))
+  assert_eq(editor.draw(), "- a\n- ‹b\n- c›\n  - d")
+  let editor = played("- a⏎⇥b⏎⏎⇤c")
+  assert_eq(editor.draw(), "- a\n  - b\nc|")
   // A paragraph goes into the item before it, and Enter there is an item.
   let editor = played("- a⏎⏎b⇥")
   assert_eq(editor.draw(), "- a\n  b|")

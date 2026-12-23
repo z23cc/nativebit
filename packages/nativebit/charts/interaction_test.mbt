@@ -27,7 +27,7 @@ fn assert_chart_ax(
     assert_eq(flags & (512 | 8192), if selectable { 512 | 8192 } else { 0 })
     assert_eq((flags & 2) != 0, focused)
     assert_eq(word(12) == i, focused)
-    for (offset, expected) in [(32, "Chart: Sales"), (40, value)] {
+    for (offset, expected) in [(32, "Sales"), (40, value)] {
       let start = word(20) + word(record + offset)
       assert_eq(word(record + offset + 4), expected.length())
       for j in 0..<expected.length() {

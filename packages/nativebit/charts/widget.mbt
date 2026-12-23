@@ -416,7 +416,9 @@ fn appear(
 }
 
 ///|
-/// Mount a reactive plot. Only data, theme and size feed the canvas.
+/// Mount a reactive plot. Only data, theme and size feed the canvas. `alt` is the whole name a
+/// screen reader says, in the app's language, next to the slider role of a chart with rows to pick,
+/// so it should say that this is a chart.
 pub fn chart(
   ui : @widgets.Ui,
   sc : @signal.Scope,
@@ -437,7 +439,7 @@ pub fn chart(
     sc,
     parent,
     (c, _, _) => if model.get() is Some((_, f)) { f.draw(c) },
-    alt="Chart: " + alt,
+    alt~,
     key~,
     layout={
       ..layout.unwrap_or({

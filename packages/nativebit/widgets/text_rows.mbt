@@ -58,7 +58,9 @@ fn TextRow::is_like(self : TextRow, other : TextRow) -> Bool {
     (Words(level=a, soft=b, struck=c, _), Words(level=x, soft=y, struck=z, _)) =>
       a == x && b == y && c == z
     (Picture(a), Picture(b)) => a == b
-    (Code(_), Code(_)) | (Grid(_), Grid(_)) | (Rule, Rule) | (End, End) => true
+    // Another number of columns moves every cell to another item.
+    (Grid(a), Grid(b)) => a.align.length() == b.align.length()
+    (Code(_), Code(_)) | (Rule, Rule) | (End, End) => true
     _ => false
   })
 }

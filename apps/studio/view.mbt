@@ -246,7 +246,9 @@ fn files_panel(
             Some(_) => "⌄  "
             None => if row.kind == Directory { "›  " } else { "   " }
           }
-          let dirty = if s.documents.get(row.path) is Some(doc) && doc.dirty() {
+          let dirty = if s.documents.get(row.path) is Some(doc) &&
+            doc.text.get() is Some(snapshot) &&
+            doc.dirty_text(snapshot.committed) {
             "● "
           } else {
             ""
@@ -553,6 +555,7 @@ fn editor_panel(
         let (w, h) = size()
         fixed(w, h)
       })
+      doc.text.retain_until(c) |> ignore
       let field = ui.code_editor(
         c,
         frame,
@@ -591,6 +594,7 @@ fn document_bar(
   path : String,
 ) -> @signal.NodeHandle {
   let doc = s.documents[path]
+  let send = (msg : Msg) => s.send(FromEditor(doc.key, msg))
   let bar = ui.new_box(sc, 0UL)
   bar.bind_layout(() => {
     s.watch()
@@ -637,7 +641,7 @@ fn document_bar(
       bar,
       701UL,
       () => "Save",
-      () => s.send(Save(path)),
+      () => send(Save(path)),
       enabled=() => {
         !busy() && doc.file is Some(_) && doc.dirty() && !doc.confirm_reload
       },
@@ -652,7 +656,7 @@ fn document_bar(
       bar,
       706UL,
       () => "Keep editing",
-      () => s.send(CancelReload(path)),
+      () => send(CancelReload(path)),
       layout=keep,
     )
     |> ignore
@@ -661,7 +665,7 @@ fn document_bar(
       bar,
       705UL,
       () => "Discard & reload",
-      () => s.send(ConfirmReload(path)),
+      () => send(ConfirmReload(path)),
       layout=keep,
     )
     |> ignore
@@ -677,7 +681,7 @@ fn document_bar(
       bar,
       702UL,
       () => "Reload",
-      () => s.send(Reload(path)),
+      () => send(Reload(path)),
       enabled=() => !busy(),
       layout=keep,
     )
@@ -724,7 +728,7 @@ fn document_bar(
       bar,
       703UL,
       () => "Close",
-      () => s.send(CloseBuffer(path)),
+      () => send(CloseBuffer(path)),
       enabled=() => !busy(),
       layout=keep,
     )
@@ -749,6 +753,7 @@ fn close_dialog(
   path : String,
 ) -> Unit {
   let doc = s.documents[path]
+  let send = (msg : Msg) => s.send(FromEditor(doc.key, msg))
   let title = if s.closing_window {
     "Unsaved changes before quitting"
   } else {
@@ -791,7 +796,7 @@ fn close_dialog(
       |> ignore
       let actions = ui.row(c, panel, gap=8)
       ui.button(c, actions, @widgets.part_key(key, 1), () => "Cancel", () => {
-        s.send(CancelClose(path))
+        send(CancelClose(path))
       })
       |> ignore
       // Review sits on a separate row. Neither click of a double-click can reach Discard.
@@ -809,7 +814,7 @@ fn close_dialog(
             slot,
             @widgets.part_key(key, 4),
             () => "Review next",
-            () => s.send(ReviewNext(path)),
+            () => send(ReviewNext(path)),
             primary=true,
           )
           |> ignore
@@ -826,7 +831,7 @@ fn close_dialog(
         decisions,
         @widgets.part_key(key, 2),
         () => "Discard",
-        () => s.send(DiscardAndClose(path)),
+        () => send(DiscardAndClose(path)),
         enabled=open,
       )
       |> ignore
@@ -836,14 +841,14 @@ fn close_dialog(
           decisions,
           @widgets.part_key(key, 3),
           () => "Save & close",
-          () => s.send(SaveAndClose(path)),
+          () => send(SaveAndClose(path)),
           primary=true,
           enabled=open,
         )
         |> ignore
       }
     },
-    _ => s.send(CancelClose(path)),
+    _ => send(CancelClose(path)),
     width=dialog_width(s, 420),
     dismiss_on_outside=false,
   )

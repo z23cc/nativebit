@@ -41,6 +41,17 @@ pub(all) enum CommandResult {
   Backpressured
 }
 
+pub struct Entity[T] {
+  // private fields
+}
+pub fn[T] Entity::close(Self[T]) -> Unit
+pub fn[T] Entity::get(Self[T]) -> T?
+pub fn[T] Entity::peek(Self[T]) -> T?
+pub fn[T] Entity::resources(Self[T]) -> @signal.Scope
+pub fn[T] Entity::retain_until(Self[T], @signal.Scope) -> Bool
+pub fn[T] Entity::scope(Self[T]) -> @signal.Scope
+pub fn[T] Entity::set(Self[T], T) -> Bool
+
 pub struct FrameWork {
   // private fields
 }
@@ -95,6 +106,13 @@ pub(all) enum StreamBinding {
   Append(AppendStream)
   Replace(ReplaceStream)
 }
+
+pub struct WindowContext {
+  // private fields
+}
+pub fn[T] WindowContext::entity(Self, T) -> Entity[T]
+pub fn WindowContext::invoke(Self, () -> Unit) -> Bool
+pub fn WindowContext::new(@signal.SceneDriver) -> Self
 
 // Type aliases
 

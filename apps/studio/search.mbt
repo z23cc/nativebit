@@ -19,7 +19,7 @@ priv struct Search {
   mut query : String
   mut generation : UInt64
   mut due : UInt64
-  mut scan : @files.ProjectScan?
+  scan : @signal_work.ScopedSlot[@files.ProjectScan]
   results : Array[Location]
   mut row : Int32
   mut status : String
@@ -28,32 +28,31 @@ priv struct Search {
 
 ///|
 fn Search::new(owner : @signal.Scope) -> Search {
-  {
+  let search : Search = {
     open: false,
     edit: @signal.TextBuffer::new(owner, filter=line_filter()),
     query: "",
     generation: 0UL,
     due: 0UL,
-    scan: None,
+    scan: @signal_work.ScopedSlot::new(owner, scan => scan.dispose()),
     results: [],
     row: 0,
     status: "",
     notice: "",
   }
+  owner.on_cleanup(() => search.stop())
+  search
 }
 
 ///|
 fn Search::active(self : Search) -> Bool {
-  self.due != 0UL || self.scan is Some(_)
+  self.due != 0UL || self.scan.get(self.generation.to_int()) is Some(_)
 }
 
 ///|
 fn Search::cancel(self : Search) -> Unit {
   self.due = 0UL
-  if self.scan is Some(scan) {
-    scan.dispose()
-    self.scan = None
-  }
+  self.scan.clear()
 }
 
 ///|
@@ -120,6 +119,7 @@ fn Studio::shadows_disk(
 
 ///|
 fn Studio::pump_search(self : Studio) -> Bool {
+  guard !self.owner.is_disposed() else { return false }
   let q = self.search
   if q.due != 0UL {
     guard @host.host_now_ns() >= q.due else { return false }
@@ -137,16 +137,17 @@ fn Studio::pump_search(self : Studio) -> Bool {
         return true
       }
     }
-    let scan = @files.ProjectScan::start(self.root, q.query) catch {
-      _ => {
-        q.status = "Project scan unavailable"
-        return true
+    q.scan.start(q.generation.to_int(), () => {
+      Some(@files.ProjectScan::start(self.root, q.query)) catch {
+        _ => None
       }
+    })
+    if !q.active() {
+      q.status = "Project scan unavailable"
     }
-    q.scan = Some(scan)
     return true
   }
-  guard q.scan is Some(scan) else { return false }
+  guard q.scan.get(q.generation.to_int()) is Some(scan) else { return false }
   let before = q.results.length()
   for _ in 0..<8 {
     match scan.poll() {
@@ -154,7 +155,7 @@ fn Studio::pump_search(self : Studio) -> Bool {
       Found(path, file) =>
         if !self.shadows_disk(path, file) {
           q.add(path, Disk(file.version()), file.text())
-          if q.scan is None {
+          if !q.active() {
             return true
           }
         }
@@ -213,7 +214,7 @@ fn Studio::jump_to_result(
       guard doc.file is Some(file) &&
         !self.shadows_disk(path, file) &&
         file.version() == version else {
-        doc.scope.dispose()
+        doc.text.close()
         q.notice = stale
         return
       }
@@ -222,7 +223,7 @@ fn Studio::jump_to_result(
   }
   guard doc.buffer.reveal_range(location.hit.start, q.query) else {
     if location.source is Disk(_) {
-      doc.scope.dispose()
+      doc.text.close()
     }
     q.notice = "Finish composition or refresh the search"
     return

@@ -148,15 +148,7 @@ pub fn SceneDriver::request_copy(
 ///|
 /// Checks lexical ownership, including the driver's own root scope.
 pub fn SceneDriver::owns_scope(self : SceneDriver, scope : Scope) -> Bool {
-  for cursor = Some(scope); cursor is Some(owner); cursor = owner.parent {
-    if owner.disposed {
-      return false
-    }
-    if physical_equal(owner, self.root_scope) {
-      return true
-    }
-  }
-  false
+  self.root_scope.owns(scope)
 }
 
 ///|

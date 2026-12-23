@@ -3,6 +3,7 @@
 /// binding reads before the plain fields it shows.
 priv struct Studio {
   driver : @signal.SceneDriver
+  window : @signal_work.WindowContext
   owner : @signal.Scope
   rev : @signal.Signal[Int32]
   root : String
@@ -38,8 +39,6 @@ priv struct Studio {
   picker : @signal.Signal[@widgets.CommandPaletteModel]
   /// The document whose editor is mounted, and its document field.
   mut mounted : (UInt64, @signal.NodeHandle)?
-  /// Closed documents whose editor is still mounted; their scopes go when it unmounts.
-  retired : Array[Document]
   /// Stable row keys of the file list, by path, for the rows it shows now.
   row_ids : Map[String, UInt64]
   /// The next row key; keys are never reused, so a new path never takes an old row's key.
@@ -68,6 +67,7 @@ fn Studio::new(
   let owner = driver.root_scope()
   {
     driver,
+    window: @signal_work.WindowContext::new(driver),
     owner,
     rev: owner.signal(0),
     root,
@@ -99,7 +99,6 @@ fn Studio::new(
     commands: owner.signal(@widgets.CommandPaletteModel::closed()),
     picker: owner.signal(@widgets.CommandPaletteModel::closed()),
     mounted: None,
-    retired: [],
     row_ids: {},
     next_row_id: 1UL,
   }
@@ -120,7 +119,7 @@ fn Studio::watch(self : Studio) -> Unit {
 ///|
 /// Applies `msg` as application input.
 fn Studio::send(self : Studio, msg : Msg) -> Unit {
-  self.driver.invoke_app(() => update(self, msg) |> ignore)
+  self.window.invoke(() => update(self, msg) |> ignore) |> ignore
 }
 
 ///|
@@ -501,7 +500,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
             }
           }
           s.documents[path] = replacement
-          s.release(doc)
+          doc.text.close()
           ignore(s.flush_recovery())
         }
         _ => ()

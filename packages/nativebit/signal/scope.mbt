@@ -69,6 +69,20 @@ pub fn Scope::is_disposed(self : Scope) -> Bool {
 }
 
 ///|
+/// True for this scope and its descendants while the entire path is live.
+pub fn Scope::owns(self : Scope, scope : Scope) -> Bool {
+  for cursor = Some(scope); cursor is Some(owner); cursor = owner.parent {
+    if owner.disposed {
+      return false
+    }
+    if physical_equal(owner, self) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 pub fn Scope::child_count(self : Scope) -> Int32 {
   self.children.length()
 }

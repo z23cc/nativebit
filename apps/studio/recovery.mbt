@@ -68,7 +68,7 @@ fn Studio::restore_drafts(self : Studio, text : String) -> Unit raise {
   // Drafts that fail validation leave no editor behind.
   let discard = () => {
     for _, doc in opened {
-      doc.scope.dispose()
+      doc.text.close()
     }
   }
   for draft in saved.drafts {
@@ -120,7 +120,7 @@ fn Studio::restore_drafts(self : Studio, text : String) -> Unit raise {
   for path, doc in opened {
     doc.recovered = true
     if self.documents.get(path) is Some(previous) {
-      self.release(previous)
+      previous.text.close()
     }
     self.documents[path] = doc
   }

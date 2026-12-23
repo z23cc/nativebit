@@ -1,9 +1,14 @@
 ///|
-/// One open buffer. Its editor, with the document text and the undo history, lives in `scope`,
-/// which is disposed when the buffer is closed or reloaded.
+/// IME composition can commit without changing the displayed text.
+priv struct DocumentText {
+  shown : String
+  committed : String
+}
+
+///|
 priv struct Document {
   key : UInt64
-  scope : @signal.Scope
+  text : @signal_work.Entity[DocumentText]
   buffer : @widgets.CodeEditor
   mut file : @files.DocumentFile?
   mut confirm_reload : Bool
@@ -12,17 +17,18 @@ priv struct Document {
   mut error : String
   initial : String
   detached : String
-  /// The text the document showed, composition included, when an edit was last noted.
-  mut shown : String
-  /// The committed text when an edit was last noted.
-  mut seen : String
 }
 
 ///|
 fn Document::dirty(self : Document) -> Bool {
+  self.dirty_text(self.buffer.text())
+}
+
+///|
+fn Document::dirty_text(self : Document, committed : String) -> Bool {
   match self.file {
-    Some(file) => self.buffer.text() != file.text()
-    None => self.conflict || self.buffer.text() != self.initial
+    Some(file) => committed != file.text()
+    None => self.conflict || committed != self.initial
   }
 }
 
@@ -46,11 +52,20 @@ fn Studio::new_document(
   initial? : String,
   detached? : String,
 ) -> Document {
-  let scope = self.owner.child()
-  let buffer = @widgets.CodeEditor::new(self.driver, scope, text, language~)
+  let model : @signal_work.Entity[DocumentText] = self.window.entity({
+    shown: text,
+    committed: text,
+  })
+  let scope = model.scope()
+  let buffer = @widgets.CodeEditor::new(
+    self.driver,
+    model.resources(),
+    text,
+    language~,
+  )
   let doc : Document = {
     key: self.allocate_key(),
-    scope,
+    text: model,
     buffer,
     file,
     confirm_reload: false,
@@ -59,8 +74,6 @@ fn Studio::new_document(
     error: "",
     initial: initial.unwrap_or(text),
     detached: detached.unwrap_or(""),
-    shown: buffer.buffer().state().text,
-    seen: buffer.text(),
   }
   let key = doc.key
   scope.effect(() => {
@@ -85,8 +98,9 @@ fn Studio::new_document(
 /// that is not a conflict. Repeating it for the same text does nothing. A composition committed
 /// as the text it showed changes only the committed text, so both are compared.
 fn Studio::note_edit(self : Studio, path : String, doc : Document) -> Unit {
+  guard doc.text.peek() is Some(previous) else { return }
   let shown = doc.buffer.buffer().state().text
-  if shown == doc.shown && doc.buffer.text() == doc.seen {
+  if shown == previous.shown && doc.buffer.text() == previous.committed {
     return
   }
   self.edited(path, doc)
@@ -94,20 +108,27 @@ fn Studio::note_edit(self : Studio, path : String, doc : Document) -> Unit {
 
 ///|
 fn Studio::edited(self : Studio, path : String, doc : Document) -> Unit {
+  guard doc.text.peek() is Some(previous) else { return }
+  let refresh_window = path == "" ||
+    self.pending_close == Some(path) ||
+    doc.confirm_reload ||
+    doc.error != ""
   if self.pending_close == Some(path) {
     self.cancel_close()
   }
   doc.confirm_reload = false
   let text = doc.buffer.text()
-  if text != doc.seen {
+  if text != previous.committed {
     self.recovery.schedule()
   }
   if !doc.conflict {
     doc.error = ""
   }
-  doc.shown = doc.buffer.buffer().state().text
-  doc.seen = text
-  self.touch()
+  doc.text.set({ shown: doc.buffer.buffer().state().text, committed: text, })
+  |> ignore
+  if refresh_window {
+    self.touch()
+  }
 }
 
 ///|

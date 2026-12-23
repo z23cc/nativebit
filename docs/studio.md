@@ -27,6 +27,34 @@ Select a source file, edit it, open another file, then return to the first. Each
 
 By default the tree starts at the working directory and layout saving is off. Choose an absolute, application-owned layout path in an existing directory outside the project to opt in. The [store](workspace.md) preserves an unreadable or malformed file and uses defaults for that launch. The window manager chooses the window position.
 
+## Window and document lifetimes
+
+[Studio](../apps/studio/state.mbt) creates a `WindowContext` from the window's
+Signal driver. On the UI thread, `window.invoke(f)` batches application input
+and returns `false` after the window closes. Background workers must hand
+their results back to the UI thread before calling it.
+
+Each [open document](../apps/studio/document.mbt) has its own `Entity[DocumentText]`
+in [signal_work](../packages/nativebit/signal_work/entity.mbt). It tracks both
+the text shown during IME composition and the committed text used to mark a
+file as modified. Editing one file updates its marker without refreshing
+the entire window. Saving and closing still check the editor's current text.
+
+- Read with `get()` inside a binding to subscribe, or `peek()` for a one-time
+  read. A closed entity returns `None` and rejects writes. Reopening the same
+  path creates a fresh entity.
+- Attach effects and task groups to `entity.scope()`. Closing the document
+  disposes that scope immediately. Studio owns its [project scan](../apps/studio/search.mbt)
+  at window level because a query can span many documents. Replacing the query
+  releases the old scan. Closing the window cancels any remaining scan.
+- Create editor buffers under `entity.resources()`. Call
+  `entity.retain_until(view_scope)` once per mount with an independent view
+  scope in the same window. After `entity.close()`, the last view to unmount
+  releases the buffers. Window teardown releases all remaining resources.
+
+See the [lifetime tests](../packages/nativebit/signal_work/entity_test.mbt)
+and [Studio replay tests](../apps/studio/entities_wbtest.mbt) for runnable examples.
+
 ## Window commands
 
 Press **⇧⌘P**, type **Show Activity** and press **Return**. Studio selects

@@ -18,6 +18,7 @@ Try the [shared workbench](#run-the-shared-workbench) to scroll 100,000 rows, ed
 | Build a code editor | [Run Studio](#nativebit-studio) or embed the [editor](docs/editor.md) and [project scanner](docs/files.md#project-scans) in your own app |
 | Style a panel | [Scope a theme](docs/phase7.md#局部主题与密度) with `Ui::with_theme` or use `Metrics::touch()` for larger controls |
 | Browse large datasets | Explore the [virtual tree](docs/headless.md#文件树) and [data grid](docs/headless.md#虚拟表格) in [Explorer](#file-and-log-explorer), or scroll the [log viewer](#standalone-log-viewer) |
+| Share document state | [Tie models and tasks to a window](docs/studio.md#window-and-document-lifetimes) and release editor buffers when their last view unmounts |
 | Add commands and panels | [Register a window extension](#window-extensions) to share actions between shortcuts and the command palette |
 | Manage tabs and requests | [RequestLab](https://github.com/z23cc/RequestLab) demonstrates [concurrent requests](docs/phase7.md#79-并发任务组) on macOS and Web with its pinned 0.1.0 SDK |
 | Coordinate macOS and Windows peers | Run two counters on [macOS](docs/phase7.md#716-macos-多窗口) or [Windows](docs/phase7.md#717-windows-多窗口) with independent state and [send a message to the other window](apps/peers_app/app.mbt) |

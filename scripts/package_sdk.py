@@ -188,7 +188,7 @@ REQUIRED = {
     "packages/nativebit/platform/web_signal/entry.mbt",
     "packages/nativebit/platform/web_signal/post.mbt",
     "packages/nativebit/platform/web_signal/ext_entry.mbt",
-    *(f"packages/nativebit/signal_work/{name}" for name in ("moon.pkg", "frame_work.mbt", "streams.mbt",
+    *(f"packages/nativebit/signal_work/{name}" for name in ("moon.pkg", "frame_work.mbt", "streams.mbt", "entity.mbt", "tasks.mbt",
                                          "replace_stream.mbt", "append_stream.mbt")),
     *(f"packages/nativebit/signal_replay/{name}" for name in ("moon.pkg", "replay.mbt", "ext.mbt", "window.mbt")),
     "templates/explorer/macos/moon.pkg.in",

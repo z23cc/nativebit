@@ -245,7 +245,7 @@ fn read_metrics(win : @win.NativeWindow) -> (Int32, Int32, Float)? {
 /// Opens one standard window and runs `host` in it until the window closes (close button,
 /// Alt+F4) or the app is asked to quit, then closes the host and releases the window. The
 /// bundle must already be loaded; it is mounted on the first step. Raises
-/// `@host.HostProtocolError` for a mismatched host library or one without NBAX v5, and host
+/// `@host.HostProtocolError` for a mismatched host library or one without NBAX v6, and host
 /// errors unchanged.
 pub fn run_signal(
   host : @runtime_abi.RuntimeHost,
@@ -258,9 +258,9 @@ pub fn run_signal(
   @host.check_host_protocol(@win.host_protocol_versions())
   let ctx = @win.AppContext::new()
   defer ctx.destroy()
-  // `SignalHost` publishes NBAX v5 packets and takes AX actions by their `packed_id` from the
+  // `SignalHost` publishes NBAX v6 packets and takes AX actions by their `packed_id` from the
   // dispatch ledger.
-  @host.check_nbax_v5(ctx.shell_caps())
+  @host.check_nbax_v6(ctx.shell_caps())
   let win = @win.NativeWindow::standard(ctx, title, width, height)
   defer win.destroy()
   let shaper = @win.WinTextShaper::for_window(ctx, win)

@@ -7,7 +7,7 @@ pub let check_height_pt : Int32 = 400
 
 ///|
 /// The digest `run_check` must produce on every host: the node tree, the visible text and the
-/// NBAX v5 tree, none of which depends on the text shaper or the window system.
+/// NBAX v6 tree, none of which depends on the text shaper or the window system.
 pub let expected_digest : String =
   #|[tree]
   #|Box
@@ -178,7 +178,7 @@ pub let expected_digest : String =
 
 ///|
 /// A window port for the deterministic check. It forwards to the real window, but reports an
-/// assistive client so the NBAX v5 tree is published after every accepted frame, and keeps a
+/// assistive client so the NBAX v6 tree is published after every accepted frame, and keeps a
 /// synthetic clock (one second per read) so publish pacing never depends on wall time.
 struct CheckPort {
   inner : &@signal_host.SignalWindowPort
@@ -194,7 +194,7 @@ pub fn CheckPort::new(inner : &@signal_host.SignalWindowPort) -> CheckPort {
 }
 
 ///|
-/// The last NBAX v5 packet the window took.
+/// The last NBAX v6 packet the window took.
 pub fn CheckPort::last_ax(self : CheckPort) -> FixedArray[Byte]? {
   self.last_ax
 }
@@ -331,9 +331,9 @@ fn ime_events(
 
 ///|
 /// Whether the packet publishes the empty name field invalid with its error message: the
-/// NBAX v5 semantics a host's accessibility bridge must accept.
+/// NBAX v6 semantics a host's accessibility bridge must accept.
 fn invalid_with_error(ax : FixedArray[Byte]) -> Bool {
-  guard @host.decode_nbax_v5(ax) is Ok(p) else { return false }
+  guard @host.decode_nbax_v6(ax) is Ok(p) else { return false }
   for i, n in p.nodes {
     if n.role is TextField && (n.flags & @host.ax_node_flag_invalid) != 0U {
       return p.nodes.iter().any(e => e.role is ErrorMessage && e.row_index == i)
@@ -401,7 +401,7 @@ fn click(sig : @signal_host.SignalHost, x : Float, y : Float) -> Unit {
 
 ///|
 /// The check both desktop hosts run: first frame, a button click, typing, an IME composition
-/// committed into the field, a list scroll and row pick, the NBAX v5 tree, and closing the
+/// committed into the field, a list scroll and row pick, the NBAX v6 tree, and closing the
 /// window. `type_text` delivers keyboard text (defaults to `typed_keys` through the host's
 /// event path); `composed` runs while the field holds the marked text "ni". `idle` waits for
 /// the window after it asks to retry a frame, handing the host's pending events to `sig`.
@@ -586,7 +586,7 @@ fn walk(
 
 ///|
 /// The host-independent state of a settled app: its node tree, the text a user can see, and
-/// the NBAX v5 tree the window took, all without geometry or ids.
+/// the NBAX v6 tree the window took, all without geometry or ids.
 pub fn check_digest(d : @signal.SceneDriver, ax : FixedArray[Byte]) -> String {
   let tree = StringBuilder()
   let visible = StringBuilder()
@@ -606,7 +606,7 @@ pub fn check_digest(d : @signal.SceneDriver, ax : FixedArray[Byte]) -> String {
   out.write_string("[visible]\n")
   out.write_string(visible.to_string())
   out.write_string("[nbax]\n")
-  match @host.decode_nbax_v5(ax) {
+  match @host.decode_nbax_v6(ax) {
     Ok(p) => {
       out.write_string("focused=\{p.focused_idx} nodes=\{p.nodes.length()}\n")
       for i, n in p.nodes {

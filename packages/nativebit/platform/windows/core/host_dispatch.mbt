@@ -526,6 +526,10 @@ pub fn AppContext::poll_dispatch(
           items.push(AxAction(awin, Expand(apk)))
         } else if akind == 5U {
           items.push(AxAction(awin, Collapse(apk)))
+        } else if akind == 6U {
+          items.push(AxAction(awin, Increment(apk)))
+        } else if akind == 7U {
+          items.push(AxAction(awin, Decrement(apk)))
         } else if akind == 3U {
           let blen = ax_len[0]
           let txt = if blen > 0 {

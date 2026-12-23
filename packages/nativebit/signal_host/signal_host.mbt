@@ -32,7 +32,7 @@ pub(open) trait SignalWindowPort {
   /// Lets the window expire an AX client gone quiet; `true` when it just
   /// dropped its AX cache, which must then be published again in full.
   fn ax_expire(Self, UInt64) -> Bool
-  /// Replaces the window's AX tree with an NBAX v5 packet stamped `rev`;
+  /// Replaces the window's AX tree with an NBAX v6 packet stamped `rev`;
   /// `false` when the window refused it.
   fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
   /// The monotonic clock AX publishing is paced by.
@@ -699,6 +699,8 @@ fn SignalHost::apply_item(self : SignalHost, item : @host.DispatchItem) -> Unit 
         SetValue(pk, value) => d.push_ax_action_packed(3, pk, value~) |> ignore
         Expand(pk) => d.push_ax_action_packed(4, pk) |> ignore
         Collapse(pk) => d.push_ax_action_packed(5, pk) |> ignore
+        Increment(pk) => d.push_ax_action_packed(6, pk) |> ignore
+        Decrement(pk) => d.push_ax_action_packed(7, pk) |> ignore
       }
     }
   }
@@ -879,7 +881,7 @@ fn SignalHost::sync_ax(self : SignalHost, code : Int32) -> Unit {
   }
   guard self.ax_wait_ns(now) == Some(0UL) else { return }
   let d = self.host.driver()
-  guard d.encode_ax_publish_packet_v5(self.ax_rev + 1U) is Some({ bytes, .. }) else {
+  guard d.encode_ax_publish_packet_v6(self.ax_rev + 1U) is Some({ bytes, .. }) else {
     self.ax_not_before_ns = now + AX_THROTTLE_NS
     return
   }

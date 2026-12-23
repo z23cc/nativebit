@@ -30,8 +30,8 @@ pub fn run_signal_windows(
     @win.AppContext::new()
   }
   defer ctx.destroy()
-  // Signal windows publish NBAX v5 packets and take AX actions by their `packed_id`.
-  @host.check_nbax_v5(ctx.shell_caps())
+  // Signal windows publish NBAX v6 packets and take AX actions by their `packed_id`.
+  @host.check_nbax_v6(ctx.shell_caps())
   @signal_desktop.drive(
     start,
     on_turn?,

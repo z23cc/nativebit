@@ -31,7 +31,7 @@ fn smoke() -> Unit raise {
   @host.check_host_protocol(@win.host_protocol_versions())
   let ctx = @win.AppContext::new_warp()
   defer ctx.destroy()
-  @host.check_nbax_v5(ctx.shell_caps())
+  @host.check_nbax_v6(ctx.shell_caps())
   let win = ctx.test_create_logical_window(480, 320, 1.0)
   defer win.destroy()
   let shaper = @win.WinTextShaper::for_window(ctx, win)

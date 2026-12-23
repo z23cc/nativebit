@@ -1,6 +1,6 @@
 ///|
 /// Runs the shared check in an on-screen window. The window's own AX bridge takes every NBAX
-/// v5 packet the check publishes.
+/// v6 packet the check publishes.
 fn check() -> @app.CheckReport raise {
   let ctx = @mac.AppContext::new()
   defer ctx.destroy()

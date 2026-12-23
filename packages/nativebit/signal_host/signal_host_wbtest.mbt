@@ -716,7 +716,7 @@ impl @runtime_abi.BundlePort for AxFormBundle with fn close(_) {
 ///|
 fn last_ax(win : RecordingWindow) -> @host.DecodedNbax raise {
   let (bytes, rev) = win.ax_packets[win.ax_packets.length() - 1]
-  guard @host.decode_nbax_v5(bytes) is Ok(d) else {
+  guard @host.decode_nbax_v6(bytes) is Ok(d) else {
     fail("element rejected the packet")
   }
   assert_eq(d.rev, rev)

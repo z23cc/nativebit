@@ -19,8 +19,8 @@ fn pump(ctx : @win.AppContext, sig : @signal_host.SignalHost) -> Int32 raise {
 ///|
 /// The NBAX node a TextField publishes, by `packed_id`.
 fn field_packed_id(ax : FixedArray[Byte]) -> UInt64 raise {
-  guard @host.decode_nbax_v5(ax) is Ok(p) else {
-    fail("signal_min_win: the last NBAX packet does not decode as v5")
+  guard @host.decode_nbax_v6(ax) is Ok(p) else {
+    fail("signal_min_win: the last NBAX packet does not decode as v6")
   }
   for n in p.nodes {
     if n.role is TextField {
@@ -32,7 +32,7 @@ fn field_packed_id(ax : FixedArray[Byte]) -> UInt64 raise {
 
 ///|
 /// `--ci-smoke`: the shared check on a WARP logical window. Frames go through D3D11 and
-/// DirectWrite, typing through the Win32 key encoder and the ledger, NBAX v5 through the UIA
+/// DirectWrite, typing through the Win32 key encoder and the ledger, NBAX v6 through the UIA
 /// bridge; TSF reports the composing session and UIA the field's bounds.
 fn ci_smoke() -> @app.CheckReport raise {
   @host.check_host_protocol(@win.host_protocol_versions())
@@ -41,7 +41,7 @@ fn ci_smoke() -> @app.CheckReport raise {
   guard ctx.is_warp() else {
     fail("signal_min_win: not rendering through WARP")
   }
-  @host.check_nbax_v5(ctx.shell_caps())
+  @host.check_nbax_v6(ctx.shell_caps())
   let win = ctx.test_create_logical_window(
     @app.check_width_pt, @app.check_height_pt, 1.0,
   )

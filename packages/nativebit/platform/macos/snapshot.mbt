@@ -174,7 +174,7 @@ fn run_signal_snapshot(
   @signal_host.validate_window_size(w, h)
   let ctx = AppContext::new()
   defer ctx.destroy()
-  @host.check_nbax_v5(ctx.shell_caps())
+  @host.check_nbax_v6(ctx.shell_caps())
   let target = OffscreenTarget::new(ctx, w, h)
   defer target.destroy()
   let shaper = MacosTextShaper::new(ctx)

@@ -236,15 +236,9 @@ pub fn Scene::apply_scroll_ext(
     return false
   }
 
-  // As in `apply_scroll`.
-  let axes = if dx_pt.abs() > dy_pt.abs() { 1 } else { 2 }
   let hit_entry = match target {
     Some(id) => self.accepted_hits.iter().find_first(e => e.id == id)
-    None =>
-      match self.hit_test_entry_accepted_ext(x_pt, y_pt, false, axes) {
-        None => self.hit_test_entry_accepted_ext(x_pt, y_pt, false, 3)
-        hit => hit
-      }
+    None => self.hit_test_entry_accepted_ext(x_pt, y_pt, false, true)
   }
   let (dx_pt, dy_pt) = match hit_entry {
     Some(e) => {
@@ -253,20 +247,7 @@ pub fn Scene::apply_scroll_ext(
     }
     None => (dx_pt, dy_pt)
   }
-  let moved = match hit_entry {
-    Some(e) =>
-      if self.is_valid(e.id) {
-        let m = self.scroll_slot_by(e.id.idx, dx_pt, dy_pt)
-        if m {
-          self.scroll_pending_scope[e.id.idx] = e.action_scope
-          self.scroll_pending_slot[e.id.idx] = e.action_slot
-        }
-        m
-      } else {
-        false
-      }
-    None => false
-  }
+  let moved = self.scroll_hit_by(hit_entry, dx_pt, dy_pt)
 
   let last_slot = self.last_scrolled_slot
   let mut owner_slot = -1

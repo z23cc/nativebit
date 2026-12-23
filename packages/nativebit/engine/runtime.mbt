@@ -508,7 +508,8 @@ fn Scene::publish_node_snapshot(
   let flags = self.control_flags[slot]
   let has_action = self.action_slot[slot] >= 0 &&
     (flags & ctrl_scroll_only) == 0U
-  let scroll_axes = self.scroll_axes(slot)
+  let (max_sx, max_sy) = self.max_scroll_d(slot)
+  let scrollable = st.overflow is Clip && (max_sx > 0.0 || max_sy > 0.0)
   let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
   let child_clip = if st.overflow is Clip {
     let inner = @nb.Rect::new(
@@ -555,7 +556,7 @@ fn Scene::publish_node_snapshot(
     has_action,
     action_scope: self.action_scope[slot],
     action_slot: self.action_slot[slot],
-    scroll_axes,
+    scrollable,
     control_flags: flags,
     has_style_deltas: self.style_ids[slot] >= 0,
     text_origin_x: text_ox,
@@ -591,19 +592,47 @@ pub fn Scene::accepted_text_origin(
 }
 
 ///|
-fn Scene::scroll_axes(self : Scene, slot : Int32) -> Int32 {
-  let (x, y) = self.max_scroll_d(slot)
-  (if x > 0.0 { 1 } else { 0 }) | (if y > 0.0 { 2 } else { 0 })
+/// Scrolls the innermost scroller under the pointer, or the closest around it with room along the
+/// wheel when it has none: code that scrolls sideways lets the page around it scroll down. What is
+/// only behind it, as the page is behind a dialog, does not move.
+fn Scene::scroll_hit_by(
+  self : Scene,
+  hit : AcceptedHitEntry?,
+  dx_pt : Float,
+  dy_pt : Float,
+) -> Bool {
+  guard hit is Some(inner) && self.is_valid(inner.id) else { return false }
+  let across = dx_pt.abs() > dy_pt.abs()
+  let mut slot = inner.id.idx
+  let mut at = slot
+  while at >= 0 {
+    let (x, y) = self.max_scroll_d(at)
+    if (if across { x } else { y }) > 0.0 {
+      slot = at
+      break
+    }
+    at = self.parents[at]
+  }
+  let moved = self.scroll_slot_by(slot, dx_pt, dy_pt)
+  if moved {
+    // Freeze the Accepted-snapshot action ref (also refreshed on any later Accepted snapshot)
+    for e in self.accepted_hits {
+      if e.id.idx == slot {
+        self.scroll_pending_scope[slot] = e.action_scope
+        self.scroll_pending_slot[slot] = e.action_slot
+      }
+    }
+  }
+  moved
 }
 
 ///|
-/// `scroll_axes` other than 0 asks for a node with room on one of them.
 fn Scene::hit_test_entry_accepted(
   self : Scene,
   x_pt : Float,
   y_pt : Float,
   require_action : Bool,
-  scroll_axes : Int32,
+  require_scrollable : Bool,
 ) -> AcceptedHitEntry? {
   let x = @nb.sanitize_float(x_pt)
   let y = @nb.sanitize_float(y_pt)
@@ -613,7 +642,7 @@ fn Scene::hit_test_entry_accepted(
     if require_action && !e.has_action {
       continue
     }
-    if scroll_axes != 0 && (e.scroll_axes & scroll_axes) == 0 {
+    if require_scrollable && !e.scrollable {
       continue
     }
     if point_in_rect(x, y, e.clip) && point_in_rect(x, y, e.rect) {
@@ -631,7 +660,7 @@ pub fn Scene::hit_test_accepted(
   y_pt : Float,
   require_action~ : Bool = false,
 ) -> StableId {
-  match self.hit_test_entry_accepted(x_pt, y_pt, require_action, 0) {
+  match self.hit_test_entry_accepted(x_pt, y_pt, require_action, false) {
     Some(e) => e.id
     None => StableId::invalid()
   }
@@ -1005,28 +1034,8 @@ pub fn Scene::apply_scroll(
     return false
   }
 
-  // The innermost box that has room along the wheel, so code that scrolls sideways lets the page
-  // around it scroll down. Without one, the innermost that scrolls at all.
-  let axes = if dx_pt.abs() > dy_pt.abs() { 1 } else { 2 }
-  let hit_entry = match self.hit_test_entry_accepted(x_pt, y_pt, false, axes) {
-    None => self.hit_test_entry_accepted(x_pt, y_pt, false, 3)
-    hit => hit
-  }
-  let moved = match hit_entry {
-    Some(e) =>
-      if self.is_valid(e.id) {
-        let m = self.scroll_slot_by(e.id.idx, dx_pt, dy_pt)
-        if m {
-          // Freeze the Accepted-snapshot action ref (also refreshed on any later Accepted snapshot)
-          self.scroll_pending_scope[e.id.idx] = e.action_scope
-          self.scroll_pending_slot[e.id.idx] = e.action_slot
-        }
-        m
-      } else {
-        false
-      }
-    None => false
-  }
+  let hit_entry = self.hit_test_entry_accepted(x_pt, y_pt, false, true)
+  let moved = self.scroll_hit_by(hit_entry, dx_pt, dy_pt)
 
   // Determine the single active owner (if any) responsible for settling after this event.
   // Every other slot with `scroll_pending_settle == true` is flushed immediately at exit.

@@ -158,7 +158,7 @@ fn[T : TextLayoutPort] Scene::flush_relayout_boundaries(
     )
     self.node_dirty[slot] = self.node_dirty[slot] &
       (node_dirty_self_layout | node_dirty_queued).lnot()
-    // `publish_accepted_snapshot` freezes rect, inner_clip and `scroll_axes`, so the bit is
+    // `publish_accepted_snapshot` freezes rect, inner_clip and `scrollable`, so the bit is
     // set here only when a value it actually reads moved.
     let after = self.rects[slot]
     let clip = self.layouts[slot].overflow is Clip

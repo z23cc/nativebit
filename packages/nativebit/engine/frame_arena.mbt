@@ -332,8 +332,7 @@ pub(all) struct AcceptedHitEntry {
   has_action : Bool
   action_scope : Int32
   action_slot : Int32
-  /// Where it has room to scroll: 1 across, 2 down.
-  scroll_axes : Int32
+  scrollable : Bool
   control_flags : UInt32
   has_style_deltas : Bool
   // Frozen text-origin & content clip for `ctrl_text_input` drag-selection (C4)
@@ -879,7 +878,7 @@ pub fn Scene::scroll_limits(self : Scene, id : StableId) -> (Double, Double) {
 
 ///|
 /// Single source of truth for Double scroll upper bounds across all 5 clamp sites and
-/// `scroll_axes` hit-snapshot checks (`docs/phase2-spec.md` §3.1).
+/// `scrollable` hit-snapshot checks (`docs/phase2-spec.md` §3.1).
 /// For VirtualList containers (`vl_row_h > 0`), computes `max(0, total_rows * row_h - rect.h)`
 /// purely in Double without touching `LayoutRect.content_h` (and forces horizontal scroll = 0).
 fn Scene::max_scroll_d(self : Scene, slot : Int32) -> (Double, Double) {

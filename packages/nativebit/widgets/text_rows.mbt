@@ -185,7 +185,7 @@ fn add_rows(
   block : @markdown.Block,
   place : TextPlace,
   top : Float,
-  pictures : Bool,
+  pictures : (@markdown.Image) -> Bool,
 ) -> Unit {
   let add = (body : TextBody) => {
     out.push({ key: 0UL, levels: place.levels, top, body, })
@@ -195,7 +195,7 @@ fn add_rows(
       let words = inlines => {
         TextBody::Words(level=0, soft=place.soft, struck=place.struck, inlines)
       }
-      if !pictures || !inlines.iter().any(i => i is Image(_)) {
+      if !inlines.iter().any(i => i is Image(image) && pictures(image)) {
         add(words(inlines))
         return
       }
@@ -210,11 +210,11 @@ fn add_rows(
       }
       for inline in inlines {
         match inline {
-          Image(image) => {
+          Image(image) if pictures(image) => {
             flush()
             bodies.push(Picture(image))
           }
-          Text(_) => run.push(inline)
+          _ => run.push(inline)
         }
       }
       flush()
@@ -301,7 +301,7 @@ fn add_blocks(
   place : TextPlace,
   top : Float,
   tight : Bool,
-  pictures : Bool,
+  pictures : (@markdown.Image) -> Bool,
 ) -> Unit {
   // An item or a quote with nothing in it still shows its marker.
   let blocks = if blocks.is_empty() {
@@ -324,8 +324,8 @@ fn add_blocks(
 ///|
 /// The rows of the text now, and what is built of them.
 priv struct TextRows {
-  /// Whether pictures are shown, or their alternative text.
-  pictures : Bool
+  /// Whether the app has a picture for an image. Else its alternative text is part of the paragraph.
+  pictures : (@markdown.Image) -> Bool
   mut stream : @markdown.Stream
   /// Whether the rows are those of `stream`.
   mut streamed : Bool
@@ -344,7 +344,10 @@ priv struct TextRows {
 }
 
 ///|
-fn TextRows::new(sc : @signal.Scope, pictures : Bool) -> TextRows {
+fn TextRows::new(
+  sc : @signal.Scope,
+  pictures : (@markdown.Image) -> Bool,
+) -> TextRows {
   {
     pictures,
     stream: @markdown.Stream::new(),

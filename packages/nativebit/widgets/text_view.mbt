@@ -51,9 +51,11 @@ priv struct TextViewBuild {
 /// markers.
 ///
 /// `on_link` hears which link was pressed. The view opens nothing. The target comes from the text:
-/// check its scheme before you open it. `image` gives the picture for an image. Without it, or
-/// where it gives none, the alternative text stands there. `highlight` colors code: ranges in
-/// order, over the plain text of the block.
+/// check its scheme before you open it. `image` gives the picture for an image, which then stands
+/// on its own between the text around it. Without it, or where it gives none, the alternative text
+/// is part of the paragraph. It is asked whenever a block with the image is made, so it should only
+/// name the source, and `ImageSource` does the loading. `highlight` colors code: ranges in order,
+/// over the plain text of the block.
 pub fn Ui::text_view(
   self : Ui,
   sc : @signal.Scope,
@@ -74,7 +76,9 @@ pub fn Ui::text_view(
   on_copy? : (@signal.ClipboardResult) -> Unit,
 ) -> TextView {
   let driver = self.driver
-  let rows = TextRows::new(sc, image is Some(_))
+  let rows = TextRows::new(sc, picture => {
+    image is Some(image) && image(picture) is Some(_)
+  })
   sc.effect(() => {
     let now = source()
     sc.graph().untrack(() => sc.graph().batch(() => rows.update(now)))
@@ -619,20 +623,8 @@ fn TextViewBuild::picture(
   image : @markdown.Image,
 ) -> Unit {
   let ui = self.ui
-  let source = match self.image {
-    Some(f) => sc.graph().untrack(() => f(image))
-    None => None
-  }
-  guard source is Some(source) else {
-    ui.rich_text(
-      sc,
-      parent,
-      () => self.runs([Image(image)], ui.palette.get(), false),
-      size=text_size,
-      color=p => p.text_muted,
-      format=@engine.TextFormat::new(line_height=1.7),
-    )
-    |> ignore
+  guard self.image is Some(ask) &&
+    sc.graph().untrack(() => ask(image)) is Some(source) else {
     return
   }
   let picture = ui.image(sc, parent, () => source, alt=image.alt, radius=8.0, layout={
@@ -683,6 +675,8 @@ fn column_widths(table : @markdown.Table) -> Array[(Float, Float)] {
   })
   for row in table.rows {
     for i, cell in row {
+      // An app's own document may have a row that is too long.
+      guard i < widest.length() else { break }
       widest[i] = widest[i].max(guess_width(@markdown.plain_text(cell), 14.0))
     }
   }

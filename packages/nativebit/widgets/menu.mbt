@@ -529,6 +529,15 @@ fn Ui::menu_row(
     )
     |> ignore
   })
+  let ink = (p : Palette) => {
+    if disabled() {
+      p.text_disabled
+    } else if active() {
+      p.text_selected()
+    } else {
+      p.text_primary
+    }
+  }
   let checkable = sc.memo(() => {
     items(menu_id).iter().any(it => it.checked is Some(_))
   })
@@ -556,7 +565,7 @@ fn Ui::menu_row(
         0UL,
         () => if item().checked is Some(true) { "✓" } else { "" },
         size=m => m.font_size_pt,
-        color=p => if disabled() { p.text_disabled } else { p.text_primary },
+        color=ink,
         layout={
           ..@engine.LayoutStyle::default().with_w(Pt(12.0)),
           flex_shrink: 0.0,
@@ -571,7 +580,7 @@ fn Ui::menu_row(
       0UL,
       () => item().label,
       size=m => m.font_size_pt,
-      color=p => if disabled() { p.text_disabled } else { p.text_primary },
+      color=ink,
       layout={
         ..@engine.LayoutStyle::default(),
         flex_grow: 1.0,
@@ -585,15 +594,7 @@ fn Ui::menu_row(
       0UL,
       () => item().shortcut_label,
       size=m => m.label_size_pt,
-      color=p => {
-        if disabled() {
-          p.text_disabled
-        } else if active() {
-          p.text_primary
-        } else {
-          p.text_muted
-        }
-      },
+      color=p => if disabled() || active() { ink(p) } else { p.text_muted },
       layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
     )
     self.driver.set_ax_hidden(label, true) |> ignore

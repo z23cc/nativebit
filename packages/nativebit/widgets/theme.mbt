@@ -146,6 +146,30 @@ pub fn mix_color(a : @nb.Color, b : @nb.Color, t_256 : Int32) -> @nb.Color {
 }
 
 ///|
+/// The text colour for a row filled with `bg_selected`. A theme may set that to a pale tint or to a
+/// strong colour, so this is the primary text or the surface, whichever stands out more.
+fn Palette::text_selected(self : Palette) -> @nb.Color {
+  // Squares stand in for the sRGB curve: the two candidates are far apart.
+  let light = (c : @nb.Color) => {
+    let part = (v : Int32, w : Float) => {
+      let x = Float::from_int(v) / 255.0
+      x * x * w
+    }
+    part(c.r(), 0.2126) + part(c.g(), 0.7152) + part(c.b(), 0.0722) + 0.05
+  }
+  let fill = light(self.bg_selected)
+  let contrast = (c : @nb.Color) => {
+    let l = light(c)
+    l.max(fill) / l.min(fill)
+  }
+  if contrast(self.text_primary) >= contrast(self.bg_surface) {
+    self.text_primary
+  } else {
+    self.bg_surface
+  }
+}
+
+///|
 #derive(Eq, Debug)
 pub(all) enum ControlVariant {
   Outline

@@ -13,12 +13,32 @@ pub suberror BitmapError {
 }
 
 ///|
+const BitmapSide = 16384
+
+///|
+const BitmapPixels = 16777216
+
+///|
+/// Largest uniform raster scale within the side and area limits, rounded down.
+pub fn Bitmap::fit_size(width : Int32, height : Int32) -> (Int32, Int32) {
+  if width <= 0 || height <= 0 {
+    return (0, 0)
+  }
+  let w = width.to_double()
+  let h = height.to_double()
+  let factor = 1.0
+    .min(BitmapSide.to_double() / w.max(h))
+    .min((BitmapPixels.to_double() / w / h).sqrt())
+  ((w * factor).floor().to_int().max(1), (h * factor).floor().to_int().max(1))
+}
+
+///|
 fn bitmap_size(width : Int32, height : Int32) -> Int32 raise BitmapError {
   if width < 0 ||
     height < 0 ||
-    width > 16384 ||
-    height > 16384 ||
-    width * height > 16777216 {
+    width > BitmapSide ||
+    height > BitmapSide ||
+    width * height > BitmapPixels {
     raise InvalidSize
   }
   width * height * 4

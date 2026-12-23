@@ -9,22 +9,38 @@ pub fn drawing(
   key~ : UInt64 = 0UL,
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
 ) -> @signal.NodeHandle {
+  let mut reduced : @engine.PixelBuffer? = None
   ui.canvas(
     sc,
     parent,
     size => {
-      let pixels = size.buffer()
-      let bitmap = try! @vector.Bitmap::from_bytes(
-        pixels.width_px,
-        pixels.height_px,
-        pixels.pixels,
-      )
+      let width = size.width_px()
+      let height = size.height_px()
+      let (w, h) = @vector.Bitmap::fit_size(width, height)
+      let pixels = if w == width && h == height {
+        reduced = None
+        size.buffer()
+      } else if reduced is Some(old) && old.width_px == w && old.height_px == h {
+        old.clear()
+        old
+      } else {
+        guard @engine.PixelBuffer::new(w, h) is Some(buf) else {
+          return size.buffer()
+        }
+        reduced = Some(buf)
+        buf
+      }
+      let bitmap = @vector.Bitmap::from_bytes(w, h, pixels.pixels) catch {
+        _ => return pixels
+      }
       let scale = size.scale().to_double()
-      draw(
-        @vector.Canvas::new(bitmap, scale~),
-        pixels.width_px.to_double() / scale,
-        pixels.height_px.to_double() / scale,
-      )
+      let sx = w.to_double() / width.to_double()
+      let sy = h.to_double() / height.to_double()
+      let canvas = @vector.Canvas::new(bitmap, scale=scale * sx)
+      if sx != sy {
+        canvas.transform(@vector.Affine::scale(1, sy / sx))
+      }
+      draw(canvas, width.to_double() / scale, height.to_double() / scale)
       pixels
     },
     alt~,

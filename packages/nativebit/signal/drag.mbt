@@ -145,6 +145,8 @@ pub fn SceneDriver::on_drag(
     None => {
       let h = self.make_drag_hook()
       self.drag_hook = Some(h)
+      // The hook holds the driver that holds it, which reference counting never frees.
+      self.root_scope.on_cleanup(() => self.drag_hook = None)
       h
     }
   }

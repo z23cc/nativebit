@@ -64,6 +64,8 @@ fn SceneDriver::focus_hook(self : SceneDriver) -> FocusHook {
     None => {
       let h = self.make_focus_hook()
       self.focus_hook = Some(h)
+      // The hook holds the driver that holds it, which reference counting never frees.
+      self.root_scope.on_cleanup(() => self.focus_hook = None)
       h
     }
   }

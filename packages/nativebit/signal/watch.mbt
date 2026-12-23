@@ -75,6 +75,11 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
       }
       self.watch_ctl = Some(ctl)
       self.watch = Some(ctl as &WatchHooks)
+      // The hook holds the driver that holds it, which reference counting never frees.
+      self.root_scope.on_cleanup(() => {
+        self.watch_ctl = None
+        self.watch = None
+      })
       ctl
     }
   }
@@ -210,6 +215,7 @@ pub fn SceneDriver::watch_layout(
 ///|
 /// Whether the window has key focus; a reactive read.
 pub fn SceneDriver::window_active(self : SceneDriver) -> Bool {
+  guard !self.root_scope.is_disposed() else { return self.window_focused }
   self.watch_ctl().active.get()
 }
 

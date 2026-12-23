@@ -312,6 +312,13 @@ fn SceneDriver::install_layer_stack(
   self.root = Some(main)
   self.layer_ctl = Some(ctl)
   self.layers = Some(ctl as &LayerHooks)
+  // The controller holds the driver that holds it, which reference counting never frees.
+  scope.on_cleanup(() => {
+    if self.layer_ctl is Some(c) && physical_equal(c, ctl) {
+      self.layers = None
+      self.layer_ctl = None
+    }
+  })
   self.scene.mark_dirty(@engine.dirty_view)
   ctl.commit() |> ignore
   Some(ctl)

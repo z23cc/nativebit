@@ -52,6 +52,8 @@ fn SceneDriver::ensure_context_hook(self : SceneDriver) -> ContextHook {
         open: (x, y, seq_id) => self.open_context_menu(handlers, x, y, seq_id),
       }
       self.context_hook = Some(h)
+      // The hook holds the driver that holds it, which reference counting never frees.
+      self.root_scope.on_cleanup(() => self.context_hook = None)
       h
     }
   }

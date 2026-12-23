@@ -83,13 +83,30 @@ fn Ui::disclosure_body(
   self : Ui,
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
+  header : @signal.NodeHandle,
   key : UInt64,
   label : () -> String,
   open : () -> Bool,
   build : (@signal.Scope, @signal.NodeHandle) -> Unit,
 ) -> Unit {
+  let mut region : @signal.NodeHandle? = None
+  // Effects run in the order they are made, so this one still finds the region it closes: focus
+  // inside it goes to the header, whoever closed it.
+  sc.effect(() => {
+    if !open() && region is Some(body) {
+      region = None
+      sc
+      .graph()
+      .untrack(() => {
+        if focus_inside(body) {
+          self.driver.focus_id(header.id()) |> ignore
+        }
+      })
+    }
+  })
   @signal.show_in(sc, parent, open, child => {
     let body = self.new_box(child, key)
+    region = Some(body)
     body.bind_layout(() => {
       let m = self.metrics.get()
       {
@@ -144,6 +161,7 @@ pub fn Ui::collapsible(
   self.disclosure_body(
     sc,
     outer,
+    header,
     part_key(key, 0x424F4459UL),
     label,
     () => shown.get(),
@@ -246,31 +264,31 @@ pub fn Ui::accordion(
         on_change(next)
       }
     }
-    headers.push(
-      self.disclosure_header(
-        sc,
-        root,
-        item.key,
-        () => item.label,
-        () => shown.get(),
-        toggle,
-        () => usable(i),
-        keys=() => {
-          [
-            (@engine.chord_key(0U, @engine.vk_up), () => move_to(i - 1, -1)),
-            (@engine.chord_key(0U, @engine.vk_down), () => move_to(i + 1, 1)),
-            (@engine.chord_key(0U, @engine.vk_home), () => move_to(0, 1)),
-            (
-              @engine.chord_key(0U, @engine.vk_end),
-              () => move_to(headers.length() - 1, -1),
-            ),
-          ]
-        },
-      ),
+    let header = self.disclosure_header(
+      sc,
+      root,
+      item.key,
+      () => item.label,
+      () => shown.get(),
+      toggle,
+      () => usable(i),
+      keys=() => {
+        [
+          (@engine.chord_key(0U, @engine.vk_up), () => move_to(i - 1, -1)),
+          (@engine.chord_key(0U, @engine.vk_down), () => move_to(i + 1, 1)),
+          (@engine.chord_key(0U, @engine.vk_home), () => move_to(0, 1)),
+          (
+            @engine.chord_key(0U, @engine.vk_end),
+            () => move_to(headers.length() - 1, -1),
+          ),
+        ]
+      },
     )
+    headers.push(header)
     self.disclosure_body(
       sc,
       root,
+      header,
       part_key(item.key, 0x424F4459UL),
       () => item.label,
       () => shown.get(),

@@ -24,6 +24,18 @@ pub fn modal_scope(
 }
 
 ///|
+/// Whether `node` or something under it holds keyboard focus.
+fn focus_inside(node : @signal.NodeHandle) -> Bool {
+  let scene = node.scene()
+  let focused = scene.focused_id()
+  fn holds(id : @engine.StableId) -> Bool {
+    id == focused || scene.children_ids(id).iter().any(holds)
+  }
+
+  focused.is_present() && holds(node.id())
+}
+
+///|
 /// Puts the children of `node` on a roving focus group: Tab enters once, the arrows of the
 /// group's axis move between its members.
 pub fn roving(node : @signal.NodeHandle, mode : UInt32) -> Bool {

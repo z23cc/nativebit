@@ -20,7 +20,8 @@ ui.surface(sc, parent, paint=p => {
 ```
 
 - 这一层盖在 `bg` 之上，在边框、文字和子节点之下，按圆角裁切，并和 `bg` 一起乘以 `opacity`。它不影响布局和点击。
-- 窗口要有 `WorkbenchExt` 才会绘制。应用自己没有安装时，调用一次 `ui.driver.surface_ext()` 即可，用过画布、图片或图标的窗口已经有了。旧宿主和没有扩展的窗口只显示 `bg`，所以 `bg` 要取一个接近渐变的颜色。
+- **只写 `fill` 还不够**，窗口要有 `WorkbenchExt` 才会绘制，否则只显示 `bg`，也不报错。应用自己没有安装时，调用一次 `ui.driver.surface_ext()`，用过画布、图片或图标的窗口已经有了。网页要用 `SignalWebEntry::with_surfaces` 作入口，`SignalWebEntry::new` 不带扩展。
+- 旧宿主也只显示 `bg`，所以 `bg` 要取一个接近渐变的颜色。
 - 颜色写在 `paint` 闭包里，切换主题时随之更新。改动任何一个色标都会重画。
 - 正在显示画布、图片或外部表面的节点不画这一层。
 

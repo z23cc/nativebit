@@ -279,7 +279,8 @@ pub fn Ui::swipe_row(
   })
   |> ignore
   // Escape reaches the row through the focus. A swipe that opened it while nothing had the focus
-  // gives it to a button that is in view: the leading actions push the "…" out of it.
+  // gives it to a button in view: the leading actions push the "…" out of it, so that is only for
+  // when none of them is enabled.
   let mut swiped = false
   sc.effect(() => {
     let at = side.get()
@@ -288,10 +289,13 @@ pub fn Ui::swipe_row(
     let target = match at {
       Some(Leading) => {
         let index = leading.search_by(a => graph.untrack(a.enabled))
-        index.map(i => {
-          let panel = part_key(key, 0x4C454144UL)
-          part_key_at(panel, 0x414354UL, i.to_uint64())
-        })
+        match index {
+          Some(i) => {
+            let panel = part_key(key, 0x4C454144UL)
+            Some(part_key_at(panel, 0x414354UL, i.to_uint64()))
+          }
+          None => Some(more_key)
+        }
       }
       Some(Trailing) => Some(more_key)
       None => None

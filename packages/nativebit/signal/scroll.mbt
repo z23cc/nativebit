@@ -8,8 +8,9 @@ pub(all) enum ScrollAlign {
 
 ///|
 /// How many frames in a row an effect may ask for by moving a watched scroll, on top of one for
-/// each reader: a chain of lists in which each moves the next is done by then.
-let scroll_echo_max : Int32 = 8
+/// each reader. A chain that ends cannot be told from one that never does, so this is far past what
+/// a real one takes and still well under a second.
+let scroll_echo_max : Int32 = 32
 
 ///|
 priv struct ScrollHook {
@@ -184,8 +185,9 @@ fn ScrollHook::follow(
 ///
 /// An effect that reads one scroll may move another, or the same: the move is read in the frame
 /// after. Effects that keep moving what they read, such as two lists that each follow the other to a
-/// different place, are stopped after a few frames in which nothing else moved a scroll: the
-/// content then stays where the last read said. A chain that ends by itself always gets to its end.
+/// different place, are stopped once nothing else has moved a scroll for 32 frames and one more for
+/// each reader: the content then stays where the last read said. A chain that ends by itself within
+/// that gets to its end.
 pub fn SceneDriver::watch_scroll(
   self : SceneDriver,
   node : NodeHandle,

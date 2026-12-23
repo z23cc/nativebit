@@ -79,11 +79,11 @@ test "two lists that follow each other let the window sleep" {
   // Moved apart at once, each hands the other its own place for ever.
   fx.scrolls[0].set_offset(0.0, 20.0)
   fx.scrolls[1].set_offset(0.0, 40.0)
-  assert_true(fx.busy() < 20)
+  assert_true(fx.busy() < 40)
   fx.check_read()
   // And they follow again.
   fx.scrolls[0].set_offset(0.0, 300.0)
-  assert_true(fx.busy() < 20)
+  assert_true(fx.busy() < 40)
   fx.check_read()
   assert_eq(fx.scrolls[1].offset().1, 300.0)
 }
@@ -97,7 +97,7 @@ test "an effect that never settles on a place lets the window sleep" {
   .effect(() => {
     s.set_offset(0.0, if s.offset().1 == 20.0 { 40.0 } else { 20.0 })
   })
-  assert_true(fx.busy() < 20)
+  assert_true(fx.busy() < 40)
   fx.check_read()
 }
 

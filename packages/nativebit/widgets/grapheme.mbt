@@ -318,9 +318,10 @@ fn graphemes(text : String) -> Array[String] {
     let flag = c >= 0x1F1E6 && c <= 0x1F1FF
     let (last, next) = (hangul_part(before), hangul_part(c))
     let whole = c >= 0xAC00 && c <= 0xD7A3
+    let ended = before < 0x20 || (before >= 0x7F && before < 0xA0)
     let joins = before >= 0 &&
       (
-        is_grapheme_mark(c) ||
+        (is_grapheme_mark(c) && !ended) ||
         (before == 0x200D && picture && is_pictograph(c)) ||
         (flag && flags % 2 == 1) ||
         (before == 0x0D && c == 0x0A) ||

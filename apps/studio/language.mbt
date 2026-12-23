@@ -163,7 +163,17 @@ fn LanguageSession::publish(self : LanguageSession) -> Unit {
   }
   self.latest = None
   self.problems.current = batch
-  self.assist.publish_diagnostics(req, lsp_diagnostics(req.source, batch))
+  if self.problems.model.peek().open {
+    self.problems.pending = true
+  }
+  self.assist.publish_diagnostics(
+    req,
+    lsp_diagnostics(
+      req.source,
+      batch,
+      scalars=self.problems.scalar_columns(batch),
+    ),
+  )
   |> ignore
   self.checking = false
   self.status.set("MoonBit · checked")
@@ -262,6 +272,7 @@ fn LanguageSession::receive(
         encoding != "utf-16" {
         return false
       }
+      self.problems.implicit_encoding = !(caps is { "positionEncoding": _, .. })
       self.barrier = caps is { "documentSymbolProvider": true | Object(_), .. }
       return self.open(client)
     }
@@ -276,7 +287,7 @@ fn LanguageSession::receive(
         return true
       }
       if uri != self.uri {
-        if self.problems.collecting() &&
+        if self.problems.model.peek().open &&
           definition_path(self.root, uri) is Some(path) {
           self.problems.collect(path, items)
         }
@@ -290,6 +301,11 @@ fn LanguageSession::receive(
     }
     { "id": Number(id, ..), .. } if id == self.serial.to_double() => {
       if self.query is Some(q) && q.id == Some(self.serial) {
+        if q.rpc_name == "textDocument/codeAction" && msg is { "error": _, .. } {
+          self.cancel_symbol()
+          self.notify("Quick fix failed · try again")
+          return true
+        }
         q.answer = Some(
           match msg {
             { "result": answer, .. } => {
@@ -443,10 +459,16 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
     } else if q.rpc_name == "workspace/symbol" {
       self.symbols.status.set("Search timed out · change the query to retry")
     } else {
-      self.notify("Symbol request timed out")
+      self.notify(
+        if q.rpc_name == "textDocument/codeAction" {
+          "Quick fix timed out · try again"
+        } else {
+          "Symbol request timed out"
+        },
+      )
     }
   }
-  if !self.checking && self.problems.collecting() {
+  if !self.checking && self.problems.collecting() && !client.ready() {
     self.finish_problems()
     return
   }

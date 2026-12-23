@@ -64,9 +64,11 @@ With moon-lsp enabled, focus a MoonBit editor with one caret or selection.
 2. Use **↑** and **↓**, then **Return** to open the file and select the reported range. **Ctrl+-** takes you back. **Escape** closes the list without jumping. If a destination changed or has unsaved edits, save or reload it and reopen the panel.
 3. Press **Ctrl+.** on the diagnostic to request quick fixes. For example, moon-lsp can suggest removing an unnecessary `mut` from a binding reported as E0015. Compare the two excerpts, then choose **Apply fix** or **Cancel**. **Next fix** cycles through alternatives when available. The edit stays in the current buffer. Use **⌘Z** to undo or **⌘S** to save.
 
-The panel shows a snapshot of the project `.mbt` diagnostics that moon-lsp publishes. Reopen it to refresh. Studio checks up to 64 sibling files with reported issues, verifies their versions across a fresh language-service check and shows up to 256 issues per file and 512 overall. The current draft is included separately. A partial check is flagged if files cannot be verified or limits are reached.
+While the panel is open, each new batch of diagnostics replaces the previous results for that file. An empty batch clears that file. Reopen the panel to start a fresh project check. Studio checks up to 64 sibling files with reported issues, verifies their versions across a fresh language-service check and shows up to 256 issues per file and 512 overall. The current draft is included separately. A partial check is flagged if files cannot be verified or limits are reached.
 
-Some diagnostics have no automatic fix. Studio previews up to 16 quick fixes, each replacing or deleting a single nonempty span on one line of the active file. The original span and replacement are each limited to 128 UTF-16 units. Studio skips actions that require commands, multiple edits or file operations. If the draft, selection or disk file changes during review, request a new preview.
+If a quick fix request fails, press **Ctrl+.** to retry. A successful request with no supported edit shows **No supported quick fix here**.
+
+Studio previews up to 16 quick fixes, each replacing or deleting a single nonempty span on one line of the active file. The original span and replacement are each limited to 128 UTF-16 units. Studio skips actions that require commands, multiple edits or file operations. If the draft, selection or disk file changes during review, request a new preview.
 
 ### Rename a symbol
 

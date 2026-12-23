@@ -6,6 +6,13 @@ fn Studio::problem_views(
   session : LanguageSession,
 ) -> Unit {
   let panel = session.problems
+  sc.effect(() => {
+    if !panel.model.get().open {
+      panel.pending = false
+      panel.batches.clear()
+      panel.snapshots.clear()
+    }
+  })
   ui.command_palette(
     sc,
     ui.next_key(),

@@ -27,9 +27,15 @@ fn safe_fix_text(text : String) -> Bool {
 ///|
 /// Accept the complete action or skip it. In particular an edit accompanied
 /// by a command is not equivalent to applying just the text changes.
-fn quick_fixes(uri : String, source : String, answer : Json) -> Array[QuickFix] {
+fn quick_fixes(
+  uri : String,
+  source : String,
+  answer : Json,
+  scalars~ : Bool = false,
+) -> Array[QuickFix] {
   let fixes = []
   guard answer is Array(actions) else { return [] }
+  let starts = if scalars { lsp_line_starts(source) } else { [] }
   for action in actions {
     guard action
       is {
@@ -49,7 +55,8 @@ fn quick_fixes(uri : String, source : String, answer : Json) -> Array[QuickFix] 
       changes.get(uri) is Some(Array(edits)) &&
       edits is [Object(fields)] &&
       fields.length() == 2 &&
-      fields.get("range") is Some(range) &&
+      fields.get("range") is Some(wire) &&
+      editor_range(source, starts, wire, scalars) is Some(range) &&
       fields.get("newText") is Some(String(replacement)) &&
       replacement.length() <= 128 &&
       safe_fix_text(replacement) &&
@@ -73,11 +80,15 @@ fn LanguageSession::fix_params(
   self : LanguageSession,
   offset : Int32,
 ) -> Map[String, Json] {
-  let pos = lsp_position(self.source, offset)
+  // Capture the convention at request time. Notifications can replace the
+  // batch before the server sends its response.
+  let scalars = self.problems.scalar_columns(self.problems.current)
+  self.problems.fix_scalars = scalars
+  let pos = lsp_position(self.source, offset, scalars~)
   let mut range : Json = { "start": pos, "end": pos }
   let diagnostics = []
-  for pair in lsp_issues(self.source, self.problems.current) {
-    let (issue, raw) = pair
+  for pair in lsp_issues(self.source, self.problems.current, scalars) {
+    let (issue, raw, _) = pair
     if issue.start <= offset &&
       offset < issue.end &&
       raw is { "range": span, .. } {
@@ -101,7 +112,12 @@ fn Studio::show_fixes(
   origin : Document,
   answer : Json,
 ) -> Unit {
-  let fixes = quick_fixes(session.uri, session.source, answer)
+  let fixes = quick_fixes(
+    session.uri,
+    session.source,
+    answer,
+    scalars=session.problems.fix_scalars,
+  )
   guard !fixes.is_empty() else {
     return session.notify("No supported quick fix here")
   }

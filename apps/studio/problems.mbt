@@ -13,6 +13,8 @@ priv struct ProblemsPanel {
   rows : @signal.Signal[Array[Problem]]
   status : @signal.Signal[String]
   preview : @signal.Signal[FixPreview?]
+  mut implicit_encoding : Bool
+  mut fix_scalars : Bool
   mut current : Json
   batches : Map[String, Json]
   snapshots : Map[String, @files.DocumentFile]
@@ -29,6 +31,8 @@ fn ProblemsPanel::new(sc : @signal.Scope) -> ProblemsPanel {
     rows: sc.signal([]),
     status: sc.signal(""),
     preview: sc.signal(None),
+    implicit_encoding: false,
+    fix_scalars: false,
     current: Json::null(),
     batches: Map([]),
     snapshots: Map([]),
@@ -37,6 +41,16 @@ fn ProblemsPanel::new(sc : @signal.Scope) -> ProblemsPanel {
     revision: 0,
     serial: 0U,
   }
+}
+
+///|
+/// RC3 omits positionEncoding and counts Unicode scalars in both MoonBit
+/// compiler diagnostics and the associated quick fixes. Keep explicit UTF-16
+/// peers and unrelated providers on the standard path.
+fn ProblemsPanel::scalar_columns(self : ProblemsPanel, batch : Json) -> Bool {
+  self.implicit_encoding &&
+  batch is Array(items) &&
+  items.any(item => item is { "source": "moon" | "moonc", .. })
 }
 
 ///|
@@ -50,6 +64,7 @@ fn ProblemsPanel::collect(
   path : String,
   items : Array[Json],
 ) -> Unit {
+  self.pending = true
   if items.is_empty() {
     self.batches.remove(path)
   } else if self.batches.length() < 64 || self.batches.contains(path) {
@@ -90,14 +105,13 @@ fn ProblemsPanel::append(
   source : String,
   batch : Json,
 ) -> Unit {
-  let issues = lsp_issues(source, batch)
+  let issues = lsp_issues(source, batch, self.scalar_columns(batch))
   if batch is Array(items) && items.length() > issues.length() {
     self.limited = true
   }
   for pair in issues {
-    let (issue, raw) = pair
-    guard raw is { "range": range, .. } &&
-      range is { "start": pos, .. } &&
+    let (issue, raw, range) = pair
+    guard range is { "start": pos, .. } &&
       navigation_position(pos) is Some((line, col)) else {
       continue
     }
@@ -135,21 +149,29 @@ fn problem_rank(problem : Problem) -> (Int32, String, Int32, Int32) {
 /// then use only results produced after taking their disk snapshots.
 fn LanguageSession::finish_problems(self : LanguageSession) -> Unit {
   let panel = self.problems
-  if panel.snapshots.is_empty() {
-    for path, _ in panel.batches {
-      let disk = @files.DocumentFile::open(self.root, path) catch {
-        _ => {
-          panel.limited = true
-          continue
-        }
+  let mut discovered = false
+  for path, _ in panel.batches {
+    if panel.snapshots.contains(path) {
+      continue
+    }
+    if panel.snapshots.length() >= 64 {
+      panel.limited = true
+      break
+    }
+    let disk = @files.DocumentFile::open(self.root, path) catch {
+      _ => {
+        panel.limited = true
+        continue
       }
-      panel.snapshots[path] = disk
     }
-    if !panel.snapshots.is_empty() {
-      panel.status.set("Verifying project files…")
-      self.check_project()
-      return
-    }
+    panel.snapshots[path] = disk
+    discovered = true
+  }
+  if discovered {
+    panel.rows.set([])
+    panel.status.set("Verifying project files…")
+    self.check_project()
+    return
   }
   panel.pending = false
   let rows = []
@@ -173,8 +195,8 @@ fn LanguageSession::finish_problems(self : LanguageSession) -> Unit {
     }
     panel.append(rows, path, Some(snapshot), snapshot.text(), batch)
   }
-  panel.snapshots.clear()
-  panel.batches.clear()
+  // Keep the verified snapshots and per-file batches until the picker closes.
+  // Empty publications retract only the file named in the notification.
   rows.sort_by_key(problem_rank)
   if rows.length() > 512 {
     panel.limited = true

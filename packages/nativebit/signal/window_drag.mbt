@@ -139,7 +139,8 @@ pub fn SceneDriver::window_hit_regions(
 }
 
 ///|
-/// 当前宿主是否需要应用绘制窗口按钮。挂载前由宿主设置。
+/// Whether the app has to draw the window buttons on this host. The host sets it before the app
+/// mounts.
 pub fn SceneDriver::draws_window_controls(self : SceneDriver) -> Bool {
   self.draws_controls
 }

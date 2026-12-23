@@ -254,7 +254,7 @@ pub fn SceneDriver::watch_layout(
 }
 
 ///|
-/// 节点在窗口内的绝对位置，随祖先的位置和滚动更新。
+/// Where `node` is in the window; a reactive read that follows its ancestors and their scrolling.
 pub fn SceneDriver::watch_window_rect(
   self : SceneDriver,
   node : NodeHandle,

@@ -173,7 +173,7 @@ pub struct MenuBar {
 /// Add it to the `SceneDriver::on_keys` handler of the window's root, next to
 /// `CommandRegistry::bindings`; the bar cannot take that handler, since a node has only one. On a
 /// node further in, the chord is not heard while nothing has focus or while focus is in a menu.
-/// Windows 的左 Alt 单键释放由菜单栏直接监听。
+/// The bar listens for a lone left Alt on Windows by itself.
 pub fn MenuBar::bindings(self : MenuBar) -> Array[(UInt32, () -> Unit)] {
   [(@engine.chord_key(0U, @engine.vk_f10), self.focus)]
 }

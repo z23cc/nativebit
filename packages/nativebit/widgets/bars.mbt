@@ -185,8 +185,9 @@ pub fn Ui::status_bar(
 /// A bar along the top of a window for an app that draws its own title bar: navigation at the
 /// start, the title in the centre, actions at the end, laid out as in `Ui::status_bar`.
 ///
-/// 宿主负责拖动和双击。统一标题栏自动让出系统按钮的位置，或在需要时绘制窗口按钮。
-/// `inset_start` 和 `inset_end` 仍可为应用内容留出额外空间。
+/// The host drags the window by it and handles the double click. With a unified title bar it
+/// leaves room for the system's window buttons, or draws them where the app has to.
+/// `inset_start` and `inset_end` leave extra room for the app's own content.
 pub fn Ui::title_bar(
   self : Ui,
   sc : @signal.Scope,

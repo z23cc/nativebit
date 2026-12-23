@@ -9,6 +9,7 @@ pub struct HeadlessWindow {
   priv log : Array[String]
   priv mut answer : @engine.SubmitResult
   priv mut submits : Int32
+  priv mut ext_submits : Int32
   priv mut demand : Bool
   priv mut shown : Bool
   priv mut destroyed : Bool
@@ -26,8 +27,15 @@ pub fn HeadlessWindow::set_answer(
 }
 
 ///|
+/// Every packet the window was handed, extended ones included.
 pub fn HeadlessWindow::submits(self : HeadlessWindow) -> Int32 {
   self.submits
+}
+
+///|
+/// Packets that came with a sidecar: surfaces, icons, rounded clips.
+pub fn HeadlessWindow::ext_submits(self : HeadlessWindow) -> Int32 {
+  self.ext_submits
 }
 
 ///|
@@ -56,6 +64,26 @@ pub impl @signal_host.SignalWindowPort for HeadlessWindow with fn submit(
   _,
 ) {
   self.submits = self.submits + 1
+  self.answer
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for HeadlessWindow with fn supports_ext(
+  _,
+) {
+  true
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for HeadlessWindow with fn submit_ext(
+  self,
+  _,
+  _,
+  _,
+  _,
+) {
+  self.submits = self.submits + 1
+  self.ext_submits = self.ext_submits + 1
   self.answer
 }
 
@@ -144,13 +172,17 @@ pub impl @signal_host.SignalWindowPort for HeadlessWindow with fn window_id(
 }
 
 ///|
-/// Headless native windows for a group, with one dialog port shared like a native context's:
-/// request ids are unique across windows. Window ids count up from `1`.
+/// Headless native windows for a group, with one dialog port and one set of picture ports shared
+/// like a native context's: request ids and surfaces are unique across windows. Window ids count
+/// up from `1`.
 struct HeadlessWindows {
   windows : Array[HeadlessWindow]
   log : Array[String]
   shaper : @engine.DeterministicMetricsShaper
   dialogs : @host.DeterministicDialogPort
+  pixels : @engine.MockPixelPort
+  images : @engine.MockImagePort
+  icons : @engine.DeterministicIconPort
   mut next_id : UInt32
   mut fail_next : Bool
 }
@@ -162,6 +194,9 @@ pub fn HeadlessWindows::new() -> HeadlessWindows {
     log: [],
     shaper: @engine.DeterministicMetricsShaper::new(),
     dialogs: @host.DeterministicDialogPort::new(),
+    pixels: @engine.MockPixelPort::new(),
+    images: @engine.MockImagePort::new(),
+    icons: @engine.DeterministicIconPort::new(),
     next_id: 0U,
     fail_next: false,
   }
@@ -191,6 +226,24 @@ pub fn HeadlessWindows::dialogs(
   self : HeadlessWindows,
 ) -> @host.DeterministicDialogPort {
   self.dialogs
+}
+
+///|
+/// The surfaces every window draws from.
+pub fn HeadlessWindows::pixels(self : HeadlessWindows) -> @engine.MockPixelPort {
+  self.pixels
+}
+
+///|
+pub fn HeadlessWindows::images(self : HeadlessWindows) -> @engine.MockImagePort {
+  self.images
+}
+
+///|
+pub fn HeadlessWindows::icons(
+  self : HeadlessWindows,
+) -> @engine.DeterministicIconPort {
+  self.icons
 }
 
 ///|
@@ -226,6 +279,7 @@ pub fn HeadlessWindows::create(
     log: self.log,
     answer: Accepted,
     submits: 0,
+    ext_submits: 0,
     demand: false,
     shown: false,
     destroyed: false,
@@ -234,6 +288,17 @@ pub fn HeadlessWindows::create(
   }
   self.windows.push(win)
   win.note("open")
+  req.host
+  .driver()
+  .set_surface_host(
+    Some(
+      @signal.SurfaceHost::new(
+        self.pixels,
+        icons=self.icons,
+        images=self.images,
+      ),
+    ),
+  )
   let shaper = self.shaper
   let width = Float::from_int(req.width)
   let height = Float::from_int(req.height)

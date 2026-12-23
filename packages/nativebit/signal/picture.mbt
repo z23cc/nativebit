@@ -1,0 +1,370 @@
+///|
+/// Pictures of an ordinary window: what its host lends it to show surfaces and
+/// icons, and the nodes that draw one (`canvas.mbt`, `image.mbt`).
+///
+/// A host only attaches a `SurfaceHost`; that installs nothing. The first
+/// canvas, image, `bind_surface` or `bind_icon` asks for the window's
+/// `WorkbenchExt` (`SceneDriver::surface_ext`), which installs one when the app
+/// has none. A window without a picture therefore has no hook, polls nothing
+/// and submits base packets only.
+
+///|
+/// What a window lends its pictures, for as long as it is open.
+struct SurfaceHost {
+  caps : UInt32
+  pixels : &@engine.PixelPort
+  icons : &@engine.IconPort?
+  images : &@engine.ImagePort?
+  reduced_motion : () -> Bool
+}
+
+///|
+/// `caps` are the extended packet capabilities the window takes, `icons`
+/// resolves icons and `images` decodes files; a window without one of them
+/// draws the placeholder instead. `reduced_motion` answers the system setting.
+pub fn SurfaceHost::new(
+  pixels : &@engine.PixelPort,
+  caps~ : UInt32 = @engine.host_cap_all,
+  icons? : &@engine.IconPort,
+  images? : &@engine.ImagePort,
+  reduced_motion? : () -> Bool,
+) -> SurfaceHost {
+  {
+    caps,
+    pixels,
+    icons,
+    images,
+    reduced_motion: reduced_motion.unwrap_or(() => false),
+  }
+}
+
+///|
+/// Creates and writes the surfaces an app shows with `bind_surface`.
+pub fn SurfaceHost::pixels(self : SurfaceHost) -> &@engine.PixelPort {
+  self.pixels
+}
+
+///|
+pub fn SurfaceHost::images(self : SurfaceHost) -> &@engine.ImagePort? {
+  self.images
+}
+
+///|
+/// A node that draws a picture. Its closures take what `Scene::picture_px`
+/// answers for the node: `None` while the window shows nothing of it.
+priv struct Picture {
+  id : @engine.StableId
+  /// Whether the picture owes the window a frame at this size.
+  wants : (SurfaceHost, (Int32, Int32)?) -> Bool
+  /// Brings the node's surface up to date just before the frame is encoded.
+  paint : (SurfaceHost, (Int32, Int32)?, Float) -> Unit
+  /// The window or the node is going: gives back what the node holds.
+  drop : (SurfaceHost) -> Unit
+  /// When the picture moves on by itself, on the frame clock.
+  due_ns : () -> UInt64?
+}
+
+///|
+/// Work that finishes outside the frame: decodes and loads (`ImageCache`).
+priv struct PictureWork {
+  /// Whether `settle` would do something now.
+  ready : () -> Bool
+  /// Takes up what finished; `true` when that wrote a signal.
+  settle : () -> Bool
+  /// Whether anything is still on its way.
+  pending : () -> Bool
+  /// The window attached its host, or takes it away.
+  window : (SurfaceHost?) -> Unit
+}
+
+///|
+/// The pictures of one driver, made on first use. `WorkbenchExt` reaches them
+/// only through these closures, so one that shows none links none of this.
+priv struct PictureBoard {
+  mut host : SurfaceHost?
+  pictures : Array[Picture]
+  works : Array[PictureWork]
+  desks : Array[ImageDesk]
+  /// The images of an app that shares no `ImageCache` between its windows.
+  mut cache : ImageCache?
+  /// A `WorkbenchExt` was just installed.
+  installed : () -> Unit
+  settle : () -> Bool
+  needs_frame : (WorkbenchExt) -> Bool
+  paint : (WorkbenchExt, Float) -> Unit
+}
+
+///|
+fn SceneDriver::picture_board(self : SceneDriver) -> PictureBoard {
+  if self.pictures is Some(board) {
+    return board
+  }
+  let board : PictureBoard = {
+    host: None,
+    pictures: [],
+    works: [],
+    desks: [],
+    cache: None,
+    installed: () => self.adopt_pictures(),
+    settle: () => self.settle_pictures(),
+    needs_frame: ext => self.pictures_want(ext),
+    paint: (ext, scale) => self.paint_pictures(ext, scale),
+  }
+  self.pictures = Some(board)
+  board
+}
+
+///|
+fn SceneDriver::adopt_pictures(self : SceneDriver) -> Unit {
+  if self.pictures is Some(b) && !(b.pictures.is_empty() && b.works.is_empty()) {
+    self.surface_ext() |> ignore
+  }
+}
+
+///|
+/// The size of `node` in points, as a tracked read: `(0, 0)` until the window
+/// has laid it out. A change is taken up in the frame that made it, so a node
+/// inside may size itself after it, for one step of nesting per frame.
+///
+/// Kept up to date in a window with a `SurfaceHost`; it is what fits a picture
+/// to its box.
+pub fn SceneDriver::watch_node_size(
+  self : SceneDriver,
+  node : NodeHandle,
+) -> () -> (Float, Float) {
+  let scope = node.scope()
+  let size : Signal[(Float, Float)] = scope.signal((0.0, 0.0))
+  let read = () => size.get()
+  guard !scope.is_disposed() && node.is_alive() else { return read }
+  let id = node.id()
+  let work : PictureWork = {
+    ready: () => false,
+    settle: () => {
+      self.scene.abs_rect(id) is Some(r) && size.set_if_changed((r.w, r.h))
+    },
+    pending: () => false,
+    window: _ => (),
+  }
+  let board = self.picture_board()
+  board.works.push(work)
+  scope.on_cleanup(() => {
+    if board.works.search_by(w => physical_equal(w, work)) is Some(i) {
+      board.works.remove(i) |> ignore
+    }
+  })
+  self.surface_ext() |> ignore
+  read
+}
+
+///|
+fn SceneDriver::settle_pictures(self : SceneDriver) -> Bool {
+  guard self.pictures is Some(board) else { return false }
+  let mut wrote = false
+  for w in board.works.copy() {
+    if (w.settle)() {
+      wrote = true
+    }
+  }
+  wrote
+}
+
+///|
+fn SceneDriver::picture_size(
+  self : SceneDriver,
+  id : @engine.StableId,
+  scale : Float,
+) -> (Int32, Int32)? {
+  self.scene.picture_px(id, scale, self.vw, self.vh)
+}
+
+///|
+/// Also owes a repaint for a shown surface that another window or the app
+/// wrote to. A window without a `SurfaceHost` polls through `poll_surfaces`
+/// itself.
+fn SceneDriver::pictures_want(self : SceneDriver, ext : WorkbenchExt) -> Bool {
+  guard self.pictures is Some(board) && board.host is Some(host) else {
+    return false
+  }
+  board.works.iter().any(w => (w.ready)()) ||
+  (
+    ext.shows_surfaces() &&
+    (
+      board.pictures
+      .iter()
+      .any(p => (p.wants)(host, self.picture_size(p.id, self.last_scale))) ||
+      (self.scene.ext_node_count() > 0 && ext.poll_surfaces(host.pixels))
+    )
+  )
+}
+
+///|
+fn SceneDriver::paint_pictures(
+  self : SceneDriver,
+  ext : WorkbenchExt,
+  scale : Float,
+) -> Unit {
+  guard self.pictures is Some(board) &&
+    board.host is Some(host) &&
+    ext.shows_surfaces() else {
+    return
+  }
+  // A copy: app code runs in here and may unmount.
+  for p in board.pictures.copy() {
+    (p.paint)(host, self.picture_size(p.id, scale), scale)
+  }
+}
+
+///|
+/// Attaches what the window lends its pictures, or takes it away with `None`:
+/// their surfaces are given back first. A host calls it before the first frame
+/// and again as it closes (`SignalHost::shutdown`); pictures mounted before it
+/// start drawing with the next frame.
+pub fn SceneDriver::set_surface_host(
+  self : SceneDriver,
+  host : SurfaceHost?,
+) -> Unit {
+  guard host is Some(_) || self.pictures is Some(_) else { return }
+  let board = self.picture_board()
+  if board.host is Some(old) {
+    for p in board.pictures {
+      (p.drop)(old)
+    }
+  }
+  board.host = host
+  for w in board.works {
+    (w.window)(host)
+  }
+  if host is Some(_) {
+    self.adopt_pictures()
+  }
+}
+
+///|
+pub fn SceneDriver::surface_host(self : SceneDriver) -> SurfaceHost? {
+  match self.pictures {
+    Some(board) => board.host
+    None => None
+  }
+}
+
+///|
+/// The window's extension, for `bind_surface` and `bind_icon` in an app that
+/// installs none itself: the one installed, else a new one, installed once the
+/// window has a `SurfaceHost`. Either way it takes the host's capabilities and
+/// icon port where it has none of its own.
+pub fn SceneDriver::surface_ext(self : SceneDriver) -> WorkbenchExt {
+  let board = self.picture_board()
+  let ext = match self.workbench {
+    Some(ext) => ext
+    None => {
+      let ext = WorkbenchExt::new(self)
+      self.workbench = Some(ext)
+      ext
+    }
+  }
+  guard board.host is Some(host) else { return ext }
+  if ext.host_caps == 0U {
+    ext.set_host_caps(host.caps)
+  }
+  if ext.icon_port is None && host.icons is Some(_) {
+    ext.set_icon_port(host.icons)
+  }
+  // A frame in flight belongs to the hook that staged it, so a first picture
+  // mounted meanwhile waits. Another package's own hook is never replaced.
+  if self.ext is None {
+    self.graph.run_or_defer(() => {
+      if self.ext is None && board.host is Some(_) {
+        ext.install() |> ignore
+      }
+    })
+  }
+  ext
+}
+
+///|
+/// Whether a decode or a load is on its way: a snapshot waits for it.
+pub fn SceneDriver::pictures_pending(self : SceneDriver) -> Bool {
+  self.pictures is Some(board) && board.works.iter().any(w => (w.pending)())
+}
+
+///|
+/// Adds a picture owned by `scope`. It leaves the board with that scope; a
+/// packet in flight may still name its surface, so giving that back waits for
+/// the gate.
+fn SceneDriver::add_picture(
+  self : SceneDriver,
+  scope : Scope,
+  picture : Picture,
+) -> Unit {
+  let board = self.picture_board()
+  board.pictures.push(picture)
+  scope.on_cleanup(() => {
+    if board.pictures.search_by(p => physical_equal(p, picture)) is Some(i) {
+      board.pictures.remove(i) |> ignore
+      if board.pictures.is_empty() {
+        board.pictures.shrink_to_fit()
+      }
+    }
+    self.graph.run_or_defer(() => {
+      if board.host is Some(host) {
+        (picture.drop)(host)
+      }
+    })
+  })
+  self.surface_ext() |> ignore
+}
+
+///|
+fn WorkbenchExt::shows_surfaces(self : WorkbenchExt) -> Bool {
+  (self.effective_caps & @engine.host_cap_offscreen_surface) != 0U
+}
+
+///|
+/// Shows `surface` on `id`, or nothing with `None`. What this window just wrote
+/// to it is taken as seen, so the write asks for no frame beyond this one.
+fn SceneDriver::show_surface(
+  self : SceneDriver,
+  id : @engine.StableId,
+  host : SurfaceHost,
+  surface : @engine.SurfaceRef?,
+) -> Unit {
+  let spec : @engine.SurfaceSpec? = surface.map(surface => {
+    surface,
+    fit: Stretch,
+    // `PixelPort` surfaces hold straight alpha: the premultiplied mode blends
+    // in linear light, which would darken the soft edges of an sRGB picture.
+    straight_alpha: true,
+  })
+  if self.scene.node_surface(id) != spec {
+    self.scene.set_node_surface(id, spec) |> ignore
+  }
+  if surface is Some(s) && self.workbench is Some(ext) {
+    ext.surface_revs[s.pack()] = @engine.SurfacePort::revision(host.pixels, s)
+  }
+}
+
+///|
+/// Bounds a host's wait by the next animation frame of a picture, from the
+/// frame time last set. `current` is negative for no bound.
+pub fn SceneDriver::picture_wait_ms(
+  self : SceneDriver,
+  current : Int32,
+) -> Int32 {
+  guard self.pictures is Some(board) && !self.paused() else { return current }
+  let mut wait = current
+  for p in board.pictures {
+    if (p.due_ns)() is Some(due) {
+      let left = if due > self.frame_ns {
+        ((due - self.frame_ns + 999_999UL) / 1_000_000UL)
+        .min(2_147_483_647UL)
+        .to_int()
+      } else {
+        0
+      }
+      if wait < 0 || left < wait {
+        wait = left
+      }
+    }
+  }
+  wait
+}

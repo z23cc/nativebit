@@ -124,7 +124,12 @@ pub fn WorkbenchExt::driver(self : WorkbenchExt) -> SceneDriver {
 /// Installs the extension as the driver's frame hook. `false` while a frame is
 /// in flight (`SceneDriver::set_frame_ext`).
 pub fn WorkbenchExt::install(self : WorkbenchExt) -> Bool {
-  self.driver.set_frame_ext(Some(self.hook()))
+  guard self.driver.set_frame_ext(Some(self.hook())) else { return false }
+  self.driver.workbench = Some(self)
+  if self.driver.pictures is Some(b) {
+    (b.installed)()
+  }
+  true
 }
 
 ///|
@@ -349,7 +354,7 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
       }
     },
     after_layout=shaper => {
-      let mut again = false
+      let mut again = d.pictures is Some(b) && (b.settle)()
       for p in self.parts {
         if p.live && (p.after_layout)(shaper) {
           again = true
@@ -366,7 +371,8 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
     },
     needs_frame=() => {
       d.scene.has_active_springs() ||
-      self.parts.iter().any(p => p.live && (p.needs_frame)())
+      self.parts.iter().any(p => p.live && (p.needs_frame)()) ||
+      (d.pictures is Some(b) && (b.needs_frame)(self))
     },
     encode=(w, h, scale, clear) => self.encode(w, h, scale, clear),
     settle_accepted=(vw, vh) => {
@@ -396,6 +402,7 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
           (p.teardown)()
         }
       }
+      d.workbench = None
       self.release_icons()
       self.surface_revs.clear()
       self.accepted_base = None
@@ -417,6 +424,9 @@ fn WorkbenchExt::encode(
   let now = (self.clock)()
   scene.sync_spring_targets(now)
   scene.evaluate_springs_and_xforms(now) |> ignore
+  if self.driver.pictures is Some(b) {
+    (b.paint)(self, scale)
+  }
   self.sync_icons()
   guard scene.needs_ext_encode() else {
     self.staged_caps = 0U

@@ -219,6 +219,10 @@ struct SceneDriver {
   /// Where the pointer was last, `None` once it left. Kept without `watch` too, for a hover reader
   /// that comes later.
   mut pointer_at : (Float, Float)?
+  /// The installed `WorkbenchExt`, whoever installed it, and the pictures it
+  /// draws (`picture.mbt`).
+  mut workbench : WorkbenchExt?
+  mut pictures : PictureBoard?
 }
 
 ///|
@@ -321,6 +325,8 @@ pub fn SceneDriver::new(
     scroll_hook: None,
     watch_ctl: None,
     pointer_at: None,
+    workbench: None,
+    pictures: None,
   }
 }
 

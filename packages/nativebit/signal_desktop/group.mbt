@@ -974,7 +974,8 @@ fn SignalWindowGroup::create_native(
 /// `on_closing` runs before teardown, `on_close_done` after the native window went. A `primary`
 /// window takes every window with it when it closes, and its stall ends the run.
 /// `extended_packets` sends the window extended packets from its first frame on, where the
-/// window supports them (`SignalHost::enable_extended_packets`).
+/// window supports them (`SignalHost::enable_extended_packets`). A window whose platform lends
+/// it surfaces does so without asking.
 pub fn SignalWindowManager::open(
   self : SignalWindowManager,
   host : () -> @runtime_abi.RuntimeHost raise,

@@ -11,6 +11,8 @@ import {
 // Values
 pub fn for_each_in(Scope, NodeHandle, () -> Array[UInt64], (Scope, UInt64) -> NodeHandle) -> Unit
 
+pub let image_default_side : Int32
+
 pub fn mount_var_list(WorkbenchExt, Scope, NodeHandle, UInt64, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, edit_log? : () -> @engine.VarListEditLog, initial_est_pt? : Double, overscan_pt? : Double, anchor_mode? : @engine.VarListAnchorMode, row_key? : (Int32) -> UInt64) -> VarListHandle
 
 pub fn mount_virtual_list(Scope, NodeHandle, UInt64, row_h~ : Double, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, stride? : Int32, overscan? : Int32) -> VirtualListHandle
@@ -77,6 +79,12 @@ pub(all) struct AxTreeItem {
   active : Bool
   expanded : Bool?
 }
+
+type CanvasSize
+pub fn CanvasSize::buffer(Self) -> @engine.PixelBuffer
+pub fn CanvasSize::height_px(Self) -> Int32
+pub fn CanvasSize::scale(Self) -> Float
+pub fn CanvasSize::width_px(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) enum CharClass {
@@ -175,6 +183,36 @@ pub(all) enum HostAction {
   ClipboardWrite(String)
   TextEdited(UInt64)
   DiscardIme(UInt32)
+}
+
+type ImageCache
+pub fn ImageCache::length(Self) -> Int32
+pub fn ImageCache::new(budget_bytes? : Int64, max_pixels? : Int64) -> Self
+pub fn ImageCache::put(Self, String, Bytes) -> Unit
+pub fn ImageCache::reload(Self, String) -> Unit
+pub fn ImageCache::remove(Self, String) -> Unit
+pub fn ImageCache::used_bytes(Self) -> Int64
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ImageInfo {
+  width_px : Int32
+  height_px : Int32
+  frames : Int32
+}
+
+pub(all) enum ImageSource {
+  Key(String)
+  Data(String, Bytes)
+  Load(String, ((Result[Bytes, String]) -> Unit) -> Unit)
+}
+pub fn ImageSource::bytes(Bytes) -> Self
+pub fn ImageSource::key(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ImageStatus {
+  Loading
+  Shown(ImageInfo)
+  Failed(@engine.ImageError)
 }
 
 #derive(Eq, @debug.Debug)
@@ -318,12 +356,15 @@ pub fn SceneDriver::ax_revision(Self) -> Int32
 pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind, @host.FileDialogSpec, (@host.DialogResult) -> Unit) -> Result[UInt64, String]
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame_ext(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
+pub fn SceneDriver::bind_canvas(Self, NodeHandle, (CanvasSize) -> @engine.PixelBuffer) -> Unit
 pub fn SceneDriver::bind_code_commands(Self, NodeHandle, handle~ : (UInt32) -> Bool, copy~ : () -> String?, same~ : ((Int32, Int32)) -> Unit) -> Bool
 pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.CodeDecoration], on_hover? : (Int32?) -> Unit) -> Bool
+pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool
 pub fn SceneDriver::cancel_pointer_capture(Self) -> Bool
+pub fn SceneDriver::canvas(Self, Scope, UInt64, (CanvasSize) -> @engine.PixelBuffer, layout? : @engine.LayoutStyle) -> NodeHandle
 pub fn SceneDriver::capture_keys(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::close_window(Self, UInt64) -> Bool
 pub fn SceneDriver::committed_source(Self, TextBuffer) -> String
@@ -350,6 +391,7 @@ pub fn SceneDriver::graph(Self) -> Graph
 pub fn SceneDriver::has_pending_action(Self, (HostAction) -> Bool) -> Bool
 pub fn SceneDriver::has_proposal(Self) -> Bool
 pub fn SceneDriver::held_frames(Self) -> Int32
+pub fn SceneDriver::image_cache(Self) -> ImageCache
 pub fn SceneDriver::ime_caret_rect(Self) -> (Int32, @nativebit.Rect)?
 pub fn SceneDriver::ime_model(Self) -> ImeModel?
 pub fn SceneDriver::ime_owner_id(Self) -> @engine.StableId?
@@ -391,6 +433,8 @@ pub fn SceneDriver::on_window_closing(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::owns_scope(Self, Scope) -> Bool
 pub fn SceneDriver::pending_input(Self) -> Int32
 pub fn SceneDriver::phase(Self) -> FramePhase
+pub fn SceneDriver::picture_wait_ms(Self, Int32) -> Int32
+pub fn SceneDriver::pictures_pending(Self) -> Bool
 pub fn SceneDriver::primary_mod(Self) -> UInt32
 pub fn SceneDriver::push_app_input(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::push_appearance(Self, Bool) -> Unit
@@ -438,6 +482,7 @@ pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_list_cursor(Self, VirtualListHandle, Int32) -> Unit
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
+pub fn SceneDriver::set_surface_host(Self, SurfaceHost?) -> Unit
 pub fn SceneDriver::set_viewport(Self, Float, Float) -> Unit
 pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit, exit_target? : () -> @engine.StableId) -> Bool
 pub fn SceneDriver::staged_ext_packet(Self) -> StagedExtPacket?
@@ -445,6 +490,8 @@ pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?
 pub fn SceneDriver::staged_packet_digest(Self) -> UInt64
 pub fn SceneDriver::staged_packet_len(Self) -> Int32
+pub fn SceneDriver::surface_ext(Self) -> WorkbenchExt
+pub fn SceneDriver::surface_host(Self) -> SurfaceHost?
 pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
 pub fn SceneDriver::take_clipboard_writes(Self) -> Array[String]
 pub fn SceneDriver::take_context_menu_request(Self) -> ContextMenuRequest?
@@ -458,6 +505,7 @@ pub fn SceneDriver::viewport(Self) -> (Float, Float)
 pub fn SceneDriver::watch_focus(Self, NodeHandle) -> () -> Bool
 pub fn SceneDriver::watch_hover(Self, NodeHandle) -> () -> Bool
 pub fn SceneDriver::watch_layout(Self, NodeHandle) -> () -> @engine.LayoutRect
+pub fn SceneDriver::watch_node_size(Self, NodeHandle) -> () -> (Float, Float)
 pub fn SceneDriver::watch_scroll(Self, NodeHandle, reduced_motion? : () -> Bool) -> Scroll
 pub fn SceneDriver::watch_viewport(Self) -> (Float, Float)
 pub fn SceneDriver::window_active(Self) -> Bool
@@ -538,6 +586,11 @@ pub fn[T] StyleRegistry::get(Self[T], Int32) -> T?
 pub fn[T] StyleRegistry::new(Scope) -> Self[T]
 pub fn[T] StyleRegistry::peek(Self[T], Int32) -> T?
 pub fn[T : Eq] StyleRegistry::set(Self[T], Int32, T) -> Unit
+
+type SurfaceHost
+pub fn SurfaceHost::images(Self) -> &@engine.ImagePort?
+pub fn SurfaceHost::new(&@engine.PixelPort, caps? : UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, reduced_motion? : () -> Bool) -> Self
+pub fn SurfaceHost::pixels(Self) -> &@engine.PixelPort
 
 type TextBuffer
 pub fn TextBuffer::apply_selector(Self, UInt32) -> Bool

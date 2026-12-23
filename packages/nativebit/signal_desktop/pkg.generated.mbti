@@ -35,6 +35,7 @@ pub struct HeadlessWindow {
   // private fields
 }
 pub fn HeadlessWindow::destroyed(Self) -> Bool
+pub fn HeadlessWindow::ext_submits(Self) -> Int32
 pub fn HeadlessWindow::frame_demand(Self) -> Bool
 pub fn HeadlessWindow::set_answer(Self, @engine.SubmitResult) -> Unit
 pub fn HeadlessWindow::shown(Self) -> Bool
@@ -45,8 +46,11 @@ type HeadlessWindows
 pub fn HeadlessWindows::create(Self, WindowRequest) -> NativeWindowOps raise HeadlessCreateError
 pub fn HeadlessWindows::dialogs(Self) -> @host.DeterministicDialogPort
 pub fn HeadlessWindows::fail_next_create(Self) -> Unit
+pub fn HeadlessWindows::icons(Self) -> @engine.DeterministicIconPort
+pub fn HeadlessWindows::images(Self) -> @engine.MockImagePort
 pub fn HeadlessWindows::log(Self) -> Array[String]
 pub fn HeadlessWindows::new() -> Self
+pub fn HeadlessWindows::pixels(Self) -> @engine.MockPixelPort
 pub fn HeadlessWindows::window(Self, UInt32) -> HeadlessWindow?
 
 pub(all) struct NativeWindowOps {

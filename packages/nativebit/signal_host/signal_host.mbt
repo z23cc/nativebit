@@ -219,7 +219,8 @@ const AX_REFUSAL_BACKOFF_NS : UInt64 = 500_000_000UL
 /// Wraps a configured host and a window. The caller loads the bundle through
 /// `host()`; the first `step` mounts it if that has not happened yet. `keys`
 /// says how the driver reads the IME sessions keys quote: a desktop window's,
-/// or a replay script's.
+/// or a replay script's. A driver with a `@signal.SurfaceHost` attached sends
+/// its window extended packets, as `enable_extended_packets` does.
 ///
 /// Without `on_close` a `CloseRequested` or an `AppQuitRequested` ends the run at once. With it,
 /// the app is asked first, as app code: `false` keeps the window open, and a refused quit request
@@ -297,7 +298,9 @@ pub fn SignalHost::new(
     staged_metrics_gen: None,
     pending: [],
     shut_down: false,
-    ext_packets: false,
+    // Before the first step, which may already show a picture.
+    ext_packets: window.supports_ext() &&
+    host.driver().surface_host() is Some(_),
   }
 }
 
@@ -825,7 +828,8 @@ pub fn SignalHost::wait_ms(self : SignalHost) -> Int32 {
   if self.refused || self.exit_requested {
     wait
   } else {
-    self.host.driver().work_wait_ms(now / 1_000_000UL, wait)
+    let d = self.host.driver()
+    d.picture_wait_ms(d.work_wait_ms(now / 1_000_000UL, wait))
   }
 }
 
@@ -949,7 +953,7 @@ fn SignalHost::sync_file_drop(self : SignalHost) -> Unit {
 /// write gate is open and every cleanup of the teardown runs now, even behind a `Retry`. Then
 /// it stops taking drops, closes the window's file session (no file event reaches the app from
 /// it any more, pending dialogs are cancelled and the port is released), removes the frame
-/// extension and closes the host. Call it while the window and its context are still alive; the
+/// extension, gives the surfaces of its pictures back and closes the host. Call it while the window and its context are still alive; the
 /// driver may then drive a new window. Only the first call does anything; later ones return `0`.
 pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   guard !self.shut_down else { return 0 }
@@ -961,6 +965,7 @@ pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   self.staged_metrics_gen = None
   d.take_context_menu_request() |> ignore
   d.set_frame_ext(None) |> ignore
+  d.set_surface_host(None)
   self.release_pending_quits()
   self.sync_file_drop()
   d.close_window(self.files) |> ignore

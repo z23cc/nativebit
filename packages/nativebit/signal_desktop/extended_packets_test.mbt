@@ -196,6 +196,8 @@ test "extended_packets sends the first frame's sidecar; without it the frame nar
   let group = @signal_desktop.SignalWindowGroup::new(
     create=req => {
       let ops = backend.create(req)
+      // A window that lends its app no surfaces takes extended packets on request only.
+      req.host.driver().set_surface_host(None)
       let win = ExtWindow::{
         inner: backend.window(ops.window_id).unwrap(),
         ext_submits: 0,

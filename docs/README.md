@@ -41,6 +41,8 @@
 | 选择颜色、编辑 CSS 色值 | [拾色器](color.md) 介绍面板、通道、色样、取色回调和对比度 |
 | 显示图片和动图，或逐像素绘制画布 | [图片与画布](images.md) 介绍 `Ui::image`、`Ui::canvas`、图片缓存和三端宿主 |
 | 设置字重、对齐、省略号，混排样式和行内链接 | [文本样式](text.md) 介绍段落格式、样式区间和文本查询 |
+| 让用户选择并复制界面上的文字 | [选择与复制](text.md#选择与复制) 介绍 `Ui::selectable` |
+| 显示 Markdown、流式回答或长文档 | [文本视图与 Markdown](text-view.md) 介绍 `Ui::text_view` 和 `markdown` 包 |
 | 自定义控件外观、搜索选择器、弹层与菜单 | [Signal 控件](../packages/nativebit/widgets/pkg.generated.mbti) |
 | 浏览全部控件，查看还缺哪些 | [组件对照表](parity.md) 和 `apps/catalog` |
 | 组织多个标签页、快捷键与命令面板 | [快捷键、命令面板与多标签应用](actions.md) |

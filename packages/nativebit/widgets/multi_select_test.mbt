@@ -92,7 +92,12 @@ test "multi select adds enabled query matches and Clear keeps locked choices" {
 
 ///|
 fn multi_remove(k : UInt64) -> UInt64 {
-  part_key_of(part_key_of(50UL, part_key_of(k, 0x54414700UL)), 0x58425554UL)
+  part_key_of(tag_key(50UL, k), 0x58425554UL)
+}
+
+///|
+fn tag_key(owner : UInt64, k : UInt64) -> UInt64 {
+  part_key_of(part_key_of(owner, 0x54414700UL), k)
 }
 
 ///|
@@ -168,23 +173,23 @@ test "tag group occupies one Tab stop and deletion prefers the following then pr
   f.ui.button(f.scope, f.root, 81UL, () => "Next", () => ()) |> ignore
   f.frame()
   f.step_key(@engine.vk_tab)
-  assert_true(f.on(part_key_of(80UL, 1UL)))
+  assert_true(f.on(tag_key(80UL, 1UL)))
   f.step_key(@engine.vk_tab)
   assert_true(f.on(81UL))
   f.press(@engine.vk_tab, mods=@engine.mod_shift) |> ignore
   f.frame()
   f.step_key(@engine.vk_right)
-  assert_true(f.on(part_key_of(80UL, 2UL)))
+  assert_true(f.on(tag_key(80UL, 2UL)))
   f.step_key(@engine.vk_backspace)
   assert_true(removed.is_empty())
   f.step_key(@engine.vk_right)
   f.step_key(@engine.vk_backspace)
-  assert_true(f.on(part_key_of(80UL, 4UL)))
+  assert_true(f.on(tag_key(80UL, 4UL)))
   f.step_key(@engine.vk_forward_delete)
-  assert_true(f.on(part_key_of(80UL, 2UL)))
+  assert_true(f.on(tag_key(80UL, 2UL)))
   assert_eq(removed, [3UL, 4UL])
   f.step_key(@engine.vk_left)
-  assert_true(f.on(part_key_of(80UL, 1UL)))
+  assert_true(f.on(tag_key(80UL, 1UL)))
 }
 
 ///|
@@ -264,6 +269,72 @@ test "two copies of each input mount together with unique keys for their parts" 
         f.scene().find_unique_by_key(base + i.to_uint64()).is_present(),
       )
     }
+  }
+}
+
+///|
+test "controls with keys next to each other do not share the keys of their parts" {
+  let kinds : Array[(Fx, UInt64) -> Unit] = [
+    (f, key) => {
+      f.ui.otp_input(f.scope, f.root, key, "Code", () => "12", _ => (), groups=[
+        3, 3,
+      ])
+      |> ignore
+    },
+    (f, key) => {
+      f.ui.time_field(
+        f.scope,
+        f.root,
+        key,
+        "Time",
+        () => clock_time(9, 0),
+        _ => (),
+        seconds=true,
+        hour12=true,
+      )
+      |> ignore
+    },
+    (f, key) => {
+      f.ui.calendar(
+        f.scope,
+        f.root,
+        key,
+        "Date",
+        () => @widgets.CalendarDate::new(2026, 12, 9),
+        _ => (),
+      )
+      |> ignore
+    },
+    // The keys of the tags are those of the groups.
+    (f, key) => {
+      let tags = Array::makei(4, i => {
+        @widgets.Choice::new(100UL + i.to_uint64(), "Tag")
+      })
+      f.ui.tag_group(f.scope, f.root, key, "Tags", () => tags, _ => ())
+      |> ignore
+    },
+    (f, key) => {
+      f.ui.multi_select(
+        f.scope,
+        f.root,
+        key,
+        "Fruit",
+        multi_options,
+        () => [1UL, 2UL, 3UL],
+        _ => (),
+        f.scope.signal(@widgets.SelectModel::closed()),
+      )
+      |> ignore
+    },
+  ]
+  for i, mount in kinds {
+    let f = layered_fx(h=3200.0)
+    for key in 100UL..<104UL {
+      mount(f, key)
+    }
+    f.frame()
+    f.frame()
+    assert_eq(f.scene().duplicate_key_count(), 0, msg="kind \{i}")
   }
 }
 

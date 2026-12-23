@@ -35,6 +35,7 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "labels" => 1101UL
           "disclosure" => 1200UL
           "feedback" => 1301UL
+          "inputs" => 1501UL
           _ => fail("missing catalog page marker for \{slug}")
         }
         assert_true(scene.find_unique_by_key(marker).is_present(), msg=slug)

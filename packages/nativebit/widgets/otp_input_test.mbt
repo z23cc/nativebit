@@ -69,7 +69,7 @@ test "OTP filters typed characters, advances and overwrites the middle or a clic
   t.edit(@engine.sel_move_left)
   t.type_code("9")
   assert_eq(t.value.get(), "123496")
-  f.click_key(part_key_of(60UL, 0x43454C01UL))
+  f.click_key(part_key_of(part_key_of(60UL, 0x43454C00UL), 1UL))
   f.frame()
   t.type_code("7")
   assert_eq(t.complete, ["123456", "123496", "173496"])
@@ -102,6 +102,26 @@ test "OTP paste takes a whole code, truncates extras and only user edits complet
   assert_eq(f.ax_by_key(60UL).value, "555555")
   assert_eq(t.changes, ["123456", "987654", "223344"])
   assert_eq(t.complete, t.changes)
+}
+
+///|
+test "OTP paste over a selected cell counts the replaced digit" {
+  let second = part_key_of(part_key_of(60UL, 0x43454C00UL), 1UL)
+  for
+    (paste, expected) in [
+      ("987654", "987654"),
+      ("98", "198456"),
+      ("9", "193456"),
+    ] {
+    let t = otp_fixture()
+    t.type_code("123456")
+    t.f.click_key(second)
+    t.f.frame()
+    assert_true(t.f.driver.push_paste(paste))
+    t.f.frame()
+    assert_eq(t.value.get(), expected)
+    assert_eq(t.complete, ["123456", expected])
+  }
 }
 
 ///|
@@ -174,7 +194,7 @@ test "disabled OTP rejects edits and exposes its error" {
   assert_true(has(rec.flags, ax_invalid))
   assert_false(has(rec.flags, ax_enabled))
   assert_true(f.ax().any(r => r.role == 24U && r.label == "Expired"))
-  f.click_key(part_key_of(60UL, 0x43454C00UL))
+  f.click_key(part_key_of(part_key_of(60UL, 0x43454C00UL), 0UL))
   t.type_code("123456")
   assert_false(f.on(60UL))
   assert_true(t.changes.is_empty() && t.complete.is_empty())

@@ -148,7 +148,7 @@ pub fn Ui::tag_group(
     let find = () => source.get().iter().find_first(t => t.key == k)
     let node = self.tag_box(
       child,
-      part_key(key, k),
+      part_key_at(key, 0x54414700UL, k),
       () => {
         // A tag on its way out keeps its text.
         if find() is Some(t) {
@@ -393,7 +393,7 @@ pub fn Ui::multi_select(
       let mut last = ""
       self.tag_box(
         child,
-        part_key(key, part_key(k, 0x54414700UL)),
+        part_key_at(key, 0x54414700UL, k),
         () => {
           if option(k) is Some(o) {
             last = o.label

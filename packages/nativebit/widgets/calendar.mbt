@@ -406,9 +406,10 @@ fn Ui::calendar_month(
     let btn = self.button(
       sc,
       header,
-      part_key(
+      part_key_at(
         key,
-        0x43414C50414745UL + delta.to_int64().reinterpret_as_uint64(),
+        0x43414C50414745UL,
+        delta.to_int64().reinterpret_as_uint64(),
       ),
       () => glyph,
       () => page(delta),

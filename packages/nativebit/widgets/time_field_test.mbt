@@ -5,7 +5,7 @@ fn clock_time(h : Int32, m : Int32, s~ : Int32 = 0) -> @widgets.TimeOfDay {
 
 ///|
 fn time_segment(i : UInt64) -> UInt64 {
-  part_key_of(30UL, 0x53454700UL + i)
+  part_key_of(part_key_of(30UL, 0x53454700UL), i)
 }
 
 ///|

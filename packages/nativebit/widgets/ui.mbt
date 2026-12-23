@@ -54,6 +54,14 @@ pub fn part_key(key : UInt64, salt : UInt64) -> UInt64 {
 }
 
 ///|
+/// The key of one of several like parts: a cell, a segment, an item. The index goes in after the
+/// owner's key is mixed. In one step, as part of the salt, it would XOR with that key, and controls
+/// with keys next to each other would share the keys of their parts.
+fn part_key_at(key : UInt64, salt : UInt64, index : UInt64) -> UInt64 {
+  part_key(part_key(key, salt), index)
+}
+
+///|
 fn Ui::scene(self : Ui) -> @engine.Scene {
   self.driver.scene()
 }

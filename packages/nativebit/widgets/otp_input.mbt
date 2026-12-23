@@ -30,21 +30,24 @@ fn OtpKind::clean(self : OtpKind, text : String) -> String {
 
 ///|
 /// The code after an edit left `before` and `after` on the two sides of the caret, where `held`
-/// characters were before, and the new caret. What was inserted overwrites what follows it, and a
-/// whole code pasted anywhere replaces the old one.
+/// characters were before and `chosen` of them selected, and the new caret. What was inserted
+/// overwrites what follows it, and a whole code pasted anywhere replaces the old one.
 fn otp_edit(
   before : String,
   after : String,
   held : Int32,
   length : Int32,
+  chosen~ : Int32 = 0,
 ) -> (String, Int32) {
-  let inserted = before.length() + after.length() - held
+  let grown = before.length() + after.length() - held
+  // An insertion takes the place of the selection first.
+  let inserted = grown + chosen
   if inserted >= length && before.length() >= inserted {
     let from = before.length() - inserted
     return (before[from:from + length].to_owned(), length)
   }
-  let after = if inserted > 0 {
-    after[inserted.min(after.length()):].to_owned()
+  let after = if grown > 0 {
+    after[grown.min(after.length()):].to_owned()
   } else {
     after
   }
@@ -240,7 +243,7 @@ pub fn Ui::otp_input(
         let dash = self.add_text(
           sc,
           row,
-          part_key(key, 0x44534800UL + i.to_uint64()),
+          part_key_at(key, 0x44534800UL, i.to_uint64()),
           () => "–",
           size=m => m.font_size_pt,
           color=p => p.text_muted,
@@ -252,7 +255,7 @@ pub fn Ui::otp_input(
     let cell = self.add_box(
       sc,
       row,
-      part_key(key, 0x43454C00UL + i.to_uint64()),
+      part_key_at(key, 0x43454C00UL, i.to_uint64()),
     )
     cell.bind_layout(() => {
       ..@engine.LayoutStyle::default().with_w(Pt(cell_pt)).with_h(Pt(cell_pt)),
@@ -340,6 +343,8 @@ pub fn Ui::otp_input(
     })
     |> ignore
   }
+  // How much of the code was selected before the edit at hand.
+  let chosen = Ref(0)
   // Every edit of the buffer, whichever way it came in, passes here.
   sc.effect(() => {
     let (before, after) = match buffer {
@@ -377,11 +382,16 @@ pub fn Ui::otp_input(
         Shown(plain) => plain.text()
         Masked(secret) => secret.with_plaintext(text => text)
       }
+      let replaced = chosen.val
+      if buffer is Shown(plain) {
+        let (from, to) = plain.selection()
+        chosen.val = (to - from).abs()
+      }
       if raw == was {
         return
       }
       let (next, caret) = match buffer {
-        Shown(_) => otp_edit(before, after, held, length)
+        Shown(_) => otp_edit(before, after, held, length, chosen=replaced)
         Masked(_) => {
           // The caret of a masked field is not shown, so an edit counts as one at the end.
           let inserted = before.length() + after.length() - held

@@ -284,15 +284,15 @@ pub fn Ui::time_field(
     let node = self.add_box(
       sc,
       field,
-      part_key(
+      part_key_at(
         key,
-        0x53454700UL +
-        (match segment {
+        0x53454700UL,
+        match segment {
           Hour => 0UL
           Minute => 1UL
           Second => 2UL
           Period => 3UL
-        }),
+        },
       ),
     )
     nodes.push(node)

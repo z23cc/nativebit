@@ -31,6 +31,44 @@ pub fn Ui::text_input(
   input_h~ : Float = 34.0,
   layout~ : (@engine.LayoutStyle) -> @engine.LayoutStyle = identity_layout,
 ) -> @signal.NodeHandle {
+  self.text_input_with(
+    sc,
+    parent,
+    key,
+    buffer,
+    label,
+    show_label,
+    error,
+    enabled,
+    on_submit,
+    show_clear,
+    width,
+    input_h,
+    layout,
+    _ => (),
+  )
+}
+
+///|
+/// `text_input` with controls beside the field: `beside` adds them to the field's row, so the label
+/// and the error message span both.
+fn Ui::text_input_with(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  buffer : @signal.TextBuffer,
+  label : String,
+  show_label : Bool,
+  error : () -> String,
+  enabled : () -> Bool,
+  on_submit : ((String) -> Unit)?,
+  show_clear : Bool,
+  width : Float,
+  input_h : Float,
+  layout : (@engine.LayoutStyle) -> @engine.LayoutStyle,
+  beside : (@signal.NodeHandle) -> Unit,
+) -> @signal.NodeHandle {
   let outer = self.add_box(
     sc,
     parent,
@@ -216,6 +254,7 @@ pub fn Ui::text_input(
       clear
     })
   }
+  beside(row)
   @signal.show_in(sc, outer, has_error, child => {
     let msg = self.new_text(
       child,

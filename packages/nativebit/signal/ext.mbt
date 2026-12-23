@@ -312,6 +312,7 @@ pub fn WorkbenchExt::set_reduced_motion(
 ) -> Unit {
   guard self.reduced_motion != reduced else { return }
   self.reduced_motion = reduced
+  self.driver.reduced_scroll = reduced
   // Accepting a frame in flight clears the paint dirt these writes leave, and
   // with it the frame they need, so they wait for the gate.
   self.driver.graph.run_or_defer(() => {

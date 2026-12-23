@@ -1226,6 +1226,7 @@ pub fn Scene::resolved_icon_id(Self, StableId) -> UInt32?
 pub fn Scene::resolved_paint(Self, StableId) -> PaintProps?
 pub fn Scene::reveal_virtual_list_row(Self, StableId, Int32) -> Bool
 pub fn Scene::root_id(Self) -> StableId
+pub fn Scene::scroll_content(Self, StableId) -> (Double, Double)
 pub fn Scene::scroll_limits(Self, StableId) -> (Double, Double)
 pub fn Scene::scroll_offset(Self, StableId) -> (Float, Float)?
 pub fn Scene::scroll_offset_d(Self, StableId) -> (Double, Double)?

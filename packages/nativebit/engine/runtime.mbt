@@ -285,7 +285,11 @@ fn Scene::collect_focusable_slots(
   let flags = self.control_flags[slot]
   let st = self.layouts[slot]
   if (flags & ctrl_disabled) != 0U ||
-    (self.cold is Some(c) && c.hidden_focus.contains(self.slot_pack(slot))) {
+    (
+      self.cold is Some(c) &&
+      c.hidden_focus is Some(hidden) &&
+      hidden.contains(self.slot_pack(slot))
+    ) {
     return
   }
   if (flags & (ctrl_focusable | ctrl_disabled)) == ctrl_focusable {

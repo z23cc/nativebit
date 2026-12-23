@@ -873,6 +873,18 @@ fn Scene::effective_scroll(self : Scene, slot : Int32) -> (Double, Double) {
 }
 
 ///|
+/// Unlike the mounted window, virtual content may be shorter than the viewport.
+pub fn Scene::scroll_content(self : Scene, id : StableId) -> (Double, Double) {
+  guard self.is_valid(id) else { return (0.0, 0.0) }
+  let r = self.rects[id.idx]
+  if (self.control_flags[id.idx] & ctrl_virtual_list) != 0U {
+    (r.w.to_double(), self.vl_total_h_d[id.idx])
+  } else {
+    (r.content_w.to_double(), r.content_h.to_double())
+  }
+}
+
+///|
 pub fn Scene::scroll_limits(self : Scene, id : StableId) -> (Double, Double) {
   if self.is_valid(id) {
     self.max_scroll_d(id.idx)

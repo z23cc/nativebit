@@ -60,13 +60,7 @@ fn Scroll::sync(self : Scroll) -> Bool {
   let h = r.h.to_double()
   let p = self.pos.set_if_changed((x, y))
   let v = self.size.set_if_changed((w, h))
-  let c = self.extent.set_if_changed(
-    if self.node.is_virtual_list() {
-      (w, b + h)
-    } else {
-      (r.content_w.to_double(), r.content_h.to_double())
-    },
-  )
+  let c = self.extent.set_if_changed(scene.scroll_content(id))
   let e = self.edges.set_if_changed((x <= 0.0, y <= 0.0, x >= a, y >= b))
   p || v || c || e
 }
@@ -112,6 +106,7 @@ pub fn SceneDriver::watch_scroll(
   let read = () => s.sync()
   readers.push(read)
   sc.on_cleanup(() => {
+    step.val = () => ()
     forget(readers, read)
     if readers.is_empty() {
       self.scroll_hook = None
@@ -135,14 +130,17 @@ pub fn Scroll::set_offset(
   }
   self.timer.stop()
   self.step.val = () => ()
-  if !smooth || (self.reduced)() {
+  if !smooth || self.driver.reduced_scroll || (self.reduced)() {
     scene.apply_scroll_request(id, x, y) |> ignore
     return
   }
+  let (mx, my) = scene.scroll_limits(id)
+  let x = x.clamp(min=0.0, max=mx)
+  let y = y.clamp(min=0.0, max=my)
   let start = self.driver.frame_ms()
   self.step.val = () => {
     let elapsed = (self.driver.frame_ms() - start).to_double()
-    let t = if (self.reduced)() {
+    let t = if self.driver.reduced_scroll || (self.reduced)() {
       0.0
     } else {
       (1.0 - elapsed / 180.0).max(0.0)

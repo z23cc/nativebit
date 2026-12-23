@@ -55,10 +55,7 @@ fn Scene::reveal_focus(self : Scene, id : StableId) -> Unit {
 /// was detached. Keep generations so reused slots never inherit the stop.
 fn Scene::remember_focus(self : Scene) -> Unit {
   guard self.cold is Some(c) && c.accepted_keymap is Some(s) else { return }
-  let at = acc_km_entry_for(s, self.focused_node)
-  if at >= 0 {
-    c.tab_anchor = Some((s.nodes.copy(), at))
-  }
+  c.tab_anchor = Some((s.nodes, self.focused_node))
 }
 
 ///|
@@ -69,9 +66,14 @@ pub fn Scene::set_focus_hidden(
 ) -> Unit {
   let c = self.ensure_cold()
   if hidden {
-    c.hidden_focus[pack_stable_id(id)] = true
-  } else {
-    c.hidden_focus.remove(pack_stable_id(id))
+    let nodes = c.hidden_focus.unwrap_or_else(() => Map([]))
+    nodes[pack_stable_id(id)] = true
+    c.hidden_focus = Some(nodes)
+  } else if c.hidden_focus is Some(nodes) {
+    nodes.remove(pack_stable_id(id))
+    if nodes.is_empty() {
+      c.hidden_focus = None
+    }
   }
   self.mark_dirty(dirty_hit)
 }

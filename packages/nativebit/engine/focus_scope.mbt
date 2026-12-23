@@ -130,8 +130,8 @@ priv struct SceneColdState {
   keymaps : Map[UInt64, (Array[UInt32], Array[UInt32])]
   pending_autofocus_scopes : Array[StableId]
   mut pending_focus : StableId
-  mut tab_anchor : (Array[AcceptedKeymapNode], Int32)?
-  hidden_focus : Map[UInt64, Bool]
+  mut tab_anchor : (Array[AcceptedKeymapNode], StableId)?
+  mut hidden_focus : Map[UInt64, Bool]?
   pending_restore_targets : Array[StableId]
   // Focus restore chain captured by `begin_layer_handoff` before a layer commit releases
   // anything: the focused node, then each saved target its enclosing layers would restore to.
@@ -178,7 +178,7 @@ fn SceneColdState::new() -> SceneColdState {
     pending_autofocus_scopes: [],
     pending_focus: StableId::invalid(),
     tab_anchor: None,
-    hidden_focus: Map([]),
+    hidden_focus: None,
     pending_restore_targets: [],
     handoff_chain: [],
     accepted_keymap: None,
@@ -630,6 +630,12 @@ pub fn Scene::publish_accepted_keymap(self : Scene) -> Unit {
   self.keymap_dirty = false
   self.accepted_keymap_rebuilds = self.accepted_keymap_rebuilds + 1U
   let n_slots = self.slot_gen.length()
+  // A lost focus keeps the last published document order until the next Tab.
+  if scold.tab_anchor is Some((nodes, _)) &&
+    scold.accepted_keymap is Some(old) &&
+    physical_equal(old.nodes, nodes) {
+    scold.accepted_keymap = None
+  }
   let snap : AcceptedKeymapSnapshot = match scold.accepted_keymap {
     Some(s) => {
       s.nodes.clear()
@@ -1219,7 +1225,8 @@ fn Scene::tab_target_slot(
   }
   if cur_pos < 0 &&
     self.cold is Some(state) &&
-    state.tab_anchor is Some((ids, at)) {
+    state.tab_anchor is Some((ids, lost)) &&
+    ids.search_by(n => n.id == lost) is Some(at) {
     let delta = if backwards { -1 } else { 1 }
     for i = at + delta; i >= 0 && i < ids.length(); i = i + delta {
       if self.is_valid(ids[i].id) && contains_i32(order, ids[i].id.idx) {

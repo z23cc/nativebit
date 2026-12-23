@@ -137,3 +137,38 @@ test "caption buttons and toolbar actions stay outside the drag area" {
     @nb.Color::rgb(196, 43, 28),
   )
 }
+
+///|
+test "a title bar as wide as its content does not widen itself past the window edges" {
+  for insets in [(0.0F, 0.0F), (0.0F, 138.0F), (78.0F, 0.0F)] {
+    let f = layered_fx()
+    f.driver.set_viewport(300, 640)
+    f.driver.set_titlebar_insets({
+      height: 32,
+      safe_left: insets.0,
+      safe_right: insets.1,
+    })
+    // Centred in a box around the window, so that growing also moves its left edge out.
+    let wide = f.ui.surface(f.scope, f.root)
+    wide.bind_layout(() => {
+      ..@engine.LayoutStyle::default().with_w(Pt(4000)).with_h(Pt(80)),
+      direction: Row,
+      justify_content: Center,
+      flex_shrink: 0.0,
+      margin_l: -1850.0,
+    })
+    let _ = f.ui.title_bar(f.scope, wide, 60UL, slots => {
+      f.ui
+      .surface(f.scope, slots.center, key=61UL)
+      .bind_layout(() => {
+        ..@engine.LayoutStyle::default().with_w(Pt(500)).with_h(Pt(20)),
+        flex_shrink: 0.0,
+      })
+    })
+    f.settle_layout()
+    let w = f.key_rect(60UL).w
+    assert_true(w < 750.0)
+    f.settle_layout()
+    assert_eq(f.key_rect(60UL).w, w)
+  }
+}

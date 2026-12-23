@@ -51,9 +51,13 @@ fn Ui::bar(
     let r = window_rect()
     guard r.y < insets.height && r.y + r.h > 0.0 else { return (pad, right) }
     let (width, _) = self.driver.watch_viewport()
+    // A bar that reaches past the window counts as touching its edge. The part outside must not
+    // become padding: a bar as wide as its content would grow by it again on every layout.
+    let before = r.x.max(0.0)
+    let after = (width - r.x - r.w).max(0.0)
     (
-      (insets.safe_left - r.x).max(pad),
-      (insets.safe_right - (width - r.x - r.w)).max(right),
+      (insets.safe_left - before).max(pad),
+      (insets.safe_right - after).max(right),
     )
   })
   bar.bind_layout(() => {

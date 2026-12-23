@@ -14,7 +14,7 @@ fn roll_line(size : Float) -> Float {
 ///|
 priv struct RollGlyph {
   id : UInt64
-  char : Char
+  text : String
   /// Where it comes in from: `1` below, `-1` above, `0` when it was there from the start.
   from : Int32
 }
@@ -22,7 +22,7 @@ priv struct RollGlyph {
 ///|
 priv struct RollText {
   /// Last character first, so that an index is a place.
-  places : Array[Char]
+  places : Array[String]
   way : Int32
 }
 
@@ -68,8 +68,8 @@ fn roll_way(old : String, new : String) -> Int32 {
 ///|
 /// One line of text whose characters roll to a new value: up when the number in it grows, down when
 /// it falls. Places are matched from the right, so in "99" turning into "100" the units stay the
-/// units, and a character that stays the same stands still. Every Unicode code point is a place of
-/// its own; characters built from several are not kept together.
+/// units, and a character that stays the same stands still. An accented letter or an emoji built from
+/// several code points is one place.
 ///
 /// Pass the installed extension as `motion`. Without it, and under reduced motion, the new value
 /// shows at once. AX reads the new value at once in either case, as one static text.
@@ -107,7 +107,7 @@ pub fn Ui::rolling_text(
       _ => 0
     }
     last = Some(next)
-    let places = next.to_array()
+    let places = graphemes(next)
     places.rev_in_place()
     shown.set({ places, way, })
     if way != 0 {
@@ -159,13 +159,13 @@ fn Ui::roll_slot(
   let mut made = 0UL
   sc.effect(() => {
     let now = shown.get()
-    guard now.places.get(place) is Some(char) else { return }
+    guard now.places.get(place) is Some(text) else { return }
     let old = glyphs.peek()
-    if old.last() is Some(top) && top.char == char {
+    if old.last() is Some(top) && top.text == text {
       return
     }
     made = made + 1UL
-    let next = { id: made, char, from: now.way, }
+    let next = { id: made, text, from: now.way, }
     glyphs.set(
       if now.way == 0 {
         [next]
@@ -201,9 +201,9 @@ fn Ui::roll_slot(
           _ => 0
         }
       })
-      let node = self.new_text(s, k, () => g.char.to_string(), size~, color~)
+      let node = self.new_text(s, k, () => g.text, size~, color~)
       // All lie on the first line of the slot: a taller content would make it take the wheel from
-      // the list around it.
+      // the list around it. One that leaves keeps its width, so that the slot does not cut it.
       node.bind_layout(() => {
         let base = {
           ..@engine.LayoutStyle::default().with_h(Pt(line())),
@@ -212,7 +212,7 @@ fn Ui::roll_slot(
         if gone.get() == 0 {
           base
         } else {
-          { ..base.with_w(Pt(0.0)), margin_b: -line(), }
+          { ..base, margin_b: -line(), }
         }
       })
       if motion is Some(ext) {

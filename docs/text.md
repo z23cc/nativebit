@@ -161,7 +161,7 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 | Shift+单击 | 从原来的起点选到这里 |
 | `⌘A`、`⌘C`（Windows 和 Linux 为 `Ctrl`） | 全选、复制 |
 | Shift+方向键 | 移动终点。加 Alt 按单词移动，主修饰键是 Ctrl 时加 Ctrl 也一样 |
-| Escape | 清除选区。区域位于可用 Escape 关闭的弹层里时，先关闭弹层 |
+| Escape | 清除选区。焦点在弹层内的区域时，先清除选区，再按一次才关闭弹层 |
 | 右键 | 打开“复制”和“全选”菜单，需要分层根节点。`menu=false` 关闭菜单 |
 
 键盘操作要求焦点在区域内，单击文字或按 Tab 都可以移入焦点。

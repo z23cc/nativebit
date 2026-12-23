@@ -254,9 +254,13 @@ pub fn SceneDriver::skip_selection(
 ///|
 /// Whether the pointer is over text of this region.
 fn TextRegion::is_under_pointer(self : TextRegion) -> Bool {
-  let top = self.driver.scene.hovered_id()
-  self.driver.scene.text_of(top) is Some(_) &&
-  self.driver.region_of(self.hook, top) is Some(at) &&
+  let driver = self.driver
+  // Not the hovered node: only what takes a press is ever hovered, and plain text does not.
+  guard driver.pointer_at is Some((x, y)) else { return false }
+  let top = driver.hit_accepted(x, y, false)
+  driver.scene.text_of(top) is Some(_) &&
+  driver.layer_ok(top) &&
+  driver.region_of(self.hook, top) is Some(at) &&
   physical_equal(at, self)
 }
 

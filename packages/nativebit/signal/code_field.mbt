@@ -736,8 +736,8 @@ pub fn SceneDriver::set_double_click_interval_ns(
 /// field: it takes focus, the IME, clipboard and AX like `mount_text_field`. A
 /// press anywhere in the box focuses it. Returns `(box, field)`.
 ///
-/// - `code` colours the text with UTF-16 spans read reactively; `None` shapes
-///   it as plain text;
+/// - `code` styles ranges of the text, read reactively, such as syntax colours.
+///   The face is `style`'s: give it the `Mono` family for code;
 /// - `tab_inserts` makes `Tab` indent and `Shift+Tab` dedent the touched lines;
 ///   `Ctrl+Tab` and `Ctrl+Shift+Tab` still leave the field;
 /// - `PageUp` and `PageDown` move by the field's height, with Shift extending;
@@ -757,7 +757,7 @@ pub fn SceneDriver::mount_code_field(
   style~ : @engine.TextStyle = @engine.TextStyle::default(),
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   paint? : @engine.PaintStyle,
-  code? : () -> Array[@engine.TextSpan],
+  code? : () -> Array[@engine.TextRun],
   line_numbers? : () -> @nb.Color,
   tab_inserts~ : Bool = false,
   on_edit_op? : (@engine.EditOp) -> Unit,
@@ -811,13 +811,12 @@ pub fn SceneDriver::mount_code_field(
     flex_shrink: 0.0,
   }
   if line_numbers is Some(color) {
+    let mono = @engine.TextStyle::default().with_format(family=Mono)
     let gutter_style = () => {
-      let style : @engine.TextStyle = {
-        font_size_pt: size,
-        color: color(),
-        wrap: false,
-      }
-      style
+      ..mono,
+      font_size_pt: size,
+      color: color(),
+      wrap: false,
     }
     let gutter = NodeHandle::text(
       sc,
@@ -834,7 +833,6 @@ pub fn SceneDriver::mount_code_field(
       }
     })
     gutter.bind_text(numbers)
-    gutter.bind_code_spans(() => Some([]))
     gutter.bind_layout(() => {
       ..@engine.LayoutStyle::default()
       .with_w(Pt(gutter_w(numbers())))
@@ -858,9 +856,8 @@ pub fn SceneDriver::mount_code_field(
   if line_numbers is Some(_) {
     text.bind_layout(() => { ..text_layout, pad_l: gutter_w(numbers()), })
   }
-  match code {
-    Some(spans) => text.bind_code_spans(() => Some(spans()))
-    None => ()
+  if code is Some(runs) {
+    text.bind_text_runs(runs)
   }
   guard self.adopt_field(outer, text, Plain(buffer, key)) is Some(_) &&
     parent.append(outer) else {

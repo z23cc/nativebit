@@ -50,6 +50,7 @@ fn[T : @engine.TextLayoutPort] signal_editor_fixture(
       editor_text_key,
       buffer,
       style={
+        ..@engine.TextStyle::default(),
         font_size_pt: @workloads.InputSize,
         color: field_color,
         wrap: multiline,

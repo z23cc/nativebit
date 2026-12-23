@@ -1,7 +1,7 @@
 ///|
 priv struct EditorShaper {
   inner : @engine.DeterministicMetricsShaper
-  code_shapes : Map[UInt32, (String, Array[@engine.TextSpan])]
+  code_shapes : Map[UInt32, (String, Array[@engine.TextRun])]
 }
 
 ///|
@@ -20,15 +20,9 @@ impl @engine.TextLayoutPort for EditorShaper with fn shape_paragraph(
 }
 
 ///|
-impl @engine.TextLayoutPort for EditorShaper with fn shape_code(
-  self,
-  text,
-  size,
-  width,
-  spans,
-) {
-  let shape = self.inner.shape_paragraph(text, size, width)
-  self.code_shapes[shape.shape_id] = (text, spans.copy())
+impl @engine.TextLayoutPort for EditorShaper with fn shape_styled(self, req) {
+  let shape = @engine.TextLayoutPort::shape_styled(self.inner, req)
+  self.code_shapes[shape.shape_id] = (req.text, req.runs.copy())
   shape
 }
 

@@ -9,11 +9,15 @@ pub(all) struct ShapedLine {
   descent_pt : Float
   leading_pt : Float
   baseline_y_pt : Float
-  // Conservative glyph-path ink bounds in logical pt relative to (line_origin_x, baseline_y_pt), Y-down.
+  // Conservative glyph-path ink bounds in logical pt relative to (paragraph left edge, baseline_y_pt), Y-down.
   ink_left_pt : Float
   ink_top_pt : Float
   ink_right_pt : Float
   ink_bottom_pt : Float
+  // Where the engine moved the line from its place in the shape, for alignment and line height.
+  // A port returns 0 for both, and its x queries stay relative to the unmoved line.
+  x_pt : Float
+  y_pt : Float
 }
 
 ///|
@@ -29,49 +33,39 @@ pub(all) struct ShapedParagraph {
 }
 
 ///|
-/// Foreground override in UTF-16 code units, with an exclusive end.
-/// Code paragraphs use sorted, disjoint spans. Gaps inherit the text color.
-#derive(Eq, Debug)
-pub(all) struct TextSpan {
-  start : Int32
-  end : Int32
-  color : @nb.Color
-}
-
-///|
-/// Snapshot valid runs so a caller editing its array cannot change a retained shape.
-fn checked_spans(text : String, spans : Array[TextSpan]) -> Array[TextSpan] {
-  let out = []
-  let mut prev = 0
-  for span in spans {
-    if span.start >= prev &&
-      span.start < span.end &&
-      span.end <= text.length() &&
-      !text[span.start].is_trailing_surrogate() &&
-      (span.end == text.length() || !text[span.end].is_trailing_surrogate()) {
-      out.push(span)
-      prev = span.end
-    }
-  }
-  out
-}
-
-///|
 /// Whole-paragraph measurement, hit testing and resource lifetime.
 pub(open) trait TextLayoutPort {
   fn font_epoch(Self) -> UInt32
+  /// Regular interface text: all lines, wrapped at the width when it is not negative.
   fn shape_paragraph(Self, String, Float, Float) -> ShapedParagraph
-  fn shape_code(Self, String, Float, Float, Array[TextSpan]) -> ShapedParagraph = _
+  /// Text with a format or runs. See `StyledText` for what a port owes.
+  fn shape_styled(Self, StyledText) -> ShapedParagraph = _
   fn release_shape(Self, UInt32) -> Unit
   fn caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
   fn utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
   fn glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32? = _
+  /// Where a range of a line is drawn, as `(left, right)` stretches. Text of both directions can
+  /// take several.
+  fn line_spans(Self, SpanQuery) -> Array[(Float, Float)] = _
 }
 
 ///|
-/// Ports without monospace and span support keep their normal layout.
-impl TextLayoutPort with fn shape_code(self, text, size, width, _) {
-  self.shape_paragraph(text, size, width)
+/// Ports without styled text keep their normal layout.
+impl TextLayoutPort with fn shape_styled(self, req) {
+  self.shape_paragraph(req.text, req.font_size_pt, req.max_w_pt)
+}
+
+///|
+/// The stretch between the two carets, which is exact for text of one direction.
+impl TextLayoutPort with fn line_spans(self, q) {
+  match
+    (
+      self.caret_x_for_utf16(q.shape_id, q.line, q.start),
+      self.caret_x_for_utf16(q.shape_id, q.line, q.end),
+    ) {
+    (Some(a), Some(b)) => [(min_f(a, b), max_f(a, b))]
+    _ => []
+  }
 }
 
 ///|
@@ -88,6 +82,8 @@ priv struct DeterministicShapeEntry {
   font_epoch : UInt32
   text : String
   font_size_pt : Float
+  /// Advance of each code unit of styled text.
+  advances : Array[Float]?
   lines : Array[ShapedLine]
 }
 
@@ -103,13 +99,37 @@ struct DeterministicMetricsShaper {
   mut next_shape_id : UInt32
   mut font_epoch : UInt32
   shapes : Map[UInt32, DeterministicShapeEntry]
+  styled : StyledMetrics?
+}
+
+///|
+/// Styled text for the deterministic shaper, absent from one made with `plain`.
+priv struct StyledMetrics {
+  shape : (DeterministicMetricsShaper, StyledText) -> ShapedParagraph
+  spans : (DeterministicMetricsShaper, SpanQuery) -> Array[(Float, Float)]
 }
 
 ///|
 pub fn DeterministicMetricsShaper::new(
   font_epoch~ : UInt32 = 1U,
 ) -> DeterministicMetricsShaper {
-  { next_shape_id: 1U, font_epoch, shapes: Default::default(), }
+  {
+    next_shape_id: 1U,
+    font_epoch,
+    shapes: Default::default(),
+    styled: Some(styled_metrics),
+  }
+}
+
+///|
+/// A shaper that lays styled text out as plain text, for a build that must not link the other.
+pub fn DeterministicMetricsShaper::plain() -> DeterministicMetricsShaper {
+  {
+    next_shape_id: 1U,
+    font_epoch: 1U,
+    shapes: Default::default(),
+    styled: None,
+  }
 }
 
 ///|
@@ -151,14 +171,37 @@ fn bmp_code_unit_advance_pt(code : Int32, font_size_pt : Float) -> Float {
 }
 
 ///|
+/// Advance and UTF-16 length of the character at `i`.
+fn unit_advance(text : String, i : Int32, size : Float) -> (Float, Int32) {
+  let code = text.code_unit_at(i).to_int()
+  if is_high_surrogate(code) &&
+    i + 1 < text.length() &&
+    is_low_surrogate(text.code_unit_at(i + 1).to_int()) {
+    (size, 2)
+  } else {
+    (bmp_code_unit_advance_pt(code, size), 1)
+  }
+}
+
+///|
+fn DeterministicShapeEntry::advance(
+  self : DeterministicShapeEntry,
+  i : Int32,
+) -> (Float, Int32) {
+  let (adv, step) = unit_advance(self.text, i, self.font_size_pt)
+  match self.advances {
+    Some(advances) => (advances[i], step)
+    None => (adv, step)
+  }
+}
+
+///|
 pub fn DeterministicMetricsShaper::shape_paragraph(
   self : DeterministicMetricsShaper,
   text : String,
   font_size_pt : Float,
   max_w_pt : Float,
 ) -> ShapedParagraph {
-  let shape_id = self.next_shape_id
-  self.next_shape_id = self.next_shape_id + 1U
   let clean_size = @nb.sanitize_float(font_size_pt)
   let size = if clean_size > 0.0 { clean_size } else { (14.0 : Float) }
   // Negative or non-finite max_w_pt means unconstrained (no soft wrap);
@@ -176,38 +219,17 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
   let mut line_w : Float = 0.0
   let mut max_line_w : Float = 0.0
   let mut i = 0
-  while i < len {
-    let code = text.code_unit_at(i).to_int()
-    if code == 0x0A {
-      let baseline_y = Float::from_int(lines.length()) * line_h + ascent
-      lines.push({
-        utf16_start: line_start,
-        utf16_len: i - line_start,
-        width_pt: line_w,
-        ascent_pt: ascent,
-        descent_pt: descent,
-        leading_pt: leading,
-        baseline_y_pt: baseline_y,
-        ink_left_pt: 0.0,
-        ink_top_pt: -ascent,
-        ink_right_pt: line_w,
-        ink_bottom_pt: descent + leading,
-      })
-      if line_w > max_line_w {
-        max_line_w = line_w
-      }
-      i = i + 1
-      line_start = i
-      line_w = 0.0
-      continue
+  while true {
+    let hard = i >= len || text.code_unit_at(i).to_int() == 0x0A
+    let (adv, step) : (Float, Int32) = if hard {
+      (0.0, 1)
+    } else {
+      unit_advance(text, i, size)
     }
-    let is_pair = is_high_surrogate(code) &&
-      i + 1 < len &&
-      is_low_surrogate(text.code_unit_at(i + 1).to_int())
-    let step = if is_pair { 2 } else { 1 }
-    let adv = if is_pair { size } else { bmp_code_unit_advance_pt(code, size) }
-    if wrap && i > line_start && line_w + adv > clean_max_w {
-      let baseline_y = Float::from_int(lines.length()) * line_h + ascent
+    if hard || (wrap && i > line_start && line_w + adv > clean_max_w) {
+      if i >= len && line_start >= len && lines.length() > 0 {
+        break
+      }
       lines.push({
         utf16_start: line_start,
         utf16_len: i - line_start,
@@ -215,44 +237,38 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
         ascent_pt: ascent,
         descent_pt: descent,
         leading_pt: leading,
-        baseline_y_pt: baseline_y,
+        baseline_y_pt: Float::from_int(lines.length()) * line_h + ascent,
         ink_left_pt: 0.0,
         ink_top_pt: -ascent,
         ink_right_pt: line_w,
         ink_bottom_pt: descent + leading,
+        x_pt: 0.0,
+        y_pt: 0.0,
       })
       if line_w > max_line_w {
         max_line_w = line_w
       }
-      line_start = i
+      if i >= len {
+        break
+      }
       line_w = 0.0
+      if hard {
+        i = i + 1
+        line_start = i
+        continue
+      }
+      line_start = i
     }
     line_w = line_w + adv
     i = i + step
   }
-  if line_start < len || lines.length() == 0 {
-    let baseline_y = Float::from_int(lines.length()) * line_h + ascent
-    lines.push({
-      utf16_start: line_start,
-      utf16_len: len - line_start,
-      width_pt: line_w,
-      ascent_pt: ascent,
-      descent_pt: descent,
-      leading_pt: leading,
-      baseline_y_pt: baseline_y,
-      ink_left_pt: 0.0,
-      ink_top_pt: -ascent,
-      ink_right_pt: line_w,
-      ink_bottom_pt: descent + leading,
-    })
-    if line_w > max_line_w {
-      max_line_w = line_w
-    }
-  }
+  let shape_id = self.next_shape_id
+  self.next_shape_id = self.next_shape_id + 1U
   self.shapes[shape_id] = {
     font_epoch: self.font_epoch,
     text,
     font_size_pt: size,
+    advances: None,
     lines,
   }
   {
@@ -302,16 +318,10 @@ pub fn DeterministicMetricsShaper::caret_x_for_utf16(
   if target == lo {
     return Some((0.0 : Float))
   }
-  let size = entry.font_size_pt
   let mut i = lo
   let mut x : Float = 0.0
   while i < target {
-    let code = text.code_unit_at(i).to_int()
-    let is_pair = is_high_surrogate(code) &&
-      i + 1 < hi &&
-      is_low_surrogate(text.code_unit_at(i + 1).to_int())
-    let step = if is_pair { 2 } else { 1 }
-    let adv = if is_pair { size } else { bmp_code_unit_advance_pt(code, size) }
+    let (adv, step) = entry.advance(i)
     x = x + adv
     i = i + step
   }
@@ -340,17 +350,10 @@ pub fn DeterministicMetricsShaper::utf16_for_x(
   if x_pt.is_inf() && x_pt > 0.0 {
     return Some(hi)
   }
-  let text = entry.text
-  let size = entry.font_size_pt
   let mut i = lo
   let mut cur_x : Float = 0.0
   while i < hi {
-    let code = text.code_unit_at(i).to_int()
-    let is_pair = is_high_surrogate(code) &&
-      i + 1 < hi &&
-      is_low_surrogate(text.code_unit_at(i + 1).to_int())
-    let step = if is_pair { 2 } else { 1 }
-    let adv = if is_pair { size } else { bmp_code_unit_advance_pt(code, size) }
+    let (adv, step) = entry.advance(i)
     let mid = cur_x + adv * (0.5 : Float)
     if x_pt <= mid {
       return Some(i)
@@ -382,19 +385,12 @@ pub fn DeterministicMetricsShaper::glyph_utf16_for_x(
   if lo >= hi || x_pt.is_nan() || (x_pt.is_inf() && x_pt < 0.0) || x_pt <= 0.0 {
     return Some(lo)
   }
-  let text = entry.text
-  let size = entry.font_size_pt
   let mut i = lo
   let mut last_i = lo
   let mut cur_x : Float = 0.0
   while i < hi {
     last_i = i
-    let code = text.code_unit_at(i).to_int()
-    let is_pair = is_high_surrogate(code) &&
-      i + 1 < hi &&
-      is_low_surrogate(text.code_unit_at(i + 1).to_int())
-    let step = if is_pair { 2 } else { 1 }
-    let adv = if is_pair { size } else { bmp_code_unit_advance_pt(code, size) }
+    let (adv, step) = entry.advance(i)
     cur_x = cur_x + adv
     if x_pt < cur_x {
       return Some(i)
@@ -417,6 +413,28 @@ pub impl TextLayoutPort for DeterministicMetricsShaper with fn shape_paragraph(
   max_w_pt,
 ) {
   self.shape_paragraph(text, font_size_pt, max_w_pt)
+}
+
+///|
+pub impl TextLayoutPort for DeterministicMetricsShaper with fn shape_styled(
+  self,
+  req,
+) {
+  match self.styled {
+    Some(styled) => (styled.shape)(self, req)
+    None => self.shape_paragraph(req.text, req.font_size_pt, req.max_w_pt)
+  }
+}
+
+///|
+pub impl TextLayoutPort for DeterministicMetricsShaper with fn line_spans(
+  self,
+  q,
+) {
+  match self.styled {
+    Some(styled) => (styled.spans)(self, q)
+    None => []
+  }
 }
 
 ///|

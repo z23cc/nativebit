@@ -115,9 +115,6 @@ fn Scene::rebuild_cold_key_index(self : Scene, scold : SceneColdState) -> Unit {
   scold.key_primary.clear()
   scold.key_dups.clear()
   scold.dup_key_count = 0
-  // `reconcile` rewrote every `code_spans` column from the arena, which clips text and spans
-  // together, so no incrementally recorded raw span array is authoritative any more.
-  scold.raw_code_spans.clear()
   if self.is_valid(self.root) {
     self.rebuild_cold_key_walk(scold, self.root.idx)
   }
@@ -205,7 +202,6 @@ fn Scene::cold_release_walk(
   scold.focus_scope_flags.remove(pk)
   scold.focus_group_mode.remove(pk)
   scold.focus_group_last.remove(pk)
-  scold.raw_code_spans.remove(pk)
   scold.keymaps.remove(pk)
   scold.anchor_lost_notified.remove(pk)
   scold.var_vl_indexed_heights.remove(pk)

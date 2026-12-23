@@ -676,6 +676,8 @@ pub fn editable_visual_lines(
       ink_top_pt: -ascent,
       ink_right_pt: 0.0,
       ink_bottom_pt: descent + leading,
+      x_pt: 0.0,
+      y_pt: 0.0,
     })
   } else if ends_with_nl {
     let last = out[out.length() - 1]
@@ -697,6 +699,8 @@ pub fn editable_visual_lines(
         ink_top_pt: -last.ascent_pt,
         ink_right_pt: 0.0,
         ink_bottom_pt: last.descent_pt + last.leading_pt,
+        x_pt: 0.0,
+        y_pt: 0.0,
       })
     }
   }
@@ -813,7 +817,10 @@ pub fn[T : TextLayoutPort] caret_x_on_visual_line(
       return None
     }
   }
-  shaper.caret_x_for_utf16(sp.shape_id, line_idx, abs_utf16)
+  match shaper.caret_x_for_utf16(sp.shape_id, line_idx, abs_utf16) {
+    Some(x) => Some(x + sp.lines[line_idx].x_pt)
+    None => None
+  }
 }
 
 ///|
@@ -848,7 +855,7 @@ pub fn[T : TextLayoutPort] hit_test_visual_text(
   let raw_off = if target_line >= sp.lines.length() {
     Some(ln.utf16_start)
   } else {
-    shaper.utf16_for_x(sp.shape_id, target_line, local_x_pt)
+    shaper.utf16_for_x(sp.shape_id, target_line, local_x_pt - ln.x_pt)
   }
   match raw_off {
     None => None
@@ -903,7 +910,7 @@ pub fn[T : TextLayoutPort] hit_test_glyph_visual_text(
   if target_line >= sp.lines.length() || lo >= hi {
     return Some(lo)
   }
-  match shaper.glyph_utf16_for_x(sp.shape_id, target_line, x) {
+  match shaper.glyph_utf16_for_x(sp.shape_id, target_line, x - ln.x_pt) {
     None => None
     Some(raw_off) => {
       let mut off = align_utf16_down(text, clamp_i32(raw_off, lo, hi))
@@ -1183,7 +1190,7 @@ pub fn[T : TextLayoutPort] TextEditState::apply_selector(
       let raw_off = if dst_line >= sp.lines.length() {
         Some(dst_ln.utf16_start)
       } else {
-        shaper.utf16_for_x(sp.shape_id, dst_line, gx)
+        shaper.utf16_for_x(sp.shape_id, dst_line, gx - dst_ln.x_pt)
       }
       match raw_off {
         Some(off) => {
@@ -1213,7 +1220,7 @@ pub fn[T : TextLayoutPort] TextEditState::apply_selector(
       let raw_off = if dst_line >= sp.lines.length() {
         Some(dst_ln.utf16_start)
       } else {
-        shaper.utf16_for_x(sp.shape_id, dst_line, gx)
+        shaper.utf16_for_x(sp.shape_id, dst_line, gx - dst_ln.x_pt)
       }
       match raw_off {
         Some(off) => {
@@ -1468,7 +1475,7 @@ pub fn[T : TextLayoutPort] TextEditState::apply_page_move(
     let raw_off = if dst_line >= sp.lines.length() {
       Some(dst_ln.utf16_start)
     } else {
-      shaper.utf16_for_x(sp.shape_id, dst_line, gx)
+      shaper.utf16_for_x(sp.shape_id, dst_line, gx - dst_ln.x_pt)
     }
     match raw_off {
       Some(off) => {
@@ -1493,7 +1500,7 @@ pub fn[T : TextLayoutPort] TextEditState::apply_page_move(
     let raw_off = if dst_line >= sp.lines.length() {
       Some(dst_ln.utf16_start)
     } else {
-      shaper.utf16_for_x(sp.shape_id, dst_line, gx)
+      shaper.utf16_for_x(sp.shape_id, dst_line, gx - dst_ln.x_pt)
     }
     match raw_off {
       Some(off) => {

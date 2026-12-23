@@ -284,12 +284,9 @@ fn TerminalView::build_row(
       paint={ ..@engine.PaintStyle::default(), bg: run.bg, },
     )
     let text = @signal.NodeHandle::text(sc, scene, self.key(), run.text, style={
-      font_size_pt: font_size,
+      ..cell_style(),
       color: run.fg,
-      wrap: false,
     })
-    // An empty span list selects the monospace face.
-    text.bind_code_spans(() => Some([]))
     cell.append(text) |> ignore
     if run.underline {
       let line = @signal.NodeHandle::box(
@@ -304,6 +301,13 @@ fn TerminalView::build_row(
     row.append(cell) |> ignore
   }
   row
+}
+
+///|
+fn cell_style() -> @engine.TextStyle {
+  { ..@engine.TextStyle::default(), font_size_pt: font_size, wrap: false, }.with_format(
+    family=Mono,
+  )
 }
 
 ///|
@@ -359,6 +363,7 @@ fn TerminalView::build(
   )
   root.append(footer) |> ignore
   let label = @signal.NodeHandle::text(sc, scene, self.key(), "", style={
+    ..@engine.TextStyle::default(),
     font_size_pt: 11.0,
     color: muted,
     wrap: false,

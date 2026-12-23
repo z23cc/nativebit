@@ -128,6 +128,7 @@ fn Ui::new_text(
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
 ) -> @signal.NodeHandle {
   let style : @engine.TextStyle = {
+    ..@engine.TextStyle::default(),
     font_size_pt: size(self.metrics.peek()),
     color: color(self.palette.peek()),
     wrap,
@@ -179,6 +180,7 @@ fn Ui::bind_text_style(
   let id = node.id()
   sc.effect(() => {
     let style : @engine.TextStyle = {
+      ..@engine.TextStyle::default(),
       font_size_pt: size(self.metrics.get()),
       color: color(self.palette.get()),
       wrap,

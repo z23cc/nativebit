@@ -73,7 +73,12 @@ fn Scene::apply_slot_text_style(
   slot : Int32,
   style : TextStyle,
 ) -> Unit {
-  self.text_styles[slot] = style
+  match (style.format.ops, self.text_styles[slot].format.ops) {
+    (None, None) => self.text_styles[slot] = style
+    // The shape cache compares text, size and width. A format is not in that key, so a changed
+    // one retires the shape.
+    (Some(ops), _) | (_, Some(ops)) => (ops.restyle)(self, slot, style)
+  }
 }
 
 ///|
@@ -85,22 +90,6 @@ fn Scene::apply_slot_action(
 ) -> Unit {
   self.action_scope[slot] = scope
   self.action_slot[slot] = action
-}
-
-///|
-/// Glyph colours live in the host shape, so a palette-only span change still retires it.
-/// Returns `true` when the spans actually changed (a layout input for `measure_node`).
-fn Scene::apply_slot_code_spans(
-  self : Scene,
-  slot : Int32,
-  code : Array[TextSpan]?,
-) -> Bool {
-  if self.code_spans[slot] == code {
-    return false
-  }
-  self.retire_shape(slot)
-  self.code_spans[slot] = code
-  true
 }
 
 ///|

@@ -325,17 +325,17 @@ pub fn NodeHandle::bind_control_flags(
 }
 
 ///|
-/// Binds syntax colouring spans on a `Text` leaf.
-pub fn NodeHandle::bind_code_spans(
+/// Binds the styled ranges of a `Text` leaf. See `Scene::set_text_runs`.
+pub fn NodeHandle::bind_text_runs(
   self : NodeHandle,
-  compute : () -> Array[@engine.TextSpan]?,
+  compute : () -> Array[@engine.TextRun],
 ) -> Unit {
   let scene = self.scene
   let id = self.id
   self.scope.effect(() => {
     let v = compute()
     if scene.is_valid(id) {
-      scene.set_code_spans(id, v) |> ignore
+      scene.set_text_runs(id, Some(v)) |> ignore
     }
   })
 }

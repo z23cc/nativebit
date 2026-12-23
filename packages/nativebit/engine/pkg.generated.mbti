@@ -681,6 +681,7 @@ pub fn DeterministicMetricsShaper::caret_x_for_utf16(Self, UInt32, Int32, Int32)
 pub fn DeterministicMetricsShaper::current_font_epoch(Self) -> UInt32
 pub fn DeterministicMetricsShaper::glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
 pub fn DeterministicMetricsShaper::new(font_epoch? : UInt32) -> Self
+pub fn DeterministicMetricsShaper::plain() -> Self
 pub fn DeterministicMetricsShaper::release_shape(Self, UInt32) -> Unit
 pub fn DeterministicMetricsShaper::shape_paragraph(Self, String, Float, Float) -> ShapedParagraph
 pub fn DeterministicMetricsShaper::utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
@@ -742,12 +743,26 @@ pub(all) enum FlexDirection {
   Column
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum FontFamily {
+  Ui
+  Mono
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FontWeight {
+  Regular
+  Medium
+  Semibold
+  Bold
+}
+
 type FrameArena
 pub fn FrameArena::clear(Self) -> Unit
 pub fn FrameArena::new() -> Self
 pub fn FrameArena::node_count(Self) -> Int32
 pub fn FrameArena::push_box(Self, Int32, UInt64, LayoutStyle, PaintStyle?, Int32, Int32, control_flags? : UInt32, state_deltas? : Array[StateDelta]) -> Int32
-pub fn FrameArena::push_text(Self, Int32, UInt64, LayoutStyle, PaintStyle?, String, TextStyle, Int32, Int32, code? : Array[TextSpan], control_flags? : UInt32, state_deltas? : Array[StateDelta]) -> Int32
+pub fn FrameArena::push_text(Self, Int32, UInt64, LayoutStyle, PaintStyle?, String, TextStyle, Int32, Int32, control_flags? : UInt32, state_deltas? : Array[StateDelta]) -> Int32
 pub fn FrameArena::root_idx(Self) -> Int32
 pub fn FrameArena::set_focus_group(Self, Int32, UInt32) -> Unit
 pub fn FrameArena::set_focus_scope(Self, Int32, UInt32) -> Unit
@@ -1264,6 +1279,7 @@ pub fn Scene::is_mutated_since_accept(Self) -> Bool
 pub fn Scene::is_node_interactive_in_stack(Self, StableId) -> Bool
 pub fn Scene::is_scroll_container(Self, StableId) -> Bool
 pub fn Scene::is_stale_since_accept(Self) -> Bool
+pub fn Scene::is_text_truncated(Self, StableId) -> Bool
 pub fn Scene::is_valid(Self, StableId) -> Bool
 pub fn Scene::laid_out_text_shape(Self, StableId, String, UInt32) -> (ShapedParagraph, Float)?
 pub fn Scene::layer_eligibility(Self, StableId) -> (Bool, Bool)
@@ -1320,7 +1336,6 @@ pub fn Scene::scroll_offset(Self, StableId) -> (Float, Float)?
 pub fn Scene::scroll_offset_d(Self, StableId) -> (Double, Double)?
 pub fn Scene::set_action(Self, StableId, Int32, Int32) -> Bool
 pub fn Scene::set_captured_pointer(Self, StableId) -> Unit
-pub fn Scene::set_code_spans(Self, StableId, Array[TextSpan]?) -> Bool
 pub fn Scene::set_control_flags(Self, StableId, UInt32) -> Bool
 pub fn Scene::set_focus_group(Self, StableId, UInt32) -> Bool
 pub fn Scene::set_focus_hidden(Self, StableId, Bool) -> Unit
@@ -1339,6 +1354,7 @@ pub fn Scene::set_scroll_offset(Self, StableId, Float, Float) -> Unit
 pub fn Scene::set_scroll_offset_d(Self, StableId, Double, Double) -> Unit
 pub fn Scene::set_style_deltas(Self, StableId, Array[StateDelta]) -> Bool
 pub fn Scene::set_text(Self, StableId, String) -> Bool
+pub fn Scene::set_text_runs(Self, StableId, Array[TextRun]?) -> Bool
 pub fn Scene::set_text_style(Self, StableId, TextStyle) -> Bool
 pub fn Scene::set_text_target(Self, StableId, StableId) -> Bool
 pub fn Scene::set_var_vl_indexed_heights(Self, StableId, Array[Float]) -> Unit
@@ -1357,6 +1373,7 @@ pub fn Scene::sync_springs_after_reconcile(Self, FrameArena) -> Unit
 pub fn Scene::tab_candidate(Self, Bool, Float, Float) -> StableId
 pub fn Scene::take_scroll_settled(Self) -> Array[(StableId, Int32, Int32, Float, Float)]
 pub fn Scene::text_of(Self, StableId) -> (String, TextStyle)?
+pub fn Scene::text_runs(Self, StableId) -> Array[TextRun]
 pub fn Scene::text_slot_of(Self, StableId) -> StableId
 pub fn Scene::tick_scroll_inertia(Self, UInt64) -> Bool
 pub fn Scene::try_restore_focus(Self, StableId, Float, Float, reveal? : Bool) -> Bool
@@ -1433,6 +1450,8 @@ pub(all) struct ShapedLine {
   ink_top_pt : Float
   ink_right_pt : Float
   ink_bottom_pt : Float
+  x_pt : Float
+  y_pt : Float
 }
 
 #derive(Eq, @debug.Debug)
@@ -1459,6 +1478,14 @@ pub(all) enum SidecarEntry {
   IconQuad(UInt32, UInt32, @nativebit.Color, UInt32)
   SurfaceQuad(UInt32, UInt32, UInt32, UInt32, UInt32)
 }
+
+pub struct SpanQuery {
+  shape_id : UInt32
+  line : Int32
+  start : Int32
+  end : Int32
+}
+pub fn SpanQuery::new(UInt32, Int32, Int32, Int32) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct SpringConfig {
@@ -1570,6 +1597,18 @@ pub(all) enum StreamMode {
   Append
 }
 
+pub struct StyledText {
+  text : String
+  font_size_pt : Float
+  max_w_pt : Float
+  wrap : Bool
+  format : TextFormat
+  runs : Array[TextRun]
+  reuse : UInt32
+}
+pub fn StyledText::new(String, TextStyle, Float, runs? : Array[TextRun], reuse? : UInt32) -> Self
+pub fn StyledText::packed(Self) -> Array[UInt32]
+
 #derive(Eq, @debug.Debug)
 pub(all) enum SubmitResult {
   Accepted
@@ -1606,6 +1645,13 @@ pub(all) struct SurfaceSpec {
 pub fn SurfaceSpec::wire_flags(Self) -> UInt32
 
 #derive(Eq, @debug.Debug)
+pub(all) enum TextAlign {
+  Start
+  Center
+  End
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct TextEditState {
   text : String
   anchor : Int32
@@ -1639,6 +1685,20 @@ pub fn TextEditState::replacement_range(Self, Int32, Int32) -> (Int32, Int32)
 pub fn TextEditState::selected_text(Self) -> String
 pub fn TextEditState::selection_range(Self) -> (Int32, Int32)
 
+pub struct TextFormat {
+  line_height : Float
+  // private fields
+}
+pub fn TextFormat::align(Self) -> TextAlign
+pub fn TextFormat::ellipsis(Self) -> Bool
+pub fn TextFormat::family(Self) -> FontFamily
+pub fn TextFormat::italic(Self) -> Bool
+pub fn TextFormat::max_lines(Self) -> Int32
+pub fn TextFormat::plain() -> Self
+pub fn TextFormat::weight(Self) -> FontWeight
+pub impl Eq for TextFormat
+pub impl @debug.Debug for TextFormat
+
 #derive(Eq, @debug.Debug)
 pub(all) struct TextOverlay {
   shape_id : UInt32
@@ -1660,19 +1720,29 @@ pub(all) struct TextOverlayStyle {
 pub fn TextOverlayStyle::default() -> Self
 
 #derive(Eq, @debug.Debug)
-pub(all) struct TextSpan {
+pub struct TextRun {
   start : Int32
   end : Int32
-  color : @nativebit.Color
+  background : @nativebit.Color
+  scale : Float
+  // private fields
 }
+pub fn TextRun::color(Self) -> @nativebit.Color?
+pub fn TextRun::new(Int32, Int32, color? : @nativebit.Color, background? : @nativebit.Color, weight? : FontWeight, italic? : Bool, family? : FontFamily, scale? : Float, underline? : Bool, strikethrough? : Bool) -> Self
+pub fn TextRun::strikethrough(Self) -> Bool
+pub fn TextRun::underline(Self) -> Bool
+pub fn TextRun::with_range(Self, Int32, Int32) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TextStyle {
   font_size_pt : Float
   color : @nativebit.Color
   wrap : Bool
+  format : TextFormat
 }
 pub fn TextStyle::default() -> Self
+pub fn TextStyle::with_format(Self, weight? : FontWeight, italic? : Bool, family? : FontFamily, align? : TextAlign, line_height? : Float, max_lines? : Int32, ellipsis? : Bool) -> Self
+pub fn TextStyle::with_runs(Self, Array[TextRun]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TransformDelta {
@@ -1815,9 +1885,10 @@ pub(open) trait SurfacePort {
 pub(open) trait TextLayoutPort {
   fn font_epoch(Self) -> UInt32
   fn shape_paragraph(Self, String, Float, Float) -> ShapedParagraph
-  fn shape_code(Self, String, Float, Float, Array[TextSpan]) -> ShapedParagraph = _
+  fn shape_styled(Self, StyledText) -> ShapedParagraph = _
   fn release_shape(Self, UInt32) -> Unit
   fn caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
   fn utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
   fn glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32? = _
+  fn line_spans(Self, SpanQuery) -> Array[(Float, Float)] = _
 }

@@ -153,11 +153,11 @@ pub fn EditorAssist::previous_diagnostic(self : EditorAssist) -> Bool {
 /// diagnostics take precedence in overlaps. The input is never modified.
 pub fn EditorAssist::decorate(
   self : EditorAssist,
-  spans : Array[@engine.TextSpan],
-) -> Array[@engine.TextSpan] {
+  spans : Array[@engine.TextRun],
+) -> Array[@engine.TextRun] {
   let issues = self.issues()
   guard !issues.is_empty() else { return spans }
-  let result : Array[@engine.TextSpan] = []
+  let result : Array[@engine.TextRun] = []
   let mut index = 0
   let mut covered = 0
   for item in issues {
@@ -169,7 +169,7 @@ pub fn EditorAssist::decorate(
       let start = span.start.max(covered)
       let end = span.end.min(item.start)
       if start < end {
-        result.push({ ..span, start, end, })
+        result.push(span.with_range(start, end))
       }
       if span.end > item.start {
         break
@@ -181,13 +181,13 @@ pub fn EditorAssist::decorate(
       Warning => @nb.Color::rgb(255, 200, 96)
       Info => @nb.Color::rgb(124, 193, 255)
     }
-    result.push({ start: item.start.max(covered), end: item.end, color, })
+    result.push(@engine.TextRun::new(item.start.max(covered), item.end, color~))
     covered = item.end
   }
   for i in index..<spans.length() {
     let span = spans[i]
     if span.end > covered {
-      result.push({ ..span, start: span.start.max(covered), })
+      result.push(span.with_range(span.start.max(covered), span.end))
     }
   }
   result

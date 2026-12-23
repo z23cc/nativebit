@@ -11,18 +11,31 @@ extern "C" fn nb_host_shape_paragraph(
 ) -> UInt32 = "nb_host_shape_paragraph"
 
 ///|
-#borrow(text, spans, out_meta, out_size)
-extern "C" fn nb_host_shape_code(
+#borrow(text, words, out_meta, out_size)
+extern "C" fn nb_host_shape_styled(
   app_handle : Int64,
   text : String,
   utf16_len : Int32,
   font_size_pt : Float,
   max_w_pt : Float,
-  spans : FixedArray[UInt32],
-  span_count : Int32,
+  words : FixedArray[UInt32],
+  word_count : Int32,
+  reuse_shape : UInt32,
   out_meta : FixedArray[UInt32],
   out_size : FixedArray[Float],
-) -> UInt32 = "nb_host_shape_code"
+) -> UInt32 = "nb_host_shape_styled"
+
+///|
+#borrow(out_spans)
+extern "C" fn nb_host_shape_line_spans(
+  app_handle : Int64,
+  shape_id : UInt32,
+  line_idx : Int32,
+  start : Int32,
+  end : Int32,
+  out_spans : FixedArray[Float],
+  capacity : Int32,
+) -> Int32 = "nb_host_shape_line_spans"
 
 ///|
 #borrow(out_ints, out_floats)
@@ -82,7 +95,7 @@ struct MacosTextShaper {
   size_buf : FixedArray[Float]
   mut ints_buf : FixedArray[Int32]
   mut floats_buf : FixedArray[Float]
-  mut spans_buf : FixedArray[UInt32]
+  mut words_buf : FixedArray[UInt32]
   caret_x_buf : FixedArray[Float]
   utf16_idx_buf : FixedArray[Int32]
 }
@@ -97,7 +110,7 @@ pub fn MacosTextShaper::new(app : AppContext) -> MacosTextShaper {
     size_buf: FixedArray::make(2, 0.0),
     ints_buf: FixedArray::make(16, 0),
     floats_buf: FixedArray::make(72, 0.0),
-    spans_buf: FixedArray::make(0, 0U),
+    words_buf: FixedArray::make(0, 0U),
     caret_x_buf: FixedArray::make(1, 0.0),
     utf16_idx_buf: FixedArray::make(1, 0),
   }
@@ -118,7 +131,7 @@ pub fn MacosTextShaper::for_window(
     size_buf: FixedArray::make(2, 0.0),
     ints_buf: FixedArray::make(16, 0),
     floats_buf: FixedArray::make(72, 0.0),
-    spans_buf: FixedArray::make(0, 0U),
+    words_buf: FixedArray::make(0, 0U),
     caret_x_buf: FixedArray::make(1, 0.0),
     utf16_idx_buf: FixedArray::make(1, 0),
   }
@@ -179,12 +192,9 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_paragraph(
 }
 
 ///|
-pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_code(
+pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_styled(
   self,
-  text,
-  font_size_pt,
-  max_w_pt,
-  spans,
+  req,
 ) {
   let h = self.target_handle()
   if h == 0L {
@@ -196,27 +206,53 @@ pub impl @engine.TextLayoutPort for MacosTextShaper with fn shape_code(
       lines: [],
     }
   }
-  let need = spans.length() * 3
-  if self.spans_buf.length() < need {
-    self.spans_buf = FixedArray::make(need, 0U)
+  let words = req.packed()
+  if self.words_buf.length() < words.length() {
+    self.words_buf = FixedArray::make(words.length(), 0U)
   }
-  for i, span in spans {
-    self.spans_buf[i * 3] = span.start.reinterpret_as_uint()
-    self.spans_buf[i * 3 + 1] = span.end.reinterpret_as_uint()
-    self.spans_buf[i * 3 + 2] = span.color.to_uint()
+  for i, word in words {
+    self.words_buf[i] = word
   }
-  let sid = nb_host_shape_code(
+  let sid = nb_host_shape_styled(
     h,
-    text,
-    text.length(),
-    font_size_pt,
-    max_w_pt,
-    self.spans_buf,
-    spans.length(),
+    req.text,
+    req.text.length(),
+    req.font_size_pt,
+    req.max_w_pt,
+    self.words_buf,
+    words.length(),
+    req.reuse,
     self.meta_buf,
     self.size_buf,
   )
   self.read_shaped(h, sid)
+}
+
+///|
+pub impl @engine.TextLayoutPort for MacosTextShaper with fn line_spans(self, q) {
+  let h = self.target_handle()
+  if h == 0L || q.shape_id == 0U {
+    return []
+  }
+  let ask = () => {
+    nb_host_shape_line_spans(
+      h,
+      q.shape_id,
+      q.line,
+      q.start,
+      q.end,
+      self.floats_buf,
+      self.floats_buf.length() / 2,
+    )
+  }
+  let mut n = ask()
+  if n > self.floats_buf.length() / 2 {
+    self.floats_buf = FixedArray::make(n * 2, 0.0)
+    n = ask()
+  }
+  Array::makei(n.max(0), i => {
+    (self.floats_buf[i * 2], self.floats_buf[i * 2 + 1])
+  })
 }
 
 ///|
@@ -265,6 +301,8 @@ fn MacosTextShaper::read_shaped(
         ink_top_pt: self.floats_buf[foff + 6],
         ink_right_pt: self.floats_buf[foff + 7],
         ink_bottom_pt: self.floats_buf[foff + 8],
+        x_pt: 0.0,
+        y_pt: 0.0,
       })
     }
   }

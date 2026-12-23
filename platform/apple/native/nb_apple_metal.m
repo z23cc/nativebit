@@ -1221,6 +1221,29 @@ int32_t nb_metal_precheck_window_packet_ext(
 
 // Inner body: must only be called while holding one GPU gate reservation. Sets *out_committed = YES
 // exactly when it committed a CB whose completion handler releases that reservation.
+// The color at UTF-16 offset `at`, with the range around it that shares it.
+static NbHostColorRange nb_color_range_at(
+    NbHostShapedParagraph *para, int32_t at, uint32_t fallback) {
+  int32_t lo = 0;
+  int32_t hi = para.colorCount;
+  while (lo < hi) {
+    int32_t mid = lo + (hi - lo) / 2;
+    if (para.colors[mid].end <= at) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if (lo < para.colorCount && para.colors[lo].start <= at) {
+    return para.colors[lo];
+  }
+  return (NbHostColorRange){
+      lo > 0 ? para.colors[lo - 1].end : 0,
+      lo < para.colorCount ? para.colors[lo].start : INT32_MAX,
+      fallback,
+  };
+}
+
 static int32_t nb_metal_submit_ext_to_texture_gated(
     NbAppContext *app,
     NbResourceDomain *domain,
@@ -1449,23 +1472,23 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           if (run_font == NULL) {
             continue;
           }
-          uint32_t run_color = color_rgba;
-          if (para.spanColors) {
-            CFTypeRef span_color = CFDictionaryGetValue(attrs, NB_CODE_COLOR_ATTR);
-            if (span_color != NULL && CFGetTypeID(span_color) == CFNumberGetTypeID()) {
-              run_color = [(__bridge NSNumber *)span_color unsignedIntValue];
-            }
-          }
           CGGlyph *rg = (CGGlyph *)malloc((size_t)rc * sizeof(CGGlyph));
           CGPoint *rp = (CGPoint *)malloc((size_t)rc * sizeof(CGPoint));
-          if (rg == NULL || rp == NULL) {
+          BOOL colored = para.colorCount > 0;
+          CFIndex *rs = colored ? (CFIndex *)malloc((size_t)rc * sizeof(CFIndex)) : NULL;
+          if (rg == NULL || rp == NULL || (colored && rs == NULL)) {
             free(rg);
             free(rp);
+            free(rs);
             abort_result = NB_SUBMIT_RETRY;
             break;
           }
           CTRunGetGlyphs(run, CFRangeMake(0, rc), rg);
           CTRunGetPositions(run, CFRangeMake(0, rc), rp);
+          if (colored) {
+            CTRunGetStringIndices(run, CFRangeMake(0, rc), rs);
+          }
+          NbHostColorRange tint = {0, 0, color_rgba};
 
           NSString *font_prefix = nb_font_cache_prefix(run_font, scale);
           for (CFIndex gi = 0; gi < rc; gi++) {
@@ -1515,7 +1538,15 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             inst.v0 = (float)cg.tex_y * inv;
             inst.u1 = (float)(cg.tex_x + cg.tex_w) * inv;
             inst.v1 = (float)(cg.tex_y + cg.tex_h) * inv;
-            inst.color_rgba = run_color;
+            if (colored) {
+              // The `…` of a cut line sits past the shown text and takes its last color.
+              int32_t shown = ln->utf16_start + MAX(ln->utf16_len, 1) - 1;
+              int32_t at = (int32_t)MIN(rs[gi], (CFIndex)shown);
+              if (at < tint.start || at >= tint.end) {
+                tint = nb_color_range_at(para, at, color_rgba);
+              }
+            }
+            inst.color_rgba = tint.rgba;
             inst.opacity = node_opacity;
             inst.is_color = cg.is_color ? 1U : 0U;
             inst.page_index = (uint32_t)cg.page_index;
@@ -1523,6 +1554,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           }
           free(rg);
           free(rp);
+          free(rs);
           if (abort_result != NB_SUBMIT_ACCEPTED) {
             break;
           }

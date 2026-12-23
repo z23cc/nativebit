@@ -174,6 +174,8 @@ impl @engine.TextLayoutPort for IosTextShaper with fn shape_paragraph(
         ink_top_pt: self.floats_buf[fo + 6],
         ink_right_pt: self.floats_buf[fo + 7],
         ink_bottom_pt: self.floats_buf[fo + 8],
+        x_pt: 0.0,
+        y_pt: 0.0,
       })
     }
   }

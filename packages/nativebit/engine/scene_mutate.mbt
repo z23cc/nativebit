@@ -271,7 +271,6 @@ pub fn Scene::create_box(
   self.apply_slot_layout(slot, layout)
   self.apply_slot_paint(slot, paint)
   self.apply_slot_text(slot, "")
-  let _ = self.apply_slot_code_spans(slot, None)
   self.apply_slot_action(slot, -1, -1)
   self.apply_slot_vl(slot, 0.0, 0, 0, 0.0, 0)
   let _ = self.sync_slot_state_and_resolve(slot)
@@ -298,7 +297,6 @@ pub fn Scene::create_text(
   self.apply_slot_paint(slot, paint)
   self.apply_slot_text(slot, text)
   self.apply_slot_text_style(slot, style)
-  let _ = self.apply_slot_code_spans(slot, None)
   self.apply_slot_action(slot, -1, -1)
   self.apply_slot_vl(slot, 0.0, 0, 0, 0.0, 0)
   let _ = self.sync_slot_state_and_resolve(slot)
@@ -645,7 +643,8 @@ pub fn Scene::set_text(self : Scene, id : StableId, text : String) -> Bool {
     return false
   }
   self.apply_slot_text(slot, text)
-  self.reclip_code_spans(slot)
+  // Checks the runs against the new text, as `reconcile` does with both at once.
+  self.apply_slot_text_style(slot, self.text_styles[slot])
   self.mark_slot_layout_dirty(slot)
   self.dirty = self.dirty | dirty_paint
   self.mutated_since_accept = true
@@ -653,38 +652,7 @@ pub fn Scene::set_text(self : Scene, id : StableId, text : String) -> Bool {
 }
 
 ///|
-/// Re-derive `code_spans[slot]` from the unclipped source against the CURRENT text, which is
-/// the invariant `reconcile` establishes by clipping `(text, spans)` together in one step.
-///
-/// Shortening the text can otherwise leave a span reaching past its end or splitting a
-/// surrogate pair, and clipping only at `set_code_spans` time would make the result depend on
-/// whether the frontend set the text or the spans first.
-fn Scene::reclip_code_spans(self : Scene, slot : Int32) -> Unit {
-  // Through the cold key gate: after a `reconcile` that was never synced, a raw entry left
-  // from an earlier `set_code_spans` has been superseded by the arena's own spans, and the
-  // rebuild is what drops it.
-  let raw = match self.cold_key_index() {
-    // A node whose spans arrived through `reconcile` has no raw entry; its stored spans were
-    // clipped against the OLD text, so they are the best source available and re-clipping
-    // them is still strictly closer to `reconcile` than leaving them out of range.
-    Some(scold) =>
-      match
-        scold.raw_code_spans.get(
-          pack_stable_id({ idx: slot, gen: self.slot_gen[slot], }),
-        ) {
-        Some(spans) => Some(spans)
-        None => self.code_spans[slot]
-      }
-    None => self.code_spans[slot]
-  }
-  let _ = self.apply_slot_code_spans(
-    slot,
-    raw.map(s => checked_spans(self.texts[slot], s)),
-  )
-}
-
-///|
-/// Text style change. A colour-only change is pure paint; `font_size_pt` / `wrap` are
+/// Text style change. A colour-only change is pure paint; `font_size_pt` / `wrap` / `format` are
 /// layout inputs (they are exactly what `write_node_fields` treats as such).
 pub fn Scene::set_text_style(
   self : Scene,
@@ -695,55 +663,28 @@ pub fn Scene::set_text_style(
   let slot = id.idx
   guard self.kinds[slot] is Text else { return false }
   let old = self.text_styles[slot]
+  let style = if old.format.runs is Some(_) && style.format.runs is None {
+    {
+      ..style,
+      format: { ..style.format, runs: old.format.runs, ops: old.format.ops, },
+    }
+  } else {
+    style
+  }
   if old == style {
     return false
   }
-  let layout_changed = old.font_size_pt != style.font_size_pt ||
-    old.wrap != style.wrap
+  let layout_changed = old.lays_out_unlike(style)
   self.apply_slot_text_style(slot, style)
   if layout_changed {
     self.mark_slot_layout_dirty(slot)
     self.dirty = self.dirty | dirty_paint
     self.mutated_since_accept = true
   } else {
-    // A colour-only change must NOT retire the shape: `write_node_fields` keeps it too
-    // (only a `code_spans` change retires, because per-span colours live in the host shape),
+    // A colour-only change must NOT retire the shape: `write_node_fields` keeps it too,
     // and retiring here would leave `shaped[slot] = None` with no re-shape scheduled.
     self.mark_slot_paint_dirty(slot)
   }
-  true
-}
-
-///|
-pub fn Scene::set_code_spans(
-  self : Scene,
-  id : StableId,
-  spans : Array[TextSpan]?,
-) -> Bool {
-  guard self.is_valid(id) else { return false }
-  let slot = id.idx
-  guard self.kinds[slot] is Text else { return false }
-  // Keep the unclipped input so a later `set_text` can re-derive the clipped result; without
-  // it, spans aimed at text that has not arrived yet would be lost for good.
-  let pk = pack_stable_id({ idx: slot, gen: self.slot_gen[slot], })
-  match spans {
-    // Through the cold key gate like every other writer: a `reconcile` that was never synced
-    // has to drop its superseded raw spans BEFORE this one is recorded, or the next lazy
-    // rebuild would wipe the entry this call just made.
-    Some(s) => self.ensure_cold_key_index().raw_code_spans[pk] = s
-    None =>
-      match self.cold_key_index() {
-        Some(scold) => scold.raw_code_spans.remove(pk)
-        None => ()
-      }
-  }
-  let checked = spans.map(s => checked_spans(self.texts[slot], s))
-  if !self.apply_slot_code_spans(slot, checked) {
-    return false
-  }
-  self.mark_slot_layout_dirty(slot)
-  self.dirty = self.dirty | dirty_paint
-  self.mutated_since_accept = true
   true
 }
 

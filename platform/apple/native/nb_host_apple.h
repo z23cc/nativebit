@@ -28,18 +28,33 @@ uint32_t nb_host_register_sf_symbol(
     float *out_size_pt2,
     uint32_t *out_epoch);
 
-// Monospace code paragraph: same outputs as nb_host_shape_paragraph. `spans` holds `span_count`
-// (start, end-exclusive, RGBA8 color) UTF-16 triples; uncovered text draws with the DrawShape tint.
-uint32_t nb_host_shape_code(
+// Styled paragraph: same outputs as nb_host_shape_paragraph. `words` is `StyledText::packed`:
+// [face | nowrap << 4 | ellipsis << 5, max_lines], then (start, end-exclusive, face | colored << 4,
+// size scale as float bits, RGBA8 color) per run. A face is weight (0-3) | italic << 2 | mono << 3.
+// Uncolored text draws with the DrawShape tint. `reuse_shape` is 0 or a live shape that differs in
+// its colors only; its lines are shared under a new id and the caller still releases it.
+uint32_t nb_host_shape_styled(
     int64_t app_handle,
     const uint16_t *utf16,
     int32_t utf16_len,
     float font_size_pt,
     float max_w_pt,
-    const uint32_t *spans,
-    int32_t span_count,
+    const uint32_t *words,
+    int32_t word_count,
+    uint32_t reuse_shape,
     uint32_t *out_meta,
     float *out_size);
+
+// Visual stretches of [start, end) on one line as (left, right) pt pairs in `out_spans`, left to
+// right. Returns their number, which can exceed `capacity` (pairs), or -1 for a stale shape.
+int32_t nb_host_shape_line_spans(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t line_idx,
+    int32_t start,
+    int32_t end,
+    float *out_spans,
+    int32_t capacity);
 
 // Background GPU submission gate (`docs/phase4-spec.md` §3.2).
 // allowed == 0 atomically blocks every new command buffer (submits return NB_SUBMIT_RETRY / 0);

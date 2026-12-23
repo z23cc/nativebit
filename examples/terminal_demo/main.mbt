@@ -68,12 +68,9 @@ fn run(smoke : Bool) -> Unit raise {
   let win = @host.NativeWindow::new(host, b"NativeBit Terminal", 790, 530)
   defer win.destroy()
   let shaper = @host.MacosTextShaper::for_window(host, win)
-  let probe = @engine.TextLayoutPort::shape_code(
+  let probe = @engine.TextLayoutPort::shape_styled(
     shaper,
-    "MMMMMMMM",
-    font_size,
-    10000.0,
-    [],
+    @engine.StyledText::new("MMMMMMMM", cell_style(), -1.0),
   )
   let cell_width = (probe.width_pt / 8.0).max(1.0)
   @engine.TextLayoutPort::release_shape(shaper, probe.shape_id)

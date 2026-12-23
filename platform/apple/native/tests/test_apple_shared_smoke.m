@@ -124,15 +124,28 @@ static BOOL wait_in_flight_zero(int64_t appH) {
   return NO;
 }
 
-static void test_code_monospace_without_spans(int64_t appH) {
+enum {
+  FACE_BOLD = 3U,
+  FACE_ITALIC = 4U,
+  FACE_MONO = 8U,
+  STYLE_NOWRAP = 0x10U,
+  STYLE_ELLIPSIS = 0x20U,
+  RUN_COLORED = 0x10U,
+  SCALE_ONE = 0x3F800000U,
+};
+
+static const uint32_t kMono[] = {FACE_MONO, 0U};
+
+static void test_mono_without_runs(int64_t appH) {
   const uint16_t narrow[] = {'i', 'i', 'i', 'i'};
   const uint16_t wide[] = {'M', 'M', 'M', 'M'};
   uint32_t meta[4] = {0};
   float narrow_size[2] = {0.0f};
   float wide_size[2] = {0.0f};
   uint32_t narrow_id =
-      nb_host_shape_code(appH, narrow, 4, 20.0f, -1.0f, NULL, 0, meta, narrow_size);
-  uint32_t wide_id = nb_host_shape_code(appH, wide, 4, 20.0f, -1.0f, NULL, 0, meta, wide_size);
+      nb_host_shape_styled(appH, narrow, 4, 20.0f, -1.0f, kMono, 2, 0U, meta, narrow_size);
+  uint32_t wide_id =
+      nb_host_shape_styled(appH, wide, 4, 20.0f, -1.0f, kMono, 2, 0U, meta, wide_size);
   CHECK(narrow_id != 0U && wide_id != 0U);
   CHECK(narrow_size[0] > 0.0f && narrow_size[0] == wide_size[0]);
   nb_host_release_shape(appH, narrow_id);
@@ -146,18 +159,21 @@ static void test_code_monospace_without_spans(int64_t appH) {
   nb_host_release_shape(appH, wide_id);
 }
 
-static void test_code_wrap_and_caret_with_out_of_range_spans(int64_t appH) {
+static void test_wrap_and_caret_with_out_of_range_runs(int64_t appH) {
   const uint16_t text[] = {'M', 'M', ' ', 'M', 'M'};
-  const uint32_t spans[] = {
-      (uint32_t)-3, 2U, 0xFF0000FFU,
-      3U, 99U, 0xFF0000FFU,
-      4U, 3U, 0xFF0000FFU,
-      99U, 100U, 0xFF0000FFU,
-      2U, 2U, 0xFF0000FFU,
+  const uint32_t face = FACE_MONO | FACE_BOLD | RUN_COLORED;
+  const uint32_t words[] = {
+      FACE_MONO, 0U,
+      (uint32_t)-3, 2U, face, SCALE_ONE, 0xFF0000FFU,
+      3U, 99U, face, SCALE_ONE, 0xFF0000FFU,
+      4U, 3U, face, SCALE_ONE, 0xFF0000FFU,
+      99U, 100U, face, SCALE_ONE, 0xFF0000FFU,
+      2U, 2U, face, SCALE_ONE, 0xFF0000FFU,
   };
   uint32_t meta[4] = {0};
   float size2[2] = {0.0f};
-  uint32_t sid = nb_host_shape_code(appH, text, 5, 20.0f, 30.0f, spans, 5, meta, size2);
+  uint32_t sid =
+      nb_host_shape_styled(appH, text, 5, 20.0f, 30.0f, words, 27, 0U, meta, size2);
   CHECK(sid != 0U && meta[0] == sid);
   CHECK(meta[2] >= 2U);
   float caret = -1.0f;
@@ -165,12 +181,118 @@ static void test_code_wrap_and_caret_with_out_of_range_spans(int64_t appH) {
   nb_host_release_shape(appH, sid);
 }
 
-static void test_code_span_color_and_gap(int64_t appH, int64_t target, uint8_t *rgba, int32_t cap) {
-  const uint16_t text[] = {'H', 'H', 'H', 'H'};
-  const uint32_t spans[] = {0U, 2U, 0xFF0000FFU};
+// `Hello world` in a width that holds only a part of it, then cut by `max_lines`.
+static void test_ellipsis_and_queries(int64_t appH) {
+  const uint16_t text[] = {'H', 'e', 'l', 'l', 'o', ' ', 'w', 'o', 'r', 'l', 'd'};
+  const uint32_t cut[] = {STYLE_NOWRAP | STYLE_ELLIPSIS, 0U};
+  const uint32_t two_lines[] = {STYLE_ELLIPSIS, 1U};
+  uint32_t meta[4] = {0};
+  float full[2] = {0.0f};
+  float size2[2] = {0.0f};
+  int32_t ints[4] = {0};
+  float floats[18] = {0.0f};
+  uint32_t sid = nb_host_shape_styled(appH, text, 11, 20.0f, 1000.0f, cut, 2, 0U, meta, full);
+  CHECK(sid != 0U);
+  CHECK(nb_host_shape_read_lines(appH, sid, ints, floats, 2) == 1 && ints[1] == 11);
+  nb_host_release_shape(appH, sid);
+
+  for (int pass = 0; pass < 2; pass++) {
+    float width = full[0] * 0.7f;
+    sid = nb_host_shape_styled(
+        appH, text, 11, 20.0f, width, pass == 0 ? cut : two_lines, 2, 0U, meta, size2);
+    CHECK(sid != 0U && meta[2] == 1U && size2[0] <= width);
+    CHECK(nb_host_shape_read_lines(appH, sid, ints, floats, 2) == 1);
+    CHECK(ints[0] == 0 && ints[1] > 2 && ints[1] < 11 && text[ints[1] - 1] != ' ');
+    int32_t hit = -1;
+    CHECK(nb_host_shape_utf16_for_x(appH, sid, 0, 5000.0f, &hit) == 1 && hit == ints[1]);
+    CHECK(nb_host_shape_glyph_utf16_for_x(appH, sid, 0, size2[0] - 1.0f, &hit) == 1);
+    CHECK(hit == ints[1] - 1);
+    float caret = -1.0f;
+    CHECK(nb_host_shape_caret_x(appH, sid, 0, ints[1], &caret) == 1);
+    // The `…` is wider than nothing and sits after the last caret.
+    CHECK(caret > 0.0f && caret < size2[0] - 1.0f);
+    nb_host_release_shape(appH, sid);
+  }
+}
+
+// Latin, Arabic, Latin: the range over both direction changes has a gap.
+static void test_line_spans_bidi(int64_t appH) {
+  const uint16_t text[] = {'a', 'b', ' ', 0x0633U, 0x0644U, 0x0627U, 0x0645U, ' ', 'c', 'd'};
   uint32_t meta[4] = {0};
   float size2[2] = {0.0f};
-  uint32_t sid = nb_host_shape_code(appH, text, 4, 20.0f, -1.0f, spans, 1, meta, size2);
+  float spans[8] = {0.0f};
+  uint32_t sid = nb_host_shape_styled(appH, text, 10, 20.0f, -1.0f, kMono, 2, 0U, meta, size2);
+  CHECK(sid != 0U);
+  CHECK(nb_host_shape_line_spans(appH, sid, 0, 0, 10, spans, 4) == 1);
+  CHECK(fabsf(spans[0]) < 0.1f && fabsf(spans[1] - size2[0]) < 0.1f);
+  CHECK(nb_host_shape_line_spans(appH, sid, 0, 0, 5, spans, 4) == 2);
+  CHECK(spans[0] < spans[1] && spans[1] < spans[2] && spans[2] < spans[3]);
+  CHECK(nb_host_shape_line_spans(appH, sid, 0, 0, 5, spans, 1) == 2);
+  CHECK(nb_host_shape_line_spans(appH, sid, 0, 4, 4, spans, 4) == 0);
+  CHECK(nb_host_shape_line_spans(appH, sid, 1, 0, 5, spans, 4) == -1);
+  nb_host_release_shape(appH, sid);
+  CHECK(nb_host_shape_line_spans(appH, sid, 0, 0, 5, spans, 4) == -1);
+}
+
+static void test_recolor_shares_lines(int64_t appH) {
+  const uint16_t text[] = {'H', 'H', 'H', 'H'};
+  uint32_t words[] = {FACE_MONO, 0U, 0U, 2U, FACE_MONO | RUN_COLORED, SCALE_ONE, 0xFF0000FFU};
+  uint32_t meta[4] = {0};
+  float size2[2] = {0.0f};
+  NbResourceDomain *domain = nb_resolve_domain(appH);
+  uint32_t sid = nb_host_shape_styled(appH, text, 4, 20.0f, -1.0f, words, 7, 0U, meta, size2);
+  NSUInteger live = domain.shapeTable.count;
+  uint64_t calls = domain.shapeCalls;
+  CTLineRef line = domain.shapeTable[@(sid)].lines[0].ct_line;
+  float width = size2[0];
+  BOOL ok = sid != 0U && line != NULL;
+  for (uint32_t i = 0; i < 1000U; i++) {
+    words[6] = 0xFF000000U | i;
+    uint32_t next = nb_host_shape_styled(appH, text, 4, 20.0f, -1.0f, words, 7, sid, meta, size2);
+    ok = ok && next != 0U && next != sid && meta[0] == next && size2[0] == width;
+    nb_host_release_shape(appH, sid);
+    ok = ok && domain.shapeTable.count == live &&
+         domain.shapeTable[@(next)].lines[0].ct_line == line &&
+         domain.shapeTable[@(next)].colors[0].rgba == words[6];
+    sid = next;
+  }
+  CHECK(ok);
+  CHECK(domain.shapeCalls == calls);
+  nb_host_release_shape(appH, sid);
+  CHECK(domain.shapeTable.count == live - 1U);
+  // A shape that is gone cannot be shared. The host shapes again and does not fail.
+  uint32_t fresh = nb_host_shape_styled(appH, text, 4, 20.0f, -1.0f, words, 7, sid, meta, size2);
+  CHECK(fresh != 0U && fresh != sid && domain.shapeCalls == calls + 1ULL);
+  nb_host_release_shape(appH, fresh);
+}
+
+static void test_faces_differ(int64_t appH) {
+  const uint16_t text[] = {'M', 'a', 'x', 'i'};
+  NSMutableSet<NSString *> *names = [NSMutableSet set];
+  for (uint32_t face = 0U; face < 8U; face++) {
+    const uint32_t words[] = {face, 0U};
+    uint32_t meta[4] = {0};
+    float size2[2] = {0.0f};
+    uint32_t sid = nb_host_shape_styled(appH, text, 4, 20.0f, -1.0f, words, 2, 0U, meta, size2);
+    CHECK(sid != 0U && size2[0] > 0.0f);
+    NbHostShapedParagraph *para = nb_resolve_domain(appH).shapeTable[@(sid)];
+    CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(CTLineGetGlyphRuns(para.lines[0].ct_line), 0);
+    CTFontRef font =
+        (CTFontRef)CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+    [names addObject:nb_font_cache_prefix(font, 2.0f)];
+    nb_host_release_shape(appH, sid);
+  }
+  // The glyph cache is keyed by this prefix, so two faces must not share one.
+  CHECK(names.count == 8U);
+}
+
+static void test_run_color_and_gap(int64_t appH, int64_t target, uint8_t *rgba, int32_t cap) {
+  const uint16_t text[] = {'H', 'H', 'H', 'H'};
+  const uint32_t words[] = {
+      FACE_MONO, 0U, 0U, 2U, FACE_MONO | RUN_COLORED, SCALE_ONE, 0xFF0000FFU};
+  uint32_t meta[4] = {0};
+  float size2[2] = {0.0f};
+  uint32_t sid = nb_host_shape_styled(appH, text, 4, 20.0f, -1.0f, words, 7, 0U, meta, size2);
   CHECK(sid != 0U && meta[2] == 1U);
 
   NbTestFrame frame = {0};
@@ -197,11 +319,11 @@ static void test_code_span_color_and_gap(int64_t appH, int64_t target, uint8_t *
   nb_host_release_shape(appH, sid);
 }
 
-static void test_code_emoji_color(int64_t appH, int64_t target, uint8_t *rgba, int32_t cap) {
+static void test_mono_emoji_color(int64_t appH, int64_t target, uint8_t *rgba, int32_t cap) {
   const uint16_t text[] = {'x', 0xD83DU, 0xDE00U};
   uint32_t meta[4] = {0};
   float size2[2] = {0.0f};
-  uint32_t sid = nb_host_shape_code(appH, text, 3, 24.0f, -1.0f, NULL, 0, meta, size2);
+  uint32_t sid = nb_host_shape_styled(appH, text, 3, 24.0f, -1.0f, kMono, 2, 0U, meta, size2);
   CHECK(sid != 0U && meta[2] == 1U);
 
   NbTestFrame frame = {0};
@@ -550,10 +672,14 @@ int main(void) {
     os_unfair_lock_unlock(&domain->_lock);
     CHECK(ring_free);
 
-    test_code_monospace_without_spans(appH);
-    test_code_wrap_and_caret_with_out_of_range_spans(appH);
-    test_code_span_color_and_gap(appH, target, rgba, rgba_cap);
-    test_code_emoji_color(appH, target, rgba, rgba_cap);
+    test_mono_without_runs(appH);
+    test_wrap_and_caret_with_out_of_range_runs(appH);
+    test_ellipsis_and_queries(appH);
+    test_line_spans_bidi(appH);
+    test_recolor_shares_lines(appH);
+    test_faces_differ(appH);
+    test_run_color_and_gap(appH, target, rgba, rgba_cap);
+    test_mono_emoji_color(appH, target, rgba, rgba_cap);
     test_metal_damage(appH);
 
     nb_host_surface_destroy(appH, sref[0], sref[1]);

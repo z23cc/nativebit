@@ -467,14 +467,14 @@ pub fn CodeEditor::reveal_range(
 ///|
 /// The document's colour spans as shown now: the syntax, with every match of the query on top
 /// and secondary selections above the matches. None while the document composes. Reactive.
-pub fn CodeEditor::display_spans(self : CodeEditor) -> Array[@engine.TextSpan] {
+pub fn CodeEditor::display_spans(self : CodeEditor) -> Array[@engine.TextRun] {
   self.doc.display() |> ignore
   if self.doc.is_composing() {
     return []
   }
   let syntax = self.highlight().spans
   let matches = self.matches.get()
-  let highlights : Array[@engine.TextSpan] = []
+  let highlights : Array[@engine.TextRun] = []
   let query_len = self.needle.get().length()
   let (start, finish) = self.doc.selection()
   for at in matches {
@@ -484,16 +484,16 @@ pub fn CodeEditor::display_spans(self : CodeEditor) -> Array[@engine.TextSpan] {
     } else {
       @nb.Color::rgb(128, 217, 232)
     }
-    highlights.push({ start: at, end, color, })
+    highlights.push(@engine.TextRun::new(at, end, color~))
   }
   overlay_spans(overlay_spans(syntax, highlights), self.secondary_spans())
 }
 
 ///|
 fn overlay_spans(
-  syntax : Array[@engine.TextSpan],
-  highlights : Array[@engine.TextSpan],
-) -> Array[@engine.TextSpan] {
+  syntax : Array[@engine.TextRun],
+  highlights : Array[@engine.TextRun],
+) -> Array[@engine.TextRun] {
   guard !highlights.is_empty() else { return syntax }
   let result = []
   let mut syntax_index = 0
@@ -508,7 +508,7 @@ fn overlay_spans(
       let left = span.start.max(covered)
       let right = span.end.min(at)
       if left < right {
-        result.push({ ..span, start: left, end: right, })
+        result.push(span.with_range(left, right))
       }
       if span.end > at {
         break
@@ -521,7 +521,7 @@ fn overlay_spans(
   for index in syntax_index..<syntax.length() {
     let span = syntax[index]
     if span.end > covered {
-      result.push({ ..span, start: span.start.max(covered), })
+      result.push(span.with_range(span.start.max(covered), span.end))
     }
   }
   result

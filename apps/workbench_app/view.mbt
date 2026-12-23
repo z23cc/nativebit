@@ -1090,9 +1090,8 @@ fn Workbench::build_editor_pane(
   |> ignore
   let text_style = () => {
     let style : @engine.TextStyle = {
-      font_size_pt: 14.0,
+      ..@engine.TextStyle::default(),
       color: s.ui.palette.get().text_primary,
-      wrap: true,
     }
     style
   }

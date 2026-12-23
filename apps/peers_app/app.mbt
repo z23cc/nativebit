@@ -71,7 +71,7 @@ fn page_styles(left : Bool) -> Array[(Int32, @runtime_abi.StyleSpec)] {
       {
         layout: @engine.LayoutStyle::default(),
         paint: None,
-        text: { font_size_pt: 12.0, color: muted, wrap: false, },
+        text: { ..text, font_size_pt: 12.0, color: muted, wrap: false, },
       },
     ),
     (
@@ -79,7 +79,7 @@ fn page_styles(left : Bool) -> Array[(Int32, @runtime_abi.StyleSpec)] {
       {
         layout: @engine.LayoutStyle::default(),
         paint: None,
-        text: { font_size_pt: 52.0, color: primary, wrap: false, },
+        text: { ..text, font_size_pt: 52.0, color: primary, wrap: false, },
       },
     ),
     (

@@ -4,7 +4,7 @@
 /// Each test here failed before the fix it names. They pin the one invariant `Scene::layout`
 /// is allowed to answer from the in-place boundary queue, the exactness of the cold key index
 /// across a `reconcile` that was never followed by `sync_cold_after_reconcile`, the D2 window
-/// contract, and the `checked_spans` invariant the incremental text writers share with
+/// contract, and the `checked_runs` invariant the incremental text writers share with
 /// `FrameArena::reconcile`.
 
 ///|

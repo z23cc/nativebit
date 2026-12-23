@@ -41,6 +41,7 @@ fn p31_window(
   let sc = root.scope()
   let t = sc.signal(title)
   let text = @signal.NodeHandle::text(sc, scene, 0UL, title, style={
+    ..@engine.TextStyle::default(),
     font_size_pt: 15.0,
     color: @nb.Color::rgb(240, 244, 250),
     wrap: false,

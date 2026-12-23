@@ -76,6 +76,8 @@ fn decode_shape_metrics(
       ink_top_pt: packed_f32(s, off + 32),
       ink_right_pt: packed_f32(s, off + 36),
       ink_bottom_pt: packed_f32(s, off + 40),
+      x_pt: 0.0,
+      y_pt: 0.0,
     }
   })
   {

@@ -13,6 +13,8 @@
     free(_lines);
     _lines = NULL;
   }
+  free(_colors);
+  _colors = NULL;
 }
 @end
 

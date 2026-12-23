@@ -79,7 +79,12 @@ fn Counter::view(self : Counter, root : @signal.NodeHandle) -> Unit {
       scene,
       key,
       text,
-      style={ font_size_pt: size, color, wrap: false },
+      style={
+        ..@engine.TextStyle::default(),
+        font_size_pt: size,
+        color,
+        wrap: false,
+      },
     )
     button.append(node) |> ignore
     driver.set_ax_hidden(node, true) |> ignore

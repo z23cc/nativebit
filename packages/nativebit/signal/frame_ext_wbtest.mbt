@@ -28,17 +28,11 @@ impl @engine.TextLayoutPort for WbDriftShaper with fn shape_paragraph(
 }
 
 ///|
-impl @engine.TextLayoutPort for WbDriftShaper with fn shape_code(
-  self,
-  text,
-  size,
-  width,
-  spans,
-) {
+impl @engine.TextLayoutPort for WbDriftShaper with fn shape_styled(self, req) {
   if self.bump_every_shape {
     self.inner.bump_font_epoch() |> ignore
   }
-  @engine.TextLayoutPort::shape_code(self.inner, text, size, width, spans)
+  @engine.TextLayoutPort::shape_styled(self.inner, req)
 }
 
 ///|

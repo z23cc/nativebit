@@ -171,7 +171,7 @@ pub fn CodeEditor::can_redo(Self) -> Bool
 pub fn CodeEditor::can_undo(Self) -> Bool
 pub fn CodeEditor::checkpoint(Self) -> Unit
 pub fn CodeEditor::clear_secondary_selections(Self) -> Bool
-pub fn CodeEditor::display_spans(Self) -> Array[@engine.TextSpan]
+pub fn CodeEditor::display_spans(Self) -> Array[@engine.TextRun]
 pub fn CodeEditor::find_next(Self) -> Bool
 pub fn CodeEditor::find_previous(Self) -> Bool
 pub fn CodeEditor::is_composing(Self) -> Bool
@@ -383,7 +383,7 @@ pub fn EditorAssist::complete_local(Self, CompletionRequest) -> Bool
 pub fn EditorAssist::completion_index(Self) -> Int32
 pub fn EditorAssist::completion_pending(Self, CompletionRequest) -> Bool
 pub fn EditorAssist::completions(Self) -> Array[String]
-pub fn EditorAssist::decorate(Self, Array[@engine.TextSpan]) -> Array[@engine.TextSpan]
+pub fn EditorAssist::decorate(Self, Array[@engine.TextRun]) -> Array[@engine.TextRun]
 pub fn EditorAssist::diagnose(Self) -> Bool
 pub fn EditorAssist::diagnostic_at_caret(Self) -> EditorDiagnostic?
 pub fn EditorAssist::diagnostics(Self) -> Array[EditorDiagnostic]

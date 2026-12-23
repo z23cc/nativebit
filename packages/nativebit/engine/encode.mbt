@@ -167,6 +167,12 @@ fn Scene::encode_text_layers(
       Some(ov)
     _ => None
   }
+  let format = self.text_styles[slot].format
+  if format.ops is Some(ops) {
+    (ops.paint)(
+      format, false, enc, color, tx_px_d, ty_px_d, scale_d, opacity, clip,
+    )
+  }
   // Layer 2 (below glyphs): selection highlight quads
   match valid_ov {
     Some(ov) =>
@@ -187,20 +193,24 @@ fn Scene::encode_text_layers(
     None => ()
   }
   // Layer 3: DrawShape visual lines (culled independently from overlays)
-  let tx_px = Float::from_double(tx_px_d)
-  let ty_px = Float::from_double(ty_px_d)
   for li = 0; li < sp.lines.length(); li = li + 1 {
-    if shaped_line_touches_clip(sp.lines[li], tx_px_d, ty_px_d, scale_d, clip) {
+    let ln = sp.lines[li]
+    if shaped_line_touches_clip(ln, tx_px_d, ty_px_d, scale_d, clip) {
       enc.push_shape(
         sp.shape_id,
         li.reinterpret_as_uint(),
         1U,
-        tx_px,
-        ty_px,
+        Float::from_double(tx_px_d + ln.x_pt.to_double() * scale_d),
+        Float::from_double(ty_px_d + ln.y_pt.to_double() * scale_d),
         color,
         opacity,
       )
     }
+  }
+  if format.ops is Some(ops) {
+    (ops.paint)(
+      format, true, enc, color, tx_px_d, ty_px_d, scale_d, opacity, clip,
+    )
   }
   // Layer 4 (above glyphs): marked underlines and caret bar (paints even on empty text!)
   match valid_ov {
@@ -339,7 +349,9 @@ fn Scene::encode_text_line_numbers(
         index.reinterpret_as_uint(),
         1U,
         Float::from_double(left),
-        Float::from_double(baseline - label.baseline_y_pt.to_double() * scale_d),
+        Float::from_double(
+          baseline - (label.baseline_y_pt - label.y_pt).to_double() * scale_d,
+        ),
         self.text_styles[slot].color,
         opacity,
       )

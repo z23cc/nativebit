@@ -144,12 +144,6 @@ priv struct SceneColdState {
   key_primary : Map[UInt64, Int32]
   key_dups : Map[UInt64, Array[Int32]]
   mut dup_key_count : Int32
-  // Unclipped `set_code_spans` input, kept so `set_text` can re-derive `checked_spans`
-  // against the new text. `reconcile` receives text and spans together and clips once;
-  // two separate `set_*` calls have to be able to reach the same answer in either order,
-  // which is impossible from the clipped result alone. Sparse: only nodes whose spans were
-  // set incrementally appear.
-  raw_code_spans : Map[UInt64, Array[TextSpan]]
   // P2.8: Ordered Overlay stack state (strictly zero bytes in web_preview.wasm).
   mut has_layer_stack : Bool
   layers : Array[LiveLayerEntry]
@@ -187,7 +181,6 @@ fn SceneColdState::new() -> SceneColdState {
     key_primary: Map([]),
     key_dups: Map([]),
     dup_key_count: 0,
-    raw_code_spans: Map([]),
     has_layer_stack: false,
     layers: [],
     layers_dirty: false,
@@ -519,9 +512,6 @@ pub fn Scene::sync_cold_after_reconcile(
   scold.key_primary.clear()
   scold.key_dups.clear()
   scold.dup_key_count = 0
-  // The arena clipped text and spans together, so incrementally recorded raw spans are
-  // superseded exactly as they are by the lazy rebuild.
-  scold.raw_code_spans.clear()
   // This walk rebuilds the index from the arena itself, so it is the authority `reconcile`
   // deferred to; no lazy rebuild is owed afterwards.
   self.cold_index_valid = true

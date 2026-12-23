@@ -912,24 +912,299 @@ static BOOL nb_append_shaped_line(
   return YES;
 }
 
-static CTFontRef nb_create_code_font(CGFloat size_pt) {
-  CTFontRef font = CTFontCreateWithName(CFSTR("Menlo"), size_pt, NULL);
-  if (font == NULL) {
-    font = CTFontCreateUIFontForLanguage(kCTFontUIFontUserFixedPitch, size_pt, NULL);
+enum {
+  NB_FACE_WEIGHT = 0x3U,
+  NB_FACE_ITALIC = 0x4U,
+  NB_FACE_MONO = 0x8U,
+  NB_FACE_MASK = 0xFU,
+  NB_STYLE_NOWRAP = 0x10U,
+  NB_STYLE_ELLIPSIS = 0x20U,
+  NB_RUN_COLORED = 0x10U,
+  NB_RUN_WORDS = 5,
+};
+
+static CTFontRef nb_create_face_font(uint32_t face, CGFloat size_pt) {
+  if (face == 0U) {
+    return CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size_pt, NULL);
+  }
+  uint32_t weight = face & NB_FACE_WEIGHT;
+  BOOL italic = (face & NB_FACE_ITALIC) != 0U;
+  if ((face & NB_FACE_MONO) != 0U) {
+    // Menlo has two weights. As in CSS font matching, medium falls to regular and semibold to bold.
+    static const CFStringRef names[4] = {
+        CFSTR("Menlo"), CFSTR("Menlo-Italic"), CFSTR("Menlo-Bold"), CFSTR("Menlo-BoldItalic")};
+    CTFontRef font =
+        CTFontCreateWithName(names[(weight >= 2U ? 2 : 0) + (italic ? 1 : 0)], size_pt, NULL);
+    return font != NULL ? font
+                        : CTFontCreateUIFontForLanguage(kCTFontUIFontUserFixedPitch, size_pt, NULL);
+  }
+  CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size_pt, NULL);
+  if (font != NULL && weight != 0U) {
+    // The system's own trait values for medium, semibold and bold.
+    static const double weights[4] = {0.0, 0.23, 0.3, 0.4};
+    CTFontDescriptorRef base = CTFontCopyFontDescriptor(font);
+    NSDictionary *attrs = @{
+      (__bridge NSString *)kCTFontTraitsAttribute :
+          @{(__bridge NSString *)kCTFontWeightTrait : @(weights[weight])},
+    };
+    CTFontDescriptorRef desc =
+        CTFontDescriptorCreateCopyWithAttributes(base, (__bridge CFDictionaryRef)attrs);
+    CFRelease(base);
+    if (desc != NULL) {
+      CFRelease(font);
+      font = CTFontCreateWithFontDescriptor(desc, size_pt, NULL);
+      CFRelease(desc);
+    }
+  }
+  if (font != NULL && italic) {
+    CTFontRef slanted = CTFontCreateCopyWithSymbolicTraits(
+        font, 0.0, NULL, kCTFontItalicTrait, kCTFontItalicTrait);
+    if (slanted != NULL) {
+      CFRelease(font);
+      font = slanted;
+    }
   }
   return font;
 }
 
-// `code` selects the monospace font and applies `spans` (start, end, RGBA8 triples).
+static float nb_clamped_size_pt(float size_pt) {
+  return size_pt > 2048.0f ? 2048.0f : size_pt;
+}
+
+static BOOL nb_run_range(const uint32_t *run, int32_t len, NSRange *out) {
+  int64_t s = (int64_t)(int32_t)run[0];
+  int64_t e = (int64_t)(int32_t)run[1];
+  // Out-of-range ranges would raise NSRangeException, so clamp before applying.
+  if (s < 0) {
+    s = 0;
+  }
+  if (e > len) {
+    e = len;
+  }
+  if (s >= e) {
+    return NO;
+  }
+  *out = NSMakeRange((NSUInteger)s, (NSUInteger)(e - s));
+  return YES;
+}
+
+static void nb_apply_run_fonts(
+    NSMutableAttributedString *attr_str,
+    float size_pt,
+    uint32_t base_face,
+    const uint32_t *words,
+    int32_t word_count) {
+  NSMutableDictionary<NSNumber *, id> *fonts = nil;
+  for (int32_t i = 2; i + NB_RUN_WORDS <= word_count; i += NB_RUN_WORDS) {
+    uint32_t face = words[i + 2] & NB_FACE_MASK;
+    float scale = 1.0f;
+    memcpy(&scale, &words[i + 3], sizeof(float));
+    if (!isfinite(scale) || scale <= 0.0f) {
+      scale = 1.0f;
+    }
+    NSRange range;
+    if ((face == base_face && scale == 1.0f) ||
+        !nb_run_range(&words[i], (int32_t)attr_str.length, &range)) {
+      continue;
+    }
+    float run_size = nb_clamped_size_pt(size_pt * scale);
+    NSNumber *key = @(((uint64_t)face << 32) | nb_float_bits_canonical(run_size));
+    id font = fonts[key];
+    if (font == nil) {
+      font = (__bridge_transfer id)nb_create_face_font(face, (CGFloat)run_size);
+      if (font == nil) {
+        continue;
+      }
+      if (fonts == nil) {
+        fonts = [NSMutableDictionary dictionary];
+      }
+      fonts[key] = font;
+    }
+    [attr_str addAttribute:(__bridge NSString *)kCTFontAttributeName value:font range:range];
+  }
+}
+
+// Ranges a later binary search can trust: ascending and disjoint, whatever `words` holds.
+static NbHostColorRange *nb_copy_run_colors(
+    const uint32_t *words, int32_t word_count, int32_t len, int32_t *out_count) {
+  *out_count = 0;
+  int32_t cap = word_count > 2 ? (word_count - 2) / NB_RUN_WORDS : 0;
+  if (cap <= 0) {
+    return NULL;
+  }
+  NbHostColorRange *colors = (NbHostColorRange *)malloc((size_t)cap * sizeof(NbHostColorRange));
+  if (colors == NULL) {
+    return NULL;
+  }
+  int32_t count = 0;
+  int32_t prev = 0;
+  for (int32_t i = 2; i + NB_RUN_WORDS <= word_count; i += NB_RUN_WORDS) {
+    NSRange range;
+    if ((words[i + 2] & NB_RUN_COLORED) == 0U || !nb_run_range(&words[i], len, &range) ||
+        (int32_t)range.location < prev) {
+      continue;
+    }
+    prev = (int32_t)NSMaxRange(range);
+    colors[count++] = (NbHostColorRange){(int32_t)range.location, prev, words[i + 4]};
+  }
+  *out_count = count;
+  return colors;
+}
+
+// `[start, cut)` followed by `…`, cut at a cluster boundary so that it fits `max_w`. The string
+// keeps everything before the cut, so the line answers queries with paragraph offsets and has the
+// paragraph's base direction. Returns NULL when memory runs out.
+static CTLineRef nb_create_cut_line(
+    NSAttributedString *attr_str,
+    CTTypesetterRef ts,
+    CFIndex start,
+    CFIndex end,
+    BOOL bounded,
+    double max_w,
+    CFIndex *out_cut) {
+  NSString *str = attr_str.string;
+  NSCharacterSet *blanks = [NSCharacterSet characterSetWithCharactersInString:@" \t\r\n\u3000"];
+  CFIndex cut = end;
+  double limit = max_w;
+  // The first pass finds roughly where the line ends, the second leaves room for a `…` in the face
+  // the text has there.
+  for (int pass = 0; bounded && pass < 2; pass++) {
+    CFIndex fit = limit > 0.0 ? CTTypesetterSuggestClusterBreak(ts, start, limit) : 0;
+    cut = start + (fit < end - start ? fit : end - start);
+    NSDictionary *attrs = [attr_str attributesAtIndex:(NSUInteger)(cut > start ? cut - 1 : start)
+                                       effectiveRange:NULL];
+    NSAttributedString *dots = [[NSAttributedString alloc] initWithString:@"\u2026" attributes:attrs];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)dots);
+    if (line == NULL) {
+      return NULL;
+    }
+    limit = max_w - CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    CFRelease(line);
+  }
+  while (1) {
+    while (cut > start && [blanks characterIsMember:[str characterAtIndex:(NSUInteger)(cut - 1)]]) {
+      cut--;
+    }
+    NSDictionary *attrs = [attr_str attributesAtIndex:(NSUInteger)(cut > start ? cut - 1 : start)
+                                       effectiveRange:NULL];
+    NSMutableAttributedString *shown =
+        [[attr_str attributedSubstringFromRange:NSMakeRange(0, (NSUInteger)cut)] mutableCopy];
+    [shown appendAttributedString:
+               [[NSAttributedString alloc] initWithString:@"\u2026" attributes:attrs]];
+    CTTypesetterRef shown_ts =
+        CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)shown);
+    CTLineRef line = shown_ts != NULL
+                         ? CTTypesetterCreateLine(shown_ts, CFRangeMake(start, cut - start + 1))
+                         : NULL;
+    if (shown_ts != NULL) {
+      CFRelease(shown_ts);
+    }
+    if (line == NULL || cut == start || !bounded ||
+        CTLineGetTypographicBounds(line, NULL, NULL, NULL) <= max_w) {
+      *out_cut = cut;
+      return line;
+    }
+    CFRelease(line);
+    cut = (CFIndex)[str rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)(cut - 1)].location;
+    if (cut < start) {
+      cut = start;
+    }
+  }
+}
+
+// Adds a paragraph that takes over `lines` and `colors`. Returns 0 and frees both when no id is
+// left. The caller holds the domain lock.
+static uint32_t nb_adopt_paragraph_locked(
+    NbResourceDomain *domain,
+    NbHostShapedLine *lines,
+    int32_t count,
+    NbHostColorRange *colors,
+    int32_t color_count,
+    float width_pt,
+    float height_pt,
+    uint32_t *out_meta,
+    float *out_size) {
+  uint32_t sid = 0;
+  for (uint32_t tries = 0; tries < 64; tries++) {
+    uint32_t cand = domain.nextShapeId++;
+    if (cand == 0) {
+      cand = domain.nextShapeId++;
+    }
+    if (domain.shapeTable[@(cand)] == nil) {
+      sid = cand;
+      break;
+    }
+  }
+  if (sid == 0) {
+    nb_free_shaped_lines(lines, count);
+    free(colors);
+    return 0;
+  }
+  uint32_t epoch = domain.fontEpoch;
+  NbHostShapedParagraph *para = [[NbHostShapedParagraph alloc] init];
+  para.shapeId = sid;
+  para.fontEpoch = epoch;
+  para.widthPt = width_pt;
+  para.heightPt = height_pt;
+  para.lineCount = count;
+  para.lines = lines;
+  para.colors = colors;
+  para.colorCount = color_count;
+  domain.shapeTable[@(sid)] = para;
+  out_meta[0] = sid;
+  out_meta[1] = epoch;
+  out_meta[2] = (uint32_t)count;
+  out_meta[3] = 0U;
+  out_size[0] = width_pt;
+  out_size[1] = height_pt;
+  return sid;
+}
+
+// The lines of `reuse` under new colors. Returns 0 when that shape is gone, and the caller shapes.
+static uint32_t nb_recolor_shape(
+    NbResourceDomain *domain,
+    uint32_t reuse,
+    int32_t len,
+    const uint32_t *words,
+    int32_t word_count,
+    uint32_t *out_meta,
+    float *out_size) {
+  int32_t color_count = 0;
+  NbHostColorRange *colors = nb_copy_run_colors(words, word_count, len, &color_count);
+  os_unfair_lock_lock(&domain->_lock);
+  NbHostShapedParagraph *old = domain.shapeTable[@(reuse)];
+  uint32_t sid = 0;
+  NbHostShapedLine *lines = NULL;
+  if (old != nil && old.fontEpoch == domain.fontEpoch && old.lineCount > 0) {
+    lines = (NbHostShapedLine *)malloc((size_t)old.lineCount * sizeof(NbHostShapedLine));
+  }
+  if (lines != NULL) {
+    memcpy(lines, old.lines, (size_t)old.lineCount * sizeof(NbHostShapedLine));
+    for (int32_t i = 0; i < old.lineCount; i++) {
+      if (lines[i].ct_line != NULL) {
+        CFRetain(lines[i].ct_line);
+      }
+    }
+    sid = nb_adopt_paragraph_locked(
+        domain, lines, old.lineCount, colors, color_count, old.widthPt, old.heightPt, out_meta,
+        out_size);
+  } else {
+    free(colors);
+  }
+  os_unfair_lock_unlock(&domain->_lock);
+  return sid;
+}
+
+// `words` is NULL for a paragraph in the plain interface font.
 static uint32_t nb_shape_paragraph_impl(
     int64_t app_handle,
     const uint16_t *utf16,
     int32_t utf16_len,
     float font_size_pt,
     float max_w_pt,
-    BOOL code,
-    const uint32_t *spans,
-    int32_t span_count,
+    const uint32_t *words,
+    int32_t word_count,
+    uint32_t reuse,
     uint32_t *out_meta,
     float *out_size) {
   if (out_meta == NULL || out_size == NULL) {
@@ -943,16 +1218,26 @@ static uint32_t nb_shape_paragraph_impl(
     uint64_t shape_cpu_t0_ns = nb_host_thread_cpu_ns();
     uint64_t shape_wall_t0_ns = nb_host_now_ns();
     float size_pt = (isfinite(font_size_pt) && font_size_pt > 0.0f) ? font_size_pt : 14.0f;
-    if (size_pt > 2048.0f) {
-      size_pt = 2048.0f;
-    }
-    BOOL constrained = isfinite(max_w_pt) && max_w_pt >= 0.0f;
-    double suggest_w = constrained ? ((max_w_pt > 0.0f) ? (double)max_w_pt : 1.0e-3) : 1.0e7;
+    size_pt = nb_clamped_size_pt(size_pt);
     int32_t len = (utf16 != NULL && utf16_len > 0) ? utf16_len : 0;
+    if (words == NULL || word_count < 2) {
+      words = NULL;
+      word_count = 0;
+    } else if (reuse != 0U) {
+      uint32_t shared = nb_recolor_shape(domain, reuse, len, words, word_count, out_meta, out_size);
+      if (shared != 0U) {
+        return shared;
+      }
+    }
+    uint32_t style = words != NULL ? words[0] : 0U;
+    uint32_t face = style & NB_FACE_MASK;
+    BOOL ellipsis = (style & NB_STYLE_ELLIPSIS) != 0U;
+    int64_t max_lines = (words != NULL && words[1] != 0U) ? (int64_t)words[1] : INT64_MAX;
+    BOOL bounded = isfinite(max_w_pt) && max_w_pt >= 0.0f;
+    BOOL constrained = bounded && (style & NB_STYLE_NOWRAP) == 0U;
+    double suggest_w = constrained ? ((max_w_pt > 0.0f) ? (double)max_w_pt : 1.0e-3) : 1.0e7;
 
-    CTFontRef base_font =
-        code ? nb_create_code_font((CGFloat)size_pt)
-             : CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, (CGFloat)size_pt, NULL);
+    CTFontRef base_font = nb_create_face_font(face, (CGFloat)size_pt);
     if (base_font == NULL) {
       return 0;
     }
@@ -985,25 +1270,7 @@ static uint32_t nb_shape_paragraph_impl(
       };
       NSMutableAttributedString *attr_str =
           [[NSMutableAttributedString alloc] initWithString:str attributes:attrs];
-      if (code && spans != NULL) {
-        for (int32_t si = 0; si < span_count; si++) {
-          int64_t s = (int64_t)(int32_t)spans[si * 3];
-          int64_t e = (int64_t)(int32_t)spans[si * 3 + 1];
-          // Out-of-range ranges would raise NSRangeException, so clamp before applying.
-          if (s < 0) {
-            s = 0;
-          }
-          if (e > len) {
-            e = len;
-          }
-          if (s >= e) {
-            continue;
-          }
-          [attr_str addAttribute:(__bridge NSString *)NB_CODE_COLOR_ATTR
-                           value:@(spans[si * 3 + 2])
-                           range:NSMakeRange((NSUInteger)s, (NSUInteger)(e - s))];
-        }
-      }
+      nb_apply_run_fonts(attr_str, size_pt, face, words, word_count);
       CTTypesetterRef ts = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attr_str);
       if (ts == NULL) {
         nb_free_shaped_lines(lines, count);
@@ -1012,12 +1279,14 @@ static uint32_t nb_shape_paragraph_impl(
       }
 
       CFIndex start = 0;
-      while (ok && start < (CFIndex)len) {
+      while (ok && start < (CFIndex)len && count < max_lines) {
         CFIndex hard_end = start;
         while (hard_end < (CFIndex)len && utf16[hard_end] != 0x000A) {
           hard_end++;
         }
-        if (hard_end == start) {
+        // Text after this hard line that no line would show, were it the last one allowed.
+        BOOL more = hard_end + 1 < (CFIndex)len;
+        if (hard_end == start && !(ellipsis && more && count + 1 == max_lines)) {
           NbHostShapedLine blank_ln = {
               (int32_t)start, 0, 0.0f, default_asc, default_desc, default_lead,
               total_h + default_asc, 0.0f, 0.0f, 0.0f, 0.0f, NULL};
@@ -1031,7 +1300,9 @@ static uint32_t nb_shape_paragraph_impl(
         }
 
         CFIndex seg_pos = start;
-        while (ok && seg_pos < hard_end) {
+        // `do`, because an empty last line still shows the `…` of the text it hides.
+        do {
+          BOOL last = count + 1 == max_lines;
           CFIndex take = hard_end - seg_pos;
           CFIndex suggested = CTTypesetterSuggestLineBreak(ts, seg_pos, suggest_w);
           if (suggested <= 0) {
@@ -1046,7 +1317,27 @@ static uint32_t nb_shape_paragraph_impl(
           if (suggested < take) {
             take = suggested;
           }
-          CTLineRef ct_line = CTTypesetterCreateLine(ts, CFRangeMake(seg_pos, take));
+          CTLineRef ct_line = NULL;
+          BOOL cut = ellipsis && last && (take < hard_end - seg_pos || more);
+          if (!cut) {
+            ct_line = CTTypesetterCreateLine(ts, CFRangeMake(seg_pos, take));
+            cut = ellipsis && bounded && !constrained && ct_line != NULL &&
+                  CTLineGetTypographicBounds(ct_line, NULL, NULL, NULL) -
+                          CTLineGetTrailingWhitespaceWidth(ct_line) > (double)max_w_pt;
+          }
+          if (cut) {
+            if (ct_line != NULL) {
+              CFRelease(ct_line);
+            }
+            CFIndex cut_at = seg_pos;
+            ct_line = nb_create_cut_line(
+                attr_str, ts, seg_pos, hard_end, bounded, (double)max_w_pt, &cut_at);
+            if (ct_line == NULL) {
+              ok = NO;
+              break;
+            }
+            take = cut_at - seg_pos;
+          }
           CGFloat asc = 0.0, desc = 0.0, lead = 0.0;
           double w = (ct_line != NULL)
                          ? CTLineGetTypographicBounds(ct_line, &asc, &desc, &lead)
@@ -1083,8 +1374,11 @@ static uint32_t nb_shape_paragraph_impl(
             max_line_w = line_w;
           }
           total_h += line_asc + line_desc + line_lead;
+          if (cut || last) {
+            break;
+          }
           seg_pos += take;
-        }
+        } while (seg_pos < hard_end);
         start = (hard_end < (CFIndex)len) ? (hard_end + 1) : hard_end;
       }
 
@@ -1097,33 +1391,15 @@ static uint32_t nb_shape_paragraph_impl(
       return 0;
     }
 
+    int32_t color_count = 0;
+    NbHostColorRange *colors = nb_copy_run_colors(words, word_count, len, &color_count);
     os_unfair_lock_lock(&domain->_lock);
-    uint32_t sid = 0;
-    for (uint32_t tries = 0; tries < 64; tries++) {
-      uint32_t cand = domain.nextShapeId++;
-      if (cand == 0) {
-        cand = domain.nextShapeId++;
-      }
-      if (domain.shapeTable[@(cand)] == nil) {
-        sid = cand;
-        break;
-      }
-    }
+    uint32_t sid = nb_adopt_paragraph_locked(
+        domain, lines, count, colors, color_count, max_line_w, total_h, out_meta, out_size);
     if (sid == 0) {
       os_unfair_lock_unlock(&domain->_lock);
-      nb_free_shaped_lines(lines, count);
       return 0;
     }
-    uint32_t epoch = domain.fontEpoch;
-    NbHostShapedParagraph *para = [[NbHostShapedParagraph alloc] init];
-    para.shapeId = sid;
-    para.fontEpoch = epoch;
-    para.widthPt = max_line_w;
-    para.heightPt = total_h;
-    para.lineCount = count;
-    para.lines = lines;
-    para.spanColors = code && span_count > 0;
-    domain.shapeTable[@(sid)] = para;
     uint64_t shape_cpu_t1_ns = nb_host_thread_cpu_ns();
     uint64_t shape_wall_t1_ns = nb_host_now_ns();
     domain.shapeCalls += 1ULL;
@@ -1134,13 +1410,6 @@ static uint32_t nb_shape_paragraph_impl(
       domain.shapeWallNs += (shape_wall_t1_ns - shape_wall_t0_ns);
     }
     os_unfair_lock_unlock(&domain->_lock);
-
-    out_meta[0] = sid;
-    out_meta[1] = epoch;
-    out_meta[2] = (uint32_t)count;
-    out_meta[3] = 0U;
-    out_size[0] = max_line_w;
-    out_size[1] = total_h;
     return sid;
   }
 }
@@ -1154,22 +1423,113 @@ uint32_t nb_host_shape_paragraph(
     uint32_t *out_meta,
     float *out_size) {
   return nb_shape_paragraph_impl(
-      app_handle, utf16, utf16_len, font_size_pt, max_w_pt, NO, NULL, 0, out_meta, out_size);
+      app_handle, utf16, utf16_len, font_size_pt, max_w_pt, NULL, 0, 0, out_meta, out_size);
 }
 
-uint32_t nb_host_shape_code(
+uint32_t nb_host_shape_styled(
     int64_t app_handle,
     const uint16_t *utf16,
     int32_t utf16_len,
     float font_size_pt,
     float max_w_pt,
-    const uint32_t *spans,
-    int32_t span_count,
+    const uint32_t *words,
+    int32_t word_count,
+    uint32_t reuse_shape,
     uint32_t *out_meta,
     float *out_size) {
   return nb_shape_paragraph_impl(
-      app_handle, utf16, utf16_len, font_size_pt, max_w_pt, YES, spans,
-      (spans != NULL && span_count > 0) ? span_count : 0, out_meta, out_size);
+      app_handle, utf16, utf16_len, font_size_pt, max_w_pt, words, word_count, reuse_shape,
+      out_meta, out_size);
+}
+
+int32_t nb_host_shape_line_spans(
+    int64_t app_handle,
+    uint32_t shape_id,
+    int32_t line_idx,
+    int32_t start,
+    int32_t end,
+    float *out_spans,
+    int32_t capacity) {
+  if (shape_id == 0 || out_spans == NULL || capacity < 0) {
+    return -1;
+  }
+  @autoreleasepool {
+    NbResourceDomain *domain = nb_resolve_domain(app_handle);
+    if (domain == nil) {
+      return -1;
+    }
+    os_unfair_lock_lock(&domain->_lock);
+    NbHostShapedParagraph *para = domain.shapeTable[@(shape_id)];
+    if (para == nil || para.fontEpoch != domain.fontEpoch ||
+        line_idx < 0 || line_idx >= para.lineCount) {
+      os_unfair_lock_unlock(&domain->_lock);
+      return -1;
+    }
+    const NbHostShapedLine *ln = &para.lines[line_idx];
+    CFIndex lo = MAX(start, ln->utf16_start);
+    CFIndex hi = MIN(end, ln->utf16_start + ln->utf16_len);
+    CTLineRef ct_line = ln->ct_line != NULL ? (CTLineRef)CFRetain(ln->ct_line) : NULL;
+    os_unfair_lock_unlock(&domain->_lock);
+    if (ct_line == NULL) {
+      return 0;
+    }
+
+    int32_t count = 0;
+    double open_left = 0.0;
+    double open_right = 0.0;
+    BOOL open = NO;
+    CFArrayRef runs = CTLineGetGlyphRuns(ct_line);
+    CFIndex run_count = runs != NULL ? CFArrayGetCount(runs) : 0;
+    for (CFIndex r = 0; r <= run_count; r++) {
+      double left = 0.0;
+      double right = 0.0;
+      if (r < run_count) {
+        CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
+        CFRange range = CTRunGetStringRange(run);
+        CFIndex a = MAX(lo, range.location);
+        CFIndex b = MIN(hi, range.location + range.length);
+        if (a >= b || CTRunGetGlyphCount(run) <= 0) {
+          continue;
+        }
+        // The edges of a run come from the run: at a direction change an offset has two positions.
+        CGPoint origin = CGPointZero;
+        CTRunGetPositions(run, CFRangeMake(0, 1), &origin);
+        double run_left = origin.x;
+        double run_right =
+            run_left + CTRunGetTypographicBounds(run, CFRangeMake(0, 0), NULL, NULL, NULL);
+        BOOL rtl = (CTRunGetStatus(run) & kCTRunStatusRightToLeft) != 0;
+        double at_a = rtl ? run_right : run_left;
+        double at_b = rtl ? run_left : run_right;
+        if (a > range.location) {
+          at_a = CTLineGetOffsetForStringIndex(ct_line, a, NULL);
+        }
+        if (b < range.location + range.length) {
+          at_b = CTLineGetOffsetForStringIndex(ct_line, b, NULL);
+        }
+        left = MIN(at_a, at_b);
+        right = MAX(at_a, at_b);
+        if (!(right > left)) {
+          continue;
+        }
+        if (open && fabs(left - open_right) < 0.01) {
+          open_right = right;
+          continue;
+        }
+      }
+      if (open) {
+        if (count < capacity) {
+          out_spans[count * 2] = (float)open_left;
+          out_spans[count * 2 + 1] = (float)open_right;
+        }
+        count++;
+      }
+      open = YES;
+      open_left = left;
+      open_right = right;
+    }
+    CFRelease(ct_line);
+    return count;
+  }
 }
 
 int32_t nb_host_shape_read_lines(

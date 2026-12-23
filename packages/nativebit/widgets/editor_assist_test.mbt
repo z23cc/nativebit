@@ -144,10 +144,11 @@ test "diagnostics survive caret movement, wrap and decorate only their ranges" {
   assist_caret(f, ed, 6)
   assert_true(assist.diagnostic_at_caret() is None)
   let color = @nb.Color::rgb(1, 2, 3)
-  let spans = assist.decorate([{ start: 0, end: 9, color, }])
-  assert_eq(spans.map(s => (s.start, s.end)), [(0, 3), (3, 6), (6, 7), (7, 9)])
-  assert_true(spans[0].color == color && spans[2].color == color)
-  assert_true(spans[1].color != color && spans[3].color != color)
+  let runs = assist.decorate([@engine.TextRun::new(0, 9, color~)])
+  assert_eq(runs.map(s => (s.start, s.end)), [(0, 3), (3, 6), (6, 7), (7, 9)])
+  let colors = runs.map(s => s.color())
+  assert_true(colors[0] == Some(color) && colors[2] == Some(color))
+  assert_true(colors[1] != Some(color) && colors[3] != Some(color))
 }
 
 ///|

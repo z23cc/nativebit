@@ -3,7 +3,9 @@ import { packBytesU16 } from "./nb_wire.mjs";
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 const fallbackFamily = "system-ui, sans-serif";
-const rtlScript = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
+const rtlLetter = "[\\p{Script=Arabic}\\p{Script=Hebrew}\\p{Script=Syriac}\\p{Script=Thaana}\\p{Script=Nko}\\p{Script=Adlam}]";
+const rtlScript = new RegExp(rtlLetter, "u");
+const strongText = new RegExp(`(?:${rtlLetter}\\p{M}*)+|(?:(?!${rtlLetter})\\p{L}\\p{M}*)+|\\p{N}+(?:[.,:/]\\p{N}+)*`, "gu");
 
 function textDirection(text) {
   const firstLetter = text.match(/\p{Letter}/u)?.[0];
@@ -18,61 +20,89 @@ export function makeCanvas(width, height) {
   return canvas;
 }
 
-export function configureText(ctx, size, family, direction) {
-  ctx.font = `${size}px ${family}`;
+export function configureText(ctx, size, { style, family }, direction) {
+  ctx.font = `${style}${size}px ${family}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   ctx.direction = direction;
 }
 
-function* wrap(text, maxWidth, ctx) {
-  if (!(maxWidth > 0) || ctx.measureText(text).width <= maxWidth) {
-    yield text;
+// The largest index in [lo, last] that `fits`. `lo` does.
+function longest(lo, last, fits) {
+  let step = 1;
+  let hi = Math.min(last, lo + step);
+  while (hi < last && fits(hi)) {
+    lo = hi;
+    step *= 2;
+    hi = Math.min(last, lo + step);
+  }
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(mid)) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+function clusterEdges(text) {
+  const edges = [...graphemes.segment(text)].map(part => part.index);
+  edges.push(text.length);
+  return edges;
+}
+
+// Yields where each soft line of `text` ends.
+function* wrap(text, maxWidth, measure) {
+  if (!(maxWidth > 0) || measure(0, text.length) <= maxWidth) {
+    yield text.length;
     return;
   }
-  const boundaries = [...graphemes.segment(text)].map(part => part.index);
-  boundaries.push(text.length);
+  const edges = clusterEdges(text);
   const wordEnds = new Set();
   for (const { index, segment } of words.segment(text)) {
     wordEnds.add(index + segment.length);
   }
-
-  for (let first = 0; first < boundaries.length - 1;) {
-    const last = boundaries.length - 1;
-    const start = boundaries[first];
-    const fits = end => ctx.measureText(text.slice(start, boundaries[end])).width <= maxWidth;
-    let lo = first + 1;
-    let hi = Math.min(last, lo + 1);
-    while (hi < last && fits(hi)) {
-      lo = hi;
-      hi = Math.min(last, first + 2 * (hi - first));
-    }
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      if (fits(mid)) lo = mid;
-      else hi = mid - 1;
-    }
-    let end = lo;
+  const last = edges.length - 1;
+  for (let first = 0; first < last;) {
+    let end = longest(first + 1, last, i => measure(edges[first], edges[i]) <= maxWidth);
     if (end < last) {
       for (let i = end; i > first; --i) {
-        if (wordEnds.has(boundaries[i])) {
+        if (wordEnds.has(edges[i])) {
           end = i;
           break;
         }
       }
     }
-    yield text.slice(start, boundaries[end]);
+    yield edges[end];
     first = end;
   }
 }
 
-function unpackSpans(packed) {
-  const spans = [];
-  const u32 = i => (packed.charCodeAt(i) | (packed.charCodeAt(i + 1) << 16)) >>> 0;
-  for (let i = 0; i + 6 <= packed.length; i += 6) {
-    spans.push({ start: u32(i), end: u32(i + 2), color: u32(i + 4) });
+// Canvas gives prefix widths but no visual runs, so styled lines are drawn in pieces of one
+// direction. Returns [end, level] stretches: odd levels run right to left, as in UAX #9. Explicit
+// embeddings are left to the canvas.
+function directionLevels(text, start, direction) {
+  const base = direction === "rtl" ? 1 : 0;
+  const levels = [];
+  let from = 0;
+  const push = (to, level) => {
+    if (to === from) return;
+    from = to;
+    if (levels.at(-1)?.[1] === level) levels.pop();
+    levels.push([start + to, level]);
+  };
+  if (rtlScript.test(text) && !/\p{Bidi_Control}/u.test(text)) {
+    let last = base;
+    for (const { index, 0: part } of text.matchAll(strongText)) {
+      const digits = /^\p{N}/u.test(part);
+      const next = digits ? last : Number(rtlScript.test(part));
+      const own = next || base * 2;
+      push(index, next === last ? own : base);
+      push(index + part.length, digits && (last || base) ? 2 : own);
+      last = next;
+    }
   }
-  return spans;
+  push(text.length, base);
+  return levels;
 }
 
 // Sorted color and caret boundaries can share the same block convention.
@@ -92,18 +122,14 @@ function codeAdvance(ctx, line, segments) {
   };
 }
 
-function linePaintRanges(ctx, line, spans, first) {
-  const { text, start, width, direction } = line;
+function piecePaintRanges(ctx, piece, colors, first) {
+  const { text, start, width, direction } = piece;
   const end = start + text.length;
-  if (spans[first].start >= end || width <= 0) return [];
-  const rtl = direction === "rtl";
-  // Canvas gives us prefix widths but no visual runs for mixed-direction text.
-  if (/\p{Bidi_Control}/u.test(text) || (rtl
-    ? /\p{Number}/u.test(text) || text.match(/\p{Letter}/gu)?.some(letter => !rtlScript.test(letter))
-    : rtlScript.test(text))) return [];
+  if (colors[first].start >= end || width <= 0 || /\p{Bidi_Control}/u.test(text)) return [];
 
+  configureText(ctx, piece.size, piece, direction);
   const segments = graphemes.segment(text);
-  const advance = codeAdvance(ctx, line, segments);
+  const advance = codeAdvance(ctx, piece, segments);
   const fractionAt = offset => {
     if (offset <= start) return 0;
     if (offset >= end) return 1;
@@ -111,17 +137,39 @@ function linePaintRanges(ctx, line, spans, first) {
     const { index, segment } = segments.containing(offset - start - 1);
     return advance(index + segment.length) / width;
   };
+  const rtl = direction === "rtl";
   const ranges = [];
   let previous = 0;
-  for (let i = first; i < spans.length && spans[i].start < end; ++i) {
-    const span = spans[i];
-    const from = Math.max(previous, fractionAt(span.start));
-    const to = fractionAt(span.end);
+  for (let i = first; i < colors.length && colors[i].start < end; ++i) {
+    const { color } = colors[i];
+    const from = Math.max(previous, fractionAt(colors[i].start));
+    const to = fractionAt(colors[i].end);
     if (to <= from) continue;
-    ranges.push(Object.freeze(rtl ? [1 - to, 1 - from, span.color] : [from, to, span.color]));
+    ranges.push(rtl ? [1 - to, 1 - from, color] : [from, to, color]);
     previous = to;
   }
   return rtl ? ranges.reverse() : ranges;
+}
+
+function paintRanges(ctx, lines, colors) {
+  const ranges = new Map();
+  let first = 0;
+  for (const { pieces } of lines) {
+    for (const piece of pieces) {
+      // The "…" of a cut line has no text of its own and takes the last color before it.
+      const at = piece.length ? piece.start : piece.start - 1;
+      while (colors[first]?.end <= at) ++first;
+      if (first === colors.length) return ranges;
+      const own = piece.length ? piecePaintRanges(ctx, piece, colors, first)
+        : colors[first].start <= at ? [[0, 1, colors[first].color]] : [];
+      if (own.length) ranges.set(piece, own);
+    }
+  }
+  return ranges;
+}
+
+function packFloats(values) {
+  return packBytesU16(new Uint8Array(Float32Array.from(values).buffer));
 }
 
 function packMetrics(width, height, lines) {
@@ -132,7 +180,7 @@ function packMetrics(width, height, lines) {
   let offset = 12;
   for (const line of lines) {
     view.setInt32(offset, line.start, true);
-    view.setInt32(offset + 4, line.text.length, true);
+    view.setInt32(offset + 4, line.length, true);
     offset += 8;
     for (const value of [line.width, line.ascent, line.descent, line.leading, line.baseline,
       line.left, line.top, line.right, line.bottom]) {
@@ -148,8 +196,7 @@ export function createShaper() {
   const shapes = new Map();
   const released = new Set();
   const families = new Map();
-  const carets = new WeakMap();
-  const glyphs = new WeakMap();
+  const cells = new WeakMap();
   let accepted = new Set();
   let nextId = 1;
   let latestEpoch = 0;
@@ -163,8 +210,7 @@ export function createShaper() {
     families.set(key, family);
   }
 
-  function shape_paragraph(text, size, maxWidth, epoch) {
-    epoch >>>= 0;
+  function familyAt(epoch) {
     let nearestEpoch = -1;
     let family = fallbackFamily;
     for (const [key, value] of families) {
@@ -173,131 +219,238 @@ export function createShaper() {
         family = `${JSON.stringify(value)}, ${fallbackFamily}`;
       }
     }
-    return shapeParagraph(text, size, maxWidth, epoch, family, []);
+    return family;
   }
 
-  function shape_code(text, size, maxWidth, epoch, packedSpans) {
-    return shapeParagraph(text, size, maxWidth, epoch >>> 0, "monospace", unpackSpans(packedSpans));
-  }
-
-  function shapeParagraph(text, size, maxWidth, epoch, family, spans) {
+  // `style` holds the words of `StyledText::packed`. Plain paragraphs leave it out.
+  function shape(text, size, maxWidth, epoch, style = "", reuse = 0) {
+    epoch >>>= 0;
     if (!Number.isFinite(size) || size <= 0 || nextId > 0xffffffff) return 0;
     latestEpoch = Math.max(latestEpoch, epoch);
+    const u32 = new Uint32Array(Uint16Array.from(style, (_, i) => style.charCodeAt(i)).buffer);
+    const f32 = new Float32Array(u32.buffer);
+    const colors = [];
+    const fonts = [];
+    for (let i = 2; i < u32.length; i += 5) {
+      const [start, end, face] = u32.subarray(i);
+      if (face & 16) colors.push({ start, end, color: u32[i + 4] });
+      if ((face & 15) !== (u32[0] & 15) || f32[i + 3] !== 1) {
+        fonts.push({ start, end, face: `${face & 15}:${f32[i + 3]}` });
+      }
+    }
+    const old = get(reuse);
+    const { lines, metrics } = old?.styled && old.epoch === epoch ? old
+      : layout(text, size, maxWidth, epoch, u32, fonts);
+    const id = nextId++;
+    shapes.set(id, Object.freeze({ epoch, lines, metrics, styled: style !== "",
+      ranges: paintRanges(ctx, lines, colors) }));
+    return id;
+  }
+
+  function layout(text, size, maxWidth, epoch, [flags = 0, limit = 0], fonts) {
+    const ui = familyAt(epoch);
+    const faces = new Map();
+    const faceOf = key => {
+      let face = faces.get(key);
+      if (!face) {
+        const [bits, scale] = key.split(":").map(Number);
+        const weight = bits & 3;
+        face = { size: size * scale, family: bits & 8 ? "monospace" : ui,
+          style: `${bits & 4 ? "italic " : ""}${weight ? `${400 + weight * 100} ` : ""}` };
+        faces.set(key, face);
+      }
+      return face;
+    };
+    const base = `${flags & 15}:1`;
+    const ellipsis = flags & 32;
     const lines = [];
-    let firstSpan = 0;
     let start = 0;
     let height = 0;
     let width = 0;
+    let firstFont = 0;
     for (const hardLine of text.split("\n")) {
+      const hardEnd = start + hardLine.length;
       const direction = textDirection(hardLine);
-      configureText(ctx, size, family, direction);
-      for (const line of wrap(hardLine, maxWidth, ctx)) {
-        const m = ctx.measureText(line);
-        const ascent = m.fontBoundingBoxAscent ?? size * 0.8;
-        const descent = m.fontBoundingBoxDescent ?? size * 0.2;
-        const leading = 0;
-        const baseline = height + ascent;
-        const metrics = { text: line, start, direction, width: m.width,
-          ascent, descent, leading, baseline,
+      const levels = flags || limit || fonts.length ? directionLevels(hardLine, start, direction)
+        : [[hardEnd, Number(direction === "rtl")]];
+      while (fonts[firstFont]?.end <= start) ++firstFont;
+
+      const split = (from, to) => {
+        const pieces = [];
+        let font = firstFont;
+        let level = 0;
+        do {
+          while (fonts[font]?.end <= from) ++font;
+          while (levels[level]?.[0] <= from) ++level;
+          const run = fonts[font];
+          const inside = run?.start <= from;
+          const face = faceOf(inside ? run.face : base);
+          const next = Math.min(to, (inside ? run.end : run?.start) ?? to, levels[level]?.[0] ?? to);
+          const last = pieces.at(-1);
+          const order = levels[level]?.[1] ?? Number(direction === "rtl");
+          if (last?.face === face && last.level === order) last.end = next;
+          else pieces.push({ start: from, end: next, face, level: order });
+          from = next;
+        } while (from < to);
+        return pieces;
+      };
+      const measured = ({ start, end, face, level }, content = text.slice(start, end)) => {
+        const direction = level & 1 ? "rtl" : "ltr";
+        configureText(ctx, face.size, face, direction);
+        const m = ctx.measureText(content);
+        return { ...face, text: content, start, length: end - start, direction, level, x: 0,
+          width: m.width, ascent: m.fontBoundingBoxAscent ?? face.size * 0.8,
+          descent: m.fontBoundingBoxDescent ?? face.size * 0.2,
           left: -m.actualBoundingBoxLeft, top: -m.actualBoundingBoxAscent,
           right: m.actualBoundingBoxRight, bottom: m.actualBoundingBoxDescent };
-        while (spans[firstSpan]?.end <= start) ++firstSpan;
-        if (firstSpan < spans.length) {
-          const ranges = linePaintRanges(ctx, metrics, spans, firstSpan);
-          if (ranges.length) metrics.paintRanges = Object.freeze(ranges);
+      };
+      const piecesOf = (from, to, cut) => {
+        const parts = split(from, to);
+        const pieces = parts.map(part => measured(part));
+        if (cut) {
+          pieces.push(measured({ ...parts.at(-1), start: to, end: to,
+            level: Number(direction === "rtl") }, "…"));
         }
-        lines.push(Object.freeze(metrics));
-        width = Math.max(width, m.width);
-        height += ascent + descent + leading;
-        start += line.length;
-      }
-      start++;
-    }
+        return pieces;
+      };
+      const measure = (from, to, cut) =>
+        piecesOf(start + from, start + to, cut).reduce((sum, piece) => sum + piece.width, 0);
 
-    const id = nextId++;
-    shapes.set(id, Object.freeze({ epoch, size, family, lines: Object.freeze(lines),
-      metrics: packMetrics(width, height, lines) }));
-    return id;
+      let from = 0;
+      for (let to of wrap(hardLine, flags & 16 ? -1 : maxWidth, measure)) {
+        const last = lines.length + 1 === limit;
+        const cut = ellipsis && ((last && (to < hardLine.length || hardEnd + 1 < text.length)) ||
+          (flags & 16 && maxWidth >= 0 && measure(0, hardLine.trimEnd().length) > maxWidth));
+        if (cut) {
+          const edges = clusterEdges(hardLine.slice(from));
+          let end = maxWidth >= 0
+            ? longest(0, edges.length - 1, i => measure(from, from + edges[i], true) <= maxWidth)
+            : edges.length - 1;
+          while (end > 0 && /\s/u.test(hardLine[from + edges[end] - 1])) --end;
+          to = from + edges[end];
+        }
+        const line = placed(piecesOf(start + from, start + to, cut), height);
+        lines.push(Object.freeze({ start: start + from, length: to - from, ...line }));
+        width = Math.max(width, line.width);
+        height += line.ascent + line.descent + line.leading;
+        from = to;
+        if (last) break;
+      }
+      if (lines.length === limit) break;
+      start = hardEnd + 1;
+    }
+    return { lines: Object.freeze(lines), metrics: packMetrics(width, height, lines) };
+  }
+
+  // Puts the pieces of a line in visual order on one baseline.
+  function placed(pieces, y) {
+    const order = [...pieces];
+    for (let level = 2; level > 0; --level) {
+      for (let i = 0; i < order.length; ++i) {
+        const from = i;
+        while (order[i]?.level >= level) ++i;
+        order.splice(from, i - from, ...order.slice(from, i).reverse());
+      }
+    }
+    let width = 0;
+    for (const piece of order) {
+      piece.x = width;
+      width += piece.width;
+    }
+    const most = pick => Math.max(...pieces.map(pick));
+    const ascent = most(p => p.ascent);
+    return { width, ascent, descent: most(p => p.descent), leading: 0, baseline: y + ascent,
+      left: -most(p => -p.x - p.left), top: -most(p => -p.top),
+      right: most(p => p.x + p.right), bottom: most(p => p.bottom), pieces };
   }
 
   function get(id) {
     return shapes.get(id >>> 0);
   }
 
-  function lineFor(id, index) {
-    const shape = get(id);
-    const line = shape?.lines[index];
-    return line ? { shape, line } : null;
-  }
-
   // Canvas exposes run widths but no glyph indices. Prefix advances approximate
-  // caret positions in ligatures and mixed-direction runs.
-  function caretStops(shape, line) {
-    let stops = carets.get(line);
-    if (stops) return stops;
-    configureText(ctx, shape.size, shape.family, line.direction);
-    const fromStart = x => line.direction === "rtl" ? line.width - x : x;
-    stops = [{ offset: 0, x: fromStart(0) }];
-    const segments = graphemes.segment(line.text);
-    const advance = shape.family === "monospace" ? codeAdvance(ctx, line, segments)
-      : offset => ctx.measureText(line.text.slice(0, offset)).width;
-    for (const { index, segment } of segments) {
-      const offset = index + segment.length;
-      stops.push({ offset, x: fromStart(advance(offset)) });
+  // caret positions in ligatures and in the mixed-direction lines of plain text.
+  function cellsOf(line) {
+    let out = cells.get(line);
+    if (out) return out;
+    out = [];
+    for (const piece of line.pieces) {
+      if (!piece.length) continue;
+      const { text, start, width, direction, x } = piece;
+      configureText(ctx, piece.size, piece, direction);
+      const segments = graphemes.segment(text);
+      const advance = piece.family === "monospace" ? codeAdvance(ctx, piece, segments)
+        : offset => ctx.measureText(text.slice(0, offset)).width;
+      const place = at => x + (direction === "rtl" ? width - at : at);
+      let from = place(0);
+      for (const { index, segment } of segments) {
+        const end = index + segment.length;
+        const to = place(advance(end));
+        out.push({ start: start + index, end: start + end, from, to, piece, segment });
+        from = to;
+      }
     }
-    carets.set(line, stops);
-    return stops;
+    cells.set(line, out);
+    return out;
   }
 
   function shape_caret_x(id, index, utf16) {
-    const record = lineFor(id, index);
-    if (!record) return NaN;
-    const { shape, line } = record;
-    const stops = caretStops(shape, line);
-    for (let i = 1; i < stops.length; ++i) {
-      if (utf16 < line.start + stops[i].offset) return stops[i - 1].x;
-    }
-    return stops.at(-1).x;
+    const line = get(id)?.lines[index];
+    if (!line) return NaN;
+    const all = cellsOf(line);
+    return all.find(cell => utf16 < cell.end)?.from ?? all.at(-1)?.to ?? 0;
   }
 
   function shape_utf16_for_x(id, index, x) {
-    const record = lineFor(id, index);
-    if (!record || !Number.isFinite(x)) return -1;
-    const { shape, line } = record;
-    const stops = caretStops(shape, line);
-    let nearest = stops[0];
-    for (const stop of stops) {
-      if (Math.abs(stop.x - x) < Math.abs(nearest.x - x)) nearest = stop;
+    const line = get(id)?.lines[index];
+    if (!line || !Number.isFinite(x)) return -1;
+    let offset = line.start;
+    let nearest = Infinity;
+    for (const cell of cellsOf(line)) {
+      for (const [at, edge] of [[cell.start, cell.from], [cell.end, cell.to]]) {
+        if (Math.abs(edge - x) < nearest) {
+          nearest = Math.abs(edge - x);
+          offset = at;
+        }
+      }
     }
-    return line.start + nearest.offset;
+    return offset;
   }
 
   function shape_glyph_utf16_for_x(id, index, x) {
-    const record = lineFor(id, index);
-    if (!record || !Number.isFinite(x)) return -1;
-    const { shape, line } = record;
-    if (x < line.left || x >= line.right) return -1;
-    let spans = glyphs.get(line);
-    if (!spans) {
-      const stops = caretStops(shape, line);
-      configureText(ctx, shape.size, shape.family, line.direction);
-      spans = [];
-      for (let i = 1; i < stops.length; ++i) {
-        const prev = stops[i - 1];
-        const next = stops[i];
-        const metric = ctx.measureText(line.text.slice(prev.offset, next.offset));
-        const origin = Math.min(prev.x, next.x);
-        spans.push({ offset: prev.offset, left: origin - metric.actualBoundingBoxLeft,
-          right: origin + metric.actualBoundingBoxRight, origin });
+    const line = get(id)?.lines[index];
+    if (!line || !Number.isFinite(x) || x < line.left || x >= line.right) return -1;
+    const all = cellsOf(line);
+    if (all.length && !all[0].ink) {
+      for (const cell of all) {
+        configureText(ctx, cell.piece.size, cell.piece, cell.piece.direction);
+        const metric = ctx.measureText(cell.segment);
+        const origin = Math.min(cell.from, cell.to);
+        cell.ink = { origin, left: origin - metric.actualBoundingBoxLeft,
+          right: origin + metric.actualBoundingBoxRight };
       }
-      glyphs.set(line, spans);
     }
     let hit;
-    for (const span of spans) {
-      if (x >= span.left && x < span.right &&
-          (!hit || Math.abs(span.origin - x) < Math.abs(hit.origin - x))) hit = span;
+    for (const cell of all) {
+      const { origin, left, right } = cell.ink;
+      if (x >= left && x < right &&
+          (!hit || Math.abs(origin - x) < Math.abs(hit.ink.origin - x))) hit = cell;
     }
-    return hit ? line.start + hit.offset : -1;
+    return hit ? hit.start : -1;
+  }
+
+  function shape_line_spans_u16(id, index, start, end) {
+    const line = get(id)?.lines[index];
+    const spans = [];
+    for (const { from, to } of (line ? cellsOf(line) : [])
+      .filter(cell => cell.end > start && cell.start < end)
+      .sort((a, b) => Math.min(a.from, a.to) - Math.min(b.from, b.to))) {
+      const left = Math.min(from, to);
+      const right = Math.max(from, to);
+      if (left <= spans.at(-1) + 0.01) spans[spans.length - 1] = Math.max(right, spans.at(-1));
+      else spans.push(left, right);
+    }
+    return packFloats(spans);
   }
 
   function release_shape(id, epoch) {
@@ -318,12 +471,13 @@ export function createShaper() {
 
   return {
     imports: {
-      shape_paragraph,
-      shape_code,
+      shape_paragraph: (text, size, maxWidth, epoch) => shape(text, size, maxWidth, epoch),
+      shape_styled: shape,
       shape_read_metrics_u16: id => get(id)?.metrics ?? "",
       shape_caret_x,
       shape_utf16_for_x,
       shape_glyph_utf16_for_x,
+      shape_line_spans_u16,
       release_shape,
     },
     setFontFamily,

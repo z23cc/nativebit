@@ -285,11 +285,26 @@ pub(all) struct TextStyle {
   font_size_pt : Float
   color : @nb.Color
   wrap : Bool
+  /// Weight, slant, family, alignment, line height and truncation: see `TextStyle::with_format`.
+  format : TextFormat
+}
+
+///|
+/// Do the two differ in more than their text color?
+fn TextStyle::lays_out_unlike(self : TextStyle, other : TextStyle) -> Bool {
+  !(self.font_size_pt == other.font_size_pt &&
+  self.wrap == other.wrap &&
+  self.format == other.format)
 }
 
 ///|
 pub fn TextStyle::default() -> TextStyle {
-  { font_size_pt: 14.0, color: @nb.Color::rgb(255, 255, 255), wrap: true, }
+  {
+    font_size_pt: 14.0,
+    color: @nb.Color::rgb(255, 255, 255),
+    wrap: true,
+    format: TextFormat::plain(),
+  }
 }
 
 ///|

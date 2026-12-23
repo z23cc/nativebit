@@ -19,7 +19,7 @@ priv struct WebPreviewState {
 let preview_state : WebPreviewState = {
   scene: @engine.Scene::new(),
   arena: @engine.FrameArena::new(),
-  shaper: @engine.DeterministicMetricsShaper::new(),
+  shaper: @engine.DeterministicMetricsShaper::plain(),
   queued: [],
   last_packet: FixedArray::make(0, b'\x00'),
   dark: true,

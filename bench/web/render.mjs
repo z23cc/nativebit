@@ -13,7 +13,8 @@ export async function checkRender(scale) {
   const renderer = createRenderer(canvas, shaper);
   const text = "中文排版测试中文排版测试\n\ne\u0301 👩‍💻\nשלום\n";
   const id = shaper.imports.shape_paragraph(text, 18, 96, 1);
-  const { lines } = shaper.get(id);
+  // A plain line is one piece, which holds its text and direction.
+  const lines = shaper.get(id).lines.map(line => ({ ...line.pieces[0], ...line }));
   const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   const boundaries = new Set(Array.from(segments.segment(text), part => part.index));
   boundaries.add(text.length);

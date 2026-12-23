@@ -148,6 +148,7 @@ fn tsx_field_text_style(
       layout: { ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
       paint: None,
       text: {
+        ..@engine.TextStyle::default(),
         font_size_pt: @workloads.InputSize,
         color: @common.field_color,
         wrap: multiline,
@@ -443,6 +444,7 @@ fn mount_signal_editor(
       @common.editor_text_key,
       buffer,
       style={
+        ..@engine.TextStyle::default(),
         font_size_pt: @workloads.InputSize,
         color: @common.field_color,
         wrap: multiline,

@@ -37,7 +37,11 @@ test "M1.1 host integration: AppContext lifecycle, Metal device, and engine lowe
     @engine.LayoutStyle::default(),
     None,
     "NativeBit Host Integration",
-    { font_size_pt: 20.0, color: @nb.Color::rgb(241, 245, 249), wrap: true, },
+    {
+      ..@engine.TextStyle::default(),
+      font_size_pt: 20.0,
+      color: @nb.Color::rgb(241, 245, 249),
+    },
     -1,
     -1,
   )
@@ -81,7 +85,11 @@ test "M1.1 host integration: AppContext lifecycle, Metal device, and engine lowe
       @engine.LayoutStyle::default(),
       None,
       "🚀",
-      { font_size_pt: 18.0, color: @nb.Color::rgb(255, 255, 255), wrap: true, },
+      {
+        ..@engine.TextStyle::default(),
+        font_size_pt: 18.0,
+        color: @nb.Color::rgb(255, 255, 255),
+      },
       -1,
       -1,
     )
@@ -99,7 +107,11 @@ test "M1.1 host integration: AppContext lifecycle, Metal device, and engine lowe
       @engine.LayoutStyle::default(),
       None,
       "Card #\{i + 1}",
-      { font_size_pt: 14.5, color: @nb.Color::rgb(241, 245, 249), wrap: true, },
+      {
+        ..@engine.TextStyle::default(),
+        font_size_pt: 14.5,
+        color: @nb.Color::rgb(241, 245, 249),
+      },
       -1,
       -1,
     )
@@ -206,12 +218,21 @@ test "M1.1 Metal 64B Quad cutout shadow: transparent/semi-transparent zero bleed
 }
 
 ///|
-test "macOS TextLayoutPort shapes monospace code with empty spans" {
+test "macOS TextLayoutPort shapes a monospace paragraph without runs" {
   let app = @macos_host.AppContext::new()
   defer app.destroy()
   let shaper = @macos_host.MacosTextShaper::new(app)
-  let narrow = @engine.TextLayoutPort::shape_code(shaper, "iiii", 20.0, -1.0, [])
-  let wide = @engine.TextLayoutPort::shape_code(shaper, "MMMM", 20.0, -1.0, [])
+  let style = { ..@engine.TextStyle::default(), font_size_pt: 20.0, }.with_format(
+    family=Mono,
+  )
+  let shape = (text : String) => {
+    @engine.TextLayoutPort::shape_styled(
+      shaper,
+      @engine.StyledText::new(text, style, -1.0),
+    )
+  }
+  let narrow = shape("iiii")
+  let wide = shape("MMMM")
   assert_true(narrow.shape_id != 0U)
   assert_true(wide.shape_id != 0U)
   assert_true(narrow.width_pt > 0.0)
@@ -251,7 +272,11 @@ test "M1.1 CoreText TextLayoutPort + Dual Atlas (R8 mono & BGRA8 Color Emoji) + 
     @engine.LayoutStyle::default(),
     None,
     "NativeBit 你好 🚀",
-    { font_size_pt: 28.0, color: @nb.Color::rgb(245, 245, 245), wrap: true, },
+    {
+      ..@engine.TextStyle::default(),
+      font_size_pt: 28.0,
+      color: @nb.Color::rgb(245, 245, 245),
+    },
     -1,
     -1,
   )
@@ -595,7 +620,7 @@ test "M1.1 regression: exact-scale glyph cache determinism and >1024px oversized
     { ..@engine.LayoutStyle::default(), margin_t: 120.0, },
     None,
     zalgo,
-    { font_size_pt: 32.0, color: fg, wrap: true, },
+    { ..@engine.TextStyle::default(), font_size_pt: 32.0, color: fg, },
     -1,
     -1,
   )
@@ -937,7 +962,11 @@ fn render_text_card_scene(
     @engine.LayoutStyle::default(),
     None,
     title,
-    { font_size_pt: 18.0, color: @nb.Color::rgb(241, 245, 249), wrap: true, },
+    {
+      ..@engine.TextStyle::default(),
+      font_size_pt: 18.0,
+      color: @nb.Color::rgb(241, 245, 249),
+    },
     -1,
     -1,
   )
@@ -947,7 +976,11 @@ fn render_text_card_scene(
     @engine.LayoutStyle::default(),
     None,
     body,
-    { font_size_pt: 14.0, color: @nb.Color::rgb(148, 163, 184), wrap: true, },
+    {
+      ..@engine.TextStyle::default(),
+      font_size_pt: 14.0,
+      color: @nb.Color::rgb(148, 163, 184),
+    },
     -1,
     -1,
   )
@@ -1310,7 +1343,7 @@ test "M1.1 Exit Gates 3 & 4: 5,001-node full pipeline regression and Light/Dark 
       @engine.LayoutStyle::default(),
       None,
       "原生自绘渲染",
-      { font_size_pt: 16.0, color: fg, wrap: true, },
+      { ..@engine.TextStyle::default(), font_size_pt: 16.0, color: fg, },
       -1,
       -1,
     )

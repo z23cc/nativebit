@@ -61,24 +61,12 @@ impl @engine.TextLayoutPort for EpochAuditShaper with fn shape_paragraph(
 }
 
 ///|
-impl @engine.TextLayoutPort for EpochAuditShaper with fn shape_code(
-  self,
-  text,
-  size,
-  width,
-  spans,
-) {
+impl @engine.TextLayoutPort for EpochAuditShaper with fn shape_styled(self, req) {
   self.shape_calls += 1
   if self.bump_every_shape || self.shape_calls == self.bump_on_call {
     self.inner.bump_font_epoch() |> ignore
   }
-  let sp = @engine.TextLayoutPort::shape_code(
-    self.inner,
-    text,
-    size,
-    width,
-    spans,
-  )
+  let sp = @engine.TextLayoutPort::shape_styled(self.inner, req)
   self.shape_epochs[sp.shape_id] = sp.font_epoch
   sp
 }

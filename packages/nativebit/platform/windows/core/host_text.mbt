@@ -11,6 +11,33 @@ extern "C" fn nb_host_shape_paragraph(
 ) -> UInt32 = "nb_host_shape_paragraph"
 
 ///|
+#borrow(text, words, out_meta, out_size)
+extern "C" fn nb_host_shape_styled(
+  app_handle : Int64,
+  text : String,
+  utf16_len : Int32,
+  font_size_pt : Float,
+  max_w_pt : Float,
+  words : FixedArray[UInt32],
+  word_count : Int32,
+  reuse_shape : UInt32,
+  out_meta : FixedArray[UInt32],
+  out_size : FixedArray[Float],
+) -> UInt32 = "nb_host_shape_styled"
+
+///|
+#borrow(out_spans)
+extern "C" fn nb_host_shape_line_spans(
+  app_handle : Int64,
+  shape_id : UInt32,
+  line_idx : Int32,
+  start : Int32,
+  end : Int32,
+  out_spans : FixedArray[Float],
+  capacity : Int32,
+) -> Int32 = "nb_host_shape_line_spans"
+
+///|
 #borrow(out_ints, out_floats)
 extern "C" fn nb_host_shape_read_lines(
   app_handle : Int64,
@@ -68,6 +95,7 @@ struct WinTextShaper {
   size_buf : FixedArray[Float]
   mut ints_buf : FixedArray[Int32]
   mut floats_buf : FixedArray[Float]
+  mut words_buf : FixedArray[UInt32]
   caret_x_buf : FixedArray[Float]
   utf16_idx_buf : FixedArray[Int32]
 }
@@ -82,6 +110,7 @@ pub fn WinTextShaper::new(app : AppContext) -> WinTextShaper {
     size_buf: FixedArray::make(2, 0.0),
     ints_buf: FixedArray::make(16, 0),
     floats_buf: FixedArray::make(72, 0.0),
+    words_buf: FixedArray::make(0, 0U),
     caret_x_buf: FixedArray::make(1, 0.0),
     utf16_idx_buf: FixedArray::make(1, 0),
   }
@@ -102,6 +131,7 @@ pub fn WinTextShaper::for_window(
     size_buf: FixedArray::make(2, 0.0),
     ints_buf: FixedArray::make(16, 0),
     floats_buf: FixedArray::make(72, 0.0),
+    words_buf: FixedArray::make(0, 0U),
     caret_x_buf: FixedArray::make(1, 0.0),
     utf16_idx_buf: FixedArray::make(1, 0),
   }
@@ -158,6 +188,80 @@ pub impl @engine.TextLayoutPort for WinTextShaper with fn shape_paragraph(
     self.meta_buf,
     self.size_buf,
   )
+  self.read_shaped(h, sid)
+}
+
+///|
+pub impl @engine.TextLayoutPort for WinTextShaper with fn shape_styled(
+  self,
+  req,
+) {
+  let h = self.target_handle()
+  if h == 0L {
+    return {
+      shape_id: 0U,
+      font_epoch: 0U,
+      width_pt: 0.0,
+      height_pt: 0.0,
+      lines: [],
+    }
+  }
+  let words = req.packed()
+  if self.words_buf.length() < words.length() {
+    self.words_buf = FixedArray::make(words.length(), 0U)
+  }
+  for i, word in words {
+    self.words_buf[i] = word
+  }
+  let sid = nb_host_shape_styled(
+    h,
+    req.text,
+    req.text.length(),
+    req.font_size_pt,
+    req.max_w_pt,
+    self.words_buf,
+    words.length(),
+    req.reuse,
+    self.meta_buf,
+    self.size_buf,
+  )
+  self.read_shaped(h, sid)
+}
+
+///|
+pub impl @engine.TextLayoutPort for WinTextShaper with fn line_spans(self, q) {
+  let h = self.target_handle()
+  if h == 0L || q.shape_id == 0U {
+    return []
+  }
+  let ask = () => {
+    nb_host_shape_line_spans(
+      h,
+      q.shape_id,
+      q.line,
+      q.start,
+      q.end,
+      self.floats_buf,
+      self.floats_buf.length() / 2,
+    )
+  }
+  let mut n = ask()
+  if n > self.floats_buf.length() / 2 {
+    self.floats_buf = FixedArray::make(n * 2, 0.0)
+    n = ask()
+  }
+  Array::makei(n.max(0), i => {
+    (self.floats_buf[i * 2], self.floats_buf[i * 2 + 1])
+  })
+}
+
+///|
+/// Collect the metadata and lines written by the last host shaping call.
+fn WinTextShaper::read_shaped(
+  self : WinTextShaper,
+  h : Int64,
+  sid : UInt32,
+) -> @engine.ShapedParagraph {
   let epoch = self.meta_buf[1]
   if sid != 0U && epoch != 0U {
     self.last_font_epoch = epoch
@@ -197,6 +301,8 @@ pub impl @engine.TextLayoutPort for WinTextShaper with fn shape_paragraph(
         ink_top_pt: self.floats_buf[foff + 6],
         ink_right_pt: self.floats_buf[foff + 7],
         ink_bottom_pt: self.floats_buf[foff + 8],
+        x_pt: 0.0,
+        y_pt: 0.0,
       })
     }
   }

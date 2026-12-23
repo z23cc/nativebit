@@ -327,10 +327,11 @@ fn terminal_panel(
     ui.next_key(),
     "",
     style={
+      ..@engine.TextStyle::default(),
       font_size_pt: 12.0,
       color: ui.palette.peek().text_primary,
       wrap: false,
-    },
+    }.with_format(family=Mono),
   )
   screen.append(lines) |> ignore
   lines.bind_text(() => {
@@ -349,7 +350,6 @@ fn terminal_panel(
     }
     out.to_string()
   })
-  lines.bind_code_spans(() => Some([]))
   ui.text_input(
     sc,
     panel,

@@ -72,7 +72,8 @@ function headlessImports() {
     shapes, presented, ax, ime, discarded, copied,
     set submit(value) { submit = value; },
     imports: {
-      shape_paragraph: shape, shape_code: shape,
+      shape_paragraph: shape, shape_styled: shape,
+      shape_line_spans_u16: () => "",
       shape_read_metrics_u16: id => shapes.get(id).metrics,
       shape_caret_x: (id, _, offset) => shapes.get(id).unit * offset,
       shape_utf16_for_x: (id, _, x) => Math.round(x / shapes.get(id).unit),

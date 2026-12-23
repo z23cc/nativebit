@@ -11,13 +11,13 @@ fn identifier_unit(c : UInt16) -> Bool {
 ///|
 priv struct HighlightLine {
   text : StringView
-  spans : Array[@engine.TextSpan]
+  spans : Array[@engine.TextRun]
 }
 
 ///|
 #derive(Eq)
 priv struct HighlightResult {
-  spans : Array[@engine.TextSpan]
+  spans : Array[@engine.TextRun]
   relexed_lines : Int32
 }
 
@@ -61,7 +61,7 @@ fn syntax_memo(
       }
     }
     let next : Array[HighlightLine] = Array(capacity=lines.length())
-    let spans : Array[@engine.TextSpan] = []
+    let spans : Array[@engine.TextRun] = []
     let mut offset = 0
     let mut relexed_lines = 0
     for i, text in lines {
@@ -76,11 +76,7 @@ fn syntax_memo(
       // Keep only views into the new document, even for reused lines.
       next.push({ text, spans: tokens, })
       for span in tokens {
-        spans.push({
-          ..span,
-          start: offset + span.start,
-          end: offset + span.end,
-        })
+        spans.push(span.with_range(offset + span.start, offset + span.end))
       }
       offset += text.length() + 1
     }
@@ -90,8 +86,8 @@ fn syntax_memo(
 }
 
 ///|
-fn highlight_line(text : StringView) -> Array[@engine.TextSpan] {
-  let spans : Array[@engine.TextSpan] = []
+fn highlight_line(text : StringView) -> Array[@engine.TextRun] {
+  let spans : Array[@engine.TextRun] = []
   let keyword = @nb.Color::rgb(194, 160, 249)
   let literal = @nb.Color::rgb(157, 219, 161)
   let comment = @nb.Color::rgb(145, 163, 181)
@@ -168,7 +164,7 @@ fn highlight_line(text : StringView) -> Array[@engine.TextSpan] {
       None
     }
     if color is Some(color) {
-      spans.push({ start, end, color, })
+      spans.push(@engine.TextRun::new(start, end, color~))
     }
     continue end
   }

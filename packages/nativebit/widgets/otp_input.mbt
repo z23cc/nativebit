@@ -200,6 +200,7 @@ pub fn Ui::otp_input(
   // The field lies under the cells: its own text is clear and tiny, and its margin takes back the
   // width it adds to the row.
   let clear : @engine.TextStyle = {
+    ..@engine.TextStyle::default(),
     font_size_pt: 1.0,
     color: @nb.Color::rgba(0, 0, 0, 0),
     wrap: false,

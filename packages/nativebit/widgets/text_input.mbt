@@ -105,6 +105,7 @@ fn Ui::text_input_with(
   let text_style = () => {
     let p = self.palette.get()
     let style : @engine.TextStyle = {
+      ..@engine.TextStyle::default(),
       font_size_pt: self.metrics.get().font_size_pt,
       color: if enabled() {
         p.text_primary
@@ -222,6 +223,7 @@ fn Ui::text_input_with(
         part_key(key, 0x58425554UL),
         "×",
         style={
+          ..@engine.TextStyle::default(),
           font_size_pt: self.metrics.peek().font_size_pt,
           color: self.palette.peek().text_muted,
           wrap: false,

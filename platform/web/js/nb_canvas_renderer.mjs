@@ -182,21 +182,24 @@ function drawQuad(ctx, q, patch) {
 
 // Use the same pixel footprint for damage and atlas blits. Oversize runs
 // bypass the atlas and can have browser-dependent ink outside that box.
-function lineBox(line, scale) {
-  const left = Math.floor(line.left * scale) - 2;
-  const top = Math.floor(line.top * scale) - 2;
-  return { left, top, w: Math.ceil(line.right * scale) + 2 - left,
-    h: Math.ceil(line.bottom * scale) + 2 - top };
-}
-
-function shapeBounds({ words, floats }, shape, scale) {
+function* inkPieces({ words, floats }, shape, scale) {
   const x = Math.round(floats[4]);
-  let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
   for (let i = words[2]; i < words[2] + words[3]; ++i) {
     const line = shape.lines[i];
-    if (!(line.right > line.left && line.bottom > line.top)) continue;
     const y = Math.round(floats[5] + line.baseline * scale);
-    const { left, top, w, h } = lineBox(line, scale);
+    for (const piece of line.pieces) {
+      if (!(piece.right > piece.left && piece.bottom > piece.top)) continue;
+      const left = Math.floor(piece.left * scale) - 2;
+      const top = Math.floor(piece.top * scale) - 2;
+      yield { piece, x: x + Math.round(piece.x * scale), y, left, top,
+        w: Math.ceil(piece.right * scale) + 2 - left, h: Math.ceil(piece.bottom * scale) + 2 - top };
+    }
+  }
+}
+
+function shapeBounds(command, shape, scale) {
+  let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+  for (const { x, y, left, top, w, h } of inkPieces(command, shape, scale)) {
     if (w + 2 > pageSize || h + 2 > pageSize) return null;
     l = Math.min(l, x + left);
     t = Math.min(t, y + top);
@@ -460,29 +463,26 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
   }
 
   function paintShape(command, scale) {
-    const { words, floats } = command;
+    const { words } = command;
     if (words[7] === 0) return;
     const shape = shaper.get(words[1]);
-    const size = shape.size * scale;
     const tint = words[6];
     const opacity = words[7] / 65535;
-    const x = Math.round(floats[4]);
-    for (let i = words[2]; i < words[2] + words[3]; ++i) {
-      const line = shape.lines[i];
-      if (!(line.right > line.left && line.bottom > line.top)) continue;
-      const y = Math.round(floats[5] + line.baseline * scale);
-      const { left, top, w, h } = lineBox(line, scale);
-      const run = JSON.stringify([shape.epoch, shape.family, size, line.direction, line.text]);
+    for (const { piece, x, y, left, top, w, h } of inkPieces(command, shape, scale)) {
+      const { text, style, family, direction } = piece;
+      const size = piece.size * scale;
+      const ranges = shape.ranges.get(piece);
+      const run = JSON.stringify([shape.epoch, style, family, size, direction, text]);
       const drawText = (target, px, py, color) => {
-        configureText(target, size, shape.family, line.direction);
+        configureText(target, size, piece, direction);
         target.fillStyle = color;
-        target.fillText(line.text, px, py);
+        target.fillText(text, px, py);
       };
 
-      if (line.paintRanges) {
-        const key = `code:${run}:${JSON.stringify(line.paintRanges)}:${tint}`;
+      if (ranges) {
+        const key = `code:${run}:${JSON.stringify(ranges)}:${tint}`;
         const drawCode = (target, px, py) =>
-          drawText(target, px, py, codeFill(target, px, line.width * scale, line.paintRanges, tint));
+          drawText(target, px, py, codeFill(target, px, piece.width * scale, ranges, tint));
         ctx.globalAlpha = opacity;
         const raster = colorAtlas.get(key) ?? colorAtlas.insert(key, w, h,
           (target, px, py) => drawCode(target, px - left, py - top));
@@ -492,7 +492,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       }
 
       let raster;
-      const hasEmoji = mayHaveColorEmoji.test(line.text);
+      const hasEmoji = mayHaveColorEmoji.test(text);
       if (hasEmoji) {
         const key = `emoji:${run}:${tint}`;
         ctx.globalAlpha = opacity;

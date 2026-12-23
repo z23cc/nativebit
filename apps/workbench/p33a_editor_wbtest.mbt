@@ -52,9 +52,9 @@ fn bench_editor(
       key,
       editor.buffer(),
       style={
+        ..@engine.TextStyle::default(),
         font_size_pt: size,
         color: @nb.Color::rgb(240, 244, 250),
-        wrap: true,
       },
       layout={
         ..@engine.LayoutStyle::default().with_w(Pt(field_w)).with_h(Pt(field_h)),

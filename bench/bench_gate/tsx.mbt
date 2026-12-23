@@ -141,6 +141,7 @@ fn tsx_field_text_style(
       layout: { ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
       paint: None,
       text: {
+        ..@engine.TextStyle::default(),
         font_size_pt: @workloads.InputSize,
         color: field_color,
         wrap: multiline,

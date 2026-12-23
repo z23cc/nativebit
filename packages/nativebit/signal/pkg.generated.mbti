@@ -305,7 +305,6 @@ pub fn[T] Memo::subscriber_count(Self[T]) -> Int32
 type NodeHandle
 pub fn NodeHandle::append(Self, Self) -> Bool
 pub fn NodeHandle::bind_action(Self, () -> (Int32, Int32)) -> Unit
-pub fn NodeHandle::bind_code_spans(Self, () -> Array[@engine.TextSpan]?) -> Unit
 pub fn NodeHandle::bind_control_flags(Self, () -> UInt32) -> Unit
 pub fn NodeHandle::bind_focus_scope(Self, () -> UInt32) -> Unit
 pub fn NodeHandle::bind_keymap(Self, () -> (Array[UInt32], Array[UInt32]), action? : (Int32, Int32)) -> Bool
@@ -313,6 +312,7 @@ pub fn NodeHandle::bind_layout(Self, () -> @engine.LayoutStyle) -> Unit
 pub fn NodeHandle::bind_paint(Self, () -> @engine.PaintStyle?) -> Unit
 pub fn NodeHandle::bind_style_deltas(Self, () -> Array[@engine.StateDelta]) -> Unit
 pub fn NodeHandle::bind_text(Self, () -> String) -> Unit
+pub fn NodeHandle::bind_text_runs(Self, () -> Array[@engine.TextRun]) -> Unit
 pub fn NodeHandle::box(Scope, @engine.Scene, UInt64, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> Self
 pub fn NodeHandle::id(Self) -> @engine.StableId
 pub fn NodeHandle::is_alive(Self) -> Bool
@@ -409,7 +409,7 @@ pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::list_cursor(Self, VirtualListHandle) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
 pub fn SceneDriver::minimize_window(Self) -> Bool
-pub fn SceneDriver::mount_code_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle, code? : () -> Array[@engine.TextSpan], line_numbers? : () -> @nativebit.Color, tab_inserts? : Bool, on_edit_op? : (@engine.EditOp) -> Unit, keys? : () -> Array[(UInt32, () -> Unit)]) -> (NodeHandle, NodeHandle)?
+pub fn SceneDriver::mount_code_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle, code? : () -> Array[@engine.TextRun], line_numbers? : () -> @nativebit.Color, tab_inserts? : Bool, on_edit_op? : (@engine.EditOp) -> Unit, keys? : () -> Array[(UInt32, () -> Unit)]) -> (NodeHandle, NodeHandle)?
 pub fn SceneDriver::mount_layered_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_layered_root_in(Self, Scope, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?

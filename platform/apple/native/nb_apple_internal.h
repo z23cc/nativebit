@@ -70,6 +70,12 @@ typedef struct {
   CTLineRef ct_line;
 } NbHostShapedLine;
 
+typedef struct {
+  int32_t start;
+  int32_t end;
+  uint32_t rgba;
+} NbHostColorRange;
+
 @interface NbHostShapedParagraph : NSObject
 @property(nonatomic, assign) uint32_t shapeId;
 @property(nonatomic, assign) uint32_t fontEpoch;
@@ -77,12 +83,11 @@ typedef struct {
 @property(nonatomic, assign) float heightPt;
 @property(nonatomic, assign) int32_t lineCount;
 @property(nonatomic, assign) NbHostShapedLine *lines;
-// Set by `nb_host_shape_code`; CTRuns may carry `NB_CODE_COLOR_ATTR` overriding the DrawShape tint.
-@property(nonatomic, assign) BOOL spanColors;
+// Ranges whose glyphs override the DrawShape tint, ascending and disjoint. They live beside the
+// lines and not in the attributed string, so a recolored paragraph can share its CTLines.
+@property(nonatomic, assign) NbHostColorRange *colors;
+@property(nonatomic, assign) int32_t colorCount;
 @end
-
-// Attributed-string key whose NSNumber value is an RGBA8 color (`@nb.Color` packing).
-#define NB_CODE_COLOR_ATTR CFSTR("NbCodeColorRGBA8")
 
 @interface NbHostIconEntry : NSObject
 @property(nonatomic, assign) uint32_t iconId;

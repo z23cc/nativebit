@@ -548,21 +548,9 @@ impl @engine.TextLayoutPort for CountingShaper with fn shape_paragraph(
 }
 
 ///|
-impl @engine.TextLayoutPort for CountingShaper with fn shape_code(
-  self,
-  text,
-  font_size_pt,
-  max_w_pt,
-  spans,
-) {
+impl @engine.TextLayoutPort for CountingShaper with fn shape_styled(self, req) {
   self.calls = self.calls + 1
-  @engine.TextLayoutPort::shape_code(
-    self.inner,
-    text,
-    font_size_pt,
-    max_w_pt,
-    spans,
-  )
+  @engine.TextLayoutPort::shape_styled(self.inner, req)
 }
 
 ///|
@@ -842,9 +830,8 @@ test "stable layout never reshapes cached paragraphs or code" {
       4UL,
       text_style,
       "abcdefghij".repeat(4),
-      @engine.TextStyle::default(),
+      @engine.TextStyle::default().with_format(family=Mono),
     )
-    assert_true(scene.set_code_spans(code, Some([])))
     assert_true(scene.append_child(owner, code))
     for width in [(200.0 : Float), (120.0 : Float)] {
       ignore(scene.set_layout(root, wide.with_w(Pt(width))))

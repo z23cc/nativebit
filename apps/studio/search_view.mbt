@@ -116,10 +116,11 @@ fn search_row(
     ui.next_key(),
     "",
     style={
+      ..@engine.TextStyle::default(),
       font_size_pt: 13.0,
       color: ui.palette.peek().text_primary,
       wrap: false,
-    },
+    }.with_format(family=Mono),
     layout={ ..@engine.LayoutStyle::default(), overflow: Clip, },
   )
   item.append(preview) |> ignore
@@ -129,18 +130,16 @@ fn search_row(
       None => ""
     }
   })
-  preview.bind_code_spans(() => {
-    guard result() is Some(r) else { return Some([]) }
+  preview.bind_text_runs(() => {
+    guard result() is Some(r) else { return [] }
     let hit = r.hit
-    Some([
-      {
-        start: hit.preview_offset,
-        end: (hit.preview_offset + search.query.length()).min(
-          hit.preview.length(),
-        ),
-        color: @nb.Color::rgb(255, 213, 111),
-      },
-    ])
+    [
+      @engine.TextRun::new(
+        hit.preview_offset,
+        (hit.preview_offset + search.query.length()).min(hit.preview.length()),
+        color=@nb.Color::rgb(255, 213, 111),
+      ),
+    ]
   })
   for node in [name, source, preview] {
     ui.driver.set_ax_hidden(node, true) |> ignore

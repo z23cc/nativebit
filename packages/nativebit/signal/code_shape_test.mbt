@@ -1,7 +1,7 @@
 ///|
 priv struct CodeTestShaper {
   inner : @engine.DeterministicMetricsShaper
-  calls : Map[UInt32, (String, Array[@engine.TextSpan]?)]
+  calls : Map[UInt32, (String, Array[@engine.TextRun]?)]
   released : Array[UInt32]
   hits : Array[UInt32]
   mut bump_on_code : Bool
@@ -36,19 +36,13 @@ impl @engine.TextLayoutPort for CodeTestShaper with fn shape_paragraph(
 }
 
 ///|
-impl @engine.TextLayoutPort for CodeTestShaper with fn shape_code(
-  self,
-  text,
-  size,
-  width,
-  spans,
-) {
+impl @engine.TextLayoutPort for CodeTestShaper with fn shape_styled(self, req) {
   if self.bump_on_code {
     self.bump_on_code = false
     ignore(self.inner.bump_font_epoch())
   }
-  let shape = self.inner.shape_paragraph(text, size, width)
-  self.calls[shape.shape_id] = (text, Some(spans.copy()))
+  let shape = @engine.TextLayoutPort::shape_styled(self.inner, req)
+  self.calls[shape.shape_id] = (req.text, Some(req.runs.copy()))
   shape
 }
 
@@ -98,21 +92,21 @@ fn code_label() -> (
     73UL,
     "A😀B",
   )
-  label.bind_code_spans(() => {
-    color
-    .get()
-    .map(fn(color) {
-      [
-        { start: -1, end: 1, color, },
-        { start: 1, end: 2, color, }, // Ends inside the surrogate pair.
-        { start: 2, end: 3, color, }, // Starts inside the surrogate pair.
-        { start: 1, end: 3, color, },
-        { start: 1, end: 4, color, },
-        { start: 3, end: 3, color, },
-        { start: 3, end: 5, color, },
-        { start: 3, end: 4, color, },
-      ]
-    })
+  label.bind_text_runs(() => {
+    guard color.get() is Some(color) else { return [] }
+    let run = (start : Int32, end : Int32) => {
+      @engine.TextRun::new(start, end, color~)
+    }
+    [
+      run(-1, 1),
+      run(1, 2), // Ends inside the surrogate pair.
+      run(2, 3), // Starts inside the surrogate pair.
+      run(1, 3),
+      run(1, 4),
+      run(3, 3),
+      run(3, 5),
+      run(3, 4),
+    ]
   })
   ignore(root.append(label))
   (driver, label, color)
@@ -133,8 +127,8 @@ test "code label validates UTF-16 spans and retires the same slot's recolored sh
     (
       "A😀B",
       Some([
-        { start: 1, end: 3, color: red, },
-        { start: 3, end: 4, color: red, },
+        @engine.TextRun::new(1, 3, color=red),
+        @engine.TextRun::new(3, 4, color=red),
       ]),
     ),
   )
@@ -149,8 +143,8 @@ test "code label validates UTF-16 spans and retires the same slot's recolored sh
     (
       "A😀B",
       Some([
-        { start: 1, end: 3, color: blue, },
-        { start: 3, end: 4, color: blue, },
+        @engine.TextRun::new(1, 3, color=blue),
+        @engine.TextRun::new(3, 4, color=blue),
       ]),
     ),
   )
@@ -166,14 +160,13 @@ test "code label validates UTF-16 spans and retires the same slot's recolored sh
 }
 
 ///|
-test "code label falls back to plain shapes on ports without code support" {
+test "a colored label has the geometry of a plain one" {
   let shaper = @engine.DeterministicMetricsShaper::new()
   let (driver, _, color) = code_label()
   assert_true(driver.frame(shaper) is Staged(_))
   let scene = driver.scene()
   let id = scene.find_by_key(73UL)
   let code = scene.shaped_of(id).unwrap()
-  assert_true(scene.is_code_text(id))
   assert_true(shaper.caret_x_for_utf16(code.shape_id, 0, 3) is Some(_))
   color.set(None)
   assert_true(driver.frame(shaper) is Staged(_))
@@ -189,7 +182,7 @@ test "code label falls back to plain shapes on ports without code support" {
 fn shaped_code_input(
   text : String,
   width : Float,
-  spans : (String) -> Array[@engine.TextSpan],
+  runs : (String) -> Array[@engine.TextRun],
 ) -> (@signal.SceneDriver, @signal.TextBuffer, @engine.StableId) {
   let driver = @signal.SceneDriver::new(
     @signal.Graph::new(),
@@ -209,7 +202,8 @@ fn shaped_code_input(
       73UL,
       buffer,
       layout=@engine.LayoutStyle::default().with_w(Pt(width)).with_h(Pt(60.0)),
-      code=() => spans(buffer.display()),
+      style=@engine.TextStyle::default().with_format(family=Mono),
+      code=() => runs(buffer.display()),
     )
     .unwrap()
   (driver, buffer, field.id())
@@ -234,12 +228,12 @@ fn insert_then_select_line(
 ///|
 test "code input hits and edits using retained shapes with current spans" {
   let color = @nb.Color::rgb(255, 0, 0)
-  let typed_span : @engine.TextSpan = { start: 3, end: 4, color, }
+  let typed_run = @engine.TextRun::new(3, 4, color~)
   let (driver, buffer, tid) = shaped_code_input("A😀B", 160.0, text => {
     if text == "A😀B" {
       []
     } else {
-      [typed_span]
+      [typed_run]
     }
   })
   let shaper = CodeTestShaper::new()
@@ -261,7 +255,7 @@ test "code input hits and edits using retained shapes with current spans" {
   assert_eq(buffer.text(), "A😀xB")
   assert_eq(buffer.selection(), (0, 0))
   let retained = scene.shaped_of(tid).unwrap().shape_id
-  assert_eq(shaper.calls[retained], ("A😀xB", Some([typed_span])))
+  assert_eq(shaper.calls[retained], ("A😀xB", Some([typed_run])))
   let updated_shapes = shaper.calls
     .keys()
     .to_array()

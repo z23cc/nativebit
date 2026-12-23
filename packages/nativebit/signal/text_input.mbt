@@ -814,7 +814,7 @@ pub fn TextBuffer::apply_selector(self : TextBuffer, sel : UInt32) -> Bool {
   // An unbounded deterministic paragraph splits only on LF, including
   // trailing empty lines via the engine's editable-line helpers. Built here
   // so a buffer only ever edited by a driver links no shaper of its own.
-  let shaper = @engine.DeterministicMetricsShaper::new()
+  let shaper = @engine.DeterministicMetricsShaper::plain()
   let hard_lines = shaper.shape_paragraph(self.state.text, 14.0, -1.0)
   self.apply_shaped_selector(
     sel,

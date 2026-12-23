@@ -89,9 +89,21 @@ function testFrame() {
   assert.throws(() => decodeFrame(bytes), { name: "RangeError", submitResult: 4 });
 }
 
-function packedCodeSpan(start, end, tint) {
-  return String.fromCharCode(start & 0xffff, start >>> 16, end & 0xffff, end >>> 16,
-    tint & 0xffff, tint >>> 16);
+const faceBold = 3, faceItalic = 4, faceMono = 8, colored = 16, noWrap = 16, ellipsis = 32;
+
+// The words of `StyledText::packed`. A run is [start, end, face, scale, color].
+function packedStyle(flags, limit = 0, runs = []) {
+  const words = [flags, limit];
+  for (const [start, end, face, scale = 1, color] of runs) {
+    words.push(start, end, face | (color === undefined ? 0 : colored),
+      new Uint32Array(Float32Array.of(scale).buffer)[0], color ?? 0);
+  }
+  return packBytesU16(new Uint8Array(Uint32Array.from(words).buffer));
+}
+
+function packedColors(...ranges) {
+  return packedStyle(faceMono, 0, ranges.map(([start, end, color]) =>
+    [start, end, faceMono, 1, color]));
 }
 
 function withTextCanvas(test) {
@@ -107,7 +119,9 @@ function withTextCanvas(test) {
       globalAlpha: 1,
       measureText(text) {
         measuredUnits += text.length;
-        const advance = Number.parseFloat(this.font) * (this.font.endsWith(" monospace") ? 1 : 0.8);
+        const size = Number.parseFloat(this.font.match(/[\d.]+(?=px)/)[0]);
+        const advance = size * (this.font.endsWith(" monospace") ? 1 : 0.8) *
+          (/\b700 /.test(this.font) ? 1.25 : 1);
         const width = [...graphemes.segment(text)].length * advance;
         return {
           width, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,
@@ -176,12 +190,12 @@ function withTextCanvas(test) {
 
 function testCodeShapeMetrics() {
   withTextCanvas((shaper, submit) => {
-    const { shape_code, shape_paragraph, shape_read_metrics_u16, shape_caret_x,
+    const { shape_styled, shape_paragraph, shape_read_metrics_u16, shape_caret_x,
       shape_utf16_for_x, shape_glyph_utf16_for_x, release_shape } = shaper.imports;
     shaper.setFontFamily(1, "Custom UI Font");
     const text = "ab👩‍💻cd";
-    const unstyled = shape_code(text, 10, 30, 1, "");
-    const styled = shape_code(text, 10, 30, 1, packedCodeSpan(1, 8, 0x80332211));
+    const unstyled = shape_styled(text, 10, 30, 1, packedStyle(faceMono), 0);
+    const styled = shape_styled(text, 10, 30, 1, packedColors([1, 8, 0x80332211]), 0);
     const paragraph = shape_paragraph(text, 10, 30, 1);
     const metrics = shape_read_metrics_u16(unstyled);
     assert.ok(metrics.length > 0);
@@ -223,12 +237,12 @@ function assertCodeColorEdge(paint, advance, before, after) {
 
 function testCodeShapeColors() {
   withTextCanvas((shaper, submit) => {
-    const { shape_code } = shaper.imports;
+    const { shape_styled, shape_read_metrics_u16, shape_line_spans_u16 } = shaper.imports;
     const tint = 0xc0665544;
     const span = 0x80332211;
     const defaultColor = `rgba(68, 85, 102, ${192 / 255})`;
     const spanColor = `rgba(17, 34, 51, ${128 / 255})`;
-    const shape = color => shape_code("ab👩‍💻cd", 10, 30, 1, packedCodeSpan(1, 8, color));
+    const shape = color => shape_styled("ab👩‍💻cd", 10, 30, 1, packedColors([1, 8, color]), 0);
     const opacity = 32768;
     const first = submit(shape(span), 2, tint, opacity);
     assert.equal(first.status, 0);
@@ -249,7 +263,7 @@ function testCodeShapeColors() {
     assert.equal(recolored.status, 0);
     assert.equal(recolored.paints.length, 2);
     assertCodeColorEdge(recolored.paints[1], 10, "rgba(17, 34, 51, 1)", defaultColor);
-    const moved = shape_code("ab👩‍💻cd", 10, 30, 1, packedCodeSpan(2, 8, span));
+    const moved = shape_styled("ab👩‍💻cd", 10, 30, 1, packedColors([2, 8, span]), 0);
     const movedSpan = submit(moved, 2, tint);
     assert.equal(movedSpan.status, 0);
     assertCodeColorEdge(movedSpan.paints[0], 20, defaultColor, spanColor);
@@ -259,31 +273,100 @@ function testCodeShapeColors() {
     assertCodeColorEdge(scaled.paints[0], 20, defaultColor, spanColor);
 
     const cluster = "a👩‍💻b";
-    const clusterShape = shape_code(cluster, 10, 0, 1,
-      packedCodeSpan(0, 3, span) + packedCodeSpan(3, 7, tint));
+    const clusterShape = shape_styled(cluster, 10, 0, 1,
+      packedColors([0, 3, span], [3, 7, tint]), 0);
     const clusterPaint = submit(clusterShape, 1, tint);
     assert.equal(clusterPaint.status, 0);
     assert.deepEqual(clusterPaint.paints.map(({ text }) => text), [cluster]);
     assertCodeColorEdge(clusterPaint.paints[0], 20, spanColor, defaultColor);
 
-    const mixedText = "אב cd🙂";
-    const mixed = shape_code(mixedText, 10, 0, 1, packedCodeSpan(0, 2, span));
-    const fallback = submit(mixed, 1, tint, opacity);
-    assert.equal(fallback.status, 0);
-    assert.deepEqual(fallback.paints.map(({ text, direction, style }) => [text, direction, style]),
-      [[mixedText, "rtl", defaultColor]]);
+    // A right-to-left line: the first word is on the right, and each direction is one paint.
+    const mixed = shape_styled("אב cd🙂", 10, 0, 1, packedColors([0, 2, span]), 0);
+    const drawn = submit(mixed, 1, tint, opacity);
+    assert.equal(drawn.status, 0);
+    assert.deepEqual(drawn.paints.map(({ text, direction }) => [text, direction]),
+      [["אב ", "rtl"], ["cd", "ltr"], ["🙂", "rtl"]]);
+    assertCodeColorEdge(drawn.paints[0], 10, defaultColor, spanColor);
+    assert.ok(!drawn.paints[1].style.stops, "a piece without colors takes the tint");
+    const spans = shape_line_spans_u16(mixed, 0, 0, 4);
+    const floats = new Float32Array(unpackU16Bytes(spans, spans.length * 2).buffer);
+    assert.deepEqual([...floats], [10, 20, 30, 60]);
+
+    // Numbers keep their order inside right-to-left text, and stay on its left.
+    const digits = shape_styled("ab אב 1.5 cd", 10, 0, 1, packedStyle(faceMono), 0);
+    assert.deepEqual([...shaper.get(digits).lines[0].pieces].sort((a, b) => a.x - b.x)
+      .map(({ text }) => text), ["ab ", "1.5", "אב ", " cd"]);
+
+    // Recoloring shares the lines, and only those of an equal font epoch.
+    const next = shape_styled("ab👩‍💻cd", 10, 30, 1, packedColors([1, 8, tint]), moved);
+    assert.notEqual(next, moved);
+    assert.equal(shaper.get(next).lines, shaper.get(moved).lines);
+    assert.equal(shape_read_metrics_u16(next), shape_read_metrics_u16(moved));
+    assertCodeColorEdge(submit(next, 2, 0xff665544).paints[0], 10,
+      "rgba(68, 85, 102, 1)", defaultColor);
+    const later = shape_styled("ab👩‍💻cd", 10, 30, 2, packedColors([1, 8, tint]), moved);
+    assert.notEqual(shaper.get(later).lines, shaper.get(moved).lines);
+  });
+}
+
+function testStyledPieces() {
+  withTextCanvas((shaper, submit) => {
+    const { shape_styled, shape_paragraph, shape_read_metrics_u16, shape_caret_x,
+      shape_utf16_for_x, shape_line_spans_u16 } = shaper.imports;
+    // "ab" plain, "cd" bold at twice the size, "ef" italic.
+    const id = shape_styled("abcdef", 10, -1, 1,
+      packedStyle(0, 0, [[2, 4, faceBold, 2], [4, 6, faceItalic]]), 0);
+    const [line] = shaper.get(id).lines;
+    assert.equal(line.width, 16 + 40 + 16);
+    assert.deepEqual(submit(id, 1, 0xff000000).paints.map(({ font }) => font), [
+      "10px system-ui, sans-serif", "700 20px system-ui, sans-serif",
+      "italic 10px system-ui, sans-serif"]);
+    assert.deepEqual([0, 2, 3, 4, 6].map(at => shape_caret_x(id, 0, at)), [0, 16, 36, 56, 72]);
+    assert.equal(shape_utf16_for_x(id, 0, 37), 3);
+    const spans = shape_line_spans_u16(id, 0, 1, 5);
+    assert.deepEqual([...new Float32Array(unpackU16Bytes(spans, spans.length * 2).buffer)], [8, 64]);
+
+    // A line break looks at the width of every piece.
+    const wrapped = shape_styled("ab cd ef", 10, 45, 1, packedStyle(0, 0, [[3, 5, faceBold]]), 0);
+    assert.deepEqual(shaper.get(wrapped).lines.map(({ start, length }) => [start, length]),
+      [[0, 5], [5, 3]]);
+
+    const same = shape_styled("ab cd", 10, 20, 1, packedStyle(0), 0);
+    assert.equal(shape_read_metrics_u16(same),
+      shape_read_metrics_u16(shape_paragraph("ab cd", 10, 20, 1)));
+  });
+}
+
+function testEllipsis() {
+  withTextCanvas((shaper, submit) => {
+    const { shape_styled, shape_caret_x, shape_utf16_for_x } = shaper.imports;
+    const lines = (text, width, flags, limit) =>
+      shaper.get(shape_styled(text, 10, width, 1, packedStyle(flags, limit), 0)).lines
+        .map(({ start, length, pieces }) => [start, length, pieces.map(p => p.text).join("")]);
+    // Every character is 8 wide, and the blank before the "…" goes.
+    assert.deepEqual(lines("abc def", 40, noWrap | ellipsis), [[0, 3, "abc…"]]);
+    assert.deepEqual(lines("abc def", 56, noWrap | ellipsis), [[0, 7, "abc def"]]);
+    assert.deepEqual(lines("abcdef\nab", 32, noWrap | ellipsis), [[0, 3, "abc…"], [7, 2, "ab"]]);
+    assert.deepEqual(lines("abc def ghi", 40, ellipsis, 2), [[0, 4, "abc "], [4, 3, "def…"]]);
+    assert.deepEqual(lines("abc\ndef", 80, ellipsis, 1), [[0, 3, "abc…"]]);
+    assert.deepEqual(lines("abc\ndef", 80, 0, 1), [[0, 3, "abc"]]);
+    assert.deepEqual(lines("abc", 4, noWrap | ellipsis), [[0, 0, "…"]]);
+    assert.deepEqual(lines("a👩‍💻b", 16, noWrap | ellipsis), [[0, 1, "a…"]]);
+    const id = shape_styled("abcdef", 10, 32, 1,
+      packedStyle(noWrap | ellipsis, 0, [[2, 6, 0, 1, 0xff332211]]), 0);
+    assert.equal(shape_utf16_for_x(id, 0, 1000), 3);
+    assert.equal(shape_caret_x(id, 0, 3), 24);
+    assert.equal(submit(id, 1, 0xff000000).paints[1].style, "rgba(17, 34, 51, 1)");
   });
 }
 
 function testLongCodeShapeMeasurement() {
   withTextCanvas((shaper, submit, measuredUnits) => {
-    const { shape_code, shape_caret_x, shape_utf16_for_x } = shaper.imports;
+    const { shape_styled, shape_caret_x, shape_utf16_for_x } = shaper.imports;
     const text = "0123456789".repeat(100);
-    let spans = "";
-    for (let i = 0; i < text.length; i += 2) {
-      spans += packedCodeSpan(i, i + 1, 0xff332211);
-    }
-    const shape = shape_code(text, 1, 0, 1, spans);
+    const colors = [];
+    for (let i = 0; i < text.length; i += 2) colors.push([i, i + 1, 0xff332211]);
+    const shape = shape_styled(text, 1, 0, 1, packedColors(...colors), 0);
     const frame = submit(shape, 1, 0xff665544);
     const nearEnd = text.length - 2;
     assert.equal(frame.status, 0);
@@ -2441,6 +2524,8 @@ testFrame();
 testCodeShapeMetrics();
 testCodeShapeColors();
 testLongCodeShapeMeasurement();
+testStyledPieces();
+testEllipsis();
 testExtensions();
 testAccessibility();
 testAccessibilityVersions();

@@ -14,7 +14,6 @@ struct FrameArena {
   text_idx : Array[Int32]
   texts : Array[String]
   text_styles : Array[TextStyle]
-  code_spans : Array[Array[TextSpan]?]
   action_scope : Array[Int32]
   action_slot : Array[Int32]
   control_flags : Array[UInt32]
@@ -48,7 +47,6 @@ pub fn FrameArena::new() -> FrameArena {
     text_idx: [],
     texts: [],
     text_styles: [],
-    code_spans: [],
     action_scope: [],
     action_slot: [],
     control_flags: [],
@@ -79,7 +77,6 @@ pub fn FrameArena::clear(self : FrameArena) -> Unit {
   self.text_idx.clear()
   self.texts.clear()
   self.text_styles.clear()
-  self.code_spans.clear()
   self.action_scope.clear()
   self.action_slot.clear()
   self.control_flags.clear()
@@ -218,7 +215,6 @@ pub fn FrameArena::push_box(
 }
 
 ///|
-/// Code is optional. An empty span array still selects the monospace face.
 pub fn FrameArena::push_text(
   self : FrameArena,
   parent : Int32,
@@ -229,7 +225,6 @@ pub fn FrameArena::push_text(
   style : TextStyle,
   action_scope : Int32,
   action_slot : Int32,
-  code? : Array[TextSpan],
   control_flags~ : UInt32 = 0U,
   state_deltas~ : Array[StateDelta] = [],
 ) -> Int32 {
@@ -252,7 +247,6 @@ pub fn FrameArena::push_text(
   let tidx = self.texts.length()
   self.texts.push(text)
   self.text_styles.push(style)
-  self.code_spans.push(code.map(spans => checked_spans(text, spans)))
   self.text_idx.push(tidx)
   self.action_scope.push(action_scope)
   self.action_slot.push(action_slot)
@@ -410,7 +404,6 @@ struct Scene {
   paints : Array[PaintStyle?]
   texts : Array[String]
   text_styles : Array[TextStyle]
-  code_spans : Array[Array[TextSpan]?]
   rects : Array[LayoutRect]
   scroll_x : Array[Double]
   scroll_y : Array[Double]
@@ -565,7 +558,6 @@ pub fn Scene::new() -> Scene {
     paints: [],
     texts: [],
     text_styles: [],
-    code_spans: [],
     rects: [],
     scroll_x: [],
     scroll_y: [],
@@ -1205,7 +1197,6 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.paints.push(None)
       self.texts.push("")
       self.text_styles.push(TextStyle::default())
-      self.code_spans.push(None)
       self.rects.push(LayoutRect::zero())
       self.scroll_x.push(0.0)
       self.scroll_y.push(0.0)
@@ -1272,8 +1263,11 @@ fn Scene::retire_shape(self : Scene, slot : Int32) -> Unit {
 }
 
 ///|
+/// Is `id` a Text whose paragraph uses the fixed-width family?
 pub fn Scene::is_code_text(self : Scene, id : StableId) -> Bool {
-  self.is_valid(id) && self.code_spans[id.idx] is Some(_)
+  self.is_valid(id) &&
+  self.kinds[id.idx] is Text &&
+  self.text_styles[id.idx].format.family() is Mono
 }
 
 ///|
@@ -1288,7 +1282,6 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
     child = next
   }
   self.retire_shape(slot)
-  self.code_spans[slot] = None
   self.style_table.release(self.style_ids[slot])
   self.style_ids[slot] = -1
   self.control_flags[slot] = 0U
@@ -1417,15 +1410,9 @@ fn Scene::write_node_fields(
     self.vl_bucket_h[slot] != new_vl_bucket_h ||
     self.vl_rendered_bucket[slot] != new_vl_rendered_bucket
   }
-  let code = if tidx >= 0 { arena.code_spans[tidx] } else { None }
-  let code_changed = self.apply_slot_code_spans(slot, code)
   let text_layout_changed = tidx >= 0 &&
-    (
-      self.text_styles[slot].font_size_pt != new_style.font_size_pt ||
-      self.text_styles[slot].wrap != new_style.wrap
-    )
+    self.text_styles[slot].lays_out_unlike(new_style)
   let layout_changed = !reused ||
-    code_changed ||
     editable_changed ||
     vl_changed ||
     self.layouts[slot] != new_layout ||

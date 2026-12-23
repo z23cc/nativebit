@@ -388,13 +388,13 @@ fn CodeEditor::restore_ranges(
 }
 
 ///|
-/// TextSpan only colours glyphs. Mark the scalar beside a secondary caret,
-/// using the preceding scalar at end of document.
-fn CodeEditor::secondary_spans(self : CodeEditor) -> Array[@engine.TextSpan] {
+/// Colours the scalar beside a secondary caret, or the preceding scalar at the
+/// end of the document.
+fn CodeEditor::secondary_spans(self : CodeEditor) -> Array[@engine.TextRun] {
   guard !self.multi.get().is_empty() else { return [] }
   let ranges = self.selections()
   let text = self.doc.text()
-  let spans : Array[@engine.TextSpan] = []
+  let spans : Array[@engine.TextRun] = []
   let color = @nb.Color::rgb(203, 166, 247)
   for i in 1..<ranges.length() {
     let (a, b) = ranges[i]
@@ -407,7 +407,7 @@ fn CodeEditor::secondary_spans(self : CodeEditor) -> Array[@engine.TextSpan] {
     }
     if start < end &&
       (spans.is_empty() || spans[spans.length() - 1].end <= start) {
-      spans.push({ start, end, color, })
+      spans.push(@engine.TextRun::new(start, end, color~))
     }
   }
   spans

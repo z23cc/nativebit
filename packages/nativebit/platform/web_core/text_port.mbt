@@ -7,13 +7,22 @@ fn host_shape_paragraph(
 ) -> UInt32 = "host" "shape_paragraph"
 
 ///|
-fn host_shape_code(
+fn host_shape_styled(
   text : String,
   size : Float,
   max_w : Float,
   epoch : UInt32,
-  spans_u16 : String,
-) -> UInt32 = "host" "shape_code"
+  style_u16 : String,
+  reuse : UInt32,
+) -> UInt32 = "host" "shape_styled"
+
+///|
+fn host_shape_line_spans(
+  id : UInt32,
+  line : Int32,
+  start : Int32,
+  end : Int32,
+) -> String = "host" "shape_line_spans_u16"
 
 ///|
 fn host_shape_metrics(id : UInt32) -> String = "host" "shape_read_metrics_u16"
@@ -98,35 +107,39 @@ pub impl @engine.TextLayoutPort for WebTextShaper with fn shape_paragraph(
 }
 
 ///|
-fn pack_text_spans(spans : Array[@engine.TextSpan]) -> String {
-  let units : FixedArray[UInt16] = FixedArray::make(spans.length() * 6, 0)
-  for i, span in spans {
-    let at = i * 6
-    let start = span.start.reinterpret_as_uint()
-    let end = span.end.reinterpret_as_uint()
-    let color = span.color.to_uint()
-    units[at] = start.to_uint16()
-    units[at + 1] = (start >> 16).to_uint16()
-    units[at + 2] = end.to_uint16()
-    units[at + 3] = (end >> 16).to_uint16()
-    units[at + 4] = color.to_uint16()
-    units[at + 5] = (color >> 16).to_uint16()
+fn pack_words(words : Array[UInt32]) -> String {
+  let units : FixedArray[UInt16] = FixedArray::make(words.length() * 2, 0)
+  for i, word in words {
+    units[i * 2] = word.to_uint16()
+    units[i * 2 + 1] = (word >> 16).to_uint16()
   }
   raw_utf16(units)
 }
 
 ///|
-pub impl @engine.TextLayoutPort for WebTextShaper with fn shape_code(
+pub impl @engine.TextLayoutPort for WebTextShaper with fn shape_styled(
   self,
-  text,
-  size,
-  max_w,
-  spans,
+  req,
 ) {
   let epoch = self.epoch
-  let id = host_shape_code(text, size, max_w, epoch, pack_text_spans(spans))
+  let id = host_shape_styled(
+    req.text,
+    req.font_size_pt,
+    req.max_w_pt,
+    epoch,
+    pack_words(req.packed()),
+    req.reuse,
+  )
   self.shape_epochs[id] = epoch
   decode_shape_metrics(host_shape_metrics(id), id, epoch)
+}
+
+///|
+pub impl @engine.TextLayoutPort for WebTextShaper with fn line_spans(_, q) {
+  let s = host_shape_line_spans(q.shape_id, q.line, q.start, q.end)
+  Array::makei(s.length() / 4, i => {
+    (packed_f32(s, i * 8), packed_f32(s, i * 8 + 4))
+  })
 }
 
 ///|

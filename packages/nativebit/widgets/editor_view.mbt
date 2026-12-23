@@ -73,13 +73,11 @@ pub fn Ui::code_editor(
     Some({ ..@engine.PaintStyle::default(), bg: self.palette.get().bg_input, })
   })
   let size : Float = 14.0
+  let mono = @engine.TextStyle::default().with_format(family=Mono)
   let text_style = () => {
-    let style : @engine.TextStyle = {
-      font_size_pt: size,
-      color: self.palette.get().text_primary,
-      wrap: true,
-    }
-    style
+    ..mono,
+    font_size_pt: size,
+    color: self.palette.get().text_primary,
   }
   let (outer, field) = self.driver
     .mount_code_field(

@@ -1,5 +1,5 @@
 ///|
-/// Phase 1 revision regressions that need the private columns: the `checked_spans` invariant
+/// Phase 1 revision regressions that need the private columns: the `checked_runs` invariant
 /// the incremental text writers share with `FrameArena::reconcile`, and the three `dirty_hit` /
 /// shape-reuse / keymap-gate behaviours that had production reasoning but no test.
 
@@ -24,83 +24,61 @@ fn p1w_text_scene(text : String) -> (Scene, StableId) {
 }
 
 ///|
-/// The same `(text, spans)` pair as `FrameArena::reconcile` would clip it, for comparison.
-fn p1w_reconciled_spans(
-  text : String,
-  spans : Array[TextSpan],
-) -> Array[TextSpan]? {
+/// The same `(text, runs)` pair as `FrameArena::reconcile` would clip it, for comparison.
+fn p1w_reconciled_runs(text : String, runs : Array[TextRun]) -> Array[TextRun] {
   let scene = Scene::new()
-  let arena = FrameArena::new()
-  arena.clear()
-  let root = arena.push_box(-1, 1UL, p1w_pt(300.0, 400.0), None, -1, -1)
-  let _ = arena.push_text(
-    root,
-    2UL,
-    LayoutStyle::default(),
-    None,
-    text,
-    TextStyle::default(),
-    -1,
-    -1,
-    code=spans,
-  )
-  arena.set_root(root)
-  scene.reconcile(arena)
-  scene.code_spans[scene.first_child[scene.root.idx]]
+  scene.reconcile(p1w_run_arena(text, runs))
+  scene.text_runs(scene.find_unique_by_key(2UL))
 }
 
 ///|
-/// P1-5: shortening the text must re-clip the spans exactly as `reconcile` does, including
+/// P1-5: shortening the text must re-clip the runs exactly as `reconcile` does, including
 /// refusing to split the surrogate pair the shortened text no longer contains.
-test "P1 set_text re-clips code spans like reconcile" {
+test "P1 set_text re-clips text runs like reconcile" {
   // "ab" + U+1F600 (a surrogate pair at UTF-16 offsets 2..4) + "cd".
   let (scene, leaf) = p1w_text_scene("ab\u{1F600}cd")
-  let spans : Array[TextSpan] = [
-    { start: 0, end: 2, color: @nb.Color::rgb(255, 0, 0), },
-    { start: 2, end: 4, color: @nb.Color::rgb(0, 255, 0), },
-    { start: 4, end: 6, color: @nb.Color::rgb(0, 0, 255), },
+  let runs = [
+    TextRun::new(0, 2, color=@nb.Color::rgb(255, 0, 0)),
+    TextRun::new(2, 4, color=@nb.Color::rgb(0, 255, 0)),
+    TextRun::new(4, 6, color=@nb.Color::rgb(0, 0, 255)),
   ]
-  assert_true(scene.set_code_spans(leaf, Some(spans)))
-  assert_eq(scene.code_spans[leaf.idx], Some(spans))
-  // Drop everything from the emoji on: spans 2 and 3 now reach past the end.
+  assert_true(scene.set_text_runs(leaf, Some(runs)))
+  assert_eq(scene.text_runs(leaf), runs)
+  // Drop everything from the emoji on: runs 2 and 3 now reach past the end.
   assert_true(scene.set_text(leaf, "ab"))
-  assert_eq(scene.code_spans[leaf.idx], p1w_reconciled_spans("ab", spans))
+  assert_eq(scene.text_runs(leaf), p1w_reconciled_runs("ab", runs))
 
   // Splitting the pair is refused the same way a whole-tree diff refuses it.
   assert_true(scene.set_text(leaf, "ab\u{1F600}cd"))
-  assert_eq(scene.code_spans[leaf.idx], Some(spans))
+  assert_eq(scene.text_runs(leaf), runs)
   assert_true(scene.set_text(leaf, "ab\u{1F600}"))
-  assert_eq(
-    scene.code_spans[leaf.idx],
-    p1w_reconciled_spans("ab\u{1F600}", spans),
-  )
+  assert_eq(scene.text_runs(leaf), p1w_reconciled_runs("ab\u{1F600}", runs))
 }
 
 ///|
-/// P1-5: a reactive frontend may push spans for text that has not landed yet. Clipping only
-/// at `set_code_spans` time threw those spans away for good, so the result depended on which
+/// P1-5: a reactive frontend may push runs for text that has not landed yet. Clipping only
+/// at `set_text_runs` time threw those runs away for good, so the result depended on which
 /// of the two calls the frontend happened to make first.
-test "P1 code spans and text are order independent" {
-  let spans : Array[TextSpan] = [
-    { start: 0, end: 5, color: @nb.Color::rgb(255, 0, 0), },
-  ]
-  // Spans first, against the empty text: every span is out of range for now.
+test "P1 text runs and text are order independent" {
+  let runs = [TextRun::new(0, 5, color=@nb.Color::rgb(255, 0, 0))]
+  // Runs first, against the empty text: every run is out of range for now.
   let (a, a_leaf) = p1w_text_scene("")
-  let _ = a.set_code_spans(a_leaf, Some(spans))
-  assert_eq(a.code_spans[a_leaf.idx], Some([]))
+  let _ = a.set_text_runs(a_leaf, Some(runs))
+  assert_eq(a.text_runs(a_leaf), [])
   assert_true(a.set_text(a_leaf, "hello"))
 
-  // Text first, then spans.
+  // Text first, then runs.
   let (b, b_leaf) = p1w_text_scene("")
   assert_true(b.set_text(b_leaf, "hello"))
-  let _ = b.set_code_spans(b_leaf, Some(spans))
-  assert_eq(a.code_spans[a_leaf.idx], b.code_spans[b_leaf.idx])
-  assert_eq(a.code_spans[a_leaf.idx], p1w_reconciled_spans("hello", spans))
+  let _ = b.set_text_runs(b_leaf, Some(runs))
+  assert_eq(a.text_runs(a_leaf), b.text_runs(b_leaf))
+  assert_eq(a.text_runs(a_leaf), p1w_reconciled_runs("hello", runs))
+  assert_eq(a.text_runs(a_leaf), runs)
 
   // Clearing drops the retained raw entry, so a later text change cannot resurrect it.
-  assert_true(a.set_code_spans(a_leaf, None))
+  assert_true(a.set_text_runs(a_leaf, None))
   assert_true(a.set_text(a_leaf, "hello world"))
-  assert_eq(a.code_spans[a_leaf.idx], None)
+  assert_eq(a.text_runs(a_leaf), [])
 }
 
 ///|
@@ -209,8 +187,8 @@ test "P1 keymap snapshot is rebuilt only when a binding moved" {
 }
 
 ///|
-/// Build a one-text-leaf arena carrying `spans`, keyed so `reconcile` reuses the same slot.
-fn p1w_span_arena(text : String, spans : Array[TextSpan]) -> FrameArena {
+/// Build a one-text-leaf arena carrying `runs`, keyed so `reconcile` reuses the same slot.
+fn p1w_run_arena(text : String, runs : Array[TextRun]) -> FrameArena {
   let arena = FrameArena::new()
   arena.clear()
   let root = arena.push_box(-1, 1UL, p1w_pt(300.0, 400.0), None, -1, -1)
@@ -220,56 +198,50 @@ fn p1w_span_arena(text : String, spans : Array[TextSpan]) -> FrameArena {
     LayoutStyle::default(),
     None,
     text,
-    TextStyle::default(),
+    TextStyle::default().with_runs(runs),
     -1,
     -1,
-    code=spans,
   )
   arena.set_root(root)
   arena
 }
 
 ///|
-/// P1-5 / P1-3: the retained raw spans are themselves a cold table, so they must pass through
-/// the same `reconcile` gate. Without it an earlier `set_code_spans` outlived the `reconcile`
-/// that replaced it and came back on the next `set_text`.
-test "P1 reconcile supersedes retained raw code spans" {
-  let s1 : Array[TextSpan] = [
-    { start: 0, end: 2, color: @nb.Color::rgb(255, 0, 0), },
-  ]
-  let s2 : Array[TextSpan] = [
-    { start: 0, end: 4, color: @nb.Color::rgb(0, 255, 0), },
-  ]
+/// P1-5 / P1-3: an earlier `set_text_runs` must not outlive the `reconcile` that replaced it
+/// and come back on the next `set_text`.
+test "P1 reconcile supersedes retained raw text runs" {
+  let r1 = [TextRun::new(0, 2, color=@nb.Color::rgb(255, 0, 0))]
+  let r2 = [TextRun::new(0, 4, color=@nb.Color::rgb(0, 255, 0))]
   let scene = Scene::new()
-  scene.reconcile(p1w_span_arena("abcd", s1))
+  scene.reconcile(p1w_run_arena("abcd", r1))
   let leaf = scene.find_unique_by_key(2UL)
   assert_true(leaf.is_present())
-  // Record raw spans incrementally (the clipped column already holds them, so this reports
-  // no change), then let a whole-tree diff replace them.
-  let _ = scene.set_code_spans(leaf, Some(s1))
-  scene.reconcile(p1w_span_arena("abcd", s2))
+  // Record raw runs incrementally (the slot already shows them, so this reports no change),
+  // then let a whole-tree diff replace them.
+  let _ = scene.set_text_runs(leaf, Some(r1))
+  scene.reconcile(p1w_run_arena("abcd", r2))
   assert_eq(scene.find_unique_by_key(2UL), leaf)
-  // The arena's spans are the authority now, so re-clipping must start from them.
+  // The arena's runs are the authority now, so re-clipping must start from them.
   assert_true(scene.set_text(leaf, "abcde"))
-  assert_eq(scene.code_spans[leaf.idx], p1w_reconciled_spans("abcde", s2))
+  assert_eq(scene.text_runs(leaf), p1w_reconciled_runs("abcde", r2))
+  assert_eq(scene.text_runs(leaf), r2)
 }
 
 ///|
-/// P1-5 / P1-3: the mirror case — spans recorded AFTER an unsynced `reconcile` must survive
+/// P1-5 / P1-3: the mirror case — runs recorded AFTER an unsynced `reconcile` must survive
 /// the lazy rebuild that the next cold key read triggers.
-test "P1 raw code spans recorded after a bare reconcile survive the rebuild" {
-  let spans : Array[TextSpan] = [
-    { start: 0, end: 5, color: @nb.Color::rgb(0, 0, 255), },
-  ]
+test "P1 raw text runs recorded after a bare reconcile survive the rebuild" {
+  let runs = [TextRun::new(0, 5, color=@nb.Color::rgb(0, 0, 255))]
   let scene = Scene::new()
-  scene.reconcile(p1w_span_arena("ab", []))
+  scene.reconcile(p1w_run_arena("ab", []))
   let leaf = scene.find_unique_by_key(2UL)
   assert_true(leaf.is_present())
   // Out of range for "ab", so only the raw entry carries them for now.
-  let _ = scene.set_code_spans(leaf, Some(spans))
-  assert_eq(scene.code_spans[leaf.idx], Some([]))
+  let _ = scene.set_text_runs(leaf, Some(runs))
+  assert_eq(scene.text_runs(leaf), [])
   // Any cold key read may trigger the pending rebuild.
   let _ = scene.find_unique_by_key(1UL)
   assert_true(scene.set_text(leaf, "hello"))
-  assert_eq(scene.code_spans[leaf.idx], p1w_reconciled_spans("hello", spans))
+  assert_eq(scene.text_runs(leaf), p1w_reconciled_runs("hello", runs))
+  assert_eq(scene.text_runs(leaf), runs)
 }

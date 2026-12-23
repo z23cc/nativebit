@@ -1118,10 +1118,11 @@ async function testMirrorKeyboardActivation() {
       assert.equal(press(index, key), false);
     }
     assert.deepEqual(calls, []);
-    // Enter does not press a check box, and a chord is no activation: both are the runtime's.
-    assert(press(1, "Enter"));
-    assert(press(0, "Enter", { ctrlKey: true }));
-    assert.deepEqual(calls, [["key", 36, 0, 0, 0, "", ""], ["key", 36, 2, 0, 0, "", ""]]);
+    // Enter does not press a check box, and a chord is no activation. None of these controls has
+    // the runtime's focus, so nothing else hears the key either.
+    assert.equal(press(1, "Enter"), false);
+    assert.equal(press(0, "Enter", { ctrlKey: true }), false);
+    assert.deepEqual(calls, []);
   }, { initialAx: axSnapshot({ nodes }) });
 }
 
@@ -1130,10 +1131,9 @@ async function testMirrorKeysMatchCanvas() {
     ...[16, 11, 13, 14, 25, 26, 27, 36].map(role => ({ role, flags: 0x205, rowIndex: role === 36 ? 1 : -1 })),
     { role: 16, flags: 0x285 },
     ...[12, 28, 35].map(role => ({ role, flags: 0x201, rowIndex: role === 28 ? 0 : -1 })),
-    { role: 6, flags: 1 }, { role: 8, flags: 1 },
-    // These cannot say they take focus: Enter and Space press them by name.
-    { role: 2, flags: 5 }, { role: 7, flags: 5 }, { role: 9, flags: 5 }, { role: 20, flags: 5 }, { role: 36, flags: 5, rowIndex: 1 },
   ];
+  // Legacy roles have no FOCUSABLE bit: a published focus says they hold it.
+  const focusedNodes = [6, 8, 2].map(role => ({ role, flags: role === 2 ? 7 : 3 }));
   const keys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown",
     "Escape", "Enter", "Space"].map(code => ({ code, key: code === "Space" ? " " : code }));
   keys.push({ code: "KeyJ", key: "j" }, { code: "KeyK", key: "k", metaKey: true }, { code: "ArrowDown", key: "ArrowDown", altKey: true });
@@ -1144,23 +1144,57 @@ async function testMirrorKeysMatchCanvas() {
       calls.push(["key", ...args]);
       return args[4] === "k" ? 5 : 7;
     };
-    for (const [index, { role, flags }] of nodes.entries()) {
-      const element = mirror.children[index];
+    const check = (element, { role }, skip = []) => {
       for (const fields of keys) for (const repeat of [false, true]) {
+        if (skip.includes(fields.key)) continue;
         const event = { ...fields, repeat };
         const prevented = dispatchAx(mirror, element, "keydown", event).defaultPrevented;
         const sent = calls.splice(0), what = `role ${role}: ${fields.key}`;
-        if (!(flags & 0x200) && flags & 4 && (fields.key === "Enter" || fields.key === " ")) {
-          assert(prevented, what);
-          assert.deepEqual(sent, repeat ? [] : [["ax_action", 1, 1, index + 1, 0, ""]], what);
-          continue;
-        }
         assert.equal(prevented, !dispatch(canvas, "keydown", event), what);
         assert.equal(sent.length, 1, what);
         assert.deepEqual(sent, calls.splice(0), what);
       }
       assert.equal(dispatchAx(mirror, element, "keydown", { code: "Tab", key: "Tab" }).defaultPrevented, false);
       assert.deepEqual(calls, [], "the browser keeps Tab");
+    };
+    for (const [index, node] of nodes.entries()) check(mirror.children[index], node);
+    let revision = 1;
+    const publish = nodes => publishAx(sessions[0].host, axSnapshot({ revision: ++revision, nodes }));
+    for (const node of focusedNodes) {
+      publish([node]);
+      check(mirror.children[0], node, node.role === 2 ? ["Enter", " "] : []);
+    }
+
+    // A row, item or option holds no focus itself. Enter and Space press it by name, and its
+    // other keys go on only while the control it belongs to has the runtime's focus.
+    const owned = [
+      [{ role: 6, flags: 1 }, { role: 7, flags: 5, parent: 0 }],
+      [{ role: 8, flags: 1 }, { role: 9, flags: 5, parent: 0 }],
+      [{ role: 35, flags: 0x201 }, { role: 1, flags: 1, parent: 0 }, { role: 36, flags: 5, parent: 1, rowIndex: 1 }],
+      [{ role: 18, flags: 0x305 }, { role: 19, flags: 1, rowIndex: 0 }, { role: 20, flags: 5, parent: 1 }],
+      [{ role: 1, flags: 1 }, { role: 2, flags: 5, parent: 0 }],
+    ];
+    for (const [owner, ...rest] of owned) for (const holds of [false, true]) {
+      if (holds && owner.role === 1) continue;
+      const nodes = [{ ...owner, flags: owner.flags | (holds ? 2 : 0) }, ...rest, { role: 3, flags: holds ? 9 : 11 }];
+      publish(nodes);
+      const index = nodes.length - 2, node = nodes[index];
+      let element = mirror.children[0];
+      if (owner.role === 18) element = mirror.children[1];
+      while (element.children[0]) element = element.children[0];
+      for (const key of ["Enter", " "]) for (const repeat of [false, true]) {
+        assert(dispatchAx(mirror, element, "keydown", { key, repeat }).defaultPrevented);
+        assert.deepEqual(calls.splice(0), repeat ? [] : [["ax_action", 1, revision, index + 1, 0, ""]]);
+      }
+      if (holds) {
+        check(element, node, ["Enter", " "]);
+        continue;
+      }
+      for (const fields of [...keys, { code: "Backspace", key: "Backspace" }]) {
+        if (fields.key === "Enter" || fields.key === " ") continue;
+        assert.equal(dispatchAx(mirror, element, "keydown", fields).defaultPrevented, false, fields.key);
+        assert.deepEqual(calls, [], `role ${node.role}: ${fields.key} must not reach the focused text field`);
+      }
     }
   }, { initialAx: axSnapshot({ nodes }) });
 }
@@ -1425,10 +1459,9 @@ async function testWebHostTabAndComboActions() {
     for (const target of mirror.children.slice(0, 6)) dispatchAx(mirror, target, "focusin");
     assert.equal(key(disabledCombo, "ArrowDown"), false);
     assert.equal(key(readOnlyCombo, "ArrowDown"), false);
+    assert.equal(key(combo, "Escape"), false);
+    assert.equal(key(tab, "ArrowDown"), false);
     assert.deepEqual(calls, []);
-    // A closed popup has nothing to collapse, so Escape is the runtime's.
-    assert.equal(key(combo, "Escape"), true);
-    assert.deepEqual(calls.splice(0), [["key", 53, 0, 0, 0, "", ""]]);
 
     assert.equal(key(combo, "ArrowDown"), true);
     assert.deepEqual(calls.splice(0), [action(4, 1, 4, 19)]);

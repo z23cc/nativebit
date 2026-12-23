@@ -180,14 +180,20 @@ export function createMirror(container, push, keyDown) {
       return;
     }
     // The runtime applies a key to its own focus. A node that may not hold it is pressed by name.
-    const checkable = role === 11 || role === 13 || role === 14;
-    if (!mods && !dialog && (flags & 0x204) === 4 && (key === " " || key === "Enter" && !checkable)) {
+    const checkable = role === 11 || role === 13 || role === 14, activates = key === " " || key === "Enter";
+    if (!mods && !dialog && (flags & 0x204) === 4 && activates && !(checkable && key === "Enter")) {
       if (!event.repeat) action(event, 1);
       event.preventDefault();
       return;
     }
-    // Legacy lists and menus (6 and 8) carry no bit that says they take focus.
-    if (flags & 0x206 || role === 6 || role === 8) keyDown(event);
+    // Its other keys count only while the list, menu, tree or ComboBox it belongs to has the
+    // focus. Anywhere else they would edit or operate an unrelated control.
+    const list = [...records.values()];
+    let holder = record;
+    while (holder && !(holder.flags & 2)) {
+      holder = list[holder.role === 19 && holder.relation >= 0 ? holder.relation : holder.parent];
+    }
+    if (flags & 0x202 || flags & 4 && (holder || dialog && activates)) keyDown(event);
   }
   const listeners = [["click", 1], ["focusin", 2], ["input", 3]].map(([type, kind]) => {
     const listener = event => action(event, kind);

@@ -166,8 +166,8 @@ An assistive technology puts DOM focus on a mirror element instead of the canvas
 there goes through the canvas's own keydown handler, so it reaches the same runtime bindings with
 the same modifiers and is claimed from the browser by the same rules:
 
-- This covers every enabled control, list, menu, slider and tree. Keys on passive or disabled nodes stay with the browser, as do Tab outside a dialog and IME processing keys.
-- The runtime applies a key to its own focus. An enabled node with `PRESS` but without `FOCUSABLE` may not hold it, so plain Enter or Space sends one `Press` to that node instead and a held key does not repeat it. On a check box, radio button or switch only Space does this. Legacy buttons (role 2) never carry `FOCUSABLE` and always take this path outside dialogs.
+- This covers every enabled node with `FOCUSABLE` or `FOCUSED`. Roles `1..10` have no `FOCUSABLE` bit, so their keys count once the `SetFocus` that DOM focus sent shows up as `FOCUSED`. Keys on passive or disabled nodes stay with the browser, as do Tab outside a dialog and IME processing keys.
+- The runtime applies a key to its own focus, which a node with `PRESS` but without `FOCUSABLE` may not hold. There, plain Enter or Space sends one `Press` to that node instead and a held key does not repeat it. On a check box, radio button or switch only Space does this. Legacy buttons (role 2) always take this path outside dialogs. The other keys of such a node are handled only while the list, menu, tree or ComboBox it belongs to has the runtime's focus, so they cannot edit an unrelated control.
 - The browser edits the text of a mirrored text field. The mirror passes on only plain Escape, and from a single-line field ArrowUp, ArrowDown, PageUp, PageDown and Enter.
 - When a key moves the runtime's focus, DOM focus follows to the newly focused element after the frame is accepted.
 

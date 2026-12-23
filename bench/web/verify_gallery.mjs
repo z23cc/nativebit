@@ -756,6 +756,15 @@ async function verify(page, engine) {
   await page.keyboard.insertText("Grace");
   await input.filter({ hasText: /^Grace$/ }).waitFor({ state: "attached" });
   assert.equal(await submitted.textContent(), "", "editing alone must leave the submitted value unchanged");
+  // A palette row cannot take the runtime's focus: with DOM focus on one, keys must not edit the field.
+  const editor = await page.evaluateHandle(() => document.activeElement);
+  await option("Ocean").focus();
+  // Not Backspace: WebKit goes back in history for one nobody claims.
+  await press("ArrowLeft");
+  await press("Delete");
+  await assertSettled(page);
+  assert.equal(await input.textContent(), "Grace");
+  await editor.evaluate(node => node.focus());
   await press("Enter");
   await submitted.filter({ hasText: /^Grace$/ }).waitFor({ state: "attached" });
   await press(`${primary}+a`);

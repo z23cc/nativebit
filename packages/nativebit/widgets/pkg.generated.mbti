@@ -317,13 +317,14 @@ pub struct EditorAssist {
 pub fn EditorAssist::accept_completion(Self) -> Bool
 pub fn EditorAssist::cancel_completion(Self) -> Bool
 pub fn EditorAssist::complete(Self) -> Bool
+pub fn EditorAssist::complete_local(Self, CompletionRequest) -> Bool
 pub fn EditorAssist::completion_index(Self) -> Int32
 pub fn EditorAssist::completions(Self) -> Array[String]
 pub fn EditorAssist::decorate(Self, Array[@engine.TextSpan]) -> Array[@engine.TextSpan]
 pub fn EditorAssist::diagnose(Self) -> Bool
 pub fn EditorAssist::diagnostic_at_caret(Self) -> EditorDiagnostic?
 pub fn EditorAssist::diagnostics(Self) -> Array[EditorDiagnostic]
-pub fn EditorAssist::new(@signal.Scope, CodeEditor) -> Self
+pub fn EditorAssist::new(@signal.Scope, CodeEditor, provider? : (CompletionRequest) -> Bool, provider_status? : () -> String) -> Self
 pub fn EditorAssist::next_completion(Self) -> Bool
 pub fn EditorAssist::next_diagnostic(Self) -> Bool
 pub fn EditorAssist::previous_completion(Self) -> Bool

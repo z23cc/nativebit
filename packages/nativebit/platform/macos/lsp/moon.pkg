@@ -1,0 +1,13 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+}
+
+import {
+  "moonbitlang/core/env",
+} for "test"
+
+supported_targets = "-all+native"
+
+options(
+  "native-stub": [ "transport.c" ],
+)

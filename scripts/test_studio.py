@@ -3,6 +3,7 @@
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -84,6 +85,26 @@ class StudioSmokeTests(unittest.TestCase):
         self.assertIn(expected, result.stdout.splitlines(), output)
         self.assertEqual(self.demo.read_bytes(), DEMO_SOURCE, "demo source changed")
         self.assertEqual(self.unrelated.read_bytes(), UNRELATED_CONTENT, "unrelated file changed")
+
+    @unittest.skipUnless(shutil.which("moon-lsp"), "moon-lsp not installed")
+    def test_language_service(self):
+        project = self.root / "project space"
+        project.mkdir()
+        (project / "moon.mod").write_text('name = "local/studio_check"\n', encoding="utf-8")
+        (project / "moon.pkg").touch()
+        source = project / "sample.mbt"
+        original = b"pub fn original() -> Int { 1 }\n"
+        source.write_bytes(original)
+        (project / "lib.mbt").write_bytes(b"pub fn project_answer() -> Int { 42 }\n")
+        subprocess.run(["moon", "check"], cwd=project, check=True, timeout=30)
+        subprocess.run(
+            ["moon", "test", "--target", "native", "--deny-warn",
+             "apps/studio/language_live_wbtest.mbt"],
+            env=dict(os.environ, NATIVEBIT_TEST_MOON_LSP=shutil.which("moon-lsp"),
+                     NATIVEBIT_TEST_LSP_ROOT=str(project)),
+            cwd=REPO, check=True, timeout=90,
+        )
+        self.assertEqual(source.read_bytes(), original, "language service saved an editor draft")
 
     def test_saves_and_restores_layout(self):
         self.assertFalse(self.layout.exists())

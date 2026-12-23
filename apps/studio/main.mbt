@@ -435,6 +435,9 @@ fn run(smoke : Bool) -> Unit raise {
   }
   defer state.recovery.dispose()
   defer state.search.stop()
+  if !smoke {
+    state.language_server = @env.get_env_var("NATIVEBIT_STUDIO_LSP")
+  }
   if !smoke && @env.get_env_var("NATIVEBIT_STUDIO_DRAFTS") is Some(drafts) {
     state.enable_recovery(drafts)
   }

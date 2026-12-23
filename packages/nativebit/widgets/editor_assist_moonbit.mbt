@@ -43,11 +43,29 @@ fn assist_skip(text : String, at : Int32) -> Int32 {
 }
 
 ///|
-/// Offer matching MoonBit keywords followed by distinct identifiers in source
-/// order. Returns whether the list opened.
+/// Request completion. True means a provider accepted the request or
+/// the local list opened.
 pub fn EditorAssist::complete(self : EditorAssist) -> Bool {
   guard self.editor.language() is MoonBit &&
     self.request_completion() is Some(request) else {
+    return false
+  }
+  if self.provider is Some(provider) && provider(request) {
+    return true
+  }
+  self.complete_local(request)
+}
+
+///|
+/// Resolve a pending request with lexical suggestions after a provider failure.
+/// Never open a fresh list if the original request was cancelled or superseded.
+pub fn EditorAssist::complete_local(
+  self : EditorAssist,
+  request : CompletionRequest,
+) -> Bool {
+  guard self.editor.language() is MoonBit &&
+    self.current_completion() is Pending(current) &&
+    physical_equal(current, request) else {
     return false
   }
   let items = []

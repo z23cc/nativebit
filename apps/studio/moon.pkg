@@ -19,6 +19,7 @@ import {
   "z23cc/nativebit/platform/macos/files",
   "z23cc/nativebit/terminal",
   "z23cc/nativebit/platform/macos/pty",
+  "z23cc/nativebit/platform/macos/lsp",
 }
 
 import {

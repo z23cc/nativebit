@@ -27,6 +27,22 @@ Select a source file, edit it, open another file, then return to the first. Each
 
 By default the tree starts at the working directory and layout saving is off. Choose an absolute, application-owned layout path in an existing directory outside the project to opt in. The [store](workspace.md) preserves an unreadable or malformed file and uses defaults for that launch. The window manager chooses the window position.
 
+## MoonBit language service
+
+Studio uses local suggestions and delimiter checks by default. To check types and complete names from other files, set the absolute paths of a trusted MoonBit module and its language server. Run this from the NativeBit checkout after building the macOS host.
+
+```sh
+export NATIVEBIT_STUDIO_ROOT="$PWD"
+export NATIVEBIT_STUDIO_LSP="$(command -v moon-lsp)"
+moon run --target native --deny-warn apps/studio
+```
+
+Open a project `.mbt` file and pause for a check. Try changing a function's return value to the wrong type without saving. Press **F8** to select the issue. Type a prefix from a neighboring file and use **Ctrl+Space** or **Complete**, then **Return** to insert a name. **Escape** cancels a pending request. Only plain replacements of the typed prefix are supported. Suggestions with snippets, custom edit ranges or extra import edits are skipped.
+
+The configured executable runs locally with your permissions. It receives the active file's committed text, including unsaved changes. Other files come from disk. Scratch buffers and active IME composition are excluded. The editor waits 350 ms after changes before launching a check. Explicit completion skips that delay. Each checked draft owns one process because moon-lsp can omit the document version from diagnostics. Changing the draft or unmounting the editor releases that process.
+
+A failed launch, disconnected server or 10-second timeout returns that editor to local assistance. Switch away and back to retry. Unset `NATIVEBIT_STUDIO_LSP` before launch to disable the integration.
+
 ## Window and document lifetimes
 
 [Studio](../apps/studio/state.mbt) creates a `WindowContext` from the window's

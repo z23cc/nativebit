@@ -1,0 +1,20 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "z23cc/nativebit/platform/macos/lsp"
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct Client {
+  // private fields
+}
+pub fn Client::alive(Self) -> Bool
+pub fn Client::close(Self) -> Unit
+pub fn Client::poll(Self) -> String?
+pub fn Client::send(Self, String) -> Bool
+pub fn Client::start(String, String) -> Self?
+
+// Type aliases
+
+// Traits

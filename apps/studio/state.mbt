@@ -8,6 +8,7 @@ priv struct Studio {
   rev : @signal.Signal[Int32]
   root : String
   native_toolbar : Bool
+  mut language_server : String?
   tree : @filetree.Tree
   mut rows : Array[@filetree.Row]
   /// The file list's cursor and chosen row, shared with the list widget.
@@ -72,6 +73,7 @@ fn Studio::new(
     rev: owner.signal(0),
     root,
     native_toolbar,
+    language_server: None,
     tree,
     rows: tree.rows(),
     active: owner.signal(-1),

@@ -24,14 +24,20 @@ pub struct EditorAssist {
   priv editor : CodeEditor
   priv revision : @signal.Memo[Int32]
   priv completion : @signal.Signal[CompletionState]
+  priv provider : ((CompletionRequest) -> Bool)?
+  priv provider_status : (() -> String)?
   priv diagnostics : @signal.Signal[DiagnosticState]
 }
 
 ///|
-/// Use the editor's scope or a child of it.
+/// Use the editor's scope or a child of it. A provider returns true when
+/// it takes responsibility for publishing this request. Return false to
+/// use the local suggestions immediately.
 pub fn EditorAssist::new(
   scope : @signal.Scope,
   editor : CodeEditor,
+  provider? : (CompletionRequest) -> Bool,
+  provider_status? : () -> String,
 ) -> EditorAssist {
   // Even a caret excursion or a cancelled composition can end with identical
   // text and selection. Invalidate on the buffers' writes, including batched ones.
@@ -48,6 +54,8 @@ pub fn EditorAssist::new(
     scope,
     editor,
     revision: observed,
+    provider,
+    provider_status,
     completion: scope.signal(Closed),
     diagnostics: scope.signal(NoDiagnostics),
   }

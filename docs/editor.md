@@ -40,7 +40,9 @@ Use a layered root for the two dialogs. Omit `assist` to keep the original compa
 
 ### Provider integration
 
-Studio uses local lexical helpers. It checks delimiters on mount and on demand. Edits hide results for the old source. Compiler diagnostics and project-wide completion require a provider.
+Studio checks delimiters locally on mount and on demand. [Optional moon-lsp support](studio.md#moonbit-language-service) adds compiler diagnostics and project completions. Edits hide results for the old source.
+
+Pass `provider=req => ...` to `EditorAssist::new` to handle the Complete button and Ctrl+Space. Return true to accept the request or false for immediate local suggestions. Use `assist.complete_local(req)` for delayed fallback so an expired request stays closed. A reactive `provider_status` supplies a short message when there are no issues.
 
 1. Call `assist.request_completion()` with a single collapsed caret. Pass the source and prefix from the returned request to the provider. On the UI thread, call `assist.publish_completions(request, candidates)` with that same request object. Selection changes, edits and newer requests invalidate pending results.
 2. Call `assist.request_diagnostics()` and return `assist.publish_diagnostics(request, issues)` for the same source. Each issue has a nonempty half-open range, severity and message. One invalid range rejects the batch. Moving the caret preserves the results.

@@ -96,7 +96,14 @@ fn EditorTools::bindings(
       () => self.issue(false),
     ),
   )
-  if editor.selections().length() > 1 {
+  if self.assist.current_completion() is Pending(_) {
+    keys.push(
+      (
+        @engine.chord_key(0U, @engine.vk_escape),
+        () => self.assist.cancel_completion() |> ignore,
+      ),
+    )
+  } else if editor.selections().length() > 1 {
     keys.push(
       (
         @engine.chord_key(0U, @engine.vk_escape),
@@ -117,6 +124,14 @@ fn Ui::editor_tools(
 ) -> Unit {
   let assist = t.assist
   let editor = assist.editor
+  if assist.provider is Some(_) {
+    self.driver.on_blur(field, () => {
+      if assist.current_completion() is Pending(_) {
+        assist.cancel_completion() |> ignore
+      }
+    })
+    |> ignore
+  }
   let bar = self.add_box(sc, root, 0UL, layout={
     ..@engine.LayoutStyle::default().with_h(Pt(30.0)),
     direction: Row,
@@ -167,6 +182,9 @@ fn Ui::editor_tools(
     })
   }
   let status = () => {
+    if assist.current_completion() is Pending(_) && assist.provider is Some(_) {
+      return "Completing…"
+    }
     if assist.diagnostic_at_caret() is Some(issue) {
       return issue.message
     }
@@ -176,7 +194,11 @@ fn Ui::editor_tools(
     }
     let count = assist.issues().length()
     if count == 0 {
-      ""
+      if assist.provider_status is Some(status) {
+        status()
+      } else {
+        ""
+      }
     } else {
       "\{count} issues"
     }

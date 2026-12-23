@@ -1,0 +1,231 @@
+///|
+/// One place of a page row: a page, counted from 1, or a gap that stands for the pages between
+/// its neighbours.
+#derive(Eq, Debug)
+pub(all) enum PageItem {
+  Page(Int32)
+  Gap
+}
+
+///|
+/// What a page row shows for `page` of `total`: the first and last page, `siblings` pages on each
+/// side of the current one, and a gap for every run of two or more hidden pages. A long row has
+/// the same number of places on every page, so buttons do not move under the pointer. `page` is
+/// clamped to the pages there are; no pages give an empty row.
+pub fn pagination_items(
+  page : Int32,
+  total : Int32,
+  siblings~ : Int32 = 1,
+) -> Array[PageItem] {
+  guard total > 0 else { return [] }
+  let siblings = siblings.clamp(min=0, max=total)
+  let page = page.clamp(min=1, max=total)
+  let places = siblings * 2 + 5
+  if total <= places {
+    return Array::makei(total, i => Page(i + 1))
+  }
+  let start = (page - siblings).min(total - siblings * 2 - 2).max(3)
+  let end = (page + siblings).max(siblings * 2 + 3).min(total - 2)
+  let out : Array[PageItem] = [Page(1)]
+  out.push(if start > 3 { Gap } else { Page(2) })
+  for p in start..<=end {
+    out.push(Page(p))
+  }
+  out.push(if end < total - 2 { Gap } else { Page(total - 1) })
+  out.push(Page(total))
+  out
+}
+
+///|
+/// Moves through the pages of a list. The caller owns `page`, counted from 1; `on_change` gets
+/// the page asked for, never the current one. Where the row of pages does not fit it becomes
+/// "3 / 20" between previous and next.
+///
+/// The row is one Tab stop, entered on the current page: Left, Right, Home and End move focus and
+/// Space or Return goes to the page. At either end the arrow button is disabled, and focus that was
+/// on it moves to the current page. NBAX v5 has no current state, so the name of the current page
+/// says it.
+pub fn Ui::pagination(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  page : () -> Int32,
+  total : () -> Int32,
+  on_change : (Int32) -> Unit,
+  siblings~ : Int32 = 1,
+  enabled~ : () -> Bool = always,
+) -> @signal.NodeHandle {
+  let current = sc.memo(() => page().clamp(min=1, max=total().max(1)))
+  let count = sc.memo(() => total().max(0))
+  let go = (to : Int32) => {
+    if to >= 1 && to <= count.peek() && to != current.peek() {
+      on_change(to)
+    }
+  }
+  let root = self.add_box(sc, parent, key, layout={
+    ..@engine.LayoutStyle::default(),
+    direction: Row,
+    align_items: Center,
+    overflow: Clip,
+  })
+  self.driver.set_ax_role(root, Some(Group)) |> ignore
+  self.driver.set_ax_label(root, label) |> ignore
+  let row = self.add_box(sc, root, part_key(key, 0x50475257UL))
+  let gap = (m : Metrics) => m.space(Xs) * 0.5
+  row.bind_layout(() => {
+    ..@engine.LayoutStyle::default(),
+    direction: Row,
+    align_items: Center,
+    flex_shrink: 0.0,
+    gap: gap(self.metrics.get()),
+  })
+  roving_horizontal(row) |> ignore
+  let items = sc.memo(() => {
+    pagination_items(current.get(), count.get(), siblings~)
+  })
+  // Digits are never wider than 0.7 em, so the row is known to fit before it is built.
+  let need = (m : Metrics) => {
+    let mut w = m.control_h() * 2.0 + gap(m) * 2.0
+    for item in items.get() {
+      let text = match item {
+        Page(p) => p.to_string().length()
+        Gap => 1
+      }
+      let digits = Float::from_int(text) * m.font_size_pt * 0.7 +
+        m.space(Xs) * 2.0
+      w = w + digits.max(m.control_h()) + gap(m)
+    }
+    w
+  }
+  let width = self.driver.watch_layout(root)
+  let short = sc.memo(() => {
+    let w = width().w
+    w > 0.0 && w < need(self.metrics.get())
+  })
+  let previous = self.glyph_button(
+    sc,
+    row,
+    part_key(key, 0x50474246UL),
+    () => "‹",
+    () => "Previous page",
+    () => go(current.peek() - 1),
+    enabled=() => enabled() && current.get() > 1,
+  )
+  let pages : Map[UInt64, @signal.NodeHandle] = Map([])
+  let page_keys = part_key(key, 0x50474B45UL)
+  let gap_keys = part_key(key, 0x50474741UL)
+  let page_key = (p : Int32) => part_key(page_keys, p.to_uint64())
+  let gap_key = (i : Int32) => part_key(gap_keys, i.to_uint64())
+  @signal.for_each_in(
+    sc,
+    row,
+    () => {
+      if short.get() {
+        return [part_key(key, 0x50475348UL)]
+      }
+      let out : Array[UInt64] = []
+      for i, item in items.get() {
+        out.push(
+          match item {
+            Page(p) => page_key(p)
+            Gap => gap_key(i)
+          },
+        )
+      }
+      out
+    },
+    (s, k) => {
+      let host = self.new_box(s, k)
+      host.bind_layout(() => {
+        let m = self.metrics.get()
+        {
+          ..@engine.LayoutStyle::default().with_min_w(Pt(m.control_h())),
+          direction: Row,
+          align_items: Center,
+          justify_content: Center,
+          flex_shrink: 0.0,
+        }
+      })
+      let mut number = 0
+      if !short.peek() {
+        for item in items.peek() {
+          if item is Page(p) && page_key(p) == k {
+            number = p
+          }
+        }
+      }
+      if number > 0 {
+        let here = () => current.get() == number
+        pages[k] = self.glyph_button(
+          s,
+          host,
+          part_key(k, 0x42544EUL),
+          () => number.to_string(),
+          () => {
+            if here() {
+              "Page \{number}, current page"
+            } else {
+              "Page \{number}"
+            }
+          },
+          () => go(number),
+          enabled~,
+          lit=here,
+          flags=() => if here() { @engine.ctrl_roving_selected } else { 0U },
+        )
+        s.on_cleanup(() => pages.remove(k))
+      } else {
+        let compact = short.peek()
+        let text = self.add_text(
+          s,
+          host,
+          part_key(k, 0x545854UL),
+          () => {
+            if compact {
+              "\{current.get()} / \{count.get()}"
+            } else {
+              "…"
+            }
+          },
+          size=m => m.font_size_pt,
+          color=p => if enabled() { p.text_muted } else { p.text_disabled },
+        )
+        if compact {
+          self.driver.set_ax_role(text, Some(StaticText)) |> ignore
+          self.bind_ax_label(s, text, () => {
+            "Page \{current.get()} of \{count.get()}"
+          })
+        } else {
+          self.driver.set_ax_hidden(text, true) |> ignore
+        }
+      }
+      host
+    },
+  )
+  let next = self.glyph_button(
+    sc,
+    row,
+    part_key(key, 0x50474657UL),
+    () => "›",
+    () => "Next page",
+    () => go(current.peek() + 1),
+    enabled=() => enabled() && current.get() < count.get(),
+  )
+  let previous_focus = self.driver.watch_focus(previous)
+  let next_focus = self.driver.watch_focus(next)
+  sc.effect(() => {
+    // The arrow a press just disabled would drop focus with it.
+    let at_start = current.get() <= 1
+    let at_end = current.get() >= count.get()
+    let lost = (at_start && previous_focus()) || (at_end && next_focus())
+    guard lost && enabled() else { return }
+    let to = match pages.get(page_key(current.get())) {
+      Some(node) => node
+      None => if at_start { next } else { previous }
+    }
+    self.focus_soon(to)
+  })
+  root
+}

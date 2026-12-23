@@ -375,7 +375,8 @@ pub fn SceneDriver::needs_frame(Self) -> Bool
 pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_action(Self, NodeHandle, () -> Unit, keys? : () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
-pub fn SceneDriver::on_ax_step(Self, NodeHandle, (Int32) -> Unit) -> Bool
+pub fn SceneDriver::on_ax_set_range(Self, NodeHandle, (Float) -> Unit) -> Bool
+pub fn SceneDriver::on_ax_step(Self, NodeHandle, (Int32) -> Unit, small? : Float, large? : Float) -> Bool
 pub fn SceneDriver::on_blur(Self, NodeHandle, () -> Unit) -> Bool
 pub fn SceneDriver::on_context_menu(Self, NodeHandle, (Float, Float) -> Unit, owner? : Scope) -> Bool
 pub fn SceneDriver::on_context_menu_with_seq(Self, NodeHandle, (Float, Float, UInt32) -> Unit, owner? : Scope) -> Bool
@@ -393,15 +394,15 @@ pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::primary_mod(Self) -> UInt32
 pub fn SceneDriver::push_app_input(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::push_appearance(Self, Bool) -> Unit
-pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String) -> Bool
-pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String) -> Bool
+pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String, position? : Float, rev? : UInt32) -> Bool
+pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String, position? : Float, rev? : UInt32) -> Bool
 pub fn SceneDriver::push_dialog_completed(Self, UInt64, @host.DialogResult) -> Bool
 pub fn SceneDriver::push_files_dropped(Self, Array[String]) -> Bool
 pub fn SceneDriver::push_host_key(Self, KeySource, UInt32, UInt32, repeat? : Bool, ime? : Bool, session? : UInt32, seq? : UInt64, chars? : String, interps? : Array[@engine.KeyInterp], batch? : UInt64) -> Unit
 pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32, replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause], replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool
-pub fn SceneDriver::push_key(Self, KeyInput) -> KeyTier
+pub fn SceneDriver::push_key(Self, KeyInput, target? : @engine.StableId) -> KeyTier
 pub fn SceneDriver::push_paste(Self, String) -> Bool
 pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton, now_ns? : UInt64, seq_id? : UInt32, mods? : UInt32) -> Unit
 pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool) -> Bool

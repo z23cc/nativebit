@@ -1165,7 +1165,10 @@ test "SignalHost routes AX actions by packed id and records the quit request" {
   // The packed ids are the wire's; no scene key would name these nodes.
   assert_eq(
     mac.process(
-      ax_batch([AxAction(1U, Press(save)), AxAction(1U, Focus(title))]),
+      ax_batch([
+        AxAction(1U, Press(save), rev=d.rev),
+        AxAction(1U, Focus(title), rev=d.rev),
+      ]),
     ),
     41UL,
   )
@@ -1177,13 +1180,15 @@ test "SignalHost routes AX actions by packed id and records the quit request" {
     focused.idx.reinterpret_as_uint().to_uint64(),
     title,
   )
-  mac.process(ax_batch([AxAction(1U, SetValue(title, "Renamed"))])) |> ignore
+  mac.process(ax_batch([AxAction(1U, SetValue(title, "Renamed"), rev=d.rev)]))
+  |> ignore
   win.now = win.now + 1_000_000_000UL
   mac.step(shaper) |> ignore
   let d = last_ax(win)
   assert_true(ax_node_by(d, n => n.inline_value == "Renamed") >= 0)
   // A stale generation names no node.
-  mac.process(ax_batch([AxAction(1U, Press(save + (1UL << 32)))])) |> ignore
+  mac.process(ax_batch([AxAction(1U, Press(save + (1UL << 32)), rev=d.rev)]))
+  |> ignore
   mac.step(shaper) |> ignore
   assert_eq(bundle.dispatched, ["save"])
   assert_false(mac.exit_requested())
@@ -1216,7 +1221,7 @@ test "SignalHost paces AX publishes, republishes a dropped cache, and idles on a
   win.now = win.now + 1_000_000UL
   let d = last_ax(win)
   let title = d.nodes[ax_node_by(d, n => n.inline_value == "Fix login")].packed_id
-  mac.process(ax_batch([AxAction(1U, Focus(title))])) |> ignore
+  mac.process(ax_batch([AxAction(1U, Focus(title), rev=d.rev)])) |> ignore
   mac.step(shaper) |> ignore
   assert_eq(win.ax_packets.length(), 3)
   assert_eq(last_ax(win).nodes[last_ax(win).focused_idx].packed_id, title)

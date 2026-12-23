@@ -65,15 +65,14 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
       self.apply_pointer(x, y, phase, button, ns, seq, mods)
     Scroll(now, phase, momentum, precise, x, y, dx, dy) =>
       self.apply_scroll(now, phase, momentum, precise, x, y, dx, dy) |> ignore
-    Key(ev) => self.apply_key(ev) |> ignore
+    Key(ev, target) => self.apply_key_to(ev, target) |> ignore
     ImeMarked(text, s, l, clauses, session, rs, rl) =>
       self.apply_ime_marked(text, s, l, clauses, session, rs, rl) |> ignore
     ImeCommit(text, session, rs, rl) =>
       self.apply_ime_commit(text, session, rs, rl) |> ignore
     ImeUnmark(session) => self.apply_ime_unmark(session) |> ignore
     Paste(text) => self.apply_paste(text) |> ignore
-    AxPacked(kind, packed, value) =>
-      self.apply_ax_id(kind, engine_unpack(packed), value) |> ignore
+    Ax(request) => self.apply_ax(request) |> ignore
     Deliver(f) => f()
   }
 }

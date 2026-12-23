@@ -167,10 +167,10 @@ struct SceneDriver {
   /// AX annotations by engine-packed id, and their revision (`ax.mbt`).
   ax_notes : Map[UInt64, AxNote]
   mut ax_revision : Int32
-  /// The node ids (engine-packed) of the last AX packet encoded and of the one the window took:
-  /// an AX request may only name a node of the second (`ax.mbt`).
-  mut ax_staged_ids : Map[UInt64, Bool]
-  mut ax_published_ids : Map[UInt64, Bool]
+  /// What the last AX packet encoded offered, and what the one the window took did: an AX request
+  /// is held against the second (`ax_actions.mbt`).
+  mut ax_staged : AxOffers
+  mut ax_acked : AxOffers
   /// Synchronous clipboard read for primary-mod `V`, on hosts that have one.
   mut clipboard_reader : (() -> String)?
   mut clipboard_writer : ((String, (ClipboardResult) -> Unit) -> Unit)?
@@ -292,8 +292,8 @@ pub fn SceneDriver::new(
     hidden: Map([]),
     ax_notes: Map([]),
     ax_revision: 0,
-    ax_staged_ids: Map([]),
-    ax_published_ids: Map([]),
+    ax_staged: AxOffers::none(),
+    ax_acked: AxOffers::none(),
     clipboard_reader: None,
     clipboard_writer: None,
     keys: HostKeys::new(),

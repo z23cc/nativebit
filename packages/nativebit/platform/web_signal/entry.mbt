@@ -309,7 +309,8 @@ pub fn[A] SignalWebEntry::push_scroll(
 }
 
 ///|
-/// Returns the tier that took the key (see `SignalWebDriver::push_key`).
+/// Returns the tier that took the key (see `SignalWebDriver::push_key`). `id_lo` and `id_hi`
+/// name the node of the NBAX v6 packet the key is for, `0, 0` for the focused one.
 pub fn[A] SignalWebEntry::push_key(
   self : SignalWebEntry[A],
   vk : Int32,
@@ -318,10 +319,19 @@ pub fn[A] SignalWebEntry::push_key(
   composing : Int32,
   unmod_text : String,
   insert_text : String,
+  id_lo : Int32,
+  id_hi : Int32,
 ) -> Int32 {
+  let target = if (id_lo | id_hi) == 0 {
+    None
+  } else {
+    Some(@engine.StableId::{ idx: id_lo, gen: id_hi.reinterpret_as_uint(), })
+  }
   let tier = match self.web {
     Some(web) =>
-      web.push_key(vk, mods, phase, composing, unmod_text, insert_text)
+      web.push_key_to(
+        vk, mods, phase, composing, unmod_text, insert_text, target,
+      )
     None => 7
   }
   self.input_boundary()
@@ -375,8 +385,7 @@ pub fn[A] SignalWebEntry::push_paste(
 }
 
 ///|
-/// An AX request on the node an NBAX v6 packet names `(id_hi << 32) | id_lo`.
-/// The packet revision is not needed: a stale generation names no node.
+/// An AX request on the node the NBAX v6 packet stamped `ax_rev` names `(id_hi << 32) | id_lo`.
 pub fn[A] SignalWebEntry::push_ax_action(
   self : SignalWebEntry[A],
   action_kind : Int32,
@@ -385,11 +394,16 @@ pub fn[A] SignalWebEntry::push_ax_action(
   id_hi : Int32,
   value : String,
 ) -> Unit {
-  ignore(ax_rev)
   guard self.web is Some(web) else { return }
-  let packed = (id_hi.reinterpret_as_uint().to_uint64() << 32) |
-    id_lo.reinterpret_as_uint().to_uint64()
-  web.driver().push_ax_action_packed(action_kind, packed, value~) |> ignore
+  web
+  .driver()
+  .push_ax_action_packed(
+    action_kind,
+    join_id(id_lo, id_hi),
+    value~,
+    rev=ax_rev.reinterpret_as_uint(),
+  )
+  |> ignore
   self.input_boundary()
 }
 

@@ -74,6 +74,7 @@ fn ax_v6_fixture() -> (@signal.SceneDriver, @signal.NodeHandle) {
 test "each v6 role is published as itself in v6 and as its older role in v5" {
   let (driver, node) = ax_v6_fixture()
   assert_true(driver.on_action(node, () => ()))
+  assert_true(driver.on_ax_expand(node, _ => ()))
   let shaper = @engine.DeterministicMetricsShaper::new()
   for i, c in ax_v6_cases {
     let (role, code, flags, row_index, old_code, old_flags) = c
@@ -119,6 +120,7 @@ test "a v6 packet names content roles from their text and keeps a progress value
     expanded: Some(true),
   }
   driver.set_ax_role(node, Some(TreeItem(item))) |> ignore
+  assert_true(driver.on_ax_expand(node, _ => ()))
   let bytes = driver.encode_ax_packet_v6(1U).unwrap()
   assert_true(@host.decode_nbax_v6(bytes) is Ok(_))
   let (nodes, _) = ax_view(bytes)

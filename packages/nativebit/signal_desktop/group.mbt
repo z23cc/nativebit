@@ -488,7 +488,10 @@ fn SignalWindowGroup::route(
         self.deliver(e, item)
       }
     Command(_) => ()
-    AxAction(wid, _) => if self.live(wid) is Some(e) { self.deliver(e, item) }
+    AxAction(wid, _, ..) =>
+      if self.live(wid) is Some(e) {
+        self.deliver(e, item)
+      }
     Events(wid, events) =>
       if self.live(wid) is Some(e) {
         self.route_events(e, events)

@@ -302,12 +302,14 @@ typedef struct {
 #define NB_AX_NODE_FLAG_ACTIVE (1U << 10)
 #define NB_AX_NODE_FLAG_INVALID (1U << 11)
 #define NB_AX_NODE_FLAG_EXPANDABLE (1U << 12)
+// v6 Slider: takes Increment and Decrement. SETTABLE on a Slider takes SetRange, never SetValue.
+#define NB_AX_NODE_FLAG_STEPPABLE (1U << 13)
 #define NB_AX_NODE_MASK_V1 0x3FU
 #define NB_AX_NODE_MASK_V2 0x27FU
 #define NB_AX_NODE_MASK_V3 0x7FFU
 #define NB_AX_NODE_MASK_V4 0x7FFU
 #define NB_AX_NODE_MASK_V5 0xFFFU
-#define NB_AX_NODE_MASK_V6 0x1FFFU
+#define NB_AX_NODE_MASK_V6 0x3FFFU
 #define NB_AX_VALUE_MODE_EMPTY 0U
 #define NB_AX_VALUE_MODE_INLINE 1U
 #define NB_AX_VALUE_MODE_UNCHANGED 2U
@@ -320,7 +322,10 @@ typedef struct {
 #define NB_AX_ACTION_COLLAPSE 5U
 #define NB_AX_ACTION_INCREMENT 6U
 #define NB_AX_ACTION_DECREMENT 7U
-// Slider and ProgressBar row_index: the position in basis points of the range.
+// The value text is the target position in basis points, in decimal.
+#define NB_AX_ACTION_SET_RANGE 8U
+// Slider and ProgressBar row_index: the position in basis points of the range. A Slider's
+// row_count holds its small step in the low 16 bits and its large step above, 0 when unknown.
 #define NB_AX_RANGE_MAX 10000
 
 typedef struct {

@@ -105,7 +105,7 @@ test "MenuCommand holds behind an in-flight frame in FIFO order and sees prior i
   // Prior input (AxAction), then MenuCommand, then trailing input (AppearanceChanged).
   group.dispatch(
     batch([
-      AxAction(1U, Press(pk1)),
+      AxAction(1U, Press(pk1), rev=0U),
       Command(MenuCommand(1U, 7UL, 42U)),
       Events(1U, [Signal(1U, 0UL, AppearanceChanged(true))]),
     ]),

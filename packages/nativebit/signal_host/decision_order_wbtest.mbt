@@ -28,7 +28,10 @@ test "close, toolbar and quit see preceding FormPort edits in the same batch" {
   assert_eq(desktop.step(shaper), 0)
   let packet = last_ax(win)
   let title = packet.nodes[ax_node_by(packet, n => n.inline_value == "Fix login")]
-  desktop.process(ax_batch([AxAction(1U, Focus(title.packed_id))])) |> ignore
+  desktop.process(
+    ax_batch([AxAction(1U, Focus(title.packed_id), rev=packet.rev)]),
+  )
+  |> ignore
   assert_eq(desktop.step(shaper), 0)
   assert_true(win.session != 0U)
   desktop.handle_events([mac_key(win.session, "a", mods=@engine.mod_meta)])

@@ -195,7 +195,10 @@ test "pressing the send button via AxAction dispatches and routes across windows
     poll=(_, _) => {
       poll_n.val += 1
       if poll_n.val == 1 {
-        { items: [AxAction(1U, Press(button_pk))], max_barrier_serial: 1UL, }
+        {
+          items: [AxAction(1U, Press(button_pk), rev=0U)],
+          max_barrier_serial: 1UL,
+        }
       } else {
         { items: [], max_barrier_serial: 0UL, }
       }

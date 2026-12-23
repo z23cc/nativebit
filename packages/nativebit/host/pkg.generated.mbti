@@ -16,6 +16,8 @@ pub let ax_action_expand : UInt32
 
 pub let ax_action_increment : UInt32
 
+pub let ax_action_set_range : UInt32
+
 pub fn ax_can_report_focus(UInt32) -> Bool
 
 pub let ax_flag_hidden : UInt32
@@ -43,6 +45,8 @@ pub let ax_node_flag_press : UInt32
 pub let ax_node_flag_selected : UInt32
 
 pub let ax_node_flag_settable : UInt32
+
+pub let ax_node_flag_steppable : UInt32
 
 pub let ax_node_mask_v1 : UInt32
 
@@ -234,7 +238,9 @@ pub(all) enum AxAction {
   Collapse(UInt64)
   Increment(UInt64)
   Decrement(UInt64)
+  SetRange(UInt64, Float)
 }
+pub fn AxAction::from_wire(UInt32, UInt64, String) -> Self?
 
 pub(all) struct AxEncodedPacket {
   bytes : FixedArray[Byte]
@@ -292,7 +298,7 @@ pub(all) enum AxRole {
   Image
   Heading
   Tree
-  TreeItem(Bool, Bool, Bool?)
+  TreeItem(selected~ : Bool, active~ : Bool, expanded~ : Bool?)
 }
 pub fn AxRole::checked(Self) -> Bool?
 pub fn AxRole::from_u32(UInt32) -> Self?
@@ -392,7 +398,7 @@ pub(all) struct DispatchBatch {
 pub(all) enum DispatchItem {
   Events(UInt32, Array[@engine.HostEvent])
   Command(HostCommand)
-  AxAction(UInt32, AxAction)
+  AxAction(UInt32, AxAction, rev~ : UInt32)
 }
 
 #derive(Eq, @debug.Debug)

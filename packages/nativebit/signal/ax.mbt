@@ -64,10 +64,10 @@ pub(all) enum AxRole {
   Link
   /// Pressed.
   ToggleButton(Bool)
-  /// Open. A button that shows or hides content; answers `on_ax_expand`.
+  /// Open. A button that shows or hides content; answers `on_ax_expand`, `on_action` or both.
   Disclosure(Bool)
   /// Position, `0.0` to `1.0`; the value annotation says it in words. Answers
-  /// `on_ax_step`.
+  /// `on_ax_step` and `on_ax_set_range`.
   Slider(Float)
   /// Position, `0.0` to `1.0`, or `None` while it is not known.
   ProgressBar(Float?)
@@ -315,6 +315,9 @@ const FLAG_INVALID : UInt32 = 2048U
 const FLAG_EXPANDABLE : UInt32 = 4096U
 
 ///|
+const FLAG_STEPPABLE : UInt32 = 8192U
+
+///|
 /// The annotation of `node`, created on first use and dropped with the
 /// node's scope. Refused while a frame is in flight, for a dead node or a
 /// node of another scene.
@@ -445,6 +448,8 @@ priv struct AxRec {
   flags : UInt32
   row_index : Int32
   row_count : Int32
+  /// What the node can do (`ax_abilities`).
+  can : UInt32
 }
 
 ///|
@@ -586,10 +591,8 @@ fn SceneDriver::ax_records(
     let is_vl = (nd.control_flags & @engine.ctrl_virtual_list) != 0U
     let is_row = vl_row_idx[i] >= 0
     let is_root = p < 0
-    let declared = match note {
-      Some({ role: Some(r), .. }) => Some(lower(r))
-      _ => None
-    }
+    let source = self.ax_declared(pk)
+    let declared = source.map(lower)
     let label_note = match note {
       Some(n) => n.label
       None => ""
@@ -682,16 +685,26 @@ fn SceneDriver::ax_records(
     if enabled {
       flags = flags | FLAG_ENABLED
     }
+    let can = self.ax_abilities(nd.id, source, lower, enabled, has_click)
     if !role.is_passive() {
       if is_focused {
         flags = flags | FLAG_FOCUSED
       }
-      // One flag a role cannot carry makes the host refuse the whole packet.
-      if enabled && has_click && !(role is (Slider(_) | Tree)) {
+      if ax_can(can, AX_PRESS) {
         flags = flags | FLAG_PRESS
       }
-      if enabled && field is Some(_) && role.code() <= 24U {
+      if ax_can(can, AX_SET_VALUE) {
         flags = flags | FLAG_SETTABLE
+      }
+      // One flag a role cannot carry makes the host refuse the whole packet: an older packet has
+      // no slider to put these on.
+      if role is Slider(_) {
+        if ax_can(can, AX_SET_RANGE) {
+          flags = flags | FLAG_SETTABLE
+        }
+        if ax_can(can, AX_INCREMENT) {
+          flags = flags | FLAG_STEPPABLE
+        }
       }
       flags = flags | role.state_flags(enabled)
       if role.publishes_focusable() && enabled && focusable {
@@ -737,7 +750,13 @@ fn SceneDriver::ax_records(
           })
         (if ok { owner } else { -1 }, 0)
       }
-      Slider(v) => (ax_basis_points(v), 0)
+      Slider(v) => {
+        let steps = match self.native {
+          Some(h) => h.step_sizes.get(pack_id(nd.id)).unwrap_or(0)
+          None => 0
+        }
+        (ax_basis_points(v), steps)
+      }
       ProgressBar(Some(v)) => (ax_basis_points(v), 0)
       Heading(level) | TreeItem({ level, .. }) => (level.max(1), 0)
       List => (-1, nd.vl_total_rows)
@@ -766,6 +785,7 @@ fn SceneDriver::ax_records(
       flags,
       row_index,
       row_count,
+      can,
     })
   }
   Some(ax_cap_nodes(out, focused_idx))
@@ -887,14 +907,6 @@ fn SceneDriver::ax_read_packet(
 }
 
 ///|
-/// The ids of the packet last encoded with `encode_ax_publish_packet_v6` become the ones an AX
-/// request may name. Call it when the window took that packet; a refused or throttled one leaves
-/// the previous set in force, because the client still holds the previous tree.
-pub fn SceneDriver::ax_published(self : SceneDriver) -> Unit {
-  self.ax_published_ids = self.ax_staged_ids
-}
-
-///|
 /// Encodes the accepted frame for a host AX publisher. Signal values are inline.
 pub fn SceneDriver::encode_ax_publish_packet_v6(
   self : SceneDriver,
@@ -954,11 +966,9 @@ fn SceneDriver::encode_ax(
     return None
   }
   let n = nodes.length()
-  let ids : Map[UInt64, Bool] = Map([])
-  for node in nodes {
-    ids[node.packed_id] = true
-  }
-  self.ax_staged_ids = ids
+  let masked = rev & NBAX_REV_MASK
+  let stamp = if masked == 0U { 1U } else { masked }
+  self.stage_ax_offers(stamp, nodes, lower)
   let mut str_truncated = false
   let pool : Array[Byte] = []
   let label_offs = FixedArray::make(n, 0U)
@@ -1010,8 +1020,7 @@ fn SceneDriver::encode_ax(
   let pool_off = NBAX_HEADER_BYTES + n * NBAX_RECORD_BYTES
   let total = pool_off + pool.length()
   let out = FixedArray::make(total, b'\x00')
-  let masked = rev & NBAX_REV_MASK
-  let mut rev_flags = if masked == 0U { 1U } else { masked }
+  let mut rev_flags = stamp
   if tree_truncated {
     rev_flags = rev_flags | NBAX_REV_TREE_TRUNCATED
   }

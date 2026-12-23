@@ -83,7 +83,7 @@ test "R2-P1-1: a quit waiting behind a close vote meets the unsaved input that a
   hold_frame(group, backend, 2U)
   group.dispatch(batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]), _ => ())
   group.dispatch(
-    batch([AxAction(3U, Press(pk3)), Command(AppQuitRequested(9UL))]),
+    batch([AxAction(3U, Press(pk3), rev=0U), Command(AppQuitRequested(9UL))]),
     _ => (),
   )
   // A second token while one waits goes straight back.
@@ -281,7 +281,7 @@ test "R2-P1-4: a menu command after input that ended its window does not run the
   let pk1 = publish_ax_and_pack(s1, 0x20UL)
   group.dispatch(
     batch([
-      AxAction(1U, Press(pk1)),
+      AxAction(1U, Press(pk1), rev=0U),
       Command(MenuCommand(1U, 7UL, 8U)),
       Command(MenuCommand(0U, 9UL, 10U)),
     ]),
@@ -313,7 +313,7 @@ test "R2-P1-4: an application menu command whose window input ended moves to the
   let pk1 = publish_ax_and_pack(s1, 0x20UL)
   // Window 1 runs application menus until its own input, landing first, ends it.
   group.dispatch(
-    batch([AxAction(1U, Press(pk1)), Command(MenuCommand(0U, 9UL, 10U))]),
+    batch([AxAction(1U, Press(pk1), rev=0U), Command(MenuCommand(0U, 9UL, 10U))]),
     _ => (),
   )
   group.advance()

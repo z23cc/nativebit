@@ -486,7 +486,10 @@ test "SignalHost narrow API: has_close_guard, quit_ready, prepare_decision, ask_
   // Focus the title form field and select-all so typing replaces it.
   let packet = last_ax(win)
   let title = packet.nodes[ax_node_by(packet, n => n.inline_value == "Fix login")]
-  guarded.process(ax_batch([AxAction(1U, Focus(title.packed_id))])) |> ignore
+  guarded.process(
+    ax_batch([AxAction(1U, Focus(title.packed_id), rev=packet.rev)]),
+  )
+  |> ignore
   assert_eq(guarded.step(shaper), 0)
   guarded.handle_events([mac_key(win.session, "a", mods=@engine.mod_meta)])
 

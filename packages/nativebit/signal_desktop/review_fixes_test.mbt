@@ -146,7 +146,7 @@ test "P1-1: a quit arriving during a window-close vote waits behind earlier inpu
   group.dispatch(batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]), _ => ())
   assert_eq(group.quit_state(), Pending(0UL))
   group.dispatch(
-    batch([AxAction(3U, Press(pk3)), Command(AppQuitRequested(9UL))]),
+    batch([AxAction(3U, Press(pk3), rev=0U), Command(AppQuitRequested(9UL))]),
     _ => (),
   )
   // The close vote keeps going; the quit waits in line behind window 3's input.

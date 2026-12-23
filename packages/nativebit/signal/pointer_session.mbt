@@ -326,8 +326,8 @@ fn SceneDriver::apply_pointer_inner(
 
 ///|
 /// The record key the node being activated published when this input found it: at Down for a
-/// click, at the request for AX Press, Expand and Collapse (rule G2). A row reads it to act on the record the user saw,
-/// wherever that record is now. `None` outside such an activation, for keyboard input (which acts
+/// click, in the tree its client held for any AX request (rule G2). A row reads it to act on the
+/// record the user saw, wherever that record is now. `None` outside such an activation, for keyboard input (which acts
 /// on the current cursor) and for nodes without `bind_record_key`.
 pub fn SceneDriver::input_record(self : SceneDriver) -> UInt64? {
   self.input_record

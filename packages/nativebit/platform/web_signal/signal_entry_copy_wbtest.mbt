@@ -186,9 +186,17 @@ test "Signal entry flushes keyboard and AX copy within each input event" {
   let id = page.button
   let packet = entry.encode_ax(page.web.driver()).unwrap()
   assert_true(page.web.driver().focus_id(id))
-  entry.push_key(@engine.vk_space.reinterpret_as_int(), 0, 0, 0, " ", "")
-  |> ignore
+  let space = (lo, hi) => {
+    let vk = @engine.vk_space.reinterpret_as_int()
+    entry.push_key(vk, 0, 0, 0, " ", "", lo, hi)
+  }
+  space(0, 0) |> ignore
   assert_eq(page.calls.length(), 1)
+  // For another node the key is nobody's; for the focused one it is as before.
+  assert_eq(space(id.idx + 1, id.gen.reinterpret_as_int()), 7)
+  assert_eq(page.calls.length(), 1)
+  assert_true(space(id.idx, id.gen.reinterpret_as_int()) != 7)
+  assert_eq(page.calls.length(), 2)
   entry.push_ax_action(
     1,
     packet.rev.reinterpret_as_int(),
@@ -196,7 +204,7 @@ test "Signal entry flushes keyboard and AX copy within each input event" {
     id.gen.reinterpret_as_int(),
     "",
   )
-  assert_eq(page.calls.length(), 2)
+  assert_eq(page.calls.length(), 3)
   assert_eq(page.web.host().close(), 0)
 }
 

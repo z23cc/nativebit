@@ -691,16 +691,19 @@ fn SignalHost::apply_item(self : SignalHost, item : @host.DispatchItem) -> Unit 
       d.invoke_app(() => run(wid, rev, item_id))
     }
     Command(_) => ()
-    AxAction(_, action) => {
+    AxAction(_, action, rev~) => {
       self.refused = false
       match action {
-        Press(pk) => d.push_ax_action_packed(1, pk) |> ignore
-        Focus(pk) => d.push_ax_action_packed(2, pk) |> ignore
-        SetValue(pk, value) => d.push_ax_action_packed(3, pk, value~) |> ignore
-        Expand(pk) => d.push_ax_action_packed(4, pk) |> ignore
-        Collapse(pk) => d.push_ax_action_packed(5, pk) |> ignore
-        Increment(pk) => d.push_ax_action_packed(6, pk) |> ignore
-        Decrement(pk) => d.push_ax_action_packed(7, pk) |> ignore
+        Press(pk) => d.push_ax_action_packed(1, pk, rev~) |> ignore
+        Focus(pk) => d.push_ax_action_packed(2, pk, rev~) |> ignore
+        SetValue(pk, value) =>
+          d.push_ax_action_packed(3, pk, rev~, value~) |> ignore
+        Expand(pk) => d.push_ax_action_packed(4, pk, rev~) |> ignore
+        Collapse(pk) => d.push_ax_action_packed(5, pk, rev~) |> ignore
+        Increment(pk) => d.push_ax_action_packed(6, pk, rev~) |> ignore
+        Decrement(pk) => d.push_ax_action_packed(7, pk, rev~) |> ignore
+        SetRange(pk, position) =>
+          d.push_ax_action_packed(8, pk, rev~, position~) |> ignore
       }
     }
   }

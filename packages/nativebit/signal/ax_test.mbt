@@ -32,6 +32,7 @@ priv struct AxView {
   label : String
   value : String
   row_index : Int32
+  row_count : Int32
 }
 
 ///|
@@ -52,6 +53,7 @@ fn ax_view(b : FixedArray[Byte]) -> (Array[AxView], Int32) {
       label: ax_utf16(b, pool + ax_i32(b, r + 32), ax_i32(b, r + 36)),
       value: ax_utf16(b, pool + ax_i32(b, r + 40), ax_i32(b, r + 44)),
       row_index: ax_i32(b, r + 60),
+      row_count: ax_i32(b, r + 64),
     })
   }
   (out, ax_i32(b, 12))

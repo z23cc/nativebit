@@ -555,7 +555,7 @@ function testAccessibilityV4TooltipRelations() {
 // Role, allowed flags, least and greatest row_index: the table scripts/check_wire_abi_parity.py
 // holds against the C and MoonBit validators.
 const v6Rules = [
-  [25, 0x237, -1, -1], [26, 0x277, -1, -1], [27, 0x337, -1, -1], [28, 0x233, 0, 10000],
+  [25, 0x237, -1, -1], [26, 0x277, -1, -1], [27, 0x337, -1, -1], [28, 0x223b, 0, 10000],
   [29, 0x031, -1, 10000], [30, 0x001, -1, -1], [31, 0x001, -1, -1], [32, 0x001, -1, -1],
   [33, 0x001, -1, -1], [34, 0x001, 1, 0x7fffffff], [35, 0x233, -1, -1], [36, 0x17b7, 1, 0x7fffffff],
 ];
@@ -571,8 +571,8 @@ function testAccessibilityV6Rules() {
     }
   };
   for (const [role, mask, least, greatest] of v6Rules) {
-    for (let flags = 0; flags < 0x4000; flags++) {
-      const valid = !(flags & ~mask) && (!(flags & 0x600) || Boolean(flags & 1)) &&
+    for (let flags = 0; flags < 0x8000; flags++) {
+      const valid = !(flags & ~mask) && (!(flags & 0x2608) || Boolean(flags & 1)) &&
         (role !== 36 || !(flags & 0x100) || Boolean(flags & 0x1000));
       assert.equal(accepts({ role, flags, rowIndex: greatest }), valid, `role ${role}, flags 0x${flags.toString(16)}`);
     }
@@ -581,13 +581,18 @@ function testAccessibilityV6Rules() {
         `role ${role}, row_index ${rowIndex}`);
     }
     assert.equal(accepts({ role, flags: 1, rowIndex: greatest }, 5), false, `v5 role ${role}`);
+    // Only a slider reads row_count as its small step and its large one.
+    for (const [rowCount, valid] of [[0, true], [10000 | 10000 << 16, true], [10001, false], [10001 << 16, false], [-1, false]]) {
+      assert.equal(accepts({ role, flags: 1, rowIndex: greatest, rowCount }), valid || role !== 28,
+        `role ${role}, row_count ${rowCount}`);
+    }
   }
-  // Roles 1..24 keep their v5 rules, so EXPANDABLE stays illegal on them.
+  // Roles 1..24 keep their v5 rules, so EXPANDABLE and STEPPABLE stay illegal on them.
   for (let role = 1; role <= 24; role++) {
-    for (const bit of [0, 2, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000]) {
+    for (const bit of [0, 2, 8, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000]) {
       const node = { role, flags: 1 | bit };
       assert.equal(accepts(node), accepts(node, 5), `role ${role}, flag 0x${bit.toString(16)}`);
-      if (bit === 0x1000) assert.equal(accepts(node), false);
+      if (bit >= 0x1000) assert.equal(accepts(node), false);
     }
   }
   const tooltip = { role: 21, flags: 1, rowIndex: 0 };
@@ -915,7 +920,7 @@ function axSnapshot({
     for (let i = 0; i < text.length; i++, stringOffset += 2) u16(stringOffset, text.charCodeAt(i));
   };
   // `value` is an inline value; its node sets the mode bit 0x10 itself.
-  nodes.forEach(({ role, flags, parent = -1, lo, hi = 0, rowIndex = version >= 3 ? -1 : 0, label = "", value = "" }, index) => {
+  nodes.forEach(({ role, flags, parent = -1, lo, hi = 0, rowIndex = version >= 3 ? -1 : 0, rowCount = 0, label = "", value = "" }, index) => {
     const offset = 32 + index * 72;
     u32(offset, lo ?? index + 1);
     u32(offset + 4, hi);
@@ -929,6 +934,7 @@ function axSnapshot({
     string(value);
     u32(offset + 56, flags);
     u32(offset + 60, rowIndex);
+    u32(offset + 64, rowCount);
     u32(offset + 68, (flags & 0x20) ? 1 : value.length);
   });
   return bytes;

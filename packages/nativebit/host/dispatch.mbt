@@ -47,7 +47,9 @@ pub(all) enum HostCommand {
 pub(all) enum DispatchItem {
   Events(UInt32, Array[@engine.HostEvent])
   Command(HostCommand)
-  AxAction(UInt32, AxAction)
+  /// The window, the action and the revision of the AX tree its client held; `rev` `0` stands for
+  /// the last one the window took.
+  AxAction(UInt32, AxAction, rev~ : UInt32)
 }
 
 ///|

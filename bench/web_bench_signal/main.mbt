@@ -600,8 +600,12 @@ pub fn nb_tsx_push_key(
   composing : Int32,
   unmod_text : String,
   insert_text : String,
+  id_lo : Int32,
+  id_hi : Int32,
 ) -> Int32 {
-  current_driver().push_key(vk, mods, phase, composing, unmod_text, insert_text)
+  current_driver().push_key(
+    vk, mods, phase, composing, unmod_text, insert_text, id_lo, id_hi,
+  )
 }
 
 ///|

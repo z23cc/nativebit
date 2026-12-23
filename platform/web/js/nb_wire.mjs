@@ -109,13 +109,15 @@ const focusableRoles = [11, 12, 13, 14, 16, 18];
 // A v4 Tooltip (21) names its trigger, any earlier node that is no overlay (21..24), whatever its flags.
 const relationTarget = { 17: [16, 0x80], 19: [18, 0x100], 21: [0, 0], 24: [0, 0x800] };
 // v6 roles 25..36: allowed flags, then the least (-1) and greatest (the least) row_index.
-const v6Rules = [[0x237], [0x277], [0x337], [0x233, 0, 10000], [0x31, -1, 10000],
+const v6Rules = [[0x237], [0x277], [0x337], [0x223b, 0, 10000], [0x31, -1, 10000],
   [1], [1], [1], [1], [1, 1, Infinity], [0x233], [0x17b7, 1, Infinity]];
+/** The NBAX version this module's host speaks: what an entry must report and a mirror negotiate. */
+export const AX_VERSION = 6;
 
 // FOCUSABLE (0x200) is independent of PRESS and valid only on enabled v2/v3 control roles.
 // Passive v4 roles 21..23 and v5 ErrorMessage (24) carry only ENABLED.
 export function decodeAx(bytes, version = 1) {
-  check(version >= 1 && Number.isInteger(version) && version <= 6, "unsupported NBAX version", 4);
+  check(version >= 1 && Number.isInteger(version) && version <= AX_VERSION, "unsupported NBAX version", 4);
   const { u, i, f, short } = reader(bytes, 0x5841424e, 32, version);
   const maxRole = [10, 14, 20, 23, 24, 36][version - 1], flagMask = [0x3f, 0x27f, 0x7ff, 0x7ff, 0xfff, 0xfff][version - 1];
   const count = u(16), pool = u(20), revFlags = u(28), rev = revFlags & 0x3fffffff;
@@ -135,10 +137,12 @@ export function decodeAx(bytes, version = 1) {
     check((lo || hi) && !ids.has(key) && parent >= -1 && parent < n && role >= 1 && role <= maxRole, "invalid NBAX node");
     ids.add(key);
     const [x,y,w,h] = words(f, at+16, 4), flags = u(at+56), mode = (flags >> 4) & 3;
-    const target = relationTarget[role], rowIndex = i(at+60), rule = v6Rules[role - 25];
+    const target = relationTarget[role], rowIndex = i(at+60), rowCount = i(at+64), rule = v6Rules[role - 25];
     const [mask, least = -1, greatest = least] = rule ?? [flagMask];
+    // A slider's row_count is its small step (low half) and its large one, in basis points.
     check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && !(flags & ~mask) &&
-      (!(flags & 0x600) || (flags & 1)) &&
+      (!(flags & (rule ? 0x2608 : 0x600)) || (flags & 1)) &&
+      (role !== 28 || (rowCount & 0xffff) <= 10000 && rowCount >>> 16 <= 10000) &&
       (rule ? rowIndex >= least && rowIndex <= greatest &&
           (role !== 36 || !(flags & 0x100) || (flags & 0x1000)) :
         (!(flags & 0x200) || focusableRoles.includes(role)) &&
@@ -159,7 +163,7 @@ export function decodeAx(bytes, version = 1) {
     else check(!valueCU && !valueOff && (mode === 0) === (totalCU === 0), "invalid external value");
     nodes.push({ lo,hi,parent,role,x,y,w,h,label:string(u(at+32), labelCU),
       value:mode === 1 ? string(valueOff,valueCU) : "", mode, flags, selStart,selLen,
-      rowIndex:target ? -1 : rowIndex, relation:target ? rowIndex : -1, rowCount:i(at+64),totalCU });
+      rowIndex:target ? -1 : rowIndex, relation:target ? rowIndex : -1, rowCount,totalCU });
   }
   return { id:u(8), version, rev, revFlags, focused, nodes };
 }

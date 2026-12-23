@@ -94,7 +94,7 @@ priv enum PendingInput {
     Float,
     Float,
   )
-  Key(KeyInput)
+  Key(KeyInput, @engine.StableId?)
   ImeMarked(
     String,
     Int32,
@@ -107,7 +107,7 @@ priv enum PendingInput {
   ImeCommit(String, UInt32, Int32, Int32)
   ImeUnmark(UInt32)
   Paste(String)
-  AxPacked(Int32, UInt64, String)
+  Ax(AxRequest)
   /// A driver-delivered completion (a file dialog result), queued like any input.
   Deliver(() -> Unit)
 }
@@ -937,11 +937,30 @@ fn SceneDriver::apply_scroll(
 /// `L1` consumes it outright: no command tier runs and nothing asks the host
 /// to discard the composition. An IME key stamped with an earlier session is
 /// dropped at `L0`.
-pub fn SceneDriver::push_key(self : SceneDriver, ev : KeyInput) -> KeyTier {
-  guard self.begin_consume(Key(ev)) else { return Queued }
-  let result = self.apply_key(ev)
+///
+/// A key meant for one node names it as `target`: unless input goes to that node when the key's
+/// turn comes, nothing takes it.
+pub fn SceneDriver::push_key(
+  self : SceneDriver,
+  ev : KeyInput,
+  target? : @engine.StableId,
+) -> KeyTier {
+  guard self.begin_consume(Key(ev, target)) else { return Queued }
+  let result = self.apply_key_to(ev, target)
   self.end_consume()
   result
+}
+
+///|
+fn SceneDriver::apply_key_to(
+  self : SceneDriver,
+  ev : KeyInput,
+  target : @engine.StableId?,
+) -> KeyTier {
+  match target {
+    Some(id) if !id.is_present() || self.input_focus() != id => Unhandled
+    _ => self.apply_key(ev)
+  }
 }
 
 ///|
@@ -1609,151 +1628,10 @@ fn SceneDriver::apply_paste(self : SceneDriver, text : String) -> Bool {
 }
 
 ///|
-/// An assistive-technology request on the node with scene key `node_key`:
-/// `1` press, `2` focus, `3` set value, `4` expand, `5` collapse, `6` increment, `7` decrement.
-/// The key is resolved to the node now, so a request that waits for a frame in flight keeps the node it named. Only a node of the
-/// tree the window last took may be named, and nothing in a hidden subtree answers.
-pub fn SceneDriver::push_ax_action(
-  self : SceneDriver,
-  kind : Int32,
-  node_key : UInt64,
-  value~ : String = "",
-) -> Bool {
-  let id = self.scene.find_by_key(node_key)
-  guard id.is_present() else { return false }
-  self.push_ax_action_packed(kind, engine_pack(id), value~)
-}
-
-///|
-/// `push_ax_action` for a node named the way an NBAX packet names it: by its
-/// `packed_id`, the engine's `(gen << 32) | idx`. This is what a native AX
-/// bridge hands back. A stale generation names no node.
-pub fn SceneDriver::push_ax_action_packed(
-  self : SceneDriver,
-  kind : Int32,
-  packed_id : UInt64,
-  value~ : String = "",
-) -> Bool {
-  guard self.begin_consume(AxPacked(kind, packed_id, value)) else {
-    return true
-  }
-  let result = self.apply_ax_id(kind, engine_unpack(packed_id), value)
-  self.end_consume()
-  result
-}
-
-///|
 /// Moves keyboard focus to `id` on the host's own behalf, as when a closed scope hands it back.
 /// Unlike an AX request it needs no published tree to name the node.
 pub fn SceneDriver::focus_id(self : SceneDriver, id : @engine.StableId) -> Bool {
   let ok = self.focus_node(id)
-  if self.focus_hook is Some(h) {
-    (h.after_input)()
-  }
-  ok
-}
-
-///|
-/// Whether an AX request may name `id`: it was in the last packet the window took, and no ancestor
-/// has been taken out of the AX tree since (the packet the client holds is older than that).
-fn SceneDriver::ax_reachable(self : SceneDriver, id : @engine.StableId) -> Bool {
-  self.ax_published_ids.contains(engine_pack(id)) &&
-  !self.scene.ax_live_is_hidden(id, p => {
-    self.ax_notes.get(p) is Some({ ax_hidden: true, .. })
-  })
-}
-
-///|
-fn SceneDriver::apply_ax_id(
-  self : SceneDriver,
-  kind : Int32,
-  id : @engine.StableId,
-  value : String,
-) -> Bool {
-  guard id.is_present() &&
-    self.scene.is_valid(id) &&
-    !self.is_hidden(id) &&
-    self.layer_ok(id) &&
-    self.ax_reachable(id) else {
-    return false
-  }
-  if self.trace is Some(t) {
-    (t.node)(Ax, id)
-  }
-  // An AX Press, Expand or Collapse on a data row acts on the record its published frame showed
-  // (rule G2).
-  self.input_record = match self.publish {
-    Some(p) if kind is (1 | 4 | 5) => (p.key)(id)
-    _ => None
-  }
-  let ok = match kind {
-    1 => {
-      // Opening a combo box from assistive technology puts focus on it first, in the same step.
-      let before = () => {
-        if self.ax_combo_state(id) is Some(false) {
-          self.focus_node(id) |> ignore
-        }
-      }
-      if self.native is Some(h) && (h.can_click)(id) {
-        (h.run_click)(id, Some(before))
-      } else {
-        match self.accepted_entry(id) {
-          Some(e) => {
-            self.invoke(e, id)
-            true
-          }
-          None => false
-        }
-      }
-    }
-    2 => self.focus_node(id)
-    // Expand and collapse name the state they want; the handler makes asking for the state a
-    // control is in a no-op.
-    4 | 5 =>
-      match self.native {
-        Some(h) =>
-          (h.run_expand)(id, kind == 4, () => {
-            if kind == 4 {
-              self.focus_node(id) |> ignore
-            }
-          })
-        None => false
-      }
-    6 | 7 =>
-      match self.native {
-        Some(h) => (h.run_step)(id, if kind == 6 { 1 } else { -1 })
-        None => false
-      }
-    3 =>
-      match self.fields.get(pack_id(id)) {
-        // A disabled field is not settable: the packet does not offer it, and a late request
-        // must not edit it either.
-        Some(_) if (self.scene.control_flags_of(id) & @engine.ctrl_disabled) !=
-          0U => false
-        Some(f) => {
-          self.intend(AxSetValue)
-          self.edit_field(f, fr => {
-            match fr {
-              Plain(b, _) => {
-                // The value lands under any live composition: the host must
-                // drop it and compose afresh.
-                self.invalidate_composition(b)
-                b.replace_from_input(value)
-              }
-              Secret(s, _) => {
-                s.replace_from_input(value)
-                true
-              }
-            }
-          })
-        }
-        None => false
-      }
-    _ => false
-  }
-  self.input_record = None
-  // Press and Expand may move focus too: the blur watch must see every move, so a later Tab
-  // leaving the control is a change it reports.
   if self.focus_hook is Some(h) {
     (h.after_input)()
   }
@@ -1841,16 +1719,4 @@ pub fn SceneDriver::ime_caret_rect(self : SceneDriver) -> (Int32, @nb.Rect)? {
 ///|
 fn unpack_id(packed : UInt64) -> @engine.StableId {
   { idx: (packed >> 32).to_uint().reinterpret_as_int(), gen: packed.to_uint(), }
-}
-
-///|
-/// Whether the node is a combo box, and if so whether it is expanded now.
-fn SceneDriver::ax_combo_state(
-  self : SceneDriver,
-  id : @engine.StableId,
-) -> Bool? {
-  match self.ax_notes.get(engine_pack(id)) {
-    Some({ role: Some(ComboBox(open)), .. }) => Some(open)
-    _ => None
-  }
 }

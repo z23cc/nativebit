@@ -110,6 +110,16 @@ test "Signal entry translates pointer phases and routes AX by the published id" 
   assert_eq(presses, 1)
   host.flush(shaper) |> ignore
   let packet = @host.decode_nbax_v6(driver.encode_ax_packet_v6(37U).unwrap()).unwrap()
+  // A tree the page no longer shows names nothing.
+  let button = packet.nodes.iter().find_first(n => n.role is Button).unwrap()
+  entry.push_ax_action(
+    1,
+    38,
+    button.packed_id.to_int(),
+    (button.packed_id >> 32).to_int(),
+    "",
+  )
+  assert_eq(presses, 1)
   for node in packet.nodes {
     let lo = node.packed_id.to_int()
     let hi = (node.packed_id >> 32).to_int()

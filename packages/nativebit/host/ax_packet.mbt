@@ -28,9 +28,10 @@ pub let nbax_version_v4 : UInt16 = (4 : UInt16)
 pub let nbax_version_v5 : UInt16 = (5 : UInt16)
 
 ///|
-/// `NBAX` v6 adds roles 25..36 and the `ax_node_flag_expandable` bit. On them row_index is a
-/// 1-based level (`Heading`, `TreeItem`), a position in basis points (`Slider`, `ProgressBar`,
-/// where -1 is indeterminate) or -1; record layout is unchanged.
+/// `NBAX` v6 adds roles 25..36 and the `ax_node_flag_expandable` and `ax_node_flag_steppable`
+/// bits. On them row_index is a 1-based level (`Heading`, `TreeItem`), a position in basis points
+/// (`Slider`, `ProgressBar`, where -1 is indeterminate) or -1, and a `Slider` holds its step
+/// sizes in row_count; record layout is unchanged.
 pub let nbax_version_v6 : UInt16 = (6 : UInt16)
 
 ///|
@@ -67,7 +68,7 @@ pub let ax_node_mask_v4 : UInt32 = 0x7FFU
 pub let ax_node_mask_v5 : UInt32 = 0xFFFU
 
 ///|
-pub let ax_node_mask_v6 : UInt32 = 0x1FFFU
+pub let ax_node_mask_v6 : UInt32 = 0x3FFFU
 
 ///|
 pub let ax_node_flag_focusable : UInt32 = 1U << 9
@@ -97,6 +98,11 @@ pub let ax_node_flag_invalid : UInt32 = 1U << 11
 pub let ax_node_flag_expandable : UInt32 = 1U << 12
 
 ///|
+/// v6 only; valid solely on enabled `Slider` records: they take Increment and Decrement.
+/// `ax_node_flag_settable` on a `Slider` means it takes SetRange.
+pub let ax_node_flag_steppable : UInt32 = 1U << 13
+
+///|
 pub let ax_action_expand : UInt32 = 4U
 
 ///|
@@ -109,7 +115,12 @@ pub let ax_action_increment : UInt32 = 6U
 pub let ax_action_decrement : UInt32 = 7U
 
 ///|
-/// `Slider` and `ProgressBar` row_index at the end of the range, in basis points.
+/// The value text is the target position in basis points, in decimal.
+pub let ax_action_set_range : UInt32 = 8U
+
+///|
+/// `Slider` and `ProgressBar` row_index at the end of the range, in basis points. A `Slider`'s
+/// row_count holds its small step in the low 16 bits and its large step above, `0` when unknown.
 pub let ax_range_max : Int32 = 10000
 
 ///|
@@ -345,8 +356,8 @@ pub(all) enum AxRole {
   Image
   Heading
   Tree
-  /// Selected, active, expanded (`None` for a leaf).
-  TreeItem(Bool, Bool, Bool?)
+  /// `expanded` is `None` for a leaf.
+  TreeItem(selected~ : Bool, active~ : Bool, expanded~ : Bool?)
 }
 
 ///|
@@ -388,7 +399,7 @@ pub fn AxRole::to_u32(self : AxRole) -> UInt32 {
     Image => ax_role_image
     Heading => ax_role_heading
     Tree => ax_role_tree
-    TreeItem(_, _, _) => ax_role_tree_item
+    TreeItem(..) => ax_role_tree_item
   }
 }
 
@@ -425,11 +436,11 @@ fn AxRole::with_states(
     ListOption(_, _) => ListOption(selected, (bits & active_bit) != 0U)
     ToggleButton(_) => ToggleButton(checked)
     Disclosure(_) => Disclosure((bits & expanded_bit) != 0U)
-    TreeItem(_, _, _) =>
+    TreeItem(..) =>
       TreeItem(
-        selected,
-        (bits & active_bit) != 0U,
-        if (bits & expandable_bit) != 0U {
+        selected~,
+        active=(bits & active_bit) != 0U,
+        expanded=if (bits & expandable_bit) != 0U {
           Some((bits & expanded_bit) != 0U)
         } else {
           None
@@ -450,7 +461,7 @@ fn AxRole::wire_state_flags(self : AxRole) -> UInt32 {
     ListOption(selected, active) =>
       (if selected { ax_node_flag_selected } else { 0U }) |
       (if active { ax_node_flag_active } else { 0U })
-    TreeItem(selected, active, expanded) =>
+    TreeItem(selected~, active~, expanded~) =>
       (if selected { ax_node_flag_selected } else { 0U }) |
       (if active { ax_node_flag_active } else { 0U }) |
       (match expanded {
@@ -501,7 +512,7 @@ pub fn AxRole::from_u32(v : UInt32) -> AxRole? {
     33U => Some(Image)
     34U => Some(Heading)
     35U => Some(Tree)
-    36U => Some(TreeItem(false, false, None))
+    36U => Some(TreeItem(selected=false, active=false, expanded=None))
     _ => None
   }
 }
@@ -582,6 +593,39 @@ pub(all) enum AxAction {
   Increment(UInt64)
   /// v6 `ax_action_decrement`; always targets the explicit packed ID, with empty text.
   Decrement(UInt64)
+  /// v6 `ax_action_set_range`: the target position, `0.0` to `1.0`.
+  SetRange(UInt64, Float)
+}
+
+///|
+/// The action a native host queued as `kind` with its value `text`; `None` for a kind or a
+/// target this reader does not know.
+pub fn AxAction::from_wire(
+  kind : UInt32,
+  packed_id : UInt64,
+  text : String,
+) -> AxAction? {
+  match kind {
+    1U => Some(Press(packed_id))
+    2U => Some(Focus(packed_id))
+    3U => Some(SetValue(packed_id, text))
+    4U => Some(Expand(packed_id))
+    5U => Some(Collapse(packed_id))
+    6U => Some(Increment(packed_id))
+    7U => Some(Decrement(packed_id))
+    8U => {
+      guard text.length() is (1..<=5) else { return None }
+      let mut position = 0
+      for i in 0..<text.length() {
+        let digit = text.code_unit_at(i).to_int() - '0'.to_int()
+        guard digit >= 0 && digit <= 9 else { return None }
+        position = position * 10 + digit
+      }
+      guard position <= ax_range_max else { return None }
+      Some(SetRange(packed_id, Float::from_int(position) / 10000.0))
+    }
+    _ => None
+  }
 }
 
 ///|
@@ -610,7 +654,9 @@ fn ax_v6_role_mask(role : UInt32) -> UInt32 {
     control | ax_node_flag_press | ax_node_flag_checked
   } else if role == ax_role_disclosure {
     control | ax_node_flag_press | ax_node_flag_expanded
-  } else if role == ax_role_slider || role == ax_role_tree {
+  } else if role == ax_role_slider {
+    control | ax_node_flag_settable | ax_node_flag_steppable
+  } else if role == ax_role_tree {
     control
   } else if role == ax_role_tree_item {
     control |
@@ -646,8 +692,11 @@ fn nbax_valid_role_flags(
     if role > ax_role_max_v6 || (flags & ax_v6_role_mask(role).lnot()) != 0U {
       return false
     }
-    if (flags & (ax_node_flag_focusable | ax_node_flag_active)) != 0U &&
-      (flags & ax_node_flag_enabled) == 0U {
+    let needs_enabled = ax_node_flag_focusable |
+      ax_node_flag_active |
+      ax_node_flag_settable |
+      ax_node_flag_steppable
+    if (flags & needs_enabled) != 0U && (flags & ax_node_flag_enabled) == 0U {
       return false
     }
     return role != ax_role_tree_item ||
@@ -757,6 +806,14 @@ fn nbax_valid_relation(
     target_role == ax_role_combo_box &&
     (target_flags & ax_node_flag_expanded) != 0U
   }
+}
+
+///|
+/// Mirrors `nb_ax_valid_steps` in `platform/common/nb_ax_wire.h`.
+fn nbax_valid_steps(role : UInt32, row_count : Int32) -> Bool {
+  let steps = row_count.reinterpret_as_uint()
+  let most = ax_range_max.reinterpret_as_uint()
+  role != ax_role_slider || ((steps & 0xFFFFU) <= most && steps >> 16 <= most)
 }
 
 ///|
@@ -1226,7 +1283,7 @@ fn AxRole::before_v6(self : AxRole) -> AxRole? {
     Slider | ProgressBar | Separator | Toolbar | MenuBar | Image => Some(Group)
     Heading => Some(StaticText)
     Tree => Some(List)
-    TreeItem(_, _, _) => Some(Row)
+    TreeItem(..) => Some(Row)
     _ => None
   }
 }
@@ -1527,7 +1584,7 @@ fn encode_nbax(
     if nd.pressable && !passive {
       flags = flags | ax_node_flag_press
     }
-    if nd.settable && !passive {
+    if nd.settable && !passive && (nd.enabled || role_u32 <= ax_role_max_v5) {
       flags = flags | ax_node_flag_settable
     }
     let mut state = nd.role.wire_state_flags()
@@ -1594,7 +1651,13 @@ fn encode_nbax(
     nbax_write_i32_le(out, base + 52, safe_sel_l)
     nbax_write_u32_le(out, base + 56, flags)
     nbax_write_i32_le(out, base + 60, row_index)
-    nbax_write_i32_le(out, base + 64, nd.row_count)
+    // Step sizes out of range are unknown ones.
+    let row_count = if nbax_valid_steps(role_u32, nd.row_count) {
+      nd.row_count
+    } else {
+      0
+    }
+    nbax_write_i32_le(out, base + 64, row_count)
     nbax_write_u32_le(out, base + 68, val_totals[i])
   }
 
@@ -1774,6 +1837,9 @@ fn decode_nbax(
     }
     if !nbax_valid_relation(role_u, row_index, i, target_role, target_flags) {
       return Err("nbax: invalid row_index relationship")
+    }
+    if !nbax_valid_steps(role_u, row_count) {
+      return Err("nbax: invalid slider steps")
     }
     if (flags & ax_node_flag_focused) != 0U {
       focused_flag_count = focused_flag_count + 1

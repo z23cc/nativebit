@@ -389,8 +389,8 @@ test "MW-1: Events, AxAction, ToolbarAction and FilesDropped route by wid and dr
     batch([
       Events(1U, [Signal(1U, 0UL, AppearanceChanged(true))]),
       Events(99U, [Signal(99U, 0UL, AppearanceChanged(true))]),
-      AxAction(2U, Press(pk2)),
-      AxAction(99U, Press(pk1)),
+      AxAction(2U, Press(pk2), rev=0U),
+      AxAction(99U, Press(pk1), rev=0U),
       Command(ToolbarAction(1U, 3U)),
       Command(ToolbarAction(99U, 7U)),
       Command(FilesDropped(2U, 0.0, 0.0, ["two.txt"])),
@@ -417,7 +417,7 @@ test "MW-1: Events, AxAction, ToolbarAction and FilesDropped route by wid and dr
   group.dispatch(
     batch([
       Events(2U, [Signal(2U, 0UL, AppearanceChanged(true))]),
-      AxAction(2U, Press(pk2)),
+      AxAction(2U, Press(pk2), rev=0U),
       Command(ToolbarAction(2U, 5U)),
       Command(FilesDropped(2U, 0.0, 0.0, ["closing.txt"])),
     ]),
@@ -427,7 +427,7 @@ test "MW-1: Events, AxAction, ToolbarAction and FilesDropped route by wid and dr
   group.dispatch(
     batch([
       Events(2U, [Signal(2U, 0UL, AppearanceChanged(true))]),
-      AxAction(2U, Press(pk2)),
+      AxAction(2U, Press(pk2), rev=0U),
       Command(ToolbarAction(2U, 6U)),
       Command(FilesDropped(2U, 0.0, 0.0, ["closed.txt"])),
     ]),

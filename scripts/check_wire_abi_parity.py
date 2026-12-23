@@ -78,10 +78,12 @@ NB_STATIC_ASSERT(NB_AX_VERSION_V6 == 6U, "NBAX v6 version");
 NB_STATIC_ASSERT(NB_AX_ROLE_LINK == 25U, "NBAX link role");
 NB_STATIC_ASSERT(NB_AX_ROLE_TREE_ITEM == 36U, "NBAX tree item role");
 NB_STATIC_ASSERT(NB_AX_ROLE_MAX_V6 == 36U, "NBAX v6 role maximum");
-NB_STATIC_ASSERT(NB_AX_NODE_MASK_V6 == 0x1FFFU, "NBAX v6 flag mask");
+NB_STATIC_ASSERT(NB_AX_NODE_MASK_V6 == 0x3FFFU, "NBAX v6 flag mask");
 NB_STATIC_ASSERT(NB_AX_NODE_FLAG_EXPANDABLE == 0x1000U, "NBAX expandable flag");
+NB_STATIC_ASSERT(NB_AX_NODE_FLAG_STEPPABLE == 0x2000U, "NBAX steppable flag");
 NB_STATIC_ASSERT(NB_AX_ACTION_INCREMENT == 6U, "NBAX increment action");
 NB_STATIC_ASSERT(NB_AX_ACTION_DECREMENT == 7U, "NBAX decrement action");
+NB_STATIC_ASSERT(NB_AX_ACTION_SET_RANGE == 8U, "NBAX set range action");
 NB_STATIC_ASSERT(NB_SHELLCAP_NBAX_V6 == 32768U, "NBAX v6 shell capability");
 
 // The v6 rules, written out independently of nb_ax_wire.h. nbax_v6_wire_test.mbt and
@@ -95,7 +97,7 @@ static const struct {
   {25U, 0x237U, -1, -1},         // Link
   {26U, 0x277U, -1, -1},         // ToggleButton
   {27U, 0x337U, -1, -1},         // Disclosure
-  {28U, 0x233U, 0, 10000},       // Slider
+  {28U, 0x223BU, 0, 10000},      // Slider
   {29U, 0x031U, -1, 10000},      // ProgressBar
   {30U, 0x001U, -1, -1},         // Separator
   {31U, 0x001U, -1, -1},         // Toolbar
@@ -111,9 +113,9 @@ static int check_nbax_v6(void) {
   for (size_t i = 0; i < sizeof(v6_roles) / sizeof(v6_roles[0]); ++i) {
     uint32_t role = v6_roles[i].role;
     for (uint32_t version = 1U; version <= 7U; ++version) {
-      for (uint32_t flags = 0; flags <= 0x3FFFU; ++flags) {
+      for (uint32_t flags = 0; flags <= 0x7FFFU; ++flags) {
         int valid = version == 6U && (flags & ~v6_roles[i].mask) == 0U &&
-                    ((flags & 0x600U) == 0U || (flags & 1U) != 0U) &&
+                    ((flags & 0x2608U) == 0U || (flags & 1U) != 0U) &&
                     (role != 36U || (flags & 0x100U) == 0U || (flags & 0x1000U) != 0U);
         if (nb_ax_valid_role_flags((uint16_t)version, role, flags) != valid) {
           fprintf(stderr, "NBAX v6 node: version=%u role=%u flags=0x%X expected valid=%d\n",
@@ -122,10 +124,12 @@ static int check_nbax_v6(void) {
         }
         int expand = (flags & 1U) != 0U && ((role == 27U && (flags & 4U) != 0U) ||
                                             (role == 36U && (flags & 0x1000U) != 0U));
-        int step = role == 28U && (flags & 1U) != 0U;
-        if (nb_ax_allows_expand(role, flags) != expand || nb_ax_allows_step(role, flags) != step) {
-          fprintf(stderr, "NBAX v6 action: role=%u flags=0x%X expected expand=%d step=%d\n",
-                  (unsigned)role, (unsigned)flags, expand, step);
+        int step = role == 28U && (flags & 0x2001U) == 0x2001U;
+        int range = role == 28U && (flags & 9U) == 9U;
+        if (nb_ax_allows_expand(role, flags) != expand || nb_ax_allows_step(role, flags) != step ||
+            nb_ax_allows_set_range(role, flags) != range) {
+          fprintf(stderr, "NBAX v6 action: role=%u flags=0x%X expected expand=%d step=%d range=%d\n",
+                  (unsigned)role, (unsigned)flags, expand, step, range);
           return 0;
         }
       }
@@ -138,6 +142,25 @@ static int check_nbax_v6(void) {
         return 0;
       }
     }
+    // Only a Slider reads row_count as its small step and its large one.
+    static const struct {
+      int32_t row_count;
+      int small_step;
+      int large_step;
+      int valid;
+    } steps[] = {
+      {0, 0, 0, 1},          {10000 | (10000 << 16), 10000, 10000, 1},
+      {10001, 10001, 0, 0},  {10001 << 16, 0, 10001, 0},
+      {-1, 0xFFFF, 0xFFFF, 0},
+    };
+    for (size_t s = 0; s < sizeof(steps) / sizeof(steps[0]); ++s) {
+      if (nb_ax_valid_steps(role, steps[s].row_count) != (steps[s].valid || role != 28U) ||
+          nb_ax_small_step(steps[s].row_count) != steps[s].small_step ||
+          nb_ax_large_step(steps[s].row_count) != steps[s].large_step) {
+        fprintf(stderr, "NBAX v6 steps: role=%u row_count=%d\n", (unsigned)role, (int)steps[s].row_count);
+        return 0;
+      }
+    }
     if (!nb_ax_valid_relation(21U, 0, 1U, role, 1U) || nb_ax_valid_relation(24U, 0, 1U, role, 0x801U)) {
       fprintf(stderr, "NBAX v6 owner: role=%u must own a tooltip and no error message\n", (unsigned)role);
       return 0;
@@ -146,7 +169,7 @@ static int check_nbax_v6(void) {
   // Roles 1..24 keep their v5 rules, and 37 is unknown.
   for (uint32_t role = 0U; role <= 37U; ++role) {
     if (role > 24U && role < 37U) continue;
-    for (uint32_t flags = 0; flags <= 0x3FFFU; ++flags) {
+    for (uint32_t flags = 0; flags <= 0x7FFFU; ++flags) {
       if (nb_ax_valid_role_flags(6U, role, flags) != nb_ax_valid_role_flags(5U, role, flags)) {
         fprintf(stderr, "NBAX v6 differs from v5: role=%u flags=0x%X\n", (unsigned)role, (unsigned)flags);
         return 0;
@@ -496,6 +519,8 @@ def main() -> int:
         ("NB_AX_NODE_FLAG_EXPANDABLE", "ax_node_flag_expandable"),
         ("NB_AX_ACTION_INCREMENT", "ax_action_increment"),
         ("NB_AX_ACTION_DECREMENT", "ax_action_decrement"),
+        ("NB_AX_NODE_FLAG_STEPPABLE", "ax_node_flag_steppable"),
+        ("NB_AX_ACTION_SET_RANGE", "ax_action_set_range"),
         ("NB_AX_RANGE_MAX", "ax_range_max"),
         # Modifiers
         ("NB_MOD_SHIFT", "mod_shift"),

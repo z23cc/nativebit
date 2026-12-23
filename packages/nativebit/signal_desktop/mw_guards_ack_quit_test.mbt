@@ -387,8 +387,8 @@ test "MW-6: two-phase voting prepares every voter before asking any, never short
   // Both prepare_decision calls must run before either ask_close.
   group.dispatch(
     batch([
-      AxAction(1U, Press(pk1)),
-      AxAction(3U, Press(pk3)),
+      AxAction(1U, Press(pk1), rev=0U),
+      AxAction(3U, Press(pk3), rev=0U),
       Command(AppQuitRequested(5UL)),
     ]),
     _ => (),

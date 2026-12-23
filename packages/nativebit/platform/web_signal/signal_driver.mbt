@@ -230,6 +230,10 @@ pub fn SignalWebDriver::push_scroll(
 /// last accepted keymap matches returns `9`: the page claims it now, before
 /// the browser acts on it, though it is dispatched once the frame settles.
 /// Plain typing is never claimed while queued.
+///
+/// `id_lo` and `id_hi` name the node a key pressed on the accessibility mirror is for, as
+/// `push_ax_action` does; only that node may take it (`SceneDriver::push_key`). A key from the
+/// canvas passes `0, 0`.
 pub fn SignalWebDriver::push_key(
   self : SignalWebDriver,
   vk : Int32,
@@ -238,6 +242,34 @@ pub fn SignalWebDriver::push_key(
   composing : Int32,
   unmod_text : String,
   insert_text : String,
+  id_lo : Int32,
+  id_hi : Int32,
+) -> Int32 {
+  let key = join_id(id_lo, id_hi)
+  let target = if key == 0UL {
+    None
+  } else {
+    Some(self.driver().scene().find_by_key(key))
+  }
+  self.push_key_to(vk, mods, phase, composing, unmod_text, insert_text, target)
+}
+
+///|
+fn join_id(lo : Int32, hi : Int32) -> UInt64 {
+  (hi.reinterpret_as_uint().to_uint64() << 32) |
+  lo.reinterpret_as_uint().to_uint64()
+}
+
+///|
+fn SignalWebDriver::push_key_to(
+  self : SignalWebDriver,
+  vk : Int32,
+  mods : Int32,
+  phase : Int32,
+  composing : Int32,
+  unmod_text : String,
+  insert_text : String,
+  target : @engine.StableId?,
 ) -> Int32 {
   guard phase == 0 || phase == 2 else { return 0 }
   let code = vk.reinterpret_as_uint()
@@ -252,7 +284,7 @@ pub fn SignalWebDriver::push_key(
   let keyed = composing == 0 &&
     insert_text.is_empty() &&
     !(driver.ime_model() is Some({ active: true, .. }))
-  let tier = driver.push_key({
+  let ev : @signal.KeyInput = {
     key_code: code,
     mods,
     chars: if selector != 0U {
@@ -266,7 +298,8 @@ pub fn SignalWebDriver::push_key(
     synthetic_ime: composing != 0,
     repeat: phase == 2,
     ime_session: 0U,
-  })
+  }
+  let tier = driver.push_key(ev, target?)
   match tier {
     L0 => 0
     L1a => 1
@@ -398,9 +431,8 @@ pub fn SignalWebDriver::push_ax_action(
   id_hi : Int32,
   value : String,
 ) -> Unit {
-  let key = (id_hi.reinterpret_as_uint().to_uint64() << 32) |
-    id_lo.reinterpret_as_uint().to_uint64()
-  self.driver().push_ax_action(action_kind, key, value~) |> ignore
+  self.driver().push_ax_action(action_kind, join_id(id_lo, id_hi), value~)
+  |> ignore
 }
 
 ///|

@@ -26,7 +26,7 @@ static inline uint32_t nb_ax_v6_role_mask(uint32_t role) {
     case NB_AX_ROLE_LINK: return control | NB_AX_NODE_FLAG_PRESS;
     case NB_AX_ROLE_TOGGLE_BUTTON: return control | NB_AX_NODE_FLAG_PRESS | NB_AX_NODE_FLAG_CHECKED;
     case NB_AX_ROLE_DISCLOSURE: return control | NB_AX_NODE_FLAG_PRESS | NB_AX_NODE_FLAG_EXPANDED;
-    case NB_AX_ROLE_SLIDER:
+    case NB_AX_ROLE_SLIDER: return control | NB_AX_NODE_FLAG_SETTABLE | NB_AX_NODE_FLAG_STEPPABLE;
     case NB_AX_ROLE_TREE: return control;
     case NB_AX_ROLE_TREE_ITEM:
       return control | NB_AX_NODE_FLAG_PRESS | NB_AX_NODE_FLAG_SELECTED | NB_AX_NODE_FLAG_ACTIVE |
@@ -47,7 +47,8 @@ static inline int nb_ax_valid_role_flags(uint16_t version, uint32_t role, uint32
   if (version == NB_AX_VERSION_V6) {
     if (role > NB_AX_ROLE_MAX_V5) {
       if (role > NB_AX_ROLE_MAX_V6 || (flags & ~nb_ax_v6_role_mask(role)) != 0) return 0;
-      if ((flags & (NB_AX_NODE_FLAG_FOCUSABLE | NB_AX_NODE_FLAG_ACTIVE)) &&
+      if ((flags & (NB_AX_NODE_FLAG_FOCUSABLE | NB_AX_NODE_FLAG_ACTIVE | NB_AX_NODE_FLAG_SETTABLE |
+                    NB_AX_NODE_FLAG_STEPPABLE)) &&
           !(flags & NB_AX_NODE_FLAG_ENABLED)) return 0;
       return role != NB_AX_ROLE_TREE_ITEM || !(flags & NB_AX_NODE_FLAG_EXPANDED) ||
              (flags & NB_AX_NODE_FLAG_EXPANDABLE) != 0;
@@ -112,6 +113,16 @@ static inline int nb_ax_valid_relation(uint32_t role, int32_t idx, uint32_t curr
   return target_role == NB_AX_ROLE_COMBO_BOX && (target_flags & NB_AX_NODE_FLAG_EXPANDED) != 0;
 }
 
+// The step sizes in a Slider's row_count, in basis points. Other roles count rows in it.
+static inline int32_t nb_ax_small_step(int32_t row_count) { return row_count & 0xFFFF; }
+static inline int32_t nb_ax_large_step(int32_t row_count) { return (row_count >> 16) & 0xFFFF; }
+
+static inline int nb_ax_valid_steps(uint32_t role, int32_t row_count) {
+  return role != NB_AX_ROLE_SLIDER ||
+         (nb_ax_small_step(row_count) <= NB_AX_RANGE_MAX &&
+          nb_ax_large_step(row_count) <= NB_AX_RANGE_MAX);
+}
+
 // Expand and Collapse need Press on the controls a press opens; an expandable TreeItem has its own.
 static inline int nb_ax_allows_expand(uint32_t role, uint32_t flags) {
   if (!(flags & NB_AX_NODE_FLAG_ENABLED)) return 0;
@@ -122,7 +133,14 @@ static inline int nb_ax_allows_expand(uint32_t role, uint32_t flags) {
 
 // Increment and Decrement.
 static inline int nb_ax_allows_step(uint32_t role, uint32_t flags) {
-  return role == NB_AX_ROLE_SLIDER && (flags & NB_AX_NODE_FLAG_ENABLED) != 0;
+  return role == NB_AX_ROLE_SLIDER && (flags & NB_AX_NODE_FLAG_ENABLED) != 0 &&
+         (flags & NB_AX_NODE_FLAG_STEPPABLE) != 0;
+}
+
+// SetRange.
+static inline int nb_ax_allows_set_range(uint32_t role, uint32_t flags) {
+  return role == NB_AX_ROLE_SLIDER && (flags & NB_AX_NODE_FLAG_ENABLED) != 0 &&
+         (flags & NB_AX_NODE_FLAG_SETTABLE) != 0;
 }
 
 #endif

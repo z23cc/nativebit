@@ -15,6 +15,7 @@
 /// - Row: Return and Space on a focused list, with the cursor row.
 /// - AxExpand: AX Expand and Collapse, with the target state.
 /// - AxStep: AX Increment and Decrement, as `1` and `-1`.
+/// - AxSetRange: AX SetRange, with the target position.
 ///
 /// A node belongs to the host or to native code, never both (`Graph::claim_node`). A handler is
 /// read as it is now: one whose scope has gone, whose node is hidden or disabled, or that left the
@@ -46,6 +47,9 @@ priv struct NativeHook {
   row : Map[UInt64, Bound[(Int32) -> Unit]]
   expand : Map[UInt64, Bound[(Bool) -> Unit]]
   step : Map[UInt64, Bound[(Int32) -> Unit]]
+  /// The step sizes `on_ax_step` gave, as a `Slider` record carries them.
+  step_sizes : Map[UInt64, Int32]
+  range : Map[UInt64, Bound[(Float) -> Unit]]
   /// Whether `id` has a click that can run now.
   can_click : (@engine.StableId) -> Bool
   /// Runs the click of `id` after `before`, in one application batch. `false` when it is gone.
@@ -54,6 +58,7 @@ priv struct NativeHook {
   run_row : (@engine.StableId, Int32) -> Bool
   run_expand : (@engine.StableId, Bool, () -> Unit) -> Bool
   run_step : (@engine.StableId, Int32) -> Bool
+  run_range : (@engine.StableId, Float) -> Bool
   /// Resolves `ev` along the focus chain and carries out what it names; `false` when nothing does.
   keys_bubble : (KeyInput) -> Bool
   /// B5 without carrying anything out: the matched node, whether it is a host dismiss, and the
@@ -105,6 +110,7 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
   let row : Map[UInt64, Bound[(Int32) -> Unit]] = Map([])
   let expand : Map[UInt64, Bound[(Bool) -> Unit]] = Map([])
   let step : Map[UInt64, Bound[(Int32) -> Unit]] = Map([])
+  let range : Map[UInt64, Bound[(Float) -> Unit]] = Map([])
   let can_click = id => {
     match click.get(pack_id(id)) {
       Some(b) => self.native_available(id, b.scope)
@@ -159,6 +165,15 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
     match step.get(pack_id(id)) {
       Some(b) if self.native_available(id, b.scope) => {
         self.invoke_app(() => (b.run)(by))
+        true
+      }
+      _ => self.native_dropped()
+    }
+  }
+  let run_range = (id, to) => {
+    match range.get(pack_id(id)) {
+      Some(b) if self.native_available(id, b.scope) => {
+        self.invoke_app(() => (b.run)(to))
         true
       }
       _ => self.native_dropped()
@@ -330,12 +345,15 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
     row,
     expand,
     step,
+    step_sizes: Map([]),
+    range,
     can_click,
     run_click,
     has_row,
     run_row,
     run_expand,
     run_step,
+    run_range,
     keys_bubble,
     keys_focused,
     resolve_keys,
@@ -442,33 +460,72 @@ pub fn SceneDriver::on_row(
 }
 
 ///|
+/// Puts an AX handler of `node` in `slot` until its scope goes. The packet offers what has a
+/// handler, so both ends move the AX revision.
+fn[F] SceneDriver::bind_ax(
+  self : SceneDriver,
+  node : NodeHandle,
+  slot : Map[UInt64, Bound[F]],
+  run : F,
+) -> Unit {
+  let k = pack_id(node.id())
+  slot[k] = { scope: node.scope(), run, }
+  self.ax_revision = self.ax_revision + 1
+  node
+  .scope()
+  .on_cleanup(() => {
+    slot.remove(k)
+    self.ax_revision = self.ax_revision + 1
+  })
+}
+
+///|
 /// AX Expand and Collapse on `node` call `handler` with the state asked for. The handler decides
-/// what the state means; asking for the state a control is already in must change nothing.
+/// what the state means; asking for the state a control is already in must change nothing. On a
+/// `Disclosure` without `on_action` an AX Press asks for the opposite state; without this handler
+/// Expand and Collapse press it when the state differs. A `TreeItem` expands only through this
+/// handler, and is published as a leaf without it.
 pub fn SceneDriver::on_ax_expand(
   self : SceneDriver,
   node : NodeHandle,
   handler : (Bool) -> Unit,
 ) -> Bool {
   guard self.claim_for_native(node) else { return false }
-  let h = self.native_hook()
-  let k = pack_id(node.id())
-  h.expand[k] = { scope: node.scope(), run: handler, }
-  node.scope().on_cleanup(() => h.expand.remove(k))
+  self.bind_ax(node, self.native_hook().expand, handler)
   true
 }
 
 ///|
-/// AX Increment and Decrement on `node` call `handler` with `1` or `-1`. The handler decides how
-/// far one step goes and keeps the value in range. Focus stays where it is.
+/// AX Increment and Decrement on a `Slider` call `handler` with `1` or `-1`. The handler decides
+/// how far one step goes and keeps the value in range. Focus stays where it is. `small` and
+/// `large` tell assistive technology how far a small and a large step go, as fractions of the
+/// range; `0.0` means unknown.
 pub fn SceneDriver::on_ax_step(
   self : SceneDriver,
   node : NodeHandle,
   handler : (Int32) -> Unit,
+  small~ : Float = 0.0,
+  large~ : Float = 0.0,
 ) -> Bool {
   guard self.claim_for_native(node) else { return false }
   let h = self.native_hook()
   let k = pack_id(node.id())
-  h.step[k] = { scope: node.scope(), run: handler, }
-  node.scope().on_cleanup(() => h.step.remove(k))
+  h.step_sizes[k] = ax_basis_points(small) | (ax_basis_points(large) << 16)
+  node.scope().on_cleanup(() => h.step_sizes.remove(k))
+  self.bind_ax(node, h.step, handler)
+  true
+}
+
+///|
+/// AX SetRange on a `Slider` calls `handler` with the position asked for, `0.0` to `1.0`. The
+/// handler maps it to a value the control accepts. Focus stays where it is. A slider without it
+/// has a position that assistive technology can read but not set.
+pub fn SceneDriver::on_ax_set_range(
+  self : SceneDriver,
+  node : NodeHandle,
+  handler : (Float) -> Unit,
+) -> Bool {
+  guard self.claim_for_native(node) else { return false }
+  self.bind_ax(node, self.native_hook().range, handler)
   true
 }

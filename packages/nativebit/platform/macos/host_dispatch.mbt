@@ -561,30 +561,15 @@ pub fn AppContext::poll_dispatch(
         max_barrier = barrier_serial
       }
       if ok == 1 {
-        let akind = ax_meta3[0]
-        let awin = ax_meta3[1]
-        let apk = ax_pk[0]
-        if akind == 1U {
-          items.push(AxAction(awin, Press(apk)))
-        } else if akind == 2U {
-          items.push(AxAction(awin, Focus(apk)))
-        } else if akind == 3U {
-          let blen = ax_len[0]
-          let txt = if blen > 0 {
-            let slice = Bytes::makei(blen, fn(idx) { self.cmd_str_buf[idx] })
-            @utf8.decode_lossy(slice)
-          } else {
-            ""
-          }
-          items.push(AxAction(awin, SetValue(apk, txt)))
-        } else if akind == 4U {
-          items.push(AxAction(awin, Expand(apk)))
-        } else if akind == 5U {
-          items.push(AxAction(awin, Collapse(apk)))
-        } else if akind == 6U {
-          items.push(AxAction(awin, Increment(apk)))
-        } else if akind == 7U {
-          items.push(AxAction(awin, Decrement(apk)))
+        let blen = ax_len[0]
+        let txt = if blen > 0 {
+          let slice = Bytes::makei(blen, fn(idx) { self.cmd_str_buf[idx] })
+          @utf8.decode_lossy(slice)
+        } else {
+          ""
+        }
+        if @host.AxAction::from_wire(ax_meta3[0], ax_pk[0], txt) is Some(action) {
+          items.push(AxAction(ax_meta3[1], action, rev=ax_meta3[2]))
         }
       }
     } else {

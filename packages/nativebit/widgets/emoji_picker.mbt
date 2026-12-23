@@ -54,6 +54,8 @@ struct EmojiSet {
   groups : Array[(String, Int32)]
   tone_bases : Array[(Int32, Int32)]
   index : Map[String, Int32]
+  /// Pairs in two tones that an application passed as recent, with the entry they belong to.
+  mixed : Array[(Int32, String)]
 }
 
 ///|
@@ -63,7 +65,8 @@ struct EmojiSet {
 ///
 /// `newest` leaves out what came after that Emoji version, major and minor: a system font that does
 /// not have an emoji yet draws a box for it, so the newest ones are only offered when asked for.
-/// Make one set and keep it; the text is read once, here.
+/// An emoji whose skin tones came later than itself is then offered without them. Make one set and
+/// keep it; the text is read once, here.
 pub fn EmojiSet::new(
   groups : Array[Bytes],
   tone_bases : Array[(Int32, Int32)],
@@ -74,6 +77,10 @@ pub fn EmojiSet::new(
     groups: [],
     tone_bases: tone_bases.copy(),
     index: {},
+    mixed: [],
+  }
+  let version = (s : StringView, i : Int32) => {
+    (s[i].to_int() - '0'.to_int(), s[i + 1].to_int() - '0'.to_int())
   }
   for group in groups {
     let mut first = true
@@ -84,21 +91,30 @@ pub fn EmojiSet::new(
         continue
       }
       let parts = line.split("\t").to_array()
-      guard parts is [head, name, words] && head.length() > 3 else { continue }
-      let version = (
-        head[0].to_int() - '0'.to_int(),
-        head[1].to_int() - '0'.to_int(),
-      )
-      guard version <= newest else { continue }
-      let emoji = head[3:].to_owned()
+      guard parts is [head, name, words, .. pairs] && head.length() > 3 else {
+        continue
+      }
+      let later = head[2] == '*'
+      let start = if later { 5 } else { 3 }
+      guard head.length() > start && version(head, 0) <= newest else {
+        continue
+      }
+      let emoji = head[start:].to_owned()
       let name = name.to_owned()
       set.index[emoji_plain(emoji)] = set.entries.length()
+      for pair in pairs {
+        set.index[pair.to_owned()] = set.entries.length()
+      }
       set.entries.push({
         emoji,
         name,
         title: name.to_lower(),
         words: words.to_owned().to_lower(),
-        toned: head[2] == '+',
+        toned: if later {
+          version(head, 3) <= newest
+        } else {
+          head[2] == '+'
+        },
       })
     }
   }
@@ -124,8 +140,12 @@ fn emoji_plain(emoji : String) -> String {
 }
 
 ///|
-/// An entry in a tone, as one number: what a cell shows and what a press on it means.
+/// An entry in a tone, as one number: what a cell shows and what a press on it means. Past the
+/// entries come the mixed pairs.
 fn EmojiSet::glyph(self : EmojiSet, code : Int32) -> String {
+  if code / 8 >= self.entries.length() {
+    return self.mixed[code / 8 - self.entries.length()].1
+  }
   let entry = self.entries[code / 8]
   let tone = code % 8
   if tone == 0 || !entry.toned {
@@ -156,14 +176,34 @@ fn EmojiSet::glyph(self : EmojiSet, code : Int32) -> String {
 /// The code of an emoji in any spelling, `None` when the set does not have it.
 fn EmojiSet::code(self : EmojiSet, emoji : String) -> Int32? {
   guard self.index.get(emoji_plain(emoji)) is Some(entry) else { return None }
-  let mut tone = 0
-  for c in emoji {
-    if is_skin_tone(c) {
-      tone = c.to_int() - 0x1F3FA
-      break
+  let tones = emoji_tones(emoji)
+  guard tones.get(0) is Some(tone) && self.entries[entry].toned else {
+    return Some(entry * 8)
+  }
+  if tones.all(t => t == tone) {
+    return Some(entry * 8 + tone)
+  }
+  // No single tone makes it, so it is kept as it was given.
+  let at = match self.mixed.search_by(m => m.1 == emoji) {
+    Some(at) => at
+    None => {
+      self.mixed.push((entry, emoji))
+      self.mixed.length() - 1
     }
   }
-  Some(entry * 8 + tone)
+  Some((self.entries.length() + at) * 8)
+}
+
+///|
+/// The skin tones in `emoji`, in order, `1` for the lightest.
+fn emoji_tones(emoji : String) -> Array[Int32] {
+  let out = []
+  for c in emoji {
+    if is_skin_tone(c) {
+      out.push(c.to_int() - 0x1F3FA)
+    }
+  }
+  out
 }
 
 ///|
@@ -422,12 +462,26 @@ pub fn Ui::emoji_picker(
   // Where the caller of a jump wants the grid to be, once it has the rows for it.
   let mut goal = 0
   let list : Ref[@signal.Scroll?] = Ref(None)
+  // The group that was asked for and where the grid stood then: one near the end is too short to
+  // get to the top.
+  let chosen : @signal.Signal[(Int32, Double)?] = sc.signal(None)
+  let offset = () => {
+    match list.val {
+      Some(scroll) =>
+        self.scene().scroll_offset_d(scroll.node.id()).unwrap_or((0.0, 0.0)).1
+      None => 0.0
+    }
+  }
   let jump = self.driver.timer(sc, () => {
     if list.val is Some(scroll) {
       scroll.set_offset(0.0, goal.to_double() * row_h)
+      if chosen.peek() is Some((group, _)) {
+        chosen.set(Some((group, offset())))
+      }
     }
   })
-  let top = sc.signal(0)
+  let at_y = sc.signal(0.0)
+  let top = sc.memo(() => (at_y.get() / row_h + 0.5).floor().to_int())
   self.emoji_groups(
     sc,
     root,
@@ -436,6 +490,9 @@ pub fn Ui::emoji_picker(
     spec,
     enabled,
     () => {
+      if chosen.get() is Some((group, y)) && at_y.get() == y {
+        return group
+      }
       let starts = grid.get().starts
       let mut now = 0
       for i, start in starts {
@@ -452,6 +509,7 @@ pub fn Ui::emoji_picker(
       if now.rows.get(goal + 1) is Some(Cells(from~, ..)) {
         active.set(from)
       }
+      chosen.set(Some((group, offset())))
       jump.start(0)
     },
   )
@@ -540,10 +598,7 @@ pub fn Ui::emoji_picker(
   let scroll = self.driver.watch_scroll(rows.node())
   list.val = Some(scroll)
   sc.on_cleanup(() => list.val = None)
-  sc.effect(() => {
-    top.set_if_changed((scroll.offset().1 / row_h + 0.5).floor().to_int())
-    |> ignore
-  })
+  sc.effect(() => at_y.set_if_changed(scroll.offset().1) |> ignore)
   let mut asked = ""
   sc.effect(() => {
     let now = query.get()
@@ -578,18 +633,27 @@ pub fn Ui::emoji_picker(
       rows.reveal_row(row) |> ignore
     }
   }
+  // Focus shows the cell that Return picks, except where a press put it: that one picks for itself.
+  let mut pressed = false
+  self.driver.on_drag(panel, event => pressed = event.phase is (Down | Move))
+  |> ignore
+  sc.effect(() => if on_grid() && !pressed { move_to(graph.untrack(at)) })
   let last = () => graph.untrack(() => grid.get()).cells.length() - 1
   let step = (by : Int32) => {
     move_to((graph.untrack(at) + by).clamp(min=0, max=last().max(0)))
   }
-  let step_rows = (by : Int32) => {
+  let step_rows = (by : Int32, out : Bool) => {
     let from = graph.untrack(at)
     let to = graph.untrack(() => grid.get()).below(from, by)
-    if to == from && by == -1 {
+    if to == from && out {
       self.driver.focus_id(field.id()) |> ignore
     } else {
       move_to(to)
     }
+  }
+  // A row of the page before stays in view, where there is more than one.
+  let step_page = (way : Int32) => {
+    step_rows(way * (spec.rows - 1).max(1), false)
   }
   let chord = (code : UInt32) => @engine.chord_key(0U, code)
   self.driver.on_keys(
@@ -598,10 +662,10 @@ pub fn Ui::emoji_picker(
       [
         (chord(@engine.vk_left), () => step(-1)),
         (chord(@engine.vk_right), () => step(1)),
-        (chord(@engine.vk_up), () => step_rows(-1)),
-        (chord(@engine.vk_down), () => step_rows(1)),
-        (chord(@engine.vk_page_up), () => step_rows(1 - spec.rows)),
-        (chord(@engine.vk_page_down), () => step_rows(spec.rows - 1)),
+        (chord(@engine.vk_up), () => step_rows(-1, true)),
+        (chord(@engine.vk_down), () => step_rows(1, false)),
+        (chord(@engine.vk_page_up), () => step_page(-1)),
+        (chord(@engine.vk_page_down), () => step_page(1)),
         (chord(@engine.vk_home), () => move_to(0)),
         (chord(@engine.vk_end), () => move_to(last().max(0))),
         (chord(@engine.vk_space), pick_active),
@@ -674,11 +738,17 @@ fn EmojiSet::name(
   code : Int32,
   spec : EmojiPickerSpec,
 ) -> String {
-  let name = self.entries[code / 8].name
-  match spec.tone_names.get(code % 8) {
-    Some(tone) if code % 8 > 0 => "\{name}, \{tone}"
-    _ => name
+  let past = code / 8 - self.entries.length()
+  let (entry, tones) = if past >= 0 {
+    let (entry, emoji) = self.mixed[past]
+    (entry, emoji_tones(emoji))
+  } else {
+    (code / 8, if code % 8 > 0 { [code % 8] } else { [] })
   }
+  [
+    self.entries[entry].name,
+    ..tones.filter_map(tone => spec.tone_names.get(tone)),
+  ].join(", ")
 }
 
 ///|

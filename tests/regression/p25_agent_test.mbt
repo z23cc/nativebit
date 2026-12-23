@@ -5,6 +5,7 @@ priv struct P25Signal {
   work : @signal_work.FrameWork
   log : @signal.Signal[String]
   mut buffer : @signal.TextBuffer?
+  mut field : @signal.NodeHandle?
 }
 
 ///|
@@ -42,7 +43,7 @@ impl @runtime_abi.BundlePort for P25Signal with fn mount(self, _, _) {
         pad_l: 4.0,
       },
     )
-    is Some(_) else {
+    is Some(field) else {
     return -1
   }
   let log = @signal.NodeHandle::text(
@@ -56,6 +57,7 @@ impl @runtime_abi.BundlePort for P25Signal with fn mount(self, _, _) {
   guard root.append(log) else { return -1 }
   log.bind_text(() => self.log.get())
   self.buffer = Some(buffer)
+  self.field = Some(field)
   0
 }
 
@@ -103,7 +105,13 @@ fn make_p25_signal(
   let d = host.driver()
   let work = @signal_work.FrameWork::install(d).unwrap()
   let owner = d.root_scope()
-  let app : P25Signal = { host, work, log: owner.signal("init"), buffer: None, }
+  let app : P25Signal = {
+    host,
+    work,
+    log: owner.signal("init"),
+    buffer: None,
+    field: None,
+  }
   let rc = host.load(
     app, "{\"version\":1,\"contract_version\":\"p25@1\",\"templates\":[]}",
   )

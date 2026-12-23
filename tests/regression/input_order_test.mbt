@@ -159,9 +159,8 @@ test "H: Escape in the refocused session cancels a drag even behind Retry" {
       #|ptr up x=40 y=24 seq=1
     ignore(@signal_replay.replay_script(replay, focus))
     let phases = []
-    assert_true(
-      driver.on_drag(driver.root().unwrap(), ev => phases.push(ev.phase)),
-    )
+    // The press lands on the field, which leaves none to a drag around it.
+    assert_true(driver.on_drag(app.field.unwrap(), ev => phases.push(ev.phase)))
     let script =
       #|stream_replace 1 1 0 "R"
       #|frame 4 accepted

@@ -30,6 +30,7 @@
 | 分批消费数据并从上次进度恢复 | [7.21 · Bounded streams](streams.md) |
 | 编辑代码、定位匹配项并替换 | [8.1 · Code editor](editor.md) |
 | 在本地终端收发文本和控制序列 | [8.2 · Terminal and PTY](terminal.md) |
+| 比较源码、查看补丁或跟踪彩色日志 | [差异与日志视图](diff-log.md) |
 | 搜索项目正文并跳到匹配位置 | [9.3 · 跨文件搜索](phase9.md#93-项目搜索与跨文件跳转) |
 | 保存本地源码、切换文档、关闭确认和恢复草稿 | [9.2 · 桌面文档](phase9.md) |
 | 在同一个桌面窗口验证文件、编辑器、终端和工作区恢复 | [8.3 · NativeBit Studio](studio.md) |

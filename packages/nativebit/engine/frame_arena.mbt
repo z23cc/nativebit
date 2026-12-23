@@ -873,6 +873,15 @@ fn Scene::effective_scroll(self : Scene, slot : Int32) -> (Double, Double) {
 }
 
 ///|
+pub fn Scene::scroll_limits(self : Scene, id : StableId) -> (Double, Double) {
+  if self.is_valid(id) {
+    self.max_scroll_d(id.idx)
+  } else {
+    (0.0, 0.0)
+  }
+}
+
+///|
 /// Single source of truth for Double scroll upper bounds across all 5 clamp sites and
 /// `scrollable` hit-snapshot checks (`docs/phase2-spec.md` §3.1).
 /// For VirtualList containers (`vl_row_h > 0`), computes `max(0, total_rows * row_h - rect.h)`
@@ -1291,6 +1300,7 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
     self.hovered_chain = kept
   }
   if self.focused_node.idx == slot {
+    self.remember_focus()
     self.focused_node = StableId::invalid()
     self.focus_visible = false
   }

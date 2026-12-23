@@ -481,8 +481,14 @@ pub fn SceneDriver::set_hidden(
   }
   let k = engine_pack(node.id())
   if !self.hidden.contains(k) {
-    node.scope().on_cleanup(() => self.hidden.remove(k))
+    node
+    .scope()
+    .on_cleanup(() => {
+      self.hidden.remove(k)
+      self.scene.set_focus_hidden(node.id(), false)
+    })
   }
+  self.scene.set_focus_hidden(node.id(), hidden)
   self.hidden[k] = hidden
   self.sync_ime_owner() |> ignore
   true
@@ -717,7 +723,7 @@ fn SceneDriver::focus_node(self : SceneDriver, id : @engine.StableId) -> Bool {
   guard (self.scene.control_flags_of(id) & @engine.ctrl_focusable) != 0U else {
     return false
   }
-  guard self.scene.try_restore_focus(id, self.vw, self.vh) else { return false }
+  guard self.scene.focus_id(id, self.vw, self.vh) else { return false }
   self.sync_ime_owner() |> ignore
   true
 }

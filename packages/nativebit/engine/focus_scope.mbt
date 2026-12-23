@@ -129,6 +129,9 @@ priv struct SceneColdState {
   // contiguous arrays only when `publish_accepted_keymap` builds its snapshot.
   keymaps : Map[UInt64, (Array[UInt32], Array[UInt32])]
   pending_autofocus_scopes : Array[StableId]
+  mut pending_focus : StableId
+  mut tab_anchor : (Array[AcceptedKeymapNode], Int32)?
+  hidden_focus : Map[UInt64, Bool]
   pending_restore_targets : Array[StableId]
   // Focus restore chain captured by `begin_layer_handoff` before a layer commit releases
   // anything: the focused node, then each saved target its enclosing layers would restore to.
@@ -173,6 +176,9 @@ fn SceneColdState::new() -> SceneColdState {
     restore_scopes: [],
     keymaps: Map([]),
     pending_autofocus_scopes: [],
+    pending_focus: StableId::invalid(),
+    tab_anchor: None,
+    hidden_focus: Map([]),
     pending_restore_targets: [],
     handoff_chain: [],
     accepted_keymap: None,
@@ -1118,6 +1124,7 @@ pub fn Scene::apply_tab_in_scope(
     idx: target_slot,
     gen: self.slot_gen[target_slot],
   }
+  self.reveal_focus(target_id)
   let _ = self.set_focused(target_id, true)
   self.record_roving_focus()
   true
@@ -1207,6 +1214,16 @@ fn Scene::tab_target_slot(
       if order[i] == self.focused_node.idx {
         cur_pos = i
         break
+      }
+    }
+  }
+  if cur_pos < 0 &&
+    self.cold is Some(state) &&
+    state.tab_anchor is Some((ids, at)) {
+    let delta = if backwards { -1 } else { 1 }
+    for i = at + delta; i >= 0 && i < ids.length(); i = i + delta {
+      if self.is_valid(ids[i].id) && contains_i32(order, ids[i].id.idx) {
+        return ids[i].id.idx
       }
     }
   }
@@ -1310,6 +1327,7 @@ pub fn Scene::apply_roving_arrow(
     idx: target_slot,
     gen: self.slot_gen[target_slot],
   }
+  self.reveal_focus(target_id)
   let _ = self.set_focused(target_id, true)
   let scold = self.ensure_cold()
   scold.focus_group_last[self.slot_pack(g)] = target_id
@@ -1337,8 +1355,27 @@ pub fn Scene::settle_focus_scopes(
   scold.pending_restore_targets.clear()
 
   // 1. AutoFocus takes priority over Restore (newest/innermost mounted scope wins)
-  let mut settled = false
+  let request = scold.pending_focus
+  scold.pending_focus = StableId::invalid()
+  let mut settled = request.is_present() &&
+    self.try_restore_focus(request, viewport_w_pt, viewport_h_pt)
+  if self.is_valid(self.focused_node) &&
+    !settled &&
+    !contains_i32(
+      self.collect_visible_focusables_in_subtree(
+        self.root.idx,
+        viewport_w_pt,
+        viewport_h_pt,
+      ),
+      self.focused_node.idx,
+    ) {
+    self.remember_focus()
+    self.set_focused(StableId::invalid(), false) |> ignore
+  }
   for i = auto_list.length() - 1; i >= 0; i = i - 1 {
+    if settled {
+      break
+    }
     let sc_id = auto_list[i]
     if !self.is_valid(sc_id) ||
       (self.cold_scope_flags(sc_id.idx) & scope_autofocus) == 0U {
@@ -1351,6 +1388,7 @@ pub fn Scene::settle_focus_scopes(
     )
     if !vis.is_empty() {
       let target : StableId = { idx: vis[0], gen: self.slot_gen[vis[0]], }
+      self.reveal_focus(target)
       let _ = self.set_focused(target, prev_vis)
       self.record_roving_focus()
       settled = true
@@ -1373,6 +1411,7 @@ pub fn Scene::settle_focus_scopes(
       if !contains_i32(vis_allowed, target.idx) {
         continue
       }
+      self.reveal_focus(target)
       let _ = self.set_focused(target, prev_vis)
       self.record_roving_focus()
       settled = true
@@ -1391,6 +1430,7 @@ pub fn Scene::settle_focus_scopes(
     )
     if !vis.is_empty() {
       let target : StableId = { idx: vis[0], gen: self.slot_gen[vis[0]], }
+      self.reveal_focus(target)
       let _ = self.set_focused(target, prev_vis)
       self.record_roving_focus()
     } else {

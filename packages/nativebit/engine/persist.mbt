@@ -233,6 +233,7 @@ pub fn Scene::try_restore_focus(
   if !contains_i32(vis, id.idx) {
     return false
   }
+  self.reveal_focus(id)
   let _ = self.set_focused(id, true)
   self.record_roving_focus()
   true

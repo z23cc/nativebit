@@ -215,6 +215,12 @@ fn Scene::set_focused(self : Scene, next : StableId, visible : Bool) -> Bool {
     ) {
     return false
   }
+  if next.is_present() {
+    if self.cold is Some(c) {
+      c.tab_anchor = None
+      c.pending_focus = StableId::invalid()
+    }
+  }
   if self.focused_node == next && self.focus_visible == visible {
     return false
   }
@@ -278,6 +284,10 @@ fn Scene::collect_focusable_slots(
   }
   let flags = self.control_flags[slot]
   let st = self.layouts[slot]
+  if (flags & ctrl_disabled) != 0U ||
+    (self.cold is Some(c) && c.hidden_focus.contains(self.slot_pack(slot))) {
+    return
+  }
   if (flags & (ctrl_focusable | ctrl_disabled)) == ctrl_focusable {
     // New rows have no bounds between reconciliation and the next layout.
     // Only keyboard navigation can use declared size in that interval.
@@ -305,10 +315,10 @@ fn Scene::collect_focusable_slots(
     match clip_opt {
       Some(c) =>
         match c.intersect(inner) {
-          Some(ic) => Some(ic)
+          Some(ic) => Some(self.reachable_clip(slot, ic))
           None => Some(@nb.Rect::zero())
         }
-      None => Some(inner)
+      None => Some(self.reachable_clip(slot, inner))
     }
   } else {
     clip_opt

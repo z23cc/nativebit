@@ -250,6 +250,7 @@ typedef struct {
 @property(nonatomic, strong, readonly) id<MTLCommandQueue> commandQueue;
 @property(nonatomic, strong, readonly) NbGpuSubmitGate *gpuGate;
 @property(nonatomic, strong) id<MTLRenderPipelineState> quadPSO;
+@property(nonatomic, strong) id<MTLRenderPipelineState> fillPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> glyphPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> iconPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> surfacePSO;

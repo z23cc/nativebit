@@ -176,6 +176,8 @@ REQUIRED = {
     "platform/windows/native/nb_win_image.cpp",
     "platform/common/nb_image.h",
     "platform/common/nb_pixels.h",
+    "platform/common/nb_box_fill.h",
+    *(f"packages/nativebit/engine/{name}.mbt" for name in ("box_fill", "box_fill_wire")),
     *(f"packages/nativebit/engine/{name}.mbt" for name in ("pixel_port", "pixel_view", "image_port")),
     *(f"packages/nativebit/signal/{name}.mbt" for name in ("picture", "canvas", "image")),
     "packages/nativebit/widgets/image.mbt",

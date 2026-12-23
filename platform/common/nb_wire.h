@@ -32,10 +32,17 @@
 #define NB_CAP_ROUNDED_CLIP (1U << 0)
 #define NB_CAP_R8_ICON_ATLAS (1U << 1)
 #define NB_CAP_OFFSCREEN_SURFACE (1U << 2)
-#define NB_CAP_ALL (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE)
+#define NB_CAP_BOX_FILL (1U << 3)
+#define NB_CAP_ALL (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BOX_FILL)
 #define NB_EXT_ROUNDED_CLIP 1U
 #define NB_EXT_ICON_QUAD 2U
 #define NB_EXT_SURFACE_QUAD 3U
+#define NB_EXT_FILL_QUAD 4U
+#define NB_FILL_LINEAR 0U
+#define NB_FILL_RADIAL 1U
+#define NB_FILL_CONIC 2U
+#define NB_FILL_STRIPES 3U
+#define NB_FILL_MAX_STOPS 8U
 #define NB_MAX_ROUNDED_CLIP_DEPTH 8
 #define NB_SURFACE_STORAGE_SHARED 0U
 #define NB_SURFACE_STORAGE_PRIVATE 1U
@@ -232,7 +239,7 @@ typedef struct {
   uint32_t icon_epoch;
   uint32_t entry_count;
   uint32_t total_bytes;
-  uint32_t reserved;
+  uint32_t stop_count; // NbSidecarStop records after the entries; 0 without NB_CAP_BOX_FILL
 } NbSidecarHeader;
 
 // Fixed 48-byte NBEX v1 SidecarEntry (Little-Endian)
@@ -241,6 +248,12 @@ typedef struct {
   uint32_t kind;
   uint32_t p[10];
 } NbSidecarEntry;
+
+// Fixed 8-byte NBEX v1 colour stop of an NB_EXT_FILL_QUAD (Little-Endian)
+typedef struct {
+  float offset;
+  uint32_t rgba;
+} NbSidecarStop;
 
 // Fixed 24-byte sequenced dispatch ledger entry (full 64-bit barrier serial & stable handle).
 typedef struct {
@@ -382,6 +395,7 @@ NB_STATIC_ASSERT(sizeof(NbQuad) == 64, "NbQuad must be 64 bytes");
 NB_STATIC_ASSERT(sizeof(NbEventHeader) == 16, "NbEventHeader must be 16 bytes");
 NB_STATIC_ASSERT(sizeof(NbSidecarHeader) == 32, "NbSidecarHeader must be 32 bytes");
 NB_STATIC_ASSERT(sizeof(NbSidecarEntry) == 48, "NbSidecarEntry must be 48 bytes");
+NB_STATIC_ASSERT(sizeof(NbSidecarStop) == 8, "NbSidecarStop must be 8 bytes");
 NB_STATIC_ASSERT(sizeof(NbDispatchEntry) == 24, "NbDispatchEntry must be 24 bytes");
 NB_STATIC_ASSERT(sizeof(NbAxHeader) == 32, "NbAxHeader must be 32 bytes");
 NB_STATIC_ASSERT(sizeof(NbAxNodeRecord) == 72, "NbAxNodeRecord must be 72 bytes");

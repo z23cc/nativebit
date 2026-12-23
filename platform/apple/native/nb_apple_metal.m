@@ -1,4 +1,5 @@
 #import "nb_apple_internal.h"
+#include "../../common/nb_box_fill.h"
 #include "../../common/nb_pixels.h"
 #import <ImageIO/ImageIO.h>
 #include <TargetConditionals.h>
@@ -146,41 +147,31 @@ vertex QuadVarying nb_quad_vertex(
   return out;
 }
 
-fragment float4 nb_quad_fragment(
-    QuadVarying in [[stage_in]],
-    device const NbQuad *quads [[buffer(0)]],
-    constant NbClipUniform &clipUniform [[buffer(2)]]) {
-  float clip_mask = eval_rounded_clip_mask(in.px_pos, clipUniform);
-  if (clip_mask <= 0.0f) {
-    discard_fragment();
-  }
-  NbQuad q = quads[in.instance_id];
-  if (!(q.w > 0.0f && q.h > 0.0f)) {
-    discard_fragment();
-  }
+// The box at `px_pos`, body, border and shadow, with `fill_lin` and `fill_alpha` for its body.
+inline float4 shade_quad(NbQuad q, float2 px_pos, float3 fill_lin, float fill_alpha,
+                         float clip_mask) {
   float2 half_size = float2(q.w, q.h) * 0.5f;
   float2 center = float2(q.x, q.y) + half_size;
   float4 radii = float4(q.r_tl, q.r_tr, q.r_br, q.r_bl);
 
-  float sd_body = sd_rounded_box(in.px_pos - center, half_size, radii);
+  float sd_body = sd_rounded_box(px_pos - center, half_size, radii);
   float body_cov = clamp(0.5f - sd_body, 0.0f, 1.0f);
 
   float bw = max(0.0f, q.border_width);
   float inner_cov = (bw > 0.0f) ? clamp(0.5f - (sd_body + bw), 0.0f, 1.0f) : body_cov;
   float border_cov = max(0.0f, body_cov - inner_cov);
 
-  float4 fill = unpack_rgba8(q.fill_rgba);
   float4 border = unpack_rgba8(q.border_rgba);
-  float fill_a = fill.a * inner_cov;
+  float fill_a = fill_alpha * inner_cov;
   float border_a = border.a * border_cov;
 
-  float3 out_rgb = srgb_to_linear(fill.rgb) * fill_a + srgb_to_linear(border.rgb) * border_a;
+  float3 out_rgb = fill_lin * fill_a + srgb_to_linear(border.rgb) * border_a;
   float out_a = fill_a + border_a;
 
   float4 shadow = unpack_rgba8(q.shadow_rgba);
   if (shadow.a > 0.0f && body_cov < 1.0f) {
     float2 sh_center = center + float2(q.shadow_offset_x, q.shadow_offset_y);
-    float sd_sh = sd_rounded_box(in.px_pos - sh_center, half_size, radii);
+    float sd_sh = sd_rounded_box(px_pos - sh_center, half_size, radii);
     float sh_cov = 0.0f;
     if (q.shadow_blur <= 0.0f) {
       sh_cov = 1.0f - smoothstep(-0.5f, 0.5f, sd_sh);
@@ -194,6 +185,88 @@ fragment float4 nb_quad_fragment(
   }
 
   return float4(out_rgb * clip_mask, out_a * clip_mask);
+}
+
+fragment float4 nb_quad_fragment(
+    QuadVarying in [[stage_in]],
+    device const NbQuad *quads [[buffer(0)]],
+    constant NbClipUniform &clipUniform [[buffer(2)]]) {
+  float clip_mask = eval_rounded_clip_mask(in.px_pos, clipUniform);
+  if (clip_mask <= 0.0f) {
+    discard_fragment();
+  }
+  NbQuad q = quads[in.instance_id];
+  if (!(q.w > 0.0f && q.h > 0.0f)) {
+    discard_fragment();
+  }
+  float4 fill = unpack_rgba8(q.fill_rgba);
+  return shade_quad(q, in.px_pos, srgb_to_linear(fill.rgb), fill.a, clip_mask);
+}
+
+// NbBoxFill of nb_box_fill.h.
+struct NbFillUniform {
+  float4 f;
+  float f4;
+  uint shape;
+  uint count;
+  uint pad;
+  float4 offsets[2];
+  float4 colors[8];
+};
+
+// How much of a stripe pattern lies between 0 and `x`.
+inline float fill_line_length(float x, float width, float period) {
+  float k = floor(x / period);
+  return k * width + min(x - k * period, width);
+}
+
+inline float fill_position(constant NbFillUniform &u, float2 p) {
+  if (u.shape == 0u) {
+    return u.f.x + p.x * u.f.y + p.y * u.f.z;
+  }
+  if (u.shape == 1u) {
+    return u.f.x + length((p - u.f.yz) * float2(u.f.w, u.f4));
+  }
+  if (u.shape == 2u) {
+    float2 d = p - u.f.yz;
+    // Fast math loses the sign of -d.y at zero, and with it the side atan2 lands on.
+    float turn = (d.y == 0.0f) ? sign(d.x) * 0.25f : atan2(d.x, -d.y) / 6.28318531f;
+    return fract(u.f.x + turn);
+  }
+  float a = u.f.x + (p.x + p.y) * 0.70710678f - 0.5f;
+  a -= floor(a / u.f.z) * u.f.z;
+  return fill_line_length(a + 1.0f, u.f.y, u.f.z) - fill_line_length(a, u.f.y, u.f.z);
+}
+
+// The premultiplied sRGB colour of a box fill at `t`.
+inline float4 fill_color(constant NbFillUniform &u, float t) {
+  float4 color = u.colors[0];
+  uint n = min(u.count, 8u);
+  for (uint i = 1u; i < n; i++) {
+    float from = u.offsets[(i - 1u) >> 2][(i - 1u) & 3u];
+    float to = u.offsets[i >> 2][i & 3u];
+    if (t >= to) {
+      color = u.colors[i];
+    } else if (t >= from) {
+      color = mix(u.colors[i - 1u], u.colors[i], (t - from) / (to - from));
+    }
+  }
+  return color;
+}
+
+fragment float4 nb_fill_fragment(
+    QuadVarying in [[stage_in]],
+    device const NbQuad *quads [[buffer(0)]],
+    constant NbFillUniform &u [[buffer(1)]],
+    constant NbClipUniform &clipUniform [[buffer(2)]]) {
+  float clip_mask = eval_rounded_clip_mask(in.px_pos, clipUniform);
+  if (clip_mask <= 0.0f) {
+    discard_fragment();
+  }
+  NbQuad q = quads[in.instance_id];
+  float4 fill = fill_color(u, fill_position(u, in.px_pos - float2(q.x + q.w * 0.5f, q.y + q.h * 0.5f)));
+  float3 rgb = (fill.a > 0.0f) ? clamp(fill.rgb / fill.a, 0.0f, 1.0f) : float3(0.0f);
+  return shade_quad(q, in.px_pos, srgb_to_linear(rgb), fill.a, clip_mask);
 }
 
 struct GlyphVarying {
@@ -529,6 +602,12 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
   // Core pipelines ready -> base rendering & rounded-clip SDF always work even if optional PSOs fail.
   app.corePipelinesReady = YES;
   uint32_t caps = NB_CAP_ROUNDED_CLIP;
+
+  qdesc.fragmentFunction = [lib newFunctionWithName:@"nb_fill_fragment"];
+  app.fillPSO = [app.device newRenderPipelineStateWithDescriptor:qdesc error:&err];
+  if (app.fillPSO != nil) {
+    caps |= NB_CAP_BOX_FILL;
+  }
 
   MTLSamplerDescriptor *isdesc = [[MTLSamplerDescriptor alloc] init];
   isdesc.minFilter = MTLSamplerMinMagFilterLinear;
@@ -870,11 +949,11 @@ static int32_t nb_validate_ext_packet(
   if (sh.version != NB_SIDECAR_VERSION) {
     return NB_SUBMIT_UNSUPPORTED_FEATURE;
   }
-  if (sh.flags != 0U || sh.reserved != 0U) {
+  if (sh.flags != 0U ||
+      (sh.stop_count != 0U && (sh.required_caps & NB_CAP_BOX_FILL) == 0U)) {
     return NB_SUBMIT_RETRY;
   }
-  uint64_t expected_total =
-      (uint64_t)sizeof(NbSidecarHeader) + (uint64_t)sh.entry_count * (uint64_t)sizeof(NbSidecarEntry);
+  uint64_t expected_total = nb_sidecar_expected_bytes(&sh);
   if (sh.entry_count > out_base_hdr->cmd_count ||
       (uint64_t)sh.total_bytes != expected_total ||
       expected_total != (uint64_t)(uint32_t)sidecar_len) {
@@ -931,6 +1010,7 @@ static int32_t nb_validate_ext_packet(
   int32_t rounded_depth = 0;
   uint32_t seen_caps = 0U;
   uint32_t prev_ordinal = 0U;
+  uint32_t next_stop = 0U;
   uint32_t ci = 0U;
 
   for (uint32_t ei = 0; ei < sh.entry_count; ei++) {
@@ -1023,6 +1103,20 @@ static int32_t nb_validate_ext_packet(
         }
       }
       ci = ent.cmd_ordinal + 1U;
+    } else if (ent.kind == NB_EXT_FILL_QUAD) {
+      seen_caps |= NB_CAP_BOX_FILL;
+      if (target.tag != NB_CMD_DRAW_QUAD_RANGE || target.w2 != 1U) {
+        return NB_SUBMIT_RETRY;
+      }
+      NbQuad fq;
+      memcpy(&fq, quad_base + (size_t)target.w1 * sizeof(NbQuad), sizeof(NbQuad));
+      NbBoxFill fill;
+      if (!(fq.w > 0.0f && fq.h > 0.0f) ||
+          !nb_read_box_fill(sidecar_bytes, &sh, &ent, next_stop, &fill)) {
+        return NB_SUBMIT_RETRY;
+      }
+      next_stop += fill.count;
+      ci = ent.cmd_ordinal + 1U;
     } else {
       return NB_SUBMIT_UNSUPPORTED_FEATURE;
     }
@@ -1042,7 +1136,7 @@ static int32_t nb_validate_ext_packet(
     ci++;
   }
 
-  if (seen_caps != sh.required_caps) {
+  if (next_stop != sh.stop_count || seen_caps != sh.required_caps) {
     return NB_SUBMIT_RETRY;
   }
   BOOL uses_icons = (sh.required_caps & NB_CAP_R8_ICON_ATLAS) != 0U;
@@ -1895,11 +1989,14 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         }
       } else if (cmd.tag == NB_CMD_DRAW_QUAD_RANGE) {
         uint32_t matched_kind = 0U;
+        NbBoxFill fill;
         if (has_sidecar && sidecarIdx < sc_hdr.entry_count) {
           NbSidecarEntry ent;
           memcpy(&ent, entry_base + (size_t)sidecarIdx * sizeof(NbSidecarEntry), sizeof(NbSidecarEntry));
           if (ent.cmd_ordinal == ci &&
-              (ent.kind == NB_EXT_ICON_QUAD || ent.kind == NB_EXT_SURFACE_QUAD)) {
+              (ent.kind == NB_EXT_ICON_QUAD || ent.kind == NB_EXT_SURFACE_QUAD ||
+               (ent.kind == NB_EXT_FILL_QUAD &&
+                nb_read_box_fill(sidecar_bytes, &sc_hdr, &ent, ent.p[1], &fill)))) {
             sidecarIdx++;
             matched_kind = ent.kind;
           }
@@ -1959,7 +2056,11 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                     vertexCount:4
                   instanceCount:1];
           } else {
-            [enc setRenderPipelineState:app.quadPSO];
+            BOOL filled = matched_kind == NB_EXT_FILL_QUAD && app.fillPSO != nil;
+            [enc setRenderPipelineState:filled ? app.fillPSO : app.quadPSO];
+            if (filled) {
+              [enc setFragmentBytes:&fill length:sizeof(fill) atIndex:1];
+            }
             [enc setVertexBuffer:slot.quadBuffer
                           offset:((NSUInteger)cmd.w1 * sizeof(NbQuad))
                          atIndex:0];

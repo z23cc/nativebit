@@ -1373,3 +1373,30 @@ test "a picker shows and names its presets only while there are any" {
   recent.set([])
   assert_eq(look(), (bare, 0))
 }
+
+///|
+test "a number field rounds what it shows and leaves the color alone" {
+  let t = color_fixture()
+  let f = t.f
+  t.value.set(@nb.Color::rgb(39, 134, 218))
+  let shown : Array[String] = []
+  for channel in ([Lightness, Chroma, Hue] : Array[@widgets.ColorChannel]) {
+    let field = f.ui.color_field(
+      f.scope,
+      f.root,
+      40UL + shown.length().to_uint64(),
+      "Field",
+      t.picker,
+      channel~,
+      space=Oklch,
+    )
+    f.picture_frames()
+    shown.push(f.scene().text_of(field.id()).unwrap().0)
+    assert_true(f.driver.focus_id(field.id()))
+    f.press(@engine.vk_return) |> ignore
+    f.picture_frames()
+  }
+  assert_eq(shown, ["60.83", "0.1534", "250.05"])
+  assert_eq(t.value.get(), @nb.Color::rgb(39, 134, 218))
+  assert_eq(t.events, [])
+}

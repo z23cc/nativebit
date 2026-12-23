@@ -13,8 +13,9 @@ pub(all) enum ColorFormat {
 }
 
 ///|
-fn color_decimal(n : Double) -> String {
-  let v = (n * 10000000).round() / 10000000
+/// CSS text keeps the seven decimals that restore every sRGB byte.
+fn color_decimal(n : Double, scale~ : Double = 10000000) -> String {
+  let v = (n * scale).round() / scale
   if v == v.round() {
     v.to_int().to_string()
   } else {

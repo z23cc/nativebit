@@ -22,7 +22,12 @@ pub fn Ui::color_field(
   }
   let show = () => {
     match axis {
-      Some(ch) => color_decimal(picker.channels(space).get(ch))
+      // The picker keeps the exact coordinate. A field rounds what it shows.
+      Some(ch) =>
+        color_decimal(
+          picker.channels(space).get(ch),
+          scale=if ch is (Chroma | LabA | LabB) { 10000 } else { 100 },
+        )
       None =>
         match format {
           Hex | ShortHex => format_color(picker.value(), format~)

@@ -28,7 +28,7 @@ pub fn[T] Scene::window_regions(
         rects.is_empty() ||
         (
           !hit.has_action &&
-          !hit.scrollable &&
+          hit.scroll_axes == 0 &&
           (hit.control_flags & controls) == 0U &&
           !takes_pointer(hit.id)
         )

@@ -508,8 +508,7 @@ fn Scene::publish_node_snapshot(
   let flags = self.control_flags[slot]
   let has_action = self.action_slot[slot] >= 0 &&
     (flags & ctrl_scroll_only) == 0U
-  let (max_sx, max_sy) = self.max_scroll_d(slot)
-  let scrollable = st.overflow is Clip && (max_sx > 0.0 || max_sy > 0.0)
+  let scroll_axes = self.scroll_axes(slot)
   let bw = max_f(0.0, @nb.sanitize_float(st.border_width))
   let child_clip = if st.overflow is Clip {
     let inner = @nb.Rect::new(
@@ -556,7 +555,7 @@ fn Scene::publish_node_snapshot(
     has_action,
     action_scope: self.action_scope[slot],
     action_slot: self.action_slot[slot],
-    scrollable,
+    scroll_axes,
     control_flags: flags,
     has_style_deltas: self.style_ids[slot] >= 0,
     text_origin_x: text_ox,
@@ -592,12 +591,19 @@ pub fn Scene::accepted_text_origin(
 }
 
 ///|
+fn Scene::scroll_axes(self : Scene, slot : Int32) -> Int32 {
+  let (x, y) = self.max_scroll_d(slot)
+  (if x > 0.0 { 1 } else { 0 }) | (if y > 0.0 { 2 } else { 0 })
+}
+
+///|
+/// `scroll_axes` other than 0 asks for a node with room on one of them.
 fn Scene::hit_test_entry_accepted(
   self : Scene,
   x_pt : Float,
   y_pt : Float,
   require_action : Bool,
-  require_scrollable : Bool,
+  scroll_axes : Int32,
 ) -> AcceptedHitEntry? {
   let x = @nb.sanitize_float(x_pt)
   let y = @nb.sanitize_float(y_pt)
@@ -607,7 +613,7 @@ fn Scene::hit_test_entry_accepted(
     if require_action && !e.has_action {
       continue
     }
-    if require_scrollable && !e.scrollable {
+    if scroll_axes != 0 && (e.scroll_axes & scroll_axes) == 0 {
       continue
     }
     if point_in_rect(x, y, e.clip) && point_in_rect(x, y, e.rect) {
@@ -625,7 +631,7 @@ pub fn Scene::hit_test_accepted(
   y_pt : Float,
   require_action~ : Bool = false,
 ) -> StableId {
-  match self.hit_test_entry_accepted(x_pt, y_pt, require_action, false) {
+  match self.hit_test_entry_accepted(x_pt, y_pt, require_action, 0) {
     Some(e) => e.id
     None => StableId::invalid()
   }
@@ -999,12 +1005,13 @@ pub fn Scene::apply_scroll(
     return false
   }
 
-  let hit_entry = self.hit_test_entry_accepted(x_pt, y_pt, false, true)
-  let hit_slot = match hit_entry {
-    Some(e) => if self.is_valid(e.id) { e.id.idx } else { -1 }
-    None => -1
+  // The innermost box that has room along the wheel, so code that scrolls sideways lets the page
+  // around it scroll down. Without one, the innermost that scrolls at all.
+  let axes = if dx_pt.abs() > dy_pt.abs() { 1 } else { 2 }
+  let hit_entry = match self.hit_test_entry_accepted(x_pt, y_pt, false, axes) {
+    None => self.hit_test_entry_accepted(x_pt, y_pt, false, 3)
+    hit => hit
   }
-
   let moved = match hit_entry {
     Some(e) =>
       if self.is_valid(e.id) {
@@ -1023,6 +1030,9 @@ pub fn Scene::apply_scroll(
 
   // Determine the single active owner (if any) responsible for settling after this event.
   // Every other slot with `scroll_pending_settle == true` is flushed immediately at exit.
+  // A gesture belongs to what it scrolled last: an event that ends it has no direction, so what is
+  // under the pointer does not say.
+  let last_slot = self.last_scrolled_slot
   let mut owner_slot = -1
   match momentum_phase {
     Began | Changed => {
@@ -1032,11 +1042,7 @@ pub fn Scene::apply_scroll(
       self.inertia_vx = 0.0
       self.inertia_vy = 0.0
       self.inertia_target = StableId::invalid()
-      owner_slot = if hit_slot >= 0 {
-        hit_slot
-      } else {
-        self.last_scrolled_slot
-      }
+      owner_slot = last_slot
     }
     Ended => {
       self.precise_settle_slot = -1
@@ -1057,44 +1063,37 @@ pub fn Scene::apply_scroll(
           // Active trackpad finger drag (will terminate with Ended or Cancelled)
           self.precise_settle_slot = -1
           self.precise_settle_deadline_ns = 0UL
-          owner_slot = hit_slot
-        } else {
+          owner_slot = last_slot
           // Either trackpad finger-lift (`Ended`) OR phaseless pixel-unit mouse wheel (`None`,
           // e.g. kCGScrollEventUnitPixel with no trailing Ended): arm/renew the 32ms grace timer
           // so flick momentum cancels it cleanly and phaseless pixel scrolling settles once idle.
-          let settle_slot = if hit_slot >= 0 {
-            hit_slot
-          } else {
-            self.last_scrolled_slot
-          }
-          if settle_slot >= 0 &&
-            settle_slot < self.scroll_pending_settle.length() &&
-            self.scroll_pending_settle[settle_slot] {
-            self.precise_settle_slot = settle_slot
-            self.precise_settle_deadline_ns = now_ns + precise_settle_grace_ns
-            owner_slot = settle_slot
-          } else {
-            self.precise_settle_slot = -1
-            self.precise_settle_deadline_ns = 0UL
-            owner_slot = -1
-          }
+        } else if last_slot >= 0 &&
+          last_slot < self.scroll_pending_settle.length() &&
+          self.scroll_pending_settle[last_slot] {
+          self.precise_settle_slot = last_slot
+          self.precise_settle_deadline_ns = now_ns + precise_settle_grace_ns
+          owner_slot = last_slot
+        } else {
+          self.precise_settle_slot = -1
+          self.precise_settle_deadline_ns = 0UL
+          owner_slot = -1
         }
       } else {
         // Discrete mouse wheel (never an OS trackpad momentum continuation)
         self.precise_settle_slot = -1
         self.precise_settle_deadline_ns = 0UL
-        if moved && hit_slot >= 0 {
+        if moved {
           let vx = @nb.sanitize_float(dx_pt) * (8.0 : Float)
           let vy = @nb.sanitize_float(dy_pt) * (8.0 : Float)
           if vx.abs() >= (0.5 : Float) || vy.abs() >= (0.5 : Float) {
             self.inertia_target = {
-              idx: hit_slot,
-              gen: self.slot_gen[hit_slot],
+              idx: last_slot,
+              gen: self.slot_gen[last_slot],
             }
             self.inertia_vx = vx
             self.inertia_vy = vy
             self.inertia_last_ns = now_ns
-            owner_slot = hit_slot
+            owner_slot = last_slot
           } else {
             self.inertia_vx = 0.0
             self.inertia_vy = 0.0

@@ -236,9 +236,15 @@ pub fn Scene::apply_scroll_ext(
     return false
   }
 
+  // As in `apply_scroll`.
+  let axes = if dx_pt.abs() > dy_pt.abs() { 1 } else { 2 }
   let hit_entry = match target {
     Some(id) => self.accepted_hits.iter().find_first(e => e.id == id)
-    None => self.hit_test_entry_accepted_ext(x_pt, y_pt, false, true)
+    None =>
+      match self.hit_test_entry_accepted_ext(x_pt, y_pt, false, axes) {
+        None => self.hit_test_entry_accepted_ext(x_pt, y_pt, false, 3)
+        hit => hit
+      }
   }
   let (dx_pt, dy_pt) = match hit_entry {
     Some(e) => {
@@ -247,11 +253,6 @@ pub fn Scene::apply_scroll_ext(
     }
     None => (dx_pt, dy_pt)
   }
-  let hit_slot = match hit_entry {
-    Some(e) => if self.is_valid(e.id) { e.id.idx } else { -1 }
-    None => -1
-  }
-
   let moved = match hit_entry {
     Some(e) =>
       if self.is_valid(e.id) {
@@ -267,6 +268,7 @@ pub fn Scene::apply_scroll_ext(
     None => false
   }
 
+  let last_slot = self.last_scrolled_slot
   let mut owner_slot = -1
   match momentum_phase {
     Began | Changed => {
@@ -276,11 +278,7 @@ pub fn Scene::apply_scroll_ext(
       self.inertia_vx = 0.0
       self.inertia_vy = 0.0
       self.inertia_target = StableId::invalid()
-      owner_slot = if hit_slot >= 0 {
-        hit_slot
-      } else {
-        self.last_scrolled_slot
-      }
+      owner_slot = last_slot
     }
     Ended => {
       self.precise_settle_slot = -1
@@ -300,40 +298,33 @@ pub fn Scene::apply_scroll_ext(
         if phase is Began || phase is Changed {
           self.precise_settle_slot = -1
           self.precise_settle_deadline_ns = 0UL
-          owner_slot = hit_slot
+          owner_slot = last_slot
+        } else if last_slot >= 0 &&
+          last_slot < self.scroll_pending_settle.length() &&
+          self.scroll_pending_settle[last_slot] {
+          self.precise_settle_slot = last_slot
+          self.precise_settle_deadline_ns = now_ns + precise_settle_grace_ns
+          owner_slot = last_slot
         } else {
-          let settle_slot = if hit_slot >= 0 {
-            hit_slot
-          } else {
-            self.last_scrolled_slot
-          }
-          if settle_slot >= 0 &&
-            settle_slot < self.scroll_pending_settle.length() &&
-            self.scroll_pending_settle[settle_slot] {
-            self.precise_settle_slot = settle_slot
-            self.precise_settle_deadline_ns = now_ns + precise_settle_grace_ns
-            owner_slot = settle_slot
-          } else {
-            self.precise_settle_slot = -1
-            self.precise_settle_deadline_ns = 0UL
-            owner_slot = -1
-          }
+          self.precise_settle_slot = -1
+          self.precise_settle_deadline_ns = 0UL
+          owner_slot = -1
         }
       } else {
         self.precise_settle_slot = -1
         self.precise_settle_deadline_ns = 0UL
-        if moved && hit_slot >= 0 {
+        if moved {
           let vx = @nb.sanitize_float(dx_pt) * (8.0 : Float)
           let vy = @nb.sanitize_float(dy_pt) * (8.0 : Float)
           if vx.abs() >= (0.5 : Float) || vy.abs() >= (0.5 : Float) {
             self.inertia_target = {
-              idx: hit_slot,
-              gen: self.slot_gen[hit_slot],
+              idx: last_slot,
+              gen: self.slot_gen[last_slot],
             }
             self.inertia_vx = vx
             self.inertia_vy = vy
             self.inertia_last_ns = now_ns
-            owner_slot = hit_slot
+            owner_slot = last_slot
           } else {
             self.inertia_vx = 0.0
             self.inertia_vy = 0.0

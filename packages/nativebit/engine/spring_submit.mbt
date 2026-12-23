@@ -100,8 +100,7 @@ fn Scene::publish_node_snapshot_presented(
   let flags = self.control_flags[slot]
   let has_action = self.action_slot[slot] >= 0 &&
     (flags & ctrl_scroll_only) == 0U
-  let (max_sx, max_sy) = self.max_scroll_d(slot)
-  let scrollable = st.overflow is Clip && (max_sx > 0.0 || max_sy > 0.0)
+  let scroll_axes = self.scroll_axes(slot)
   let bw_d = max_f(0.0, @nb.sanitize_float(st.border_width)).to_double()
   let child_clip = if st.overflow is Clip {
     let mut used_frozen = false
@@ -186,7 +185,7 @@ fn Scene::publish_node_snapshot_presented(
     has_action,
     action_scope: self.action_scope[slot],
     action_slot: self.action_slot[slot],
-    scrollable,
+    scroll_axes,
     control_flags: flags,
     has_style_deltas: self.style_ids[slot] >= 0 ||
     self.has_xform_deltas_for(st_opt, slot),

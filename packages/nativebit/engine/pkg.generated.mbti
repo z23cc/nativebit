@@ -493,7 +493,7 @@ pub(all) struct AcceptedHitEntry {
   has_action : Bool
   action_scope : Int32
   action_slot : Int32
-  scrollable : Bool
+  scroll_axes : Int32
   control_flags : UInt32
   has_style_deltas : Bool
   text_origin_x : Float

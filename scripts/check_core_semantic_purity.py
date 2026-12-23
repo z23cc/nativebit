@@ -20,6 +20,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PURE_PACKAGES = (
     SDK,
     f"{SDK}/vector",
+    f"{SDK}/markdown",
     f"{SDK}/cmd/main",
     f"{SDK}/engine",
     f"{SDK}/host",

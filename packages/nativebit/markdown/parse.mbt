@@ -1,0 +1,204 @@
+///|
+/// Reads Markdown: CommonMark's headings, paragraphs, quotes, lists, code, rules, links, images,
+/// emphasis and link definitions, and GitHub's tables, task lists, `~~strikethrough~~` and bare
+/// addresses.
+///
+/// What differs from CommonMark:
+///
+/// - HTML is text, as written.
+/// - Emphasis beside CJK text needs no blanks around it, a bare address ends where CJK text goes
+///   on, and a line break between two CJK characters is no blank.
+/// - Of the named character references only the common ones are read.
+/// - Quotes and list items nest 32 deep. Deeper markers are text.
+/// - A single `~` is no strikethrough, since `1~5` is a range. A table has at most 128 columns.
+///
+/// Any text gives a document, in time linear in its length.
+pub fn parse(text : String) -> Document {
+  let stream = Stream::new()
+  stream.update(text, growing=false)
+  { blocks: stream.blocks(), }
+}
+
+///|
+/// Reads a text that is still being written. Only its end is read again when it grows: the blocks
+/// before the last one stay as they are, and are the very same values.
+///
+/// While the text grows, what is open at its end shows as if it were closed, so that nothing jumps
+/// when the rest arrives: `**bold` is bold, `[a](htt` is `a`, and a marker or a fence with nothing
+/// after it yet is not shown. The document of the finished text is the one that `parse` gives.
+///
+/// A link definition can change any block before it. A text that has one is read whole each time.
+struct Stream {
+  mut text : String
+  /// The blocks before `from`, an offset in `text`, and those after it.
+  settled : Array[Block]
+  mut tail : Array[Block]
+  mut from : Int32
+  mut kept : Int32
+}
+
+///|
+pub fn Stream::new() -> Stream {
+  { text: "", settled: [], tail: [], from: 0, kept: 0, }
+}
+
+///|
+/// Takes the whole text as it is now. `growing` says that more may come.
+pub fn Stream::update(
+  self : Stream,
+  text : String,
+  growing~ : Bool = true,
+) -> Unit {
+  if !text.has_prefix(self.text) {
+    self.settled.clear()
+    self.from = 0
+  }
+  self.text = text
+  self.kept = self.settled.length()
+  let tail = slice(text, self.from, text.length())
+  let mut blocks = Blocks::new(tail)
+  let mut settled = blocks.read(growing~)
+  if !blocks.definitions.is_empty() && self.from > 0 {
+    self.settled.clear()
+    self.kept = 0
+    self.from = 0
+    blocks = Blocks::new(text)
+    settled = blocks.read(growing~)
+  }
+  let whole = !blocks.definitions.is_empty()
+  self.tail = []
+  for node in blocks.open[0].children {
+    let block = blocks.build(node)
+    if !whole && node.start < settled {
+      self.settled.push(block)
+    } else {
+      self.tail.push(block)
+    }
+  }
+  if !whole {
+    self.from += settled
+  }
+}
+
+///|
+/// How many blocks at the start the last update left as they were.
+pub fn Stream::kept(self : Stream) -> Int32 {
+  self.kept
+}
+
+///|
+/// The blocks from `start` on.
+pub fn Stream::blocks(self : Stream, start~ : Int32 = 0) -> Array[Block] {
+  let settled = self.settled.length()
+  let blocks = self.settled[start.min(settled):].to_owned()
+  blocks.append(self.tail[(start - settled).max(0).min(self.tail.length()):])
+  blocks
+}
+
+///|
+/// Turns what was read into the document. The nesting is bounded, so recursion is too.
+fn Blocks::build(self : Blocks, node : Node) -> Block {
+  let src = self.src
+  let inlines = (range : Range, growing : Bool) => {
+    let text = slice(src, range.start, range.end)
+    // The row was split at its bars, so an escaped bar is one also in code.
+    let text = if text.contains("\\|") {
+      text.replace_all(old="\\|", new="|")
+    } else {
+      text
+    }
+    read_inlines(text, self.definitions, growing~)
+  }
+  match node.kind {
+    Root | Quote => Quote(node.children.map(child => self.build(child)))
+    Paragraph => Paragraph(self.text_of(node))
+    Heading(level) => Heading(level, self.text_of(node))
+    Rule => Rule
+    Fenced(_, _, _, info) => {
+      let info = unescape(info.trim().to_owned())
+      let mut end = 0
+      while end < info.length() && !is_space(at(info, end)) {
+        end += 1
+      }
+      Code({ language: slice(info, 0, end), code: node_code(node, false), })
+    }
+    Indented => Code({ language: "", code: node_code(node, true), })
+    Table(align, header) => {
+      let columns = align.length()
+      let last = node.lines.length() - 1
+      Table({
+        align,
+        header: split_row(src, header, columns).map(cell => {
+          inlines(cell, node.growing && last < 0)
+        }),
+        rows: node.lines.mapi((i, line) => {
+          let cells = split_row(src, line, columns)
+          cells.mapi((k, cell) => {
+            inlines(cell, node.growing && i == last && k == cells.length() - 1)
+          })
+        }),
+      })
+    }
+    List(marker) =>
+      List({
+        start: marker.start,
+        tight: !node.loose,
+        items: node.children.map(item => self.build_item(item)),
+      })
+    Item(_) => Quote([])
+  }
+}
+
+///|
+fn Blocks::build_item(self : Blocks, item : Node) -> ListItem {
+  let mut checked = None
+  if item.children is [{ kind: Paragraph, lines, .. }, ..] {
+    let { start, end, } = lines[0]
+    let c = at(self.src, start + 1)
+    if end - start > 4 &&
+      at(self.src, start) == '[' &&
+      (c == ' ' || c == 'x' || c == 'X') &&
+      at(self.src, start + 2) == ']' &&
+      is_blank(at(self.src, start + 3)) {
+      checked = Some(c != ' ')
+      let mut from = start + 4
+      while from < end && is_blank(at(self.src, from)) {
+        from += 1
+      }
+      lines[0] = { start: from, end, }
+    }
+  }
+  { checked, blocks: item.children.map(child => self.build(child)), }
+}
+
+///|
+fn Blocks::text_of(self : Blocks, node : Node) -> Array[Inline] {
+  let text = join_lines(self.src, node.lines)
+  let mut end = text.length()
+  while end > 0 && is_blank(at(text, end - 1)) {
+    end -= 1
+  }
+  read_inlines(slice(text, 0, end), self.definitions, growing=node.growing)
+}
+
+///|
+/// The lines of code without the last line break, and without blank lines around it when nothing
+/// but its indent says that it is code.
+fn node_code(node : Node, trim : Bool) -> String {
+  let code = node.code.to_string()
+  let mut end = code.length()
+  if trim {
+    let mut p = end
+    while p > 0 {
+      p -= 1
+      if at(code, p) == '\n' {
+        end = p
+      } else if !is_blank(at(code, p)) {
+        break
+      }
+    }
+  } else if end > 0 {
+    end -= 1
+  }
+  slice(code, 0, end)
+}

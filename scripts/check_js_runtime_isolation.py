@@ -33,6 +33,7 @@ ROOTS = (
     "apps/web_workbench",
     SDK,
     f"{SDK}/vector",
+    f"{SDK}/markdown",
     f"{SDK}/engine",
     f"{SDK}/host",
     f"{SDK}/host/dialog_codec",

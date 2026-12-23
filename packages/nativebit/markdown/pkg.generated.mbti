@@ -1,0 +1,105 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/markdown"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn parse(String) -> Document
+
+pub fn plain_text(Array[Inline]) -> String
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Align {
+  Natural
+  Left
+  Center
+  Right
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Block {
+  Paragraph(Array[Inline])
+  Heading(Int32, Array[Inline])
+  Quote(Array[Block])
+  List(List)
+  Code(CodeBlock)
+  Table(Table)
+  Rule
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CodeBlock {
+  language : String
+  code : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Document {
+  blocks : Array[Block]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Image {
+  url : String
+  title : String
+  alt : String
+  link : Link?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Inline {
+  Text(Span)
+  Image(Image)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Link {
+  url : String
+  title : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct List {
+  start : Int32?
+  tight : Bool
+  items : Array[ListItem]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ListItem {
+  checked : Bool?
+  blocks : Array[Block]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Span {
+  text : String
+  strong : Bool
+  emphasis : Bool
+  strikethrough : Bool
+  code : Bool
+  link : Link?
+}
+pub fn Span::new(String, strong? : Bool, emphasis? : Bool, strikethrough? : Bool, code? : Bool, link? : Link) -> Self
+
+type Stream
+pub fn Stream::blocks(Self, start? : Int32) -> Array[Block]
+pub fn Stream::kept(Self) -> Int32
+pub fn Stream::new() -> Self
+pub fn Stream::update(Self, String, growing? : Bool) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Table {
+  align : Array[Align]
+  header : Array[Array[Inline]]
+  rows : Array[Array[Array[Inline]]]
+}
+
+// Type aliases
+
+// Traits

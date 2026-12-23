@@ -290,7 +290,9 @@ int32_t decode(Job &job, uint32_t index, uint32_t max_side, Picture &out) {
     hr = factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand,
                                           decoder.GetAddressOf());
     // WebP is the one format whose codec Windows may lack; for the others this is a bad file.
-    if (hr == WINCODEC_ERR_COMPONENTNOTFOUND && job.file[0] == 'R') {
+    // Windows Server registers a WebP decoder that fails to start without the store extension.
+    if ((hr == WINCODEC_ERR_COMPONENTNOTFOUND || hr == WINCODEC_ERR_COMPONENTINITIALIZEFAILURE) &&
+        job.file[0] == 'R') {
       return NB_IMAGE_UNSUPPORTED;
     }
   }

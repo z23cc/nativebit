@@ -516,7 +516,11 @@ fn shape_deterministic(
       }
       dots = dots_at((end - 1).max(start))
       while end > start &&
-            ((bounded && w + dots > req.max_w_pt) || text[end - 1] is ' ') {
+            (
+              (bounded && w + dots > req.max_w_pt) ||
+              text[end - 1] is ' ' ||
+              (end < len && text[end] is ('\u{0300}'..<='\u{036F}'))
+            ) {
         let prev = prev_code_point(text, end)
         w -= adv[prev]
         end = prev

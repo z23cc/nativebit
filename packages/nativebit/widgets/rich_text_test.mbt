@@ -109,3 +109,104 @@ test "a link that the line limit hides takes no focus" {
   f.press(@engine.vk_return) |> ignore
   assert_eq(pressed, ["docs"])
 }
+
+///|
+test "a wrapped link has one hit box per stretch and one keyboard stop" {
+  let pressed = []
+  let (f, node) = rich_fx(60.0, pressed)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  f.frame_with(shaper)
+  let links = f.scene().children_ids(node.id())
+  assert_eq(links.length(), 3)
+  let docs = links[1]
+  let extra = f.scene().children_ids(docs)
+  assert_eq(extra.length(), 1)
+  assert_eq(
+    [docs, extra[0]].map(id => f.scene().abs_rect(id).unwrap()),
+    f.driver.text_range_rects(node, 4, 13),
+  )
+  ignore(f.press(@engine.vk_tab))
+  assert_eq(f.focused(), docs)
+  ignore(f.press(@engine.vk_return))
+  ignore(f.press(@engine.vk_space))
+  assert_eq(pressed, ["docs", "docs"])
+  ignore(f.press(@engine.vk_tab))
+  assert_eq(f.focused(), links[2])
+}
+
+///|
+test "reactive runs add, move and remove a link with its action" {
+  let f = layered_fx(w=120.0)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let pressed = []
+  let phase = f.scope.signal(0)
+  let node = f.ui.rich_text(
+    f.scope,
+    f.root,
+    () => {
+      match phase.get() {
+        1 =>
+          [
+            @widgets.RichRun::new("abc", on_press=() => pressed.push("abc")),
+            @widgets.RichRun::new("def"),
+          ]
+        2 =>
+          [
+            @widgets.RichRun::new("abc"),
+            @widgets.RichRun::new("def", on_press=() => pressed.push("def")),
+          ]
+        _ => [@widgets.RichRun::new("abcdef")]
+      }
+    },
+    size=10.0,
+    color=p => p.text_primary,
+  )
+  f.frame_with(shaper)
+  let base = f.driver.live_action_count()
+  let (x1, y1) = center(f.driver.text_range_rects(node, 0, 3)[0])
+  let (x2, y2) = center(f.driver.text_range_rects(node, 3, 6)[0])
+  phase.set(1)
+  f.frame_with(shaper)
+  assert_eq(f.driver.live_action_count(), base + 1)
+  let children = f.scene().children_ids(node.id())
+  assert_eq(children.length(), 2)
+  let link = children[1]
+  assert_eq(
+    f.scene().abs_rect(link),
+    Some(f.driver.text_range_rects(node, 0, 3)[0]),
+  )
+  f.click_at(x1, y1)
+  assert_eq(pressed, ["abc"])
+  phase.set(2)
+  f.frame_with(shaper)
+  assert_eq(
+    f.scene().abs_rect(link),
+    Some(f.driver.text_range_rects(node, 3, 6)[0]),
+  )
+  f.click_at(x1, y1)
+  f.click_at(x2, y2)
+  assert_eq(pressed, ["abc", "def"])
+  phase.set(0)
+  f.frame_with(shaper)
+  assert_false(f.scene().is_valid(link))
+  assert_eq(f.scene().children_ids(node.id()).length(), 1)
+  assert_eq(f.driver.live_action_count(), base)
+  assert_eq(f.driver.accepted_action_count(), base)
+  f.click_at(x2, y2)
+  assert_eq(pressed, ["abc", "def"])
+}
+
+///|
+test "AX omits the clipped link button but keeps the entire paragraph" {
+  let (f, _) = rich_fx(
+    96.0,
+    [],
+    format=@engine.TextFormat::new(max_lines=1, ellipsis=true),
+  )
+  f.frame_with(@engine.DeterministicMetricsShaper::new())
+  let ax = ax_view(f.driver.encode_ax_packet_v5(1U).unwrap())
+  assert_eq(ax.filter(r => r.role == 2U).map(r => r.label), ["docs page"])
+  assert_eq(ax.filter(r => r.role == 5U).map(r => r.label + r.value), [
+    "see docs page or help.",
+  ])
+}

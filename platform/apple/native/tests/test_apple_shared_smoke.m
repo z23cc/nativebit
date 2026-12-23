@@ -232,6 +232,17 @@ static void test_line_spans_bidi(int64_t appH) {
   CHECK(nb_host_shape_line_spans(appH, sid, 1, 0, 5, spans, 4) == -1);
   nb_host_release_shape(appH, sid);
   CHECK(nb_host_shape_line_spans(appH, sid, 0, 0, 5, spans, 4) == -1);
+
+  // In the system font a final yeh starts with its dots, right of the edge of its run.
+  const uint16_t words[] = {'a', ' ', 0x0639U, 0x0631U, 0x0628U, 0x064AU, ' ', 0x0641U, 0x064AU,
+                            ' ', 'b'};
+  const uint32_t plain[] = {0U, 0U};
+  sid = nb_host_shape_styled(appH, words, 11, 16.0f, -1.0f, plain, 2, 0U, meta, size2);
+  CHECK(nb_host_shape_line_spans(appH, sid, 0, 2, 9, spans, 4) == 1);
+  float right = spans[1];
+  CHECK(nb_host_shape_line_spans(appH, sid, 0, 9, 11, spans, 4) == 1);
+  CHECK(fabsf(spans[0] - right) < 0.1f);
+  nb_host_release_shape(appH, sid);
 }
 
 static void test_recolor_shares_lines(int64_t appH) {

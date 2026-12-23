@@ -297,6 +297,11 @@ function testCodeShapeColors() {
     assert.deepEqual([...shaper.get(digits).lines[0].pieces].sort((a, b) => a.x - b.x)
       .map(({ text }) => text), ["ab ", "1.5", "אב ", " cd"]);
 
+    // A link in the default font has a color and no face of its own.
+    const link = shape_styled("ab אב cd", 10, 0, 1, packedStyle(0, 0, [[0, 2, 0, 1, span]]), 0);
+    assert.deepEqual(shaper.get(link).lines[0].pieces.map(({ text }) => text),
+      ["ab ", "אב", " cd"]);
+
     // Recoloring shares the lines, and only those of an equal font epoch.
     const next = shape_styled("ab👩‍💻cd", 10, 30, 1, packedColors([1, 8, tint]), moved);
     assert.notEqual(next, moved);

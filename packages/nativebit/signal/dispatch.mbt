@@ -279,6 +279,7 @@ pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
     self.has_live_root() &&
     (
       self.frame_work_ready() ||
+      (self.watch is Some(w) && !self.halted && w.timers_ready()) ||
       self.reveal_due() ||
       self.graph.pending_effects() > 0 ||
       self.staged_actions_rev != self.live_actions_rev ||
@@ -821,6 +822,9 @@ fn SceneDriver::apply_pointer(
   }
   if self.trace is Some(t) {
     (t.pointer)(phase, button, x, y)
+  }
+  if self.watch is Some(w) {
+    w.pointer(x, y, phase)
   }
   if phase is Down {
     self.presses = self.presses + 1U

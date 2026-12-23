@@ -63,6 +63,9 @@ pub fn SceneDriver::set_occluded(self : SceneDriver, occluded : Bool) -> Unit {
   }
   self.occluded = occluded
   if occluded {
+    if self.watch is Some(w) {
+      w.suspend()
+    }
     self.retire_in_flight() |> ignore
   }
 }
@@ -82,10 +85,19 @@ pub fn SceneDriver::work_wait_ms(
   now_ms : UInt64,
   current : Int32,
 ) -> Int32 {
-  guard self.has_live_root() &&
-    self.frame_work is Some(work) &&
-    work.deadline() is Some(deadline) else {
-    return current
+  guard self.has_live_root() else { return current }
+  let work = match self.frame_work {
+    Some(work) => work.deadline()
+    None => None
+  }
+  let timer = match self.watch {
+    Some(w) if !self.paused() => w.deadline()
+    _ => None
+  }
+  let deadline = match (work, timer) {
+    (Some(a), Some(b)) => a.min(b)
+    (Some(at), None) | (None, Some(at)) => at
+    (None, None) => return current
   }
   let delay = if deadline > now_ms { deadline - now_ms } else { 0UL }
   let bounded = delay.min(2_147_483_647UL).to_int()

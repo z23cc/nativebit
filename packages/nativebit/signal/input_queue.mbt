@@ -95,6 +95,7 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
   guard self.layers is Some(_) ||
     reveals ||
     self.drag_hook is Some(_) ||
+    self.watch is Some(_) ||
     self.context_hook is Some(_) else {
     return true
   }
@@ -117,6 +118,9 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
     let moved = reveals && self.apply_reveals()
     // Step 3.3 (rule F3): a pointer session whose node this round made unfit for input ends.
     let dropped = self.check_pointer()
+    if self.watch is Some(w) {
+      w.sync_state() |> ignore
+    }
     if !more && !moved && !dropped && self.graph.pending_effects() == 0 {
       ready = true
       break

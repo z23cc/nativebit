@@ -129,6 +129,9 @@ pub fn SceneDriver::push_window_focus(
 fn SceneDriver::apply_window_focus(self : SceneDriver, focused : Bool) -> Unit {
   guard focused != self.window_focused else { return }
   self.window_focused = focused
+  if self.watch is Some(w) {
+    self.invoke_app(() => w.window_focus(focused))
+  }
   if !focused &&
     self.fields.get(self.ime_owner) is Some(Plain(b, key)) &&
     b.is_composing() {

@@ -421,13 +421,18 @@ pub fn SceneDriver::staged_packet_len(Self) -> Int32
 pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
 pub fn SceneDriver::take_clipboard_writes(Self) -> Array[String]
 pub fn SceneDriver::take_context_menu_request(Self) -> ContextMenuRequest?
+pub fn SceneDriver::timer(Self, Scope, () -> Unit) -> Timer
 pub fn SceneDriver::tooltip(Self, Scope, UInt64, UInt64, (Scope, NodeHandle) -> Unit, placement? : @engine.Placement, gap_pt? : Float) -> Bool
 pub fn SceneDriver::track_drag_bounds(Self, NodeHandle) -> () -> @nativebit.Rect?
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal[Int32]) -> Unit
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
 pub fn SceneDriver::viewport(Self) -> (Float, Float)
+pub fn SceneDriver::watch_focus(Self, NodeHandle) -> () -> Bool
+pub fn SceneDriver::watch_hover(Self, NodeHandle) -> () -> Bool
+pub fn SceneDriver::watch_layout(Self, NodeHandle) -> () -> @engine.LayoutRect
 pub fn SceneDriver::watch_viewport(Self) -> (Float, Float)
+pub fn SceneDriver::window_active(Self) -> Bool
 pub fn SceneDriver::window_id(Self) -> UInt32
 pub fn SceneDriver::window_serial(Self) -> UInt64
 pub fn SceneDriver::work_wait_ms(Self, UInt64, Int32) -> Int32
@@ -507,6 +512,13 @@ pub fn TextBuffer::set_text(Self, String, dirty? : Bool) -> Bool
 pub fn TextBuffer::state(Self) -> @engine.TextEditState
 pub fn TextBuffer::text(Self) -> String
 pub fn TextBuffer::unmark(Self) -> Bool
+
+type Timer
+pub fn Timer::is_pending(Self) -> Bool
+pub fn Timer::pause(Self) -> Unit
+pub fn Timer::resume(Self) -> Unit
+pub fn Timer::start(Self, Int32) -> Unit
+pub fn Timer::stop(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub struct TraceEvent {

@@ -211,6 +211,9 @@ struct SceneDriver {
   mut staged_ext : StagedExtPacket?
   /// The attached input trace, if any (`trace.mbt`).
   mut trace : TraceHook?
+  /// Timers and the hover, focus and layout readers (`watch.mbt`).
+  mut watch : &WatchHooks?
+  mut watch_ctl : WatchCtl?
 }
 
 ///|
@@ -308,6 +311,8 @@ pub fn SceneDriver::new(
     ext: None,
     staged_ext: None,
     trace: None,
+    watch: None,
+    watch_ctl: None,
   }
 }
 
@@ -686,6 +691,10 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     self.graph.flush() |> ignore
     return Unchanged
   }
+  if self.watch is Some(w) && !self.halted {
+    w.run_timers()
+    guard self.has_live_root() else { return NoRoot }
+  }
   self.tick_inertia()
   self.effect_runs_in_frame = self.graph.flush()
   self.commit_layers_in_frame()
@@ -709,6 +718,13 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     let mut converged = false
     if points.after_layout(self, shaper) {
       converged = true
+    }
+    if self.watch is Some(w) {
+      for _ in 0..<3 {
+        guard w.sync_layout() else { break }
+        self.flush_and_layout(shaper)
+        converged = true
+      }
     }
     for list in self.lists {
       if list.converge() > 0 {
@@ -959,6 +975,9 @@ fn[X : FramePoints] SceneDriver::settle_submit(
     self.refused_hits = halt
     self.phase = Idle
     self.graph.write_gate_closed = false
+    if res is Accepted && self.watch is Some(w) {
+      w.refresh()
+    }
     if replay {
       self.replay_held_input()
     }

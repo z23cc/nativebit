@@ -1,0 +1,220 @@
+///|
+fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let ui = d.ui
+  let days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+  let visits : Array[Double] = [42, 68, 57, 89, 72, 96, 84]
+  let orders : Array[Double] = [18, 24, 21, 35, 31, 28, 37]
+  let dark = () => ui.palette.get().bg_surface.g() < 128
+  let visitors : @charts.Value = i => Some(visits[i])
+  let sales : @charts.Value = i => Some(orders[i])
+  let day = (x : Double) => days[x.to_int()]
+  let integer = (x : Double) => x.to_int().to_string()
+  let readout = (i : Int32) => days[i] + " · " + integer(visits[i]) + " visits"
+  let show = sc.signal(true)
+  d.section(
+    sc,
+    page,
+    "Visits this week",
+    "Move over the chart or use the arrow keys. Escape clears the value.",
+    body => {
+      @charts.chart(
+        ui,
+        sc,
+        body,
+        () => {
+          let blue = _ => @charts.categorical(0, dark=dark())
+          let marks = [
+            @charts.grid(),
+            @charts.mark(Area, visitors, curve=Natural, color=blue),
+            @charts.mark(Line, visitors, curve=Natural, color=blue, width=2.5),
+          ]
+          if show.get() {
+            marks.push(
+              @charts.mark(
+                Line,
+                sales,
+                color=_ => @charts.categorical(2, dark=dark()),
+                width=2,
+              ),
+            )
+          }
+          @charts.plot(7, marks, format_x=day, format_y=integer, tooltip=i => {
+            if show.get() {
+              readout(i) + " · " + integer(orders[i]) + " orders"
+            } else {
+              readout(i)
+            }
+          })
+        },
+        alt="Visits peaked Saturday at 96",
+        key=3021UL,
+        height=192,
+      )
+      |> ignore
+      let row = d.line(sc, body)
+      @charts.legend(ui, sc, row, 3022UL, "Visits", () => {
+        @charts.categorical(0, dark=dark())
+      })
+      |> ignore
+      @charts.legend(
+        ui,
+        sc,
+        row,
+        3023UL,
+        "Orders",
+        () => @charts.categorical(2, dark=dark()),
+        visible=() => show.get(),
+        toggle=v => show.set(v),
+      )
+      |> ignore
+    },
+  )
+  d.section(sc, page, "Order mix", "Stacked bars · online and in store", body => {
+    @charts.chart(
+      ui,
+      sc,
+      body,
+      () => {
+        @charts.plot(
+          7,
+          [
+            @charts.grid(),
+            @charts.mark(Bar, sales, stack="sales"),
+            @charts.mark(Bar, i => Some(visits[i] - orders[i]), stack="sales"),
+          ],
+          x=@charts.band(max_width=48),
+          format_x=day,
+          format_y=integer,
+          tooltip=readout,
+        )
+      },
+      alt="Daily orders by channel",
+      height=148,
+    )
+    |> ignore
+  })
+  d.section(
+    sc,
+    page,
+    "Activity",
+    "Heatmap · darker blues in light mode mean more activity.",
+    body => {
+      let hours = ["8 am", "10 am", "Noon", "2 pm", "4 pm", "6 pm", "8 pm"]
+      let intensity = (i : Int32) => {
+        ((i * 17 + i / 7 * 13) % 23).to_double() / 22
+      }
+      @charts.chart(
+        ui,
+        sc,
+        body,
+        () => {
+          @charts.heatmap(
+            49,
+            days,
+            hours,
+            i => Some((i % 7).to_double()),
+            i => Some((i / 7).to_double()),
+            i => Some(intensity(i)),
+            dark=dark(),
+          ).describe(i => {
+            days[i % 7] +
+            " " +
+            hours[i / 7] +
+            " · " +
+            integer(intensity(i) * 100) +
+            "%"
+          })
+        },
+        alt="Activity by day and hour",
+        height=174,
+      )
+      |> ignore
+    },
+  )
+  d.section(
+    sc,
+    page,
+    "Share and reach",
+    "Donut and radar · visits by weekday",
+    body => {
+      let row = ui.surface(sc, body, layout={
+        ..@engine.LayoutStyle::default(),
+        direction: Row,
+        gap: 12,
+      })
+      for
+        p in [
+          @charts.pie_chart(7, visitors, hole=0.58),
+          @charts.radar_chart(7, visitors, maximum=100),
+        ] {
+        let box = ui.surface(sc, row, layout={
+          ..@engine.LayoutStyle::default().with_w(Pt(0)),
+          flex_grow: 1,
+        })
+        @charts.chart(
+          ui,
+          sc,
+          box,
+          () => p.describe(readout),
+          alt="Weekly visits, highest Saturday",
+          height=164,
+        )
+        |> ignore
+      }
+    },
+  )
+  d.section(
+    sc,
+    page,
+    "Traffic sources",
+    "Sankey · search and referrals to sign-ups and purchases",
+    body => {
+      let names = ["Search", "Referral", "Website", "Sign-up", "Purchase"]
+      @charts.chart(
+        ui,
+        sc,
+        body,
+        () => {
+          @charts.sankey(5, [
+            { source: 0, target: 2, value: 65, },
+            { source: 1, target: 2, value: 35, },
+            { source: 2, target: 3, value: 57, },
+            { source: 2, target: 4, value: 43, },
+          ]).describe(i => names[i])
+        },
+        alt="Search contributes 65% of visits",
+        height=126,
+      )
+      |> ignore
+    },
+  )
+  d.section(
+    sc,
+    page,
+    "Sales by region",
+    "Treemap · each tile represents a market",
+    body => {
+      let names = ["North", "West", "Central", "East", "South"]
+      let values : Array[Double] = [34, 17, 13, 28, 8]
+      @charts.chart(
+        ui,
+        sc,
+        body,
+        () => {
+          @charts.treemap(7, i => if i < 5 { Some(values[i]) } else { None }, parent=i => {
+            if i >= 5 {
+              None
+            } else if i < 3 {
+              Some(5)
+            } else {
+              Some(6)
+            }
+          }).describe(i => names[i] + " · " + integer(values[i]) + "%")
+        },
+        alt="Sales by region, North leads at 34%",
+        height=116,
+      )
+      |> ignore
+    },
+  )
+}

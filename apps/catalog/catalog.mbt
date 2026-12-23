@@ -61,6 +61,7 @@ fn pages() -> Array[Page] {
     },
     { id: 106UL, slug: "data", title: "Data", build: data_page, },
     { id: 303UL, slug: "color", title: "Color", build: color_page, },
+    { id: 302UL, slug: "charts", title: "Charts", build: charts_page, },
   ]
 }
 
@@ -99,7 +100,8 @@ pub fn Catalog::load(
     ) => d.mount_layered_root_in(owner, key, layout~)),
   )
   let all = pages()
-  let start = match all.iter().find_first(p => p.slug == page) {
+  let start = match
+    all.iter().find_first(p => p.slug == page || p.id.to_string() == page) {
     Some(p) => p.id
     None => all[0].id
   }

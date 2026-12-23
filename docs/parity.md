@@ -114,11 +114,11 @@
 | 组件 | 状态 | 说明 |
 |---|---|---|
 | Progress | 有 | `progress`，含不确定状态 |
-| Plot、Charts | P35 | 依赖 P34 的路径 |
+| Plot、Charts | 有 | [图表](charts.md)支持组合图形、双轴、键盘、提示和受控图例，见目录第 302 页 |
 | Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF，按需解码、按预算缓存。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md) |
-| Canvas | 有 | `Ui::canvas`，应用按设备像素自绘，读到的信号变化时重画 |
-| SVG、Path | 部分 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，配合 `Ui::canvas` 显示，见[矢量绘制](vector.md)。现成的 SVG 控件在 P35 |
-| Gradient、Pattern | 部分 | `vector` 包支持线性、径向、锥形渐变和位图图案，方块的背景填充仍只有纯色 |
+| Canvas | 有 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 用点，数据变化时重画 |
+| SVG、Path | 部分 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，配合 `Ui::canvas` 显示，见[矢量绘制](vector.md)。`graphics.svg` 跟随主题和布局 |
+| Gradient、Pattern | 部分 | `vector` 包支持线性、径向、锥形渐变和位图图案，`graphics.gradient_box` 可在子节点后绘制背景，普通方块仍只有纯色 |
 | Rotation | 部分 | `vector` 画布内可旋转，节点变换仍只有平移和缩放 |
 | Zoom pan、Media viewer | P36 | 依赖图片 |
 | Timeline、Node graph | P36 | 依赖路径 |

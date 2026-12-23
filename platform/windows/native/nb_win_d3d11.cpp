@@ -1,5 +1,6 @@
 #include "nb_win_render_internal.h"
 #include "nb_win_damage.h"
+#include "../../common/nb_pixels.h"
 
 #include <d3d11_1.h>
 
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <string>
 
 namespace {
@@ -1658,7 +1660,9 @@ int32_t write_surface(NbWinAppContext *app, uint32_t id, uint32_t gen, uint32_t 
       return 0;
     }
     auto &slot = ring->slots[static_cast<size_t>(lease)];
-    const bool written = write_slot(context, slot.target);
+    const Target *shown =
+        ring->published < 0 ? nullptr : &ring->slots[static_cast<size_t>(ring->published)].target;
+    const bool written = write_slot(context, slot.target, shown);
     ring->leased = -1;
     if (!written) {
       return 0;
@@ -1685,7 +1689,7 @@ int32_t nb_host_surface_upload_bgra8(int64_t app_handle, uint32_t id, uint32_t g
   }
   return write_surface(
       app_from(app_handle), id, gen, NB_SURFACE_STORAGE_SHARED,
-      [&](ID3D11DeviceContext *ctx, const Target &target) {
+      [&](ID3D11DeviceContext *ctx, const Target &target, const Target *) {
         if (target.width != static_cast<uint32_t>(w) || target.height != static_cast<uint32_t>(h)) {
           return false;
         }
@@ -1694,10 +1698,47 @@ int32_t nb_host_surface_upload_bgra8(int64_t app_handle, uint32_t id, uint32_t g
       });
 }
 
+int32_t nb_host_surface_upload_pixels(int64_t app_handle, uint32_t id, uint32_t gen,
+                                      const uint8_t *data, int32_t len, int32_t offset,
+                                      int32_t stride, int32_t x, int32_t y, int32_t w, int32_t h) {
+  const NbPixelRect rect{x, y, w, h};
+  if (!data) {
+    return 0;
+  }
+  return write_surface(
+      app_from(app_handle), id, gen, NB_SURFACE_STORAGE_SHARED,
+      [&](ID3D11DeviceContext *ctx, const Target &target, const Target *shown) {
+        if (!nb_pixel_rows_fit(rect, static_cast<int32_t>(target.width),
+                               static_cast<int32_t>(target.height), len, offset, stride)) {
+          return false;
+        }
+        const size_t row = static_cast<size_t>(w) * 4U;
+        const std::unique_ptr<uint8_t[]> rows(
+            new (std::nothrow) uint8_t[row * static_cast<size_t>(h)]);
+        if (!rows) {
+          return false;
+        }
+        for (int32_t i = 0; i < h; ++i) {
+          nb_unpremultiply_row(rows.get() + static_cast<size_t>(i) * row,
+                               data + offset + int64_t{i} * stride, w);
+        }
+        if (shown) {
+          ctx->CopyResource(target.texture.Get(), shown->texture.Get());
+        } else {
+          clear_color(ctx, target.rtv.Get(), 0);
+        }
+        const D3D11_BOX box{static_cast<UINT>(x),     static_cast<UINT>(y),     0,
+                            static_cast<UINT>(x + w), static_cast<UINT>(y + h), 1};
+        ctx->UpdateSubresource(target.texture.Get(), 0, &box, rows.get(), static_cast<UINT>(row),
+                               0);
+        return true;
+      });
+}
+
 int32_t nb_host_surface_gpu_fill_rgba(int64_t app_handle, uint32_t id, uint32_t gen,
                                       uint32_t rgba) {
   return write_surface(app_from(app_handle), id, gen, NB_SURFACE_STORAGE_PRIVATE,
-                       [rgba](ID3D11DeviceContext *ctx, const Target &target) {
+                       [rgba](ID3D11DeviceContext *ctx, const Target &target, const Target *) {
                          clear_color(ctx, target.rtv.Get(), rgba);
                          return true;
                        });

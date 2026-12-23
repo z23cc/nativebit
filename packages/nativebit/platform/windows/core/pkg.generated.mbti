@@ -153,12 +153,13 @@ pub fn WinSurfacePort::create(Self, Int32, Int32, storage? : SurfaceStorageMode)
 pub fn WinSurfacePort::debug_state(Self, @engine.SurfaceRef) -> (Int32, Int32, Int32, Int32, Int32, Int32)?
 pub fn WinSurfacePort::gpu_fill_rgba(Self, @engine.SurfaceRef, @nativebit.Color) -> Bool
 pub fn WinSurfacePort::is_alive(Self, @engine.SurfaceRef) -> Bool
-pub fn WinSurfacePort::new(AppContext) -> Self
+pub fn WinSurfacePort::new(AppContext, scale? : () -> Float) -> Self
 pub fn WinSurfacePort::release(Self, @engine.SurfaceRef) -> Unit
 pub fn WinSurfacePort::resize(Self, @engine.SurfaceRef, Int32, Int32) -> Bool
 pub fn WinSurfacePort::revision(Self, @engine.SurfaceRef) -> UInt64
 pub fn WinSurfacePort::size_px(Self, @engine.SurfaceRef) -> (Int32, Int32)?
 pub fn WinSurfacePort::upload_bgra8(Self, @engine.SurfaceRef, FixedArray[Byte], Int32, Int32, Int32) -> Bool
+pub impl @engine.PixelPort for WinSurfacePort
 pub impl @engine.SurfacePort for WinSurfacePort
 
 type WinTextShaper

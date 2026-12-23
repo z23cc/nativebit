@@ -272,6 +272,7 @@ pub fn run_signal(
     .bind_window(win.window_id(), dialogs=SignalDialogPort::{ ctx, win, }) else {
     raise @signal_host.DriverInUse
   }
+  host.driver().set_surface_host(Some(signal_surface_host(ctx, win)))
   win.show()
   let port = SignalWinWindow::new(win)
   let sig = match read_metrics(win) {

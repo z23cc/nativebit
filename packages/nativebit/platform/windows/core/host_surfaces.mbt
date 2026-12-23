@@ -61,6 +61,22 @@ extern "C" fn nb_host_surface_upload_bgra8(
 ) -> Int32 = "nb_host_surface_upload_bgra8"
 
 ///|
+#borrow(bytes)
+extern "C" fn nb_host_surface_upload_pixels(
+  app_handle : Int64,
+  surface_id : UInt32,
+  surface_gen : UInt32,
+  bytes : FixedArray[Byte],
+  byte_len : Int32,
+  offset : Int32,
+  stride : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Int32 = "nb_host_surface_upload_pixels"
+
+///|
 extern "C" fn nb_host_surface_gpu_fill_rgba(
   app_handle : Int64,
   surface_id : UInt32,
@@ -99,15 +115,22 @@ fn SurfaceStorageMode::to_wire(self : SurfaceStorageMode) -> UInt32 {
 /// a stale native pointer.
 struct WinSurfacePort {
   app : AppContext
+  scale : () -> Float
   ref_buf : FixedArray[UInt32]
   wh_buf : FixedArray[Int32]
   stats_buf : FixedArray[Int32]
 }
 
 ///|
-pub fn WinSurfacePort::new(app : AppContext) -> WinSurfacePort {
+/// `scale` answers `PixelPort::device_scale`: the device pixels per point of the window the
+/// surfaces are drawn for, 1 without it.
+pub fn WinSurfacePort::new(
+  app : AppContext,
+  scale? : () -> Float,
+) -> WinSurfacePort {
   {
     app,
+    scale: scale.unwrap_or(() => 1.0),
     ref_buf: FixedArray::make(2, 0U),
     wh_buf: FixedArray::make(2, 0),
     stats_buf: FixedArray::make(6, 0),
@@ -288,4 +311,69 @@ pub impl @engine.SurfacePort for WinSurfacePort with fn revision(self, ref_) {
 ///|
 pub impl @engine.SurfacePort for WinSurfacePort with fn release(self, ref_) {
   self.release(ref_)
+}
+
+///|
+/// `D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION`.
+let surface_max_side : Int32 = 16384
+
+///|
+/// Surfaces made and written here hold straight alpha: show them with `straight_alpha: true`.
+pub impl @engine.PixelPort for WinSurfacePort with fn create(self, w, h) {
+  let s = WinSurfacePort::create(self, w, h)
+  if s.is_valid() {
+    Some(s)
+  } else {
+    None
+  }
+}
+
+///|
+pub impl @engine.PixelPort for WinSurfacePort with fn resize(self, ref_, w, h) {
+  WinSurfacePort::resize(self, ref_, w, h)
+}
+
+///|
+pub impl @engine.PixelPort for WinSurfacePort with fn upload(
+  self,
+  ref_,
+  rect,
+  bytes,
+  offset~,
+  stride~,
+) {
+  self.app.handle != 0L &&
+  ref_.is_valid() &&
+  nb_host_surface_upload_pixels(
+    self.app.handle,
+    ref_.id,
+    ref_.gen,
+    bytes,
+    bytes.length(),
+    offset,
+    stride,
+    rect.x,
+    rect.y,
+    rect.w,
+    rect.h,
+  ) !=
+  0
+}
+
+///|
+pub impl @engine.PixelPort for WinSurfacePort with fn max_size(_) {
+  surface_max_side
+}
+
+///|
+pub impl @engine.PixelPort for WinSurfacePort with fn device_scale(self) {
+  (self.scale)()
+}
+
+///|
+/// The host's generation moves when the device is lost, before a new one is there; this one
+/// moves again when it is.
+pub impl @engine.PixelPort for WinSurfacePort with fn device_gen(self) {
+  (self.app.device_gen() << 1) |
+  (if self.app.d3d11_available() { 1U } else { 0U })
 }

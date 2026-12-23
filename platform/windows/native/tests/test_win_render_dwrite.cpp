@@ -275,6 +275,31 @@ void test_surface(int64_t app, int64_t target, uint32_t (&ref)[2]) {
   CHECK(nb_host_surface_debug_state(app, ref[0], ref[1], after) == 1 && after[0] != before[0]);
 }
 
+void test_upload_pixels(int64_t app, int64_t target) {
+  uint32_t ref[2]{};
+  CHECK(nb_host_surface_create(app, 2, 1, NB_SURFACE_STORAGE_SHARED, ref) == 1);
+  const auto bytes = base_packet(0, {draw_quads(0)}, {quad(16, 16, 17, 16, 0)});
+  const NbSidecarEntry draw{0, NB_EXT_SURFACE_QUAD, {ref[0], ref[1], 65535, 0x100}};
+  const auto extra = sidecar(NB_CAP_OFFSCREEN_SURFACE, 0, {draw});
+  const auto upload = [&](const std::array<uint8_t, 4> &bgra, int32_t x) {
+    return nb_host_surface_upload_pixels(app, ref[0], ref[1], bgra.data(), 4, 0, 4, x, 0, 1, 1);
+  };
+  // The first write of a surface leaves the pixels it does not cover transparent.
+  CHECK(upload({255, 0, 0, 255}, 1) == 1);
+  CHECK(submit(target, bytes, extra) == NB_SUBMIT_ACCEPTED);
+  pixel(target, 17, 24, 0);
+  pixel(target, 32, 24, rgba(0, 0, 255));
+  // Half-covered red comes back as red at half alpha, and the other pixel keeps its color.
+  CHECK(upload({0, 0, 128, 128}, 0) == 1);
+  CHECK(submit(target, bytes, extra) == NB_SUBMIT_ACCEPTED);
+  pixel(target, 17, 24, rgba(188, 0, 0, 128));
+  pixel(target, 32, 24, rgba(0, 0, 255));
+  const auto revision = nb_host_surface_revision(app, ref[0], ref[1]);
+  CHECK(upload({0, 0, 0, 0}, 2) == 0 && upload({0, 0, 0, 0}, -1) == 0);
+  CHECK(nb_host_surface_revision(app, ref[0], ref[1]) == revision);
+  nb_host_surface_destroy(app, ref[0], ref[1]);
+}
+
 template <size_t N>
 uint32_t shape(int64_t app, const uint16_t (&text)[N], float size, uint32_t &lines) {
   uint32_t meta[4]{};
@@ -541,6 +566,7 @@ int main() {
   test_icon(app, target);
   uint32_t surface[2]{};
   test_surface(app, target, surface);
+  test_upload_pixels(app, target);
   test_dwrite(app, target);
   test_logical_window(app);
   test_recover(app, target, surface);

@@ -6,6 +6,7 @@
 // PR CI test hooks cleanly on top of `platform/common/nb_host_core.h`.
 
 #include "../../common/nb_host_core.h"
+#include "../../common/nb_image.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -52,6 +53,20 @@ int32_t nb_host_surface_upload_bgra8(
     int32_t src_w_px,
     int32_t src_h_px,
     int32_t src_bytes_per_row);
+// Premultiplied, sRGB-encoded BGRA8 rows into `x, y, w, h` of a shared surface, the first at byte
+// `offset`; the rest keeps its pixels. The surface then holds straight alpha: draw it with p3 bit 8.
+int32_t nb_host_surface_upload_pixels(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    const uint8_t *bytes,
+    int32_t byte_len,
+    int32_t offset,
+    int32_t stride,
+    int32_t x,
+    int32_t y,
+    int32_t w,
+    int32_t h);
 int32_t nb_host_surface_gpu_fill_rgba(
     int64_t app_handle,
     uint32_t surface_id,

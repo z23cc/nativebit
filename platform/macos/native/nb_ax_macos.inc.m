@@ -1,4 +1,4 @@
-// Phase 3 P3.5: On-demand NSAccessibility bridge, 72B NBAX v1..v5 strict validator,
+// Phase 3 P3.5: On-demand NSAccessibility bridge, 72B NBAX v1..v6 strict validator,
 // immutable host value store, 30s hysteresis, and zero-reentrancy ledger actions.
 // Included by `nb_window_macos.m` (compiled with -fobjc-arc -Wall -Wextra -Werror -O2).
 
@@ -325,23 +325,53 @@ static NSAccessibilityRole nb_ax_role_from_wire(uint32_t role) {
     case NB_AX_ROLE_MODAL_DIALOG: return NSAccessibilityGroupRole;
     // An error message is the text that rejects a control's value, as web engines expose it.
     case NB_AX_ROLE_ERROR_MESSAGE: return NSAccessibilityStaticTextRole;
+    // The v6 roles follow WebKit's mapping of the ARIA role each one is named after.
+    case NB_AX_ROLE_LINK: return NSAccessibilityLinkRole;
+    case NB_AX_ROLE_TOGGLE_BUTTON: return NSAccessibilityCheckBoxRole; // + AXToggle
+    case NB_AX_ROLE_DISCLOSURE: return NSAccessibilityButtonRole; // + AXExpanded
+    case NB_AX_ROLE_SLIDER: return NSAccessibilitySliderRole;
+    case NB_AX_ROLE_PROGRESS_BAR: return NSAccessibilityProgressIndicatorRole;
+    case NB_AX_ROLE_SEPARATOR: return NSAccessibilitySplitterRole; // + AXContentSeparator
+    case NB_AX_ROLE_TOOLBAR: return NSAccessibilityToolbarRole;
+    case NB_AX_ROLE_MENU_BAR: return NSAccessibilityMenuBarRole;
+    case NB_AX_ROLE_IMAGE: return NSAccessibilityImageRole;
+    // NSAccessibilityHeadingRole needs macOS 26; the string is what web engines always used.
+    case NB_AX_ROLE_HEADING: return @"AXHeading";
+    case NB_AX_ROLE_TREE: return NSAccessibilityOutlineRole;
+    case NB_AX_ROLE_TREE_ITEM: return NSAccessibilityRowRole; // + AXOutlineRow
     default: return NSAccessibilityGroupRole;
   }
 }
 
 static BOOL nb_ax_role_is_checkable(uint32_t role) {
   return role == NB_AX_ROLE_CHECK_BOX || role == NB_AX_ROLE_RADIO_BUTTON ||
-         role == NB_AX_ROLE_SWITCH;
+         role == NB_AX_ROLE_SWITCH || role == NB_AX_ROLE_TOGGLE_BUTTON;
+}
+
+// Roles whose row_index is a position in basis points, reported as 0..100.
+static BOOL nb_ax_role_is_range(uint32_t role) {
+  return role == NB_AX_ROLE_SLIDER || role == NB_AX_ROLE_PROGRESS_BAR;
+}
+
+// Roles with AXExpanded. A TreeItem discloses rows instead.
+static BOOL nb_ax_role_has_expanded(uint32_t role) {
+  return role == NB_AX_ROLE_COMBO_BOX || role == NB_AX_ROLE_DISCLOSURE;
+}
+
+// Containers that report their current items (nbReportedItems).
+static BOOL nb_ax_role_reports_items(uint32_t role) {
+  return role == NB_AX_ROLE_TAB_LIST || role == NB_AX_ROLE_LIST_BOX || role == NB_AX_ROLE_TREE;
 }
 
 static BOOL nb_ax_role_has_relation(uint32_t role) {
   return role == NB_AX_ROLE_TAB_PANEL || role == NB_AX_ROLE_LIST_BOX;
 }
 
-// Roles whose row_index names a related node rather than a position.
-static BOOL nb_ax_role_row_is_link(uint32_t role) {
-  return nb_ax_role_has_relation(role) || role == NB_AX_ROLE_TOOLTIP ||
-         role == NB_AX_ROLE_ERROR_MESSAGE;
+// Roles whose row_index is a row position. Elsewhere it names a related node or, from v6 on, is a
+// level or a position in basis points.
+static BOOL nb_ax_role_row_is_position(uint32_t role) {
+  return !nb_ax_role_has_relation(role) && role != NB_AX_ROLE_TOOLTIP &&
+         role != NB_AX_ROLE_ERROR_MESSAGE && role < NB_AX_ROLE_LINK;
 }
 
 static void nb_ax_add_unique(NSMutableArray *list, id obj) {
@@ -380,6 +410,9 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 - (NSAccessibilityRole)accessibilityRole {
   if (self.invalidated) return NSAccessibilityUnknownRole;
   [self nbTouchQueried];
+  if (self.axRole == NB_AX_ROLE_PROGRESS_BAR && self.rowIndex < 0) {
+    return NSAccessibilityBusyIndicatorRole;
+  }
   return nb_ax_role_from_wire(self.axRole);
 }
 
@@ -404,6 +437,16 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (self.axRole == NB_AX_ROLE_STATUS) {
     return @"AXApplicationStatus";
   }
+  if (self.axRole == NB_AX_ROLE_TOGGLE_BUTTON) {
+    return NSAccessibilityToggleSubrole;
+  }
+  if (self.axRole == NB_AX_ROLE_SEPARATOR) {
+    // WebKit's subrole for role=separator: a line between contents, not a splitter to drag.
+    return @"AXContentSeparator";
+  }
+  if (self.axRole == NB_AX_ROLE_TREE_ITEM) {
+    return NSAccessibilityOutlineRowSubrole;
+  }
   return nil;
 }
 
@@ -422,6 +465,12 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   }
   if (self.axRole == NB_AX_ROLE_ERROR_MESSAGE) {
     return @"error message";
+  }
+  if (self.axRole == NB_AX_ROLE_SEPARATOR) {
+    return @"separator";
+  }
+  if (self.axRole == NB_AX_ROLE_HEADING) {
+    return @"heading";
   }
   return NSAccessibilityRoleDescription([self accessibilityRole], [self accessibilitySubrole]);
 }
@@ -451,8 +500,12 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 - (NSInteger)accessibilityIndex {
-  // TabPanel, ListBox and Tooltip reuse row_index as a relationship index, not a position.
-  if (self.invalidated || self.rowIndex < 0 || nb_ax_role_row_is_link(self.axRole)) {
+  if (!self.invalidated && self.axRole == NB_AX_ROLE_TREE_ITEM) {
+    [self nbTouchQueried];
+    NSArray<NbAxElement *> *rows = [[self nbOutline] nbOutlineRows];
+    return (rows != nil) ? (NSInteger)[rows indexOfObjectIdenticalTo:self] : NSNotFound;
+  }
+  if (self.invalidated || self.rowIndex < 0 || !nb_ax_role_row_is_position(self.axRole)) {
     return NSNotFound;
   }
   [self nbTouchQueried];
@@ -491,10 +544,41 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   return out;
 }
 
-// The items a container reports: TabList AXValue (its selected tab) and ListBox
-// AXSelectedChildren. The active option leads while it exists so VoiceOver follows it with focus
-// left on the ComboBox; otherwise the committed selection is reported. Publishing compares this
-// before and after commit, so accessors and notifications cannot disagree.
+// The Tree a TreeItem belongs to, through any groups between them.
+- (NbAxElement *)nbOutline {
+  id up = self.axParent;
+  while ([up isKindOfClass:[NbAxElement class]]) {
+    if (((NbAxElement *)up).axRole == NB_AX_ROLE_TREE) {
+      return up;
+    }
+    up = ((NbAxElement *)up).axParent;
+  }
+  return nil;
+}
+
+- (void)nbCollectRowsInto:(NSMutableArray<NbAxElement *> *)out {
+  for (NbAxElement *ch in self.axChildren) {
+    if (ch.axRole == NB_AX_ROLE_TREE_ITEM) {
+      [out addObject:ch];
+    }
+    if (ch.axRole != NB_AX_ROLE_TREE) {
+      [ch nbCollectRowsInto:out];
+    }
+  }
+}
+
+// The rows of a Tree in packet order. Which row discloses which follows from their levels, so an
+// app may publish them flat or nested.
+- (NSArray<NbAxElement *> *)nbOutlineRows {
+  NSMutableArray<NbAxElement *> *rows = [NSMutableArray array];
+  [self nbCollectRowsInto:rows];
+  return rows;
+}
+
+// The items a container reports: TabList AXValue (its selected tab), ListBox AXSelectedChildren
+// and Tree AXSelectedRows. The active option leads while it exists so VoiceOver follows it with
+// focus left on the ComboBox or the Tree; otherwise the committed selection is reported.
+// Publishing compares this before and after commit, so accessors and notifications cannot disagree.
 - (NSArray<NbAxElement *> *)nbReportedItems {
   if (self.axRole == NB_AX_ROLE_TAB_LIST) {
     NbAxElement *tab = [self nbChildrenWithRole:NB_AX_ROLE_TAB flag:NB_AX_NODE_FLAG_SELECTED].firstObject;
@@ -507,6 +591,18 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
       return @[active];
     }
     return [self nbChildrenWithRole:NB_AX_ROLE_LIST_OPTION flag:NB_AX_NODE_FLAG_SELECTED];
+  }
+  if (self.axRole == NB_AX_ROLE_TREE) {
+    NSMutableArray<NbAxElement *> *selected = [NSMutableArray array];
+    for (NbAxElement *row in [self nbOutlineRows]) {
+      if ((row.axFlags & NB_AX_NODE_FLAG_ACTIVE) != 0U) {
+        return @[row];
+      }
+      if ((row.axFlags & NB_AX_NODE_FLAG_SELECTED) != 0U) {
+        [selected addObject:row];
+      }
+    }
+    return selected;
   }
   return @[];
 }
@@ -533,6 +629,33 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
     [self nbTouchQueried];
     return [self nbReportedItems].firstObject;
   }
+  if (!self.invalidated && nb_ax_role_is_range(self.axRole)) {
+    // The packet's value string is AXValueDescription here.
+    [self nbTouchQueried];
+    return (self.rowIndex >= 0) ? @((double)self.rowIndex / 100.0) : nil;
+  }
+  if (!self.invalidated && self.axRole == NB_AX_ROLE_HEADING) {
+    // AXHeading's value is its level, as WebKit reports it.
+    [self nbTouchQueried];
+    return @(self.rowIndex);
+  }
+  return [self nbCurrentCommittedString];
+}
+
+- (id)accessibilityMinValue {
+  if (self.invalidated || !nb_ax_role_is_range(self.axRole)) return nil;
+  [self nbTouchQueried];
+  return @(0.0);
+}
+
+- (id)accessibilityMaxValue {
+  if (self.invalidated || !nb_ax_role_is_range(self.axRole)) return nil;
+  [self nbTouchQueried];
+  return @(100.0);
+}
+
+- (NSString *)accessibilityValueDescription {
+  if (self.invalidated || !nb_ax_role_is_range(self.axRole)) return nil;
   return [self nbCurrentCommittedString];
 }
 
@@ -541,14 +664,43 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
   uint32_t role = self.axRole;
   if (selector == @selector(isAccessibilityExpanded)) {
-    return role == NB_AX_ROLE_COMBO_BOX;
+    return nb_ax_role_has_expanded(role);
   }
-  if (selector == @selector(setAccessibilityExpanded:) ||
-      selector == @selector(accessibilityPerformShowMenu)) {
-    return [self nbCanRequestExpanded];
+  if (selector == @selector(setAccessibilityExpanded:)) {
+    return nb_ax_role_has_expanded(role) && [self nbCanRequestExpanded];
+  }
+  if (selector == @selector(accessibilityPerformShowMenu)) {
+    return role == NB_AX_ROLE_COMBO_BOX && [self nbCanRequestExpanded];
   }
   if (selector == @selector(isAccessibilitySelected)) {
-    return role == NB_AX_ROLE_LIST_OPTION;
+    return role == NB_AX_ROLE_LIST_OPTION || role == NB_AX_ROLE_TREE_ITEM;
+  }
+  if (selector == @selector(accessibilityMinValue) ||
+      selector == @selector(accessibilityMaxValue) ||
+      selector == @selector(accessibilityValueDescription)) {
+    return nb_ax_role_is_range(role);
+  }
+  if (selector == @selector(accessibilityPerformIncrement) ||
+      selector == @selector(accessibilityPerformDecrement)) {
+    return [self nbCanStep];
+  }
+  if (selector == @selector(accessibilityRows) ||
+      selector == @selector(accessibilityVisibleRows) ||
+      selector == @selector(accessibilitySelectedRows)) {
+    return role == NB_AX_ROLE_TREE;
+  }
+  if (selector == @selector(isAccessibilityDisclosed) ||
+      selector == @selector(accessibilityDisclosureLevel) ||
+      selector == @selector(accessibilityDisclosedRows) ||
+      selector == @selector(accessibilityDisclosedByRow)) {
+    return role == NB_AX_ROLE_TREE_ITEM;
+  }
+  if (selector == @selector(setAccessibilityDisclosed:)) {
+    return role == NB_AX_ROLE_TREE_ITEM && [self nbCanRequestExpanded];
+  }
+  // No v6 role is settable. A slider moves by steps.
+  if (selector == @selector(setAccessibilityValue:) && role >= NB_AX_ROLE_LINK) {
+    return NO;
   }
   if (selector == @selector(accessibilitySelectedChildren)) {
     return role == NB_AX_ROLE_LIST_BOX;
@@ -630,15 +782,86 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 - (BOOL)isAccessibilityExpanded {
-  if (self.invalidated || self.axRole != NB_AX_ROLE_COMBO_BOX) return NO;
+  if (self.invalidated || !nb_ax_role_has_expanded(self.axRole)) return NO;
   [self nbTouchQueried];
   return (self.axFlags & NB_AX_NODE_FLAG_EXPANDED) != 0U;
 }
 
 - (BOOL)isAccessibilitySelected {
-  if (self.invalidated || self.axRole != NB_AX_ROLE_LIST_OPTION) return NO;
+  if (self.invalidated ||
+      (self.axRole != NB_AX_ROLE_LIST_OPTION && self.axRole != NB_AX_ROLE_TREE_ITEM)) {
+    return NO;
+  }
   [self nbTouchQueried];
   return (self.axFlags & NB_AX_NODE_FLAG_SELECTED) != 0U;
+}
+
+- (NSArray *)accessibilityRows {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_TREE) return @[];
+  [self nbTouchQueried];
+  return [self nbOutlineRows];
+}
+
+- (NSArray *)accessibilityVisibleRows {
+  return [self accessibilityRows];
+}
+
+- (NSArray *)accessibilitySelectedRows {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_TREE) return @[];
+  [self nbTouchQueried];
+  return [self nbReportedItems];
+}
+
+- (BOOL)isAccessibilityDisclosed {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_TREE_ITEM) return NO;
+  [self nbTouchQueried];
+  return (self.axFlags & NB_AX_NODE_FLAG_EXPANDED) != 0U;
+}
+
+// 0-based on macOS; WebKit converts from the 1-based aria-level the same way.
+- (NSInteger)accessibilityDisclosureLevel {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_TREE_ITEM) return 0;
+  [self nbTouchQueried];
+  return (NSInteger)self.rowIndex - 1;
+}
+
+// The nearest row above with a lower level.
+- (id)accessibilityDisclosedByRow {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_TREE_ITEM) return nil;
+  [self nbTouchQueried];
+  NbAxElement *above = nil;
+  for (NbAxElement *row in [[self nbOutline] nbOutlineRows]) {
+    if (row == self) {
+      return above;
+    }
+    if (row.rowIndex < self.rowIndex) {
+      above = row;
+    }
+  }
+  return nil;
+}
+
+// The rows directly under this one: those whose accessibilityDisclosedByRow it is.
+- (id)accessibilityDisclosedRows {
+  if (self.invalidated || self.axRole != NB_AX_ROLE_TREE_ITEM) return @[];
+  [self nbTouchQueried];
+  NSMutableArray<NbAxElement *> *disclosed = [NSMutableArray array];
+  BOOL below = NO;
+  int32_t lowest = INT32_MAX;
+  for (NbAxElement *row in [[self nbOutline] nbOutlineRows]) {
+    if (row == self) {
+      below = YES;
+    } else if (below) {
+      if (row.rowIndex <= self.rowIndex) {
+        break;
+      }
+      if (row.rowIndex <= lowest) {
+        lowest = row.rowIndex;
+        [disclosed addObject:row];
+      }
+    }
+  }
+  return disclosed;
 }
 
 - (NSArray *)accessibilitySelectedChildren {
@@ -738,9 +961,7 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 // so a request against a stale snapshot cannot toggle the popup the wrong way.
 // Shared by the selector gate and the actions, so a request is advertised exactly when it runs.
 - (BOOL)nbCanRequestExpanded {
-  uint32_t needed = NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_PRESS;
-  return !self.invalidated && self.axRole == NB_AX_ROLE_COMBO_BOX &&
-         (self.axFlags & needed) == needed;
+  return !self.invalidated && nb_ax_allows_expand(self.axRole, self.axFlags);
 }
 
 - (BOOL)nbRequestExpanded:(BOOL)expanded {
@@ -757,12 +978,41 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 - (void)setAccessibilityExpanded:(BOOL)expanded {
-  (void)[self nbRequestExpanded:expanded];
+  if (nb_ax_role_has_expanded(self.axRole)) {
+    (void)[self nbRequestExpanded:expanded];
+  }
+}
+
+- (void)setAccessibilityDisclosed:(BOOL)disclosed {
+  if (self.axRole == NB_AX_ROLE_TREE_ITEM) {
+    (void)[self nbRequestExpanded:disclosed];
+  }
 }
 
 // NSPopUpButton's AXShowMenu opens its menu.
 - (BOOL)accessibilityPerformShowMenu {
-  return [self nbRequestExpanded:YES];
+  return self.axRole == NB_AX_ROLE_COMBO_BOX && [self nbRequestExpanded:YES];
+}
+
+- (BOOL)nbCanStep {
+  return !self.invalidated && nb_ax_allows_step(self.axRole, self.axFlags);
+}
+
+- (BOOL)nbStep:(uint32_t)kind {
+  NbWindowContext *ctx = self.winCtx;
+  if (self.invalidated || ctx == nil) {
+    return NO;
+  }
+  nb_ax_mark_queried(ctx);
+  return [self nbCanStep] && nb_ax_enqueue_action(ctx, kind, self.packedId, nil);
+}
+
+- (BOOL)accessibilityPerformIncrement {
+  return [self nbStep:NB_AX_ACTION_INCREMENT];
+}
+
+- (BOOL)accessibilityPerformDecrement {
+  return [self nbStep:NB_AX_ACTION_DECREMENT];
 }
 
 - (void)setAccessibilityFocused:(BOOL)focused {
@@ -1216,8 +1466,7 @@ int32_t nb_host_window_publish_ax_snapshot(
       if (!el.invalidated && (el.axFlags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
         prevFocusedPk = el.packedId;
       }
-      if (!el.invalidated &&
-          (el.axRole == NB_AX_ROLE_TAB_LIST || el.axRole == NB_AX_ROLE_LIST_BOX)) {
+      if (!el.invalidated && nb_ax_role_reports_items(el.axRole)) {
         oldReportedIds[k] = [el nbReportedItemIds];
       }
       if ([el.axParent isKindOfClass:[NbAxElement class]]) {
@@ -1244,6 +1493,7 @@ int32_t nb_host_window_publish_ax_snapshot(
     NSMutableArray<NbAxElement *> *valueChangedEls = [NSMutableArray array];
     NSMutableArray<NbAxElement *> *selectionChangedEls = [NSMutableArray array];
     NSMutableArray<NbAxElement *> *expandedChangedEls = [NSMutableArray array];
+    NSMutableArray<NbAxElement *> *disclosedChangedEls = [NSMutableArray array];
     NSMutableArray<NbAxElement *> *selectedChildrenChangedEls = [NSMutableArray array];
     NSMutableArray<NbAxElement *> *invalidChangedEls = [NSMutableArray array];
     uint64_t nextFocusedPk = 0ULL;
@@ -1280,12 +1530,26 @@ int32_t nb_host_window_publish_ax_snapshot(
         BOOL checkedChanged =
             ((flipped & NB_AX_NODE_FLAG_CHECKED) != 0U && nb_ax_role_is_checkable(rec.role)) ||
             ((flipped & NB_AX_NODE_FLAG_SELECTED) != 0U && rec.role == NB_AX_ROLE_TAB);
-        if (checkedChanged || (oldV == nil && newV != nil) || (oldV != nil && newV == nil) ||
+        BOOL rowChanged = el.rowIndex != rec.row_index;
+        BOOL numberChanged =
+            rowChanged && (nb_ax_role_is_range(rec.role) || rec.role == NB_AX_ROLE_HEADING);
+        // A progress bar changes role when its position becomes known or unknown, and a tree its
+        // shape with a row's level or whether the row can expand.
+        if ((rec.role == NB_AX_ROLE_PROGRESS_BAR && (el.rowIndex < 0) != (rec.row_index < 0)) ||
+            (rec.role == NB_AX_ROLE_TREE_ITEM &&
+             (rowChanged || (flipped & NB_AX_NODE_FLAG_EXPANDABLE) != 0U))) {
+          structureChanged = YES;
+        }
+        if (checkedChanged || numberChanged || (oldV == nil && newV != nil) || (oldV != nil && newV == nil) ||
             (oldV != nil && newV != nil && ![oldV isEqualToString:newV])) {
           [valueChangedEls addObject:el];
         }
-        if ((flipped & NB_AX_NODE_FLAG_EXPANDED) != 0U && rec.role == NB_AX_ROLE_COMBO_BOX) {
-          [expandedChangedEls addObject:el];
+        if ((flipped & NB_AX_NODE_FLAG_EXPANDED) != 0U) {
+          if (nb_ax_role_has_expanded(rec.role)) {
+            [expandedChangedEls addObject:el];
+          } else if (rec.role == NB_AX_ROLE_TREE_ITEM) {
+            [disclosedChangedEls addObject:el];
+          }
         }
         if ((flipped & NB_AX_NODE_FLAG_INVALID) != 0U) {
           [invalidChangedEls addObject:el];
@@ -1401,16 +1665,16 @@ int32_t nb_host_window_publish_ax_snapshot(
     }
 
     // Containers notify when the items they report change, however that happened: a state flip,
-    // an item replaced under a new id, or a removed active option. A new TabList is covered by
-    // LayoutChanged like other new elements; a new ListBox is a popup opening, so it announces
-    // its current item.
+    // an item replaced under a new id, or a removed active option. A new TabList or Tree is
+    // covered by LayoutChanged like other new elements; a new ListBox is a popup opening, so it
+    // announces its current item.
     for (NbAxElement *el in flatEls) {
-      if (el.axRole != NB_AX_ROLE_TAB_LIST && el.axRole != NB_AX_ROLE_LIST_BOX) {
+      if (!nb_ax_role_reports_items(el.axRole)) {
         continue;
       }
       NSArray<NSNumber *> *before = oldReportedIds[@(el.packedId)];
       if (before == nil) {
-        if (el.axRole == NB_AX_ROLE_TAB_LIST) {
+        if (el.axRole != NB_AX_ROLE_LIST_BOX) {
           continue;
         }
         before = @[];
@@ -1474,8 +1738,17 @@ int32_t nb_host_window_publish_ax_snapshot(
       nb_ax_post_or_defer_notification(
           ctx, el, (__bridge NSAccessibilityNotificationName)kAXExpandedChangedNotification);
     }
+    for (NbAxElement *el in disclosedChangedEls) {
+      nb_ax_post_or_defer_notification(
+          ctx, el, (el.axFlags & NB_AX_NODE_FLAG_EXPANDED) != 0U
+                       ? NSAccessibilityRowExpandedNotification
+                       : NSAccessibilityRowCollapsedNotification);
+    }
     for (NbAxElement *el in selectedChildrenChangedEls) {
-      nb_ax_post_or_defer_notification(ctx, el, NSAccessibilitySelectedChildrenChangedNotification);
+      nb_ax_post_or_defer_notification(
+          ctx, el, el.axRole == NB_AX_ROLE_TREE
+                       ? NSAccessibilitySelectedRowsChangedNotification
+                       : NSAccessibilitySelectedChildrenChangedNotification);
     }
     for (NbAxElement *el in invalidChangedEls) {
       // AppKit has no public name either; HIServices AXWebConstants.h defines it for custom engines.

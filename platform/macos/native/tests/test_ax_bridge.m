@@ -1,4 +1,4 @@
-// Standalone macOS NSAccessibility & NBAX v1..v5 bridge regression suite.
+// Standalone macOS NSAccessibility & NBAX v1..v6 bridge regression suite.
 // Compiled with `-fobjc-arc -Wall -Wextra -Werror -O2` and executed in CI.
 
 #import <Cocoa/Cocoa.h>
@@ -656,7 +656,7 @@ int main(void) {
           {3U, NB_AX_ROLE_LIST_OPTION, NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_FOCUSABLE, 1U},
           {3U, NB_AX_ROLE_TAB, NB_AX_NODE_FLAG_CHECKED, 1U},
           {3U, NB_AX_ROLE_TAB_LIST, 0x800U, 1U},
-          {6U, 0U, 0U, 0U},
+          {7U, 0U, 0U, 0U},
           {0U, 0U, 0U, 0U},
       };
       NSArray *publishedRoots = [view accessibilityChildren];
@@ -1114,12 +1114,13 @@ int main(void) {
     nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V4, axSerial++, NULL, 0U, nil, 0);
     assert([view accessibilityChildren].count == 0U);
 
-    // 28. Shell capabilities advertise NBAX v2 through v5 with the v1 protocol handshake.
+    // 28. Shell capabilities advertise NBAX v2 through v6 with the v1 protocol handshake.
     assert(NB_SHELLCAP_NBAX_V3 == 4096U);
     assert(NB_SHELLCAP_NBAX_V4 == 8192U);
     assert(NB_SHELLCAP_NBAX_V5 == 16384U);
-    uint32_t axCaps =
-        NB_SHELLCAP_NBAX_V2 | NB_SHELLCAP_NBAX_V3 | NB_SHELLCAP_NBAX_V4 | NB_SHELLCAP_NBAX_V5;
+    assert(NB_SHELLCAP_NBAX_V6 == 32768U);
+    uint32_t axCaps = NB_SHELLCAP_NBAX_V2 | NB_SHELLCAP_NBAX_V3 | NB_SHELLCAP_NBAX_V4 |
+                      NB_SHELLCAP_NBAX_V5 | NB_SHELLCAP_NBAX_V6;
     assert((nb_host_shell_caps(appH) & axCaps) == axCaps);
     uint32_t versions[6] = {0};
     assert(nb_host_protocol_versions(versions) == 1);
@@ -1513,7 +1514,7 @@ int main(void) {
       nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
           NB_AX_VERSION_V5, axSerial, -1, axSerial, bad, ERROR_RECORD_COUNT, errorPool));
       nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
-          6U, axSerial, -1, axSerial, records, ERROR_RECORD_COUNT, errorPool));
+          7U, axSerial, -1, axSerial, records, ERROR_RECORD_COUNT, errorPool));
 
       // Isolate the v5-only bit and role from the rest of the v5 packet.
       for (uint16_t version = NB_AX_VERSION_V3; version <= NB_AX_VERSION_V4; version++) {
@@ -1646,7 +1647,234 @@ int main(void) {
       assert(error.invalidated && error.axRelTarget == nil);
     }
 
-    // 40. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
+    {
+      enum { LINK, TOGGLE, DISCLOSURE, SLIDER, PROGRESS, SEPARATOR, TOOLBAR, MENU_BAR, IMAGE,
+             HEADING, TREE, GROUP, SRC, MAIN, LIB, DOCS, V6_RECORD_COUNT };
+      const uint32_t control = enabled | NB_AX_NODE_FLAG_PRESS | NB_AX_NODE_FLAG_FOCUSABLE;
+      const uint32_t open = NB_AX_NODE_FLAG_EXPANDABLE | NB_AX_NODE_FLAG_EXPANDED;
+      const struct {
+        uint32_t role, flags;
+        int32_t parent, row;
+        __unsafe_unretained NSString *label;
+      } specs[V6_RECORD_COUNT] = {
+          [LINK] = {NB_AX_ROLE_LINK, control, -1, -1, @"Docs"},
+          [TOGGLE] = {NB_AX_ROLE_TOGGLE_BUTTON, control | NB_AX_NODE_FLAG_CHECKED, -1, -1, @"Bold"},
+          [DISCLOSURE] = {NB_AX_ROLE_DISCLOSURE, control, -1, -1, @"Details"},
+          [SLIDER] = {NB_AX_ROLE_SLIDER, enabled | NB_AX_NODE_FLAG_FOCUSABLE, -1, 3050, @"Volume"},
+          [PROGRESS] = {NB_AX_ROLE_PROGRESS_BAR, enabled, -1, 4200, @"Upload"},
+          [SEPARATOR] = {NB_AX_ROLE_SEPARATOR, enabled, -1, -1, @""},
+          [TOOLBAR] = {NB_AX_ROLE_TOOLBAR, enabled, -1, -1, @"Format"},
+          [MENU_BAR] = {NB_AX_ROLE_MENU_BAR, enabled, -1, -1, @"Main menu"},
+          [IMAGE] = {NB_AX_ROLE_IMAGE, enabled, -1, -1, @"Logo"},
+          [HEADING] = {NB_AX_ROLE_HEADING, enabled, -1, 2, @"Title"},
+          [TREE] = {NB_AX_ROLE_TREE, enabled | NB_AX_NODE_FLAG_FOCUSABLE, -1, -1, @"Files"},
+          // Rows below a group still belong to the tree.
+          [GROUP] = {1U, enabled, TREE, -1, @""},
+          [SRC] = {NB_AX_ROLE_TREE_ITEM, control | open, GROUP, 1, @"src"},
+          [MAIN] = {NB_AX_ROLE_TREE_ITEM, control | NB_AX_NODE_FLAG_SELECTED, GROUP, 2, @"main"},
+          [LIB] = {NB_AX_ROLE_TREE_ITEM, control, GROUP, 2, @"lib"},
+          [DOCS] = {NB_AX_ROLE_TREE_ITEM, control | NB_AX_NODE_FLAG_EXPANDABLE, GROUP, 1, @"docs"},
+      };
+      NSMutableData *v6Pool = [NSMutableData data];
+      NbAxNodeRecord records[V6_RECORD_COUNT];
+      for (uint32_t i = 0U; i < V6_RECORD_COUNT; i++) {
+        records[i] = nb_test_make_rec(1501ULL + i, specs[i].parent, specs[i].role, 0, 10.0f * i, 80, 10, specs[i].flags);
+        records[i].row_index = specs[i].row;
+        records[i].label_off = nb_test_pool_append_str(v6Pool, specs[i].label, &records[i].label_cu);
+      }
+      NSString *const values[] = {@"Volume 3 of 10", @"42%"};
+      for (uint32_t i = SLIDER; i <= PROGRESS; i++) {
+        records[i].flags |= NB_AX_VALUE_MODE_INLINE << 4;
+        records[i].value_off = nb_test_pool_append_str(v6Pool, values[i - SLIDER], &records[i].value_cu);
+        records[i].value_total_cu = records[i].value_cu;
+      }
+
+      // 40. v6 roles need a v6 packet, a legal flag set and a row_index in range.
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V6, axSerial++, records, V6_RECORD_COUNT, v6Pool, 1);
+      NbAxElement *els[V6_RECORD_COUNT];
+      for (uint32_t i = 0U; i < V6_RECORD_COUNT; i++) {
+        els[i] = ctx.axElementsById[@(records[i].packed_id)];
+        assert(els[i] != nil && els[i].axRole == records[i].role);
+      }
+      nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
+          NB_AX_VERSION_V5, axSerial, -1, axSerial, records, V6_RECORD_COUNT, v6Pool));
+      const struct {
+        uint32_t index, flags;
+        int32_t row;
+      } malformed[] = {
+          {LINK, NB_AX_NODE_FLAG_CHECKED, -1},   {SLIDER, NB_AX_NODE_FLAG_PRESS, 0},
+          {SLIDER, 0U, -1},                      {SLIDER, 0U, NB_AX_RANGE_MAX + 1},
+          {PROGRESS, NB_AX_NODE_FLAG_FOCUSABLE, 0}, {HEADING, 0U, 0},
+          {TREE, NB_AX_NODE_FLAG_PRESS, -1},     {LIB, NB_AX_NODE_FLAG_EXPANDED, 2},
+          {LIB, NB_AX_NODE_FLAG_INVALID, 2},     {TOOLBAR, 0U, 3},
+      };
+      for (size_t i = 0; i < sizeof(malformed) / sizeof(malformed[0]); i++) {
+        NbAxNodeRecord bad[V6_RECORD_COUNT];
+        memcpy(bad, records, sizeof(bad));
+        bad[malformed[i].index].flags |= malformed[i].flags;
+        bad[malformed[i].index].row_index = malformed[i].row;
+        nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
+            NB_AX_VERSION_V6, axSerial, -1, axSerial, bad, V6_RECORD_COUNT, v6Pool));
+      }
+
+      // 41. Roles, values and advertised attributes.
+      const struct {
+        __unsafe_unretained NSString *role, *subrole;
+      } expected[] = {
+          [LINK] = {NSAccessibilityLinkRole, nil},
+          [TOGGLE] = {NSAccessibilityCheckBoxRole, NSAccessibilityToggleSubrole},
+          [DISCLOSURE] = {NSAccessibilityButtonRole, nil},
+          [SLIDER] = {NSAccessibilitySliderRole, nil},
+          [PROGRESS] = {NSAccessibilityProgressIndicatorRole, nil},
+          [SEPARATOR] = {NSAccessibilitySplitterRole, @"AXContentSeparator"},
+          [TOOLBAR] = {NSAccessibilityToolbarRole, nil},
+          [MENU_BAR] = {NSAccessibilityMenuBarRole, nil},
+          [IMAGE] = {NSAccessibilityImageRole, nil},
+          [HEADING] = {@"AXHeading", nil},
+          [TREE] = {NSAccessibilityOutlineRole, nil},
+          [GROUP] = {NSAccessibilityGroupRole, nil},
+          [SRC] = {NSAccessibilityRowRole, NSAccessibilityOutlineRowSubrole},
+          [MAIN] = {NSAccessibilityRowRole, NSAccessibilityOutlineRowSubrole},
+          [LIB] = {NSAccessibilityRowRole, NSAccessibilityOutlineRowSubrole},
+          [DOCS] = {NSAccessibilityRowRole, NSAccessibilityOutlineRowSubrole},
+      };
+      for (uint32_t i = 0U; i < V6_RECORD_COUNT; i++) {
+        NbAxElement *el = els[i];
+        NSString *subrole = [el accessibilitySubrole];
+        assert([[el accessibilityRole] isEqualToString:expected[i].role]);
+        assert(subrole == expected[i].subrole || [subrole isEqualToString:expected[i].subrole]);
+        assert([[el accessibilityLabel] isEqualToString:specs[i].label]);
+        assert([el accessibilityRoleDescription].length > 0U);
+        BOOL range = i == SLIDER || i == PROGRESS;
+        BOOL item = i >= SRC;
+        assert([el isAccessibilitySelectorAllowed:@selector(accessibilityMinValue)] == range);
+        assert([el isAccessibilitySelectorAllowed:@selector(accessibilityMaxValue)] == range);
+        assert([el isAccessibilitySelectorAllowed:@selector(accessibilityValueDescription)] == range);
+        assert([el isAccessibilitySelectorAllowed:@selector(accessibilityPerformIncrement)] == (i == SLIDER));
+        assert([el isAccessibilitySelectorAllowed:@selector(accessibilityPerformDecrement)] == (i == SLIDER));
+        assert([el isAccessibilitySelectorAllowed:@selector(isAccessibilityExpanded)] == (i == DISCLOSURE));
+        assert([el isAccessibilitySelectorAllowed:@selector(setAccessibilityExpanded:)] == (i == DISCLOSURE));
+        assert(![el isAccessibilitySelectorAllowed:@selector(accessibilityPerformShowMenu)]);
+        assert([el isAccessibilitySelectorAllowed:@selector(accessibilityRows)] == (i == TREE));
+        assert([el isAccessibilitySelectorAllowed:@selector(accessibilityVisibleRows)] == (i == TREE));
+        assert([el isAccessibilitySelectorAllowed:@selector(accessibilitySelectedRows)] == (i == TREE));
+        assert([el isAccessibilitySelectorAllowed:@selector(isAccessibilitySelected)] == item);
+        assert([el isAccessibilitySelectorAllowed:@selector(isAccessibilityDisclosed)] == item);
+        assert([el isAccessibilitySelectorAllowed:@selector(accessibilityDisclosureLevel)] == item);
+        assert([el isAccessibilitySelectorAllowed:@selector(accessibilityDisclosedRows)] == item);
+        assert([el isAccessibilitySelectorAllowed:@selector(accessibilityDisclosedByRow)] == item);
+        assert([el isAccessibilitySelectorAllowed:@selector(setAccessibilityDisclosed:)] ==
+               (i == SRC || i == DOCS));
+        if (i != GROUP) {
+          assert(![el isAccessibilitySelectorAllowed:@selector(setAccessibilityValue:)]);
+        }
+        // A level or position is no row number.
+        assert([el accessibilityIndex] == (item ? (NSInteger)(i - SRC) : NSNotFound));
+      }
+      assert([[els[SEPARATOR] accessibilityRoleDescription] isEqualToString:@"separator"]);
+      assert([[els[HEADING] accessibilityRoleDescription] isEqualToString:@"heading"]);
+      assert([[els[TOGGLE] accessibilityValue] isEqual:@1]);
+      assert(![els[DISCLOSURE] isAccessibilityExpanded]);
+      assert([[els[SLIDER] accessibilityValue] isEqual:@30.5]);
+      assert([[els[SLIDER] accessibilityMinValue] isEqual:@0] && [[els[SLIDER] accessibilityMaxValue] isEqual:@100]);
+      assert([[els[SLIDER] accessibilityValueDescription] isEqualToString:@"Volume 3 of 10"]);
+      assert([[els[PROGRESS] accessibilityValue] isEqual:@42]);
+      assert([[els[PROGRESS] accessibilityValueDescription] isEqualToString:@"42%"]);
+      assert([[els[HEADING] accessibilityValue] isEqual:@2]);
+
+      NSArray *rows = @[els[SRC], els[MAIN], els[LIB], els[DOCS]];
+      assert([[els[TREE] accessibilityRows] isEqualToArray:rows]);
+      assert([[els[TREE] accessibilityVisibleRows] isEqualToArray:rows]);
+      assert([[els[TREE] accessibilitySelectedRows] isEqualToArray:@[els[MAIN]]]);
+      assert([els[MAIN] isAccessibilitySelected] && ![els[SRC] isAccessibilitySelected]);
+      assert([els[SRC] isAccessibilityDisclosed] && ![els[DOCS] isAccessibilityDisclosed]);
+      assert([els[SRC] accessibilityDisclosureLevel] == 0 && [els[MAIN] accessibilityDisclosureLevel] == 1);
+      assert([[els[SRC] accessibilityDisclosedRows] isEqualToArray:(@[els[MAIN], els[LIB]])]);
+      assert([[els[LIB] accessibilityDisclosedRows] count] == 0U && [[els[DOCS] accessibilityDisclosedRows] count] == 0U);
+      assert([els[LIB] accessibilityDisclosedByRow] == els[SRC]);
+      assert([els[SRC] accessibilityDisclosedByRow] == nil && [els[DOCS] accessibilityDisclosedByRow] == nil);
+
+      // 42. Actions name their target state or direction and stop where the role has none.
+      [els[DISCLOSURE] setAccessibilityExpanded:YES];
+      nb_test_expect_ax_action(appH, NB_AX_ACTION_EXPAND, records[DISCLOSURE].packed_id);
+      [els[DISCLOSURE] setAccessibilityExpanded:NO];
+      nb_test_expect_ax_action(appH, NB_AX_ACTION_COLLAPSE, records[DISCLOSURE].packed_id);
+      [els[DOCS] setAccessibilityDisclosed:YES];
+      nb_test_expect_ax_action(appH, NB_AX_ACTION_EXPAND, records[DOCS].packed_id);
+      [els[SRC] setAccessibilityDisclosed:NO];
+      nb_test_expect_ax_action(appH, NB_AX_ACTION_COLLAPSE, records[SRC].packed_id);
+      assert([els[SLIDER] accessibilityPerformIncrement]);
+      nb_test_expect_ax_action(appH, NB_AX_ACTION_INCREMENT, records[SLIDER].packed_id);
+      assert([els[SLIDER] accessibilityPerformDecrement]);
+      nb_test_expect_ax_action(appH, NB_AX_ACTION_DECREMENT, records[SLIDER].packed_id);
+      const uint32_t pressable[] = {LINK, TOGGLE, DISCLOSURE, SRC};
+      for (size_t i = 0; i < sizeof(pressable) / sizeof(pressable[0]); i++) {
+        assert([els[pressable[i]] accessibilityPerformPress]);
+        nb_test_expect_ax_action(appH, NB_AX_ACTION_PRESS, records[pressable[i]].packed_id);
+      }
+      [els[LIB] setAccessibilityDisclosed:YES];
+      [els[DISCLOSURE] setAccessibilityDisclosed:YES];
+      [els[DOCS] setAccessibilityExpanded:YES];
+      assert(![els[PROGRESS] accessibilityPerformIncrement] && ![els[SLIDER] accessibilityPerformPress]);
+      assert(![els[DISCLOSURE] accessibilityPerformShowMenu]);
+      assert(app.axActions.count == 0U);
+
+      // 43. Each state change posts its own notification, on the element AppKit expects.
+      NbAxNodeRecord changed[V6_RECORD_COUNT];
+      memcpy(changed, records, sizeof(changed));
+      changed[TOGGLE].flags &= ~NB_AX_NODE_FLAG_CHECKED;
+      changed[DISCLOSURE].flags |= NB_AX_NODE_FLAG_EXPANDED;
+      changed[SLIDER].row_index = 4000;
+      changed[HEADING].row_index = 3;
+      changed[SRC].flags &= ~NB_AX_NODE_FLAG_EXPANDED;
+      changed[DOCS].flags |= NB_AX_NODE_FLAG_EXPANDED | NB_AX_NODE_FLAG_ACTIVE;
+      posted = g_nb_test_ax_notifications_posted;
+      ctx.inLiveResize = YES;
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V6, axSerial++, changed, V6_RECORD_COUNT, v6Pool, 0);
+      // The active row leads, whatever is selected.
+      assert([[els[TREE] accessibilitySelectedRows] isEqualToArray:@[els[DOCS]]]);
+      nb_test_expect_ax_notifications(ctx, posted, @[
+          @[els[TOGGLE], NSAccessibilityValueChangedNotification],
+          @[els[SLIDER], NSAccessibilityValueChangedNotification],
+          @[els[HEADING], NSAccessibilityValueChangedNotification],
+          @[els[DISCLOSURE], (__bridge NSAccessibilityNotificationName)kAXExpandedChangedNotification],
+          @[els[SRC], NSAccessibilityRowCollapsedNotification],
+          @[els[DOCS], NSAccessibilityRowExpandedNotification],
+          @[els[TREE], NSAccessibilitySelectedRowsChangedNotification],
+      ]);
+
+      // Losing its position turns a progress bar into a busy indicator; a disabled slider stops.
+      changed[PROGRESS].row_index = -1;
+      changed[PROGRESS].flags = enabled;
+      changed[PROGRESS].value_off = changed[PROGRESS].value_cu = changed[PROGRESS].value_total_cu = 0U;
+      changed[SLIDER].flags = NB_AX_VALUE_MODE_INLINE << 4;
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V6, axSerial++, changed, V6_RECORD_COUNT, v6Pool, 2);
+      assert([[els[PROGRESS] accessibilityRole] isEqualToString:NSAccessibilityBusyIndicatorRole]);
+      assert([els[PROGRESS] accessibilityValue] == nil && [els[PROGRESS] accessibilityValueDescription] == nil);
+      assert(![els[SLIDER] accessibilityPerformIncrement]);
+      assert(![els[SLIDER] isAccessibilitySelectorAllowed:@selector(accessibilityPerformIncrement)]);
+
+      // A new level reshapes the tree.
+      changed[LIB].row_index = 3;
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V6, axSerial++, changed, V6_RECORD_COUNT, v6Pool, 1);
+      assert([[els[SRC] accessibilityDisclosedRows] isEqualToArray:@[els[MAIN]]]);
+      assert([els[LIB] accessibilityDisclosedByRow] == els[MAIN]);
+
+      // A v5 frame of the same nodes falls back to the older roles.
+      records[LINK].role = 2U;
+      records[LINK].flags = enabled | NB_AX_NODE_FLAG_PRESS;
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V5, axSerial++, records, 1U, v6Pool, 1);
+      assert([[els[LINK] accessibilityRole] isEqualToString:NSAccessibilityButtonRole]);
+      assert(els[TREE].invalidated && [els[TREE] accessibilityRows].count == 0U);
+      nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V6, axSerial++, NULL, 0U, nil, 1);
+    }
+
+    // 44. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
     NSMutableData *pktFinal = nb_test_build_nbax(axSerial, 4, axSerial, recs1, 6U, pool1);
     assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pktFinal.bytes, (int32_t)pktFinal.length) == 1);
     NbAxElement *finalBtn = [[view accessibilityChildren][0] accessibilityChildren][0];
@@ -1661,7 +1889,7 @@ int main(void) {
     assert(app.barrierPendingSerial == 0ULL);
 
     nb_host_app_destroy(appH);
-    printf("P35_AX_BRIDGE_TEST_PASS (40/40)\n");
+    printf("P35_AX_BRIDGE_TEST_PASS (44/44)\n");
     return 0;
   }
 }

@@ -16,6 +16,7 @@ pub fn parse_patch(String) -> Array[FilePatch] raise PatchError
 #derive(Eq, @debug.Debug)
 pub suberror PatchError {
   BadPatch(Int32, String)
+  SourceMismatch(Int32, String)
 }
 
 // Types and methods
@@ -25,9 +26,9 @@ pub struct Changes {
 }
 
 pub struct Diff {
-  old : Array[String]
-  new : Array[String]
-  hunks : Array[Hunk]
+  old : ReadOnlyArray[String]
+  new : ReadOnlyArray[String]
+  hunks : ReadOnlyArray[Hunk]
   stats : Stats
 }
 pub fn Diff::accept_hunk(Self, Int32) -> String?

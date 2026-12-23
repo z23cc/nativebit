@@ -13,6 +13,7 @@ pub enum Status {
 #derive(Eq, Debug)
 pub suberror PatchError {
   BadPatch(Int32, String)
+  SourceMismatch(Int32, String)
 }
 
 ///|
@@ -44,9 +45,9 @@ pub fn FilePatch::apply(
   self : FilePatch,
   text : String,
 ) -> String raise PatchError {
-  guard !self.binary else { raise BadPatch(self.line, "binary patch") }
+  guard !self.binary else { raise SourceMismatch(self.line, "binary patch") }
   if self.status == Created && !text.is_empty() {
-    raise BadPatch(self.line, "expected empty input")
+    raise SourceMismatch(self.line, "expected empty input")
   }
   let a = lines(text)
   let out = StringBuilder()
@@ -58,11 +59,11 @@ pub fn FilePatch::apply(
       h.old_start <= a.length() &&
       h.old.length() <= a.length() - h.old_start &&
       h.old_start - i == h.new_start - j else {
-      raise BadPatch(h.line, "inconsistent hunk position")
+      raise SourceMismatch(h.line, "inconsistent hunk position")
     }
     while i < h.old_start {
       if ended {
-        raise BadPatch(h.line, "text after final line")
+        raise SourceMismatch(h.line, "text after final line")
       }
       out.write_string(a[i])
       ended = !a[i].has_suffix("\n")
@@ -71,13 +72,13 @@ pub fn FilePatch::apply(
     }
     for s in h.old {
       if s != a[i] {
-        raise BadPatch(h.line, "source mismatch")
+        raise SourceMismatch(h.line, "source mismatch")
       }
       i += 1
     }
     for s in h.new {
       if ended {
-        raise BadPatch(h.line, "text after final line")
+        raise SourceMismatch(h.line, "text after final line")
       }
       out.write_string(s)
       ended = !s.has_suffix("\n")
@@ -85,7 +86,7 @@ pub fn FilePatch::apply(
     }
   }
   if ended && i < a.length() {
-    raise BadPatch(self.line, "text after final line")
+    raise SourceMismatch(self.line, "text after final line")
   }
   while i < a.length() {
     out.write_string(a[i])
@@ -93,7 +94,7 @@ pub fn FilePatch::apply(
   }
   let result = out.to_string()
   if self.status == Deleted && !result.is_empty() {
-    raise BadPatch(self.line, "incomplete deletion")
+    raise SourceMismatch(self.line, "incomplete deletion")
   }
   result
 }
@@ -154,11 +155,7 @@ fn quoted(s : String, line : Int32) -> (String, Int32) raise PatchError {
 }
 
 ///|
-fn path(
-  s : String,
-  line : Int32,
-  git~ : Bool = false,
-) -> String raise PatchError {
+fn path(s : String, line : Int32) -> String raise PatchError {
   let p = if s.has_prefix("\"") {
     quoted(s, line).0
   } else if s.find("\t") is Some(i) {
@@ -167,30 +164,45 @@ fn path(
     s
   }
   guard !p.is_empty() else { raise BadPatch(line, "missing path") }
-  if git && (p.has_prefix("a/") || p.has_prefix("b/")) {
-    p[2:].to_owned()
-  } else {
-    p
-  }
+  p
 }
 
 ///|
-fn git_paths(s : String, line : Int32) -> (String, String) raise PatchError {
+fn git_paths(
+  s : String,
+  line : Int32,
+) -> (String, String, Bool) raise PatchError {
+  // For metadata-only changes the paths are equal. Splitting at the middle
+  // disambiguates spaces (including a literal " b/") inside the path.
+  let mid = s.length() / 2
   let end = if s.has_prefix("\"") {
     quoted(s, line).1
+  } else if mid > 0 &&
+    s[mid] == 32 &&
+    (
+      s[:mid] == s[mid + 1:] ||
+      (
+        mid > 2 &&
+        s.has_prefix("a/") &&
+        s[mid + 1:].has_prefix("b/") &&
+        s[2:mid] == s[mid + 3:]
+      )
+    ) {
+    mid
   } else {
-    match s.find(" b/") {
-      Some(i) => i
-      None => s.find(" ").unwrap_or(-1)
-    }
+    s.find(" b/").unwrap_or(s.find(" ").unwrap_or(-1))
   }
   guard end > 0 && end < s.length() && s[end] == 32 else {
     raise BadPatch(line, "missing git paths")
   }
-  (
-    path(s[:end].to_owned(), line, git=true),
-    path(s[end + 1:].to_owned(), line, git=true),
-  )
+  let a = path(s[:end].to_owned(), line)
+  let b = path(s[end + 1:].to_owned(), line)
+  let prefixed = a.has_prefix("a/") && b.has_prefix("b/")
+  if prefixed {
+    (a[2:].to_owned(), b[2:].to_owned(), true)
+  } else {
+    (a, b, false)
+  }
 }
 
 ///|
@@ -277,20 +289,51 @@ fn parse_hunk(
 ///|
 pub fn parse_patch(text : String) -> Array[FilePatch] raise PatchError {
   let input = lines(text)
+  // Only strip CR when the transport also used CRLF for the file headers.
+  for s in input {
+    if s.has_prefix("diff --git ") || s.has_prefix("--- ") {
+      if s.has_suffix("\r\n") {
+        for i, row in input {
+          if row.has_suffix("\r\n") {
+            input[i] = row[:row.length() - 2].to_owned() + "\n"
+          }
+        }
+      }
+      break
+    }
+  }
   let files = []
   let mut i = 0
   while i < input.length() {
     let line = i + 1
     let first = strip_lf(input[i])
     let git = first.has_prefix("diff --git ")
+    if first.has_prefix("Binary files ") && first.has_suffix(" differ") {
+      let paths = first[13:first.length() - 7]
+      guard paths.find(" and ") is Some(split) else {
+        raise BadPatch(line, "missing binary paths")
+      }
+      files.push(FilePatch::{
+        line,
+        old_path: path(paths[:split].to_owned(), line),
+        new_path: path(paths[split + 5:].to_owned(), line),
+        status: Modified,
+        binary: true,
+        old_mode: None,
+        new_mode: None,
+        hunks: [],
+      })
+      i += 1
+      continue
+    }
     if !git && !first.has_prefix("--- ") {
       i += 1
       continue
     }
-    let (a, b) = if git {
+    let (a, b, prefixed) = if git {
       git_paths(first[11:].to_owned(), line)
     } else {
-      ("", "")
+      ("", "", false)
     }
     let mut old_path = a
     let mut new_path = b
@@ -305,7 +348,7 @@ pub fn parse_patch(text : String) -> Array[FilePatch] raise PatchError {
     }
     while i < input.length() {
       let s = strip_lf(input[i])
-      if s.has_prefix("diff --git ") {
+      if s.has_prefix("diff --git ") || (!git && s.has_prefix("Binary files ")) {
         break
       }
       if s.has_prefix("--- ") {
@@ -315,8 +358,16 @@ pub fn parse_patch(text : String) -> Array[FilePatch] raise PatchError {
         guard i + 1 < input.length() && input[i + 1].has_prefix("+++ ") else {
           raise BadPatch(i + 2, "expected +++")
         }
-        old_path = path(s[4:].to_owned(), i + 1, git~)
-        new_path = path(strip_lf(input[i + 1])[4:].to_owned(), i + 2, git~)
+        old_path = path(s[4:].to_owned(), i + 1)
+        new_path = path(strip_lf(input[i + 1])[4:].to_owned(), i + 2)
+        if prefixed {
+          if old_path.has_prefix("a/") {
+            old_path = old_path[2:].to_owned()
+          }
+          if new_path.has_prefix("b/") {
+            new_path = new_path[2:].to_owned()
+          }
+        }
         if old_path == "/dev/null" {
           status = Created
         }
@@ -357,7 +408,7 @@ pub fn parse_patch(text : String) -> Array[FilePatch] raise PatchError {
         new_mode = Some(s[9:].to_owned())
       } else if s.has_prefix("Binary files ") || s == "GIT binary patch" {
         binary = true
-      } else if !binary && !hunks.is_empty() && s == "-- " {
+      } else if s == "-- " {
         i += 1
         break
       } else if !binary &&

@@ -36,14 +36,14 @@ test "P36 git creation and deletion check source and result" {
   assert_eq(create.apply(""), "added\n")
   assert_true(
     (Ok(create.apply("occupied")) catch { e => Err(e) })
-    is Err(@diff.BadPatch(1, _)),
+    is Err(@diff.SourceMismatch(1, _)),
   )
   assert_true(remove.status is @diff.Deleted)
   assert_eq((remove.old_path, remove.old_mode), ("y", Some("100755")))
   assert_eq(remove.apply("removed\n"), "")
   assert_true(
     (Ok(remove.apply("removed\nextra\n")) catch { e => Err(e) })
-    is Err(@diff.BadPatch(_, _)),
+    is Err(@diff.SourceMismatch(_, _)),
   )
 }
 
@@ -74,7 +74,7 @@ test "P36 git metadata, quoted UTF-8 paths, mode and binary formats" {
     assert_true(files[i].binary)
     assert_true(
       (Ok(files[i].apply("")) catch { e => Err(e) })
-      is Err(@diff.BadPatch(_, _)),
+      is Err(@diff.SourceMismatch(_, _)),
     )
   }
 }
@@ -110,11 +110,11 @@ test "P36 apply rejects wrong context, coordinates and text past final line" {
   let patch = @diff.parse_patch(header + "@@ -1,2 +1,2 @@\n ctx\n-a\n+b\n")[0]
   assert_true(
     (Ok(patch.apply("wrong\na\n")) catch { e => Err(e) })
-    is Err(@diff.BadPatch(3, _)),
+    is Err(@diff.SourceMismatch(3, _)),
   )
   assert_true(
     (Ok(patch.apply("ctx\nc\n")) catch { e => Err(e) })
-    is Err(@diff.BadPatch(3, _)),
+    is Err(@diff.SourceMismatch(3, _)),
   )
   for
     body in [
@@ -123,7 +123,7 @@ test "P36 apply rejects wrong context, coordinates and text past final line" {
     let f = @diff.parse_patch(header + body)[0]
     assert_true(
       (Ok(f.apply("a\nrest\n")) catch { e => Err(e) })
-      is Err(@diff.BadPatch(_, _)),
+      is Err(@diff.SourceMismatch(_, _)),
     )
   }
 }

@@ -8,7 +8,7 @@ pub(all) enum Color {
 
 ///|
 #derive(Eq, Debug)
-pub(all) struct Style {
+pub struct Style {
   foreground : Color
   background : Color
   dim : Bool
@@ -27,16 +27,30 @@ pub(all) struct Cell {
 }
 
 ///|
-let default_style : Style = {
-  foreground: Default,
-  background: Default,
-  dim: false,
-  italic: false,
-  strikethrough: false,
-  bold: false,
-  underline: false,
-  inverse: false,
+pub fn Style::new(
+  foreground~ : Color = Default,
+  background~ : Color = Default,
+  bold~ : Bool = false,
+  dim~ : Bool = false,
+  italic~ : Bool = false,
+  underline~ : Bool = false,
+  strikethrough~ : Bool = false,
+  inverse~ : Bool = false,
+) -> Style {
+  {
+    foreground,
+    background,
+    bold,
+    dim,
+    italic,
+    underline,
+    strikethrough,
+    inverse,
+  }
 }
+
+///|
+let default_style : Style = Style::new()
 
 ///|
 fn blank(style : Style) -> Cell {

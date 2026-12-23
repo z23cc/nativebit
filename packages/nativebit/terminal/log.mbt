@@ -109,6 +109,9 @@ fn LogBuffer::put(self : LogBuffer, c : Char) -> Unit {
     if self.col < self.cells.length() {
       self.cells[self.col] = cell
     } else {
+      while self.cells.length() < self.col {
+        self.cells.push(blank(self.style))
+      }
       self.cells.push(cell)
     }
     self.cached = None
@@ -164,6 +167,23 @@ pub fn LogBuffer::append(self : LogBuffer, bytes : Bytes) -> Unit {
     dispatch_csi: (seq, c) => {
       if c == 'm' && !seq.question {
         self.style = sgr(self.style, seq.params)
+      } else if c == 'K' && !seq.question {
+        match seq.params[0] {
+          0 =>
+            while self.cells.length() > self.col {
+              self.cells.pop() |> ignore
+            }
+          1 =>
+            for
+              i in 0..<self.cells
+              .length()
+              .min(self.col.min(self.max_columns) + 1) {
+              self.cells[i] = blank(self.style)
+            }
+          2 => self.cells.clear()
+          _ => ()
+        }
+        self.cached = None
       }
     },
   }

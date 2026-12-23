@@ -70,7 +70,7 @@ pub struct LogSpan {
 }
 
 #derive(Eq, @debug.Debug)
-pub(all) struct Style {
+pub struct Style {
   foreground : Color
   background : Color
   dim : Bool
@@ -80,6 +80,7 @@ pub(all) struct Style {
   underline : Bool
   inverse : Bool
 }
+pub fn Style::new(foreground? : Color, background? : Color, bold? : Bool, dim? : Bool, italic? : Bool, underline? : Bool, strikethrough? : Bool, inverse? : Bool) -> Self
 
 type Terminal
 pub fn Terminal::cursor(Self) -> (Int32, Int32)

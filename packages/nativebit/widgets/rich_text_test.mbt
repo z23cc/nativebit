@@ -135,6 +135,100 @@ test "a wrapped link has one hit box per stretch and one keyboard stop" {
 }
 
 ///|
+/// Every stretch of the only link of `node` lies on the text of `[start, end)`.
+fn Fx::check_link(
+  self : Fx,
+  node : @signal.NodeHandle,
+  start : Int32,
+  end : Int32,
+) -> Array[@nb.Rect] raise {
+  let first = self.scene().children_ids(node.id())[1]
+  let boxes = [first, ..self.scene().children_ids(first)]
+    .map(id => self.scene().abs_rect(id).unwrap())
+    .filter(r => r.w > 0.0)
+  assert_eq(boxes, self.driver.text_range_rects(node, start, end))
+  boxes
+}
+
+///|
+test "links follow a popover that shrinks to fit the window" {
+  let f = layered_fx(w=120.0, h=300.0)
+  let pressed = []
+  let opened : Ref[@signal.NodeHandle?] = Ref(None)
+  let wide = f.scope.signal(false)
+  assert_true(
+    f.ui.popover(
+      f.scope,
+      20UL,
+      f.root,
+      () => true,
+      (s, panel) => {
+        let node = f.ui.rich_text(
+          s,
+          panel,
+          () => {
+            [
+              @widgets.RichRun::new(
+                if wide.get() {
+                  "see now "
+                } else {
+                  "see "
+                },
+              ),
+              @widgets.RichRun::new("a docs page about it", on_press=() => {
+                pressed.push("docs")
+              }),
+            ]
+          },
+          size=10.0,
+          color=p => p.text_primary,
+        )
+        opened.val = Some(node)
+      },
+      _ => (),
+    ),
+  )
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let frame = () => {
+    f.driver.frame(shaper, viewport_w=120.0, viewport_h=640.0) |> ignore
+  }
+  frame()
+  let node = opened.val.unwrap()
+  assert_true(f.check_link(node, 4, 24).length() > 1)
+  wide.set(true)
+  frame()
+  let boxes = f.check_link(node, 8, 28)
+  assert_true(boxes.length() > 1)
+  let (x, y) = center(boxes[1])
+  f.click_at(x, y)
+  assert_eq(pressed, ["docs"])
+}
+
+///|
+test "links follow text that a layout reader changes in the same frame" {
+  let f = layered_fx(w=400.0)
+  let column = f.ui.surface(f.scope, f.root, key=10UL)
+  let above = f.ui.text(f.scope, column, () => "above", size=10.0, color=p => {
+    p.text_primary
+  })
+  let width = f.driver.watch_layout(above)
+  let node = f.ui.rich_text(
+    f.scope,
+    column,
+    () => {
+      [
+        @widgets.RichRun::new(if width().w > 0.0 { "laid out " } else { "" }),
+        @widgets.RichRun::new("docs", key=1UL, on_press=() => ()),
+      ]
+    },
+    size=10.0,
+    color=p => p.text_primary,
+  )
+  f.frame_with(@engine.DeterministicMetricsShaper::new())
+  assert_eq(f.check_link(node, 9, 13).length(), 1)
+}
+
+///|
 test "reactive runs add, move and remove a link with its action" {
   let f = layered_fx(w=120.0)
   let shaper = @engine.DeterministicMetricsShaper::new()

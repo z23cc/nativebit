@@ -194,10 +194,15 @@ fn SceneDriver::converge_frame(
     if (self.scene.dirty_flags() & moved) == 0U {
       break
     }
+    let (before, _) = self.scene.layout_work()
     let (ran, left) = l.place(self.vw, self.vh, shaper, budget)
     budget = left
     guard self.has_live_root() else { return false }
-    if !ran {
+    // Placing lays a layer out again when it has to fit the window.
+    let grew = self.layout_hook is Some(h) &&
+      self.scene.layout_work().0 != before &&
+      (h.run)(true)
+    if !ran && !grew {
       break
     }
   }

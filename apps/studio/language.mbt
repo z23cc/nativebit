@@ -23,6 +23,7 @@ priv struct LanguageSession {
   mut barrier : Bool
   mut latest : Json?
   mut checking : Bool
+  mut completion_ready : Bool
   mut serial : Int32
   mut sent : @widgets.CompletionRequest?
 }
@@ -63,6 +64,7 @@ fn LanguageSession::new(
     barrier: false,
     latest: None,
     checking: true,
+    completion_ready: false,
     serial: 1,
     sent: None,
   }
@@ -252,6 +254,7 @@ fn LanguageSession::receive(
       guard self.sent is Some(req) else { return true }
       self.sent = None
       if msg is { "result": result, .. } {
+        self.completion_ready = true
         let items = lsp_candidates(result, req.prefix)
         if !items.is_empty() {
           self.assist.publish_completions(req, items) |> ignore
@@ -312,7 +315,10 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
     self.inbox.pending = None
     self.sent = Some(req)
     self.serial += 1
-    self.deadline = now + 10000000000UL
+    // The first completion can block in moon-lsp's all-target core check.
+    // A cancelled request does not establish that the index is warm.
+    self.deadline = now +
+      (if self.completion_ready { 10_000_000_000UL } else { 45_000_000_000UL })
     guard rpc(client, {
       "jsonrpc": "2.0",
       "id": Json::number(self.serial.to_double()),

@@ -41,7 +41,7 @@ Open a project `.mbt` file and pause for a check. Try changing a function's retu
 
 The configured executable runs locally with your permissions. It receives the active file's committed text, including unsaved changes. Other files come from disk. Scratch buffers and active IME composition are excluded. The editor waits 350 ms after changes before launching a check. Explicit completion skips that delay. Each checked draft owns one process because moon-lsp can omit the document version from diagnostics. Changing the draft or unmounting the editor releases that process.
 
-A failed launch, disconnected server or 10-second timeout returns that editor to local assistance. Switch away and back to retry. Unset `NATIVEBIT_STUDIO_LSP` before launch to disable the integration.
+On a fresh toolchain, moon-lsp may need to check the standard library for every backend. Studio allows up to 45 seconds for completion until the mounted editor gets its first successful response. Later completions and draft checks each have a 10-second limit. A failed launch, disconnected server or timeout returns that editor to local assistance. Switch away and back to retry. Unset `NATIVEBIT_STUDIO_LSP` before launch to disable the integration.
 
 ## Window and document lifetimes
 

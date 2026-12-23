@@ -3,8 +3,9 @@ async fn pump_live_language(
   session : LanguageSession,
   phase : String,
   ready : () -> Bool,
+  timeout_ms~ : Int64 = 15_000L,
 ) -> Unit {
-  let deadline = @async.now() + 15_000L
+  let deadline = @async.now() + timeout_ms
   while session.active() && @async.now() < deadline {
     session.pump()
     guard !session.inbox.offline else {
@@ -71,6 +72,7 @@ async test "Studio live moon-lsp diagnoses drafts and completes a sibling symbol
   pump_live_language(session, "pending completion", () => {
     session.sent is Some(_)
   })
+  assert_true(session.deadline > @host.host_now_ns() + 30_000_000_000UL)
   assert_true(editor.buffer().set_text(prefix + "true }\n", dirty=true))
   pump_live_language(session, "edit during completion", () => {
     has_type_error("Bool")
@@ -78,7 +80,18 @@ async test "Studio live moon-lsp diagnoses drafts and completes a sibling symbol
   assert_true(assist.completions().is_empty())
   assert_eq(editor.text(), prefix + "true }\n")
   request_answer()
-  pump_live_language(session, "cross-file completion", () => {
+  pump_live_language(
+    session,
+    "cross-file completion",
+    () => assist.completions().contains("project_answer"),
+    timeout_ms=60_000L,
+  )
+  assert_true(session.completion_ready)
+  assert_true(assist.cancel_completion())
+  ignore(assist.complete())
+  session.pump()
+  assert_true(session.deadline <= @host.host_now_ns() + 10_000_000_000UL)
+  pump_live_language(session, "warm completion", () => {
     assist.completions().contains("project_answer")
   })
   for _ in 0..<assist.completions().length() {
@@ -117,7 +130,7 @@ async test "Studio mounted field routes Ctrl+Space to project and returns to edi
   )
   replay.key(@engine.vk_right, interps=[Selector(@engine.sel_move_right)])
   replay.key(@engine.vk_space, modifiers=@engine.mod_ctrl, chars=" ")
-  let deadline = @async.now() + 12_000L
+  let deadline = @async.now() + 60_000L
   while !replay.nodes().any(node => node.label == "Completions") &&
         @async.now() < deadline {
     @async.sleep(15)

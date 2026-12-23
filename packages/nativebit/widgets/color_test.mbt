@@ -1346,3 +1346,30 @@ test "Escape rolls back a drag preview accepted one frame late" {
     ([Preview(preview), Preview(origin)], origin, origin),
   )
 }
+
+///|
+test "a picker shows and names its presets only while there are any" {
+  let (f, _) = picture_fx()
+  let value = f.scope.signal(@nb.Color::rgb(0, 255, 0))
+  let recent : @signal.Signal[Array[@nb.Color]] = f.scope.signal([])
+  let picker = @widgets.ColorPicker::new(f.scope, () => value.get(), c => {
+    value.set(c)
+  })
+  let node = f.ui.color_picker(f.scope, f.root, 10UL, "Color", picker, swatches=() => {
+    recent.get()
+  })
+  let look = () => {
+    f.picture_frames()
+    let presets = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+      .filter(r => r.label == "Presets")
+      .length()
+    (f.scene().abs_rect(node.id()).unwrap().h, presets)
+  }
+  let (bare, none) = look()
+  assert_eq(none, 0)
+  recent.set([@nb.Color::rgb(255, 0, 0)])
+  // One row of 28 pt swatches and the 10 pt gap above it.
+  assert_eq(look(), (bare + 38, 1))
+  recent.set([])
+  assert_eq(look(), (bare, 0))
+}

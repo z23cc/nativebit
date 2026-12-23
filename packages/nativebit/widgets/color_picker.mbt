@@ -186,15 +186,28 @@ pub fn Ui::color_picker(
     show_label=false,
   )
   |> ignore
-  self.color_swatches(
+  @signal.show_in(
     sc,
     group,
-    part_key(key, 6UL),
-    "Presets",
-    picker,
-    swatches,
+    () => {
+      // As in `color_swatches`: the app may grow the same array in on_commit.
+      picker.value() |> ignore
+      !swatches().is_empty()
+    },
+    child => {
+      let holder = self.new_box(child, part_key(key, 8UL))
+      self.color_swatches(
+        child,
+        holder,
+        part_key(key, 6UL),
+        "Presets",
+        picker,
+        swatches,
+      )
+      |> ignore
+      holder
+    },
   )
-  |> ignore
   if pick is Some(sample) {
     self.button(
       sc,

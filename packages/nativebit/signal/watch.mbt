@@ -50,6 +50,8 @@ priv struct WatchCtl {
   layouts : Array[() -> Bool]
   /// Whether a scroll reader is behind the engine and needs a frame to catch up.
   behind : Array[() -> Bool]
+  /// The timer of each scroll reader's smooth moves, with the node it moves.
+  glides : Array[(NodeHandle, Timer)]
   active : Signal[Bool]
   /// The topmost node under the pointer, kept only while someone watches hover.
   mut top : @engine.StableId
@@ -68,6 +70,7 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
         window_rects: [],
         layouts: [],
         behind: [],
+        glides: [],
         active: self.root_scope.signal(self.window_focused),
         top: @engine.StableId::invalid(),
       }

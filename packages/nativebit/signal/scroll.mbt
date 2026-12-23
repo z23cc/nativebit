@@ -58,8 +58,12 @@ pub fn Scroll::at_rest(self : Scroll) -> Bool {
 
 ///|
 fn Scroll::moving(self : Scroll) -> Bool {
-  self.timer.is_pending() ||
-  self.driver.scene.is_scroll_unsettled(self.node.id())
+  let id = self.node.id()
+  // Another reader of the same node may be the one that moves it.
+  self.driver.watch_ctl().glides
+  .iter()
+  .any(g => g.0.id() == id && g.1.is_pending()) ||
+  self.driver.scene.is_scroll_unsettled(id)
 }
 
 ///|
@@ -132,8 +136,10 @@ pub fn SceneDriver::watch_scroll(
       )
     )
   }
-  let watched = self.watch_ctl().behind
+  let { behind: watched, glides, .. } = self.watch_ctl()
   watched.push(behind)
+  let glide = (node, s.timer)
+  glides.push(glide)
   let readers = match self.scroll_hook {
     Some(h) => h.readers
     None => {
@@ -160,6 +166,7 @@ pub fn SceneDriver::watch_scroll(
     step.val = () => ()
     forget(readers, read)
     forget(watched, behind)
+    forget(glides, glide)
     if readers.is_empty() {
       self.scroll_hook = None
     }

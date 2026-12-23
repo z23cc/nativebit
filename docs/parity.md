@@ -115,9 +115,9 @@
 | Plot、Charts | P35 | 依赖 P34 的路径 |
 | Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF，按需解码、按预算缓存。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md) |
 | Canvas | 有 | `Ui::canvas`，应用按设备像素自绘，读到的信号变化时重画 |
-| SVG、Path | P34 | 用纯 MoonBit 光栅器画进位图表面，各宿主不另写路径着色器 |
-| Gradient、Pattern | P34 | 同上，方块的背景填充仍只有纯色 |
-| Rotation | P34 | 画布内可旋转，节点变换仍只有平移和缩放 |
+| SVG、Path | 部分 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，配合 `Ui::canvas` 显示，见[矢量绘制](vector.md)。现成的 SVG 控件在 P35 |
+| Gradient、Pattern | 部分 | `vector` 包支持线性、径向、锥形渐变和位图图案，方块的背景填充仍只有纯色 |
+| Rotation | 部分 | `vector` 画布内可旋转，节点变换仍只有平移和缩放 |
 | Zoom pan、Media viewer | P36 | 依赖图片 |
 | Timeline、Node graph | P36 | 依赖路径 |
 | Shader | P36 | 各平台着色语言不同，先做预置效果 |

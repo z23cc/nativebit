@@ -23,6 +23,7 @@ static const NSUInteger NB_AX_MAX_SET_VALUE_UTF8 = 4194304U; // 4 MiB max incomi
 @property(nonatomic, assign) uint32_t windowId;
 @property(nonatomic, assign) uint64_t packedId;
 @property(nonatomic, assign) uint64_t barrierSerial;
+@property(nonatomic, assign) uint32_t axRev; // The snapshot the request was made against.
 @property(nonatomic, copy) NSString *valueText;
 @end
 
@@ -164,6 +165,7 @@ static BOOL nb_ax_enqueue_action(
   rec.windowId = ctx.windowId;
   rec.packedId = packed_id;
   rec.barrierSerial = barrier_serial;
+  rec.axRev = ctx.axSnapshotRev & NB_AX_REV_MASK;
   rec.valueText = (value_text != nil) ? [value_text copy] : @"";
   app.axActions[@(handle)] = rec;
 
@@ -215,6 +217,18 @@ static void nb_ax_invalidate_window(NbWindowContext *ctx) {
   ctx.axWrapperGen += 1U;
 }
 
+// The notification a later `notif` replaces while both wait: a row ends up open or closed.
+static NSAccessibilityNotificationName nb_ax_superseded_notification(
+    NSAccessibilityNotificationName notif) {
+  if ([notif isEqualToString:NSAccessibilityRowExpandedNotification]) {
+    return NSAccessibilityRowCollapsedNotification;
+  }
+  if ([notif isEqualToString:NSAccessibilityRowCollapsedNotification]) {
+    return NSAccessibilityRowExpandedNotification;
+  }
+  return nil;
+}
+
 static void nb_ax_post_or_defer_notification(
     NbWindowContext *ctx, id target, NSAccessibilityNotificationName notif) {
   if (ctx == nil || notif == nil) {
@@ -232,6 +246,10 @@ static void nb_ax_post_or_defer_notification(
       if (pair.count == 2U && pair[0] == effTarget && [(NSString *)pair[1] isEqualToString:notif]) {
         return;
       }
+    }
+    NSAccessibilityNotificationName superseded = nb_ax_superseded_notification(notif);
+    if (superseded != nil) {
+      [ctx.axPendingNotifications removeObject:@[effTarget, superseded]];
     }
     [ctx.axPendingNotifications addObject:@[effTarget, notif]];
     return;
@@ -496,7 +514,31 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 - (BOOL)isAccessibilityFocused {
   if (self.invalidated) return NO;
   [self nbTouchQueried];
-  return (self.axFlags & NB_AX_NODE_FLAG_FOCUSED) != 0U;
+  return [self nbFocusOwner].nbFocusTarget == self;
+}
+
+// The element that holds the runtime's focus on behalf of this one: the Tree of an active row.
+- (NbAxElement *)nbFocusOwner {
+  if ((self.axFlags & NB_AX_NODE_FLAG_ACTIVE) != 0U && self.axRole == NB_AX_ROLE_TREE_ITEM) {
+    NbAxElement *tree = [self nbOutline];
+    if ((tree.axFlags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
+      return tree;
+    }
+  }
+  return (self.axFlags & NB_AX_NODE_FLAG_FOCUSED) != 0U ? self : nil;
+}
+
+// What AppKit is told has the focus when this element holds it: a Tree hands it to its active row,
+// which may differ from the selected ones.
+- (NbAxElement *)nbFocusTarget {
+  if (self.axRole == NB_AX_ROLE_TREE) {
+    for (NbAxElement *row in [self nbOutlineRows]) {
+      if ((row.axFlags & NB_AX_NODE_FLAG_ACTIVE) != 0U) {
+        return row;
+      }
+    }
+  }
+  return self;
 }
 
 - (NSInteger)accessibilityIndex {
@@ -576,8 +618,9 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 // The items a container reports: TabList AXValue (its selected tab), ListBox AXSelectedChildren
-// and Tree AXSelectedRows. The active option leads while it exists so VoiceOver follows it with
-// focus left on the ComboBox or the Tree; otherwise the committed selection is reported.
+// and Tree AXSelectedRows. In a ListBox the active option leads while it exists so VoiceOver
+// follows it with focus left on the ComboBox; otherwise the committed selection is reported. A
+// Tree's active row is the focused element instead (nbFocusTarget).
 // Publishing compares this before and after commit, so accessors and notifications cannot disagree.
 - (NSArray<NbAxElement *> *)nbReportedItems {
   if (self.axRole == NB_AX_ROLE_TAB_LIST) {
@@ -595,9 +638,6 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (self.axRole == NB_AX_ROLE_TREE) {
     NSMutableArray<NbAxElement *> *selected = [NSMutableArray array];
     for (NbAxElement *row in [self nbOutlineRows]) {
-      if ((row.axFlags & NB_AX_NODE_FLAG_ACTIVE) != 0U) {
-        return @[row];
-      }
       if ((row.axFlags & NB_AX_NODE_FLAG_SELECTED) != 0U) {
         [selected addObject:row];
       }
@@ -698,9 +738,8 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (selector == @selector(setAccessibilityDisclosed:)) {
     return role == NB_AX_ROLE_TREE_ITEM && [self nbCanRequestExpanded];
   }
-  // No v6 role is settable. A slider moves by steps.
   if (selector == @selector(setAccessibilityValue:) && role >= NB_AX_ROLE_LINK) {
-    return NO;
+    return [self nbCanSetRange];
   }
   if (selector == @selector(accessibilitySelectedChildren)) {
     return role == NB_AX_ROLE_LIST_BOX;
@@ -1027,7 +1066,30 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   (void)nb_ax_enqueue_action(ctx, NB_AX_ACTION_FOCUS, self.packedId, nil);
 }
 
+- (BOOL)nbCanSetRange {
+  return !self.invalidated && nb_ax_allows_set_range(self.axRole, self.axFlags);
+}
+
+// `value` is on the 0..100 scale accessibilityValue reports.
+- (void)nbSetRangeValue:(id)value {
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx == nil || ![value isKindOfClass:[NSNumber class]]) {
+    return;
+  }
+  nb_ax_mark_queried(ctx);
+  double percent = [(NSNumber *)value doubleValue];
+  if (![self nbCanSetRange] || !(percent >= 0.0 && percent <= 100.0)) {
+    return;
+  }
+  (void)nb_ax_enqueue_action(ctx, NB_AX_ACTION_SET_RANGE, self.packedId,
+                             [NSString stringWithFormat:@"%ld", lround(percent * 100.0)]);
+}
+
 - (void)setAccessibilityValue:(id)value {
+  if (self.axRole == NB_AX_ROLE_SLIDER) {
+    [self nbSetRangeValue:value];
+    return;
+  }
   NbWindowContext *ctx = self.winCtx;
   if (self.invalidated || ctx == nil || ![value isKindOfClass:[NSString class]]) {
     return;
@@ -1090,7 +1152,7 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
     for (NSNumber *k in ctx.axElementsById) {
       NbAxElement *el = (NbAxElement *)ctx.axElementsById[k];
       if (!el.invalidated && (el.axFlags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
-        return el;
+        return [el nbFocusTarget];
       }
     }
   }
@@ -1370,7 +1432,8 @@ int32_t nb_host_window_publish_ax_snapshot(
         relRole = target.role;
         relFlags = target.flags;
       }
-      if (!nb_ax_valid_relation(rec.role, rec.row_index, i, relRole, relFlags)) {
+      if (!nb_ax_valid_relation(rec.role, rec.row_index, i, relRole, relFlags) ||
+          !nb_ax_valid_steps(rec.role, rec.row_count)) {
         return 0;
       }
       // Like the other decoders, extra statuses are accepted; only the first one is announced.
@@ -1464,7 +1527,7 @@ int32_t nb_host_window_publish_ax_snapshot(
     for (NSNumber *k in oldEls) {
       NbAxElement *el = (NbAxElement *)oldEls[k];
       if (!el.invalidated && (el.axFlags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
-        prevFocusedPk = el.packedId;
+        prevFocusedPk = [el nbFocusTarget].packedId;
       }
       if (!el.invalidated && nb_ax_role_reports_items(el.axRole)) {
         oldReportedIds[k] = [el nbReportedItemIds];
@@ -1496,7 +1559,6 @@ int32_t nb_host_window_publish_ax_snapshot(
     NSMutableArray<NbAxElement *> *disclosedChangedEls = [NSMutableArray array];
     NSMutableArray<NbAxElement *> *selectedChildrenChangedEls = [NSMutableArray array];
     NSMutableArray<NbAxElement *> *invalidChangedEls = [NSMutableArray array];
-    uint64_t nextFocusedPk = 0ULL;
     BOOL structureChanged = (oldEls.count != hdr.node_count);
 
     for (uint32_t i = 0U; i < hdr.node_count; i++) {
@@ -1567,10 +1629,6 @@ int32_t nb_host_window_publish_ax_snapshot(
       el.rowIndex = rec.row_index;
       el.rowCount = rec.row_count;
       el.valueTotalCu = rec.value_total_cu;
-
-      if ((rec.flags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
-        nextFocusedPk = rec.packed_id;
-      }
 
       newEls[pkNum] = el;
       [flatEls addObject:el];
@@ -1720,7 +1778,9 @@ int32_t nb_host_window_publish_ax_snapshot(
     }
 
     // Coalesced / liveResize-deferred notifications posted strictly AFTER atomic commit.
-    if (nextFocusedPk != prevFocusedPk) {
+    NbAxElement *focusHolder =
+        (hdr.focused_idx >= 0) ? flatEls[(NSUInteger)hdr.focused_idx] : nil;
+    if ([focusHolder nbFocusTarget].packedId != prevFocusedPk) {
       nb_ax_post_or_defer_notification(
           ctx, ctx.metalView, NSAccessibilityFocusedUIElementChangedNotification);
     }
@@ -1802,7 +1862,7 @@ int32_t nb_host_take_ax_action(
     }
     out_meta3[0] = rec.kind;
     out_meta3[1] = rec.windowId;
-    out_meta3[2] = 0U;
+    out_meta3[2] = rec.axRev;
     *out_packed_id = rec.packedId;
     if (utf8Data.length > 0U && out_utf8_buf != NULL) {
       memcpy(out_utf8_buf, utf8Data.bytes, utf8Data.length);

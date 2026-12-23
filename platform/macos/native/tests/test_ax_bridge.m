@@ -120,18 +120,27 @@ static void nb_test_expect_ax_notifications(NbWindowContext *ctx, int32_t posted
   assert(ctx.axPendingNotifications.count == 0U);
 }
 
-static void nb_test_expect_ax_action(int64_t appH, uint32_t kind, uint64_t packedId) {
+static void nb_test_expect_ax_action_text(
+    int64_t appH, uint32_t kind, uint64_t packedId, uint32_t rev, NSString *text) {
   NbDispatchEntry entries[2];
   assert(nb_host_peek_dispatch(appH, 0, entries, 2) == 1);
   NbDispatchEntry entry = entries[0];
   assert(entry.channel == NB_DISPATCH_CHAN_AX_ACTION);
   uint32_t meta[3];
   uint64_t receivedId;
+  uint8_t utf8[16];
   int32_t utf8Len;
-  assert(nb_host_take_ax_action(appH, entry.payload_handle, meta, &receivedId, NULL, 0, &utf8Len) == 1);
-  assert(meta[0] == kind && receivedId == packedId && utf8Len == 0);
+  assert(nb_host_take_ax_action(appH, entry.payload_handle, meta, &receivedId, utf8, sizeof(utf8), &utf8Len) == 1);
+  assert(meta[0] == kind && receivedId == packedId && meta[2] == rev);
+  assert(utf8Len == (int32_t)text.length && memcmp(utf8, text.UTF8String, (size_t)utf8Len) == 0);
   nb_host_consume_dispatch_entry(appH, NB_DISPATCH_CHAN_AX_ACTION, entry.payload_handle);
   nb_host_ack_barrier(appH, entry.barrier_serial);
+}
+
+static void nb_test_expect_ax_action(int64_t appH, uint32_t kind, uint64_t packedId) {
+  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)appH;
+  NbWindowContext *ctx = app.windows[@(1U)];
+  nb_test_expect_ax_action_text(appH, kind, packedId, ctx.axSnapshotRev, @"");
 }
 
 static void nb_test_publish_and_expect_notifications(
@@ -141,6 +150,23 @@ static void nb_test_publish_and_expect_notifications(
   NSData *pkt = nb_test_build_nbax_version(version, serial, -1, serial, recs, count, pool);
   assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt.bytes, (int32_t)pkt.length) == 1);
   assert(g_nb_test_ax_notifications_posted == posted + delta);
+}
+
+// Publishes during a live resize, with `focused` holding the focus, and expects `pending` to wait.
+static void nb_test_publish_v6_in_resize(
+    int64_t winH, NbWindowContext *ctx, uint32_t serial, int32_t focused,
+    const NbAxNodeRecord *recs, uint32_t count, NSData *pool, NSArray *pending) {
+  NSMutableData *records = [NSMutableData dataWithBytes:recs length:count * sizeof(NbAxNodeRecord)];
+  if (focused >= 0) {
+    ((NbAxNodeRecord *)records.mutableBytes)[focused].flags |= NB_AX_NODE_FLAG_FOCUSED;
+  }
+  int32_t posted = g_nb_test_ax_notifications_posted;
+  ctx.inLiveResize = YES;
+  NSData *pkt = nb_test_build_nbax_version(
+      NB_AX_VERSION_V6, serial, focused, serial, records.bytes, count, pool);
+  assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt.bytes, (int32_t)pkt.length) == 1);
+  assert(g_nb_test_ax_notifications_posted == posted);
+  assert([ctx.axPendingNotifications ?: @[] isEqualToArray:pending]);
 }
 
 static void nb_test_expect_rejected_snapshot(int64_t winH, NbWindowContext *ctx, NSData *pkt) {
@@ -1660,7 +1686,8 @@ int main(void) {
           [LINK] = {NB_AX_ROLE_LINK, control, -1, -1, @"Docs"},
           [TOGGLE] = {NB_AX_ROLE_TOGGLE_BUTTON, control | NB_AX_NODE_FLAG_CHECKED, -1, -1, @"Bold"},
           [DISCLOSURE] = {NB_AX_ROLE_DISCLOSURE, control, -1, -1, @"Details"},
-          [SLIDER] = {NB_AX_ROLE_SLIDER, enabled | NB_AX_NODE_FLAG_FOCUSABLE, -1, 3050, @"Volume"},
+          [SLIDER] = {NB_AX_ROLE_SLIDER, enabled | NB_AX_NODE_FLAG_FOCUSABLE | NB_AX_NODE_FLAG_STEPPABLE,
+                      -1, 3050, @"Volume"},
           [PROGRESS] = {NB_AX_ROLE_PROGRESS_BAR, enabled, -1, 4200, @"Upload"},
           [SEPARATOR] = {NB_AX_ROLE_SEPARATOR, enabled, -1, -1, @""},
           [TOOLBAR] = {NB_AX_ROLE_TOOLBAR, enabled, -1, -1, @"Format"},
@@ -1714,6 +1741,14 @@ int main(void) {
         memcpy(bad, records, sizeof(bad));
         bad[malformed[i].index].flags |= malformed[i].flags;
         bad[malformed[i].index].row_index = malformed[i].row;
+        nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
+            NB_AX_VERSION_V6, axSerial, -1, axSerial, bad, V6_RECORD_COUNT, v6Pool));
+      }
+      const int32_t badSteps[] = {NB_AX_RANGE_MAX + 1, (NB_AX_RANGE_MAX + 1) << 16, -1};
+      for (size_t i = 0; i < sizeof(badSteps) / sizeof(badSteps[0]); i++) {
+        NbAxNodeRecord bad[V6_RECORD_COUNT];
+        memcpy(bad, records, sizeof(bad));
+        bad[SLIDER].row_count = badSteps[i];
         nb_test_expect_rejected_snapshot(winH, ctx, nb_test_build_nbax_version(
             NB_AX_VERSION_V6, axSerial, -1, axSerial, bad, V6_RECORD_COUNT, v6Pool));
       }
@@ -1818,10 +1853,53 @@ int main(void) {
       [els[DOCS] setAccessibilityExpanded:YES];
       assert(![els[PROGRESS] accessibilityPerformIncrement] && ![els[SLIDER] accessibilityPerformPress]);
       assert(![els[DISCLOSURE] accessibilityPerformShowMenu]);
+      [els[SLIDER] setAccessibilityValue:@40];
       assert(app.axActions.count == 0U);
 
-      // 43. Each state change posts its own notification, on the element AppKit expects.
+      // Setting the value and stepping are separate abilities of a slider. The value is a target
+      // on the scale the element reports.
       NbAxNodeRecord changed[V6_RECORD_COUNT];
+      memcpy(changed, records, sizeof(changed));
+      changed[SLIDER].flags ^= NB_AX_NODE_FLAG_STEPPABLE | NB_AX_NODE_FLAG_SETTABLE;
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V6, axSerial++, changed, V6_RECORD_COUNT, v6Pool, 0);
+      assert([els[SLIDER] isAccessibilitySelectorAllowed:@selector(setAccessibilityValue:)]);
+      assert(![els[SLIDER] isAccessibilitySelectorAllowed:@selector(accessibilityPerformIncrement)]);
+      assert(![els[SLIDER] accessibilityPerformIncrement]);
+      const struct {
+        double percent;
+        __unsafe_unretained NSString *target;
+      } settable[] = {{40.0, @"4000"}, {0.0, @"0"}, {100.0, @"10000"}, {33.337, @"3334"}};
+      for (size_t i = 0; i < sizeof(settable) / sizeof(settable[0]); i++) {
+        [els[SLIDER] setAccessibilityValue:@(settable[i].percent)];
+        nb_test_expect_ax_action_text(appH, NB_AX_ACTION_SET_RANGE, records[SLIDER].packed_id,
+                                      ctx.axSnapshotRev, settable[i].target);
+      }
+      for (id refused in @[@(-0.01), @100.01, @(NAN), @(INFINITY), @"40"]) {
+        [els[SLIDER] setAccessibilityValue:refused];
+      }
+      assert(app.axActions.count == 0U);
+
+      // An action names the tree it was requested against, not the one shown when it is taken.
+      uint32_t requestedRev = ctx.axSnapshotRev;
+      assert([els[LINK] accessibilityPerformPress]);
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V6, axSerial++, records, V6_RECORD_COUNT, v6Pool, 0);
+      assert(ctx.axSnapshotRev != requestedRev);
+      nb_test_expect_ax_action_text(
+          appH, NB_AX_ACTION_PRESS, records[LINK].packed_id, requestedRev, @"");
+
+      // A disclosure nothing presses cannot be opened either.
+      changed[DISCLOSURE].flags &= ~NB_AX_NODE_FLAG_PRESS;
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V6, axSerial++, changed, V6_RECORD_COUNT, v6Pool, 0);
+      assert(![els[DISCLOSURE] isAccessibilitySelectorAllowed:@selector(setAccessibilityExpanded:)]);
+      [els[DISCLOSURE] setAccessibilityExpanded:YES];
+      assert(app.axActions.count == 0U);
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V6, axSerial++, records, V6_RECORD_COUNT, v6Pool, 0);
+
+      // 43. Each state change posts its own notification, on the element AppKit expects.
       memcpy(changed, records, sizeof(changed));
       changed[TOGGLE].flags &= ~NB_AX_NODE_FLAG_CHECKED;
       changed[DISCLOSURE].flags |= NB_AX_NODE_FLAG_EXPANDED;
@@ -1833,8 +1911,9 @@ int main(void) {
       ctx.inLiveResize = YES;
       nb_test_publish_and_expect_notifications(
           winH, NB_AX_VERSION_V6, axSerial++, changed, V6_RECORD_COUNT, v6Pool, 0);
-      // The active row leads, whatever is selected.
-      assert([[els[TREE] accessibilitySelectedRows] isEqualToArray:@[els[DOCS]]]);
+      // An active row is not selected by being active.
+      assert([[els[TREE] accessibilitySelectedRows] isEqualToArray:@[els[MAIN]]]);
+      assert([els[MAIN] isAccessibilitySelected] && ![els[DOCS] isAccessibilitySelected]);
       nb_test_expect_ax_notifications(ctx, posted, @[
           @[els[TOGGLE], NSAccessibilityValueChangedNotification],
           @[els[SLIDER], NSAccessibilityValueChangedNotification],
@@ -1842,8 +1921,52 @@ int main(void) {
           @[els[DISCLOSURE], (__bridge NSAccessibilityNotificationName)kAXExpandedChangedNotification],
           @[els[SRC], NSAccessibilityRowCollapsedNotification],
           @[els[DOCS], NSAccessibilityRowExpandedNotification],
-          @[els[TREE], NSAccessibilitySelectedRowsChangedNotification],
       ]);
+
+      // The active row of a focused tree is the focused element; the selection moves on its own.
+      NSArray *focusChanged = @[view, NSAccessibilityFocusedUIElementChangedNotification];
+      NSArray *rowsChanged = @[els[TREE], NSAccessibilitySelectedRowsChangedNotification];
+      assert([view accessibilityFocusedUIElement] == view && ![els[DOCS] isAccessibilityFocused]);
+      posted = g_nb_test_ax_notifications_posted;
+      nb_test_publish_v6_in_resize(winH, ctx, axSerial++, TREE, changed, V6_RECORD_COUNT, v6Pool, @[focusChanged]);
+      nb_test_expect_ax_notifications(ctx, posted, @[focusChanged]);
+      assert([view accessibilityFocusedUIElement] == els[DOCS]);
+      assert([els[DOCS] isAccessibilityFocused] && ![els[TREE] isAccessibilityFocused]);
+
+      changed[MAIN].flags &= ~NB_AX_NODE_FLAG_SELECTED;
+      changed[LIB].flags |= NB_AX_NODE_FLAG_SELECTED;
+      posted = g_nb_test_ax_notifications_posted;
+      nb_test_publish_v6_in_resize(winH, ctx, axSerial++, TREE, changed, V6_RECORD_COUNT, v6Pool, @[rowsChanged]);
+      nb_test_expect_ax_notifications(ctx, posted, @[rowsChanged]);
+      assert([[els[TREE] accessibilitySelectedRows] isEqualToArray:@[els[LIB]]]);
+      assert([view accessibilityFocusedUIElement] == els[DOCS]);
+
+      changed[DOCS].flags &= ~NB_AX_NODE_FLAG_ACTIVE;
+      changed[SRC].flags |= NB_AX_NODE_FLAG_ACTIVE | NB_AX_NODE_FLAG_SELECTED;
+      posted = g_nb_test_ax_notifications_posted;
+      nb_test_publish_v6_in_resize(
+          winH, ctx, axSerial++, TREE, changed, V6_RECORD_COUNT, v6Pool, @[focusChanged, rowsChanged]);
+      nb_test_expect_ax_notifications(ctx, posted, @[focusChanged, rowsChanged]);
+      assert([[els[TREE] accessibilitySelectedRows] isEqualToArray:(@[els[SRC], els[LIB]])]);
+      assert([view accessibilityFocusedUIElement] == els[SRC]);
+
+      changed[SRC].flags &= ~NB_AX_NODE_FLAG_ACTIVE;
+      posted = g_nb_test_ax_notifications_posted;
+      nb_test_publish_v6_in_resize(winH, ctx, axSerial++, TREE, changed, V6_RECORD_COUNT, v6Pool, @[focusChanged]);
+      nb_test_expect_ax_notifications(ctx, posted, @[focusChanged]);
+      assert([view accessibilityFocusedUIElement] == els[TREE] && [els[TREE] isAccessibilityFocused]);
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V6, axSerial++, changed, V6_RECORD_COUNT, v6Pool, 1);
+
+      // A row toggled during a resize reports only the direction it ends on.
+      NSArray *collapsed = @[els[DOCS], NSAccessibilityRowCollapsedNotification];
+      NSArray *expandedAgain = @[els[DOCS], NSAccessibilityRowExpandedNotification];
+      posted = g_nb_test_ax_notifications_posted;
+      for (NSArray *direction in @[collapsed, expandedAgain, collapsed]) {
+        changed[DOCS].flags ^= NB_AX_NODE_FLAG_EXPANDED;
+        nb_test_publish_v6_in_resize(winH, ctx, axSerial++, -1, changed, V6_RECORD_COUNT, v6Pool, @[direction]);
+      }
+      nb_test_expect_ax_notifications(ctx, posted, @[collapsed]);
 
       // Losing its position turns a progress bar into a busy indicator; a disabled slider stops.
       changed[PROGRESS].row_index = -1;

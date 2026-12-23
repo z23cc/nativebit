@@ -1,5 +1,7 @@
 import {
+  "moonbitlang/core/json",
   "z23cc/nativebit/graphemes",
+  "z23cc/nativebit/markdown",
 }
 
 import {

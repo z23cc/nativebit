@@ -1,0 +1,156 @@
+///|
+/// The kind of the custom block that holds a table of a Markdown file. Its `data` is the Markdown
+/// of the table, which `write_markdown` writes again, and its `text` has a line for each row.
+pub let markdown_table : String = "markdown-table"
+
+///|
+/// The document that Markdown says, as `@markdown.parse` reads it. HTML in it is text. A paragraph
+/// that is only a picture is a picture block. A link or picture with an address that `Link::new`
+/// refuses is only its text.
+pub fn read_markdown(
+  text : String,
+  max_units~ : Int32 = max_units,
+  max_blocks~ : Int32 = max_blocks,
+) -> Imported {
+  let (text, cut) = capped(text, max_units)
+  let out = Collector(max_blocks)
+  out.markdown_blocks(@markdown.parse(text).blocks, [])
+  out.cut = out.cut || cut
+  out.done()
+}
+
+///|
+/// Adds blocks inside of `levels`. The parser nests them 32 deep at most.
+fn Collector::markdown_blocks(
+  self : Collector,
+  blocks : Array[@markdown.Block],
+  levels : Array[Level],
+) -> Unit {
+  if blocks.is_empty() && !levels.is_empty() {
+    self.add(levels[:], Paragraph(no_inlines))
+  }
+  for block in blocks {
+    match block {
+      Paragraph([Image({ link: None, .. } as image)]) =>
+        match picture_of(image) {
+          Some(picture) => self.add(levels[:], Picture(picture))
+          None => self.add(levels[:], Paragraph(Inlines::new(image.alt)))
+        }
+      Paragraph(inlines) =>
+        self.add(levels[:], Paragraph(from_markdown(inlines)))
+      Heading(level, inlines) =>
+        self.add(
+          levels[:],
+          Heading(HeadingLevel::of(level), from_markdown(inlines)),
+        )
+      Quote(blocks) =>
+        self.markdown_blocks(blocks, [..levels, Quote(self.id())])
+      List(list) =>
+        for item in list.items {
+          let (blocks, checked) = match item {
+            { checked: Some(done), blocks, } => (blocks, Some(done))
+            // The parser reads a task without text as text. `write_markdown` makes one when a
+            // task starts with another block.
+            {
+              blocks: [
+                Paragraph([Text({ text: "[ ]" | "[x]" | "[X]" as box, .. })]),
+                .. rest,
+              ],
+              ..
+            } => (rest.to_owned(), Some(box != "[ ]"))
+            { blocks, .. } => (blocks, None)
+          }
+          let marker : Marker = match (checked, list.start) {
+            (Some(done), _) => Task(done)
+            (None, Some(n)) => Ordered(n)
+            (None, None) => Bullet
+          }
+          self.markdown_blocks(blocks, [..levels, Item(self.id(), marker)])
+        }
+      Code(code) => self.add(levels[:], Code(code.language, code.code))
+      Table(table) => self.add(levels[:], Custom(table_block(table)))
+      Rule => self.add(levels[:], Divider)
+    }
+  }
+}
+
+///|
+fn from_markdown(inlines : Array[@markdown.Inline]) -> Inlines {
+  let link_of = (link : @markdown.Link?) => {
+    link.bind(link => Link::new(link.url, title=link.title))
+  }
+  let out = InlinesBuilder()
+  for one in inlines {
+    match one {
+      Text(span) =>
+        out.add_text(span.text, {
+          ..plain_style,
+          bold: span.strong,
+          italic: span.emphasis,
+          strike: span.strikethrough,
+          code: span.code,
+          link: link_of(span.link),
+        })
+      Image(image) => {
+        let style = { ..plain_style, link: link_of(image.link), }
+        match picture_of(image) {
+          Some(picture) => out.add_atom(Picture(picture), style)
+          None => out.add_text(image.alt, style)
+        }
+      }
+    }
+  }
+  out.done()
+}
+
+///|
+fn picture_of(image : @markdown.Image) -> Picture? {
+  Link::new(image.url).map(link => {
+    Picture::new(link.url, alt=image.alt, title=image.title)
+  })
+}
+
+///|
+fn table_block(table : @markdown.Table) -> Custom {
+  let data = StringBuilder()
+  let text = StringBuilder()
+  let columns = table.align.length()
+  let row = (cells : Array[Array[@markdown.Inline]]) => {
+    for i in 0..<columns {
+      let cell = match cells.get(i) {
+        Some(inlines) => from_markdown(inlines)
+        None => no_inlines
+      }
+      data.write_string("| ")
+      let written = markdown_inlines(cell, one_line=true, cell=true)
+      if !written.is_empty() {
+        data.write_string(written)
+        data.write_char(' ')
+      }
+      if i > 0 {
+        text.write_char('\t')
+      }
+      text.write_string(clean_line(cell.plain_text()))
+    }
+    data.write_char('|')
+  }
+  row(table.header)
+  data.write_char('\n')
+  for align in table.align {
+    data.write_string(
+      match align {
+        Natural => "| --- "
+        Left => "| :-- "
+        Center => "| :-: "
+        Right => "| --: "
+      },
+    )
+  }
+  data.write_char('|')
+  for cells in table.rows {
+    data.write_char('\n')
+    text.write_char('\n')
+    row(cells)
+  }
+  { kind: markdown_table, data: data.to_string(), text: text.to_string(), }
+}

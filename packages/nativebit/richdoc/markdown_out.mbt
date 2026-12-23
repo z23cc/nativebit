@@ -1,0 +1,538 @@
+///|
+/// The slice as Markdown. `read_markdown` gives the same document but for what Markdown has not:
+/// underlines, colors and the size of pictures. Mentions and custom blocks are text then, empty
+/// paragraphs go, and a line break in a heading below the second level or in code within a text is
+/// a space. A style that ends at a space takes it out, and one that starts or ends beside a
+/// punctuation mark within a word may be read as text.
+pub fn write_markdown(slice : Slice) -> String {
+  let blocks = slice.to_blocks()
+  blocks.drop_empty()
+  let outline = blocks.outline(0, blocks.list.length())
+  let out = StringBuilder()
+  // For each open level what comes before a line in it.
+  let mut open : Array[String] = []
+  // Whether the list that an item is in at each level has ")" behind its numbers.
+  let mut paren : Array[Bool] = []
+  for i, block in blocks.list {
+    let levels = outline[i]
+    let kept = if i > 0 { shared(blocks.list[i - 1], block) } else { 0 }
+    let before = [..open[:kept]]
+    let parens = [..paren[:kept]]
+    let put = (before : String, line : String) => {
+      // No spaces at the end of an empty line.
+      if line.is_empty() {
+        out.write_view(before.trim_end())
+      } else {
+        out.write_string(before)
+        out.write_string(line)
+      }
+      out.write_char('\n')
+    }
+    if i > 0 && !is_tight(blocks.list[i - 1], block, levels, kept) {
+      put(before.join(""), "")
+    }
+    let mut first = before.join("")
+    for d in kept..<levels.length() {
+      let was = if d == kept && i > 0 {
+        outline[i - 1].get(d).map(one => one.level)
+      } else {
+        None
+      }
+      let (mark, rest, is_paren) = match levels[d].level {
+        Quote(_) => ("> ", "> ", false)
+        Item(_, Bullet) => ("- ", "  ", false)
+        Item(_, Task(done)) =>
+          (if done { "- [x] " } else { "- [ ] " }, "  ", false)
+        Item(_, Ordered(n)) => {
+          // Two lists beside each other are two only with another mark.
+          let is_paren = match was {
+            Some(Item(_, Ordered(m))) =>
+              if n == m {
+                paren[d]
+              } else {
+                !paren[d]
+              }
+            _ => false
+          }
+          let number = levels[d].number.clamp(min=0, max=999999999).to_string()
+          let mark = number + (if is_paren { ") " } else { ". " })
+          (mark, " ".repeat(mark.length()), is_paren)
+        }
+      }
+      before.push(rest)
+      parens.push(is_paren)
+      if levels[d].level is Item(_, Task(_)) &&
+        !(d + 1 == levels.length() && block.body is Paragraph(_)) {
+        // Only text can come right behind the box.
+        put(first + mark, "")
+        first = before.join("")
+        put(first, "")
+      } else {
+        first += mark
+      }
+    }
+    open = before
+    paren = parens
+    let rest = open.join("")
+    for k, line in markdown_lines(block) {
+      put(if k == 0 { first } else { rest }, line)
+    }
+  }
+  out.to_string()
+}
+
+///|
+/// Takes out the paragraphs without text, which no Markdown says. One that is all of an item or
+/// a quote stays.
+fn Blocks::drop_empty(self : Blocks) -> Unit {
+  let list = self.list
+  let empty = (i : Int32) => {
+    match list[i].body {
+      Paragraph(text) => is_blank(text.text)
+      Custom(custom) => custom.kind != markdown_table && is_blank(custom.text)
+      _ => false
+    }
+  }
+  let kept = []
+  for i, block in list {
+    let depth = block.levels.length() - 1
+    let alone = depth >= 0 &&
+      (i == 0 || shared(list[i - 1], block) <= depth) &&
+      (i + 1 == list.length() || shared(block, list[i + 1]) <= depth)
+    if !empty(i) || alone {
+      kept.push(block)
+    }
+  }
+  list.clear()
+  list.append(kept)
+}
+
+///|
+fn is_blank(text : String) -> Bool {
+  text.iter().all(c => c is (' ' | '\t' | '\n'))
+}
+
+///|
+/// Whether an item can come right below the block before it.
+fn is_tight(
+  before : Block,
+  block : Block,
+  levels : Array[OutlineLevel],
+  kept : Int32,
+) -> Bool {
+  guard before.body is Paragraph(text) &&
+    !is_blank(text.text) &&
+    !(block.body is Paragraph(text) && is_blank(text.text)) &&
+    kept < levels.length() else {
+    return false
+  }
+  // It starts a list in the text of the item before, where only some may.
+  let sibling = before.levels.length() > kept
+  match levels[kept].level {
+    Quote(_) => false
+    Item(_, Ordered(_)) => sibling || (kept > 0 && levels[kept].number == 1)
+    Item(_, _) => sibling || kept > 0
+  }
+}
+
+///|
+fn markdown_lines(block : Block) -> Array[String] {
+  let split = (text : String) => {
+    text.split("\n").map(line => line.to_owned()).collect()
+  }
+  match block.body {
+    Paragraph(text) => split(markdown_inlines(text, one_line=false))
+    Heading(H1 | H2 as level, text) if text.text.contains_char('\n') => {
+      let lines = split(markdown_inlines(text, one_line=false))
+      lines.push(if level is H1 { "===" } else { "---" })
+      lines
+    }
+    Heading(level, text) => {
+      let text = markdown_inlines(text, one_line=true)
+      // A word of "#" at the end would close the heading.
+      let head = text.trim_end(chars="#")
+      let text = if head.length() < text.length() && head is [.., ' ' | '\t'] {
+        "\{head}\\\{text[head.length():]}"
+      } else {
+        text
+      }
+      ["#".repeat(level.to_int()) + " " + text]
+    }
+    Code(language, code) => {
+      let fence = fence_for(code, 3)
+      let open = StringBuilder()
+      open.write_string(fence)
+      for c in language.trim() {
+        match c {
+          // The parser takes one word, and no backtick can be in this line.
+          ' ' => break
+          '`' => ()
+          '\\' | '&' => {
+            open.write_char('\\')
+            open.write_char(c)
+          }
+          _ => open.write_char(c)
+        }
+      }
+      let lines = [open.to_string()]
+      if !code.is_empty() {
+        lines.append(split(code))
+      }
+      lines.push(fence)
+      lines
+    }
+    Divider => [if block.levels.is_empty() { "---" } else { "***" }]
+    Picture(picture) => [markdown_picture(picture)]
+    Custom(custom) =>
+      if custom.kind == markdown_table && !custom.data.is_empty() {
+        split(custom.data)
+      } else {
+        split(markdown_inlines(Inlines::new(custom.text), one_line=false))
+      }
+  }
+}
+
+///|
+/// Backticks that are in no part of the text: `least` or more.
+fn fence_for(text : String, least : Int32) -> String {
+  let mut most = 0
+  let mut run = 0
+  for c in text {
+    run = if c == '`' { run + 1 } else { 0 }
+    most = most.max(run)
+  }
+  "`".repeat(least.max(most + 1))
+}
+
+///|
+fn markdown_picture(picture : Picture) -> String {
+  "![\{escaped(picture.alt, "", "")}](\{markdown_target(picture.url, picture.title)})"
+}
+
+///|
+/// The address and the title of a link or a picture.
+fn markdown_target(url : String, title : String) -> String {
+  let out = StringBuilder()
+  let angled = url.is_empty() || url.contains_char(' ')
+  if angled {
+    out.write_char('<')
+  }
+  for c in url {
+    if c is ('\\' | '<' | '>' | '(' | ')' | '&') {
+      out.write_char('\\')
+    }
+    out.write_char(c)
+  }
+  if angled {
+    out.write_char('>')
+  }
+  if !title.is_empty() {
+    out.write_string(" \"")
+    for c in title {
+      if c is ('\\' | '"' | '&') {
+        out.write_char('\\')
+      }
+      out.write_char(c)
+    }
+    out.write_char('"')
+  }
+  out.to_string()
+}
+
+///|
+/// A piece of a text on its way to Markdown.
+priv struct Piece {
+  text : String
+  style : Style
+  atom : Atom?
+}
+
+///|
+/// What stands around text.
+#derive(Eq)
+priv enum Wrap {
+  Link(Link)
+  Mark(Mark)
+}
+
+///|
+fn Style::wraps(self : Style) -> Array[Wrap] {
+  let out = []
+  if self.link is Some(link) {
+    out.push(Wrap::Link(link))
+  }
+  for mark in ([Strike, Bold, Italic] : Array[Mark]) {
+    if self.has(mark) {
+      out.push(Mark(mark))
+    }
+  }
+  out
+}
+
+///|
+/// The text as Markdown, in one line for a heading or for the cell of a table.
+fn markdown_inlines(
+  text : Inlines,
+  one_line~ : Bool,
+  cell~ : Bool = false,
+) -> String {
+  let pieces = markdown_pieces(text, one_line)
+  let out = StringBuilder()
+  let open : Array[Wrap] = []
+  let close = () => {
+    match open.pop() {
+      Some(Link(link)) =>
+        out.write_string("](\{markdown_target(link.url, link.title)})")
+      Some(Mark(mark)) => out.write_string(delimiter(mark))
+      None => ()
+    }
+  }
+  for i, piece in pieces {
+    let mut wanted = piece.style.wraps()
+    if piece.is_gap() {
+      // A delimiter beside a space is text, so a space ends what has to end behind it, and starts
+      // nothing but a link.
+      let next = match pieces.get(i + 1) {
+        Some(next) => next.style.wraps()
+        None => []
+      }
+      while open.iter().any(wrap => !next.contains(wrap)) {
+        close()
+      }
+      wanted = wanted.filter(wrap => wrap is Link(_) || open.contains(wrap))
+    }
+    while open.iter().any(wrap => !wanted.contains(wrap)) {
+      close()
+    }
+    // What goes on the longest is outside, so that less has to be closed on the way.
+    let length = (wrap : Wrap) => {
+      let mut end = i
+      while end < pieces.length() && pieces[end].style.wraps().contains(wrap) {
+        end += 1
+      }
+      end - i
+    }
+    let missing = wanted.filter(wrap => !open.contains(wrap))
+    missing.sort_by((a, b) => length(b) - length(a))
+    for wrap in missing {
+      out.write_string(
+        match wrap {
+          Link(_) => "["
+          Mark(mark) => delimiter(mark)
+        },
+      )
+      open.push(wrap)
+    }
+    match piece.atom {
+      Some(Picture(picture)) => out.write_string(markdown_picture(picture))
+      _ => {
+        let before = if i > 0 { pieces[i - 1].text } else { "\n" }
+        let after = if i + 1 < pieces.length() {
+          pieces[i + 1].text
+        } else {
+          "\n"
+        }
+        out.write_string(
+          if piece.text == "\n" {
+            "\\\n"
+          } else if piece.style.code {
+            let code = code_span(piece.text)
+            // A cell ends at a bar, in code too.
+            if cell {
+              code.replace_all(old="|", new="\\|")
+            } else {
+              code
+            }
+          } else {
+            escaped(piece.text, before, after)
+          },
+        )
+      }
+    }
+  }
+  while !open.is_empty() {
+    close()
+  }
+  out.to_string()
+}
+
+///|
+fn delimiter(mark : Mark) -> String {
+  match mark {
+    Bold => "**"
+    Strike => "~~"
+    _ => "*"
+  }
+}
+
+///|
+/// Text in backticks, with a space inside where the parser takes one off.
+fn code_span(text : String) -> String {
+  let fence = fence_for(text, 1)
+  let pad = if text.has_prefix("`") ||
+    text.has_suffix("`") ||
+    (text.has_prefix(" ") && text.has_suffix(" ") && !is_blank(text)) {
+    " "
+  } else {
+    ""
+  }
+  fence + pad + text + pad + fence
+}
+
+///|
+/// The runs with each line break and each space at an end of a style on its own. Such a space has
+/// only the styles of both sides, for a delimiter beside a space is text.
+fn markdown_pieces(text : Inlines, one_line : Bool) -> Array[Piece] {
+  // What Markdown has not is gone first, so that a run is as long as it can be.
+  let flat = InlinesBuilder()
+  for run in text.runs {
+    let style = { ..run.style, underline: false, color: None, highlight: None, }
+    match run.atom {
+      Some(Picture(_) as atom) => flat.add_atom(atom, { ..style, code: false, })
+      Some(Mention(mention)) => flat.add_text(mention.label, style)
+      None => {
+        let part = text.text[run.start:run.end].to_owned()
+        flat.add_text(
+          if one_line || style.code {
+            part.replace_all(old="\n", new=" ")
+          } else {
+            part
+          },
+          style,
+        )
+      }
+    }
+  }
+  let flat = flat.done()
+  let pieces : Array[Piece] = []
+  for run in flat.runs {
+    let { style, atom, .. } = run
+    let push = (from : Int32, to : Int32) => {
+      if from < to {
+        pieces.push({ text: flat.text[from:to].to_owned(), style, atom, })
+      }
+    }
+    if style.code || atom is Some(_) {
+      push(run.start, run.end)
+      continue
+    }
+    // Each line with the spaces at its ends apart.
+    let unit = (i : Int32) => flat.text.code_unit_at(i).to_int()
+    let mut line = run.start
+    while line < run.end {
+      let mut end = line
+      while end < run.end && unit(end) != '\n' {
+        end += 1
+      }
+      let mut from = line
+      while from < end && is_space(unit(from)) {
+        from += 1
+      }
+      let mut to = end
+      while to > from && is_space(unit(to - 1)) {
+        to -= 1
+      }
+      push(line, from)
+      push(from, to)
+      push(to, end)
+      if end < run.end {
+        push(end, end + 1)
+      }
+      line = end + 1
+    }
+  }
+  // Breaks at the ends of a text are none in Markdown.
+  while pieces.last() is Some({ text: "\n", style: { code: false, .. }, .. }) {
+    ignore(pieces.pop())
+  }
+  let narrow = (from : Int32, to : Int32, step : Int32) => {
+    let mut beside = plain_style
+    let mut i = from
+    while i != to {
+      let piece = pieces[i]
+      if piece.is_gap() {
+        let mut style = piece.style
+        for mark in ([Bold, Italic, Strike] : Array[Mark]) {
+          style = style.with_mark(mark, style.has(mark) && beside.has(mark))
+        }
+        pieces[i] = { ..piece, style, }
+      } else {
+        beside = piece.style
+      }
+      i += step
+    }
+  }
+  narrow(0, pieces.length(), 1)
+  narrow(pieces.length() - 1, -1, -1)
+  pieces
+}
+
+///|
+/// Whether the piece is only space.
+fn Piece::is_gap(self : Piece) -> Bool {
+  self.atom is None &&
+  !self.style.code &&
+  is_space(self.text.code_unit_at(0).to_int())
+}
+
+///|
+/// Text that is read as itself. `before` and `after` are what is beside it, "\n" at an end of a
+/// line.
+fn escaped(text : String, before : String, after : String) -> String {
+  let length = text.length()
+  let unit = (i : Int32) => {
+    if i < 0 {
+      if before.is_empty() {
+        0
+      } else {
+        before.code_unit_at(before.length() - 1).to_int()
+      }
+    } else if i >= length {
+      if after.is_empty() {
+        0
+      } else {
+        after.code_unit_at(0).to_int()
+      }
+    } else {
+      text.code_unit_at(i).to_int()
+    }
+  }
+  let starts = unit(-1) == '\n'
+  if is_space(unit(0)) && (starts || unit(length) == '\n') {
+    // Only spaces, which go at the end of a line and are an indent at its start.
+    return text
+      .replace_all(old=" ", new="&#32;")
+      .replace_all(old="\t", new="&#9;")
+  }
+  let mut digits = 0
+  while digits < length && unit(digits) is ('0'..<='9') {
+    digits += 1
+  }
+  let out = StringBuilder()
+  let mut at = 0
+  for c in text {
+    let i = at
+    at += c.utf16_len()
+    let next = unit(at)
+    let escape = match c {
+      '\\' | '`' | '*' | '[' | ']' | '<' | '~' | '|' => true
+      '_' => !(is_word(unit(i - 1)) && is_word(next))
+      '&' => next == '#' || is_word(next)
+      '!' => next == '[' || next == 0xFFFC || at == length
+      '#' | '+' | '-' | '>' | '=' => starts && i == 0
+      // "www.", "https://" and an address with "@" are links where they stand.
+      '@' => i > 0 && at < length
+      '.' =>
+        (starts && i == digits && digits > 0) ||
+        (unit(i - 1) is ('w' | 'W') && unit(i - 2) is ('w' | 'W'))
+      ')' => starts && i == digits && digits > 0
+      ':' => next == '/' || (starts && i == 0)
+      _ => false
+    }
+    if escape {
+      out.write_char('\\')
+    }
+    out.write_char(c)
+  }
+  out.to_string()
+}

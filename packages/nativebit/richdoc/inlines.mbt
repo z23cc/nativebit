@@ -447,6 +447,16 @@ fn InlinesBuilder::add_text(
 }
 
 ///|
+fn InlinesBuilder::add_atom(
+  self : InlinesBuilder,
+  atom : Atom,
+  style : Style,
+) -> Unit {
+  self.text.write_char('\u{FFFC}')
+  self.push(1, style, Some(atom.cleaned()))
+}
+
+///|
 fn InlinesBuilder::done(self : InlinesBuilder) -> Inlines {
   if self.length == 0 {
     no_inlines

@@ -1,0 +1,296 @@
+///|
+/// The slice as HTML for the clipboard. Other apps see plain elements and colors. What they do not
+/// know, as the name of a tone, is in `data-` attributes, so that `read_html` gives the same
+/// document. Text of one block has no element around it.
+pub fn write_html(slice : Slice) -> String {
+  let out = StringBuilder()
+  if slice.blocks.is_empty() &&
+    !(slice.head.runs is [{ atom: Some(Picture(_)), .. }]) &&
+    !slice.head.text.has_suffix("\n") {
+    write_html_inlines(out, slice.head)
+    return out.to_string()
+  }
+  let blocks = slice.to_blocks()
+  let outline = blocks.outline(0, blocks.list.length())
+  // For each open level the element of its list, or "blockquote".
+  let open : Array[String] = []
+  let close = () => {
+    if open.pop() is Some(name) {
+      out.write_string(
+        if name == "blockquote" {
+          "</blockquote>"
+        } else {
+          "</li></\{name}>"
+        },
+      )
+    }
+  }
+  for i, block in blocks.list {
+    let levels = outline[i]
+    let kept = if i > 0 { shared(blocks.list[i - 1], block) } else { 0 }
+    while open.length() > kept + 1 {
+      close()
+    }
+    for d in kept..<levels.length() {
+      let level = levels[d].level
+      let was = if d == kept && i > 0 {
+        outline[i - 1].get(d).map(one => one.level)
+      } else {
+        None
+      }
+      let goes_on = match (was, level) {
+        (Some(Item(_, Ordered(m))), Item(_, Ordered(n))) => m == n
+        (Some(Item(_, Bullet | Task(_))), Item(_, Bullet | Task(_))) => true
+        _ => false
+      }
+      if goes_on {
+        out.write_string("</li><li>")
+      } else {
+        if open.length() > d {
+          close()
+        }
+        match level {
+          Quote(_) => {
+            open.push("blockquote")
+            out.write_string("<blockquote>")
+          }
+          Item(_, Ordered(n)) => {
+            open.push("ol")
+            out.write_string(
+              if n == 1 {
+                "<ol><li>"
+              } else {
+                "<ol start=\"\{n}\"><li>"
+              },
+            )
+          }
+          Item(_, _) => {
+            open.push("ul")
+            out.write_string("<ul><li>")
+          }
+        }
+      }
+      if level is Item(_, Task(done)) {
+        out.write_string(
+          if done {
+            "<input type=\"checkbox\" checked disabled>"
+          } else {
+            "<input type=\"checkbox\" disabled>"
+          },
+        )
+      }
+    }
+    while open.length() > levels.length() {
+      close()
+    }
+    let first = kept < levels.length() &&
+      levels[levels.length() - 1].level is Item(_, _)
+    write_html_block(out, block, first)
+  }
+  while !open.is_empty() {
+    close()
+  }
+  out.to_string()
+}
+
+///|
+/// `bare` is for the first block of an item, whose text needs no paragraph.
+fn write_html_block(out : StringBuilder, block : Block, bare : Bool) -> Unit {
+  let element = (name : String, more : String, text : Inlines) => {
+    out.write_string("<\{name}\{more}>")
+    write_html_inlines(out, text)
+    // A break at the end shows only with another one, and nothing at all without any.
+    if text.is_empty() || text.text.has_suffix("\n") {
+      out.write_string("<br>")
+    }
+    out.write_string("</\{name}>")
+  }
+  match block.body {
+    Paragraph(text) =>
+      if text.runs is [{ atom: Some(Picture(_)), .. }] {
+        // Else it would be a picture block.
+        element("p", " data-inline=\"\"", text)
+      } else if bare && !text.is_empty() && !text.text.has_suffix("\n") {
+        write_html_inlines(out, text)
+      } else {
+        element("p", "", text)
+      }
+    Heading(level, text) => element("h\{level.to_int()}", "", text)
+    Code(language, code) => {
+      out.write_string("<pre")
+      if !language.is_empty() {
+        out.write_string(" data-language=\"\{html_text(language)}\"")
+      }
+      out.write_string("><code")
+      if !language.is_empty() && !language.contains_char(' ') {
+        out.write_string(" class=\"language-\{html_text(language)}\"")
+      }
+      out.write_char('>')
+      out.write_string(html_text(code))
+      if code.has_suffix("\n") {
+        out.write_char('\n')
+      }
+      out.write_string("</code></pre>")
+    }
+    Divider => out.write_string("<hr>")
+    Picture(picture) => {
+      out.write_string("<figure>")
+      write_html_picture(out, picture)
+      out.write_string("</figure>")
+    }
+    Custom(custom) =>
+      element(
+        "div",
+        " data-custom=\"\{html_text(custom.kind)}\" data-custom-data=\"\{html_text(custom.data)}\" data-custom-text=\"\{html_text(custom.text)}\"",
+        Inlines::new(custom.text),
+      )
+  }
+}
+
+///|
+fn write_html_picture(out : StringBuilder, picture : Picture) -> Unit {
+  out.write_string("<img src=\"\{html_text(picture.url)}\"")
+  let put = (name : String, value : String) => {
+    if !value.is_empty() {
+      out.write_string(" \{name}=\"\{html_text(value)}\"")
+    }
+  }
+  put("alt", picture.alt)
+  put("title", picture.title)
+  put("width", picture.width.map_or("", n => n.to_string()))
+  put("height", picture.height.map_or("", n => n.to_string()))
+  out.write_char('>')
+}
+
+///|
+fn write_html_inlines(out : StringBuilder, text : Inlines) -> Unit {
+  let kept = !text.is_collapsible()
+  if kept {
+    out.write_string("<span style=\"white-space: pre-wrap\">")
+  }
+  for run in text.runs {
+    let ends = []
+    let wrap = (start : String, name : String) => {
+      out.write_string("<\{start}>")
+      ends.push("</\{name}>")
+    }
+    let style = run.style
+    if style.link is Some(link) {
+      let title = if link.title.is_empty() {
+        ""
+      } else {
+        " title=\"\{html_text(link.title)}\""
+      }
+      // `read_html` drops the relative links of a page, for they lead nowhere outside of it.
+      let own = if link.is_absolute() { "" } else { " data-relative=\"\"" }
+      wrap("a href=\"\{html_text(link.url)}\"\{title}\{own}", "a")
+    }
+    if style.color is Some(ink) {
+      wrap(
+        "span style=\"color: \{ink.css(false)}\" data-ink=\"\{ink.name()}\"",
+        "span",
+      )
+    }
+    if style.highlight is Some(ink) {
+      wrap(
+        "mark style=\"background-color: \{ink.css(true)}\" data-ink=\"\{ink.name()}\"",
+        "mark",
+      )
+    }
+    for one in html_marks {
+      if style.has(one.0) {
+        wrap(one.1, one.1)
+      }
+    }
+    match run.atom {
+      Some(Picture(picture)) => write_html_picture(out, picture)
+      Some(Mention({ kind, id, label, })) => {
+        let label = html_text(label)
+        out.write_string(
+          "<span data-mention=\"\{html_text(kind)}\" data-id=\"\{html_text(id)}\" data-label=\"\{label}\">\{label}</span>",
+        )
+      }
+      None =>
+        out.write_string(
+          html_text(text.text[run.start:run.end].to_owned()).replace_all(
+            old="\n",
+            new="<br>",
+          ),
+        )
+    }
+    while ends.pop() is Some(end) {
+      out.write_string(end)
+    }
+  }
+  if kept {
+    out.write_string("</span>")
+  }
+}
+
+///|
+let html_marks : ReadOnlyArray[(Mark, String)] = [
+  (Bold, "strong"),
+  (Italic, "em"),
+  (Underline, "u"),
+  (Strike, "s"),
+  (Code, "code"),
+]
+
+///|
+/// Whether HTML would keep all spaces of the text: single ones between other characters.
+fn Inlines::is_collapsible(self : Inlines) -> Bool {
+  let mut before = '\n'
+  for c in self.text {
+    if c == '\t' ||
+      (c == ' ' && before is (' ' | '\n')) ||
+      (c == '\n' && before == ' ') {
+      return false
+    }
+    before = c
+  }
+  before != ' '
+}
+
+///|
+/// The text for HTML, also between double quotes.
+fn html_text(text : String) -> String {
+  if !text.iter().any(c => c is ('&' | '<' | '>' | '"')) {
+    return text
+  }
+  let out = StringBuilder()
+  for c in text {
+    match c {
+      '&' => out.write_string("&amp;")
+      '<' => out.write_string("&lt;")
+      '>' => out.write_string("&gt;")
+      '"' => out.write_string("&quot;")
+      _ => out.write_char(c)
+    }
+  }
+  out.to_string()
+}
+
+///|
+/// A color for apps that do not know the tone. The view takes its own from the theme.
+fn Ink::css(self : Ink, highlight : Bool) -> String {
+  match self {
+    Rgb(_) => self.name()
+    Tone(tone) => {
+      let (text, back) = match tone {
+        Gray => ("#6b7280", "#e5e7eb")
+        Red => ("#dc2626", "#fecaca")
+        Orange => ("#ea580c", "#fed7aa")
+        Yellow => ("#ca8a04", "#fef08a")
+        Green => ("#16a34a", "#bbf7d0")
+        Blue => ("#2563eb", "#bfdbfe")
+        Purple => ("#9333ea", "#e9d5ff")
+        Pink => ("#db2777", "#fbcfe8")
+      }
+      if highlight {
+        back
+      } else {
+        text
+      }
+    }
+  }
+}

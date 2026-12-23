@@ -6,8 +6,34 @@ import {
 }
 
 // Values
+pub let markdown_table : String
+
+pub fn read_edits(String, max_units? : Int32, max_blocks? : Int32) -> Array[Edit] raise FormatError
+
+pub fn read_html(String, custom? : (Custom) -> Bool, max_units? : Int32, max_blocks? : Int32) -> Imported
+
+pub fn read_json(String, max_units? : Int32, max_blocks? : Int32) -> Document raise FormatError
+
+pub fn read_markdown(String, max_units? : Int32, max_blocks? : Int32) -> Imported
+
+pub fn read_text(String, max_units? : Int32, max_blocks? : Int32) -> Imported
+
+pub fn write_edits(Array[Edit]) -> String
+
+pub fn write_html(Slice) -> String
+
+pub fn write_json(Document) -> String
+
+pub fn write_markdown(Slice) -> String
+
+pub fn write_text(Slice) -> String
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror FormatError {
+  Invalid(String)
+  TooLarge
+}
 
 // Types and methods
 #derive(Eq, @debug.Debug)
@@ -72,6 +98,7 @@ pub struct Document {
   blocks : ReadOnlyArray[Block]
 }
 pub fn Document::new(Array[Block]) -> Self
+pub fn Document::to_slice(Self) -> Slice
 
 #derive(Eq, @debug.Debug)
 pub struct Edit {
@@ -128,6 +155,11 @@ pub(all) enum HeadingLevel {
 }
 pub fn HeadingLevel::of(Int32) -> Self
 pub fn HeadingLevel::to_int(Self) -> Int32
+
+pub struct Imported {
+  document : Document
+  cut : Bool
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Ink {

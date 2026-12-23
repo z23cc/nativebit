@@ -29,36 +29,60 @@ fn OtpKind::clean(self : OtpKind, text : String) -> String {
 }
 
 ///|
-/// The code after an edit left `before` and `after` on the two sides of the caret, where `held`
-/// characters were before and `chosen` of them selected, and the new caret. What was inserted
-/// overwrites what follows it, and a whole code pasted anywhere replaces the old one.
-fn otp_edit(
-  before : String,
-  after : String,
-  held : Int32,
+/// The code and its selection once an edit turned the code `was` into the text `raw`, with the caret
+/// at `caret`. An insertion took the place of `replaced` (`TextBuffer::replaced`); without that the
+/// edit is what differs before the caret.
+///
+/// What was inserted overwrites the cells after it, a whole code replaces everything, and an
+/// insertion with nothing in it that belongs in a code changes nothing.
+fn OtpKind::edit(
+  self : OtpKind,
+  was : String,
+  raw : String,
+  caret : Int32,
+  replaced : (Int32, Int32)?,
   length : Int32,
-  chosen~ : Int32 = 0,
-) -> (String, Int32) {
-  let grown = before.length() + after.length() - held
-  // An insertion takes the place of the selection first.
-  let inserted = grown + chosen
-  if inserted >= length && before.length() >= inserted {
-    let from = before.length() - inserted
-    return (before[from:from + length].to_owned(), length)
+) -> (String, Int32, Int32) {
+  let held = was.length()
+  let (from, to) = match replaced {
+    Some((from, to)) if from <= to &&
+      to <= held &&
+      raw.length() >= from + held - to &&
+      raw.has_prefix(was[:from]) &&
+      raw.has_suffix(was[to:]) => (from, to)
+    _ => {
+      let to = held - (raw.length() - caret)
+      if to < 0 || !raw.has_suffix(was[to:]) {
+        (0, held)
+      } else {
+        let mut from = 0
+        while from < to.min(caret) && raw[from] == was[from] {
+          from += 1
+        }
+        (from, to)
+      }
+    }
   }
-  let after = if grown > 0 {
-    after[grown.min(after.length()):].to_owned()
-  } else {
-    after
+  let kept = was[to:].to_owned()
+  let typed = raw[from:raw.length() - kept.length()].to_owned()
+  let code = self.clean(typed)
+  if code.is_empty() && !typed.is_empty() {
+    return (was, from, to)
   }
-  let all = before + after
+  if code.length() >= length {
+    return (code[:length].to_owned(), length, length)
+  }
+  let over = (code.length() - (to - from)).max(0).min(kept.length())
+  let next = was[:from].to_owned() + code + kept[over:].to_owned()
+  let caret = (from + code.length()).min(length)
   (
-    if all.length() > length {
-      all[:length].to_owned()
+    if next.length() > length {
+      next[:length].to_owned()
     } else {
-      all
+      next
     },
-    before.length().min(length),
+    caret,
+    caret,
   )
 }
 
@@ -78,10 +102,13 @@ priv enum OtpBuffer {
 ///   Left, Right, Home and End move between cells. A press on a filled cell selects it, so the
 ///   next key replaces it.
 /// - A pasted code may hold spaces or dashes and be longer than the cells: what does not belong is
-///   dropped, and a whole code replaces what was there.
+///   dropped, and a whole code replaces what was there. A character that does not belong changes
+///   nothing, over a selected cell too. AX SetValue always replaces the whole code.
+/// - Another `value` from the caller is shown at once, but never over a composition: that ends
+///   first. A caller that ignores a change gets its own value shown again.
 /// - `groups` draws a dash between groups of cells: `[3, 3]` for 123-456.
 /// - `masked` shows dots, and AX and the clipboard get no plain text. A masked code is edited at
-///   its end only.
+///   its end only: the keys that move the caret do nothing there.
 /// - `error` marks the cells and is the field's AX error message.
 /// - AX: one text field named `label` with the code as its value; the cells are hidden.
 ///
@@ -123,7 +150,7 @@ pub fn Ui::otp_input(
   let first = fit(graph.untrack(value))
   let code = Ref(first)
   let buffer : OtpBuffer = if masked {
-    let secret = @signal.SecretBuffer::new(sc, filter~)
+    let secret = @signal.SecretBuffer::new(sc, filter~, end_only=true)
     secret.insert_text(first) |> ignore
     Masked(secret)
   } else {
@@ -331,102 +358,75 @@ pub fn Ui::otp_input(
   // Edits the caller has not heard of yet. Keys can arrive faster than their reports run, and until
   // the last one has run the caller's value is behind the cells, not a different one.
   let unheard = Ref(0)
+  let composing = () => {
+    match buffer {
+      Shown(plain) => plain.is_composing()
+      Masked(_) => false
+    }
+  }
+  let raw = () => {
+    match buffer {
+      Shown(plain) => plain.text()
+      Masked(secret) => secret.with_plaintext(text => text)
+    }
+  }
+  // Shows the caller's value, unless there is an edit it has not heard of or one still under way.
+  let follow = () => {
+    let next = fit(graph.untrack(value))
+    if unheard.val == 0 && next != code.val && !composing() && raw() == code.val {
+      code.val = next
+      write(next, next.length(), next.length())
+    }
+  }
   let report = (text : String, was : String) => {
     unheard.val += 1
     self.driver.push_app_input(sc, () => {
       unheard.val -= 1
       on_change(text)
-      // A caller that keeps another value gets it shown.
-      let kept = fit(graph.untrack(value))
-      if unheard.val == 0 && kept != code.val {
-        code.val = kept
-        write(kept, kept.length(), kept.length())
-      }
-      if text.length() == length && text != was && kept == text {
+      let kept = fit(graph.untrack(value)) == text
+      follow()
+      if text.length() == length && text != was && kept {
         on_complete(text)
       }
     })
     |> ignore
   }
-  // How much of the code was selected before the edit at hand.
-  let chosen = Ref(0)
   // Every edit of the buffer, whichever way it came in, passes here.
   sc.effect(() => {
-    let (before, after) = match buffer {
-      Shown(plain) => {
-        plain.display() |> ignore
-        if plain.is_composing() {
-          return
-        }
-        graph.untrack(() => {
-          let (from, to) = plain.selection()
-          let caret = from.max(to)
-          let text = plain.text()
-          (
-            kind.clean(text[:caret].to_owned()),
-            kind.clean(text[caret:].to_owned()),
-          )
-        })
-      }
-      Masked(secret) => {
-        secret.masked_display() |> ignore
-        secret.with_plaintext(text => {
-          let chars = text.to_array()
-          let caret = secret.caret()
-          (
-            kind.clean(String::from_array(chars[:caret])),
-            kind.clean(String::from_array(chars[caret:])),
-          )
-        })
-      }
+    match buffer {
+      Shown(plain) => plain.display() |> ignore
+      Masked(secret) => secret.masked_display() |> ignore
+    }
+    if composing() {
+      return
     }
     graph.untrack(() => {
       let was = code.val
-      let held = was.length()
-      let raw = match buffer {
-        Shown(plain) => plain.text()
-        Masked(secret) => secret.with_plaintext(text => text)
-      }
-      let replaced = chosen.val
-      if buffer is Shown(plain) {
-        let (from, to) = plain.selection()
-        chosen.val = (to - from).abs()
-      }
-      if raw == was {
-        return
-      }
-      let (next, caret) = match buffer {
-        Shown(_) => otp_edit(before, after, held, length, chosen=replaced)
-        Masked(_) => {
-          // The caret of a masked field is not shown, so an edit counts as one at the end.
-          let inserted = before.length() + after.length() - held
-          if inserted > 0 && before.length() >= inserted {
-            let typed = before[before.length() - inserted:].to_owned()
-            otp_edit(was + typed, "", held, length)
-          } else if inserted == -1 {
-            (was[:held - 1].to_owned(), held - 1)
-          } else {
-            otp_edit(before + after, "", held, length)
+      let text = raw()
+      if text != was {
+        let (caret, replaced) = match buffer {
+          Shown(plain) => {
+            let (from, to) = plain.selection()
+            (from.max(to), plain.replaced())
           }
+          Masked(secret) => (text.length(), secret.replaced())
+        }
+        let (next, from, to) = kind.edit(was, text, caret, replaced, length)
+        code.val = next
+        if text != next {
+          write(next, from, to)
+        }
+        if next != was {
+          report(next, was)
         }
       }
-      code.val = next
-      if raw != next {
-        write(next, caret, caret)
-      }
-      if next != was {
-        report(next, was)
-      }
+      // A value that came during a composition or before a refused edit has waited for this.
+      follow()
     })
   })
   sc.effect(() => {
-    let next = fit(value())
-    graph.untrack(() => {
-      if unheard.val == 0 && next != code.val {
-        code.val = next
-        write(next, next.length(), next.length())
-      }
-    })
+    value() |> ignore
+    graph.untrack(follow)
   })
   @signal.show_in(sc, outer, has_error, child => {
     let message = self.new_text(

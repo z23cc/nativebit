@@ -95,28 +95,21 @@ pub fn Ui::combo_box(
   let set_open = (want : Bool) => {
     update(if want { Open } else { Close }, source.peek(), rows)
   }
-  let layered = self.driver.show_layer(
+  let layered = self.combo_layer(
     sc,
-    () => model.get().open && enabled(),
-    // Not modal, so the trigger stays in the AX tree as the owner of the list box.
-    @signal.LayerSpec::new(
-      part_key(key, 0x434D425F4C415952UL),
-      topmost=true,
-      autofocus=true,
-      restore_focus=true,
-      dismiss_on_outside=true,
-      anchor_key=trigger.key(),
-      placement=BottomStart,
-      gap_pt=combo_gap_pt,
-      margin_pt=combo_margin_pt,
-    ),
-    (s, mount) => {
-      self.combo_popup(
-        s, mount, trigger, key, label, search_label, empty_label, source, selected,
-        model, update, rows, width,
-      )
-    },
-    on_dismiss=_ => set_open(false),
+    trigger,
+    key,
+    label,
+    search_label,
+    empty_label,
+    source,
+    selected,
+    model,
+    update,
+    rows,
+    width,
+    enabled,
+    None,
   )
   let enabled = () => layered && enabled()
   let open = () => model.get().open && enabled()
@@ -206,6 +199,63 @@ pub fn Ui::combo_box(
 }
 
 ///|
+/// What the popup of a picker with several values adds to that of a combo box.
+priv struct ComboMany {
+  is_selected : (UInt64) -> Bool
+  /// Fills the row between the field and the options, given the matching options.
+  header : (@signal.Scope, @signal.NodeHandle, () -> Array[SelectOption]) -> Unit
+  /// Backspace in an empty field.
+  erase : () -> Unit
+}
+
+///|
+let combo_header_pt : Float = 26.0
+
+///|
+/// The popup layer of `trigger`, up while `model` is open. Whether the root has layers.
+fn Ui::combo_layer(
+  self : Ui,
+  sc : @signal.Scope,
+  trigger : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  search_label : String,
+  empty_label : String,
+  source : @signal.Memo[Array[SelectOption]],
+  selected : () -> UInt64,
+  model : @signal.Signal[SelectModel],
+  update : (SelectEvent, Array[SelectOption], Int32) -> Unit,
+  rows : Int32,
+  width : Float,
+  enabled : () -> Bool,
+  many : ComboMany?,
+) -> Bool {
+  self.driver.show_layer(
+    sc,
+    () => model.get().open && enabled(),
+    // Not modal, so the trigger stays in the AX tree as the owner of the list box.
+    @signal.LayerSpec::new(
+      part_key(key, 0x434D425F4C415952UL),
+      topmost=true,
+      autofocus=true,
+      restore_focus=true,
+      dismiss_on_outside=true,
+      anchor_key=trigger.key(),
+      placement=BottomStart,
+      gap_pt=combo_gap_pt,
+      margin_pt=combo_margin_pt,
+    ),
+    (s, mount) => {
+      self.combo_popup(
+        s, mount, trigger, key, label, search_label, empty_label, source, selected,
+        model, update, rows, width, many,
+      )
+    },
+    on_dismiss=_ => update(Close, source.peek(), rows),
+  )
+}
+
+///|
 /// The popup of one opening: its query, matches and rows go with `sc` when it closes.
 fn Ui::combo_popup(
   self : Ui,
@@ -222,6 +272,7 @@ fn Ui::combo_popup(
   update : (SelectEvent, Array[SelectOption], Int32) -> Unit,
   rows : Int32,
   width : Float,
+  many : ComboMany?,
 ) -> Unit {
   mount.write_layout({ ..@engine.LayoutStyle::default(), direction: Row, })
   |> ignore
@@ -250,7 +301,12 @@ fn Ui::combo_popup(
           combo_gap_pt -
           combo_margin_pt
         // The panel's padding, border and field, and the gap below the field.
-        let chrome : Float = 3.0 * m.padding_pt + 2.0 + field_h
+        let header = if many is Some(_) {
+          combo_header_pt + m.padding_pt
+        } else {
+          0.0
+        }
+        let chrome : Float = 3.0 * m.padding_pt + 2.0 + field_h + header
         ((room - chrome).to_double() / m.row_h_pt)
         .to_int()
         .clamp(min=1, max=rows)
@@ -407,10 +463,14 @@ fn Ui::combo_popup(
   self.driver.on_keys(
     field,
     () => {
-      combo_chords().map(entry => {
+      let keys = combo_chords().map(entry => {
         let ev = entry.1
         (entry.0, () => dispatch(ev))
       })
+      if many is Some(m) && buffer.display().is_empty() {
+        keys.push((@engine.chord_key(0U, @engine.vk_backspace), m.erase))
+      }
+      keys
     },
     repeat=chord => {
       combo_chords().any(entry => {
@@ -419,6 +479,20 @@ fn Ui::combo_popup(
     },
   )
   |> ignore
+  if many is Some(m) {
+    let header = self.add_box(sc, panel, 0UL, layout={
+      ..@engine.LayoutStyle::default().with_h(Pt(combo_header_pt)),
+      direction: Row,
+      align_items: Center,
+      justify_content: SpaceBetween,
+      flex_shrink: 0.0,
+    })
+    (m.header)(sc, header, () => matches.get())
+  }
+  let is_selected = match many {
+    Some(m) => m.is_selected
+    None => k => k == selected()
+  }
   let list = self.add_box(sc, panel, part_key(key, 0x434D425F4C495354UL))
   // As tall as the unfiltered list, so typing neither resizes the popup nor moves it to the other
   // side of the trigger.
@@ -457,7 +531,7 @@ fn Ui::combo_popup(
           part_key(key, 0x434D425F524F5700UL + slot.to_uint64()),
           () => matches.get().get(row()),
           () => current() == row(),
-          selected,
+          is_selected,
           picked => dispatch(Pick(picked)),
         )
       },
@@ -473,13 +547,13 @@ fn Ui::combo_row(
   key : UInt64,
   entry : () -> SelectOption?,
   is_active : () -> Bool,
-  selected : () -> UInt64,
+  in_value : (UInt64) -> Bool,
   pick : (UInt64) -> Unit,
 ) -> @signal.NodeHandle {
   let item = self.new_box(sc, key)
   let name = () => entry().map_or("", opt => opt.label)
   let disabled = () => entry().map_or(true, opt => opt.disabled)
-  let is_selected = () => entry().map_or(false, opt => opt.key == selected())
+  let is_selected = () => entry().map_or(false, opt => in_value(opt.key))
   item.bind_layout(() => {
     let m = self.metrics.get()
     {

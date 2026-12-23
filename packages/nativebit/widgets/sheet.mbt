@@ -134,11 +134,11 @@ pub fn Ui::sheet(
       panel.bind_layout(() => {
         let base = @engine.LayoutStyle::default()
         {
-          ..if horizontal {
+          ..(if horizontal {
             base.with_w(Pt(extent.get()))
           } else {
             base.with_h(Pt(extent.get()))
-          },
+          }),
           direction: if horizontal {
             Row
           } else {
@@ -188,11 +188,11 @@ pub fn Ui::sheet(
           let thick = self.metrics.get().space(Lg)
           let base = @engine.LayoutStyle::default()
           {
-            ..if horizontal {
+            ..(if horizontal {
               base.with_w(Pt(thick))
             } else {
               base.with_h(Pt(thick))
-            },
+            }),
             direction: if horizontal {
               Row
             } else {
@@ -204,11 +204,11 @@ pub fn Ui::sheet(
           }
         })
         let bar = self.add_box(s, grip, part_key(key, 0x53484742UL), layout={
-          ..if horizontal {
+          ..(if horizontal {
             @engine.LayoutStyle::default().with_w(Pt(4.0)).with_h(Pt(40.0))
           } else {
             @engine.LayoutStyle::default().with_w(Pt(40.0)).with_h(Pt(4.0))
-          },
+          }),
           flex_shrink: 0.0,
         })
         bar.bind_paint(() => {

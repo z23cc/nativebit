@@ -266,6 +266,7 @@ pub fn Ui::data_grid(
   cursor? : @signal.Signal[UInt64?],
   overscan~ : Int32 = 8,
   stride~ : Int32 = 4,
+  features? : GridFeatures,
 ) -> DataGrid {
   let layout = DataGridLayout::new(
     sc,
@@ -339,19 +340,36 @@ pub fn Ui::data_grid(
   })
   // Virtual lists own the vertical axis only. A single outer clip scrolls the
   // header and all mounted cells together when fixed columns exceed the viewport.
+  let view = features.map(f => {
+    GridView::new(sc, f, layout, self.driver.watch_scroll(root), row_key, total)
+  })
   let sheet = self.add_box(sc, root, 0UL)
   sheet.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_w(Pt(layout.content_width.get())),
+    ..@engine.LayoutStyle::default().with_w(
+      Pt(
+        if view is Some(v) {
+          v.width.get()
+        } else {
+          layout.content_width.get()
+        },
+      ),
+    ),
     direction: Column,
     flex_shrink: 0.0,
   })
-  let header = self.data_grid_header(sc, sheet, key, layout, sort, id => {
-    let model = DataGridModel::new(sort=sort())
-    if data_grid_update(model, ToggleSort(id), 0, _ => 0UL).1
-      is SortChanged(next) {
-      on_sort(next)
-    }
-  })
+  let header = if view is Some(v) {
+    let head = self.add_box(sc, sheet, 0UL)
+    v.band(self, sc, head, Heading, key)
+    head
+  } else {
+    self.data_grid_header(sc, sheet, key, layout, sort, id => {
+      let model = DataGridModel::new(sort=sort())
+      if data_grid_update(model, ToggleSort(id), 0, _ => 0UL).1
+        is SortChanged(next) {
+        on_sort(next)
+      }
+    })
+  }
   self.divider(sc, sheet) |> ignore
   let body = self.list(
     sc,
@@ -359,6 +377,7 @@ pub fn Ui::data_grid(
     data_grid_list_key(key),
     total,
     viewport_h~,
+    enabled=if features is Some(f) { f.enabled } else { always },
     active=active_idx,
     selected=selected_idx,
     (rsc, row, index, state) => {
@@ -382,19 +401,23 @@ pub fn Ui::data_grid(
           },
         })
       })
-      for c in 0..<layout.columns.length() {
-        let cell = self.new_box(rsc, 0UL)
-        cell.bind_layout(() => {
-          ..@engine.LayoutStyle::default().with_w(Pt(layout.widths.get()[c])),
-          direction: Row,
-          align_items: Center,
-          flex_shrink: 0.0,
-          overflow: Clip,
-          pad_l: self.metrics.get().padding_pt,
-          pad_r: self.metrics.get().padding_pt,
-        })
-        row.append(cell) |> ignore
-        render_cell(rsc, cell, index, c, state)
+      if view is Some(v) {
+        v.band(self, rsc, row, Record(index, state, render_cell), key)
+      } else {
+        for c in 0..<layout.columns.length() {
+          let cell = self.new_box(rsc, 0UL)
+          cell.bind_layout(() => {
+            ..@engine.LayoutStyle::default().with_w(Pt(layout.widths.get()[c])),
+            direction: Row,
+            align_items: Center,
+            flex_shrink: 0.0,
+            overflow: Clip,
+            pad_l: self.metrics.get().padding_pt,
+            pad_r: self.metrics.get().padding_pt,
+          })
+          row.append(cell) |> ignore
+          render_cell(rsc, cell, index, c, state)
+        }
       }
       if row_label is Some(f) {
         rsc.effect(() => self.driver.set_ax_label(row, f(index)) |> ignore)
@@ -422,6 +445,26 @@ pub fn Ui::data_grid(
   // PageUp and PageDown move the cursor by the rows the body shows (at least one), through the
   // same cursor record, so the row is revealed like any other cursor write. With no cursor the
   // page counts from the first row.
+  if view is Some(v) {
+    v.body.val = Some(body)
+    let f = v.features
+    if f.footer is Some(get) {
+      v.band(self, sc, self.add_box(sc, sheet, 0UL), Summary(get), key)
+    }
+    self.driver.on_row(body, n => {
+      let col = if f.range.peek() is Some(r) { r.end_col } else { 0 }
+      v.start(self, n, col)
+    })
+    |> ignore
+    sc.effect(() => {
+      let i = active_idx.get()
+      if i >= 0 && i < total() && f.range.peek() is Some(r) && r.end_row != i {
+        f.range.set(
+          Some({ row: i, end_row: i, col: r.end_col, end_col: r.end_col, }),
+        )
+      }
+    })
+  }
   let page = () => {
     let row_h = self.metrics.peek().row_h_pt
     let h = match self.driver.scene().abs_rect(body.node().id()) {
@@ -446,7 +489,7 @@ pub fn Ui::data_grid(
   self.driver.on_keys(
     body.node(),
     () => {
-      [
+      let keys = [
         (
           @engine.chord_key(0U, @engine.vk_home),
           () => if total() > 0 { self.driver.set_list_cursor(body, 0) },
@@ -462,6 +505,12 @@ pub fn Ui::data_grid(
         (@engine.chord_key(0U, @engine.vk_page_down), () => page_by(1)),
         (@engine.chord_key(0U, @engine.vk_page_up), () => page_by(-1)),
       ]
+      if view is Some(v) {
+        for k in v.keys(self, body) {
+          keys.push(k)
+        }
+      }
+      keys
     },
     repeat=_ => true,
   )

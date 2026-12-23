@@ -128,7 +128,7 @@ pub(all) struct LayoutStyle {
   margin_l : Float
   direction : FlexDirection
   /// Track sizing for grid containers. The spans apply to children of a grid.
-  grid : GridStyle?
+  grid : GridStyle
   column_span : Int32
   row_span : Int32
   /// Wrap children onto successive lines in Row. Ignored in Column.
@@ -162,7 +162,7 @@ pub fn LayoutStyle::default() -> LayoutStyle {
     margin_b: 0.0,
     margin_l: 0.0,
     direction: Column,
-    grid: None,
+    grid: Flex,
     column_span: 1,
     row_span: 1,
     flex_wrap: false,

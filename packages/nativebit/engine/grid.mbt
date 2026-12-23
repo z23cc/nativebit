@@ -9,10 +9,16 @@ pub(all) enum GridTrack {
 
 ///|
 /// Immutable snapshot. Only constructing a grid links its solver.
-struct GridStyle {
+enum GridStyle {
+  Flex
+  Tracks(GridSpec)
+}
+
+///|
+priv struct GridSpec {
   columns : Array[GridTrack]
   rows : Array[GridTrack]
-  equal : (GridStyle, GridStyle) -> Bool
+  equal : (GridSpec, GridSpec) -> Bool
   solve : (
     Scene,
     Int32,
@@ -25,16 +31,24 @@ struct GridStyle {
 
 ///|
 pub impl Eq for GridStyle with fn equal(a, b) {
-  (a.equal)(a, b)
+  match (a, b) {
+    (Flex, Flex) => true
+    (Tracks(a), Tracks(b)) => (a.equal)(a, b)
+    _ => false
+  }
 }
 
 ///|
 pub impl Debug for GridStyle with fn to_repr(g) {
-  Debug::to_repr((g.columns, g.rows))
+  match g {
+    Flex => Debug::to_repr("Flex")
+    Tracks(t) => Debug::to_repr((t.columns, t.rows))
+  }
 }
 
 ///|
-/// Extra rows size to their content.
+/// Extra rows size to their content. Content tracks never shrink.
+/// Cells fill their tracks regardless of margin, align_self, width, height or maximums.
 pub fn LayoutStyle::with_grid(
   self : LayoutStyle,
   columns : Array[GridTrack],
@@ -42,7 +56,7 @@ pub fn LayoutStyle::with_grid(
 ) -> LayoutStyle {
   {
     ..self,
-    grid: Some({
+    grid: Tracks({
       columns: if columns.is_empty() {
         [Content]
       } else {
@@ -58,6 +72,8 @@ pub fn LayoutStyle::with_grid(
 }
 
 ///|
+/// Span includes gaps and can extend into implicit rows. Content tracks never shrink.
+/// Placement ignores the cell's margin, align_self, width, height and maximums.
 pub fn LayoutStyle::with_span(
   self : LayoutStyle,
   columns~ : Int32 = 1,
@@ -115,8 +131,11 @@ fn grid_axis(
       Content => sizes.push(0)
     }
   }
-  let intrinsic = (i : Int32) => {
-    tracks[i] is Content || (available < 0 && tracks[i] is Fraction(_))
+  let fraction = (i : Int32) => {
+    match tracks[i] {
+      Fraction(v) => @nb.sanitize_float(v).max(0)
+      _ => (0.0 : Float)
+    }
   }
   for single in [true, false] {
     for c in cells {
@@ -132,18 +151,40 @@ fn grid_axis(
       if extra <= 0 {
         continue
       }
-      let mut k = 0
+      let mut flex : Float = 0
+      let mut contents = 0
       for i in start..<(start + n) {
-        if intrinsic(i) {
-          k += 1
+        flex += fraction(i)
+        if tracks[i] is Content {
+          contents += 1
         }
       }
-      if k > 0 {
-        for i in start..<(start + n) {
-          if intrinsic(i) {
-            sizes[i] += extra / Float::from_int(k)
+      if flex > 0 {
+        if available < 0 {
+          for i in start..<(start + n) {
+            sizes[i] += extra * (fraction(i) / flex)
           }
         }
+      } else if contents > 0 {
+        for i in start..<(start + n) {
+          if tracks[i] is Content {
+            sizes[i] += extra / Float::from_int(contents)
+          }
+        }
+      }
+    }
+  }
+  // An intrinsic grid must still reproduce these widths when placed with a definite size.
+  if available < 0 && weight > 0 {
+    let mut unit : Float = 0
+    for i, v in sizes {
+      if fraction(i) > 0 {
+        unit = unit.max(v / fraction(i))
+      }
+    }
+    for i in 0..<sizes.length() {
+      if fraction(i) > 0 {
+        sizes[i] = unit * fraction(i)
       }
     }
   }
@@ -177,7 +218,7 @@ fn solve_grid(
   place : ((Int32, Float, Float, Float, Float) -> Unit)?,
 ) -> (Float, Float) {
   let style = scene.layouts[slot]
-  let grid = style.grid.unwrap()
+  guard style.grid is Tracks(grid) else { return (0, 0) }
   let gap = @nb.sanitize_float(style.gap).max(0)
   let n = grid.columns.length()
   // The cursor never moves backwards, so each column needs only its first free row.
@@ -198,7 +239,7 @@ fn solve_grid(
     let cols = st.column_span.clamp(min=1, max=n)
     let rows = st.row_span.clamp(
       min=1,
-      max=if grid.rows.is_empty() { count } else { grid.rows.length() },
+      max=count.max(grid.rows.length()).max(2),
     )
     while true {
       if col > n - cols {

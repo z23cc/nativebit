@@ -11,6 +11,18 @@ fn quantize_pt(v : Float) -> Int32 {
 }
 
 ///|
+#cfg(not(target="wasm-gc"))
+fn max_f(a : Float, b : Float) -> Float {
+  if a > b {
+    a
+  } else {
+    b
+  }
+}
+
+///|
+/// Sharing this hot helper keeps the wasm-gc preview small.
+#cfg(target="wasm-gc")
 #inline(never)
 fn max_f(a : Float, b : Float) -> Float {
   if a > b {
@@ -556,8 +568,12 @@ fn[T : TextLayoutPort] Scene::measure_node(
               }
             }
           }
-          // Definite Pct basis only when this container's own axis resolves to Some (matches layout_box).
-          let child_pct_w : Float = if resolve_dim(st.w(), pct_w) is None {
+          // A grid assigns its items a definite width. A flex remeasurement alone does not.
+          let parent = self.parents[slot]
+          let child_pct_w : Float = if resolve_dim(st.w(), pct_w) is None &&
+            !(forced_w >= 0 &&
+            parent >= 0 &&
+            self.layouts[parent].grid is Tracks(_)) {
             -1
           } else {
             inner_avail_w
@@ -581,7 +597,7 @@ fn[T : TextLayoutPort] Scene::measure_node(
               None => pad_v
             }
             (w, h)
-          } else if st.grid is Some(grid) {
+          } else if st.grid is Tracks(grid) {
             let (gw, gh) = (grid.solve)(
               self,
               slot,
@@ -864,8 +880,9 @@ fn[T : TextLayoutPort] Scene::layout_box(
     (content_w, content_h)
   } else if first < 0 {
     (w, h)
-  } else if st.grid is Some(grid) {
-    self.children_y_sorted[slot] = false
+  } else if st.grid is Tracks(grid) {
+    // Sparse placement advances row by row and grid gaps are nonnegative.
+    self.children_y_sorted[slot] = true
     let (gw, gh) = (grid.solve)(
       self,
       slot,
@@ -902,8 +919,10 @@ fn[T : TextLayoutPort] Scene::layout_box(
     let mut total_grow : Float = 0.0
     let mut total_shrink_weight : Float = 0.0
 
-    // Pct basis for children MUST match measure_node: definite ONLY when parent's axis resolves to Some.
-    let child_pct_w : Float = if resolve_dim(st.w(), pct_w) is None {
+    // Match the definite grid item width used during measurement.
+    let parent = self.parents[slot]
+    let child_pct_w : Float = if resolve_dim(st.w(), pct_w) is None &&
+      !(parent >= 0 && self.layouts[parent].grid is Tracks(_)) {
       -1.0
     } else {
       inner_w

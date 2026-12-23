@@ -1413,7 +1413,7 @@ fn Scene::write_node_fields(
   let layout_changed = !reused ||
     editable_changed ||
     vl_changed ||
-    self.layouts[slot] != new_layout ||
+    !(self.layouts[slot] == new_layout) ||
     self.texts[slot] != new_text ||
     text_layout_changed
   if layout_changed {

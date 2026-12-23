@@ -963,7 +963,7 @@ pub(all) struct LayoutStyle {
   margin_b : Float
   margin_l : Float
   direction : FlexDirection
-  grid : GridStyle?
+  grid : GridStyle
   column_span : Int32
   row_span : Int32
   flex_wrap : Bool

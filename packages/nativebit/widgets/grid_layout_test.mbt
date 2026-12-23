@@ -90,3 +90,37 @@ test "equal grid matches flex rows in window coordinates" {
     }
   }
 }
+
+///|
+test "image demo percentage tiles and progress use plain and spanned cell widths" {
+  for span in [1, 2] {
+    let f = fx(w=448)
+    let cells = f.ui.grid(f.scope, f.root, 8, columns=4, gap=16)
+    if span == 2 {
+      cells[0].bind_layout(() => {
+        ..@engine.LayoutStyle::default().with_span(columns=2),
+        overflow: Clip,
+      })
+    }
+    let tile = f.ui.new_box(
+      f.scope,
+      0UL,
+      layout=@engine.LayoutStyle::default().with_w(Pct(100)).with_h(Pt(150)),
+    )
+    cells[0].append(tile) |> ignore
+    let bar = f.ui.progress(f.scope, cells[0], 71UL, "p", () => 0.5)
+    f.frame()
+    let width : Float = if span == 2 { 216 } else { 100 }
+    assert_eq(
+      (
+        f.scene().abs_rect(tile.id()).unwrap().w,
+        f.scene().abs_rect(bar.id()).unwrap().w,
+      ),
+      (width, width),
+    )
+    assert_eq(
+      f.scene().abs_rect(f.scene().children_ids(bar.id())[0]).unwrap().w,
+      width / 2,
+    )
+  }
+}

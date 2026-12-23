@@ -115,3 +115,78 @@ test "grid reuses a clean subtree and reserves invisible cells until detached" {
   s.layout(90, 90, shaper)
   assert_eq(s.layout_rect(right).unwrap().x, 0.0)
 }
+
+///|
+test "auto height fractions use one intrinsic unit" {
+  let s = Scene::new()
+  let g = s.create_box(
+    1UL,
+    LayoutStyle::default()
+    .with_w(Pt(200))
+    .with_grid([Fraction(1)], rows=[Fraction(1), Fraction(1)]),
+  )
+  assert_true(s.set_root_node(g))
+  let a = wrap_box(s, g, 2UL, cull_fixed(10, 60))
+  let b = wrap_box(s, g, 3UL, cull_fixed(10, 20))
+  s.layout(200, 400, DeterministicMetricsShaper::new())
+  assert_eq(
+    (s.layout_rect(a).unwrap().h, s.layout_rect(b).unwrap().h),
+    (60.0, 60.0),
+  )
+}
+
+///|
+test "intrinsic fractional columns inside a content track" {
+  let s = Scene::new()
+  let root = s.create_box(1UL, cull_fixed(400, 100).with_grid([Content]))
+  assert_true(s.set_root_node(root))
+  let g = wrap_box(
+    s,
+    root,
+    2UL,
+    LayoutStyle::default().with_grid([Fraction(1), Fraction(1)]),
+  )
+  let a = wrap_box(s, g, 3UL, cull_fixed(60, 10))
+  let b = wrap_box(s, g, 4UL, cull_fixed(20, 10))
+  s.layout(400, 100, DeterministicMetricsShaper::new())
+  assert_eq(
+    (s.layout_rect(a).unwrap().w, s.layout_rect(b).unwrap().w),
+    (60.0, 60.0),
+  )
+}
+
+///|
+test "title across a flexible column does not grow the label" {
+  let s = Scene::new()
+  let root = s.create_box(
+    1UL,
+    cull_fixed(400, 100).with_grid([Content, Fraction(1)]),
+  )
+  assert_true(s.set_root_node(root))
+  ignore(wrap_box(s, root, 2UL, cull_fixed(300, 10).with_span(columns=2)))
+  let label = wrap_box(s, root, 3UL, cull_fixed(40, 10))
+  s.layout(400, 100, DeterministicMetricsShaper::new())
+  assert_eq(s.layout_rect(label).unwrap().w, 40.0)
+}
+
+///|
+test "a spanning deficit goes to indefinite fractions by weight" {
+  let c : GridCell = { slot: 0, col: 0, row: 0, cols: 2, rows: 1, need: 100, }
+  assert_eq(grid_axis([Fraction(1), Fraction(3)], [c], true, -1, 0), [
+    25.0, 75.0,
+  ])
+}
+
+///|
+test "one explicit row can span into an implicit row in sorted order" {
+  let s = Scene::new()
+  let root = s.create_box(
+    1UL,
+    cull_fixed(400, 100).with_grid([Content], rows=[Fixed(20)]),
+  )
+  assert_true(s.set_root_node(root))
+  let item = wrap_box(s, root, 2UL, cull_fixed(30, 50).with_span(rows=2))
+  s.layout(400, 100, DeterministicMetricsShaper::new())
+  assert_eq(s.layout_rect(item).unwrap().h, 50.0)
+  assert_true(s.children_y_sorted[root.idx])
+}

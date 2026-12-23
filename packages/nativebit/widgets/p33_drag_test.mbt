@@ -242,7 +242,7 @@ test "P33 removing a sortable source, list or window during drag cancels without
     assert_true(f.driver.dragging())
     match target {
       Window => {
-        assert_true(f.driver.close_window(serial))
+        assert_true(f.driver.detach_window(serial))
         assert_false(f.driver.dragging())
         f.driver.root_scope().dispose()
       }

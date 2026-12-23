@@ -28,12 +28,14 @@ pub(all) struct GridRange {
 /// records into the same row_key/index_of space as the virtual cursor.
 /// Commit receives a stable row key, column id, text and completion callback.
 /// Complete with None on success or Some(message) to keep editing.
+/// If the row or column disappears, on_edit_dropped receives its key, id and draft.
 pub struct GridFeatures {
   columns : @signal.Signal[Array[GridColumnState]]
   sorts : @signal.Signal[Array[DataGridSort]]
   range : @signal.Signal[GridRange?]
   priv value : (Int32, UInt64) -> String
   priv commit : ((UInt64, UInt64, String, (String?) -> Unit) -> Unit)?
+  priv on_edit_dropped : (UInt64, UInt64, String) -> Unit
   priv group : ((Int32) -> (String, Bool)?)?
   priv toggle : (Int32) -> Unit
   priv footer : ((UInt64) -> String)?
@@ -46,6 +48,7 @@ pub fn GridFeatures::new(
   columns : Array[DataGridColumn],
   value : (Int32, UInt64) -> String,
   commit? : (UInt64, UInt64, String, (String?) -> Unit) -> Unit,
+  on_edit_dropped~ : (UInt64, UInt64, String) -> Unit = (_, _, _) => (),
   group? : (Int32) -> (String, Bool)?,
   toggle~ : (Int32) -> Unit = _ => (),
   footer? : (UInt64) -> String,
@@ -59,6 +62,7 @@ pub fn GridFeatures::new(
     range: sc.signal(None),
     value,
     commit,
+    on_edit_dropped,
     group,
     toggle,
     footer,
@@ -136,14 +140,21 @@ pub fn GridFeatures::tsv(self : GridFeatures, total : Int32) -> String {
         out.write_char('\t')
       }
       let text = (self.value)(i, cols[j].id)
+      let quote = text.has_prefix("\"") ||
+        text.contains("\t") ||
+        text.contains("\n") ||
+        text.contains("\r")
+      if quote {
+        out.write_char('"')
+      }
       for ch in text {
-        out.write_char(
-          if ch == '\t' || ch == '\n' || ch == '\r' {
-            ' '
-          } else {
-            ch
-          },
-        )
+        if quote && ch == '"' {
+          out.write_char('"')
+        }
+        out.write_char(ch)
+      }
+      if quote {
+        out.write_char('"')
       }
     }
   }
@@ -158,7 +169,12 @@ priv struct GridView {
   order : @signal.Memo[Array[GridColumnState]]
   widths : @signal.Memo[Array[Float]]
   width : @signal.Memo[Float]
-  edit : @signal.Signal[(UInt64, UInt64)?]
+  edit : @signal.Signal[GridEdit?]
+  scope : @signal.Scope
+  index_of : (UInt64) -> Int32?
+  activate : (Int32) -> Unit
+  anchors : Ref[(UInt64, UInt64, UInt64, UInt64)?]
+  last : Ref[GridRange?]
   body : Ref[@signal.VirtualListHandle?]
   row_key : (Int32) -> UInt64
   total : () -> Int32
@@ -172,6 +188,8 @@ fn GridView::new(
   scroll : @signal.Scroll,
   row_key : (Int32) -> UInt64,
   total : () -> Int32,
+  index_of : (UInt64) -> Int32?,
+  activate : (Int32) -> Unit,
 ) -> GridView {
   let order = sc.memo(() => {
     features.visible().filter(c => layout.columns.any(col => col.id == c.id))
@@ -207,6 +225,11 @@ fn GridView::new(
     widths,
     width,
     edit: sc.signal(None),
+    scope: sc,
+    index_of,
+    activate,
+    anchors: Ref(None),
+    last: Ref(None),
     body,
     row_key,
     total: () => count.get(),
@@ -279,8 +302,221 @@ fn GridView::start(self : GridView, ui : Ui, row : Int32, col : Int32) -> Unit {
   guard self.features.commit is Some(_) && col >= 0 && col < cols.length() else {
     return
   }
+  if self.edit.peek() is Some(_) {
+    return
+  }
   self.choose(ui, row, col, false)
-  self.edit.set(Some(((self.row_key)(row), cols[col].id)))
+  let owner = self.scope.child()
+  let id = cols[col].id
+  let buf = @signal.TextBuffer::new(
+    owner,
+    initial=(self.features.value)(row, id),
+    submit_composition=true,
+  )
+  buf.select_all() |> ignore
+  self.edit.set(
+    Some({
+      owner,
+      buf,
+      key: (self.row_key)(row),
+      id,
+      error: owner.signal(""),
+      pending: false,
+      focus: true,
+      input: None,
+    }),
+  )
+}
+
+///|
+priv struct GridEdit {
+  owner : @signal.Scope
+  key : UInt64
+  id : UInt64
+  buf : @signal.TextBuffer
+  error : @signal.Signal[String]
+  mut pending : Bool
+  mut focus : Bool
+  mut input : @signal.NodeHandle?
+}
+
+///|
+priv enum GridExit {
+  Step(Int32)
+  Visit(UInt64, UInt64, Bool)
+}
+
+///|
+fn GridView::locate(
+  self : GridView,
+  key : UInt64,
+  id : UInt64,
+) -> (Int32, Int32)? {
+  let n = (self.total)()
+  guard (self.index_of)(key) is Some(i) &&
+    i >= 0 &&
+    i < n &&
+    (self.row_key)(i) == key &&
+    self.order.get().search_by(c => c.id == id) is Some(j) else {
+    return None
+  }
+  Some((i, j))
+}
+
+///|
+fn GridView::close(self : GridView, ui : Ui, e : GridEdit) -> Unit {
+  self.edit.set(None)
+  e.input = None
+  if self.body.val is Some(body) {
+    ui.driver.focus_id(body.id()) |> ignore
+  }
+  e.owner.dispose()
+}
+
+///|
+fn GridView::lost(self : GridView, ui : Ui, e : GridEdit) -> Bool {
+  let pos = self.locate(e.key, e.id)
+  if (self.features.enabled)() && pos is Some(_) {
+    return false
+  }
+  e.buf.unmark() |> ignore
+  let draft = e.buf.text()
+  self.close(ui, e)
+  (self.features.on_edit_dropped)(e.key, e.id, draft)
+  true
+}
+
+///|
+fn GridView::track(self : GridView, ui : Ui) -> Unit {
+  self.scope.effect(() => {
+    if self.edit.get() is Some(e) {
+      self.lost(ui, e) |> ignore
+    }
+  })
+  self.scope.effect(() => {
+    let current = self.features.range.get()
+    let cols = self.order.get()
+    let n = (self.total)()
+    if current != self.last.val {
+      self.anchors.val = if current is Some(r) &&
+        r.row >= 0 &&
+        r.end_row >= 0 &&
+        r.row < n &&
+        r.end_row < n &&
+        r.col >= 0 &&
+        r.end_col >= 0 &&
+        r.col < cols.length() &&
+        r.end_col < cols.length() {
+        Some(
+          (
+            (self.row_key)(r.row),
+            cols[r.col].id,
+            (self.row_key)(r.end_row),
+            cols[r.end_col].id,
+          ),
+        )
+      } else {
+        None
+      }
+      self.last.val = current
+    }
+    if self.anchors.val is Some((a, b, c, d)) {
+      let next = if self.locate(a, b) is Some((row, col)) &&
+        self.locate(c, d) is Some((end_row, end_col)) {
+        Some(GridRange::{ row, col, end_row, end_col, })
+      } else {
+        None
+      }
+      self.last.val = next
+      self.features.range.set_if_changed(next) |> ignore
+    }
+  })
+}
+
+///|
+fn GridView::follows(self : GridView, i : Int32) -> Bool {
+  self.anchors.val is Some((_, _, key, _)) && (self.row_key)(i) == key
+}
+
+///|
+fn GridView::visit(
+  self : GridView,
+  ui : Ui,
+  row : Int32,
+  col : Int32,
+  open : Bool,
+) -> Unit {
+  let cols = self.order.get()
+  guard col >= 0 && col < cols.length() && self.body.val is Some(body) else {
+    return
+  }
+  let key = (self.row_key)(row)
+  let id = cols[col].id
+  if self.edit.peek() is Some(e) {
+    if e.key == key && e.id == id {
+      if open && e.input is Some(input) {
+        ui.driver.focus_id(input.id()) |> ignore
+      }
+    } else {
+      self.save(ui, e, Visit(key, id, open))
+    }
+    return
+  }
+  ui.driver.focus_id(body.id()) |> ignore
+  self.choose(ui, row, col, false)
+  (self.activate)(row)
+  if open && self.locate(key, id) is Some((i, j)) {
+    self.start(ui, i, j)
+  }
+}
+
+///|
+fn GridView::save(
+  self : GridView,
+  ui : Ui,
+  e : GridEdit,
+  exit : GridExit,
+) -> Unit {
+  guard !e.pending &&
+    !e.owner.is_disposed() &&
+    self.features.commit is Some(commit) &&
+    !self.lost(ui, e) else {
+    return
+  }
+  e.buf.unmark() |> ignore
+  let draft = e.buf.text()
+  e.pending = true
+  commit(e.key, e.id, draft, result => {
+    guard !e.owner.is_disposed() && e.pending && !self.lost(ui, e) else {
+      return
+    }
+    e.pending = false
+    if e.buf.text() != draft {
+      return
+    }
+    if result is Some(msg) {
+      e.error.set(msg)
+      if e.input is Some(input) {
+        ui.driver.focus_id(input.id()) |> ignore
+      }
+      return
+    }
+    self.close(ui, e)
+    match exit {
+      Visit(key, id, open) =>
+        if self.locate(key, id) is Some((i, j)) {
+          self.visit(ui, i, j, open)
+        }
+      Step(delta) =>
+        if delta != 0 && self.locate(e.key, e.id) is Some((i, j)) {
+          let n = self.order.get().length()
+          let next = i * n + j + delta
+          if next >= 0 && next < n * (self.total)() {
+            self.start(ui, next / n, next % n)
+          }
+        }
+    }
+  })
 }
 
 ///|
@@ -289,77 +525,56 @@ fn GridView::editor(
   ui : Ui,
   sc : @signal.Scope,
   cell : @signal.NodeHandle,
-  row : Int32,
-  id : UInt64,
+  title : String,
 ) -> Unit {
-  let f = self.features
-  guard f.commit is Some(commit) else { return }
-  let key = (self.row_key)(row)
-  let buf = @signal.TextBuffer::new(sc, initial=(f.value)(row, id))
-  let error = sc.signal("")
-  let pending = Ref(false)
+  guard self.edit.peek() is Some(e) else { return }
   let input = ui.driver
-    .mount_text_field(sc, cell, ui.next_key(), buf, layout={
-      ..@engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pct(100.0)),
+    .mount_text_field(sc, cell, ui.next_key(), e.buf, layout={
+      ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pt(0.0)),
       flex_grow: 1.0,
     })
     .unwrap()
-  ui.driver.set_ax_label(input, "Edit " + id.to_string()) |> ignore
-  let message = ui.text(sc, cell, () => error.get(), size=11.0, color=p => {
+  e.input = Some(input)
+  sc.on_cleanup(() => {
+    if e.input is Some(current) && current.id() == input.id() {
+      e.input = None
+    }
+  })
+  ui.driver.set_ax_label(input, "Edit " + title) |> ignore
+  let message = ui.text(sc, cell, () => e.error.get(), size=11.0, color=p => {
     p.text_error
   })
+  message.bind_layout(() => {
+    ..@engine.LayoutStyle::default()
+    .with_w(Pct(100.0))
+    .with_h(Pt(if e.error.get().is_empty() { 0.0 } else { 12.0 })),
+    overflow: Clip,
+  })
   ui.driver.set_ax_error_message(message, Some(input)) |> ignore
-  let finish = (step : Int32) => {
-    self.edit.set(None)
-    if self.body.val is Some(body) {
-      ui.driver.focus_id(body.id()) |> ignore
+  sc.effect(() => {
+    let msg = e.error.get()
+    ui.driver.set_ax_invalid(input, !msg.is_empty()) |> ignore
+    ui.driver.set_ax_label(message, msg) |> ignore
+    if e.focus {
+      e.focus = false
+      ui.driver.focus_id(input.id()) |> ignore
     }
-    if step != 0 && self.order.get().search_by(c => c.id == id) is Some(i) {
-      let n = self.order.get().length()
-      let next = row * n + i + step
-      if next >= 0 && next < n * (self.total)() {
-        self.start(ui, next / n, next % n)
-      }
-    }
-  }
-  let save = (step : Int32) => {
-    guard !pending.val && (f.enabled)() else { return }
-    pending.val = true
-    let draft = buf.text()
-    commit(key, id, draft, result => {
-      guard !sc.is_disposed() && self.edit.peek() == Some((key, id)) else {
-        return
-      }
-      pending.val = false
-      if buf.text() != draft {
-        return
-      }
-      match result {
-        Some(msg) => {
-          error.set(msg)
-          ui.driver.set_ax_invalid(input, true) |> ignore
-          ui.driver.set_ax_label(message, msg) |> ignore
-        }
-        None => finish(step)
-      }
-    })
-  }
+  })
   ui.driver.on_keys(input, () => {
     [
-      (return_chord(), () => save(0)),
-      (@engine.chord_key(0U, @engine.vk_escape), () => finish(0)),
-      // Tab is reserved for traversal in engine keymaps. Only the mounted
-      // editor consumes the normalized native event during a cell edit.
-      (@engine.normalize_chord(@engine.vk_tab, 0U, ""), () => save(1)),
+      (return_chord(), () => self.save(ui, e, Step(0))),
+      (@engine.chord_key(0U, @engine.vk_escape), () => self.close(ui, e)),
+      (
+        @engine.normalize_chord(@engine.vk_tab, 0U, ""),
+        () => self.save(ui, e, Step(1)),
+      ),
       (
         @engine.normalize_chord(@engine.vk_tab, @engine.mod_shift, ""),
-        () => save(-1),
+        () => self.save(ui, e, Step(-1)),
       ),
     ]
   })
   |> ignore
-  buf.select_all() |> ignore
-  sc.effect(() => ui.driver.focus_id(input.id()) |> ignore)
 }
 
 ///|

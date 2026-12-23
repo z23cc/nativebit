@@ -340,8 +340,22 @@ pub fn Ui::data_grid(
   })
   // Virtual lists own the vertical axis only. A single outer clip scrolls the
   // header and all mounted cells together when fixed columns exceed the viewport.
+  let activate = (index : Int32) => {
+    let k = row_key(index)
+    selected_key.set(Some(k))
+    on_activate(k, index)
+  }
   let view = features.map(f => {
-    GridView::new(sc, f, layout, self.driver.watch_scroll(root), row_key, total)
+    GridView::new(
+      sc,
+      f,
+      layout,
+      self.driver.watch_scroll(root),
+      row_key,
+      total,
+      index_of,
+      activate,
+    )
   })
   let sheet = self.add_box(sc, root, 0UL)
   sheet.bind_layout(() => {
@@ -423,11 +437,7 @@ pub fn Ui::data_grid(
         rsc.effect(() => self.driver.set_ax_label(row, f(index)) |> ignore)
       }
     },
-    on_activate=index => {
-      let k = row_key(index)
-      selected_key.set(Some(k))
-      on_activate(k, index)
-    },
+    on_activate=activate,
     // A click acts on the record the row showed, wherever it is now (rule G).
     row_key~,
     index_of=k => {
@@ -452,17 +462,19 @@ pub fn Ui::data_grid(
       self.divider(sc, sheet) |> ignore
       v.band(self, sc, self.add_box(sc, sheet, 0UL), Summary(get), key)
     }
-    sc.effect(() => if !(f.enabled)() { v.edit.set_if_changed(None) |> ignore })
+    v.track(self)
     self.driver.on_row(body, n => {
       let col = if f.range.peek() is Some(r) { r.end_col } else { 0 }
-      v.start(self, n, col)
+      if (f.enabled)() {
+        v.visit(self, n, col, true)
+      }
     })
     |> ignore
     sc.effect(() => {
       let i = active_idx.get()
       if i >= 0 && i < total() {
         let current = f.range.peek()
-        if current is Some(r) && r.end_row == i {
+        if current is Some(r) && (r.end_row == i || v.follows(i)) {
           return
         }
         let col = if current is Some(r) { r.end_col } else { 0 }

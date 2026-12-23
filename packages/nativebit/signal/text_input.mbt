@@ -408,6 +408,7 @@ fn utf16_len(s : String) -> Int32 {
 ///|
 /// A managed, filter-guarded text draft.
 struct TextBuffer {
+  submit_composition : Bool
   mut state : @engine.TextEditState
   filter : InputFilterSpec
   multiline : Bool
@@ -428,11 +429,13 @@ pub fn TextBuffer::new(
   initial~ : String = "",
   filter~ : InputFilterSpec = InputFilterSpec::default(),
   multiline~ : Bool = false,
+  submit_composition~ : Bool = false,
 ) -> TextBuffer {
   {
     state: @engine.TextEditState::new(text=initial),
     filter,
     multiline,
+    submit_composition,
     version: scope.signal(0),
     dirty: false,
     rejected: 0,

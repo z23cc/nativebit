@@ -6,10 +6,19 @@ priv struct P33Grid {
   saves : Array[(UInt64, UInt64, String)]
   replies : Array[(String?) -> Unit]
   toggles : Array[Int32]
+  rows : @signal.Signal[Array[(UInt64, String)]]
+  dropped : Array[(UInt64, UInt64, String)]
+  selected : @signal.Signal[UInt64?]
+  activated : Array[UInt64]
 }
 
 ///|
-fn p33_grid(width~ : Float = 400.0) -> P33Grid raise {
+fn p33_grid(
+  width~ : Float = 400.0,
+  sorted~ : Bool = false,
+  sync~ : Bool = false,
+  editable~ : Bool = true,
+) -> P33Grid raise {
   let f = fx()
   let cols = [10UL, 20UL, 30UL, 40UL].map(id => {
     @widgets.DataGridColumn::new(id, "C\{id}", width_pt=100.0, sortable=true)
@@ -17,36 +26,94 @@ fn p33_grid(width~ : Float = 400.0) -> P33Grid raise {
   let saves = []
   let replies = []
   let toggles = []
-  let features = @widgets.GridFeatures::new(
-    f.scope,
-    cols,
-    (row, id) => "\{row}:\{id}",
-    commit=(row, id, value, reply) => {
-      saves.push((row, id, value))
-      replies.push(reply)
-    },
-    group=i => if i == 3 { Some(("Group", true)) } else { None },
-    toggle=i => toggles.push(i),
+  let rows = f.scope.signal(
+    Array::makei(100, i => {
+      (
+        1000UL + i.to_uint64(),
+        if sorted {
+          i.to_string().pad_start(3, '0') + "0"
+        } else {
+          "\{i}:10"
+        },
+      )
+    }),
   )
-  let rows = Array::makei(100, i => 1000UL + i.to_uint64())
+  let view = f.scope.memo(() => {
+    let items = rows.get().copy()
+    if sorted {
+      items.sort_by((a, b) => a.1.compare(b.1))
+    }
+    items
+  })
+  let read = (row : Int32, id : UInt64) => {
+    let records = view.get()
+    guard row >= 0 && row < records.length() else { return "" }
+    let (key, value) = records[row]
+    if id == 10UL {
+      value
+    } else {
+      "\{key - 1000UL}:\{id}"
+    }
+  }
+  let activated = []
+  let selected = f.scope.signal(None)
+  let dropped = []
+  let features = if editable {
+    @widgets.GridFeatures::new(
+      f.scope,
+      cols,
+      read,
+      commit=(row, id, value, reply) => {
+        saves.push((row, id, value))
+        if sync {
+          if id == 10UL {
+            rows.set(
+              rows.peek().map(r => if r.0 == row { (row, value) } else { r }),
+            )
+          }
+          reply(None)
+        } else {
+          replies.push(reply)
+        }
+      },
+      on_edit_dropped=(key, id, text) => dropped.push((key, id, text)),
+      group=i => if !sorted && i == 3 { Some(("Group", true)) } else { None },
+      toggle=i => toggles.push(i),
+    )
+  } else {
+    @widgets.GridFeatures::new(f.scope, cols, read)
+  }
   let grid = f.ui.data_grid(
     f.scope,
     f.root,
     dg_key,
     cols,
-    () => rows.length(),
+    () => view.get().length(),
     viewport_h=160.0,
-    i => rows[i],
-    k => rows.search(k),
+    i => view.get()[i].0,
+    k => view.get().search_by(r => r.0 == k),
     (_, _, _, _, _) => (),
     () => None,
     features~,
+    selection=selected,
+    on_activate=(key, _) => activated.push(key),
     width_pt=width,
   )
   f.frame()
   assert_true(f.driver.focus_id(grid.body.id()))
   f.step_key(@engine.vk_home)
-  { f, grid, features, saves, replies, toggles, }
+  {
+    f,
+    grid,
+    features,
+    saves,
+    replies,
+    toggles,
+    rows,
+    dropped,
+    selected,
+    activated,
+  }
 }
 
 ///|
@@ -54,7 +121,7 @@ fn P33Grid::editor(self : P33Grid, id : UInt64) -> AxView raise {
   let focus = self.f.focused()
   let packed = (focus.gen.to_uint64() << 32) | focus.idx.to_uint64()
   for r in self.f.ax() {
-    if r.packed == packed && r.label == "Edit \{id}" {
+    if r.packed == packed && r.label == "Edit C\{id}" {
       return r
     }
   }
@@ -173,10 +240,8 @@ test "P33 grid header sort priorities, keyboard reorder and pointer reorder pres
   let f = g.f
   let a = @widgets.data_grid_header_key(dg_key, 10UL)
   let b = @widgets.data_grid_header_key(dg_key, 20UL)
-  f.click_key(a)
-  f.frame()
-  f.click_key(b)
-  f.frame()
+  f.p33_click_key(a)
+  f.p33_click_key(b)
   assert_eq(g.features.sorts.get(), [
     { column: 10UL, dir: Ascending, },
     { column: 20UL, dir: Ascending, },
@@ -192,7 +257,6 @@ test "P33 grid header sort priorities, keyboard reorder and pointer reorder pres
   assert_true(f.key_rect(b).x < f.key_rect(a).x)
   p33_drag_to(f, b, a)
   p33_release(f, a)
-  f.frame()
   assert_eq(ids(), [10UL, 20UL, 30UL, 40UL])
   assert_eq(g.features.sorts.get()[1].dir, Descending)
 }

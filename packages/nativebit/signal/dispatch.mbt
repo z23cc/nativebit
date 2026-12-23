@@ -1157,10 +1157,16 @@ fn SceneDriver::apply_key_inner(
     Some(Plain(b, _)) => b.is_composing()
     _ => false
   }
-  // Tab is the one key a live composition does not consume (rule L1):
-  // traversal is a focus handoff, so it falls through to L4, whose
-  // `sync_ime_owner` commits the composition before the new focus acts.
-  // Every other key, Return included, is consumed here as before.
+  // Explicit submit fields commit marked text in their Return handler.
+  if composing &&
+    !ev.synthetic_ime &&
+    ev.key_code == @engine.vk_return &&
+    field is Some(Plain(b, _)) &&
+    b.submit_composition &&
+    self.dispatch_keymap(ev) {
+    return L3
+  }
+  // Tab hands off focus, whose IME owner commits the composition.
   let tab_key = ev.key_code == @engine.vk_tab ||
     ev.selector == @engine.sel_insert_tab ||
     ev.selector == @engine.sel_insert_backtab

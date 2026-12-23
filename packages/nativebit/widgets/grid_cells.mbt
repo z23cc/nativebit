@@ -19,7 +19,7 @@ fn GridView::band(
   key : UInt64,
 ) -> Unit {
   let f = self.features
-  let bounds : Map[UInt64, () -> @nb.Rect?] = Map([])
+  let bounds : Map[UInt64, @signal.NodeHandle] = Map([])
   let order = () => self.order.get()
   if !(band is Record(_, _, _)) {
     row.bind_layout(() => {
@@ -188,18 +188,16 @@ fn GridView::band(
             ]
           })
           |> ignore
-          bounds[id] = ui.driver.track_drag_bounds(cell)
+          bounds[id] = cell
           cs.on_cleanup(() => bounds.remove(id))
           ui.driver.on_drag(cell, e => {
             if e.phase is Up && (f.enabled)() && (e.x - e.start_x).abs() > 4.0 {
-              for c in order() {
-                if bounds.get(c.id) is Some(read) &&
-                  read() is Some(r) &&
-                  e.x >= r.x &&
-                  e.x < r.x + r.w &&
-                  e.y >= r.y &&
-                  e.y < r.y + r.h {
-                  f.reorder(id, c.id)
+              for hit in ui.driver.drop_path(e.x, e.y) {
+                if order().search_by(c => {
+                    bounds.get(c.id) is Some(node) && node.id() == hit
+                  })
+                  is Some(i) {
+                  f.reorder(id, order()[i].id)
                   break
                 }
               }
@@ -226,10 +224,10 @@ fn GridView::band(
             render(cs, cell, n, source, { ..state, selected, })
           } else {
             let editing = () => {
-              self.edit.get() is Some((key, editing_id)) &&
-              editing_id == id &&
+              self.edit.get() is Some(e) &&
+              e.id == id &&
               n < (self.total)() &&
-              (self.row_key)(n) == key
+              (self.row_key)(n) == e.key
             }
             let grouped = () => {
               f.group is Some(group) &&
@@ -275,15 +273,20 @@ fn GridView::band(
               box
             })
             @signal.show_in(cs, cell, editing, s => {
-              let box = build(s)
-              self.editor(ui, s, box, n, id)
+              let box = ui.new_box(s, 0UL)
+              box.bind_layout(() => {
+                ..@engine.LayoutStyle::default()
+                .with_w(Pct(100.0))
+                .with_h(Pct(100.0)),
+                direction: Column,
+              })
+              self.editor(ui, s, box, col.title)
               box
             })
           }
           ui.driver.on_action(cell, () => {
-            if (f.enabled)() && self.body.val is Some(body) {
-              ui.driver.focus_id(body.id()) |> ignore
-              self.choose(ui, n, index(), false)
+            if (f.enabled)() && n < (self.total)() {
+              self.visit(ui, n, index(), false)
             }
           })
           |> ignore

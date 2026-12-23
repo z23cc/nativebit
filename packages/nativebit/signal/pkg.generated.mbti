@@ -314,6 +314,7 @@ pub fn SceneDriver::discard_pending_input(Self) -> Int32
 pub fn SceneDriver::dismiss_popups(Self) -> Bool
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::dragging(Self) -> Bool
+pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::encode_ax_packet_v5(Self, UInt32) -> FixedArray[Byte]?
 pub fn SceneDriver::encode_ax_publish_packet_v5(Self, UInt32) -> @host.AxEncodedPacket?
@@ -529,7 +530,7 @@ pub fn TextBuffer::is_dirty(Self) -> Bool
 pub fn TextBuffer::is_multiline(Self) -> Bool
 pub fn TextBuffer::mark_clean(Self) -> Unit
 pub fn TextBuffer::marked(Self) -> String
-pub fn TextBuffer::new(Scope, initial? : String, filter? : InputFilterSpec, multiline? : Bool) -> Self
+pub fn TextBuffer::new(Scope, initial? : String, filter? : InputFilterSpec, multiline? : Bool, submit_composition? : Bool) -> Self
 pub fn TextBuffer::rejected(Self) -> Int32
 pub fn TextBuffer::replaced(Self) -> (Int32, Int32)?
 pub fn TextBuffer::select_all(Self) -> Bool

@@ -41,20 +41,13 @@ struct Timer {
 }
 
 ///|
-priv struct NodeWatch[T] {
-  node : NodeHandle
-  value : Signal[T]
-}
-
-///|
 priv struct WatchCtl {
   driver : SceneDriver
   timers : Array[Timer]
-  positions : Array[() -> Bool]
-  hovers : Array[NodeWatch[Bool]]
-  focuses : Array[NodeWatch[Bool]]
-  window_rects : Array[NodeWatch[@nb.Rect]]
-  layouts : Array[NodeWatch[@engine.LayoutRect]]
+  hovers : Array[() -> Bool]
+  focuses : Array[() -> Bool]
+  window_rects : Array[() -> Bool]
+  layouts : Array[() -> Bool]
   active : Signal[Bool]
   /// The topmost node under the pointer, kept only while someone watches hover.
   mut top : @engine.StableId
@@ -68,7 +61,6 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
       let ctl : WatchCtl = {
         driver: self,
         timers: [],
-        positions: [],
         hovers: [],
         focuses: [],
         window_rects: [],
@@ -183,8 +175,8 @@ fn left_until(at : UInt64, now : UInt64) -> UInt64 {
 fn[T : Eq] SceneDriver::watch_node(
   self : SceneDriver,
   node : NodeHandle,
-  items : (WatchCtl) -> Array[NodeWatch[T]],
-  now : (WatchCtl) -> T,
+  items : (WatchCtl) -> Array[() -> Bool],
+  now : (WatchCtl) -> T?,
   gone : T,
 ) -> () -> T {
   guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
@@ -192,16 +184,22 @@ fn[T : Eq] SceneDriver::watch_node(
   }
   let ctl = self.watch_ctl()
   let list = items(ctl)
-  let entry : NodeWatch[T] = { node, value: node.scope().signal(now(ctl)), }
-  list.push(entry)
+  let value = node.scope().signal(now(ctl).unwrap_or(gone))
+  let update = () => {
+    if now(ctl) is Some(next) {
+      value.set_if_changed(next)
+    } else {
+      false
+    }
+  }
+  list.push(update)
   node
   .scope()
   .on_cleanup(() => {
-    forget(list, entry)
-    // Runs before the signal lets go of its readers, which is registered above.
-    entry.value.set_if_changed(gone) |> ignore
+    forget(list, update)
+    value.set_if_changed(gone) |> ignore
   })
-  () => if node.scope().is_disposed() { gone } else { entry.value.get() }
+  () => if node.scope().is_disposed() { gone } else { value.get() }
 }
 
 ///|
@@ -211,16 +209,28 @@ pub fn SceneDriver::watch_hover(
   self : SceneDriver,
   node : NodeHandle,
 ) -> () -> Bool {
+  self.watch_hit(node, false, (_, inside) => inside)
+}
+
+///|
+/// Track one projection of the accepted hit. A boolean reader does not
+/// invalidate when the pointer moves between two points inside the node.
+fn[T : Eq] SceneDriver::watch_hit(
+  self : SceneDriver,
+  node : NodeHandle,
+  gone : T,
+  read : (WatchCtl, Bool) -> T,
+) -> () -> T {
   self.watch_node(
     node,
-    ctl => ctl.hovers,
     ctl => {
       if ctl.hovers.is_empty() {
         ctl.locate()
       }
-      ctl.inside(node, ctl.top)
+      ctl.hovers
     },
-    false,
+    ctl => Some(read(ctl, ctl.inside(node, ctl.top))),
+    gone,
   )
 }
 
@@ -233,7 +243,7 @@ pub fn SceneDriver::watch_focus(
   self.watch_node(
     node,
     ctl => ctl.focuses,
-    ctl => ctl.inside(node, self.owner_focus()),
+    ctl => Some(ctl.inside(node, self.owner_focus())),
     false,
   )
 }
@@ -250,7 +260,7 @@ pub fn SceneDriver::watch_layout(
   self.watch_node(
     node,
     ctl => ctl.layouts,
-    _ => self.scene.layout_rect(node.id()).unwrap_or(zero),
+    _ => self.scene.layout_rect(node.id()),
     zero,
   )
 }
@@ -265,7 +275,7 @@ pub fn SceneDriver::watch_window_rect(
   self.watch_node(
     node,
     ctl => ctl.window_rects,
-    _ => self.scene.abs_rect(node.id()).unwrap_or(zero),
+    _ => self.scene.abs_rect(node.id()),
     zero,
   )
 }
@@ -305,16 +315,10 @@ fn WatchCtl::locate(self : WatchCtl) -> Unit {
 }
 
 ///|
-fn WatchCtl::write(
-  self : WatchCtl,
-  list : Array[NodeWatch[Bool]],
-  id : @engine.StableId,
-) -> Bool {
+fn sync_watches(list : Array[() -> Bool]) -> Bool {
   let mut changed = false
-  for w in list {
-    if w.value.set_if_changed(self.inside(w.node, id)) {
-      changed = true
-    }
+  for update in list {
+    changed = update() || changed
   }
   changed
 }
@@ -338,31 +342,14 @@ impl WatchHooks for WatchCtl with fn refresh(self) {
 
 ///|
 impl WatchHooks for WatchCtl with fn sync_state(self) {
-  let hover = self.write(self.hovers, self.top)
-  let focus = self.write(self.focuses, self.driver.owner_focus())
-  let mut changed = hover || focus
-  for update in self.positions {
-    changed = update() || changed
-  }
-  changed
+  let hover = sync_watches(self.hovers)
+  sync_watches(self.focuses) || hover
 }
 
 ///|
 impl WatchHooks for WatchCtl with fn sync_layout(self) {
-  let mut changed = false
-  for w in self.window_rects {
-    if self.driver.scene.abs_rect(w.node.id()) is Some(r) &&
-      w.value.set_if_changed(r) {
-      changed = true
-    }
-  }
-  for w in self.layouts {
-    if self.driver.scene.layout_rect(w.node.id()) is Some(r) &&
-      w.value.set_if_changed(r) {
-      changed = true
-    }
-  }
-  changed
+  let moved = sync_watches(self.window_rects)
+  sync_watches(self.layouts) || moved
 }
 
 ///|
@@ -427,28 +414,13 @@ pub fn SceneDriver::watch_pointer(
   self : SceneDriver,
   node : NodeHandle,
 ) -> () -> (Float, Float)? {
-  let inside = self.watch_hover(node)
-  let sc = node.scope()
-  guard !sc.is_disposed() && physical_equal(self.scene, node.scene()) else {
-    return () => None
-  }
-  let ctl = self.watch_ctl()
-  let point : Signal[(Float, Float)?] = sc.signal(None)
-  let update = () => {
-    let coords = if inside() &&
+  self.watch_hit(node, None, (_, inside) => {
+    if inside &&
       self.pointer_at is Some((x, y)) &&
       self.scene.abs_rect(node.id()) is Some(r) {
       Some((x - r.x, y - r.y))
     } else {
       None
     }
-    point.set_if_changed(coords)
-  }
-  sc.graph().untrack(update) |> ignore
-  ctl.positions.push(update)
-  sc.on_cleanup(() => {
-    forget(ctl.positions, update)
-    point.set(None)
   })
-  () => point.get()
 }

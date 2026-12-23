@@ -775,7 +775,10 @@ fn SceneDriver::ax_records(
       role,
       rect: r,
       label,
-      value: if role.is_passive() && !(role is ProgressBar(_)) {
+      // A named chart announces its selected datum without exposing its children.
+      value: if role.is_passive() &&
+        !(role is ProgressBar(_)) &&
+        !(role is Image && !label.is_empty()) {
         ""
       } else {
         value

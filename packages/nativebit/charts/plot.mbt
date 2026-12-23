@@ -33,6 +33,7 @@ pub struct Mark {
   base : Value
   radius : Value
   color : ((Int32) -> @nb.Color)?
+  priv themed : ((Int32, Bool) -> @nb.Color)?
   curve : Curve
   secondary : Bool
   stack : String?
@@ -53,7 +54,19 @@ pub fn mark(
   stack? : String,
   width~ : Double = 1.5,
 ) -> Mark {
-  { kind, value, x, base, radius, color, curve, secondary, stack, width, }
+  {
+    kind,
+    value,
+    x,
+    base,
+    radius,
+    color,
+    themed: None,
+    curve,
+    secondary,
+    stack,
+    width,
+  }
 }
 
 ///|
@@ -116,6 +129,8 @@ pub fn categorical(i : Int32, dark~ : Bool = false) -> @nb.Color {
       rgb(244, 157, 194),
       rgb(165, 135, 247),
       rgb(253, 132, 90),
+      rgb(143, 211, 195),
+      rgb(211, 177, 250),
     ]
   } else {
     [
@@ -125,9 +140,11 @@ pub fn categorical(i : Int32, dark~ : Bool = false) -> @nb.Color {
       rgb(195, 66, 123),
       rgb(103, 72, 159),
       rgb(220, 87, 52),
+      rgb(27, 151, 176),
+      rgb(137, 98, 52),
     ]
   }
-  colors[(i % 6 + 6) % 6]
+  colors[(i % 8 + 8) % 8]
 }
 
 ///|

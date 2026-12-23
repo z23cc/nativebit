@@ -24,6 +24,9 @@ fn Frame::step(
   let mut best = @double.infinity
   let mut result = current
   for hit in self.hits {
+    if Some(hit.row) == current {
+      continue
+    }
     if hit.target is (Sector(_, _, _, _) | Node) {
       let distance = match here {
         None => if delta > 0 { hit.row } else { -hit.row }
@@ -69,14 +72,19 @@ fn Frame::step(
 }
 
 ///|
+priv struct Overlay {
+  layout : @engine.LayoutStyle
+  paint : @engine.PaintStyle
+}
+
+///|
 fn hover_nodes(
-  ui : @widgets.Ui,
-  sc : @signal.Scope,
-  node : @signal.NodeHandle,
+  palette : @widgets.Palette,
+  boxes : Array[Overlay],
   f : Frame,
   row : Int32,
   text : String,
-) -> Unit {
+) -> @engine.LayoutStyle? {
   let b = f.box
   let box = (
     x : Double,
@@ -86,14 +94,15 @@ fn hover_nodes(
     color : @nb.Color,
     r : Float,
   ) => {
-    let n = ui.surface(sc, node, layout=place(x, y, w, h), paint=_ => {
-      ..@engine.PaintStyle::default(),
-      bg: color,
-      radius: @nb.Corners::all(r),
+    boxes.push({
+      layout: place(x, y, w, h),
+      paint: {
+        ..@engine.PaintStyle::default(),
+        bg: color,
+        radius: @nb.Corners::all(r),
+      },
     })
-    ui.driver.set_ax_hidden(n, true) |> ignore
   }
-  let palette = ui.palette.get()
   let mut first : Hit? = None
   for hit in f.hits {
     if hit.row != row {
@@ -131,7 +140,7 @@ fn hover_nodes(
     }
   }
   guard first is Some(hit) && text != "" && b.h >= 24 && b.w >= 32 else {
-    return
+    return None
   }
   let w = (text.length().to_double() * 8 + 18).min(b.w)
   let x = (hit.x - w / 2).max(b.x).min(b.x + b.w - w)
@@ -141,15 +150,7 @@ fn hover_nodes(
     (hit.y + 10).min(b.y + b.h - 24)
   }
   box(x, y, w, 24, palette.text_primary, 5)
-  let tip = ui.text(
-    sc,
-    node,
-    () => text,
-    size=12,
-    color=p => p.bg_surface,
-    layout=place(x + 6, y + 4, w - 12, 16),
-  )
-  ui.driver.set_ax_hidden(tip, true) |> ignore
+  Some(place(x + 6, y + 4, w - 12, 16))
 }
 
 ///|
@@ -229,20 +230,52 @@ fn interaction(
   |> ignore
   d.on_blur(node, () => select(None)) |> ignore
   d.on_ax_step(node, delta => navigate(delta, false)) |> ignore
+  // Keep the hit node alive while moving the overlay. Removing it between
+  // frames makes a stationary pointer leave and re-enter over a keyboard pick.
   let mut layer = sc.child()
   sc.effect(() => {
+    let state = model.get()
     layer.dispose()
     layer = sc.child()
-    let text = if row.get() is Some(i) &&
-      model.get() is Some((p, f)) &&
-      i < p.rows {
-      let text = (p.tooltip)(i)
-      hover_nodes(ui, layer, node, f, i, text)
-      text
-    } else {
-      ""
+    guard state is Some((p, f)) else {
+      d.set_ax_value(node, "") |> ignore
+      return
     }
-    d.set_ax_value(node, text) |> ignore
+    let empty = place(0, 0, 0, 0)
+    let slots : @signal.Signal[Array[Overlay]] = layer.signal([])
+    for i in 0..<(2 * p.marks.length() + 2) {
+      let part = ui.surface(layer, node)
+      part.bind_layout(() => {
+        if slots.get().get(i) is Some(v) {
+          v.layout
+        } else {
+          empty
+        }
+      })
+      part.bind_paint(() => slots.get().get(i).map(v => v.paint))
+      d.set_ax_hidden(part, true) |> ignore
+    }
+    let content = layer.signal("")
+    let position = layer.signal(empty)
+    let tip = ui.text(layer, node, () => content.get(), size=12, color=p => {
+      p.bg_surface
+    })
+    tip.bind_layout(() => position.get())
+    d.set_ax_hidden(tip, true) |> ignore
+    layer.effect(() => {
+      let boxes = []
+      let mut text = ""
+      let layout = if row.get() is Some(i) && i < p.rows {
+        text = (p.tooltip)(i)
+        hover_nodes(ui.palette.get(), boxes, f, i, text)
+      } else {
+        None
+      }
+      slots.set(boxes)
+      position.set(layout.unwrap_or(empty))
+      content.set(if layout is Some(_) { text } else { "" })
+      d.set_ax_value(node, text) |> ignore
+    })
   })
 }
 
@@ -326,7 +359,10 @@ pub fn chart(
       w.to_double(),
       h.to_double(),
       dark=ui.palette.get().bg_surface.g() < 128,
-      scale=2,
+      scale=match ui.driver.surface_host() {
+        Some(host) => host.pixels().device_scale().to_double().max(1)
+        None => 1
+      },
     )
     model.set(Some((p, f)))
     for c in f.labels {
@@ -385,7 +421,15 @@ pub fn legend(
   )
   |> ignore
   if toggle is Some(change) {
-    ui.toggle(sc, row, 0UL, name, visible, () => change(!visible()), enabled~)
+    ui.toggle(
+      sc,
+      row,
+      @widgets.part_key(key, 1UL),
+      name,
+      visible,
+      () => change(!visible()),
+      enabled~,
+    )
     |> ignore
   } else {
     ui.text(sc, row, () => name, size=12, color=p => p.text_primary) |> ignore

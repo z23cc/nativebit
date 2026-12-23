@@ -8,7 +8,10 @@ pub fn area_chart(rows : Int32, value : Value, curve~ : Curve = Linear) -> Plot 
   plot(rows, [
     grid(),
     mark(Area, value, curve~),
-    mark(Line, value, curve~, color=_ => categorical(0)),
+    {
+      ..mark(Line, value, curve~),
+      themed: Some((_, dark) => categorical(0, dark~)),
+    },
   ])
 }
 
@@ -44,19 +47,22 @@ pub fn candlestick_chart(
   low : Value,
   closing : Value,
 ) -> Plot {
-  let color = (i : Int32) => {
+  let color = (i : Int32, dark : Bool) => {
     if opening(i).unwrap_or(0) > closing(i).unwrap_or(0) {
-      categorical(3)
+      categorical(3, dark~)
     } else {
-      categorical(2)
+      categorical(2, dark~)
     }
   }
   plot(
     rows,
     [
       grid(),
-      mark(Rule, high, base=low, color~),
-      mark(Bar, closing, base=opening, color~, radius=_ => Some(0)),
+      { ..mark(Rule, high, base=low), themed: Some(color), },
+      {
+        ..mark(Bar, closing, base=opening, radius=_ => Some(0)),
+        themed: Some(color),
+      },
     ],
     x=band(inner=0.35),
   )
@@ -70,7 +76,7 @@ pub fn heatmap(
   x : Value,
   y : Value,
   value : Value,
-  dark~ : Bool = false,
+  dark? : Bool,
 ) -> Plot {
   let valid = (i : Int32) => {
     if value(i) is Some(v) && finite(v) {
@@ -81,7 +87,14 @@ pub fn heatmap(
   }
   plot(
     rows,
-    [mark(Cell, valid, x~, color=i => sequential(value(i).unwrap_or(0), dark~))],
+    [
+      {
+        ..mark(Cell, valid, x~),
+        themed: Some((i, theme) => {
+          sequential(value(i).unwrap_or(0), dark=dark.unwrap_or(theme))
+        }),
+      },
+    ],
     x=band(categories=columns),
     y=band(categories=lines),
   )
@@ -110,4 +123,10 @@ pub fn sparkline(
     key~,
     interactive=false,
   )
+}
+
+///|
+/// Give a preset the same app-defined tooltip and AX value as a custom plot.
+pub fn Plot::describe(self : Plot, tooltip : (Int32) -> String) -> Plot {
+  { ..self, tooltip, }
 }

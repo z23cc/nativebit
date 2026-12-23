@@ -79,10 +79,9 @@ fn Frame::tree(
       queue.push(k)
     }
   }
-  let pending = [(n, self.box)]
-  while pending.pop() is Some((group, b)) {
+  let pending = [(n, self.box, self.box.w >= self.box.h)]
+  while pending.pop() is Some((group, b, horizontal)) {
     guard total[group] > 0 && finite(total[group]) else { continue }
-    let horizontal = b.w >= b.h
     let mut offset = 0.0
     for i in children[group] {
       if total[i] <= 0 {
@@ -98,7 +97,7 @@ fn Frame::tree(
       if children[i].is_empty() {
         self.block(p, i, rect, m.ink(i, dark), Leaf)
       } else {
-        pending.push((i, rect))
+        pending.push((i, rect, !horizontal))
       }
       offset += size
     }

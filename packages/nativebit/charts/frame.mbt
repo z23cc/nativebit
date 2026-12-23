@@ -41,6 +41,7 @@ pub struct Frame {
   priv shapes : Array[Shape]
   priv labels : Array[Caption]
   priv box : @vector.VectorRect
+  priv clip : Bool
 }
 
 ///|
@@ -55,6 +56,12 @@ fn Frame::shape(
 
 ///|
 pub fn Frame::draw(self : Frame, c : @vector.Canvas) -> Unit {
+  if self.clip {
+    c.save()
+    let rect = @vector.Path::new()
+    rect.rect(self.box)
+    c.clip_path(rect)
+  }
   for shape in self.shapes {
     if shape.width > 0 {
       c.stroke(
@@ -65,6 +72,9 @@ pub fn Frame::draw(self : Frame, c : @vector.Canvas) -> Unit {
     } else {
       c.fill(shape.path, Solid(shape.ink))
     }
+  }
+  if self.clip {
+    c.restore()
   }
 }
 
@@ -146,7 +156,7 @@ fn Frame::axis(
       _ => continue
     }
     if side == 0 {
-      let w = 50.0.min(b.w)
+      let w = (text.length().to_double() * 7 + 5).min(70).min(b.w)
       self.caption(
         b.x + (a.position(v) - w / 2).max(0).min(b.w - w),
         b.y + b.h + 2,
@@ -195,7 +205,15 @@ pub fn Plot::frame(
     w: (w - left - right).max(0),
     h: (h - bottom - 8).max(0),
   }
-  let f : Frame = { box: b, shapes: [], hits: [], labels: [], }
+  let f : Frame = {
+    box: b,
+    shapes: [],
+    hits: [],
+    labels: [],
+    clip: self.x.domain is Some(_) ||
+    self.y.domain is Some(_) ||
+    self.y2.domain is Some(_),
+  }
   guard finite(w) && finite(h) && b.w > 0 && b.h > 0 else { return f }
   let (data, groups, ext) = collect(self)
   let ax = self.x.resolve(
@@ -278,6 +296,7 @@ pub fn Plot::frame(
     for v in s.values {
       let color = match m.color {
         Some(c) => c(v.row)
+        None if m.themed is Some(c) => c(v.row, dark)
         None => ink
       }
       let x = b.x + ax.position(if across { v.y } else { v.x })

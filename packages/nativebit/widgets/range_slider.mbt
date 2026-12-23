@@ -62,11 +62,11 @@ fn RangeSpec::moved(
 
 ///|
 /// One drag: the thumb it moves, how far from its centre a press on the thumb grabbed it (`None`
-/// for a press on the track), and the pair a cancel puts back.
+/// for a press on the track), and the value of that thumb a cancel puts back.
 priv struct RangeDrag {
   high : Bool
   grab : Float?
-  origin : (Double, Double)
+  origin : Double
 }
 
 ///|
@@ -76,13 +76,16 @@ fn ignore_range(_ : (Double, Double)) -> Unit {
 
 ///|
 /// A slider with two thumbs. `value` holds the lower and the upper value; every change comes back
-/// as the next pair through `on_change`, live while dragging, and through `on_commit` once it has
-/// settled.
+/// as the next pair through `on_change`, live while dragging.
 ///
 /// - The thumbs never cross and keep at least `min_distance` between them: a thumb that reaches
 ///   the other one stops there.
 /// - A press on the track moves the nearest thumb there and drags it; a press on a thumb drags it
-///   from where it was grabbed. A cancel (Esc, window focus loss) puts the pair back.
+///   from where it was grabbed. A cancel (Esc, Tab, window focus loss) puts that thumb back. The
+///   other value of a pair is always the caller's current one, also when that changed meanwhile.
+/// - `on_commit` means that the user has finished: a drag was released, or a key moved a thumb. It
+///   gets `value` as it is after `on_change`, so a caller that ignored the change hears its own
+///   pair.
 /// - Each thumb is a Tab stop. Left/Down and Right/Up move it by one `step` (1% of the range when
 ///   `step <= 0`), Page Down and Page Up by `page_steps` steps, Home and End as far as it goes.
 ///   Keys are ignored during a drag.
@@ -222,7 +225,7 @@ pub fn Ui::range_slider(
         let next = spec.moved(now, high, v)
         if next != now {
           on_change(next)
-          on_commit(next)
+          on_commit(pair())
         }
       }
     }
@@ -270,22 +273,26 @@ pub fn Ui::range_slider(
       slider_thumb_pt * 0.5
     }
   }
-  let follow = (ev : @signal.DragEvent, d : RangeDrag) => {
+  let move_to = (d : RangeDrag, v : Double) => {
     let now = pair()
+    if v != (if d.high { now.1 } else { now.0 }) {
+      let next = spec.moved(now, d.high, v)
+      if next != now {
+        on_change(next)
+      }
+    }
+  }
+  let follow = (ev : @signal.DragEvent, d : RangeDrag) => {
     let width = span(ev)
-    guard width > 0.0 else { return now }
+    guard width > 0.0 else { return }
     // A thumb still where it was grabbed keeps its exact value, not the one its pixel rounds to.
-    let next = if d.grab is Some(_) && ev.x == ev.start_x {
-      d.origin
+    if d.grab is Some(_) && ev.x == ev.start_x {
+      move_to(d, d.origin)
     } else {
       let x = ev.x - d.grab.unwrap_or(0.0) - ev.rect.x - inset(d.high)
       let f = (x / width).to_double()
-      spec.moved(now, d.high, slider_from_fraction(f, min, spec.max, step))
+      move_to(d, slider_from_fraction(f, min, spec.max, step))
     }
-    if next != now {
-      on_change(next)
-    }
-    next
   }
   self.driver.on_drag(node, ev => {
     match (ev.phase, drag.peek()) {
@@ -305,24 +312,26 @@ pub fn Ui::range_slider(
           } else {
             None
           },
-          origin: now,
+          origin: if high {
+            now.1
+          } else {
+            now.0
+          },
         }
         drag.set(Some(d))
         self.driver.focus_id((if high { high_thumb } else { low_thumb }).id())
         |> ignore
-        follow(ev, d) |> ignore
+        follow(ev, d)
       }
-      (Move, Some(d)) => follow(ev, d) |> ignore
+      (Move, Some(d)) => follow(ev, d)
       (Up, Some(d)) => {
-        let next = follow(ev, d)
+        follow(ev, d)
         drag.set(None)
-        on_commit(next)
+        on_commit(pair())
       }
       (Cancel, Some(d)) => {
         drag.set(None)
-        if pair() != d.origin {
-          on_change(d.origin)
-        }
+        move_to(d, d.origin)
       }
       (_, None) => ()
     }

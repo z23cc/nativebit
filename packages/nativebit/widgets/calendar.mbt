@@ -204,8 +204,8 @@ fn CalendarSpec::allows(self : CalendarSpec, date : CalendarDate) -> Bool {
 
 ///|
 /// A month calendar for one date. The caller owns `selected`; `on_pick` gets a date chosen by a
-/// click, Return or Space. The inclusive bounds and `selectable` say which dates can be picked:
-/// the cursor stops at the bounds and passes over the others. `today` draws a mark, and
+/// click, Return or Space. The inclusive bounds and `selectable`, a reactive read, say which dates
+/// can be picked: the cursor stops at the bounds and passes over the others. `today` draws a mark, and
 /// `week_start` names the first column. An inverted range disables the calendar.
 ///
 /// The month is one Tab stop. Arrows move by day and week, Home and End to the ends of the week,
@@ -276,6 +276,10 @@ fn range_pick(
     }
     d = d.step(1)
   }
+  // The end is the first pick when that is the later day, and may be refused by now.
+  if !allows(range.end) {
+    return (Some(date), None)
+  }
   (None, Some(range))
 }
 
@@ -283,7 +287,8 @@ fn range_pick(
 /// A month calendar for a range of dates. The first pick marks one end and the second, before or
 /// after it, calls `on_change` with the range; between the two the days up to the cursor are
 /// tinted and Escape drops the first. A range cannot hold a date `selectable` refuses: such a
-/// second pick is the first of a new range. Everything else is as in `Ui::calendar`.
+/// second pick is the first of a new range. A half-picked range is dropped when `selected` changes.
+/// Everything else is as in `Ui::calendar`.
 pub fn Ui::range_calendar(
   self : Ui,
   sc : @signal.Scope,
@@ -345,6 +350,11 @@ pub fn Ui::range_calendar(
     enabled: () => min <= max && enabled(),
   }
   spec.follow(sc, () => selected().map(r => r.start))
+  let outside = sc.memo(selected)
+  sc.effect(() => {
+    outside.get() |> ignore
+    anchor.set_if_changed(None) |> ignore
+  })
   sc.effect(() => if !(spec.enabled)() { anchor.set_if_changed(None) |> ignore })
   self.calendar_box(sc, parent, key, spec, width, keys=() => {
     if anchor.peek() is Some(_) {
@@ -583,8 +593,8 @@ fn Ui::calendar_day(
   pick : (CalendarDate) -> Unit,
 ) -> Unit {
   let cursor = spec.cursor
-  let allowed = spec.allows(date)
-  let usable = () => allowed && (spec.enabled)()
+  let allowed = sc.memo(() => spec.allows(date))
+  let usable = () => allowed.get() && (spec.enabled)()
   let is_today = () => (spec.today)() == Some(date)
   let style = (p : Palette) => {
     p.control_style(
@@ -656,7 +666,5 @@ fn Ui::calendar_day(
     )
     |> ignore
   })
-  if allowed {
-    self.driver.on_action(cell, () => pick(date)) |> ignore
-  }
+  self.driver.on_action(cell, () => pick(date)) |> ignore
 }

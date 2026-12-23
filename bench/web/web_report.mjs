@@ -787,7 +787,7 @@ async function main() {
       parity_definition:
         "Shared bench/bench_gate/shared definitions: visible text digest (FNV-1a), NBFP overlay quad digest for W3/W5/W6, and scene node counts within 5% of Signal; TSX is compared with Signal round by round and Signal rounds with its first round; fail-closed on missing frames, decode errors, or invalid runs",
       ax_disclosure:
-        "Both Web implementations run their production Web AX path inside the timed frame (SignalWebDriver with SceneDriver.encode_ax_packet_v5). macOS bench_gate does no AX work, so Web-vs-macOS comparisons include AX only on Web.",
+        "Both Web implementations run their production Web AX path inside the timed frame (SignalWebDriver with SceneDriver.encode_ax_packet_v6). macOS bench_gate does no AX work, so Web-vs-macOS comparisons include AX only on Web.",
       input_semantics:
         "The drivers receive the same characters, scroll offsets and marked text. Signal and TSX send W3/W5 text directly to SceneDriver as KeyInput::text.",
     },

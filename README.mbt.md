@@ -175,7 +175,7 @@ python3 scripts/nativebit.py run "../Gallery" --target web
 
 Use `Ui::segmented_control` for a few short choices, `Ui::radio_group` for longer labels and `Ui::select` for a fixed list. For [searchable choices](docs/headless.md#搜索和选择), `Ui::combo_box` opens a search field in a popup. To anchor custom content to a control, use [`Ui::popover`](docs/headless.md#弹层与菜单). Both popups require a layered root. The [interaction guide](docs/actions.md) shows how to share shortcut labels and handlers across a window, its menus and its command palette.
 
-All four templates use the Signal entry points and publish NBAX v5. Pair the Web build with the JavaScript host from the same SDK.
+All four templates use the Signal entry points and publish NBAX v6. Pair the Web build with the JavaScript host from the same SDK.
 
 ## Standalone log viewer
 
@@ -434,7 +434,7 @@ The [MoonBit workspace](moon.work) has seven modules. The root [moon.mod](moon.m
 | [platform/common](platform/common/) | Wire format and shared host ABI headers |
 | [platform/apple/native](platform/apple/native/) | Shared Metal renderer, CoreText, glyph atlases and GPU submission control |
 | [platform/macos](packages/nativebit/platform/macos/), [platform/windows/signal](packages/nativebit/platform/windows/signal/) | Desktop windows, input, text, graphics and accessibility |
-| [platform/web_core](packages/nativebit/platform/web_core/), [platform/web_signal](packages/nativebit/platform/web_signal/) and [platform/web/js](platform/web/js/) | Shared browser ports, Signal entry point and JavaScript host for [NBAX v5](platform/web/WEB_ABI.md) |
+| [platform/web_core](packages/nativebit/platform/web_core/), [platform/web_signal](packages/nativebit/platform/web_signal/) and [platform/web/js](platform/web/js/) | Shared browser ports, Signal entry point and JavaScript host for [NBAX v6](platform/web/WEB_ABI.md) |
 | [scripts](scripts/) | Project CLI, SDK verification, build and acceptance tools |
 | [bench](bench/) | Deterministic CI checks, hardware comparisons and browser tests |
 

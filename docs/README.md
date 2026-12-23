@@ -9,7 +9,7 @@
 旧版 Elm 项目需要迁移。要复现旧应用，请保留原 SDK 快照和锁文件。新建项目请从当前模板开始，把应用状态放入 Signal，在作用域内挂载控件并绑定回调。不要把旧版平台入口复制到新模板。
 
 - 界面从 [Counter](../templates/counter/app/counter.mbt.in) 和 [Gallery](../apps/gallery_app/) 开始。`widgets` 提供控件和编辑器，`dock/layout` 处理布局数据，`dock/signal` 负责交互。
-- 桌面端使用 `run_signal` 或 `run_signal_windows`。Web 使用 [SignalWebEntry](../packages/nativebit/platform/web_signal/entry.mbt)，与同一 SDK 的 JS 一起发布。宿主要求 NBAX v5。
+- 桌面端使用 `run_signal` 或 `run_signal_windows`。Web 使用 [SignalWebEntry](../packages/nativebit/platform/web_signal/entry.mbt)，与同一 SDK 的 JS 一起发布。宿主要求 NBAX v6。
 - 旧版阶段记录和示例保留历史接口。当前 API 以各包的 `pkg.generated.mbti` 和模板为准。
 
 ## 先选一个入口
@@ -69,8 +69,8 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 |---|---|---|
 | B1 · 响应式内核与宿主 ABI | `signal` 在保留式场景上提供细粒度响应式前端，包括条件渲染、`VirtualList` 和受管文本输入。`runtime_abi` 冻结宿主 ABI v1：句柄表、表单、行模板和 7 个生命周期原语 | 两个包的 `pkg.generated.mbti` |
 | B1 · `nb-tsx` 编译器 | Bun 编译受限 TSX，读取 `webbit-tsgen` 生成的契约或 Contract IR，输出 `app.bundle.js` 和 `row_templates.ir.json` | [nb-tsx 说明](../tools/nb-tsx/README.md)，`bun run tools/nb-tsx/verify.ts` |
-| B2 · macOS 运行时 | `packages/runtime/quickjs` 用加固的 QuickJS-NG 实现桌面 `BundlePort`。`platform/macos` 的 `SignalMacHost` 接入窗口，并从已接受的场景发布 NBAX v5 无障碍树 | 先运行 `bash packages/runtime/quickjs/build.sh`，再运行 `moon test --target native ./packages/runtime/quickjs` |
-| 1e · Windows Signal 宿主 | `signal_host` 是两个桌面共用的 Signal 窗口循环。`platform/windows/signal` 的 `run_signal` 经 D3D11/DirectWrite 提交帧，经 TSF 接入输入法，并通过 UIA 发布 NBAX v5 无障碍树，依赖链不含 `element`。`examples/signal_min` 是两端共用的最小应用和确定性检查 | `moon run --target native examples/signal_min_mac -- --check`；Windows 运行 `examples/signal_min_win -- --ci-smoke`，手工项见 [Signal 最小示例](windows-acceptance.md#signal-最小示例) |
+| B2 · macOS 运行时 | `packages/runtime/quickjs` 用加固的 QuickJS-NG 实现桌面 `BundlePort`。`platform/macos` 的 `SignalMacHost` 接入窗口，并从已接受的场景发布 NBAX v6 无障碍树 | 先运行 `bash packages/runtime/quickjs/build.sh`，再运行 `moon test --target native ./packages/runtime/quickjs` |
+| 1e · Windows Signal 宿主 | `signal_host` 是两个桌面共用的 Signal 窗口循环。`platform/windows/signal` 的 `run_signal` 经 D3D11/DirectWrite 提交帧，经 TSF 接入输入法，并通过 UIA 发布 NBAX v6 无障碍树，依赖链不含 `element`。`examples/signal_min` 是两端共用的最小应用和确定性检查 | `moon run --target native examples/signal_min_mac -- --check`；Windows 运行 `examples/signal_min_win -- --ci-smoke`，手工项见 [Signal 最小示例](windows-acceptance.md#signal-最小示例) |
 | B2 · Web 运行时 | `platform/web_signal` 提供 `SignalWebDriver`。`startTsxApp` 在浏览器挂载编译好的包，`connectSse` 接入带鉴权的 fetch SSE | [Web TSX 冒烟示例](../examples/web_tsx_smoke/README.md)，`node platform/web_signal/js/test_tsx_web_host.mjs` |
 
 QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。`scripts/check_js_runtime_isolation.py` 检查零 JS 制品不会引入它。

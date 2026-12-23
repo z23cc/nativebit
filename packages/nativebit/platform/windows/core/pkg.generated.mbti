@@ -85,12 +85,14 @@ pub(all) enum DomainPolicy {
 type NativeWindow
 pub fn NativeWindow::ax_check_inactivity(Self, UInt64) -> Bool
 pub fn NativeWindow::ax_is_active(Self) -> Bool
+pub fn NativeWindow::close_window(Self) -> Bool
 pub fn NativeWindow::destroy(Self) -> Unit
 pub fn NativeWindow::discard_ime(Self, UInt32) -> Unit
 pub fn NativeWindow::ime_edit_seq(Self) -> UInt64
 pub fn NativeWindow::is_key(Self) -> Bool
 pub fn NativeWindow::metrics(Self) -> (Int32, Int32, Float)
 pub fn NativeWindow::metrics_gen(Self) -> UInt32
+pub fn NativeWindow::minimize_window(Self) -> Bool
 pub fn NativeWindow::new(AppContext, Bytes, Int32, Int32) -> Self raise HostError
 pub fn NativeWindow::open(AppContext, WindowSpec) -> Self raise HostError
 pub fn NativeWindow::publish_ax_packet(Self, @host.AxEncodedPacket) -> Bool
@@ -100,6 +102,7 @@ pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Uni
 pub fn NativeWindow::set_file_drop(Self, Bool) -> Unit
 pub fn NativeWindow::set_frame_demand(Self, Bool) -> Unit
 pub fn NativeWindow::set_unified_titlebar(Self, Bool) -> Unit
+pub fn NativeWindow::set_window_controls(Self, UInt32, Array[(Float, @nativebit.Rect)]) -> Unit
 pub fn NativeWindow::show(Self) -> Unit
 pub fn NativeWindow::standard(AppContext, String, Int32, Int32) -> Self raise HostError
 pub fn NativeWindow::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
@@ -113,8 +116,9 @@ pub fn NativeWindow::test_query_uia_node_screen_rect(Self, UInt64) -> (Int32, In
 pub fn NativeWindow::test_set_next_submit_retry(Self, Bool) -> Bool
 pub fn NativeWindow::test_set_origin_px(Self, Int32, Int32, Float) -> Bool
 pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
-pub fn NativeWindow::titlebar_safe_right(Self) -> Float
+pub fn NativeWindow::toggle_maximize_window(Self) -> Bool
 pub fn NativeWindow::window_id(Self) -> UInt32
+pub fn NativeWindow::window_maximized(Self) -> Bool
 
 type OffscreenTarget
 pub fn OffscreenTarget::destroy(Self) -> Unit

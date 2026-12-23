@@ -95,7 +95,8 @@ void nb_host_window_set_drag_rects(
     const float *rects_xywh,
     int32_t rect_count);
 int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_insets);
-float nb_win_titlebar_safe_right(int64_t window_handle);
+void nb_win_set_controls(int64_t window_handle, uint32_t gen, const float *xywh_kind, int32_t count);
+int32_t nb_win_window_action(int64_t window_handle, int32_t action);
 void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled);
 
 // Native menu hooks: return 0 on Windows W1 (`NB_SHELLCAP_NATIVE_MENUBAR == 0`) so

@@ -1,12 +1,12 @@
 ///|
 /// 使用与指针分发相同的已接受快照，避免重试期间拖动区域提前移动。
-pub fn Scene::window_drag_rects(
+pub fn[T] Scene::window_regions(
   self : Scene,
   bounds : @nb.Rect,
   caption : @nb.Rect,
-  marked : (StableId) -> Bool,
+  marked : (StableId) -> T?,
   takes_pointer : (StableId) -> Bool,
-) -> Array[@nb.Rect] {
+) -> Array[(T, @nb.Rect)] {
   if self.cold is Some(c) && c.has_layer_stack {
     for layer in c.accepted_layers {
       if (layer.flags & (layer_flag_passive | layer_flag_exiting)) == 0U &&
@@ -19,10 +19,10 @@ pub fn Scene::window_drag_rects(
     ctrl_text_input |
     ctrl_pointer_barrier |
     ctrl_scroll_only
-  let mut rects : Array[@nb.Rect] = []
+  let mut rects : Array[(T, @nb.Rect)] = []
   for hit in self.accepted_hits {
     let mark = marked(hit.id)
-    if !mark &&
+    if mark is None &&
       (
         rects.is_empty() ||
         (
@@ -39,37 +39,39 @@ pub fn Scene::window_drag_rects(
       continue
     }
     let next = []
-    for r in rects {
+    for (kind, r) in rects {
       guard r.intersect(cut) is Some(hole) else {
-        next.push(r)
+        next.push((kind, r))
         continue
       }
       let bottom = hole.y + hole.h
       let right = hole.x + hole.w
       if r.y < hole.y {
-        next.push(@nb.Rect::new(r.x, r.y, r.w, hole.y - r.y))
+        next.push((kind, @nb.Rect::new(r.x, r.y, r.w, hole.y - r.y)))
       }
       if bottom < r.y + r.h {
-        next.push(@nb.Rect::new(r.x, bottom, r.w, r.y + r.h - bottom))
+        next.push((kind, @nb.Rect::new(r.x, bottom, r.w, r.y + r.h - bottom)))
       }
       if r.x < hole.x {
-        next.push(@nb.Rect::new(r.x, hole.y, hole.x - r.x, hole.h))
+        next.push((kind, @nb.Rect::new(r.x, hole.y, hole.x - r.x, hole.h)))
       }
       if right < r.x + r.w {
-        next.push(@nb.Rect::new(right, hole.y, r.x + r.w - right, hole.h))
+        next.push(
+          (kind, @nb.Rect::new(right, hole.y, r.x + r.w - right, hole.h)),
+        )
       }
     }
-    if mark {
+    if mark is Some(kind) {
       if cut.y < caption.h {
         if cut.intersect(caption) is Some(top) {
-          next.push(top)
+          next.push((kind, top))
         }
         let rest = cut.y + cut.h - caption.h
         if rest > 0 {
-          next.push(@nb.Rect::new(cut.x, caption.h, cut.w, rest))
+          next.push((kind, @nb.Rect::new(cut.x, caption.h, cut.w, rest)))
         }
       } else {
-        next.push(cut)
+        next.push((kind, cut))
       }
     }
     rects = next

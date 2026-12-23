@@ -142,7 +142,7 @@ test "closing the window releases every request and ignores late completions" {
     ids.push(id)
   }
   assert_true(d.bind_window(1U))
-  assert_true(d.close_window(d.window_serial()))
+  assert_true(d.detach_window(d.window_serial()))
   assert_false(owner.is_disposed())
   assert_eq(owner.child_count(), 0)
   for id in ids {

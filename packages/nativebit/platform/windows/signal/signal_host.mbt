@@ -196,7 +196,7 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn titlebar_inse
   self,
 ) {
   let (height, safe_left) = self.win.titlebar_insets()
-  { height, safe_left, safe_right: self.win.titlebar_safe_right(), }
+  { height, safe_left, safe_right: 0.0, }
 }
 
 ///|
@@ -365,4 +365,51 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_unified_t
   enabled,
 ) {
   self.win.set_unified_titlebar(enabled)
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_window_controls(
+  self,
+  gen,
+  controls,
+) {
+  self.win.set_window_controls(
+    gen,
+    controls.map(pair => {
+      let kind : Float = match pair.0 {
+        Minimize => 1
+        Maximize => 2
+        Close => 3
+      }
+      (kind, pair.1)
+    }),
+  )
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn window_maximized(
+  self,
+) {
+  self.win.window_maximized()
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn minimize_window(
+  self,
+) {
+  self.win.minimize_window()
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn toggle_maximize_window(
+  self,
+) {
+  self.win.toggle_maximize_window()
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn close_window(
+  self,
+) {
+  self.win.close_window()
 }

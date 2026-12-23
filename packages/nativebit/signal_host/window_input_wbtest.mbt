@@ -241,3 +241,60 @@ test "only an unmodified real Alt release in a focused window invokes the handle
   assert_eq(releases.val, 1)
   assert_eq(desktop.shutdown(), 0)
 }
+
+///|
+test "window buttons use accepted paint order and actions stay with their window" {
+  let (desktop, win, bar) = input_window()
+  let d = desktop.host().driver()
+  let b = strip_child(bar, 860UL)
+  assert_true(d.register_action(b, 44))
+  assert_true(d.window_control(b, Maximize))
+  assert_true(d.window_drag_region(b))
+  let inner = @signal.NodeHandle::box(
+    bar.scope(),
+    d.scene(),
+    861UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(8)).with_h(Pt(24)),
+  )
+  b.append(inner) |> ignore
+  assert_true(d.register_action(inner, 45))
+  let seen = []
+  bar.scope().effect(() => seen.push(d.window_maximized()))
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  win.answer = Retry
+  assert_eq(desktop.step(shaper), 1)
+  assert_true(win.controls.is_empty())
+  win.answer = Accepted
+  assert_eq(desktop.step(shaper), 0)
+  assert_eq(win.controls, [(7U, [(Maximize, @nb.Rect::new(48, 4, 12, 20))])])
+  assert_false(
+    win.drag_calls[0].1.any(r => {
+      r.intersect(@nb.Rect::new(40, 4, 20, 20)) is Some(_)
+    }),
+  )
+  assert_true(d.toggle_maximize_window())
+  desktop.step(shaper) |> ignore
+  assert_eq(seen, [false, true])
+  assert_eq(win.controls.length(), 1)
+  assert_true(d.minimize_window())
+  let closed = Ref(false)
+  assert_true(d.on_window_closing(bar.scope(), () => closed.val = true))
+  assert_true(d.close_window())
+  assert_eq(win.actions, [Maximize, Minimize, Close])
+  assert_false(closed.val)
+  desktop.handle_events([Signal(win.id, 0UL, CloseRequested)])
+  assert_eq(desktop.shutdown(), 0)
+  assert_true(closed.val)
+  assert_false(d.close_window())
+}
+
+///|
+test "without a window the control operations are inert" {
+  let d = @signal.SceneDriver::new(@signal.Graph::new())
+  assert_false(
+    d.window_maximized() ||
+    d.close_window() ||
+    d.minimize_window() ||
+    d.toggle_maximize_window(),
+  )
+}

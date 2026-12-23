@@ -423,3 +423,6 @@ pub fn NativeWindow::submit_packet_ext(
     ),
   )
 }
+
+///|
+extern "C" fn nb_macos_window_action(handle : Int64, action : Int32) -> Int32 = "nb_macos_window_action"

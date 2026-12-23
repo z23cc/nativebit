@@ -161,7 +161,7 @@ test "closing during Retry saves final input and merges fields restored to their
       key(if restore { @engine.vk_left } else { @engine.vk_home })
       assert_eq(d.pending_input(), 1)
       assert_true(write_preferences(true, 290.0, 16))
-      assert_true(d.close_window(d.window_serial()))
+      assert_true(d.detach_window(d.window_serial()))
       assert_eq(app.host().close(), 0)
       session.dispose()
       let expected = if restore { 290.0F } else { 164.0F }

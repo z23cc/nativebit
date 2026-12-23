@@ -98,6 +98,7 @@ struct NbWindowExtra {
   uint32_t active_seq[3] = {0U, 0U, 0U};
   int32_t cursor_kind = 0;
   bool tracking_leave = false;
+  bool tracking_nc = false;
   bool pending_leave = false;
   bool lone_alt = false;
   bool pointer_inside = false;
@@ -430,12 +431,13 @@ void nb_pointer_button(NbWinWindowContext *win, int btn, bool down, WPARAM wp, L
   }
 }
 
-void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp) {
+void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool nc = false) {
   NbWindowExtra &ex = nb_extra(win);
-  if (!ex.tracking_leave) {
+  if (!ex.tracking_leave || ex.tracking_nc != nc) {
+    ex.tracking_nc = nc;
     TRACKMOUSEEVENT tme{};
     tme.cbSize = sizeof(tme);
-    tme.dwFlags = TME_LEAVE;
+    tme.dwFlags = nc ? (TME_LEAVE | TME_NONCLIENT) : TME_LEAVE;
     tme.hwndTrack = win->hwnd;
     ex.tracking_leave = (TrackMouseEvent(&tme) != 0);
   }
@@ -544,9 +546,9 @@ void nb_key_message(NbWinWindowContext *win, UINT msg, WPARAM wp, LPARAM lp) {
 
 LRESULT nb_hit_test(NbWinWindowContext *win, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   LRESULT dwm = 0;
-  if (DwmDefWindowProc(hwnd, msg, wp, lp, &dwm)) return dwm;
+  if (!win->unified_titlebar && DwmDefWindowProc(hwnd, msg, wp, lp, &dwm)) return dwm;
   const LRESULT def = DefWindowProcW(hwnd, msg, wp, lp);
-  if (def != HTCLIENT) return def;
+  if (def != HTCLIENT && (!win->unified_titlebar || (def >= HTLEFT && def <= HTBOTTOMRIGHT))) return def;
   POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
   ScreenToClient(hwnd, &pt);
   const float s = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
@@ -556,6 +558,14 @@ LRESULT nb_hit_test(NbWinWindowContext *win, HWND hwnd, UINT msg, WPARAM wp, LPA
       if (pt.x < border) return HTTOPLEFT;
       if (pt.x >= static_cast<LONG>(win->width_px) - border) return HTTOPRIGHT;
       return HTTOP;
+    }
+  }
+  if (win->unified_titlebar && win->controls_gen == win->metrics_gen.load()) {
+    const float x = static_cast<float>(pt.x) / s;
+    const float y = static_cast<float>(pt.y) / s;
+    for (const auto &control : win->controls) {
+      const auto &r = control.rect;
+      if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return control.hit;
     }
   }
   if (win->drag_rects_metrics_gen == win->metrics_gen.load()) {
@@ -642,6 +652,29 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         p->rgrc[0].bottom -= fy;
         // Maximized windows overhang the monitor by the frame: inset the top too.
         if (nb_is_maximized(hwnd)) p->rgrc[0].top += fy;
+        return 0;
+      }
+      break;
+    case WM_NCPAINT:
+      if (win->unified_titlebar) return 0;
+      break;
+    case WM_NCACTIVATE:
+      // Keep activation semantics without repainting the system caption over the app.
+      if (win->unified_titlebar) return DefWindowProcW(hwnd, msg, wp, -1);
+      break;
+    case WM_NCMOUSEMOVE:
+    case WM_NCLBUTTONDOWN:
+    case WM_NCLBUTTONDBLCLK:
+    case WM_NCLBUTTONUP:
+      if (win->unified_titlebar && (wp == HTMINBUTTON || wp == HTMAXBUTTON || wp == HTCLOSE)) {
+        // Expose caption semantics to Windows, but leave activation to the Signal button.
+        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(hwnd, &pt);
+        const LPARAM client = MAKELPARAM(pt.x, pt.y);
+        const WPARAM keys = ((GetKeyState(VK_SHIFT) & 0x8000) ? MK_SHIFT : 0U) |
+                            ((GetKeyState(VK_CONTROL) & 0x8000) ? MK_CONTROL : 0U);
+        if (msg == WM_NCMOUSEMOVE) nb_pointer_move(win, keys, client, true);
+        else nb_pointer_button(win, 0, msg != WM_NCLBUTTONUP, keys, client);
         return 0;
       }
       break;
@@ -769,8 +802,11 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_XBUTTONDOWN: nb_pointer_button(win, 2, true, wp, lp); return TRUE;
     case WM_XBUTTONUP: nb_pointer_button(win, 2, false, wp, lp); return TRUE;
     case WM_MOUSEMOVE: nb_pointer_move(win, wp, lp); return 0;
+    case WM_NCMOUSELEAVE:
     case WM_MOUSELEAVE: {
       NbWindowExtra &ex = nb_extra(win);
+      if (msg == WM_NCMOUSELEAVE && !win->unified_titlebar) break;
+      if (ex.tracking_nc != (msg == WM_NCMOUSELEAVE)) return 0;
       ex.tracking_leave = false;
       nb_pointer_leave(win);
       return 0;
@@ -1443,15 +1479,29 @@ int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_ins
   return 1;
 }
 
-float nb_win_titlebar_safe_right(int64_t window_handle) {
-  NbWinWindowContext *win = nb_win_from_handle(window_handle);
-  if (!win || !win->hwnd || !win->unified_titlebar) return 0.0f;
-  RECT buttons{};
-  if (FAILED(DwmGetWindowAttribute(win->hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &buttons,
-                                   static_cast<DWORD>(sizeof(buttons)))) ||
-      buttons.right <= buttons.left) return 0.0f;
-  return static_cast<float>(buttons.right - buttons.left) /
-         (win->scale_factor > 0.0f ? win->scale_factor : 1.0f);
+void nb_win_set_controls(int64_t window_handle, uint32_t gen, const float *xywh_kind, int32_t count) {
+  auto *win = nb_win_from_handle(window_handle);
+  if (!win || win->metrics_gen.load() != gen) return;
+  win->controls_gen = gen;
+  win->controls.clear();
+  for (int32_t i = 0; xywh_kind && i < count; ++i) {
+    const float *p = xywh_kind + static_cast<size_t>(i) * 5U;
+    const int hit = p[4] == 1.0f ? HTMINBUTTON : p[4] == 2.0f ? HTMAXBUTTON : HTCLOSE;
+    win->controls.push_back({{p[0], p[1], p[2], p[3]}, hit});
+  }
+}
+
+int32_t nb_win_window_action(int64_t window_handle, int32_t action) {
+  auto *win = nb_win_from_handle(window_handle);
+  if (!win || !win->hwnd) return 0;
+  HWND hwnd = win->hwnd;
+  switch (action) {
+    case 0: return IsZoomed(hwnd) ? 1 : 0;
+    case 1: return PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+    case 2: return PostMessageW(hwnd, WM_SYSCOMMAND, IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0);
+    case 3: return PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    default: return 0;
+  }
 }
 
 void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled) {

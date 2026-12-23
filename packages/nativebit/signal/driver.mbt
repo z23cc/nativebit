@@ -99,7 +99,9 @@ struct SceneDriver {
   mut vw : Float
   mut vh : Float
   mut titlebar : Signal[TitlebarInsets]?
-  mut drag_regions : Map[UInt64, Bool]?
+  mut window_regions : Map[UInt64, WindowRegion]?
+  mut window_action : ((WindowControl) -> Bool)?
+  mut maximized : Signal[Bool]?
   mut viewport_size : Signal[(Float, Float)]?
   mut staged : Int32
   mut unchanged : Int32
@@ -253,7 +255,9 @@ pub fn SceneDriver::new(
     vw: viewport_w,
     vh: viewport_h,
     titlebar: None,
-    drag_regions: None,
+    window_regions: None,
+    window_action: None,
+    maximized: None,
     viewport_size: None,
     staged: 0,
     unchanged: 0,

@@ -2215,6 +2215,39 @@ void test_lone_alt(int64_t app, HWND hwnd) {
   CHECK(r.unmod.empty() && r.interp_count == 0);
 }
 
+void test_caption_controls(int64_t app, int64_t window) {
+  auto *win = ctx(window);
+  HWND hwnd = win->hwnd;
+  nb_host_window_set_unified_titlebar(window, 1);
+  drain(app);
+  const float regions[] = {40, 4, 40, 32, 1, 80, 4, 40, 32, 2, 120, 4, 40, 32, 3};
+  nb_win_set_controls(window, win->metrics_gen.load(), regions, 3);
+  const int hits[] = {HTMINBUTTON, HTMAXBUTTON, HTCLOSE};
+  for (int i = 0; i < 3; ++i) {
+    const float scale = win->scale_factor;
+    POINT pt{static_cast<LONG>((60.0f + 40.0f * static_cast<float>(i)) * scale),
+             static_cast<LONG>(20.0f * scale)};
+    CHECK(ClientToScreen(hwnd, &pt));
+    const LPARAM pos = MAKELPARAM(pt.x, pt.y);
+    const WPARAM hit = static_cast<WPARAM>(hits[i]);
+    CHECK(SendMessageW(hwnd, WM_NCHITTEST, 0, pos) == hits[i]);
+    SendMessageW(hwnd, WM_NCMOUSEMOVE, hit, pos);
+    SendMessageW(hwnd, WM_NCLBUTTONDOWN, hit, pos);
+    SendMessageW(hwnd, WM_NCLBUTTONUP, hit, pos);
+    SendMessageW(hwnd, WM_NCMOUSELEAVE, 0, 0);
+    uint8_t buf[128];
+    CHECK(nb_host_poll_events(app, 0, buf, sizeof(buf)) == 128);
+    CHECK(buf[20] == 1U && buf[52] == 0U && buf[84] == 2U && buf[116] == 1U);
+    CHECK(IsWindow(hwnd) && !IsZoomed(hwnd) && !IsIconic(hwnd));
+  }
+  CHECK(nb_win_window_action(window, 3));
+  const auto events = poll_all(app);
+  CHECK(events.size() == 1 && events[0].recs[0].kind == 4 && events[0].recs[0].skind == 1U);
+  CHECK(IsWindow(hwnd));
+  nb_host_window_set_unified_titlebar(window, 0);
+  drain(app);
+}
+
 void test_physical_peer_windows(int64_t app) {
   CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_MULTI_WINDOW) != 0);
   const auto create_peer = [app](std::string_view title) {
@@ -2246,6 +2279,7 @@ void test_physical_peer_windows(int64_t app) {
 
   test_pointer_leave(app, first_hwnd);
   test_lone_alt(app, first_hwnd);
+  test_caption_controls(app, first);
 
   // Hidden HWNDs let the native pump dispatch without relying on desktop focus.
   const LPARAM key_up = MAKELPARAM(1, KF_UP | KF_REPEAT);

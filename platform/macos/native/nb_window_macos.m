@@ -3982,6 +3982,22 @@ int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_ins
   }
 }
 
+int32_t nb_macos_window_action(int64_t window_handle, int32_t action) {
+  NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+  NSWindow *window = ctx.nsWindow;
+  if (!window) return 0;
+  if (action == 0) return window.isZoomed ? 1 : 0;
+  if (action < 1 || action > 3) return 0;
+  // AppKit may synchronously enter live resize. Finish dispatching the click first.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (ctx.nsWindow != window) return;
+    if (action == 1) [window performMiniaturize:nil];
+    if (action == 2) [window zoom:nil];
+    if (action == 3) [window performClose:nil];
+  });
+  return 1;
+}
+
 void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled) {
   if (window_handle == 0) return;
   @autoreleasepool {

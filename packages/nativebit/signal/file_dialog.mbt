@@ -106,7 +106,7 @@ fn SceneDriver::next_file_serial(self : SceneDriver) -> UInt64 {
 ///|
 /// Called by the host loop for its window: takes the session `bind_window` opened for
 /// `window_id`, or binds one now when none is open. `None` while another host loop drives a
-/// live window. Returns the session's serial, which `close_window` takes.
+/// live window. Returns the session's serial, which `detach_window` takes.
 pub fn SceneDriver::attach_window(
   self : SceneDriver,
   window_id : UInt32,
@@ -157,7 +157,7 @@ pub fn SceneDriver::on_window_closing(
 /// app from it any more, pending dialogs are cancelled through its port and the port is
 /// released. Ignored for a session already closed, so an old window's cleanup never touches
 /// a newer one.
-pub fn SceneDriver::close_window(self : SceneDriver, serial : UInt64) -> Bool {
+pub fn SceneDriver::detach_window(self : SceneDriver, serial : UInt64) -> Bool {
   let s = self.files
   guard s.live && s.bound && s.serial == serial else { return false }
   s.live = false

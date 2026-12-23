@@ -138,6 +138,9 @@ struct NbWinWindowContext {
   float titlebar_height_pt = 36.0f;
   uint32_t drag_rects_metrics_gen = 0;
   std::vector<NbWinDragRect> drag_rects;
+  uint32_t controls_gen = 0;
+  struct CaptionControl { NbWinDragRect rect; int hit; };
+  std::vector<CaptionControl> controls;
 
   NbWinSwapchainState *swapchain = nullptr;
   NbWinTsfState *tsf = nullptr;

@@ -88,6 +88,11 @@ pub(open) trait SignalWindowPort {
   fn submit_ext(Self, FixedArray[Byte], FixedArray[Byte], UInt32, UInt32) -> @engine.SubmitResult = _
   fn metrics_gen(Self) -> UInt32 = _
   fn set_cursor(Self, @host.CursorKind) -> Unit = _
+  fn minimize_window(Self) -> Bool = _
+  fn toggle_maximize_window(Self) -> Bool = _
+  fn close_window(Self) -> Bool = _
+  fn window_maximized(Self) -> Bool = _
+  fn set_window_controls(Self, UInt32, Array[(@signal.WindowControl, @nativebit.Rect)]) -> Unit = _
   fn titlebar_insets(Self) -> @signal.TitlebarInsets = _
   fn set_unified_titlebar(Self, Bool) -> Unit = _
   fn set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit = _

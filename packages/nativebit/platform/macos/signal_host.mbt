@@ -416,3 +416,23 @@ pub impl SignalWindowPort for NativeWindow with fn set_unified_titlebar(
 ) {
   NativeWindow::set_unified_titlebar(self, enabled)
 }
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn window_maximized(self) {
+  nb_macos_window_action(self.handle, 0) != 0
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn minimize_window(self) {
+  nb_macos_window_action(self.handle, 1) != 0
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn toggle_maximize_window(self) {
+  nb_macos_window_action(self.handle, 2) != 0
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn close_window(self) {
+  nb_macos_window_action(self.handle, 3) != 0
+}

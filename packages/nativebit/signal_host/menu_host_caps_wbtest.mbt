@@ -8,6 +8,9 @@ priv struct CapsWindow {
   mut gen : UInt32
   /// The next `submit` moves `gen`, as a font change between staging and acceptance would.
   mut bump_gen_in_submit : Bool
+  mut maximized : Bool
+  actions : Array[@signal.WindowControl]
+  controls : Array[(UInt32, Array[(@signal.WindowControl, @nb.Rect)])]
   mut unified : Bool
   mut safe_right : Float
   mut insets : (Float, Float)
@@ -30,6 +33,9 @@ fn CapsWindow::new(id~ : UInt32 = 1U) -> CapsWindow {
     session: 0U,
     gen: 0U,
     bump_gen_in_submit: false,
+    maximized: false,
+    controls: [],
+    actions: [],
     unified: false,
     safe_right: 0.0,
     insets: (0.0, 0.0),
@@ -135,6 +141,39 @@ impl SignalWindowPort for CapsWindow with fn titlebar_insets(self) {
     safe_left: self.insets.1,
     safe_right: self.safe_right,
   }
+}
+
+///|
+impl SignalWindowPort for CapsWindow with fn set_window_controls(
+  self,
+  gen,
+  regions,
+) {
+  self.controls.push((gen, regions))
+}
+
+///|
+impl SignalWindowPort for CapsWindow with fn minimize_window(self) {
+  self.actions.push(Minimize)
+  true
+}
+
+///|
+impl SignalWindowPort for CapsWindow with fn toggle_maximize_window(self) {
+  self.actions.push(Maximize)
+  self.maximized = !self.maximized
+  true
+}
+
+///|
+impl SignalWindowPort for CapsWindow with fn close_window(self) {
+  self.actions.push(Close)
+  true
+}
+
+///|
+impl SignalWindowPort for CapsWindow with fn window_maximized(self) {
+  self.maximized
 }
 
 ///|

@@ -50,6 +50,11 @@ pub(open) trait SignalWindowPort {
   fn metrics_gen(Self) -> UInt32 = _
   /// Sets the logical mouse cursor shape on this window.
   fn set_cursor(Self, @host.CursorKind) -> Unit = _
+  fn minimize_window(Self) -> Bool = _
+  fn toggle_maximize_window(Self) -> Bool = _
+  fn close_window(Self) -> Bool = _
+  fn window_maximized(Self) -> Bool = _
+  fn set_window_controls(Self, UInt32, Array[(@signal.WindowControl, @nb.Rect)]) -> Unit = _
   fn titlebar_insets(Self) -> @signal.TitlebarInsets = _
   fn set_unified_titlebar(Self, Bool) -> Unit = _
   /// Publishes versioned titlebar drag rectangles in flipped view `pt`, carrying `metrics_gen`.
@@ -83,6 +88,31 @@ impl SignalWindowPort with fn set_cursor(_, _) {
 
 ///|
 impl SignalWindowPort with fn set_unified_titlebar(_, _) {
+  ()
+}
+
+///|
+impl SignalWindowPort with fn minimize_window(_) {
+  false
+}
+
+///|
+impl SignalWindowPort with fn toggle_maximize_window(_) {
+  false
+}
+
+///|
+impl SignalWindowPort with fn close_window(_) {
+  false
+}
+
+///|
+impl SignalWindowPort with fn window_maximized(_) {
+  false
+}
+
+///|
+impl SignalWindowPort with fn set_window_controls(_, _, _) {
   ()
 }
 
@@ -188,6 +218,7 @@ struct SignalHost {
   /// Last logical cursor shape pushed to `window.set_cursor`.
   mut last_cursor : @host.CursorKind?
   unified_titlebar : Bool
+  mut published_controls : (UInt32, Array[(@signal.WindowControl, @nb.Rect)])?
   mut published_drag : (UInt32, Array[@nb.Rect])?
   /// Window `metrics_gen` observed on the last same-generation `Accepted` frame.
   mut accepted_metrics_gen : UInt32
@@ -259,6 +290,18 @@ pub fn SignalHost::new(
     Some(serial) => serial
     None => abort("SignalHost: the driver already drives another open window")
   }
+  host
+  .driver()
+  .set_window_action(
+    Some(kind => {
+      match kind {
+        Minimize => window.minimize_window()
+        Maximize => window.toggle_maximize_window()
+        Close => window.close_window()
+      }
+    }),
+  )
+  host.driver().set_window_maximized(window.window_maximized())
   if unified_titlebar {
     window.set_unified_titlebar(true)
     update_titlebar(host.driver(), window)
@@ -307,6 +350,7 @@ pub fn SignalHost::new(
     last_menu_revision: 0UL,
     last_cursor: None,
     unified_titlebar,
+    published_controls: None,
     published_drag: None,
     accepted_metrics_gen: 0U,
     staged_metrics_gen: None,
@@ -983,7 +1027,8 @@ pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   d.set_surface_host(None)
   self.release_pending_quits()
   self.sync_file_drop()
-  d.close_window(self.files) |> ignore
+  d.set_window_action(None)
+  d.detach_window(self.files) |> ignore
   let rc = self.host.close()
   d.graph().drain_deferred() |> ignore
   rc
@@ -1214,6 +1259,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
       return { code: rc, submitted: None, error: rc, }
     }
   }
+  self.host.driver().set_window_maximized(self.window.window_maximized())
   if self.unified_titlebar {
     update_titlebar(self.host.driver(), self.window)
   }
@@ -1374,7 +1420,14 @@ fn update_titlebar(
 
 ///|
 fn SignalHost::publish_drag_regions(self : SignalHost, gen : UInt32) -> Unit {
-  guard self.host.driver().window_drag_rects() is Some(rects) else { return }
+  guard self.host.driver().window_hit_regions() is Some((rects, controls)) else {
+    return
+  }
+  if (!controls.is_empty() || self.published_controls is Some(_)) &&
+    self.published_controls != Some((gen, controls)) {
+    self.window.set_window_controls(gen, controls)
+    self.published_controls = Some((gen, controls))
+  }
   if self.published_drag == Some((gen, rects)) {
     return
   }

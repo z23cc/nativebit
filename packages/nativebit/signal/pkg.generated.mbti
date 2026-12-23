@@ -366,10 +366,11 @@ pub fn SceneDriver::cancel_drag(Self) -> Bool
 pub fn SceneDriver::cancel_pointer_capture(Self) -> Bool
 pub fn SceneDriver::canvas(Self, Scope, UInt64, (CanvasSize) -> @engine.PixelBuffer, layout? : @engine.LayoutStyle) -> NodeHandle
 pub fn SceneDriver::capture_keys(Self, NodeHandle, () -> Bool) -> Bool
-pub fn SceneDriver::close_window(Self, UInt64) -> Bool
+pub fn SceneDriver::close_window(Self) -> Bool
 pub fn SceneDriver::committed_source(Self, TextBuffer) -> String
 pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
 pub fn SceneDriver::dark_appearance(Self) -> Bool
+pub fn SceneDriver::detach_window(Self, UInt64) -> Bool
 pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, NodeHandle) -> Unit, (Scope, NodeHandle) -> Unit, (DismissReason) -> Unit, dismiss_on_outside? : Bool, panel_layout? : @engine.LayoutStyle, panel_paint? : @engine.PaintStyle) -> Bool
 pub fn SceneDriver::discard_pending_input(Self) -> Int32
 pub fn SceneDriver::dismiss_popups(Self) -> Bool
@@ -406,6 +407,7 @@ pub fn SceneDriver::layer_scope(Self, Scope) -> Scope?
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::list_cursor(Self, VirtualListHandle) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
+pub fn SceneDriver::minimize_window(Self) -> Bool
 pub fn SceneDriver::mount_code_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle, code? : () -> Array[@engine.TextSpan], line_numbers? : () -> @nativebit.Color, tab_inserts? : Bool, on_edit_op? : (@engine.EditOp) -> Unit, keys? : () -> Array[(UInt32, () -> Unit)]) -> (NodeHandle, NodeHandle)?
 pub fn SceneDriver::mount_layered_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_layered_root_in(Self, Scope, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
@@ -487,6 +489,8 @@ pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SceneDriver::set_surface_host(Self, SurfaceHost?) -> Unit
 pub fn SceneDriver::set_titlebar_insets(Self, TitlebarInsets) -> Unit
 pub fn SceneDriver::set_viewport(Self, Float, Float) -> Unit
+pub fn SceneDriver::set_window_action(Self, ((WindowControl) -> Bool)?) -> Unit
+pub fn SceneDriver::set_window_maximized(Self, Bool) -> Unit
 pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit, exit_target? : () -> @engine.StableId) -> Bool
 pub fn SceneDriver::staged_ext_packet(Self) -> StagedExtPacket?
 pub fn SceneDriver::staged_frames(Self) -> Int32
@@ -500,6 +504,7 @@ pub fn SceneDriver::take_clipboard_writes(Self) -> Array[String]
 pub fn SceneDriver::take_context_menu_request(Self) -> ContextMenuRequest?
 pub fn SceneDriver::timer(Self, Scope, () -> Unit) -> Timer
 pub fn SceneDriver::titlebar_insets(Self) -> TitlebarInsets
+pub fn SceneDriver::toggle_maximize_window(Self) -> Bool
 pub fn SceneDriver::tooltip(Self, Scope, UInt64, UInt64, (Scope, NodeHandle) -> Unit, placement? : @engine.Placement, gap_pt? : Float) -> Bool
 pub fn SceneDriver::track_drag_bounds(Self, NodeHandle) -> () -> @nativebit.Rect?
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal[Int32]) -> Unit
@@ -513,9 +518,12 @@ pub fn SceneDriver::watch_node_size(Self, NodeHandle) -> () -> (Float, Float)
 pub fn SceneDriver::watch_scroll(Self, NodeHandle, reduced_motion? : () -> Bool) -> Scroll
 pub fn SceneDriver::watch_viewport(Self) -> (Float, Float)
 pub fn SceneDriver::window_active(Self) -> Bool
+pub fn SceneDriver::window_control(Self, NodeHandle, WindowControl) -> Bool
 pub fn SceneDriver::window_drag_rects(Self) -> Array[@nativebit.Rect]?
 pub fn SceneDriver::window_drag_region(Self, NodeHandle) -> Bool
+pub fn SceneDriver::window_hit_regions(Self) -> (Array[@nativebit.Rect], Array[(WindowControl, @nativebit.Rect)])?
 pub fn SceneDriver::window_id(Self) -> UInt32
+pub fn SceneDriver::window_maximized(Self) -> Bool
 pub fn SceneDriver::window_serial(Self) -> UInt64
 pub fn SceneDriver::work_wait_ms(Self, UInt64, Int32) -> Int32
 
@@ -703,6 +711,13 @@ pub fn VirtualListHandle::set_viewport_h(Self, Double) -> Bool
 pub fn VirtualListHandle::total_rows(Self) -> Int32
 pub fn VirtualListHandle::validate(Self) -> Array[@engine.VirtualListDefect]
 pub fn VirtualListHandle::window(Self) -> (Int32, Int32)
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowControl {
+  Minimize
+  Maximize
+  Close
+}
 
 type WorkbenchExt
 pub fn WorkbenchExt::accepted_frames(Self) -> Int32

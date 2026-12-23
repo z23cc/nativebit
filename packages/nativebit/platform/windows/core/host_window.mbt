@@ -388,13 +388,51 @@ pub fn NativeWindow::standard(
 }
 
 ///|
-extern "C" fn nb_win_titlebar_safe_right(handle : Int64) -> Float = "nb_win_titlebar_safe_right"
+#borrow(data)
+extern "C" fn nb_win_set_controls(
+  handle : Int64,
+  gen : UInt32,
+  data : FixedArray[Float],
+  count : Int32,
+) = "nb_win_set_controls"
 
 ///|
-pub fn NativeWindow::titlebar_safe_right(self : NativeWindow) -> Float {
-  if self.handle == 0L {
-    0.0
-  } else {
-    nb_win_titlebar_safe_right(self.handle)
+pub fn NativeWindow::set_window_controls(
+  self : NativeWindow,
+  gen : UInt32,
+  controls : Array[(Float, @nb.Rect)],
+) -> Unit {
+  let flat = FixedArray::make(controls.length() * 5, 0.0F)
+  for i, control in controls {
+    let (kind, r) = control
+    flat[i * 5] = r.x
+    flat[i * 5 + 1] = r.y
+    flat[i * 5 + 2] = r.w
+    flat[i * 5 + 3] = r.h
+    flat[i * 5 + 4] = kind
   }
+  nb_win_set_controls(self.handle, gen, flat, controls.length())
+}
+
+///|
+extern "C" fn nb_win_window_action(handle : Int64, action : Int32) -> Int32 = "nb_win_window_action"
+
+///|
+pub fn NativeWindow::window_maximized(self : NativeWindow) -> Bool {
+  nb_win_window_action(self.handle, 0) != 0
+}
+
+///|
+pub fn NativeWindow::minimize_window(self : NativeWindow) -> Bool {
+  nb_win_window_action(self.handle, 1) != 0
+}
+
+///|
+pub fn NativeWindow::toggle_maximize_window(self : NativeWindow) -> Bool {
+  nb_win_window_action(self.handle, 2) != 0
+}
+
+///|
+pub fn NativeWindow::close_window(self : NativeWindow) -> Bool {
+  nb_win_window_action(self.handle, 3) != 0
 }

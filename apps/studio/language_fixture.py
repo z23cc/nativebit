@@ -38,6 +38,18 @@ while True:
         send(method="textDocument/publishDiagnostics", params={"uri": uri, "diagnostics": []})
     elif method == "textDocument/documentSymbol":
         send(id=request["id"], result=[])
+        if mode == "late_problems":
+            assert request["id"] == 0
+            sibling = uri.rsplit("/", 1)[0] + "/lib.mbt"
+            span = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 11}}
+            # The verification peer can replay both batches after a restart.
+            wait_for("publish")
+            for target, message in [(sibling, "Sibling error"), (uri, "Draft error")]:
+                issue = {"range": span, "severity": 1, "code": "E4014", "message": message}
+                send(method="textDocument/publishDiagnostics", params={"uri": target, "diagnostics": [issue]})
+            for target, marker in [(uri, "clear_draft"), (sibling, "clear_sibling")]:
+                wait_for(marker)
+                send(method="textDocument/publishDiagnostics", params={"uri": target, "diagnostics": []})
         if mode == "exit":
             wait_for("release")
             break
@@ -72,3 +84,9 @@ while True:
             wait_for("release")
         send(id=request["id"], result=[{"label": "project_answer"}])
         Path("responded").touch()
+    elif method == "textDocument/codeAction" and mode == "fix_error":
+        if Path("failed").exists():
+            send(id=request["id"], result=[])
+        else:
+            Path("failed").touch()
+            send(id=request["id"], error={"code": -32801, "message": "Content modified"})

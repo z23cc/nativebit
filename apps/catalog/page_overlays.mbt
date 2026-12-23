@@ -86,7 +86,8 @@ fn menus_section(
         items,
         pick,
       )
-      ui.driver.on_keys(page, () => bar.bindings()) |> ignore
+      d.window_keys.val = () => bar.bindings()
+      sc.on_cleanup(() => d.window_keys.val = () => [])
       let row = d.line(sc, body)
       let button_model = sc.signal(
         if d.open == "menu" {

@@ -43,7 +43,8 @@ pub fn pagination_items(
 ///
 /// The row is one Tab stop, entered on the current page: Left, Right, Home and End move focus and
 /// Space or Return goes to the page. At either end the arrow button is disabled, and focus that was
-/// on it moves to the current page. NBAX v5 has no current state, so the name of the current page
+/// on it moves to the current page; focus on a page button that goes moves there too, or to an
+/// arrow in the short row. NBAX v5 has no current state, so the name of the current page
 /// says it.
 pub fn Ui::pagination(
   self : Ui,
@@ -172,7 +173,7 @@ pub fn Ui::pagination(
           part_key(k, 0x545854UL),
           () => {
             if compact {
-              "\{current.get()} / \{count.get()}"
+              "\{current.get().min(count.get())} / \{count.get()}"
             } else {
               "…"
             }
@@ -182,6 +183,10 @@ pub fn Ui::pagination(
         )
         if compact {
           self.driver.set_ax_role(text, Some(StaticText)) |> ignore
+          // Without pages there is none to name.
+          s.effect(() => {
+            self.driver.set_ax_hidden(text, count.get() == 0) |> ignore
+          })
           self.bind_ax_label(s, text, () => {
             "Page \{current.get()} of \{count.get()}"
           })
@@ -214,6 +219,24 @@ pub fn Ui::pagination(
       None => if at_start { next } else { previous }
     }
     self.focus_soon(to)
+  })
+  // A page button that had focus goes when the row turns short or the pages change.
+  let within = self.driver.watch_focus(row)
+  let scene = self.scene()
+  let settle = self.driver.timer(sc, () => {
+    guard enabled() && !scene.is_valid(scene.focused_id()) else { return }
+    let to = match pages.get(page_key(current.peek())) {
+      Some(node) => node
+      None => if current.peek() < count.peek() { next } else { previous }
+    }
+    self.driver.focus_id(to.id()) |> ignore
+  })
+  sc.effect(() => {
+    short.get() |> ignore
+    items.get() |> ignore
+    if sc.graph().untrack(within) {
+      settle.start(0)
+    }
   })
   root
 }

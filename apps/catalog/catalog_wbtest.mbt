@@ -81,6 +81,49 @@ test "every catalog page settles at every width" {
 }
 
 ///|
+test "F10 reaches the menu bar with no focus and from a menu, for as long as its page is up" {
+  let app = Catalog::load(
+    platform="test",
+    width=960.0,
+    height=900.0,
+    page="overlays",
+  )
+  assert_eq(app.host().mount(), 0)
+  let driver = app.host().driver()
+  let scene = driver.scene()
+  let file = @widgets.part_key(@widgets.part_key(3100UL, 0x4D424152UL), 3101UL)
+  let on = (key : UInt64) => {
+    scene.focused_id().is_present() &&
+    scene.focused_id() == scene.find_by_key(key)
+  }
+  let press = (key : UInt32) => {
+    let tier = driver.push_key(@signal.KeyInput::key(key))
+    for _ in 0..<3 {
+      catalog_frame(app, 960.0)
+    }
+    !(tier is Unhandled)
+  }
+  catalog_frame(app, 960.0)
+  assert_true(press(@engine.vk_f10))
+  assert_true(on(file))
+  assert_true(press(@engine.vk_escape))
+  assert_true(driver.focus_id(scene.find_unique_by_key(3110UL)))
+  assert_true(press(@engine.vk_down))
+  assert_true(scene.find_by_key(3111UL).is_present())
+  assert_true(press(@engine.vk_f10))
+  assert_true(on(file))
+  assert_false(scene.find_by_key(3111UL).is_present())
+  assert_true(press(@engine.vk_f10))
+  assert_true(on(3110UL))
+  // On the next page the chord is nobody's.
+  assert_true(driver.focus_id(scene.find_unique_by_key(201UL)))
+  assert_true(press(@engine.vk_down))
+  assert_false(scene.find_by_key(3100UL).is_present())
+  assert_false(press(@engine.vk_f10))
+  app.host().close() |> ignore
+}
+
+///|
 fn check_card_controls(
   driver : @signal.SceneDriver,
   slug : String,

@@ -66,7 +66,7 @@
 | Toast | 有 | `Ui::toast` 显示一条；`Toasts`、`Ui::toast_stack` 支持堆叠、排队、更新、操作和进度，没有退场动画 |
 | Hover card | 有 | `Ui::hover_card`，指针停留或获得焦点后显示，可移入内容 |
 | Sheet、Drawer | 有 | `Ui::sheet`，从四边滑出的模态面板，可拖动关闭 |
-| Menubar、Menu button | 有 | `Ui::menu_bar`、`Ui::menu_button`，窗口内菜单栏，F10 进入；单按 Alt 要等宿主上报 |
+| Menubar、Menu button | 有 | `Ui::menu_bar`、`Ui::menu_button`，窗口内菜单栏，F10 进入；单按 Alt 要等宿主上报。`MenuItem` 为此多了 `checked` 字段：用 `menu_action` 等函数构造的不受影响，直接写记录字面量的要补上它 |
 | Toolbar | 有 | `Ui::toolbar`，放不下的项目收进菜单；macOS 另有 AppKit 工具栏 |
 | Breadcrumb、Pagination | 有 | `Ui::breadcrumb`、`Ui::pagination`，放不下时中间层级收进菜单，页码改为“3 / 20” |
 | Title bar、Status bar | 部分 | `Ui::title_bar`、`Ui::status_bar`。自绘标题栏的拖动区还要由宿主提供 |

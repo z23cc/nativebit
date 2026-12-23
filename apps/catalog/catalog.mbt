@@ -22,6 +22,8 @@ let breakpoint : Float = 640.0
 priv struct Demo {
   ui : @widgets.Ui
   open : String
+  /// The chords of the page that is up, bound on the window's root: they answer wherever focus is.
+  window_keys : Ref[() -> Array[(UInt32, () -> Unit)]]
 }
 
 ///|
@@ -162,7 +164,8 @@ fn Catalog::build(
 ) -> Unit {
   let driver = self.host.driver()
   let ui = @widgets.Ui::new(driver, owner)
-  let demo : Demo = { ui, open: self.start_open, }
+  let demo : Demo = { ui, open: self.start_open, window_keys: Ref(() => []), }
+  driver.on_keys(root, () => (demo.window_keys.val)()) |> ignore
   let all = pages()
   let dark = owner.signal(self.start_dark)
   let current = owner.signal(self.start)

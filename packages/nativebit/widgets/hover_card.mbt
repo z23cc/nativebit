@@ -55,7 +55,11 @@ pub fn Ui::hover_card(
   let inside = sc.memo(() => {
     enabled() && (hover() || focus() || (card.get() is Some(on) && on()))
   })
-  let opener = self.driver.timer(sc, () => on_open(true))
+  let opener = self.driver.timer(sc, () => {
+    if anchor.is_alive() {
+      on_open(true)
+    }
+  })
   let closer = self.driver.timer(sc, () => on_open(false))
   let mut was_inside = false
   let mut was_open = false

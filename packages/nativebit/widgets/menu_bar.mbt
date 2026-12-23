@@ -167,10 +167,13 @@ pub struct MenuBar {
 }
 
 ///|
-/// F10, which moves focus into the bar, or back out of it. Add it to the window's
-/// `SceneDriver::on_keys` handler, next to `CommandRegistry::bindings`: the bar cannot take that
-/// handler, since a node has only one. Hosts send no key for Alt alone, so Alt does not do the
-/// same.
+/// F10, which moves focus into the bar, or back out of it. A menu or popover that is open closes
+/// first, and what had focus before it gets focus back in the end.
+///
+/// Add it to the `SceneDriver::on_keys` handler of the window's root, next to
+/// `CommandRegistry::bindings`; the bar cannot take that handler, since a node has only one. On a
+/// node further in, the chord is not heard while nothing has focus or while focus is in a menu.
+/// Hosts send no key for Alt alone, so Alt does not do the same.
 pub fn MenuBar::bindings(self : MenuBar) -> Array[(UInt32, () -> Unit)] {
   [(@engine.chord_key(0U, @engine.vk_f10), self.focus)]
 }
@@ -367,16 +370,29 @@ pub fn Ui::menu_bar(
       on_edge=step,
     )
   }
+  let mut first = 0
+  let enter = () => {
+    guard !keyboard.peek() else { return }
+    before = scene.focused_id()
+    keyboard.set(true)
+    self.focus_soon(nodes[first])
+  }
+  // For when the menus closed on the way in have given focus back: that is where it returns to.
+  let enter_soon = self.driver.timer(sc, enter)
   {
     node: bar,
     focus: () => {
       if keyboard.peek() {
         model.set_if_changed(MenuModel::closed()) |> ignore
         leave()
-      } else if menus.iter().any(menu => !menu.disabled) {
-        before = scene.focused_id()
-        keyboard.set(true)
-        self.focus_soon(bar)
+        return
+      }
+      guard menus.search_by(menu => !menu.disabled) is Some(at) else { return }
+      first = menus.search_by(menu => menu.key == current.peek()).unwrap_or(at)
+      if self.driver.dismiss_popups() {
+        enter_soon.start(0)
+      } else {
+        enter()
       }
     },
   }

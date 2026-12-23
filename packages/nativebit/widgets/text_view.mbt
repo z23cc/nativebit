@@ -1,0 +1,794 @@
+///|
+/// What `Ui::text_view` shows.
+pub(all) enum TextSource {
+  /// Markdown, as `@markdown.parse` reads it.
+  Markdown(String)
+  /// Markdown that is still being written. What is open at its end shows as if it were closed.
+  /// Change to `Markdown` when the last piece is there.
+  Growing(String)
+  /// A document that the app has made.
+  Document(@markdown.Document)
+}
+
+///|
+pub struct TextView {
+  node : @signal.NodeHandle
+  /// The selection, unless the view was made without one.
+  region : @signal.TextRegion?
+  /// How far a view with a height is scrolled.
+  scroll : @signal.Scroll?
+}
+
+///|
+/// What the rows of one view share.
+priv struct TextViewBuild {
+  ui : Ui
+  rows : TextRows
+  padding : Float
+  on_link : (@markdown.Link) -> Unit
+  image : ((@markdown.Image) -> @signal.ImageSource?)?
+  highlight : ((@markdown.CodeBlock, Palette) -> Array[@engine.TextRun])?
+  copy_label : String
+  copied_label : String
+}
+
+///|
+/// A document to read: headings, paragraphs, quotes, lists, code, tables, pictures and rules, in
+/// a default typography with the colors of the theme.
+///
+/// `source` is a tracked read. A change builds only the blocks that differ, and the others keep
+/// their nodes and the selection in them. A text that grows at its end is read again from its last
+/// block.
+///
+/// With `height` the view scrolls and builds only the blocks near the screen, so a document may
+/// have any number of them. `padding` is then inside it, and `follow_end` keeps the end in view
+/// while the text grows, until the user scrolls up. It needs a window with a `SurfaceHost`, as
+/// pictures do. Without `height` the view is as high as its text, and everything is built. In both
+/// a code block or a table is built whole.
+///
+/// The text is selectable as in `Ui::selectable`, across the blocks and also over those that are
+/// not built. A copy has a line for each block, a table's cells separated by tabs, and no list
+/// markers.
+///
+/// `on_link` hears which link was pressed. The view opens nothing. The target comes from the text:
+/// check its scheme before you open it. `image` gives the picture for an image. Without it, or
+/// where it gives none, the alternative text stands there. `highlight` colors code: ranges in
+/// order, over the plain text of the block.
+pub fn Ui::text_view(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  source : () -> TextSource,
+  height? : () -> Float,
+  padding~ : Float = 0.0,
+  follow_end~ : Bool = false,
+  on_link~ : (@markdown.Link) -> Unit = _ => (),
+  image? : (@markdown.Image) -> @signal.ImageSource?,
+  highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun],
+  selectable~ : Bool = true,
+  label~ : String = "",
+  copy_label~ : String = "Copy",
+  copied_label~ : String = "Copied",
+  select_all_label~ : String = "Select all",
+  on_copy? : (@signal.ClipboardResult) -> Unit,
+) -> TextView {
+  let driver = self.driver
+  let rows = TextRows::new(sc, image is Some(_))
+  sc.effect(() => {
+    let now = source()
+    sc.graph().untrack(() => sc.graph().batch(() => rows.update(now)))
+  })
+  let build : TextViewBuild = {
+    ui: self,
+    rows,
+    padding,
+    on_link,
+    image,
+    highlight,
+    copy_label,
+    copied_label,
+  }
+  let node = self.add_box(sc, parent, key, layout={
+    ..@engine.LayoutStyle::default(),
+    direction: Column,
+    flex_shrink: 0.0,
+  })
+  driver.set_ax_role(node, Some(Group)) |> ignore
+  if label != "" {
+    driver.set_ax_label(node, label) |> ignore
+  }
+  let mut reveal : (Int32) -> Unit = _ => ()
+  let mut focus = node
+  let mut scroll = None
+  match height {
+    None =>
+      @signal.for_each_in(
+        sc,
+        node,
+        () => {
+          rows.log.get() |> ignore
+          rows.rows.map(row => row.key)
+        },
+        (rsc, k) => {
+          let row = self.new_box(rsc, 0UL, layout=column_layout())
+          build.row(rsc, row, k)
+          row
+        },
+      )
+    Some(height) => {
+      let list = @signal.mount_var_list(
+        driver.surface_ext(),
+        sc,
+        node,
+        part_key(key, 0x524F5753UL),
+        viewport_h=sc.graph().untrack(height).to_double(),
+        () => {
+          rows.log.get() |> ignore
+          rows.rows.length()
+        },
+        (rsc, row, i) => {
+          if rows.rows.get(i) is Some(at) {
+            build.row(rsc, row, at.key)
+          }
+        },
+        edit_log=() => rows.log.get(),
+        initial_est_pt=48.0,
+        overscan_pt=400.0,
+        anchor_mode=if follow_end { BottomAnchor } else { TopAnchor },
+        row_key=i => rows.rows.get(i).map_or(0UL, row => row.key),
+      )
+      if follow_end {
+        list.scroll_to(1.0e12)
+      }
+      sc.effect(() => list.set_viewport_h(height().to_double()) |> ignore)
+      let s = driver.watch_scroll(list.node())
+      driver.on_keys(list.node(), () => scroll_keys(s, false), repeat=_ => true)
+      |> ignore
+      self.scrollbar(sc, node, s) |> ignore
+      reveal = i => s.variable_row(list, i)
+      focus = list.node()
+      scroll = Some(s)
+    }
+  }
+  focus.bind_style_deltas(() => {
+    [
+      {
+        mask: @engine.StateMask::focus_visible(),
+        patch: @engine.patch().outline(
+          2.0,
+          self.palette.get().focus_ring,
+          offset_pt=-2.0,
+        ),
+      },
+    ]
+  })
+  let region = if selectable {
+    let region = driver.text_region(
+      node,
+      color=() => self.palette.get().selection(),
+      items=() => rows.items(reveal),
+      focus?=if height is Some(_) { Some(focus) } else { None },
+      on_copy?,
+    )
+    self.selection_menu(sc, region, copy_label, select_all_label)
+    Some(region)
+  } else {
+    None
+  }
+  { node, region, scroll, }
+}
+
+///|
+fn column_layout() -> @engine.LayoutStyle {
+  {
+    ..@engine.LayoutStyle::default(),
+    direction: Column,
+    align_items: Stretch,
+    flex_shrink: 0.0,
+  }
+}
+
+///|
+/// Takes the room its row leaves, whatever is in it.
+fn rest_layout() -> @engine.LayoutStyle {
+  { ..column_layout().with_w(Pt(0.0)), flex_grow: 1.0, }
+}
+
+///|
+/// Fills `parent` with the row whose key is `key`.
+fn TextViewBuild::row(
+  self : TextViewBuild,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+) -> Unit {
+  let rows = self.rows
+  let ui = self.ui
+  guard rows.index.get(key) is Some(at) else { return }
+  let first = rows.rows[at]
+  let cell = sc.signal(first)
+  rows.cells[key] = cell
+  sc.on_cleanup(() => {
+    if rows.cells.get(key) is Some(now) && physical_equal(now, cell) {
+      rows.cells.remove(key)
+    }
+  })
+  if first.body is End {
+    ui.add_box(sc, parent, 0UL, layout=column_layout().with_h(Pt(self.padding)))
+    |> ignore
+    return
+  }
+  let top = () => {
+    // Only the first row has none above it.
+    let row = cell.get()
+    if row.top > 0.0 || rows.index.get(key) != Some(0) {
+      row.top
+    } else {
+      self.padding
+    }
+  }
+  let line = ui.add_box(sc, parent, 0UL, layout={
+    ..column_layout(),
+    direction: Row,
+    pad_l: self.padding,
+    pad_r: self.padding,
+  })
+  for level in first.levels {
+    self.level(sc, line, level, top, cell)
+  }
+  let content = ui.add_box(sc, line, 0UL)
+  content.bind_layout(() => { ..rest_layout(), pad_t: top(), })
+  match first.body {
+    Words(level~, soft~, struck~, _) => {
+      let node = self.words(
+        sc,
+        content,
+        () => {
+          match cell.get().body {
+            Words(inlines, ..) => inlines
+            _ => []
+          }
+        },
+        key=item_key(key, 0),
+        level~,
+        soft~,
+        struck~,
+      )
+      if level > 0 {
+        ui.driver.set_ax_role(node, Some(Heading(level))) |> ignore
+      }
+    }
+    Code(_) =>
+      self.code(sc, content, item_key(key, 0), () => {
+        match cell.get().body {
+          Code(code) => code
+          _ => { language: "", code: "", }
+        }
+      })
+    Grid(table) =>
+      self.table(sc, content, key, () => {
+        match cell.get().body {
+          Grid(table) => table
+          _ => table
+        }
+      })
+    Picture(image) => self.picture(sc, content, image)
+    Rule => {
+      let rule = ui.surface(
+        sc,
+        content,
+        layout=column_layout().with_h(Pt(1.0)),
+        paint=p => { ..@engine.PaintStyle::default(), bg: p.border, },
+      )
+      ui.driver.set_ax_role(rule, Some(Separator)) |> ignore
+    }
+    End => ()
+  }
+}
+
+///|
+/// What a quote or an item draws beside the row: its bar, its bullet or number, or its box.
+fn TextViewBuild::level(
+  self : TextViewBuild,
+  sc : @signal.Scope,
+  line : @signal.NodeHandle,
+  level : TextLevel,
+  top : () -> Float,
+  cell : @signal.Signal[TextRow],
+) -> Unit {
+  let ui = self.ui
+  let slot = ui.add_box(
+    sc,
+    line,
+    0UL,
+    layout=column_layout().with_w(Pt(level.width)),
+  )
+  if !(level.bar is NoBar) {
+    let bar = ui.surface(sc, slot, paint=p => {
+      ..@engine.PaintStyle::default(),
+      bg: p.border,
+    })
+    bar.bind_layout(() => {
+      ..column_layout().with_w(Pt(3.0)),
+      flex_grow: 1.0,
+      align_self: Start,
+      margin_t: if level.bar is Below {
+        top()
+      } else {
+        0.0
+      },
+    })
+  }
+  match level.marker {
+    None => ()
+    Some(Sign(sign)) => {
+      slot.bind_layout(() => {
+        ..column_layout().with_w(Pt(level.width)),
+        pad_t: top(),
+        pad_r: 7.0,
+      })
+      ui.text(
+        sc,
+        slot,
+        () => sign,
+        size=text_size,
+        color=p => p.text_muted,
+        format=@engine.TextFormat::new(align=End, line_height=1.7),
+      )
+      |> ignore
+    }
+    Some(Task(done)) => {
+      let box = ui.surface(sc, slot, paint=p => {
+        ..@engine.PaintStyle::default(),
+        bg: if done {
+          p.accent
+        } else {
+          @nb.Color::transparent()
+        },
+        border_color: if done {
+          p.accent
+        } else {
+          p.text_muted
+        },
+        radius: @nb.Corners::all(4.0),
+      })
+      box.bind_layout(() => {
+        ..column_layout().with_w(Pt(15.0)).with_h(Pt(15.0)),
+        border_width: 1.0,
+        margin_t: top() + 5.0,
+        align_items: Center,
+        justify_content: Center,
+      })
+      if done {
+        let mark = ui.text(
+          sc,
+          box,
+          () => "✓",
+          size=11.0,
+          color=_ => @nb.Color::rgb(255, 255, 255),
+          format=@engine.TextFormat::new(weight=Bold),
+        )
+        ui.driver.set_ax_hidden(mark, true) |> ignore
+      }
+      ui.driver.set_ax_role(box, Some(CheckBox(done))) |> ignore
+      ui.bind_ax_label(sc, box, () => cell.get().body.item_text(0))
+    }
+  }
+}
+
+///|
+/// A paragraph, a heading or a cell. `key` names its text in the selection.
+fn TextViewBuild::words(
+  self : TextViewBuild,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  inlines : () -> Array[@markdown.Inline],
+  key~ : UInt64,
+  level~ : Int32 = 0,
+  soft~ : Bool = false,
+  struck~ : Bool = false,
+  header~ : Bool = false,
+  cell~ : Bool = false,
+  align~ : @engine.TextAlign = Start,
+) -> @signal.NodeHandle {
+  let ui = self.ui
+  let (size, line_height) = if level > 0 {
+    let (size, line_height, _) = heading_metrics(level)
+    (size, line_height)
+  } else if header {
+    (13.0, 1.5)
+  } else if cell {
+    (14.0, 1.5)
+  } else {
+    (text_size, 1.7)
+  }
+  let node = ui.rich_text(
+    sc,
+    parent,
+    () => self.runs(inlines(), ui.palette.get(), struck),
+    size~,
+    color=p => if soft || header { p.text_muted } else { p.text_primary },
+    format=@engine.TextFormat::new(
+      weight=if level > 0 || header { Semibold } else { Regular },
+      line_height~,
+      align~,
+    ),
+  )
+  self.add_leaf(sc, key, node)
+  node
+}
+
+///|
+/// Tells the selection which node has the text of an item: `node`, or the text in it.
+fn TextViewBuild::add_leaf(
+  self : TextViewBuild,
+  sc : @signal.Scope,
+  key : UInt64,
+  node : @signal.NodeHandle,
+) -> Unit {
+  let scene = self.ui.scene()
+  let leaves = self.rows.leaves
+  let id = if scene.text_of(node.id()) is Some(_) {
+    node.id()
+  } else {
+    scene
+    .children_ids(node.id())
+    .iter()
+    .find_first(id => scene.text_of(id) is Some(_))
+    .unwrap_or(node.id())
+  }
+  leaves[key] = id
+  sc.on_cleanup(() => if leaves.get(key) == Some(id) { leaves.remove(key) })
+}
+
+///|
+fn TextViewBuild::runs(
+  self : TextViewBuild,
+  inlines : Array[@markdown.Inline],
+  palette : Palette,
+  struck : Bool,
+) -> Array[RichRun] {
+  let runs = []
+  let mut links = 0UL
+  for inline in inlines {
+    let (span, picture) = match inline {
+      Text(span) => (span, false)
+      Image(image) => (@markdown.Span::new(image.alt, link?=image.link), true)
+    }
+    if span.link is Some(_) {
+      links += 1UL
+    }
+    runs.push(
+      RichRun::new(
+        span.text,
+        color?=if picture && span.link is None {
+          Some(palette.text_muted)
+        } else {
+          None
+        },
+        background=if span.code {
+          mix_color(palette.bg_hover, palette.bg_input, 128)
+        } else {
+          @nb.Color::transparent()
+        },
+        weight?=if span.strong { Some(Semibold) } else { None },
+        italic?=if span.emphasis || picture { Some(true) } else { None },
+        family?=if span.code { Some(Mono) } else { None },
+        scale=if span.code { 0.88 } else { 1.0 },
+        strikethrough=span.strikethrough || struck,
+        on_press?=span.link.map(link => () => (self.on_link)(link)),
+        key?=if span.link is Some(_) { Some(links) } else { None },
+      ),
+    )
+  }
+  runs
+}
+
+///|
+/// Code under a bar with its language and a button that copies it. Long lines scroll sideways.
+fn TextViewBuild::code(
+  self : TextViewBuild,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  code : () -> @markdown.CodeBlock,
+) -> Unit {
+  let ui = self.ui
+  let frame = self.frame(sc, parent)
+  let bar = ui.add_box(sc, frame, 0UL, layout={
+    ..column_layout(),
+    direction: Row,
+    align_items: Center,
+    justify_content: SpaceBetween,
+    pad_l: 14.0,
+    pad_r: 4.0,
+    pad_t: 4.0,
+  })
+  ui.text(sc, bar, () => code().language, size=12.0, color=p => p.text_muted)
+  |> ignore
+  ui.copy_button(
+    sc,
+    bar,
+    ui.next_key(),
+    () => code().code,
+    label=self.copy_label,
+    done=self.copied_label,
+  )
+  |> ignore
+  let view = self.sideways(sc, frame, () => code().language)
+  let text = ui.text(
+    sc,
+    view,
+    () => code().code,
+    size=13.0,
+    color=p => p.text_primary,
+    format=@engine.TextFormat::new(family=Mono, line_height=1.6),
+    layout={
+      ..@engine.LayoutStyle::default(),
+      flex_shrink: 0.0,
+      margin_l: 14.0,
+      margin_r: 14.0,
+      margin_t: 4.0,
+      margin_b: 14.0,
+    },
+  )
+  if self.highlight is Some(highlight) {
+    text.bind_text_runs(() => highlight(code(), ui.palette.get()))
+  }
+  self.add_leaf(sc, key, text)
+}
+
+///|
+/// The rounded box of code and of a table.
+fn TextViewBuild::frame(
+  self : TextViewBuild,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+) -> @signal.NodeHandle {
+  let ui = self.ui
+  let frame = ui.surface(
+    sc,
+    parent,
+    layout={ ..column_layout(), border_width: 1.0, overflow: Clip, },
+    paint=p => {
+      ..@engine.PaintStyle::default(),
+      bg: p.bg_input,
+      border_color: p.border,
+      radius: @nb.Corners::all(8.0),
+    },
+  )
+  ui.scene().set_control_flags(frame.id(), @engine.ctrl_clip_rounded) |> ignore
+  frame
+}
+
+///|
+/// A box that scrolls sideways when what is in it is wider, and is then a stop in the Tab order.
+fn TextViewBuild::sideways(
+  self : TextViewBuild,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  label : () -> String,
+) -> @signal.NodeHandle {
+  let ui = self.ui
+  let view = ui.surface(
+    sc,
+    parent,
+    layout={ ..column_layout(), direction: Row, overflow: Clip, },
+    deltas=p => {
+      [
+        {
+          mask: @engine.StateMask::focus_visible(),
+          patch: @engine.patch().outline(2.0, p.focus_ring, offset_pt=-2.0),
+        },
+      ]
+    },
+  )
+  let scroll = ui.driver.watch_scroll(view)
+  let wide = sc.memo(() => scroll.content().0 > scroll.viewport().0 + 0.5)
+  view.bind_control_flags(() => control_flags(true, 0U, focusable=wide.get()))
+  ui.driver.set_ax_role(view, Some(Group)) |> ignore
+  ui.bind_ax_label(sc, view, label)
+  ui.driver.on_keys(
+    view,
+    () => {
+      if wide.get() {
+        scroll_keys(scroll, true).filter(k => {
+          k.0 == @engine.chord_key(0U, @engine.vk_left) ||
+          k.0 == @engine.chord_key(0U, @engine.vk_right) ||
+          k.0 == @engine.chord_key(0U, @engine.vk_home) ||
+          k.0 == @engine.chord_key(0U, @engine.vk_end)
+        })
+      } else {
+        []
+      }
+    },
+    repeat=_ => true,
+  )
+  |> ignore
+  ui.scrollbar(sc, parent, scroll, horizontal=true, enabled=() => wide.get())
+  |> ignore
+  view
+}
+
+///|
+fn TextViewBuild::picture(
+  self : TextViewBuild,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  image : @markdown.Image,
+) -> Unit {
+  let ui = self.ui
+  let source = match self.image {
+    Some(f) => sc.graph().untrack(() => f(image))
+    None => None
+  }
+  guard source is Some(source) else {
+    ui.rich_text(
+      sc,
+      parent,
+      () => self.runs([Image(image)], ui.palette.get(), false),
+      size=text_size,
+      color=p => p.text_muted,
+      format=@engine.TextFormat::new(line_height=1.7),
+    )
+    |> ignore
+    return
+  }
+  let picture = ui.image(sc, parent, () => source, alt=image.alt, radius=8.0, layout={
+    ..@engine.LayoutStyle::default().with_max_w(Pct(100.0)),
+    align_self: Start,
+    flex_shrink: 0.0,
+  })
+  if image.link is Some(link) {
+    let press = () => (self.on_link)(link)
+    let driver = ui.driver
+    driver.on_action(picture, press, keys=() => [(return_chord(), press)])
+    |> ignore
+    picture.bind_control_flags(() => {
+      control_flags(true, @engine.ctrl_clip_rounded)
+    })
+    driver.set_ax_role(picture, Some(Link)) |> ignore
+    picture.bind_style_deltas(() => {
+      [
+        {
+          mask: @engine.StateMask::focus_visible(),
+          patch: @engine.patch().outline(
+            2.0,
+            ui.palette.get().focus_ring,
+            offset_pt=2.0,
+          ),
+        },
+      ]
+    })
+  }
+}
+
+///|
+/// How wide a text is about: enough to share out columns before anything is laid out.
+fn guess_width(text : String, size : Float) -> Float {
+  let mut n : Float = 0.0
+  for c in text {
+    n += if c.to_int() >= 0x1100 { 1.0 } else { 0.56 }
+  }
+  n * size
+}
+
+///|
+/// The least width of each column, and its share of the room that is left. A column may wrap down
+/// to about half of its widest text. All rows get the same widths, so they line up.
+fn column_widths(table : @markdown.Table) -> Array[(Float, Float)] {
+  let widest = table.header.map(cell => {
+    guess_width(@markdown.plain_text(cell), 14.0)
+  })
+  for row in table.rows {
+    for i, cell in row {
+      widest[i] = widest[i].max(guess_width(@markdown.plain_text(cell), 14.0))
+    }
+  }
+  widest.map(w => {
+    let whole = w + 26.0
+    let least = if whole <= 160.0 {
+      whole.max(48.0)
+    } else {
+      (whole * 0.5).clamp(min=160.0, max=420.0)
+    }
+    (least, whole)
+  })
+}
+
+///|
+fn TextViewBuild::table(
+  self : TextViewBuild,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  table : () -> @markdown.Table,
+) -> Unit {
+  let ui = self.ui
+  let frame = self.frame(sc, parent)
+  let view = self.sideways(sc, frame, () => "")
+  let widths = sc.memo(() => column_widths(table()))
+  // The lines between the rows are what shows of it.
+  let grid = ui.surface(sc, view, paint=p => {
+    ..@engine.PaintStyle::default(),
+    bg: p.border,
+  })
+  grid.bind_layout(() => {
+    let least = widths.get().fold(init=(0.0 : Float), (sum, w) => sum + w.0)
+    { ..column_layout().with_w(Pct(100.0)).with_min_w(Pt(least)), gap: 1.0, }
+  })
+  @signal.for_each_in(
+    sc,
+    grid,
+    () => Array::makei(table().rows.length() + 1, r => r.to_uint64() + 1UL),
+    (rsc, k) => {
+      let r = (k - 1UL).to_int()
+      let row = ui.surface(
+        rsc,
+        grid,
+        layout={ ..column_layout(), direction: Row, },
+        paint=p => {
+          ..@engine.PaintStyle::default(),
+          bg: if r == 0 {
+            p.bg_input
+          } else {
+            p.bg_surface
+          },
+        },
+      )
+      let aligns = rsc.memo(() => table().align)
+      @signal.for_each_in(
+        rsc,
+        row,
+        // A column whose alignment arrives later is another one.
+        () => {
+          aligns
+          .get()
+          .mapi((c, align) => {
+            c.to_uint64() * 4UL +
+            (match align {
+              Natural | Left => 1UL
+              Center => 2UL
+              Right => 3UL
+            })
+          })
+        },
+        (csc, k) => {
+          let c = (k / 4UL).to_int()
+          let cell = ui.new_box(csc, 0UL)
+          cell.bind_layout(() => {
+            let (least, share) = widths.get().get(c).unwrap_or((48.0, 1.0))
+            {
+              ..column_layout().with_w(Pt(least)),
+              flex_grow: share,
+              pad_l: 12.0,
+              pad_r: 12.0,
+              pad_t: 7.0,
+              pad_b: 7.0,
+            }
+          })
+          let columns = aligns.get().length()
+          // While a table grows, the cells that are there do nothing.
+          let inlines = csc.memo(() => table_cell(table(), r, c))
+          self.words(
+            csc,
+            cell,
+            () => inlines.get(),
+            key=item_key(key, r * columns + c),
+            header=r == 0,
+            cell=true,
+            align=match k % 4UL {
+              2UL => Center
+              3UL => End
+              _ => Start
+            },
+          )
+          |> ignore
+          cell
+        },
+      )
+      row
+    },
+  )
+}

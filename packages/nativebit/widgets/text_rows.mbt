@@ -1,0 +1,526 @@
+///|
+/// The rows of a text view: a document without its nesting, so that a list can build the few rows
+/// on screen. A row is a block that holds no other, with what the quotes and lists around it draw
+/// on its left.
+priv struct TextRow {
+  /// Stays with the row while its text changes. Its nodes and its place in the selection do too.
+  key : UInt64
+  levels : Array[TextLevel]
+  /// The room above it, 0 for the first row.
+  top : Float
+  body : TextBody
+}
+
+///|
+/// What one quote or list item around a row draws beside it.
+#derive(Eq)
+priv struct TextLevel {
+  width : Float
+  bar : TextBar
+  marker : TextMarker?
+}
+
+///|
+#derive(Eq)
+priv enum TextBar {
+  NoBar
+  /// Down the whole row, and across the room above it.
+  Through
+  /// From the text on: the quote begins with this row.
+  Below
+}
+
+///|
+#derive(Eq)
+priv enum TextMarker {
+  Sign(String)
+  Task(Bool)
+}
+
+///|
+#derive(Eq)
+priv enum TextBody {
+  /// A paragraph at level 0, else a heading. `soft` text is quoted, or a task that is done.
+  Words(level~ : Int32, soft~ : Bool, struck~ : Bool, Array[@markdown.Inline])
+  Code(@markdown.CodeBlock)
+  Grid(@markdown.Table)
+  Picture(@markdown.Image)
+  Rule
+  /// The room below the last block. It is always there, so the rows before it only grow in number.
+  End
+}
+
+///|
+/// Whether a row can turn into the other one in place, with the nodes it has.
+fn TextRow::is_like(self : TextRow, other : TextRow) -> Bool {
+  self.levels == other.levels &&
+  (match (self.body, other.body) {
+    (Words(level=a, soft=b, struck=c, _), Words(level=x, soft=y, struck=z, _)) =>
+      a == x && b == y && c == z
+    (Picture(a), Picture(b)) => a == b
+    (Code(_), Code(_)) | (Grid(_), Grid(_)) | (Rule, Rule) | (End, End) => true
+    _ => false
+  })
+}
+
+///|
+fn TextRow::is_same(self : TextRow, other : TextRow) -> Bool {
+  self.top == other.top &&
+  self.levels == other.levels &&
+  self.body == other.body
+}
+
+///|
+/// How many texts of the row can be selected: one, or one per cell of a table.
+fn TextBody::items(self : TextBody) -> Int32 {
+  match self {
+    Words(_, ..) | Code(_) => 1
+    Grid(table) => table.align.length() * (table.rows.length() + 1)
+    Picture(_) | Rule | End => 0
+  }
+}
+
+///|
+fn TextBody::item_text(self : TextBody, i : Int32) -> String {
+  match self {
+    Words(inlines, ..) => @markdown.plain_text(inlines)
+    Code(block) => block.code
+    Grid(table) => {
+      let columns = table.align.length()
+      @markdown.plain_text(table_cell(table, i / columns, i % columns))
+    }
+    Picture(_) | Rule | End => ""
+  }
+}
+
+///|
+/// A cell of row `r`, where the header is row 0. A short row has empty cells at its end.
+fn table_cell(
+  table : @markdown.Table,
+  r : Int32,
+  column : Int32,
+) -> Array[@markdown.Inline] {
+  let row = if r == 0 { Some(table.header) } else { table.rows.get(r - 1) }
+  row.bind(cells => cells.get(column)).unwrap_or([])
+}
+
+///|
+let text_size : Float = 15.0
+
+///|
+/// The room between two blocks, and between the items of a list without blank lines.
+let block_gap : Float = 11.0
+
+///|
+let tight_gap : Float = 4.0
+
+///|
+/// The width of a quote's level, and of an item with a bullet.
+let quote_width : Float = 16.0
+
+///|
+let bullet_width : Float = 24.0
+
+///|
+/// The size of a heading, its lines, and the room above it.
+fn heading_metrics(level : Int32) -> (Float, Float, Float) {
+  match level {
+    1 => (27.0, 1.25, 30.0)
+    2 => (20.0, 1.35, 32.0)
+    3 => (17.0, 1.35, 24.0)
+    _ => (15.0, 1.35, 21.0)
+  }
+}
+
+///|
+fn gap_between(
+  before : @markdown.Block?,
+  block : @markdown.Block,
+  tight : Bool,
+) -> Float {
+  match (before, block) {
+    (None, _) => 0.0
+    (Some(Heading(_, _)), _) => 9.0
+    (Some(Rule), _) | (_, Rule) => 24.0
+    (_, Heading(level, _)) => heading_metrics(level).2
+    _ => if tight { tight_gap } else { block_gap }
+  }
+}
+
+///|
+/// Where the rows of a block stand.
+priv struct TextPlace {
+  /// The levels around it. Those of an item have their marker only for the first row.
+  levels : Array[TextLevel]
+  soft : Bool
+  struck : Bool
+  /// How many lists it is in.
+  lists : Int32
+}
+
+///|
+fn TextPlace::inner(self : TextPlace, level : TextLevel) -> TextPlace {
+  { ..self, levels: [..self.levels, level], }
+}
+
+///|
+/// The levels for the rows after the first.
+fn later(levels : Array[TextLevel]) -> Array[TextLevel] {
+  levels.map(level => {
+    ..level,
+    bar: if level.bar is Below {
+      Through
+    } else {
+      level.bar
+    },
+    marker: None,
+  })
+}
+
+///|
+/// Adds the rows of a block. The nesting of a document from the parser is bounded; one that an app
+/// makes should be too.
+fn add_rows(
+  out : Array[TextRow],
+  block : @markdown.Block,
+  place : TextPlace,
+  top : Float,
+  pictures : Bool,
+) -> Unit {
+  let add = (body : TextBody) => {
+    out.push({ key: 0UL, levels: place.levels, top, body, })
+  }
+  match block {
+    Paragraph(inlines) => {
+      let words = inlines => {
+        TextBody::Words(level=0, soft=place.soft, struck=place.struck, inlines)
+      }
+      if !pictures || !inlines.iter().any(i => i is Image(_)) {
+        add(words(inlines))
+        return
+      }
+      // A picture stands on its own, between the text before it and after it.
+      let mut run : Array[@markdown.Inline] = []
+      let bodies : Array[TextBody] = []
+      let flush = () => {
+        if !@markdown.plain_text(run).is_blank() {
+          bodies.push(words(run))
+        }
+        run = []
+      }
+      for inline in inlines {
+        match inline {
+          Image(image) => {
+            flush()
+            bodies.push(Picture(image))
+          }
+          Text(_) => run.push(inline)
+        }
+      }
+      flush()
+      let rest = later(place.levels)
+      for i, body in bodies {
+        out.push(
+          if i == 0 {
+            { key: 0UL, levels: place.levels, top, body, }
+          } else {
+            { key: 0UL, levels: rest, top: block_gap, body, }
+          },
+        )
+      }
+    }
+    Heading(level, inlines) =>
+      add(Words(level~, soft=place.soft, struck=place.struck, inlines))
+    Code(code) => add(Code(code))
+    Table(table) => add(Grid(table))
+    Rule => add(Rule)
+    Quote(blocks) => {
+      let level : TextLevel = { width: quote_width, bar: Below, marker: None, }
+      add_blocks(
+        out,
+        blocks,
+        { ..place.inner(level), soft: true, },
+        top,
+        false,
+        pictures,
+      )
+    }
+    List(list) => {
+      let last = list.start.unwrap_or(0) + list.items.length()
+      let width : Float = match list.start {
+        None => bullet_width
+        // Room for two digits at least, so that the text does not move when the tenth item comes.
+        Some(_) =>
+          11.0 + Float::from_int(last.to_string().length().max(2)) * 9.0
+      }
+      let mut top = top
+      let mut around = place
+      for i, item in list.items {
+        let marker = match item.checked {
+          Some(done) => Task(done)
+          None =>
+            match list.start {
+              Some(n) => Sign("\{n + i}.")
+              None =>
+                Sign(
+                  match place.lists % 3 {
+                    0 => "•"
+                    1 => "◦"
+                    _ => "▪"
+                  },
+                )
+            }
+        }
+        let done = item.checked is Some(true)
+        add_blocks(
+          out,
+          item.blocks,
+          {
+            ..around.inner({ width, bar: NoBar, marker: Some(marker), }),
+            soft: place.soft || done,
+            struck: done,
+            lists: place.lists + 1,
+          },
+          top,
+          list.tight,
+          pictures,
+        )
+        top = if list.tight { tight_gap } else { block_gap }
+        if i == 0 {
+          around = { ..place, levels: later(place.levels), }
+        }
+      }
+    }
+  }
+}
+
+///|
+fn add_blocks(
+  out : Array[TextRow],
+  blocks : Array[@markdown.Block],
+  place : TextPlace,
+  top : Float,
+  tight : Bool,
+  pictures : Bool,
+) -> Unit {
+  // An item or a quote with nothing in it still shows its marker.
+  let blocks = if blocks.is_empty() {
+    [@markdown.Block::Paragraph([])]
+  } else {
+    blocks
+  }
+  let rest = { ..place, levels: later(place.levels), }
+  let mut before = None
+  for i, block in blocks {
+    if i == 0 {
+      add_rows(out, block, place, top, pictures)
+    } else {
+      add_rows(out, block, rest, gap_between(before, block, tight), pictures)
+    }
+    before = Some(block)
+  }
+}
+
+///|
+/// The rows of the text now, and what is built of them.
+priv struct TextRows {
+  /// Whether pictures are shown, or their alternative text.
+  pictures : Bool
+  mut stream : @markdown.Stream
+  /// Whether the rows are those of `stream`.
+  mut streamed : Bool
+  rows : Array[TextRow]
+  /// The first row of each block at the top level.
+  blocks : Array[Int32]
+  /// The first item of each row, and how many there are at the end.
+  starts : Array[Int32]
+  index : Map[UInt64, Int32]
+  mut next_key : UInt64
+  /// The rows with nodes now.
+  cells : Map[UInt64, @signal.Signal[TextRow]]
+  /// The text node of an item, by the key of the item.
+  leaves : Map[UInt64, @engine.StableId]
+  log : @signal.Signal[@engine.VarListEditLog]
+}
+
+///|
+fn TextRows::new(sc : @signal.Scope, pictures : Bool) -> TextRows {
+  {
+    pictures,
+    stream: @markdown.Stream::new(),
+    streamed: false,
+    rows: [],
+    blocks: [],
+    starts: [0],
+    index: Map([]),
+    next_key: 1UL,
+    cells: Map([]),
+    leaves: Map([]),
+    log: sc.signal(@engine.VarListEditLog::empty()),
+  }
+}
+
+///|
+/// Shows `source`. A row that has not changed keeps its key and its nodes, and so does one whose
+/// text has. In a text that grows only the blocks at its end are looked at.
+fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
+  let mut kept = 0
+  let blocks = match source {
+    Document(document) => {
+      self.streamed = false
+      document.blocks
+    }
+    Markdown(text) | Growing(text) => {
+      if !self.streamed {
+        self.stream = @markdown.Stream::new()
+        self.streamed = true
+      }
+      self.stream.update(text, growing=source is Growing(_))
+      kept = self.stream.kept()
+      self.stream.blocks(start=(kept - 1).max(0))
+    }
+  }
+  let from = if kept > 0 { self.blocks[kept - 1] } else { 0 }
+  // The rows of the last block kept are made again, for the room between it and the next.
+  self.blocks.truncate((kept - 1).max(0))
+  let now : Array[TextRow] = []
+  let place = { levels: [], soft: false, struck: false, lists: 0, }
+  let mut before = None
+  for i, block in blocks {
+    self.blocks.push(from + now.length())
+    let top = if i == 0 && kept > 0 {
+      self.rows[from].top
+    } else {
+      gap_between(before, block, false)
+    }
+    add_rows(now, block, place, top, self.pictures)
+    before = Some(block)
+  }
+  now.push({ key: 0UL, levels: [], top: 0.0, body: End, })
+  self.replace(from, now)
+}
+
+///|
+/// Puts `now` in place of the rows from `from` on.
+fn TextRows::replace(
+  self : TextRows,
+  from : Int32,
+  now : Array[TextRow],
+) -> Unit {
+  let rows = self.rows
+  let old = rows.length() - from
+  let most = old.min(now.length())
+  let mut a = 0
+  while a < most && rows[from + a].is_same(now[a]) {
+    now[a] = rows[from + a]
+    a += 1
+  }
+  let mut tail = 0
+  while tail < most - a &&
+        rows[rows.length() - 1 - tail].is_same(now[now.length() - 1 - tail]) {
+    now[now.length() - 1 - tail] = rows[rows.length() - 1 - tail]
+    tail += 1
+  }
+  let changed : Array[TextRow] = []
+  while a < most - tail && rows[from + a].is_like(now[a]) {
+    now[a] = { ..now[a], key: rows[from + a].key, }
+    changed.push(now[a])
+    a += 1
+  }
+  let gone = old - tail - a
+  let come = now.length() - tail - a
+  for i in 0..<gone {
+    self.index.remove(rows[from + a + i].key)
+  }
+  for i in 0..<come {
+    now[a + i] = { ..now[a + i], key: self.next_key, }
+    self.next_key += 1UL
+  }
+  rows.truncate(from)
+  self.starts.truncate(from + 1)
+  for row in now {
+    self.index[row.key] = rows.length()
+    rows.push(row)
+    self.starts.push(self.starts[self.starts.length() - 1] + row.body.items())
+  }
+  for row in changed {
+    if self.cells.get(row.key) is Some(cell) {
+      cell.set(row)
+    }
+  }
+  if gone > 0 || come > 0 {
+    self.log.set(self.log.peek().push(Splice(from + a, gone, come)))
+  }
+}
+
+///|
+/// Items of one row have its key in their upper half.
+fn item_key(row : UInt64, i : Int32) -> UInt64 {
+  (row << 32) | i.reinterpret_as_uint().to_uint64()
+}
+
+///|
+/// The row of item `i`, and which of its items that is.
+fn TextRows::locate(self : TextRows, i : Int32) -> (Int32, Int32) {
+  let mut low = 0
+  let mut high = self.rows.length() - 1
+  while low < high {
+    let mid = (low + high + 1) / 2
+    if self.starts[mid] <= i {
+      low = mid
+    } else {
+      high = mid - 1
+    }
+  }
+  // Rows without items start where the next one does. The search ends at the last of them.
+  (low, i - self.starts[low])
+}
+
+///|
+fn TextRows::item_index(self : TextRows, key : UInt64) -> Int32? {
+  guard self.index.get(key >> 32) is Some(row) else { return None }
+  let i = self.starts[row] + (key & 0xFFFFFFFFUL).to_int()
+  if i < self.starts[row + 1] {
+    Some(i)
+  } else {
+    None
+  }
+}
+
+///|
+/// The texts for the selection. `reveal` scrolls to a row.
+fn TextRows::items(
+  self : TextRows,
+  reveal : (Int32) -> Unit,
+) -> @signal.TextItems {
+  {
+    count: () => self.starts[self.rows.length()],
+    key: i => {
+      let (row, k) = self.locate(i)
+      item_key(self.rows[row].key, k)
+    },
+    index: key => self.item_index(key),
+    text: i => {
+      let (row, k) = self.locate(i)
+      self.rows[row].body.item_text(k)
+    },
+    shown: () => {
+      let shown = []
+      for key, id in self.leaves {
+        if self.item_index(key) is Some(i) {
+          shown.push((i, id))
+        }
+      }
+      shown.sort_by_key(item => item.0)
+      shown
+    },
+    joint: i => {
+      let (row, k) = self.locate(i)
+      match self.rows[row].body {
+        Grid(table) if k % table.align.length() != 0 => "\t"
+        _ => "\n"
+      }
+    },
+    reveal: i => reveal(self.locate(i).0),
+  }
+}

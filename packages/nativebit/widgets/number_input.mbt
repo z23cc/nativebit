@@ -214,7 +214,7 @@ fn Ui::hold_button(
 ///   text dimmed and commits nothing. A caller that ignores a commit gets its own value shown
 ///   again, and an unmounted field loses what was typed.
 /// - A `value` that is NaN or infinite shows an empty field.
-/// - AX: no stepper role exists in NBAX v5, so it is a text field named `label` whose text is the
+/// - AX: no stepper role exists in NBAX, so it is a text field named `label` whose text is the
 ///   value, beside two buttons.
 ///
 /// Returns the field node.

@@ -215,7 +215,7 @@ pub fn Ui::sortable_empty(
 /// Bind a slot in a vertical list (columns=1), row (columns=item count)
 /// or grid. Share the group across lists. Positions are final display indices.
 /// Alt+Left/Right moves a picked item between lists.
-/// NBAX v5 uses a Group handle and a live Status for moves.
+/// NBAX uses a Group handle and a live Status for moves.
 pub fn Ui::sortable(
   self : Ui,
   slot : @signal.NodeHandle,

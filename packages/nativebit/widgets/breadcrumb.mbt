@@ -35,8 +35,8 @@ pub fn breadcrumb_hidden(
 ///
 /// Each link is a Tab stop, as links in text are; Space and Return open it. Focus on a link that
 /// moves into the menu goes to the "more" button. A disabled item is a
-/// plain name. AX reads a group named `label`; NBAX v5 has no link role and no current state, so a
-/// link is a button and the name of the last item says that it is the current page.
+/// plain name. AX reads a group of links named `label`; NBAX has no current state, so the name of
+/// the last item says that it is the current page.
 pub fn Ui::breadcrumb(
   self : Ui,
   sc : @signal.Scope,
@@ -179,7 +179,7 @@ pub fn Ui::breadcrumb(
       })
       @signal.show_in(s, slot.content, () => link.get(), ls => {
         let host = self.new_box(ls, 0UL, layout=natural)
-        self.glyph_button(
+        let node = self.glyph_button(
           ls,
           host,
           part_key(k, 0x4C494E4BUL),
@@ -188,7 +188,7 @@ pub fn Ui::breadcrumb(
           () => if item() is Some(item) { on_open(item.key) },
           size=m => Float::from_double(m.row_h_pt),
         )
-        |> ignore
+        self.driver.set_ax_role(node, Some(Link)) |> ignore
         host
       })
       @signal.show_in(s, slot.content, () => !link.get(), ts => {

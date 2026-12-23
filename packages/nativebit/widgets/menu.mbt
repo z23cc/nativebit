@@ -30,7 +30,7 @@ priv struct MenuDecl {
 /// A submenu whose row is removed, disabled or pointed elsewhere closes, and stays closed.
 ///
 /// AX: each level is a `Menu`, each row other than a separator a `MenuItem` named by its label.
-/// NBAX v5 has no checked state for one, so the name of a checked row says it.
+/// NBAX has no checked state for one, so the name of a checked row says it.
 pub fn Ui::menu(
   self : Ui,
   sc : @signal.Scope,

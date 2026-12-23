@@ -158,7 +158,7 @@ fn TimeSpec::step(
 /// - `min` and `max` hold: a time past a limit becomes the limit. A `min` after `max` is ignored
 ///   with it; a range over midnight is not supported.
 /// - `error` marks the field and is shown below it.
-/// - AX: no spin button role exists in NBAX v5, so the segments are focusable `Group`s named
+/// - AX: no spin button role exists in NBAX, so the segments are focusable `Group`s named
 ///   "label hour, 09" inside a `Group` named `label`.
 ///
 /// Returns the field's box.

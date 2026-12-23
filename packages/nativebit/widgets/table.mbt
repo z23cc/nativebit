@@ -14,7 +14,7 @@ pub(all) struct TableColumn {
 
 ///|
 /// Static, equal-height rows. Each column measures all its cells together,
-/// so Content uses the widest shaped value. NBAX v5 exposes named groups.
+/// so Content uses the widest shaped value. NBAX exposes named groups.
 pub fn Ui::table(
   self : Ui,
   sc : @signal.Scope,

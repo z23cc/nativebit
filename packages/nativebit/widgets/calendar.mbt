@@ -212,7 +212,7 @@ fn CalendarSpec::allows(self : CalendarSpec, date : CalendarDate) -> Bool {
 /// Page Up and Page Down by month, and with Shift by year. It opens on the selected date, else on
 /// today, else at `min`, so give one of them; when `selected` changes, it turns to that.
 ///
-/// AX: a list box named `label` whose options are the days, named by ISO date; NBAX v5 has no
+/// AX: a list box named `label` whose options are the days, named by ISO date; NBAX has no
 /// grid role. Returns the list box, keyed `key`.
 pub fn Ui::calendar(
   self : Ui,

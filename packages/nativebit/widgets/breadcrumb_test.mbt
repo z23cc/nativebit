@@ -58,5 +58,9 @@ test "breadcrumb keeps the ends and lists only hidden ancestors in a row or colu
     f.settle_layout()
     assert_true(hidden().is_empty())
     assert_true(f.ax().iter().any(r => r.label == "Folder 5, current page"))
+    // Neither the disabled step nor the last one is a link.
+    assert_eq(f.ax().filter(r => r.role == 25U).map(r => r.label), [
+      "Folder 0", "Folder 2", "Folder 3", "Folder 4",
+    ])
   }
 }

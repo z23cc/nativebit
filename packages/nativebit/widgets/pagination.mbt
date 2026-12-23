@@ -44,7 +44,7 @@ pub fn pagination_items(
 /// The row is one Tab stop, entered on the current page: Left, Right, Home and End move focus and
 /// Space or Return goes to the page. At either end the arrow button is disabled, and focus that was
 /// on it moves to the current page; focus on a page button that goes moves there too, or to an
-/// arrow in the short row. NBAX v5 has no current state, so the name of the current page
+/// arrow in the short row. NBAX has no current state, so the name of the current page
 /// says it.
 pub fn Ui::pagination(
   self : Ui,

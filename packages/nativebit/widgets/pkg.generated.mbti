@@ -372,6 +372,9 @@ pub(all) enum DiagnosticSeverity {
   Info
 }
 
+type DragGroup[T]
+pub fn[T] DragGroup::new() -> Self[T]
+
 type EditorAssist
 pub fn EditorAssist::accept_completion(Self) -> Bool
 pub fn EditorAssist::cancel_completion(Self) -> Bool
@@ -658,6 +661,15 @@ pub(all) enum SliderOutcome {
   Committed(Double)
 }
 
+type SortGroup
+pub fn SortGroup::new(@signal.Scope, (SortPosition, SortPosition) -> Unit) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SortPosition {
+  list : UInt64
+  index : Int32
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Spacing {
   Xs
@@ -708,6 +720,18 @@ pub struct StripTab {
   disabled : Bool
 }
 pub fn StripTab::new(UInt64, String, dirty? : Bool, closable? : Bool, disabled? : Bool) -> Self
+
+pub(all) struct TableColumn {
+  title : String
+  width : TableWidth
+  align : @engine.JustifyContent
+}
+
+pub(all) enum TableWidth {
+  Fixed(Float)
+  Share(Float)
+  Content
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Theme {
@@ -849,6 +873,8 @@ pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, 
 pub fn Ui::description_list(Self, @signal.Scope, @signal.NodeHandle, Array[(String, () -> String)], label_w_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
+pub fn[T] Ui::draggable(Self, @signal.NodeHandle, DragGroup[T], () -> T, enabled? : () -> Bool) -> Bool
+pub fn[T] Ui::drop_target(Self, @signal.NodeHandle, DragGroup[T], (T) -> Bool, (T) -> Unit) -> () -> Bool
 pub fn Ui::empty_state(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? : () -> String, build? : (@signal.NodeHandle) -> Unit, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]
 pub fn Ui::hover_card(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, (Bool) -> Unit, (@signal.Scope, @signal.NodeHandle) -> Unit, label? : String, placement? : @engine.Placement, width? : () -> Float, open_delay_ms? : Int32, close_delay_ms? : Int32, enabled? : () -> Bool, fade_out? : @signal.WorkbenchExt) -> Bool
@@ -889,11 +915,13 @@ pub fn Ui::sheet(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope
 pub fn Ui::shortcut_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> UInt32, (UInt32) -> Unit, validate? : (UInt32) -> String, placeholder? : String, enabled? : () -> Bool, show_label? : Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::skeleton(Self, @signal.Scope, @signal.NodeHandle, height_pt~ : Float, width_pt? : Float, round? : Bool, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double, (Double) -> Unit, on_commit? : (Double) -> Unit, min? : Double, max? : Double, step? : Double, page_steps? : Int32, enabled? : () -> Bool, width_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle
+pub fn Ui::sortable(Self, @signal.NodeHandle, SortGroup, SortPosition, () -> String, columns? : Int32, handle? : @signal.NodeHandle, scroll? : @signal.Scroll, enabled? : () -> Bool) -> Unit
 pub fn Ui::spacer(Self, @signal.Scope, @signal.NodeHandle) -> @signal.NodeHandle
 pub fn Ui::split_pane(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Float, (Float) -> Unit, on_commit? : (Float) -> Unit, min_pt? : Float, max_pt~ : Float, step_pt? : Float, page_pt? : Float, label? : String, enabled? : () -> Bool, handle_pt? : Float) -> SplitPane
 pub fn Ui::status_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, (BarSlots) -> Unit, label? : String) -> @signal.NodeHandle
 pub fn Ui::surface(Self, @signal.Scope, @signal.NodeHandle, layout? : @engine.LayoutStyle, paint? : (Palette) -> @engine.PaintStyle, deltas? : (Palette) -> Array[@engine.StateDelta], key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::tab_strip(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[StripTab], () -> UInt64, (UInt64) -> Unit, on_close? : (UInt64) -> Unit, on_move? : (UInt64, Int32) -> Unit, enabled? : () -> Bool, more_label? : String) -> @signal.NodeHandle
+pub fn Ui::table(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[TableColumn], Int32, (Int32, Int32) -> String, footer? : (Int32) -> String, action? : (Int32) -> Unit, action_label? : String, striped? : Bool, enabled? : () -> Bool, label? : String) -> @signal.NodeHandle
 pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, gap? : Float, focusable? : Bool) -> @signal.NodeHandle
 pub fn Ui::tag(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, on_remove? : () -> Unit, tone? : Tone, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::tag_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[Choice], (UInt64) -> Unit, tone? : Tone, enabled? : () -> Bool) -> @signal.NodeHandle

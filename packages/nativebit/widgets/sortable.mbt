@@ -1,0 +1,364 @@
+///|
+priv struct DropZone[T] {
+  bounds : () -> @nb.Rect?
+  accept : (T) -> Bool
+  over : @signal.Signal[Bool]
+  drop : (T) -> Unit
+}
+
+///|
+struct DragGroup[T] {
+  zones : Array[DropZone[T]]
+}
+
+///|
+pub fn[T] DragGroup::new() -> DragGroup[T] {
+  { zones: [], }
+}
+
+///|
+pub fn[T] Ui::drop_target(
+  self : Ui,
+  node : @signal.NodeHandle,
+  group : DragGroup[T],
+  accept : (T) -> Bool,
+  drop : (T) -> Unit,
+) -> () -> Bool {
+  let over = node.scope().signal(false)
+  let zone : DropZone[T] = {
+    bounds: self.driver.track_drag_bounds(node),
+    accept,
+    over,
+    drop,
+  }
+  group.zones.push(zone)
+  node
+  .scope()
+  .on_cleanup(() => {
+    if group.zones.search_by(z => physical_equal(z, zone)) is Some(i) {
+      group.zones.remove(i) |> ignore
+    }
+  })
+  () => over.get()
+}
+
+///|
+fn[T] DragGroup::target(
+  self : DragGroup[T],
+  value : T?,
+  x : Float,
+  y : Float,
+) -> DropZone[T]? {
+  let mut hit = None
+  for zone in self.zones {
+    let inside = hit is None &&
+      value is Some(v) &&
+      (zone.bounds)() is Some(r) &&
+      x >= r.x &&
+      x < r.x + r.w &&
+      y >= r.y &&
+      y < r.y + r.h &&
+      (zone.accept)(v)
+    zone.over.set_if_changed(inside) |> ignore
+    if inside {
+      hit = Some(zone)
+    }
+  }
+  hit
+}
+
+///|
+pub fn[T] Ui::draggable(
+  self : Ui,
+  node : @signal.NodeHandle,
+  group : DragGroup[T],
+  payload : () -> T,
+  enabled~ : () -> Bool = always,
+) -> Bool {
+  let value : Ref[T?] = Ref(None)
+  node
+  .scope()
+  .on_cleanup(() => {
+    if value.val is Some(_) {
+      group.target(None, 0.0, 0.0) |> ignore
+    }
+  })
+  self.driver.on_drag(node, e => {
+    match e.phase {
+      Down => if enabled() { value.val = Some(payload()) }
+      Move => group.target(value.val, e.x, e.y) |> ignore
+      Up | Cancel => {
+        let v = value.val
+        value.val = None
+        let zone = group.target(v, e.x, e.y)
+        group.target(None, e.x, e.y) |> ignore
+        if e.phase is Up && enabled() && v is Some(item) && zone is Some(z) {
+          (z.drop)(item)
+        }
+      }
+    }
+  })
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct SortPosition {
+  list : UInt64
+  index : Int32
+}
+
+///|
+priv struct SortSlot {
+  pos : SortPosition
+  bounds : () -> @nb.Rect?
+  enabled : () -> Bool
+  node : @signal.NodeHandle
+  scroll : @signal.Scroll?
+}
+
+///|
+struct SortGroup {
+  slots : Array[SortSlot]
+  from : @signal.Signal[SortPosition?]
+  target : @signal.Signal[SortPosition?]
+  drop : (SortPosition, SortPosition) -> Unit
+}
+
+///|
+pub fn SortGroup::new(
+  sc : @signal.Scope,
+  drop : (SortPosition, SortPosition) -> Unit,
+) -> SortGroup {
+  { slots: [], from: sc.signal(None), target: sc.signal(None), drop, }
+}
+
+///|
+fn SortGroup::finish(self : SortGroup, commit : Bool) -> Unit {
+  let start = self.from.peek()
+  let end = self.target.peek()
+  self.from.set(None)
+  self.target.set(None)
+  if commit &&
+    start is Some(a) &&
+    end is Some(b) &&
+    a != b &&
+    self.slots.any(z => z.pos == b && (z.enabled)()) {
+    (self.drop)(a, b)
+  }
+}
+
+///|
+/// Bind a slot in a vertical list (columns=1), row (columns=item count)
+/// or grid. Share the group across lists. Positions are final display indices.
+/// NBAX v5 uses a Group handle and a live Status for moves.
+pub fn Ui::sortable(
+  self : Ui,
+  slot : @signal.NodeHandle,
+  group : SortGroup,
+  pos : SortPosition,
+  label : () -> String,
+  columns~ : Int32 = 1,
+  handle? : @signal.NodeHandle,
+  scroll? : @signal.Scroll,
+  enabled~ : () -> Bool = always,
+) -> Unit {
+  let sc = slot.scope()
+  let grip = handle.unwrap_or(slot)
+  let zone : SortSlot = {
+    pos,
+    bounds: self.driver.track_drag_bounds(slot),
+    enabled,
+    node: slot,
+    scroll,
+  }
+  group.slots.push(zone)
+  let here = () => group.from.peek() == Some(pos)
+  let pointer : @signal.Signal[(Float, Float)?] = sc.signal(None)
+  let tick : Ref[() -> Unit] = Ref(() => ())
+  let timer = self.driver.timer(sc, () => (tick.val)())
+  let stop = () => {
+    timer.stop()
+    pointer.set(None)
+  }
+  sc.on_cleanup(() => {
+    if here() {
+      group.finish(false)
+    }
+    if group.slots.search_by(z => physical_equal(z, zone)) is Some(i) {
+      group.slots.remove(i) |> ignore
+    }
+    tick.val = () => ()
+  })
+  let begin = () => {
+    group.from.set(Some(pos))
+    group.target.set(Some(pos))
+  }
+  let aim = (x : Float, y : Float) => {
+    group.target.set(None)
+    for z in group.slots {
+      if (z.enabled)() &&
+        (z.bounds)() is Some(r) &&
+        x >= r.x &&
+        x < r.x + r.w &&
+        y >= r.y &&
+        y < r.y + r.h {
+        group.target.set(Some(z.pos))
+        if z.scroll is Some(s) && self.scene().abs_rect(s.node.id()) is Some(v) {
+          let speed = (n : Float, len : Float) => {
+            if n < 18.0 {
+              -9.0
+            } else if n > len - 18.0 {
+              9.0
+            } else {
+              0.0
+            }
+          }
+          let dx = speed(x - v.x, v.w)
+          let dy = speed(y - v.y, v.h)
+          if dx != 0.0 || dy != 0.0 {
+            s.scroll_by(dx, dy)
+            timer.start(32)
+          }
+        }
+        break
+      }
+    }
+  }
+  tick.val = () => if pointer.peek() is Some((x, y)) { aim(x, y) }
+  grip.bind_control_flags(() => control_flags(enabled(), 0U))
+  self.driver.set_ax_role(grip, Some(Group)) |> ignore
+  self.bind_ax_label(sc, grip, label)
+  let status = self.add_box(
+    sc,
+    slot,
+    0UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pt(0.0)),
+  )
+  self.driver.set_ax_role(status, Some(Status)) |> ignore
+  sc.effect(() => {
+    let msg = if group.from.get() == Some(pos) && group.target.get() is Some(to) {
+      label() +
+      " · " +
+      (to.index + 1).to_string() +
+      " / " +
+      to.list.to_string()
+    } else {
+      ""
+    }
+    self.driver.set_ax_label(status, msg) |> ignore
+    self.driver.set_ax_value(grip, msg) |> ignore
+  })
+  slot.bind_paint(() => {
+    let p = self.palette.get()
+    Some({
+      ..@engine.PaintStyle::default(),
+      bg: if group.target.get() == Some(pos) {
+        p.accent
+      } else if group.from.get() == Some(pos) {
+        p.bg_active
+      } else {
+        p.bg_elevated
+      },
+    })
+  })
+  if self.driver.layer_scope(sc) is Some(owner) {
+    self.driver.show_layer(
+      owner,
+      () => pointer.get() is Some(_),
+      @signal.LayerSpec::new(
+        self.next_key(),
+        placement=ViewportOffset(0.0, 0.0),
+        passive=true,
+        topmost=true,
+      ),
+      (ls, mount) => {
+        let card = self.surface(
+          ls,
+          mount,
+          layout={
+            ..@engine.LayoutStyle::default(),
+            pad_t: 6.0,
+            pad_b: 6.0,
+            pad_l: 10.0,
+            pad_r: 10.0,
+          },
+          paint=p => {
+            ..@engine.PaintStyle::default(),
+            bg: p.bg_selected,
+            opacity: 0.85,
+          },
+        )
+        self.text(ls, card, label, size=13.0, color=_ => {
+          @nb.Color::rgb(255, 255, 255)
+        })
+        |> ignore
+        self.driver.set_ax_hidden(card, true) |> ignore
+      },
+      offset=() => {
+        let (x, y) = pointer.get().unwrap_or((0.0, 0.0))
+        (x + 10.0, y + 8.0)
+      },
+    )
+    |> ignore
+  }
+  self.driver.on_drag(grip, e => {
+    match e.phase {
+      Down => if enabled() { begin() }
+      Move =>
+        if here() {
+          pointer.set(Some((e.x, e.y)))
+          aim(e.x, e.y)
+        }
+      Up | Cancel =>
+        if here() {
+          if e.phase is Up {
+            aim(e.x, e.y)
+          }
+          stop()
+          group.finish(e.phase is Up && enabled())
+        }
+    }
+  })
+  |> ignore
+  let shift = (delta : Int32) => {
+    if here() && group.target.peek() is Some(cur) {
+      for z in group.slots {
+        if z.pos.list == cur.list &&
+          z.pos.index == cur.index + delta &&
+          (z.enabled)() {
+          group.target.set(Some(z.pos))
+          if z.scroll is Some(s) {
+            s.into_view(z.node)
+          }
+          break
+        }
+      }
+    }
+  }
+  let toggle = () => {
+    if enabled() {
+      if here() {
+        group.finish(true)
+      } else {
+        begin()
+      }
+    }
+  }
+  self.driver.on_keys(grip, () => {
+    if !enabled() {
+      return []
+    }
+    let keys = [(@engine.chord_key(0U, @engine.vk_space), toggle)]
+    if group.from.get() == Some(pos) {
+      keys.push(
+        (@engine.chord_key(0U, @engine.vk_escape), () => group.finish(false)),
+      )
+      keys.push((@engine.chord_key(0U, @engine.vk_up), () => shift(-columns)))
+      keys.push((@engine.chord_key(0U, @engine.vk_down), () => shift(columns)))
+      keys.push((@engine.chord_key(0U, @engine.vk_left), () => shift(-1)))
+      keys.push((@engine.chord_key(0U, @engine.vk_right), () => shift(1)))
+    }
+    keys
+  })
+  |> ignore
+}

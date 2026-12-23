@@ -42,6 +42,7 @@ PURE_PACKAGES = (
     f"{SDK}/filetree",
     f"{SDK}/streams",
     f"{SDK}/terminal",
+    f"{SDK}/emoji",
     "apps/workbench_app",
     "apps/catalog",
     "apps/gallery_app",

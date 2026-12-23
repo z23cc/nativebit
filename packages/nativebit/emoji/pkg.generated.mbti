@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/emoji"
+
+// Values
+pub fn english() -> EmojiTable
+
+// Errors
+
+// Types and methods
+pub struct EmojiTable {
+  groups : Array[Bytes]
+  tone_bases : Array[(Int32, Int32)]
+}
+
+// Type aliases
+
+// Traits

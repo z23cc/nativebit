@@ -58,9 +58,7 @@ fn TextRow::is_like(self : TextRow, other : TextRow) -> Bool {
     (Words(level=a, soft=b, struck=c, _), Words(level=x, soft=y, struck=z, _)) =>
       a == x && b == y && c == z
     (Picture(a), Picture(b)) => a == b
-    // Another number of columns moves every cell to another item.
-    (Grid(a), Grid(b)) => a.align.length() == b.align.length()
-    (Code(_), Code(_)) | (Rule, Rule) | (End, End) => true
+    (Code(_), Code(_)) | (Grid(_), Grid(_)) | (Rule, Rule) | (End, End) => true
     _ => false
   })
 }
@@ -79,6 +77,16 @@ fn TextBody::items(self : TextBody) -> Int32 {
     Words(_, ..) | Code(_) => 1
     Grid(table) => table.align.length() * (table.rows.length() + 1)
     Picture(_) | Rule | End => 0
+  }
+}
+
+///|
+/// How many of its items stand side by side.
+fn TextBody::columns(self : TextBody) -> Int32 {
+  if self is Grid(table) {
+    table.align.length()
+  } else {
+    1
   }
 }
 
@@ -459,9 +467,13 @@ fn TextRows::replace(
 }
 
 ///|
-/// Items of one row have its key in their upper half.
-fn item_key(row : UInt64, i : Int32) -> UInt64 {
-  (row << 32) | i.reinterpret_as_uint().to_uint64()
+/// Items of one row have its key in their upper half, and in the lower where they are in a table: a
+/// cell stays the same item when the table gets another column, as it does while its header is
+/// being written. There is room for a million lines and 4096 columns.
+fn item_key(row : UInt64, line : Int32, column : Int32) -> UInt64 {
+  (row << 32) |
+  (line.reinterpret_as_uint().to_uint64() << 12) |
+  column.reinterpret_as_uint().to_uint64()
 }
 
 ///|
@@ -484,8 +496,11 @@ fn TextRows::locate(self : TextRows, i : Int32) -> (Int32, Int32) {
 ///|
 fn TextRows::item_index(self : TextRows, key : UInt64) -> Int32? {
   guard self.index.get(key >> 32) is Some(row) else { return None }
-  let i = self.starts[row] + (key & 0xFFFFFFFFUL).to_int()
-  if i < self.starts[row + 1] {
+  let line = ((key >> 12) & 0xFFFFFUL).to_int()
+  let column = (key & 0xFFFUL).to_int()
+  let columns = self.rows[row].body.columns()
+  let i = self.starts[row] + line * columns + column
+  if column < columns && i < self.starts[row + 1] {
     Some(i)
   } else {
     None
@@ -502,7 +517,8 @@ fn TextRows::items(
     count: () => self.starts[self.rows.length()],
     key: i => {
       let (row, k) = self.locate(i)
-      item_key(self.rows[row].key, k)
+      let columns = self.rows[row].body.columns()
+      item_key(self.rows[row].key, k / columns, k % columns)
     },
     index: key => self.item_index(key),
     text: i => {

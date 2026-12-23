@@ -254,7 +254,7 @@ fn TextViewBuild::row(
             _ => []
           }
         },
-        key=item_key(key, 0),
+        key=item_key(key, 0, 0),
         level~,
         soft~,
         struck~,
@@ -264,7 +264,7 @@ fn TextViewBuild::row(
       }
     }
     Code(_) =>
-      self.code(sc, content, item_key(key, 0), () => {
+      self.code(sc, content, item_key(key, 0, 0), () => {
         match cell.get().body {
           Code(code) => code
           _ => { language: "", code: "", }
@@ -762,14 +762,13 @@ fn TextViewBuild::table(
               pad_b: 7.0,
             }
           })
-          let columns = aligns.get().length()
           // While a table grows, the cells that are there do nothing.
           let inlines = csc.memo(() => table_cell(table(), r, c))
           self.words(
             csc,
             cell,
             () => inlines.get(),
-            key=item_key(key, r * columns + c),
+            key=item_key(key, r, c),
             header=r == 0,
             cell=true,
             align=match k % 4UL {

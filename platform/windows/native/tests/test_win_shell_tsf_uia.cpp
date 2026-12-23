@@ -16,10 +16,10 @@
 #include <ole2.h>
 #include <uiautomation.h>
 
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1861,7 +1861,8 @@ void test_uia_v6(int64_t app) {
     CHECK(range->SetValue(target) == S_OK);
     check_uia_action(app, w, rev, nodes[slider].pk, NB_AX_ACTION_SET_RANGE, basis_points);
   }
-  for (const double refused : {100.5, -1.0, std::nan(""), HUGE_VAL}) {
+  using Limits = std::numeric_limits<double>;
+  for (const double refused : {100.5, -1.0, Limits::quiet_NaN(), Limits::infinity()}) {
     CHECK(range->SetValue(refused) == E_INVALIDARG);
   }
   CHECK(poll_all(app).empty());

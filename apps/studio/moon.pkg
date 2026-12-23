@@ -31,6 +31,11 @@ supported_targets = "-all+native"
 
 pkgtype(kind: "executable")
 
+// The live tests each start a language server, which has 10 s to answer. Ten at once are too
+// many for a small CI machine.
+
+max_concurrent_tests = 3
+
 options(
   link: {
     "native": {

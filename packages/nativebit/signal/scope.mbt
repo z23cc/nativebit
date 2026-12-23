@@ -135,6 +135,7 @@ pub fn Scope::dispose(self : Scope) -> Unit {
     }
   }
   self.parent = None
+  self.shown = None
   // Computations die before the cleanups run: a queued effect must be off the
   // graph's pending list before a cleanup frees the `Scene` node it writes to.
   for node in self.nodes {

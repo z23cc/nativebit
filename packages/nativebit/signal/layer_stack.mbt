@@ -103,7 +103,7 @@ priv struct LayerRow {
   /// The anchor key of a tooltip row, `0` for any other layer.
   tip_anchor : UInt64
   mut want : Bool
-  /// The page that declares it is covered (`Scope::show_while`).
+  /// Wanted, but the page that declares it is covered (`Scope::show_while`).
   mut covered : Bool
   mut offset : (Float, Float)
   mut inst : LayerInst?
@@ -420,8 +420,10 @@ fn LayerCtl::add_row(
   decl.on_cleanup(() => self.retire(row))
   decl.effect(() => {
     let open = when()
-    row.covered = !owner.is_shown()
-    let w = open && !row.covered
+    let shown = owner.is_shown()
+    // One the app closes as its page is covered leaves the usual way.
+    row.covered = open && !shown
+    let w = open && shown
     let o = match offset {
       Some(f) => f()
       None => (0.0, 0.0)

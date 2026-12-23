@@ -370,10 +370,20 @@ fn Ui::nav_pages(
     let on = scene.focused_id()
     !scene.is_valid(on) || self.driver.is_hidden(on)
   }
-  // Whether focus has been in the stack. When it then went into a menu of a page and the menu with
-  // the page, nothing has it, and it is still the stack's to place.
-  let mut visited = false
-  sc.effect(() => if within() { visited = true })
+  // Whether focus was last somewhere else in the window. In a menu or sheet it is in neither place:
+  // when that goes with the page that opened it, focus is still the stack's to put somewhere.
+  let mut elsewhere = false
+  let in_window = match self.driver.root() {
+    Some(main) => self.driver.watch_focus(main)
+    None => within
+  }
+  sc.effect(() => {
+    if within() {
+      elsewhere = false
+    } else if in_window() {
+      elsewhere = true
+    }
+  })
   let settle_bar = self.driver.timer(sc, () => {
     if lost() && holders.get(top.peek()) is Some((sheet, _)) {
       self.focus_soon(sheet)
@@ -392,10 +402,12 @@ fn Ui::nav_pages(
       settle_bar.start(0)
     }
   })
+  let mut last = top.peek()
   sc.effect(() => {
-    top.get() |> ignore
+    let turned = top.get() != last
+    last = top.get()
     first_w.get() |> ignore
-    if visited {
+    if (turned && !elsewhere) || sc.graph().untrack(within) {
       settle.start(0)
     }
   })

@@ -312,3 +312,77 @@ async test "Reference selection refuses an origin edited externally with results
     saved=true,
   )
 }
+
+///|
+async fn find_live_project_answer(replay : LifecycleReplay) -> Unit {
+  replay.key(17U, modifiers=@engine.mod_meta, chars="t")
+  assert_true(replay.node("Project symbols").role is ModalDialog)
+  assert_true(replay.node("Search symbols").focused)
+  let query = "project_answer"
+  replay.key(@engine.key_code_synthetic_ime, chars=query, interps=[
+    InsertText(-1, 0, query),
+  ])
+  let label = "pub fn project_answer · lib.mbt:1"
+  wait_live_navigation(replay, label, () => {
+    replay.nodes().any(n => n.label == label && n.role is ListOption(_, true))
+  })
+}
+
+///|
+async test "Studio Cmd+T jumps to the symbol name and Back restores the draft caret" {
+  with_live_navigation((replay, caret) => {
+    let s = replay.studio
+    find_live_project_answer(replay)
+    replay.key(@engine.vk_return, chars="\r", interps=[
+      Selector(@engine.sel_insert_newline),
+    ])
+    assert_eq(s.path, "lib.mbt")
+    assert_eq(
+      s.documents[s.path].buffer.buffer().selected_text(),
+      "project_answer",
+    )
+    assert_true(replay.node("Code editor").focused)
+    replay.key(27U, modifiers=@engine.mod_ctrl, chars="-")
+    assert_eq(s.path, "sample.mbt")
+    assert_eq(s.documents[s.path].buffer.selection_range(), (caret, caret))
+    assert_true(replay.node("Code editor").focused)
+  })
+}
+
+///|
+async test "Escape from project symbols restores editor focus without navigating" {
+  with_live_navigation((replay, caret) => {
+    let s = replay.studio
+    let editor = replay.node("Code editor")
+    find_live_project_answer(replay)
+    replay.key(@engine.vk_escape, interps=[
+      Selector(@engine.sel_cancel_operation),
+    ])
+    replay.assert_editor_focus(editor)
+    assert_eq(s.path, "sample.mbt")
+    assert_eq(s.documents[s.path].buffer.selection_range(), (caret, caret))
+    assert_true(s.back.is_empty() && s.forward.is_empty())
+  })
+}
+
+///|
+async test "Studio refuses a project symbol replaced after search results appeared" {
+  with_live_navigation((replay, caret) => {
+    let s = replay.studio
+    find_live_project_answer(replay)
+    let path = s.root + "/lib.mbt"
+    let old = @fs.read_text(path)
+    @fs.write_text(path, "pub fn another_symbol() -> Int { 43 }\n")
+    replay.key(@engine.vk_return, chars="\r", interps=[
+      Selector(@engine.sel_insert_newline),
+    ])
+    assert_true(
+      replay.nodes().any(n => n.label == "Symbol changed · search again"),
+    )
+    assert_eq(s.path, "sample.mbt")
+    assert_eq(s.documents[s.path].buffer.selection_range(), (caret, caret))
+    assert_true(s.documents.get("lib.mbt") is None)
+    assert_true(s.back.is_empty() && s.forward.is_empty())
+    @fs.write_text(path, old)
+  })
+}

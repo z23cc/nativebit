@@ -34,7 +34,7 @@ pub struct GridFeatures {
   range : @signal.Signal[GridRange?]
   priv value : (Int32, UInt64) -> String
   priv commit : ((UInt64, UInt64, String, (String?) -> Unit) -> Unit)?
-  priv group : (Int32) -> (String, Bool)?
+  priv group : ((Int32) -> (String, Bool)?)?
   priv toggle : (Int32) -> Unit
   priv footer : ((UInt64) -> String)?
   priv enabled : () -> Bool
@@ -46,7 +46,7 @@ pub fn GridFeatures::new(
   columns : Array[DataGridColumn],
   value : (Int32, UInt64) -> String,
   commit? : (UInt64, UInt64, String, (String?) -> Unit) -> Unit,
-  group~ : (Int32) -> (String, Bool)? = _ => None,
+  group? : (Int32) -> (String, Bool)?,
   toggle~ : (Int32) -> Unit = _ => (),
   footer? : (UInt64) -> String,
   enabled~ : () -> Bool = always,
@@ -196,6 +196,7 @@ fn GridView::new(
     .fold(init=(0.0 : Float), (a, b) => a + b)
     .max(layout.width.get())
   })
+  let count = sc.memo(total)
   let body = Ref(None)
   sc.on_cleanup(() => body.val = None)
   {
@@ -208,7 +209,7 @@ fn GridView::new(
     edit: sc.signal(None),
     body,
     row_key,
-    total,
+    total: () => count.get(),
   }
 }
 
@@ -270,7 +271,7 @@ fn GridView::start(self : GridView, ui : Ui, row : Int32, col : Int32) -> Unit {
   guard (self.features.enabled)() && row >= 0 && row < (self.total)() else {
     return
   }
-  if (self.features.group)(row) is Some(_) {
+  if self.features.group is Some(group) && group(row) is Some(_) {
     (self.features.toggle)(row)
     return
   }

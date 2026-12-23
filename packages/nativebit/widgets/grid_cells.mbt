@@ -101,6 +101,14 @@ fn GridView::band(
         }
       }
       cell.bind_paint(() => {
+        // Unpinned cells share the row background. Only pinned cells
+        // need an opaque surface over scrolling siblings.
+        if band is Record(_, _, _) && !selected() {
+          let i = index()
+          if i < 0 || order()[i].pin == Free {
+            return None
+          }
+        }
         let p = ui.palette.get()
         Some({
           ..@engine.PaintStyle::default(),
@@ -206,52 +214,64 @@ fn GridView::band(
           ui.text(cs, cell, () => get(id), size=12.0, color=p => p.text_primary)
           |> ignore
         Record(n, state, render) => {
-          let editing = () => {
-            n < (self.total)() &&
-            self.edit.get() == Some(((self.row_key)(n), id))
-          }
-          let grouped = () => n < (self.total)() && (f.group)(n) is Some(_)
-          let build = (s : @signal.Scope) => {
-            let box = ui.new_box(s, 0UL)
-            box.bind_layout(() => {
-              ..@engine.LayoutStyle::default()
-              .with_w(Pct(100.0))
-              .with_h(Pct(100.0)),
-              direction: Row,
-              align_items: Center,
+          if f.commit is None && f.group is None {
+            render(cs, cell, n, source, { ..state, selected, })
+          } else {
+            let editing = () => {
+              self.edit.get() is Some((key, editing_id)) &&
+              editing_id == id &&
+              n < (self.total)() &&
+              (self.row_key)(n) == key
+            }
+            let grouped = () => {
+              f.group is Some(group) &&
+              n < (self.total)() &&
+              group(n) is Some(_)
+            }
+            let build = (s : @signal.Scope) => {
+              let box = ui.new_box(s, 0UL)
+              box.bind_layout(() => {
+                ..@engine.LayoutStyle::default()
+                .with_w(Pct(100.0))
+                .with_h(Pct(100.0)),
+                direction: Row,
+                align_items: Center,
+              })
+              box
+            }
+            @signal.show_in(cs, cell, () => !editing() && !grouped(), s => {
+              let box = build(s)
+              render(s, box, n, source, { ..state, selected, })
+              box
             })
-            box
+            @signal.show_in(cs, cell, () => grouped() && index() == 0, s => {
+              let box = build(s)
+              ui.button(
+                s,
+                box,
+                ui.next_key(),
+                () => {
+                  if f.group is Some(group) &&
+                    n < (self.total)() &&
+                    group(n) is Some((name, open)) {
+                    (if open { "− " } else { "+ " }) + name
+                  } else {
+                    ""
+                  }
+                },
+                () => (f.toggle)(n),
+                enabled=f.enabled,
+                variant=Ghost,
+              )
+              |> ignore
+              box
+            })
+            @signal.show_in(cs, cell, editing, s => {
+              let box = build(s)
+              self.editor(ui, s, box, n, id)
+              box
+            })
           }
-          @signal.show_in(cs, cell, () => !editing() && !grouped(), s => {
-            let box = build(s)
-            render(s, box, n, source, { ..state, selected, })
-            box
-          })
-          @signal.show_in(cs, cell, () => grouped() && index() == 0, s => {
-            let box = build(s)
-            ui.button(
-              s,
-              box,
-              ui.next_key(),
-              () => {
-                if n < (self.total)() && (f.group)(n) is Some((name, open)) {
-                  (if open { "− " } else { "+ " }) + name
-                } else {
-                  ""
-                }
-              },
-              () => (f.toggle)(n),
-              enabled=f.enabled,
-              variant=Ghost,
-            )
-            |> ignore
-            box
-          })
-          @signal.show_in(cs, cell, editing, s => {
-            let box = build(s)
-            self.editor(ui, s, box, n, id)
-            box
-          })
           ui.driver.on_action(cell, () => {
             if (f.enabled)() && self.body.val is Some(body) {
               ui.driver.focus_id(body.id()) |> ignore

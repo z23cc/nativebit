@@ -1906,8 +1906,7 @@ async function testWebHostDisposeAndRestart() {
     const old = await start();
     assert.equal(view.__testHost, old);
     assert.equal(canvas.listenerCount("contextlost"), 1);
-    // The renderer drops what it kept, the host asks for the frame that draws it again.
-    assert.equal(canvas.listenerCount("contextrestored"), 2);
+    assert.equal(canvas.listenerCount("contextrestored"), 1);
     assert.equal(old.pendingFrame, true);
     assert(canvas.editContext instanceof TestEditContext);
     assert.deepEqual([canvas.tabIndex, canvas.style.touchAction, canvas.style.cursor], [0, "none", "text"]);

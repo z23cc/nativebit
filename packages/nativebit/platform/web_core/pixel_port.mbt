@@ -98,7 +98,12 @@ fn good_surface_size(w : Int32, h : Int32) -> Bool {
 ///|
 pub impl @engine.PixelPort for WebPixelPort with fn create(_, w, h) {
   guard good_surface_size(w, h) else { return None }
-  Some({ id: host_surface_create(w, h), gen: host_surface_device(), })
+  let id = host_surface_create(w, h)
+  if id == 0U {
+    None
+  } else {
+    Some({ id, gen: host_surface_device(), })
+  }
 }
 
 ///|

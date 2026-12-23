@@ -93,7 +93,8 @@ export async function startApp(canvas, mirror, wasmURL, {
     return result;
   };
   const fonts = canvas.ownerDocument.fonts;
-  const shaper = createShaper(), renderer = createRenderer(canvas, shaper);
+  const shaper = createShaper();
+  const renderer = createRenderer(canvas, shaper, () => wasm && wake());
   let input;
 
   function size() {
@@ -191,7 +192,6 @@ export async function startApp(canvas, mirror, wasmURL, {
       observer?.disconnect();
       scaleQuery?.removeEventListener("change", onScale);
       fonts.removeEventListener("loading", onFontsLoading);
-      canvas.removeEventListener("contextrestored", wake);
       // A synchronous focus listener can unmount while Wasm is still publishing the frame.
       if (!stepping) release();
     },
@@ -263,7 +263,6 @@ export async function startApp(canvas, mirror, wasmURL, {
     observer.observe(canvas);
     watchScale();
     fonts.addEventListener("loading", onFontsLoading);
-    canvas.addEventListener("contextrestored", wake);
     Object.freeze(handle);
     if (debugGlobal) Object.defineProperty(view, debugGlobal, { value: handle, configurable: true });
     if (wasm.nb_wb_needs_frame()) wake();

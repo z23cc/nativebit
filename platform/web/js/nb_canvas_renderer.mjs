@@ -301,7 +301,8 @@ export function inspectFrames(canvas) {
   return state;
 }
 
-export function createRenderer(canvas, shaper) {
+// `wake` asks for a frame after a canvas came back from a lost context.
+export function createRenderer(canvas, shaper, wake = () => {}) {
   const output = canvas.getContext("2d");
   const owner = {};
   let previousPaint = null;
@@ -352,8 +353,17 @@ export function createRenderer(canvas, shaper) {
   }
 
   function surface_create(w, h) {
+    const source = makeCanvas(w, h);
+    if (!source.getContext("2d")) return 0;
     const id = nextSurfaceId++;
-    surfaces.set(id, { gen: surfaceDevice, canvas: makeCanvas(w, h), rev: 1, owned: true });
+    const surface = { gen: surfaceDevice, canvas: source, rev: 1, owned: true };
+    surfaces.set(id, surface);
+    // It comes back empty: the app has to make it again.
+    source.addEventListener?.("contextrestored", () => {
+      if (surfaces.get(id) !== surface) return;
+      surfaces.delete(id);
+      wake();
+    });
     return id;
   }
 
@@ -386,6 +396,7 @@ export function createRenderer(canvas, shaper) {
     invalidateCanvas();
     surfaceDevice++;
     for (const [id, { owned }] of surfaces) if (owned) surfaces.delete(id);
+    wake();
   }
 
   function register_r8_icon(w, h, packed, length, epoch) {

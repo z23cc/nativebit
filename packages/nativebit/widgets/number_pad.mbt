@@ -126,7 +126,8 @@ fn drop_last_char(text : String) -> String {
 ///|
 /// The keys of a telephone or a till: digits, a separator where the number has decimals, and delete.
 /// The caller owns `value` and shows it, in whatever form; `on_change` gets the next text and is not
-/// called when a key changes nothing.
+/// called when a key changes nothing. Its keys stay enabled then, also at `max_length` and with the
+/// text empty, so that focus and what AX reads do not come and go with the text.
 ///
 /// Holding the delete key clears the text. The pad is one Tab stop and the arrows move between its
 /// keys; Space presses the one with focus. While focus is in the pad the keyboard types into it too:

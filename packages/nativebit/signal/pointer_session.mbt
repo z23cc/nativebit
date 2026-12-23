@@ -332,3 +332,22 @@ fn SceneDriver::apply_pointer_inner(
 pub fn SceneDriver::input_record(self : SceneDriver) -> UInt64? {
   self.input_record
 }
+
+///|
+/// The visible target followed by its ancestors, closest first.
+pub fn SceneDriver::drop_path(
+  self : SceneDriver,
+  x : Float,
+  y : Float,
+) -> Array[@engine.StableId] {
+  let top = self.hit_accepted(x, y, false)
+  let path = []
+  if top.is_present() && self.layer_ok(top) {
+    self.scene.ax_live_is_hidden(top, p => {
+      path.push(engine_unpack(p))
+      false
+    })
+    |> ignore
+  }
+  path
+}

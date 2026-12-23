@@ -7,21 +7,42 @@ fn p33_slot(f : Fx, key : UInt64) -> @signal.NodeHandle {
 }
 
 ///|
-fn p33_drag_to(f : Fx, from : UInt64, to : UInt64) -> Unit {
-  let start = f.key_rect(from)
-  let target = f.key_rect(to)
-  f.driver.push_pointer(start.x + start.w / 2.0, start.y + start.h / 2.0, Down)
-  f.driver.push_pointer(
-    target.x + target.w / 2.0,
-    target.y + target.h / 2.0,
-    Move,
-  )
+/// Publish any focus or geometry changes before dispatching the next pointer event.
+fn Fx::p33_pointer(
+  self : Fx,
+  x : Float,
+  y : Float,
+  phase : @engine.PointerPhase,
+  seq_id~ : UInt32 = 0U,
+) -> Unit raise {
+  self.driver.push_pointer(x, y, phase, seq_id~)
+  self.frame()
 }
 
 ///|
-fn p33_release(f : Fx, to : UInt64) -> Unit {
+fn Fx::p33_click(self : Fx, x : Float, y : Float) -> Unit raise {
+  self.p33_pointer(x, y, Down)
+  self.p33_pointer(x, y, Up)
+}
+
+///|
+fn Fx::p33_click_key(self : Fx, key : UInt64) -> Unit raise {
+  let r = self.key_rect(key)
+  self.p33_click(r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+///|
+fn p33_drag_to(f : Fx, from : UInt64, to : UInt64) -> Unit raise {
+  let start = f.key_rect(from)
+  let target = f.key_rect(to)
+  f.p33_pointer(start.x + start.w / 2.0, start.y + start.h / 2.0, Down)
+  f.p33_pointer(target.x + target.w / 2.0, target.y + target.h / 2.0, Move)
+}
+
+///|
+fn p33_release(f : Fx, to : UInt64) -> Unit raise {
   let r = f.key_rect(to)
-  f.driver.push_pointer(r.x + r.w / 2.0, r.y + r.h / 2.0, Up)
+  f.p33_pointer(r.x + r.w / 2.0, r.y + r.h / 2.0, Up)
 }
 
 ///|
@@ -70,10 +91,9 @@ test "P33 keyboard scroll and thumb drag agree on position, edges and AX value" 
   let x = rect.x + rect.w / 2.0
   let y = start.y + start.h / 2.0
   let half = (rect.h - start.h) / 2.0
-  f.driver.push_pointer(x, y, Down)
-  f.driver.push_pointer(x, y + half, Move)
-  f.driver.push_pointer(x, y + half, Up)
-  f.frame()
+  f.p33_pointer(x, y, Down)
+  f.p33_pointer(x, y + half, Move)
+  f.p33_pointer(x, y + half, Up)
   assert_eq(s.offset().1, 150.0)
   assert_eq(f.scene().abs_rect(thumb).unwrap().y, start.y + half)
   assert_true(f.ax().any(r => r.label == "Vertical scroll" && r.value == "50%"))
@@ -90,7 +110,7 @@ test "P33 sortable Escape cancels and Space drops once at the keyboard destinati
     f.ui.sortable(
       p33_slot(f, 10UL + i.to_uint64()),
       group,
-      { list: 1UL, index: i, },
+      () => { list: 1UL, index: i, },
       () => i.to_string(),
       columns=2,
     )
@@ -117,7 +137,7 @@ test "P33 sortable pointer drops across lists and cancellation discards the pend
     moves.push((a.list, b.list))
   })
   for key in [11UL, 12UL] {
-    f.ui.sortable(p33_slot(f, key), group, { list: key, index: 0, }, () => {
+    f.ui.sortable(p33_slot(f, key), group, () => { list: key, index: 0, }, () => {
       key.to_string()
     })
   }
@@ -125,11 +145,9 @@ test "P33 sortable pointer drops across lists and cancellation discards the pend
   p33_drag_to(f, 11UL, 12UL)
   f.step_key(@engine.vk_escape)
   p33_release(f, 12UL)
-  f.frame()
   assert_eq(moves.length(), 0)
   p33_drag_to(f, 11UL, 12UL)
   p33_release(f, 12UL)
-  f.frame()
   assert_eq(moves, [(11UL, 12UL)])
 }
 

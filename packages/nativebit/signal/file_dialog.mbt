@@ -161,6 +161,7 @@ pub fn SceneDriver::close_window(self : SceneDriver, serial : UInt64) -> Bool {
   let s = self.files
   guard s.live && s.bound && s.serial == serial else { return false }
   s.live = false
+  self.end_pointer(Cancel) |> ignore
   if s.dialogs is Some(st) {
     for req in st.requests.copy() {
       req.scope.dispose()

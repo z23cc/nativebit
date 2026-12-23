@@ -49,7 +49,7 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         ui.sortable(
           slot,
           group,
-          { list: 1UL, index: i, },
+          () => { list: 1UL, index: i, },
           name,
           scroll=area.scroll,
         )

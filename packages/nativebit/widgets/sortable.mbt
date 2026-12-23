@@ -1,6 +1,6 @@
 ///|
 priv struct DropZone[T] {
-  bounds : () -> @nb.Rect?
+  node : @signal.NodeHandle
   accept : (T) -> Bool
   over : @signal.Signal[Bool]
   drop : (T) -> Unit
@@ -25,13 +25,10 @@ pub fn[T] Ui::drop_target(
   drop : (T) -> Unit,
 ) -> () -> Bool {
   let over = node.scope().signal(false)
-  let zone : DropZone[T] = {
-    bounds: self.driver.track_drag_bounds(node),
-    accept,
-    over,
-    drop,
+  let zone : DropZone[T] = { node, accept, over, drop, }
+  if physical_equal(self.scene(), node.scene()) {
+    group.zones.push(zone)
   }
-  group.zones.push(zone)
   node
   .scope()
   .on_cleanup(() => {
@@ -46,25 +43,29 @@ pub fn[T] Ui::drop_target(
 fn[T] DragGroup::target(
   self : DragGroup[T],
   value : T?,
-  x : Float,
-  y : Float,
+  path : Array[@engine.StableId],
 ) -> DropZone[T]? {
-  let mut hit = None
-  for zone in self.zones {
-    let inside = hit is None &&
-      value is Some(v) &&
-      (zone.bounds)() is Some(r) &&
-      x >= r.x &&
-      x < r.x + r.w &&
-      y >= r.y &&
-      y < r.y + r.h &&
-      (zone.accept)(v)
-    zone.over.set_if_changed(inside) |> ignore
-    if inside {
-      hit = Some(zone)
+  let mut hit : DropZone[T]? = None
+  if value is Some(v) {
+    for id in path {
+      if self.zones.search_by(z => z.node.id() == id && (z.accept)(v))
+        is Some(i) {
+        hit = Some(self.zones[i])
+        break
+      }
     }
   }
+  for z in self.zones {
+    z.over.set_if_changed(hit is Some(h) && physical_equal(h, z)) |> ignore
+  }
   hit
+}
+
+///|
+fn drag_started(e : @signal.DragEvent) -> Bool {
+  let dx = e.x - e.start_x
+  let dy = e.y - e.start_y
+  dx * dx + dy * dy >= 16.0
 }
 
 ///|
@@ -76,23 +77,32 @@ pub fn[T] Ui::draggable(
   enabled~ : () -> Bool = always,
 ) -> Bool {
   let value : Ref[T?] = Ref(None)
+  let clear = () => {
+    if value.val is Some(_) {
+      value.val = None
+      group.target(None, []) |> ignore
+    }
+  }
+  node.scope().on_cleanup(clear)
   node
   .scope()
-  .on_cleanup(() => {
-    if value.val is Some(_) {
-      group.target(None, 0.0, 0.0) |> ignore
-    }
-  })
+  .effect(() => if !enabled() || !self.driver.window_active() { clear() })
   self.driver.on_drag(node, e => {
-    match e.phase {
-      Down => if enabled() { value.val = Some(payload()) }
-      Move => group.target(value.val, e.x, e.y) |> ignore
-      Up | Cancel => {
-        let v = value.val
-        value.val = None
-        let zone = group.target(v, e.x, e.y)
-        group.target(None, e.x, e.y) |> ignore
-        if e.phase is Up && enabled() && v is Some(item) && zone is Some(z) {
+    if e.phase is Down ||
+      e.phase is Cancel ||
+      !enabled() ||
+      !self.driver.window_active() {
+      clear()
+      return
+    }
+    if value.val is None && drag_started(e) {
+      value.val = Some(payload())
+    }
+    if value.val is Some(item) {
+      let zone = group.target(value.val, self.driver.drop_path(e.x, e.y))
+      if e.phase is Up {
+        clear()
+        if zone is Some(z) {
           (z.drop)(item)
         }
       }
@@ -109,8 +119,7 @@ pub(all) struct SortPosition {
 
 ///|
 priv struct SortSlot {
-  pos : SortPosition
-  bounds : () -> @nb.Rect?
+  pos : () -> SortPosition
   enabled : () -> Bool
   node : @signal.NodeHandle
   scroll : @signal.Scroll?
@@ -118,9 +127,10 @@ priv struct SortSlot {
 
 ///|
 struct SortGroup {
+  mut stop : () -> Unit
   slots : Array[SortSlot]
-  from : @signal.Signal[SortPosition?]
-  target : @signal.Signal[SortPosition?]
+  from : @signal.Signal[@engine.StableId?]
+  target : @signal.Signal[@engine.StableId?]
   drop : (SortPosition, SortPosition) -> Unit
 }
 
@@ -129,21 +139,75 @@ pub fn SortGroup::new(
   sc : @signal.Scope,
   drop : (SortPosition, SortPosition) -> Unit,
 ) -> SortGroup {
-  { slots: [], from: sc.signal(None), target: sc.signal(None), drop, }
+  {
+    stop: () => (),
+    slots: [],
+    from: sc.signal(None),
+    target: sc.signal(None),
+    drop,
+  }
+}
+
+///|
+fn SortGroup::find(self : SortGroup, id : @engine.StableId?) -> SortSlot? {
+  if id is Some(key) && self.slots.search_by(z => z.node.id() == key) is Some(i) {
+    Some(self.slots[i])
+  } else {
+    None
+  }
 }
 
 ///|
 fn SortGroup::finish(self : SortGroup, commit : Bool) -> Unit {
-  let start = self.from.peek()
-  let end = self.target.peek()
+  let start = self.find(self.from.peek())
+  let end = self.find(self.target.peek())
+  (self.stop)()
+  self.stop = () => ()
   self.from.set(None)
   self.target.set(None)
   if commit &&
     start is Some(a) &&
     end is Some(b) &&
-    a != b &&
-    self.slots.any(z => z.pos == b && (z.enabled)()) {
-    (self.drop)(a, b)
+    (a.enabled)() &&
+    (b.enabled)() {
+    let from = (a.pos)()
+    let to = (b.pos)()
+    if from != to {
+      (self.drop)(from, to)
+    }
+  }
+}
+
+///|
+fn SortGroup::register(self : SortGroup, slot : SortSlot) -> Unit {
+  self.slots.push(slot)
+  slot.node
+  .scope()
+  .on_cleanup(() => {
+    let id = Some(slot.node.id())
+    if self.from.peek() == id || self.target.peek() == id {
+      self.finish(false)
+    }
+    if self.slots.search_by(z => physical_equal(z, slot)) is Some(i) {
+      self.slots.remove(i) |> ignore
+    }
+  })
+}
+
+///|
+pub fn Ui::sortable_empty(
+  self : Ui,
+  node : @signal.NodeHandle,
+  group : SortGroup,
+  list : UInt64,
+) -> Unit {
+  if physical_equal(node.scene(), self.scene()) {
+    group.register({
+      node,
+      pos: () => { list, index: 0, },
+      enabled: always,
+      scroll: None,
+    })
   }
 }
 
@@ -156,7 +220,7 @@ pub fn Ui::sortable(
   self : Ui,
   slot : @signal.NodeHandle,
   group : SortGroup,
-  pos : SortPosition,
+  pos : () -> SortPosition,
   label : () -> String,
   columns~ : Int32 = 1,
   handle? : @signal.NodeHandle,
@@ -165,15 +229,10 @@ pub fn Ui::sortable(
 ) -> Unit {
   let sc = slot.scope()
   let grip = handle.unwrap_or(slot)
-  let zone : SortSlot = {
-    pos,
-    bounds: self.driver.track_drag_bounds(slot),
-    enabled,
-    node: slot,
-    scroll,
-  }
-  group.slots.push(zone)
-  let here = () => group.from.peek() == Some(pos)
+  let zone : SortSlot = { pos, enabled, node: slot, scroll, }
+  group.register(zone)
+  let key = slot.id()
+  let here = () => group.from.peek() == Some(key)
   let pointer : @signal.Signal[(Float, Float)?] = sc.signal(None)
   let tick : Ref[() -> Unit] = Ref(() => ())
   let timer = self.driver.timer(sc, () => (tick.val)())
@@ -181,29 +240,20 @@ pub fn Ui::sortable(
     timer.stop()
     pointer.set(None)
   }
-  sc.on_cleanup(() => {
-    if here() {
+  sc.on_cleanup(() => tick.val = () => ())
+  let begin = () => {
+    if group.from.peek() is Some(_) {
       group.finish(false)
     }
-    if group.slots.search_by(z => physical_equal(z, zone)) is Some(i) {
-      group.slots.remove(i) |> ignore
-    }
-    tick.val = () => ()
-  })
-  let begin = () => {
-    group.from.set(Some(pos))
-    group.target.set(Some(pos))
+    group.stop = stop
+    group.from.set(Some(key))
+    group.target.set(Some(key))
   }
   let aim = (x : Float, y : Float) => {
     group.target.set(None)
-    for z in group.slots {
-      if (z.enabled)() &&
-        (z.bounds)() is Some(r) &&
-        x >= r.x &&
-        x < r.x + r.w &&
-        y >= r.y &&
-        y < r.y + r.h {
-        group.target.set(Some(z.pos))
+    for id in self.driver.drop_path(x, y) {
+      if group.find(Some(id)) is Some(z) && (z.enabled)() {
+        group.target.set(Some(id))
         if z.scroll is Some(s) && self.scene().abs_rect(s.node.id()) is Some(v) {
           let speed = (n : Float, len : Float) => {
             if n < 18.0 {
@@ -230,8 +280,7 @@ pub fn Ui::sortable(
   self.driver.set_ax_role(grip, Some(Group)) |> ignore
   self.bind_ax_label(sc, grip, label)
   sc.effect(() => {
-    if !enabled() && here() {
-      stop()
+    if (!enabled() || !self.driver.window_active()) && here() {
       group.finish(false)
     }
   })
@@ -243,7 +292,9 @@ pub fn Ui::sortable(
   )
   self.driver.set_ax_role(status, Some(Status)) |> ignore
   sc.effect(() => {
-    let msg = if group.from.get() == Some(pos) && group.target.get() is Some(to) {
+    let msg = if group.from.get() == Some(key) &&
+      group.find(group.target.get()) is Some(dest) {
+      let to = (dest.pos)()
       label() +
       " · " +
       (to.index + 1).to_string() +
@@ -259,9 +310,9 @@ pub fn Ui::sortable(
     let p = self.palette.get()
     Some({
       ..@engine.PaintStyle::default(),
-      bg: if group.target.get() == Some(pos) {
+      bg: if group.target.get() == Some(key) {
         p.accent
-      } else if group.from.get() == Some(pos) {
+      } else if group.from.get() == Some(key) {
         p.bg_active
       } else {
         p.bg_elevated
@@ -309,31 +360,38 @@ pub fn Ui::sortable(
     |> ignore
   }
   self.driver.on_drag(grip, e => {
-    match e.phase {
-      Down => if enabled() { begin() }
-      Move =>
-        if here() {
-          pointer.set(Some((e.x, e.y)))
-          aim(e.x, e.y)
-        }
-      Up | Cancel =>
-        if here() {
-          if e.phase is Up {
-            aim(e.x, e.y)
-          }
-          stop()
-          group.finish(e.phase is Up && enabled())
-        }
+    if e.phase is Down {
+      if group.from.peek() is Some(_) {
+        group.finish(false)
+      }
+      return
+    }
+    if e.phase is Cancel || !enabled() || !self.driver.window_active() {
+      if here() {
+        group.finish(false)
+      }
+      return
+    }
+    if !here() && drag_started(e) {
+      begin()
+    }
+    if here() {
+      pointer.set(Some((e.x, e.y)))
+      aim(e.x, e.y)
+      if e.phase is Up {
+        group.finish(true)
+      }
     }
   })
   |> ignore
   let shift = (delta : Int32) => {
-    if here() && group.target.peek() is Some(cur) {
+    if here() && group.find(group.target.peek()) is Some(dest) {
+      let cur = (dest.pos)()
       for z in group.slots {
-        if z.pos.list == cur.list &&
-          z.pos.index == cur.index + delta &&
+        if (z.pos)().list == cur.list &&
+          (z.pos)().index == cur.index + delta &&
           (z.enabled)() {
-          group.target.set(Some(z.pos))
+          group.target.set(Some(z.node.id()))
           if z.scroll is Some(s) {
             s.into_view(z.node)
           }
@@ -343,11 +401,14 @@ pub fn Ui::sortable(
     }
   }
   let switch_list = (direction : Int32) => {
-    guard here() && group.target.peek() is Some(cur) else { return }
+    guard here() && group.find(group.target.peek()) is Some(dest) else {
+      return
+    }
+    let cur = (dest.pos)()
     let lists : Array[UInt64] = []
     for item in group.slots {
-      if (item.enabled)() && !lists.contains(item.pos.list) {
-        lists.push(item.pos.list)
+      if (item.enabled)() && !lists.contains((item.pos)().list) {
+        lists.push((item.pos)().list)
       }
     }
     guard lists.search(cur.list) is Some(i) && lists.length() > 1 else {
@@ -356,24 +417,24 @@ pub fn Ui::sortable(
     let list = lists[(i + direction + lists.length()) % lists.length()]
     let mut best : SortSlot? = None
     for item in group.slots {
-      if item.pos.list == list && (item.enabled)() {
+      if (item.pos)().list == list && (item.enabled)() {
         if best is Some(other) &&
-          (cur.index - other.pos.index).abs() <=
-          (cur.index - item.pos.index).abs() {
+          (cur.index - (other.pos)().index).abs() <=
+          (cur.index - (item.pos)().index).abs() {
           continue
         }
         best = Some(item)
       }
     }
     if best is Some(target) {
-      group.target.set(Some(target.pos))
+      group.target.set(Some(target.node.id()))
       if target.scroll is Some(s) {
         s.into_view(target.node)
       }
     }
   }
   let toggle = () => {
-    if enabled() {
+    if pointer.peek() is None && enabled() {
       if here() {
         group.finish(true)
       } else {
@@ -386,7 +447,7 @@ pub fn Ui::sortable(
       return []
     }
     let keys = [(@engine.chord_key(0U, @engine.vk_space), toggle)]
-    if group.from.get() == Some(pos) {
+    if group.from.get() == Some(key) {
       keys.push(
         (@engine.chord_key(0U, @engine.vk_escape), () => group.finish(false)),
       )

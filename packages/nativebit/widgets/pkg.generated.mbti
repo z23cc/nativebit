@@ -19,6 +19,8 @@ pub fn data_grid_header_key(UInt64, UInt64) -> UInt64
 
 pub fn data_grid_list_key(UInt64) -> UInt64
 
+pub fn data_grid_resize_key(UInt64, UInt64) -> UInt64
+
 pub fn data_grid_update(DataGridModel, DataGridEvent, Int32, (Int32) -> UInt64) -> (DataGridModel, DataGridOutcome)
 
 pub fn filter_commands(Array[CommandItem], String) -> Array[CommandMatch]
@@ -63,6 +65,8 @@ pub fn modal_scope(@signal.NodeHandle, autofocus? : Bool, restore? : Bool) -> Un
 
 pub fn part_key(UInt64, UInt64) -> UInt64
 
+pub fn required(String) -> (String) -> String
+
 pub fn roving(@signal.NodeHandle, UInt32) -> Bool
 
 pub fn roving_both(@signal.NodeHandle) -> Bool
@@ -88,6 +92,15 @@ pub fn tree_update(TreeModel, TreeEvent, Array[TreeItem], UInt64) -> (TreeModel,
 // Errors
 
 // Types and methods
+#derive(Compare, Eq)
+pub struct CalendarDate {
+  year : Int32
+  month : Int32
+  day : Int32
+}
+pub fn CalendarDate::iso(Self) -> String
+pub fn CalendarDate::new(Int32, Int32, Int32) -> Self?
+
 #derive(Eq, @debug.Debug)
 pub struct Choice {
   key : UInt64
@@ -243,7 +256,7 @@ pub struct DataGridLayout {
   widths : @signal.Memo[Array[Float]]
   // private fields
 }
-pub fn DataGridLayout::new(@signal.Scope, Array[DataGridColumn], () -> Float, column_width? : (UInt64) -> Float?) -> Self
+pub fn DataGridLayout::new(@signal.Scope, Array[DataGridColumn], () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], resize_limit? : (UInt64) -> Float) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct DataGridModel {
@@ -271,6 +284,22 @@ pub(all) enum DataGridSortDir {
   Ascending
   Descending
 }
+
+pub struct Form {
+  // private fields
+}
+pub fn Form::can_submit(Self) -> Bool
+pub fn Form::field(Self, @signal.TextBuffer, (String) -> String) -> FormField
+pub fn Form::new(@signal.Scope, @signal.SceneDriver) -> Self
+pub fn Form::reset_validation(Self) -> Unit
+pub fn Form::submit(Self) -> Bool
+
+pub struct FormField {
+  // private fields
+}
+pub fn FormField::bind(Self, @signal.NodeHandle) -> Bool
+pub fn FormField::error(Self) -> String
+pub fn FormField::touch(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct InspectorGeometryLayout {
@@ -565,9 +594,10 @@ pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : 
 pub fn Ui::combo_box(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, search_label? : String, empty_label? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::command_palette(Self, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], () -> Array[CommandItem], (UInt32) -> Unit, title? : String, placeholder? : String, width? : Float, visible_rows? : Int32) -> Bool
 pub fn Ui::context_menu(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, width? : Float, on_close? : () -> Unit) -> Bool
-pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, width? : () -> Float, column_width? : (UInt64) -> Float?, height? : () -> Double, selection? : @signal.Signal[UInt64?], cursor? : @signal.Signal[UInt64?], overscan? : Int32, stride? : Int32) -> DataGrid
+pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, width? : () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], height? : () -> Double, selection? : @signal.Signal[UInt64?], cursor? : @signal.Signal[UInt64?], overscan? : Int32, stride? : Int32) -> DataGrid
 pub fn Ui::data_grid_header(Self, @signal.Scope, @signal.NodeHandle, UInt64, DataGridLayout, () -> DataGridSort?, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, RowState, muted? : Bool) -> @signal.NodeHandle
+pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]

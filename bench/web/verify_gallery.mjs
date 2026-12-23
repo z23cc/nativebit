@@ -352,6 +352,16 @@ async function verifySchedule(page, shot) {
   await checkCombo("Tokyo");
   await press("Enter", "ArrowDown", "Tab");
   await checkCombo("Tokyo");
+  const date = role("combobox", "Date");
+  assert.equal(await date.textContent(), "2026-12-22");
+  await press("Space");
+  assert.equal(await date.getAttribute("aria-expanded"), "true");
+  await press("ArrowRight", "Escape");
+  assert.equal(await date.textContent(), "2026-12-22");
+  await press("Enter", "ArrowRight", "Enter");
+  assert.equal(await date.textContent(), "2026-12-23");
+  assert.equal(await date.getAttribute("aria-expanded"), "false");
+  await press("Tab");
   await press("Space");
   await role("button", "Light theme").waitFor({ state: "attached" });
   await shot("schedule-dark");
@@ -397,6 +407,7 @@ async function verifySchedule(page, shot) {
     return canvas.width === 960 * devicePixelRatio && canvas.height === 720 * devicePixelRatio;
   });
   await assertSettled(page);
+  assert.equal(await date.textContent(), "2026-12-23");
   await shot("schedule-wide");
 
   for (const caps of [1 << 11, (1 << 11) | (1 << 12)]) {
@@ -715,6 +726,18 @@ async function verify(page, engine) {
   assert.equal(await submitted.textContent(), "", "editing alone must leave the submitted value unchanged");
   await press("Enter");
   await submitted.filter({ hasText: /^Grace$/ }).waitFor({ state: "attached" });
+  await press(`${primary}+a`);
+  await page.keyboard.insertText("  ");
+  await press("Enter");
+  await assertSettled(page);
+  assert.equal(await input.getAttribute("aria-invalid"), "true");
+  await assertAriaReference(input, "aria-errormessage", mirror.getByText("Enter a name", { exact: true }));
+  assert.equal(await submitted.textContent(), "Grace");
+  await press(`${primary}+a`);
+  await page.keyboard.insertText("Grace");
+  await assertSettled(page);
+  assert.equal(await input.getAttribute("aria-invalid"), null);
+  assert.equal(await input.getAttribute("aria-errormessage"), null);
   await count(0);
 
   await press("Tab");

@@ -386,6 +386,13 @@ test "Schedule select keeps focus on its combo and tells the active option from 
   let _ = r.time_zone("Tokyo", active="Sydney")
   r.press(@engine.vk_tab) |> ignore
   let _ = r.time_zone("Tokyo")
+  assert_true(r.focus_is(role_combo, "Date"))
+  r.press(@engine.vk_space) |> ignore
+  r.press(@engine.vk_right) |> ignore
+  r.press(@engine.vk_return) |> ignore
+  assert_true(r.focus_is(role_combo, "Date"))
+  assert_eq(r.node(role_combo, "Date").value, "2026-12-23")
+  r.press(@engine.vk_tab) |> ignore
   assert_true(r.focus_is(role_button, "Dark theme"))
 
   // Repeated Expand and Collapse requests must each leave the requested state.
@@ -648,13 +655,15 @@ test "Escape, Return and an outside click in one batch leave the theme alone" {
 
 ///|
 /// Elm gallery_wbtest :493
-test "Ctrl+Tab closes the time zone list and focuses the theme button" {
+test "Ctrl+Tab closes the time zone list and moves to the date picker" {
   let r = rig()
   r.click(r.node(role_tab, "Schedule"))
   r.click(r.time_zone("London"))
   let _ = r.time_zone("London", active="London")
   r.press(@engine.vk_tab, mods=@engine.mod_ctrl) |> ignore
   let _ = r.time_zone("London")
+  assert_true(r.focus_is(role_combo, "Date"))
+  r.press(@engine.vk_tab) |> ignore
   assert_true(r.focus_is(role_button, "Dark theme"))
 }
 
@@ -670,10 +679,12 @@ test "Tab cancels a held time zone press before release" {
   r.frame()
   assert_true(flag(r.time_zone("London"), f_focused))
   r.press(@engine.vk_tab) |> ignore
-  assert_true(r.focus_is(role_button, "Dark theme"))
+  assert_true(r.focus_is(role_combo, "Date"))
   r.driver().push_pointer(x, y, Up)
   r.frame()
   let _ = r.time_zone("London")
+  assert_true(r.focus_is(role_combo, "Date"))
+  r.press(@engine.vk_tab) |> ignore
   assert_true(r.focus_is(role_button, "Dark theme"))
 }
 
@@ -715,5 +726,38 @@ test "short Schedule keeps the language and committed city visible while browsin
       node.y >= 0.0 && node.y + node.h <= 480.0,
       msg="\{node.label} at \{node.y} + \{node.h}",
     )
+  }
+}
+
+///|
+test "Schedule date and calendar days are reachable on short and wide windows" {
+  let sizes : Array[(Float, Float)] = [
+    (320.0, 480.0),
+    (390.0, 600.0),
+    (960.0, 720.0),
+  ]
+  for size in sizes {
+    let (w, h) = size
+    let r = rig(w~, h~)
+    r.click(r.node(role_tab, "Schedule"))
+    let date = r.node(role_combo, "Date")
+    assert_true(
+      date.y + date.h <= h && date.x + date.w <= w && date.h >= 24.0,
+      msg="date \{date.x},\{date.y} \{date.w}x\{date.h} on \{w}x\{h}",
+    )
+    r.click(date)
+    for day in ["2026-12-01", "2026-12-31"] {
+      let d = r.node(role_option, day)
+      assert_true(
+        d.x >= 0.0 &&
+        d.y >= 0.0 &&
+        d.x + d.w <= w &&
+        d.y + d.h <= h &&
+        d.h > 0.0,
+      )
+    }
+    r.click(r.node(role_option, "2026-12-31"))
+    assert_eq(r.node(role_combo, "Date").value, "2026-12-31")
+    assert_true(r.focus_is(role_combo, "Date"))
   }
 }

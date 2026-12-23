@@ -160,11 +160,12 @@ python3 scripts/nativebit.py run "../Gallery" --target web
 ```
 
 - Press Tab to move focus. Activate **Add one** with Space or Enter. **Reset** becomes available when the count is positive.
-- Edit **Display name** and press Enter. The disabled field shows the last submitted value.
+- Edit **Display name** and press Enter. Try submitting only spaces. The [required field](docs/headless.md#表单验证) shows an error and **Last submitted** keeps the previous valid value.
 - Open **Sort**, use the arrow keys to skip the disabled item, then press Enter or Escape. Pick a color in the virtual list and switch themes. The selection follows the color when the order changes. Use **Sort → Disable list** to try navigating past a disabled list.
 - Tab to **Basics**, then use the Left and Right arrow keys to switch sections. **History** is disabled. Home and End select the first and last available tabs.
 - In **Choices**, press Space to toggle **Email alerts**. Tab enters the **Delivery** segmented control once. Left and Right move the selection between **Daily** and **Instant**, skipping **Hourly**. Turn **Enable alerts** off and back on to see the previous choices restored.
 - In **Schedule**, open **Time zone** with Space or Enter. Press Down to move from London to Tokyo, skipping Paris. Page Up and Page Down move by one page while the list is open. The preview keeps London until you confirm with Enter or Space. Escape, Tab and clicking outside cancel the change.
+- In **Schedule**, open [**Date**](docs/headless.md#日期选择). Move by day or week with the arrow keys, or by month with Page Up and Page Down. Enter commits the date and Escape cancels.
 - In **Layers**, hover over or focus **Review changes** to see its tooltip. Press Escape to hide the tip, then open the dialog. Tab and Shift+Tab cycle between **Cancel** and **Save**. Escape returns focus to **Review changes**. Save shows a status message. Try **Show toast** twice, then **Dismiss toast**. In a wide window, open **Preview message**. Press Escape to return to the trigger or choose **Sync complete** to announce it.
 
 Use `Ui::segmented_control` for a few short choices, `Ui::radio_group` for longer labels and `Ui::select` for a fixed list. For [searchable choices](docs/headless.md#搜索和选择), `Ui::combo_box` opens a search field in a popup. To anchor custom content to a control, use [`Ui::popover`](docs/headless.md#弹层与菜单). Both popups require a layered root. The [interaction guide](docs/actions.md) shows how to share shortcut labels and handlers across a window, its menus and its command palette.
@@ -204,6 +205,8 @@ python3 scripts/nativebit.py run "../Explorer" --target web
 Pass one `--open` per file to desktop `run`. Omit both flags to use the samples. Explorer opens the batch read-only. A failed import keeps the existing table. See the [file limits and line counting rules](docs/phase6.md#62-文件合同).
 
 Press Enter in **Search files** to search across all open files. [Large searches run in slices](docs/phase6.md#63-可取消的分帧搜索). You can keep reading and copying from the current table until the full result is ready. Choose **Cancel search** or press Esc to keep the current table. Submit another query to replace a running search.
+
+Drag the right edge of **Line** or **File** to resize it. With the handle focused, use Left or Right for 8 pt steps and Home to reset. Right-click a row or press Shift+F10 on the focused list for **Copy line**, **Settings** and **Reset column widths**.
 
 Select **File**, **Line** or **Text** to sort the table. Select the same column again to reverse the order. [Large sorts run across frames](docs/phase6.md#64-排序和导入也可取消). You can select and copy rows while sorting. **Cancel sort** or Esc keeps the previous order. When the sort finishes, Explorer scrolls to the row you last selected.
 

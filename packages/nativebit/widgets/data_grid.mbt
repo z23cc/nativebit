@@ -234,7 +234,9 @@ pub fn Ui::data_grid_text(
 
 ///|
 /// Column identity is fixed. Width, per-column overrides and viewport height can
-/// follow reactive reads. Cursor and selection hold stable keys, including while
+/// follow reactive reads. Pass `column_sizes` to resize initially fixed columns.
+/// Release writes overrides by column id, Escape cancels and Home removes one override.
+/// Cursor and selection hold stable keys, including while
 /// filtered out. A direct body cursor move in the same batch takes precedence.
 /// `render_cell(scope, cell, row, column, state)` fills one cell box whose width, height and
 /// clipping the grid has set. `index_of` is the inverse of `row_key` (`None` when the key is no
@@ -258,6 +260,7 @@ pub fn Ui::data_grid(
   width_pt~ : Float = 480.0,
   width? : () -> Float,
   column_width? : (UInt64) -> Float?,
+  column_sizes? : @signal.Signal[Map[UInt64, Float]],
   height? : () -> Double,
   selection? : @signal.Signal[UInt64?],
   cursor? : @signal.Signal[UInt64?],
@@ -272,6 +275,7 @@ pub fn Ui::data_grid(
       None => () => width_pt
     },
     column_width?,
+    column_sizes?,
   )
   let active_key = match cursor {
     Some(sig) => sig
@@ -469,6 +473,7 @@ pub fn Ui::data_grid(
 /// One geometry calculation shared by the header and the visible rows.
 pub struct DataGridLayout {
   priv columns : Array[DataGridColumn]
+  priv resize : GridResize?
   content_width : @signal.Memo[Float]
   width : @signal.Memo[Float]
   widths : @signal.Memo[Array[Float]]
@@ -480,7 +485,14 @@ pub fn DataGridLayout::new(
   columns : Array[DataGridColumn],
   width : () -> Float,
   column_width? : (UInt64) -> Float?,
+  column_sizes? : @signal.Signal[Map[UInt64, Float]],
+  resize_limit~ : (UInt64) -> Float = _ => 4096.0,
 ) -> DataGridLayout {
+  let resize : GridResize? = column_sizes.map(sizes => {
+    sizes,
+    preview: sc.signal(None),
+    limit: resize_limit,
+  })
   let columns = columns.copy()
   let available = sc.memo(() => {
     let w = width()
@@ -501,7 +513,18 @@ pub fn DataGridLayout::new(
           }
         })
     }
-    data_grid_column_widths(resolved, available.get())
+    let sized = match resize {
+      None => resolved
+      Some(r) =>
+        Array::makei(columns.length(), i => {
+          if columns[i].width_pt > 0.0 {
+            r.resolve(resolved[i])
+          } else {
+            resolved[i]
+          }
+        })
+    }
+    data_grid_column_widths(sized, available.get())
   })
   let content_width = sc.memo(() => {
     let mut used : Float = 0.0
@@ -510,7 +533,7 @@ pub fn DataGridLayout::new(
     }
     used.max(available.get())
   })
-  { columns, width: available, widths, content_width, }
+  { columns, resize, width: available, widths, content_width, }
 }
 
 ///|
@@ -540,21 +563,47 @@ pub fn Ui::data_grid_header(
     })
   })
   for i, col in layout.columns {
-    let cell = self.add_box(sc, header, data_grid_header_key(key, col.id))
-    cell.bind_layout(() => {
-      let m = self.metrics.get()
-      {
-        ..@engine.LayoutStyle::default()
-        .with_w(Pt(layout.widths.get()[i]))
-        .with_h(Pt(Float::from_double(m.row_h_pt))),
-        direction: Row,
-        align_items: Center,
-        flex_shrink: 0.0,
-        overflow: Clip,
-        pad_l: m.padding_pt,
-        pad_r: m.padding_pt,
-      }
+    let slot = self.add_box(sc, header, data_grid_header_key(key, col.id))
+    let resize = if col.width_pt > 0.0 { layout.resize } else { None }
+    slot.bind_layout(() => {
+      ..@engine.LayoutStyle::default()
+      .with_w(Pt(layout.widths.get()[i]))
+      .with_h(Pt(Float::from_double(self.metrics.get().row_h_pt))),
+      direction: Row,
+      flex_shrink: 0.0,
+      overflow: Clip,
+      align_items: Center,
+      pad_l: if resize is None {
+        self.metrics.get().padding_pt
+      } else {
+        0.0
+      },
+      pad_r: if resize is None {
+        self.metrics.get().padding_pt
+      } else {
+        0.0
+      },
     })
+    let cell = if resize is Some(_) {
+      self.add_box(sc, slot, 0UL)
+    } else {
+      slot
+    }
+    if resize is Some(_) {
+      cell.bind_layout(() => {
+        let m = self.metrics.get()
+        {
+          ..@engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pct(100.0)),
+          flex_grow: 1.0,
+          direction: Row,
+          align_items: Center,
+          flex_shrink: 0.0,
+          overflow: Clip,
+          pad_l: m.padding_pt,
+          pad_r: 0.0,
+        }
+      })
+    }
     let dir = () => {
       match sort() {
         Some(s) if s.column == col.id => Some(s.dir)
@@ -593,6 +642,17 @@ pub fn Ui::data_grid_header(
           None => col.title
         }
       })
+    }
+    if resize is Some(r) {
+      self.grid_resize_handle(
+        sc,
+        slot,
+        key,
+        col,
+        r,
+        () => layout.widths.get()[i],
+        enabled,
+      )
     }
   }
   header

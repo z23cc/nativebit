@@ -291,6 +291,7 @@ priv struct State {
   dark : @signal.Signal[Bool]
   section : @signal.Signal[UInt64]
   mode : @signal.Signal[Mode]
+  date : @signal.Signal[@widgets.CalendarDate]
   zone : @signal.Signal[UInt64]
   picker : @signal.Signal[@widgets.SelectModel]
   alerts : @signal.Signal[Bool]
@@ -692,17 +693,20 @@ fn fields_card(
     node
   }
   let fill = (l : @engine.LayoutStyle) => l.with_w(Pct(100.0))
-  s.ui.text_input(
+  let form = @widgets.Form::new(sc, s.ui.driver)
+  let name = form.field(s.input, @widgets.required("Enter a name"))
+  let input = s.ui.text_input(
     sc,
     cell(0x46495431UL),
     key_name,
     s.input,
     label="Display name",
     input_h=36.0,
-    on_submit=text => s.last.set_text(text) |> ignore,
+    error=() => name.error(),
+    on_submit=text => if form.submit() { s.last.set_text(text) |> ignore },
     layout=fill,
   )
-  |> ignore
+  name.bind(input) |> ignore
   s.ui.text_input(
     sc,
     cell(0x46495432UL),
@@ -714,7 +718,7 @@ fn fields_card(
     layout=fill,
   )
   |> ignore
-  when(s, sc, c, () => !s.mode.get().short, (bsc, w) => {
+  when(s, sc, c, () => !s.mode.get().short && name.error().is_empty(), (bsc, w) => {
     label(s, bsc, w, () => "Press Enter to submit the name.", 13.0, muted_text)
     |> ignore
   })
@@ -1134,7 +1138,9 @@ fn schedule_panels(
   )
   |> ignore
   s.ui.divider(sc, preview) |> ignore
-  label(s, sc, preview, () => "Every weekday · English", 14.0, muted_text)
+  s.ui.date_picker(sc, preview, 42UL, "Date", () => s.date.get(), d => {
+    s.date.set(d)
+  })
   |> ignore
 }
 
@@ -1626,6 +1632,7 @@ fn Gallery::build(
     dark: owner.signal(false),
     section: owner.signal(basics),
     mode,
+    date: owner.signal(@widgets.CalendarDate::new(2026, 12, 22).unwrap()),
     zone: owner.signal(31UL),
     picker: owner.signal(@widgets.SelectModel::closed()),
     alerts: owner.signal(true),

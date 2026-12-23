@@ -361,6 +361,7 @@ fn menu_items(_id : UInt64) -> Array[@widgets.MenuItem] {
   [
     @widgets.menu_action(401UL, "Copy line", 1U),
     @widgets.menu_action(402UL, "Settings", 2U),
+    @widgets.menu_action(403UL, "Reset column widths", 3U),
   ]
 }
 

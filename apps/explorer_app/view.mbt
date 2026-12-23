@@ -87,6 +87,7 @@ priv struct View {
   app : Explorer
   st : Store
   ui : @widgets.Ui
+  column_sizes : @signal.Signal[Map[UInt64, Float]]
   frame : @signal.Memo[Frame]
   rows : @signal.Memo[Same[Array[Int32]]]
   docs : @signal.Memo[Same[Array[Document]]]
@@ -175,6 +176,7 @@ fn build_page(app : Explorer, st : Store, root : @signal.NodeHandle) -> Unit {
     app,
     st,
     ui: st.ui,
+    column_sizes: sc.signal({}),
     frame,
     rows: sc.memo(() => Same(st.state.get().rows)),
     docs: sc.memo(() => Same(st.state.get().docs)),
@@ -786,6 +788,17 @@ fn View::table(
     sc,
     columns,
     () => self.frame.get().right,
+    column_sizes=self.column_sizes,
+    resize_limit=id => {
+      let w = self.frame.get().right
+      if !matches {
+        w - 90.0
+      } else if id == 1UL {
+        w * 0.36
+      } else {
+        w * 0.4
+      }
+    },
     column_width=id => {
       if id == 2UL && self.frame.get().right < 440.0 {
         Some(96.0)
@@ -870,6 +883,15 @@ fn View::table(
     list.node(),
     () => {
       [
+        (
+          @engine.chord_key(@engine.mod_shift, @engine.vk_f10),
+          () => {
+            let i = d.list_cursor(list)
+            if list.row_id(i) is Some(id) && d.scene().abs_rect(id) is Some(r) {
+              self.send(Context(i, r.x + 12.0, r.y + r.h))
+            }
+          },
+        ),
         (@engine.chord_key(0U, @engine.vk_page_down), () => page_by(1)),
         (@engine.chord_key(0U, @engine.vk_page_up), () => page_by(-1)),
         (@engine.chord_key(0U, @engine.vk_home), () => self.send(Edge(false))),
@@ -1001,7 +1023,13 @@ fn View::context_menu(
         msc,
         self.st.menu,
         menu_items,
-        id => self.send(MenuPick(id)),
+        id => {
+          if id == 3U {
+            self.column_sizes.set({})
+          } else {
+            self.send(MenuPick(id))
+          }
+        },
         placement=ViewportOffset(x, y),
       )
     },

@@ -215,6 +215,54 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
   await detached(button("Next file"));
   await shot("initial");
 
+  const lineHandle = group("Resize Line, 74 pt");
+  const textX = async () => (await button("Text").boundingBox()).x;
+  const initialTextX = await textX();
+  // A sort would rename a header or, while it runs, offer Cancel sort.
+  const checkUnsorted = async () => {
+    await settled();
+    await attached(button("Line"));
+    await attached(button("Text"));
+    await detached(button("Cancel sort"));
+    await attached(firstSampleRow);
+  };
+  const lineEdge = await canvasPoint(page, lineHandle);
+  await page.mouse.move(lineEdge.x, lineEdge.y);
+  await page.mouse.down();
+  await page.mouse.move(lineEdge.x + 40, lineEdge.y, { steps: 4 });
+  await page.mouse.up();
+  await attached(group("Resize Line, 114 pt"));
+  await checkUnsorted();
+  assert(Math.abs(await textX() - initialTextX - 40) <= 1,
+    "the Text header did not move with the Line column");
+  await page.keyboard.press("Home");
+  await attached(lineHandle);
+  await checkUnsorted();
+  assert(Math.abs(await textX() - initialTextX) <= 1,
+    "Home did not restore the Line column width");
+
+  const copyItem = mirror.getByRole("menuitem", { name: "Copy line", exact: true });
+  await click(firstSampleRow);
+  await detached(copyItem);
+  await page.keyboard.press("Shift+F10");
+  await attached(copyItem);
+  await settled();
+  await page.keyboard.press("Escape");
+  await detached(copyItem);
+  await settled();
+
+  await click(lineHandle);
+  await page.keyboard.press("ArrowRight");
+  await attached(group("Resize Line, 82 pt"));
+  const firstPoint = await canvasPoint(page, firstSampleRow);
+  await page.mouse.click(firstPoint.x, firstPoint.y, { button: "right" });
+  const resetWidths = mirror.getByRole("menuitem", { name: "Reset column widths", exact: true });
+  await attached(resetWidths);
+  await click(resetWidths);
+  await detached(resetWidths);
+  await attached(lineHandle);
+  await checkUnsorted();
+
   const runSampleJob = (start, kind, cancel = false) => start.evaluate(async (start, { kind, cancel }) => {
     const mirror = start.closest("#mirror");
     const host = window.__nbWebHost;

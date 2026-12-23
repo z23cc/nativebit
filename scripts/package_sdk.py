@@ -133,6 +133,7 @@ REQUIRED = {
     *(f"packages/nativebit/signal_persist/{name}" for name in ("moon.pkg", "bundle.mbt", "persist.mbt")),
     *(f"packages/nativebit/signal_inspector/{name}" for name in ("moon.pkg", "inspector.mbt")),
     "packages/nativebit/widgets/command_registry.mbt",
+    *(f"packages/nativebit/widgets/{name}.mbt" for name in ("data_grid", "grid_resize", "date_picker", "form")),
     "packages/nativebit/widgets/inspector_panel.mbt",
     *(f"packages/nativebit/host/dialog_codec/{name}" for name in ("moon.pkg", "wire.mbt")),
     "packages/nativebit/host/file_dialog.mbt",

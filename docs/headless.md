@@ -52,9 +52,33 @@ ui.combo_box(
 ) |> ignore
 ```
 
+## 表单验证
+
+[Form](../packages/nativebit/widgets/form.mbt) 按注册顺序验证已提交的文本。在同一张信号图中创建表单和文本缓冲区，缓冲区的生命周期至少与表单一样长。[Gallery](../apps/gallery_app/gallery.mbt) 的名称输入框使用以下绑定。
+
+```moonbit
+let form = @widgets.Form::new(sc, ui.driver)
+let name = form.field(draft, @widgets.required("Enter a name"))
+let input = ui.text_input(
+  sc, parent, 5UL, draft,
+  label="Display name",
+  error=() => name.error(),
+  on_submit=text => if form.submit() { save(text) },
+)
+name.bind(input) |> ignore
+```
+
+`bind` 为输入框注册失焦处理和错误定位。验证函数返回空字符串表示通过，也可以读取其他已注册字段。失焦、调用 `touch()` 或提交后才显示错误。提交失败会聚焦首个可聚焦的无效字段。输入法仍在组字时，提交返回 `false` 并保留焦点。用 `can_submit()` 读取状态，用 `reset_validation()` 隐藏错误并保留草稿。
+
+## 日期选择
+
+[Ui::date_picker](../packages/nativebit/widgets/date_picker.mbt) 需要支持浮层的根节点。用 `CalendarDate::new(2026, 12, 22)` 创建公历日期，非法日期返回 `None`。日期不带时区，`iso()` 返回 `YYYY-MM-DD`。应用传入当前值的读取函数和确认回调，`min` 和 `max` 都包含端点。左右移动一天，上下移动一周，Page Up 和 Page Down 切换月份。Enter 或空格确认，Escape 或点击外部取消。
+
 ## 虚拟表格
 
 [Ui::data_grid](../packages/nativebit/widgets/data_grid.mbt) 把表头和可见行放在同一个横向滚动区内。列 ID 和顺序在创建时确定。用 `width` 和 `height` 读取当前视口尺寸，`column_width` 按列 ID 返回覆盖宽度。返回 `None` 恢复该列的初始宽度，非正值表示与其他弹性列均分剩余宽度。Home 和 End 移到首尾，Page Up 和 Page Down 按当前可见高度翻页。
+
+传入 `column_sizes=sc.signal({})` 后，初始宽度为正的列会显示调宽手柄。拖动期间表头和单元格一起预览，松开后按列 ID 写入新的映射。Escape 取消拖动，左右键每次调整 8 pt，Home 清除该列的覆盖值，恢复 `column_width` 或默认宽度。弹性列继续分配剩余空间。自定义表头可在 `DataGridLayout::new` 传入 `resize_limit`，为其他列留出空间。
 
 把 `cursor` 和 `selection` 分别绑定到两个 `Signal[UInt64?]`，保存活动行和已选行的稳定键。排序和过滤后，`row_key` 与 `index_of` 必须对应同一份数据。过滤掉当前行时保留键，清空选择时写入 `None`。需要自定义行内容和滚动行为时，可像 [Explorer](../apps/explorer_app/view.mbt) 一样复用 `DataGridLayout` 和 `Ui::data_grid_header`。
 

@@ -1109,8 +1109,18 @@ fn SignalHost::feed_events(
     match ev {
       Pointer(_, now_ns, seq_id, phase, button, mods, x, y) =>
         d.push_pointer(x, y, phase, button~, now_ns~, seq_id~, mods~)
-      Scroll(_, ts, phase, momentum, precise, _, x, y, dx, dy) =>
-        d.push_scroll(x, y, dx, dy, now_ns=ts, phase~, momentum~, precise~)
+      Scroll(_, ts, phase, momentum, precise, mods, x, y, dx, dy) =>
+        d.push_scroll(
+          x,
+          y,
+          dx,
+          dy,
+          now_ns=ts,
+          phase~,
+          momentum~,
+          precise~,
+          mods~,
+        )
         |> ignore
       Key(
         _,

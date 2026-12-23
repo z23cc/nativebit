@@ -1130,6 +1130,11 @@ function testWheel() {
     assert.equal(dispatch(canvas, "wheel", { ...wheel, deltaMode: 0, ctrlKey: true }), true);
     assert.deepEqual(events, []);
     assert.equal(rectReads, 0);
+    input.captureZoom();
+    assert.equal(dispatch(canvas, "wheel", { ...wheel, deltaMode: 0, ctrlKey: true }), false);
+    assert.deepEqual(events.splice(0).map(event => event.slice(0, 5)), [["scroll", 20, 40, 0.5, -1.25]]);
+    input.captureZoom(false);
+    assert.equal(dispatch(canvas, "wheel", { ...wheel, deltaMode: 0, ctrlKey: true }), true);
 
     const cases = [
       [0, 0.5, -1.25, 1],

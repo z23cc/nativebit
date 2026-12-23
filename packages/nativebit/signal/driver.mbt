@@ -140,6 +140,7 @@ struct SceneDriver {
   pending_input : Array[PendingInput]
   mut outbox : Array[HostAction]
   mut drag_hook : DragHook?
+  mut wheel_hook : WheelHook?
   /// Code editing, installed by `mount_code_field` (`code_field.mbt`).
   mut code : CodeHook?
   /// Pointer presses of any button so far; a click run counts only adjacent ones.
@@ -290,6 +291,7 @@ pub fn SceneDriver::new(
     pending_input: [],
     outbox: [],
     drag_hook: None,
+    wheel_hook: None,
     code: None,
     presses: 0U,
     context_hook: None,

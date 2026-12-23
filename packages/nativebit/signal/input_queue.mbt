@@ -63,8 +63,9 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
   match input {
     Pointer(x, y, phase, button, ns, seq, mods) =>
       self.apply_pointer(x, y, phase, button, ns, seq, mods)
-    Scroll(now, phase, momentum, precise, x, y, dx, dy) =>
-      self.apply_scroll(now, phase, momentum, precise, x, y, dx, dy) |> ignore
+    Scroll(now, phase, momentum, precise, x, y, dx, dy, mods) =>
+      self.apply_scroll(now, phase, momentum, precise, x, y, dx, dy, mods)
+      |> ignore
     Key(ev, target) => self.apply_key_to(ev, target) |> ignore
     ImeMarked(text, s, l, clauses, session, rs, rl) =>
       self.apply_ime_marked(text, s, l, clauses, session, rs, rl) |> ignore
@@ -81,7 +82,7 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
 /// Makes every write so far visible before the next input reads anything: deferred
 /// teardown, effects, then each installed stage (the layer commit and its lifecycle
 /// work, the cursor reveals, the pointer session's check). Returns whether input may be dispatched
-/// now. Without an installed stage, a list cursor or a drag binding this does nothing, so such a driver behaves exactly as
+/// now. Without an installed stage, a list cursor or a drag or wheel binding this does nothing, so such a driver behaves exactly as
 /// before.
 ///
 /// Returns at once while the gate is shut or a frame is being built: the reopen and the
@@ -94,6 +95,7 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
   guard self.layers is Some(_) ||
     reveals ||
     self.drag_hook is Some(_) ||
+    self.wheel_hook is Some(_) ||
     self.watch is Some(_) ||
     self.context_hook is Some(_) else {
     return true

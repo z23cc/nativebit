@@ -93,6 +93,7 @@ priv enum PendingInput {
     Float,
     Float,
     Float,
+    UInt32,
   )
   Key(KeyInput, @engine.StableId?)
   ImeMarked(
@@ -872,7 +873,8 @@ fn SceneDriver::apply_pointer(
 /// A wheel or trackpad event. Scrolls the scene and converges every tracked
 /// `VirtualList` in place: rows are reused or built in MoonBit and no
 /// `HostAction` is produced. Returns whether a scroll offset moved; `false`
-/// also when the event was queued behind a frame in flight.
+/// also when the event was queued behind a frame in flight. A handler bound
+/// with `on_wheel` hears it first.
 pub fn SceneDriver::push_scroll(
   self : SceneDriver,
   x : Float,
@@ -883,13 +885,16 @@ pub fn SceneDriver::push_scroll(
   phase~ : @engine.ScrollPhase = None,
   momentum~ : @engine.MomentumPhase = None,
   precise~ : Bool = true,
+  mods~ : UInt32 = 0U,
 ) -> Bool {
   guard self.begin_consume(
-    Scroll(now_ns, phase, momentum, precise, x, y, dx, dy),
+    Scroll(now_ns, phase, momentum, precise, x, y, dx, dy, mods),
   ) else {
     return false
   }
-  let result = self.apply_scroll(now_ns, phase, momentum, precise, x, y, dx, dy)
+  let result = self.apply_scroll(
+    now_ns, phase, momentum, precise, x, y, dx, dy, mods,
+  )
   self.end_consume()
   result
 }
@@ -905,6 +910,7 @@ fn SceneDriver::apply_scroll(
   y : Float,
   dx : Float,
   dy : Float,
+  mods : UInt32,
 ) -> Bool {
   if self.layers is Some(l) {
     let hit = self.hit_accepted(x, y, false)
@@ -915,8 +921,18 @@ fn SceneDriver::apply_scroll(
   if self.trace is Some(t) {
     (t.node)(Wheel, self.hit_accepted(x, y, false))
   }
-  let moved = match self.ext {
-    Some({ scroll: Some(f), .. }) =>
+  let mut taken : Bool? = None
+  if self.wheel_hook is Some(h) {
+    let ev : WheelEvent = { x, y, dx, dy, mods, precise, phase, momentum, }
+    match (h.take)(ev, now_ns) {
+      Used => return true
+      Scrolls(id) => taken = Some((h.scroll)(ev, now_ns, id))
+      Open => ()
+    }
+  }
+  let moved = match (taken, self.ext) {
+    (Some(moved), _) => moved
+    (None, Some({ scroll: Some(f), .. })) =>
       f(now_ns, phase, momentum, precise, x, y, dx, dy)
     _ => self.scene.apply_scroll(now_ns, phase, momentum, precise, x, y, dx, dy)
   }

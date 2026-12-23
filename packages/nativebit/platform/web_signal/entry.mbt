@@ -313,9 +313,18 @@ pub fn[A] SignalWebEntry::push_scroll(
   momentum : Int32,
   mods : Int32,
 ) -> Unit {
-  ignore(mods)
   if self.web is Some(web) {
-    web.push_scroll(x, y, dx, dy, precise, phase, momentum, host_monotonic_ms())
+    web.push_scroll(
+      x,
+      y,
+      dx,
+      dy,
+      precise,
+      phase,
+      momentum,
+      host_monotonic_ms(),
+      mods~,
+    )
   }
 }
 

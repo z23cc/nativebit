@@ -1248,7 +1248,7 @@ pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> Pointer
 pub fn Scene::apply_pointer_ext(Self, UInt32, PointerPhase, Float, Float, preserve_focus? : Bool) -> PointerOutcome
 pub fn Scene::apply_roving_arrow(Self, UInt32, Float, Float) -> Bool
 pub fn Scene::apply_scroll(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float) -> Bool
-pub fn Scene::apply_scroll_ext(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float) -> Bool
+pub fn Scene::apply_scroll_ext(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float, target? : StableId) -> Bool
 pub fn Scene::apply_scroll_request(Self, StableId, Double, Double) -> Bool
 pub fn Scene::apply_tab_in_scope(Self, Bool, Float, Float) -> Bool
 pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(Self, StableId, TextEditState, TextOverlayStyle, Bool, Bool, Float, Float, T) -> CaretGeometry?

@@ -69,6 +69,7 @@ export function createInput(canvas, send, {
   let active = false;
   let session = 0;
   let disposed = false;
+  let zoomWheel = false;
   let resetting = false;
   let geometry = null;
   let composition = null;
@@ -565,7 +566,7 @@ export function createInput(canvas, send, {
     if (event.pointerType !== "touch") leave();
   });
   on(canvas, "wheel", event => {
-    if (event.ctrlKey) return;
+    if (event.ctrlKey && !zoomWheel) return;
     event.preventDefault();
     const rect = canvas.getBoundingClientRect();
     const [x, y] = point(event, rect);
@@ -580,6 +581,8 @@ export function createInput(canvas, send, {
     imports, push, keyDown,
     setFocusSync(fn) { syncInput = fn; },
     frameSettled() { pendingFocus = false; },
+    // Ctrl+wheel, which is also how a trackpad pinch arrives, goes to the app and not to page zoom.
+    captureZoom(on = true) { zoomWheel = on; },
     get editContext() { return editContext; },
     textarea,
     focus,

@@ -208,6 +208,10 @@ pub fn Scene::apply_pointer_ext(
 ///|
 /// Runtime-only scroll dispatcher honoring rounded clip admission (`docs/phase2-p211-inspector-spec.md` §3.3).
 /// Unreachable from `examples/web_preview.wasm`.
+///
+/// `target` scrolls in place of what is under the pointer: a gesture stays with what it began on.
+/// The distances are the window's; what scrolls moves by as many of its own points as follow the
+/// finger.
 pub fn Scene::apply_scroll_ext(
   self : Scene,
   now_ns : UInt64,
@@ -218,6 +222,7 @@ pub fn Scene::apply_scroll_ext(
   y_pt : Float,
   dx_pt : Float,
   dy_pt : Float,
+  target? : StableId,
 ) -> Bool {
   if phase is Cancelled {
     self.precise_settle_slot = -1
@@ -231,7 +236,17 @@ pub fn Scene::apply_scroll_ext(
     return false
   }
 
-  let hit_entry = self.hit_test_entry_accepted_ext(x_pt, y_pt, false, true)
+  let hit_entry = match target {
+    Some(id) => self.accepted_hits.iter().find_first(e => e.id == id)
+    None => self.hit_test_entry_accepted_ext(x_pt, y_pt, false, true)
+  }
+  let (dx_pt, dy_pt) = match hit_entry {
+    Some(e) => {
+      let m = self.accepted_map(e.id)
+      (dx_pt / Float::from_double(m.sx), dy_pt / Float::from_double(m.sy))
+    }
+    None => (dx_pt, dy_pt)
+  }
   let hit_slot = match hit_entry {
     Some(e) => if self.is_valid(e.id) { e.id.idx } else { -1 }
     None => -1

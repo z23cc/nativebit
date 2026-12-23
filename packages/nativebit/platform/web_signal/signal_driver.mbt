@@ -208,6 +208,7 @@ pub fn SignalWebDriver::push_scroll(
   phase : Int32,
   momentum : Int32,
   now_ms : Double,
+  mods~ : Int32 = 0,
 ) -> Unit {
   let phase : @engine.ScrollPhase = match phase {
     0 => None
@@ -235,6 +236,7 @@ pub fn SignalWebDriver::push_scroll(
     phase~,
     momentum~,
     precise=precise != 0,
+    mods=mods.reinterpret_as_uint(),
   )
   |> ignore
 }

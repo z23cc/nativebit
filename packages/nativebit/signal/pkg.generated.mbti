@@ -453,6 +453,7 @@ pub fn SceneDriver::on_reveal(Self, NodeHandle, (@nativebit.Rect) -> @nativebit.
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
 pub fn SceneDriver::on_submit_result_ext(Self, @engine.SubmitResult) -> Unit
+pub fn SceneDriver::on_wheel(Self, NodeHandle, (WheelEvent) -> Bool) -> Bool
 pub fn SceneDriver::on_window_closing(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::owns_scope(Self, Scope) -> Bool
 pub fn SceneDriver::pending_input(Self) -> Int32
@@ -474,7 +475,7 @@ pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool
 pub fn SceneDriver::push_key(Self, KeyInput, target? : @engine.StableId) -> KeyTier
 pub fn SceneDriver::push_paste(Self, String) -> Bool
 pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton, now_ns? : UInt64, seq_id? : UInt32, mods? : UInt32) -> Unit
-pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool) -> Bool
+pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool, mods? : UInt32) -> Bool
 pub fn SceneDriver::push_window_focus(Self, Bool) -> Unit
 pub fn SceneDriver::register_action(Self, NodeHandle, Int32, payload? : () -> String) -> Bool
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
@@ -739,6 +740,17 @@ pub fn VirtualListHandle::set_viewport_h(Self, Double) -> Bool
 pub fn VirtualListHandle::total_rows(Self) -> Int32
 pub fn VirtualListHandle::validate(Self) -> Array[@engine.VirtualListDefect]
 pub fn VirtualListHandle::window(Self) -> (Int32, Int32)
+
+pub struct WheelEvent {
+  x : Float
+  y : Float
+  dx : Float
+  dy : Float
+  mods : UInt32
+  precise : Bool
+  phase : @engine.ScrollPhase
+  momentum : @engine.MomentumPhase
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WindowControl {

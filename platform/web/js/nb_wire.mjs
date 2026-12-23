@@ -91,17 +91,35 @@ export function decodeFrame(bytes) {
 
 export function decodeExt(bytes) {
   const { u, f, short } = reader(bytes, 0x5845424e, 32);
-  const caps = u(12), count = u(20), entries = [];
-  check((caps & ~7) === 0, "unsupported render caps", 4);
-  check(!short(6) && !u(28) && u(24) === bytes.length && bytes.length === 32 + count * 48,
+  const caps = u(12), count = u(20), stopCount = u(28), entries = [], table = 32 + count * 48;
+  check((caps & ~15) === 0, "unsupported render caps", 4);
+  check(!short(6) && (!stopCount || caps & 8) && u(24) === bytes.length && bytes.length === table + stopCount * 8,
     "invalid NBEX length or reserved bits");
-  let previous = -1, observed = 0;
-  for (let at = 32; at < bytes.length; at += 48) {
+  let previous = -1, observed = 0, nextStop = 0;
+  // The numbers and stops of a box fill, WEB_ABI.md, "Box fills".
+  function readFill(p, floats) {
+    const shape = p[0] & 255, length = p[0] >>> 8, numbers = floats.slice(2, 7), [, a, b, c, d] = numbers;
+    check(shape <= 3 && length >= 2 && length <= (shape === 3 ? 2 : 8) && p[1] === nextStop &&
+      nextStop + length <= stopCount && !p[7] && !p[8] && !p[9] && (shape === 1 || (!p[5] && !p[6])) &&
+      numbers.every(Number.isFinite) && [a || b, c > 0 && d > 0, true, a > 0 && a <= b][shape], "invalid box fill");
+    const stops = [];
+    for (let i = 0; i < length; ++i) {
+      const at = table + 8 * nextStop++, offset = f(at);
+      check(Number.isFinite(offset) && (!i || offset >= stops[i - 1][0]), "invalid colour stop");
+      stops.push([offset, u(at + 4)]);
+    }
+    return { shape, numbers, stops };
+  }
+  for (let at = 32; at < table; at += 48) {
     const ordinal = u(at), kind = u(at+4), p = words(u, at+8, 10), floats = words(f, at+8, 10);
     check(ordinal > previous, "invalid NBEX ordinal");
     previous = ordinal;
-    check(kind >= 1 && kind <= 3, "unsupported NBEX kind", 4);
+    check(kind >= 1 && kind <= 4, "unsupported NBEX kind", 4);
     observed |= 1 << (kind - 1);
+    if (kind === 4) {
+      entries.push({ ordinal, kind, p, f:floats, fill:readFill(p, floats) });
+      continue;
+    }
     if (kind === 1) {
       const radii = floats.slice(4, 8);
       check(floats.slice(0,8).every(Number.isFinite) && floats[2] > 0 && floats[3] > 0 &&
@@ -110,6 +128,7 @@ export function decodeExt(bytes) {
     else check(p[0] && (kind !== 3 || (p[1] && !(p[3] & ~0x101))) && p[2] <= 65535 && p.slice(kind === 2 ? 3 : 4).every(v => !v), "invalid extension payload");
     entries.push({ ordinal, kind, p, f:floats });
   }
+  check(nextStop === stopCount, "unused colour stops");
   check(observed === caps, "required caps disagree with NBEX entries");
   check(Boolean(caps & 2) === Boolean(u(16)), "invalid icon epoch");
   return { id:u(8), caps, epoch:u(16), entries };

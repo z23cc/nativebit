@@ -393,3 +393,50 @@ does not instantiate, because its imports are missing.
 A finished decode requests a frame. `createImageBitmap` decodes still pictures.
 GIF frames after the first need `ImageDecoder`; a browser without it reports them
 as unsupported and shows the first frame.
+
+## 12. Box fills
+
+A box with `PaintStyle.fill` sends one NBEX v1 entry of kind `4` and its colour
+stops. All three hosts read this format. It needs capability bit `8`
+(`host_cap_box_fill`, `NB_CAP_BOX_FILL`), so a host without it is sent the flat
+`bg` alone. A sidecar without a fill keeps the bytes it had before kind `4`.
+
+| Part | Bytes | Content |
+|---|---|---|
+| Header | 32 | `u32` at 28 is `stop_count`. It is `0` unless `required_caps` has bit `8`. |
+| Entries | 48 each | As before, in command order. |
+| Stops | 8 each | `f32` offset, `u32` colour as RGBA8 with red in the low byte. |
+
+`total_bytes` is `32 + 48 * entry_count + 8 * stop_count`. The entry points at a
+`DRAW_QUAD_RANGE` of one quad with a width and a height above zero.
+
+| Word | Content |
+|---|---|
+| `p0` | Shape in the low byte (`0` linear, `1` radial, `2` conic, `3` stripes), number of stops above it. |
+| `p1` | First stop. Entries use the table in order and use all of it. |
+| `p2`..`p6` | `f0`..`f4`, `f32`. A number the shape does not use is `0`. |
+| `p7`..`p9` | `0`. |
+
+With `p` the distance in physical pixels from the centre of the quad to the centre
+of a pixel, its place `t` along the stops is:
+
+| Shape | `t` | Limits |
+|---|---|---|
+| Linear | `f0 + p.x * f1 + p.y * f2` | `f1` or `f2` is not zero |
+| Radial | `f0 + length((p - (f1, f2)) * (f3, f4))` | `f3` and `f4` above zero |
+| Conic | `fract(f0 + turn(p - (f1, f2)))`, `turn` is `0` at the top and grows clockwise | |
+| Stripes | the share of `[u - 0.5, u + 0.5]` inside the lines `[k * f2, k * f2 + f1]`, `u = f0 + (p.x + p.y) / sqrt(2)` | `0 < f1 <= f2` |
+
+- The colour at `t` is interpolated between the stops around it in premultiplied
+  sRGB. Where several stops share an offset, the last one at or before `t` wins.
+  Before the first and after the last stop, that stop's colour holds.
+- That colour replaces the fill colour of the quad. The stops already include
+  `bg` and the opacity of the node. Corners, border and shadow stay as they are.
+- An entry has two to eight stops, exactly two for stripes. Offsets are finite
+  and never fall. A host refuses a packet that breaks any rule here before it
+  draws, and reads nothing beyond `total_bytes`.
+- The pixel exactly at the centre of a conic has no angle. Any colour of the
+  gradient is right there.
+- A changed stop or number is a changed picture for damage tracking. Canvas
+  repaints the box. The optional Metal and D3D11 damage paths repaint the window
+  when the sidecar changes.

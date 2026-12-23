@@ -25,6 +25,7 @@ C_PROBE_SOURCE = r'''
 #include <stddef.h>
 #include <stdio.h>
 #include "platform/common/nb_ax_wire.h"
+#include "platform/common/nb_box_fill.h"
 
 NB_STATIC_ASSERT(offsetof(NbFrameHeader, magic) == 0, "FrameHeader.magic");
 NB_STATIC_ASSERT(offsetof(NbFrameHeader, scale_factor) == 24, "FrameHeader.scale_factor");
@@ -35,7 +36,11 @@ NB_STATIC_ASSERT(offsetof(NbQuad, shadow_offset_x) == 56, "NbQuad.shadow_offset_
 NB_STATIC_ASSERT(offsetof(NbQuad, reserved) == 60, "NbQuad.reserved");
 NB_STATIC_ASSERT(offsetof(NbEventHeader, now_ns) == 8, "NbEventHeader.now_ns");
 NB_STATIC_ASSERT(offsetof(NbSidecarHeader, required_caps) == 12, "NbSidecarHeader.required_caps");
+NB_STATIC_ASSERT(offsetof(NbSidecarHeader, stop_count) == 28, "NbSidecarHeader.stop_count");
 NB_STATIC_ASSERT(offsetof(NbSidecarEntry, p) == 8, "NbSidecarEntry.p");
+NB_STATIC_ASSERT(offsetof(NbSidecarStop, rgba) == 4, "NbSidecarStop.rgba");
+NB_STATIC_ASSERT(offsetof(NbBoxFill, offsets) == 32, "NbBoxFill.offsets");
+NB_STATIC_ASSERT(offsetof(NbBoxFill, colors) == 64, "NbBoxFill.colors");
 NB_STATIC_ASSERT(offsetof(NbDispatchEntry, channel) == 8, "NbDispatchEntry.channel");
 NB_STATIC_ASSERT(offsetof(NbDispatchEntry, payload_handle) == 16, "NbDispatchEntry.payload_handle");
 NB_STATIC_ASSERT(offsetof(NbAxHeader, rev_flags) == 28, "NbAxHeader.rev_flags");
@@ -465,6 +470,8 @@ def main() -> int:
             SDK_ROOT / "engine" / "packet.mbt",
             SDK_ROOT / "engine" / "events.mbt",
             SDK_ROOT / "engine" / "packet_ext.mbt",
+            SDK_ROOT / "engine" / "box_fill.mbt",
+            SDK_ROOT / "engine" / "box_fill_wire.mbt",
             SDK_ROOT / "host" / "shell_caps.mbt",
             SDK_ROOT / "host" / "ax_packet.mbt",
         ]
@@ -582,6 +589,17 @@ def main() -> int:
         ("NB_CAP_ROUNDED_CLIP", "host_cap_rounded_clip"),
         ("NB_CAP_R8_ICON_ATLAS", "host_cap_r8_icon_atlas"),
         ("NB_CAP_OFFSCREEN_SURFACE", "host_cap_offscreen_surface"),
+        ("NB_CAP_BOX_FILL", "host_cap_box_fill"),
+        # NBEX entry kinds and box fills
+        ("NB_EXT_ROUNDED_CLIP", "ext_kind_rounded_clip"),
+        ("NB_EXT_ICON_QUAD", "ext_kind_icon_quad"),
+        ("NB_EXT_SURFACE_QUAD", "ext_kind_surface_quad"),
+        ("NB_EXT_FILL_QUAD", "ext_kind_fill_quad"),
+        ("NB_FILL_LINEAR", "fill_linear"),
+        ("NB_FILL_RADIAL", "fill_radial"),
+        ("NB_FILL_CONIC", "fill_conic"),
+        ("NB_FILL_STRIPES", "fill_stripes"),
+        ("NB_FILL_MAX_STOPS", "max_fill_stops"),
         # Group 2 Shell caps
         ("NB_SHELLCAP_NONE", "shell_cap_none"),
         ("NB_SHELLCAP_MULTI_WINDOW", "shell_cap_multi_window"),
@@ -621,7 +639,7 @@ def main() -> int:
         return 1
 
     print(
-        f"WIRE_ABI_PARITY_PASS (compiler={compiler}, structs=9 _Static_assert + 15 offsetof, {len(parity_pairs)} C/MoonBit constants matched)"
+        f"WIRE_ABI_PARITY_PASS (compiler={compiler}, structs=11 _Static_assert + 19 offsetof, {len(parity_pairs)} C/MoonBit constants matched)"
     )
     return 0
 

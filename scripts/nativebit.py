@@ -24,7 +24,7 @@ if __name__ == "__main__":
 SDK = Path(__file__).resolve().parents[1]
 WEB_HOST_FILES = tuple(
     f"platform/web/js/nb_{name}.mjs"
-    for name in ("web_host", "input_ime", "aria_mirror", "canvas_renderer", "text_shaper", "wire")
+    for name in ("web_host", "input_ime", "aria_mirror", "canvas_renderer", "box_fill", "text_shaper", "wire")
 )
 # The counter template holds the module files and platform entries shared by every template.
 TEMPLATE = SDK / "templates/counter"

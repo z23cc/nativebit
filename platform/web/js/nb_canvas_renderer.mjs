@@ -1,3 +1,4 @@
+import { boxFill } from "./nb_box_fill.mjs";
 import { decodeExt, decodeFrame, unpackU16Bytes } from "./nb_wire.mjs";
 import { configureText, makeCanvas } from "./nb_text_shaper.mjs";
 
@@ -128,11 +129,12 @@ function pathFor(x, y, w, h, radii) {
   return path;
 }
 
-function drawQuad(ctx, q, patch) {
+// `background` is the box fill of an NBEX entry, which takes the place of the quad's colour.
+function drawQuad(ctx, q, patch, background) {
   const { x, y, w, h, radii, fill, border, shadow, dx, dy, blur } = q;
   if (w <= 0 || h <= 0) return;
   const inset = Math.max(0, q.borderWidth);
-  if (!(shadow >>> 24) && inset === 0) {
+  if (!background && !(shadow >>> 24) && inset === 0) {
     if (!(fill >>> 24)) return;
     // Keep subpixel edges on the original antialiased path.
     if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(w) && Number.isInteger(h) &&
@@ -174,10 +176,26 @@ function drawQuad(ctx, q, patch) {
     ctx.fillStyle = cssColor(border);
     ctx.fill(ring, "evenodd");
   }
-  if (fill >>> 24) {
+  if (background) {
+    fillPath(ctx, inner, boxFill(ctx, q, background));
+  } else if (fill >>> 24) {
     ctx.fillStyle = cssColor(fill);
     ctx.fill(inner);
   }
+}
+
+function fillPath(ctx, path, paint) {
+  if (!paint) return;
+  const { style, matrix } = paint;
+  ctx.save();
+  ctx.fillStyle = style;
+  if (matrix) {
+    const local = new Path2D();
+    local.addPath(path, matrix.inverse());
+    ctx.setTransform(matrix);
+    ctx.fill(local);
+  } else ctx.fill(path);
+  ctx.restore();
 }
 
 // Use the same pixel footprint for damage and atlas blits. Oversize runs
@@ -234,7 +252,10 @@ function paintList(frame, entries, shaper) {
         const q = frame.quads[j];
         if (q.shadow >>> 24) return null;
         const values = [tag, q.x, q.y, q.w, q.h, ...q.radii, q.fill, q.border, q.borderWidth];
-        if (entry) values.push(...entry.p);
+        // A fill counts by its numbers and stops: where its stops lie in the packet depends on
+        // the boxes before it.
+        if (entry?.fill) values.push(entry.fill.shape, ...entry.fill.numbers, ...entry.fill.stops.flat());
+        else if (entry) values.push(...entry.p);
         items.push({ box: { x: q.x, y: q.y, w: q.w, h: q.h }, clip, values });
       }
     }
@@ -652,7 +673,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
           }
         } else {
           for (let j = words[1]; j < words[1] + words[2]; ++j) {
-            if (visible()) drawQuad(ctx, quads[j], partialItems ? rect : null);
+            if (visible()) drawQuad(ctx, quads[j], partialItems ? rect : null, entry?.fill);
           }
         }
       }

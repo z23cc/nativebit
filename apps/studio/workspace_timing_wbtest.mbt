@@ -45,14 +45,16 @@ async fn with_workspace_peer(
 }
 
 ///|
-/// The hover response follows the peer's snapshot of all text sent since launch.
+/// Return the observed documents in the hover response, tying them to this request.
 async fn workspace_snapshot(
   replay : LifecycleReplay,
   expected : Json,
 ) -> String {
+  let session = replay.studio.language.unwrap()
   replay.key(@engine.vk_f12, modifiers=@engine.mod_shift)
-  wait_language(replay, () => replay.nodes().any(n => n.label == "fn newer()"))
-  let body = @fs.read_text(replay.studio.root + "/snapshot")
+  wait_language(replay, () => session.query is None)
+  guard session.message() is Some(body) else { fail(session.status.peek()) }
+  assert_true(replay.nodes().any(n => n.label == body), msg=body)
   guard @json.parse(body[:]) is [String(pid), String(path), documents] else {
     fail(body)
   }
@@ -216,4 +218,31 @@ async test "A lookup retries a disconnected workspace without remounting the edi
     assert_true(workspace_snapshot(replay, expected) != pid)
     assert_false(session.inbox.offline)
   })
+}
+
+///|
+async test "Late diagnostics during IME cancellation publish once composition ends" {
+  for drafts in [false, true] {
+    with_workspace_peer(drafts~, replay => {
+      let studio = replay.studio
+      let session = studio.language.unwrap()
+      let editor = studio.documents[save_test_path].buffer
+      replay.key(@engine.vk_f12)
+      wait_language(replay, () => @fs.exists(studio.root + "/sent"))
+      replay.key(0U, chars="a", interps=[SetMarkedText(-1, 0, 1, 0, "a", [])])
+      assert_true(editor.is_composing())
+      @fs.write_text(studio.root + "/release", "")
+      wait_language(replay, () => {
+        session.workspace.diagnostics.get(save_test_path) is Some([_])
+      })
+      assert_true(editor.is_composing())
+      assert_false(session.active())
+      replay.key(@engine.key_code_synthetic_ime, interps=[InsertText(-1, 0, "")])
+      assert_false(editor.is_composing())
+      assert_eq(editor.text(), "project_ans")
+      wait_language(replay, () => session.assist.diagnostics().length() == 1)
+      replay.key(@engine.vk_f8)
+      assert_eq(editor.selection_range(), (0, 11))
+    })
+  }
 }

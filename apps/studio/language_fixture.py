@@ -93,7 +93,9 @@ while True:
     elif method == "textDocument/hover":
         if mode == "workspace":
             target = request["params"]["textDocument"]["uri"].rsplit("/", 1)[1]
-            Path("snapshot").write_text(json.dumps([str(os.getpid()), target, sorted(seen)]))
+            snapshot = json.dumps([str(os.getpid()), target, sorted(seen)], separators=(",", ":"))
+            send(id=request["id"], result={"contents": snapshot})
+            continue
         send(id=request["id"], result={"contents": "fn newer()"})
     elif method == "textDocument/completion":
         if request["id"] == 2:

@@ -34,13 +34,13 @@ priv struct WorkspaceLanguage {
   drafts : Map[String, LanguageDraft]
   diagnostics : Map[String, Json]
   mut epoch : UInt64
-  mut trigger : String
+  triggers : Array[String]
+  barriers : Set[Int32]
   mut implicit_encoding : Bool
   mut due : UInt64
   mut deadline : UInt64
   mut client : @lsp.Client?
   mut initialized : Bool
-  mut barrier : Bool
   mut checking : Bool
   mut index_ready : Bool
   mut serial : Int32
@@ -55,13 +55,13 @@ fn WorkspaceLanguage::new(
     drafts: {},
     diagnostics: {},
     epoch: 0UL,
-    trigger: "",
+    triggers: [],
+    barriers: Set([]),
     implicit_encoding: false,
     due: 1UL,
     deadline: 0UL,
     client: None,
     initialized: false,
-    barrier: false,
     checking: true,
     index_ready: false,
     serial: 1,
@@ -92,7 +92,8 @@ fn WorkspaceLanguage::disconnect(self : WorkspaceLanguage) -> Unit {
   self.client = None
   self.diagnostics.clear()
   self.initialized = false
-  self.barrier = false
+  self.triggers.clear()
+  self.barriers.clear()
   self.deadline = 0UL
   self.checking = true
 }
@@ -159,7 +160,9 @@ fn LanguageSession::remember_batch(
   if self.problems.model.peek().open && path != self.path {
     self.problems.collect(path, items)
   }
-  self.publish()
+  if ws.checking || path == self.path {
+    self.publish()
+  }
 }
 
 ///|

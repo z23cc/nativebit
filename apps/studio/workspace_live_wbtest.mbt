@@ -224,3 +224,60 @@ async test "Studio disk index references refuse a dirty target from a clean orig
     assert_true(target.dirty())
   })
 }
+
+///|
+async test "Each open package reports its own draft and keeps it on an editor switch" {
+  for invalid in [true, false] {
+    with_live_workspace((replay, _, _) => {
+      let s = replay.studio
+      let path = "nested/extra.mbt"
+      @fs.mkdir(s.root + "/nested")
+      @fs.write_text(s.root + "/nested/moon.pkg", "")
+      let broken = "pub fn extra() -> Int { false }\n"
+      let fixed = "pub fn extra() -> Int { 56789 }\n"
+      let disk = if invalid { fixed } else { broken }
+      @fs.write_text(s.root + "/" + path, disk)
+      let extra = s.open_document(path)
+      s.documents[path] = extra
+      s.documents["lib.mbt"] = s.open_document("lib.mbt")
+      assert_true(
+        extra.buffer
+        .buffer()
+        .set_text(if invalid { broken } else { fixed }, dirty=true),
+      )
+      replay.frame()
+      replay.key(46U, modifiers=@engine.mod_meta | @engine.mod_shift, chars="m")
+      let session = s.language.unwrap()
+      let panel = session.problems
+      wait_live_navigation(replay, "nested package check", () => !panel.pending)
+      if invalid {
+        assert_true(
+          panel.rows.peek() is [row] &&
+          row.path == path &&
+          row.item.title.contains("E4014"),
+        )
+      } else {
+        assert_true(panel.rows.peek().is_empty())
+        assert_eq(panel.status.peek(), "No reported problems")
+      }
+      let peer = session.workspace.client.unwrap()
+      replay.key(@engine.vk_escape, interps=[
+        Selector(@engine.sel_cancel_operation),
+      ])
+      s.send(PickBuffer(extra.key.to_uint()))
+      replay.frame()
+      let current = s.language.unwrap()
+      assert_true(physical_equal(current.workspace.client.unwrap(), peer))
+      assert_eq(current.status.peek(), "MoonBit · checked")
+      ignore(replay.focus_editor())
+      replay.key(@engine.vk_f8)
+      if invalid {
+        assert_eq(extra.buffer.buffer().selected_text(), "false")
+      } else {
+        assert_true(current.assist.diagnostics().is_empty())
+        assert_eq(extra.buffer.buffer().selected_text(), "")
+      }
+      assert_eq(@fs.read_text(s.root + "/" + path), disk)
+    })
+  }
+}

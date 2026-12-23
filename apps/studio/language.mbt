@@ -17,6 +17,7 @@ priv struct LanguageSession {
   root : String
   uri : String
   status : @signal.Signal[String]
+  mut publish_after_ime : Bool
   mut source : String
   revision : @signal.Memo[Int32]
   notice : @signal.Signal[(Int32, String)?]
@@ -72,6 +73,7 @@ fn LanguageSession::new(
     root,
     uri: lsp_uri(root.trim_end(chars="/").to_owned() + "/" + path),
     status,
+    publish_after_ime: false,
     source: editor.text(),
     workspace,
     path,
@@ -116,6 +118,7 @@ fn LanguageSession::cancel_request(self : LanguageSession, id : Int32) -> Unit {
 
 ///|
 fn LanguageSession::reset(self : LanguageSession) -> Unit {
+  self.publish_after_ime = false
   self.workspace.disconnect()
   self.problems.current = Json::null()
   self.problems.batches.clear()
@@ -159,6 +162,7 @@ fn LanguageSession::active(self : LanguageSession) -> Bool {
   !self.editor.is_composing() &&
   (
     self.workspace.checking ||
+    self.publish_after_ime ||
     self.query is Some(_) ||
     self.inbox.pending is Some(_) ||
     self.sent is Some(_) ||
@@ -169,10 +173,18 @@ fn LanguageSession::active(self : LanguageSession) -> Bool {
 ///|
 fn LanguageSession::publish(self : LanguageSession) -> Unit {
   let ws = self.workspace
-  guard !self.workspace.barrier && ws.diagnostics.contains(ws.trigger) else {
+  guard !ws.triggers.is_empty() &&
+    ws.barriers.is_empty() &&
+    ws.triggers.iter().all(path => ws.diagnostics.contains(path)) else {
     return
   }
   self.workspace.checking = false
+  // IME cancellation may leave the committed text unchanged. The cached
+  // batch must still reach the editor on the first non-composing frame.
+  self.publish_after_ime = self.editor.is_composing()
+  if self.publish_after_ime {
+    return
+  }
   guard ws.diagnostics.get(self.path) is Some(batch) else {
     self.status.set("MoonBit · awaiting diagnostics")
     return
@@ -228,12 +240,13 @@ fn LanguageSession::start(self : LanguageSession) -> Bool {
 }
 
 ///|
-fn LanguageSession::open(self : LanguageSession, client : @lsp.Client) -> Bool {
+fn LanguageSession::open(
+  self : LanguageSession,
+  client : @lsp.Client,
+  barrier : Bool,
+) -> Bool {
   self.workspace.initialized = true
-  let uri = Json::string(self.uri)
-  let text = Json::string(self.source)
   let ws = self.workspace
-  ws.trigger = self.path
   guard rpc(client, {
     "jsonrpc": "2.0",
     "method": "initialized",
@@ -246,7 +259,16 @@ fn LanguageSession::open(self : LanguageSession, client : @lsp.Client) -> Bool {
     paths.push(self.path)
   }
   paths.sort()
+  // RC3 checks the package of didChange. Open every draft before checking
+  // one representative per directory, preferring the active editor.
+  ws.triggers.push(self.path)
+  let end = self.path.rev_find("/").unwrap_or(0)
+  let seen = Set([self.path[:end].to_owned()])
   for path in paths {
+    let directory = path[:path.rev_find("/").unwrap_or(0)].to_owned()
+    if seen.insert_and_check(directory) {
+      ws.triggers.push(path)
+    }
     let draft = if ws.documents is None {
       self.source
     } else {
@@ -269,26 +291,59 @@ fn LanguageSession::open(self : LanguageSession, client : @lsp.Client) -> Bool {
       return false
     }
   }
-  // didOpen alone does not reliably trigger a project check in moon-lsp.
+  // IDs 0 through -(n-1) track package checks. Reserve -n to drain
+  // initialization reports from disk before checking multiple packages.
+  if barrier && ws.triggers.length() > 1 {
+    return ws.fence(client, -ws.triggers.length(), self.uri)
+  }
+  self.check_packages(client, barrier)
+}
+
+///|
+fn WorkspaceLanguage::fence(
+  self : WorkspaceLanguage,
+  client : @lsp.Client,
+  number : Int32,
+  uri : String,
+) -> Bool {
+  self.barriers.insert(number)
   rpc(client, {
     "jsonrpc": "2.0",
-    "method": "textDocument/didChange",
-    "params": {
-      "textDocument": { "version": 2, "uri": uri },
-      "contentChanges": [{ "text": text }],
-    },
-  }) &&
-  // moon-lsp can publish disk diagnostics during initialization. Its
-  // documentSymbol response follows the preceding draft check on stdio.
-  (
-    !self.workspace.barrier ||
-    rpc(client, {
+    "id": Json::number(number.to_double()),
+    "method": "textDocument/documentSymbol",
+    "params": { "textDocument": { "uri": Json::string(uri) } },
+  })
+}
+
+///|
+fn LanguageSession::check_packages(
+  self : LanguageSession,
+  client : @lsp.Client,
+  barrier : Bool,
+) -> Bool {
+  let ws = self.workspace
+  for i, path in ws.triggers {
+    let uri = lsp_uri(self.root.trim_end(chars="/").to_owned() + "/" + path)
+    let text = if ws.documents is None {
+      self.source
+    } else {
+      ws.drafts[path].source
+    }
+    guard rpc(client, {
       "jsonrpc": "2.0",
-      "id": 0,
-      "method": "textDocument/documentSymbol",
-      "params": { "textDocument": { "uri": uri } },
-    })
-  )
+      "method": "textDocument/didChange",
+      "params": {
+        "textDocument": { "version": 2, "uri": Json::string(uri) },
+        "contentChanges": [{ "text": Json::string(text) }],
+      },
+    }) else {
+      return false
+    }
+    if barrier && !ws.fence(client, -i, uri) {
+      return false
+    }
+  }
+  true
 }
 
 ///|
@@ -312,14 +367,21 @@ fn LanguageSession::receive(
       }
       self.problems.implicit_encoding = !(caps is { "positionEncoding": _, .. })
       self.workspace.implicit_encoding = self.problems.implicit_encoding
-      self.workspace.barrier = caps
-        is { "documentSymbolProvider": true | Object(_), .. }
-      return self.open(client)
+      return self.open(
+        client,
+        caps is { "documentSymbolProvider": true | Object(_), .. },
+      )
     }
     { "id": 1, .. } => return false
-    { "id": 0, .. } if self.workspace.barrier => {
+    { "id": Number(id, ..), .. } if id <= 0.0 &&
+      id == id.to_int().to_double() &&
+      self.workspace.barriers.contains(id.to_int()) => {
       guard msg is { "result": _, .. } else { return false }
-      self.workspace.barrier = false
+      let ws = self.workspace
+      ws.barriers.remove(id.to_int())
+      if id.to_int() == -ws.triggers.length() {
+        return self.check_packages(client, true)
+      }
       self.publish()
     }
     { "method": "textDocument/publishDiagnostics", "params": params, .. } if self.workspace.initialized => {
@@ -328,7 +390,10 @@ fn LanguageSession::receive(
       }
       guard definition_path(self.root, uri) is Some(path) else { return true }
       let ws = self.workspace
-      let version = if path == ws.trigger { 2.0 } else { 1.0 }
+      if ws.barriers.contains(-ws.triggers.length()) {
+        return true
+      }
+      let version = if ws.triggers.contains(path) { 2.0 } else { 1.0 }
       if params is { "version": Number(v, ..), .. } && v != version {
         return true
       }
@@ -435,6 +500,9 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
   }
   let now = @host.host_now_ns()
   self.sync_drafts()
+  if self.publish_after_ime {
+    self.publish()
+  }
   let text = self.source
   if self.sent is Some(req) && !self.assist.completion_pending(req) {
     self.sent = None

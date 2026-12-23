@@ -515,8 +515,7 @@ pub fn TextBuffer::unmark(Self) -> Bool
 
 type Timer
 pub fn Timer::is_pending(Self) -> Bool
-pub fn Timer::pause(Self) -> Unit
-pub fn Timer::resume(Self) -> Unit
+pub fn Timer::set_paused(Self, Bool) -> Unit
 pub fn Timer::start(Self, Int32) -> Unit
 pub fn Timer::stop(Self) -> Unit
 

@@ -57,7 +57,7 @@ function headlessImports() {
   let id = 0, submit = 0;
   function shape(text, size) {
     const width = text.length * size / 2;
-    const bytes = new Uint8Array(56);
+    const bytes = new Uint8Array(60);
     const view = new DataView(bytes.buffer);
     view.setFloat32(0, width, true);
     view.setFloat32(4, size, true);

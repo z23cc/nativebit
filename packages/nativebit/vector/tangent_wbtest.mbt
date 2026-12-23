@@ -123,7 +123,7 @@ test "oppositely directed crossing strokes keep the crossing filled" {
   p.line_to(19, 19)
   p.line_to(19, 1)
   p.line_to(1, 19)
-  let b = Bitmap::new(20, 20)
+  let b = try! Bitmap::new(20, 20)
   Canvas::new(b).stroke(p, Solid(@nb.Color::rgb(0, 0, 0)), StrokeStyle::new(4))
   for y in 9..<11 {
     for x in 9..<11 {
@@ -143,7 +143,7 @@ test "angled opaque gradient spans agree with per pixel shading in either direct
   ]
   for x in [4.0, 30.0] {
     let paint = Paint::Linear(pt(x, 3), pt(34 - x, 12), stops, Pad)
-    let b = Bitmap::new(36, 16)
+    let b = try! Bitmap::new(36, 16)
     Canvas::new(b).fill(p, paint)
     let sample = shader(paint, Affine::identity())
     for y in 1..<15 {

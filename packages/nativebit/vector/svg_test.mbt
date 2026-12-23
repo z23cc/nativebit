@@ -4,7 +4,9 @@ fn svg_path(data : String) -> @vector.Bitmap raise {
     "<svg viewBox='0 0 16 16'><path d='\{data}'/></svg>",
   )
   let c = surface(16, 16)
-  doc.render(c, { x: 0, y: 0, w: 16, h: 16, }, @nb.Color::rgb(0, 0, 0))
+  assert_true(
+    doc.render(c, { x: 0, y: 0, w: 16, h: 16, }, @nb.Color::rgb(0, 0, 0)),
+  )
   c.bitmap
 }
 
@@ -129,7 +131,9 @@ test "SVG bounds deep group nesting and recursive use expansion" {
     if depth == 32 {
       let doc = @vector.parse_svg(s.to_string())
       let c = surface(2, 2)
-      doc.render(c, { x: 0, y: 0, w: 2, h: 2, }, @nb.Color::rgb(0, 0, 0))
+      assert_true(
+        doc.render(c, { x: 0, y: 0, w: 2, h: 2, }, @nb.Color::rgb(0, 0, 0)),
+      )
       assert_eq(area(c.bitmap), 4.0)
     } else {
       expect_limit(s.to_string())

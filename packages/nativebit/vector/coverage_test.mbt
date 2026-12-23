@@ -1,6 +1,6 @@
 ///|
 fn surface(w : Int32, h : Int32) -> @vector.Canvas {
-  @vector.Canvas::new(@vector.Bitmap::new(w, h))
+  @vector.Canvas::new(try! @vector.Bitmap::new(w, h))
 }
 
 ///|
@@ -61,7 +61,7 @@ fn overlap(start : Double, length : Double, i : Int32) -> Double {
 
 ///|
 test "fractional rectangles match pixel intersections and conserve area to 1/255" {
-  let rects : Array[@vector.Rect] = [
+  let rects : Array[@vector.VectorRect] = [
     { x: 0.5, y: 1.5, w: 7, h: 5, },
     { x: 2.25, y: 1.75, w: 4.5, h: 3.5, },
     { x: 1.1, y: 0.3, w: 8.4, h: 6.2, },

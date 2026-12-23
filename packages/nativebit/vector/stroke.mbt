@@ -13,7 +13,7 @@ pub(all) enum Join {
 }
 
 ///|
-pub(all) struct StrokeStyle {
+pub struct StrokeStyle {
   width : Double
   cap : Cap
   join : Join
@@ -47,6 +47,7 @@ priv struct Segment {
 priv struct Run {
   start : Point
   edges : Array[Segment]
+  mut drawn : Bool
   mut closed : Bool
 }
 
@@ -57,6 +58,7 @@ fn straight(a : Point, d : Point) -> Segment {
 
 ///|
 fn Run::push(run : Run, e : Segment) -> Unit {
+  run.drawn = true
   if e.a.sub(e.d).norm() > 1.0e-9 {
     run.edges.push(e)
   }
@@ -65,32 +67,33 @@ fn Run::push(run : Run, e : Segment) -> Unit {
 ///|
 fn stroke_runs(p : Path, scale : Double) -> Array[Run] {
   let runs : Array[Run] = []
-  let mut run : Run = { start: pt(0, 0), edges: [], closed: false, }
+  let mut run : Run = {
+    start: pt(0, 0),
+    edges: [],
+    drawn: false,
+    closed: false,
+  }
   let mut prev = run.start
-  let mut budget = 262144
+  let mut generated = 0
   let tol = 0.15 / scale
   for cmd in p.commands {
-    if budget <= 0 {
-      break
-    }
     match cmd {
       Move(a) => {
-        run = { start: a, edges: [], closed: false, }
+        run = { start: a, edges: [], drawn: false, closed: false, }
         runs.push(run)
         prev = a
       }
       Line(d) => {
         run.push(straight(prev, d))
         prev = d
-        budget -= 1
       }
       Curve(b, c, d) => {
         subdivide(
           (a, b, c, d) => {
             run.push({ a, b, c, d, line: false, })
-            budget -= 1
+            generated += 1
           },
-          () => run.edges.length(),
+          () => generated,
           prev,
           b,
           c,
@@ -163,7 +166,7 @@ fn Segment::cut(e : Segment, at : Double, len : Double) -> (Segment, Segment) {
 }
 
 ///|
-fn dashed(c : Run, s : StrokeStyle) -> Array[Run] {
+fn dashed(c : Run, s : StrokeStyle, scale~ : Double = 1) -> Array[Run] {
   let d = s.dash
   let n = d.length()
   let mut period = 0.0
@@ -173,11 +176,19 @@ fn dashed(c : Run, s : StrokeStyle) -> Array[Run] {
     }
     period += v
   }
-  if period < 0.000001 || c.edges.is_empty() {
+  if period * scale < 0.25 || c.edges.is_empty() {
     return [c]
   }
   if n % 2 == 1 {
     period *= 2
+  }
+  let mut distance = 0.0
+  for edge in c.edges {
+    distance += edge.d.sub(edge.a).norm()
+  }
+  if distance / period * (if n % 2 == 1 { 2 * n } else { n }).to_double() >
+    65536 {
+    return [c]
   }
   let mut offset = safe(s.dash_offset)
   offset -= period * (offset / period).floor()
@@ -188,7 +199,12 @@ fn dashed(c : Run, s : StrokeStyle) -> Array[Run] {
   }
   let mut left = d[j % n] - offset
   let result : Array[Run] = []
-  let mut run : Run = { start: c.start, edges: [], closed: false, }
+  let mut run : Run = {
+    start: c.start,
+    edges: [],
+    drawn: false,
+    closed: false,
+  }
   let first = j % 2 == 0
   let mut steps = 0
   for edge in c.edges {
@@ -197,7 +213,7 @@ fn dashed(c : Run, s : StrokeStyle) -> Array[Run] {
     while dist > 0 {
       steps += 1
       if steps > 65536 {
-        return result
+        return [c]
       }
       let take = left.min(dist)
       let piece = if take == dist {
@@ -213,10 +229,10 @@ fn dashed(c : Run, s : StrokeStyle) -> Array[Run] {
       dist -= take
       left -= take
       if left <= 0 {
-        if j % 2 == 0 {
+        if j % 2 == 0 && (!run.edges.is_empty() || !(s.cap is Butt)) {
           result.push(run)
         }
-        run = { start: piece.d, edges: [], closed: false, }
+        run = { start: piece.d, edges: [], drawn: false, closed: false, }
         j += 1
         left = d[j % n]
       }
@@ -283,14 +299,15 @@ fn side(
   reverse : Bool,
   s : StrokeStyle,
   scale : Double,
+  flush? : (Array[Point]) -> Unit,
 ) -> Unit {
   let v = run.edges
   let n = v.length()
   let closed = run.closed
   let r = s.width / 2
   for i in 0..<(if closed { n } else { n + 1 }) {
-    if out.length() > 262144 {
-      return
+    if out.length() >= 4096 && flush is Some(emit) {
+      emit(out)
     }
     let j = if reverse { n - i } else { i }
     let prev = v[(j + n - 1) % n]
@@ -323,9 +340,9 @@ fn side(
         (
           (
             a.cross(b) > 0 &&
-            m.norm() <= r + prev.a.sub(p).norm().min(next.d.sub(p).norm())
+            r * a.cross(b) / k <= prev.a.sub(p).norm().min(next.d.sub(p).norm())
           ) ||
-          (s.join is Miter && m.norm() <= s.miter_limit * r)
+          (a.cross(b) <= 0 && s.join is Miter && m.norm() <= s.miter_limit * r)
         ) {
         out.push(p.add(m))
       } else {
@@ -348,56 +365,193 @@ pub fn Canvas::stroke(
   paint : Paint,
   style : StrokeStyle,
 ) -> Unit {
+  c.stroke_impl(p, paint, style, None)
+}
+
+///|
+priv struct Outline {
+  path : Path
+  style : Map[String, String]
+  matrix : Affine
+  width : Int32
+  height : Int32
+  cells : Array[(Int32, Double)]
+  ranges : Array[(Int32, Int32, Int32)]
+}
+
+///|
+fn Outline::capture(o : Outline, c : Canvas) -> Unit {
+  for y in 0..<o.height {
+    let l = c.lo[y]
+    let h = c.hi[y]
+    if l > h {
+      continue
+    }
+    o.ranges.push((y, l, h))
+    for x in l..<(h + 2).min(o.width + 1) {
+      let i = y * (o.width + 1) + x
+      if c.coverage[i] != 0 {
+        if o.cells.length() >= 2048 {
+          return
+        }
+        o.cells.push((i, c.coverage[i]))
+      }
+    }
+  }
+  if c.outlines.length() >= 8 {
+    ignore(c.outlines.remove(0))
+  }
+  c.outlines.push(o)
+}
+
+///|
+fn Canvas::stroke_svg(
+  c : Canvas,
+  p : Path,
+  paint : Paint,
+  style : Map[String, String],
+) -> Unit {
+  // Parsed SVG paths are immutable. Keep only sparse coverage deltas, before
+  // clipping and paint, so repeated icons can change color and opacity.
+  let m = c.state.matrix
+  let width = c.bitmap.width_px
+  let height = c.bitmap.height_px
+  for entry in c.outlines {
+    let t = entry.matrix
+    if physical_equal(entry.path, p) &&
+      entry.width == width &&
+      entry.height == height &&
+      t.a == m.a &&
+      t.b == m.b &&
+      t.c == m.c &&
+      t.d == m.d &&
+      t.e == m.e &&
+      t.f == m.f &&
+      entry.style == style {
+      for (i, v) in entry.cells {
+        c.coverage[i] = v
+      }
+      for (y, l, h) in entry.ranges {
+        c.lo[y] = l
+        c.hi[y] = h
+      }
+      c.shade_rows(shader(paint, m), None, Some(paint), None)
+      return
+    }
+  }
+  let record = if p.commands.length() <= 64 && height <= 2048 {
+    Some(Outline::{
+      path: p,
+      style,
+      matrix: m,
+      width,
+      height,
+      cells: [],
+      ranges: [],
+    })
+  } else {
+    None
+  }
+  c.stroke_impl(p, paint, stroke_style(style), record)
+}
+
+///|
+fn Canvas::stroke_impl(
+  c : Canvas,
+  p : Path,
+  paint : Paint,
+  style : StrokeStyle,
+  record : Outline?,
+) -> Unit {
   let width = safe(style.width)
   if width <= 0 {
     return
   }
   let s = { ..style, width, }
   let scale = c.state.matrix.size()
-  let paths : Array[Contour] = []
-  let mut budget = 262144
-  let mut direct = true
+  let sweep = Sweep::new(c)
   for contour in stroke_runs(p, scale) {
-    for run in dashed(contour, s) {
-      if budget <= 0 {
-        return
+    if !c.spend(32 * contour.edges.length()) {
+      break
+    }
+    if !contour.drawn {
+      continue
+    }
+    for run in dashed(contour, s, scale~) {
+      if !c.spend(64 + run.edges.length() * 16) {
+        break
       }
-      let mut increasing = true
-      let mut decreasing = true
-      for e in run.edges {
-        increasing = increasing && e.d.x > e.a.x
-        decreasing = decreasing && e.d.x < e.a.x
-      }
-      direct = direct && (increasing || decreasing)
       let points : Array[Point] = []
       if run.edges.is_empty() {
-        if s.cap is Round {
-          let r = pt(width / 2, 0)
-          points.push(run.start.add(r))
-          fan(points, run.start, r, -2 * Pi, scale)
-          budget -= points.length()
+        let r = width / 2
+        match s.cap {
+          Butt => continue
+          Round => {
+            let v = pt(r, 0)
+            points.push(run.start.add(v))
+            fan(points, run.start, v, -2 * Pi, scale)
+          }
+          Square =>
+            for v in [pt(-r, -r), pt(-r, r), pt(r, r), pt(r, -r)] {
+              points.push(run.start.add(v))
+            }
         }
-      } else {
-        side(points, run, false, s, scale)
-        if run.closed {
-          paths.push({ points, closed: true, })
-        }
-        let other = if run.closed { [] } else { points }
-        side(other, run, true, s, scale)
-        budget -= other.length() +
-          (if run.closed { points.length() } else { 0 })
-        paths.push({ points: other, closed: true, })
+        sweep.add(c, points)
         continue
       }
-      paths.push({ points, closed: true, })
+      let mut inner : Bool? = None
+      if run.closed {
+        let mut l = run.start.x
+        let mut t = run.start.y
+        let mut b = t
+        let mut right = l
+        let mut area = 0.0
+        for e in run.edges {
+          area += e.a.cross(e.d)
+          l = l.min(e.a.x)
+          right = right.max(e.a.x)
+          t = t.min(e.a.y)
+          b = b.max(e.a.y)
+        }
+        if area != 0 && (right - l).min(b - t) <= width {
+          inner = Some(area < 0)
+        }
+      }
+      let mut first : Point? = None
+      let emit = fn(chunk : Array[Point]) {
+        if first is None {
+          first = Some(chunk[0])
+        }
+        sweep.add(c, chunk, from=chunk[0])
+        let last = chunk[chunk.length() - 1]
+        chunk.clear()
+        chunk.push(last)
+      }
+      for reverse in [false, true] {
+        if inner is Some(skip) && skip == reverse {
+          continue
+        }
+        side(points, run, reverse, s, scale, flush=emit)
+        if run.closed || reverse {
+          if first is Some(start) {
+            points.push(start)
+            sweep.add(c, points, from=points[0])
+          } else {
+            sweep.add(c, points)
+          }
+          points.clear()
+          first = None
+        }
+      }
     }
   }
   c.raster(
-    paths,
+    [],
     NonZero,
     shader(paint, c.state.matrix),
     None,
-    outline=direct,
+    sweep~,
     paint~,
+    record?,
   )
 }

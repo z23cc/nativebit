@@ -1,7 +1,7 @@
 ///|
 test "full size rounded benchmark gradients match exact raster" {
-  let a = Canvas::new(Bitmap::new(1600, 800))
-  let b = Canvas::new(Bitmap::new(1600, 800))
+  let a = Canvas::new(try! Bitmap::new(1600, 800))
+  let b = Canvas::new(try! Bitmap::new(1600, 800))
   let p = Path::new()
   p.round_rect({ x: 0, y: 0, w: 1600, h: 800, }, 96, 96, 96, 96)
   let stops : Array[Stop] = [

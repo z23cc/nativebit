@@ -62,7 +62,7 @@ fn Point::left(p : Point) -> Point {
 }
 
 ///|
-pub(all) struct Rect {
+pub(all) struct VectorRect {
   x : Double
   y : Double
   w : Double
@@ -370,7 +370,7 @@ pub fn Path::circle(p : Path, x : Double, y : Double, r : Double) -> Unit {
 }
 
 ///|
-pub fn Path::rect(p : Path, r : Rect) -> Unit {
+pub fn Path::rect(p : Path, r : VectorRect) -> Unit {
   p.move_to(r.x, r.y)
   p.line_to(r.x + r.w, r.y)
   p.line_to(r.x + r.w, r.y + r.h)
@@ -381,7 +381,7 @@ pub fn Path::rect(p : Path, r : Rect) -> Unit {
 ///|
 pub fn Path::round_rect(
   p : Path,
-  r : Rect,
+  r : VectorRect,
   tl : Double,
   tr : Double,
   br : Double,
@@ -461,9 +461,6 @@ pub fn Path::flatten(p : Path, tolerance : Double) -> Array[Contour] {
   let mut points : Array[Point] = []
   let mut completed = 0
   for cmd in p.commands {
-    if completed + points.length() >= 262144 {
-      break
-    }
     match cmd {
       Move(a) => {
         completed += points.length()
@@ -474,7 +471,7 @@ pub fn Path::flatten(p : Path, tolerance : Double) -> Array[Contour] {
       Curve(a, b, c) =>
         subdivide(
           (_, _, _, end) => points.push(end),
-          () => points.length(),
+          () => completed + points.length(),
           points[points.length() - 1],
           a,
           b,
@@ -489,12 +486,12 @@ pub fn Path::flatten(p : Path, tolerance : Double) -> Array[Contour] {
 }
 
 ///|
-pub fn Path::bounds(p : Path) -> Rect {
+pub fn Path::bounds(p : Path, tolerance~ : Double = 0.001) -> VectorRect {
   let mut x = 1.0e10
   let mut y = 1.0e10
   let mut r = -1.0e10
   let mut b = -1.0e10
-  for c in p.flatten(0.001) {
+  for c in p.flatten(tolerance) {
     for a in c.points {
       x = x.min(a.x)
       y = y.min(a.y)
@@ -515,9 +512,10 @@ pub fn Path::contains(
   x : Double,
   y : Double,
   rule : FillRule,
+  tolerance~ : Double = 0.01,
 ) -> Bool {
   let mut w = 0
-  for c in p.flatten(0.01) {
+  for c in p.flatten(tolerance) {
     let mut a = c.points[c.points.length() - 1]
     for b in c.points {
       if (a.y > y) != (b.y > y) &&
@@ -534,10 +532,14 @@ pub fn Path::contains(
 }
 
 ///|
-fn Path::measure(p : Path, target : Double) -> (Double, Point) {
+fn Path::measure(
+  p : Path,
+  target : Double,
+  tolerance : Double,
+) -> (Double, Point) {
   let mut s = 0.0
   let mut a = pt(0, 0)
-  for c in p.flatten(0.001) {
+  for c in p.flatten(tolerance) {
     a = c.points[0]
     for i in 1..<(c.points.length() + (if c.closed { 1 } else { 0 })) {
       let b = c.points[i % c.points.length()]
@@ -554,11 +556,22 @@ fn Path::measure(p : Path, target : Double) -> (Double, Point) {
 }
 
 ///|
-pub fn Path::length(p : Path) -> Double {
-  p.measure(1.0e100).0
+pub fn Path::length(p : Path, tolerance~ : Double = 0.001) -> Double {
+  p.measure(1.0e100, tolerance).0
 }
 
 ///|
-pub fn Path::point_at_length(p : Path, s : Double) -> Point {
-  p.measure(s.max(0)).1
+pub fn Path::point_at_length(
+  p : Path,
+  s : Double,
+  tolerance~ : Double = 0.001,
+) -> Point {
+  p.measure(s.max(0), tolerance).1
+}
+
+///|
+pub fn Path::clear(p : Path) -> Unit {
+  p.commands.clear()
+  p.start = pt(0, 0)
+  p.current = p.start
 }

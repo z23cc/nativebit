@@ -7,15 +7,44 @@ pub struct Bitmap {
 }
 
 ///|
-pub fn Bitmap::new(width : Int32, height : Int32) -> Bitmap {
-  let w = if height <= 0 { 0 } else { width.clamp(min=0, max=16384) }
-  let h = height.clamp(min=0, max=(16384).min(16777216 / w.max(1)))
-  {
-    width_px: w,
-    height_px: h,
-    stride: w * 4,
-    bytes: FixedArray::make(w * h * 4, 0),
+pub suberror BitmapError {
+  InvalidSize
+  InvalidBuffer
+}
+
+///|
+fn bitmap_size(width : Int32, height : Int32) -> Int32 raise BitmapError {
+  if width < 0 ||
+    height < 0 ||
+    width > 16384 ||
+    height > 16384 ||
+    width * height > 16777216 {
+    raise InvalidSize
   }
+  width * height * 4
+}
+
+///|
+pub fn Bitmap::new(width : Int32, height : Int32) -> Bitmap raise BitmapError {
+  let size = bitmap_size(width, height)
+  {
+    width_px: width,
+    height_px: height,
+    stride: width * 4,
+    bytes: FixedArray::make(size, 0),
+  }
+}
+
+///|
+pub fn Bitmap::from_bytes(
+  width : Int32,
+  height : Int32,
+  bytes : FixedArray[Byte],
+) -> Bitmap raise BitmapError {
+  if bytes.length() != bitmap_size(width, height) {
+    raise InvalidBuffer
+  }
+  { width_px: width, height_px: height, stride: width * 4, bytes, }
 }
 
 ///|

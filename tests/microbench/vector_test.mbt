@@ -14,7 +14,7 @@ fn vector_sample(name : String, draw : () -> Unit) -> Unit raise {
 
 ///|
 test "vector native raster costs" {
-  let c = @vector.Canvas::new(@vector.Bitmap::new(1600, 800))
+  let c = @vector.Canvas::new(try! @vector.Bitmap::new(1600, 800))
   let chart = @vector.Path::new()
   chart.move_to(0, 400)
   for i in 1..<=1000 {
@@ -77,8 +77,8 @@ test "vector native raster costs" {
   let icon = @vector.parse_svg(
     "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><path d='M8 12l3 3 5-6'/></svg>",
   )
-  let small = @vector.Canvas::new(@vector.Bitmap::new(48, 48), scale=2)
+  let small = @vector.Canvas::new(try! @vector.Bitmap::new(48, 48), scale=2)
   vector_sample("vector icon", () => {
-    icon.render(small, { x: 0, y: 0, w: 24, h: 24, }, blue)
+    ignore(icon.render(small, { x: 0, y: 0, w: 24, h: 24, }, blue))
   })
 }

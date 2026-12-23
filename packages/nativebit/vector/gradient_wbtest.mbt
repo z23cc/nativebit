@@ -1,7 +1,7 @@
 ///|
 fn compare_gradient(paint : Paint, clip : Bool, scale : Double) -> Unit raise {
-  let a = Canvas::new(Bitmap::new(256, 128), scale~)
-  let b = Canvas::new(Bitmap::new(256, 128), scale~)
+  let a = Canvas::new(try! Bitmap::new(256, 128), scale~)
+  let b = Canvas::new(try! Bitmap::new(256, 128), scale~)
   let p = Path::new()
   p.round_rect({ x: 0, y: 0, w: 256 / scale, h: 128 / scale, }, 12, 16, 10, 24)
   let circle = Path::new()
@@ -61,7 +61,7 @@ test "cache snapshots mutable stops and preserves the exact edge at a duplicate 
     { offset: 0.5, color: @nb.Color::rgb(255, 0, 0), },
     { offset: 0.5, color: @nb.Color::rgb(0, 255, 0), },
   ]
-  let c = Canvas::new(Bitmap::new(9, 9))
+  let c = Canvas::new(try! Bitmap::new(9, 9))
   let p = Path::new()
   p.circle(4.5, 4.5, 4)
   let paint = Paint::Linear(pt(0, 0), pt(9, 0), s, Pad)

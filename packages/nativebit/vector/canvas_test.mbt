@@ -6,7 +6,7 @@ fn box_path(x : Double, y : Double, w : Double, h : Double) -> @vector.Path {
 }
 
 ///|
-fn check_dirty(c : @vector.Canvas, expected : @vector.Rect) -> Unit raise {
+fn check_dirty(c : @vector.Canvas, expected : @vector.VectorRect) -> Unit raise {
   let r = c.dirty_rect().unwrap()
   assert_eq(r.x, expected.x)
   assert_eq(r.y, expected.y)

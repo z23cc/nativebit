@@ -229,6 +229,9 @@ fn Scanner::name(t : Scanner) -> String raise SvgError {
 
 ///|
 fn parse_matrix(s : String) -> Affine raise SvgError {
+  if s == "none" {
+    return Affine::identity()
+  }
   let t = scan(s)
   let mut m = Affine::identity()
   t.space()
@@ -242,6 +245,11 @@ fn parse_matrix(s : String) -> Affine raise SvgError {
     t.space()
     while !t.take(41) {
       args.push(t.num())
+      if t.s[t.i:].has_prefix("deg") {
+        t.i += 3
+      } else if t.s[t.i:].has_prefix("px") {
+        t.i += 2
+      }
       t.space()
     }
     let next = match (name, args) {

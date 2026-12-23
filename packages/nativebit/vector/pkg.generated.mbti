@@ -9,6 +9,11 @@ import {
 pub fn parse_svg(String) -> Svg raise SvgError
 
 // Errors
+pub suberror BitmapError {
+  InvalidSize
+  InvalidBuffer
+}
+
 pub suberror SvgError {
   Invalid(Int32)
   Limit(Int32)
@@ -38,7 +43,8 @@ pub struct Bitmap {
   stride : Int32
   bytes : FixedArray[Byte]
 }
-pub fn Bitmap::new(Int32, Int32) -> Self
+pub fn Bitmap::from_bytes(Int32, Int32, FixedArray[Byte]) -> Self raise BitmapError
+pub fn Bitmap::new(Int32, Int32) -> Self raise BitmapError
 
 pub struct Canvas {
   bitmap : Bitmap
@@ -46,8 +52,8 @@ pub struct Canvas {
 }
 pub fn Canvas::clear(Self, color? : @nativebit.Color) -> Unit
 pub fn Canvas::clip_path(Self, Path, rule? : FillRule) -> Unit
-pub fn Canvas::dirty_rect(Self) -> Rect?
-pub fn Canvas::draw_bitmap(Self, Bitmap, Rect, Rect, Filter) -> Unit
+pub fn Canvas::dirty_rect(Self) -> VectorRect?
+pub fn Canvas::draw_bitmap(Self, Bitmap, VectorRect, VectorRect, Filter) -> Unit
 pub fn Canvas::fill(Self, Path, Paint, rule? : FillRule) -> Unit
 pub fn Canvas::new(Bitmap, scale? : Double) -> Self
 pub fn Canvas::restore(Self) -> Unit
@@ -95,33 +101,27 @@ pub(all) enum Paint {
 type Path
 pub fn Path::arc(Self, Double, Double, Double, Double, Double) -> Unit
 pub fn Path::arc_to(Self, Double, Double, Double, Bool, Bool, Double, Double) -> Unit
-pub fn Path::bounds(Self) -> Rect
+pub fn Path::bounds(Self, tolerance? : Double) -> VectorRect
 pub fn Path::circle(Self, Double, Double, Double) -> Unit
+pub fn Path::clear(Self) -> Unit
 pub fn Path::close(Self) -> Unit
-pub fn Path::contains(Self, Double, Double, FillRule) -> Bool
+pub fn Path::contains(Self, Double, Double, FillRule, tolerance? : Double) -> Bool
 pub fn Path::cubic_to(Self, Double, Double, Double, Double, Double, Double) -> Unit
 pub fn Path::ellipse(Self, Double, Double, Double, Double) -> Unit
 pub fn Path::flatten(Self, Double) -> Array[Contour]
-pub fn Path::length(Self) -> Double
+pub fn Path::length(Self, tolerance? : Double) -> Double
 pub fn Path::line_to(Self, Double, Double) -> Unit
 pub fn Path::move_to(Self, Double, Double) -> Unit
 pub fn Path::new() -> Self
-pub fn Path::point_at_length(Self, Double) -> Point
+pub fn Path::point_at_length(Self, Double, tolerance? : Double) -> Point
 pub fn Path::quad_to(Self, Double, Double, Double, Double) -> Unit
-pub fn Path::rect(Self, Rect) -> Unit
-pub fn Path::round_rect(Self, Rect, Double, Double, Double, Double) -> Unit
+pub fn Path::rect(Self, VectorRect) -> Unit
+pub fn Path::round_rect(Self, VectorRect, Double, Double, Double, Double) -> Unit
 pub fn Path::transform(Self, Affine) -> Self
 
 pub(all) struct Point {
   x : Double
   y : Double
-}
-
-pub(all) struct Rect {
-  x : Double
-  y : Double
-  w : Double
-  h : Double
 }
 
 pub(all) enum Spread {
@@ -135,7 +135,7 @@ pub(all) struct Stop {
   color : @nativebit.Color
 }
 
-pub(all) struct StrokeStyle {
+pub struct StrokeStyle {
   width : Double
   cap : Cap
   join : Join
@@ -148,11 +148,18 @@ pub fn StrokeStyle::new(Double, cap? : Cap, join? : Join, miter_limit? : Double,
 pub struct Svg {
   width : Double
   height : Double
-  view_box : Rect
+  view_box : VectorRect
   unsupported : Array[String]
   // private fields
 }
-pub fn Svg::render(Self, Canvas, Rect, @nativebit.Color) -> Unit
+pub fn Svg::render(Self, Canvas, VectorRect, @nativebit.Color) -> Bool
+
+pub(all) struct VectorRect {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
 
 // Type aliases
 

@@ -180,6 +180,34 @@ fn color(s : String, current : @nb.Color) -> @nb.Color {
       return @nb.Color::rgba(part(0), part(1), part(2), part(3))
     }
   }
+  if name.has_prefix("hsl(") || name.has_prefix("hsla(") {
+    let t = scan(name)
+    t.i = if name.has_prefix("hsl(") { 4 } else { 5 }
+    let h = (t.num() catch { _ => 0.0 }) / 30
+    if name[t.i:].has_prefix("deg") {
+      t.i += 3
+    }
+    let sat = unit((t.num() catch { _ => 0.0 }) / 100)
+    ignore(t.take(37))
+    let l = unit((t.num() catch { _ => 0.0 }) / 100)
+    ignore(t.take(37))
+    t.space()
+    ignore(t.take(47))
+    let alpha = t.num() catch { _ => 1.0 }
+    let channel = fn(n : Double) {
+      let k = n + h - 12.0 * ((n + h) / 12).floor()
+      byte(
+        255.0 *
+        (l - sat * l.min(1 - l) * (k - 3).min(9 - k).clamp(min=-1, max=1)),
+      ).to_int()
+    }
+    return @nb.Color::rgba(
+      channel(0),
+      channel(8),
+      channel(4),
+      byte(unit(if t.take(37) { alpha / 100 } else { alpha }) * 255).to_int(),
+    )
+  }
   if name.has_prefix("rgb(") || name.has_prefix("rgba(") {
     let t = scan(name)
     t.i = if name.has_prefix("rgb(") { 4 } else { 5 }

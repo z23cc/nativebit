@@ -883,7 +883,7 @@ fn Ui::bind_tree_row(
   }
   let fg = (p : Palette) => {
     if is_selected() {
-      @nb.Color::rgb(255, 255, 255)
+      p.text_selected()
     } else if on() {
       p.text_primary
     } else {
@@ -919,7 +919,7 @@ fn Ui::bind_tree_row(
     Some({ ..@engine.PaintStyle::default(), radius: @nb.Corners::all(4.0), })
   })
   disc.bind_style_deltas(() => {
-    if on() && is_branch() {
+    if on() && is_branch() && !is_selected() {
       [
         {
           mask: @engine.StateMask::hover(),
@@ -946,7 +946,7 @@ fn Ui::bind_tree_row(
       }
     },
     size=m => m.label_size_pt,
-    color=p => if on() { p.text_muted } else { p.text_disabled },
+    color=p => if on() && !is_selected() { p.text_muted } else { fg(p) },
     layout=@engine.LayoutStyle::default(),
   )
   disc.append(glyph) |> ignore

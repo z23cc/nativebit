@@ -1,0 +1,102 @@
+///|
+/// The one node filled with `bg` and the texts on it, after checking that each is readable there.
+fn Fx::texts_on(
+  self : Fx,
+  bg : @nb.Color,
+) -> (@engine.StableId, Array[String]) raise {
+  let scene = self.scene()
+  let filled : Array[@engine.StableId] = []
+  let out : Array[String] = []
+  fn visit(id : @engine.StableId, inside : Bool) -> Unit raise {
+    if scene.text_of(id) is Some((text, style)) {
+      if inside && text != "" {
+        assert_contrast(style.color, bg, text)
+        out.push(text)
+      }
+      return
+    }
+    let fills = scene.resolved_paint(id) is Some(paint) && paint.bg == bg
+    if fills {
+      filled.push(id)
+    }
+    for child in scene.children_ids(id) {
+      visit(child, inside || fills)
+    }
+  }
+  visit(scene.root_id(), false)
+  assert_eq(filled.length(), 1)
+  (filled[0], out)
+}
+
+///|
+fn contrast_palettes() -> Array[@widgets.Palette] {
+  let light = @widgets.Palette::light()
+  let dark = @widgets.Palette::dark()
+  [
+    light,
+    dark,
+    { ..light, bg_selected: @nb.Color::rgb(235, 238, 249), },
+    { ..dark, bg_selected: dark.bg_active, },
+  ]
+}
+
+///|
+test "the active command keeps its texts readable, under the pointer too" {
+  for palette in contrast_palettes() {
+    let f = layered_fx()
+    f.ui.set_palette(palette)
+    let model = f.scope.signal({
+      ..@widgets.CommandPaletteModel::closed(),
+      open: true,
+    })
+    assert_true(
+      f.ui.command_palette(f.scope, 50UL, model, palette_items, _ => ()),
+    )
+    f.frame()
+    f.frame()
+    let (row, texts) = f.texts_on(palette.bg_selected)
+    assert_eq(texts, ["Open File", "⌘O"])
+    let r = f.scene().abs_rect(row).unwrap()
+    f.driver.push_pointer(r.x + r.w / 2.0, r.y + r.h / 2.0, Move)
+    f.frame()
+    assert_eq(f.texts_on(palette.bg_selected), (row, texts))
+  }
+}
+
+///|
+test "the active suggestion of the editor keeps its text readable" {
+  for palette in contrast_palettes() {
+    let f = layered_fx()
+    f.ui.set_palette(palette)
+    let ed = @widgets.CodeEditor::new(f.driver, f.scope, "pr", language=MoonBit)
+    assist_caret(f, ed, 2)
+    let assist = @widgets.EditorAssist::new(f.scope, ed)
+    f.ui.code_editor(
+      f.scope,
+      f.root,
+      81UL,
+      ed,
+      width=400.0,
+      height=300.0,
+      assist~,
+    )
+    |> ignore
+    f.frame()
+    let req = assist.request_completion().unwrap()
+    assert_true(assist.publish_completions(req, ["print", "println"]))
+    f.frame()
+    f.frame()
+    assert_eq(f.texts_on(palette.bg_selected).1, ["print"])
+  }
+}
+
+///|
+test "the selected tree row keeps its label and arrow readable" {
+  for palette in contrast_palettes() {
+    let f = fx(palette~)
+    f.ui.tree(f.scope, f.root, 40UL, "Files", () => tree_data(), () => 1UL)
+    |> ignore
+    f.frame()
+    assert_eq(f.texts_on(palette.bg_selected).1, ["▾", "Documents"])
+  }
+}

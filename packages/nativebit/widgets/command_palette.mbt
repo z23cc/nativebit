@@ -621,12 +621,16 @@ pub fn Ui::command_palette(
             })
           })
           item.bind_style_deltas(() => {
-            [
-              {
-                mask: @engine.StateMask::hover(),
-                patch: @engine.patch().bg(self.palette.get().bg_hover),
-              },
-            ]
+            if is_active() {
+              []
+            } else {
+              [
+                {
+                  mask: @engine.StateMask::hover(),
+                  patch: @engine.patch().bg(self.palette.get().bg_hover),
+                },
+              ]
+            }
           })
           // A click runs the command the row showed in the accepted frame (rule G).
           self.driver.bind_record_key(item, () => {
@@ -650,7 +654,13 @@ pub fn Ui::command_palette(
               }
             },
             size=m => m.font_size_pt,
-            color=p => p.text_primary,
+            color=p => {
+              if is_active() {
+                p.text_selected()
+              } else {
+                p.text_primary
+              }
+            },
             layout={
               ..@engine.LayoutStyle::default(),
               flex_grow: 1.0,
@@ -674,7 +684,13 @@ pub fn Ui::command_palette(
               }
             },
             size=m => m.label_size_pt,
-            color=p => if is_active() { p.text_primary } else { p.text_muted },
+            color=p => {
+              if is_active() {
+                p.text_selected()
+              } else {
+                p.text_muted
+              }
+            },
             layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
           )
           self.driver.set_ax_hidden(label, true) |> ignore

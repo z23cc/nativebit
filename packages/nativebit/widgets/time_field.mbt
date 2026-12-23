@@ -36,7 +36,6 @@ pub fn TimeOfDay::iso(self : TimeOfDay) -> String {
 }
 
 ///|
-#derive(Eq)
 priv enum TimeSegment {
   Hour
   Minute
@@ -151,8 +150,11 @@ fn TimeSpec::step(
 /// - Each segment is a Tab stop, and Left and Right move between them. Up and Down step the
 ///   segment and wrap inside it.
 /// - Digits fill the segment and move on once no further digit fits: 9 in the hour is nine at
-///   once, 1 waits for a second digit. A single digit counts when the segment loses focus;
-///   Backspace or Escape drops it. A and P, or Up and Down, set the half of the day.
+///   once, 1 waits for a second digit. A second digit that makes no hour, such as 4 after 2, does
+///   nothing. A single digit counts with the next change or when the segment loses focus; Backspace
+///   or Escape drops it. A and P, or Up and Down, set the half of the day.
+/// - A disabled field keeps such a digit, dimmed, and sends nothing. A caller that ignores a change
+///   gets its own time shown again, and an unmounted field loses the digit.
 /// - `min` and `max` hold: a time past a limit becomes the limit. A `min` after `max` is ignored
 ///   with it; a range over midnight is not supported.
 /// - `error` marks the field and is shown below it.
@@ -187,25 +189,50 @@ pub fn Ui::time_field(
   }
   let graph = sc.graph()
   let now = () => graph.untrack(value)
-  // The first digit of a segment that takes a second one.
-  let pending : @signal.Signal[(TimeSegment, Int32)?] = sc.signal(None)
-  let drop_pending = () => pending.set_if_changed(None) |> ignore
+  let segments : Array[TimeSegment] = [Hour, Minute]
+  if seconds {
+    segments.push(Second)
+  }
+  if hour12 {
+    segments.push(Period)
+  }
+  // Per segment, a first digit that waits for its second.
+  let pending : Array[@signal.Signal[Int32?]] = segments.map(_ => {
+    sc.signal(None)
+  })
+  // The waiting digit of segment `i` when it is a value by itself, as 0 is not for a 12 hour clock.
+  let waiting = (i : Int32) => {
+    match pending[i].peek() {
+      Some(n) if n >= spec.range(segments[i]).0 => Some(n)
+      _ => None
+    }
+  }
+  // The time as shown: the caller's, with the digits that wait in it. Every change starts here and
+  // goes out as one, so a digit left waiting while the field was disabled is not lost to the next.
+  let shown = () => {
+    let mut time = now()
+    for i, segment in segments {
+      if waiting(i) is Some(n) {
+        time = spec.write(time, segment, n)
+      }
+    }
+    spec.clamp(time)
+  }
   let send = (next : TimeOfDay) => {
-    drop_pending()
+    for i in 0..<segments.length() {
+      if waiting(i) is Some(_) {
+        pending[i].set(None)
+      }
+    }
     if next != now() {
       on_change(next)
     }
   }
-  let put = (segment : TimeSegment, n : Int32) => {
-    send(spec.clamp(spec.write(now(), segment, n)))
-  }
-  let settle = (segment : TimeSegment) => {
-    if pending.peek() is Some((s, n)) && s == segment {
-      if n >= spec.range(segment).0 {
-        put(segment, n)
-      } else {
-        drop_pending()
-      }
+  let settle = (i : Int32) => {
+    if waiting(i) is Some(_) {
+      send(shown())
+    } else {
+      pending[i].set_if_changed(None) |> ignore
     }
   }
   let has_error = () => !error().is_empty()
@@ -256,13 +283,6 @@ pub fn Ui::time_field(
   })
   self.driver.set_ax_role(field, Some(Group)) |> ignore
   self.driver.set_ax_label(field, label) |> ignore
-  let segments : Array[TimeSegment] = [Hour, Minute]
-  if seconds {
-    segments.push(Second)
-  }
-  if hour12 {
-    segments.push(Period)
-  }
   let nodes : Array[@signal.NodeHandle] = []
   let focus_at = (i : Int32) => {
     if nodes.get(i) is Some(node) {
@@ -299,7 +319,7 @@ pub fn Ui::time_field(
     let focused = self.driver.watch_focus(node)
     let lit = () => focused() && enabled()
     let text = () => {
-      if pending.get() is Some((s, n)) && s == segment {
+      if pending[i].get() is Some(n) {
         return date_digits(n, 2)
       }
       let n = spec.read(value(), segment)
@@ -370,45 +390,33 @@ pub fn Ui::time_field(
     self.driver.set_ax_hidden(glyphs, true) |> ignore
     self.driver.set_ax_role(node, Some(Group)) |> ignore
     self.bind_ax_label(sc, node, () => "\{label} \{segment.name()}, \{text()}")
-    self.driver.on_blur(node, () => if enabled() { settle(segment) }) |> ignore
+    self.on_leave(sc, node, enabled, () => settle(i))
     let step = (delta : Int32) => {
       () => {
-        settle(segment)
-        send(spec.step(now(), segment, delta))
+        // A digit that is no value yet has nothing to step from.
+        if pending[i].peek() is None || waiting(i) is Some(_) {
+          send(spec.step(shown(), segment, delta))
+        }
       }
     }
     let go = (to : Int32) => {
       () => {
-        settle(segment)
+        settle(i)
         focus_at(to)
       }
     }
     let digit = (d : Int32) => {
       () => {
         let (low, high) = spec.range(segment)
-        let n = match pending.peek() {
-          Some((s, first)) if s == segment => {
-            let both = first * 10 + d
-            if both >= low && both <= high {
-              both
-            } else {
-              d
-            }
-          }
-          _ =>
-            if d * 10 <= high {
-              pending.set(Some((segment, d)))
-              return
-            } else {
-              d
-            }
+        let first = pending[i].peek()
+        let n = first.unwrap_or(0) * 10 + d
+        if first is None && d * 10 <= high {
+          pending[i].set(Some(d))
+        } else if n >= low && n <= high {
+          pending[i].set(Some(n))
+          send(shown())
+          focus_at(i + 1)
         }
-        if n < low {
-          drop_pending()
-          return
-        }
-        put(segment, n)
-        focus_at(i + 1)
       }
     }
     self.driver.on_keys(
@@ -424,8 +432,8 @@ pub fn Ui::time_field(
         if segment is Period {
           let half = (n : Int32) => {
             () => {
-              if spec.read(now(), Period) != n {
-                send(spec.step(now(), Period, 1))
+              if spec.read(shown(), Period) != n {
+                send(spec.step(shown(), Period, 1))
               }
             }
           }
@@ -442,9 +450,9 @@ pub fn Ui::time_field(
           }
         }
         // Bound only with a digit to drop, so Escape still closes a dialog around the field.
-        if pending.peek() is Some((s, _)) && s == segment {
+        if pending[i].peek() is Some(_) {
           for vk in [@engine.vk_backspace, @engine.vk_escape] {
-            keys.push((@engine.chord_key(0U, vk), drop_pending))
+            keys.push((@engine.chord_key(0U, vk), () => pending[i].set(None)))
           }
         }
         keys
@@ -453,7 +461,6 @@ pub fn Ui::time_field(
     )
     |> ignore
   }
-  sc.effect(() => if !enabled() { drop_pending() })
   @signal.show_in(sc, outer, has_error, child => {
     let message = self.new_text(
       child,

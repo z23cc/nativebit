@@ -1668,6 +1668,282 @@ void test_uia_v5(int64_t app) {
   drain(app);
 }
 
+// --- (7c) NBAX v6 roles ---------------------------------------------------------------------------
+void check_uia_v6_validation(int64_t w) {
+  constexpr uint32_t enabled = NB_AX_NODE_FLAG_ENABLED;
+  AxNodeSpec node = {0xa0, -1, NB_AX_ROLE_LINK, 0, 0, 80, 24, enabled, u"Node", u"", 0, 0, -1};
+  const auto rejects = [&](uint32_t role, uint32_t flags, int32_t index) {
+    node.role = role;
+    node.flags = flags;
+    node.row_index = index;
+    CHECK(publish(w, build_ax(1, -1, {node}, NB_AX_VERSION_V6)) == 0);
+  };
+  for (uint32_t role = NB_AX_ROLE_LINK; role <= NB_AX_ROLE_MAX_V6; ++role) {
+    node.role = role;
+    node.flags = enabled;
+    node.row_index = role == NB_AX_ROLE_HEADING || role == NB_AX_ROLE_TREE_ITEM ? 1
+                     : role == NB_AX_ROLE_SLIDER                                ? 0
+                                                                                : -1;
+    CHECK(publish(w, build_ax(1, -1, {node}, NB_AX_VERSION_V5)) == 0);
+    rejects(role, enabled | NB_AX_NODE_FLAG_INVALID, node.row_index);
+  }
+  rejects(NB_AX_ROLE_MAX_V6 + 1U, enabled, -1);
+  rejects(NB_AX_ROLE_SEPARATOR, enabled | NB_AX_NODE_FLAG_PRESS, -1);
+  rejects(NB_AX_ROLE_SLIDER, enabled, -1);
+  rejects(NB_AX_ROLE_SLIDER, enabled, 10001);
+  rejects(NB_AX_ROLE_PROGRESS_BAR, enabled, -2);
+  rejects(NB_AX_ROLE_HEADING, enabled, 0);
+  rejects(NB_AX_ROLE_TREE_ITEM, enabled, 0);
+  rejects(NB_AX_ROLE_TREE_ITEM, enabled | NB_AX_NODE_FLAG_EXPANDED, 1);
+  rejects(NB_AX_ROLE_DISCLOSURE, enabled | NB_AX_NODE_FLAG_EXPANDABLE, -1);
+}
+
+void test_uia_v6(int64_t app) {
+  const HRESULT not_enabled = static_cast<HRESULT>(0x80040200UL);
+  const HRESULT not_supported = static_cast<HRESULT>(0x80040204UL);
+  const HRESULT invalid_operation = static_cast<HRESULT>(0x80131509UL);
+  constexpr uint32_t enabled = NB_AX_NODE_FLAG_ENABLED;
+  constexpr uint32_t press = NB_AX_NODE_FLAG_PRESS;
+  constexpr uint32_t focusable = NB_AX_NODE_FLAG_FOCUSABLE;
+  constexpr uint32_t checked = NB_AX_NODE_FLAG_CHECKED;
+  constexpr uint32_t selected = NB_AX_NODE_FLAG_SELECTED;
+  constexpr uint32_t expanded = NB_AX_NODE_FLAG_EXPANDED;
+  constexpr uint32_t active = NB_AX_NODE_FLAG_ACTIVE;
+  constexpr uint32_t expandable = NB_AX_NODE_FLAG_EXPANDABLE;
+  constexpr uint32_t text = NB_AX_VALUE_MODE_INLINE;
+  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_NBAX_V6) != 0U);
+  const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
+  CHECK(w != 0);
+  CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
+  check_uia_v6_validation(w);
+
+  enum NodeIndex {
+    link, toggle, disclosure, slider, disabled_slider, progress, busy, separator, toolbar, menu_bar, image,
+    heading, deep_heading, tree, branch, tree_group, leaf,
+  };
+  // The leaf sits under a plain Group: its container is the Tree, not its parent.
+  std::vector<AxNodeSpec> nodes = {
+      {0xa1, -1, NB_AX_ROLE_LINK, 0, 0, 80, 24, enabled | press | focusable, u"Docs", u"", 0, 0, -1},
+      {0xa2, -1, NB_AX_ROLE_TOGGLE_BUTTON, 0, 24, 80, 24, enabled | press | focusable | checked, u"Bold", u"", 0, 0, -1},
+      {0xa3, -1, NB_AX_ROLE_DISCLOSURE, 0, 48, 80, 24, enabled | press | focusable, u"More", u"", 0, 0, -1},
+      {0xa4, -1, NB_AX_ROLE_SLIDER, 0, 72, 80, 24, enabled | focusable, u"Volume", u"3 of 10", text, 0, 3000},
+      {0xa5, -1, NB_AX_ROLE_SLIDER, 0, 96, 80, 24, 0U, u"Locked", u"", 0, 0, 5000},
+      {0xa6, -1, NB_AX_ROLE_PROGRESS_BAR, 0, 120, 80, 24, enabled, u"Copy", u"42%", text, 0, 4200},
+      {0xa7, -1, NB_AX_ROLE_PROGRESS_BAR, 0, 144, 80, 24, enabled, u"Busy", u"", 0, 0, -1},
+      {0xa8, -1, NB_AX_ROLE_SEPARATOR, 0, 168, 80, 2, enabled, u"", u"", 0, 0, -1},
+      {0xa9, -1, NB_AX_ROLE_TOOLBAR, 0, 170, 80, 24, enabled, u"Tools", u"", 0, 0, -1},
+      {0xaa, -1, NB_AX_ROLE_MENU_BAR, 0, 194, 80, 24, enabled, u"Menu", u"", 0, 0, -1},
+      {0xab, -1, NB_AX_ROLE_IMAGE, 0, 218, 80, 24, enabled, u"Logo", u"", 0, 0, -1},
+      {0xac, -1, NB_AX_ROLE_HEADING, 0, 242, 80, 24, enabled, u"Title", u"", 0, 0, 2},
+      {0xad, -1, NB_AX_ROLE_HEADING, 0, 266, 80, 24, enabled, u"Deep", u"", 0, 0, 12},
+      {0xae, -1, NB_AX_ROLE_TREE, 0, 290, 80, 96, enabled | focusable, u"Files", u"", 0, 0, -1},
+      {0x1000000afULL, tree, NB_AX_ROLE_TREE_ITEM, 0, 290, 80, 24,
+       enabled | press | selected | active | expandable, u"src", u"", 0, 0, 1},
+      {0xb0, tree, 1U, 0, 314, 80, 24, enabled, u"", u"", 0, 0, -1},
+      {0xb1, tree_group, NB_AX_ROLE_TREE_ITEM, 0, 314, 80, 24, enabled | press, u"main.mbt", u"", 0, 0, 2},
+  };
+  uint32_t rev = 0;
+  const auto notifications = [&] { return nb_win_uia_test_notification_count(ctx(w)); };
+  const auto commit = [&](int32_t focused_idx) {
+    const int32_t before = notifications();
+    CHECK(publish(w, build_ax(++rev, focused_idx, nodes, NB_AX_VERSION_V6)) == 1);
+    return notifications() - before;
+  };
+  (void)commit(-1);
+  auto *root = nb_win_uia_test_root(ctx(w));
+  CHECK(root != nullptr);
+  auto *root_fragment = uia_interface<IRawElementProviderFragment>(root);
+  std::vector<IRawElementProviderFragment *> fragments;
+  std::vector<IRawElementProviderSimple *> providers;
+  std::vector<IRawElementProviderFragment *> last_child(nodes.size() + 1U, nullptr);
+  for (const AxNodeSpec &node : nodes) {
+    auto *parent = node.parent < 0 ? root_fragment : fragments[static_cast<size_t>(node.parent)];
+    auto *&previous = last_child[static_cast<size_t>(node.parent + 1)];
+    auto *fragment = previous ? uia_navigate(previous, NavigateDirection_NextSibling)
+                              : uia_navigate(parent, NavigateDirection_FirstChild);
+    CHECK(fragment != nullptr);
+    check_uia_packed_id(fragment, node.pk);
+    previous = fragment;
+    fragments.push_back(fragment);
+    providers.push_back(uia_interface<IRawElementProviderSimple>(fragment));
+  }
+
+  const std::pair<NodeIndex, long> types[] = {
+      {link, UIA_HyperlinkControlTypeId},     {toggle, UIA_ButtonControlTypeId},
+      {disclosure, UIA_ButtonControlTypeId},  {slider, UIA_SliderControlTypeId},
+      {progress, UIA_ProgressBarControlTypeId}, {separator, UIA_SeparatorControlTypeId},
+      {toolbar, UIA_ToolBarControlTypeId},    {menu_bar, UIA_MenuBarControlTypeId},
+      {image, UIA_ImageControlTypeId},        {heading, UIA_TextControlTypeId},
+      {tree, UIA_TreeControlTypeId},          {branch, UIA_TreeItemControlTypeId},
+  };
+  for (const auto &[node, type] : types) check_uia_control_type(providers[node], type);
+  const auto check_patterns = [&](NodeIndex node, const std::vector<PATTERNID> &expected) {
+    for (const PATTERNID id : {UIA_InvokePatternId, UIA_TogglePatternId, UIA_ExpandCollapsePatternId,
+                               UIA_SelectionPatternId, UIA_SelectionItemPatternId, UIA_RangeValuePatternId}) {
+      IUnknown *pattern = nullptr;
+      CHECK(providers[node]->GetPatternProvider(id, &pattern) == S_OK);
+      bool wanted = false;
+      for (const PATTERNID e : expected) wanted = wanted || e == id;
+      CHECK((pattern != nullptr) == wanted);
+      if (pattern) pattern->Release();
+    }
+  };
+  check_patterns(link, {UIA_InvokePatternId});
+  check_patterns(toggle, {UIA_TogglePatternId});
+  check_patterns(disclosure, {UIA_ExpandCollapsePatternId});
+  check_patterns(slider, {UIA_RangeValuePatternId});
+  check_patterns(progress, {UIA_RangeValuePatternId});
+  check_patterns(tree, {UIA_SelectionPatternId});
+  check_patterns(branch, {UIA_ExpandCollapsePatternId, UIA_SelectionItemPatternId});
+  check_patterns(leaf, {UIA_ExpandCollapsePatternId, UIA_SelectionItemPatternId});
+  for (const NodeIndex node : {busy, separator, toolbar, menu_bar, image, heading}) check_patterns(node, {});
+  const auto check_number = [&](NodeIndex node, PROPERTYID id, long expected) {
+    VARIANT value{};
+    CHECK(providers[node]->GetPropertyValue(id, &value) == S_OK);
+    CHECK(expected == 0 ? value.vt == VT_EMPTY : (value.vt == VT_I4 && value.lVal == expected));
+    CHECK(VariantClear(&value) == S_OK);
+  };
+  // 80052 is HeadingLevel2 and 80059 is HeadingLevel9, the deepest one UIA has.
+  check_number(heading, UIA_HeadingLevelPropertyId, 80052);
+  check_number(deep_heading, UIA_HeadingLevelPropertyId, 80059);
+  check_number(leaf, UIA_HeadingLevelPropertyId, 0);
+  check_number(branch, UIA_LevelPropertyId, 1);
+  check_number(leaf, UIA_LevelPropertyId, 2);
+  check_number(heading, UIA_LevelPropertyId, 0);
+  drain(app);
+
+  auto *invoke = uia_pattern<IInvokeProvider>(providers[link], UIA_InvokePatternId);
+  CHECK(invoke->Invoke() == S_OK);
+  check_uia_press(app, w, rev, nodes[link].pk);
+  invoke->Release();
+  auto *toggle_provider = uia_pattern<IToggleProvider>(providers[toggle], UIA_TogglePatternId);
+  ToggleState toggle_state = ToggleState_Indeterminate;
+  CHECK(toggle_provider->get_ToggleState(&toggle_state) == S_OK && toggle_state == ToggleState_On);
+  CHECK(toggle_provider->Toggle() == S_OK);
+  check_uia_press(app, w, rev, nodes[toggle].pk);
+
+  const auto check_range = [](IRangeValueProvider *range, double expected, BOOL read_only) {
+    double value = -1.0;
+    double low = -1.0;
+    double high = -1.0;
+    BOOL actual = !read_only;
+    CHECK(range->get_Value(&value) == S_OK && value == expected);
+    CHECK(range->get_Minimum(&low) == S_OK && low == 0.0);
+    CHECK(range->get_Maximum(&high) == S_OK && high == 100.0);
+    CHECK(range->get_IsReadOnly(&actual) == S_OK && actual == read_only);
+  };
+  auto *range = uia_pattern<IRangeValueProvider>(providers[slider], UIA_RangeValuePatternId);
+  check_range(range, 30.0, FALSE);
+  // The app owns the step: a target only says which way to go, once.
+  CHECK(range->SetValue(80.0) == S_OK);
+  check_uia_action(app, w, rev, nodes[slider].pk, NB_AX_ACTION_INCREMENT);
+  CHECK(range->SetValue(29.0) == S_OK);
+  check_uia_action(app, w, rev, nodes[slider].pk, NB_AX_ACTION_DECREMENT);
+  CHECK(range->SetValue(30.0) == S_OK);
+  CHECK(range->SetValue(100.5) == E_INVALIDARG);
+  CHECK(range->SetValue(-1.0) == E_INVALIDARG);
+  auto *locked = uia_pattern<IRangeValueProvider>(providers[disabled_slider], UIA_RangeValuePatternId);
+  check_range(locked, 50.0, TRUE);
+  CHECK(locked->SetValue(60.0) == not_enabled);
+  locked->Release();
+  auto *progress_range = uia_pattern<IRangeValueProvider>(providers[progress], UIA_RangeValuePatternId);
+  check_range(progress_range, 42.0, TRUE);
+  CHECK(progress_range->SetValue(50.0) == invalid_operation);
+  CHECK(poll_all(app).empty());
+
+  const auto expand_pattern = [&](NodeIndex node, ExpandCollapseState expected) {
+    auto *expand = uia_pattern<IExpandCollapseProvider>(providers[node], UIA_ExpandCollapsePatternId);
+    ExpandCollapseState state = ExpandCollapseState_PartiallyExpanded;
+    CHECK(expand->get_ExpandCollapseState(&state) == S_OK && state == expected);
+    return expand;
+  };
+  auto *disclosure_expand = expand_pattern(disclosure, ExpandCollapseState_Collapsed);
+  CHECK(disclosure_expand->Expand() == S_OK);
+  check_uia_action(app, w, rev, nodes[disclosure].pk, NB_AX_ACTION_EXPAND);
+  auto *branch_expand = expand_pattern(branch, ExpandCollapseState_Collapsed);
+  CHECK(branch_expand->Expand() == S_OK);
+  check_uia_action(app, w, rev, nodes[branch].pk, NB_AX_ACTION_EXPAND);
+  auto *leaf_expand = expand_pattern(leaf, ExpandCollapseState_LeafNode);
+  CHECK(leaf_expand->Expand() == invalid_operation);
+  CHECK(leaf_expand->Collapse() == invalid_operation);
+  CHECK(poll_all(app).empty());
+
+  auto *leaf_item = uia_pattern<ISelectionItemProvider>(providers[leaf], UIA_SelectionItemPatternId);
+  BOOL is_selected = TRUE;
+  CHECK(leaf_item->get_IsSelected(&is_selected) == S_OK && is_selected == FALSE);
+  IRawElementProviderSimple *container = nullptr;
+  CHECK(leaf_item->get_SelectionContainer(&container) == S_OK && container != nullptr);
+  check_uia_packed_id(container, nodes[tree].pk);
+  container->Release();
+  CHECK(leaf_item->Select() == S_OK);
+  check_uia_press(app, w, rev, nodes[leaf].pk);
+  auto *selection = uia_pattern<ISelectionProvider>(providers[tree], UIA_SelectionPatternId);
+  SAFEARRAY *items = nullptr;
+  CHECK(selection->GetSelection(&items) == S_OK);
+  check_uia_provider_array(items, nodes[branch].pk);
+  CHECK(SafeArrayDestroy(items) == S_OK);
+
+  // Focus stays on the Tree while its active item is what UIA reports as focused.
+  const auto check_focus = [&](uint64_t expected_pk) {
+    IRawElementProviderFragment *focus = nullptr;
+    CHECK(root->GetFocus(&focus) == S_OK && focus != nullptr);
+    check_uia_packed_id(focus, expected_pk);
+    focus->Release();
+  };
+  nodes[tree].flags |= NB_AX_NODE_FLAG_FOCUSED;
+  CHECK(commit(tree) == 1);
+  check_focus(nodes[branch].pk);
+  nodes[branch].flags &= ~(active | selected);
+  nodes[leaf].flags |= active | selected;
+  CHECK(commit(tree) == 3);  // focus and two IsSelected changes
+  check_focus(nodes[leaf].pk);
+  CHECK(leaf_item->get_IsSelected(&is_selected) == S_OK && is_selected == TRUE);
+  nodes[leaf].flags &= ~active;
+  CHECK(commit(tree) == 1);
+  check_focus(nodes[tree].pk);
+
+  // Every state change is one event; a reworded value is another.
+  nodes[toggle].flags &= ~checked;
+  CHECK(commit(tree) == 1);
+  nodes[disclosure].flags |= expanded;
+  nodes[branch].flags |= expanded;
+  CHECK(commit(tree) == 2);
+  expand_pattern(branch, ExpandCollapseState_Expanded)->Release();
+  CHECK(disclosure_expand->Collapse() == S_OK);
+  check_uia_action(app, w, rev, nodes[disclosure].pk, NB_AX_ACTION_COLLAPSE);
+  nodes[branch].flags &= ~(expanded | expandable);
+  CHECK(commit(tree) == 1);
+  expand_pattern(branch, ExpandCollapseState_LeafNode)->Release();
+  nodes[slider].row_index = 4000;
+  nodes[slider].value = u"4 of 10";
+  CHECK(commit(tree) == 2);  // RangeValue.Value and Value.Value
+  check_range(range, 40.0, FALSE);
+  nodes[busy].row_index = 1000;
+  CHECK(commit(tree) == 1);
+  check_patterns(busy, {UIA_RangeValuePatternId});
+  // Without a position again the pattern goes, and a client still holding it is told so.
+  nodes[progress].row_index = -1;
+  CHECK(commit(tree) == 0);
+  double value = 0.0;
+  CHECK(progress_range->get_Value(&value) == not_supported);
+
+  drain(app);
+  selection->Release();
+  leaf_item->Release();
+  leaf_expand->Release();
+  branch_expand->Release();
+  disclosure_expand->Release();
+  progress_range->Release();
+  range->Release();
+  toggle_provider->Release();
+  for (auto *provider : providers) provider->Release();
+  for (auto *fragment : fragments) fragment->Release();
+  root_fragment->Release();
+  root->Release();
+  nb_host_window_destroy(w);
+  drain(app);
+}
+
 // --- (8) silent pump: 0 ticks, real sleeping, cross-thread wake --------------------------------
 void test_silent_pump(int64_t app) {
   const int64_t w = nb_win_test_create_logical_window(app, 400, 300, 1.0f);
@@ -1870,6 +2146,7 @@ int main() {
   test_uia_v3(app);
   test_uia_v4(app);
   test_uia_v5(app);
+  test_uia_v6(app);
   test_silent_pump(app);
   test_files_dropped(app);
   test_physical_peer_windows(app);

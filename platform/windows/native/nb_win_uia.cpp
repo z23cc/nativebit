@@ -1,9 +1,10 @@
-// Windows x64 host (Lane B): on-demand UI Automation bridge for NBAX v1..v5 snapshots.
+// Windows x64 host (Lane B): on-demand UI Automation bridge for NBAX v1..v6 snapshots.
 // WM_GETOBJECT -> IRawElementProviderFragmentRoot; strict NBAX validation into an immutable
 // snapshot; publish stages a candidate that is committed only once its frame is Accepted;
 // wrappers are bound to (window_gen, epoch, packed_id) and turn stale with
 // UIA_E_ELEMENTNOTAVAILABLE; Invoke / Toggle / Select / Expand / Collapse / SetValue / SetFocus
-// only enqueue ledger AX actions (Toggle and Select are Press); UIA notifications are raised
+// only enqueue ledger AX actions (Toggle and Select are Press, RangeValue.SetValue is one
+// Increment or Decrement); UIA notifications are raised
 // outside every lock; 30 s inactivity hysteresis.
 
 #ifndef _CRT_SECURE_NO_WARNINGS
@@ -41,6 +42,8 @@ constexpr uint64_t kAxInactivityNs = 30000000000ULL;
 constexpr uint64_t kAxMaxStagedValueBytes = 16777216ULL;
 constexpr uint64_t kAxMaxStagedWindowBytes = 67108864ULL;
 constexpr size_t kAxMaxSetValueUtf8 = 4194304U;
+// HeadingLevel_None; HeadingLevel1..HeadingLevel9 follow it. Older SDK headers lack the names.
+constexpr LONG kHeadingLevelNone = 80050;
 
 struct NbAxNode {
   uint64_t packed_id = 0ULL;
@@ -66,11 +69,11 @@ struct NbAxNode {
 
 struct NbAxSnapshot {
   uint32_t rev = 0U;
-  // Wire version of the packet. Validity is reported only for v5, the first version that can say it.
+  // Wire version of the packet. Validity is reported from v5, the first version that can say it.
   uint16_t version = 0U;
   int32_t focused_idx = -1;
-  // What UIA reports as focused: the active option of the focused, expanded ComboBox's popup,
-  // else focused_idx. Keyboard focus stays on the ComboBox.
+  // What UIA reports as focused: the active option of the focused, expanded ComboBox's popup or
+  // the active item of the focused Tree, else focused_idx. Keyboard focus stays on the container.
   int32_t effective_focus_idx = -1;
   int32_t status_idx = -1;
   std::vector<NbAxNode> nodes;
@@ -227,6 +230,19 @@ long nb_control_type(uint32_t role) {
     case NB_AX_ROLE_MODAL_DIALOG: return UIA_PaneControlTypeId;
     // The text of an aria-errormessage; its control points at it through DescribedBy.
     case NB_AX_ROLE_ERROR_MESSAGE: return UIA_TextControlTypeId;
+    // The v6 roles follow Core-AAM's mapping of the ARIA role each one is named after.
+    case NB_AX_ROLE_LINK: return UIA_HyperlinkControlTypeId;
+    case NB_AX_ROLE_TOGGLE_BUTTON:
+    case NB_AX_ROLE_DISCLOSURE: return UIA_ButtonControlTypeId;
+    case NB_AX_ROLE_SLIDER: return UIA_SliderControlTypeId;
+    case NB_AX_ROLE_PROGRESS_BAR: return UIA_ProgressBarControlTypeId;
+    case NB_AX_ROLE_SEPARATOR: return UIA_SeparatorControlTypeId;
+    case NB_AX_ROLE_TOOLBAR: return UIA_ToolBarControlTypeId;
+    case NB_AX_ROLE_MENU_BAR: return UIA_MenuBarControlTypeId;
+    case NB_AX_ROLE_IMAGE: return UIA_ImageControlTypeId;
+    case NB_AX_ROLE_HEADING: return UIA_TextControlTypeId;
+    case NB_AX_ROLE_TREE: return UIA_TreeControlTypeId;
+    case NB_AX_ROLE_TREE_ITEM: return UIA_TreeItemControlTypeId;
     default: return UIA_GroupControlTypeId;
   }
 }
@@ -271,20 +287,45 @@ std::vector<uint16_t> nb_help_text(const NbAxSnapshot &snap, const NbAxNode &n) 
   return tip;
 }
 
-bool nb_is_toggle_role(uint32_t role) { return role == NB_AX_ROLE_CHECK_BOX || role == NB_AX_ROLE_SWITCH; }
-
-bool nb_is_selection_item_role(uint32_t role) {
-  return role == NB_AX_ROLE_RADIO_BUTTON || role == NB_AX_ROLE_TAB || role == NB_AX_ROLE_LIST_OPTION;
+bool nb_is_toggle_role(uint32_t role) {
+  return role == NB_AX_ROLE_CHECK_BOX || role == NB_AX_ROLE_SWITCH || role == NB_AX_ROLE_TOGGLE_BUTTON;
 }
 
-PATTERNID nb_choice_pattern(uint32_t role) {
-  if (nb_is_toggle_role(role)) return UIA_TogglePatternId;
-  if (role == NB_AX_ROLE_RADIO_GROUP || role == NB_AX_ROLE_TAB_LIST || role == NB_AX_ROLE_LIST_BOX) {
-    return UIA_SelectionPatternId;
+bool nb_is_selection_item_role(uint32_t role) {
+  return role == NB_AX_ROLE_RADIO_BUTTON || role == NB_AX_ROLE_TAB || role == NB_AX_ROLE_LIST_OPTION ||
+         role == NB_AX_ROLE_TREE_ITEM;
+}
+
+bool nb_is_selection_role(uint32_t role) {
+  return role == NB_AX_ROLE_RADIO_GROUP || role == NB_AX_ROLE_TAB_LIST || role == NB_AX_ROLE_LIST_BOX ||
+         role == NB_AX_ROLE_TREE;
+}
+
+bool nb_is_expand_role(uint32_t role) {
+  return role == NB_AX_ROLE_COMBO_BOX || role == NB_AX_ROLE_DISCLOSURE || role == NB_AX_ROLE_TREE_ITEM;
+}
+
+bool nb_is_range_role(uint32_t role) {
+  return role == NB_AX_ROLE_SLIDER || role == NB_AX_ROLE_PROGRESS_BAR;
+}
+
+// The patterns a node has by role. A TreeItem has two of them.
+bool nb_has_pattern(const NbAxNode &n, PATTERNID pattern) {
+  switch (pattern) {
+    case UIA_TogglePatternId: return nb_is_toggle_role(n.role);
+    case UIA_SelectionPatternId: return nb_is_selection_role(n.role);
+    case UIA_SelectionItemPatternId: return nb_is_selection_item_role(n.role);
+    case UIA_ExpandCollapsePatternId: return nb_is_expand_role(n.role);
+    // An indeterminate progress bar has no value to report.
+    case UIA_RangeValuePatternId: return nb_is_range_role(n.role) && n.row_index >= 0;
+    default: return false;
   }
-  if (nb_is_selection_item_role(role)) return UIA_SelectionItemPatternId;
-  if (role == NB_AX_ROLE_COMBO_BOX) return UIA_ExpandCollapsePatternId;
-  return 0;
+}
+
+// Choice roles act through Toggle / SelectionItem / ExpandCollapse instead of Invoke.
+bool nb_is_choice_role(uint32_t role) {
+  return nb_is_toggle_role(role) || nb_is_selection_role(role) || nb_is_selection_item_role(role) ||
+         nb_is_expand_role(role);
 }
 
 bool nb_is_checked(const NbAxNode &n) { return (n.flags & NB_AX_NODE_FLAG_CHECKED) != 0U; }
@@ -296,13 +337,24 @@ bool nb_is_settable(const NbAxNode &n) {
 
 bool nb_is_expanded(const NbAxNode &n) { return (n.flags & NB_AX_NODE_FLAG_EXPANDED) != 0U; }
 
+ExpandCollapseState nb_expand_state(const NbAxNode &n) {
+  if (n.role == NB_AX_ROLE_TREE_ITEM && (n.flags & NB_AX_NODE_FLAG_EXPANDABLE) == 0U) {
+    return ExpandCollapseState_LeafNode;
+  }
+  return nb_is_expanded(n) ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
+}
+
+// The position of a slider or progress bar as a percentage.
+double nb_range_value(const NbAxNode &n) { return static_cast<double>(n.row_index) / 100.0; }
+
 // Radios report selection through CHECKED (v2); tabs and options through SELECTED (v3).
 bool nb_is_selected(const NbAxNode &n) {
   return (n.flags & (n.role == NB_AX_ROLE_RADIO_BUTTON ? NB_AX_NODE_FLAG_CHECKED : NB_AX_NODE_FLAG_SELECTED)) != 0U;
 }
 
-// Selection container of item `idx`: the nearest radio group for a radio, the direct TabList
-// parent for a tab, the direct ListBox parent for an option; -1 when there is none.
+// Selection container of item `idx`: the nearest radio group for a radio, the nearest Tree for a
+// tree item, the direct TabList parent for a tab, the direct ListBox parent for an option; -1 when
+// there is none.
 int32_t nb_selection_container_of(const NbAxSnapshot &snap, int32_t idx) {
   const NbAxNode &item = snap.nodes[static_cast<size_t>(idx)];
   const int32_t p = item.parent;
@@ -310,16 +362,17 @@ int32_t nb_selection_container_of(const NbAxSnapshot &snap, int32_t idx) {
   const uint32_t parent_role = snap.nodes[static_cast<size_t>(p)].role;
   if (item.role == NB_AX_ROLE_TAB) return parent_role == NB_AX_ROLE_TAB_LIST ? p : -1;
   if (item.role == NB_AX_ROLE_LIST_OPTION) return parent_role == NB_AX_ROLE_LIST_BOX ? p : -1;
-  if (item.role != NB_AX_ROLE_RADIO_BUTTON) return -1;
+  if (item.role != NB_AX_ROLE_RADIO_BUTTON && item.role != NB_AX_ROLE_TREE_ITEM) return -1;
+  const uint32_t wanted = item.role == NB_AX_ROLE_TREE_ITEM ? NB_AX_ROLE_TREE : NB_AX_ROLE_RADIO_GROUP;
   int32_t g = p;
-  while (g >= 0 && snap.nodes[static_cast<size_t>(g)].role != NB_AX_ROLE_RADIO_GROUP) {
+  while (g >= 0 && snap.nodes[static_cast<size_t>(g)].role != wanted) {
     g = snap.nodes[static_cast<size_t>(g)].parent;
   }
   return g;
 }
 
-// Every v2..v4 role (11..23) states focusability and enablement through its own bits, including
-// TabPanel, which has no choice pattern. Roles 21..23 never carry FOCUSABLE.
+// Every role from v2 on (11..36) states focusability and enablement through its own bits, including
+// TabPanel, which has no choice pattern. The passive ones never carry FOCUSABLE.
 bool nb_uses_focusable_bit(uint32_t role) { return role > NB_AX_ROLE_MAX_V1; }
 
 // TabPanel and ListBox reuse row_index as the index of their selected Tab / expanded ComboBox.
@@ -344,7 +397,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
                             public IToggleProvider,
                             public ISelectionProvider,
                             public ISelectionItemProvider,
-                            public IExpandCollapseProvider {
+                            public IExpandCollapseProvider,
+                            public IRangeValueProvider {
  public:
   NbUiaProvider(std::shared_ptr<NbAxShared> sh, uint32_t epoch, uint64_t packed_id)
       : sh_(std::move(sh)), window_gen_(sh_->window_gen), epoch_(epoch), packed_id_(packed_id) {}
@@ -373,6 +427,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       *ppv = static_cast<ISelectionItemProvider *>(this);
     } else if (!is_root() && IsEqualIID(riid, __uuidof(IExpandCollapseProvider))) {
       *ppv = static_cast<IExpandCollapseProvider *>(this);
+    } else if (!is_root() && IsEqualIID(riid, __uuidof(IRangeValueProvider))) {
+      *ppv = static_cast<IRangeValueProvider *>(this);
     } else {
       return E_NOINTERFACE;
     }
@@ -400,21 +456,24 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     const HRESULT hr = Resolve(&snap, &n);
     if (FAILED(hr)) return hr;
     if (is_root()) return S_OK;
-    // Choice roles act through Toggle / SelectionItem / ExpandCollapse instead of Invoke.
-    const PATTERNID choice = nb_choice_pattern(n.role);
-    if (patternId == UIA_TogglePatternId && choice == patternId) {
+    const bool has = nb_has_pattern(n, patternId);
+    if (patternId == UIA_TogglePatternId && has) {
       *pRetVal = static_cast<IToggleProvider *>(this);
       AddRef();
-    } else if (patternId == UIA_SelectionItemPatternId && choice == patternId) {
+    } else if (patternId == UIA_SelectionItemPatternId && has) {
       *pRetVal = static_cast<ISelectionItemProvider *>(this);
       AddRef();
-    } else if (patternId == UIA_SelectionPatternId && choice == patternId) {
+    } else if (patternId == UIA_SelectionPatternId && has) {
       *pRetVal = static_cast<ISelectionProvider *>(this);
       AddRef();
-    } else if (patternId == UIA_ExpandCollapsePatternId && choice == patternId) {
+    } else if (patternId == UIA_ExpandCollapsePatternId && has) {
       *pRetVal = static_cast<IExpandCollapseProvider *>(this);
       AddRef();
-    } else if (patternId == UIA_InvokePatternId && choice == 0 && (n.flags & NB_AX_NODE_FLAG_PRESS) != 0U) {
+    } else if (patternId == UIA_RangeValuePatternId && has) {
+      *pRetVal = static_cast<IRangeValueProvider *>(this);
+      AddRef();
+    } else if (patternId == UIA_InvokePatternId && !nb_is_choice_role(n.role) &&
+               (n.flags & NB_AX_NODE_FLAG_PRESS) != 0U) {
       *pRetVal = static_cast<IInvokeProvider *>(this);
       AddRef();
     } else if (patternId == UIA_ValuePatternId &&
@@ -516,6 +575,18 @@ class NbUiaProvider final : public IRawElementProviderSimple,
         break;
       case UIA_IsDialogPropertyId:
         if (n.role == NB_AX_ROLE_MODAL_DIALOG) SetBool(pRetVal, true);
+        break;
+      case UIA_HeadingLevelPropertyId:
+        if (n.role == NB_AX_ROLE_HEADING) {
+          pRetVal->vt = VT_I4;
+          pRetVal->lVal = kHeadingLevelNone + (n.row_index < 9 ? n.row_index : 9);
+        }
+        break;
+      case UIA_LevelPropertyId:
+        if (n.role == NB_AX_ROLE_TREE_ITEM) {
+          pRetVal->vt = VT_I4;
+          pRetVal->lVal = n.row_index;
+        }
         break;
       default:
         break;
@@ -695,17 +766,49 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     }
     return S_OK;
   }
+  // IRangeValueProvider has the same method. A slider answers it for RangeValue: its Value only
+  // puts the position in words and refuses SetValue.
   STDMETHODIMP get_IsReadOnly(BOOL *pRetVal) override {
     if (pRetVal == nullptr) return E_INVALIDARG;
     NbAxNode n;
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n);
     if (FAILED(hr)) return hr;
-    *pRetVal = nb_is_settable(n) ? FALSE : TRUE;
+    *pRetVal = (nb_is_settable(n) || nb_ax_allows_step(n.role, n.flags)) ? FALSE : TRUE;
     return S_OK;
   }
 
-  // IToggleProvider (check box, switch)
+  // IRangeValueProvider (slider, progress bar), 0 to 100. The app decides how far a step goes, so
+  // SetValue can only move one step toward `val`.
+  STDMETHODIMP SetValue(double val) override {
+    NbAxNode n;
+    NbSnapPtr snap;
+    const HRESULT hr = Resolve(&snap, &n, UIA_RangeValuePatternId);
+    if (FAILED(hr)) return hr;
+    if (n.role != NB_AX_ROLE_SLIDER) return kInvalidOperation;
+    if (!(val >= 0.0 && val <= 100.0)) return E_INVALIDARG;
+    const double now = nb_range_value(n);
+    if (val > now) return Enqueue(NB_AX_ACTION_INCREMENT, nullptr, UIA_RangeValuePatternId);
+    if (val < now) return Enqueue(NB_AX_ACTION_DECREMENT, nullptr, UIA_RangeValuePatternId);
+    return S_OK;
+  }
+  STDMETHODIMP get_Value(double *pRetVal) override {
+    if (pRetVal == nullptr) return E_INVALIDARG;
+    *pRetVal = 0.0;
+    NbAxNode n;
+    NbSnapPtr snap;
+    const HRESULT hr = Resolve(&snap, &n, UIA_RangeValuePatternId);
+    if (FAILED(hr)) return hr;
+    *pRetVal = nb_range_value(n);
+    return S_OK;
+  }
+  STDMETHODIMP get_Maximum(double *pRetVal) override { return RangeConstant(100.0, pRetVal); }
+  STDMETHODIMP get_Minimum(double *pRetVal) override { return RangeConstant(0.0, pRetVal); }
+  // The real step is the app's; a client that adds these to the value still asks the right way.
+  STDMETHODIMP get_LargeChange(double *pRetVal) override { return RangeConstant(10.0, pRetVal); }
+  STDMETHODIMP get_SmallChange(double *pRetVal) override { return RangeConstant(1.0, pRetVal); }
+
+  // IToggleProvider (check box, switch, toggle button)
   STDMETHODIMP Toggle() override {
     return Enqueue(NB_AX_ACTION_PRESS, nullptr, UIA_TogglePatternId);
   }
@@ -719,7 +822,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     return S_OK;
   }
 
-  // ISelectionProvider (radio group): the checked radios it contains.
+  // ISelectionProvider (radio group, tab list, list box, tree): the selected items it contains.
   STDMETHODIMP GetSelection(SAFEARRAY **pRetVal) override {
     if (pRetVal == nullptr) return E_INVALIDARG;
     *pRetVal = nullptr;
@@ -756,7 +859,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     return S_OK;
   }
 
-  // ISelectionItemProvider (radio button, tab, list option). Select is an idempotent Press;
+  // ISelectionItemProvider (radio button, tab, list option, tree item). Select is an idempotent Press;
   // nothing deselects an item.
   STDMETHODIMP Select() override {
     // The published selection can predate a queued Select on a sibling.
@@ -800,7 +903,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     return S_OK;
   }
 
-  // IExpandCollapseProvider (combo box). Each call asks for its target state, so a repeated
+  // IExpandCollapseProvider (combo box, disclosure, tree item). Each call asks for its target state, so a repeated
   // Expand never closes the popup, even when the published state predates a queued action.
   STDMETHODIMP Expand() override {
     return Enqueue(NB_AX_ACTION_EXPAND, nullptr, UIA_ExpandCollapsePatternId);
@@ -814,12 +917,23 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n, UIA_ExpandCollapsePatternId);
     if (FAILED(hr)) return hr;
-    *pRetVal = nb_is_expanded(n) ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
+    *pRetVal = nb_expand_state(n);
     return S_OK;
   }
 
  private:
   ~NbUiaProvider() = default;
+
+  HRESULT RangeConstant(double value, double *pRetVal) {
+    if (pRetVal == nullptr) return E_INVALIDARG;
+    *pRetVal = 0.0;
+    NbAxNode n;
+    NbSnapPtr snap;
+    const HRESULT hr = Resolve(&snap, &n, UIA_RangeValuePatternId);
+    if (FAILED(hr)) return hr;
+    *pRetVal = value;
+    return S_OK;
+  }
 
   static void SetBstr(VARIANT *v, const wchar_t *s, UINT n) {
     v->vt = VT_BSTR;
@@ -884,7 +998,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     }
     if (stale) return kElementNotAvailable;
     // A client may keep a pattern after the same node changes role.
-    if (required != 0 && nb_choice_pattern(out->role) != required) return kNotSupported;
+    if (required != 0 && !nb_has_pattern(*out, required)) return kNotSupported;
     nb_mark_queried(sh_);
     return S_OK;
   }
@@ -899,9 +1013,12 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       if ((n.flags & NB_AX_NODE_FLAG_ENABLED) == 0U) return kNotEnabled;
       if (kind == NB_AX_ACTION_FOCUS && (n.flags & NB_AX_NODE_FLAG_FOCUSABLE) == 0U) return kNotSupported;
     }
-    const bool needs_press =
-        kind == NB_AX_ACTION_PRESS || kind == NB_AX_ACTION_EXPAND || kind == NB_AX_ACTION_COLLAPSE;
-    if (needs_press && (n.flags & NB_AX_NODE_FLAG_PRESS) == 0U) return kNotSupported;
+    if (kind == NB_AX_ACTION_PRESS && (n.flags & NB_AX_NODE_FLAG_PRESS) == 0U) return kNotSupported;
+    if ((kind == NB_AX_ACTION_EXPAND || kind == NB_AX_ACTION_COLLAPSE) &&
+        !nb_ax_allows_expand(n.role, n.flags)) {
+      // A leaf has the pattern but nothing to expand.
+      return n.role == NB_AX_ROLE_TREE_ITEM ? kInvalidOperation : kNotSupported;
+    }
     NbWinSrwReadGuard app_guard(&sh_->app_lock);
     NbWinAppContext *app = sh_->app;
     if (app == nullptr) return kElementNotAvailable;
@@ -925,15 +1042,23 @@ NbWinUiaState *nb_uia_of(int64_t window_handle) {
   return (win != nullptr && win->alive) ? win->uia : nullptr;
 }
 
-// A Toggle, SelectionItem or ExpandCollapse state flip; `pattern` names which. A zero `pattern`
-// is a validity flip, `on` meaning the control became invalid.
+// A Toggle, SelectionItem or ExpandCollapse state change; `pattern` names which, and the states
+// are nb_pattern_state's. A zero `pattern` is a validity flip, 1 meaning valid.
 struct NbStateChange {
   uint64_t packed_id;
   PATTERNID pattern;
-  bool on;
+  LONG before;
+  LONG after;
 };
 
-// A ComboBox whose value text changed under the same packed ID, e.g. while collapsed.
+// A slider or progress bar that moved. `before` is negative when it had no position.
+struct NbRangeChange {
+  uint64_t packed_id;
+  double before;
+  double after;
+};
+
+// A ComboBox, slider or progress bar whose value text changed under the same packed ID.
 struct NbValueChange {
   uint64_t packed_id;
   std::shared_ptr<const std::vector<uint16_t>> before;
@@ -955,6 +1080,7 @@ struct NbNotify {
   bool focus = false;
   bool structure = false;
   std::vector<NbStateChange> states;
+  std::vector<NbRangeChange> ranges;
   std::vector<NbValueChange> values;
   std::vector<NbHelpChange> helps;
   // Status to announce through LiveRegionChanged, or 0.
@@ -979,60 +1105,51 @@ bool nb_same_value(const std::shared_ptr<const std::vector<uint16_t>> &a,
   return na == nb && (na == 0U || a == b || *a == *b);
 }
 
-bool nb_state_on(const NbAxNode &n, PATTERNID pattern) {
-  if (pattern == UIA_TogglePatternId) return nb_is_checked(n);
-  if (pattern == UIA_SelectionItemPatternId) return nb_is_selected(n);
-  return nb_is_expanded(n);
+// The ToggleState, 0/1 for whether it is selected, or the ExpandCollapseState.
+LONG nb_pattern_state(const NbAxNode &n, PATTERNID pattern) {
+  if (pattern == UIA_TogglePatternId) return nb_is_checked(n) ? ToggleState_On : ToggleState_Off;
+  if (pattern == UIA_SelectionItemPatternId) return nb_is_selected(n) ? 1 : 0;
+  return nb_expand_state(n);
 }
 
-// Choice nodes present in both snapshots with the same role whose pattern state flipped,
-// ComboBoxes whose value text changed, controls whose validity flipped, and nodes whose HelpText
-// or DescribedBy targets changed.
+// Choice nodes present in both snapshots with the same role whose pattern state changed, sliders
+// and progress bars that moved, ComboBoxes and ranges whose value text changed, controls whose
+// validity flipped, and nodes whose HelpText or DescribedBy targets changed.
 void nb_diff_states(const NbAxSnapshot *prev, const NbAxSnapshot &next, NbNotify *out) {
   if (prev == nullptr) return;
   for (const NbAxNode &b : next.nodes) {
-    auto same = prev->index.find(b.packed_id);
-    if (same != prev->index.end()) {
-      const NbAxNode &a = prev->nodes[static_cast<size_t>(same->second)];
-      if (a.role == b.role) {
-        if (nb_reports_validity(next, b) && nb_is_invalid(a) != nb_is_invalid(b)) {
-          out->states.push_back(NbStateChange{b.packed_id, 0, nb_is_invalid(b)});
-        }
-        // Like validity, these events are v5 semantics; older packets keep their old silence.
-        if (next.version >= NB_AX_VERSION_V5) {
-          std::vector<uint16_t> help_before = nb_help_text(*prev, a);
-          std::vector<uint16_t> help_after = nb_help_text(next, b);
-          std::vector<uint64_t> described_after = nb_described_by(next, b);
-          const bool help_changed = help_before != help_after;
-          const bool described_changed = nb_described_by(*prev, a) != described_after;
-          if (help_changed || described_changed) {
-            out->helps.push_back(NbHelpChange{b.packed_id, help_changed, std::move(help_before),
-                                              std::move(help_after), described_changed,
-                                              std::move(described_after)});
-          }
-        }
-      }
-    }
-    if (b.role == NB_AX_ROLE_COMBO_BOX) {
-      auto it = prev->index.find(b.packed_id);
-      if (it != prev->index.end()) {
-        const NbAxNode &a = prev->nodes[static_cast<size_t>(it->second)];
-        if (a.role == b.role && !nb_same_value(a.value, b.value)) {
-          out->values.push_back(NbValueChange{b.packed_id, a.value, b.value});
-        }
-      }
-    }
-    const PATTERNID pattern = nb_choice_pattern(b.role);
-    if (pattern != UIA_TogglePatternId && pattern != UIA_SelectionItemPatternId &&
-        pattern != UIA_ExpandCollapsePatternId) {
-      continue;
-    }
     auto it = prev->index.find(b.packed_id);
     if (it == prev->index.end()) continue;
     const NbAxNode &a = prev->nodes[static_cast<size_t>(it->second)];
-    const bool on = nb_state_on(b, pattern);
-    if (a.role == b.role && nb_state_on(a, pattern) != on) {
-      out->states.push_back(NbStateChange{b.packed_id, pattern, on});
+    if (a.role != b.role) continue;
+    if (nb_reports_validity(next, b) && nb_is_invalid(a) != nb_is_invalid(b)) {
+      out->states.push_back(NbStateChange{b.packed_id, 0, nb_is_invalid(a) ? 0 : 1, nb_is_invalid(b) ? 0 : 1});
+    }
+    // Like validity, these events are v5 semantics; older packets keep their old silence.
+    if (next.version >= NB_AX_VERSION_V5) {
+      std::vector<uint16_t> help_before = nb_help_text(*prev, a);
+      std::vector<uint16_t> help_after = nb_help_text(next, b);
+      std::vector<uint64_t> described_after = nb_described_by(next, b);
+      const bool help_changed = help_before != help_after;
+      const bool described_changed = nb_described_by(*prev, a) != described_after;
+      if (help_changed || described_changed) {
+        out->helps.push_back(NbHelpChange{b.packed_id, help_changed, std::move(help_before),
+                                          std::move(help_after), described_changed,
+                                          std::move(described_after)});
+      }
+    }
+    if ((b.role == NB_AX_ROLE_COMBO_BOX || nb_is_range_role(b.role)) && !nb_same_value(a.value, b.value)) {
+      out->values.push_back(NbValueChange{b.packed_id, a.value, b.value});
+    }
+    if (nb_has_pattern(b, UIA_RangeValuePatternId) && a.row_index != b.row_index) {
+      out->ranges.push_back(NbRangeChange{b.packed_id, nb_range_value(a), nb_range_value(b)});
+    }
+    for (const PATTERNID pattern :
+         {UIA_TogglePatternId, UIA_SelectionItemPatternId, UIA_ExpandCollapsePatternId}) {
+      if (!nb_has_pattern(b, pattern)) continue;
+      const LONG before = nb_pattern_state(a, pattern);
+      const LONG after = nb_pattern_state(b, pattern);
+      if (before != after) out->states.push_back(NbStateChange{b.packed_id, pattern, before, after});
     }
   }
 }
@@ -1088,8 +1205,8 @@ BSTR nb_value_bstr(const std::shared_ptr<const std::vector<uint16_t>> &v) {
 }
 
 void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const NbNotify &n) {
-  if (!n.focus && !n.structure && n.states.empty() && n.values.empty() && n.helps.empty() &&
-      n.status_pk == 0ULL) {
+  if (!n.focus && !n.structure && n.states.empty() && n.ranges.empty() && n.values.empty() &&
+      n.helps.empty() && n.status_pk == 0ULL) {
     return;
   }
   HWND hwnd = nullptr;
@@ -1098,7 +1215,7 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
   {
     NbWinSrwWriteGuard g(&sh->lock);
     sh->notifications_raised += (n.focus ? 1 : 0) + (n.structure ? 1 : 0) + (n.status_pk != 0ULL ? 1 : 0) +
-                                static_cast<int32_t>(n.states.size() + n.values.size());
+                                static_cast<int32_t>(n.states.size() + n.ranges.size() + n.values.size());
     for (const NbHelpChange &c : n.helps) {
       sh->notifications_raised += (c.help_changed ? 1 : 0) + (c.described_changed ? 1 : 0);
     }
@@ -1120,29 +1237,41 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
     VARIANT after;
     VariantInit(&before);
     VariantInit(&after);
-    if (c.pattern == UIA_SelectionItemPatternId) {
+    if (c.pattern == UIA_SelectionItemPatternId || c.pattern == 0) {
       before.vt = after.vt = VT_BOOL;
-      before.boolVal = c.on ? VARIANT_FALSE : VARIANT_TRUE;
-      after.boolVal = c.on ? VARIANT_TRUE : VARIANT_FALSE;
-      (void)UiaRaiseAutomationPropertyChangedEvent(simple, UIA_SelectionItemIsSelectedPropertyId, before, after);
-      if (c.on) (void)UiaRaiseAutomationEvent(simple, UIA_SelectionItem_ElementSelectedEventId);
-    } else if (c.pattern == UIA_TogglePatternId) {
-      before.vt = after.vt = VT_I4;
-      before.lVal = c.on ? ToggleState_Off : ToggleState_On;
-      after.lVal = c.on ? ToggleState_On : ToggleState_Off;
-      (void)UiaRaiseAutomationPropertyChangedEvent(simple, UIA_ToggleToggleStatePropertyId, before, after);
-    } else if (c.pattern == 0) {
-      before.vt = after.vt = VT_BOOL;
-      before.boolVal = c.on ? VARIANT_TRUE : VARIANT_FALSE;
-      after.boolVal = c.on ? VARIANT_FALSE : VARIANT_TRUE;
-      (void)UiaRaiseAutomationPropertyChangedEvent(simple, UIA_IsDataValidForFormPropertyId, before, after);
+      before.boolVal = c.before != 0 ? VARIANT_TRUE : VARIANT_FALSE;
+      after.boolVal = c.after != 0 ? VARIANT_TRUE : VARIANT_FALSE;
+      const PROPERTYID property =
+          c.pattern == 0 ? UIA_IsDataValidForFormPropertyId : UIA_SelectionItemIsSelectedPropertyId;
+      (void)UiaRaiseAutomationPropertyChangedEvent(simple, property, before, after);
+      if (c.pattern != 0 && c.after != 0) {
+        (void)UiaRaiseAutomationEvent(simple, UIA_SelectionItem_ElementSelectedEventId);
+      }
     } else {
       before.vt = after.vt = VT_I4;
-      before.lVal = c.on ? ExpandCollapseState_Collapsed : ExpandCollapseState_Expanded;
-      after.lVal = c.on ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
-      (void)UiaRaiseAutomationPropertyChangedEvent(
-          simple, UIA_ExpandCollapseExpandCollapseStatePropertyId, before, after);
+      before.lVal = c.before;
+      after.lVal = c.after;
+      const PROPERTYID property = c.pattern == UIA_TogglePatternId
+                                      ? UIA_ToggleToggleStatePropertyId
+                                      : UIA_ExpandCollapseExpandCollapseStatePropertyId;
+      (void)UiaRaiseAutomationPropertyChangedEvent(simple, property, before, after);
     }
+    p->Release();
+  }
+  for (const NbRangeChange &c : n.ranges) {
+    NbUiaProvider *p = new NbUiaProvider(sh, epoch, c.packed_id);
+    VARIANT before;
+    VARIANT after;
+    VariantInit(&before);
+    VariantInit(&after);
+    if (c.before >= 0.0) {
+      before.vt = VT_R8;
+      before.dblVal = c.before;
+    }
+    after.vt = VT_R8;
+    after.dblVal = c.after;
+    (void)UiaRaiseAutomationPropertyChangedEvent(
+        static_cast<IRawElementProviderSimple *>(p), UIA_RangeValueValuePropertyId, before, after);
     p->Release();
   }
   for (const NbValueChange &c : n.values) {
@@ -1210,22 +1339,26 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
   }
 }
 
-// The first active option whose ListBox popup belongs to the focused, expanded ComboBox.
+// The first active option whose ListBox popup belongs to the focused, expanded ComboBox, or the
+// first active item of the focused Tree.
 int32_t nb_effective_focus(const NbAxSnapshot &snap) {
   const int32_t focused = snap.focused_idx;
   if (focused < 0) return focused;
   const NbAxNode &trigger = snap.nodes[static_cast<size_t>(focused)];
-  if (trigger.role != NB_AX_ROLE_COMBO_BOX || !nb_is_expanded(trigger)) return focused;
+  const bool tree = trigger.role == NB_AX_ROLE_TREE;
+  if (!tree && (trigger.role != NB_AX_ROLE_COMBO_BOX || !nb_is_expanded(trigger))) return focused;
+  const uint32_t item_role = tree ? NB_AX_ROLE_TREE_ITEM : NB_AX_ROLE_LIST_OPTION;
   for (size_t i = 0; i < snap.nodes.size(); i++) {
-    const NbAxNode &opt = snap.nodes[i];
-    if (opt.role != NB_AX_ROLE_LIST_OPTION || (opt.flags & NB_AX_NODE_FLAG_ACTIVE) == 0U) continue;
+    const NbAxNode &item = snap.nodes[i];
+    if (item.role != item_role || (item.flags & NB_AX_NODE_FLAG_ACTIVE) == 0U) continue;
     const int32_t list = nb_selection_container_of(snap, static_cast<int32_t>(i));
-    if (list >= 0 && snap.nodes[static_cast<size_t>(list)].row_index == focused) return static_cast<int32_t>(i);
+    if (list < 0) continue;
+    if ((tree ? list : snap.nodes[static_cast<size_t>(list)].row_index) == focused) return static_cast<int32_t>(i);
   }
   return focused;
 }
 
-// Full NBAX v1..v5 validation before any live state mutation. Returns nullptr on reject.
+// Full NBAX v1..v6 validation before any live state mutation. Returns nullptr on reject.
 NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
   if (bytes == nullptr || byte_len < static_cast<int32_t>(NB_AX_HEADER_BYTES) ||
       byte_len > static_cast<int32_t>(NB_AX_MAX_TOTAL_BYTES)) {

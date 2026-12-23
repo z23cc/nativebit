@@ -5,12 +5,11 @@
 任何方块都可以在底色上再画一层渐变或斜线，由 Metal、D3D11 和 Canvas 2D 直接绘制，不占用位图。把它写进 `PaintStyle.fill`：
 
 ```moonbit
-ui.driver.surface_ext() |> ignore
 ui.surface(sc, parent, paint=p => {
   ..@engine.PaintStyle::default(),
   bg: p.accent,
   radius: @nb.Corners::all(10.0),
-  fill: @engine.BoxFill::gradient(
+  fill: ui.gradient(
     Linear(135.0, [
       { offset: 0.0, color: p.accent },
       { offset: 1.0, color: p.success },
@@ -20,7 +19,7 @@ ui.surface(sc, parent, paint=p => {
 ```
 
 - 这一层盖在 `bg` 之上，在边框、文字和子节点之下，按圆角裁切，并和 `bg` 一起乘以 `opacity`。它不影响布局和点击。
-- **只写 `fill` 还不够**，窗口要有 `WorkbenchExt` 才会绘制，否则只显示 `bg`，也不报错。应用自己没有安装时，调用一次 `ui.driver.surface_ext()`，用过画布、图片或图标的窗口已经有了。网页要用 `SignalWebEntry::with_surfaces` 作入口，`SignalWebEntry::new` 不带扩展。
+- 窗口要有 `WorkbenchExt` 才会绘制，`ui.gradient` 和 `ui.stripes` 会自动装上。网页要用 `SignalWebEntry::with_surfaces` 作入口，用 `SignalWebEntry::new` 时只显示 `bg`，也不报错。
 - 旧宿主也只显示 `bg`，所以 `bg` 要取一个接近渐变的颜色。
 - 颜色写在 `paint` 闭包里，切换主题时随之更新。改动任何一个色标都会重画。
 - 正在显示画布、图片或外部表面的节点不画这一层。
@@ -36,13 +35,13 @@ ui.surface(sc, parent, paint=p => {
 | `Conic(center_x~, center_y~, from~, stops)` | 绕中心一周，从 `from` 开始，`0` 在正上方 |
 
 - 中心是方块宽高的比例，可以超出 0 到 1。
-- 色标有 2 到 8 个，数量不符时 `BoxFill::gradient` 返回空填充。`offset` 可以小于 0 或大于 1，比前一个小时按前一个处理。两个色标取同一位置就是硬边。
+- 色标有 2 到 8 个，数量不符时 `ui.gradient` 返回空填充。`offset` 可以小于 0 或大于 1，比前一个小时按前一个处理。两个色标取同一位置就是硬边。
 - 首尾色标以外保持端点颜色。锥形渐变要无缝衔接，首尾用同一颜色。锥形渐变正中心的那个像素没有确定的角度，各平台可能取不同颜色。
 - `@vector.Paint::gradient(gradient, rect)` 把同一个值画进画布。色标超过 8 个、位图图案和指定焦点的径向渐变仍用[矢量画布](vector.md)。
 
 ## 斜线
 
-`BoxFill::stripes(width_pt, gap_pt, color)` 画向右上倾斜 45 度的线。宽度和间隔沿垂直于线的方向测量，间隔处露出 `bg`。
+`ui.stripes(width_pt, gap_pt, color)` 画向右上倾斜 45 度的线。宽度和间隔沿垂直于线的方向测量，间隔处露出 `bg`。
 
 ## 移动光带
 

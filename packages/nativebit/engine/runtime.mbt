@@ -218,6 +218,7 @@ fn Scene::set_focused(self : Scene, next : StableId, visible : Bool) -> Bool {
   if next.is_present() {
     if self.cold is Some(c) {
       c.tab_anchor = None
+      c.last_focus = next
       c.pending_focus = StableId::invalid()
     }
   }
@@ -225,6 +226,9 @@ fn Scene::set_focused(self : Scene, next : StableId, visible : Bool) -> Bool {
     return false
   }
   let prev = self.focused_node
+  if prev.is_present() && !next.is_present() && self.cold is Some(c) {
+    c.last_focus = StableId::invalid()
+  }
   if prev != next {
     self.mutated_since_accept = true
   }
@@ -264,6 +268,7 @@ fn Scene::collect_focusable_slots(
   clip_opt : @nb.Rect?,
   out : Array[Int32],
   accepted_gens : Array[UInt32]?,
+  walk : FocusWalk?,
 ) -> Unit {
   if slot < 0 || !self.alive[slot] {
     return
@@ -284,12 +289,7 @@ fn Scene::collect_focusable_slots(
   }
   let flags = self.control_flags[slot]
   let st = self.layouts[slot]
-  if (flags & ctrl_disabled) != 0U ||
-    (
-      self.cold is Some(c) &&
-      c.hidden_focus is Some(hidden) &&
-      hidden.contains(self.slot_pack(slot))
-    ) {
+  if (flags & ctrl_disabled) != 0U || (walk is Some(w) && (w.hidden)(slot)) {
     return
   }
   if (flags & (ctrl_focusable | ctrl_disabled)) == ctrl_focusable {
@@ -316,14 +316,15 @@ fn Scene::collect_focusable_slots(
       max_f(0.0, r.w - bw * 2.0),
       max_f(0.0, r.h - bw * 2.0),
     )
-    match clip_opt {
+    let clip = match clip_opt {
       Some(c) =>
         match c.intersect(inner) {
-          Some(ic) => Some(self.reachable_clip(slot, ic))
-          None => Some(@nb.Rect::zero())
+          Some(ic) => ic
+          None => return
         }
-      None => Some(self.reachable_clip(slot, inner))
+      None => inner
     }
+    Some(if walk is Some(w) { (w.reach)(slot, clip) } else { clip })
   } else {
     clip_opt
   }
@@ -335,7 +336,7 @@ fn Scene::collect_focusable_slots(
   let mut c = self.first_child[slot]
   while c >= 0 {
     self.collect_focusable_slots(
-      c, child_ox, child_oy, child_clip_opt, out, accepted_gens,
+      c, child_ox, child_oy, child_clip_opt, out, accepted_gens, walk,
     )
     c = self.next_sibling[c]
   }
@@ -383,7 +384,15 @@ pub fn Scene::apply_key(
       }
     }
   } else {
-    self.collect_focusable_slots(self.root.idx, 0.0, 0.0, None, order, None)
+    self.collect_focusable_slots(
+      self.root.idx,
+      0.0,
+      0.0,
+      None,
+      order,
+      None,
+      None,
+    )
   }
   if order.is_empty() {
     let _ = self.set_focused(StableId::invalid(), false)

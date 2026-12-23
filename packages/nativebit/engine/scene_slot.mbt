@@ -134,7 +134,6 @@ fn Scene::apply_slot_control_flags(
       let _ = self.set_hovered(StableId::invalid())
     }
     if self.focused_node == cur_id {
-      self.remember_focus()
       self.focused_node = StableId::invalid()
       self.focus_visible = false
     }
@@ -142,7 +141,6 @@ fn Scene::apply_slot_control_flags(
       self.pointer_in_captured = false
     }
   } else if (flags & ctrl_focusable) == 0U && self.focused_node == cur_id {
-    self.remember_focus()
     self.focused_node = StableId::invalid()
     self.focus_visible = false
   }

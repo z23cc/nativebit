@@ -1312,7 +1312,6 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
     self.hovered_chain = kept
   }
   if self.focused_node.idx == slot {
-    self.remember_focus()
     self.focused_node = StableId::invalid()
     self.focus_visible = false
   }

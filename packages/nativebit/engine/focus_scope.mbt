@@ -130,7 +130,8 @@ priv struct SceneColdState {
   keymaps : Map[UInt64, (Array[UInt32], Array[UInt32])]
   pending_autofocus_scopes : Array[StableId]
   mut pending_focus : StableId
-  mut tab_anchor : (Array[AcceptedKeymapNode], StableId)?
+  mut last_focus : StableId
+  mut tab_anchor : Array[AcceptedKeymapNode]?
   mut hidden_focus : Map[UInt64, Bool]?
   pending_restore_targets : Array[StableId]
   // Focus restore chain captured by `begin_layer_handoff` before a layer commit releases
@@ -177,6 +178,7 @@ fn SceneColdState::new() -> SceneColdState {
     keymaps: Map([]),
     pending_autofocus_scopes: [],
     pending_focus: StableId::invalid(),
+    last_focus: StableId::invalid(),
     tab_anchor: None,
     hidden_focus: None,
     pending_restore_targets: [],
@@ -631,9 +633,11 @@ pub fn Scene::publish_accepted_keymap(self : Scene) -> Unit {
   self.accepted_keymap_rebuilds = self.accepted_keymap_rebuilds + 1U
   let n_slots = self.slot_gen.length()
   // A lost focus keeps the last published document order until the next Tab.
-  if scold.tab_anchor is Some((nodes, _)) &&
-    scold.accepted_keymap is Some(old) &&
-    physical_equal(old.nodes, nodes) {
+  if !self.focused_node.is_present() &&
+    scold.last_focus.is_present() &&
+    scold.tab_anchor is None &&
+    scold.accepted_keymap is Some(old) {
+    scold.tab_anchor = Some(old.nodes)
     scold.accepted_keymap = None
   }
   let snap : AcceptedKeymapSnapshot = match scold.accepted_keymap {
@@ -1084,6 +1088,14 @@ fn Scene::collect_visible_focusables_in_subtree(
     clip_opt,
     all_vis,
     accepted_gens,
+    Some({
+      hidden: slot => {
+        self.cold is Some(c) &&
+        c.hidden_focus is Some(hidden) &&
+        hidden.contains(self.slot_pack(slot))
+      },
+      reach: (slot, r) => self.reachable_clip(slot, r),
+    }),
   )
   for s in all_vis {
     if self.is_slot_in_subtree(s, sub_root) &&
@@ -1225,8 +1237,13 @@ fn Scene::tab_target_slot(
   }
   if cur_pos < 0 &&
     self.cold is Some(state) &&
-    state.tab_anchor is Some((ids, lost)) &&
-    ids.search_by(n => n.id == lost) is Some(at) {
+    state.last_focus.is_present() &&
+    (match state.tab_anchor {
+      Some(saved) => Some(saved)
+      None => state.accepted_keymap.map(k => k.nodes)
+    })
+    is Some(ids) &&
+    ids.search_by(n => n.id == state.last_focus) is Some(at) {
     let delta = if backwards { -1 } else { 1 }
     for i = at + delta; i >= 0 && i < ids.length(); i = i + delta {
       if self.is_valid(ids[i].id) && contains_i32(order, ids[i].id.idx) {
@@ -1376,8 +1393,9 @@ pub fn Scene::settle_focus_scopes(
       ),
       self.focused_node.idx,
     ) {
-    self.remember_focus()
+    let lost = self.focused_node
     self.set_focused(StableId::invalid(), false) |> ignore
+    scold.last_focus = lost
   }
   for i = auto_list.length() - 1; i >= 0; i = i - 1 {
     if settled {

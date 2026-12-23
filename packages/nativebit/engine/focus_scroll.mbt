@@ -1,4 +1,12 @@
 ///|
+/// Only scoped navigation can reveal clipped targets. The unscoped
+/// apply_key fallback walks the visible clip just like accepted hit testing.
+priv struct FocusWalk {
+  hidden : (Int32) -> Bool
+  reach : (Int32, @nb.Rect) -> @nb.Rect
+}
+
+///|
 /// The union of the visible clip at every legal offset, in current coordinates.
 fn Scene::reachable_clip(self : Scene, slot : Int32, r : @nb.Rect) -> @nb.Rect {
   if r.is_empty() {
@@ -48,14 +56,6 @@ fn Scene::reveal_focus(self : Scene, id : StableId) -> Unit {
     }
     i = self.parents[i]
   }
-}
-
-///|
-/// The accepted tree still contains the old path even when a whole subtree
-/// was detached. Keep generations so reused slots never inherit the stop.
-fn Scene::remember_focus(self : Scene) -> Unit {
-  guard self.cold is Some(c) && c.accepted_keymap is Some(s) else { return }
-  c.tab_anchor = Some((s.nodes, self.focused_node))
 }
 
 ///|

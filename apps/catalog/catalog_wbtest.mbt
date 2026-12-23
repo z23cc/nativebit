@@ -36,6 +36,8 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "disclosure" => 1200UL
           "feedback" => 1301UL
           "inputs" => 1501UL
+          "overlays" => 3100UL
+          "navigation" => 4200UL
           _ => fail("missing catalog page marker for \{slug}")
         }
         assert_true(scene.find_unique_by_key(marker).is_present(), msg=slug)
@@ -60,6 +62,10 @@ fn check_card_controls(
   // Walk the live tree so controls clipped out of the viewport are still checked.
   fn visit(parent : @engine.StableId, right : Float) -> Unit raise {
     for id in scene.children_ids(parent) {
+      // A row folds what does not fit into its menu and keeps it mounted.
+      if driver.is_hidden(id) {
+        continue
+      }
       let flags = scene.control_flags_of(id)
       if (flags & (@engine.ctrl_focusable | @engine.ctrl_disabled)) != 0U {
         let rect = scene.abs_rect(id).unwrap()

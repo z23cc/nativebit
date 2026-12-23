@@ -39,7 +39,7 @@ fn Ui::tag_box(
   if on_remove is Some(remove) {
     let can = () => enabled() && removable()
     @signal.show_in(sc, node, removable, child => {
-      self.glyph_button(
+      self.inline_glyph(
         child,
         part_key(key, 0x58425554UL),
         "×",

@@ -119,7 +119,7 @@ fn recordable_chords() -> Array[UInt32] {
 ///|
 /// A small mouse target drawn as a single glyph, such as the × of a tag. Not in any parent yet, and
 /// not a Tab stop: the control around it has the same action on a key.
-fn Ui::glyph_button(
+fn Ui::inline_glyph(
   self : Ui,
   sc : @signal.Scope,
   key : UInt64,
@@ -352,7 +352,7 @@ pub fn Ui::shortcut_input(
   self.driver.capture_keys(node, () => recording.peek() && enabled()) |> ignore
   sc.effect(() => if !enabled() || !self.driver.window_active() { stop() })
   @signal.show_in(sc, row, () => enabled() && value() != 0U, child => {
-    self.glyph_button(
+    self.inline_glyph(
       child,
       part_key(key, 0x434C4541UL),
       "×",

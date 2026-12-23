@@ -14,8 +14,7 @@
 
 - **有** · 已合入，附接口名。
 - **部分** · 已有基础，缺的部分写在说明里。
-- **P31** 等编号 · 排在这一批补。各批依次合入 main。
-- **引擎** · 要先有新的绘制或布局能力，排在 P34 之后。
+- **P31** 等编号 · 排在这一批补。各批依次合入 main。P34 只补引擎能力，依赖它的控件排在 P35 以后。
 - **宿主** · 依赖系统控件或系统服务，各平台分别接入。
 
 “有”只表示行为和键盘路径已经实现并有测试，不表示外观或性能与对方相同。
@@ -49,8 +48,8 @@
 | Multi-select、Tags | P31 | 多选下拉与可移除标签 |
 | Shortcut input | P31 | 录制快捷键 |
 | Range slider | P31 | 双滑块 |
-| Color picker | 引擎 | 需要渐变填充 |
-| Emoji picker | 引擎 | 需要彩色字形和分类数据 |
+| Color picker | P35 | 依赖 P34 的渐变 |
+| Emoji picker | P35 | 三个宿主都已支持彩色字形，缺分类与检索数据 |
 | Wheel picker、Number pad | P35 | 触屏优先的控件 |
 
 ## 导航与弹层
@@ -98,11 +97,11 @@
 | Code editor | 有 | `code_editor`，含折叠、多光标、补全和诊断 |
 | Find bar | 有 | 编辑器查找与替换 |
 | Terminal | 有 | `terminal` 屏幕模型与 Studio 终端 |
-| 字重、斜体、字体族、下划线 | 引擎 | 文本片段目前只能改颜色 |
-| 省略号、行数上限 | 引擎 | 超宽文本目前直接裁切 |
-| Text selection | 引擎 | 只读文本的选择与复制，依赖文本命中接口 |
-| Text view、Markdown | 引擎 | 依赖文本片段样式 |
-| Diff view | 引擎 | 依赖文本片段样式和逐行背景 |
+| 字重、斜体、字体族、下划线 | P34 | 文本片段目前只能改颜色 |
+| 省略号、行数上限、对齐、行高 | P34 | 超宽文本目前直接裁切 |
+| Text selection | P35 | 只读文本的选择与复制，依赖 P34 的文本命中接口 |
+| Text view、Markdown | P35 | 依赖文本片段样式 |
+| Diff view | P35 | 依赖文本片段样式和逐行背景 |
 | ANSI log | P35 | 复用终端解析器 |
 | Rolling text | P35 | |
 | Rich editor | P36 | 在文本片段样式和编辑模型之上实现 |
@@ -113,11 +112,11 @@
 | 组件 | 状态 | 说明 |
 |---|---|---|
 | Progress | 有 | `progress`，含不确定状态 |
-| Plot、Charts | 引擎 | 折线和扇形需要路径填充，柱状图可先做 |
-| Image、GIF | 引擎 | 需要位图纹理、解码和缓存 |
-| SVG、Path、Canvas | 引擎 | 需要路径填充与描边 |
-| Gradient、Pattern | 引擎 | 填充目前只有纯色 |
-| Rotation | 引擎 | 变换目前只有平移和缩放 |
+| Plot、Charts | P35 | 依赖 P34 的路径 |
+| Image、GIF | P34 | 三个宿主已能绘制外部位图表面，缺解码、缓存和普通窗口接入 |
+| SVG、Path、Canvas | P34 | 用纯 MoonBit 光栅器画进位图表面，各宿主不另写路径着色器 |
+| Gradient、Pattern | P34 | 同上，方块的背景填充仍只有纯色 |
+| Rotation | P34 | 画布内可旋转，节点变换仍只有平移和缩放 |
 | Zoom pan、Media viewer | P36 | 依赖图片 |
 | Timeline、Node graph | P36 | 依赖路径 |
 | Shader | P36 | 各平台着色语言不同，先做预置效果 |

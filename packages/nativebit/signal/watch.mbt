@@ -48,6 +48,8 @@ priv struct WatchCtl {
   focuses : Array[() -> Bool]
   window_rects : Array[() -> Bool]
   layouts : Array[() -> Bool]
+  /// Whether a scroll reader is behind the engine and needs a frame to catch up.
+  behind : Array[() -> Bool]
   active : Signal[Bool]
   /// The topmost node under the pointer, kept only while someone watches hover.
   mut top : @engine.StableId
@@ -65,6 +67,7 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
         focuses: [],
         window_rects: [],
         layouts: [],
+        behind: [],
         active: self.root_scope.signal(self.window_focused),
         top: @engine.StableId::invalid(),
       }
@@ -363,7 +366,8 @@ impl WatchHooks for WatchCtl with fn timers_ready(self) {
       Due(at) => at <= now
       Idle | Held(_) => false
     }
-  })
+  }) ||
+  self.behind.iter().any(f => f())
 }
 
 ///|

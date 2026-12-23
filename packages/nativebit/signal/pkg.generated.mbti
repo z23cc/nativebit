@@ -560,6 +560,7 @@ pub struct Scroll {
   // private fields
 }
 pub fn Scroll::at_edge(Self) -> (Bool, Bool, Bool, Bool)
+pub fn Scroll::at_rest(Self) -> Bool
 pub fn Scroll::content(Self) -> (Double, Double)
 pub fn Scroll::fixed_row(Self, VirtualListHandle, Int32, align? : ScrollAlign, smooth? : Bool) -> Unit
 pub fn Scroll::into_view(Self, NodeHandle, align? : ScrollAlign, smooth? : Bool) -> Unit

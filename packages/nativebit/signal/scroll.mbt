@@ -21,8 +21,10 @@ pub struct Scroll {
   priv size : Signal[(Double, Double)]
   priv extent : Signal[(Double, Double)]
   priv edges : Signal[(Bool, Bool, Bool, Bool)]
+  priv rest : Signal[Bool]
   priv step : Ref[() -> Unit]
   priv timer : Timer
+  priv grace : Timer
   priv reduced : () -> Bool
 }
 
@@ -48,22 +50,49 @@ pub fn Scroll::at_edge(self : Scroll) -> (Bool, Bool, Bool, Bool) {
 }
 
 ///|
+/// Whether nothing moves the content: no wheel, finger or momentum is still scrolling it, and no
+/// smooth `set_offset` is on its way. True before the first scroll.
+pub fn Scroll::at_rest(self : Scroll) -> Bool {
+  self.rest.get()
+}
+
+///|
+fn Scroll::moving(self : Scroll) -> Bool {
+  self.timer.is_pending() ||
+  self.driver.scene.is_scroll_unsettled(self.node.id())
+}
+
+///|
+/// The engine waits a moment after a finger lifts for the momentum that may follow. Nothing else
+/// wakes the window when none does.
+fn Scroll::grace_due(self : Scroll) -> Bool {
+  let scene = self.driver.scene
+  !self.grace.is_pending() &&
+  scene.has_pending_scroll_settle() &&
+  scene.is_scroll_unsettled(self.node.id())
+}
+
+///|
 fn Scroll::sync(self : Scroll) -> Bool {
   let scene = self.driver.scene
   let id = self.node.id()
-  guard self.node.is_alive() &&
-    scene.layout_rect(id) is Some(r) &&
+  guard self.node.is_alive() else { return false }
+  if self.grace_due() {
+    self.grace.start(33)
+  }
+  let r = self.rest.set_if_changed(!self.moving())
+  guard scene.layout_rect(id) is Some(rect) &&
     scene.scroll_offset_d(id) is Some((x, y)) else {
-    return false
+    return r
   }
   let (a, b) = scene.scroll_limits(id)
-  let w = r.w.to_double()
-  let h = r.h.to_double()
+  let w = rect.w.to_double()
+  let h = rect.h.to_double()
   let p = self.pos.set_if_changed((x, y))
   let v = self.size.set_if_changed((w, h))
   let c = self.extent.set_if_changed(scene.scroll_content(id))
   let e = self.edges.set_if_changed((x <= 0.0, y <= 0.0, x >= a, y >= b))
-  p || v || c || e
+  p || v || c || e || r
 }
 
 ///|
@@ -81,10 +110,20 @@ pub fn SceneDriver::watch_scroll(
     size: sc.signal((0.0, 0.0)),
     extent: sc.signal((0.0, 0.0)),
     edges: sc.signal((true, true, true, true)),
+    rest: sc.signal(true),
     step,
     timer: self.timer(sc, () => (step.val)()),
+    grace: self.timer(sc, () => {
+      self.scene.tick_scroll_inertia(self.frame_ns) |> ignore
+      self.drop_scroll_settled()
+    }),
     reduced: reduced_motion,
   }
+  let behind = () => {
+    s.node.is_alive() && (s.rest.peek() == s.moving() || s.grace_due())
+  }
+  let watched = self.watch_ctl().behind
+  watched.push(behind)
   let readers = match self.scroll_hook {
     Some(h) => h.readers
     None => {
@@ -110,6 +149,7 @@ pub fn SceneDriver::watch_scroll(
   sc.on_cleanup(() => {
     step.val = () => ()
     forget(readers, read)
+    forget(watched, behind)
     if readers.is_empty() {
       self.scroll_hook = None
     }

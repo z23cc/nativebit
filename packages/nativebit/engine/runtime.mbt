@@ -1122,6 +1122,12 @@ pub fn Scene::has_pending_scroll_settle(self : Scene) -> Bool {
 }
 
 ///|
+/// Whether a wheel or trackpad scroll moved `id` and has not come to rest there.
+pub fn Scene::is_scroll_unsettled(self : Scene, id : StableId) -> Bool {
+  self.is_valid(id) && self.scroll_pending_settle[id.idx]
+}
+
+///|
 /// Returns true iff engine-side scroll inertia is currently active (DisplayLink should stay awake).
 pub fn Scene::has_active_scroll_inertia(self : Scene) -> Bool {
   !self.os_momentum_active &&

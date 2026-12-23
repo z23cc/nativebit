@@ -1286,6 +1286,7 @@ pub fn Scene::is_key_duplicated(Self, UInt64) -> Bool
 pub fn Scene::is_mutated_since_accept(Self) -> Bool
 pub fn Scene::is_node_interactive_in_stack(Self, StableId) -> Bool
 pub fn Scene::is_scroll_container(Self, StableId) -> Bool
+pub fn Scene::is_scroll_unsettled(Self, StableId) -> Bool
 pub fn Scene::is_stale_since_accept(Self) -> Bool
 pub fn Scene::is_text_truncated(Self, StableId) -> Bool
 pub fn Scene::is_valid(Self, StableId) -> Bool

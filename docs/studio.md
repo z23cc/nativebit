@@ -43,13 +43,13 @@ Open a project `.mbt` file and pause for a check. Try changing a function's retu
 
 With the code field focused, put a single caret inside a symbol.
 
-- **F12** selects its definition in the current draft or opens the matching project file. Studio accepts one unambiguous `.mbt` location inside the project. Save a modified destination buffer before jumping into it. Navigation never saves the source draft.
+- **F12** selects its definition in the current draft or opens the matching project file. Studio accepts one unambiguous `.mbt` location inside the project. Save a modified destination buffer before jumping into it. For cross-file jumps the selected word must still match the reference. Studio refuses a mismatched location without changing history. Navigation never saves the source draft.
 - **Shift+F12** shows a one-line signature or summary in the document header without moving focus. **Escape** dismisses it or cancels a pending lookup. Moving the caret or editing also invalidates the request.
 - **Ctrl+-** goes back and **Ctrl+Shift+-** goes forward. Each direction retains up to 16 locations per window. History skips modified or closed buffers. A new definition jump clears the forward list.
 
 The configured executable runs locally with your permissions. It receives the active file's committed text, including unsaved changes. Other files come from disk. Scratch buffers and active IME composition are excluded. The editor waits 350 ms after changes before launching a check. Explicit completion and navigation requests skip that delay. Each checked draft owns one process because moon-lsp can omit the document version from diagnostics. Changing the draft or unmounting the editor releases that process.
 
-On a fresh toolchain, moon-lsp may need to check the standard library for every backend. Studio allows up to 45 seconds for completion, definition or signature lookup until the mounted editor gets its first successful response. Later lookups and draft checks each have a 10-second limit. A failed launch, disconnected server or timeout returns that editor to local assistance. Switch away and back to retry. Unset `NATIVEBIT_STUDIO_LSP` before launch to disable the integration.
+On a fresh toolchain, moon-lsp may need to check the standard library for every backend. Studio allows up to 45 seconds for completion, definition or signature lookup until the mounted editor gets its first successful response. Later lookups and draft checks each have a 10-second limit. A navigation timeout cancels just that lookup. You can retry immediately. A failed launch, disconnected server, or timeout during checking or completion returns that editor to local assistance. Switch away and back to retry. Unset `NATIVEBIT_STUDIO_LSP` before launch to disable the integration.
 
 ## Window and document lifetimes
 

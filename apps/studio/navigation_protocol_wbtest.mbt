@@ -143,3 +143,13 @@ test "hover status is bounded in UTF-16 units" {
     assert_true(status.length() > 0 && status.length() <= 160)
   }
 }
+
+///|
+test "a cached definition must cover the entire referenced word on both sides" {
+  for offset in [0, 3, 6] {
+    assert_true(matches_reference("answer()", offset, "fn answer()", (3, 9)))
+  }
+  assert_false(matches_reference("answer()", 3, "fn answer_v2()", (3, 9)))
+  assert_false(matches_reference("my_answer()", 5, "fn answer()", (3, 9)))
+  assert_false(matches_reference("answer()", 3, "fn result()", (3, 9)))
+}

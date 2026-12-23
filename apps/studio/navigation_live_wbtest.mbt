@@ -153,3 +153,39 @@ async test "Back skips a changed draft instead of applying an obsolete offset" {
     assert_true(source.buffer().set_text(saved, dirty=true))
   })
 }
+
+///|
+async test "F12 never selects a different symbol after the indexed sibling moved" {
+  with_live_navigation((replay, caret) => {
+    let studio = replay.studio
+    replay.key(@engine.vk_f12, modifiers=@engine.mod_shift)
+    wait_live_navigation(replay, "indexed signature", () => {
+      replay.nodes().any(n => n.label.contains("fn project_answer"))
+    })
+    let path = studio.root + "/lib.mbt"
+    let before = @fs.read_text(path)
+    @fs.write_text(path, "pub fn another_symbol() -> Int { 43 }\n" + before)
+    replay.key(@engine.vk_f12)
+    wait_live_navigation(replay, "fresh definition or stale target notice", () => {
+      studio.path == "lib.mbt" ||
+      replay
+      .nodes()
+      .any(n => n.label == "Definition changed · check the target")
+    })
+    if studio.path == "lib.mbt" {
+      assert_eq(
+        studio.documents[studio.path].buffer.buffer().selected_text(),
+        "project_answer",
+      )
+    } else {
+      assert_eq(studio.path, "sample.mbt")
+      assert_eq(
+        studio.documents[studio.path].buffer.selection_range(),
+        (caret, caret),
+      )
+      assert_true(studio.documents.get("lib.mbt") is None)
+      assert_true(studio.back.is_empty() && studio.forward.is_empty())
+    }
+    @fs.write_text(path, before)
+  })
+}

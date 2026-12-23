@@ -44,3 +44,41 @@ async test "Late definition responses cannot move the selection after cancel, mo
     })
   }
 }
+
+///|
+async test "Find consumes Escape even with a symbol notice in the editor" {
+  for hover in [false, true] {
+    with_language_peer("navigate", replay => {
+      if hover {
+        replay.key(@engine.vk_f12, modifiers=@engine.mod_shift)
+        wait_language(replay, () => {
+          replay.nodes().any(n => n.label == "fn newer()")
+        })
+      }
+      replay.key(3U, modifiers=@engine.mod_meta, chars="f")
+      assert_true(replay.nodes().any(n => n.label == "Find" && n.focused))
+      replay.key(@engine.vk_escape)
+      assert_false(replay.studio.find_open)
+    })
+  }
+}
+
+///|
+async test "Reload confirmation keeps both the draft and the symbol notice visible" {
+  with_language_peer("navigate", replay => {
+    let studio = replay.studio
+    let doc = studio.documents[studio.path]
+    let draft = doc.buffer.text()
+    studio.send(Reload(studio.path))
+    replay.frame()
+    ignore(replay.focus_editor())
+    replay.key(@engine.vk_f12, modifiers=@engine.mod_shift)
+    wait_language(replay, () => studio.language.unwrap().query is None)
+    assert_true(doc.confirm_reload && doc.dirty())
+    assert_true(replay.nodes().any(n => n.label == "Keep editing"))
+    let signature = replay.node("fn newer()").rect
+    assert_true(signature.w > 0 && signature.h > 0)
+    assert_true(signature.y + signature.h <= replay.node("Code editor").rect.y)
+    assert_eq(doc.buffer.text(), draft)
+  })
+}

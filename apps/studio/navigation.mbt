@@ -206,7 +206,12 @@ fn Studio::show_symbol(
       self.new_document(file.text(), MoonBit, Some(file))
     }
   }
-  guard definition_range(doc.buffer.text(), range) is Some(selection) else {
+  let target = doc.buffer.text()
+  guard definition_range(target, range) is Some(selection) &&
+    (
+      path == self.path ||
+      matches_reference(origin.buffer.text(), query.offset, target, selection)
+    ) else {
     if existing is None {
       doc.text.close()
     }

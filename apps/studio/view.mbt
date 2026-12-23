@@ -471,21 +471,23 @@ fn Studio::editor_keys(self : Studio) -> Array[(UInt32, () -> Unit)] {
       )
     }
     self.watch()
-    if self.language is Some(session) && session.message() is Some(_) {
-      keys.push(
-        (
-          @engine.chord_key(0U, @engine.vk_escape),
-          () => send(Navigate(Dismiss)),
-        ),
-      )
-    }
   }
   if self.native_toolbar {
     keys.push(primary('f', ToggleFind))
   }
-  if self.find_open {
+  let notice = self.language is Some(session) && session.message() is Some(_)
+  if self.find_open || notice {
     keys.push(
-      (@engine.chord_key(0U, @engine.vk_escape), () => send(ToggleFind)),
+      (
+        @engine.chord_key(0U, @engine.vk_escape),
+        () => {
+          if notice && self.owns_editor(key) {
+            send(Navigate(Dismiss))
+          } else if self.find_open {
+            send(ToggleFind)
+          }
+        },
+      ),
     )
   }
   keys
@@ -685,6 +687,14 @@ fn document_bar(
     )
     |> ignore
   }
+  fn message() -> String? {
+    s.watch()
+    if s.language is Some(session) && physical_equal(session.editor, doc.buffer) {
+      session.message()
+    } else {
+      None
+    }
+  }
   if doc.confirm_reload {
     // A second click at the previous Reload position must be harmless.
     ui.button(
@@ -705,10 +715,14 @@ fn document_bar(
       layout=keep,
     )
     |> ignore
-    caption(ui, sc, bar, () => "Discard edits to " + path + "?", p => {
+    let status = ui.column(sc, bar)
+    caption(ui, sc, status, () => "Discard edits to " + path + "?", p => {
       p.text_error
     })
     |> ignore
+    @signal.show_in(sc, status, () => message() is Some(_), c => {
+      caption(ui, c, status, () => message().unwrap_or(""), p => p.text_primary)
+    })
     return bar
   }
   if !s.native_toolbar {
@@ -752,22 +766,11 @@ fn document_bar(
     layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0, },
   )
   |> ignore
-  caption(
-    ui,
-    sc,
-    bar,
-    () => {
-      s.watch()
-      if s.language is Some(session) &&
-        physical_equal(session.editor, doc.buffer) {
-        session.message().unwrap_or(path)
-      } else {
-        path
-      }
-    },
-    p => p.text_primary,
-    layout={ ..@engine.LayoutStyle::default(), flex_grow: 1, flex_shrink: 1, },
-  )
+  caption(ui, sc, bar, () => message().unwrap_or(path), p => p.text_primary, layout={
+    ..@engine.LayoutStyle::default(),
+    flex_grow: 1,
+    flex_shrink: 1,
+  })
   |> ignore
   if !s.native_toolbar {
     ui.button(

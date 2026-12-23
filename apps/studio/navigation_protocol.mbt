@@ -199,3 +199,24 @@ fn symbol_info(result : Json) -> String? {
     item => marked_line(item)
   }
 }
+
+///|
+/// Locations carry no file version. Check both word boundaries before trusting
+/// a cached cross-file range, including a caret just past the reference.
+fn matches_reference(
+  source : String,
+  offset : Int32,
+  target : String,
+  selection : (Int32, Int32),
+) -> Bool {
+  let (start, end) = selection
+  guard start < end && @engine.word_range_at(target, start) == selection else {
+    return false
+  }
+  let symbol = target.get_view(start~, end~)
+  fn matches(at : Int32) -> Bool {
+    let (left, right) = @engine.word_range_at(source, at)
+    source.get_view(start=left, end=right) == symbol
+  }
+  matches(offset) || (offset > 0 && matches(offset - 1))
+}

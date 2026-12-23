@@ -21,6 +21,7 @@ PURE_PACKAGES = (
     SDK,
     f"{SDK}/vector",
     f"{SDK}/markdown",
+    f"{SDK}/graphemes",
     f"{SDK}/cmd/main",
     f"{SDK}/engine",
     f"{SDK}/host",

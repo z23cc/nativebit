@@ -250,13 +250,13 @@ fn Ui::rich_link(
   }
   let mut placed : (Int32, Int32)? = None
   let mut shown = false
-  let place_all = (l : RichLink, origin : @nb.Rect) => {
+  let place_all = (l : RichLink, x : Float, y : Float) => {
     let rects = driver.text_range_rects(text, l.start, l.end)
     placed = Some((l.start, l.end))
     shown = !rects.is_empty()
     driver.set_ax_hidden(first, !shown) |> ignore
     let head = if shown { rects[0] } else { @nb.Rect::zero() }
-    place(first, head, origin.x, origin.y)
+    place(first, head, x, y)
     let mut grew = false
     for i in 1..<rects.length() {
       if more.length() < i && !graph.is_write_gate_closed() {
@@ -278,12 +278,14 @@ fn Ui::rich_link(
     grew
   }
   driver.on_layout(first, laid_out => {
-    guard scene.abs_rect(paragraph.id()) is Some(origin) &&
+    // The text is a sibling, so it tells where their box starts under any scroll offset.
+    guard scene.abs_rect(text.id()) is Some(at) &&
+      scene.layout_rect(text.id()) is Some(own) &&
       graph.untrack(link) is Some(l) else {
       return false
     }
     let grew = (laid_out || placed != Some((l.start, l.end))) &&
-      place_all(l, origin)
+      place_all(l, at.x - own.x, at.y - own.y)
     let on = shown && l.enabled && !driver.is_disabled_within(paragraph)
     scene.set_control_flags(first.id(), control_flags(on, 0U)) |> ignore
     for box in more {

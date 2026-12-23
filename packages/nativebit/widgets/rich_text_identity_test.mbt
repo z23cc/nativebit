@@ -85,6 +85,43 @@ test "a link that moves to a run of equal looks is pressed at its new place" {
 }
 
 ///|
+test "links stay on their text when the paragraph is laid out while scrolled" {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let f = layered_fx(w=120.0)
+  let more = f.scope.signal(false)
+  let node = f.ui.rich_text(
+    f.scope,
+    f.root,
+    () => {
+      [
+        @widgets.RichRun::new("a\nb\n"),
+        @widgets.RichRun::new("abc", on_press=() => ()),
+        @widgets.RichRun::new(if more.get() { " more" } else { "" }),
+      ]
+    },
+    size=10.0,
+    color=p => p.text_primary,
+    layout={
+      ..@engine.LayoutStyle::default().with_h(Pt(40.0)),
+      overflow: Clip,
+    },
+  )
+  let tall = @signal.NodeHandle::box(f.scope, f.scene(), 0UL, layout={
+    ..@engine.LayoutStyle::default().with_h(Pt(100.0)),
+    flex_shrink: 0.0,
+  })
+  assert_true(node.append(tall))
+  f.frame_with(shaper)
+  f.scene().set_scroll_offset(node.id(), 0.0, 10.0)
+  more.set(true)
+  f.frame_with(shaper)
+  assert_eq(f.scene().scroll_offset(node.id()), Some((0.0, 10.0)))
+  let link = f.scene().children_ids(node.id())
+  let place = f.driver.text_range_rects(node, 4, 7)[0]
+  assert_true(link.iter().any(id => f.scene().abs_rect(id) == Some(place)))
+}
+
+///|
 test "the links of a disabled paragraph or box take no input until it is enabled" {
   let shaper = @engine.DeterministicMetricsShaper::new()
   let pressed = []

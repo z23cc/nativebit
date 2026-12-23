@@ -145,6 +145,8 @@ RichRun::new("已选 \{count.get()} 项", key=1UL, on_press=() => open_selection
 
 段落方向由第一个字母决定。macOS 和 Web 逐段判断。DirectWrite 对整个文本只有一个方向，所以 Windows 取全文的第一个字母，只有被截断的行按自己所在的段落判断。
 
+Web 只在 `\n` 处换行。单独的回车符 `U+000D`，以及 `U+0085`、`U+2028`、`U+2029` 在 macOS 和 Windows 上会结束一行，在 Web 上不会。
+
 Canvas 不提供字形的视觉顺序，所以 Web 宿主自行按方向拆分文本。下面两种情况的光标和矩形是近似值：
 
 - 段落含有 Unicode 双向控制字符，例如 `U+202B` 或 `U+2067`

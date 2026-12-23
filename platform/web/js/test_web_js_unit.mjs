@@ -433,6 +433,9 @@ function testDirections() {
     assert.deepEqual(order("אב 10%"), ["10%", "אב "]);
     assert.deepEqual(order("אב 5-3"), ["5-3", "אב "]);
     assert.deepEqual(order("مر 5-3"), ["3", "-", "5", "مر "]);
+    // The letter next to the number decides, not the first one of its word.
+    assert.deepEqual(order("مرג 1%"), ["1%", "مرג "]);
+    assert.deepEqual(order("אבمر 1%"), ["%", "1", "אבمر "]);
     // The blank at the end of a line is behind its last word in reading direction.
     const wrapped = shape_styled("ab אב גד", 10, 60, 1, packedStyle(faceMono), 0);
     assert.deepEqual(shaper.get(wrapped).lines[0].pieces.map(({ text, x }) => [text, x]),

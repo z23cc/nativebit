@@ -16,7 +16,7 @@ const arabicLetter = `(?!${digit})[\\p{Script=Arabic}\\p{Script=Syriac}\\p{Scrip
 const rtlLetter = `(?:${arabicLetter}|(?!${digit})[\\p{Script=Hebrew}\\p{Script=Nko}\\p{Script=Adlam}])`;
 const number = `(?:${digit})+(?:[.,:/\\u060c\\u066b\\u066c](?:${digit})+)*`;
 const sign = "[#$%\\u00a2-\\u00a5\\u00b0\\u066a\\u2030-\\u2034\\u20a0-\\u20cf]";
-const arabicStart = new RegExp(`^${arabicLetter}`, "u");
+const arabicEnd = new RegExp(`${arabicLetter}\\p{M}*$`, "u");
 const rtlStart = new RegExp(`^${rtlLetter}`, "u");
 const letterStart = /^\p{L}/u;
 const arabicDigit = /[\u0660-\u0669]/;
@@ -124,7 +124,7 @@ function directionLevels(text, base) {
   for (const { index, 0: part } of text.matchAll(strongText)) {
     if (rtlStart.test(part) || letterStart.test(part)) {
       letters = Number(rtlStart.test(part));
-      arabic = arabicStart.test(part);
+      arabic = arabicEnd.test(part);
       place(index, index + part.length, letters, letters || base * 2);
     } else if (arabic || arabicDigit.test(part)) {
       // Only European numbers include their signs.

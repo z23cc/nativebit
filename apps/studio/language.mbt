@@ -23,7 +23,10 @@ priv struct LanguageSession {
   mut barrier : Bool
   mut latest : Json?
   mut checking : Bool
-  mut completion_ready : Bool
+  revision : @signal.Memo[Int32]
+  notice : @signal.Signal[(Int32, String)?]
+  mut query : SymbolQuery?
+  mut index_ready : Bool
   mut serial : Int32
   mut sent : @widgets.CompletionRequest?
 }
@@ -48,7 +51,16 @@ fn LanguageSession::new(
     },
     provider_status=() => status.get(),
   )
+  let mut generation = 0
+  let revision = scope.memo(() => {
+    editor.selections() |> ignore
+    generation += 1
+    generation
+  })
   let session : LanguageSession = {
+    revision,
+    notice: scope.signal(None),
+    query: None,
     editor,
     assist,
     inbox,
@@ -64,7 +76,7 @@ fn LanguageSession::new(
     barrier: false,
     latest: None,
     checking: true,
-    completion_ready: false,
+    index_ready: false,
     serial: 1,
     sent: None,
   }
@@ -98,6 +110,7 @@ fn LanguageSession::fallback(self : LanguageSession, reason : String) -> Unit {
     Some(req) => Some(req)
     None => self.sent
   }
+  self.cancel_symbol()
   self.close()
   self.status.set("Language service unavailable (\{reason}) · local only")
   self.assist.diagnose() |> ignore
@@ -115,6 +128,7 @@ fn LanguageSession::active(self : LanguageSession) -> Bool {
   !self.editor.is_composing() &&
   (
     self.checking ||
+    self.query is Some(_) ||
     self.inbox.pending is Some(_) ||
     self.sent is Some(_) ||
     self.source != self.editor.text() ||
@@ -251,10 +265,22 @@ fn LanguageSession::receive(
       self.publish()
     }
     { "id": Number(id, ..), .. } if id == self.serial.to_double() => {
+      if self.query is Some(q) && q.id == Some(self.serial) {
+        q.answer = Some(
+          match msg {
+            { "result": answer, .. } => {
+              self.index_ready = true
+              answer
+            }
+            _ => Json::null()
+          },
+        )
+        return true
+      }
       guard self.sent is Some(req) else { return true }
       self.sent = None
       if msg is { "result": result, .. } {
-        self.completion_ready = true
+        self.index_ready = true
         let items = lsp_candidates(result, req.prefix)
         if !items.is_empty() {
           self.assist.publish_completions(req, items) |> ignore
@@ -266,6 +292,30 @@ fn LanguageSession::receive(
     _ => ()
   }
   true
+}
+
+///|
+// The first lookup can block in moon-lsp's all-target core check.
+// Cancellation does not establish that the index is warm.
+fn LanguageSession::send_lookup(
+  self : LanguageSession,
+  client : @lsp.Client,
+  now : UInt64,
+  rpc_name : String,
+  offset : Int32,
+) -> Bool {
+  self.serial += 1
+  self.deadline = now +
+    (if self.index_ready { 10_000_000_000UL } else { 45_000_000_000UL })
+  rpc(client, {
+    "jsonrpc": "2.0",
+    "id": Json::number(self.serial.to_double()),
+    "method": Json::string(rpc_name),
+    "params": {
+      "textDocument": { "uri": Json::string(self.uri) },
+      "position": lsp_position(self.source, offset),
+    },
+  })
 }
 
 ///|
@@ -301,6 +351,13 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
       self.inbox.pending = None
     }
   }
+  if self.query is Some(q) {
+    if self.revision.get() != q.revision || self.inbox.pending is Some(_) {
+      self.cancel_symbol()
+    } else {
+      self.due = now
+    }
+  }
   if now < self.due {
     return
   }
@@ -314,22 +371,14 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
   if !self.checking && self.inbox.pending is Some(req) && self.sent is None {
     self.inbox.pending = None
     self.sent = Some(req)
-    self.serial += 1
-    // The first completion can block in moon-lsp's all-target core check.
-    // A cancelled request does not establish that the index is warm.
-    self.deadline = now +
-      (if self.completion_ready { 10_000_000_000UL } else { 45_000_000_000UL })
-    guard rpc(client, {
-      "jsonrpc": "2.0",
-      "id": Json::number(self.serial.to_double()),
-      "method": "textDocument/completion",
-      "params": {
-        "textDocument": { "uri": Json::string(self.uri) },
-        "position": lsp_position(req.source, req.end),
-      },
-    }) else {
+    guard self.send_lookup(client, now, "textDocument/completion", req.end) else {
       return self.fallback("completion send failed")
     }
+  } else if !self.checking && self.query is Some(q) && q.id is None {
+    guard self.send_lookup(client, now, q.rpc_name, q.offset) else {
+      return self.fallback("navigation send failed")
+    }
+    q.id = Some(self.serial)
   }
   if client.poll() is Some(body) {
     let msg = @json.parse(body[:]) catch {
@@ -338,6 +387,13 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
     guard self.receive(client, msg) else {
       return self.fallback("protocol error")
     }
+  }
+  if !self.checking &&
+    self.query is Some(q) &&
+    q.answer is None &&
+    now >= self.deadline {
+    self.cancel_symbol()
+    self.notify("Symbol request timed out")
   }
   if !client.alive() ||
     ((self.checking || self.sent is Some(_)) && now >= self.deadline) {
@@ -372,6 +428,12 @@ fn Studio::editor_assist(
     self.root
   }
   let session = LanguageSession::new(sc, doc.buffer, exe, root, self.path)
+  self.language = Some(session)
+  sc.on_cleanup(() => {
+    if self.language is Some(active) && physical_equal(active, session) {
+      self.language = None
+    }
+  })
   if !root.has_prefix("/") ||
     !work.on_frame(
       sc,
@@ -385,7 +447,14 @@ fn Studio::editor_assist(
             self.driver.scene().focused_id() == field.id()) {
             session.assist.cancel_completion() |> ignore
           }
+          if session.query is Some(_) && !self.owns_editor(doc.key) {
+            session.cancel_symbol()
+          }
           session.pump()
+          if session.query is Some(q) && q.answer is Some(answer) {
+            self.window.invoke(() => self.show_symbol(session, q, answer))
+            |> ignore
+          }
         }
       },
       while_hidden=true,

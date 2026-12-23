@@ -9,6 +9,9 @@ priv struct Studio {
   root : String
   native_toolbar : Bool
   mut language_server : String?
+  mut language : LanguageSession?
+  back : Array[NavigationPoint]
+  forward : Array[NavigationPoint]
   tree : @filetree.Tree
   mut rows : Array[@filetree.Row]
   /// The file list's cursor and chosen row, shared with the list widget.
@@ -74,6 +77,9 @@ fn Studio::new(
     root,
     native_toolbar,
     language_server: None,
+    language: None,
+    back: [],
+    forward: [],
     tree,
     rows: tree.rows(),
     active: owner.signal(-1),
@@ -131,6 +137,7 @@ priv enum ListEvent {
 
 ///|
 priv enum Msg {
+  Navigate(NavigationAction)
   Files(ListEvent, String?)
   Refresh
   Edit(String, EditorCmd)
@@ -334,6 +341,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
     | SearchDismiss
     | SearchChanged => ()
     CancelExit | LeaveRecovery | RetryRecovery => ()
+    Navigate(action) => s.navigate(action)
     FromEditor(key, event) =>
       if s.documents.get(s.path) is Some(doc) && doc.key == key {
         return update(s, event)

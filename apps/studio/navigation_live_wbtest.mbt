@@ -1,0 +1,155 @@
+///|
+async fn with_live_navigation(
+  run : async (LifecycleReplay, Int32) -> Unit,
+) -> Unit {
+  guard @env.get_env_var("NATIVEBIT_TEST_MOON_LSP") is Some(executable) &&
+    !executable.is_empty() &&
+    @env.get_env_var("NATIVEBIT_TEST_LSP_ROOT") is Some(project) &&
+    !project.is_empty() else {
+    return
+  }
+  // Concurrent live servers must not write different drafts to one module cache.
+  let tmp = @fs.tmpdir(prefix="studio navigation")
+  defer @fs.remove(tmp, recursive=true)
+  let root = @fs.realpath(tmp[:])
+  for file in ["moon.mod", "moon.pkg", "sample.mbt", "lib.mbt"] {
+    @fs.write_text(root + "/" + file, @fs.read_text(project + "/" + file))
+  }
+  let tree = @filetree.Tree::new()
+  complete_listing(tree, "", [
+    { name: "lib.mbt", kind: File, },
+    { name: "sample.mbt", kind: File, },
+  ])
+  let shell = Shell::new()
+  defer shell.stream.dispose()
+  let studio = studio_for_test(tree, shell, root~)
+  defer studio.owner.dispose()
+  studio.language_server = Some(executable)
+  studio.activate("sample.mbt")
+  let source = studio.documents["sample.mbt"]
+  let original = source.buffer.text()
+  let library = @fs.read_text(root + "/lib.mbt")
+  let prefix = "pub fn sample() -> Int { project_"
+  let draft = prefix + "answer() }\n"
+  let caret = prefix.length()
+  assert_true(source.buffer.buffer().set_text(draft, dirty=true))
+  ignore(source.buffer.set_selections([(caret, caret)]))
+  let replay = LifecycleReplay::new(studio)
+  ignore(replay.focus_editor())
+  assert_eq(source.buffer.selection_range(), (caret, caret))
+  assert_true(source.dirty())
+  run(replay, caret)
+  assert_eq(studio.documents["sample.mbt"].buffer.text(), draft)
+  assert_true(studio.documents["sample.mbt"].dirty())
+  assert_eq(@fs.read_text(root + "/sample.mbt"), original)
+  assert_eq(@fs.read_text(root + "/lib.mbt"), library)
+}
+
+///|
+async fn wait_live_navigation(
+  replay : LifecycleReplay,
+  expected : String,
+  ready : async () -> Bool,
+) -> Unit {
+  let deadline = @async.now() + 60_000L
+  while !ready() {
+    guard @async.now() < deadline else {
+      fail("Timed out waiting for " + expected)
+    }
+    @async.sleep(15)
+    replay.frame()
+  }
+}
+
+///|
+async test "Studio F12 jumps from a draft and history restores the caret and definition" {
+  with_live_navigation((replay, caret) => {
+    let studio = replay.studio
+    let draft = studio.documents["sample.mbt"].buffer.text()
+    fn assert_definition() -> Unit raise {
+      assert_eq(studio.path, "lib.mbt")
+      let target = studio.documents[studio.path]
+      assert_false(target.dirty())
+      assert_eq(target.buffer.buffer().selected_text(), "project_answer")
+      assert_true(replay.node("Code editor").focused)
+    }
+    replay.key(@engine.vk_f12)
+    wait_live_navigation(replay, "lib.mbt", () => studio.path == "lib.mbt")
+    assert_definition()
+    replay.key(27U, modifiers=@engine.mod_ctrl, chars="-")
+    assert_eq(studio.path, "sample.mbt")
+    let source = studio.documents[studio.path]
+    assert_eq(source.buffer.text(), draft)
+    assert_eq(source.buffer.selection_range(), (caret, caret))
+    assert_true(replay.node("Code editor").focused)
+    replay.key(27U, modifiers=@engine.mod_ctrl | @engine.mod_shift, chars="_")
+    assert_definition()
+  })
+}
+
+///|
+async test "Studio Shift+F12 exposes the sibling signature without moving editor focus" {
+  with_live_navigation((replay, caret) => {
+    let editor = replay.node("Code editor")
+    replay.key(@engine.vk_f12, modifiers=@engine.mod_shift)
+    let signature = "fn project_answer() -> Int"
+    wait_live_navigation(replay, signature, () => {
+      replay.nodes().any(node => node.label.contains(signature))
+    })
+    replay.assert_editor_focus(editor)
+    assert_eq(replay.studio.path, "sample.mbt")
+    assert_eq(
+      replay.studio.documents["sample.mbt"].buffer.selection_range(),
+      (caret, caret),
+    )
+  })
+}
+
+///|
+async test "Studio F12 refuses a dirty target even when the definition range still matches" {
+  with_live_navigation((replay, caret) => {
+    let studio = replay.studio
+    studio.send(Files(Activate(0), Some("lib.mbt")))
+    replay.frame()
+    assert_eq(studio.path, "lib.mbt")
+    let target = studio.documents[studio.path]
+    let draft = target.buffer.text() + "// unsaved\n"
+    assert_true(target.buffer.buffer().set_text(draft, dirty=true))
+    replay.frame()
+    assert_true(target.dirty())
+    studio.send(Files(Activate(0), Some("sample.mbt")))
+    replay.frame()
+    let editor = replay.focus_editor()
+    assert_eq(studio.path, "sample.mbt")
+    let source = studio.documents[studio.path]
+    assert_eq(source.buffer.selection_range(), (caret, caret))
+    replay.key(@engine.vk_f12)
+    let message = "Save the target before jumping"
+    wait_live_navigation(replay, message, () => {
+      replay.nodes().any(node => node.label == message)
+    })
+    assert_eq(studio.path, "sample.mbt")
+    assert_eq(source.buffer.selection_range(), (caret, caret))
+    replay.assert_editor_focus(editor)
+    assert_eq(studio.documents["lib.mbt"].buffer.text(), draft)
+  })
+}
+
+///|
+async test "Back skips a changed draft instead of applying an obsolete offset" {
+  with_live_navigation((replay, _) => {
+    let studio = replay.studio
+    replay.key(@engine.vk_f12)
+    wait_live_navigation(replay, "lib.mbt", () => studio.path == "lib.mbt")
+    let source = studio.documents["sample.mbt"].buffer
+    let saved = source.text()
+    assert_true(source.buffer().set_text("// moved\n" + saved, dirty=true))
+    let selection = source.selection_range()
+    replay.key(27U, modifiers=@engine.mod_ctrl, chars="-")
+    assert_eq(studio.path, "lib.mbt")
+    assert_eq(source.selection_range(), selection)
+    assert_true(studio.back.is_empty())
+    assert_true(studio.forward.is_empty())
+    assert_true(source.buffer().set_text(saved, dirty=true))
+  })
+}

@@ -41,6 +41,17 @@ while True:
         if mode == "exit":
             wait_for("release")
             break
+    elif method == "textDocument/definition":
+        Path("sent").touch()
+        wait_for("release")
+        start = {"line": 0, "character": 0}
+        span = {"start": start, "end": {"line": 0, "character": 11}}
+        send(id=request["id"], result=[{"uri": uri, "range": span}])
+        # The diagnostic is a barrier after the delayed response, even if cancelled.
+        send(method="textDocument/publishDiagnostics", params={
+            "uri": uri, "diagnostics": [{"range": span, "message": "Definition processed"}]})
+    elif method == "textDocument/hover":
+        send(id=request["id"], result={"contents": "fn newer()"})
     elif method == "textDocument/completion":
         if request["id"] == 2:
             Path("sent").touch()

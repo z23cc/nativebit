@@ -96,6 +96,8 @@ REQUIRED = {
     "apps/studio/lifecycle.mbt",
     "apps/studio/language.mbt",
     "apps/studio/language_protocol.mbt",
+    "apps/studio/navigation.mbt",
+    "apps/studio/navigation_protocol.mbt",
     "apps/studio/main.mbt",
     "apps/studio/recovery.mbt",
     "apps/studio/moon.pkg",

@@ -1,0 +1,225 @@
+///|
+priv enum NavigationAction {
+  Definition
+  Signature
+  History(Bool)
+  Dismiss
+}
+
+///|
+priv struct NavigationPoint {
+  path : String
+  key : UInt64
+  source : String
+  selection : (Int32, Int32)
+}
+
+///|
+priv struct SymbolQuery {
+  rpc_name : String
+  revision : Int32
+  offset : Int32
+  mut id : Int32?
+  mut answer : Json?
+}
+
+///|
+fn LanguageSession::cancel_symbol(self : LanguageSession) -> Unit {
+  if self.query is Some(q) &&
+    q.id is Some(id) &&
+    q.answer is None &&
+    self.client is Some(client) {
+    rpc(client, {
+      "jsonrpc": "2.0",
+      "method": "$/cancelRequest",
+      "params": { "id": Json::number(id.to_double()) },
+    })
+    |> ignore
+  }
+  self.query = None
+  self.notice.set(None)
+}
+
+///|
+fn LanguageSession::notify(self : LanguageSession, message : String) -> Unit {
+  self.notice.set(Some((self.revision.get(), message)))
+}
+
+///|
+fn LanguageSession::message(self : LanguageSession) -> String? {
+  guard self.notice.get() is Some((version, text)) &&
+    self.revision.get() == version else {
+    return None
+  }
+  Some(text)
+}
+
+///|
+fn Studio::owns_editor(self : Studio, key : UInt64) -> Bool {
+  self.mounted is Some((mounted, field)) &&
+  key == mounted &&
+  field.is_alive() &&
+  self.driver.scene().focused_id() == field.id() &&
+  !self.overlay_open() &&
+  self.documents.get(self.path) is Some(doc) &&
+  doc.key == key &&
+  !doc.buffer.is_composing()
+}
+
+///|
+fn Studio::navigate(self : Studio, action : NavigationAction) -> Unit {
+  guard self.language is Some(session) &&
+    self.documents.get(self.path) is Some(doc) &&
+    self.owns_editor(doc.key) &&
+    physical_equal(session.editor, doc.buffer) else {
+    return
+  }
+  session.cancel_symbol()
+  guard !(action is Dismiss) && doc.buffer.selections().length() == 1 else {
+    return
+  }
+  session.assist.cancel_completion() |> ignore
+  if action is History(forward) {
+    self.visit_history(session, forward)
+    return
+  }
+  guard !session.inbox.offline else {
+    return session.notify("Language service unavailable")
+  }
+  let (start, _) = doc.buffer.selection_range()
+  session.query = Some({
+    rpc_name: if action is Definition {
+      "textDocument/definition"
+    } else {
+      "textDocument/hover"
+    },
+    revision: session.revision.get(),
+    offset: start,
+    id: None,
+    answer: None,
+  })
+  session.notify("Looking up symbol…")
+}
+
+///|
+fn Studio::remember(self : Studio, stack : Array[NavigationPoint]) -> Unit {
+  let doc = self.documents[self.path]
+  if stack.length() >= 16 {
+    stack.remove(0) |> ignore
+  }
+  stack.push({
+    path: self.path,
+    key: doc.key,
+    source: doc.buffer.text(),
+    selection: doc.buffer.selection_range(),
+  })
+}
+
+///|
+fn Studio::visit_history(
+  self : Studio,
+  session : LanguageSession,
+  forward : Bool,
+) -> Unit {
+  let stack = if forward { self.forward } else { self.back }
+  while stack.pop() is Some(point) {
+    // Never apply old offsets to a reopened or modified buffer.
+    guard self.documents.get(point.path) is Some(doc) &&
+      doc.key == point.key &&
+      doc.buffer.text() == point.source &&
+      !doc.buffer.is_composing() else {
+      continue
+    }
+    if point.path == self.path &&
+      doc.buffer.selection_range() == point.selection {
+      continue
+    }
+    self.remember(if forward { self.back } else { self.forward })
+    doc.buffer.set_selections([point.selection]) |> ignore
+    self.show_document(point.path)
+    self.request_editor_focus()
+    return
+  }
+  session.notify(
+    if forward {
+      "No next location"
+    } else {
+      "No previous location"
+    },
+  )
+}
+
+///|
+fn Studio::show_symbol(
+  self : Studio,
+  session : LanguageSession,
+  query : SymbolQuery,
+  answer : Json,
+) -> Unit {
+  guard self.language is Some(current) &&
+    physical_equal(current, session) &&
+    session.query is Some(q) &&
+    physical_equal(q, query) else {
+    return
+  }
+  session.cancel_symbol()
+  guard session.revision.get() == query.revision &&
+    self.documents.get(self.path) is Some(origin) &&
+    self.owns_editor(origin.key) else {
+    return
+  }
+  if query.rpc_name == "textDocument/hover" {
+    return session.notify(
+      symbol_info(answer).unwrap_or("No symbol information"),
+    )
+  }
+  guard definition_location(session.root, answer) is Some((path, range)) else {
+    return session.notify("No unique definition in this project")
+  }
+  let existing = self.documents.get(path)
+  let stale = "Definition changed · check the target"
+  let doc = match existing {
+    Some(doc) => {
+      if path != self.path {
+        if doc.dirty() || doc.buffer.is_composing() {
+          return session.notify("Save the target before jumping")
+        }
+        let disk = @files.DocumentFile::open(self.root, path) catch {
+          _ => return session.notify(stale)
+        }
+        guard doc.file is Some(opened) &&
+          opened.same_file(disk) &&
+          opened.version() == disk.version() else {
+          return session.notify(stale)
+        }
+      }
+      doc
+    }
+    None => {
+      guard self.documents.length() < 17 else {
+        return session.notify("Close a buffer first · 16 files open")
+      }
+      let file = @files.DocumentFile::open(self.root, path) catch {
+        _ => return session.notify(stale)
+      }
+      guard !self.shadows_disk(path, file) else { return session.notify(stale) }
+      self.new_document(file.text(), MoonBit, Some(file))
+    }
+  }
+  guard definition_range(doc.buffer.text(), range) is Some(selection) else {
+    if existing is None {
+      doc.text.close()
+    }
+    return session.notify(stale)
+  }
+  if path == self.path && doc.buffer.selection_range() == selection {
+    return
+  }
+  self.remember(self.back)
+  self.forward.clear()
+  doc.buffer.set_selections([selection]) |> ignore
+  self.documents[path] = doc
+  self.show_document(path)
+  self.request_editor_focus()
+  self.touch()
+}

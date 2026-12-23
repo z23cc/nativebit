@@ -103,7 +103,7 @@ class StudioSmokeTests(unittest.TestCase):
         source.write_bytes(original)
         subprocess.run(
             ["moon", "test", "--target", "native", "--deny-warn",
-             "apps/studio/language_live_wbtest.mbt"],
+             "apps/studio/language_live_wbtest.mbt", "apps/studio/navigation_live_wbtest.mbt"],
             env=dict(os.environ, NATIVEBIT_TEST_MOON_LSP=str(Path(executable).absolute()),
                      NATIVEBIT_TEST_LSP_ROOT=str(project)),
             cwd=REPO, check=True, timeout=90,

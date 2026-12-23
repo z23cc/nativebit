@@ -86,7 +86,7 @@ async test "Studio live moon-lsp diagnoses drafts and completes a sibling symbol
     () => assist.completions().contains("project_answer"),
     timeout_ms=60_000L,
   )
-  assert_true(session.completion_ready)
+  assert_true(session.index_ready)
   assert_true(assist.cancel_completion())
   ignore(assist.complete())
   session.pump()

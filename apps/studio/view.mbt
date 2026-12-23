@@ -446,6 +446,40 @@ fn Studio::editor_keys(self : Studio) -> Array[(UInt32, () -> Unit)] {
     primary('p', OpenPicker),
     (@engine.chord_key(0U, @engine.vk_f6), () => send(NextBuffer)),
   ]
+  if self.language_server is Some(_) && path.has_suffix(".mbt") {
+    keys.push(
+      (@engine.chord_key(0U, @engine.vk_f12), () => send(Navigate(Definition))),
+    )
+    keys.push(
+      (
+        @engine.chord_key(@engine.mod_shift, @engine.vk_f12),
+        () => send(Navigate(Signature)),
+      ),
+    )
+    keys.push(
+      (
+        @engine.chord_char(@engine.mod_ctrl, '-'),
+        () => send(Navigate(History(false))),
+      ),
+    )
+    for c in ['-', '_'] {
+      keys.push(
+        (
+          @engine.chord_char(@engine.mod_ctrl | @engine.mod_shift, c),
+          () => send(Navigate(History(true))),
+        ),
+      )
+    }
+    self.watch()
+    if self.language is Some(session) && session.message() is Some(_) {
+      keys.push(
+        (
+          @engine.chord_key(0U, @engine.vk_escape),
+          () => send(Navigate(Dismiss)),
+        ),
+      )
+    }
+  }
   if self.native_toolbar {
     keys.push(primary('f', ToggleFind))
   }
@@ -718,11 +752,22 @@ fn document_bar(
     layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0, },
   )
   |> ignore
-  caption(ui, sc, bar, () => path, p => p.text_primary, layout={
-    ..@engine.LayoutStyle::default(),
-    flex_grow: 1,
-    flex_shrink: 1,
-  })
+  caption(
+    ui,
+    sc,
+    bar,
+    () => {
+      s.watch()
+      if s.language is Some(session) &&
+        physical_equal(session.editor, doc.buffer) {
+        session.message().unwrap_or(path)
+      } else {
+        path
+      }
+    },
+    p => p.text_primary,
+    layout={ ..@engine.LayoutStyle::default(), flex_grow: 1, flex_shrink: 1, },
+  )
   |> ignore
   if !s.native_toolbar {
     ui.button(

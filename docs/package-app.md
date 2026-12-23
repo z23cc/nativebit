@@ -97,7 +97,7 @@ entries can still package without it. A worker startup failure makes Explorer
 use FileReader on the main thread. A successful import alone does not establish
 that the worker ran. See the [Web entry contract](../platform/web/WEB_ABI.md#5-explorer-template).
 
-Applications using the [optional HTTP adapter](../platform/web/WEB_ABI.md#6-optional-http-transport) must reference `./js/http_client.mjs` from `web/app.mjs`. The CLI then adds `js/http_client.mjs` from the SDK to the site. RequestLab uses this path and ships ten files. The CLI checks the shared host modules and the target entry before compiling. Keep the JS and Wasm files from the same build together.
+Applications using the [optional HTTP adapter](../platform/web/WEB_ABI.md#6-optional-http-transport) must reference `./js/http_client.mjs` from `web/app.mjs`. The CLI then adds `js/http_client.mjs` from the SDK to the site. RequestLab uses this path and ships ten files. A reference to `./js/image_decoder.mjs` adds the [image decoder](../platform/web/WEB_ABI.md#11-optional-image-decoder) in the same way. The CLI checks the shared host modules and the target entry before compiling. Keep the JS and Wasm files from the same build together.
 
 Packaging copies the compiled application and the listed Web deployment files.
 Project source trees, SDK source trees, build caches, and user data directories

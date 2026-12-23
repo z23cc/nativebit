@@ -197,16 +197,22 @@ class PackageAppTests(unittest.TestCase):
         ).assert_called_once()
         self.assert_no_output()
 
-    def test_http_transport_is_staged_only_when_imported(self):
+    def test_web_adapters_are_staged_only_when_imported(self):
         wasm = self.root / "built.wasm"
         wasm.write_bytes(b"\x00asm")
         entry = self.project / "web/app.mjs"
-        entry.write_text('import { connectHttp } from "./js/http_client.mjs";\n', encoding="utf-8")
-        nativebit.stage_web(self.output, self.project, wasm)
-        self.assertEqual(
-            (self.output / "js/http_client.mjs").read_bytes(),
-            (nativebit.SDK / "platform/web/http_client.mjs").read_bytes(),
-        )
+        adapters = {"http_client.mjs", "image_decoder.mjs"}
+        for name in sorted(adapters):
+            with self.subTest(adapter=name):
+                output = self.root / f"site {name}"
+                entry.write_text(f'import {{ connect }} from "./js/{name}";\n', encoding="utf-8")
+                nativebit.stage_web(output, self.project, wasm)
+                self.assertEqual(
+                    (output / "js" / name).read_bytes(),
+                    (nativebit.SDK / "platform/web" / name).read_bytes(),
+                )
+                staged = {path.name for path in (output / "js").iterdir()}
+                self.assertEqual(staged & adapters, {name})
 
     def test_explorer_requires_web_files_module(self):
         explorer = self.root / "Explorer"

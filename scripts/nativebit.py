@@ -357,8 +357,9 @@ def web_assets(project: Path, sdk: Path) -> list[Path]:
         ):
             raise ValueError("missing web/files-worker.mjs required by the Explorer entry point")
     sources = [web / name for name in assets]
-    if "./js/http_client.mjs" in entry:
-        sources.append(sdk / "platform/web/http_client.mjs")
+    for adapter in ("http_client.mjs", "image_decoder.mjs"):
+        if f"./js/{adapter}" in entry:
+            sources.append(sdk / "platform/web" / adapter)
     host_files = {sdk / name for name in WEB_HOST_FILES}
     host_files.update((sdk / "platform/web/js").glob("nb_*.mjs"))
     sources.extend(sorted(host_files))

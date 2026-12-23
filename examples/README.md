@@ -14,6 +14,7 @@ To see how cancellation works, send a slow request, open a second tab and send a
 - [Workbench](../apps/workbench_app/) combines a virtual list, text editing and a command palette.
 - [Gallery](../apps/gallery_app/) shows controls, keyboard navigation and accessibility.
 - [macOS form validation](ax_validation_mac/) checks AppKit error messages and links for single-line and multiline fields. See the [VoiceOver checklist](../docs/macos-acceptance.md).
+- [Images and a canvas](image_demo/app.mbt) in an ordinary Signal window, on [macOS](image_demo_mac/) · [Guide](../docs/images.md)
 - [Log viewer](../apps/logviewer_app/) demonstrates search and batched updates in a virtual list.
 - [Explorer](../apps/explorer_app/) opens local files and searches their contents.
 

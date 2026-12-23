@@ -54,6 +54,8 @@ ROOTS = (
     "examples/signal_min_mac",
     "examples/ax_validation_mac",
     "examples/signal_min_win",
+    "examples/image_demo",
+    "examples/image_demo_mac",
     "apps/peers_app",
     "apps/peers",
     "apps/peers_win",

@@ -452,6 +452,15 @@ fn Studio::editor_keys(self : Studio) -> Array[(UInt32, () -> Unit)] {
     )
     keys.push(primary('t', Navigate(ProjectSymbols)))
     keys.push(
+      (
+        @engine.chord_char(@engine.mod_shift | @engine.mod_meta, 'm'),
+        () => send(Navigate(Problems)),
+      ),
+    )
+    keys.push(
+      (@engine.chord_char(@engine.mod_ctrl, '.'), () => send(Navigate(Fix))),
+    )
+    keys.push(
       (@engine.chord_key(0U, @engine.vk_f12), () => send(Navigate(Definition))),
     )
     keys.push(
@@ -605,11 +614,14 @@ fn editor_panel(
       let assist = ui.driver.graph().untrack(() => s.editor_assist(c, doc))
       if s.language is Some(session) &&
         physical_equal(session.editor, doc.buffer) {
+        // for_each_in mounts a replacement before retiring the old document.
+        // Each session needs distinct layer keys during that overlap.
+        s.problem_views(ui, c, session)
         s.rename_dialog(ui, c, session)
         s.symbol_picker(ui, c, session)
         ui.command_palette(
           c,
-          902UL,
+          ui.next_key(),
           session.references,
           () => {
             match session.results {

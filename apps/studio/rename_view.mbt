@@ -8,7 +8,7 @@ fn Studio::rename_dialog(
   let dialog = session.rename
   ui.dialog(
     sc,
-    904UL,
+    ui.next_key(),
     () => !(dialog.phase.get() is Closed),
     "Rename symbol",
     (c, panel) => {

@@ -304,6 +304,8 @@ fn update(s : Studio, msg : Msg) -> Studio {
     match msg {
       CloseWindow => {
         session.close_rename()
+        session.problems.model.set(@widgets.CommandPaletteModel::closed())
+        session.problems.preview.set(None)
         session.references.set(@widgets.CommandPaletteModel::closed())
         session.symbols.model.set(@widgets.CommandPaletteModel::closed())
         s.review_window()

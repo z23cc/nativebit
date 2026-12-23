@@ -46,6 +46,14 @@ fn lsp_diagnostics(
   source : String,
   items : Json,
 ) -> Array[@widgets.EditorDiagnostic] {
+  lsp_issues(source, items).map(entry => entry.0)
+}
+
+///|
+fn lsp_issues(
+  source : String,
+  items : Json,
+) -> Array[(@widgets.EditorDiagnostic, Json)] {
   guard items is Array(batch) && !source.is_empty() else { return [] }
   let starts = [0]
   for i in 0..<source.length() {
@@ -79,7 +87,7 @@ fn lsp_diagnostics(
     }
     Some(value)
   }
-  let issues : Array[@widgets.EditorDiagnostic] = []
+  let issues : Array[(@widgets.EditorDiagnostic, Json)] = []
   for item in batch {
     guard item
       is {
@@ -114,12 +122,17 @@ fn lsp_diagnostics(
       { "severity": 3 | 4, .. } => Info
       _ => Error
     }
-    issues.push({
-      start,
-      end,
-      severity,
-      message: message.replace_all(old="\n", new=" "),
-    })
+    issues.push(
+      (
+        {
+          start,
+          end,
+          severity,
+          message: message.replace_all(old="\n", new=" "),
+        },
+        item,
+      ),
+    )
     if issues.length() == 256 {
       break
     }

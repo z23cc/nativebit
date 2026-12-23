@@ -56,6 +56,18 @@ The configured executable runs locally with your permissions. It receives the ac
 
 On a fresh toolchain, moon-lsp may need to check the standard library for every backend. Studio allows up to 45 seconds for the first completion or symbol lookup until the mounted editor gets its first successful response. Later lookups and draft checks each have a 10-second limit. A navigation timeout cancels just that lookup. You can retry immediately. A failed launch, disconnected server, or timeout during checking or completion returns that editor to local assistance. Switch away and back to retry. Unset `NATIVEBIT_STUDIO_LSP` before launch to disable the integration.
 
+### Project problems and quick fixes
+
+With moon-lsp enabled, focus a MoonBit editor with one caret or selection.
+
+1. Press **⇧⌘M** to check the current draft and other project files on disk. The panel lists errors first, then warnings and information. Type a severity, code, path or part of a message to filter the list. Line numbers and UTF-16 columns start at 1.
+2. Use **↑** and **↓**, then **Return** to open the file and select the reported range. **Ctrl+-** takes you back. **Escape** closes the list without jumping. If a destination changed or has unsaved edits, save or reload it and reopen the panel.
+3. Press **Ctrl+.** on the diagnostic to request quick fixes. For example, moon-lsp can suggest removing an unnecessary `mut` from a binding reported as E0015. Compare the two excerpts, then choose **Apply fix** or **Cancel**. **Next fix** cycles through alternatives when available. The edit stays in the current buffer. Use **⌘Z** to undo or **⌘S** to save.
+
+The panel shows a snapshot of the project `.mbt` diagnostics that moon-lsp publishes. Reopen it to refresh. Studio checks up to 64 sibling files with reported issues, verifies their versions across a fresh language-service check and shows up to 256 issues per file and 512 overall. The current draft is included separately. A partial check is flagged if files cannot be verified or limits are reached.
+
+Some diagnostics have no automatic fix. Studio previews up to 16 quick fixes, each replacing or deleting a single nonempty span on one line of the active file. The original span and replacement are each limited to 128 UTF-16 units. Studio skips actions that require commands, multiple edits or file operations. If the draft, selection or disk file changes during review, request a new preview.
+
 ### Rename a symbol
 
 1. Save the affected files. With `NATIVEBIT_STUDIO_LSP` configured, put one caret inside a name in a project `.mbt` file and press **F2**.

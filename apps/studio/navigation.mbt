@@ -3,6 +3,8 @@ priv enum NavigationAction {
   Definition
   References
   ProjectSymbols
+  Problems
+  Fix
   Rename
   Signature
   History(Bool)
@@ -89,6 +91,9 @@ fn Studio::navigate(self : Studio, action : NavigationAction) -> Unit {
   guard !session.inbox.offline else {
     return session.notify("Language service unavailable")
   }
+  if action is Problems {
+    return session.open_problems()
+  }
   if action is Rename {
     return self.begin_rename(session, doc)
   }
@@ -101,7 +106,9 @@ fn Studio::navigate(self : Studio, action : NavigationAction) -> Unit {
   }
   let (start, _) = doc.buffer.selection_range()
   session.query = Some({
-    rpc_name: if action is Definition {
+    rpc_name: if action is Fix {
+      "textDocument/codeAction"
+    } else if action is Definition {
       "textDocument/definition"
     } else if action is References {
       "textDocument/references"
@@ -113,7 +120,13 @@ fn Studio::navigate(self : Studio, action : NavigationAction) -> Unit {
     id: None,
     answer: None,
   })
-  session.notify("Looking up symbol…")
+  session.notify(
+    if action is Fix {
+      "Checking for fixes…"
+    } else {
+      "Looking up symbol…"
+    },
+  )
 }
 
 ///|
@@ -190,6 +203,9 @@ fn Studio::show_symbol(
     self.owns_editor(origin.key) else {
     return
   }
+  if query.rpc_name == "textDocument/codeAction" {
+    return self.show_fixes(session, origin, answer)
+  }
   if query.rpc_name == "textDocument/hover" {
     return session.notify(
       symbol_info(answer).unwrap_or("No symbol information"),
@@ -209,6 +225,7 @@ priv enum JumpTarget {
   DefinitionAt(Int32)
   ReferenceAt(Int32)
   Declaration(String)
+  ProblemAt(Problem)
 }
 
 ///|
@@ -221,6 +238,7 @@ fn Studio::jump_to_symbol(
 ) -> Unit {
   let existing = self.documents.get(path)
   let stale = match destination {
+    ProblemAt(_) => "Problem changed · check again"
     ReferenceAt(_) => "Reference changed · search again"
     DefinitionAt(_) => "Definition changed · check the target"
     Declaration(_) => "Symbol changed · search again"
@@ -255,6 +273,21 @@ fn Studio::jump_to_symbol(
   }
   let target = doc.buffer.text()
   let resolved = match (definition_range(target, range), destination) {
+    (_, ProblemAt(problem)) => {
+      let valid = match (problem.file, doc.file) {
+        (None, _) => path == self.path && target == session.source
+        (Some(snapshot), Some(file)) =>
+          snapshot.same_file(file) &&
+          snapshot.version() == file.version() &&
+          target == snapshot.text()
+        _ => false
+      }
+      if valid {
+        Some((problem.issue.start, problem.issue.end))
+      } else {
+        None
+      }
+    }
     (None, _) => None
     (Some(span), Declaration(name)) => declaration_name(target, span, name)
     (Some(span), DefinitionAt(_)) if path == self.path => Some(span)

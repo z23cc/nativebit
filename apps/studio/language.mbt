@@ -25,6 +25,7 @@ priv struct LanguageSession {
   mut checking : Bool
   revision : @signal.Memo[Int32]
   notice : @signal.Signal[(Int32, String)?]
+  problems : ProblemsPanel
   rename : RenameDialog
   symbols : SymbolPicker
   references : @signal.Signal[@widgets.CommandPaletteModel]
@@ -64,6 +65,7 @@ fn LanguageSession::new(
   let session : LanguageSession = {
     revision,
     notice: scope.signal(None),
+    problems: ProblemsPanel::new(scope),
     rename: RenameDialog::new(scope),
     symbols: SymbolPicker::new(scope),
     references: scope.signal(@widgets.CommandPaletteModel::closed()),
@@ -101,6 +103,8 @@ fn LanguageSession::reset(self : LanguageSession) -> Unit {
   self.initialized = false
   self.barrier = false
   self.latest = None
+  self.problems.current = Json::null()
+  self.problems.batches.clear()
   self.sent = None
   self.deadline = 0UL
 }
@@ -123,6 +127,7 @@ fn LanguageSession::fallback(self : LanguageSession, reason : String) -> Unit {
     self.rename.phase.set(Prompt("Language service unavailable"))
   }
   self.symbols.status.set("Language service unavailable")
+  self.problems.status.set("Language service unavailable")
   self.close()
   self.status.set("Language service unavailable (\{reason}) · local only")
   self.assist.diagnose() |> ignore
@@ -157,6 +162,7 @@ fn LanguageSession::publish(self : LanguageSession) -> Unit {
     return
   }
   self.latest = None
+  self.problems.current = batch
   self.assist.publish_diagnostics(req, lsp_diagnostics(req.source, batch))
   |> ignore
   self.checking = false
@@ -266,8 +272,14 @@ fn LanguageSession::receive(
       self.publish()
     }
     { "method": "textDocument/publishDiagnostics", "params": params, .. } if self.initialized => {
-      guard params is { "uri": String(uri), "diagnostics": Array(items), .. } &&
-        uri == self.uri else {
+      guard params is { "uri": String(uri), "diagnostics": Array(items), .. } else {
+        return true
+      }
+      if uri != self.uri {
+        if self.problems.collecting() &&
+          definition_path(self.root, uri) is Some(path) {
+          self.problems.collect(path, items)
+        }
         return true
       }
       if params is { "version": Number(v, ..), .. } && v != 2.0 {
@@ -321,6 +333,8 @@ fn LanguageSession::send_lookup(
     (if self.index_ready { 10_000_000_000UL } else { 45_000_000_000UL })
   let params : Map[String, Json] = if rpc_name == "workspace/symbol" {
     { "query": Json::string(self.symbols.term) }
+  } else if rpc_name == "textDocument/codeAction" {
+    self.fix_params(offset)
   } else {
     {
       "textDocument": { "uri": Json::string(self.uri) },
@@ -431,6 +445,10 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
     } else {
       self.notify("Symbol request timed out")
     }
+  }
+  if !self.checking && self.problems.collecting() {
+    self.finish_problems()
+    return
   }
   if !client.alive() ||
     ((self.checking || self.sent is Some(_)) && now >= self.deadline) {

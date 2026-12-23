@@ -28,6 +28,8 @@ fn SymbolPicker::new(sc : @signal.Scope) -> SymbolPicker {
 
 ///|
 fn LanguageSession::location_picker_open(self : LanguageSession) -> Bool {
+  self.problems.model.get().open ||
+  self.problems.preview.get() is Some(_) ||
   self.references.get().open ||
   self.symbols.model.get().open ||
   !(self.rename.phase.get() is Closed)
@@ -179,7 +181,7 @@ fn Studio::symbol_picker(
   })
   ui.command_palette(
     sc,
-    903UL,
+    ui.next_key(),
     picker.model,
     () => picker.hits.get().map(hit => hit.item),
     id => {

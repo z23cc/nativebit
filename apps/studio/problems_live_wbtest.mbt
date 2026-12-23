@@ -57,9 +57,7 @@ async fn open_live_problems(replay : LifecycleReplay) -> Unit {
 
 ///|
 async fn preview_live_quick_fix(replay : LifecycleReplay) -> AxNode {
-  replay.key(47U, modifiers=@engine.mod_meta, chars=".", interps=[
-    Selector(@engine.sel_cancel_operation),
-  ])
+  replay.key(47U, modifiers=@engine.mod_ctrl, chars=".")
   wait_live_navigation(replay, "Remove unused mutability", () => {
     replay.nodes().any(n => n.label.contains("Remove unused mutability"))
   })
@@ -138,5 +136,89 @@ async test "Studio project problems Escape and stale results leave the editor an
     ])
     assert_no_jump()
     assert_eq(@fs.read_text(path), changed)
+  })
+}
+
+///|
+async test "Studio quick fix refuses a file changed on disk after preview" {
+  with_live_problems((replay, _, library) => {
+    let s = replay.studio
+    open_live_problems(replay)
+    replay.key(@engine.vk_return, chars="\r", interps=[
+      Selector(@engine.sel_insert_newline),
+    ])
+    assert_eq(s.path, "lib.mbt")
+    let target = s.documents[s.path]
+    let apply = preview_live_quick_fix(replay)
+    assert_false(target.buffer.can_undo())
+    let path = s.root + "/lib.mbt"
+    let changed = library + "// edited after preview\n"
+    @fs.write_text(path, changed)
+    assert_true(replay.press(apply))
+    replay.frame()
+    assert_eq(target.buffer.text(), library)
+    assert_false(target.dirty())
+    assert_false(target.buffer.can_undo())
+    assert_eq(@fs.read_text(path), changed)
+  })
+}
+
+///|
+async test "Studio project problems filter and clear a corrected unsaved draft diagnostic" {
+  with_live_problems((replay, _, _) => {
+    let s = replay.studio
+    let source = s.documents["sample.mbt"]
+    let path = s.root + "/sample.mbt"
+    let saved = @fs.read_text(path)
+    fn insert(text : String) -> Unit raise {
+      replay.key(@engine.key_code_synthetic_ime, chars=text, interps=[
+        InsertText(-1, 0, text),
+      ])
+    }
+    let start = "pub fn sample() -> Int { ".length()
+    let end = start + "project_answer()".length()
+    ignore(source.buffer.set_selections([(start, end)]))
+    replay.frame()
+    insert("true")
+    assert_eq(source.buffer.text(), "pub fn sample() -> Int { true }\n")
+    assert_true(source.dirty())
+    replay.key(46U, modifiers=@engine.mod_meta | @engine.mod_shift, chars="m")
+    assert_true(replay.node("Project problems").role is ModalDialog)
+    insert("sample.mbt")
+    wait_live_navigation(replay, "sample.mbt E4014", () => {
+      replay
+      .nodes()
+      .any(n => {
+        n.role is ListOption(_, true) &&
+        n.label.contains("sample.mbt") &&
+        n.label.contains("E4014")
+      })
+    })
+    assert_false(
+      replay
+      .nodes()
+      .any(n => n.role is ListOption(_, _) && n.label.contains("lib.mbt")),
+    )
+    replay.key(@engine.vk_return, chars="\r", interps=[
+      Selector(@engine.sel_insert_newline),
+    ])
+    assert_eq(s.path, "sample.mbt")
+    assert_true(replay.node("Code editor").focused)
+    assert_eq(source.buffer.buffer().selected_text(), "true")
+    assert_eq(@fs.read_text(path), saved)
+    insert("42")
+    assert_eq(source.buffer.text(), "pub fn sample() -> Int { 42 }\n")
+    // Wait for the sibling warning before checking the filtered empty list.
+    open_live_problems(replay)
+    insert("sample.mbt")
+    assert_true(replay.node("Project problems").role is ModalDialog)
+    assert_false(replay.nodes().any(n => n.role is ListOption(_, _)))
+    replay.key(@engine.vk_escape, interps=[
+      Selector(@engine.sel_cancel_operation),
+    ])
+    assert_true(source.dirty())
+    assert_eq(@fs.read_text(path), saved)
+    replay.key(6U, modifiers=@engine.mod_meta, chars="z")
+    replay.key(6U, modifiers=@engine.mod_meta, chars="z")
   })
 }

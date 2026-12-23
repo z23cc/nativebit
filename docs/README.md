@@ -16,6 +16,7 @@
 
 | 想做的事 | 从哪里开始 |
 |---|---|
+| 绘制矢量路径或 SVG 图标 | [二维矢量绘制与 SVG](vector.md) |
 | 在 macOS 使用 Liquid Glass 原生工具栏 | [Studio 的 AppKit 接入](studio.md#native-macos-toolbar) |
 | 拖动标签、调整分栏并保留面板身份 | [7.18 · Dock and SplitView](dock.md) |
 | 保存并恢复工作区布局 | [7.19 · Workspace snapshots](workspace.md) |

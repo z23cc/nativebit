@@ -1,4 +1,7 @@
 import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/vector",
+  "moonbitlang/core/math",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/signal",
   "moonbitlang/core/bench",

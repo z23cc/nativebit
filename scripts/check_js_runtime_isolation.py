@@ -32,6 +32,7 @@ ROOTS = (
     "examples/web_preview",
     "apps/web_workbench",
     SDK,
+    f"{SDK}/vector",
     f"{SDK}/engine",
     f"{SDK}/host",
     f"{SDK}/host/dialog_codec",

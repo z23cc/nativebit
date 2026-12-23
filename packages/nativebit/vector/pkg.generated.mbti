@@ -1,0 +1,159 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/vector"
+
+import {
+  "z23cc/nativebit",
+}
+
+// Values
+pub fn parse_svg(String) -> Svg raise SvgError
+
+// Errors
+pub suberror SvgError {
+  Invalid(Int32)
+  Limit(Int32)
+}
+
+// Types and methods
+pub(all) struct Affine {
+  a : Double
+  b : Double
+  c : Double
+  d : Double
+  e : Double
+  f : Double
+}
+pub fn Affine::apply(Self, Double, Double) -> Point
+pub fn Affine::identity() -> Self
+pub fn Affine::invert(Self) -> Self?
+pub fn Affine::multiply(Self, Self) -> Self
+pub fn Affine::rotate(Double) -> Self
+pub fn Affine::scale(Double, Double) -> Self
+pub fn Affine::skew(Double, Double) -> Self
+pub fn Affine::translate(Double, Double) -> Self
+
+pub struct Bitmap {
+  width_px : Int32
+  height_px : Int32
+  stride : Int32
+  bytes : FixedArray[Byte]
+}
+pub fn Bitmap::new(Int32, Int32) -> Self
+
+pub struct Canvas {
+  bitmap : Bitmap
+  // private fields
+}
+pub fn Canvas::clear(Self, color? : @nativebit.Color) -> Unit
+pub fn Canvas::clip_path(Self, Path, rule? : FillRule) -> Unit
+pub fn Canvas::dirty_rect(Self) -> Rect?
+pub fn Canvas::draw_bitmap(Self, Bitmap, Rect, Rect, Filter) -> Unit
+pub fn Canvas::fill(Self, Path, Paint, rule? : FillRule) -> Unit
+pub fn Canvas::new(Bitmap, scale? : Double) -> Self
+pub fn Canvas::restore(Self) -> Unit
+pub fn Canvas::save(Self) -> Unit
+pub fn Canvas::set_opacity(Self, Double) -> Unit
+pub fn Canvas::stroke(Self, Path, Paint, StrokeStyle) -> Unit
+pub fn Canvas::transform(Self, Affine) -> Unit
+
+pub(all) enum Cap {
+  Butt
+  Round
+  Square
+}
+
+pub struct Contour {
+  points : Array[Point]
+  mut closed : Bool
+}
+
+pub(all) enum FillRule {
+  NonZero
+  EvenOdd
+}
+
+pub(all) enum Filter {
+  Nearest
+  Linear
+}
+
+pub(all) enum Join {
+  Miter
+  Round
+  Bevel
+}
+
+pub(all) enum Paint {
+  Solid(@nativebit.Color)
+  Linear(Point, Point, Array[Stop], Spread)
+  Radial(Point, Double, Point, Array[Stop], Spread)
+  Conic(Point, Double, Array[Stop], Spread)
+  Pattern(Bitmap, Affine, Filter)
+  Transformed(Paint, Affine)
+}
+
+type Path
+pub fn Path::arc(Self, Double, Double, Double, Double, Double) -> Unit
+pub fn Path::arc_to(Self, Double, Double, Double, Bool, Bool, Double, Double) -> Unit
+pub fn Path::bounds(Self) -> Rect
+pub fn Path::circle(Self, Double, Double, Double) -> Unit
+pub fn Path::close(Self) -> Unit
+pub fn Path::contains(Self, Double, Double, FillRule) -> Bool
+pub fn Path::cubic_to(Self, Double, Double, Double, Double, Double, Double) -> Unit
+pub fn Path::ellipse(Self, Double, Double, Double, Double) -> Unit
+pub fn Path::flatten(Self, Double) -> Array[Contour]
+pub fn Path::length(Self) -> Double
+pub fn Path::line_to(Self, Double, Double) -> Unit
+pub fn Path::move_to(Self, Double, Double) -> Unit
+pub fn Path::new() -> Self
+pub fn Path::point_at_length(Self, Double) -> Point
+pub fn Path::quad_to(Self, Double, Double, Double, Double) -> Unit
+pub fn Path::rect(Self, Rect) -> Unit
+pub fn Path::round_rect(Self, Rect, Double, Double, Double, Double) -> Unit
+pub fn Path::transform(Self, Affine) -> Self
+
+pub(all) struct Point {
+  x : Double
+  y : Double
+}
+
+pub(all) struct Rect {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+
+pub(all) enum Spread {
+  Pad
+  Repeat
+  Reflect
+}
+
+pub(all) struct Stop {
+  offset : Double
+  color : @nativebit.Color
+}
+
+pub(all) struct StrokeStyle {
+  width : Double
+  cap : Cap
+  join : Join
+  miter_limit : Double
+  dash : Array[Double]
+  dash_offset : Double
+}
+pub fn StrokeStyle::new(Double, cap? : Cap, join? : Join, miter_limit? : Double, dash? : Array[Double], dash_offset? : Double) -> Self
+
+pub struct Svg {
+  width : Double
+  height : Double
+  view_box : Rect
+  unsupported : Array[String]
+  // private fields
+}
+pub fn Svg::render(Self, Canvas, Rect, @nativebit.Color) -> Unit
+
+// Type aliases
+
+// Traits

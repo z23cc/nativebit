@@ -1,0 +1,266 @@
+///|
+pub suberror SvgError {
+  Invalid(Int32)
+  Limit(Int32)
+}
+
+///|
+priv struct Scanner {
+  s : String
+  mut i : Int32
+  base : Int32
+}
+
+///|
+fn scan(s : String, base~ : Int32 = 0) -> Scanner {
+  { s, i: 0, base, }
+}
+
+///|
+fn Scanner::peek(t : Scanner) -> Int32 {
+  if t.i < t.s.length() {
+    t.s[t.i].to_int()
+  } else {
+    -1
+  }
+}
+
+///|
+fn Scanner::take(t : Scanner, k : Int32) -> Bool {
+  if t.peek() == k {
+    t.i += 1
+    true
+  } else {
+    false
+  }
+}
+
+///|
+fn Scanner::space(t : Scanner) -> Unit {
+  while t.peek() >= 0 && t.peek() <= 32 {
+    t.i += 1
+  }
+}
+
+///|
+fn Scanner::slice(t : Scanner, start : Int32) -> String {
+  t.s[start:t.i].to_owned()
+}
+
+///|
+fn digit(k : Int32) -> Bool {
+  k >= 48 && k <= 57
+}
+
+///|
+fn letter(k : Int32) -> Bool {
+  (k >= 65 && k <= 90) || (k >= 97 && k <= 122)
+}
+
+///|
+fn Scanner::separator(t : Scanner) -> Unit {
+  t.space()
+  if t.take(44) {
+    t.space()
+  }
+}
+
+///|
+fn Scanner::num(t : Scanner) -> Double raise SvgError {
+  t.separator()
+  let start = t.i
+  if !t.take(45) {
+    ignore(t.take(43))
+  }
+  let a = t.i
+  while digit(t.peek()) {
+    t.i += 1
+  }
+  let mut count = t.i - a
+  if t.take(46) {
+    let b = t.i
+    while digit(t.peek()) {
+      t.i += 1
+    }
+    count += t.i - b
+  }
+  if count == 0 {
+    raise Invalid(t.base + t.i)
+  }
+  if t.take(69) || t.take(101) {
+    if !t.take(45) {
+      ignore(t.take(43))
+    }
+    if !digit(t.peek()) {
+      raise Invalid(t.base + t.i)
+    }
+    while digit(t.peek()) {
+      t.i += 1
+    }
+  }
+  if t.i - start > 128 {
+    raise Limit(t.base + start)
+  }
+  try @string.parse_double(t.s[start:t.i]) |> safe catch {
+    _ => raise Invalid(t.base + start)
+  }
+}
+
+///|
+fn Scanner::flag(t : Scanner) -> Bool raise SvgError {
+  t.separator()
+  if t.take(48) {
+    false
+  } else if t.take(49) {
+    true
+  } else {
+    raise Invalid(t.base + t.i)
+  }
+}
+
+///|
+fn Scanner::pair(t : Scanner, o : Point) -> Point raise SvgError {
+  let x = t.num()
+  let y = t.num()
+  pt(o.x + x, o.y + y)
+}
+
+///|
+fn path_data(t : Scanner) -> Path raise SvgError {
+  let p = Path::new()
+  let mut cmd = 0
+  let mut prev = 0
+  let mut ctrl = pt(0, 0)
+  t.space()
+  while t.peek() >= 0 {
+    if letter(t.peek()) {
+      cmd = t.peek()
+      t.i += 1
+      t.space()
+      if t.peek() == 44 {
+        raise Invalid(t.base + t.i)
+      }
+      if p.commands.is_empty() && cmd != 77 && cmd != 109 {
+        raise Invalid(t.base + t.i - 1)
+      }
+    }
+    let a = p.current
+    let o = if cmd >= 97 { a } else { pt(0, 0) }
+    let op = if cmd >= 97 { cmd - 32 } else { cmd }
+    match op {
+      77 | 76 => {
+        let b = t.pair(o)
+        if op == 77 {
+          p.move_to(b.x, b.y)
+          cmd -= 1
+        } else {
+          p.line_to(b.x, b.y)
+        }
+      }
+      72 => p.line_to(o.x + t.num(), a.y)
+      86 => p.line_to(a.x, o.y + t.num())
+      67 | 83 => {
+        let u = if op == 67 {
+          t.pair(o)
+        } else if prev == 67 || prev == 83 {
+          a.mul(2).sub(ctrl)
+        } else {
+          a
+        }
+        ctrl = t.pair(o)
+        let b = t.pair(o)
+        p.cubic_to(u.x, u.y, ctrl.x, ctrl.y, b.x, b.y)
+      }
+      81 | 84 => {
+        ctrl = if op == 81 {
+          t.pair(o)
+        } else if prev == 81 || prev == 84 {
+          a.mul(2).sub(ctrl)
+        } else {
+          a
+        }
+        let b = t.pair(o)
+        p.quad_to(ctrl.x, ctrl.y, b.x, b.y)
+      }
+      65 => {
+        let rx = t.num()
+        let ry = t.num()
+        let angle = t.num()
+        let large = t.flag()
+        let sweep = t.flag()
+        let b = t.pair(o)
+        p.arc_to(rx, ry, angle * Pi / 180, large, sweep, b.x, b.y)
+      }
+      90 => {
+        p.close()
+        cmd = 0
+      }
+      _ => raise Invalid(t.base + t.i)
+    }
+    prev = op
+    t.space()
+  }
+  p
+}
+
+///|
+fn numbers(s : String) -> Array[Double] raise SvgError {
+  let t = scan(s)
+  let v = []
+  t.space()
+  while t.peek() >= 0 {
+    v.push(t.num())
+    t.space()
+  }
+  v
+}
+
+///|
+fn Scanner::name(t : Scanner) -> String raise SvgError {
+  let start = t.i
+  while letter(t.peek()) || digit(t.peek()) || t.peek() is (45 | 58 | 95 | 46) {
+    t.i += 1
+  }
+  if start == t.i {
+    raise Invalid(t.base + t.i)
+  }
+  t.slice(start)
+}
+
+///|
+fn parse_matrix(s : String) -> Affine raise SvgError {
+  let t = scan(s)
+  let mut m = Affine::identity()
+  t.space()
+  while t.peek() >= 0 {
+    let name = t.name()
+    t.space()
+    if !t.take(40) {
+      raise Invalid(t.i)
+    }
+    let args = []
+    t.space()
+    while !t.take(41) {
+      args.push(t.num())
+      t.space()
+    }
+    let next = match (name, args) {
+      ("matrix", [a, b, c, d, e, f]) => Affine::{ a, b, c, d, e, f, }
+      ("translate", [x]) => Affine::translate(x, 0)
+      ("translate", [x, y]) => Affine::translate(x, y)
+      ("scale", [x]) => Affine::scale(x, x)
+      ("scale", [x, y]) => Affine::scale(x, y)
+      ("rotate", [r]) => Affine::rotate(r * Pi / 180)
+      ("rotate", [r, x, y]) =>
+        Affine::translate(x, y)
+        .multiply(Affine::rotate(r * Pi / 180))
+        .multiply(Affine::translate(-x, -y))
+      ("skewX", [r]) => Affine::skew(r * Pi / 180, 0)
+      ("skewY", [r]) => Affine::skew(0, r * Pi / 180)
+      _ => raise Invalid(t.i)
+    }
+    m = m.multiply(next)
+    t.separator()
+  }
+  m
+}

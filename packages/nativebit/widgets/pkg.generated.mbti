@@ -324,6 +324,14 @@ pub(all) enum DataGridSortDir {
   Descending
 }
 
+#derive(Eq)
+pub struct DateRange {
+  start : CalendarDate
+  end : CalendarDate
+}
+pub fn DateRange::contains(Self, CalendarDate) -> Bool
+pub fn DateRange::new(CalendarDate, CalendarDate) -> Self
+
 pub struct DiagnosticRequest {
   source : String
 }
@@ -695,6 +703,7 @@ pub fn Ui::avatar(Self, @signal.Scope, @signal.NodeHandle, () -> String, size_pt
 pub fn Ui::avatar_group(Self, @signal.Scope, @signal.NodeHandle, String, () -> Array[String], max? : Int32, size_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::badge(Self, @signal.Scope, @signal.NodeHandle, () -> String, tone? : () -> Tone, variant? : ControlVariant, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, focusable? : Bool, variant? : ControlVariant, tone? : Tone, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::calendar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate?, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::callout(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? : () -> String, tone? : Tone, build? : (@signal.NodeHandle) -> Unit, on_dismiss? : () -> Unit, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::card(Self, @signal.Scope, @signal.NodeHandle, (@signal.NodeHandle) -> Unit, title? : String, description? : String, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
@@ -708,7 +717,7 @@ pub fn Ui::copy_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> St
 pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, width? : () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], height? : () -> Double, selection? : @signal.Signal[UInt64?], cursor? : @signal.Signal[UInt64?], overscan? : Int32, stride? : Int32) -> DataGrid
 pub fn Ui::data_grid_header(Self, @signal.Scope, @signal.NodeHandle, UInt64, DataGridLayout, () -> DataGridSort?, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, RowState, muted? : Bool) -> @signal.NodeHandle
-pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
+pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::description_list(Self, @signal.Scope, @signal.NodeHandle, Array[(String, () -> String)], label_w_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
@@ -728,6 +737,7 @@ pub fn Ui::next_key(Self) -> UInt64
 pub fn Ui::popover(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, placement? : @engine.Placement, width? : () -> Float, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, topmost? : Bool, gap_pt? : Float, margin_pt? : Float, label? : String, fade_out? : @signal.WorkbenchExt, on_exit_done? : () -> Unit) -> Bool
 pub fn Ui::progress(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Float) -> @signal.NodeHandle
 pub fn Ui::radio_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, direction? : @engine.FlexDirection, gap? : Float) -> @signal.NodeHandle
+pub fn Ui::range_calendar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> DateRange?, (DateRange) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::responsive_stack(Self, @signal.Scope, @signal.NodeHandle, breakpoint~ : Float, gap? : Float, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::row(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::segmented_control(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
@@ -754,6 +764,13 @@ pub fn Ui::tree(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> A
 pub fn Ui::tree_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, viewport_h~ : Double, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, indent_pt? : Float, initial_active? : UInt64, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::with_metrics(Self, @signal.Signal[Metrics]) -> Self
 pub fn Ui::with_theme(Self, @signal.Scope, () -> Theme) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WeekStart {
+  Monday
+  Saturday
+  Sunday
+}
 
 // Type aliases
 

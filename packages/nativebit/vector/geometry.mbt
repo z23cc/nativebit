@@ -430,7 +430,8 @@ pub struct Contour {
 
 ///|
 fn subdivide(
-  out : Array[Point],
+  emit : (Point, Point, Point, Point) -> Unit,
+  count : () -> Int32,
   a : Point,
   b : Point,
   c : Point,
@@ -440,8 +441,8 @@ fn subdivide(
 ) -> Unit {
   let u = b.mul(3).sub(a.mul(2)).sub(d)
   let v = c.mul(3).sub(d.mul(2)).sub(a)
-  if depth >= 12 || u.dot(u).max(v.dot(v)) <= tol || out.length() >= 65536 {
-    out.push(d)
+  if depth >= 12 || u.dot(u).max(v.dot(v)) <= tol || count() >= 65536 {
+    emit(a, b, c, d)
     return
   }
   let e = a.add(b).mul(0.5)
@@ -450,8 +451,8 @@ fn subdivide(
   let h = e.add(f).mul(0.5)
   let i = f.add(g).mul(0.5)
   let j = h.add(i).mul(0.5)
-  subdivide(out, a, e, h, j, tol, depth + 1)
-  subdivide(out, j, i, g, d, tol, depth + 1)
+  subdivide(emit, count, a, e, h, j, tol, depth + 1)
+  subdivide(emit, count, j, i, g, d, tol, depth + 1)
 }
 
 ///|
@@ -472,7 +473,8 @@ pub fn Path::flatten(p : Path, tolerance : Double) -> Array[Contour] {
       Line(a) => points.push(a)
       Curve(a, b, c) =>
         subdivide(
-          points,
+          (_, _, _, end) => points.push(end),
+          () => points.length(),
           points[points.length() - 1],
           a,
           b,

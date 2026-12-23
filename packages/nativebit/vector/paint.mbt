@@ -232,3 +232,57 @@ fn Bitmap::blend(b : Bitmap, i : Int32, p : Pixel, t : Double) -> Unit {
   b.bytes[i + 2] = byte(p.r * t + k * b.bytes[i + 2].to_int().to_double())
   b.bytes[i + 3] = byte(p.a * t + k * b.bytes[i + 3].to_int().to_double())
 }
+
+///|
+/// Advance one opaque Pad span at a time so adjacent pixels share stop lookup.
+fn Bitmap::gradient_row(
+  dst : Bitmap,
+  stops : Array[Stop],
+  start : Double,
+  step : Double,
+  base : Int32,
+  stride : Int32,
+  width : Int32,
+) -> Unit {
+  let mut x = 0
+  let mut i = 0
+  while x < width {
+    let t = start + step * x.to_double()
+    while i < stops.length() && stops[i].offset <= t {
+      i += 1
+    }
+    let a = stops[(i - 1).max(0)]
+    let b = stops[i.min(stops.length() - 1)]
+    let end = if i == stops.length() {
+      width
+    } else {
+      safe((b.offset - start) / step)
+      .ceil()
+      .to_int()
+      .clamp(min=x + 1, max=width)
+    }
+    let p = pixel(a.color)
+    let q = pixel(b.color)
+    let k = if b.offset > a.offset { 1.0 / (b.offset - a.offset) } else { 0.0 }
+    let u = unit((t - a.offset) * k)
+    let du = step * k
+    let mut blue = p.b + (q.b - p.b) * u + 0.5
+    let mut green = p.g + (q.g - p.g) * u + 0.5
+    let mut red = p.r + (q.r - p.r) * u + 0.5
+    let db = (q.b - p.b) * du
+    let dg = (q.g - p.g) * du
+    let dr = (q.r - p.r) * du
+    let mut index = base + x * stride
+    while x < end {
+      dst.bytes[index] = blue.to_int().to_byte()
+      dst.bytes[index + 1] = green.to_int().to_byte()
+      dst.bytes[index + 2] = red.to_int().to_byte()
+      dst.bytes[index + 3] = 255
+      x += 1
+      index += stride
+      blue += db
+      green += dg
+      red += dr
+    }
+  }
+}

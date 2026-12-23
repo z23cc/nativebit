@@ -276,7 +276,7 @@ fn Canvas::opaque_rect(c : Canvas, p : Path, paint : Paint) -> Bool {
       false
     }
     Linear(u, v, s, _) => {
-      if s.is_empty() || (u.y != v.y && u.x != v.x) {
+      if s.is_empty() {
         return false
       }
       for stop in s {
@@ -318,6 +318,33 @@ fn Canvas::opaque_rect(c : Canvas, p : Path, paint : Paint) -> Bool {
   let x1 = right.to_int()
   let y0 = top.to_int()
   let y1 = bottom.to_int()
+  if paint is Linear(u, v, stops, spread) && u.x != v.x && u.y != v.y {
+    guard spread is Pad && m.invert() is Some(inv) else { return false }
+    let d = v.sub(u)
+    let dx = inv.a * d.x / d.dot(d)
+    if !(dx.abs() > 1.0e-12 && dx.abs() < 1.0e9) {
+      return false
+    }
+    for y in y0..<y1 {
+      let x = if dx > 0 { x0 } else { x1 - 1 }
+      let t = inv.apply(x.to_double() + 0.5, y.to_double() + 0.5).sub(u).dot(d) /
+        d.dot(d)
+      dst.gradient_row(
+        stops,
+        t,
+        dx.abs(),
+        y * dst.stride + 4 * x,
+        if dx > 0 {
+          4
+        } else {
+          -4
+        },
+        x1 - x0,
+      )
+    }
+    c.mark(x0, y0, x1, y1)
+    return true
+  }
   let offset = y0 * dst.stride + x0 * 4
   let sample = shader(paint, m)
   if vertical {

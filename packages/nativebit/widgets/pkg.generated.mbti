@@ -559,6 +559,9 @@ pub(all) struct InspectorGeometryLayout {
   clip_rect : @nativebit.Rect?
 }
 
+type MediaItem
+pub fn MediaItem::new(@signal.ImageSource, alt~ : String, caption? : String, thumb? : @signal.ImageSource) -> Self
+
 pub struct MenuBar {
   node : @signal.NodeHandle
   // private fields
@@ -1065,6 +1068,7 @@ pub fn Ui::kbd(Self, @signal.Scope, @signal.NodeHandle, () -> String, key? : UIn
 pub fn Ui::link(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, focusable? : Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::master_detail(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> UInt64, () -> Unit, (UInt64) -> String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit, master_title? : () -> String, empty? : (@signal.Scope, @signal.NodeHandle) -> Unit, split_at? : Float, master_width? : Float, header? : Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
+pub fn Ui::media_viewer(Self, @signal.Scope, UInt64, () -> Bool, () -> Array[MediaItem], () -> Int32, (Int32) -> Unit, (@signal.DismissReason) -> Unit, dismiss_on_outside? : Bool, cache? : @signal.ImageCache, max_side? : Int32) -> Bool
 pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, anchor_key? : UInt64, placement? : @engine.Placement, width? : Float, topmost? : Bool, on_close? : () -> Unit) -> Unit
 pub fn Ui::menu_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[Choice], @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, label? : String, width? : Float) -> MenuBar
 pub fn Ui::menu_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, enabled? : () -> Bool, variant? : ControlVariant, placement? : @engine.Placement, width? : Float, on_close? : () -> Unit) -> @signal.NodeHandle

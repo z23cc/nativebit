@@ -247,7 +247,7 @@ export function createShaper() {
     return id;
   }
 
-  function layout(text, size, maxWidth, epoch, [flags = 0, limit = 0], fonts) {
+  function layout(text, size, maxWidth, epoch, [flags, limit], fonts) {
     const ui = familyAt(epoch);
     const faces = new Map();
     const faceOf = key => {
@@ -263,6 +263,7 @@ export function createShaper() {
     };
     const base = `${flags & 15}:1`;
     const ellipsis = flags & 32;
+    const styled = flags !== undefined;
     const lines = [];
     let start = 0;
     let height = 0;
@@ -271,7 +272,7 @@ export function createShaper() {
     for (const hardLine of text.split("\n")) {
       const hardEnd = start + hardLine.length;
       const direction = textDirection(hardLine);
-      const levels = flags || limit || fonts.length ? directionLevels(hardLine, start, direction)
+      const levels = styled ? directionLevels(hardLine, start, direction)
         : [[hardEnd, Number(direction === "rtl")]];
       while (fonts[firstFont]?.end <= start) ++firstFont;
 

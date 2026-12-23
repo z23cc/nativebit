@@ -32,9 +32,18 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 ### 2.1 Synchronous `TextLayoutPort` (Canvas2D)
 - `host.shape_paragraph(text: String, font_size_pt: Float, max_w_pt: Float, font_epoch: UInt32) -> UInt32`
   Shapes full paragraph synchronously with currently ready font (hard `\n` breaks + soft wrap when `max_w_pt > 0`). Returns monotonic non-zero `shape_id`. Live `shape_id` is strictly immutable once created.
-- `host.shape_code(text: String, font_size_pt: Float, max_w_pt: Float, font_epoch: UInt32, spans_u16: String) -> UInt32`
-  Uses the same shape IDs, wrapping and hit testing with the Canvas2D `monospace` family, including when `spans_u16` is empty. Each span contains six code units packing `[u32 start, u32 end, u32 color]` in little-endian order. The ranges are sorted and disjoint, in paragraph-relative UTF-16 units with exclusive ends. Color uses the same packed RGBA as the DrawShape tint.
-  Each grapheme takes the color at its starting offset, with the DrawShape tint filling gaps. The browser paints the full line in one call, preserving shaping and intrinsic color glyphs. Color and caret positions on long code lines use advances accumulated in grapheme-aligned blocks. Font shaping across block boundaries can make these positions approximate. Mixed-direction runs use the DrawShape tint throughout when visual color boundaries cannot be inferred from Canvas prefix advances. The frame format stays NBFP v1.
+- `host.shape_styled(text: String, font_size_pt: Float, max_w_pt: Float, font_epoch: UInt32, style_u16: String, reuse_shape: UInt32) -> UInt32`
+  Shapes a paragraph with a format or runs. Its shape IDs, metrics and hit testing are those of `shape_paragraph`. `style_u16` packs little-endian `u32` words, two code units each:
+  - Word `0`: bits `0..1` weight (`0` regular, `1` medium, `2` semibold, `3` bold), bit `2` italic, bit `3` monospace, bit `4` no wrapping, bit `5` ellipsis.
+  - Word `1`: the most visual lines to keep, `0` for all.
+  - Then five words per run: `start`, `end`, the face (bits `0..3` as above, bit `4` when the run has a color), an `f32` font size factor, and the color as the packed RGBA of the DrawShape tint. Runs are sorted and disjoint, in paragraph-relative UTF-16 units with exclusive ends.
+
+  A nonzero `reuse_shape` names a live shape that differs in run colors alone. The host returns a new ID that shares its lines, and Wasm releases the old ID itself. Alignment, line height, backgrounds and lines through or under the text stay in Wasm.
+  Runs of one face are drawn in one call, so shaping and color glyphs survive a color change. Each grapheme takes the color at its starting offset, with the DrawShape tint filling gaps. A line with runs of several sizes sits on the baseline of its largest ascent. A line cut by the ellipsis reports the visible `utf16_len`, and its `width_pt` includes the `…`.
+  Positions come from Canvas prefix advances, so a caret inside a ligature, and on long monospace lines a color edge, is approximate. The frame format stays NBFP v1.
+- `host.shape_line_spans_u16(shape_id: UInt32, line_idx: Int32, start: Int32, end: Int32) -> String`
+  The visual stretches of `[start, end)` on a line, as packed `f32` pairs `left, right` from the start of the line, sorted left to right. Empty for an unknown shape or line. Mixed-direction text has several.
+  Canvas does not report the order it draws text in. Styled paragraphs are therefore split by direction in JS, following the levels of UAX #9 for letters and numbers. Two cases differ from the native hosts: a paragraph that contains Unicode bidi control characters keeps its base direction as one stretch, and so does every mixed-direction line from `shape_paragraph`, which also shapes paragraphs whose runs only have a background or a line. Their spans and carets are approximate.
 - `host.shape_read_metrics_u16(shape_id: UInt32) -> String`
   Returns packed little-endian binary record as UTF-16 string:
   - Bytes `0..4`: `f32 para_width_pt`

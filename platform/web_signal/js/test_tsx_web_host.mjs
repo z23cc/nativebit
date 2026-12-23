@@ -545,7 +545,13 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         WebAssembly.instantiate = instantiate;
       }
       try {
-        // Nothing has focus yet, so every key reaches the keymap: a hit is
+        // Enqueued handlers run while Wasm is busy. The next key must reach the canvas.
+        canvas.focus();
+        canvas.blur();
+        if (!session.enqueue(() => canvas.focus())) throw new Error("focus enqueue refused");
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        if (document.activeElement !== canvas) throw new Error("canvas did not regain focus");
+        // With no field focused, every key reaches the keymap: a hit is
         // the page's, and the browser must not also save or bookmark.
         const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform);
         const keys = [];

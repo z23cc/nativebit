@@ -199,7 +199,19 @@ pub fn Ui::toast_stack(
             Some(i) => toasts.visible()[i]
             None => 0UL
           }
-          self.toast_card(s, k, toasts, id, paused, if top { -1.0 } else { 1.0 }, motion)
+          self.toast_card(
+            s,
+            k,
+            toasts,
+            id,
+            paused,
+            if top {
+              -1.0
+            } else {
+              1.0
+            },
+            motion,
+          )
         },
       )
     },
@@ -292,7 +304,11 @@ fn Ui::toast_card(
     let tone = spec().tone
     Some({
       ..@engine.PaintStyle::default(),
-      bg: if tone is Neutral { p.border } else { p.tone(tone) },
+      bg: if tone is Neutral {
+        p.border
+      } else {
+        p.tone(tone)
+      },
       radius: @nb.Corners::all(1.5),
     })
   })
@@ -395,13 +411,17 @@ fn Ui::toast_card(
       direction: Column,
       flex_shrink: 0.0,
     })
-    let bar = self.progress(
-      child,
-      host,
-      part_key(key, 0x50524F47UL),
-      "",
-      () => spec().progress.unwrap_or(0.0),
-    )
+    let bar = self.progress(child, host, part_key(key, 0x50524F47UL), "", () => {
+      spec().progress.unwrap_or(0.0)
+    })
+    // The card has no width of its own for the bar to take a percentage of; it stretches instead.
+    bar.write_layout({
+      ..@engine.LayoutStyle::default().with_h(Pt(4.0)),
+      direction: Row,
+      flex_shrink: 0.0,
+      overflow: Clip,
+    })
+    |> ignore
     // The bar takes its name once, and an update can change the text.
     self.bind_ax_label(child, bar, () => {
       let part = spec().progress.unwrap_or(0.0).clamp(min=0.0, max=1.0)

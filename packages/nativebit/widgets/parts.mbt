@@ -14,6 +14,7 @@ fn Ui::glyph_button(
   enabled~ : () -> Bool = always,
   lit~ : () -> Bool = () => false,
   size~ : (Metrics) -> Float = m => m.control_h(),
+  pad~ : (Metrics) -> Float = m => m.space(Xs),
   flags~ : () -> UInt32 = () => 0U,
   keys~ : () -> Array[(UInt32, () -> Unit)] = no_keys,
 ) -> @signal.NodeHandle {
@@ -28,8 +29,8 @@ fn Ui::glyph_button(
       align_items: Center,
       justify_content: Center,
       flex_shrink: 0.0,
-      pad_l: m.space(Xs),
-      pad_r: m.space(Xs),
+      pad_l: pad(m),
+      pad_r: pad(m),
     }
   })
   let style = (p : Palette) => {
@@ -110,4 +111,47 @@ fn Ui::fold_slot(
   })
   let rect = self.driver.watch_layout(content)
   { node: slot, content, width: () => rect().w, }
+}
+
+///|
+/// A row that may fold what does not fit: `node`, with the caller's key, name and role, and `row`,
+/// which holds the parts. In a column it is as wide as the column; in a row it asks for the width
+/// given to `Ui::fold_row_width` and shrinks from there. A percentage would do neither in a parent
+/// sized by its content: it then resolves to the width of the parts, and nothing ever folds.
+fn Ui::fold_row(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+) -> (@signal.NodeHandle, @signal.NodeHandle) {
+  let node = self.add_box(sc, parent, key, layout={
+    ..@engine.LayoutStyle::default(),
+    direction: Column,
+    flex_shrink: 1.0,
+    overflow: Clip,
+  })
+  let row = self.add_box(sc, node, part_key(key, 0x464F5257UL), layout={
+    ..@engine.LayoutStyle::default(),
+    direction: Row,
+    align_items: Center,
+    flex_shrink: 0.0,
+  })
+  (node, row)
+}
+
+///|
+/// Makes the `node` of a `fold_row` ask for `width`, that of the row with nothing folded, so that it
+/// gets wider again when there is room.
+fn Ui::fold_row_width(
+  self : Ui,
+  sc : @signal.Scope,
+  node : @signal.NodeHandle,
+  key : UInt64,
+  width : () -> Float,
+) -> Unit {
+  let strut = self.add_box(sc, node, part_key(key, 0x464F5354UL))
+  strut.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(Pt(width())).with_h(Pt(0.0)),
+    flex_shrink: 0.0,
+  })
 }

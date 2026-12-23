@@ -140,22 +140,17 @@ pub fn Ui::master_detail(
   )
   if empty is Some(build) {
     let room = self.driver.watch_layout(root)
-    @signal.show_in(
-      sc,
-      root,
-      () => detail() == 0UL && split(room().w) > 0.0,
-      s => {
-        let pane = self.new_box(s, part_key(key, 0x4D44454DUL), layout={
-          ..@engine.LayoutStyle::default(),
-          direction: Column,
-          justify_content: Center,
-          flex_grow: 1.0,
-          flex_shrink: 1.0,
-        })
-        build(s, pane)
-        pane
-      },
-    )
+    @signal.show_in(sc, root, () => detail() == 0UL && split(room().w) > 0.0, s => {
+      let pane = self.new_box(s, part_key(key, 0x4D44454DUL), layout={
+        ..@engine.LayoutStyle::default(),
+        direction: Column,
+        justify_content: Center,
+        flex_grow: 1.0,
+        flex_shrink: 1.0,
+      })
+      build(s, pane)
+      pane
+    })
   }
   root
 }
@@ -331,16 +326,22 @@ fn Ui::nav_pages(
       self.driver.set_ax_role(sheet, Some(Group)) |> ignore
       self.bind_ax_label(s, sheet, () => title(page))
       if header {
-        self.nav_header(s, sheet, k, () => title(page), () => {
-          can_go_back() && top.get() == page
-        }, () => {
-          let all = stack.get()
-          if all.length() > 1 {
-            title(all[all.length() - 2])
-          } else {
-            ""
-          }
-        }, back)
+        self.nav_header(
+          s,
+          sheet,
+          k,
+          () => title(page),
+          () => can_go_back() && top.get() == page,
+          () => {
+            let all = stack.get()
+            if all.length() > 1 {
+              title(all[all.length() - 2])
+            } else {
+              ""
+            }
+          },
+          back,
+        )
       }
       let body = self.add_box(s, sheet, part_key(k, 0x424F4459UL), layout={
         ..@engine.LayoutStyle::default(),

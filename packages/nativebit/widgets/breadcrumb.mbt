@@ -31,8 +31,7 @@ pub fn breadcrumb_hidden(
 /// The path to what is shown, outermost first. The last item is the current page and not a link;
 /// the others call `on_open` with their key, which is unique in the path. When the path is wider
 /// than its parent, or has more than `limit` items, the ones after the first go into a menu, as many
-/// as it takes, so the first and the last always stay. The row takes the whole width of its parent,
-/// and the menu needs a layered root.
+/// as it takes, so the first and the last always stay. The menu needs a layered root.
 ///
 /// Each link is a Tab stop, as links in text are; Space and Return open it. A disabled item is a
 /// plain name. AX reads a group named `label`; NBAX v5 has no link role and no current state, so a
@@ -49,13 +48,7 @@ pub fn Ui::breadcrumb(
   enabled~ : () -> Bool = always,
   more_label~ : String = "Hidden parts of the path",
 ) -> @signal.NodeHandle {
-  let root = self.add_box(sc, parent, key, layout={
-    ..@engine.LayoutStyle::default().with_w(Pct(100.0)),
-    direction: Row,
-    align_items: Center,
-    flex_shrink: 1.0,
-    overflow: Clip,
-  })
+  let (root, row) = self.fold_row(sc, parent, key)
   self.driver.set_ax_role(root, Some(Group)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
   let room = self.driver.watch_layout(root)
@@ -64,19 +57,24 @@ pub fn Ui::breadcrumb(
   let widths : Map[UInt64, () -> Float] = Map([])
   // Counts the slots that came and went, which `widths` itself cannot tell its readers.
   let slots = sc.signal(0)
-  let hidden = sc.memo(() => {
+  let measure = (k : UInt64) => {
     slots.get() |> ignore
-    let w = room().w
-    let measure = (k : UInt64) => {
-      match widths.get(k) {
-        Some(width) => width()
-        None => 0.0
-      }
+    match widths.get(k) {
+      Some(width) => width()
+      None => (0.0 : Float)
     }
+  }
+  let parts = () => items().map(item => measure(part_key(slot_keys, item.key)))
+  self.fold_row_width(sc, root, key, () => {
+    parts().fold(init=Float::from_int(0), (sum, w) => sum + w)
+  })
+  let hidden = sc.memo(() => {
+    let w = room().w
     breadcrumb_hidden(
-      items().map(item => measure(part_key(slot_keys, item.key))),
+      parts(),
       if w > 0.0 {
-        w
+        // Half a point for the rounding of a width that is just what the row asked for.
+        w + 0.5
       } else {
         1000000.0
       },
@@ -110,7 +108,7 @@ pub fn Ui::breadcrumb(
   }
   @signal.for_each_in(
     sc,
-    root,
+    row,
     () => {
       let out : Array[UInt64] = []
       for i, item in items() {

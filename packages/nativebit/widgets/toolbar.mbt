@@ -48,9 +48,9 @@ pub fn overflow_count(
 
 ///|
 /// A row of buttons in `groups`, with a line between groups. Items that do not fit the width move,
-/// last first, into a "more" menu at the end, and come back when there is room; the row takes the
-/// whole width of its parent, so what it shows never changes the width it has. The menu needs a
-/// layered root.
+/// last first, into a "more" menu at the end, and come back when there is room. The toolbar is as
+/// wide as the column it is in, or as wide as all its items in a row, and gives way there; what it
+/// shows never changes the width it asks for. The menu needs a layered root.
 ///
 /// The row is one Tab stop: Left, Right, Home and End move between the buttons, Space and Return
 /// press one, and Tab comes back to the last one used. Focus on a button that moves into the menu
@@ -76,14 +76,8 @@ pub fn Ui::toolbar(
     }
   }
   let count = items.length()
-  let root = self.add_box(sc, parent, key, layout={
-    ..@engine.LayoutStyle::default().with_w(Pct(100.0)),
-    direction: Row,
-    align_items: Center,
-    flex_shrink: 1.0,
-    overflow: Clip,
-  })
-  roving_horizontal(root) |> ignore
+  let (root, row) = self.fold_row(sc, parent, key)
+  roving_horizontal(row) |> ignore
   self.driver.set_ax_role(root, Some(Group)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
   let room = self.driver.watch_layout(root)
@@ -95,7 +89,12 @@ pub fn Ui::toolbar(
     if !measured.get() || w <= 0.0 {
       count
     } else {
-      overflow_count(Array::makei(count, i => widths[i]()), w, widths[count]())
+      // Half a point for the rounding of a width that is just what the row asked for.
+      overflow_count(
+        Array::makei(count, i => widths[i]()),
+        w + 0.5,
+        widths[count](),
+      )
     }
   })
   let entry = sc.signal(0)
@@ -105,7 +104,7 @@ pub fn Ui::toolbar(
     let slot = self.fold_slot(sc, part_key(item.key, 0x54424C53UL), () => {
       i < shown.get()
     })
-    root.append(slot.node) |> ignore
+    row.append(slot.node) |> ignore
     widths.push(slot.width)
     if opens[i] {
       self.toolbar_line(sc, slot.content)
@@ -120,6 +119,7 @@ pub fn Ui::toolbar(
       item.on_press,
       enabled=() => on(item),
       lit=checked,
+      pad=m => m.space(if item.glyph.is_empty() { Sm } else { Xs }),
       flags=() => {
         if entry.get() == i {
           @engine.ctrl_roving_selected
@@ -143,7 +143,14 @@ pub fn Ui::toolbar(
   let more_slot = self.fold_slot(sc, part_key(key, 0x54424D53UL), () => {
     shown.get() < count
   })
-  root.append(more_slot.node) |> ignore
+  row.append(more_slot.node) |> ignore
+  self.fold_row_width(sc, root, key, () => {
+    let mut all : Float = 0.0
+    for i in 0..<count {
+      all = all + widths[i]()
+    }
+    all
+  })
   widths.push(more_slot.width)
   let menu_id = part_key(key, 0x54424D4EUL)
   let model = sc.signal(MenuModel::closed())

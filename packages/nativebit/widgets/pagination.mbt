@@ -64,15 +64,9 @@ pub fn Ui::pagination(
       on_change(to)
     }
   }
-  let root = self.add_box(sc, parent, key, layout={
-    ..@engine.LayoutStyle::default(),
-    direction: Row,
-    align_items: Center,
-    overflow: Clip,
-  })
+  let (root, row) = self.fold_row(sc, parent, key)
   self.driver.set_ax_role(root, Some(Group)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
-  let row = self.add_box(sc, root, part_key(key, 0x50475257UL))
   let gap = (m : Metrics) => m.space(Xs) * 0.5
   row.bind_layout(() => {
     ..@engine.LayoutStyle::default(),
@@ -99,10 +93,12 @@ pub fn Ui::pagination(
     }
     w
   }
+  self.fold_row_width(sc, root, key, () => need(self.metrics.get()))
   let width = self.driver.watch_layout(root)
   let short = sc.memo(() => {
     let w = width().w
-    w > 0.0 && w < need(self.metrics.get())
+    // Half a point for the rounding of a width that is just what the row asked for.
+    w > 0.0 && w + 0.5 < need(self.metrics.get())
   })
   let previous = self.glyph_button(
     sc,

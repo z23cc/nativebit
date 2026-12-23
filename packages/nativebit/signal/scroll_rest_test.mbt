@@ -190,6 +190,38 @@ test "hiding or removing a moving scroll lets the window sleep" {
 }
 
 ///|
+test "a jump made by an effect that reads the offset is read back, rows and all" {
+  let fx = rest_fx()
+  let ys : Array[Double] = []
+  fx.driver
+  .root_scope()
+  .effect(() => {
+    let y = fx.scroll.offset().1
+    ys.push(y)
+    if y == 20.0 {
+      fx.scroll.set_offset(0.0, 40000.0)
+    }
+  })
+  fx.scroll.set_offset(0.0, 20.0)
+  fx.run_down()
+  assert_eq(ys, [0.0, 20.0, 40000.0])
+  let scene = fx.driver.scene()
+  let row = scene.find_unique_by_key(
+    @signal.virtual_list_row_key(0xAB01UL, 2000),
+  )
+  assert_true(scene.is_valid(row))
+}
+
+///|
+test "a hidden scroll that is moved lets the window sleep" {
+  let fx = rest_fx()
+  assert_true(fx.driver.set_hidden(fx.scroll.node, true))
+  fx.run_down()
+  fx.scroll.set_offset(0.0, 200.0)
+  fx.run_down()
+}
+
+///|
 test "a smooth move is at rest when it arrives, a plain one at once" {
   let fx = rest_fx()
   fx.scroll.set_offset(0.0, 200.0)

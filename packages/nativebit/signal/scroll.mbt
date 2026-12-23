@@ -119,8 +119,18 @@ pub fn SceneDriver::watch_scroll(
     }),
     reduced: reduced_motion,
   }
+  // An effect that scrolls while the frame reads the offsets leaves them behind too.
   let behind = () => {
-    s.node.is_alive() && (s.rest.peek() == s.moving() || s.grace_due())
+    s.node.is_alive() &&
+    (
+      s.rest.peek() == s.moving() ||
+      s.grace_due() ||
+      (
+        self.scene.layout_rect(node.id()) is Some(_) &&
+        self.scene.scroll_offset_d(node.id()) is Some(now) &&
+        now != s.pos.peek()
+      )
+    )
   }
   let watched = self.watch_ctl().behind
   watched.push(behind)

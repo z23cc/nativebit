@@ -11,10 +11,13 @@ test "overflow reserves More only when some buttons do not fit" {
 ///|
 test "toolbar is one Tab stop and remembers the last enabled item" {
   let f = layered_fx()
+  let checked = f.scope.signal(false)
   let picked = Ref("")
   let _ = f.ui.toolbar(f.scope, f.root, 10UL, "Edit", [
     [
-      @widgets.ToolbarItem::new(11UL, "Cut", () => picked.val = "Cut"),
+      @widgets.ToolbarItem::new(11UL, "Cut", () => checked.update(v => !v), checked=() => {
+        checked.get()
+      }),
       @widgets.ToolbarItem::new(12UL, "Copy", () => picked.val = "Copy", enabled=() => {
         false
       }),
@@ -25,6 +28,12 @@ test "toolbar is one Tab stop and remembers the last enabled item" {
   f.settle_layout()
   f.step_key(@engine.vk_tab)
   assert_true(f.on(11UL))
+  assert_eq(f.ax_by_key(10UL).role, 31U)
+  assert_true(f.ax().any(r => r.role == 30U))
+  assert_eq(f.ax_by_key(11UL).role, 26U)
+  assert_true(f.driver.push_ax_action(1, 11UL))
+  assert_true(has(f.ax_by_key(11UL).flags, ax_checked))
+  assert_false(f.driver.push_ax_action(1, 12UL))
   f.step_key(@engine.vk_right)
   assert_true(f.on(13UL))
   f.step_key(@engine.vk_return)

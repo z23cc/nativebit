@@ -50,6 +50,7 @@ test "Alt Left restores the opener and its local state and disposes only the pop
   assert_true(f.on(200UL))
   assert_true(disposed.is_empty())
   assert_false(f.ax().iter().any(r => r.label == "Visits 1"))
+  assert_eq(f.ax().filter(r => r.role == 34U).map(r => r.row_index), [1])
   f.press(@engine.vk_left, mods=@engine.mod_alt) |> ignore
   f.settle_layout()
   assert_eq(pages.peek(), [1UL])

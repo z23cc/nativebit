@@ -89,8 +89,7 @@ fn ignore_range(_ : (Double, Double)) -> Unit {
 /// - Each thumb is a Tab stop. Left/Down and Right/Up move it by one `step` (1% of the range when
 ///   `step <= 0`), Page Down and Page Up by `page_steps` steps, Home and End as far as it goes.
 ///   Keys are ignored during a drag.
-/// - AX: no slider role exists in NBAX v5, so the thumbs are focusable `Group`s named
-///   "label minimum, value" and "label maximum, value" inside a `Group` named `label`.
+/// - AX: a named group with one slider per thumb.
 pub fn Ui::range_slider(
   self : Ui,
   sc : @signal.Scope,
@@ -214,11 +213,7 @@ pub fn Ui::range_slider(
         []
       }
     })
-    self.driver.set_ax_role(t, Some(Group)) |> ignore
     let part = if high { "maximum" } else { "minimum" }
-    self.bind_ax_label(sc, t, () => {
-      "\{label} \{part}, \{format_value(of_pair(pair()))}"
-    })
     let move_to = (v : Double) => {
       if drag.peek() is None {
         let now = pair()
@@ -232,6 +227,18 @@ pub fn Ui::range_slider(
     let by = (steps : Int32) => {
       () => move_to(of_pair(pair()) + steps.to_double() * unit)
     }
+    self.bind_ax_slider(
+      sc,
+      t,
+      "\{label} \{part}",
+      () => fraction(of_pair(pair())),
+      () => format_value(of_pair(pair())),
+      n => by(n)(),
+      pos => move_to(slider_from_fraction(pos.to_double(), min, spec.max, step)),
+      step,
+      spec.max - min,
+      page_steps,
+    )
     self.driver.on_keys(
       t,
       () => {

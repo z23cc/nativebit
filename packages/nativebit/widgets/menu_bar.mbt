@@ -5,8 +5,7 @@
 /// that is open when it becomes disabled closes. `CommandRegistry::menu_item` makes rows that follow a
 /// command.
 ///
-/// NBAX v5 carries the expanded state on combo boxes only, so AX reads a button named `label()`
-/// that takes the expand and collapse actions, and "expanded" in its name while it is open.
+/// AX exposes a disclosure with expand and collapse actions.
 pub fn Ui::menu_button(
   self : Ui,
   sc : @signal.Scope,
@@ -148,14 +147,10 @@ fn Ui::menu_trigger(
     [(return_chord(), on_press), ..keys()]
   })
   |> ignore
-  self.driver.set_ax_role(node, Some(Button)) |> ignore
-  self.bind_ax_label(sc, node, () => {
-    if open() {
-      "\{label()}, expanded"
-    } else {
-      label()
-    }
+  sc.effect(() => {
+    self.driver.set_ax_role(node, Some(Disclosure(open()))) |> ignore
   })
+  self.bind_ax_label(sc, node, label)
   node
 }
 
@@ -191,7 +186,7 @@ pub fn MenuBar::bindings(self : MenuBar) -> Array[(UInt32, () -> Unit)] {
 /// The bar leaves focus where it is when the pointer uses it, so a command picked from it acts on
 /// the control that was focused. The keyboard reaches it through `MenuBar::bindings`; picking a
 /// command, Escape or the same chord then gives focus back. Until then its names are not in the Tab
-/// order. NBAX v5 has no menu bar role: AX reads a group named `label` of buttons.
+/// order. AX exposes a menu bar of disclosures.
 pub fn Ui::menu_bar(
   self : Ui,
   sc : @signal.Scope,
@@ -240,7 +235,7 @@ pub fn Ui::menu_bar(
     overflow: Clip,
   })
   roving_horizontal(bar) |> ignore
-  self.driver.set_ax_role(bar, Some(Group)) |> ignore
+  self.driver.set_ax_role(bar, Some(MenuBar)) |> ignore
   self.driver.set_ax_label(bar, label) |> ignore
   let nodes : Array[@signal.NodeHandle] = []
   let chords = menus.map(menu => {

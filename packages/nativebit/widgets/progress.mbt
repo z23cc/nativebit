@@ -1,6 +1,6 @@
 ///|
 /// A determinate progress bar. `value` is clamped to `[0, 1]` and a NaN reads as 0. Its passive
-/// AX status carries the name and the nearest whole percent.
+/// AX progress bar carries the name and the nearest whole percent.
 pub fn Ui::progress(
   self : Ui,
   sc : @signal.Scope,
@@ -44,10 +44,12 @@ pub fn Ui::progress(
     ..@engine.LayoutStyle::default(),
     flex_grow: 1.0 - ratio.get(),
   })
-  self.driver.set_ax_role(bar, Some(Status)) |> ignore
-  self.bind_ax_label(sc, bar, () => {
-    let percent = (ratio.get() * 100.0).round().to_int()
-    "\{label}: \{percent}%"
+  self.driver.set_ax_label(bar, label) |> ignore
+  sc.effect(() => {
+    let position = ratio.get()
+    self.driver.set_ax_role(bar, Some(ProgressBar(Some(position)))) |> ignore
+    self.driver.set_ax_value(bar, "\{(position * 100.0).round().to_int()}%")
+    |> ignore
   })
   bar
 }

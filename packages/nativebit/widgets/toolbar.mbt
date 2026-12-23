@@ -54,8 +54,7 @@ pub fn overflow_count(
 ///
 /// The row is one Tab stop: Left, Right, Home and End move between the buttons, Space and Return
 /// press one, and Tab comes back to the last one used. Focus on a button that moves into the menu
-/// goes to the "more" button. AX reads a group named `label`; a toggle is a check box, since NBAX
-/// v5 has neither a toolbar role nor a pressed state.
+/// goes to the "more" button. AX exposes the toolbar and pressed states.
 pub fn Ui::toolbar(
   self : Ui,
   sc : @signal.Scope,
@@ -79,7 +78,7 @@ pub fn Ui::toolbar(
   let fold = self.fold_row(sc, parent, key)
   let { node: root, row, room, .. } = fold
   roving_horizontal(row) |> ignore
-  self.driver.set_ax_role(root, Some(Group)) |> ignore
+  self.driver.set_ax_role(root, Some(Toolbar)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
   let widths : Array[() -> Float] = []
   // The slots read the count as they are made, before there is a width to count.
@@ -134,7 +133,7 @@ pub fn Ui::toolbar(
     )
     if item.checked is Some(_) {
       sc.effect(() => {
-        self.driver.set_ax_role(node, Some(CheckBox(checked()))) |> ignore
+        self.driver.set_ax_role(node, Some(ToggleButton(checked()))) |> ignore
       })
     }
     if !item.glyph.is_empty() {
@@ -218,6 +217,7 @@ fn Ui::toolbar_line(
   parent : @signal.NodeHandle,
 ) -> Unit {
   let line = self.add_box(sc, parent, 0UL)
+  self.driver.set_ax_role(line, Some(Separator)) |> ignore
   line.bind_layout(() => {
     let m = self.metrics.get()
     {
@@ -274,12 +274,15 @@ fn Ui::menu_button_glyph(
     slot.content,
     key,
     () => "…",
-    () => if open.get() { "\{label}, expanded" } else { label },
+    () => label,
     () => set_open(!open.peek()),
     enabled~,
     lit=() => open.get(),
     keys=() => [(@engine.chord_key(0U, @engine.vk_down), () => set_open(true))],
   )
+  sc.effect(() => {
+    self.driver.set_ax_role(node, Some(Disclosure(open.get()))) |> ignore
+  })
   self.driver.on_ax_expand(node, set_open) |> ignore
   let focus = self.driver.watch_focus(node)
   sc.effect(() => {

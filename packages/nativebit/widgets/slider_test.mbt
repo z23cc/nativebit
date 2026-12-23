@@ -216,15 +216,15 @@ fn make_slider(
 }
 
 ///|
-test "slider is a focusable Group named with its formatted value and steps from the keyboard" {
+test "slider is a focusable slider and steps from the keyboard" {
   let f = fx()
   let value = f.scope.signal(40.0)
   let commits = Ref([])
   let node = make_slider(f, value, commits)
   f.frame()
   let rec = f.ax_of(node)
-  assert_eq(rec.role, 1U)
-  assert_eq(rec.label, "Volume, 40%")
+  assert_eq(rec.role, 28U)
+  assert_eq((rec.label, rec.value, rec.row_index), ("Volume", "40%", 2500))
   assert_true((rec.flags & ax_enabled) != 0U)
   assert_eq(f.press(@engine.vk_tab), L4)
   assert_true(f.is_focused(node))
@@ -243,7 +243,7 @@ test "slider is a focusable Group named with its formatted value and steps from 
     assert_eq(value.get(), c.1)
   }
   assert_eq(commits.val.length(), 8)
-  assert_eq(f.ax_of(node).label, "Volume, 100%")
+  assert_eq(f.ax_of(node).value, "100%")
   // Already at the top: a step changes nothing and commits nothing.
   f.press(@engine.vk_right) |> ignore
   assert_eq(commits.val.length(), 8)
@@ -265,7 +265,7 @@ test "slider drag maps the thumb's travel, reports live values and commits an ou
   assert_eq(value.get(), 80.0)
   assert_eq(commits.val.length(), 0)
   f.frame()
-  assert_eq(f.ax_of(node).label, "Volume, 80%")
+  assert_eq(f.ax_of(node).value, "80%")
   f.driver.push_pointer(r.x + 400.0, y + 90.0, Up)
   assert_eq(value.get(), 100.0)
   assert_true(commits.val == [100.0])
@@ -323,8 +323,10 @@ test "a disabled slider has no focus, keys, drag or settable state, and a drag i
   assert_false(f.driver.dragging())
   f.frame()
   let rec = f.ax_of(node)
-  assert_eq(rec.role, 1U)
+  assert_eq(rec.role, 28U)
   assert_eq(rec.flags & ax_enabled, 0U)
+  assert_false(f.driver.push_ax_action_packed(6, rec.packed))
+  assert_false(f.driver.push_ax_action_packed(8, rec.packed, position=0.75))
   f.press(@engine.vk_tab) |> ignore
   assert_false(f.focused().is_present())
   f.driver.push_pointer(r.x + 80.0, y, Down)
@@ -332,4 +334,20 @@ test "a disabled slider has no focus, keys, drag or settable state, and a drag i
   f.press(@engine.vk_right) |> ignore
   assert_eq(value.get(), 40.0)
   assert_eq(commits.val.length(), 0)
+}
+
+///|
+test "slider AX steps and sets commit controlled values" {
+  let f = fx()
+  let value = f.scope.signal(40.0)
+  let commits = Ref([])
+  let node = make_slider(f, value, commits)
+  let id = f.ax_of(node).packed
+  assert_true(f.driver.push_ax_action_packed(6, id))
+  f.frame()
+  assert_true(f.driver.push_ax_action_packed(8, id, position=0.75))
+  let next = f.ax_of(node)
+  assert_eq((next.value, next.row_index), ("80%", 7500))
+  assert_eq(commits.val, [45.0, 80.0])
+  assert_eq(value.get(), commits.val[1])
 }

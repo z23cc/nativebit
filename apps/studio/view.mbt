@@ -208,6 +208,51 @@ fn files_panel(
     active=s.active,
     selected=s.selected,
     (rs, row_node, i, state) => {
+      rs.effect(() => {
+        s.watch()
+        guard s.rows.get(i) is Some(row) else { return }
+        ui.driver.set_ax_role(
+          row_node,
+          Some(
+            TreeItem({
+              level: row.depth + 1,
+              selected: (state.selected)(),
+              active: (state.active)(),
+              expanded: if row.path != "" && row.kind == Directory {
+                Some(row.folder is Some(_))
+              } else {
+                None
+              },
+            }),
+          ),
+        )
+        |> ignore
+        ui.driver.set_ax_label(
+          row_node,
+          if row.path == "" {
+            "Project"
+          } else {
+            row.name
+          },
+        )
+        |> ignore
+      })
+      ui.driver.on_ax_expand(row_node, want => {
+        let index = match ui.driver.input_record() {
+          Some(k) =>
+            s.rows
+            .search_by(r => s.row_ids.get(r.path) == Some(k))
+            .unwrap_or(-1)
+          None => i
+        }
+        if s.rows.get(index) is Some(row) &&
+          row.path != "" &&
+          row.kind == Directory &&
+          (row.folder is Some(_)) != want {
+          s.send(Files(Activate(index), Some(row.path)))
+        }
+      })
+      |> ignore
       let item = ui.surface(rs, row_node, paint=p => {
         ..@engine.PaintStyle::default(),
         bg: if (state.selected)() {
@@ -219,6 +264,7 @@ fn files_panel(
         },
         radius: @nb.Corners::all(7),
       })
+      ui.driver.set_ax_hidden(item, true) |> ignore
       item.bind_layout(() => {
         s.watch()
         let depth = s.rows.get(i).map(r => r.depth).unwrap_or(0)
@@ -278,6 +324,7 @@ fn files_panel(
     index_of=k => s.rows.search_by(r => s.row_ids.get(r.path) == Some(k)),
     label="Files",
   )
+  ui.driver.set_ax_role(list.node(), Some(Tree)) |> ignore
   sc.effect(() => list.set_viewport_h(list_h()) |> ignore)
 }
 

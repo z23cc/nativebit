@@ -210,10 +210,20 @@ pub fn split_view(
   })
   ui.driver.set_ax_hidden(line, true) |> ignore
   interactive(ui, grip, () => true)
-  ui.driver.set_ax_role(grip, Some(Group)) |> ignore
+  ui.driver.set_ax_label(grip, label) |> ignore
+  ui.driver.on_ax_step(
+    grip,
+    n => on_resize(clamp(value() + n.to_double() * 0.05)),
+    small=0.05,
+  )
+  |> ignore
+  ui.driver.on_ax_set_range(grip, pos => on_resize(clamp(pos.to_double())))
+  |> ignore
   sc.effect(() => {
     let percent = (value() * 100.0 + 0.5).to_int()
-    ui.driver.set_ax_label(grip, "\{label}, \{percent} percent") |> ignore
+    ui.driver.set_ax_role(grip, Some(Slider(Float::from_double(value()))))
+    |> ignore
+    ui.driver.set_ax_value(grip, "\{percent}%") |> ignore
   })
   let (less, more) = if horizontal {
     (@engine.vk_left, @engine.vk_right)

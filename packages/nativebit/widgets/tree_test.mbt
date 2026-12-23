@@ -228,11 +228,11 @@ fn TreeFx::click_key(self : TreeFx, key : UInt64) -> Unit raise {
 }
 
 ///|
-test "tree AX exposes one listbox, visible options and nested disclosures" {
+test "tree AX exposes one tree and visible items with expansion and depth" {
   let t = make_tree()
   let recs = t.f.ax()
-  assert_eq(recs.filter(r => r.role == 19U).map(r => r.label), ["Files"])
-  let rows = recs.filter(r => r.role == 20U)
+  assert_eq(recs.filter(r => r.role == 35U).map(r => r.label), ["Files"])
+  let rows = recs.filter(r => r.role == 36U)
   assert_eq(rows.map(r => r.label), [
     "Documents", "Unavailable", "Readme", "Archive", "Notes",
   ])
@@ -248,20 +248,18 @@ test "tree AX exposes one listbox, visible options and nested disclosures" {
     true, false, true, true, true,
   ])
   assert_eq(rows[1].flags & ax_enabled, 0U)
-  let buttons = recs.filter(r => r.role == 2U).map(r => r.label)
-  assert_eq(buttons.filter(l => l != ""), [
-    "Collapse Documents", "Expand Archive",
-  ])
+  assert_eq(rows.map(r => r.row_index), [1, 2, 2, 1, 1])
+  assert_eq(rows.map(r => r.flags & 0x1100U), [0x1100U, 0U, 0U, 0x1000U, 0U])
 }
 
 ///|
 test "tree keeps a disabled selection while focus falls back to none" {
   let t = make_tree(active=2UL, selected=2UL)
   let recs = t.f.ax()
-  let option = recs.filter(r => r.role == 20U && r.label == "Unavailable")[0]
+  let option = recs.filter(r => r.role == 36U && r.label == "Unavailable")[0]
   assert_true((option.flags & ax_selected) != 0U)
   assert_eq(option.flags & (ax_enabled | ax_press), 0U)
-  assert_false(recs.any(r => r.role == 20U && (r.flags & 1024U) != 0U))
+  assert_false(recs.any(r => r.role == 36U && (r.flags & 1024U) != 0U))
 }
 
 ///|
@@ -289,7 +287,7 @@ test "tree keyboard drives selection and expansion from a single Tab stop" {
     f.frame()
     assert_true(f.is_focused(t.root))
     assert_eq(t.selected.get(), s.3)
-    let active = f.ax().filter(r => r.role == 20U && (r.flags & 1024U) != 0U)
+    let active = f.ax().filter(r => r.role == 36U && (r.flags & 1024U) != 0U)
     assert_eq(active.map(r => r.label), [s.1])
   }
   // Collapsing and re-expanding Documents reported both, in order.
@@ -305,15 +303,15 @@ test "tree row and disclosure clicks do different things" {
   let t = make_tree()
   t.click_key(part_key_of(40UL, 3UL))
   assert_true(t.events.val == ["select 3"])
-  assert_true((t.rec(20U, "Readme").flags & ax_selected) != 0U)
+  assert_true((t.rec(36U, "Readme").flags & ax_selected) != 0U)
   t.click_key(part_key_of(40UL, 4UL ^ 0x545245455F444953UL))
   assert_true(t.events.val == ["select 3", "expand 4"])
-  assert_true(t.f.ax().any(r => r.role == 20U && r.label == "Hidden file"))
+  assert_true(t.f.ax().any(r => r.role == 36U && r.label == "Hidden file"))
   assert_eq(t.selected.get(), 3UL)
   t.click_key(part_key_of(40UL, 4UL ^ 0x545245455F444953UL))
   assert_true(t.events.val == ["select 3", "expand 4", "collapse 4"])
   assert_false(t.f.ax().any(r => r.label == "Hidden file"))
-  assert_eq(t.rec(2U, "Expand Archive").role, 2U)
+  assert_eq(t.rec(36U, "Archive").flags & 0x1100U, 0x1000U)
   // A click on the disabled row does nothing.
   t.click_key(part_key_of(40UL, 2UL))
   assert_eq(t.events.val.length(), 3)
@@ -328,7 +326,7 @@ test "a disabled tree has no Tab stop and no actionable rows or disclosures" {
   assert_eq(f.press(@engine.vk_tab), L4)
   assert_true(f.is_focused(t.after))
   for r in f.ax() {
-    if r.role == 20U || (r.role == 2U && r.label.has_prefix("Collapse")) {
+    if r.role == 36U {
       assert_eq(r.flags & (ax_enabled | ax_press), 0U)
     }
   }
@@ -413,14 +411,15 @@ fn TreeFx::expect_cursor(
   assert_eq(self.f.driver.list_cursor(list), index, msg=label)
   let (start, end) = list.window()
   assert_true(start <= index && index < end, msg=label)
-  let rows = self.f.ax().filter(r => r.role == 20U && has(r.flags, ax_active))
+  let rows = self.f.ax().filter(r => r.role == 36U && has(r.flags, ax_active))
   assert_eq(rows.map(r => r.label), [label])
 }
 
 ///|
 fn TreeFx::disclose(self : TreeFx, label : String) -> Unit raise {
-  let button = self.rec(2U, label)
-  assert_true(self.f.driver.push_ax_action_packed(1, button.packed))
+  let item = self.rec(36U, label)
+  let kind = if has(item.flags, ax_expanded) { 5 } else { 4 }
+  assert_true(self.f.driver.push_ax_action_packed(kind, item.packed))
   self.f.frame()
 }
 
@@ -465,38 +464,38 @@ test "tree_view limits mounted rows, reveals keyboard targets and activates unmo
 test "tree_view keyboard and AX disclosures update visible options and keyed selection" {
   let (t, list, items) = make_tree_view(tree_data(), selected=6UL)
   let box = t.f.ax_of(list.node())
-  assert_eq((box.role, box.label), (19U, "Files"))
+  assert_eq((box.role, box.label), (35U, "Files"))
   let labels = (role : UInt32) => {
     t.f.ax().filter(r => r.role == role).map(r => r.label)
   }
-  assert_eq(labels(20U), [
+  assert_eq(labels(36U), [
     "Documents", "Unavailable", "Readme", "Archive", "Notes",
   ])
-  assert_eq(labels(2U).filter(l => l != ""), [
-    "Collapse Documents", "Expand Archive",
-  ])
+  assert_eq(t.rec(36U, "Documents").flags & 0x1100U, 0x1100U)
+  assert_eq(t.rec(36U, "Archive").flags & 0x1100U, 0x1000U)
+  assert_eq(t.rec(36U, "Readme").row_index, 2)
   t.expect_cursor(list, 0, "Documents")
   t.f.step_key(@engine.vk_left)
   assert_eq(list.total_rows(), 3)
-  assert_eq(labels(20U), ["Documents", "Archive", "Notes"])
-  assert_true(has(t.rec(20U, "Notes").flags, ax_selected))
+  assert_eq(labels(36U), ["Documents", "Archive", "Notes"])
+  assert_true(has(t.rec(36U, "Notes").flags, ax_selected))
   t.f.step_key(@engine.vk_right)
   assert_eq(list.total_rows(), 5)
-  assert_eq(labels(20U)[2], "Readme")
-  t.disclose("Expand Archive")
+  assert_eq(labels(36U)[2], "Readme")
+  t.disclose("Archive")
   assert_eq(list.total_rows(), 6)
-  assert_eq(labels(20U)[4], "Hidden file")
-  assert_true(has(t.rec(20U, "Notes").flags, ax_selected))
-  t.disclose("Collapse Archive")
+  assert_eq(labels(36U)[4], "Hidden file")
+  assert_true(has(t.rec(36U, "Notes").flags, ax_selected))
+  t.disclose("Archive")
   assert_eq(list.total_rows(), 5)
-  assert_false(labels(20U).contains("Hidden file"))
+  assert_false(labels(36U).contains("Hidden file"))
   items.set([@widgets.TreeItem::new(9UL, "First")] + items.peek())
   t.f.frame()
-  assert_eq(labels(20U)[5], "Notes")
+  assert_eq(labels(36U)[5], "Notes")
   assert_eq(
     t.f
     .ax()
-    .filter(r => r.role == 20U && has(r.flags, ax_selected))
+    .filter(r => r.role == 36U && has(r.flags, ax_selected))
     .map(r => r.label),
     ["Notes"],
   )
@@ -535,12 +534,12 @@ test "tree_view skips inert rows in both directions and reveals a collapsed ance
     )
   }
   let (t, list, items) = make_tree_view(data, selected=2UL)
-  assert_true(has(t.rec(20U, "Locked").flags, ax_selected))
+  assert_true(has(t.rec(36U, "Locked").flags, ax_selected))
   for name in ["Locked", "Zero"] {
-    for r in [t.rec(20U, name), t.rec(2U, "Collapse " + name)] {
-      assert_false(has_any(r.flags, ax_enabled | ax_press | ax_active))
-      assert_false(t.f.driver.push_ax_action_packed(1, r.packed))
-    }
+    let r = t.rec(36U, name)
+    assert_false(t.f.driver.push_ax_action_packed(5, r.packed))
+    assert_false(has_any(r.flags, ax_enabled | ax_press | ax_active))
+    assert_false(t.f.driver.push_ax_action_packed(1, r.packed))
   }
   for
     (forward, back) in [
@@ -628,23 +627,21 @@ test "tree_view has no active row when only disabled and zero keys remain" {
     assert_eq(t.f.driver.list_cursor(list), -1)
   }
   assert_eq(t.events.val.length(), 0)
-  assert_true(has(t.rec(20U, "Locked").flags, ax_selected))
-  assert_false(t.f.ax().any(r => r.role == 20U && has(r.flags, ax_active)))
+  assert_true(has(t.rec(36U, "Locked").flags, ax_selected))
+  assert_false(t.f.ax().any(r => r.role == 36U && has(r.flags, ax_active)))
 }
 
 ///|
 test "disabled tree_view skips Tab and ignores row, disclosure and keyboard actions" {
   let (t, list, _) = make_tree_view(tree_data(), enabled=false, selected=3UL)
   assert_true(t.f.is_focused(t.after))
-  let controls = t.f
-    .ax()
-    .filter(r => r.role == 20U || (r.role == 2U && r.label != ""))
-  assert_eq(controls.length(), 7)
+  let controls = t.f.ax().filter(r => r.role == 36U)
+  assert_eq(controls.length(), 5)
   for r in controls {
     assert_false(has_any(r.flags, ax_enabled | ax_press | ax_active))
     assert_false(t.f.driver.push_ax_action_packed(1, r.packed))
   }
-  assert_true(has(t.rec(20U, "Readme").flags, ax_selected))
+  assert_true(has(t.rec(36U, "Readme").flags, ax_selected))
   t.click_row(list, 0)
   for
     key in [

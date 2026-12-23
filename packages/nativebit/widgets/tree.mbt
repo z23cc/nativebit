@@ -3,10 +3,7 @@
 /// (each branch's expansion flag included) and the selected key; the widget only remembers the
 /// focused (active) row and reports `on_select`, `on_expand` and `on_collapse`.
 ///
-/// AX uses a `ListBox` of `ListOption(selected, active)` rows; each branch row nests a `Button`
-/// named "Expand <label>" / "Collapse <label>". The wire carries the expanded flag only on a
-/// combo box, so expansion is conveyed by that button's name and depth is not exported. Rows have
-/// no icon: the Signal frontend has no icon node yet.
+/// AX exposes one tree item per row. Branches answer expand and collapse on the row itself.
 
 ///|
 #derive(Eq, Debug)
@@ -760,7 +757,7 @@ fn Ui::bind_tree_root(
       []
     }
   })
-  self.driver.set_ax_role(root, Some(ListBox)) |> ignore
+  self.driver.set_ax_role(root, Some(Tree)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
 }
 
@@ -969,16 +966,7 @@ fn Ui::bind_tree_row(
     }
   })
   |> ignore
-  row_scope.effect(() => {
-    self.driver.set_ax_hidden(disc, !is_branch()) |> ignore
-    self.driver.set_ax_role(disc, Some(Button)) |> ignore
-    let (verb, name) = match row_item() {
-      Some((_, _, it)) =>
-        (if it.branch is Collapsed { "Expand " } else { "Collapse " }, it.label)
-      None => ("", "")
-    }
-    self.driver.set_ax_label(disc, verb + name) |> ignore
-  })
+  self.driver.set_ax_hidden(disc, true) |> ignore
   let text = self.new_text(
     row_scope,
     0UL,
@@ -1006,19 +994,38 @@ fn Ui::bind_tree_row(
     }
   })
   |> ignore
+  self.driver.on_ax_expand(row, want => {
+    let k = pressed_key()
+    let i = tree_find_in(layout.get(), k)
+    if k != 0UL && i >= 0 && layout.get().pos[i] >= 0 {
+      let branch = items()[i].branch
+      if (want && branch is Collapsed) || (!want && branch is Expanded) {
+        dispatch(Toggle(k))
+      }
+    }
+  })
+  |> ignore
   row_scope.effect(() => {
+    let item = row_item()
+    self.driver.set_ax_hidden(row, item is None) |> ignore
+    guard item is Some((_, depth, it)) else { return }
+    let expanded = match it.branch {
+      Leaf => None
+      Collapsed => Some(false)
+      Expanded => Some(true)
+    }
     self.driver.set_ax_role(
       row,
-      Some(ListOption(is_selected(), is_active() && on())),
+      Some(
+        TreeItem({
+          level: depth + 1,
+          selected: is_selected(),
+          active: is_active() && on(),
+          expanded,
+        }),
+      ),
     )
     |> ignore
-    self.driver.set_ax_label(
-      row,
-      match row_item() {
-        Some((_, _, it)) => it.label
-        None => ""
-      },
-    )
-    |> ignore
+    self.driver.set_ax_label(row, it.label) |> ignore
   })
 }

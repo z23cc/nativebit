@@ -634,7 +634,7 @@ fn View::records(
     align_items: Center,
     flex_shrink: 0.0,
   })
-  self.label(
+  let title = self.label(
     sc,
     heading,
     () => {
@@ -651,7 +651,7 @@ fn View::records(
     primary_text,
     grow=true,
   )
-  |> ignore
+  self.ui.driver.set_ax_role(title, Some(Heading(1))) |> ignore
   self.label(
     sc,
     heading,
@@ -828,7 +828,7 @@ fn View::table(
     enabled=() => self.state().batch is None,
   )
   |> ignore
-  ui.divider(sc, grid) |> ignore
+  ui.driver.set_ax_hidden(ui.divider(sc, grid), true) |> ignore
   let rows = self.rows
   let total = () => rows.get().0.length()
   let list = ui.list(

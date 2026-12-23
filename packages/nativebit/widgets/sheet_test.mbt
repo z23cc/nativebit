@@ -29,6 +29,9 @@ test "sheet traps Tab, respects outside dismissal and restores the opener" {
     f.step_key(@engine.vk_return)
     f.settle_layout()
     assert_true(f.on(21UL))
+    assert_true(
+      f.ax().any(r => r.role == 34U && r.label == "Filters" && r.row_index == 1),
+    )
     f.step_key(@engine.vk_tab)
     assert_true(f.on(22UL))
     f.step_key(@engine.vk_tab)

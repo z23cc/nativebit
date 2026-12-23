@@ -1,7 +1,7 @@
 ///|
 /// A button that stays on or off: bold in a text toolbar, a starred item, a view option.
 /// Pointer, Space and Return fire `on_toggle`. `text` is what it shows, `label` what it is called;
-/// a short glyph can stand for the label. NBAX v5 has no pressed state, so AX reads a check box.
+/// a short glyph can stand for the label. AX publishes the pressed state.
 pub fn Ui::toggle(
   self : Ui,
   sc : @signal.Scope,
@@ -53,7 +53,7 @@ pub fn Ui::toggle(
   |> ignore
   self.driver.set_ax_label(node, label) |> ignore
   sc.effect(() => {
-    self.driver.set_ax_role(node, Some(CheckBox(pressed()))) |> ignore
+    self.driver.set_ax_role(node, Some(ToggleButton(pressed()))) |> ignore
   })
   node
 }

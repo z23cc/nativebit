@@ -52,7 +52,7 @@ pub fn Ui::tabs(
   })
   self.driver.set_ax_role(strip, Some(TabList)) |> ignore
   self.driver.set_ax_label(strip, label) |> ignore
-  self.divider(sc, head) |> ignore
+  self.hairline(sc, head) |> ignore
   let panel = self.add_box(sc, outer, part_key(key, 0x50414E4CUL), layout={
     ..@engine.LayoutStyle::default(),
     direction: Column,

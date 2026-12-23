@@ -109,10 +109,18 @@ pub fn Ui::empty_state(
       pad_b: m.space(Xl),
     }
   })
-  self.add_text(sc, node, 0UL, title, size=m => m.font_size_pt + 2.0, color=p => {
-    p.text_primary
+  let heading = self.add_text(
+    sc,
+    node,
+    0UL,
+    title,
+    size=m => m.font_size_pt + 2.0,
+    color=p => p.text_primary,
+  )
+  self.driver.set_ax_role(heading, Some(Heading(2))) |> ignore
+  sc.effect(() => {
+    self.driver.set_ax_hidden(heading, title().is_empty()) |> ignore
   })
-  |> ignore
   @signal.show_in(sc, node, () => !text().is_empty(), child => {
     self.new_text(
       child,

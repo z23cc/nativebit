@@ -9,10 +9,10 @@ test "preferences and settings preserve workspace state across scaled viewport c
   let settings = update(invalid, Navigate(Settings))
   assert_true(settings.page is Settings)
   let replay = rig(initial=settings)
-  replay.click(replay.node(Group, "Text size, 14"))
+  replay.click(replay.slider("Text size", "14"))
   replay.key(@engine.vk_end)
   replay.key(@engine.vk_right)
-  replay.click(replay.node(Group, "Resize sidebar, 300 pt"))
+  replay.click(replay.slider("Resize sidebar", "300 pt"))
   replay.key(@engine.vk_home)
   assert_eq(replay.s().font, 18.0)
   assert_eq(sidebar_width(replay.s()), 164.0F)
@@ -41,10 +41,10 @@ test "Runtime settings and file navigation remain usable after resizing to 390 p
       ("second.log", "two"),
     ]),
   )
-  let _ = replay.node(ListBox, "Files")
+  let _ = replay.node(Tree, "Files")
   replay.click(replay.node(Tab(false), "Settings"))
   let dark = replay.node(Switch(false), "Dark mode")
-  let slider = replay.node(Group, "Text size, 14")
+  let slider = replay.slider("Text size", "14")
   assert_true(slider.rect.x > dark.rect.x)
   replay.click(dark)
   assert_true(is_dark(replay.s()))
@@ -57,10 +57,10 @@ test "Runtime settings and file navigation remain usable after resizing to 390 p
   let replay = replay.resize(780, 1200, 2.0)
   assert_eq(replay.driver().viewport().0, 390.0F)
   assert_false(
-    replay.nodes().any(node => node.role == ListBox && node.label == "Files"),
+    replay.nodes().any(node => node.role == Tree && node.label == "Files"),
   )
   let dark = replay.node(Switch(true), "Dark mode")
-  let slider = replay.node(Group, "Text size, 18")
+  let slider = replay.slider("Text size", "18")
   assert_true(slider.rect.y > dark.rect.y)
   assert_true(slider.rect.x + slider.rect.w <= 390.0F)
 
@@ -70,6 +70,6 @@ test "Runtime settings and file navigation remain usable after resizing to 390 p
   assert_true(is_dark(replay.s()))
   assert_eq(replay.s().font, 18.0)
   let replay = replay.resize(1100, 740, 1.0)
-  let _ = replay.node(ListBox, "Files")
+  let _ = replay.node(Tree, "Files")
   let _ = replay.node(Row, "Selected · second.log · 1 · two")
 }

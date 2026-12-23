@@ -300,7 +300,7 @@ test "Runtime keeps the old file visible during partial and cancelled imports" {
   replay.send(begin_import(1, 2))
   replay.send(import_file(1, "partial.log", "discard me"))
   replay.tick(settle=true)
-  let _ = replay.node(Status, "Opening files: 50%")
+  assert_eq(replay.node(ProgressBar(Some(0.5)), "Opening files").value, "50%")
   let _ = replay.node(Row, "Selected · old.log · 1 · previous")
 
   replay.send(import_error(1, "Cancelled"))
@@ -315,7 +315,10 @@ test "Runtime keeps the old file visible during partial and cancelled imports" {
   replay.tick(settle=true)
   let _ = replay.node(StaticText, "2 files  /  UTF-8")
   let _ = replay.node(Row, "Selected · first.log · 1 · new first line")
-  let _ = replay.node(ListOption(false, false), "second.log")
+  let _ = replay.node(
+    TreeItem({ level: 2, selected: false, active: false, expanded: None, }),
+    "second.log",
+  )
 }
 
 ///|

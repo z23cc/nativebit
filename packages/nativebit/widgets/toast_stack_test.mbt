@@ -80,7 +80,11 @@ test "toast progress has width and an updated AX percentage and action dismisses
   let bar = @widgets.part_key(toast_card_key(id), 0x50524F47UL)
   assert_true(f.key_rect(bar).w > 0.0)
   assert_true(f.key_rect(@widgets.part_key(bar, 0x46494C4CUL)).w > 0.0)
-  assert_eq(f.ax_by_key(bar).label, "Upload: 25%")
+  let rec = f.ax_by_key(bar)
+  assert_eq(
+    (rec.role, rec.label, rec.value, rec.row_index),
+    (29U, "Upload", "25%", 2500),
+  )
   assert_true(
     toasts.update(
       id,
@@ -92,7 +96,11 @@ test "toast progress has width and an updated AX percentage and action dismisses
     ),
   )
   f.settle_layout()
-  assert_eq(f.ax_by_key(bar).label, "Sending: 60%")
+  let rec = f.ax_by_key(bar)
+  assert_eq(
+    (rec.role, rec.label, rec.value, rec.row_index),
+    (29U, "Sending", "60%", 6000),
+  )
   f.click_key(@widgets.part_key(toast_card_key(id), 0x4143544EUL))
   f.frame()
   assert_eq(runs.val, 1)

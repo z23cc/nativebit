@@ -223,3 +223,23 @@ test "a slider whose caller declines changes commits the actual pair on key and 
   assert_true(changes.length() > 1)
   assert_eq(commits, [(20.0, 80.0), (20.0, 80.0)])
 }
+
+///|
+test "AX range thumbs respect the minimum gap and commit each accepted move" {
+  let t = range_fixture(distance=10.0)
+  let f = t.f
+  let lo = f.ax_by_key(range_low)
+  let hi = f.ax_by_key(range_high)
+  assert_eq((lo.role, lo.label, lo.value), (28U, "Price minimum", "20"))
+  assert_eq((hi.role, hi.label, hi.value), (28U, "Price maximum", "80"))
+  assert_true(f.driver.push_ax_action_packed(6, hi.packed))
+  f.frame()
+  assert_true(f.driver.push_ax_action_packed(8, lo.packed, position=1.0))
+  assert_eq(f.ax_by_key(range_low).row_index, 7100)
+  assert_eq(t.changes, [(20.0, 81.0), (71.0, 81.0)])
+  assert_eq(t.commits, t.changes)
+  t.enabled.set(false)
+  f.frame()
+  assert_false(f.driver.push_ax_action_packed(6, hi.packed))
+  assert_false(f.driver.push_ax_action_packed(8, lo.packed, position=0.0))
+}

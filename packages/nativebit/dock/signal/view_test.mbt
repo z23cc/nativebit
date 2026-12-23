@@ -98,7 +98,7 @@ fn DockHarness::ax(
   label : String,
   role : @sg.AxRole,
 ) -> DockAx raise {
-  let bytes = self.driver.encode_ax_packet_v5(1U).unwrap()
+  let bytes = self.driver.encode_ax_packet_v6(1U).unwrap()
   let word = (off : Int32) => {
     bytes[off].to_uint() |
     (bytes[off + 1].to_uint() << 8) |
@@ -111,6 +111,8 @@ fn DockHarness::ax(
     let rec = 32 + 72 * i
     let flags = word(rec + 56)
     let actual : @sg.AxRole = match word(rec + 12) {
+      28U =>
+        Slider(Float::from_int(word(rec + 60).reinterpret_as_int()) / 10000.0)
       1U => Group
       2U => Button
       15U => TabList
@@ -228,11 +230,17 @@ test "cross-group drop inserts before the target and updates both active panels"
 ///|
 test "divider supports AX focus, keyboard adjustment, AX press and disabled limits" {
   let h = DockHarness::new()
-  let grip = h.ax("main pane divider, 50 percent", Group)
+  let grip = h.ax("main pane divider", Slider(0.50))
+  assert_true(h.driver.push_ax_action_packed(6, grip.packed))
+  h.frame()
+  assert_eq(h.ratio(), 0.55)
+  assert_true(h.driver.push_ax_action_packed(8, grip.packed, position=0.5))
+  h.frame()
+  assert_eq(h.ratio(), 0.5)
   assert_true(h.driver.push_ax_action_packed(2, grip.packed))
   h.key(@engine.vk_right)
   assert_eq(h.ratio(), 0.55)
-  assert_true(h.ax("main pane divider, 55 percent", Group).focused)
+  assert_true(h.ax("main pane divider", Slider(0.55)).focused)
   h.press("Shrink first pane, main pane divider")
   assert_eq(h.ratio(), 0.5)
   h.key(@engine.vk_end)
@@ -254,7 +262,7 @@ test "divider supports AX focus, keyboard adjustment, AX press and disabled limi
 ///|
 test "Escape restores a live divider drag and the following release is ignored" {
   let h = DockHarness::new()
-  let grip = h.ax("main pane divider, 50 percent", Group).rect
+  let grip = h.ax("main pane divider", Slider(0.50)).rect
   let (x, y) = center(grip)
   h.pointer(Down, x, y)
   h.pointer(Move, x + 50.0, y)
@@ -263,7 +271,7 @@ test "Escape restores a live divider drag and the following release is ignored" 
   assert_eq(h.ratio(), 0.5)
   h.pointer(Up, x + 50.0, y)
   assert_eq(h.ratio(), 0.5)
-  assert_eq(h.ax("main pane divider, 50 percent", Group).rect, grip)
+  assert_eq(h.ax("main pane divider", Slider(0.50)).rect, grip)
 }
 
 ///|
@@ -283,23 +291,27 @@ test "nested vertical split follows vertical keys and commits a drag without res
       ),
     ),
   )
-  let grip = h.ax("inner pane divider, 50 percent", Group)
+  let grip = h.ax("inner pane divider", Slider(0.50))
+  assert_true(h.driver.push_ax_action_packed(6, grip.packed))
+  h.frame()
+  assert_true(h.ax("inner pane divider", Slider(0.55)).rect.y > grip.rect.y)
+  assert_eq(h.ratio(), 0.5)
+  assert_true(h.driver.push_ax_action_packed(8, grip.packed, position=0.5))
+  h.frame()
+  assert_eq(h.ratio(), 0.5)
   assert_true(h.driver.push_ax_action_packed(2, grip.packed))
   h.key(@engine.vk_down)
-  let lower = h.ax("inner pane divider, 55 percent", Group)
+  let lower = h.ax("inner pane divider", Slider(0.55))
   assert_true(lower.rect.y > grip.rect.y && lower.focused)
   h.key(@engine.vk_up)
-  assert_eq(h.ax("inner pane divider, 50 percent", Group).rect, grip.rect)
+  assert_eq(h.ax("inner pane divider", Slider(0.50)).rect, grip.rect)
   let (x, y) = center(grip.rect)
   let dy = (h.bounds.h - grip.rect.h) / 4.0
   h.pointer(Down, x, y)
   h.pointer(Move, x + 30.0, y + 8.0)
   h.pointer(Up, x + 30.0, y + dy)
   assert_eq(h.ratio(), 0.5)
-  assert_eq(
-    h.ax("inner pane divider, 75 percent", Group).rect.y,
-    grip.rect.y + dy,
-  )
+  assert_eq(h.ax("inner pane divider", Slider(0.75)).rect.y, grip.rect.y + dy)
   for tab in ["one", "two", "three"] {
     assert_eq(
       h.state.peek().content_bounds(tab, h.bounds),

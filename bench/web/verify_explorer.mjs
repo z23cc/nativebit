@@ -146,9 +146,11 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
   const button = name => mirror.getByRole("button", { name, exact: true });
   const tab = name => mirror.getByRole("tab", { name, exact: true });
   const group = name => mirror.getByRole("group", { name, exact: true });
+  const slider = (name, value) => mirror.getByRole("slider", { name, exact: true })
+    .and(mirror.locator('[aria-valuetext="' + value + '"]'));
   const field = mirror.getByRole("textbox", { name: "Search files", exact: true });
-  const tree = mirror.getByRole("listbox", { name: "Files", exact: true });
-  const treeItem = name => tree.getByRole("option", { name, exact: true });
+  const tree = mirror.getByRole("tree", { name: "Files", exact: true });
+  const treeItem = name => tree.getByRole("treeitem", { name, exact: true });
   const rows = mirror.locator('[role="listbox"] [role="option"][aria-posinset]');
   const rowAt = (position, label) =>
     rows.and(mirror.getByRole("option", { name: label }))
@@ -289,8 +291,8 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
         throw new Error(`Explorer did not show the ${activeLabel} status`);
       }
       if (kind === "search") {
-        const progress = mirror.querySelector('[aria-label^="Searching: "]')?.getAttribute("aria-label");
-        const match = /^Searching: (\d+)%$/.exec(progress ?? "");
+        const progress = mirror.querySelector('[role="progressbar"][aria-label="Searching"]')?.getAttribute("aria-valuetext");
+        const match = /^(\d+)%$/.exec(progress ?? "");
         const percent = match ? Number(match[1]) : -1;
         if (percent < 0 || percent > 100 || percent < lastPercent) {
           throw new Error(`Invalid search progress: ${progress}`);
@@ -403,7 +405,7 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
   await settled();
   assert.deepEqual(await writes(), [longLine], "copy was replayed after acknowledgement");
 
-  const divider = group("Resize sidebar, 232 pt");
+  const divider = slider("Resize sidebar", "232 pt");
   const sidebarNodes = await Promise.all([tree, treeItem("alpha.txt")].map(async target => {
     const id = await target.getAttribute("data-nb-id");
     const box = await target.boundingBox();
@@ -415,7 +417,7 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
   await page.mouse.down();
   await page.mouse.move(start.x + 56, start.y, { steps: 6 });
   await page.mouse.up();
-  const movedDivider = group("Resize sidebar, 288 pt");
+  const movedDivider = slider("Resize sidebar", "288 pt");
   await attached(movedDivider);
   assert(Math.abs((await canvasPoint(page, movedDivider)).x - start.x - 56) <= 1,
     "split handle did not move with the drag");
@@ -434,24 +436,24 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
   await click(darkMode);
   await attached(darkMode.and(mirror.locator('[aria-checked="true"]')));
   assert((await canvasBrightness(canvas)) < light, "theme switch did not darken the canvas");
-  await attached(group("Text size, 14"));
-  await click(group("Text size, 14"), 0.95);
-  await attached(group("Text size, 18"));
+  await attached(slider("Text size", "14"));
+  await click(slider("Text size", "14"), 0.95);
+  await attached(slider("Text size", "18"));
   await waitText("Text size · 18 pt");
   await shot("settings");
 
   await resize(narrow);
   await checkSelectedTab("Settings");
   await attached(darkMode.and(mirror.locator('[aria-checked="true"]')));
-  await attached(group("Text size, 18"));
+  await attached(slider("Text size", "18"));
   await detached(tree);
   await detached(movedDivider);
   await click(button("Clear"));
   await checkSelectedTab("File");
-  await waitText("zeta.log");
+  await attached(mirror.getByRole("heading", { name: "zeta.log", level: 1, exact: true }));
   assert.equal(await field.textContent(), "");
   await click(button("Next file"));
-  await waitText("alpha.txt");
+  await attached(mirror.getByRole("heading", { name: "alpha.txt", level: 1, exact: true }));
   await attached(rowAt(1, alphaRow));
   await shot("compact", narrow);
 

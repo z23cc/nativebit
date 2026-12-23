@@ -67,8 +67,8 @@ fn Ui::overlay_paint(
 /// inside, Tab stays inside, and focus returns to the opener when it closes. `build` fills the
 /// panel below the title: the message and the buttons, Cancel first; there is no default Enter
 /// action. Escape, and an outside press when `dismiss_on_outside`, call `on_dismiss`; the caller
-/// closes the dialog by making `when()` false. The visible title is hidden from AX, which names
-/// the dialog. Returns `false` where `SceneDriver::show_layer` would.
+/// closes the dialog by making `when()` false. The title is a level-one heading.
+/// Returns `false` where `SceneDriver::show_layer` would.
 pub fn Ui::dialog(
   self : Ui,
   sc : @signal.Scope,
@@ -125,7 +125,7 @@ pub fn Ui::dialog(
         color=p => p.text_primary,
         wrap=true,
       )
-      self.driver.set_ax_hidden(heading, true) |> ignore
+      self.driver.set_ax_role(heading, Some(Heading(1))) |> ignore
       build(s, panel)
     },
     on_dismiss~,

@@ -41,6 +41,9 @@ test "menu smoke: open, step past separator and disabled, open submenu, Esc pops
   assert_eq(model.peek().levels.length(), 1)
   let menus = f.ax().filter(r => r.role == 8U)
   assert_eq(menus.length(), 1)
+  let separator = f.ax().filter(r => r.role == 30U)[0]
+  assert_false(has_any(separator.flags, ax_press | ax_focusable))
+  assert_false(f.driver.push_ax_action_packed(1, separator.packed))
   assert_eq(f.ax().filter(r => r.role == 9U).map(r => r.label), [
     "Copy", "Off", "More",
   ])

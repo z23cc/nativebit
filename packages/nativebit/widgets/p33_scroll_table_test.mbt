@@ -48,12 +48,14 @@ fn p33_release(f : Fx, to : UInt64) -> Unit raise {
 ///|
 test "P33 keyboard scroll and thumb drag agree on position, edges and AX value" {
   let f = fx(w=240.0)
+  let enabled = f.scope.signal(true)
   let area = f.ui.scroll_area(
     f.scope,
     f.root,
     20UL,
     height=100.0,
     auto_hide=false,
+    enabled=() => enabled.get(),
   )
   f.ui.surface(f.scope, area.viewport, layout={
     ..@engine.LayoutStyle::default().with_h(Pt(400.0)),
@@ -96,7 +98,18 @@ test "P33 keyboard scroll and thumb drag agree on position, edges and AX value" 
   f.p33_pointer(x, y + half, Up)
   assert_eq(s.offset().1, 150.0)
   assert_eq(f.scene().abs_rect(thumb).unwrap().y, start.y + half)
-  assert_true(f.ax().any(r => r.label == "Vertical scroll" && r.value == "50%"))
+  let bar = f.ax().filter(r => r.label == "Vertical scroll")[0]
+  assert_eq((bar.role, bar.row_index, bar.value), (28U, 5000, "50%"))
+  assert_true(f.driver.push_ax_action_packed(6, bar.packed))
+  f.frame()
+  assert_eq(s.offset().1, 186.0)
+  assert_true(f.driver.push_ax_action_packed(8, bar.packed, position=0.25))
+  f.frame()
+  assert_eq(s.offset().1, 75.0)
+  enabled.set(false)
+  f.frame()
+  assert_false(f.driver.push_ax_action_packed(6, bar.packed))
+  assert_false(f.driver.push_ax_action_packed(8, bar.packed, position=0.0))
 }
 
 ///|

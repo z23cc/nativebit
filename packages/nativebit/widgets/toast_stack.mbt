@@ -485,10 +485,7 @@ fn Ui::toast_card(
     })
     |> ignore
     // The bar takes its name once, and an update can change the text.
-    self.bind_ax_label(child, bar, () => {
-      let part = spec().progress.unwrap_or(0.0).clamp(min=0.0, max=1.0)
-      "\{spec().text}: \{(part * 100.0).round().to_int()}%"
-    })
+    self.bind_ax_label(child, bar, () => spec().text)
     host
   })
   let timer = self.driver.timer(sc, dismiss)

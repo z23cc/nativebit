@@ -479,8 +479,8 @@ fn Ui::nav_header(
         margin_l: 4.0,
       },
     )
-    // The group around the page already says it.
-    self.driver.set_ax_hidden(text, true) |> ignore
+    self.driver.set_ax_role(text, Some(Heading(1))) |> ignore
+    s.effect(() => self.driver.set_ax_hidden(text, title().is_empty()) |> ignore)
     bar
   })
 }

@@ -224,7 +224,7 @@ fn LifecycleReplay::frame(
     }
   }
   self.rev += 1U
-  assert_true(driver.encode_ax_publish_packet_v5(self.rev) is Some(_))
+  assert_true(driver.encode_ax_publish_packet_v6(self.rev) is Some(_))
   driver.ax_published()
 }
 
@@ -329,7 +329,7 @@ fn ax_text(b : FixedArray[Byte], off : Int32, count : Int32) -> String {
 fn LifecycleReplay::snapshot(
   self : LifecycleReplay,
 ) -> (Array[AxNode], Int32) raise {
-  let b = self.studio.driver.encode_ax_packet_v5(self.rev).unwrap()
+  let b = self.studio.driver.encode_ax_packet_v6(self.rev).unwrap()
   assert_eq(ax_u32(b, 28) & 0x80000000U, 0U, msg="truncated AX tree")
   let pool = ax_u32(b, 20).reinterpret_as_int()
   let nodes = []
@@ -359,6 +359,35 @@ fn LifecycleReplay::snapshot(
       22U => Status
       23U => ModalDialog
       24U => ErrorMessage
+      25U => Link
+      26U => ToggleButton((flags & 64U) != 0U)
+      27U => Disclosure((flags & 256U) != 0U)
+      28U => Slider(Float::from_int(int(60)) / 10000.0)
+      29U =>
+        ProgressBar(
+          if int(60) < 0 {
+            None
+          } else {
+            Some(Float::from_int(int(60)) / 10000.0)
+          },
+        )
+      30U => Separator
+      31U => Toolbar
+      32U => MenuBar
+      33U => Image
+      34U => Heading(int(60))
+      35U => Tree
+      36U =>
+        TreeItem({
+          level: int(60),
+          selected: (flags & 128U) != 0U,
+          active: (flags & 1024U) != 0U,
+          expanded: if (flags & 4096U) != 0U {
+            Some((flags & 256U) != 0U)
+          } else {
+            None
+          },
+        })
       code => fail("unexpected Studio AX role \{code}")
     }
     nodes.push(AxNode::{
@@ -579,4 +608,35 @@ async test "Studio splitter resize retains the focused editor" {
     replay.assert_editor_focus(editor)
     assert_true(replay.node("Code editor").rect.w < editor.rect.w)
   })
+}
+
+///|
+test "Studio AX file tree exposes depth, folder actions and folder selection" {
+  let tree = @filetree.Tree::new()
+  complete_listing(tree, "", [{ name: "src", kind: Directory, }])
+  let shell = Shell::new()
+  defer shell.stream.dispose()
+  let studio = studio_for_test(tree, shell)
+  let replay = LifecycleReplay::new(studio)
+  assert_true(replay.nodes().any(n => n.label == "Files" && n.role is Tree))
+  let folder = replay.node("src")
+  assert_true(folder.role is TreeItem({ level: 2, expanded: Some(false), .. }))
+  assert_true(replay.ax(4, folder))
+  replay.frame()
+  assert_true(
+    replay.node("src").role
+    is TreeItem({ expanded: Some(true), selected: true, .. }),
+  )
+  complete_listing(tree, "src", [{ name: "main.mbt", kind: File, }])
+  studio.send(FilesChanged)
+  replay.frame()
+  let file = replay.node("main.mbt")
+  assert_true(file.role is TreeItem({ level: 3, expanded: None, .. }))
+  assert_false(replay.ax(4, file))
+  assert_true(replay.ax(5, replay.node("src")))
+  replay.frame()
+  assert_true(
+    replay.node("src").role is TreeItem({ expanded: Some(false), .. }),
+  )
+  assert_false(replay.nodes().any(n => n.label == "main.mbt"))
 }

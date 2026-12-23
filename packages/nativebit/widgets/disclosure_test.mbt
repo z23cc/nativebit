@@ -1,4 +1,16 @@
 ///|
+fn assert_disclosure(
+  item : AxView,
+  label : String,
+  expanded : Bool,
+) -> Unit raise {
+  assert_eq(
+    (item.role, item.label, has(item.flags, ax_expanded)),
+    (27U, label, expanded),
+  )
+}
+
+///|
 test "accordion_toggle replaces or appends a missing key without mutating the input" {
   let open = [2UL, 4UL]
   assert_eq(@widgets.accordion_toggle([], 3UL), [3UL])
@@ -11,7 +23,7 @@ test "accordion_toggle replaces or appends a missing key without mutating the in
 }
 
 ///|
-test "collapsible exposes its next action and owns a fresh scope per opening" {
+test "collapsible exposes expansion and owns a fresh scope per opening" {
   let f = fx()
   let open = f.scope.signal(false)
   let events = []
@@ -28,10 +40,10 @@ test "collapsible exposes its next action and owns a fresh scope per opening" {
       f.ui.button(sc, body, 11UL, () => "Edit", () => ()) |> ignore
     },
   )
-  assert_eq(f.ax_of(header).label, "Expand Details")
+  assert_disclosure(f.ax_of(header), "Details", false)
   assert_eq(events, [])
   f.click(header)
-  assert_eq(f.ax_of(header).label, "Collapse Details")
+  assert_disclosure(f.ax_of(header), "Details", true)
   assert_eq(events, ["build"])
   assert_true(f.driver.focus_id(header.id()))
   f.step_key(@engine.vk_space)
@@ -43,9 +55,9 @@ test "collapsible exposes its next action and owns a fresh scope per opening" {
   assert_eq(events, ["build", "cleanup", "build"])
   assert_eq(f.ax_by_key(11UL).label, "Edit")
   assert_true(f.driver.push_ax_action(1, header.key()))
-  assert_eq(f.ax_of(header).label, "Expand Details")
+  assert_disclosure(f.ax_of(header), "Details", false)
   assert_true(f.driver.push_ax_action(4, header.key()))
-  assert_eq(f.ax_of(header).label, "Collapse Details")
+  assert_disclosure(f.ax_of(header), "Details", true)
   assert_true(f.driver.push_ax_action(4, header.key()))
   f.frame()
   assert_eq(events, ["build", "cleanup", "build", "cleanup", "build"])
@@ -215,21 +227,21 @@ test "accordion wraps through enabled headers without opening them" {
 }
 
 ///|
-test "single accordion switches by Space and Return and names the AX action" {
+test "single accordion switches by Space and Return and publishes the AX state" {
   let f = fx()
   let open = make_accordion(f)
-  assert_eq(f.ax_by_key(12UL).label, "Expand Shipping")
+  assert_disclosure(f.ax_by_key(12UL), "Shipping", false)
   f.step_key(@engine.vk_tab)
   f.step_key(@engine.vk_space)
   assert_eq(open.get(), [12UL])
-  assert_eq(f.ax_by_key(12UL).label, "Collapse Shipping")
+  assert_disclosure(f.ax_by_key(12UL), "Shipping", true)
   f.step_key(@engine.vk_down)
   f.step_key(@engine.vk_return)
   assert_eq(open.get(), [14UL])
-  assert_eq(f.ax_by_key(12UL).label, "Expand Shipping")
+  assert_disclosure(f.ax_by_key(12UL), "Shipping", false)
   assert_true(f.driver.push_ax_action(4, 12UL))
   assert_eq(open.get(), [12UL])
-  assert_eq(f.ax_by_key(14UL).label, "Expand Returns")
+  assert_disclosure(f.ax_by_key(14UL), "Returns", false)
   assert_true(f.driver.push_ax_action(1, 12UL))
   assert_eq(open.get(), [])
 }
@@ -254,7 +266,7 @@ test "multiple accordion lets a click close all but the last required section" {
   assert_eq(open.get(), [14UL])
   f.click_key(12UL)
   assert_eq(open.get(), [14UL, 12UL])
-  assert_eq(f.ax_by_key(14UL).label, "Collapse Returns")
+  assert_disclosure(f.ax_by_key(14UL), "Returns", true)
 }
 
 ///|

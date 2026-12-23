@@ -200,9 +200,9 @@ fn ax_text(b : FixedArray[Byte], off : Int32, count : Int32) -> String {
 }
 
 ///|
-/// NBAX v5 stores the role and its checked, selected and active bits separately.
+/// NBAX v6 stores the role and its checked, selected and active bits separately.
 fn Rig::nodes(self : Rig) -> Array[AxNode] raise {
-  let b = self.driver().encode_ax_packet_v5(1U).unwrap()
+  let b = self.driver().encode_ax_packet_v6(1U).unwrap()
   assert_eq(ax_u32(b, 28) & 0x80000000U, 0U, msg="truncated AX tree")
   let pool = ax_u32(b, 20).reinterpret_as_int()
   let nodes = []
@@ -228,6 +228,30 @@ fn Rig::nodes(self : Rig) -> Array[AxNode] raise {
       19U => ListBox
       20U => ListOption((flags & 128U) != 0U, (flags & 1024U) != 0U)
       22U => Status
+      27U => Disclosure((flags & 256U) != 0U)
+      28U => Slider(Float::from_int(int(60)) / 10000.0)
+      29U =>
+        ProgressBar(
+          if int(60) < 0 {
+            None
+          } else {
+            Some(Float::from_int(int(60)) / 10000.0)
+          },
+        )
+      30U => Separator
+      34U => Heading(int(60))
+      35U => Tree
+      36U =>
+        TreeItem({
+          level: int(60),
+          selected: (flags & 128U) != 0U,
+          active: (flags & 1024U) != 0U,
+          expanded: if (flags & 4096U) != 0U {
+            Some((flags & 256U) != 0U)
+          } else {
+            None
+          },
+        })
       code => fail("unexpected Explorer AX role \{code}")
     }
     nodes.push(AxNode::{
@@ -280,4 +304,14 @@ fn Rig::release_stale(self : Rig, x : Float, y : Float) -> Unit raise {
   assert_eq(after.last_id, before.last_id)
   assert_eq(after.pending, before.pending)
   assert_eq(after.notice, before.notice)
+}
+
+///|
+fn Rig::slider(self : Rig, label : String, value : String) -> AxNode raise {
+  let matched = self
+    .nodes()
+    .filter(r => r.role is Slider(_) && r.label == label)
+  assert_eq(matched.length(), 1)
+  assert_eq(matched[0].value, value)
+  matched[0]
 }

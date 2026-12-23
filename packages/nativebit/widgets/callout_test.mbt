@@ -22,7 +22,21 @@ test "empty state exposes its title and help once" {
   let f = fx()
   f.ui.empty_state(f.scope, f.root, () => "No files", text=() => "Upload a file")
   |> ignore
+  assert_true(
+    f.ax().any(r => r.role == 34U && r.row_index == 2 && r.label == "No files"),
+  )
   assert_eq(f.ax().map(r => r.label).filter(s => !s.is_empty()), [
     "No files", "Upload a file",
   ])
+}
+
+///|
+test "only titled cards contribute a section heading" {
+  let f = fx()
+  f.ui.card(f.scope, f.root, _ => (), title="Overview") |> ignore
+  f.ui.card(f.scope, f.root, _ => (), description="No title") |> ignore
+  assert_eq(
+    f.ax().filter(r => r.role == 34U).map(r => (r.label, r.row_index)),
+    [("Overview", 2)],
+  )
 }

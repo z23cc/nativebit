@@ -384,7 +384,7 @@ pub fn Ui::data_grid(
       }
     })
   }
-  self.divider(sc, sheet) |> ignore
+  self.hairline(sc, sheet) |> ignore
   let body = self.list(
     sc,
     sheet,
@@ -459,7 +459,7 @@ pub fn Ui::data_grid(
     v.body.val = Some(body)
     let f = v.features
     if f.footer is Some(get) {
-      self.divider(sc, sheet) |> ignore
+      self.hairline(sc, sheet) |> ignore
       v.band(self, sc, self.add_box(sc, sheet, 0UL), Summary(get), key)
     }
     v.track(self)

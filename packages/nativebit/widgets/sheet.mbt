@@ -282,7 +282,7 @@ pub fn Ui::sheet(
         layout={ ..@engine.LayoutStyle::default(), flex_shrink: 1.0, },
       )
       |> ignore
-      driver.set_ax_hidden(heading, true) |> ignore
+      driver.set_ax_role(heading, Some(Heading(1))) |> ignore
       let body = self.add_box(s, content, part_key(key, 0x53484259UL))
       body.bind_layout(() => {
         let m = self.metrics.get()

@@ -9,7 +9,7 @@
 ///   PageDown/PageUp by `page_steps` steps, Home/End jump to the ends. Keys are ignored during a
 ///   drag.
 /// - Values snap to `min + k * step` and stay within `[min, max]`.
-/// - AX: no slider role exists in NBAX v5, so it is a focusable `Group` named "label, value".
+/// - AX: an adjustable slider with separate name and formatted value.
 
 ///|
 #derive(Eq, Debug)
@@ -217,6 +217,10 @@ pub fn Ui::slider(
   format_value~ : (Double) -> String = slider_default_format,
 ) -> @signal.NodeHandle {
   let origin : @signal.Signal[Double?] = sc.signal(None)
+  let commit = (v : Double) => {
+    on_change(v)
+    on_commit(v)
+  }
   let apply = (event : SliderEvent) => {
     let model : SliderModel = { value: value(), drag_origin: origin.peek(), }
     let (next, outcome) = slider_update(
@@ -231,10 +235,7 @@ pub fn Ui::slider(
     match outcome {
       Idle => ()
       Changed(v) => on_change(v)
-      Committed(v) => {
-        on_change(v)
-        on_commit(v)
-      }
+      Committed(v) => commit(v)
     }
   }
   let dragging = () => origin.get() is Some(_) && enabled()
@@ -320,11 +321,23 @@ pub fn Ui::slider(
     })
   })
   track(p => p.border, () => 1.0 - fraction())
-  self.driver.set_ax_role(node, Some(Group)) |> ignore
-  self.bind_ax_label(sc, node, () => {
-    let v = slider_clamp(value(), min, max, step)
-    "\{label}, \{format_value(v)}"
-  })
+  self.bind_ax_slider(
+    sc,
+    node,
+    label,
+    fraction,
+    () => format_value(slider_clamp(value(), min, max, step)),
+    n => apply(Step(n)),
+    pos => {
+      let v = slider_from_fraction(pos.to_double(), min, max, step)
+      if origin.peek() is None && v != value() {
+        commit(v)
+      }
+    },
+    step,
+    max - min,
+    page_steps,
+  )
   self.driver.on_keys(node, () => {
     if enabled() {
       [
@@ -352,4 +365,40 @@ pub fn Ui::slider(
   })
   |> ignore
   node
+}
+
+///|
+fn Ui::bind_ax_slider(
+  self : Ui,
+  sc : @signal.Scope,
+  node : @signal.NodeHandle,
+  label : String,
+  position : () -> Float,
+  text : () -> String,
+  by : (Int32) -> Unit,
+  set : (Float) -> Unit,
+  step : Double,
+  span : Double,
+  pages : Int32,
+) -> Unit {
+  self.driver.set_ax_label(node, label) |> ignore
+  sc.effect(() => {
+    self.driver.set_ax_role(node, Some(Slider(position()))) |> ignore
+    self.driver.set_ax_value(node, text()) |> ignore
+  })
+  let small = if span <= 0.0 {
+    0.0
+  } else if step > 0.0 {
+    step / span
+  } else {
+    0.01
+  }
+  self.driver.on_ax_step(
+    node,
+    by,
+    small=Float::from_double(small),
+    large=Float::from_double(small * pages.to_double()),
+  )
+  |> ignore
+  self.driver.on_ax_set_range(node, set) |> ignore
 }

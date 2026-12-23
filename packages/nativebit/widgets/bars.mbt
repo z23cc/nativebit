@@ -166,7 +166,7 @@ pub fn Ui::status_bar(
     direction: Column,
     flex_shrink: 0.0,
   })
-  self.divider(sc, outer) |> ignore
+  self.hairline(sc, outer) |> ignore
   let bar = self.bar(
     sc,
     outer,
@@ -231,7 +231,7 @@ pub fn Ui::title_bar(
     title=true,
   )
   self.driver.window_drag_region(bar) |> ignore
-  self.divider(sc, outer) |> ignore
+  self.hairline(sc, outer) |> ignore
   self.driver.set_ax_role(bar, Some(Group)) |> ignore
   self.driver.set_ax_label(bar, label) |> ignore
   bar

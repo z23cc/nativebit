@@ -508,8 +508,14 @@ fn Ui::menu_row(
   sc.effect(() => {
     let it = item()
     let sep = it.kind is Separator
-    self.driver.set_ax_hidden(row, sep) |> ignore
-    self.driver.set_ax_role(row, if sep { None } else { Some(MenuItem) })
+    self.driver.set_ax_role(
+      row,
+      if sep {
+        Some(Separator)
+      } else {
+        Some(MenuItem)
+      },
+    )
     |> ignore
     self.driver.set_ax_label(
       row,

@@ -123,15 +123,18 @@ fn make_split(
 }
 
 ///|
-test "split divider is a focusable Group named with its size and resizes from the keyboard" {
+test "split divider is a focusable slider and resizes from the keyboard" {
   let f = fx()
   let size = f.scope.signal((100.0 : Float))
   let commits = Ref([])
   let pane = make_split(f, size, commits)
   f.frame()
   let rec = f.ax_of(pane.divider)
-  assert_eq(rec.role, 1U)
-  assert_eq(rec.label, "Resize sidebar, 100 pt")
+  assert_eq(rec.role, 28U)
+  assert_eq(
+    (rec.label, rec.value, rec.row_index),
+    ("Resize sidebar", "100 pt", 5000),
+  )
   assert_eq(f.press(@engine.vk_tab), L4)
   assert_true(f.is_focused(pane.divider))
   let cases : Array[(UInt32, Float)] = [
@@ -147,7 +150,7 @@ test "split divider is a focusable Group named with its size and resizes from th
     assert_eq(f.press(c.0), L3)
     assert_eq(size.get(), c.1)
   }
-  assert_eq(f.ax_of(pane.divider).label, "Resize sidebar, 160 pt")
+  assert_eq(f.ax_of(pane.divider).value, "160 pt")
   assert_eq(commits.val.length(), 7)
 }
 
@@ -209,8 +212,10 @@ test "a disabled split divider has no focus, keys or drag" {
   let pane = make_split(f, size, commits, enabled=() => false)
   f.frame()
   let rec = f.ax_of(pane.divider)
-  assert_eq(rec.role, 1U)
+  assert_eq(rec.role, 28U)
   assert_eq(rec.flags & ax_enabled, 0U)
+  assert_false(f.driver.push_ax_action_packed(6, rec.packed))
+  assert_false(f.driver.push_ax_action_packed(8, rec.packed, position=0.75))
   let r = f.scene().abs_rect(pane.divider.id()).unwrap()
   f.driver.push_pointer(r.x + 2.0, r.y + 2.0, Down)
   f.driver.push_pointer(r.x + 30.0, r.y + 2.0, Move)
@@ -218,4 +223,20 @@ test "a disabled split divider has no focus, keys or drag" {
   f.press(@engine.vk_right) |> ignore
   assert_eq(size.get(), 100.0)
   assert_eq(commits.val.length(), 0)
+}
+
+///|
+test "split_pane AX steps and sets commit controlled values" {
+  let f = fx()
+  let value = f.scope.signal((100.0 : Float))
+  let commits = Ref([])
+  let node = make_split(f, value, commits).divider
+  let id = f.ax_of(node).packed
+  assert_true(f.driver.push_ax_action_packed(6, id))
+  f.frame()
+  assert_true(f.driver.push_ax_action_packed(8, id, position=0.75))
+  let next = f.ax_of(node)
+  assert_eq((next.value, next.row_index), ("130 pt", 7500))
+  assert_eq(commits.val, [105.0, 130.0])
+  assert_eq(value.get(), commits.val[1])
 }

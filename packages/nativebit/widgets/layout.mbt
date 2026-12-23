@@ -51,6 +51,19 @@ pub fn Ui::divider(
   parent : @signal.NodeHandle,
   vertical~ : Bool = false,
 ) -> @signal.NodeHandle {
+  let node = self.hairline(sc, parent, vertical~)
+  self.driver.set_ax_role(node, Some(Separator)) |> ignore
+  node
+}
+
+///|
+/// A border within a control carries no independent semantics.
+fn Ui::hairline(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  vertical~ : Bool = false,
+) -> @signal.NodeHandle {
   let base = { ..@engine.LayoutStyle::default(), flex_shrink: 0.0, }
   let node = self.add_box(
     sc,

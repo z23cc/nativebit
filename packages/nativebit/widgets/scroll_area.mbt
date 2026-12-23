@@ -38,8 +38,7 @@ fn scroll_keys(
 ///|
 /// Append directly after the viewport in a gapless Column. Set reserve_height
 /// to put a horizontal bar below the viewport only while it overflows.
-/// NBAX v5 uses Group
-/// and a percentage value until ScrollBar is available.
+/// AX exposes the track as a slider with a percentage value.
 pub fn Ui::scrollbar(
   self : Ui,
   sc : @signal.Scope,
@@ -71,6 +70,8 @@ pub fn Ui::scrollbar(
   }
   sc.effect(() => {
     let (_, _, _, span, ratio) = geometry()
+    self.driver.set_ax_role(track, Some(Slider(Float::from_double(ratio))))
+    |> ignore
     self.driver.set_ax_value(track, (ratio * 100.0).to_int().to_string() + "%")
     |> ignore
     if auto_hide && span > 0.0 && enabled() {
@@ -150,7 +151,18 @@ pub fn Ui::scrollbar(
   })
   let live = () => enabled() && geometry().3 > 0.0
   track.bind_control_flags(() => control_flags(live(), 0U))
-  self.driver.set_ax_role(track, Some(Group)) |> ignore
+  let advance = (n : Double) => {
+    if horizontal {
+      s.scroll_by(n, 0.0)
+    } else {
+      s.scroll_by(0.0, n)
+    }
+  }
+  self.driver.on_ax_step(track, n => advance(n.to_double() * 36.0)) |> ignore
+  self.driver.on_ax_set_range(track, pos => {
+    advance(geometry().3 * pos.to_double() - axis(s.offset()))
+  })
+  |> ignore
   self.driver.set_ax_label(
     track,
     if horizontal {
@@ -173,13 +185,6 @@ pub fn Ui::scrollbar(
       (e.y - e.rect.y).to_double()
     }
     let (page, l, o, span, _) = geometry()
-    let advance = (n : Double) => {
-      if horizontal {
-        s.scroll_by(n, 0.0)
-      } else {
-        s.scroll_by(0.0, n)
-      }
-    }
     match e.phase {
       Down =>
         if live() {

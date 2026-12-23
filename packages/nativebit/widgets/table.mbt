@@ -66,7 +66,7 @@ pub fn Ui::table(
     align : @engine.JustifyContent,
   ) => {
     if row == count {
-      self.divider(sc, col) |> ignore
+      self.hairline(sc, col) |> ignore
     }
     let box = self.add_box(sc, col, 0UL)
     box.bind_layout(() => {
@@ -101,7 +101,7 @@ pub fn Ui::table(
       })
     })
     if row < 0 {
-      self.divider(sc, col) |> ignore
+      self.hairline(sc, col) |> ignore
     }
     box
   }

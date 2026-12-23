@@ -65,16 +65,21 @@ fn Ui::heading_block(
       flex_shrink: 0.0,
     })
     let line = (
+      heading : Bool,
       text : () -> String,
       size : (Metrics) -> Float,
       color : (Palette) -> @nb.Color,
     ) => {
       @signal.show_in(child, block, () => !text().is_empty(), s => {
-        self.new_text(s, 0UL, text, size~, color~, wrap=true)
+        let node = self.new_text(s, 0UL, text, size~, color~, wrap=true)
+        if heading {
+          self.driver.set_ax_role(node, Some(Heading(2))) |> ignore
+        }
+        node
       })
     }
-    line(title, m => m.font_size_pt, color)
-    line(body, m => m.label_size_pt, body_color)
+    line(true, title, m => m.font_size_pt, color)
+    line(false, body, m => m.label_size_pt, body_color)
     block
   })
 }

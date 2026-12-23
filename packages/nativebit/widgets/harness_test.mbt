@@ -115,7 +115,7 @@ fn ax_view(b : FixedArray[Byte]) -> Array[AxView] {
 /// The AX records of the last accepted frame.
 fn Fx::ax(self : Fx) -> Array[AxView] raise {
   self.frame()
-  ax_view(self.driver.encode_ax_packet_v5(1U).unwrap())
+  ax_view(self.driver.encode_ax_packet_v6(1U).unwrap())
 }
 
 ///|

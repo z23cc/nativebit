@@ -13,8 +13,13 @@ test "toggle exposes the full name and pressed state through AX" {
   )
   let off = f.ax_of(bold)
   assert_eq(off.label, "Bold")
-  assert_eq(off.role, 11U)
+  assert_eq(off.role, 26U)
   assert_false(has(off.flags, ax_checked))
+  assert_true(f.driver.push_ax_action_packed(1, off.packed))
+  assert_true(has(f.ax_of(bold).flags, ax_checked))
+  assert_true(f.driver.focus_id(bold.id()))
+  f.step_key(@engine.vk_space)
+  assert_false(pressed.get())
   f.click(bold)
   assert_true(has(f.ax_of(bold).flags, ax_checked))
   assert_true(f.driver.focus_id(bold.id()))
@@ -50,6 +55,8 @@ test "toggle group is one Tab stop and arrows skip disabled toggles without chan
     },
   )
   |> ignore
+  assert_eq(f.ax_by_key(12UL).role, 26U)
+  assert_false(f.driver.push_ax_action(1, 12UL))
   let after = f.ui.button(f.scope, f.root, 20UL, () => "Next", () => ())
   f.frame()
   f.step_key(@engine.vk_tab)

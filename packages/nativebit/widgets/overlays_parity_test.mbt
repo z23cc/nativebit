@@ -67,7 +67,7 @@ test "D1b3 5.1B4 dialog names the modal and hides duplicate title and background
   assert_false(nodes.any(n => n.packed == opener.packed))
   assert_false(f.driver.push_ax_action_packed(1, opener.packed))
   assert_eq(nodes.filter(n => n.label == "Discard changes?").map(n => n.role), [
-    23U,
+    23U, 34U,
   ])
   for label in ["Cancel", "Discard"] {
     let i = nodes.search_by(n => n.role == 2U && n.label == label).unwrap()

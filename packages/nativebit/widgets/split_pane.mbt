@@ -6,8 +6,7 @@
 ///   `[min_pt, max_pt]`; a release commits and a cancel (Esc, focus loss) reverts.
 /// - Keyboard on the focused divider: Left/Right step `step_pt`, PageDown/PageUp `page_pt`,
 ///   Home/End jump to the ends. Keys are ignored during a drag.
-/// - AX: no splitter role exists in NBAX v5, so the divider is a focusable `Group` named
-///   "Resize, 240 pt".
+/// - AX: the adjustable divider is a slider with a value in points.
 
 ///|
 #derive(Eq, Debug)
@@ -152,6 +151,10 @@ pub fn Ui::split_pane(
   handle_pt~ : Float = 6.0,
 ) -> SplitPane {
   let origin : @signal.Signal[Float?] = sc.signal(None)
+  let commit = (v : Float) => {
+    on_resize(v)
+    on_commit(v)
+  }
   let apply = (event : SplitPaneEvent) => {
     let model : SplitPaneModel = {
       size_pt: size(),
@@ -169,10 +172,7 @@ pub fn Ui::split_pane(
     match outcome {
       Idle => ()
       Changed(v) => on_resize(v)
-      Committed(v) => {
-        on_resize(v)
-        on_commit(v)
-      }
+      Committed(v) => commit(v)
     }
   }
   let dragging = () => origin.get() is Some(_) && enabled()
@@ -260,11 +260,29 @@ pub fn Ui::split_pane(
     flex_shrink: 1.0,
     overflow: Clip,
   })
-  self.driver.set_ax_role(divider, Some(Group)) |> ignore
-  self.bind_ax_label(sc, divider, () => {
+  let span = max_pt - min_pt
+  let fraction = (v : Float) => if span > 0.0 { v / span } else { 0.0 }
+  self.driver.set_ax_label(divider, label) |> ignore
+  sc.effect(() => {
     let v = split_clamp(size(), min_pt, max_pt)
-    "\{label}, \{(v + 0.5).to_int()} pt"
+    self.driver.set_ax_role(divider, Some(Slider(fraction(v - min_pt))))
+    |> ignore
+    self.driver.set_ax_value(divider, "\{(v + 0.5).to_int()} pt") |> ignore
   })
+  self.driver.on_ax_step(
+    divider,
+    n => apply(Step(n)),
+    small=fraction(step_pt),
+    large=fraction(page_pt),
+  )
+  |> ignore
+  self.driver.on_ax_set_range(divider, pos => {
+    let v = split_clamp(min_pt + pos * span, min_pt, max_pt)
+    if origin.peek() is None && v != size() {
+      commit(v)
+    }
+  })
+  |> ignore
   self.driver.on_keys(divider, () => {
     if enabled() {
       [

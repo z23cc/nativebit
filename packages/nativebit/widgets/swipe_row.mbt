@@ -483,6 +483,8 @@ fn Ui::swipe_panel(
         () => action.label,
         size=m => m.font_size_pt,
         color=_ => look(action).foreground,
+        // It is measured while the row is still shut and leaves it no room.
+        layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
       )
       self.driver.set_ax_hidden(face, true) |> ignore
     }

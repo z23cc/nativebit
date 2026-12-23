@@ -170,6 +170,35 @@ test "a swipe opens a side as wide as its actions and a small one goes back" {
 }
 
 ///|
+test "a long label has room, in a row that is mounted open too" {
+  for side in ([Leading, Trailing] : Array[@widgets.SwipeSide]) {
+    let f = layered_fx()
+    let actions = [@widgets.SwipeAction::new("Mark as unread again", _ => ())]
+    f.ui.swipe_row(
+      f.scope,
+      f.root,
+      600UL,
+      () => 1UL,
+      () => "Row",
+      f.scope.signal(Some((1UL, side))),
+      (sc, at) => swipe_text(f, sc, at, () => "Row"),
+      leading=actions,
+      trailing=actions,
+    )
+    |> ignore
+    f.settle_layout()
+    let button = f.key_rect(swipe_action(0, side, 0UL))
+    let text = f
+      .scene()
+      .children_ids(f.scene().find_unique_by_key(swipe_action(0, side, 0UL)))[0]
+    let text = f.scene().abs_rect(text).unwrap()
+    assert_true(text.w > 64.0)
+    assert_true(button.x + button.w >= text.x + text.w + 8.0)
+    assert_eq(f.key_rect(swipe_surface(0)).x.abs(), button.w)
+  }
+}
+
+///|
 test "a full swipe runs the outermost action once, for the record it began on" {
   let w = swipe_fx()
   w.swipe(1, -230.0)

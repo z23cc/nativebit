@@ -211,28 +211,62 @@ fn run_signal_snapshot(
     height_pt=Float::from_int(h),
   )
   defer sig.shutdown() |> ignore
-  let give_up_ns = host_now_ns() + snapshot_image_wait_ns
-  while true {
-    let mut accepted = false
-    for _i = 0; _i < snapshot_max_frames && !accepted; _i = _i + 1 {
-      accepted = sig.step(shaper) == 0
+  settle_snapshot(
+    step=() => {
+      let report = sig.step_report(shaper)
       sig.check_mount()
-    }
-    guard accepted else { raise NotAccepted(snapshot_max_frames) }
-    if !host.driver().pictures_pending() {
-      break
-    }
-    guard host_now_ns() < give_up_ns else { raise ImagesNotLoaded }
-    // The dispatch pump does not block without a window.
-    posix_usleep(2000U) |> ignore
-    ctx.ack_barrier(sig.process(ctx.poll_dispatch(wait_ms=0)))
-  }
+      report
+    },
+    pictures_pending=() => host.driver().pictures_pending(),
+    now_ns=host_now_ns,
+    pump=() => {
+      // The dispatch pump does not block without a window.
+      posix_usleep(2000U) |> ignore
+      ctx.ack_barrier(sig.process(ctx.poll_dispatch(wait_ms=0)))
+    },
+  )
   save_png_new(target, req.path)
   println("NATIVEBIT_SNAPSHOT_OK path=\{req.path} size=\{w}x\{h}")
 }
 
 ///|
-/// Maximum initial frames tried before the snapshot gives up.
+/// Steps until the last frame is accepted and no picture is loading.
+///
+/// `snapshot_max_frames` bounds the steps in a row that leave a frame missing: before the first
+/// accepted one, and after one that failed or was not accepted. Once a frame is accepted, a step
+/// that finds nothing to draw waits for the pictures, up to `snapshot_image_wait_ns`.
+fn settle_snapshot(
+  step~ : () -> @signal_host.StepReport raise,
+  pictures_pending~ : () -> Bool,
+  now_ns~ : () -> UInt64,
+  pump~ : () -> Unit raise,
+) -> Unit raise {
+  let give_up_ns = now_ns() + snapshot_image_wait_ns
+  let mut missing = true
+  let mut tries = 0
+  while true {
+    let report = step()
+    if report.code == 0 {
+      missing = false
+      tries = 0
+    } else if missing || report.submitted is Some(_) || report.error != 0 {
+      missing = true
+      tries = tries + 1
+      guard tries < snapshot_max_frames else {
+        raise NotAccepted(snapshot_max_frames)
+      }
+      continue
+    }
+    if !pictures_pending() {
+      break
+    }
+    guard now_ns() < give_up_ns else { raise ImagesNotLoaded }
+    pump()
+  }
+}
+
+///|
+/// Steps in a row without the frame they owe before the snapshot gives up.
 let snapshot_max_frames : Int32 = 16
 
 ///|

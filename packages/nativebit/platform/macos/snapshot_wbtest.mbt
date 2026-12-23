@@ -63,3 +63,123 @@ test "snapshot size accepts five ASCII digits per dimension" {
     assert_eq(parse_snapshot_size(size), None, msg="size=\{size}")
   }
 }
+
+///|
+let step_accepted : @signal_host.StepReport = {
+  code: 0,
+  submitted: Some(Accepted),
+  error: 0,
+}
+
+///|
+let step_unchanged : @signal_host.StepReport = {
+  code: -2,
+  submitted: None,
+  error: 0,
+}
+
+///|
+let step_retry : @signal_host.StepReport = {
+  code: 1,
+  submitted: Some(Retry),
+  error: 0,
+}
+
+///|
+let step_refused : @signal_host.StepReport = {
+  code: -7,
+  submitted: None,
+  error: -7,
+}
+
+///|
+/// Runs the snapshot loop on scripted steps, the last one repeating. Each pump takes 2 ms, and
+/// the pictures load after `loaded_after` pumps, never when it is `None`. Returns the steps run.
+fn settle_script(
+  steps : Array[@signal_host.StepReport],
+  loaded_after~ : Int32?,
+) -> (Result[Unit, Error], Int32) {
+  let mut ran = 0
+  let mut pumps = 0
+  let result : Result[Unit, Error] = Ok(
+    settle_snapshot(
+      step=() => {
+        let report = steps[if ran < steps.length() {
+            ran
+          } else {
+            steps.length() - 1
+          }]
+        ran = ran + 1
+        report
+      },
+      pictures_pending=() => {
+        loaded_after is None || (loaded_after is Some(n) && pumps < n)
+      },
+      now_ns=() => pumps.to_uint64() * 2_000_000UL,
+      pump=() => pumps = pumps + 1,
+    ),
+  ) catch {
+    err => Err(err)
+  }
+  (result, ran)
+}
+
+///|
+test "a snapshot waits through unchanged steps for its pictures" {
+  // Many more unchanged steps than the tries for a first frame, then the picture is drawn.
+  let steps = [step_accepted]
+  for _ in 0..<99 {
+    steps.push(step_unchanged)
+  }
+  steps.push(step_accepted)
+  let (result, ran) = settle_script(steps, loaded_after=Some(100))
+  assert_true(result is Ok(_))
+  assert_eq(ran, 101)
+  // A picture outside the frame changes nothing when it loads.
+  let (result, _) = settle_script(
+    [step_accepted, step_unchanged],
+    loaded_after=Some(3),
+  )
+  assert_true(result is Ok(_))
+}
+
+///|
+test "a snapshot whose picture never answers ends in ImagesNotLoaded" {
+  let (result, _) = settle_script(
+    [step_accepted, step_unchanged],
+    loaded_after=None,
+  )
+  assert_true(result is Err(ImagesNotLoaded))
+}
+
+///|
+test "a snapshot without a first frame gives up after 16 tries" {
+  for report in [step_unchanged, step_retry, step_refused] {
+    let (result, ran) = settle_script([report], loaded_after=Some(0))
+    assert_true(result is Err(NotAccepted(16)))
+    assert_eq(ran, 16)
+  }
+  let (result, _) = settle_script(
+    [step_retry, step_accepted],
+    loaded_after=Some(0),
+  )
+  assert_true(result is Ok(_))
+}
+
+///|
+test "a snapshot frame that fails after the first one is an error" {
+  for report in [step_retry, step_refused] {
+    let (result, ran) = settle_script(
+      [step_accepted, step_unchanged, report],
+      loaded_after=None,
+    )
+    assert_true(result is Err(NotAccepted(16)))
+    assert_eq(ran, 18)
+    // The failed frame is still missing when later steps find nothing to do.
+    let (result, _) = settle_script(
+      [step_accepted, report, step_unchanged],
+      loaded_after=Some(1),
+    )
+    assert_true(result is Err(NotAccepted(16)))
+  }
+}

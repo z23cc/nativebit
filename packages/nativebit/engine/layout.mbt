@@ -1095,7 +1095,8 @@ fn[T : TextLayoutPort] Scene::resolve_row_line(
         (if end > start { gap } else { 0.0 }) +
         base_w[end] +
         m_h[end]
-      if end > start && next > inner_avail_w {
+      // A width measured from these children comes back through the padding with float error.
+      if end > start && next > inner_avail_w + (1.0 : Float) / (64.0 : Float) {
         break
       }
       let cst = self.layouts[children[end]]

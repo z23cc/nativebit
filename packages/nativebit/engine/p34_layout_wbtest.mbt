@@ -224,3 +224,39 @@ test "changing only flex_wrap reflows a fixed boundary and only align_self repos
   assert_eq(scene.layout_work(), before)
   assert_eq(scene.measure_cache_stats(), (0, 0))
 }
+
+///|
+test "a wrapping row sized to its content keeps it on one line at fractional sizes" {
+  let mut bad = 0
+  let shaper = DeterministicMetricsShaper::new()
+  for a = 0; a < 40; a = a + 1 {
+    for p = 0; p < 40; p = p + 1 {
+      let scene = Scene::new()
+      let wa : Float = (10.1 : Float) + Float::from_int(a) * 0.37
+      let wb : Float = (23.3 : Float) + Float::from_int(a) * 0.73
+      let pad : Float = (3.1 : Float) + Float::from_int(p) * 0.31
+      let gap : Float = (1.7 : Float) + Float::from_int(p) * 0.13
+      let root = scene.create_box(1UL, {
+        ..LayoutStyle::default().with_w(Pct(100.0)),
+        align_items: Start,
+      })
+      assert_true(scene.set_root_node(root))
+      let row = wrap_box(scene, root, 2UL, {
+        ..LayoutStyle::default(),
+        direction: Row,
+        flex_wrap: true,
+        gap,
+        pad_l: pad,
+        pad_r: pad,
+      })
+      let k0 = wrap_box(scene, row, 4UL, cull_fixed(wa, 10.0))
+      ignore(wrap_box(scene, row, 5UL, cull_fixed(wb, 10.0)))
+      let k2 = wrap_box(scene, row, 6UL, cull_fixed(wa, 10.0))
+      scene.layout(900.0, 400.0, shaper)
+      if scene.abs_rect(k0).unwrap().y != scene.abs_rect(k2).unwrap().y {
+        bad += 1
+      }
+    }
+  }
+  assert_eq(bad, 0)
+}

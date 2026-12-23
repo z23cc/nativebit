@@ -573,6 +573,7 @@ fn SceneDriver::ax_records(
   }
   // 4. Export semantic nodes in DFS order; plain layout boxes are flattened.
   let export_of = FixedArray::make(m, -1)
+  let in_list_box = FixedArray::make(m, false)
   let exported : Map[UInt64, Int32] = Map([])
   let out : Array[AxRec] = []
   let mut focused_idx = -1
@@ -597,11 +598,18 @@ fn SceneDriver::ax_records(
       Some(n) => n.label
       None => ""
     }
+    // A list that only scrolls the options of the list box around it is nothing of its own.
+    let in_box = parent_export >= 0 && out[parent_export].role is ListBox
     let role : AxRole? = match declared {
       Some(r) => Some(r)
       None =>
         if field is Some(_) {
           Some(TextField)
+        } else if is_vl && in_box {
+          in_list_box[i] = true
+          None
+        } else if is_row && in_list_box[p] {
+          None
         } else if is_vl {
           Some(List)
         } else if is_row {

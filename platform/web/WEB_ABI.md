@@ -181,10 +181,11 @@ Each mirror assigns a unique DOM `id` to each node. The following attributes lin
 
 - A Tab uses `aria-controls` for its TabPanel. The panel uses `aria-labelledby` for the selected Tab.
 - A ComboBox uses `aria-controls` for its ListBox and `aria-activedescendant` for the active option. The ListBox uses `aria-labelledby` for its ComboBox. The ComboBox label provides its accessible name and its text content holds the committed value.
+- A ListBox without a ComboBox holds the focus itself, so `aria-activedescendant` goes on the ListBox.
 
-The mirror removes obsolete attributes when a node changes role, state or relations. The bridge compares accepted focusable IDs as well as snapshot nodes because `FOCUSABLE` comes from the runtime bindings. For roles 15–20, `focusin` sends `SetFocus` only when the node can receive focus. Disabled nodes send no actions.
+The mirror removes obsolete attributes when a node changes role, state or relations. The bridge compares accepted focusable IDs as well as snapshot nodes because `FOCUSABLE` comes from the runtime bindings. For roles 15–20, `focusin` sends `SetFocus` only when the node can receive focus. The packet has no `FOCUSABLE` for a ListBox, so one without a ComboBox always asks and the runtime refuses what cannot hold the focus. Disabled nodes send no actions.
 
-Clicking an enabled node with `PRESS` sends `Press`. A ComboBox instead requests the explicit target state through `Expand` or `Collapse`. Repeated clicks against one snapshot request the same state. With DOM focus on the ComboBox, ArrowDown opens the popup. Escape and Alt+ArrowUp close it. Tab closes the popup and leaves browser focus traversal intact. Composition events do not operate the popup.
+Clicking an enabled node with `PRESS` sends `Press`. A ComboBox instead requests the explicit target state through `Expand` or `Collapse`. Repeated clicks against one snapshot request the same state. With DOM focus on the ComboBox, ArrowDown opens the popup. Escape and Alt+ArrowUp close it. Tab closes the popup and leaves browser focus traversal intact. Composition events do not operate the popup. In a text field they are held back: the mirror sends one `SetValue` when the composition ends, and no snapshot touches the text before that.
 
 An assistive technology puts DOM focus on a mirror element instead of the canvas. A key pressed
 there goes through the canvas's own keydown handler, so it reaches the same runtime bindings with

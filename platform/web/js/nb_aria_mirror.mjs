@@ -102,8 +102,8 @@ function linkRelations(list) {
     }
     const popup = list[record.parent];
     if (record.role === 20 && (record.flags & 0x400) && popup?.role === 19) {
-      const combo = list[popup.relation];
-      if (combo) combo.aria["aria-activedescendant"] = record.el.id;
+      // A ComboBox keeps the focus for its popup. A ListBox of its own holds it itself.
+      (list[popup.relation] ?? popup).aria["aria-activedescendant"] = record.el.id;
     }
     if (record.role === 36 && (record.flags & 0x400)) {
       let tree = popup;
@@ -132,17 +132,21 @@ export function createMirror(container, push, keyDown) {
     if (!record || !(record.flags & 1)) return false;
     // A ComboBox click names the target state, so clicks against one snapshot all agree.
     if (kind === 1 && record.role === 18) kind = record.flags & 0x100 ? 5 : 4;
-    if (kind === 2 && record.role >= 15 && !(record.flags & 0x200)) return false;
+    // A ListBox has no FOCUSABLE bit. One without a ComboBox may hold the focus, and the runtime
+    // refuses it for one that may not.
+    const ownList = record.role === 19 && !(record.relation >= 0);
+    if (kind === 2 && record.role >= 15 && !ownList && !(record.flags & 0x200)) return false;
     if (kind === 3 ? !(record.flags & 8) || record.role === 28 : kind !== 2 && !(record.flags & 4)) return false;
     const value = kind === 3 ? el.textContent : "";
     // The browser owns the search caret. Restoring the previous frame's text
     // here would erase characters typed between two accepted snapshots.
+    // The IME composes in this text; it is one edit once it has ended.
+    if (kind === 3 && event.isComposing) {
+      composing.add(el);
+      return false;
+    }
+    composing.delete(el);
     if (kind === 3 && record.dialog?.picker && record.role === 3) {
-      if (event.isComposing) {
-        composing.add(el);
-        return false;
-      }
-      composing.delete(el);
       if (record.sent === value) return false;
       record.sent = value;
     } else if (kind === 3) {
@@ -289,7 +293,7 @@ export function createMirror(container, push, keyDown) {
           el.replaceChildren(text);
           text.data = content;
         }
-      } else if (text.data !== content) text.data = content;
+      } else if (!composing.has(el) && text.data !== content) text.data = content;
       const dialog = n.role === 10 || n.role === 23 ? { picker: false } : parent?.dialog;
       const record = { ...n, el, text, value, left, top, listed, dialog, aria: stateAttributes(n, value), old };
       next.set(key, record);

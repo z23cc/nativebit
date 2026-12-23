@@ -1222,6 +1222,7 @@ class AxTarget extends HostTarget {
   }
 
   appendChild(child) { this.textNode = child; return child; }
+  replaceChildren(text) { this.textNode = text; }
   closest(selector) {
     assert.equal(selector, "[data-nb-id]");
     return this.dataset.nbId ? this : null;
@@ -1913,6 +1914,8 @@ async function testWebHostTabAndComboActions() {
     assert.deepEqual(calls.splice(0), [expand, expand]);
     for (const target of mirror.children.slice(6)) clickAx(mirror, target);
     for (const target of mirror.children.slice(0, 6)) dispatchAx(mirror, target, "focusin");
+    // The wire has no FOCUSABLE for a ListBox, so the runtime decides.
+    assert.deepEqual(calls.splice(0), [action(2, 1, 5)]);
     assert.equal(key(disabledCombo, "ArrowDown"), false);
     assert.equal(key(readOnlyCombo, "ArrowDown"), false);
     assert.equal(key(combo, "Escape"), false);
@@ -1956,7 +1959,7 @@ async function testWebHostTabAndComboActions() {
     assert.deepEqual(calls.splice(0), [collapse, collapse]);
 
     assert.equal(mirror.listenerCount("keydown"), 1);
-    assert.equal(handle.axActionCount, 11);
+    assert.equal(handle.axActionCount, 12);
     handle.dispose();
     assertMirrorDisposed(mirror);
     assert.equal(key(combo, "Escape"), false);
@@ -2096,6 +2099,58 @@ async function testSearchableComboFocusAndKeys() {
     publishAx(host, axSnapshot({ revision: 3, nodes: [trigger] }));
     assert.equal(document.activeElement, opener);
   }, { initialAx: axSnapshot({ nodes: [trigger] }) });
+}
+
+async function testStandaloneListBox() {
+  const nodes = active => [
+    { role: 19, flags: 0x003, label: "Hour" },
+    { role: 20, flags: active === 1 ? 0x485 : 0x005, parent: 0, label: "1" },
+    { role: 20, flags: active === 2 ? 0x485 : 0x005, parent: 0, label: "2" },
+    { role: 18, flags: 0x305, label: "Fruit" },
+    { role: 19, flags: 1, rowIndex: 3 },
+    { role: 20, flags: 0x485, parent: 4, label: "Lime" },
+  ];
+  await withWebHostFixture(async ({ start, sessions, mirror }) => {
+    await start();
+    const [{ host, calls }] = sessions;
+    const [wheel, combo, popup] = mirror.children;
+    const active = element => element.getAttribute("aria-activedescendant");
+    assert.equal(active(wheel), wheel.children[0].id);
+    assert.equal(active(combo), popup.children[0].id);
+    assert.equal(active(popup), null);
+    dispatchAx(mirror, wheel, "focusin");
+    dispatchAx(mirror, popup, "focusin");
+    assert.deepEqual(calls, [["ax_action", 2, 1, 1, 0, ""]]);
+    publishAx(host, axSnapshot({ revision: 2, nodes: nodes(2) }));
+    assert.equal(active(wheel), wheel.children[1].id);
+    publishAx(host, axSnapshot({ revision: 3, nodes: nodes(0) }));
+    assert.equal(active(wheel), null);
+  }, { initialAx: axSnapshot({ nodes: nodes(1) }) });
+}
+
+async function testCompositionInAMirroredField() {
+  const field = value => [{ role: 3, flags: value ? 27 : 11, label: "Search", value }];
+  await withWebHostFixture(async ({ start, sessions, mirror }) => {
+    await start();
+    const [{ host, calls }] = sessions;
+    const el = mirror.firstElementChild;
+    for (const [revision, text] of [[2, "n"], [3, "ni"]]) {
+      el.textNode.data = text;
+      dispatchAx(mirror, el, "input", { isComposing: true });
+      // A frame in the middle of it leaves the text of the IME alone.
+      publishAx(host, axSnapshot({ revision, nodes: field("") }));
+      assert.equal(el.textContent, text);
+    }
+    assert.deepEqual(calls, []);
+    el.textNode.data = "你";
+    dispatchAx(mirror, el, "compositionend", {});
+    assert.deepEqual(calls.splice(0), [["ax_action", 3, 3, 1, 0, "你"]]);
+    publishAx(host, axSnapshot({ revision: 4, nodes: field("你") }));
+    assert.equal(el.textContent, "你");
+    // Frames own the text again.
+    publishAx(host, axSnapshot({ revision: 5, nodes: field("好") }));
+    assert.equal(el.textContent, "好");
+  }, { initialAx: axSnapshot({ nodes: field("") }) });
 }
 
 async function testPopoverEscapeFromOpener() {
@@ -2678,6 +2733,8 @@ await testWebHostTabAndComboRelations();
 await testWebHostTabAndComboActions();
 await testWebHostV6Roles();
 await testSearchableComboFocusAndKeys();
+await testStandaloneListBox();
+await testCompositionInAMirroredField();
 await testPopoverEscapeFromOpener();
 await testWebHostTooltipsAndDialogs();
 await testWebHostFocusMovedInsideWasm();

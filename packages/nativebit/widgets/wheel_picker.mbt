@@ -464,7 +464,13 @@ fn Ui::wheel_row(
     if !blank {
       self.driver.set_ax_role(
         row,
-        Some(ListOption(value() == index() && in_middle(), in_middle())),
+        // A wheel that goes round shows a short list more than once.
+        Some(
+          ListOption(
+            value() == index() && (in_middle() || !column.wrap),
+            in_middle(),
+          ),
+        ),
       )
       |> ignore
       self.driver.set_ax_label(row, text()) |> ignore

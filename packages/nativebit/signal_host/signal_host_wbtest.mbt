@@ -1186,8 +1186,13 @@ test "SignalHost routes AX actions by packed id and records the quit request" {
   mac.step(shaper) |> ignore
   let d = last_ax(win)
   assert_true(ax_node_by(d, n => n.inline_value == "Renamed") >= 0)
-  // A stale generation names no node.
-  mac.process(ax_batch([AxAction(1U, Press(save + (1UL << 32)), rev=d.rev)]))
+  // A stale generation names no node, and a revision the window never took offers nothing.
+  mac.process(
+    ax_batch([
+      AxAction(1U, Press(save + (1UL << 32)), rev=d.rev),
+      AxAction(1U, Press(save), rev=d.rev + 1U),
+    ]),
+  )
   |> ignore
   mac.step(shaper) |> ignore
   assert_eq(bundle.dispatched, ["save"])

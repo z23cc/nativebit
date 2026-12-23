@@ -618,6 +618,7 @@ pub fn Scene::set_layout(
     old.margin_r == layout.margin_r &&
     old.margin_t == layout.margin_t &&
     old.margin_b == layout.margin_b &&
+    old.align_self == layout.align_self &&
     old.flex_grow == layout.flex_grow &&
     old.flex_shrink == layout.flex_shrink
   if was_boundary && outer_same && self.is_relayout_boundary(slot) {

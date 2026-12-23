@@ -349,6 +349,40 @@ fn Scene::encode_text_line_numbers(
 }
 
 ///|
+/// The glyph anchor snaps independently of the box. Preserve the final
+/// pixel row only for fitting text, before intersecting the parent clip.
+fn Scene::clip_bottom(
+  self : Scene,
+  slot : Int32,
+  y : Double,
+  bottom : Double,
+  bw : Double,
+  sy : Double,
+  ty : Double,
+  scale : Double,
+  edge : Int64,
+) -> Int64 {
+  guard self.kinds[slot] is Text && self.shaped[slot] is Some(sp) else {
+    return edge
+  }
+  let st = self.layouts[slot]
+  let top = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() + bw
+  let origin = ty + sy * (y + top)
+  let height = sp.height_pt.to_double()
+  guard height > 0.0 && height <= bottom - origin + 0.015625 else {
+    return edge
+  }
+  let (_, scroll) = self.effective_scroll(slot)
+  let anchor = snap_edge_px_i64_d(ty + sy * (y + top - scroll), scale)
+  let needed = anchor + (height * scale).ceil().to_int64()
+  if needed > edge {
+    needed
+  } else {
+    edge
+  }
+}
+
+///|
 fn Scene::encode_node(
   self : Scene,
   slot : Int32,
@@ -496,7 +530,16 @@ fn Scene::encode_node(
     let raw_cx0 = snap_edge_px_i64_d(abs_x + bw_d, scale_d)
     let raw_cy0 = snap_edge_px_i64_d(abs_y + bw_d, scale_d)
     let raw_cx1 = snap_edge_px_i64_d(abs_x + w_d - bw_d, scale_d)
-    let raw_cy1 = snap_edge_px_i64_d(abs_y + h_d - bw_d, scale_d)
+    let raw_cy1 = self.clip_bottom(
+      slot,
+      abs_y,
+      abs_y + h_d - bw_d,
+      bw_d,
+      1.0,
+      0.0,
+      scale_d,
+      snap_edge_px_i64_d(abs_y + h_d - bw_d, scale_d),
+    )
     child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
     if child_clip.is_empty() {
       enc.pop_clip()

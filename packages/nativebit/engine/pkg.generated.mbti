@@ -496,6 +496,15 @@ pub(all) enum AlignItems {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum AlignSelf {
+  Auto
+  Start
+  Center
+  End
+  Stretch
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct AnchorSpec {
   anchor_key : UInt64
   placement : Placement
@@ -879,7 +888,9 @@ pub(all) struct LayoutStyle {
   margin_b : Float
   margin_l : Float
   direction : FlexDirection
+  flex_wrap : Bool
   align_items : AlignItems
+  align_self : AlignSelf
   justify_content : JustifyContent
   overflow : Overflow
 }

@@ -459,7 +459,16 @@ fn Scene::encode_node_ext(
       let raw_cx0 = ix.floor().to_int64()
       let raw_cy0 = iy.floor().to_int64()
       let raw_cx1 = (ix + iw).ceil().to_int64()
-      let raw_cy1 = (iy + ih).ceil().to_int64()
+      let raw_cy1 = self.clip_bottom(
+        slot,
+        abs_y,
+        (iy + ih) / scale_d,
+        bw_d,
+        m.sy,
+        m.ty,
+        scale_d,
+        (iy + ih).ceil().to_int64(),
+      )
       child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
       if child_clip.is_empty() {
         ext.candidate_rclip_child_scissor[pk] = @nb.Rect::zero()
@@ -534,7 +543,16 @@ fn Scene::encode_node_ext(
       let raw_cx0 = snap_edge_px_i64_d(icx_pt, scale_d)
       let raw_cy0 = snap_edge_px_i64_d(icy_pt, scale_d)
       let raw_cx1 = snap_edge_px_i64_d(icx_pt + icw_pt, scale_d)
-      let raw_cy1 = snap_edge_px_i64_d(icy_pt + ich_pt, scale_d)
+      let raw_cy1 = self.clip_bottom(
+        slot,
+        abs_y,
+        icy_pt + ich_pt,
+        bw_d,
+        m.sy,
+        m.ty,
+        scale_d,
+        snap_edge_px_i64_d(icy_pt + ich_pt, scale_d),
+      )
       child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
       if child_clip.is_empty() {
         enc.pop_clip()

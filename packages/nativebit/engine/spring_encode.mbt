@@ -264,7 +264,16 @@ fn Scene::encode_node_presented(
     let raw_cx0 = snap_edge_px_i64_d(icx_pt, scale_d)
     let raw_cy0 = snap_edge_px_i64_d(icy_pt, scale_d)
     let raw_cx1 = snap_edge_px_i64_d(icx_pt + icw_pt, scale_d)
-    let raw_cy1 = snap_edge_px_i64_d(icy_pt + ich_pt, scale_d)
+    let raw_cy1 = self.clip_bottom(
+      slot,
+      abs_y,
+      icy_pt + ich_pt,
+      bw_d,
+      m.sy,
+      m.ty,
+      scale_d,
+      snap_edge_px_i64_d(icy_pt + ich_pt, scale_d),
+    )
     child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
     if child_clip.is_empty() {
       enc.pop_clip()

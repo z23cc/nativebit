@@ -44,6 +44,16 @@ pub(all) enum AlignItems {
 
 ///|
 #derive(Eq, Debug)
+pub(all) enum AlignSelf {
+  Auto
+  Start
+  Center
+  End
+  Stretch
+}
+
+///|
+#derive(Eq, Debug)
 pub(all) enum JustifyContent {
   Start
   Center
@@ -117,7 +127,10 @@ pub(all) struct LayoutStyle {
   margin_b : Float
   margin_l : Float
   direction : FlexDirection
+  /// Wrap children onto successive lines in Row. Ignored in Column.
+  flex_wrap : Bool
   align_items : AlignItems
+  align_self : AlignSelf
   justify_content : JustifyContent
   overflow : Overflow
 }
@@ -145,7 +158,9 @@ pub fn LayoutStyle::default() -> LayoutStyle {
     margin_b: 0.0,
     margin_l: 0.0,
     direction: Column,
+    flex_wrap: false,
     align_items: Stretch,
+    align_self: Auto,
     justify_content: Start,
     overflow: Visible,
   }

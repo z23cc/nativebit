@@ -382,15 +382,20 @@ fn is_navigation_selector(sel : UInt32) -> Bool {
 }
 
 ///|
-/// Selectors a text field owns. Tab, backtab and Escape are deliberately not
-/// here: they belong to traversal and dismissal.
-fn is_field_selector(sel : UInt32, multiline : Bool) -> Bool {
-  is_navigation_selector(sel) ||
+fn is_delete_selector(sel : UInt32) -> Bool {
   sel == @engine.sel_delete_backward ||
   sel == @engine.sel_delete_forward ||
   sel == @engine.sel_delete_word_backward ||
   sel == @engine.sel_delete_word_forward ||
-  sel == @engine.sel_delete_to_beginning_of_line ||
+  sel == @engine.sel_delete_to_beginning_of_line
+}
+
+///|
+/// Selectors a text field owns. Tab, backtab and Escape are deliberately not
+/// here: they belong to traversal and dismissal.
+fn is_field_selector(sel : UInt32, multiline : Bool) -> Bool {
+  is_navigation_selector(sel) ||
+  is_delete_selector(sel) ||
   (multiline && sel == @engine.sel_insert_newline)
 }
 
@@ -413,6 +418,7 @@ struct TextBuffer {
   mut rejected : Int32
   mut discard_requests : Int32
   mut commits : Int32
+  mut replaced : (Int32, Int32)?
 }
 
 ///|
@@ -432,6 +438,7 @@ pub fn TextBuffer::new(
     rejected: 0,
     discard_requests: 0,
     commits: 0,
+    replaced: None,
   }
 }
 
@@ -447,6 +454,7 @@ fn TextBuffer::install(self : TextBuffer, next : @engine.TextEditState) -> Bool 
     self.dirty = true
   }
   self.state = next
+  self.replaced = None
   self.version.set_if_changed(self.version.peek() + 1) |> ignore
   true
 }
@@ -508,7 +516,10 @@ fn TextBuffer::edit(
     return false
   }
   let base = @engine.TextEditState::new(text=plan.text)
-  self.install(
+  // The range is in the shown text. A composition has already taken the place of the committed text
+  // it began over, so what it ends with replaces that.
+  let replaced = if st.has_marked() { self.replaced } else { Some((s, e)) }
+  let changed = self.install(
     if mark {
       base.apply_set_marked_text(
         plan.at,
@@ -523,6 +534,8 @@ fn TextBuffer::edit(
       base.apply_insert_text(plan.at, 0, plan.kept, multiline=self.multiline)
     },
   )
+  self.replaced = replaced
+  changed
 }
 
 ///|
@@ -668,6 +681,14 @@ pub fn TextBuffer::commits(self : TextBuffer) -> Int32 {
 }
 
 ///|
+/// The `(start, end)` the last insertion took the place of, in the committed text before it: the
+/// selection for typing and pasting, the one it began over for a composition, and everything when
+/// assistive technology set the value. `None` when the last change was something else.
+pub fn TextBuffer::replaced(self : TextBuffer) -> (Int32, Int32)? {
+  self.replaced
+}
+
+///|
 pub fn TextBuffer::filter(self : TextBuffer) -> InputFilterSpec {
   self.filter
 }
@@ -711,7 +732,9 @@ fn TextBuffer::replace_from_input(self : TextBuffer, text : String) -> Bool {
   if kept.is_empty() && !text.is_empty() {
     return false
   }
+  let all = (0, utf16_len(self.text()))
   self.set_text(kept, dirty=true) |> ignore
+  self.replaced = Some(all)
   true
 }
 
@@ -887,29 +910,53 @@ struct SecretBuffer {
   mut chars : Array[Char]
   mut caret : Int32
   filter : InputFilterSpec
+  end_only : Bool
   version : Signal[Int32]
   mut dirty : Bool
   mut rejected : Int32
+  mut replaced : (Int32, Int32)?
 }
 
 ///|
+/// With `end_only` the caret stays behind the last character: keys that move it do nothing.
 pub fn SecretBuffer::new(
   scope : Scope,
   filter~ : InputFilterSpec = InputFilterSpec::default(),
+  end_only~ : Bool = false,
 ) -> SecretBuffer {
   {
     chars: [],
     caret: 0,
     filter,
+    end_only,
     version: scope.signal(0),
     dirty: false,
     rejected: 0,
+    replaced: None,
   }
+}
+
+///|
+/// The `(start, end)`, in characters, the last insertion took the place of in the value before it:
+/// the caret, or everything when assistive technology set the value. `None` when the last change
+/// was something else.
+pub fn SecretBuffer::replaced(self : SecretBuffer) -> (Int32, Int32)? {
+  self.replaced
+}
+
+///|
+/// An accessibility SetValue: the whole value in one call.
+fn SecretBuffer::replace_from_input(self : SecretBuffer, text : String) -> Unit {
+  let all = (0, self.chars.length())
+  self.clear()
+  self.insert_text(text) |> ignore
+  self.replaced = Some(all)
 }
 
 ///|
 fn SecretBuffer::bump(self : SecretBuffer) -> Unit {
   self.dirty = true
+  self.replaced = None
   self.version.set_if_changed(self.version.peek() + 1) |> ignore
 }
 
@@ -980,11 +1027,13 @@ pub fn SecretBuffer::insert_text(self : SecretBuffer, text : String) -> Bool {
   if kept.is_empty() {
     return false
   }
+  let at = self.caret
   for ch in kept {
     self.chars.insert(self.caret, ch)
     self.caret = self.caret + 1
   }
   self.bump()
+  self.replaced = Some((at, at))
   true
 }
 
@@ -1023,6 +1072,8 @@ pub fn SecretBuffer::apply_selector(self : SecretBuffer, sel : UInt32) -> Bool {
       }
       self.bump()
     }
+    true
+  } else if self.end_only && is_navigation_selector(sel) {
     true
   } else if sel == @engine.sel_move_left {
     if self.caret > 0 {

@@ -58,6 +58,9 @@ priv struct NativeHook {
   resolve_keys : (UInt32, Bool) -> (@engine.StableId, Bool, () -> Bool)?
   /// The same for the focused node's own keys only.
   keys_focused : (KeyInput) -> Bool
+  capturing : Map[UInt64, Bound[() -> Bool]]
+  /// Gives `ev` to the focused node alone while that captures keys; `false` when it does not.
+  capture : (KeyInput) -> Bool
 }
 
 ///|
@@ -283,7 +286,32 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
       None => false
     }
   }
+  let capturing : Map[UInt64, Bound[() -> Bool]] = Map([])
+  let capture = (ev : KeyInput) => {
+    guard !capturing.is_empty() else { return false }
+    let focus = self.input_focus()
+    let leaves = (
+        ev.key_code == @engine.vk_tab &&
+        (ev.mods & @engine.mod_shift.lnot()) == 0U
+      ) ||
+      ev.selector == @engine.sel_insert_tab ||
+      ev.selector == @engine.sel_insert_backtab ||
+      (ev.key_code == @engine.vk_escape && ev.mods == 0U)
+    guard !leaves &&
+      focus.is_present() &&
+      capturing.get(pack_id(focus)) is Some(b) &&
+      self.native_available(focus, b.scope) &&
+      self.graph.untrack(b.run) else {
+      return false
+    }
+    if !keys_focused(ev) {
+      self.log.record(L3)
+    }
+    true
+  }
   {
+    capturing,
+    capture,
     click,
     keys,
     row,
@@ -360,6 +388,24 @@ pub fn SceneDriver::on_keys(
   let scope = node.scope()
   h.keys[k] = { scope, keys, repeat, }
   scope.on_cleanup(() => h.keys.remove(k))
+  true
+}
+
+///|
+/// While `node` has focus and `active()` holds, every key goes to the node's own bindings
+/// (`on_keys`, `on_action`) or nowhere: no other binding, native or host, hears it, whether or not
+/// the node has one for it. Tab, Shift+Tab and a plain Escape keep their usual way, and a chord that
+/// cancels the layer around the node still reaches it first.
+pub fn SceneDriver::capture_keys(
+  self : SceneDriver,
+  node : NodeHandle,
+  active : () -> Bool,
+) -> Bool {
+  guard self.claim_for_native(node) else { return false }
+  let h = self.native_hook()
+  let k = pack_id(node.id())
+  h.capturing[k] = { scope: node.scope(), run: active, }
+  node.scope().on_cleanup(() => h.capturing.remove(k))
   true
 }
 

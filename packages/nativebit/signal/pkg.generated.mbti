@@ -304,6 +304,7 @@ pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool
 pub fn SceneDriver::cancel_pointer_capture(Self) -> Bool
+pub fn SceneDriver::capture_keys(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::close_window(Self, UInt64) -> Bool
 pub fn SceneDriver::committed_source(Self, TextBuffer) -> String
 pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
@@ -459,8 +460,9 @@ pub fn SecretBuffer::insert_text(Self, String) -> Bool
 pub fn SecretBuffer::is_dirty(Self) -> Bool
 pub fn SecretBuffer::mark_clean(Self) -> Unit
 pub fn SecretBuffer::masked_display(Self) -> String
-pub fn SecretBuffer::new(Scope, filter? : InputFilterSpec) -> Self
+pub fn SecretBuffer::new(Scope, filter? : InputFilterSpec, end_only? : Bool) -> Self
 pub fn SecretBuffer::rejected(Self) -> Int32
+pub fn SecretBuffer::replaced(Self) -> (Int32, Int32)?
 pub fn SecretBuffer::utf16_len(Self) -> Int32
 pub fn[T] SecretBuffer::with_plaintext(Self, (String) -> T) -> T
 
@@ -504,6 +506,7 @@ pub fn TextBuffer::mark_clean(Self) -> Unit
 pub fn TextBuffer::marked(Self) -> String
 pub fn TextBuffer::new(Scope, initial? : String, filter? : InputFilterSpec, multiline? : Bool) -> Self
 pub fn TextBuffer::rejected(Self) -> Int32
+pub fn TextBuffer::replaced(Self) -> (Int32, Int32)?
 pub fn TextBuffer::select_all(Self) -> Bool
 pub fn TextBuffer::selected_text(Self) -> String
 pub fn TextBuffer::selection(Self) -> (Int32, Int32)

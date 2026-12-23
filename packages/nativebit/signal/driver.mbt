@@ -214,6 +214,9 @@ struct SceneDriver {
   /// Timers and the hover, focus and layout readers (`watch.mbt`).
   mut watch : &WatchHooks?
   mut watch_ctl : WatchCtl?
+  /// Where the pointer was last, `None` once it left. Kept without `watch` too, for a hover reader
+  /// that comes later.
+  mut pointer_at : (Float, Float)?
 }
 
 ///|
@@ -313,6 +316,7 @@ pub fn SceneDriver::new(
     trace: None,
     watch: None,
     watch_ctl: None,
+    pointer_at: None,
   }
 }
 

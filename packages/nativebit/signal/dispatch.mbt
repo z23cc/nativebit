@@ -823,8 +823,9 @@ fn SceneDriver::apply_pointer(
   if self.trace is Some(t) {
     (t.pointer)(phase, button, x, y)
   }
+  self.pointer_at = if phase is Cancel { None } else { Some((x, y)) }
   if self.watch is Some(w) {
-    w.pointer(x, y, phase)
+    w.pointer()
   }
   if phase is Down {
     self.presses = self.presses + 1U
@@ -1174,6 +1175,9 @@ fn SceneDriver::apply_key_inner(
       return L0
     }
   }
+  if self.native is Some(h) && (h.capture)(ev) {
+    return L3
+  }
   // L1a: active-descendant pre-scan on a focused list. Like Elm's L2.5, a plain
   // key moves the cursor only without modifiers, so Meta+Down and the like leave
   // the active row alone; the platform's move selectors (Ctrl+N/P) keep their
@@ -1271,6 +1275,7 @@ fn SceneDriver::apply_key_inner(
       return L1
     }
     if ev.selector != 0U {
+      let before = field_value_rev(f)
       let owned = self.edit_field(f, fr => {
         match fr {
           Plain(b, _) => self.apply_field_selector(b, ev.selector)
@@ -1278,6 +1283,14 @@ fn SceneDriver::apply_key_inner(
         }
       })
       if owned {
+        // A deletion with nothing to delete goes to the field's own key binding, if it has one: a
+        // tag input removes its last tag that way. No ancestor hears it.
+        if is_delete_selector(ev.selector) &&
+          field_value_rev(f) == before &&
+          self.native is Some(h) &&
+          (h.keys_focused)(ev) {
+          return L3
+        }
         self.log.edits = self.log.edits + 1
         self.log.record(L1)
         return L1
@@ -1379,7 +1392,8 @@ fn SceneDriver::apply_key_inner(
       self.log.record(L4)
       return L4
     }
-    // A press held on a control is not released onto the node focus moved to.
+    // A press held on a control is not released onto the node focus moved to, and a drag ends here.
+    self.cancel_drag() |> ignore
     if self.native is Some(_) && self.pointer is Some(s) {
       s.click = @engine.StableId::invalid()
     }
@@ -1697,8 +1711,7 @@ fn SceneDriver::apply_ax_id(
                 b.replace_from_input(value)
               }
               Secret(s, _) => {
-                s.clear()
-                s.insert_text(value) |> ignore
+                s.replace_from_input(value)
                 true
               }
             }

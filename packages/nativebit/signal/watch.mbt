@@ -3,7 +3,8 @@
 /// region, the size a node was laid out at, and whether the window has key focus. Installed by
 /// the first `timer` or `watch_*` call, so an app that watches nothing links none of this.
 priv trait WatchHooks {
-  fn pointer(Self, Float, Float, @engine.PointerPhase) -> Unit
+  /// The pointer moved or left; `SceneDriver.pointer_at` says where it is.
+  fn pointer(Self) -> Unit
   /// Rereads everything against the frame the window just took.
   fn refresh(Self) -> Unit
   /// Brings the hover and focus readers up to date; whether one changed.
@@ -33,10 +34,10 @@ priv enum TimerState {
 /// A one-shot timer from `SceneDriver::timer`, idle until `start`.
 struct Timer {
   driver : SceneDriver
-  run : () -> Unit
+  owner : Scope
+  mut run : () -> Unit
   mut state : TimerState
   mut held : Bool
-  mut live : Bool
 }
 
 ///|
@@ -53,8 +54,7 @@ priv struct WatchCtl {
   focuses : Array[NodeWatch[Bool]]
   layouts : Array[NodeWatch[@engine.LayoutRect]]
   active : Signal[Bool]
-  /// Where the pointer is, `None` once it left, and the topmost node there.
-  mut at : (Float, Float)?
+  /// The topmost node under the pointer, kept only while someone watches hover.
   mut top : @engine.StableId
 }
 
@@ -70,7 +70,6 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
         focuses: [],
         layouts: [],
         active: self.root_scope.signal(self.window_focused),
-        at: None,
         top: @engine.StableId::invalid(),
       }
       self.watch_ctl = Some(ctl)
@@ -97,26 +96,23 @@ fn[T] forget(items : Array[T], item : T) -> Unit {
 
 ///|
 /// A timer that calls `run` once after each `start`, as application code at the start of a frame.
-/// It belongs to `owner`: disposing that scope stops it for good. The host sleeps until it is due.
-/// A hidden window neither counts nor wakes for it; the rest of the delay runs once the window is
-/// shown again. It counts on the clock of `set_frame_time_ns`.
+/// It belongs to `owner`: disposing that scope or one around it stops it for good and lets go of
+/// `run`, so `run` may hold the timer it belongs to. The host sleeps until it is due. A hidden
+/// window neither counts nor wakes for it; the rest of the delay runs once the window is shown
+/// again. It counts on the clock of `set_frame_time_ns`.
 pub fn SceneDriver::timer(
   self : SceneDriver,
   owner : Scope,
   run : () -> Unit,
 ) -> Timer {
-  let timer : Timer = {
-    driver: self,
-    run,
-    state: Idle,
-    held: false,
-    live: !owner.is_disposed(),
-  }
-  if timer.live {
+  let timer : Timer = { driver: self, owner, run, state: Idle, held: false, }
+  if owner.is_disposed() {
+    timer.run = () => ()
+  } else {
     let ctl = self.watch_ctl()
     ctl.timers.push(timer)
     owner.on_cleanup(() => {
-      timer.live = false
+      timer.run = () => ()
       timer.state = Idle
       forget(ctl.timers, timer)
     })
@@ -125,10 +121,22 @@ pub fn SceneDriver::timer(
 }
 
 ///|
+/// Whether the owner and every scope around it are live. A scope is marked disposed before its
+/// children and cleanups go, one by one, and any of those may draw a frame.
+fn Timer::is_live(self : Timer) -> Bool {
+  for cursor = Some(self.owner); cursor is Some(s); cursor = s.parent {
+    if s.disposed {
+      return false
+    }
+  }
+  true
+}
+
+///|
 /// Counts `delay_ms` from now, in place of whatever was left. While paused it only takes the new
 /// delay.
 pub fn Timer::start(self : Timer, delay_ms : Int32) -> Unit {
-  guard self.live else { return }
+  guard self.is_live() else { return }
   let ms = delay_ms.max(0).to_uint64()
   self.state = if self.held { Held(ms) } else { Armed(ms) }
 }
@@ -166,50 +174,81 @@ fn left_until(at : UInt64, now : UInt64) -> UInt64 {
 }
 
 ///|
-fn[T] SceneDriver::watch_node(
+/// A reader that starts from what `now` reads and, once the node is gone, says `gone` to readers
+/// that outlive it.
+fn[T : Eq] SceneDriver::watch_node(
   self : SceneDriver,
   node : NodeHandle,
   items : (WatchCtl) -> Array[NodeWatch[T]],
-  initial : T,
+  now : (WatchCtl) -> T,
+  gone : T,
 ) -> () -> T {
   guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return () => initial
+    return () => gone
   }
-  let list = items(self.watch_ctl())
-  let entry : NodeWatch[T] = { node, value: node.scope().signal(initial), }
+  let ctl = self.watch_ctl()
+  let list = items(ctl)
+  let entry : NodeWatch[T] = { node, value: node.scope().signal(now(ctl)), }
   list.push(entry)
-  node.scope().on_cleanup(() => forget(list, entry))
-  () => if node.scope().is_disposed() { initial } else { entry.value.get() }
+  node
+  .scope()
+  .on_cleanup(() => {
+    forget(list, entry)
+    // Runs before the signal lets go of its readers, which is registered above.
+    entry.value.set_if_changed(gone) |> ignore
+  })
+  () => if node.scope().is_disposed() { gone } else { entry.value.get() }
 }
 
 ///|
 /// Whether the pointer is over `node` or anything inside it, painted or not; a reactive read. What
-/// covers the node, another layer say, takes the pointer from it.
+/// covers the node, another layer say, takes the pointer from it. False once the node is gone.
 pub fn SceneDriver::watch_hover(
   self : SceneDriver,
   node : NodeHandle,
 ) -> () -> Bool {
-  self.watch_node(node, ctl => ctl.hovers, false)
+  self.watch_node(
+    node,
+    ctl => ctl.hovers,
+    ctl => {
+      if ctl.hovers.is_empty() {
+        ctl.locate()
+      }
+      ctl.inside(node, ctl.top)
+    },
+    false,
+  )
 }
 
 ///|
-/// Whether keyboard focus is on `node` or inside it; a reactive read.
+/// Whether keyboard focus is on `node` or inside it; a reactive read. False once the node is gone.
 pub fn SceneDriver::watch_focus(
   self : SceneDriver,
   node : NodeHandle,
 ) -> () -> Bool {
-  self.watch_node(node, ctl => ctl.focuses, false)
+  self.watch_node(
+    node,
+    ctl => ctl.focuses,
+    ctl => ctl.inside(node, self.owner_focus()),
+    false,
+  )
 }
 
 ///|
 /// The rectangle `node` was laid out at, relative to its parent; a reactive read, zero before the
-/// first layout. A change reruns its readers and the layout within the same frame, a few times at
-/// most, so what a reader changes must not change what it reads.
+/// first layout and once the node is gone. A change reruns its readers and the layout within the
+/// same frame, a few times at most, so what a reader changes must not change what it reads.
 pub fn SceneDriver::watch_layout(
   self : SceneDriver,
   node : NodeHandle,
 ) -> () -> @engine.LayoutRect {
-  self.watch_node(node, ctl => ctl.layouts, @engine.LayoutRect::zero())
+  let zero = @engine.LayoutRect::zero()
+  self.watch_node(
+    node,
+    ctl => ctl.layouts,
+    _ => self.scene.layout_rect(node.id()).unwrap_or(zero),
+    zero,
+  )
 }
 
 ///|
@@ -233,8 +272,8 @@ fn WatchCtl::inside(
 
 ///|
 fn WatchCtl::locate(self : WatchCtl) -> Unit {
-  self.top = match self.at {
-    Some((x, y)) if !self.hovers.is_empty() => {
+  self.top = match self.driver.pointer_at {
+    Some((x, y)) => {
       let id = self.driver.hit_accepted(x, y, false)
       if id.is_present() && self.driver.layer_ok(id) {
         id
@@ -262,15 +301,18 @@ fn WatchCtl::write(
 }
 
 ///|
-impl WatchHooks for WatchCtl with fn pointer(self, x, y, phase) {
-  self.at = if phase is Cancel { None } else { Some((x, y)) }
-  self.locate()
+impl WatchHooks for WatchCtl with fn pointer(self) {
+  if !self.hovers.is_empty() {
+    self.locate()
+  }
   WatchHooks::sync_state(self) |> ignore
 }
 
 ///|
 impl WatchHooks for WatchCtl with fn refresh(self) {
-  self.locate()
+  if !self.hovers.is_empty() {
+    self.locate()
+  }
   WatchHooks::sync_state(self) |> ignore
   WatchHooks::sync_layout(self) |> ignore
 }
@@ -323,7 +365,7 @@ impl WatchHooks for WatchCtl with fn deadline(self) {
 impl WatchHooks for WatchCtl with fn run_timers(self) {
   let now = self.driver.frame_ms()
   for t in self.timers.copy() {
-    if t.live && t.state is Due(at) && at <= now {
+    if t.state is Due(at) && at <= now && t.is_live() {
       t.state = Idle
       self.driver.invoke_app(t.run)
     }

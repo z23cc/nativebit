@@ -126,9 +126,15 @@ pub fn SceneDriver::push_window_focus(
 /// one. A blur keeps what was being composed, as Elm does: it is committed,
 /// then the host's composition ends under its old session, so a late host
 /// commit of the same text is stale and dropped.
+///
+/// A blur also ends the pointer session with `Cancel`: the release may go to another window, and not
+/// every host sends a pointer cancel of its own.
 fn SceneDriver::apply_window_focus(self : SceneDriver, focused : Bool) -> Unit {
   guard focused != self.window_focused else { return }
   self.window_focused = focused
+  if !focused {
+    self.end_pointer(Cancel) |> ignore
+  }
   if self.watch is Some(w) {
     self.invoke_app(() => w.window_focus(focused))
   }

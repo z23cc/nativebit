@@ -124,9 +124,9 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
 /// Binds a single-node drag on `node`. A press on the node, or on a descendant that is not
 /// itself a drag, opens a session that owns the pointer until it ends: `Move` and `Up` reach
 /// `handler` wherever the pointer is, other nodes' hover stays as it was, and every session ends
-/// with exactly one `Up` or `Cancel`. `Cancel` comes from a pointer cancel (window focus loss), Esc
-/// or the primary modifier with `.`, `SceneDriver::cancel_drag` (also from inside the handler), a
-/// new press (even one a layer or an outside-press handler takes), or the node being hidden,
+/// with exactly one `Up` or `Cancel`. `Cancel` comes from a pointer cancel, the window losing key
+/// focus, Esc or the primary modifier with `.`, Tab moving focus on, `SceneDriver::cancel_drag`
+/// (also from inside the handler), a new press (even one a layer or an outside-press handler takes), or the node being hidden,
 /// disabled (it or its list), covered by an overlay or taken out of input by its layer; those are
 /// found by the settle that ends the batch which made them, or at the next Move or Up. A node
 /// released with its `Scope` ends the session without a report. The handler runs through

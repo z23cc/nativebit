@@ -30,7 +30,8 @@ pub fn snap_edge_px(pt : Float, scale : Float) -> Int32 {
 
 ///|
 /// Emit a pure flat overlay quad (selection highlight, marked underline, or caret) anchored to
-/// the exact `DrawShape` pixel origin `(tx_px, ty_px)` with independent clip culling.
+/// the exact `DrawShape` pixel origin `(tx_px, ty_px)` with independent clip culling, at least one
+/// pixel wide and high.
 fn push_overlay_quad(
   enc : PacketEncoder,
   tx_px : Double,
@@ -39,8 +40,6 @@ fn push_overlay_quad(
   scale_d : Double,
   color : @nb.Color,
   node_opacity : Float,
-  min_w_px : Int64,
-  min_h_px : Int64,
   clip : PixelClip,
 ) -> Unit {
   if color.a() == 0 || local_rect.w <= 0.0 || local_rect.h <= 0.0 {
@@ -50,19 +49,8 @@ fn push_overlay_quad(
   let y0 = (ty_px + local_rect.y.to_double() * scale_d).round()
   let x1_raw = (tx_px + (local_rect.x + local_rect.w).to_double() * scale_d).round()
   let y1_raw = (ty_px + (local_rect.y + local_rect.h).to_double() * scale_d).round()
-  let w_px = if x1_raw - x0 < min_w_px.to_double() {
-    min_w_px.to_double()
-  } else {
-    x1_raw - x0
-  }
-  let h_px = if y1_raw - y0 < min_h_px.to_double() {
-    min_h_px.to_double()
-  } else {
-    y1_raw - y0
-  }
-  if w_px <= 0.0 || h_px <= 0.0 {
-    return
-  }
+  let w_px = if x1_raw - x0 < 1.0 { 1.0 } else { x1_raw - x0 }
+  let h_px = if y1_raw - y0 < 1.0 { 1.0 } else { y1_raw - y0 }
   if !clip.intersects(x0, y0, x0 + w_px, y0 + h_px) {
     return
   }
@@ -141,6 +129,37 @@ fn shaped_line_touches_clip(
 }
 
 ///|
+/// `tint` replaces the color of the quads that have none, and leaves them out when it is
+/// transparent too.
+fn push_text_quads(
+  enc : PacketEncoder,
+  quads : Array[OverlayQuad],
+  tint : @nb.Color,
+  tx_px : Double,
+  ty_px : Double,
+  scale_d : Double,
+  opacity : Float,
+  clip : PixelClip,
+) -> Unit {
+  for q in quads {
+    push_overlay_quad(
+      enc,
+      tx_px,
+      ty_px,
+      q.rect,
+      scale_d,
+      if q.color.a() == 0 {
+        tint
+      } else {
+        q.color
+      },
+      opacity,
+      clip,
+    )
+  }
+}
+
+///|
 /// Shared NBFP v1 text emission for all three encode paths: selection highlight quads
 /// below the glyphs, the `DrawShape` visual lines, then marked underlines and the caret
 /// above them, each culled independently against `clip`.
@@ -167,30 +186,31 @@ fn Scene::encode_text_layers(
       Some(ov)
     _ => None
   }
-  let format = self.text_styles[slot].format
-  if format.ops is Some(ops) {
-    (ops.paint)(
-      format, false, enc, color, tx_px_d, ty_px_d, scale_d, opacity, clip,
+  let runs = self.text_styles[slot].format.runs
+  if runs is Some(r) {
+    push_text_quads(
+      enc,
+      r.below,
+      color,
+      tx_px_d,
+      ty_px_d,
+      scale_d,
+      opacity,
+      clip,
     )
   }
   // Layer 2 (below glyphs): selection highlight quads
-  match valid_ov {
-    Some(ov) =>
-      for sq in ov.selection_rects {
-        push_overlay_quad(
-          enc,
-          tx_px_d,
-          ty_px_d,
-          sq.rect,
-          scale_d,
-          sq.color,
-          opacity,
-          1L,
-          1L,
-          clip,
-        )
-      }
-    None => ()
+  if valid_ov is Some(ov) {
+    push_text_quads(
+      enc,
+      ov.selection_rects,
+      @nb.Color::transparent(),
+      tx_px_d,
+      ty_px_d,
+      scale_d,
+      opacity,
+      clip,
+    )
   }
   // Layer 3: DrawShape visual lines (culled independently from overlays)
   for li = 0; li < sp.lines.length(); li = li + 1 {
@@ -207,28 +227,31 @@ fn Scene::encode_text_layers(
       )
     }
   }
-  if format.ops is Some(ops) {
-    (ops.paint)(
-      format, true, enc, color, tx_px_d, ty_px_d, scale_d, opacity, clip,
+  if runs is Some(r) {
+    push_text_quads(
+      enc,
+      r.above,
+      color,
+      tx_px_d,
+      ty_px_d,
+      scale_d,
+      opacity,
+      clip,
     )
   }
   // Layer 4 (above glyphs): marked underlines and caret bar (paints even on empty text!)
   match valid_ov {
     Some(ov) => {
-      for uq in ov.marked_underlines {
-        push_overlay_quad(
-          enc,
-          tx_px_d,
-          ty_px_d,
-          uq.rect,
-          scale_d,
-          uq.color,
-          opacity,
-          1L,
-          1L,
-          clip,
-        )
-      }
+      push_text_quads(
+        enc,
+        ov.marked_underlines,
+        @nb.Color::transparent(),
+        tx_px_d,
+        ty_px_d,
+        scale_d,
+        opacity,
+        clip,
+      )
       match ov.caret_rect {
         Some(cr) =>
           push_overlay_quad(
@@ -239,8 +262,6 @@ fn Scene::encode_text_layers(
             scale_d,
             ov.caret_color,
             opacity,
-            1L,
-            1L,
             clip,
           )
         None => ()

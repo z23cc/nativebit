@@ -73,9 +73,9 @@ fn Scene::apply_slot_text_style(
   slot : Int32,
   style : TextStyle,
 ) -> Unit {
-  match (style.format.ops, self.text_styles[slot].format.ops) {
-    (None, None) => self.text_styles[slot] = style
-    (Some(ops), _) | (_, Some(ops)) => (ops.restyle)(self, slot, style)
+  match style.format.ops {
+    Some(ops) => (ops.restyle)(self, slot, style)
+    None => self.text_styles[slot] = style
   }
 }
 

@@ -55,9 +55,18 @@ pub fn TextFormat::plain() -> TextFormat {
 
 ///|
 pub impl Eq for TextFormat with fn equal(self, other) {
-  match (self.ops, other.ops) {
-    (None, None) => true
-    (Some(ops), _) | (_, Some(ops)) => (ops.equal)(self, other)
+  match self.ops_with(other) {
+    Some(ops) => (ops.equal)(self, other)
+    None => true
+  }
+}
+
+///|
+/// The styled layout when either format needs it.
+fn TextFormat::ops_with(self : TextFormat, other : TextFormat) -> TextOps? {
+  match self.ops {
+    None => other.ops
+    ops => ops
   }
 }
 

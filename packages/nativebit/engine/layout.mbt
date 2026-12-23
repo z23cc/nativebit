@@ -269,23 +269,22 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
         quantize_pt(held.font_size_pt) == quantize_pt(style.font_size_pt) {
         let fits = !unconstrained &&
           existing.width_pt <= wrap_w + (1.0 : Float) / (64.0 : Float)
-        if self.shaped_max_wq[slot] == max_wq ||
-          (!self.shaped_wrapped[slot] && (unconstrained || fits)) ||
-          (
-            self.shaped_wrapped[slot] &&
-            !unconstrained &&
-            fits &&
-            self.shaped_max_wq[slot] >= 0 &&
-            max_wq <= self.shaped_max_wq[slot]
-          ) {
-          match (ops, held.format.ops) {
-            (None, None) => return existing
-            (Some(ops), _) | (None, Some(ops)) =>
+        // Below 0 for a shape made without a width, which no narrower box can match.
+        let held_wq = self.shaped_max_wq[slot]
+        if held_wq == max_wq ||
+          (if self.shaped_wrapped[slot] {
+            fits && max_wq <= held_wq
+          } else {
+            unconstrained || fits
+          }) {
+          match style.format.ops_with(held.format) {
+            Some(ops) =>
               match (ops.compare)(held, style) {
                 Same => return existing
                 Colors => reuse = existing.shape_id
                 Lines => ()
               }
+            None => return existing
           }
         }
       }

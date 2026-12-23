@@ -13,18 +13,6 @@ priv struct TextOps {
   // A closure and not the port: a trait object would link all of the port's queries into apps
   // that only lay text out.
   place : (Scene, Int32, Float, (SpanQuery) -> Array[(Float, Float)]) -> Unit
-  /// The run backgrounds, or with `true` the lines drawn over the glyphs.
-  paint : (
-    TextFormat,
-    Bool,
-    PacketEncoder,
-    @nb.Color,
-    Double,
-    Double,
-    Double,
-    Float,
-    PixelClip,
-  ) -> Unit
 }
 
 ///|
@@ -44,7 +32,6 @@ let text_ops : TextOps = {
   request: styled_request,
   space: space_styled_lines,
   place: place_styled_slot,
-  paint: paint_run_quads,
 }
 
 ///|
@@ -451,36 +438,6 @@ fn measure_run_quads(
   runs.above = above
   if reach > 0.0 {
     scene.grow_cull_reach(scene.text_anchor_inset_pt(slot) + reach)
-  }
-}
-
-///|
-fn paint_run_quads(
-  format : TextFormat,
-  above : Bool,
-  enc : PacketEncoder,
-  tint : @nb.Color,
-  tx_px : Double,
-  ty_px : Double,
-  scale : Double,
-  opacity : Float,
-  clip : PixelClip,
-) -> Unit {
-  guard format.runs is Some(runs) else { return }
-  for q in (if above { runs.above } else { runs.below }) {
-    let color = if q.color.a() == 0 { tint } else { q.color }
-    push_overlay_quad(
-      enc,
-      tx_px,
-      ty_px,
-      q.rect,
-      scale,
-      color,
-      opacity,
-      1L,
-      1L,
-      clip,
-    )
   }
 }
 

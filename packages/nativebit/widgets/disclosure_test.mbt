@@ -52,7 +52,7 @@ test "collapsible exposes its next action and owns a fresh scope per opening" {
 }
 
 ///|
-test "closing a collapsible with focus inside returns focus to its header" {
+test "collapsible returns focus from its content and preserves outside focus on close" {
   let f = fx()
   let open = f.scope.signal(true)
   let header = f.ui.collapsible(
@@ -72,10 +72,46 @@ test "closing a collapsible with focus inside returns focus to its header" {
   f.frame()
   assert_false(open.get())
   assert_true(f.is_focused(header))
+  f.step_key(@engine.vk_space)
+  check_region_focus(f, header.key(), 11UL, v => open.set(v))
 }
 
 ///|
-test "switching accordion sections disposes the old content and rebuilds it on return" {
+fn check_region_focus(
+  f : Fx,
+  header : UInt64,
+  inside : UInt64,
+  set_open : (Bool) -> Unit,
+) -> Unit raise {
+  let other = f.ui.button(f.scope, f.root, 30UL, () => "Other", () => ())
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(inside))
+  f.ax() |> ignore
+  assert_true(f.driver.push_ax_action(5, header))
+  f.frame()
+  assert_false(f.scene().find_by_key(inside).is_present())
+  assert_true(f.on(header))
+  set_open(true)
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(inside))
+  set_open(false)
+  f.frame()
+  assert_false(f.scene().find_by_key(inside).is_present())
+  assert_true(f.on(header))
+  set_open(true)
+  f.frame()
+  assert_true(f.scene().find_by_key(inside).is_present())
+  assert_true(f.driver.focus_id(other.id()))
+  set_open(false)
+  f.frame()
+  assert_false(f.scene().find_by_key(inside).is_present())
+  assert_true(f.is_focused(other))
+}
+
+///|
+test "accordion restores focus and rebuilds disposed content on section changes" {
   let f = fx()
   let open = f.scope.signal([11UL])
   let events = []
@@ -107,6 +143,16 @@ test "switching accordion sections disposes the old content and rebuilds it on r
   f.frame()
   assert_eq(events, ["build", "cleanup", "build"])
   assert_eq(f.ax_by_key(21UL).label, "Change")
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(21UL))
+  // AX Press opens Billing while keyboard focus is still inside Shipping.
+  assert_true(f.driver.push_ax_action(1, 12UL))
+  f.frame()
+  assert_eq(open.get(), [12UL])
+  assert_true(f.on(11UL))
+  open.set([11UL])
+  f.frame()
+  check_region_focus(f, 11UL, 21UL, v => open.set(if v { [11UL] } else { [] }))
 }
 
 ///|

@@ -2,6 +2,7 @@
 """Local stdio peer for mounted editor timing tests. All files are in a temporary project."""
 
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -22,6 +23,7 @@ def wait_for(path):
 
 
 mode = Path("mode").read_text()
+seen = set()
 stream = sys.stdin.buffer
 while True:
     line = stream.readline()
@@ -31,6 +33,11 @@ while True:
     assert stream.readline() == b"\r\n"
     request = json.loads(stream.read(size))
     method = request["method"]
+    if mode == "workspace" and method in ("textDocument/didOpen", "textDocument/didChange"):
+        params = request["params"]
+        doc = params["textDocument"]
+        text = doc["text"] if method.endswith("didOpen") else params["contentChanges"][0]["text"]
+        seen.add((doc["uri"].rsplit("/", 1)[1], text))
     if method == "initialize":
         send(id=1, result={"capabilities": {"documentSymbolProvider": True}})
     elif method == "textDocument/didChange":
@@ -66,6 +73,8 @@ while True:
         location = {"uri": uri.rsplit("/", 1)[0] + "/lib.mbt", "range": span}
         send(id=request["id"], result=[{"name": "pub fn " + name, "location": location}] if name else [])
     elif method == "textDocument/definition":
+        if mode == "workspace":
+            uri = request["params"]["textDocument"]["uri"]
         Path("sent").touch()
         wait_for("release")
         start = {"line": 0, "character": 0}
@@ -75,6 +84,9 @@ while True:
         send(method="textDocument/publishDiagnostics", params={
             "uri": uri, "diagnostics": [{"range": span, "message": "Definition processed"}]})
     elif method == "textDocument/hover":
+        if mode == "workspace":
+            target = request["params"]["textDocument"]["uri"].rsplit("/", 1)[1]
+            Path("snapshot").write_text(json.dumps([str(os.getpid()), target, sorted(seen)]))
         send(id=request["id"], result={"contents": "fn newer()"})
     elif method == "textDocument/completion":
         if request["id"] == 2:

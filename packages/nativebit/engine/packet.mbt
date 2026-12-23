@@ -451,12 +451,10 @@ pub fn PacketEncoder::push_surface_quad(
 /// The binary16 of a shape's `zoom`, held to the normal positive range so that hosts decode it
 /// with one shift. 1 is stored as 0.
 fn zoom_bits(zoom : Double) -> UInt32 {
-  let zoom = if zoom > 0.00006103515625 {
-    zoom.min(65504.0)
-  } else {
-    0.00006103515625
-  }
-  let bits = (Float::from_double(zoom).reinterpret_as_uint() + 0x1000U) >> 13
+  let least : Float = 0.00006103515625
+  let zoom = Float::from_double(zoom)
+  let zoom = if zoom > least { min_f(zoom, 65504.0) } else { least }
+  let bits = (zoom.reinterpret_as_uint() + 0x1000U) >> 13
   if bits == 0x1FC00U {
     0U
   } else {

@@ -347,9 +347,7 @@ pub fn Ui::sortable(
             opacity: 0.85,
           },
         )
-        self.text(ls, card, label, size=13.0, color=_ => {
-          @nb.Color::rgb(255, 255, 255)
-        })
+        self.text(ls, card, label, size=13.0, color=p => p.text_selected())
         |> ignore
         self.driver.set_ax_hidden(card, true) |> ignore
       },

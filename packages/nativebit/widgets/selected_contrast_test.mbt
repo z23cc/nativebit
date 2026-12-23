@@ -1,8 +1,11 @@
 ///|
 /// The one node filled with `bg` and the texts on it, after checking that each is readable there.
+/// `alone=false` is for a scene that may have more of them: a drop line has the accent colour, which
+/// some palettes share.
 fn Fx::texts_on(
   self : Fx,
   bg : @nb.Color,
+  alone~ : Bool = true,
 ) -> (@engine.StableId, Array[String]) raise {
   let scene = self.scene()
   let filled : Array[@engine.StableId] = []
@@ -15,16 +18,16 @@ fn Fx::texts_on(
       }
       return
     }
-    let fills = scene.resolved_paint(id) is Some(paint) && paint.bg == bg
-    if fills {
+    let filled_here = scene.resolved_paint(id) is Some(paint) && paint.bg == bg
+    if filled_here {
       filled.push(id)
     }
     for child in scene.children_ids(id) {
-      visit(child, inside || fills)
+      visit(child, inside || filled_here)
     }
   }
   visit(scene.root_id(), false)
-  assert_eq(filled.length(), 1)
+  assert_true(if alone { filled.length() == 1 } else { !filled.is_empty() })
   (filled[0], out)
 }
 
@@ -123,4 +126,44 @@ test "a translucent selection is judged by what it looks like on its surface" {
   assert_eq(colors.length(), 1)
   // The veil over the dark surface.
   assert_contrast(colors[0], @nb.Color::rgb(39, 46, 63), "Documents")
+}
+
+///|
+test "a selected grid row and a dragged card keep their text readable" {
+  for palette in contrast_palettes() {
+    let f = fx(palette~)
+    f.ui.data_grid(
+      f.scope,
+      f.root,
+      60UL,
+      [@widgets.DataGridColumn::new(1UL, "Name")],
+      () => 2,
+      viewport_h=80.0,
+      i => i.to_uint64() + 1UL,
+      k => Some(k.to_int() - 1),
+      (sc, cell, row, _, state) => {
+        f.ui.data_grid_text(sc, cell, () => "Row \{row}", state) |> ignore
+      },
+      () => None,
+      selection=f.scope.signal(Some(2UL)),
+    )
+    |> ignore
+    f.frame()
+    assert_eq(f.texts_on(palette.bg_selected).1, ["Row 1"])
+    let g = layered_fx()
+    g.ui.set_palette(palette)
+    let group = @widgets.SortGroup::new(g.scope, (_, _) => ())
+    for i, name in ["One", "Two"] {
+      g.ui.sortable(
+        p33_slot(g, 10UL + i.to_uint64()),
+        group,
+        () => { list: 1UL, index: i, },
+        () => name,
+      )
+    }
+    g.frame()
+    p33_drag_to(g, 10UL, 11UL)
+    assert_eq(g.texts_on(palette.bg_selected, alone=false).1, ["One"])
+    p33_release(g, 11UL)
+  }
 }

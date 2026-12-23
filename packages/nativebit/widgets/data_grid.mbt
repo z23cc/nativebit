@@ -221,7 +221,7 @@ pub fn Ui::data_grid_text(
     size=m => m.font_size_pt,
     color=p => {
       if (state.selected)() {
-        @nb.Color::rgb(255, 255, 255)
+        p.text_selected()
       } else if muted {
         p.text_muted
       } else {

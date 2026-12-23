@@ -39,8 +39,15 @@ priv struct ToastEntry {
 }
 
 ///|
+/// How many toasts wait at most.
+let toast_waiting_max : Int32 = 32
+
+///|
 /// The toasts of a window, oldest first. At most `limit` show; the rest wait, and their time does
 /// not run until there is room. `Ui::toast_stack` shows them.
+///
+/// At most 32 wait. One more drops the oldest waiting toast that would have gone by itself, or
+/// else the oldest waiting one, together with its action: `update` then answers `false` for it.
 struct Toasts {
   scope : @signal.Scope
   entries : @signal.Signal[Array[ToastEntry]]
@@ -60,7 +67,19 @@ pub fn Toasts::push(self : Toasts, spec : ToastSpec) -> UInt64 {
   self.next = self.next + 1UL
   let id = self.next
   if !self.scope.is_disposed() {
-    self.entries.set([..self.entries.peek(), { id, spec, round: 0, }])
+    let entries = self.entries.peek().copy()
+    if entries.length() >= self.limit + toast_waiting_max {
+      let mut drop = self.limit
+      for i in self.limit..<entries.length() {
+        if entries[i].spec.duration_ms > 0 {
+          drop = i
+          break
+        }
+      }
+      entries.remove(drop) |> ignore
+    }
+    entries.push({ id, spec, round: 0, })
+    self.entries.set(entries)
   }
   id
 }
@@ -135,7 +154,12 @@ pub(all) enum ToastPlace {
 /// Time stands still for all of them while the pointer or keyboard focus is on the stack and while
 /// the window is not the active one, and runs on for what was left. Tab reaches the buttons in it;
 /// Escape on one of them dismisses its toast. AX hears each toast as a `Status` of its text, and
-/// again when it is updated.
+/// again when it is updated. A modal dialog or sheet keeps the keyboard until it closes, so until
+/// then the buttons of a toast over it are for the pointer and AX only.
+///
+/// A press on the action button runs what the button said when the press began, and nothing if it
+/// says something else by the time of the release. The toasts live no longer than the scope of
+/// `toasts` or than the stack: when either goes, all of them do.
 ///
 /// Pass the installed extension as `motion` to bring a toast in from the edge; reduced motion makes
 /// it jump. A toast that goes is gone at once.
@@ -165,9 +189,14 @@ pub fn Ui::toast_stack(
     placement=ViewportOffset(x, if top { 0.0 } else { far }),
     margin_pt=margin,
   )
-  self.driver.show_layer(
+  // The list goes with its own scope, and its signal with it: only this one still tells the stack.
+  let gone = sc.signal(false)
+  let link = toasts.scope.child()
+  link.on_cleanup(() => if !sc.is_disposed() { gone.set(true) })
+  let visible = () => if gone.get() { [] } else { toasts.visible() }
+  let shown = self.driver.show_layer(
     sc,
-    () => !toasts.visible().is_empty(),
+    () => !visible().is_empty(),
     spec,
     (ls, mount) => {
       let column = self.add_box(ls, mount, part_key(key, 0x54535443UL))
@@ -187,7 +216,7 @@ pub fn Ui::toast_stack(
         ls,
         column,
         () => {
-          let ids = toasts.visible().map(id => part_key(keys, id))
+          let ids = visible().map(id => part_key(keys, id))
           if top {
             ids.rev_in_place()
           }
@@ -223,6 +252,15 @@ pub fn Ui::toast_stack(
       }
     },
   )
+  if shown {
+    sc.on_cleanup(() => {
+      link.dispose()
+      toasts.dismiss_all()
+    })
+  } else {
+    link.dispose()
+  }
+  shown
 }
 
 ///|
@@ -363,17 +401,24 @@ fn Ui::toast_card(
       direction: Row,
       flex_shrink: 0.0,
     })
-    self.button(
+    // What a held press is on: the toast may be updated before the release.
+    let mut held : (String, () -> Unit)? = None
+    let button = self.button(
       child,
       host,
       part_key(key, 0x4143544EUL),
       () => spec().action.map(action => action.0).unwrap_or(""),
       () => {
+        let pressed = held
+        held = None
+        guard spec().action is Some((name, now)) else { return }
+        let run = match pressed {
+          Some((was, run)) => if was == name { run } else { return }
+          None => now
+        }
         // The handler may update this very toast, which is then not over.
         let round = entry().round
-        if spec().action is Some((_, run)) {
-          run()
-        }
+        run()
         if entry().round == round {
           dismiss()
         }
@@ -384,6 +429,23 @@ fn Ui::toast_card(
         { ..l.with_h(Pt(small(m))), pad_l: m.space(Sm), pad_r: m.space(Sm), }
       },
     )
+    self.driver.on_drag(button, event => {
+      match event.phase {
+        Down => held = spec().action
+        Move => ()
+        Up => {
+          // The click follows only for a release on the button.
+          let r = event.rect
+          if event.x < r.x ||
+            event.x >= r.x + r.w ||
+            event.y < r.y ||
+            event.y >= r.y + r.h {
+            held = None
+          }
+        }
+        Cancel => held = None
+      }
+    })
     |> ignore
     host
   })

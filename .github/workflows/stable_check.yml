@@ -15,7 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Not ubuntu-latest: gcc 15.2 there miscompiles release builds (IPA-CP passes 0 for
+        # `n > 0 ? n : 0` when another call passes 0). gcc 13, gcc 14 and clang are correct.
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     continue-on-error: false
     env:
@@ -68,7 +70,7 @@ jobs:
         run: moon test --target all --release ${{ steps.pure.outputs.tests }}
 
       - name: Test Signal single-update allocation budget
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: sh tests/alloc_regression/run.sh
 
       - name: Test standalone apps on all targets and probe native linking on macOS
@@ -92,17 +94,17 @@ jobs:
           node --test scripts/test_proc_harness.mjs
 
       - name: Verify pure package boundaries & web_preview import whitelist
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: |
           python3 -B scripts/check_package_boundaries.py
           python3 -B scripts/test_package_boundaries.py
 
       - name: Verify no zero-JS artifact reaches js_runtime (QuickJS-NG)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: python3 -B scripts/check_js_runtime_isolation.py
 
       - name: Check Web preview release
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: python3 -B scripts/check_web_preview.py
 
       - name: Setup MSVC dev env for Windows wire-abi-parity

@@ -1373,6 +1373,9 @@ pub fn Scene::sync_springs_after_reconcile(Self, FrameArena) -> Unit
 pub fn Scene::tab_candidate(Self, Bool, Float, Float) -> StableId
 pub fn Scene::take_scroll_settled(Self) -> Array[(StableId, Int32, Int32, Float, Float)]
 pub fn Scene::text_of(Self, StableId) -> (String, TextStyle)?
+pub fn[T : TextLayoutPort] Scene::text_position_at(Self, T, StableId, Float, Float) -> Int32?
+pub fn Scene::text_range_at(Self, StableId, Int32, line? : Bool) -> (Int32, Int32)?
+pub fn[T : TextLayoutPort] Scene::text_range_rects(Self, T, StableId, Int32, Int32) -> Array[@nativebit.Rect]
 pub fn Scene::text_runs(Self, StableId) -> Array[TextRun]
 pub fn Scene::text_slot_of(Self, StableId) -> StableId
 pub fn Scene::tick_scroll_inertia(Self, UInt64) -> Bool
@@ -1694,6 +1697,7 @@ pub fn TextFormat::ellipsis(Self) -> Bool
 pub fn TextFormat::family(Self) -> FontFamily
 pub fn TextFormat::italic(Self) -> Bool
 pub fn TextFormat::max_lines(Self) -> Int32
+pub fn TextFormat::new(weight? : FontWeight, italic? : Bool, family? : FontFamily, align? : TextAlign, line_height? : Float, max_lines? : Int32, ellipsis? : Bool) -> Self
 pub fn TextFormat::plain() -> Self
 pub fn TextFormat::weight(Self) -> FontWeight
 pub impl Eq for TextFormat

@@ -316,11 +316,14 @@ pub fn NodeHandle::bind_text_runs(Self, () -> Array[@engine.TextRun]) -> Unit
 pub fn NodeHandle::box(Scope, @engine.Scene, UInt64, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> Self
 pub fn NodeHandle::id(Self) -> @engine.StableId
 pub fn NodeHandle::is_alive(Self) -> Bool
+pub fn NodeHandle::is_text_truncated(Self) -> Bool
 pub fn NodeHandle::is_virtual_list(Self) -> Bool
 pub fn NodeHandle::key(Self) -> UInt64
 pub fn NodeHandle::scene(Self) -> @engine.Scene
 pub fn NodeHandle::scope(Self) -> Scope
 pub fn NodeHandle::text(Scope, @engine.Scene, UInt64, String, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> Self
+pub fn NodeHandle::text_line_at(Self, Int32) -> (Int32, Int32)?
+pub fn NodeHandle::text_word_at(Self, Int32) -> (Int32, Int32)?
 pub fn NodeHandle::write_layout(Self, @engine.LayoutStyle) -> Bool
 
 #derive(Eq, @debug.Debug)
@@ -403,11 +406,13 @@ pub fn SceneDriver::install_frame_work(Self, &FrameWorkPort) -> Bool
 pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::is_occluded(Self) -> Bool
+pub fn SceneDriver::is_over_link(Self) -> Bool
 pub fn SceneDriver::last_context_menu_seq(Self) -> UInt32
 pub fn SceneDriver::layer_scope(Self, Scope) -> Scope?
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::list_cursor(Self, VirtualListHandle) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
+pub fn SceneDriver::mark_link(Self, NodeHandle) -> Bool
 pub fn SceneDriver::minimize_window(Self) -> Bool
 pub fn SceneDriver::mount_code_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle, code? : () -> Array[@engine.TextRun], line_numbers? : () -> @nativebit.Color, tab_inserts? : Bool, on_edit_op? : (@engine.EditOp) -> Unit, keys? : () -> Array[(UInt32, () -> Unit)]) -> (NodeHandle, NodeHandle)?
 pub fn SceneDriver::mount_layered_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
@@ -429,6 +434,7 @@ pub fn SceneDriver::on_context_menu_with_seq(Self, NodeHandle, (Float, Float, UI
 pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit) -> Bool
 pub fn SceneDriver::on_files_dropped(Self, Scope, (Array[String]) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
+pub fn SceneDriver::on_layout(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
@@ -504,6 +510,8 @@ pub fn SceneDriver::surface_host(Self) -> SurfaceHost?
 pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
 pub fn SceneDriver::take_clipboard_writes(Self) -> Array[String]
 pub fn SceneDriver::take_context_menu_request(Self) -> ContextMenuRequest?
+pub fn SceneDriver::text_position_at(Self, NodeHandle, Float, Float) -> Int32?
+pub fn SceneDriver::text_range_rects(Self, NodeHandle, Int32, Int32) -> Array[@nativebit.Rect]
 pub fn SceneDriver::timer(Self, Scope, () -> Unit) -> Timer
 pub fn SceneDriver::titlebar_insets(Self) -> TitlebarInsets
 pub fn SceneDriver::toggle_maximize_window(Self) -> Bool

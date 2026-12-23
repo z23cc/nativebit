@@ -125,13 +125,14 @@ fn Ui::new_text(
   size~ : (Metrics) -> Float,
   color~ : (Palette) -> @nb.Color,
   wrap~ : Bool = false,
+  format~ : @engine.TextFormat = @engine.TextFormat::plain(),
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
 ) -> @signal.NodeHandle {
   let style : @engine.TextStyle = {
-    ..@engine.TextStyle::default(),
     font_size_pt: size(self.metrics.peek()),
     color: color(self.palette.peek()),
     wrap,
+    format,
   }
   let node = @signal.NodeHandle::text(
     sc,
@@ -146,7 +147,7 @@ fn Ui::new_text(
     layout~,
   )
   node.bind_text(content)
-  self.bind_text_style(sc, node, size, color, wrap)
+  self.bind_text_style(sc, node, size, color, wrap, format~)
   node
 }
 
@@ -160,9 +161,19 @@ fn Ui::add_text(
   size~ : (Metrics) -> Float,
   color~ : (Palette) -> @nb.Color,
   wrap~ : Bool = false,
+  format~ : @engine.TextFormat = @engine.TextFormat::plain(),
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
 ) -> @signal.NodeHandle {
-  let node = self.new_text(sc, key, content, size~, color~, wrap~, layout~)
+  let node = self.new_text(
+    sc,
+    key,
+    content,
+    size~,
+    color~,
+    wrap~,
+    format~,
+    layout~,
+  )
   parent.append(node) |> ignore
   node
 }
@@ -175,15 +186,16 @@ fn Ui::bind_text_style(
   size : (Metrics) -> Float,
   color : (Palette) -> @nb.Color,
   wrap : Bool,
+  format~ : @engine.TextFormat = @engine.TextFormat::plain(),
 ) -> Unit {
   let scene = self.scene()
   let id = node.id()
   sc.effect(() => {
     let style : @engine.TextStyle = {
-      ..@engine.TextStyle::default(),
       font_size_pt: size(self.metrics.get()),
       color: color(self.palette.get()),
       wrap,
+      format,
     }
     if scene.is_valid(id) {
       scene.set_text_style(id, style) |> ignore
@@ -237,7 +249,8 @@ pub fn Ui::with_metrics(self : Ui, metrics : @signal.Signal[Metrics]) -> Ui {
 }
 
 ///|
-/// A text leaf in a fixed size and a themed colour. `content` is a reactive read.
+/// A text leaf in a fixed size and a themed colour. `content` is a reactive read. `format` is its
+/// weight, slant, family, alignment, line height and line limit (`TextFormat::new`).
 pub fn Ui::text(
   self : Ui,
   sc : @signal.Scope,
@@ -246,6 +259,7 @@ pub fn Ui::text(
   size~ : Float,
   color~ : (Palette) -> @nb.Color,
   wrap~ : Bool = false,
+  format~ : @engine.TextFormat = @engine.TextFormat::plain(),
   key~ : UInt64 = 0UL,
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
 ) -> @signal.NodeHandle {
@@ -257,6 +271,7 @@ pub fn Ui::text(
     size=_ => size,
     color~,
     wrap~,
+    format~,
     layout~,
   )
 }

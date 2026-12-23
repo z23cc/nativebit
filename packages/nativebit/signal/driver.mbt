@@ -148,6 +148,9 @@ struct SceneDriver {
   /// The control whose click handler is running: a layer it opens restores focus to it.
   mut opener : @engine.StableId
   mut focus_hook : FocusHook?
+  mut layout_hook : LayoutHook?
+  /// The shaper of the last frame, for text queries between frames (`text_query.mbt`).
+  mut text_shaper : &@engine.TextLayoutPort?
   mut native : NativeHook?
   log : DispatchLog
   mut primary_mod : UInt32
@@ -292,6 +295,8 @@ pub fn SceneDriver::new(
     context_hook: None,
     opener: @engine.StableId::invalid(),
     focus_hook: None,
+    layout_hook: None,
+    text_shaper: None,
     native: None,
     log: DispatchLog::new(),
     primary_mod: @engine.mod_meta,
@@ -613,13 +618,16 @@ fn SceneDriver::run_layout(
   self : SceneDriver,
   shaper : &@engine.TextLayoutPort,
 ) -> Unit {
-  if self.scene.needs_layout() {
+  // A layout hook that adds nodes gets one more pass to place them.
+  for _ in 0..<2 {
+    guard self.scene.needs_layout() else { break }
     match self.layers {
       Some(l) => l.layout(self.vw, self.vh, shaper)
       None => self.scene.layout(self.vw, self.vh, shaper)
     }
     self.scene.clear_dirty(@engine.dirty_layout)
     self.layout_runs = self.layout_runs + 1
+    guard self.layout_hook is Some(h) && (h.run)() else { break }
   }
 }
 
@@ -705,6 +713,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
   // to be staged from a tree with no nodes awaiting removal.
   self.graph.drain_deferred() |> ignore
   guard self.has_live_root() else { return NoRoot }
+  self.text_shaper = Some(shaper)
   if self.text_fields > 0 {
     self.input_shaper = Some(shaper)
   }

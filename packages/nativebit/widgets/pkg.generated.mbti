@@ -601,6 +601,13 @@ pub(all) enum Radius {
   Pill
 }
 
+pub struct RichRun {
+  text : String
+  on_press : (() -> Unit)?
+  // private fields
+}
+pub fn RichRun::new(String, color? : @nativebit.Color, background? : @nativebit.Color, weight? : @engine.FontWeight, italic? : Bool, family? : @engine.FontFamily, scale? : Float, underline? : Bool, strikethrough? : Bool, on_press? : () -> Unit) -> Self
+
 pub struct RowState {
   active : () -> Bool
   selected : () -> Bool
@@ -947,6 +954,7 @@ pub fn Ui::radio_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, 
 pub fn Ui::range_calendar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> DateRange?, (DateRange) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::range_slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> (Double, Double), ((Double, Double)) -> Unit, on_commit? : ((Double, Double)) -> Unit, min? : Double, max? : Double, step? : Double, min_distance? : Double, page_steps? : Int32, enabled? : () -> Bool, width_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle
 pub fn Ui::responsive_stack(Self, @signal.Scope, @signal.NodeHandle, breakpoint~ : Float, gap? : Float, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::rich_text(Self, @signal.Scope, @signal.NodeHandle, () -> Array[RichRun], size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::row(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::scroll_area(Self, @signal.Scope, @signal.NodeHandle, UInt64, height~ : Float, label? : String, horizontal? : Bool, vertical? : Bool, enabled? : () -> Bool, auto_hide? : Bool, reduced_motion? : () -> Bool) -> ScrollArea
 pub fn Ui::scrollbar(Self, @signal.Scope, @signal.NodeHandle, @signal.Scroll, horizontal? : Bool, enabled? : () -> Bool, auto_hide? : Bool, min_thumb? : Float, reserve_height? : Bool) -> @signal.NodeHandle
@@ -970,7 +978,7 @@ pub fn Ui::table(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[TableCol
 pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, gap? : Float, focusable? : Bool) -> @signal.NodeHandle
 pub fn Ui::tag(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, on_remove? : () -> Unit, tone? : Tone, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::tag_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[Choice], (UInt64) -> Unit, tone? : Tone, enabled? : () -> Bool) -> @signal.NodeHandle
-pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::text_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.TextBuffer, label? : String, show_label? : Bool, error? : () -> String, enabled? : () -> Bool, on_submit? : (String) -> Unit, show_clear? : Bool, width? : Float, input_h? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::theme(Self) -> Theme
 pub fn Ui::time_field(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> TimeOfDay, (TimeOfDay) -> Unit, min? : TimeOfDay, max? : TimeOfDay, seconds? : Bool, hour12? : Bool, enabled? : () -> Bool, error? : () -> String, show_label? : Bool) -> @signal.NodeHandle

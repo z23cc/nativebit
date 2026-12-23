@@ -208,6 +208,28 @@ pub fn TextStyle::with_format(
 }
 
 ///|
+/// The plain format with these changes. See `TextStyle::with_format`.
+pub fn TextFormat::new(
+  weight? : FontWeight,
+  italic? : Bool,
+  family? : FontFamily,
+  align? : TextAlign,
+  line_height? : Float,
+  max_lines? : Int32,
+  ellipsis? : Bool,
+) -> TextFormat {
+  TextStyle::default().with_format(
+    weight?,
+    italic?,
+    family?,
+    align?,
+    line_height?,
+    max_lines?,
+    ellipsis?,
+  ).format
+}
+
+///|
 /// What one range of a paragraph changes, in UTF-16 code units with an exclusive end. Runs are
 /// sorted and disjoint, and everything a run leaves out comes from the paragraph.
 #derive(Eq, Debug)

@@ -360,22 +360,6 @@ fn line_hides_text(
 }
 
 ///|
-/// Does `id` hide some of its text behind `max_lines` or an ellipsis? Known once the node is laid
-/// out. Its accessible text stays complete.
-pub fn Scene::is_text_truncated(self : Scene, id : StableId) -> Bool {
-  guard self.is_valid(id) && self.shaped[id.idx] is Some(sp) else {
-    return false
-  }
-  let text = self.texts[id.idx]
-  for li in 0..<sp.lines.length() {
-    if line_hides_text(sp.lines, li, text) {
-      return true
-    }
-  }
-  false
-}
-
-///|
 fn measure_run_quads(
   scene : Scene,
   slot : Int32,

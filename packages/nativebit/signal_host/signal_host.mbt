@@ -226,6 +226,8 @@ struct SignalHost {
   unified_titlebar : Bool
   mut published_controls : (UInt32, Array[(@signal.WindowControl, @nb.Rect)])?
   mut published_drag : (UInt32, Array[@nb.Rect])?
+  /// The window shows a pointing hand for an inline link instead of `last_cursor`.
+  mut link_cursor : Bool
   /// Window `metrics_gen` observed on the last same-generation `Accepted` frame.
   mut accepted_metrics_gen : UInt32
   /// Window `metrics_gen` frozen when the current in-flight frame was first staged.
@@ -361,6 +363,7 @@ pub fn SignalHost::new(
     unified_titlebar,
     published_controls: None,
     published_drag: None,
+    link_cursor: false,
     accepted_metrics_gen: 0U,
     staged_metrics_gen: None,
     pending: [],
@@ -507,7 +510,25 @@ pub fn SignalHost::set_cursor(
     return
   }
   self.last_cursor = Some(cursor)
+  self.link_cursor = false
   self.window.set_cursor(cursor)
+}
+
+///|
+/// Shows a pointing hand while the pointer is over an inline link, and the app's cursor again once
+/// it leaves.
+fn SignalHost::sync_link_cursor(self : SignalHost) -> Unit {
+  let over = self.host.driver().is_over_link()
+  if over != self.link_cursor {
+    self.link_cursor = over
+    self.window.set_cursor(
+      if over {
+        PointingHand
+      } else {
+        self.last_cursor.unwrap_or(Arrow)
+      },
+    )
+  }
 }
 
 ///|
@@ -1150,6 +1171,7 @@ fn SignalHost::feed_events(
     }
   }
   self.write_clipboard()
+  self.sync_link_cursor()
   None
 }
 
@@ -1357,6 +1379,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   self.drain_pending()
   self.sync_ime_model()
   self.sync_file_drop()
+  self.sync_link_cursor()
   self.in_step = false
   self.drain_context_menu()
   let submitted = match outcome {

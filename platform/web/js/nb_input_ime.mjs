@@ -87,7 +87,8 @@ export function createInput(canvas, send, {
 
   function push(name, ...args) {
     const result = send(name, ...args);
-    if ((name === POINTER && args[2] === 0) ||
+    if ((name === "nb_wb_push_window_focus" && args[0] === 1) ||
+        (name === POINTER && args[2] === 0) ||
         (name === KEY && args[0] === keyCode("Tab") && args[2] !== 1) ||
         (name === "nb_wb_push_ax_action" && (args[0] === 1 || args[0] === 2))) {
       pendingFocus = true;

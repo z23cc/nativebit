@@ -156,6 +156,13 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     assert.equal(session.mount(), 0);
     assert.equal(step(), 0);
     assert.equal(session.stat(0), 1);
+    // Simulate the focus events from a handler moving focus back to the canvas.
+    session.push("push_window_focus", 0);
+    session.enqueue(() => {
+      session.push("push_window_focus", 0);
+      session.push("push_window_focus", 1);
+    });
+    step();
     // With no text input focused, a plain, shifted or Mod+Shift key matches by
     // its key text (the input layer reports Mod+Shift+1 as `1`).
     for (const [mods, char, name] of [[0, "k", "plain_k"], [1, "J", "shift_j"], [3, "1", "outline"]]) {

@@ -157,6 +157,8 @@ export async function instantiateTsxApp(bytes, {
     }
   }
 
+  // A DOM focus transfer can run synchronously inside a Wasm callback.
+  let pendingFocus;
   function enter(operation) {
     if (closed) return -1;
     if (busy) return -6;
@@ -167,8 +169,19 @@ export async function instantiateTsxApp(bytes, {
       checkImports();
       return result;
     } finally {
-      busy = false;
-      if (closed) releaseBundle();
+      try {
+        while (!closed && pendingFocus !== undefined) {
+          const focused = pendingFocus;
+          pendingFocus = undefined;
+          exports.nb_tsx_push_window_focus?.(focused);
+          if (focused) exports.nb_tsx_sync_input?.();
+          checkImports();
+          wake();
+        }
+      } finally {
+        busy = false;
+        if (closed) releaseBundle();
+      }
     }
   }
 
@@ -176,13 +189,17 @@ export async function instantiateTsxApp(bytes, {
     exports, enqueue, connectSse,
     mount: (primaryMod = 2) => enter(() => exports.nb_tsx_mount(templatesJson, primaryMod)),
     syncInput: typeof exports.nb_tsx_sync_input === "function"
-      ? () => enter(() => exports.nb_tsx_sync_input()) : undefined,
+      ? () => busy && pendingFocus !== undefined ? 1 : enter(() => exports.nb_tsx_sync_input()) : undefined,
     dispatchActivation: typeof exports.nb_tsx_dispatch_activation === "function"
       ? () => enter(() => exports.nb_tsx_dispatch_activation()) : undefined,
     finishCopy: typeof exports.nb_tsx_finish_copy === "function"
       ? (id, code, generation) => enter(() => exports.nb_tsx_finish_copy(id, code, generation)) : undefined,
     step: (width, height, scale = 1) => enter(() => exports.nb_tsx_step(width, height, scale)),
     push(name, ...args) {
+      if (busy && name === "push_window_focus") {
+        pendingFocus = args[0];
+        return;
+      }
       return enter(() => {
         const fn = exports["nb_tsx_" + name];
         if (!fn && name === "push_window_focus") return;

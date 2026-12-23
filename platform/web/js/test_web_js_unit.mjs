@@ -800,6 +800,22 @@ function testWindowFocus() {
     ["b", "pointer", -1, -1, 1, 0, 0, 0],
     ["b", "window_focus", 0], ["b", "window_focus", 1], ["b", "window_focus", 0],
   ]);
+  // The second tap after Done must focus the keyboard inside the trusted gesture.
+  let tapping = false, settled = false;
+  a.input.setFocusSync(() => {
+    if (document.activeElement === a.canvas) {
+      a.input.imports.sync_ime_model(1, 1, 0, "", 0, 0);
+      settled = tapping && document.activeElement === a.input.textarea;
+    }
+    return 0;
+  });
+  a.canvas.focus = () => transfer(a.canvas);
+  touch(a.canvas, "pointerdown", 35, 46);
+  tapping = true;
+  touch(a.canvas, "pointerup", 35, 46);
+  tapping = false;
+  assert.ok(settled);
+  events.length = 0;
   a.input.dispose();
   b.input.dispose();
   transfer(a.canvas);

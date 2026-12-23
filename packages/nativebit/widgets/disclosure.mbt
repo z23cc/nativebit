@@ -19,10 +19,20 @@ fn Ui::disclosure_header(
   open : () -> Bool,
   on_toggle : (Bool) -> Unit,
   enabled : () -> Bool,
+  embedded~ : Bool = false,
   stuck~ : () -> Bool = () => false,
   keys~ : () -> Array[(UInt32, () -> Unit)] = no_keys,
 ) -> @signal.NodeHandle {
-  let row = self.check_row(sc, parent, key, enabled)
+  let row = if embedded {
+    self.surface(sc, parent, key~, layout={
+      ..@engine.LayoutStyle::default().with_h(Pct(100.0)).with_w(Pct(100.0)),
+      direction: Row,
+      align_items: Center,
+      gap: 4.0,
+    })
+  } else {
+    self.check_row(sc, parent, key, enabled)
+  }
   let color = (p : Palette) => {
     if enabled() {
       p.text_primary

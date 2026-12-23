@@ -8,7 +8,7 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   d.section(
     sc,
     page,
-    "Sortable",
+    "Sortable · " + items.peek().length().to_string() + " steps",
     "Drag a step, or press Space and use the arrow keys. Escape cancels.",
     body => {
       let area = ui.scroll_area(
@@ -36,9 +36,14 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
           gap: 12.0,
         })
         let name = () => items.get()[i]
-        ui.text(sc, slot, () => "≡   " + (i + 1).to_string(), size=14.0, color=p => {
-          p.text_muted
-        })
+        ui.text(
+          sc,
+          slot,
+          () => "≡   " + (i + 1).to_string(),
+          size=14.0,
+          layout=@engine.LayoutStyle::default().with_w(Pt(32.0)),
+          color=p => p.text_muted,
+        )
         |> ignore
         ui.text(sc, slot, name, size=14.0, color=p => p.text_primary) |> ignore
         ui.sortable(
@@ -189,14 +194,17 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         () => None,
         width=() => bounds().w.max(1.0),
         column_width=id => {
-          if id == 2UL || id == 3UL {
+          let w = bounds().w
+          if w < 474.0 {
             Some(
-              if ui.is_compact(640.0) {
-                (bounds().w - 124.0).max(110.0)
-              } else {
-                ((bounds().w - 234.0) * 0.5).max(120.0)
+              match id {
+                1UL => (w * 0.31).max(80.0)
+                2UL => (w * 0.21).max(55.0)
+                _ => (w * 0.24).max(63.0)
               },
             )
+          } else if id == 2UL || id == 3UL {
+            Some((w - 234.0) * 0.5)
           } else {
             None
           }
@@ -208,6 +216,7 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         wrap,
         ui.driver.watch_scroll(grid.root),
         horizontal=true,
+        reserve_height=true,
         auto_hide=false,
       )
       |> ignore

@@ -137,11 +137,19 @@ fn GridView::band(
               col.title
             }
           }
-          ui.text(cs, cell, label, size=12.0, color=p => p.text_primary, layout={
-            ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
-            flex_grow: 1.0,
-            overflow: Clip,
-          })
+          ui.add_text(
+            cs,
+            cell,
+            0UL,
+            label,
+            size=m => m.label_size_pt,
+            color=p => p.text_primary,
+            layout={
+              ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
+              flex_grow: 1.0,
+              overflow: Clip,
+            },
+          )
           |> ignore
           cell.bind_control_flags(() => control_flags((f.enabled)(), 0U))
           ui.driver.set_ax_role(cell, Some(Button)) |> ignore
@@ -246,22 +254,22 @@ fn GridView::band(
             })
             @signal.show_in(cs, cell, () => grouped() && index() == 0, s => {
               let box = build(s)
-              ui.button(
+              let info = () => {
+                if f.group is Some(group) && n < (self.total)() {
+                  group(n).unwrap_or(("", false))
+                } else {
+                  ("", false)
+                }
+              }
+              ui.disclosure_header(
                 s,
                 box,
                 ui.next_key(),
-                () => {
-                  if f.group is Some(group) &&
-                    n < (self.total)() &&
-                    group(n) is Some((name, open)) {
-                    (if open { "− " } else { "+ " }) + name
-                  } else {
-                    ""
-                  }
-                },
-                () => (f.toggle)(n),
-                enabled=f.enabled,
-                variant=Ghost,
+                () => info().0,
+                () => info().1,
+                _ => (f.toggle)(n),
+                f.enabled,
+                embedded=true,
               )
               |> ignore
               box

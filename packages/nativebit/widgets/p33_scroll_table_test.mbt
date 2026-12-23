@@ -192,8 +192,10 @@ test "P33 static table aligns fixed, content and shared columns and invokes the 
   assert_true(rects[2].w > 0.0)
   assert_eq(rects[3].x + rects[3].w, f.key_rect(30UL).x + f.key_rect(30UL).w)
   let rows = scene.children_ids(cols[0])
-  assert_eq(rows.length(), 4)
-  assert_eq(scene.text_of(scene.children_ids(rows[3])[0]).unwrap().0, "Total")
+  assert_eq(rows.length(), 6)
+  assert_eq(scene.abs_rect(rows[1]).unwrap().h, 1.0)
+  assert_eq(scene.abs_rect(rows[4]).unwrap().h, 1.0)
+  assert_eq(scene.text_of(scene.children_ids(rows[5])[0]).unwrap().0, "Total")
   for col in cols {
     let cells = scene.children_ids(col)
     assert_eq(cells.length(), rows.length())

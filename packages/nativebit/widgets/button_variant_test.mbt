@@ -12,7 +12,7 @@ fn assert_contrast(
 }
 
 ///|
-test "button tones meet 4.5 contrast on both palettes including hover and active fills" {
+test "table headers and button tones meet 4.5 contrast on both palettes including hover and active fills" {
   let tones : Array[(String, @widgets.Tone)] = [
     ("Accent", Accent),
     ("Neutral", Neutral),
@@ -33,6 +33,24 @@ test "button tones meet 4.5 contrast on both palettes including hover and active
       ("dark", @widgets.Palette::dark()),
     ] {
     let (name, palette) = theme
+    let demo = fx(palette~)
+    let table = demo.ui.table(
+      demo.scope,
+      demo.root,
+      30UL,
+      [{ title: "Header", width: Share(1.0), align: Start, }],
+      0,
+      (_, _) => "",
+    )
+    demo.frame()
+    let scene = demo.scene()
+    let header = scene.children_ids(scene.children_ids(table.id())[0])[0]
+    let (_, style) = scene.text_of(scene.children_ids(header)[0]).unwrap()
+    assert_contrast(
+      style.color,
+      scene.resolved_paint(header).unwrap().bg,
+      name + " table header",
+    )
     for item in tones {
       let (color, tone) = item
       let label = "\{name} \{color}"

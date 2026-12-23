@@ -449,6 +449,7 @@ pub fn Ui::data_grid(
     v.body.val = Some(body)
     let f = v.features
     if f.footer is Some(get) {
+      self.divider(sc, sheet) |> ignore
       v.band(self, sc, self.add_box(sc, sheet, 0UL), Summary(get), key)
     }
     sc.effect(() => if !(f.enabled)() { v.edit.set_if_changed(None) |> ignore })
@@ -685,7 +686,7 @@ pub fn Ui::data_grid_header(
         }
       },
       size=m => m.label_size_pt,
-      color=p => if dir() is Some(_) { p.text_primary } else { p.text_muted },
+      color=p => p.text_primary,
       layout={ ..@engine.LayoutStyle::default(), overflow: Clip, },
     )
     if col.sortable {

@@ -36,7 +36,9 @@ fn scroll_keys(
 }
 
 ///|
-/// Append directly after the viewport in a gapless Column. NBAX v5 uses Group
+/// Append directly after the viewport in a gapless Column. Set reserve_height
+/// to put a horizontal bar below the viewport only while it overflows.
+/// NBAX v5 uses Group
 /// and a percentage value until ScrollBar is available.
 pub fn Ui::scrollbar(
   self : Ui,
@@ -47,6 +49,7 @@ pub fn Ui::scrollbar(
   enabled~ : () -> Bool = always,
   auto_hide~ : Bool = true,
   min_thumb~ : Float = 22.0,
+  reserve_height~ : Bool = false,
 ) -> @signal.NodeHandle {
   let track = self.add_box(sc, parent, 0UL)
   let thumb = self.add_box(sc, track, 0UL)
@@ -84,7 +87,11 @@ pub fn Ui::scrollbar(
       {
         ..@engine.LayoutStyle::default().with_w(Pt(width)).with_h(Pt(t)),
         direction: Row,
-        margin_t: -t,
+        margin_t: if reserve_height {
+          0.0
+        } else {
+          -t
+        },
         flex_shrink: 0.0,
         align_items: Center,
       }
@@ -106,9 +113,9 @@ pub fn Ui::scrollbar(
     let thick : Float = if span <= 0.0 {
       0.0
     } else if hover() || focus() || drag.get() is Some(_) {
-      9.0
+      6.0
     } else {
-      5.0
+      3.0
     }
     if horizontal {
       {
@@ -130,6 +137,7 @@ pub fn Ui::scrollbar(
       Some({
         ..@engine.PaintStyle::default(),
         bg: self.palette.get().text_muted,
+        radius: @nb.Corners::all(if active { 3.0 } else { 1.5 }),
         opacity: if active {
           0.9
         } else {

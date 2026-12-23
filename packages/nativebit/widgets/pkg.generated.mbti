@@ -939,7 +939,7 @@ pub fn Ui::range_slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String,
 pub fn Ui::responsive_stack(Self, @signal.Scope, @signal.NodeHandle, breakpoint~ : Float, gap? : Float, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::row(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::scroll_area(Self, @signal.Scope, @signal.NodeHandle, UInt64, height~ : Float, label? : String, horizontal? : Bool, vertical? : Bool, enabled? : () -> Bool, auto_hide? : Bool, reduced_motion? : () -> Bool) -> ScrollArea
-pub fn Ui::scrollbar(Self, @signal.Scope, @signal.NodeHandle, @signal.Scroll, horizontal? : Bool, enabled? : () -> Bool, auto_hide? : Bool, min_thumb? : Float) -> @signal.NodeHandle
+pub fn Ui::scrollbar(Self, @signal.Scope, @signal.NodeHandle, @signal.Scroll, horizontal? : Bool, enabled? : () -> Bool, auto_hide? : Bool, min_thumb? : Float, reserve_height? : Bool) -> @signal.NodeHandle
 pub fn Ui::segmented_control(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::set_metrics(Self, Metrics) -> Unit

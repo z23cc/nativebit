@@ -65,30 +65,45 @@ pub fn Ui::table(
     row : Int32,
     align : @engine.JustifyContent,
   ) => {
-    self.surface(
-      sc,
-      col,
-      layout={
-        ..@engine.LayoutStyle::default().with_h(Pt(36.0)),
-        direction: Row,
-        align_items: Center,
-        justify_content: align,
-        pad_l: 8.0,
-        pad_r: 8.0,
-        flex_shrink: 0.0,
-        overflow: Clip,
-      },
-      paint=p => {
+    if row == count {
+      self.divider(sc, col) |> ignore
+    }
+    let box = self.add_box(sc, col, 0UL)
+    box.bind_layout(() => {
+      ..@engine.LayoutStyle::default().with_h(
+        Pt(
+          if row < 0 || row == count {
+            Float::from_double(self.metrics.get().row_h_pt)
+          } else {
+            36.0
+          },
+        ),
+      ),
+      direction: Row,
+      align_items: Center,
+      justify_content: align,
+      pad_l: 8.0,
+      pad_r: 8.0,
+      flex_shrink: 0.0,
+      overflow: Clip,
+    })
+    box.bind_paint(() => {
+      let p = self.palette.get()
+      Some({
         ..@engine.PaintStyle::default(),
         bg: if row < 0 || row == count {
-          p.bg_active
+          p.bg_elevated
         } else if striped && row % 2 == 1 {
           p.bg_elevated
         } else {
           p.bg_surface
         },
-      },
-    )
+      })
+    })
+    if row < 0 {
+      self.divider(sc, col) |> ignore
+    }
+    box
   }
   let end = count + (if footer is Some(_) { 1 } else { 0 })
   for j, c in columns {
@@ -104,12 +119,13 @@ pub fn Ui::table(
           value(row, j)
         }
       }
-      self.text(
+      self.add_text(
         sc,
         cell(col, row, c.align),
+        0UL,
         content,
-        size=13.0,
-        color=p => if row < 0 { p.text_muted } else { p.text_primary },
+        size=m => if row < 0 { m.label_size_pt } else { 13.0 },
+        color=p => p.text_primary,
         layout={ ..@engine.LayoutStyle::default(), overflow: Clip, },
       )
       |> ignore

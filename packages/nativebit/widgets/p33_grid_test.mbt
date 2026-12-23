@@ -218,3 +218,23 @@ test "P33 pinned headers stay at both viewport edges when navigating horizontall
   assert_eq(x(40UL), left + 200.0)
   assert_eq(g.features.tsv(100), "0:30")
 }
+
+///|
+test "P33 horizontal scroll track reserves space below an overflowing grid" {
+  let g = p33_grid(width=300.0)
+  let f = g.f
+  let track = f.ui.scrollbar(
+    f.scope,
+    f.root,
+    f.driver.watch_scroll(g.grid.root),
+    horizontal=true,
+    reserve_height=true,
+  )
+  f.frame()
+  let grid = f.key_rect(dg_key)
+  let rect = f.scene().abs_rect(track.id()).unwrap()
+  assert_true(rect.h > 0.0 && rect.y >= grid.y + grid.h)
+  g.features.hide(40UL, true)
+  f.frame()
+  assert_eq(f.scene().abs_rect(track.id()).unwrap().h, 0.0)
+}

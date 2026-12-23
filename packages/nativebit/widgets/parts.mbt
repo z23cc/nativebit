@@ -68,6 +68,19 @@ fn drag_inside(event : @signal.DragEvent) -> Bool {
 }
 
 ///|
+/// The focus ring of a region that takes keyboard focus and has no other state to show.
+fn Ui::bind_focus_ring(self : Ui, node : @signal.NodeHandle) -> Unit {
+  node.bind_style_deltas(() => {
+    [
+      {
+        mask: @engine.StateMask::focus_visible(),
+        patch: @engine.patch().outline(2.0, self.palette.get().focus_ring),
+      },
+    ]
+  })
+}
+
+///|
 /// Focuses the first control in `node` after the next layout. `SceneDriver::focus_id` needs a node
 /// that is already laid out; a node mounted or uncovered just now is not.
 fn Ui::focus_soon(self : Ui, node : @signal.NodeHandle) -> Unit {

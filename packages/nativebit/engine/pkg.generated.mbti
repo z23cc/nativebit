@@ -781,6 +781,17 @@ pub fn FrameArena::set_text_target(Self, Int32, Int32) -> Unit
 pub fn FrameArena::set_transform(Self, Int32, TransformStyle, Array[TransformDelta]) -> Unit
 pub fn FrameArena::set_virtual_list(Self, Int32, Double, Int32, Int32, Double, Int32) -> Unit
 
+type GridStyle
+pub impl Eq for GridStyle
+pub impl @debug.Debug for GridStyle
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GridTrack {
+  Fixed(Float)
+  Fraction(Float)
+  Content
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum HostEvent {
   Pointer(UInt32, UInt64, UInt32, PointerPhase, PointerButton, UInt32, Float, Float)
@@ -952,6 +963,9 @@ pub(all) struct LayoutStyle {
   margin_b : Float
   margin_l : Float
   direction : FlexDirection
+  grid : GridStyle?
+  column_span : Int32
+  row_span : Int32
   flex_wrap : Bool
   align_items : AlignItems
   align_self : AlignSelf
@@ -965,11 +979,13 @@ pub fn LayoutStyle::max_w(Self) -> Dim
 pub fn LayoutStyle::min_h(Self) -> Dim
 pub fn LayoutStyle::min_w(Self) -> Dim
 pub fn LayoutStyle::w(Self) -> Dim
+pub fn LayoutStyle::with_grid(Self, Array[GridTrack], rows? : Array[GridTrack]) -> Self
 pub fn LayoutStyle::with_h(Self, Dim) -> Self
 pub fn LayoutStyle::with_max_h(Self, Dim) -> Self
 pub fn LayoutStyle::with_max_w(Self, Dim) -> Self
 pub fn LayoutStyle::with_min_h(Self, Dim) -> Self
 pub fn LayoutStyle::with_min_w(Self, Dim) -> Self
+pub fn LayoutStyle::with_span(Self, columns? : Int32, rows? : Int32) -> Self
 pub fn LayoutStyle::with_w(Self, Dim) -> Self
 
 #derive(Eq, @debug.Debug)

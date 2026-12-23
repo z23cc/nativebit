@@ -91,47 +91,15 @@ pub fn Ui::grid(
   let columns = columns.max(1)
   let gap = @nb.sanitize_float(gap).max(0.0)
   let grid = self.add_box(sc, parent, 0UL, layout={
-    ..@engine.LayoutStyle::default().with_w(Pct(100.0)),
-    direction: Column,
+    ..@engine.LayoutStyle::default()
+    .with_w(Pct(100.0))
+    .with_grid(Array::make(columns, Fraction(1))),
     gap,
   })
-  let cells : Array[@signal.NodeHandle] = []
-  let mut index = 0
-  while index < count {
-    let row = self.add_box(sc, grid, 0UL, layout={
+  Array::makei(count.max(0), _ => {
+    self.add_box(sc, grid, 0UL, layout={
       ..@engine.LayoutStyle::default(),
-      direction: Row,
+      overflow: Clip,
     })
-    let n = columns.min(count - index)
-    for col in 0..<n {
-      if col > 0 && gap > 0.0 {
-        self.add_box(
-          sc,
-          row,
-          0UL,
-          layout=@engine.LayoutStyle::default().with_w(Pt(gap)),
-        )
-        |> ignore
-      }
-      cells.push(
-        self.add_box(sc, row, 0UL, layout={
-          ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
-          direction: Column,
-          flex_grow: 1.0,
-          overflow: Clip,
-        }),
-      )
-    }
-    let missing = columns - n
-    if missing > 0 {
-      let span = Float::from_int(missing)
-      self.add_box(sc, row, 0UL, layout={
-        ..@engine.LayoutStyle::default().with_w(Pt(gap * span)),
-        flex_grow: span,
-      })
-      |> ignore
-    }
-    index += n
-  }
-  cells
+  })
 }

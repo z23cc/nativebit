@@ -9,6 +9,26 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     ("Danger", Danger),
     ("Info", Info),
   ]
+  d.section(sc, page, "Grid", "One label spans two columns and two rows.", body => {
+    let cells = ui.grid(sc, body, 5, columns=4, gap=6)
+    cells[0].bind_layout(() => {
+      ..@engine.LayoutStyle::default().with_span(columns=2, rows=2),
+      overflow: Clip,
+    })
+    for i, name in ["Overview", "Draft", "Review", "Approved", "Published"] {
+      let cell = cells[i]
+      cell.bind_paint(() => {
+        Some({ ..@engine.PaintStyle::default(), bg: ui.palette.get().border, })
+      })
+      ui.text(sc, cell, () => name, size=13, color=p => p.text_primary, layout={
+        ..@engine.LayoutStyle::default(),
+        pad_l: 8,
+        pad_t: 6,
+        pad_b: 6,
+      })
+      |> ignore
+    }
+  })
   d.section(sc, page, "Badge", "A short status or count.", body => {
     let variants : Array[@widgets.ControlVariant] = [Soft, Solid, Outline]
     for variant in variants {

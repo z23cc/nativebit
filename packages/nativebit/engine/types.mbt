@@ -102,7 +102,7 @@ fn pack_dim_kind(kinds : UInt32, shift : Int32, d : Dim) -> UInt32 {
 }
 
 ///|
-/// Immutable, fully scalarized Flexbox layout style (zero heap sub-allocations,
+/// Immutable layout style (grid track arrays are copied on construction,
 /// zero shared mutable aliasing between `Element`, `FrameArena`, and `Scene`).
 /// `border_width` (in logical `pt`) lives exclusively here as the single source of truth.
 #derive(Eq, Debug)
@@ -127,6 +127,10 @@ pub(all) struct LayoutStyle {
   margin_b : Float
   margin_l : Float
   direction : FlexDirection
+  /// Track sizing for grid containers. The spans apply to children of a grid.
+  grid : GridStyle?
+  column_span : Int32
+  row_span : Int32
   /// Wrap children onto successive lines in Row. Ignored in Column.
   flex_wrap : Bool
   align_items : AlignItems
@@ -158,6 +162,9 @@ pub fn LayoutStyle::default() -> LayoutStyle {
     margin_b: 0.0,
     margin_l: 0.0,
     direction: Column,
+    grid: None,
+    column_span: 1,
+    row_span: 1,
     flex_wrap: false,
     align_items: Stretch,
     align_self: Auto,

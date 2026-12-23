@@ -89,7 +89,7 @@
 | Drag and drop、Sortable | 有 | `Ui::draggable`、`Ui::drop_target` 传递类型化数据，`Ui::sortable` 支持列表、网格和同组跨列表拖动。空格拾取和放下，方向键移动，Esc 取消 |
 | Swipe row | 有 | `Ui::swipe_row`，两侧操作，`full_swipe` 打开后滑到底直接执行，每个列表只开一行；行尾“…”菜单给键盘和 AX 同样的操作。用鼠标按住拖动，触控板横向轻扫还不支持 |
 | 换行排列、单项对齐 | 有 | 布局字段 `flex_wrap`（仅横向）和 `align_self` |
-| Grid layout | 部分 | `grid` 按列排布，缺跨行跨列 |
+| Grid layout | 有 | `Ui::grid` 等宽分列，`LayoutStyle::with_grid` 支持固定、比例和内容轨道，`with_span` 跨行跨列 |
 | Safe area | 宿主 | 只对移动端有意义 |
 
 ## 文本与内容
@@ -145,3 +145,10 @@ moon run --target native apps/catalog_mac
 滑块、双滑块的两个滑柄、分栏拖柄和滚动条都提供步进和设置位置操作，数值文本与名称分开。普通进度条和通知中的进度条只读。页面、对话框和侧面板标题为一级标题，卡片和空状态标题为二级标题。
 
 普通树和虚拟树按行报告层级、选中和活动状态。分支直接接受展开和折叠操作。v6 没有树项的同级序号和总数字段，也没有表格、行列标题和单元格角色。
+||||||| parent of acacb8dd (Lay out spanning grid cells on fixed, fractional and content tracks)
+
+### 网格布局
+
+`with_grid([Fixed(80), Fraction(1), Content], rows=[Content, Content])` 按行从左到右找下一个放得下的位置，不回填空位。子项用 `with_span(columns=2, rows=2)` 跨格，内部间距计入宽高。跨度最小为一，最多占满定义的列或行。未指定行时按子项数限制行跨度，自动增加的行按内容定高。留在树上但不绘制的子项仍占位，移除后腾出位置。
+
+固定轨道按点计算，比例轨道按权重分剩余空间，最小为零。内容轨道先满足单格，再按子项顺序把跨格还缺的尺寸均分给其中的内容轨道。轴长不确定时比例轨道也按内容计算。先定列宽，再按实际宽度测量行高。子项填满网格区域，内边距放在子项内部。

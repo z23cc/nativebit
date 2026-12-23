@@ -618,7 +618,9 @@ pub fn Scene::set_layout(
     old.margin_b == layout.margin_b &&
     old.align_self == layout.align_self &&
     old.flex_grow == layout.flex_grow &&
-    old.flex_shrink == layout.flex_shrink
+    old.flex_shrink == layout.flex_shrink &&
+    old.column_span == layout.column_span &&
+    old.row_span == layout.row_span
   if was_boundary && outer_same && self.is_relayout_boundary(slot) {
     self.mark_slot_layout_dirty(slot)
     self.dirty = self.dirty | dirty_paint

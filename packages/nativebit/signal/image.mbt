@@ -986,12 +986,7 @@ fn ImageView::paint(
   self.visible = size is Some(_)
   guard self.entry is Some(entry) else { return }
   if self.visible && entry.animated() && !self.still(host) {
-    let now = self.driver.frame_ns
-    self.cache.play(entry, host, now)
-    if self.due_ns() is Some(due) && host.images is Some(images) {
-      let left = if due > now { due - now } else { 0UL }
-      images.wake_after(((left + 999_999UL) / 1_000_000UL).to_int())
-    }
+    self.cache.play(entry, host, self.driver.frame_ns)
   }
   self.driver.show_surface(self.node.id(), host, self.surface())
 }

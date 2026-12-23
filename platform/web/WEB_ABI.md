@@ -56,6 +56,18 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 - `host.surface_size_h(surface_id: UInt32, surface_gen: UInt32) -> Int32`
 - `host.surface_revision(surface_id: UInt32, surface_gen: UInt32) -> UInt32` (monotonic 32-bit revision; Wasm widens to `UInt64`).
 
+Entries made with `SignalWebEntry::with_surfaces` or `SignalWebExtEntry::with_surfaces` also create canvases of their own ([`WebPixelPort`](../../packages/nativebit/platform/web_core/pixel_port.mbt)). Other entries link none of these imports.
+
+- `host.surface_device() -> UInt32` returns the generation new surfaces get. It moves when the output canvas is restored after a lost context, and every surface the app created is dropped then.
+- `host.surface_create(width_px: Int32, height_px: Int32) -> UInt32` returns the ID of a transparent canvas of the current generation. IDs start at `0x80000000`; a page numbers its own `registerSurface` calls below that.
+- `host.surface_resize(surface_id: UInt32, surface_gen: UInt32, width_px: Int32, height_px: Int32) -> Int32` keeps the ID and drops the pixels.
+- `host.surface_upload(surface_id: UInt32, surface_gen: UInt32, x: Int32, y: Int32, w: Int32, h: Int32, packed_bgra_u16: String) -> Int32`
+  Replaces a rectangle with `w * h` premultiplied BGRA8 pixels, packed without row padding. JS converts them to straight RGBA for `putImageData`. The caller has checked the rectangle.
+- `host.surface_release(surface_id: UInt32, surface_gen: UInt32) -> Unit`
+- `host.device_scale() -> Double` reads `devicePixelRatio`, and `host.reduced_motion() -> Int32` whether `prefers-reduced-motion` asks for less.
+
+`surface_resize` and `surface_upload` return `1` and move the revision, or return `0` when nothing was written. They and `surface_release` ignore surfaces the page registered.
+
 ### 2.3 Frame Submit & Outbound Host Ports
 
 - `host.monotonic_ms() -> Double` timestamps scroll events in Signal entries and lets Explorer budget work within a frame. The host reads `performance.now()` on every call. Ship the JavaScript host with its matching Wasm.
@@ -83,6 +95,7 @@ A Signal entry owns one `@web_signal.SignalWebEntry[A]`. Its `nb_wb_input_settle
 Signal apps that request a copy export `nb_wb_finish_copy`. The Signal Log viewer starts the write during the input event and forwards the result to `driver.finish_copy(...)`. It puts the session in `id_hi` so replies from an earlier session are ignored.
 
 JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initArgs, setup, debugGlobal })` from `js/nb_web_host.mjs`. It resolves after the first `Accepted` frame with a frozen handle (`exports`, `disposed`, `stat`, `rafCount`, `pendingFrame`, `acceptedFrames`, `copyCount`, `commandCopyCount`, `axActionCount`, `p95`, `pixel`, `dispose`). `copyCount` counts `clipboard_write` calls and `commandCopyCount` counts `command_copy` calls. The host retains no copy of the text.
+`setup(context)` may return `imports`, functions added to the `host` module for an optional adapter. They never replace the host's own.
 `dispose()` is idempotent. It cancels the pending rAF, the ResizeObserver, the DPR media query and the font listener, calls `nb_wb_dispose`, disposes input and the ARIA mirror, and removes `debugGlobal`. After disposal, late input such as an asynchronous paste is dropped. A failed start disposes before it rejects.
 
 - `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[NBFP, NBEX, event ring, dispatch ledger, NBAX, wire ABI]`; others `0`).
@@ -342,3 +355,26 @@ accepted canvas area and `paintedPixels` sums the destination rectangles.
 `last` is null before the first accepted frame, then holds `kind`, a diagnostic
 `reason` and a physical pixel `rect` with integer `x`, `y`, `w`, `h`. The
 rectangle is null for unchanged frames. These counters require no Wasm exports.
+
+## 11. Optional image decoder
+
+An entry that links [`WebImagePort`](../../packages/nativebit/platform/web_core/image_port.mbt)
+needs the [image decoder](image_decoder.mjs). Import `connectImages` from
+`./js/image_decoder.mjs` in `web/app.mjs`, so that `run` and `package` include the
+file, and pass it to `startApp` as `setup`. A `setup` that does more returns the
+decoder's `imports` and calls its `dispose()`. Without the adapter such a module
+does not instantiate, because its imports are missing.
+
+| Import | Contract |
+|---|---|
+| `image_open(file_u16: String, len: Int32, mime: String) -> Int32` | Keep a copy of the file and return a ticket above zero. |
+| `image_decode(ticket: Int32, frame: Int32, max_side: Int32) -> Unit` | Decode one frame off the main thread, upright, with neither side over `max_side`. A decode still running for the ticket is given up. |
+| `image_state(ticket: Int32) -> Int32` | `0` pending, `1` ready, `2` corrupt, `3` unsupported. |
+| `image_w(ticket: Int32) -> Int32`, `image_h(ticket: Int32) -> Int32` | The size of the finished picture. |
+| `image_place(ticket: Int32, surface_id: UInt32, surface_gen: UInt32) -> Int32` | Draw the finished picture on a surface the app created. Return `0` when it is gone. |
+| `image_close(ticket: Int32) -> Unit` | Cancel and free the ticket. |
+| `image_wake(ms: Int32) -> Unit` | Request a frame after `ms`, or earlier if one is already due. |
+
+A finished decode requests a frame. `createImageBitmap` decodes still pictures.
+GIF frames after the first need `ImageDecoder`; a browser without it reports them
+as unsupported and shows the first frame.

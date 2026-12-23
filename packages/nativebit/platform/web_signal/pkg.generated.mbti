@@ -3,6 +3,7 @@ package "z23cc/nativebit/platform/web_signal"
 
 import {
   "z23cc/nativebit",
+  "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
@@ -87,6 +88,7 @@ pub fn[A] SignalWebEntry::push_scroll(Self[A], Float, Float, Float, Float, Int32
 pub fn[A] SignalWebEntry::stat(Self[A], Int32) -> Int32
 pub fn[A] SignalWebEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebEntry::sync_input(Self[A], Double) -> Int32
+pub fn[A] SignalWebEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, images? : &@engine.ImagePort) -> Self[A]
 
 type SignalWebExtEntry[A]
 pub fn[A] SignalWebExtEntry::dispose(Self[A]) -> Int32
@@ -98,6 +100,7 @@ pub fn[A] SignalWebExtEntry::new((A) -> @runtime_abi.RuntimeHost, (A) -> @signal
 pub fn[A] SignalWebExtEntry::stat(Self[A], Int32) -> Int32
 pub fn[A] SignalWebExtEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebExtEntry::surface_dirty(Self[A]) -> Unit
+pub fn[A] SignalWebExtEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, (A) -> @signal.WorkbenchExt, images? : &@engine.ImagePort) -> Self[A]
 
 type WebJsBundlePort
 pub fn WebJsBundlePort::app_js_calls(Self) -> Int32

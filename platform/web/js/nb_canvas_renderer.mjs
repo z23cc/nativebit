@@ -317,6 +317,9 @@ export function createRenderer(canvas, shaper) {
   const surfaces = new Map();
   const releasedIcons = new Set();
   let nextIconId = 1;
+  // Clear of the ids a page numbers its registerSurface calls with.
+  let nextSurfaceId = 0x80000000;
+  let surfaceDevice = 1;
   let iconEpoch = 0;
   let acceptedIcons = new Set();
   let acceptedSurfaceRect = null;
@@ -336,6 +339,53 @@ export function createRenderer(canvas, shaper) {
   function surfaceFor(id, gen) {
     const surface = surfaces.get(id >>> 0);
     return surface?.gen === (gen >>> 0) ? surface : null;
+  }
+
+  // Runs `draw` on a surface made with surface_create; the app cannot write the page's own.
+  function writeSurface(id, gen, draw) {
+    const surface = surfaceFor(id, gen);
+    const target = surface?.owned && surface.canvas.getContext("2d");
+    if (!target) return 0;
+    draw(target);
+    surface.rev = surface.rev + 1 >>> 0;
+    return 1;
+  }
+
+  function surface_create(w, h) {
+    const id = nextSurfaceId++;
+    surfaces.set(id, { gen: surfaceDevice, canvas: makeCanvas(w, h), rev: 1, owned: true });
+    return id;
+  }
+
+  // `packed` holds w * h premultiplied BGRA8 pixels, two code units each.
+  function surface_upload(id, gen, x, y, w, h, packed) {
+    if (packed.length !== w * h * 2) return 0;
+    return writeSurface(id, gen, target => {
+      const image = target.createImageData(w, h);
+      const { data } = image;
+      for (let i = 0; i < data.length; i += 4) {
+        const bg = packed.charCodeAt(i / 2);
+        const ra = packed.charCodeAt(i / 2 + 1);
+        const alpha = ra >>> 8;
+        const straight = alpha && 255 / alpha;
+        data[i] = (ra & 255) * straight;
+        data[i + 1] = (bg >>> 8) * straight;
+        data[i + 2] = (bg & 255) * straight;
+        data[i + 3] = alpha;
+      }
+      target.putImageData(image, x, y);
+    });
+  }
+
+  function surface_release(id, gen) {
+    if (surfaceFor(id, gen)?.owned) surfaces.delete(id >>> 0);
+  }
+
+  // The canvases behind the app's surfaces lose their pixels with the context.
+  function restoreCanvas() {
+    invalidateCanvas();
+    surfaceDevice++;
+    for (const [id, { owned }] of surfaces) if (owned) surfaces.delete(id);
   }
 
   function register_r8_icon(w, h, packed, length, epoch) {
@@ -684,12 +734,12 @@ export function createRenderer(canvas, shaper) {
     previousPaint = null;
   }
   canvas.addEventListener?.("contextlost", invalidateCanvas);
-  canvas.addEventListener?.("contextrestored", invalidateCanvas);
+  canvas.addEventListener?.("contextrestored", restoreCanvas);
 
   return {
     dispose() {
       canvas.removeEventListener?.("contextlost", invalidateCanvas);
-      canvas.removeEventListener?.("contextrestored", invalidateCanvas);
+      canvas.removeEventListener?.("contextrestored", restoreCanvas);
       invalidateCanvas();
     },
     imports: {
@@ -699,9 +749,18 @@ export function createRenderer(canvas, shaper) {
       surface_size_w: (id, gen) => surfaceFor(id, gen)?.canvas?.width ?? 0,
       surface_size_h: (id, gen) => surfaceFor(id, gen)?.canvas?.height ?? 0,
       surface_revision: (id, gen) => surfaceFor(id, gen)?.rev ?? 0,
+      surface_create,
+      surface_resize: (id, gen, w, h) => writeSurface(id, gen, ({ canvas }) => {
+        canvas.width = w;
+        canvas.height = h;
+      }),
+      surface_upload,
+      surface_release,
+      surface_device: () => surfaceDevice,
       submit_frame_ext,
     },
     registerSurface,
+    writeSurface,
     p95() {
       if (timingCount === 0) return 0;
       return timings.slice(0, timingCount).sort()[Math.ceil(timingCount * 0.95) - 1];

@@ -62,9 +62,9 @@ function readActions(readJson) {
  * input and mirror, and unmounts `debugGlobal`. A failed start cleans up before rejecting.
  *
  * Options: `forceTextarea` selects the textarea IME route; `initArgs` are appended to
- * `nb_wb_init`; `setup(context)` may return `{ beforeStep, debug, dispose }`, where `beforeStep`
- * runs before the first frame and every step and `debug` holds extra handle properties;
- * `dispose` runs once after session teardown, including a failed start.
+ * `nb_wb_init`; `setup(context)` may return `{ beforeStep, debug, imports, dispose }`, where
+ * `beforeStep` runs before the first frame and every step, `debug` holds extra handle properties
+ * and `imports` extra `host` imports; `dispose` runs once after session teardown, including a failed start.
  * `debugGlobal` names a window property that exposes the handle until disposal.
  */
 export async function startApp(canvas, mirror, wasmURL, {
@@ -206,8 +206,10 @@ export async function startApp(canvas, mirror, wasmURL, {
     }) ?? {};
     if (hooks.debug) Object.defineProperties(handle, Object.getOwnPropertyDescriptors(hooks.debug));
     const host = {
-      ...shaper.imports, ...renderer.imports, ...input.imports,
+      ...hooks.imports, ...shaper.imports, ...renderer.imports, ...input.imports,
       monotonic_ms: () => view.performance.now(),
+      device_scale: () => view.devicePixelRatio || 1,
+      reduced_motion: () => Number(view.matchMedia("(prefers-reduced-motion:reduce)").matches),
       publish_ax_snapshot: mirrorHost.publish_ax_snapshot,
       ax_stage_value: mirrorHost.ax_stage_value,
       clipboard_write(text) {

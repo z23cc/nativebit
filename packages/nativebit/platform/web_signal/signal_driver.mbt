@@ -34,6 +34,8 @@ struct SignalWebDriver {
   /// `ext_entry.mbt` swaps in the extended path. `None` is `flush_base`, named only from the step
   /// so a driver built without stepping links none of the page's imports.
   mut flush : ((SignalWebDriver, Float, Float, Float) -> @runtime_abi.FlushOutcome)?
+  /// The surfaces the page lends the app (`surface_entry.mbt`).
+  mut loan : SurfaceLoan?
   /// The text of the last clipboard write, for the ext entry's debug counters.
   mut last_clipboard : String
 }
@@ -79,6 +81,7 @@ pub fn SignalWebDriver::new(
     last_cursor: Arrow,
     press_seq: 0U,
     flush: None,
+    loan: None,
     last_clipboard: "",
   }
 }
@@ -549,7 +552,8 @@ fn SignalWebDriver::sync_cursor(self : SignalWebDriver) -> Unit {
 pub fn SignalWebDriver::needs_frame(self : SignalWebDriver) -> Bool {
   self.bundle.needs_work() ||
   self.host.needs_frame() ||
-  self.shaper.needs_font_bump(self.marked())
+  self.shaper.needs_font_bump(self.marked()) ||
+  (self.loan is Some(loan) && (loan.owes)())
 }
 
 ///|
@@ -706,6 +710,10 @@ pub fn SignalWebDriver::stat(self : SignalWebDriver, kind : Int32) -> Int32 {
 pub fn SignalWebDriver::dispose(self : SignalWebDriver) -> Int32 {
   guard !self.in_step else { return -1 }
   guard !(self.host.state() is Closed) else { return 0 }
+  if self.loan is Some(loan) {
+    self.loan = None
+    (loan.end)()
+  }
   self.driver().on_submit_result(UnsupportedFeature)
   let scope = self.host.root_scope()
   let disposed = if scope > 0 { self.host.dispose(scope) } else { 0 }

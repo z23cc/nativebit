@@ -123,11 +123,7 @@ pub impl @engine.ImagePort for WinImagePort with fn pixels(self, ticket) {
 }
 
 ///|
-pub impl @engine.ImagePort for WinImagePort with fn place(
-  self,
-  ticket,
-  surface,
-) {
+pub impl @engine.ImagePort for WinImagePort with fn place(self, ticket, surface) {
   self.app.handle != 0L &&
   nb_host_image_place(self.app.handle, ticket, surface.id, surface.gen) != 0
 }

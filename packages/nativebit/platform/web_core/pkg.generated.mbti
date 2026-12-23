@@ -8,6 +8,8 @@ import {
 }
 
 // Values
+pub fn device_scale() -> Float
+
 pub fn dpr_or_one(Float) -> Float
 
 pub fn frame_time(Double) -> UInt64
@@ -19,6 +21,8 @@ pub fn key_selector(UInt32, UInt32) -> UInt32
 pub fn pack_bytes_u16(FixedArray[Byte]) -> String
 
 pub fn pack_bytes_view_u16(BytesView) -> String
+
+pub fn prefers_reduced_motion() -> Bool
 
 pub fn protocol_version(Int32) -> Int32
 
@@ -42,6 +46,15 @@ pub fn WebIconPort::new() -> Self
 pub fn WebIconPort::refresh(Self) -> Unit
 pub fn WebIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes) -> Bool
 pub impl @engine.IconPort for WebIconPort
+
+type WebImagePort
+pub fn WebImagePort::new() -> Self
+pub impl @engine.ImagePort for WebImagePort
+
+type WebPixelPort
+pub fn WebPixelPort::new(scale? : () -> Float) -> Self
+pub impl @engine.PixelPort for WebPixelPort
+pub impl @engine.SurfacePort for WebPixelPort
 
 pub struct WebSurfacePort {
 }

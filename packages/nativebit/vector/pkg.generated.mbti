@@ -92,12 +92,13 @@ pub(all) enum Join {
 
 pub(all) enum Paint {
   Solid(@nativebit.Color)
-  Linear(Point, Point, Array[Stop], Spread)
-  Radial(Point, Double, Point, Array[Stop], Spread)
-  Conic(Point, Double, Array[Stop], Spread)
+  Linear(Point, Point, Array[@nativebit.Stop], Spread)
+  Radial(Point, Double, Point, Array[@nativebit.Stop], Spread)
+  Conic(Point, Double, Array[@nativebit.Stop], Spread)
   Pattern(Bitmap, Affine, Filter)
   Transformed(Paint, Affine)
 }
+pub fn Paint::gradient(@nativebit.Gradient, VectorRect) -> Self
 
 type Path
 pub fn Path::arc(Self, Double, Double, Double, Double, Double) -> Unit
@@ -131,11 +132,6 @@ pub(all) enum Spread {
   Reflect
 }
 
-pub(all) struct Stop {
-  offset : Double
-  color : @nativebit.Color
-}
-
 pub struct StrokeStyle {
   width : Double
   cap : Cap
@@ -163,5 +159,6 @@ pub(all) struct VectorRect {
 }
 
 // Type aliases
+pub using @nativebit {type Stop}
 
 // Traits

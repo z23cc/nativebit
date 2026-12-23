@@ -79,28 +79,3 @@ pub fn svg(
     layout~,
   )
 }
-
-///|
-/// Add children to the returned box. Paint coordinates are in points.
-pub fn gradient_box(
-  ui : @widgets.Ui,
-  sc : @signal.Scope,
-  parent : @signal.NodeHandle,
-  paint : (Double, Double) -> @vector.Paint,
-  key~ : UInt64 = 0UL,
-  layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
-) -> @signal.NodeHandle {
-  drawing(
-    ui,
-    sc,
-    parent,
-    (canvas, w, h) => {
-      let path = @vector.Path::new()
-      path.rect({ x: 0, y: 0, w, h, })
-      canvas.fill(path, paint(w, h))
-    },
-    alt="",
-    key~,
-    layout~,
-  )
-}

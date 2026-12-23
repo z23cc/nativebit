@@ -72,7 +72,7 @@ Tab 聚焦后用方向键移动，Home 和 End 选首末有效行，Escape 清�
 
 - `@graphics.drawing(ui, sc, parent, (canvas,w,h) => { ... }, alt~, layout~)` 用点作坐标。画布直接借用节点的像素数组，只在回调期间有效。数据、尺寸或设备倍率改变时重画。给节点明确高度。像素尺寸超过位图边长或面积上限时，按可容纳的最大倍率绘制，再拉伸到原框，逻辑尺寸不变。
 - `@graphics.svg(ui, sc, parent, () => icon, alt~, layout~)` 接受已解析的 SVG。默认用主题正文色解释 currentColor，也可传 `color`。图标随节点缩放，解析只需做一次。
-- `@graphics.gradient_box(ui, sc, parent, (w,h) => paint, layout~)` 返回能添加子节点的背景框。画笔可用 Linear、Radial、Conic 或 Pattern，坐标同样用点。
+- 方块的渐变和斜线背景不用画布，直接写进 `PaintStyle.fill`，见 [渐变与图案背景](box-fill.md)。九个以上色标、重复或位图图案仍用 `drawing` 绘制。
 - 折线和面积在数据密集时保留每个连续像素列的首尾和极值，命中仍使用原始有效行。运行 `moon test --release --target native tests/microbench/charts_test.mbt` 测量 800 × 300 点、2 倍倍率下的清屏、布局、栅格化和单次命中。测量不包含宿主上传或显示时间。
 
 [目录示例](../apps/catalog/page_charts.mbt) 可通过 `NATIVEBIT_CATALOG_PAGE=charts` 或 `302` 打开。

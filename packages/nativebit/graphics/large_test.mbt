@@ -1,15 +1,18 @@
 ///|
-test "gradient_box renders a 3008 by 1692 point window at 2x without aborting" {
+test "drawing renders a 3008 by 1692 point window at 2x without aborting" {
   let (ui, root, port) = drawing_window()
   let logical = []
-  let node = @graphics.gradient_box(
+  let node = @graphics.drawing(
     ui,
     root.scope(),
     root,
-    (w, h) => {
+    (canvas, w, h) => {
       logical.push((w, h))
-      Solid(@nb.Color::rgb(1, 2, 3))
+      let path = @vector.Path::new()
+      path.rect({ x: 0, y: 0, w, h, })
+      canvas.fill(path, Solid(@nb.Color::rgb(1, 2, 3)))
     },
+    alt="",
     layout=@engine.LayoutStyle::default().with_w(Pt(3008)).with_h(Pt(1692)),
   )
   let out = ui.driver.frame_ext(

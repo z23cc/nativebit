@@ -17,7 +17,7 @@ canvas.fill(path, Solid(@nb.Color::rgb(32, 96, 224)))
 
 - 矩形用 `@vector.VectorRect`，字段为 `x`、`y`、`w`、`h`。坐标向右、向下为正。路径和矩阵用 Double，角度用弧度。`a.multiply(b)` 先应用 b。圆角顺序从左上开始，顺时针到左下。`arc_to` 依次接收两个半径、旋转角、大弧标记、正向标记和终点。
 - `flatten` 的容差按传入路径的坐标计算。曲线按设备倍率自适应细分，填充按扫描线上的有向面积积分。命中测试与填充都支持 NonZero 和 EvenOdd。长度查询沿子路径累计，不计移动距离。`bounds`、`length`、`point_at_length` 的 `tolerance~` 默认 0.001，`contains` 默认 0.01。`path.clear()` 清空命令并复位原点。
-- 渐变色标按偏移递增传入，颜色在预乘空间插值。径向渐变指定圆心、半径和焦点。位图图案的矩阵把图像像素映射到用户坐标。用 `StrokeStyle::new(width, cap~, join~, dash~)` 配置描边。虚线按实段、空段交替，奇数项重复一次。单个子路径的周期小于 0.25 个设备像素或拆分超过 65536 步时改画实线。
+- 渐变色标按偏移递增传入，颜色在预乘空间插值。径向渐变指定圆心、半径和焦点。`Paint::gradient(gradient, rect)` 按 CSS 的规则把 `@nb.Gradient` 铺满一个矩形，同一个值也能直接作[方块背景](box-fill.md)。位图图案的矩阵把图像像素映射到用户坐标。用 `StrokeStyle::new(width, cap~, join~, dash~)` 配置描边。虚线按实段、空段交替，奇数项重复一次。单个子路径的周期小于 0.25 个设备像素或拆分超过 65536 步时改画实线。
 - `save` 和 `restore` 成对保护变换、裁剪和透明度。画布复用覆盖率、裁剪缓冲，最多缓存 8 个小型 SVG 描边的覆盖率数据，透明组按内容包围盒临时分配并在合成后释放。`clear` 清空整张位图并重置脏区。`dirty_rect()` 返回随后绘制涉及的设备像素包围盒，空时返回 None。
 - `bitmap.bytes` 为从上到下、逐行排列的预乘 BGRA8，可与 `width_px`、`height_px`、`stride` 一起传入桌面宿主的 `upload_bgra8`。每行字节数是宽度的四倍。`Bitmap::new(width, height)` 与 `Bitmap::from_bytes(width, height, bytes)` 拒绝负尺寸、单边超过 16384 像素或总计超过 16777216 像素的请求，抛出 `BitmapError::InvalidSize`。后者共享传入的数组，长度必须恰为 `width * height * 4`，否则抛出 `InvalidBuffer`。
 

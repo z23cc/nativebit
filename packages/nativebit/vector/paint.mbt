@@ -81,10 +81,7 @@ pub(all) enum Filter {
 }
 
 ///|
-pub(all) struct Stop {
-  offset : Double
-  color : @nb.Color
-}
+pub using @nb {type Stop}
 
 ///|
 pub(all) enum Paint {
@@ -94,6 +91,51 @@ pub(all) enum Paint {
   Conic(Point, Double, Array[Stop], Spread)
   Pattern(Bitmap, Affine, Filter)
   Transformed(Paint, Affine)
+}
+
+///|
+/// `gradient` laid out against `rect` as a box background lays it out against the box.
+pub fn Paint::gradient(gradient : @nb.Gradient, rect : VectorRect) -> Paint {
+  let place = (x : Double, y : Double) => {
+    pt(rect.x + safe(x) * rect.w, rect.y + safe(y) * rect.h)
+  }
+  let in_order = (stops : Array[Stop]) => {
+    let mut last = -1.0e9
+    stops.map(s => {
+      last = last.max(safe(s.offset))
+      { ..s, offset: last, }
+    })
+  }
+  match gradient {
+    Linear(angle, stops) => {
+      let a = safe(angle) * Pi / 180
+      let (x, y) = (@math.sin(a), -@math.cos(a))
+      let half = (rect.w * x.abs() + rect.h * y.abs()) / 2
+      let c = place(0.5, 0.5)
+      let d = pt(x * half, y * half)
+      Linear(c.sub(d), c.add(d), in_order(stops), Pad)
+    }
+    Radial(center_x~, center_y~, circle~, stops) => {
+      let c = place(center_x, center_y)
+      let dx = (safe(center_x) - 0.5).abs() * rect.w + rect.w / 2
+      let dy = (safe(center_y) - 0.5).abs() * rect.h + rect.h / 2
+      if circle {
+        return Radial(c, pt(dx, dy).norm(), c, in_order(stops), Pad)
+      }
+      let o = pt(0, 0)
+      Transformed(
+        Radial(o, 2.0.sqrt(), o, in_order(stops), Pad),
+        Affine::translate(c.x, c.y).multiply(Affine::scale(dx, dy)),
+      )
+    }
+    Conic(center_x~, center_y~, from~, stops) =>
+      Conic(
+        place(center_x, center_y),
+        (safe(from) - 90) * Pi / 180,
+        in_order(stops),
+        Pad,
+      )
+  }
 }
 
 ///|

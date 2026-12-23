@@ -51,7 +51,8 @@ fn sheet_corners(side : SheetSide, r : Float) -> @nb.Corners {
 ///
 /// Pass the installed extension as `motion` to slide the sheet and fade the dimming, and to have
 /// the sheet follow the grip; reduced motion makes both jump. `on_exit_done` fires after the sheet
-/// has left. AX reads a `ModalDialog` named `title`. Returns `false` where
+/// has left. A sheet on its way out no longer blocks the window: as with every closing layer, a
+/// press goes through it to what is behind. AX reads a `ModalDialog` named `title`. Returns `false` where
 /// `SceneDriver::show_layer` would, or when `motion` belongs to another driver.
 pub fn Ui::sheet(
   self : Ui,

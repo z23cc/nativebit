@@ -16,6 +16,7 @@ struct Scope {
   nodes : Array[Node]
   mut parent : Scope?
   mut disposed : Bool
+  mut shown : (() -> Bool)?
 }
 
 ///|
@@ -28,6 +29,7 @@ pub fn Scope::root(graph : Graph) -> Scope {
     nodes: [],
     parent: None,
     disposed: false,
+    shown: None,
   }
 }
 
@@ -48,6 +50,7 @@ pub fn Scope::child(self : Scope) -> Scope {
       nodes: [],
       parent: None,
       disposed: true,
+      shown: None,
     }
   }
   let c : Scope = {
@@ -57,6 +60,7 @@ pub fn Scope::child(self : Scope) -> Scope {
     nodes: [],
     parent: Some(self),
     disposed: false,
+    shown: None,
   }
   self.graph.live_scopes = self.graph.live_scopes + 1
   self.children.push(c)
@@ -66,6 +70,24 @@ pub fn Scope::child(self : Scope) -> Scope {
 ///|
 pub fn Scope::is_disposed(self : Scope) -> Bool {
   self.disposed
+}
+
+///|
+/// Says when what this scope builds is on screen, for a page that stays mounted while another
+/// covers it. Layers declared under the scope show only then, and `is_shown` tells the rest.
+pub fn Scope::show_while(self : Scope, shown : () -> Bool) -> Unit {
+  self.shown = Some(shown)
+}
+
+///|
+/// Whether no `show_while` of this scope or of one around it says otherwise; a reactive read.
+pub fn Scope::is_shown(self : Scope) -> Bool {
+  for cursor = Some(self); cursor is Some(s); cursor = s.parent {
+    if s.shown is Some(shown) && !shown() {
+      return false
+    }
+  }
+  true
 }
 
 ///|

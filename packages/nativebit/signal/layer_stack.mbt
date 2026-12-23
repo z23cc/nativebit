@@ -103,6 +103,8 @@ priv struct LayerRow {
   /// The anchor key of a tooltip row, `0` for any other layer.
   tip_anchor : UInt64
   mut want : Bool
+  /// The page that declares it is covered (`Scope::show_while`).
+  mut covered : Bool
   mut offset : (Float, Float)
   mut inst : LayerInst?
   mut live : Bool
@@ -330,6 +332,8 @@ fn SceneDriver::install_layer_stack(
 /// layered root, for a scope this driver does not own, while a frame is in flight, for
 /// key `0`, or for a key another live declaration uses. For an exit phase, supply
 /// `exit_target` to wait only for that node's springs. It is read once after each build.
+/// While `owner` is not shown (`Scope::show_while`) the layer is taken down without an exit or a
+/// callback, and built again when it is, if `when()` still holds.
 pub fn SceneDriver::show_layer(
   self : SceneDriver,
   owner : Scope,
@@ -407,6 +411,7 @@ fn LayerCtl::add_row(
     exit_target,
     tip_anchor,
     want: false,
+    covered: false,
     offset: (0.0, 0.0),
     inst: None,
     live: true,
@@ -414,7 +419,9 @@ fn LayerCtl::add_row(
   self.rows.push(row)
   decl.on_cleanup(() => self.retire(row))
   decl.effect(() => {
-    let w = when()
+    let open = when()
+    row.covered = !owner.is_shown()
+    let w = open && !row.covered
     let o = match offset {
       Some(f) => f()
       None => (0.0, 0.0)
@@ -607,7 +614,8 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
           self.release(r)
           self.open(r)
         } else if !r.want && !i.exiting {
-          if r.spec.exit_phase {
+          // With its page covered a layer has not closed: it goes at once and comes back with it.
+          if r.spec.exit_phase && !r.covered {
             i.exiting = true
             self.has_exits = true
             // Nested declarations own sibling layers. Retain only the closing
@@ -818,6 +826,30 @@ fn LayerCtl::dismiss(
   if self.current(id) is Some(r) && r.on_dismiss is Some(f) {
     self.driver.invoke_app(() => f(reason))
   }
+}
+
+///|
+/// Asks every open layer above the topmost modal to close, as Cancel on each would, the topmost
+/// first: menus, popovers and the like. For a command that takes the keyboard elsewhere. Returns
+/// whether there was one; focus is back where it was before them after the next frame.
+pub fn SceneDriver::dismiss_popups(self : SceneDriver) -> Bool {
+  guard self.live_layer_ctl() is Some(ctl) else { return false }
+  let open = ctl.ordered()
+  let mut any = false
+  for i = open.length() - 1; i >= 0; i = i - 1 {
+    let (row, _) = open[i]
+    if row.spec.modal {
+      break
+    }
+    if row.inst is Some(inst) &&
+      !inst.exiting &&
+      !row.spec.passive &&
+      row.on_dismiss is Some(_) {
+      any = true
+      ctl.dismiss(inst.wrapper.id(), Cancel)
+    }
+  }
+  any
 }
 
 ///|

@@ -37,7 +37,8 @@ pub fn nav_replace(pages : Array[UInt64], page : UInt64) -> Array[UInt64] {
 /// first, and changes it with `nav_push`, `nav_pop` and `nav_replace`; `on_change` gets the array
 /// without its last page when the user goes back. `build` fills a page once, in a scope that lives
 /// until the page leaves the array, so a covered page keeps its state and scroll position, though it
-/// takes no input and AX does not see it.
+/// takes no input and AX does not see it. Menus, sheets and other layers a page declares go while it
+/// is covered and are built again when it comes back, if the app still wants them open.
 ///
 /// Each page has a bar with its `title` and, above the first page, a back button; `header=false`
 /// leaves both to the page. Alt+Left and the primary modifier with `[` also go back, while focus
@@ -223,7 +224,8 @@ fn Ui::nav_pages(
   })
   |> ignore
   let within = self.driver.watch_focus(root)
-  let holders : Map[UInt64, @signal.NodeHandle] = Map([])
+  // The sheet of each page, bar included, and its body.
+  let holders : Map[UInt64, (@signal.NodeHandle, @signal.NodeHandle)] = Map([])
   let page_keys = part_key(key, 0x4E565047UL)
   let mut started = false
   @signal.for_each_in(
@@ -237,6 +239,7 @@ fn Ui::nav_pages(
         None => 0UL
       }
       let shown = s.memo(() => shows(page))
+      s.show_while(() => shown.get())
       let slot = self.new_box(s, k)
       slot.bind_layout(() => {
         let base = {
@@ -254,8 +257,6 @@ fn Ui::nav_pages(
       })
       s.effect(() => self.driver.set_hidden(slot, !shown.get()) |> ignore)
       let sheet = self.add_box(s, slot, part_key(k, 0x50414745UL))
-      holders[page] = sheet
-      s.on_cleanup(() => holders.remove(page))
       sheet.bind_layout(() => {
         let beside = first_w.get()
         let all = room().w
@@ -350,6 +351,8 @@ fn Ui::nav_pages(
         flex_shrink: 1.0,
         overflow: Clip,
       })
+      holders[page] = (sheet, body)
+      s.on_cleanup(() => holders.remove(page))
       // The page a window opens on leaves focus alone, and so does one put there from elsewhere.
       let takes = started && sc.graph().untrack(within)
       body.bind_focus_scope(() => {
@@ -363,17 +366,36 @@ fn Ui::nav_pages(
   started = true
   // What the focus scopes could not settle: a page without a control, or one whose opener went
   // with the page it replaced.
-  let settle = self.driver.timer(sc, () => {
+  let lost = () => {
     let on = scene.focused_id()
-    if (!scene.is_valid(on) || self.driver.is_hidden(on)) &&
-      holders.get(top.peek()) is Some(sheet) {
+    !scene.is_valid(on) || self.driver.is_hidden(on)
+  }
+  // Whether focus has been in the stack. When it then went into a menu of a page and the menu with
+  // the page, nothing has it, and it is still the stack's to place.
+  let mut visited = false
+  sc.effect(() => if within() { visited = true })
+  let settle_bar = self.driver.timer(sc, () => {
+    if lost() && holders.get(top.peek()) is Some((sheet, _)) {
       self.focus_soon(sheet)
+    }
+  })
+  let settle = self.driver.timer(sc, () => {
+    if lost() && holders.get(top.peek()) is Some((_, body)) {
+      // As `focus_soon`, which would forget what the page gives focus back to.
+      scene.set_focus_scope(body.id(), @engine.scope_restore) |> ignore
+      if scene.set_focus_scope(
+          body.id(),
+          @engine.scope_restore | @engine.scope_autofocus,
+        ) {
+        scene.mark_dirty(@engine.dirty_hit | @engine.dirty_paint)
+      }
+      settle_bar.start(0)
     }
   })
   sc.effect(() => {
     top.get() |> ignore
     first_w.get() |> ignore
-    if sc.graph().untrack(within) {
+    if visited {
       settle.start(0)
     }
   })

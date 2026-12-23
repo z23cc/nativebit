@@ -311,6 +311,7 @@ pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
 pub fn SceneDriver::dark_appearance(Self) -> Bool
 pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, NodeHandle) -> Unit, (Scope, NodeHandle) -> Unit, (DismissReason) -> Unit, dismiss_on_outside? : Bool, panel_layout? : @engine.LayoutStyle, panel_paint? : @engine.PaintStyle) -> Bool
 pub fn SceneDriver::discard_pending_input(Self) -> Int32
+pub fn SceneDriver::dismiss_popups(Self) -> Bool
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::dragging(Self) -> Bool
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
@@ -445,10 +446,12 @@ pub fn Scope::dispose(Self) -> Unit
 pub fn Scope::effect(Self, () -> Unit) -> Unit
 pub fn Scope::graph(Self) -> Graph
 pub fn Scope::is_disposed(Self) -> Bool
+pub fn Scope::is_shown(Self) -> Bool
 pub fn[T : Eq] Scope::memo(Self, () -> T) -> Memo[T]
 pub fn Scope::on_cleanup(Self, () -> Unit) -> Unit
 pub fn Scope::owns(Self, Self) -> Bool
 pub fn Scope::root(Graph) -> Self
+pub fn Scope::show_while(Self, () -> Bool) -> Unit
 pub fn[T] Scope::signal(Self, T) -> Signal[T]
 
 type SecretBuffer

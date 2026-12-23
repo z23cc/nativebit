@@ -222,14 +222,16 @@ pub fn Ui::carousel(
   })
   sc.effect(() => {
     let ms = auto_ms()
-    let more = total.get() > 1 && (wrap || current.get() < total.get() - 1)
+    // Read also when it wraps: each slide starts the timer for the next one.
+    let at = current.get()
+    let more = total.get() > 1 && (wrap || at < total.get() - 1)
     if ms > 0 && more && enabled() {
       timer.start(ms)
     } else {
       timer.stop()
     }
   })
-  sc.effect(() => timer.set_paused(hover() || focus()))
+  sc.effect(() => timer.set_paused(hover() || focus() || !sc.is_shown()))
   root
 }
 

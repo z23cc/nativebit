@@ -296,6 +296,10 @@ fn Ui::menu_panel(
     ]
   })
   panel.bind_control_flags(() => @engine.ctrl_focusable)
+  // A dialog traps focus in its own subtree, and a menu opened from it is a layer beside it.
+  if self.scene().active_focus_trap().is_present() {
+    panel.bind_focus_scope(() => @engine.scope_trap)
+  }
   self.driver.set_ax_role(panel, Some(Menu)) |> ignore
   // The keyboard drives the active row of this level; the rows themselves take no focus.
   // Elm's active-descendant keys: steps start from the effective row and clamp to the rows.

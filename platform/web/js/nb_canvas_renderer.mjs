@@ -469,14 +469,14 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     const shape = shaper.get(words[1]);
     const tint = words[6];
     for (const { piece, x, y, left, top, w, h } of inkPieces(command, shape)) {
-      const { text, style, family, direction } = piece;
+      const { text, style, family, direction, shift = 0 } = piece;
       const size = piece.size * scale;
       const ranges = shape.ranges.get(piece);
-      const run = JSON.stringify([shape.epoch, style, family, size, direction, text]);
+      const run = JSON.stringify([shape.epoch, style, family, size, direction, text, shift]);
       const drawText = (target, px, py, color) => {
         configureText(target, size, piece, direction);
         target.fillStyle = color;
-        target.fillText(text, px, py);
+        target.fillText(text, px + shift * scale, py);
       };
 
       if (ranges) {

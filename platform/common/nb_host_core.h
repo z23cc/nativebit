@@ -43,6 +43,8 @@ uint32_t nb_host_shape_paragraph(
     uint32_t *out_meta,
     float *out_size);
 
+// With bit 6 set, one extra float word follows the header and each run: paragraph spacing
+// and resolved run spacing respectively, in points after the run size scale.
 // Styled paragraph: same outputs as nb_host_shape_paragraph. `words` is `StyledText::packed`:
 // [face | nowrap << 4 | ellipsis << 5, max_lines], then (start, end-exclusive, face | colored << 4,
 // size scale as float bits, RGBA8 color) per run. A face is weight (0-3) | italic << 2 | mono << 3.

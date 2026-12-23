@@ -97,6 +97,7 @@ pub fn StyledText::new(
 /// - Then five words for each run: `start`, `end`, its resolved face with bit 4 set when it has a
 ///   color, the bits of its size scale as a float, and the color.
 ///
+/// Bit 6 adds a float word to the header and each run for spacing in logical points.
 /// Runs that only paint a background or a line are left out.
 pub fn StyledText::packed(self : StyledText) -> Array[UInt32] {
   let base = self.format.bits
@@ -104,6 +105,12 @@ pub fn StyledText::packed(self : StyledText) -> Array[UInt32] {
     (base & (FaceBits | EllipsisBit)) | (if self.wrap { 0U } else { 0x10U }),
     base >> 8,
   ]
+  let spacing = self.format.letter_spacing
+  let spaced = spacing != 0 || self.runs.any(r => r.spacing != 0)
+  if spaced {
+    out[0] = out[0] | 64U
+    out.push(spacing.reinterpret_as_uint())
+  }
   for run in self.runs {
     let attrs = run.attrs
     if (attrs & (RunShapeMask | RunColorBit)) == 0U {
@@ -117,6 +124,9 @@ pub fn StyledText::packed(self : StyledText) -> Array[UInt32] {
     )
     out.push(run.scale.reinterpret_as_uint())
     out.push(run.ink.0)
+    if spaced {
+      out.push(run.scaled_spacing(spacing).reinterpret_as_uint())
+    }
   }
   out
 }
@@ -154,7 +164,7 @@ let styled_metrics : StyledMetrics = {
       shaper.caret_x_for_utf16(q.shape_id, q.line, q.end) is Some(b) else {
       return []
     }
-    [(a, b)]
+    [(min_f(a, b), max_f(a, b))]
   },
 }
 
@@ -179,6 +189,7 @@ fn shape_change(held : TextStyle, next : TextStyle) -> ShapeChange {
   let next_runs = shown_runs(b.runs)
   if ((a.bits ^ b.bits) & AlignBits.lnot()) != 0U ||
     a.line_height != b.line_height ||
+    a.letter_spacing != b.letter_spacing ||
     // A plain style never comes to `place`, which would move the lines back.
     (b.ops is None && (a.bits & AlignBits) != 0U) ||
     (b.ellipsis() && held.wrap != next.wrap) ||
@@ -474,11 +485,15 @@ fn shape_deterministic(
   let base : Float = if clean > 0.0 { clean } else { 14.0 }
   // Size and advance of every code unit. A low surrogate has no advance of its own.
   let size = Array::make(len, base)
+  let spaced = req.format.letter_spacing != 0 ||
+    req.runs.any(r => r.spacing != 0)
+  let gaps = Array::make(len, req.format.letter_spacing)
   let factor = Array::make(len, deterministic_face_factor(req.format.bits))
   for run in req.runs {
     let f = deterministic_face_factor(run_face(req.format.bits, run.attrs))
     for i in run.start..<run.end {
       size[i] = base * run.scale
+      gaps[i] = run.scaled_spacing(req.format.letter_spacing)
       factor[i] = f
     }
   }
@@ -489,6 +504,17 @@ fn shape_deterministic(
       unit_advance(text, i, size[i]).0 * factor[i]
     }
   })
+  if spaced {
+    let mut i = 0
+    while i < len {
+      let end = mock_cluster_end(text, i)
+      adv[i] = (adv[i] + gaps[i]).max(0)
+      for j in (i + 1)..<end {
+        adv[j] = -1
+      }
+      i = end
+    }
+  }
   let limit = req.format.max_lines()
   let ellipsis = req.format.ellipsis()
   let bounded = req.max_w_pt >= 0.0 && !req.max_w_pt.is_inf()
@@ -533,12 +559,16 @@ fn shape_deterministic(
     let mut end = start
     let mut w : Float = 0.0
     while end < stop {
-      let mut next = next_code_point(text, end)
-      while next < stop && text[next] is ('\u{0300}'..<='\u{036F}') {
+      let mut next = if spaced {
+        mock_cluster_end(text, end)
+      } else {
+        next_code_point(text, end)
+      }
+      while !spaced && next < stop && text[next] is ('\u{0300}'..<='\u{036F}') {
         next += 1
       }
       for i in end..<next {
-        w += adv[i]
+        w += adv[i].max(0)
       }
       if end > start && !fits(w) {
         break
@@ -555,7 +585,9 @@ fn shape_deterministic(
           w -= adv[end]
         }
         let last = (end - 1).max(start)
-        let dots = size[last] * factor[last] * (0.6 : Float)
+        let dots = (size[last] * factor[last] * (0.6 : Float) + gaps[last]).max(
+          0,
+        )
         if fits(w + dots) {
           push(start, end, w + dots, Dotted)
           return
@@ -578,7 +610,11 @@ fn shape_deterministic(
       while end < hard &&
             (!(req.wrap && bounded) || end == start || fits(w + adv[end])) {
         w += adv[end]
-        end = next_code_point(text, end)
+        end = if spaced {
+          mock_cluster_end(text, end)
+        } else {
+          next_code_point(text, end)
+        }
       }
       let last = limit > 0 && lines.length() + 1 == limit
       let hides = last && (end < hard || hard + 1 < len)
@@ -605,7 +641,53 @@ fn shape_deterministic(
     text,
     font_size_pt: base,
     advances: Some(adv),
+    rtl: spaced &&
+    len > 0 &&
+    text.code_unit_at(0).to_int()
+    is (0x590..<=0x8FF | 0xFB1D..<=0xFDFF | 0xFE70..<=0xFEFC),
     lines,
   }
   { shape_id, font_epoch, width_pt: widest, height_pt: y, lines, }
+}
+
+///|
+/// Keep marks, emoji modifiers, flag pairs and joined pictographs in one mock cell.
+fn mock_cluster_end(text : String, start : Int32) -> Int32 {
+  let mut i = next_code_point(text, start)
+  if text[start] == '\n' {
+    return i
+  }
+  let mut flag = i == start + 2 &&
+    text.code_unit_at(start).to_int() == 0xD83C &&
+    text.code_unit_at(start + 1).to_int() is (0xDDE6..<=0xDDFF)
+  while i < text.length() && text[i] != '\n' {
+    let j = next_code_point(text, i)
+    let a = text.code_unit_at(i).to_int()
+    let cp = if j == i + 2 {
+      0x10000 + (a - 0xD800) * 1024 + text.code_unit_at(i + 1).to_int() - 0xDC00
+    } else {
+      a
+    }
+    if cp == 0x200D && j < text.length() && text[j] != '\n' {
+      i = next_code_point(text, j)
+    } else if (flag && cp is (0x1F1E6..<=0x1F1FF)) ||
+      cp
+      is (0x300..<=0x36F
+      | 0x591..<=0x5BD
+      | 0x64B..<=0x65F
+      | 0x1AB0..<=0x1AFF
+      | 0x1DC0..<=0x1DFF
+      | 0x20D0..<=0x20FF
+      | 0xFE00..<=0xFE0F
+      | 0xFE20..<=0xFE2F
+      | 0x1F3FB..<=0x1F3FF
+      | 0xE0020..<=0xE007F
+      | 0xE0100..<=0xE01EF) {
+      i = j
+    } else {
+      break
+    }
+    flag = false
+  }
+  i
 }

@@ -38,8 +38,10 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
   - Word `1`: the most visual lines to keep, `0` for all.
   - Then five words per run: `start`, `end`, the face (bits `0..3` as above, bit `4` when the run has a color), an `f32` font size factor, and the color as the packed RGBA of the DrawShape tint. Runs are sorted and disjoint, in paragraph-relative UTF-16 units with exclusive ends.
 
+  When bit `6` of word `0` is set, the header and each run end in one additional `f32` word. These are the paragraph letter spacing and the resolved, scaled run spacing in points. A nonzero spacing splits that run into graphemes and adds the spacing to each advance, including the final one.
+
   A nonzero `reuse_shape` names a live shape that differs in run colors alone. The host returns a new ID that shares its lines, and Wasm releases the old ID itself. Alignment, line height, backgrounds and lines through or under the text stay in Wasm.
-  Runs of one face are drawn in one call, so shaping and color glyphs survive a color change. Each grapheme takes the face and color at its starting offset, with the DrawShape tint filling gaps. A line with runs of several sizes sits on the baseline of its largest ascent.
+  Unspaced runs of one face are drawn in one call, so shaping and color glyphs survive a color change. Each grapheme takes the face and color at its starting offset, with the DrawShape tint filling gaps. A line with runs of several sizes sits on the baseline of its largest ascent.
   A line that hides text because of the line limit, or because it does not fit without wrapping, is cut when bit `5` is set. It keeps the longest start that fits `max_w_pt` together with a `…` in the font of its last grapheme, minus the blanks before the `…`, which goes at the reading end of the line. When not even one grapheme fits beside a `…`, the line keeps what fits without one, and at least one grapheme. Its `utf16_len` counts the visible text and its `width_pt` includes the `…`.
   Positions come from Canvas prefix advances, so a caret inside a ligature, and on long monospace lines a color edge, is approximate. The frame format stays NBFP v1.
 - `host.shape_line_spans_u16(shape_id: UInt32, line_idx: Int32, start: Int32, end: Int32) -> String`

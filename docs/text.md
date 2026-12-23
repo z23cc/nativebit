@@ -26,6 +26,7 @@ ui.text(
 | `italic` | `Bool` | `false` |
 | `family` | `Ui` 是宿主的界面字体，`Mono` 是等宽字体 | `Ui` |
 | `align` | `Start`、`Center`、`End`，`Start` 固定为左侧 | `Start` |
+| `letter_spacing` | 每个字符簇后的额外间距，单位为逻辑点 | `0` |
 | `line_height` | 字号的倍数。`0` 使用字体自身的行高 | `0` |
 | `max_lines` | 最多显示的视觉行数。`0` 表示不限制 | `0` |
 | `ellipsis` | 在最后一个可见行的末尾显示 `…` | `false` |
@@ -36,6 +37,14 @@ ui.text(
 - 被隐藏的文字不参与点击和光标定位。无障碍树仍提供完整文本。
 
 直接使用引擎节点时，用 `TextStyle::with_format` 修改已有样式，没有传入的选项保持不变。
+
+### 字间距
+
+`TextFormat::new(letter_spacing=1.5)` 设置整段文字。`RichRun::new("标题", letter_spacing=2)` 和 `TextRun::new(0, 2, letter_spacing=2)` 可以覆盖段落值，传入零恢复自然间距。片段的 `scale` 同时缩放字号和间距。
+
+间距加在每个字符簇的阅读方向末尾，从右向左书写时在左边。行尾和省略号也保留间距。组合附标和连在一起的表情内部不加间距。非零间距关闭普通连字。换行、截断、光标、点击、选区、下划线和背景都使用加过间距的宽度。修改间距会重新排版。
+
+Web 对设置间距的片段按字符簇绘制，依赖上下文的连写字形可能不同。无窗口测试用的模拟排版器只估算宽度，支持常见附标、旗帜、肤色和零宽连接符表情，不模拟完整的双向排版。
 
 ### 截断规则
 
@@ -71,7 +80,7 @@ ui.rich_text(
 ) |> ignore
 ```
 
-每个片段可以设置 `color`、`background`、`weight`、`italic`、`family`、`scale`、`underline` 和 `strikethrough`。`scale` 是段落字号的倍数，同一行的不同字号共用一条基线。没有设置的属性取自段落的 `format` 和 `color`。
+每个片段可以设置 `color`、`background`、`weight`、`italic`、`family`、`letter_spacing`、`scale`、`underline` 和 `strikethrough`。`scale` 是段落字号的倍数，同一行的不同字号共用一条基线。没有设置的属性取自段落的 `format` 和 `color`。
 
 - 链接可以用 Tab 聚焦，按空格或回车触发。跨行的链接只占一个 Tab 位置，焦点框画在它的第一段上。
 - 使用分层根节点（`mount_layered_root`）时，指针移到链接上会显示手形光标。
@@ -97,7 +106,7 @@ RichRun::new("已选 \{count.get()} 项", key=1UL, on_press=() => open_selection
 |---|---|
 | `background`、`underline`、`strikethrough` | 只重绘 |
 | `color` | 沿用已有的行和字形，宿主换发一个形状 ID |
-| `weight`、`italic`、`family`、`scale` | 重新排版该段落 |
+| `weight`、`italic`、`family`、`letter_spacing`、`scale` | 重新排版该段落 |
 
 背景、下划线和删除线由引擎绘制并对齐到像素，三个宿主的位置规则相同。换行处的空格不画背景和线条。没有设置颜色的区间，线条跟随段落颜色。颜色设为透明时，文字和线条都不显示。
 

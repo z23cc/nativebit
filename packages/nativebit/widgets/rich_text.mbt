@@ -25,6 +25,7 @@ pub fn RichRun::new(
   italic? : Bool,
   family? : @engine.FontFamily,
   scale~ : Float = 1.0,
+  letter_spacing? : Float,
   underline? : Bool,
   strikethrough~ : Bool = false,
   on_press? : () -> Unit,
@@ -54,6 +55,7 @@ pub fn RichRun::new(
         italic?,
         family?,
         scale~,
+        letter_spacing?,
         underline=underline.unwrap_or(link),
         strikethrough~,
       )

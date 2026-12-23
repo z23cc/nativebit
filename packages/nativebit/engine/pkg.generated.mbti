@@ -1722,6 +1722,7 @@ pub fn TextEditState::selection_range(Self) -> (Int32, Int32)
 
 pub struct TextFormat {
   line_height : Float
+  letter_spacing : Float
   // private fields
 }
 pub fn TextFormat::align(Self) -> TextAlign
@@ -1729,7 +1730,7 @@ pub fn TextFormat::ellipsis(Self) -> Bool
 pub fn TextFormat::family(Self) -> FontFamily
 pub fn TextFormat::italic(Self) -> Bool
 pub fn TextFormat::max_lines(Self) -> Int32
-pub fn TextFormat::new(weight? : FontWeight, italic? : Bool, family? : FontFamily, align? : TextAlign, line_height? : Float, max_lines? : Int32, ellipsis? : Bool) -> Self
+pub fn TextFormat::new(weight? : FontWeight, italic? : Bool, family? : FontFamily, align? : TextAlign, line_height? : Float, letter_spacing? : Float, max_lines? : Int32, ellipsis? : Bool) -> Self
 pub fn TextFormat::plain() -> Self
 pub fn TextFormat::weight(Self) -> FontWeight
 pub impl Eq for TextFormat
@@ -1765,7 +1766,8 @@ pub struct TextRun {
 }
 pub fn TextRun::color(Self) -> @nativebit.Color?
 pub fn TextRun::colored(Int32, Int32, @nativebit.Color) -> Self
-pub fn TextRun::new(Int32, Int32, color? : @nativebit.Color, background? : @nativebit.Color, weight? : FontWeight, italic? : Bool, family? : FontFamily, scale? : Float, underline? : Bool, strikethrough? : Bool) -> Self
+pub fn TextRun::letter_spacing(Self) -> Float?
+pub fn TextRun::new(Int32, Int32, color? : @nativebit.Color, background? : @nativebit.Color, weight? : FontWeight, italic? : Bool, family? : FontFamily, scale? : Float, letter_spacing? : Float, underline? : Bool, strikethrough? : Bool) -> Self
 pub fn TextRun::strikethrough(Self) -> Bool
 pub fn TextRun::underline(Self) -> Bool
 pub fn TextRun::with_range(Self, Int32, Int32) -> Self
@@ -1779,7 +1781,7 @@ pub(all) struct TextStyle {
 }
 pub fn TextStyle::default() -> Self
 pub fn TextStyle::with_family(Self, FontFamily) -> Self
-pub fn TextStyle::with_format(Self, weight? : FontWeight, italic? : Bool, family? : FontFamily, align? : TextAlign, line_height? : Float, max_lines? : Int32, ellipsis? : Bool) -> Self
+pub fn TextStyle::with_format(Self, weight? : FontWeight, italic? : Bool, family? : FontFamily, align? : TextAlign, line_height? : Float, letter_spacing? : Float, max_lines? : Int32, ellipsis? : Bool) -> Self
 pub fn TextStyle::with_runs(Self, Array[TextRun]) -> Self
 
 #derive(Eq, @debug.Debug)

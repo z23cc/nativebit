@@ -101,7 +101,7 @@
 | Terminal | 有 | `terminal` 屏幕模型与 Studio 终端 |
 | 字重、斜体、字体族、下划线 | 有 | `Ui::rich_text`、`TextRun`，另有背景、删除线、字号倍数和行内链接，见[文本样式](text.md)。Web 端含双向控制字符的段落按单一方向近似排布 |
 | 省略号、行数上限、对齐、行高 | 有 | `Ui::text` 的 `format` 参数，三个宿主的截断规则相同 |
-| 字间距 | 未排期 | 引擎和三个宿主都还没有这个选项 |
+| 字间距 | 有 | [段落和片段](text.md#字间距) 都可以按点设置，三个宿主支持 |
 | Text selection | P35 | 只读文本的选择与复制。文本命中和区间矩形接口已有，缺选择交互 |
 | Text view、Markdown | P35 | 可在 `Ui::rich_text` 之上实现 |
 | Diff view | P35 | 文本片段样式已有，缺逐行背景 |
@@ -145,7 +145,6 @@ moon run --target native apps/catalog_mac
 滑块、双滑块的两个滑柄、分栏拖柄和滚动条都提供步进和设置位置操作，数值文本与名称分开。普通进度条和通知中的进度条只读。页面、对话框和侧面板标题为一级标题，卡片和空状态标题为二级标题。
 
 普通树和虚拟树按行报告层级、选中和活动状态。分支直接接受展开和折叠操作。v6 没有树项的同级序号和总数字段，也没有表格、行列标题和单元格角色。
-||||||| parent of acacb8dd (Lay out spanning grid cells on fixed, fractional and content tracks)
 
 ### 网格布局
 

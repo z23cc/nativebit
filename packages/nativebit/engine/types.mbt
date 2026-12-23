@@ -310,7 +310,13 @@ let default_text_style : TextStyle = {
   font_size_pt: 14.0,
   color: @nb.Color::rgb(255, 255, 255),
   wrap: true,
-  format: { bits: 0U, line_height: 0.0, runs: None, ops: None, },
+  format: {
+    bits: 0U,
+    line_height: 0.0,
+    letter_spacing: 0,
+    runs: None,
+    ops: None,
+  },
 }
 
 ///|

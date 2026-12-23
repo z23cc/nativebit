@@ -148,6 +148,25 @@ static void test_mono_without_runs(int64_t appH) {
       nb_host_shape_styled(appH, wide, 4, 20.0f, -1.0f, kMono, 2, 0U, meta, wide_size);
   CHECK(narrow_id != 0U && wide_id != 0U);
   CHECK(narrow_size[0] > 0.0f && narrow_size[0] == wide_size[0]);
+  const uint32_t tracked[] = {FACE_MONO | 64U, 0U, SCALE_ONE, 1U, 3U, FACE_MONO,
+                              SCALE_ONE, 0U, 0x40000000U};
+  float spaced[2] = {0};
+  uint32_t id = nb_host_shape_styled(appH, narrow, 4, 20.0f, -1.0f, tracked, 9, 0U, meta, spaced);
+  CHECK(id != 0U && fabsf(spaced[0] - narrow_size[0] - 6.0f) < 0.05f);
+  float caret = 0.0f, spans[4] = {0};
+  CHECK(nb_host_shape_caret_x(appH, id, 0, 2, &caret) == 1);
+  CHECK(fabsf(caret - narrow_size[0] / 2 - 3.0f) < 0.05f);
+  CHECK(nb_host_shape_line_spans(appH, id, 0, 0, 4, spans, 2) == 1);
+  CHECK(fabsf(spans[1] - spans[0] - spaced[0]) < 0.05f);
+  const uint16_t clusters[] = {'e', 0x0301, 0xD83D, 0xDC69, 0x200D, 0xD83D, 0xDCBB};
+  float before[2], after[2];
+  const uint32_t spacing[] = {64U, 0U, 0x40000000U};
+  uint32_t a = nb_host_shape_paragraph(appH, clusters, 7, 20.0f, -1.0f, meta, before);
+  uint32_t b = nb_host_shape_styled(appH, clusters, 7, 20.0f, -1.0f, spacing, 3, 0U, meta, after);
+  CHECK(a && b && fabsf(after[0] - before[0] - 4.0f) < 0.05f);
+  nb_host_release_shape(appH, a);
+  nb_host_release_shape(appH, b);
+  nb_host_release_shape(appH, id);
   nb_host_release_shape(appH, narrow_id);
   nb_host_release_shape(appH, wide_id);
 

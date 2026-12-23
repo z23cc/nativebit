@@ -35,6 +35,7 @@ pub struct TextFormat {
   priv bits : UInt32
   /// Line pitch as a multiple of the font size. `0` keeps the font's own line height.
   line_height : Float
+  letter_spacing : Float
   priv runs : TextRuns?
   priv ops : TextOps?
 }
@@ -74,6 +75,7 @@ fn TextFormat::ops_with(self : TextFormat, other : TextFormat) -> TextOps? {
 fn same_format(a : TextFormat, b : TextFormat) -> Bool {
   a.bits == b.bits &&
   a.line_height == b.line_height &&
+  a.letter_spacing == b.letter_spacing &&
   (match (a.runs, b.runs) {
     (Some(a), Some(b)) => a.raw == b.raw
     (Some(runs), None) | (None, Some(runs)) => runs.raw.is_empty()
@@ -90,6 +92,7 @@ pub impl Debug for TextFormat with fn to_repr(self) {
       self.family(),
       self.align(),
       self.line_height,
+      self.letter_spacing,
       self.max_lines(),
       self.ellipsis(),
     ),
@@ -176,6 +179,7 @@ pub fn TextStyle::with_format(
   family? : FontFamily,
   align? : TextAlign,
   line_height? : Float,
+  letter_spacing? : Float,
   max_lines? : Int32,
   ellipsis? : Bool,
 ) -> TextStyle {
@@ -219,7 +223,15 @@ pub fn TextStyle::with_format(
   }
   {
     ..self,
-    format: { bits, line_height, runs: old.runs, ops: Some(text_ops), },
+    format: {
+      bits,
+      line_height,
+      letter_spacing: @nb.sanitize_float(
+        letter_spacing.unwrap_or(old.letter_spacing),
+      ),
+      runs: old.runs,
+      ops: Some(text_ops),
+    },
   }
 }
 
@@ -243,6 +255,7 @@ pub fn TextFormat::new(
   family? : FontFamily,
   align? : TextAlign,
   line_height? : Float,
+  letter_spacing? : Float,
   max_lines? : Int32,
   ellipsis? : Bool,
 ) -> TextFormat {
@@ -252,6 +265,7 @@ pub fn TextFormat::new(
     family?,
     align?,
     line_height?,
+    letter_spacing?,
     max_lines?,
     ellipsis?,
   ).format
@@ -271,6 +285,7 @@ pub struct TextRun {
   background : @nb.Color
   /// Font size as a multiple of the paragraph's.
   scale : Float
+  priv spacing : Float
 }
 
 ///|
@@ -287,7 +302,10 @@ const RunStrikeBit : UInt32 = 0x800U
 
 ///|
 /// The attributes that move glyphs.
-const RunShapeMask : UInt32 = 0x2FFU
+const RunShapeMask : UInt32 = 0x12FFU
+
+///|
+const RunSpacingBit : UInt32 = 0x1000U
 
 ///|
 pub fn TextRun::new(
@@ -299,6 +317,7 @@ pub fn TextRun::new(
   italic? : Bool,
   family? : FontFamily,
   scale~ : Float = 1.0,
+  letter_spacing? : Float,
   underline~ : Bool = false,
   strikethrough~ : Bool = false,
 ) -> TextRun {
@@ -333,7 +352,18 @@ pub fn TextRun::new(
     }
     None => @nb.Color::transparent()
   }
-  { start, end, attrs, ink, background, scale, }
+  if letter_spacing is Some(_) {
+    attrs = attrs | RunSpacingBit
+  }
+  {
+    start,
+    end,
+    attrs,
+    ink,
+    background,
+    scale,
+    spacing: @nb.sanitize_float(letter_spacing.unwrap_or(0)),
+  }
 }
 
 ///|
@@ -351,7 +381,24 @@ pub fn TextRun::colored(
     ink: color,
     background: @nb.Color::transparent(),
     scale: 1.0,
+    spacing: 0,
   }
+}
+
+///|
+/// A run can override a paragraph's spacing with zero.
+pub fn TextRun::letter_spacing(self : TextRun) -> Float? {
+  if (self.attrs & RunSpacingBit) != 0U {
+    Some(self.spacing)
+  } else {
+    None
+  }
+}
+
+///|
+fn TextRun::scaled_spacing(self : TextRun, base : Float) -> Float {
+  (if (self.attrs & RunSpacingBit) != 0U { self.spacing } else { base }) *
+  self.scale
 }
 
 ///|
@@ -423,7 +470,7 @@ fn same_runs(a : Array[TextRun], b : Array[TextRun], mask : UInt32) -> Bool {
     guard x.start == y.start &&
       x.end == y.end &&
       (x.attrs & mask) == (y.attrs & mask) &&
-      (mask == RunColorBit || x.scale == y.scale) &&
+      (mask == RunColorBit || (x.scale == y.scale && x.spacing == y.spacing)) &&
       (mask != RunColorBit || x.ink == y.ink) else {
       return false
     }

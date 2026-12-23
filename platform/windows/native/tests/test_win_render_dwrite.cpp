@@ -583,6 +583,13 @@ void test_styled_fonts(int64_t app) {
   CHECK(std::abs((caret(app, mono.id, 0, 3) - caret(app, mono.id, 0, 2)) -
                  (caret(app, mono.id, 0, 1) - caret(app, mono.id, 0, 0))) < 0.01f);
 
+  const auto tracked = shape_styled(app, text, 20.0f, -1.0f,
+                                   {kMono | 64U, 0, bits(1.0f), 1, 3, kMono, bits(1.0f), 0,
+                                    bits(2.0f)});
+  CHECK(std::abs(caret(app, tracked.id, 0, 4) - caret(app, mono.id, 0, 4) - 6.0f) < 0.05f);
+  CHECK(std::abs(caret(app, tracked.id, 0, 2) - caret(app, mono.id, 0, 2) - 3.0f) < 0.05f);
+  release(app, tracked.id);
+
   const auto default_style = shape_styled(app, text, 20.0f, -1.0f, {0, 0});
   const auto bold = shape_styled(app, text, 20.0f, -1.0f, {0, 0, 2, 4, kBold, bits(1.0f), 0});
   for (int32_t cu = 0; cu <= 4; ++cu) {

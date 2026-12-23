@@ -107,6 +107,7 @@ priv struct DeterministicShapeEntry {
   font_size_pt : Float
   /// Advance of each code unit of styled text.
   advances : Array[Float]?
+  rtl : Bool
   lines : Array[ShapedLine]
 }
 
@@ -117,7 +118,7 @@ priv struct DeterministicShapeEntry {
 ///
 /// UTF-16 safety: keeps valid high+low surrogate pairs indivisible across line breaks.
 /// Multi-code-point grapheme clusters (ZWJ sequences, regional indicators, VS16,
-/// combining marks) are intentionally treated as separate code points in this Tier 0/1 stub.
+/// combining marks) are approximated only for spaced text in this Tier 0/1 stub.
 struct DeterministicMetricsShaper {
   mut next_shape_id : UInt32
   mut font_epoch : UInt32
@@ -213,7 +214,13 @@ fn DeterministicShapeEntry::advance(
 ) -> (Float, Int32) {
   let (adv, step) = unit_advance(self.text, i, self.font_size_pt)
   match self.advances {
-    Some(advances) => (advances[i], step)
+    Some(advances) => {
+      let mut end = i + step
+      while end < advances.length() && advances[end] < 0 {
+        end += 1
+      }
+      (advances[i], end - i)
+    }
     None => (adv, step)
   }
 }
@@ -293,6 +300,7 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
     text,
     font_size_pt: size,
     advances: None,
+    rtl: false,
     lines,
   }
   {
@@ -339,17 +347,18 @@ pub fn DeterministicMetricsShaper::caret_x_for_utf16(
       target = target - 1
     }
   }
-  if target == lo {
-    return Some((0.0 : Float))
-  }
+
   let mut i = lo
   let mut x : Float = 0.0
   while i < target {
     let (adv, step) = entry.advance(i)
+    if i + step > target {
+      break
+    }
     x = x + adv
     i = i + step
   }
-  Some(x)
+  Some(if entry.rtl { ln.width_pt - x } else { x })
 }
 
 ///|
@@ -368,6 +377,7 @@ pub fn DeterministicMetricsShaper::utf16_for_x(
   let ln = entry.lines[line_idx]
   let lo = ln.utf16_start
   let hi = lo + ln.utf16_len
+  let x_pt = if entry.rtl { ln.width_pt - x_pt } else { x_pt }
   if x_pt.is_nan() || (x_pt.is_inf() && x_pt < 0.0) || x_pt <= 0.0 {
     return Some(lo)
   }
@@ -406,6 +416,7 @@ pub fn DeterministicMetricsShaper::glyph_utf16_for_x(
   let ln = entry.lines[line_idx]
   let lo = ln.utf16_start
   let hi = lo + ln.utf16_len
+  let x_pt = if entry.rtl { ln.width_pt - x_pt } else { x_pt }
   if lo >= hi || x_pt.is_nan() || (x_pt.is_inf() && x_pt < 0.0) || x_pt <= 0.0 {
     return Some(lo)
   }

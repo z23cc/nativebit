@@ -29,6 +29,34 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       |> ignore
     }
   })
+  d.section(
+    sc,
+    page,
+    "Letter spacing",
+    "A paragraph setting and a wider run.",
+    body => {
+      ui.rich_text(
+        sc,
+        body,
+        () => {
+          [
+            @widgets.RichRun::new("NativeBit   "),
+            @widgets.RichRun::new(
+              "RELEASE",
+              letter_spacing=4,
+              weight=Semibold,
+              underline=true,
+            ),
+            @widgets.RichRun::new("   01"),
+          ]
+        },
+        size=16,
+        color=p => p.text_primary,
+        format=@engine.TextFormat::new(letter_spacing=1),
+      )
+      |> ignore
+    },
+  )
   d.section(sc, page, "Badge", "A short status or count.", body => {
     let variants : Array[@widgets.ControlVariant] = [Soft, Solid, Outline]
     for variant in variants {

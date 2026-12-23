@@ -988,6 +988,20 @@ static BOOL nb_run_range(const uint32_t *run, int32_t len, NSRange *out) {
   return YES;
 }
 
+static float nb_letter_spacing(const uint32_t *word) {
+  float value;
+  memcpy(&value, word, sizeof(value));
+  return isfinite(value) ? value : 0.0f;
+}
+
+static void nb_space_range(NSMutableAttributedString *text, NSRange range, float spacing) {
+  if (range.length == 0 || spacing == 0.0f) {
+    return;
+  }
+  [text addAttribute:(__bridge NSString *)kCTLigatureAttributeName value:@0 range:range];
+  [text addAttribute:(__bridge NSString *)kCTKernAttributeName value:@(spacing) range:range];
+}
+
 static void nb_apply_run_fonts(
     NSMutableAttributedString *attr_str,
     float size_pt,
@@ -995,7 +1009,11 @@ static void nb_apply_run_fonts(
     const uint32_t *words,
     int32_t word_count) {
   NSMutableDictionary<NSNumber *, id> *fonts = nil;
-  for (int32_t i = 2; i + NB_RUN_WORDS <= word_count; i += NB_RUN_WORDS) {
+  const int32_t spaced = word_count >= 3 && (words[0] & 64U);
+  const int32_t stride = NB_RUN_WORDS + spaced;
+  NSUInteger cursor = 0;
+  const float base = spaced ? nb_letter_spacing(words + 2) : 0;
+  for (int32_t i = 2 + spaced; i <= word_count - stride; i += stride) {
     uint32_t face = words[i + 2] & NB_FACE_MASK;
     float scale = 1.0f;
     memcpy(&scale, &words[i + 3], sizeof(float));
@@ -1003,8 +1021,25 @@ static void nb_apply_run_fonts(
       scale = 1.0f;
     }
     NSRange range;
-    if ((face == base_face && scale == 1.0f) ||
-        !nb_run_range(&words[i], (int32_t)attr_str.length, &range)) {
+    if (!nb_run_range(&words[i], (int32_t)attr_str.length, &range)) {
+      continue;
+    }
+    if (spaced) {
+      NSString *text = attr_str.string;
+      NSUInteger start = range.location, end = NSMaxRange(range);
+      if (start > 0) {
+        start = NSMaxRange([text rangeOfComposedCharacterSequenceAtIndex:start - 1]);
+      }
+      end = NSMaxRange([text rangeOfComposedCharacterSequenceAtIndex:end - 1]);
+      if (start >= end || start < cursor) {
+        continue;
+      }
+      nb_space_range(attr_str, NSMakeRange(cursor, start - cursor), base);
+      range = NSMakeRange(start, end - start);
+      nb_space_range(attr_str, range, nb_letter_spacing(words + i + 5));
+      cursor = end;
+    }
+    if (face == base_face && scale == 1.0f) {
       continue;
     }
     float run_size = nb_clamped_size_pt(size_pt * scale);
@@ -1022,13 +1057,16 @@ static void nb_apply_run_fonts(
     }
     [attr_str addAttribute:(__bridge NSString *)kCTFontAttributeName value:font range:range];
   }
+  nb_space_range(attr_str, NSMakeRange(cursor, attr_str.length - cursor), base);
 }
 
 // Ranges a later binary search can trust: ascending and disjoint, whatever `words` holds.
 static NbHostColorRange *nb_copy_run_colors(
     const uint32_t *words, int32_t word_count, int32_t len, int32_t *out_count) {
   *out_count = 0;
-  int32_t cap = word_count > 2 ? (word_count - 2) / NB_RUN_WORDS : 0;
+  const int32_t spaced = word_count >= 3 && (words[0] & 64U);
+  const int32_t stride = NB_RUN_WORDS + spaced;
+  int32_t cap = word_count > 2 ? (word_count - 2 - spaced) / stride : 0;
   if (cap <= 0) {
     return NULL;
   }
@@ -1038,7 +1076,7 @@ static NbHostColorRange *nb_copy_run_colors(
   }
   int32_t count = 0;
   int32_t prev = 0;
-  for (int32_t i = 2; i + NB_RUN_WORDS <= word_count; i += NB_RUN_WORDS) {
+  for (int32_t i = 2 + spaced; i <= word_count - stride; i += stride) {
     NSRange range;
     if ((words[i + 2] & NB_RUN_COLORED) == 0U || !nb_run_range(&words[i], len, &range) ||
         (int32_t)range.location < prev) {
@@ -1239,6 +1277,7 @@ static uint32_t nb_recolor_shape(
     sid = nb_adopt_paragraph_locked(
         domain, lines, old.lineCount, colors, color_count, old.widthPt, old.heightPt, out_meta,
         out_size);
+    domain.shapeTable[@(sid)].spaced = old.spaced;
   } else {
     free(colors);
   }
@@ -1458,6 +1497,7 @@ static uint32_t nb_shape_paragraph_impl(
       os_unfair_lock_unlock(&domain->_lock);
       return 0;
     }
+    domain.shapeTable[@(sid)].spaced = word_count >= 3 && (style & 64U);
     uint64_t shape_cpu_t1_ns = nb_host_thread_cpu_ns();
     uint64_t shape_wall_t1_ns = nb_host_now_ns();
     domain.shapeCalls += 1ULL;
@@ -1498,6 +1538,44 @@ uint32_t nb_host_shape_styled(
   return nb_shape_paragraph_impl(
       app_handle, utf16, utf16_len, font_size_pt, max_w_pt, words, word_count, reuse_shape,
       out_meta, out_size);
+}
+
+// CoreText's insertion offsets bisect a kern and omit the last kern. Use the
+// same advance edges as the glyph painter for a spaced run, including RTL.
+static double nb_run_edge(CTLineRef line, CTRunRef run, double left, CFIndex at) {
+  if (!CFDictionaryContainsKey(CTRunGetAttributes(run), kCTKernAttributeName)) {
+    return CTLineGetOffsetForStringIndex(line, at, NULL);
+  }
+  const BOOL rtl = (CTRunGetStatus(run) & kCTRunStatusRightToLeft) != 0;
+  CFIndex n = CTRunGetGlyphCount(run);
+  for (CFIndex i = 0; i < n; ++i) {
+    CFIndex index;
+    CTRunGetStringIndices(run, CFRangeMake(i, 1), &index);
+    if ((index < at) == rtl) {
+      break;
+    }
+    CGSize advance;
+    CTRunGetAdvances(run, CFRangeMake(i, 1), &advance);
+    left += advance.width;
+  }
+  return left;
+}
+
+static double nb_spaced_caret(CTLineRef line, CFIndex at) {
+  double x = 0;
+  CFArrayRef runs = CTLineGetGlyphRuns(line);
+  CFRange text = CTLineGetStringRange(line);
+  CFIndex end = text.location + text.length;
+  for (CFIndex i = 0; i < CFArrayGetCount(runs); ++i) {
+    CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, i);
+    CFRange range = CTRunGetStringRange(run);
+    if (at >= range.location && (at < range.location + range.length ||
+                                 (at == end && at == range.location + range.length))) {
+      return nb_run_edge(line, run, x, at);
+    }
+    x += CTRunGetTypographicBounds(run, CFRangeMake(0, 0), NULL, NULL, NULL);
+  }
+  return CTLineGetOffsetForStringIndex(line, at, NULL);
 }
 
 int32_t nb_host_shape_line_spans(
@@ -1559,10 +1637,10 @@ int32_t nb_host_shape_line_spans(
         double at_a = rtl ? run_right : run_left;
         double at_b = rtl ? run_left : run_right;
         if (a > range.location) {
-          at_a = CTLineGetOffsetForStringIndex(ct_line, a, NULL);
+          at_a = nb_run_edge(ct_line, run, run_left, a);
         }
         if (b < range.location + range.length) {
-          at_b = CTLineGetOffsetForStringIndex(ct_line, b, NULL);
+          at_b = nb_run_edge(ct_line, run, run_left, b);
         }
         left = MIN(at_a, at_b);
         right = MAX(at_a, at_b);
@@ -1696,7 +1774,8 @@ int32_t nb_host_shape_caret_x(
     ct_line = (CTLineRef)CFRetain(ln->ct_line);
     os_unfair_lock_unlock(&domain->_lock);
 
-    CGFloat off = CTLineGetOffsetForStringIndex(ct_line, (CFIndex)abs_utf16, NULL);
+    CGFloat off = para.spaced ? nb_spaced_caret(ct_line, abs_utf16)
+                              : CTLineGetOffsetForStringIndex(ct_line, (CFIndex)abs_utf16, NULL);
     CFRelease(ct_line);
     *out_x_pt = (isfinite(off) && off >= 0.0) ? (float)off : 0.0f;
     return 1;
@@ -1749,6 +1828,39 @@ int32_t nb_host_shape_utf16_for_x(
       return 1;
     }
     CFIndex idx = CTLineGetStringIndexForPosition(ct_line, CGPointMake((CGFloat)x_pt, 0.0));
+    if (para.spaced && idx >= lo && idx <= hi) {
+      double distance = fabs(nb_spaced_caret(ct_line, idx) - x_pt);
+      CFArrayRef runs = CTLineGetGlyphRuns(ct_line);
+      double pen = 0;
+      for (CFIndex r = 0; r < CFArrayGetCount(runs); ++r) {
+        CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
+        double right = pen + CTRunGetTypographicBounds(run, CFRangeMake(0, 0), NULL, NULL, NULL);
+        if (x_pt >= pen && x_pt <= right &&
+            CFDictionaryContainsKey(CTRunGetAttributes(run), kCTKernAttributeName)) {
+          BOOL rtl = (CTRunGetStatus(run) & kCTRunStatusRightToLeft) != 0;
+          CFRange range = CTRunGetStringRange(run);
+          CFIndex end = range.location + range.length;
+          if (end <= hi && fabs((rtl ? pen : right) - x_pt) < distance) {
+            idx = end;
+            distance = fabs((rtl ? pen : right) - x_pt);
+          }
+          for (CFIndex g = 0; g < CTRunGetGlyphCount(run); ++g) {
+            CFIndex index;
+            CGSize advance;
+            CTRunGetStringIndices(run, CFRangeMake(g, 1), &index);
+            CTRunGetAdvances(run, CFRangeMake(g, 1), &advance);
+            double d = fabs(pen + (rtl ? advance.width : 0) - x_pt);
+            if (index >= lo && index <= hi && d < distance) {
+              idx = index;
+              distance = d;
+            }
+            pen += advance.width;
+          }
+          break;
+        }
+        pen = right;
+      }
+    }
     CFRelease(ct_line);
     if (idx == kCFNotFound || idx < (CFIndex)lo) {
       idx = (CFIndex)lo;

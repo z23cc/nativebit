@@ -702,7 +702,7 @@ pub struct RichRun {
   on_press : (() -> Unit)?
   // private fields
 }
-pub fn RichRun::new(String, color? : @nativebit.Color, background? : @nativebit.Color, weight? : @engine.FontWeight, italic? : Bool, family? : @engine.FontFamily, scale? : Float, underline? : Bool, strikethrough? : Bool, on_press? : () -> Unit, enabled? : () -> Bool, key? : UInt64) -> Self
+pub fn RichRun::new(String, color? : @nativebit.Color, background? : @nativebit.Color, weight? : @engine.FontWeight, italic? : Bool, family? : @engine.FontFamily, scale? : Float, letter_spacing? : Float, underline? : Bool, strikethrough? : Bool, on_press? : () -> Unit, enabled? : () -> Bool, key? : UInt64) -> Self
 
 pub struct RowState {
   active : () -> Bool

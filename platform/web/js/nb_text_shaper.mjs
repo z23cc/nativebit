@@ -209,14 +209,17 @@ function unpackStyle(style) {
   const [flags, limit] = u32;
   const colors = [];
   const fonts = [];
-  for (let i = 2; i < u32.length; i += 5) {
+  const extra = (flags >> 6) & 1;
+  const spacing = extra ? f32[2] : 0;
+  for (let i = 2 + extra; i + 5 + extra <= u32.length; i += 5 + extra) {
+    const gap = extra ? f32[i + 5] : 0;
     const start = u32[i], end = u32[i + 1], face = u32[i + 2], scale = f32[i + 3];
     if (face & 16) colors.push({ start, end, color: u32[i + 4] });
-    if ((face & 15) !== (flags & 15) || scale !== 1) {
-      fonts.push({ start, end, face: `${face & 15}:${scale}` });
+    if ((face & 15) !== (flags & 15) || scale !== 1 || gap !== spacing) {
+      fonts.push({ start, end, face: `${face & 15}:${scale}:${gap}` });
     }
   }
-  return { flags, limit, fonts, colors };
+  return { flags, limit, fonts, colors, spacing };
 }
 
 function packFloats(values) {
@@ -289,12 +292,12 @@ export function createShaper() {
   }
 
   // A negative `maxWidth` has no limit, and 0 is the narrowest box: one cluster on each line.
-  function layout(text, size, maxWidth, epoch, { flags, limit, fonts }) {
+  function layout(text, size, maxWidth, epoch, { flags, limit, fonts, spacing = 0 }) {
     const ui = familyAt(epoch);
     const faces = new Map();
-    const faceOf = (bits, scale) => {
+    const faceOf = (bits, scale, gap = spacing) => {
       const weight = bits & 3;
-      return { size: size * scale, family: bits & 8 ? "monospace" : ui,
+      return { gap, size: size * scale, family: bits & 8 ? "monospace" : ui,
         style: `${bits & 4 ? "italic " : ""}${weight ? `${400 + weight * 100} ` : ""}` };
     };
     const baseFace = faceOf(flags, 1);
@@ -313,12 +316,14 @@ export function createShaper() {
     };
     const pieceOf = (face, level, content, at, length) => {
       const m = metricsOf(face, level, content);
-      return { size: face.size, style: face.style, family: face.family,
+      const width = content && face.gap ? Math.max(0, m.width + face.gap) : m.width;
+      const shift = level & 1 ? width - m.width : 0;
+      return { shift, size: face.size, style: face.style, family: face.family,
         text: content, start: at, length, direction: level & 1 ? "rtl" : "ltr", level, x: 0,
-        width: m.width, ascent: m.fontBoundingBoxAscent ?? face.size * 0.8,
+        width, ascent: m.fontBoundingBoxAscent ?? face.size * 0.8,
         descent: m.fontBoundingBoxDescent ?? face.size * 0.2,
-        left: -m.actualBoundingBoxLeft, top: -m.actualBoundingBoxAscent,
-        right: m.actualBoundingBoxRight, bottom: m.actualBoundingBoxDescent };
+        left: shift - m.actualBoundingBoxLeft, top: -m.actualBoundingBoxAscent,
+        right: shift + m.actualBoundingBoxRight, bottom: m.actualBoundingBoxDescent };
     };
 
     const ellipsis = flags & 32;
@@ -340,7 +345,7 @@ export function createShaper() {
       const { length } = hardLine;
       const levels = directionLevels(hardLine, base);
       while (fonts[font]?.end <= start) ++font;
-      if (levels.length === 1 && !(fonts[font]?.start < start + Math.max(length, 1))) {
+      if (!spacing && levels.length === 1 && !(fonts[font]?.start < start + Math.max(length, 1))) {
         return [{ start: 0, end: length, face: baseFace, level: base }];
       }
       const clusterEnd = clusterEnds(hardLine);
@@ -354,9 +359,9 @@ export function createShaper() {
         const face = own ? faces.get(own.face) : baseFace;
         const order = levels[level]?.[1] ?? base;
         const fontEnd = (own ? own.end : fonts[font]?.start ?? Infinity) - start;
-        const end = clusterEnd(Math.min(length, fontEnd, levels[level]?.[0] ?? length));
+        const end = clusterEnd(Math.min(length, face.gap ? from + 1 : fontEnd, levels[level]?.[0] ?? length));
         const last = runs.at(-1);
-        if (last?.face === face && last.level === order) last.end = end;
+        if (!face.gap && last?.face === face && last.level === order) last.end = end;
         else runs.push({ start: from, end, face, level: order });
         from = end;
       } while (from < length);
@@ -405,6 +410,7 @@ export function createShaper() {
             continue;
           }
           edges ??= clusterEdges(hardLine);
+          if (run.face.gap) return at === from ? run.end : at;
           const first = edgeIndex(edges, at);
           const upTo = edge => metricsOf(run.face, run.level, hardLine.slice(at, edges[edge])).width;
           const last = longest(first + (at === from), edgeIndex(edges, run.end),
@@ -520,7 +526,7 @@ export function createShaper() {
       let from = place(0);
       for (const { index, segment } of graphemes.segment(text)) {
         const end = index + segment.length;
-        const to = place(advance(end));
+        const to = place(end === text.length ? width : advance(end));
         out.push({ start: start + index, end: start + end, from, to, piece, segment });
         from = to;
       }
@@ -564,7 +570,7 @@ export function createShaper() {
       for (const cell of all) {
         configureText(ctx, cell.piece.size, cell.piece, cell.piece.direction);
         const metric = ctx.measureText(cell.segment);
-        const origin = Math.min(cell.from, cell.to);
+        const origin = Math.min(cell.from, cell.to) + cell.piece.shift;
         cell.ink = { origin, left: origin - metric.actualBoundingBoxLeft,
           right: origin + metric.actualBoundingBoxRight };
       }

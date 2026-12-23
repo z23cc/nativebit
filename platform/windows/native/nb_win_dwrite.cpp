@@ -437,6 +437,8 @@ struct Fonts {
   float size = 14.0f;
   const uint32_t *runs = nullptr;
   int32_t run_words = 0;
+  int32_t stride = kRunWords;
+  float spacing = 0.0f;
 };
 
 DWRITE_FONT_WEIGHT weight_of(uint32_t face) {
@@ -455,9 +457,27 @@ const wchar_t *family_of(uint32_t face) {
 
 // `layout` holds the paragraph text of `[start, end)`, and a `…` after it when `cut`. The `…` has
 // the font of the character before it, or of the first hidden one on a line that shows no text.
-bool apply_fonts(IDWriteTextLayout *layout, const Fonts &fonts, int32_t start, int32_t end,
-                 bool cut) {
-  for (int32_t i = 0; i + kRunWords <= fonts.run_words; i += kRunWords) {
+bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts &fonts,
+                 int32_t start, int32_t end, bool cut) {
+  ComPtr<IDWriteTextLayout1> tracked;
+  ComPtr<IDWriteTypography> typography;
+  if (fonts.stride > kRunWords) {
+    if (FAILED(layout->QueryInterface(IID_PPV_ARGS(tracked.GetAddressOf()))) ||
+        FAILED(factory->CreateTypography(typography.GetAddressOf())) ||
+        FAILED(typography->AddFontFeature({DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, 0}))) {
+      return false;
+    }
+  }
+  const auto space = [&](int32_t from, int32_t to, float gap) {
+    if (from >= to || gap == 0.0f || !std::isfinite(gap)) {
+      return true;
+    }
+    const DWRITE_TEXT_RANGE range{static_cast<UINT32>(from - start), static_cast<UINT32>(to - from)};
+    return SUCCEEDED(layout->SetTypography(typography.Get(), range)) &&
+           SUCCEEDED(tracked->SetCharacterSpacing(0.0f, gap, 0.0f, range));
+  };
+  int32_t cursor = start;
+  for (int32_t i = 0; i <= fonts.run_words - fonts.stride; i += fonts.stride) {
     const uint32_t *run = fonts.runs + i;
     const int32_t from = std::max(static_cast<int32_t>(run[0]), start);
     int32_t to = std::min(static_cast<int32_t>(run[1]), end);
@@ -471,6 +491,14 @@ bool apply_fonts(IDWriteTextLayout *layout, const Fonts &fonts, int32_t start, i
     }
     const DWRITE_TEXT_RANGE range{static_cast<UINT32>(from - start),
                                   static_cast<UINT32>(to - from)};
+    if (tracked) {
+      float gap;
+      std::memcpy(&gap, run + kRunWords, sizeof(gap));
+      if (!space(cursor, from, fonts.spacing) || !space(from, to, gap)) {
+        return false;
+      }
+      cursor = to;
+    }
     const uint32_t face = run[2] & kFaceMask;
     const uint32_t changed = face ^ fonts.face;
     float scale = 1.0f;
@@ -484,7 +512,7 @@ bool apply_fonts(IDWriteTextLayout *layout, const Fonts &fonts, int32_t start, i
       return false;
     }
   }
-  return true;
+  return space(cursor, end + (cut ? 1 : 0), fonts.spacing);
 }
 
 // Lays out the paragraph text of `[start, end)` without its glyphs. `text` can have a `…` after it.
@@ -510,7 +538,7 @@ bool lay_out(IDWriteFactory *factory, const std::wstring &text, const Fonts &fon
   }
   const bool cut = text.size() > static_cast<size_t>(end - start);
   DWRITE_TEXT_METRICS metrics{};
-  if (!apply_fonts(shape.layout.Get(), fonts, start, end, cut) ||
+  if (!apply_fonts(factory, shape.layout.Get(), fonts, start, end, cut) ||
       FAILED(shape.layout->GetMetrics(&metrics)) || metrics.lineCount == 0 ||
       !line_metrics(shape, metrics, rtl)) {
     return false;
@@ -648,7 +676,7 @@ bool limit_lines(IDWriteFactory *factory, IDWriteFactory4 *factory4, const std::
 std::vector<ColorRange> run_colors(const Fonts &fonts, int32_t length) {
   std::vector<ColorRange> colors;
   int32_t previous = 0;
-  for (int32_t i = 0; i + kRunWords <= fonts.run_words; i += kRunWords) {
+  for (int32_t i = 0; i <= fonts.run_words - fonts.stride; i += fonts.stride) {
     const uint32_t *run = fonts.runs + i;
     const int32_t start = std::max(static_cast<int32_t>(run[0]), 0);
     const int32_t end = std::min(static_cast<int32_t>(run[1]), length);
@@ -1195,6 +1223,12 @@ uint32_t shape_text(int64_t handle, const uint16_t *utf16, int32_t len, float si
     fonts.face = style & kFaceMask;
     fonts.runs = words + kStyleWords;
     fonts.run_words = word_count - kStyleWords;
+    if ((style & 64U) != 0U && fonts.run_words > 0) {
+      std::memcpy(&fonts.spacing, fonts.runs, sizeof(fonts.spacing));
+      ++fonts.runs;
+      --fonts.run_words;
+      ++fonts.stride;
+    }
   }
   max_w = std::isfinite(max_w) && max_w >= 0.0f ? max_w : -1.0f;
   NbWinSrwWriteGuard lock(&app->render_lock);

@@ -79,6 +79,7 @@ typedef struct {
 } NbHostColorRange;
 
 @interface NbHostShapedParagraph : NSObject
+@property(nonatomic, assign) BOOL spaced;
 @property(nonatomic, assign) uint32_t shapeId;
 @property(nonatomic, assign) uint32_t fontEpoch;
 @property(nonatomic, assign) float widthPt;

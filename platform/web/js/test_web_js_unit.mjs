@@ -104,11 +104,14 @@ function testFrame() {
 const faceBold = 3, faceItalic = 4, faceMono = 8, colored = 16, noWrap = 16, ellipsis = 32;
 
 // The words of `StyledText::packed`. A run is [start, end, face, scale, color].
-function packedStyle(flags, limit = 0, runs = []) {
+function packedStyle(flags, limit = 0, runs = [], spacing = 0) {
   const words = [flags, limit];
-  for (const [start, end, face, scale = 1, color] of runs) {
+  const bits = value => new Uint32Array(Float32Array.of(value).buffer)[0];
+  if (flags & 64) words.push(bits(spacing));
+  for (const [start, end, face, scale = 1, color, gap = spacing] of runs) {
     words.push(start, end, face | (color === undefined ? 0 : colored),
-      new Uint32Array(Float32Array.of(scale).buffer)[0], color ?? 0);
+      bits(scale), color ?? 0);
+    if (flags & 64) words.push(bits(gap * scale));
   }
   return packBytesU16(new Uint8Array(Uint32Array.from(words).buffer));
 }
@@ -344,6 +347,18 @@ function testStyledPieces() {
   withTextCanvas((shaper, submit) => {
     const { shape_styled, shape_paragraph, shape_read_metrics_u16, shape_caret_x,
       shape_utf16_for_x, shape_line_spans_u16 } = shaper.imports;
+    const tracked = packedStyle(64, 0, [[1, 3, 0, 1, undefined, 4]], 2);
+    const spaced = shape_styled("aé👩‍💻", 10, -1, 1, tracked);
+    assert.deepEqual(shaper.get(spaced).lines[0].pieces.map(p => p.text), ["a", "é", "👩‍💻"]);
+    assert.deepEqual([0, 1, 3, 8].map(i => shape_caret_x(spaced, 0, i)), [0, 10, 22, 32]);
+    assert.equal(shape_utf16_for_x(spaced, 0, 21), 3);
+    const rtl = shape_styled("אב", 10, -1, 1, packedStyle(64, 0, [], 2));
+    assert.deepEqual([0, 1, 2].map(i => shape_caret_x(rtl, 0, i)), [20, 10, 0]);
+    const narrow = shape_styled("abc", 10, 19, 1, packedStyle(64, 0, [], 2));
+    assert.deepEqual(shaper.get(narrow).lines.map(l => l.width), [10, 10, 10]);
+    const cut = shape_styled("abc", 10, 20, 1, packedStyle(64 | noWrap | ellipsis, 0, [], 2));
+    assert.equal(shaper.get(cut).lines[0].width, 20);
+    assert.equal(shaper.get(cut).lines[0].length, 1);
     // "ab" plain, "cd" bold at twice the size, "ef" italic.
     const id = shape_styled("abcdef", 10, -1, 1,
       packedStyle(0, 0, [[2, 4, faceBold, 2], [4, 6, faceItalic]]), 0);

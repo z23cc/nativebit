@@ -1219,8 +1219,6 @@ int32_t nb_metal_precheck_window_packet_ext(
   return NB_SUBMIT_ACCEPTED;
 }
 
-// Inner body: must only be called while holding one GPU gate reservation. Sets *out_committed = YES
-// exactly when it committed a CB whose completion handler releases that reservation.
 // The color at UTF-16 offset `at`, with the range around it that shares it.
 static NbHostColorRange nb_color_range_at(
     NbHostShapedParagraph *para, int32_t at, uint32_t fallback) {
@@ -1244,6 +1242,8 @@ static NbHostColorRange nb_color_range_at(
   };
 }
 
+// Inner body: must only be called while holding one GPU gate reservation. Sets *out_committed = YES
+// exactly when it committed a CB whose completion handler releases that reservation.
 static int32_t nb_metal_submit_ext_to_texture_gated(
     NbAppContext *app,
     NbResourceDomain *domain,

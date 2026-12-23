@@ -482,6 +482,191 @@ void test_dwrite(int64_t app, int64_t target) {
   CHECK(nb_host_app_resource_counts(app, counts) == 1 && counts[4] == submits_before + 2);
 }
 
+constexpr uint32_t kBold = 3;
+constexpr uint32_t kMono = 8;
+constexpr uint32_t kNoWrap = 0x10;
+constexpr uint32_t kEllipsis = 0x20;
+constexpr uint32_t kColored = 0x10;
+
+struct Styled {
+  uint32_t id = 0;
+  uint32_t lines = 0;
+  float width = 0.0f;
+  float height = 0.0f;
+};
+
+template <size_t N>
+Styled shape_styled(int64_t app, const uint16_t (&text)[N], float size, float max_w,
+                    std::initializer_list<uint32_t> words, uint32_t reuse = 0) {
+  uint32_t meta[4]{};
+  float bounds[2]{};
+  const auto id =
+      nb_host_shape_styled(app, text, static_cast<int32_t>(N), size, max_w, words.begin(),
+                           static_cast<int32_t>(words.size()), reuse, meta, bounds);
+  CHECK(id != 0 && id == meta[0] && meta[1] == nb_host_app_font_epoch(app));
+  return {id, meta[2], bounds[0], bounds[1]};
+}
+
+void release(int64_t app, uint32_t id) {
+  nb_host_release_shape_epoch(app, id, nb_host_app_font_epoch(app));
+}
+
+struct Ink {
+  size_t gray = 0;
+  size_t red = 0;
+  size_t green = 0;
+  size_t other = 0;
+};
+
+Ink ink_between(int64_t target, float from, float to) {
+  Ink ink;
+  for (int32_t y = 0; y < kHeight; ++y) {
+    for (auto x = static_cast<int32_t>(from); x < static_cast<int32_t>(to); ++x) {
+      const uint32_t p = nb_host_offscreen_read_pixel(target, x, y);
+      const uint32_t r = p & 255U;
+      const uint32_t g = (p >> 8U) & 255U;
+      const uint32_t b = (p >> 16U) & 255U;
+      if (p != 0) {
+        ++(r == g && g == b   ? ink.gray
+           : g == 0 && b == 0 ? ink.red
+           : r == 0 && b == 0 ? ink.green
+                              : ink.other);
+      }
+    }
+  }
+  return ink;
+}
+
+void test_styled_fonts(int64_t app) {
+  constexpr uint16_t text[]{'i', 'i', 'M', 'M'};
+  uint32_t lines = 0;
+  const auto plain = shape(app, text, 20.0f, lines);
+  CHECK(caret(app, plain, 0, 3) - caret(app, plain, 0, 2) >
+        caret(app, plain, 0, 1) - caret(app, plain, 0, 0) + 2.0f);
+
+  const auto mono = shape_styled(app, text, 20.0f, -1.0f, {kMono, 0});
+  CHECK(std::abs((caret(app, mono.id, 0, 3) - caret(app, mono.id, 0, 2)) -
+                 (caret(app, mono.id, 0, 1) - caret(app, mono.id, 0, 0))) < 0.01f);
+
+  const auto default_style = shape_styled(app, text, 20.0f, -1.0f, {0, 0});
+  const auto bold = shape_styled(app, text, 20.0f, -1.0f, {0, 0, 2, 4, kBold, bits(1.0f), 0});
+  for (int32_t cu = 0; cu <= 4; ++cu) {
+    CHECK(caret(app, default_style.id, 0, cu) == caret(app, plain, 0, cu));
+  }
+  CHECK(caret(app, bold.id, 0, 2) == caret(app, plain, 0, 2));
+  CHECK(caret(app, bold.id, 0, 4) > caret(app, plain, 0, 4));
+
+  const auto large = shape_styled(app, text, 20.0f, -1.0f, {0, 0, 0, 2, 0, bits(2.0f), 0});
+  int32_t range[2]{};
+  float before[9]{};
+  float after[9]{};
+  CHECK(nb_host_shape_read_lines(app, plain, range, before, 1) == 1);
+  CHECK(nb_host_shape_read_lines(app, large.id, range, after, 1) == 1);
+  CHECK(std::abs(after[1] - before[1] * 2.0f) < 0.05f && after[4] > before[4]);
+  for (const auto id : {plain, mono.id, default_style.id, bold.id, large.id}) {
+    release(app, id);
+  }
+}
+
+void test_styled_colors(int64_t app, int64_t target) {
+  constexpr uint32_t red = rgba(255, 0, 0);
+  constexpr uint32_t green = rgba(0, 255, 0);
+  constexpr uint16_t text[]{'M', ' ', 'M'};
+  const auto draw = [&](const Styled &s) {
+    CHECK(submit(target, base_packet(0, {draw_shape(s.id, s.lines, 8, 8)}, {})) ==
+          NB_SUBMIT_ACCEPTED);
+  };
+  auto s =
+      shape_styled(app, text, 24.0f, -1.0f, {kMono, 0, 2, 3, kMono | kColored, bits(1.0f), red});
+  const float middle = 8.0f + (caret(app, s.id, 0, 1) + caret(app, s.id, 0, 2)) * 0.5f;
+  draw(s);
+  auto left = ink_between(target, 0, middle);
+  auto right = ink_between(target, middle, kWidth);
+  CHECK(left.gray > 20 && left.red == 0 && left.green == 0 && left.other == 0);
+  CHECK(right.red > 20 && right.gray == 0 && right.green == 0 && right.other == 0);
+
+  const int32_t count = nb_host_app_shape_count(app);
+  const float x = caret(app, s.id, 0, 3);
+  for (int i = 0; i < 1000; ++i) {
+    const auto next = shape_styled(app, text, 24.0f, -1.0f,
+                                   {kMono, 0, 0, 1, kMono | kColored, bits(1.0f), green}, s.id);
+    CHECK(next.id != s.id && next.width == s.width && next.height == s.height);
+    CHECK(nb_host_app_shape_count(app) == count + 1);
+    release(app, s.id);
+    s = next;
+  }
+  CHECK(nb_host_app_shape_count(app) == count && caret(app, s.id, 0, 3) == x);
+  draw(s);
+  left = ink_between(target, 0, middle);
+  right = ink_between(target, middle, kWidth);
+  CHECK(left.green > 20 && left.gray == 0 && left.red == 0);
+  CHECK(right.gray > 20 && right.green == 0 && right.red == 0);
+
+  release(app, s.id);
+  const auto fresh = shape_styled(app, text, 24.0f, -1.0f, {kMono, 0}, s.id);
+  CHECK(caret(app, fresh.id, 0, 3) == x);
+  release(app, fresh.id);
+}
+
+void test_styled_ellipsis(int64_t app) {
+  constexpr uint16_t text[]{'a', 'b', 'c', 'd', ' ', 'a', 'b', 'c', 'd', ' ', 'a', 'b',
+                            'c', 'd', ' ', 'a', 'b', 'c', 'd', ' ', 'a', 'b', 'c', 'd'};
+  constexpr float max_w = 60.0f;
+  int32_t ranges[4]{};
+  float measures[18]{};
+  const auto check_cut = [&](const Styled &s, int32_t line, int32_t line_start) {
+    CHECK(s.lines == static_cast<uint32_t>(line) + 1U);
+    CHECK(nb_host_shape_read_lines(app, s.id, ranges, measures, 2) == line + 1);
+    const int32_t start = ranges[line * 2];
+    const int32_t end = start + ranges[line * 2 + 1];
+    const float width = measures[line * 9];
+    CHECK(start == line_start && end > start && end < 24 && text[end - 1] != ' ');
+    CHECK(width <= max_w + 0.01f && s.width <= max_w + 0.01f);
+    CHECK(caret(app, s.id, line, end) < width);
+    float x = 0.0f;
+    CHECK(nb_host_shape_caret_x(app, s.id, line, end + 1, &x) == 0);
+    int32_t hit = -1;
+    CHECK(nb_host_shape_utf16_for_x(app, s.id, line, 1000.0f, &hit) == 1 && hit == end);
+    CHECK(nb_host_shape_glyph_utf16_for_x(app, s.id, line, 1000.0f, &hit) == 1 && hit == end - 1);
+    CHECK(nb_host_shape_utf16_for_x(app, s.id, line, 0.0f, &hit) == 1 && hit == start);
+  };
+
+  const auto full = shape_styled(app, text, 14.0f, max_w, {0, 0});
+  CHECK(full.lines > 2 && nb_host_shape_read_lines(app, full.id, ranges, measures, 2) == 2);
+  const int32_t second = ranges[2];
+  const float two_lines =
+      measures[1] + measures[2] + measures[3] + measures[10] + measures[11] + measures[12];
+  const auto two = shape_styled(app, text, 14.0f, max_w, {0, 2});
+  CHECK(two.lines == 2 && std::abs(two.height - two_lines) < 0.01f);
+  const auto cut = shape_styled(app, text, 14.0f, max_w, {kEllipsis, 2});
+  check_cut(cut, 1, second);
+  const auto single = shape_styled(app, text, 14.0f, max_w, {kEllipsis | kNoWrap, 0});
+  check_cut(single, 0, 0);
+  const auto wide = shape_styled(app, text, 14.0f, 1000.0f, {kEllipsis | kNoWrap, 1});
+  CHECK(nb_host_shape_read_lines(app, wide.id, ranges, measures, 1) == 1 && ranges[1] == 24);
+  for (const auto id : {full.id, two.id, cut.id, single.id, wide.id}) {
+    release(app, id);
+  }
+}
+
+void test_line_spans(int64_t app) {
+  constexpr uint16_t text[]{'a', 'b', 0x05D0, 0x05D1, 'c'};
+  uint32_t lines = 0;
+  const auto id = shape(app, text, 20.0f, lines);
+  float spans[8]{};
+  CHECK(nb_host_shape_line_spans(app, id, 0, 0, 5, spans, 4) == 1);
+  CHECK(std::abs(spans[0]) < 0.01f && std::abs(spans[1] - caret(app, id, 0, 5)) < 0.05f);
+  // `b` and the first Hebrew letter, with the second Hebrew letter between them.
+  CHECK(nb_host_shape_line_spans(app, id, 0, 1, 3, spans, 4) == 2);
+  CHECK(std::abs(spans[0] - caret(app, id, 0, 1)) < 0.05f && spans[1] + 2.0f < spans[2] &&
+        spans[2] < spans[3]);
+  CHECK(nb_host_shape_line_spans(app, id, 0, 1, 3, spans, 0) == 2);
+  CHECK(nb_host_shape_line_spans(app, id, 0, 3, 3, spans, 4) == 0);
+  CHECK(nb_host_shape_line_spans(app, id, 1, 0, 5, spans, 4) == -1);
+  release(app, id);
+  CHECK(nb_host_shape_line_spans(app, id, 0, 0, 5, spans, 4) == -1);
+}
+
 void test_damage(int64_t app) {
   constexpr auto setting = L"NATIVEBIT_D3D11_DAMAGE";
   const DWORD saved_length = GetEnvironmentVariableW(setting, nullptr, 0);
@@ -669,6 +854,11 @@ int main() {
   test_surface(app, target, surface);
   test_upload_pixels(app, target);
   test_dwrite(app, target);
+  test_styled_fonts(app);
+  test_styled_colors(app, target);
+  test_styled_ellipsis(app);
+  test_line_spans(app);
+  CHECK(nb_host_app_shape_count(app) == 0);
   test_logical_window(app);
   test_recover(app, target, surface);
   test_damage(app);

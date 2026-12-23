@@ -13,11 +13,25 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
+// The words of nb_host_shape_styled.
+constexpr uint32_t kFaceWeight = 0x3U;
+constexpr uint32_t kFaceItalic = 0x4U;
+constexpr uint32_t kFaceMono = 0x8U;
+constexpr uint32_t kFaceMask = 0xFU;
+constexpr uint32_t kStyleNoWrap = 0x10U;
+constexpr uint32_t kStyleEllipsis = 0x20U;
+constexpr uint32_t kRunColored = 0x10U;
+constexpr int32_t kStyleWords = 2;
+constexpr int32_t kRunWords = 5;
+
 struct PositionedGlyph {
   ComPtr<IDWriteFontFace> font;
   float em;
+  // y is relative to the baseline of the line.
   D2D1_POINT_2F origin;
   uint16_t index;
+  // UTF-16 offset of the cluster in the paragraph.
+  int32_t position;
 };
 
 struct Line {
@@ -28,14 +42,34 @@ struct Line {
   float metrics[9]{};
   bool has_ink = false;
   std::vector<PositionedGlyph> glyphs;
+  // A line that ends in `…` has a layout of its own, whose text begins at `start`.
+  ComPtr<IDWriteTextLayout> cut;
+  // A y inside this line in the layout that holds it.
+  float hit_y = 0.0f;
+};
+
+struct ColorRange {
+  int32_t start;
+  int32_t end;
+  uint32_t rgba;
 };
 
 struct Shape {
   ComPtr<IDWriteTextLayout> layout;
   uint32_t epoch = 0;
+  float width = 0.0f;
+  float height = 0.0f;
   std::vector<Line> lines;
   std::vector<int32_t> cluster_starts;
+  // Ascending and disjoint.
+  std::vector<ColorRange> colors;
 };
+
+IDWriteTextLayout *layout_of(const Shape &shape, const Line &line) {
+  return line.cut ? line.cut.Get() : shape.layout.Get();
+}
+
+int32_t layout_start(const Line &line) { return line.cut ? line.start : 0; }
 
 struct Icon {
   UINT width;
@@ -227,7 +261,17 @@ private:
     ComPtr<IDWriteFontFace> font(run.fontFace);
     ComPtr<IDWriteFontFace2> color_font;
     const bool color = SUCCEEDED(font.As(&color_font)) && color_font->IsColorFont();
+    int32_t position = desc ? static_cast<int32_t>(desc->textPosition) : line.start;
+    std::vector<int32_t> positions(count, -1);
+    if (desc && desc->clusterMap) {
+      for (UINT i = desc->stringLength; i-- > 0;) {
+        if (desc->clusterMap[i] < count) {
+          positions[desc->clusterMap[i]] = position + static_cast<int32_t>(i);
+        }
+      }
+    }
     for (UINT i = 0; i < count; ++i) {
+      position = std::max(position, positions[i]);
       const auto &m = metrics[i];
       const float l = static_cast<float>(m.leftSideBearing) * unit;
       const float r =
@@ -244,7 +288,8 @@ private:
         const float pad = color ? run.fontEmSize * 0.25f + 1.0f : 1.0f;
         union_ink(line, origin.x + l - pad, relative_y + t - pad, origin.x + r + pad,
                   relative_y + b + pad);
-        line.glyphs.push_back({font, run.fontEmSize, origin, run.glyphIndices[i]});
+        line.glyphs.push_back(
+            {font, run.fontEmSize, {origin.x, relative_y}, run.glyphIndices[i], position});
       }
     }
     return S_OK;
@@ -283,6 +328,7 @@ bool line_metrics(Shape &shape, const DWRITE_TEXT_METRICS &text) {
     line.length = static_cast<int32_t>(m.length - m.newlineLength);
     line.top = top;
     line.height = m.height;
+    line.hit_y = top + 0.5f * m.height;
     const float lead_before = extended.empty() ? 0.0f : extended[i].leadingBefore;
     const float lead_after = extended.empty() ? 0.0f : extended[i].leadingAfter;
     line.metrics[1] = m.baseline - lead_before;
@@ -314,19 +360,24 @@ bool line_metrics(Shape &shape, const DWRITE_TEXT_METRICS &text) {
   return true;
 }
 
-bool capture_clusters(Shape &shape, size_t length) {
-  if (length == 0) {
-    return true;
-  }
+bool read_clusters(const Shape &shape, std::vector<DWRITE_CLUSTER_METRICS> &clusters) {
   UINT count = 0;
   if (shape.layout->GetClusterMetrics(nullptr, 0, &count) != E_NOT_SUFFICIENT_BUFFER) {
     return false;
   }
-  std::vector<DWRITE_CLUSTER_METRICS> clusters(count);
-  if (FAILED(shape.layout->GetClusterMetrics(clusters.data(), count, &count))) {
+  clusters.resize(count);
+  return SUCCEEDED(shape.layout->GetClusterMetrics(clusters.data(), count, &count));
+}
+
+bool capture_clusters(Shape &shape, size_t length) {
+  if (length == 0) {
+    return true;
+  }
+  std::vector<DWRITE_CLUSTER_METRICS> clusters;
+  if (!read_clusters(shape, clusters)) {
     return false;
   }
-  shape.cluster_starts.reserve(count);
+  shape.cluster_starts.reserve(clusters.size());
   int32_t start = 0;
   for (const auto &cluster : clusters) {
     shape.cluster_starts.push_back(start);
@@ -339,6 +390,209 @@ int32_t cluster_start(const Shape &shape, int32_t position) {
   const auto &starts = shape.cluster_starts;
   const auto next = std::upper_bound(starts.begin(), starts.end(), position);
   return next == starts.begin() ? position : *(next - 1);
+}
+
+float clamped_size(float size) {
+  return std::isfinite(size) && size > 0.0f ? std::min(size, 2048.0f) : 14.0f;
+}
+
+// The fonts of a paragraph: one face and size, and the runs that differ from it.
+struct Fonts {
+  uint32_t face = 0;
+  float size = 14.0f;
+  const uint32_t *runs = nullptr;
+  int32_t run_words = 0;
+};
+
+DWRITE_FONT_WEIGHT weight_of(uint32_t face) {
+  constexpr DWRITE_FONT_WEIGHT weights[]{DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM,
+                                         DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_BOLD};
+  return weights[face & kFaceWeight];
+}
+
+DWRITE_FONT_STYLE style_of(uint32_t face) {
+  return (face & kFaceItalic) != 0U ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
+}
+
+const wchar_t *family_of(uint32_t face) {
+  return (face & kFaceMono) != 0U ? L"Consolas" : L"Segoe UI";
+}
+
+// `layout` holds the paragraph text of `[start, end)`, and a `…` after it when `cut`. The `…` has
+// the font of the character before it, or of the first hidden one on a line that shows no text.
+bool apply_fonts(IDWriteTextLayout *layout, const Fonts &fonts, int32_t start, int32_t end,
+                 bool cut) {
+  for (int32_t i = 0; i + kRunWords <= fonts.run_words; i += kRunWords) {
+    const uint32_t *run = fonts.runs + i;
+    const int32_t from = std::max(static_cast<int32_t>(run[0]), start);
+    int32_t to = std::min(static_cast<int32_t>(run[1]), end);
+    if (cut &&
+        (from < to ? to == end
+                   : start == end && from == start && static_cast<int32_t>(run[1]) > start)) {
+      to = end + 1;
+    }
+    if (from >= to) {
+      continue;
+    }
+    const DWRITE_TEXT_RANGE range{static_cast<UINT32>(from - start),
+                                  static_cast<UINT32>(to - from)};
+    const uint32_t face = run[2] & kFaceMask;
+    const uint32_t changed = face ^ fonts.face;
+    float scale = 1.0f;
+    std::memcpy(&scale, run + 3, sizeof(scale));
+    if (((changed & kFaceWeight) != 0U && FAILED(layout->SetFontWeight(weight_of(face), range))) ||
+        ((changed & kFaceItalic) != 0U && FAILED(layout->SetFontStyle(style_of(face), range))) ||
+        ((changed & kFaceMono) != 0U &&
+         FAILED(layout->SetFontFamilyName(family_of(face), range))) ||
+        (scale != 1.0f && std::isfinite(scale) && scale > 0.0f &&
+         FAILED(layout->SetFontSize(clamped_size(fonts.size * scale), range)))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Lays out the paragraph text of `[start, end)` without its glyphs. `text` can have a `…` after it.
+// A negative `max_w` keeps every hard line on one line.
+bool lay_out(IDWriteFactory *factory, const std::wstring &text, const Fonts &fonts, int32_t start,
+             int32_t end, float max_w, Shape &shape) {
+  const bool wrap = max_w >= 0.0f;
+  ComPtr<IDWriteTextFormat> format;
+  if (FAILED(factory->CreateTextFormat(family_of(fonts.face), nullptr, weight_of(fonts.face),
+                                       style_of(fonts.face), DWRITE_FONT_STRETCH_NORMAL, fonts.size,
+                                       L"", format.GetAddressOf())) ||
+      FAILED(format->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP
+                                          : DWRITE_WORD_WRAPPING_NO_WRAP)) ||
+      FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT>(text.size()), format.Get(),
+                                       wrap ? std::max(max_w, 1.0e-3f) : 1.0e7f, 1.0e7f,
+                                       shape.layout.GetAddressOf()))) {
+    return false;
+  }
+  const bool cut = text.size() > static_cast<size_t>(end - start);
+  DWRITE_TEXT_METRICS metrics{};
+  if (!apply_fonts(shape.layout.Get(), fonts, start, end, cut) ||
+      FAILED(shape.layout->GetMetrics(&metrics)) || metrics.lineCount == 0 ||
+      !line_metrics(shape, metrics)) {
+    return false;
+  }
+  shape.width = metrics.width;
+  shape.height = metrics.height;
+  return true;
+}
+
+bool capture_glyphs(Shape &shape, IDWriteFactory4 *factory) {
+  ComPtr<IDWriteTextRenderer> renderer;
+  renderer.Attach(new LayoutRenderer(shape, factory));
+  return SUCCEEDED(shape.layout->Draw(nullptr, renderer.Get(), 0.0f, 0.0f));
+}
+
+// Replaces `line` by its text up to a cluster boundary and a `…`, together no wider than `max_w`.
+// A negative `max_w` keeps the text up to the end of its hard line.
+bool cut_line(IDWriteFactory *factory, IDWriteFactory4 *factory4, const std::wstring &text,
+              const Fonts &fonts, const std::vector<DWRITE_CLUSTER_METRICS> &clusters, float max_w,
+              Line &line) {
+  const int32_t start = line.start;
+  size_t next = 0;
+  int32_t end = 0;
+  while (end < start && next < clusters.size()) {
+    end += clusters[next++].length;
+  }
+  float width = 0.0f;
+  while (next < clusters.size() && !clusters[next].isNewline) {
+    width += clusters[next].width;
+    if (max_w >= 0.0f && width > max_w) {
+      break;
+    }
+    end += clusters[next++].length;
+  }
+  for (;;) {
+    while (end > start && clusters[next - 1U].isWhitespace) {
+      end -= clusters[--next].length;
+    }
+    Shape shown;
+    const auto visible =
+        text.substr(static_cast<size_t>(start), static_cast<size_t>(end - start)) + L'\x2026';
+    if (!lay_out(factory, visible, fonts, start, end, -1.0f, shown)) {
+      return false;
+    }
+    if (end > start && max_w >= 0.0f && shown.width > max_w) {
+      end -= clusters[--next].length;
+      continue;
+    }
+    if (!capture_glyphs(shown, factory4)) {
+      return false;
+    }
+    const float top = line.top;
+    line = std::move(shown.lines.front());
+    line.cut = std::move(shown.layout);
+    line.start = start;
+    line.length = end - start;
+    line.top = top;
+    line.metrics[4] += top;
+    for (auto &glyph : line.glyphs) {
+      glyph.position += start;
+    }
+    return true;
+  }
+}
+
+// Drops the lines past `max_lines` (0 keeps all) and cuts the lines whose text does not fit.
+bool limit_lines(IDWriteFactory *factory, IDWriteFactory4 *factory4, const std::wstring &text,
+                 const Fonts &fonts, uint32_t style, uint32_t max_lines, float max_w,
+                 Shape &shape) {
+  const size_t total = shape.lines.size();
+  const size_t kept = max_lines != 0U ? std::min(total, static_cast<size_t>(max_lines)) : total;
+  const bool hides_text =
+      kept < total && static_cast<size_t>(shape.lines[kept].start) < text.size();
+  const bool ellipsis = (style & kStyleEllipsis) != 0U;
+  const bool may_overflow = ellipsis && (style & kStyleNoWrap) != 0U && max_w >= 0.0f;
+  shape.lines.resize(kept);
+  std::vector<DWRITE_CLUSTER_METRICS> clusters;
+  bool changed = kept < total;
+  float shift = 0.0f;
+  float width = 0.0f;
+  for (size_t i = 0; i < kept; ++i) {
+    auto &line = shape.lines[i];
+    line.top += shift;
+    line.metrics[4] += shift;
+    if ((ellipsis && hides_text && i + 1U == kept) || (may_overflow && line.metrics[0] > max_w)) {
+      const float height = line.height;
+      if ((clusters.empty() && !read_clusters(shape, clusters)) ||
+          !cut_line(factory, factory4, text, fonts, clusters, max_w, line)) {
+        return false;
+      }
+      shift += line.height - height;
+      changed = true;
+    }
+    width = std::max(width, line.metrics[0]);
+  }
+  if (changed) {
+    shape.width = width;
+    shape.height = shape.lines.back().top + shape.lines.back().height;
+  }
+  return true;
+}
+
+std::vector<ColorRange> run_colors(const Fonts &fonts, int32_t length) {
+  std::vector<ColorRange> colors;
+  int32_t previous = 0;
+  for (int32_t i = 0; i + kRunWords <= fonts.run_words; i += kRunWords) {
+    const uint32_t *run = fonts.runs + i;
+    const int32_t start = std::max(static_cast<int32_t>(run[0]), 0);
+    const int32_t end = std::min(static_cast<int32_t>(run[1]), length);
+    if ((run[2] & kRunColored) != 0U && start < end && start >= previous) {
+      colors.push_back({start, end, run[4]});
+      previous = end;
+    }
+  }
+  return colors;
+}
+
+uint32_t color_at(const Shape &shape, int32_t position, uint32_t fallback) {
+  const auto it =
+      std::upper_bound(shape.colors.begin(), shape.colors.end(), position,
+                       [](int32_t at, const ColorRange &range) { return at < range.end; });
+  return it != shape.colors.end() && it->start <= position ? it->rgba : fallback;
 }
 
 bool make_page(ID3D11Device *device, UINT dim, bool color, AtlasPage &page) {
@@ -808,28 +1062,91 @@ int32_t hit_for_x(int64_t handle, uint32_t id, int32_t line_index, float x, int3
   BOOL inside = FALSE;
   DWRITE_HIT_TEST_METRICS metrics{};
   x = std::clamp(x, -1.0e8f, 1.0e8f);
-  if (FAILED(shape->layout->HitTestPoint(x, line->top + 0.5f * line->height, &trailing, &inside,
-                                         &metrics))) {
+  auto *layout = layout_of(*shape, *line);
+  const int32_t offset = layout_start(*line);
+  if (FAILED(layout->HitTestPoint(x, line->hit_y, &trailing, &inside, &metrics))) {
     return 0;
   }
-  const auto start = static_cast<int32_t>(metrics.textPosition);
+  const auto start = offset + static_cast<int32_t>(metrics.textPosition);
   if (glyph) {
     if (start >= end) {
       FLOAT px = 0.0f;
       FLOAT py = 0.0f;
-      if (FAILED(shape->layout->HitTestTextPosition(static_cast<uint32_t>(end - 1), FALSE, &px, &py,
-                                                    &metrics))) {
+      if (FAILED(layout->HitTestTextPosition(static_cast<uint32_t>(end - 1 - offset), FALSE, &px,
+                                             &py, &metrics))) {
         return 0;
       }
     }
     const auto position =
-        std::clamp(static_cast<int32_t>(metrics.textPosition), line->start, end - 1);
+        std::clamp(offset + static_cast<int32_t>(metrics.textPosition), line->start, end - 1);
     *out = std::max(line->start, cluster_start(*shape, position));
   } else {
     const auto length = static_cast<int32_t>(metrics.length);
     *out = std::clamp(start + (trailing ? length : 0), line->start, end);
   }
   return 1;
+}
+
+uint32_t adopt_shape(NbWinDWriteState &d, Shape &&shape, uint32_t *meta, float *out_size) {
+  const uint32_t id = d.next_shape++;
+  shape.epoch = d.font_epoch;
+  meta[0] = id;
+  meta[1] = d.font_epoch;
+  meta[2] = static_cast<uint32_t>(shape.lines.size());
+  meta[3] = 0;
+  out_size[0] = shape.width;
+  out_size[1] = shape.height;
+  d.shapes.emplace(id, std::move(shape));
+  return id;
+}
+
+// `words` is null for a paragraph in the plain interface font.
+uint32_t shape_text(int64_t handle, const uint16_t *utf16, int32_t len, float size, float max_w,
+                    const uint32_t *words, int32_t word_count, uint32_t reuse, uint32_t *meta,
+                    float *out_size) {
+  auto *app = app_from(handle);
+  if (!app || !meta || !out_size) {
+    return 0;
+  }
+  std::wstring text;
+  if (utf16 && len > 0) {
+    text.resize(static_cast<size_t>(len));
+    static_assert(sizeof(wchar_t) == sizeof(uint16_t));
+    std::memcpy(text.data(), utf16, text.size() * sizeof(wchar_t));
+  }
+  const auto length = static_cast<int32_t>(text.size());
+  const bool styled = words && word_count >= kStyleWords;
+  const uint32_t style = styled ? words[0] : 0U;
+  Fonts fonts;
+  fonts.size = clamped_size(size);
+  if (styled) {
+    fonts.face = style & kFaceMask;
+    fonts.runs = words + kStyleWords;
+    fonts.run_words = word_count - kStyleWords;
+  }
+  max_w = std::isfinite(max_w) && max_w >= 0.0f ? max_w : -1.0f;
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  auto &d = *app->dwrite;
+  if (d.next_shape == 0) {
+    return 0;
+  }
+  if (styled && reuse != 0) {
+    if (const auto *old = find_shape(d, reuse)) {
+      Shape shape = *old;
+      shape.colors = run_colors(fonts, length);
+      return adopt_shape(d, std::move(shape), meta, out_size);
+    }
+  }
+  Shape shape;
+  const float wrap_w = (style & kStyleNoWrap) != 0U ? -1.0f : max_w;
+  if (!lay_out(d.factory.Get(), text, fonts, 0, length, wrap_w, shape) ||
+      !capture_clusters(shape, text.size()) || !capture_glyphs(shape, d.factory4.Get()) ||
+      (styled && !limit_lines(d.factory.Get(), d.factory4.Get(), text, fonts, style, words[1],
+                              max_w, shape))) {
+    return 0;
+  }
+  shape.colors = run_colors(fonts, length);
+  return adopt_shape(d, std::move(shape), meta, out_size);
 }
 
 } // namespace
@@ -971,57 +1288,72 @@ int32_t nb_host_app_icon_count(int64_t handle) {
 
 uint32_t nb_host_shape_paragraph(int64_t handle, const uint16_t *utf16, int32_t len, float size,
                                  float max_w, uint32_t *meta, float *out_size) {
+  return shape_text(handle, utf16, len, size, max_w, nullptr, 0, 0, meta, out_size);
+}
+
+uint32_t nb_host_shape_styled(int64_t handle, const uint16_t *utf16, int32_t len, float size,
+                              float max_w, const uint32_t *words, int32_t word_count,
+                              uint32_t reuse_shape, uint32_t *meta, float *out_size) {
+  return shape_text(handle, utf16, len, size, max_w, words, word_count, reuse_shape, meta,
+                    out_size);
+}
+
+int32_t nb_host_shape_line_spans(int64_t handle, uint32_t id, int32_t line_index, int32_t start,
+                                 int32_t end, float *out_spans, int32_t capacity) {
   auto *app = app_from(handle);
-  if (!app || !meta || !out_size) {
+  if (!app || !out_spans || capacity < 0) {
+    return -1;
+  }
+  NbWinSrwReadGuard lock(&app->render_lock);
+  const auto *shape = find_shape(*app->dwrite, id);
+  const auto *line = find_line(shape, line_index);
+  if (!line) {
+    return -1;
+  }
+  start = std::max(start, line->start);
+  end = std::min(end, line->start + line->length);
+  if (start >= end) {
     return 0;
   }
-  size = std::isfinite(size) && size > 0.0f ? std::min(size, 2048.0f) : 14.0f;
-  const bool constrained = std::isfinite(max_w) && max_w >= 0.0f;
-  const float width = constrained ? std::max(max_w, 1.0e-3f) : 1.0e7f;
-  std::wstring text;
-  if (utf16 && len > 0) {
-    text.resize(static_cast<size_t>(len));
-    static_assert(sizeof(wchar_t) == sizeof(uint16_t));
-    std::memcpy(text.data(), utf16, text.size() * sizeof(wchar_t));
+  auto *layout = layout_of(*shape, *line);
+  const auto position = static_cast<UINT32>(start - layout_start(*line));
+  const auto length = static_cast<UINT32>(end - start);
+  std::vector<DWRITE_HIT_TEST_METRICS> spans(4);
+  UINT32 count = 0;
+  HRESULT hr = layout->HitTestTextRange(position, length, 0.0f, 0.0f, spans.data(),
+                                        static_cast<UINT32>(spans.size()), &count);
+  if (hr == E_NOT_SUFFICIENT_BUFFER) {
+    spans.resize(count);
+    hr = layout->HitTestTextRange(position, length, 0.0f, 0.0f, spans.data(), count, &count);
   }
-  NbWinSrwWriteGuard lock(&app->render_lock);
-  auto &d = *app->dwrite;
-  if (d.next_shape == 0) {
-    return 0;
+  if (FAILED(hr)) {
+    return -1;
   }
-  ComPtr<IDWriteTextFormat> format;
-  if (FAILED(d.factory->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size,
-                                         L"", format.GetAddressOf())) ||
-      FAILED(format->SetWordWrapping(constrained ? DWRITE_WORD_WRAPPING_WRAP
-                                                 : DWRITE_WORD_WRAPPING_NO_WRAP))) {
-    return 0;
+  spans.resize(count);
+  std::sort(spans.begin(), spans.end(),
+            [](const auto &a, const auto &b) { return a.left < b.left; });
+  int32_t merged = 0;
+  float left = 0.0f;
+  float right = 0.0f;
+  const auto close = [&] {
+    if (right > left) {
+      if (merged < capacity) {
+        out_spans[merged * 2] = left;
+        out_spans[merged * 2 + 1] = right;
+      }
+      ++merged;
+    }
+  };
+  for (const auto &span : spans) {
+    if (span.left - right >= 0.01f || right <= left) {
+      close();
+      left = span.left;
+      right = left;
+    }
+    right = std::max(right, span.left + span.width);
   }
-  Shape shape;
-  if (FAILED(d.factory->CreateTextLayout(text.c_str(), static_cast<UINT>(text.size()), format.Get(),
-                                         width, 1.0e7f, shape.layout.GetAddressOf()))) {
-    return 0;
-  }
-  DWRITE_TEXT_METRICS metrics{};
-  if (FAILED(shape.layout->GetMetrics(&metrics)) || metrics.lineCount == 0 ||
-      !line_metrics(shape, metrics) || !capture_clusters(shape, text.size())) {
-    return 0;
-  }
-  ComPtr<IDWriteTextRenderer> renderer;
-  renderer.Attach(new LayoutRenderer(shape, d.factory4.Get()));
-  if (FAILED(shape.layout->Draw(nullptr, renderer.Get(), 0.0f, 0.0f))) {
-    return 0;
-  }
-  const uint32_t id = d.next_shape++;
-  shape.epoch = d.font_epoch;
-  d.shapes.emplace(id, std::move(shape));
-  meta[0] = id;
-  meta[1] = d.font_epoch;
-  meta[2] = metrics.lineCount;
-  meta[3] = 0;
-  out_size[0] = metrics.width;
-  out_size[1] = metrics.height;
-  return id;
+  close();
+  return merged;
 }
 
 int32_t nb_host_shape_read_lines(int64_t handle, uint32_t id, int32_t *ints, float *floats,
@@ -1077,11 +1409,12 @@ int32_t nb_host_shape_caret_x(int64_t handle, uint32_t id, int32_t line_index, i
     return 1;
   }
   const bool trailing = abs_utf16 == line->start + line->length;
-  const auto position = static_cast<UINT>(abs_utf16 - (trailing ? 1 : 0));
+  const auto position = static_cast<UINT>(abs_utf16 - layout_start(*line) - (trailing ? 1 : 0));
   DWRITE_HIT_TEST_METRICS metrics{};
   float y = 0.0f;
-  return SUCCEEDED(shape->layout->HitTestTextPosition(position, trailing ? TRUE : FALSE, out_x, &y,
-                                                      &metrics))
+  return SUCCEEDED(
+             layout_of(*shape, *line)
+                 ->HitTestTextPosition(position, trailing ? TRUE : FALSE, out_x, &y, &metrics))
              ? 1
              : 0;
 }
@@ -1162,6 +1495,8 @@ bool nb_win_dwrite_shape_quads(NbWinAppContext *app, ID3D11Device *device,
   for (uint32_t i = cmd.w2; i < cmd.w2 + cmd.w3; ++i) {
     const auto &line = shape.lines[i];
     const float baseline = std::round(y + line.metrics[4] * scale);
+    // A `…` has the color of the last character before it.
+    const int32_t last = line.start + std::max(line.length - 1, 0);
     for (const auto &glyph : line.glyphs) {
       NbWinAtlasQuad quad;
       if (!atlas_glyph(d, device, context, glyph, scale, quad)) {
@@ -1170,10 +1505,10 @@ bool nb_win_dwrite_shape_quads(NbWinAppContext *app, ID3D11Device *device,
       if (quad.view) {
         const float factor = std::max(1.0f, glyph.em * scale / 4096.0f);
         quad.rect[0] = std::round(x + glyph.origin.x * scale) + quad.rect[0] * factor;
-        quad.rect[1] = baseline + std::round((glyph.origin.y - line.metrics[4]) * scale) +
-                       quad.rect[1] * factor;
+        quad.rect[1] = baseline + std::round(glyph.origin.y * scale) + quad.rect[1] * factor;
         quad.rect[2] *= factor;
         quad.rect[3] *= factor;
+        quad.tint = color_at(shape, std::min(glyph.position, last), cmd.w6);
         out.push_back(std::move(quad));
       }
     }

@@ -11,6 +11,7 @@ struct NbWinAtlasQuad {
   float rect[4]{};
   float uv[4]{};
   bool color = false;
+  uint32_t tint = 0;
 };
 
 // The caller holds render_lock throughout preflight and atlas resolution.

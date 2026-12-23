@@ -887,7 +887,7 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
       }
       for (const auto &g : glyphs) {
         const size_t position = frame.instances.size();
-        append_atlas(frame.instances, g, cmd.w6, opacity(cmd.w7), nullptr);
+        append_atlas(frame.instances, g, g.tint, opacity(cmd.w7), nullptr);
         if (snapshot) snapshot->ink[i].include(snapshot->bounds(frame.instances.back().quad));
         batch_draw(frame, position, Glyph, g.view, scissor, clip);
       }

@@ -1,14 +1,20 @@
 ///|
-fn Terminal::sgr(self : Terminal, params : Array[Int32]) -> Unit {
+fn sgr(initial : Style, params : Array[Int32]) -> Style {
+  let mut current = initial
   for index = 0; index < params.length(); {
     let code = params[index]
-    let style = self.style
-    self.style = match code {
+    let style = current
+    current = match code {
       0 => default_style
       1 => { ..style, bold: true, }
+      2 => { ..style, dim: true, }
+      3 => { ..style, italic: true, }
+      9 => { ..style, strikethrough: true, }
+      23 => { ..style, italic: false, }
+      29 => { ..style, strikethrough: false, }
       4 => { ..style, underline: true, }
       7 => { ..style, inverse: true, }
-      22 => { ..style, bold: false, }
+      22 => { ..style, bold: false, dim: false, }
       24 => { ..style, underline: false, }
       27 => { ..style, inverse: false, }
       30..<=37 => { ..style, foreground: Indexed(code - 30), }
@@ -20,7 +26,7 @@ fn Terminal::sgr(self : Terminal, params : Array[Int32]) -> Unit {
       38 | 48 => {
         let (color, next) = extended_color(params, index + 1)
         if color is Some(color) {
-          self.style = if code == 38 {
+          current = if code == 38 {
             { ..style, foreground: color, }
           } else {
             { ..style, background: color, }
@@ -32,6 +38,7 @@ fn Terminal::sgr(self : Terminal, params : Array[Int32]) -> Unit {
     }
     continue index + 1
   }
+  current
 }
 
 ///|

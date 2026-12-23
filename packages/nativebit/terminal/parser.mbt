@@ -17,30 +17,62 @@ priv enum ParseState {
 }
 
 ///|
+priv struct Decoder {
+  mut parser : ParseState
+  mut utf_left : Int32
+  mut utf_value : Int32
+  mut utf_min : Int32
+}
+
+///|
+fn Decoder::new() -> Decoder {
+  { parser: Ground, utf_left: 0, utf_value: 0, utf_min: 0, }
+}
+
+///|
+priv struct Sink {
+  put : (Char) -> Unit
+  control : (Int32) -> Unit
+  escape : (Int32) -> Unit
+  dispatch_csi : (Csi, Char) -> Unit
+}
+
+///|
 pub fn Terminal::feed(self : Terminal, bytes : Bytes) -> Unit {
+  let sink : Sink = {
+    put: c => self.put(c),
+    control: b => self.control(b),
+    escape: b => self.escape(b),
+    dispatch_csi: (seq, c) => self.dispatch_csi(seq, c),
+  }
   for byte in bytes {
-    self.consume(byte.to_int())
+    self.decoder.consume(sink, byte.to_int())
   }
 }
 
 ///|
 pub fn Terminal::finish(self : Terminal) -> Unit {
+  self.decoder.finish(c => self.put(c))
+}
+
+///|
+fn Decoder::finish(self : Decoder, put : (Char) -> Unit) -> Unit {
   if self.utf_left != 0 {
-    self.put('�')
+    put('�')
     self.utf_left = 0
   }
   self.parser = Ground
 }
 
 ///|
-fn Terminal::consume(self : Terminal, byte : Int32) -> Unit {
+fn Decoder::consume(self : Decoder, sink : Sink, byte : Int32) -> Unit {
   if self.utf_left != 0 {
     if byte >= 0x80 && byte <= 0xbf {
       self.utf_value = (self.utf_value << 6) | (byte & 0x3f)
       self.utf_left -= 1
       if self.utf_left == 0 {
         let value = self.utf_value
-        self.put(
+        (sink.put)(
           if value >= self.utf_min &&
             value <= 0x10ffff &&
             (value < 0xd800 || value > 0xdfff) {
@@ -53,7 +85,7 @@ fn Terminal::consume(self : Terminal, byte : Int32) -> Unit {
       return
     }
     self.utf_left = 0
-    self.put('�')
+    (sink.put)('�')
   }
   if byte == 0x18 || byte == 0x1a {
     self.parser = Ground
@@ -72,22 +104,22 @@ fn Terminal::consume(self : Terminal, byte : Int32) -> Unit {
     return
   }
   if byte < 0x20 || byte == 0x7f {
-    self.control(byte)
+    (sink.control)(byte)
     return
   }
   match self.parser {
-    Ground => self.print_byte(byte)
-    EscapeStart => self.escape(byte)
+    Ground => self.print_byte(sink, byte)
+    EscapeStart => self.escape(sink, byte)
     EscapeIntermediate => if byte >= 0x30 { self.parser = Ground }
-    ControlSequence(csi) => self.csi_byte(csi, byte)
+    ControlSequence(csi) => self.csi_byte(sink, csi, byte)
     ControlString(_) => ()
   }
 }
 
 ///|
-fn Terminal::print_byte(self : Terminal, byte : Int32) -> Unit {
+fn Decoder::print_byte(self : Decoder, sink : Sink, byte : Int32) -> Unit {
   match byte {
-    0x20..<=0x7e => self.put(byte.unsafe_to_char())
+    0x20..<=0x7e => (sink.put)(byte.unsafe_to_char())
     0xc2..<=0xdf => {
       self.utf_value = byte & 0x1f
       self.utf_left = 1
@@ -103,7 +135,7 @@ fn Terminal::print_byte(self : Terminal, byte : Int32) -> Unit {
       self.utf_left = 3
       self.utf_min = 0x10000
     }
-    _ => self.put('�')
+    _ => (sink.put)('�')
   }
 }
 
@@ -119,7 +151,7 @@ fn Terminal::control(self : Terminal, byte : Int32) -> Unit {
 }
 
 ///|
-fn Terminal::escape(self : Terminal, byte : Int32) -> Unit {
+fn Decoder::escape(self : Decoder, sink : Sink, byte : Int32) -> Unit {
   self.parser = Ground
   match byte {
     0x20..<=0x2f => self.parser = EscapeIntermediate
@@ -134,6 +166,13 @@ fn Terminal::escape(self : Terminal, byte : Int32) -> Unit {
     0x5d => self.parser = ControlString(osc=true, escaped=false)
     0x50 | 0x58 | 0x5e | 0x5f =>
       self.parser = ControlString(osc=false, escaped=false)
+    _ => (sink.escape)(byte)
+  }
+}
+
+///|
+fn Terminal::escape(self : Terminal, byte : Int32) -> Unit {
+  match byte {
     0x37 => self.save_cursor()
     0x38 => self.restore_cursor()
     0x44 => self.advance_line()
@@ -172,13 +211,18 @@ fn Terminal::reset(self : Terminal) -> Unit {
 }
 
 ///|
-fn Terminal::csi_byte(self : Terminal, csi : Csi, byte : Int32) -> Unit {
+fn Decoder::csi_byte(
+  self : Decoder,
+  sink : Sink,
+  csi : Csi,
+  byte : Int32,
+) -> Unit {
   match byte {
     0x40..<=0x7e => {
       self.parser = Ground
       if !csi.unsupported {
         csi.params.push(csi.value)
-        self.dispatch_csi(csi, byte.unsafe_to_char())
+        (sink.dispatch_csi)(csi, byte.unsafe_to_char())
       }
     }
     0x3f if !csi.started => {
@@ -242,7 +286,7 @@ fn Terminal::dispatch_csi(self : Terminal, csi : Csi, command : Char) -> Unit {
         _ => ()
       }
     'X' => self.erase_line(self.row, self.col, (self.col + n).min(self.columns))
-    'm' => self.sgr(csi.params)
+    'm' => self.style = sgr(self.style, csi.params)
     's' => self.save_cursor()
     'u' => self.restore_cursor()
     _ => ()

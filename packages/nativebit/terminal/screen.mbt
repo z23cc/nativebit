@@ -11,6 +11,9 @@ pub(all) enum Color {
 pub(all) struct Style {
   foreground : Color
   background : Color
+  dim : Bool
+  italic : Bool
+  strikethrough : Bool
   bold : Bool
   underline : Bool
   inverse : Bool
@@ -27,6 +30,9 @@ pub(all) struct Cell {
 let default_style : Style = {
   foreground: Default,
   background: Default,
+  dim: false,
+  italic: false,
+  strikethrough: false,
   bold: false,
   underline: false,
   inverse: false,
@@ -65,10 +71,7 @@ struct Terminal {
   mut wrap : Bool
   mut visible : Bool
   mut style : Style
-  mut parser : ParseState
-  mut utf_left : Int32
-  mut utf_value : Int32
-  mut utf_min : Int32
+  decoder : Decoder
 }
 
 ///|
@@ -96,10 +99,7 @@ pub fn Terminal::new(
     wrap: false,
     visible: true,
     style: default_style,
-    parser: Ground,
-    utf_left: 0,
-    utf_value: 0,
-    utf_min: 0,
+    decoder: Decoder::new(),
   }
 }
 

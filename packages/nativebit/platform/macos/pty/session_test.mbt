@@ -55,8 +55,10 @@ test "local PTY runs commands and reports initial and resized dimensions" {
   assert_true(session.status() is @pty.Running)
   let output = StringBuilder()
   // Split each marker in the command so terminal echo cannot satisfy the check.
+  // The shell can print a job-control warning before the size, so match each line.
   write_shell_command(session, b"printf 'NB_%s\\n' READY; /bin/stty size\n")
-  expect_shell_output(session, output, "NB_READY\r\n13 37\r\n")
+  expect_shell_output(session, output, "NB_READY\r\n")
+  expect_shell_output(session, output, "\r\n13 37\r\n")
 
   session.resize(29, 61)
   write_shell_command(
@@ -64,7 +66,8 @@ test "local PTY runs commands and reports initial and resized dimensions" {
     b"exit 99\nprintf 'NB_%s\\n' SIZE; /bin/stty size\n",
     offset=b"exit 99\n".length(),
   )
-  expect_shell_output(session, output, "NB_SIZE\r\n29 61\r\n")
+  expect_shell_output(session, output, "NB_SIZE\r\n")
+  expect_shell_output(session, output, "\r\n29 61\r\n")
 }
 
 ///|

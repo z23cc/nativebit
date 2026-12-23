@@ -24,6 +24,16 @@ extern "C" fn running(handle : Handle) -> Bool = "nb_lsp_running"
 
 ///|
 #borrow(handle)
+extern "C" fn ready(handle : Handle) -> Bool = "nb_lsp_ready"
+
+///|
+/// True if poll can make progress, including buffered messages or peer exit.
+pub fn Client::ready(self : Client) -> Bool {
+  ready(self.handle)
+}
+
+///|
+#borrow(handle)
 extern "C" fn stop(handle : Handle) -> Unit = "nb_lsp_stop"
 
 ///|

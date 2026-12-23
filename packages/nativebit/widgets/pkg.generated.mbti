@@ -319,6 +319,7 @@ pub fn EditorAssist::cancel_completion(Self) -> Bool
 pub fn EditorAssist::complete(Self) -> Bool
 pub fn EditorAssist::complete_local(Self, CompletionRequest) -> Bool
 pub fn EditorAssist::completion_index(Self) -> Int32
+pub fn EditorAssist::completion_pending(Self, CompletionRequest) -> Bool
 pub fn EditorAssist::completions(Self) -> Array[String]
 pub fn EditorAssist::decorate(Self, Array[@engine.TextSpan]) -> Array[@engine.TextSpan]
 pub fn EditorAssist::diagnose(Self) -> Bool

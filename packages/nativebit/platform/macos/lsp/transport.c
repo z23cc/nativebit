@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <moonbit.h>
 #include <signal.h>
+#include <poll.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,6 +58,18 @@ MOONBIT_FFI_EXPORT int32_t nb_lsp_running(Client *c) {
   if (waitid(P_PID, c->pid, &info, WEXITED | WNOHANG | WNOWAIT) == 0)
     return info.si_pid == 0;
   return errno == EINTR;
+}
+
+MOONBIT_FFI_EXPORT int32_t nb_lsp_ready(Client *c) {
+  if (c->fd < 0) return 0;
+  if (c->used && !c->header) {
+    for (size_t i = 4; i <= c->used && i <= max_header; i++)
+      if (!memcmp(c->input + i - 4, "\r\n\r\n", 4)) return 1;
+    if (c->used >= max_header) return 1;
+  }
+  if (c->header && c->used >= c->header + c->body) return 1;
+  struct pollfd fd = {.fd = c->fd, .events = POLLIN | (c->head ? POLLOUT : 0)};
+  return poll(&fd, 1, 0) > 0 || !nb_lsp_running(c);
 }
 
 static int launch(pid_t *pid, int fd, char *path, char *root) {

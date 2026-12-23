@@ -12,6 +12,7 @@ pub struct Client {
 pub fn Client::alive(Self) -> Bool
 pub fn Client::close(Self) -> Unit
 pub fn Client::poll(Self) -> String?
+pub fn Client::ready(Self) -> Bool
 pub fn Client::send(Self, String) -> Bool
 pub fn Client::start(String, String) -> Self?
 

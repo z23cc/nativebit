@@ -95,10 +95,12 @@ class StudioSmokeTests(unittest.TestCase):
         (project / "moon.mod").write_text('name = "local/studio_check"\n', encoding="utf-8")
         (project / "moon.pkg").touch()
         source = project / "sample.mbt"
-        original = b"pub fn original() -> Int { 1 }\n"
-        source.write_bytes(original)
+        source.write_bytes(b"pub fn original() -> Int { 1 }\n")
         (project / "lib.mbt").write_bytes(b"pub fn project_answer() -> Int { 42 }\n")
         subprocess.run(["moon", "check"], cwd=project, check=True, timeout=30)
+        # The disk error may arrive before the corrected draft's empty batch.
+        original = b'pub fn sample() -> Int { "wrong" }\n'
+        source.write_bytes(original)
         subprocess.run(
             ["moon", "test", "--target", "native", "--deny-warn",
              "apps/studio/language_live_wbtest.mbt"],

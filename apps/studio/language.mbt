@@ -20,6 +20,8 @@ priv struct LanguageSession {
   mut deadline : UInt64
   mut client : @lsp.Client?
   mut initialized : Bool
+  mut barrier : Bool
+  mut latest : Json?
   mut checking : Bool
   mut serial : Int32
   mut sent : @widgets.CompletionRequest?
@@ -58,6 +60,8 @@ fn LanguageSession::new(
     deadline: 0UL,
     client: None,
     initialized: false,
+    barrier: false,
+    latest: None,
     checking: true,
     serial: 1,
     sent: None,
@@ -73,6 +77,8 @@ fn LanguageSession::reset(self : LanguageSession) -> Unit {
   }
   self.client = None
   self.initialized = false
+  self.barrier = false
+  self.latest = None
   self.sent = None
   self.deadline = 0UL
 }
@@ -100,14 +106,33 @@ fn LanguageSession::fallback(self : LanguageSession) -> Unit {
 
 ///|
 fn LanguageSession::active(self : LanguageSession) -> Bool {
-  !self.inbox.offline &&
+  guard !self.inbox.offline else { return false }
+  if self.client is Some(client) && !client.alive() {
+    return true
+  }
   !self.editor.is_composing() &&
   (
     self.checking ||
     self.inbox.pending is Some(_) ||
     self.sent is Some(_) ||
-    self.source != self.editor.text()
+    self.source != self.editor.text() ||
+    (self.client is Some(client) && client.ready())
   )
+}
+
+///|
+fn LanguageSession::publish(self : LanguageSession) -> Unit {
+  guard !self.barrier &&
+    self.latest is Some(batch) &&
+    self.assist.request_diagnostics() is Some(req) &&
+    req.source == self.source else {
+    return
+  }
+  self.latest = None
+  self.assist.publish_diagnostics(req, lsp_diagnostics(req.source, batch))
+  |> ignore
+  self.checking = false
+  self.status.set("MoonBit · checked")
 }
 
 ///|
@@ -170,7 +195,18 @@ fn LanguageSession::open(self : LanguageSession, client : @lsp.Client) -> Bool {
       "textDocument": { "version": 2, "uri": uri },
       "contentChanges": [{ "text": text }],
     },
-  })
+  }) &&
+  // moon-lsp can publish disk diagnostics during initialization. Its
+  // documentSymbol response follows the preceding draft check on stdio.
+  (
+    !self.barrier ||
+    rpc(client, {
+      "jsonrpc": "2.0",
+      "id": 0,
+      "method": "textDocument/documentSymbol",
+      "params": { "textDocument": { "uri": uri } },
+    })
+  )
 }
 
 ///|
@@ -192,9 +228,15 @@ fn LanguageSession::receive(
         encoding != "utf-16" {
         return false
       }
+      self.barrier = caps is { "documentSymbolProvider": true | Object(_), .. }
       return self.open(client)
     }
     { "id": 1, .. } => return false
+    { "id": 0, .. } if self.barrier => {
+      guard msg is { "result": _, .. } else { return false }
+      self.barrier = false
+      self.publish()
+    }
     { "method": "textDocument/publishDiagnostics", "params": params, .. } if self.initialized => {
       guard params is { "uri": String(uri), "diagnostics": Array(items), .. } &&
         uri == self.uri else {
@@ -203,16 +245,8 @@ fn LanguageSession::receive(
       if params is { "version": Number(v, ..), .. } && v != 2.0 {
         return true
       }
-      if self.assist.request_diagnostics() is Some(req) &&
-        req.source == self.source {
-        self.assist.publish_diagnostics(
-          req,
-          lsp_diagnostics(req.source, Json::array(items)),
-        )
-        |> ignore
-        self.checking = false
-        self.status.set("MoonBit · checked")
-      }
+      self.latest = Some(Json::array(items))
+      self.publish()
     }
     { "id": Number(id, ..), .. } if id == self.serial.to_double() => {
       guard self.sent is Some(req) else { return true }
@@ -234,6 +268,9 @@ fn LanguageSession::receive(
 ///|
 fn LanguageSession::pump(self : LanguageSession) -> Unit {
   guard self.active() else { return }
+  if self.client is Some(client) && !client.alive() {
+    return self.fallback()
+  }
   let now = @host.host_now_ns()
   let text = self.editor.text()
   if self.source != text {
@@ -243,8 +280,19 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
     self.status.set("Checking…")
     self.due = now + 350000000UL
   }
+  if self.sent is Some(req) && !self.assist.completion_pending(req) {
+    self.sent = None
+    if self.client is Some(client) {
+      rpc(client, {
+        "jsonrpc": "2.0",
+        "method": "$/cancelRequest",
+        "params": { "id": Json::number(self.serial.to_double()) },
+      })
+      |> ignore
+    }
+  }
   if self.inbox.pending is Some(req) {
-    if req.source == text {
+    if req.source == text && self.assist.completion_pending(req) {
       self.due = now
     } else {
       self.inbox.pending = None
@@ -281,7 +329,8 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
     let msg = @json.parse(body[:]) catch { _ => return self.fallback() }
     guard self.receive(client, msg) else { return self.fallback() }
   }
-  if !client.alive() || now >= self.deadline {
+  if !client.alive() ||
+    ((self.checking || self.sent is Some(_)) && now >= self.deadline) {
     self.fallback()
   }
 }
@@ -306,11 +355,23 @@ fn Studio::editor_assist(
   }
   let session = LanguageSession::new(sc, doc.buffer, exe, root, self.path)
   if !root.has_prefix("/") ||
-    !work.on_frame(sc, () => session.active(), () => {
-      if !sc.graph().is_write_gate_closed() {
-        session.pump()
-      }
-    }) {
+    !work.on_frame(
+      sc,
+      () => session.active(),
+      () => {
+        if !sc.graph().is_write_gate_closed() {
+          // Autofocus transfers (Find and modal layers) can bypass on_blur.
+          if (session.inbox.pending is Some(_) || session.sent is Some(_)) &&
+            !(self.mounted is Some((key, field)) &&
+            key == doc.key &&
+            self.driver.scene().focused_id() == field.id()) {
+            session.assist.cancel_completion() |> ignore
+          }
+          session.pump()
+        }
+      },
+      while_hidden=true,
+    ) {
     session.fallback()
   }
   session.assist

@@ -106,6 +106,16 @@ pub fn EditorAssist::request_completion(
 }
 
 ///|
+/// Check ownership before starting or continuing asynchronous provider work.
+pub fn EditorAssist::completion_pending(
+  self : EditorAssist,
+  request : CompletionRequest,
+) -> Bool {
+  self.current_completion() is Pending(current) &&
+  physical_equal(current, request)
+}
+
+///|
 /// Publish once, in provider order. Empty strings and no-op edits are ignored.
 /// A valid empty result closes the list.
 pub fn EditorAssist::publish_completions(

@@ -191,6 +191,96 @@ test "controls, skipped nodes and nested regions are outside the outer selection
 }
 
 ///|
+test "a field inside a selectable takes focus and selects its own text" {
+  let f = layered_fx()
+  let area = f.ui.selectable(f.scope, f.root, 10UL)
+  f.selection_line(area.node, "outside") |> ignore
+  let buffer = @signal.TextBuffer::new(f.scope, initial="edit here")
+  let field = f.ui.text_input(f.scope, area.node, 11UL, buffer)
+  f.frame()
+  area.region.select_all()
+  check_selection(area.region, 0, 7, "outside")
+  let r = f.driver.text_range_rects(field, 0, 4)[0]
+  let y = r.y + r.h / 2.0
+  f.driver.push_pointer(r.x + 1.0, y, Down)
+  assert_true(f.is_focused(field))
+  assert_false(f.driver.dragging())
+  assert_true(area.region.selection() is None)
+  f.driver.push_pointer(r.x + r.w, y, Move)
+  f.driver.push_pointer(r.x + r.w, y, Up)
+  assert_eq(buffer.selection(), (0, 4))
+  assert_eq(buffer.selected_text(), "edit")
+  assert_true(area.region.selection() is None)
+}
+
+///|
+fn Fx::drag_right(self : Fx, x : Float, y : Float) -> Unit {
+  self.driver.push_pointer(x, y, Down)
+  self.driver.push_pointer(x + 18.0, y, Move)
+  self.driver.push_pointer(x + 18.0, y, Up)
+}
+
+///|
+test "a drag beside a selectable reaches its parent and a drag on the text stays inside" {
+  let f = layered_fx()
+  let outer = f.ui.row(f.scope, f.root)
+  let phases = []
+  assert_true(f.driver.on_drag(outer, e => phases.push(e.phase)))
+  let area = f.ui.selectable(
+    f.scope,
+    outer,
+    10UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(80.0)),
+  )
+  let text = f.selection_line(area.node, "one two")
+  f.frame()
+  let r = f.driver.text_range_rects(text, 0, 1)[0]
+  f.drag_right(r.x + 100.0, r.y + 4.0)
+  assert_eq(phases, [Down, Move, Up])
+  assert_true(area.region.selection() is None)
+  phases.clear()
+  f.drag_right(r.x + 1.0, r.y + 4.0)
+  check_selection(area.region, 0, 3, "one")
+  assert_true(phases.is_empty())
+}
+
+///|
+test "a control with its own drag inside a selectable keeps the press" {
+  let f = layered_fx()
+  let area = f.ui.selectable(f.scope, f.root, 10UL)
+  let text = f.selection_line(area.node, "one two")
+  let button = f.ui.button(f.scope, area.node, 11UL, () => "Drag", () => ())
+  let phases = []
+  assert_true(f.driver.on_drag(button, e => phases.push(e.phase)))
+  f.frame()
+  let (x, y) = center(f.scene().abs_rect(button.id()).unwrap())
+  let r = f.driver.text_range_rects(text, 0, 1)[0]
+  f.driver.push_pointer(x, y, Down)
+  f.driver.push_pointer(r.x + 1.0, r.y + 4.0, Move)
+  f.driver.push_pointer(r.x + 1.0, r.y + 4.0, Up)
+  assert_eq(phases, [Down, Move, Up])
+  assert_true(area.region.selection() is None)
+}
+
+///|
+test "a click on selectable text clicks its parent but a drag selecting text does not" {
+  let f = layered_fx()
+  let outer = f.ui.column(f.scope, f.root)
+  let mut clicks = 0
+  assert_true(f.driver.on_action(outer, () => clicks += 1))
+  let area = f.ui.selectable(f.scope, outer, 10UL)
+  let text = f.selection_line(area.node, "one two")
+  f.frame()
+  let r = f.driver.text_range_rects(text, 0, 1)[0]
+  f.click_at(r.x + 1.0, r.y + 4.0)
+  assert_eq(clicks, 1)
+  assert_true(area.region.selection() is None)
+  f.drag_right(r.x + 1.0, r.y + 4.0)
+  check_selection(area.region, 0, 3, "one")
+  assert_eq(clicks, 1)
+}
+
+///|
 test "Mod+A and Mod+C copy the full selection and deliver host receipts" {
   let results = []
   let (f, region, a, _, _) = selectable_fx(on_copy=r => results.push(r))

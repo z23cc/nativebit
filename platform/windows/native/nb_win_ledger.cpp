@@ -707,7 +707,7 @@ void nb_win_ledger_push_host_cmd(
   nb_win_ledger_wake_ui(app);
 }
 
-void nb_win_ledger_push_ax_action(
+bool nb_win_ledger_push_ax_action(
     NbWinAppContext *app,
     uint32_t window_id,
     uint32_t action_kind,
@@ -716,11 +716,11 @@ void nb_win_ledger_push_ax_action(
     const uint8_t *str_utf8,
     size_t str_len) {
   NbWinLedgerState *st = nb_ledger(app);
-  if (st == nullptr || packed_id == 0ULL) return;
-  if (str_len > 4194304U) return;
+  if (st == nullptr || packed_id == 0ULL) return false;
+  if (str_len > 4194304U) return false;
   {
     NbWinSrwWriteGuard g(&app->ledger_lock);
-    if (st->ax_actions.size() >= kMaxAxActions) return;
+    if (st->ax_actions.size() >= kMaxAxActions) return false;
     uint64_t handle = st->next_ax_handle;
     if (handle == 0ULL) handle = 1ULL;
     st->next_ax_handle = handle + 1ULL;
@@ -739,6 +739,7 @@ void nb_win_ledger_push_ax_action(
     nb_append_entry_locked(st, serial, NB_DISPATCH_CHAN_AX_ACTION, window_id, handle);
   }
   nb_win_ledger_wake_ui(app);
+  return true;
 }
 
 uint64_t nb_win_ledger_store_ime_spill(

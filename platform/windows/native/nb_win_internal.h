@@ -187,7 +187,8 @@ void nb_win_ledger_push_host_cmd(
     float y,
     const uint8_t *str_utf8,
     size_t str_len);
-void nb_win_ledger_push_ax_action(
+// False when the action was not queued: the queue is full or the text too long.
+bool nb_win_ledger_push_ax_action(
     NbWinAppContext *app,
     uint32_t window_id,
     uint32_t action_kind,

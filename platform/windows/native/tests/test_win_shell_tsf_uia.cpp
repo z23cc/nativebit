@@ -16,6 +16,7 @@
 #include <ole2.h>
 #include <uiautomation.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -172,6 +173,7 @@ struct AxNodeSpec {
   uint32_t vmode;
   uint32_t total_cu;  // for unchanged / external
   int32_t row_index = 0;
+  int32_t row_count = 0;
 };
 
 std::vector<uint8_t> build_ax(
@@ -189,6 +191,7 @@ std::vector<uint8_t> build_ax(
     r.h = n.h;
     r.flags = n.flags | (n.vmode << 4);
     r.row_index = n.row_index;
+    r.row_count = n.row_count;
     r.label_off = static_cast<uint32_t>(pool.size());
     r.label_cu = static_cast<uint32_t>(n.label.size());
     for (char16_t c : n.label) {
@@ -525,17 +528,20 @@ void check_uia_packed_id(IUnknown *provider, uint64_t expected) {
   fragment->Release();
 }
 
-void check_uia_action(int64_t app, int64_t w, uint32_t rev, uint64_t expected_pk, uint32_t kind) {
+void check_uia_action(int64_t app, int64_t w, uint32_t rev, uint64_t expected_pk, uint32_t kind,
+                      const std::string &text = std::string()) {
   const auto entries = poll_all(app);
   CHECK(entries.size() == 1U);
   const NbDispatchEntry &entry = entries[0].e;
   CHECK(entry.channel == NB_DISPATCH_CHAN_AX_ACTION && entry.barrier_serial != 0ULL);
   uint32_t meta[3] = {};
   uint64_t pk = 0;
+  uint8_t utf8[16] = {};
   int32_t nbytes = 0;
-  CHECK(nb_host_take_ax_action(app, entry.payload_handle, meta, &pk, nullptr, 0, &nbytes) == 1);
+  CHECK(nb_host_take_ax_action(app, entry.payload_handle, meta, &pk, utf8, sizeof(utf8), &nbytes) == 1);
   CHECK(meta[0] == kind && meta[1] == win_id(w) && meta[2] == rev);
-  CHECK(pk == expected_pk && nbytes == 0);
+  CHECK(pk == expected_pk);
+  CHECK(std::string(reinterpret_cast<const char *>(utf8), static_cast<size_t>(nbytes)) == text);
   nb_host_ack_barrier(app, entry.barrier_serial);
 }
 
@@ -1691,6 +1697,13 @@ void check_uia_v6_validation(int64_t w) {
   rejects(NB_AX_ROLE_SEPARATOR, enabled | NB_AX_NODE_FLAG_PRESS, -1);
   rejects(NB_AX_ROLE_SLIDER, enabled, -1);
   rejects(NB_AX_ROLE_SLIDER, enabled, 10001);
+  rejects(NB_AX_ROLE_SLIDER, NB_AX_NODE_FLAG_SETTABLE, 0);
+  rejects(NB_AX_ROLE_SLIDER, NB_AX_NODE_FLAG_STEPPABLE, 0);
+  for (const int32_t steps : {10001, 10001 << 16, -1}) {
+    node.row_count = steps;
+    rejects(NB_AX_ROLE_SLIDER, enabled, 0);
+  }
+  node.row_count = 0;
   rejects(NB_AX_ROLE_PROGRESS_BAR, enabled, -2);
   rejects(NB_AX_ROLE_HEADING, enabled, 0);
   rejects(NB_AX_ROLE_TREE_ITEM, enabled, 0);
@@ -1710,6 +1723,8 @@ void test_uia_v6(int64_t app) {
   constexpr uint32_t expanded = NB_AX_NODE_FLAG_EXPANDED;
   constexpr uint32_t active = NB_AX_NODE_FLAG_ACTIVE;
   constexpr uint32_t expandable = NB_AX_NODE_FLAG_EXPANDABLE;
+  constexpr uint32_t settable = NB_AX_NODE_FLAG_SETTABLE;
+  constexpr uint32_t steppable = NB_AX_NODE_FLAG_STEPPABLE;
   constexpr uint32_t text = NB_AX_VALUE_MODE_INLINE;
   CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_NBAX_V6) != 0U);
   const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
@@ -1726,7 +1741,8 @@ void test_uia_v6(int64_t app) {
       {0xa1, -1, NB_AX_ROLE_LINK, 0, 0, 80, 24, enabled | press | focusable, u"Docs", u"", 0, 0, -1},
       {0xa2, -1, NB_AX_ROLE_TOGGLE_BUTTON, 0, 24, 80, 24, enabled | press | focusable | checked, u"Bold", u"", 0, 0, -1},
       {0xa3, -1, NB_AX_ROLE_DISCLOSURE, 0, 48, 80, 24, enabled | press | focusable, u"More", u"", 0, 0, -1},
-      {0xa4, -1, NB_AX_ROLE_SLIDER, 0, 72, 80, 24, enabled | focusable, u"Volume", u"3 of 10", text, 0, 3000},
+      {0xa4, -1, NB_AX_ROLE_SLIDER, 0, 72, 80, 24, enabled | focusable | settable | steppable, u"Volume",
+       u"3 of 10", text, 0, 3000, 250 | (2000 << 16)},
       {0xa5, -1, NB_AX_ROLE_SLIDER, 0, 96, 80, 24, 0U, u"Locked", u"", 0, 0, 5000},
       {0xa6, -1, NB_AX_ROLE_PROGRESS_BAR, 0, 120, 80, 24, enabled, u"Copy", u"42%", text, 0, 4200},
       {0xa7, -1, NB_AX_ROLE_PROGRESS_BAR, 0, 144, 80, 24, enabled, u"Busy", u"", 0, 0, -1},
@@ -1779,7 +1795,8 @@ void test_uia_v6(int64_t app) {
   for (const auto &[node, type] : types) check_uia_control_type(providers[node], type);
   const auto check_patterns = [&](NodeIndex node, const std::vector<PATTERNID> &expected) {
     for (const PATTERNID id : {UIA_InvokePatternId, UIA_TogglePatternId, UIA_ExpandCollapsePatternId,
-                               UIA_SelectionPatternId, UIA_SelectionItemPatternId, UIA_RangeValuePatternId}) {
+                               UIA_SelectionPatternId, UIA_SelectionItemPatternId, UIA_RangeValuePatternId,
+                               UIA_ValuePatternId}) {
       IUnknown *pattern = nullptr;
       CHECK(providers[node]->GetPatternProvider(id, &pattern) == S_OK);
       bool wanted = false;
@@ -1791,8 +1808,9 @@ void test_uia_v6(int64_t app) {
   check_patterns(link, {UIA_InvokePatternId});
   check_patterns(toggle, {UIA_TogglePatternId});
   check_patterns(disclosure, {UIA_ExpandCollapsePatternId});
-  check_patterns(slider, {UIA_RangeValuePatternId});
-  check_patterns(progress, {UIA_RangeValuePatternId});
+  check_patterns(slider, {UIA_RangeValuePatternId, UIA_ValuePatternId});
+  check_patterns(disabled_slider, {UIA_RangeValuePatternId});
+  check_patterns(progress, {UIA_RangeValuePatternId, UIA_ValuePatternId});
   check_patterns(tree, {UIA_SelectionPatternId});
   check_patterns(branch, {UIA_ExpandCollapsePatternId, UIA_SelectionItemPatternId});
   check_patterns(leaf, {UIA_ExpandCollapsePatternId, UIA_SelectionItemPatternId});
@@ -1815,33 +1833,48 @@ void test_uia_v6(int64_t app) {
   auto *invoke = uia_pattern<IInvokeProvider>(providers[link], UIA_InvokePatternId);
   CHECK(invoke->Invoke() == S_OK);
   check_uia_press(app, w, rev, nodes[link].pk);
-  invoke->Release();
   auto *toggle_provider = uia_pattern<IToggleProvider>(providers[toggle], UIA_TogglePatternId);
   ToggleState toggle_state = ToggleState_Indeterminate;
   CHECK(toggle_provider->get_ToggleState(&toggle_state) == S_OK && toggle_state == ToggleState_On);
   CHECK(toggle_provider->Toggle() == S_OK);
   check_uia_press(app, w, rev, nodes[toggle].pk);
 
-  const auto check_range = [](IRangeValueProvider *range, double expected, BOOL read_only) {
+  const auto check_range = [](IRangeValueProvider *range, double expected, BOOL read_only,
+                              double small_step = 0.0, double large_step = 0.0) {
     double value = -1.0;
     double low = -1.0;
     double high = -1.0;
     BOOL actual = !read_only;
+    CHECK(range->get_SmallChange(&value) == S_OK && value == small_step);
+    CHECK(range->get_LargeChange(&value) == S_OK && value == large_step);
     CHECK(range->get_Value(&value) == S_OK && value == expected);
     CHECK(range->get_Minimum(&low) == S_OK && low == 0.0);
     CHECK(range->get_Maximum(&high) == S_OK && high == 100.0);
     CHECK(range->get_IsReadOnly(&actual) == S_OK && actual == read_only);
   };
   auto *range = uia_pattern<IRangeValueProvider>(providers[slider], UIA_RangeValuePatternId);
-  check_range(range, 30.0, FALSE);
-  // The app owns the step: a target only says which way to go, once.
-  CHECK(range->SetValue(80.0) == S_OK);
-  check_uia_action(app, w, rev, nodes[slider].pk, NB_AX_ACTION_INCREMENT);
-  CHECK(range->SetValue(29.0) == S_OK);
-  check_uia_action(app, w, rev, nodes[slider].pk, NB_AX_ACTION_DECREMENT);
-  CHECK(range->SetValue(30.0) == S_OK);
-  CHECK(range->SetValue(100.5) == E_INVALIDARG);
-  CHECK(range->SetValue(-1.0) == E_INVALIDARG);
+  check_range(range, 30.0, FALSE, 2.5, 20.0);
+  // The app gets the target itself, however many steps away it is.
+  const std::pair<double, const char *> targets[] = {
+      {80.0, "8000"}, {29.0, "2900"}, {30.0, "3000"}, {33.337, "3334"}, {0.0, "0"}, {100.0, "10000"}};
+  for (const auto &[target, basis_points] : targets) {
+    CHECK(range->SetValue(target) == S_OK);
+    check_uia_action(app, w, rev, nodes[slider].pk, NB_AX_ACTION_SET_RANGE, basis_points);
+  }
+  for (const double refused : {100.5, -1.0, std::nan(""), HUGE_VAL}) {
+    CHECK(range->SetValue(refused) == E_INVALIDARG);
+  }
+  CHECK(poll_all(app).empty());
+  // The same slider puts its position in words, which nobody can write.
+  auto *slider_text = uia_pattern<IValueProvider>(providers[slider], UIA_ValuePatternId);
+  BOOL text_read_only = FALSE;
+  CHECK(slider_text->get_IsReadOnly(&text_read_only) == S_OK && text_read_only == TRUE);
+  CHECK(slider_text->SetValue(L"80") == not_supported);
+  // A full queue refuses the request instead of dropping it.
+  for (int i = 0; i < 256; i++) CHECK(range->SetValue(50.0) == S_OK);
+  CHECK(range->SetValue(50.0) == invalid_operation);
+  drain(app);
+  CHECK(poll_all(app).empty());
   auto *locked = uia_pattern<IRangeValueProvider>(providers[disabled_slider], UIA_RangeValuePatternId);
   check_range(locked, 50.0, TRUE);
   CHECK(locked->SetValue(60.0) == not_enabled);
@@ -1917,17 +1950,65 @@ void test_uia_v6(int64_t app) {
   nodes[slider].row_index = 4000;
   nodes[slider].value = u"4 of 10";
   CHECK(commit(tree) == 2);  // RangeValue.Value and Value.Value
-  check_range(range, 40.0, FALSE);
+  check_range(range, 40.0, FALSE, 2.5, 20.0);
+  CHECK(commit(tree) == 0);
+
+  // A pattern that comes or goes is one event, and a client still holding it is told so.
   nodes[busy].row_index = 1000;
   CHECK(commit(tree) == 1);
   check_patterns(busy, {UIA_RangeValuePatternId});
-  // Without a position again the pattern goes, and a client still holding it is told so.
   nodes[progress].row_index = -1;
+  CHECK(commit(tree) == 1);
   CHECK(commit(tree) == 0);
+  check_patterns(progress, {UIA_ValuePatternId});
   double value = 0.0;
+  BOOL read_only = FALSE;
   CHECK(progress_range->get_Value(&value) == not_supported);
+  CHECK(progress_range->get_IsReadOnly(&read_only) == not_supported);
+  CHECK(progress_range->SetValue(50.0) == not_supported);
+  nodes[progress].row_index = 4300;
+  CHECK(commit(tree) == 1);
+  check_range(progress_range, 43.0, TRUE);
+  nodes[slider].value.clear();
+  CHECK(commit(tree) == 1);
+  check_patterns(slider, {UIA_RangeValuePatternId});
+  BSTR words = nullptr;
+  CHECK(slider_text->get_Value(&words) == not_supported && words == nullptr);
+  CHECK(slider_text->get_IsReadOnly(&read_only) == not_supported);
+  nodes[link].flags &= ~press;
+  CHECK(commit(tree) == 1);
+  CHECK(commit(tree) == 0);
+  CHECK(invoke->Invoke() == not_supported);
+
+  // So is a level, down to the deepest one a heading has.
+  nodes[leaf].row_index = 3;
+  CHECK(commit(tree) == 1);
+  check_number(leaf, UIA_LevelPropertyId, 3);
+  nodes[heading].row_index = 3;
+  CHECK(commit(tree) == 1);
+  check_number(heading, UIA_HeadingLevelPropertyId, 80053);
+  nodes[deep_heading].row_index = 11;
+  CHECK(commit(tree) == 0);
+
+  // A slider that only steps has no target to take, nor does the progress bar it turns into.
+  nodes[slider].flags &= ~settable;
+  CHECK(commit(tree) == 0);
+  check_range(range, 40.0, TRUE, 2.5, 20.0);
+  CHECK(range->SetValue(50.0) == invalid_operation);
+  nodes[slider].role = NB_AX_ROLE_PROGRESS_BAR;
+  nodes[slider].flags = enabled;
+  // A control that is pressed some other way now does not answer the Invoke it once had.
+  nodes[link].role = NB_AX_ROLE_CHECK_BOX;
+  nodes[link].flags = enabled | press | focusable;
+  CHECK(commit(tree) == 1);  // StructureChanged
+  check_range(range, 40.0, TRUE);
+  CHECK(range->SetValue(50.0) == invalid_operation);
+  CHECK(invoke->Invoke() == not_supported);
+  CHECK(poll_all(app).empty());
 
   drain(app);
+  invoke->Release();
+  slider_text->Release();
   selection->Release();
   leaf_item->Release();
   leaf_expand->Release();

@@ -330,6 +330,7 @@ pub fn Ui::tab_strip(
     },
     enabled,
     () => overflows.get(),
+    () => cells.get(stop.peek()).map(c => c.0).unwrap_or(row),
     before_open=() => {
       let at = scene.scroll_offset(view.id()).unwrap_or((0.0, 0.0)).0
       let width = port().w

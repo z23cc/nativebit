@@ -99,6 +99,7 @@ pub fn Ui::toolbar(
   })
   let entry = sc.signal(0)
   let focused : Array[() -> Bool] = []
+  let contents : Array[@signal.NodeHandle] = []
   let on = (item : ToolbarItem) => enabled() && (item.enabled)()
   for i, item in items {
     let slot = self.fold_slot(sc, part_key(item.key, 0x54424C53UL), () => {
@@ -106,6 +107,7 @@ pub fn Ui::toolbar(
     })
     row.append(slot.node) |> ignore
     widths.push(slot.width)
+    contents.push(slot.content)
     if opens[i] {
       self.toolbar_line(sc, slot.content)
     }
@@ -184,6 +186,15 @@ pub fn Ui::toolbar(
     i => (items[i.reinterpret_as_int()].on_press)(),
     enabled,
     () => shown.get() < count,
+    () => {
+      let last = entry.peek()
+      let to = if items.get(last) is Some(item) && on(item) {
+        last
+      } else {
+        items.search_by(on).unwrap_or(0)
+      }
+      contents.get(to).unwrap_or(row)
+    },
   )
   sc.effect(() => {
     let n = shown.get()
@@ -223,7 +234,7 @@ fn Ui::toolbar_line(
 
 ///|
 /// The "…" button of a row whose overflow is a menu. The menu closes when `needed` stops holding,
-/// since its button is gone with it.
+/// since its button is gone with it; focus that was on the button goes into `refuge()`.
 fn Ui::menu_button_glyph(
   self : Ui,
   sc : @signal.Scope,
@@ -236,6 +247,7 @@ fn Ui::menu_button_glyph(
   on_pick : (UInt32) -> Unit,
   enabled : () -> Bool,
   needed : () -> Bool,
+  refuge : () -> @signal.NodeHandle,
   before_open~ : () -> Unit = () => (),
 ) -> Unit {
   let open = sc.memo(() => model.get().is_open())
@@ -267,5 +279,11 @@ fn Ui::menu_button_glyph(
   )
   self.driver.on_ax_expand(node, set_open) |> ignore
   sc.effect(() => if !needed() || !enabled() { set_open(false) })
+  let focus = self.driver.watch_focus(node)
+  sc.effect(() => {
+    if !needed() && focus() {
+      self.focus_soon(sc.graph().untrack(refuge))
+    }
+  })
   self.menu(sc, model, rows, on_pick, anchor_key=key)
 }

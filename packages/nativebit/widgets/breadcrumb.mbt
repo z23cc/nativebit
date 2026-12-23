@@ -33,7 +33,8 @@ pub fn breadcrumb_hidden(
 /// than its parent, or has more than `limit` items, the ones after the first go into a menu, as many
 /// as it takes, so the first and the last always stay. The menu needs a layered root.
 ///
-/// Each link is a Tab stop, as links in text are; Space and Return open it. A disabled item is a
+/// Each link is a Tab stop, as links in text are; Space and Return open it. Focus on a link that
+/// moves into the menu goes to the "more" button. A disabled item is a
 /// plain name. AX reads a group named `label`; NBAX v5 has no link role and no current state, so a
 /// link is a button and the name of the last item says that it is the current page.
 pub fn Ui::breadcrumb(
@@ -100,6 +101,8 @@ pub fn Ui::breadcrumb(
     out
   }
   let model = sc.signal(MenuModel::closed())
+  // Where focus goes from a link that folds: into the slot of the "more" button, once it is made.
+  let mut more = row
   // A part that could shrink would measure differently folded and shown, and never settle.
   let natural = {
     ..@engine.LayoutStyle::default(),
@@ -158,9 +161,17 @@ pub fn Ui::breadcrumb(
           },
           enabled,
           () => hidden.get() > 0,
+          () => row,
         )
+        more = slot.content
         return slot.node
       }
+      let focus = self.driver.watch_focus(slot.content)
+      s.effect(() => {
+        if index.get() >= 1 && index.get() <= hidden.get() && focus() {
+          self.focus_soon(more)
+        }
+      })
       let item = () => items().get(index.get())
       let name = () => item().map(item => item.label).unwrap_or("")
       let link = s.memo(() => {

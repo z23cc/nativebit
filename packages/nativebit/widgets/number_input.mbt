@@ -153,12 +153,6 @@ fn Ui::hold_button(
     }
   })
   again.val = Some(timer)
-  let inside = (ev : @signal.DragEvent) => {
-    ev.x >= ev.rect.x &&
-    ev.x < ev.rect.x + ev.rect.w &&
-    ev.y >= ev.rect.y &&
-    ev.y < ev.rect.y + ev.rect.h
-  }
   // A release inside also clicks, for a press that has already fired.
   let click_done = Ref(false)
   self.driver.on_drag(node, ev => {
@@ -169,10 +163,10 @@ fn Ui::hold_button(
         timer.start(hold_delay_ms)
         fire()
       }
-      Move => timer.set_paused(!inside(ev))
+      Move => timer.set_paused(!drag_inside(ev))
       Up => {
         timer.stop()
-        click_done.val = inside(ev)
+        click_done.val = drag_inside(ev)
       }
       Cancel => {
         timer.stop()

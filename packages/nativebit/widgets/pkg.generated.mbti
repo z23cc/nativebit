@@ -611,11 +611,30 @@ pub fn Metrics::regular() -> Self
 pub fn Metrics::space(Self, Spacing) -> Float
 pub fn Metrics::touch() -> Self
 
+pub struct NumberPadSpec {
+  decimals : Int32
+  separator : Char
+  max_length : Int32
+  left : PadKey?
+  extra : Array[PadKey]
+}
+pub fn NumberPadSpec::new(decimals? : Int32, separator? : Char, max_length? : Int32, left? : PadKey, extra? : Array[PadKey]) -> Self
+pub fn NumberPadSpec::type_text(Self, String, String) -> String
+
 #derive(Eq, @debug.Debug)
 pub(all) enum OtpKind {
   Digits
   Alphanumeric
 }
+
+pub struct PadKey {
+  label : String
+  name : String
+  // private fields
+}
+pub fn PadKey::action(String, () -> Unit, name? : String) -> Self
+pub fn PadKey::clear(label? : String, name? : String) -> Self
+pub fn PadKey::insert(String, text? : String, name? : String) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum PageItem {
@@ -1012,6 +1031,7 @@ pub fn Ui::new(@signal.SceneDriver, @signal.Scope, palette? : Palette, metrics? 
 pub fn Ui::new_box(Self, @signal.Scope, UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::next_key(Self) -> UInt64
 pub fn Ui::number_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double, (Double) -> Unit, min? : Double, max? : Double, step? : Double, precision? : Int32, enabled? : () -> Bool, error? : () -> String, invalid_message? : String, show_label? : Bool, width? : Float) -> @signal.NodeHandle
+pub fn Ui::number_pad(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> String, (String) -> Unit, spec? : NumberPadSpec, on_submit? : () -> Unit, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::otp_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> String, (String) -> Unit, on_complete? : (String) -> Unit, length? : Int32, kind? : OtpKind, masked? : Bool, groups? : Array[Int32], enabled? : () -> Bool, error? : () -> String, show_label? : Bool, cell_pt? : Float) -> @signal.NodeHandle
 pub fn Ui::pagination(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Int32, () -> Int32, (Int32) -> Unit, siblings? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::popover(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, placement? : @engine.Placement, width? : () -> Float, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, topmost? : Bool, gap_pt? : Float, margin_pt? : Float, label? : String, fade_out? : @signal.WorkbenchExt, on_exit_done? : () -> Unit) -> Bool

@@ -61,6 +61,13 @@ fn Ui::glyph_button(
 }
 
 ///|
+/// Whether the pointer of a drag is on the node it began on.
+fn drag_inside(event : @signal.DragEvent) -> Bool {
+  let r = event.rect
+  event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h
+}
+
+///|
 /// Focuses the first control in `node` after the next layout. `SceneDriver::focus_id` needs a node
 /// that is already laid out; a node mounted or uncovered just now is not.
 fn Ui::focus_soon(self : Ui, node : @signal.NodeHandle) -> Unit {

@@ -121,11 +121,5 @@ fn Studio::pick_reference(
     self.reference_source_current(origin) else {
     return session.notify("Source changed · search again")
   }
-  self.jump_to_symbol(
-    session,
-    results.offset,
-    loc.path,
-    loc.range,
-    reference=true,
-  )
+  self.jump_to_symbol(session, loc.path, loc.range, ReferenceAt(results.offset))
 }

@@ -447,6 +447,7 @@ fn Studio::editor_keys(self : Studio) -> Array[(UInt32, () -> Unit)] {
     (@engine.chord_key(0U, @engine.vk_f6), () => send(NextBuffer)),
   ]
   if self.language_server is Some(_) && path.has_suffix(".mbt") {
+    keys.push(primary('t', Navigate(ProjectSymbols)))
     keys.push(
       (@engine.chord_key(0U, @engine.vk_f12), () => send(Navigate(Definition))),
     )
@@ -601,6 +602,7 @@ fn editor_panel(
       let assist = ui.driver.graph().untrack(() => s.editor_assist(c, doc))
       if s.language is Some(session) &&
         physical_equal(session.editor, doc.buffer) {
+        s.symbol_picker(ui, c, session)
         ui.command_palette(
           c,
           902UL,
@@ -980,7 +982,7 @@ fn Studio::overlay_open(self : Studio) -> Bool {
   self.recovery.exit_warning ||
   self.pending_close is Some(_) ||
   self.search.open ||
-  (self.language is Some(session) && session.references.get().open) ||
+  (self.language is Some(session) && session.location_picker_open()) ||
   self.commands.get().open ||
   self.picker.get().open
 }

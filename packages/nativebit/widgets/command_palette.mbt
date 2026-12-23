@@ -400,6 +400,7 @@ pub fn Ui::command_palette(
   on_run : (UInt32) -> Unit,
   title~ : String = "Command Palette",
   placeholder~ : String = "Type a command",
+  empty_text~ : () -> String = () => "No matching commands",
   width~ : Float = 460.0,
   visible_rows~ : Int32 = 8,
 ) -> Bool {
@@ -565,7 +566,7 @@ pub fn Ui::command_palette(
         self.new_text(
           empty_scope,
           part_key(key, 0x50414C5F4E4F4E45UL),
-          () => "No matching commands",
+          empty_text,
           size=m => m.font_size_pt,
           color=p => p.text_muted,
           layout={

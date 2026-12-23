@@ -238,7 +238,7 @@ fn Studio::jump_to_result(
 /// AX activation can arrive before the old field commits its marked text.
 fn Studio::can_search(self : Studio) -> Bool {
   self.pending_close is None &&
-  !(self.language is Some(session) && session.references.get().open) &&
+  !(self.language is Some(session) && session.location_picker_open()) &&
   !self.picker.peek().open &&
   !self.commands.peek().open &&
   !self.recovery.exit_warning &&

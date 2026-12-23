@@ -2,6 +2,7 @@
 priv enum NavigationAction {
   Definition
   References
+  ProjectSymbols
   Signature
   History(Bool)
   Dismiss
@@ -87,6 +88,10 @@ fn Studio::navigate(self : Studio, action : NavigationAction) -> Unit {
   guard !session.inbox.offline else {
     return session.notify("Language service unavailable")
   }
+  if action is ProjectSymbols {
+    session.symbols.open()
+    return
+  }
   if action is References && !self.reference_source_current(doc) {
     return session.notify("Save or reload this file before finding references")
   }
@@ -169,6 +174,10 @@ fn Studio::show_symbol(
     return
   }
   session.cancel_symbol()
+  if query.rpc_name == "workspace/symbol" {
+    session.symbols.publish(session.root, session.serial, answer)
+    return
+  }
   guard session.revision.get() == query.revision &&
     self.documents.get(self.path) is Some(origin) &&
     self.owns_editor(origin.key) else {
@@ -185,27 +194,33 @@ fn Studio::show_symbol(
   guard definition_location(session.root, answer) is Some((path, range)) else {
     return session.notify("No unique definition in this project")
   }
-  self.jump_to_symbol(session, query.offset, path, range, reference=false)
+  self.jump_to_symbol(session, path, range, DefinitionAt(query.offset))
+}
+
+///|
+priv enum JumpTarget {
+  DefinitionAt(Int32)
+  ReferenceAt(Int32)
+  Declaration(String)
 }
 
 ///|
 fn Studio::jump_to_symbol(
   self : Studio,
   session : LanguageSession,
-  offset : Int32,
   path : String,
   range : Json,
-  reference~ : Bool,
+  destination : JumpTarget,
 ) -> Unit {
   let existing = self.documents.get(path)
-  let stale = if reference {
-    "Reference changed · search again"
-  } else {
-    "Definition changed · check the target"
+  let stale = match destination {
+    ReferenceAt(_) => "Reference changed · search again"
+    DefinitionAt(_) => "Definition changed · check the target"
+    Declaration(_) => "Symbol changed · search again"
   }
   let doc = match existing {
     Some(doc) => {
-      if path != self.path {
+      if path != self.path || destination is Declaration(_) {
         if doc.dirty() || doc.buffer.is_composing() {
           return session.notify("Save the target before jumping")
         }
@@ -232,11 +247,18 @@ fn Studio::jump_to_symbol(
     }
   }
   let target = doc.buffer.text()
-  guard definition_range(target, range) is Some(selection) &&
-    (
-      (!reference && path == self.path) ||
-      matches_reference(session.editor.text(), offset, target, selection)
-    ) else {
+  let resolved = match (definition_range(target, range), destination) {
+    (None, _) => None
+    (Some(span), Declaration(name)) => declaration_name(target, span, name)
+    (Some(span), DefinitionAt(_)) if path == self.path => Some(span)
+    (Some(span), DefinitionAt(offset) | ReferenceAt(offset)) =>
+      if matches_reference(session.editor.text(), offset, target, span) {
+        Some(span)
+      } else {
+        None
+      }
+  }
+  guard resolved is Some(selection) else {
     if existing is None {
       doc.text.close()
     }

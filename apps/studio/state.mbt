@@ -300,10 +300,11 @@ fn update(s : Studio, msg : Msg) -> Studio {
     }
     return s
   }
-  if s.language is Some(session) && session.references.peek().open {
+  if s.language is Some(session) && session.location_picker_open() {
     match msg {
       CloseWindow => {
         session.references.set(@widgets.CommandPaletteModel::closed())
+        session.symbols.model.set(@widgets.CommandPaletteModel::closed())
         s.review_window()
       }
       FilesChanged => s.reload_rows()

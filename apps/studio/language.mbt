@@ -25,6 +25,7 @@ priv struct LanguageSession {
   mut checking : Bool
   revision : @signal.Memo[Int32]
   notice : @signal.Signal[(Int32, String)?]
+  symbols : SymbolPicker
   references : @signal.Signal[@widgets.CommandPaletteModel]
   mut results : ReferenceResults?
   mut query : SymbolQuery?
@@ -62,6 +63,7 @@ fn LanguageSession::new(
   let session : LanguageSession = {
     revision,
     notice: scope.signal(None),
+    symbols: SymbolPicker::new(scope),
     references: scope.signal(@widgets.CommandPaletteModel::closed()),
     results: None,
     query: None,
@@ -115,6 +117,7 @@ fn LanguageSession::fallback(self : LanguageSession, reason : String) -> Unit {
     None => self.sent
   }
   self.cancel_symbol()
+  self.symbols.status.set("Language service unavailable")
   self.close()
   self.status.set("Language service unavailable (\{reason}) · local only")
   self.assist.diagnose() |> ignore
@@ -311,9 +314,13 @@ fn LanguageSession::send_lookup(
   self.serial += 1
   self.deadline = now +
     (if self.index_ready { 10_000_000_000UL } else { 45_000_000_000UL })
-  let params : Map[String, Json] = {
-    "textDocument": { "uri": Json::string(self.uri) },
-    "position": lsp_position(self.source, offset),
+  let params : Map[String, Json] = if rpc_name == "workspace/symbol" {
+    { "query": Json::string(self.symbols.term) }
+  } else {
+    {
+      "textDocument": { "uri": Json::string(self.uri) },
+      "position": lsp_position(self.source, offset),
+    }
   }
   if rpc_name == "textDocument/references" {
     params["context"] = { "includeDeclaration": true }
@@ -382,7 +389,10 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
     guard self.send_lookup(client, now, "textDocument/completion", req.end) else {
       return self.fallback("completion send failed")
     }
-  } else if !self.checking && self.query is Some(q) && q.id is None {
+  } else if !self.checking &&
+    self.query is Some(q) &&
+    q.id is None &&
+    (q.rpc_name != "workspace/symbol" || now >= self.symbols.due) {
     guard self.send_lookup(client, now, q.rpc_name, q.offset) else {
       return self.fallback("navigation send failed")
     }
@@ -398,10 +408,15 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
   }
   if !self.checking &&
     self.query is Some(q) &&
+    q.id is Some(_) &&
     q.answer is None &&
     now >= self.deadline {
     self.cancel_symbol()
-    self.notify("Symbol request timed out")
+    if q.rpc_name == "workspace/symbol" {
+      self.symbols.status.set("Search timed out · change the query to retry")
+    } else {
+      self.notify("Symbol request timed out")
+    }
   }
   if !client.alive() ||
     ((self.checking || self.sent is Some(_)) && now >= self.deadline) {
@@ -455,7 +470,9 @@ fn Studio::editor_assist(
             self.driver.scene().focused_id() == field.id()) {
             session.assist.cancel_completion() |> ignore
           }
-          if session.query is Some(_) && !self.owns_editor(doc.key) {
+          if session.query is Some(pending) &&
+            pending.rpc_name != "workspace/symbol" &&
+            !self.owns_editor(doc.key) {
             session.cancel_symbol()
           }
           session.pump()

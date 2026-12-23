@@ -82,7 +82,8 @@ pub(all) struct PixelRect {
 /// it is lost; afterwards it is not alive, shows as the node's background and
 /// has to be created again. `resize` keeps the reference and drops the pixels.
 /// Every accepted write moves `revision`, which is how each window that shows
-/// the surface knows to repaint.
+/// the surface knows to repaint. Writes are premultiplied and the surface keeps
+/// straight alpha, so a `SurfaceSpec` showing one sets `straight_alpha: true`.
 pub(open) trait PixelPort: SurfacePort {
   /// A transparent surface, `None` when the size is out of range or the device
   /// has no room.

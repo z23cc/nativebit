@@ -343,3 +343,13 @@ pub fn AppContext::device_gen(self : AppContext) -> UInt32 {
     nb_host_app_device_gen(self.handle)
   }
 }
+
+///|
+extern "C" fn nb_host_app_recover_device(app_handle : Int64) -> Int32 = "nb_host_app_recover_device"
+
+///|
+/// Makes a new D3D11 device when the last one was lost; `true` when one is there. Surfaces and
+/// glyphs of the lost device stay gone, and every window is woken to draw again.
+pub fn AppContext::recover_device(self : AppContext) -> Bool {
+  self.handle != 0L && nb_host_app_recover_device(self.handle) != 0
+}

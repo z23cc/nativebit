@@ -2,11 +2,24 @@
 /// A Win32 window as the shared Signal host loop sees it.
 struct SignalWinWindow {
   win : @win.NativeWindow
+  app : @win.AppContext?
 }
 
 ///|
-pub fn SignalWinWindow::new(win : @win.NativeWindow) -> SignalWinWindow {
-  { win, }
+/// With `app`, a frame refused because the graphics device is gone asks for a new one, and the
+/// loop's next submit draws on it.
+pub fn SignalWinWindow::new(
+  win : @win.NativeWindow,
+  app? : @win.AppContext,
+) -> SignalWinWindow {
+  { win, app, }
+}
+
+///|
+fn SignalWinWindow::recover_lost_device(self : SignalWinWindow) -> Unit {
+  if self.app is Some(app) && !app.d3d11_available() {
+    app.recover_device() |> ignore
+  }
 }
 
 ///|
@@ -19,7 +32,11 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn submit(
   self,
   bytes,
 ) {
-  self.win.submit_packet(bytes)
+  let result = self.win.submit_packet(bytes)
+  if result is Retry {
+    self.recover_lost_device()
+  }
+  result
 }
 
 ///|
@@ -152,7 +169,11 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn submit_ext(
   _required_caps,
   _metrics_gen,
 ) {
-  self.win.submit_packet_ext(base_bytes, sidecar_bytes)
+  let result = self.win.submit_packet_ext(base_bytes, sidecar_bytes)
+  if result is Retry {
+    self.recover_lost_device()
+  }
+  result
 }
 
 ///|
@@ -274,7 +295,7 @@ pub fn run_signal(
   }
   host.driver().set_surface_host(Some(signal_surface_host(ctx, win)))
   win.show()
-  let port = SignalWinWindow::new(win)
+  let port = SignalWinWindow::new(win, app=ctx)
   let sig = match read_metrics(win) {
     Some((w_px, h_px, s)) =>
       @signal_host.SignalHost::new(

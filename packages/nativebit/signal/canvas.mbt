@@ -70,8 +70,9 @@ priv struct Canvas {
 /// signal or memo it read last time changed, when the node's size in device
 /// pixels or the window's scale changed, and when the device was lost. While
 /// the node is hidden, scrolled out of view or empty it does not run; what
-/// changed meanwhile is drawn once when it shows again. The surface goes with
-/// the node or with its window.
+/// changed meanwhile is drawn once when it shows again. A `draw` that changes a
+/// signal it reads runs again next frame. The surface goes with the node or
+/// with its window.
 ///
 /// The node's `bg` shows through transparent pixels, and alone where the
 /// window has no surfaces; its border and shadow are not drawn. One canvas per

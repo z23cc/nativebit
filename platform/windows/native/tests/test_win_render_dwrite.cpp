@@ -594,6 +594,25 @@ void test_logical_window(int64_t app) {
   CHECK(nb_win_d3d11_window_submit_ext(&win, bytes.data(), length(bytes), nullptr, 0) ==
         NB_SUBMIT_ACCEPTED);
   CHECK(nb_win_test_tsf_accepts == 1 && nb_win_test_uia_accepts == 1);
+  // A window that outlives its device draws again once the app has a new one.
+  const int64_t survivor = nb_host_app_create_warp();
+  CHECK(survivor != 0);
+  NbWinWindowContext kept;
+  kept.app = reinterpret_cast<NbWinAppContext *>(static_cast<intptr_t>(survivor));
+  kept.is_logical_test = true;
+  kept.width_px = kWidth;
+  kept.height_px = kHeight;
+  CHECK(nb_win_d3d11_window_attach(&kept));
+  const auto draw = [&] {
+    return nb_win_d3d11_window_submit_ext(&kept, bytes.data(), length(bytes), nullptr, 0);
+  };
+  CHECK(draw() == NB_SUBMIT_ACCEPTED);
+  CHECK(nb_host_app_simulate_device_lost(survivor) == 1);
+  CHECK(draw() == NB_SUBMIT_RETRY && nb_host_app_d3d11_available(survivor) == 0);
+  CHECK(nb_host_app_recover_device(survivor) == 1);
+  CHECK(draw() == NB_SUBMIT_ACCEPTED);
+  nb_win_d3d11_window_detach(&kept);
+  nb_host_app_destroy(survivor);
   nb_win_d3d11_window_detach(&win);
 }
 

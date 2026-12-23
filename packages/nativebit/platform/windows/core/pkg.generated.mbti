@@ -67,6 +67,7 @@ pub fn AppContext::new_warp() -> Self raise HostError
 pub fn AppContext::poll_dispatch(Self, wait_ms? : Int32) -> @host.DispatchBatch raise HostError
 pub fn AppContext::poll_events(Self, wait_ms? : Int32) -> Array[@engine.HostEvent] raise HostError
 pub fn AppContext::primary_mod(Self) -> UInt32
+pub fn AppContext::recover_device(Self) -> Bool
 pub fn AppContext::resource_counts(Self) -> WinResourceCounts?
 pub fn AppContext::shape_count(Self) -> Int32
 pub fn AppContext::shell_caps(Self) -> UInt32

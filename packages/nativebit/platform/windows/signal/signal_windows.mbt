@@ -72,7 +72,7 @@ fn signal_window_ops(
   let height = Float::from_int(req.height)
   {
     window_id: win.window_id(),
-    port: SignalWinWindow::new(win),
+    port: SignalWinWindow::new(win, app=ctx),
     dialogs: SignalDialogPort::{ ctx, win, },
     show: () => win.show(),
     metrics: () => {

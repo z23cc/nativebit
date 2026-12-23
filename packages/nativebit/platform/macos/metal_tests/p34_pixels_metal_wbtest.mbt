@@ -115,14 +115,15 @@ test "p34_pixel_port_partial_upload_keeps_the_rest_and_blends_soft_edges_in_srgb
   p34_show(target, surface)
   p34_near(target.read_pixel(4, 8), (255, 255, 255))
   p34_near(target.read_pixel(27, 8), (0, 0, 255))
-  // Black at half alpha, premultiplied, from the middle of a wider buffer.
-  let wide = p34_make_solid_bgra(20, 16, b'\x00', b'\x00', b'\x00', b'\x80')
+  // Green at half alpha, premultiplied, from the middle of a wider buffer.
+  let wide = p34_make_solid_bgra(20, 16, b'\x00', b'\x80', b'\x00', b'\x80')
   let revision = port.revision(surface)
   assert_true(upload(0, 16, wide, 16, 80))
   assert_true(port.revision(surface) > revision)
   p34_show(target, surface)
-  // Half black over white, blended in linear light.
-  p34_near(target.read_pixel(4, 8), (187, 187, 187), within=2)
+  // Half green over white, blended in linear light; alpha applied twice would
+  // pull green down to 225.
+  p34_near(target.read_pixel(4, 8), (187, 255, 187), within=2)
   p34_near(target.read_pixel(27, 8), (0, 0, 255))
   assert_false(upload(17, 16, blue, 0, 64))
   assert_false(upload(0, 16, blue, 4, 64))

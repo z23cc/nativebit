@@ -106,11 +106,7 @@ fn[T : TextLayoutPort] Scene::sync_font_epoch(self : Scene, shaper : T) -> Unit 
     self.stale_shape_ids.clear()
     for i = 0; i < self.shaped.length(); i = i + 1 {
       match self.shaped[i] {
-        Some(sp) =>
-          if sp.font_epoch != host_epoch {
-            self.shaped[i] = None
-            self.shaped_wrapped[i] = false
-          }
+        Some(sp) => if sp.font_epoch != host_epoch { self.shaped[i] = None }
         None => ()
       }
       self.measure_cache[i] = MeasureCache2::empty()
@@ -160,10 +156,6 @@ pub fn[T : TextLayoutPort] Scene::release_all_shapes(
       }
       None => ()
     }
-    self.shaped_text[i] = ""
-    self.shaped_size_q[i] = 0
-    self.shaped_max_wq[i] = 0
-    self.shaped_wrapped[i] = false
     self.measure_cache[i] = MeasureCache2::empty()
   }
 }
@@ -247,10 +239,11 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   shaper : T,
 ) -> ShapedParagraph {
   let text = self.texts[slot]
-  let style = self.text_styles[slot]
-  let size_q = quantize_pt(style.font_size_pt)
-  let ops = style.format.ops
-  let recolor = style.format.runs is Some({ recolor: true, .. })
+  let ops = self.text_styles[slot].format.ops
+  let style = match ops {
+    Some(ops) => (ops.effective)(self, slot)
+    None => self.text_styles[slot]
+  }
   // C1: Non-wrapping text (single-line TextInput) always shapes unconstrained (-1.0), unless an
   // ellipsis has to know the width it must fit.
   // Negative or non-finite max_w_pt also means unconstrained (-1.0);
@@ -265,12 +258,15 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   // cached. Refresh before any early return, or a wider `pad_t` on an unchanged paragraph
   // would leave the bound short of the ink.
   self.refresh_slot_text_reach(slot)
+  let epoch = shaper.font_epoch()
+  let mut old = 0U
   let mut reuse = 0U
   match self.shaped[slot] {
     Some(existing) => {
+      let held = self.shaped_style[slot]
       if existing.font_epoch == self.font_epoch &&
         self.shaped_text[slot] == text &&
-        self.shaped_size_q[slot] == size_q {
+        quantize_pt(held.font_size_pt) == quantize_pt(style.font_size_pt) {
         let fits = !unconstrained &&
           existing.width_pt <= wrap_w + (1.0 : Float) / (64.0 : Float)
         if self.shaped_max_wq[slot] == max_wq ||
@@ -282,33 +278,34 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
             self.shaped_max_wq[slot] >= 0 &&
             max_wq <= self.shaped_max_wq[slot]
           ) {
-          guard recolor else { return existing }
-          reuse = existing.shape_id
+          match (ops, held.format.ops) {
+            (None, None) => return existing
+            (Some(ops), _) | (None, Some(ops)) =>
+              match (ops.compare)(held, style) {
+                Same => return existing
+                Colors => reuse = existing.shape_id
+                Lines => ()
+              }
+          }
         }
       }
       // A shape goes back only to the table that made it. The host epoch can
       // move during this layout (a shared table reset by another shape), and
       // an earlier table's ids mean nothing to the current one.
-      if reuse == 0U && existing.font_epoch == shaper.font_epoch() {
-        shaper.release_shape(existing.shape_id)
+      if existing.font_epoch == epoch {
+        old = existing.shape_id
+      } else {
+        reuse = 0U
       }
     }
     None => ()
   }
-  // The host may have moved to another table since `reuse` was made. Its ids mean nothing there.
-  if reuse != 0U && shaper.font_epoch() != self.font_epoch {
-    reuse = 0U
-  }
-  let styled = match ops {
-    Some(ops) => (ops.request)(self, slot, wrap_w, reuse)
-    None => None
-  }
-  let sp = match styled {
-    Some(req) => shaper.shape_styled(req)
+  let sp = match ops {
+    Some(ops) => shaper.shape_styled((ops.request)(text, style, wrap_w, reuse))
     None => shaper.shape_paragraph(text, style.font_size_pt, wrap_w)
   }
-  if reuse != 0U && shaper.font_epoch() == self.font_epoch {
-    shaper.release_shape(reuse)
+  if old != 0U && shaper.font_epoch() == epoch {
+    shaper.release_shape(old)
   }
   let sp = match ops {
     Some(ops) => (ops.space)(self, slot, sp)
@@ -322,9 +319,9 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
     self.text_anchor_inset_pt(slot) + shaped_ink_reach_pt(sp),
   )
   self.shaped_text[slot] = text
-  self.shaped_size_q[slot] = size_q
   self.shaped_max_wq[slot] = max_wq
   self.shaped_wrapped[slot] = !is_unwrapped_shape(text, sp)
+  self.shaped_style[slot] = style
   sp
 }
 

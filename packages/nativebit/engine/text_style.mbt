@@ -46,6 +46,9 @@ const FaceBits : UInt32 = 0xFU
 const EllipsisBit : UInt32 = 0x20U
 
 ///|
+const AlignBits : UInt32 = 0xC0U
+
+///|
 pub fn TextFormat::plain() -> TextFormat {
   default_text_style.format
 }
@@ -336,7 +339,7 @@ pub fn TextRun::with_range(
 }
 
 ///|
-/// Snapshot valid runs so a caller editing its array cannot change a retained shape.
+/// The runs that fit `text`, in an array of their own.
 fn checked_runs(text : String, runs : Array[TextRun]) -> Array[TextRun] {
   let out = []
   let mut prev = 0
@@ -391,8 +394,6 @@ priv struct TextRuns {
   /// independent of the order of `set_text` and `set_text_runs`.
   mut raw : Array[TextRun]
   items : Array[TextRun]
-  /// Glyph colors changed and nothing else did: the host may keep the lines of the held shape.
-  mut recolor : Bool
   /// Painted below and above the glyphs, relative to the text origin. A transparent color stands
   /// for the paragraph's text color, which can animate without a layout.
   mut below : Array[OverlayQuad]
@@ -400,8 +401,9 @@ priv struct TextRuns {
 }
 
 ///|
+/// Copies the array: its caller may go on writing to it.
 fn TextRuns::new(raw : Array[TextRun]) -> TextRuns {
-  { raw, items: [], recolor: false, below: [], above: [], }
+  { raw: raw.copy(), items: [], below: [], above: [], }
 }
 
 ///|
@@ -472,13 +474,11 @@ fn shown_runs(runs : TextRuns?) -> Array[TextRun] {
 ///|
 /// Put `style` on a slot, checking its runs against the slot's text. Also runs after the text
 /// changed: a shorter text would otherwise leave a run past its end or inside a surrogate pair.
+///
+/// The held shape stays as it is: the next layout compares what it was made from.
 fn restyle_slot(scene : Scene, slot : Int32, style : TextStyle) -> Unit {
   let old = scene.text_styles[slot].format
-  let format = style.format
-  let shown = shown_runs(old.runs)
-  let mut keep = old.bits == format.bits &&
-    old.line_height == format.line_height
-  let runs = match format.runs {
+  let runs = match style.format.runs {
     Some(given) => {
       let items = checked_runs(scene.texts[slot], given.raw)
       match old.runs {
@@ -486,27 +486,10 @@ fn restyle_slot(scene : Scene, slot : Int32, style : TextStyle) -> Unit {
           cur.raw = given.raw
           Some(cur)
         }
-        cur => {
-          let next = { ..TextRuns::new(given.raw), items, }
-          keep = keep && same_runs(shown, items, RunShapeMask)
-          next.recolor = keep &&
-            (
-              cur is Some({ recolor: true, .. }) ||
-              !same_runs(shown, items, RunColorBit)
-            )
-          Some(next)
-        }
+        _ => Some({ ..given, items, below: [], above: [], })
       }
     }
-    None => {
-      keep = keep &&
-        same_runs(shown, [], RunShapeMask) &&
-        same_runs(shown, [], RunColorBit)
-      None
-    }
+    None => None
   }
-  if !keep {
-    scene.retire_shape(slot)
-  }
-  scene.text_styles[slot] = { ..style, format: { ..format, runs, }, }
+  scene.text_styles[slot] = { ..style, format: { ..style.format, runs, }, }
 }

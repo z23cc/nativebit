@@ -5,6 +5,8 @@ priv struct StylePort {
   reuse : Array[UInt32?]
   released : Array[UInt32]
   live : Map[UInt32, Unit]
+  /// What each styled shape was asked for, as a host reads it.
+  words : Map[UInt32, Array[UInt32]]
 }
 
 ///|
@@ -15,6 +17,7 @@ fn StylePort::new() -> StylePort {
     reuse: [],
     released: [],
     live: Map([]),
+    words: Map([]),
   }
 }
 
@@ -50,7 +53,9 @@ impl TextLayoutPort for StylePort with fn shape_styled(self, req) {
   guard req.reuse == 0U || self.live.contains(req.reuse) else {
     abort("reuse of dead shape \{req.reuse}")
   }
-  self.record(TextLayoutPort::shape_styled(self.inner, req), Some(req.reuse))
+  let sp = TextLayoutPort::shape_styled(self.inner, req)
+  self.words[sp.shape_id] = req.packed()
+  self.record(sp, Some(req.reuse))
 }
 
 ///|

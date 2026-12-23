@@ -1051,65 +1051,116 @@ static NbHostColorRange *nb_copy_run_colors(
   return colors;
 }
 
-// `[start, cut)` followed by `…`, cut at a cluster boundary so that it fits `max_w`. The string
-// keeps everything before the cut, so the line answers queries with paragraph offsets and has the
-// paragraph's base direction. Returns NULL when memory runs out.
+// The breaks CoreText takes besides `\n`, which the caller splits at.
+static BOOL nb_is_line_break(unichar c) {
+  return (c >= 0x0BU && c <= 0x0DU) || c == 0x85U || c == 0x2028U || c == 0x2029U;
+}
+
+// Is the first letter of `[start, end)` a right-to-left one? It gives the text its base direction.
+static BOOL nb_reads_right_to_left(NSString *str, CFIndex start, CFIndex end) {
+  NSCharacterSet *letters = [NSCharacterSet letterCharacterSet];
+  for (CFIndex i = start; i < end; i++) {
+    UTF32Char c = [str characterAtIndex:(NSUInteger)i];
+    if (CFStringIsSurrogateHighCharacter((UniChar)c) && i + 1 < end) {
+      c = CFStringGetLongCharacterForSurrogatePair(
+          (UniChar)c, [str characterAtIndex:(NSUInteger)++i]);
+    }
+    if ([letters longCharacterIsMember:c]) {
+      return (c >= 0x590U && c <= 0x8FFU) || (c >= 0xFB1DU && c <= 0xFEFCU) ||
+             (c >= 0x10800U && c <= 0x10FFFU) || (c >= 0x1E800U && c <= 0x1EFFFU);
+    }
+  }
+  return NO;
+}
+
+static double nb_dots_width(NSDictionary *attrs) {
+  NSAttributedString *dots = [[NSAttributedString alloc] initWithString:@"\u2026" attributes:attrs];
+  CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)dots);
+  if (line == NULL) {
+    return 0.0;
+  }
+  double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+  CFRelease(line);
+  return w;
+}
+
+// The part of `[start, end)` that `StyledText` keeps of a cut line: the longest start that fits
+// with a `…` in its own font, or without one when the `…` never fits. The string keeps everything
+// before the cut, so the line answers queries with paragraph offsets. An empty line that has no
+// room gives a NULL line, and so does running out of memory with `*out_cut` at `NB_LINE_WHOLE`.
 static CTLineRef nb_create_cut_line(
     NSAttributedString *attr_str,
     CTTypesetterRef ts,
+    CFIndex para_start,
     CFIndex start,
     CFIndex end,
     BOOL bounded,
     double max_w,
-    CFIndex *out_cut) {
+    CFIndex *out_end,
+    int32_t *out_cut) {
   NSString *str = attr_str.string;
   NSCharacterSet *blanks = [NSCharacterSet characterSetWithCharactersInString:@" \t\r\n\u3000"];
-  CFIndex cut = end;
-  double limit = max_w;
-  // The first pass finds roughly where the line ends, the second leaves room for a `…` in the face
-  // the text has there.
-  for (int pass = 0; bounded && pass < 2; pass++) {
-    CFIndex fit = limit > 0.0 ? CTTypesetterSuggestClusterBreak(ts, start, limit) : 0;
-    cut = start + (fit < end - start ? fit : end - start);
-    NSDictionary *attrs = [attr_str attributesAtIndex:(NSUInteger)(cut > start ? cut - 1 : start)
-                                       effectiveRange:NULL];
-    NSAttributedString *dots = [[NSAttributedString alloc] initWithString:@"\u2026" attributes:attrs];
-    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)dots);
-    if (line == NULL) {
-      return NULL;
-    }
-    limit = max_w - CTLineGetTypographicBounds(line, NULL, NULL, NULL);
-    CFRelease(line);
+  CFIndex most = end;
+  if (bounded && start < end) {
+    most = start + CTTypesetterSuggestClusterBreak(ts, start, max_w > 0.0 ? max_w : 1.0e-3);
+    NSRange first = [str rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)start];
+    most = MIN(end, MAX(most, (CFIndex)NSMaxRange(first)));
   }
-  while (1) {
+  // Without a letter before the cut, a mark keeps the direction the whole line has.
+  BOOL rtl = nb_reads_right_to_left(str, para_start, end);
+  NSDictionary *dots_attrs = nil;
+  double dots_w = 0.0;
+  *out_cut = NB_LINE_WHOLE;
+  for (CFIndex stop = most;;) {
+    CFIndex cut = stop;
     while (cut > start && [blanks characterIsMember:[str characterAtIndex:(NSUInteger)(cut - 1)]]) {
       cut--;
     }
     NSDictionary *attrs = [attr_str attributesAtIndex:(NSUInteger)(cut > start ? cut - 1 : start)
                                        effectiveRange:NULL];
-    NSMutableAttributedString *shown =
-        [[attr_str attributedSubstringFromRange:NSMakeRange(0, (NSUInteger)cut)] mutableCopy];
-    [shown appendAttributedString:
-               [[NSAttributedString alloc] initWithString:@"\u2026" attributes:attrs]];
-    CTTypesetterRef shown_ts =
-        CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)shown);
-    CTLineRef line = shown_ts != NULL
-                         ? CTTypesetterCreateLine(shown_ts, CFRangeMake(start, cut - start + 1))
-                         : NULL;
-    if (shown_ts != NULL) {
-      CFRelease(shown_ts);
+    if (dots_attrs == nil || ![attrs isEqualToDictionary:dots_attrs]) {
+      dots_attrs = attrs;
+      dots_w = nb_dots_width(attrs);
     }
-    if (line == NULL || cut == start || !bounded ||
-        CTLineGetTypographicBounds(line, NULL, NULL, NULL) <= max_w) {
-      *out_cut = cut;
-      return line;
+    double room = max_w - dots_w;
+    // Laying the line out is the exact answer, and this skips the ends that are far from it.
+    if (!bounded || (room >= 0.0 &&
+                     (cut == start ||
+                      (room > 0.0 && start + CTTypesetterSuggestClusterBreak(ts, start, room) >= cut)))) {
+      NSMutableAttributedString *shown =
+          [[attr_str attributedSubstringFromRange:NSMakeRange(0, (NSUInteger)cut)] mutableCopy];
+      [shown appendAttributedString:
+                 [[NSAttributedString alloc] initWithString:rtl ? @"\u2026\u200F" : @"\u2026"
+                                                 attributes:attrs]];
+      CTTypesetterRef shown_ts =
+          CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)shown);
+      CTLineRef line = NULL;
+      if (shown_ts != NULL) {
+        line = CTTypesetterCreateLine(
+            shown_ts, CFRangeMake(start, (CFIndex)shown.length - start));
+        CFRelease(shown_ts);
+      }
+      if (line == NULL) {
+        return NULL;
+      }
+      if (!bounded || CTLineGetTypographicBounds(line, NULL, NULL, NULL) <= max_w) {
+        *out_end = cut;
+        *out_cut = NB_LINE_DOTTED;
+        return line;
+      }
+      CFRelease(line);
     }
-    CFRelease(line);
-    cut = (CFIndex)[str rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)(cut - 1)].location;
-    if (cut < start) {
-      cut = start;
+    if (stop <= start) {
+      break;
+    }
+    stop = (CFIndex)[str rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)(stop - 1)].location;
+    if (stop <= start) {
+      break;
     }
   }
+  *out_end = most;
+  *out_cut = NB_LINE_HIDDEN;
+  return most > start ? CTTypesetterCreateLine(ts, CFRangeMake(start, most - start)) : NULL;
 }
 
 // Adds a paragraph that takes over `lines` and `colors`. Returns 0 and frees both when no id is
@@ -1260,7 +1311,7 @@ static uint32_t nb_shape_paragraph_impl(
     if (len == 0) {
       NbHostShapedLine empty_ln = {
           0, 0, 0.0f, default_asc, default_desc, default_lead, default_asc,
-          0.0f, 0.0f, 0.0f, 0.0f, NULL};
+          0.0f, 0.0f, 0.0f, 0.0f, NULL, NB_LINE_WHOLE};
       ok = nb_append_shaped_line(&lines, &count, &cap, &empty_ln);
       total_h = default_asc + default_desc + default_lead;
     } else {
@@ -1289,7 +1340,8 @@ static uint32_t nb_shape_paragraph_impl(
         if (hard_end == start && !(ellipsis && more && count + 1 == max_lines)) {
           NbHostShapedLine blank_ln = {
               (int32_t)start, 0, 0.0f, default_asc, default_desc, default_lead,
-              total_h + default_asc, 0.0f, 0.0f, 0.0f, 0.0f, NULL};
+              total_h + default_asc, 0.0f, 0.0f, 0.0f, 0.0f, NULL,
+              more && count + 1 == max_lines ? NB_LINE_HIDDEN : NB_LINE_WHOLE};
           if (!nb_append_shaped_line(&lines, &count, &cap, &blank_ln)) {
             ok = NO;
             break;
@@ -1318,21 +1370,27 @@ static uint32_t nb_shape_paragraph_impl(
             take = suggested;
           }
           CTLineRef ct_line = NULL;
-          BOOL cut = ellipsis && last && (take < hard_end - seg_pos || more);
-          if (!cut) {
+          BOOL hides = last && (take < hard_end - seg_pos || more);
+          BOOL shorten = ellipsis && hides;
+          int32_t cut = hides ? NB_LINE_HIDDEN : NB_LINE_WHOLE;
+          if (!shorten) {
             ct_line = CTTypesetterCreateLine(ts, CFRangeMake(seg_pos, take));
-            cut = ellipsis && bounded && !constrained && ct_line != NULL &&
-                  CTLineGetTypographicBounds(ct_line, NULL, NULL, NULL) -
-                          CTLineGetTrailingWhitespaceWidth(ct_line) > (double)max_w_pt;
+            shorten = ellipsis && bounded && !constrained && ct_line != NULL &&
+                      CTLineGetTypographicBounds(ct_line, NULL, NULL, NULL) -
+                              CTLineGetTrailingWhitespaceWidth(ct_line) > (double)max_w_pt;
           }
-          if (cut) {
+          CFIndex next_pos = seg_pos + take;
+          if (shorten) {
             if (ct_line != NULL) {
               CFRelease(ct_line);
             }
+            // Text behind a break of its own is not part of this line.
+            CFIndex line_end =
+                take > 0 && nb_is_line_break(utf16[next_pos - 1]) ? next_pos - 1 : hard_end;
             CFIndex cut_at = seg_pos;
             ct_line = nb_create_cut_line(
-                attr_str, ts, seg_pos, hard_end, bounded, (double)max_w_pt, &cut_at);
-            if (ct_line == NULL) {
+                attr_str, ts, start, seg_pos, line_end, bounded, (double)max_w_pt, &cut_at, &cut);
+            if (cut == NB_LINE_WHOLE) {
               ok = NO;
               break;
             }
@@ -1365,7 +1423,7 @@ static uint32_t nb_shape_paragraph_impl(
 
           NbHostShapedLine ln = {
               (int32_t)seg_pos, (int32_t)take, line_w, line_asc, line_desc, line_lead,
-              total_h + line_asc, ink_l, ink_t, ink_r, ink_b, ct_line};
+              total_h + line_asc, ink_l, ink_t, ink_r, ink_b, ct_line, cut};
           if (!nb_append_shaped_line(&lines, &count, &cap, &ln)) {
             ok = NO;
             break;
@@ -1374,10 +1432,10 @@ static uint32_t nb_shape_paragraph_impl(
             max_line_w = line_w;
           }
           total_h += line_asc + line_desc + line_lead;
-          if (cut || last) {
+          if (last) {
             break;
           }
-          seg_pos += take;
+          seg_pos = next_pos;
         } while (seg_pos < hard_end);
         start = (hard_end < (CFIndex)len) ? (hard_end + 1) : hard_end;
       }
@@ -1555,8 +1613,9 @@ int32_t nb_host_shape_read_lines(
     int32_t n = (para.lineCount < capacity) ? para.lineCount : capacity;
     for (int32_t i = 0; i < n; i++) {
       const NbHostShapedLine *ln = &para.lines[i];
-      out_ints[i * 2 + 0] = ln->utf16_start;
-      out_ints[i * 2 + 1] = ln->utf16_len;
+      out_ints[i * 3 + 0] = ln->utf16_start;
+      out_ints[i * 3 + 1] = ln->utf16_len;
+      out_ints[i * 3 + 2] = ln->cut;
       out_floats[i * 9 + 0] = ln->width_pt;
       out_floats[i * 9 + 1] = ln->ascent_pt;
       out_floats[i * 9 + 2] = ln->descent_pt;

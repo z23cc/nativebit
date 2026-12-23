@@ -68,6 +68,8 @@ typedef struct {
   float ink_bottom_pt;
   // CoreText line retained inside host (released when paragraph is released)
   CTLineRef ct_line;
+  // NB_LINE_WHOLE, NB_LINE_HIDDEN or NB_LINE_DOTTED
+  int32_t cut;
 } NbHostShapedLine;
 
 typedef struct {

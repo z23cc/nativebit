@@ -153,7 +153,7 @@ test "code label validates UTF-16 spans and retires the same slot's recolored sh
   color.set(None)
   assert_true(driver.frame(shaper) is Staged(_))
   let plain = scene.shaped_of(id).unwrap().shape_id
-  assert_eq(shaper.calls[plain], ("A😀B", None))
+  assert_eq(shaper.calls[plain], ("A😀B", Some([])))
   assert_eq(shaper.released, [first, second])
   scene.release_all_shapes(shaper)
   assert_eq(shaper.released, [first, second, plain])

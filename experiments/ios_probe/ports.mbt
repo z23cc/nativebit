@@ -146,8 +146,8 @@ impl @engine.TextLayoutPort for IosTextShaper with fn shape_paragraph(
   let line_count = self.meta_buf[2].reinterpret_as_int()
   let lines : Array[@engine.ShapedLine] = []
   if sid != 0U && line_count > 0 {
-    if self.ints_buf.length() < line_count * 2 {
-      self.ints_buf = FixedArray::make(line_count * 2, 0)
+    if self.ints_buf.length() < line_count * 3 {
+      self.ints_buf = FixedArray::make(line_count * 3, 0)
     }
     if self.floats_buf.length() < line_count * 9 {
       self.floats_buf = FixedArray::make(line_count * 9, 0.0)
@@ -160,7 +160,7 @@ impl @engine.TextLayoutPort for IosTextShaper with fn shape_paragraph(
       line_count,
     )
     for i in 0..<written {
-      let io = i * 2
+      let io = i * 3
       let fo = i * 9
       lines.push({
         utf16_start: self.ints_buf[io],
@@ -176,6 +176,7 @@ impl @engine.TextLayoutPort for IosTextShaper with fn shape_paragraph(
         ink_bottom_pt: self.floats_buf[fo + 8],
         x_pt: 0.0,
         y_pt: 0.0,
+        cut: @engine.LineCut::from_code(self.ints_buf[io + 2]),
       })
     }
   }

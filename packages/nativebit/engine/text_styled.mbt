@@ -4,8 +4,11 @@
 priv struct TextOps {
   equal : (TextFormat, TextFormat) -> Bool
   restyle : (Scene, Int32, TextStyle) -> Unit
-  /// What to ask the port for, or `None` when plain shaping gives the same lines.
-  request : (Scene, Int32, Float, UInt32) -> StyledText?
+  /// The style a slot is shaped from, once its control flags have had their say.
+  effective : (Scene, Int32) -> TextStyle
+  /// What a shape made from the first effective style lacks to be one of the second.
+  compare : (TextStyle, TextStyle) -> ShapeChange
+  request : (String, TextStyle, Float, UInt32) -> StyledText
   space : (Scene, Int32, ShapedParagraph) -> ShapedParagraph
   // A closure and not the port: a trait object would link all of the port's queries into apps
   // that only lay text out.
@@ -25,9 +28,19 @@ priv struct TextOps {
 }
 
 ///|
+priv enum ShapeChange {
+  Same
+  /// Its lines stay, under other glyph colors.
+  Colors
+  Lines
+}
+
+///|
 let text_ops : TextOps = {
   equal: same_format,
   restyle: restyle_slot,
+  effective: effective_style,
+  compare: shape_change,
   request: styled_request,
   space: space_styled_lines,
   place: place_styled_slot,
@@ -37,11 +50,17 @@ let text_ops : TextOps = {
 ///|
 /// One styled paragraph for `TextLayoutPort::shape_styled`.
 ///
-/// The port wraps `text` at `max_w_pt` (`< 0` means unconstrained) when `wrap` is true, keeps at
-/// most `max_lines()` lines, and with `ellipsis()` ends a line that hides text with `…`: the last
-/// allowed line, or without `wrap` every line wider than `max_w_pt`. It cuts at a cluster boundary
-/// and drops the blanks before the `…`. A line reports only the text it shows in `utf16_len`,
-/// while its `width_pt` includes the `…`. Alignment and line height are not its business.
+/// The port wraps `text` at `max_w_pt` when `wrap` is true: below `0` means unconstrained, and `0`
+/// is the narrowest box, with one cluster on each line. It keeps at most `max_lines()` lines. With
+/// `ellipsis()` it cuts the last allowed line when text follows it, or without `wrap` every line
+/// wider than `max_w_pt`.
+///
+/// A cut line keeps the longest start of the line that fits `max_w_pt` with a `…` in the font of
+/// its last cluster, less the blanks before the `…`. The `…` is at the end of the line in reading
+/// direction. When not even one cluster fits beside it, the line keeps what fits without it, and
+/// always one cluster. A line reports only the text it shows in `utf16_len`, while its `width_pt`
+/// includes the `…`, and `cut` says what it leaves out. Alignment and line height are not the
+/// port's business.
 ///
 /// `reuse` is `0` or a live shape of the same text, face and size whose colors alone changed. The
 /// port may answer with that shape's lines under the new colors, but always under a new id: the
@@ -57,13 +76,18 @@ pub struct StyledText {
 }
 
 ///|
+/// Without `runs` it takes those of the style.
 pub fn StyledText::new(
   text : String,
   style : TextStyle,
   max_w_pt : Float,
-  runs~ : Array[TextRun] = [],
+  runs? : Array[TextRun],
   reuse~ : UInt32 = 0U,
 ) -> StyledText {
+  let runs = match (runs, style.format.runs) {
+    (Some(runs), _) | (None, Some({ raw: runs, .. })) => runs
+    (None, None) => []
+  }
   {
     text,
     font_size_pt: style.font_size_pt,
@@ -135,66 +159,68 @@ pub fn SpanQuery::new(
 ///|
 let styled_metrics : StyledMetrics = {
   shape: shape_deterministic,
-  spans: deterministic_spans,
+  spans: (shaper, q) => {
+    guard shaper.caret_x_for_utf16(q.shape_id, q.line, q.start) is Some(a) &&
+      shaper.caret_x_for_utf16(q.shape_id, q.line, q.end) is Some(b) else {
+      return []
+    }
+    [(a, b)]
+  },
 }
 
 ///|
-fn deterministic_spans(
-  shaper : DeterministicMetricsShaper,
-  q : SpanQuery,
-) -> Array[(Float, Float)] {
-  guard shaper.caret_x_for_utf16(q.shape_id, q.line, q.start) is Some(a) &&
-    shaper.caret_x_for_utf16(q.shape_id, q.line, q.end) is Some(b) else {
-    return []
+/// An editable node shows all of its text: a hidden caret could not be moved.
+fn effective_style(scene : Scene, slot : Int32) -> TextStyle {
+  let style = scene.text_styles[slot]
+  if (scene.control_flags[slot] & ctrl_editable_text) == 0U {
+    return style
   }
-  [(a, b)]
+  let bits = style.format.bits & (FaceBits | AlignBits)
+  { ..style, format: { ..style.format, bits, }, }
+}
+
+///|
+/// Compares everything the lines and the glyphs depend on besides text, size and width. Without an
+/// ellipsis `wrap` is part of the width.
+fn shape_change(held : TextStyle, next : TextStyle) -> ShapeChange {
+  let a = held.format
+  let b = next.format
+  let runs = shown_runs(a.runs)
+  let next_runs = shown_runs(b.runs)
+  if ((a.bits ^ b.bits) & AlignBits.lnot()) != 0U ||
+    a.line_height != b.line_height ||
+    (b.ellipsis() && held.wrap != next.wrap) ||
+    !same_runs(runs, next_runs, RunShapeMask) {
+    Lines
+  } else if same_runs(runs, next_runs, RunColorBit) {
+    Same
+  } else {
+    Colors
+  }
 }
 
 ///|
 fn styled_request(
-  scene : Scene,
-  slot : Int32,
+  text : String,
+  style : TextStyle,
   wrap_w : Float,
   reuse : UInt32,
-) -> StyledText? {
-  let text = scene.texts[slot]
-  let style = scene.text_styles[slot]
-  if style.format.runs is Some(runs) {
-    runs.recolor = false
-  }
-  let items = shown_runs(style.format.runs)
-  // An editable node shows all of its text: a hidden caret could not be moved.
-  let editable = (scene.control_flags[slot] & ctrl_editable_text) != 0U
-  let format = if editable {
-    { ..style.format, bits: style.format.bits & (FaceBits | 0xC0U), }
-  } else {
-    style.format
-  }
-  let ellipsis = format.ellipsis()
-  if (format.bits & 0xC0U.lnot()) == 0U &&
-    // The caller keeps the width of an unwrapped line for the ellipsis an editable node drops.
-    (style.wrap || !style.format.ellipsis()) &&
-    same_runs(items, [], RunShapeMask) &&
-    same_runs(items, [], RunColorBit) {
-    return None
-  }
-  let max_w_pt : Float = if !style.wrap && !ellipsis {
-    -1.0
-  } else if wrap_w >= 0.0 && ellipsis {
-    // Same tolerance as a held shape gets for a box a rounding error narrower than its text.
-    wrap_w + (1.0 : Float) / (64.0 : Float)
-  } else {
-    wrap_w
-  }
-  Some({
+) -> StyledText {
+  let format = style.format
+  {
     text,
     font_size_pt: style.font_size_pt,
-    max_w_pt,
+    max_w_pt: if wrap_w >= 0.0 && format.ellipsis() {
+      // Same tolerance as a held shape gets for a box a rounding error narrower than its text.
+      wrap_w + (1.0 : Float) / (64.0 : Float)
+    } else {
+      wrap_w
+    },
     wrap: style.wrap,
     format,
-    runs: items,
+    runs: shown_runs(format.runs),
     reuse,
-  })
+  }
 }
 
 ///|
@@ -212,11 +238,18 @@ fn space_styled_lines(
   let runs = shown_runs(style.format.runs)
   let mut y : Float = 0.0
   let lines = sp.lines.map(ln => {
-    let mut scale : Float = 1.0
+    let mut scale : Float = 0.0
+    let mut covered = 0
     for run in runs {
-      if run.start < ln.utf16_start + ln.utf16_len && run.end > ln.utf16_start {
+      let units = run.end.min(ln.utf16_start + ln.utf16_len) -
+        run.start.max(ln.utf16_start)
+      if units > 0 {
+        covered += units
         scale = max_f(scale, run.scale)
       }
+    }
+    if covered < ln.utf16_len || covered == 0 {
+      scale = max_f(scale, 1.0)
     }
     let pitch = line_height * font_size_pt * scale
     let half = (pitch - ln.ascent_pt - ln.descent_pt) * (0.5 : Float)
@@ -247,28 +280,32 @@ fn place_styled_slot(
   guard scene.shaped[slot] is Some(sp) else { return }
   let text = scene.texts[slot]
   let style = scene.text_styles[slot]
-  let sp = match style.format.align() {
-    Start => sp
-    align => {
-      let share : Float = if align is Center { 0.5 } else { 1.0 }
-      let lines = sp.lines.mapi((li, ln) => {
+  let align = style.format.align()
+  let sp = if align is Start && sp.lines.all(ln => ln.x_pt == 0.0) {
+    sp
+  } else {
+    let share : Float = if align is Center { 0.5 } else { 1.0 }
+    let lines = sp.lines.mapi((li, ln) => {
+      let x : Float = if align is Start {
+        0.0
+      } else {
         let (left, w) = shown_extent(spans, sp, li, text)
-        let x = max_f(0.0, inner_w - w) * share - left
-        {
-          ..ln,
-          x_pt: x,
-          ink_left_pt: ln.ink_left_pt - ln.x_pt + x,
-          ink_right_pt: ln.ink_right_pt - ln.x_pt + x,
-        }
-      })
-      let sp = { ..sp, lines, }
-      // Published geometry holds the lines, so they are replaced and never written.
-      scene.shaped[slot] = Some(sp)
-      scene.grow_cull_reach(
-        scene.text_anchor_inset_pt(slot) + shaped_ink_reach_pt(sp),
-      )
-      sp
-    }
+        max_f(0.0, inner_w - w) * share - left
+      }
+      {
+        ..ln,
+        x_pt: x,
+        ink_left_pt: ln.ink_left_pt - ln.x_pt + x,
+        ink_right_pt: ln.ink_right_pt - ln.x_pt + x,
+      }
+    })
+    let sp = { ..sp, lines, }
+    // Published geometry holds the lines, so they are replaced and never written.
+    scene.shaped[slot] = Some(sp)
+    scene.grow_cull_reach(
+      scene.text_anchor_inset_pt(slot) + shaped_ink_reach_pt(sp),
+    )
+    sp
   }
   if style.format.runs is Some(runs) {
     measure_run_quads(scene, slot, sp, runs, style.font_size_pt, spans)
@@ -291,27 +328,35 @@ fn shown_extent(
     at -= 1
   }
   guard at < end else { return (0.0, ln.width_pt) }
+  match
+    span_extent(spans(SpanQuery::new(sp.shape_id, li, ln.utf16_start, at))) {
+    Some((left, right)) => (left, right - left)
+    None => (0.0, 0.0)
+  }
+}
+
+///|
+fn span_extent(spans : Array[(Float, Float)]) -> (Float, Float)? {
   let mut left : Float = 1.0e30
-  let mut right : Float = 0.0
-  for s in spans(SpanQuery::new(sp.shape_id, li, ln.utf16_start, at)) {
+  let mut right : Float = -1.0e30
+  for s in spans {
     left = min_f(left, s.0)
     right = max_f(right, s.1)
   }
   if left < right {
-    (left, right - left)
+    Some((left, right))
   } else {
-    (0.0, 0.0)
+    None
   }
 }
 
 ///|
 /// Visual stretches of `[start, end)` on line `li` as `(left, right)` from the paragraph's left
-/// edge. The `…` belongs to the last character the line shows.
+/// edge, from left to right. The `…` belongs to the last character the line shows.
 fn styled_line_spans(
   spans : (SpanQuery) -> Array[(Float, Float)],
   sp : ShapedParagraph,
   li : Int32,
-  text : String,
   start : Int32,
   end : Int32,
 ) -> Array[(Float, Float)] {
@@ -319,44 +364,24 @@ fn styled_line_spans(
   let hi = ln.utf16_start + ln.utf16_len
   let a = start.max(ln.utf16_start)
   let b = end.min(hi)
-  guard a < b else { return [] }
-  let out = spans(SpanQuery::new(sp.shape_id, li, a, b)).map(s => {
-    (s.0 + ln.x_pt, s.1 + ln.x_pt)
-  })
-  if b == hi && line_hides_text(sp.lines, li, text) {
+  let out = []
+  guard a < b else { return out }
+  let x = ln.x_pt
+  for s in spans(SpanQuery::new(sp.shape_id, li, a, b)) {
+    add_span(out, s.0 + x, s.1 + x)
+  }
+  if b == hi &&
+    ln.cut is Dotted &&
+    span_extent(spans(SpanQuery::new(sp.shape_id, li, ln.utf16_start, hi)))
+    is Some((left, right)) {
     // The `…` is the part of the line its text leaves free, on one side or the other.
-    let mut left = ln.width_pt
-    let mut right : Float = 0.0
-    for s in spans(SpanQuery::new(sp.shape_id, li, ln.utf16_start, hi)) {
-      left = min_f(left, s.0)
-      right = max_f(right, s.1)
-    }
-    let after = ln.width_pt - right
-    if after > left {
-      out.push((right + ln.x_pt, ln.width_pt + ln.x_pt))
-    } else if left > 0.0 {
-      out.push((ln.x_pt, left + ln.x_pt))
+    if ln.width_pt - right > left {
+      add_span(out, right + x, ln.width_pt + x)
+    } else {
+      add_span(out, x, left + x)
     }
   }
   out
-}
-
-///|
-/// Does text follow line `li` that no line shows?
-fn line_hides_text(
-  lines : Array[ShapedLine],
-  li : Int32,
-  text : String,
-) -> Bool {
-  let ln = lines[li]
-  let end = ln.utf16_start + ln.utf16_len
-  let len = text.length()
-  guard end < len && !is_soft_wrap_boundary(lines, li) else { return false }
-  match text[end] {
-    '\n' => li + 1 == lines.length() && end + 1 < len
-    '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}' => false
-    _ => true
-  }
 }
 
 ///|
@@ -374,10 +399,16 @@ fn measure_run_quads(
   let mut reach : Float = 0.0
   for run in runs.items {
     let fill = run.background.a() != 0
-    guard fill || run.underline() || run.strikethrough() else { continue }
+    // A quad without a color takes the paragraph's, so transparent text has no lines at all.
+    let (ink, inked) = match run.color() {
+      Some(c) => (c, c.a() != 0)
+      None => (@nb.Color::transparent(), true)
+    }
+    let underline = inked && run.underline()
+    let strike = inked && run.strikethrough()
+    guard fill || underline || strike else { continue }
     let size = font_size_pt * run.scale
     let thick = max_f(1.0, size / (16.0 : Float))
-    let ink = run.color().unwrap_or(@nb.Color::transparent())
     for li in 0..<sp.lines.length() {
       let ln = sp.lines[li]
       if ln.utf16_start >= run.end {
@@ -392,7 +423,7 @@ fn measure_run_quads(
           end -= 1
         }
       }
-      for span in styled_line_spans(spans, sp, li, text, run.start, end) {
+      for span in styled_line_spans(spans, sp, li, run.start, end) {
         let (left, right) = span
         let w = right - left
         if fill {
@@ -401,13 +432,13 @@ fn measure_run_quads(
           below.push({ rect, color: run.background, })
           reach = max_f(reach, overlay_rect_reach_pt(rect))
         }
-        if run.underline() {
+        if underline {
           let y = ln.baseline_y_pt + size * (0.1 : Float)
           let rect = @nb.Rect::new(left, y, w, thick)
           above.push({ rect, color: ink, })
           reach = max_f(reach, overlay_rect_reach_pt(rect))
         }
-        if run.strikethrough() {
+        if strike {
           let y = ln.baseline_y_pt - size * (0.3 : Float)
           let rect = @nb.Rect::new(left, y, w, thick)
           above.push({ rect, color: ink, })
@@ -499,35 +530,11 @@ fn shape_deterministic(
   let limit = req.format.max_lines()
   let ellipsis = req.format.ellipsis()
   let bounded = req.max_w_pt >= 0.0 && !req.max_w_pt.is_inf()
+  let fits = (w : Float) => !bounded || w <= req.max_w_pt
   let lines : Array[ShapedLine] = []
   let mut y : Float = 0.0
   let mut widest : Float = 0.0
-  // Adds `[start, end)`. `cut` shortens it until the `…` fits as well.
-  let push = (start : Int32, end : Int32, cut : Bool) => {
-    let mut end = end
-    let mut w : Float = 0.0
-    for i in start..<end {
-      w += adv[i]
-    }
-    let mut dots : Float = 0.0
-    if cut {
-      let dots_at = (i : Int32) => {
-        let i = i.min(len - 1)
-        size[i] * factor[i] * (0.6 : Float)
-      }
-      dots = dots_at((end - 1).max(start))
-      while end > start &&
-            (
-              (bounded && w + dots > req.max_w_pt) ||
-              text[end - 1] is ' ' ||
-              (end < len && text[end] is ('\u{0300}'..<='\u{036F}'))
-            ) {
-        let prev = prev_code_point(text, end)
-        w -= adv[prev]
-        end = prev
-        dots = dots_at((end - 1).max(start))
-      }
-    }
+  let push = (start : Int32, end : Int32, width_pt : Float, cut : LineCut) => {
     let mut tall : Float = if start == end { base } else { 0.0 }
     for i in start..<end {
       tall = max_f(tall, size[i])
@@ -537,20 +544,64 @@ fn shape_deterministic(
     lines.push({
       utf16_start: start,
       utf16_len: end - start,
-      width_pt: w + dots,
+      width_pt,
       ascent_pt: ascent,
       descent_pt: below,
       leading_pt: below,
       baseline_y_pt: y + ascent,
       ink_left_pt: 0.0,
       ink_top_pt: -ascent,
-      ink_right_pt: w + dots,
+      ink_right_pt: width_pt,
       ink_bottom_pt: below + below,
       x_pt: 0.0,
       y_pt: 0.0,
+      cut,
     })
-    widest = max_f(widest, w + dots)
+    widest = max_f(widest, width_pt)
     y += ascent + below + below
+  }
+  // Adds what the rules of `StyledText` keep of `[start, stop)`.
+  let push_cut = (start : Int32, stop : Int32) => {
+    // End and width of the line after each cluster that fits. The first always stays.
+    let ends : Array[(Int32, Float)] = if start == stop {
+      [(start, 0.0)]
+    } else {
+      []
+    }
+    let mut end = start
+    let mut w : Float = 0.0
+    while end < stop {
+      let mut next = next_code_point(text, end)
+      while next < stop && text[next] is ('\u{0300}'..<='\u{036F}') {
+        next += 1
+      }
+      for i in end..<next {
+        w += adv[i]
+      }
+      if end > start && !fits(w) {
+        break
+      }
+      end = next
+      ends.push((end, w))
+    }
+    if ellipsis {
+      for k = ends.length() - 1; k >= 0; k = k - 1 {
+        let mut end = ends[k].0
+        let mut w = ends[k].1
+        while end > start && text[end - 1] is (' ' | '\t' | '\r') {
+          end -= 1
+          w -= adv[end]
+        }
+        let last = (end - 1).max(start)
+        let dots = size[last] * factor[last] * (0.6 : Float)
+        if fits(w + dots) {
+          push(start, end, w + dots, Dotted)
+          return
+        }
+      }
+    }
+    let (end, w) = ends[ends.length() - 1]
+    push(start, end, w, Hidden)
   }
   let mut start = 0
   while true {
@@ -563,19 +614,16 @@ fn shape_deterministic(
       let mut end = start
       let mut w : Float = 0.0
       while end < hard &&
-            (
-              !(req.wrap && bounded) ||
-              end == start ||
-              w + adv[end] <= req.max_w_pt
-            ) {
+            (!(req.wrap && bounded) || end == start || fits(w + adv[end])) {
         w += adv[end]
         end = next_code_point(text, end)
       }
       let last = limit > 0 && lines.length() + 1 == limit
-      if last && ellipsis && (end < hard || hard + 1 < len) {
-        push(start, hard, true)
+      let hides = last && (end < hard || hard + 1 < len)
+      if ellipsis && (hides || (!req.wrap && !fits(w))) {
+        push_cut(start, hard)
       } else {
-        push(start, end, ellipsis && !req.wrap && bounded && w > req.max_w_pt)
+        push(start, end, w, if hides { Hidden } else { Whole })
       }
       start = end
       if last || end >= hard {

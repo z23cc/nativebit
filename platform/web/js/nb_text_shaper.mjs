@@ -3,13 +3,30 @@ import { packBytesU16 } from "./nb_wire.mjs";
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 const fallbackFamily = "system-ui, sans-serif";
-const rtlLetter = "[\\p{Script=Arabic}\\p{Script=Hebrew}\\p{Script=Syriac}\\p{Script=Thaana}\\p{Script=Nko}\\p{Script=Adlam}]";
-const rtlScript = new RegExp(rtlLetter, "u");
-const strongText = new RegExp(`(?:${rtlLetter}\\p{M}*)+|(?:(?!${rtlLetter})\\p{L}\\p{M}*)+|\\p{N}+(?:[.,:/]\\p{N}+)*`, "gu");
+// What a line leaves out: nothing, some text, or some text with a "…" in its place.
+const whole = 0, hidden = 1, dotted = 2;
+const plainStyle = { flags: 0, limit: 0, fonts: [], colors: [] };
+const noRanges = new Map();
 
-function textDirection(text) {
-  const firstLetter = text.match(/\p{Letter}/u)?.[0];
-  return firstLetter && rtlScript.test(firstLetter) ? "rtl" : "ltr";
+// Every unit a letter of a right-to-left script can start with, and a few others.
+const mayReadRtl = /[\u0590-\u08ff\ufb1d-\ufefc\ud802\ud803\ud83a\ud83b]/;
+// The digits of Arabic belong to its script and still run left to right.
+const digit = "(?![\\p{Script=Nko}\\p{Script=Adlam}])\\p{N}";
+const arabicLetter = `(?!${digit})[\\p{Script=Arabic}\\p{Script=Syriac}\\p{Script=Thaana}\\u061b\\u061f]`;
+const rtlLetter = `(?:${arabicLetter}|(?!${digit})[\\p{Script=Hebrew}\\p{Script=Nko}\\p{Script=Adlam}])`;
+const number = `(?:${digit})+(?:[.,:/\\u060c\\u066b\\u066c](?:${digit})+)*`;
+const sign = "[#$%\\u00a2-\\u00a5\\u00b0\\u066a\\u2030-\\u2034\\u20a0-\\u20cf]";
+const arabicStart = new RegExp(`^${arabicLetter}`, "u");
+const rtlStart = new RegExp(`^${rtlLetter}`, "u");
+const letterStart = /^\p{L}/u;
+const arabicDigit = /[\u0660-\u0669]/;
+const numbers = new RegExp(number, "gu");
+const strongText = new RegExp(`(?:${rtlLetter}\\p{M}*)+|(?:(?!${rtlLetter})\\p{L}\\p{M}*)+|` +
+  `${sign}*${number}(?:[+\\-]${number})*${sign}*`, "gu");
+
+function readsRtl(text) {
+  const firstLetter = mayReadRtl.test(text) && text.match(/\p{Letter}/u)?.[0];
+  return Boolean(firstLetter) && rtlStart.test(firstLetter);
 }
 
 export function makeCanvas(width, height) {
@@ -50,55 +67,72 @@ function clusterEdges(text) {
   return edges;
 }
 
-// Yields where each soft line of `text` ends.
-function* wrap(text, maxWidth, measure) {
-  if (!(maxWidth > 0) || measure(0, text.length) <= maxWidth) {
-    yield text.length;
-    return;
+// The index of `offset` in the sorted `edges`.
+function edgeIndex(edges, offset) {
+  let lo = 0;
+  let hi = edges.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (edges[mid] < offset) lo = mid + 1;
+    else hi = mid;
   }
-  const edges = clusterEdges(text);
-  const wordEnds = new Set();
-  for (const { index, segment } of words.segment(text)) {
-    wordEnds.add(index + segment.length);
-  }
-  const last = edges.length - 1;
-  for (let first = 0; first < last;) {
-    let end = longest(first + 1, last, i => measure(edges[first], edges[i]) <= maxWidth);
-    if (end < last) {
-      for (let i = end; i > first; --i) {
-        if (wordEnds.has(edges[i])) {
-          end = i;
-          break;
-        }
-      }
-    }
-    yield edges[end];
-    first = end;
-  }
+  return lo;
 }
 
-// Canvas gives prefix widths but no visual runs, so styled lines are drawn in pieces of one
-// direction. Returns [end, level] stretches: odd levels run right to left, as in UAX #9. Explicit
-// embeddings are left to the canvas.
-function directionLevels(text, start, direction) {
-  const base = direction === "rtl" ? 1 : 0;
+// Characters that never share a grapheme cluster with another of them, "\r\n" aside.
+function standsAlone(unit) {
+  return unit < 0x300 || (unit >= 0x5d0 && unit <= 0x5ea) || (unit >= 0x621 && unit <= 0x64a) ||
+    (unit >= 0x3400 && unit <= 0x9fff);
+}
+
+// Every split of text goes through this: it moves an offset inside a grapheme cluster to its end,
+// so a cluster belongs to what covers its first UTF-16 unit.
+function clusterEnds(text) {
+  let segments;
+  return offset => {
+    if (offset <= 0 || offset >= text.length) return offset;
+    const before = text.charCodeAt(offset - 1);
+    if (before !== 13 && standsAlone(before) && standsAlone(text.charCodeAt(offset))) return offset;
+    segments ??= graphemes.segment(text);
+    const { index, segment } = segments.containing(offset - 1);
+    return index + segment.length;
+  };
+}
+
+// Canvas gives prefix widths but no visual runs, so lines are drawn in pieces of one direction.
+// Returns [end, level] stretches: odd levels run right to left. This is UAX #9 without explicit
+// embeddings, which are left to the canvas, and without its rule for paired brackets.
+function directionLevels(text, base) {
+  if (!mayReadRtl.test(text) || /\p{Bidi_Control}/u.test(text)) return [[text.length, base]];
   const levels = [];
   let from = 0;
   const push = (to, level) => {
     if (to === from) return;
     from = to;
     if (levels.at(-1)?.[1] === level) levels.pop();
-    levels.push([start + to, level]);
+    levels.push([to, level]);
   };
-  if (rtlScript.test(text) && !/\p{Bidi_Control}/u.test(text)) {
-    let last = base;
-    for (const { index, 0: part } of text.matchAll(strongText)) {
-      const digits = /^\p{N}/u.test(part);
-      const next = digits ? last : Number(rtlScript.test(part));
-      const own = next || base * 2;
-      push(index, next === last ? own : base);
-      push(index + part.length, digits && (last || base) ? 2 : own);
-      last = next;
+  // Text without a direction takes the one on both of its sides, or else that of the line.
+  let side = base;
+  const place = (start, end, next, level) => {
+    push(start, next === side ? next || base * 2 : base);
+    push(end, level);
+    side = next;
+  };
+  let letters = base;
+  let arabic = false;
+  for (const { index, 0: part } of text.matchAll(strongText)) {
+    if (rtlStart.test(part) || letterStart.test(part)) {
+      letters = Number(rtlStart.test(part));
+      arabic = arabicStart.test(part);
+      place(index, index + part.length, letters, letters || base * 2);
+    } else if (arabic || arabicDigit.test(part)) {
+      // Only European numbers include their signs.
+      for (const { index: at, 0: value } of part.matchAll(numbers)) {
+        place(index + at, index + at + value.length, 1, 2);
+      }
+    } else {
+      place(index, index + part.length, letters, letters || base ? 2 : 0);
     }
   }
   push(text.length, base);
@@ -107,14 +141,13 @@ function directionLevels(text, start, direction) {
 
 // Sorted color and caret boundaries can share the same block convention.
 // Keep whole graphemes together and avoid remeasuring an unbounded prefix.
-function codeAdvance(ctx, line, segments) {
+function codeAdvance(ctx, line, clusterEnd) {
   const block = 128;
   let base = 0, width = 0;
   return offset => {
     if (offset === line.text.length) return line.width;
     while (offset > base + block) {
-      const { index, segment } = segments.containing(base + block - 1);
-      const end = index + segment.length;
+      const end = clusterEnd(base + block);
       width += ctx.measureText(line.text.slice(base, end)).width;
       base = end;
     }
@@ -128,14 +161,12 @@ function piecePaintRanges(ctx, piece, colors, first) {
   if (colors[first].start >= end || width <= 0 || /\p{Bidi_Control}/u.test(text)) return [];
 
   configureText(ctx, piece.size, piece, direction);
-  const segments = graphemes.segment(text);
-  const advance = codeAdvance(ctx, piece, segments);
+  const clusterEnd = clusterEnds(text);
+  const advance = codeAdvance(ctx, piece, clusterEnd);
   const fractionAt = offset => {
     if (offset <= start) return 0;
     if (offset >= end) return 1;
-    // The color at a cluster's first UTF-16 unit applies to the whole cluster.
-    const { index, segment } = segments.containing(offset - start - 1);
-    return advance(index + segment.length) / width;
+    return advance(clusterEnd(offset - start)) / width;
   };
   const rtl = direction === "rtl";
   const ranges = [];
@@ -152,6 +183,7 @@ function piecePaintRanges(ctx, piece, colors, first) {
 }
 
 function paintRanges(ctx, lines, colors) {
+  if (!colors.length) return noRanges;
   const ranges = new Map();
   let first = 0;
   for (const { pieces } of lines) {
@@ -168,12 +200,31 @@ function paintRanges(ctx, lines, colors) {
   return ranges;
 }
 
+// `style` holds the words of `StyledText::packed`.
+function unpackStyle(style) {
+  const units = new Uint16Array(style.length);
+  for (let i = 0; i < units.length; ++i) units[i] = style.charCodeAt(i);
+  const u32 = new Uint32Array(units.buffer);
+  const f32 = new Float32Array(units.buffer);
+  const [flags, limit] = u32;
+  const colors = [];
+  const fonts = [];
+  for (let i = 2; i < u32.length; i += 5) {
+    const start = u32[i], end = u32[i + 1], face = u32[i + 2], scale = f32[i + 3];
+    if (face & 16) colors.push({ start, end, color: u32[i + 4] });
+    if ((face & 15) !== (flags & 15) || scale !== 1) {
+      fonts.push({ start, end, face: `${face & 15}:${scale}` });
+    }
+  }
+  return { flags, limit, fonts, colors };
+}
+
 function packFloats(values) {
   return packBytesU16(new Uint8Array(Float32Array.from(values).buffer));
 }
 
 function packMetrics(width, height, lines) {
-  const view = new DataView(new ArrayBuffer(12 + lines.length * 44));
+  const view = new DataView(new ArrayBuffer(12 + lines.length * 48));
   view.setFloat32(0, width, true);
   view.setFloat32(4, height, true);
   view.setInt32(8, lines.length, true);
@@ -187,6 +238,8 @@ function packMetrics(width, height, lines) {
       view.setFloat32(offset, value, true);
       offset += 4;
     }
+    view.setInt32(offset, line.cut, true);
+    offset += 4;
   }
   return packBytesU16(new Uint8Array(view.buffer));
 }
@@ -222,135 +275,217 @@ export function createShaper() {
     return family;
   }
 
-  // `style` holds the words of `StyledText::packed`. Plain paragraphs leave it out.
   function shape(text, size, maxWidth, epoch, style = "", reuse = 0) {
     epoch >>>= 0;
     if (!Number.isFinite(size) || size <= 0 || nextId > 0xffffffff) return 0;
     latestEpoch = Math.max(latestEpoch, epoch);
-    const u32 = new Uint32Array(Uint16Array.from(style, (_, i) => style.charCodeAt(i)).buffer);
-    const f32 = new Float32Array(u32.buffer);
-    const colors = [];
-    const fonts = [];
-    for (let i = 2; i < u32.length; i += 5) {
-      const [start, end, face] = u32.subarray(i);
-      if (face & 16) colors.push({ start, end, color: u32[i + 4] });
-      if ((face & 15) !== (u32[0] & 15) || f32[i + 3] !== 1) {
-        fonts.push({ start, end, face: `${face & 15}:${f32[i + 3]}` });
-      }
-    }
+    const unpacked = style ? unpackStyle(style) : plainStyle;
     const old = get(reuse);
-    const { lines, metrics } = old?.styled && old.epoch === epoch ? old
-      : layout(text, size, maxWidth, epoch, u32, fonts);
+    const { lines, metrics } = old?.epoch === epoch ? old
+      : layout(text, size, maxWidth, epoch, unpacked);
     const id = nextId++;
-    shapes.set(id, Object.freeze({ epoch, lines, metrics, styled: style !== "",
-      ranges: paintRanges(ctx, lines, colors) }));
+    shapes.set(id, { epoch, lines, metrics, ranges: paintRanges(ctx, lines, unpacked.colors) });
     return id;
   }
 
-  function layout(text, size, maxWidth, epoch, [flags, limit], fonts) {
+  // A negative `maxWidth` has no limit, and 0 is the narrowest box: one cluster on each line.
+  function layout(text, size, maxWidth, epoch, { flags, limit, fonts }) {
     const ui = familyAt(epoch);
     const faces = new Map();
-    const faceOf = key => {
-      let face = faces.get(key);
-      if (!face) {
-        const [bits, scale] = key.split(":").map(Number);
-        const weight = bits & 3;
-        face = { size: size * scale, family: bits & 8 ? "monospace" : ui,
-          style: `${bits & 4 ? "italic " : ""}${weight ? `${400 + weight * 100} ` : ""}` };
-        faces.set(key, face);
-      }
-      return face;
+    const faceOf = (bits, scale) => {
+      const weight = bits & 3;
+      return { size: size * scale, family: bits & 8 ? "monospace" : ui,
+        style: `${bits & 4 ? "italic " : ""}${weight ? `${400 + weight * 100} ` : ""}` };
     };
-    const base = `${flags & 15}:1`;
+    const baseFace = faceOf(flags, 1);
+    for (const { face } of fonts) {
+      if (!faces.has(face)) faces.set(face, faceOf(...face.split(":").map(Number)));
+    }
+    // Setting the font of a canvas costs more than measuring a word in it.
+    let currentFace, currentLevel;
+    const metricsOf = (face, level, content) => {
+      if (face !== currentFace || level !== currentLevel) {
+        configureText(ctx, face.size, face, level & 1 ? "rtl" : "ltr");
+        currentFace = face;
+        currentLevel = level;
+      }
+      return ctx.measureText(content);
+    };
+    const pieceOf = (face, level, content, at, length) => {
+      const m = metricsOf(face, level, content);
+      return { size: face.size, style: face.style, family: face.family,
+        text: content, start: at, length, direction: level & 1 ? "rtl" : "ltr", level, x: 0,
+        width: m.width, ascent: m.fontBoundingBoxAscent ?? face.size * 0.8,
+        descent: m.fontBoundingBoxDescent ?? face.size * 0.2,
+        left: -m.actualBoundingBoxLeft, top: -m.actualBoundingBoxAscent,
+        right: m.actualBoundingBoxRight, bottom: m.actualBoundingBoxDescent };
+    };
+
     const ellipsis = flags & 32;
-    const styled = flags !== undefined;
+    const wraps = maxWidth >= 0 && !(flags & 16);
     const lines = [];
     let start = 0;
     let height = 0;
     let width = 0;
-    let firstFont = 0;
-    for (const hardLine of text.split("\n")) {
-      const hardEnd = start + hardLine.length;
-      const direction = textDirection(hardLine);
-      const levels = styled ? directionLevels(hardLine, start, direction)
-        : [[hardEnd, Number(direction === "rtl")]];
-      while (fonts[firstFont]?.end <= start) ++firstFont;
+    let font = 0;
+    const add = (from, length, cut, pieces) => {
+      const line = placed(pieces, height, from, length, cut);
+      lines.push(line);
+      width = Math.max(width, line.width);
+      height += line.ascent + line.descent + line.leading;
+    };
 
-      const split = (from, to) => {
-        const pieces = [];
-        let font = firstFont;
-        let level = 0;
-        do {
-          while (fonts[font]?.end <= from) ++font;
-          while (levels[level]?.[0] <= from) ++level;
-          const run = fonts[font];
-          const inside = run?.start <= from;
-          const face = faceOf(inside ? run.face : base);
-          const next = Math.min(to, (inside ? run.end : run?.start) ?? to, levels[level]?.[0] ?? to);
-          const last = pieces.at(-1);
-          const order = levels[level]?.[1] ?? Number(direction === "rtl");
-          if (last?.face === face && last.level === order) last.end = next;
-          else pieces.push({ start: from, end: next, face, level: order });
-          from = next;
-        } while (from < to);
-        return pieces;
-      };
-      const measured = ({ start, end, face, level }, content = text.slice(start, end)) => {
-        const direction = level & 1 ? "rtl" : "ltr";
-        configureText(ctx, face.size, face, direction);
-        const m = ctx.measureText(content);
-        return { ...face, text: content, start, length: end - start, direction, level, x: 0,
-          width: m.width, ascent: m.fontBoundingBoxAscent ?? face.size * 0.8,
-          descent: m.fontBoundingBoxDescent ?? face.size * 0.2,
-          left: -m.actualBoundingBoxLeft, top: -m.actualBoundingBoxAscent,
-          right: m.actualBoundingBoxRight, bottom: m.actualBoundingBoxDescent };
-      };
-      const piecesOf = (from, to, cut) => {
-        const parts = split(from, to);
-        const pieces = parts.map(part => measured(part));
-        if (cut) {
-          pieces.push(measured({ ...parts.at(-1), start: to, end: to,
-            level: Number(direction === "rtl") }, "…"));
-        }
-        return pieces;
-      };
-      const measure = (from, to, cut) =>
-        piecesOf(start + from, start + to, cut).reduce((sum, piece) => sum + piece.width, 0);
-
+    // The stretches of one font and direction in a hard line. There is always one.
+    const runsOf = (hardLine, base) => {
+      const { length } = hardLine;
+      const levels = directionLevels(hardLine, base);
+      while (fonts[font]?.end <= start) ++font;
+      if (levels.length === 1 && !(fonts[font]?.start < start + Math.max(length, 1))) {
+        return [{ start: 0, end: length, face: baseFace, level: base }];
+      }
+      const clusterEnd = clusterEnds(hardLine);
+      const runs = [];
+      let level = 0;
       let from = 0;
-      for (let to of wrap(hardLine, flags & 16 ? -1 : maxWidth, measure)) {
-        const last = lines.length + 1 === limit;
-        const cut = ellipsis && ((last && (to < hardLine.length || hardEnd + 1 < text.length)) ||
-          (flags & 16 && maxWidth >= 0 && measure(0, hardLine.trimEnd().length) > maxWidth));
-        if (cut) {
-          const edges = clusterEdges(hardLine.slice(from));
-          let end = maxWidth >= 0
-            ? longest(0, edges.length - 1, i => measure(from, from + edges[i], true) <= maxWidth)
-            : edges.length - 1;
-          while (end > 0 && /\s/u.test(hardLine[from + edges[end] - 1])) --end;
-          to = from + edges[end];
+      do {
+        while (fonts[font]?.end <= start + from) ++font;
+        while (levels[level]?.[0] <= from) ++level;
+        const own = fonts[font]?.start <= start + from ? fonts[font] : undefined;
+        const face = own ? faces.get(own.face) : baseFace;
+        const order = levels[level]?.[1] ?? base;
+        const fontEnd = (own ? own.end : fonts[font]?.start ?? Infinity) - start;
+        const end = clusterEnd(Math.min(length, fontEnd, levels[level]?.[0] ?? length));
+        const last = runs.at(-1);
+        if (last?.face === face && last.level === order) last.end = end;
+        else runs.push({ start: from, end, face, level: order });
+        from = end;
+      } while (from < length);
+      return runs;
+    };
+
+    const breakLine = (hardLine, base, runs, more) => {
+      const { length } = hardLine;
+      let edges, wordEnds;
+      let firstRun = 0;
+      const wholeRun = run =>
+        run.piece ??= pieceOf(run.face, run.level, hardLine.slice(run.start, run.end),
+          start + run.start, run.end - run.start);
+      const part = (run, level, from, to) =>
+        level === run.level && from === run.start && to === run.end ? wholeRun(run)
+          : pieceOf(run.face, level, hardLine.slice(from, to), start + from, to - from);
+
+      const piecesOf = (from, to, dots) => {
+        const pieces = [];
+        // Blanks at the end of a line stay at its reading end.
+        const solid = runs.length > 1 ? from + hardLine.slice(from, to).trimEnd().length : to;
+        let { face } = runs[firstRun];
+        for (let i = firstRun; i < runs.length && runs[i].start < to; ++i) {
+          const run = runs[i];
+          const a = Math.max(from, run.start);
+          const b = Math.min(to, run.end);
+          const mid = run.level === base ? b : Math.min(b, Math.max(a, solid));
+          if (mid > a) pieces.push(part(run, run.level, a, mid));
+          if (b > mid) pieces.push(part(run, base, mid, b));
+          ({ face } = run);
         }
-        const line = placed(piecesOf(start + from, start + to, cut), height);
-        lines.push(Object.freeze({ start: start + from, length: to - from, ...line }));
-        width = Math.max(width, line.width);
-        height += line.ascent + line.descent + line.leading;
-        from = to;
-        if (last) break;
+        if (dots || !pieces.length) pieces.push(pieceOf(face, base, dots ? "…" : "", start + to, 0));
+        return pieces;
+      };
+      const widthOf = pieces => pieces.reduce((sum, piece) => sum + piece.width, 0);
+
+      // The last cluster edge up to which the text from `from` fits. One cluster always does.
+      const fit = from => {
+        let room = maxWidth;
+        let at = from;
+        for (let i = firstRun; i < runs.length; ++i) {
+          const run = runs[i];
+          if (at === run.start && wholeRun(run).width <= room) {
+            room -= run.piece.width;
+            at = run.end;
+            continue;
+          }
+          edges ??= clusterEdges(hardLine);
+          const first = edgeIndex(edges, at);
+          const upTo = edge => metricsOf(run.face, run.level, hardLine.slice(at, edges[edge])).width;
+          const last = longest(first + (at === from), edgeIndex(edges, run.end),
+            edge => upTo(edge) <= room);
+          if (edges[last] < run.end) return edges[last];
+          room -= upTo(last);
+          at = run.end;
+        }
+        return length;
+      };
+      const softEnd = from => {
+        const end = fit(from);
+        if (end === length) return end;
+        wordEnds ??= new Set(Array.from(words.segment(hardLine),
+          ({ index, segment }) => index + segment.length));
+        for (let i = edgeIndex(edges, end); edges[i] > from; --i) {
+          if (wordEnds.has(edges[i])) return edges[i];
+        }
+        return end;
+      };
+      // The longest start that fits with a "…" in its own font, or without one when it never does.
+      const shorten = from => {
+        const most = maxWidth >= 0 ? fit(from) : length;
+        edges ??= clusterEdges(hardLine);
+        for (let i = edgeIndex(edges, most); ; --i) {
+          const to = from + hardLine.slice(from, edges[i]).trimEnd().length;
+          const pieces = piecesOf(from, to, true);
+          if (maxWidth < 0 || widthOf(pieces) <= maxWidth) return [to, dotted, pieces];
+          if (i === 0 || edges[i - 1] <= from) return [most, hidden, piecesOf(from, most)];
+        }
+      };
+
+      for (let from = 0; ;) {
+        while (firstRun + 1 < runs.length && runs[firstRun].end <= from) ++firstRun;
+        const end = wraps ? softEnd(from) : length;
+        const last = lines.length + 1 === limit;
+        const hides = last && (end < length || more);
+        const overflows = ellipsis && !wraps && maxWidth >= 0 &&
+          widthOf(piecesOf(0, hardLine.trimEnd().length)) > maxWidth;
+        const [to, cut, pieces] = ellipsis && (hides || overflows) ? shorten(from)
+          : [end, hides ? hidden : whole, piecesOf(from, end)];
+        add(start + from, to - from, cut, pieces);
+        if (last || end === length) return;
+        from = end;
+      }
+    };
+
+    for (const hardLine of text.split("\n")) {
+      const { length } = hardLine;
+      const base = Number(readsRtl(hardLine));
+      const runs = runsOf(hardLine, base);
+      const more = lines.length + 1 === limit && start + length + 1 < text.length;
+      const [run] = runs;
+      // Most text is one run on one line, and needs one measurement.
+      if (runs.length === 1 && !more) {
+        run.piece = pieceOf(run.face, run.level, hardLine, start, length);
+      }
+      if (run.piece && (maxWidth < 0 || run.piece.width <= maxWidth)) {
+        add(start, length, whole, [run.piece]);
+      } else {
+        breakLine(hardLine, base, runs, more);
       }
       if (lines.length === limit) break;
-      start = hardEnd + 1;
+      start += length + 1;
     }
-    return { lines: Object.freeze(lines), metrics: packMetrics(width, height, lines) };
+    return { lines, metrics: packMetrics(width, height, lines) };
   }
 
   // Puts the pieces of a line in visual order on one baseline.
-  function placed(pieces, y) {
+  function placed(pieces, y, start, length, cut) {
+    if (pieces.length === 1) {
+      const [{ width, ascent, descent, left, top, right, bottom }] = pieces;
+      return { start, length, cut, width, ascent, descent, leading: 0, baseline: y + ascent,
+        left, top, right, bottom, pieces };
+    }
     const order = [...pieces];
     for (let level = 2; level > 0; --level) {
       for (let i = 0; i < order.length; ++i) {
         const from = i;
         while (order[i]?.level >= level) ++i;
-        order.splice(from, i - from, ...order.slice(from, i).reverse());
+        for (let a = from, b = i - 1; a < b; ++a, --b) [order[a], order[b]] = [order[b], order[a]];
       }
     }
     let width = 0;
@@ -358,10 +493,10 @@ export function createShaper() {
       piece.x = width;
       width += piece.width;
     }
-    const most = pick => Math.max(...pieces.map(pick));
+    const most = pick => pieces.reduce((max, piece) => Math.max(max, pick(piece)), -Infinity);
     const ascent = most(p => p.ascent);
-    return { width, ascent, descent: most(p => p.descent), leading: 0, baseline: y + ascent,
-      left: -most(p => -p.x - p.left), top: -most(p => -p.top),
+    return { start, length, cut, width, ascent, descent: most(p => p.descent), leading: 0,
+      baseline: y + ascent, left: -most(p => -p.x - p.left), top: -most(p => -p.top),
       right: most(p => p.x + p.right), bottom: most(p => p.bottom), pieces };
   }
 
@@ -370,7 +505,7 @@ export function createShaper() {
   }
 
   // Canvas exposes run widths but no glyph indices. Prefix advances approximate
-  // caret positions in ligatures and in the mixed-direction lines of plain text.
+  // caret positions in ligatures.
   function cellsOf(line) {
     let out = cells.get(line);
     if (out) return out;
@@ -379,12 +514,11 @@ export function createShaper() {
       if (!piece.length) continue;
       const { text, start, width, direction, x } = piece;
       configureText(ctx, piece.size, piece, direction);
-      const segments = graphemes.segment(text);
-      const advance = piece.family === "monospace" ? codeAdvance(ctx, piece, segments)
+      const advance = piece.family === "monospace" ? codeAdvance(ctx, piece, clusterEnds(text))
         : offset => ctx.measureText(text.slice(0, offset)).width;
       const place = at => x + (direction === "rtl" ? width - at : at);
       let from = place(0);
-      for (const { index, segment } of segments) {
+      for (const { index, segment } of graphemes.segment(text)) {
         const end = index + segment.length;
         const to = place(advance(end));
         out.push({ start: start + index, end: start + end, from, to, piece, segment });
@@ -395,6 +529,7 @@ export function createShaper() {
     return out;
   }
 
+  // The caret before a cluster is at the edge that cluster starts from.
   function shape_caret_x(id, index, utf16) {
     const line = get(id)?.lines[index];
     if (!line) return NaN;
@@ -402,19 +537,22 @@ export function createShaper() {
     return all.find(cell => utf16 < cell.end)?.from ?? all.at(-1)?.to ?? 0;
   }
 
+  // The offset whose caret is nearest to `x`.
   function shape_utf16_for_x(id, index, x) {
     const line = get(id)?.lines[index];
     if (!line || !Number.isFinite(x)) return -1;
+    const all = cellsOf(line);
+    const last = all.at(-1);
     let offset = line.start;
     let nearest = Infinity;
-    for (const cell of cellsOf(line)) {
-      for (const [at, edge] of [[cell.start, cell.from], [cell.end, cell.to]]) {
-        if (Math.abs(edge - x) < nearest) {
-          nearest = Math.abs(edge - x);
-          offset = at;
-        }
+    const look = (at, edge) => {
+      if (Math.abs(edge - x) < nearest) {
+        nearest = Math.abs(edge - x);
+        offset = at;
       }
-    }
+    };
+    for (const cell of all) look(cell.start, cell.from);
+    if (last) look(last.end, last.to);
     return offset;
   }
 

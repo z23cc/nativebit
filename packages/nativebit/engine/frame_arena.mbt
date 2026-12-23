@@ -447,12 +447,14 @@ struct Scene {
   mut layout_passes : Int32
   mut measure_hits : Int32
   mut measure_misses : Int32
-  // Cached whole-paragraph shaping per text slot
+  // Cached whole-paragraph shaping per text slot. The `shaped_*` keys describe the shape held here
+  // and mean nothing without one.
   shaped : Array[ShapedParagraph?]
   shaped_text : Array[String]
-  shaped_size_q : Array[Int32]
   shaped_max_wq : Array[Int32]
   shaped_wrapped : Array[Bool]
+  // The effective style each held shape was made from.
+  shaped_style : Array[TextStyle]
   stale_shape_ids : Array[UInt32]
   /// Shapes of `fresh_epoch`, newer than `font_epoch`, that a pass let go of: the host moved
   /// the epoch mid-pass. Only `discard_if_font_epoch_moved` releases them.
@@ -591,9 +593,9 @@ pub fn Scene::new() -> Scene {
     measure_misses: 0,
     shaped: [],
     shaped_text: [],
-    shaped_size_q: [],
     shaped_max_wq: [],
     shaped_wrapped: [],
+    shaped_style: [],
     stale_shape_ids: [],
     fresh_shape_ids: [],
     fresh_epoch: 0U,
@@ -1175,10 +1177,6 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.text_slot[idx] = -1
       self.text_overlays.remove(idx)
       self.shaped[idx] = None
-      self.shaped_text[idx] = ""
-      self.shaped_size_q[idx] = 0
-      self.shaped_max_wq[idx] = -1
-      self.shaped_wrapped[idx] = false
       self.children_y_sorted[idx] = false
       self.node_dirty[idx] = node_dirty_none
       { idx, gen, }
@@ -1220,9 +1218,9 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.measure_cache.push(MeasureCache2::empty())
       self.shaped.push(None)
       self.shaped_text.push("")
-      self.shaped_size_q.push(0)
       self.shaped_max_wq.push(-1)
       self.shaped_wrapped.push(false)
+      self.shaped_style.push(default_text_style)
       self.children_y_sorted.push(false)
       self.node_dirty.push(node_dirty_none)
       { idx, gen: 1U, }
@@ -1256,7 +1254,6 @@ fn Scene::retire_shape(self : Scene, slot : Int32) -> Unit {
         self.let_go_fresh(sp)
       }
       self.shaped[slot] = None
-      self.shaped_wrapped[slot] = false
     }
     None => ()
   }
@@ -1321,6 +1318,7 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
   self.next_sibling[slot] = -1
   self.paints[slot] = None
   self.texts[slot] = ""
+  self.text_styles[slot] = default_text_style
   self.action_scope[slot] = -1
   self.action_slot[slot] = -1
   self.vl_row_h[slot] = 0.0

@@ -27,14 +27,8 @@ fn Scene::laid_out_text(
 /// Does `id` hide some of its text behind `max_lines` or an ellipsis? Its accessible text stays
 /// complete.
 pub fn Scene::is_text_truncated(self : Scene, id : StableId) -> Bool {
-  guard self.laid_out_text(id) is Some((slot, sp, _, _)) else { return false }
-  let text = self.texts[slot]
-  for li in 0..<sp.lines.length() {
-    if line_hides_text(sp.lines, li, text) {
-      return true
-    }
-  }
-  false
+  self.laid_out_text(id) is Some((_, sp, _, _)) &&
+  !sp.lines.all(ln => ln.cut is Whole)
 }
 
 ///|
@@ -95,21 +89,15 @@ pub fn[T : TextLayoutPort] Scene::text_range_rects(
   end : Int32,
 ) -> Array[@nb.Rect] {
   let out : Array[@nb.Rect] = []
-  guard self.laid_out_text(id) is Some((slot, sp, x, y)) else { return out }
+  guard start < end && self.laid_out_text(id) is Some((slot, sp, x, y)) else {
+    return out
+  }
   let text = self.texts[slot]
   let lo = align_utf16_down(text, start)
   let hi = align_utf16_up(text, end)
   for li in 0..<sp.lines.length() {
     let (top, bottom) = visual_line_band(sp.lines, li)
-    let spans = styled_line_spans(
-      q => shaper.line_spans(q),
-      sp,
-      li,
-      text,
-      lo,
-      hi,
-    )
-    for span in spans {
+    for span in styled_line_spans(q => shaper.line_spans(q), sp, li, lo, hi) {
       out.push(
         @nb.Rect::new(x + span.0, y + top, span.1 - span.0, bottom - top),
       )

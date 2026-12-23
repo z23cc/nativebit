@@ -75,8 +75,6 @@ fn Scene::apply_slot_text_style(
 ) -> Unit {
   match (style.format.ops, self.text_styles[slot].format.ops) {
     (None, None) => self.text_styles[slot] = style
-    // The shape cache compares text, size and width. A format is not in that key, so a changed
-    // one retires the shape.
     (Some(ops), _) | (_, Some(ops)) => (ops.restyle)(self, slot, style)
   }
 }

@@ -678,11 +678,13 @@ pub fn editable_visual_lines(
       ink_bottom_pt: descent + leading,
       x_pt: 0.0,
       y_pt: 0.0,
+      cut: Whole,
     })
   } else if ends_with_nl {
     let last = out[out.length() - 1]
-    // Only synthesize when the shaper itself did not already emit a trailing empty line at `len`
-    if last.utf16_start < len || last.utf16_len > 0 {
+    // Only synthesize when the shaper itself did not already emit a trailing empty line at `len`,
+    // and not after a line that hides the end of the text.
+    if last.cut is Whole && (last.utf16_start < len || last.utf16_len > 0) {
       let line_h = max_f(
         size,
         last.ascent_pt + last.descent_pt + last.leading_pt,
@@ -701,6 +703,7 @@ pub fn editable_visual_lines(
         ink_bottom_pt: last.descent_pt + last.leading_pt,
         x_pt: 0.0,
         y_pt: 0.0,
+        cut: Whole,
       })
     }
   }

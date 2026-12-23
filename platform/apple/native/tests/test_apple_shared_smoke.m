@@ -189,11 +189,12 @@ static void test_ellipsis_and_queries(int64_t appH) {
   uint32_t meta[4] = {0};
   float full[2] = {0.0f};
   float size2[2] = {0.0f};
-  int32_t ints[4] = {0};
+  int32_t ints[6] = {0};
   float floats[18] = {0.0f};
   uint32_t sid = nb_host_shape_styled(appH, text, 11, 20.0f, 1000.0f, cut, 2, 0U, meta, full);
   CHECK(sid != 0U);
   CHECK(nb_host_shape_read_lines(appH, sid, ints, floats, 2) == 1 && ints[1] == 11);
+  CHECK(ints[2] == NB_LINE_WHOLE);
   nb_host_release_shape(appH, sid);
 
   for (int pass = 0; pass < 2; pass++) {
@@ -203,6 +204,7 @@ static void test_ellipsis_and_queries(int64_t appH) {
     CHECK(sid != 0U && meta[2] == 1U && size2[0] <= width);
     CHECK(nb_host_shape_read_lines(appH, sid, ints, floats, 2) == 1);
     CHECK(ints[0] == 0 && ints[1] > 2 && ints[1] < 11 && text[ints[1] - 1] != ' ');
+    CHECK(ints[2] == NB_LINE_DOTTED);
     int32_t hit = -1;
     CHECK(nb_host_shape_utf16_for_x(appH, sid, 0, 5000.0f, &hit) == 1 && hit == ints[1]);
     CHECK(nb_host_shape_glyph_utf16_for_x(appH, sid, 0, size2[0] - 1.0f, &hit) == 1);
@@ -213,6 +215,14 @@ static void test_ellipsis_and_queries(int64_t appH) {
     CHECK(caret > 0.0f && caret < size2[0] - 1.0f);
     nb_host_release_shape(appH, sid);
   }
+
+  // Two of three lines: only the second one hides text, and an empty line can do so as well.
+  const uint16_t lines3[] = {'a', '\n', '\n', 'b'};
+  const uint32_t no_dots[] = {0U, 2U};
+  sid = nb_host_shape_styled(appH, lines3, 4, 20.0f, -1.0f, no_dots, 2, 0U, meta, size2);
+  CHECK(nb_host_shape_read_lines(appH, sid, ints, floats, 2) == 2);
+  CHECK(ints[2] == NB_LINE_WHOLE && ints[4] == 0 && ints[5] == NB_LINE_HIDDEN);
+  nb_host_release_shape(appH, sid);
 }
 
 // Latin, Arabic, Latin: the range over both direction changes has a gap.

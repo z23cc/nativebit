@@ -25,12 +25,12 @@ test "styled text packs its words in low-word order" {
 }
 
 ///|
-test "decode two 44-byte metrics lines" {
+test "decode two 48-byte metrics lines" {
   let words : FixedArray[UInt32] = [
     0x41800000U, 0x41C00000U, 2U, 0U, 3U, 0x41800000U, 0x41000000U, 0x40000000U,
     0x40000000U, 0x41000000U, 0xBF800000U, 0xC1000000U, 0x41800000U, 0x40000000U,
-    4U, 2U, 0x41200000U, 0x41000000U, 0x40000000U, 0x40000000U, 0x41A00000U, 0U,
-    0xC1000000U, 0x41200000U, 0x40000000U,
+    0U, 4U, 2U, 0x41200000U, 0x41000000U, 0x40000000U, 0x40000000U, 0x41A00000U,
+    0U, 0xC1000000U, 0x41200000U, 0x40000000U, 2U,
   ]
   let bytes = FixedArray::makei(words.length() * 4, i => {
     (words[i / 4] >> (i % 4 * 8)).to_byte()
@@ -56,7 +56,9 @@ test "decode two 44-byte metrics lines" {
     ink_top_pt: -8.0,
     ink_right_pt: 16.0,
     ink_bottom_pt: 2.0,
+    cut: Whole,
   })
+  assert_eq(para.lines[1].cut, Dotted)
   assert_eq(para.lines[1].utf16_start, 4)
   assert_eq(para.lines[1].utf16_len, 2)
   assert_eq(para.lines[1].baseline_y_pt, 20.0)

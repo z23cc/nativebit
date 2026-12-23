@@ -410,10 +410,11 @@ void test_dwrite(int64_t app, int64_t target) {
   uint32_t lines = 0;
   const auto id = shape(app, paragraph, 24.0f, lines);
   CHECK(lines == 2);
-  int32_t ranges[4]{};
+  int32_t ranges[6]{};
   float measures[18]{};
   CHECK(nb_host_shape_read_lines(app, id, ranges, measures, 2) == 2);
-  CHECK(ranges[0] == 0 && ranges[1] == 5 && ranges[2] == 6 && ranges[3] == 4);
+  CHECK(ranges[0] == 0 && ranges[1] == 5 && ranges[2] == NB_LINE_WHOLE);
+  CHECK(ranges[3] == 6 && ranges[4] == 4 && ranges[5] == NB_LINE_WHOLE);
   CHECK(measures[0] > 0.0f && measures[1] > 0.0f && measures[4] > 0.0f);
   CHECK(measures[4] < measures[13] && measures[5] < measures[7] && measures[6] < measures[8]);
 
@@ -557,7 +558,7 @@ void test_styled_fonts(int64_t app) {
   CHECK(caret(app, bold.id, 0, 4) > caret(app, plain, 0, 4));
 
   const auto large = shape_styled(app, text, 20.0f, -1.0f, {0, 0, 0, 2, 0, bits(2.0f), 0});
-  int32_t range[2]{};
+  int32_t range[3]{};
   float before[9]{};
   float after[9]{};
   CHECK(nb_host_shape_read_lines(app, plain, range, before, 1) == 1);
@@ -612,13 +613,14 @@ void test_styled_ellipsis(int64_t app) {
   constexpr uint16_t text[]{'a', 'b', 'c', 'd', ' ', 'a', 'b', 'c', 'd', ' ', 'a', 'b',
                             'c', 'd', ' ', 'a', 'b', 'c', 'd', ' ', 'a', 'b', 'c', 'd'};
   constexpr float max_w = 60.0f;
-  int32_t ranges[4]{};
+  int32_t ranges[6]{};
   float measures[18]{};
   const auto check_cut = [&](const Styled &s, int32_t line, int32_t line_start) {
     CHECK(s.lines == static_cast<uint32_t>(line) + 1U);
     CHECK(nb_host_shape_read_lines(app, s.id, ranges, measures, 2) == line + 1);
-    const int32_t start = ranges[line * 2];
-    const int32_t end = start + ranges[line * 2 + 1];
+    CHECK(ranges[line * 3 + 2] == NB_LINE_DOTTED);
+    const int32_t start = ranges[line * 3];
+    const int32_t end = start + ranges[line * 3 + 1];
     const float width = measures[line * 9];
     CHECK(start == line_start && end > start && end < 24 && text[end - 1] != ' ');
     CHECK(width <= max_w + 0.01f && s.width <= max_w + 0.01f);
@@ -633,7 +635,7 @@ void test_styled_ellipsis(int64_t app) {
 
   const auto full = shape_styled(app, text, 14.0f, max_w, {0, 0});
   CHECK(full.lines > 2 && nb_host_shape_read_lines(app, full.id, ranges, measures, 2) == 2);
-  const int32_t second = ranges[2];
+  const int32_t second = ranges[3];
   const float two_lines =
       measures[1] + measures[2] + measures[3] + measures[10] + measures[11] + measures[12];
   const auto two = shape_styled(app, text, 14.0f, max_w, {0, 2});
@@ -647,6 +649,80 @@ void test_styled_ellipsis(int64_t app) {
   for (const auto id : {full.id, two.id, cut.id, single.id, wide.id}) {
     release(app, id);
   }
+}
+
+struct FirstLine {
+  int32_t length = -1;
+  int32_t cut = -1;
+  float width = -1.0f;
+};
+
+template <size_t N>
+FirstLine first_line(int64_t app, const uint16_t (&text)[N], float max_w,
+                     std::initializer_list<uint32_t> words) {
+  const auto s = shape_styled(app, text, 20.0f, max_w, words);
+  int32_t range[3]{};
+  float measures[9]{};
+  CHECK(nb_host_shape_read_lines(app, s.id, range, measures, 1) == 1);
+  CHECK(s.lines == 1 && range[0] == 0);
+  release(app, s.id);
+  return {range[1], range[2], measures[0]};
+}
+
+void test_styled_cut_state(int64_t app) {
+  // A line break of any kind ends the line, and the text behind it is what the line hides.
+  constexpr uint16_t cr_lf[]{'a', 'b', '\r', '\n', 'c', 'd'};
+  constexpr uint16_t cr[]{'a', 'b', '\r', 'c', 'd'};
+  constexpr uint16_t trailing[]{'a', 'b', '\r', '\n'};
+  auto line = first_line(app, cr_lf, 1000.0f, {kEllipsis, 1});
+  CHECK(line.length == 2 && line.cut == NB_LINE_DOTTED);
+  line = first_line(app, cr, 1000.0f, {kEllipsis, 1});
+  CHECK(line.length == 2 && line.cut == NB_LINE_DOTTED);
+  line = first_line(app, cr_lf, 1000.0f, {0, 1});
+  CHECK(line.length == 2 && line.cut == NB_LINE_HIDDEN);
+  line = first_line(app, trailing, 1000.0f, {kEllipsis, 1});
+  CHECK(line.length == 2 && line.cut == NB_LINE_WHOLE);
+
+  // A box with no room keeps one character, without a `…`.
+  constexpr uint16_t text[]{'a', 'b', 'c', ' ', 'd', 'e', 'f'};
+  for (const uint32_t style : {kEllipsis, kEllipsis | kNoWrap, 0U}) {
+    line = first_line(app, text, 0.0f, {style, 1});
+    CHECK(line.length == 1 && line.cut == NB_LINE_HIDDEN && line.width > 1.0f);
+  }
+
+  // The `…` takes the size of the large `i` it follows, which leaves less room than a small one.
+  constexpr uint16_t thin[]{'i', 'i', 'i', 'i', 'i', 'i', 'W', 'W', 'W', 'W'};
+  for (float max_w = 10.0f; max_w < 120.0f; max_w += 3.0f) {
+    line = first_line(app, thin, max_w, {kEllipsis | kNoWrap, 1, 1, 6, 0, bits(3.0f), 0});
+    CHECK(line.cut == NB_LINE_DOTTED ? line.width <= max_w + 0.01f
+                                     : line.cut == NB_LINE_HIDDEN && line.length >= 1);
+  }
+}
+
+void test_right_to_left_cut(int64_t app) {
+  constexpr uint16_t text[]{0x05D0, 0x05D1, 0x05D2, ' ', 0x05D3, 0x05D4, 0x05D5, ' ',
+                            0x05D6, 0x05D7, 0x05D8, ' ', 0x05D0, 0x05D1, 0x05D2};
+  const auto s = shape_styled(app, text, 20.0f, 80.0f, {kEllipsis | kNoWrap, 1});
+  int32_t range[3]{};
+  float measures[9]{};
+  CHECK(nb_host_shape_read_lines(app, s.id, range, measures, 1) == 1);
+  CHECK(range[2] == NB_LINE_DOTTED && range[1] > 0 && measures[0] <= 80.01f);
+  // The text begins at the right edge and the `…` is left of all of it.
+  CHECK(std::abs(caret(app, s.id, 0, 0) - measures[0]) < 0.05f);
+  float spans[4]{};
+  CHECK(nb_host_shape_line_spans(app, s.id, 0, 0, range[1], spans, 2) == 1);
+  CHECK(spans[0] > 4.0f && std::abs(spans[1] - measures[0]) < 0.05f);
+  release(app, s.id);
+
+  // A blank at the end of a line is left of its text, and x stays 0 at the left edge.
+  const auto wrapped = shape_styled(app, text, 20.0f, 60.0f, {0, 0});
+  CHECK(wrapped.lines > 1);
+  CHECK(nb_host_shape_read_lines(app, wrapped.id, range, measures, 1) == 1);
+  CHECK(nb_host_shape_line_spans(app, wrapped.id, 0, 0, range[1], spans, 2) == 1);
+  CHECK(std::abs(spans[0]) < 0.05f && spans[1] + 0.05f >= measures[0]);
+  int32_t hit = -1;
+  CHECK(nb_host_shape_utf16_for_x(app, wrapped.id, 0, spans[1] - 0.5f, &hit) == 1 && hit == 0);
+  release(app, wrapped.id);
 }
 
 void test_line_spans(int64_t app) {
@@ -857,6 +933,8 @@ int main() {
   test_styled_fonts(app);
   test_styled_colors(app, target);
   test_styled_ellipsis(app);
+  test_styled_cut_state(app);
+  test_right_to_left_cut(app);
   test_line_spans(app);
   CHECK(nb_host_app_shape_count(app) == 0);
   test_logical_window(app);

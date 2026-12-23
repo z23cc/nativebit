@@ -70,6 +70,16 @@ int32_t nb_host_shape_line_spans(
     int32_t end,
     float *out_spans,
     int32_t capacity);
+
+// What a line leaves out: nothing, text that is on no line, or such text with a `…` in its place.
+enum {
+  NB_LINE_WHOLE = 0,
+  NB_LINE_HIDDEN = 1,
+  NB_LINE_DOTTED = 2,
+};
+// Three ints a line in `out_ints`: UTF-16 start, length and one of the values above. Nine floats
+// in `out_floats`: width, ascent, descent, leading, baseline y, and the ink box as left, top,
+// right and bottom. `capacity` counts lines. Returns the lines written, or -1 for a stale shape.
 int32_t nb_host_shape_read_lines(
     int64_t app_handle,
     uint32_t shape_id,

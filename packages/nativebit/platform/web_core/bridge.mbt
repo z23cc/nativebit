@@ -58,12 +58,12 @@ fn decode_shape_metrics(
   guard s.length() >= 6 else { abort("missing Web shape metrics header") }
   let count = packed_u32(s, 8).reinterpret_as_int()
   guard count >= 0 &&
-    (s.length() - 6) % 22 == 0 &&
-    count == (s.length() - 6) / 22 else {
+    (s.length() - 6) % 24 == 0 &&
+    count == (s.length() - 6) / 24 else {
     abort("invalid Web shape metrics length")
   }
   let lines : Array[@engine.ShapedLine] = Array::makei(count, i => {
-    let off = 12 + i * 44
+    let off = 12 + i * 48
     {
       utf16_start: packed_u32(s, off).reinterpret_as_int(),
       utf16_len: packed_u32(s, off + 4).reinterpret_as_int(),
@@ -78,6 +78,9 @@ fn decode_shape_metrics(
       ink_bottom_pt: packed_f32(s, off + 40),
       x_pt: 0.0,
       y_pt: 0.0,
+      cut: @engine.LineCut::from_code(
+        packed_u32(s, off + 44).reinterpret_as_int(),
+      ),
     }
   })
   {

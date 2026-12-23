@@ -112,33 +112,36 @@ pub fn Scene::apply_code_decorations(
       } else {
         size * (0.35 : Float)
       }
-      guard selection_line_rect(
+      for
+        s in visual_line_spans(
           shaper, sp, lines, li, text, start, end, newline_w,
-        )
-        is Some(rect) else {
-        continue
-      }
-      match color {
-        None => ov.selection_rects.push({ rect, color: style.selection_bg, })
-        Some(color) => {
-          let mut x = max_f(left, rect.x)
-          let right = min_f(left + clip.w, rect.x + rect.w)
-          let base = ln.baseline_y_pt +
-            max_f(0.0, (ln.descent_pt - 2.0) * (0.5 : Float))
-          let mut dy : Float = 0.0
-          while x < right && waves > 0 {
-            ov.marked_underlines.push({
-              rect: @nb.Rect::new(x, base + dy, min_f(2.0, right - x), 1.0),
-              color,
+        ) {
+        match color {
+          None =>
+            ov.selection_rects.push({
+              rect: @nb.Rect::new(s.0, y, s.1 - s.0, max_f(1.0, bottom - y)),
+              color: style.selection_bg,
             })
-            dy = 1.0 - dy
-            x += 2.0
-            waves -= 1
-          }
-          if waves == 0 {
-            break
+          Some(color) => {
+            let mut x = max_f(left, s.0)
+            let right = min_f(left + clip.w, s.1)
+            let base = ln.baseline_y_pt +
+              max_f(0.0, (ln.descent_pt - 2.0) * (0.5 : Float))
+            let mut dy : Float = 0.0
+            while x < right && waves > 0 {
+              ov.marked_underlines.push({
+                rect: @nb.Rect::new(x, base + dy, min_f(2.0, right - x), 1.0),
+                color,
+              })
+              dy = 1.0 - dy
+              x += 2.0
+              waves -= 1
+            }
           }
         }
+      }
+      if waves == 0 && color is Some(_) {
+        break
       }
     }
   }

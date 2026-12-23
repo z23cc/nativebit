@@ -969,6 +969,14 @@ pub fn LayoutStyle::with_min_w(Self, Dim) -> Self
 pub fn LayoutStyle::with_w(Self, Dim) -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) enum LineCut {
+  Whole
+  Hidden
+  Dotted
+}
+pub fn LineCut::from_code(Int32) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) struct MarkedClause {
   start : UInt32
   len : UInt32
@@ -1455,6 +1463,7 @@ pub(all) struct ShapedLine {
   ink_bottom_pt : Float
   x_pt : Float
   y_pt : Float
+  cut : LineCut
 }
 
 #derive(Eq, @debug.Debug)

@@ -41,8 +41,11 @@ struct Line {
   float height = 0.0f;
   float metrics[9]{};
   bool has_ink = false;
+  int32_t hides = NB_LINE_WHOLE;
+  // x of the left edge of the line in the layout that holds it.
+  float left = 0.0f;
   std::vector<PositionedGlyph> glyphs;
-  // A line that ends in `…` has a layout of its own, whose text begins at `start`.
+  // A line that was shortened has a layout of its own, whose text begins at `start`.
   ComPtr<IDWriteTextLayout> cut;
   // A y inside this line in the layout that holds it.
   float hit_y = 0.0f;
@@ -232,6 +235,7 @@ private:
       return E_FAIL;
     }
     auto &line = *(it - 1);
+    x -= line.left;
     const UINT count = run.glyphCount;
     std::vector<DWRITE_GLYPH_METRICS> metrics(count);
     HRESULT hr = run.fontFace->GetDesignGlyphMetrics(run.glyphIndices, count, metrics.data(),
@@ -300,7 +304,40 @@ private:
   IDWriteFactory4 *factory_;
 };
 
-bool line_metrics(Shape &shape, const DWRITE_TEXT_METRICS &text) {
+bool range_spans(IDWriteTextLayout *layout, uint32_t start, uint32_t length,
+                 std::vector<DWRITE_HIT_TEST_METRICS> &spans) {
+  spans.resize(4);
+  UINT32 count = 0;
+  HRESULT hr = layout->HitTestTextRange(start, length, 0.0f, 0.0f, spans.data(),
+                                        static_cast<UINT32>(spans.size()), &count);
+  if (hr == E_NOT_SUFFICIENT_BUFFER) {
+    spans.resize(count);
+    hr = layout->HitTestTextRange(start, length, 0.0f, 0.0f, spans.data(), count, &count);
+  }
+  spans.resize(SUCCEEDED(hr) ? count : 0U);
+  return SUCCEEDED(hr);
+}
+
+// Is the first letter of `[start, end)` a right-to-left one? It gives the text its base direction.
+bool reads_right_to_left(const std::wstring &text, size_t start, size_t end) {
+  for (size_t i = start; i < end; ++i) {
+    const wchar_t c = text[i];
+    if (c < 0x80) {
+      if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z')) {
+        return false;
+      }
+      continue;
+    }
+    WORD type = 0;
+    if (GetStringTypeW(CT_CTYPE2, &c, 1, &type) != 0 &&
+        (type == C2_LEFTTORIGHT || type == C2_RIGHTTOLEFT)) {
+      return type == C2_RIGHTTOLEFT;
+    }
+  }
+  return false;
+}
+
+bool line_metrics(Shape &shape, const DWRITE_TEXT_METRICS &text, bool rtl) {
   std::vector<DWRITE_LINE_METRICS> basic(text.lineCount);
   UINT actual = 0;
   if (FAILED(shape.layout->GetLineMetrics(basic.data(), text.lineCount, &actual)) ||
@@ -316,7 +353,7 @@ bool line_metrics(Shape &shape, const DWRITE_TEXT_METRICS &text) {
       return false;
     }
   }
-  DWRITE_HIT_TEST_METRICS hit{};
+  std::vector<DWRITE_HIT_TEST_METRICS> spans;
   float top = 0.0f;
   uint32_t start = 0;
   shape.lines.resize(text.lineCount);
@@ -336,22 +373,20 @@ bool line_metrics(Shape &shape, const DWRITE_TEXT_METRICS &text) {
     line.metrics[3] = lead_before + lead_after;
     line.metrics[4] = top + m.baseline;
     if (visible != 0) {
-      UINT span_count = 0;
-      const HRESULT hr =
-          shape.layout->HitTestTextRange(start, visible, 0.0f, 0.0f, &hit, 1, &span_count);
-      if (hr == E_NOT_SUFFICIENT_BUFFER) {
-        std::vector<DWRITE_HIT_TEST_METRICS> spans(span_count);
-        if (FAILED(shape.layout->HitTestTextRange(start, visible, 0.0f, 0.0f, spans.data(),
-                                                  span_count, &span_count))) {
-          return false;
-        }
-        for (const auto &span : spans) {
-          line.metrics[0] += span.width;
-        }
-      } else if (SUCCEEDED(hr)) {
-        line.metrics[0] = hit.width;
-      } else {
+      if (!range_spans(shape.layout.Get(), start, visible, spans)) {
         return false;
+      }
+      for (const auto &span : spans) {
+        line.metrics[0] += span.width;
+      }
+    }
+    // The blanks at the end of a right-to-left line are on its left, outside the layout box.
+    if (rtl && line.length > 0) {
+      if (!range_spans(shape.layout.Get(), start, static_cast<uint32_t>(line.length), spans)) {
+        return false;
+      }
+      for (size_t k = 0; k < spans.size(); ++k) {
+        line.left = k == 0 ? spans[k].left : std::min(line.left, spans[k].left);
       }
     }
     start += m.length;
@@ -453,18 +488,23 @@ bool apply_fonts(IDWriteTextLayout *layout, const Fonts &fonts, int32_t start, i
 }
 
 // Lays out the paragraph text of `[start, end)` without its glyphs. `text` can have a `…` after it.
-// A negative `max_w` keeps every hard line on one line.
+// A negative `max_w` keeps every hard line on one line. `rtl` is the base direction.
 bool lay_out(IDWriteFactory *factory, const std::wstring &text, const Fonts &fonts, int32_t start,
-             int32_t end, float max_w, Shape &shape) {
+             int32_t end, float max_w, bool rtl, Shape &shape) {
   const bool wrap = max_w >= 0.0f;
+  // Right-to-left text is placed from the far edge, so a large width would cost it precision.
+  const float open_w = rtl ? 1.0e5f : 1.0e7f;
   ComPtr<IDWriteTextFormat> format;
   if (FAILED(factory->CreateTextFormat(family_of(fonts.face), nullptr, weight_of(fonts.face),
                                        style_of(fonts.face), DWRITE_FONT_STRETCH_NORMAL, fonts.size,
                                        L"", format.GetAddressOf())) ||
       FAILED(format->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP
                                           : DWRITE_WORD_WRAPPING_NO_WRAP)) ||
+      // The trailing edge of right-to-left text is the left one.
+      (rtl && (FAILED(format->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)) ||
+               FAILED(format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)))) ||
       FAILED(factory->CreateTextLayout(text.c_str(), static_cast<UINT>(text.size()), format.Get(),
-                                       wrap ? std::max(max_w, 1.0e-3f) : 1.0e7f, 1.0e7f,
+                                       wrap ? std::max(max_w, 1.0e-3f) : open_w, 1.0e7f,
                                        shape.layout.GetAddressOf()))) {
     return false;
   }
@@ -472,7 +512,7 @@ bool lay_out(IDWriteFactory *factory, const std::wstring &text, const Fonts &fon
   DWRITE_TEXT_METRICS metrics{};
   if (!apply_fonts(shape.layout.Get(), fonts, start, end, cut) ||
       FAILED(shape.layout->GetMetrics(&metrics)) || metrics.lineCount == 0 ||
-      !line_metrics(shape, metrics)) {
+      !line_metrics(shape, metrics, rtl)) {
     return false;
   }
   shape.width = metrics.width;
@@ -486,54 +526,84 @@ bool capture_glyphs(Shape &shape, IDWriteFactory4 *factory) {
   return SUCCEEDED(shape.layout->Draw(nullptr, renderer.Get(), 0.0f, 0.0f));
 }
 
-// Replaces `line` by its text up to a cluster boundary and a `…`, together no wider than `max_w`.
-// A negative `max_w` keeps the text up to the end of its hard line.
+// Replaces `line` by what `StyledText` keeps of a cut line: the longest start that fits `max_w`
+// with a `…` in its own font, or without one when the `…` never fits. A negative `max_w` keeps the
+// text up to the end of its hard line.
 bool cut_line(IDWriteFactory *factory, IDWriteFactory4 *factory4, const std::wstring &text,
               const Fonts &fonts, const std::vector<DWRITE_CLUSTER_METRICS> &clusters, float max_w,
               Line &line) {
   const int32_t start = line.start;
-  size_t next = 0;
+  // The hard line around `start`.
+  int32_t para_start = 0;
   int32_t end = 0;
-  while (end < start && next < clusters.size()) {
-    end += clusters[next++].length;
+  size_t first = 0;
+  while (end < start && first < clusters.size()) {
+    end += clusters[first].length;
+    if (clusters[first++].isNewline) {
+      para_start = end;
+    }
   }
+  size_t most = first;
+  int32_t para_end = end;
   float width = 0.0f;
-  while (next < clusters.size() && !clusters[next].isNewline) {
-    width += clusters[next].width;
-    if (max_w >= 0.0f && width > max_w) {
+  bool fits = true;
+  for (size_t i = first; i < clusters.size() && !clusters[i].isNewline; ++i) {
+    width += clusters[i].width;
+    para_end += clusters[i].length;
+    fits = fits && (i == first || max_w < 0.0f || width <= max_w);
+    if (fits) {
+      most = i + 1U;
+      end = para_end;
+    }
+  }
+  const bool rtl =
+      reads_right_to_left(text, static_cast<size_t>(para_start), static_cast<size_t>(para_end));
+  Shape shown;
+  int32_t hides = NB_LINE_HIDDEN;
+  int32_t stop = end;
+  for (size_t next = most; next > first || first == most;) {
+    size_t kept = next;
+    int32_t cut = stop;
+    while (kept > first && clusters[kept - 1U].isWhitespace) {
+      cut -= clusters[--kept].length;
+    }
+    Shape dotted;
+    const auto visible =
+        text.substr(static_cast<size_t>(start), static_cast<size_t>(cut - start)) + L'\x2026';
+    if (!lay_out(factory, visible, fonts, start, cut, -1.0f, rtl, dotted)) {
+      return false;
+    }
+    if (max_w < 0.0f || dotted.width <= max_w) {
+      shown = std::move(dotted);
+      hides = NB_LINE_DOTTED;
+      end = cut;
       break;
     }
-    end += clusters[next++].length;
+    if (next == first) {
+      break;
+    }
+    stop -= clusters[--next].length;
   }
-  for (;;) {
-    while (end > start && clusters[next - 1U].isWhitespace) {
-      end -= clusters[--next].length;
-    }
-    Shape shown;
-    const auto visible =
-        text.substr(static_cast<size_t>(start), static_cast<size_t>(end - start)) + L'\x2026';
-    if (!lay_out(factory, visible, fonts, start, end, -1.0f, shown)) {
-      return false;
-    }
-    if (end > start && max_w >= 0.0f && shown.width > max_w) {
-      end -= clusters[--next].length;
-      continue;
-    }
-    if (!capture_glyphs(shown, factory4)) {
-      return false;
-    }
-    const float top = line.top;
-    line = std::move(shown.lines.front());
-    line.cut = std::move(shown.layout);
-    line.start = start;
-    line.length = end - start;
-    line.top = top;
-    line.metrics[4] += top;
-    for (auto &glyph : line.glyphs) {
-      glyph.position += start;
-    }
-    return true;
+  if (hides == NB_LINE_HIDDEN &&
+      !lay_out(factory, text.substr(static_cast<size_t>(start), static_cast<size_t>(end - start)),
+               fonts, start, end, -1.0f, rtl, shown)) {
+    return false;
   }
+  if (!capture_glyphs(shown, factory4)) {
+    return false;
+  }
+  const float top = line.top;
+  line = std::move(shown.lines.front());
+  line.cut = std::move(shown.layout);
+  line.hides = hides;
+  line.start = start;
+  line.length = end - start;
+  line.top = top;
+  line.metrics[4] += top;
+  for (auto &glyph : line.glyphs) {
+    glyph.position += start;
+  }
+  return true;
 }
 
 // Drops the lines past `max_lines` (0 keeps all) and cuts the lines whose text does not fit.
@@ -555,7 +625,9 @@ bool limit_lines(IDWriteFactory *factory, IDWriteFactory4 *factory4, const std::
     auto &line = shape.lines[i];
     line.top += shift;
     line.metrics[4] += shift;
-    if ((ellipsis && hides_text && i + 1U == kept) || (may_overflow && line.metrics[0] > max_w)) {
+    const bool hides = hides_text && i + 1U == kept;
+    line.hides = hides ? NB_LINE_HIDDEN : NB_LINE_WHOLE;
+    if ((ellipsis && hides) || (may_overflow && line.metrics[0] > max_w)) {
       const float height = line.height;
       if ((clusters.empty() && !read_clusters(shape, clusters)) ||
           !cut_line(factory, factory4, text, fonts, clusters, max_w, line)) {
@@ -1061,7 +1133,7 @@ int32_t hit_for_x(int64_t handle, uint32_t id, int32_t line_index, float x, int3
   BOOL trailing = FALSE;
   BOOL inside = FALSE;
   DWRITE_HIT_TEST_METRICS metrics{};
-  x = std::clamp(x, -1.0e8f, 1.0e8f);
+  x = std::clamp(x + line->left, -1.0e8f, 1.0e8f);
   auto *layout = layout_of(*shape, *line);
   const int32_t offset = layout_start(*line);
   if (FAILED(layout->HitTestPoint(x, line->hit_y, &trailing, &inside, &metrics))) {
@@ -1139,7 +1211,8 @@ uint32_t shape_text(int64_t handle, const uint16_t *utf16, int32_t len, float si
   }
   Shape shape;
   const float wrap_w = (style & kStyleNoWrap) != 0U ? -1.0f : max_w;
-  if (!lay_out(d.factory.Get(), text, fonts, 0, length, wrap_w, shape) ||
+  if (!lay_out(d.factory.Get(), text, fonts, 0, length, wrap_w,
+               reads_right_to_left(text, 0, text.size()), shape) ||
       !capture_clusters(shape, text.size()) || !capture_glyphs(shape, d.factory4.Get()) ||
       (styled && !limit_lines(d.factory.Get(), d.factory4.Get(), text, fonts, style, words[1],
                               max_w, shape))) {
@@ -1318,18 +1391,10 @@ int32_t nb_host_shape_line_spans(int64_t handle, uint32_t id, int32_t line_index
   auto *layout = layout_of(*shape, *line);
   const auto position = static_cast<UINT32>(start - layout_start(*line));
   const auto length = static_cast<UINT32>(end - start);
-  std::vector<DWRITE_HIT_TEST_METRICS> spans(4);
-  UINT32 count = 0;
-  HRESULT hr = layout->HitTestTextRange(position, length, 0.0f, 0.0f, spans.data(),
-                                        static_cast<UINT32>(spans.size()), &count);
-  if (hr == E_NOT_SUFFICIENT_BUFFER) {
-    spans.resize(count);
-    hr = layout->HitTestTextRange(position, length, 0.0f, 0.0f, spans.data(), count, &count);
-  }
-  if (FAILED(hr)) {
+  std::vector<DWRITE_HIT_TEST_METRICS> spans;
+  if (!range_spans(layout, position, length, spans)) {
     return -1;
   }
-  spans.resize(count);
   std::sort(spans.begin(), spans.end(),
             [](const auto &a, const auto &b) { return a.left < b.left; });
   int32_t merged = 0;
@@ -1338,8 +1403,8 @@ int32_t nb_host_shape_line_spans(int64_t handle, uint32_t id, int32_t line_index
   const auto close = [&] {
     if (right > left) {
       if (merged < capacity) {
-        out_spans[merged * 2] = left;
-        out_spans[merged * 2 + 1] = right;
+        out_spans[merged * 2] = left - line->left;
+        out_spans[merged * 2 + 1] = right - line->left;
       }
       ++merged;
     }
@@ -1370,8 +1435,9 @@ int32_t nb_host_shape_read_lines(int64_t handle, uint32_t id, int32_t *ints, flo
   const size_t count = std::min(shape->lines.size(), static_cast<size_t>(capacity));
   for (size_t i = 0; i < count; ++i) {
     const auto &line = shape->lines[i];
-    ints[i * 2] = line.start;
-    ints[i * 2 + 1] = line.length;
+    ints[i * 3] = line.start;
+    ints[i * 3 + 1] = line.length;
+    ints[i * 3 + 2] = line.hides;
     std::copy_n(line.metrics, 9, floats + i * 9);
   }
   return static_cast<int32_t>(count);
@@ -1412,11 +1478,12 @@ int32_t nb_host_shape_caret_x(int64_t handle, uint32_t id, int32_t line_index, i
   const auto position = static_cast<UINT>(abs_utf16 - layout_start(*line) - (trailing ? 1 : 0));
   DWRITE_HIT_TEST_METRICS metrics{};
   float y = 0.0f;
-  return SUCCEEDED(
-             layout_of(*shape, *line)
-                 ->HitTestTextPosition(position, trailing ? TRUE : FALSE, out_x, &y, &metrics))
-             ? 1
-             : 0;
+  if (FAILED(layout_of(*shape, *line)
+                 ->HitTestTextPosition(position, trailing ? TRUE : FALSE, out_x, &y, &metrics))) {
+    return 0;
+  }
+  *out_x -= line->left;
+  return 1;
 }
 
 int32_t nb_host_shape_utf16_for_x(int64_t handle, uint32_t id, int32_t line, float x,

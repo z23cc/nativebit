@@ -1,4 +1,26 @@
 ///|
+/// What a line leaves out, as the port that broke the text knows it.
+#derive(Eq, Debug)
+pub(all) enum LineCut {
+  /// The line and its break are the whole of the text up to the next line.
+  Whole
+  /// Text after this line is on no line.
+  Hidden
+  /// Like `Hidden`, and the line ends with `…`, which its `width_pt` includes.
+  Dotted
+}
+
+///|
+/// The value a host reports: `0` for `Whole`, `1` for `Hidden` and `2` for `Dotted`.
+pub fn LineCut::from_code(code : Int32) -> LineCut {
+  match code {
+    1 => Hidden
+    2 => Dotted
+    _ => Whole
+  }
+}
+
+///|
 /// Metrics for one visual line produced by a `TextLayoutPort`.
 #derive(Eq, Debug)
 pub(all) struct ShapedLine {
@@ -18,6 +40,7 @@ pub(all) struct ShapedLine {
   // A port returns 0 for both, and its x queries stay relative to the unmoved line.
   x_pt : Float
   y_pt : Float
+  cut : LineCut
 }
 
 ///|
@@ -44,8 +67,8 @@ pub(open) trait TextLayoutPort {
   fn caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
   fn utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
   fn glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32? = _
-  /// Where a range of a line is drawn, as `(left, right)` stretches. Text of both directions can
-  /// take several.
+  /// Where a range of a line is drawn, as `(left, right)` stretches in any order. Text of both
+  /// directions can take several.
   fn line_spans(Self, SpanQuery) -> Array[(Float, Float)] = _
 }
 
@@ -244,6 +267,7 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
         ink_bottom_pt: descent + leading,
         x_pt: 0.0,
         y_pt: 0.0,
+        cut: Whole,
       })
       if line_w > max_line_w {
         max_line_w = line_w
@@ -427,6 +451,7 @@ pub impl TextLayoutPort for DeterministicMetricsShaper with fn shape_styled(
 }
 
 ///|
+/// Empty for a shaper made with `plain`, whose callers take the carets instead.
 pub impl TextLayoutPort for DeterministicMetricsShaper with fn line_spans(
   self,
   q,

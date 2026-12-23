@@ -1220,7 +1220,6 @@ pub fn Scene::on_submit_result(
       self.text_overlays.clear()
       for i = 0; i < self.shaped.length(); i = i + 1 {
         self.shaped[i] = None
-        self.shaped_wrapped[i] = false
         self.measure_cache[i] = MeasureCache2::empty()
       }
       self.mark_dirty(dirty_layout | dirty_paint)
@@ -1425,7 +1424,30 @@ fn Scene::text_viewport_origin_and_clip(
 }
 
 ///|
-fn[T : TextLayoutPort] selection_line_rect(
+/// Adds `[left, right)` to stretches sorted from left to right, joining those that touch.
+fn add_span(out : Array[(Float, Float)], left : Float, right : Float) -> Unit {
+  guard left < right else { return }
+  let slack : Float = 0.015625
+  let mut left = left
+  let mut right = right
+  let mut i = 0
+  while i < out.length() && out[i].0 <= right + slack {
+    let (a, b) = out[i]
+    if b + slack < left {
+      i += 1
+    } else {
+      left = min_f(left, a)
+      right = max_f(right, b)
+      out.remove(i) |> ignore
+    }
+  }
+  out.insert(i, (left, right))
+}
+
+///|
+/// Where `[start, end)` is on line `li`, from left to right. A line break inside it adds
+/// `newline_w` where the line ends for a reader.
+fn[T : TextLayoutPort] visual_line_spans(
   shaper : T,
   sp : ShapedParagraph,
   lines : Array[ShapedLine],
@@ -1434,25 +1456,36 @@ fn[T : TextLayoutPort] selection_line_rect(
   start : Int32,
   end : Int32,
   newline_w : Float,
-) -> @nb.Rect? {
+) -> Array[(Float, Float)] {
   let ln = lines[li]
   let lo = ln.utf16_start
   let hi = lo + ln.utf16_len
-  let crosses = hi < text.length() &&
-    text[hi] == 0x0A &&
-    start <= hi &&
-    end > hi
   let a = start.max(lo)
   let b = end.min(hi)
-  guard a < b || crosses else { return None }
-  let left = caret_x_on_visual_line(shaper, sp, lines, li, a).unwrap_or(0.0)
-  let right = caret_x_on_visual_line(shaper, sp, lines, li, b).unwrap_or(
-    ln.width_pt,
-  )
-  let width = (if crosses { right + newline_w } else { right }) - left
-  guard width > 0.0 else { return None }
-  let (top, bottom) = visual_line_band(lines, li)
-  Some(@nb.Rect::new(left, top, width, max_f(1.0, bottom - top)))
+  let out = []
+  if a < b {
+    for s in shaper.line_spans(SpanQuery::new(sp.shape_id, li, a, b)) {
+      add_span(out, s.0 + ln.x_pt, s.1 + ln.x_pt)
+    }
+    // A port that has no answer still has two carets. The range is never dropped.
+    if out.is_empty() &&
+      caret_x_on_visual_line(shaper, sp, lines, li, a) is Some(x) &&
+      caret_x_on_visual_line(shaper, sp, lines, li, b) is Some(y) {
+      add_span(out, min_f(x, y), max_f(x, y))
+    }
+  }
+  if hi < text.length() &&
+    text[hi] == 0x0A &&
+    start <= hi &&
+    end > hi &&
+    caret_x_on_visual_line(shaper, sp, lines, li, hi) is Some(x) {
+    if (x - ln.x_pt) * 2.0 < ln.width_pt {
+      add_span(out, x - newline_w, x)
+    } else {
+      add_span(out, x, x + newline_w)
+    }
+  }
+  out
 }
 
 ///|
@@ -1503,11 +1536,15 @@ pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
   let selection_rects : Array[OverlayQuad] = []
   if sel_s < sel_e {
     for li = 0; li < lines.length(); li = li + 1 {
-      if selection_line_rect(
+      let (top, bottom) = visual_line_band(lines, li)
+      for
+        s in visual_line_spans(
           shaper, sp, lines, li, text, sel_s, sel_e, newline_w,
-        )
-        is Some(rect) {
-        selection_rects.push({ rect, color: style.selection_bg, })
+        ) {
+        selection_rects.push({
+          rect: @nb.Rect::new(s.0, top, s.1 - s.0, max_f(1.0, bottom - top)),
+          color: style.selection_bg,
+        })
       }
     }
   }
@@ -1542,28 +1579,12 @@ pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
       }
       for li = 0; li < lines.length(); li = li + 1 {
         let ln = lines[li]
-        let lo = ln.utf16_start
-        let hi = lo + ln.utf16_len
-        let ov_s = if cs > lo { cs } else { lo }
-        let ov_e = if ce < hi { ce } else { hi }
-        if ov_s < ov_e {
-          let x0 = match caret_x_on_visual_line(shaper, sp, lines, li, ov_s) {
-            Some(v) => v
-            None => 0.0
-          }
-          let x1 = match caret_x_on_visual_line(shaper, sp, lines, li, ov_e) {
-            Some(v) => v
-            None => ln.width_pt
-          }
-          let rw = x1 - x0
-          if rw > 0.0 {
-            let uy = ln.baseline_y_pt +
-              max_f(1.0, ln.descent_pt * (0.5 : Float))
-            marked_underlines.push({
-              rect: @nb.Rect::new(x0, uy, rw, u_h),
-              color: u_col,
-            })
-          }
+        let uy = ln.baseline_y_pt + max_f(1.0, ln.descent_pt * (0.5 : Float))
+        for s in visual_line_spans(shaper, sp, lines, li, text, cs, ce, 0.0) {
+          marked_underlines.push({
+            rect: @nb.Rect::new(s.0, uy, s.1 - s.0, u_h),
+            color: u_col,
+          })
         }
       }
     }

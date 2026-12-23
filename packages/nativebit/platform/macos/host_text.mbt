@@ -271,7 +271,7 @@ fn MacosTextShaper::read_shaped(
     capacity=if line_count > 0 { line_count } else { 0 },
   )
   if sid != 0U && line_count > 0 {
-    let need_ints = line_count * 2
+    let need_ints = line_count * 3
     if self.ints_buf.length() < need_ints {
       self.ints_buf = FixedArray::make(need_ints, 0)
     }
@@ -287,7 +287,7 @@ fn MacosTextShaper::read_shaped(
       line_count,
     )
     for i = 0; i < written; i = i + 1 {
-      let ioff = i * 2
+      let ioff = i * 3
       let foff = i * 9
       lines.push({
         utf16_start: self.ints_buf[ioff],
@@ -303,6 +303,7 @@ fn MacosTextShaper::read_shaped(
         ink_bottom_pt: self.floats_buf[foff + 8],
         x_pt: 0.0,
         y_pt: 0.0,
+        cut: @engine.LineCut::from_code(self.ints_buf[ioff + 2]),
       })
     }
   }

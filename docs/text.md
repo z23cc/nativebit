@@ -30,13 +30,25 @@ ui.text(
 | `max_lines` | 最多显示的视觉行数。`0` 表示不限制 | `0` |
 | `ellipsis` | 在最后一个可见行的末尾显示 `…` | `false` |
 
-- `line_height` 按该行最大的字号计算，文字在行高内垂直居中。
+- `line_height` 按该行实际出现的最大字号计算，文字在行高内垂直居中。
 - 设置 `wrap=false` 时，`ellipsis` 会截短宽度超出文本框的行。
-- 省略号只落在字符簇边界，不会切开表情或组合字符，前面的空格会去掉。
 - 可编辑的文本忽略 `max_lines` 和 `ellipsis`，否则光标可能停在看不见的位置。
 - 被隐藏的文字不参与点击和光标定位。无障碍树仍提供完整文本。
 
 直接使用引擎节点时，用 `TextStyle::with_format` 修改已有样式，没有传入的选项保持不变。
+
+### 截断规则
+
+三个宿主按同一套规则截断：
+
+- 保留能与 `…` 一起放进文本框的最长开头，末尾的空格会去掉。截断位置只落在字符簇边界，不会切开表情或组合字符。
+- `…` 使用它前面那个字符的字体和字号，并按这个字号检查宽度。
+- `…` 位于阅读方向的末尾，从右向左的段落里它在最左边。
+- 放不下一个字符加 `…` 时不画 `…`，只保留能放下的文字，至少一个字符簇。
+- 宽度为 `0` 表示最窄的文本框，换行的文本每行只有一个字符簇。
+- 末尾单独一个换行符后面没有文字，不算被隐藏。
+
+宿主在 `ShapedLine.cut` 里报告每行的状态：`Whole` 是完整的行，`Hidden` 隐藏了文字但没有 `…`，`Dotted` 以 `…` 结尾。`is_text_truncated` 对后两种返回 `true`，所以只设置 `max_lines` 时也能查到截断。
 
 ## 混排与链接
 
@@ -65,6 +77,15 @@ ui.rich_text(
 - 使用分层根节点（`mount_layered_root`）时，指针移到链接上会显示手形光标。
 - 无障碍树在段落之外为每个链接提供一个按钮。NBAX v5 没有链接角色。
 - 被 `max_lines` 完全隐藏的链接不接收焦点，也不出现在无障碍树中。
+- `enabled` 返回 `false` 时，链接变成禁用文字的颜色，不接收点击和焦点。`Ui::rich_text` 返回的节点或它外层的节点设置了 `ctrl_disabled` 时，里面的链接同样不接收输入。
+
+段落更新后，链接按身份对应，松开指针时只会执行按下的那个链接。没有 `key` 的链接用范围和文字区分，任何一项改变都算新链接，焦点和未完成的按压随旧链接一起取消。文字或位置会变化的链接应当传入 `key`：
+
+```moonbit
+RichRun::new("已选 \{count.get()} 项", key=1UL, on_press=() => open_selection())
+```
+
+同一段落里的 `key` 应当互不相同。重复的 `key` 按出现顺序对应。
 
 ## 样式区间
 
@@ -78,7 +99,21 @@ ui.rich_text(
 | `color` | 沿用已有的行和字形，宿主换发一个形状 ID |
 | `weight`、`italic`、`family`、`scale` | 重新排版该段落 |
 
-背景、下划线和删除线由引擎绘制并对齐到像素，三个宿主的位置规则相同。换行处的空格不画背景和线条。
+背景、下划线和删除线由引擎绘制并对齐到像素，三个宿主的位置规则相同。换行处的空格不画背景和线条。没有设置颜色的区间，线条跟随段落颜色。颜色设为透明时，文字和线条都不显示。
+
+设置区间时会复制数组，之后修改原数组不影响段落。
+
+### 从 `TextSpan` 迁移
+
+| 旧接口 | 新接口 |
+|---|---|
+| `TextSpan::{ start, end, color }` | `TextRun::new(start, end, color~)` |
+| `Scene::set_code_spans(id, Some(spans))` | 样式加上 `with_format(family=Mono)`，再调用 `Scene::set_text_runs(id, Some(runs))` |
+| `NodeHandle::bind_code_spans(f)` | `NodeHandle::bind_text_runs(f)`，`f` 返回数组，没有区间时返回 `[]` |
+| `TextLayoutPort::shape_code(text, size, max_w, spans)` | `TextLayoutPort::shape_styled(request)`，字体和区间都在 `StyledText` 里 |
+| 宿主函数 `shape_code` | 宿主函数 `shape_styled`，参数见 `StyledText::packed` |
+
+`set_code_spans` 会自动改用等宽字体，`set_text_runs` 不会。`mount_code_field` 和 `CodeEditor` 仍然自己设置等宽字体，只需要把区间类型换成 `TextRun`。
 
 ## 查询文本位置
 
@@ -92,9 +127,11 @@ ui.rich_text(
 | 一段文字占据哪些矩形 | `SceneDriver::text_range_rects(node, start, end)` |
 | 是否有文字被隐藏 | `NodeHandle::is_text_truncated()` |
 
-一段文字跨行时，每行至少返回一个矩形。中英文与阿拉伯文、希伯来文混排时，同一行可能有多个矩形，按从左到右排列。
+一段文字跨行时，每行至少返回一个矩形。中英文与阿拉伯文、希伯来文混排时，同一行可能有多个矩形，按从左到右排列。空范围没有矩形。选区、输入法下划线和代码标记使用同一组矩形。
 
-结果来自最近一次布局。文本改变后、下一次布局前，位置和范围返回 `None`，矩形返回空数组。需要在布局后更新依赖这些结果的节点时，用 `SceneDriver::on_layout` 注册回调，`Ui::rich_text` 就是这样放置链接的。
+结果来自最近一次布局。文本改变后、下一次布局前，位置和范围返回 `None`，矩形返回空数组。查询另一个窗口的节点时也是这样。
+
+需要更新依赖这些结果的节点时，用 `SceneDriver::on_layout` 注册回调。每次布局后回调收到 `true`，不需要布局的帧里收到 `false`。`Ui::rich_text` 就是这样放置链接的。
 
 ## 宿主差异
 
@@ -106,10 +143,12 @@ ui.rich_text(
 
 苹方等中文字体没有斜体，`italic` 对中文可能没有效果。
 
-Canvas 不提供字形的视觉顺序，所以 Web 宿主自行按方向拆分带样式的段落。下面两种情况的光标和矩形是近似值：
+段落方向由第一个字母决定。macOS 和 Web 逐段判断。DirectWrite 对整个文本只有一个方向，所以 Windows 取全文的第一个字母，只有被截断的行按自己所在的段落判断。
+
+Canvas 不提供字形的视觉顺序，所以 Web 宿主自行按方向拆分文本。下面两种情况的光标和矩形是近似值：
 
 - 段落含有 Unicode 双向控制字符，例如 `U+202B` 或 `U+2067`
-- 同一行混有两种书写方向，而段落是普通文本，或者只用到对齐、行高、背景、下划线和删除线
+- 阿拉伯数字 `٠` 到 `٩` 与 `0` 到 `9` 紧挨着出现，中间没有字母
 
 编码细节见 [Web ABI](../platform/web/WEB_ABI.md#21-synchronous-textlayoutport-canvas2d)。
 

@@ -31,7 +31,7 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 
 ### 2.1 Synchronous `TextLayoutPort` (Canvas2D)
 - `host.shape_paragraph(text: String, font_size_pt: Float, max_w_pt: Float, font_epoch: UInt32) -> UInt32`
-  Shapes full paragraph synchronously with currently ready font (hard `\n` breaks + soft wrap when `max_w_pt > 0`). Returns monotonic non-zero `shape_id`. Live `shape_id` is strictly immutable once created.
+  Shapes full paragraph synchronously with currently ready font (hard `\n` breaks + soft wrap). A negative `max_w_pt` never wraps, and `0` is the narrowest box, with one grapheme on each line. Returns monotonic non-zero `shape_id`. Live `shape_id` is strictly immutable once created.
 - `host.shape_styled(text: String, font_size_pt: Float, max_w_pt: Float, font_epoch: UInt32, style_u16: String, reuse_shape: UInt32) -> UInt32`
   Shapes a paragraph with a format or runs. Its shape IDs, metrics and hit testing are those of `shape_paragraph`. `style_u16` packs little-endian `u32` words, two code units each:
   - Word `0`: bits `0..1` weight (`0` regular, `1` medium, `2` semibold, `3` bold), bit `2` italic, bit `3` monospace, bit `4` no wrapping, bit `5` ellipsis.
@@ -39,20 +39,21 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
   - Then five words per run: `start`, `end`, the face (bits `0..3` as above, bit `4` when the run has a color), an `f32` font size factor, and the color as the packed RGBA of the DrawShape tint. Runs are sorted and disjoint, in paragraph-relative UTF-16 units with exclusive ends.
 
   A nonzero `reuse_shape` names a live shape that differs in run colors alone. The host returns a new ID that shares its lines, and Wasm releases the old ID itself. Alignment, line height, backgrounds and lines through or under the text stay in Wasm.
-  Runs of one face are drawn in one call, so shaping and color glyphs survive a color change. Each grapheme takes the color at its starting offset, with the DrawShape tint filling gaps. A line with runs of several sizes sits on the baseline of its largest ascent. A line cut by the ellipsis reports the visible `utf16_len`, and its `width_pt` includes the `…`.
+  Runs of one face are drawn in one call, so shaping and color glyphs survive a color change. Each grapheme takes the face and color at its starting offset, with the DrawShape tint filling gaps. A line with runs of several sizes sits on the baseline of its largest ascent.
+  A line that hides text because of the line limit, or because it does not fit without wrapping, is cut when bit `5` is set. It keeps the longest start that fits `max_w_pt` together with a `…` in the font of its last grapheme, minus the blanks before the `…`, which goes at the reading end of the line. When not even one grapheme fits beside a `…`, the line keeps what fits without one, and at least one grapheme. Its `utf16_len` counts the visible text and its `width_pt` includes the `…`.
   Positions come from Canvas prefix advances, so a caret inside a ligature, and on long monospace lines a color edge, is approximate. The frame format stays NBFP v1.
 - `host.shape_line_spans_u16(shape_id: UInt32, line_idx: Int32, start: Int32, end: Int32) -> String`
   The visual stretches of `[start, end)` on a line, as packed `f32` pairs `left, right` from the start of the line, sorted left to right. Empty for an unknown shape or line. Mixed-direction text has several.
-  Canvas does not report the order it draws text in. Styled paragraphs are therefore split by direction in JS, following the levels of UAX #9 for letters and numbers. Two cases differ from the native hosts: a paragraph that contains Unicode bidi control characters keeps its base direction as one stretch, and so does every mixed-direction line from `shape_paragraph`, which also shapes paragraphs whose runs only have a background or a line. Their spans and carets are approximate.
+  Canvas does not report the order it draws text in. Every paragraph with right-to-left letters is therefore split by direction in JS, following the levels of UAX #9 for letters, numbers and their signs. Two cases differ from the native hosts, and their spans and carets are approximate: a paragraph that contains Unicode bidi control characters keeps its base direction as one stretch, and Arabic-Indic digits next to European ones form one number.
 - `host.shape_read_metrics_u16(shape_id: UInt32) -> String`
   Returns packed little-endian binary record as UTF-16 string:
   - Bytes `0..4`: `f32 para_width_pt`
   - Bytes `4..8`: `f32 para_height_pt`
   - Bytes `8..12`: `i32 line_count`
-  - Followed by `line_count` records of 44 bytes each:
-    `[i32 utf16_start, i32 utf16_len, f32 width_pt, f32 ascent_pt, f32 descent_pt, f32 leading_pt, f32 baseline_y_pt, f32 ink_left_pt, f32 ink_top_pt, f32 ink_right_pt, f32 ink_bottom_pt]`.
+  - Followed by `line_count` records of 48 bytes each:
+    `[i32 utf16_start, i32 utf16_len, f32 width_pt, f32 ascent_pt, f32 descent_pt, f32 leading_pt, f32 baseline_y_pt, f32 ink_left_pt, f32 ink_top_pt, f32 ink_right_pt, f32 ink_bottom_pt, i32 cut]`. `cut` is `0` for a whole line, `1` when the line hides text without a `…`, and `2` when a `…` stands for the hidden text.
 - `host.shape_caret_x(shape_id: UInt32, line_idx: Int32, abs_utf16: Int32) -> Float` (returns `NaN` on invalid id/line).
-- `host.shape_utf16_for_x(shape_id: UInt32, line_idx: Int32, x_pt: Float) -> Int32` (returns `-1` on invalid).
+- `host.shape_utf16_for_x(shape_id: UInt32, line_idx: Int32, x_pt: Float) -> Int32` (the offset whose `shape_caret_x` is nearest; returns `-1` on invalid).
 - `host.shape_glyph_utf16_for_x(shape_id: UInt32, line_idx: Int32, x_pt: Float) -> Int32` (returns `-1` on invalid / outside ink).
 - `host.release_shape(shape_id: UInt32, expected_epoch: UInt32) -> Unit` (JS keeps shapes referenced by last `Accepted` frame alive until replaced).
 

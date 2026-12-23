@@ -41,7 +41,9 @@ Open a project `.mbt` file and pause for a check. Try changing a function's retu
 
 ### Navigate a MoonBit project
 
-With the code field focused, put a single caret inside a symbol.
+With a single caret in the code editor, press **⌘T** and type a symbol name. Studio queries the MoonBit project index after a short pause and lists up to 512 distinct matches in project `.mbt` files. Refine the name to narrow the list. Use **↑** and **↓** to select a declaration, **Return** to jump to its name or **Escape** to return to the editor. You can search from an unsaved draft. Save a modified destination before jumping, even in the same file. Studio checks the name at the reported location before changing navigation history.
+
+For a lookup at the caret, place it inside a symbol.
 
 - **F12** selects its definition in the current draft or opens the matching project file. Studio accepts one unambiguous `.mbt` location inside the project. Save a modified destination buffer before jumping into it. For cross-file jumps the selected word must still match the reference. Studio refuses a mismatched location without changing history. Navigation never saves the source draft.
 - **Ctrl+F12** lists references and declarations in project `.mbt` files. Type part of a file name or line number to filter, use **↑** and **↓** to select, then press **Return** to jump or **Escape** to dismiss. The list shows up to 512 unique locations, sorted by path, line and column. Lines and UTF-16 columns start at 1.

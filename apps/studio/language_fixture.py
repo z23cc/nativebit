@@ -41,6 +41,18 @@ while True:
         if mode == "exit":
             wait_for("release")
             break
+    elif method == "$/cancelRequest" and mode == "symbols":
+        Path("cancelled").touch()
+    elif method == "workspace/symbol":
+        query = request["params"]["query"]
+        if query == "a":
+            Path("sent").touch()
+            wait_for("release")
+        name = {"a": "abandoned", "ab": "about"}.get(query)
+        span = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 12}}
+        # Preserve the client's project URI spelling (e.g. /tmp vs /private/tmp).
+        location = {"uri": uri.rsplit("/", 1)[0] + "/lib.mbt", "range": span}
+        send(id=request["id"], result=[{"name": "pub fn " + name, "location": location}] if name else [])
     elif method == "textDocument/definition":
         Path("sent").touch()
         wait_for("release")

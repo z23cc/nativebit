@@ -111,7 +111,9 @@ fn declaration_name(
   guard !leaf.is_empty() else { return None }
   let mut rest = text[start:end].trim_start()
   // A narrow location, including an enum case, can start at the leaf itself.
-  if !rest.has_prefix(leaf) {
+  let narrow = end - rest.length()
+  if !rest.has_prefix(leaf) ||
+    @engine.word_range_at(text, narrow) != (narrow, narrow + leaf.length()) {
     for i in 0..<(parts.length() - 1) {
       guard rest.strip_prefix(parts[i]) is Some(after) else { return None }
       rest = after.trim_start()

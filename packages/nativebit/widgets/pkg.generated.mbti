@@ -971,12 +971,12 @@ pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () 
 pub fn Ui::code_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, CodeEditor, width~ : Float, height~ : Float, find_open? : () -> Bool, size? : () -> (Float, Float), assist? : EditorAssist) -> @signal.NodeHandle
 pub fn Ui::collapsible(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Bool, (Bool) -> Unit, (@signal.Scope, @signal.NodeHandle) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::color_area(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, space? : ColorSpace, x? : ColorChannel, y? : ColorChannel, width? : Float, height? : Float) -> @signal.NodeHandle
-pub fn Ui::color_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, swatches? : Array[@nativebit.Color], pick? : ((@nativebit.Color?) -> Unit) -> Unit) -> @signal.NodeHandle
+pub fn Ui::color_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, swatches? : () -> Array[@nativebit.Color], alpha? : Bool, pick? : ((@nativebit.Color?) -> Unit) -> Unit) -> @signal.NodeHandle
 pub fn Ui::color_field(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, channel? : ColorChannel, space? : ColorSpace, format? : ColorFormat, width? : Float, show_label? : Bool) -> @signal.NodeHandle
-pub fn Ui::color_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, swatches? : Array[@nativebit.Color], pick? : ((@nativebit.Color?) -> Unit) -> Unit, width? : Float) -> @signal.NodeHandle
+pub fn Ui::color_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, swatches? : () -> Array[@nativebit.Color], alpha? : Bool, pick? : ((@nativebit.Color?) -> Unit) -> Unit, width? : Float) -> @signal.NodeHandle
 pub fn Ui::color_slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, ColorChannel, space? : ColorSpace, vertical? : Bool, length? : Float) -> @signal.NodeHandle
 pub fn Ui::color_swatch(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @nativebit.Color, size? : Float, label? : String) -> @signal.NodeHandle
-pub fn Ui::color_swatches(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, Array[@nativebit.Color], size? : Float) -> @signal.NodeHandle
+pub fn Ui::color_swatches(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, () -> Array[@nativebit.Color], size? : Float) -> @signal.NodeHandle
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::combo_box(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, search_label? : String, empty_label? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::command_palette(Self, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], () -> Array[CommandItem], (UInt32) -> Unit, title? : String, placeholder? : String, empty_text? : () -> String, width? : Float, visible_rows? : Int32) -> Bool

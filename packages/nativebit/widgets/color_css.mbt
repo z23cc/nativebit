@@ -161,7 +161,9 @@ fn color_component(s : StringView, scale : Double, hue : Bool) -> Double? {
         ("rad", 180.0 / @math.PI),
       ] {
       if s.strip_suffix(unit.0[:]) is Some(v) {
-        return color_number(v).map(n => color_angle(n * unit.1))
+        guard color_number(v) is Some(n) else { return None }
+        let angle = n * unit.1
+        return if angle.is_finite() { Some(color_angle(angle)) } else { None }
       }
     }
     return color_number(s).map(color_angle)

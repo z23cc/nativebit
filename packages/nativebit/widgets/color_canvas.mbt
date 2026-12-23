@@ -92,7 +92,7 @@ pub fn Ui::color_swatches(
   key : UInt64,
   label : String,
   picker : ColorPicker,
-  colors : Array[@nb.Color],
+  colors : () -> Array[@nb.Color],
   size~ : Float = 28,
 ) -> @signal.NodeHandle {
   let group = self.add_box(sc, parent, key)
@@ -102,28 +102,41 @@ pub fn Ui::color_swatches(
     flex_wrap: true,
     gap: 6,
   })
-  let keys = colors.mapi((i, _) => part_key(key, i.to_uint64() + 1UL))
-  let choices = colors.mapi((i, c) => Choice::new(keys[i], format_color(c)))
-  let selected = () => {
-    let c = picker.value()
-    for i, v in colors {
-      if v == c {
-        return keys[i]
-      }
-    }
-    0UL
-  }
-  self.bind_choices(
+  self.scene().set_focus_group(group.id(), @engine.focus_group_roving_both)
+  |> ignore
+  let on = picker.enabled
+  group.bind_control_flags(() => if on() { 0U } else { @engine.ctrl_disabled })
+  self.driver.set_ax_role(group, Some(RadioGroup)) |> ignore
+  self.driver.set_ax_label(group, label) |> ignore
+  let source = sc.memo(() => {
+    // An app may append to the same recent array in on_commit.
+    picker.value() |> ignore
+    colors().copy()
+  })
+  @signal.for_each_in(
     sc,
     group,
-    label,
-    choices,
-    selected,
-    k => if keys.search(k) is Some(i) { picker.choose(colors[i]) },
-    picker.enabled,
-    (choice, on, active) => {
-      let c = colors[keys.search(choice.key).unwrap()]
-      let row = self.add_box(sc, group, choice.key)
+    () => source.get().mapi((i, _) => i.to_uint64() + 1UL),
+    (child, k) => {
+      let index = k.to_int() - 1
+      let row = self.new_box(child, part_key(key, k))
+      let displayed = Ref(source.peek()[index])
+      let active = () => source.get().search(picker.value()) == Some(index)
+      child.effect(() => {
+        if source.get().get(index) is Some(c) {
+          displayed.val = c
+          self.driver.set_ax_label(row, format_color(c)) |> ignore
+          self.driver.set_ax_role(row, Some(RadioButton(active()))) |> ignore
+        }
+      })
+      row.bind_control_flags(() => {
+        control_flags(
+          on(),
+          @engine.ctrl_roving_choice |
+          (if active() { @engine.ctrl_roving_selected } else { 0U }),
+        )
+      })
+      self.driver.on_action(row, () => picker.choose(displayed.val)) |> ignore
       row.bind_layout(() => {
         ..@engine.LayoutStyle::default().with_w(Pt(size)).with_h(Pt(size)),
         border_width: 2,
@@ -145,10 +158,18 @@ pub fn Ui::color_swatches(
         })
       })
       self.color_focus(row, on)
-      let chip = self.add_box(sc, row, 0UL)
+      let chip = self.add_box(child, row, 0UL)
       chip.bind_layout(() => { ..@engine.LayoutStyle::default(), flex_grow: 1, })
-      self.color_chip(chip, () => if on() { c } else { c.with_opacity(0.4) })
+      self.color_chip(chip, () => {
+        let c = source.get().get(index).unwrap_or(displayed.val)
+        if on() {
+          c
+        } else {
+          c.with_opacity(0.4)
+        }
+      })
       row
     },
   )
+  group
 }

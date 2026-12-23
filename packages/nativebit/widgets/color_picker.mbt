@@ -14,7 +14,12 @@ pub fn Ui::color_field(
   show_label~ : Bool = true,
 ) -> @signal.NodeHandle {
   let enabled = picker.enabled
-  let axis = channel.map(c => space.axis(c))
+  let axis = channel
+  let space = if axis is Some(ch) {
+    color_space(space, ch).unwrap()
+  } else {
+    space
+  }
   let show = () => {
     match axis {
       Some(ch) => color_decimal(picker.channels(space).get(ch))
@@ -37,46 +42,42 @@ pub fn Ui::color_field(
     show_label~,
     width~,
     show_clear=false,
+    layout=l => { ..l, flex_shrink: 1, },
   )
-  let reset = () => buffer.set_text(graph.untrack(show)) |> ignore
-  let last : Ref[(String, ColorChannels)?] = Ref(None)
-  let preview = () => {
-    let text = buffer.text()
-    if last.val is Some((prior, _)) && prior == text {
-      return
+  let id = field.id()
+  let reset = () => {
+    if !sc.is_disposed() {
+      buffer.set_text(graph.untrack(show)) |> ignore
     }
-    if axis is Some(ch) && color_number(text[:]) is Some(n) {
-      let v = picker.channels(space).put(ch, n)
-      last.val = Some((text, v))
-      picker.apply(v, false)
+  }
+  let sync = () => {
+    if enabled() && buffer.is_dirty() && !buffer.is_composing() {
+      picker.draft(id, buffer.text(), space, axis, reset)
     }
   }
   let finish = () => {
-    guard enabled() && buffer.is_dirty() && !buffer.is_composing() else {
-      return
+    if !buffer.is_composing() {
+      sync()
+      picker.end_for(id, true)
     }
-    if axis is Some(_) {
-      preview()
-      if last.val is Some((_, v)) {
-        (picker.commit)(v.to_color())
-      }
-    } else if parse_channels(buffer.text()) is Some(v) {
-      picker.apply(v, true)
-    }
-    last.val = None
-    reset()
   }
+  sc.on_cleanup(() => picker.end_for(id, true))
   let shown = sc.memo(show)
   sc.effect(() => {
     let text = shown.get()
     buffer.display() |> ignore
-    if !buffer.is_composing() {
-      if !buffer.is_dirty() {
-        if text != buffer.text() {
-          graph.untrack(reset)
+    if !enabled() {
+      graph.untrack(() => {
+        picker.end_for(id, false)
+        if buffer.is_dirty() || buffer.text() != text {
+          reset()
         }
-      } else if enabled() {
-        graph.untrack(preview)
+      })
+    } else if !buffer.is_composing() {
+      if buffer.is_dirty() {
+        graph.untrack(sync)
+      } else if text != buffer.text() {
+        graph.untrack(reset)
       }
     }
   })
@@ -86,17 +87,36 @@ pub fn Ui::color_field(
     () => {
       guard enabled() else { return [] }
       let keys = [(return_chord(), finish)]
+      buffer.display() |> ignore
+      if buffer.is_dirty() {
+        keys.push(
+          (
+            @engine.chord_key(0U, @engine.vk_escape),
+            () => {
+              picker.end_for(id, false)
+              reset()
+            },
+          ),
+        )
+      }
       if axis is Some(ch) {
         let adjust = (delta : Double) => {
           if !buffer.is_composing() {
-            let v = picker.channels(space)
-            picker.apply(v.at(ch, v.fraction(ch) + delta), true)
-            last.val = None
+            picker.step(() => {
+              let v = picker.channels(space)
+              v.at(ch, v.fraction(ch) + delta)
+            })
             reset()
           }
         }
         for pair in color_keys(adjust, adjust) {
-          keys.push(pair)
+          if !buffer.is_dirty() ||
+            (
+              pair.0 != @engine.chord_key(0U, @engine.vk_home) &&
+              pair.0 != @engine.chord_key(0U, @engine.vk_end)
+            ) {
+            keys.push(pair)
+          }
         }
       }
       keys
@@ -116,13 +136,14 @@ pub fn Ui::color_picker(
   key : UInt64,
   label : String,
   picker : ColorPicker,
-  swatches~ : Array[@nb.Color] = [],
+  swatches~ : () -> Array[@nb.Color] = () => [],
+  alpha~ : Bool = true,
   pick? : ((@nb.Color?) -> Unit) -> Unit,
   width~ : Float = 240,
 ) -> @signal.NodeHandle {
   let group = self.add_box(sc, parent, key)
   group.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_w(Pt(width)),
+    ..@engine.LayoutStyle::default().with_w(Pt(width)).with_max_w(Pct(100)),
     direction: Column,
     gap: 10,
     flex_shrink: 0,
@@ -141,16 +162,18 @@ pub fn Ui::color_picker(
     length=width,
   )
   |> ignore
-  self.color_slider(
-    sc,
-    group,
-    part_key(key, 3UL),
-    "Alpha",
-    picker,
-    Alpha,
-    length=width,
-  )
-  |> ignore
+  if alpha {
+    self.color_slider(
+      sc,
+      group,
+      part_key(key, 3UL),
+      "Alpha",
+      picker,
+      Alpha,
+      length=width,
+    )
+    |> ignore
+  }
   let row = self.row(sc, group, gap=8)
   self.color_swatch(sc, row, part_key(key, 4UL), () => picker.value()) |> ignore
   self.color_field(
@@ -163,17 +186,15 @@ pub fn Ui::color_picker(
     show_label=false,
   )
   |> ignore
-  if !swatches.is_empty() {
-    self.color_swatches(
-      sc,
-      group,
-      part_key(key, 6UL),
-      "Presets",
-      picker,
-      swatches,
-    )
-    |> ignore
-  }
+  self.color_swatches(
+    sc,
+    group,
+    part_key(key, 6UL),
+    "Presets",
+    picker,
+    swatches,
+  )
+  |> ignore
   if pick is Some(sample) {
     self.button(
       sc,
@@ -203,7 +224,8 @@ pub fn Ui::color_button(
   key : UInt64,
   label : String,
   picker : ColorPicker,
-  swatches~ : Array[@nb.Color] = [],
+  swatches~ : () -> Array[@nb.Color] = () => [],
+  alpha~ : Bool = true,
   pick? : ((@nb.Color?) -> Unit) -> Unit,
 ) -> @signal.NodeHandle {
   let opened = sc.signal(false)
@@ -214,7 +236,17 @@ pub fn Ui::color_button(
     () => label + "  " + format_color(picker.value()),
     () => opened.set(!opened.peek()),
     enabled=picker.enabled,
+    layout=l => { ..l, gap: 8, },
   )
+  let chip = self.color_swatch(
+    sc,
+    button,
+    part_key(key, 10UL),
+    () => picker.value(),
+    size=16,
+  )
+  self.driver.set_ax_hidden(chip, true) |> ignore
+  sc.effect(() => if !(picker.enabled)() && opened.get() { opened.set(false) })
   self.popover(
     sc,
     part_key(key, 8UL),
@@ -228,6 +260,7 @@ pub fn Ui::color_button(
         label,
         picker,
         swatches~,
+        alpha~,
         pick?,
       )
       |> ignore

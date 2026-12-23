@@ -22,7 +22,9 @@ fn color_page(
     "Color picker",
     "Drag to preview. Escape restores the starting color.",
     body => {
-      ui.color_picker(sc, body, 30301UL, "Accent", picker, swatches~) |> ignore
+      ui.color_picker(sc, body, 30301UL, "Accent", picker, swatches=() =>
+        swatches)
+      |> ignore
       demo.note(sc, body, () => {
         "Saved  " + @widgets.format_color(committed.get())
       })
@@ -100,7 +102,8 @@ fn color_page(
     },
   )
   demo.section(sc, page, "Popover", "The same color in a compact button.", body => {
-    ui.color_button(sc, body, 30330UL, "Accent", picker, swatches~) |> ignore
+    ui.color_button(sc, body, 30330UL, "Accent", picker, swatches=() => swatches)
+    |> ignore
     let disabled = @widgets.ColorPicker::new(sc, () => color.get(), _ => (), enabled=() => {
       false
     })

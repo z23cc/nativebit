@@ -2,10 +2,11 @@
 fn color_keys(
   adjust : (Double) -> Unit,
   vertical : (Double) -> Unit,
+  edge~ : (Double) -> Unit = adjust,
 ) -> Array[(UInt32, () -> Unit)] {
   let keys = [
-    (@engine.chord_key(0U, @engine.vk_home), () => adjust(-1)),
-    (@engine.chord_key(0U, @engine.vk_end), () => adjust(1)),
+    (@engine.chord_key(0U, @engine.vk_home), () => edge(-1)),
+    (@engine.chord_key(0U, @engine.vk_end), () => edge(1)),
     (@engine.chord_key(0U, @engine.vk_page_up), () => vertical(0.1)),
     (@engine.chord_key(0U, @engine.vk_page_down), () => vertical(-0.1)),
   ]
@@ -63,20 +64,31 @@ fn Ui::color_track(
   let read = () => picker.channels(space)
   let area = second is Some(_)
   let y = second.unwrap_or(ch)
-  let start : Ref[ColorEdit?] = Ref(None)
-  let cancel = () => {
-    if start.val is Some(origin) {
-      start.val = None
-      picker.send(origin, false)
-    }
-  }
+  let id = node.id()
+  sc.on_cleanup(() => picker.end_for(id, false))
   node.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_w(Pt(width)).with_h(Pt(height)),
+    ..@engine.LayoutStyle::default()
+    .with_w(Pt(width))
+    .with_max_w(Pct(100))
+    .with_h(Pt(height)),
     direction: Row,
     flex_shrink: 0,
   })
   // Remove moving coordinates from the canvas dependency.
   let fixed = sc.memo(() => {
+    if !area && ch == Hue && (space == Hsl || space == Hsb) {
+      return {
+        space,
+        x: 0,
+        y: 100,
+        z: if space == Hsl {
+          50
+        } else {
+          100
+        },
+        alpha: 100,
+      }
+    }
     let v = read().put(ch, 0)
     let v = if area { v.put(y, 0) } else { v }
     if ch == Alpha || y == Alpha {
@@ -167,11 +179,11 @@ fn Ui::color_track(
     })
   })
   self.color_space_before(sc, strip, () => 1.0F - fy())
-  let set = (axis : ColorChannel, f : Double) => {
-    picker.apply(read().at(axis, f), true)
-  }
   let step = (axis : ColorChannel, d : Double) => {
-    set(axis, read().fraction(axis) + d)
+    picker.step(() => {
+      let v = read()
+      v.at(axis, v.fraction(axis) + d)
+    })
   }
   let bind = (target : @signal.NodeHandle, axis : ColorChannel) => {
     target.bind_control_flags(() => control_flags(enabled(), 0U))
@@ -202,12 +214,15 @@ fn Ui::color_track(
       large=0.1,
     )
     |> ignore
-    self.driver.on_ax_set_range(target, f => set(axis, f.to_double())) |> ignore
+    self.driver.on_ax_set_range(target, f => {
+      picker.step(() => read().at(axis, f.to_double()))
+    })
+    |> ignore
     self.driver.on_keys(
       target,
       () => {
         guard enabled() else { return [] }
-        color_keys(d => step(ch, d), d => step(y, d))
+        color_keys(d => step(ch, d), d => step(y, d), edge=d => step(axis, d))
       },
       repeat=arrow_repeats,
     )
@@ -218,27 +233,26 @@ fn Ui::color_track(
     bind(thumb, y)
   }
   self.driver.on_drag(node, ev => {
-    guard enabled() else {
-      start.val = None
-      return
-    }
     match ev.phase {
       Cancel => {
-        cancel()
+        picker.end_for(id, false)
         return
       }
-      Down => start.val = Some(picker.current.peek())
-      Move | Up => if start.val is None { return }
+      Down => if !picker.begin(Some(id), Drag) { return }
+      Move | Up => if !picker.owns(id) { return }
+    }
+    if !enabled() {
+      picker.end_for(id, false)
+      return
     }
     let fx = ((ev.x - ev.rect.x - 8) / (ev.rect.w - 16).max(1)).to_double()
     let fy = 1.0 -
       ((ev.y - ev.rect.y - 8) / (ev.rect.h - 16).max(1)).to_double()
     let v = read().at(ch, if vertical { fy } else { fx })
-    let done = ev.phase is Up
-    if done {
-      start.val = None
+    picker.preview(if area { v.at(y, fy) } else { v })
+    if ev.phase is Up {
+      picker.end_for(id, true)
     }
-    picker.apply(if area { v.at(y, fy) } else { v }, done)
   })
   |> ignore
   node
@@ -259,18 +273,22 @@ pub fn Ui::color_area(
   width~ : Float = 240,
   height~ : Float = 144,
 ) -> @signal.NodeHandle {
-  let a = space.axis(x)
-  let b = space.axis(y)
-  let (_, middle, last) = space.axes()
+  guard x != y && color_space(space, x, b=y) is Some(actual) else {
+    let node = self.add_box(sc, parent, key)
+    node.bind_control_flags(() => @engine.ctrl_disabled)
+    self.driver.set_ax_role(node, Some(Group)) |> ignore
+    self.driver.set_ax_label(node, label + " (incompatible channels)") |> ignore
+    return node
+  }
   self.color_track(
     sc,
     parent,
     key,
     label,
     picker,
-    space,
-    a,
-    Some(if b != a { b } else if a == middle { last } else { middle }),
+    actual,
+    x,
+    Some(y),
     false,
     width,
     height,
@@ -297,8 +315,8 @@ pub fn Ui::color_slider(
     key,
     label,
     picker,
-    space,
-    space.axis(channel),
+    color_space(space, channel).unwrap(),
+    channel,
     None,
     vertical,
     if vertical {

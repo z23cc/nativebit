@@ -373,8 +373,7 @@ fn GridView::keys(
   let row = () => ui.driver.list_cursor(body).max(0)
   let copy = () => ui.driver.request_copy(f.tsv((self.total)()), _ => ())
   let out = [
-    (@engine.chord_char(@engine.mod_ctrl, 'c'), copy),
-    (@engine.chord_char(@engine.mod_meta, 'c'), copy),
+    (@engine.chord_char(ui.driver.primary_mod(), 'c'), copy),
     (@engine.chord_key(0U, @engine.vk_f2), () => self.start(ui, row(), col())),
   ]
   for

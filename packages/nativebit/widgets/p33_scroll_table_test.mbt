@@ -1,0 +1,216 @@
+///|
+fn p33_slot(f : Fx, key : UInt64) -> @signal.NodeHandle {
+  f.ui.surface(f.scope, f.root, key~, layout={
+    ..@engine.LayoutStyle::default().with_w(Pt(160.0)).with_h(Pt(40.0)),
+    flex_shrink: 0.0,
+  })
+}
+
+///|
+fn p33_drag_to(f : Fx, from : UInt64, to : UInt64) -> Unit {
+  let start = f.key_rect(from)
+  let target = f.key_rect(to)
+  f.driver.push_pointer(start.x + start.w / 2.0, start.y + start.h / 2.0, Down)
+  f.driver.push_pointer(
+    target.x + target.w / 2.0,
+    target.y + target.h / 2.0,
+    Move,
+  )
+}
+
+///|
+fn p33_release(f : Fx, to : UInt64) -> Unit {
+  let r = f.key_rect(to)
+  f.driver.push_pointer(r.x + r.w / 2.0, r.y + r.h / 2.0, Up)
+}
+
+///|
+test "P33 keyboard scroll and thumb drag agree on position, edges and AX value" {
+  let f = fx(w=240.0)
+  let area = f.ui.scroll_area(
+    f.scope,
+    f.root,
+    20UL,
+    height=100.0,
+    auto_hide=false,
+  )
+  f.ui.surface(f.scope, area.viewport, layout={
+    ..@engine.LayoutStyle::default().with_h(Pt(400.0)),
+    flex_shrink: 0.0,
+  })
+  |> ignore
+  f.frame()
+  let s = area.scroll
+  assert_eq(s.content().1, 400.0)
+  assert_eq(s.viewport().1, 100.0)
+  f.step_key(@engine.vk_tab)
+  assert_eq(f.focused(), area.viewport.id())
+  f.step_key(@engine.vk_down)
+  assert_eq(s.offset().1, 36.0)
+  f.step_key(@engine.vk_page_down)
+  assert_eq(s.offset().1, 136.0)
+  f.press(@engine.vk_space, mods=@engine.mod_shift) |> ignore
+  f.frame()
+  assert_eq(s.offset().1, 36.0)
+  f.step_key(@engine.vk_end)
+  assert_eq(s.offset().1, 300.0)
+  assert_true(s.at_edge().3)
+  f.step_key(@engine.vk_tab)
+  let track = f.focused()
+  assert_true(track.is_present() && track != area.viewport.id())
+  assert_true(
+    f.ax().any(r => r.label == "Vertical scroll" && r.value == "100%"),
+  )
+  f.step_key(@engine.vk_home)
+  assert_true(s.at_edge().1)
+  let rect = f.scene().abs_rect(track).unwrap()
+  let thumb = f.scene().children_ids(track)[0]
+  let start = f.scene().abs_rect(thumb).unwrap()
+  assert_eq(start.h, 25.0)
+  let x = rect.x + rect.w / 2.0
+  let y = start.y + start.h / 2.0
+  let half = (rect.h - start.h) / 2.0
+  f.driver.push_pointer(x, y, Down)
+  f.driver.push_pointer(x, y + half, Move)
+  f.driver.push_pointer(x, y + half, Up)
+  f.frame()
+  assert_eq(s.offset().1, 150.0)
+  assert_eq(f.scene().abs_rect(thumb).unwrap().y, start.y + half)
+  assert_true(f.ax().any(r => r.label == "Vertical scroll" && r.value == "50%"))
+}
+
+///|
+test "P33 sortable Escape cancels and Space drops once at the keyboard destination" {
+  let f = fx()
+  let moves = []
+  let group = @widgets.SortGroup::new(f.scope, (a, b) => {
+    moves.push((a.index, b.index))
+  })
+  for i in 0..<4 {
+    f.ui.sortable(
+      p33_slot(f, 10UL + i.to_uint64()),
+      group,
+      { list: 1UL, index: i, },
+      () => i.to_string(),
+      columns=2,
+    )
+  }
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(10UL))
+  f.step_key(@engine.vk_space)
+  f.step_key(@engine.vk_down)
+  f.step_key(@engine.vk_escape)
+  assert_eq(moves.length(), 0)
+  f.step_key(@engine.vk_space)
+  f.step_key(@engine.vk_down)
+  f.step_key(@engine.vk_right)
+  f.step_key(@engine.vk_space)
+  assert_eq(moves, [(0, 3)])
+}
+
+///|
+test "P33 sortable pointer drops across lists and cancellation discards the pending move" {
+  let f = fx()
+  let moves = []
+  let group = @widgets.SortGroup::new(f.scope, (a, b) => {
+    moves.push((a.list, b.list))
+  })
+  for key in [11UL, 12UL] {
+    f.ui.sortable(p33_slot(f, key), group, { list: key, index: 0, }, () => {
+      key.to_string()
+    })
+  }
+  f.frame()
+  p33_drag_to(f, 11UL, 12UL)
+  f.step_key(@engine.vk_escape)
+  p33_release(f, 12UL)
+  f.frame()
+  assert_eq(moves.length(), 0)
+  p33_drag_to(f, 11UL, 12UL)
+  p33_release(f, 12UL)
+  f.frame()
+  assert_eq(moves, [(11UL, 12UL)])
+}
+
+///|
+test "P33 typed target accepts the captured payload and clears hover on drop or cancel" {
+  let f = fx()
+  let value = Ref(1)
+  let received = []
+  let group = @widgets.DragGroup::new()
+  assert_true(f.ui.draggable(p33_slot(f, 20UL), group, () => value.val))
+  let over = f.ui.drop_target(p33_slot(f, 21UL), group, n => n > 0, n => {
+    received.push(n)
+  })
+  f.frame()
+  p33_drag_to(f, 20UL, 21UL)
+  assert_true(over())
+  value.val = -1
+  p33_release(f, 21UL)
+  assert_false(over())
+  p33_drag_to(f, 20UL, 21UL)
+  assert_false(over())
+  p33_release(f, 21UL)
+  value.val = 2
+  p33_drag_to(f, 20UL, 21UL)
+  assert_true(over())
+  f.step_key(@engine.vk_escape)
+  assert_false(over())
+  assert_eq(received, [1])
+}
+
+///|
+test "P33 static table aligns fixed, content and shared columns and invokes the selected row" {
+  let f = fx()
+  let actions = []
+  let enabled = f.scope.signal(true)
+  let table = f.ui.table(
+    f.scope,
+    f.root,
+    30UL,
+    [
+      { title: "ID", width: Fixed(60.0), align: End, },
+      { title: "Name", width: Content, align: Start, },
+      { title: "Count", width: Share(1.0), align: Center, },
+    ],
+    2,
+    (i, j) => if j == 1 && i == 1 { "Longer name" } else { i.to_string() },
+    footer=j => if j == 0 { "Total" } else { "" },
+    action=i => actions.push(i),
+    label="Orders",
+    enabled=() => enabled.get(),
+  )
+  f.frame()
+  assert_eq(f.ax_of(table).label, "Orders")
+  let scene = f.scene()
+  let cols = scene.children_ids(table.id())
+  assert_eq(cols.length(), 4)
+  let rects = cols.map(id => scene.abs_rect(id).unwrap())
+  assert_eq(rects[0].w, 60.0)
+  assert_true(rects[1].w > 60.0)
+  assert_true(rects[2].w > 0.0)
+  assert_eq(rects[3].x + rects[3].w, f.key_rect(30UL).x + f.key_rect(30UL).w)
+  let rows = scene.children_ids(cols[0])
+  assert_eq(rows.length(), 4)
+  assert_eq(scene.text_of(scene.children_ids(rows[3])[0]).unwrap().0, "Total")
+  for col in cols {
+    let cells = scene.children_ids(col)
+    assert_eq(cells.length(), rows.length())
+    for i, cell in cells {
+      assert_eq(
+        scene.abs_rect(cell).unwrap().y,
+        scene.abs_rect(rows[i]).unwrap().y,
+      )
+    }
+  }
+  f.step_key(@engine.vk_tab)
+  f.step_key(@engine.vk_tab)
+  f.step_key(@engine.vk_space)
+  assert_eq(actions, [1])
+  enabled.set(false)
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  f.step_key(@engine.vk_space)
+  assert_eq(actions, [1])
+}

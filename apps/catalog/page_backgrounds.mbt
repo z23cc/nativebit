@@ -56,8 +56,6 @@ fn backgrounds_page(
   page : @signal.NodeHandle,
 ) -> Unit {
   let ui = d.ui
-  // The window draws fills, and moves them, once it has an extension.
-  let motion = ui.driver.surface_ext()
   let blend = (c : @nb.Color, alpha : Int32) => {
     @nb.Color::rgba(c.r(), c.g(), c.b(), alpha)
   }
@@ -84,16 +82,14 @@ fn backgrounds_page(
         sc,
         row,
         "Linear, 135°",
-        p => @engine.BoxFill::gradient(Linear(135.0, ends(p.accent, p.success))),
-        key=30401UL,
+        p => ui.gradient(Linear(135.0, ends(p.accent, p.success))),
+        key=30601UL,
       )
       |> ignore
-      d.swatch(sc, row, "Eight stops", _ => {
-        @engine.BoxFill::gradient(Linear(90.0, rainbow))
-      })
+      d.swatch(sc, row, "Eight stops", _ => ui.gradient(Linear(90.0, rainbow)))
       |> ignore
       d.swatch(sc, row, "Hard edges", p => {
-        @engine.BoxFill::gradient(
+        ui.gradient(
           Linear(90.0, [
             { offset: 0.5, color: p.info, },
             { offset: 0.5, color: p.warning, },
@@ -102,13 +98,11 @@ fn backgrounds_page(
       })
       |> ignore
       d.swatch(sc, row, "Accent to clear", p => {
-        @engine.BoxFill::gradient(
-          Linear(180.0, ends(p.accent, blend(p.accent, 0))),
-        )
+        ui.gradient(Linear(180.0, ends(p.accent, blend(p.accent, 0))))
       })
       |> ignore
       d.swatch(sc, row, "Radial", _ => {
-        @engine.BoxFill::gradient(
+        ui.gradient(
           Radial(
             center_x=0.5,
             center_y=0.5,
@@ -119,7 +113,7 @@ fn backgrounds_page(
       })
       |> ignore
       d.swatch(sc, row, "Circle at a corner", p => {
-        @engine.BoxFill::gradient(
+        ui.gradient(
           Radial(
             center_x=0.0,
             center_y=0.0,
@@ -130,9 +124,7 @@ fn backgrounds_page(
       })
       |> ignore
       d.swatch(sc, row, "Conic", _ => {
-        @engine.BoxFill::gradient(
-          Conic(center_x=0.5, center_y=0.5, from=0.0, rainbow),
-        )
+        ui.gradient(Conic(center_x=0.5, center_y=0.5, from=0.0, rainbow))
       })
       |> ignore
     },
@@ -145,15 +137,15 @@ fn backgrounds_page(
     body => {
       let row = d.swatches(sc, body)
       d.swatch(sc, row, "1 pt, gap 7", p => {
-        @engine.BoxFill::stripes(1.0, 7.0, blend(p.text_muted, 130))
+        ui.stripes(1.0, 7.0, blend(p.text_muted, 130))
       })
       |> ignore
       d.swatch(sc, row, "4 pt, gap 4", p => {
-        @engine.BoxFill::stripes(4.0, 4.0, blend(p.warning, 150))
+        ui.stripes(4.0, 4.0, blend(p.warning, 150))
       })
       |> ignore
       d.swatch(sc, row, "12 pt, gap 20", p => {
-        @engine.BoxFill::stripes(12.0, 20.0, blend(p.accent, 90))
+        ui.stripes(12.0, 20.0, blend(p.accent, 90))
       })
       |> ignore
     },
@@ -164,10 +156,11 @@ fn backgrounds_page(
     "Moving a fill",
     "One number shifts it, without layout. Loops rest when motion is reduced.",
     body => {
+      let motion = ui.driver.surface_ext()
       let shift = sc.signal(0.25)
       let row = d.swatches(sc, body)
       let light = d.swatch(sc, row, "Follows the slider", p => {
-        @engine.BoxFill::gradient(
+        ui.gradient(
           Linear(90.0, [
             { offset: -0.2, color: blend(p.accent, 0), },
             { offset: 0.0, color: p.accent, },
@@ -177,21 +170,19 @@ fn backgrounds_page(
       })
       motion.bind_fill_phase(light, () => shift.get())
       let turning = d.swatch(sc, row, "One turn in 4 s", _ => {
-        @engine.BoxFill::gradient(
-          Conic(center_x=0.5, center_y=0.5, from=0.0, rainbow),
-        )
+        ui.gradient(Conic(center_x=0.5, center_y=0.5, from=0.0, rainbow))
       })
       motion.loop_fill_phase(turning, from=0.0, to=1.0, period_ms=4000UL)
       |> ignore
       let marching = d.swatch(sc, row, "One line in 0.6 s", p => {
-        @engine.BoxFill::stripes(8.0, 8.0, blend(p.accent, 110))
+        ui.stripes(8.0, 8.0, blend(p.accent, 110))
       })
       motion.loop_fill_phase(marching, from=0.0, to=1.0, period_ms=600UL)
       |> ignore
       ui.slider(
         sc,
         body,
-        30411UL,
+        30611UL,
         "Shift",
         () => shift.get(),
         v => shift.set(v),

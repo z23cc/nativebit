@@ -178,6 +178,9 @@ pub fn Ui::otp_input(
     ..@engine.LayoutStyle::default().with_w(Pt(cell_pt)).with_h(Pt(cell_pt)),
     flex_shrink: 0.0,
     margin_r: -cell_pt - 6.0,
+    // Keeps the field's own caret away from the round corner of the cell above it.
+    pad_l: cell_pt * 0.25,
+    pad_t: cell_pt * 0.25,
   }
   let field = match buffer {
     Shown(plain) =>

@@ -332,7 +332,7 @@ pub fn Ui::time_field(
       Some({
         ..base,
         bg: if lit() {
-          p.bg_selected
+          p.accent
         } else {
           base.bg
         },
@@ -346,7 +346,7 @@ pub fn Ui::time_field(
             mask: @engine.StateMask::hover(),
             patch: @engine.patch().bg(
               if lit() {
-                self.palette.get().bg_selected
+                self.palette.get().accent
               } else {
                 self.palette.get().bg_hover
               },

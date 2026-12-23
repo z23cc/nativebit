@@ -55,7 +55,9 @@ pub fn Ui::callout(
     flex_shrink: 1.0,
     gap: self.metrics.get().space(Sm),
   })
-  self.heading_block(sc, body, title, text, color=p => p.tone(tone))
+  self.heading_block(sc, body, title, text, color=p => p.tone_text(tone), body_color=p => {
+    p.text_primary
+  })
   if build is Some(build) {
     build(body)
   }

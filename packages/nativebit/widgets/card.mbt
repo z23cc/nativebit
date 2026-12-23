@@ -46,7 +46,7 @@ pub fn Ui::card(
 }
 
 ///|
-/// A title with muted text under it; either can be empty.
+/// A title with text under it, muted unless `body_color` says otherwise; either can be empty.
 fn Ui::heading_block(
   self : Ui,
   sc : @signal.Scope,
@@ -54,6 +54,7 @@ fn Ui::heading_block(
   title : () -> String,
   body : () -> String,
   color~ : (Palette) -> @nb.Color = p => p.text_primary,
+  body_color~ : (Palette) -> @nb.Color = p => p.text_muted,
 ) -> Unit {
   let some = sc.memo(() => !title().is_empty() || !body().is_empty())
   @signal.show_in(sc, parent, () => some.get(), child => {
@@ -73,7 +74,7 @@ fn Ui::heading_block(
       })
     }
     line(title, m => m.font_size_pt, color)
-    line(body, m => m.label_size_pt, p => p.text_muted)
+    line(body, m => m.label_size_pt, body_color)
     block
   })
 }

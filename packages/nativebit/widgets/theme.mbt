@@ -182,7 +182,13 @@ pub fn Palette::tone(self : Palette, tone : Tone) -> @nb.Color {
 }
 
 ///|
-/// A tint of `tone` that body text stays readable on.
+/// `tone` for text. The strong colour alone falls under a contrast of 4.5:1 on its own tint.
+pub fn Palette::tone_text(self : Palette, tone : Tone) -> @nb.Color {
+  mix_color(self.tone(tone), self.text_primary, 96)
+}
+
+///|
+/// A tint of `tone` that primary text and `tone_text` stay readable on.
 pub fn Palette::tone_soft(self : Palette, tone : Tone) -> @nb.Color {
   mix_color(self.bg_elevated, self.tone(tone), 28)
 }
@@ -223,8 +229,8 @@ pub fn Palette::control_style(
       (mix_color(strong, toward, 40), mix_color(strong, toward, 72))
     (Soft, false) =>
       (
-        mix_color(self.bg_elevated, strong, 48),
-        mix_color(self.bg_elevated, strong, 72),
+        mix_color(self.bg_elevated, strong, 40),
+        mix_color(self.bg_elevated, strong, 56),
       )
     _ => (self.bg_hover, self.bg_active)
   }
@@ -235,7 +241,7 @@ pub fn Palette::control_style(
       match (variant, tone) {
         (Solid, _) => self.bg_surface
         (Outline | Ghost, Accent) => self.text_primary
-        _ => strong
+        _ => self.tone_text(tone)
       }
     },
     background,

@@ -25,7 +25,7 @@ pub fn Ui::link(
   })
   let color = (p : Palette) => {
     if enabled() {
-      p.accent
+      p.tone_text(Accent)
     } else {
       p.text_disabled
     }

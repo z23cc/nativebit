@@ -489,6 +489,7 @@ pub fn Palette::input_style(Self, disabled? : Bool, invalid? : Bool) -> ControlS
 pub fn Palette::light() -> Self
 pub fn Palette::tone(Self, Tone) -> @nativebit.Color
 pub fn Palette::tone_soft(Self, Tone) -> @nativebit.Color
+pub fn Palette::tone_text(Self, Tone) -> @nativebit.Color
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Radius {

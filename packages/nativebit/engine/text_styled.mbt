@@ -90,6 +90,95 @@ pub fn StyledText::new(
 }
 
 ///|
+/// Keep cursive scripts in a single shaping context on every host. Include
+/// presentation forms, supplementary scripts and join controls within a word.
+fn joining_at(text : String, i : Int32) -> Bool {
+  guard text.get_char(i) is Some(c) else { return false }
+  c.to_int()
+  is (0x600..<=0x74F
+  | 0x750..<=0x77F
+  | 0x7C0..<=0x8FF
+  | 0x1800..<=0x18AF
+  | 0xA840..<=0xA87F
+  | 0xFB50..<=0xFDFF
+  | 0xFE70..<=0xFEFC
+  | 0x10AC0..<=0x10AFF
+  | 0x10B80..<=0x10BAF
+  | 0x10D00..<=0x10D3F
+  | 0x10EC0..<=0x10EFF
+  | 0x10F30..<=0x10FCF
+  | 0x11660..<=0x1167F
+  | 0x1E900..<=0x1E95F
+  | 0x1EE00..<=0x1EEFF)
+}
+
+///|
+/// Partition both explicit runs and the gaps inheriting the paragraph face.
+/// Unstyled gaps need a wire record only for a zero-spacing override.
+fn StyledText::spacing_runs(self : StyledText) -> Array[TextRun] {
+  let out = []
+  let text = self.text
+  let base = self.format.letter_spacing
+  let add = (run : TextRun) => {
+    if run.scaled_spacing(base) == 0 {
+      out.push(run)
+      return
+    }
+    let mut start = run.start
+    let mut i = start
+    while i < run.end {
+      if !joining_at(text, i) {
+        i = next_code_point(text, i)
+        continue
+      }
+      if start < i {
+        out.push(run.with_range(start, i))
+      }
+      start = i
+      while i < run.end &&
+            (
+              joining_at(text, i) ||
+              text.code_unit_at(i).to_int() is (0x200C | 0x200D)
+            ) {
+        i = next_code_point(text, i)
+      }
+      out.push({
+        ..run,
+        start,
+        end: i,
+        attrs: run.attrs | RunSpacingBit,
+        spacing: 0,
+      })
+      start = i
+    }
+    if start < run.end {
+      out.push(run.with_range(start, run.end))
+    }
+  }
+  let gap = (start : Int32, end : Int32) => {
+    if start < end && base != 0 {
+      add({
+        start,
+        end,
+        attrs: 0U,
+        scale: 1,
+        spacing: 0,
+        ink: @nb.Color::transparent(),
+        background: @nb.Color::transparent(),
+      })
+    }
+  }
+  let mut start = 0
+  for run in self.runs {
+    gap(start, run.start)
+    add(run)
+    start = run.end
+  }
+  gap(start, text.length())
+  out
+}
+
+///|
 /// The face and colors in the form the native hosts read:
 ///
 /// - `[0]` is the paragraph's face (bits 0-1 weight, 2 italic, 3 mono), 4 for "do not wrap" and 5
@@ -111,7 +200,8 @@ pub fn StyledText::packed(self : StyledText) -> Array[UInt32] {
     out[0] = out[0] | 64U
     out.push(spacing.reinterpret_as_uint())
   }
-  for run in self.runs {
+  let runs = if spaced { self.spacing_runs() } else { self.runs }
+  for run in runs {
     let attrs = run.attrs
     if (attrs & (RunShapeMask | RunColorBit)) == 0U {
       continue
@@ -489,7 +579,8 @@ fn shape_deterministic(
     req.runs.any(r => r.spacing != 0)
   let gaps = Array::make(len, req.format.letter_spacing)
   let factor = Array::make(len, deterministic_face_factor(req.format.bits))
-  for run in req.runs {
+  let runs = if spaced { req.spacing_runs() } else { req.runs }
+  for run in runs {
     let f = deterministic_face_factor(run_face(req.format.bits, run.attrs))
     for i in run.start..<run.end {
       size[i] = base * run.scale

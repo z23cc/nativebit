@@ -347,6 +347,10 @@ function testStyledPieces() {
   withTextCanvas((shaper, submit) => {
     const { shape_styled, shape_paragraph, shape_read_metrics_u16, shape_caret_x,
       shape_utf16_for_x, shape_line_spans_u16 } = shaper.imports;
+    // The engine emits a zero-spacing override for the Arabic stretch.
+    const joined = shape_styled("aسلامb", 10, -1, 1,
+      packedStyle(64, 0, [[1, 5, 0, 1, undefined, 0]], 2));
+    assert.deepEqual(submit(joined, 1, 0xff000000).paints.map(p => p.text), ["a", "سلام", "b"]);
     const tracked = packedStyle(64, 0, [[1, 3, 0, 1, undefined, 4]], 2);
     const spaced = shape_styled("aé👩‍💻", 10, -1, 1, tracked);
     assert.deepEqual(shaper.get(spaced).lines[0].pieces.map(p => p.text), ["a", "é", "👩‍💻"]);

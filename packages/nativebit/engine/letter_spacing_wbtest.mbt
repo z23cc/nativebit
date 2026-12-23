@@ -94,3 +94,48 @@ test "background and underline cover each spaced cell through a soft wrap" {
     assert_eq(runs.above.map(q => q.rect.w), [width, width / 2])
   }
 }
+
+///|
+test "joining stretches override spacing without losing scale, face or color" {
+  let style = ten_pt().with_format(letter_spacing=2)
+  for
+    word in ["سلام", "ܫܠܡܐ", "ߒߞߏ", "ᠮᠣᠩᠭᠣᠯ", "𞤀𞤣"] {
+    let words = StyledText::new("a" + word + "b", style, -1).packed()
+    assert_eq(words, [
+      64U,
+      0U,
+      0x40000000U,
+      1U,
+      (1 + word.length()).reinterpret_as_uint(),
+      0U,
+      0x3F800000U,
+      0U,
+      0U,
+    ])
+  }
+  let run = TextRun::new(
+    0,
+    4,
+    scale=2,
+    weight=Bold,
+    color=@nb.Color::rgb(1, 2, 3),
+  )
+  let words = StyledText::new("aلاب", style, -1, runs=[run]).packed()
+  assert_eq(words, [
+    64U,
+    0U,
+    0x40000000U,
+    0U,
+    1U,
+    19U,
+    0x40000000U,
+    run.ink.0,
+    0x40800000U,
+    1U,
+    4U,
+    19U,
+    0x40000000U,
+    run.ink.0,
+    0U,
+  ])
+}

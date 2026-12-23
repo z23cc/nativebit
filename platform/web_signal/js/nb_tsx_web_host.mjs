@@ -185,6 +185,7 @@ export async function instantiateTsxApp(bytes, {
     push(name, ...args) {
       return enter(() => {
         const fn = exports["nb_tsx_" + name];
+        if (!fn && name === "push_window_focus") return;
         if (typeof fn !== "function" || (!name.startsWith("push_") && name !== "font_ready")) {
           throw new TypeError("Unknown TSX input: " + name);
         }
@@ -335,7 +336,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
   }
 
   try {
-    input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
+    input = createInput(canvas, push, { mirror, forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
     ax = createMirror(mirror, input.push, input.keyDown);
     ax.negotiate(AX_VERSION);
     session = await instantiateTsxApp(bytes, {

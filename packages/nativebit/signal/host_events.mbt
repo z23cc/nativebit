@@ -167,3 +167,24 @@ fn SceneDriver::typed_while_focused(
 ) -> Bool {
   self.window_focused && (session == 0U || session >= self.focus_floor)
 }
+
+///|
+/// Windows 宿主仅在左 Alt 单独按下并释放时通知。传入 None 取消监听。
+pub fn SceneDriver::on_alt_release(
+  self : SceneDriver,
+  handler : (() -> Unit)?,
+) -> Unit {
+  self.alt_release = handler
+}
+
+///|
+pub fn SceneDriver::push_alt_release(self : SceneDriver) -> Unit {
+  let apply = () => {
+    if self.window_focused && self.alt_release is Some(handler) {
+      self.invoke_app(handler)
+    }
+  }
+  guard self.begin_consume(Deliver(apply)) else { return }
+  apply()
+  self.end_consume()
+}

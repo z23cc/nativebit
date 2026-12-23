@@ -113,6 +113,7 @@ pub fn NativeWindow::test_query_uia_node_screen_rect(Self, UInt64) -> (Int32, In
 pub fn NativeWindow::test_set_next_submit_retry(Self, Bool) -> Bool
 pub fn NativeWindow::test_set_origin_px(Self, Int32, Int32, Float) -> Bool
 pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
+pub fn NativeWindow::titlebar_safe_right(Self) -> Float
 pub fn NativeWindow::window_id(Self) -> UInt32
 
 type OffscreenTarget

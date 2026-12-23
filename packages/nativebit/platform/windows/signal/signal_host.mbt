@@ -271,6 +271,7 @@ fn read_metrics(win : @win.NativeWindow) -> (Int32, Int32, Float)? {
 pub fn run_signal(
   host : @runtime_abi.RuntimeHost,
   title~ : String = "NativeBit",
+  unified_titlebar~ : Bool = false,
   width~ : Int32 = 900,
   height~ : Int32 = 600,
   on_menu_command? : (UInt32, UInt64, UInt32) -> Unit,
@@ -294,6 +295,9 @@ pub fn run_signal(
     raise @signal_host.DriverInUse
   }
   host.driver().set_surface_host(Some(signal_surface_host(ctx, win)))
+  if unified_titlebar {
+    win.set_unified_titlebar(true)
+  }
   win.show()
   let port = SignalWinWindow::new(win, app=ctx)
   let sig = match read_metrics(win) {
@@ -301,6 +305,7 @@ pub fn run_signal(
       @signal_host.SignalHost::new(
         host,
         port,
+        unified_titlebar~,
         width_pt=Float::from_int(w_px) / s,
         height_pt=Float::from_int(h_px) / s,
         scale=s,
@@ -310,6 +315,7 @@ pub fn run_signal(
       @signal_host.SignalHost::new(
         host,
         port,
+        unified_titlebar~,
         width_pt=Float::from_int(width),
         height_pt=Float::from_int(height),
         on_menu_command?,
@@ -350,4 +356,19 @@ pub fn run_signal(
     }
     step()
   }
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_unified_titlebar(
+  self,
+  enabled,
+) {
+  self.win.set_unified_titlebar(enabled)
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn titlebar_safe_right(
+  self,
+) {
+  self.win.titlebar_safe_right()
 }

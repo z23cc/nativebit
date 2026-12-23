@@ -42,7 +42,7 @@ pub fn SignalHost::host(Self) -> @runtime_abi.RuntimeHost
 pub fn SignalHost::last_unaccepted(Self) -> @engine.SubmitResult?
 pub fn SignalHost::metrics_gen(Self) -> UInt32
 pub fn SignalHost::needs_frame(Self) -> Bool
-pub fn SignalHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, width_pt? : Float, height_pt? : Float, scale? : Float, keys? : @signal.KeySource, on_close? : () -> Bool, cancel_quit? : (UInt64) -> Unit, on_toolbar_action? : (UInt32) -> Unit, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit) -> Self
+pub fn SignalHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, unified_titlebar? : Bool, width_pt? : Float, height_pt? : Float, scale? : Float, keys? : @signal.KeySource, on_close? : () -> Bool, cancel_quit? : (UInt64) -> Unit, on_toolbar_action? : (UInt32) -> Unit, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit) -> Self
 pub fn SignalHost::popup_context_menu(Self, FixedArray[Byte], UInt32, Float, Float) -> Bool
 pub fn SignalHost::prepare_decision(Self) -> Int32
 pub fn SignalHost::process(Self, @host.DispatchBatch) -> UInt64
@@ -89,6 +89,8 @@ pub(open) trait SignalWindowPort {
   fn metrics_gen(Self) -> UInt32 = _
   fn set_cursor(Self, @host.CursorKind) -> Unit = _
   fn titlebar_insets(Self) -> (Float, Float) = _
+  fn set_unified_titlebar(Self, Bool) -> Unit = _
+  fn titlebar_safe_right(Self) -> Float = _
   fn set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit = _
   fn set_menu(Self, FixedArray[Byte], UInt64) -> Bool = _
   fn popup_context_menu(Self, FixedArray[Byte], UInt32, Float, Float) -> Bool = _

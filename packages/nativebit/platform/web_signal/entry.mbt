@@ -260,6 +260,16 @@ pub fn[A] SignalWebEntry::finish_copy(
 }
 
 ///|
+pub fn[A] SignalWebEntry::push_window_focus(
+  self : SignalWebEntry[A],
+  focused : Bool,
+) -> Unit {
+  if self.web is Some(web) {
+    web.host().driver().push_window_focus(focused)
+  }
+}
+
+///|
 pub fn[A] SignalWebEntry::push_pointer(
   self : SignalWebEntry[A],
   x : Float,

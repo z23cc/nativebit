@@ -109,6 +109,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 - `nb_wb_step(now_ms: Double, vw_pt: Float, vh_pt: Float, dpr: Float) -> Int32`
   Drains input and updates the scene. The driver publishes NBAX v6 after an accepted frame. Zero means idle and a positive result requests another frame. Negative step results terminate the session.
 - `nb_wb_needs_frame() -> Int32` (`0` or `1`).
+- `nb_wb_push_window_focus(focused: Int32) -> Unit`（Signal 可选，1 为获得焦点，0 为失去焦点）。画布、输入法文本框和无障碍镜像属于同一个窗口；在三者间移动焦点不发事件。
 - `nb_wb_push_pointer(x_pt: Float, y_pt: Float, phase: Int32, btn: Int32, mods: Int32, seq_id: Int32) -> Unit`
   (`phase`: `0=Down, 1=Move, 2=Up, 3=Cancel`; `btn`: `0=Primary, 1=Aux, 2=Secondary`).
 - `nb_wb_push_scroll(x_pt: Float, y_pt: Float, dx_pt: Float, dy_pt: Float, precise: Int32, scroll_phase: Int32, momentum_phase: Int32, mods: Int32) -> Unit`

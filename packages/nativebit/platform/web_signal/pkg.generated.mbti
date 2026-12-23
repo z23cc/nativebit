@@ -85,6 +85,7 @@ pub fn[A] SignalWebEntry::push_key(Self[A], Int32, Int32, Int32, Int32, String, 
 pub fn[A] SignalWebEntry::push_paste(Self[A], String) -> Unit
 pub fn[A] SignalWebEntry::push_pointer(Self[A], Float, Float, Int32, Int32, Int32, Int32) -> Unit
 pub fn[A] SignalWebEntry::push_scroll(Self[A], Float, Float, Float, Float, Int32, Int32, Int32, Int32) -> Unit
+pub fn[A] SignalWebEntry::push_window_focus(Self[A], Bool) -> Unit
 pub fn[A] SignalWebEntry::stat(Self[A], Int32) -> Int32
 pub fn[A] SignalWebEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebEntry::sync_input(Self[A], Double) -> Int32

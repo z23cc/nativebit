@@ -36,6 +36,8 @@ pub fn nb_wb_push_pointer(Float, Float, Int32, Int32, Int32, Int32) -> Unit
 
 pub fn nb_wb_push_scroll(Float, Float, Float, Float, Int32, Int32, Int32, Int32) -> Unit
 
+pub fn nb_wb_push_window_focus(Int32) -> Unit
+
 pub fn nb_wb_reduced_motion() -> Int32
 
 pub fn nb_wb_run_script(String) -> String

@@ -386,3 +386,15 @@ pub fn NativeWindow::standard(
   guard handle != 0L else { raise WindowInitFailed }
   { handle, id: nb_host_window_id(handle), }
 }
+
+///|
+extern "C" fn nb_win_titlebar_safe_right(handle : Int64) -> Float = "nb_win_titlebar_safe_right"
+
+///|
+pub fn NativeWindow::titlebar_safe_right(self : NativeWindow) -> Float {
+  if self.handle == 0L {
+    0.0
+  } else {
+    nb_win_titlebar_safe_right(self.handle)
+  }
+}

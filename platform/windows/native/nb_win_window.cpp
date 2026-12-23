@@ -98,6 +98,8 @@ struct NbWindowExtra {
   uint32_t active_seq[3] = {0U, 0U, 0U};
   int32_t cursor_kind = 0;
   bool tracking_leave = false;
+  bool pending_leave = false;
+  bool lone_alt = false;
   bool pointer_inside = false;
   bool in_dpi_change = false;
   bool accepts_file_drops = false;
@@ -389,6 +391,15 @@ uint16_t nb_mods_from_mk(WPARAM wp) {
   return m;
 }
 
+void nb_pointer_leave(NbWinWindowContext *win) {
+  NbWindowExtra &ex = nb_extra(win);
+  if (!ex.pointer_inside) return;
+  ex.pending_leave = ex.active_seq[0] || ex.active_seq[1] || ex.active_seq[2];
+  if (ex.pending_leave) return;
+  ex.pointer_inside = false;
+  nb_win_ledger_push_pointer(win->app, win->window_id, 0U, 1U, 0U, 0U, -1.0f, -1.0f);
+}
+
 void nb_pointer_button(NbWinWindowContext *win, int btn, bool down, WPARAM wp, LPARAM lp) {
   NbWindowExtra &ex = nb_extra(win);
   const float s = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
@@ -397,6 +408,7 @@ void nb_pointer_button(NbWinWindowContext *win, int btn, bool down, WPARAM wp, L
   uint32_t seq = 0U;
   const size_t bi = static_cast<size_t>(btn);
   if (down) {
+    ex.pointer_inside = true;
     seq = nb_alloc_pointer_seq(win->app);
     ex.active_seq[bi] = seq;
     SetCapture(win->hwnd);
@@ -411,6 +423,11 @@ void nb_pointer_button(NbWinWindowContext *win, int btn, bool down, WPARAM wp, L
   nb_win_ledger_push_pointer(
       win->app, win->window_id, seq, down ? 0U : 2U, static_cast<uint8_t>(btn), nb_mods_from_mk(wp),
       x, y);
+  if (!down && (ex.pending_leave || GET_X_LPARAM(lp) < 0 || GET_Y_LPARAM(lp) < 0 ||
+                GET_X_LPARAM(lp) >= static_cast<int>(win->width_px) ||
+                GET_Y_LPARAM(lp) >= static_cast<int>(win->height_px))) {
+    nb_pointer_leave(win);
+  }
 }
 
 void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp) {
@@ -423,6 +440,10 @@ void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp) {
     ex.tracking_leave = (TrackMouseEvent(&tme) != 0);
   }
   ex.pointer_inside = true;
+  if (GET_X_LPARAM(lp) >= 0 && GET_Y_LPARAM(lp) >= 0 &&
+      GET_X_LPARAM(lp) < win->width_px && GET_Y_LPARAM(lp) < win->height_px) {
+    ex.pending_leave = false;
+  }
   uint32_t seq = 0U;
   uint8_t btn = 0U;
   for (uint8_t b = 0U; b < 3U; b++) {
@@ -440,11 +461,14 @@ void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp) {
 
 void nb_pointer_cancel_all(NbWinWindowContext *win) {
   NbWindowExtra &ex = nb_extra(win);
+  bool cancelled = false;
   for (uint8_t b = 0U; b < 3U; b++) {
     if (ex.active_seq[b] == 0U) continue;
+    cancelled = true;
     nb_win_ledger_push_pointer(win->app, win->window_id, ex.active_seq[b], 3U, b, 0U, 0.0f, 0.0f);
     ex.active_seq[b] = 0U;
   }
+  if (cancelled && ex.pending_leave) nb_pointer_leave(win);
 }
 
 void nb_wheel(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool horizontal) {
@@ -470,6 +494,20 @@ void nb_wheel(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool horizontal) {
 void nb_key_message(NbWinWindowContext *win, UINT msg, WPARAM wp, LPARAM lp) {
   const uint32_t vk = static_cast<uint32_t>(wp);
   const bool down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+  // Only left Alt. Right Alt can be AltGr, including when Ctrl is released first.
+  NbWindowExtra &ex = nb_extra(win);
+  const bool armed = ex.lone_alt;
+  ex.lone_alt = false;
+  if (vk == VK_MENU && (static_cast<uint32_t>(lp) & (1U << 24)) == 0U) {
+    if (down) {
+      ex.lone_alt = (static_cast<uint32_t>(lp) & (1U << 30)) == 0U &&
+                    nb_current_mods() == NB_MOD_ALT;
+    } else if (armed && nb_current_mods() == 0U) {
+      // Option key up in the shared virtual-key space, with no text or selectors.
+      nb_win_tsf_emit_key(win, 0x3AU, 0U, 1U, nullptr, 0U, nullptr, 0U, nullptr, 0U);
+    }
+    return;
+  }
   if (nb_is_modifier_vk(vk)) return;
   const uint32_t ext = (static_cast<uint32_t>(lp) >> 24) & 1U;
   const uint16_t mods = nb_current_mods();
@@ -581,6 +619,13 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (win == nullptr || !win->alive || win->app == nullptr) {
     return DefWindowProcW(hwnd, msg, wp, lp);
   }
+  if (msg == WM_KILLFOCUS || msg == WM_CANCELMODE || msg == WM_IME_STARTCOMPOSITION ||
+      msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN ||
+      msg == WM_XBUTTONDOWN || msg == WM_NCLBUTTONDOWN || msg == WM_NCRBUTTONDOWN ||
+      msg == WM_NCMBUTTONDOWN || msg == WM_NCXBUTTONDOWN ||
+      (wp == VK_PROCESSKEY && (msg == WM_KEYDOWN || msg == WM_KEYUP))) {
+    nb_extra(win).lone_alt = false;
+  }
   LRESULT r = 0;
   switch (msg) {
     case WM_NCCALCSIZE:
@@ -623,7 +668,11 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       (void)nb_win_ledger_begin_focus_barrier(win->app, win->window_id);
       nb_win_tsf_on_focus_changed(win, true);
       return 0;
+    case WM_SHOWWINDOW:
+      if (!wp) nb_pointer_leave(win);
+      break;
     case WM_KILLFOCUS:
+      nb_pointer_leave(win);
       win->is_key = false;
       (void)nb_win_ledger_push_signal(win->app, win->window_id, 5U, 0U, 0.0f, 0.0f, false);
       nb_win_tsf_on_focus_changed(win, false);
@@ -650,6 +699,7 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_SIZE: {
       if (wp == SIZE_MINIMIZED) {
+        nb_pointer_leave(win);
         (void)nb_win_ledger_push_signal(win->app, win->window_id, 2U, 0U, 0.0f, 0.0f, false);
         return 0;
       }
@@ -719,7 +769,7 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSELEAVE: {
       NbWindowExtra &ex = nb_extra(win);
       ex.tracking_leave = false;
-      ex.pointer_inside = false;
+      nb_pointer_leave(win);
       return 0;
     }
     case WM_CAPTURECHANGED:
@@ -1388,6 +1438,17 @@ int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_ins
   out_insets[0] = win->unified_titlebar ? win->titlebar_height_pt : 0.0f;
   out_insets[1] = 0.0f;  // Caption buttons live on the right on Windows.
   return 1;
+}
+
+float nb_win_titlebar_safe_right(int64_t window_handle) {
+  NbWinWindowContext *win = nb_win_from_handle(window_handle);
+  if (!win || !win->hwnd || !win->unified_titlebar) return 0.0f;
+  RECT buttons{};
+  if (FAILED(DwmGetWindowAttribute(win->hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &buttons,
+                                   static_cast<DWORD>(sizeof(buttons)))) ||
+      buttons.right <= buttons.left) return 0.0f;
+  return static_cast<float>(buttons.right - buttons.left) /
+         (win->scale_factor > 0.0f ? win->scale_factor : 1.0f);
 }
 
 void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled) {

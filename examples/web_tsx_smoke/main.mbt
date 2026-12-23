@@ -102,6 +102,12 @@ pub fn nb_tsx_request_work() -> Unit {
 }
 
 ///|
+#export_name("nb_tsx_push_window_focus")
+pub fn nb_tsx_push_window_focus(focused : Int32) -> Unit {
+  driver.host().driver().push_window_focus(focused != 0)
+}
+
+///|
 #export_name("nb_tsx_push_pointer")
 pub fn nb_tsx_push_pointer(
   x : Float,

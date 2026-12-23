@@ -72,6 +72,8 @@ pub fn nb_tsx_push_pointer(Float, Float, Int32, Int32, Int32, Int32) -> Unit
 
 pub fn nb_tsx_push_scroll(Float, Float, Float, Float, Int32, Int32, Int32, Double) -> Unit
 
+pub fn nb_tsx_push_window_focus(Int32) -> Unit
+
 pub fn nb_tsx_request_work() -> Unit
 
 pub fn nb_tsx_stat(Int32) -> Int32

@@ -87,6 +87,7 @@ export async function startApp(canvas, mirror, wasmURL, {
   const push = (name, ...args) => {
     if (disposed) return;
     // A Signal key push returns its tier, so the input layer can claim a keymap hit.
+    if (name === "nb_wb_push_window_focus" && !wasm?.[name]) return;
     const result = wasm[name](...args);
     if (name === "nb_wb_push_ax_action") axActionCount++;
     wake();
@@ -198,7 +199,7 @@ export async function startApp(canvas, mirror, wasmURL, {
   };
 
   try {
-    input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
+    input = createInput(canvas, push, { mirror, forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
     mirrorHost = createMirror(mirror, input.push, input.keyDown);
     hooks = setup?.({
       canvas, renderer, shaper, input, wake,

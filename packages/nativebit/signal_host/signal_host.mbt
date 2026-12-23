@@ -52,6 +52,8 @@ pub(open) trait SignalWindowPort {
   fn set_cursor(Self, @host.CursorKind) -> Unit = _
   /// Queries the unified titlebar insets `(titlebar_h_pt, safe_left_pt)`.
   fn titlebar_insets(Self) -> (Float, Float) = _
+  fn set_unified_titlebar(Self, Bool) -> Unit = _
+  fn titlebar_safe_right(Self) -> Float = _
   /// Publishes versioned titlebar drag rectangles in flipped view `pt`, carrying `metrics_gen`.
   fn set_drag_rects(Self, UInt32, Array[@nb.Rect]) -> Unit = _
   /// Installs or updates the window's native menu bar from encoded `NBMN` bytes and `revision`.
@@ -79,6 +81,16 @@ impl SignalWindowPort with fn metrics_gen(_) {
 ///|
 impl SignalWindowPort with fn set_cursor(_, _) {
   ()
+}
+
+///|
+impl SignalWindowPort with fn set_unified_titlebar(_, _) {
+  ()
+}
+
+///|
+impl SignalWindowPort with fn titlebar_safe_right(_) {
+  0.0
 }
 
 ///|
@@ -182,6 +194,8 @@ struct SignalHost {
   mut last_menu_revision : UInt64
   /// Last logical cursor shape pushed to `window.set_cursor`.
   mut last_cursor : @host.CursorKind?
+  unified_titlebar : Bool
+  mut published_drag : (UInt32, Array[@nb.Rect])?
   /// Window `metrics_gen` observed on the last same-generation `Accepted` frame.
   mut accepted_metrics_gen : UInt32
   /// Window `metrics_gen` frozen when the current in-flight frame was first staged.
@@ -235,6 +249,7 @@ const AX_REFUSAL_BACKOFF_NS : UInt64 = 500_000_000UL
 pub fn SignalHost::new(
   host : @runtime_abi.RuntimeHost,
   window : &SignalWindowPort,
+  unified_titlebar~ : Bool = false,
   width_pt~ : Float = 900.0,
   height_pt~ : Float = 600.0,
   scale~ : Float = 1.0,
@@ -250,6 +265,10 @@ pub fn SignalHost::new(
   let files = match host.driver().attach_window(window.window_id()) {
     Some(serial) => serial
     None => abort("SignalHost: the driver already drives another open window")
+  }
+  if unified_titlebar {
+    window.set_unified_titlebar(true)
+    update_titlebar(host.driver(), window)
   }
   host
   .driver()
@@ -294,6 +313,8 @@ pub fn SignalHost::new(
     on_menu_command,
     last_menu_revision: 0UL,
     last_cursor: None,
+    unified_titlebar,
+    published_drag: None,
     accepted_metrics_gen: 0U,
     staged_metrics_gen: None,
     pending: [],
@@ -1036,7 +1057,13 @@ fn SignalHost::feed_events(
       ) =>
         // The driver reads the key's session, its edit sequence and what it
         // types when it runs, after the input ahead of it.
-        if !(phase is Up) {
+        if phase is Up &&
+          code == 0x3AU &&
+          mods == 0U &&
+          !composing &&
+          !synthetic {
+          d.push_alt_release()
+        } else if !(phase is Up) {
           d.push_host_key(
             self.keys,
             code,
@@ -1193,6 +1220,9 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
       return { code: rc, submitted: None, error: rc, }
     }
   }
+  if self.unified_titlebar {
+    update_titlebar(self.host.driver(), self.window)
+  }
   let mut error = self.host.dispatch_pending()
   if error < 0 {
     self.dispatch_error = error
@@ -1230,6 +1260,9 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
         _ => ()
       }
       self.staged_metrics_gen = None
+      if gen_after == self.accepted_metrics_gen {
+        self.publish_drag_regions(gen_after)
+      }
       if self.host.driver().ime_caret_rect() is Some((caret, rect)) {
         let session = match self.last_ime {
           Some(m) => m.session
@@ -1335,4 +1368,27 @@ pub fn SignalHost::stat(self : SignalHost, kind : Int32) -> Int32 {
     9 => self.ax_refusals
     _ => 0
   }
+}
+
+///|
+fn update_titlebar(
+  driver : @signal.SceneDriver,
+  window : &SignalWindowPort,
+) -> Unit {
+  let (height, safe_left) = window.titlebar_insets()
+  driver.set_titlebar_insets({
+    height,
+    safe_left,
+    safe_right: window.titlebar_safe_right(),
+  })
+}
+
+///|
+fn SignalHost::publish_drag_regions(self : SignalHost, gen : UInt32) -> Unit {
+  guard self.host.driver().window_drag_rects() is Some(rects) else { return }
+  if self.published_drag == Some((gen, rects)) {
+    return
+  }
+  self.window.set_drag_rects(gen, rects)
+  self.published_drag = Some((gen, rects))
 }

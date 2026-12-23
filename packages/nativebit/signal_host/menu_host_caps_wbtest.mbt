@@ -8,6 +8,8 @@ priv struct CapsWindow {
   mut gen : UInt32
   /// The next `submit` moves `gen`, as a font change between staging and acceptance would.
   mut bump_gen_in_submit : Bool
+  mut unified : Bool
+  mut safe_right : Float
   mut insets : (Float, Float)
   cursors : Array[@host.CursorKind]
   drag_calls : Array[(UInt32, Array[@nb.Rect])]
@@ -28,6 +30,8 @@ fn CapsWindow::new(id~ : UInt32 = 1U) -> CapsWindow {
     session: 0U,
     gen: 0U,
     bump_gen_in_submit: false,
+    unified: false,
+    safe_right: 0.0,
     insets: (0.0, 0.0),
     cursors: [],
     drag_calls: [],
@@ -117,6 +121,16 @@ impl SignalWindowPort for CapsWindow with fn metrics_gen(self) {
 ///|
 impl SignalWindowPort for CapsWindow with fn set_cursor(self, cursor) {
   self.cursors.push(cursor)
+}
+
+///|
+impl SignalWindowPort for CapsWindow with fn set_unified_titlebar(self, enabled) {
+  self.unified = enabled
+}
+
+///|
+impl SignalWindowPort for CapsWindow with fn titlebar_safe_right(self) {
+  self.safe_right
 }
 
 ///|

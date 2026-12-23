@@ -9,6 +9,7 @@
 旧版 Elm 项目需要迁移。要复现旧应用，请保留原 SDK 快照和锁文件。新建项目请从当前模板开始，把应用状态放入 Signal，在作用域内挂载控件并绑定回调。不要把旧版平台入口复制到新模板。
 
 - 界面从 [Counter](../templates/counter/app/counter.mbt.in) 和 [Gallery](../apps/gallery_app/) 开始。`widgets` 提供控件和编辑器，`dock/layout` 处理布局数据，`dock/signal` 负责交互。
+- 自绘标题栏可向桌面 `run_signal` 或 `SignalHost::new` 传入 `unified_titlebar=true`。在布局绑定中读取 `driver.titlebar_insets()` 的 `height`、`safe_left` 和 `safe_right`（单位 pt），并用 `driver.window_drag_region(node)` 标记可拖动区域。宿主按已接受帧扣除交互控件，浮层打开时暂停拖动。Web 的边距均为零，标记不触发窗口操作。Windows 可用 `driver.on_alt_release(Some(handler))` 监听左 Alt 单键释放，传入 `None` 取消监听。
 - 桌面端使用 `run_signal` 或 `run_signal_windows`。Web 使用 [SignalWebEntry](../packages/nativebit/platform/web_signal/entry.mbt)，与同一 SDK 的 JS 一起发布。宿主要求 NBAX v6。
 - 旧版阶段记录和示例保留历史接口。当前 API 以各包的 `pkg.generated.mbti` 和模板为准。
 

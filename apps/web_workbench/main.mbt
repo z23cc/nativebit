@@ -132,6 +132,12 @@ pub fn nb_wb_dispose() -> Int32 {
 }
 
 ///|
+#export_name("nb_wb_push_window_focus")
+pub fn nb_wb_push_window_focus(focused : Int32) -> Unit {
+  entry.entry().push_window_focus(focused != 0)
+}
+
+///|
 #export_name("nb_wb_push_pointer")
 pub fn nb_wb_push_pointer(
   x : Float,

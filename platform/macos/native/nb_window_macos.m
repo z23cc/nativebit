@@ -708,6 +708,7 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 // Phase 2 P2.1: Cursor stability (H3) & versioned titlebar drag regions (H4)
 @property(nonatomic, assign) int32_t desiredCursorKind;
 @property(nonatomic, assign) BOOL pointerInside;
+@property(nonatomic, assign) BOOL pendingLeave;
 @property(nonatomic, assign) BOOL swallowingPrimaryGesture;
 @property(nonatomic, assign) uint32_t dragRectsMetricsGen;
 @property(nonatomic, strong) NSMutableArray<NSValue *> *dragRects;
@@ -1217,11 +1218,22 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   }
 }
 
+- (void)leavePointer {
+  NbWindowContext *ctx = self.winCtx;
+  if (!ctx.pointerInside && !ctx.pendingLeave) return;
+  ctx.pointerInside = NO;
+  ctx.pendingLeave = ctx.activePointerSeqs.count != 0;
+  if (!ctx.pendingLeave && ctx.app != nil) {
+    nb_event_append_pointer(ctx.app, ctx.windowId, nb_host_now_ns(), 0U, 1U, 0U, 0U, -1.0f, -1.0f);
+  }
+}
+
 - (void)mouseEntered:(NSEvent *)event {
   (void)event;
   NbWindowContext *ctx = self.winCtx;
   if (ctx != nil) {
     ctx.pointerInside = YES;
+    ctx.pendingLeave = NO;
     if (ctx.isInspectorPanel || (ctx.nsWindow != nil && ctx.nsWindow.isKeyWindow)) {
       [nb_nscursor_for_kind(ctx.desiredCursorKind) set];
     }
@@ -1230,10 +1242,7 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
 
 - (void)mouseExited:(NSEvent *)event {
   (void)event;
-  NbWindowContext *ctx = self.winCtx;
-  if (ctx != nil) {
-    ctx.pointerInside = NO;
-  }
+  [self leavePointer];
 }
 
 - (CALayer *)makeBackingLayer {
@@ -1377,6 +1386,12 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   nb_event_append_pointer(
       ctx.app, ctx.windowId, nb_host_now_ns(), seq_id, phase, wire_btn, mods,
       (float)pt.x, (float)pt.y);
+  if (phase == 2U && (ctx.pendingLeave || !NSPointInRect(pt, self.bounds))) {
+    ctx.pendingLeave = YES;
+    [self leavePointer];
+  } else if (phase != 2U && !ctx.pendingLeave) {
+    ctx.pointerInside = YES;
+  }
 }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -2214,6 +2229,7 @@ static BOOL nb_window_has_presented(NbWindowContext *ctx) {
   if (visible) {
     nb_window_present_first_exposure(ctx);
   }
+  if (!visible) [ctx.metalView leavePointer];
   uint32_t skind = visible ? 3U : 2U; // 3=WindowExposed, 2=WindowOccluded
   nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), skind, 0U, 0.0f, 0.0f);
 }
@@ -2242,8 +2258,6 @@ static BOOL nb_window_has_presented(NbWindowContext *ctx) {
   (void)notification;
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil) return;
-  // Always clear pointerInside & gesture swallow regardless of activePointerSeqs.count.
-  ctx.pointerInside = NO;
   ctx.swallowingPrimaryGesture = NO;
   if (ctx.app == nil) return;
   if (ctx.activePointerSeqs.count > 0) {
@@ -2259,6 +2273,7 @@ static BOOL nb_window_has_presented(NbWindowContext *ctx) {
     }
     [ctx.activePointerSeqs removeAllObjects];
   }
+  [ctx.metalView leavePointer];
   // Always notify Runtime of key-window loss and enforce focus barrier before any later keyDown.
   nb_event_append_signal_ex(ctx.app, ctx.windowId, nb_host_now_ns(), 5U, 0U, 0.0f, 0.0f, YES);
 }

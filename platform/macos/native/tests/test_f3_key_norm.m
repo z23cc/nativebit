@@ -189,6 +189,63 @@ static void assert_file_drop(NbMetalView *view, id<NSDraggingInfo> drag,
   clear_test_app_queue(app);
 }
 
+static void assert_pointer_leave(const uint8_t *record) {
+  assert(read_u16_le(record) == 1U && read_u16_le(record + 2) == 32U);
+  assert(read_u32_le(record + 16) == 0U && record[20] == 1U && record[21] == 0U);
+  float xy[2];
+  memcpy(xy, record + 24, sizeof(xy));
+  assert(xy[0] == -1.0f && xy[1] == -1.0f);
+}
+
+static void test_pointer_leave(void) {
+  NbAppContext *app = make_test_app();
+  NbWindowContext *ctx = make_test_window_ctx(app);
+  NbMetalView *view = [[NbMetalView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+  view.winCtx = ctx;
+  ctx.metalView = view;
+  app.windows[@(ctx.windowId)] = ctx;
+  NSEvent *move = [NSEvent mouseEventWithType:NSEventTypeMouseMoved location:NSMakePoint(20, 20)
+                               modifierFlags:0 timestamp:1.0 windowNumber:0 context:nil
+                                 eventNumber:1 clickCount:0 pressure:0.0];
+  NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(20, 20)
+                               modifierFlags:0 timestamp:1.1 windowNumber:0 context:nil
+                                 eventNumber:2 clickCount:1 pressure:1.0];
+  NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:NSMakePoint(230, 20)
+                             modifierFlags:0 timestamp:1.2 windowNumber:0 context:nil
+                               eventNumber:3 clickCount:1 pressure:0.0];
+  uint8_t buf[128];
+  [view mouseMoved:move];
+  [view mouseExited:move];
+  [view mouseExited:move];
+  assert(drain_test_events(app, buf, sizeof(buf)) == 64);
+  assert_pointer_leave(buf + 32);
+
+  for (int earlyExit = 0; earlyExit <= 1; earlyExit++) {
+    [view mouseDown:down];
+    if (earlyExit) [view mouseExited:move];
+    assert(drain_test_events(app, buf, sizeof(buf)) == 32);
+    uint32_t seq = read_u32_le(buf + 16);
+    assert(seq != 0U && buf[20] == 0U);
+    [view mouseUp:up];
+    [view mouseExited:move];
+    assert(drain_test_events(app, buf, sizeof(buf)) == 64);
+    assert(read_u32_le(buf + 16) == seq && buf[20] == 2U);
+    assert_pointer_leave(buf + 32);
+  }
+
+  // A never-ordered window is occluded even on a headless runner.
+  ctx.nsWindow = [[NSWindow alloc] initWithContentRect:view.bounds styleMask:NSWindowStyleMaskTitled
+                                               backing:NSBackingStoreBuffered defer:NO];
+  NbWindowDelegate *delegate = [[NbWindowDelegate alloc] init];
+  delegate.winCtx = ctx;
+  [view mouseMoved:move];
+  [delegate windowDidChangeOcclusionState:[NSNotification notificationWithName:NSWindowDidChangeOcclusionStateNotification
+                                                                       object:ctx.nsWindow]];
+  assert(drain_test_events(app, buf, sizeof(buf)) == 96);
+  assert_pointer_leave(buf + 32);
+  assert(read_u16_le(buf + 64) == 4U && read_u32_le(buf + 80) == 2U);
+}
+
 static void test_file_drop(void) {
   NbAppContext *app = make_test_app();
   NbWindowContext *ctx = make_test_window_ctx(app);
@@ -2199,6 +2256,7 @@ int main(void) {
     }
 
     test_metal_view_perform_key_equivalent();
+    test_pointer_leave();
     test_file_drop();
     test_native_close_request();
     test_native_toolbar();

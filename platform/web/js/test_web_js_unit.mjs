@@ -655,29 +655,34 @@ class TestEditContext extends EventTarget {
   updateCharacterBounds() {}
 }
 
+function inputDocument(hasEditContext) {
+  const createElement = tag => {
+    assert.equal(tag, "textarea");
+    return Object.assign(new InputTarget(), { ownerDocument: document });
+  };
+  const body = { appendChild() {} };
+  const document = Object.assign(new EventTarget(), {
+    body,
+    createElement,
+    defaultView: Object.assign(new EventTarget(), {
+      EditContext: hasEditContext ? TestEditContext : undefined,
+      DOMRect: class {
+        constructor(x, y, width, height) { Object.assign(this, { x, y, width, height }); }
+      },
+      navigator: { platform: "MacIntel", userAgent: "Macintosh" },
+    }),
+  });
+  return document;
+}
+
 function inputFixture({ hasEditContext = true, forceTextarea = false, tier } = {}) {
   const events = [];
   const push = (name, ...args) => {
     events.push([name.replace(/^nb_wb_push_/, ""), ...args]);
     return tier;
   };
-  const createElement = tag => {
-    assert.equal(tag, "textarea");
-    return Object.assign(new InputTarget(), { ownerDocument: document });
-  };
-  const body = { appendChild() {} };
-  const document = {
-    body,
-    createElement,
-    defaultView: {
-      EditContext: hasEditContext ? TestEditContext : undefined,
-      DOMRect: class {
-        constructor(x, y, width, height) { Object.assign(this, { x, y, width, height }); }
-      },
-      navigator: { platform: "MacIntel", userAgent: "Macintosh" },
-    },
-  };
-  const canvas = Object.assign(new InputTarget(), { ownerDocument: document, parentNode: body });
+  const document = inputDocument(hasEditContext);
+  const canvas = Object.assign(new InputTarget(), { ownerDocument: document, parentNode: document.body });
   const input = createInput(canvas, push, { forceTextarea });
   return { canvas, document, events, input };
 }
@@ -699,6 +704,106 @@ function assertHoverClear(events, finalPhase) {
   assert.equal(end[3], finalPhase);
   assert.equal(events[events.indexOf(end) + 1], clear, "hover clear immediately follows touch release/cancel");
   assert.deepEqual(clear, ["pointer", -1, -1, 1, end[4], end[5], end[6]]);
+}
+
+function testMouseLeave() {
+  const { canvas, events, input } = inputFixture();
+  const mouse = (type, clientX = 55) => dispatch(canvas, type, {
+    pointerType: "mouse", pointerId: 7, button: 0, clientX, clientY: 60,
+  });
+  const leave = ["pointer", -1, -1, 1, 0, 0, 0];
+  mouse("pointermove");
+  mouse("pointerleave");
+  mouse("pointerleave");
+  assert.deepEqual(events.splice(0), [["pointer", 25, 20, 1, 0, 0, 0], leave]);
+
+  // Capture can postpone the DOM leave until after Up, or deliver it mid-drag.
+  for (const early of [true, false]) {
+    mouse("pointerdown");
+    const seq = events[0][6];
+    assert.ok(seq > 0);
+    if (early) mouse("pointerleave");
+    mouse("pointermove", 240);
+    mouse("pointerup", 240);
+    mouse("pointerleave");
+    assert.deepEqual(events.splice(0), [
+      ["pointer", 25, 20, 0, 0, 0, seq],
+      ["pointer", 210, 20, 1, 0, 0, seq],
+      ["pointer", 210, 20, 2, 0, 0, seq],
+      leave,
+    ]);
+  }
+  mouse("pointerdown");
+  mouse("pointerleave");
+  mouse("pointerenter");
+  mouse("pointerup");
+  assert.deepEqual(events.map(e => e[3]), [0, 2]);
+  input.dispose();
+}
+
+function testWindowFocus() {
+  const document = inputDocument(false);
+  const view = document.defaultView;
+  const events = [];
+  function mount(id) {
+    const canvas = Object.assign(new InputTarget(), { ownerDocument: document });
+    const button = new InputTarget();
+    const mirror = { contains: el => el === button };
+    const input = createInput(canvas, (name, ...args) => {
+      events.push([id, name.replace(/^nb_wb_push_/, ""), ...args]);
+    }, { mirror, forceTextarea: true });
+    return { canvas, button, input };
+  }
+  // Node's EventTarget lacks bubbling. Preserve the originating element on document events.
+  function transfer(next) {
+    const prev = document.activeElement;
+    document.activeElement = next;
+    for (const [type, target, relatedTarget] of [["focusout", prev, next], ["focusin", next, prev]]) {
+      if (!target) continue;
+      const event = Object.assign(new Event(type), { relatedTarget });
+      document.dispatchEvent(Object.defineProperty(event, "target", { value: target }));
+    }
+  }
+  const a = mount("a"), b = mount("b");
+  transfer(a.canvas);
+  transfer(a.input.textarea);
+  transfer(a.button);
+  transfer(a.canvas);
+  assert.deepEqual(events.splice(0), [["a", "window_focus", 1]]);
+  transfer(b.button);
+  transfer(b.input.textarea);
+  transfer(b.canvas);
+  assert.deepEqual(events.splice(0), [["a", "window_focus", 0], ["b", "window_focus", 1]]);
+
+  const hover = () => dispatch(b.canvas, "pointermove", { pointerType: "mouse", clientX: 35, clientY: 46 });
+  const visibility = hidden => {
+    document.hidden = hidden;
+    dispatch(document, "visibilitychange");
+  };
+  hover();
+  visibility(true);
+  dispatch(view, "blur");
+  visibility(false);
+  assert.deepEqual(events.splice(0), [
+    ["b", "pointer", 5, 6, 1, 0, 0, 0],
+    ["b", "pointer", -1, -1, 1, 0, 0, 0],
+    ["b", "window_focus", 0],
+  ]);
+  dispatch(view, "focus");
+  hover();
+  dispatch(view, "blur");
+  dispatch(view, "focus");
+  transfer(null);
+  assert.deepEqual(events.splice(0), [
+    ["b", "window_focus", 1],
+    ["b", "pointer", 5, 6, 1, 0, 0, 0],
+    ["b", "pointer", -1, -1, 1, 0, 0, 0],
+    ["b", "window_focus", 0], ["b", "window_focus", 1], ["b", "window_focus", 0],
+  ]);
+  a.input.dispose();
+  b.input.dispose();
+  transfer(a.canvas);
+  assert.deepEqual(events, []);
 }
 
 function testTouch() {
@@ -2265,6 +2370,8 @@ testAccessibilityV4VersionsAndFlags();
 testAccessibilityV4TooltipRelations();
 testAccessibilityV6Rules();
 testKeys();
+testMouseLeave();
+testWindowFocus();
 testTouch();
 testImeRoutes();
 testWheel();

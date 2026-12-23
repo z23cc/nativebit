@@ -2151,6 +2151,61 @@ void test_files_dropped(int64_t app) {
   nb_host_window_destroy(w);
 }
 
+void test_pointer_leave(int64_t app, HWND hwnd) {
+  const auto check_leave = [](const uint8_t *p) {
+    CHECK(rd16(p) == 1U && rd16(p + 2) == 32U);
+    CHECK(rd32(p + 16) == 0U && p[20] == 1U && p[21] == 0U);
+    float xy[2];
+    std::memcpy(xy, p + 24, sizeof(xy));
+    CHECK(xy[0] == -1.0f && xy[1] == -1.0f);
+  };
+  uint8_t buf[128];
+  const LPARAM inside = MAKELPARAM(20, 20);
+  for (UINT msg : {WM_MOUSELEAVE, WM_SHOWWINDOW}) {
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, inside);
+    SendMessageW(hwnd, msg, 0, 0);
+    SendMessageW(hwnd, WM_MOUSELEAVE, 0, 0);
+    CHECK(nb_host_poll_events(app, 0, buf, sizeof(buf)) == 64);
+    check_leave(buf + 32);
+  }
+  for (bool early : {false, true}) {
+    SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, inside);
+    if (early) SendMessageW(hwnd, WM_MOUSELEAVE, 0, 0);
+    SendMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(4096, 20));
+    SendMessageW(hwnd, WM_MOUSELEAVE, 0, 0);
+    CHECK(nb_host_poll_events(app, 0, buf, sizeof(buf)) == 96);
+    CHECK(buf[20] == 0U && buf[52] == 2U);
+    CHECK(rd32(buf + 16) != 0U && rd32(buf + 16) == rd32(buf + 48));
+    check_leave(buf + 64);
+  }
+}
+
+void test_lone_alt(int64_t app, HWND hwnd) {
+  // SendMessage does not update GetKeyState. Set only this thread's keyboard state.
+  BYTE saved[256], keys[256] = {};
+  CHECK(GetKeyboardState(saved));
+  const auto press = [&](bool right, bool chord) {
+    keys[VK_MENU] = 0x80;
+    CHECK(SetKeyboardState(keys));
+    const WORD ext = right ? KF_EXTENDED : 0;
+    SendMessageW(hwnd, WM_SYSKEYDOWN, VK_MENU, MAKELPARAM(1, ext));
+    if (chord) SendMessageW(hwnd, WM_SYSKEYDOWN, VK_SHIFT, 1);
+    keys[VK_MENU] = 0;
+    CHECK(SetKeyboardState(keys));
+    SendMessageW(hwnd, WM_SYSKEYUP, VK_MENU, MAKELPARAM(1, ext | KF_UP | KF_REPEAT));
+  };
+  press(true, false);
+  press(false, true);
+  CHECK(poll_all(app).empty());
+  press(false, false);
+  CHECK(SetKeyboardState(saved));
+  const auto v = poll_all(app);
+  CHECK(v.size() == 1 && v[0].recs.size() == 1);
+  const Rec &r = v[0].recs[0];
+  CHECK(r.kind == 3 && r.phase == 1 && r.keycode == 0x3AU && r.mods == 0);
+  CHECK(r.unmod.empty() && r.interp_count == 0);
+}
+
 void test_physical_peer_windows(int64_t app) {
   CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_MULTI_WINDOW) != 0);
   const auto create_peer = [app](std::string_view title) {
@@ -2179,6 +2234,9 @@ void test_physical_peer_windows(int64_t app) {
   const uint32_t second_id = win_id(second);
   CHECK(first_hwnd != second_hwnd && first_id != 0 && second_id > first_id);
   drain(app);
+
+  test_pointer_leave(app, first_hwnd);
+  test_lone_alt(app, first_hwnd);
 
   // Hidden HWNDs let the native pump dispatch without relying on desktop focus.
   const LPARAM key_up = MAKELPARAM(1, KF_UP | KF_REPEAT);

@@ -51,7 +51,7 @@ function buttonOf(button) {
 }
 
 export function createInput(canvas, send, {
-  forceTextarea = false, pasteWhileImeInactive = false, scriptKeymap = false,
+  mirror = null, forceTextarea = false, pasteWhileImeInactive = false, scriptKeymap = false,
 } = {}) {
   const document = canvas.ownerDocument;
   const view = document.defaultView ?? globalThis;
@@ -464,6 +464,37 @@ export function createInput(canvas, send, {
     on(view, "scroll", positionIme, true);
   }
 
+  let hovered = false, outside = false;
+  function leave() {
+    outside = true;
+    if (!pointer && hovered) {
+      hovered = false;
+      push(POINTER, -1, -1, 1, 0, 0, 0);
+    }
+  }
+
+  if (view.addEventListener && document.addEventListener) {
+    const owns = el => el === canvas || (textarea && el === textarea) || mirror?.contains(el);
+    let focused = Boolean(owns(document.activeElement)), blurred = false;
+    function updateFocus(next) {
+      next = Boolean(next && !blurred && !document.hidden);
+      if (focused === next) return;
+      focused = next;
+      push("nb_wb_push_window_focus", Number(next));
+    }
+    on(document, "focusin", e => updateFocus(owns(e.target)), { capture: true });
+    on(document, "focusout", e => {
+      if (!resetting && owns(e.target)) updateFocus(owns(e.relatedTarget));
+    });
+    on(view, "blur", () => { blurred = true; leave(); updateFocus(false); });
+    on(view, "focus", () => { blurred = false; updateFocus(owns(document.activeElement)); });
+    on(document, "visibilitychange", () => {
+      if (document.hidden) leave();
+      updateFocus(owns(document.activeElement));
+    });
+  }
+
+  on(canvas, "pointerenter", () => { outside = false; });
   on(canvas, "pointerdown", event => {
     if (pointer || event.isPrimary === false) return;
     event.preventDefault();
@@ -475,7 +506,7 @@ export function createInput(canvas, send, {
     // a confirmed tap may move the caret or end the current IME session.
     pointer = { id: event.pointerId, seq: nextSeq, button, touch, deferDown: touch && active,
       initialX: x, initialY: y, x, y, scrolling: false };
-    if (!touch) focus();
+    if (!touch) { hovered = true; outside = false; focus(); }
     if (canvas.hasPointerCapture?.(event.pointerId) !== true) {
       try { canvas.setPointerCapture?.(event.pointerId); } catch {}
     }
@@ -485,6 +516,7 @@ export function createInput(canvas, send, {
   on(canvas, "pointermove", event => {
     const [x, y] = point(event);
     const mods = modifiers(event);
+    if (event.pointerType !== "touch") hovered = true;
     if (!pointer) {
       if (event.pointerType !== "touch") push(POINTER, x, y, 1, 0, mods, 0);
       return;
@@ -519,15 +551,17 @@ export function createInput(canvas, send, {
       push(POINTER, x, y, cancelled ? 3 : 2, ended.button, mods, ended.seq);
     }
     if (ended.touch) push(POINTER, -1, -1, 1, ended.button, mods, ended.seq);
+    else {
+      const rect = canvas.getBoundingClientRect();
+      if (outside || x < 0 || y < 0 || x >= rect.width || y >= rect.height) leave();
+    }
   }
 
   on(canvas, "pointerup", event => finishPointer(event, false));
   on(canvas, "pointercancel", event => finishPointer(event, true));
   on(canvas, "lostpointercapture", event => finishPointer(event, true));
   on(canvas, "pointerleave", event => {
-    if (!pointer && event.pointerType !== "touch") {
-      push(POINTER, -1, -1, 1, 0, modifiers(event), 0);
-    }
+    if (event.pointerType !== "touch") leave();
   });
   on(canvas, "wheel", event => {
     if (event.ctrlKey) return;

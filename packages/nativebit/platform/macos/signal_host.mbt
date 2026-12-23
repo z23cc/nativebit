@@ -238,6 +238,7 @@ impl @host.DialogPort for SignalDialogPort with fn cancel_file_dialog(
 pub fn run_signal(
   host : @runtime_abi.RuntimeHost,
   title~ : String = "NativeBit",
+  unified_titlebar~ : Bool = false,
   width~ : Int32 = 900,
   height~ : Int32 = 600,
   toolbar? : SignalToolbar,
@@ -278,6 +279,9 @@ pub fn run_signal(
   .set_surface_host(
     Some(signal_surface_host(ctx, () => window_scale(win), window=win)),
   )
+  if unified_titlebar {
+    win.set_unified_titlebar(true)
+  }
   win.show()
   let (w_px, h_px, s) = win.metrics()
   let (width_pt, height_pt, scale) = if w_px > 0 && h_px > 0 && s > 0.0 {
@@ -287,6 +291,7 @@ pub fn run_signal(
   }
   let mac = SignalMacHost::new(
     host,
+    unified_titlebar~,
     win,
     width_pt~,
     height_pt~,
@@ -401,4 +406,12 @@ pub fn run_signal(
     step()
     after_turn()
   }
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn set_unified_titlebar(
+  self,
+  enabled,
+) {
+  NativeWindow::set_unified_titlebar(self, enabled)
 }

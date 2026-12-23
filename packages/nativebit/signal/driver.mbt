@@ -98,6 +98,8 @@ struct SceneDriver {
   mut root : NodeHandle?
   mut vw : Float
   mut vh : Float
+  mut titlebar : Signal[TitlebarInsets]?
+  mut drag_regions : Map[UInt64, Bool]?
   mut viewport_size : Signal[(Float, Float)]?
   mut staged : Int32
   mut unchanged : Int32
@@ -202,6 +204,7 @@ struct SceneDriver {
   /// The window's appearance as the host last reported it.
   dark : Signal[Bool]
   /// Whether the window has key focus; without it no field owns the IME.
+  mut alt_release : (() -> Unit)?
   mut window_focused : Bool
   /// The first IME session after the window last lost focus: keys stamped
   /// with an earlier one were typed before the blur.
@@ -249,6 +252,8 @@ pub fn SceneDriver::new(
     root: None,
     vw: viewport_w,
     vh: viewport_h,
+    titlebar: None,
+    drag_regions: None,
     viewport_size: None,
     staged: 0,
     unchanged: 0,
@@ -315,6 +320,7 @@ pub fn SceneDriver::new(
     halted: false,
     refused_hits: false,
     dark: root_scope.signal(false),
+    alt_release: None,
     window_focused: true,
     focus_floor: 0U,
     ext: None,

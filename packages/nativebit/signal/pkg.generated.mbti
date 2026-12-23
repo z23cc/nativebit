@@ -416,6 +416,7 @@ pub fn SceneDriver::mount_text_field(Self, Scope, NodeHandle, UInt64, TextBuffer
 pub fn SceneDriver::needs_frame(Self) -> Bool
 pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_action(Self, NodeHandle, () -> Unit, keys? : () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
+pub fn SceneDriver::on_alt_release(Self, (() -> Unit)?) -> Unit
 pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
 pub fn SceneDriver::on_ax_set_range(Self, NodeHandle, (Float) -> Unit) -> Bool
 pub fn SceneDriver::on_ax_step(Self, NodeHandle, (Int32) -> Unit, small? : Float, large? : Float) -> Bool
@@ -436,6 +437,7 @@ pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::picture_wait_ms(Self, Int32) -> Int32
 pub fn SceneDriver::pictures_pending(Self) -> Bool
 pub fn SceneDriver::primary_mod(Self) -> UInt32
+pub fn SceneDriver::push_alt_release(Self) -> Unit
 pub fn SceneDriver::push_app_input(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::push_appearance(Self, Bool) -> Unit
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String, position? : Float, rev? : UInt32) -> Bool
@@ -483,6 +485,7 @@ pub fn SceneDriver::set_list_cursor(Self, VirtualListHandle, Int32) -> Unit
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SceneDriver::set_surface_host(Self, SurfaceHost?) -> Unit
+pub fn SceneDriver::set_titlebar_insets(Self, TitlebarInsets) -> Unit
 pub fn SceneDriver::set_viewport(Self, Float, Float) -> Unit
 pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit, exit_target? : () -> @engine.StableId) -> Bool
 pub fn SceneDriver::staged_ext_packet(Self) -> StagedExtPacket?
@@ -496,6 +499,7 @@ pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
 pub fn SceneDriver::take_clipboard_writes(Self) -> Array[String]
 pub fn SceneDriver::take_context_menu_request(Self) -> ContextMenuRequest?
 pub fn SceneDriver::timer(Self, Scope, () -> Unit) -> Timer
+pub fn SceneDriver::titlebar_insets(Self) -> TitlebarInsets
 pub fn SceneDriver::tooltip(Self, Scope, UInt64, UInt64, (Scope, NodeHandle) -> Unit, placement? : @engine.Placement, gap_pt? : Float) -> Bool
 pub fn SceneDriver::track_drag_bounds(Self, NodeHandle) -> () -> @nativebit.Rect?
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal[Int32]) -> Unit
@@ -509,6 +513,8 @@ pub fn SceneDriver::watch_node_size(Self, NodeHandle) -> () -> (Float, Float)
 pub fn SceneDriver::watch_scroll(Self, NodeHandle, reduced_motion? : () -> Bool) -> Scroll
 pub fn SceneDriver::watch_viewport(Self) -> (Float, Float)
 pub fn SceneDriver::window_active(Self) -> Bool
+pub fn SceneDriver::window_drag_rects(Self) -> Array[@nativebit.Rect]?
+pub fn SceneDriver::window_drag_region(Self, NodeHandle) -> Bool
 pub fn SceneDriver::window_id(Self) -> UInt32
 pub fn SceneDriver::window_serial(Self) -> UInt64
 pub fn SceneDriver::work_wait_ms(Self, UInt64, Int32) -> Int32
@@ -624,6 +630,13 @@ pub fn Timer::is_pending(Self) -> Bool
 pub fn Timer::set_paused(Self, Bool) -> Unit
 pub fn Timer::start(Self, Int32) -> Unit
 pub fn Timer::stop(Self) -> Unit
+
+#derive(Eq)
+pub(all) struct TitlebarInsets {
+  height : Float
+  safe_left : Float
+  safe_right : Float
+}
 
 #derive(Eq, @debug.Debug)
 pub struct TraceEvent {

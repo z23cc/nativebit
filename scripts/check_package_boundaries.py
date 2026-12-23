@@ -131,8 +131,14 @@ web_core_allowed = {MODULE, f"{MODULE}/engine", f"{MODULE}/host"}
 if web_core_imports - web_core_allowed:
     sys.exit(f"packages/nativebit/platform/web_core/moon.pkg has unexpected imports: {sorted(web_core_imports - web_core_allowed)}")
 
+# The document model is plain data: the text view shows it, and it knows nothing of the UI.
+markdown_path = f"{SDK}/markdown/moon.pkg"
+for imp in extract_imports(markdown_path):
+    if package_source(imp) is not None:
+        sys.exit(f"{markdown_path} imports unexpected layer {imp}")
+
 widget_path = f"{SDK}/widgets/moon.pkg"
-widget_deps = {MODULE, f"{MODULE}/engine", f"{MODULE}/signal"}
+widget_deps = {MODULE, f"{MODULE}/engine", f"{MODULE}/signal", f"{MODULE}/markdown"}
 for imp in extract_imports(widget_path):
     if package_source(imp) is not None and imp not in widget_deps:
         sys.exit(f"{widget_path} imports unexpected layer {imp}")

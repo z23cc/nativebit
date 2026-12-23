@@ -399,8 +399,16 @@ fn Scene::push_filled_quad(
   guard shape.is_valid() else { return false }
   let ord = enc.push_isolated_quad(scaled)
   sidecar.push_fill_quad(ord.reinterpret_as_uint(), shape, stops)
-  if motion is Some(m) && m.period_ns != 0UL && !ext.fill_still {
-    ext.fill_moving = true
+  if motion is Some(m) &&
+    m.period_ns != 0UL &&
+    !ext.fill_still &&
+    stops.iter().any(s => s.1.a() > 0) {
+    let x = scaled.x.to_double()
+    let y = scaled.y.to_double()
+    // Without the margin and the shadow above: a row that ends at the clip's edge shows no light.
+    if clip.intersects(x, y, x + scaled.w.to_double(), y + scaled.h.to_double()) {
+      ext.fill_moving = true
+    }
   }
   true
 }

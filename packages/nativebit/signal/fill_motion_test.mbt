@@ -1,0 +1,138 @@
+///|
+fn moving_card(parent : @signal.NodeHandle) -> @signal.NodeHandle raise {
+  let node = @signal.NodeHandle::box(
+    parent.scope().child(),
+    parent.scene(),
+    12UL,
+    layout={ ..canvas_box(40, 20), flex_shrink: 0, },
+    paint={
+      ..@engine.PaintStyle::default(),
+      fill: @engine.BoxFill::stripes(3, 5, @nb.Color::rgb(255, 0, 0)),
+    },
+  )
+  assert_true(parent.append(node))
+  node
+}
+
+///|
+fn stripe_shift(driver : @signal.SceneDriver) -> Float raise {
+  assert_true(canvas_frame(driver) is Staged(_))
+  let p = driver.staged_ext_packet().unwrap()
+  let (_, e) = @engine.decode_sidecar_ext(p.base, p.sidecar.unwrap(), 8U)
+  guard e.unwrap().entries is [FillQuad(_, Stripes(offset, _, _), _)] else {
+    fail("missing stripes")
+  }
+  offset
+}
+
+///|
+test "a bound fill phase repaints once per change without layout" {
+  let (driver, root, port) = canvas_window()
+  driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
+  let node = moving_card(root)
+  let value = root.scope().signal(0.0)
+  driver.surface_ext().bind_fill_phase(node, () => value.get())
+  assert_eq(stripe_shift(driver), 0)
+  let layouts = driver.layout_runs()
+  for v in [0.25, 0.5, 0.75] {
+    value.set(v)
+    assert_true(driver.needs_frame())
+    assert_eq(stripe_shift(driver).to_double(), -8 * v)
+    assert_false(driver.needs_frame() || driver.ext_needs_frame())
+    assert_true(canvas_frame(driver) is Unchanged)
+    assert_eq(driver.layout_runs(), layouts)
+  }
+}
+
+///|
+test "fill loops sleep out of view, at rest and after disposal" {
+  let (driver, root, port) = canvas_window()
+  let reduced = Ref(false)
+  driver.set_surface_host(
+    Some(@signal.SurfaceHost::new(port, reduced_motion=() => reduced.val)),
+  )
+  let ext = driver.surface_ext()
+  let clip = picture_scroller(driver, root)
+  assert_true(
+    clip.append(
+      @signal.NodeHandle::box(root.scope(), driver.scene(), 13UL, layout={
+        ..canvas_box(40, 20),
+        flex_shrink: 0,
+      }),
+    ),
+  )
+  let node = moving_card(clip)
+  let start = (card : @signal.NodeHandle) => {
+    ext.loop_fill_phase(card, from=0.25, to=0.75, period_ms=100UL)
+  }
+  let (_, foreign, _) = canvas_window()
+  assert_false(start(foreign))
+  assert_true(start(node))
+  driver.set_frame_time_ns(50_000_000UL)
+  assert_true(canvas_frame(driver) is Staged(_))
+  assert_false(driver.needs_frame() || driver.ext_needs_frame())
+  driver.scene().set_scroll_offset(clip.id(), 0, 40)
+  assert_eq(stripe_shift(driver), -4)
+  assert_true(driver.ext_needs_frame())
+  ext.set_reduced_motion(true)
+  assert_eq(stripe_shift(driver), -2)
+  assert_false(driver.needs_frame() || driver.ext_needs_frame())
+  ext.set_reduced_motion(false)
+  assert_true(driver.needs_frame())
+  assert_eq(stripe_shift(driver), -4)
+  assert_true(driver.ext_needs_frame())
+  reduced.val = true
+  assert_eq(stripe_shift(driver), -2)
+  assert_false(driver.needs_frame() || driver.ext_needs_frame())
+  reduced.val = false
+  driver.scene().set_scroll_offset(clip.id(), 0, 0)
+  assert_true(canvas_frame(driver) is Staged(_))
+  assert_false(driver.needs_frame() || driver.ext_needs_frame())
+  driver.scene().set_scroll_offset(clip.id(), 0, 40)
+  assert_eq(stripe_shift(driver), -4)
+  assert_true(driver.ext_needs_frame())
+  node.scope().dispose()
+  assert_false(start(node))
+  assert_true(canvas_frame(driver) is Staged(_))
+  assert_false(driver.needs_frame() || driver.ext_needs_frame())
+}
+
+///|
+test "accepting a frame preserves a fill loop installed in flight" {
+  let (driver, root, port) = canvas_window()
+  driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
+  let ext = driver.surface_ext()
+  let node = moving_card(root)
+  assert_true(
+    driver.begin_frame_ext(
+      300,
+      200,
+      1,
+      @nb.Color::rgb(0, 0, 0),
+      @engine.DeterministicMetricsShaper::new(),
+    )
+    is Staged(_),
+  )
+  assert_true(ext.loop_fill_phase(node, from=0, to=1, period_ms=100UL))
+  driver.on_submit_result_ext(Accepted)
+  driver.set_frame_time_ns(25_000_000UL)
+  assert_true(driver.needs_frame())
+  assert_eq(stripe_shift(driver), -2)
+  assert_true(driver.ext_needs_frame())
+}
+
+///|
+test "a fill starting at the bottom of the clip cannot keep the window awake" {
+  let (driver, root, port) = canvas_window()
+  driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
+  let clip = picture_scroller(driver, root)
+  let node = moving_card(clip)
+  assert_true(
+    driver.surface_ext().loop_fill_phase(node, from=0, to=1, period_ms=100UL),
+  )
+  assert_true(canvas_frame(driver) is Staged(_))
+  assert_false(driver.ext_needs_frame())
+  driver.scene().set_scroll_offset(clip.id(), 0, 1)
+  assert_true(canvas_frame(driver) is Staged(_))
+  assert_true(driver.ext_needs_frame())
+}

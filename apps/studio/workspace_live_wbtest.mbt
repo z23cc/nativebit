@@ -146,3 +146,81 @@ async test "Studio F12 selects the moved definition in a dirty sibling" {
     assert_true(replay.node("Code editor").focused)
   })
 }
+
+///|
+async test "Studio rejects a quick fix after an unrelated draft edit and undo" {
+  with_live_workspace((replay, _, _) => {
+    let s = replay.studio
+    let other = s.open_document("other.mbt")
+    let target = s.open_document("lib.mbt")
+    s.documents["other.mbt"] = other
+    s.documents["lib.mbt"] = target
+    let unrelated = "pub fn other() -> Int { 1 }\n"
+    let warning = "pub fn project_answer() -> Int { let mut count = 3; count }\n"
+    assert_true(other.buffer.buffer().set_text(unrelated, dirty=true))
+    assert_true(target.buffer.buffer().set_text(warning, dirty=true))
+    replay.frame()
+    open_live_problems(replay)
+    replay.key(@engine.vk_return, chars="\r", interps=[
+      Selector(@engine.sel_insert_newline),
+    ])
+    assert_eq(s.path, "lib.mbt")
+    assert_eq(target.buffer.buffer().selected_text(), "count")
+    let apply = preview_live_quick_fix(replay)
+    assert_false(target.buffer.can_undo())
+    // The modal owns keyboard input. Commit both background changes before
+    // the next frame so the workspace sees the same text at Apply.
+    let changed = unrelated + "// edited during preview\n"
+    s.apply_editor(other, Edit(@engine.TextEditState::new(text=changed)))
+    s.note_edit("other.mbt", other)
+    assert_eq(other.buffer.text(), changed)
+    s.apply_editor(other, Undo)
+    s.note_edit("other.mbt", other)
+    assert_eq(other.buffer.text(), unrelated)
+    assert_true(replay.press(apply))
+    replay.frame()
+    assert_true(
+      replay.nodes().any(n => n.label == "File changed · no fix applied"),
+    )
+    assert_eq(target.buffer.text(), warning)
+    assert_true(target.dirty())
+    assert_false(target.buffer.can_undo())
+    assert_eq(other.buffer.text(), unrelated)
+    assert_true(other.dirty())
+  })
+}
+
+///|
+async test "Studio disk index references refuse a dirty target from a clean origin" {
+  with_live_workspace((replay, caret, saved) => {
+    let s = replay.studio
+    let origin = s.documents["sample.mbt"]
+    let target = s.open_document("lib.mbt")
+    s.documents["lib.mbt"] = target
+    let draft = saved["lib.mbt"] + "// unsaved\n"
+    assert_true(target.buffer.buffer().set_text(draft, dirty=true))
+    replay.frame()
+    assert_false(origin.dirty())
+    assert_true(target.dirty())
+    replay.key(@engine.vk_f12, modifiers=@engine.mod_ctrl)
+    let title = "Project references · disk index"
+    wait_live_navigation(replay, title, () => {
+      replay.nodes().any(n => n.label == title && n.role is ModalDialog)
+    })
+    assert_true(replay.node("Filter by file or line").focused)
+    assert_true(replay.node("lib.mbt:1:8").role is ListOption(_, true))
+    assert_true(replay.node("other.mbt:1:25").role is ListOption(_, false))
+    replay.key(@engine.vk_return, chars="\r", interps=[
+      Selector(@engine.sel_insert_newline),
+    ])
+    assert_true(
+      replay.nodes().any(n => n.label == "Save the target before jumping"),
+    )
+    assert_eq(s.path, "sample.mbt")
+    assert_eq(origin.buffer.selection_range(), (caret, caret))
+    assert_false(origin.dirty())
+    assert_true(s.back.is_empty() && s.forward.is_empty())
+    assert_eq(target.buffer.text(), draft)
+    assert_true(target.dirty())
+  })
+}

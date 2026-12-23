@@ -533,7 +533,7 @@ fn Ui::menu_row(
     if disabled() {
       p.text_disabled
     } else if active() {
-      p.text_selected()
+      p.text_selected(under=p.bg_elevated)
     } else {
       p.text_primary
     }

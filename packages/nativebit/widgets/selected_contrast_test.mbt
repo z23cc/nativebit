@@ -100,3 +100,27 @@ test "the selected tree row keeps its label and arrow readable" {
     assert_eq(f.texts_on(palette.bg_selected).1, ["▾", "Documents"])
   }
 }
+
+///|
+test "a translucent selection is judged by what it looks like on its surface" {
+  let veil = @nb.Color::rgba(255, 255, 255, 25)
+  let palette = { ..@widgets.Palette::dark(), bg_selected: veil, }
+  let f = fx(palette~)
+  f.ui.tree(f.scope, f.root, 40UL, "Files", () => tree_data(), () => 1UL)
+  |> ignore
+  f.frame()
+  let scene = f.scene()
+  let colors : Array[@nb.Color] = []
+  fn visit(id : @engine.StableId) -> Unit {
+    if scene.text_of(id) is Some(("Documents", style)) {
+      colors.push(style.color)
+    }
+    for child in scene.children_ids(id) {
+      visit(child)
+    }
+  }
+  visit(scene.root_id())
+  assert_eq(colors.length(), 1)
+  // The veil over the dark surface.
+  assert_contrast(colors[0], @nb.Color::rgb(39, 46, 63), "Documents")
+}

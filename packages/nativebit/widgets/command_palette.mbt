@@ -656,7 +656,7 @@ pub fn Ui::command_palette(
             size=m => m.font_size_pt,
             color=p => {
               if is_active() {
-                p.text_selected()
+                p.text_selected(under=p.bg_elevated)
               } else {
                 p.text_primary
               }
@@ -686,7 +686,7 @@ pub fn Ui::command_palette(
             size=m => m.label_size_pt,
             color=p => {
               if is_active() {
-                p.text_selected()
+                p.text_selected(under=p.bg_elevated)
               } else {
                 p.text_muted
               }

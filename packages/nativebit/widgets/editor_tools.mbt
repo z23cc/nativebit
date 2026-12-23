@@ -302,7 +302,13 @@ fn Ui::editor_option(
     row,
     label,
     size=13.0,
-    color=p => if (state.active)() { p.text_selected() } else { p.text_primary },
+    color=p => {
+      if (state.active)() {
+        p.text_selected(under=p.bg_elevated)
+      } else {
+        p.text_primary
+      }
+    },
     wrap=false,
     layout={
       ..@engine.LayoutStyle::default(),

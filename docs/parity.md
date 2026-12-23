@@ -81,10 +81,10 @@
 | List、Tree | 有 | `list`、`tree`、`tree_view`，均支持虚拟化 |
 | Split view、Resizable、Dock | 有 | `split_pane`、`dock/signal` |
 | Responsive | 有 | `responsive_stack`、`adaptive_columns` |
-| Data table | 部分 | `data_grid` 有排序、选择、列宽。P33 补列固定、列重排、隐藏、多列排序和行内编辑 |
-| Table | P33 | 静态小表格 |
-| Scroll area、Scrollbar | P33 | 溢出内容已能滚动，缺滚动条、翻页键和滚动位置接口 |
-| Drag and drop、Sortable | P33 | 列表与网格内重排 |
+| Data table | 有 | `Ui::data_grid` 的 `GridFeatures` 支持固定、隐藏和拖动列，Alt + 左右键调序，多列排序，分组、汇总、范围复制和行内校验。分组和排序由调用方提供显示行 |
+| Table | 有 | `Ui::table` 支持固定、按比例和按内容分配列宽，支持条纹、汇总和行操作 |
+| Scroll area、Scrollbar | 有 | `Ui::scroll_area`、`Ui::scrollbar` 支持双轴滚动条和键盘翻页，`SceneDriver::watch_scroll` 读取位置、尺寸和边界，支持平滑定位 |
+| Drag and drop、Sortable | 有 | `Ui::draggable`、`Ui::drop_target` 传递类型化数据，`Ui::sortable` 支持列表、网格和同组跨列表拖动。空格拾取和放下，方向键移动，Esc 取消 |
 | Swipe row | P35 | 触屏优先 |
 | 换行排列、单项对齐 | 有 | 布局字段 `flex_wrap`（仅横向）和 `align_self` |
 | Grid layout | 部分 | `grid` 按列排布，缺跨行跨列 |

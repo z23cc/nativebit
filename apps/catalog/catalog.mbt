@@ -56,6 +56,7 @@ fn pages() -> Array[Page] {
       title: "Navigation",
       build: navigation_page,
     },
+    { id: 106UL, slug: "data", title: "Data", build: data_page, },
   ]
 }
 

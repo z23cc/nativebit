@@ -1,0 +1,237 @@
+///|
+fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let ui = d.ui
+  let items = sc.signal([
+    "Review changes", "Run tests", "Build release", "Publish notes", "Archive build",
+    "Notify team",
+  ])
+  d.section(
+    sc,
+    page,
+    "Sortable",
+    "Drag a step, or press Space and use the arrow keys. Escape cancels.",
+    body => {
+      let area = ui.scroll_area(
+        sc,
+        body,
+        1401UL,
+        height=158.0,
+        label="Release steps",
+        auto_hide=false,
+      )
+      let group = @widgets.SortGroup::new(sc, (a, b) => {
+        let order = items.peek().copy()
+        let item = order.remove(a.index)
+        order.insert(b.index, item)
+        items.set(order)
+      })
+      for i in 0..<items.peek().length() {
+        let slot = ui.surface(sc, area.viewport, layout={
+          ..@engine.LayoutStyle::default().with_h(Pt(37.0)),
+          direction: Row,
+          align_items: Center,
+          flex_shrink: 0.0,
+          pad_l: 10.0,
+          margin_b: 3.0,
+          gap: 12.0,
+        })
+        let name = () => items.get()[i]
+        ui.text(sc, slot, () => "≡   " + (i + 1).to_string(), size=14.0, color=p => {
+          p.text_muted
+        })
+        |> ignore
+        ui.text(sc, slot, name, size=14.0, color=p => p.text_primary) |> ignore
+        ui.sortable(
+          slot,
+          group,
+          { list: 1UL, index: i, },
+          name,
+          scroll=area.scroll,
+        )
+      }
+    },
+  )
+  d.section(sc, page, "Table", "Build artifacts by platform.", body => {
+    let rows = [
+      ["macOS", "Universal", "18 MB"],
+      ["Windows", "x64", "16 MB"],
+      ["Linux", "ARM64", "14 MB"],
+    ]
+    ui.table(
+      sc,
+      body,
+      1402UL,
+      [
+        { title: "Platform", width: Share(1.0), align: Start, },
+        { title: "Target", width: Content, align: Start, },
+        { title: "Size", width: Fixed(74.0), align: End, },
+      ],
+      3,
+      (i, j) => rows[i][j],
+      footer=j => ["Total", "", "48 MB"][j],
+    )
+    |> ignore
+  })
+  d.section(
+    sc,
+    page,
+    "Data grid",
+    "Sort by multiple headers. Use F2 to edit and Shift with arrows to select a range.",
+    body => {
+      let columns = [
+        @widgets.DataGridColumn::new(
+          1UL,
+          "Project",
+          sortable=true,
+          width_pt=124.0,
+        ),
+        @widgets.DataGridColumn::new(
+          2UL,
+          "Owner",
+          sortable=true,
+          width_pt=138.0,
+        ),
+        @widgets.DataGridColumn::new(
+          3UL,
+          "Stage",
+          sortable=true,
+          width_pt=112.0,
+        ),
+        @widgets.DataGridColumn::new(
+          4UL,
+          "Region",
+          sortable=true,
+          width_pt=110.0,
+        ),
+      ]
+      let rows = sc.signal([
+        ["Atlas", "Iris", "Review", "East"],
+        ["Cedar", "Alex", "Ready", "North"],
+        ["Lumen", "Maya", "Build", "East"],
+        ["Orbit", "Rae", "Build", "West"],
+        ["Pine", "Maya", "Review", "South"],
+        ["Studio", "Leon", "Ready", "West"],
+      ])
+      let order = sc.signal([0, 1, 2, 3, 4, 5])
+      let open = sc.signal(true)
+      let value = (i : Int32, id : UInt64) => {
+        if i == 0 {
+          ""
+        } else {
+          rows.get()[order.get()[i - 1]][id.to_int() - 1]
+        }
+      }
+      let features = @widgets.GridFeatures::new(
+        sc,
+        columns,
+        value,
+        commit=(key, id, text, done) => {
+          if text == "" {
+            done(Some("Required"))
+            return
+          }
+          let copy = rows.peek().copy()
+          let i = key.to_int() - 1
+          copy[i] = copy[i].copy()
+          copy[i][id.to_int() - 1] = text
+          rows.set(copy)
+          done(None)
+        },
+        group=i => if i == 0 { Some(("Active", open.get())) } else { None },
+        toggle=_ => open.set(!open.peek()),
+        footer=id => if id == 1UL { "6 projects" } else { "" },
+      )
+      features.pin(1UL, Left)
+      sc.effect(() => {
+        features.pin(4UL, if ui.is_compact(640.0) { Free } else { Right })
+      })
+      sc.effect(() => {
+        let sorts = features.sorts.get()
+        let data = rows.get()
+        let next = [0, 1, 2, 3, 4, 5]
+        next.sort_by((a, b) => {
+          for s in sorts {
+            let j = s.column.to_int() - 1
+            let cmp = data[a][j].compare(data[b][j])
+            if cmp != 0 {
+              return if s.dir == Ascending { cmp } else { -cmp }
+            }
+          }
+          a - b
+        })
+        order.set_if_changed(next) |> ignore
+      })
+      let wrap = ui.surface(sc, body, layout={
+        ..@engine.LayoutStyle::default(),
+        direction: Column,
+        flex_shrink: 0.0,
+      })
+      let bounds = ui.driver.watch_layout(wrap)
+      let grid = ui.data_grid(
+        sc,
+        wrap,
+        1403UL,
+        columns,
+        () => if open.get() { 7 } else { 1 },
+        viewport_h=196.0,
+        i => if i == 0 { 0UL } else { order.get()[i - 1].to_uint64() + 1UL },
+        k => {
+          if k == 0UL {
+            Some(0)
+          } else {
+            order.get().search(k.to_int() - 1).map(i => i + 1)
+          }
+        },
+        (s, cell, i, j, state) => {
+          ui.data_grid_text(s, cell, () => value(i, columns[j].id), state)
+          |> ignore
+        },
+        () => None,
+        width=() => bounds().w.max(1.0),
+        column_width=id => {
+          if id == 2UL || id == 3UL {
+            Some(
+              if ui.is_compact(640.0) {
+                (bounds().w - 124.0).max(110.0)
+              } else {
+                ((bounds().w - 234.0) * 0.5).max(120.0)
+              },
+            )
+          } else {
+            None
+          }
+        },
+        features~,
+      )
+      ui.scrollbar(
+        sc,
+        wrap,
+        ui.driver.watch_scroll(grid.root),
+        horizontal=true,
+        auto_hide=false,
+      )
+      |> ignore
+      let hidden = sc.signal(false)
+      let line = d.line(sc, body)
+      ui.button(
+        sc,
+        line,
+        1404UL,
+        () => if hidden.get() { "Show owner" } else { "Hide owner" },
+        () => {
+          hidden.set(!hidden.peek())
+          features.hide(2UL, hidden.peek())
+        },
+      )
+      |> ignore
+      ui.copy_button(
+        sc,
+        line,
+        1405UL,
+        () => features.tsv(grid.body.total_rows()),
+        label="Copy range",
+      )
+      |> ignore
+    },
+  )
+}

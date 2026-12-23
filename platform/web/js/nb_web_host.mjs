@@ -197,7 +197,7 @@ export async function startApp(canvas, mirror, wasmURL, {
 
   try {
     input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
-    mirrorHost = createMirror(mirror, input.push);
+    mirrorHost = createMirror(mirror, input.push, input.keyDown);
     hooks = setup?.({
       canvas, renderer, shaper, input, wake,
       get exports() { return wasm; },

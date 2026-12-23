@@ -160,12 +160,16 @@ Each mirror assigns a unique DOM `id` to each node. The following attributes lin
 
 The mirror removes obsolete attributes when a node changes role, state or relations. The bridge compares accepted focusable IDs as well as snapshot nodes because `FOCUSABLE` comes from the runtime bindings. For roles 15–20, `focusin` sends `SetFocus` only when the node can receive focus. Disabled nodes send no actions.
 
-Clicking an enabled node with `PRESS` sends `Press`. A ComboBox instead requests the explicit target state through `Expand` or `Collapse`. Repeated clicks against one snapshot request the same state. With DOM focus on the ComboBox, ArrowDown opens the popup. Escape and Alt+ArrowUp close it. The mirror forwards navigation and confirmation keys to the same runtime bindings as the canvas. Tab closes the popup and leaves browser focus traversal intact. Composition events do not operate the popup.
+Clicking an enabled node with `PRESS` sends `Press`. A ComboBox instead requests the explicit target state through `Expand` or `Collapse`. Repeated clicks against one snapshot request the same state. With DOM focus on the ComboBox, ArrowDown opens the popup. Escape and Alt+ArrowUp close it. Tab closes the popup and leaves browser focus traversal intact. Composition events do not operate the popup.
 
-Outside modals, a focused mirror button accepts Enter and Space. Checkboxes,
-radio buttons and switches accept Space. Plain keydown sends one `Press` to
-the enabled, pressable target. Holding the key does not repeat the action.
-Modified keys and IME processing keys remain available to the browser.
+An assistive technology puts DOM focus on a mirror element instead of the canvas. A key pressed
+there goes through the canvas's own keydown handler, so it reaches the same runtime bindings with
+the same modifiers and is claimed from the browser by the same rules:
+
+- This covers every enabled control, list, menu, slider and tree. Keys on passive or disabled nodes stay with the browser, as do Tab outside a dialog and IME processing keys.
+- The runtime applies a key to its own focus. An enabled node with `PRESS` but without `FOCUSABLE` may not hold it, so plain Enter or Space sends one `Press` to that node instead and a held key does not repeat it. On a check box, radio button or switch only Space does this. Legacy buttons (role 2) never carry `FOCUSABLE` and always take this path outside dialogs.
+- The browser edits the text of a mirrored text field. The mirror passes on only plain Escape, and from a single-line field ArrowUp, ArrowDown, PageUp, PageDown and Enter.
+- When a key moves the runtime's focus, DOM focus follows to the newly focused element after the frame is accepted.
 
 ### Modal dialogs, tooltips and status messages in v4
 
@@ -215,12 +219,9 @@ own flag mask and `row_index` range:
 - A Slider or ProgressBar position is in basis points. The mirror reports it as a percentage and puts the packet's value string in `aria-valuetext`.
 - A Tooltip may also describe a node of roles `25..36`.
 
-Clicking an enabled node with `PRESS` sends `Press`, for a Disclosure too. With DOM focus on
-a focusable Slider, Tree or TreeItem, the mirror forwards unmodified arrow keys, Home and End to
-the runtime through `nb_wb_push_key`. A Slider also forwards PageUp and PageDown, and a Tree or
-TreeItem Enter and Space. A Link answers Enter only. `readMirrorTree` adds `pressed`, `level` and
-`position` (a percentage, or `null` when unknown) to these nodes, and the actions `expand`,
-`collapse`, `increment` and `decrement`.
+Clicking an enabled node with `PRESS` sends `Press`, for a Disclosure too. `readMirrorTree` adds
+`pressed`, `level` and `position` (a percentage, or `null` when unknown) to these nodes, and the
+actions `expand`, `collapse`, `increment` and `decrement`.
 
 ## 5. Explorer template
 

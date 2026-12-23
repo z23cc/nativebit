@@ -284,7 +284,9 @@ export function createInput(canvas, send, {
     let mods = modifiers(event);
     const composing = Boolean(composition || event.isComposing || event.keyCode === 229 ||
       event.key === "Process");
-    const vk = keyCode(event.code);
+    // Synthetic key events, as an assistive technology sends them, can lack `code`.
+    const code = event.code || (event.key === " " ? "Space" : event.key);
+    const vk = keyCode(code);
     let unmodified = typeof event.key === "string" && [...event.key].length === 1 ? event.key : "";
     // With scriptKeymap, AltGraph (Ctrl+Alt on Windows layouts) typing a
     // character is text, never a chord: it goes in as the character, without
@@ -317,14 +319,18 @@ export function createInput(canvas, send, {
       event.preventDefault();
       return;
     }
-    if (event.code === "Tab") {
+    if (code === "Tab") {
       event.preventDefault();
       return;
     }
     const shortcut = (mods & 10) && !event.getModifierState?.("AltGraph");
     if (shortcut && /^[ackxyz]$/i.test(unmodified)) event.preventDefault();
-    if (vk >= 0 && event.code !== "Space") event.preventDefault();
-    if (!active && event.code === "Space") event.preventDefault();
+    if (code === "Space" ? !active : vk >= 0) event.preventDefault();
+  }
+
+  function keyDown(event) {
+    textareaCommit = null;
+    sendKey(event, event.repeat ? 2 : 0);
   }
 
   // Signal reserves a nonzero inactive session for a focused secret field.
@@ -441,10 +447,7 @@ export function createInput(canvas, send, {
   positionIme();
 
   for (const target of textarea ? [canvas, textarea] : [canvas]) {
-    on(target, "keydown", event => {
-      textareaCommit = null;
-      sendKey(event, event.repeat ? 2 : 0);
-    });
+    on(target, "keydown", keyDown);
     on(target, "keyup", event => sendKey(event, 1));
     on(target, "beforeinput", beforeInput);
     on(target, "paste", paste);
@@ -532,7 +535,7 @@ export function createInput(canvas, send, {
   }, { passive: false });
 
   return {
-    imports, push,
+    imports, push, keyDown,
     setFocusSync(fn) { syncInput = fn; },
     frameSettled() { pendingFocus = false; },
     get editContext() { return editContext; },

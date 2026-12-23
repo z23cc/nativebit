@@ -267,6 +267,38 @@ async function verifyChoices(page, shot) {
   await selected(0);
   await checkSegments();
   await shot("choices-wide");
+
+  // A screen reader puts DOM focus in the mirror. The canvas keys work there too, and DOM focus
+  // follows the control they move to.
+  const focused = async target =>
+    assert(await target.evaluate(node => node === document.activeElement), `${target} lost DOM focus`);
+  const focus = async target => {
+    await target.focus();
+    await assertSettled(page);
+  };
+  await focus(email);
+  for (const value of [true, false]) {
+    await press("Space");
+    await checked(email, value);
+  }
+  await focus(instant);
+  for (const [key, index] of [["ArrowRight", 2], ["ArrowDown", 0], ["End", 2], ["Home", 0]]) {
+    await press(key);
+    await selected(index);
+    await focused(radios[index]);
+  }
+  await focus(choices);
+  await press("ArrowLeft");
+  await assertTabPanel(mirror, "Basics");
+  await focused(basics);
+  await press("ArrowRight");
+  await assertTabPanel(mirror, "Choices");
+  await focused(choices);
+  for (const [key, before, after] of [["Enter", "Dark", "Light"], ["Space", "Light", "Dark"]]) {
+    await focus(role("button", `${before} theme`));
+    await press(key);
+    await role("button", `${after} theme`).waitFor({ state: "attached" });
+  }
 }
 
 async function verifySchedule(page, shot) {

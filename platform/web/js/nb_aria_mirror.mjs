@@ -1,4 +1,4 @@
-import { decodeAx, keyCode, modifiers, unpackU16Bytes } from "./nb_wire.mjs";
+import { decodeAx, modifiers, unpackU16Bytes } from "./nb_wire.mjs";
 
 const roles = [null, "group", "button", "textbox", "textbox", null,
   "listbox", "option", "menu", "menuitem", "dialog",
@@ -8,10 +8,6 @@ const roles = [null, "group", "button", "textbox", "textbox", null,
   "tooltip", null, "dialog", null,
   "link", "button", "button", "slider", "progressbar", "separator",
   "toolbar", "menubar", "img", "heading", "tree", "treeitem"];
-const treeKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Enter", "Space"];
-const navigationKeys = {
-  28: [...treeKeys.slice(0, 6), "PageUp", "PageDown"], 35: treeKeys, 36: treeKeys,
-};
 const identity = (lo, hi) => (hi >>> 0) + ":" + (lo >>> 0);
 const flagState = (flags, bit) => String(Boolean(flags & bit));
 // Every attribute the mirror derives from role, state flags and relations.
@@ -117,7 +113,8 @@ function linkRelations(list) {
   }
 }
 
-export function createMirror(container, push) {
+/** `push` sends an AX action to Wasm; `keyDown` handles a keydown event as the canvas would. */
+export function createMirror(container, push, keyDown) {
   let records = new Map(), rev = 0, version = 1, live = null, announced = null;
   let syncingFocus = false, hasPopover = false;
   const composing = new WeakSet();
@@ -156,54 +153,41 @@ export function createMirror(container, push) {
   function mirrorKey(event) {
     const record = records.get(event.target.closest("[data-nb-id]")?.dataset.nbId);
     if (!record || event.isComposing || event.keyCode === 229) return;
-    const code = event.key === " " ? "Space" : event.key;
-    const pickerKey = record.role === 3 && record.dialog?.picker && !event.shiftKey &&
-      ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"].includes(code);
-    if (!event.ctrlKey && !event.altKey && !event.metaKey &&
-        (pickerKey || (hasPopover && code === "Escape") ||
-          record.dialog && (code === "Tab" || code === "Escape" ||
-            (record.flags & 4) && (code === "Enter" || code === "Space")))) {
-      push("nb_wb_push_key", keyCode(code), modifiers(event), event.repeat ? 2 : 0, 0, "", "");
-      event.preventDefault();
+    const { role, flags, dialog } = record, { key } = event, mods = modifiers(event);
+    const combo = role === 18 && (flags & 5) === 5, expanded = flags & 0x100;
+    // The browser keeps Tab, except in a dialog, which traps it.
+    if (key === "Tab" && !dialog) {
+      if (combo && expanded) action(event, 5);
       return;
     }
-    // A slider or tree moves through the runtime's own bindings, in a dialog too.
-    if (navigationKeys[record.role]?.includes(code) && (record.flags & 0x201) === 0x201 && !modifiers(event)) {
-      push("nb_wb_push_key", keyCode(code), 0, event.repeat ? 2 : 0, 0, "", "");
-      event.preventDefault();
+    // A dialog or popover hears these from any of its nodes, and Escape from its opener too.
+    if (key === "Tab" || key === "Escape" && (dialog || hasPopover)) {
+      if (mods < 2) keyDown(event);
       return;
     }
-    if ((record.flags & 5) !== 5) return;
-    if (record.role !== 18) {
-      // Mirror divs have no default keyboard activation.
-      if (record.dialog || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
-      const role = roles[record.role];
-      const activate = code === "Enter" && ["button", "link"].includes(role) ||
-        code === "Space" && ["button", "checkbox", "radio", "switch"].includes(role);
-      if (activate) {
-        event.preventDefault();
-        if (!event.repeat) action(event, 1);
-      }
+    if (!(flags & 1)) return;
+    // The browser edits the mirrored text. A field gets only the keys that edit nothing.
+    if (role === 3 || role === 4) {
+      if (!mods && (key === "Escape" || role === 3 &&
+          ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"].includes(key))) keyDown(event);
       return;
     }
-    const expanded = Boolean(record.flags & 0x100);
-    if (event.key === "Tab") {
-      if (expanded) action(event, 5);
-      return;
-    }
-    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const kind = !expanded && event.key === "ArrowDown" ? 4 :
-      expanded && (event.key === "Escape" || (event.altKey && event.key === "ArrowUp")) ? 5 : 0;
+    const kind = !combo || mods & 11 ? 0 : !expanded ? key === "ArrowDown" && 4 :
+      (key === "Escape" || mods && key === "ArrowUp") && 5;
     if (kind) {
-      if (action(event, kind)) event.preventDefault();
+      action(event, kind);
+      event.preventDefault();
       return;
     }
-    // DOM focus is on the mirror, outside the canvas key listener. Use the
-    // same runtime bindings for navigation, disabled options and confirmation.
-    if (event.altKey || !(record.flags & 0x200)) return;
-    if (!["ArrowDown", "ArrowUp", "Home", "End", "Enter", "Space"].includes(code)) return;
-    push("nb_wb_push_key", keyCode(code), 0, event.repeat ? 2 : 0, 0, "", "");
-    event.preventDefault();
+    // The runtime applies a key to its own focus. A node that may not hold it is pressed by name.
+    const checkable = role === 11 || role === 13 || role === 14;
+    if (!mods && !dialog && (flags & 0x204) === 4 && (key === " " || key === "Enter" && !checkable)) {
+      if (!event.repeat) action(event, 1);
+      event.preventDefault();
+      return;
+    }
+    // Legacy lists and menus (6 and 8) carry no bit that says they take focus.
+    if (flags & 0x206 || role === 6 || role === 8) keyDown(event);
   }
   const listeners = [["click", 1], ["focusin", 2], ["input", 3]].map(([type, kind]) => {
     const listener = event => action(event, kind);
@@ -305,15 +289,17 @@ export function createMirror(container, push) {
       }
       delete record.old;
     }
+    const focused = parents[snapshot.focused];
+    const moved = focused && !(records.get(focused.el.dataset.nbId)?.flags & 2);
     for (const [key, record] of records) if (!next.has(key)) record.el.remove();
     records = next;
     rev = snapshot.rev;
     staged.clear();
     if (live) announce(snapshot.nodes.find(n => n.role === 22));
-    // Let the runtime handle dialog focus and restoration. Only role 23 traps Tab.
-    const focused = parents[snapshot.focused];
+    // Follow a runtime focus that moved, as an arrow key moves it between tabs, and let the
+    // runtime handle dialog focus and restoration. Only role 23 traps Tab.
     if (previousFocus && previousFocus.el === active && focused &&
-        (previousFocus.dialog || focused.dialog) && focused.el !== container.ownerDocument.activeElement) {
+        (moved || previousFocus.dialog || focused.dialog) && focused.el !== container.ownerDocument.activeElement) {
       syncingFocus = true;
       try { focused.el.focus({ preventScroll: true }); }
       finally { syncingFocus = false; }

@@ -38,10 +38,66 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           _ => fail("missing catalog page marker for \{slug}")
         }
         assert_true(scene.find_unique_by_key(marker).is_present(), msg=slug)
+        if width == 340.0 {
+          check_card_controls(app.host().driver(), slug)
+        }
         app.host().close() |> ignore
       }
     }
   }
+}
+
+///|
+fn check_card_controls(
+  driver : @signal.SceneDriver,
+  slug : String,
+) -> Unit raise {
+  let scene = driver.scene()
+  let frame = scene.children_ids(driver.root().unwrap().id())[0]
+  let page = scene.children_ids(frame)[1]
+  let mut checked = 0
+  // Walk the live tree so controls clipped out of the viewport are still checked.
+  fn visit(parent : @engine.StableId, right : Float) -> Unit raise {
+    for id in scene.children_ids(parent) {
+      let flags = scene.control_flags_of(id)
+      if (flags & (@engine.ctrl_focusable | @engine.ctrl_disabled)) != 0U {
+        let rect = scene.abs_rect(id).unwrap()
+        assert_true(
+          rect.x + rect.w <= right,
+          msg="\{slug} control ends at \{rect.x + rect.w}, card ends at \{right}",
+        )
+        checked = checked + 1
+      }
+      visit(id, right)
+    }
+  }
+  for card in scene.children_ids(page) {
+    let rect = scene.abs_rect(card).unwrap()
+    visit(card, rect.x + rect.w)
+  }
+  assert_true(checked > 0, msg=slug)
+}
+
+///|
+test "compact page picker returns closed after switching to the sidebar and back" {
+  let app = Catalog::load(platform="test", width=340.0, height=900.0)
+  assert_eq(app.host().mount(), 0)
+  let driver = app.host().driver()
+  let scene = driver.scene()
+  let panel = @widgets.part_key(key_picker, 0x50414E4CUL)
+  catalog_frame(app, 340.0)
+  for key in [@engine.vk_tab, @engine.vk_down] {
+    driver.push_key(@signal.KeyInput::key(key)) |> ignore
+    catalog_frame(app, 340.0)
+  }
+  assert_true(scene.find_unique_by_key(panel).is_present())
+  catalog_frame(app, 960.0)
+  assert_true(scene.find_unique_by_key(key_nav).is_present())
+  assert_false(scene.find_by_key(key_picker).is_present())
+  catalog_frame(app, 340.0)
+  assert_true(scene.find_unique_by_key(key_picker).is_present())
+  assert_false(scene.find_by_key(panel).is_present())
+  app.host().close() |> ignore
 }
 
 ///|

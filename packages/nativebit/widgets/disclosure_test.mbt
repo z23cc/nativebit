@@ -249,7 +249,52 @@ test "multiple accordion lets a click close all but the last required section" {
   f.frame()
   f.click_key(14UL)
   assert_eq(open.get(), [14UL])
-  assert_eq(f.ax_by_key(14UL).label, "Collapse Returns")
+  assert_eq(f.ax_by_key(14UL).label, "Returns")
   assert_true(f.driver.push_ax_action(5, 14UL))
   assert_eq(open.get(), [14UL])
+  f.click_key(12UL)
+  assert_eq(open.get(), [14UL, 12UL])
+  assert_eq(f.ax_by_key(14UL).label, "Collapse Returns")
+}
+
+///|
+test "accordion arrows follow the mounted headers after the caller shortens its array" {
+  let f = fx()
+  let items = [
+    @widgets.AccordionItem::new(11UL, "Shipping", (_, _) => ()),
+    @widgets.AccordionItem::new(12UL, "Returns", (_, _) => ()),
+  ]
+  f.ui.accordion(f.scope, f.root, 10UL, "Questions", items, () => [], _ => ())
+  |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(11UL))
+  items.pop() |> ignore
+  f.step_key(@engine.vk_down)
+  assert_true(f.on(12UL))
+  f.step_key(@engine.vk_up)
+  assert_true(f.on(11UL))
+}
+
+///|
+test "auto-keyed collapsibles have distinct headers and parts including the open bodies" {
+  let f = fx()
+  let open = f.scope.signal(false)
+  for label in ["Shipping", "Returns"] {
+    f.ui.collapsible(
+      f.scope,
+      f.root,
+      0UL,
+      () => label,
+      () => open.get(),
+      v => open.set(v),
+      (_, _) => (),
+    )
+    |> ignore
+  }
+  f.frame()
+  assert_eq(f.scene().duplicate_key_count(), 0)
+  open.set(true)
+  f.frame()
+  assert_eq(f.scene().duplicate_key_count(), 0)
 }

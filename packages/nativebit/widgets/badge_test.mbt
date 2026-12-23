@@ -5,6 +5,18 @@ test "initials use the first code point of the first and last nonempty words" {
   assert_eq(@widgets.initials("guest"), "G")
   assert_eq(@widgets.initials("  ada   byron  lovelace  "), "AL")
   assert_eq(@widgets.initials("𠮷田 太郎"), "𠮷太")
+  assert_eq(@widgets.initials("123"), "1")
+  assert_eq(@widgets.initials("ß"), "ß")
+  assert_eq(@widgets.initials("李"), "李")
+}
+
+///|
+test "initials uppercase Latin, Cyrillic and accented Greek letters" {
+  assert_eq(@widgets.initials("élise dubois"), "ÉD")
+  assert_eq(@widgets.initials("мария смирнова"), "МС")
+  assert_eq(@widgets.initials("žofie"), "Ž")
+  assert_eq(@widgets.initials("ύψος ώρα"), "ΎΏ")
+  assert_eq(@widgets.initials("έλενα άλφα"), "ΈΆ")
 }
 
 ///|

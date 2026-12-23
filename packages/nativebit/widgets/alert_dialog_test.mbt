@@ -57,3 +57,89 @@ test "alert stacks three answers, ignores the scrim and returns focus after each
   assert_eq(answers, [22UL, 21UL])
   assert_true(f.is_focused(opener))
 }
+
+///|
+test "long alert answers stay inside the panel and cannot be clicked past its edge" {
+  let pair = [
+    @widgets.AlertAction::new(
+      21UL,
+      "Delete all files permanently",
+      role=Destructive,
+    ),
+    @widgets.AlertAction::new(22UL, "Keep my files", role=Cancel),
+  ]
+  let single = [
+    @widgets.AlertAction::new(
+      21UL,
+      "Permanently delete all files from this device and every backup",
+      role=Destructive,
+    ),
+  ]
+  for w in ([640.0, 320.0] : Array[Float]) {
+    for actions in [pair, single] {
+      let f = layered_fx(w~, h=480.0)
+      let answers = []
+      assert_true(
+        f.ui.alert_dialog(
+          f.scope,
+          20UL,
+          () => true,
+          "Discard?",
+          () => "Delete all files from this device?",
+          actions,
+          key => answers.push(key),
+        ),
+      )
+      let shaper = @engine.DeterministicMetricsShaper::new()
+      assert_true(
+        f.driver.frame(shaper, viewport_w=w, viewport_h=480.0) is Staged(_),
+      )
+      let panel = f.key_rect(part_key_of(20UL, 0x444C475F50414E4CUL))
+      let x = panel.x + panel.w + 10.0
+      assert_true(x < w)
+      for action in actions {
+        let button = f.key_rect(action.key)
+        assert_true(button.w > 0.0 && button.h > 0.0)
+        assert_true(
+          button.x >= panel.x && button.x + button.w <= panel.x + panel.w,
+          msg=action.label,
+        )
+        assert_true(
+          button.y >= panel.y && button.y + button.h <= panel.y + panel.h,
+          msg=action.label,
+        )
+        let y = button.y + button.h / 2.0
+        f.driver.push_pointer(x, y, Down)
+        f.driver.push_pointer(x, y, Up)
+        assert_eq(answers, [])
+      }
+      f.click_key(21UL)
+      assert_eq(answers, [21UL])
+    }
+  }
+}
+
+///|
+test "alert without actions rejects the mount and leaves focus alone" {
+  let f = layered_fx()
+  let opener = f.ui.button(f.scope, f.root, 10UL, () => "Open", () => ())
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_true(f.is_focused(opener))
+  let count = f.scene().live_node_count()
+  assert_false(
+    f.ui.alert_dialog(
+      f.scope,
+      20UL,
+      () => true,
+      "Discard?",
+      () => "Choose an answer",
+      [],
+      _ => (),
+    ),
+  )
+  f.frame()
+  assert_eq(f.scene().live_node_count(), count)
+  assert_false(f.scene().active_focus_trap().is_present())
+  assert_true(f.is_focused(opener))
+}

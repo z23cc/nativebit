@@ -43,9 +43,13 @@ pub fn Ui::next_key(self : Ui) -> UInt64 {
 }
 
 ///|
-/// The key of a part of the control keyed `key`.
+/// The key of a part of the control keyed `key`. The owner's key is mixed before the salt goes in.
+/// XORed as they are, two owners whose keys differ by as much as two salts do would share a part.
 pub fn part_key(key : UInt64, salt : UInt64) -> UInt64 {
-  let mixed = (key ^ salt) * 0x100000001b3UL
+  let z = key + 0x9E3779B97F4A7C15UL
+  let z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL
+  let z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL
+  let mixed = (z ^ (z >> 31) ^ salt) * 0x100000001b3UL
   if mixed == 0UL {
     1UL
   } else {
@@ -54,9 +58,7 @@ pub fn part_key(key : UInt64, salt : UInt64) -> UInt64 {
 }
 
 ///|
-/// The key of one of several like parts: a cell, a segment, an item. The index goes in after the
-/// owner's key is mixed. In one step, as part of the salt, it would XOR with that key, and controls
-/// with keys next to each other would share the keys of their parts.
+/// The key of one of several like parts: a cell, a segment, an item.
 fn part_key_at(key : UInt64, salt : UInt64, index : UInt64) -> UInt64 {
   part_key(part_key(key, salt), index)
 }

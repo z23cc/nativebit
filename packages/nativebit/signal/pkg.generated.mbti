@@ -416,7 +416,7 @@ pub fn SceneDriver::mount_text_field(Self, Scope, NodeHandle, UInt64, TextBuffer
 pub fn SceneDriver::needs_frame(Self) -> Bool
 pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_action(Self, NodeHandle, () -> Unit, keys? : () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
-pub fn SceneDriver::on_alt_release(Self, (() -> Unit)?) -> Unit
+pub fn SceneDriver::on_alt_release(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
 pub fn SceneDriver::on_ax_set_range(Self, NodeHandle, (Float) -> Unit) -> Bool
 pub fn SceneDriver::on_ax_step(Self, NodeHandle, (Int32) -> Unit, small? : Float, large? : Float) -> Bool
@@ -631,7 +631,7 @@ pub fn Timer::set_paused(Self, Bool) -> Unit
 pub fn Timer::start(Self, Int32) -> Unit
 pub fn Timer::stop(Self) -> Unit
 
-#derive(Eq)
+#derive(Eq, @debug.Debug)
 pub(all) struct TitlebarInsets {
   height : Float
   safe_left : Float

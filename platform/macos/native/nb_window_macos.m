@@ -677,6 +677,7 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) BOOL unifiedTitlebar;
 @property(nonatomic, assign) float titlebarH;
 @property(nonatomic, assign) float safeLeft;
+@property(nonatomic, assign) float safeRight;
 @property(nonatomic, assign) uint32_t metricsGen;
 @property(nonatomic, assign) uint32_t lastNotifiedMetricsGen;
 @property(nonatomic, assign) BOOL windowInitialized;
@@ -896,9 +897,9 @@ void nb_host_window_toolbar_enable(int64_t window_handle, uint32_t mask) {
 static void *kNbTitlebarKVOContext = &kNbTitlebarKVOContext;
 
 static void nb_measure_titlebar_insets(
-    NbWindowContext *ctx, float *out_titlebar_h, float *out_safe_left) {
+    NbWindowContext *ctx, float *out_titlebar_h, float *out_safe_left, float *out_safe_right) {
   float titlebar_h = 0.0f;
-  float safe_left = 0.0f;
+  float safe_left = 0.0f, safe_right = 0.0f;
   if (ctx != nil && ctx.nsWindow != nil && ctx.metalView != nil) {
     NSRect layoutInView = [ctx.metalView convertRect:ctx.nsWindow.contentLayoutRect fromView:nil];
     if (layoutInView.origin.y > 0.0) {
@@ -909,14 +910,16 @@ static void nb_measure_titlebar_insets(
       NSButton *b = [ctx.nsWindow standardWindowButton:btns[i]];
       if (b != nil && !b.hidden && b.superview != nil) {
         NSRect br = [ctx.metalView convertRect:b.frame fromView:b.superview];
-        float right = (float)(br.origin.x + br.size.width + 8.0);
-        if (right > safe_left) {
-          safe_left = right;
+        if (NSApp.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft) {
+          safe_right = fmaxf(safe_right, (float)(NSWidth(ctx.metalView.bounds) - NSMinX(br) + 8.0));
+        } else {
+          safe_left = fmaxf(safe_left, (float)(NSMaxX(br) + 8.0));
         }
       }
     }
   }
   if (out_titlebar_h != NULL) *out_titlebar_h = titlebar_h;
+  if (out_safe_right != NULL) *out_safe_right = safe_right;
   if (out_safe_left != NULL) *out_safe_left = safe_left;
 }
 
@@ -1288,19 +1291,21 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
                  ((ctx.nsWindow.styleMask & NSWindowStyleMaskFullSizeContentView) != 0);
   float titlebar_h = 0.0f;
   float safe_left = 0.0f;
-  nb_measure_titlebar_insets(ctx, &titlebar_h, &safe_left);
+  float safe_right = 0.0f;
+  nb_measure_titlebar_insets(ctx, &titlebar_h, &safe_left, &safe_right);
 
   BOOL changed = (ctx.widthPx != w_px || ctx.heightPx != h_px ||
                   fabsf(ctx.scaleFactor - (float)scale) > 1e-4f ||
                   ctx.unifiedTitlebar != unified ||
                   fabsf(ctx.titlebarH - titlebar_h) > 1e-3f ||
-                  fabsf(ctx.safeLeft - safe_left) > 1e-3f);
+                  fabsf(ctx.safeLeft - safe_left) > 1e-3f || fabsf(ctx.safeRight - safe_right) > 1e-3f);
   ctx.widthPx = w_px;
   ctx.heightPx = h_px;
   ctx.scaleFactor = (float)scale;
   ctx.unifiedTitlebar = unified;
   ctx.titlebarH = titlebar_h;
   ctx.safeLeft = safe_left;
+  ctx.safeRight = safe_right;
   if (changed) {
     ctx.metricsGen += 1U;
     if (ctx.metricsGen == 0U) {
@@ -3972,6 +3977,7 @@ int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_ins
     [ctx.metalView syncDrawableMetricsAndEmit:ctx.windowInitialized];
     out_insets[0] = ctx.titlebarH;
     out_insets[1] = ctx.safeLeft;
+    out_insets[2] = ctx.safeRight;
     return 1;
   }
 }

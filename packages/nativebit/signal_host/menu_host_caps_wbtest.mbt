@@ -129,13 +129,12 @@ impl SignalWindowPort for CapsWindow with fn set_unified_titlebar(self, enabled)
 }
 
 ///|
-impl SignalWindowPort for CapsWindow with fn titlebar_safe_right(self) {
-  self.safe_right
-}
-
-///|
 impl SignalWindowPort for CapsWindow with fn titlebar_insets(self) {
-  self.insets
+  {
+    height: self.insets.0,
+    safe_left: self.insets.1,
+    safe_right: self.safe_right,
+  }
 }
 
 ///|
@@ -443,7 +442,7 @@ test "a MenuCommand for another window behind Retry is dropped without blocking 
 test "a window port without the optional methods keeps working and reports defaults" {
   let (mac, win, _) = list_host()
   let port : &SignalWindowPort = win
-  assert_eq(port.titlebar_insets(), (0.0, 0.0))
+  assert_eq(port.titlebar_insets().height, 0.0)
   assert_false(port.set_menu([b'M'], 1UL))
   assert_false(port.popup_context_menu([b'M'], 1U, 1.0, 2.0))
   port.set_cursor(IBeam)

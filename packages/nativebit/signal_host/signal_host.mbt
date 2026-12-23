@@ -50,10 +50,8 @@ pub(open) trait SignalWindowPort {
   fn metrics_gen(Self) -> UInt32 = _
   /// Sets the logical mouse cursor shape on this window.
   fn set_cursor(Self, @host.CursorKind) -> Unit = _
-  /// Queries the unified titlebar insets `(titlebar_h_pt, safe_left_pt)`.
-  fn titlebar_insets(Self) -> (Float, Float) = _
+  fn titlebar_insets(Self) -> @signal.TitlebarInsets = _
   fn set_unified_titlebar(Self, Bool) -> Unit = _
-  fn titlebar_safe_right(Self) -> Float = _
   /// Publishes versioned titlebar drag rectangles in flipped view `pt`, carrying `metrics_gen`.
   fn set_drag_rects(Self, UInt32, Array[@nb.Rect]) -> Unit = _
   /// Installs or updates the window's native menu bar from encoded `NBMN` bytes and `revision`.
@@ -89,13 +87,8 @@ impl SignalWindowPort with fn set_unified_titlebar(_, _) {
 }
 
 ///|
-impl SignalWindowPort with fn titlebar_safe_right(_) {
-  0.0
-}
-
-///|
 impl SignalWindowPort with fn titlebar_insets(_) {
-  (0.0, 0.0)
+  { height: 0.0, safe_left: 0.0, safe_right: 0.0, }
 }
 
 ///|
@@ -467,7 +460,8 @@ pub fn SignalHost::set_cursor(
 ///|
 /// Queries the window's unified titlebar insets `(titlebar_h_pt, safe_left_pt)`.
 pub fn SignalHost::titlebar_insets(self : SignalHost) -> (Float, Float) {
-  self.window.titlebar_insets()
+  let bar = self.window.titlebar_insets()
+  (bar.height, bar.safe_left)
 }
 
 ///|
@@ -1375,12 +1369,7 @@ fn update_titlebar(
   driver : @signal.SceneDriver,
   window : &SignalWindowPort,
 ) -> Unit {
-  let (height, safe_left) = window.titlebar_insets()
-  driver.set_titlebar_insets({
-    height,
-    safe_left,
-    safe_right: window.titlebar_safe_right(),
-  })
+  driver.set_titlebar_insets(window.titlebar_insets())
 }
 
 ///|

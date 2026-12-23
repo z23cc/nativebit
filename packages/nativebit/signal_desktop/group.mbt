@@ -982,6 +982,7 @@ pub fn SignalWindowManager::open(
   title~ : String = "NativeBit",
   width~ : Int32 = 900,
   height~ : Int32 = 600,
+  unified_titlebar~ : Bool = false,
   role~ : WindowRole = Peer,
   domain~ : WindowDomain = Shared,
   primary~ : Bool = false,
@@ -1039,11 +1040,15 @@ pub fn SignalWindowManager::open(
     (native.destroy)()
     raise @signal_host.DriverInUse
   }
+  if unified_titlebar {
+    native.port.set_unified_titlebar(true)
+  }
   (native.show)()
   let (width_pt, height_pt, scale) = (native.metrics)()
   let sig = @signal_host.SignalHost::new(
     rt,
     native.port,
+    unified_titlebar~,
     width_pt~,
     height_pt~,
     scale~,

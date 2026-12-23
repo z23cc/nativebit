@@ -169,12 +169,18 @@ fn SceneDriver::typed_while_focused(
 }
 
 ///|
-/// Windows 宿主仅在左 Alt 单独按下并释放时通知。传入 None 取消监听。
+/// Windows 宿主仅在左 Alt 单独按下并释放时通知。已有监听时返回 false。
 pub fn SceneDriver::on_alt_release(
   self : SceneDriver,
-  handler : (() -> Unit)?,
-) -> Unit {
-  self.alt_release = handler
+  owner : Scope,
+  handler : () -> Unit,
+) -> Bool {
+  guard self.files.live && self.owns_scope(owner) && self.alt_release is None else {
+    return false
+  }
+  self.alt_release = Some(handler)
+  owner.on_cleanup(() => self.alt_release = None)
+  true
 }
 
 ///|

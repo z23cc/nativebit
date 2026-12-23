@@ -3,40 +3,41 @@
 pub fn Scene::window_drag_rects(
   self : Scene,
   bounds : @nb.Rect,
+  caption : @nb.Rect,
   marked : (StableId) -> Bool,
   takes_pointer : (StableId) -> Bool,
 ) -> Array[@nb.Rect] {
-  if self.cold is Some(c) && c.has_layer_stack && c.accepted_layers.length() > 1 {
-    return []
-  }
-  let mut rects = []
-  for hit in self.accepted_hits {
-    if marked(hit.id) &&
-      hit.rect.intersect(hit.clip) is Some(r) &&
-      r.intersect(bounds) is Some(region) {
-      rects.push(region)
+  if self.cold is Some(c) && c.has_layer_stack {
+    for layer in c.accepted_layers {
+      if (layer.flags & (layer_flag_passive | layer_flag_exiting)) == 0U &&
+        (layer.flags & (layer_flag_modal | layer_flag_dismiss_outside)) != 0U {
+        return []
+      }
     }
   }
+  let controls = ctrl_focusable |
+    ctrl_text_input |
+    ctrl_pointer_barrier |
+    ctrl_scroll_only
+  let mut rects : Array[@nb.Rect] = []
   for hit in self.accepted_hits {
-    if rects.is_empty() {
-      break
-    }
-    if !hit.has_action &&
-      !hit.scrollable &&
+    let mark = marked(hit.id)
+    if !mark &&
       (
-        hit.control_flags &
+        rects.is_empty() ||
         (
-          ctrl_focusable |
-          ctrl_text_input |
-          ctrl_pointer_barrier |
-          ctrl_scroll_only
+          !hit.has_action &&
+          !hit.scrollable &&
+          (hit.control_flags & controls) == 0U &&
+          !takes_pointer(hit.id)
         )
-      ) ==
-      0U &&
-      !takes_pointer(hit.id) {
+      ) {
       continue
     }
-    guard hit.rect.intersect(hit.clip) is Some(cut) else { continue }
+    guard hit.rect.intersect(hit.clip) is Some(visible) &&
+      visible.intersect(bounds) is Some(cut) else {
+      continue
+    }
     let next = []
     for r in rects {
       guard r.intersect(cut) is Some(hole) else {
@@ -56,6 +57,19 @@ pub fn Scene::window_drag_rects(
       }
       if right < r.x + r.w {
         next.push(@nb.Rect::new(right, hole.y, r.x + r.w - right, hole.h))
+      }
+    }
+    if mark {
+      if cut.y < caption.h {
+        if cut.intersect(caption) is Some(top) {
+          next.push(top)
+        }
+        let rest = cut.y + cut.h - caption.h
+        if rest > 0 {
+          next.push(@nb.Rect::new(cut.x, caption.h, cut.w, rest))
+        }
+      } else {
+        next.push(cut)
       }
     }
     rects = next

@@ -195,7 +195,8 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_cursor(
 pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn titlebar_insets(
   self,
 ) {
-  self.win.titlebar_insets()
+  let (height, safe_left) = self.win.titlebar_insets()
+  { height, safe_left, safe_right: self.win.titlebar_safe_right(), }
 }
 
 ///|
@@ -364,11 +365,4 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_unified_t
   enabled,
 ) {
   self.win.set_unified_titlebar(enabled)
-}
-
-///|
-pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn titlebar_safe_right(
-  self,
-) {
-  self.win.titlebar_safe_right()
 }

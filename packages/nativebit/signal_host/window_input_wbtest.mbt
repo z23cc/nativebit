@@ -125,7 +125,7 @@ test "unified drag regions exclude safe edges and interactive children on accept
 }
 
 ///|
-test "leave removes a tooltip and its deadline, restores drag regions and goes idle" {
+test "leave removes a tooltip and its deadline, preserves drag regions and goes idle" {
   for hidden in [false, true] {
     let (desktop, win, bar) = input_window()
     let d = desktop.host().driver()
@@ -161,7 +161,7 @@ test "leave removes a tooltip and its deadline, restores drag regions and goes i
     assert_eq(d.scene().hovered_id(), anchor.id())
     assert_true(d.scene().find_by_key(812UL).is_present())
     assert_eq(desktop.wait_ms(), 50)
-    assert_eq(win.drag_calls[1], (7U, []))
+    assert_eq(win.drag_calls, [initial])
     desktop.handle_events([
       Pointer(win.id, 0UL, 0U, Move, Primary, 0U, -1.0, -1.0),
     ])
@@ -177,7 +177,7 @@ test "leave removes a tooltip and its deadline, restores drag regions and goes i
     assert_false(d.scene().hovered_id().is_present())
     assert_false(d.scene().find_by_key(812UL).is_present())
     assert_eq(cancelled.val, 1)
-    assert_eq(win.drag_calls, [initial, (7U, []), initial])
+    assert_eq(win.drag_calls, [initial])
     assert_false(desktop.needs_frame())
     assert_eq(desktop.wait_ms(), 250)
     assert_eq(desktop.shutdown(), 0)
@@ -208,7 +208,9 @@ test "only an unmodified real Alt release in a focused window invokes the handle
   let (desktop, win, _, _, _) = caps_host()
   let d = desktop.host().driver()
   let releases = Ref(0)
-  d.on_alt_release(Some(() => releases.val += 1))
+  let owner = d.root_scope().child()
+  assert_true(d.on_alt_release(owner, () => releases.val += 1))
+  assert_false(d.on_alt_release(owner, () => releases.val += 2))
   let alt : @engine.HostEvent = Key(
     win.id,
     0UL,
@@ -234,7 +236,7 @@ test "only an unmodified real Alt release in a focused window invokes the handle
   assert_eq(releases.val, 0)
   desktop.handle_events([Signal(win.id, 0UL, WindowFocusChanged(true)), alt])
   assert_eq(releases.val, 1)
-  d.on_alt_release(None)
+  owner.dispose()
   desktop.handle_events([alt])
   assert_eq(releases.val, 1)
   assert_eq(desktop.shutdown(), 0)

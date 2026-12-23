@@ -2257,6 +2257,17 @@ int main(void) {
 
     test_metal_view_perform_key_equivalent();
     test_pointer_leave();
+    {
+      int64_t app = nb_host_app_create();
+      int64_t window = nb_host_window_create(app, NULL, 0, 900, 600);
+      nb_host_window_set_unified_titlebar(window, 1);
+      float insets[3] = {};
+      assert(nb_host_window_get_titlebar_insets(window, insets));
+      BOOL rtl = NSApp.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft;
+      assert(insets[rtl ? 1 : 2] == 0 && insets[rtl ? 2 : 1] > 0 && insets[rtl ? 2 : 1] < 150);
+      nb_host_window_destroy(window);
+      nb_host_app_destroy(app);
+    }
     test_file_drop();
     test_native_close_request();
     test_native_toolbar();

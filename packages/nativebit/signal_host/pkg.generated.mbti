@@ -88,9 +88,8 @@ pub(open) trait SignalWindowPort {
   fn submit_ext(Self, FixedArray[Byte], FixedArray[Byte], UInt32, UInt32) -> @engine.SubmitResult = _
   fn metrics_gen(Self) -> UInt32 = _
   fn set_cursor(Self, @host.CursorKind) -> Unit = _
-  fn titlebar_insets(Self) -> (Float, Float) = _
+  fn titlebar_insets(Self) -> @signal.TitlebarInsets = _
   fn set_unified_titlebar(Self, Bool) -> Unit = _
-  fn titlebar_safe_right(Self) -> Float = _
   fn set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit = _
   fn set_menu(Self, FixedArray[Byte], UInt64) -> Bool = _
   fn popup_context_menu(Self, FixedArray[Byte], UInt32, Float, Float) -> Bool = _

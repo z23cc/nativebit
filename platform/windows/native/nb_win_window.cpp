@@ -501,7 +501,9 @@ void nb_key_message(NbWinWindowContext *win, UINT msg, WPARAM wp, LPARAM lp) {
   if (vk == VK_MENU && (static_cast<uint32_t>(lp) & (1U << 24)) == 0U) {
     if (down) {
       ex.lone_alt = (static_cast<uint32_t>(lp) & (1U << 30)) == 0U &&
-                    nb_current_mods() == NB_MOD_ALT;
+                    nb_current_mods() == NB_MOD_ALT &&
+                    ((GetKeyState(VK_LBUTTON) | GetKeyState(VK_RBUTTON) | GetKeyState(VK_MBUTTON) |
+                      GetKeyState(VK_XBUTTON1) | GetKeyState(VK_XBUTTON2)) & 0x8000) == 0;
     } else if (armed && nb_current_mods() == 0U) {
       // Option key up in the shared virtual-key space, with no text or selectors.
       nb_win_tsf_emit_key(win, 0x3AU, 0U, 1U, nullptr, 0U, nullptr, 0U, nullptr, 0U);
@@ -619,7 +621,8 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (win == nullptr || !win->alive || win->app == nullptr) {
     return DefWindowProcW(hwnd, msg, wp, lp);
   }
-  if (msg == WM_KILLFOCUS || msg == WM_CANCELMODE || msg == WM_IME_STARTCOMPOSITION ||
+  if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL ||
+      msg == WM_KILLFOCUS || msg == WM_CANCELMODE || msg == WM_IME_STARTCOMPOSITION ||
       msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN ||
       msg == WM_XBUTTONDOWN || msg == WM_NCLBUTTONDOWN || msg == WM_NCRBUTTONDOWN ||
       msg == WM_NCMBUTTONDOWN || msg == WM_NCXBUTTONDOWN ||

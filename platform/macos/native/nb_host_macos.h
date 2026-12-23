@@ -23,6 +23,7 @@ void nb_host_window_set_drag_rects(
     uint32_t metrics_gen,
     const float *rects_xywh,
     int32_t rect_count);
+// out_insets: height, safe left, safe right (three floats).
 int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_insets);
 void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled);
 

@@ -204,8 +204,8 @@ struct SceneDriver {
   /// The window's appearance as the host last reported it.
   dark : Signal[Bool]
   /// Whether the window has key focus; without it no field owns the IME.
-  mut alt_release : (() -> Unit)?
   mut window_focused : Bool
+  mut alt_release : (() -> Unit)?
   /// The first IME session after the window last lost focus: keys stamped
   /// with an earlier one were typed before the blur.
   mut focus_floor : UInt32

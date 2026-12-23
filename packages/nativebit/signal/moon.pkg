@@ -1,5 +1,6 @@
 // The frontend depends on the retained engine and shared host protocol.
 import {
+  "moonbitlang/core/debug",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",

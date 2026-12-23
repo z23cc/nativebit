@@ -137,7 +137,8 @@ pub impl SignalWindowPort for NativeWindow with fn set_cursor(self, cursor) {
 
 ///|
 pub impl SignalWindowPort for NativeWindow with fn titlebar_insets(self) {
-  NativeWindow::titlebar_insets(self)
+  let (height, safe_left, safe_right) = self.caption_insets()
+  { height, safe_left, safe_right, }
 }
 
 ///|

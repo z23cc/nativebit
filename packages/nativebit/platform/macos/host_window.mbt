@@ -337,16 +337,22 @@ pub fn NativeWindow::set_drag_rects(
 ///|
 /// Query `(titlebar_h_pt, traffic_safe_left_pt)` dynamically from `NSWindow.contentLayoutRect` (H4).
 pub fn NativeWindow::titlebar_insets(self : NativeWindow) -> (Float, Float) {
-  if self.handle == 0L {
-    return (0.0, 0.0)
-  }
-  let out : FixedArray[Float] = FixedArray::make(2, 0.0)
-  if nb_host_window_get_titlebar_insets(self.handle, out) != 0 {
-    (out[0], out[1])
+  let (height, left, _) = self.caption_insets()
+  (height, left)
+}
+
+///|
+fn NativeWindow::caption_insets(self : NativeWindow) -> (Float, Float, Float) {
+  let out : FixedArray[Float] = FixedArray::make(3, 0.0)
+  if self.handle != 0L &&
+    nb_host_window_get_titlebar_insets(self.handle, out) != 0 {
+    (out[0], out[1], out[2])
   } else {
-    (0.0, 0.0)
+    (0.0, 0.0, 0.0)
   }
 }
+
+///|
 
 ///|
 pub fn NativeWindow::set_unified_titlebar(

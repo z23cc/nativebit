@@ -2184,16 +2184,25 @@ void test_lone_alt(int64_t app, HWND hwnd) {
   // SendMessage does not update GetKeyState. Set only this thread's keyboard state.
   BYTE saved[256], keys[256] = {};
   CHECK(GetKeyboardState(saved));
-  const auto press = [&](bool right, bool chord) {
+  const auto press = [&](bool right, bool chord, UINT wheel = 0U) {
     keys[VK_MENU] = 0x80;
     CHECK(SetKeyboardState(keys));
     const WORD ext = right ? KF_EXTENDED : 0;
     SendMessageW(hwnd, WM_SYSKEYDOWN, VK_MENU, MAKELPARAM(1, ext));
     if (chord) SendMessageW(hwnd, WM_SYSKEYDOWN, VK_SHIFT, 1);
+    if (wheel) SendMessageW(hwnd, wheel, MAKEWPARAM(0, WHEEL_DELTA), 0);
     keys[VK_MENU] = 0;
     CHECK(SetKeyboardState(keys));
     SendMessageW(hwnd, WM_SYSKEYUP, VK_MENU, MAKELPARAM(1, ext | KF_UP | KF_REPEAT));
   };
+  for (UINT wheel : {WM_MOUSEWHEEL, WM_MOUSEHWHEEL}) {
+    press(false, false, wheel);
+    const auto events = poll_all(app);
+    CHECK(events.size() == 1 && events[0].recs.size() == 1 && events[0].recs[0].kind == 2);
+  }
+  keys[VK_LBUTTON] = 0x80;
+  press(false, false);
+  keys[VK_LBUTTON] = 0;
   press(true, false);
   press(false, true);
   CHECK(poll_all(app).empty());

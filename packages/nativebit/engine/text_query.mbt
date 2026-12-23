@@ -78,6 +78,186 @@ pub fn Scene::text_range_at(
 }
 
 ///|
+/// `text_position_at` for an end of a selection. It also says which line a position at a soft wrap
+/// is on, and past the end of a cut line it answers the end of what that line hides: the hidden
+/// text belongs to the `…`, which belongs to the last character before it.
+pub fn[T : TextLayoutPort] Scene::text_caret_at(
+  self : Scene,
+  shaper : T,
+  id : StableId,
+  x_pt : Float,
+  y_pt : Float,
+) -> (Int32, CaretAffinity)? {
+  guard self.laid_out_text(id) is Some((slot, sp, x, y)) else { return None }
+  let text = self.texts[slot]
+  let hit = hit_test_visual_text(
+    shaper,
+    text,
+    sp,
+    self.text_styles[slot].font_size_pt,
+    x_pt - x,
+    y_pt - y,
+  )
+  guard hit is Some((pos, _)) else { return None }
+  for li, ln in sp.lines {
+    if ln.utf16_start + ln.utf16_len == pos && !(ln.cut is Whole) {
+      let next = if li + 1 < sp.lines.length() {
+        sp.lines[li + 1].utf16_start
+      } else {
+        text.length()
+      }
+      let mut end = pos
+      while end < next && text[end] != 0x0A {
+        end += 1
+      }
+      return Some((end, Downstream))
+    }
+  }
+  hit
+}
+
+///|
+/// The character under `(x_pt, y_pt)`, the nearest one for a point outside the text: what a double
+/// click there selects the word of.
+pub fn[T : TextLayoutPort] Scene::text_glyph_at(
+  self : Scene,
+  shaper : T,
+  id : StableId,
+  x_pt : Float,
+  y_pt : Float,
+) -> Int32? {
+  guard self.laid_out_text(id) is Some((slot, sp, x, y)) else { return None }
+  hit_test_glyph_visual_text(
+    shaper,
+    self.texts[slot],
+    sp,
+    self.text_styles[slot].font_size_pt,
+    x_pt - x,
+    y_pt - y,
+  )
+}
+
+///|
+/// Where a caret at offset `pos` stands: a rect without a width, as tall as its line. In hidden
+/// text it stands where the line that hides it ends.
+pub fn[T : TextLayoutPort] Scene::text_caret_rect(
+  self : Scene,
+  shaper : T,
+  id : StableId,
+  pos : Int32,
+  affinity~ : CaretAffinity = Downstream,
+) -> @nb.Rect? {
+  guard self.laid_out_text(id) is Some((slot, sp, x, y)) else { return None }
+  let text = self.texts[slot]
+  let lines = editable_visual_lines(
+    text,
+    sp,
+    self.text_styles[slot].font_size_pt,
+  )
+  let (found, _) = resolve_caret_visual_line(lines, pos, affinity)
+  let li = if pos < lines[found].utf16_start {
+    (found - 1).max(0)
+  } else {
+    found
+  }
+  let ln = lines[li]
+  let (top, bottom) = visual_line_band(lines, li)
+  let at = pos.clamp(min=ln.utf16_start, max=ln.utf16_start + ln.utf16_len)
+  guard caret_x_on_visual_line(shaper, sp, lines, li, at) is Some(cx) else {
+    return None
+  }
+  Some(@nb.Rect::new(x + cx, y + top, 0.0, bottom - top))
+}
+
+///|
+/// The part of the box of `id` that no box around it and no edge of the viewport cuts away,
+/// `None` when nothing of it is left.
+pub fn Scene::visible_rect(
+  self : Scene,
+  id : StableId,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+) -> @nb.Rect? {
+  guard self.abs_rect(id) is Some(rect) else { return None }
+  let (_, _, clip) = self.text_viewport_origin_and_clip(
+    id.idx,
+    viewport_w_pt,
+    viewport_h_pt,
+  )
+  rect.intersect(clip)
+}
+
+///|
+/// Draws `[start, end)` of the text of `id` as selected in `color`, until the overlays are cleared
+/// (`clear_all_text_overlays`) or the text is laid out again. Only the lines inside the viewport
+/// cost anything. A selected line break shows as a short stretch after its line.
+pub fn[T : TextLayoutPort] Scene::paint_text_selection(
+  self : Scene,
+  shaper : T,
+  id : StableId,
+  start : Int32,
+  end : Int32,
+  color : @nb.Color,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+) -> Unit {
+  guard start < end && self.laid_out_text(id) is Some((slot, sp, _, _)) else {
+    return
+  }
+  let (_, ty, clip) = self.text_viewport_origin_and_clip(
+    slot, viewport_w_pt, viewport_h_pt,
+  )
+  guard clip.w > 0.0 && clip.h > 0.0 else { return }
+  let top = Float::from_double(clip.y.to_double() - ty)
+  let text = self.texts[slot]
+  let lo = align_utf16_down(text, start)
+  let hi = align_utf16_up(text, end)
+  let lines = sp.lines
+  let newline_w = self.text_styles[slot].font_size_pt * (0.35 : Float)
+  let mut first = 0
+  let mut last = lines.length()
+  while first < last {
+    let mid = first + (last - first) / 2
+    if visual_line_band(lines, mid).1 <= top {
+      first = mid + 1
+    } else {
+      last = mid
+    }
+  }
+  let quads : Array[OverlayQuad] = []
+  for li in first..<lines.length() {
+    let (y, bottom) = visual_line_band(lines, li)
+    if y >= top + clip.h || lines[li].utf16_start >= hi {
+      break
+    }
+    let spans = if lines[li].cut is Whole {
+      visual_line_spans(shaper, sp, lines, li, text, lo, hi, newline_w)
+    } else {
+      styled_line_spans(q => shaper.line_spans(q), sp, li, lo, hi)
+    }
+    for s in spans {
+      quads.push({
+        rect: @nb.Rect::new(s.0, y, s.1 - s.0, max_f(1.0, bottom - y)),
+        color,
+      })
+    }
+  }
+  guard !quads.is_empty() else { return }
+  let ov : TextOverlay = {
+    shape_id: sp.shape_id,
+    font_epoch: sp.font_epoch,
+    selection_rects: quads,
+    marked_underlines: [],
+    caret_rect: None,
+    caret_color: color,
+  }
+  self.text_overlays[slot] = ov
+  self.grow_cull_reach(
+    self.text_anchor_inset_pt(slot) + text_overlay_reach_pt(ov),
+  )
+}
+
+///|
 /// The rects that cover `[start, end)`: top to bottom, and left to right on a line, which has
 /// several where text of both directions meets. Each is as tall as its line. The `…` of a cut line
 /// belongs to the last character before it, and hidden text has no rect.

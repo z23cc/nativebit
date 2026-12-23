@@ -145,8 +145,14 @@ struct SceneDriver {
   mut wheeled : Int32
   /// Code editing, installed by `mount_code_field` (`code_field.mbt`).
   mut code : CodeHook?
+  /// What draws over laid out text besides the focused field: code decorations and the selection
+  /// of read-only text. They run in every staged frame, over overlays that were just cleared.
+  mut painters : Array[(&@engine.TextLayoutPort) -> Unit]?
+  /// The regions of read-only text and the window's selection in them (`text_select.mbt`).
+  mut selecting : SelectHook?
   /// Pointer presses of any button so far; a click run counts only adjacent ones.
   mut presses : UInt32
+  mut double_click_ns : UInt64
   mut context_hook : ContextHook?
   /// The control whose click handler is running: a layer it opens restores focus to it.
   mut opener : @engine.StableId
@@ -297,7 +303,10 @@ pub fn SceneDriver::new(
     wheel_hook: None,
     wheeled: -1,
     code: None,
+    painters: None,
+    selecting: None,
     presses: 0U,
+    double_click_ns: 500_000_000UL,
     context_hook: None,
     opener: @engine.StableId::invalid(),
     focus_hook: None,
@@ -889,8 +898,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
         self.staged_caret = caret.map(value => (self.ime_session, value))
         self.overlay_revision = revision
       } else {
-        if self.overlay_revision is Some(_) ||
-          (self.code is Some(h) && h.decorations is Some(_)) {
+        if self.overlay_revision is Some(_) || self.painters is Some(_) {
           self.scene.clear_all_text_overlays()
         }
         self.staged_caret = None
@@ -898,9 +906,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       }
       // The primary overlay owns reveal and IME. Add decorations only after
       // its final post-scroll pass, including diagnostics on unfocused fields.
-      if early is None &&
-        self.code is Some(h) &&
-        h.decorations is Some(painters) {
+      if early is None && self.painters is Some(painters) {
         for paint in painters {
           paint(shaper)
         }

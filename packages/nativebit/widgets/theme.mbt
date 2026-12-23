@@ -225,6 +225,13 @@ pub fn Palette::tone_soft(self : Palette, tone : Tone) -> @nb.Color {
 }
 
 ///|
+/// The fill behind selected read-only text. It lets the surface through, so text keeps its own
+/// color on it in light and dark.
+pub fn Palette::selection(self : Palette) -> @nb.Color {
+  self.accent.with_opacity(0.3)
+}
+
+///|
 /// Resolved appearance of a control surface. Behaviour is the control's.
 #derive(Eq, Debug)
 pub struct ControlStyle {

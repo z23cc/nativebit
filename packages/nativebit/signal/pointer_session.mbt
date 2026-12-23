@@ -264,7 +264,7 @@ fn SceneDriver::apply_pointer_inner(
   mods : UInt32,
 ) -> Unit {
   guard button is Primary else { return }
-  if self.code is Some(hook) && hook.decorations is Some(_) {
+  if self.painters is Some(_) && self.code is Some(hook) {
     for cf in hook.fields {
       if cf.hover_code is Some(hover) {
         hover(x, y, phase is Move && self.pointer is None)

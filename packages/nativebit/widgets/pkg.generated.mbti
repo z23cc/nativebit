@@ -687,6 +687,7 @@ pub fn Palette::control_style(Self, ControlVariant, disabled? : Bool, tone? : To
 pub fn Palette::dark() -> Self
 pub fn Palette::input_style(Self, disabled? : Bool, invalid? : Bool) -> ControlStyle
 pub fn Palette::light() -> Self
+pub fn Palette::selection(Self) -> @nativebit.Color
 pub fn Palette::tone(Self, Tone) -> @nativebit.Color
 pub fn Palette::tone_soft(Self, Tone) -> @nativebit.Color
 pub fn Palette::tone_text(Self, Tone) -> @nativebit.Color
@@ -758,6 +759,11 @@ pub(all) enum SelectOutcome {
   Idle
   Picked(UInt64)
   Closed
+}
+
+pub struct Selectable {
+  node : @signal.NodeHandle
+  region : @signal.TextRegion
 }
 
 #derive(Eq, @debug.Debug)
@@ -1045,7 +1051,7 @@ pub fn Ui::color_swatches(Self, @signal.Scope, @signal.NodeHandle, UInt64, Strin
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::combo_box(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, search_label? : String, empty_label? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::command_palette(Self, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], () -> Array[CommandItem], (UInt32) -> Unit, title? : String, placeholder? : String, empty_text? : () -> String, width? : Float, visible_rows? : Int32) -> Bool
-pub fn Ui::context_menu(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, width? : Float, on_close? : () -> Unit) -> Bool
+pub fn Ui::context_menu(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, width? : Float, on_close? : () -> Unit, on_open? : () -> Unit) -> Bool
 pub fn Ui::copy_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, label? : String, done? : String, failed? : String, enabled? : () -> Bool, on_result? : (@signal.ClipboardResult) -> Unit) -> @signal.NodeHandle
 pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, width? : () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], height? : () -> Double, selection? : @signal.Signal[UInt64?], cursor? : @signal.Signal[UInt64?], overscan? : Int32, stride? : Int32, features? : GridFeatures) -> DataGrid
 pub fn Ui::data_grid_header(Self, @signal.Scope, @signal.NodeHandle, UInt64, DataGridLayout, () -> DataGridSort?, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
@@ -1096,6 +1102,7 @@ pub fn Ui::scroll_area(Self, @signal.Scope, @signal.NodeHandle, UInt64, height~ 
 pub fn Ui::scrollbar(Self, @signal.Scope, @signal.NodeHandle, @signal.Scroll, horizontal? : Bool, enabled? : () -> Bool, auto_hide? : Bool, min_thumb? : Float, reserve_height? : Bool) -> @signal.NodeHandle
 pub fn Ui::segmented_control(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
+pub fn Ui::selectable(Self, @signal.Scope, @signal.NodeHandle, UInt64, layout? : @engine.LayoutStyle, label? : String, menu? : Bool, copy_label? : String, select_all_label? : String, on_copy? : (@signal.ClipboardResult) -> Unit) -> Selectable
 pub fn Ui::set_metrics(Self, Metrics) -> Unit
 pub fn Ui::set_palette(Self, Palette) -> Unit
 pub fn Ui::set_theme(Self, Theme) -> Unit

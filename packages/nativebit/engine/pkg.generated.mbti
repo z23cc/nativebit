@@ -201,6 +201,8 @@ pub fn nbfp_to_svg_ext(FixedArray[Byte], FixedArray[Byte], UInt32) -> String rai
 
 pub fn next_code_point(String, Int32) -> Int32
 
+pub fn next_word_boundary(String, Int32) -> Int32
+
 pub let node_dirty_hit : Byte
 
 pub let node_dirty_none : Byte
@@ -228,6 +230,8 @@ pub fn place(@nativebit.Rect, Float, Float, @nativebit.Rect, Placement, gap_pt? 
 pub fn point_in_rounded_rect(Float, Float, Float, Float, Float, Float, Float, Float, Float, Float) -> Bool
 
 pub fn prev_code_point(String, Int32) -> Int32
+
+pub fn prev_word_boundary(String, Int32) -> Int32
 
 pub fn quad_is_fully_transparent(NbQuad) -> Bool
 
@@ -1380,6 +1384,7 @@ pub fn Scene::node_surface(Self, StableId) -> SurfaceSpec?
 pub fn Scene::on_submit_result(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
 pub fn Scene::on_submit_result_presented(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
 pub fn Scene::overflow_of(Self, StableId) -> Overflow?
+pub fn[T : TextLayoutPort] Scene::paint_text_selection(Self, T, StableId, Int32, Int32, @nativebit.Color, Float, Float) -> Unit
 pub fn Scene::picture_px(Self, StableId, Float, Float, Float) -> (Int32, Int32)?
 pub fn[T : TextLayoutPort] Scene::place_overlay_layers(Self, Float, Float, T) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::presented_rect(Self, StableId) -> @nativebit.Rect?
@@ -1448,6 +1453,9 @@ pub fn Scene::sync_spring_targets(Self, UInt64) -> Unit
 pub fn Scene::sync_springs_after_reconcile(Self, FrameArena) -> Unit
 pub fn Scene::tab_candidate(Self, Bool, Float, Float) -> StableId
 pub fn Scene::take_scroll_settled(Self) -> Array[(StableId, Int32, Int32, Float, Float)]
+pub fn[T : TextLayoutPort] Scene::text_caret_at(Self, T, StableId, Float, Float) -> (Int32, CaretAffinity)?
+pub fn[T : TextLayoutPort] Scene::text_caret_rect(Self, T, StableId, Int32, affinity? : CaretAffinity) -> @nativebit.Rect?
+pub fn[T : TextLayoutPort] Scene::text_glyph_at(Self, T, StableId, Float, Float) -> Int32?
 pub fn Scene::text_of(Self, StableId) -> (String, TextStyle)?
 pub fn[T : TextLayoutPort] Scene::text_position_at(Self, T, StableId, Float, Float) -> Int32?
 pub fn Scene::text_range_at(Self, StableId, Int32, line? : Bool) -> (Int32, Int32)?
@@ -1466,6 +1474,7 @@ pub fn Scene::var_vl_state(Self, StableId) -> (Int32, Int32, Double, Double, Int
 pub fn Scene::virtual_list_needs_bucket(Self, StableId) -> Int32?
 pub fn Scene::virtual_list_restore_ready(Self, StableId) -> Double?
 pub fn Scene::virtual_list_state(Self, StableId) -> (Double, Int32, Int32, Double, Int32, Int32)?
+pub fn Scene::visible_rect(Self, StableId, Float, Float) -> @nativebit.Rect?
 pub fn Scene::window_rect(Self, StableId) -> @nativebit.Rect?
 pub fn[T] Scene::window_regions(Self, @nativebit.Rect, @nativebit.Rect, (StableId) -> T?, (StableId) -> Bool) -> Array[(T, @nativebit.Rect)]
 

@@ -269,7 +269,8 @@ fn char_word_class(text : String, pos : Int32) -> Int32 {
 }
 
 ///|
-fn prev_word_boundary(text : String, pos : Int32) -> Int32 {
+/// Where the word before `pos` starts, as Option+Left moves.
+pub fn prev_word_boundary(text : String, pos : Int32) -> Int32 {
   let mut p = align_utf16_down(text, pos)
   // Skip whitespace left
   while p > 0 {
@@ -302,7 +303,8 @@ fn prev_word_boundary(text : String, pos : Int32) -> Int32 {
 }
 
 ///|
-fn next_word_boundary(text : String, pos : Int32) -> Int32 {
+/// Where the word after `pos` ends, as Option+Right moves.
+pub fn next_word_boundary(text : String, pos : Int32) -> Int32 {
   let len = text.length()
   let mut p = align_utf16_down(text, pos)
   // Skip whitespace right

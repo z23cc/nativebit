@@ -68,12 +68,10 @@ priv struct CodeHook {
   replacing : Ref[Bool]
   /// The exact UTF-16 bounds of the next edit, when its maker knows them.
   bounds : Ref[(Int32, Int32, Int32)?]
-  double_click_ns : Ref[UInt64]
   edit : (FieldRef, (FieldRef) -> Bool) -> Bool
   /// Runs once focus has settled after the frame's layout: the reveals asked
   /// for since the last one.
   stage : (&@engine.TextLayoutPort) -> Unit
-  mut decorations : Array[(&@engine.TextLayoutPort) -> Unit]?
   /// Puts back what the last `stage` marked shown, for a pass the font epoch
   /// discarded: the next pass reveals it again.
   rewind : () -> Unit
@@ -154,7 +152,6 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
     intent,
     replacing,
     bounds,
-    double_click_ns: Ref(500_000_000UL),
     edit: (field, f) => {
       let kind = intent.val
       let insert = replacing.val || kind is Some(Paste)
@@ -267,7 +264,6 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
       }
       staged.clear()
     },
-    decorations: None,
     stage: shaper => {
       let focus = self.window_text_focus()
       let mut revealed = false
@@ -663,7 +659,7 @@ fn SceneDriver::code_press(
     ns > 0UL &&
     cf.click_ns > 0UL &&
     ns >= cf.click_ns &&
-    ns - cf.click_ns <= self.code_hook().double_click_ns.val &&
+    ns - cf.click_ns <= self.double_click_ns &&
     cf.click_session == self.ime_session &&
     dx.abs() <= 4.0 &&
     dy.abs() <= 4.0
@@ -720,14 +716,14 @@ fn SceneDriver::code_drag(
 }
 
 ///|
-/// The double-click interval of code fields, in nanoseconds of the host's
-/// pointer event time (`push_pointer(now_ns~)`). Presses without a time never
-/// count as repeated clicks.
+/// The double-click interval of code fields and selectable text, in
+/// nanoseconds of the host's pointer event time (`push_pointer(now_ns~)`).
+/// Presses without a time never count as repeated clicks.
 pub fn SceneDriver::set_double_click_interval_ns(
   self : SceneDriver,
   interval : UInt64,
 ) -> Unit {
-  self.code_hook().double_click_ns.val = interval
+  self.double_click_ns = interval
 }
 
 ///|
@@ -1045,14 +1041,6 @@ pub fn SceneDriver::bind_code_decorations(
       notify(offset)
     })
   }
-  let painters = match hook.decorations {
-    Some(painters) => painters
-    None => {
-      let painters = []
-      hook.decorations = Some(painters)
-      painters
-    }
-  }
   sc.effect(() => {
     let _ = buffer.display()
     if buffer.is_composing() {
@@ -1074,18 +1062,35 @@ pub fn SceneDriver::bind_code_decorations(
       )
     }
   }
+  self.add_painter(sc, paint)
+  sc.on_cleanup(() => cf.hover_code = None)
+  true
+}
+
+///|
+/// Runs `paint` in every staged frame until `sc` goes.
+fn SceneDriver::add_painter(
+  self : SceneDriver,
+  sc : Scope,
+  paint : (&@engine.TextLayoutPort) -> Unit,
+) -> Unit {
+  let painters = match self.painters {
+    Some(painters) => painters
+    None => {
+      let painters = []
+      self.painters = Some(painters)
+      painters
+    }
+  }
   painters.push(paint)
   sc.on_cleanup(() => {
-    cf.hover_code = None
     if painters.search_by(p => physical_equal(p, paint)) is Some(i) {
       painters.remove(i) |> ignore
     }
     if painters.is_empty() {
-      hook.decorations = None
+      self.painters = None
     }
   })
-
-  true
 }
 
 ///|

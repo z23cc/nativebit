@@ -62,6 +62,7 @@ pub fn Ui::menu(
 /// A menu that opens on a Secondary press on `target`, or inside it, at the pointer: the
 /// root menu `menu_id` placed in the window at the press point, otherwise as `Ui::menu`. The
 /// press first ends the primary pointer's session, so a press held through it clicks nothing.
+/// `on_open` runs before the menu opens, so focus moved there is where closing returns it.
 ///
 /// The menu lives no longer than `sc`, `target` and the layered root mounted now (rule J2):
 /// when any of them goes, the handler is unregistered and an open menu with its submenus is taken
@@ -77,6 +78,7 @@ pub fn Ui::context_menu(
   on_pick : (UInt32) -> Unit,
   width~ : Float = 220.0,
   on_close? : () -> Unit,
+  on_open? : () -> Unit,
 ) -> Bool {
   guard self.driver.layer_scope(sc) is Some(sc) else { return false }
   // The target's scope takes the declaration down with it; the link goes with whichever is
@@ -107,6 +109,9 @@ pub fn Ui::context_menu(
   let registered = self.driver.on_context_menu(
     target,
     (x, y) => {
+      if on_open is Some(f) {
+        f()
+      }
       at.set((x, y))
       let (next, _) = menu_update(model.peek(), Open(menu_id), items)
       model.set_if_changed(next) |> ignore

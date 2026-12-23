@@ -144,6 +144,60 @@ RichRun::new("已选 \{count.get()} 项", key=1UL, on_press=() => open_selection
 
 需要更新依赖这些结果的节点时，用 `SceneDriver::on_layout` 注册回调。每次布局后回调收到 `true`，不需要布局的帧里收到 `false`。`Ui::rich_text` 就是这样放置链接的。
 
+## 选择与复制
+
+默认情况下，`Ui::text` 和 `Ui::rich_text` 不能选择。把它们放进 `Ui::selectable` 返回的容器，用户就能跨多个段落选择并复制。
+
+```moonbit
+let area = ui.selectable(sc, parent, 40UL, label="Release notes")
+ui.text(sc, area.node, () => title.get(), size=20.0, color=p => p.text_primary) |> ignore
+ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_primary) |> ignore
+```
+
+| 操作 | 结果 |
+|---|---|
+| 拖动 | 按字符选择。拖过滚动区域的边缘时自动滚动 |
+| 双击、三击 | 选中单词、一行，继续拖动时按单词或行扩展 |
+| Shift+单击 | 从原来的起点选到这里 |
+| `⌘A`、`⌘C`（Windows 和 Linux 为 `Ctrl`） | 全选、复制 |
+| Shift+方向键 | 移动终点。加 Alt 按单词移动，主修饰键是 Ctrl 时加 Ctrl 也一样 |
+| Escape | 清除选区。区域位于可用 Escape 关闭的弹层里时，先关闭弹层 |
+| 右键 | 打开“复制”和“全选”菜单，需要分层根节点。`menu=false` 关闭菜单 |
+
+键盘操作要求焦点在区域内，单击文字或按 Tab 都可以移入焦点。
+
+单击链接仍会打开它，从链接上开始拖动则是选择，松开时不会打开链接。按钮、输入框等控件里的文字不参与选择。列表标记之类的装饰文字用 `driver.skip_selection(node)` 排除。触摸屏上拖动是滚动，目前没有长按选择。
+
+### 选区何时结束
+
+一个窗口只有一个选区，开始新的选区会清除旧的。选区的两端记录文字的 `key` 和 UTF-16 偏移，不记录节点，所以行滚出屏幕后选区仍然有效。
+
+- 文字在末尾增长时，选区保持不变。两端之间的文字可以随意改变。
+- 端点之前的文字被改写，或者端点所在的文字被移除时，选区结束。
+- 文本框获得焦点，或者按下区域外的空白处时，选区结束。按下区域外的按钮不影响选区，所以工具栏上的“复制”按钮可以使用它。
+
+`area.region` 提供 `selection`、`has_selection`、`selected_text`、`select`、`select_all`、`copy` 和 `clear`。前两个可以在响应式函数里读取。
+
+### 复制的内容
+
+每段文字占一行，用换行符连接。复制结果取自完整的文字：两端之间被 `…` 或 `max_lines` 隐藏的部分也会复制，`…` 本身不会。选到被截断的行尾，等于选到这一行隐藏部分的末尾。
+
+复制通过宿主的剪贴板命令完成，`on_copy` 收到 `Done`、`Denied` 或 `Unavailable`。
+
+### 虚拟列表与自定义排版
+
+虚拟列表只为可见的行创建节点，差异视图和日志也是如此。这类控件直接调用 `SceneDriver::text_region`，用 [TextItems](../packages/nativebit/signal/text_select.mbt) 列出全部文字的顺序、`key`、内容和连接符，再报告当前有哪些节点。全选和复制读取 `TextItems`，不需要创建节点。
+
+### 无障碍
+
+| 宿主 | 朗读文字 | 选区 |
+|---|---|---|
+| macOS VoiceOver | 每段文字是独立的静态文本 | 不提供 |
+| Windows UIA | 同上 | 不提供 |
+| Web ARIA 镜像 | 同上 | 不提供 |
+
+NBAX v6 只为文本框传递选区，所以辅助技术能读到完整文字，但读不到只读文字的选区。全选和复制的快捷键不受影响。
+
 ## 宿主差异
 
 | 宿主 | 界面字体与等宽字体 | 需要注意 |

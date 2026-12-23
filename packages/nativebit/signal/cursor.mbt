@@ -21,6 +21,8 @@ pub(all) struct CursorPoint {
 /// that binds none links none of it.
 priv struct CursorHook {
   nodes : Map[UInt64, (CursorPoint) -> CursorKind?]
+  /// The inline links (`mark_link`), which are part of the text around them.
+  links : Map[UInt64, Unit]
   /// Takes the driver as an argument, since one it held would hold it back.
   resolve : (SceneDriver) -> CursorKind?
 }
@@ -31,13 +33,15 @@ fn resolve_cursor(
   nodes : Map[UInt64, (CursorPoint) -> CursorKind?],
 ) -> CursorKind? {
   let scene = driver.scene
-  let drag = match driver.pointer {
-    Some({ drag, .. }) => drag
-    None => None
-  }
-  let (top, x, y) = match drag {
-    Some(s) => (s.id, s.window_x, s.window_y)
-    None => {
+  let mut drag = None
+  let (top, x, y) = match driver.pointer {
+    Some({ drag: Some(s), click, .. }) => {
+      drag = Some(s)
+      // The press is a click until its drag is claimed.
+      let from = if click.is_present() && !s.claimed { click } else { s.id }
+      (from, s.window_x, s.window_y)
+    }
+    _ => {
       guard driver.pointer_at is Some((x, y)) else { return None }
       (driver.hit_accepted(x, y, false), x, y)
     }
@@ -79,8 +83,8 @@ fn resolve_cursor(
 /// Gives `node` and what is in it a cursor. `cursor` says which one for where the pointer is, and
 /// `None` leaves it to the nodes around. The closest node decides: one bound here, a text field with
 /// its I-beam, or a control that can be clicked, which has the platform's own. A drag keeps to the
-/// node it began on until it ends, wherever the pointer goes. In a disabled box nothing has a
-/// cursor of its own.
+/// node it began on until it ends, wherever the pointer goes, and to the control that a release
+/// would still click before `claim_drag`. In a disabled box nothing has a cursor of its own.
 ///
 /// `cursor` runs after input and after each frame while the pointer is there, so it only reads. The
 /// binding goes with the node's `Scope`, and a second one replaces it. Returns `false` for a node of
@@ -97,7 +101,11 @@ pub fn SceneDriver::bind_cursor(
     Some(h) => h
     None => {
       let nodes : Map[UInt64, (CursorPoint) -> CursorKind?] = Map([])
-      let h : CursorHook = { nodes, resolve: d => resolve_cursor(d, nodes), }
+      let h : CursorHook = {
+        nodes,
+        links: Map([]),
+        resolve: d => resolve_cursor(d, nodes),
+      }
       self.cursor_hook = Some(h)
       h
     }
@@ -114,7 +122,14 @@ pub fn SceneDriver::bind_cursor(
 /// Makes `node` an inline link, which has a pointing hand on every host. What it does when pressed
 /// is `on_action`'s.
 pub fn SceneDriver::mark_link(self : SceneDriver, node : NodeHandle) -> Bool {
-  self.bind_cursor(node, _ => Some(PointingHand))
+  guard self.bind_cursor(node, _ => Some(PointingHand)) &&
+    self.cursor_hook is Some(h) else {
+    return false
+  }
+  let key = pack_id(node.id())
+  h.links[key] = ()
+  node.scope().on_cleanup(() => h.links.remove(key))
+  true
 }
 
 ///|

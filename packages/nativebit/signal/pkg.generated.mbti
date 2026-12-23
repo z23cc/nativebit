@@ -524,6 +524,7 @@ pub fn SceneDriver::set_viewport(Self, Float, Float) -> Unit
 pub fn SceneDriver::set_window_action(Self, ((WindowControl) -> Bool)?) -> Unit
 pub fn SceneDriver::set_window_maximized(Self, Bool) -> Unit
 pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit, exit_target? : () -> @engine.StableId) -> Bool
+pub fn SceneDriver::skip_selection(Self, NodeHandle) -> Bool
 pub fn SceneDriver::staged_ext_packet(Self) -> StagedExtPacket?
 pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?
@@ -536,6 +537,7 @@ pub fn SceneDriver::take_clipboard_writes(Self) -> Array[String]
 pub fn SceneDriver::take_context_menu_request(Self) -> ContextMenuRequest?
 pub fn SceneDriver::text_position_at(Self, NodeHandle, Float, Float) -> Int32?
 pub fn SceneDriver::text_range_rects(Self, NodeHandle, Int32, Int32) -> Array[@nativebit.Rect]
+pub fn SceneDriver::text_region(Self, NodeHandle, color~ : () -> @nativebit.Color, items? : () -> TextItems, focus? : NodeHandle, on_copy? : (ClipboardResult) -> Unit) -> TextRegion
 pub fn SceneDriver::timer(Self, Scope, () -> Unit) -> Timer
 pub fn SceneDriver::titlebar_insets(Self) -> TitlebarInsets
 pub fn SceneDriver::toggle_maximize_window(Self) -> Bool
@@ -672,6 +674,35 @@ pub fn TextBuffer::set_text(Self, String, dirty? : Bool) -> Bool
 pub fn TextBuffer::state(Self) -> @engine.TextEditState
 pub fn TextBuffer::text(Self) -> String
 pub fn TextBuffer::unmark(Self) -> Bool
+
+pub(all) struct TextItems {
+  count : () -> Int32
+  key : (Int32) -> UInt64
+  index : (UInt64) -> Int32?
+  text : (Int32) -> String
+  shown : () -> Array[(Int32, @engine.StableId)]
+  joint : (Int32) -> String
+  reveal : (Int32) -> Unit
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TextPoint {
+  key : UInt64
+  offset : Int32
+}
+
+pub struct TextRegion {
+  node : NodeHandle
+  // private fields
+}
+pub fn TextRegion::clear(Self) -> Unit
+pub fn TextRegion::copy(Self) -> Unit
+pub fn TextRegion::has_selection(Self) -> Bool
+pub fn TextRegion::select(Self, TextPoint, TextPoint) -> Bool
+pub fn TextRegion::select_all(Self) -> Unit
+pub fn TextRegion::selected_text(Self) -> String
+pub fn TextRegion::selection(Self) -> (TextPoint, TextPoint)?
+pub fn TextRegion::take_focus(Self) -> Unit
 
 type Timer
 pub fn Timer::is_pending(Self) -> Bool

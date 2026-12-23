@@ -103,7 +103,7 @@
 | 字重、斜体、字体族、下划线 | 有 | `Ui::rich_text`、`TextRun`，另有背景、删除线、字号倍数和行内链接，见[文本样式](text.md)。Web 端含双向控制字符的段落按单一方向近似排布 |
 | 省略号、行数上限、对齐、行高 | 有 | `Ui::text` 的 `format` 参数，三个宿主的截断规则相同 |
 | 字间距 | 有 | [段落和片段](text.md#字间距) 都可以按点设置，三个宿主支持 |
-| Text selection | P35 | 只读文本的选择与复制。文本命中和区间矩形接口已有，缺选择交互 |
+| Text selection | 有 | `Ui::selectable` 跨段落选择与复制，虚拟列表用 `SceneDriver::text_region`，见[选择与复制](text.md#选择与复制)。触摸屏没有长按选择 |
 | Text view、Markdown | P35 | 可在 `Ui::rich_text` 之上实现 |
 | Diff view | P35 | 文本片段样式已有，缺逐行背景 |
 | ANSI log | P35 | 复用终端解析器 |

@@ -28,6 +28,12 @@ pub let nbax_version_v4 : UInt16 = (4 : UInt16)
 pub let nbax_version_v5 : UInt16 = (5 : UInt16)
 
 ///|
+/// `NBAX` v6 adds roles 25..36 and the `ax_node_flag_expandable` bit. On them row_index is a
+/// 1-based level (`Heading`, `TreeItem`), a position in basis points (`Slider`, `ProgressBar`,
+/// where -1 is indeterminate) or -1; record layout is unchanged.
+pub let nbax_version_v6 : UInt16 = (6 : UInt16)
+
+///|
 pub let ax_role_max_v1 : UInt32 = 10U
 
 ///|
@@ -41,6 +47,9 @@ pub let ax_role_max_v4 : UInt32 = 23U
 
 ///|
 pub let ax_role_max_v5 : UInt32 = 24U
+
+///|
+pub let ax_role_max_v6 : UInt32 = 36U
 
 ///|
 pub let ax_node_mask_v1 : UInt32 = 63U
@@ -58,33 +67,50 @@ pub let ax_node_mask_v4 : UInt32 = 0x7FFU
 pub let ax_node_mask_v5 : UInt32 = 0xFFFU
 
 ///|
+pub let ax_node_mask_v6 : UInt32 = 0x1FFFU
+
+///|
 pub let ax_node_flag_focusable : UInt32 = 1U << 9
 
 ///|
-/// v2 only; valid solely on `CheckBox`, `RadioButton` and `Switch` records.
+/// From v2; valid solely on `CheckBox`, `RadioButton`, `Switch` and v6 `ToggleButton` records.
 pub let ax_node_flag_checked : UInt32 = 64U
 
 ///|
-/// v3 only; valid solely on `Tab` and `ListOption` records.
+/// From v3; valid solely on `Tab`, `ListOption` and v6 `TreeItem` records.
 pub let ax_node_flag_selected : UInt32 = 1U << 7
 
 ///|
-/// v3 only; valid solely on `ComboBox` records.
+/// From v3; valid solely on `ComboBox`, v6 `Disclosure` and expandable v6 `TreeItem` records.
 pub let ax_node_flag_expanded : UInt32 = 1U << 8
 
 ///|
-/// v3 only; valid solely on enabled `ListOption` records.
+/// From v3; valid solely on enabled `ListOption` and v6 `TreeItem` records.
 pub let ax_node_flag_active : UInt32 = 1U << 10
 
 ///|
-/// v5 only; valid solely on the roles `ax_role_allows_invalid` accepts.
+/// From v5; valid solely on the roles `ax_role_allows_invalid` accepts.
 pub let ax_node_flag_invalid : UInt32 = 1U << 11
+
+///|
+/// v6 only; valid solely on `TreeItem` records. A leaf has it clear.
+pub let ax_node_flag_expandable : UInt32 = 1U << 12
 
 ///|
 pub let ax_action_expand : UInt32 = 4U
 
 ///|
 pub let ax_action_collapse : UInt32 = 5U
+
+///|
+pub let ax_action_increment : UInt32 = 6U
+
+///|
+pub let ax_action_decrement : UInt32 = 7U
+
+///|
+/// `Slider` and `ProgressBar` row_index at the end of the range, in basis points.
+pub let ax_range_max : Int32 = 10000
 
 ///|
 let ax_role_text_field : UInt32 = 3U
@@ -135,6 +161,42 @@ pub let ax_role_modal_dialog : UInt32 = 23U
 pub let ax_role_error_message : UInt32 = 24U
 
 ///|
+let ax_role_link : UInt32 = 25U
+
+///|
+let ax_role_toggle_button : UInt32 = 26U
+
+///|
+let ax_role_disclosure : UInt32 = 27U
+
+///|
+let ax_role_slider : UInt32 = 28U
+
+///|
+let ax_role_progress_bar : UInt32 = 29U
+
+///|
+let ax_role_separator : UInt32 = 30U
+
+///|
+let ax_role_toolbar : UInt32 = 31U
+
+///|
+let ax_role_menu_bar : UInt32 = 32U
+
+///|
+let ax_role_image : UInt32 = 33U
+
+///|
+let ax_role_heading : UInt32 = 34U
+
+///|
+let ax_role_tree : UInt32 = 35U
+
+///|
+let ax_role_tree_item : UInt32 = 36U
+
+///|
 /// The v5 controls whose value can be rejected, so `ax_node_flag_invalid` and an
 /// `ErrorMessage` owner relationship are meaningful on them (`aria-invalid` parity).
 pub fn ax_role_allows_invalid(role : UInt32) -> Bool {
@@ -160,8 +222,11 @@ let ax_flag_expanded_state : UInt32 = 1U << 19
 let ax_flag_active_state : UInt32 = 1U << 20
 
 ///|
-/// Invalid control state; lowered to the wire `ax_node_flag_invalid` only under v5.
+/// Invalid control state; lowered to the wire `ax_node_flag_invalid` only from v5.
 pub let ax_flag_invalid_state : UInt32 = 1U << 21
+
+///|
+let ax_flag_expandable_state : UInt32 = 1U << 22
 
 ///|
 pub let nbax_header_bytes : Int32 = 32
@@ -265,6 +330,23 @@ pub(all) enum AxRole {
   ModalDialog
   /// v5 error text owned by the invalid control named through row_index.
   ErrorMessage
+  /// v6 roles. row_index is the level of a `Heading` or `TreeItem` and the position of a
+  /// `Slider` or `ProgressBar`.
+  Link
+  /// Pressed.
+  ToggleButton(Bool)
+  /// Expanded.
+  Disclosure(Bool)
+  Slider
+  ProgressBar
+  Separator
+  Toolbar
+  MenuBar
+  Image
+  Heading
+  Tree
+  /// Selected, active, expanded (`None` for a leaf).
+  TreeItem(Bool, Bool, Bool?)
 }
 
 ///|
@@ -295,14 +377,27 @@ pub fn AxRole::to_u32(self : AxRole) -> UInt32 {
     Status => ax_role_status
     ModalDialog => ax_role_modal_dialog
     ErrorMessage => ax_role_error_message
+    Link => ax_role_link
+    ToggleButton(_) => ax_role_toggle_button
+    Disclosure(_) => ax_role_disclosure
+    Slider => ax_role_slider
+    ProgressBar => ax_role_progress_bar
+    Separator => ax_role_separator
+    Toolbar => ax_role_toolbar
+    MenuBar => ax_role_menu_bar
+    Image => ax_role_image
+    Heading => ax_role_heading
+    Tree => ax_role_tree
+    TreeItem(_, _, _) => ax_role_tree_item
   }
 }
 
 ///|
-/// Checked state of a checkable role (`CheckBox`, `RadioButton`, `Switch`), `None` otherwise.
+/// Checked state of a checkable role (`CheckBox`, `RadioButton`, `Switch`, `ToggleButton`),
+/// `None` otherwise.
 pub fn AxRole::checked(self : AxRole) -> Bool? {
   match self {
-    CheckBox(c) | RadioButton(c) | Switch(c) => Some(c)
+    CheckBox(c) | RadioButton(c) | Switch(c) | ToggleButton(c) => Some(c)
     _ => None
   }
 }
@@ -317,6 +412,7 @@ fn AxRole::with_states(
   selected_bit : UInt32,
   expanded_bit : UInt32,
   active_bit : UInt32,
+  expandable_bit : UInt32,
 ) -> AxRole {
   let checked = (bits & checked_bit) != 0U
   let selected = (bits & selected_bit) != 0U
@@ -327,6 +423,18 @@ fn AxRole::with_states(
     Tab(_) => Tab(selected)
     ComboBox(_) => ComboBox((bits & expanded_bit) != 0U)
     ListOption(_, _) => ListOption(selected, (bits & active_bit) != 0U)
+    ToggleButton(_) => ToggleButton(checked)
+    Disclosure(_) => Disclosure((bits & expanded_bit) != 0U)
+    TreeItem(_, _, _) =>
+      TreeItem(
+        selected,
+        (bits & active_bit) != 0U,
+        if (bits & expandable_bit) != 0U {
+          Some((bits & expanded_bit) != 0U)
+        } else {
+          None
+        },
+      )
     r => r
   }
 }
@@ -335,12 +443,21 @@ fn AxRole::with_states(
 /// Role state as wire node flags, before the encoder's enabled/version gating.
 fn AxRole::wire_state_flags(self : AxRole) -> UInt32 {
   match self {
-    CheckBox(true) | RadioButton(true) | Switch(true) => ax_node_flag_checked
+    CheckBox(true) | RadioButton(true) | Switch(true) | ToggleButton(true) =>
+      ax_node_flag_checked
     Tab(true) => ax_node_flag_selected
-    ComboBox(true) => ax_node_flag_expanded
+    ComboBox(true) | Disclosure(true) => ax_node_flag_expanded
     ListOption(selected, active) =>
       (if selected { ax_node_flag_selected } else { 0U }) |
       (if active { ax_node_flag_active } else { 0U })
+    TreeItem(selected, active, expanded) =>
+      (if selected { ax_node_flag_selected } else { 0U }) |
+      (if active { ax_node_flag_active } else { 0U }) |
+      (match expanded {
+        Some(true) => ax_node_flag_expandable | ax_node_flag_expanded
+        Some(false) => ax_node_flag_expandable
+        None => 0U
+      })
     _ => 0U
   }
 }
@@ -373,6 +490,18 @@ pub fn AxRole::from_u32(v : UInt32) -> AxRole? {
     22U => Some(Status)
     23U => Some(ModalDialog)
     24U => Some(ErrorMessage)
+    25U => Some(Link)
+    26U => Some(ToggleButton(false))
+    27U => Some(Disclosure(false))
+    28U => Some(Slider)
+    29U => Some(ProgressBar)
+    30U => Some(Separator)
+    31U => Some(Toolbar)
+    32U => Some(MenuBar)
+    33U => Some(Image)
+    34U => Some(Heading)
+    35U => Some(Tree)
+    36U => Some(TreeItem(false, false, None))
     _ => None
   }
 }
@@ -396,6 +525,7 @@ pub fn AxMeta::role(self : AxMeta) -> AxRole {
         ax_flag_selected_state,
         ax_flag_expanded_state,
         ax_flag_active_state,
+        ax_flag_expandable_state,
       )
     None => None
   }
@@ -418,6 +548,9 @@ pub fn AxRole::meta_bits(self : AxRole) -> UInt32 {
   if (state & ax_node_flag_active) != 0U {
     bits = bits | ax_flag_active_state
   }
+  if (state & ax_node_flag_expandable) != 0U {
+    bits = bits | ax_flag_expandable_state
+  }
   bits
 }
 
@@ -428,7 +561,7 @@ pub fn AxMeta::is_hidden(self : AxMeta) -> Bool {
 
 ///|
 /// Declared through `Element::ax_invalid`; published as `ax_node_flag_invalid` on the roles
-/// `ax_role_allows_invalid` accepts, and only in `NBAX` v5 packets.
+/// `ax_role_allows_invalid` accepts, and only in `NBAX` v5 and later packets.
 pub fn AxMeta::is_invalid(self : AxMeta) -> Bool {
   (self.role_flags & ax_flag_invalid_state) != 0U
 }
@@ -445,6 +578,10 @@ pub(all) enum AxAction {
   Expand(UInt64)
   /// v3 `ax_action_collapse`; always targets the explicit packed ID, with empty text.
   Collapse(UInt64)
+  /// v6 `ax_action_increment`; always targets the explicit packed ID, with empty text.
+  Increment(UInt64)
+  /// v6 `ax_action_decrement`; always targets the explicit packed ID, with empty text.
+  Decrement(UInt64)
 }
 
 ///|
@@ -454,7 +591,42 @@ fn nbax_valid_version(version : UInt16) -> Bool {
   version == nbax_version_v2 ||
   version == nbax_version_v3 ||
   version == nbax_version_v4 ||
-  version == nbax_version_v5
+  version == nbax_version_v5 ||
+  version == nbax_version_v6
+}
+
+///|
+/// Mirrors `nb_ax_v6_role_mask` in `platform/common/nb_ax_wire.h`: every node flag a v6 role
+/// 25..36 may carry, value mode bits included; 0 for any other role.
+fn ax_v6_role_mask(role : UInt32) -> UInt32 {
+  let value_mode = 3U << 4
+  let control = ax_node_flag_enabled |
+    ax_node_flag_focused |
+    ax_node_flag_focusable |
+    value_mode
+  if role == ax_role_link {
+    control | ax_node_flag_press
+  } else if role == ax_role_toggle_button {
+    control | ax_node_flag_press | ax_node_flag_checked
+  } else if role == ax_role_disclosure {
+    control | ax_node_flag_press | ax_node_flag_expanded
+  } else if role == ax_role_slider || role == ax_role_tree {
+    control
+  } else if role == ax_role_tree_item {
+    control |
+    ax_node_flag_press |
+    ax_node_flag_selected |
+    ax_node_flag_active |
+    ax_node_flag_expanded |
+    ax_node_flag_expandable
+  } else if role == ax_role_progress_bar {
+    // Passive, but its readable value ("42%") travels in the value string.
+    ax_node_flag_enabled | value_mode
+  } else if role > ax_role_max_v5 && role <= ax_role_max_v6 {
+    ax_node_flag_enabled
+  } else {
+    0U
+  }
 }
 
 ///|
@@ -466,6 +638,21 @@ fn nbax_valid_role_flags(
 ) -> Bool {
   if role == 0U {
     return false
+  }
+  if version == nbax_version_v6 {
+    if role <= ax_role_max_v5 {
+      return nbax_valid_role_flags(nbax_version_v5, role, flags)
+    }
+    if role > ax_role_max_v6 || (flags & ax_v6_role_mask(role).lnot()) != 0U {
+      return false
+    }
+    if (flags & (ax_node_flag_focusable | ax_node_flag_active)) != 0U &&
+      (flags & ax_node_flag_enabled) == 0U {
+      return false
+    }
+    return role != ax_role_tree_item ||
+      (flags & ax_node_flag_expanded) == 0U ||
+      (flags & ax_node_flag_expandable) != 0U
   }
   if version == nbax_version {
     return role <= ax_role_max_v1 && (flags & ax_node_mask_v1.lnot()) == 0U
@@ -523,9 +710,10 @@ fn nbax_valid_role_flags(
 ///|
 /// Mirrors `nb_ax_valid_relation` in `platform/common/nb_ax_wire.h`: on `TabPanel`/`ListBox`
 /// `row_index` is -1 or an earlier selected `Tab` / expanded `ComboBox`; on a v4 `Tooltip` it is
-/// -1 or any earlier node of role 1..20; on a v5 `ErrorMessage` it is -1 or an earlier invalid
-/// control (`aria-errormessage` is only honored while `aria-invalid` holds). Callers pass 0/0 for
-/// the target unless `0 <= idx < current`.
+/// -1 or any earlier node of role 1..20 or 25..36; on a v5 `ErrorMessage` it is -1 or an earlier
+/// invalid control (`aria-errormessage` is only honored while `aria-invalid` holds). On the v6
+/// roles row_index is a 1-based level, a position in basis points (-1 for an indeterminate
+/// `ProgressBar`) or -1. Callers pass 0/0 for the target unless `0 <= idx < current`.
 fn nbax_valid_relation(
   role : UInt32,
   idx : Int32,
@@ -533,6 +721,16 @@ fn nbax_valid_relation(
   target_role : UInt32,
   target_flags : UInt32,
 ) -> Bool {
+  if role > ax_role_max_v5 {
+    return if role == ax_role_heading || role == ax_role_tree_item {
+      idx >= 1
+    } else if role == ax_role_slider {
+      idx >= 0 && idx <= ax_range_max
+    } else {
+      idx == -1 ||
+      (role == ax_role_progress_bar && idx >= 0 && idx <= ax_range_max)
+    }
+  }
   if role != ax_role_tab_panel &&
     role != ax_role_list_box &&
     role != ax_role_tooltip &&
@@ -546,7 +744,8 @@ fn nbax_valid_relation(
     return false
   }
   if role == ax_role_tooltip {
-    return target_role > 0U && target_role <= ax_role_max_v3
+    return target_role > 0U &&
+      (target_role <= ax_role_max_v3 || target_role > ax_role_max_v5)
   }
   if role == ax_role_error_message {
     return ax_role_allows_invalid(target_role) &&
@@ -985,9 +1184,78 @@ pub fn encode_nbax_v5(
 }
 
 ///|
-/// v4 roles 21..23 and the v5 role 24 are passive: only the enabled bit may be published.
+/// Encode an `AxSnapshot` into `NBAX` v6 wire bytes: v5 plus roles 25..36. Only for hosts that
+/// advertise `shell_cap_nbax_v6`. Press, settable and focusable are dropped from a new role that
+/// cannot carry them and its row_index is clamped to the range the role gives it. Aborts if a
+/// passive node is focused. Below v6 each new role is published as the v1 role it falls back to.
+pub fn encode_nbax_v6(
+  snap : AxSnapshot,
+  rev : UInt32,
+  last_published_values : Map[UInt64, String],
+  is_focusable~ : (UInt64) -> Bool = _ => false,
+  is_invalid~ : (UInt64) -> Bool = _ => false,
+  label_subbudget_bytes~ : Int32 = nbax_label_subbudget_bytes,
+  str_pool_max_bytes~ : Int32 = nbax_str_pool_max_bytes,
+  max_inline_value_bytes~ : Int32 = nbax_max_inline_value_bytes,
+) -> AxEncodedPacket {
+  encode_nbax(
+    snap,
+    rev,
+    last_published_values,
+    nbax_version_v6,
+    label_subbudget_bytes,
+    str_pool_max_bytes,
+    max_inline_value_bytes,
+    is_focusable~,
+    is_invalid~,
+  )
+}
+
+///|
+/// Roles that publish no more than the enabled bit and, for `ProgressBar`, a value.
 fn ax_role_is_passive(role : UInt32) -> Bool {
-  role > ax_role_max_v3 && role <= ax_role_max_v5
+  (role > ax_role_max_v3 && role <= ax_role_max_v5) ||
+  (role >= ax_role_progress_bar && role <= ax_role_heading)
+}
+
+///|
+/// The v1 role that stands in for a v6 one in older packets, `None` for every older role.
+fn AxRole::before_v6(self : AxRole) -> AxRole? {
+  match self {
+    Link | ToggleButton(_) | Disclosure(_) => Some(Button)
+    Slider | ProgressBar | Separator | Toolbar | MenuBar | Image => Some(Group)
+    Heading => Some(StaticText)
+    Tree => Some(List)
+    TreeItem(_, _, _) => Some(Row)
+    _ => None
+  }
+}
+
+///|
+fn AxSnapshotNode::before_v6(self : AxSnapshotNode) -> AxSnapshotNode {
+  guard self.role.before_v6() is Some(role) else { return self }
+  let passive = ax_role_is_passive(self.role.to_u32())
+  {
+    ..self,
+    role,
+    row_index: -1,
+    pressable: self.pressable && !passive,
+    settable: false,
+  }
+}
+
+///|
+/// The row_index a v6 role publishes for a declared one.
+fn ax_v6_row_index(role : UInt32, declared : Int32) -> Int32 {
+  if role == ax_role_heading || role == ax_role_tree_item {
+    declared.max(1)
+  } else if role == ax_role_slider {
+    declared.clamp(min=0, max=ax_range_max)
+  } else if role == ax_role_progress_bar {
+    declared.clamp(min=-1, max=ax_range_max)
+  } else {
+    -1
+  }
 }
 
 ///|
@@ -1003,7 +1271,8 @@ fn ax_role_row_is_link(role : UInt32) -> Bool {
 pub fn ax_can_report_focus(role : UInt32) -> Bool {
   (role > ax_role_max_v1 && role <= ax_role_max_v2) ||
   role == ax_role_tab ||
-  role == ax_role_combo_box
+  role == ax_role_combo_box ||
+  (ax_v6_role_mask(role) & ax_node_flag_focusable) != 0U
 }
 
 ///|
@@ -1026,7 +1295,14 @@ fn encode_nbax(
       masked
     }
   }
-  let capped = truncate_ax_snapshot_nodes(snap)
+  let capped = {
+    let capped = truncate_ax_snapshot_nodes(snap)
+    if version >= nbax_version_v6 {
+      capped
+    } else {
+      { ..capped, nodes: capped.nodes.map(AxSnapshotNode::before_v6), }
+    }
+  }
   let n = capped.nodes.length()
   let mut str_truncated = false
 
@@ -1100,7 +1376,9 @@ fn encode_nbax(
   for i = 0; i < n; i = i + 1 {
     let nd = capped.nodes[i]
     let raw_vlen = nd.value.length()
-    if raw_vlen == 0 || ax_role_is_passive(nd.role.to_u32()) {
+    let role_code = nd.role.to_u32()
+    if raw_vlen == 0 ||
+      (ax_role_is_passive(role_code) && role_code != ax_role_progress_bar) {
       val_modes[i] = ax_value_mode_empty
       val_totals[i] = 0U
       continue
@@ -1208,7 +1486,7 @@ fn encode_nbax(
     // relationship nor the invalid bit can be expressed, so a v1..v4 host sees byte for byte the
     // tree it saw before NBAX v5 existed, instead of a tree this encoder refuses to produce.
     let degrade_error = declared_role == ax_role_error_message &&
-      version != nbax_version_v5
+      version < nbax_version_v5
     let role_u32 = if degrade_error {
       AxRole::StaticText.to_u32()
     } else {
@@ -1260,12 +1538,16 @@ fn encode_nbax(
     if ax_can_report_focus(role_u32) && nd.enabled && is_focusable(nd.packed_id) {
       flags = flags | ax_node_flag_focusable
     }
-    // Only v5 carries the invalid bit, and only on a role that can be invalid: a declaration
+    // Only v5 and later carry the invalid bit, and only on a role that can be invalid: a declaration
     // left on any other node is dropped instead of aborting the whole tree.
-    if version == nbax_version_v5 &&
+    if version >= nbax_version_v5 &&
       ax_role_allows_invalid(role_u32) &&
       is_invalid(nd.packed_id) {
       flags = flags | ax_node_flag_invalid
+    }
+    // Focus is kept: the header still names this node, so dropping the bit would contradict it.
+    if role_u32 > ax_role_max_v5 {
+      flags = flags & (ax_v6_role_mask(role_u32) | ax_node_flag_focused)
     }
     if !nbax_valid_role_flags(version, role_u32, flags) {
       abort(
@@ -1289,6 +1571,8 @@ fn encode_nbax(
       } else {
         -1
       }
+    } else if role_u32 > ax_role_max_v5 {
+      ax_v6_row_index(role_u32, nd.row_index)
     } else {
       nd.row_index
     }
@@ -1362,6 +1646,13 @@ pub fn decode_nbax_v4(bytes : FixedArray[Byte]) -> Result[DecodedNbax, String] {
 /// `ErrorMessage` row_index -1 or an earlier invalid control (`nb_ax_valid_relation`).
 pub fn decode_nbax_v5(bytes : FixedArray[Byte]) -> Result[DecodedNbax, String] {
   decode_nbax(bytes, nbax_version_v5)
+}
+
+///|
+/// Strict `NBAX` v6 decoder: v5 rules plus roles 25..36 with the node flags and row_index range
+/// each one allows, and `ax_node_flag_expandable` solely on `TreeItem`.
+pub fn decode_nbax_v6(bytes : FixedArray[Byte]) -> Result[DecodedNbax, String] {
+  decode_nbax(bytes, nbax_version_v6)
 }
 
 ///|
@@ -1472,7 +1763,7 @@ fn decode_nbax(
       Some(r) =>
         r.with_states(
           flags, ax_node_flag_checked, ax_node_flag_selected, ax_node_flag_expanded,
-          ax_node_flag_active,
+          ax_node_flag_active, ax_node_flag_expandable,
         )
       None => return Err("nbax: invalid role")
     }

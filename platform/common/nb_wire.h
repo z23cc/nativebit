@@ -56,6 +56,7 @@
 #define NB_SHELLCAP_NBAX_V3 (1U << 12)
 #define NB_SHELLCAP_NBAX_V4 (1U << 13)
 #define NB_SHELLCAP_NBAX_V5 (1U << 14)
+#define NB_SHELLCAP_NBAX_V6 (1U << 15)
 
 // Modifier bitmask matching `packages/nativebit/engine/events.mbt`
 #define NB_MOD_SHIFT (1U << 0)
@@ -242,6 +243,7 @@ typedef struct {
 #define NB_AX_VERSION_V3 3U
 #define NB_AX_VERSION_V4 4U
 #define NB_AX_VERSION_V5 5U
+#define NB_AX_VERSION_V6 6U
 #define NB_AX_ROLE_TEXT_FIELD 3U
 #define NB_AX_ROLE_TEXT_AREA 4U
 #define NB_AX_ROLE_MAX_V1 10U
@@ -263,6 +265,19 @@ typedef struct {
 #define NB_AX_ROLE_MAX_V4 23U
 #define NB_AX_ROLE_ERROR_MESSAGE 24U
 #define NB_AX_ROLE_MAX_V5 24U
+#define NB_AX_ROLE_LINK 25U
+#define NB_AX_ROLE_TOGGLE_BUTTON 26U
+#define NB_AX_ROLE_DISCLOSURE 27U
+#define NB_AX_ROLE_SLIDER 28U
+#define NB_AX_ROLE_PROGRESS_BAR 29U
+#define NB_AX_ROLE_SEPARATOR 30U
+#define NB_AX_ROLE_TOOLBAR 31U
+#define NB_AX_ROLE_MENU_BAR 32U
+#define NB_AX_ROLE_IMAGE 33U
+#define NB_AX_ROLE_HEADING 34U
+#define NB_AX_ROLE_TREE 35U
+#define NB_AX_ROLE_TREE_ITEM 36U
+#define NB_AX_ROLE_MAX_V6 36U
 #define NB_AX_HEADER_BYTES 32U
 #define NB_AX_RECORD_BYTES 72U
 #define NB_AX_MAX_NODES 174761U
@@ -286,11 +301,13 @@ typedef struct {
 #define NB_AX_NODE_FLAG_FOCUSABLE (1U << 9)
 #define NB_AX_NODE_FLAG_ACTIVE (1U << 10)
 #define NB_AX_NODE_FLAG_INVALID (1U << 11)
+#define NB_AX_NODE_FLAG_EXPANDABLE (1U << 12)
 #define NB_AX_NODE_MASK_V1 0x3FU
 #define NB_AX_NODE_MASK_V2 0x27FU
 #define NB_AX_NODE_MASK_V3 0x7FFU
 #define NB_AX_NODE_MASK_V4 0x7FFU
 #define NB_AX_NODE_MASK_V5 0xFFFU
+#define NB_AX_NODE_MASK_V6 0x1FFFU
 #define NB_AX_VALUE_MODE_EMPTY 0U
 #define NB_AX_VALUE_MODE_INLINE 1U
 #define NB_AX_VALUE_MODE_UNCHANGED 2U
@@ -301,6 +318,10 @@ typedef struct {
 #define NB_AX_ACTION_SET_VALUE 3U
 #define NB_AX_ACTION_EXPAND 4U
 #define NB_AX_ACTION_COLLAPSE 5U
+#define NB_AX_ACTION_INCREMENT 6U
+#define NB_AX_ACTION_DECREMENT 7U
+// Slider and ProgressBar row_index: the position in basis points of the range.
+#define NB_AX_RANGE_MAX 10000
 
 typedef struct {
   uint32_t magic;

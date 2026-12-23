@@ -94,6 +94,22 @@ pub fn check_nbax_v5(shell_caps : UInt32) -> Unit raise HostProtocolError {
 }
 
 ///|
+pub fn check_nbax_v6(shell_caps : UInt32) -> Unit raise HostProtocolError {
+  let required = shell_cap_nbax_v6 |
+    shell_cap_nbax_v5 |
+    shell_cap_nbax_v4 |
+    shell_cap_nbax_v3 |
+    shell_cap_nbax_v2
+  if (shell_caps & required) != required {
+    raise ProtocolMismatch(
+      "NBAX",
+      nbax_version_v6.to_uint(),
+      nbax_available_version(shell_caps).to_uint(),
+    )
+  }
+}
+
+///|
 /// Highest `NBAX` version the host advertises as a contiguous capability chain.
 fn nbax_available_version(shell_caps : UInt32) -> UInt16 {
   if (shell_caps & shell_cap_nbax_v2) == 0U {
@@ -102,7 +118,9 @@ fn nbax_available_version(shell_caps : UInt32) -> UInt16 {
     nbax_version_v2
   } else if (shell_caps & shell_cap_nbax_v4) == 0U {
     nbax_version_v3
-  } else {
+  } else if (shell_caps & shell_cap_nbax_v5) == 0U {
     nbax_version_v4
+  } else {
+    nbax_version_v5
   }
 }

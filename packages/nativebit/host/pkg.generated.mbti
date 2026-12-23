@@ -10,7 +10,11 @@ import {
 // Values
 pub let ax_action_collapse : UInt32
 
+pub let ax_action_decrement : UInt32
+
 pub let ax_action_expand : UInt32
+
+pub let ax_action_increment : UInt32
 
 pub fn ax_can_report_focus(UInt32) -> Bool
 
@@ -23,6 +27,8 @@ pub let ax_node_flag_active : UInt32
 pub let ax_node_flag_checked : UInt32
 
 pub let ax_node_flag_enabled : UInt32
+
+pub let ax_node_flag_expandable : UInt32
 
 pub let ax_node_flag_expanded : UInt32
 
@@ -48,6 +54,10 @@ pub let ax_node_mask_v4 : UInt32
 
 pub let ax_node_mask_v5 : UInt32
 
+pub let ax_node_mask_v6 : UInt32
+
+pub let ax_range_max : Int32
+
 pub fn ax_role_allows_invalid(UInt32) -> Bool
 
 pub let ax_role_combo_box : UInt32
@@ -63,6 +73,8 @@ pub let ax_role_max_v3 : UInt32
 pub let ax_role_max_v4 : UInt32
 
 pub let ax_role_max_v5 : UInt32
+
+pub let ax_role_max_v6 : UInt32
 
 pub let ax_role_modal_dialog : UInt32
 
@@ -90,6 +102,8 @@ pub fn check_nbax_v4(UInt32) -> Unit raise HostProtocolError
 
 pub fn check_nbax_v5(UInt32) -> Unit raise HostProtocolError
 
+pub fn check_nbax_v6(UInt32) -> Unit raise HostProtocolError
+
 pub fn decode_nbax_v1(FixedArray[Byte]) -> Result[DecodedNbax, String]
 
 pub fn decode_nbax_v2(FixedArray[Byte]) -> Result[DecodedNbax, String]
@@ -99,6 +113,8 @@ pub fn decode_nbax_v3(FixedArray[Byte]) -> Result[DecodedNbax, String]
 pub fn decode_nbax_v4(FixedArray[Byte]) -> Result[DecodedNbax, String]
 
 pub fn decode_nbax_v5(FixedArray[Byte]) -> Result[DecodedNbax, String]
+
+pub fn decode_nbax_v6(FixedArray[Byte]) -> Result[DecodedNbax, String]
 
 pub let dialog_spec_magic : UInt32
 
@@ -113,6 +129,8 @@ pub fn encode_nbax_v3(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (
 pub fn encode_nbax_v4(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
 
 pub fn encode_nbax_v5(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, is_invalid? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
+
+pub fn encode_nbax_v6(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, is_invalid? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
 
 pub let nbax_header_bytes : Int32
 
@@ -152,6 +170,8 @@ pub let nbax_version_v4 : UInt16
 
 pub let nbax_version_v5 : UInt16
 
+pub let nbax_version_v6 : UInt16
+
 pub let shell_cap_aux_panel : UInt32
 
 pub let shell_cap_hover_pointer : UInt32
@@ -169,6 +189,8 @@ pub let shell_cap_nbax_v3 : UInt32
 pub let shell_cap_nbax_v4 : UInt32
 
 pub let shell_cap_nbax_v5 : UInt32
+
+pub let shell_cap_nbax_v6 : UInt32
 
 pub let shell_cap_none : UInt32
 
@@ -210,6 +232,8 @@ pub(all) enum AxAction {
   SetValue(UInt64, String)
   Expand(UInt64)
   Collapse(UInt64)
+  Increment(UInt64)
+  Decrement(UInt64)
 }
 
 pub(all) struct AxEncodedPacket {
@@ -257,6 +281,18 @@ pub(all) enum AxRole {
   Status
   ModalDialog
   ErrorMessage
+  Link
+  ToggleButton(Bool)
+  Disclosure(Bool)
+  Slider
+  ProgressBar
+  Separator
+  Toolbar
+  MenuBar
+  Image
+  Heading
+  Tree
+  TreeItem(Bool, Bool, Bool?)
 }
 pub fn AxRole::checked(Self) -> Bool?
 pub fn AxRole::from_u32(UInt32) -> Self?

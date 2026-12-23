@@ -53,6 +53,10 @@ pub let shell_cap_nbax_v4 : UInt32 = 8192U
 pub let shell_cap_nbax_v5 : UInt32 = 16384U
 
 ///|
+/// Host supports the NBAX v6 roles 25..36 and the increment and decrement actions.
+pub let shell_cap_nbax_v6 : UInt32 = 32768U
+
+///|
 /// Default desktop macOS shell capability mask (`0x071FU`).
 pub let shell_cap_macos_default : UInt32 = shell_cap_multi_window |
   shell_cap_native_menubar |

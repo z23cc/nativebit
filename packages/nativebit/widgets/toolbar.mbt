@@ -102,9 +102,10 @@ pub fn Ui::toolbar(
   let focused : Array[() -> Bool] = []
   let on = (item : ToolbarItem) => enabled() && (item.enabled)()
   for i, item in items {
-    let slot = self.fold_slot(sc, root, part_key(item.key, 0x54424C53UL), () => {
+    let slot = self.fold_slot(sc, part_key(item.key, 0x54424C53UL), () => {
       i < shown.get()
     })
+    root.append(slot.node) |> ignore
     widths.push(slot.width)
     if opens[i] {
       self.toolbar_line(sc, slot.content)
@@ -139,9 +140,10 @@ pub fn Ui::toolbar(
     focused.push(focus)
     sc.effect(() => if focus() { entry.set_if_changed(i) |> ignore })
   }
-  let more_slot = self.fold_slot(sc, root, part_key(key, 0x54424D53UL), () => {
+  let more_slot = self.fold_slot(sc, part_key(key, 0x54424D53UL), () => {
     shown.get() < count
   })
+  root.append(more_slot.node) |> ignore
   widths.push(more_slot.width)
   let menu_id = part_key(key, 0x54424D4EUL)
   let model = sc.signal(MenuModel::closed())

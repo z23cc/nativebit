@@ -74,19 +74,20 @@ fn Ui::focus_soon(self : Ui, node : @signal.NodeHandle) -> Unit {
 /// wide, takes no input and is gone from AX, while `content` keeps its natural width. What fits can
 /// then be worked out from widths that do not depend on what is shown.
 priv struct FoldSlot {
+  node : @signal.NodeHandle
   content : @signal.NodeHandle
   width : () -> Float
 }
 
 ///|
+/// The caller puts `node` in the row.
 fn Ui::fold_slot(
   self : Ui,
   sc : @signal.Scope,
-  parent : @signal.NodeHandle,
   key : UInt64,
   shown : () -> Bool,
 ) -> FoldSlot {
-  let slot = self.add_box(sc, parent, key)
+  let slot = self.new_box(sc, key)
   slot.bind_layout(() => {
     let base = {
       ..@engine.LayoutStyle::default(),
@@ -108,5 +109,5 @@ fn Ui::fold_slot(
     flex_shrink: 0.0,
   })
   let rect = self.driver.watch_layout(content)
-  { content, width: () => rect().w, }
+  { node: slot, content, width: () => rect().w, }
 }

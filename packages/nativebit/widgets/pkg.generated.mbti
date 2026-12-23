@@ -643,6 +643,15 @@ pub(all) struct Theme {
 }
 pub fn Theme::new(Palette, Metrics) -> Self
 
+#derive(Compare, Eq)
+pub struct TimeOfDay {
+  hour : Int32
+  minute : Int32
+  second : Int32
+}
+pub fn TimeOfDay::iso(Self) -> String
+pub fn TimeOfDay::new(Int32, Int32, second? : Int32) -> Self?
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Tone {
   Accent
@@ -763,6 +772,7 @@ pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[C
 pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::text_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.TextBuffer, label? : String, show_label? : Bool, error? : () -> String, enabled? : () -> Bool, on_submit? : (String) -> Unit, show_clear? : Bool, width? : Float, input_h? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::theme(Self) -> Theme
+pub fn Ui::time_field(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> TimeOfDay, (TimeOfDay) -> Unit, min? : TimeOfDay, max? : TimeOfDay, seconds? : Bool, hour12? : Bool, enabled? : () -> Bool, error? : () -> String, show_label? : Bool) -> @signal.NodeHandle
 pub fn Ui::toast(Self, @signal.Scope, () -> UInt64, () -> String, width? : Float) -> Unit
 pub fn Ui::toggle(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, text? : String, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::toggle_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], (UInt64) -> Bool, (UInt64) -> Unit, texts? : Array[String], enabled? : () -> Bool) -> @signal.NodeHandle

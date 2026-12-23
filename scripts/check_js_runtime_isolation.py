@@ -60,6 +60,8 @@ ROOTS = (
     f"{SDK}/dock/signal",
     f"{SDK}/widgets",
     f"{SDK}/extensions",
+    "apps/catalog",
+    "apps/catalog_mac",
     "apps/gallery_app",
     "apps/signal_gallery_mac",
     "examples/terminal_demo",

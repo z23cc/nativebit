@@ -9,6 +9,8 @@ import {
 }
 
 // Values
+pub fn accordion_toggle(Array[UInt64], UInt64, multiple? : Bool, collapsible? : Bool) -> Array[UInt64]
+
 pub fn adaptive_column_count(Float, min_width~ : Float, gap? : Float, max_columns? : Int32) -> Int32
 
 pub fn command_palette_update(CommandPaletteModel, CommandPaletteEvent, Array[CommandItem], String, visible_rows? : Int32) -> (CommandPaletteModel, CommandPaletteOutcome)
@@ -28,6 +30,8 @@ pub fn filter_commands(Array[CommandItem], String) -> Array[CommandMatch]
 pub fn focus_scope(@signal.NodeHandle, trap? : Bool, restore? : Bool, autofocus? : Bool) -> Unit
 
 pub fn fuzzy_match_score(String, String) -> Int32?
+
+pub fn initials(String) -> String
 
 pub fn inspector_caps_label(UInt32) -> String
 
@@ -92,6 +96,29 @@ pub fn tree_update(TreeModel, TreeEvent, Array[TreeItem], UInt64) -> (TreeModel,
 // Errors
 
 // Types and methods
+pub struct AccordionItem {
+  key : UInt64
+  label : String
+  disabled : Bool
+  build : (@signal.Scope, @signal.NodeHandle) -> Unit
+}
+pub fn AccordionItem::new(UInt64, String, (@signal.Scope, @signal.NodeHandle) -> Unit, disabled? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct AlertAction {
+  key : UInt64
+  label : String
+  role : AlertRole
+}
+pub fn AlertAction::new(UInt64, String, role? : AlertRole) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AlertRole {
+  Default
+  Cancel
+  Destructive
+}
+
 #derive(Compare, Eq)
 pub struct CalendarDate {
   year : Int32
@@ -236,6 +263,7 @@ pub(all) enum ControlVariant {
   Outline
   Solid
   Ghost
+  Soft
 }
 
 pub struct DataGrid {
@@ -451,11 +479,16 @@ pub(all) struct Palette {
   text_disabled : @nativebit.Color
   text_error : @nativebit.Color
   accent : @nativebit.Color
+  success : @nativebit.Color
+  warning : @nativebit.Color
+  info : @nativebit.Color
 }
-pub fn Palette::control_style(Self, ControlVariant, disabled? : Bool) -> ControlStyle
+pub fn Palette::control_style(Self, ControlVariant, disabled? : Bool, tone? : Tone) -> ControlStyle
 pub fn Palette::dark() -> Self
 pub fn Palette::input_style(Self, disabled? : Bool, invalid? : Bool) -> ControlStyle
 pub fn Palette::light() -> Self
+pub fn Palette::tone(Self, Tone) -> @nativebit.Color
+pub fn Palette::tone_soft(Self, Tone) -> @nativebit.Color
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Radius {
@@ -596,6 +629,16 @@ pub(all) struct Theme {
 pub fn Theme::new(Palette, Metrics) -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Tone {
+  Accent
+  Neutral
+  Success
+  Warning
+  Danger
+  Info
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum TreeBranch {
   Leaf
   Collapsed
@@ -644,26 +687,40 @@ pub struct Ui {
   metrics : @signal.Signal[Metrics]
   // private fields
 }
+pub fn Ui::accordion(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[AccordionItem], () -> Array[UInt64], (Array[UInt64]) -> Unit, multiple? : Bool, collapsible? : Bool, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::adaptive_columns(Self, @signal.Scope, min_width~ : Float, gap? : Float, max_columns? : Int32, width? : () -> Float) -> @signal.Memo[Int32]
-pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, focusable? : Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::alert_dialog(Self, @signal.Scope, UInt64, () -> Bool, String, () -> String, Array[AlertAction], (UInt64) -> Unit, width? : () -> Float) -> Bool
+pub fn Ui::avatar(Self, @signal.Scope, @signal.NodeHandle, () -> String, size_pt? : Float, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::avatar_group(Self, @signal.Scope, @signal.NodeHandle, String, () -> Array[String], max? : Int32, size_pt? : Float, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::badge(Self, @signal.Scope, @signal.NodeHandle, () -> String, tone? : () -> Tone, variant? : ControlVariant, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, focusable? : Bool, variant? : ControlVariant, tone? : Tone, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::callout(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? : () -> String, tone? : Tone, build? : (@signal.NodeHandle) -> Unit, on_dismiss? : () -> Unit, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::card(Self, @signal.Scope, @signal.NodeHandle, (@signal.NodeHandle) -> Unit, title? : String, description? : String, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::code_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, CodeEditor, width~ : Float, height~ : Float, find_open? : () -> Bool, size? : () -> (Float, Float), assist? : EditorAssist) -> @signal.NodeHandle
+pub fn Ui::collapsible(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Bool, (Bool) -> Unit, (@signal.Scope, @signal.NodeHandle) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::combo_box(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, search_label? : String, empty_label? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::command_palette(Self, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], () -> Array[CommandItem], (UInt32) -> Unit, title? : String, placeholder? : String, empty_text? : () -> String, width? : Float, visible_rows? : Int32) -> Bool
 pub fn Ui::context_menu(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, width? : Float, on_close? : () -> Unit) -> Bool
+pub fn Ui::copy_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, label? : String, done? : String, failed? : String, enabled? : () -> Bool, on_result? : (@signal.ClipboardResult) -> Unit) -> @signal.NodeHandle
 pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, width? : () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], height? : () -> Double, selection? : @signal.Signal[UInt64?], cursor? : @signal.Signal[UInt64?], overscan? : Int32, stride? : Int32) -> DataGrid
 pub fn Ui::data_grid_header(Self, @signal.Scope, @signal.NodeHandle, UInt64, DataGridLayout, () -> DataGridSort?, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, RowState, muted? : Bool) -> @signal.NodeHandle
 pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
+pub fn Ui::description_list(Self, @signal.Scope, @signal.NodeHandle, Array[(String, () -> String)], label_w_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
+pub fn Ui::empty_state(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? : () -> String, build? : (@signal.NodeHandle) -> Unit, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]
 pub fn Ui::inspector_geometry(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32]) -> @signal.NodeHandle
 pub fn Ui::inspector_panel(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32], height? : () -> Double, focusable? : Bool, pinned? : () -> Bool, issues? : () -> Array[@engine.AuditIssue], trace? : () -> Array[@signal.TraceEvent], on_trace? : (@signal.TraceEvent) -> Bool) -> @signal.NodeHandle
 pub fn Ui::is_compact(Self, Float) -> Bool
+pub fn Ui::kbd(Self, @signal.Scope, @signal.NodeHandle, () -> String, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::link(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, focusable? : Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, anchor_key? : UInt64, placement? : @engine.Placement, width? : Float, topmost? : Bool, on_close? : () -> Unit) -> Unit
+pub fn Ui::nav_list(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::new(@signal.SceneDriver, @signal.Scope, palette? : Palette, metrics? : Metrics) -> Self
 pub fn Ui::new_box(Self, @signal.Scope, UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::next_key(Self) -> UInt64
@@ -677,6 +734,7 @@ pub fn Ui::select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array
 pub fn Ui::set_metrics(Self, Metrics) -> Unit
 pub fn Ui::set_palette(Self, Palette) -> Unit
 pub fn Ui::set_theme(Self, Theme) -> Unit
+pub fn Ui::skeleton(Self, @signal.Scope, @signal.NodeHandle, height_pt~ : Float, width_pt? : Float, round? : Bool, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double, (Double) -> Unit, on_commit? : (Double) -> Unit, min? : Double, max? : Double, step? : Double, page_steps? : Int32, enabled? : () -> Bool, width_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle
 pub fn Ui::spacer(Self, @signal.Scope, @signal.NodeHandle) -> @signal.NodeHandle
 pub fn Ui::split_pane(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Float, (Float) -> Unit, on_commit? : (Float) -> Unit, min_pt? : Float, max_pt~ : Float, step_pt? : Float, page_pt? : Float, label? : String, enabled? : () -> Bool, handle_pt? : Float) -> SplitPane
@@ -686,6 +744,8 @@ pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : F
 pub fn Ui::text_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.TextBuffer, label? : String, show_label? : Bool, error? : () -> String, enabled? : () -> Bool, on_submit? : (String) -> Unit, show_clear? : Bool, width? : Float, input_h? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::theme(Self) -> Theme
 pub fn Ui::toast(Self, @signal.Scope, () -> UInt64, () -> String, width? : Float) -> Unit
+pub fn Ui::toggle(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, text? : String, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::toggle_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], (UInt64) -> Bool, (UInt64) -> Unit, texts? : Array[String], enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::toggle_switch(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::tooltip(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> String, when? : () -> Bool, width? : Float) -> Unit
 pub fn Ui::transition(Self, @signal.NodeHandle, @signal.WorkbenchExt, Array[@engine.SpringSpec]) -> Bool

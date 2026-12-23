@@ -42,6 +42,7 @@ PURE_PACKAGES = (
     f"{SDK}/streams",
     f"{SDK}/terminal",
     "apps/workbench_app",
+    "apps/catalog",
     "apps/gallery_app",
     "apps/logviewer_app",
     "apps/explorer_app",

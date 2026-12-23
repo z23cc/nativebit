@@ -1,0 +1,296 @@
+///|
+pub let contract_version : String = "signal-catalog@1"
+
+///|
+let key_nav : UInt64 = 1UL
+
+///|
+let key_theme : UInt64 = 2UL
+
+///|
+let key_picker : UInt64 = 3UL
+
+///|
+let sidebar_pt : Float = 190.0
+
+///|
+/// Below this width the page list becomes a select above the page.
+let breakpoint : Float = 640.0
+
+///|
+/// What a page builder works with.
+priv struct Demo {
+  ui : @widgets.Ui
+}
+
+///|
+/// One page of the catalog: `slug` names it on a command line, `build` fills it.
+priv struct Page {
+  id : UInt64
+  slug : String
+  title : String
+  build : (Demo, @signal.Scope, @signal.NodeHandle) -> Unit
+}
+
+///|
+/// Every page in sidebar order. Ids are stable node keys: add new pages, do not renumber.
+fn pages() -> Array[Page] {
+  [
+    { id: 101UL, slug: "buttons", title: "Buttons", build: buttons_page, },
+    { id: 102UL, slug: "labels", title: "Labels", build: labels_page, },
+    {
+      id: 103UL,
+      slug: "disclosure",
+      title: "Disclosure",
+      build: disclosure_page,
+    },
+    { id: 104UL, slug: "feedback", title: "Feedback", build: feedback_page, },
+  ]
+}
+
+///|
+/// The catalog on a `RuntimeHost`, the app a desktop host runs.
+struct Catalog {
+  host : @runtime_abi.RuntimeHost
+  start : UInt64
+  start_dark : Bool
+}
+
+///|
+/// Opens on the page `page` names by slug, or on the first one.
+pub fn Catalog::load(
+  platform~ : String,
+  width~ : Float = 960.0,
+  height~ : Float = 720.0,
+  page~ : String = "",
+  dark~ : Bool = false,
+) -> Catalog raise {
+  let host = @runtime_abi.RuntimeHost::new(
+    @signal.SceneDriver::new(
+      @signal.Graph::new(),
+      viewport_w=width,
+      viewport_h=height,
+    ),
+    @runtime_abi.HostConfig::new(contract_version~, platform~, mount_root=(
+      d,
+      owner,
+      key,
+      layout,
+    ) => d.mount_layered_root_in(owner, key, layout~)),
+  )
+  let all = pages()
+  let start = match all.iter().find_first(p => p.slug == page) {
+    Some(p) => p.id
+    None => all[0].id
+  }
+  let app : Catalog = { host, start, start_dark: dark, }
+  let rc = host.load_static(app)
+  guard rc == 0 else { fail("catalog: load failed with \{rc}") }
+  app
+}
+
+///|
+pub fn Catalog::host(self : Catalog) -> @runtime_abi.RuntimeHost {
+  self.host
+}
+
+///|
+/// The slugs of all pages, in order.
+pub fn page_slugs() -> Array[String] {
+  pages().map(p => p.slug)
+}
+
+///|
+/// A titled block of a page. The body stacks its children.
+fn Demo::section(
+  self : Demo,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  title : String,
+  description : String,
+  build : (@signal.NodeHandle) -> Unit,
+) -> Unit {
+  self.ui.card(sc, parent, build, title~, description~) |> ignore
+}
+
+///|
+/// A row of small controls with the theme's spacing.
+fn Demo::line(
+  self : Demo,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+) -> @signal.NodeHandle {
+  self.ui.surface(sc, parent, layout={
+    ..@engine.LayoutStyle::default(),
+    direction: Row,
+    align_items: Center,
+    flex_shrink: 0.0,
+    gap: 8.0,
+  })
+}
+
+///|
+fn Demo::note(
+  self : Demo,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  text : () -> String,
+) -> Unit {
+  self.ui.text(sc, parent, text, size=13.0, color=p => p.text_muted, wrap=true)
+  |> ignore
+}
+
+///|
+fn Catalog::build(
+  self : Catalog,
+  owner : @signal.Scope,
+  root : @signal.NodeHandle,
+) -> Unit {
+  let driver = self.host.driver()
+  let ui = @widgets.Ui::new(driver, owner)
+  let demo : Demo = { ui, }
+  let all = pages()
+  let dark = owner.signal(self.start_dark)
+  let current = owner.signal(self.start)
+  let picker = owner.signal(@widgets.SelectModel::closed())
+  owner.effect(() => {
+    ui.set_palette(
+      if dark.get() {
+        @widgets.Palette::dark()
+      } else {
+        @widgets.Palette::light()
+      },
+    )
+  })
+  let narrow = owner.memo(() => ui.is_compact(breakpoint))
+  let frame = ui.surface(owner, root, paint=p => {
+    ..@engine.PaintStyle::default(),
+    bg: p.bg_surface,
+  })
+  frame.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
+    direction: if narrow.get() {
+      Column
+    } else {
+      Row
+    },
+    overflow: Clip,
+  })
+  let go = (id : UInt64) => {
+    current.set_if_changed(id) |> ignore
+    picker.set(@widgets.SelectModel::closed())
+  }
+  @signal.for_each_in(
+    owner,
+    frame,
+    () => [if narrow.get() { 1UL } else { 0UL }],
+    (sc, compact) => {
+      let side = ui.new_box(sc, 0UL, layout={
+        ..(if compact == 1UL {
+          @engine.LayoutStyle::default()
+        } else {
+          @engine.LayoutStyle::default().with_w(Pt(sidebar_pt))
+        }),
+        direction: Column,
+        gap: 8.0,
+        flex_shrink: 0.0,
+        pad_l: 12.0,
+        pad_r: 12.0,
+        pad_t: 12.0,
+        pad_b: 12.0,
+        overflow: if compact == 1UL {
+          Visible
+        } else {
+          Clip
+        },
+      })
+      if compact == 1UL {
+        ui.select(
+          sc,
+          side,
+          key_picker,
+          "Page",
+          all.map(p => @widgets.SelectOption::new(p.id, p.title)),
+          () => current.get(),
+          go,
+          picker,
+        )
+        |> ignore
+      } else {
+        ui.nav_list(
+          sc,
+          side,
+          key_nav,
+          "Components",
+          all.map(p => @widgets.Choice::new(p.id, p.title)),
+          () => current.get(),
+          go,
+        )
+        |> ignore
+        ui.spacer(sc, side) |> ignore
+      }
+      ui.toggle_switch(sc, side, key_theme, "Dark", () => dark.get(), () => {
+        dark.update(d => !d)
+      })
+      |> ignore
+      side
+    },
+  )
+  @signal.for_each_in(owner, frame, () => [current.get()], (sc, id) => {
+    let page = all.iter().find_first(p => p.id == id).unwrap()
+    // The page scrolls: a clip box moves what does not fit.
+    let body = ui.new_box(sc, 0UL, layout={
+      ..@engine.LayoutStyle::default(),
+      direction: Column,
+      flex_grow: 1.0,
+      flex_shrink: 1.0,
+      gap: 16.0,
+      pad_l: 20.0,
+      pad_r: 20.0,
+      pad_t: 20.0,
+      pad_b: 20.0,
+      overflow: Clip,
+    })
+    driver.set_ax_role(body, Some(Group)) |> ignore
+    driver.set_ax_label(body, page.title) |> ignore
+    (page.build)(demo, sc, body)
+    body
+  })
+}
+
+///|
+impl @runtime_abi.BundlePort for Catalog with fn load(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Catalog with fn mount(self, _, _) {
+  guard self.host.driver().root() is Some(root) else { return -1 }
+  self.build(root.scope(), root)
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Catalog with fn dispatch(_, _, _, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Catalog with fn flush(_) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Catalog with fn drain(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Catalog with fn dispose(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for Catalog with fn close(_) {
+  0
+}

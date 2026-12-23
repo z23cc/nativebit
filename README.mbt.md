@@ -424,6 +424,7 @@ The [MoonBit workspace](moon.work) has seven modules. The root [moon.mod](moon.m
 | [macOS files](packages/nativebit/platform/macos/files/), [workspace store](packages/nativebit/platform/macos/workspace_store/) and [PTY](packages/nativebit/platform/macos/pty/) | Directory watches, project scans, file saves, recovery, layout persistence and local shell sessions |
 | [apps/studio](apps/studio/) | macOS integration of project search, open buffers, close confirmation and recovery |
 | [macOS HTTP](packages/nativebit/platform/macos/http_client/) and [Web HTTP](platform/web/http_client.mjs) | Per-window libcurl client and opt-in Fetch adapter |
+| [apps/catalog](apps/catalog/) | Every widget on one page per group, used to look at them in each host. The [parity table](docs/parity.md) lists what is still missing |
 | [apps/gallery_app](apps/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
 | [apps/logviewer_app](apps/logviewer_app/) | Virtual log list with search, batch append and acknowledged copy commands |
 | [apps/explorer_app](apps/explorer_app/) | Local file navigation, virtualized rows, cross-file search, sorting and settings |

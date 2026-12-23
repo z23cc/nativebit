@@ -17,6 +17,9 @@ pub(all) struct Palette {
   text_disabled : @nb.Color
   text_error : @nb.Color
   accent : @nb.Color
+  success : @nb.Color
+  warning : @nb.Color
+  info : @nb.Color
 }
 
 ///|
@@ -47,6 +50,9 @@ pub fn Palette::dark() -> Palette {
     text_disabled: @nb.Color::rgb(100, 116, 139),
     text_error: @nb.Color::rgb(248, 113, 113),
     accent: @nb.Color::rgb(59, 130, 246),
+    success: @nb.Color::rgb(74, 222, 128),
+    warning: @nb.Color::rgb(251, 191, 36),
+    info: @nb.Color::rgb(56, 189, 248),
   }
 }
 
@@ -67,6 +73,9 @@ pub fn Palette::light() -> Palette {
     text_disabled: @nb.Color::rgb(148, 163, 184),
     text_error: @nb.Color::rgb(220, 38, 38),
     accent: @nb.Color::rgb(37, 99, 235),
+    success: @nb.Color::rgb(21, 128, 61),
+    warning: @nb.Color::rgb(180, 83, 9),
+    info: @nb.Color::rgb(3, 105, 161),
   }
 }
 
@@ -142,6 +151,40 @@ pub(all) enum ControlVariant {
   Outline
   Solid
   Ghost
+  /// A light tint of the tone, without a border.
+  Soft
+}
+
+///|
+/// What a colour says. `Accent` is the default action; on `Outline` and `Ghost`
+/// controls it keeps the primary text colour.
+#derive(Eq, Debug)
+pub(all) enum Tone {
+  Accent
+  Neutral
+  Success
+  Warning
+  Danger
+  Info
+}
+
+///|
+/// The strong colour of `tone`: the fill of a `Solid` control, text and marks elsewhere.
+pub fn Palette::tone(self : Palette, tone : Tone) -> @nb.Color {
+  match tone {
+    Accent => self.accent
+    Neutral => self.text_primary
+    Success => self.success
+    Warning => self.warning
+    Danger => self.text_error
+    Info => self.info
+  }
+}
+
+///|
+/// A tint of `tone` that body text stays readable on.
+pub fn Palette::tone_soft(self : Palette, tone : Tone) -> @nb.Color {
+  mix_color(self.bg_elevated, self.tone(tone), 28)
 }
 
 ///|
@@ -162,34 +205,43 @@ pub fn Palette::control_style(
   self : Palette,
   variant : ControlVariant,
   disabled~ : Bool = false,
+  tone~ : Tone = Accent,
 ) -> ControlStyle {
+  let strong = self.tone(tone)
   let (background, border) = match (variant, disabled) {
     (Ghost, _) => (None, None)
+    (Soft, true) => (Some(self.bg_input), None)
     (_, true) => (Some(self.bg_input), Some(self.border))
-    (Solid, false) => (Some(self.accent), Some(self.accent))
+    (Solid, false) => (Some(strong), Some(strong))
+    (Soft, false) => (Some(self.tone_soft(tone)), None)
     (Outline, false) => (Some(self.bg_elevated), Some(self.border))
   }
-  let solid = variant == Solid && !disabled
+  // A neutral solid is already the primary text colour, so it moves toward the surface.
+  let toward = if tone is Neutral { self.bg_surface } else { self.text_primary }
+  let (hover, active) = match (variant, disabled) {
+    (Solid, false) =>
+      (mix_color(strong, toward, 40), mix_color(strong, toward, 72))
+    (Soft, false) =>
+      (
+        mix_color(self.bg_elevated, strong, 48),
+        mix_color(self.bg_elevated, strong, 72),
+      )
+    _ => (self.bg_hover, self.bg_active)
+  }
   {
     foreground: if disabled {
       self.text_disabled
-    } else if solid {
-      self.bg_surface
     } else {
-      self.text_primary
+      match (variant, tone) {
+        (Solid, _) => self.bg_surface
+        (Outline | Ghost, Accent) => self.text_primary
+        _ => strong
+      }
     },
     background,
     border,
-    hover: if solid {
-      mix_color(self.accent, self.text_primary, 40)
-    } else {
-      self.bg_hover
-    },
-    active: if solid {
-      mix_color(self.accent, self.text_primary, 72)
-    } else {
-      self.bg_active
-    },
+    hover,
+    active,
     focus: self.focus_ring,
     disabled,
   }

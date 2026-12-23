@@ -1,0 +1,140 @@
+# 组件对照表
+
+[文档目录](README.md) · [控件接口](../packages/nativebit/widgets/pkg.generated.mbti) · [组件目录应用](../apps/catalog/)
+
+本表把 NativeBit 的控件和绘制能力与三个项目逐项对照，用来排定补齐顺序。每补完一项，就在同一次提交里更新这一行。对照的版本固定如下，升级对照版本时要重新核对全表。
+
+| 项目 | 提交 |
+|---|---|
+| [longbridge/nsh](https://github.com/longbridge/nsh/tree/b57d470b9f8f3b9928378a0e1bf00dbec2f1b466) | `b57d470` |
+| [anomalyco/rune](https://github.com/anomalyco/rune/tree/60692252b953373ac66b1322550544fcb3999d4f) | `6069225` |
+| [zed-industries/gpui](https://github.com/zed-industries/gpui/tree/c267f389bcaee615f712d2dfcd9c6154471852d7) | `c267f38` |
+
+**状态**一栏的含义：
+
+- **有** · 已合入，附接口名。
+- **部分** · 已有基础，缺的部分写在说明里。
+- **P31** 等编号 · 排在这一批补。各批依次合入 main。
+- **引擎** · 要先有新的绘制或布局能力，排在 P34 之后。
+- **宿主** · 依赖系统控件或系统服务，各平台分别接入。
+
+“有”只表示行为和键盘路径已经实现并有测试，不表示外观或性能与对方相同。
+
+## 按钮与标签
+
+| 组件 | 状态 | 说明 |
+|---|---|---|
+| Button | 有 | `Ui::button`，四种表面和六种色调 |
+| Toggle、Toggle group | 有 | `Ui::toggle`、`Ui::toggle_group` |
+| Link | 有 | `Ui::link`。AX 角色在 P31 改为链接 |
+| Copy button | 有 | `Ui::copy_button`，按宿主回执显示结果 |
+| Badge、Kbd | 有 | `Ui::badge`、`Ui::kbd` |
+| Avatar、Avatar group | 部分 | `Ui::avatar`、`Ui::avatar_group` 只画首字母。图片头像等 P34 |
+| Card、Description list | 有 | `Ui::card`、`Ui::description_list` |
+
+## 输入
+
+| 组件 | 状态 | 说明 |
+|---|---|---|
+| Checkbox、Switch、Radio、Segmented | 有 | `checkbox`、`toggle_switch`、`radio_group`、`segmented_control` |
+| Input、Textarea | 有 | `text_input` |
+| Select、Combobox | 有 | `select`、`combo_box` |
+| Slider | 有 | `slider` |
+| Date picker | 有 | `date_picker` |
+| Form | 有 | `FormField` 与校验 |
+| Calendar | P31 | 从日期选择器中拆出独立月历，支持范围选择 |
+| Number input | P31 | 步进、范围、按住连发 |
+| OTP input | P31 | 分格输入、整段粘贴 |
+| Time field | P31 | 时、分、秒分段编辑 |
+| Multi-select、Tags | P31 | 多选下拉与可移除标签 |
+| Shortcut input | P31 | 录制快捷键 |
+| Range slider | P31 | 双滑块 |
+| Color picker | 引擎 | 需要渐变填充 |
+| Emoji picker | 引擎 | 需要彩色字形和分类数据 |
+| Wheel picker、Number pad | P35 | 触屏优先的控件 |
+
+## 导航与弹层
+
+| 组件 | 状态 | 说明 |
+|---|---|---|
+| Accordion、Collapsible | 有 | `Ui::accordion`、`Ui::collapsible` |
+| Tabs、Nav list | 有 | `tabs`、`Ui::nav_list` |
+| Dialog、Alert dialog | 有 | `dialog`、`Ui::alert_dialog` |
+| Popover、Tooltip、Menu、Context menu | 有 | `popover`、`tooltip`、`menu`、`context_menu` |
+| Command | 有 | `command_palette` |
+| Callout、Empty state | 有 | `Ui::callout`、`Ui::empty_state` |
+| Skeleton | 部分 | `Ui::skeleton` 是静止色块，不做流光 |
+| Toast | 部分 | 一次只显示一条，P32 补堆叠、操作和进度 |
+| Hover card | P32 | 指针停留后显示，可移入内容 |
+| Sheet、Drawer | P32 | 从四边滑出的模态面板 |
+| Menubar、Menu button | P32 | 窗口内菜单栏 |
+| Toolbar | P32 | macOS 已有 AppKit 工具栏，补应用内工具栏和溢出菜单 |
+| Breadcrumb、Pagination | P32 | |
+| Title bar、Status bar | P32 | 自绘标题栏的拖动区由宿主提供 |
+| Nav stack、Master detail | P32 | 页面入栈、返回与焦点恢复 |
+| Carousel | P32 | |
+| Tab strip | P32 | 可滚动、可关闭、可重排的标签条 |
+
+## 列表、表格与布局
+
+| 组件 | 状态 | 说明 |
+|---|---|---|
+| List、Tree | 有 | `list`、`tree`、`tree_view`，均支持虚拟化 |
+| Split view、Resizable、Dock | 有 | `split_pane`、`dock/signal` |
+| Responsive | 有 | `responsive_stack`、`adaptive_columns` |
+| Data table | 部分 | `data_grid` 有排序、选择、列宽。P33 补列固定、列重排、隐藏、多列排序和行内编辑 |
+| Table | P33 | 静态小表格 |
+| Scroll area、Scrollbar | P33 | 溢出内容已能滚动，缺滚动条、翻页键和滚动位置接口 |
+| Drag and drop、Sortable | P33 | 列表与网格内重排 |
+| Swipe row | P35 | 触屏优先 |
+| 换行排列、单项对齐 | P34 | 引擎布局缺 `flex-wrap` 和 `align-self` |
+| Grid layout | 部分 | `grid` 按列排布，缺跨行跨列 |
+| Safe area | 宿主 | 只对移动端有意义 |
+
+## 文本与内容
+
+| 组件 | 状态 | 说明 |
+|---|---|---|
+| Code editor | 有 | `code_editor`，含折叠、多光标、补全和诊断 |
+| Find bar | 有 | 编辑器查找与替换 |
+| Terminal | 有 | `terminal` 屏幕模型与 Studio 终端 |
+| 字重、斜体、字体族、下划线 | 引擎 | 文本片段目前只能改颜色 |
+| 省略号、行数上限 | 引擎 | 超宽文本目前直接裁切 |
+| Text selection | 引擎 | 只读文本的选择与复制，依赖文本命中接口 |
+| Text view、Markdown | 引擎 | 依赖文本片段样式 |
+| Diff view | 引擎 | 依赖文本片段样式和逐行背景 |
+| ANSI log | P35 | 复用终端解析器 |
+| Rolling text | P35 | |
+| Rich editor | P36 | 在文本片段样式和编辑模型之上实现 |
+| Math、Mermaid | P36 | 先评估依赖和体积再定范围 |
+
+## 图形与媒体
+
+| 组件 | 状态 | 说明 |
+|---|---|---|
+| Progress | 有 | `progress`，含不确定状态 |
+| Plot、Charts | 引擎 | 折线和扇形需要路径填充，柱状图可先做 |
+| Image、GIF | 引擎 | 需要位图纹理、解码和缓存 |
+| SVG、Path、Canvas | 引擎 | 需要路径填充与描边 |
+| Gradient、Pattern | 引擎 | 填充目前只有纯色 |
+| Rotation | 引擎 | 变换目前只有平移和缩放 |
+| Zoom pan、Media viewer | P36 | 依赖图片 |
+| Timeline、Node graph | P36 | 依赖路径 |
+| Shader | P36 | 各平台着色语言不同，先做预置效果 |
+| Video | 宿主 | 使用系统解码器，经外部表面显示 |
+| Web view | 宿主 | 使用系统网页控件 |
+
+## 已知缺陷
+
+- 在 1 倍缩放下，带裁切的单行文本偶尔少画最下面一行像素，字母 g、y 的下沿会缺一截。裁切框和文字起点分别取整造成，P34 随文本改动一起修复。
+
+## 查看组件
+
+`apps/catalog` 按组展示全部控件，每组一页，窄于 640 pt 时侧栏变成下拉菜单。`apps/catalog_mac` 是它的 macOS 入口：
+
+```sh
+bash scripts/build_macos_host.sh
+moon run --target native apps/catalog_mac
+```
+
+`NATIVEBIT_CATALOG_PAGE` 选择起始页，`NATIVEBIT_CATALOG_DARK=1` 使用深色主题。加 `--nb-snapshot out.png --nb-size 960x1100` 会离屏渲染一张图片后退出，不打开窗口。

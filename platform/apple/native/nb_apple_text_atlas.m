@@ -1477,6 +1477,7 @@ int32_t nb_host_shape_line_spans(
     int32_t count = 0;
     double open_left = 0.0;
     double open_right = 0.0;
+    double pen = 0.0;
     BOOL open = NO;
     CFArrayRef runs = CTLineGetGlyphRuns(ct_line);
     CFIndex run_count = runs != NULL ? CFArrayGetCount(runs) : 0;
@@ -1486,17 +1487,16 @@ int32_t nb_host_shape_line_spans(
       if (r < run_count) {
         CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
         CFRange range = CTRunGetStringRange(run);
+        // At a direction change an offset has two positions, and the first glyph of a run can be a
+        // mark drawn right of its edge, so the edges are the summed widths of the runs before it.
+        double run_left = pen;
+        pen += CTRunGetTypographicBounds(run, CFRangeMake(0, 0), NULL, NULL, NULL);
+        double run_right = pen;
         CFIndex a = MAX(lo, range.location);
         CFIndex b = MIN(hi, range.location + range.length);
         if (a >= b || CTRunGetGlyphCount(run) <= 0) {
           continue;
         }
-        // The edges of a run come from the run: at a direction change an offset has two positions.
-        CGPoint origin = CGPointZero;
-        CTRunGetPositions(run, CFRangeMake(0, 1), &origin);
-        double run_left = origin.x;
-        double run_right =
-            run_left + CTRunGetTypographicBounds(run, CFRangeMake(0, 0), NULL, NULL, NULL);
         BOOL rtl = (CTRunGetStatus(run) & kCTRunStatusRightToLeft) != 0;
         double at_a = rtl ? run_right : run_left;
         double at_b = rtl ? run_left : run_right;

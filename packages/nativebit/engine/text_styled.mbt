@@ -383,7 +383,15 @@ fn measure_run_quads(
       if ln.utf16_start >= run.end {
         break
       }
-      for span in styled_line_spans(spans, sp, li, text, run.start, run.end) {
+      // The blanks at a wrap hang past the box of an end-aligned line.
+      let mut end = run.end
+      if li + 1 < sp.lines.length() && end >= ln.utf16_start + ln.utf16_len {
+        end = ln.utf16_start + ln.utf16_len
+        while end > ln.utf16_start && text[end - 1] is (' ' | '\t') {
+          end -= 1
+        }
+      }
+      for span in styled_line_spans(spans, sp, li, text, run.start, end) {
         let (left, right) = span
         let w = right - left
         if fill {

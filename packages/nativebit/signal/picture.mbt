@@ -292,6 +292,12 @@ pub fn SceneDriver::set_surface_host(
 }
 
 ///|
+/// Device pixels per point of the window, now.
+pub fn SurfaceHost::device_scale(self : SurfaceHost) -> Float {
+  self.pixels.device_scale()
+}
+
+///|
 pub fn SceneDriver::surface_host(self : SceneDriver) -> SurfaceHost? {
   match self.pictures {
     Some(board) => board.host

@@ -144,6 +144,11 @@ fn name_tone(name : String) -> Tone {
 ///|
 /// A round picture of a person, drawn as the initials of `name` on a colour picked by the name.
 /// AX reads the name, not the letters.
+///
+/// `image`, a tracked read, puts a picture over the letters, cut to the circle and filling it. The
+/// letters stay while it loads and when it cannot be shown, and the size never changes. It is
+/// decoded at about the size it is drawn at, so a long list stays cheap: give files served in
+/// several sizes one near `size_pt` too.
 pub fn Ui::avatar(
   self : Ui,
   sc : @signal.Scope,
@@ -151,10 +156,17 @@ pub fn Ui::avatar(
   name : () -> String,
   size_pt~ : Float = 32.0,
   key~ : UInt64 = 0UL,
+  image? : () -> @signal.ImageSource,
 ) -> @signal.NodeHandle {
-  let node = self.avatar_disc(sc, key, size_pt, name, () => initials(name()), () => {
-    name_tone(name())
-  })
+  let node = self.avatar_disc(
+    sc,
+    key,
+    size_pt,
+    name,
+    () => initials(name()),
+    () => name_tone(name()),
+    image?=image.map(f => () => Some(f())),
+  )
   parent.append(node) |> ignore
   node
 }
@@ -169,6 +181,7 @@ fn Ui::avatar_disc(
   label : () -> String,
   text : () -> String,
   tone : () -> Tone,
+  image? : () -> @signal.ImageSource?,
 ) -> @signal.NodeHandle {
   let node = self.new_box(sc, key, layout={
     ..@engine.LayoutStyle::default().with_w(Pt(size_pt)).with_h(Pt(size_pt)),
@@ -176,20 +189,107 @@ fn Ui::avatar_disc(
     align_items: Center,
     justify_content: Center,
     flex_shrink: 0.0,
+    overflow: if image is Some(_) {
+      Clip
+    } else {
+      Visible
+    },
   })
+  let pictured = image.map(_ => sc.signal(false))
   let style = (p : Palette) => p.control_style(Soft, tone=tone())
   node.bind_paint(() => Some(style(self.palette.get()).paint(size_pt * 0.5)))
-  let letters = self.add_text(sc, node, 0UL, text, size=_ => size_pt * 0.4, color=p => {
-    style(p).foreground
-  })
+  let letters = self.add_text(
+    sc,
+    node,
+    0UL,
+    () => if pictured is Some(on) && on.get() { "" } else { text() },
+    size=_ => size_pt * 0.4,
+    color=p => style(p).foreground,
+  )
   self.driver.set_ax_hidden(letters, true) |> ignore
+  if image is Some(image) && pictured is Some(pictured) {
+    self.avatar_picture(sc, node, size_pt, image, pictured)
+  }
   self.driver.set_ax_role(node, Some(Group)) |> ignore
   self.bind_ax_label(sc, node, label)
   node
 }
 
 ///|
-/// The first `max` people of `names`, then "+N" for the rest, named "N more".
+/// Lays the picture of `image` over `disc` while there is one; `pictured` says whether it shows.
+fn Ui::avatar_picture(
+  self : Ui,
+  sc : @signal.Scope,
+  disc : @signal.NodeHandle,
+  size_pt : Float,
+  image : () -> @signal.ImageSource?,
+  pictured : @signal.Signal[Bool],
+) -> Unit {
+  self.scene().set_control_flags(disc.id(), @engine.ctrl_clip_rounded) |> ignore
+  let max_side = avatar_max_side(
+    size_pt,
+    match self.driver.surface_host() {
+      Some(host) => host.device_scale()
+      None => 2.0
+    },
+  )
+  let has = sc.memo(() => image() is Some(_))
+  @signal.show_in(sc, disc, () => has.get(), s => {
+    let picture = self.new_box(s, 0UL)
+    let status = self.driver.bind_image(
+      picture,
+      () => image().unwrap_or(Key("")),
+      max_side~,
+      frame=disc,
+    )
+    s.effect(() => pictured.set_if_changed(status() is Shown(_)) |> ignore)
+    s.on_cleanup(() => pictured.set_if_changed(false) |> ignore)
+    picture.bind_layout(() => {
+      let (w, h) = match status() {
+        Shown(info) =>
+          Cover.size(
+            (size_pt, size_pt),
+            (Float::from_int(info.width_px), Float::from_int(info.height_px)),
+          )
+        _ => (0.0, 0.0)
+      }
+      // Laid out as large as the disc whatever sticks out, so it is centred without the letters.
+      let over = (side : Float) => {
+        if w > 0.0 {
+          (size_pt - side) * 0.5
+        } else {
+          0.0
+        }
+      }
+      {
+        ..@engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h)),
+        flex_shrink: 0.0,
+        margin_l: over(w),
+        margin_r: over(w),
+        margin_t: over(h),
+        margin_b: over(h),
+      }
+    })
+    picture
+  })
+}
+
+///|
+/// The longest side to decode a picture at that fills a circle of `size_pt`: room for one half as
+/// long again as it is wide, in steps, so that avatars of nearly one size share a decode.
+fn avatar_max_side(size_pt : Float, scale : Float) -> Int32 {
+  let want = @nb.sanitize_float(size_pt * scale * 1.5)
+  let mut side = 32
+  while Float::from_int(side) < want && side < 2048 {
+    side = side * 2
+  }
+  side
+}
+
+///|
+/// The first `max` people of `names`, then "+N" for the rest, named "N more". `images` has the
+/// picture of each name at the same place, `None` or nothing at all for one without
+/// (`Ui::avatar`).
 pub fn Ui::avatar_group(
   self : Ui,
   sc : @signal.Scope,
@@ -199,6 +299,7 @@ pub fn Ui::avatar_group(
   max~ : Int32 = 4,
   size_pt~ : Float = 32.0,
   key~ : UInt64 = 0UL,
+  images? : () -> Array[@signal.ImageSource?],
 ) -> @signal.NodeHandle {
   let max = max.max(1)
   let row = self.add_box(sc, parent, key, layout={
@@ -213,9 +314,15 @@ pub fn Ui::avatar_group(
   for i in 0..<max {
     @signal.show_in(sc, row, () => people.get().length() > i, child => {
       let name = () => people.get().get(i).unwrap_or("")
-      self.avatar_disc(child, 0UL, size_pt, name, () => initials(name()), () => {
-        name_tone(name())
-      })
+      self.avatar_disc(
+        child,
+        0UL,
+        size_pt,
+        name,
+        () => initials(name()),
+        () => name_tone(name()),
+        image?=images.map(f => () => f().get(i).unwrap_or(None)),
+      )
     })
   }
   let rest = () => people.get().length() - max

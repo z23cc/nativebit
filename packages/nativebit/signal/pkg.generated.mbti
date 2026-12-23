@@ -631,6 +631,7 @@ pub fn[T] StyleRegistry::peek(Self[T], Int32) -> T?
 pub fn[T : Eq] StyleRegistry::set(Self[T], Int32, T) -> Unit
 
 type SurfaceHost
+pub fn SurfaceHost::device_scale(Self) -> Float
 pub fn SurfaceHost::images(Self) -> &@engine.ImagePort?
 pub fn SurfaceHost::new(&@engine.PixelPort, caps? : UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, reduced_motion? : () -> Bool) -> Self
 pub fn SurfaceHost::pixels(Self) -> &@engine.PixelPort

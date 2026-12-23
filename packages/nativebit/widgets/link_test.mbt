@@ -21,6 +21,9 @@ test "link opens on Space, Return and click and becomes inert when disabled" {
   assert_eq(opens, 2)
   f.click(link)
   assert_eq(opens, 3)
+  f.frame()
+  let ax = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+  assert_eq(ax.filter(r => r.role == 25U).map(r => r.label), ["Guide"])
   enabled.set(false)
   assert_false(
     has_any(f.ax_of(link).flags, ax_enabled | ax_press | ax_focusable),

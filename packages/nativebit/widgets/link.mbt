@@ -1,7 +1,6 @@
 ///|
 /// Underlined text that goes somewhere: a page, a document, a route of the app. Pointer, Space
-/// and Return fire `on_open`; where it leads is the caller's business. NBAX v5 has no link role,
-/// so AX reads a button.
+/// and Return fire `on_open`; where it leads is the caller's business.
 pub fn Ui::link(
   self : Ui,
   sc : @signal.Scope,
@@ -59,7 +58,7 @@ pub fn Ui::link(
   })
   node.bind_control_flags(() => control_flags(enabled(), 0U))
   self.driver.set_ax_hidden(text, true) |> ignore
-  self.driver.set_ax_role(node, Some(Button)) |> ignore
+  self.driver.set_ax_role(node, Some(Link)) |> ignore
   self.bind_ax_label(sc, node, label)
   self.driver.on_action(node, on_open, keys=() => [(return_chord(), on_open)])
   |> ignore

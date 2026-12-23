@@ -72,7 +72,7 @@ test "a link answers the pointer on every line it covers, and nothing else does"
 }
 
 ///|
-test "links are Tab stops, take Return and Space, and are buttons for assistive technology" {
+test "links are Tab stops, take Return and Space, and are links for assistive technology" {
   let pressed = []
   let (f, _) = rich_fx(400.0, pressed)
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -83,8 +83,8 @@ test "links are Tab stops, take Return and Space, and are buttons for assistive 
   f.press(@engine.vk_space) |> ignore
   assert_eq(pressed, ["docs", "help"])
   f.frame_with(shaper)
-  let ax = ax_view(f.driver.encode_ax_packet_v5(1U).unwrap())
-  assert_eq(ax.filter(r => r.role == 2U).map(r => r.label), [
+  let ax = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+  assert_eq(ax.filter(r => r.role == 25U).map(r => r.label), [
     "docs page", "help",
   ])
   assert_eq(ax.filter(r => r.role == 5U).map(r => r.label + r.value), [
@@ -340,7 +340,7 @@ test "a link with a key keeps its press and its focus when its text and place ch
 }
 
 ///|
-test "a disabled link takes no input, looks disabled, and is a disabled button" {
+test "a disabled link takes no input, looks disabled, and says so to assistive technology" {
   let f = layered_fx(w=200.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
   let pressed = []
@@ -359,9 +359,9 @@ test "a disabled link takes no input, looks disabled, and is a disabled button" 
     size=10.0,
     color=p => p.text_primary,
   )
-  let button = () => {
-    ax_view(f.driver.encode_ax_packet_v5(1U).unwrap()).filter(r => {
-      r.label == "docs"
+  let link = () => {
+    ax_view(f.driver.encode_ax_packet_v6(1U).unwrap()).filter(r => {
+      r.role == 25U && r.label == "docs"
     })[0]
   }
   let ink = () => {
@@ -377,27 +377,27 @@ test "a disabled link takes no input, looks disabled, and is a disabled button" 
   ignore(f.press(@engine.vk_return))
   assert_eq(pressed, ["help"])
   f.frame_with(shaper)
-  assert_eq(button().flags & ax_enabled, 0U)
+  assert_eq(link().flags & ax_enabled, 0U)
   assert_eq(ink(), Some(f.ui.palette.peek().text_disabled))
   on.set(true)
   f.frame_with(shaper)
   f.click_at(x, y)
   assert_eq(pressed, ["help", "docs"])
   f.frame_with(shaper)
-  assert_true((button().flags & ax_enabled) != 0U)
+  assert_true((link().flags & ax_enabled) != 0U)
   assert_eq(ink(), Some(f.ui.palette.peek().accent))
 }
 
 ///|
-test "AX omits the clipped link button but keeps the entire paragraph" {
+test "AX omits the clipped link but keeps the entire paragraph" {
   let (f, _) = rich_fx(
     96.0,
     [],
     format=@engine.TextFormat::new(max_lines=1, ellipsis=true),
   )
   f.frame_with(@engine.DeterministicMetricsShaper::new())
-  let ax = ax_view(f.driver.encode_ax_packet_v5(1U).unwrap())
-  assert_eq(ax.filter(r => r.role == 2U).map(r => r.label), ["docs page"])
+  let ax = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+  assert_eq(ax.filter(r => r.role == 25U).map(r => r.label), ["docs page"])
   assert_eq(ax.filter(r => r.role == 5U).map(r => r.label + r.value), [
     "see docs page or help.",
   ])

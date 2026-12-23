@@ -143,7 +143,7 @@ fn RichContent::new(
 /// read, and colors it takes from `palette` follow the theme.
 ///
 /// A link is pressed with the pointer, or with Space or Return while it has keyboard focus, and it
-/// is a stop in the Tab order. Assistive technology finds the whole text and a button for each link.
+/// is a stop in the Tab order. Assistive technology finds the whole text and each link.
 /// A link that `max_lines` hides completely takes no input, and neither does any link while the
 /// returned box or one around it is disabled. That box answers text queries
 /// (`SceneDriver::text_position_at` and the others) for the paragraph.
@@ -223,7 +223,7 @@ fn Ui::rich_link(
   }
   let first = stretch()
   driver.on_action(first, press, keys=() => [(return_chord(), press)]) |> ignore
-  driver.set_ax_role(first, Some(Button)) |> ignore
+  driver.set_ax_role(first, Some(Link)) |> ignore
   self.bind_ax_label(sc, first, () => link().map_or("", l => l.text))
   first.bind_paint(() => {
     Some({ ..@engine.PaintStyle::default(), radius: @nb.Corners::all(3.0), })

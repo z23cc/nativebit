@@ -15,6 +15,7 @@
 - **有** · 已合入，附接口名。
 - **部分** · 已有基础，缺的部分写在说明里。
 - **P31** 等编号 · 排在这一批补。各批依次合入 main。P34 只补引擎能力，依赖它的控件排在 P35 以后。
+- **未排期** · 需要补，还没有定批次。
 - **宿主** · 依赖系统控件或系统服务，各平台分别接入。
 
 “有”只表示行为和键盘路径已经实现并有测试，不表示外观或性能与对方相同。
@@ -25,7 +26,7 @@
 |---|---|---|
 | Button | 有 | `Ui::button`，四种表面和六种色调 |
 | Toggle、Toggle group | 有 | `Ui::toggle`、`Ui::toggle_group` |
-| Link | 有 | `Ui::link`。AX 角色在 P31 改为链接 |
+| Link | 有 | `Ui::link`，段落里的链接用 `Ui::rich_text` |
 | Copy button | 有 | `Ui::copy_button`，按宿主回执显示结果 |
 | Badge、Kbd | 有 | `Ui::badge`、`Ui::kbd` |
 | Avatar、Avatar group | 部分 | `Ui::avatar`、`Ui::avatar_group` 只画首字母。图片头像等 P34 |
@@ -97,11 +98,12 @@
 | Code editor | 有 | `code_editor`，含折叠、多光标、补全和诊断 |
 | Find bar | 有 | 编辑器查找与替换 |
 | Terminal | 有 | `terminal` 屏幕模型与 Studio 终端 |
-| 字重、斜体、字体族、下划线 | P34 | 文本片段目前只能改颜色 |
-| 省略号、行数上限、对齐、行高 | P34 | 超宽文本目前直接裁切 |
-| Text selection | P35 | 只读文本的选择与复制，依赖 P34 的文本命中接口 |
-| Text view、Markdown | P35 | 依赖文本片段样式 |
-| Diff view | P35 | 依赖文本片段样式和逐行背景 |
+| 字重、斜体、字体族、下划线 | 有 | `Ui::rich_text`、`TextRun`，另有背景、删除线、字号倍数和行内链接，见[文本样式](text.md)。Web 端含双向控制字符的段落按单一方向近似排布 |
+| 省略号、行数上限、对齐、行高 | 有 | `Ui::text` 的 `format` 参数，三个宿主的截断规则相同 |
+| 字间距 | 未排期 | 引擎和三个宿主都还没有这个选项 |
+| Text selection | P35 | 只读文本的选择与复制。文本命中和区间矩形接口已有，缺选择交互 |
+| Text view、Markdown | P35 | 可在 `Ui::rich_text` 之上实现 |
+| Diff view | P35 | 文本片段样式已有，缺逐行背景 |
 | ANSI log | P35 | 复用终端解析器 |
 | Rolling text | P35 | |
 | Rich editor | P36 | 在文本片段样式和编辑模型之上实现 |

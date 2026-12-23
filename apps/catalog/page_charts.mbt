@@ -155,7 +155,7 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
           ui,
           sc,
           box,
-          () => p.describe(readout),
+          () => p.describe(readout, label=i => days[i]),
           alt="Weekly visits, highest Saturday",
           height=164,
         )
@@ -180,7 +180,7 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
             { source: 1, target: 2, value: 35, },
             { source: 2, target: 3, value: 57, },
             { source: 2, target: 4, value: 43, },
-          ]).describe(i => names[i])
+          ]).describe(i => names[i], label=i => names[i])
         },
         alt="Search contributes 65% of visits",
         height=126,
@@ -209,7 +209,9 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
             } else {
               Some(6)
             }
-          }).describe(i => names[i] + " · " + integer(values[i]) + "%")
+          }).describe(i => names[i] + " · " + integer(values[i]) + "%", label=i => {
+            names[i]
+          })
         },
         alt="Sales by region, North leads at 34%",
         height=116,

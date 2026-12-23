@@ -371,7 +371,7 @@ pub fn chart(
         node,
         () => c.text,
         size=11,
-        color=p => p.text_muted,
+        color=p => c.ink.unwrap_or(p.text_primary),
         layout=place(c.x, c.y, c.w, 16),
       )
       ui.driver.set_ax_hidden(label, true) |> ignore
@@ -399,19 +399,27 @@ pub fn legend(
   toggle? : (Bool) -> Unit,
   enabled~ : () -> Bool = () => true,
 ) -> @signal.NodeHandle {
-  let row = ui.surface(sc, parent, key~, layout={
-    ..@engine.LayoutStyle::default(),
-    direction: Row,
-    gap: 6,
-    align_items: Center,
-  })
-  ui.surface(
+  let row = ui.surface(
+    sc,
+    parent,
+    key~,
+    layout={
+      ..@engine.LayoutStyle::default().with_h(Pt(30)),
+      direction: Row,
+      gap: 6,
+      align_items: Center,
+      pad_l: 6,
+      pad_r: 6,
+    },
+    paint=p => p.control_style(Ghost, disabled=!enabled()).paint(5),
+  )
+  let swatch = ui.surface(
     sc,
     row,
     layout=@engine.LayoutStyle::default().with_w(Pt(12)).with_h(Pt(12)),
     paint=p => {
       ..@engine.PaintStyle::default(),
-      bg: if visible() {
+      bg: if visible() && enabled() {
         color()
       } else {
         p.border
@@ -419,20 +427,36 @@ pub fn legend(
       radius: @nb.Corners::all(3),
     },
   )
-  |> ignore
+  let label = ui.text(sc, row, () => name, size=12, color=p => {
+    if !enabled() {
+      p.text_disabled
+    } else if visible() {
+      p.text_primary
+    } else {
+      p.text_muted
+    }
+  })
   if toggle is Some(change) {
-    ui.toggle(
-      sc,
-      row,
-      @widgets.part_key(key, 1UL),
-      name,
-      visible,
-      () => change(!visible()),
-      enabled~,
-    )
+    let d = ui.driver
+    d.set_ax_hidden(label, true) |> ignore
+    d.set_ax_hidden(swatch, true) |> ignore
+    d.set_ax_label(row, name) |> ignore
+    sc.effect(() => d.set_ax_role(row, Some(ToggleButton(visible()))) |> ignore)
+    row.bind_control_flags(() => {
+      if enabled() {
+        @engine.ctrl_focusable
+      } else {
+        @engine.ctrl_disabled
+      }
+    })
+    row.bind_style_deltas(() => {
+      ui.palette.get().control_style(Ghost, disabled=!enabled()).deltas(0)
+    })
+    let activate = () => if enabled() { change(!visible()) }
+    d.on_action(row, activate, keys=() => {
+      [(@engine.chord_key(0U, @engine.vk_return), activate)]
+    })
     |> ignore
-  } else {
-    ui.text(sc, row, () => name, size=12, color=p => p.text_primary) |> ignore
   }
   row
 }

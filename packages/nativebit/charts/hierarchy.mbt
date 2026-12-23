@@ -35,8 +35,21 @@ fn Frame::block(
   let x = rect.x + rect.w / 2
   let y = rect.y + rect.h / 2
   self.hits.push({ row: i, x, y, w: rect.w, h: rect.h, color, target, })
-  if p.label is Some(label) && rect.h >= 18 && rect.w >= 36 {
-    self.caption(rect.x + 4, y - 8, rect.w - 8, label(i))
+  guard p.label is Some(label) && rect.h >= 18 else { return }
+  let text = label(i)
+  let w = name_width(text)
+  if target is Leaf {
+    if rect.w >= w + 8 {
+      self.caption(rect.x + 4, y - 8, w, text, ink=contrast(color))
+    }
+  } else {
+    let b = self.box
+    let left = rect.x - w - 5
+    let right = rect.x + rect.w + 5
+    let start = if x > b.x + b.w / 2 { left } else { right }
+    if start >= b.x && start + w <= b.x + b.w {
+      self.caption(start, y - 8, w, text)
+    }
   }
 }
 

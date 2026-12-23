@@ -22,6 +22,7 @@ pub struct Hit {
 
 ///|
 priv struct Caption {
+  ink : @nb.Color?
   text : String
   x : Double
   y : Double
@@ -130,6 +131,7 @@ fn Frame::caption(
   y : Double,
   w : Double,
   text : String,
+  ink? : @nb.Color,
 ) -> Unit {
   guard w >= 13 && text != "" && self.labels.length() < 100 else { return }
   for c in self.labels {
@@ -137,7 +139,7 @@ fn Frame::caption(
       return
     }
   }
-  self.labels.push({ x, y, w, text, })
+  self.labels.push({ x, y, w, text, ink, })
 }
 
 ///|
@@ -421,4 +423,39 @@ pub fn Plot::frame(
     }
   }
   f
+}
+
+///|
+/// Reserve room for wide letters and full-width scripts at 11 pt.
+fn name_width(text : String) -> Double {
+  let mut width = 2.0
+  for i in 0..<text.length() {
+    let ch = text[i].to_int()
+    width += if ch >= 97 && ch <= 122 && ch != 109 && ch != 119 {
+      8.0
+    } else {
+      12.0
+    }
+  }
+  width.max(13)
+}
+
+///|
+fn contrast(color : @nb.Color) -> @nb.Color {
+  let channel = (n : Int32) => {
+    let v = n.to_double() / 255
+    if v <= 0.04045 {
+      v / 12.92
+    } else {
+      @math.pow((v + 0.055) / 1.055, 2.4)
+    }
+  }
+  let luminance = 0.2126 * channel(color.r()) +
+    0.7152 * channel(color.g()) +
+    0.0722 * channel(color.b())
+  if luminance > 0.179 {
+    @nb.Color::rgb(0, 0, 0)
+  } else {
+    @nb.Color::rgb(255, 255, 255)
+  }
 }

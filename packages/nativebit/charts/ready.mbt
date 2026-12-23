@@ -127,6 +127,10 @@ pub fn sparkline(
 
 ///|
 /// Give a preset the same app-defined tooltip and AX value as a custom plot.
-pub fn Plot::describe(self : Plot, tooltip : (Int32) -> String) -> Plot {
-  { ..self, tooltip, }
+pub fn Plot::describe(
+  self : Plot,
+  tooltip : (Int32) -> String,
+  label? : (Int32) -> String,
+) -> Plot {
+  { ..self, tooltip, label: if label is Some(_) { label } else { self.label }, }
 }

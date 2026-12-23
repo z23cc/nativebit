@@ -144,22 +144,34 @@ pub fn Scale::resolve(
   } else {
     (0.0, 1.0)
   }
-  let raw = (hi - lo) / (span / 42).floor().max(2).min(12)
+  let intervals = (span / 34).round().max(1).min(10)
+  let raw = (hi - lo) / intervals
   let power = @math.pow(10, @math.log10(raw).floor())
-  let gap = if raw <= power {
-    power
-  } else if raw <= 2 * power {
-    2 * power
-  } else if raw <= 5 * power {
-    5 * power
-  } else {
-    10 * power
+  let mut gap = power
+  let mut best = @double.infinity
+  // Compare counts after rounding, since a step can add a tick at each end.
+  for k in [1.0, 2.0, 5.0, 10.0] {
+    let step = k * power
+    if !finite(step) || step <= 0 {
+      continue
+    }
+    let count = (hi / step).ceil() - (lo / step).floor()
+    let score = (count - intervals).abs() +
+      (if count > intervals { 0.5 } else { 0.0 })
+    if score < best {
+      best = score
+      gap = step
+    }
   }
   guard finite(gap) && gap > 0 && finite(lo / gap) else {
     return { ..base, lo, hi, ticks: if lo == hi { [lo] } else { [lo, hi] }, }
   }
-  let first = (lo / gap).ceil()
-  for i in 0..<16 {
+  let automatic = self.domain is None
+  let first = if automatic { (lo / gap).floor() } else { (lo / gap).ceil() }
+  let last = if automatic { (hi / gap).ceil() } else { (hi / gap).floor() }
+  let lo = if automatic && finite(first * gap) { first * gap } else { lo }
+  let hi = if automatic && finite(last * gap) { last * gap } else { hi }
+  for i in 0..<18 {
     let t = (first + i.to_double()) * gap
     if t > hi {
       break
@@ -167,6 +179,9 @@ pub fn Scale::resolve(
     if t >= lo {
       base.ticks.push(t)
     }
+  }
+  if base.ticks.length() < 2 {
+    return { ..base, lo, hi, ticks: [lo, hi], step: gap, }
   }
   { ..base, lo, hi, step: gap, }
 }

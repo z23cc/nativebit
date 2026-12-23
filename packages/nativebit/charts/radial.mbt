@@ -37,7 +37,11 @@ fn Frame::radial(
   let b = self.box
   let cx = b.x + b.w / 2
   let cy = b.y + b.h / 2
-  let r = b.w.min(b.h) / 2
+  let r = if p.label is Some(_) && m.kind is (RadialLine(_) | RadialGrid(_)) {
+    (b.w / 2 - 19).min(b.h / 2 - 12).max(0)
+  } else {
+    b.w.min(b.h) / 2
+  }
   let turn = 2.0 * @math.PI
   let gap = turn / p.rows.max(1).to_double()
   let point_at = (angle : Double, size : Double) => @vector.Point::{
@@ -122,6 +126,26 @@ fn Frame::radial(
     RadialLine(maximum) => {
       guard maximum > 0 && finite(maximum) else { return }
       let color = m.ink(index, dark)
+      if p.label is Some(label) && r > 0 {
+        for i in 0..<p.rows {
+          let text = label(i)
+          let width = name_width(text)
+          let pt = point_at(gap * i.to_double(), r + 12)
+          let x = if pt.x > cx + 5 {
+            pt.x - 6
+          } else if pt.x < cx - 5 {
+            pt.x - width + 6
+          } else {
+            pt.x - width / 2
+          }
+          if x >= 0 &&
+            x + width <= b.x * 2 + b.w &&
+            pt.y >= 8 &&
+            pt.y <= b.y + b.h {
+            self.caption(x, pt.y - 8, width, text)
+          }
+        }
+      }
       let pts = []
       for i in 0..<p.rows {
         guard (m.value)(i) is Some(v) && finite(v) else { continue }

@@ -136,7 +136,7 @@ pub struct Plot {
   tooltip : (Int32) -> String
   label : ((Int32) -> String)?
 }
-pub fn Plot::describe(Self, (Int32) -> String) -> Self
+pub fn Plot::describe(Self, (Int32) -> String, label? : (Int32) -> String) -> Self
 pub fn Plot::frame(Self, Double, Double, dark? : Bool, scale? : Double) -> Frame
 
 pub struct Scale {

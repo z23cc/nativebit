@@ -123,6 +123,7 @@ def main():
     for path in [*modules, APP / "e2e_chrome.mjs"]:
         run("node", "--check", path)
     run("node", JS / "test_web_js_unit.mjs")
+    run("node", "--test", JS / "test_pictures.mjs")
     if args.check_js_only:
         return
     site = {

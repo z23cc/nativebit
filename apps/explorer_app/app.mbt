@@ -6,12 +6,12 @@ pub let contract_version : String = "signal-explorer@1"
 /// `update` stays pure; the store reads the list cursor in before each update
 /// and carries out what the new state asks for afterwards (scrolling the
 /// cursor row into view, clipboard writes, opening or closing the menu).
-pub struct Explorer {
-  priv host : @runtime_abi.RuntimeHost
-  priv initial : State
-  priv now_ms : (() -> Double)?
-  priv attach : ((Explorer) -> Unit)?
-  priv mut store : Store?
+struct Explorer {
+  host : @runtime_abi.RuntimeHost
+  initial : State
+  now_ms : (() -> Double)?
+  attach : ((Explorer) -> Unit)?
+  mut store : Store?
 }
 
 ///|

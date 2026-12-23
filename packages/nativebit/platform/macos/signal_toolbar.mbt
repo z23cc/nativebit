@@ -11,12 +11,12 @@ pub(all) struct SignalToolbarItem {
 
 ///|
 /// An AppKit toolbar for `run_signal`, with fixed item order. AppKit chooses the system material.
-pub struct SignalToolbar {
-  priv items : Array[SignalToolbarItem]
-  priv placement : Array[Int32]
-  priv dark : Bool
+struct SignalToolbar {
+  items : Array[SignalToolbarItem]
+  placement : Array[Int32]
+  dark : Bool
   /// The enabled mask the window was last given.
-  priv mut mask : UInt32
+  mut mask : UInt32
 }
 
 ///|

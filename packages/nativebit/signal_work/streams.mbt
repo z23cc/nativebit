@@ -1,8 +1,8 @@
 ///|
-pub struct ScopedStreams[H, T, P, E] {
-  priv lifetime : @signal.Scope
-  priv group : @streams.StreamGroup[H, T, P, E]
-  priv mail : Map[Int32, Unit]
+struct ScopedStreams[H, T, P, E] {
+  lifetime : @signal.Scope
+  group : @streams.StreamGroup[H, T, P, E]
+  mail : Map[Int32, Unit]
 }
 
 ///|

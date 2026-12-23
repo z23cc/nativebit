@@ -43,9 +43,7 @@ pub suberror HostError {
 }
 
 // Types and methods
-pub struct AppContext {
-  // private fields
-}
+type AppContext
 pub fn AppContext::ack_barrier(Self, UInt64) -> Unit
 pub fn AppContext::atlas_evictions(Self) -> UInt32
 pub fn AppContext::begin_file_dialog_wire(Self, NativeWindow, UInt32, FixedArray[Byte]) -> UInt64 raise HostError
@@ -83,9 +81,7 @@ pub(all) enum DomainPolicy {
   NewIsolated
 }
 
-pub struct NativeWindow {
-  // private fields
-}
+type NativeWindow
 pub fn NativeWindow::ax_check_inactivity(Self, UInt64) -> Bool
 pub fn NativeWindow::ax_is_active(Self) -> Bool
 pub fn NativeWindow::destroy(Self) -> Unit
@@ -118,9 +114,7 @@ pub fn NativeWindow::test_set_origin_px(Self, Int32, Int32, Float) -> Bool
 pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
 pub fn NativeWindow::window_id(Self) -> UInt32
 
-pub struct OffscreenTarget {
-  // private fields
-}
+type OffscreenTarget
 pub fn OffscreenTarget::destroy(Self) -> Unit
 pub fn OffscreenTarget::new(AppContext, Int32, Int32) -> Self raise HostError
 pub fn OffscreenTarget::new_for_window(NativeWindow, Int32, Int32) -> Self raise HostError
@@ -136,9 +130,7 @@ pub(all) enum SurfaceStorageMode {
   Private
 }
 
-pub struct WinIconPort {
-  // private fields
-}
+type WinIconPort
 pub fn WinIconPort::bump_icon_epoch(Self) -> UInt32
 pub fn WinIconPort::for_window(AppContext, NativeWindow) -> Self
 pub fn WinIconPort::icon_count(Self) -> Int32
@@ -156,9 +148,7 @@ pub(all) struct WinResourceCounts {
   submits_accepted : UInt32
 }
 
-pub struct WinSurfacePort {
-  // private fields
-}
+type WinSurfacePort
 pub fn WinSurfacePort::create(Self, Int32, Int32, storage? : SurfaceStorageMode) -> @engine.SurfaceRef
 pub fn WinSurfacePort::debug_state(Self, @engine.SurfaceRef) -> (Int32, Int32, Int32, Int32, Int32, Int32)?
 pub fn WinSurfacePort::gpu_fill_rgba(Self, @engine.SurfaceRef, @nativebit.Color) -> Bool
@@ -171,9 +161,7 @@ pub fn WinSurfacePort::size_px(Self, @engine.SurfaceRef) -> (Int32, Int32)?
 pub fn WinSurfacePort::upload_bgra8(Self, @engine.SurfaceRef, FixedArray[Byte], Int32, Int32, Int32) -> Bool
 pub impl @engine.SurfacePort for WinSurfacePort
 
-pub struct WinTextShaper {
-  // private fields
-}
+type WinTextShaper
 pub fn WinTextShaper::caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
 pub fn WinTextShaper::for_window(AppContext, NativeWindow) -> Self
 pub fn WinTextShaper::glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32?

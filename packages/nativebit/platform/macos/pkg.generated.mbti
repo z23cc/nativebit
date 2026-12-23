@@ -54,9 +54,7 @@ pub suberror HostError {
 }
 
 // Types and methods
-pub struct AppContext {
-  // private fields
-}
+type AppContext
 pub fn AppContext::ack_barrier(Self, UInt64) -> Unit
 pub fn AppContext::active_display_links(Self) -> Int32
 pub fn AppContext::atlas_evictions(Self) -> UInt32
@@ -113,9 +111,7 @@ pub(all) struct DomainShapeStats {
   glyph_cache_misses : UInt64
 }
 
-pub struct MacosIconPort {
-  // private fields
-}
+type MacosIconPort
 pub fn MacosIconPort::bump_icon_epoch(Self) -> UInt32
 pub fn MacosIconPort::for_window(AppContext, NativeWindow) -> Self
 pub fn MacosIconPort::icon_count(Self) -> Int32
@@ -124,9 +120,7 @@ pub fn MacosIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes) -> Bool
 pub fn MacosIconPort::shape_count(Self) -> Int32
 pub impl @engine.IconPort for MacosIconPort
 
-pub struct MacosSurfacePort {
-  // private fields
-}
+type MacosSurfacePort
 pub fn MacosSurfacePort::create(Self, Int32, Int32, storage? : SurfaceStorageMode) -> @engine.SurfaceRef
 pub fn MacosSurfacePort::debug_state(Self, @engine.SurfaceRef) -> (Int32, Int32, Int32, Int32, Int32, Int32)?
 pub fn MacosSurfacePort::gpu_fill_rgba(Self, @engine.SurfaceRef, @nativebit.Color) -> Bool
@@ -139,9 +133,7 @@ pub fn MacosSurfacePort::size_px(Self, @engine.SurfaceRef) -> (Int32, Int32)?
 pub fn MacosSurfacePort::upload_bgra8(Self, @engine.SurfaceRef, FixedArray[Byte], Int32, Int32, Int32) -> Bool
 pub impl @engine.SurfacePort for MacosSurfacePort
 
-pub struct MacosTextShaper {
-  // private fields
-}
+type MacosTextShaper
 pub fn MacosTextShaper::caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
 pub fn MacosTextShaper::for_window(AppContext, NativeWindow) -> Self
 pub fn MacosTextShaper::glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
@@ -149,9 +141,7 @@ pub fn MacosTextShaper::new(AppContext) -> Self
 pub fn MacosTextShaper::utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
 pub impl @engine.TextLayoutPort for MacosTextShaper
 
-pub struct NativeWindow {
-  // private fields
-}
+type NativeWindow
 pub fn NativeWindow::ax_check_inactivity(Self, UInt64) -> Bool
 pub fn NativeWindow::ax_is_active(Self) -> Bool
 pub fn NativeWindow::destroy(Self) -> Unit
@@ -192,9 +182,7 @@ pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
 pub fn NativeWindow::window_id(Self) -> UInt32
 pub impl @signal_host.SignalWindowPort for NativeWindow
 
-pub struct OffscreenTarget {
-  // private fields
-}
+type OffscreenTarget
 pub fn OffscreenTarget::destroy(Self) -> Unit
 pub fn OffscreenTarget::new(AppContext, Int32, Int32) -> Self raise HostError
 pub fn OffscreenTarget::new_for_window(NativeWindow, Int32, Int32) -> Self raise HostError
@@ -205,9 +193,7 @@ pub fn OffscreenTarget::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitR
 pub fn OffscreenTarget::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
 pub fn OffscreenTarget::wait_timing(Self) -> (UInt64, UInt64)?
 
-pub struct SignalToolbar {
-  // private fields
-}
+type SignalToolbar
 pub fn SignalToolbar::grouped(Array[Array[SignalToolbarItem]], navigation? : Array[SignalToolbarItem], dark? : Bool) -> Self
 pub fn SignalToolbar::new(Array[SignalToolbarItem], dark? : Bool) -> Self
 

@@ -3,10 +3,10 @@
 
 ///|
 /// A writable reactive cell owned by the scope that created it.
-pub struct Signal[T] {
-  priv core : SourceCore
-  priv mut value : T
-  priv mut writes : Int32
+struct Signal[T] {
+  core : SourceCore
+  mut value : T
+  mut writes : Int32
 }
 
 ///|
@@ -87,15 +87,15 @@ pub fn[T] Signal::update(self : Signal[T], f : (T) -> T) -> Unit {
 /// to its own readers only when the new value differs. That `Eq` cut-off is why
 /// a derived value that happens to land on the same result does not spend a
 /// `Scene` write.
-pub struct Memo[T] {
-  priv node : Node
-  priv out : SourceCore
+struct Memo[T] {
+  node : Node
+  out : SourceCore
   /// Kept so a read can still answer after the owning scope is gone: `dispose`
   /// replaces `node.run`, so without it a memo torn down before its first read
   /// would have no way to produce a value at all.
-  priv compute : () -> T
-  priv mut cached : T?
-  priv mut computations : Int32
+  compute : () -> T
+  mut cached : T?
+  mut computations : Int32
 }
 
 ///|

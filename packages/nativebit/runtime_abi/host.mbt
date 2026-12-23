@@ -122,35 +122,35 @@ priv enum ActionTarget {
 }
 
 ///|
-pub struct RuntimeHost {
-  priv driver : @signal.SceneDriver
-  priv config : HostConfig
-  priv forms : &FormPort
-  priv table : HandleTable[HostObj]
-  priv styles : @signal.StyleRegistry[StyleSpec]
-  priv targets : Map[Int32, ActionTarget]
-  priv field_by_key : Map[UInt64, Int32]
-  priv open_forms : Array[Int32]
-  priv mut bundle : &BundlePort?
-  priv mut templates : RowTemplateTable?
-  priv mut keymaps : Array[KeymapTable]
-  priv bindings : Map[Int32, NodeBinding]
+struct RuntimeHost {
+  driver : @signal.SceneDriver
+  config : HostConfig
+  forms : &FormPort
+  table : HandleTable[HostObj]
+  styles : @signal.StyleRegistry[StyleSpec]
+  targets : Map[Int32, ActionTarget]
+  field_by_key : Map[UInt64, Int32]
+  open_forms : Array[Int32]
+  mut bundle : &BundlePort?
+  mut templates : RowTemplateTable?
+  mut keymaps : Array[KeymapTable]
+  bindings : Map[Int32, NodeBinding]
   /// The last keymap token handed out; see `RuntimeHost::publish_node`.
-  priv mut keymap_tokens : Int32
-  priv mut state : HostState
-  priv mut root_scope_h : Int32
-  priv mut root_node_h : Int32
-  priv mut generation : Int32
-  priv mut next_action_id : Int32
-  priv mut next_field_key : Int32
-  priv mut in_call : Bool
-  priv mut in_frame : Bool
-  priv mut mounting : Bool
-  priv mut bundle_calls : Int32
-  priv mut stale_drops : Int32
-  priv mut bundle_errors : Int32
-  priv mut last_bundle_error : Int32
-  priv mut platform_out : Array[@signal.HostAction]
+  mut keymap_tokens : Int32
+  mut state : HostState
+  mut root_scope_h : Int32
+  mut root_node_h : Int32
+  mut generation : Int32
+  mut next_action_id : Int32
+  mut next_field_key : Int32
+  mut in_call : Bool
+  mut in_frame : Bool
+  mut mounting : Bool
+  mut bundle_calls : Int32
+  mut stale_drops : Int32
+  mut bundle_errors : Int32
+  mut last_bundle_error : Int32
+  mut platform_out : Array[@signal.HostAction]
 }
 
 ///|

@@ -94,14 +94,14 @@ fn nb_live_resize_trampoline(app_handle : Int64) -> Unit {
 
 ///|
 /// Opaque handle to a macOS host `AppContext` (zero global singleton).
-pub struct AppContext {
-  priv mut handle : Int64
-  priv mut poll_buf : FixedArray[Byte]
-  priv mut resize_poll_buf : FixedArray[Byte]
-  priv dispatch_buf : FixedArray[UInt64]
-  priv mut cmd_str_buf : FixedArray[Byte]
-  priv mut in_poll : Bool
-  priv mut pending_poll_error : Bool
+struct AppContext {
+  mut handle : Int64
+  mut poll_buf : FixedArray[Byte]
+  mut resize_poll_buf : FixedArray[Byte]
+  dispatch_buf : FixedArray[UInt64]
+  mut cmd_str_buf : FixedArray[Byte]
+  mut in_poll : Bool
+  mut pending_poll_error : Bool
 }
 
 ///|

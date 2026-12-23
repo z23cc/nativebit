@@ -16,8 +16,8 @@ pub enum RestoreOutcome {
 }
 
 ///|
-pub struct WorkspaceStore {
-  priv path : Bytes
+struct WorkspaceStore {
+  path : Bytes
 }
 
 ///|

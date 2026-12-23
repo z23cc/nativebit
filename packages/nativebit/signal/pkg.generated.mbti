@@ -89,9 +89,7 @@ pub(all) enum DismissReason {
   AnchorLost
 }
 
-pub struct DispatchLog {
-  // private fields
-}
+type DispatchLog
 pub fn DispatchLog::edits(Self) -> Int32
 pub fn DispatchLog::l1(Self) -> Int32
 pub fn DispatchLog::l1a(Self) -> Int32
@@ -115,14 +113,10 @@ pub(all) struct DragEvent {
   rect : @nativebit.Rect
 }
 
-pub struct ExtPart {
-  // private fields
-}
+type ExtPart
 pub fn ExtPart::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, finish_layout? : (&@engine.TextLayoutPort) -> Unit, needs_frame? : () -> Bool, on_submit? : (@engine.SubmitResult) -> Unit, teardown? : () -> Unit) -> Self
 
-pub struct FrameExtHook {
-  // private fields
-}
+type FrameExtHook
 pub fn FrameExtHook::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, finish_layout? : (&@engine.TextLayoutPort) -> Unit, needs_frame? : () -> Bool, encode? : (Float, Float, Float, @nativebit.Color) -> StagedExtPacket? raise @engine.PacketError, settle_accepted? : (Float, Float) -> Unit, on_submit? : (@engine.SubmitResult) -> Unit, recover_unsupported? : () -> Bool, hover? : (Float, Float) -> Unit, hit? : (Float, Float, Bool) -> @engine.StableId, scroll? : (UInt64, @engine.ScrollPhase, @engine.MomentumPhase, Bool, Float, Float, Float, Float) -> Bool, teardown? : () -> Unit) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -139,9 +133,7 @@ pub(all) enum FramePhase {
   InFlight
 }
 
-pub struct Graph {
-  // private fields
-}
+type Graph
 pub fn Graph::batch(Self, () -> Unit) -> Unit
 pub fn Graph::deferred_cleanups(Self) -> Int32
 pub fn Graph::drain_deferred(Self) -> Int32
@@ -185,9 +177,7 @@ pub(all) struct InputFilterSpec {
 pub fn InputFilterSpec::apply(Self, String) -> (String, Int32)
 pub fn InputFilterSpec::default() -> Self
 
-pub struct InputTrace {
-  // private fields
-}
+type InputTrace
 pub fn InputTrace::attach(Self) -> Bool
 pub fn InputTrace::clear(Self) -> Unit
 pub fn InputTrace::detach(Self) -> Unit
@@ -248,17 +238,13 @@ pub(all) struct LayerSpec {
 }
 pub fn LayerSpec::new(UInt64, modal? : Bool, topmost? : Bool, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, logical_parent? : UInt64, anchor_key? : UInt64, placement? : @engine.Placement, gap_pt? : Float, margin_pt? : Float, exit_phase? : Bool, passive? : Bool) -> Self
 
-pub struct Memo[T] {
-  // private fields
-}
+type Memo[T]
 pub fn[T] Memo::computations(Self[T]) -> Int32
 pub fn[T] Memo::get(Self[T]) -> T
 pub fn[T] Memo::peek(Self[T]) -> T
 pub fn[T] Memo::subscriber_count(Self[T]) -> Int32
 
-pub struct NodeHandle {
-  // private fields
-}
+type NodeHandle
 pub fn NodeHandle::append(Self, Self) -> Bool
 pub fn NodeHandle::bind_action(Self, () -> (Int32, Int32)) -> Unit
 pub fn NodeHandle::bind_code_spans(Self, () -> Array[@engine.TextSpan]?) -> Unit
@@ -301,9 +287,7 @@ pub(all) enum RejectReason {
   InvalidParent
 }
 
-pub struct SceneDriver {
-  // private fields
-}
+type SceneDriver
 pub fn SceneDriver::accepted_action_count(Self) -> Int32
 pub fn SceneDriver::accepted_frames(Self) -> Int32
 pub fn SceneDriver::accepts_file_drops(Self) -> Bool
@@ -448,9 +432,7 @@ pub fn SceneDriver::window_id(Self) -> UInt32
 pub fn SceneDriver::window_serial(Self) -> UInt64
 pub fn SceneDriver::work_wait_ms(Self, UInt64, Int32) -> Int32
 
-pub struct Scope {
-  // private fields
-}
+type Scope
 pub fn Scope::child(Self) -> Self
 pub fn Scope::child_count(Self) -> Int32
 pub fn Scope::dispose(Self) -> Unit
@@ -463,9 +445,7 @@ pub fn Scope::owns(Self, Self) -> Bool
 pub fn Scope::root(Graph) -> Self
 pub fn[T] Scope::signal(Self, T) -> Signal[T]
 
-pub struct SecretBuffer {
-  // private fields
-}
+type SecretBuffer
 pub fn SecretBuffer::apply_selector(Self, UInt32) -> Bool
 pub fn SecretBuffer::caret(Self) -> Int32
 pub fn SecretBuffer::clear(Self) -> Unit
@@ -479,9 +459,7 @@ pub fn SecretBuffer::rejected(Self) -> Int32
 pub fn SecretBuffer::utf16_len(Self) -> Int32
 pub fn[T] SecretBuffer::with_plaintext(Self, (String) -> T) -> T
 
-pub struct Signal[T] {
-  // private fields
-}
+type Signal[T]
 pub fn[T] Signal::get(Self[T]) -> T
 pub fn[T] Signal::peek(Self[T]) -> T
 pub fn[T] Signal::set(Self[T], T) -> Unit
@@ -498,17 +476,13 @@ pub struct StagedExtPacket {
 }
 pub fn StagedExtPacket::new(FixedArray[Byte], sidecar? : FixedArray[Byte], required_caps? : UInt32, metrics_gen? : UInt32) -> Self
 
-pub struct StyleRegistry[T] {
-  // private fields
-}
+type StyleRegistry[T]
 pub fn[T] StyleRegistry::get(Self[T], Int32) -> T?
 pub fn[T] StyleRegistry::new(Scope) -> Self[T]
 pub fn[T] StyleRegistry::peek(Self[T], Int32) -> T?
 pub fn[T : Eq] StyleRegistry::set(Self[T], Int32, T) -> Unit
 
-pub struct TextBuffer {
-  // private fields
-}
+type TextBuffer
 pub fn TextBuffer::apply_selector(Self, UInt32) -> Bool
 pub fn TextBuffer::cancel_composition(Self) -> Bool
 pub fn TextBuffer::commit(Self, String) -> Bool
@@ -559,9 +533,7 @@ pub(all) enum TraceKind {
 }
 pub fn TraceKind::name(Self) -> String
 
-pub struct VarListHandle {
-  // private fields
-}
+type VarListHandle
 pub fn VarListHandle::active_row(Self) -> Int32
 pub fn VarListHandle::anchor(Self) -> (Int32, Double)
 pub fn VarListHandle::anchor_content_key(Self) -> UInt64
@@ -586,9 +558,7 @@ pub fn VarListHandle::set_viewport_h(Self, Double) -> Bool
 pub fn VarListHandle::total_rows(Self) -> Int32
 pub fn VarListHandle::window(Self) -> (Int32, Int32)
 
-pub struct VirtualListHandle {
-  // private fields
-}
+type VirtualListHandle
 pub fn VirtualListHandle::commits(Self) -> Int32
 pub fn VirtualListHandle::converge(Self) -> Int32
 pub fn VirtualListHandle::id(Self) -> @engine.StableId
@@ -604,9 +574,7 @@ pub fn VirtualListHandle::total_rows(Self) -> Int32
 pub fn VirtualListHandle::validate(Self) -> Array[@engine.VirtualListDefect]
 pub fn VirtualListHandle::window(Self) -> (Int32, Int32)
 
-pub struct WorkbenchExt {
-  // private fields
-}
+type WorkbenchExt
 pub fn WorkbenchExt::accepted_frames(Self) -> Int32
 pub fn WorkbenchExt::accepted_host_caps(Self) -> UInt32
 pub fn WorkbenchExt::attach(Self, ExtPart, owner? : Scope, first? : Bool) -> Unit

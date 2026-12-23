@@ -4,15 +4,15 @@
 /// step, icons resolve through the page's atlas, and the debug counters the
 /// Elm `WebDriver` reported for extended frames are kept. Everything here is
 /// reached only from this type, so entries without an extension link none of it.
-pub struct SignalWebExtEntry[A] {
-  priv entry : SignalWebEntry[A]
-  priv ext_of : (A) -> @signal.WorkbenchExt
-  priv icons : @web.WebIconPort
-  priv surfaces : @web.WebSurfacePort
-  priv mut base_bytes : Int32
-  priv mut ext_bytes : Int32
-  priv mut shell_caps : Int32
-  priv mut primary_mod : Int32
+struct SignalWebExtEntry[A] {
+  entry : SignalWebEntry[A]
+  ext_of : (A) -> @signal.WorkbenchExt
+  icons : @web.WebIconPort
+  surfaces : @web.WebSurfacePort
+  mut base_bytes : Int32
+  mut ext_bytes : Int32
+  mut shell_caps : Int32
+  mut primary_mod : Int32
 }
 
 ///|

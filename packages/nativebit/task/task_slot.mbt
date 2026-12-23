@@ -2,10 +2,10 @@
 /// Owns one background job on the UI thread. The worker must never touch
 /// the slot or the MoonBit heap. Both callbacks must be nonblocking and
 /// must not reenter the slot.
-pub struct TaskSlot[H] {
-  priv mut latest : Int32
-  priv mut handle : H?
-  priv release : (H) -> Unit
+struct TaskSlot[H] {
+  mut latest : Int32
+  mut handle : H?
+  release : (H) -> Unit
 }
 
 ///|

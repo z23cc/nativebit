@@ -8,14 +8,14 @@
 /// taken on demand from that frame's frozen packet, with no extra submit; a
 /// window changed since, or whose last answer was a refusal, has none until
 /// its next accepted frame.
-pub struct SignalInspector {
-  priv ext : @signal.WorkbenchExt
-  priv scene : @engine.Scene
-  priv mut capture : Bool
-  priv mut frozen : @engine.InspectorSnapshot?
-  priv history : Array[CapturedFrame]
-  priv mut last_refused : Bool
-  priv empty : FixedArray[Byte]
+struct SignalInspector {
+  ext : @signal.WorkbenchExt
+  scene : @engine.Scene
+  mut capture : Bool
+  mut frozen : @engine.InspectorSnapshot?
+  history : Array[CapturedFrame]
+  mut last_refused : Bool
+  empty : FixedArray[Byte]
 }
 
 ///|

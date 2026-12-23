@@ -28,13 +28,13 @@ priv struct GroupJob[H, M] {
 ///|
 /// A bounded UI-thread owner. Worker threads never enter MoonBit. All
 /// callbacks are nonblocking and must not reenter this group.
-pub struct TaskGroup[H, M] {
-  priv capacity : Int32
-  priv release : (H) -> Unit
-  priv jobs : Array[GroupJob[H, M]]
-  priv mut latest : Int32
-  priv mut next : Int32
-  priv mut disposed : Bool
+struct TaskGroup[H, M] {
+  capacity : Int32
+  release : (H) -> Unit
+  jobs : Array[GroupJob[H, M]]
+  mut latest : Int32
+  mut next : Int32
+  mut disposed : Bool
 }
 
 ///|

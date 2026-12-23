@@ -58,8 +58,8 @@ fn draft_error(code : Int32) -> DraftError {
 
 ///|
 /// One exclusive session for a private recovery file outside the project.
-pub struct DraftStore {
-  priv handle : DraftHandle
+struct DraftStore {
+  handle : DraftHandle
 }
 
 ///|

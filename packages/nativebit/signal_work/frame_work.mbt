@@ -30,19 +30,19 @@ priv struct BoundStream {
 ///|
 /// The opt-in command queue and scheduler for one Signal driver. Everything
 /// admitted to it belongs to a live scope in that driver's tree.
-pub struct FrameWork {
-  priv driver : @signal.SceneDriver
+struct FrameWork {
+  driver : @signal.SceneDriver
   /// One gate for every sid-bound stream, Append and Replace alike.
-  priv gate : @engine.StreamGate
-  priv bound : Map[UInt32, BoundStream]
-  priv streams : Array[WorkSource]
-  priv tasks : Array[WorkSource]
-  priv frame_tasks : Array[FrameTask]
-  priv commands : Array[PendingCommand]
-  priv replies : Array[(PendingCommand, CommandResult)]
-  priv mut running : Bool
-  priv mut max_append_pending_bytes : Int64
-  priv mut append_pending_bytes : Int64
+  gate : @engine.StreamGate
+  bound : Map[UInt32, BoundStream]
+  streams : Array[WorkSource]
+  tasks : Array[WorkSource]
+  frame_tasks : Array[FrameTask]
+  commands : Array[PendingCommand]
+  replies : Array[(PendingCommand, CommandResult)]
+  mut running : Bool
+  mut max_append_pending_bytes : Int64
+  mut append_pending_bytes : Int64
 }
 
 ///|

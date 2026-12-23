@@ -27,9 +27,7 @@ pub fn PeerApp::received(Self) -> Int32
 pub fn PeerApp::send(Self) -> Unit
 pub fn PeerApp::shown_count(Self) -> String?
 
-pub struct Peers {
-  // private fields
-}
+type Peers
 pub fn Peers::app(Self, UInt32) -> PeerApp?
 pub fn Peers::new(platform? : String) -> Self
 pub fn Peers::open(Self, @signal_desktop.SignalWindowManager, Bool, on_close_done? : () -> Unit) -> UInt32 raise

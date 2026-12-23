@@ -24,9 +24,7 @@ pub(all) struct AppendBatch {
   missing_before : Bool
 }
 
-pub struct AppendStream {
-  // private fields
-}
+type AppendStream
 pub fn AppendStream::cancel(Self, UInt64) -> Unit
 pub fn AppendStream::close(Self) -> Unit
 pub fn AppendStream::post(Self, UInt64, UInt64, String) -> CommandResult
@@ -41,9 +39,7 @@ pub(all) enum CommandResult {
   Backpressured
 }
 
-pub struct Entity[T] {
-  // private fields
-}
+type Entity[T]
 pub fn[T] Entity::close(Self[T]) -> Unit
 pub fn[T] Entity::get(Self[T]) -> T?
 pub fn[T] Entity::peek(Self[T]) -> T?
@@ -52,9 +48,7 @@ pub fn[T] Entity::retain_until(Self[T], @signal.Scope) -> Bool
 pub fn[T] Entity::scope(Self[T]) -> @signal.Scope
 pub fn[T] Entity::set(Self[T], T) -> Bool
 
-pub struct FrameWork {
-  // private fields
-}
+type FrameWork
 pub fn FrameWork::append(Self, @signal.Scope, AppendStream?, UInt64, UInt64, String, (CommandResult) -> Unit) -> Bool
 pub fn FrameWork::bind_append(Self, @signal.Scope, UInt32, (AppendBatch) -> Unit) -> AppendStream?
 pub fn FrameWork::bind_replace(Self, @signal.Scope, UInt32, (String) -> Unit) -> ReplaceStream?
@@ -70,32 +64,24 @@ pub fn[H, T, P, E] FrameWork::streams(Self, @signal.Scope, Int32, (H) -> Unit, (
 pub fn[H, M] FrameWork::tasks(Self, @signal.Scope, Int32, (H) -> Unit, (Int32, @task.TaskUpdate[M]) -> Unit, read? : (H) -> @task.TaskUpdate[M]?) -> ScopedTasks[H, M]?
 pub impl @signal.FrameWorkPort for FrameWork
 
-pub struct ReplaceStream {
-  // private fields
-}
+type ReplaceStream
 pub fn ReplaceStream::cancel(Self, UInt64) -> Unit
 pub fn ReplaceStream::close(Self) -> Unit
 pub fn ReplaceStream::post(Self, UInt64, UInt64, String) -> CommandResult
 
-pub struct ScopedSlot[H] {
-  // private fields
-}
+type ScopedSlot[H]
 pub fn[H] ScopedSlot::clear(Self[H], ticket? : Int32) -> Unit
 pub fn[H] ScopedSlot::get(Self[H], Int32) -> H?
 pub fn[H] ScopedSlot::new(@signal.Scope, (H) -> Unit) -> Self[H]
 pub fn[H] ScopedSlot::start(Self[H], Int32, () -> H?) -> Unit
 
-pub struct ScopedStreams[H, T, P, E] {
-  // private fields
-}
+type ScopedStreams[H, T, P, E]
 pub fn[H, T, P, E] ScopedStreams::cancel(Self[H, T, P, E], Int32) -> Bool
 pub fn[H, T, P, E] ScopedStreams::close(Self[H, T, P, E]) -> Unit
 pub fn[H, T, P, E] ScopedStreams::post(Self[H, T, P, E], Int32, @streams.Update[T, P, E]) -> @streams.PostResult
 pub fn[H, T, P, E] ScopedStreams::start(Self[H, T, P, E], Int32, () -> H, after? : UInt64) -> Bool
 
-pub struct ScopedTasks[H, M] {
-  // private fields
-}
+type ScopedTasks[H, M]
 pub fn[H, M] ScopedTasks::cancel(Self[H, M], Int32) -> Bool
 pub fn[H, M] ScopedTasks::close(Self[H, M]) -> Unit
 pub fn[H, M] ScopedTasks::post(Self[H, M], Int32, @task.TaskUpdate[M]) -> @task.StreamPostResult
@@ -107,9 +93,7 @@ pub(all) enum StreamBinding {
   Replace(ReplaceStream)
 }
 
-pub struct WindowContext {
-  // private fields
-}
+type WindowContext
 pub fn[T] WindowContext::entity(Self, T) -> Entity[T]
 pub fn WindowContext::invoke(Self, () -> Unit) -> Bool
 pub fn WindowContext::new(@signal.SceneDriver) -> Self

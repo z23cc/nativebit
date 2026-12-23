@@ -56,9 +56,7 @@ pub(all) struct Style {
   inverse : Bool
 }
 
-pub struct Terminal {
-  // private fields
-}
+type Terminal
 pub fn Terminal::cursor(Self) -> (Int32, Int32)
 pub fn Terminal::cursor_visible(Self) -> Bool
 pub fn Terminal::feed(Self, Bytes) -> Unit

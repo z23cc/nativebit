@@ -13,24 +13,24 @@ pub(all) enum Poll {
 ///|
 /// Paths stay in this window's adapter. Keep the current batch until the app
 /// commits it, which may take several frames after the reader has exited.
-pub struct Launch {
-  priv mut paths : Array[String]
-  priv mut error : String?
-  priv job : @task.TaskSlot[Int64]
-  priv mut next : Int32
-  priv mut handled : Int32
-  priv mut recent : Array[(UInt64, String)]
-  priv mut publish : Bool
-  priv mut saved : (Bool, Float, Int32)?
-  priv mut changed : (Bool, Float, Int32)?
-  priv mut closed : Bool
+struct Launch {
+  mut paths : Array[String]
+  mut error : String?
+  job : @task.TaskSlot[Int64]
+  mut next : Int32
+  mut handled : Int32
+  mut recent : Array[(UInt64, String)]
+  mut publish : Bool
+  mut saved : (Bool, Float, Int32)?
+  mut changed : (Bool, Float, Int32)?
+  mut closed : Bool
   /// The newest unread pick or drop, as `FileInbox::take` reported it.
-  priv mut inbox : Result[Array[String], Unit]?
+  mut inbox : Result[Array[String], Unit]?
   /// The window this adapter serves once attached, and how it opens a picker.
-  priv mut window : (@app.Explorer, () -> Unit)?
+  mut window : (@app.Explorer, () -> Unit)?
   /// Set while a step runs; a nested request only asks for one more pass.
-  priv mut reacting : Bool
-  priv mut again : Bool
+  mut reacting : Bool
+  mut again : Bool
 }
 
 ///|

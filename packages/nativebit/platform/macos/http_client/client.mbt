@@ -22,8 +22,8 @@ extern "c" fn release(handle : Int64) -> Unit = "nb_http_release"
 ///|
 /// One active request per client. Poll from the window thread and call
 /// dispose on exit. Executables using this package must link with -lcurl.
-pub struct Client {
-  priv slot : @task.TaskSlot[Int64]
+struct Client {
+  slot : @task.TaskSlot[Int64]
 }
 
 ///|
@@ -106,8 +106,8 @@ fn read_request(handle : Int64) -> Result[@http.Response, String]? {
 
 ///|
 /// A bounded set of independently cancellable HTTP requests for a window.
-pub struct ClientGroup {
-  priv tasks : @task.TaskGroup[Int64, Result[@http.Response, String]]
+struct ClientGroup {
+  tasks : @task.TaskGroup[Int64, Result[@http.Response, String]]
 }
 
 ///|

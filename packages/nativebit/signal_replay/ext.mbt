@@ -119,8 +119,8 @@ fn SignalReplay::run_window_frame(
 /// window their id names (events for no window are dropped), ops to the
 /// first window, and every window steps once, in order, answered with the
 /// frame's submit.
-pub struct SignalReplayGroup {
-  priv windows : Array[SignalReplay]
+struct SignalReplayGroup {
+  windows : Array[SignalReplay]
 }
 
 ///|

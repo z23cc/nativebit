@@ -35,9 +35,7 @@ pub(all) struct PersistRestoreReport {
 }
 pub fn PersistRestoreReport::empty() -> Self
 
-pub struct SignalPersist {
-  // private fields
-}
+type SignalPersist
 pub fn SignalPersist::export_bundle(Self) -> String
 pub fn SignalPersist::last_restore_report(Self) -> PersistRestoreReport?
 pub fn SignalPersist::new(@signal.WorkbenchExt, hooks? : PersistHooks) -> Self

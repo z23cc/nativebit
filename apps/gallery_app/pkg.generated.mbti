@@ -77,9 +77,7 @@ pub let sort_menu : UInt64
 // Errors
 
 // Types and methods
-pub struct Gallery {
-  // private fields
-}
+type Gallery
 pub fn Gallery::channels(Self) -> (Bool, Bool, Bool, UInt64)
 pub fn Gallery::count(Self) -> Int32
 pub fn Gallery::dark(Self) -> Bool

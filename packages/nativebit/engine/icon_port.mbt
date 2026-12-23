@@ -42,13 +42,13 @@ pub fn icon_source_key(source : IconSource) -> String {
 ///|
 /// Pure MoonBit deterministic `IconPort` usable across all 4 targets (`wasm`, `wasm-gc`, `js`,
 /// `native`) for unit tests, `--script` replay, and headless hosts.
-pub struct DeterministicIconPort {
-  priv mut epoch : UInt32
-  priv mut next_id : UInt32
-  priv raw_specs : Map[UInt64, (Int32, Int32, Bytes)]
-  priv live_icons : Map[UInt32, (String, UInt32, Float, Float)]
-  priv key_to_id : Map[String, UInt32]
-  priv mut release_calls : Int32
+struct DeterministicIconPort {
+  mut epoch : UInt32
+  mut next_id : UInt32
+  raw_specs : Map[UInt64, (Int32, Int32, Bytes)]
+  live_icons : Map[UInt32, (String, UInt32, Float, Float)]
+  key_to_id : Map[String, UInt32]
+  mut release_calls : Int32
 }
 
 ///|

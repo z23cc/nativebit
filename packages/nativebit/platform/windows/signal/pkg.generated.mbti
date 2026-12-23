@@ -19,9 +19,7 @@ pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, o
 // Errors
 
 // Types and methods
-pub struct SignalWinWindow {
-  // private fields
-}
+type SignalWinWindow
 pub fn SignalWinWindow::new(@core.NativeWindow) -> Self
 pub fn SignalWinWindow::window(Self) -> @core.NativeWindow
 pub impl @signal_host.SignalWindowPort for SignalWinWindow

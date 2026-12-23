@@ -1,8 +1,8 @@
 ///|
-pub struct Panel {
-  priv id : String
-  priv title : String
-  priv build : (@sg.Scope, @sg.NodeHandle) -> Unit
+struct Panel {
+  id : String
+  title : String
+  build : (@sg.Scope, @sg.NodeHandle) -> Unit
 }
 
 ///|
@@ -54,15 +54,15 @@ fn MountInstance::release_child(self : MountInstance) -> Unit {
 }
 
 ///|
-pub struct PanelRegistry {
-  priv owner : @sg.Scope
-  priv mut next_gen : UInt64
-  priv mut next_mount_id : UInt64
-  priv entries : Map[String, PanelEntry]
-  priv order : Array[String]
-  priv ids_sig : @sg.Signal[Array[String]]
-  priv slots : Map[String, PanelSlot]
-  priv mounts_by_id : Map[String, Map[UInt64, MountInstance]]
+struct PanelRegistry {
+  owner : @sg.Scope
+  mut next_gen : UInt64
+  mut next_mount_id : UInt64
+  entries : Map[String, PanelEntry]
+  order : Array[String]
+  ids_sig : @sg.Signal[Array[String]]
+  slots : Map[String, PanelSlot]
+  mounts_by_id : Map[String, Map[UInt64, MountInstance]]
 }
 
 ///|

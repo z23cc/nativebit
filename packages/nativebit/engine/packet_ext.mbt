@@ -156,11 +156,11 @@ pub fn SidecarDecodeError::describe(self : SidecarDecodeError) -> String {
 
 ///|
 /// Zero-closure `NBEX` v1 sidecar encoder paired with a single `PacketEncoder` frame.
-pub struct SidecarEncoder {
-  priv frame_id : UInt32
-  priv icon_epoch : UInt32
-  priv mut req_caps : UInt32
-  priv entries : Array[SidecarEntry]
+struct SidecarEncoder {
+  frame_id : UInt32
+  icon_epoch : UInt32
+  mut req_caps : UInt32
+  entries : Array[SidecarEntry]
 }
 
 ///|

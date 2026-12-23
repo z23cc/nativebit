@@ -34,26 +34,20 @@ pub suberror DraftError {
 }
 
 // Types and methods
-pub struct DocumentFile {
-  // private fields
-}
+type DocumentFile
 pub fn DocumentFile::open(String, String) -> Self raise DocumentError
 pub fn DocumentFile::same_file(Self, Self) -> Bool
 pub fn DocumentFile::save(Self, String) -> Self raise DocumentError
 pub fn DocumentFile::text(Self) -> String
 pub fn DocumentFile::version(Self) -> String
 
-pub struct DraftStore {
-  // private fields
-}
+type DraftStore
 pub fn DraftStore::dispose(Self) -> Unit
 pub fn DraftStore::load(Self) -> String? raise DraftError
 pub fn DraftStore::open(String, String) -> Self raise DraftError
 pub fn DraftStore::save(Self, String) -> Unit raise DraftError
 
-pub struct ProjectScan {
-  // private fields
-}
+type ProjectScan
 pub fn ProjectScan::dispose(Self) -> Unit
 pub fn ProjectScan::poll(Self) -> ScanEvent
 pub fn ProjectScan::start(String, String) -> Self raise DocumentError
@@ -65,9 +59,7 @@ pub(all) enum ScanEvent {
   Failed
 }
 
-pub struct Service {
-  // private fields
-}
+type Service
 pub fn Service::active(Self) -> Bool
 pub fn Service::dispose(Self) -> Unit
 pub fn Service::new(String) -> Self

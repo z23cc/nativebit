@@ -23,20 +23,20 @@ priv struct ChildSlot {
 }
 
 ///|
-pub struct NodeHandle {
-  priv scene : @engine.Scene
-  priv scope : Scope
-  priv id : @engine.StableId
-  priv key : UInt64
-  priv slots : Array[ChildSlot]
+struct NodeHandle {
+  scene : @engine.Scene
+  scope : Scope
+  id : @engine.StableId
+  key : UInt64
+  slots : Array[ChildSlot]
   /// Set on the root: its `Clip` is a privilege the driver owns, not a style
   /// the tree may express, so every layout write forces it back on.
-  priv mut clip_locked : Bool
+  mut clip_locked : Bool
   /// Set on a `VirtualList` container. Its children are the mounted row window,
   /// committed atomically with the window metadata, so an outside `append` or
   /// control flow region would hand `replace_children` a child list the engine's
   /// row walk cannot explain. Its height belongs to the handle too.
-  priv mut vl_owned : Bool
+  mut vl_owned : Bool
 }
 
 ///|

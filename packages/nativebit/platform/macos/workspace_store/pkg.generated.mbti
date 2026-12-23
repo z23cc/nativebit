@@ -25,9 +25,7 @@ pub enum RestoreOutcome {
   Defaults(@workspace.WorkspaceSnapshot, StoreError?)
 }
 
-pub struct WorkspaceStore {
-  // private fields
-}
+type WorkspaceStore
 pub fn WorkspaceStore::load(Self) -> @workspace.WorkspaceSnapshot? raise StoreError
 pub fn WorkspaceStore::new(String) -> Self raise StoreError
 pub fn WorkspaceStore::restore(Self, @workspace.WorkspaceSnapshot) -> RestoreOutcome

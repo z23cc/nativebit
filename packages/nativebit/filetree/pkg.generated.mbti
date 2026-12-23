@@ -57,9 +57,7 @@ pub struct Scan {
   // private fields
 }
 
-pub struct Tree {
-  // private fields
-}
+type Tree
 pub fn Tree::complete(Self, Scan, Result[Listing, String]) -> Bool
 pub fn Tree::folder_id(Self, String) -> Int64?
 pub fn Tree::new() -> Self

@@ -1,9 +1,9 @@
 ///|
 /// Cursor for the line-oriented `--agent-stdio` protocol.
-pub struct AgentCursor {
-  priv parser : @engine.ScriptParser
-  priv mut executed_frames : Int32
-  priv mut trace : (SignalReplay, @signal.InputTrace)?
+struct AgentCursor {
+  parser : @engine.ScriptParser
+  mut executed_frames : Int32
+  mut trace : (SignalReplay, @signal.InputTrace)?
 }
 
 ///|

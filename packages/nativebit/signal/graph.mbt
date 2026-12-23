@@ -63,37 +63,37 @@ priv struct Node {
 }
 
 ///|
-pub struct Graph {
-  priv mut next_id : Int32
-  priv mut subscriptions : Int32
-  priv mut live_scopes : Int32
-  priv mut effect_runs : Int32
-  priv mut flushes : Int32
-  priv mut batch_depth : Int32
+struct Graph {
+  mut next_id : Int32
+  mut subscriptions : Int32
+  mut live_scopes : Int32
+  mut effect_runs : Int32
+  mut flushes : Int32
+  mut batch_depth : Int32
   /// Observer stack. `None` is an `untrack` barrier: a read under it records
   /// nothing, no matter how deep the surrounding effect nests.
-  priv trackers : Array[Node?]
-  priv pending : Array[Node]
+  trackers : Array[Node?]
+  pending : Array[Node]
   /// Closed by the driver for the whole time a frame is in flight. While it is
   /// closed no effect body runs, so neither a signal written during a `Retry`
   /// nor an effect registered during one can touch the `Scene`.
-  priv mut write_gate_closed : Bool
+  mut write_gate_closed : Bool
   /// Re-entrancy guard. A `batch` inside an effect body would otherwise start a
   /// second drain: that one runs nodes out of creation order and resets the
   /// round budget, so a cyclic graph could spin forever.
-  priv mut flushing : Bool
+  mut flushing : Bool
   /// Teardown that must not touch the `Scene` while a frame is in flight.
   /// `Scope::dispose` is reachable from application code at any moment, and a
   /// refused cleanup would leak the node, so it is deferred rather than
   /// dropped. The driver drains this at the top of the next open frame.
-  priv mut deferred : Array[() -> Unit]
+  mut deferred : Array[() -> Unit]
   /// Which binding source holds each node, per scene and by packed node id: `true` for a native
   /// handler, `false` for a host binding. A node belongs to one source; the other is refused
   /// (`claim_node`). Scenes number their nodes independently, so an id names a node only together
   /// with its scene.
-  priv claims : Array[(@engine.Scene, Map[UInt64, Bool])]
+  claims : Array[(@engine.Scene, Map[UInt64, Bool])]
   /// A `SceneDriver` owns this graph: one window, one write gate.
-  priv mut driven : Bool
+  mut driven : Bool
 }
 
 ///|

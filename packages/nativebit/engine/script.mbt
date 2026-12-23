@@ -610,18 +610,18 @@ fn parse_interp_segment(
 ///|
 /// Stateful pure-data line parser shared by batch `compile_script` and interactive
 /// `--agent-stdio` `AgentCursor` (`docs/phase2-batch2-spec.md` §1.4). Zero closures (R1/R2/R3).
-pub struct ScriptParser {
-  priv mut line_no : Int32
-  priv mut cur_now_ns : UInt64
-  priv mut cur_submit : ScriptSubmitSpec?
-  priv mut cur_ops : Array[ScriptOp]
-  priv mut cur_events : Array[HostEvent]
-  priv mut cur_has_paste : Bool
-  priv mut cur_has_in_ring : Bool
-  priv mut cur_start_line : Int32
-  priv mut has_prev_ts : Bool
-  priv mut prev_frame_ns : UInt64
-  priv mut prev_ev_ns : UInt64
+struct ScriptParser {
+  mut line_no : Int32
+  mut cur_now_ns : UInt64
+  mut cur_submit : ScriptSubmitSpec?
+  mut cur_ops : Array[ScriptOp]
+  mut cur_events : Array[HostEvent]
+  mut cur_has_paste : Bool
+  mut cur_has_in_ring : Bool
+  mut cur_start_line : Int32
+  mut has_prev_ts : Bool
+  mut prev_frame_ns : UInt64
+  mut prev_ev_ns : UInt64
 }
 
 ///|

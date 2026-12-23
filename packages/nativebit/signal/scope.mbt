@@ -9,13 +9,13 @@
 /// A disposed scope unlinks itself from its parent explicitly. Without that, a
 /// long-lived parent accumulates one dead entry per mount/unmount cycle and the
 /// zero-leak gate never comes back to its baseline.
-pub struct Scope {
-  priv graph : Graph
-  priv children : Array[Scope]
-  priv cleanups : Array[() -> Unit]
-  priv nodes : Array[Node]
-  priv mut parent : Scope?
-  priv mut disposed : Bool
+struct Scope {
+  graph : Graph
+  children : Array[Scope]
+  cleanups : Array[() -> Unit]
+  nodes : Array[Node]
+  mut parent : Scope?
+  mut disposed : Bool
 }
 
 ///|

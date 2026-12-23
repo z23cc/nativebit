@@ -10,9 +10,7 @@ import {
 // Errors
 
 // Types and methods
-pub struct LogViewer {
-  // private fields
-}
+type LogViewer
 pub fn LogViewer::host(Self) -> @runtime_abi.RuntimeHost
 pub fn LogViewer::load(platform~ : String, width? : Float, height? : Float) -> Self raise
 

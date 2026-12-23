@@ -47,11 +47,11 @@ priv struct Watch {
 ///|
 /// One nonblocking filesystem session. Use with one tree on the window
 /// thread, and dispose it when the window exits.
-pub struct Service {
-  priv root : Bytes
-  priv watches : Map[String, Watch]
-  priv mut job : (@filetree.Scan, Int64)?
-  priv mut disposed : Bool
+struct Service {
+  root : Bytes
+  watches : Map[String, Watch]
+  mut job : (@filetree.Scan, Int64)?
+  mut disposed : Bool
 }
 
 ///|

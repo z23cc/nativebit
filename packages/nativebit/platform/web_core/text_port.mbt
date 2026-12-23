@@ -31,11 +31,11 @@ fn host_shape_glyph_utf16_for_x(id : UInt32, line : Int32, x : Float) -> Int32 =
 fn host_release_shape(id : UInt32, expected_epoch : UInt32) -> Unit = "host" "release_shape"
 
 ///|
-pub struct WebTextShaper {
-  priv mut epoch : UInt32
-  priv mut accepted_epoch : UInt32
-  priv mut pending_font_bump : Bool
-  priv shape_epochs : Map[UInt32, UInt32]
+struct WebTextShaper {
+  mut epoch : UInt32
+  mut accepted_epoch : UInt32
+  mut pending_font_bump : Bool
+  shape_epochs : Map[UInt32, UInt32]
 }
 
 ///|

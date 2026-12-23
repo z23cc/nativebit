@@ -139,10 +139,10 @@ pub fn AppContext::active_display_links(self : AppContext) -> Int32 {
 
 ///|
 /// Live interactive macOS `NSWindow` + `CAMetalLayer` (zero `waitUntilCompleted`, zero re-entry).
-pub struct NativeWindow {
-  priv mut handle : Int64
-  priv id : UInt32
-  priv mut last_menu_revision : UInt64
+struct NativeWindow {
+  mut handle : Int64
+  id : UInt32
+  mut last_menu_revision : UInt64
 }
 
 ///|

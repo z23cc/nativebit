@@ -72,16 +72,16 @@ priv struct TraceHook {
 
 ///|
 /// The last `capacity` events of one driver.
-pub struct InputTrace {
-  priv driver : SceneDriver
-  priv capacity : Int32
-  priv ring : Array[TraceEvent]
+struct InputTrace {
+  driver : SceneDriver
+  capacity : Int32
+  ring : Array[TraceEvent]
   /// The oldest event once the ring is full.
-  priv mut head : Int32
-  priv mut seq : UInt64
-  priv mut revision : UInt64
+  mut head : Int32
+  mut seq : UInt64
+  mut revision : UInt64
   /// Open while attached. A child of the root scope, so repeated attaching leaves nothing there.
-  priv mut scope : Scope?
+  mut scope : Scope?
 }
 
 ///|

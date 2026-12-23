@@ -1,7 +1,7 @@
 ///|
 /// A Win32 window as the shared Signal host loop sees it.
-pub struct SignalWinWindow {
-  priv win : @win.NativeWindow
+struct SignalWinWindow {
+  win : @win.NativeWindow
 }
 
 ///|

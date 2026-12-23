@@ -49,18 +49,18 @@
 ///   `Scene::apply_scroll`, routed by the presented scene.
 /// - `teardown` only when the hook is replaced or removed (`set_frame_ext`,
 ///   `SignalHost::shutdown`).
-pub struct FrameExtHook {
-  priv before_layout : (&@engine.TextLayoutPort) -> Unit
-  priv after_layout : (&@engine.TextLayoutPort) -> Bool
-  priv finish_layout : (&@engine.TextLayoutPort) -> Unit
-  priv needs_frame : () -> Bool
-  priv encode : (Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError
-  priv settle_accepted : ((Float, Float) -> Unit)?
-  priv on_submit : (@engine.SubmitResult) -> Unit
-  priv recover_unsupported : () -> Bool
-  priv hover : ((Float, Float) -> Unit)?
-  priv hit : ((Float, Float, Bool) -> @engine.StableId)?
-  priv scroll : ((
+struct FrameExtHook {
+  before_layout : (&@engine.TextLayoutPort) -> Unit
+  after_layout : (&@engine.TextLayoutPort) -> Bool
+  finish_layout : (&@engine.TextLayoutPort) -> Unit
+  needs_frame : () -> Bool
+  encode : (Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError
+  settle_accepted : ((Float, Float) -> Unit)?
+  on_submit : (@engine.SubmitResult) -> Unit
+  recover_unsupported : () -> Bool
+  hover : ((Float, Float) -> Unit)?
+  hit : ((Float, Float, Bool) -> @engine.StableId)?
+  scroll : ((
     UInt64,
     @engine.ScrollPhase,
     @engine.MomentumPhase,
@@ -70,7 +70,7 @@ pub struct FrameExtHook {
     Float,
     Float,
   ) -> Bool)?
-  priv teardown : () -> Unit
+  teardown : () -> Unit
 }
 
 ///|

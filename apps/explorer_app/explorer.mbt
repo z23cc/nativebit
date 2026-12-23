@@ -34,38 +34,38 @@ pub enum Page {
 /// for itself (the text field's buffer, the tree's focused row, a drag in
 /// progress, the open menu's levels) lives in the view; the list cursor is
 /// read in before and written back after each update.
-pub struct State {
-  priv desktop : Desktop?
-  priv docs : Array[Document]
-  priv workspace_key : UInt64
-  priv current : Int32
-  priv ticket : Int32
-  priv batch : ImportBatch?
-  priv expanded : Bool
+struct State {
+  desktop : Desktop?
+  docs : Array[Document]
+  workspace_key : UInt64
+  current : Int32
+  ticket : Int32
+  batch : ImportBatch?
+  expanded : Bool
   /// Bumped when the tree's focused row must follow the current file again.
-  priv tree_reset : UInt64
-  priv sidebar : Float
-  priv font : Double
-  priv page : Page
-  priv query : String
-  priv search : SearchJob?
-  priv sort : SortJob?
-  priv table_generation : UInt64
-  priv grid : @widgets.DataGridModel
-  priv rows : Array[Int32]
-  priv cursor : Int32
+  tree_reset : UInt64
+  sidebar : Float
+  font : Double
+  page : Page
+  query : String
+  search : SearchJob?
+  sort : SortJob?
+  table_generation : UInt64
+  grid : @widgets.DataGridModel
+  rows : Array[Int32]
+  cursor : Int32
   /// Bumped when the cursor row must be scrolled into view even if unchanged.
-  priv jump : UInt64
+  jump : UInt64
   /// Bumped when the context menu must close or open at `at`.
-  priv menu_close : UInt64
-  priv menu_open : UInt64
-  priv at : (Float, Float)
-  priv dark : Bool
+  menu_close : UInt64
+  menu_open : UInt64
+  at : (Float, Float)
+  dark : Bool
   /// Clipboard writes not yet acknowledged, in request order.
-  priv pending : Array[(UInt64, String)]
-  priv last_id : UInt64
-  priv copy_status : CopyStatus
-  priv notice : String
+  pending : Array[(UInt64, String)]
+  last_id : UInt64
+  copy_status : CopyStatus
+  notice : String
 }
 
 ///|

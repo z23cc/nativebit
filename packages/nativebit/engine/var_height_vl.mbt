@@ -88,19 +88,19 @@ pub(all) enum VarListAnchorMode {
 ///   `push(1M)` are O(1) and `set_measured(999_999, h)` allocates 1 node in O(log M).
 /// - `prefix_q(r) = (r - count_measured_lt(r)) * est_q + sum_measured_lt(r)` keeps `est_q`
 ///   updates strictly O(1) while `prefix_q` and `row_at_y_q` run in O(log M).
-pub struct VarHeightIndex {
-  priv mut len : Int32
-  priv initial_est_q : Int64
-  priv mut measured_count : Int32
-  priv mut measured_sum_q : Int64
-  priv mut root : Int32
-  priv mut n_row : Array[Int32]
-  priv mut n_val : Array[Int64]
-  priv mut n_cnt : Array[Int32]
-  priv mut n_sum : Array[Int64]
-  priv mut n_h : Array[Int32]
-  priv mut n_l : Array[Int32]
-  priv mut n_r : Array[Int32]
+struct VarHeightIndex {
+  mut len : Int32
+  initial_est_q : Int64
+  mut measured_count : Int32
+  mut measured_sum_q : Int64
+  mut root : Int32
+  mut n_row : Array[Int32]
+  mut n_val : Array[Int64]
+  mut n_cnt : Array[Int32]
+  mut n_sum : Array[Int64]
+  mut n_h : Array[Int32]
+  mut n_l : Array[Int32]
+  mut n_r : Array[Int32]
 }
 
 ///|

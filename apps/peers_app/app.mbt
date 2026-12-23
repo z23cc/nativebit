@@ -267,9 +267,9 @@ impl @runtime_abi.BundlePort for PeerApp with fn close(_) {
 ///|
 /// Counter windows that send to each other. Each window keeps its own graph; a send crosses to
 /// the other window only in `route`, at a turn boundary.
-pub struct Peers {
-  priv apps : Map[UInt32, PeerApp]
-  priv platform : String
+struct Peers {
+  apps : Map[UInt32, PeerApp]
+  platform : String
 }
 
 ///|

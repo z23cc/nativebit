@@ -2,8 +2,8 @@
 priv type Handle
 
 ///|
-pub struct Client {
-  priv handle : Handle
+struct Client {
+  handle : Handle
 }
 
 ///|

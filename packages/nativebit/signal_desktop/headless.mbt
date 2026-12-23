@@ -146,13 +146,13 @@ pub impl @signal_host.SignalWindowPort for HeadlessWindow with fn window_id(
 ///|
 /// Headless native windows for a group, with one dialog port shared like a native context's:
 /// request ids are unique across windows. Window ids count up from `1`.
-pub struct HeadlessWindows {
-  priv windows : Array[HeadlessWindow]
-  priv log : Array[String]
-  priv shaper : @engine.DeterministicMetricsShaper
-  priv dialogs : @host.DeterministicDialogPort
-  priv mut next_id : UInt32
-  priv mut fail_next : Bool
+struct HeadlessWindows {
+  windows : Array[HeadlessWindow]
+  log : Array[String]
+  shaper : @engine.DeterministicMetricsShaper
+  dialogs : @host.DeterministicDialogPort
+  mut next_id : UInt32
+  mut fail_next : Bool
 }
 
 ///|

@@ -39,9 +39,9 @@ fn host_submit_frame(
 ) -> Int32 = "host" "submit_frame_ext"
 
 ///|
-pub struct WebHostOutbound {
-  priv mut discard_count : Int32
-  priv mut marked : Bool
+struct WebHostOutbound {
+  mut discard_count : Int32
+  mut marked : Bool
 }
 
 ///|

@@ -314,9 +314,9 @@ priv struct State {
 
 ///|
 /// A Signal Gallery on a `RuntimeHost`, the app both desktop hosts run.
-pub struct Gallery {
-  priv host : @runtime_abi.RuntimeHost
-  priv mut state : State?
+struct Gallery {
+  host : @runtime_abi.RuntimeHost
+  mut state : State?
 }
 
 ///|

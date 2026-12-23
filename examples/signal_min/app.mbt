@@ -47,12 +47,12 @@ pub let error_text : String = "Name is required"
 ///|
 /// The app the hosts run: script-free, it drives the `RuntimeHost` handle API the way a bundle
 /// does and mounts its text field straight on the `SceneDriver`.
-pub struct MinApp {
-  priv host : @runtime_abi.RuntimeHost
-  priv mut clicks : Int32
-  priv mut picked : String
-  priv mut status : Int32
-  priv mut buffer : @signal.TextBuffer?
+struct MinApp {
+  host : @runtime_abi.RuntimeHost
+  mut clicks : Int32
+  mut picked : String
+  mut status : Int32
+  mut buffer : @signal.TextBuffer?
 }
 
 ///|

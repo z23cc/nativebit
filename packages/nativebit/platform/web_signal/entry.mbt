@@ -5,18 +5,18 @@ fn host_monotonic_ms() -> Double = "host" "monotonic_ms"
 /// A Signal app behind the `nb_wb_*` entry ABI in `platform/web/WEB_ABI.md` §3.
 /// The host requires `nb_wb_input_settled` and NBAX v5. Each accepted frame
 /// publishes its accessibility tree.
-pub struct SignalWebEntry[A] {
-  priv host_of : (A) -> @runtime_abi.RuntimeHost
-  priv mut app : A?
-  priv mut web : SignalWebDriver?
-  priv mut in_init : Bool
-  priv mut ax_rev : UInt32
-  priv mut ax_bytes : Int32
+struct SignalWebEntry[A] {
+  host_of : (A) -> @runtime_abi.RuntimeHost
+  mut app : A?
+  mut web : SignalWebDriver?
+  mut in_init : Bool
+  mut ax_rev : UInt32
+  mut ax_bytes : Int32
   /// The scale the in-flight or last staged frame draws at, so a size or
   /// DPR change a `Retry` resend could not take is owed one more step.
-  priv mut staged_scale : Float
+  mut staged_scale : Float
   /// Runs on each new session's driver before its first frame (`ext_entry.mbt`).
-  priv mut on_session : (SignalWebDriver) -> Unit
+  mut on_session : (SignalWebDriver) -> Unit
 }
 
 ///|

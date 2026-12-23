@@ -65,24 +65,24 @@ priv struct State {
 /// multiline IME editor, a search field, a command palette, a nested menu, background streams
 /// and a GPU surface demo. Every host (macOS, Windows, the Web and the probes) runs this one
 /// app; a host adds windows, native chrome and its ports.
-pub struct Workbench {
-  priv host : @runtime_abi.RuntimeHost
-  priv ext : @signal.WorkbenchExt
-  priv work : @signal_work.FrameWork
-  priv primary_mod : UInt32
-  priv unified_titlebar : Bool
-  priv mut initial_bar : (Float, Float)
-  priv initial_surface : @engine.SurfaceRef
-  priv start_var_vl : Bool
-  priv start_surface_demo : Bool
-  priv mut state : State?
-  priv mut replace_stream : @signal_work.ReplaceStream?
-  priv mut append_stream : @signal_work.AppendStream?
-  priv mut sim_epoch : UInt64
-  priv mut sim_replace_seq : UInt64
-  priv mut sim_append_seq : UInt64
-  priv mut sim_next_ns : UInt64
-  priv stream_clock : (() -> UInt64)?
+struct Workbench {
+  host : @runtime_abi.RuntimeHost
+  ext : @signal.WorkbenchExt
+  work : @signal_work.FrameWork
+  primary_mod : UInt32
+  unified_titlebar : Bool
+  mut initial_bar : (Float, Float)
+  initial_surface : @engine.SurfaceRef
+  start_var_vl : Bool
+  start_surface_demo : Bool
+  mut state : State?
+  mut replace_stream : @signal_work.ReplaceStream?
+  mut append_stream : @signal_work.AppendStream?
+  mut sim_epoch : UInt64
+  mut sim_replace_seq : UInt64
+  mut sim_append_seq : UInt64
+  mut sim_next_ns : UInt64
+  stream_clock : (() -> UInt64)?
 }
 
 ///|

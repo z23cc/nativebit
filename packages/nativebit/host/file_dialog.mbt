@@ -78,12 +78,12 @@ priv struct DetDialogEntry {
 /// Pure MoonBit deterministic `DialogPort` matching macOS `NSOpenPanel`/`NSSavePanel` sheet
 /// semantics 1:1 (single active sheet per window, global monotonic non-reused `request_id`,
 /// window close cancels ONLY `Pending` requests and never overwrites finalized `Selected` results).
-pub struct DeterministicDialogPort {
-  priv mut next_req_id : UInt64
-  priv mut req_id_exhausted : Bool
-  priv entries : Map[UInt64, DetDialogEntry]
-  priv active_by_window : Map[UInt32, UInt64]
-  priv completed_queue : Array[HostCommand]
+struct DeterministicDialogPort {
+  mut next_req_id : UInt64
+  mut req_id_exhausted : Bool
+  entries : Map[UInt64, DetDialogEntry]
+  active_by_window : Map[UInt32, UInt64]
+  completed_queue : Array[HostCommand]
 }
 
 ///|

@@ -109,9 +109,7 @@ pub struct Choice {
 }
 pub fn Choice::new(UInt64, String, disabled? : Bool) -> Self
 
-pub struct CodeEditor {
-  // private fields
-}
+type CodeEditor
 pub fn CodeEditor::add_selection(Self, Int32, Int32) -> Bool
 pub fn CodeEditor::buffer(Self) -> @signal.TextBuffer
 pub fn CodeEditor::can_redo(Self) -> Bool
@@ -205,9 +203,7 @@ pub(all) enum CommandPaletteOutcome {
   Closed
 }
 
-pub struct CommandRegistry[A] {
-  // private fields
-}
+type CommandRegistry[A]
 pub fn[A] CommandRegistry::bindings(Self[A]) -> Array[(UInt32, () -> Unit)]
 pub fn[A] CommandRegistry::items(Self[A]) -> Array[CommandItem]
 pub fn[A] CommandRegistry::new(@signal.Scope, (A) -> Unit) -> Self[A]
@@ -311,9 +307,7 @@ pub(all) enum DiagnosticSeverity {
   Info
 }
 
-pub struct EditorAssist {
-  // private fields
-}
+type EditorAssist
 pub fn EditorAssist::accept_completion(Self) -> Bool
 pub fn EditorAssist::cancel_completion(Self) -> Bool
 pub fn EditorAssist::complete(Self) -> Bool
@@ -343,9 +337,7 @@ pub(all) struct EditorDiagnostic {
   message : String
 }
 
-pub struct FoldMap {
-  // private fields
-}
+type FoldMap
 pub fn FoldMap::is_folded(Self, Int32) -> Bool
 pub fn FoldMap::new(String) -> Self
 pub fn FoldMap::reveal(Self, Int32) -> Unit
@@ -355,18 +347,14 @@ pub fn FoldMap::unfold_all(Self) -> Unit
 pub fn FoldMap::visible_line(Self, Int32) -> Int32?
 pub fn FoldMap::visible_text(Self) -> String
 
-pub struct Form {
-  // private fields
-}
+type Form
 pub fn Form::can_submit(Self) -> Bool
 pub fn Form::field(Self, @signal.TextBuffer, (String) -> String) -> FormField
 pub fn Form::new(@signal.Scope, @signal.SceneDriver) -> Self
 pub fn Form::reset_validation(Self) -> Unit
 pub fn Form::submit(Self) -> Bool
 
-pub struct FormField {
-  // private fields
-}
+type FormField
 pub fn FormField::bind(Self, @signal.NodeHandle) -> Bool
 pub fn FormField::error(Self) -> String
 pub fn FormField::touch(Self) -> Unit

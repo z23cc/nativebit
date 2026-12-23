@@ -88,129 +88,129 @@ pub fn ProposalSpec::benign(key : UInt64, rows : Array[String]) -> ProposalSpec 
 pub let proposal_node_budget : Int32 = 64
 
 ///|
-pub struct SceneDriver {
-  priv scene : @engine.Scene
-  priv graph : Graph
-  priv root_scope : Scope
-  priv lists : Array[VirtualListHandle]
-  priv rejections : Array[RejectReason]
-  priv mut phase : FramePhase
-  priv mut root : NodeHandle?
-  priv mut vw : Float
-  priv mut vh : Float
-  priv mut viewport_size : Signal[(Float, Float)]?
-  priv mut staged : Int32
-  priv mut unchanged : Int32
-  priv mut accepted : Int32
-  priv mut retried : Int32
-  priv mut effect_runs_in_frame : Int32
-  priv mut layout_runs : Int32
-  priv mut staged_packet : FixedArray[Byte]?
+struct SceneDriver {
+  scene : @engine.Scene
+  graph : Graph
+  root_scope : Scope
+  lists : Array[VirtualListHandle]
+  rejections : Array[RejectReason]
+  mut phase : FramePhase
+  mut root : NodeHandle?
+  mut vw : Float
+  mut vh : Float
+  mut viewport_size : Signal[(Float, Float)]?
+  mut staged : Int32
+  mut unchanged : Int32
+  mut accepted : Int32
+  mut retried : Int32
+  mut effect_runs_in_frame : Int32
+  mut layout_runs : Int32
+  mut staged_packet : FixedArray[Byte]?
   /// Memoised FNV-1a of `staged_packet`. Hashing a whole NBFP packet costs more
   /// than encoding it, so it is never done on the frame path — only when a
   /// caller actually asks for the digest.
-  priv mut packet_digest : UInt64
-  priv mut packet_digest_valid : Bool
+  mut packet_digest : UInt64
+  mut packet_digest_valid : Bool
   /// Encode inputs with no dirty bit of their own, so an unchanged-frame
   /// short circuit has to compare them itself.
-  priv mut last_scale : Float
-  priv mut last_clear : @nb.Color
-  priv mut proposal_parent : NodeHandle?
-  priv mut proposal_scope : Scope?
-  priv mut proposal_slot : Int32
+  mut last_scale : Float
+  mut last_clear : @nb.Color
+  mut proposal_parent : NodeHandle?
+  mut proposal_scope : Scope?
+  mut proposal_slot : Int32
   // Discrete input (`dispatch.mbt`). The action table is triple buffered:
   // `live_actions` is what the tree says now, `staged_actions` is what the
   // packet in flight was encoded with, and `accepted_actions` is what the host
   // last accepted — the only one a click or a key is ever resolved against.
-  priv live_actions : Map[UInt64, ActionEntry]
-  priv mut live_actions_rev : Int32
-  priv mut staged_actions : Map[UInt64, ActionEntry]
-  priv mut staged_actions_rev : Int32
-  priv mut accepted_actions : Map[UInt64, ActionEntry]
-  priv fields : Map[UInt64, FieldRef]
-  priv mut text_fields : Int32
-  priv mut input_shaper : &@engine.TextLayoutPort?
+  live_actions : Map[UInt64, ActionEntry]
+  mut live_actions_rev : Int32
+  mut staged_actions : Map[UInt64, ActionEntry]
+  mut staged_actions_rev : Int32
+  mut accepted_actions : Map[UInt64, ActionEntry]
+  fields : Map[UInt64, FieldRef]
+  mut text_fields : Int32
+  mut input_shaper : &@engine.TextLayoutPort?
   /// One cursor record per tracked list, by the list node's packed id (rule D).
-  priv cursors : Map[UInt64, CursorRec]
-  priv pending_input : Array[PendingInput]
-  priv mut outbox : Array[HostAction]
-  priv mut drag_hook : DragHook?
+  cursors : Map[UInt64, CursorRec]
+  pending_input : Array[PendingInput]
+  mut outbox : Array[HostAction]
+  mut drag_hook : DragHook?
   /// Code editing, installed by `mount_code_field` (`code_field.mbt`).
-  priv mut code : CodeHook?
+  mut code : CodeHook?
   /// Pointer presses of any button so far; a click run counts only adjacent ones.
-  priv mut presses : UInt32
-  priv mut context_hook : ContextHook?
+  mut presses : UInt32
+  mut context_hook : ContextHook?
   /// The control whose click handler is running: a layer it opens restores focus to it.
-  priv mut opener : @engine.StableId
-  priv mut focus_hook : FocusHook?
-  priv mut native : NativeHook?
-  priv log : DispatchLog
-  priv mut primary_mod : UInt32
+  mut opener : @engine.StableId
+  mut focus_hook : FocusHook?
+  mut native : NativeHook?
+  log : DispatchLog
+  mut primary_mod : UInt32
   /// The primary pointer's session (rule F1); `None` is Idle.
-  priv mut pointer : PointerSession?
+  mut pointer : PointerSession?
   /// The frozen targets of rule G, installed by `on_drag` and `bind_record_key`.
-  priv mut publish : PublishHook?
+  mut publish : PublishHook?
   /// The record key of the activation running now (`input_record`).
-  priv mut input_record : UInt64?
-  priv mut scroll_converges : Int32
+  mut input_record : UInt64?
+  mut scroll_converges : Int32
   /// The one IME session the host quotes back. It moves on every change of
   /// IME owner and whenever the owner's text is replaced under a composition,
   /// so no event of an earlier session can land in a field (`dispatch.mbt`).
-  priv mut ime_session : UInt32
+  mut ime_session : UInt32
   /// Packed id of the field that owns the IME, `0` for none.
-  priv mut ime_owner : UInt64
-  priv mut overlay_revision : (UInt32, Int32, Int32)?
-  priv mut staged_caret : (UInt32, @engine.CaretGeometry)?
-  priv mut accepted_caret : (UInt32, @engine.CaretGeometry)?
+  mut ime_owner : UInt64
+  mut overlay_revision : (UInt32, Int32, Int32)?
+  mut staged_caret : (UInt32, @engine.CaretGeometry)?
+  mut accepted_caret : (UInt32, @engine.CaretGeometry)?
   /// Roots of hidden subtrees: nothing under them takes focus or input.
-  priv hidden : Map[UInt64, Bool]
+  hidden : Map[UInt64, Bool]
   /// AX annotations by engine-packed id, and their revision (`ax.mbt`).
-  priv ax_notes : Map[UInt64, AxNote]
-  priv mut ax_revision : Int32
+  ax_notes : Map[UInt64, AxNote]
+  mut ax_revision : Int32
   /// The node ids (engine-packed) of the last AX packet encoded and of the one the window took:
   /// an AX request may only name a node of the second (`ax.mbt`).
-  priv mut ax_staged_ids : Map[UInt64, Bool]
-  priv mut ax_published_ids : Map[UInt64, Bool]
+  mut ax_staged_ids : Map[UInt64, Bool]
+  mut ax_published_ids : Map[UInt64, Bool]
   /// Synchronous clipboard read for primary-mod `V`, on hosts that have one.
-  priv mut clipboard_reader : (() -> String)?
-  priv mut clipboard_writer : ((String, (ClipboardResult) -> Unit) -> Unit)?
+  mut clipboard_reader : (() -> String)?
+  mut clipboard_writer : ((String, (ClipboardResult) -> Unit) -> Unit)?
   /// Edit sequences and clipboard batches of host keys (`host_keys.mbt`).
-  priv keys : HostKeys
-  priv mut frame_work : &FrameWorkPort?
+  keys : HostKeys
+  mut frame_work : &FrameWorkPort?
   /// The single input consumer is delivering (`input_queue.mbt`).
-  priv mut consuming : Bool
+  mut consuming : Bool
   /// `begin_frame` is building a frame: input waits, callbacks do not settle.
-  priv mut in_frame : Bool
-  priv mut settling : Bool
+  mut in_frame : Bool
+  mut settling : Bool
   /// The submit path is replaying input: no lifecycle work, whoever settles.
-  priv mut submit_replay : Bool
+  mut submit_replay : Bool
   /// The layer stack's hooks, installed by `mount_layered_root` (`layer_stack.mbt`).
-  priv mut layers : &LayerHooks?
-  priv mut layer_ctl : LayerCtl?
+  mut layers : &LayerHooks?
+  mut layer_ctl : LayerCtl?
   /// The current window's file events (`file_dialog.mbt`, rule K).
-  priv mut files : FileSession
+  mut files : FileSession
   /// The serial of the last window session.
-  priv mut file_serial : UInt64
+  mut file_serial : UInt64
   /// The host frame clock in nanoseconds; frame tasks read it in milliseconds.
-  priv mut frame_ns : UInt64
-  priv mut occluded : Bool
+  mut frame_ns : UInt64
+  mut occluded : Bool
   /// The window answered `UnsupportedFeature` (`host_events.mbt`).
-  priv mut halted : Bool
+  mut halted : Bool
   /// The last packet was refused without `Accepted`, so its `dirty_hit` is
   /// left over and asks for no frame on its own (`restage_mask`).
-  priv mut refused_hits : Bool
+  mut refused_hits : Bool
   /// The window's appearance as the host last reported it.
-  priv dark : Signal[Bool]
+  dark : Signal[Bool]
   /// Whether the window has key focus; without it no field owns the IME.
-  priv mut window_focused : Bool
+  mut window_focused : Bool
   /// The first IME session after the window last lost focus: keys stamped
   /// with an earlier one were typed before the blur.
-  priv mut focus_floor : UInt32
+  mut focus_floor : UInt32
   /// The extension slot (`frame_ext.mbt`) and the packet its `encode` staged.
-  priv mut ext : FrameExtHook?
-  priv mut staged_ext : StagedExtPacket?
+  mut ext : FrameExtHook?
+  mut staged_ext : StagedExtPacket?
   /// The attached input trace, if any (`trace.mbt`).
-  priv mut trace : TraceHook?
+  mut trace : TraceHook?
 }
 
 ///|

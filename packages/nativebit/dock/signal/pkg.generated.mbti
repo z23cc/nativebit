@@ -37,14 +37,10 @@ pub(all) struct DropTarget {
   slot : Int32
 }
 
-pub struct Panel {
-  // private fields
-}
+type Panel
 pub fn Panel::new(String, String, (@z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle) -> Unit) -> Self
 
-pub struct PanelRegistry {
-  // private fields
-}
+type PanelRegistry
 pub fn PanelRegistry::can_register(Self, @z23cc/nativebit/signal.Scope, Array[Panel]) -> Bool
 pub fn PanelRegistry::ids(Self) -> Array[String]
 pub fn PanelRegistry::mount(Self, @z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle, String) -> Bool

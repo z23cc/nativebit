@@ -248,11 +248,11 @@ fn try_coalesce_ops(prev : EditOp, cur : EditOp) -> EditOp? {
 /// Enforces precondition text matching on every Undo/Redo (clearing safely on mismatch) and
 /// strict no-op during active IME composition.
 #derive(Eq, Debug)
-pub struct EditHistory {
-  priv undo_stack : Array[HistoryEntry]
-  priv redo_stack : Array[HistoryEntry]
-  priv total_cu : Int32
-  priv checkpoint_depth : Int32
+struct EditHistory {
+  undo_stack : Array[HistoryEntry]
+  redo_stack : Array[HistoryEntry]
+  total_cu : Int32
+  checkpoint_depth : Int32
 }
 
 ///|

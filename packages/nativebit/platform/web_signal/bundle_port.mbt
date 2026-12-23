@@ -1,9 +1,9 @@
 ///|
-pub struct WebJsBundlePort {
-  priv mut app_js_calls : Int32
-  priv mut lifecycle_calls : Int32
-  priv mut flush_pending : Bool
-  priv mut drain_pending : Bool
+struct WebJsBundlePort {
+  mut app_js_calls : Int32
+  mut lifecycle_calls : Int32
+  mut flush_pending : Bool
+  mut drain_pending : Bool
 }
 
 ///|

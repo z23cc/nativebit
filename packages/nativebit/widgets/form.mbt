@@ -2,21 +2,21 @@
 /// A group of committed text drafts in registration order. Use the same
 /// reactive graph for the form, its buffers and the driver. The buffers
 /// belong to the caller and should live at least as long as the form.
-pub struct Form {
-  priv scope : @signal.Scope
-  priv driver : @signal.SceneDriver
-  priv fields : @signal.Signal[Array[FormField]]
-  priv submitted : @signal.Signal[Bool]
+struct Form {
+  scope : @signal.Scope
+  driver : @signal.SceneDriver
+  fields : @signal.Signal[Array[FormField]]
+  submitted : @signal.Signal[Bool]
 }
 
 ///|
 /// A field lives with its form. Its input can unmount and bind again.
-pub struct FormField {
-  priv form : Form
-  priv buffer : @signal.TextBuffer
-  priv message : @signal.Memo[String]
-  priv touched : @signal.Signal[Bool]
-  priv mut target : @engine.StableId?
+struct FormField {
+  form : Form
+  buffer : @signal.TextBuffer
+  message : @signal.Memo[String]
+  touched : @signal.Signal[Bool]
+  mut target : @engine.StableId?
 }
 
 ///|

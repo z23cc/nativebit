@@ -133,9 +133,9 @@ priv struct State {
 
 ///|
 /// The Log viewer on a `RuntimeHost`. The host mounts it on its first step.
-pub struct LogViewer {
-  priv host : @runtime_abi.RuntimeHost
-  priv mut state : State?
+struct LogViewer {
+  host : @runtime_abi.RuntimeHost
+  mut state : State?
 }
 
 ///|

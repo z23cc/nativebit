@@ -25,9 +25,7 @@ pub(all) enum PostResult {
   Gap(UInt64)
 }
 
-pub struct StreamGroup[H, T, P, E] {
-  // private fields
-}
+type StreamGroup[H, T, P, E]
 pub fn[H, T, P, E] StreamGroup::active(Self[H, T, P, E]) -> Bool
 pub fn[H, T, P, E] StreamGroup::cancel(Self[H, T, P, E], Int32) -> Bool
 pub fn[H, T, P, E] StreamGroup::dispose(Self[H, T, P, E]) -> Unit
@@ -43,9 +41,7 @@ pub(all) enum Update[T, P, E] {
   End(Result[Unit, E])
 }
 
-pub struct Utf8Decoder {
-  // private fields
-}
+type Utf8Decoder
 pub fn Utf8Decoder::finish(Self) -> Unit raise Utf8Error
 pub fn Utf8Decoder::new(Int32) -> Self
 pub fn Utf8Decoder::push(Self, Bytes) -> String raise Utf8Error

@@ -51,10 +51,10 @@ extern "C" fn nb_host_offscreen_save_png(
 
 ///|
 /// Offscreen Metal `BGRA8Unorm_sRGB` render target for NBFP v1 verification and `--snap`.
-pub struct OffscreenTarget {
-  priv mut handle : Int64
-  priv width_px : Int32
-  priv height_px : Int32
+struct OffscreenTarget {
+  mut handle : Int64
+  width_px : Int32
+  height_px : Int32
 }
 
 ///|

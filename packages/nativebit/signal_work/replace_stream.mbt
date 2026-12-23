@@ -8,11 +8,11 @@ priv struct ReplaceSlot {
 ///|
 /// A latest-wins stream: only the newest admitted payload since the last
 /// frame reaches the consumer.
-pub struct ReplaceStream {
-  priv work : FrameWork
-  priv lifetime : @signal.Scope
-  priv sid : UInt32
-  priv mut pending : ReplaceSlot?
+struct ReplaceStream {
+  work : FrameWork
+  lifetime : @signal.Scope
+  sid : UInt32
+  mut pending : ReplaceSlot?
 }
 
 ///|

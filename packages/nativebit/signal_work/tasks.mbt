@@ -1,10 +1,10 @@
 ///|
-pub struct ScopedTasks[H, M] {
-  priv lifetime : @signal.Scope
-  priv group : @task.TaskGroup[H, M]
-  priv deadlines : Map[Int32, UInt64]
-  priv mail : Map[Int32, Unit]
-  priv mut woken : Bool
+struct ScopedTasks[H, M] {
+  lifetime : @signal.Scope
+  group : @task.TaskGroup[H, M]
+  deadlines : Map[Int32, UInt64]
+  mail : Map[Int32, Unit]
+  mut woken : Bool
 }
 
 ///|
@@ -125,9 +125,9 @@ pub fn[H, M] ScopedTasks::close(self : ScopedTasks[H, M]) -> Unit {
 }
 
 ///|
-pub struct ScopedSlot[H] {
-  priv owner : @signal.Scope
-  priv slot : @task.TaskSlot[H]
+struct ScopedSlot[H] {
+  owner : @signal.Scope
+  slot : @task.TaskSlot[H]
 }
 
 ///|

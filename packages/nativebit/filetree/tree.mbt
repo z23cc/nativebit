@@ -66,11 +66,11 @@ priv struct Folder {
 ///|
 /// Bounded, demand-loaded directory hierarchy. All paths identify visible rows
 /// by their location relative to the root.
-pub struct Tree {
-  priv folders : Map[String, Folder]
-  priv mut serial : Int64
-  priv mut active : Scan?
-  priv mut selection : String?
+struct Tree {
+  folders : Map[String, Folder]
+  mut serial : Int64
+  mut active : Scan?
+  mut selection : String?
 }
 
 ///|

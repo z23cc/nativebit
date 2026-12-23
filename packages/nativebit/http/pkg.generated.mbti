@@ -22,9 +22,7 @@ pub struct JsonIssue {
 }
 
 #derive(Eq, @debug.Debug)
-pub struct Method {
-  // private fields
-}
+type Method
 pub fn Method::allows_body(Self) -> Bool
 pub fn Method::as_str(Self) -> String
 pub fn Method::delete() -> Self
@@ -49,9 +47,7 @@ pub(all) enum RequestIssue {
 }
 
 #derive(Eq, @debug.Debug)
-pub struct Response {
-  // private fields
-}
+type Response
 pub fn Response::body(Self) -> String
 pub fn Response::elapsed_ms(Self) -> Int32
 pub fn Response::new(status~ : Int32, elapsed_ms~ : Int32, body~ : String) -> Self

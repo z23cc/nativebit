@@ -6,9 +6,7 @@ package "z23cc/nativebit/platform/macos/lsp"
 // Errors
 
 // Types and methods
-pub struct Client {
-  // private fields
-}
+type Client
 pub fn Client::alive(Self) -> Bool
 pub fn Client::close(Self) -> Unit
 pub fn Client::poll(Self) -> String?

@@ -11,9 +11,9 @@ fn host_register_icon(
 fn host_release_icon(id : UInt32, epoch : UInt32) -> Unit = "host" "release_icon"
 
 ///|
-pub struct WebIconPort {
-  priv mut epoch : UInt32
-  priv raw_masks : Map[UInt64, (Int32, Int32, Bytes)]
+struct WebIconPort {
+  mut epoch : UInt32
+  raw_masks : Map[UInt64, (Int32, Int32, Bytes)]
 }
 
 ///|

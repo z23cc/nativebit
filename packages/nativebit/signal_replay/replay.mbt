@@ -15,12 +15,12 @@ pub suberror ScriptReplayError {
 
 ///|
 /// A `SignalHost` driven by a script instead of a window.
-pub struct SignalReplay {
-  priv sig : @signal_host.SignalHost
-  priv window : ReplayWindow
-  priv driver : @signal.SceneDriver
+struct SignalReplay {
+  sig : @signal_host.SignalHost
+  window : ReplayWindow
+  driver : @signal.SceneDriver
   /// Script streams are addressed by sid through `FrameWork::stream`.
-  priv work : @signal_work.FrameWork?
+  work : @signal_work.FrameWork?
 }
 
 ///|

@@ -29,16 +29,12 @@ pub suberror ScriptReplayError {
 }
 
 // Types and methods
-pub struct AgentCursor {
-  // private fields
-}
+type AgentCursor
 pub fn AgentCursor::executed_frames(Self) -> Int32
 pub fn AgentCursor::has_open_frame(Self) -> Bool
 pub fn AgentCursor::new() -> Self
 
-pub struct SignalReplay {
-  // private fields
-}
+type SignalReplay
 pub fn SignalReplay::audit_last_accepted(Self) -> @engine.AuditReport
 pub fn SignalReplay::ax_packets(Self) -> Array[FixedArray[Byte]]
 pub fn SignalReplay::clipboard(Self) -> String
@@ -58,9 +54,7 @@ pub fn SignalReplay::signal_host(Self) -> @signal_host.SignalHost
 pub fn SignalReplay::submits(Self) -> Int32
 pub fn SignalReplay::window_id(Self) -> UInt32
 
-pub struct SignalReplayGroup {
-  // private fields
-}
+type SignalReplayGroup
 pub fn SignalReplayGroup::new(Array[SignalReplay]) -> Self
 pub fn SignalReplayGroup::run_frame(Self, @engine.ScriptFrame, Int32) -> Array[@engine.SubmitResult?] raise ScriptReplayError
 pub fn SignalReplayGroup::window(Self, UInt32) -> SignalReplay?

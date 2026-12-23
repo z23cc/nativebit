@@ -1,7 +1,7 @@
 ///|
 /// A window's UI-thread entry point. It borrows the driver's lifetime.
-pub struct WindowContext {
-  priv driver : @signal.SceneDriver
+struct WindowContext {
+  driver : @signal.SceneDriver
 }
 
 ///|
@@ -21,12 +21,12 @@ pub fn WindowContext::invoke(self : WindowContext, f : () -> Unit) -> Bool {
 /// A shared model with a distinct identity per creation, even for equal values.
 /// Closing stops work immediately. A mounted view may retain its rendering
 /// resources through the end of its own scope.
-pub struct Entity[T] {
-  priv value : @signal.Signal[T?]
-  priv lifetime : @signal.Scope
-  priv resources : @signal.Scope
-  priv mut views : Int32
-  priv mut root : @signal.Scope?
+struct Entity[T] {
+  value : @signal.Signal[T?]
+  lifetime : @signal.Scope
+  resources : @signal.Scope
+  mut views : Int32
+  mut root : @signal.Scope?
 }
 
 ///|

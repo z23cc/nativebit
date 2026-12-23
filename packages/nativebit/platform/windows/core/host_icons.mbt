@@ -19,11 +19,11 @@ extern "C" fn nb_host_release_icon(
 ///|
 /// Windows `@engine.IconPort` for `RawR8` alpha masks (DirectWrite atlas). SF Symbols resolve to
 /// `None` (`NB_SHELLCAP_SF_SYMBOLS == 0`).
-pub struct WinIconPort {
-  priv app : AppContext
-  priv win : NativeWindow?
-  priv raw_specs : Map[UInt64, (Int32, Int32, Bytes)]
-  priv epoch_buf : FixedArray[UInt32]
+struct WinIconPort {
+  app : AppContext
+  win : NativeWindow?
+  raw_specs : Map[UInt64, (Int32, Int32, Bytes)]
+  epoch_buf : FixedArray[UInt32]
 }
 
 ///|

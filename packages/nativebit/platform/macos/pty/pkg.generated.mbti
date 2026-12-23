@@ -19,9 +19,7 @@ pub suberror PtyError {
 }
 
 // Types and methods
-pub struct Session {
-  // private fields
-}
+type Session
 pub fn Session::close(Self) -> Unit
 pub fn Session::read(Self, max_bytes? : Int32) -> Bytes raise PtyError
 pub fn Session::resize(Self, Int32, Int32) -> Unit raise PtyError

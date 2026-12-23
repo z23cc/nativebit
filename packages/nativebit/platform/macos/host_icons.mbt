@@ -31,12 +31,12 @@ extern "C" fn nb_host_release_icon(
 ///|
 /// Native macOS `@engine.IconPort` supporting SF Symbols (RGBA8 alpha-extracted) and `RawR8` masks,
 /// bound either to `app.mainDomain` or to an isolated window/panel `NbResourceDomain`.
-pub struct MacosIconPort {
-  priv app : AppContext
-  priv win : NativeWindow?
-  priv raw_specs : Map[UInt64, (Int32, Int32, Bytes)]
-  priv size_buf : FixedArray[Float]
-  priv epoch_buf : FixedArray[UInt32]
+struct MacosIconPort {
+  app : AppContext
+  win : NativeWindow?
+  raw_specs : Map[UInt64, (Int32, Int32, Bytes)]
+  size_buf : FixedArray[Float]
+  epoch_buf : FixedArray[UInt32]
 }
 
 ///|

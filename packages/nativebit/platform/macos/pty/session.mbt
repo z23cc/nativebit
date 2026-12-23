@@ -22,8 +22,8 @@ pub suberror PtyError {
 priv type Handle
 
 ///|
-pub struct Session {
-  priv handle : Handle
+struct Session {
+  handle : Handle
 }
 
 ///|

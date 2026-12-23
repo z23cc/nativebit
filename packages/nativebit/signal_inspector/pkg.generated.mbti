@@ -11,9 +11,7 @@ import {
 // Errors
 
 // Types and methods
-pub struct SignalInspector {
-  // private fields
-}
+type SignalInspector
 pub fn SignalInspector::frame(Self, UInt32) -> @engine.InspectorSnapshot?
 pub fn SignalInspector::frames(Self) -> Array[UInt32]
 pub fn SignalInspector::is_capturing(Self) -> Bool

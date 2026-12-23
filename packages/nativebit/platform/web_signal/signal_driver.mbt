@@ -2,40 +2,40 @@
 /// Web input drives a Signal scene through RuntimeHost. The browser ports
 /// live in platform/web_core. Dispatch actions from the accepted frame,
 /// drain the bundle, then flush and submit one frame.
-pub struct SignalWebDriver {
-  priv bundle : WebJsBundlePort
-  priv ax_encoder : ((@signal.SceneDriver) -> @host.AxEncodedPacket?)?
-  priv clear_color : @nb.Color
-  priv form_statuses : Map[Int32, String]
-  priv copies : Map[Int32, (@signal.ClipboardResult) -> Unit]
-  priv mut next_copy : Int32
+struct SignalWebDriver {
+  bundle : WebJsBundlePort
+  ax_encoder : ((@signal.SceneDriver) -> @host.AxEncodedPacket?)?
+  clear_color : @nb.Color
+  form_statuses : Map[Int32, String]
+  copies : Map[Int32, (@signal.ClipboardResult) -> Unit]
+  mut next_copy : Int32
   /// Tells this driver's clipboard replies from those of earlier drivers in the same instance.
-  priv copy_session : Int32
+  copy_session : Int32
   /// Frames handed to the page's submit, whatever it answered.
-  priv mut submit_attempts : Int32
-  priv pending_pastes : Array[(UInt32, String)]
-  priv mut accepting_ax : Bool
-  priv host : @runtime_abi.RuntimeHost
-  priv shaper : @web.WebTextShaper
-  priv outbound : @web.WebHostOutbound
-  priv mut in_step : Bool
-  priv mut accepted_frames : Int32
-  priv mut last_ime : @signal.ImeModel?
-  priv mut ime_seq : UInt64
-  priv mut last_submit : Int32
+  mut submit_attempts : Int32
+  pending_pastes : Array[(UInt32, String)]
+  mut accepting_ax : Bool
+  host : @runtime_abi.RuntimeHost
+  shaper : @web.WebTextShaper
+  outbound : @web.WebHostOutbound
+  mut in_step : Bool
+  mut accepted_frames : Int32
+  mut last_ime : @signal.ImeModel?
+  mut ime_seq : UInt64
+  mut last_submit : Int32
   /// The last error a `dispatch` returned, `0` when none has.
-  priv mut dispatch_error : Int32
-  priv mut step_error : Int32
-  priv mut last_cursor : @host.CursorKind
+  mut dispatch_error : Int32
+  mut step_error : Int32
+  mut last_cursor : @host.CursorKind
   /// Nonzero while a press this driver forwarded is down, so the scene's own
   /// pointer state (hover, capture, focus visibility) tracks the same press.
-  priv mut press_seq : UInt32
+  mut press_seq : UInt32
   /// Flushes the host and hands its frame to the page at `(vw, vh, scale)`;
   /// `ext_entry.mbt` swaps in the extended path. `None` is `flush_base`, named only from the step
   /// so a driver built without stepping links none of the page's imports.
-  priv mut flush : ((SignalWebDriver, Float, Float, Float) -> @runtime_abi.FlushOutcome)?
+  mut flush : ((SignalWebDriver, Float, Float, Float) -> @runtime_abi.FlushOutcome)?
   /// The text of the last clipboard write, for the ext entry's debug counters.
-  priv mut last_clipboard : String
+  mut last_clipboard : String
 }
 
 ///|

@@ -60,16 +60,16 @@ extern "C" fn nb_host_shape_glyph_utf16_for_x(
 ///|
 /// DirectWrite scale-independent logical `pt` implementation of `@engine.TextLayoutPort`.
 /// Reuses internal FFI scratch buffers across `shape_paragraph` calls to avoid per-shape allocations.
-pub struct WinTextShaper {
-  priv app : AppContext
-  priv win : NativeWindow?
-  priv mut last_font_epoch : UInt32
-  priv meta_buf : FixedArray[UInt32]
-  priv size_buf : FixedArray[Float]
-  priv mut ints_buf : FixedArray[Int32]
-  priv mut floats_buf : FixedArray[Float]
-  priv caret_x_buf : FixedArray[Float]
-  priv utf16_idx_buf : FixedArray[Int32]
+struct WinTextShaper {
+  app : AppContext
+  win : NativeWindow?
+  mut last_font_epoch : UInt32
+  meta_buf : FixedArray[UInt32]
+  size_buf : FixedArray[Float]
+  mut ints_buf : FixedArray[Int32]
+  mut floats_buf : FixedArray[Float]
+  caret_x_buf : FixedArray[Float]
+  utf16_idx_buf : FixedArray[Int32]
 }
 
 ///|

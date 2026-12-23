@@ -19,45 +19,45 @@
 ///
 /// A hidden window runs no hook: logical targets written while hidden are
 /// picked up by the first frame after it is shown, timed from that frame.
-pub struct WorkbenchExt {
-  priv driver : SceneDriver
-  priv clock : () -> UInt64
-  priv metrics_gen : () -> UInt32
-  priv mut host_caps : UInt32
-  priv mut effective_caps : UInt32
-  priv mut icon_port : &@engine.IconPort?
-  priv icons : IconCache
-  priv surface_revs : Map[UInt64, UInt64]
+struct WorkbenchExt {
+  driver : SceneDriver
+  clock : () -> UInt64
+  metrics_gen : () -> UInt32
+  mut host_caps : UInt32
+  mut effective_caps : UInt32
+  mut icon_port : &@engine.IconPort?
+  icons : IconCache
+  surface_revs : Map[UInt64, UInt64]
   /// Springs declared per node, by `StableId` index and generation. The scene
   /// holds them only while motion is not reduced.
-  priv springs : Map[(Int32, UInt32), Array[@engine.SpringSpec]]
-  priv mut reduced_motion : Bool
-  priv parts : Array[ExtPart]
+  springs : Map[(Int32, UInt32), Array[@engine.SpringSpec]]
+  mut reduced_motion : Bool
+  parts : Array[ExtPart]
   /// Capabilities the sidecar staged in flight needs, `0` for a base packet.
-  priv mut staged_caps : UInt32
+  mut staged_caps : UInt32
   /// The last accepted packet, by reference: staged bytes are frozen.
-  priv mut accepted_base : FixedArray[Byte]?
-  priv mut accepted_sidecar : FixedArray[Byte]?
-  priv mut accepted_caps : UInt32
+  mut accepted_base : FixedArray[Byte]?
+  mut accepted_sidecar : FixedArray[Byte]?
+  mut accepted_caps : UInt32
   /// `host_caps` when the last packet was accepted: what it is audited against.
-  priv mut accepted_host_caps : UInt32
-  priv mut accepted_count : Int32
+  mut accepted_host_caps : UInt32
+  mut accepted_count : Int32
   /// A base packet was refused, or a sidecar with nothing left to drop.
-  priv mut aborted : Bool
-  priv mut parts_dead : Bool
+  mut aborted : Bool
+  mut parts_dead : Bool
 }
 
 ///|
 /// A piece of frame work attached to a `WorkbenchExt`, called at the same
 /// points as a `FrameExtHook` except `encode`, which the extension owns.
-pub struct ExtPart {
-  priv before_layout : (&@engine.TextLayoutPort) -> Unit
-  priv after_layout : (&@engine.TextLayoutPort) -> Bool
-  priv finish_layout : (&@engine.TextLayoutPort) -> Unit
-  priv needs_frame : () -> Bool
-  priv on_submit : (@engine.SubmitResult) -> Unit
-  priv teardown : () -> Unit
-  priv mut live : Bool
+struct ExtPart {
+  before_layout : (&@engine.TextLayoutPort) -> Unit
+  after_layout : (&@engine.TextLayoutPort) -> Bool
+  finish_layout : (&@engine.TextLayoutPort) -> Unit
+  needs_frame : () -> Bool
+  on_submit : (@engine.SubmitResult) -> Unit
+  teardown : () -> Unit
+  mut live : Bool
 }
 
 ///|

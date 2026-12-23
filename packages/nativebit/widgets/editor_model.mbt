@@ -20,26 +20,26 @@ pub(all) enum CodeLanguage {
 /// document the history did not make, such as `SceneDriver::reload_text`, starts a new history.
 ///
 /// `Ui::code_editor` mounts it.
-pub struct CodeEditor {
-  priv driver : @signal.SceneDriver
-  priv doc : @signal.TextBuffer
-  priv query : @signal.TextBuffer
-  priv replacement : @signal.TextBuffer
-  priv language : CodeLanguage
-  priv mut history : @engine.EditHistory
-  priv multi : @signal.Signal[Array[(Int32, Int32)]]
-  priv mut steps : Array[MultiStep]
+struct CodeEditor {
+  driver : @signal.SceneDriver
+  doc : @signal.TextBuffer
+  query : @signal.TextBuffer
+  replacement : @signal.TextBuffer
+  language : CodeLanguage
+  mut history : @engine.EditHistory
+  multi : @signal.Signal[Array[(Int32, Int32)]]
+  mut steps : Array[MultiStep]
   /// The committed source as `history` last left it.
-  priv mut known : String
+  mut known : String
   /// Bumped on every change of `history`, so `can_undo` and `can_redo` are reactive.
-  priv history_rev : @signal.Signal[Int32]
+  history_rev : @signal.Signal[Int32]
   /// The committed query, which changes less often than what its field shows.
-  priv needle : @signal.Memo[String]
-  priv scope : @signal.Scope
-  priv source : @signal.Memo[String]
-  priv mut syntax : @signal.Memo[HighlightResult]?
-  priv mut multi_hooks : MultiHooks?
-  priv matches : @signal.Memo[Array[Int32]]
+  needle : @signal.Memo[String]
+  scope : @signal.Scope
+  source : @signal.Memo[String]
+  mut syntax : @signal.Memo[HighlightResult]?
+  mut multi_hooks : MultiHooks?
+  matches : @signal.Memo[Array[Int32]]
 }
 
 ///|

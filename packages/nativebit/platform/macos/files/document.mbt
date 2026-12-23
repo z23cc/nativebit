@@ -55,12 +55,12 @@ fn document_error(code : Int32) -> DocumentError {
 ///|
 /// Immutable baseline for a regular UTF-8 file. Text includes any initial
 /// BOM and original line endings. Each successful save supplies a new baseline.
-pub struct DocumentFile {
-  priv root : Bytes
-  priv path : Bytes
-  priv original : Bytes
-  priv signature : FixedArray[UInt64]
-  priv content : String
+struct DocumentFile {
+  root : Bytes
+  path : Bytes
+  original : Bytes
+  signature : FixedArray[UInt64]
+  content : String
 }
 
 ///|

@@ -29,9 +29,7 @@ pub(all) suberror WindowSizeError {
 }
 
 // Types and methods
-pub struct SignalHost {
-  // private fields
-}
+type SignalHost
 pub fn SignalHost::accepted_metrics_gen(Self) -> UInt32
 pub fn SignalHost::ask_close(Self) -> Bool
 pub fn SignalHost::check_mount(Self) -> Unit raise SignalRunError

@@ -26,9 +26,7 @@ pub struct WindowGeometry {
 }
 pub fn WindowGeometry::new(width_pt~ : Int32, height_pt~ : Int32) -> Self raise WorkspaceError
 
-pub struct WorkspaceSnapshot {
-  // private fields
-}
+type WorkspaceSnapshot
 pub fn WorkspaceSnapshot::decode(String) -> Self raise WorkspaceError
 pub fn WorkspaceSnapshot::encode(Self) -> String
 pub fn WorkspaceSnapshot::geometry(Self) -> WindowGeometry

@@ -61,22 +61,22 @@ const APP_DISPOSE : Int32 = 5
 const APP_CLOSE : Int32 = 6
 
 ///|
-pub struct QuickJsBundle {
-  priv rt : JsRuntime
-  priv host : @runtime_abi.RuntimeHost
+struct QuickJsBundle {
+  rt : JsRuntime
+  host : @runtime_abi.RuntimeHost
   /// Script ran since its last `flush`, so it may hold queued writes.
-  priv mut dirty : Bool
+  mut dirty : Bool
   /// Forms script opened and has not closed, by handle.
-  priv open_forms : Array[Int32]
+  open_forms : Array[Int32]
   /// Their status JSON as of script's last flush.
-  priv mut form_digest : String
-  priv mut fault : (JsFault, String)?
-  priv mut closed : Bool
-  priv mut final_entries : Int64
-  priv mut final_host_calls : Int64
+  mut form_digest : String
+  mut fault : (JsFault, String)?
+  mut closed : Bool
+  mut final_entries : Int64
+  mut final_host_calls : Int64
   /// Bounds `load` and `mount`, like the evaluation before them; the other
   /// lifecycle calls get the runtime's frame budget.
-  priv startup_timeout_ms : Int32
+  startup_timeout_ms : Int32
 }
 
 ///|

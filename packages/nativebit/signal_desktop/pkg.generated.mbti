@@ -41,9 +41,7 @@ pub fn HeadlessWindow::shown(Self) -> Bool
 pub fn HeadlessWindow::submits(Self) -> Int32
 pub impl @signal_host.SignalWindowPort for HeadlessWindow
 
-pub struct HeadlessWindows {
-  // private fields
-}
+type HeadlessWindows
 pub fn HeadlessWindows::create(Self, WindowRequest) -> NativeWindowOps raise HeadlessCreateError
 pub fn HeadlessWindows::dialogs(Self) -> @host.DeterministicDialogPort
 pub fn HeadlessWindows::fail_next_create(Self) -> Unit
@@ -72,9 +70,7 @@ pub(all) enum QuitState {
   Accepted(UInt64)
 }
 
-pub struct SignalWindowGroup {
-  // private fields
-}
+type SignalWindowGroup
 pub fn SignalWindowGroup::abandon(Self, @host.DispatchBatch, (UInt64) -> Unit) -> Unit
 pub fn SignalWindowGroup::advance(Self) -> Unit
 pub fn SignalWindowGroup::clear_frame_demand(Self) -> Unit
@@ -92,9 +88,7 @@ pub fn SignalWindowGroup::step_all(Self) -> Unit raise @signal_host.SignalRunErr
 pub fn SignalWindowGroup::turn(Self, (SignalWindowManager) -> Unit raise) -> Unit raise
 pub fn SignalWindowGroup::wait_ms(Self) -> Int32
 
-pub struct SignalWindowManager {
-  // private fields
-}
+type SignalWindowManager
 pub fn SignalWindowManager::close(Self, UInt32) -> Bool
 pub fn SignalWindowManager::domain(Self, UInt32) -> WindowDomain?
 pub fn SignalWindowManager::host(Self, UInt32) -> @signal_host.SignalHost?

@@ -1,13 +1,13 @@
 ///|
 /// A projection of one immutable source snapshot. Both coordinate spaces use
 /// zero-based lines. Only complete lines between paired braces can be hidden.
-pub struct FoldMap {
-  priv source : String
-  priv starts : Array[Int32]
-  priv ends : Map[Int32, Int32]
-  priv folded : Map[Int32, Bool]
-  priv rows : Array[Int32]
-  priv inverse : Array[Int32]
+struct FoldMap {
+  source : String
+  starts : Array[Int32]
+  ends : Map[Int32, Int32]
+  folded : Map[Int32, Bool]
+  rows : Array[Int32]
+  inverse : Array[Int32]
 }
 
 ///|

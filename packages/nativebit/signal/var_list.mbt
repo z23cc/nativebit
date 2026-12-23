@@ -39,36 +39,36 @@ priv enum VarScroll {
 
 ///|
 /// A mounted variable-height list.
-pub struct VarListHandle {
-  priv scene : @engine.Scene
-  priv owner : Scope
-  priv list : NodeHandle
-  priv list_key : UInt64
-  priv render_row : (Scope, NodeHandle, Int32) -> Unit
-  priv row_key : ((Int32) -> UInt64)?
-  priv anchor_mode : @engine.VarListAnchorMode
-  priv overscan_pt : Double
-  priv index : @engine.VarHeightIndex
-  priv rows : Map[Int32, (Scope, @engine.StableId)]
-  priv mut viewport_h : Double
-  priv mut total : Int32
-  priv mut log : @engine.VarListEditLog
-  priv mut applied_rev : UInt32
-  priv mut first : Int32
-  priv mut end : Int32
-  priv mut pinned_bottom : Bool
-  priv mut anchor : VarAnchor?
-  priv mut unconverged : Bool
-  priv mut settled_sy : Double
-  priv mut last_row : Int32
-  priv mut last_off : Double
-  priv mut last_content_key : UInt64
-  priv mut pending_scroll : VarScroll?
-  priv mut active_row : Int32
-  priv mut remounts : Int32
+struct VarListHandle {
+  scene : @engine.Scene
+  owner : Scope
+  list : NodeHandle
+  list_key : UInt64
+  render_row : (Scope, NodeHandle, Int32) -> Unit
+  row_key : ((Int32) -> UInt64)?
+  anchor_mode : @engine.VarListAnchorMode
+  overscan_pt : Double
+  index : @engine.VarHeightIndex
+  rows : Map[Int32, (Scope, @engine.StableId)]
+  mut viewport_h : Double
+  mut total : Int32
+  mut log : @engine.VarListEditLog
+  mut applied_rev : UInt32
+  mut first : Int32
+  mut end : Int32
+  mut pinned_bottom : Bool
+  mut anchor : VarAnchor?
+  mut unconverged : Bool
+  mut settled_sy : Double
+  mut last_row : Int32
+  mut last_off : Double
+  mut last_content_key : UInt64
+  mut pending_scroll : VarScroll?
+  mut active_row : Int32
+  mut remounts : Int32
   /// The last `after_layout` remounted: its rows are measured by
   /// `finish_layout`.
-  priv mut remounted_pass : Bool
+  mut remounted_pass : Bool
 }
 
 ///|

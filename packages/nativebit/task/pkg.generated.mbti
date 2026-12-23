@@ -17,9 +17,7 @@ pub(all) enum StreamPostResult {
   Backpressured
 }
 
-pub struct TaskGroup[H, M] {
-  // private fields
-}
+type TaskGroup[H, M]
 pub fn[H, M] TaskGroup::active(Self[H, M]) -> Bool
 pub fn[H, M] TaskGroup::cancel(Self[H, M], Int32) -> Bool
 pub fn[H, M] TaskGroup::cancel_where(Self[H, M], (Int32, H) -> Bool) -> Unit
@@ -31,9 +29,7 @@ pub fn[H, M] TaskGroup::post_status(Self[H, M], Int32, TaskUpdate[M]) -> StreamP
 pub fn[H, M] TaskGroup::start(Self[H, M], Int32, () -> H, timeout? : (UInt64, M)) -> Bool
 pub fn[H, M] TaskGroup::tickets(Self[H, M]) -> Array[Int32]
 
-pub struct TaskSlot[H] {
-  // private fields
-}
+type TaskSlot[H]
 pub fn[H] TaskSlot::clear(Self[H], ticket? : Int32) -> Unit
 pub fn[H] TaskSlot::get(Self[H], Int32) -> H?
 pub fn[H] TaskSlot::new((H) -> Unit) -> Self[H]

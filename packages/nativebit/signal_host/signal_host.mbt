@@ -117,82 +117,82 @@ impl SignalWindowPort with fn set_file_drop(_, _) {
 }
 
 ///|
-pub struct SignalHost {
-  priv host : @runtime_abi.RuntimeHost
-  priv window : &SignalWindowPort
-  priv mut in_step : Bool
-  priv mut exit_requested : Bool
+struct SignalHost {
+  host : @runtime_abi.RuntimeHost
+  window : &SignalWindowPort
+  mut in_step : Bool
+  mut exit_requested : Bool
   /// A window signal (resize, expose) that owes a frame the driver cannot
   /// see yet.
-  priv mut window_dirty : Bool
+  mut window_dirty : Bool
   /// The error of a failed `mount`, so a broken bundle is not remounted on
   /// every step.
-  priv mut mount_error : Int32
+  mut mount_error : Int32
   /// The last error a `dispatch` returned, `0` when none has.
-  priv mut dispatch_error : Int32
-  priv mut accepted_frames : Int32
-  priv mut discards : Int32
-  priv mut last_ime : @signal.ImeModel?
+  mut dispatch_error : Int32
+  mut accepted_frames : Int32
+  mut discards : Int32
+  mut last_ime : @signal.ImeModel?
   /// What the window was last told besides the model: `(active, session, confirmed edit)`.
-  priv mut last_ime_sync : (Bool, UInt32, UInt64)?
+  mut last_ime_sync : (Bool, UInt32, UInt64)?
   /// How the driver reads this host's key sessions.
-  priv keys : @signal.KeySource
+  keys : @signal.KeySource
   /// The dispatch batch `handle_events` is feeding, numbered from `1`.
-  priv mut batch : UInt64
-  priv mut vw : Float
-  priv mut vh : Float
-  priv mut scale : Float
+  mut batch : UInt64
+  mut vw : Float
+  mut vh : Float
+  mut scale : Float
   /// The last flush was refused: the host's own frame demand cannot be met
   /// until new input or a window signal arrives, so it stops pacing the loop.
-  priv mut refused : Bool
+  mut refused : Bool
   /// The `AppQuitRequested` token seen, `0` for none.
-  priv mut quit_token : UInt64
+  mut quit_token : UInt64
   /// Revision stamped on the last NBAX packet sent to the window.
-  priv mut ax_rev : UInt32
+  mut ax_rev : UInt32
   /// Whether the window holds a tree published since its client arrived,
   /// and what that tree was built from.
-  priv mut ax_synced : Bool
-  priv mut ax_synced_revision : Int32
-  priv mut ax_synced_frame : UInt32
-  priv mut ax_synced_focus : UInt64
-  priv mut ax_last_push_ns : UInt64
+  mut ax_synced : Bool
+  mut ax_synced_revision : Int32
+  mut ax_synced_frame : UInt32
+  mut ax_synced_focus : UInt64
+  mut ax_last_push_ns : UInt64
   /// No publish before this, after a refusal or an unencodable tree.
-  priv mut ax_not_before_ns : UInt64
-  priv mut ax_publishes : Int32
-  priv mut ax_refusals : Int32
+  mut ax_not_before_ns : UInt64
+  mut ax_publishes : Int32
+  mut ax_refusals : Int32
   /// What the window was last told about file drops.
-  priv mut file_drop : Bool
+  mut file_drop : Bool
   /// The driver's window session this host opened (`SceneDriver::attach_window`).
-  priv files : UInt64
+  files : UInt64
   /// Consecutive submits the window did not accept, and the last answer among them.
-  priv mut unaccepted : Int32
-  priv mut last_unaccepted : @engine.SubmitResult
+  mut unaccepted : Int32
+  mut last_unaccepted : @engine.SubmitResult
   /// The drawable size generation and earliest time of the next resubmit (`step_paced`).
-  priv mut attempt_generation : UInt32
-  priv mut retry_not_before_ns : UInt64
+  mut attempt_generation : UInt32
+  mut retry_not_before_ns : UInt64
   /// Asked before a window close or an app quit ends the run; `false` keeps the window open.
-  priv on_close : (() -> Bool)?
+  on_close : (() -> Bool)?
   /// Hands a quit request `on_close` refused back to the platform.
-  priv cancel_quit : ((UInt64) -> Unit)?
+  cancel_quit : ((UInt64) -> Unit)?
   /// Gets the index of a native toolbar item pressed in this window.
-  priv on_toolbar_action : ((UInt32) -> Unit)?
+  on_toolbar_action : ((UInt32) -> Unit)?
   /// Gets `(window_id, revision, item_id)` of a native menu command routed to this window.
-  priv on_menu_command : ((UInt32, UInt64, UInt32) -> Unit)?
+  on_menu_command : ((UInt32, UInt64, UInt32) -> Unit)?
   /// Last menu snapshot revision accepted by `window.set_menu`.
-  priv mut last_menu_revision : UInt64
+  mut last_menu_revision : UInt64
   /// Last logical cursor shape pushed to `window.set_cursor`.
-  priv mut last_cursor : @host.CursorKind?
+  mut last_cursor : @host.CursorKind?
   /// Window `metrics_gen` observed on the last same-generation `Accepted` frame.
-  priv mut accepted_metrics_gen : UInt32
+  mut accepted_metrics_gen : UInt32
   /// Window `metrics_gen` frozen when the current in-flight frame was first staged.
-  priv mut staged_metrics_gen : UInt32?
+  mut staged_metrics_gen : UInt32?
   /// Input not applied yet, in arrival order: from the first app decision that waits for the
   /// input ahead of it (`decision_ready`) to the newest item.
-  priv pending : Array[Pending]
+  pending : Array[Pending]
   /// `shutdown` ran.
-  priv mut shut_down : Bool
+  mut shut_down : Bool
   /// Staged extended packets go to `submit_ext` (`enable_extended_packets`).
-  priv mut ext_packets : Bool
+  mut ext_packets : Bool
 }
 
 ///|

@@ -1,8 +1,8 @@
 ///|
 /// The counter: one Signal holds the count, and the view reads it where it is shown.
-pub struct Counter {
-  priv host : @runtime_abi.RuntimeHost
-  priv count : @signal.Signal[Int32]
+struct Counter {
+  host : @runtime_abi.RuntimeHost
+  count : @signal.Signal[Int32]
 }
 
 ///|

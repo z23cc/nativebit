@@ -51,10 +51,10 @@ priv struct CommandGroup[A] {
 ///|
 /// The commands registered by live scopes, in registration order. `items` feeds
 /// `Ui::command_palette`, `run` its `on_run`, and `bindings` a `SceneDriver::on_keys` handler.
-pub struct CommandRegistry[A] {
-  priv owner : @signal.Scope
-  priv groups : @signal.Signal[Array[CommandGroup[A]]]
-  priv mut send : ((A) -> Unit)?
+struct CommandRegistry[A] {
+  owner : @signal.Scope
+  groups : @signal.Signal[Array[CommandGroup[A]]]
+  mut send : ((A) -> Unit)?
 }
 
 ///|

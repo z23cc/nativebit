@@ -8,9 +8,9 @@ pub suberror Utf8Error {
 
 ///|
 /// A strict UTF-8 decoder with storage for at most three carried bytes.
-pub struct Utf8Decoder {
-  priv max_chunk_bytes : Int32
-  priv mut tail : Bytes
+struct Utf8Decoder {
+  max_chunk_bytes : Int32
+  mut tail : Bytes
 }
 
 ///|

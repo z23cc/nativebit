@@ -39,9 +39,7 @@ pub fn typed_keys(UInt32, String) -> Array[@engine.HostEvent]
 // Errors
 
 // Types and methods
-pub struct CheckPort {
-  // private fields
-}
+type CheckPort
 pub fn CheckPort::last_ax(Self) -> FixedArray[Byte]?
 pub fn CheckPort::new(&@signal_host.SignalWindowPort) -> Self
 pub impl @signal_host.SignalWindowPort for CheckPort
@@ -55,9 +53,7 @@ pub struct CheckReport {
 pub fn CheckReport::digest(Self) -> String
 pub fn CheckReport::summary(Self) -> String
 
-pub struct MinApp {
-  // private fields
-}
+type MinApp
 pub fn MinApp::clicks(Self) -> Int32
 pub fn MinApp::host(Self) -> @runtime_abi.RuntimeHost
 pub fn MinApp::load(platform~ : String) -> Self raise

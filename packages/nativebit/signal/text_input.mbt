@@ -163,16 +163,16 @@ pub(all) enum KeyTier {
 
 ///|
 /// Per-tier dispatch counters.
-pub struct DispatchLog {
-  priv mut l1a : Int32
-  priv mut l1 : Int32
-  priv mut l2 : Int32
-  priv mut l2_5 : Int32
-  priv mut l3 : Int32
-  priv mut l4 : Int32
-  priv mut edits : Int32
-  priv mut stale_ime : Int32
-  priv mut native_miss : Int32
+struct DispatchLog {
+  mut l1a : Int32
+  mut l1 : Int32
+  mut l2 : Int32
+  mut l2_5 : Int32
+  mut l3 : Int32
+  mut l4 : Int32
+  mut edits : Int32
+  mut stale_ime : Int32
+  mut native_miss : Int32
 }
 
 ///|
@@ -402,17 +402,17 @@ fn utf16_len(s : String) -> Int32 {
 
 ///|
 /// A managed, filter-guarded text draft.
-pub struct TextBuffer {
-  priv mut state : @engine.TextEditState
-  priv filter : InputFilterSpec
-  priv multiline : Bool
+struct TextBuffer {
+  mut state : @engine.TextEditState
+  filter : InputFilterSpec
+  multiline : Bool
   /// Bumped on every visible change; `display` reads it tracked, so only the
   /// mounted text node's binding wakes, and only on a real change.
-  priv version : Signal[Int32]
-  priv mut dirty : Bool
-  priv mut rejected : Int32
-  priv mut discard_requests : Int32
-  priv mut commits : Int32
+  version : Signal[Int32]
+  mut dirty : Bool
+  mut rejected : Int32
+  mut discard_requests : Int32
+  mut commits : Int32
 }
 
 ///|
@@ -883,13 +883,13 @@ pub let secret_mask_char : Char = '•'
 /// composition and copy, and renders only a mask. `with_plaintext` is the one
 /// read, meant for the request builder that sends the value; `runtime_abi`
 /// never routes it to script.
-pub struct SecretBuffer {
-  priv mut chars : Array[Char]
-  priv mut caret : Int32
-  priv filter : InputFilterSpec
-  priv version : Signal[Int32]
-  priv mut dirty : Bool
-  priv mut rejected : Int32
+struct SecretBuffer {
+  mut chars : Array[Char]
+  mut caret : Int32
+  filter : InputFilterSpec
+  version : Signal[Int32]
+  mut dirty : Bool
+  mut rejected : Int32
 }
 
 ///|

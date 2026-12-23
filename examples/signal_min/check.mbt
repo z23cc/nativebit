@@ -180,12 +180,12 @@ pub let expected_digest : String =
 /// A window port for the deterministic check. It forwards to the real window, but reports an
 /// assistive client so the NBAX v5 tree is published after every accepted frame, and keeps a
 /// synthetic clock (one second per read) so publish pacing never depends on wall time.
-pub struct CheckPort {
-  priv inner : &@signal_host.SignalWindowPort
-  priv mut now : UInt64
-  priv mut last_ax : FixedArray[Byte]?
-  priv mut ax_published : Int32
-  priv mut ax_refused : Int32
+struct CheckPort {
+  inner : &@signal_host.SignalWindowPort
+  mut now : UInt64
+  mut last_ax : FixedArray[Byte]?
+  mut ax_published : Int32
+  mut ax_refused : Int32
 }
 
 ///|

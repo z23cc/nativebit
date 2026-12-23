@@ -192,11 +192,11 @@ pub suberror JsError {
 ///|
 /// One engine runtime and its context. `dispose` is idempotent; a disposed
 /// runtime rejects every further call instead of touching freed memory.
-pub struct JsRuntime {
-  priv mut handle : Int64
-  priv mut residual : Int64
+struct JsRuntime {
+  mut handle : Int64
+  mut residual : Int64
   /// The frame budget it was created with.
-  priv timeout_ms : Int32
+  timeout_ms : Int32
 }
 
 ///|

@@ -68,9 +68,7 @@ pub(all) enum DesktopRequest {
   Forget
 }
 
-pub struct Explorer {
-  // private fields
-}
+type Explorer
 pub fn Explorer::cursor(Self) -> Int32
 pub fn Explorer::driver(Self) -> @signal.SceneDriver
 pub fn Explorer::host(Self) -> @runtime_abi.RuntimeHost
@@ -125,9 +123,7 @@ pub enum Page {
   Recent
 }
 
-pub struct State {
-  // private fields
-}
+type State
 
 // Type aliases
 

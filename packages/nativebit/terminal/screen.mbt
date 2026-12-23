@@ -48,27 +48,27 @@ pub fn clamp_columns(columns : Int32) -> Int32 {
 }
 
 ///|
-pub struct Terminal {
-  priv mut rows : Int32
-  priv mut columns : Int32
-  priv mut grid : Array[Array[Cell]]
-  priv mut top : Int32
-  priv history : Array[String]
-  priv history_limit : Int32
-  priv mut history_head : Int32
-  priv mut row : Int32
-  priv mut col : Int32
-  priv mut saved_row : Int32
-  priv mut saved_col : Int32
-  priv mut saved_wrap : Bool
-  priv mut saved_style : Style
-  priv mut wrap : Bool
-  priv mut visible : Bool
-  priv mut style : Style
-  priv mut parser : ParseState
-  priv mut utf_left : Int32
-  priv mut utf_value : Int32
-  priv mut utf_min : Int32
+struct Terminal {
+  mut rows : Int32
+  mut columns : Int32
+  mut grid : Array[Array[Cell]]
+  mut top : Int32
+  history : Array[String]
+  history_limit : Int32
+  mut history_head : Int32
+  mut row : Int32
+  mut col : Int32
+  mut saved_row : Int32
+  mut saved_col : Int32
+  mut saved_wrap : Bool
+  mut saved_style : Style
+  mut wrap : Bool
+  mut visible : Bool
+  mut style : Style
+  mut parser : ParseState
+  mut utf_left : Int32
+  mut utf_value : Int32
+  mut utf_min : Int32
 }
 
 ///|

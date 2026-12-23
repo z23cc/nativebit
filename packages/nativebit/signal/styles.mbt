@@ -2,9 +2,9 @@
 /// A scope-owned table of reactive styles. Reading a style tracks its ID
 /// even if it has no definition yet. Updating an ID queues just its readers
 /// for the next write window.
-pub struct StyleRegistry[T] {
-  priv scope : Scope
-  priv entries : Map[Int32, Signal[T?]]
+struct StyleRegistry[T] {
+  scope : Scope
+  entries : Map[Int32, Signal[T?]]
 }
 
 ///|

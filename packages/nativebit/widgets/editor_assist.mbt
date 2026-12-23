@@ -19,14 +19,14 @@ priv enum CompletionState {
 ///|
 /// Optional, scope-owned assistance for one editor. Return requests unchanged
 /// when publishing async results on the editor's event loop.
-pub struct EditorAssist {
-  priv scope : @signal.Scope
-  priv editor : CodeEditor
-  priv revision : @signal.Memo[Int32]
-  priv completion : @signal.Signal[CompletionState]
-  priv provider : ((CompletionRequest) -> Bool)?
-  priv provider_status : (() -> String)?
-  priv diagnostics : @signal.Signal[DiagnosticState]
+struct EditorAssist {
+  scope : @signal.Scope
+  editor : CodeEditor
+  revision : @signal.Memo[Int32]
+  completion : @signal.Signal[CompletionState]
+  provider : ((CompletionRequest) -> Bool)?
+  provider_status : (() -> String)?
+  diagnostics : @signal.Signal[DiagnosticState]
 }
 
 ///|

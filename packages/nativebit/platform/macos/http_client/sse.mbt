@@ -69,12 +69,12 @@ pub(all) enum SseState {
 /// A single server-sent event stream for one window. Every call returns at
 /// once, so poll it from the window thread and call dispose on exit.
 /// Executables using this package must link with -lcurl.
-pub struct SseClient {
-  priv mut handle : Int64
-  priv mut resting : SseState
-  priv mut last_id : String?
-  priv mut overflowed : Bool
-  priv mut disposed : Bool
+struct SseClient {
+  mut handle : Int64
+  mut resting : SseState
+  mut last_id : String?
+  mut overflowed : Bool
+  mut disposed : Bool
 }
 
 ///|

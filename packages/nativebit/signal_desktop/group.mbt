@@ -31,40 +31,40 @@ priv struct Entry {
 /// Every piece of app code the group runs (a window's decision, a menu command, a vote) can
 /// close windows, its own or others: the group re-reads which windows are open after each one
 /// and acts only on those.
-pub struct SignalWindowGroup {
-  priv create : (WindowRequest) -> NativeWindowOps raise
-  priv cancel_quit : (UInt64) -> Unit
-  priv confirm_quit : (UInt64) -> Unit
-  priv on_app_menu : ((UInt64, UInt32) -> Unit)?
-  priv on_window_error : ((UInt32, @signal_host.SignalRunError) -> Unit)?
-  priv mut entries : Array[Entry]
-  priv mut highest : UInt32
+struct SignalWindowGroup {
+  create : (WindowRequest) -> NativeWindowOps raise
+  cancel_quit : (UInt64) -> Unit
+  confirm_quit : (UInt64) -> Unit
+  on_app_menu : ((UInt64, UInt32) -> Unit)?
+  on_window_error : ((UInt32, @signal_host.SignalRunError) -> Unit)?
+  mut entries : Array[Entry]
+  mut highest : UInt32
   /// Open file dialogs: request id to `(window id, the window's file session serial)`.
-  priv dialogs : Map[UInt64, (UInt32, UInt64)]
+  dialogs : Map[UInt64, (UInt32, UInt64)]
   /// The vote in progress. `Pending(0)` is a window close (`scope`), without a platform token.
-  priv mut quit : QuitState
+  mut quit : QuitState
   /// What a pending vote closes: `0` for the whole group (an app quit), else the window whose
   /// close takes its guarded panels, or every window for the primary one.
-  priv mut scope : UInt32
-  priv mut last_quit : UInt64
+  mut scope : UInt32
+  mut last_quit : UInt64
   /// A quit token that arrived during a window-close vote and waits in `queue`, `0` for none.
-  priv mut queued_quit : UInt64
+  mut queued_quit : UInt64
   /// Items after the request being voted on, in arrival order.
-  priv queue : Array[@host.DispatchItem]
+  queue : Array[@host.DispatchItem]
   /// Quit tokens of batches the group never consumed; handed back by `finish`.
-  priv orphans : Array[UInt64]
+  orphans : Array[UInt64]
   /// Inside dispatch, a step, an open or a teardown: `flush` waits and windows stay as they are.
-  priv mut depth : Int32
+  mut depth : Int32
   /// Inside `start` or `on_turn`: windows may open and close.
-  priv mut active : Bool
+  mut active : Bool
   /// Quitting, or finished: no window opens any more.
-  priv mut stopped : Bool
+  mut stopped : Bool
 }
 
 ///|
 /// The app's handle on a group, passed to `start` and `on_turn`.
-pub struct SignalWindowManager {
-  priv group : SignalWindowGroup
+struct SignalWindowManager {
+  group : SignalWindowGroup
 }
 
 ///|

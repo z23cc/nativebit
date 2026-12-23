@@ -23,12 +23,12 @@ fn AppendChunk::cost(self : AppendChunk) -> Int64 {
 }
 
 ///|
-pub struct AppendStream {
-  priv work : FrameWork
-  priv owner : @signal.Scope
-  priv lifetime : @signal.Scope
-  priv sid : UInt32
-  priv mut pending : Array[AppendChunk]
+struct AppendStream {
+  work : FrameWork
+  owner : @signal.Scope
+  lifetime : @signal.Scope
+  sid : UInt32
+  mut pending : Array[AppendChunk]
 }
 
 ///|

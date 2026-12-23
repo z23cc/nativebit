@@ -168,18 +168,18 @@ fn PixelClip::intersects(
 /// Paint-order v1 binary command stream encoder (`docs/phase1-spec.md` §4.2).
 /// Enforces empty clip-stack semantics (empty intersection pushes an empty entry
 /// and skips draws until matching `PopClip`) and explicit stack depth/balance errors.
-pub struct PacketEncoder {
-  priv viewport_w_px : Int32
-  priv viewport_h_px : Int32
-  priv scale_factor : Float
-  priv frame_id : UInt32
-  priv clear_color : @nb.Color
-  priv cmds : Array[EncodedCmd]
-  priv quads : Array[NbQuad]
-  priv mut clip_stack : FixedArray[PixelClip]
-  priv mut clip_depth : Int32
-  priv mut empty_clip_depth : Int32
-  priv mut pending_quad_start : Int32
+struct PacketEncoder {
+  viewport_w_px : Int32
+  viewport_h_px : Int32
+  scale_factor : Float
+  frame_id : UInt32
+  clear_color : @nb.Color
+  cmds : Array[EncodedCmd]
+  quads : Array[NbQuad]
+  mut clip_stack : FixedArray[PixelClip]
+  mut clip_depth : Int32
+  mut empty_clip_depth : Int32
+  mut pending_quad_start : Int32
 }
 
 ///|

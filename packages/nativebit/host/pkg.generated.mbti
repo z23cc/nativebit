@@ -324,9 +324,7 @@ pub(all) struct DecodedNbaxNode {
   row_count : Int32
 }
 
-pub struct DeterministicDialogPort {
-  // private fields
-}
+type DeterministicDialogPort
 pub fn DeterministicDialogPort::active_request_for_window(Self, UInt32) -> UInt64?
 pub fn DeterministicDialogPort::begin_file_dialog(Self, UInt32, FileDialogKind, FileDialogSpec) -> Result[UInt64, String]
 pub fn DeterministicDialogPort::cancel_file_dialog(Self, UInt64) -> Bool

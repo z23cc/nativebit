@@ -154,9 +154,7 @@ pub let wb_vl_key : UInt64
 // Errors
 
 // Types and methods
-pub struct InspectorPanel {
-  // private fields
-}
+type InspectorPanel
 pub fn InspectorPanel::active_tab(Self) -> Int32
 pub fn InspectorPanel::driver(Self) -> @signal.SceneDriver
 pub fn InspectorPanel::host(Self) -> @runtime_abi.RuntimeHost
@@ -167,9 +165,7 @@ pub fn InspectorPanel::show_trace(Self, Array[@signal.TraceEvent]) -> Unit
 pub fn InspectorPanel::shown(Self) -> @engine.InspectorSnapshot?
 pub fn InspectorPanel::tab_rect(Self, Int32) -> @nativebit.Rect?
 
-pub struct Workbench {
-  // private fields
-}
+type Workbench
 pub fn Workbench::append_batches(Self) -> Int32
 pub fn Workbench::append_log(Self) -> String
 pub fn Workbench::append_saw_gap(Self) -> Bool

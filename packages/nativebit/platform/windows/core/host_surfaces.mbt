@@ -97,11 +97,11 @@ fn SurfaceStorageMode::to_wire(self : SurfaceStorageMode) -> UInt32 {
 /// Controlled host offscreen surface port backed by D3D11 3-slot BGRA8 sRGB rings.
 /// Resolves `app.handle` dynamically on every call so destroying `AppContext` never dereferences
 /// a stale native pointer.
-pub struct WinSurfacePort {
-  priv app : AppContext
-  priv ref_buf : FixedArray[UInt32]
-  priv wh_buf : FixedArray[Int32]
-  priv stats_buf : FixedArray[Int32]
+struct WinSurfacePort {
+  app : AppContext
+  ref_buf : FixedArray[UInt32]
+  wh_buf : FixedArray[Int32]
+  stats_buf : FixedArray[Int32]
 }
 
 ///|

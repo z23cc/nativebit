@@ -1,7 +1,7 @@
 ///|
 #derive(Eq, Debug)
-pub struct Method {
-  priv raw : String
+struct Method {
+  raw : String
 }
 
 ///|
@@ -53,10 +53,10 @@ pub struct Request {
 ///|
 /// HTTP errors are responses too. Only transport failures use Err.
 #derive(Eq, Debug)
-pub struct Response {
-  priv status : Int32
-  priv elapsed_ms : Int32
-  priv body : String
+struct Response {
+  status : Int32
+  elapsed_ms : Int32
+  body : String
 }
 
 ///|

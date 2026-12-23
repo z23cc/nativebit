@@ -85,14 +85,14 @@ fn Pending::report(self : Pending) -> PersistRestoreReport {
 /// and app payload as a bundle, and restores one after the layout that has
 /// the nodes to restore into. A list anchor whose list has no rows or no
 /// height yet waits for them, up to a bound of rendered frames.
-pub struct SignalPersist {
-  priv driver : @signal.SceneDriver
-  priv hooks : PersistHooks?
-  priv lists : Array[@signal.VarListHandle]
-  priv mut pending : Pending?
-  priv mut report : PersistRestoreReport?
+struct SignalPersist {
+  driver : @signal.SceneDriver
+  hooks : PersistHooks?
+  lists : Array[@signal.VarListHandle]
+  mut pending : Pending?
+  mut report : PersistRestoreReport?
   /// A waiting list anchor already counted this frame's wait.
-  priv mut waited : Bool
+  mut waited : Bool
 }
 
 ///|

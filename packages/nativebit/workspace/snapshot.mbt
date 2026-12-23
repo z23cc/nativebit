@@ -26,9 +26,9 @@ pub fn WindowGeometry::new(
 }
 
 ///|
-pub struct WorkspaceSnapshot {
-  priv dock : @dock.DockLayout
-  priv window : WindowGeometry
+struct WorkspaceSnapshot {
+  dock : @dock.DockLayout
+  window : WindowGeometry
 }
 
 ///|

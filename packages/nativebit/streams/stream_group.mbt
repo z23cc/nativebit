@@ -26,9 +26,9 @@ priv struct Cursor {
 /// Owns background handles and a one-update mailbox per active ticket.
 /// All calls, including callbacks, run on the owning UI thread. Callbacks
 /// must be nonblocking and must not reenter the group.
-pub struct StreamGroup[H, T, P, E] {
-  priv tasks : @task.TaskGroup[H, Update[T, P, E]]
-  priv cursors : Map[Int32, Cursor]
+struct StreamGroup[H, T, P, E] {
+  tasks : @task.TaskGroup[H, Update[T, P, E]]
+  cursors : Map[Int32, Cursor]
 }
 
 ///|

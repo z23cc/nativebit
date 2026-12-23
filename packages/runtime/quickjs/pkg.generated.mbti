@@ -39,9 +39,7 @@ pub(all) enum JsFault {
   BadState
 }
 
-pub struct JsRuntime {
-  // private fields
-}
+type JsRuntime
 pub fn JsRuntime::dispose(Self) -> Bool
 pub fn JsRuntime::drain_jobs(Self, Int32, max_jobs? : Int32) -> Int32 raise JsError
 pub fn JsRuntime::eval_module(Self, String, String) -> Unit raise JsError
@@ -59,9 +57,7 @@ pub fn JsRuntime::oom_tripped(Self) -> Bool
 pub fn JsRuntime::peak_bytes(Self) -> Int64
 pub fn JsRuntime::run_gc(Self) -> Unit
 
-pub struct QuickJsBundle {
-  // private fields
-}
+type QuickJsBundle
 pub fn QuickJsBundle::from_file(@runtime_abi.RuntimeHost, String, mem_limit_bytes? : Int32, timeout_ms? : Int32, startup_timeout_ms? : Int32) -> Self raise JsError
 pub fn QuickJsBundle::host_calls(Self) -> Int64
 pub fn QuickJsBundle::is_closed(Self) -> Bool

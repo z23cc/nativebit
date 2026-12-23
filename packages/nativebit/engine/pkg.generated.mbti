@@ -637,9 +637,7 @@ pub(all) struct DecodedSidecarHeader {
   total_bytes : UInt32
 }
 
-pub struct DeterministicIconPort {
-  // private fields
-}
+type DeterministicIconPort
 pub fn DeterministicIconPort::bump_icon_epoch(Self) -> UInt32
 pub fn DeterministicIconPort::evict_icon(Self, UInt32) -> Unit
 pub fn DeterministicIconPort::is_live_icon(Self, UInt32, UInt32) -> Bool
@@ -649,9 +647,7 @@ pub fn DeterministicIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes)
 pub fn DeterministicIconPort::release_call_count(Self) -> Int32
 pub impl IconPort for DeterministicIconPort
 
-pub struct DeterministicMetricsShaper {
-  // private fields
-}
+type DeterministicMetricsShaper
 pub fn DeterministicMetricsShaper::bump_font_epoch(Self) -> UInt32
 pub fn DeterministicMetricsShaper::caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
 pub fn DeterministicMetricsShaper::current_font_epoch(Self) -> UInt32
@@ -662,8 +658,6 @@ pub fn DeterministicMetricsShaper::shape_paragraph(Self, String, Float, Float) -
 pub fn DeterministicMetricsShaper::utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
 pub impl TextLayoutPort for DeterministicMetricsShaper
 
-type DeterministicShapeEntry
-
 #derive(Eq, @debug.Debug)
 pub(all) enum Dim {
   Auto
@@ -672,9 +666,7 @@ pub(all) enum Dim {
 }
 
 #derive(Eq, @debug.Debug)
-pub struct EditHistory {
-  // private fields
-}
+type EditHistory
 pub fn EditHistory::can_redo(Self) -> Bool
 pub fn EditHistory::can_undo(Self) -> Bool
 pub fn EditHistory::checkpoint(Self) -> Self
@@ -722,9 +714,7 @@ pub(all) enum FlexDirection {
   Column
 }
 
-pub struct FrameArena {
-  // private fields
-}
+type FrameArena
 pub fn FrameArena::clear(Self) -> Unit
 pub fn FrameArena::new() -> Self
 pub fn FrameArena::node_count(Self) -> Int32
@@ -914,9 +904,7 @@ pub(all) struct MarkedClause {
   style : UInt32
 }
 
-pub struct MockSurfacePort {
-  // private fields
-}
+type MockSurfacePort
 pub fn MockSurfacePort::create(Self, Int32, Int32) -> SurfaceRef
 pub fn MockSurfacePort::destroy(Self, SurfaceRef) -> Bool
 pub fn MockSurfacePort::is_alive(Self, SurfaceRef) -> Bool
@@ -982,9 +970,7 @@ pub(all) struct OverlayQuad {
   color : @nativebit.Color
 }
 
-pub struct PacketEncoder {
-  // private fields
-}
+type PacketEncoder
 pub fn PacketEncoder::current_cmd_count(Self) -> Int32
 pub fn PacketEncoder::finish(Self) -> FixedArray[Byte] raise PacketError
 pub fn PacketEncoder::new(UInt32, Int32, Int32, Float, @nativebit.Color) -> Self
@@ -1097,9 +1083,7 @@ pub(all) enum PointerPhase {
   Cancel
 }
 
-pub struct Scene {
-  // private fields
-}
+type Scene
 pub fn Scene::abs_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::accepted_frame_id(Self) -> UInt32
 pub fn Scene::accepted_hits_rebuilds(Self) -> UInt32
@@ -1301,9 +1285,7 @@ pub(all) enum ScriptOp {
   StreamCancel(UInt32, UInt64)
 }
 
-pub struct ScriptParser {
-  // private fields
-}
+type ScriptParser
 pub fn ScriptParser::feed_line(Self, String) -> ScriptFrame? raise ScriptParseError
 pub fn ScriptParser::flush(Self) -> ScriptFrame? raise ScriptParseError
 pub fn ScriptParser::has_open_frame(Self) -> Bool
@@ -1358,9 +1340,7 @@ pub(all) struct ShapedParagraph {
   lines : Array[ShapedLine]
 }
 
-pub struct SidecarEncoder {
-  // private fields
-}
+type SidecarEncoder
 pub fn SidecarEncoder::finish(Self) -> FixedArray[Byte]
 pub fn SidecarEncoder::is_empty(Self) -> Bool
 pub fn SidecarEncoder::new(UInt32, UInt32) -> Self
@@ -1456,9 +1436,7 @@ pub(all) enum StreamAdmit {
   DropCanceled
 }
 
-pub struct StreamGate {
-  // private fields
-}
+type StreamGate
 pub fn StreamGate::admit_drain(Self, UInt32, UInt64, UInt64) -> StreamAdmit
 pub fn StreamGate::cancel(Self, UInt32, UInt64) -> Unit
 pub fn StreamGate::close(Self, UInt32) -> Unit
@@ -1631,9 +1609,7 @@ pub(all) struct UiPersistSlice {
   scrolls : Array[ScrollAnchor]
 }
 
-pub struct VarHeightIndex {
-  // private fields
-}
+type VarHeightIndex
 pub fn VarHeightIndex::est_pt(Self) -> Double
 pub fn VarHeightIndex::est_q(Self) -> Int64
 pub fn VarHeightIndex::is_measured(Self, Int32) -> Bool

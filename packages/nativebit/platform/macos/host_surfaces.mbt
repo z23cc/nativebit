@@ -97,11 +97,11 @@ fn SurfaceStorageMode::to_wire(self : SurfaceStorageMode) -> UInt32 {
 /// Controlled host offscreen surface port backed by macOS Metal 3-slot `BGRA8Unorm_sRGB` rings.
 /// Resolves `app.handle` dynamically on every call so destroying `AppContext` never dereferences
 /// a stale native pointer.
-pub struct MacosSurfacePort {
-  priv app : AppContext
-  priv ref_buf : FixedArray[UInt32]
-  priv wh_buf : FixedArray[Int32]
-  priv stats_buf : FixedArray[Int32]
+struct MacosSurfacePort {
+  app : AppContext
+  ref_buf : FixedArray[UInt32]
+  wh_buf : FixedArray[Int32]
+  stats_buf : FixedArray[Int32]
 }
 
 ///|

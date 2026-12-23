@@ -10,9 +10,7 @@ import {
 // Errors
 
 // Types and methods
-pub struct ExtensionHost[A] {
-  // private fields
-}
+type ExtensionHost[A]
 pub fn[A] ExtensionHost::bind_dock(Self[A], @z23cc/nativebit/signal.Signal[@z23cc/nativebit/dock/signal.DockState]) -> Unit
 pub fn[A] ExtensionHost::bindings(Self[A]) -> Array[(UInt32, () -> Unit)]
 pub fn[A] ExtensionHost::ids(Self[A]) -> Array[String]

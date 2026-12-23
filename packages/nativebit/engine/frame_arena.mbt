@@ -1,36 +1,36 @@
 ///|
 /// Single reusable non-generic SoA frame arena populated by `element::lower`.
 /// Satisfies R1 (no fn/trait-object fields), R2 (zero user generics), R3 (integer links).
-pub struct FrameArena {
-  priv keys : Array[UInt64]
-  priv kinds : Array[NodeKindTag]
-  priv parents : Array[Int32]
-  priv first_child : Array[Int32]
-  priv last_child : Array[Int32]
-  priv next_sibling : Array[Int32]
-  priv layouts : Array[LayoutStyle]
-  priv paint_idx : Array[Int32]
-  priv paints : Array[PaintStyle]
-  priv text_idx : Array[Int32]
-  priv texts : Array[String]
-  priv text_styles : Array[TextStyle]
-  priv code_spans : Array[Array[TextSpan]?]
-  priv action_scope : Array[Int32]
-  priv action_slot : Array[Int32]
-  priv control_flags : Array[UInt32]
-  priv delta_idx : Array[Int32]
-  priv deltas_pool : Array[Array[StateDelta]]
-  priv text_target_idx : Array[Int32]
+struct FrameArena {
+  keys : Array[UInt64]
+  kinds : Array[NodeKindTag]
+  parents : Array[Int32]
+  first_child : Array[Int32]
+  last_child : Array[Int32]
+  next_sibling : Array[Int32]
+  layouts : Array[LayoutStyle]
+  paint_idx : Array[Int32]
+  paints : Array[PaintStyle]
+  text_idx : Array[Int32]
+  texts : Array[String]
+  text_styles : Array[TextStyle]
+  code_spans : Array[Array[TextSpan]?]
+  action_scope : Array[Int32]
+  action_slot : Array[Int32]
+  control_flags : Array[UInt32]
+  delta_idx : Array[Int32]
+  deltas_pool : Array[Array[StateDelta]]
+  text_target_idx : Array[Int32]
   // P2.3: Zero-spacer Double virtual scroll columns (zero closures, R1/R2/R3)
-  priv vl_row_h : Array[Double]
-  priv vl_total_rows : Array[Int32]
-  priv vl_first_row : Array[Int32]
-  priv vl_bucket_h : Array[Double]
-  priv vl_rendered_bucket : Array[Int32]
+  vl_row_h : Array[Double]
+  vl_total_rows : Array[Int32]
+  vl_first_row : Array[Int32]
+  vl_bucket_h : Array[Double]
+  vl_rendered_bucket : Array[Int32]
   // P2.7/P2.8: Lazy cold metadata side-table (focus scopes, keymaps, overlay layers).
   // Kept strictly out of hot push_box/push_text/reconcile paths so web_preview.wasm stays <100KB.
-  priv mut cold : ArenaColdData?
-  priv mut root : Int32
+  mut cold : ArenaColdData?
+  mut root : Int32
 }
 
 ///|
@@ -396,87 +396,87 @@ pub let node_dirty_queued : Byte = 0x20
 ///|
 /// Single retained `Scene` indexed by generational `StableId(idx, gen)`.
 /// Satisfies R1, R2, R3 strictly (zero closures, zero generics, integer IDs only).
-pub struct Scene {
-  priv slot_gen : Array[UInt32]
-  priv alive : Array[Bool]
-  priv free_slots : Array[Int32]
-  priv keys : Array[UInt64]
-  priv kinds : Array[NodeKindTag]
-  priv parents : Array[Int32]
-  priv first_child : Array[Int32]
-  priv next_sibling : Array[Int32]
-  priv child_marks : Array[Byte]
-  priv layouts : Array[LayoutStyle]
-  priv paints : Array[PaintStyle?]
-  priv texts : Array[String]
-  priv text_styles : Array[TextStyle]
-  priv code_spans : Array[Array[TextSpan]?]
-  priv rects : Array[LayoutRect]
-  priv scroll_x : Array[Double]
-  priv scroll_y : Array[Double]
-  priv action_scope : Array[Int32]
-  priv action_slot : Array[Int32]
+struct Scene {
+  slot_gen : Array[UInt32]
+  alive : Array[Bool]
+  free_slots : Array[Int32]
+  keys : Array[UInt64]
+  kinds : Array[NodeKindTag]
+  parents : Array[Int32]
+  first_child : Array[Int32]
+  next_sibling : Array[Int32]
+  child_marks : Array[Byte]
+  layouts : Array[LayoutStyle]
+  paints : Array[PaintStyle?]
+  texts : Array[String]
+  text_styles : Array[TextStyle]
+  code_spans : Array[Array[TextSpan]?]
+  rects : Array[LayoutRect]
+  scroll_x : Array[Double]
+  scroll_y : Array[Double]
+  action_scope : Array[Int32]
+  action_slot : Array[Int32]
   // M1.2 interaction state columns & refcounted structural StyleTable
-  priv control_flags : Array[UInt32]
-  priv style_ids : Array[Int32]
-  priv state_masks : Array[UInt32]
-  priv resolved_paints : Array[PaintProps]
-  priv scroll_pending_settle : Array[Bool]
-  priv scroll_pending_scope : Array[Int32]
-  priv scroll_pending_slot : Array[Int32]
+  control_flags : Array[UInt32]
+  style_ids : Array[Int32]
+  state_masks : Array[UInt32]
+  resolved_paints : Array[PaintProps]
+  scroll_pending_settle : Array[Bool]
+  scroll_pending_scope : Array[Int32]
+  scroll_pending_slot : Array[Int32]
   // P2.2: Outer ctrl_text_input -> inner Text slot link & sparse pure-data TextOverlay map
-  priv text_slot : Array[Int32]
-  priv text_overlays : Map[Int32, TextOverlay]
+  text_slot : Array[Int32]
+  text_overlays : Map[Int32, TextOverlay]
   // P2.3: Zero-spacer Double virtual scroll columns (cleared on both free_subtree & alloc_slot)
-  priv vl_row_h : Array[Double]
-  priv vl_total_rows : Array[Int32]
-  priv vl_first_row : Array[Int32]
-  priv vl_bucket_h : Array[Double]
-  priv vl_rendered_bucket : Array[Int32]
-  priv vl_origin_d : Array[Double]
-  priv vl_total_h_d : Array[Double]
+  vl_row_h : Array[Double]
+  vl_total_rows : Array[Int32]
+  vl_first_row : Array[Int32]
+  vl_bucket_h : Array[Double]
+  vl_rendered_bucket : Array[Int32]
+  vl_origin_d : Array[Double]
+  vl_total_h_d : Array[Double]
   // P2.7/P2.8: Lazy cold state (focus scopes, keymaps, overlay stack, key index).
   // Never touched by hot Scene::new/alloc_slot/free_subtree/reconcile/write_node_fields so
   // examples/web_preview.wasm stays strictly <100KB via wasm-gc DCE.
-  priv mut cold : SceneColdState?
-  priv style_table : StyleTable
+  mut cold : SceneColdState?
+  style_table : StyleTable
   // Per-node incremental change bits (one byte per slot, grown by `alloc_slot`,
   // zeroed by `free_subtree`). Drives Relayout Boundary pruning without a tree walk.
-  priv node_dirty : Array[Byte]
+  node_dirty : Array[Byte]
   // Slots marked `node_dirty_self_layout` by an incremental primitive that are provable
   // Relayout Boundaries, so `Scene::layout` can re-place them in place instead of
   // re-running flex over their siblings.
-  priv relayout_leaves : Array[Int32]
+  relayout_leaves : Array[Int32]
   // 2-slot quantized (1/64 pt) measurement cache per slot
-  priv measure_cache : Array[MeasureCache2]
-  priv mut layout_computed : UInt64
-  priv mut layout_reused : UInt64
-  priv mut layout_passes : Int32
-  priv mut measure_hits : Int32
-  priv mut measure_misses : Int32
+  measure_cache : Array[MeasureCache2]
+  mut layout_computed : UInt64
+  mut layout_reused : UInt64
+  mut layout_passes : Int32
+  mut measure_hits : Int32
+  mut measure_misses : Int32
   // Cached whole-paragraph shaping per text slot
-  priv shaped : Array[ShapedParagraph?]
-  priv shaped_text : Array[String]
-  priv shaped_size_q : Array[Int32]
-  priv shaped_max_wq : Array[Int32]
-  priv shaped_wrapped : Array[Bool]
-  priv stale_shape_ids : Array[UInt32]
+  shaped : Array[ShapedParagraph?]
+  shaped_text : Array[String]
+  shaped_size_q : Array[Int32]
+  shaped_max_wq : Array[Int32]
+  shaped_wrapped : Array[Bool]
+  stale_shape_ids : Array[UInt32]
   /// Shapes of `fresh_epoch`, newer than `font_epoch`, that a pass let go of: the host moved
   /// the epoch mid-pass. Only `discard_if_font_epoch_moved` releases them.
-  priv fresh_shape_ids : Array[UInt32]
-  priv mut fresh_epoch : UInt32
+  fresh_shape_ids : Array[UInt32]
+  mut fresh_epoch : UInt32
   // ADR-3: set by `layout_box`'s placement loop when it placed this container's children at
   // non-decreasing `y` with no vertical overlap. It rides on exactly the invalidation of
   // that loop -- any structural change already has to re-place the children, or layout
   // itself would be wrong -- and `set_layout_rect` clears it because that writes rects
   // behind layout's back. False is always the safe answer.
-  priv children_y_sorted : Array[Bool]
+  children_y_sorted : Array[Bool]
   // ADR-3 viewport culling: the largest distance, in logical pt, that any live node's own
   // paint is known to reach outside its layout rect -- shadow spread, focus outline, the
   // padding/border a text anchor sits at, and glyph ink measured from that anchor. Grown at
   // the single write point of each of those inputs and NEVER reset, so a stale value can
   // only ever be too large, which culls less rather than culling something visible.
-  priv mut cull_reach_pt : Float
+  mut cull_reach_pt : Float
   // Cleared for good the first time a negative margin, padding or gap is installed.
   //
   // ADR-3 sibling break rule: `encode_node` may stop at the first child starting below the
@@ -492,61 +492,61 @@ pub struct Scene {
   //      `invalidate_placement`, which retires `children_y_sorted` along the whole ancestor
   //      chain whenever a rect is written behind `layout_box`'s back.
   // Reach is orthogonal: `stop_below` already carries `cull_reach_pt`.
-  priv mut cull_layout_ordered : Bool
+  mut cull_layout_ordered : Bool
   // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
-  priv accepted_hits : Array[AcceptedHitEntry]
+  accepted_hits : Array[AcceptedHitEntry]
   // Cumulative `accepted_hits` rebuilds, so tests can pin the `dirty_hit` skip behaviour.
-  priv mut accepted_hits_rebuilds : UInt32
+  mut accepted_hits_rebuilds : UInt32
   // Set whenever anything `publish_keymap_dfs` bakes into `AcceptedKeymapSnapshot` changes:
   // bindings, scope flags, `action_*`, `ctrl_disabled`, structure or the layer set. Lives on
   // `Scene` rather than in the cold tables so `reconcile` can raise it without pulling
   // `SceneColdState` into `examples/web_preview`'s call graph.
-  priv mut keymap_dirty : Bool
+  mut keymap_dirty : Bool
   // Cumulative `accepted_keymap` flattens, so the `keymap_dirty` gate is observable the same
   // way `accepted_hits_rebuilds` makes the `dirty_hit` gate observable.
-  priv mut accepted_keymap_rebuilds : UInt32
+  mut accepted_keymap_rebuilds : UInt32
   // False while the cold key index may name slots `reconcile` has since reused for another
   // key. Every cold key entry point rebuilds the index from the live tree before answering,
   // which is what lets `find_unique_by_key` be exact without a `sync_cold_after_reconcile`.
   // A plain scalar for the same reason as `keymap_dirty`: `reconcile` must be able to clear
   // it without naming `SceneColdState`.
-  priv mut cold_index_valid : Bool
-  priv mut accepted_frame_id : UInt32
-  priv mut accepted_viewport_w_pt : Float
-  priv mut accepted_viewport_h_pt : Float
-  priv mut mutated_since_accept : Bool
+  mut cold_index_valid : Bool
+  mut accepted_frame_id : UInt32
+  mut accepted_viewport_w_pt : Float
+  mut accepted_viewport_h_pt : Float
+  mut mutated_since_accept : Bool
   // Viewport, font epoch, pointer capture, hover/focus & scroll inertia state
-  priv mut root : StableId
-  priv mut frame_id : UInt32
-  priv mut font_epoch : UInt32
-  priv mut dirty : UInt32
-  priv mut hovered_node : StableId
-  priv mut hovered_chain : Array[StableId]
-  priv mut focused_node : StableId
-  priv mut focus_visible : Bool
-  priv mut last_pointer_x : Float
-  priv mut last_pointer_y : Float
-  priv mut has_pointer_pos : Bool
-  priv mut pointer_in_captured : Bool
-  priv mut captured_pointer : StableId
-  priv mut captured_seq_id : UInt32
-  priv mut captured_rect : @nb.Rect
-  priv mut captured_clip : @nb.Rect
-  priv mut captured_action_scope : Int32
-  priv mut captured_action_slot : Int32
-  priv mut captured_control_flags : UInt32
-  priv mut captured_text_origin_x : Float
-  priv mut captured_text_origin_y : Float
-  priv mut captured_inner_clip : @nb.Rect
-  priv mut inertia_target : StableId
-  priv mut inertia_vx : Float
-  priv mut inertia_vy : Float
-  priv mut inertia_last_ns : UInt64
-  priv mut os_momentum_active : Bool
-  priv mut last_scrolled_slot : Int32
-  priv mut precise_settle_slot : Int32
-  priv mut precise_settle_deadline_ns : UInt64
-  priv settled_scrolls : Array[(StableId, Int32, Int32, Float, Float)]
+  mut root : StableId
+  mut frame_id : UInt32
+  mut font_epoch : UInt32
+  mut dirty : UInt32
+  mut hovered_node : StableId
+  mut hovered_chain : Array[StableId]
+  mut focused_node : StableId
+  mut focus_visible : Bool
+  mut last_pointer_x : Float
+  mut last_pointer_y : Float
+  mut has_pointer_pos : Bool
+  mut pointer_in_captured : Bool
+  mut captured_pointer : StableId
+  mut captured_seq_id : UInt32
+  mut captured_rect : @nb.Rect
+  mut captured_clip : @nb.Rect
+  mut captured_action_scope : Int32
+  mut captured_action_slot : Int32
+  mut captured_control_flags : UInt32
+  mut captured_text_origin_x : Float
+  mut captured_text_origin_y : Float
+  mut captured_inner_clip : @nb.Rect
+  mut inertia_target : StableId
+  mut inertia_vx : Float
+  mut inertia_vy : Float
+  mut inertia_last_ns : UInt64
+  mut os_momentum_active : Bool
+  mut last_scrolled_slot : Int32
+  mut precise_settle_slot : Int32
+  mut precise_settle_deadline_ns : UInt64
+  settled_scrolls : Array[(StableId, Int32, Int32, Float, Float)]
 }
 
 ///|

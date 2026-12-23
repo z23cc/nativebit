@@ -70,28 +70,28 @@ pub fn virtual_list_row_key(list_key : UInt64, row_idx : Int32) -> UInt64 {
 ///|
 /// A mounted `VirtualList`: the list node, the rows currently in the window and
 /// the geometry the window is derived from.
-pub struct VirtualListHandle {
-  priv scene : @engine.Scene
-  priv owner : Scope
-  priv list : NodeHandle
-  priv list_key : UInt64
-  priv row_h : Double
-  priv stride : Int32
-  priv overscan : Int32
-  priv render_row : (Scope, NodeHandle, Int32) -> Unit
-  priv rows : Map[Int32, (Scope, @engine.StableId)]
-  priv mut viewport_h : Double
-  priv mut total_rows : Int32
+struct VirtualListHandle {
+  scene : @engine.Scene
+  owner : Scope
+  list : NodeHandle
+  list_key : UInt64
+  row_h : Double
+  stride : Int32
+  overscan : Int32
+  render_row : (Scope, NodeHandle, Int32) -> Unit
+  rows : Map[Int32, (Scope, @engine.StableId)]
+  mut viewport_h : Double
+  mut total_rows : Int32
   /// Exactly what the engine last accepted, or `None` before the first commit.
   ///
   /// One field, not four: the earlier split into `first_row` / `end_row` /
   /// `bucket` / `committed_total` let a change in any part the no-op test did
   /// not mention — the row count, which `vl_total_h` and so `max_scroll` come
   /// from — drift away from what the engine actually holds.
-  priv mut committed : @engine.VirtualListWindowSpec?
-  priv mut committed_count : Int32
-  priv mut commits : Int32
-  priv mut last_defect : @engine.VirtualListDefect?
+  mut committed : @engine.VirtualListWindowSpec?
+  mut committed_count : Int32
+  mut commits : Int32
+  mut last_defect : @engine.VirtualListDefect?
 }
 
 ///|

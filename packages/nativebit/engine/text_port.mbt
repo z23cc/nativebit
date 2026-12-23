@@ -84,7 +84,7 @@ impl TextLayoutPort with fn glyph_utf16_for_x(self, shape_id, line_idx, x_pt) {
 }
 
 ///|
-struct DeterministicShapeEntry {
+priv struct DeterministicShapeEntry {
   font_epoch : UInt32
   text : String
   font_size_pt : Float
@@ -99,10 +99,10 @@ struct DeterministicShapeEntry {
 /// UTF-16 safety: keeps valid high+low surrogate pairs indivisible across line breaks.
 /// Multi-code-point grapheme clusters (ZWJ sequences, regional indicators, VS16,
 /// combining marks) are intentionally treated as separate code points in this Tier 0/1 stub.
-pub struct DeterministicMetricsShaper {
-  priv mut next_shape_id : UInt32
-  priv mut font_epoch : UInt32
-  priv shapes : Map[UInt32, DeterministicShapeEntry]
+struct DeterministicMetricsShaper {
+  mut next_shape_id : UInt32
+  mut font_epoch : UInt32
+  shapes : Map[UInt32, DeterministicShapeEntry]
 }
 
 ///|

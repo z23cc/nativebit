@@ -54,8 +54,8 @@ priv struct StreamEntry {
 }
 
 ///|
-pub struct StreamGate {
-  priv entries : Map[UInt32, StreamEntry]
+struct StreamGate {
+  entries : Map[UInt32, StreamEntry]
 }
 
 ///|

@@ -90,11 +90,11 @@ priv struct MockSurfaceEntry {
 
 ///|
 /// Pure MoonBit deterministic `SurfacePort` for 4-target tests and headless `--script surface-ext`.
-pub struct MockSurfacePort {
-  priv mut next_id : UInt32
-  priv mut next_gen : UInt32
-  priv entries : Map[UInt32, MockSurfaceEntry]
-  priv mut release_count : Int32
+struct MockSurfacePort {
+  mut next_id : UInt32
+  mut next_gen : UInt32
+  entries : Map[UInt32, MockSurfaceEntry]
+  mut release_count : Int32
 }
 
 ///|

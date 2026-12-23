@@ -19,13 +19,13 @@ priv struct PanelState {
 /// The read-only Inspector panel of the workbench's auxiliary window: the tree, box and perf
 /// pages of the snapshot its host shows. The panel shapes and lays out in its own window, so
 /// reading it never touches the inspected window.
-pub struct InspectorPanel {
-  priv source : @signal_inspector.SignalInspector?
-  priv host : @runtime_abi.RuntimeHost
-  priv mut trace : Array[@signal.TraceEvent]
-  priv mut snapshot : @engine.InspectorSnapshot?
-  priv mut dark : Bool
-  priv mut state : PanelState?
+struct InspectorPanel {
+  source : @signal_inspector.SignalInspector?
+  host : @runtime_abi.RuntimeHost
+  mut trace : Array[@signal.TraceEvent]
+  mut snapshot : @engine.InspectorSnapshot?
+  mut dark : Bool
+  mut state : PanelState?
 }
 
 ///|

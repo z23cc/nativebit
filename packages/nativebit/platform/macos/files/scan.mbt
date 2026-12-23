@@ -32,9 +32,9 @@ extern "c" fn scan_cancel_native(handle : ScanHandle) -> Unit = "nb_scan_cancel"
 ///|
 /// A background recursive scan with one buffered match. Poll and dispose
 /// from the UI thread. The worker does all directory access and matching.
-pub struct ProjectScan {
-  priv root : Bytes
-  priv handle : ScanHandle
+struct ProjectScan {
+  root : Bytes
+  handle : ScanHandle
 }
 
 ///|

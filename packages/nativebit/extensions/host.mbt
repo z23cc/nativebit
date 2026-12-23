@@ -1,12 +1,12 @@
 ///|
 /// A window's trusted, compiled-in extensions. Actions stay in the application's
 /// message type. Only stable panel IDs belong in the workspace snapshot.
-pub struct ExtensionHost[A] {
-  priv owner : @signal.Scope
-  priv commands : @widgets.CommandRegistry[A]
-  priv panels : @dock.PanelRegistry
-  priv installed : Map[String, @signal.Scope]
-  priv revision : @signal.Signal[Int32]
+struct ExtensionHost[A] {
+  owner : @signal.Scope
+  commands : @widgets.CommandRegistry[A]
+  panels : @dock.PanelRegistry
+  installed : Map[String, @signal.Scope]
+  revision : @signal.Signal[Int32]
 }
 
 ///|

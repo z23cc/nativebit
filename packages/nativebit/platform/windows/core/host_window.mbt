@@ -118,9 +118,9 @@ pub(all) struct WindowSpec {
 
 ///|
 /// Live interactive Win32 window + D3D11 flip-model swapchain (zero-reentry WndProc).
-pub struct NativeWindow {
-  priv mut handle : Int64
-  priv id : UInt32
+struct NativeWindow {
+  mut handle : Int64
+  id : UInt32
 }
 
 ///|

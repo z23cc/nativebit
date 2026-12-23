@@ -182,3 +182,19 @@ test "composition and scope disposal block new requests and pending results" {
     }
   }
 }
+
+///|
+test "an additional caret cancels pending and open completions" {
+  let (_, ed, assist) = assist_fx("ret ret")
+  assert_true(ed.set_selections([(3, 3)]))
+  let request = assist.request_completion().unwrap()
+  assert_true(ed.add_selection(7, 7))
+  assert_false(assist.publish_completions(request, ["return"]))
+  assert_true(assist.request_completion() is None)
+  assert_true(ed.clear_secondary_selections())
+  assert_true(assist.complete())
+  assert_true(ed.add_selection(7, 7))
+  assert_false(assist.accept_completion())
+  assert_eq(ed.text(), "ret ret")
+  assert_eq(ed.selections().length(), 2)
+}

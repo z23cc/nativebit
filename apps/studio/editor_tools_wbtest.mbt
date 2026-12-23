@@ -163,3 +163,18 @@ async test "Studio expands and collapses a block and saves the complete edited s
     native_toolbar=true,
   )
 }
+
+///|
+async test "fold navigation preserves CRLF when replacing the selected source line" {
+  with_save_fixture(studio => {
+    let text = "fn f() {\r\n  body\r\n}\r\nnext\r\n"
+    let (r, _) = replay_editor_tools(studio, text, 0, "fn")
+    let ed = studio.documents[studio.path].buffer
+    r.key(31U, modifiers=@engine.mod_meta | @engine.mod_shift, chars="O")
+    r.key(@engine.vk_down, interps=[Selector(@engine.sel_move_down)])
+    r.key(@engine.vk_return, interps=[Selector(@engine.sel_insert_newline)])
+    assert_eq(ed.buffer().selected_text(), "}")
+    r.key(7U, chars="x", interps=[InsertText(-1, 0, "x")])
+    assert_eq(ed.text(), "fn f() {\r\n  body\r\nx\r\nnext\r\n")
+  })
+}

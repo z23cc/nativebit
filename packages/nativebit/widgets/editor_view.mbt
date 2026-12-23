@@ -117,6 +117,13 @@ pub fn Ui::code_editor(
       scene.set_text_style(field_id, style) |> ignore
     }
   })
+  self.driver.bind_code_commands(
+    field,
+    handle=selector => editor.multi_command(selector),
+    copy=() => editor.copy_ranges(),
+    same=pair => editor.repeat_selection(pair),
+  )
+  |> ignore
   self.driver.set_ax_label(field, "Code editor") |> ignore
   if tools is Some(t) {
     let hover : @signal.Signal[EditorDiagnostic?] = sc.signal(None)

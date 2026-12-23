@@ -110,7 +110,11 @@ pub fn FoldMap::visible_line(self : FoldMap, line : Int32) -> Int32? {
 ///|
 fn FoldMap::line_text(self : FoldMap, line : Int32) -> StringView {
   let end = if self.starts.get(line + 1) is Some(next) {
-    next - 1
+    if next >= 2 && self.source[next - 2] == 0x0d {
+      next - 2
+    } else {
+      next - 1
+    }
   } else {
     self.source.length()
   }
@@ -122,7 +126,11 @@ pub fn FoldMap::visible_text(self : FoldMap) -> String {
   let out = StringBuilder()
   for i, line in self.rows {
     if i > 0 {
-      out.write_char('\n')
+      let prev = self.rows[i - 1]
+      let end = self.starts[prev + 1]
+      out.write_view(
+        self.source[self.starts[prev] + self.line_text(prev).length():end],
+      )
     }
     out.write_view(self.line_text(line))
   }

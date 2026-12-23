@@ -996,16 +996,21 @@ fn SceneDriver::apply_clipboard_chord(
       b.select_all() |> ignore
     }
     true
-  } else if chord == @engine.chord_char(pm, 'c') {
+  } else if chord == @engine.chord_char(pm, 'c') ||
+    chord == @engine.chord_char(pm, 'x') {
     if field is Plain(b, _) && !b.selected_text().is_empty() {
-      self.write_clipboard(origin, b.selected_text())
-    }
-    true
-  } else if chord == @engine.chord_char(pm, 'x') {
-    if field is Plain(b, _) && !b.selected_text().is_empty() {
-      self.write_clipboard(origin, b.selected_text())
-      self.intend(Cut)
-      self.edit_field(field, _ => b.delete_selection()) |> ignore
+      let text = if self.code is Some(h) &&
+        h.fields.search_by(cf => cf.id == self.input_focus()) is Some(i) &&
+        h.fields[i].commands is Some(cmd) {
+        (cmd.copy)().unwrap_or(b.selected_text())
+      } else {
+        b.selected_text()
+      }
+      self.write_clipboard(origin, text)
+      if chord == @engine.chord_char(pm, 'x') {
+        self.intend(Cut)
+        self.edit_field(field, _ => b.delete_selection()) |> ignore
+      }
     }
     true
   } else if chord == @engine.chord_char(pm, 'v') {
@@ -1247,6 +1252,9 @@ fn SceneDriver::apply_key_inner(
     // control chord is not typing.
     let plain_mods = (ev.mods & (@engine.mod_meta | @engine.mod_ctrl)) == 0U
     if origin.types && ev.selector == 0U && !ev.chars.is_empty() && plain_mods {
+      if self.code is Some(h) {
+        h.replacing.val = true
+      }
       self.edit_field(f, fr => {
         match fr {
           Plain(b, _) => b.insert_text(ev.chars)
@@ -1487,6 +1495,9 @@ fn SceneDriver::apply_ime_commit(
   guard self.ime_target(session) is Some(b) else { return false }
   if self.trace is Some(t) {
     (t.node)(ImeCommit, unpack_id(self.ime_owner))
+  }
+  if self.code is Some(h) {
+    h.replacing.val = true
   }
   self.edit_field(Plain(b, self.owner_key()), _ => {
     b.commit_range(text, replace_start, replace_len) |> ignore

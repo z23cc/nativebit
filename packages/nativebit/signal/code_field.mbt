@@ -30,6 +30,7 @@ priv struct CodeField {
   buffer : TextBuffer
   on_op : ((@engine.EditOp) -> Unit)?
   tab_inserts : Bool
+  mut commands : CodeCommands?
   mut hover_code : ((Float, Float, Bool) -> Unit)?
   mut decorated : Bool
   mut reveal : Bool
@@ -64,6 +65,7 @@ priv struct CodeHook {
   /// What the next edit is, when its effect does not say: a paste, a cut or
   /// an AX value.
   intent : Ref[@engine.EditOpKind?]
+  replacing : Ref[Bool]
   /// The exact UTF-16 bounds of the next edit, when its maker knows them.
   bounds : Ref[(Int32, Int32, Int32)?]
   double_click_ns : Ref[UInt64]
@@ -141,6 +143,7 @@ fn code_base(
 fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
   let fields : Array[CodeField] = []
   let bases : Array[(TextBuffer, UInt32, @engine.TextEditState)] = []
+  let replacing = Ref(false)
   let intent : Ref[@engine.EditOpKind?] = Ref(None)
   let bounds : Ref[(Int32, Int32, Int32)?] = Ref(None)
   let staged : Array[(CodeField, (UInt32, Int32, Int32), Bool)] = []
@@ -149,10 +152,13 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
     bases,
     pending: [],
     intent,
+    replacing,
     bounds,
     double_click_ns: Ref(500_000_000UL),
     edit: (field, f) => {
       let kind = intent.val
+      let insert = replacing.val || kind is Some(Paste)
+      replacing.val = false
       let known = bounds.val
       intent.val = None
       bounds.val = None
@@ -168,6 +174,13 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
       // its edit already.
       self.apply_edit(field, fld => {
         let applied = f(fld)
+        // Only actual insertions and IME commits may collapse all selections.
+        // An arrow or pointer move to the same offset is not a replacement.
+        let base = if prev.has_marked() && code_base(bases, b) is Some(i) {
+          bases[i].2
+        } else {
+          prev
+        }
         let op = code_edited(
           bases,
           b,
@@ -185,6 +198,16 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
           cf.on_op is Some(heard) &&
           fields.search_by(x => physical_equal(x, cf)) is Some(_) {
           self.invoke_app(() => heard(op))
+        } else if op is None &&
+          cf.commands is Some(cmd) &&
+          (insert || prev.has_marked()) &&
+          !b.state.has_marked() &&
+          b.rejected == rejected &&
+          base.text == b.state.text &&
+          base.focus != base.anchor &&
+          b.state.focus == b.state.anchor &&
+          b.state.focus == base.focus.max(base.anchor) {
+          self.invoke_app(() => (cmd.same)(base.selection_range()))
         }
         applied
       })
@@ -194,17 +217,38 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
         ev.selector == @engine.sel_insert_backtab ||
         (ev.selector == 0U && ev.key_code == @engine.vk_tab)
       // `Ctrl+Tab` and `Ctrl+Shift+Tab` leave the field, as a composing one does.
-      guard tab && (ev.mods & @engine.mod_ctrl) == 0U else { return false }
+      let del = ev.selector == @engine.sel_delete_word_backward ||
+        ev.selector == @engine.sel_delete_word_forward ||
+        ev.selector == @engine.sel_delete_backward ||
+        ev.selector == @engine.sel_delete_forward ||
+        ev.selector == @engine.sel_delete_to_beginning_of_line
+      guard del || (tab && (ev.mods & @engine.mod_ctrl) == 0U) else {
+        return false
+      }
       let focus = self.input_focus()
       guard fields.search_by(cf => cf.id == focus && cf.tab_inserts) is Some(i) &&
         !fields[i].buffer.is_composing() else {
         return false
       }
-      self.code_indent(
-        fields[i],
-        ev.selector == @engine.sel_insert_backtab ||
-        (ev.mods & @engine.mod_shift) != 0U,
-      )
+      let cf = fields[i]
+      let dedent = ev.selector == @engine.sel_insert_backtab ||
+        (ev.mods & @engine.mod_shift) != 0U
+      if cf.commands is Some(cmd) {
+        let selector = if del {
+          ev.selector
+        } else if dedent {
+          @engine.sel_insert_backtab
+        } else {
+          @engine.sel_insert_tab
+        }
+        if self.apply_edit(Plain(cf.buffer, cf.key), _ => (cmd.handle)(selector)) {
+          return true
+        }
+      }
+      if del {
+        return false
+      }
+      self.code_indent(cf, dedent)
       true
     },
     cancelled: b => {
@@ -835,6 +879,7 @@ pub fn SceneDriver::mount_code_field(
     buffer,
     on_op: on_edit_op,
     tab_inserts,
+    commands: None,
     hover_code: None,
     decorated: false,
     reveal: false,
@@ -1038,5 +1083,33 @@ pub fn SceneDriver::bind_code_decorations(
     }
   })
 
+  true
+}
+
+///|
+priv struct CodeCommands {
+  handle : (UInt32) -> Bool
+  copy : () -> String?
+  same : ((Int32, Int32)) -> Unit
+}
+
+///|
+/// A multi-selection editor needs the selector before the field transforms
+/// its primary selection. Return false to use the field's single-caret path.
+/// `same` reports a successful replacement with identical text (no EditOp).
+pub fn SceneDriver::bind_code_commands(
+  self : SceneDriver,
+  field : NodeHandle,
+  handle~ : (UInt32) -> Bool,
+  copy~ : () -> String?,
+  same~ : ((Int32, Int32)) -> Unit,
+) -> Bool {
+  guard field.is_alive() &&
+    physical_equal(field.scene(), self.scene) &&
+    self.code is Some(hook) &&
+    hook.fields.search_by(cf => cf.id == field.id()) is Some(i) else {
+    return false
+  }
+  hook.fields[i].commands = Some({ handle, copy, same, })
   true
 }

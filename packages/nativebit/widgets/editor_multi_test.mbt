@@ -172,3 +172,94 @@ test "single edit after undo discards the multi-selection redo branch" {
   assert_eq(v.ed.text(), "a? b")
   assert_eq(v.ed.selections(), [(2, 2)])
 }
+
+///|
+test "Tab and Shift+Tab affect each selected line once without replacing selections" {
+  let v = EditorFixture::new("a b\nc d")
+  v.click("Code editor")
+  let before = [(0, 1), (2, 3), (4, 5)]
+  assert_true(v.ed.set_selections(before))
+  v.frame()
+  let d = v.f.driver
+  ignore(d.push_key(@signal.KeyInput::key(@engine.vk_tab)))
+  v.frame()
+  assert_eq(v.ed.text(), "\ta b\n\tc d")
+  assert_eq(v.ed.selections(), [(1, 2), (3, 4), (6, 7)])
+  ignore(d.push_key(@signal.KeyInput::selector(@engine.sel_insert_backtab)))
+  v.frame()
+  assert_eq(v.ed.text(), "a b\nc d")
+  assert_eq(v.ed.selections(), before)
+  assert_true(v.ed.undo())
+  assert_eq(v.ed.text(), "\ta b\n\tc d")
+}
+
+///|
+test "multi-cut exports every selection in document order and undo restores both" {
+  let v = EditorFixture::new("first second")
+  v.click("Code editor")
+  let d = v.f.driver
+  d.set_primary_mod(@engine.mod_meta)
+  assert_true(v.ed.set_selections([(6, 12), (0, 5)]))
+  v.frame()
+  for key in ['c', 'x'] {
+    ignore(d.push_key(@signal.KeyInput::chord(@engine.mod_meta, key)))
+    v.frame()
+    assert_true(d.take_actions().any(a => a is ClipboardWrite("first\nsecond")))
+  }
+  assert_eq(v.ed.text(), " ")
+  assert_true(v.ed.undo())
+  assert_eq(v.ed.text(), "first second")
+  assert_eq(v.ed.selections(), [(6, 12), (0, 5)])
+}
+
+///|
+test "identical replacements preserve all carets through typing and IME commit" {
+  for input in ["x", "字"] {
+    let v = EditorFixture::new(input + " " + input)
+    v.click("Code editor")
+    assert_true(v.ed.set_selections([(2, 3), (0, 1)]))
+    v.frame()
+    if input == "字" {
+      let d = v.f.driver
+      ignore(d.push_ime_marked("zi", session=d.ime_session()))
+      v.frame()
+      ignore(d.push_ime_commit(input, session=d.ime_session()))
+      v.frame()
+    } else {
+      v.insert(input)
+    }
+    assert_eq(v.ed.selections(), [(3, 3), (1, 1)])
+    assert_false(v.ed.can_undo())
+    v.insert("y")
+    assert_eq(v.ed.text(), input + "y " + input + "y")
+  }
+}
+
+///|
+test "word deletion resolves the word boundary at each caret" {
+  let v = EditorFixture::new("abc hello")
+  v.click("Code editor")
+  assert_true(v.ed.set_selections([(9, 9), (3, 3)]))
+  ignore(
+    v.f.driver.push_key(
+      @signal.KeyInput::selector(@engine.sel_delete_word_backward),
+    ),
+  )
+  v.frame()
+  assert_eq(v.ed.text(), " ")
+  assert_true(v.ed.undo())
+  assert_eq(v.ed.text(), "abc hello")
+}
+
+///|
+test "distant replacements retain undo history and charge only changed text" {
+  let gap = "a".repeat(500001)
+  let original = "x" + gap + "x"
+  let ed = moonbit_editor(original)
+  assert_true(ed.set_selections([(0, 1), (500002, 500003)]))
+  assert_true(ed.replace_selections("y"))
+  assert_true(ed.undo())
+  assert_true(ed.text() == original)
+  assert_true(ed.redo())
+  assert_true(ed.text() == "y" + gap + "y")
+}

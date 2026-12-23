@@ -34,7 +34,7 @@ Use a layered root for the two dialogs. Omit `assist` to keep the original compa
 | Complete | Ctrl+Space | Choose a MoonBit keyword or document identifier with the arrows. Return applies it and Escape cancels. The button also works when the OS uses this chord for input sources. |
 | Issues | F8 or Shift+F8 | Check delimiters and visit the next or previous issue. Hover over the underlined glyph to read the message. |
 
-`editor.selections()` returns the primary range first. Use `set_selections` or `add_selection` to set ranges and `replace_selections` to edit them as one undo step. Composition previews stay on the primary caret. The committed edit is mirrored once. Moving the primary caret independently clears secondary ranges. Rendering is bounded to the first 1,024 annotations per field.
+`editor.selections()` returns the primary range first. Use `set_selections` or `add_selection` to set ranges and `replace_selections` to edit them as one undo step. Composition previews stay on the primary caret. The committed edit is mirrored once. Tab indents each selected line once. Copy and Cut put the selected text on the clipboard in source order, separated by newlines. Moving the primary caret independently clears secondary ranges. Rendering is bounded to the first 1,024 annotations per field.
 
 `FoldMap::new(source)` keeps a separate projection with zero-based lines. `toggle` takes a source line. Use `source_line` to map a visible row back, `visible_line` for the reverse, and `reveal` to open the ancestors of a hidden line. A fold never changes saved text or search offsets.
 
@@ -42,7 +42,7 @@ Use a layered root for the two dialogs. Omit `assist` to keep the original compa
 
 Studio uses local lexical helpers. It checks delimiters on mount and on demand. Edits hide results for the old source. Compiler diagnostics and project-wide completion require a provider.
 
-1. Call `assist.request_completion()` with a collapsed caret. Pass the source and prefix from the returned request to the provider. On the UI thread, call `assist.publish_completions(request, candidates)` with that same request object. Selection changes, edits and newer requests invalidate pending results.
+1. Call `assist.request_completion()` with a single collapsed caret. Pass the source and prefix from the returned request to the provider. On the UI thread, call `assist.publish_completions(request, candidates)` with that same request object. Selection changes, edits and newer requests invalidate pending results.
 2. Call `assist.request_diagnostics()` and return `assist.publish_diagnostics(request, issues)` for the same source. Each issue has a nonempty half-open range, severity and message. One invalid range rejects the batch. Moving the caret preserves the results.
 3. Check the Boolean publication result. A disposed scope or stale request cannot update the editor. To close an outstanding completion explicitly, call `assist.cancel_completion()`.
 

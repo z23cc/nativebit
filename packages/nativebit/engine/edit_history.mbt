@@ -249,8 +249,8 @@ fn try_coalesce_ops(prev : EditOp, cur : EditOp) -> EditOp? {
 /// strict no-op during active IME composition.
 #derive(Eq, Debug)
 pub struct EditHistory {
-  priv undo_stack : Array[EditOp]
-  priv redo_stack : Array[EditOp]
+  priv undo_stack : Array[HistoryEntry]
+  priv redo_stack : Array[HistoryEntry]
   priv total_cu : Int32
   priv checkpoint_depth : Int32
 }
@@ -298,11 +298,53 @@ pub fn EditHistory::clear(_self : EditHistory) -> EditHistory {
 }
 
 ///|
+#derive(Eq, Debug)
+priv struct HistoryEntry {
+  op : EditOp
+  batch : Array[EditOp]?
+  cost : Int32
+}
+
+///|
 pub fn EditHistory::push(self : EditHistory, op : EditOp) -> EditHistory {
   if op.removed == op.inserted {
     return self
   }
-  let op_cu = op.cost_cu()
+  self.push_entry({ op, batch: None, cost: op.cost_cu(), })
+}
+
+///|
+/// One step of disjoint replacements in ascending, original-source coordinates.
+/// All parts share the primary selection before and after the step. Unchanged
+/// text between parts is never retained or charged against the history limit.
+pub fn EditHistory::push_group(
+  self : EditHistory,
+  changes : Array[EditOp],
+) -> EditHistory {
+  let edits = []
+  let mut cost = 0
+  let mut end = 0
+  for op in changes {
+    if op.removed == op.inserted {
+      continue
+    }
+    edits.push(op)
+    if op.start_u16 < end || op.cost_cu() > edit_history_max_total_cu - cost {
+      return EditHistory::empty()
+    }
+    cost += op.cost_cu()
+    end = op.start_u16 + op.removed.length()
+  }
+  guard !edits.is_empty() else { return self }
+  self.push_entry({ op: edits[0], batch: Some(edits), cost, })
+}
+
+///|
+fn EditHistory::push_entry(
+  self : EditHistory,
+  entry : HistoryEntry,
+) -> EditHistory {
+  let op_cu = entry.cost
   if op_cu > edit_history_max_total_cu {
     // Single entry exceeding 1M UTF-16 code units clears history per §3.1.1.
     return EditHistory::empty()
@@ -311,30 +353,28 @@ pub fn EditHistory::push(self : EditHistory, op : EditOp) -> EditHistory {
   // Any new edit clears the redo stack; recompute total_cu from remaining undo_stack.
   let mut cu : Int32 = 0
   for u in next_undo {
-    cu = cu + u.cost_cu()
+    cu = cu + u.cost
   }
-  if !next_undo.is_empty() && next_undo.length() != self.checkpoint_depth {
-    let last_idx = next_undo.length() - 1
-    let prev = next_undo[last_idx]
-    match try_coalesce_ops(prev, op) {
-      Some(merged) => {
-        cu = cu - prev.cost_cu() + merged.cost_cu()
-        next_undo[last_idx] = merged
-      }
-      None => {
-        next_undo.push(op)
-        cu = cu + op_cu
-      }
+  if next_undo.length() != self.checkpoint_depth &&
+    entry.batch is None &&
+    next_undo.last() is Some(prev) &&
+    prev.batch is None &&
+    try_coalesce_ops(prev.op, entry.op) is Some(merged) {
+    cu = cu - prev.cost + merged.cost_cu()
+    next_undo[next_undo.length() - 1] = {
+      op: merged,
+      batch: None,
+      cost: merged.cost_cu(),
     }
   } else {
-    next_undo.push(op)
-    cu = cu + op_cu
+    next_undo.push(entry)
+    cu += op_cu
   }
   // Evict oldest entries until both entry-count (<=200) and total-CU (<=1M) caps hold.
   let mut drop_n = 0
   while next_undo.length() - drop_n > edit_history_max_entries ||
         (cu > edit_history_max_total_cu && drop_n < next_undo.length()) {
-    cu = cu - next_undo[drop_n].cost_cu()
+    cu = cu - next_undo[drop_n].cost
     drop_n = drop_n + 1
   }
   // A new edit discards a checkpoint in the redo stack. Eviction shifts older depths.
@@ -344,7 +384,9 @@ pub fn EditHistory::push(self : EditHistory, op : EditOp) -> EditHistory {
     (self.checkpoint_depth - drop_n).max(-1)
   }
   if drop_n > 0 {
-    let trimmed : Array[EditOp] = Array(capacity=next_undo.length() - drop_n)
+    let trimmed : Array[HistoryEntry] = Array(
+      capacity=next_undo.length() - drop_n,
+    )
     for i = drop_n; i < next_undo.length(); i = i + 1 {
       trimmed.push(next_undo[i])
     }
@@ -381,20 +423,11 @@ pub fn EditHistory::undo(
     return (cur, self, false)
   }
   let next_undo = self.undo_stack.copy()
-  let op = next_undo.pop().unwrap()
-  let ins_len = op.inserted.length()
-  if !is_valid_utf16_edit_range(cur.text, op.start_u16, ins_len) ||
-    utf16_slice(cur.text, op.start_u16, op.start_u16 + ins_len) != op.inserted {
-    // Precondition mismatch (external mutation bypassed EditOp or broke scalar alignment):
-    // clear history safely without widening into adjacent surrogate pairs!
+  let entry = next_undo.pop().unwrap()
+  let op = entry.op
+  guard entry.apply(cur.text, true) is Some(new_text) else {
     return (cur, EditHistory::empty(), false)
   }
-  let new_text = replace_utf16_range(
-    cur.text,
-    op.start_u16,
-    op.start_u16 + ins_len,
-    op.removed,
-  )
   let next_state = TextEditState::{
     text: new_text,
     anchor: op.sel_before.0,
@@ -406,7 +439,7 @@ pub fn EditHistory::undo(
     marked_clauses: [],
   }.normalized()
   let next_redo = self.redo_stack.copy()
-  next_redo.push(op)
+  next_redo.push(entry)
   (next_state, { ..self, undo_stack: next_undo, redo_stack: next_redo, }, true)
 }
 
@@ -420,19 +453,11 @@ pub fn EditHistory::redo(
     return (cur, self, false)
   }
   let next_redo = self.redo_stack.copy()
-  let op = next_redo.pop().unwrap()
-  let rem_len = op.removed.length()
-  if !is_valid_utf16_edit_range(cur.text, op.start_u16, rem_len) ||
-    utf16_slice(cur.text, op.start_u16, op.start_u16 + rem_len) != op.removed {
-    // Precondition mismatch: clear history safely!
+  let entry = next_redo.pop().unwrap()
+  let op = entry.op
+  guard entry.apply(cur.text, false) is Some(new_text) else {
     return (cur, EditHistory::empty(), false)
   }
-  let new_text = replace_utf16_range(
-    cur.text,
-    op.start_u16,
-    op.start_u16 + rem_len,
-    op.inserted,
-  )
   let next_state = TextEditState::{
     text: new_text,
     anchor: op.sel_after.0,
@@ -444,6 +469,43 @@ pub fn EditHistory::redo(
     marked_clauses: [],
   }.normalized()
   let next_undo = self.undo_stack.copy()
-  next_undo.push(op)
+  next_undo.push(entry)
   (next_state, { ..self, undo_stack: next_undo, redo_stack: next_redo, }, true)
+}
+
+///|
+fn HistoryEntry::apply(
+  self : HistoryEntry,
+  text : String,
+  undo : Bool,
+) -> String? {
+  let parts = match self.batch {
+    None => [self.op]
+    Some(parts) => parts
+  }
+  let out = StringBuilder()
+  let mut offset = 0
+  let mut shift = 0
+  for op in parts {
+    let (expected, replacement) = if undo {
+      (op.inserted, op.removed)
+    } else {
+      (op.removed, op.inserted)
+    }
+    let start = op.start_u16 + shift
+    let end = start + expected.length()
+    guard start >= offset &&
+      is_valid_utf16_edit_range(text, start, expected.length()) &&
+      text[start:end] == expected[:] else {
+      return None
+    }
+    out.write_view(text[offset:start])
+    out.write_string(replacement)
+    offset = end
+    if undo {
+      shift += op.inserted.length() - op.removed.length()
+    }
+  }
+  out.write_view(text[offset:])
+  Some(out.to_string())
 }

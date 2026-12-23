@@ -38,6 +38,7 @@ pub fn EditorAssist::new(
   let mut revision = 0
   let observed = scope.memo(() => {
     editor.doc.display() |> ignore
+    editor.multi.get() |> ignore
     editor.query.display() |> ignore
     editor.replacement.display() |> ignore
     revision += 1
@@ -76,7 +77,9 @@ pub fn EditorAssist::request_completion(
     return None
   }
   let (caret, end) = self.editor.selection_range()
-  guard caret == end else { return None }
+  guard caret == end && self.editor.selections().length() == 1 else {
+    return None
+  }
   let source = self.editor.text()
   let mut start = caret
   while start > 0 && assist_word_unit(source[start - 1]) {

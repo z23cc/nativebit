@@ -197,6 +197,7 @@ fn CodeEditor::apply_ranges(
   before : Array[(Int32, Int32)],
   targets : Array[(Int32, Int32)],
   insert : String,
+  preserve~ : Bool = false,
 ) -> Bool {
   let source = self.known
   let sorted = targets.copy()
@@ -220,9 +221,51 @@ fn CodeEditor::apply_ranges(
   }
   out.write_view(source[offset:])
   let text = out.to_string()
-  let carets = editor_ranges(text, after)
-  guard @engine.EditOp::from_diff(Replace, source, before[0], text, carets[0])
-    is Some(op) else {
+  let carets = if preserve {
+    // Map original endpoints through the ordered indentation edits.
+    let ordered = before.copy()
+    ordered.sort()
+    let mut index = 0
+    let mut shift = 0
+    fn project(pos : Int32) -> Int32 {
+      while index < sorted.length() && sorted[index].0 <= pos {
+        let (a, b) = sorted[index]
+        if b > pos {
+          return a + shift
+        }
+        shift += insert.length() - (b - a)
+        index += 1
+      }
+      pos + shift
+    }
+    let mapped = []
+    for pair in ordered {
+      let start = project(pair.0)
+      let stop = project(pair.1)
+      if pair == before[0] {
+        mapped.insert(0, (start, stop))
+      } else {
+        mapped.push((start, stop))
+      }
+    }
+    editor_ranges(text, mapped)
+  } else {
+    editor_ranges(text, after)
+  }
+  let changes : Array[@engine.EditOp] = []
+  for (a, b) in sorted {
+    if source[a:b] != insert[:] {
+      changes.push({
+        kind: Replace,
+        start_u16: a,
+        removed: source[a:b].to_owned(),
+        inserted: insert,
+        sel_before: before[0],
+        sel_after: carets[0],
+      })
+    }
+  }
+  if changes.is_empty() && carets == before {
     return false
   }
   let next = @engine.TextEditState::new(text~)
@@ -232,7 +275,9 @@ fn CodeEditor::apply_ranges(
   }
   self.driver.reveal_selection(self.doc) |> ignore
   self.keep_ranges(carets)
-  self.push_edit(op, before~, after=carets)
+  if changes.get(0) is Some(op) {
+    self.push_edit(op, before~, after=carets, group=changes)
+  }
   true
 }
 
@@ -291,8 +336,13 @@ fn CodeEditor::push_edit(
   op : @engine.EditOp,
   before~ : Array[(Int32, Int32)] = [],
   after~ : Array[(Int32, Int32)] = [],
+  group? : Array[@engine.EditOp],
 ) -> Unit {
-  let history = self.history.push(op)
+  let history = if group is Some(edits) {
+    self.history.push_group(edits)
+  } else {
+    self.history.push(op)
+  }
   let depth = history.undo_len()
   if !self.steps.is_empty() {
     let old = self.history.undo_len()
@@ -361,4 +411,114 @@ fn CodeEditor::secondary_spans(self : CodeEditor) -> Array[@engine.TextSpan] {
     }
   }
   spans
+}
+
+///|
+fn CodeEditor::copy_ranges(self : CodeEditor) -> String? {
+  let ranges = self.selections()
+  guard ranges.length() > 1 else { return None }
+  ranges.sort()
+  let text = self.text()
+  let pieces = ranges.filter_map(pair => {
+    if pair.0 == pair.1 {
+      None
+    } else {
+      Some(text[pair.0:pair.1].to_owned())
+    }
+  })
+  Some(pieces.join("\n"))
+}
+
+///|
+fn CodeEditor::repeat_selection(
+  self : CodeEditor,
+  pair : (Int32, Int32),
+) -> Unit {
+  let ranges = self.multi.peek()
+  if ranges.get(0) == Some(pair) && self.in_sync() {
+    self.apply_ranges(ranges, ranges, self.known[pair.0:pair.1].to_owned())
+    |> ignore
+  }
+}
+
+///|
+fn CodeEditor::multi_command(self : CodeEditor, sel : UInt32) -> Bool {
+  let ranges = self.selections()
+  guard ranges.length() > 1 else { return false }
+  let source = self.known
+  if sel == @engine.sel_insert_tab || sel == @engine.sel_insert_backtab {
+    let dedent = sel == @engine.sel_insert_backtab
+    if !dedent && ranges.all(pair => pair.0 == pair.1) {
+      self.apply_ranges(ranges, ranges, "\t") |> ignore
+      return true
+    }
+    let targets : Array[(Int32, Int32)] = []
+    let ordered = ranges.copy()
+    ordered.sort()
+    let mut i = 0
+    let mut start = 0
+    for (a, b) in ordered {
+      while i < b || i <= a {
+        if i == a || (i > a && i == start) {
+          if targets.is_empty() || targets[targets.length() - 1].0 != start {
+            let mut stop = start
+            if dedent {
+              if source.get(start) == Some(0x09) {
+                stop += 1
+              } else {
+                while stop - start < 2 && source.get(stop) == Some(0x20) {
+                  stop += 1
+                }
+              }
+            }
+            if !dedent || start != stop {
+              targets.push((start, stop))
+            }
+          }
+        }
+        if source.get(i) == Some(0x0a) {
+          start = i + 1
+        }
+        i += 1
+      }
+    }
+    if !targets.is_empty() {
+      self.apply_ranges(
+        ranges,
+        targets,
+        if dedent {
+          ""
+        } else {
+          "\t"
+        },
+        preserve=true,
+      )
+      |> ignore
+    }
+    return true
+  }
+  // Resolve the deletion bounds with movement selectors. Constructing one
+  // intermediate document per caret makes a bulk deletion quadratic.
+  let movement = if sel == @engine.sel_delete_backward {
+    @engine.sel_move_left
+  } else if sel == @engine.sel_delete_forward {
+    @engine.sel_move_right
+  } else if sel == @engine.sel_delete_word_backward {
+    @engine.sel_move_word_left
+  } else if sel == @engine.sel_delete_word_forward {
+    @engine.sel_move_word_right
+  } else {
+    @engine.sel_move_to_beginning_of_line
+  }
+  let targets = ranges.map(pair => {
+    let (a, b) = pair
+    if a != b {
+      return pair
+    }
+    let state = { ..self.doc.state(), anchor: a, focus: b, }
+    let (next, _) = state.apply_unshaped_selector(movement, multiline=true)
+    (a.min(next.focus), a.max(next.focus))
+  })
+  self.apply_ranges(ranges, editor_ranges(source, targets), "") |> ignore
+  true
 }

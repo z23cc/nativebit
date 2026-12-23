@@ -56,6 +56,26 @@ pub(all) enum AxRole {
   ErrorMessage
   Tooltip
   ModalDialog
+  Link
+  ToggleButton(Bool)
+  Disclosure(Bool)
+  Slider(Float)
+  ProgressBar(Float?)
+  Separator
+  Toolbar
+  MenuBar
+  Image
+  Heading(Int32)
+  Tree
+  TreeItem(AxTreeItem)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxTreeItem {
+  level : Int32
+  selected : Bool
+  active : Bool
+  expanded : Bool?
 }
 
 #derive(Eq, @debug.Debug)
@@ -317,7 +337,9 @@ pub fn SceneDriver::dragging(Self) -> Bool
 pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::encode_ax_packet_v5(Self, UInt32) -> FixedArray[Byte]?
+pub fn SceneDriver::encode_ax_packet_v6(Self, UInt32) -> FixedArray[Byte]?
 pub fn SceneDriver::encode_ax_publish_packet_v5(Self, UInt32) -> @host.AxEncodedPacket?
+pub fn SceneDriver::encode_ax_publish_packet_v6(Self, UInt32) -> @host.AxEncodedPacket?
 pub fn SceneDriver::ext_needs_frame(Self) -> Bool
 pub fn SceneDriver::flush_commands(Self) -> Bool
 pub fn SceneDriver::focus_id(Self, @engine.StableId) -> Bool
@@ -353,6 +375,7 @@ pub fn SceneDriver::needs_frame(Self) -> Bool
 pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_action(Self, NodeHandle, () -> Unit, keys? : () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
+pub fn SceneDriver::on_ax_step(Self, NodeHandle, (Int32) -> Unit) -> Bool
 pub fn SceneDriver::on_blur(Self, NodeHandle, () -> Unit) -> Bool
 pub fn SceneDriver::on_context_menu(Self, NodeHandle, (Float, Float) -> Unit, owner? : Scope) -> Bool
 pub fn SceneDriver::on_context_menu_with_seq(Self, NodeHandle, (Float, Float, UInt32) -> Unit, owner? : Scope) -> Bool

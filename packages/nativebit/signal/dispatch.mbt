@@ -1610,8 +1610,8 @@ fn SceneDriver::apply_paste(self : SceneDriver, text : String) -> Bool {
 
 ///|
 /// An assistive-technology request on the node with scene key `node_key`:
-/// `1` press, `2` focus, `3` set value, `4` expand, `5` collapse. The key is resolved to the node
-/// now, so a request that waits for a frame in flight keeps the node it named. Only a node of the
+/// `1` press, `2` focus, `3` set value, `4` expand, `5` collapse, `6` increment, `7` decrement.
+/// The key is resolved to the node now, so a request that waits for a frame in flight keeps the node it named. Only a node of the
 /// tree the window last took may be named, and nothing in a hidden subtree answers.
 pub fn SceneDriver::push_ax_action(
   self : SceneDriver,
@@ -1680,9 +1680,10 @@ fn SceneDriver::apply_ax_id(
   if self.trace is Some(t) {
     (t.node)(Ax, id)
   }
-  // An AX Press on a data row acts on the record its published frame showed (rule G2).
+  // An AX Press, Expand or Collapse on a data row acts on the record its published frame showed
+  // (rule G2).
   self.input_record = match self.publish {
-    Some(p) if kind == 1 => (p.key)(id)
+    Some(p) if kind is (1 | 4 | 5) => (p.key)(id)
     _ => None
   }
   let ok = match kind {
@@ -1716,6 +1717,11 @@ fn SceneDriver::apply_ax_id(
               self.focus_node(id) |> ignore
             }
           })
+        None => false
+      }
+    6 | 7 =>
+      match self.native {
+        Some(h) => (h.run_step)(id, if kind == 6 { 1 } else { -1 })
         None => false
       }
     3 =>

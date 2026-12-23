@@ -14,6 +14,7 @@
 ///   only keys is transparent to the pointer.
 /// - Row: Return and Space on a focused list, with the cursor row.
 /// - AxExpand: AX Expand and Collapse, with the target state.
+/// - AxStep: AX Increment and Decrement, as `1` and `-1`.
 ///
 /// A node belongs to the host or to native code, never both (`Graph::claim_node`). A handler is
 /// read as it is now: one whose scope has gone, whose node is hidden or disabled, or that left the
@@ -44,6 +45,7 @@ priv struct NativeHook {
   keys : Map[UInt64, NativeKeys]
   row : Map[UInt64, Bound[(Int32) -> Unit]]
   expand : Map[UInt64, Bound[(Bool) -> Unit]]
+  step : Map[UInt64, Bound[(Int32) -> Unit]]
   /// Whether `id` has a click that can run now.
   can_click : (@engine.StableId) -> Bool
   /// Runs the click of `id` after `before`, in one application batch. `false` when it is gone.
@@ -51,6 +53,7 @@ priv struct NativeHook {
   has_row : (@engine.StableId) -> Bool
   run_row : (@engine.StableId, Int32) -> Bool
   run_expand : (@engine.StableId, Bool, () -> Unit) -> Bool
+  run_step : (@engine.StableId, Int32) -> Bool
   /// Resolves `ev` along the focus chain and carries out what it names; `false` when nothing does.
   keys_bubble : (KeyInput) -> Bool
   /// B5 without carrying anything out: the matched node, whether it is a host dismiss, and the
@@ -101,6 +104,7 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
   let keys : Map[UInt64, NativeKeys] = Map([])
   let row : Map[UInt64, Bound[(Int32) -> Unit]] = Map([])
   let expand : Map[UInt64, Bound[(Bool) -> Unit]] = Map([])
+  let step : Map[UInt64, Bound[(Int32) -> Unit]] = Map([])
   let can_click = id => {
     match click.get(pack_id(id)) {
       Some(b) => self.native_available(id, b.scope)
@@ -146,6 +150,15 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
           before()
           (b.run)(open)
         })
+        true
+      }
+      _ => self.native_dropped()
+    }
+  }
+  let run_step = (id, by) => {
+    match step.get(pack_id(id)) {
+      Some(b) if self.native_available(id, b.scope) => {
+        self.invoke_app(() => (b.run)(by))
         true
       }
       _ => self.native_dropped()
@@ -316,11 +329,13 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
     keys,
     row,
     expand,
+    step,
     can_click,
     run_click,
     has_row,
     run_row,
     run_expand,
+    run_step,
     keys_bubble,
     keys_focused,
     resolve_keys,
@@ -439,5 +454,21 @@ pub fn SceneDriver::on_ax_expand(
   let k = pack_id(node.id())
   h.expand[k] = { scope: node.scope(), run: handler, }
   node.scope().on_cleanup(() => h.expand.remove(k))
+  true
+}
+
+///|
+/// AX Increment and Decrement on `node` call `handler` with `1` or `-1`. The handler decides how
+/// far one step goes and keeps the value in range. Focus stays where it is.
+pub fn SceneDriver::on_ax_step(
+  self : SceneDriver,
+  node : NodeHandle,
+  handler : (Int32) -> Unit,
+) -> Bool {
+  guard self.claim_for_native(node) else { return false }
+  let h = self.native_hook()
+  let k = pack_id(node.id())
+  h.step[k] = { scope: node.scope(), run: handler, }
+  node.scope().on_cleanup(() => h.step.remove(k))
   true
 }

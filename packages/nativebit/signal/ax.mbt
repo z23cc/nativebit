@@ -1,6 +1,6 @@
 ///|
-/// NBAX v5 for the fine-grained frontend: the accessibility tree of the last
-/// accepted frame, encoded straight from the `Scene`, the driver's managed
+/// NBAX v5 and v6 for the fine-grained frontend: the accessibility tree of the
+/// last accepted frame, encoded straight from the `Scene`, the driver's managed
 /// fields and accepted action table, and an annotation table — with no
 /// `element::Runtime`.
 ///
@@ -10,10 +10,21 @@
 /// `Unchanged` or external), so no host baseline has to be tracked.
 ///
 /// A secret field is published as a text field whose value is its mask;
-/// its plaintext never reaches the packet. NBAX v5 has no "protected" bit.
+/// its plaintext never reaches the packet. NBAX has no "protected" bit.
 
 ///|
-/// The roles this frontend publishes, a subset of NBAX v5.
+/// One item of a `Tree`. `level` is 1-based; `expanded` is `None` for a leaf.
+#derive(Eq, Debug)
+pub(all) struct AxTreeItem {
+  level : Int32
+  selected : Bool
+  active : Bool
+  expanded : Bool?
+}
+
+///|
+/// The roles this frontend publishes. The ones from `Link` on need NBAX v6; a
+/// v5 packet carries the older role each falls back to.
 #derive(Eq, Debug)
 pub(all) enum AxRole {
   Group
@@ -50,6 +61,24 @@ pub(all) enum AxRole {
   ErrorMessage
   Tooltip
   ModalDialog
+  Link
+  /// Pressed.
+  ToggleButton(Bool)
+  /// Open. A button that shows or hides content; answers `on_ax_expand`.
+  Disclosure(Bool)
+  /// Position, `0.0` to `1.0`; the value annotation says it in words. Answers
+  /// `on_ax_step`.
+  Slider(Float)
+  /// Position, `0.0` to `1.0`, or `None` while it is not known.
+  ProgressBar(Float?)
+  Separator
+  Toolbar
+  MenuBar
+  Image
+  /// Level, 1-based.
+  Heading(Int32)
+  Tree
+  TreeItem(AxTreeItem)
 }
 
 ///|
@@ -79,13 +108,61 @@ fn AxRole::code(self : AxRole) -> UInt32 {
     ErrorMessage => 24U
     Tooltip => 21U
     ModalDialog => 23U
+    Link => 25U
+    ToggleButton(_) => 26U
+    Disclosure(_) => 27U
+    Slider(_) => 28U
+    ProgressBar(_) => 29U
+    Separator => 30U
+    Toolbar => 31U
+    MenuBar => 32U
+    Image => 33U
+    Heading(_) => 34U
+    Tree => 35U
+    TreeItem(_) => 36U
   }
 }
 
 ///|
-/// Roles that carry only the enabled bit.
+/// The role a v5 packet carries in place of `self`.
+fn AxRole::before_v6(self : AxRole) -> AxRole {
+  match self {
+    Link | ToggleButton(_) | Disclosure(_) => Button
+    Slider(_) | ProgressBar(_) | Separator | Toolbar | MenuBar | Image => Group
+    Heading(_) => StaticText
+    Tree => ListBox
+    TreeItem({ selected, active, .. }) => ListOption(selected, active)
+    r => r
+  }
+}
+
+///|
+/// Roles that carry only the enabled bit and, for a `ProgressBar`, a value.
 fn AxRole::is_passive(self : AxRole) -> Bool {
-  self is (Status | ErrorMessage | Tooltip | Dialog | ModalDialog)
+  self
+  is (Status
+  | ErrorMessage
+  | Tooltip
+  | Dialog
+  | ModalDialog
+  | ProgressBar(_)
+  | Separator
+  | Toolbar
+  | MenuBar
+  | Image
+  | Heading(_))
+}
+
+///|
+/// A `0.0` to `1.0` position in the wire's basis points; NaN is the start.
+fn ax_basis_points(v : Float) -> Int32 {
+  if v >= 1.0 {
+    10000
+  } else if v > 0.0 {
+    (v * 10000.0 + 0.5).to_int()
+  } else {
+    0
+  }
 }
 
 ///|
@@ -105,18 +182,26 @@ fn AxRole::allows_invalid(self : AxRole) -> Bool {
 /// The state bits a role carries on the wire.
 fn AxRole::state_flags(self : AxRole, enabled : Bool) -> UInt32 {
   match self {
-    CheckBox(true) | RadioButton(true) | Switch(true) => FLAG_CHECKED
+    CheckBox(true) | RadioButton(true) | Switch(true) | ToggleButton(true) =>
+      FLAG_CHECKED
     Tab(true) => FLAG_SELECTED
-    ComboBox(true) => FLAG_EXPANDED
+    ComboBox(true) | Disclosure(true) => FLAG_EXPANDED
     ListOption(selected, active) =>
       (if selected { FLAG_SELECTED } else { 0U }) |
       (if active && enabled { FLAG_ACTIVE } else { 0U })
+    TreeItem({ selected, active, expanded, .. }) =>
+      ListOption(selected, active).state_flags(enabled) |
+      (match expanded {
+        Some(true) => FLAG_EXPANDABLE | FLAG_EXPANDED
+        Some(false) => FLAG_EXPANDABLE
+        None => 0U
+      })
     _ => 0U
   }
 }
 
 ///|
-/// Roles that publish the focusable bit while enabled (NBAX v3: 11..14, 16, 18).
+/// Roles that publish the focusable bit while enabled.
 fn AxRole::publishes_focusable(self : AxRole) -> Bool {
   self
   is (CheckBox(_)
@@ -124,7 +209,13 @@ fn AxRole::publishes_focusable(self : AxRole) -> Bool {
   | RadioButton(_)
   | Switch(_)
   | Tab(_)
-  | ComboBox(_))
+  | ComboBox(_)
+  | Link
+  | ToggleButton(_)
+  | Disclosure(_)
+  | Slider(_)
+  | Tree
+  | TreeItem(_))
 }
 
 ///|
@@ -153,6 +244,9 @@ const NBAX_MAGIC : UInt32 = 0x5841424EU
 
 ///|
 const NBAX_VERSION_V5 : Int32 = 5
+
+///|
+const NBAX_VERSION_V6 : Int32 = 6
 
 ///|
 const NBAX_HEADER_BYTES : Int32 = 32
@@ -216,6 +310,9 @@ const FLAG_FOCUSABLE : UInt32 = 512U
 
 ///|
 const FLAG_INVALID : UInt32 = 2048U
+
+///|
+const FLAG_EXPANDABLE : UInt32 = 4096U
 
 ///|
 /// The annotation of `node`, created on first use and dropped with the
@@ -389,8 +486,12 @@ fn ax_join_label(acc : String, piece : String) -> String {
 /// The accessibility tree of the last accepted frame. `None` before the
 /// first accepted frame, while a frame is in flight, or once the scene or
 /// its sources moved on since it was accepted (a field edited by input
-/// replayed on accept, say): only an accepted tree is ever described.
-fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
+/// replayed on accept, say): only an accepted tree is ever described. `lower`
+/// turns a role into the one the packet's version can carry.
+fn SceneDriver::ax_records(
+  self : SceneDriver,
+  lower : (AxRole) -> AxRole,
+) -> (Array[AxRec], Int32, Bool)? {
   let scene = self.scene
   guard self.phase is Idle &&
     scene.accepted_frame_id() > 0U &&
@@ -486,7 +587,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
     let is_row = vl_row_idx[i] >= 0
     let is_root = p < 0
     let declared = match note {
-      Some({ role: Some(r), .. }) => Some(r)
+      Some({ role: Some(r), .. }) => Some(lower(r))
       _ => None
     }
     let label_note = match note {
@@ -553,7 +654,12 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
         | Tab(_)
         | ListOption(_, _)
         | ErrorMessage
-        | Status => if nd.kind is Text { nd.text } else { desc_text[i] }
+        | Status
+        | Link
+        | ToggleButton(_)
+        | Disclosure(_)
+        | Heading(_)
+        | TreeItem(_) => if nd.kind is Text { nd.text } else { desc_text[i] }
         _ => ""
       }
     }
@@ -580,10 +686,11 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       if is_focused {
         flags = flags | FLAG_FOCUSED
       }
-      if enabled && has_click {
+      // One flag a role cannot carry makes the host refuse the whole packet.
+      if enabled && has_click && !(role is (Slider(_) | Tree)) {
         flags = flags | FLAG_PRESS
       }
-      if enabled && field is Some(_) {
+      if enabled && field is Some(_) && role.code() <= 24U {
         flags = flags | FLAG_SETTABLE
       }
       flags = flags | role.state_flags(enabled)
@@ -617,21 +724,22 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
           )
         (if ok { owner } else { -1 }, 0)
       }
-      // A tooltip names the control it describes: an earlier node with an NBAX v3 role.
+      // A tooltip names the control it describes: an earlier node that is no overlay (21..24).
       Tooltip => {
         let owner = match note {
           Some(n) => exported.get(n.owner).unwrap_or(-1)
           None => -1
         }
-        (
-          if owner >= 0 && out[owner].role.code() <= 20U {
-            owner
-          } else {
-            -1
-          },
-          0,
-        )
+        let ok = owner >= 0 &&
+          ({
+            let code = out[owner].role.code()
+            code <= 20U || code > 24U
+          })
+        (if ok { owner } else { -1 }, 0)
       }
+      Slider(v) => (ax_basis_points(v), 0)
+      ProgressBar(Some(v)) => (ax_basis_points(v), 0)
+      Heading(level) | TreeItem({ level, .. }) => (level.max(1), 0)
       List => (-1, nd.vl_total_rows)
       Row if is_row => (vl_row_idx[i], vl_row_cnt[i])
       _ => (-1, 0)
@@ -648,7 +756,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       role,
       rect: r,
       label,
-      value: if role.is_passive() {
+      value: if role.is_passive() && !(role is ProgressBar(_)) {
         ""
       } else {
         value
@@ -746,24 +854,40 @@ fn ax_push_utf16(pool : Array[Byte], s : String) -> (UInt32, UInt32) {
 }
 
 ///|
-/// The NBAX v5 packet of the last accepted frame, stamped `rev` (masked to
+/// The NBAX v6 packet of the last accepted frame, stamped `rev` (masked to
 /// 30 bits; `0` becomes `1`). `None` when there is no accepted tree to
 /// describe: before the first accepted frame, while a frame is in flight —
 /// a `Retry` included — or once the scene changed since it was accepted.
+pub fn SceneDriver::encode_ax_packet_v6(
+  self : SceneDriver,
+  rev : UInt32,
+) -> FixedArray[Byte]? {
+  self.ax_read_packet(self.encode_ax_v6(rev))
+}
+
+///|
+/// `encode_ax_packet_v6` for a v5 reader: a role v5 lacks is published as the
+/// older role it falls back to.
 pub fn SceneDriver::encode_ax_packet_v5(
   self : SceneDriver,
   rev : UInt32,
 ) -> FixedArray[Byte]? {
-  let packet = self.encode_ax_v5(rev).map(packet => packet.0)
-  // A caller that reads the bytes itself has no refusal to report: its packet is the published one.
-  if packet is Some(_) {
-    self.ax_published()
-  }
-  packet
+  self.ax_read_packet(self.encode_ax_v5(rev))
 }
 
 ///|
-/// The ids of the packet last encoded with `encode_ax_publish_packet_v5` become the ones an AX
+/// A caller that reads the bytes itself has no refusal to report: its packet is the published one.
+fn SceneDriver::ax_read_packet(
+  self : SceneDriver,
+  packet : (FixedArray[Byte], UInt32)?,
+) -> FixedArray[Byte]? {
+  guard packet is Some((bytes, _)) else { return None }
+  self.ax_published()
+  Some(bytes)
+}
+
+///|
+/// The ids of the packet last encoded with `encode_ax_publish_packet_v6` become the ones an AX
 /// request may name. Call it when the window took that packet; a refused or throttled one leaves
 /// the previous set in force, because the client still holds the previous tree.
 pub fn SceneDriver::ax_published(self : SceneDriver) -> Unit {
@@ -772,11 +896,27 @@ pub fn SceneDriver::ax_published(self : SceneDriver) -> Unit {
 
 ///|
 /// Encodes the accepted frame for a host AX publisher. Signal values are inline.
+pub fn SceneDriver::encode_ax_publish_packet_v6(
+  self : SceneDriver,
+  rev : UInt32,
+) -> @host.AxEncodedPacket? {
+  ax_publish_packet(self.encode_ax_v6(rev))
+}
+
+///|
+/// `encode_ax_publish_packet_v6` for a v5 reader.
 pub fn SceneDriver::encode_ax_publish_packet_v5(
   self : SceneDriver,
   rev : UInt32,
 ) -> @host.AxEncodedPacket? {
-  guard self.encode_ax_v5(rev) is Some((bytes, rev_flags)) else { return None }
+  ax_publish_packet(self.encode_ax_v5(rev))
+}
+
+///|
+fn ax_publish_packet(
+  packet : (FixedArray[Byte], UInt32)?,
+) -> @host.AxEncodedPacket? {
+  guard packet is Some((bytes, rev_flags)) else { return None }
   Some({
     bytes,
     rev: rev_flags & NBAX_REV_MASK,
@@ -788,11 +928,29 @@ pub fn SceneDriver::encode_ax_publish_packet_v5(
 }
 
 ///|
+fn SceneDriver::encode_ax_v6(
+  self : SceneDriver,
+  rev : UInt32,
+) -> (FixedArray[Byte], UInt32)? {
+  self.encode_ax(rev, NBAX_VERSION_V6, r => r)
+}
+
+///|
 fn SceneDriver::encode_ax_v5(
   self : SceneDriver,
   rev : UInt32,
 ) -> (FixedArray[Byte], UInt32)? {
-  guard self.ax_records() is Some((nodes, focused_idx, tree_truncated)) else {
+  self.encode_ax(rev, NBAX_VERSION_V5, AxRole::before_v6)
+}
+
+///|
+fn SceneDriver::encode_ax(
+  self : SceneDriver,
+  rev : UInt32,
+  version : Int32,
+  lower : (AxRole) -> AxRole,
+) -> (FixedArray[Byte], UInt32)? {
+  guard self.ax_records(lower) is Some((nodes, focused_idx, tree_truncated)) else {
     return None
   }
   let n = nodes.length()
@@ -861,7 +1019,7 @@ fn SceneDriver::encode_ax_v5(
     rev_flags = rev_flags | NBAX_REV_STR_TRUNCATED
   }
   ax_put_u32(out, 0, NBAX_MAGIC)
-  out[4] = NBAX_VERSION_V5.to_byte()
+  out[4] = version.to_byte()
   out[6] = NBAX_HEADER_BYTES.to_byte()
   ax_put_u32(out, 8, self.scene.accepted_frame_id())
   ax_put_i32(out, 12, focused_idx)

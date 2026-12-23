@@ -247,10 +247,9 @@ pub fn Ui::tag_group(
 ///   click on an option adds or removes it and the popup stays open, keeping its query.
 /// - "Select all" adds every enabled option that matches the query, "Clear" empties the selection.
 ///   On the trigger, primary+A and primary+Backspace do the same.
-/// - Backspace on the trigger, or in the empty search field, removes the last option. Where the
-///   platform sends Backspace to the field as an edit command (macOS, Windows, web), the field
-///   keeps it, and only the trigger does this.
-/// - A disabled option keeps its state: it cannot be picked, removed or cleared.
+/// - Backspace on the trigger, or in the empty search field, removes the last option.
+/// - A disabled option keeps its state: it cannot be picked, removed or cleared. Neither can a
+///   selected key that no option has now: it stays in the value, unseen, and is not counted.
 /// - AX: a combo box named `label` whose value lists the selected options.
 ///
 /// Needs a layered root; without one the trigger is disabled. Returns the trigger.
@@ -278,19 +277,14 @@ pub fn Ui::multi_select(
   let source = sc.memo(() => options().copy())
   let option = (k : UInt64) => source.get().iter().find_first(o => o.key == k)
   let held = () => graph.untrack(selected)
-  let locked = (k : UInt64) => {
-    graph.untrack(() => option(k)) is Some({ disabled: true, .. })
-  }
+  // Whether the user can take `k` out of the value. What has no option now cannot be seen, so it
+  // must not go unnoticed either.
+  let removable = (k : UInt64) => option(k) is Some({ disabled: false, .. })
   // The first enabled option of the value, for the popup to open at.
-  let seed = () => {
-    selected()
-    .iter()
-    .find_first(k => option(k) is Some({ disabled: false, .. }))
-    .unwrap_or(0UL)
-  }
+  let seed = () => selected().iter().find_first(removable).unwrap_or(0UL)
   let send = (next : Array[UInt64]) => if next != held() { on_change(next) }
   let drop_key = (k : UInt64) => {
-    if !locked(k) {
+    if removable(k) {
       send(held().filter(x => x != k))
     }
   }
@@ -302,12 +296,11 @@ pub fn Ui::multi_select(
     }
   }
   let erase = () => {
-    let keys = held()
-    if keys.rev_iter().find_first(k => !locked(k)) is Some(k) {
+    if held().rev_iter().find_first(removable) is Some(k) {
       drop_key(k)
     }
   }
-  let clear = () => send(held().filter(locked))
+  let clear = () => send(held().filter(k => !removable(k)))
   let select_all = (shown : Array[SelectOption]) => {
     let next = held().copy()
     for opt in shown {
@@ -369,9 +362,7 @@ pub fn Ui::multi_select(
       part_key(key, 0x4D53434CUL),
       () => "Clear",
       clear,
-      enabled=() => {
-        selected().any(k => !(option(k) is Some({ disabled: true, .. })))
-      },
+      enabled=() => selected().any(removable),
       focusable=false,
       variant=Ghost,
       layout=small,
@@ -456,7 +447,7 @@ pub fn Ui::multi_select(
         },
         Neutral,
         Some(() => drop_key(k)),
-        () => option(k) is Some({ disabled: false, .. }),
+        () => removable(k),
         enabled,
         false,
       )

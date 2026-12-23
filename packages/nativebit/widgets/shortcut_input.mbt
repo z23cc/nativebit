@@ -93,7 +93,7 @@ pub fn[A] Shortcut::from_chord(
 }
 
 ///|
-/// Every chord a recorder takes. There is no hook that hears any key, so each one is a binding.
+/// Every chord a recorder takes, each one a binding.
 fn recordable_chords() -> Array[UInt32] {
   let out = []
   for mods in 0U..<16U {
@@ -161,9 +161,10 @@ fn Ui::glyph_button(
 /// and `chord_label` into text.
 ///
 /// - A click, Return or Space starts recording, and the next key with its modifiers is the chord;
-///   modifiers alone wait for one. While it records, its keys reach no other binding.
-/// - Escape, a click, Tab, and a press elsewhere stop recording and keep the value. Backspace and
-///   Delete clear it, recording or not, as does the × beside it.
+///   modifiers alone wait for one. While it records, no other binding runs, also for a key it cannot
+///   record.
+/// - Escape, a click, Tab, a press elsewhere and the window losing focus stop recording and keep
+///   the value. Backspace and Delete clear it, recording or not, as does the × beside it.
 /// - `validate` may refuse a chord with a message, shown below while recording goes on; an empty
 ///   message takes the chord.
 /// - Not recordable: Tab, a key that types no ASCII character in the active layout, and what the
@@ -348,7 +349,8 @@ pub fn Ui::shortcut_input(
     false
   })
   |> ignore
-  sc.effect(() => if !enabled() { stop() })
+  self.driver.capture_keys(node, () => recording.peek() && enabled()) |> ignore
+  sc.effect(() => if !enabled() || !self.driver.window_active() { stop() })
   @signal.show_in(sc, row, () => enabled() && value() != 0U, child => {
     self.glyph_button(
       child,

@@ -301,6 +301,12 @@ test "covered actions are no Tab stops and not in AX, and the menu has them all"
   w.f.press(@engine.vk_return) |> ignore
   w.f.settle_layout()
   assert_eq(w.f.menu_rows().map(r => r.label), ["Pin", "Delete", "Archive"])
+  // A disclosure, open: the name does not have to say it.
+  let more = ax_view(w.f.driver.encode_ax_packet_v6(1U).unwrap()).filter(r => {
+    r.role == 27U
+  })
+  assert_true(more.iter().all(r => r.label == "Actions"))
+  assert_eq(more.filter(r => has(r.flags, ax_expanded)).length(), 1)
   w.f.press(@engine.vk_down) |> ignore
   w.f.press(@engine.vk_return) |> ignore
   w.f.settle_layout()

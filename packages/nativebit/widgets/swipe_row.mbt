@@ -544,12 +544,15 @@ fn Ui::swipe_menu(
     parent,
     key,
     () => "…",
-    () => if open.get() { "\{label}, expanded" } else { label },
+    () => label,
     () => pressed(() => set_open(!open.peek())),
     enabled~,
     lit=() => open.get(),
     keys=() => [(@engine.chord_key(0U, @engine.vk_down), () => set_open(true))],
   )
+  sc.effect(() => {
+    self.driver.set_ax_role(node, Some(Disclosure(open.get()))) |> ignore
+  })
   self.driver.on_ax_expand(node, set_open) |> ignore
   // The menu speaks for the record it was opened on.
   sc.effect(() => {

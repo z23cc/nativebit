@@ -213,6 +213,47 @@ test "a jump made by an effect that reads the offset is read back, rows and all"
 }
 
 ///|
+test "a layer stays at its anchor when a scroll in it is read for the first time" {
+  let (_, driver) = sig_driver()
+  let root = driver.mount_layered_root(1UL, layout=sig_root_layout()).unwrap()
+  let owner = driver.root_scope()
+  let box = (sc : @signal.Scope, key : UInt64, h : Float) => {
+    @signal.NodeHandle::box(sc, driver.scene(), key, layout={
+      ..@engine.LayoutStyle::default().with_h(Pt(h)),
+      flex_shrink: 0.0,
+    })
+  }
+  root.append(box(owner, 11UL, 60.0)) |> ignore
+  root.append(box(owner, 12UL, 20.0)) |> ignore
+  driver.show_layer(
+    owner,
+    () => true,
+    @signal.LayerSpec::new(20UL, anchor_key=12UL),
+    (sc, mount) => {
+      let inner = box(sc, 21UL, 50.0)
+      mount.append(inner) |> ignore
+      let scroll = driver.watch_scroll(inner)
+      // What the reading changes is laid out within the frame.
+      inner.bind_layout(() => {
+        ..@engine.LayoutStyle::default()
+        .with_h(Pt(50.0))
+        .with_w(Pt(if scroll.viewport().1 > 0.0 { 90.0 } else { 80.0 })),
+        flex_shrink: 0.0,
+      })
+    },
+  )
+  |> ignore
+  for _ in 0..<3 {
+    let out = driver.frame(@engine.DeterministicMetricsShaper::new())
+    if out is Staged(_) {
+      driver.on_submit_result(Accepted)
+    }
+    let r = driver.scene().abs_rect(driver.scene().find_unique_by_key(21UL))
+    assert_true(r is Some(r) && r.y >= 80.0 && r.w == 90.0)
+  }
+}
+
+///|
 test "a hidden scroll that is moved lets the window sleep" {
   let fx = rest_fx()
   assert_true(fx.driver.set_hidden(fx.scroll.node, true))

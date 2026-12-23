@@ -803,6 +803,10 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     if early is None {
       if self.scroll_hook is Some(h) && (h.sync)() {
         self.flush_and_layout(shaper)
+        // That layout put the layers back at the origin. A lost anchor waits for the next settle.
+        if self.layers is Some(l) {
+          l.place(self.vw, self.vh, shaper, 0) |> ignore
+        }
         converged = true
       }
       if self.code is Some(h) {

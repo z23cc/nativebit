@@ -455,15 +455,29 @@ pub(all) enum DiffLayout {
   Unified
 }
 
+pub struct DiffLine {
+  path : String
+  side : DiffSide
+  number : Int32
+  text : String
+}
+
+pub(all) enum DiffSide {
+  Before
+  After
+}
+
 pub struct DiffView {
   left : CodePane
-  right : CodePane?
+  mut right : CodePane?
   // private fields
 }
+pub fn DiffView::accept_all(Self) -> Unit
 pub fn DiffView::accept_hunk(Self, Int32) -> Unit
 pub fn DiffView::expand(Self, Int32, Expand) -> Unit
 pub fn DiffView::next_change(Self) -> Unit
 pub fn DiffView::previous_change(Self) -> Unit
+pub fn DiffView::revert_all(Self) -> Unit
 pub fn DiffView::revert_hunk(Self, Int32) -> Unit
 pub fn DiffView::scroll_to_file(Self, Int32) -> Unit
 pub fn DiffView::stats(Self) -> (Int32, Int32)
@@ -1134,7 +1148,7 @@ pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String,
 pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::description_list(Self, @signal.Scope, @signal.NodeHandle, Array[(String, () -> String)], label_w_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
-pub fn Ui::diff_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> DiffInput, viewport_h~ : Double, layout? : DiffLayout, name? : String, context_lines? : Int32, ignore_whitespace? : Bool, soft_wrap? : Bool, highlight? : (String) -> Array[@engine.TextRun], on_change? : (String, String) -> Unit, actions? : (@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit) -> DiffView
+pub fn Ui::diff_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> DiffInput, viewport_h~ : Double, layout? : () -> DiffLayout, name? : String, translate? : (String) -> String, context_lines? : Int32, ignore_whitespace? : Bool, soft_wrap? : () -> Bool, highlight? : (DiffLine) -> Array[@engine.TextRun], on_change? : (String, String) -> Unit, actions? : (@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit) -> DiffView
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn[T] Ui::draggable(Self, @signal.NodeHandle, DragGroup[T], () -> T, enabled? : () -> Bool) -> Bool
 pub fn[T] Ui::drop_target(Self, @signal.NodeHandle, DragGroup[T], (T) -> Bool, (T) -> Unit) -> () -> Bool
@@ -1150,7 +1164,7 @@ pub fn Ui::is_compact(Self, Float) -> Bool
 pub fn Ui::kbd(Self, @signal.Scope, @signal.NodeHandle, () -> String, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::link(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, focusable? : Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
-pub fn Ui::log_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, @terminal.LogBuffer, viewport_h~ : Double, line_numbers? : Bool, timestamp? : (UInt64) -> String, filter? : () -> String, soft_wrap? : Bool, live? : Bool) -> LogView
+pub fn Ui::log_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, @terminal.LogBuffer, viewport_h~ : Double, line_numbers? : Bool, timestamp? : (UInt64) -> String, filter? : () -> String, soft_wrap? : () -> Bool, translate? : (String) -> String, live? : Bool) -> LogView
 pub fn Ui::master_detail(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> UInt64, () -> Unit, (UInt64) -> String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit, master_title? : () -> String, empty? : (@signal.Scope, @signal.NodeHandle) -> Unit, split_at? : Float, master_width? : Float, header? : Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::media_viewer(Self, @signal.Scope, UInt64, () -> Bool, () -> Array[MediaItem], () -> Int32, (Int32) -> Unit, (@signal.DismissReason) -> Unit, dismiss_on_outside? : Bool, cache? : @signal.ImageCache, max_side? : Int32) -> Bool
 pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, anchor_key? : UInt64, placement? : @engine.Placement, width? : Float, topmost? : Bool, on_close? : () -> Unit) -> Unit

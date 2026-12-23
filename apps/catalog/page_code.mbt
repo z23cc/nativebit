@@ -25,57 +25,42 @@ fn diff_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       |> ignore
       ui.button(sc, bar, 4021UL, () => "Reset", () => pair.set((old, new)))
       |> ignore
-      let slot = ui.surface(sc, body, layout={
+      let child = sc
+      let col = ui.surface(sc, body, layout={
         ..@engine.LayoutStyle::default(),
         direction: Column,
         flex_shrink: 0.0,
+        gap: 8.0,
       })
-      @signal.for_each_in(
-        sc,
-        slot,
-        () => [if unified.get() { 1UL } else { 2UL }],
-        (child, id) => {
-          let col = ui.new_box(child, ui.next_key(), layout={
-            ..@engine.LayoutStyle::default(),
-            direction: Column,
-            flex_shrink: 0.0,
-            gap: 8.0,
-          })
-          let nav = d.line(child, col)
-          let view = ui.diff_view(
-            child,
-            col,
-            4022UL,
-            () => Texts(pair.get().0, pair.get().1),
-            name="config.mbt",
-            viewport_h=510.0,
-            layout=if id == 1UL { Unified } else { Split },
-            soft_wrap=true,
-            context_lines=2,
-            on_change=(a, b) => pair.set((a, b)),
-            actions=(owner, row, h) => {
-              ui.link(owner, row, ui.next_key(), () => "Accept", h.accept)
-              |> ignore
-              ui.link(owner, row, ui.next_key(), () => "Revert", h.revert)
-              |> ignore
-            },
-            highlight=text => {
-              match text.find(":") {
-                Some(i) =>
-                  [@engine.TextRun::colored(0, i, ui.palette.get().info)]
-                None => []
-              }
-            },
-          )
-          ui.link(child, nav, 4023UL, () => "↑ Previous", () => {
-            view.previous_change()
-          })
-          |> ignore
-          ui.link(child, nav, 4024UL, () => "↓ Next", () => view.next_change())
-          |> ignore
-          col
+      let nav = d.line(child, col)
+      let view = ui.diff_view(
+        child,
+        col,
+        4022UL,
+        () => Texts(pair.get().0, pair.get().1),
+        name="config.mbt",
+        viewport_h=510.0,
+        layout=() => if unified.get() { Unified } else { Split },
+        soft_wrap=() => true,
+        context_lines=2,
+        on_change=(a, b) => pair.set((a, b)),
+        actions=(owner, row, h) => {
+          ui.link(owner, row, ui.next_key(), () => "Accept", h.accept) |> ignore
+          ui.link(owner, row, ui.next_key(), () => "Revert", h.revert) |> ignore
+        },
+        highlight=line => {
+          match line.text.find(":") {
+            Some(i) => [@engine.TextRun::colored(0, i, ui.palette.get().info)]
+            None => []
+          }
         },
       )
+      ui.link(child, nav, 4023UL, () => "↑ Previous", () => {
+        view.previous_change()
+      })
+      |> ignore
+      ui.link(child, nav, 4024UL, () => "↓ Next", () => view.next_change())
+      |> ignore
     },
   )
 }
@@ -125,7 +110,7 @@ fn log_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         viewport_h=420.0,
         line_numbers=true,
         filter=() => search.display(),
-        soft_wrap=true,
+        soft_wrap=() => true,
       )
       |> ignore
     },

@@ -81,7 +81,9 @@ test "P1-3 anchor on continuation row" {
   })
   let b = @terminal.LogBuffer::new()
   b.append_text(("x".repeat(405) + "\n").repeat(200))
-  let v = f.ui.log_view(f.scope, host, 2UL, b, viewport_h=300.0, soft_wrap=true)
+  let v = f.ui.log_view(f.scope, host, 2UL, b, viewport_h=300.0, soft_wrap=() => {
+    true
+  })
   f.p36r_ext(900.0)
   v.pane.scroll.set_offset(0.0, 6037.0)
   f.p36r_ext(900.0)
@@ -95,14 +97,9 @@ test "P1-4 layout supplies width without surfaces" {
   let f = fx(w=800.0)
   let b = @terminal.LogBuffer::new()
   b.append_text("x".repeat(405))
-  let v = f.ui.log_view(
-    f.scope,
-    f.root,
-    2UL,
-    b,
-    viewport_h=300.0,
-    soft_wrap=true,
-  )
+  let v = f.ui.log_view(f.scope, f.root, 2UL, b, viewport_h=300.0, soft_wrap=() => {
+    true
+  })
   f.frame()
   f.frame()
   assert_eq(v.pane.list.total_rows(), 4)
@@ -118,7 +115,7 @@ test "P1-6 tabs and ideographs are reachable" {
       2UL,
       () => Texts("", s),
       viewport_h=180.0,
-      layout=Unified,
+      layout=() => Unified,
     )
     f.frame()
     f.frame()
@@ -219,5 +216,171 @@ test "R12 next change after an accept" {
   v.next_change()
   f.frame()
   f.frame()
-  assert_true(v.left.scroll.offset().1 > y)
+  // The next hunk takes the slot vacated by the accepted hunk.
+  assert_eq(v.left.scroll.offset().1, y)
+  let scene = f.scene()
+  let row = v.left.list.row_id((y / 30.0).to_int()).unwrap()
+  let box = scene.children_ids(row)[0]
+  assert_eq(scene.text_of(scene.children_ids(box)[1]).unwrap().0, "old 130")
+}
+
+///|
+test "both all-actions commit once and stale batch actions stop" {
+  let f = fx()
+  let pair = ("a\nx\nb", "A\nx\nB")
+  let src = f.scope.signal(pair)
+  let v = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts(src.get().0, src.get().1),
+    viewport_h=180.0,
+    on_change=(a, b) => src.set((a, b)),
+  )
+  f.frame()
+  v.accept_hunk(0)
+  v.accept_hunk(1)
+  assert_eq(src.peek(), ("A\nx\nb", pair.1))
+  assert_eq(src.writes(), 1)
+  f.frame()
+  v.accept_all()
+  assert_eq(src.peek(), (pair.1, pair.1))
+  assert_eq(src.writes(), 2)
+  src.set(pair)
+  f.frame()
+  v.revert_all()
+  assert_eq(src.peek(), (pair.0, pair.0))
+  assert_eq(src.writes(), 4)
+}
+
+///|
+test "code pane is a named group and a single outlined tab stop" {
+  let f = fx()
+  let v = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts("x", "y"),
+    viewport_h=180.0,
+  )
+  f.frame()
+  let group = f.ax_of(v.left.region.node)
+  assert_eq((group.role, group.label), (1U, "Before"))
+  assert_eq(f.ax_of(v.left.list.node()).label, "Before")
+  assert_eq(
+    f.scene().control_flags_of(v.left.list.id()) & @engine.ctrl_focusable,
+    0U,
+  )
+  f.step_key(@engine.vk_tab)
+  assert_eq(f.focused(), v.left.region.node.id())
+  assert_eq(
+    f.scene().resolved_paint(f.focused()).unwrap().outline_width_pt,
+    2.0,
+  )
+  f.step_key(@engine.vk_tab)
+  let header = f.focused()
+  f.press(@engine.vk_return) |> ignore
+  f.frame()
+  assert_eq(f.focused(), header)
+  assert_eq(v.left.list.total_rows(), 1)
+}
+
+///|
+test "wrap switch and filter retain log source key" {
+  let f = fx(w=800.0)
+  let b = @terminal.LogBuffer::new()
+  for i in 0..<100 {
+    b.append_text(
+      (if i % 2 == 0 { "keep" } else { "drop" }) + "x".repeat(401) + "\n",
+    )
+  }
+  let wrap = f.scope.signal(false)
+  let q = f.scope.signal("")
+  let v = f.ui.log_view(
+    f.scope,
+    f.root,
+    2UL,
+    b,
+    viewport_h=150.0,
+    soft_wrap=() => wrap.get(),
+    filter=() => q.get(),
+  )
+  f.frame()
+  v.pane.scroll.set_offset(0.0, 607.0)
+  f.frame()
+  wrap.set(true)
+  f.frame()
+  f.frame()
+  assert_eq(v.pane.scroll.offset().1, 2407.0)
+  q.set("keep")
+  f.frame()
+  f.frame()
+  assert_eq(v.pane.scroll.offset().1, 1207.0)
+}
+
+///|
+test "split and unified reflow preserve visible context" {
+  let f = fx(w=800.0)
+  let mode = f.scope.signal(@widgets.DiffLayout::Split)
+  let data = ("x".repeat(64) + "\n").repeat(80)
+  let v = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts(data, data),
+    viewport_h=180.0,
+    layout=() => mode.get(),
+    soft_wrap=() => true,
+  )
+  f.frame()
+  v.expand(0, All)
+  f.frame()
+  f.frame()
+  assert_eq(v.left.list.total_rows(), 161)
+  v.left.scroll.set_offset(0.0, 1267.0)
+  f.frame()
+  mode.set(Unified)
+  f.frame()
+  f.frame()
+  assert_eq(v.left.list.total_rows(), 81)
+  assert_eq(v.left.scroll.offset().1, 637.0)
+  mode.set(Split)
+  f.frame()
+  f.frame()
+  assert_eq(v.left.scroll.offset().1, 1237.0)
+  assert_eq(v.right.unwrap().scroll.offset().1, 1237.0)
+}
+
+///|
+test "keyboard follows an expanding gap to its new row" {
+  let f = fx(w=800.0)
+  let data = "line\n".repeat(80)
+  let v = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts(data, data),
+    viewport_h=180.0,
+  )
+  f.frame()
+  let label = () => {
+    let id = f.focused()
+    let pk = (id.gen.to_uint64() << 32) | id.idx.to_uint64()
+    f.ax().filter(r => r.packed == pk).map(r => r.label).join("")
+  }
+  for _ in 0..<8 {
+    if label() == "Expand downward" {
+      break
+    }
+    f.step_key(@engine.vk_tab)
+  }
+  assert_eq(label(), "Expand downward")
+  for count in [22, 42] {
+    f.press(@engine.vk_return) |> ignore
+    for _ in 0..<3 {
+      f.frame()
+    }
+    assert_eq(v.left.list.total_rows(), count)
+    assert_eq(label(), "Expand downward")
+  }
 }

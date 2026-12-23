@@ -80,7 +80,7 @@ test "P36 unified patch collapse excludes just that file and skips headers" {
     f.root,
     2UL,
     () => Patch(files),
-    layout=Unified,
+    layout=() => Unified,
     viewport_h=240.0,
   )
   f.frame()
@@ -226,14 +226,9 @@ test "P36 wrap copies a single line and horizontal scrolling mirrors both ways" 
   let f = fx(w=420.0)
   let log = @terminal.LogBuffer::new()
   log.append_text(code)
-  let v = f.ui.log_view(
-    f.scope,
-    f.root,
-    2UL,
-    log,
-    viewport_h=150.0,
-    soft_wrap=true,
-  )
+  let v = f.ui.log_view(f.scope, f.root, 2UL, log, viewport_h=150.0, soft_wrap=() => {
+    true
+  })
   f.frame()
   f.frame()
   assert_true(v.pane.list.total_rows() > 1)

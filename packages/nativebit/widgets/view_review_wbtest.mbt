@@ -38,13 +38,15 @@ test "P1-5 wrap fragments borrow the original line including LF" {
     left: CodeRows::new(),
     right: None,
     columns: 80,
+    cache: CutCache::new(),
+    tr: s => s,
     highlight: None,
     actions: None,
   }
   let text = "x".repeat(1000000) + "\n"
   let s = diff_files(Texts("", text), "", false)[0].sections[0]
   rows.chunk(s, -1, 0, 1, true)
-  let b = rows.left.blocks[1]
+  let b = rows.left.at(1)
   assert_true(physical_equal((b.read)(0).text, s.model.new[0]))
 }
 

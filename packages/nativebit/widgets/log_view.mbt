@@ -56,11 +56,6 @@ fn ansi_rgb(
 }
 
 ///|
-fn luma(c : @nb.Color) -> Int32 {
-  (c.r() * 299 + c.g() * 587 + c.b() * 114) / 1000
-}
-
-///|
 fn log_runs(
   line : @terminal.LogLine,
   query : String,
@@ -83,15 +78,7 @@ fn log_runs(
     let (fg, bg) = if s.inverse { (b, f) } else { (f, b) }
     intersections(span.start, span.end, marks, (a, z, hit) => {
       let back = if hit { mix_code(bg, p.warning, 50) } else { bg }
-      let contrast = if luma(back) > 128 {
-        @nb.Color::rgb(0, 0, 0)
-      } else {
-        @nb.Color::rgb(255, 255, 255)
-      }
-      let mut ink = if s.dim { mix_code(fg, back, 30) } else { fg }
-      while (luma(ink) - luma(back)).abs() < (if s.dim { 72 } else { 105 }) {
-        ink = mix_code(ink, contrast, 25)
-      }
+      let ink = readable(if s.dim { mix_code(fg, back, 30) } else { fg }, back)
       result.push(
         @engine.TextRun::new(
           a,
@@ -121,8 +108,10 @@ fn log_rows(
   numbers : Bool,
   timestamp : ((UInt64) -> String)?,
   width : Int32,
+  cache : CutCache,
 ) -> CodeRows {
   let data = CodeRows::new()
+  data.shift = if columns > 0 { 20 } else { 0 }
   let first = buffer.first_key()
   let read = (key : UInt64) => {
     let line = buffer.line((key - buffer.first_key()).to_int())
@@ -162,16 +151,8 @@ fn log_rows(
     if columns == 0 {
       data.add(key, 1, _ => read(key))
     } else {
-      let parts = cuts(line.text, columns)
-      for j in 0..<(parts.length() - 1) {
-        data.add(
-          (key << 20) + parts[j].to_uint64(),
-          1,
-          _ => read(key),
-          from=parts[j],
-          to=parts[j + 1],
-        )
-      }
+      let parts = cache.cuts(key, line.text, columns)
+      data.add(key << 20, parts.length() - 1, _ => read(key), cuts=parts)
     }
   }
   data
@@ -188,7 +169,8 @@ pub fn Ui::log_view(
   line_numbers~ : Bool = false,
   timestamp? : (UInt64) -> String,
   filter~ : () -> String = () => "",
-  soft_wrap~ : Bool = false,
+  soft_wrap~ : () -> Bool = () => false,
+  translate~ : (String) -> String = s => s,
   live~ : Bool = false,
 ) -> LogView {
   let root = self.surface(sc, parent, key~, layout={
@@ -202,7 +184,7 @@ pub fn Ui::log_view(
     direction: Row,
     flex_shrink: 0.0,
   })
-  let width = self.driver.watch_node_size(band)
+  let width = self.driver.watch_layout(band)
   let gutter : Float = if timestamp is Some(_) {
     90.0
   } else if line_numbers {
@@ -218,7 +200,8 @@ pub fn Ui::log_view(
     data,
     viewport_h,
     gutter,
-    "Log",
+    () => translate("Log"),
+    translate,
   )
   let following = sc.signal(true)
   let view : LogView = { pane, following, }
@@ -234,22 +217,50 @@ pub fn Ui::log_view(
   )
   let mut widest = 0
   let mut scanned = 0UL
-  let mut previous = ""
+  let cache = CutCache::new()
+  let mut oldest = buffer.first_key()
+  let mut last_y = 0.0
+  let mut pending_y : Double? = None
+  let mut last_height = 0
+  let observe = () => {
+    let y = pane.y()
+    if y != last_y {
+      let max_y = pane.list.node().scene().scroll_limits(pane.list.id()).1
+      following.set_if_changed(y >= max_y) |> ignore
+      last_y = y
+    }
+    y
+  }
   sc.effect(() => {
     dirty.get() |> ignore
     pending = false
+    let y = observe()
     let query = filter()
-    let columns = if soft_wrap {
-      ((width().0 - gutter - 24.0).to_double() / 7.5).to_int().max(8)
+    let wrap = soft_wrap()
+    let columns = if wrap {
+      ((width().w - gutter - 24.0).to_double() / 7.5).to_int().max(8)
     } else {
       0
     }
     let first = buffer.first_key()
-    if !soft_wrap {
+    if !wrap {
+      cache.lines.clear()
+    } else if first > oldest {
+      if first - oldest > cache.lines.length().to_uint64() {
+        cache.lines.clear()
+      } else {
+        while oldest < first {
+          cache.lines.remove(oldest)
+          oldest += 1UL
+        }
+      }
+    }
+    oldest = first
+    if !wrap {
       let start = if scanned > first { (scanned - first).to_int() } else { 0 }
       for i in start..<buffer.length() {
         if buffer.line(i) is Some(line) {
-          widest = widest.max(line.text.length())
+          widest = widest.max(code_columns(line.text))
         }
       }
       scanned = first + (buffer.length() - 1).max(0).to_uint64()
@@ -262,33 +273,45 @@ pub fn Ui::log_view(
       line_numbers,
       timestamp,
       widest * 8 + gutter.to_double().to_int() + 24,
+      cache,
     )
-    if !following.peek() && query == previous && !old.blocks.is_empty() {
-      let y = sc.graph().untrack(() => pane.scroll.offset().1)
-      let row = (y / code_pitch).to_int()
-      if old.item(row) is Some(index) {
-        let b = old.at(index)
-        let target = next
-          .index(b.key + (index - b.item).to_uint64())
-          .unwrap_or(0)
-        pane.scroll.set_offset(0.0, (target - row).to_double() * code_pitch + y)
+    let row = (y / code_pitch).to_int()
+    if !following.peek() && old.anchor(row) is Some((line, offset)) {
+      let target = next
+        .locate(line, offset)
+        .unwrap_or_else(() => {
+          let after = last_before(next.by_key.length(), i => {
+              next.by_key[i].key >> next.shift < line
+            }) +
+            1
+          if next.by_key.get(after) is Some(b) {
+            b.row
+          } else {
+            0
+          }
+        })
+      if target != row {
+        pending_y = Some(y + (target - row).to_double() * code_pitch)
       }
     }
-    previous = query
     data.set(next)
   })
-  let mut last_height = -1.0
-  sc.effect(() => {
-    let height = pane.scroll.content().1
-    let at_end = pane.scroll.at_edge().3
-    if height != last_height && following.peek() {
-      pane.scroll.set_offset(0.0, 1.0e12)
-      pane.list.converge() |> ignore
+  self.driver.on_layout(band, _ => {
+    let total = data.peek().height
+    if pending_y is Some(y) {
+      pending_y = None
+      pane.scroll.set_offset(0.0, y)
     } else {
-      following.set_if_changed(at_end) |> ignore
+      observe() |> ignore
+      if following.peek() && total != last_height {
+        pane.scroll.set_offset(0.0, 1.0e12)
+      }
     }
-    last_height = height
+    last_y = pane.y()
+    last_height = total
+    false
   })
+  |> ignore
   let bar = self.surface(sc, root, layout={
     ..@engine.LayoutStyle::default(),
     direction: Row,
@@ -299,11 +322,10 @@ pub fn Ui::log_view(
     sc,
     bar,
     () => {
-      let n = data.get().count
       if following.get() {
-        "Following · \{n}"
+        translate("Following")
       } else {
-        "Paused · \{n}"
+        translate("Paused")
       }
     },
     size=12.0,
@@ -317,7 +339,7 @@ pub fn Ui::log_view(
     sc,
     bar,
     self.next_key(),
-    () => "Jump to latest",
+    () => translate("Jump to latest"),
     () => view.jump_to_latest(),
     enabled=() => !following.get(),
   )

@@ -7,6 +7,7 @@ priv struct CodeBlock {
   item : Int32
   count : Int32
   key : UInt64
+  cuts : Array[Int32]?
   from : Int32
   to : Int32
   read : (Int32) -> CodeLine
@@ -25,7 +26,8 @@ priv struct CodeLine {
 priv struct CodeRows {
   blocks : Array[CodeBlock]
   by_key : Array[CodeBlock]
-  controls : Map[Int32, (@signal.Scope, @signal.NodeHandle) -> Unit]
+  controls : Map[Int32, CodeControl]
+  mut shift : Int32
   mut height : Int32
   mut count : Int32
   mut width : Int32
@@ -43,15 +45,29 @@ pub struct CodePane {
 
 ///|
 fn CodeRows::new() -> CodeRows {
-  { blocks: [], by_key: [], controls: Map([]), height: 0, count: 0, width: 0, }
+  {
+    blocks: [],
+    by_key: [],
+    controls: Map([]),
+    shift: 0,
+    height: 0,
+    count: 0,
+    width: 0,
+  }
 }
 
 ///|
-fn CodeRows::control(
-  self : CodeRows,
-  build : (@signal.Scope, @signal.NodeHandle) -> Unit,
-) -> Unit {
-  self.controls[self.height] = build
+priv struct CodeControl {
+  key : String
+  title : String
+  open : Bool
+  press : (Bool) -> Unit
+  build : (@signal.Scope, @signal.NodeHandle, () -> CodeControl) -> Unit
+}
+
+///|
+fn CodeRows::control(self : CodeRows, control : CodeControl) -> Unit {
+  self.controls[self.height] = control
   self.height += 1
 }
 
@@ -61,8 +77,7 @@ fn CodeRows::add(
   key : UInt64,
   count : Int32,
   read : (Int32) -> CodeLine,
-  from~ : Int32 = 0,
-  to~ : Int32 = 2147483647,
+  cuts? : Array[Int32],
 ) -> Unit {
   if count <= 0 {
     return
@@ -73,8 +88,9 @@ fn CodeRows::add(
     count,
     key,
     read,
-    from,
-    to,
+    from: 0,
+    to: 2147483647,
+    cuts,
   }
   self.blocks.push(block)
   self.by_key.push(block)
@@ -104,7 +120,19 @@ fn last_before(n : Int32, fits : (Int32) -> Bool) -> Int32 {
 
 ///|
 fn CodeRows::at(self : CodeRows, item : Int32) -> CodeBlock {
-  self.blocks[last_before(self.blocks.length(), i => self.blocks[i].item <= item)]
+  let b = self.blocks[last_before(self.blocks.length(), i => {
+      self.blocks[i].item <= item
+    })]
+  guard b.cuts is Some(parts) else { return b }
+  let j = item - b.item
+  {
+    ..b,
+    row: b.row + j,
+    item,
+    key: b.key + parts[j].to_uint64(),
+    from: parts[j],
+    to: parts[j + 1],
+  }
 }
 
 ///|
@@ -113,6 +141,14 @@ fn CodeRows::index(self : CodeRows, key : UInt64) -> Int32? {
   guard i >= 0 else { return None }
   let b = self.by_key[i]
   let delta = key - b.key
+  if b.cuts is Some(parts) {
+    let j = last_before(b.count, k => parts[k].to_uint64() <= delta)
+    return if j >= 0 && parts[j].to_uint64() == delta {
+      Some(b.item + j)
+    } else {
+      None
+    }
+  }
   if delta < b.count.to_uint64() {
     Some(b.item + delta.to_int())
   } else {
@@ -134,29 +170,144 @@ fn CodeRows::item(self : CodeRows, row : Int32) -> Int32? {
 
 ///|
 fn fragment(text : String, b : CodeBlock) -> String {
-  if b.from == 0 && b.to >= text.length() {
+  let end = if text.has_suffix("\n") {
+    text.length() - 1
+  } else {
+    text.length()
+  }
+  if b.from == 0 && b.to >= text.length() && end == text.length() {
     text
   } else {
-    text[b.from:b.to].to_owned()
+    text[b.from:b.to.min(end)].to_owned()
   }
 }
 
 ///|
-fn cuts(text : String, columns : Int32) -> Array[Int32] {
+/// One column model for horizontal extent and wrap cuts.
+fn code_width(c : Char, col : Int32) -> Int32 {
+  if c == '\t' {
+    8 - col % 8
+  } else if c.to_int() >= 0x2e80 {
+    2
+  } else {
+    1
+  }
+}
+
+///|
+fn code_columns(text : String) -> Int32 {
+  let mut col = 0
+  for c in text {
+    if c != '\n' {
+      col += code_width(c, col)
+    }
+  }
+  col
+}
+
+///|
+priv struct CutCache {
+  mut columns : Int32
+  lines : Map[UInt64, (String, Array[Int32])]
+}
+
+///|
+fn CutCache::new() -> CutCache {
+  { columns: 0, lines: Map([]), }
+}
+
+///|
+fn CutCache::cuts(
+  self : CutCache,
+  key : UInt64,
+  text : String,
+  columns : Int32,
+) -> Array[Int32] {
+  if self.columns != columns {
+    self.columns = columns
+    self.lines.clear()
+  }
+  if self.lines.get(key) is Some((old, parts)) && physical_equal(old, text) {
+    return parts
+  }
   let out = [0]
   let mut col = 0
   let mut offset = 0
   for c in text {
-    let width = if c == '\t' { 8 } else if c.to_int() >= 0x2e80 { 2 } else { 1 }
-    if col > 0 && col + width > columns {
+    if c == '\n' {
+      break
+    }
+    if col > 0 && col + code_width(c, col) > columns {
       out.push(offset)
       col = 0
     }
     offset += if c.to_int() > 65535 { 2 } else { 1 }
-    col += width
+    col += code_width(c, col)
   }
   out.push(offset)
+  self.lines[key] = (text, out)
   out
+}
+
+///|
+/// Anchor in source coordinates, before choosing a fragment in the new layout.
+fn CodeRows::anchor(self : CodeRows, row : Int32) -> (UInt64, Int32)? {
+  guard self.item(row) is Some(i) else { return None }
+  let block = self.at(i)
+  Some(((block.key + (i - block.item).to_uint64()) >> self.shift, block.from))
+}
+
+///|
+fn CodeRows::locate(self : CodeRows, line : UInt64, offset : Int32) -> Int32? {
+  if self.shift == 0 {
+    guard self.index(line) is Some(i) else { return None }
+    let b = self.at(i)
+    return Some(b.row + i - b.item)
+  }
+  let target = (line << self.shift) + offset.to_uint64()
+  let i = last_before(self.by_key.length(), i => self.by_key[i].key <= target)
+  guard i >= 0 && self.by_key[i].key >> self.shift == line else { return None }
+  let block = self.by_key[i]
+  guard block.cuts is Some(parts) else { return None }
+  Some(block.row + last_before(block.count, j => parts[j] <= offset))
+}
+
+///|
+fn CodePane::y(self : CodePane) -> Double {
+  self.list.node().scene().scroll_offset_d(self.list.id()).unwrap_or((0.0, 0.0)).1
+}
+
+///|
+fn CodePane::move_to(self : CodePane, y : Double) -> Unit {
+  if self.y() != y {
+    self.scroll.set_offset(0.0, y)
+    self.list.converge() |> ignore
+  }
+}
+
+///|
+fn readable(ink : @nb.Color, bg : @nb.Color) -> @nb.Color {
+  if contrast_ratio(ink, bg) >= 4.5 {
+    return ink
+  }
+  let black = @nb.Color::rgb(0, 0, 0)
+  let white = @nb.Color::rgb(255, 255, 255)
+  let target = if contrast_ratio(black, bg) > contrast_ratio(white, bg) {
+    black
+  } else {
+    white
+  }
+  let mut low = 0
+  let mut high = 100
+  while high - low > 1 {
+    let mid = (low + high) / 2
+    if contrast_ratio(mix_code(ink, target, mid), bg) >= 4.5 {
+      high = mid
+    } else {
+      low = mid
+    }
+  }
+  mix_code(ink, target, high)
 }
 
 ///|
@@ -209,13 +360,14 @@ fn Ui::code_row(
       () => if b.from == 0 { line.gutter } else { "" },
       size=11.0,
       color=p => {
-        if line.tint < 0 {
+        let raw = if line.tint < 0 {
           p.text_error
         } else if line.tint > 0 {
           p.success
         } else {
           p.text_muted
         }
+        readable(raw, code_bg(p, line.tint, false))
       },
       format=@engine.TextFormat::new(family=Mono, align=End),
       layout={
@@ -231,7 +383,7 @@ fn Ui::code_row(
     row,
     () => text,
     size=12.0,
-    color=p => p.text_primary,
+    color=p => readable(p.text_primary, code_bg(p, line.tint, false)),
     format=@engine.TextFormat::new(family=Mono),
     layout={
       ..@engine.LayoutStyle::default(),
@@ -266,7 +418,9 @@ fn Ui::code_pane(
   data : @signal.Signal[CodeRows],
   height : Double,
   gutter : Float,
-  label : String,
+  label : () -> String,
+  tr : (String) -> String,
+  visible~ : () -> Bool = () => true,
 ) -> CodePane {
   let viewport = self.surface(sc, parent, key~, layout={
     ..@engine.LayoutStyle::default()
@@ -276,6 +430,19 @@ fn Ui::code_pane(
     direction: Column,
     overflow: Clip,
   })
+  viewport.bind_layout(() => {
+    ..@engine.LayoutStyle::default()
+    .with_w(Pt(0.0))
+    .with_h(Pt(Float::from_double(height))),
+    flex_grow: if visible() {
+      1.0
+    } else {
+      0.0
+    },
+    direction: Column,
+    overflow: Clip,
+  })
+  sc.effect(() => self.driver.set_hidden(viewport, !visible()) |> ignore)
   let horizontal = self.driver.watch_scroll(viewport)
   let content = self.surface(sc, viewport)
   content.bind_layout(() => {
@@ -297,12 +464,20 @@ fn Ui::code_pane(
     viewport_h=height,
     () => data.get().height,
     (scope, row, r) => {
+      let mut identity : String? = None
+      let mut generation = 0UL
       @signal.for_each_in(
         scope,
         row,
         () => {
-          if r < data.get().height {
-            [data.writes().to_uint64() + 1UL]
+          let rows = data.get()
+          let control = rows.controls.get(r).map(c => c.key)
+          if control is None || identity != control {
+            generation += 1UL
+            identity = control
+          }
+          if r < rows.height {
+            [generation]
           } else {
             []
           }
@@ -318,8 +493,8 @@ fn Ui::code_pane(
             gap: 4.0,
           })
           let rows = data.peek()
-          if rows.controls.get(r) is Some(f) {
-            f(child, box)
+          if rows.controls.get(r) is Some(c) {
+            (c.build)(child, box, () => data.get().controls.get(r).unwrap_or(c))
           } else if rows.item(r) is Some(i) {
             let id = self.code_row(child, box, rows.at(i), i, gutter)
             nodes[r] = id
@@ -371,7 +546,24 @@ fn Ui::code_pane(
       }
     },
   )
-  self.driver.set_ax_label(content, label) |> ignore
+  list.node().bind_control_flags(() => @engine.ctrl_virtual_list)
+  self.driver.set_ax_role(list.node(), Some(List)) |> ignore
+  self.driver.set_ax_role(content, Some(Group)) |> ignore
+  self.bind_ax_label(sc, list.node(), label)
+  self.bind_ax_label(sc, content, label)
+  content.bind_style_deltas(() => {
+    [
+      {
+        mask: @engine.StateMask::focus_visible(),
+        patch: @engine.patch().outline(
+          2.0,
+          self.palette.get().focus_ring,
+          offset_pt=2.0,
+        ),
+      },
+    ]
+  })
+  self.selection_menu(sc, region, tr("Copy"), tr("Select all"))
   { list, scroll, horizontal, region, }
 }
 

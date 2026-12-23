@@ -138,8 +138,32 @@ pub fn Ui::empty_state(
 }
 
 ///|
-/// A placeholder block the size of content that is still loading. It does not move, so an idle
-/// window stays idle, and AX does not see it: say what is loading on the region around it.
+/// The light that crosses a skeleton from left to right: out of the block at phase 0, past it at
+/// `skeleton_light_end`.
+fn skeleton_light(under : @nb.Color) -> @engine.BoxFill {
+  // The same step in lightness needs far less white over a dark block than over a light one.
+  let bright = under.r() + under.g() + under.b() > 384
+  let clear = @nb.Color::rgba(255, 255, 255, 0)
+  let light = @nb.Color::rgba(255, 255, 255, if bright { 150 } else { 28 })
+  @engine.BoxFill::gradient(
+    Linear(100.0, [
+      { offset: -0.5, color: clear, },
+      { offset: -0.25, color: light, },
+      { offset: 0.0, color: clear, },
+    ]),
+  )
+}
+
+///|
+let skeleton_light_end : Double = 1.5
+
+///|
+/// A placeholder block the size of content that is still loading. AX does not see it: say what is
+/// loading on the region around it.
+///
+/// With `motion` a light crosses it, on every skeleton of the window in step, and the window draws
+/// frames while one is in view. Without it, or under reduced motion, the block is still and an
+/// idle window stays idle.
 pub fn Ui::skeleton(
   self : Ui,
   sc : @signal.Scope,
@@ -148,6 +172,7 @@ pub fn Ui::skeleton(
   width_pt? : Float,
   round~ : Bool = false,
   key~ : UInt64 = 0UL,
+  motion? : @signal.WorkbenchExt,
 ) -> @signal.NodeHandle {
   let base = @engine.LayoutStyle::default().with_h(Pt(height_pt))
   let node = self.add_box(sc, parent, key, layout={
@@ -158,9 +183,15 @@ pub fn Ui::skeleton(
     flex_shrink: 0.0,
   })
   node.bind_paint(() => {
+    let bg = self.palette.get().bg_hover
     Some({
       ..@engine.PaintStyle::default(),
-      bg: self.palette.get().bg_hover,
+      bg,
+      fill: if motion is Some(_) {
+        skeleton_light(bg)
+      } else {
+        @engine.BoxFill::none()
+      },
       radius: @nb.Corners::all(
         if round {
           height_pt * 0.5
@@ -170,6 +201,10 @@ pub fn Ui::skeleton(
       ),
     })
   })
+  if motion is Some(ext) {
+    ext.loop_fill_phase(node, from=0.0, to=skeleton_light_end, period_ms=1800UL)
+    |> ignore
+  }
   self.driver.set_ax_hidden(node, true) |> ignore
   node
 }

@@ -1100,7 +1100,7 @@ pub fn Ui::set_palette(Self, Palette) -> Unit
 pub fn Ui::set_theme(Self, Theme) -> Unit
 pub fn Ui::sheet(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, side? : SheetSide, size? : () -> SheetSize, dismiss_on_outside? : Bool, drag_handle? : Bool, motion? : @signal.WorkbenchExt, on_exit_done? : () -> Unit) -> Bool
 pub fn Ui::shortcut_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> UInt32, (UInt32) -> Unit, validate? : (UInt32) -> String, placeholder? : String, enabled? : () -> Bool, show_label? : Bool, width? : Float) -> @signal.NodeHandle
-pub fn Ui::skeleton(Self, @signal.Scope, @signal.NodeHandle, height_pt~ : Float, width_pt? : Float, round? : Bool, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::skeleton(Self, @signal.Scope, @signal.NodeHandle, height_pt~ : Float, width_pt? : Float, round? : Bool, key? : UInt64, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double, (Double) -> Unit, on_commit? : (Double) -> Unit, min? : Double, max? : Double, step? : Double, page_steps? : Int32, enabled? : () -> Bool, width_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle
 pub fn Ui::sortable(Self, @signal.NodeHandle, SortGroup, () -> SortPosition, () -> String, columns? : Int32, handle? : @signal.NodeHandle, scroll? : @signal.Scroll, enabled? : () -> Bool) -> Unit
 pub fn Ui::sortable_empty(Self, @signal.NodeHandle, SortGroup, UInt64) -> Unit

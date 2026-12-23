@@ -765,6 +765,7 @@ type WorkbenchExt
 pub fn WorkbenchExt::accepted_frames(Self) -> Int32
 pub fn WorkbenchExt::accepted_host_caps(Self) -> UInt32
 pub fn WorkbenchExt::attach(Self, ExtPart, owner? : Scope, first? : Bool) -> Unit
+pub fn WorkbenchExt::bind_fill_phase(Self, NodeHandle, () -> Double) -> Unit
 pub fn WorkbenchExt::bind_icon(Self, NodeHandle, () -> (@engine.IconSource, @nativebit.Color)?) -> Unit
 pub fn WorkbenchExt::bind_surface(Self, NodeHandle, () -> @engine.SurfaceSpec?) -> Unit
 pub fn WorkbenchExt::bind_transform(Self, NodeHandle, () -> @engine.TransformStyle, deltas? : Array[@engine.TransformDelta]) -> Unit
@@ -776,6 +777,7 @@ pub fn WorkbenchExt::held_icons(Self) -> Int32
 pub fn WorkbenchExt::host_caps(Self) -> UInt32
 pub fn WorkbenchExt::install(Self) -> Bool
 pub fn WorkbenchExt::last_accepted(Self) -> (FixedArray[Byte], FixedArray[Byte]?, UInt32)?
+pub fn WorkbenchExt::loop_fill_phase(Self, NodeHandle, from~ : Double, to~ : Double, period_ms~ : UInt64) -> Bool
 pub fn WorkbenchExt::new(SceneDriver, host_caps? : UInt32, clock? : () -> UInt64, metrics_gen? : () -> UInt32, icon_port? : &@engine.IconPort) -> Self
 pub fn WorkbenchExt::part_count(Self) -> Int32
 pub fn[S : @engine.SurfacePort] WorkbenchExt::poll_surfaces(Self, S) -> Bool

@@ -331,7 +331,8 @@ fn WorkbenchExt::write_springs(
 }
 
 ///|
-/// Turns the springs declared with `set_springs` off or back on.
+/// Turns the springs declared with `set_springs` and the loops of
+/// `loop_fill_phase` off or back on.
 ///
 /// Turned off, what is moving is drawn at its target by the next frame staged,
 /// which leaves no spring to ask for another, and later changes show at once.
@@ -349,6 +350,9 @@ pub fn WorkbenchExt::set_reduced_motion(
   self.driver.graph.run_or_defer(() => {
     for key, _ in self.springs {
       self.write_springs(key)
+    }
+    if self.driver.scene.has_fill_loops() {
+      self.driver.scene.mark_dirty(@engine.dirty_paint)
     }
   })
 }
@@ -397,6 +401,7 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
     },
     needs_frame=() => {
       d.scene.has_active_springs() ||
+      d.scene.has_moving_fill() ||
       self.parts.iter().any(p => p.live && (p.needs_frame)()) ||
       (d.pictures is Some(b) && (b.needs_frame)(d, self))
     },
@@ -464,6 +469,7 @@ fn WorkbenchExt::encode(
     (b.paint)(self.driver, scale)
   }
   self.sync_icons()
+  scene.set_fill_clock(now, still=self.fills_rest())
   guard scene.needs_ext_encode() else {
     self.staged_caps = 0U
     return None

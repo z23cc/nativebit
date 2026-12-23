@@ -1,0 +1,258 @@
+///|
+/// One button of a toolbar. `key` is its node key, unique in the window. `glyph`, when given, is
+/// what it shows, with `label` as its tooltip and name; in the "more" menu it is the label either
+/// way. `checked` makes it a toggle that shows whether it is on.
+pub struct ToolbarItem {
+  key : UInt64
+  label : String
+  glyph : String
+  priv on_press : () -> Unit
+  priv enabled : () -> Bool
+  priv checked : (() -> Bool)?
+}
+
+///|
+pub fn ToolbarItem::new(
+  key : UInt64,
+  label : String,
+  on_press : () -> Unit,
+  glyph~ : String = "",
+  enabled~ : () -> Bool = always,
+  checked? : () -> Bool,
+) -> ToolbarItem {
+  { key, label, glyph, on_press, enabled, checked, }
+}
+
+///|
+/// How many of `widths`, from the front, fit in `room`: all of them, or as many as leave `more`
+/// for the button that holds the rest.
+pub fn overflow_count(
+  widths : Array[Float],
+  room : Float,
+  more : Float,
+) -> Int32 {
+  let mut used : Float = 0.0
+  let mut with_more = 0
+  for i, w in widths {
+    used = used + w
+    if used + more <= room {
+      with_more = i + 1
+    }
+  }
+  if used <= room {
+    widths.length()
+  } else {
+    with_more
+  }
+}
+
+///|
+/// A row of buttons in `groups`, with a line between groups. Items that do not fit the width move,
+/// last first, into a "more" menu at the end, and come back when there is room; the row takes the
+/// whole width of its parent, so what it shows never changes the width it has. The menu needs a
+/// layered root.
+///
+/// The row is one Tab stop: Left, Right, Home and End move between the buttons, Space and Return
+/// press one, and Tab comes back to the last one used. Focus on a button that moves into the menu
+/// goes to the "more" button. AX reads a group named `label`; a toggle is a check box, since NBAX
+/// v5 has neither a toolbar role nor a pressed state.
+pub fn Ui::toolbar(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  groups : Array[Array[ToolbarItem]],
+  enabled~ : () -> Bool = always,
+  more_label~ : String = "More",
+) -> @signal.NodeHandle {
+  let items : Array[ToolbarItem] = []
+  // Whether the item opens a group, and so has a line before it.
+  let opens : Array[Bool] = []
+  for group in groups {
+    for i, item in group {
+      opens.push(i == 0 && !items.is_empty())
+      items.push(item)
+    }
+  }
+  let count = items.length()
+  let root = self.add_box(sc, parent, key, layout={
+    ..@engine.LayoutStyle::default().with_w(Pct(100.0)),
+    direction: Row,
+    align_items: Center,
+    flex_shrink: 1.0,
+    overflow: Clip,
+  })
+  roving_horizontal(root) |> ignore
+  self.driver.set_ax_role(root, Some(Group)) |> ignore
+  self.driver.set_ax_label(root, label) |> ignore
+  let room = self.driver.watch_layout(root)
+  let widths : Array[() -> Float] = []
+  // The slots read the count as they are made, before there is a width to count.
+  let measured = sc.signal(false)
+  let shown = sc.memo(() => {
+    let w = room().w
+    if !measured.get() || w <= 0.0 {
+      count
+    } else {
+      overflow_count(Array::makei(count, i => widths[i]()), w, widths[count]())
+    }
+  })
+  let entry = sc.signal(0)
+  let focused : Array[() -> Bool] = []
+  let on = (item : ToolbarItem) => enabled() && (item.enabled)()
+  for i, item in items {
+    let slot = self.fold_slot(sc, root, part_key(item.key, 0x54424C53UL), () => {
+      i < shown.get()
+    })
+    widths.push(slot.width)
+    if opens[i] {
+      self.toolbar_line(sc, slot.content)
+    }
+    let checked = () => item.checked is Some(f) && f()
+    let node = self.glyph_button(
+      sc,
+      slot.content,
+      item.key,
+      () => if item.glyph.is_empty() { item.label } else { item.glyph },
+      () => item.label,
+      item.on_press,
+      enabled=() => on(item),
+      lit=checked,
+      flags=() => {
+        if entry.get() == i {
+          @engine.ctrl_roving_selected
+        } else {
+          0U
+        }
+      },
+    )
+    if item.checked is Some(_) {
+      sc.effect(() => {
+        self.driver.set_ax_role(node, Some(CheckBox(checked()))) |> ignore
+      })
+    }
+    if !item.glyph.is_empty() {
+      self.tooltip(sc, part_key(item.key, 0x54424C54UL), node, () => item.label)
+    }
+    let focus = self.driver.watch_focus(node)
+    focused.push(focus)
+    sc.effect(() => if focus() { entry.set_if_changed(i) |> ignore })
+  }
+  let more_slot = self.fold_slot(sc, root, part_key(key, 0x54424D53UL), () => {
+    shown.get() < count
+  })
+  widths.push(more_slot.width)
+  let menu_id = part_key(key, 0x54424D4EUL)
+  let model = sc.signal(MenuModel::closed())
+  let rows = (_ : UInt64) => {
+    let out : Array[MenuItem] = []
+    for i in shown.get()..<count {
+      let item = items[i]
+      if opens[i] && !out.is_empty() {
+        out.push(menu_separator(part_key(item.key, 0x53455041UL)))
+      }
+      out.push({
+        ..menu_action(
+          item.key,
+          item.label,
+          i.reinterpret_as_uint(),
+          disabled=!on(item),
+        ),
+        checked: item.checked.map(f => f()),
+      })
+    }
+    out
+  }
+  self.menu_button_glyph(
+    sc,
+    more_slot,
+    part_key(key, 0x54424D42UL),
+    more_label,
+    menu_id,
+    model,
+    rows,
+    i => (items[i.reinterpret_as_int()].on_press)(),
+    enabled,
+    () => shown.get() < count,
+  )
+  sc.effect(() => {
+    let n = shown.get()
+    for i in n..<count {
+      if focused[i]() {
+        self.focus_soon(more_slot.content)
+      }
+    }
+  })
+  measured.set(true)
+  root
+}
+
+///|
+/// The line before a group, with the room around it.
+fn Ui::toolbar_line(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+) -> Unit {
+  let line = self.add_box(sc, parent, 0UL)
+  line.bind_layout(() => {
+    let m = self.metrics.get()
+    {
+      ..@engine.LayoutStyle::default()
+      .with_w(Pt(1.0))
+      .with_h(Pt(m.control_h() * 0.6)),
+      flex_shrink: 0.0,
+      margin_l: m.space(Xs),
+      margin_r: m.space(Xs),
+    }
+  })
+  line.bind_paint(() => {
+    Some({ ..@engine.PaintStyle::default(), bg: self.palette.get().border, })
+  })
+}
+
+///|
+/// The "…" button of a row whose overflow is a menu. The menu closes when `needed` stops holding,
+/// since its button is gone with it.
+fn Ui::menu_button_glyph(
+  self : Ui,
+  sc : @signal.Scope,
+  slot : FoldSlot,
+  key : UInt64,
+  label : String,
+  menu_id : UInt64,
+  model : @signal.Signal[MenuModel],
+  rows : (UInt64) -> Array[MenuItem],
+  on_pick : (UInt32) -> Unit,
+  enabled : () -> Bool,
+  needed : () -> Bool,
+) -> Unit {
+  let open = sc.memo(() => model.get().is_open())
+  let set_open = (want : Bool) => {
+    if want == open.peek() || (want && !enabled()) {
+      return
+    }
+    model.set(
+      if want {
+        menu_update(model.peek(), Open(menu_id), rows).0
+      } else {
+        MenuModel::closed()
+      },
+    )
+  }
+  let node = self.glyph_button(
+    sc,
+    slot.content,
+    key,
+    () => "…",
+    () => if open.get() { "\{label}, expanded" } else { label },
+    () => set_open(!open.peek()),
+    enabled~,
+    lit=() => open.get(),
+    keys=() => [(@engine.chord_key(0U, @engine.vk_down), () => set_open(true))],
+  )
+  self.driver.on_ax_expand(node, set_open) |> ignore
+  sc.effect(() => if !needed() || !enabled() { set_open(false) })
+  self.menu(sc, model, rows, on_pick, anchor_key=key)
+}

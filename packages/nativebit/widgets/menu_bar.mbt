@@ -177,8 +177,8 @@ pub fn MenuBar::bindings(self : MenuBar) -> Array[(UInt32, () -> Unit)] {
 
 ///|
 /// A menu bar inside the window, for a host without one of its own. Each entry of `menus` is a
-/// root menu: its key is the menu id `items` is asked for. The caller owns `model`; one menu is
-/// open at a time.
+/// root menu: its key is the menu id `items` is asked for, unique in the window as every menu id
+/// is. The caller owns `model`; one menu is open at a time.
 ///
 /// A press opens a menu; with one open the pointer opens the others by moving over their names.
 /// Left and Right move between names, and from an open menu to the next one except where they open
@@ -202,6 +202,7 @@ pub fn Ui::menu_bar(
   width~ : Float = 220.0,
 ) -> MenuBar {
   let scene = self.scene()
+  let menus = menus.copy()
   let node_key = (menu_id : UInt64) => {
     part_key(part_key(key, 0x4D424152UL), menu_id)
   }

@@ -464,6 +464,24 @@ pub(all) struct EditorDiagnostic {
   message : String
 }
 
+pub struct EmojiPickerSpec {
+  columns : Int32
+  rows : Int32
+  recents : () -> Array[String]
+  tone : () -> SkinTone
+  on_tone : ((SkinTone) -> Unit)?
+  label : String
+  search_label : String
+  recents_label : String
+  empty_text : String
+  tone_label : String
+  tone_names : Array[String]
+}
+pub fn EmojiPickerSpec::new(columns? : Int32, rows? : Int32, recents? : () -> Array[String], tone? : () -> SkinTone, on_tone? : (SkinTone) -> Unit, label? : String, search_label? : String, recents_label? : String, empty_text? : String, tone_label? : String, tone_names? : Array[String]) -> Self
+
+type EmojiSet
+pub fn EmojiSet::new(Array[Bytes], Array[(Int32, Int32)], newest? : (Int32, Int32)) -> Self
+
 type FoldMap
 pub fn FoldMap::is_folded(Self, Int32) -> Bool
 pub fn FoldMap::new(String) -> Self
@@ -764,6 +782,16 @@ pub fn[A] Shortcut::from_chord(UInt32, UInt32, A) -> Self[A]?
 pub fn[A] Shortcut::primary(UInt32, Char, A, shift? : Bool) -> Self[A]?
 
 #derive(Eq, @debug.Debug)
+pub(all) enum SkinTone {
+  Untoned
+  Light
+  MediumLight
+  Medium
+  MediumDark
+  Dark
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum SliderEvent {
   DragStart(Double)
   DragMove(Double)
@@ -1025,6 +1053,7 @@ pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scop
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn[T] Ui::draggable(Self, @signal.NodeHandle, DragGroup[T], () -> T, enabled? : () -> Bool) -> Bool
 pub fn[T] Ui::drop_target(Self, @signal.NodeHandle, DragGroup[T], (T) -> Bool, (T) -> Unit) -> () -> Bool
+pub fn Ui::emoji_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, EmojiSet, (String) -> Unit, spec? : EmojiPickerSpec, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::empty_state(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? : () -> String, build? : (@signal.NodeHandle) -> Unit, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]
 pub fn Ui::hover_card(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, (Bool) -> Unit, (@signal.Scope, @signal.NodeHandle) -> Unit, label? : String, placement? : @engine.Placement, width? : () -> Float, open_delay_ms? : Int32, close_delay_ms? : Int32, enabled? : () -> Bool, fade_out? : @signal.WorkbenchExt) -> Bool

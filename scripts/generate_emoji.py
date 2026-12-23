@@ -59,7 +59,7 @@ def load(name: str, source: Path | None) -> bytes:
 
 
 def toned(emoji: str, tone: str, bases: set[str]) -> str:
-    """`Emoji::with_tone` in packages/nativebit/widgets/emoji_set.mbt, kept the same."""
+    """`EmojiSet::glyph` in packages/nativebit/widgets/emoji_picker.mbt, kept the same."""
     out = ""
     previous = ""
     for ch in emoji:

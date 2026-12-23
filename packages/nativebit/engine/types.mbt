@@ -298,13 +298,17 @@ fn TextStyle::lays_out_unlike(self : TextStyle, other : TextStyle) -> Bool {
 }
 
 ///|
+/// Shared, because reconcile takes one for every box.
+let default_text_style : TextStyle = {
+  font_size_pt: 14.0,
+  color: @nb.Color::rgb(255, 255, 255),
+  wrap: true,
+  format: { bits: 0U, line_height: 0.0, runs: None, ops: None, },
+}
+
+///|
 pub fn TextStyle::default() -> TextStyle {
-  {
-    font_size_pt: 14.0,
-    color: @nb.Color::rgb(255, 255, 255),
-    wrap: true,
-    format: TextFormat::plain(),
-  }
+  default_text_style
 }
 
 ///|

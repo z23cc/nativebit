@@ -47,7 +47,7 @@ const EllipsisBit : UInt32 = 0x20U
 
 ///|
 pub fn TextFormat::plain() -> TextFormat {
-  { bits: 0U, line_height: 0.0, runs: None, ops: None, }
+  default_text_style.format
 }
 
 ///|

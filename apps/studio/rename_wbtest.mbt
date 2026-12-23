@@ -156,3 +156,17 @@ test "renamed text rejects split surrogates and positions outside the source" {
     )
   }
 }
+
+///|
+test "rename accepts identifiers and rejects reserved words and invalid names" {
+  for
+    name in [
+      "import", "and", "letrec", "throw", "declare", "var", "readonly", "fn", "_",
+      "foo-bar", "2foo",
+    ] {
+    assert_false(rename_identifier(name), msg=name)
+  }
+  for name in ["typealias", "traitalias", "foo", "_value", "Bar2"] {
+    assert_true(rename_identifier(name), msg=name)
+  }
+}

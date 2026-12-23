@@ -112,15 +112,18 @@ pub fn Choice::new(UInt64, String, disabled? : Bool) -> Self
 pub struct CodeEditor {
   // private fields
 }
+pub fn CodeEditor::add_selection(Self, Int32, Int32) -> Bool
 pub fn CodeEditor::buffer(Self) -> @signal.TextBuffer
 pub fn CodeEditor::can_redo(Self) -> Bool
 pub fn CodeEditor::can_undo(Self) -> Bool
 pub fn CodeEditor::checkpoint(Self) -> Unit
+pub fn CodeEditor::clear_secondary_selections(Self) -> Bool
 pub fn CodeEditor::display_spans(Self) -> Array[@engine.TextSpan]
 pub fn CodeEditor::find_next(Self) -> Bool
 pub fn CodeEditor::find_previous(Self) -> Bool
 pub fn CodeEditor::is_composing(Self) -> Bool
 pub fn CodeEditor::language(Self) -> CodeLanguage
+pub fn CodeEditor::last_relexed_lines(Self) -> Int32
 pub fn CodeEditor::match_count(Self) -> Int32
 pub fn CodeEditor::new(@signal.SceneDriver, @signal.Scope, String, language? : CodeLanguage) -> Self
 pub fn CodeEditor::query(Self) -> String
@@ -129,11 +132,15 @@ pub fn CodeEditor::record(Self, @engine.EditOp) -> Unit
 pub fn CodeEditor::redo(Self) -> Bool
 pub fn CodeEditor::replace_all(Self) -> Bool
 pub fn CodeEditor::replace_current(Self) -> Bool
+pub fn CodeEditor::replace_selections(Self, String) -> Bool
 pub fn CodeEditor::replacement_buffer(Self) -> @signal.TextBuffer
 pub fn CodeEditor::reveal_range(Self, Int32, String) -> Bool
+pub fn CodeEditor::select_next_occurrence(Self) -> Bool
 pub fn CodeEditor::selection_range(Self) -> (Int32, Int32)
+pub fn CodeEditor::selections(Self) -> Array[(Int32, Int32)]
 pub fn CodeEditor::set_query(Self, String) -> Bool
 pub fn CodeEditor::set_replacement(Self, String) -> Bool
+pub fn CodeEditor::set_selections(Self, Array[(Int32, Int32)]) -> Bool
 pub fn CodeEditor::text(Self) -> String
 pub fn CodeEditor::undo(Self) -> Bool
 
@@ -206,6 +213,14 @@ pub fn[A] CommandRegistry::items(Self[A]) -> Array[CommandItem]
 pub fn[A] CommandRegistry::new(@signal.Scope, (A) -> Unit) -> Self[A]
 pub fn[A] CommandRegistry::register(Self[A], @signal.Scope, Array[Command[A]]) -> Bool
 pub fn[A] CommandRegistry::run(Self[A], UInt32) -> Bool
+
+pub struct CompletionRequest {
+  source : String
+  start : Int32
+  end : Int32
+  prefix : String
+  // private fields
+}
 
 #derive(Eq, @debug.Debug)
 pub struct ControlStyle {
@@ -284,6 +299,59 @@ pub(all) enum DataGridSortDir {
   Ascending
   Descending
 }
+
+pub struct DiagnosticRequest {
+  source : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DiagnosticSeverity {
+  Error
+  Warning
+  Info
+}
+
+pub struct EditorAssist {
+  // private fields
+}
+pub fn EditorAssist::accept_completion(Self) -> Bool
+pub fn EditorAssist::cancel_completion(Self) -> Bool
+pub fn EditorAssist::complete(Self) -> Bool
+pub fn EditorAssist::completion_index(Self) -> Int32
+pub fn EditorAssist::completions(Self) -> Array[String]
+pub fn EditorAssist::decorate(Self, Array[@engine.TextSpan]) -> Array[@engine.TextSpan]
+pub fn EditorAssist::diagnose(Self) -> Bool
+pub fn EditorAssist::diagnostic_at_caret(Self) -> EditorDiagnostic?
+pub fn EditorAssist::diagnostics(Self) -> Array[EditorDiagnostic]
+pub fn EditorAssist::new(@signal.Scope, CodeEditor) -> Self
+pub fn EditorAssist::next_completion(Self) -> Bool
+pub fn EditorAssist::next_diagnostic(Self) -> Bool
+pub fn EditorAssist::previous_completion(Self) -> Bool
+pub fn EditorAssist::previous_diagnostic(Self) -> Bool
+pub fn EditorAssist::publish_completions(Self, CompletionRequest, Array[String]) -> Bool
+pub fn EditorAssist::publish_diagnostics(Self, DiagnosticRequest, Array[EditorDiagnostic]) -> Bool
+pub fn EditorAssist::request_completion(Self) -> CompletionRequest?
+pub fn EditorAssist::request_diagnostics(Self) -> DiagnosticRequest?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EditorDiagnostic {
+  start : Int32
+  end : Int32
+  severity : DiagnosticSeverity
+  message : String
+}
+
+pub struct FoldMap {
+  // private fields
+}
+pub fn FoldMap::is_folded(Self, Int32) -> Bool
+pub fn FoldMap::new(String) -> Self
+pub fn FoldMap::reveal(Self, Int32) -> Unit
+pub fn FoldMap::source_line(Self, Int32) -> Int32?
+pub fn FoldMap::toggle(Self, Int32) -> Bool
+pub fn FoldMap::unfold_all(Self) -> Unit
+pub fn FoldMap::visible_line(Self, Int32) -> Int32?
+pub fn FoldMap::visible_text(Self) -> String
 
 pub struct Form {
   // private fields
@@ -589,7 +657,7 @@ pub struct Ui {
 pub fn Ui::adaptive_columns(Self, @signal.Scope, min_width~ : Float, gap? : Float, max_columns? : Int32, width? : () -> Float) -> @signal.Memo[Int32]
 pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, focusable? : Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
-pub fn Ui::code_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, CodeEditor, width~ : Float, height~ : Float, find_open? : () -> Bool, size? : () -> (Float, Float)) -> @signal.NodeHandle
+pub fn Ui::code_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, CodeEditor, width~ : Float, height~ : Float, find_open? : () -> Bool, size? : () -> (Float, Float), assist? : EditorAssist) -> @signal.NodeHandle
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::combo_box(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, search_label? : String, empty_label? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::command_palette(Self, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], () -> Array[CommandItem], (UInt32) -> Unit, title? : String, placeholder? : String, width? : Float, visible_rows? : Int32) -> Bool

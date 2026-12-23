@@ -67,6 +67,8 @@ Builds use the SDK containing the CLI. The CLI creates a temporary workspace und
 
 Studio puts buffer navigation next to the window title and groups editing, file and project actions in the [AppKit toolbar](docs/studio.md#native-macos-toolbar). Press **⇧⌘P** for [window commands](docs/studio.md#window-commands), including **Show Activity**. Press **⌘F** for Find and Replace or **⇧⌘F** to search the project. On macOS 26 and later, apps linked against the macOS 26 SDK or newer get the system Liquid Glass toolbar. Code, file lists, search results and terminal output keep opaque backgrounds.
 
+In a MoonBit file, press **⌘D** repeatedly to edit matching selections together. **Ctrl+Space** offers completions, **F8** visits delimiter errors and **⇧⌘O** opens the [folded source navigator](docs/editor.md#studio-editing-tools). Press **Return** to jump back to the selected line.
+
 ![NativeBit Studio with a native macOS toolbar above the file browser, editor and terminal](docs/studio-toolbar.png)
 
 [Project search with highlighted matches](docs/studio-search.png) · [Studio command palette](docs/studio-commands.png)

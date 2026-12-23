@@ -822,11 +822,21 @@ fn[X : FramePoints] SceneDriver::stage_frame(
         self.staged_caret = caret.map(value => (self.ime_session, value))
         self.overlay_revision = revision
       } else {
-        if self.overlay_revision is Some(_) {
+        if self.overlay_revision is Some(_) ||
+          (self.code is Some(h) && h.decorations is Some(_)) {
           self.scene.clear_all_text_overlays()
         }
         self.staged_caret = None
         self.overlay_revision = revision
+      }
+      // The primary overlay owns reveal and IME. Add decorations only after
+      // its final post-scroll pass, including diagnostics on unfocused fields.
+      if early is None &&
+        self.code is Some(h) &&
+        h.decorations is Some(painters) {
+        for paint in painters {
+          paint(shaper)
+        }
       }
     }
     // Effects of this pass may have mounted the window's first text field.

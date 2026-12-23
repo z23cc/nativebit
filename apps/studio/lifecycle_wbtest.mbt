@@ -355,6 +355,7 @@ fn LifecycleReplay::snapshot(
       17U => TabPanel
       19U => ListBox
       20U => ListOption((flags & 128U) != 0U, (flags & 1024U) != 0U)
+      21U => Tooltip
       22U => Status
       23U => ModalDialog
       24U => ErrorMessage

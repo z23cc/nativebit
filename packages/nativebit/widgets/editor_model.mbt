@@ -27,13 +27,18 @@ pub struct CodeEditor {
   priv replacement : @signal.TextBuffer
   priv language : CodeLanguage
   priv mut history : @engine.EditHistory
+  priv multi : @signal.Signal[Array[(Int32, Int32)]]
+  priv mut steps : Array[MultiStep]
   /// The committed source as `history` last left it.
   priv mut known : String
   /// Bumped on every change of `history`, so `can_undo` and `can_redo` are reactive.
   priv history_rev : @signal.Signal[Int32]
   /// The committed query, which changes less often than what its field shows.
   priv needle : @signal.Memo[String]
-  priv syntax : @signal.Memo[Array[@engine.TextSpan]]
+  priv scope : @signal.Scope
+  priv source : @signal.Memo[String]
+  priv mut syntax : @signal.Memo[HighlightResult]?
+  priv mut multi_hooks : MultiHooks?
   priv matches : @signal.Memo[Array[Int32]]
 }
 
@@ -67,9 +72,8 @@ pub fn CodeEditor::new(
     query.display() |> ignore
     query.text()
   })
-  let syntax = scope.memo(() => syntax_spans(source.get(), language))
   let matches = scope.memo(() => find_all(source.get(), needle.get()))
-  {
+  let editor : CodeEditor = {
     driver,
     doc,
     query,
@@ -77,11 +81,17 @@ pub fn CodeEditor::new(
     language,
     history: @engine.EditHistory::empty(),
     known: text,
+    multi: scope.signal([]),
+    steps: [],
     history_rev: scope.signal(0),
     needle,
-    syntax,
+    scope,
+    source,
+    syntax: None,
+    multi_hooks: None,
     matches,
   }
+  editor
 }
 
 ///|
@@ -161,6 +171,8 @@ fn CodeEditor::resync(self : CodeEditor) -> Bool {
     return true
   }
   self.known = self.text()
+  self.keep_ranges([])
+  self.steps.clear()
   self.set_history(@engine.EditHistory::empty())
   false
 }
@@ -187,6 +199,7 @@ fn CodeEditor::set_history(
 /// routes the field's ops here. An edit of a document the history no longer describes starts a
 /// new history.
 pub fn CodeEditor::record(self : CodeEditor, op : @engine.EditOp) -> Unit {
+  guard !self.doc.is_composing() else { return }
   let now = self.doc.text()
   let at = op.start_u16
   let rest = at + op.inserted.length()
@@ -196,9 +209,15 @@ pub fn CodeEditor::record(self : CodeEditor, op : @engine.EditOp) -> Unit {
     op.removed +
     now.unsafe_substring(start=rest, end=now.length()) ==
     self.known
-  let base = if held { self.history } else { @engine.EditHistory::empty() }
-  self.known = now
-  self.set_history(base.push(op))
+  if held && self.multi_hooks is Some(hooks) && (hooks.mirror)(self, op) {
+    return
+  }
+  if !held {
+    self.history = @engine.EditHistory::empty()
+    self.steps.clear()
+  }
+  self.keep_ranges([])
+  self.push_single(op)
 }
 
 ///|
@@ -217,6 +236,7 @@ fn CodeEditor::show(self : CodeEditor, state : @engine.TextEditState) -> Bool {
   guard self.driver.set_edit_state(self.doc, state) || self.doc.state() == state else {
     return false
   }
+  self.keep_ranges([])
   self.known = self.doc.text()
   self.driver.reveal_selection(self.doc) |> ignore
   true
@@ -232,6 +252,7 @@ pub fn CodeEditor::undo(self : CodeEditor) -> Bool {
   }
   let (edit, history, applied) = self.history.undo(self.doc.state())
   guard applied && self.show(edit) else { return false }
+  self.restore_ranges(self.history.undo_len(), true)
   self.set_history(history)
   true
 }
@@ -244,6 +265,7 @@ pub fn CodeEditor::redo(self : CodeEditor) -> Bool {
   }
   let (edit, history, applied) = self.history.redo(self.doc.state())
   guard applied && self.show(edit) else { return false }
+  self.restore_ranges(history.undo_len(), false)
   self.set_history(history)
   true
 }
@@ -365,7 +387,7 @@ fn CodeEditor::replace_with(
   )
   guard self.show(next) else { return false }
   if op is Some(op) {
-    self.set_history(self.history.push(op))
+    self.push_single(op)
   }
   true
 }
@@ -444,23 +466,40 @@ pub fn CodeEditor::reveal_range(
 
 ///|
 /// The document's colour spans as shown now: the syntax, with every match of the query on top
-/// and the selected match in its own colour; none while the document composes. Reactive.
+/// and secondary selections above the matches. None while the document composes. Reactive.
 pub fn CodeEditor::display_spans(self : CodeEditor) -> Array[@engine.TextSpan] {
   self.doc.display() |> ignore
   if self.doc.is_composing() {
     return []
   }
-  let syntax = self.syntax.get()
+  let syntax = self.highlight().spans
   let matches = self.matches.get()
-  if matches.is_empty() {
-    return syntax
-  }
-  let result = []
+  let highlights : Array[@engine.TextSpan] = []
   let query_len = self.needle.get().length()
   let (start, finish) = self.doc.selection()
+  for at in matches {
+    let end = at + query_len
+    let color = if at == start && end == finish {
+      @nb.Color::rgb(255, 220, 123)
+    } else {
+      @nb.Color::rgb(128, 217, 232)
+    }
+    highlights.push({ start: at, end, color, })
+  }
+  overlay_spans(overlay_spans(syntax, highlights), self.secondary_spans())
+}
+
+///|
+fn overlay_spans(
+  syntax : Array[@engine.TextSpan],
+  highlights : Array[@engine.TextSpan],
+) -> Array[@engine.TextSpan] {
+  guard !highlights.is_empty() else { return syntax }
+  let result = []
   let mut syntax_index = 0
   let mut covered = 0
-  for at in matches {
+  for highlight in highlights {
+    let at = highlight.start
     while syntax_index < syntax.length() {
       let span = syntax[syntax_index]
       if span.start >= at {
@@ -476,14 +515,8 @@ pub fn CodeEditor::display_spans(self : CodeEditor) -> Array[@engine.TextSpan] {
       }
       syntax_index += 1
     }
-    let end = at + query_len
-    let color = if at == start && end == finish {
-      @nb.Color::rgb(255, 220, 123)
-    } else {
-      @nb.Color::rgb(128, 217, 232)
-    }
-    result.push({ start: at, end, color, })
-    covered = end
+    result.push(highlight)
+    covered = highlight.end
   }
   for index in syntax_index..<syntax.length() {
     let span = syntax[index]
@@ -492,4 +525,14 @@ pub fn CodeEditor::display_spans(self : CodeEditor) -> Array[@engine.TextSpan] {
     }
   }
   result
+}
+
+///|
+fn CodeEditor::push_single(self : CodeEditor, op : @engine.EditOp) -> Unit {
+  if self.multi_hooks is Some(hooks) {
+    (hooks.push)(self, op)
+  } else {
+    self.known = self.doc.text()
+    self.set_history(self.history.push(op))
+  }
 }

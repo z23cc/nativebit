@@ -58,6 +58,10 @@ class StudioSmokeTests(unittest.TestCase):
         self.layout = Path(layout_dir.name).resolve() / "layout.json"
         self.demo = self.root / "demo.mbt"
         self.demo.write_bytes(DEMO_SOURCE)
+        (self.root / "moon.mod").write_text('name = "nativebit/studio_demo"\n', encoding="utf-8")
+        (self.root / "moon.pkg").write_text('pkgtype(kind: "executable")\n', encoding="utf-8")
+        subprocess.run(["moon", "check", "--target", "native", "--deny-warn"],
+                       cwd=self.root, check=True, timeout=30)
         self.unrelated = self.root / "untouched.txt"
         self.unrelated.write_bytes(UNRELATED_CONTENT)
 

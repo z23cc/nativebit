@@ -314,6 +314,7 @@ pub fn SceneDriver::ax_revision(Self) -> Int32
 pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind, @host.FileDialogSpec, (@host.DialogResult) -> Unit) -> Result[UInt64, String]
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame_ext(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
+pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.CodeDecoration], on_hover? : (Int32?) -> Unit) -> Bool
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool

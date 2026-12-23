@@ -219,6 +219,13 @@ fn SceneDriver::apply_pointer_inner(
   mods : UInt32,
 ) -> Unit {
   guard button is Primary else { return }
+  if self.code is Some(hook) && hook.decorations is Some(_) {
+    for cf in hook.fields {
+      if cf.hover_code is Some(hover) {
+        hover(x, y, phase is Move && self.pointer is None)
+      }
+    }
+  }
   match phase {
     Down => {
       // A press with nothing focusable under it leaves focus, and so the

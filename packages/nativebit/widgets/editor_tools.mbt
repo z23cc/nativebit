@@ -1,0 +1,378 @@
+///|
+priv struct EditorTools {
+  assist : EditorAssist
+  folds : @signal.Signal[(FoldMap, Int32)?]
+}
+
+///|
+fn EditorTools::decorations(
+  self : EditorTools,
+  palette : Palette,
+) -> Array[@engine.CodeDecoration] {
+  let out : Array[@engine.CodeDecoration] = []
+  let editor = self.assist.editor
+  if editor.is_composing() {
+    return out
+  }
+  for i, pair in editor.selections() {
+    if i > 0 {
+      out.push(Secondary(pair.0, pair.1))
+    }
+  }
+  for issue in self.assist.issues() {
+    out.push(
+      Squiggle(
+        issue.start,
+        issue.end,
+        if issue.severity is Error {
+          palette.text_error
+        } else {
+          palette.accent
+        },
+      ),
+    )
+  }
+  out
+}
+
+///|
+fn EditorTools::fold(self : EditorTools) -> Unit {
+  let editor = self.assist.editor
+  guard !editor.is_composing() else { return }
+  let map = FoldMap::new(editor.text())
+  let caret = editor.doc.state().focus
+  let mut line = 0
+  while line + 1 < map.starts.length() && map.starts[line + 1] <= caret {
+    line += 1
+  }
+  let mut focus = line
+  for i = line; i >= 0; i = i - 1 {
+    if map.ends.get(i) is Some(end) && line <= end {
+      map.toggle(i) |> ignore
+      focus = i
+      break
+    }
+  }
+  self.assist.cancel_completion() |> ignore
+  self.folds.set(Some((map, focus)))
+}
+
+///|
+fn EditorTools::issue(self : EditorTools, forward : Bool) -> Unit {
+  let assist = self.assist
+  if assist.issues().is_empty() {
+    assist.diagnose() |> ignore
+  }
+  assist.jump_diagnostic(forward) |> ignore
+}
+
+///|
+fn EditorTools::bindings(
+  self : EditorTools,
+  keys : Array[(UInt32, () -> Unit)],
+) -> Unit {
+  let editor = self.assist.editor
+  for m in [@engine.mod_meta, @engine.mod_ctrl] {
+    keys.push(
+      (
+        @engine.chord_char(m, 'd'),
+        () => editor.select_next_occurrence() |> ignore,
+      ),
+    )
+    keys.push(
+      (@engine.chord_char(m | @engine.mod_shift, 'o'), () => self.fold()),
+    )
+  }
+  keys.push(
+    (
+      @engine.chord_key(@engine.mod_ctrl, @engine.vk_space),
+      () => self.assist.complete() |> ignore,
+    ),
+  )
+  keys.push((@engine.chord_key(0U, @engine.vk_f8), () => self.issue(true)))
+  keys.push(
+    (
+      @engine.chord_key(@engine.mod_shift, @engine.vk_f8),
+      () => self.issue(false),
+    ),
+  )
+  if editor.selections().length() > 1 {
+    keys.push(
+      (
+        @engine.chord_key(0U, @engine.vk_escape),
+        () => editor.clear_secondary_selections() |> ignore,
+      ),
+    )
+  }
+}
+
+///|
+fn Ui::editor_tools(
+  self : Ui,
+  sc : @signal.Scope,
+  root : @signal.NodeHandle,
+  key : UInt64,
+  field : @signal.NodeHandle,
+  t : EditorTools,
+) -> Unit {
+  let assist = t.assist
+  let editor = assist.editor
+  let bar = self.add_box(sc, root, 0UL, layout={
+    ..@engine.LayoutStyle::default().with_h(Pt(30.0)),
+    direction: Row,
+    align_items: Center,
+    gap: 4.0,
+    pad_l: 4.0,
+    pad_r: 4.0,
+    flex_shrink: 0.0,
+    overflow: Clip,
+  })
+  fn tool(
+    tag : UInt64,
+    label : String,
+    help : String,
+    run : () -> Unit,
+  ) -> Unit {
+    let action = self.button(
+      sc,
+      bar,
+      part_key(key, tag),
+      () => label,
+      () => {
+        self.driver.focus_id(field.id()) |> ignore
+        run()
+      },
+      focusable=false,
+      enabled=() => !editor.is_composing(),
+      layout=l => {
+        ..l.with_h(Pt(24.0)),
+        pad_l: 6.0,
+        pad_r: 6.0,
+        pad_t: 0.0,
+        pad_b: 0.0,
+      },
+    )
+    self.tooltip(sc, part_key(key, tag + 16UL), action, () => help)
+  }
+  tool(0x454401UL, "Select next", "Add next occurrence · Cmd/Ctrl+D", () => {
+    editor.select_next_occurrence() |> ignore
+  })
+  tool(0x454402UL, "Fold", "Folded source · Cmd/Ctrl+Shift+O", () => t.fold())
+  if editor.language() is MoonBit {
+    tool(0x454403UL, "Complete", "Completions · Ctrl+Space", () => {
+      assist.complete() |> ignore
+    })
+    tool(0x454404UL, "Issues", "Next issue · F8   Previous · Shift+F8", () => {
+      t.issue(true)
+    })
+  }
+  let status = () => {
+    if assist.diagnostic_at_caret() is Some(issue) {
+      return issue.message
+    }
+    let n = editor.selections().length()
+    if n > 1 {
+      return "\{n} cursors"
+    }
+    let count = assist.issues().length()
+    if count == 0 {
+      ""
+    } else {
+      "\{count} issues"
+    }
+  }
+  let message = self.text(
+    sc,
+    bar,
+    status,
+    key=part_key(key, 0x454405UL),
+    size=12.0,
+    color=p => p.text_muted,
+    wrap=false,
+    layout={ ..@engine.LayoutStyle::default(), flex_grow: 1.0, overflow: Clip, },
+  )
+  self.tooltip(sc, part_key(key, 0x454410UL), message, status, when=() => {
+    status() != ""
+  })
+  self.dialog(
+    sc,
+    part_key(key, 0x454420UL),
+    () => assist.completion_index() >= 0,
+    "Completions",
+    (s, panel) => {
+      let active = s.signal(assist.completion_index())
+      self.list(
+        s,
+        panel,
+        part_key(key, 0x454421UL),
+        () => {
+          if assist.current_completion() is Open(_, items, _) {
+            items.length()
+          } else {
+            0
+          }
+        },
+        viewport_h=self.metrics.peek().row_h_pt * 6.0,
+        active~,
+        selected=s.signal(-1),
+        (rs, row, i, state) => {
+          self.editor_option(rs, row, state, () => {
+            if assist.current_completion() is Open(_, items, _) {
+              items.get(i).unwrap_or("")
+            } else {
+              ""
+            }
+          })
+        },
+        label="Suggestions",
+        on_activate=i => {
+          if assist.current_completion() is Open(req, items, _) &&
+            i >= 0 &&
+            i < items.length() {
+            assist.completion.set(Open(req, items, i))
+            assist.accept_completion() |> ignore
+          }
+        },
+      )
+      |> ignore
+    },
+    _ => assist.cancel_completion() |> ignore,
+    width=() => 320.0,
+    dismiss_on_outside=true,
+  )
+  |> ignore
+  self.dialog(
+    sc,
+    part_key(key, 0x454430UL),
+    () => t.folds.get() is Some(_),
+    "Folded source",
+    (s, panel) => {
+      guard t.folds.peek() is Some((map, initial)) else { return }
+      self.fold_list(s, panel, key, t, map, initial)
+    },
+    _ => t.folds.set(None),
+    width=() => 510.0,
+    dismiss_on_outside=true,
+  )
+  |> ignore
+}
+
+///|
+fn Ui::editor_option(
+  self : Ui,
+  sc : @signal.Scope,
+  row : @signal.NodeHandle,
+  state : RowState,
+  label : () -> String,
+) -> Unit {
+  row.bind_paint(() => {
+    if (state.active)() {
+      Some({
+        ..@engine.PaintStyle::default(),
+        bg: self.palette.get().bg_selected,
+      })
+    } else {
+      None
+    }
+  })
+  let text = self.text(
+    sc,
+    row,
+    label,
+    size=13.0,
+    color=p => p.text_primary,
+    wrap=false,
+    layout={
+      ..@engine.LayoutStyle::default(),
+      pad_l: 6.0,
+      pad_t: 4.0,
+      overflow: Clip,
+      flex_grow: 1.0,
+    },
+  )
+  self.driver.set_ax_hidden(text, true) |> ignore
+  sc.effect(() => {
+    self.driver.set_ax_label(row, label()) |> ignore
+    self.driver.set_ax_role(row, Some(ListOption(false, (state.active)())))
+    |> ignore
+  })
+}
+
+///|
+fn Ui::fold_list(
+  self : Ui,
+  sc : @signal.Scope,
+  panel : @signal.NodeHandle,
+  key : UInt64,
+  t : EditorTools,
+  map : FoldMap,
+  initial : Int32,
+) -> Unit {
+  let active = sc.signal(initial)
+  let revision = sc.signal(0)
+  let source = (i : Int32) => {
+    revision.get() |> ignore
+    map.source_line(i)
+  }
+  let toggle = (collapse : Bool) => {
+    if source(active.peek()) is Some(line) &&
+      map.is_folded(line) != collapse &&
+      map.toggle(line) {
+      revision.update(n => n + 1)
+    }
+  }
+  self.text(
+    sc,
+    panel,
+    () => "← Fold    → Expand    Enter to edit line",
+    size=12.0,
+    color=p => p.text_muted,
+  )
+  |> ignore
+  let list = self.list(
+    sc,
+    panel,
+    part_key(key, 0x454431UL),
+    () => {
+      revision.get() |> ignore
+      map.rows.length()
+    },
+    viewport_h=self.metrics.peek().row_h_pt * 9.0,
+    active~,
+    selected=sc.signal(-1),
+    (rs, row, i, state) => {
+      self.editor_option(rs, row, state, () => {
+        guard source(i) is Some(line) else { return "" }
+        let mark = if map.is_folded(line) {
+          "▸"
+        } else if map.ends.contains(line) {
+          "▾"
+        } else {
+          "  "
+        }
+        "\{line + 1}  \{mark}  \{map.line_text(line)}"
+      })
+    },
+    label="Source lines",
+    row_key=i => (source(i).unwrap_or(-1) + 1).to_uint64(),
+    index_of=id => map.visible_line(id.to_int() - 1),
+    on_activate=i => {
+      t.folds.set(None)
+      let editor = t.assist.editor
+      guard editor.text() == map.source &&
+        !editor.is_composing() &&
+        source(i) is Some(line) else {
+        return
+      }
+      let start = map.starts[line]
+      editor.select_range(start, start + map.line_text(line).length()) |> ignore
+    },
+  )
+  self.driver.on_keys(list.node(), () => {
+    [
+      (@engine.chord_key(0U, @engine.vk_left), () => toggle(true)),
+      (@engine.chord_key(0U, @engine.vk_right), () => toggle(false)),
+    ]
+  })
+  |> ignore
+}

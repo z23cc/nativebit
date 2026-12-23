@@ -8,18 +8,43 @@ Create one `CodeEditor` per document and mount it under a stable key. Pass a lon
 
 ```moonbit
 let editor = @widgets.CodeEditor::new(driver, scope, source, language=MoonBit)
-ui.code_editor(scope, parent, document_key, editor, width=width, height=height)
+let assist = @widgets.EditorAssist::new(scope, editor)
+assist.diagnose() |> ignore
+ui.code_editor(scope, parent, document_key, editor, width=width, height=height, assist~)
 ```
 
 Save `editor.text()` after composition ends. Call `editor.checkpoint()` only after a successful write. The checkpoint separates later typing from the saved edit.
 
-`PlainText` is the default. `MoonBit` adds lexical colors for keywords, comments, quoted and line strings, and number tokens. NativeBit hosts with code shaping render the monospace font and colors. The lexer processes the complete source when text changes. The editor is intended for ordinary source files and uses a built-in dark palette.
+`PlainText` is the default. `MoonBit` adds lexical colors for keywords, comments, quoted and line strings, and number tokens. NativeBit hosts with code shaping render the monospace font and colors. The lexer reuses tokens from unchanged lines, including the suffix after a line insertion. The comparison and conversion back to absolute offsets still traverse the document. `editor.last_relexed_lines()` reports how many lines the last pass lexed. The editor is intended for ordinary source files and uses a built-in dark palette.
 
 ## Edit and search
 
 Use the Find and Replace fields or call `editor.set_query` and `editor.set_replacement`. Search uses case-sensitive, literal, non-overlapping matches. Changing the query refreshes highlights. Previous and Next select a match, scroll it into view, and wrap at the document ends. Replace replaces the selection when it is a match, or the next match from the caret, then selects the following match. Replace all handles all current matches as one undo entry within the runtime's history budget.
 
 Within the document, Tab indents and Ctrl+Tab moves focus out. On macOS, use Cmd+Z and Cmd+Shift+Z for undo and redo and Cmd+G and Cmd+Shift+G for next and previous match. Ctrl is supported for the same editor commands on other hosts. Supply a `find_open` callback to control visibility of the search controls. Keep the document key stable and avoid hiding a field while `editor.is_composing()` is true. History uses the runtime's edit coalescing and retains up to 200 entries and one million UTF-16 code units of changed text.
+
+## Studio editing tools
+
+Use a layered root for the two dialogs. Omit `assist` to keep the original compact editor. The tools operate on UTF-16 offsets in the committed source.
+
+| Action | Shortcut | Result |
+| --- | --- | --- |
+| Select next | Cmd/Ctrl+D | Select the current word, then add the next occurrence. Escape leaves just the primary selection. |
+| Fold | Cmd/Ctrl+Shift+O | Collapse the nearest enclosing brace block in a read-only source navigator. Left collapses, Right expands, Return selects the original line, Escape cancels. |
+| Complete | Ctrl+Space | Choose a MoonBit keyword or document identifier with the arrows. Return applies it and Escape cancels. The button also works when the OS uses this chord for input sources. |
+| Issues | F8 or Shift+F8 | Check delimiters and visit the next or previous issue. Hover over the underlined glyph to read the message. |
+
+`editor.selections()` returns the primary range first. Use `set_selections` or `add_selection` to set ranges and `replace_selections` to edit them as one undo step. Composition previews stay on the primary caret. The committed edit is mirrored once. Moving the primary caret independently clears secondary ranges. Rendering is bounded to the first 1,024 annotations per field.
+
+`FoldMap::new(source)` keeps a separate projection with zero-based lines. `toggle` takes a source line. Use `source_line` to map a visible row back, `visible_line` for the reverse, and `reveal` to open the ancestors of a hidden line. A fold never changes saved text or search offsets.
+
+### Provider integration
+
+Studio uses local lexical helpers. It checks delimiters on mount and on demand. Edits hide results for the old source. Compiler diagnostics and project-wide completion require a provider.
+
+1. Call `assist.request_completion()` with a collapsed caret. Pass the source and prefix from the returned request to the provider. On the UI thread, call `assist.publish_completions(request, candidates)` with that same request object. Selection changes, edits and newer requests invalidate pending results.
+2. Call `assist.request_diagnostics()` and return `assist.publish_diagnostics(request, issues)` for the same source. Each issue has a nonempty half-open range, severity and message. One invalid range rejects the batch. Moving the caret preserves the results.
+3. Check the Boolean publication result. A disposed scope or stale request cannot update the editor. To close an outstanding completion explicitly, call `assist.cancel_completion()`.
 
 ## Literal search
 

@@ -30,6 +30,8 @@ priv struct CodeField {
   buffer : TextBuffer
   on_op : ((@engine.EditOp) -> Unit)?
   tab_inserts : Bool
+  mut hover_code : ((Float, Float, Bool) -> Unit)?
+  mut decorated : Bool
   mut reveal : Bool
   /// What the focused field last revealed: its IME session, buffer version
   /// and caret, as the driver's own `overlay_revision`.
@@ -69,6 +71,7 @@ priv struct CodeHook {
   /// Runs once focus has settled after the frame's layout: the reveals asked
   /// for since the last one.
   stage : (&@engine.TextLayoutPort) -> Unit
+  mut decorations : Array[(&@engine.TextLayoutPort) -> Unit]?
   /// Puts back what the last `stage` marked shown, for a pass the font epoch
   /// discarded: the next pass reveals it again.
   rewind : () -> Unit
@@ -220,6 +223,7 @@ fn SceneDriver::make_code_hook(self : SceneDriver) -> CodeHook {
       }
       staged.clear()
     },
+    decorations: None,
     stage: shaper => {
       let focus = self.window_text_focus()
       let mut revealed = false
@@ -831,6 +835,8 @@ pub fn SceneDriver::mount_code_field(
     buffer,
     on_op: on_edit_op,
     tab_inserts,
+    hover_code: None,
+    decorated: false,
     reveal: false,
     shown: (0U, -1, -1),
     clicks: 0,
@@ -951,4 +957,86 @@ pub fn SceneDriver::set_edit_state(
       next
     },
   )
+}
+
+///|
+/// Bind one reactive annotation source to the inner field returned by
+/// `mount_code_field`. Keeping this opt-in lets plain code fields link without
+/// the decoration renderer. At most 1024 entries are drawn, none during IME.
+/// The optional hover callback receives a glyph offset from the accepted
+/// text geometry or None on exit or press.
+pub fn SceneDriver::bind_code_decorations(
+  self : SceneDriver,
+  field : NodeHandle,
+  read : () -> Array[@engine.CodeDecoration],
+  on_hover? : (Int32?) -> Unit,
+) -> Bool {
+  guard !self.graph.is_write_gate_closed() &&
+    field.is_alive() &&
+    physical_equal(field.scene(), self.scene) &&
+    self.code is Some(hook) &&
+    hook.fields.search_by(item => item.id == field.id()) is Some(index) else {
+    return false
+  }
+  let cf = hook.fields[index]
+  guard !cf.decorated else { return false }
+  cf.decorated = true
+  let buffer = cf.buffer
+  let sc = field.scope()
+  let items : Ref[Array[@engine.CodeDecoration]] = Ref([])
+  if on_hover is Some(notify) {
+    cf.hover_code = Some((x, y, moving) => {
+      let offset = if moving &&
+        !items.val.is_empty() &&
+        !buffer.is_composing() &&
+        self.focus_target(self.hit_accepted(x, y, false)) == cf.id &&
+        self.layer_ok(cf.id) {
+        self.code_glyph_offset(cf.id, x, y)
+      } else {
+        None
+      }
+      notify(offset)
+    })
+  }
+  let painters = match hook.decorations {
+    Some(painters) => painters
+    None => {
+      let painters = []
+      hook.decorations = Some(painters)
+      painters
+    }
+  }
+  sc.effect(() => {
+    let _ = buffer.display()
+    if buffer.is_composing() {
+      items.val = []
+    } else {
+      let next = read()
+      items.val = next[:next.length().min(1024)].to_owned()
+    }
+    self.scene.mark_dirty(@engine.dirty_paint)
+  })
+  let paint = (shaper : &@engine.TextLayoutPort) => {
+    if !items.val.is_empty() && !buffer.is_composing() {
+      self.scene.apply_code_decorations(
+        cf.id,
+        items.val,
+        self.vw,
+        self.vh,
+        shaper,
+      )
+    }
+  }
+  painters.push(paint)
+  sc.on_cleanup(() => {
+    cf.hover_code = None
+    if painters.search_by(p => physical_equal(p, paint)) is Some(i) {
+      painters.remove(i) |> ignore
+    }
+    if painters.is_empty() {
+      hook.decorations = None
+    }
+  })
+
+  true
 }

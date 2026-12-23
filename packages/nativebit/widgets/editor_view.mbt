@@ -39,6 +39,8 @@ fn CodeEditor::count_label(self : CodeEditor, idle : String) -> String {
 /// With `size`, the editor follows `size()` as `(width, height)` instead, so a host that resizes
 /// it keeps the same field, its scroll position and a live composition.
 ///
+/// Pass assistance for this editor to enable the tools bar, secondary cursors,
+/// diagnostics and the two navigators. The navigators require a layered root.
 /// Returns the document field.
 pub fn Ui::code_editor(
   self : Ui,
@@ -50,7 +52,11 @@ pub fn Ui::code_editor(
   height~ : Float,
   find_open? : () -> Bool,
   size? : () -> (Float, Float),
+  assist? : EditorAssist,
 ) -> @signal.NodeHandle {
+  let tools = assist
+    .filter(a => physical_equal(a.editor, editor))
+    .map(a => EditorTools::{ assist: a, folds: sc.signal(None), })
   let root = self.add_box(sc, parent, key)
   root.bind_layout(() => {
     let (w, h) = match size {
@@ -75,7 +81,7 @@ pub fn Ui::code_editor(
     }
     style
   }
-  let (_, field) = self.driver
+  let (outer, field) = self.driver
     .mount_code_field(
       sc,
       root,
@@ -94,7 +100,13 @@ pub fn Ui::code_editor(
       line_numbers=() => self.palette.get().text_muted,
       tab_inserts=true,
       on_edit_op=op => editor.record(op),
-      keys=() => editor.shortcuts(),
+      keys=() => {
+        let keys = editor.shortcuts()
+        if tools is Some(t) {
+          t.bindings(keys)
+        }
+        keys
+      },
     )
     .unwrap()
   let scene = self.scene()
@@ -106,6 +118,34 @@ pub fn Ui::code_editor(
     }
   })
   self.driver.set_ax_label(field, "Code editor") |> ignore
+  if tools is Some(t) {
+    let hover : @signal.Signal[EditorDiagnostic?] = sc.signal(None)
+    self.driver.bind_code_decorations(
+      field,
+      () => t.decorations(self.palette.get()),
+      on_hover=offset => {
+        let issue = match offset {
+          Some(at) => {
+            let issues = t.assist.issues()
+            issues
+            .search_by(d => d.start <= at && at < d.end)
+            .map(i => issues[i])
+          }
+          None => None
+        }
+        hover.set_if_changed(issue) |> ignore
+      },
+    )
+    |> ignore
+    self.tooltip(
+      sc,
+      part_key(key, 0x454440UL),
+      outer,
+      () => if hover.get() is Some(d) { d.message } else { "" },
+      when=() => hover.get() is Some(d) && t.assist.issues().contains(d),
+    )
+    self.editor_tools(sc, root, key, field, t)
+  }
   let inline = find_open is None
   let build = (child : @signal.Scope) => {
     self.code_editor_controls(child, key, editor, inline)

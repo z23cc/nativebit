@@ -556,11 +556,14 @@ fn editor_panel(
         fixed(w, h)
       })
       doc.text.retain_until(c) |> ignore
+      let assist = @widgets.EditorAssist::new(c, doc.buffer)
+      ui.driver.graph().untrack(() => assist.diagnose() |> ignore)
       let field = ui.code_editor(
         c,
         frame,
         doc.key,
         doc.buffer,
+        assist~,
         width=w,
         height=h,
         size~,

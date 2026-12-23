@@ -9,12 +9,89 @@ fn identifier_unit(c : UInt16) -> Bool {
 }
 
 ///|
-fn syntax_spans(
-  text : String,
+priv struct HighlightLine {
+  text : StringView
+  spans : Array[@engine.TextSpan]
+}
+
+///|
+#derive(Eq)
+priv struct HighlightResult {
+  spans : Array[@engine.TextSpan]
+  relexed_lines : Int32
+}
+
+///|
+/// Number of lines lexed on the last highlighting pass over the committed
+/// document. Reading this runs any pending pass. Plain text always returns zero.
+pub fn CodeEditor::last_relexed_lines(self : CodeEditor) -> Int32 {
+  self.highlight().relexed_lines
+}
+
+///|
+/// Plain fields that never ask for spans can omit the lexer entirely.
+fn CodeEditor::highlight(self : CodeEditor) -> HighlightResult {
+  if self.syntax is Some(memo) {
+    return memo.get()
+  }
+  let memo = syntax_memo(self.scope, self.source, self.language)
+  self.syntax = Some(memo)
+  memo.get()
+}
+
+///|
+fn syntax_memo(
+  scope : @signal.Scope,
+  source : @signal.Memo[String],
   language : CodeLanguage,
-) -> Array[@engine.TextSpan] {
-  let spans = []
-  guard language is MoonBit else { return spans }
+) -> @signal.Memo[HighlightResult] {
+  let mut previous : Array[HighlightLine] = []
+  scope.memo(() => {
+    guard language is MoonBit else { return { spans: [], relexed_lines: 0, } }
+    let lines = source.get().split("\n").to_array()
+    // All tokens, including unterminated quotes and #|/$| literals, stop
+    // at LF. Every line therefore starts in the same lexical state.
+    let delta = lines.length() - previous.length()
+    let mut suffix = lines.length()
+    if delta != 0 {
+      while suffix > 0 &&
+            suffix > delta &&
+            lines[suffix - 1] == previous[suffix - delta - 1].text {
+        suffix -= 1
+      }
+    }
+    let next : Array[HighlightLine] = Array(capacity=lines.length())
+    let spans : Array[@engine.TextSpan] = []
+    let mut offset = 0
+    let mut relexed_lines = 0
+    for i, text in lines {
+      let tokens = if i >= suffix {
+        previous[i - delta].spans
+      } else if i < previous.length() && text == previous[i].text {
+        previous[i].spans
+      } else {
+        relexed_lines += 1
+        highlight_line(text)
+      }
+      // Keep only views into the new document, even for reused lines.
+      next.push({ text, spans: tokens, })
+      for span in tokens {
+        spans.push({
+          ..span,
+          start: offset + span.start,
+          end: offset + span.end,
+        })
+      }
+      offset += text.length() + 1
+    }
+    previous = next
+    { spans, relexed_lines, }
+  })
+}
+
+///|
+fn highlight_line(text : StringView) -> Array[@engine.TextSpan] {
+  let spans : Array[@engine.TextSpan] = []
   let keyword = @nb.Color::rgb(194, 160, 249)
   let literal = @nb.Color::rgb(157, 219, 161)
   let comment = @nb.Color::rgb(145, 163, 181)
@@ -24,26 +101,22 @@ fn syntax_spans(
     let c = text[start]
     let mut end = start + 1
     let color = if c == 0x2F && end < n && text[end] == 0x2F {
-      while end < n && text[end] != 0x0A {
-        end += 1
-      }
+      end = n
       Some(comment)
     } else if c == 0x22 || c == 0x27 {
-      while end < n && text[end] != 0x0A {
+      while end < n {
         let next = text[end]
         end += 1
         if next == c {
           break
         }
-        if next == 0x5C && end < n && text[end] != 0x0A {
+        if next == 0x5C && end < n {
           end += 1
         }
       }
       Some(literal)
     } else if (c == 0x23 || c == 0x24) && end < n && text[end] == 0x7C {
-      while end < n && text[end] != 0x0A {
-        end += 1
-      }
+      end = n
       Some(literal)
     } else if ascii_digit(c) {
       while end < n && (identifier_unit(text[end]) || ascii_digit(text[end])) {

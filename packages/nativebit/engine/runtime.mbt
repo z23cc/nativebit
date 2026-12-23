@@ -1402,6 +1402,37 @@ fn Scene::text_viewport_origin_and_clip(
 }
 
 ///|
+fn[T : TextLayoutPort] selection_line_rect(
+  shaper : T,
+  sp : ShapedParagraph,
+  lines : Array[ShapedLine],
+  li : Int32,
+  text : String,
+  start : Int32,
+  end : Int32,
+  newline_w : Float,
+) -> @nb.Rect? {
+  let ln = lines[li]
+  let lo = ln.utf16_start
+  let hi = lo + ln.utf16_len
+  let crosses = hi < text.length() &&
+    text[hi] == 0x0A &&
+    start <= hi &&
+    end > hi
+  let a = start.max(lo)
+  let b = end.min(hi)
+  guard a < b || crosses else { return None }
+  let left = caret_x_on_visual_line(shaper, sp, lines, li, a).unwrap_or(0.0)
+  let right = caret_x_on_visual_line(shaper, sp, lines, li, b).unwrap_or(
+    ln.width_pt,
+  )
+  let width = (if crosses { right + newline_w } else { right }) - left
+  guard width > 0.0 else { return None }
+  let (top, bottom) = visual_line_band(lines, li)
+  Some(@nb.Rect::new(left, top, width, max_f(1.0, bottom - top)))
+}
+
+///|
 /// Step 3.5 `text_post_layout` (called AFTER `Scene::layout`, BEFORE `Scene::encode`):
 /// Builds pure-data `TextOverlay` (selection rects, marked underlines, caret rect) from the
 /// current shaped paragraph, optionally auto-reveals the caret via `apply_scroll_request`
@@ -1449,56 +1480,11 @@ pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
   let selection_rects : Array[OverlayQuad] = []
   if sel_s < sel_e {
     for li = 0; li < lines.length(); li = li + 1 {
-      let ln = lines[li]
-      let lo = ln.utf16_start
-      let hi = lo + ln.utf16_len
-      let crosses_hard_nl = hi < text.length() &&
-        text.code_unit_at(hi).to_int() == 0x0A &&
-        sel_s <= hi &&
-        sel_e > hi
-      let ov_s = if sel_s > lo { sel_s } else { lo }
-      let ov_e = if sel_e < hi { sel_e } else { hi }
-      if ov_s < ov_e || crosses_hard_nl {
-        let x0 = match
-          caret_x_on_visual_line(
-            shaper,
-            sp,
-            lines,
-            li,
-            if ov_s <= hi {
-              ov_s
-            } else {
-              hi
-            },
-          ) {
-          Some(v) => v
-          None => 0.0
-        }
-        let x1_base = match
-          caret_x_on_visual_line(
-            shaper,
-            sp,
-            lines,
-            li,
-            if ov_e <= hi {
-              ov_e
-            } else {
-              hi
-            },
-          ) {
-          Some(v) => v
-          None => ln.width_pt
-        }
-        let x1 = if crosses_hard_nl { x1_base + newline_w } else { x1_base }
-        let rw = x1 - x0
-        if rw > 0.0 {
-          let (top, bot) = visual_line_band(lines, li)
-          let rh = max_f(1.0, bot - top)
-          selection_rects.push({
-            rect: @nb.Rect::new(x0, top, rw, rh),
-            color: style.selection_bg,
-          })
-        }
+      if selection_line_rect(
+          shaper, sp, lines, li, text, sel_s, sel_e, newline_w,
+        )
+        is Some(rect) {
+        selection_rects.push({ rect, color: style.selection_bg, })
       }
     }
   }

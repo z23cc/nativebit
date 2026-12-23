@@ -1,0 +1,181 @@
+///|
+/// A one-shot completion token. The provider receives the committed source and
+/// replaces the UTF-16 range [start, end), from the identifier start to the caret.
+pub struct CompletionRequest {
+  source : String
+  start : Int32
+  end : Int32
+  prefix : String
+  priv revision : Int32
+}
+
+///|
+priv enum CompletionState {
+  Closed
+  Pending(CompletionRequest)
+  Open(CompletionRequest, Array[String], Int32)
+}
+
+///|
+/// Optional, scope-owned assistance for one editor. Return requests unchanged
+/// when publishing async results on the editor's event loop.
+pub struct EditorAssist {
+  priv scope : @signal.Scope
+  priv editor : CodeEditor
+  priv revision : @signal.Memo[Int32]
+  priv completion : @signal.Signal[CompletionState]
+  priv diagnostics : @signal.Signal[DiagnosticState]
+}
+
+///|
+/// Use the editor's scope or a child of it.
+pub fn EditorAssist::new(
+  scope : @signal.Scope,
+  editor : CodeEditor,
+) -> EditorAssist {
+  // Even a caret excursion or a cancelled composition can end with identical
+  // text and selection. Invalidate on the buffers' writes, including batched ones.
+  let mut revision = 0
+  let observed = scope.memo(() => {
+    editor.doc.display() |> ignore
+    editor.query.display() |> ignore
+    editor.replacement.display() |> ignore
+    revision += 1
+    revision
+  })
+  {
+    scope,
+    editor,
+    revision: observed,
+    completion: scope.signal(Closed),
+    diagnostics: scope.signal(NoDiagnostics),
+  }
+}
+
+///|
+fn EditorAssist::current_completion(self : EditorAssist) -> CompletionState {
+  guard !self.scope.is_disposed() else { return Closed }
+  let state = self.completion.get()
+  match state {
+    Closed => Closed
+    Pending(req) | Open(req, _, _) =>
+      if req.revision == self.revision.get() && !self.editor.is_composing() {
+        state
+      } else {
+        Closed
+      }
+  }
+}
+
+///|
+/// Request completions at a single caret, superseding any earlier request.
+pub fn EditorAssist::request_completion(
+  self : EditorAssist,
+) -> CompletionRequest? {
+  guard !self.scope.is_disposed() && !self.editor.is_composing() else {
+    return None
+  }
+  let (caret, end) = self.editor.selection_range()
+  guard caret == end else { return None }
+  let source = self.editor.text()
+  let mut start = caret
+  while start > 0 && assist_word_unit(source[start - 1]) {
+    start -= 1
+  }
+  guard source.get_view(start~, end~) is Some(prefix) else { return None }
+  let req : CompletionRequest = {
+    source,
+    start,
+    end,
+    prefix: prefix.to_owned(),
+    revision: self.revision.peek(),
+  }
+  self.completion.set(Pending(req))
+  Some(req)
+}
+
+///|
+/// Publish once, in provider order. Empty strings and no-op edits are ignored.
+/// A valid empty result closes the list.
+pub fn EditorAssist::publish_completions(
+  self : EditorAssist,
+  request : CompletionRequest,
+  items : Array[String],
+) -> Bool {
+  guard self.current_completion() is Pending(current) &&
+    physical_equal(current, request) else {
+    return false
+  }
+  let valid = items.filter(item => !item.is_empty() && item != request.prefix)
+  self.completion.set(
+    if valid.is_empty() {
+      Closed
+    } else {
+      Open(request, valid, 0)
+    },
+  )
+  true
+}
+
+///|
+/// A snapshot of the active list, in keyboard navigation order.
+pub fn EditorAssist::completions(self : EditorAssist) -> Array[String] {
+  guard self.current_completion() is Open(_, items, _) else { return [] }
+  items.copy()
+}
+
+///|
+/// Zero-based selection, or -1 while closed or waiting.
+pub fn EditorAssist::completion_index(self : EditorAssist) -> Int32 {
+  guard self.current_completion() is Open(_, _, index) else { return -1 }
+  index
+}
+
+///|
+fn EditorAssist::cycle(self : EditorAssist, step : Int32) -> Bool {
+  guard self.current_completion() is Open(req, items, index) else {
+    return false
+  }
+  let next = (index + step + items.length()) % items.length()
+  self.completion.set(Open(req, items, next))
+  true
+}
+
+///|
+pub fn EditorAssist::next_completion(self : EditorAssist) -> Bool {
+  self.cycle(1)
+}
+
+///|
+pub fn EditorAssist::previous_completion(self : EditorAssist) -> Bool {
+  self.cycle(-1)
+}
+
+///|
+/// Dismiss a list or revoke an outstanding request.
+pub fn EditorAssist::cancel_completion(self : EditorAssist) -> Bool {
+  if self.current_completion() is Closed {
+    return false
+  }
+  self.completion.set(Closed)
+  true
+}
+
+///|
+/// Replace the prefix in one history edit. A refused write keeps the list open.
+pub fn EditorAssist::accept_completion(self : EditorAssist) -> Bool {
+  guard self.current_completion() is Open(req, items, index) else {
+    return false
+  }
+  let next = self.editor.doc
+    .state()
+    .apply_insert_text(
+      req.start,
+      req.end - req.start,
+      items[index],
+      multiline=true,
+    )
+  guard self.editor.replace_with(next) else { return false }
+  self.completion.set(Closed)
+  true
+}

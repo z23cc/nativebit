@@ -584,6 +584,11 @@ pub(all) struct CaretGeometry {
   visible : Bool
 }
 
+pub(all) enum CodeDecoration {
+  Squiggle(Int32, Int32, @nativebit.Color)
+  Secondary(Int32, Int32)
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum DecodedCmd {
   PushClip(Int32, Int32, Int32, Int32, UInt32)
@@ -1107,6 +1112,7 @@ pub fn Scene::active_icon_sources(Self) -> Array[(StableId, IconSource)]
 pub fn Scene::active_spring_count(Self) -> Int32
 pub fn Scene::active_surface_refs(Self) -> Array[(StableId, SurfaceRef)]
 pub fn Scene::append_child(Self, StableId, StableId) -> Bool
+pub fn Scene::apply_code_decorations(Self, StableId, Array[CodeDecoration], Float, Float, &TextLayoutPort) -> Unit
 pub fn Scene::apply_key(Self, UInt32, UInt32, KeyPhase, Bool, String) -> Bool
 pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
 pub fn Scene::apply_pointer_ext(Self, UInt32, PointerPhase, Float, Float, preserve_focus? : Bool) -> PointerOutcome

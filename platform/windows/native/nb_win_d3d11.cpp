@@ -1286,6 +1286,7 @@ int64_t nb_host_app_create_warp(void) { return create_app(true); }
 void nb_host_app_destroy(int64_t app_handle) {
   auto *app = app_from(app_handle);
   if (app) {
+    nb_win_image_shutdown(app);
     nb_win_window_cleanup_all_on_app_destroy(app);
     nb_win_ledger_shutdown(app);
     nb_win_dwrite_shutdown(app);

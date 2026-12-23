@@ -139,6 +139,11 @@ pub fn WinIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes) -> Bool
 pub fn WinIconPort::shape_count(Self) -> Int32
 pub impl @engine.IconPort for WinIconPort
 
+type WinImagePort
+pub fn WinImagePort::new(AppContext) -> Self
+pub fn WinImagePort::open_count(Self) -> Int32
+pub impl @engine.ImagePort for WinImagePort
+
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct WinResourceCounts {
   atlas_mono_pages : UInt32

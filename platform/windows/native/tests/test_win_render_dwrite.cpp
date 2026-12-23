@@ -1,4 +1,5 @@
 #include "../nb_win_internal.h"
+#include "image_fixtures.h"
 
 #include <array>
 #include <cmath>
@@ -300,6 +301,84 @@ void test_upload_pixels(int64_t app, int64_t target) {
   nb_host_surface_destroy(app, ref[0], ref[1]);
 }
 
+int32_t open_image(int64_t app, const std::vector<uint8_t> &file) {
+  const int32_t ticket = nb_host_image_open(app, file.data(), static_cast<int32_t>(file.size()));
+  CHECK(ticket > 0);
+  return ticket;
+}
+
+int32_t decode_image(int64_t app, int32_t ticket, int32_t frame, int32_t max_side, int32_t *wh) {
+  nb_host_image_decode(app, ticket, frame, max_side);
+  for (int i = 0; i < 1000; ++i) {
+    const int32_t state = nb_host_image_poll(app, ticket, wh);
+    if (state != NB_IMAGE_PENDING) {
+      return state;
+    }
+    Sleep(10);
+  }
+  return NB_IMAGE_PENDING;
+}
+
+void image_pixel(int64_t app, int32_t ticket, const int32_t *wh, int32_t x, int32_t y,
+                 const std::array<int32_t, 4> &bgra, int32_t within) {
+  std::vector<uint8_t> out(static_cast<size_t>(wh[0]) * static_cast<size_t>(wh[1]) * 4U);
+  CHECK(nb_host_image_read(app, ticket, out.data(), static_cast<int32_t>(out.size())) == 1);
+  const size_t at = static_cast<size_t>(y * wh[0] + x) * 4U;
+  for (size_t i = 0; i < 4; ++i) {
+    CHECK(std::abs(static_cast<int32_t>(out[at + i]) - bgra[i]) <= within);
+  }
+}
+
+// Decodes finish on pool threads, which count into `nb_win_test_surface_changes`: this runs last.
+void test_images(int64_t app) {
+  int32_t wh[2]{};
+  const int32_t jpeg = open_image(app, kTurnedJpeg);
+  CHECK(decode_image(app, jpeg, 0, 2048, wh) == NB_IMAGE_READY && wh[0] == 32 && wh[1] == 16);
+  image_pixel(app, jpeg, wh, 4, 8, {0, 0, 255, 255}, 8);
+  image_pixel(app, jpeg, wh, 27, 8, {255, 0, 0, 255}, 8);
+  uint32_t ref[2]{};
+  CHECK(nb_host_surface_create(app, 32, 16, NB_SURFACE_STORAGE_SHARED, ref) == 1);
+  CHECK(nb_host_image_place(app, jpeg, ref[0], ref[1]) == 1);
+  CHECK(decode_image(app, jpeg, 0, 16, wh) == NB_IMAGE_READY && wh[0] == 16 && wh[1] == 8);
+  image_pixel(app, jpeg, wh, 2, 4, {0, 0, 255, 255}, 8);
+  CHECK(nb_host_image_place(app, jpeg, ref[0], ref[1]) == 0);
+  nb_host_surface_destroy(app, ref[0], ref[1]);
+
+  const int32_t gif = open_image(app, kPartialGif);
+  CHECK(decode_image(app, gif, 1, 2048, wh) == NB_IMAGE_READY && wh[0] == 8 && wh[1] == 8);
+  image_pixel(app, gif, wh, 1, 1, {0, 0, 255, 255}, 0);
+  image_pixel(app, gif, wh, 6, 6, {0, 255, 0, 255}, 0);
+  CHECK(decode_image(app, gif, 0, 2048, wh) == NB_IMAGE_READY);
+  image_pixel(app, gif, wh, 6, 6, {0, 0, 255, 255}, 0);
+
+  const int32_t png = open_image(app, kAlphaPng);
+  CHECK(decode_image(app, png, 0, 2048, wh) == NB_IMAGE_READY && wh[0] == 2 && wh[1] == 1);
+  image_pixel(app, png, wh, 0, 0, {255, 0, 0, 255}, 0);
+  image_pixel(app, png, wh, 1, 0, {0, 0, 128, 128}, 1);
+
+  // Windows Server has no WebP codec unless the store extension is installed.
+  const int32_t webp = open_image(app, kGreenWebp);
+  const int32_t state = decode_image(app, webp, 0, 2048, wh);
+  CHECK(state == NB_IMAGE_UNSUPPORTED || (state == NB_IMAGE_READY && wh[0] == 8 && wh[1] == 4));
+
+  const int32_t broken = open_image(
+      app, std::vector<uint8_t>(kAlphaPng.begin(), kAlphaPng.begin() + 30));
+  CHECK(decode_image(app, broken, 0, 2048, wh) == NB_IMAGE_CORRUPT);
+  CHECK(nb_host_image_open_count(app) == 5);
+  for (const int32_t ticket : {jpeg, gif, png, webp, broken}) {
+    nb_host_image_close(app, ticket);
+  }
+  CHECK(nb_host_image_open_count(app) == 0);
+  // Closed, and torn down with the app, with decodes still running.
+  for (int i = 0; i < 8; ++i) {
+    const int32_t ticket = open_image(app, kTurnedJpeg);
+    nb_host_image_decode(app, ticket, 0, 2048);
+    if (i < 4) {
+      nb_host_image_close(app, ticket);
+    }
+  }
+}
+
 template <size_t N>
 uint32_t shape(int64_t app, const uint16_t (&text)[N], float size, uint32_t &lines) {
   uint32_t meta[4]{};
@@ -571,6 +650,7 @@ int main() {
   test_logical_window(app);
   test_recover(app, target, surface);
   test_damage(app);
+  test_images(app);
   nb_host_offscreen_destroy(target);
   nb_host_app_destroy(app);
   std::puts("WIN_RENDER_DWRITE_TEST_PASS");

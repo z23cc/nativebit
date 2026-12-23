@@ -2,7 +2,7 @@
 #define NATIVEBIT_WIN_INTERNAL_H
 
 // Internal C++17 contract shared across the Windows host translation units:
-//   Lane A (Rendering & Text): `nb_win_d3d11.cpp`, `nb_win_dwrite.cpp`
+//   Lane A (Rendering & Text): `nb_win_d3d11.cpp`, `nb_win_dwrite.cpp`, `nb_win_image.cpp`
 //   Lane B (Win32 STA, Ledger, TSF, UIA): `nb_win_ledger.cpp`, `nb_win_window.cpp`,
 //                                         `nb_win_tsf.cpp`, `nb_win_uia.cpp`
 //
@@ -36,6 +36,7 @@
 //   - nb_win_dwrite.cpp (Lane A): font_epoch/icon_epoch/configure_atlas/atlas_evictions/
 //                                 shape_count/icon_count; shape_*; register_r8_icon/release_icon;
 //                                 nb_win_dwrite_*.
+//   - nb_win_image.cpp  (Lane A): image_*; nb_win_image_*.
 //   - nb_win_ledger.cpp (Lane B): protocol_versions/shell_caps/primary_mod/now_ns/
 //                                 double_click_interval_ns/thread_cpu_ns/flush_stdout/
 //                                 confirm_quit/cancel_quit; poll_events/peek_dispatch/
@@ -59,6 +60,7 @@
 
 struct NbWinD3D11State;
 struct NbWinDWriteState;
+struct NbWinImageState;
 struct NbWinSwapchainState;
 struct NbWinLedgerState;
 struct NbWinTsfState;
@@ -104,6 +106,7 @@ struct NbWinAppContext {
 
   NbWinD3D11State *d3d = nullptr;
   NbWinDWriteState *dwrite = nullptr;
+  NbWinImageState *images = nullptr; // UI thread only
   NbWinLedgerState *ledger = nullptr;
 
   std::unordered_map<uint32_t, NbWinWindowContext *> windows;
@@ -165,6 +168,10 @@ void nb_win_dwrite_shutdown(NbWinAppContext *app);
 void nb_win_dwrite_on_device_reset(NbWinAppContext *app);
 // Caller holds render_lock. Writes mono pages, color pages and LRU evictions.
 void nb_win_dwrite_atlas_counts(NbWinAppContext *app, uint32_t out3[3]);
+
+// Implemented in `nb_win_image.cpp` (Lane A)
+// Runs before the windows go: decodes still running no longer wake the app.
+void nb_win_image_shutdown(NbWinAppContext *app);
 
 // Implemented in `nb_win_ledger.cpp` (Lane B)
 void nb_win_ledger_init(NbWinAppContext *app);

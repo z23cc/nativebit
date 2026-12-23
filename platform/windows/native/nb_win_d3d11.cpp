@@ -379,12 +379,14 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
         return NB_SUBMIT_RETRY;
       }
       break;
-    case NB_CMD_DRAW_SHAPE:
-      if ((cmd.w7 >> 16) != 0 || !std::isfinite(read_wire<float>(&cmd.w4)) ||
+    case NB_CMD_DRAW_SHAPE: {
+      float zoom = 1.0f;
+      if (!nb_wire_shape_zoom(cmd.w7, &zoom) || !std::isfinite(read_wire<float>(&cmd.w4)) ||
           !std::isfinite(read_wire<float>(&cmd.w5))) {
         return NB_SUBMIT_RETRY;
       }
       break;
+    }
     default:
       return NB_SUBMIT_RETRY;
     }
@@ -887,7 +889,7 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
       }
       for (const auto &g : glyphs) {
         const size_t position = frame.instances.size();
-        append_atlas(frame.instances, g, g.tint, opacity(cmd.w7), nullptr);
+        append_atlas(frame.instances, g, g.tint, opacity(cmd.w7 & 0xFFFFU), nullptr);
         if (snapshot) snapshot->ink[i].include(snapshot->bounds(frame.instances.back().quad));
         batch_draw(frame, position, Glyph, g.view, scissor, clip);
       }

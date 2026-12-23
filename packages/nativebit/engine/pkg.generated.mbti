@@ -289,6 +289,8 @@ pub let sel_move_word_left : UInt32
 
 pub let sel_move_word_right : UInt32
 
+pub fn shape_zoom(Double) -> Double
+
 pub let sidecar_entry_bytes : Int32
 
 pub let sidecar_header_bytes : Int32
@@ -1080,7 +1082,7 @@ pub fn PacketEncoder::pop_clip(Self) -> Unit raise PacketError
 pub fn PacketEncoder::push_clip(Self, Int32, Int32, Int32, Int32) -> Unit raise PacketError
 pub fn PacketEncoder::push_icon_quad(Self, NbQuad, Float) -> Int32
 pub fn PacketEncoder::push_quad(Self, NbQuad, Float) -> Unit
-pub fn PacketEncoder::push_shape(Self, UInt32, UInt32, UInt32, Float, Float, @nativebit.Color, Float) -> Unit
+pub fn PacketEncoder::push_shape(Self, UInt32, UInt32, UInt32, Float, Float, @nativebit.Color, Float, zoom? : Double) -> Unit
 pub fn PacketEncoder::push_surface_quad(Self, NbQuad, Float) -> Int32
 
 #derive(Eq, @debug.Debug)

@@ -3,9 +3,11 @@
 
 // Pure cross-platform binary wire protocol definitions for NativeBit
 // (`docs/phase4-spec.md` §1.3 & §2.2).
-// Zero OS headers, zero function prototypes, fixed-width little-endian types only.
+// Zero OS headers, zero function prototypes (inline decoders of packed fields are fine),
+// fixed-width little-endian types only.
 
 #include <stdint.h>
+#include <string.h>
 
 #if defined(__cplusplus)
 #define NB_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
@@ -178,6 +180,19 @@ typedef struct {
   uint32_t w6;
   uint32_t w7;
 } NbCmdWire;
+
+// The high half of a DrawShape's `w7` scales its glyphs and baselines on top of the frame's
+// scale factor: a normal, positive binary16, or 0 for 1. Anything else is an invalid packet and
+// returns 0. The low half is the opacity.
+static inline int nb_wire_shape_zoom(uint32_t w7, float *zoom) {
+  const uint32_t half = w7 >> 16;
+  const uint32_t bits = half != 0U ? (half + 0x1C000U) << 13 : 0x3F800000U;
+  if (half != 0U && (half < 0x0400U || half >= 0x7C00U)) {
+    return 0;
+  }
+  memcpy(zoom, &bits, sizeof(bits));
+  return 1;
+}
 
 // Fixed 64-byte NbQuad (body rect never mutated; dy@52, dx@56, reserved@60=0)
 typedef struct {

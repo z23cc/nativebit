@@ -665,14 +665,16 @@ int32_t validate_packet(const uint8_t *bytes, int32_t len, uint32_t max_dimensio
       }
       next_quad += cmd.w2;
       break;
-    case NB_CMD_DRAW_SHAPE:
-      if ((cmd.w7 >> 16) != 0 || !std::isfinite(read_record<float>(&cmd.w4)) ||
+    case NB_CMD_DRAW_SHAPE: {
+      float zoom = 1.0f;
+      if (!nb_wire_shape_zoom(cmd.w7, &zoom) || !std::isfinite(read_record<float>(&cmd.w4)) ||
           !std::isfinite(read_record<float>(&cmd.w5))) {
         return NB_SUBMIT_RETRY;
       }
       needs_shapes = true;
       ++stats.shapes_skipped;
       break;
+    }
     default:
       return NB_SUBMIT_RETRY;
     }

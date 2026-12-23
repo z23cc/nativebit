@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <memory>
 
 extern int32_t nb_win_test_tsf_accepts;
 extern int32_t nb_win_test_uia_accepts;
@@ -63,7 +64,7 @@ template <typename T> void append(std::vector<uint8_t> &out, const T &value) {
 }
 
 std::vector<uint8_t> base_packet(uint32_t clear, std::initializer_list<NbCmdWire> commands,
-                                 std::initializer_list<NbQuad> quads) {
+                                 std::initializer_list<NbQuad> quads, float scale = 1.0f) {
   NbFrameHeader h{};
   h.magic = NB_FRAME_MAGIC;
   h.version = NB_FRAME_VERSION;
@@ -72,7 +73,7 @@ std::vector<uint8_t> base_packet(uint32_t clear, std::initializer_list<NbCmdWire
   h.clear_rgba = clear;
   h.viewport_w_px = kWidth;
   h.viewport_h_px = kHeight;
-  h.scale_factor = 1.0f;
+  h.scale_factor = scale;
   h.cmd_count = static_cast<uint32_t>(commands.size());
   h.quad_count = static_cast<uint32_t>(quads.size());
   h.cmd_offset = static_cast<uint32_t>(sizeof(h));
@@ -538,6 +539,39 @@ Ink ink_between(int64_t target, float from, float to) {
   return ink;
 }
 
+// Zoomed text is the text of a larger scale factor: same glyphs, same places, same pixels.
+void test_zoom(int64_t app, int64_t target) {
+  constexpr uint16_t text[]{'g', 'j', ' ', 0xD83D, 0xDE00, '\n', 'Z', 'o'};
+  uint32_t lines = 0;
+  const auto id = shape(app, text, 12.0f, lines);
+  CHECK(lines == 2);
+  using Pixels = std::array<uint8_t, static_cast<size_t>(kWidth * kHeight * 4)>;
+  const auto draw = [&](float scale, uint32_t zoom_bits) {
+    auto cmd = draw_shape(id, lines, 5, 7);
+    cmd.w7 = 49152U | zoom_bits << 16;
+    CHECK(submit(target, base_packet(0, {cmd}, {}, scale)) == NB_SUBMIT_ACCEPTED);
+    auto pixels = std::make_unique<Pixels>();
+    CHECK(nb_host_offscreen_read_rgba(target, pixels->data(),
+                                      static_cast<int32_t>(pixels->size())) ==
+          static_cast<int32_t>(pixels->size()));
+    return pixels;
+  };
+  const auto plain = draw(1.0f, 0);
+  const auto zoomed = draw(1.0f, 0x4000);
+  CHECK(*plain != *zoomed);
+  CHECK(*zoomed == *draw(2.0f, 0));
+  CHECK(*draw(2.0f, 0x3D00) == *draw(1.0f, 0x4100));
+  CHECK(*draw(1.0f, 0x3C00) == *plain);
+  draw(1.0f, 0x5400);
+  draw(1.0f, 0x0400);
+  for (const uint32_t bad : {1U, 0x3FFU, 0x7C00U, 0x7E00U, 0x8000U, 0xC000U, 0xFFFFU}) {
+    auto cmd = draw_shape(id, lines, 5, 7);
+    cmd.w7 |= bad << 16;
+    CHECK(submit(target, base_packet(0, {cmd}, {})) == NB_SUBMIT_RETRY);
+  }
+  release(app, id);
+}
+
 void test_styled_fonts(int64_t app) {
   constexpr uint16_t text[]{'i', 'i', 'M', 'M'};
   uint32_t lines = 0;
@@ -930,6 +964,7 @@ int main() {
   test_surface(app, target, surface);
   test_upload_pixels(app, target);
   test_dwrite(app, target);
+  test_zoom(app, target);
   test_styled_fonts(app);
   test_styled_colors(app, target);
   test_styled_ellipsis(app);

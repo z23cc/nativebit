@@ -182,7 +182,7 @@ function drawQuad(ctx, q, patch) {
 
 // Use the same pixel footprint for damage and atlas blits. Oversize runs
 // bypass the atlas and can have browser-dependent ink outside that box.
-function* inkPieces({ words, floats }, shape, scale) {
+function* inkPieces({ words, floats, scale }, shape) {
   const x = Math.round(floats[4]);
   for (let i = words[2]; i < words[2] + words[3]; ++i) {
     const line = shape.lines[i];
@@ -197,9 +197,9 @@ function* inkPieces({ words, floats }, shape, scale) {
   }
 }
 
-function shapeBounds(command, shape, scale) {
+function shapeBounds(command, shape) {
   let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
-  for (const { x, y, left, top, w, h } of inkPieces(command, shape, scale)) {
+  for (const { x, y, left, top, w, h } of inkPieces(command, shape)) {
     if (w + 2 > pageSize || h + 2 > pageSize) return null;
     l = Math.min(l, x + left);
     t = Math.min(t, y + top);
@@ -225,7 +225,7 @@ function paintList(frame, entries, shaper) {
     } else if (tag === popClip) {
       clip = clips.pop();
     } else if (tag === drawShape) {
-      const box = shapeBounds(command, shaper.get(words[1]), frame.scale);
+      const box = shapeBounds(command, shaper.get(words[1]));
       if (!box) return null;
       items.push({ box, clip, values: words.slice() });
     } else {
@@ -462,13 +462,13 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     ctx.globalAlpha = 1;
   }
 
-  function paintShape(command, scale) {
-    const { words } = command;
-    if (words[7] === 0) return;
+  function paintShape(command) {
+    const { words, scale } = command;
+    const opacity = (words[7] & 0xffff) / 65535;
+    if (opacity === 0) return;
     const shape = shaper.get(words[1]);
     const tint = words[6];
-    const opacity = words[7] / 65535;
-    for (const { piece, x, y, left, top, w, h } of inkPieces(command, shape, scale)) {
+    for (const { piece, x, y, left, top, w, h } of inkPieces(command, shape)) {
       const { text, style, family, direction } = piece;
       const size = piece.size * scale;
       const ranges = shape.ranges.get(piece);
@@ -640,7 +640,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       } else if (tag === popClip) {
         ctx.restore();
       } else if (tag === drawShape) {
-        if (visible()) paintShape(command, scale);
+        if (visible()) paintShape(command);
       } else if (tag === drawQuadRange) {
         const q = quads[words[1]];
         if (entry?.kind === iconQuad) {

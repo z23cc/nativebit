@@ -85,6 +85,18 @@ function testFrame() {
   assert.deepEqual([x, y, w, h, ...radii, fill, border, borderWidth, blur, shadow, dx, dy],
     [1, 2, 40, 30, 3, 4, 5, 6, 0xf0a1b2c3, 0x90405060, 1.25, 2.5, 0x80112233, 8.25, -7.5]);
   assert.throws(() => decodeFrame(bytes.subarray(0, -1)), RangeError);
+  assert.equal(commands[2].scale, 1.5);
+  for (const [bits, zoom] of [[0x4000, 2], [0x3e00, 1.5], [0x0400, 2 ** -14], [0x7bff, 65504]]) {
+    u16(shape + 30, bits);
+    const [, , zoomed] = decodeFrame(bytes).commands;
+    assert.equal(zoomed.scale, 1.5 * zoom);
+    assert.equal(zoomed.words[7] & 0xffff, 0x2400);
+  }
+  for (const bits of [1, 0x3ff, 0x7c00, 0x7e00, 0x8000, 0xc000, 0xffff]) {
+    u16(shape + 30, bits);
+    assert.throws(() => decodeFrame(bytes), RangeError);
+  }
+  u16(shape + 30, 0);
   u16(4, 2);
   assert.throws(() => decodeFrame(bytes), { name: "RangeError", submitResult: 4 });
 }
@@ -272,6 +284,19 @@ function testCodeShapeColors() {
     assert.equal(scaled.status, 0);
     assert.deepEqual(scaled.paints.map(({ font }) => font), ["20px monospace", "20px monospace"]);
     assertCodeColorEdge(scaled.paints[0], 20, defaultColor, spanColor);
+
+    // Zoom 2 at scale 1 is the text of scale 2: its rasters are already there, and the opacity
+    // beside it is still read alone.
+    const zoomed = submit(shape(span), 2, tint, 0x40000000 + opacity);
+    assert.equal(zoomed.status, 0);
+    assert.deepEqual(zoomed.paints, []);
+    assert.deepEqual(zoomed.alphas, [opacity / 65535, opacity / 65535]);
+    const larger = submit(shape(span), 2, tint, 0x42000000 + 65535, 2);
+    assert.deepEqual(larger.paints.map(({ font }) => font), ["60px monospace", "60px monospace"]);
+    assertCodeColorEdge(larger.paints[0], 60, defaultColor, spanColor);
+    const hidden = submit(shape(span), 2, tint, 0x44000000);
+    assert.equal(hidden.status, 0);
+    assert.deepEqual([hidden.paints, hidden.alphas], [[], []]);
 
     const cluster = "a👩‍💻b";
     const clusterShape = shape_styled(cluster, 10, -1, 1,

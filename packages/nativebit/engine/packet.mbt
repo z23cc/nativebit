@@ -448,6 +448,37 @@ pub fn PacketEncoder::push_surface_quad(
 }
 
 ///|
+/// The binary16 of a shape's `zoom`, held to the normal positive range so that hosts decode it
+/// with one shift. 1 is stored as 0.
+fn zoom_bits(zoom : Double) -> UInt32 {
+  let zoom = if zoom > 0.00006103515625 {
+    zoom.min(65504.0)
+  } else {
+    0.00006103515625
+  }
+  let bits = (Float::from_double(zoom).reinterpret_as_uint() + 0x1000U) >> 13
+  if bits == 0x1FC00U {
+    0U
+  } else {
+    bits - 0x1C000U
+  }
+}
+
+///|
+/// The scale hosts draw a shape at when `PacketEncoder::push_shape` is asked for `zoom`: the
+/// nearest one a packet can hold. Boxes that line up with zoomed text are scaled by this value.
+pub fn shape_zoom(zoom : Double) -> Double {
+  let bits = zoom_bits(zoom)
+  if bits == 0U {
+    1.0
+  } else {
+    Float::reinterpret_from_uint((bits + 0x1C000U) << 13).to_double()
+  }
+}
+
+///|
+/// Draws lines of a shape with their top left at a pixel origin. `zoom` scales the glyphs and
+/// the baseline on top of the frame's scale factor, without shaping again.
 pub fn PacketEncoder::push_shape(
   self : PacketEncoder,
   shape_id : UInt32,
@@ -457,6 +488,7 @@ pub fn PacketEncoder::push_shape(
   origin_y_px : Float,
   color : @nb.Color,
   node_opacity : Float,
+  zoom~ : Double = 1.0,
 ) -> Unit {
   if self.empty_clip_depth > 0 || line_count == 0U {
     return
@@ -481,7 +513,7 @@ pub fn PacketEncoder::push_shape(
       @nb.sanitize_float(origin_y_px),
       color,
       op_u16,
-      0U,
+      zoom_bits(zoom),
     ),
   )
 }
@@ -542,7 +574,7 @@ pub fn PacketEncoder::finish(
         buf.unsafe_write_uint32_le(off + 4, first)
         buf.unsafe_write_uint32_le(off + 8, count)
       }
-      DrawShape(shape_id, line_start, line_count, ox, oy, color, op_u16, flags) => {
+      DrawShape(shape_id, line_start, line_count, ox, oy, color, op_u16, zoom) => {
         buf.unsafe_write_uint32_le(off + 0, 3U)
         buf.unsafe_write_uint32_le(off + 4, shape_id)
         buf.unsafe_write_uint32_le(off + 8, line_start)
@@ -551,7 +583,7 @@ pub fn PacketEncoder::finish(
         buf.unsafe_write_uint32_le(off + 20, oy.reinterpret_as_uint())
         buf.unsafe_write_uint32_le(off + 24, color.to_uint())
         write_u16_le(buf, off + 28, op_u16)
-        write_u16_le(buf, off + 30, flags)
+        write_u16_le(buf, off + 30, zoom)
       }
     }
   }
@@ -811,13 +843,13 @@ pub fn decode_packet(
         let oy = pkt_read_finite_f32(bytes, off + 20, ci, 5)
         let color = @nb.Color(pkt_read_u32_le(bytes, off + 24))
         let op_u16 = pkt_read_u16_le(bytes, off + 28)
-        let sh_flags = pkt_read_u16_le(bytes, off + 30)
-        if sh_flags != 0U {
-          raise NonZeroCommandReserved(ci, sh_flags)
+        let zoom = pkt_read_u16_le(bytes, off + 30)
+        if zoom != 0U && (zoom < 0x400U || zoom >= 0x7C00U) {
+          raise NonZeroCommandReserved(ci, zoom)
         }
         cmds.push(
           DrawShape(
-            shape_id, line_start, line_count, ox, oy, color, op_u16, sh_flags,
+            shape_id, line_start, line_count, ox, oy, color, op_u16, zoom,
           ),
         )
       }
@@ -941,7 +973,7 @@ pub fn encode_decoded(pkt : DecodedPacket) -> FixedArray[Byte] {
         buf.unsafe_write_uint32_le(off + 4, first)
         buf.unsafe_write_uint32_le(off + 8, count)
       }
-      DrawShape(shape_id, line_start, line_count, ox, oy, color, op_u16, flags) => {
+      DrawShape(shape_id, line_start, line_count, ox, oy, color, op_u16, zoom) => {
         buf.unsafe_write_uint32_le(off + 0, 3U)
         buf.unsafe_write_uint32_le(off + 4, shape_id)
         buf.unsafe_write_uint32_le(off + 8, line_start)
@@ -950,7 +982,7 @@ pub fn encode_decoded(pkt : DecodedPacket) -> FixedArray[Byte] {
         buf.unsafe_write_uint32_le(off + 20, oy.reinterpret_as_uint())
         buf.unsafe_write_uint32_le(off + 24, color.to_uint())
         write_u16_le(buf, off + 28, op_u16)
-        write_u16_le(buf, off + 30, flags)
+        write_u16_le(buf, off + 30, zoom)
       }
     }
   }

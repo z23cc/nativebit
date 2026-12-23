@@ -1557,8 +1557,11 @@ bool nb_win_dwrite_shape_quads(NbWinAppContext *app, ID3D11Device *device,
   const auto &shape = d.shapes.at(cmd.w1);
   float x = 0.0f;
   float y = 0.0f;
+  float zoom = 1.0f;
   std::memcpy(&x, &cmd.w4, sizeof(x));
   std::memcpy(&y, &cmd.w5, sizeof(y));
+  (void)nb_wire_shape_zoom(cmd.w7, &zoom);
+  scale *= zoom;
   for (uint32_t i = cmd.w2; i < cmd.w2 + cmd.w3; ++i) {
     const auto &line = shape.lines[i];
     const float baseline = std::round(y + line.metrics[4] * scale);

@@ -816,3 +816,83 @@ test "p25 audit_scene interactive overlap Warn vs parent-child and clipped offsc
   assert_true(rep.interactive_status is Warn)
   assert_true(rep.warn_count() >= 1)
 }
+
+///|
+test "a shape's zoom survives the packet at the precision hosts draw it" {
+  let packet = (zoom : Double) => {
+    let enc = @engine.PacketEncoder::new(
+      1U,
+      64,
+      64,
+      1.0,
+      @nb.Color::rgb(0, 0, 0),
+    )
+    enc.push_shape(3U, 0U, 1U, 4.0, 5.0, @nb.Color::rgb(9, 8, 7), 0.5, zoom~)
+    enc.finish()
+  }
+  let plain = @engine.PacketEncoder::new(
+    1U,
+    64,
+    64,
+    1.0,
+    @nb.Color::rgb(0, 0, 0),
+  )
+  plain.push_shape(3U, 0U, 1U, 4.0, 5.0, @nb.Color::rgb(9, 8, 7), 0.5)
+  let plain = plain.finish()
+  // Text that is not zoomed keeps the bytes it always had.
+  assert_true(bytes_equal(packet(1.0), plain))
+  assert_true(bytes_equal(packet(1.0001), plain))
+  assert_eq(@engine.shape_zoom(1.0001), 1.0)
+  assert_eq(plain[64 + 30].to_int() + plain[64 + 31].to_int(), 0)
+
+  for
+    entry in [
+      (2.0, 0x4000U),
+      (1.5, 0x3E00U),
+      (0.25, 0x3400U),
+      (100.0, 0x5640U),
+      (65504.0, 0x7BFFU),
+      (1.0e9, 0x7BFFU),
+      (1.0 / 0.0, 0x7BFFU),
+      (0.00001, 0x400U),
+      (0.0, 0x400U),
+      (-3.0, 0x400U),
+      (0.0 / 0.0, 0x400U),
+    ] {
+    let (zoom, bits) = entry
+    let bytes = packet(zoom)
+    let decoded = @engine.decode_packet(bytes)
+    guard decoded.cmds[0] is DrawShape(_, _, _, _, _, _, opacity, stored) else {
+      fail("expected a shape")
+    }
+    assert_eq(stored, bits)
+    assert_eq(opacity, 32768U)
+    assert_true(bytes_equal(bytes, @engine.encode_decoded(decoded)))
+    assert_true(
+      @engine.nbfp_to_svg(bytes).contains("data-zoom-bits=\"\{bits}\""),
+    )
+  }
+  assert_false(@engine.nbfp_to_svg(plain).contains("data-zoom-bits"))
+
+  // Eleven significant bits: the value is within 1/2048 of the one asked for, and asking for
+  // the rounded value changes nothing.
+  for zoom = 0.0625; zoom < 64.0; zoom = zoom * 1.0137 {
+    let drawn = @engine.shape_zoom(zoom)
+    assert_true((drawn - zoom).abs() <= zoom / 2048.0)
+    assert_eq(@engine.shape_zoom(drawn), drawn)
+  }
+
+  // Subnormal, infinite, NaN and negative patterns are not zooms.
+  for bits in [1U, 0x3FFU, 0x7C00U, 0x7E00U, 0x8000U, 0xC000U, 0xFFFFU] {
+    let bad = clone_bytes(plain)
+    test_write_u16_le(bad, 64 + 30, bits)
+    let result : Result[@engine.DecodedPacket, @engine.PacketDecodeError] = Ok(
+      @engine.decode_packet(bad),
+    ) catch {
+      e => Err(e)
+    }
+    assert_true(
+      result is Err(NonZeroCommandReserved(0, stored)) && stored == bits,
+    )
+  }
+}

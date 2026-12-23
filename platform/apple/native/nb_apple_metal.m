@@ -804,7 +804,8 @@ static BOOL nb_validate_packet_v1(const uint8_t *bytes, int32_t len, NbFrameHead
         return NO;
       }
     } else if (cmd.tag == NB_CMD_DRAW_SHAPE) {
-      if ((cmd.w7 >> 16) != 0U) {
+      float zoom = 1.0f;
+      if (!nb_wire_shape_zoom(cmd.w7, &zoom)) {
         return NO;
       }
       float ox = 0.0f;
@@ -1444,6 +1445,9 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       uint32_t color_rgba = cmd.w6;
       uint16_t op_u16 = (uint16_t)(cmd.w7 & 0xFFFFU);
       float node_opacity = (float)op_u16 / 65535.0f;
+      float zoom = 1.0f;
+      (void)nb_wire_shape_zoom(cmd.w7, &zoom);
+      const float text_scale = scale * zoom;
 
       NbHostShapedParagraph *para = domain.shapeTable[@(shape_id)];
       if (para == nil || para.fontEpoch != domain.fontEpoch) {
@@ -1458,7 +1462,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         if (ln->ct_line == NULL) {
           continue;
         }
-        float baseline_y_px = roundf(origin_y_px + ln->baseline_y_pt * scale);
+        float baseline_y_px = roundf(origin_y_px + ln->baseline_y_pt * text_scale);
         CFArrayRef runs = CTLineGetGlyphRuns(ln->ct_line);
         CFIndex run_count = CFArrayGetCount(runs);
         for (CFIndex ri = 0; ri < run_count; ri++) {
@@ -1490,7 +1494,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           }
           NbHostColorRange tint = {0, 0, color_rgba};
 
-          NSString *font_prefix = nb_font_cache_prefix(run_font, scale);
+          NSString *font_prefix = nb_font_cache_prefix(run_font, text_scale);
           for (CFIndex gi = 0; gi < rc; gi++) {
             NbCachedGlyph cg;
             if (!nb_atlas_lookup_or_rasterize(
@@ -1498,7 +1502,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                     run_font,
                     font_prefix,
                     rg[gi],
-                    scale,
+                    text_scale,
                     stagingData,
                     &pendingBlits,
                     &pendingBlitCount,
@@ -1527,8 +1531,8 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
               glyphs = grown;
               glyphCap = next_cap;
             }
-            float gx = roundf(origin_x_px + (float)rp[gi].x * scale) + cg.bearing_x_px;
-            float gy = roundf(baseline_y_px - (float)rp[gi].y * scale) - cg.bearing_y_px;
+            float gx = roundf(origin_x_px + (float)rp[gi].x * text_scale) + cg.bearing_x_px;
+            float gy = roundf(baseline_y_px - (float)rp[gi].y * text_scale) - cg.bearing_y_px;
             NbGlyphInstance inst;
             inst.x = gx;
             inst.y = gy;

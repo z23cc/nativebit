@@ -194,7 +194,7 @@ M1.2 在不破坏 M1.1 `lower()` 签名的前提下，于 `element`/`engine` 增
 | `0` | `PushClip` | `4..8 i32 x_px`, `8..12 i32 y_px`, `12..16 i32 w_px`, `16..20 i32 h_px`, `20..24 u32 clip_idx`, `24..32 zero` | 压入轴对齐屏幕像素裁剪矩形并与栈顶求交（滚动偏移已烘焙）；`clip_idx` 在 v1 固定 `0`（Phase 2 圆角预留）。**空交集（`w<=0 \|\| h<=0`）必须压入空裁剪条目并跳过绘制直至对应 `PopClip`**，严禁丢弃；栈溢出显式报错。 |
 | `1` | `PopClip` | `4..32 zero` | 弹出栈顶裁剪矩形（对 Quad 与文字同栈生效）。 |
 | `2` | `DrawQuadRange` | `4..8 u32 first_quad`, `8..12 u32 quad_count`, `12..32 zero` | 按顺序绘制 `QuadPayload[first_quad .. first_quad + quad_count]`。 |
-| `3` | `DrawShape` | `4..8 u32 shape_id`, `8..12 u32 line_start`, `12..16 u32 line_count`, `16..20 f32 origin_x_px`, `20..24 f32 origin_y_px`, `24..28 u32 color_rgba`, `28..30 u16 opacity_unorm16`, `30..32 u16 flags` | 按视觉行切片绘制宿主缓存的文字（原点独立于 shape，滚动仅改 `origin`）。`opacity_unorm16`（`65535=1.0`）独立承载节点线性不透明度；`flags` 在 v1 固定 `0`。**M1.1 单色每行一次 `DrawShape`，颜色永不进入 shape 键**；Phase 2 多 Span 富文本通过 `FrameHeader.aux_offset`/`aux_bytes` + `flags`（或 `op4 DrawShapeSpans`）传递 UTF-16 簇→颜色表，绝不按 span 切碎重整形以保护跨色连字。 |
+| `3` | `DrawShape` | `4..8 u32 shape_id`, `8..12 u32 line_start`, `12..16 u32 line_count`, `16..20 f32 origin_x_px`, `20..24 f32 origin_y_px`, `24..28 u32 color_rgba`, `28..30 u16 opacity_unorm16`, `30..32 u16 zoom_f16` | 按视觉行切片绘制宿主缓存的文字（原点独立于 shape，滚动仅改 `origin`）。`opacity_unorm16`（`65535=1.0`）独立承载节点线性不透明度；`zoom_f16` 是在 `scale_factor` 之上再乘的文字缩放，正的规格化 binary16，`0` 表示 `1`，其余取值拒收。缩放只改字形和基线的像素大小，不重新整形，需要对齐的矩形按 `shape_zoom` 返回的值缩放。**M1.1 单色每行一次 `DrawShape`，颜色永不进入 shape 键**；Phase 2 多 Span 富文本通过 `FrameHeader.aux_offset`/`aux_bytes`（或 `op4 DrawShapeSpans`）传递 UTF-16 簇→颜色表，绝不按 span 切碎重整形以保护跨色连字。 |
 
 #### ③ `NbQuad`（64 字节统一单 Quad，零扩容解决半透明外影透底）
 | 偏移 | 类型 | 字段 | 说明 |

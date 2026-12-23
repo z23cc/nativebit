@@ -43,6 +43,15 @@ function words(read, offset, count) {
   return values;
 }
 
+// The scale of a DrawShape on top of the frame's, from the high half of its last word:
+// a normal, positive binary16, or 0 for 1.
+function shapeZoom(word) {
+  const half = word >>> 16;
+  if (half === 0) return 1;
+  check(half >= 0x400 && half < 0x7c00, "invalid shape zoom");
+  return 2 ** ((half >>> 10) - 15) * (1 + (half & 1023) / 1024);
+}
+
 export function decodeFrame(bytes) {
   const { u, f, short } = reader(bytes, 0x5046424e, 64);
   const count = u(28), quadCount = u(32), quadOffset = u(40);
@@ -56,15 +65,19 @@ export function decodeFrame(bytes) {
   let depth = 0, nextQuad = 0;
   for (let n = 0; n < count; n++) {
     const at = 64 + n * 32, w = words(u, at, 8), floats = words(f, at, 8), tag = w[0];
+    const command = { tag, words: w, floats };
     if (tag === 0) check(++depth <= 64 && w.slice(5).every(v => v === 0), "invalid clip");
     else if (tag === 1) check(--depth >= 0 && w.slice(1).every(v => v === 0), "invalid pop");
     else if (tag === 2) {
       check(w[1] === nextQuad && w[2] > 0 && w[1] + w[2] <= quadCount &&
         w.slice(3).every(v => v === 0), "invalid quad range");
       nextQuad += w[2];
-    } else check(tag === 3 && Number.isFinite(floats[4]) && Number.isFinite(floats[5]) &&
-      w[7] <= 65535, "invalid draw shape");
-    commands.push({ tag, words: w, floats });
+    } else {
+      check(tag === 3 && Number.isFinite(floats[4]) && Number.isFinite(floats[5]),
+        "invalid draw shape");
+      command.scale = scale * shapeZoom(w[7]);
+    }
+    commands.push(command);
   }
   check(depth === 0 && nextQuad === quadCount, "incomplete NBFP stream");
   for (let at = quadOffset; at < bytes.length; at += 64) {

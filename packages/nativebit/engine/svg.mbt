@@ -147,6 +147,30 @@ fn write_f32_px_fixed(f : Float, buf : StringBuilder) -> Unit {
 }
 
 ///|
+fn write_shape_svg(cmd : DecodedCmd, buf : StringBuilder) -> Unit {
+  guard cmd
+    is DrawShape(shape_id, line_start, line_count, ox, oy, color, op_u16, zoom) else {
+    return
+  }
+  buf.write_string(
+    "<g data-shape=\"\{shape_id}\" data-first-line=\"\{line_start}\" data-line-count=\"\{line_count}\" data-origin-x=\"",
+  )
+  write_f32_px_fixed(ox, buf)
+  buf.write_string("\" data-origin-y=\"")
+  write_f32_px_fixed(oy, buf)
+  buf.write_string("\" data-color=\"")
+  write_color_hex(color, buf)
+  buf.write_string("\" data-opacity=\"\{op_u16}\" data-bits=\"")
+  write_u32_hex8(ox.reinterpret_as_uint(), buf)
+  buf.write_char(',')
+  write_u32_hex8(oy.reinterpret_as_uint(), buf)
+  if zoom != 0U {
+    buf.write_string("\" data-zoom-bits=\"\{zoom}")
+  }
+  buf.write_string("\"/>")
+}
+
+///|
 fn write_quad_bits_attr(q : NbQuad, buf : StringBuilder) -> Unit {
   buf.write_string(" data-bits=\"")
   write_u32_hex8(q.x.reinterpret_as_uint(), buf)
@@ -377,21 +401,7 @@ pub fn nbfp_to_svg(packet : FixedArray[Byte]) -> String raise PacketDecodeError 
           write_quad_svg(decoded.quads[qi], qi, buf)
         }
       }
-      DrawShape(shape_id, line_start, line_count, ox, oy, color, op_u16, _) => {
-        buf.write_string(
-          "<g data-shape=\"\{shape_id}\" data-first-line=\"\{line_start}\" data-line-count=\"\{line_count}\" data-origin-x=\"",
-        )
-        write_f32_px_fixed(ox, buf)
-        buf.write_string("\" data-origin-y=\"")
-        write_f32_px_fixed(oy, buf)
-        buf.write_string("\" data-color=\"")
-        write_color_hex(color, buf)
-        buf.write_string("\" data-opacity=\"\{op_u16}\" data-bits=\"")
-        write_u32_hex8(ox.reinterpret_as_uint(), buf)
-        buf.write_char(',')
-        write_u32_hex8(oy.reinterpret_as_uint(), buf)
-        buf.write_string("\"/>")
-      }
+      DrawShape(_, _, _, _, _, _, _, _) as cmd => write_shape_svg(cmd, buf)
     }
   }
   buf.write_string("</svg>")
@@ -627,21 +637,7 @@ pub fn nbfp_to_svg_ext(
             }
           }
         }
-      DrawShape(shape_id, line_start, line_count, ox, oy, color, op_u16, _) => {
-        buf.write_string(
-          "<g data-shape=\"\{shape_id}\" data-first-line=\"\{line_start}\" data-line-count=\"\{line_count}\" data-origin-x=\"",
-        )
-        write_f32_px_fixed(ox, buf)
-        buf.write_string("\" data-origin-y=\"")
-        write_f32_px_fixed(oy, buf)
-        buf.write_string("\" data-color=\"")
-        write_color_hex(color, buf)
-        buf.write_string("\" data-opacity=\"\{op_u16}\" data-bits=\"")
-        write_u32_hex8(ox.reinterpret_as_uint(), buf)
-        buf.write_char(',')
-        write_u32_hex8(oy.reinterpret_as_uint(), buf)
-        buf.write_string("\"/>")
-      }
+      DrawShape(_, _, _, _, _, _, _, _) as cmd => write_shape_svg(cmd, buf)
     }
   }
   buf.write_string("</svg>")

@@ -1993,3 +1993,61 @@ test "Phase 2 P2.2 end-to-end SignalHost -> real NativeWindow IME & private clip
   win.destroy()
   app.destroy()
 }
+
+///|
+test "zoomed text is the text of a larger scale factor, without another shape" {
+  let app = @macos_host.AppContext::new()
+  let shaper = @macos_host.MacosTextShaper::new(app)
+  let bg = @nb.Color::rgb(12, 16, 24)
+  let fg = @nb.Color::rgb(250, 240, 230)
+  let shape = @engine.TextLayoutPort::shape_paragraph(
+    shaper, "Zoom \u{1F600} gjy", 18.0, 60.0,
+  )
+  assert_true(shape.lines.length() > 1)
+  let draw = (
+    target : @macos_host.OffscreenTarget,
+    id : UInt32,
+    scale : Float,
+    zoom : Double,
+  ) => {
+    let enc = @engine.PacketEncoder::new(id, 320, 200, scale, bg)
+    enc.push_shape(
+      shape.shape_id,
+      0U,
+      shape.lines.length().reinterpret_as_uint(),
+      7.0,
+      9.0,
+      fg,
+      0.75,
+      zoom~,
+    )
+    assert_eq(target.submit_packet(enc.finish()), Accepted)
+    target.read_all_rgba()
+  }
+  let target = @macos_host.OffscreenTarget::new(app, 320, 200)
+  let fresh = @macos_host.OffscreenTarget::new(app, 320, 200)
+  let small = draw(target, 1U, 1.0, 1.0)
+  let zoomed = draw(target, 2U, 1.0, 2.0)
+  assert_true(small != zoomed)
+  assert_true(zoomed == draw(fresh, 1U, 2.0, 1.0))
+  assert_true(draw(target, 3U, 2.0, 1.25) == draw(fresh, 2U, 1.0, 2.5))
+  assert_true(draw(target, 4U, 1.0, 1.0) == small)
+
+  // The largest and the smallest zoom are drawn, not refused.
+  let _ = draw(target, 5U, 17.0, 1.0e9)
+  let empty = @engine.PacketEncoder::new(6U, 320, 200, 1.0, bg)
+  assert_eq(fresh.submit_packet(empty.finish()), Accepted)
+  assert_true(draw(target, 6U, 1.0, 0.0) == fresh.read_all_rgba())
+
+  let enc = @engine.PacketEncoder::new(7U, 320, 200, 1.0, bg)
+  enc.push_shape(shape.shape_id, 0U, 1U, 7.0, 9.0, fg, 1.0)
+  let bytes = enc.finish()
+  for bits in [b'\x03', b'\x7C', b'\x80', b'\xFF'] {
+    bytes[64 + 31] = bits
+    assert_eq(target.submit_packet(bytes), Retry)
+  }
+  @engine.TextLayoutPort::release_shape(shaper, shape.shape_id)
+  fresh.destroy()
+  target.destroy()
+  app.destroy()
+}

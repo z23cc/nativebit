@@ -166,28 +166,21 @@ test "Phase 2 P2.4 workbench CLI parser and all 4 built-in headless --script sui
     parse_cli_args(["workbench", "--snap", "/tmp/custom.png"])
     is Ok(OffscreenSnap("/tmp/custom.png")),
   )
-  assert_true(
-    parse_cli_args(["workbench", "--script", "builtin"])
-    is Ok(HeadlessScript("builtin")),
-  )
-  assert_true(
-    parse_cli_args(["workbench", "--snap", "--script", "builtin"]) is Err(_),
-  )
-  assert_true(parse_cli_args(["workbench", "--script"]) is Err(_))
+  assert_true(parse_cli_args(["workbench", "--script", "builtin"]) is Err(_))
   assert_true(parse_cli_args(["workbench", "--bogus"]) is Err(_))
-  assert_true(run_headless_script("nonexistent") is Err(_))
+  assert_true(@wb_app.run_headless_script("nonexistent") is Err(_))
 
   // All 8 built-in deterministic scripts (P2.4 x4 + P2.9b x4) pass byte-identical double-run + hard invariants
-  assert_true(run_headless_script("builtin") is Ok(_))
-  assert_true(run_headless_script("ime-scroll-retry") is Ok(_))
-  assert_true(run_headless_script("vl-100k") is Ok(_))
-  assert_true(run_headless_script("stream-flood") is Ok(_))
-  assert_true(run_headless_script("focus-keymap") is Ok(_))
-  assert_true(run_headless_script("nested-menu") is Ok(_))
-  assert_true(run_headless_script("cmd-palette-ime") is Ok(_))
-  assert_true(run_headless_script("theme-hotswap") is Ok(_))
-  assert_true(run_headless_script("spring-motion") is Ok(_))
-  assert_true(run_headless_script("inspector-ext") is Ok(_))
+  assert_true(@wb_app.run_headless_script("builtin") is Ok(_))
+  assert_true(@wb_app.run_headless_script("ime-scroll-retry") is Ok(_))
+  assert_true(@wb_app.run_headless_script("vl-100k") is Ok(_))
+  assert_true(@wb_app.run_headless_script("stream-flood") is Ok(_))
+  assert_true(@wb_app.run_headless_script("focus-keymap") is Ok(_))
+  assert_true(@wb_app.run_headless_script("nested-menu") is Ok(_))
+  assert_true(@wb_app.run_headless_script("cmd-palette-ime") is Ok(_))
+  assert_true(@wb_app.run_headless_script("theme-hotswap") is Ok(_))
+  assert_true(@wb_app.run_headless_script("spring-motion") is Ok(_))
+  assert_true(@wb_app.run_headless_script("inspector-ext") is Ok(_))
 }
 
 ///|

@@ -66,7 +66,7 @@ def main() -> None:
             encoding="utf-8",
         )
         subprocess.run([app, "--check"], cwd=stage, check=True, timeout=45)
-        subprocess.run([workbench, "--script", "ime-scroll-retry"], cwd=stage, check=True, timeout=45)
+        subprocess.run([workbench, "--snap", stage / "workbench.png"], cwd=stage, check=True, timeout=45)
         files = [stage / "BUILD.txt", stage / "LICENSE", app, workbench, stage / "README.md"]
         sums = stage / "SHA256SUMS"
         sums.write_text("".join(

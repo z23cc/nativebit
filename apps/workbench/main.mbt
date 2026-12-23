@@ -1,14 +1,14 @@
 ///|
 /// macOS executable shell for `apps/workbench_app`: the main window, a second peer in the
 /// shared resource domain and the Inspector panel in its own, on `run_signal_windows`. The app,
-/// its view and the deterministic `--script` gates live in `apps/workbench_app`.
+/// its view and its deterministic scripts live in `apps/workbench_app`. The scripts run from
+/// `apps/workbench_gates`, so this executable does not carry them.
 using @wb_app {
   type Workbench,
   type InspectorPanel,
   wb_menu_cmd_open_file,
   wb_menu_cmd_save_file,
   wb_menu_cmd_close_win,
-  run_headless_script,
   utf8_bytes,
 }
 
@@ -822,14 +822,12 @@ fn run_live_window() -> Unit raise {
 enum CliMode {
   LiveWindow
   OffscreenSnap(String)
-  HeadlessScript(String)
   LiveBench(String, UInt64?, UInt64)
 }
 
 ///|
 fn parse_cli_args(args : Array[String]) -> Result[CliMode, String] {
   let mut snap_path : String? = None
-  let mut script_name : String? = None
   let mut bench_workload : String? = None
   let mut spawn_ns : UInt64? = None
   let mut idle_ms : UInt64 = 10_000UL
@@ -846,16 +844,6 @@ fn parse_cli_args(args : Array[String]) -> Result[CliMode, String] {
       } else {
         snap_path = Some("/tmp/nativebit_workbench.png")
         i = i + 1
-      }
-    } else if a == "--script" {
-      if script_name is Some(_) {
-        return Err("duplicate --script flag")
-      }
-      if i + 1 < args.length() && !args[i + 1].has_prefix("--") {
-        script_name = Some(args[i + 1])
-        i = i + 2
-      } else {
-        return Err("--script requires a script name (e.g. builtin)")
       }
     } else if a == "--bench-live" {
       if bench_workload is Some(_) {
@@ -899,20 +887,16 @@ fn parse_cli_args(args : Array[String]) -> Result[CliMode, String] {
   if snap_path is Some(_) {
     mode_count = mode_count + 1
   }
-  if script_name is Some(_) {
-    mode_count = mode_count + 1
-  }
   if bench_workload is Some(_) {
     mode_count = mode_count + 1
   }
   if mode_count > 1 {
-    return Err("--snap, --script, and --bench-live are mutually exclusive")
+    return Err("--snap and --bench-live are mutually exclusive")
   }
-  match (snap_path, script_name, bench_workload) {
-    (Some(p), _, _) => Ok(OffscreenSnap(p))
-    (_, Some(n), _) => Ok(HeadlessScript(n))
-    (_, _, Some(w)) => Ok(LiveBench(w, spawn_ns, idle_ms))
-    (None, None, None) => Ok(LiveWindow)
+  match (snap_path, bench_workload) {
+    (Some(p), _) => Ok(OffscreenSnap(p))
+    (_, Some(w)) => Ok(LiveBench(w, spawn_ns, idle_ms))
+    (None, None) => Ok(LiveWindow)
   }
 }
 
@@ -924,14 +908,6 @@ fn main {
       println("workbench CLI error: \{msg}")
       @env.exit(1)
     }
-    Ok(HeadlessScript(name)) =>
-      match run_headless_script(name) {
-        Ok(summary) => println(summary)
-        Err(msg) => {
-          println("workbench --script error: \{msg}")
-          @env.exit(1)
-        }
-      }
     Ok(OffscreenSnap(path)) =>
       run_offscreen_snap(path) catch {
         err => {

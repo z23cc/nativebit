@@ -4,8 +4,9 @@
 On Windows (x64 Visual Studio developer shell):
   1. cl.exe /W4 /WX /EHsc /std:c++17 /MT every nb_win_*.cpp -> _build/windows/libnb_host_win.lib
   2. build and run the damage planner, WARP renderer, and shell/TSF/UIA tests
-  3. build apps/workbench_win, run --ci-smoke (WARP), then run each script once
-     except `builtin`, which must produce byte-identical output in two runs.
+  3. build apps/workbench_win and run --ci-smoke (WARP), then run each script of
+     apps/workbench_gates once except `builtin`, which must produce byte-identical
+     output in two runs.
   4. check W2/W5 mutations on WARP, running from the extracted kit with --package.
 
 `--build-only --build-root W` compiles only the host library sources into
@@ -36,9 +37,9 @@ TESTS = NATIVE / "tests"
 OUT = Path("_build/windows")
 LIB = OUT / "libnb_host_win.lib"
 EXAMPLE = "apps/workbench_win"
-PACKAGE = package_id(EXAMPLE)
+GATES = "apps/workbench_gates"
 HOST_PACKAGES = ("packages/nativebit/platform/windows/core", "packages/nativebit/platform/windows/signal")
-MOON_PACKAGES = (*HOST_PACKAGES, "examples/signal_min_win", EXAMPLE)
+MOON_PACKAGES = (*HOST_PACKAGES, "examples/signal_min_win", EXAMPLE, GATES)
 
 LANE_A_SOURCES = ("nb_win_d3d11.cpp", "nb_win_dwrite.cpp")
 LANE_B_SOURCES = ("nb_win_ledger.cpp", "nb_win_window.cpp", "nb_win_tsf.cpp", "nb_win_uia.cpp")
@@ -168,36 +169,37 @@ def build_and_run_tests(cc: str, linker: str, objs: dict[str, Path]) -> None:
             raise RuntimeError(f"{name}.exe did not print {marker}")
 
 
-def build_example(env: dict[str, str]) -> Path:
+def build_example(env: dict[str, str], example: str = EXAMPLE) -> Path:
+    package = package_id(example)
     build = run(
         "moon", "build", "--target", "native", "--release", "--deny-warn",
-        "--output-json", EXAMPLE, env=env, stdout=subprocess.PIPE, text=True,
+        "--output-json", example, env=env, stdout=subprocess.PIPE, text=True,
     )
     for line in build.stdout.splitlines():
         if line.startswith("{"):
             message = json.loads(line)
             if (message.get("$message_type") == "artifact"
-                    and message.get("package") == PACKAGE
+                    and message.get("package") == package
                     and message.get("target_backend") == "native"):
                 return Path(message["path"])
         print(line, flush=True)
-    raise RuntimeError(f"MoonBit did not report a native executable for {PACKAGE}")
+    raise RuntimeError(f"MoonBit did not report a native executable for {package}")
 
 
 def run_example(exe: Path, *args: str) -> bytes:
     return run(str(exe), *args, stdout=subprocess.PIPE).stdout
 
 
-def verify_example(exe: Path) -> None:
+def verify_example(exe: Path, gates: Path) -> None:
     smoke = run_example(exe, "--ci-smoke").decode("utf-8", "replace")
     print(smoke, end="", flush=True)
     if CI_SMOKE_MARKER not in smoke:
         raise RuntimeError(f"--ci-smoke did not print {CI_SMOKE_MARKER}")
     for script in SCRIPTS:
-        out = run_example(exe, "--script", script)
+        out = run_example(gates, "--script", script)
         print(f"--script {script}: {len(out)} bytes", flush=True)
         if script == CORE_SCRIPT:
-            if run_example(exe, "--script", script) != out:
+            if run_example(gates, "--script", script) != out:
                 raise RuntimeError(f"--script {script} output differs between two runs")
             print(f"--script {script} is byte-identical across two runs ({len(out)} bytes)")
 
@@ -292,7 +294,7 @@ def main() -> int:
         run("moon", "test", "--target", "native", "--release", "--deny-warn", *HOST_PACKAGES,
             env=dict(os.environ, MOON_CC=cc, LINK=links))
         exe = build_example(dict(os.environ, MOON_CC=cc))
-        verify_example(exe)
+        verify_example(exe, build_example(dict(os.environ, MOON_CC=cc), GATES))
         if args.package:
             output = ROOT / "_build/dist/NativeBit-windows-x64-acceptance.zip"
             package_kit(exe, ROOT / probe, output)

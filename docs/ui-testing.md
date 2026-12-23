@@ -100,7 +100,7 @@ Web 运行器在全新浏览器上下文加载打包使用的站点文件，拦�
 
 ## 工作台 Inspector
 
-在 macOS 源码仓库中运行 `moon run --target native apps/workbench`，按 Option+Command+I 打开独立检查窗口。再按一次关闭并释放采集记录。也可以运行 `moon run --target native apps/workbench -- --script inspector-ext` 检查快照和窗口隔离。
+在 macOS 源码仓库中运行 `moon run --target native apps/workbench`，按 Option+Command+I 打开独立检查窗口。再按一次关闭并释放采集记录。也可以运行 `moon run --target native apps/workbench_gates -- --script inspector-ext` 检查快照和窗口隔离。
 
 1. 在工作台点击一个控件，进入 **Trace**。最新输入排在上方。选择一条记录即可暂停到事件分派时最近一次被宿主接受的帧。排队输入记录的是实际分派时的帧。目标存在时会打开 **Box & Props**。
 2. 在 **Tree** 选择组件，或点击 **Box & Props** 中的缩略图查看布局、呈现和裁剪矩形。缩略图按快照几何选取节点。它不保存屏幕像素。

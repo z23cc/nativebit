@@ -27,6 +27,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ROOTS = (
     "apps/workbench",
     "apps/workbench_app",
+    "apps/workbench_gates",
     "apps/workbench_win",
     "examples/web_preview",
     "apps/web_workbench",

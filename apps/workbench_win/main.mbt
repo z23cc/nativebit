@@ -1,8 +1,9 @@
 ///|
 /// Windows executable shell for `apps/workbench_app` (`docs/phase4-spec.md` §2.1).
-/// All pure state, view, update, and deterministic `--script` gates live in the 4-target
-/// package `z23cc/nativebit_apps/workbench_app`; this shell only wires the Win32 Signal host.
-using @wb_app {type Workbench, wb_editor_key, utf8_bytes, run_headless_script}
+/// All pure state, view, update, and deterministic scripts live in the 4-target package
+/// `z23cc/nativebit_apps/workbench_app`; this shell only wires the Win32 Signal host. The
+/// scripts run from `apps/workbench_gates`, so this executable does not carry them.
+using @wb_app {type Workbench, wb_editor_key, utf8_bytes}
 
 ///|
 let wb_clear_dark : @nb.Color = @nb.Color::rgb(13, 17, 26)
@@ -470,7 +471,6 @@ fn run_live_window() -> Unit raise {
 enum CliMode {
   LiveWindow
   OffscreenSnap(String)
-  HeadlessScript(String)
   CiSmoke
   Bench(String, Int32)
   BenchSmoke
@@ -492,7 +492,6 @@ fn parse_cli_args(args : Array[String]) -> Result[CliMode, String] {
     _ => ()
   }
   let mut snap_path : String? = None
-  let mut script_name : String? = None
   let mut ci_smoke = false
   let mut i = 1
   while i < args.length() {
@@ -508,16 +507,6 @@ fn parse_cli_args(args : Array[String]) -> Result[CliMode, String] {
         snap_path = Some("nativebit_workbench.png")
         i = i + 1
       }
-    } else if a == "--script" {
-      if script_name is Some(_) {
-        return Err("duplicate --script flag")
-      }
-      if i + 1 < args.length() && !args[i + 1].has_prefix("--") {
-        script_name = Some(args[i + 1])
-        i = i + 2
-      } else {
-        return Err("--script requires a script name (e.g. builtin)")
-      }
     } else if a == "--ci-smoke" {
       ci_smoke = true
       i = i + 1
@@ -529,20 +518,16 @@ fn parse_cli_args(args : Array[String]) -> Result[CliMode, String] {
   if snap_path is Some(_) {
     mode_count = mode_count + 1
   }
-  if script_name is Some(_) {
-    mode_count = mode_count + 1
-  }
   if ci_smoke {
     mode_count = mode_count + 1
   }
   if mode_count > 1 {
-    return Err("--snap, --script, and --ci-smoke are mutually exclusive")
+    return Err("--snap and --ci-smoke are mutually exclusive")
   }
-  match (snap_path, script_name, ci_smoke) {
-    (Some(p), _, _) => Ok(OffscreenSnap(p))
-    (_, Some(n), _) => Ok(HeadlessScript(n))
-    (_, _, true) => Ok(CiSmoke)
-    (None, None, false) => Ok(LiveWindow)
+  match (snap_path, ci_smoke) {
+    (Some(p), _) => Ok(OffscreenSnap(p))
+    (_, true) => Ok(CiSmoke)
+    (None, false) => Ok(LiveWindow)
   }
 }
 
@@ -553,14 +538,6 @@ fn main {
       println("workbench_win CLI error: \{msg}")
       @env.exit(1)
     }
-    Ok(HeadlessScript(name)) =>
-      match run_headless_script(name) {
-        Ok(summary) => println(summary)
-        Err(msg) => {
-          println("workbench_win --script error: \{msg}")
-          @env.exit(1)
-        }
-      }
     Ok(Bench(name, idle_ms)) =>
       run_windows_bench(name, smoke=false, idle_ms~) catch {
         err => {

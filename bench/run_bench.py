@@ -5,7 +5,7 @@ Implements `docs/phase3-spec.md` §4.2, §4.3.2, and §5 row P3.6:
   - `--mode ci`:   Zero wall-clock jitter deterministic gate:
                    1) `web_preview.wasm` <= 98,200 B, <= 484 funcs, 0 imports
                    2) Release `--strip` `workbench.exe` binary size <= 3,000,000 B (+10% budget)
-                   3) All 13 deterministic `--script` suites and the bench_gate parity and
+                   3) All 13 deterministic `--script` suites of `workbench_gates.exe` and the bench_gate parity and
                       TSX focus/keymap tests PASS
   - `--mode live`: Fixed-hardware measurement harness (`W0`..`W7`) with full disclosure block,
                    macOS `CLOCK_UPTIME_RAW` spawn alignment, lifecycle-aware whole-process-tree
@@ -34,6 +34,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WASM_PATH = REPO_ROOT / "_build/wasm-gc/release/build/z23cc/nativebit_examples/web_preview/web_preview.wasm"
 WORKBENCH_BIN = REPO_ROOT / "_build/native/release/build/z23cc/nativebit_apps/workbench/workbench.exe"
+SCRIPTS_BIN = REPO_ROOT / "_build/native/release/build/z23cc/nativebit_apps/workbench_gates/workbench_gates.exe"
 BENCH_GATE_PACKAGE = "bench/bench_gate"
 BENCH_GATE_BIN = REPO_ROOT / "_build/native/release/build/z23cc/nativebit_benchmarks/bench_gate/bench_gate.exe"
 ELECTRON_DIR = REPO_ROOT / "bench/electron-baseline"
@@ -399,17 +400,18 @@ def run_ci_mode(skip_native: bool, skip_wasm: bool) -> int:
             sys.exit("WASM CI GATE FAILED")
 
     if not skip_native:
-        if not WORKBENCH_BIN.exists():
-            sys.exit(
-                f"Missing {WORKBENCH_BIN}; run `moon build --target native --release --strip apps/workbench` first."
-            )
+        for path in (WORKBENCH_BIN, SCRIPTS_BIN):
+            if not path.exists():
+                sys.exit(
+                    f"Missing {path}; run `moon build --target native --release --strip apps/workbench apps/workbench_gates` first."
+                )
         wb_size = WORKBENCH_BIN.stat().st_size
         print(f"workbench.exe: {wb_size} B (limit <= {WORKBENCH_MAX_BYTES})")
         if wb_size > WORKBENCH_MAX_BYTES:
             sys.exit(f"NATIVE BINARY SIZE GATE FAILED: {wb_size} > {WORKBENCH_MAX_BYTES}")
         for s in ALL_SCRIPTS:
             res = subprocess.run(
-                [str(WORKBENCH_BIN), "--script", s],
+                [str(SCRIPTS_BIN), "--script", s],
                 capture_output=True,
                 text=True,
                 check=False,

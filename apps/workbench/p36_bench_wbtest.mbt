@@ -107,8 +107,7 @@ test "p36_cli_parse_bench_live_and_mutual_exclusion" {
     _ => fail("expected LiveBench(W5, Some(123456), 2000)")
   }
   assert_true(
-    parse_cli_args(["workbench", "--bench-live", "W0", "--script", "builtin"])
-    is Err(_),
+    parse_cli_args(["workbench", "--bench-live", "W0", "--snap"]) is Err(_),
   )
   assert_true(parse_cli_args(["workbench", "--bench-live"]) is Err(_))
 }

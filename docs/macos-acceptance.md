@@ -38,10 +38,9 @@ moon run --target native --release --deny-warn examples/ax_validation_mac
 
 ## 工作台中文输入法
 
-在同一解包目录运行以下命令。第一条回放合成输入和滚动，第二条启动交互窗口。
+在同一解包目录运行以下命令，启动交互窗口。合成输入与滚动的回放已在打包前的持续集成中执行。
 
 ```sh
-./NativeBit-Workbench --script ime-scroll-retry
 ./NativeBit-Workbench
 ```
 

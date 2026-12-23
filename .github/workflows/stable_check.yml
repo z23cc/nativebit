@@ -217,7 +217,7 @@ jobs:
         run: MTL_DEBUG_LAYER=1 moon test --target native apps/workbench
 
       - name: moon build --release (macOS Phase 2 workbench)
-        run: moon build --target native --release --strip apps/workbench
+        run: moon build --target native --release --strip apps/workbench apps/workbench_gates
 
       - name: Run the minimal Signal app's deterministic check in a macOS window
         run: moon run --target native --release --deny-warn examples/signal_min_mac -- --check

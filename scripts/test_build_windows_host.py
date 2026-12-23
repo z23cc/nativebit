@@ -64,7 +64,7 @@ class BuildWindowsHostTests(unittest.TestCase):
         self.assertIn(
             ("moon", "check", "--deny-warn", "--target", "native",
              "packages/nativebit/platform/windows/core", "packages/nativebit/platform/windows/signal",
-             "examples/signal_min_win", "apps/workbench_win"),
+             "examples/signal_min_win", "apps/workbench_win", "apps/workbench_gates"),
             [tuple(call.args[0]) for call in self.run_process.call_args_list],
         )
 

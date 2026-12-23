@@ -430,6 +430,7 @@ The [MoonBit workspace](moon.work) has seven modules. The root [moon.mod](moon.m
 | [apps/logviewer_app](apps/logviewer_app/) | Virtual log list with search, batch append and acknowledged copy commands |
 | [apps/explorer_app](apps/explorer_app/) | Local file navigation, virtualized rows, cross-file search, sorting and settings |
 | [apps/workbench_app](apps/workbench_app/) | Signal scene, commands and shared application state |
+| [apps/workbench_gates](apps/workbench_gates/) | Runs the workbench's deterministic scripts, `--script <name>`. They stay out of the workbench executable |
 | [templates](templates/) | Shared macOS, Windows and Web entry templates with application-specific overrides |
 | [platform/common](platform/common/) | Wire format and shared host ABI headers |
 | [platform/apple/native](platform/apple/native/) | Shared Metal renderer, CoreText, glyph atlases and GPU submission control |
@@ -533,7 +534,7 @@ python3 -B scripts/test_studio.py -v
 python3 scripts/check_apple_shared_purity.py --build-iossim
 python3 -m unittest -v bench.test_mac_logviewer bench.test_run_bench
 MTL_DEBUG_LAYER=1 moon test --target native -p z23cc/nativebit/platform/macos/metal_tests -p z23cc/nativebit_apps/peers -p z23cc/nativebit_apps/workbench
-moon build --target native --release --strip apps/workbench
+moon build --target native --release --strip apps/workbench apps/workbench_gates
 python3 bench/run_bench.py --mode ci --skip-wasm
 ./scripts/package_macos_app.sh --verify-reproducible
 ```

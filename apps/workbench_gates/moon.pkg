@@ -1,0 +1,8 @@
+import {
+  "moonbitlang/core/env",
+  "z23cc/nativebit_apps/workbench_app" @wb_app,
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")

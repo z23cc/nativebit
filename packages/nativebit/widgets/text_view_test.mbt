@@ -597,6 +597,92 @@ test "code and tables take horizontal input only when wider than the view" {
       let left = scene.scroll_offset_d(inner).unwrap().0
       assert_true(left > 0.0)
       assert_eq(outer.offset().1, top)
+      assert_true(r.f.driver.push_scroll(x, y, 0.0, 36.0))
+      r.frame()
+      assert_true(outer.offset().1 > top)
+      assert_eq(scene.scroll_offset_d(inner).unwrap().0, left)
     }
   }
+}
+
+///|
+test "adding and removing a column keeps the selected cells in the same row" {
+  let narrow = "A|B\n-|-\napple|berry"
+  let wide = "A|B|C\n-|-|-\napple|berry|cherry"
+  for bounded in [false, true] {
+    let r = reader(Markdown(narrow), bounded)
+    let region = r.view.region.unwrap()
+    let a = r.text_id("apple")
+    let b = r.text_id("berry")
+    for text in [wide, narrow] {
+      r.drag(r.point("apple", 0), r.point("berry", 3))
+      check_selection(region, 0, 3, "apple\tber")
+      let selected = region.selection()
+      r.source.set(Markdown(text))
+      r.frame()
+      assert_eq(r.text_id("apple"), a)
+      assert_eq(r.text_id("berry"), b)
+      assert_true(region.selection() == selected)
+      check_selection(region, 0, 3, "apple\tber")
+    }
+  }
+}
+
+///|
+test "a selection in a growing header survives every new column and the delimiter" {
+  let first = "| apple |"
+  let tail = " berry | cherry |\n| - | - | - |\n| a | b | c |"
+  for bounded in [false, true] {
+    let r = reader(Growing(first), bounded)
+    let region = r.view.region.unwrap()
+    let id = r.text_id("apple")
+    r.drag(r.point("apple", 1), r.point("apple", 4))
+    let selected = region.selection()
+    for i in 0..<(tail.length() + 1) {
+      let md = first + tail[:i].to_owned()
+      r.source.set(if i == tail.length() { Markdown(md) } else { Growing(md) })
+      r.frame()
+      assert_eq(r.text_id("apple"), id, msg=md)
+      assert_true(region.selection() == selected, msg=md)
+      check_selection(region, 1, 4, "ppl")
+    }
+  }
+}
+
+///|
+test "vertical wheel over code in a popup leaves the page behind it still" {
+  let r = reader(Markdown("page\n\n".repeat(80)), true, h=600.0)
+  let page = r.view.scroll.unwrap()
+  let d = r.f.driver
+  let line = "wide".repeat(40)
+  let code : Ref[@widgets.TextView?] = Ref(None)
+  assert_true(
+    d.show_layer(r.f.scope, () => true, @signal.LayerSpec::new(20UL), (
+      sc,
+      mount,
+    ) => {
+      let panel = @signal.NodeHandle::box(sc, d.scene(), 21UL, layout={
+        ..@engine.LayoutStyle::default().with_w(Pt(220.0)),
+        direction: Column,
+      })
+      mount.append(panel) |> ignore
+      code.val = Some(
+        r.f.ui.text_view(sc, panel, 22UL, () => {
+          Markdown("```\n" + line + "\n```")
+        }),
+      )
+    }),
+  )
+  r.frame()
+  let popup = { ..r, view: code.val.unwrap(), }
+  let inner = popup.inner_scroll(line)
+  let (x, y) = popup.point(line, 1)
+  assert_true(d.push_scroll(x, y, 30.0, 0.0))
+  assert_eq(d.scene().scroll_offset(inner), Some((30.0, 0.0)))
+  assert_false(d.push_scroll(x, y, 0.0, 36.0))
+  r.frame()
+  assert_eq(page.offset().1, 0.0)
+  assert_true(d.push_scroll(20.0, 20.0, 0.0, 36.0))
+  r.frame()
+  assert_true(page.offset().1 > 0.0)
 }

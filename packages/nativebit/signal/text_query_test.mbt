@@ -130,10 +130,24 @@ test "the last visible character owns the ellipsis and hidden text has no hit ar
   }
   assert_eq(label.text_line_at(3), Some((0, 3)))
   check_rects(driver, shaper, label, 2, 3, [
-    @nb.Rect::new(12.0, 0.0, 6.0, 12.0),
-    @nb.Rect::new(18.0, 0.0, 6.0, 12.0),
+    @nb.Rect::new(12.0, 0.0, 12.0, 12.0),
   ])
   check_rects(driver, shaper, label, 3, 6, [])
+}
+
+///|
+test "a window has no answer about a node of another one" {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let format = @engine.TextFormat::plain()
+  let (driver, label) = query_label("abc", 24.0, format)
+  let (other, foreign) = query_label("xyz", 24.0, format)
+  assert_true(driver.frame(shaper) is Staged(_))
+  assert_true(other.frame(shaper) is Staged(_))
+  assert_eq(label.id(), foreign.id())
+  assert_true(driver.text_position_at(label, 1.0, 1.0) is Some(_))
+  assert_eq(driver.text_range_rects(label, 0, 1).length(), 1)
+  assert_true(driver.text_position_at(foreign, 1.0, 1.0) is None)
+  assert_eq(driver.text_range_rects(foreign, 0, 1), [])
 }
 
 ///|
@@ -298,7 +312,7 @@ test "disposing a node scope unregisters its layout handler" {
   let (driver, label) = query_label("ab", 18.0, @engine.TextFormat::plain())
   let calls = Ref(0)
   assert_true(
-    driver.on_layout(label, () => {
+    driver.on_layout(label, _ => {
       calls.val += 1
       false
     }),

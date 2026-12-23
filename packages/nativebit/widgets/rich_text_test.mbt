@@ -179,6 +179,8 @@ test "reactive runs add, move and remove a link with its action" {
   assert_eq(pressed, ["abc"])
   phase.set(2)
   f.frame_with(shaper)
+  assert_false(f.scene().is_valid(link))
+  let link = f.scene().children_ids(node.id())[1]
   assert_eq(
     f.scene().abs_rect(link),
     Some(f.driver.text_range_rects(node, 3, 6)[0]),
@@ -194,6 +196,102 @@ test "reactive runs add, move and remove a link with its action" {
   assert_eq(f.driver.accepted_action_count(), base)
   f.click_at(x2, y2)
   assert_eq(pressed, ["abc", "def"])
+}
+
+///|
+test "a link with a key keeps its press and its focus when its text and place change" {
+  let f = layered_fx(w=200.0)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let pressed = []
+  let phase = f.scope.signal(0)
+  let node = f.ui.rich_text(
+    f.scope,
+    f.root,
+    () => {
+      let n = phase.get()
+      let link = (text, key) => {
+        @widgets.RichRun::new(text, key~, on_press=() => {
+          pressed.push("\{key} in \{n}")
+        })
+      }
+      match n {
+        0 => [link("open", 1UL), link("close", 2UL)]
+        1 => [link("close", 2UL), link("open again", 1UL)]
+        // Two links of one key are told apart by their order.
+        _ => [link("one", 1UL), link("two", 1UL)]
+      }
+    },
+    size=10.0,
+    color=p => p.text_primary,
+  )
+  f.frame_with(shaper)
+  let (x, y) = center(f.driver.text_range_rects(node, 0, 4)[0])
+  f.driver.push_pointer(x, y, Down)
+  let open = f.focused()
+  phase.set(1)
+  f.frame_with(shaper)
+  assert_eq(f.focused(), open)
+  let place = f.driver.text_range_rects(node, 5, 15)[0]
+  assert_eq(f.scene().abs_rect(open), Some(place))
+  let (x, y) = center(place)
+  f.driver.push_pointer(x, y, Up)
+  ignore(f.press(@engine.vk_return))
+  assert_eq(pressed, ["1 in 1", "1 in 1"])
+  phase.set(2)
+  f.frame_with(shaper)
+  assert_eq(f.focused(), open)
+  let links = f.scene().children_ids(node.id())
+  assert_eq(links.length(), 3)
+  assert_eq(links[1], open)
+}
+
+///|
+test "a disabled link takes no input, looks disabled, and is a disabled button" {
+  let f = layered_fx(w=200.0)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let pressed = []
+  let on = f.scope.signal(false)
+  let node = f.ui.rich_text(
+    f.scope,
+    f.root,
+    () => {
+      [
+        @widgets.RichRun::new("docs", enabled=() => on.get(), on_press=() => {
+          pressed.push("docs")
+        }),
+        @widgets.RichRun::new(" help", on_press=() => pressed.push("help")),
+      ]
+    },
+    size=10.0,
+    color=p => p.text_primary,
+  )
+  let button = () => {
+    ax_view(f.driver.encode_ax_packet_v5(1U).unwrap()).filter(r => {
+      r.label == "docs"
+    })[0]
+  }
+  let ink = () => {
+    let text = f.scene().children_ids(node.id())[0]
+    f.scene().text_runs(text)[0].color()
+  }
+  f.frame_with(shaper)
+  let (x, y) = center(f.driver.text_range_rects(node, 0, 4)[0])
+  f.driver.push_pointer(x, y, Move)
+  assert_false(f.driver.is_over_link())
+  f.click_at(x, y)
+  ignore(f.press(@engine.vk_tab))
+  ignore(f.press(@engine.vk_return))
+  assert_eq(pressed, ["help"])
+  f.frame_with(shaper)
+  assert_eq(button().flags & ax_enabled, 0U)
+  assert_eq(ink(), Some(f.ui.palette.peek().text_disabled))
+  on.set(true)
+  f.frame_with(shaper)
+  f.click_at(x, y)
+  assert_eq(pressed, ["help", "docs"])
+  f.frame_with(shaper)
+  assert_true((button().flags & ax_enabled) != 0U)
+  assert_eq(ink(), Some(f.ui.palette.peek().accent))
 }
 
 ///|

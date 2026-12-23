@@ -3,13 +3,20 @@
 pub struct RichRun {
   text : String
   on_press : (() -> Unit)?
-  /// The style over `[start, end)`, given the color of links.
-  priv style : (Int32, Int32, @nb.Color) -> @engine.TextRun
+  priv key : UInt64?
+  priv enabled : () -> Bool
+  /// The style over `[start, end)`, given whether the run is enabled.
+  priv style : (Int32, Int32, Palette, Bool) -> @engine.TextRun
 }
 
 ///|
 /// A piece of text with the options of `TextRun::new`. With `on_press` it is an inline link, in the
-/// accent color and underlined unless told otherwise.
+/// accent color and underlined unless told otherwise. While `enabled` is false it takes no input
+/// and has the color of disabled text.
+///
+/// `key` tells one link of the paragraph from another. A link with a key keeps its focus, and a
+/// press that has begun, when its text or place changes. One without is another link as soon as
+/// its text or range is different.
 pub fn RichRun::new(
   text : String,
   color? : @nb.Color,
@@ -21,13 +28,23 @@ pub fn RichRun::new(
   underline? : Bool,
   strikethrough~ : Bool = false,
   on_press? : () -> Unit,
+  enabled~ : () -> Bool = always,
+  key? : UInt64,
 ) -> RichRun {
   let link = on_press is Some(_)
   {
     text,
     on_press,
-    style: (start, end, accent) => {
-      let color = if color is None && link { Some(accent) } else { color }
+    key,
+    enabled,
+    style: (start, end, palette, on) => {
+      let color = if !on {
+        Some(palette.text_disabled)
+      } else if link && color is None {
+        Some(palette.accent)
+      } else {
+        color
+      }
       @engine.TextRun::new(
         start,
         end,
@@ -50,33 +67,75 @@ priv struct RichContent {
   text : String
   runs : Array[@engine.TextRun]
   links : Array[RichLink]
+  /// Above every link id of this paragraph so far.
+  next_id : UInt64
 }
 
 ///|
 priv struct RichLink {
+  /// The same for as long as this is the same link.
+  id : UInt64
+  key : UInt64?
   start : Int32
   end : Int32
   text : String
+  enabled : Bool
   press : () -> Unit
 }
 
 ///|
-fn RichContent::new(runs : Array[RichRun], accent : @nb.Color) -> RichContent {
+fn RichLink::is_same(self : RichLink, now : RichLink) -> Bool {
+  self.key == now.key &&
+  (
+    self.key is Some(_) ||
+    (self.start == now.start && self.end == now.end && self.text == now.text)
+  )
+}
+
+///|
+/// What `runs` make now. A link that `old` has too keeps its id. When several share a key, they
+/// are told apart by their order.
+fn RichContent::new(
+  runs : Array[RichRun],
+  palette : Palette,
+  old : RichContent?,
+) -> RichContent {
   let text = StringBuilder()
   let styles = []
   let links = []
+  let left = old.map_or([], c => c.links.copy())
+  let mut next_id = old.map_or(1UL, c => c.next_id)
   let mut at = 0
   for run in runs {
-    let end = at + run.text.length()
-    guard end > at else { continue }
-    text.write_string(run.text)
-    styles.push((run.style)(at, end, accent))
-    if run.on_press is Some(press) {
-      links.push({ start: at, end, text: run.text, press, })
-    }
+    let start = at
+    let end = start + run.text.length()
+    guard end > start else { continue }
     at = end
+    text.write_string(run.text)
+    guard run.on_press is Some(press) else {
+      styles.push((run.style)(start, end, palette, true))
+      continue
+    }
+    let enabled = (run.enabled)()
+    styles.push((run.style)(start, end, palette, enabled))
+    let link : RichLink = {
+      id: next_id,
+      key: run.key,
+      start,
+      end,
+      text: run.text,
+      enabled,
+      press,
+    }
+    match left.search_by(l => l.is_same(link)) {
+      Some(i) => links.push({ ..link, id: left.remove(i).id, })
+      None => {
+        links.push(link)
+        next_id += 1
+      }
+    }
   }
-  { text: text.to_string(), runs: styles, links, }
+  { text: text.to_string(), runs: styles, links, next_id, }
 }
 
 ///|
@@ -85,7 +144,8 @@ fn RichContent::new(runs : Array[RichRun], accent : @nb.Color) -> RichContent {
 ///
 /// A link is pressed with the pointer, or with Space or Return while it has keyboard focus, and it
 /// is a stop in the Tab order. Assistive technology finds the whole text and a button for each link.
-/// A link that `max_lines` hides completely takes no input. The returned box answers text queries
+/// A link that `max_lines` hides completely takes no input, and neither does any link while the
+/// returned box or one around it is disabled. That box answers text queries
 /// (`SceneDriver::text_position_at` and the others) for the paragraph.
 pub fn Ui::rich_text(
   self : Ui,
@@ -104,9 +164,13 @@ pub fn Ui::rich_text(
     direction: Column,
     gap: 0.0,
   })
-  let content = sc.signal(RichContent::new([], @nb.Color::transparent()))
+  let content = sc.signal(
+    RichContent::new([], sc.graph().untrack(() => self.palette.get()), None),
+  )
   sc.effect(() => {
-    content.set(RichContent::new(runs(), self.palette.get().accent))
+    content.set(
+      RichContent::new(runs(), self.palette.get(), Some(content.peek())),
+    )
   })
   let text = self.add_text(
     sc,
@@ -120,22 +184,20 @@ pub fn Ui::rich_text(
   )
   text.bind_text_runs(() => content.get().runs)
   self.scene().set_text_target(node.id(), text.id()) |> ignore
-  @signal.for_each_in(
-    sc,
-    node,
-    () => Array::makei(content.get().links.length(), i => i.to_uint64() + 1UL),
-    (lsc, k) => {
-      self.rich_link(lsc, node, text, () => {
-        content.get().links.get(k.to_int() - 1)
-      })
-    },
-  )
+  @signal.for_each_in(sc, node, () => content.get().links.map(l => l.id), (
+    lsc,
+    id,
+  ) => {
+    self.rich_link(lsc, node, text, () => {
+      content.get().links.iter().find_first(l => l.id == id)
+    })
+  })
   node
 }
 
 ///|
 /// The boxes of one link: a focusable one over its first stretch, and one inside it for every
-/// further stretch. They paint nothing but the focus ring, and move after every layout.
+/// further stretch. They paint nothing but the focus ring, and follow the range of the link.
 fn Ui::rich_link(
   self : Ui,
   sc : @signal.Scope,
@@ -146,7 +208,13 @@ fn Ui::rich_link(
   let scene = self.scene()
   let driver = self.driver
   let graph = sc.graph()
-  let press = () => if graph.untrack(link) is Some(l) { (l.press)() }
+  let press = () => {
+    if graph.untrack(link) is Some(l) &&
+      l.enabled &&
+      !driver.is_disabled_within(paragraph) {
+      (l.press)()
+    }
+  }
   let stretch = () => {
     let layout = @engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pt(0.0))
     let box = self.new_box(sc, 0UL, layout~)
@@ -180,14 +248,12 @@ fn Ui::rich_link(
       content_h: r.h,
     })
   }
-  driver.on_layout(first, () => {
-    guard scene.abs_rect(paragraph.id()) is Some(origin) &&
-      graph.untrack(link) is Some(l) else {
-      return false
-    }
+  let mut placed : (Int32, Int32)? = None
+  let mut shown = false
+  let place_all = (l : RichLink, origin : @nb.Rect) => {
     let rects = driver.text_range_rects(text, l.start, l.end)
-    let shown = !rects.is_empty()
-    scene.set_control_flags(first.id(), control_flags(shown, 0U)) |> ignore
+    placed = Some((l.start, l.end))
+    shown = !rects.is_empty()
     driver.set_ax_hidden(first, !shown) |> ignore
     let head = if shown { rects[0] } else { @nb.Rect::zero() }
     place(first, head, origin.x, origin.y)
@@ -208,6 +274,21 @@ fn Ui::rich_link(
         None => { ..head, w: 0.0, h: 0.0, }
       }
       place(box, r, head.x, head.y)
+    }
+    grew
+  }
+  driver.on_layout(first, laid_out => {
+    guard scene.abs_rect(paragraph.id()) is Some(origin) &&
+      graph.untrack(link) is Some(l) else {
+      return false
+    }
+    let grew = (laid_out || placed != Some((l.start, l.end))) &&
+      place_all(l, origin)
+    let on = shown && l.enabled && !driver.is_disabled_within(paragraph)
+    scene.set_control_flags(first.id(), control_flags(on, 0U)) |> ignore
+    for box in more {
+      scene.set_control_flags(box.id(), control_flags(on, 0U, focusable=false))
+      |> ignore
     }
     grew
   })

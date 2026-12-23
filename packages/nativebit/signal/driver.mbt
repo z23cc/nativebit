@@ -620,14 +620,16 @@ fn SceneDriver::run_layout(
 ) -> Unit {
   // A layout hook that adds nodes gets one more pass to place them.
   for _ in 0..<2 {
-    guard self.scene.needs_layout() else { break }
-    match self.layers {
-      Some(l) => l.layout(self.vw, self.vh, shaper)
-      None => self.scene.layout(self.vw, self.vh, shaper)
+    let due = self.scene.needs_layout()
+    if due {
+      match self.layers {
+        Some(l) => l.layout(self.vw, self.vh, shaper)
+        None => self.scene.layout(self.vw, self.vh, shaper)
+      }
+      self.scene.clear_dirty(@engine.dirty_layout)
+      self.layout_runs = self.layout_runs + 1
     }
-    self.scene.clear_dirty(@engine.dirty_layout)
-    self.layout_runs = self.layout_runs + 1
-    guard self.layout_hook is Some(h) && (h.run)() else { break }
+    guard self.layout_hook is Some(h) && (h.run)(due) else { break }
   }
 }
 

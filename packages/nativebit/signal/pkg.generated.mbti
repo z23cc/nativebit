@@ -404,6 +404,7 @@ pub fn SceneDriver::ime_session(Self) -> UInt32
 pub fn SceneDriver::input_record(Self) -> UInt64?
 pub fn SceneDriver::install_frame_work(Self, &FrameWorkPort) -> Bool
 pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit
+pub fn SceneDriver::is_disabled_within(Self, NodeHandle) -> Bool
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::is_occluded(Self) -> Bool
 pub fn SceneDriver::is_over_link(Self) -> Bool
@@ -434,7 +435,7 @@ pub fn SceneDriver::on_context_menu_with_seq(Self, NodeHandle, (Float, Float, UI
 pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit) -> Bool
 pub fn SceneDriver::on_files_dropped(Self, Scope, (Array[String]) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
-pub fn SceneDriver::on_layout(Self, NodeHandle, () -> Bool) -> Bool
+pub fn SceneDriver::on_layout(Self, NodeHandle, (Bool) -> Bool) -> Bool
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit

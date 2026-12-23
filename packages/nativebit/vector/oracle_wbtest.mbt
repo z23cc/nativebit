@@ -86,3 +86,99 @@ test "stars under both winding rules match 16x16 coverage" {
     }
   }
 }
+
+///|
+/// With round caps and joins a stroke is every point within half its width of the line, whatever
+/// the line does. `line` is the path in short straight steps, sampled 4×4 per pixel.
+fn check_stroke(
+  p : Path,
+  line : Array[Point],
+  width : Double,
+  size : Int32,
+) -> Unit raise {
+  let b = try! Bitmap::new(size, size)
+  Canvas::new(b).stroke(
+    p,
+    Solid(@nb.Color::rgb(0, 0, 0)),
+    StrokeStyle::new(width, cap=Round, join=Round),
+  )
+  for i in 0..<(size * size) {
+    let mut hit = 0
+    for s in 0..<16 {
+      let q = pt(
+        (i % size).to_double() + ((s % 4).to_double() + 0.5) / 4,
+        (i / size).to_double() + ((s / 4).to_double() + 0.5) / 4,
+      )
+      for j in 1..<line.length() {
+        let a = line[j - 1]
+        let d = line[j].sub(a)
+        let len = d.dot(d)
+        let t = if len == 0.0 {
+          0.0
+        } else {
+          (q.sub(a).dot(d) / len).clamp(min=0, max=1)
+        }
+        if q.sub(a.add(d.mul(t))).norm() <= width / 2 {
+          hit += 1
+          break
+        }
+      }
+    }
+    let d = b.bytes[i * 4 + 3].to_int().to_double() / 255 - hit.to_double() / 16
+    if d.abs() > 0.35 {
+      fail("coverage error \{d} at pixel \{i}, width \{width}")
+    }
+  }
+}
+
+///|
+test "strokes of crossing lines and tight curves cover all within half their width" {
+  let mut seed = 777
+  let rnd = fn() -> Double {
+    seed = seed * 1103515245 + 12345
+    ((seed >> 8) & 0xffff).to_double() / 65536
+  }
+  for t in 0..<360 {
+    let span = [4.0, 10.0, 30.0][t % 3]
+    let width = [1.5, 4.0, 9.0][t / 3 % 3]
+    let closed = t / 9 % 2 == 0
+    let curved = t / 18 % 2 == 0
+    let next = () => {
+      pt(24.0 + (rnd() - 0.5) * span, 24.0 + (rnd() - 0.5) * span)
+    }
+    let start = next()
+    let p = Path::new()
+    p.move_to(start.x, start.y)
+    let line = [start]
+    // Few enough curves for every pixel row to stay under `SparseLimit` edges.
+    let steps = if curved { 3.0 } else { 6.0 }
+    for _ in 0..<(1 + (rnd() * steps).to_int()) {
+      let a = line[line.length() - 1]
+      let d = next()
+      if curved {
+        let b = next()
+        let c = next()
+        p.cubic_to(b.x, b.y, c.x, c.y, d.x, d.y)
+        for i in 1..<41 {
+          let u = i.to_double() / 40
+          let v = 1.0 - u
+          line.push(
+            a
+            .mul(v * v * v)
+            .add(b.mul(v * v * u * 3))
+            .add(c.mul(v * u * u * 3))
+            .add(d.mul(u * u * u)),
+          )
+        }
+      } else {
+        p.line_to(d.x, d.y)
+        line.push(d)
+      }
+    }
+    if closed {
+      p.close()
+      line.push(start)
+    }
+    check_stroke(p, line, width, 48)
+  }
+}

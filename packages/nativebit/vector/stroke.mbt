@@ -263,7 +263,7 @@ fn fan(
   let count = (angle.abs() * (r.norm() * scale * 16).sqrt())
     .ceil()
     .to_int()
-    .clamp(min=4, max=256)
+    .clamp(min=1, max=256)
   for i in 1..<count {
     let t = angle * i.to_double() / count.to_double()
     out.push(center.add(r.mul(@math.cos(t))).add(r.left().mul(@math.sin(t))))
@@ -293,6 +293,57 @@ fn Segment::end_dir(e : Segment) -> Point {
 }
 
 ///|
+/// The offset outline around `p` as the direction turns from `u` to `w` within one curve.
+fn round_turn(
+  out : Array[Point],
+  p : Point,
+  u : Point,
+  w : Point,
+  r : Double,
+  scale : Double,
+) -> Unit {
+  if u.cross(w) > 0 {
+    out.push(p)
+  } else {
+    // Coarser than a cap, within 1/32 pixel: a tight curve has many of these, and a pixel row with
+    // more than `SparseLimit` edges is resolved less exactly.
+    let angle = @math.acos(u.dot(w).clamp(min=-1, max=1))
+    fan(out, p, u.left().mul(r), -angle, scale / 4)
+  }
+  out.push(p.add(w.left().mul(r)))
+}
+
+///|
+/// Pieces of a curve are flat enough for the curve itself, not for its offset: within one the
+/// direction can turn far, where the curve is tighter than the stroke is wide. Such a piece is
+/// drawn as its chord with a round turn at each end; the others need nothing here.
+fn bend(
+  out : Array[Point],
+  e : Segment,
+  reverse : Bool,
+  r : Double,
+  scale : Double,
+) -> Unit {
+  if e.line {
+    return
+  }
+  let (a, d, u, w) = if reverse {
+    (e.d, e.a, e.end_dir().mul(-1), e.start_dir().mul(-1))
+  } else {
+    (e.a, e.d, e.start_dir(), e.end_dir())
+  }
+  let chord = d.sub(a)
+  let c = chord.mul(1.0 / chord.norm())
+  if r * (1.0 - u.dot(c).min(w.dot(c))) * scale <= 0.15 &&
+    chord.add(w.left().sub(u.left()).mul(r)).dot(c) > 0 {
+    return
+  }
+  round_turn(out, a, u, c, r, scale)
+  out.push(d.add(c.left().mul(r)))
+  round_turn(out, d, c, w, r, scale)
+}
+
+///|
 fn side(
   out : Array[Point],
   run : Run,
@@ -313,6 +364,9 @@ fn side(
     let prev = v[(j + n - 1) % n]
     let next = v[j % n]
     let p = if j == n { prev.d } else { next.a }
+    if i > 0 {
+      bend(out, if reverse { next } else { prev }, reverse, r, scale)
+    }
     if !closed && i == 0 {
       let d = if reverse { prev.end_dir().mul(-1) } else { next.start_dir() }
       out.push(
@@ -336,11 +390,14 @@ fn side(
       let w = b.left().mul(r)
       let k = 1.0 + a.dot(b)
       let m = u.add(w).mul(1.0 / k.max(0.0000001))
+      // An inner corner may shorten each side by half at most, since the corner at its other end does
+      // too. Past that the outline turns back on itself and cancels paint; through `p` it never does.
       if k > 0.0000001 &&
         (
           (
             a.cross(b) > 0 &&
-            r * a.cross(b) / k <= prev.a.sub(p).norm().min(next.d.sub(p).norm())
+            s.width * a.cross(b) / k <=
+            prev.a.sub(p).norm().min(next.d.sub(p).norm())
           ) ||
           (a.cross(b) <= 0 && s.join is Miter && m.norm() <= s.miter_limit * r)
         ) {
@@ -355,6 +412,9 @@ fn side(
         out.push(p.add(w))
       }
     }
+  }
+  if closed {
+    bend(out, if reverse { v[0] } else { v[n - 1] }, reverse, r, scale)
   }
 }
 
@@ -499,24 +559,6 @@ fn Canvas::stroke_impl(
         sweep.add(c, points)
         continue
       }
-      let mut inner : Bool? = None
-      if run.closed {
-        let mut l = run.start.x
-        let mut t = run.start.y
-        let mut b = t
-        let mut right = l
-        let mut area = 0.0
-        for e in run.edges {
-          area += e.a.cross(e.d)
-          l = l.min(e.a.x)
-          right = right.max(e.a.x)
-          t = t.min(e.a.y)
-          b = b.max(e.a.y)
-        }
-        if area != 0 && (right - l).min(b - t) <= width {
-          inner = Some(area < 0)
-        }
-      }
       let mut first : Point? = None
       let emit = fn(chunk : Array[Point]) {
         if first is None {
@@ -528,9 +570,6 @@ fn Canvas::stroke_impl(
         chunk.push(last)
       }
       for reverse in [false, true] {
-        if inner is Some(skip) && skip == reverse {
-          continue
-        }
         side(points, run, reverse, s, scale, flush=emit)
         if run.closed || reverse {
           if first is Some(start) {

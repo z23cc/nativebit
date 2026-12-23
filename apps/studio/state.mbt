@@ -303,6 +303,7 @@ fn update(s : Studio, msg : Msg) -> Studio {
   if s.language is Some(session) && session.location_picker_open() {
     match msg {
       CloseWindow => {
+        session.close_rename()
         session.references.set(@widgets.CommandPaletteModel::closed())
         session.symbols.model.set(@widgets.CommandPaletteModel::closed())
         s.review_window()

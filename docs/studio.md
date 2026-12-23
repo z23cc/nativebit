@@ -54,7 +54,15 @@ Reference lookup uses the project on disk. Save the current file first, or reloa
 
 The configured executable runs locally with your permissions. It receives the active file's committed text, including unsaved changes. Other files come from disk. Scratch buffers and active IME composition are excluded. The editor waits 350 ms after changes before launching a check. Explicit completion and navigation requests skip that delay. Each checked draft owns one process because moon-lsp can omit the document version from diagnostics. Changing the draft or unmounting the editor releases that process.
 
-On a fresh toolchain, moon-lsp may need to check the standard library for every backend. Studio allows up to 45 seconds for completion, definition or signature lookup until the mounted editor gets its first successful response. Later lookups and draft checks each have a 10-second limit. A navigation timeout cancels just that lookup. You can retry immediately. A failed launch, disconnected server, or timeout during checking or completion returns that editor to local assistance. Switch away and back to retry. Unset `NATIVEBIT_STUDIO_LSP` before launch to disable the integration.
+On a fresh toolchain, moon-lsp may need to check the standard library for every backend. Studio allows up to 45 seconds for the first completion or symbol lookup until the mounted editor gets its first successful response. Later lookups and draft checks each have a 10-second limit. A navigation timeout cancels just that lookup. You can retry immediately. A failed launch, disconnected server, or timeout during checking or completion returns that editor to local assistance. Switch away and back to retry. Unset `NATIVEBIT_STUDIO_LSP` before launch to disable the integration.
+
+### Rename a symbol
+
+1. Save the affected files. With `NATIVEBIT_STUDIO_LSP` configured, put one caret inside a name in a project `.mbt` file and press **F2**.
+2. Enter a different name and press **Return** or **Preview**. Studio queries a fresh moon-lsp process for the declaration and its uses. Select a location to compare the old and new excerpts. Editing the new name invalidates the preview. **Escape** cancels.
+3. Choose **Apply to buffers** to open the affected files as unsaved drafts. Studio checks each file again first. If any target changed, the whole operation stops. **⌘Z** undoes the rename in the current file. Use **⌘P** to switch buffers and **⌘S** to save each file you want to keep.
+
+This version accepts ASCII identifiers up to 128 characters, preserving the uppercase or lowercase naming convention. It supports plain `WorkspaceEdit.changes` replacements within the project. The entire edit must fit the 16 project buffer limit, 512 replacements and 128 KiB per file. Studio rejects overlapping edits, mismatched names and modified destinations. The preview reflects the server’s results. Check for naming conflicts and run `moon check` after saving.
 
 ## Window and document lifetimes
 

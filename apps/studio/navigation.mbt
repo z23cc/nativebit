@@ -3,6 +3,7 @@ priv enum NavigationAction {
   Definition
   References
   ProjectSymbols
+  Rename
   Signature
   History(Bool)
   Dismiss
@@ -87,6 +88,9 @@ fn Studio::navigate(self : Studio, action : NavigationAction) -> Unit {
   }
   guard !session.inbox.offline else {
     return session.notify("Language service unavailable")
+  }
+  if action is Rename {
+    return self.begin_rename(session, doc)
   }
   if action is ProjectSymbols {
     session.symbols.open()
@@ -174,6 +178,9 @@ fn Studio::show_symbol(
     return
   }
   session.cancel_symbol()
+  if query.rpc_name == "textDocument/rename" {
+    return self.receive_rename(session, answer)
+  }
   if query.rpc_name == "workspace/symbol" {
     session.symbols.publish(session.root, session.serial, answer)
     return

@@ -28,7 +28,9 @@ fn SymbolPicker::new(sc : @signal.Scope) -> SymbolPicker {
 
 ///|
 fn LanguageSession::location_picker_open(self : LanguageSession) -> Bool {
-  self.references.get().open || self.symbols.model.get().open
+  self.references.get().open ||
+  self.symbols.model.get().open ||
+  !(self.rename.phase.get() is Closed)
 }
 
 ///|

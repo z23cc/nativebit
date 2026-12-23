@@ -447,6 +447,9 @@ fn Studio::editor_keys(self : Studio) -> Array[(UInt32, () -> Unit)] {
     (@engine.chord_key(0U, @engine.vk_f6), () => send(NextBuffer)),
   ]
   if self.language_server is Some(_) && path.has_suffix(".mbt") {
+    keys.push(
+      (@engine.chord_key(0U, @engine.vk_f2), () => send(Navigate(Rename))),
+    )
     keys.push(primary('t', Navigate(ProjectSymbols)))
     keys.push(
       (@engine.chord_key(0U, @engine.vk_f12), () => send(Navigate(Definition))),
@@ -602,6 +605,7 @@ fn editor_panel(
       let assist = ui.driver.graph().untrack(() => s.editor_assist(c, doc))
       if s.language is Some(session) &&
         physical_equal(session.editor, doc.buffer) {
+        s.rename_dialog(ui, c, session)
         s.symbol_picker(ui, c, session)
         ui.command_palette(
           c,

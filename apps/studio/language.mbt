@@ -25,6 +25,7 @@ priv struct LanguageSession {
   mut checking : Bool
   revision : @signal.Memo[Int32]
   notice : @signal.Signal[(Int32, String)?]
+  rename : RenameDialog
   symbols : SymbolPicker
   references : @signal.Signal[@widgets.CommandPaletteModel]
   mut results : ReferenceResults?
@@ -63,6 +64,7 @@ fn LanguageSession::new(
   let session : LanguageSession = {
     revision,
     notice: scope.signal(None),
+    rename: RenameDialog::new(scope),
     symbols: SymbolPicker::new(scope),
     references: scope.signal(@widgets.CommandPaletteModel::closed()),
     results: None,
@@ -117,6 +119,9 @@ fn LanguageSession::fallback(self : LanguageSession, reason : String) -> Unit {
     None => self.sent
   }
   self.cancel_symbol()
+  if self.rename.phase.peek() is Pending(_) {
+    self.rename.phase.set(Prompt("Language service unavailable"))
+  }
   self.symbols.status.set("Language service unavailable")
   self.close()
   self.status.set("Language service unavailable (\{reason}) · local only")
@@ -322,6 +327,10 @@ fn LanguageSession::send_lookup(
       "position": lsp_position(self.source, offset),
     }
   }
+  if rpc_name == "textDocument/rename" &&
+    self.rename.phase.peek() is Pending(name) {
+    params["newName"] = Json::string(name)
+  }
   if rpc_name == "textDocument/references" {
     params["context"] = { "includeDeclaration": true }
   }
@@ -369,6 +378,9 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
   if self.query is Some(q) {
     if self.revision.get() != q.revision || self.inbox.pending is Some(_) {
       self.cancel_symbol()
+      if q.rpc_name == "textDocument/rename" {
+        self.rename.phase.set(Prompt("Selection changed. Preview again."))
+      }
     } else {
       self.due = now
     }
@@ -412,7 +424,9 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
     q.answer is None &&
     now >= self.deadline {
     self.cancel_symbol()
-    if q.rpc_name == "workspace/symbol" {
+    if q.rpc_name == "textDocument/rename" {
+      self.rename.phase.set(Prompt("Request timed out. Preview again."))
+    } else if q.rpc_name == "workspace/symbol" {
       self.symbols.status.set("Search timed out · change the query to retry")
     } else {
       self.notify("Symbol request timed out")
@@ -472,6 +486,7 @@ fn Studio::editor_assist(
           }
           if session.query is Some(pending) &&
             pending.rpc_name != "workspace/symbol" &&
+            pending.rpc_name != "textDocument/rename" &&
             !self.owns_editor(doc.key) {
             session.cancel_symbol()
           }

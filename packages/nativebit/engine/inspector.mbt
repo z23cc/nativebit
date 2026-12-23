@@ -551,6 +551,18 @@ pub fn Scene::ax_live_is_hidden(
 }
 
 ///|
+/// Whether `id` or a node around it has `ctrl_secret_input`.
+pub fn Scene::is_secret_input(self : Scene, id : StableId) -> Bool {
+  guard self.is_valid(id) else { return false }
+  for cur = id.idx; cur >= 0; cur = self.parents[cur] {
+    if (self.control_flags[cur] & ctrl_secret_input) != 0U {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// Programmatically move focus to `id` with `focus_visible = true` for an accepted AX `Focus` action.
 /// Unreachable from `examples/web_preview.wasm`.
 pub fn Scene::ax_set_focused(self : Scene, id : StableId) -> Bool {

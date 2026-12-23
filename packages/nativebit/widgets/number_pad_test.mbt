@@ -33,6 +33,43 @@ fn pad_fx(
 }
 
 ///|
+test "a secret pad leaves no trace of which key was pressed" {
+  for secret in [false, true] {
+    let f = fx()
+    let text = f.scope.signal("")
+    f.ui.number_pad(
+      f.scope,
+      f.root,
+      30UL,
+      "PIN",
+      () => text.get(),
+      next => text.set(next),
+      secret~,
+    )
+    |> ignore
+    f.frame()
+    let trace = @signal.InputTrace::new(f.driver)
+    assert_true(trace.attach())
+    f.click_key(pad_key_at(0))
+    f.click_key(pad_key_at(4))
+    f.type_char('7')
+    let events = trace.events()
+    assert_eq(text.peek(), "157")
+    assert_eq(events.map(e => e.kind), [
+      PointerDown,
+      PointerUp,
+      PointerDown,
+      PointerUp,
+      Key,
+    ])
+    for e in events {
+      assert_eq((e.target is None, e.key is None), (secret, secret))
+    }
+    trace.detach()
+  }
+}
+
+///|
 fn assert_not_same(a : String, b : String) -> Unit {
   if a == b {
     abort("on_change got the text it already had")

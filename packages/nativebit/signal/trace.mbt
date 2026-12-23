@@ -2,7 +2,8 @@
 /// An opt-in trace of the input a driver dispatched, for an inspector: what kind of event reached
 /// which node, against which accepted frame.
 ///
-/// It never records text, key codes, coordinates or payloads. The input paths see a `None` hook
+/// It never records text, key codes, coordinates or payloads. An event in a subtree with the control
+/// flag `ctrl_secret_input` is recorded without `target` and `key`. The input paths see a `None` hook
 /// until `InputTrace::attach` builds one, so an application that never attaches links none of the
 /// code below and records nothing.
 ///
@@ -184,7 +185,8 @@ fn InputTrace::record(
   id : @engine.StableId,
 ) -> Unit {
   let d = self.driver
-  let target = if id.is_present() { Some(id) } else { None }
+  let secret = d.scene.is_secret_input(id)
+  let target = if id.is_present() && !secret { Some(id) } else { None }
   let n = self.ring.length()
   // One drag or momentum scroll over a node is one event: it would flush the ring otherwise.
   if (kind is PointerMove || kind is Wheel) &&
@@ -196,6 +198,7 @@ fn InputTrace::record(
   }
   let at = pack_id(id)
   let key = match d.fields.get(at) {
+    _ if secret => None
     Some(Plain(_, k)) | Some(Secret(_, k)) => Some(k)
     None => d.accepted_actions.get(at).map(e => e.node_key)
   }

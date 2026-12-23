@@ -134,6 +134,9 @@ fn drop_last_char(text : String) -> String {
 /// digits, `.` or `,` for the separator, Backspace, and with the primary modifier Backspace to clear.
 /// Return calls `on_submit` when it is given and otherwise presses the key with focus.
 ///
+/// With `secret`, for a PIN, an `InputTrace` does not say which key was pressed. What the app shows and
+/// logs is its own to keep secret.
+///
 /// AX reads a group named `label` of buttons. It has no way to hold one, so give a pad for long
 /// numbers a `PadKey::clear`. Returns the pad's node.
 pub fn Ui::number_pad(
@@ -147,6 +150,7 @@ pub fn Ui::number_pad(
   spec~ : NumberPadSpec = NumberPadSpec::new(),
   on_submit? : () -> Unit,
   enabled~ : () -> Bool = always,
+  secret~ : Bool = false,
   width~ : Float = 240.0,
 ) -> @signal.NodeHandle {
   let graph = sc.graph()
@@ -174,6 +178,9 @@ pub fn Ui::number_pad(
     flex_shrink: 0.0,
     gap: self.metrics.get().space(Sm),
   })
+  if secret {
+    root.bind_control_flags(() => @engine.ctrl_secret_input)
+  }
   roving_horizontal(root) |> ignore
   self.driver.set_ax_role(root, Some(Group)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
@@ -340,38 +347,27 @@ fn Ui::pad_button(
   self.driver.set_ax_hidden(face, true) |> ignore
   self.driver.set_ax_role(node, Some(Button)) |> ignore
   self.driver.set_ax_label(node, pad_key.name) |> ignore
-  // The click of a press that was held long enough has nothing left to do.
-  let mut spent = false
   if pad_key.act is Delete {
     let timer = self.driver.timer(sc, () => {
-      spent = true
+      // The release of a press that was held long enough has nothing left to do.
+      self.driver.claim_drag() |> ignore
       on_hold()
     })
     self.driver.on_drag(node, event => {
       match event.phase {
-        Down => {
-          spent = false
-          timer.start(pad_clear_ms)
-        }
+        Down => timer.start(pad_clear_ms)
         Move => timer.set_paused(!drag_inside(event))
-        Up => {
+        Up | Cancel => {
           timer.stop()
           timer.set_paused(false)
-          spent = spent && drag_inside(event)
-        }
-        Cancel => {
-          timer.stop()
-          timer.set_paused(false)
-          spent = false
         }
       }
     })
     |> ignore
   }
-  let click = () => if spent { spent = false } else { press() }
   self.driver.on_action(
     node,
-    click,
+    press,
     keys=() => {
       [
         (return_chord(), on_submit.unwrap_or(press)),

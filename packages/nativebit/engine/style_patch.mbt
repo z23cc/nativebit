@@ -98,6 +98,11 @@ pub let ctrl_pointer_barrier : UInt32 = 512U
 pub let ctrl_text_line_numbers : UInt32 = 1024U
 
 ///|
+/// Which node in here takes input is a secret, as with the keys of a PIN pad: an input trace does
+/// not name it. Covers the subtree and changes nothing else.
+pub let ctrl_secret_input : UInt32 = 2048U
+
+///|
 // Field presence bitmask constants for `PaintPatch` (pure scalar value, zero closures).
 let patch_bg : UInt32 = 1U
 

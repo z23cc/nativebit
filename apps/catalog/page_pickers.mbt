@@ -177,6 +177,23 @@ fn pad_section(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
         spec=@widgets.NumberPadSpec::new(decimals=2, max_length=9),
       )
       |> ignore
+      let pin = sc.signal("")
+      d.note(sc, body, () => {
+        "PIN " +
+        "●".repeat(pin.get().length()) +
+        "○".repeat(4 - pin.get().length())
+      })
+      ui.number_pad(
+        sc,
+        body,
+        5303UL,
+        "PIN",
+        () => pin.get(),
+        text => pin.set(text),
+        spec=@widgets.NumberPadSpec::new(max_length=4),
+        secret=true,
+      )
+      |> ignore
     },
   )
 }
@@ -265,6 +282,7 @@ fn swipe_section(
             @widgets.SwipeAction::new("Archive", drop("Archived")),
           ],
           on_press=id => said.set("Opened: \{name(id)}"),
+          full_swipe=true,
         )
         |> ignore
         holder

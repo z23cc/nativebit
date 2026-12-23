@@ -3,6 +3,10 @@
 let max_parentheses : Int32 = 32
 
 ///|
+/// A label of a link definition is shorter than this, as CommonMark says.
+let max_label : Int32 = 1000
+
+///|
 /// A piece of the text, or a mark in it. Marks say what begins after them and what ends before
 /// them, so a style costs the same however long its text is.
 priv struct Token {
@@ -45,7 +49,6 @@ priv struct Bracket {
   start : Int32
   /// The last delimiter before it.
   below : Int32
-  mut active : Bool
 }
 
 ///|
@@ -60,6 +63,8 @@ priv struct Inlines {
   delimiters : Array[Delimiter]
   mut last : Int32
   brackets : Array[Bracket]
+  /// How many of the brackets, from the first on, hold a link and so open none themselves.
+  mut taken : Int32
   /// Where the last run of so many backticks is.
   mut ticks : Map[Int32, Int32]?
   /// The offset up to which no address with an `@` begins.
@@ -108,6 +113,7 @@ fn read_inlines(
     delimiters: [],
     last: -1,
     brackets: [],
+    taken: 0,
     ticks: None,
     no_mail: 0,
     pos: 0,
@@ -475,8 +481,8 @@ fn Inlines::close_all(self : Inlines, end : Token) -> Unit {
     }
     i = d.before
   }
-  for bracket in self.brackets {
-    guard bracket.active else { continue }
+  for i, bracket in self.brackets {
+    guard bracket.image || i >= self.taken else { continue }
     bracket.token.text = ""
     if bracket.image {
       bracket.token.image = Some({ url: "", title: "", })
@@ -495,20 +501,18 @@ fn Inlines::open_bracket(
 ) -> Unit {
   let mark = token(slice(self.s, start, end))
   self.tokens.push(mark)
-  self.brackets.push({
-    token: mark,
-    image,
-    start: end,
-    below: self.last,
-    active: true,
-  })
+  self.brackets.push({ token: mark, image, start: end, below: self.last, })
   self.pos = end
 }
 
 ///|
 fn Inlines::close_bracket(self : Inlines, p : Int32) -> Unit {
   let s = self.s
-  guard self.brackets.pop() is Some(bracket) && bracket.active else {
+  let bracket = self.brackets.pop()
+  let around = self.brackets.length()
+  let open = around >= self.taken
+  self.taken = self.taken.min(around)
+  guard bracket is Some(bracket) && (bracket.image || open) else {
     self.push(p, p + 1)
     return
   }
@@ -522,7 +526,12 @@ fn Inlines::close_bracket(self : Inlines, p : Int32) -> Unit {
     }
   }
   if target is None && !self.definitions.is_empty() {
-    let mut label = slice(s, bracket.start, p)
+    // A longer label names nothing, and copying it for every bracket would add up.
+    let mut label = if p - bracket.start < max_label {
+      slice(s, bracket.start, p)
+    } else {
+      ""
+    }
     let mut next = p + 1
     if at(s, next) == '[' && read_label(s, next) is Some((name, end)) {
       if !name.is_empty() {
@@ -557,15 +566,7 @@ fn Inlines::close_bracket(self : Inlines, p : Int32) -> Unit {
     bracket.token.link = Some(link)
     end.link_end = true
     // A link holds no link.
-    for i = self.brackets.length() - 1; i >= 0; i = i - 1 {
-      let outer = self.brackets[i]
-      if !outer.image {
-        if !outer.active {
-          break
-        }
-        outer.active = false
-      }
-    }
+    self.taken = around
   }
 }
 
@@ -904,7 +905,7 @@ fn read_title(s : String, start : Int32) -> (String, Int32)? {
 /// The label in brackets at `start`.
 fn read_label(s : String, start : Int32) -> (String, Int32)? {
   let mut p = start + 1
-  while p - start < 1000 {
+  while p - start < max_label {
     match at(s, p) {
       -1 | '[' => return None
       ']' => return Some((slice(s, start + 1, p), p + 1))
@@ -918,7 +919,7 @@ fn read_label(s : String, start : Int32) -> (String, Int32)? {
 ///|
 /// Labels are the same whatever the case of their letters and the blanks between their words.
 fn normalize_label(label : String) -> String {
-  guard label.length() < 1000 else { return "" }
+  guard label.length() < max_label else { return "" }
   let out = StringBuilder()
   let mut gap = false
   for c in label.to_lower() {

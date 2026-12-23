@@ -34,6 +34,13 @@ pub fn Corners::all(Float) -> Self
 pub fn Corners::zero() -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Gradient {
+  Linear(Double, Array[Stop])
+  Radial(center_x~ : Double, center_y~ : Double, circle~ : Bool, Array[Stop])
+  Conic(center_x~ : Double, center_y~ : Double, from~ : Double, Array[Stop])
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Rect {
   x : Float
   y : Float
@@ -53,6 +60,12 @@ pub(all) struct Size {
 }
 pub fn Size::new(Float, Float) -> Self
 pub fn Size::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Stop {
+  offset : Double
+  color : Color
+}
 
 // Type aliases
 

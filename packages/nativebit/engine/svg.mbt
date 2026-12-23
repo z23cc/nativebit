@@ -531,6 +531,7 @@ pub fn nbfp_to_svg_ext(
         entry_by_ord[ord.reinterpret_as_int()] = e
       IconQuad(ord, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
       SurfaceQuad(ord, _, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
+      FillQuad(ord, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
     }
   }
 
@@ -628,6 +629,14 @@ pub fn nbfp_to_svg_ext(
             buf.write_char('"')
             write_quad_bits_attr(q, buf)
             buf.write_string("/>")
+          }
+          Some(FillQuad(_, shape, stops)) => {
+            let qi = first.reinterpret_as_int()
+            buf.write_string("<g")
+            write_fill_svg_attrs(shape, stops, buf)
+            buf.write_char('>')
+            write_quad_svg(decoded.quads[qi], qi, buf)
+            buf.write_string("</g>")
           }
           _ => {
             let start_i = first.reinterpret_as_int()

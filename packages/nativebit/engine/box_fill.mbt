@@ -1,0 +1,406 @@
+///|
+/// What a box draws over its flat `bg`: a gradient, slanted lines, or nothing.
+///
+/// It lies over `bg` and under the border, the text and the children. The corner radii cut it and
+/// the node's opacity applies to it and `bg` as one layer. It never changes layout or hits.
+///
+/// - Only a window with a `WorkbenchExt` whose host takes `host_cap_box_fill` draws it
+///   (`SceneDriver::surface_ext` makes one). Anywhere else the box shows `bg`, so give `bg` the
+///   colour the fill reads as. A box that shows a surface or a picture draws no fill.
+/// - The value is immutable and compares by content, so a changed stop is a changed paint.
+///
+/// Packed into a string because `PaintStyle` is compared on every path: string equality is linked
+/// into every app already, and one that builds no fill links nothing of this file. The words, two
+/// code units each: `shape | stop_count << 8`, three shape numbers, then an offset and a colour
+/// per stop.
+#derive(Eq, Debug)
+pub struct BoxFill(String)
+
+///|
+fn fill_pack(units : FixedArray[UInt16]) -> String = "%string.unsafe_from_uint16_fixedarray"
+
+///|
+let fill_linear : UInt32 = 0U
+
+///|
+let fill_radial : UInt32 = 1U
+
+///|
+let fill_conic : UInt32 = 2U
+
+///|
+let fill_stripes : UInt32 = 3U
+
+///|
+/// The circle bit of a packed radial, clear of the shape and the stop count.
+let fill_circle : UInt32 = 0x10000U
+
+///|
+let fill_head_words : Int32 = 4
+
+///|
+pub let max_fill_stops : Int32 = 8
+
+///|
+/// Keeps every place and angle a finite `Float` that survives the arithmetic of a box.
+fn fill_number(v : Double) -> Float {
+  if v.is_nan() {
+    0.0
+  } else {
+    Float::from_double(v.clamp(min=-1000.0, max=1000.0))
+  }
+}
+
+///|
+fn BoxFill::pack(
+  shape : UInt32,
+  a : Float,
+  b : Float,
+  c : Float,
+  stops : Array[@nb.Stop],
+) -> BoxFill {
+  let n = stops.length()
+  let units : FixedArray[UInt16] = FixedArray::make(
+    2 * (fill_head_words + 2 * n),
+    0,
+  )
+  let mut at = 0
+  let put = (word : UInt32) => {
+    units[at] = (word & 0xFFFFU).to_uint16()
+    units[at + 1] = (word >> 16).to_uint16()
+    at += 2
+  }
+  put(shape | (n.reinterpret_as_uint() << 8))
+  put(a.reinterpret_as_uint())
+  put(b.reinterpret_as_uint())
+  put(c.reinterpret_as_uint())
+  let mut last : Float = -1000.0
+  for s in stops {
+    // As in CSS, a stop placed before the one ahead of it moves up to it.
+    last = max_f(last, fill_number(s.offset))
+    put(last.reinterpret_as_uint())
+    put(s.color.to_uint())
+  }
+  BoxFill(fill_pack(units))
+}
+
+///|
+/// Nothing over `bg`.
+pub fn BoxFill::none() -> BoxFill {
+  BoxFill("")
+}
+
+///|
+pub fn BoxFill::is_none(self : BoxFill) -> Bool {
+  self.0.length() == 0
+}
+
+///|
+/// A gradient of two to eight stops, in order. Any other number gives `none`: a longer gradient
+/// is drawn with `graphics.drawing`.
+pub fn BoxFill::gradient(gradient : @nb.Gradient) -> BoxFill {
+  let (shape, a, b, c, stops) = match gradient {
+    Linear(angle, stops) =>
+      (
+        fill_linear,
+        fill_number(angle % 360.0),
+        (0.0 : Float),
+        (0.0 : Float),
+        stops,
+      )
+    Radial(center_x~, center_y~, circle~, stops) =>
+      (
+        fill_radial | (if circle { fill_circle } else { 0U }),
+        fill_number(center_x),
+        fill_number(center_y),
+        0.0,
+        stops,
+      )
+    Conic(center_x~, center_y~, from~, stops) =>
+      (
+        fill_conic,
+        fill_number(center_x),
+        fill_number(center_y),
+        fill_number(from % 360.0),
+        stops,
+      )
+  }
+  guard stops.length() >= 2 && stops.length() <= max_fill_stops else {
+    return BoxFill::none()
+  }
+  BoxFill::pack(shape, a, b, c, stops)
+}
+
+///|
+/// Lines `width_pt` thick rising to the right at 45 degrees, `gap_pt` apart measured across them.
+/// `none` when `width_pt` is not above zero.
+pub fn BoxFill::stripes(
+  width_pt : Float,
+  gap_pt : Float,
+  color : @nb.Color,
+) -> BoxFill {
+  let width = fill_number(width_pt.to_double())
+  guard width > 0.0 else { return BoxFill::none() }
+  BoxFill::pack(
+    fill_stripes,
+    max_f(0.01, width),
+    max_f(0.0, fill_number(gap_pt.to_double())),
+    0.0,
+    [{ offset: 0.0, color, }],
+  )
+}
+
+///|
+fn BoxFill::word(self : BoxFill, i : Int32) -> UInt32 {
+  self.0.code_unit_at(2 * i).to_uint() |
+  (self.0.code_unit_at(2 * i + 1).to_uint() << 16)
+}
+
+///|
+fn BoxFill::number(self : BoxFill, i : Int32) -> Double {
+  Float::reinterpret_from_uint(self.word(i)).to_double()
+}
+
+///|
+/// How a node's fill is moved from where its paint puts it, by a share of the fill's own length:
+/// of the line of a linear gradient, the radius of a radial one, a full turn of a conic one, or
+/// one line and gap of the stripes. A linear or radial gradient keeps its end colours beyond its
+/// ends, so a light can wait outside the box; the other two come round again.
+///
+/// With a `period_ns` the shift runs from `from` to `to` again and again. It is a function of the
+/// clock alone, so fills with one period move together.
+#derive(Eq, Debug)
+pub(all) struct FillMotion {
+  from : Double
+  to : Double
+  period_ns : UInt64
+}
+
+///|
+fn FillMotion::phase(
+  self : FillMotion,
+  now_ns : UInt64,
+  still : Bool,
+) -> Double {
+  if still || self.period_ns == 0UL {
+    return self.from
+  }
+  self.from +
+  (self.to - self.from) *
+  ((now_ns % self.period_ns).to_double() / self.period_ns.to_double())
+}
+
+///|
+/// Moves the fill of `id`, or puts it back with `None`. Asks for a repaint and nothing else: no
+/// layout, no hit test and no change to the node's paint. It goes with the node.
+pub fn Scene::set_fill_motion(
+  self : Scene,
+  id : StableId,
+  motion : FillMotion?,
+) -> Bool {
+  guard self.is_valid(id) else { return false }
+  let pk = pack_stable_id(id)
+  match motion {
+    Some(m) => {
+      let from = fill_number(m.from).to_double()
+      let to = fill_number(m.to).to_double()
+      // A loop between one place and itself would keep the window awake for nothing.
+      let period_ns = if from == to { 0UL } else { m.period_ns }
+      let clean : FillMotion = { from, to, period_ns, }
+      let ext = self.ensure_cold().ensure_ext()
+      if ext.fill_motions.get(pk) == Some(clean) {
+        return false
+      }
+      ext.fill_motions[pk] = clean
+    }
+    None => {
+      guard self.cold is Some({ ext: Some(ext), .. }) &&
+        ext.fill_motions.contains(pk) else {
+        return false
+      }
+      ext.fill_motions.remove(pk)
+    }
+  }
+  self.mark_slot_paint_dirty(id.idx)
+  true
+}
+
+///|
+/// The clock the next packet moves fills by, before every `encode_ext`; `still` holds each one at
+/// its `from`.
+pub fn Scene::set_fill_clock(
+  self : Scene,
+  now_ns : UInt64,
+  still~ : Bool,
+) -> Unit {
+  guard self.cold is Some({ ext: Some(ext), .. }) else { return }
+  ext.fill_now_ns = now_ns
+  ext.fill_still = still
+  ext.fill_moving = false
+}
+
+///|
+/// Whether the last packet drew a fill that will look different at another time. One that is
+/// clipped away, transparent, still or refused by the host does not count, so a window sleeps
+/// while no light shows. What can bring one into view, a scroll or a paint, stages a frame of
+/// its own.
+pub fn Scene::has_moving_fill(self : Scene) -> Bool {
+  self.cold is Some({ ext: Some(ext), .. }) && ext.fill_moving
+}
+
+///|
+/// Whether any node has a fill that moves by itself, in view or not.
+pub fn Scene::has_fill_loops(self : Scene) -> Bool {
+  self.cold is Some({ ext: Some(ext), .. }) &&
+  ext.fill_motions.values().any(m => m.period_ns != 0UL)
+}
+
+///|
+/// Whether a slot needs the extended encoder for what its own columns say, before the icon and
+/// surface tables are asked.
+fn Scene::slot_is_ext(self : Scene, slot : Int32) -> Bool {
+  self.alive[slot] &&
+  (
+    (self.control_flags[slot] & ctrl_clip_rounded) != 0U ||
+    (self.paints[slot] is Some(p) && !p.fill.is_none())
+  )
+}
+
+///|
+/// `top` over `under`, both straight sRGB, as one straight colour.
+fn color_over(top : @nb.Color, under : @nb.Color) -> @nb.Color {
+  let ta = top.a().to_double() / 255.0
+  let ua = under.a().to_double() / 255.0 * (1.0 - ta)
+  let a = ta + ua
+  guard a > 0.0 else { return top }
+  let ch = (t : Int32, u : Int32) => {
+    ((t.to_double() * ta + u.to_double() * ua) / a).round().to_int()
+  }
+  @nb.Color::rgba(
+    ch(top.r(), under.r()),
+    ch(top.g(), under.g()),
+    ch(top.b(), under.b()),
+    (a * 255.0).round().to_int(),
+  )
+}
+
+///|
+/// Where a fill puts a pixel of a `w` by `h` px box: see `FillShape`. `unit_px` is one point.
+fn BoxFill::shape(
+  self : BoxFill,
+  w : Double,
+  h : Double,
+  unit_px : Double,
+  phase : Double,
+) -> FillShape {
+  let f = Float::from_double
+  let head = self.word(0)
+  let a = self.number(1)
+  let b = self.number(2)
+  let shape = head & 0xFFU
+  let turn = (v : Double) => v - v.floor()
+  if shape == fill_linear {
+    let angle = a * @math.PI / 180.0
+    let x = @math.sin(angle)
+    let y = -@math.cos(angle)
+    let length = w * x.abs() + h * y.abs()
+    return Linear(f(0.5 - phase), f(x / length), f(y / length))
+  }
+  if shape == fill_stripes {
+    let width = a * unit_px
+    let period = width + b * unit_px
+    return Stripes(f(-turn(phase) * period), f(width), f(period))
+  }
+  let cx = (a - 0.5) * w
+  let cy = (b - 0.5) * h
+  if shape == fill_conic {
+    // In a box with an odd number of pixels a row of centres lies exactly on the seam, and
+    // rounding would pick its side on each host. This puts it past the seam on all of them.
+    let seam = 1.0 / 32768.0
+    return Conic(f(seam - turn(self.number(3) / 360.0 + phase)), f(cx), f(cy))
+  }
+  let dx = cx.abs() + 0.5 * w
+  let dy = cy.abs() + 0.5 * h
+  let (rx, ry) = if (head & fill_circle) != 0U {
+    let r = (dx * dx + dy * dy).sqrt()
+    (r, r)
+  } else {
+    // The ellipse with the proportions of the farthest sides, grown to the corner.
+    (dx * 2.0.sqrt(), dy * 2.0.sqrt())
+  }
+  Radial(f(-phase), f(cx), f(cy), f(1.0 / rx), f(1.0 / ry))
+}
+
+///|
+/// The stops as a host draws them: laid over the box's own `bg` and scaled by `opacity`, so the
+/// fill replaces the quad's flat colour instead of blending with it. Laying a premultiplied
+/// interpolation over one colour is the interpolation of its ends laid over it, so nothing is
+/// lost, and every host composites the box itself in sRGB.
+fn BoxFill::stops_over(
+  self : BoxFill,
+  bg : @nb.Color,
+  opacity : Float,
+) -> Array[(Float, @nb.Color)] {
+  let head = self.word(0)
+  let at = (i : Int32) => {
+    let color = @nb.Color(self.word(fill_head_words + 2 * i + 1))
+    color_over(color, bg).with_opacity(opacity)
+  }
+  if (head & 0xFFU) == fill_stripes {
+    return [(0.0, bg.with_opacity(opacity)), (1.0, at(0))]
+  }
+  Array::makei(((head >> 8) & 0xFFU).reinterpret_as_int(), i => {
+    (Float::reinterpret_from_uint(self.word(fill_head_words + 2 * i)), at(i))
+  })
+}
+
+///|
+/// Draws the box `quad` of `slot` with its fill, as one isolated quad and one sidecar entry.
+/// `false` when it has none, or none the host can draw, and the caller draws the flat quad.
+///
+/// The quad still carries `bg`, its border and its shadow, so a packet read without its sidecar
+/// shows the flat box.
+fn Scene::push_filled_quad(
+  self : Scene,
+  slot : Int32,
+  pk : UInt64,
+  quad : NbQuad,
+  unit_px : Float,
+  opacity : Float,
+  clip : PixelClip,
+  ext : SceneExtState,
+  caps : UInt32,
+  enc : PacketEncoder,
+  sidecar : SidecarEncoder,
+) -> Bool {
+  guard self.paints[slot] is Some({ fill, .. }) &&
+    !fill.is_none() &&
+    (caps & host_cap_box_fill) != 0U else {
+    return false
+  }
+  let scaled = sanitize_quad(quad, opacity)
+  guard scaled.w > 0.0 && scaled.h > 0.0 else { return false }
+  let (x0, y0, x1, y1) = quad_paint_extents_px_d(scaled)
+  // Out of view: nothing to draw, and nothing for the flat quad to draw either.
+  guard clip.intersects(x0, y0, x1, y1) else { return true }
+  let motion = ext.fill_motions.get(pk)
+  let phase = match motion {
+    Some(m) => m.phase(ext.fill_now_ns, ext.fill_still)
+    None => 0.0
+  }
+  let shape = fill.shape(
+    scaled.w.to_double(),
+    scaled.h.to_double(),
+    unit_px.to_double(),
+    phase,
+  )
+  let stops = fill.stops_over(quad.fill, opacity)
+  // A host answers a bad entry with `Retry` and would be sent the same bytes for ever.
+  guard shape.is_valid() else { return false }
+  let ord = enc.push_isolated_quad(scaled)
+  sidecar.push_fill_quad(ord.reinterpret_as_uint(), shape, stops)
+  if motion is Some(m) && m.period_ns != 0UL && !ext.fill_still {
+    ext.fill_moving = true
+  }
+  true
+}

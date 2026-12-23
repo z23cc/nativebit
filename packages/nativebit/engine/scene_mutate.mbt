@@ -903,12 +903,12 @@ pub fn Scene::set_node_surface(
 }
 
 ///|
-/// Recounts the nodes that need the extended encoder: rounded clips, icons and
-/// surfaces, each node once.
+/// Recounts the nodes that need the extended encoder: rounded clips, box fills,
+/// icons and surfaces, each node once.
 fn Scene::recount_ext_nodes(self : Scene) -> Unit {
   let mut total = 0
   for s = 0; s < self.alive.length(); s = s + 1 {
-    if self.alive[s] && (self.control_flags[s] & ctrl_clip_rounded) != 0U {
+    if self.slot_is_ext(s) {
       total = total + 1
     }
   }
@@ -920,15 +920,14 @@ fn Scene::recount_ext_nodes(self : Scene) -> Unit {
   }
   for pk, _ in ext.icon_sources {
     let id = unpack_stable_id(pk)
-    if self.is_valid(id) &&
-      (self.control_flags[id.idx] & ctrl_clip_rounded) == 0U {
+    if self.is_valid(id) && !self.slot_is_ext(id.idx) {
       total = total + 1
     }
   }
   for pk, _ in ext.surface_specs {
     let id = unpack_stable_id(pk)
     if self.is_valid(id) &&
-      (self.control_flags[id.idx] & ctrl_clip_rounded) == 0U &&
+      !self.slot_is_ext(id.idx) &&
       !ext.icon_sources.contains(pk) {
       total = total + 1
     }
@@ -991,10 +990,16 @@ fn Scene::prune_direct_cold(self : Scene, scold : SceneColdState) -> Unit {
         dead.push(pk)
       }
     }
+    for pk, _ in ext.fill_motions {
+      if !self.is_valid(unpack_stable_id(pk)) {
+        dead.push(pk)
+      }
+    }
     for pk in dead {
       ext.icon_sources.remove(pk)
       ext.surface_specs.remove(pk)
       ext.resolved_icons.remove(pk)
+      ext.fill_motions.remove(pk)
     }
   }
 }

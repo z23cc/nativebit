@@ -588,7 +588,7 @@ test "ext_parity: poll_surfaces two-window independent tracking, zero-layout rep
   assert_true(ext_frame(da, 6_000UL, UnsupportedFeature) is Staged(_))
   assert_eq(
     ext_a.effective_caps(),
-    @engine.host_cap_rounded_clip | @engine.host_cap_r8_icon_atlas,
+    @engine.host_cap_all & @engine.host_cap_offscreen_surface.lnot(),
   )
   assert_true(ext_frame(da, 6_500UL, Accepted) is Staged(_))
   let sref2 = port.create(40, 40)

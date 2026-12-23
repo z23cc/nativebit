@@ -18,6 +18,10 @@ priv struct SceneExtState {
   accepted_rclip_of : Map[UInt64, UInt32]
   captured_rclip_floats : Array[Float]
   hover_latched_rclip_floats : Array[Float]
+  fill_motions : Map[UInt64, FillMotion]
+  mut fill_now_ns : UInt64
+  mut fill_still : Bool
+  mut fill_moving : Bool
 }
 
 ///|
@@ -39,6 +43,10 @@ fn SceneExtState::new() -> SceneExtState {
     accepted_rclip_of: Map([]),
     captured_rclip_floats: [],
     hover_latched_rclip_floats: [],
+    fill_motions: Map([]),
+    fill_now_ns: 0UL,
+    fill_still: false,
+    fill_moving: false,
   }
 }
 
@@ -197,13 +205,13 @@ fn Scene::sync_ext_after_reconcile(self : Scene, arena : FrameArena) -> Unit {
       }
     None => false
   }
-  let mut rounded_count = 0
+  let mut own_count = 0
   for s = 0; s < self.alive.length(); s = s + 1 {
-    if self.alive[s] && (self.control_flags[s] & ctrl_clip_rounded) != 0U {
-      rounded_count = rounded_count + 1
+    if self.slot_is_ext(s) {
+      own_count = own_count + 1
     }
   }
-  if !has_arena_icons && !has_arena_surfaces && rounded_count == 0 {
+  if !has_arena_icons && !has_arena_surfaces && own_count == 0 {
     match self.cold {
       Some(scold) =>
         match scold.ext {
@@ -231,18 +239,17 @@ fn Scene::sync_ext_after_reconcile(self : Scene, arena : FrameArena) -> Unit {
       None => ()
     }
   }
-  let mut ext_total = rounded_count
+  let mut ext_total = own_count
   for pk, _ in ext.icon_sources {
     let id = unpack_stable_id(pk)
-    if self.is_valid(id) &&
-      (self.control_flags[id.idx] & ctrl_clip_rounded) == 0U {
+    if self.is_valid(id) && !self.slot_is_ext(id.idx) {
       ext_total = ext_total + 1
     }
   }
   for pk, _ in ext.surface_specs {
     let id = unpack_stable_id(pk)
     if self.is_valid(id) &&
-      (self.control_flags[id.idx] & ctrl_clip_rounded) == 0U &&
+      !self.slot_is_ext(id.idx) &&
       !ext.icon_sources.contains(pk) {
       ext_total = ext_total + 1
     }
@@ -251,7 +258,8 @@ fn Scene::sync_ext_after_reconcile(self : Scene, arena : FrameArena) -> Unit {
 }
 
 ///|
-/// Number of currently alive nodes using `ctrl_clip_rounded` or an `IconSource`.
+/// Number of currently alive nodes using `ctrl_clip_rounded`, a `BoxFill`, an `IconSource` or a
+/// surface.
 pub fn Scene::ext_node_count(self : Scene) -> Int32 {
   match self.cold {
     Some(scold) =>

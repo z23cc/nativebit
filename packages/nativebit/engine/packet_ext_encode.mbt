@@ -259,7 +259,20 @@ fn Scene::encode_node_ext(
       shadow_offset_y: rp.shadow_offset_y_pt * msy_f * scale,
       shadow_offset_x: rp.shadow_offset_x_pt * msx_f * scale,
     }
-    enc.push_clipped_quad(quad, eff_opacity, clip)
+    if !self.push_filled_quad(
+        slot,
+        pk,
+        quad,
+        min_ms_f * scale,
+        eff_opacity,
+        clip,
+        ext,
+        effective_caps,
+        enc,
+        sidecar,
+      ) {
+      enc.push_clipped_quad(quad, eff_opacity, clip)
+    }
   }
 
   // Controlled host offscreen surface quad (`docs/phase3-spec.md` §3.3.1):

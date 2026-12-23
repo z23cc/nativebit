@@ -14,7 +14,7 @@ pub let host_cap_r8_icon_atlas : UInt32 = 2U
 pub let host_cap_offscreen_surface : UInt32 = 4U
 
 ///|
-pub let host_cap_all : UInt32 = 7U
+pub let host_cap_all : UInt32 = 15U
 
 ///|
 /// Little-endian `"NBEX"` magic (`0x5845424EU`).
@@ -68,6 +68,11 @@ pub(all) enum SidecarEntry {
     UInt32, // opacity_u16 (0..65535)
     UInt32,
   ) // p3: fit (0=Stretch, 1=TopLeft1to1) | (straight_alpha << 8)
+  FillQuad(
+    UInt32, // cmd_ordinal -> NB_CMD_DRAW_QUAD_RANGE(first, 1)
+    FillShape,
+    Array[(Float, @nb.Color)],
+  ) // stops: offset, colour
 }
 
 ///|
@@ -161,6 +166,7 @@ struct SidecarEncoder {
   icon_epoch : UInt32
   mut req_caps : UInt32
   entries : Array[SidecarEntry]
+  mut stop_count : Int32
 }
 
 ///|
@@ -168,7 +174,7 @@ pub fn SidecarEncoder::new(
   frame_id : UInt32,
   icon_epoch : UInt32,
 ) -> SidecarEncoder {
-  { frame_id, icon_epoch, req_caps: 0U, entries: [], }
+  { frame_id, icon_epoch, req_caps: 0U, entries: [], stop_count: 0, }
 }
 
 ///|
@@ -240,7 +246,9 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
   if count == 0 {
     return FixedArray::make(0, b'\x00')
   }
-  let total_bytes = sidecar_header_bytes + count * sidecar_entry_bytes
+  let stops_off = sidecar_header_bytes + count * sidecar_entry_bytes
+  let total_bytes = stops_off + self.stop_count * sidecar_stop_bytes
+  let mut next_stop = 0
   let buf = FixedArray::make(total_bytes, b'\x00')
   let icon_ep = if (self.req_caps & host_cap_r8_icon_atlas) != 0U {
     self.icon_epoch
@@ -255,7 +263,7 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
   buf.unsafe_write_uint32_le(16, icon_ep)
   buf.unsafe_write_uint32_le(20, count.reinterpret_as_uint())
   buf.unsafe_write_uint32_le(24, total_bytes.reinterpret_as_uint())
-  buf.unsafe_write_uint32_le(28, 0U)
+  buf.unsafe_write_uint32_le(28, self.stop_count.reinterpret_as_uint())
 
   for i = 0; i < count; i = i + 1 {
     let off = sidecar_header_bytes + i * sidecar_entry_bytes
@@ -290,6 +298,12 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
         buf.unsafe_write_uint32_le(off + 16, op_u16 & 0xFFFFU)
         buf.unsafe_write_uint32_le(off + 20, flags_u32)
         // p4..p9 remain zero
+      }
+      FillQuad(ord, shape, stops) => {
+        buf.unsafe_write_uint32_le(off + 0, ord)
+        buf.unsafe_write_uint32_le(off + 4, ext_kind_fill_quad)
+        write_fill_entry(buf, off, stops_off, next_stop, shape, stops)
+        next_stop += stops.length()
       }
     }
   }
@@ -471,12 +485,14 @@ pub fn decode_sidecar_ext(
   let icon_epoch = pkt_read_u32_le(sidecar_bytes, 16)
   let entry_count = pkt_read_u32_le(sidecar_bytes, 20)
   let total_bytes = pkt_read_u32_le(sidecar_bytes, 24)
-  let reserved = pkt_read_u32_le(sidecar_bytes, 28)
-  if flags != 0U || reserved != 0U {
+  let stop_count = pkt_read_u32_le(sidecar_bytes, 28)
+  if flags != 0U ||
+    (stop_count != 0U && (required_caps & host_cap_box_fill) == 0U) {
     raise InvalidFlagsOrReserved
   }
   let expected_total = sidecar_header_bytes.to_uint64() +
-    entry_count.to_uint64() * sidecar_entry_bytes.to_uint64()
+    entry_count.to_uint64() * sidecar_entry_bytes.to_uint64() +
+    stop_count.to_uint64() * sidecar_stop_bytes.to_uint64()
   if entry_count > cmd_count_u32 ||
     total_bytes.to_uint64() != expected_total ||
     slen.to_uint64() != expected_total {
@@ -502,6 +518,7 @@ pub fn decode_sidecar_ext(
   let mut rounded_depth = 0
   let mut seen_caps = 0U
   let mut prev_ordinal = 0U
+  let mut next_stop = 0U
   let mut ci = 0
   let cmd_count = base.cmds.length()
 
@@ -639,6 +656,22 @@ pub fn decode_sidecar_ext(
       entries.push(
         SurfaceQuad(ord, surface_id, surface_gen, op_word, flags_word),
       )
+    } else if kind == ext_kind_fill_quad {
+      seen_caps = seen_caps | host_cap_box_fill
+      guard base.cmds[ord_i] is DrawQuadRange(first, 1U) else {
+        raise InvalidEntryTarget(ei, ord)
+      }
+      let q = base.quads[first.reinterpret_as_int()]
+      let stops_off = sidecar_header_bytes + entry_count_i * sidecar_entry_bytes
+      guard q.w > 0.0 &&
+        q.h > 0.0 &&
+        read_fill_entry(sidecar_bytes, off, stops_off, next_stop, stop_count)
+        is Some((shape, stops)) else {
+        raise InvalidEntryPayload(ei)
+      }
+      next_stop = next_stop + stops.length().reinterpret_as_uint()
+      ci = ord_i + 1
+      entries.push(FillQuad(ord, shape, stops))
     } else {
       raise UnknownEntryKind(ei, kind)
     }
@@ -658,6 +691,9 @@ pub fn decode_sidecar_ext(
     ci = ci + 1
   }
 
+  if next_stop != stop_count {
+    raise InvalidLength(slen, total_bytes)
+  }
   if seen_caps != required_caps {
     raise RequiredCapsMismatch(required_caps, seen_caps)
   }

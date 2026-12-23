@@ -103,6 +103,8 @@ pub fn encode_vl_anchor_var(Double, VarHeightIndex) -> (Int32, Double)
 
 pub let event_header_bytes : Int32
 
+pub let ext_kind_fill_quad : UInt32
+
 pub let ext_kind_icon_quad : UInt32
 
 pub let ext_kind_rounded_clip : UInt32
@@ -136,6 +138,8 @@ pub fn[T : TextLayoutPort] hit_test_glyph_visual_text(T, String, ShapedParagraph
 pub fn[T : TextLayoutPort] hit_test_visual_text(T, String, ShapedParagraph, Float, Float, Float) -> (Int32, CaretAffinity)?
 
 pub let host_cap_all : UInt32
+
+pub let host_cap_box_fill : UInt32
 
 pub let host_cap_none : UInt32
 
@@ -176,6 +180,8 @@ pub let layer_flag_stack_root : UInt32
 pub let layer_flag_topmost : UInt32
 
 pub let max_clip_depth : Int32
+
+pub let max_fill_stops : Int32
 
 pub let max_rounded_clip_depth : Int32
 
@@ -298,6 +304,8 @@ pub let sidecar_entry_bytes : Int32
 pub let sidecar_header_bytes : Int32
 
 pub let sidecar_magic : UInt32
+
+pub let sidecar_stop_bytes : Int32
 
 pub let sidecar_version : UInt32
 
@@ -610,6 +618,13 @@ pub(all) struct AxSceneNode {
 }
 
 #derive(Eq, @debug.Debug)
+pub struct BoxFill(String)
+pub fn BoxFill::gradient(@nativebit.Gradient) -> Self
+pub fn BoxFill::is_none(Self) -> Bool
+pub fn BoxFill::none() -> Self
+pub fn BoxFill::stripes(Float, Float, @nativebit.Color) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) enum CaretAffinity {
   Downstream
   Upstream
@@ -746,6 +761,21 @@ pub(all) enum EditOpKind {
 
 #derive(Eq, @debug.Debug)
 type EncodedCmd
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FillMotion {
+  from : Double
+  to : Double
+  period_ns : UInt64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FillShape {
+  Linear(Float, Float, Float)
+  Radial(Float, Float, Float, Float, Float)
+  Conic(Float, Float, Float)
+  Stripes(Float, Float, Float)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FlexDirection {
@@ -1159,6 +1189,7 @@ pub(all) struct PaintStyle {
   shadow_offset_x_pt : Float
   shadow_offset_y_pt : Float
   opacity : Float
+  fill : BoxFill
 }
 pub fn PaintStyle::default() -> Self
 
@@ -1297,7 +1328,9 @@ pub fn Scene::frame_id(Self) -> UInt32
 pub fn Scene::has_accepted_popup_for(Self, StableId) -> Bool
 pub fn Scene::has_active_scroll_inertia(Self) -> Bool
 pub fn Scene::has_active_springs(Self) -> Bool
+pub fn Scene::has_fill_loops(Self) -> Bool
 pub fn Scene::has_layer_stack(Self) -> Bool
+pub fn Scene::has_moving_fill(Self) -> Bool
 pub fn Scene::has_pending_scroll_settle(Self) -> Bool
 pub fn Scene::hit_admits_ext(Self, AcceptedHitEntry, Float, Float) -> Bool
 pub fn Scene::hit_test_accepted(Self, Float, Float, require_action? : Bool) -> StableId
@@ -1376,6 +1409,8 @@ pub fn Scene::scroll_offset_d(Self, StableId) -> (Double, Double)?
 pub fn Scene::set_action(Self, StableId, Int32, Int32) -> Bool
 pub fn Scene::set_captured_pointer(Self, StableId) -> Unit
 pub fn Scene::set_control_flags(Self, StableId, UInt32) -> Bool
+pub fn Scene::set_fill_clock(Self, UInt64, still~ : Bool) -> Unit
+pub fn Scene::set_fill_motion(Self, StableId, FillMotion?) -> Bool
 pub fn Scene::set_focus_group(Self, StableId, UInt32) -> Bool
 pub fn Scene::set_focus_hidden(Self, StableId, Bool) -> Unit
 pub fn Scene::set_focus_scope(Self, StableId, UInt32) -> Bool
@@ -1527,6 +1562,7 @@ type SidecarEncoder
 pub fn SidecarEncoder::finish(Self) -> FixedArray[Byte]
 pub fn SidecarEncoder::is_empty(Self) -> Bool
 pub fn SidecarEncoder::new(UInt32, UInt32) -> Self
+pub fn SidecarEncoder::push_fill_quad(Self, UInt32, FillShape, Array[(Float, @nativebit.Color)]) -> Unit
 pub fn SidecarEncoder::push_icon_quad(Self, UInt32, UInt32, @nativebit.Color, UInt32) -> Unit
 pub fn SidecarEncoder::push_rounded_clip(Self, UInt32, Float, Float, Float, Float, Float, Float, Float, Float) -> Unit
 pub fn SidecarEncoder::push_surface_quad(Self, UInt32, UInt32, UInt32, UInt32, SurfaceFit, straight_alpha? : Bool) -> Unit
@@ -1537,6 +1573,7 @@ pub(all) enum SidecarEntry {
   RoundedClip(UInt32, Float, Float, Float, Float, Float, Float, Float, Float)
   IconQuad(UInt32, UInt32, @nativebit.Color, UInt32)
   SurfaceQuad(UInt32, UInt32, UInt32, UInt32, UInt32)
+  FillQuad(UInt32, FillShape, Array[(Float, @nativebit.Color)])
 }
 
 pub struct SpanQuery {

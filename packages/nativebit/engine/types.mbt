@@ -270,6 +270,8 @@ pub(all) struct PaintStyle {
   shadow_offset_x_pt : Float
   shadow_offset_y_pt : Float
   opacity : Float
+  /// A gradient or lines over `bg`, `BoxFill::none()` by default.
+  fill : BoxFill
 }
 
 ///|
@@ -283,6 +285,7 @@ pub fn PaintStyle::default() -> PaintStyle {
     shadow_offset_x_pt: 0.0,
     shadow_offset_y_pt: 0.0,
     opacity: 1.0,
+    fill: BoxFill::none(),
   }
 }
 

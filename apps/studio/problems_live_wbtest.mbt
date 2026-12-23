@@ -222,3 +222,53 @@ async test "Studio project problems filter and clear a corrected unsaved draft d
     replay.key(6U, modifiers=@engine.mod_meta, chars="z")
   })
 }
+
+///|
+async test "Studio project problems and quick fix preserve UTF-16 offsets after an emoji" {
+  with_live_problems((replay, _, _) => {
+    let s = replay.studio
+    let path = s.root + "/lib.mbt"
+    let prefix = "pub fn project_answer() -> Int { let _ = \"😀\"; let mut "
+    let library = prefix + "count = 3; count }\n"
+    @fs.write_text(path, library)
+    open_live_problems(replay)
+    replay.key(@engine.vk_return, chars="\r", interps=[
+      Selector(@engine.sel_insert_newline),
+    ])
+    assert_eq(s.path, "lib.mbt")
+    let target = s.documents[s.path]
+    let start = prefix.length()
+    assert_eq(
+      target.buffer.selection_range(),
+      (start, start + "count".length()),
+    )
+    assert_eq(target.buffer.buffer().selected_text(), "count")
+    let apply = preview_live_quick_fix(replay)
+    let preview = replay.nodes()
+    assert_true(
+      preview.any(n => {
+        n.label.has_prefix("−  ") &&
+        n.label.contains("\"😀\"; let mut count = 3; count }")
+      }),
+    )
+    assert_true(
+      preview.any(n => {
+        n.label.has_prefix("+  ") &&
+        n.label.contains("\"😀\"; let count = 3; count }")
+      }),
+    )
+    assert_eq(target.buffer.text(), library)
+    assert_true(replay.press(apply))
+    replay.frame()
+    assert_eq(
+      target.buffer.text(),
+      "pub fn project_answer() -> Int { let _ = \"😀\"; let count = 3; count }\n",
+    )
+    assert_true(target.dirty())
+    assert_eq(@fs.read_text(path), library)
+    replay.key(6U, modifiers=@engine.mod_meta, chars="z")
+    assert_eq(target.buffer.text(), library)
+    assert_false(target.dirty())
+    assert_eq(@fs.read_text(path), library)
+  })
+}

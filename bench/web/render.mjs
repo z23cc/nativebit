@@ -190,4 +190,83 @@ export async function checkRender(scale) {
     { width: 100, height: 76, clear: red });
   compareFrame("large damage", "full", [[2, 0, 2]], [fixed, quad(0, 0, 84, 68, blue)],
     { width: 100, height: 76, clear: red });
+
+  const fillCanvas = document.createElement("canvas");
+  const fillFrames = inspectFrames(fillCanvas);
+  const painter = createRenderer(fillCanvas, createShaper());
+  const box = quad(8, 8, 32, 32, blue, 10);
+  const green = 0xff00ff00;
+  box[9] = green;
+  box[10] = bits(3);
+  const pair = encodeFrame([drawFixed, [2, 1, 1]], [box, fixed], { width: 96, height: 72 });
+  const float = v => new Uint32Array(new Float32Array([v]).buffer)[0];
+  const fillPacket = (shape, numbers) => {
+    const words = new Uint32Array(24);
+    words.set([0x5845424e, 1, 1, 8, 0, 1, 96, 2, 0, 4, 0x200 | shape, 0, ...numbers.map(float)]);
+    words.set([0, red, float(1), blue], 20);
+    return words;
+  };
+  const colors = () => new Uint32Array(read(fillCanvas).buffer);
+  const index = (x, y) => y * fillCanvas.width + x;
+  const stripe = u => {
+    const start = 8 * Math.floor((u - 0.5) / 8);
+    let sum = 0;
+    for (let k = start; k < u + 0.5; k += 8)
+      sum += Math.max(0, Math.min(k + 3, u + 0.5) - Math.max(k, u - 0.5));
+    return sum;
+  };
+  const cases = [
+    [[0.5, 1 / (32 * scale), 0], x => 0.5 + x / (32 * scale)],
+    [[0, 2, -2, 1 / 24, 1 / 16], (x, y) => Math.hypot((x - 2) / 24, (y + 2) / 16)],
+    [[-0.125, 0, 0], (x, y) => (0.875 + Math.atan2(x, -y) / (2 * Math.PI)) % 1],
+    [[0, 3, 8], (x, y) => stripe((x + y) / Math.SQRT2)],
+  ];
+  for (const [shape, [numbers, position]] of cases.entries()) {
+    const extra = fillPacket(shape, numbers);
+    check(submit(painter, pair, extra) === 0, "fill submit " + shape);
+    const image = colors();
+    check(!image[index(8 * scale, 8 * scale)] && image[index(24 * scale, 9 * scale)] === green,
+      "fill escaped corner or covered border " + shape);
+    check(image[index(76 * scale, 52 * scale)] === blue, "plain quad changed");
+    for (const dx of [-9, -4, 1, 6, 10]) for (const dy of [-8, -3, 2, 7]) {
+      const x = (24 + dx) * scale, y = (24 + dy) * scale;
+      const t = Math.min(1, Math.max(0, position(dx * scale + 0.5, dy * scale + 0.5)));
+      const got = image[index(x, y)];
+      [255 * (1 - t), 0, 255 * t, 255].forEach((v, c) => {
+        const channel = got >>> (8 * c) & 255;
+        check(Math.abs(channel - Math.round(v)) <= 2,
+          `fill ${shape} at (${x},${y}) channel ${c}: ${channel} vs ${v}`);
+      });
+    }
+  }
+  const changed = fillPacket(3, cases[3][0]);
+  check(submit(painter, pair, changed) === 0 && fillFrames.damage.last.kind === "unchanged",
+    "equal fill table redrew");
+  const prior = colors();
+  changed[23] = green;
+  check(submit(painter, pair, changed) === 0 && fillFrames.damage.last.kind === "partial",
+    "changed stop did not repaint locally");
+  const { x, y, w, h } = fillFrames.damage.last.rect;
+  check(x === 8 * scale - 1 && y === x && w === 32 * scale + 2 && h === w, "wrong fill damage bounds");
+  const after = colors();
+  check(!samePixels(prior, after), "stop change invisible");
+  const reference = document.createElement("canvas");
+  check(submit(createRenderer(reference, createShaper()), pair, changed) === 0 &&
+    samePixels(read(fillCanvas), read(reference)), "partial fill differs from full render");
+  prior.forEach((value, i) => {
+    const px = i % fillCanvas.width, py = Math.floor(i / fillCanvas.width);
+    if (px < 8 * scale || px >= 40 * scale || py < 8 * scale || py >= 40 * scale)
+      check(after[i] === value, "stop change affected a neighbour");
+  });
+
+  const missing = changed.slice();
+  missing[8] = 2;
+  check(submit(painter, pair, missing) === 1, "accepted missing fill target");
+  const multi = encodeFrame([[2, 0, 2]], [box, fixed]);
+  check(submit(painter, multi, changed) === 1, "accepted multi-quad fill target");
+  for (const size of [[0, 32], [32, 0]]) {
+    const empty = encodeFrame([drawFixed], [quad(8, 8, ...size, blue)]);
+    check(submit(painter, empty, changed) === 1, "accepted empty fill target");
+  }
+  painter.dispose();
 }

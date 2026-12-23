@@ -1,6 +1,7 @@
 #include "../nb_win_internal.h"
 #include "image_fixtures.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -206,6 +207,67 @@ void test_png(int64_t target) {
   DeleteFileW(filename);
   constexpr std::array<uint8_t, 8> png{137, 'P', 'N', 'G', 13, 10, 26, 10};
   CHECK(saved == 1 && read == signature.size() && signature == png);
+}
+
+void test_box_fill(int64_t target) {
+  const auto base = base_packet(0xffffffffU, {draw_quads(0)}, {quad(8, 8, 32, 32, 0, 10)});
+  const NbSidecarEntry entries[] = {
+      {0, NB_EXT_FILL_QUAD, {0x200U | NB_FILL_LINEAR, 0, bits(0.5f), bits(1.0f / 32)}},
+      {0, NB_EXT_FILL_QUAD, {0x200U | NB_FILL_RADIAL, 0, 0, bits(2), bits(-2),
+                             bits(1.0f / 32), bits(1.0f / 16)}},
+      {0, NB_EXT_FILL_QUAD, {0x200U | NB_FILL_CONIC, 0, bits(-0.0625f)}},
+      {0, NB_EXT_FILL_QUAD, {0x200U | NB_FILL_STRIPES, 0, 0, bits(3), bits(8)}},
+  };
+  for (const auto &entry : entries) {
+    auto extra = sidecar(NB_CAP_BOX_FILL, 0, {entry});
+    append(extra, NbSidecarStop{0.0f, rgba(255, 0, 0)});
+    append(extra, NbSidecarStop{1.0f, rgba(0, 0, 255)});
+    NbSidecarHeader header{};
+    std::memcpy(&header, extra.data(), sizeof(header));
+    header.stop_count = 2;
+    header.total_bytes = static_cast<uint32_t>(extra.size());
+    std::memcpy(extra.data(), &header, sizeof(header));
+    CHECK(submit(target, base, extra) == NB_SUBMIT_ACCEPTED);
+    pixel(target, 8, 8, 0xffffffffU);
+    for (int x : {14, 17, 23, 30, 33}) {
+      for (int y : {15, 21, 26, 32}) {
+        const double dx = x - 23.5, dy = y - 23.5;
+        double t = 0;
+        switch (entry.p[0] & 255U) {
+        case NB_FILL_LINEAR:
+          t = 0.5 + dx / 32;
+          break;
+        case NB_FILL_RADIAL:
+          t = std::hypot((dx - 2) / 32, (dy + 2) / 16);
+          break;
+        case NB_FILL_CONIC:
+          t = std::atan2(dx, -dy) / (2 * std::acos(-1.0)) - 0.0625;
+          t -= std::floor(t);
+          break;
+        case NB_FILL_STRIPES: {
+          const double u = (dx + dy) / std::sqrt(2.0);
+          for (double k = -16; k <= 16; k += 8)
+            t += std::max(0.0, std::min(u + 0.5, k + 3) - std::max(u - 0.5, k));
+          break;
+        }
+        }
+        t = std::clamp(t, 0.0, 1.0);
+        pixel(target, x, y, rgba(static_cast<uint32_t>(std::round(255 * (1 - t))), 0,
+                                 static_cast<uint32_t>(std::round(255 * t))));
+      }
+    }
+    const uint32_t bad_words[][2] = {
+        {12, 0}, {24, 95}, {28, 3}, {32, 1}, {40, 0x204}, {40, 0x100}, {44, 1},
+        {48, 0x7fc00000U}, {52, 0x7f800000U}, {68, 1}, {80, 0x7fc00000U}, {88, bits(-1)},
+    };
+    for (const auto &change : bad_words) {
+      auto invalid = extra;
+      std::memcpy(invalid.data() + change[0], &change[1], sizeof(uint32_t));
+      CHECK(submit(target, base, invalid) == NB_SUBMIT_RETRY);
+    }
+    extra.pop_back();
+    CHECK(submit(target, base, extra) == NB_SUBMIT_RETRY);
+  }
 }
 
 void test_icon(int64_t app, int64_t target) {
@@ -966,6 +1028,7 @@ int main() {
   CHECK(target != 0);
   test_nbfp(target);
   test_png(target);
+  test_box_fill(target);
   test_icon(app, target);
   uint32_t surface[2]{};
   test_surface(app, target, surface);

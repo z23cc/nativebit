@@ -92,6 +92,18 @@ int main() {
   next.entries[0] = {1, NB_EXT_SURFACE_QUAD, {1, 1, 65535, 0}};
   check(!eligible(next), "surface entry");
 
+  Frame fill = base;
+  fill.entries = {{1, NB_EXT_FILL_QUAD, {NB_FILL_LINEAR | (2U << 8U), 0, 0, 0x3f800000U}}};
+  fill.stops = {{0.0f, 0xff0000ffU}, {1.0f, 0xffff0000U}};
+  next = fill;
+  ++next.header.frame_id;
+  check(eligible(fill) && plan(fill, next).area() == 0, "equal fill stops");
+  next.stops[1].rgba = 0xff00ff00U;
+  expect_rect("fill stop color", plan(fill, next), full);
+  next = fill;
+  next.stops[1].offset = 0.75f;
+  expect_rect("fill stop offset", plan(fill, next), full);
+
   Frame text = base;
   text.commands.push_back({NB_CMD_DRAW_SHAPE, 1, 0, 1, 0, 0, 0xffffffff, 65535});
   ++text.header.cmd_count;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate as nextTick } from "node:timers/promises";
 import { createMirror, readMirrorTree } from "./nb_aria_mirror.mjs";
+import { boxFill } from "./nb_box_fill.mjs";
 import { createRenderer } from "./nb_canvas_renderer.mjs";
 import { createInput } from "./nb_input_ime.mjs";
 import { createShaper } from "./nb_text_shaper.mjs";
@@ -567,6 +568,72 @@ function testExtensions() {
   assert.throws(() => decodeExt(bytes.subarray(0, -1)), RangeError);
   u16(4, 2);
   assert.throws(() => decodeExt(bytes), { name: "RangeError", submitResult: 4 });
+}
+
+function testBoxFill() {
+  const red = 0xff0000ff, blue = 0xffff0000;
+  function side(shape, numbers, count = 2) {
+    const { bytes, u32, f32 } = packet(80 + count * 8, "NBEX");
+    u32(12, 8);
+    u32(20, 1);
+    u32(24, bytes.length);
+    u32(28, count);
+    u32(36, 4);
+    u32(40, count << 8 | shape);
+    numbers.forEach((v, i) => f32(48 + 4 * i, v));
+    for (let i = 0; i < count; ++i) {
+      f32(80 + 8 * i, i);
+      u32(84 + 8 * i, i ? blue : red);
+    }
+    return bytes;
+  }
+  const cases = [[0.5, 1 / 32, 0], [0, 2, -4, 0.125, 0.25], [-0.25, 3, 4], [0, 2, 6]];
+  const fills = cases.map((numbers, shape) => {
+    const { entries, caps } = decodeExt(side(shape, numbers));
+    assert.equal(caps, 8);
+    assert.deepEqual(entries[0].fill, { shape, numbers: [...numbers, 0, 0].slice(0, 5),
+      stops: [[0, red], [1, blue]] });
+    return entries[0].fill;
+  });
+  const reject = bytes => assert.throws(() => decodeExt(bytes), RangeError);
+  const badWord = (source, at, word) => {
+    const bytes = source.slice();
+    new DataView(bytes.buffer).setUint32(at, word, true);
+    reject(bytes);
+  };
+  const linear = side(0, cases[0]);
+  for (let n = 0; n < linear.length; ++n) reject(linear.subarray(0, n));
+  for (const [at, word] of [
+    [12, 0], [24, 95], [24, 97], [28, 0], [28, 3], [28, 0xffffffff],
+    [40, 0x204], [44, 1], [44, 3], [52, 0], [60, 1], [64, 1],
+    [68, 1], [72, 1], [76, 1], [88, 0xbf800000],
+  ]) badWord(linear, at, word);
+  const radial = side(1, cases[1]);
+  for (const at of [48, 52, 56, 60, 64, 80, 88]) {
+    for (const word of [0x7fc00000, 0x7f800000, 0xff800000]) badWord(radial, at, word);
+  }
+  for (const at of [60, 64]) for (const word of [0, 0xbf800000]) badWord(radial, at, word);
+  for (const n of [1, 9]) reject(side(0, cases[0], n));
+  badWord(side(0, cases[0], 3), 40, 0x200);
+  reject(side(3, cases[3], 3));
+  reject(side(3, [0, 7, 6]));
+  reject(side(3, [0, 0, 6]));
+  const empty = packet(32, "NBEX");
+  empty.u32(24, 32);
+  empty.u32(12, 8);
+  reject(empty.bytes);
+
+  withTextCanvas(() => {
+    const ctx = new OffscreenCanvas(64, 64).getContext("2d");
+    const box = { x: 4, y: 10, w: 32, h: 20 };
+    const { style } = boxFill(ctx, box, fills[0]);
+    assert.deepEqual([style.x0, style.y0, style.x1, style.y1], [4, 20, 36, 20]);
+    assert.deepEqual(style.stops[0], { offset: 0, color: "rgba(255, 0, 0, 1)" });
+    assert.deepEqual(style.stops.at(-1), { offset: 1, color: "rgba(0, 0, 255, 1)" });
+    assert.equal(boxFill(ctx, box, { ...fills[0], stops: [[0, 255], [1, 0]] }), null);
+    const fade = boxFill(ctx, box, { ...fills[0], stops: [[0, 255], [1, blue]] });
+    assert(fade.style.stops.some(({ color }) => color === "rgba(0, 0, 255, 0)"));
+  });
 }
 
 function testAccessibility() {
@@ -2765,6 +2832,7 @@ testDirections();
 testClusterSplits();
 testShapeCost();
 testExtensions();
+testBoxFill();
 testAccessibility();
 testAccessibilityVersions();
 testAccessibilityV3Versions();

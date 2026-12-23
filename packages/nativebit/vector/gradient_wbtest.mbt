@@ -76,3 +76,49 @@ test "cache snapshots mutable stops and preserves the exact edge at a duplicate 
   }
   assert_eq(c.ramps.length(), 2)
 }
+
+///|
+test "CSS paints agree with BoxFill wire coordinates in an 80 by 40 box" {
+  let stops : Array[Stop] = [
+    { offset: 0, color: @nb.Color::rgb(255, 0, 0), },
+    { offset: 1, color: @nb.Color::rgba(0, 0, 255, 128), },
+  ]
+  let gradients : Array[@nb.Gradient] = [
+    Linear(217, stops),
+    Radial(center_x=0.25, center_y=0.75, circle=false, stops),
+    Radial(center_x=0.5, center_y=0.5, circle=true, stops),
+    Conic(center_x=0.75, center_y=0.25, from=90, stops),
+  ]
+  for i, g in gradients {
+    let sample = shader(
+      Paint::gradient(g, { x: 7, y: 9, w: 80, h: 40, }),
+      Affine::identity(),
+    )
+    for (x, y) in [(-35.5, -14.5), (-7.5, 9.5), (13.5, 15.5), (33.5, -7.5)] {
+      // Same coefficients checked against encode_ext in engine/box_fill_test.
+      let t = match i {
+        0 => 0.5 - 0.0075141759 * x + 0.0099716482 * y
+        1 => pt((x + 20) * 0.01178511, (y - 10) * 0.02357023).norm()
+        2 => pt(x, y).norm() * 0.02236068
+        _ => {
+          let a = @math.atan2(x - 20, -y - 10) / (2 * Pi) - 0.25 + 1.0 / 32768.0
+          a - a.floor()
+        }
+      }
+      let p = sample(47 + x, 29 + y)
+      let u = t.clamp(min=0, max=1)
+      for
+        (v, want) in [
+          (p.r, 255.0 * (1 - u)),
+          (p.g, 0.0),
+          (p.b, 128.0 * u),
+          (p.a, 255.0 - 127 * u),
+        ] {
+        assert_true(
+          (v - want).abs() <= 2,
+          msg="shape \{i} at \{x},\{y}: \{v} vs \{want}",
+        )
+      }
+    }
+  }
+}

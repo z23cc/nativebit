@@ -6,6 +6,7 @@
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
 #include <stdio.h>
+#include "platform/common/nb_box_fill.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -489,6 +490,48 @@ static void check_damage_frame(NbTestDamageTargets *targets, NbMetalDamage *dama
   memcpy(targets->previous_rgba, reference_rgba, sizeof(reference_rgba));
 }
 
+static void test_box_fill(int64_t target, NbMetalDamage *damage) {
+  struct {
+    NbSidecarHeader header;
+    NbSidecarEntry entry;
+    NbSidecarStop stops[2];
+  } side = {
+      .header = {.magic = NB_SIDECAR_MAGIC, .version = NB_SIDECAR_VERSION,
+                 .frame_id = 110U, .required_caps = NB_CAP_BOX_FILL,
+                 .entry_count = 1U, .total_bytes = sizeof(side), .stop_count = 2U},
+      .entry = {.kind = NB_EXT_FILL_QUAD, .p = {NB_FILL_LINEAR | (2U << 8)}},
+      .stops = {{0.0f, 0x800000FFU}, {1.0f, 0xFFFF0000U}},
+  };
+  const float line[] = {0.5f, 1.0f / 32.0f, 0.0f};
+  memcpy(side.entry.p + 2, line, sizeof(line));
+  const uint8_t *bytes = (const uint8_t *)&side;
+  NbBoxFill fill;
+  CHECK(nb_sidecar_expected_bytes(&side.header) == sizeof(side));
+  CHECK(nb_read_box_fill(bytes, &side.header, &side.entry, 0U, &fill));
+  CHECK(fill.shape == NB_FILL_LINEAR && fill.count == 2U && fill.f[1] == line[1]);
+  CHECK(fill.colors[0][0] == 128.0f / 255.0f && fill.colors[0][3] == fill.colors[0][0]);
+  CHECK(fill.offsets[1] == 1.0f && fill.colors[1][2] == 1.0f);
+  CHECK(!nb_read_box_fill(bytes, &side.header, &side.entry, 1U, &fill));
+  side.stops[1].offset = NAN;
+  CHECK(!nb_read_box_fill(bytes, &side.header, &side.entry, 0U, &fill));
+  side.stops[1].offset = 1.0f;
+
+  NbTestFrame frame = {0};
+  frame_add_quad(&frame, 0, 0, 32, 32, 0U);
+  NSData *base = frame_encode(&frame, 110U, 0xFFFFFFFFU);
+  uint64_t full = damage.full, unchanged = damage.unchanged;
+  for (int i = 0; i < 3; ++i) {
+    if (i == 2) side.stops[1].rgba = 0xFF00FF00U;
+    CHECK(submit(target, base, [NSData dataWithBytes:bytes length:sizeof(side)]) == NB_SUBMIT_ACCEPTED);
+    uint8_t rgba[VIEW_W * VIEW_H * 4U];
+    const int32_t cap = (int32_t)sizeof(rgba);
+    CHECK(nb_host_offscreen_read_rgba(target, rgba, cap) == cap);
+    CHECK(px_at(rgba, 30, 16)[i == 2 ? 1 : 2] > 240U);
+    CHECK(damage.full == full + (i == 2 ? 2U : 1U));
+    CHECK(damage.unchanged == unchanged + (i != 0));
+  }
+}
+
 static void test_metal_damage(int64_t appH) {
   NbTestDamageTargets targets = {
       .reference = nb_host_offscreen_create(appH, (int32_t)VIEW_W, (int32_t)VIEW_H),
@@ -556,6 +599,8 @@ static void test_metal_damage(int64_t appH) {
   frame.cmd_count = text_cmd;
   check_damage_frame(&targets, damage, &frame, 109U, NB_TEST_PAINT_FULL);
 
+  retained.damage = [NbMetalDamage new];
+  test_box_fill(targets.retained, retained.damage);
   nb_host_offscreen_destroy(targets.retained);
   nb_host_offscreen_destroy(targets.reference);
 }

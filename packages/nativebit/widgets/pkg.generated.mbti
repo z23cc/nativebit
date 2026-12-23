@@ -1080,6 +1080,7 @@ pub fn Ui::tooltip(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> String
 pub fn Ui::transition(Self, @signal.NodeHandle, @signal.WorkbenchExt, Array[@engine.SpringSpec]) -> Bool
 pub fn Ui::tree(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, width_pt? : Float, indent_pt? : Float, initial_active? : UInt64) -> @signal.NodeHandle
 pub fn Ui::tree_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, viewport_h~ : Double, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, indent_pt? : Float, initial_active? : UInt64, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
+pub fn Ui::wheel_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[WheelColumn], rows? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::with_metrics(Self, @signal.Signal[Metrics]) -> Self
 pub fn Ui::with_theme(Self, @signal.Scope, () -> Theme) -> Self
 
@@ -1089,6 +1090,18 @@ pub(all) enum WeekStart {
   Saturday
   Sunday
 }
+
+pub struct WheelColumn {
+  label : String
+  count : () -> Int32
+  text : (Int32) -> String
+  value : () -> Int32
+  on_change : (Int32) -> Unit
+  disabled : (Int32) -> Bool
+  wrap : Bool
+  width : Float
+}
+pub fn WheelColumn::new(String, () -> Int32, (Int32) -> String, () -> Int32, (Int32) -> Unit, disabled? : (Int32) -> Bool, wrap? : Bool, width? : Float) -> Self
 
 // Type aliases
 

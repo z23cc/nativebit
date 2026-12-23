@@ -110,11 +110,13 @@ fn feedback_page(
   )
   |> ignore
   d.section(sc, page, "Skeleton", "Blocks the size of what is loading.", body => {
+    let motion = ui.driver.surface_ext()
     let row = d.line(sc, body)
-    ui.skeleton(sc, row, height_pt=40.0, width_pt=40.0, round=true) |> ignore
+    ui.skeleton(sc, row, height_pt=40.0, width_pt=40.0, round=true, motion~)
+    |> ignore
     let lines = ui.column(sc, row, gap=8.0)
-    ui.skeleton(sc, lines, height_pt=12.0, width_pt=220.0) |> ignore
-    ui.skeleton(sc, lines, height_pt=12.0, width_pt=160.0) |> ignore
+    ui.skeleton(sc, lines, height_pt=12.0, width_pt=220.0, motion~) |> ignore
+    ui.skeleton(sc, lines, height_pt=12.0, width_pt=160.0, motion~) |> ignore
   })
   d.section(sc, page, "Empty state", "What an empty list shows.", body => {
     ui.empty_state(

@@ -62,6 +62,12 @@ fn pages() -> Array[Page] {
     },
     { id: 106UL, slug: "data", title: "Data", build: data_page, },
     { id: 303UL, slug: "color", title: "Color", build: color_page, },
+    {
+      id: 304UL,
+      slug: "backgrounds",
+      title: "Backgrounds",
+      build: backgrounds_page,
+    },
     { id: 302UL, slug: "charts", title: "Charts", build: charts_page, },
     { id: 304UL, slug: "media", title: "Media", build: media_page, },
   ]

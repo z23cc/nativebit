@@ -64,7 +64,7 @@
 | Popover、Tooltip、Menu、Context menu | 有 | `popover`、`tooltip`、`menu`、`context_menu` |
 | Command | 有 | `command_palette` |
 | Callout、Empty state | 有 | `Ui::callout`、`Ui::empty_state` |
-| Skeleton | 部分 | `Ui::skeleton` 是静止色块，不做流光 |
+| Skeleton | 有 | `Ui::skeleton`，传入 `motion` 时有流光，看不见时休眠，减少动态效果时静止 |
 | Toast | 有 | `Ui::toast` 显示一条；`Toasts`、`Ui::toast_stack` 支持堆叠、排队、更新、操作和进度，没有退场动画 |
 | Hover card | 有 | `Ui::hover_card`，指针停留或获得焦点后显示，可移入内容 |
 | Sheet、Drawer | 有 | `Ui::sheet`，从四边滑出的模态面板，可拖动关闭 |
@@ -119,7 +119,7 @@
 | Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF，按需解码、按预算缓存。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md) |
 | Canvas | 有 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 用点，数据变化时重画 |
 | SVG、Path | 部分 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，配合 `Ui::canvas` 显示，见[矢量绘制](vector.md)。`graphics.svg` 跟随主题和布局 |
-| Gradient、Pattern | 部分 | `vector` 包支持线性、径向、锥形渐变和位图图案，`graphics.gradient_box` 可在子节点后绘制背景，普通方块仍只有纯色 |
+| Gradient、Pattern | 有 | `PaintStyle.fill` 给任意方块画线性、径向、锥形渐变或斜线，可移动，见[渐变与图案背景](box-fill.md)和目录第 304 页。渐变文字和渐变边框还没有，位图图案用 `vector` 画布 |
 | Rotation | 部分 | `vector` 画布内可旋转，节点变换仍只有平移和缩放 |
 | Zoom pan、Media viewer | 有 | `Ui::zoom_pan`、`Ui::zoom_controls`、`Ui::media_viewer`，见[图片与画布](images.md#缩放与平移)。原生触控板捏合要等宿主上报 |
 | Timeline、Node graph | P36 | 依赖路径 |

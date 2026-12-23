@@ -41,6 +41,7 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "navigation" => 4200UL
           "data" => 1401UL
           "color" => 30301UL
+          "backgrounds" => 30401UL
           "charts" => 3021UL
           "media" => 304010UL
           _ => fail("missing catalog page marker for \{slug}")

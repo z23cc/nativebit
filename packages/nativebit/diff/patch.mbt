@@ -1,0 +1,391 @@
+///|
+#derive(Eq, Debug)
+pub enum Status {
+  Modified
+  Created
+  Deleted
+  Renamed
+  Copied
+  ModeOnly
+}
+
+///|
+#derive(Eq, Debug)
+pub suberror PatchError {
+  BadPatch(Int32, String)
+}
+
+///|
+/// Starts are zero-based insertion points. Patch line numbers are one-based.
+/// The two arrays include context, so application can check it without a fuzzy search.
+pub struct PatchHunk {
+  line : Int32
+  header : String
+  old_start : Int32
+  new_start : Int32
+  old : Array[String]
+  new : Array[String]
+}
+
+///|
+pub struct FilePatch {
+  line : Int32
+  old_path : String
+  new_path : String
+  status : Status
+  binary : Bool
+  old_mode : String?
+  new_mode : String?
+  hunks : Array[PatchHunk]
+}
+
+///|
+pub fn FilePatch::apply(
+  self : FilePatch,
+  text : String,
+) -> String raise PatchError {
+  guard !self.binary else { raise BadPatch(self.line, "binary patch") }
+  if self.status == Created && !text.is_empty() {
+    raise BadPatch(self.line, "expected empty input")
+  }
+  let a = lines(text)
+  let out = StringBuilder()
+  let mut i = 0
+  let mut j = 0
+  let mut ended = false
+  for h in self.hunks {
+    guard h.old_start >= i &&
+      h.old_start <= a.length() &&
+      h.old.length() <= a.length() - h.old_start &&
+      h.old_start - i == h.new_start - j else {
+      raise BadPatch(h.line, "inconsistent hunk position")
+    }
+    while i < h.old_start {
+      if ended {
+        raise BadPatch(h.line, "text after final line")
+      }
+      out.write_string(a[i])
+      ended = !a[i].has_suffix("\n")
+      i += 1
+      j += 1
+    }
+    for s in h.old {
+      if s != a[i] {
+        raise BadPatch(h.line, "source mismatch")
+      }
+      i += 1
+    }
+    for s in h.new {
+      if ended {
+        raise BadPatch(h.line, "text after final line")
+      }
+      out.write_string(s)
+      ended = !s.has_suffix("\n")
+      j += 1
+    }
+  }
+  if ended && i < a.length() {
+    raise BadPatch(self.line, "text after final line")
+  }
+  while i < a.length() {
+    out.write_string(a[i])
+    i += 1
+  }
+  let result = out.to_string()
+  if self.status == Deleted && !result.is_empty() {
+    raise BadPatch(self.line, "incomplete deletion")
+  }
+  result
+}
+
+///|
+fn strip_lf(s : String) -> String {
+  if s.has_suffix("\n") {
+    s[:s.length() - 1].to_owned()
+  } else {
+    s
+  }
+}
+
+///|
+fn quoted(s : String, line : Int32) -> (String, Int32) raise PatchError {
+  let bytes : Array[Byte] = []
+  let mut start = 1
+  let mut i = 1
+  while i < s.length() {
+    if s[i] != 34 && s[i] != 92 {
+      i += 1
+      continue
+    }
+    for b in @utf8.encode(s[start:i]) {
+      bytes.push(b)
+    }
+    if s[i] == 34 {
+      return (@utf8.decode_lossy(Bytes::from_array(bytes)), i + 1)
+    }
+    i += 1
+    guard i < s.length() else { break }
+    let code = s[i].to_int()
+    let value = match code {
+      34 | 92 => code
+      97 => 7
+      98 => 8
+      116 => 9
+      110 => 10
+      118 => 11
+      102 => 12
+      114 => 13
+      48..<=51 if i + 2 < s.length() => {
+        let a = s[i + 1].to_int() - 48
+        let b = s[i + 2].to_int() - 48
+        if a < 0 || a > 7 || b < 0 || b > 7 {
+          raise BadPatch(line, "bad octal escape")
+        }
+        i += 2
+        (code - 48) * 64 + a * 8 + b
+      }
+      _ => raise BadPatch(line, "bad path escape")
+    }
+    bytes.push(value.to_byte())
+    i += 1
+    start = i
+  }
+  raise BadPatch(line, "unterminated quoted path")
+}
+
+///|
+fn path(
+  s : String,
+  line : Int32,
+  git~ : Bool = false,
+) -> String raise PatchError {
+  let p = if s.has_prefix("\"") {
+    quoted(s, line).0
+  } else if s.find("\t") is Some(i) {
+    s[:i].to_owned()
+  } else {
+    s
+  }
+  guard !p.is_empty() else { raise BadPatch(line, "missing path") }
+  if git && (p.has_prefix("a/") || p.has_prefix("b/")) {
+    p[2:].to_owned()
+  } else {
+    p
+  }
+}
+
+///|
+fn git_paths(s : String, line : Int32) -> (String, String) raise PatchError {
+  let end = if s.has_prefix("\"") {
+    quoted(s, line).1
+  } else {
+    match s.find(" b/") {
+      Some(i) => i
+      None => s.find(" ").unwrap_or(-1)
+    }
+  }
+  guard end > 0 && end < s.length() && s[end] == 32 else {
+    raise BadPatch(line, "missing git paths")
+  }
+  (
+    path(s[:end].to_owned(), line, git=true),
+    path(s[end + 1:].to_owned(), line, git=true),
+  )
+}
+
+///|
+fn number(s : StringView, line : Int32) -> Int32 raise PatchError {
+  if s.is_empty() {
+    raise BadPatch(line, "missing number")
+  }
+  let mut n = 0
+  for c in s {
+    let d = c.to_int() - 48
+    if d < 0 || d > 9 || n > (2147483647 - d) / 10 {
+      raise BadPatch(line, "invalid number")
+    }
+    n = n * 10 + d
+  }
+  n
+}
+
+///|
+fn interval(s : StringView, line : Int32) -> (Int32, Int32) raise PatchError {
+  let parts = s.split(",").to_array()
+  guard parts.length() == 1 || parts.length() == 2 else {
+    raise BadPatch(line, "bad range")
+  }
+  let n = number(parts[0], line)
+  let count = if parts.length() == 2 { number(parts[1], line) } else { 1 }
+  let start = if count == 0 { n } else { n - 1 }
+  if start < 0 || start > 2147483647 - count {
+    raise BadPatch(line, "range overflow")
+  }
+  (start, count)
+}
+
+///|
+fn parse_hunk(
+  input : Array[String],
+  at : Int32,
+) -> (PatchHunk, Int32) raise PatchError {
+  let header = strip_lf(input[at])
+  let parts = header.split(" ").take(4).to_array()
+  let line = at + 1
+  guard parts.length() == 4 &&
+    parts[0] == "@@" &&
+    parts[1].has_prefix("-") &&
+    parts[2].has_prefix("+") &&
+    parts[3] == "@@" else {
+    raise BadPatch(line, "bad hunk header")
+  }
+  let (old_start, n) = interval(parts[1][1:], line)
+  let (new_start, m) = interval(parts[2][1:], line)
+  let old : Array[String] = []
+  let new : Array[String] = []
+  let mut i = at + 1
+  while old.length() < n || new.length() < m {
+    guard i < input.length() && !input[i].is_empty() else {
+      raise BadPatch(i + 1, "short hunk")
+    }
+    let sign = input[i][0].to_int()
+    guard sign == 32 || sign == 43 || sign == 45 else {
+      raise BadPatch(i + 1, "invalid hunk line")
+    }
+    let content = input[i][1:].to_owned()
+    i += 1
+    let body = if i < input.length() &&
+      strip_lf(input[i]) == "\\ No newline at end of file" {
+      i += 1
+      strip_lf(content)
+    } else {
+      content
+    }
+    if sign != 43 {
+      old.push(body)
+    }
+    if sign != 45 {
+      new.push(body)
+    }
+    if old.length() > n || new.length() > m {
+      raise BadPatch(i, "too many lines")
+    }
+  }
+  ({ line, header, old_start, new_start, old, new, }, i)
+}
+
+///|
+pub fn parse_patch(text : String) -> Array[FilePatch] raise PatchError {
+  let input = lines(text)
+  let files = []
+  let mut i = 0
+  while i < input.length() {
+    let line = i + 1
+    let first = strip_lf(input[i])
+    let git = first.has_prefix("diff --git ")
+    if !git && !first.has_prefix("--- ") {
+      i += 1
+      continue
+    }
+    let (a, b) = if git {
+      git_paths(first[11:].to_owned(), line)
+    } else {
+      ("", "")
+    }
+    let mut old_path = a
+    let mut new_path = b
+    let mut status = Modified
+    let mut binary = false
+    let mut old_mode = None
+    let mut new_mode = None
+    let hunks = []
+    let mut headers = false
+    if git {
+      i += 1
+    }
+    while i < input.length() {
+      let s = strip_lf(input[i])
+      if s.has_prefix("diff --git ") {
+        break
+      }
+      if s.has_prefix("--- ") {
+        if headers || !hunks.is_empty() {
+          break
+        }
+        guard i + 1 < input.length() && input[i + 1].has_prefix("+++ ") else {
+          raise BadPatch(i + 2, "expected +++")
+        }
+        old_path = path(s[4:].to_owned(), i + 1, git~)
+        new_path = path(strip_lf(input[i + 1])[4:].to_owned(), i + 2, git~)
+        if old_path == "/dev/null" {
+          status = Created
+        }
+        if new_path == "/dev/null" {
+          status = Deleted
+        }
+        headers = true
+        i += 2
+        continue
+      }
+      if s.has_prefix("@@") {
+        let (h, next) = parse_hunk(input, i)
+        hunks.push(h)
+        i = next
+        continue
+      }
+      if s.has_prefix("rename from ") {
+        status = Renamed
+        old_path = path(s[12:].to_owned(), i + 1)
+      } else if s.has_prefix("rename to ") {
+        status = Renamed
+        new_path = path(s[10:].to_owned(), i + 1)
+      } else if s.has_prefix("copy from ") {
+        status = Copied
+        old_path = path(s[10:].to_owned(), i + 1)
+      } else if s.has_prefix("copy to ") {
+        status = Copied
+        new_path = path(s[8:].to_owned(), i + 1)
+      } else if s.has_prefix("new file mode ") {
+        status = Created
+        new_mode = Some(s[14:].to_owned())
+      } else if s.has_prefix("deleted file mode ") {
+        status = Deleted
+        old_mode = Some(s[18:].to_owned())
+      } else if s.has_prefix("old mode ") {
+        old_mode = Some(s[9:].to_owned())
+      } else if s.has_prefix("new mode ") {
+        new_mode = Some(s[9:].to_owned())
+      } else if s.has_prefix("Binary files ") || s == "GIT binary patch" {
+        binary = true
+      } else if !binary && !hunks.is_empty() && s == "-- " {
+        i += 1
+        break
+      } else if !binary &&
+        (s.has_prefix("+") || s.has_prefix("-") || s.has_prefix("\\")) {
+        raise BadPatch(i + 1, "unexpected patch line")
+      }
+      i += 1
+    }
+    if status == Modified && hunks.is_empty() && !binary {
+      if old_mode is Some(_) && new_mode is Some(_) {
+        status = ModeOnly
+      } else {
+        raise BadPatch(line, "missing hunks")
+      }
+    }
+    files.push({
+      line,
+      old_path,
+      new_path,
+      status,
+      binary,
+      old_mode,
+      new_mode,
+      hunks,
+    })
+  }
+  if files.is_empty() && !text.is_empty() {
+    raise BadPatch(1, "missing file header")
+  }
+  files
+}

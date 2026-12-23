@@ -1,0 +1,89 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/diff"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn compare(String, String, ignore_whitespace? : Bool) -> Diff
+
+pub fn inline_changes(String, String) -> Changes
+
+pub fn parse_patch(String) -> Array[FilePatch] raise PatchError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror PatchError {
+  BadPatch(Int32, String)
+}
+
+// Types and methods
+pub struct Changes {
+  left : Array[(Int32, Int32)]
+  right : Array[(Int32, Int32)]
+}
+
+pub struct Diff {
+  old : Array[String]
+  new : Array[String]
+  hunks : Array[Hunk]
+  stats : Stats
+}
+pub fn Diff::accept_hunk(Self, Int32) -> String?
+pub fn Diff::pairs(Self, Int32) -> Array[Pair]
+pub fn Diff::revert_hunk(Self, Int32) -> String?
+
+pub struct FilePatch {
+  line : Int32
+  old_path : String
+  new_path : String
+  status : Status
+  binary : Bool
+  old_mode : String?
+  new_mode : String?
+  hunks : Array[PatchHunk]
+}
+pub fn FilePatch::apply(Self, String) -> String raise PatchError
+
+#derive(Eq, @debug.Debug)
+pub struct Hunk {
+  old_start : Int32
+  old_end : Int32
+  new_start : Int32
+  new_end : Int32
+}
+
+pub struct Pair {
+  left : Int32?
+  right : Int32?
+}
+
+pub struct PatchHunk {
+  line : Int32
+  header : String
+  old_start : Int32
+  new_start : Int32
+  old : Array[String]
+  new : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Stats {
+  added : Int32
+  deleted : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub enum Status {
+  Modified
+  Created
+  Deleted
+  Renamed
+  Copied
+  ModeOnly
+}
+
+// Type aliases
+
+// Traits

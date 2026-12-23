@@ -38,7 +38,8 @@ fn ImageFit::size(
 ///
 /// `layout` sizes the box. A side it leaves `Auto` follows the picture: from
 /// the other side by the picture's shape, or from its own size when both are,
-/// one image pixel per point. The box has that size as soon as the file is
+/// one image pixel per point. With a greatest width it keeps its shape when it
+/// has to be narrower. The box has that size as soon as the file is
 /// there, before the picture is decoded. `radius` rounds the box and what is in
 /// it.
 ///
@@ -97,7 +98,15 @@ pub fn Ui::image(
     let (iw, ih) = natural.get()
     guard iw > 0.0 && ih > 0.0 else { return base }
     match (layout.w(), layout.h()) {
-      (Auto, Auto) => base.with_w(Pt(iw)).with_h(Pt(ih))
+      (Auto, Auto) => {
+        // A greatest width that holds the picture in makes it lower too.
+        let w = if layout.max_w() is Auto || box().0 <= 0.0 {
+          iw
+        } else {
+          box().0.min(iw)
+        }
+        base.with_w(Pt(iw)).with_h(Pt(w * ih / iw))
+      }
       (_, Auto) => base.with_h(Pt(box().0 * ih / iw))
       (Auto, _) => base.with_w(Pt(box().1 * iw / ih))
       _ => base

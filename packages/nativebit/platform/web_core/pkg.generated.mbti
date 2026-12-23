@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "z23cc/nativebit/platform/web_core"
 
 import {
@@ -31,17 +31,13 @@ pub let web_host_caps : UInt32
 // Errors
 
 // Types and methods
-pub struct WebHostOutbound {
-  // private fields
-}
+type WebHostOutbound
 pub fn WebHostOutbound::discard_ime_count(Self) -> Int32
 pub fn WebHostOutbound::has_marked(Self) -> Bool
 pub fn WebHostOutbound::new() -> Self
 pub impl @host.HostOutboundPort for WebHostOutbound
 
-pub struct WebIconPort {
-  // private fields
-}
+type WebIconPort
 pub fn WebIconPort::new() -> Self
 pub fn WebIconPort::refresh(Self) -> Unit
 pub fn WebIconPort::register_raw_r8(Self, UInt64, Int32, Int32, Bytes) -> Bool
@@ -52,9 +48,7 @@ pub struct WebSurfacePort {
 pub fn WebSurfacePort::new() -> Self
 pub impl @engine.SurfacePort for WebSurfacePort
 
-pub struct WebTextShaper {
-  // private fields
-}
+type WebTextShaper
 pub fn WebTextShaper::apply_pending_font_bump(Self, Bool) -> Bool
 pub fn WebTextShaper::current_font_epoch(Self) -> UInt32
 pub fn WebTextShaper::font_ready(Self) -> Unit

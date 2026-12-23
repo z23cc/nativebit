@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "z23cc/nativebit/platform/web_signal"
 
 import {
@@ -14,9 +14,7 @@ pub const EXT_STEP_RENDER_ABORTED : Int32 = -7
 // Errors
 
 // Types and methods
-pub struct SignalWebDriver {
-  // private fields
-}
+type SignalWebDriver
 pub fn SignalWebDriver::copy_text(Self, String, (Bool) -> Unit) -> Unit
 pub fn SignalWebDriver::dispatch_activation(Self, String) -> Int32
 pub fn SignalWebDriver::dispose(Self) -> Int32
@@ -67,9 +65,7 @@ pub fn SignalWebDriver::step(Self, Float, Float, Float, now_ms? : UInt64) -> Int
 pub fn SignalWebDriver::sync_input(Self) -> Int32
 pub fn SignalWebDriver::wait_ms(Self, UInt64) -> Int32
 
-pub struct SignalWebEntry[A] {
-  // private fields
-}
+type SignalWebEntry[A]
 pub fn[A] SignalWebEntry::app(Self[A]) -> A?
 pub fn[A] SignalWebEntry::dispose(Self[A]) -> Int32
 pub fn[A] SignalWebEntry::finish_copy(Self[A], Int32, Int32, Int32, Int32) -> Unit
@@ -92,9 +88,7 @@ pub fn[A] SignalWebEntry::stat(Self[A], Int32) -> Int32
 pub fn[A] SignalWebEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebEntry::sync_input(Self[A], Double) -> Int32
 
-pub struct SignalWebExtEntry[A] {
-  // private fields
-}
+type SignalWebExtEntry[A]
 pub fn[A] SignalWebExtEntry::dispose(Self[A]) -> Int32
 pub fn[A] SignalWebExtEntry::entry(Self[A]) -> SignalWebEntry[A]
 pub fn[A] SignalWebExtEntry::init(Self[A], Float, Float, Float, Int32, Int32, () -> A raise) -> Int32
@@ -105,9 +99,7 @@ pub fn[A] SignalWebExtEntry::stat(Self[A], Int32) -> Int32
 pub fn[A] SignalWebExtEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebExtEntry::surface_dirty(Self[A]) -> Unit
 
-pub struct WebJsBundlePort {
-  // private fields
-}
+type WebJsBundlePort
 pub fn WebJsBundlePort::app_js_calls(Self) -> Int32
 pub fn WebJsBundlePort::lifecycle_calls(Self) -> Int32
 pub fn WebJsBundlePort::new() -> Self

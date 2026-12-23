@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "z23cc/nativebit_examples/web_tsx_smoke"
 
 // Values
@@ -46,7 +46,11 @@ pub fn nb_rt_vlist_set_selected(Int32, String) -> Int32
 
 pub fn nb_rt_vlist_set_synthetic_count(Int32, Int32) -> Int32
 
+pub fn nb_tsx_dispatch_activation() -> Int32
+
 pub fn nb_tsx_dispose() -> Int32
+
+pub fn nb_tsx_finish_copy(Int32, Int32, Int32) -> Unit
 
 pub fn nb_tsx_font_ready() -> Unit
 
@@ -75,6 +79,12 @@ pub fn nb_tsx_stat(Int32) -> Int32
 pub fn nb_tsx_step(Float, Float, Float) -> Int32
 
 pub fn nb_tsx_sync_input() -> Int32
+
+pub fn smoke_copied() -> Int32
+
+pub fn smoke_copy() -> Unit
+
+pub fn smoke_copy_point() -> String
 
 pub fn smoke_set_frozen(Bool) -> Unit
 

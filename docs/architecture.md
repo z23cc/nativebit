@@ -85,7 +85,7 @@ flowchart TD
 - **macOS** 可在窗口循环中轮询 [HTTP 客户端](../packages/nativebit/platform/macos/http_client/)。[TaskGroup](../packages/nativebit/task/task_group.mbt) 按编号管理并发任务句柄。
 - **Web** 在每帧的 `beforeStep` 中安排同步，由 [Fetch 适配器](../platform/web/http_client.mjs)读取有序请求集合。每个请求单独持有 AbortController。收到响应后，入口调用 `SignalWebEntry::post` 投递结果，成功才唤醒宿主。Windows 尚无对应的 HTTP 适配器。
 
-[外观和密度](phase7.md#72-主题与控件)由应用状态选择，`CodeDocument` 保存文本和词元，显示时才按主题生成 UTF-16 颜色区间。[代码排版](phase7.md#73-代码排版与-json)沿用形状 ID 和 NBFP v1。macOS 与 Web 支持局部着色，Windows 回退到普通文本。
+[外观和密度](phase7.md#72-主题与控件)由应用状态选择，`CodeDocument` 保存文本和词元，显示时才按主题生成 UTF-16 样式区间。[代码排版](phase7.md#73-代码排版与-json)沿用形状 ID 和 NBFP v1，与其他[文本样式](text.md)走同一条路径，三个宿主都支持。
 
 ## 3. macOS 首发主路径职责划分
 

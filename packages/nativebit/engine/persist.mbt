@@ -221,6 +221,7 @@ pub fn Scene::try_restore_focus(
   id : StableId,
   viewport_w_pt : Float,
   viewport_h_pt : Float,
+  reveal~ : Bool = true,
 ) -> Bool {
   if !self.is_valid(id) || !self.is_valid(self.root) {
     return false
@@ -233,7 +234,9 @@ pub fn Scene::try_restore_focus(
   if !contains_i32(vis, id.idx) {
     return false
   }
-  self.reveal_focus(id)
+  if reveal {
+    self.reveal_focus(id)
+  }
   let _ = self.set_focused(id, true)
   self.record_roving_focus()
   true

@@ -712,7 +712,11 @@ fn SceneDriver::focus_target(
 ///|
 /// Moves focus to `id` when it is focusable and not hidden, then lets the IME
 /// owner follow.
-fn SceneDriver::focus_node(self : SceneDriver, id : @engine.StableId) -> Bool {
+fn SceneDriver::focus_node(
+  self : SceneDriver,
+  id : @engine.StableId,
+  pointer~ : Bool = false,
+) -> Bool {
   guard id.is_present() && self.scene.is_valid(id) && !self.is_hidden(id) else {
     return false
   }
@@ -723,7 +727,12 @@ fn SceneDriver::focus_node(self : SceneDriver, id : @engine.StableId) -> Bool {
   guard (self.scene.control_flags_of(id) & @engine.ctrl_focusable) != 0U else {
     return false
   }
-  guard self.scene.focus_id(id, self.vw, self.vh) else { return false }
+  let ok = if pointer {
+    self.scene.try_restore_focus(id, self.vw, self.vh, reveal=false)
+  } else {
+    self.scene.focus_id(id, self.vw, self.vh)
+  }
+  guard ok else { return false }
   self.sync_ime_owner() |> ignore
   true
 }

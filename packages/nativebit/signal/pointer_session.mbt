@@ -240,7 +240,7 @@ fn SceneDriver::apply_pointer_inner(
         @engine.StableId::invalid()
       }
       if target.is_present() && self.layer_ok(target) {
-        self.focus_node(target) |> ignore
+        self.focus_node(target, pointer=true) |> ignore
       }
       // A press in a plain text field folds its selection to the pointer
       // caret unless the app explicitly captured this drag (rule F).

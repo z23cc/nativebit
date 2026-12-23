@@ -1056,6 +1056,7 @@ fn Scene::collect_visible_focusables_in_subtree(
   viewport_w_pt : Float,
   viewport_h_pt : Float,
   keyboard~ : Bool = false,
+  tab~ : Bool = false,
 ) -> Array[Int32] {
   let out : Array[Int32] = []
   if !self.is_valid(self.root) || sub_root < 0 || !self.alive[sub_root] {
@@ -1094,7 +1095,13 @@ fn Scene::collect_visible_focusables_in_subtree(
         c.hidden_focus is Some(hidden) &&
         hidden.contains(self.slot_pack(slot))
       },
-      reach: (slot, r) => self.reachable_clip(slot, r),
+      reach: (slot, r) => {
+        if tab && (self.control_flags[slot] & ctrl_virtual_list) != 0U {
+          r
+        } else {
+          self.reachable_clip(slot, r)
+        }
+      },
     }),
   )
   for s in all_vis {
@@ -1142,7 +1149,7 @@ pub fn Scene::apply_tab_in_scope(
     idx: target_slot,
     gen: self.slot_gen[target_slot],
   }
-  self.reveal_focus(target_id)
+  self.reveal_focus(target_id, tab=true)
   let _ = self.set_focused(target_id, true)
   self.record_roving_focus()
   true
@@ -1187,6 +1194,7 @@ fn Scene::tab_target_slot(
     viewport_w_pt,
     viewport_h_pt,
     keyboard=true,
+    tab=true,
   )
   // Keep one stop in the group's original position. Focus wins while
   // leaving. On entry, choices use selection, ordinary groups use focus history.
@@ -1385,14 +1393,7 @@ pub fn Scene::settle_focus_scopes(
     self.try_restore_focus(request, viewport_w_pt, viewport_h_pt)
   if self.is_valid(self.focused_node) &&
     !settled &&
-    !contains_i32(
-      self.collect_visible_focusables_in_subtree(
-        self.root.idx,
-        viewport_w_pt,
-        viewport_h_pt,
-      ),
-      self.focused_node.idx,
-    ) {
+    self.focus_blocked(self.focused_node) {
     let lost = self.focused_node
     self.set_focused(StableId::invalid(), false) |> ignore
     scold.last_focus = lost

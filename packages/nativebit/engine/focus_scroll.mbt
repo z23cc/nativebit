@@ -36,10 +36,33 @@ fn focus_shift(a : Float, size : Float, view : Float) -> Double {
 }
 
 ///|
-fn Scene::reveal_focus(self : Scene, id : StableId) -> Unit {
+fn Scene::focus_blocked(self : Scene, id : StableId) -> Bool {
+  let mut slot = id.idx
+  while slot >= 0 {
+    if (self.control_flags[slot] & ctrl_disabled) != 0U ||
+      (
+        self.cold is Some(c) &&
+        c.hidden_focus is Some(h) &&
+        h.contains(self.slot_pack(slot))
+      ) {
+      return true
+    }
+    slot = self.parents[slot]
+  }
+  false
+}
+
+///|
+fn Scene::reveal_focus(
+  self : Scene,
+  id : StableId,
+  tab~ : Bool = false,
+) -> Unit {
   let mut i = self.parents[id.idx]
   while i >= 0 {
-    if self.layouts[i].overflow is Clip && self.text_slot[i] != id.idx {
+    if !(tab && (self.control_flags[i] & ctrl_virtual_list) != 0U) &&
+      self.layouts[i].overflow is Clip &&
+      self.text_slot[i] != id.idx {
       let parent : StableId = { idx: i, gen: self.slot_gen[i], }
       if self.abs_rect(id) is Some(r) && self.abs_rect(parent) is Some(p) {
         let dx = focus_shift(r.x - p.x, r.w, p.w)

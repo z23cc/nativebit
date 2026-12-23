@@ -37,7 +37,7 @@ fn p33_visible(
 }
 
 ///|
-test "P33 scoped Tab, roving and explicit focus reveal nested ordinary and virtual rows" {
+test "P33 scoped Tab skips virtual overscan while roving and focus_id reveal it" {
   for is_virtual in [false, true] {
     let scene = @engine.Scene::new()
     let outer = scene.create_box(1UL, p33_layout(100.0, clip=true))
@@ -45,7 +45,8 @@ test "P33 scoped Tab, roving and explicit focus reveal nested ordinary and virtu
     let first = scene.create_box(2UL, p33_layout(20.0))
     let gap = scene.create_box(3UL, p33_layout(100.0))
     let inner = scene.create_box(4UL, p33_layout(60.0, clip=true))
-    for node in [first, gap, inner] {
+    let after = scene.create_box(5UL, p33_layout(20.0))
+    for node in [first, gap, inner, after] {
       assert_true(scene.append_child(outer, node))
     }
     let rows = Array::makei(8, i => {
@@ -70,7 +71,7 @@ test "P33 scoped Tab, roving and explicit focus reveal nested ordinary and virtu
       assert_true(scene.replace_children(inner, rows))
     }
     let last = rows[7]
-    for node in [first, rows[1], last] {
+    for node in [first, rows[1], last, after] {
       assert_true(scene.set_control_flags(node, @engine.ctrl_focusable))
     }
     scene.set_focus_hidden(rows[1], true)
@@ -80,11 +81,18 @@ test "P33 scoped Tab, roving and explicit focus reveal nested ordinary and virtu
     assert_true(scene.apply_tab_in_scope(false, 100.0, 100.0))
     p33_visible(scene, first, [outer])
     assert_true(scene.apply_tab_in_scope(false, 100.0, 100.0))
-    p33_visible(scene, last, [outer, inner])
-    assert_true(scene.scroll_offset_d(inner).unwrap().1 > 0.0)
+    if is_virtual {
+      p33_visible(scene, after, [outer])
+      assert_eq(scene.scroll_offset_d(inner).unwrap().1, 0.0)
+    } else {
+      p33_visible(scene, last, [outer, inner])
+      assert_true(scene.scroll_offset_d(inner).unwrap().1 > 0.0)
+    }
     assert_true(scene.apply_tab_in_scope(true, 100.0, 100.0))
     p33_visible(scene, first, [outer])
-    assert_true(scene.apply_scroll_request(inner, 0.0, 0.0))
+    if !is_virtual {
+      assert_true(scene.apply_scroll_request(inner, 0.0, 0.0))
+    }
     assert_true(scene.focus_id(last, 100.0, 100.0))
     p33_visible(scene, last, [outer, inner])
     assert_true(scene.set_focus_group(outer, @engine.focus_group_roving_v))

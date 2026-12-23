@@ -34,7 +34,7 @@ fn p33_key(
 }
 
 ///|
-test "P33 driver reveals clipped controls in ordinary and virtual lists for Tab, arrows and focus_id" {
+test "P33 driver Tab exits visible virtual rows while arrows and focus_id reach overscan" {
   for is_virtual in [false, true] {
     let (_, driver) = sig_driver()
     let scene = driver.scene()
@@ -88,6 +88,14 @@ test "P33 driver reveals clipped controls in ordinary and virtual lists for Tab,
       }
       box
     }
+    let after = @signal.NodeHandle::box(
+      scope,
+      scene,
+      4UL,
+      layout=p33_box_style(20.0),
+    )
+    assert_true(root.append(after))
+    assert_true(scene.set_control_flags(after.id(), @engine.ctrl_focusable))
     let scroll = driver.watch_scroll(list)
     p33_frame(driver)
     let first = scene.find_unique_by_key(10UL)
@@ -106,8 +114,13 @@ test "P33 driver reveals clipped controls in ordinary and virtual lists for Tab,
     p33_frame(driver)
     assert_true(check(first))
     p33_key(driver, @engine.vk_tab)
-    assert_true(check(last))
-    assert_true(scroll.offset().1 > 0.0)
+    if is_virtual {
+      assert_eq(scene.focused_id(), after.id())
+      assert_eq(scroll.offset().1, 0.0)
+    } else {
+      assert_true(check(last))
+      assert_true(scroll.offset().1 > 0.0)
+    }
     p33_key(driver, @engine.vk_tab, shift=true)
     assert_true(check(first))
     assert_true(scene.set_focus_group(list.id(), @engine.focus_group_roving_v))

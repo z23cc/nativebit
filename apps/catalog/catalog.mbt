@@ -11,6 +11,9 @@ let key_theme : UInt64 = 2UL
 let key_picker : UInt64 = 3UL
 
 ///|
+let key_frame : UInt64 = 0x4341544652414D45UL
+
+///|
 let sidebar_pt : Float = 190.0
 
 ///|
@@ -181,12 +184,20 @@ fn Catalog::build(
     )
   })
   let narrow = owner.memo(() => ui.is_compact(breakpoint))
-  let frame = ui.surface(owner, root, paint=p => {
+  ui.title_bar(owner, root, 0x434154424152UL, slots => {
+    ui.text(owner, slots.center, () => "NativeBit Catalog", size=13.0, color=p => {
+      p.text_primary
+    })
+    |> ignore
+  })
+  |> ignore
+  let frame = ui.surface(owner, root, key=key_frame, paint=p => {
     ..@engine.PaintStyle::default(),
     bg: p.bg_surface,
   })
   frame.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
+    ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pt(0)),
+    flex_grow: 1.0,
     direction: if narrow.get() {
       Column
     } else {

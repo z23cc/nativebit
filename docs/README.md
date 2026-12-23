@@ -9,9 +9,10 @@
 旧版 Elm 项目需要迁移。要复现旧应用，请保留原 SDK 快照和锁文件。新建项目请从当前模板开始，把应用状态放入 Signal，在作用域内挂载控件并绑定回调。不要把旧版平台入口复制到新模板。
 
 - 界面从 [Counter](../templates/counter/app/counter.mbt.in) 和 [Gallery](../apps/gallery_app/) 开始。`widgets` 提供控件和编辑器，`dock/layout` 处理布局数据，`dock/signal` 负责交互。
+- [组件目录](../apps/catalog/catalog.mbt) 在窗口顶部使用 `Ui::title_bar`。它会保留系统按钮空间，自动标记空白处可拖动，Windows 统一标题栏还会绘制最小化、最大化或还原、关闭按钮。按钮支持辅助技术，不占 Tab 顺序。双击空白处遵循桌面系统的标题栏行为。
 - 自绘标题栏可向桌面 `run_signal`、`SignalWindowManager::open` 或 `SignalHost::new` 传入 `unified_titlebar=true`。在布局绑定中读取 `let insets = driver.titlebar_insets()`，例如用 `max(insets.height, 36.0)` 保证最小高度。macOS 全屏时系统标题栏高度为 0。仅在系统标题栏高度内为 `safe_left` 和 `safe_right`（单位 pt）留白，系统按钮在右侧时预留右边距。
-- Windows 开启统一标题栏后由应用绘制按钮，`safe_right` 为 0。用 `driver.window_control(node, Maximize)` 等标记命中区域（`Minimize`、`Maximize`、`Close`），并在按钮点击时分别调用 `driver.minimize_window()`、`driver.toggle_maximize_window()`、`driver.close_window()`。关闭仍通过正常关闭请求。绑定 `driver.window_maximized()` 可切换还原图标。macOS 上操作对应最小化、缩放和关闭。Web 上操作和最大化状态均返回 `false`。
-- 用 `driver.window_drag_region(node)` 标记拖动区域。宿主按绘制顺序扣除后绘制的交互控件，模态层或点击外部关闭的浮层打开时暂停拖动。Web 的边距均为零，标记不触发窗口操作。Windows 可用 `driver.on_alt_release(scope, handler)` 监听左 Alt 单键释放。重复注册返回 `false`，作用域销毁时自动注销。
+- 手写标题栏可读取 `driver.draws_window_controls()` 判断是否需要绘制按钮。Windows 开启统一标题栏后由应用绘制按钮，`safe_right` 为 0。用 `driver.window_control(node, Maximize)` 等标记命中区域（`Minimize`、`Maximize`、`Close`），并在按钮点击时分别调用 `driver.minimize_window()`、`driver.toggle_maximize_window()`、`driver.close_window()`。关闭仍通过正常关闭请求。绑定 `driver.window_maximized()` 可切换还原图标。macOS 上操作对应最小化、缩放和关闭。Web 上操作和最大化状态均返回 `false`。
+- 用 `driver.window_drag_region(node)` 标记拖动区域。宿主按绘制顺序扣除后绘制的交互控件，模态层或点击外部关闭的浮层打开时暂停拖动。Web 的边距均为零，标记不触发窗口操作。`Ui::menu_bar` 自动监听 Windows 左 Alt 单键释放，进入菜单栏后再按 Alt 或 Escape 恢复原焦点。如需自定义，可用 `driver.on_alt_release(scope, handler)` 监听左 Alt 单键释放。重复注册返回 `false`，作用域销毁时自动注销。
 - 桌面端使用 `run_signal` 或 `run_signal_windows`。Web 使用 [SignalWebEntry](../packages/nativebit/platform/web_signal/entry.mbt)，与同一 SDK 的 JS 一起发布。宿主要求 NBAX v6。
 - 旧版阶段记录和示例保留历史接口。当前 API 以各包的 `pkg.generated.mbti` 和模板为准。
 

@@ -154,3 +154,31 @@ test "menu button supports AX expand and follows command and trigger state" {
   f.frame()
   assert_false(model.peek().is_open())
 }
+
+///|
+test "lone Alt enters the bar and Alt or Escape restores the focused field" {
+  let f = layered_fx()
+  let model = menu_bar_fixture(f, Ref(0U))
+  let buf = @signal.TextBuffer::new(f.scope, initial="Hello")
+  let field = f.ui.text_input(f.scope, f.root, 50UL, buf, label="Text")
+  f.settle_layout()
+  assert_true(f.driver.focus_id(field.id()))
+  for open in [false, true] {
+    for escape in [false, true] {
+      f.driver.push_alt_release()
+      f.settle_layout()
+      assert_true(f.on(menu_heading(100UL)))
+      if open {
+        f.step_key(@engine.vk_down)
+      }
+      if escape {
+        f.step_key(@engine.vk_escape)
+      } else {
+        f.driver.push_alt_release()
+      }
+      f.settle_layout()
+      assert_false(model.peek().is_open())
+      assert_true(f.is_focused(field))
+    }
+  }
+}

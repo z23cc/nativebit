@@ -130,7 +130,7 @@ fn check_card_controls(
   slug : String,
 ) -> Unit raise {
   let scene = driver.scene()
-  let frame = scene.children_ids(driver.root().unwrap().id())[0]
+  let frame = scene.find_unique_by_key(key_frame)
   let page = scene.children_ids(frame)[1]
   let mut checked = 0
   // Walk the live tree so controls clipped out of the viewport are still checked.

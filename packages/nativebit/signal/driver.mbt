@@ -100,6 +100,7 @@ struct SceneDriver {
   mut vh : Float
   mut titlebar : Signal[TitlebarInsets]?
   mut window_regions : Map[UInt64, WindowRegion]?
+  mut draws_controls : Bool
   mut window_action : ((WindowControl) -> Bool)?
   mut maximized : Signal[Bool]?
   mut viewport_size : Signal[(Float, Float)]?
@@ -256,6 +257,7 @@ pub fn SceneDriver::new(
     vh: viewport_h,
     titlebar: None,
     window_regions: None,
+    draws_controls: false,
     window_action: None,
     maximized: None,
     viewport_size: None,

@@ -53,6 +53,7 @@ pub(open) trait SignalWindowPort {
   fn minimize_window(Self) -> Bool = _
   fn toggle_maximize_window(Self) -> Bool = _
   fn close_window(Self) -> Bool = _
+  fn draws_window_controls(Self) -> Bool = _
   fn window_maximized(Self) -> Bool = _
   fn set_window_controls(Self, UInt32, Array[(@signal.WindowControl, @nb.Rect)]) -> Unit = _
   fn titlebar_insets(Self) -> @signal.TitlebarInsets = _
@@ -103,6 +104,11 @@ impl SignalWindowPort with fn toggle_maximize_window(_) {
 
 ///|
 impl SignalWindowPort with fn close_window(_) {
+  false
+}
+
+///|
+impl SignalWindowPort with fn draws_window_controls(_) {
   false
 }
 
@@ -301,6 +307,9 @@ pub fn SignalHost::new(
       }
     }),
   )
+  host
+  .driver()
+  .set_draws_window_controls(unified_titlebar && window.draws_window_controls())
   host.driver().set_window_maximized(window.window_maximized())
   if unified_titlebar {
     window.set_unified_titlebar(true)
@@ -1027,6 +1036,7 @@ pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   d.set_surface_host(None)
   self.release_pending_quits()
   self.sync_file_drop()
+  d.set_draws_window_controls(false)
   d.set_window_action(None)
   d.detach_window(self.files) |> ignore
   let rc = self.host.close()

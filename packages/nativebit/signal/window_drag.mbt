@@ -139,6 +139,20 @@ pub fn SceneDriver::window_hit_regions(
 }
 
 ///|
+/// 当前宿主是否需要应用绘制窗口按钮。挂载前由宿主设置。
+pub fn SceneDriver::draws_window_controls(self : SceneDriver) -> Bool {
+  self.draws_controls
+}
+
+///|
+pub fn SceneDriver::set_draws_window_controls(
+  self : SceneDriver,
+  value : Bool,
+) -> Unit {
+  self.draws_controls = value
+}
+
+///|
 pub fn SceneDriver::set_window_action(
   self : SceneDriver,
   action : ((WindowControl) -> Bool)?,

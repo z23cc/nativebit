@@ -45,3 +45,95 @@ test "title and status bars centre the middle until the sides need the room" {
     }
   }
 }
+
+///|
+test "system insets apply only in the caption band and leave full screen usable" {
+  let f = layered_fx()
+  f.driver.set_viewport(480, 640)
+  let lead = f.scope.signal(0.0F)
+  let gap = f.ui.surface(f.scope, f.root)
+  gap.bind_layout(() => @engine.LayoutStyle::default().with_h(Pt(lead.get())))
+  let _ = f.ui.title_bar(f.scope, f.root, 30UL, slots => {
+    f.ui.button(f.scope, slots.start, 31UL, () => "Back", () => ()) |> ignore
+    f.ui.button(f.scope, slots.end, 32UL, () => "Next", () => ()) |> ignore
+  })
+  f.driver.set_titlebar_insets({ height: 48, safe_left: 78, safe_right: 0, })
+  f.settle_layout()
+  assert_eq(f.key_rect(30UL).h, 48.0)
+  assert_true(f.key_rect(31UL).x >= 78)
+  f.driver.set_titlebar_insets({ height: 32, safe_left: 0, safe_right: 138, })
+  f.settle_layout()
+  let right = () => {
+    let r = f.key_rect(32UL)
+    r.x + r.w
+  }
+  assert_true(right() <= 342)
+  lead.set(40)
+  f.settle_layout()
+  assert_true(right() > 450)
+  lead.set(0)
+  f.driver.set_titlebar_insets({ height: 0, safe_left: 78, safe_right: 138, })
+  f.settle_layout()
+  assert_true(
+    f.key_rect(30UL).h >= 36 && f.key_rect(31UL).x < 20 && right() > 450,
+  )
+  assert_true(f.driver.window_hit_regions().unwrap().1.is_empty())
+}
+
+///|
+test "caption buttons and toolbar actions stay outside the drag area" {
+  let f = layered_fx(w=800)
+  f.driver.set_viewport(800, 640)
+  let actions = []
+  f.driver.set_window_action(
+    Some(kind => {
+      actions.push(kind)
+      true
+    }),
+  )
+  f.driver.set_draws_window_controls(true)
+  let _ = f.ui.title_bar(f.scope, f.root, 40UL, slots => {
+    let _ = f.ui.toolbar(f.scope, slots.start, 41UL, "Document", [
+      [@widgets.ToolbarItem::new(42UL, "Open", () => ())],
+    ])
+    f.ui.button(f.scope, slots.end, 43UL, () => "Share", () => ()) |> ignore
+  })
+  f.settle_layout()
+  let (drag, buttons) = f.driver.window_hit_regions().unwrap()
+  assert_eq(buttons.map(b => b.0), [Minimize, Maximize, Close])
+  assert_true(drag.any(r => r.x <= 400 && r.x + r.w >= 400))
+  let min = part_key_of(40UL, 0x4D494EUL)
+  let zoom = part_key_of(40UL, 0x4D4158UL)
+  let close = part_key_of(40UL, 0x434C4FUL)
+  for key in [42UL, 43UL, min, zoom, close] {
+    let r = f.key_rect(key)
+    assert_true(r.w > 0 && r.h > 0)
+    assert_false(drag.any(region => region.intersect(r) is Some(_)))
+  }
+  assert_eq(f.key_rect(close), @nb.Rect::new(754, 0, 46, 32))
+  for key in [min, zoom, close] {
+    let ax = f.ax_by_key(key)
+    assert_true(has(ax.flags, ax_press))
+    assert_false(has(ax.flags, ax_focusable))
+    assert_true(f.driver.push_ax_action_packed(1, ax.packed))
+  }
+  assert_eq(actions, [Minimize, Maximize, Close])
+  let glyph = () => {
+    f
+    .scene()
+    .text_of(f.scene().find_by_key(part_key_of(zoom, 0x4C41424CUL)))
+    .unwrap().0
+  }
+  let before = glyph()
+  assert_eq(f.ax_by_key(zoom).label, "Maximize")
+  f.driver.set_window_maximized(true)
+  f.settle_layout()
+  assert_eq(f.ax_by_key(zoom).label, "Restore")
+  assert_true(glyph() != before)
+  f.hover_key(close)
+  f.settle_layout()
+  assert_eq(
+    f.scene().resolved_paint(f.scene().find_by_key(close)).unwrap().bg,
+    @nb.Color::rgb(196, 43, 28),
+  )
+}

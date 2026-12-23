@@ -298,3 +298,20 @@ test "without a window the control operations are inert" {
     d.toggle_maximize_window(),
   )
 }
+
+///|
+impl SignalWindowPort for CapsWindow with fn draws_window_controls(_) {
+  true
+}
+
+///|
+test "only a unified window with client-side buttons asks the app to draw them" {
+  let (plain, _, _, _, _) = caps_host()
+  assert_false(plain.host().driver().draws_window_controls())
+  plain.shutdown() |> ignore
+  let (unified, _, _) = input_window()
+  let driver = unified.host().driver()
+  assert_true(driver.draws_window_controls())
+  unified.shutdown() |> ignore
+  assert_false(driver.draws_window_controls())
+}

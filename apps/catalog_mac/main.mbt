@@ -14,6 +14,7 @@ fn main {
     @mac.run_signal(
       app.host(),
       title="NativeBit Catalog",
+      unified_titlebar=true,
       width=960,
       height=720,
     )

@@ -34,8 +34,28 @@ fn Ui::bar(
   paint : (Palette) -> @nb.Color,
   gap : (Metrics) -> Float,
   build : (BarSlots) -> Unit,
+  title~ : Bool = false,
 ) -> @signal.NodeHandle {
   let bar = self.add_box(sc, parent, key)
+  let controls = title && self.driver.draws_window_controls()
+  let window_rect = if title {
+    self.driver.watch_window_rect(bar)
+  } else {
+    () => @nb.Rect::zero()
+  }
+  let edges = sc.memo(() => {
+    let pad = self.metrics.get().space(Sm)
+    let right : Float = if controls { 0.0 } else { pad }
+    guard title else { return (pad, right) }
+    let insets = self.driver.titlebar_insets()
+    let r = window_rect()
+    guard r.y < insets.height && r.y + r.h > 0.0 else { return (pad, right) }
+    let (width, _) = self.driver.watch_viewport()
+    (
+      (insets.safe_left - r.x).max(pad),
+      (insets.safe_right - (width - r.x - r.w)).max(right),
+    )
+  })
   bar.bind_layout(() => {
     let m = self.metrics.get()
     {
@@ -43,8 +63,8 @@ fn Ui::bar(
       direction: Row,
       align_items: Center,
       flex_shrink: 0.0,
-      pad_l: m.space(Sm),
-      pad_r: m.space(Sm),
+      pad_l: edges.get().0,
+      pad_r: edges.get().1,
       overflow: Clip,
     }
   })
@@ -71,10 +91,12 @@ fn Ui::bar(
   let end_w = self.driver.watch_layout(end)
   let side = sc.memo(() => {
     bar_side_width(
-      outer().w - self.metrics.get().space(Sm) * 2.0,
-      start_w().w,
+      outer().w,
+      start_w().w + edges.get().0,
       center_w().w,
-      end_w().w,
+      end_w().w +
+      edges.get().1 +
+      (if controls { 3.0 * caption_width } else { 0.0 }),
     )
   })
   // The slots measure their own content; only the boxes around them take the room.
@@ -94,10 +116,18 @@ fn Ui::bar(
       }
       match (side.get(), middle) {
         (Some(_), true) => { ..base, flex_shrink: 0.0, }
-        (Some(w), false) => { ..base.with_w(Pt(w)), flex_shrink: 1.0, }
+        (Some(w), false) => {
+          let used = if justify is Start {
+            edges.get().0
+          } else {
+            edges.get().1 + (if controls { 3.0 * caption_width } else { 0.0 })
+          }
+          { ..base.with_w(Pt(w - used)), flex_shrink: 1.0, }
+        }
         // It asks for what is in it, so that a bar as wide as its content has room for that.
         (None, true) => { ..base, flex_grow: 1.0, flex_shrink: 1.0, }
-        (None, false) => { ..base, flex_shrink: 0.0, }
+        (None, false) =>
+          { ..base, flex_shrink: if controls { 1.0 } else { 0.0 }, }
       }
     })
     host.append(slot) |> ignore
@@ -105,6 +135,11 @@ fn Ui::bar(
   place(start, Start, false)
   place(center, Center, true)
   place(end, End, false)
+  if controls {
+    self.caption_button(sc, bar, part_key(key, 0x4D494EUL), Minimize)
+    self.caption_button(sc, bar, part_key(key, 0x4D4158UL), Maximize)
+    self.caption_button(sc, bar, part_key(key, 0x434C4FUL), Close)
+  }
   build({ bar, start, center, end, })
   bar
 }
@@ -146,10 +181,8 @@ pub fn Ui::status_bar(
 /// A bar along the top of a window for an app that draws its own title bar: navigation at the
 /// start, the title in the centre, actions at the end, laid out as in `Ui::status_bar`.
 ///
-/// It is a layout container only. Dragging the window by it, a double click that zooms, and room
-/// for or drawing of the window buttons need the host: until hosts take a drag region and report
-/// where their buttons are, leave `inset_start` or `inset_end` free for them and keep the system
-/// title bar where the window must be movable.
+/// 宿主负责拖动和双击。统一标题栏自动让出系统按钮的位置，或在需要时绘制窗口按钮。
+/// `inset_start` 和 `inset_end` 仍可为应用内容留出额外空间。
 pub fn Ui::title_bar(
   self : Ui,
   sc : @signal.Scope,
@@ -169,7 +202,11 @@ pub fn Ui::title_bar(
     sc,
     outer,
     key,
-    m => m.control_h() + m.space(Sm),
+    m => {
+      (m.control_h() + m.space(Sm))
+      .max(36.0)
+      .max(self.driver.titlebar_insets().height)
+    },
     p => p.bg_elevated,
     m => m.space(Xs),
     slots => {
@@ -186,9 +223,85 @@ pub fn Ui::title_bar(
       build(slots)
       inset(slots.end, inset_end)
     },
+    title=true,
   )
+  self.driver.window_drag_region(bar) |> ignore
   self.divider(sc, outer) |> ignore
   self.driver.set_ax_role(bar, Some(Group)) |> ignore
   self.driver.set_ax_label(bar, label) |> ignore
   bar
+}
+
+///|
+let caption_width : Float = 46.0
+
+///|
+fn Ui::caption_button(
+  self : Ui,
+  sc : @signal.Scope,
+  bar : @signal.NodeHandle,
+  key : UInt64,
+  kind : @signal.WindowControl,
+) -> Unit {
+  let d = self.driver
+  let node = self.add_box(sc, bar, key, layout={
+    ..@engine.LayoutStyle::default().with_w(Pt(caption_width)).with_h(Pt(32)),
+    direction: Row,
+    align_self: Start,
+    justify_content: Center,
+    align_items: Center,
+    flex_shrink: 0.0,
+  })
+  let hover = d.watch_hover(node)
+  let face = () => {
+    match kind {
+      Minimize => ("−", "Minimize")
+      Maximize =>
+        if d.window_maximized() {
+          ("❐", "Restore")
+        } else {
+          ("□", "Maximize")
+        }
+      Close => ("×", "Close")
+    }
+  }
+  node.bind_paint(() => Some(@engine.PaintStyle::default()))
+  node.bind_style_deltas(() => {
+    let style = self.palette.get().control_style(Ghost, disabled=false)
+    if kind is Close {
+      {
+        ..style,
+        hover: @nb.Color::rgb(196, 43, 28),
+        active: @nb.Color::rgb(164, 34, 22),
+      }.deltas(0.0)
+    } else {
+      style.deltas(0.0)
+    }
+  })
+  let glyph = self.add_text(
+    sc,
+    node,
+    part_key(key, 0x4C41424CUL),
+    () => face().0,
+    size=_ => if kind is Maximize { 14.0 } else { 18.0 },
+    color=p => {
+      if kind is Close && hover() {
+        @nb.Color::rgb(255, 255, 255)
+      } else {
+        p.text_primary
+      }
+    },
+  )
+  d.set_ax_hidden(glyph, true) |> ignore
+  d.set_ax_role(node, Some(Button)) |> ignore
+  self.bind_ax_label(sc, node, () => face().1)
+  d.on_action(node, () => {
+    match kind {
+      Minimize => d.minimize_window() |> ignore
+      Maximize => d.toggle_maximize_window() |> ignore
+      Close => d.close_window() |> ignore
+    }
+  })
+  |> ignore
+  d.window_control(node, kind) |> ignore
 }

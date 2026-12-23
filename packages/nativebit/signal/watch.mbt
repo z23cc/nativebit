@@ -52,6 +52,7 @@ priv struct WatchCtl {
   timers : Array[Timer]
   hovers : Array[NodeWatch[Bool]]
   focuses : Array[NodeWatch[Bool]]
+  window_rects : Array[NodeWatch[@nb.Rect]]
   layouts : Array[NodeWatch[@engine.LayoutRect]]
   active : Signal[Bool]
   /// The topmost node under the pointer, kept only while someone watches hover.
@@ -68,6 +69,7 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
         timers: [],
         hovers: [],
         focuses: [],
+        window_rects: [],
         layouts: [],
         active: self.root_scope.signal(self.window_focused),
         top: @engine.StableId::invalid(),
@@ -252,6 +254,21 @@ pub fn SceneDriver::watch_layout(
 }
 
 ///|
+/// 节点在窗口内的绝对位置，随祖先的位置和滚动更新。
+pub fn SceneDriver::watch_window_rect(
+  self : SceneDriver,
+  node : NodeHandle,
+) -> () -> @nb.Rect {
+  let zero = @nb.Rect::zero()
+  self.watch_node(
+    node,
+    ctl => ctl.window_rects,
+    _ => self.scene.abs_rect(node.id()).unwrap_or(zero),
+    zero,
+  )
+}
+
+///|
 /// Whether the window has key focus; a reactive read.
 pub fn SceneDriver::window_active(self : SceneDriver) -> Bool {
   guard !self.root_scope.is_disposed() else { return self.window_focused }
@@ -327,6 +344,12 @@ impl WatchHooks for WatchCtl with fn sync_state(self) {
 ///|
 impl WatchHooks for WatchCtl with fn sync_layout(self) {
   let mut changed = false
+  for w in self.window_rects {
+    if self.driver.scene.abs_rect(w.node.id()) is Some(r) &&
+      w.value.set_if_changed(r) {
+      changed = true
+    }
+  }
   for w in self.layouts {
     if self.driver.scene.layout_rect(w.node.id()) is Some(r) &&
       w.value.set_if_changed(r) {

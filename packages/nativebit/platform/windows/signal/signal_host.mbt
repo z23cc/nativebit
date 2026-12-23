@@ -368,6 +368,13 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_unified_t
 }
 
 ///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn draws_window_controls(
+  _,
+) {
+  true
+}
+
+///|
 pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_window_controls(
   self,
   gen,

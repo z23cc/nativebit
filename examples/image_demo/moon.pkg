@@ -1,0 +1,9 @@
+// Images and a canvas in an ordinary Signal window (`docs/images.md`). Pure on all four targets;
+// `examples/image_demo_mac` runs it on macOS.
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/widgets",
+}

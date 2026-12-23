@@ -1,0 +1,198 @@
+///|
+/// How a picture fills its box. Its shape is kept except by `Fill`.
+#derive(Eq, Debug)
+pub(all) enum ImageFit {
+  /// All of the picture, as large as fits.
+  Contain
+  /// All of the box; what sticks out is cut off, equally on both sides.
+  Cover
+  /// Stretched to the box.
+  Fill
+  /// Not scaled: one image pixel per point, centred and cut off. CSS calls it
+  /// `none`; a case of that name would hide `Option`'s in this package.
+  Natural
+}
+
+///|
+fn ImageFit::size(
+  self : ImageFit,
+  box : (Float, Float),
+  image : (Float, Float),
+) -> (Float, Float) {
+  let (bw, bh) = box
+  let (iw, ih) = image
+  guard bw > 0.0 && bh > 0.0 && iw > 0.0 && ih > 0.0 else { return (0.0, 0.0) }
+  let scaled = fn(k : Float) { (iw * k, ih * k) }
+  match self {
+    Contain => scaled((bw / iw).min(bh / ih))
+    Cover => scaled((bw / iw).max(bh / ih))
+    Fill => box
+    Natural => image
+  }
+}
+
+///|
+/// A picture from a file. `source` is a tracked read: bytes
+/// (`ImageSource::bytes` or `Data`), a key of the cache, or a loader. See
+/// `@signal.SceneDriver::bind_image` for decoding, `cache` and `max_side`.
+///
+/// `layout` sizes the box. A side it leaves `Auto` follows the picture: from
+/// the other side by the picture's shape, or from its own size when both are,
+/// one image pixel per point. `radius` rounds the box and what is in it.
+///
+/// `alt` says what the picture shows, for assistive technology; `""` marks one
+/// that only decorates. While it loads, and when it cannot be shown, the box is
+/// filled in the input colour, with the `alt` text after a failure;
+/// `placeholder` draws something else instead. It is never called with `Shown`.
+pub fn Ui::image(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  source : () -> @signal.ImageSource,
+  alt~ : String,
+  fit~ : ImageFit = Contain,
+  radius~ : Float = 0.0,
+  placeholder? : (@signal.Scope, @signal.ImageStatus) -> @signal.NodeHandle,
+  cache? : @signal.ImageCache,
+  max_side? : Int32,
+  key~ : UInt64 = 0UL,
+  layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
+) -> @signal.NodeHandle {
+  let driver = self.driver
+  let frame = self.add_box(sc, parent, key, layout~)
+  let picture = self.add_box(sc, frame, 0UL)
+  let status = driver.bind_image(picture, source, cache?, max_side?)
+  let box = driver.watch_node_size(frame)
+  let natural = sc.memo(() => {
+    match status() {
+      Shown(info) =>
+        (Float::from_int(info.width_px), Float::from_int(info.height_px))
+      _ => (0.0, 0.0)
+    }
+  })
+  frame.bind_layout(() => {
+    let base = {
+      ..layout,
+      direction: @engine.FlexDirection::Column,
+      align_items: @engine.AlignItems::Start,
+      justify_content: @engine.JustifyContent::Start,
+      overflow: @engine.Overflow::Clip,
+      gap: 0.0,
+      pad_t: 0.0,
+      pad_r: 0.0,
+      pad_b: 0.0,
+      pad_l: 0.0,
+    }
+    let (iw, ih) = natural.get()
+    guard iw > 0.0 && ih > 0.0 else { return base }
+    match (layout.w(), layout.h()) {
+      (Auto, Auto) => base.with_w(Pt(iw)).with_h(Pt(ih))
+      (_, Auto) => base.with_h(Pt(box().0 * ih / iw))
+      (Auto, _) => base.with_w(Pt(box().1 * iw / ih))
+      _ => base
+    }
+  })
+  picture.bind_layout(() => {
+    let (bw, bh) = box()
+    let (w, h) = fit.size((bw, bh), natural.get())
+    // Out of the placeholder's way until there is something to show.
+    guard w > 0.0 && h > 0.0 else {
+      return @engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pt(0.0))
+    }
+    {
+      ..@engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h)),
+      flex_shrink: 0.0,
+      margin_l: (bw - w) * 0.5,
+      margin_t: (bh - h) * 0.5,
+    }
+  })
+  let radius = @nb.sanitize_float(radius).max(0.0)
+  if radius > 0.0 {
+    self.scene().set_control_flags(frame.id(), @engine.ctrl_clip_rounded)
+    |> ignore
+  }
+  let plain = placeholder is None
+  let waiting = sc.memo(() => !(status() is Shown(_)))
+  frame.bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      bg: if plain && waiting.get() {
+        self.palette.get().bg_input
+      } else {
+        @nb.Color::transparent()
+      },
+      radius: @nb.Corners::all(radius),
+    })
+  })
+  // One at a time, so a placeholder is built for the status it stands for.
+  let failed = sc.memo(() => status() is Failed(_))
+  let stand_in = fn(want : Bool) {
+    @signal.show_in(sc, frame, () => waiting.get() && failed.get() == want, s => {
+      match placeholder {
+        Some(build) => build(s, status())
+        None => self.image_failed(s, if want { alt } else { "" })
+      }
+    })
+  }
+  stand_in(false)
+  stand_in(true)
+  if alt != "" {
+    // There is no image role yet; a group is read with its label.
+    driver.set_ax_role(frame, Some(Group)) |> ignore
+    driver.set_ax_label(frame, alt) |> ignore
+  }
+  frame
+}
+
+///|
+/// The `alt` text of a picture that cannot be shown, for the eye only: the box
+/// already carries it as its label.
+fn Ui::image_failed(
+  self : Ui,
+  sc : @signal.Scope,
+  alt : String,
+) -> @signal.NodeHandle {
+  let node = self.new_box(sc, 0UL, layout={
+    ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
+    align_items: Center,
+    justify_content: Center,
+  })
+  if alt != "" {
+    self.add_text(
+      sc,
+      node,
+      0UL,
+      () => alt,
+      size=m => m.label_size_pt,
+      color=p => p.text_muted,
+      wrap=true,
+    )
+    |> ignore
+  }
+  self.driver.set_hidden(node, true) |> ignore
+  node
+}
+
+///|
+/// A box the app draws pixel by pixel: `draw` fills and returns the buffer it is
+/// given (`@signal.SceneDriver::bind_canvas`). It runs again when a signal it
+/// reads changes, or the box's size in device pixels, while the box can be seen.
+///
+/// `alt` says what the drawing shows, for assistive technology.
+pub fn Ui::canvas(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  draw : (@signal.CanvasSize) -> @engine.PixelBuffer,
+  alt~ : String = "",
+  key~ : UInt64 = 0UL,
+  layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
+) -> @signal.NodeHandle {
+  let node = self.add_box(sc, parent, key, layout~)
+  self.driver.bind_canvas(node, draw)
+  if alt != "" {
+    self.driver.set_ax_role(node, Some(Group)) |> ignore
+    self.driver.set_ax_label(node, alt) |> ignore
+  }
+  node
+}

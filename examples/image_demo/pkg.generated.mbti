@@ -1,0 +1,28 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit_examples/image_demo"
+
+import {
+  "z23cc/nativebit/runtime_abi",
+}
+
+// Values
+pub let height_pt : Int32
+
+pub let landscape_jpeg : Bytes
+
+pub let soft_disc_png : Bytes
+
+pub let squares_gif : Bytes
+
+pub let width_pt : Int32
+
+// Errors
+
+// Types and methods
+type ImageDemo
+pub fn ImageDemo::host(Self) -> @runtime_abi.RuntimeHost
+pub fn ImageDemo::load(platform~ : String) -> Self raise
+
+// Type aliases
+
+// Traits

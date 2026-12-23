@@ -26,9 +26,25 @@ async fn wait_language(
   replay : LifecycleReplay,
   ready : async () -> Bool,
 ) -> Unit {
+  // Keep the cold process handshake within Studio's startup budget. The
+  // interaction deadline starts after initialize, even for a queued shortcut.
+  let session = replay.studio.language.unwrap()
+  let startup = @async.now() + 10_000L
+  while !session.workspace.initialized && !session.inbox.offline {
+    if ready() {
+      return
+    }
+    guard @async.now() < startup else {
+      fail("Language peer initialization timed out: " + session.status.peek())
+    }
+    @async.sleep(10)
+    replay.frame()
+  }
   let deadline = @async.now() + 5000L
   while !ready() {
-    guard @async.now() < deadline else { fail("Language peer timed out") }
+    guard @async.now() < deadline else {
+      fail("Language peer interaction timed out: " + session.status.peek())
+    }
     @async.sleep(10)
     replay.frame()
   }

@@ -9,7 +9,7 @@ pub(all) enum Curve {
 }
 
 ///|
-pub(all) enum Kind {
+priv enum Kind {
   Line
   Area
   Bar
@@ -27,7 +27,9 @@ pub(all) enum Kind {
 
 ///|
 pub struct Mark {
-  kind : Kind
+  priv kind : Kind
+  priv visible : Bool
+  priv candle : Bool
   value : Value
   x : Value
   base : Value
@@ -42,7 +44,7 @@ pub struct Mark {
 
 ///|
 /// For cells, x and value are category indices. For bars, base and value are endpoints.
-pub fn mark(
+fn mark(
   kind : Kind,
   value : Value,
   x~ : Value = i => Some(i.to_double()),
@@ -56,6 +58,8 @@ pub fn mark(
 ) -> Mark {
   {
     kind,
+    visible: true,
+    candle: false,
     value,
     x,
     base,
@@ -85,7 +89,7 @@ pub struct Plot {
   format_x : ((Double) -> String)?
   format_y : ((Double) -> String)?
   format_y2 : ((Double) -> String)?
-  tooltip : (Int32) -> String
+  tooltip : (Selection) -> String
   label : ((Int32) -> String)?
 }
 
@@ -100,13 +104,17 @@ pub fn plot(
   format_x? : (Double) -> String,
   format_y? : (Double) -> String,
   format_y2? : (Double) -> String,
-  tooltip~ : (Int32) -> String = i => i.to_string(),
+  tooltip~ : (Selection) -> String = hit => hit.row.to_string(),
   label? : (Int32) -> String,
 ) -> Plot {
   {
     rows: rows.max(0),
     marks,
-    x,
+    x: if x.kind is Point && !(y.kind is Band) && marks.any(m => m.kind is Bar) {
+      band(reverse=x.reverse)
+    } else {
+      x
+    },
     y,
     y2,
     align_ticks,
@@ -169,6 +177,7 @@ priv struct Sample {
 
 ///|
 priv struct Series {
+  index : Int32
   mark : Mark
   values : Array[Sample]
   group : Int32
@@ -205,7 +214,10 @@ fn collect(p : Plot) -> (Array[Series], Int32, Array[Extent]) {
   let stacks : Map[(Int32, Int32, Bool), Double] = Map([])
   let mut count = 0
   let series = []
-  for m in p.marks {
+  for index, m in p.marks {
+    if !m.visible {
+      continue
+    }
     let axis = if m.secondary { 2 } else { 1 }
     let mut group = count
     if m.kind is Bar {
@@ -222,7 +234,7 @@ fn collect(p : Plot) -> (Array[Series], Int32, Array[Extent]) {
       }
     }
     let values = []
-    series.push(Series::{ mark: m, values, group, })
+    series.push(Series::{ index, mark: m, values, group, })
     if m.kind
       is (Grid
       | Pie(_)
@@ -281,4 +293,121 @@ fn collect(p : Plot) -> (Array[Series], Int32, Array[Extent]) {
     }
   }
   (series, count.max(1), extents)
+}
+
+///|
+/// Keep the series in its color and selection slot when hiding it.
+pub fn Mark::shown(self : Mark, visible : Bool) -> Mark {
+  { ..self, visible, }
+}
+
+///|
+#derive(Eq, Debug, Hash)
+pub(all) struct Selection {
+  mark : Int32
+  row : Int32
+}
+
+///|
+pub fn line(
+  value : Value,
+  x~ : Value = i => Some(i.to_double()),
+  color? : (Int32) -> @nb.Color,
+  width~ : Double = 1.5,
+  curve~ : Curve = Linear,
+  secondary~ : Bool = false,
+) -> Mark {
+  mark(Line, value, x~, color?, width~, curve~, secondary~)
+}
+
+///|
+pub fn area(
+  value : Value,
+  x~ : Value = i => Some(i.to_double()),
+  base~ : Value = _ => Some(0),
+  color? : (Int32) -> @nb.Color,
+  curve~ : Curve = Linear,
+  secondary~ : Bool = false,
+) -> Mark {
+  mark(Area, value, x~, base~, color?, curve~, secondary~)
+}
+
+///|
+pub fn bar(
+  value : Value,
+  x~ : Value = i => Some(i.to_double()),
+  base~ : Value = _ => Some(0),
+  color? : (Int32) -> @nb.Color,
+  radius~ : Value = _ => Some(3),
+  secondary~ : Bool = false,
+  stack? : String,
+) -> Mark {
+  mark(Bar, value, x~, base~, color?, radius~, secondary~, stack?)
+}
+
+///|
+pub fn rule(
+  value : Value,
+  x~ : Value = i => Some(i.to_double()),
+  base~ : Value = _ => Some(0),
+  color? : (Int32) -> @nb.Color,
+  width~ : Double = 1.5,
+  secondary~ : Bool = false,
+) -> Mark {
+  mark(Rule, value, x~, base~, color?, width~, secondary~)
+}
+
+///|
+pub fn dot(
+  value : Value,
+  x~ : Value = i => Some(i.to_double()),
+  color? : (Int32) -> @nb.Color,
+  radius~ : Value = _ => Some(3),
+  secondary~ : Bool = false,
+) -> Mark {
+  mark(Dot, value, x~, color?, radius~, secondary~)
+}
+
+///|
+pub fn cell(
+  value : Value,
+  x~ : Value = i => Some(i.to_double()),
+  color? : (Int32) -> @nb.Color,
+  radius~ : Value = _ => Some(3),
+) -> Mark {
+  mark(Cell, value, x~, color?, radius~)
+}
+
+///|
+pub fn pie(
+  value : Value,
+  hole~ : Double = 0,
+  color? : (Int32) -> @nb.Color,
+) -> Mark {
+  mark(Pie(hole), value, color?)
+}
+
+///|
+pub fn arc(
+  start : Double,
+  end : Double,
+  hole~ : Double = 0,
+  color? : (Int32) -> @nb.Color,
+) -> Mark {
+  mark(Arc(start, end, hole), _ => None, color?)
+}
+
+///|
+pub fn radial_line(
+  value : Value,
+  maximum~ : Double = 1,
+  color? : (Int32) -> @nb.Color,
+  width~ : Double = 1.5,
+) -> Mark {
+  mark(RadialLine(maximum), value, color?, width~)
+}
+
+///|
+pub fn radial_grid(levels~ : Int32 = 4) -> Mark {
+  mark(RadialGrid(levels), _ => None)
 }

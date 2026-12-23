@@ -61,6 +61,7 @@ pub fn candlestick_chart(
       { ..mark(Rule, high, base=low), themed: Some(color), },
       {
         ..mark(Bar, closing, base=opening, radius=_ => Some(0)),
+        candle: true,
         themed: Some(color),
       },
     ],
@@ -129,7 +130,7 @@ pub fn sparkline(
 /// Give a preset the same app-defined tooltip and AX value as a custom plot.
 pub fn Plot::describe(
   self : Plot,
-  tooltip : (Int32) -> String,
+  tooltip : (Selection) -> String,
   label? : (Int32) -> String,
 ) -> Plot {
   { ..self, tooltip, label: if label is Some(_) { label } else { self.label }, }

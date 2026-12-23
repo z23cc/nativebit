@@ -7,9 +7,9 @@
 假设 `ui`、`sc`、`parent` 分别是 `@widgets.Ui`、`@signal.Scope` 和父节点。
 
 ```moonbit
-let counts = sc.signal([12.0, 25.0, 19.0, 34.0])
+let counts = sc.signal([1200000.0, 2500000.0, 1900000.0, 3400000.0])
 let day = ["周一", "周二", "周三", "周四"]
-let selected : @signal.Signal[Int32?] = sc.signal(None)
+let selected : @signal.Signal[@charts.Selection?] = sc.signal(None)
 @charts.chart(
   ui, sc, parent,
   () => {
@@ -17,15 +17,15 @@ let selected : @signal.Signal[Int32?] = sc.signal(None)
     let value : @charts.Value = i => data.get(i)
     @charts.plot(
       data.length(),
-      [@charts.grid(), @charts.mark(Line, value, curve=Natural)],
+      [@charts.grid(), @charts.line(value, curve=Natural)],
       format_x=x => day[x.to_int()],
       format_y=y => y.to_int().to_string(),
-      tooltip=i => day[i] + "，" + data[i].to_int().to_string() + " 次",
+      tooltip=hit => day[hit.row] + "，" + data[hit.row].to_int().to_string() + " 次",
     )
   },
   alt="本周访问量，周四最高",
   height=180,
-  on_hover=i => selected.set(i),
+  on_hover=hit => selected.set(hit),
 ) |> ignore
 ```
 
@@ -36,37 +36,41 @@ let selected : @signal.Signal[Int32?] = sc.signal(None)
 ## 坐标与边界
 
 - 行号从 0 开始。负行数按 0 处理。宽高非正、非有限或扣除轴留白后没有空间，图形和命中区域都为空。`None`、NaN 和无穷值跳过，保留原行号。线和面积连接前后有效点。
-- 横轴默认 `point()`，首尾在两端，单行居中。纵轴默认 `linear()`，低值在下。显式 `domain=(a,b)` 取两者的最小、最大值，方向由 `reverse=true` 控制。自动范围取各图形端点的并集，包括面积和条形的基线。没有有效数据或显式范围无效时用 0 到 1。上下限相等时取中点，只标一个值。
-- 自动线性轴按可用长度选择刻度，间隔为 1、2、5 乘以 10 的整数次幂，范围向外取整到完整刻度。例如 170 点高的轴会把 0 到 96 扩展为 0 到 100，每 20 标一次。非恒定的小图至少保留两个刻度，显式范围保持原值。用 `secondary=true` 把系列放在右轴，配合 `y2`、`format_y2`。两条数值纵轴均自动取范围时，默认向外扩展到同样多的整步。两侧都包含零且方向相同时对齐零线。要独立计算，用 `align_ticks=false`。
+- 横轴默认 `point()`，首尾在两端，单行居中。有柱形时自动把点轴换成分区轴。纵轴默认 `linear()`，低值在下。显式 `domain=(a,b)` 取两者的最小、最大值，方向由 `reverse=true` 控制。自动范围取各图形端点的并集，包括面积和条形的基线。没有有效数据或显式范围无效时用 0 到 1。上下限相等时取中点，只标一个值。
+- 自动线性轴按可用长度选择刻度并按步长消除浮点尾数，间隔为 1、2、5 乘以 10 的整数次幂，范围向外取整到完整刻度。例如 170 点高的轴会把 0 到 96 扩展为 0 到 100，每 20 标一次。非恒定的小图至少保留两个刻度，显式范围保持原值。用 `secondary=true` 把系列放在右轴，配合 `y2`、`format_y2`。两条数值纵轴均自动取范围时，默认向外扩展到同样多的整步。两侧都包含零且方向相同时对齐零线。要独立计算，用 `align_ticks=false`。
 - `band(categories=names, inner=0.2, outer=0.1, max_width=48)` 按名称顺序布置分区。取值函数传类别下标。省略类别时每行一个区。内外间距用步长的比例，宽度上限用点。横条用 `x=@charts.linear(), y=@charts.band()`，从上到下排。
-- `format_x`、`format_y`、`format_y2` 接收刻度值。省略时只显示显式类别名。`label` 给数据点加文字。标签使用普通文本节点，空间不足时跳过冲突位置并裁剪超长文本。建议短写单位，把全文放进提示。每张图最多显示 100 个标签。
-- 在预设上用 `p.describe(i => details[i], label=i => names[i])` 分开指定完整提示和短名称。矩形树图在叶子内根据底色选黑字或白字，桑基图在节点旁标名，雷达图在辐条末端外标名。这三类名称按 11 点字号保守估算宽度，放不下或与已有标签重叠时省略，完整提示和辅助功能值仍可用。
+- `format_x`、`format_y`、`format_y2` 接收刻度值。省略时只显示显式类别名。`label` 给数据点加文字。标签使用普通文本节点，由宿主排版器测宽。纵轴每侧最多用图宽的 40% 放文字，另加 4 点间距。过长的分类名用省略号，含数字的标签放不下就整个省略，避免截断数值。折线端点和柱顶会尝试上下两侧和图内边缘，饼图在扇区内标名。遇到重叠时跳过。建议短写单位，把全文放进提示。每张图最多显示 100 个标签。
+- 在预设上用 `p.describe(hit => details[hit.row], label=i => names[i])` 分开指定完整提示和短名称。矩形树图在叶子内根据底色选黑字或白字，桑基图在节点旁标名，雷达图在辐条末端外标名。纯计算的 `frame` 可传入 `measure` 测宽，未传时按 11 点字号保守估算。放不下或与已有标签重叠时省略，完整提示和辅助功能值仍可用。
 
 ## 组合图形
 
-`plot(n, marks)` 按数组顺序叠放图形。每个 `mark(kind, value)` 可以指定 `x`、`color` 等取值函数。`grid()` 跟随主数值轴。下表的角度均为弧度。
+`plot(n, marks)` 按数组顺序叠放图形。使用各自的构造函数指定取值和选项，例如 `line(value, curve=Natural)`。`grid()` 跟随主数值轴。下表的角度均为弧度。
 
 | 图形 | 用法 |
 | --- | --- |
-| Line、Area | `curve` 选 Linear、Natural 或 Step。面积的 `base` 默认是零，传逐行函数可画区间。 |
-| Bar、Rule | 起点是 `base`，终点是 `value`。条形默认并排，同一轴上同名 `stack` 从零分别累加正负值。`radius` 控制圆角。蜡烛图用高低线叠开收盘区间。 |
-| Dot、Cell | 点半径按行给出，非正值跳过。格子取两个分类轴，热图另传归一化强度，超出 0 到 1 的部分取端点。 |
-| Pie(hole)、Arc(start,end,hole) | 从正上方顺时针。内孔用半径比例。饼图只分配正值，圆弧用一行承载，最多一圈。 |
-| RadialGrid(levels)、RadialLine(maximum) | 各行等分一圈，从正上方开始。半径按数值除以正上限，限制在 0 到 1。 |
-| Sankey(links) | 每行一个节点。边为 `{source,target,value}`。忽略无效下标、自环和非正或非有限的流量。有环时不画。按最长路径分列，节点高度取入流和出流的较大者。只有节点响应悬停。 |
-| Treemap(parent) | 父行由函数返回。无父行或下标越界时放顶层。每层交替横纵切分，面积只由正权重叶子决定。循环引用的分支不参与布局。 |
+| `line`、`area` | `curve` 选 Linear、Natural 或 Step。面积的 `base` 默认是零，传逐行函数可画区间。面积不接受 `stack`。 |
+| `bar`、`rule` | 起点是 `base`，终点是 `value`。条形默认并排，同一轴上同名 `stack` 从零分别累加正负值。`radius` 控制圆角。蜡烛图用高低线叠开收盘区间，开收盘相等时画一条横线。 |
+| `dot`、`cell` | 点半径按行给出，非正值跳过。格子取两个分类轴，热图另传归一化强度，超出 0 到 1 的部分取端点。 |
+| `pie(value, hole~)`、`arc(start, end, hole~)` | 从正上方顺时针。内孔用半径比例。饼图只分配正值，圆弧用一行承载，最多一圈。 |
+| `radial_grid(levels~)`、`radial_line(value, maximum~)` | 各行等分一圈，从正上方开始。半径按数值除以正上限，限制在 0 到 1。 |
+| `sankey_mark(links)` | 每行一个节点。边为 `{source,target,value}`。忽略无效下标、自环和非正或非有限的流量。有环时不画。按最长路径分列，节点高度取入流和出流的较大者。只有节点响应悬停。 |
+| `treemap_mark(value, parent~)` | 父行由函数返回。无父行或下标越界时放顶层。每层交替横纵切分，面积只由正权重叶子决定。循环引用的分支不参与布局。 |
 
-`categorical(i, dark~)` 提供八种循环色，`sequential(t, dark~)` 用明度变化表示强度。默认配色按主题表面色选择。受控图例用 `legend`，在 `visible` 中读信号，在 `toggle` 中更新它，生成图形时按同一信号决定是否加入系列。色块和文字组成同一个开关，点击任意一处或聚焦后按回车均可切换，隐藏系列时两者一起变淡。省略 `toggle` 得到同样布局的静态图例，不响应悬停或键盘。
+`categorical(i, dark~)` 提供八种循环色，`sequential(t, dark~)` 用明度变化表示强度。默认配色按主题表面色选择。受控图例用 `legend`，在 `visible` 中读信号，在 `toggle` 中更新它，生成图形时用 `line(value).shown(show.get())` 控制可见性，保留系列下标和其他系列的配色。色块和文字组成同一个开关，点击任意一处或聚焦后按回车均可切换，隐藏系列时两者一起变淡。省略 `toggle` 得到同样布局的静态图例，不响应悬停或键盘。
 
 ## 交互与辅助功能
 
-指针命中和绘制共用 `Plot::frame` 生成的坐标。折线与柱形按横向距离选行，横条按纵向距离，散点和热图按中心距离，环形按角度和半径。十字线、选中点、矩形高亮和提示都用独立节点。提示限制在图内，文本过长时裁剪。指针换行才调用 `on_hover`，离开时传 `None`。Tab 聚焦后用方向键移动，Home 和 End 选首末行，Escape 清除。`enabled` 控制是否接受输入。`interactive=false` 可去掉交互。只有传入 `motion` 才淡入，开启减少动态效果时直接显示。
+指针命中和绘制共用 `Plot::frame` 的坐标。`Frame::nearest` 和 `on_hover` 使用 `Selection?`，`tooltip` 接收 `Selection`。其中 `mark` 是图形在原数组中的下标（包含网格和隐藏系列），`row` 是原数据行号，两者都从 0 开始。折线与柱形按横向距离选列，横条按纵向距离选行，同列或同行优先选指针所在的区段或较近的线。散点按中心距离，环形按角度和半径，热图空格不选中。十字线、选中点、矩形高亮和提示以命中的系列为准。
 
-给 `alt` 一句图表的主题和结论。NBAX v6 中图表是一个有名称的 Image，当前值用 `tooltip` 或 `describe` 的原文，子节点隐藏。需要逐项查阅时，在图表旁加“查看数据”按钮，展开同一数据源生成的列表或表格，每行同时给出类别、数值和单位。这样键盘、触屏和读屏用户都能查到完整数据。
+每张图保留一组覆盖节点，标签按需增加。数据、尺寸或主题变化时，先核对选中项，再用同一版数据更新高亮和提示。指针进入、移动或离开时由指针接管选择。只有指针掌管选择时，数据变化才会按静止指针的位置重新命中，每个已接收帧最多重新命中一次，避免回调改变几何后反复切换。键盘选择在目标仍存在时保留，目标消失就清空。只有选中项真的改变才触发 `on_hover`，移除仍有选中项的图时回调一次 `None`。提示依赖的数据应在图表源闭包中读取。
+
+Tab 聚焦后用方向键移动，Home 和 End 选首末有效行，Escape 清除。热图用左右键按屏幕顺序跨行跳过空格。`enabled` 控制能否操作，`interactive=false` 去掉交互。`layout` 可替代默认高度布局，无轴迷你图不留轴边距。只有传入 `motion` 才淡入，开启减少动态效果时直接显示。
+
+给 `alt` 一句图表的主题和结论。无障碍名称加上 `Chart: ` 前缀。NBAX v6 将有可选行的交互图表发布为 Slider，位置按有效行号排序归一化，支持步进和按比例定位。当前值使用应用提供的完整提示。空图和迷你图发布为 Image。需要逐项查阅时，在图表旁加“查看数据”按钮，展开同一数据源生成的列表或表格，每行同时给出类别、数值和单位。这样键盘、触屏和读屏用户都能查到完整数据。
 
 ## 绘图与测量
 
-- `@graphics.drawing(ui, sc, parent, (canvas,w,h) => { ... }, alt~, layout~)` 用点作坐标。画布直接借用节点的像素数组，只在回调期间有效。数据、尺寸或设备倍率改变时重画。给节点明确高度。
+- `@graphics.drawing(ui, sc, parent, (canvas,w,h) => { ... }, alt~, layout~)` 用点作坐标。画布直接借用节点的像素数组，只在回调期间有效。数据、尺寸或设备倍率改变时重画。给节点明确高度。像素尺寸超过位图边长或面积上限时，按可容纳的最大倍率绘制，再拉伸到原框，逻辑尺寸不变。
 - `@graphics.svg(ui, sc, parent, () => icon, alt~, layout~)` 接受已解析的 SVG。默认用主题正文色解释 currentColor，也可传 `color`。图标随节点缩放，解析只需做一次。
 - `@graphics.gradient_box(ui, sc, parent, (w,h) => paint, layout~)` 返回能添加子节点的背景框。画笔可用 Linear、Radial、Conic 或 Pattern，坐标同样用点。
 - 折线和面积在数据密集时保留每个连续像素列的首尾和极值，命中仍使用原始有效行。运行 `moon test --release --target native tests/microbench/charts_test.mbt` 测量 800 × 300 点、2 倍倍率下的清屏、布局、栅格化和单次命中。测量不包含宿主上传或显示时间。

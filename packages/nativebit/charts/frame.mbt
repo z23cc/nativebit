@@ -11,6 +11,7 @@ priv enum Target {
 
 ///|
 pub struct Hit {
+  mark : Int32
   row : Int32
   x : Double
   y : Double
@@ -43,6 +44,8 @@ pub struct Frame {
   priv labels : Array[Caption]
   priv box : @vector.VectorRect
   priv clip : Bool
+  priv mut drawing : Int32
+  priv measure : (String, Float) -> Double
 }
 
 ///|
@@ -80,20 +83,21 @@ pub fn Frame::draw(self : Frame, c : @vector.Canvas) -> Unit {
 }
 
 ///|
-pub fn Frame::nearest(self : Frame, x : Double, y : Double) -> Int32? {
+pub fn Frame::nearest(self : Frame, x : Double, y : Double) -> Selection? {
   let b = self.box
   guard x >= b.x && y >= b.y && x <= b.x + b.w && y <= b.y + b.h else {
     return None
   }
   let mut best = @double.infinity
+  let mut across = @double.infinity
   let mut row = None
   for hit in self.hits {
     let dx = (hit.x - x).abs()
     let dy = (hit.y - y).abs()
     let d = match hit.target {
-      Leaf | Node =>
+      Leaf | Node | Tile =>
         if dx <= hit.w / 2 && dy <= hit.h / 2 {
-          return Some(hit.row)
+          return Some(hit.selection())
         } else {
           continue
         }
@@ -108,16 +112,23 @@ pub fn Frame::nearest(self : Frame, x : Double, y : Double) -> Int32? {
         if dist >= inner * inner &&
           dist <= outer * outer &&
           normalized < end - start {
-          return Some(hit.row)
+          return Some(hit.selection())
         }
         continue
       }
       Row => dy * dy
       Column => dx * dx
-      Nearest | Tile => dx * dx + dy * dy
+      Nearest => dx * dx + dy * dy
     }
-    if d < best {
-      row = Some(hit.row)
+    // Series can share a category. Prefer the segment under the pointer.
+    let gap = match hit.target {
+      Column => (dy - hit.h / 2).max(0)
+      Row => (dx - hit.w / 2).max(0)
+      _ => 0.0
+    }
+    if d < best || (d == best && gap < across) {
+      across = gap
+      row = Some(hit.selection())
       best = d
     }
   }
@@ -143,39 +154,130 @@ fn Frame::caption(
 }
 
 ///|
+fn Hit::selection(self : Hit) -> Selection {
+  { mark: self.mark, row: self.row, }
+}
+
+///|
+fn Axis::names(
+  self : Axis,
+  format : ((Double) -> String)?,
+) -> Array[(Double, String)] {
+  let names = []
+  for v in self.ticks {
+    let text = match format {
+      Some(f) => f(v)
+      None if v >= 0 && v.to_int() < self.scale.categories.length() =>
+        self.scale.categories[v.to_int()]
+      _ => continue
+    }
+    names.push((v, text))
+  }
+  names
+}
+
+///|
+fn fit_text(
+  text : String,
+  limit : Double,
+  size : Float,
+  measure : (String, Float) -> Double,
+) -> String {
+  if measure(text, size) <= limit {
+    return text
+  }
+  // Never turn a truncated quantity into a different quantity.
+  if text.iter().any(c => c >= '0' && c <= '9') || measure("…", size) > limit {
+    return ""
+  }
+  let mut out = ""
+  for c in text {
+    let next = out + c.to_string()
+    if measure(next + "…", size) > limit {
+      break
+    }
+    out = next
+  }
+  out + "…"
+}
+
+///|
 fn Frame::axis(
   self : Frame,
   a : Axis,
-  format : ((Double) -> String)?,
+  names : Array[(Double, String)],
   side : Int32,
+  gutter : Double,
 ) -> Unit {
   let b = self.box
-  for v in a.ticks {
-    let text = match format {
-      Some(f) => f(v)
-      None if v >= 0 && v.to_int() < a.scale.categories.length() =>
-        a.scale.categories[v.to_int()]
-      _ => continue
+  for pair in names {
+    let (v, raw) = pair
+    let text = fit_text(raw, gutter, 11, self.measure)
+    if text == "" {
+      continue
     }
+    let width = (self.measure)(text, 11)
     if side == 0 {
-      let w = (text.length().to_double() * 7 + 5).min(70).min(b.w)
       self.caption(
-        b.x + (a.position(v) - w / 2).max(0).min(b.w - w),
+        b.x + (a.position(v) - width / 2).max(0).min(b.w - width),
         b.y + b.h + 2,
-        w,
+        width,
         text,
       )
     } else {
       self.caption(
         if side < 0 {
-          0.0
+          b.x - 4 - width
         } else {
           b.x + b.w + 4
         },
         b.y + a.position(v) - 8,
-        40,
+        width,
         text,
       )
+    }
+  }
+}
+
+///|
+fn gutter(
+  names : Array[(Double, String)],
+  w : Double,
+  measure : (String, Float) -> Double,
+) -> Double {
+  let mut width = 0.0
+  for item in names {
+    width = width.max(measure(item.1, 11))
+  }
+  if names.is_empty() {
+    5
+  } else {
+    width.min(w * 0.4) + 4
+  }
+}
+
+///|
+fn Frame::point_label(
+  self : Frame,
+  x : Double,
+  y : Double,
+  raw : String,
+) -> Unit {
+  let b = self.box
+  let text = fit_text(raw, b.w, 11, self.measure)
+  if text == "" || b.h < 16 {
+    return
+  }
+  let w = (self.measure)(text, 11)
+  let start = (x - w / 2).max(b.x).min(b.x + b.w - w)
+  for top in [y - 19, y + 3, b.y, b.y + b.h - 16] {
+    if top < b.y || top + 16 > b.y + b.h {
+      continue
+    }
+    let old = self.labels.length()
+    self.caption(start, top, w, text)
+    if self.labels.length() > old {
+      break
     }
   }
 }
@@ -188,50 +290,41 @@ pub fn Plot::frame(
   h : Double,
   dark~ : Bool = false,
   scale~ : Double = 1,
+  measure~ : (String, Float) -> Double = (s, _) => name_width(s),
+  compact~ : Bool = false,
 ) -> Frame {
   let across = self.y.kind is Band && !(self.x.kind is Band)
-  let left = if self.format_y is Some(_) || !self.y.categories.is_empty() {
-    44.0
-  } else {
-    5.0
-  }
-  let right = if self.format_y2 is Some(_) { 44.0 } else { 5.0 }
-  let bottom = if self.format_x is Some(_) || !self.x.categories.is_empty() {
+  let bottom = if compact {
+    0.0
+  } else if self.format_x is Some(_) || !self.x.categories.is_empty() {
     20.0
   } else {
     8.0
   }
-  let b : @vector.VectorRect = {
-    x: left,
-    y: 8,
-    w: (w - left - right).max(0),
-    h: (h - bottom - 8).max(0),
+  let top_pad = if compact { 0.0 } else { 8.0 }
+  let height = (h - top_pad - bottom).max(0)
+  let (data, groups, ext) = if finite(w) && finite(h) && w > 0 && height > 0 {
+    collect(self)
+  } else {
+    (
+      [],
+      1,
+      [
+        Extent::{ lo: 0, hi: 1, },
+        Extent::{ lo: 0, hi: 1, },
+        Extent::{ lo: 0, hi: 1, },
+      ],
+    )
   }
-  let f : Frame = {
-    box: b,
-    shapes: [],
-    hits: [],
-    labels: [],
-    clip: self.x.domain is Some(_) ||
-    self.y.domain is Some(_) ||
-    self.y2.domain is Some(_),
-  }
-  guard finite(w) && finite(h) && b.w > 0 && b.h > 0 else { return f }
-  let (data, groups, ext) = collect(self)
-  let ax = self.x.resolve(
-    self.rows,
-    b.w,
-    extent=ext[if across { 1 } else { 0 }].pair(),
-  )
   let ay = self.y.resolve(
     self.rows,
-    b.h,
+    height,
     extent=ext[if across { 0 } else { 1 }].pair(),
     vertical=true,
   )
   let other = self.y2.resolve(
     self.rows,
-    b.h,
+    height,
     extent=ext[2].pair(),
     vertical=true,
   )
@@ -243,18 +336,48 @@ pub fn Plot::frame(
   } else {
     (ay, other)
   }
-  f.axis(ax, self.format_x, 0)
-  f.axis(ay, self.format_y, -1)
-  f.axis(other, self.format_y2, 1)
-  let mut index = 0
+  let lhs = ay.names(self.format_y)
+  let rhs = other.names(self.format_y2)
+  let left = if compact { 0.0 } else { gutter(lhs, w, measure) }
+  let right = if compact { 0.0 } else { gutter(rhs, w, measure) }
+  let b : @vector.VectorRect = {
+    x: left,
+    y: top_pad,
+    w: (w - left - right).max(0),
+    h: height,
+  }
+  let f : Frame = {
+    box: b,
+    drawing: 0,
+    measure,
+    shapes: [],
+    hits: [],
+    labels: [],
+    clip: self.x.domain is Some(_) ||
+    self.y.domain is Some(_) ||
+    self.y2.domain is Some(_),
+  }
+  guard finite(w) && finite(h) && b.w > 0 && b.h > 0 else { return f }
+
+  let ax = self.x.resolve(
+    self.rows,
+    b.w,
+    extent=ext[if across { 1 } else { 0 }].pair(),
+  )
+  f.axis(ax, ax.names(self.format_x), 0, b.w)
+  f.axis(ay, lhs, -1, left - 4)
+  f.axis(other, rhs, 1, right - 4)
+  let mut grids = 0
   for s in data {
+    f.drawing = s.index
+    let index = s.index - grids
     let m = s.mark
     let yaxis = if m.secondary { other } else { ay }
     let path = @vector.Path::new()
     match m.kind {
       Pie(_) | Arc(_, _, _) | RadialLine(_) | RadialGrid(_) => {
         f.radial(self, m, index, dark)
-        index += 1
+
         continue
       }
       Treemap(parent) => {
@@ -268,6 +391,7 @@ pub fn Plot::frame(
       _ => ()
     }
     if m.kind is Grid {
+      grids += 1
       let ticks = if across { ax } else { yaxis }
       for t in ticks.ticks {
         let p = ticks.position(t)
@@ -291,7 +415,7 @@ pub fn Plot::frame(
       continue
     }
     let ink = categorical(index, dark~)
-    index += 1
+
     let top : Array[@vector.Point] = []
     let lower : Array[@vector.Point] = []
     let mut stroke = ink
@@ -312,6 +436,7 @@ pub fn Plot::frame(
         continue
       }
       let mut hit : Hit = {
+        mark: s.index,
         row: v.row,
         x,
         y,
@@ -375,6 +500,22 @@ pub fn Plot::frame(
               h: (y - base).abs(),
             }
           }
+          if m.kind is Bar {
+            let a = if across { b.x } else { b.y }
+            let z = a + (if across { b.w } else { b.h })
+            let end = if across { x } else { y }
+            let low = end.min(base).max(a)
+            let high = end.max(base).min(z)
+            if high < low || (high == low && base != end) {
+              continue
+            }
+            let length = if m.candle && high == low { 1.0 } else { high - low }
+            hit = if across {
+              { ..hit, x: (low + high) / 2, w: length, }
+            } else {
+              { ..hit, y: (low + high) / 2, h: length, }
+            }
+          }
           let rect = @vector.Path::new()
           rect.round_rect(
             { x: hit.x - hit.w / 2, y: hit.y - hit.h / 2, w: hit.w, h: hit.h, },
@@ -392,11 +533,20 @@ pub fn Plot::frame(
         hit.x <= b.x + b.w &&
         hit.y <= b.y + b.h {
         f.hits.push(hit)
-        if self.label is Some(label) &&
-          x >= b.x + 20 &&
-          x <= b.x + b.w - 20 &&
-          y > b.y + 20 {
-          f.caption(x - 20, y - 20, 40, label(v.row))
+        if self.label is Some(label) {
+          f.point_label(
+            if across {
+              x
+            } else {
+              hit.x
+            },
+            if across {
+              hit.y
+            } else {
+              y
+            },
+            label(v.row),
+          )
         }
       }
     }
@@ -413,7 +563,9 @@ pub fn Plot::frame(
       if m.kind is Area {
         draw(lower.rev(), true)
         path.close()
-        f.shape(path, stroke.with_opacity(0.28))
+        f.shape(path, stroke.with_opacity(if dark { 0.14 } else { 0.28 }))
+      } else if m.width <= 0 {
+        continue
       } else if top.length() == 1 {
         path.circle(top[0].x, top[0].y, 2)
         f.shape(path, stroke)

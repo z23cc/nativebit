@@ -6,8 +6,22 @@ pub(all) struct Flow {
 }
 
 ///|
+pub fn sankey_mark(links : Array[Flow], color? : (Int32) -> @nb.Color) -> Mark {
+  mark(Sankey(links), _ => None, color?)
+}
+
+///|
+pub fn treemap_mark(
+  value : Value,
+  parent~ : (Int32) -> Int32? = _ => None,
+  color? : (Int32) -> @nb.Color,
+) -> Mark {
+  mark(Treemap(parent), value, color?)
+}
+
+///|
 pub fn sankey(rows : Int32, links : Array[Flow]) -> Plot {
-  plot(rows, [mark(Sankey(links), _ => None)])
+  plot(rows, [sankey_mark(links)])
 }
 
 ///|
@@ -16,7 +30,7 @@ pub fn treemap(
   value : Value,
   parent~ : (Int32) -> Int32? = _ => None,
 ) -> Plot {
-  plot(rows, [mark(Treemap(parent), value)])
+  plot(rows, [treemap_mark(value, parent~)])
 }
 
 ///|
@@ -34,10 +48,19 @@ fn Frame::block(
   self.shape(path, color)
   let x = rect.x + rect.w / 2
   let y = rect.y + rect.h / 2
-  self.hits.push({ row: i, x, y, w: rect.w, h: rect.h, color, target, })
+  self.hits.push({
+    mark: self.drawing,
+    row: i,
+    x,
+    y,
+    w: rect.w,
+    h: rect.h,
+    color,
+    target,
+  })
   guard p.label is Some(label) && rect.h >= 18 else { return }
   let text = label(i)
-  let w = name_width(text)
+  let w = (self.measure)(text, 11)
   if target is Leaf {
     if rect.w >= w + 8 {
       self.caption(rect.x + 4, y - 8, w, text, ink=contrast(color))
@@ -198,7 +221,9 @@ fn Frame::flow(
     let k = depth[i]
     let y = top[k]
     let h = weights[i] * scale
-    top[k] += h + gap
+    if weights[i] > 0 {
+      top[k] += h + gap
+    }
     @vector.VectorRect::{
       x: b.x + (b.w - width) * k.to_double() / last.to_double(),
       y,
@@ -223,7 +248,10 @@ fn Frame::flow(
       path.line_to(z, t + h)
       path.cubic_to(mid, t + h, mid, y + h, a, y + h)
       path.close()
-      self.shape(path, m.ink(i, dark).with_opacity(0.38))
+      self.shape(
+        path,
+        m.ink(i, dark).with_opacity(if dark { 0.19 } else { 0.38 }),
+      )
       start[i] += h
       end[j] += h
     }

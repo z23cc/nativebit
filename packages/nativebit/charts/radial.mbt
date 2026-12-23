@@ -66,7 +66,27 @@ fn Frame::radial(
     let color = m.ink(i, dark)
     self.shape(path, color)
     let mid = point_at((start + end) / 2, (inner + r) / 2)
+    if p.label is Some(label) {
+      let text = label(i)
+      let width = (self.measure)(text, 11)
+      if width <= b.w &&
+        mid.x - width / 2 >= b.x &&
+        mid.x + width / 2 <= b.x + b.w &&
+        mid.y - 8 >= b.y &&
+        mid.y + 8 <= b.y + b.h {
+        self.caption(
+          mid.x - width / 2,
+          mid.y - 8,
+          width,
+          text,
+          ink=contrast(color),
+        )
+      } else {
+        self.point_label(mid.x, mid.y, text)
+      }
+    }
     self.hits.push({
+      mark: self.drawing,
       row: i,
       x: mid.x,
       y: mid.y,
@@ -129,7 +149,7 @@ fn Frame::radial(
       if p.label is Some(label) && r > 0 {
         for i in 0..<p.rows {
           let text = label(i)
-          let width = name_width(text)
+          let width = (self.measure)(text, 11)
           let pt = point_at(gap * i.to_double(), r + 12)
           let x = if pt.x > cx + 5 {
             pt.x - 6
@@ -153,6 +173,7 @@ fn Frame::radial(
         let pt = point_at(angle, r * unit(v / maximum))
         pts.push(pt)
         self.hits.push({
+          mark: self.drawing,
           row: i,
           x: pt.x,
           y: pt.y,
@@ -166,7 +187,7 @@ fn Frame::radial(
       trace_path(path, pts, m.curve)
       if pts.length() >= 3 {
         path.close()
-        self.shape(path, color.with_opacity(0.18))
+        self.shape(path, color.with_opacity(if dark { 0.09 } else { 0.18 }))
       }
       self.shape(path, color, width=m.width)
     }

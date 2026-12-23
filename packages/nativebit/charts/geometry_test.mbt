@@ -1,4 +1,9 @@
 ///|
+fn pick(mark : Int32, row : Int32) -> @charts.Selection? {
+  Some({ mark, row, })
+}
+
+///|
 test "linear ticks use 1, 2 and 5 steps, with mirrored and constant domains" {
   for step in [1.0, 2.0, 5.0] {
     let a = @charts.linear(domain=(0, 4 * step)).resolve(3, 180)
@@ -50,7 +55,7 @@ test "line gaps preserve row identity, empty viewports have no targets" {
   let f = plot.frame(300, 160)
   assert_eq(f.hits.map(h => h.row), [0, 5])
   assert_true(f.hits[0].y > f.hits[1].y)
-  assert_eq(f.nearest(290, 120), Some(5))
+  assert_eq(f.nearest(290, 120), pick(1, 5))
   assert_eq(f.nearest(-1, 10), None)
   assert_true(plot.frame(0, 160).hits.is_empty())
   assert_true(plot.frame(300, 0).hits.is_empty())
@@ -61,8 +66,8 @@ test "dual automatic axes align tick counts and zero without changing the data" 
   let left : Array[Double] = [-1, 0, 9]
   let right : Array[Double] = [-80, 0, 20]
   let marks = [
-    @charts.mark(Line, i => Some(left[i])),
-    @charts.mark(Line, i => Some(right[i]), secondary=true),
+    @charts.line(i => Some(left[i])),
+    @charts.line(i => Some(right[i]), secondary=true),
   ]
   let a = []
   let b = []
@@ -102,17 +107,14 @@ test "grouped, stacked and range bars share the same geometry in both orientatio
     let cross = (h : @charts.Hit) => if horizontal { h.y } else { h.x }
     let length = (h : @charts.Hit) => if horizontal { h.w } else { h.h }
     let along = (h : @charts.Hit) => if horizontal { h.x } else { -h.y }
-    let grouped = frame([
-        @charts.mark(Bar, _ => Some(2)),
-        @charts.mark(Bar, _ => Some(4)),
-      ]).hits
+    let grouped = frame([@charts.bar(_ => Some(2)), @charts.bar(_ => Some(4))]).hits
     assert_eq(grouped.length(), 2)
     assert_true(cross(grouped[0]) < cross(grouped[1]))
     assert_eq(length(grouped[1]), 2 * length(grouped[0]))
     let stacked = frame([
-        @charts.mark(Bar, _ => Some(2), stack="s"),
-        @charts.mark(Bar, _ => Some(4), stack="s"),
-        @charts.mark(Bar, _ => Some(-2), stack="s"),
+        @charts.bar(_ => Some(2), stack="s"),
+        @charts.bar(_ => Some(4), stack="s"),
+        @charts.bar(_ => Some(-2), stack="s"),
       ]).hits
     assert_eq(stacked.length(), 3)
     let low = stacked[0]
@@ -121,7 +123,7 @@ test "grouped, stacked and range bars share the same geometry in both orientatio
     assert_eq(cross(low), cross(high))
     assert_eq(along(low) + length(low) / 2, along(high) - length(high) / 2)
     assert_eq(along(neg) + length(neg) / 2, along(low) - length(low) / 2)
-    let range = frame([@charts.mark(Bar, _ => Some(6), base=_ => Some(2))]).hits
+    let range = frame([@charts.bar(_ => Some(6), base=_ => Some(2))]).hits
     assert_eq(range.length(), 1)
     assert_eq((along(range[0]), length(range[0])), (along(high), length(high)))
   }
@@ -138,8 +140,8 @@ test "bubble nearest uses both axes and the supplied radius" {
   }).frame(200, 150)
   assert_eq(f.hits.map(h => h.row), [0, 2])
   assert_eq(f.hits.map(h => h.w), [6.0, 10.0])
-  assert_eq(f.nearest(100, 15), Some(2))
-  assert_eq(f.nearest(100, 130), Some(0))
+  assert_eq(f.nearest(100, 15), pick(1, 2))
+  assert_eq(f.nearest(100, 130), pick(1, 0))
 }
 
 ///|
@@ -156,20 +158,20 @@ test "heatmap maps row and column independently and drops missing intensities" {
   assert_eq(f.hits[0].y, f.hits[1].y)
   assert_eq(f.hits[1].x, f.hits[2].x)
   assert_true(f.hits[0].color != f.hits[2].color)
-  assert_eq(f.nearest(230, 140), Some(3))
+  assert_eq(f.nearest(230, 140), pick(0, 3))
 }
 
 ///|
 test "pie runs clockwise from noon and donut misses its hole" {
   let pie = @charts.pie_chart(4, _ => Some(1)).frame(200, 200)
-  assert_eq(pie.nearest(101, 40), Some(0))
-  assert_eq(pie.nearest(140, 140), Some(1))
-  assert_eq(pie.nearest(60, 140), Some(2))
-  assert_eq(pie.nearest(99, 40), Some(3))
+  assert_eq(pie.nearest(101, 40), pick(0, 0))
+  assert_eq(pie.nearest(140, 140), pick(0, 1))
+  assert_eq(pie.nearest(60, 140), pick(0, 2))
+  assert_eq(pie.nearest(99, 40), pick(0, 3))
   let donut = @charts.pie_chart(2, _ => Some(1), hole=0.5).frame(200, 200)
   assert_eq(donut.nearest(110, 100), None)
-  assert_eq(donut.nearest(160, 100), Some(0))
-  assert_eq(donut.nearest(40, 100), Some(1))
+  assert_eq(donut.nearest(160, 100), pick(0, 0))
+  assert_eq(donut.nearest(40, 100), pick(0, 1))
   assert_eq(donut.nearest(15, 15), None)
 }
 
@@ -179,10 +181,10 @@ test "radar scales spoke lengths and selects by angle" {
     200, 200,
   )
   assert_eq(f.hits.length(), 4)
-  assert_eq(f.nearest(100, 30), Some(0))
-  assert_eq(f.nearest(135, 100), Some(1))
-  assert_eq(f.nearest(100, 140), Some(2))
-  assert_eq(f.nearest(60, 100), Some(3))
+  assert_eq(f.nearest(100, 30), pick(1, 0))
+  assert_eq(f.nearest(135, 100), pick(1, 1))
+  assert_eq(f.nearest(100, 140), pick(1, 2))
+  assert_eq(f.nearest(60, 100), pick(1, 3))
   assert_true(((100.0 - f.hits[0].y) * 2 - (f.hits[1].x - 100)).abs() < 0.001)
 }
 
@@ -194,7 +196,7 @@ test "Sankey nodes scale with flow and ribbons do not capture hits" {
   ]).frame(300, 200)
   assert_eq(f.hits.length(), 3)
   for hit in f.hits {
-    assert_eq(f.nearest(hit.x, hit.y), Some(hit.row))
+    assert_eq(f.nearest(hit.x, hit.y), pick(0, hit.row))
   }
   assert_eq(f.hits[0].h, f.hits[1].h + f.hits[2].h)
   assert_eq(f.hits[2].h, 3 * f.hits[1].h)
@@ -214,7 +216,7 @@ test "treemap uses only leaf weights, including across parent boundaries" {
   assert_eq(f.hits.length(), 3)
   let area = Array::make(4, 0.0)
   for h in f.hits {
-    assert_eq(f.nearest(h.x, h.y), Some(h.row))
+    assert_eq(f.nearest(h.x, h.y), pick(0, h.row))
     area[h.row] = h.w * h.h
   }
   assert_eq(area[0], 0.0)

@@ -2,16 +2,24 @@
 package "z23cc/nativebit/charts"
 
 import {
+  "moonbitlang/core/debug",
   "z23cc/nativebit",
+  "z23cc/nativebit/engine",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/vector",
   "z23cc/nativebit/widgets",
 }
 
 // Values
+pub fn arc(Double, Double, hole? : Double, color? : (Int32) -> @nativebit.Color) -> Mark
+
+pub fn area((Int32) -> Double?, x? : (Int32) -> Double?, base? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, curve? : Curve, secondary? : Bool) -> Mark
+
 pub fn area_chart(Int32, (Int32) -> Double?, curve? : Curve) -> Plot
 
 pub fn band(categories? : Array[String], inner? : Double, outer? : Double, max_width? : Double, reverse? : Bool) -> Scale
+
+pub fn bar((Int32) -> Double?, x? : (Int32) -> Double?, base? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, radius? : (Int32) -> Double?, secondary? : Bool, stack? : String) -> Mark
 
 pub fn bar_chart(Int32, (Int32) -> Double?, horizontal? : Bool) -> Plot
 
@@ -19,7 +27,11 @@ pub fn candlestick_chart(Int32, (Int32) -> Double?, (Int32) -> Double?, (Int32) 
 
 pub fn categorical(Int32, dark? : Bool) -> @nativebit.Color
 
-pub fn chart(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> Plot, alt~ : String, key? : UInt64, height? : Float, enabled? : () -> Bool, interactive? : Bool, on_hover? : (Int32?) -> Unit, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
+pub fn cell((Int32) -> Double?, x? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, radius? : (Int32) -> Double?) -> Mark
+
+pub fn chart(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> Plot, alt~ : String, key? : UInt64, height? : Float, layout? : @engine.LayoutStyle, enabled? : () -> Bool, interactive? : Bool, on_hover? : (Selection?) -> Unit, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
+
+pub fn dot((Int32) -> Double?, x? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, radius? : (Int32) -> Double?, secondary? : Bool) -> Mark
 
 pub fn grid() -> Mark
 
@@ -27,21 +39,31 @@ pub fn heatmap(Int32, Array[String], Array[String], (Int32) -> Double?, (Int32) 
 
 pub fn legend(@widgets.Ui, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> @nativebit.Color, visible? : () -> Bool, toggle? : (Bool) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 
+pub fn line((Int32) -> Double?, x? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, width? : Double, curve? : Curve, secondary? : Bool) -> Mark
+
 pub fn line_chart(Int32, (Int32) -> Double?, curve? : Curve) -> Plot
 
 pub fn linear(domain? : (Double, Double), reverse? : Bool) -> Scale
 
-pub fn mark(Kind, (Int32) -> Double?, x? : (Int32) -> Double?, base? : (Int32) -> Double?, radius? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, curve? : Curve, secondary? : Bool, stack? : String, width? : Double) -> Mark
+pub fn pie((Int32) -> Double?, hole? : Double, color? : (Int32) -> @nativebit.Color) -> Mark
 
 pub fn pie_chart(Int32, (Int32) -> Double?, hole? : Double) -> Plot
 
-pub fn plot(Int32, Array[Mark], x? : Scale, y? : Scale, y2? : Scale, align_ticks? : Bool, format_x? : (Double) -> String, format_y? : (Double) -> String, format_y2? : (Double) -> String, tooltip? : (Int32) -> String, label? : (Int32) -> String) -> Plot
+pub fn plot(Int32, Array[Mark], x? : Scale, y? : Scale, y2? : Scale, align_ticks? : Bool, format_x? : (Double) -> String, format_y? : (Double) -> String, format_y2? : (Double) -> String, tooltip? : (Selection) -> String, label? : (Int32) -> String) -> Plot
 
 pub fn point(reverse? : Bool) -> Scale
 
 pub fn radar_chart(Int32, (Int32) -> Double?, maximum? : Double) -> Plot
 
+pub fn radial_grid(levels? : Int32) -> Mark
+
+pub fn radial_line((Int32) -> Double?, maximum? : Double, color? : (Int32) -> @nativebit.Color, width? : Double) -> Mark
+
+pub fn rule((Int32) -> Double?, x? : (Int32) -> Double?, base? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, width? : Double, secondary? : Bool) -> Mark
+
 pub fn sankey(Int32, Array[Flow]) -> Plot
+
+pub fn sankey_mark(Array[Flow], color? : (Int32) -> @nativebit.Color) -> Mark
 
 pub fn scatter_chart(Int32, (Int32) -> Double?, (Int32) -> Double?, radius? : (Int32) -> Double?) -> Plot
 
@@ -50,6 +72,8 @@ pub fn sequential(Double, dark? : Bool) -> @nativebit.Color
 pub fn sparkline(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> (Int32, (Int32) -> Double?), alt~ : String, height? : Float, key? : UInt64) -> @signal.NodeHandle
 
 pub fn treemap(Int32, (Int32) -> Double?, parent? : (Int32) -> Int32?) -> Plot
+
+pub fn treemap_mark((Int32) -> Double?, parent? : (Int32) -> Int32?, color? : (Int32) -> @nativebit.Color) -> Mark
 
 // Errors
 
@@ -81,9 +105,10 @@ pub struct Frame {
   // private fields
 }
 pub fn Frame::draw(Self, @vector.Canvas) -> Unit
-pub fn Frame::nearest(Self, Double, Double) -> Int32?
+pub fn Frame::nearest(Self, Double, Double) -> Selection?
 
 pub struct Hit {
+  mark : Int32
   row : Int32
   x : Double
   y : Double
@@ -93,24 +118,7 @@ pub struct Hit {
   // private fields
 }
 
-pub(all) enum Kind {
-  Line
-  Area
-  Bar
-  Rule
-  Dot
-  Cell
-  Grid
-  Pie(Double)
-  Arc(Double, Double, Double)
-  RadialLine(Double)
-  RadialGrid(Int32)
-  Sankey(Array[Flow])
-  Treemap((Int32) -> Int32?)
-}
-
 pub struct Mark {
-  kind : Kind
   value : (Int32) -> Double?
   x : (Int32) -> Double?
   base : (Int32) -> Double?
@@ -122,6 +130,7 @@ pub struct Mark {
   width : Double
   // private fields
 }
+pub fn Mark::shown(Self, Bool) -> Self
 
 pub struct Plot {
   rows : Int32
@@ -133,27 +142,27 @@ pub struct Plot {
   format_x : ((Double) -> String)?
   format_y : ((Double) -> String)?
   format_y2 : ((Double) -> String)?
-  tooltip : (Int32) -> String
+  tooltip : (Selection) -> String
   label : ((Int32) -> String)?
 }
-pub fn Plot::describe(Self, (Int32) -> String, label? : (Int32) -> String) -> Self
-pub fn Plot::frame(Self, Double, Double, dark? : Bool, scale? : Double) -> Frame
+pub fn Plot::describe(Self, (Selection) -> String, label? : (Int32) -> String) -> Self
+pub fn Plot::frame(Self, Double, Double, dark? : Bool, scale? : Double, measure? : (String, Float) -> Double, compact? : Bool) -> Frame
 
 pub struct Scale {
-  kind : ScaleKind
   domain : (Double, Double)?
   reverse : Bool
   inner : Double
   outer : Double
   cap : Double
   categories : Array[String]
+  // private fields
 }
 pub fn Scale::resolve(Self, Int32, Double, extent? : (Double, Double), vertical? : Bool) -> Axis
 
-pub(all) enum ScaleKind {
-  Point
-  Linear
-  Band
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct Selection {
+  mark : Int32
+  row : Int32
 }
 
 // Type aliases

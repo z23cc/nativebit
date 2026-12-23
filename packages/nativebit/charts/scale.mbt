@@ -13,7 +13,7 @@ fn unit(x : Double) -> Double {
 }
 
 ///|
-pub(all) enum ScaleKind {
+priv enum ScaleKind {
   Point
   Linear
   Band
@@ -22,7 +22,7 @@ pub(all) enum ScaleKind {
 ///|
 /// Band values are zero-based indices into categories.
 pub struct Scale {
-  kind : ScaleKind
+  priv kind : ScaleKind
   domain : (Double, Double)?
   reverse : Bool
   inner : Double
@@ -169,10 +169,10 @@ pub fn Scale::resolve(
   let automatic = self.domain is None
   let first = if automatic { (lo / gap).floor() } else { (lo / gap).ceil() }
   let last = if automatic { (hi / gap).ceil() } else { (hi / gap).floor() }
-  let lo = if automatic && finite(first * gap) { first * gap } else { lo }
-  let hi = if automatic && finite(last * gap) { last * gap } else { hi }
+  let lo = if automatic && finite(first * gap) { tick(first, gap) } else { lo }
+  let hi = if automatic && finite(last * gap) { tick(last, gap) } else { hi }
   for i in 0..<18 {
-    let t = (first + i.to_double()) * gap
+    let t = tick(first + i.to_double(), gap)
     if t > hi {
       break
     }
@@ -225,9 +225,24 @@ fn aligned(a : Axis, b : Axis) -> (Axis, Axis) {
       below(v) - ((n - above(v) + below(v)) / 2).floor()
     }
     let ticks = Array::makei(n.to_int() + 1, i => {
-      (start + i.to_double()) * gap(v)
+      tick(start + i.to_double(), gap(v))
     })
     { ..v, lo: ticks[0], hi: ticks[n.to_int()], ticks, }
   }
   (widen(a), widen(b))
+}
+
+///|
+/// Generate fractional ticks from an integer numerator, avoiding 3 * 0.2 noise.
+fn tick(i : Double, gap : Double) -> Double {
+  if gap >= 1 || gap <= 0 {
+    return i * gap
+  }
+  let factor = @math.pow(10, -@math.log10(gap).floor())
+  let numerator = i * (gap * factor).round()
+  if finite(numerator) && finite(factor) {
+    numerator / factor
+  } else {
+    i * gap
+  }
 }

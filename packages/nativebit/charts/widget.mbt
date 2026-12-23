@@ -16,15 +16,15 @@ fn place(x : Double, y : Double, w : Double, h : Double) -> @engine.LayoutStyle 
 ///|
 fn Frame::step(
   self : Frame,
-  current : Int32?,
+  current : Selection?,
   delta : Int32,
   vertical : Bool,
-) -> Int32? {
-  let here = self.hits.iter().find_first(h => Some(h.row) == current)
+) -> Selection? {
+  let here = self.hits.iter().find_first(h => Some(h.selection()) == current)
   let mut best = @double.infinity
   let mut result = current
   for hit in self.hits {
-    if Some(hit.row) == current {
+    if Some(hit.selection()) == current {
       continue
     }
     if hit.target is (Sector(_, _, _, _) | Node) {
@@ -34,7 +34,26 @@ fn Frame::step(
       }
       if (here is None || distance > 0) && distance.to_double() < best {
         best = distance.to_double()
-        result = Some(hit.row)
+        result = Some(hit.selection())
+      }
+      continue
+    }
+    if hit.target is Tile && !vertical {
+      // Horizontal navigation follows screen reading order, crossing empty rows.
+      let distance = match here {
+        None =>
+          if delta > 0 {
+            hit.y * 100000 + hit.x
+          } else {
+            -(hit.y * 100000 + hit.x)
+          }
+        Some(old) =>
+          (hit.y - old.y) * delta.to_double() * 100000 +
+          (hit.x - old.x) * delta.to_double()
+      }
+      if (here is None || distance > 0) && distance < best {
+        best = distance
+        result = Some(hit.selection())
       }
       continue
     }
@@ -65,7 +84,7 @@ fn Frame::step(
     }
     if d < best {
       best = d
-      result = Some(hit.row)
+      result = Some(hit.selection())
     }
   }
   result
@@ -82,7 +101,7 @@ fn hover_nodes(
   palette : @widgets.Palette,
   boxes : Array[Overlay],
   f : Frame,
-  row : Int32,
+  pick : Selection,
   text : String,
 ) -> @engine.LayoutStyle? {
   let b = f.box
@@ -105,7 +124,7 @@ fn hover_nodes(
   }
   let mut first : Hit? = None
   for hit in f.hits {
-    if hit.row != row {
+    if hit.selection() != pick {
       continue
     }
     if first is None {
@@ -142,7 +161,7 @@ fn hover_nodes(
   guard first is Some(hit) && text != "" && b.h >= 24 && b.w >= 32 else {
     return None
   }
-  let w = (text.length().to_double() * 8 + 18).min(b.w)
+  let w = ((f.measure)(text, 12) + 14).min(b.w)
   let x = (hit.x - w / 2).max(b.x).min(b.x + b.w - w)
   let y = if hit.y > b.y + 32 {
     hit.y - 32
@@ -154,17 +173,46 @@ fn hover_nodes(
 }
 
 ///|
+/// A chart keeps one selection and one overlay for its entire lifetime.
+/// Pointer changes claim ownership. Only that owner may re-pick on model
+/// changes, once per accepted frame to bound feedback from on_hover.
+/// Keyboard picks persist while their target exists. Reconcile before
+/// reading the tooltip, notify only transitions and clear once on removal.
+priv struct Cursor {
+  mut current : Selection?
+  mut pointer_owned : Bool
+  mut last : (Float, Float)?
+  mut repicked : Int32
+}
+
+///|
+fn Frame::rows(self : Frame) -> Array[Selection] {
+  let rows = []
+  let seen : Map[Int32, Bool] = Map([])
+  for hit in self.hits {
+    if !seen.contains(hit.row) {
+      seen[hit.row] = true
+      rows.push(hit.selection())
+    }
+  }
+  rows.sort_by_key(s => s.row)
+  rows
+}
+
+///|
 fn interaction(
   ui : @widgets.Ui,
   sc : @signal.Scope,
   node : @signal.NodeHandle,
   model : @signal.Signal[(Plot, Frame)?],
   enabled : () -> Bool,
-  on_hover : (Int32?) -> Unit,
+  on_hover : (Selection?) -> Unit,
 ) -> Unit {
   let d = ui.driver
   node.bind_control_flags(() => {
-    if enabled() {
+    if !(model.get() is Some((_, f)) && !f.hits.is_empty()) {
+      0U
+    } else if enabled() {
       @engine.ctrl_focusable
     } else {
       @engine.ctrl_disabled
@@ -183,33 +231,43 @@ fn interaction(
     ]
   })
   let pointer = d.watch_pointer(node)
-  let row : @signal.Signal[Int32?] = sc.signal(None)
-  let select = (next : Int32?) => {
-    if row.set_if_changed(next) {
-      sc.graph().untrack(() => on_hover(next))
-    }
+  let cursor : Cursor = {
+    current: None,
+    pointer_owned: false,
+    last: None,
+    repicked: -1,
   }
-  sc.effect(() => {
-    let pos = pointer()
-    let state = model.get()
-    if !enabled() {
-      select(None)
-    } else if pos is Some((x, y)) && state is Some((_, frame)) {
-      select(frame.nearest(x.to_double(), y.to_double()))
-    } else {
-      select(None)
+  let selectable = sc.memo(() => {
+    match model.get() {
+      Some((_, f)) => f.rows()
+      None => []
     }
   })
+  let request = sc.signal(0)
+  let mut pending : Selection?? = None
+  let select = (next : Selection?) => {
+    cursor.pointer_owned = false
+    pending = Some(next)
+    request.set(request.peek() + 1)
+  }
   let navigate = (delta : Int32, vertical : Bool) => {
-    if enabled() && model.peek() is Some((_, frame)) {
-      select(frame.step(row.peek(), delta, vertical))
+    if enabled() && model.peek() is Some((_, f)) {
+      select(f.step(cursor.current, delta, vertical))
     }
   }
-  let edge = (last : Bool) => {
-    if enabled() && model.peek() is Some((_, f)) && !f.hits.is_empty() {
-      select(Some(f.hits[if last { f.hits.length() - 1 } else { 0 }].row))
+  let range = (fraction : Float) => {
+    if enabled() && model.peek() is Some((_, f)) {
+      let rows = f.rows()
+      if !rows.is_empty() {
+        let index = (unit(fraction.to_double()) *
+          (rows.length() - 1).to_double())
+          .round()
+          .to_int()
+        select(rows.get(index))
+      }
     }
   }
+  let edge = (last : Bool) => range(if last { 1.0F } else { 0.0F })
   d.on_keys(node, () => {
     if !enabled() {
       return []
@@ -222,7 +280,7 @@ fn interaction(
       (@engine.chord_key(0U, @engine.vk_home), () => edge(false)),
       (@engine.chord_key(0U, @engine.vk_end), () => edge(true)),
     ]
-    if row.get() is Some(_) {
+    if cursor.current is Some(_) {
       keys.push((@engine.chord_key(0U, @engine.vk_escape), () => select(None)))
     }
     keys
@@ -230,52 +288,99 @@ fn interaction(
   |> ignore
   d.on_blur(node, () => select(None)) |> ignore
   d.on_ax_step(node, delta => navigate(delta, false)) |> ignore
-  // Keep the hit node alive while moving the overlay. Removing it between
-  // frames makes a stationary pointer leave and re-enter over a keyboard pick.
-  let mut layer = sc.child()
+  d.on_ax_set_range(node, range) |> ignore
+  let empty = place(0, 0, 0, 0)
+  let slots : @signal.Signal[Array[Overlay]] = sc.signal([])
+  // One series needs at most a crosshair, two dot layers and a tooltip.
+  for i in 0..<4 {
+    let part = ui.surface(sc, node)
+    part.bind_layout(() => {
+      if slots.get().get(i) is Some(v) {
+        v.layout
+      } else {
+        empty
+      }
+    })
+    part.bind_paint(() => slots.get().get(i).map(v => v.paint))
+    d.set_ax_hidden(part, true) |> ignore
+  }
+  let content = sc.signal("")
+  let position = sc.signal(empty)
+  let tip = ui.text(sc, node, () => content.get(), size=12, color=p => {
+    p.bg_surface
+  })
+  tip.bind_layout(() => position.get())
+  d.set_ax_hidden(tip, true) |> ignore
   sc.effect(() => {
     let state = model.get()
-    layer.dispose()
-    layer = sc.child()
-    guard state is Some((p, f)) else {
-      d.set_ax_value(node, "") |> ignore
-      return
+    request.get() |> ignore
+    let key = pending.unwrap_or(cursor.current)
+    pending = None
+    let pos = pointer()
+    let moved = pos != cursor.last
+    if moved {
+      cursor.last = pos
+      cursor.pointer_owned = true
+      cursor.repicked = -1
     }
-    let empty = place(0, 0, 0, 0)
-    let slots : @signal.Signal[Array[Overlay]] = layer.signal([])
-    for i in 0..<(2 * p.marks.length() + 2) {
-      let part = ui.surface(layer, node)
-      part.bind_layout(() => {
-        if slots.get().get(i) is Some(v) {
-          v.layout
+    let mut next = None
+    let boxes = []
+    let mut value = ""
+    let mut shown = ""
+    let mut layout = empty
+    if state is Some((p, f)) && !f.hits.is_empty() {
+      if enabled() {
+        let desired = if cursor.pointer_owned {
+          if moved || cursor.repicked != d.accepted_frames() {
+            if !moved {
+              cursor.repicked = d.accepted_frames()
+            }
+            if pos is Some((x, y)) {
+              f.nearest(x.to_double(), y.to_double())
+            } else {
+              None
+            }
+          } else {
+            cursor.current
+          }
         } else {
-          empty
+          key
         }
-      })
-      part.bind_paint(() => slots.get().get(i).map(v => v.paint))
-      d.set_ax_hidden(part, true) |> ignore
-    }
-    let content = layer.signal("")
-    let position = layer.signal(empty)
-    let tip = ui.text(layer, node, () => content.get(), size=12, color=p => {
-      p.bg_surface
-    })
-    tip.bind_layout(() => position.get())
-    d.set_ax_hidden(tip, true) |> ignore
-    layer.effect(() => {
-      let boxes = []
-      let mut text = ""
-      let layout = if row.get() is Some(i) && i < p.rows {
-        text = (p.tooltip)(i)
-        hover_nodes(ui.palette.get(), boxes, f, i, text)
-      } else {
-        None
+        if desired is Some(s) && f.hits.any(h => h.selection() == s) {
+          next = desired
+        }
       }
-      slots.set(boxes)
-      position.set(layout.unwrap_or(empty))
-      content.set(if layout is Some(_) { text } else { "" })
-      d.set_ax_value(node, text) |> ignore
-    })
+      let rows = selectable.get()
+      let mut index = 0
+      if next is Some(s) {
+        index = rows.search_by(r => r.row == s.row).unwrap_or(0)
+        value = sc.graph().untrack(() => (p.tooltip)(s))
+        let text = fit_text(value, f.box.w - 14, 12, f.measure)
+        let rect = hover_nodes(ui.palette.get(), boxes, f, s, text)
+        if rect is Some(r) {
+          layout = r
+          shown = text
+        }
+      }
+      let fraction = index.to_double() / (rows.length() - 1).max(1).to_double()
+      d.set_ax_role(node, Some(Slider(Float::from_double(fraction)))) |> ignore
+    } else {
+      d.set_ax_role(node, Some(Image)) |> ignore
+    }
+    slots.set(boxes)
+    position.set(layout)
+    content.set_if_changed(shown) |> ignore
+    d.set_ax_value(node, value) |> ignore
+    if cursor.current != next {
+      cursor.current = next
+      sc.graph().untrack(() => on_hover(next))
+    }
+  })
+  sc.on_cleanup(() => {
+    if cursor.current is Some(_) {
+      cursor.current = None
+      on_hover(None)
+    }
   })
 }
 
@@ -320,9 +425,10 @@ pub fn chart(
   alt~ : String,
   key~ : UInt64 = 0UL,
   height~ : Float = 180,
+  layout? : @engine.LayoutStyle,
   enabled~ : () -> Bool = () => true,
   interactive~ : Bool = true,
-  on_hover~ : (Int32?) -> Unit = _ => (),
+  on_hover~ : (Selection?) -> Unit = _ => (),
   motion? : @signal.WorkbenchExt,
 ) -> @signal.NodeHandle {
   let model : @signal.Signal[(Plot, Frame)?] = sc.signal(None)
@@ -331,26 +437,76 @@ pub fn chart(
     sc,
     parent,
     (c, _, _) => if model.get() is Some((_, f)) { f.draw(c) },
-    alt~,
+    alt="Chart: " + alt,
     key~,
     layout={
-      ..@engine.LayoutStyle::default().with_h(Pt(height)),
-      flex_shrink: 0,
+      ..layout.unwrap_or({
+        ..@engine.LayoutStyle::default().with_h(Pt(height)),
+        flex_shrink: 0,
+      }),
       overflow: Clip,
       direction: Column,
     },
   )
+  let mut metrics : &@engine.TextLayoutPort? = None
+  ui.driver
+  .surface_ext()
+  .attach(
+    @signal.ExtPart::new(before_layout=shaper => metrics = Some(shaper)),
+    owner=sc,
+  )
+  let measure = (text : String, size : Float) => {
+    guard metrics is Some(port) else { return name_width(text) }
+    let shape = port.shape_paragraph(text, size, -1)
+    let width = shape.width_pt.to_double()
+    port.release_shape(shape.shape_id)
+    (width.ceil() + 2).max(13)
+  }
   let read = ui.driver.watch_layout(node)
   let size = sc.memo(() => {
     let r = read()
     (r.w, r.h)
   })
-  let mut labels = sc.child()
+  let labels : Array[@signal.Signal[Caption?]] = []
+  let layer = ui.surface(sc, node, layout={
+    ..place(0, 0, 0, 0),
+    overflow: Visible,
+  })
+  let sync_labels = (items : Array[Caption]) => {
+    while labels.length() < items.length() {
+      let entry : @signal.Signal[Caption?] = sc.signal(None)
+      labels.push(entry)
+      let label = ui.text(
+        sc,
+        layer,
+        () => if entry.get() is Some(c) { c.text } else { "" },
+        size=11,
+        color=p => {
+          if entry.get() is Some(c) {
+            c.ink.unwrap_or(p.text_primary)
+          } else {
+            p.text_primary
+          }
+        },
+      )
+      label.bind_layout(() => {
+        if entry.get() is Some(c) {
+          place(c.x, c.y, c.w, 16)
+        } else {
+          place(0, 0, 0, 0)
+        }
+      })
+      ui.driver.set_ax_hidden(label, true) |> ignore
+    }
+    for i, entry in labels {
+      entry.set(items.get(i))
+    }
+  }
   sc.effect(() => {
     let (w, h) = size.get()
-    labels.dispose()
-    labels = sc.child()
+
     guard w > 0 && h > 0 else {
+      sync_labels([])
       model.set(None)
       return
     }
@@ -358,6 +514,11 @@ pub fn chart(
     let f = p.frame(
       w.to_double(),
       h.to_double(),
+      measure~,
+      compact=!interactive &&
+        p.format_x is None &&
+        p.format_y is None &&
+        p.format_y2 is None,
       dark=ui.palette.get().bg_surface.g() < 128,
       scale=match ui.driver.surface_host() {
         Some(host) => host.pixels().device_scale().to_double().max(1)
@@ -365,17 +526,7 @@ pub fn chart(
       },
     )
     model.set(Some((p, f)))
-    for c in f.labels {
-      let label = ui.text(
-        labels,
-        node,
-        () => c.text,
-        size=11,
-        color=p => c.ink.unwrap_or(p.text_primary),
-        layout=place(c.x, c.y, c.w, 16),
-      )
-      ui.driver.set_ax_hidden(label, true) |> ignore
-    }
+    sync_labels(f.labels)
   })
   if interactive {
     interaction(ui, sc, node, model, enabled, on_hover)

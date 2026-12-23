@@ -1,9 +1,11 @@
 ///|
 /// NBAX v6 stores 72-byte records followed by a shared UTF-16 string pool.
-fn assert_chart_image(
+fn assert_chart_ax(
   driver : @signal.SceneDriver,
   node : @signal.NodeHandle,
   value : String,
+  selectable~ : Bool = true,
+  focused~ : Bool = false,
 ) -> Unit raise {
   let bytes = driver.encode_ax_packet_v6(1U).unwrap()
   let word = (off : Int32) => {
@@ -19,8 +21,13 @@ fn assert_chart_image(
       word(record + 4).reinterpret_as_uint() != id.gen {
       continue
     }
-    assert_eq(word(record + 12), 33)
-    for (offset, expected) in [(32, "Sales"), (40, value)] {
+    // The Slider must be focusable and offer steps. Noninteractive charts are Images.
+    assert_eq(word(record + 12), if selectable { 28 } else { 33 })
+    let flags = word(record + 56)
+    assert_eq(flags & (512 | 8192), if selectable { 512 | 8192 } else { 0 })
+    assert_eq((flags & 2) != 0, focused)
+    assert_eq(word(12) == i, focused)
+    for (offset, expected) in [(32, "Chart: Sales"), (40, value)] {
       let start = word(20) + word(record + offset)
       assert_eq(word(record + offset + 4), expected.length())
       for j in 0..<expected.length() {
@@ -33,12 +40,12 @@ fn assert_chart_image(
     }
     return
   }
-  fail("missing chart image")
+  fail("missing chart AX record")
 }
 
 ///|
 fn chart_window(
-  events : Array[Int32?],
+  events : Array[@charts.Selection?],
   reads : Ref[Int32],
 ) -> (
   @signal.SceneDriver,
@@ -46,19 +53,12 @@ fn chart_window(
   @engine.MockPixelPort,
   @signal.Signal[Bool],
 ) {
-  let d = @signal.SceneDriver::new(@signal.Graph::new())
-  let root = d
-    .mount_root(1UL, layout={
-      ..@engine.LayoutStyle::default().with_w(Pt(300)).with_h(Pt(200)),
-      direction: Column,
-    })
-    .unwrap()
-  let port = @engine.MockPixelPort::new()
-  d.set_surface_host(Some(@signal.SurfaceHost::new(port)))
+  let (ui, root, port) = live_window()
+  let d = ui.driver
   let sc = root.scope()
   let enabled = sc.signal(true)
   let node = @charts.chart(
-    @widgets.Ui::new(d, sc),
+    ui,
     sc,
     root,
     () => {
@@ -70,7 +70,7 @@ fn chart_window(
         i => Some((i % 2).to_double()),
         i => Some((i / 2).to_double()),
         _ => Some(0.5),
-      ).describe(i => "Sales #" + i.to_string())
+      ).describe(s => "Sales #" + s.row.to_string())
     },
     alt="Sales",
     enabled=() => enabled.get(),
@@ -93,21 +93,21 @@ fn settle(d : @signal.SceneDriver) -> Unit raise {
 }
 
 ///|
-test "chart exposes the app tooltip as the Image value while a row is selected" {
+test "chart exposes the app tooltip as the Slider value while a row is selected" {
   let (d, node, _, _) = chart_window([], Ref(0))
   settle(d)
-  assert_chart_image(d, node, "")
+  assert_chart_ax(d, node, "")
   d.push_pointer(100, 50, Move)
   settle(d)
-  assert_chart_image(d, node, "Sales #0")
+  assert_chart_ax(d, node, "Sales #0")
   assert_true(d.focus_id(node.id()))
   settle(d)
   d.push_key(@signal.KeyInput::key(@engine.vk_end)) |> ignore
   settle(d)
-  assert_chart_image(d, node, "Sales #3")
+  assert_chart_ax(d, node, "Sales #3", focused=true)
   d.push_key(@signal.KeyInput::key(@engine.vk_escape)) |> ignore
   settle(d)
-  assert_chart_image(d, node, "")
+  assert_chart_ax(d, node, "", focused=true)
 }
 
 ///|
@@ -123,10 +123,10 @@ test "hover and keyboard change rows without redrawing, disabled charts ignore i
   settle(d)
   d.push_pointer(105, 55, Move)
   settle(d)
-  assert_eq(events, [Some(0)])
+  assert_eq(events, [pick(0, 0)])
   d.push_pointer(240, 135, Move)
   settle(d)
-  assert_eq(events, [Some(0), Some(3)])
+  assert_eq(events, [pick(0, 0), pick(0, 3)])
   assert_eq(port.upload_count(), uploads)
   assert_true(d.focus_id(node.id()))
   settle(d)
@@ -141,19 +141,19 @@ test "hover and keyboard change rows without redrawing, disabled charts ignore i
     ] {
     d.push_key(@signal.KeyInput::key(key)) |> ignore
     settle(d)
-    assert_eq(events[events.length() - 1], Some(row))
+    assert_eq(events[events.length() - 1], pick(0, row))
   }
   d.push_key(@signal.KeyInput::key(@engine.vk_escape)) |> ignore
   settle(d)
   assert_eq(events, [
-    Some(0),
-    Some(3),
-    Some(0),
-    Some(1),
-    Some(3),
-    Some(2),
-    Some(0),
-    Some(3),
+    pick(0, 0),
+    pick(0, 3),
+    pick(0, 0),
+    pick(0, 1),
+    pick(0, 3),
+    pick(0, 2),
+    pick(0, 0),
+    pick(0, 3),
     None,
   ])
   assert_eq(port.upload_count(), uploads)

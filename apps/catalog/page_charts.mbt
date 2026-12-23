@@ -25,20 +25,18 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
           let blue = _ => @charts.categorical(0, dark=dark())
           let marks = [
             @charts.grid(),
-            @charts.mark(Area, visitors, curve=Natural, color=blue),
-            @charts.mark(Line, visitors, curve=Natural, color=blue, width=2.5),
+            @charts.area(visitors, curve=Natural, color=blue),
+            @charts.line(visitors, curve=Natural, color=blue, width=2.5),
           ]
-          if show.get() {
-            marks.push(
-              @charts.mark(
-                Line,
-                sales,
-                color=_ => @charts.categorical(2, dark=dark()),
-                width=2,
-              ),
-            )
-          }
-          @charts.plot(7, marks, format_x=day, format_y=integer, tooltip=i => {
+          marks.push(
+            @charts.line(
+              sales,
+              color=_ => @charts.categorical(2, dark=dark()),
+              width=2,
+            ).shown(show.get()),
+          )
+          @charts.plot(7, marks, format_x=day, format_y=integer, tooltip=hit => {
+            let i = hit.row
             if show.get() {
               readout(i) + " · " + integer(orders[i]) + " orders"
             } else {
@@ -79,13 +77,13 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
           7,
           [
             @charts.grid(),
-            @charts.mark(Bar, sales, stack="sales"),
-            @charts.mark(Bar, i => Some(visits[i] - orders[i]), stack="sales"),
+            @charts.bar(sales, stack="sales"),
+            @charts.bar(i => Some(visits[i] - orders[i]), stack="sales"),
           ],
           x=@charts.band(max_width=48),
           format_x=day,
           format_y=integer,
-          tooltip=readout,
+          tooltip=hit => readout(hit.row),
         )
       },
       alt="Daily orders by channel",
@@ -116,7 +114,8 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
             i => Some((i / 7).to_double()),
             i => Some(intensity(i)),
             dark=dark(),
-          ).describe(i => {
+          ).describe(hit => {
+            let i = hit.row
             days[i % 7] +
             " " +
             hours[i / 7] +
@@ -155,7 +154,7 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
           ui,
           sc,
           box,
-          () => p.describe(readout, label=i => days[i]),
+          () => p.describe(hit => readout(hit.row), label=i => days[i]),
           alt="Weekly visits, highest Saturday",
           height=164,
         )
@@ -180,7 +179,7 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
             { source: 1, target: 2, value: 35, },
             { source: 2, target: 3, value: 57, },
             { source: 2, target: 4, value: 43, },
-          ]).describe(i => names[i], label=i => names[i])
+          ]).describe(hit => names[hit.row], label=i => names[i])
         },
         alt="Search contributes 65% of visits",
         height=126,
@@ -209,9 +208,10 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
             } else {
               Some(6)
             }
-          }).describe(i => names[i] + " · " + integer(values[i]) + "%", label=i => {
-            names[i]
-          })
+          }).describe(
+            hit => names[hit.row] + " · " + integer(values[hit.row]) + "%",
+            label=i => names[i],
+          )
         },
         alt="Sales by region, North leads at 34%",
         height=116,
@@ -219,4 +219,31 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       |> ignore
     },
   )
+  d.section(sc, page, "本周访问量", "每天的访问次数", parent => {
+    let counts = sc.signal([1200000.0, 2500000.0, 1900000.0, 3400000.0])
+    let day = ["周一", "周二", "周三", "周四"]
+    let selected : @signal.Signal[@charts.Selection?] = sc.signal(None)
+    @charts.chart(
+      ui,
+      sc,
+      parent,
+      () => {
+        let data = counts.get()
+        let value : @charts.Value = i => data.get(i)
+        @charts.plot(
+          data.length(),
+          [@charts.grid(), @charts.line(value, curve=Natural)],
+          format_x=x => day[x.to_int()],
+          format_y=y => y.to_int().to_string(),
+          tooltip=hit => {
+            day[hit.row] + "，" + data[hit.row].to_int().to_string() + " 次"
+          },
+        )
+      },
+      alt="本周访问量，周四最高",
+      height=180,
+      on_hover=hit => selected.set(hit),
+    )
+    |> ignore
+  })
 }

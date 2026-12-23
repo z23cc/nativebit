@@ -541,7 +541,14 @@ fn DiffRows::section(self : DiffRows, s : Section, context : Int32) -> Unit {
 }
 
 ///|
-fn mirror(sc : @signal.Scope, a : @signal.Scroll, b : @signal.Scroll) -> Unit {
+fn mirror(
+  sc : @signal.Scope,
+  left : CodePane,
+  right : CodePane,
+  horizontal~ : Bool,
+) -> Unit {
+  let a = if horizontal { left.horizontal } else { left.scroll }
+  let b = if horizontal { right.horizontal } else { right.scroll }
   let mut last = (0.0, 0.0)
   sc.effect(() => {
     let l = a.offset()
@@ -549,9 +556,15 @@ fn mirror(sc : @signal.Scope, a : @signal.Scroll, b : @signal.Scroll) -> Unit {
     if l != r {
       if l != last {
         b.set_offset(l.0, l.1)
+        if !horizontal {
+          right.list.converge() |> ignore
+        }
         last = l
       } else {
         a.set_offset(r.0, r.1)
+        if !horizontal {
+          left.list.converge() |> ignore
+        }
         last = r
       }
     } else {
@@ -594,6 +607,7 @@ pub fn Ui::diff_view(
     current: -1,
     change: None,
   }
+  sc.on_cleanup(() => state.change = None)
   let left = sc.signal(CodeRows::new())
   let right = sc.signal(CodeRows::new())
   let pane = self.code_pane(
@@ -619,8 +633,8 @@ pub fn Ui::diff_view(
       54.0,
       "After",
     )
-    mirror(sc, pane.scroll, r.scroll)
-    mirror(sc, pane.horizontal, r.horizontal)
+    mirror(sc, pane, r, horizontal=false)
+    mirror(sc, pane, r, horizontal=true)
     Some(r)
   } else {
     None

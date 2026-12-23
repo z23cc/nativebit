@@ -555,10 +555,6 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
   for (const { name } of batchFiles) await detached(treeItem(name));
   await released(clickCancelWorker);
 
-  const openFiles = page.getByRole("button", { name: "Open files", exact: true });
-  await openFiles.focus();
-  assert(await openFiles.evaluate(node => node === document.activeElement),
-    "Open files must have focus before Enter");
   await mirror.evaluate(node => {
     const observer = new MutationObserver(() => {
       const cancel = node.querySelector('[role="button"][aria-label="Cancel import"][aria-disabled="false"]');
@@ -574,9 +570,17 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
     });
     observer.observe(node, { subtree: true, childList: true, attributes: true });
   });
+  const openWithEnter = async () => {
+    const openFiles = page.getByRole("button", { name: "Open files", exact: true });
+    await openFiles.focus();
+    assert(await openFiles.evaluate(node => node === document.activeElement),
+      "Open files must have focus before Enter");
+    await page.keyboard.press("Enter");
+  };
+  // Playwright enables interception asynchronously. Subscribe before the focus round trips.
   const [keyboardChooser] = await Promise.all([
     page.waitForEvent("filechooser"),
-    page.keyboard.press("Enter"),
+    openWithEnter(),
   ]);
   assert(keyboardChooser.isMultiple(), "Explorer picker must accept multiple files");
   const escapeCancelWorker = await withImportWorker(() => keyboardChooser.setFiles(batchPaths));

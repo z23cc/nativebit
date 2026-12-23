@@ -49,10 +49,10 @@ pub fn Ui::breadcrumb(
   enabled~ : () -> Bool = always,
   more_label~ : String = "Hidden parts of the path",
 ) -> @signal.NodeHandle {
-  let (root, row) = self.fold_row(sc, parent, key)
+  let fold = self.fold_row(sc, parent, key)
+  let { node: root, row, room, .. } = fold
   self.driver.set_ax_role(root, Some(Group)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
-  let room = self.driver.watch_layout(root)
   let slot_keys = part_key(key, 0x42435349UL)
   let more_key = part_key(key, 0x42434D53UL)
   let widths : Map[UInt64, () -> Float] = Map([])
@@ -66,19 +66,12 @@ pub fn Ui::breadcrumb(
     }
   }
   let parts = () => items().map(item => measure(part_key(slot_keys, item.key)))
-  self.fold_row_width(sc, root, key, () => {
-    parts().fold(init=Float::from_int(0), (sum, w) => sum + w)
-  })
+  fold.ask(() => parts().fold(init=Float::from_int(0), (sum, w) => sum + w))
   let hidden = sc.memo(() => {
-    let w = room().w
     breadcrumb_hidden(
       parts(),
-      if w > 0.0 {
-        // Half a point for the rounding of a width that is just what the row asked for.
-        w + 0.5
-      } else {
-        1000000.0
-      },
+      // Half a point for the rounding of a width that is just what the row asked for.
+      room().map(w => w + 0.5).unwrap_or(fold_lane_pt),
       measure(more_key),
       limit,
     )
@@ -103,7 +96,6 @@ pub fn Ui::breadcrumb(
   let model = sc.signal(MenuModel::closed())
   // Where focus goes from a link that folds: into the slot of the "more" button, once it is made.
   let mut more = row
-  // A part that could shrink would measure differently folded and shown, and never settle.
   let natural = {
     ..@engine.LayoutStyle::default(),
     direction: Row,

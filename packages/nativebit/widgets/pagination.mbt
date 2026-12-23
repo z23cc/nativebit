@@ -64,17 +64,11 @@ pub fn Ui::pagination(
       on_change(to)
     }
   }
-  let (root, row) = self.fold_row(sc, parent, key)
+  let gap = (m : Metrics) => m.space(Xs) * 0.5
+  let fold = self.fold_row(sc, parent, key, gap~)
+  let { node: root, row, room, .. } = fold
   self.driver.set_ax_role(root, Some(Group)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
-  let gap = (m : Metrics) => m.space(Xs) * 0.5
-  row.bind_layout(() => {
-    ..@engine.LayoutStyle::default(),
-    direction: Row,
-    align_items: Center,
-    flex_shrink: 0.0,
-    gap: gap(self.metrics.get()),
-  })
   roving_horizontal(row) |> ignore
   let items = sc.memo(() => {
     pagination_items(current.get(), count.get(), siblings~)
@@ -93,12 +87,10 @@ pub fn Ui::pagination(
     }
     w
   }
-  self.fold_row_width(sc, root, key, () => need(self.metrics.get()))
-  let width = self.driver.watch_layout(root)
+  fold.ask(() => need(self.metrics.get()))
   let short = sc.memo(() => {
-    let w = width().w
     // Half a point for the rounding of a width that is just what the row asked for.
-    w > 0.0 && w + 0.5 < need(self.metrics.get())
+    room() is Some(w) && w + 0.5 < need(self.metrics.get())
   })
   let previous = self.glyph_button(
     sc,

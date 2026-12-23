@@ -76,25 +76,27 @@ pub fn Ui::toolbar(
     }
   }
   let count = items.length()
-  let (root, row) = self.fold_row(sc, parent, key)
+  let fold = self.fold_row(sc, parent, key)
+  let { node: root, row, room, .. } = fold
   roving_horizontal(row) |> ignore
   self.driver.set_ax_role(root, Some(Group)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
-  let room = self.driver.watch_layout(root)
   let widths : Array[() -> Float] = []
   // The slots read the count as they are made, before there is a width to count.
   let measured = sc.signal(false)
   let shown = sc.memo(() => {
-    let w = room().w
-    if !measured.get() || w <= 0.0 {
-      count
-    } else {
-      // Half a point for the rounding of a width that is just what the row asked for.
-      overflow_count(
-        Array::makei(count, i => widths[i]()),
-        w + 0.5,
-        widths[count](),
-      )
+    match room() {
+      Some(w) if measured.get() =>
+        // Half a point for the rounding of a width that is just what the row asked for.
+        overflow_count(
+          Array::makei(count, i => widths[i]()),
+          w + 0.5,
+          widths[count](),
+        )
+      _ => {
+        measured.get() |> ignore
+        count
+      }
     }
   })
   let entry = sc.signal(0)
@@ -146,7 +148,7 @@ pub fn Ui::toolbar(
     shown.get() < count
   })
   row.append(more_slot.node) |> ignore
-  self.fold_row_width(sc, root, key, () => {
+  fold.ask(() => {
     let mut all : Float = 0.0
     for i in 0..<count {
       all = all + widths[i]()

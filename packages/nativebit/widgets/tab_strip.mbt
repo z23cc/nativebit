@@ -26,6 +26,21 @@ pub fn StripTab::new(
 }
 
 ///|
+priv struct StripCell {
+  node : @signal.NodeHandle
+  rect : () -> @engine.LayoutRect
+  /// Its width when it does not have to give way for the strip.
+  full : () -> Float
+}
+
+///|
+/// The close button of a tab and the room after it.
+let strip_mark_pt : Float = 18.0
+
+///|
+let strip_mark_gap_pt : Float = 6.0
+
+///|
 /// The index `key` goes to when it is dragged with the pointer at `x`: the place of the tab under
 /// the pointer once it is past that tab's middle, and its own place until then. `spans` are the
 /// left edge and width of each tab in order.
@@ -54,8 +69,9 @@ pub fn tab_drop_index(
 ///
 /// `on_close` gets the key of a tab to close; without it, or on a tab that is not `closable`, there
 /// is no close button. The caller may ask first, and picks what is selected next. `on_move` gets a
-/// key and the index it goes to, as a drag passes each neighbour; a cancelled drag puts it back.
-/// Without it tabs stay put.
+/// key and the index it goes to, as a drag passes each neighbour; a cancelled drag asks for its old
+/// place back, unless the app has changed the other tabs since. Without it tabs stay put. A disabled
+/// tab is neither selected nor closed.
 ///
 /// The strip is one Tab stop, on the selected tab. Left, Right, Home and End select, past disabled
 /// tabs; Delete and Backspace close; Alt+Shift+Left and Alt+Shift+Right move the tab. The selected
@@ -101,12 +117,45 @@ pub fn Ui::tab_strip(
     flex_shrink: 1.0,
     overflow: Clip,
   })
-  let view = self.add_box(sc, root, part_key(key, 0x54535657UL), layout={
-    ..@engine.LayoutStyle::default(),
+  let cells : Map[UInt64, StripCell] = Map([])
+  let mounted = sc.signal(0)
+  let view = self.add_box(sc, root, part_key(key, 0x54535657UL))
+  let room = self.fold_room(sc, root, view)
+  // The tabs' widths when none has to give way for the strip, and so the same at every width of
+  // it: neither the menu button nor a tab cut to fit can change whether they are needed.
+  let full = sc.memo(() => {
+    mounted.get() |> ignore
+    list
+    .get()
+    .map(tab => cells.get(tab.key).map(c => (c.full)()).unwrap_or(0.0))
+  })
+  let total = (cap : Float) => {
+    let gaps = tab_gap_pt * Float::from_int((full.get().length() - 1).max(0))
+    full.get().fold(init=gaps, (sum, w) => sum + w.min(cap))
+  }
+  let overflows = sc.memo(() => {
+    room() is Some(w) && w > 0.0 && total(w) > w + 0.5
+  })
+  let slot = self.fold_slot(sc, part_key(key, 0x54534D53UL), () => {
+    overflows.get()
+  })
+  root.append(slot.node) |> ignore
+  let beside = () => if overflows.get() { (slot.width)() } else { 0.0 }
+  view.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(
+      Pt((total(fold_lane_pt) - beside()).max(0.0)),
+    ),
     direction: Row,
     flex_grow: 1.0,
     flex_shrink: 1.0,
     overflow: Clip,
+  })
+  // A tab as wide as the strip would leave its close button out of reach.
+  let cap = sc.memo(() => {
+    match room() {
+      Some(w) => (w - beside()).max(0.0)
+      None => fold_lane_pt
+    }
   })
   let row = self.add_box(sc, view, part_key(key, 0x54535257UL))
   row.bind_layout(() => {
@@ -117,9 +166,6 @@ pub fn Ui::tab_strip(
   })
   self.driver.set_ax_role(row, Some(TabList)) |> ignore
   self.driver.set_ax_label(row, label) |> ignore
-  let cells : Map[UInt64, (@signal.NodeHandle, () -> @engine.LayoutRect)] = Map([],
-  )
-  let mounted = sc.signal(0)
   let step = (to : Int32, by : Int32) => {
     let all = list.peek()
     let mut i = to
@@ -134,7 +180,8 @@ pub fn Ui::tab_strip(
   let close = (tab_key : UInt64) => {
     if on_close is Some(f) &&
       index_of(tab_key) is Some(i) &&
-      list.peek()[i].closable {
+      list.peek()[i].closable &&
+      !list.peek()[i].disabled {
       f(tab_key)
     }
   }
@@ -166,18 +213,12 @@ pub fn Ui::tab_strip(
         }
       })
       let cell = self.new_box(s, k)
-      cells[tab_key] = (cell, self.driver.watch_layout(cell))
-      mounted.update(n => n + 1)
-      s.on_cleanup(() => {
-        cells.remove(tab_key)
-        if !sc.is_disposed() {
-          mounted.update(n => n + 1)
-        }
-      })
-      self.strip_tab(
+      let tab_node = part_key(k, 0x54414220UL)
+      let full = self.strip_tab(
         s,
         cell,
-        part_key(k, 0x54414220UL),
+        tab_node,
+        () => cap.get(),
         () => tab.get(),
         () => selected() == tab_key,
         () => stop.get() == tab_key,
@@ -211,16 +252,44 @@ pub fn Ui::tab_strip(
           out
         },
       )
+      cells[tab_key] = {
+        node: cell,
+        rect: self.driver.watch_layout(cell),
+        full,
+      }
+      mounted.update(n => n + 1)
+      s.on_cleanup(() => {
+        cells.remove(tab_key)
+        if !sc.is_disposed() {
+          mounted.update(n => n + 1)
+        }
+      })
       if on_move is Some(_) {
         let mut origin = -1
+        let mut asked = false
+        let mut before : Array[UInt64] = []
+        let order = () => list.peek().map(tab => tab.key)
+        let on_close_button = (event : @signal.DragEvent) => {
+          let mark = scene.find_unique_by_key(part_key(tab_node, 0x434C4F53UL))
+          on_close is Some(_) &&
+          tab.peek().closable &&
+          scene.abs_rect(mark) is Some(r) &&
+          event.x >= r.x &&
+          event.x < r.x + r.w &&
+          event.y >= r.y &&
+          event.y < r.y + r.h
+        }
         self.driver.on_drag(cell, event => {
           match event.phase {
-            Down =>
-              origin = if enabled() {
+            Down => {
+              before = order()
+              asked = false
+              origin = if enabled() && !on_close_button(event) {
                 index_of(tab_key).unwrap_or(-1)
               } else {
                 -1
               }
+            }
             Move =>
               // A press that shakes a little is still a click.
               if origin >= 0 && (event.x - event.start_x).abs() > 4.0 {
@@ -228,7 +297,7 @@ pub fn Ui::tab_strip(
                   .peek()
                   .map(tab => {
                     match cells.get(tab.key) {
-                      Some((node, _)) =>
+                      Some({ node, .. }) =>
                         match scene.abs_rect(node.id()) {
                           Some(r) => (r.x, r.w)
                           None => (event.x, 0.0)
@@ -237,12 +306,19 @@ pub fn Ui::tab_strip(
                     }
                   })
                 if index_of(tab_key) is Some(from) {
-                  move_to(tab_key, tab_drop_index(spans, from, event.x))
+                  let to = tab_drop_index(spans, from, event.x)
+                  asked = asked || to != from
+                  move_to(tab_key, to)
                 }
               }
             Up => origin = -1
             Cancel => {
-              if origin >= 0 {
+              // Only the moves of this drag are undone. Where the app refused them there are none,
+              // and an order it changed otherwise since the press is its own.
+              let others = (keys : Array[UInt64]) => {
+                keys.filter(k => k != tab_key)
+              }
+              if origin >= 0 && asked && others(order()) == others(before) {
                 move_to(tab_key, origin)
               }
               origin = -1
@@ -254,14 +330,9 @@ pub fn Ui::tab_strip(
       cell
     },
   )
-  let room = self.driver.watch_layout(root)
-  let content = self.driver.watch_layout(row)
   let port = self.driver.watch_layout(view)
-  // Compared with the whole strip, not with what the menu button leaves of it, so that showing the
-  // button cannot make itself needed.
-  let overflows = sc.memo(() => content().w > room().w + 0.5)
   let reveal = (tab_key : UInt64) => {
-    guard cells.get(tab_key) is Some((_, rect)) && port().w > 0.0 else {
+    guard cells.get(tab_key) is Some({ rect, .. }) && port().w > 0.0 else {
       return
     }
     let r = rect()
@@ -293,15 +364,12 @@ pub fn Ui::tab_strip(
     last_stop = now
     // Focus was on the tab that was the stop, or on one that has just been closed.
     let had = sc.graph().untrack(within)
-    if moved && had && cells.get(now) is Some((cell, _)) {
-      self.focus_soon(cell)
+    if moved && had && cells.get(now) is Some({ node, .. }) {
+      self.focus_soon(node)
     }
   })
-  let away : @signal.Signal[Array[StripTab]] = sc.signal([])
-  let slot = self.fold_slot(sc, part_key(key, 0x54534D53UL), () => {
-    overflows.get()
-  })
-  root.append(slot.node) |> ignore
+  // Which tabs the open menu lists. What their rows say is read from the tabs as they are.
+  let away : @signal.Signal[Array[UInt64]] = sc.signal([])
   self.menu_button_glyph(
     sc,
     slot,
@@ -310,27 +378,32 @@ pub fn Ui::tab_strip(
     part_key(key, 0x54534D4EUL),
     sc.signal(MenuModel::closed()),
     _ => {
-      away
-      .get()
-      .mapi((i, tab) => {
-        menu_action(
-          tab.key,
-          strip_tab_name(tab),
-          i.reinterpret_as_uint(),
-          disabled=tab.disabled,
-        )
-      })
+      let out : Array[MenuItem] = []
+      for i, tab_key in away.get() {
+        if list.get().iter().find_first(tab => tab.key == tab_key) is Some(tab) {
+          out.push(
+            menu_action(
+              tab.key,
+              strip_tab_name(tab),
+              i.reinterpret_as_uint(),
+              disabled=tab.disabled,
+            ),
+          )
+        }
+      }
+      out
     },
     i => {
-      if away.peek().get(i.reinterpret_as_int()) is Some(tab) &&
-        index_of(tab.key) is Some(_) {
-        on_select(tab.key)
-        self.focus_soon(cells.get(tab.key).map(c => c.0).unwrap_or(row))
+      if away.peek().get(i.reinterpret_as_int()) is Some(tab_key) &&
+        index_of(tab_key) is Some(at) &&
+        !list.peek()[at].disabled {
+        on_select(tab_key)
+        self.focus_soon(cells.get(tab_key).map(c => c.node).unwrap_or(row))
       }
     },
     enabled,
     () => overflows.get(),
-    () => cells.get(stop.peek()).map(c => c.0).unwrap_or(row),
+    () => cells.get(stop.peek()).map(c => c.node).unwrap_or(row),
     before_open=() => {
       let at = scene.scroll_offset(view.id()).unwrap_or((0.0, 0.0)).0
       let width = port().w
@@ -339,13 +412,14 @@ pub fn Ui::tab_strip(
         .peek()
         .filter(tab => {
           match cells.get(tab.key) {
-            Some((_, rect)) => {
+            Some({ rect, .. }) => {
               let r = rect()
               r.x < at - 0.5 || r.x + r.w > at + width + 0.5
             }
             None => true
           }
-        }),
+        })
+        .map(tab => tab.key),
       )
     },
   )
@@ -363,12 +437,14 @@ fn strip_tab_name(tab : StripTab) -> String {
 
 ///|
 /// The label and the close button of one tab, in `cell`. The close button takes no focus: the keys
-/// of the tab close it.
+/// of the tab close it. The label gives way so that the tab is at most `cap` wide; the result is its
+/// width without that.
 fn Ui::strip_tab(
   self : Ui,
   sc : @signal.Scope,
   cell : @signal.NodeHandle,
   key : UInt64,
+  cap : () -> Float,
   tab : () -> StripTab,
   selected : () -> Bool,
   is_stop : () -> Bool,
@@ -376,8 +452,20 @@ fn Ui::strip_tab(
   on_press : () -> Unit,
   on_close : (() -> Unit)?,
   keys~ : () -> Array[(UInt32, () -> Unit)],
-) -> Unit {
+) -> () -> Float {
   let on = () => enabled() && !tab().disabled
+  let closes = () => on_close is Some(_) && tab().closable
+  let mark_w = () => {
+    if closes() || tab().dirty {
+      strip_mark_pt + strip_mark_gap_pt
+    } else {
+      0.0
+    }
+  }
+  let pads = () => {
+    let m = self.metrics.get()
+    (m.space(Md), m.space(if closes() { Xs } else { Md }))
+  }
   let over = self.driver.watch_hover(cell)
   cell.bind_layout(() => {
     ..@engine.LayoutStyle::default().with_h(Pt(self.metrics.get().control_h())),
@@ -406,22 +494,16 @@ fn Ui::strip_tab(
   })
   let node = self.add_box(sc, face, key)
   node.bind_layout(() => {
-    let m = self.metrics.get()
+    let (pad_l, pad_r) = pads()
     {
       ..@engine.LayoutStyle::default()
-      .with_h(Pt(m.control_h() - tab_indicator_pt))
-      .with_max_w(Pt(strip_tab_max_pt)),
+      .with_h(Pt(self.metrics.get().control_h() - tab_indicator_pt))
+      .with_max_w(Pt(strip_tab_max_pt.min(cap() - mark_w()).max(0.0))),
       direction: Row,
       align_items: Center,
       flex_shrink: 0.0,
-      pad_l: m.space(Md),
-      pad_r: m.space(
-        if on_close is Some(_) && tab().closable {
-          Xs
-        } else {
-          Md
-        },
-      ),
+      pad_l,
+      pad_r,
       overflow: Clip,
     }
   })
@@ -473,20 +555,21 @@ fn Ui::strip_tab(
   sc.effect(() => self.driver.set_ax_role(node, Some(Tab(selected()))) |> ignore)
   self.bind_ax_label(sc, node, () => strip_tab_name(tab()))
   let mark_box = {
-    ..@engine.LayoutStyle::default().with_w(Pt(18.0)).with_h(Pt(18.0)),
+    ..@engine.LayoutStyle::default()
+    .with_w(Pt(strip_mark_pt))
+    .with_h(Pt(strip_mark_pt)),
     direction: Row,
     align_items: Center,
     justify_content: Center,
     flex_shrink: 0.0,
-    margin_r: 6.0,
+    margin_r: strip_mark_gap_pt,
   }
-  let closes = () => on_close is Some(_) && tab().closable
   @signal.show_in(sc, face, () => closes() || tab().dirty, ms => {
     let mark = self.new_box(ms, part_key(key, 0x434C4F53UL), layout=mark_box)
     mark.bind_paint(() => {
       Some({ ..@engine.PaintStyle::default(), radius: @nb.Corners::all(4.0), })
     })
-    let live = () => closes() && enabled()
+    let live = () => closes() && on()
     mark.bind_style_deltas(() => {
       if live() {
         self.palette.get().control_style(Ghost).deltas(0.0)
@@ -534,4 +617,9 @@ fn Ui::strip_tab(
     })
   })
   self.driver.set_ax_hidden(bar, true) |> ignore
+  let label = self.driver.watch_layout(text)
+  () => {
+    let (pad_l, pad_r) = pads()
+    (label().w + pad_l + pad_r).min(strip_tab_max_pt) + mark_w()
+  }
 }

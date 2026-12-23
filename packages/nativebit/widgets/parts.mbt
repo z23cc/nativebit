@@ -48,6 +48,7 @@ fn Ui::glyph_button(
     glyph,
     size=m => m.font_size_pt,
     color=p => style(p).foreground,
+    layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
   )
   self.driver.on_action(node, on_press, keys=() => {
     [(return_chord(), on_press), ..keys()]
@@ -69,6 +70,11 @@ fn Ui::focus_soon(self : Ui, node : @signal.NodeHandle) -> Unit {
     scene.mark_dirty(@engine.dirty_hit | @engine.dirty_paint)
   }
 }
+
+///|
+/// More room than any row of parts asks for. Parts laid out in it never have to shrink, so what
+/// they measure depends neither on the room there is nor on which of them show.
+let fold_lane_pt : Float = 100000.0
 
 ///|
 /// A row slot that can take its content out of the row and keep it mounted: closed it is 0 pt
@@ -103,7 +109,21 @@ fn Ui::fold_slot(
     }
   })
   sc.effect(() => self.driver.set_hidden(slot, !shown()) |> ignore)
-  let content = self.add_box(sc, slot, part_key(key, 0x464F4C44UL), layout={
+  let lane = self.add_box(sc, slot, part_key(key, 0x464F4C4EUL))
+  lane.bind_layout(() => {
+    let base = {
+      ..@engine.LayoutStyle::default(),
+      direction: Row,
+      align_items: Center,
+      flex_shrink: 0.0,
+    }
+    if shown() {
+      base
+    } else {
+      base.with_w(Pt(fold_lane_pt))
+    }
+  })
+  let content = self.add_box(sc, lane, part_key(key, 0x464F4C44UL), layout={
     ..@engine.LayoutStyle::default(),
     direction: Row,
     align_items: Center,
@@ -115,44 +135,75 @@ fn Ui::fold_slot(
 
 ///|
 /// A row that may fold what does not fit: `node`, with the caller's key, name and role, and `row`,
-/// which holds the parts. In a column that stretches it, it is as wide as the column; elsewhere it asks for the width
-/// given to `Ui::fold_row_width` and shrinks from there. A percentage would do neither in a parent
-/// sized by its content: it then resolves to the width of the parts, and nothing ever folds.
+/// which holds the parts. `room` is the width there is for them, `None` until it is laid out.
+priv struct FoldRow {
+  node : @signal.NodeHandle
+  row : @signal.NodeHandle
+  strut : @signal.NodeHandle
+  room : () -> Float?
+}
+
+///|
+/// `node` asks for the width given to `FoldRow::ask` and takes less wherever there is less. A row
+/// hands the width it may use on to what is in it, even where a column around it is as wide as its
+/// content and a percentage would mean nothing; and only the strut in it gives way, so the parts
+/// are measured the same at every width.
+///
+/// While the row has no width at all, its parts are mounted and out of reach.
 fn Ui::fold_row(
   self : Ui,
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
   key : UInt64,
-) -> (@signal.NodeHandle, @signal.NodeHandle) {
-  // The limit holds in a column that does not stretch what is in it.
+  gap~ : (Metrics) -> Float = _ => 0.0,
+) -> FoldRow {
   let node = self.add_box(sc, parent, key, layout={
     ..@engine.LayoutStyle::default().with_max_w(Pct(100.0)),
-    direction: Column,
+    direction: Row,
+    align_items: Start,
     flex_shrink: 1.0,
     overflow: Clip,
   })
-  let row = self.add_box(sc, node, part_key(key, 0x464F5257UL), layout={
-    ..@engine.LayoutStyle::default(),
+  let strut = self.add_box(sc, node, part_key(key, 0x464F5354UL))
+  let row = self.add_box(sc, strut, part_key(key, 0x464F5257UL))
+  row.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(Pt(fold_lane_pt)),
     direction: Row,
     align_items: Center,
     flex_shrink: 0.0,
+    gap: gap(self.metrics.get()),
   })
-  (node, row)
+  { node, row, strut, room: self.fold_room(sc, node, strut), }
 }
 
 ///|
-/// Makes the `node` of a `fold_row` ask for `width`, that of the row with nothing folded, so that it
-/// gets wider again when there is room.
-fn Ui::fold_row_width(
+/// The width of the laid-out `node`, `None` until it is. At no width `parts`, the box in it, is out
+/// of reach.
+fn Ui::fold_room(
   self : Ui,
   sc : @signal.Scope,
   node : @signal.NodeHandle,
-  key : UInt64,
-  width : () -> Float,
-) -> Unit {
-  let strut = self.add_box(sc, node, part_key(key, 0x464F5354UL))
-  strut.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_w(Pt(width())).with_h(Pt(0.0)),
-    flex_shrink: 0.0,
+  parts : @signal.NodeHandle,
+) -> () -> Float? {
+  let rect = self.driver.watch_layout(node)
+  sc.effect(() => self.driver.set_hidden(parts, rect().w <= 0.0) |> ignore)
+  () => {
+    let r = rect()
+    if r.w > 0.0 || r.h > 0.0 {
+      Some(r.w)
+    } else {
+      None
+    }
+  }
+}
+
+///|
+/// `width` is that of the row with nothing folded, so that it gets wider again when there is room.
+fn FoldRow::ask(self : FoldRow, width : () -> Float) -> Unit {
+  self.strut.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(Pt(width())),
+    direction: Row,
+    align_items: Start,
+    flex_shrink: 1.0,
   })
 }

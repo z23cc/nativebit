@@ -51,6 +51,36 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
 }
 
 ///|
+/// Layout that measures itself has to come to rest at every width, or an idle window spins.
+test "every catalog page settles at every width" {
+  for slug in page_slugs() {
+    let app = Catalog::load(
+      platform="test",
+      width=960.0,
+      height=900.0,
+      page=slug,
+    )
+    assert_eq(app.host().mount(), 0)
+    let driver = app.host().driver()
+    let settle = (width : Float) => {
+      let mut frames = 0
+      while frames == 0 || driver.needs_frame() {
+        assert_true(frames < 10, msg="\{slug} spins at \{width}")
+        catalog_frame(app, width)
+        frames = frames + 1
+      }
+    }
+    for step in 0..<130 {
+      settle(960.0 - Float::from_int(step) * 5.0)
+    }
+    for step in 0..<130 {
+      settle(315.0 + Float::from_int(step) * 5.0)
+    }
+    app.host().close() |> ignore
+  }
+}
+
+///|
 fn check_card_controls(
   driver : @signal.SceneDriver,
   slug : String,

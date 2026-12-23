@@ -95,7 +95,8 @@ fn Ui::bar(
       match (side.get(), middle) {
         (Some(_), true) => { ..base, flex_shrink: 0.0, }
         (Some(w), false) => { ..base.with_w(Pt(w)), flex_shrink: 1.0, }
-        (None, true) => { ..base.with_w(Pt(0.0)), flex_grow: 1.0, }
+        // It asks for what is in it, so that a bar as wide as its content has room for that.
+        (None, true) => { ..base, flex_grow: 1.0, flex_shrink: 1.0, }
         (None, false) => { ..base, flex_shrink: 0.0, }
       }
     })

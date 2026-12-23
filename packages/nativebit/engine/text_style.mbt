@@ -27,8 +27,8 @@ pub(all) enum TextAlign {
 
 ///|
 /// Everything about a paragraph beyond size, color and wrapping. Build one with
-/// `TextStyle::with_format`: only that constructor links the styled layout, so an app whose text
-/// is all plain ships none of it.
+/// `TextStyle::with_format` or `with_family`: only the constructors link the styled layout, so an
+/// app whose text is all plain ships none of it.
 pub struct TextFormat {
   // Bits 0-3 are the face (weight, italic, mono), 5 is the ellipsis, 6-7 the alignment and the
   // rest `max_lines`. Bit 4 is left for `StyledText::packed`.
@@ -200,6 +200,7 @@ pub fn TextStyle::with_format(
       End => 2U
     }
     bits = replace_bits(bits, 3U, 6, v)
+    text_ops.place = place_styled_slot
   }
   if max_lines is Some(n) {
     bits = replace_bits(
@@ -210,13 +211,28 @@ pub fn TextStyle::with_format(
     )
   }
   let line_height = match line_height {
-    Some(v) => max_f(0.0, @nb.sanitize_float(v))
+    Some(v) => {
+      text_ops.space = space_styled_lines
+      max_f(0.0, @nb.sanitize_float(v))
+    }
     None => old.line_height
   }
   {
     ..self,
     format: { bits, line_height, runs: old.runs, ops: Some(text_ops), },
   }
+}
+
+///|
+/// `with_format(family~)` without the rest of the format options: code editors need no more, and
+/// an app that only calls this one links no alignment or line height.
+pub fn TextStyle::with_family(
+  self : TextStyle,
+  family : FontFamily,
+) -> TextStyle {
+  let mono = if family is Mono { 1U } else { 0U }
+  let bits = replace_bits(self.format.bits, 1U, 3, mono)
+  { ..self, format: { ..self.format, bits, ops: Some(text_ops), }, }
 }
 
 ///|
@@ -307,6 +323,9 @@ pub fn TextRun::new(
   if strikethrough {
     attrs = attrs | RunStrikeBit
   }
+  if underline || strikethrough || background.a() != 0 {
+    text_ops.place = place_styled_slot
+  }
   let ink = match color {
     Some(c) => {
       attrs = attrs | RunColorBit
@@ -315,6 +334,24 @@ pub fn TextRun::new(
     None => @nb.Color::transparent()
   }
   { start, end, attrs, ink, background, scale, }
+}
+
+///|
+/// `TextRun::new(start, end, color~)` for syntax colors: an app whose runs all come from here links
+/// no backgrounds or lines.
+pub fn TextRun::colored(
+  start : Int32,
+  end : Int32,
+  color : @nb.Color,
+) -> TextRun {
+  {
+    start,
+    end,
+    attrs: RunColorBit,
+    ink: color,
+    background: @nb.Color::transparent(),
+    scale: 1.0,
+  }
 }
 
 ///|

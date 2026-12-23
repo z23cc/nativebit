@@ -484,7 +484,7 @@ pub fn CodeEditor::display_spans(self : CodeEditor) -> Array[@engine.TextRun] {
     } else {
       @nb.Color::rgb(128, 217, 232)
     }
-    highlights.push(@engine.TextRun::new(at, end, color~))
+    highlights.push(@engine.TextRun::colored(at, end, color))
   }
   overlay_spans(overlay_spans(syntax, highlights), self.secondary_spans())
 }

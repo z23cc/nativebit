@@ -811,7 +811,7 @@ pub fn SceneDriver::mount_code_field(
     flex_shrink: 0.0,
   }
   if line_numbers is Some(color) {
-    let mono = @engine.TextStyle::default().with_format(family=Mono)
+    let mono = @engine.TextStyle::default().with_family(Mono)
     let gutter_style = () => {
       ..mono,
       font_size_pt: size,

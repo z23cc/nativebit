@@ -407,7 +407,7 @@ fn CodeEditor::secondary_spans(self : CodeEditor) -> Array[@engine.TextRun] {
     }
     if start < end &&
       (spans.is_empty() || spans[spans.length() - 1].end <= start) {
-      spans.push(@engine.TextRun::new(start, end, color~))
+      spans.push(@engine.TextRun::colored(start, end, color))
     }
   }
   spans

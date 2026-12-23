@@ -73,7 +73,7 @@ pub fn Ui::code_editor(
     Some({ ..@engine.PaintStyle::default(), bg: self.palette.get().bg_input, })
   })
   let size : Float = 14.0
-  let mono = @engine.TextStyle::default().with_format(family=Mono)
+  let mono = @engine.TextStyle::default().with_family(Mono)
   let text_style = () => {
     ..mono,
     font_size_pt: size,

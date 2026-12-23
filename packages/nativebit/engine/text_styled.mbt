@@ -9,10 +9,13 @@ priv struct TextOps {
   /// What a shape made from the first effective style lacks to be one of the second.
   compare : (TextStyle, TextStyle) -> ShapeChange
   request : (String, TextStyle, Float, UInt32) -> StyledText
-  space : (Scene, Int32, ShapedParagraph) -> ShapedParagraph
+  /// Does nothing until `TextStyle::with_format` sets a line height.
+  mut space : (Scene, Int32, ShapedParagraph) -> ShapedParagraph
+  /// Does nothing until `TextStyle::with_format` aligns text or `TextRun::new` draws beside it, so
+  /// an app that only colors code links neither.
   // A closure and not the port: a trait object would link all of the port's queries into apps
   // that only lay text out.
-  place : (Scene, Int32, Float, (SpanQuery) -> Array[(Float, Float)]) -> Unit
+  mut place : (Scene, Int32, Float, (SpanQuery) -> Array[(Float, Float)]) -> Unit
 }
 
 ///|
@@ -30,8 +33,8 @@ let text_ops : TextOps = {
   effective: effective_style,
   compare: shape_change,
   request: styled_request,
-  space: space_styled_lines,
-  place: place_styled_slot,
+  space: (_, _, sp) => sp,
+  place: (_, _, _, _) => (),
 }
 
 ///|

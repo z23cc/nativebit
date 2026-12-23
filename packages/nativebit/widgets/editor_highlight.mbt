@@ -164,7 +164,7 @@ fn highlight_line(text : StringView) -> Array[@engine.TextRun] {
       None
     }
     if color is Some(color) {
-      spans.push(@engine.TextRun::new(start, end, color~))
+      spans.push(@engine.TextRun::colored(start, end, color))
     }
     continue end
   }

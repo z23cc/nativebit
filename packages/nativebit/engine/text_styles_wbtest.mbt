@@ -418,6 +418,18 @@ test "nodes given one style keep their own decorations and colors" {
 }
 
 ///|
+test "the constructors for code give what the full ones give" {
+  let color = @nb.Color::rgb(9, 8, 7)
+  assert_eq(TextRun::colored(1, 3, color), TextRun::new(1, 3, color~))
+  let style = ten_pt().with_format(align=End, line_height=1.5, weight=Bold)
+  for family in [FontFamily::Mono, Ui] {
+    let next = style.with_family(family)
+    assert_eq(next, style.with_format(family~))
+    assert_eq(next.with_family(Ui), style)
+  }
+}
+
+///|
 test "underline with no ink takes the current paragraph tint when encoded" {
   let style = ten_pt().with_runs([TextRun::new(0, 2, underline=true)])
   let (scene, id) = style_scene("ab", style)

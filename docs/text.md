@@ -89,7 +89,7 @@ RichRun::new("已选 \{count.get()} 项", key=1UL, on_press=() => open_selection
 
 ## 样式区间
 
-引擎层用 [TextRun](../packages/nativebit/engine/text_style.mbt) 表示样式区间。`start` 和 `end` 是 UTF-16 偏移，不含 `end`。用 `Scene::set_text_runs` 或 `NodeHandle::bind_text_runs` 设置，代码编辑器、终端和语法高亮也走这条路径。代码段落就是 `family=Mono` 加上只有颜色的区间。
+引擎层用 [TextRun](../packages/nativebit/engine/text_style.mbt) 表示样式区间。`start` 和 `end` 是 UTF-16 偏移，不含 `end`。用 `Scene::set_text_runs` 或 `NodeHandle::bind_text_runs` 设置，代码编辑器、终端和语法高亮也走这条路径。代码段落就是 `family=Mono` 加上只有颜色的区间，用 `TextStyle::with_family(Mono)` 和 `TextRun::colored(start, end, color)` 构造。结果与 `with_format`、`TextRun::new` 相同，但只用这两个函数的应用不会打包对齐、行高和背景线条的代码。
 
 区间需要按位置排序且互不重叠。重叠、超出文本末尾或切开一个代理对的区间会被跳过。
 
@@ -107,8 +107,8 @@ RichRun::new("已选 \{count.get()} 项", key=1UL, on_press=() => open_selection
 
 | 旧接口 | 新接口 |
 |---|---|
-| `TextSpan::{ start, end, color }` | `TextRun::new(start, end, color~)` |
-| `Scene::set_code_spans(id, Some(spans))` | 样式加上 `with_format(family=Mono)`，再调用 `Scene::set_text_runs(id, Some(runs))` |
+| `TextSpan::{ start, end, color }` | `TextRun::colored(start, end, color)` |
+| `Scene::set_code_spans(id, Some(spans))` | 样式加上 `with_family(Mono)`，再调用 `Scene::set_text_runs(id, Some(runs))` |
 | `NodeHandle::bind_code_spans(f)` | `NodeHandle::bind_text_runs(f)`，`f` 返回数组，没有区间时返回 `[]` |
 | `TextLayoutPort::shape_code(text, size, max_w, spans)` | `TextLayoutPort::shape_styled(request)`，字体和区间都在 `StyledText` 里 |
 | 宿主函数 `shape_code` | 宿主函数 `shape_styled`，参数见 `StyledText::packed` |

@@ -1741,6 +1741,7 @@ pub struct TextRun {
   // private fields
 }
 pub fn TextRun::color(Self) -> @nativebit.Color?
+pub fn TextRun::colored(Int32, Int32, @nativebit.Color) -> Self
 pub fn TextRun::new(Int32, Int32, color? : @nativebit.Color, background? : @nativebit.Color, weight? : FontWeight, italic? : Bool, family? : FontFamily, scale? : Float, underline? : Bool, strikethrough? : Bool) -> Self
 pub fn TextRun::strikethrough(Self) -> Bool
 pub fn TextRun::underline(Self) -> Bool
@@ -1754,6 +1755,7 @@ pub(all) struct TextStyle {
   format : TextFormat
 }
 pub fn TextStyle::default() -> Self
+pub fn TextStyle::with_family(Self, FontFamily) -> Self
 pub fn TextStyle::with_format(Self, weight? : FontWeight, italic? : Bool, family? : FontFamily, align? : TextAlign, line_height? : Float, max_lines? : Int32, ellipsis? : Bool) -> Self
 pub fn TextStyle::with_runs(Self, Array[TextRun]) -> Self
 

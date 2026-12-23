@@ -181,7 +181,9 @@ pub fn EditorAssist::decorate(
       Warning => @nb.Color::rgb(255, 200, 96)
       Info => @nb.Color::rgb(124, 193, 255)
     }
-    result.push(@engine.TextRun::new(item.start.max(covered), item.end, color~))
+    result.push(
+      @engine.TextRun::colored(item.start.max(covered), item.end, color),
+    )
     covered = item.end
   }
   for i in index..<spans.length() {

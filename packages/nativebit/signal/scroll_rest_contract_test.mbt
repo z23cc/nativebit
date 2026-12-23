@@ -3,8 +3,10 @@ test "a second watcher of the same node sees the smooth move in progress" {
   let fx = rest_fx()
   let observer = fx.driver.watch_scroll(fx.scroll.node)
   fx.scroll.set_offset(0.0, 420.0, smooth=true)
-  fx.step(32UL)
-  fx.step(32UL)
+  // One frame arms the timer and the next starts the clock of the move.
+  for _ in 0..<3 {
+    fx.step(32UL)
+  }
   assert_true(observer.offset().1 > 0.0 && observer.offset().1 < 420.0)
   assert_eq(observer.offset(), fx.scroll.offset())
   assert_false(observer.at_rest())

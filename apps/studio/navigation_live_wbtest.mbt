@@ -505,3 +505,45 @@ async test "Studio F2 refuses a dirty origin before opening rename" {
     assert_eq(s.documents[s.path].buffer.selection_range(), (caret, caret))
   })
 }
+
+///|
+async test "Studio F2 rejects a stale reply even when the old range still spells the symbol" {
+  with_live_navigation(
+    (replay, caret) => {
+      let s = replay.studio
+      let session = s.language.unwrap()
+      replay.key(@engine.vk_f2)
+      let name = "good_name"
+      replay.key(@engine.key_code_synthetic_ime, chars=name, interps=[
+        InsertText(-1, 0, name),
+      ])
+      replay.key(@engine.vk_return, chars="\r", interps=[
+        Selector(@engine.sel_insert_newline),
+      ])
+      wait_live_navigation(replay, "rename request", () => {
+        (session.query is Some(q) && q.id is Some(_)) ||
+        !(session.rename.phase.peek() is Pending(_))
+      })
+      assert_true(session.rename.phase.peek() is Pending(_))
+      // A replay frame would poll the reply before the external edit.
+      let client = session.client.unwrap()
+      let deadline = @async.now() + 12_000L
+      while !client.ready() && @async.now() < deadline {
+        @async.sleep(50)
+      }
+      assert_true(client.ready())
+      let path = s.root + "/other.mbt"
+      let changed = "// previously called    project_answer()\n" +
+        @fs.read_text(path)
+      @fs.write_text(path, changed)
+      wait_live_navigation(replay, "rename response", () => {
+        !(session.rename.phase.peek() is Pending(_))
+      })
+      assert_true(session.rename.phase.peek() is Prompt(_))
+      assert_false(replay.nodes().any(n => n.label == "Apply to buffers"))
+      assert_live_rename_unchanged(s, caret)
+      assert_eq(@fs.read_text(path), changed)
+    },
+    saved=true,
+  )
+}

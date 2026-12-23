@@ -65,3 +65,35 @@ test "P1-10 repeated HTML JSON and SQL keep separate edits" {
     assert_eq((d.stats.added, d.stats.deleted), (if i == 2 { 3 } else { 2 }, 2))
   }
 }
+
+///|
+test "mail body markers and unsigned series stay outside the patch" {
+  let mail = "From 12345678 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] change\n\n--- not a header\ndiff --git is a command\n---\n"
+  let mode = "diff --git a/x b/x\nold mode 100644\nnew mode 100755\n"
+  let files = @diff.parse_patch(mail + mode + "\n" + mail + mode)
+  assert_eq(files.length(), 2)
+  assert_eq(files[0].line, 7)
+  assert_eq(files[1].line, 17)
+}
+
+///|
+test "no-prefix rename metadata disambiguates a and b directories" {
+  let files = @diff.parse_patch(
+    "diff --git a/x b/y\nsimilarity index 80%\nrename from a/x\nrename to b/y\n--- a/x\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n",
+  )
+  assert_eq((files[0].old_path, files[0].new_path), ("a/x", "b/y"))
+}
+
+///|
+test "mnemonic git path with spaces keeps both sides" {
+  let p = @diff.parse_patch(
+      "diff --git i/sp ace w/sp ace\nold mode 100644\nnew mode 100755\n",
+    )[0]
+  assert_eq((p.old_path, p.new_path), ("i/sp ace", "w/sp ace"))
+}
+
+///|
+test "git suppressBlankEmpty keeps the empty context line" {
+  let p = @diff.parse_patch("--- a\n+++ b\n@@ -1,2 +1,2 @@\n\n-a\n+b\n")[0]
+  assert_eq(p.apply("\na\n"), "\nb\n")
+}

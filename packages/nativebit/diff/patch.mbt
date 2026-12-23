@@ -181,12 +181,7 @@ fn git_paths(
     s[mid] == 32 &&
     (
       s[:mid] == s[mid + 1:] ||
-      (
-        mid > 2 &&
-        s.has_prefix("a/") &&
-        s[mid + 1:].has_prefix("b/") &&
-        s[2:mid] == s[mid + 3:]
-      )
+      (mid > 2 && s[1] == 47 && s[mid + 2] == 47 && s[2:mid] == s[mid + 3:])
     ) {
     mid
   } else {
@@ -260,11 +255,13 @@ fn parse_hunk(
     guard i < input.length() && !input[i].is_empty() else {
       raise BadPatch(i + 1, "short hunk")
     }
-    let sign = input[i][0].to_int()
+    // Git's diff.suppressBlankEmpty omits the space on blank context lines.
+    let blank = input[i] == "\n"
+    let sign = if blank { 32 } else { input[i][0].to_int() }
     guard sign == 32 || sign == 43 || sign == 45 else {
       raise BadPatch(i + 1, "invalid hunk line")
     }
-    let content = input[i][1:].to_owned()
+    let content = if blank { input[i] } else { input[i][1:].to_owned() }
     i += 1
     let body = if i < input.length() &&
       strip_lf(input[i]) == "\\ No newline at end of file" {
@@ -284,6 +281,29 @@ fn parse_hunk(
     }
   }
   ({ line, header, old_start, new_start, old, new, }, i)
+}
+
+///|
+fn mail_from(s : String) -> Bool {
+  s.has_prefix("From ") && strip_lf(s).has_suffix(" Mon Sep 17 00:00:00 2001")
+}
+
+///|
+/// Skip message text even when it quotes a patch. Without a diffstat separator,
+/// the first git header starts the payload.
+fn mail_payload(input : Array[String], start : Int32) -> Int32 {
+  let mut first : Int32? = None
+  let mut i = start
+  while i < input.length() && !mail_from(input[i]) {
+    if input[i] == "---\n" {
+      return i + 1
+    }
+    if first is None && input[i].has_prefix("diff --git ") {
+      first = Some(i)
+    }
+    i += 1
+  }
+  first.unwrap_or(i)
 }
 
 ///|
@@ -307,6 +327,10 @@ pub fn parse_patch(text : String) -> Array[FilePatch] raise PatchError {
   while i < input.length() {
     let line = i + 1
     let first = strip_lf(input[i])
+    if mail_from(first) {
+      i = mail_payload(input, i + 1)
+      continue
+    }
     let git = first.has_prefix("diff --git ")
     if first.has_prefix("Binary files ") && first.has_suffix(" differ") {
       let paths = first[13:first.length() - 7]
@@ -348,7 +372,9 @@ pub fn parse_patch(text : String) -> Array[FilePatch] raise PatchError {
     }
     while i < input.length() {
       let s = strip_lf(input[i])
-      if s.has_prefix("diff --git ") || (!git && s.has_prefix("Binary files ")) {
+      if mail_from(s) ||
+        s.has_prefix("diff --git ") ||
+        (!git && s.has_prefix("Binary files ")) {
         break
       }
       if s.has_prefix("--- ") {
@@ -358,9 +384,15 @@ pub fn parse_patch(text : String) -> Array[FilePatch] raise PatchError {
         guard i + 1 < input.length() && input[i + 1].has_prefix("+++ ") else {
           raise BadPatch(i + 2, "expected +++")
         }
-        old_path = path(s[4:].to_owned(), i + 1)
-        new_path = path(strip_lf(input[i + 1])[4:].to_owned(), i + 2)
-        if prefixed {
+        let before = path(s[4:].to_owned(), i + 1)
+        let after = path(strip_lf(input[i + 1])[4:].to_owned(), i + 2)
+        // Rename and copy records use bare names even with --no-prefix.
+        let bare = (status == Renamed || status == Copied) &&
+          before == old_path &&
+          after == new_path
+        old_path = before
+        new_path = after
+        if prefixed && !bare {
           if old_path.has_prefix("a/") {
             old_path = old_path[2:].to_owned()
           }

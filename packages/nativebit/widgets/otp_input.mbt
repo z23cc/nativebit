@@ -99,7 +99,7 @@ pub fn Ui::otp_input(
   enabled~ : () -> Bool = always,
   error~ : () -> String = no_error,
   show_label~ : Bool = true,
-  cell_pt~ : Float = 38.0,
+  cell_pt~ : Float = 36.0,
 ) -> @signal.NodeHandle {
   let length = length.max(1)
   let fit = (text : String) => {

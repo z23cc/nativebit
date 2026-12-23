@@ -1,0 +1,305 @@
+///|
+/// Fixed dates, so the page looks the same on every day.
+fn demo_day(day : Int32) -> @widgets.CalendarDate {
+  @widgets.CalendarDate::new(2026, 12, day).unwrap()
+}
+
+///|
+fn demo_time(hour : Int32, minute : Int32) -> @widgets.TimeOfDay {
+  @widgets.TimeOfDay::new(hour, minute).unwrap()
+}
+
+///|
+fn inputs_page(
+  demo : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let ui = demo.ui
+  let off = () => false
+  demo.section(
+    sc,
+    page,
+    "Number input",
+    "Hold a button to repeat. Shift steps by ten.",
+    body => {
+      let count = sc.signal(3.0)
+      ui.number_input(
+        sc,
+        body,
+        1501UL,
+        "Seats",
+        () => count.get(),
+        v => count.set(v),
+        min=1.0,
+        max=50.0,
+      )
+      |> ignore
+      let ratio = sc.signal(0.2)
+      ui.number_input(
+        sc,
+        body,
+        1502UL,
+        "Opacity",
+        () => ratio.get(),
+        v => ratio.set(v),
+        min=0.0,
+        max=1.0,
+        step=0.1,
+        precision=2,
+      )
+      |> ignore
+      ui.number_input(
+        sc,
+        body,
+        1503UL,
+        "Disabled",
+        () => 12.0,
+        _ => (),
+        enabled=off,
+      )
+      |> ignore
+    },
+  )
+  demo.section(sc, page, "One-time code", "Paste 123-456 into any cell.", body => {
+    let code = sc.signal("123")
+    let done = sc.signal("")
+    ui.otp_input(
+      sc,
+      body,
+      1511UL,
+      "Code",
+      () => code.get(),
+      v => code.set(v),
+      on_complete=v => done.set(v),
+      groups=[3, 3],
+    )
+    |> ignore
+    demo.note(sc, body, () => {
+      if done.get().is_empty() {
+        "Waiting for six digits."
+      } else {
+        "Entered \{done.get()}."
+      }
+    })
+    let pin = sc.signal("42")
+    ui.otp_input(
+      sc,
+      body,
+      1512UL,
+      "PIN",
+      () => pin.get(),
+      v => pin.set(v),
+      length=4,
+      masked=true,
+      error=() => if pin.get().length() < 4 { "Four digits" } else { "" },
+    )
+    |> ignore
+    ui.otp_input(
+      sc,
+      body,
+      1513UL,
+      "Disabled",
+      () => "A7",
+      _ => (),
+      length=4,
+      kind=Alphanumeric,
+      enabled=off,
+    )
+    |> ignore
+  })
+  demo.section(sc, page, "Time field", "Type digits, or use the arrow keys.", body => {
+    let at = sc.signal(demo_time(9, 30))
+    ui.time_field(
+      sc,
+      body,
+      1521UL,
+      "Opens, 09:00 to 17:00",
+      () => at.get(),
+      v => at.set(v),
+      min=demo_time(9, 0),
+      max=demo_time(17, 0),
+    )
+    |> ignore
+    ui.time_field(
+      sc,
+      body,
+      1522UL,
+      "With seconds, 12 hour",
+      () => at.get(),
+      v => at.set(v),
+      seconds=true,
+      hour12=true,
+    )
+    |> ignore
+    ui.time_field(
+      sc,
+      body,
+      1523UL,
+      "Disabled",
+      () => at.get(),
+      _ => (),
+      enabled=off,
+    )
+    |> ignore
+  })
+  demo.section(
+    sc,
+    page,
+    "Multi-select",
+    "Picked options are tags. Backspace removes the last.",
+    body => {
+      let picked : @signal.Signal[Array[UInt64]] = sc.signal([1UL, 3UL, 4UL])
+      let model = sc.signal(@widgets.SelectModel::closed())
+      let options = [
+        "Rust", "MoonBit", "Swift", "Kotlin", "Zig", "OCaml", "Haskell", "Go",
+      ].mapi((i, name) => @widgets.SelectOption::new((i + 1).to_uint64(), name))
+      ui.multi_select(
+        sc,
+        body,
+        1531UL,
+        "Languages",
+        () => options,
+        () => picked.get(),
+        v => picked.set(v),
+        model,
+        placeholder="Pick languages",
+        max_tags=2,
+        width=260.0,
+      )
+      |> ignore
+      let shut = sc.signal(@widgets.SelectModel::closed())
+      ui.multi_select(
+        sc,
+        body,
+        1532UL,
+        "Disabled",
+        () => options,
+        () => [2UL],
+        _ => (),
+        shut,
+        enabled=off,
+        width=260.0,
+      )
+      |> ignore
+    },
+  )
+  demo.section(sc, page, "Tags", "Delete removes the focused tag.", body => {
+    let tags = sc.signal([
+      @widgets.Choice::new(1UL, "Owner", disabled=true),
+      @widgets.Choice::new(2UL, "Design"),
+      @widgets.Choice::new(3UL, "Urgent"),
+      @widgets.Choice::new(4UL, "Q4"),
+    ])
+    ui.tag_group(sc, body, 1541UL, "Labels", () => tags.get(), k => {
+      tags.update(all => all.filter(t => t.key != k))
+    })
+    |> ignore
+    let line = demo.line(sc, body)
+    ui.tag(sc, line, 1542UL, () => "Plain") |> ignore
+    ui.tag(sc, line, 1543UL, () => "Success", tone=Success) |> ignore
+    ui.tag(sc, line, 1544UL, () => "Disabled", on_remove=() => (), enabled=off)
+    |> ignore
+  })
+  demo.section(sc, page, "Shortcut input", "Click, then press the keys.", body => {
+    let primary = ui.driver.primary_mod()
+    let chord = sc.signal(@engine.chord_char(primary | @engine.mod_shift, 'k'))
+    ui.shortcut_input(
+      sc,
+      body,
+      1551UL,
+      "Open palette",
+      () => chord.get(),
+      v => chord.set(v),
+      validate=c => {
+        if (c & (@engine.mod_ctrl | @engine.mod_alt | @engine.mod_meta)) == 0U {
+          "Add Control, Option or Command"
+        } else {
+          ""
+        }
+      },
+    )
+    |> ignore
+    let none = sc.signal(0U)
+    ui.shortcut_input(sc, body, 1552UL, "New tab", () => none.get(), v => {
+      none.set(v)
+    })
+    |> ignore
+    ui.shortcut_input(
+      sc,
+      body,
+      1553UL,
+      "Disabled",
+      () => @engine.chord_char(primary, 'q'),
+      _ => (),
+      enabled=off,
+    )
+    |> ignore
+  })
+  demo.section(sc, page, "Range slider", "At least 10 apart.", body => {
+    let price = sc.signal((20.0, 65.0))
+    ui.range_slider(
+      sc,
+      body,
+      1561UL,
+      "Price",
+      () => price.get(),
+      v => price.set(v),
+      max=100.0,
+      step=5.0,
+      min_distance=10.0,
+    )
+    |> ignore
+    demo.note(sc, body, () => {
+      let (low, high) = price.get()
+      "\{low.to_int()} to \{high.to_int()}"
+    })
+    ui.range_slider(
+      sc,
+      body,
+      1562UL,
+      "Disabled",
+      () => (0.3, 0.3),
+      _ => (),
+      enabled=off,
+    )
+    |> ignore
+  })
+  demo.section(sc, page, "Calendar", "A single date, weekends refused.", body => {
+    let day = sc.signal(Some(demo_day(17)))
+    ui.calendar(
+      sc,
+      body,
+      1571UL,
+      "Due date",
+      () => day.get(),
+      d => day.set(Some(d)),
+      selectable=d => d.weekday() < 5,
+      today=() => Some(demo_day(9)),
+    )
+    |> ignore
+  })
+  demo.section(
+    sc,
+    page,
+    "Range calendar",
+    "Pick the first day, then the last.",
+    body => {
+      let stay = sc.signal(
+        Some(@widgets.DateRange::new(demo_day(9), demo_day(16))),
+      )
+      ui.range_calendar(
+        sc,
+        body,
+        1572UL,
+        "Stay",
+        () => stay.get(),
+        r => stay.set(Some(r)),
+        min=demo_day(3),
+        week_start=Sunday,
+        today=() => Some(demo_day(9)),
+      )
+      |> ignore
+    },
+  )
+}

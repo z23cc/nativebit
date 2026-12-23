@@ -93,7 +93,7 @@ fn CalendarDate::step(self : CalendarDate, delta : Int32) -> CalendarDate {
 
 ///|
 /// The day of the week: 0 is Monday. 0001-01-01 was a Monday.
-fn CalendarDate::weekday(self : CalendarDate) -> Int32 {
+pub fn CalendarDate::weekday(self : CalendarDate) -> Int32 {
   let y = self.year - 1
   let mut days = 365 * y + y / 4 - y / 100 + y / 400 + self.day - 1
   for month in 1..<self.month {
@@ -570,7 +570,7 @@ fn Ui::calendar_month(
 
 ///|
 /// The size of the mark under today's number.
-let today_mark_pt : Float = 4.0
+let today_mark_pt : Float = 3.0
 
 ///|
 fn Ui::calendar_day(
@@ -634,8 +634,8 @@ fn Ui::calendar_day(
       .with_w(Pt(today_mark_pt))
       .with_h(Pt(today_mark_pt)),
       flex_shrink: 0.0,
-      margin_t: -2.0,
-      margin_b: 2.0 - today_mark_pt,
+      margin_t: -0.5,
+      margin_b: 0.5 - today_mark_pt,
     })
     dot.bind_paint(() => {
       Some({

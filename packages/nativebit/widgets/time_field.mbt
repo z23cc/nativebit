@@ -277,7 +277,7 @@ pub fn Ui::time_field(
         0UL,
         () => ":",
         size=m => m.font_size_pt,
-        color=p => p.text_muted,
+        color=p => if enabled() { p.text_muted } else { p.text_disabled },
       )
       self.driver.set_ax_hidden(colon, true) |> ignore
     }

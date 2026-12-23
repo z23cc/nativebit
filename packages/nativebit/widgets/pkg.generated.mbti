@@ -129,6 +129,7 @@ pub struct CalendarDate {
 }
 pub fn CalendarDate::iso(Self) -> String
 pub fn CalendarDate::new(Int32, Int32, Int32) -> Self?
+pub fn CalendarDate::weekday(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub struct Choice {

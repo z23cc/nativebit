@@ -45,6 +45,7 @@ fn pages() -> Array[Page] {
       build: disclosure_page,
     },
     { id: 104UL, slug: "feedback", title: "Feedback", build: feedback_page, },
+    { id: 105UL, slug: "inputs", title: "Inputs", build: inputs_page, },
   ]
 }
 

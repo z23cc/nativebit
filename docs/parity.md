@@ -41,13 +41,13 @@
 | Slider | 有 | `slider` |
 | Date picker | 有 | `date_picker` |
 | Form | 有 | `FormField` 与校验 |
-| Calendar | P31 | 从日期选择器中拆出独立月历，支持范围选择 |
-| Number input | P31 | 步进、范围、按住连发 |
-| OTP input | P31 | 分格输入、整段粘贴 |
-| Time field | P31 | 时、分、秒分段编辑 |
-| Multi-select、Tags | P31 | 多选下拉与可移除标签 |
-| Shortcut input | P31 | 录制快捷键 |
-| Range slider | P31 | 双滑块 |
+| Calendar | 有 | `calendar`、`range_calendar`，日期选择器共用同一月历 |
+| Number input | 有 | `number_input`，支持步进、范围、精度与按住连发 |
+| OTP input | 有 | `otp_input`，分格输入、整段粘贴、可遮盖 |
+| Time field | 有 | `time_field`，时、分、秒与上下午分段编辑 |
+| Multi-select、Tags | 有 | `multi_select`、`tag`、`tag_group`。标签单行横向滚动，换行显示后续再做 |
+| Shortcut input | 有 | `shortcut_input`、`chord_label` |
+| Range slider | 有 | `range_slider`，双滑块不交叉，可设最小间距 |
 | Color picker | P35 | 依赖 P34 的渐变 |
 | Emoji picker | P35 | 三个宿主都已支持彩色字形，缺分类与检索数据 |
 | Wheel picker、Number pad | P35 | 触屏优先的控件 |

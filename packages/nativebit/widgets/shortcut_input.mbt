@@ -266,6 +266,9 @@ pub fn Ui::shortcut_input(
       "Press keys…"
     } else if caption().is_empty() {
       placeholder
+    } else if !enabled() {
+      // A key cap has no disabled look, so the chord is plain text in the disabled colour.
+      caption()
     } else {
       ""
     }

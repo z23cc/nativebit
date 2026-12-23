@@ -69,7 +69,7 @@ fn drag_inside(event : @signal.DragEvent) -> Bool {
 
 ///|
 /// The focus ring of a region that takes keyboard focus and has no other state to show.
-fn Ui::bind_focus_ring(self : Ui, node : @signal.NodeHandle) -> Unit {
+pub fn Ui::bind_focus_ring(self : Ui, node : @signal.NodeHandle) -> Unit {
   node.bind_style_deltas(() => {
     [
       {

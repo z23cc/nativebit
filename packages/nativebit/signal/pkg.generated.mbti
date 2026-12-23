@@ -162,6 +162,7 @@ pub fn DispatchLog::stale_ime(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) struct DragEvent {
+  mods : UInt32
   phase : @engine.PointerPhase
   x : Float
   y : Float

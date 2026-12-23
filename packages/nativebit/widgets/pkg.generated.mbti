@@ -1120,6 +1120,7 @@ pub fn Ui::alert_dialog(Self, @signal.Scope, UInt64, () -> Bool, String, () -> S
 pub fn Ui::avatar(Self, @signal.Scope, @signal.NodeHandle, () -> String, size_pt? : Float, key? : UInt64, image? : () -> @signal.ImageSource) -> @signal.NodeHandle
 pub fn Ui::avatar_group(Self, @signal.Scope, @signal.NodeHandle, String, () -> Array[String], max? : Int32, size_pt? : Float, key? : UInt64, images? : () -> Array[@signal.ImageSource?]) -> @signal.NodeHandle
 pub fn Ui::badge(Self, @signal.Scope, @signal.NodeHandle, () -> String, tone? : () -> Tone, variant? : ControlVariant, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::bind_focus_ring(Self, @signal.NodeHandle) -> Unit
 pub fn Ui::breadcrumb(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[Choice], (UInt64) -> Unit, label? : String, limit? : Int32, enabled? : () -> Bool, more_label? : String) -> @signal.NodeHandle
 pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, focusable? : Bool, variant? : ControlVariant, tone? : Tone, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::calendar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate?, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle

@@ -19,6 +19,7 @@ priv struct DragSession {
   /// The press's host event time, its number and modifiers.
   down_ns : UInt64
   press_no : UInt32
+  mut mods : UInt32
   down_mods : UInt32
   /// Whether the release would click something.
   mut on_control : Bool
@@ -341,6 +342,7 @@ fn SceneDriver::apply_pointer_inner(
         return
       }
       guard !self.check_pointer() else { return }
+      ds.mods = mods
       ds.move_to(x, y)
       (h.deliver)(ds, Move)
     }
@@ -351,6 +353,7 @@ fn SceneDriver::apply_pointer_inner(
         self.extend_text_selection(ts, x, y)
       }
       if s.drag is Some(ds) {
+        ds.mods = mods
         ds.move_to(x, y)
       }
       self.end_pointer(Up) |> ignore

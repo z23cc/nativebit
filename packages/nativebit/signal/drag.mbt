@@ -11,6 +11,7 @@
 /// when no such node has one.
 #derive(Eq, Debug)
 pub(all) struct DragEvent {
+  mods : UInt32
   phase : @engine.PointerPhase
   x : Float
   y : Float
@@ -61,6 +62,7 @@ fn DragSession::event(
 ) -> DragEvent {
   {
     phase,
+    mods: self.mods,
     x: self.last_x,
     y: self.last_y,
     start_x: self.start_x,
@@ -151,6 +153,7 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
         down_ns: ns,
         press_no: self.presses,
         on_control: false,
+        mods,
         down_mods: mods,
         claimed: false,
       })

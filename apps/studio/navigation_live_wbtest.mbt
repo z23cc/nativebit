@@ -386,3 +386,122 @@ async test "Studio refuses a project symbol replaced after search results appear
     @fs.write_text(path, old)
   })
 }
+
+///|
+fn assert_live_rename_unchanged(s : Studio, caret : Int32) -> Unit raise {
+  assert_eq(s.path, "sample.mbt")
+  assert_eq(s.documents.length(), 1)
+  let source = s.documents[s.path]
+  assert_eq(
+    source.buffer.text(),
+    "pub fn sample() -> Int { project_answer() }\n",
+  )
+  assert_eq(source.buffer.selection_range(), (caret, caret))
+  assert_false(source.dirty())
+  assert_false(source.buffer.can_undo())
+}
+
+///|
+async fn preview_live_rename(replay : LifecycleReplay, caret : Int32) -> AxNode {
+  replay.key(@engine.vk_f2)
+  assert_true(replay.node("Rename symbol").role is ModalDialog)
+  let input = replay.node("New name")
+  assert_true(input.focused)
+  assert_eq(input.value, "")
+  let name = "renamed_answer"
+  replay.key(@engine.key_code_synthetic_ime, chars=name, interps=[
+    InsertText(-1, 0, name),
+  ])
+  let apply = "Apply to buffers"
+  assert_false(replay.nodes().any(n => n.label == apply))
+  replay.key(@engine.vk_return, chars="\r", interps=[
+    Selector(@engine.sel_insert_newline),
+  ])
+  wait_live_navigation(replay, apply, () => {
+    replay.nodes().any(n => n.label == apply && n.role is Button)
+  })
+  assert_live_rename_unchanged(replay.studio, caret)
+  replay.node(apply)
+}
+
+///|
+async test "Studio F2 previews before applying three drafts with independent editor undo" {
+  with_live_navigation(
+    (replay, caret) => {
+      let s = replay.studio
+      let editor = replay.node("Code editor")
+      let files = ["sample.mbt", "lib.mbt", "other.mbt"]
+      let saved : Map[String, String] = Map([])
+      for path in files {
+        saved[path] = @fs.read_text(s.root + "/" + path)
+      }
+      ignore(preview_live_rename(replay, caret))
+      replay.key(@engine.vk_escape, interps=[
+        Selector(@engine.sel_cancel_operation),
+      ])
+      replay.assert_editor_focus(editor)
+      assert_live_rename_unchanged(s, caret)
+      let apply = preview_live_rename(replay, caret)
+      for path in files {
+        assert_eq(@fs.read_text(s.root + "/" + path), saved[path])
+      }
+      assert_true(replay.press(apply))
+      replay.frame()
+      assert_eq(s.documents.length(), 3)
+      for path in files {
+        let doc = s.documents[path]
+        assert_eq(
+          doc.buffer.text(),
+          saved[path].replace(old="project_answer", new="renamed_answer"),
+        )
+        assert_true(doc.dirty())
+        assert_true(doc.buffer.can_undo())
+        assert_eq(@fs.read_text(s.root + "/" + path), saved[path])
+      }
+      for path in files {
+        let doc = s.documents[path]
+        s.send(PickBuffer(doc.key.to_uint()))
+        replay.frame()
+        assert_eq(s.path, path)
+        assert_true(replay.node("Code editor").focused)
+        assert_true(doc.dirty())
+        replay.key(6U, modifiers=@engine.mod_meta, chars="z")
+        assert_eq(doc.buffer.text(), saved[path])
+        assert_false(doc.dirty())
+      }
+    },
+    saved=true,
+  )
+}
+
+///|
+async test "Studio F2 aborts the whole rename when an unopened caller changes after preview" {
+  with_live_navigation(
+    (replay, caret) => {
+      let s = replay.studio
+      let apply = preview_live_rename(replay, caret)
+      let path = s.root + "/other.mbt"
+      let changed = @fs.read_text(path) + "// external edit\n"
+      @fs.write_text(path, changed)
+      assert_true(replay.press(apply))
+      replay.frame()
+      assert_live_rename_unchanged(s, caret)
+      assert_eq(@fs.read_text(path), changed)
+    },
+    saved=true,
+  )
+}
+
+///|
+async test "Studio F2 refuses a dirty origin before opening rename" {
+  with_live_navigation((replay, caret) => {
+    let s = replay.studio
+    let editor = replay.node("Code editor")
+    replay.key(@engine.vk_f2)
+    assert_false(replay.nodes().any(n => n.label == "Rename symbol"))
+    replay.assert_editor_focus(editor)
+    assert_true(s.language.unwrap().query is None)
+    assert_eq(s.documents.length(), 1)
+    assert_eq(s.documents[s.path].buffer.selection_range(), (caret, caret))
+  })
+}

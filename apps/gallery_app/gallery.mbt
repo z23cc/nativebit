@@ -518,6 +518,7 @@ fn card(
   parent : @signal.NodeHandle,
   height : (Mode) -> Float,
   grows~ : Bool = false,
+  inline~ : () -> Bool = () => false,
 ) -> @signal.NodeHandle {
   let c = s.ui.surface(
     sc,
@@ -532,7 +533,17 @@ fn card(
   )
   c.bind_layout(() => {
     let m = s.mode.get()
-    card_layout(m, height(m), grows)
+    if inline() {
+      {
+        ..card_layout(m, 52.0, false),
+        direction: Row,
+        align_items: Center,
+        pad_t: 6.0,
+        pad_b: 6.0,
+      }
+    } else {
+      card_layout(m, height(m), grows)
+    }
   })
   c
 }
@@ -1110,9 +1121,10 @@ fn schedule_panels(
     width~,
   )
   |> ignore
-  let preview = card(s, sc, right, m => pick(m, 150.0, 180.0, 272.0))
-  // Keep the committed city above the fold while the inline choices are open.
-  let show_clock = () => !(s.mode.get().short && s.picker.get().open)
+  // Keep Date mounted and in the focus traversal while the zone list is expanded.
+  let inline = () => s.mode.get().compact && s.picker.get().open
+  let preview = card(s, sc, right, m => pick(m, 150.0, 180.0, 272.0), inline~)
+  let show_clock = () => !inline()
   when(s, sc, preview, show_clock, (bsc, w) => {
     label(s, bsc, w, () => "Daily digest", 20.0, primary_text) |> ignore
   })
@@ -1137,10 +1149,16 @@ fn schedule_panels(
     primary_text,
   )
   |> ignore
-  s.ui.divider(sc, preview) |> ignore
-  s.ui.date_picker(sc, preview, 42UL, "Date", () => s.date.get(), d => {
-    s.date.set(d)
-  })
+  when(s, sc, preview, show_clock, (bsc, w) => s.ui.divider(bsc, w) |> ignore)
+  s.ui.date_picker(
+    sc,
+    preview,
+    42UL,
+    "Date",
+    () => s.date.get(),
+    d => s.date.set(d),
+    width=136.0,
+  )
   |> ignore
 }
 

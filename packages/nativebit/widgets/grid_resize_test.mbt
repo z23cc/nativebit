@@ -50,13 +50,21 @@ fn ResizeGrid::check_widths(
   let mut x = self.f.scene().abs_rect(self.grid.header.id()).unwrap().x
   for col, id in [10UL, 20UL, 30UL] {
     let header = self.f.key_rect(@widgets.data_grid_header_key(dg_key, id))
-    assert_eq(header.w, expected[col])
+    let width = if id == 30UL {
+      header.w
+    } else {
+      let handle = self.f.key_rect(@widgets.data_grid_resize_key(dg_key, id))
+      assert_eq(handle.x, header.x + header.w)
+      assert_true(handle.w > 0.0)
+      header.w + handle.w
+    }
+    assert_eq(width, expected[col])
     assert_eq(header.x, x)
-    x += header.w
+    x += width
     for cell in self.cells {
       if cell.0 == col {
         let body = self.f.scene().abs_rect(cell.1).unwrap()
-        assert_eq(body.w, header.w)
+        assert_eq(body.w, width)
         assert_eq(body.x, header.x)
       }
     }
@@ -181,4 +189,18 @@ test "data grid resizing keeps the mounted rows, cells, header and handle" {
   g.check_widths([80.0, 100.0, 140.0])
   assert_eq(g.cells, cells)
   assert_eq(ids(), before)
+}
+
+///|
+test "data grid header key focuses and sorts with a resize handle" {
+  let g = make_resize_grid({})
+  let key = @widgets.data_grid_header_key(dg_key, 10UL)
+  g.f.ax() |> ignore
+  assert_true(g.f.driver.push_ax_action(2, key))
+  g.f.frame()
+  assert_true(g.f.on(key))
+  assert_true(g.f.driver.push_ax_action(1, key))
+  g.f.frame()
+  assert_eq(g.sorts, [{ column: 10UL, dir: Ascending, }])
+  assert_true(g.sizes.peek().is_empty())
 }

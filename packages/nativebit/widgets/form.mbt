@@ -146,7 +146,7 @@ pub fn Form::reset_validation(self : Form) -> Unit {
 /// A validator that rejects empty and whitespace-only text.
 pub fn required(message : String) -> (String) -> String {
   text => {
-    if text.trim().is_empty() {
+    if text.iter().all(ch => ch.is_whitespace()) {
       if message.is_empty() {
         "Required"
       } else {

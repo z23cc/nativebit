@@ -887,9 +887,19 @@ fn View::table(
           @engine.chord_key(@engine.mod_shift, @engine.vk_f10),
           () => {
             let i = d.list_cursor(list)
-            if list.row_id(i) is Some(id) && d.scene().abs_rect(id) is Some(r) {
-              self.send(Context(i, r.x + 12.0, r.y + r.h))
+            guard i >= 0 && i < total() else { return }
+            let scene = d.scene()
+            guard scene.abs_rect(list.node().id()) is Some(view) else { return }
+            // Wheel scrolling can unmount the cursor row without changing the cursor.
+            let y = if list.row_id(i) is Some(id) &&
+              scene.abs_rect(id) is Some(row) &&
+              row.y < view.y + view.h &&
+              row.y + row.h > view.y {
+              (row.y + row.h).min(view.y + view.h)
+            } else {
+              view.y + 12.0
             }
+            self.send(Context(i, view.x + 12.0, y))
           },
         ),
         (@engine.chord_key(0U, @engine.vk_page_down), () => page_by(1)),

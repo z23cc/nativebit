@@ -563,8 +563,18 @@ pub fn Ui::data_grid_header(
     })
   })
   for i, col in layout.columns {
-    let slot = self.add_box(sc, header, data_grid_header_key(key, col.id))
     let resize = if col.width_pt > 0.0 { layout.resize } else { None }
+    // The public key targets the header action, never the two-control wrapper.
+    let cell_key = data_grid_header_key(key, col.id)
+    let slot = self.add_box(
+      sc,
+      header,
+      if resize is Some(_) {
+        0UL
+      } else {
+        cell_key
+      },
+    )
     slot.bind_layout(() => {
       ..@engine.LayoutStyle::default()
       .with_w(Pt(layout.widths.get()[i]))
@@ -585,7 +595,7 @@ pub fn Ui::data_grid_header(
       },
     })
     let cell = if resize is Some(_) {
-      self.add_box(sc, slot, 0UL)
+      self.add_box(sc, slot, cell_key)
     } else {
       slot
     }

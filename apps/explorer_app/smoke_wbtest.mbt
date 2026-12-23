@@ -47,3 +47,32 @@ test "smoke: a search runs in frame steps and commits its matches" {
   assert_eq(r.s().page, Matches)
   assert_eq(r.s().rows.length(), 100000 / 6 + 1)
 }
+
+///|
+test "Shift+F10 opens the cursor menu even when wheel scrolling unmounts that row" {
+  for dist in [0.0F, 1600.0F] {
+    let r = rig(initial=initial_state())
+    let first = r.visible_row(0)
+    r.click(first)
+    let { x, y, w, h, } = first.rect
+    if dist > 0.0 {
+      assert_true(
+        r
+        .driver()
+        .push_scroll(x + w / 2.0, y + h / 2.0, 0.0, dist, precise=true),
+      )
+      r.tick(settle=true)
+    }
+    let table = r.app.table().unwrap()
+    let mounted = table.row_id(0) is Some(_)
+    let tier = r
+      .driver()
+      .push_key(@signal.KeyInput::key(@engine.vk_f10, mods=@engine.mod_shift))
+    r.tick(settle=true)
+    assert_eq(mounted, dist == 0.0)
+    assert_true(tier is L3)
+    assert_true(r.app.menu_open())
+    assert_eq(r.app.cursor(), 0)
+    assert_eq(r.s().grid.selected_key, Some(1UL))
+  }
+}

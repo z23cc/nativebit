@@ -761,3 +761,43 @@ test "Schedule date and calendar days are reachable on short and wide windows" {
     assert_true(r.focus_is(role_combo, "Date"))
   }
 }
+
+///|
+test "Unicode whitespace cannot overwrite the last submitted name" {
+  let role_error_message = 24U
+  for blank in ["   ", "\u00a0", "\u3000"] {
+    let r = rig()
+    r.click(r.node(role_text_field, "Display name"))
+    r.press(@engine.vk_return) |> ignore
+    let s = r.g.state.unwrap()
+    s.input.select_all() |> ignore
+    assert_true(r.driver().push_paste(blank))
+    r.frame()
+    r.press(@engine.vk_return) |> ignore
+    assert_eq(r.g.input_text(), blank)
+    assert_eq(r.g.submitted(), "Ada")
+    assert_true(r.has_node(role_error_message, "Enter a name"))
+  }
+}
+
+///|
+test "Tab from an expanded time zone list reaches Date on a compact window" {
+  for (w, h) in [(320.0F, 480.0F), (390.0F, 480.0F), (390.0F, 600.0F)] {
+    let r = rig(w~, h~)
+    r.click(r.node(role_tab, "Schedule"))
+    r.press(@engine.vk_tab) |> ignore
+    assert_true(r.focus_is(role_combo, "Time zone"))
+    r.press(@engine.vk_space) |> ignore
+    let _ = r.time_zone("London", active="London")
+    let date = r.node(role_combo, "Date")
+    let city = r.node(role_static, "London local time")
+    assert_true(
+      date.y + date.h <= h && date.x + date.w <= w && city.x + city.w <= date.x,
+    )
+    r.press(@engine.vk_tab) |> ignore
+    assert_true(r.focus_is(role_combo, "Date"))
+    r.press(@engine.vk_return) |> ignore
+    assert_true(r.has_node(role_option, "2026-12-22"))
+    assert_false(r.g.dark())
+  }
+}

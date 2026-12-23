@@ -80,8 +80,37 @@ pub fn Ui::kbd(
 }
 
 ///|
-/// The letters that stand for a name: the first of its first and last words, upper case where
-/// the script has one. A name without letters gives "?".
+/// Upper case for the scripts names are commonly written in. The core library maps ASCII only.
+fn upper(c : Char) -> Char {
+  let code = c.to_int()
+  let mapped = match code {
+    0x61..<=0x7A => code - 0x20
+    0xE0..<=0xF6 | 0xF8..<=0xFE => code - 0x20
+    0xFF => 0x178
+    // Latin Extended-A in pairs; the parity turns over inside the block.
+    0x100..<=0x130 | 0x132..<=0x137 | 0x14A..<=0x177 => code & -2
+    0x139..<=0x148 | 0x179..<=0x17E =>
+      if code % 2 == 0 {
+        code - 1
+      } else {
+        code
+      }
+    0x3AC => 0x386
+    0x3AD..<=0x3AF => code - 0x25
+    0x3B1..<=0x3C1 | 0x3C3..<=0x3CB => code - 0x20
+    0x3CC => 0x38C
+    0x3CD | 0x3CE => code - 0x3F
+    0x430..<=0x44F => code - 0x20
+    0x450..<=0x45F => code - 0x50
+    0x561..<=0x586 => code - 0x30
+    _ => code
+  }
+  mapped.to_char().unwrap_or(c)
+}
+
+///|
+/// The letters that stand for a name: the first character of its first and last words, in upper
+/// case for Latin, Greek, Cyrillic and Armenian. An empty name gives "?".
 pub fn initials(name : String) -> String {
   let words = name
     .split(" ")
@@ -90,7 +119,7 @@ pub fn initials(name : String) -> String {
     .to_array()
   let first = (w : String) => {
     match w.iter().next() {
-      Some(c) => c.to_ascii_uppercase().to_string()
+      Some(c) => upper(c).to_string()
       None => ""
     }
   }

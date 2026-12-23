@@ -86,7 +86,7 @@
 | Scroll area、Scrollbar | P33 | 溢出内容已能滚动，缺滚动条、翻页键和滚动位置接口 |
 | Drag and drop、Sortable | P33 | 列表与网格内重排 |
 | Swipe row | P35 | 触屏优先 |
-| 换行排列、单项对齐 | P34 | 引擎布局缺 `flex-wrap` 和 `align-self` |
+| 换行排列、单项对齐 | 有 | 布局字段 `flex_wrap`（仅横向）和 `align_self` |
 | Grid layout | 部分 | `grid` 按列排布，缺跨行跨列 |
 | Safe area | 宿主 | 只对移动端有意义 |
 
@@ -125,11 +125,12 @@
 
 ## 已知缺陷
 
-- 在 1 倍缩放下，带裁切的单行文本偶尔少画最下面一行像素，字母 g、y 的下沿会缺一截。裁切框和文字起点分别取整造成，P34 随文本改动一起修复。
+- 滚动区域里露在外面的控件，用 Tab 走不到。P33 改为聚焦时自动滚动到可见处。
+- 持有焦点的控件被移除后焦点丢失，下一次 Tab 从窗口开头重新开始。P33 改为从原位置继续。
 
 ## 查看组件
 
-`apps/catalog` 按组展示全部控件，每组一页，窄于 640 pt 时侧栏变成下拉菜单。`apps/catalog_mac` 是它的 macOS 入口：
+`apps/catalog` 按组展示 P30 以后新增的控件，每组一页，窄于 640 pt 时侧栏变成下拉菜单。更早的控件见 [Gallery](../apps/gallery_app/)。`apps/catalog_mac` 是目录应用的 macOS 入口：
 
 ```sh
 bash scripts/build_macos_host.sh

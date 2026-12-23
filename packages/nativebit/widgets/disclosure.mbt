@@ -9,7 +9,7 @@ fn no_keys() -> Array[(UInt32, () -> Unit)] {
 
 ///|
 /// The button that shows and hides a region: an open mark, then the label. `keys` adds chords to
-/// its own Space and Return.
+/// its own Space and Return. While `stuck()` a press changes nothing, so AX is not told it would.
 fn Ui::disclosure_header(
   self : Ui,
   sc : @signal.Scope,
@@ -19,6 +19,7 @@ fn Ui::disclosure_header(
   open : () -> Bool,
   on_toggle : (Bool) -> Unit,
   enabled : () -> Bool,
+  stuck~ : () -> Bool = () => false,
   keys~ : () -> Array[(UInt32, () -> Unit)] = no_keys,
 ) -> @signal.NodeHandle {
   let row = self.check_row(sc, parent, key, enabled)
@@ -68,7 +69,9 @@ fn Ui::disclosure_header(
   self.driver.set_ax_role(row, Some(Button)) |> ignore
   // Only a combo box carries the expanded flag, so the name says what a press does.
   self.bind_ax_label(sc, row, () => {
-    if open() {
+    if stuck() {
+      label()
+    } else if open() {
       "Collapse \{label()}"
     } else {
       "Expand \{label()}"
@@ -143,6 +146,7 @@ pub fn Ui::collapsible(
   build : (@signal.Scope, @signal.NodeHandle) -> Unit,
   enabled~ : () -> Bool = always,
 ) -> @signal.NodeHandle {
+  let key = if key == 0UL { self.next_key() } else { key }
   let outer = self.add_box(sc, parent, part_key(key, 0x4F555445UL), layout={
     ..@engine.LayoutStyle::default(),
     direction: Column,
@@ -171,7 +175,8 @@ pub fn Ui::collapsible(
 }
 
 ///|
-/// One section of an accordion. `key` must be non-zero and unique in the accordion.
+/// One section of an accordion. `key` must be non-zero and unique in the window: it also keys the
+/// header.
 pub struct AccordionItem {
   key : UInt64
   label : String
@@ -231,6 +236,8 @@ pub fn Ui::accordion(
   collapsible~ : Bool = true,
   enabled~ : () -> Bool = always,
 ) -> @signal.NodeHandle {
+  // The headers are made once, so a later change to the caller's array must not reach them.
+  let items = items.copy()
   let root = self.add_box(sc, parent, key, layout={
     ..@engine.LayoutStyle::default(),
     direction: Column,
@@ -272,6 +279,7 @@ pub fn Ui::accordion(
       () => shown.get(),
       toggle,
       () => usable(i),
+      stuck=() => !collapsible && shown.get() && open().length() == 1,
       keys=() => {
         [
           (@engine.chord_key(0U, @engine.vk_up), () => move_to(i - 1, -1)),

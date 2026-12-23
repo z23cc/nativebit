@@ -123,6 +123,7 @@ fn Demo::line(
   self.ui.surface(sc, parent, layout={
     ..@engine.LayoutStyle::default(),
     direction: Row,
+    flex_wrap: true,
     align_items: Center,
     flex_shrink: 0.0,
     gap: 8.0,
@@ -205,6 +206,8 @@ fn Catalog::build(
         },
       })
       if compact == 1UL {
+        // The open list goes with the picker, so coming back must not find it open.
+        sc.on_cleanup(() => picker.set(@widgets.SelectModel::closed()))
         ui.select(
           sc,
           side,

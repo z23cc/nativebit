@@ -5,6 +5,7 @@ fn feedback_page(
   page : @signal.NodeHandle,
 ) -> Unit {
   let ui = d.ui
+  let answer = sc.signal("No answer yet")
   d.section(sc, page, "Callout", "A note in the page.", body => {
     let tones : Array[(String, String, @widgets.Tone)] = [
       ("New version", "0.2.0 is ready to install.", Info),
@@ -30,13 +31,17 @@ fn feedback_page(
         text=() => "This one can be dismissed.",
         tone=Accent,
         on_dismiss=() => shown.set(false),
-        build=b => ui.link(s, b, 1301UL, () => "Show me", () => ()) |> ignore,
+        build=b => {
+          ui.link(s, b, 1301UL, () => "Show me", () => {
+            answer.set("Tip followed")
+          })
+          |> ignore
+        },
       )
       |> ignore
       host
     })
   })
-  let answer = sc.signal("No answer yet")
   let two = sc.signal(false)
   let three = sc.signal(false)
   d.section(
@@ -118,7 +123,14 @@ fn feedback_page(
       () => "No projects yet",
       text=() => "Projects you open appear here.",
       build=b => {
-        ui.button(sc, b, 1341UL, () => "Open project", () => (), primary=true)
+        ui.button(
+          sc,
+          b,
+          1341UL,
+          () => "Open project",
+          () => answer.set("Project opened"),
+          primary=true,
+        )
         |> ignore
       },
     )

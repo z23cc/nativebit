@@ -8,7 +8,8 @@ pub(all) enum AlertRole {
 }
 
 ///|
-/// One answer to an alert. `key` must be non-zero and unique in the alert.
+/// One answer to an alert. `key` must be non-zero and unique in the window: it also keys the
+/// button.
 #derive(Eq, Debug)
 pub struct AlertAction {
   key : UInt64
@@ -31,8 +32,9 @@ pub fn AlertAction::new(
 /// the answer; the caller closes the alert by making `when()` false.
 ///
 /// Escape picks the `Cancel` action and does nothing without one. A press outside never answers.
-/// Up to two actions share a row; more are stacked at full width. Returns `false` where
-/// `Ui::dialog` would.
+/// Up to two actions share a row while they fit; more are stacked at full width. Without actions
+/// nobody could answer, so nothing is mounted and the result is `false`, as it is where
+/// `Ui::dialog` returns `false`.
 pub fn Ui::alert_dialog(
   self : Ui,
   sc : @signal.Scope,
@@ -44,6 +46,7 @@ pub fn Ui::alert_dialog(
   on_action : (UInt64) -> Unit,
   width~ : () -> Float = () => 340.0,
 ) -> Bool {
+  guard !actions.is_empty() else { return false }
   let cancel = actions.iter().find_first(a => a.role is Cancel)
   let ordered = [
     ..actions.filter(a => a.role is Cancel),
@@ -79,6 +82,7 @@ pub fn Ui::alert_dialog(
         } else {
           End
         },
+        flex_wrap: true,
         gap: self.metrics.get().space(Sm),
         flex_shrink: 0.0,
       })
@@ -98,6 +102,8 @@ pub fn Ui::alert_dialog(
           () => on_action(action.key),
           variant~,
           tone~,
+          // A label wider than the panel is cut inside its button.
+          layout=l => { ..l, flex_shrink: 1.0, overflow: Clip, },
         )
         |> ignore
       }

@@ -11,7 +11,8 @@ let switch_track_h_pt : Float = 20.0
 let switch_knob_pt : Float = 14.0
 
 ///|
-/// One choice of a radio group, segmented control or tabs. `key` must be non-zero and unique within the group.
+/// One choice of a radio group, segmented control or tabs. `key` must be non-zero and unique
+/// in the window: it also keys the item.
 #derive(Eq, Debug)
 pub struct Choice {
   key : UInt64

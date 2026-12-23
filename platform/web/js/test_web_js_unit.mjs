@@ -1073,7 +1073,7 @@ const nbaxCaps = 2048 | 4096 | 8192 | 16384 | 32768;
 
 async function withWebHostFixture(test, {
   initResult = 0, protocolVersions = webProtocols, initialAx = axSnapshot(), debugStats = {},
-  clipboard = {}, hasFinishCopy = false, needsFrame = true, hasInputSettled = true,
+  clipboard = {}, hasFinishCopy = false, needsFrame = true, hasInputSettled = true, inputSync,
 } = {}) {
   const canvas = Object.assign(new HostTarget(), { tabIndex: -1, getContext: () => ({}) });
   Object.assign(canvas.style, { touchAction: "pan-y", cursor: "crosshair" });
@@ -1164,6 +1164,7 @@ async function withWebHostFixture(test, {
         nb_wb_push_paste: record("paste"),
         nb_wb_font_ready: record("font_ready"),
         ...(hasFinishCopy ? { nb_wb_finish_copy: record("finish_copy") } : {}),
+        ...(inputSync ? { nb_wb_sync_input: inputSync } : {}),
         nb_wb_debug_stat: kind => debugStats[kind] ?? 0,
       },
     };
@@ -1476,6 +1477,71 @@ async function testWebHostCheckableRoles() {
     publishAx(host, axSnapshot({ revision: 3, nodes: [] }));
     assert.deepEqual(mirror.children, [live]);
   }, { initialAx });
+}
+
+// Chromium reports the removal of a focused element, so the mirror moves DOM focus out of the
+// app and back while Wasm publishes the frame. The session refuses to be entered again there.
+async function testWebHostFocusMovedInsideWasm() {
+  let inside = false, syncs = 0;
+  const enter = run => {
+    if (inside) return -1;
+    inside = true;
+    try { return run() ?? 0; } finally { inside = false; }
+  };
+  let duringSync = () => {};
+  await withWebHostFixture(async ({ start, sessions, canvas, document, mirror, view, frames }) => {
+    view.performance = { now: () => 0 };
+    const target = new HostTarget();
+    document.addEventListener = target.addEventListener.bind(target);
+    document.removeEventListener = target.removeEventListener.bind(target);
+    document.activeElement = null;
+    mirror.contains = el => mirror.children.includes(el);
+    function transfer(next) {
+      const prev = document.activeElement;
+      document.activeElement = next;
+      for (const [type, from, relatedTarget] of [["focusout", prev, next], ["focusin", next, prev]]) {
+        if (!from) continue;
+        const event = Object.assign(new Event(type), { relatedTarget });
+        target.dispatchEvent(Object.defineProperty(event, "target", { value: from }));
+      }
+    }
+    const handle = await start();
+    const { calls } = sessions[0];
+    handle.exports.nb_wb_push_window_focus = focused => {
+      assert.equal(inside, false, "window focus must not enter a running session");
+      calls.push(["window_focus", focused]);
+    };
+    transfer(canvas);
+    assert.deepEqual(calls.splice(0), [["window_focus", 1]]);
+    assert.equal(syncs, 1);
+
+    function step(now, move) {
+      handle.exports.nb_wb_step = () => enter(move);
+      const [[id, callback]] = frames;
+      frames.delete(id);
+      callback(now);
+    }
+    // Focus that comes back within the call ends as it was: no blur cancels a press.
+    step(16, () => { transfer(null); transfer(mirror.firstElementChild); });
+    assert.deepEqual(calls.splice(0), [["window_focus", 1]]);
+    assert.equal(syncs, 2, "the held focus syncs once Wasm returns");
+    assert.equal(handle.pendingFrame, true);
+    // Focus the page lost is reported, once.
+    step(32, () => { transfer(null); });
+    assert.deepEqual(calls.splice(0), [["window_focus", 0]]);
+    // The input sync moves focus as well.
+    duringSync = () => { transfer(null); transfer(canvas); duringSync = () => {}; };
+    transfer(canvas);
+    assert.deepEqual(calls.splice(0), [["window_focus", 1], ["window_focus", 1]]);
+    assert.equal(syncs, 4);
+    // An app that unmounts from a focus listener waits for the sync to return.
+    transfer(null);
+    calls.length = 0;
+    handle.exports.nb_wb_dispose = () => { calls.push(["dispose", inside]); };
+    duringSync = () => { handle.dispose(); };
+    transfer(canvas);
+    assert.deepEqual(calls, [["window_focus", 1], ["dispose", false]]);
+  }, { inputSync: () => enter(() => { syncs++; duringSync(); }) });
 }
 
 async function testWebHostSignalInput() {
@@ -2403,6 +2469,7 @@ await testWebHostV6Roles();
 await testSearchableComboFocusAndKeys();
 await testPopoverEscapeFromOpener();
 await testWebHostTooltipsAndDialogs();
+await testWebHostFocusMovedInsideWasm();
 await testWebHostSignalInput();
 await testAccessibilityV4LiveRegion();
 await testWebHostButtonAndCheckboxFocus();

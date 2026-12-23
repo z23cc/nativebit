@@ -83,16 +83,39 @@ export async function startApp(canvas, mirror, wasmURL, {
   });
   let wasm, pending = 0, rafCount = 0, copyCount = 0, axActionCount = 0, accepted = 0;
   let commandCopyCount = 0;
-  let disposed = false, stepping = false, observer = null, scaleQuery = null, mirrorHost = null, hooks = {};
+  let disposed = false, entered = false, heldFocus, observer = null, scaleQuery = null, mirrorHost = null, hooks = {};
   const push = (name, ...args) => {
     if (disposed) return;
+    if (name === "nb_wb_push_window_focus") {
+      if (entered) {
+        heldFocus = args[0];
+        return;
+      }
+      if (!wasm?.[name]) return;
+    }
     // A Signal key push returns its tier, so the input layer can claim a keymap hit.
-    if (name === "nb_wb_push_window_focus" && !wasm?.[name]) return;
     const result = wasm[name](...args);
     if (name === "nb_wb_push_ax_action") axActionCount++;
     wake();
     return result;
   };
+  // DOM focus can move while Wasm runs: the mirror replaces the focused element, or the IME
+  // target changes. The session cannot be entered again there, so the last window focus waits
+  // for the call to return. Focus that left and came back ends no composition or press.
+  function enter(run) {
+    entered = true;
+    try {
+      return run();
+    } finally {
+      entered = false;
+      if (disposed) release();
+      else if (heldFocus !== undefined) {
+        const focused = heldFocus;
+        heldFocus = undefined;
+        input.push("nb_wb_push_window_focus", focused);
+      }
+    }
+  }
   const fonts = canvas.ownerDocument.fonts;
   const shaper = createShaper();
   const renderer = createRenderer(canvas, shaper, () => wasm && wake());
@@ -113,20 +136,15 @@ export async function startApp(canvas, mirror, wasmURL, {
     lastSize = size();
     hooks.beforeStep?.();
     if (disposed) return;
-    stepping = true;
-    try {
-      const demand = wasm.nb_wb_step(now, ...lastSize);
-      if (demand < 0) {
-        handle.dispose();
-        throw new Error("Signal step refused (" + demand + ")");
-      }
-      // A Signal Retry keeps the frame in flight, and with it any focus change.
-      if (wasm.nb_wb_input_settled() === 1) input.frameSettled();
-      if (demand) wake();
-    } finally {
-      stepping = false;
-      if (disposed) release();
+    const demand = enter(() => wasm.nb_wb_step(now, ...lastSize));
+    if (disposed) return;
+    if (demand < 0) {
+      handle.dispose();
+      throw new Error("Signal step refused (" + demand + ")");
     }
+    // A Signal Retry keeps the frame in flight, and with it any focus change.
+    if (wasm.nb_wb_input_settled() === 1) input.frameSettled();
+    if (demand) wake();
   }
   const resize = () => {
     if (size().some((v, i) => v !== lastSize[i])) wake();
@@ -194,7 +212,7 @@ export async function startApp(canvas, mirror, wasmURL, {
       scaleQuery?.removeEventListener("change", onScale);
       fonts.removeEventListener("loading", onFontsLoading);
       // A synchronous focus listener can unmount while Wasm is still publishing the frame.
-      if (!stepping) release();
+      if (!entered) release();
     },
   };
 
@@ -241,7 +259,7 @@ export async function startApp(canvas, mirror, wasmURL, {
       throw new Error("missing nb_wb_input_settled");
     }
     if (typeof wasm.nb_wb_sync_input === "function") {
-      input.setFocusSync(() => wasm.nb_wb_sync_input(view.performance.now()));
+      input.setFocusSync(() => entered ? 1 : enter(() => wasm.nb_wb_sync_input(view.performance.now())));
     }
     for (let i = 0; i < 6; i++) {
       if (wasm.nb_wb_protocol_version(i) !== (i === 4 ? AX_VERSION : 1)) {
@@ -258,7 +276,7 @@ export async function startApp(canvas, mirror, wasmURL, {
     const axCaps = 31 << 11;
     const caps = axCaps | (view.matchMedia("(any-hover:hover)").matches ? 16 : 0) |
       (touch ? 32 : 0) | (mobile ? 64 : 0);
-    const result = wasm.nb_wb_init(...lastSize, apple ? 8 : 2, caps, ...initArgs);
+    const result = enter(() => wasm.nb_wb_init(...lastSize, apple ? 8 : 2, caps, ...initArgs));
     if (result !== 0) throw new Error("initial submit returned " + result);
     observer = new view.ResizeObserver(resize);
     observer.observe(canvas);

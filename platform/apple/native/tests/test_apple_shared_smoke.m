@@ -136,6 +136,50 @@ enum {
 
 static const uint32_t kMono[] = {FACE_MONO, 0U};
 
+static void test_mark_edges(int64_t appH) {
+  for (NSString *text in @[@"x̂q̃x̂q̃ link", @"ที่นี่", @"हिन्दी", @"שָלוֹם", @"مُحَمَد"]) {
+    uint16_t buf[64];
+    int32_t n = (int32_t)text.length;
+    [text getCharacters:buf range:NSMakeRange(0, text.length)];
+    for (int gap = 0; gap <= 4; gap += gap ? 3 : 1) {
+      const uint32_t words[] = {64, 0, gap == 1 ? SCALE_ONE : 0x40800000U};
+      uint32_t meta[4];
+      float size[2], a, b, spans[8];
+      uint32_t sid = nb_host_shape_styled(appH, buf, n, 16, -1, gap ? words : NULL, gap ? 3 : 0,
+                                          0, meta, size);
+      CHECK(sid && nb_host_shape_caret_x(appH, sid, 0, 0, &a));
+      CHECK(nb_host_shape_caret_x(appH, sid, 0, n, &b));
+      CHECK(fabsf(fabsf(a - b) - size[0]) < 0.05f);
+      CHECK(nb_host_shape_line_spans(appH, sid, 0, 0, n, spans, 4) == 1);
+      CHECK(fabsf(spans[1] - spans[0] - size[0]) < 0.05f);
+      if ([text hasSuffix:@"link"]) {
+        CTLineRef line = nb_resolve_domain(appH).shapeTable[@(sid)].lines[0].ct_line;
+        double link = -1;
+        for (id object in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
+          CTRunRef run = (__bridge CTRunRef)object;
+          for (CFIndex i = 0; i < CTRunGetGlyphCount(run); ++i) {
+            CFIndex index;
+            CTRunGetStringIndices(run, CFRangeMake(i, 1), &index);
+            if (index == n - 4) {
+              CGPoint point;
+              CTRunGetPositions(run, CFRangeMake(i, 1), &point);
+              link = point.x;
+            }
+          }
+        }
+        CHECK(nb_host_shape_line_spans(appH, sid, 0, n - 4, n, spans, 4) == 1);
+        CHECK(link >= 0 && fabs(spans[0] - link) < 0.05);
+      }
+      for (float x = 0; x <= size[0]; x += 0.25f) {
+        int32_t at;
+        CHECK(nb_host_shape_utf16_for_x(appH, sid, 0, x, &at));
+        CHECK(at == n || [text rangeOfComposedCharacterSequenceAtIndex:at].location == (NSUInteger)at);
+      }
+      nb_host_release_shape(appH, sid);
+    }
+  }
+}
+
 static void test_mono_without_runs(int64_t appH) {
   const uint16_t narrow[] = {'i', 'i', 'i', 'i'};
   const uint16_t wide[] = {'M', 'M', 'M', 'M'};
@@ -158,6 +202,11 @@ static void test_mono_without_runs(int64_t appH) {
   CHECK(fabsf(caret - narrow_size[0] / 2 - 3.0f) < 0.05f);
   CHECK(nb_host_shape_line_spans(appH, id, 0, 0, 4, spans, 2) == 1);
   CHECK(fabsf(spans[1] - spans[0] - spaced[0]) < 0.05f);
+  const uint32_t mixed[] = {FACE_MONO | 64U, 0U, 0U, 0U, 2U, FACE_MONO, SCALE_ONE, 0U, 0x40800000U};
+  uint32_t boundary = nb_host_shape_styled(appH, narrow, 4, 20, -1, mixed, 9, 0, meta, spaced);
+  CHECK(nb_host_shape_caret_x(appH, boundary, 0, 2, &caret) == 1);
+  CHECK(fabsf(caret - narrow_size[0] / 2 - 8.0f) < 0.05f);
+  nb_host_release_shape(appH, boundary);
   const uint16_t clusters[] = {'e', 0x0301, 0xD83D, 0xDC69, 0x200D, 0xD83D, 0xDCBB};
   float before[2], after[2];
   const uint32_t spacing[] = {64U, 0U, 0x40000000U};
@@ -712,6 +761,7 @@ int main(void) {
     os_unfair_lock_unlock(&domain->_lock);
     CHECK(ring_free);
 
+    test_mark_edges(appH);
     test_mono_without_runs(appH);
     test_wrap_and_caret_with_out_of_range_runs(appH);
     test_ellipsis_and_queries(appH);

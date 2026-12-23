@@ -293,6 +293,7 @@ pub fn Ui::tab_strip(
             Move =>
               // A press that shakes a little is still a click.
               if origin >= 0 && (event.x - event.start_x).abs() > 4.0 {
+                self.driver.claim_drag() |> ignore
                 let spans = list
                   .peek()
                   .map(tab => {

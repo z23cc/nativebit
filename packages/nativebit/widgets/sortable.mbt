@@ -96,6 +96,7 @@ pub fn[T] Ui::draggable(
       return
     }
     if value.val is None && drag_started(e) {
+      self.driver.claim_drag() |> ignore
       value.val = Some(payload())
     }
     if value.val is Some(item) {
@@ -373,6 +374,7 @@ pub fn Ui::sortable(
       return
     }
     if !here() && drag_started(e) {
+      self.driver.claim_drag() |> ignore
       begin()
     }
     if here() {

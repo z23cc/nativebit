@@ -2,7 +2,9 @@
 /// A report of one primary-pointer drag on a node bound with `SceneDriver::on_drag`.
 /// `phase` is `Down` (session start), `Move`, `Up` or `Cancel`; coordinates are logical window
 /// points and `rect` is the node's absolute rect as the accepted frame the press landed on showed
-/// it.
+/// it. `record` is the record key that frame published for the node, or else for the closest node
+/// around it with one (`bind_record_key`): the record the user meant, wherever it is now. `None`
+/// when no such node has one.
 #derive(Eq, Debug)
 pub(all) struct DragEvent {
   phase : @engine.PointerPhase
@@ -11,6 +13,7 @@ pub(all) struct DragEvent {
   start_x : Float
   start_y : Float
   rect : @nb.Rect
+  record : UInt64?
 }
 
 ///|
@@ -29,6 +32,8 @@ priv struct DragHook {
   bound : (@engine.StableId) -> Bool
   /// Whether the key cancels an open drag: Escape, or the primary modifier with `.`.
   cancels : (KeyInput) -> Bool
+  /// The session whose handler is running; at `Up` and `Cancel` the driver holds it no more.
+  mut running : DragSession?
 }
 
 ///|
@@ -43,7 +48,32 @@ fn DragSession::event(
     start_x: self.start_x,
     start_y: self.start_y,
     rect: self.rect,
+    record: self.record,
   }
+}
+
+///|
+/// Whether `id` is a text field that takes a press for itself, so that no drag around it hears of
+/// one. A code field's own box selects its text, by a drag binding.
+fn SceneDriver::field_claims(self : SceneDriver, id : @engine.StableId) -> Bool {
+  self.fields.contains(pack_id(id)) &&
+  !(self.code is Some(h) && h.fields.iter().any(f => f.id == id))
+}
+
+///|
+/// The record key the accepted frame published for `id` or the closest node around it.
+fn SceneDriver::record_around(
+  self : SceneDriver,
+  id : @engine.StableId,
+) -> UInt64? {
+  guard self.publish is Some(p) else { return None }
+  let found : Ref[UInt64?] = Ref(None)
+  self.scene.ax_live_is_hidden(id, at => {
+    found.val = (p.key)(engine_unpack(at))
+    found.val is Some(_)
+  })
+  |> ignore
+  found.val
 }
 
 ///|
@@ -62,7 +92,7 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
         found.val = cand
         true
       } else {
-        false
+        self.field_claims(cand)
       }
     })
     |> ignore
@@ -71,6 +101,7 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
   {
     handlers,
     guards,
+    running: None,
     start: (x, y, ns, mods) => {
       let id = hit_node(x, y)
       guard id.is_present() &&
@@ -93,16 +124,22 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
         start_x: x,
         start_y: y,
         rect,
+        record: self.record_around(id),
         last_x: x,
         last_y: y,
         down_ns: ns,
         down_mods: mods,
+        claimed: false,
       })
     },
     deliver: (s, phase) => {
-      if handlers.get(pack_id(s.id)) is Some(h) {
+      if handlers.get(pack_id(s.id)) is Some(h) && self.drag_hook is Some(hook) {
         let ev = s.event(phase)
+        // A handler may end another session, whose own handler then runs inside this one.
+        let around = hook.running
+        hook.running = Some(s)
         self.invoke_app(() => h(ev))
+        hook.running = around
       }
     },
     bound: id => {
@@ -121,8 +158,9 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
 }
 
 ///|
-/// Binds a single-node drag on `node`. A press on the node, or on a descendant that is not
-/// itself a drag, opens a session that owns the pointer until it ends: `Move` and `Up` reach
+/// Binds a single-node drag on `node`. The closest claimant takes a press: one on the node, or on
+/// a descendant that is neither a drag itself nor a text field, where the press selects text,
+/// opens a session that owns the pointer until it ends: `Move` and `Up` reach
 /// `handler` wherever the pointer is, other nodes' hover stays as it was, and every session ends
 /// with exactly one `Up` or `Cancel`. `Cancel` comes from a pointer cancel, the window losing key
 /// focus, Esc or the primary modifier with `.`, Tab moving focus on, `SceneDriver::cancel_drag`
@@ -131,7 +169,8 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
 /// found by the settle that ends the batch which made them, or at the next Move or Up. A node
 /// released with its `Scope` ends the session without a report. The handler runs through
 /// `invoke_app` and goes away with the node's `Scope`. With `on_action` on the same node, a release
-/// inside reports `Up` and then the click; after a `Cancel` the release clicks nothing.
+/// inside reports `Up` and then the click, as it does with an action on a descendant that was
+/// pressed; after `SceneDriver::claim_drag` or a `Cancel` the release clicks nothing.
 pub fn SceneDriver::on_drag(
   self : SceneDriver,
   node : NodeHandle,
@@ -187,6 +226,25 @@ fn SceneDriver::guard_drag(
 pub fn SceneDriver::cancel_drag(self : SceneDriver) -> Bool {
   guard self.pointer is Some({ drag: Some(_), .. }) else { return false }
   self.end_pointer(Cancel)
+}
+
+///|
+/// Makes the open press the drag's alone: its release clicks nothing, neither the drag node nor
+/// what in it was pressed. Call it once the press has turned out to be a drag, from the `on_drag`
+/// handler, `Up` included, or from a timer while the session is open. Returns whether a session was
+/// there to claim.
+pub fn SceneDriver::claim_drag(self : SceneDriver) -> Bool {
+  let session = match self.drag_hook {
+    Some({ running: Some(s), .. }) => Some(s)
+    _ =>
+      match self.pointer {
+        Some({ drag, .. }) => drag
+        None => None
+      }
+  }
+  guard session is Some(s) else { return false }
+  s.claimed = true
+  true
 }
 
 ///|

@@ -153,36 +153,22 @@ fn Ui::hold_button(
     }
   })
   again.val = Some(timer)
-  // A release inside also clicks, for a press that has already fired.
-  let click_done = Ref(false)
   self.driver.on_drag(node, ev => {
     match ev.phase {
       Down => {
-        click_done.val = false
+        // It has fired by the time a release would click.
+        self.driver.claim_drag() |> ignore
         timer.set_paused(false)
         timer.start(hold_delay_ms)
         fire()
       }
       Move => timer.set_paused(!drag_inside(ev))
-      Up => {
-        timer.stop()
-        click_done.val = drag_inside(ev)
-      }
-      Cancel => {
-        timer.stop()
-        click_done.val = false
-      }
+      Up | Cancel => timer.stop()
     }
   })
   |> ignore
-  self.driver.on_action(node, () => {
-    if click_done.val {
-      click_done.val = false
-    } else {
-      fire()
-    }
-  })
-  |> ignore
+  // For AX, which has no press to hold.
+  self.driver.on_action(node, fire) |> ignore
 }
 
 ///|

@@ -7,11 +7,15 @@ priv struct DragSession {
   start_x : Float
   start_y : Float
   rect : @nb.Rect
+  /// The record that frame showed around the node.
+  record : UInt64?
   mut last_x : Float
   mut last_y : Float
   /// The press's host event time and modifiers.
   down_ns : UInt64
   down_mods : UInt32
+  /// Whether the handler took the press for itself, so that its release clicks nothing.
+  mut claimed : Bool
 }
 
 ///|
@@ -310,7 +314,9 @@ fn SceneDriver::apply_pointer_inner(
         ds.last_y = y
       }
       self.end_pointer(Up) |> ignore
-      guard s.click.is_present() else { return }
+      guard s.click.is_present() && !(s.drag is Some({ claimed: true, .. })) else {
+        return
+      }
       let hit = self.hit_accepted(x, y, true)
       if pack_id(hit) == pack_id(s.click) &&
         self.layer_ok(hit) &&

@@ -39,14 +39,17 @@ pub fn SwipeAction::new(
 
 ///|
 /// A row that is dragged sideways to show the actions beside it. The first action of a side is at
-/// the edge of the row; with `full_swipe`, dragging most of the way across and letting go runs it.
+/// the edge of the row. With `full_swipe`, dragging most of the way across and letting go runs it:
+/// leave that off for an action that cannot be undone.
 ///
 /// The caller owns `open`: the record whose row stands open, and on which side. One Signal for
 /// all rows of a list keeps a single one open. The row closes, by writing `None`, before it runs an
 /// action, on a press outside it or on its content, and on Escape; `Ui::close_swipe_on_scroll`
-/// closes it when its list scrolls. `id()` names the record the row shows and may change under it.
+/// closes it when its list scrolls. `id()` names the record the row shows and may change under it:
+/// a swipe is for the record that was on screen when it began, and ends without one that has gone.
 ///
-/// `content` fills the row; `on_press` makes it a button. A drag never presses it.
+/// `content` fills the row; `on_press` makes it a button. A drag presses neither it nor a control in
+/// the content. A text field, slider or other drag there keeps a press on it to itself.
 ///
 /// Every action is also in the menu of the "…" button at the end of the row, for the keyboard and
 /// AX, so it needs a layered root. Buttons that a closed row covers are neither Tab stops nor in
@@ -66,7 +69,7 @@ pub fn Ui::swipe_row(
   leading~ : Array[SwipeAction] = [],
   trailing~ : Array[SwipeAction] = [],
   on_press? : (UInt64) -> Unit,
-  full_swipe~ : Bool = true,
+  full_swipe~ : Bool = false,
   enabled~ : () -> Bool = always,
   menu_label~ : String = "Actions",
   motion? : @signal.WorkbenchExt,
@@ -84,6 +87,7 @@ pub fn Ui::swipe_row(
   })
   self.driver.set_ax_role(root, Some(Group)) |> ignore
   self.bind_ax_label(sc, root, label)
+  self.driver.bind_record_key(root, () => Some(id())) |> ignore
   let width = {
     let rect = self.driver.watch_layout(root)
     () => rect().w
@@ -173,11 +177,6 @@ pub fn Ui::swipe_row(
     align_self: Stretch,
   })
   content(sc, surface)
-  // The click that comes with the end of a swipe, or that closed the row, is none. It comes at once,
-  // if it comes at all, so the next frame forgets about it.
-  let mut spent = false
-  let forget = self.driver.timer(sc, () => spent = false)
-  let pressed = (f : () -> Unit) => if !spent { f() }
   if on_press is Some(press) {
     self.driver.bind_record_key(surface, () => Some(id())) |> ignore
     surface.bind_control_flags(() => control_flags(enabled(), 0U))
@@ -203,7 +202,7 @@ pub fn Ui::swipe_row(
         Some(k) => k
         None => id()
       }
-      pressed(() => press(record))
+      press(record)
     }
     self.driver.on_action(surface, go, keys=() => [(return_chord(), go)])
     |> ignore
@@ -219,16 +218,22 @@ pub fn Ui::swipe_row(
       [..leading, ..trailing],
       enabled,
       id,
-      pressed,
       run,
     )
   }
   mount(sc, root, Trailing)
-  let limit = (at : SwipeSide) => {
-    match at {
-      Leading => widths.0.get()
-      Trailing => widths.1.get()
+  let actions_of = (at : SwipeSide) => {
+    if at is Leading {
+      leading
+    } else {
+      trailing
     }
+  }
+  // Until a frame has measured the actions of a side they are at least this wide.
+  let limit = (at : SwipeSide) => {
+    (if at is Leading { widths.0 } else { widths.1 })
+    .get()
+    .max(swipe_action_min * Float::from_int(actions_of(at).length()))
   }
   let mut to : Float = 0.0
   let glide : Ref[() -> Unit] = Ref(() => ())
@@ -273,34 +278,58 @@ pub fn Ui::swipe_row(
     }
   })
   |> ignore
+  // Escape reaches the row through the focus. A swipe that opened it while nothing had the focus
+  // gives it to a button that is in view: the leading actions push the "…" out of it.
+  let mut swiped = false
+  sc.effect(() => {
+    let at = side.get()
+    guard swiped else { return }
+    swiped = false
+    let target = match at {
+      Some(Leading) => {
+        let index = leading.search_by(a => graph.untrack(a.enabled))
+        index.map(i => {
+          let panel = part_key(key, 0x4C454144UL)
+          part_key_at(panel, 0x414354UL, i.to_uint64())
+        })
+      }
+      Some(Trailing) => Some(more_key)
+      None => None
+    }
+    if target is Some(k) {
+      self.driver.focus_id(self.scene().find_unique_by_key(k)) |> ignore
+    }
+  })
   // Whether the drag has turned out to go sideways, and where it began.
   let mut across : Bool? = None
   let mut from : Float = 0.0
-  let mut record = 0UL
   self.driver.on_drag(face, event => {
     let dx = event.x - event.start_x
     let dy = event.y - event.start_y
+    // The user meant the record of the frame that was pressed, not one that took its row since.
+    let same = event.record == Some(graph.untrack(id))
     match event.phase {
       Down => {
-        spent = false
         across = None
         from = shift.peek()
-        record = graph.untrack(id)
+        // A press on an open row closes it and is nothing else.
+        if side.peek() is Some(_) {
+          self.driver.claim_drag() |> ignore
+        }
       }
       Move => {
         guard enabled() else { return }
         if across is None && (dx.abs() > swipe_slop || dy.abs() > swipe_slop) {
-          across = Some(dx.abs() > dy.abs())
+          // A drag up or down is no press either.
+          self.driver.claim_drag() |> ignore
+          across = Some(same && dx.abs() > dy.abs())
           if across == Some(true) {
             dragging.set(true)
           }
         }
         guard across == Some(true) else { return }
         let most = (at : SwipeSide) => {
-          if (match at {
-              Leading => leading
-              Trailing => trailing
-            }).is_empty() {
+          if actions_of(at).is_empty() {
             (0.0 : Float)
           } else if full_swipe {
             width()
@@ -315,35 +344,24 @@ pub fn Ui::swipe_row(
         )
       }
       Up => {
-        // A drag up or down is no press either.
-        spent = across is Some(_) || side.peek() is Some(_)
-        forget.start(0)
         guard across == Some(true) else {
           close()
           return
         }
         across = None
         dragging.set(false)
-        // The record under the pointer went away; what is there now was not swiped.
-        guard enabled() && record == graph.untrack(id) else { return }
+        guard enabled() && same && event.record is Some(record) else { return }
         let at = if shift.peek() > 0.0 { Leading } else { Trailing }
         let gone = shift.peek().abs()
-        let actions = match at {
-          Leading => leading
-          Trailing => trailing
-        }
-        let first = actions.get(0)
-        // Let go before a frame has measured the actions, they are at least this wide.
-        let wide = graph
-          .untrack(() => limit(at))
-          .max(swipe_action_min * Float::from_int(actions.length()))
+        let wide = graph.untrack(() => limit(at))
         if full_swipe &&
           gone > wide &&
           gone > graph.untrack(width) * swipe_full &&
-          first is Some(action) &&
+          actions_of(at).get(0) is Some(action) &&
           (action.enabled)() {
           run(action, record)
         } else if gone > 0.0 && gone >= wide / 2.0 {
+          swiped = !self.scene().focused_id().is_present()
           open.set(Some((record, at)))
         } else {
           close()
@@ -512,7 +530,6 @@ fn Ui::swipe_menu(
   actions : Array[SwipeAction],
   enabled : () -> Bool,
   id : () -> UInt64,
-  pressed : (() -> Unit) -> Unit,
   run : (SwipeAction, UInt64) -> Unit,
 ) -> Unit {
   let model = sc.signal(MenuModel::closed())
@@ -534,6 +551,10 @@ fn Ui::swipe_menu(
     guard want != open.peek() && (enabled() || !want) else { return }
     if want {
       record = id()
+      // Pressed for a record that has gone since.
+      guard self.driver.input_record().unwrap_or(record) == record else {
+        return
+      }
       model.set(menu_update(model.peek(), Open(menu_id), items).0)
     } else {
       model.set(MenuModel::closed())
@@ -545,7 +566,7 @@ fn Ui::swipe_menu(
     key,
     () => "…",
     () => label,
-    () => pressed(() => set_open(!open.peek())),
+    () => set_open(!open.peek()),
     enabled~,
     lit=() => open.get(),
     keys=() => [(@engine.chord_key(0U, @engine.vk_down), () => set_open(true))],
@@ -553,6 +574,7 @@ fn Ui::swipe_menu(
   sc.effect(() => {
     self.driver.set_ax_role(node, Some(Disclosure(open.get()))) |> ignore
   })
+  self.driver.bind_record_key(node, () => Some(id())) |> ignore
   self.driver.on_ax_expand(node, set_open) |> ignore
   // The menu speaks for the record it was opened on.
   sc.effect(() => {

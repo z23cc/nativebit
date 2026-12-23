@@ -17,6 +17,12 @@ pub(all) enum Kind {
   Dot
   Cell
   Grid
+  Pie(Double)
+  Arc(Double, Double, Double)
+  RadialLine(Double)
+  RadialGrid(Int32)
+  Sankey(Array[Flow])
+  Treemap((Int32) -> Int32?)
 }
 
 ///|
@@ -200,7 +206,14 @@ fn collect(p : Plot) -> (Array[Series], Int32, Array[Extent]) {
     }
     let values = []
     series.push(Series::{ mark: m, values, group, })
-    if m.kind is Grid {
+    if m.kind
+      is (Grid
+      | Pie(_)
+      | Arc(_, _, _)
+      | RadialLine(_)
+      | RadialGrid(_)
+      | Sankey(_)
+      | Treemap(_)) {
       continue
     }
     for i in 0..<p.rows {

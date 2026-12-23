@@ -24,6 +24,17 @@ fn Frame::step(
   let mut best = @double.infinity
   let mut result = current
   for hit in self.hits {
+    if hit.target is (Sector(_, _, _, _) | Node) {
+      let distance = match here {
+        None => if delta > 0 { hit.row } else { -hit.row }
+        Some(old) => (hit.row - old.row) * delta
+      }
+      if (here is None || distance > 0) && distance.to_double() < best {
+        best = distance.to_double()
+        result = Some(hit.row)
+      }
+      continue
+    }
     let along = if vertical || hit.target is Row { hit.y } else { hit.x }
     let d = match here {
       None => if delta > 0 { along } else { -along }
@@ -42,7 +53,11 @@ fn Frame::step(
         if hit.target is Tile && side > 0.01 {
           continue
         }
-        forward
+        if hit.target is Leaf {
+          forward + side * 2
+        } else {
+          forward
+        }
       }
     }
     if d < best {

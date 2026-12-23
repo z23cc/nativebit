@@ -33,15 +33,23 @@ pub fn linear(domain? : (Double, Double), reverse? : Bool) -> Scale
 
 pub fn mark(Kind, (Int32) -> Double?, x? : (Int32) -> Double?, base? : (Int32) -> Double?, radius? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, curve? : Curve, secondary? : Bool, stack? : String, width? : Double) -> Mark
 
+pub fn pie_chart(Int32, (Int32) -> Double?, hole? : Double) -> Plot
+
 pub fn plot(Int32, Array[Mark], x? : Scale, y? : Scale, y2? : Scale, align_ticks? : Bool, format_x? : (Double) -> String, format_y? : (Double) -> String, format_y2? : (Double) -> String, tooltip? : (Int32) -> String, label? : (Int32) -> String) -> Plot
 
 pub fn point(reverse? : Bool) -> Scale
+
+pub fn radar_chart(Int32, (Int32) -> Double?, maximum? : Double) -> Plot
+
+pub fn sankey(Int32, Array[Flow]) -> Plot
 
 pub fn scatter_chart(Int32, (Int32) -> Double?, (Int32) -> Double?, radius? : (Int32) -> Double?) -> Plot
 
 pub fn sequential(Double, dark? : Bool) -> @nativebit.Color
 
 pub fn sparkline(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> (Int32, (Int32) -> Double?), alt~ : String, height? : Float, key? : UInt64) -> @signal.NodeHandle
+
+pub fn treemap(Int32, (Int32) -> Double?, parent? : (Int32) -> Int32?) -> Plot
 
 // Errors
 
@@ -60,6 +68,12 @@ pub(all) enum Curve {
   Natural
   Linear
   Step
+}
+
+pub(all) struct Flow {
+  source : Int32
+  target : Int32
+  value : Double
 }
 
 pub struct Frame {
@@ -87,6 +101,12 @@ pub(all) enum Kind {
   Dot
   Cell
   Grid
+  Pie(Double)
+  Arc(Double, Double, Double)
+  RadialLine(Double)
+  RadialGrid(Int32)
+  Sankey(Array[Flow])
+  Treemap((Int32) -> Int32?)
 }
 
 pub struct Mark {

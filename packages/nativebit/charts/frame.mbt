@@ -4,6 +4,9 @@ priv enum Target {
   Row
   Nearest
   Tile
+  Leaf
+  Node
+  Sector(Double, Double, Double, Double)
 }
 
 ///|
@@ -77,6 +80,27 @@ pub fn Frame::nearest(self : Frame, x : Double, y : Double) -> Int32? {
     let dx = (hit.x - x).abs()
     let dy = (hit.y - y).abs()
     let d = match hit.target {
+      Leaf | Node =>
+        if dx <= hit.w / 2 && dy <= hit.h / 2 {
+          return Some(hit.row)
+        } else {
+          continue
+        }
+      Sector(start, end, inner, outer) => {
+        let px = x - b.x - b.w / 2
+        let py = y - b.y - b.h / 2
+        let dist = px * px + py * py
+        let angle = @math.atan2(px, -py)
+        let turn = 2.0 * @math.PI
+        let offset = angle - start
+        let normalized = offset - (offset / turn).floor() * turn
+        if dist >= inner * inner &&
+          dist <= outer * outer &&
+          normalized < end - start {
+          return Some(hit.row)
+        }
+        continue
+      }
       Row => dy * dy
       Column => dx * dx
       Nearest | Tile => dx * dx + dy * dy
@@ -207,6 +231,22 @@ pub fn Plot::frame(
     let m = s.mark
     let yaxis = if m.secondary { other } else { ay }
     let path = @vector.Path::new()
+    match m.kind {
+      Pie(_) | Arc(_, _, _) | RadialLine(_) | RadialGrid(_) => {
+        f.radial(self, m, index, dark)
+        index += 1
+        continue
+      }
+      Treemap(parent) => {
+        f.tree(self, m, parent, dark)
+        continue
+      }
+      Sankey(flows) => {
+        f.flow(self, m, flows, dark)
+        continue
+      }
+      _ => ()
+    }
     if m.kind is Grid {
       let ticks = if across { ax } else { yaxis }
       for t in ticks.ticks {
@@ -324,7 +364,7 @@ pub fn Plot::frame(
           )
           f.shape(rect, color)
         }
-        Grid => ()
+        _ => ()
       }
       if hit.x >= b.x &&
         hit.y >= b.y &&

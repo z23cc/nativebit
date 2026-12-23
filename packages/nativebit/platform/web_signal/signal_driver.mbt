@@ -34,6 +34,9 @@ struct SignalWebDriver {
   /// `ext_entry.mbt` swaps in the extended path. `None` is `flush_base`, named only from the step
   /// so a driver built without stepping links none of the page's imports.
   mut flush : ((SignalWebDriver, Float, Float, Float) -> @runtime_abi.FlushOutcome)?
+  /// The page's clock in milliseconds, which times presses. Named only from the entry's `init`, for
+  /// the same reason.
+  mut clock : (() -> Double)?
   /// The surfaces the page lends the app (`surface_entry.mbt`).
   mut loan : SurfaceLoan?
   /// The text of the last clipboard write, for the ext entry's debug counters.
@@ -81,6 +84,7 @@ pub fn SignalWebDriver::new(
     last_cursor: Arrow,
     press_seq: 0U,
     flush: None,
+    clock: None,
     loan: None,
     last_clipboard: "",
   }
@@ -136,7 +140,18 @@ pub fn SignalWebDriver::push_pointer(
     2 => Secondary
     _ => return
   }
-  self.driver().push_pointer(x, y, phase, button~)
+  self
+  .driver()
+  .push_pointer(
+    x,
+    y,
+    phase,
+    button~,
+    now_ns=match self.clock {
+      Some(now_ms) => @web.frame_time(now_ms())
+      None => 0UL
+    },
+  )
 }
 
 ///|

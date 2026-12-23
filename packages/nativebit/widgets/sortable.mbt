@@ -100,7 +100,10 @@ pub fn[T] Ui::draggable(
       value.val = Some(payload())
     }
     if value.val is Some(item) {
-      let zone = group.target(value.val, self.driver.drop_path(e.x, e.y))
+      let zone = group.target(
+        value.val,
+        self.driver.drop_path(e.window_x, e.window_y),
+      )
       if e.phase is Up {
         clear()
         if zone is Some(z) {
@@ -255,7 +258,8 @@ pub fn Ui::sortable(
     for id in self.driver.drop_path(x, y) {
       if group.find(Some(id)) is Some(z) && (z.enabled)() {
         group.target.set(Some(id))
-        if z.scroll is Some(s) && self.scene().abs_rect(s.node.id()) is Some(v) {
+        if z.scroll is Some(s) &&
+          self.scene().window_rect(s.node.id()) is Some(v) {
           let speed = (n : Float, len : Float) => {
             if n < 18.0 {
               -9.0
@@ -376,8 +380,8 @@ pub fn Ui::sortable(
       begin()
     }
     if here() {
-      pointer.set(Some((e.x, e.y)))
-      aim(e.x, e.y)
+      pointer.set(Some((e.window_x, e.window_y)))
+      aim(e.window_x, e.window_y)
       if e.phase is Up {
         group.finish(true)
       }

@@ -19,13 +19,13 @@ fn View::send(self : View, event : DockEvent) -> Unit {
 fn View::target(self : View, ev : @sg.DragEvent) -> DropTarget? {
   for i, read in self.zones {
     if read() is Some(r) &&
-      ev.x >= r.x &&
-      ev.y >= r.y &&
-      ev.x < r.x + r.w &&
-      ev.y < r.y + r.h {
+      ev.window_x >= r.x &&
+      ev.window_y >= r.y &&
+      ev.window_x < r.x + r.w &&
+      ev.window_y < r.y + r.h {
       let (group, count) = self.groups.get()[i]
-      let slot = if ev.y < r.y + tab_bar_height && count > 0 {
-        ((ev.x - r.x) / tab_width(r.w, count) + 0.5).to_int().min(count)
+      let slot = if ev.window_y < r.y + tab_bar_height && count > 0 {
+        ((ev.window_x - r.x) / tab_width(r.w, count) + 0.5).to_int().min(count)
       } else {
         count
       }

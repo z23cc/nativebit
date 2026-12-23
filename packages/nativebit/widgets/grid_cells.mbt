@@ -192,7 +192,7 @@ fn GridView::band(
           cs.on_cleanup(() => bounds.remove(id))
           ui.driver.on_drag(cell, e => {
             if e.phase is Up && (f.enabled)() && (e.x - e.start_x).abs() > 4.0 {
-              for hit in ui.driver.drop_path(e.x, e.y) {
+              for hit in ui.driver.drop_path(e.window_x, e.window_y) {
                 if order().search_by(c => {
                     bounds.get(c.id) is Some(node) && node.id() == hit
                   })

@@ -24,6 +24,7 @@ test "ADR-3: downscaled text keeps unscaled glyph ink" {
       scale_y: 0.25,
       pivot_x: 0.0,
       pivot_y: 0.0,
+      zooms_text: false,
     },
     [],
   )

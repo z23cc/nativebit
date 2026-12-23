@@ -1,8 +1,12 @@
 ///|
 /// A report of one primary-pointer drag on a node bound with `SceneDriver::on_drag`.
-/// `phase` is `Down` (session start), `Move`, `Up` or `Cancel`; coordinates are logical window
-/// points and `rect` is the node's absolute rect as the accepted frame the press landed on showed
-/// it. `record` is the record key that frame published for the node, or else for the closest node
+/// `phase` is `Down` (session start), `Move`, `Up` or `Cancel`; `x`, `y`, `start_x` and `start_y`
+/// are in the coordinates the node was laid out in, like its absolute rect `rect` in the accepted
+/// frame the press landed on. Inside a transform those are not the window's: a distance is one of
+/// the node's own points, at any zoom. `window_x` and `window_y` are the pointer in the window, to
+/// find or place something else (`SceneDriver::drop_path`).
+///
+/// `record` is the record key that frame published for the node, or else for the closest node
 /// around it with one (`bind_record_key`): the record the user meant, wherever it is now. `None`
 /// when no such node has one.
 #derive(Eq, Debug)
@@ -12,8 +16,22 @@ pub(all) struct DragEvent {
   y : Float
   start_x : Float
   start_y : Float
+  window_x : Float
+  window_y : Float
   rect : @nb.Rect
   record : UInt64?
+  press : DragPress
+}
+
+///|
+/// The press a drag began with. `time_ns` is on the host's event clock, 0 when it sent none.
+/// `number` counts the presses of the window, so that a double click can tell whether something
+/// else took one in between. `on_control` is whether the release would click something.
+#derive(Eq, Debug)
+pub(all) struct DragPress {
+  time_ns : UInt64
+  number : UInt32
+  on_control : Bool
 }
 
 ///|
@@ -47,8 +65,15 @@ fn DragSession::event(
     y: self.last_y,
     start_x: self.start_x,
     start_y: self.start_y,
+    window_x: self.window_x,
+    window_y: self.window_y,
     rect: self.rect,
     record: self.record,
+    press: {
+      time_ns: self.down_ns,
+      number: self.press_no,
+      on_control: self.on_control,
+    },
   }
 }
 
@@ -119,15 +144,22 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
         Some(r) => r
         None => self.scene.abs_rect(id).unwrap_or(@nb.Rect::zero())
       }
+      let map = self.scene.accepted_map(id)
+      let (start_x, start_y) = map.unmap_point(x, y)
       Some({
         id,
-        start_x: x,
-        start_y: y,
+        map,
+        start_x,
+        start_y,
         rect,
         record: self.record_around(id),
-        last_x: x,
-        last_y: y,
+        last_x: start_x,
+        last_y: start_y,
+        window_x: x,
+        window_y: y,
         down_ns: ns,
+        press_no: self.presses,
+        on_control: false,
         down_mods: mods,
         claimed: false,
       })
@@ -267,7 +299,9 @@ pub fn SceneDriver::track_drag_bounds(
   hook.publish_rect(node)
   () => {
     if node.is_alive() && self.pointer_ok(node.id()) {
-      (hook.rect)(node.id())
+      (hook.rect)(node.id()).map(r => {
+        self.scene.accepted_map(node.id()).map_rect(r)
+      })
     } else {
       None
     }

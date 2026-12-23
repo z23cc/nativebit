@@ -89,6 +89,9 @@ fn Scene::publish_node_snapshot_presented(
     Some(lxf) => compose_node_affine(parent_m, abs_x_d, abs_y_d, w_d, h_d, lxf)
     None => parent_m
   }
+  if st_opt is Some(st) && !m.is_identity() {
+    st.accepted_maps[self.slot_pack(slot)] = m
+  }
   let (px, py, pw, ph) = m.map_rect_d(abs_x_d, abs_y_d, w_d, h_d)
   let node_rect = @nb.Rect::new(
     Float::from_double(px),
@@ -303,7 +306,10 @@ pub fn Scene::on_submit_result_presented(
   }
 
   match st_opt {
-    Some(st) => st.accepted_extra_presented_rects.clear()
+    Some(st) => {
+      st.accepted_extra_presented_rects.clear()
+      st.accepted_maps.clear()
+    }
     None => ()
   }
   if scold.has_layer_stack && self.is_valid(self.root) {

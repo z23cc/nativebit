@@ -570,7 +570,7 @@ fn SceneDriver::code_glyph_offset(
   guard self.publish is Some(p) &&
     (p.text_geom)(id) is Some(g) &&
     self.input_shaper is Some(shaper) &&
-    self.scene.accepted_text_origin(id) is Some((ox, oy)) else {
+    self.scene.accepted_text_point(id, x, y) is Some((x, y)) else {
     return Some(off)
   }
   match
@@ -579,8 +579,8 @@ fn SceneDriver::code_glyph_offset(
       g.text,
       g.shape,
       g.font_size,
-      x - ox,
-      y - oy,
+      x,
+      y,
     ) {
     Some(glyph) => Some(glyph)
     None => Some(off)
@@ -908,9 +908,10 @@ pub fn SceneDriver::mount_code_field(
   })
   self.set_ax_role(text, Some(TextArea)) |> ignore
   self.on_drag(outer, ev => {
+    // Text is hit in window points, like a press in any field.
     match ev.phase {
-      Down => self.code_press(cf, ev.x, ev.y)
-      Move | Up => self.code_drag(cf, ev.x, ev.y)
+      Down => self.code_press(cf, ev.window_x, ev.window_y)
+      Move | Up => self.code_drag(cf, ev.window_x, ev.window_y)
       Cancel => {
         cf.press_text = None
         cf.clicks = 0

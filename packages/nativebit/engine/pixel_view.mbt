@@ -8,56 +8,35 @@ pub fn Scene::node_surface(self : Scene, id : StableId) -> SurfaceSpec? {
 }
 
 ///|
-/// Whether the node at `idx` is drawn away from its layout rectangle.
-fn Scene::is_moved(self : Scene, idx : Int32) -> Bool {
-  guard self.cold is Some({ springs: Some(st), .. }) else { return false }
-  let pk = pack_stable_id({ idx, gen: self.slot_gen[idx], })
-  st.base_xforms.contains(pk) ||
-  st.xform_deltas.contains(pk) ||
-  st.candidate_local_xforms.contains(pk)
-}
-
-///|
 /// Whether a window of `viewport_w` by `viewport_h` points shows any of `id`:
-/// it is attached, not empty, not fully transparent, and inside its clipping
-/// ancestors and the viewport.
-///
-/// A transform draws a node away from its layout, together with everything
-/// under it. From the first transformed node up, the layout no longer says what
-/// is clipped, so only the clips below it count.
+/// it is attached, not empty, not fully transparent, and what its transforms
+/// make of it is inside its clipping ancestors and the viewport. While a
+/// spring moves things, both where it is now and where it goes count.
 pub fn Scene::in_view(
   self : Scene,
   id : StableId,
   viewport_w : Float,
   viewport_h : Float,
 ) -> Bool {
-  guard self.is_valid(id) && self.abs_rect(id) is Some(rect) else {
-    return false
-  }
-  let mut l = rect.x
-  let mut t = rect.y
-  let mut r = rect.x + rect.w
-  let mut b = rect.y + rect.h
+  guard self.is_valid(id) else { return false }
   let mut at = id.idx
-  let mut moved = false
   while true {
     guard self.resolved_paints[at].opacity > 0.0 else { return false }
-    if !moved &&
-      at != id.idx &&
-      self.layouts[at].overflow is Clip &&
-      self.abs_rect({ idx: at, gen: self.slot_gen[at], }) is Some(c) {
-      l = l.max(c.x)
-      t = t.max(c.y)
-      r = r.min(c.x + c.w)
-      b = b.min(c.y + c.h)
-    }
-    guard r > l && b > t else { return false }
-    moved = moved || self.is_moved(at)
     guard self.parents[at] >= 0 else { break }
     at = self.parents[at]
   }
-  at == self.root.idx &&
-  (moved || (r > 0.0 && b > 0.0 && l < viewport_w && t < viewport_h))
+  guard at == self.root.idx else { return false }
+  let vp = @nb.Rect::new(0.0, 0.0, viewport_w, viewport_h)
+  let shows = (shown : (@nb.Rect, @nb.Rect)) => {
+    let (r, clip) = shown
+    r.w > 0.0 && r.h > 0.0 && r.intersect(clip) is Some(c) && !c.is_empty()
+  }
+  shows(self.settled_rect(id.idx, vp)) ||
+  (
+    self.cold is Some({ springs: Some(st), .. }) &&
+    !st.channels.is_empty() &&
+    shows(self.shown_rect(id.idx, Some(st.candidate_local_xforms), vp))
+  )
 }
 
 ///|

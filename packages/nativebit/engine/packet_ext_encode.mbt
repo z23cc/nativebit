@@ -125,7 +125,15 @@ fn Scene::encode_node_ext(
 
   if (self.control_flags[slot] & ctrl_text_line_numbers) != 0U {
     self.encode_text_line_numbers(
-      slot, parent_layout_x, parent_layout_y, m, eff_opacity, scale, clip, enc,
+      slot,
+      parent_layout_x,
+      parent_layout_y,
+      m,
+      shape_zoom(m.text),
+      eff_opacity,
+      scale,
+      clip,
+      enc,
     )
     return
   }
@@ -582,7 +590,15 @@ fn Scene::encode_node_ext(
             self.text_styles[slot].color
           }
           self.encode_text_layers(
-            slot, sp, color, tx_px_d, ty_px_d, scale_d, eff_opacity, child_clip,
+            slot,
+            sp,
+            color,
+            tx_px_d,
+            ty_px_d,
+            scale_d,
+            shape_zoom(m.text),
+            eff_opacity,
+            child_clip,
             enc,
           )
         }

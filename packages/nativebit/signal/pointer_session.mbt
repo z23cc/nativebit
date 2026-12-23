@@ -1,9 +1,12 @@
 ///|
 /// An open drag: the node bound with `SceneDriver::on_drag` that took the press, where the press
 /// started, and the node's rect as its last accepted frame published it (rule G2), so a value read
-/// from the rect matches what the user pointed at.
+/// from the rect matches what the user pointed at. `map` is how that frame put the node in the
+/// window. It holds for the whole session, whatever moves the node meanwhile, and makes local
+/// points of every pointer position as it comes in.
 priv struct DragSession {
   id : @engine.StableId
+  map : @engine.Affine2D
   start_x : Float
   start_y : Float
   rect : @nb.Rect
@@ -11,11 +14,25 @@ priv struct DragSession {
   record : UInt64?
   mut last_x : Float
   mut last_y : Float
-  /// The press's host event time and modifiers.
+  mut window_x : Float
+  mut window_y : Float
+  /// The press's host event time, its number and modifiers.
   down_ns : UInt64
+  press_no : UInt32
   down_mods : UInt32
+  /// Whether the release would click something.
+  mut on_control : Bool
   /// Whether the handler took the press for itself, so that its release clicks nothing.
   mut claimed : Bool
+}
+
+///|
+fn DragSession::move_to(self : DragSession, x : Float, y : Float) -> Unit {
+  let (lx, ly) = self.map.unmap_point(x, y)
+  self.last_x = lx
+  self.last_y = ly
+  self.window_x = x
+  self.window_y = y
 }
 
 ///|
@@ -115,17 +132,10 @@ fn SceneDriver::text_pointer_offset(
     return None
   }
   guard self.input_shaper is Some(shaper) else { return None }
-  guard self.scene.accepted_text_origin(id) is Some((ox, oy)) else {
+  guard self.scene.accepted_text_point(id, x, y) is Some((x, y)) else {
     return None
   }
-  @engine.hit_test_visual_text(
-    shaper,
-    g.text,
-    g.shape,
-    g.font_size,
-    x - ox,
-    y - oy,
-  )
+  @engine.hit_test_visual_text(shaper, g.text, g.shape, g.font_size, x, y)
 }
 
 ///|
@@ -278,6 +288,7 @@ fn SceneDriver::apply_pointer_inner(
       // the press too (rule F4).
       self.pointer = Some({ click, key, drag, text: text_sess, seq: seq_id, })
       if drag is Some(ds) && self.drag_hook is Some(h) {
+        ds.on_control = click.is_present()
         (h.deliver)(ds, Down)
       }
     }
@@ -299,8 +310,7 @@ fn SceneDriver::apply_pointer_inner(
         return
       }
       guard !self.check_pointer() else { return }
-      ds.last_x = x
-      ds.last_y = y
+      ds.move_to(x, y)
       (h.deliver)(ds, Move)
     }
     Up => {
@@ -310,8 +320,7 @@ fn SceneDriver::apply_pointer_inner(
         self.extend_text_selection(ts, x, y)
       }
       if s.drag is Some(ds) {
-        ds.last_x = x
-        ds.last_y = y
+        ds.move_to(x, y)
       }
       self.end_pointer(Up) |> ignore
       guard s.click.is_present() && !(s.drag is Some({ claimed: true, .. })) else {
@@ -340,7 +349,8 @@ pub fn SceneDriver::input_record(self : SceneDriver) -> UInt64? {
 }
 
 ///|
-/// The visible target followed by its ancestors, closest first.
+/// What is shown at a window point, followed by its ancestors, closest first: for a drag, its
+/// event's `window_x` and `window_y`.
 pub fn SceneDriver::drop_path(
   self : SceneDriver,
   x : Float,

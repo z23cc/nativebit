@@ -179,6 +179,8 @@ pub let max_clip_depth : Int32
 
 pub let max_rounded_clip_depth : Int32
 
+pub let min_node_scale : Double
+
 pub let mod_alt : UInt32
 
 pub let mod_ctrl : UInt32
@@ -503,12 +505,14 @@ pub(all) struct Affine2D {
   ty : Double
   sx : Double
   sy : Double
+  text : Double
 }
 pub fn Affine2D::identity() -> Self
 pub fn Affine2D::is_identity(Self) -> Bool
 pub fn Affine2D::map_point(Self, Double, Double) -> (Double, Double)
 pub fn Affine2D::map_rect(Self, @nativebit.Rect) -> @nativebit.Rect
 pub fn Affine2D::map_rect_d(Self, Double, Double, Double, Double) -> (Double, Double, Double, Double)
+pub fn Affine2D::unmap_point(Self, Float, Float) -> (Float, Float)
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AlignItems {
@@ -1229,7 +1233,9 @@ pub fn Scene::accepted_hits_rebuilds(Self) -> UInt32
 pub fn Scene::accepted_keymap_node_count(Self) -> Int32
 pub fn Scene::accepted_keymap_rebuilds(Self) -> UInt32
 pub fn Scene::accepted_layer_view(Self) -> (Array[(StableId, Int32, UInt32, Int32, Int32)], Int32)
+pub fn Scene::accepted_map(Self, StableId) -> Affine2D
 pub fn Scene::accepted_text_origin(Self, StableId) -> (Float, Float)?
+pub fn Scene::accepted_text_point(Self, StableId, Float, Float) -> (Float, Float)?
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
 pub fn Scene::active_focus_trap(Self) -> StableId
 pub fn Scene::active_icon_sources(Self) -> Array[(StableId, IconSource)]
@@ -1378,6 +1384,7 @@ pub fn Scene::set_node_icon(Self, StableId, (IconSource, @nativebit.Color)?) -> 
 pub fn Scene::set_node_springs(Self, StableId, Array[SpringSpec]) -> Bool
 pub fn Scene::set_node_surface(Self, StableId, SurfaceSpec?) -> Bool
 pub fn Scene::set_node_transform(Self, StableId, TransformStyle, Array[TransformDelta]) -> Bool
+pub fn Scene::set_node_zoom(Self, StableId, Double, Double, Double) -> Bool
 pub fn Scene::set_paint(Self, StableId, PaintStyle?) -> Bool
 pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit
 pub fn Scene::set_root_node(Self, StableId) -> Bool
@@ -1421,6 +1428,7 @@ pub fn Scene::var_vl_state(Self, StableId) -> (Int32, Int32, Double, Double, Int
 pub fn Scene::virtual_list_needs_bucket(Self, StableId) -> Int32?
 pub fn Scene::virtual_list_restore_ready(Self, StableId) -> Double?
 pub fn Scene::virtual_list_state(Self, StableId) -> (Double, Int32, Int32, Double, Int32, Int32)?
+pub fn Scene::window_rect(Self, StableId) -> @nativebit.Rect?
 pub fn[T] Scene::window_regions(Self, @nativebit.Rect, @nativebit.Rect, (StableId) -> T?, (StableId) -> Bool) -> Array[(T, @nativebit.Rect)]
 
 #derive(Eq, @debug.Debug)
@@ -1811,6 +1819,7 @@ pub(all) struct TransformStyle {
   scale_y : Float
   pivot_x : Float
   pivot_y : Float
+  zooms_text : Bool
 }
 pub fn TransformStyle::default() -> Self
 pub fn TransformStyle::is_identity(Self) -> Bool

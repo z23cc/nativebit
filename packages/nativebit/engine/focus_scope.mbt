@@ -1088,6 +1088,9 @@ fn Scene::collect_visible_focusables_in_subtree(
       reach: (slot, r) => {
         if tab && (self.control_flags[slot] & ctrl_virtual_list) != 0U {
           r
+        } else if self.is_zoomed(slot) &&
+          self.abs_rect({ idx: slot, gen: self.slot_gen[slot], }) is Some(all) {
+          all
         } else {
           self.reachable_clip(slot, r)
         }

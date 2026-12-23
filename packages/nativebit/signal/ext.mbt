@@ -255,6 +255,32 @@ pub fn WorkbenchExt::bind_transform(
 }
 
 ///|
+/// Draws `node` and everything in it `scale` times as large, text included, its top left corner
+/// moved by an offset in points: `compute` answers `(scale, x, y)`. It is the node's transform, one
+/// with `zooms_text`: whichever of this and `bind_transform` writes last is in effect.
+///
+/// Layout and what controls read about themselves stay as they are. What meets the window follows
+/// the zoom: pointer hits, drags (`DragEvent`), carets, layers anchored inside, and the bounds
+/// assistive technology gets. The glyphs of the one laid out text are drawn at the size they are
+/// shown at, so they are sharp; pictures, icons and canvases are stretched.
+pub fn WorkbenchExt::bind_zoom(
+  self : WorkbenchExt,
+  node : NodeHandle,
+  compute : () -> (Double, Double, Double),
+) -> Unit {
+  let scene = self.driver.scene
+  let id = node.id()
+  node
+  .scope()
+  .effect(() => {
+    let (scale, x, y) = compute()
+    if scene.is_valid(id) {
+      scene.set_node_zoom(id, scale, x, y) |> ignore
+    }
+  })
+}
+
+///|
 /// Declares the springs that animate `node`'s paint and transform toward the
 /// values written to it, in place of the ones declared before; an empty array
 /// removes them. Under reduced motion they are kept but do not run.
@@ -424,6 +450,16 @@ fn WorkbenchExt::encode(
   let now = (self.clock)()
   scene.sync_spring_targets(now)
   scene.evaluate_springs_and_xforms(now) |> ignore
+  if self.driver.staged_caret is Some((session, caret)) &&
+    scene.materialize_presented_caret(
+      self.driver.input_focus(),
+      Some(caret),
+      w,
+      h,
+    )
+    is Some(shown) {
+    self.driver.staged_caret = Some((session, shown))
+  }
   if self.driver.pictures is Some(b) {
     (b.paint)(self.driver, scale)
   }

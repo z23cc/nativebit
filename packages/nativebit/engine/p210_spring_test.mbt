@@ -138,6 +138,7 @@ test "p210_affine2d_nested_scale_and_scroll" {
     scale_y: 2.0,
     pivot_x: 0.5,
     pivot_y: 0.5,
+    zooms_text: false,
   }
   let m_a = @engine.compose_node_affine(
     @engine.Affine2D::identity(),
@@ -161,6 +162,7 @@ test "p210_affine2d_nested_scale_and_scroll" {
     scale_y: 0.5,
     pivot_x: 0.5,
     pivot_y: 0.5,
+    zooms_text: false,
   }
   let m_b = @engine.compose_node_affine(m_a, 110.0, 60.0, 20.0, 20.0, xf_b)
   let (bx, by, bw, bh) = m_b.map_rect_d(110.0, 60.0, 20.0, 20.0)

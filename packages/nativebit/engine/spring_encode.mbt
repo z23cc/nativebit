@@ -63,7 +63,7 @@ fn Scene::local_xform_from(
 /// - Carries untransformed layout origin `(parent_layout_x, parent_layout_y)`, composed `Affine2D`,
 ///   and hierarchical `parent_opacity` separately down the tree.
 /// - Transforms quads, focus outlines, and clips via `M`; keeps `DrawShape` and `TextOverlay` in
-///   `M(text_anchor) + 1.0x glyph-local` space matching NBFP v1 Metal rasterization.
+///   `M(text_anchor) + 1.0x glyph-local` space, or `M.text` times as large under a zoom.
 pub fn Scene::encode_presented(
   self : Scene,
   viewport_w_pt : Float,
@@ -135,7 +135,15 @@ fn Scene::encode_node_presented(
 
   if (self.control_flags[slot] & ctrl_text_line_numbers) != 0U {
     self.encode_text_line_numbers(
-      slot, parent_layout_x, parent_layout_y, m, eff_opacity, scale, clip, enc,
+      slot,
+      parent_layout_x,
+      parent_layout_y,
+      m,
+      shape_zoom(m.text),
+      eff_opacity,
+      scale,
+      clip,
+      enc,
     )
     return
   }
@@ -303,7 +311,15 @@ fn Scene::encode_node_presented(
             self.text_styles[slot].color
           }
           self.encode_text_layers(
-            slot, sp, color, tx_px_d, ty_px_d, scale_d, eff_opacity, child_clip,
+            slot,
+            sp,
+            color,
+            tx_px_d,
+            ty_px_d,
+            scale_d,
+            shape_zoom(m.text),
+            eff_opacity,
+            child_clip,
             enc,
           )
         }
@@ -409,7 +425,8 @@ fn Scene::compose_chain_for_slot(
 ///|
 /// Pure read-only post-transform of `CaretGeometry` after all mutating phases & `evaluate_springs_and_xforms`
 /// (`docs/phase2-p210-spring-spec.md` §5.1 step 6): computes `M(text_anchor) + local_caret.origin`
-/// with `1.0x` caret width/height and presented ancestor clip visibility.
+/// with `1.0x` caret width/height, all of the caret as much larger as the glyphs under a zoom, and
+/// presented ancestor clip visibility. A field that is its own text node is one too.
 pub fn Scene::materialize_presented_caret(
   self : Scene,
   outer_id : StableId,
@@ -424,10 +441,8 @@ pub fn Scene::materialize_presented_caret(
   if !self.is_valid(outer_id) {
     return None
   }
-  let ts_id = self.text_slot_of(outer_id)
-  if !self.is_valid(ts_id) {
-    return None
-  }
+  let named = self.text_slot_of(outer_id)
+  let ts_id = if self.is_valid(named) { named } else { outer_id }
   let text_slot = ts_id.idx
   let ov = match self.text_overlays.get(text_slot) {
     Some(o) => o
@@ -470,6 +485,7 @@ pub fn Scene::materialize_presented_caret(
   let tpad_t = max_f(0.0, @nb.sanitize_float(tst.pad_t)).to_double() + tbw
   let (tsx, tsy) = self.effective_scroll(text_slot)
   let (anchor_x, anchor_y) = m.map_point(ox + tpad_l - tsx, oy + tpad_t - tsy)
+  let zoom = shape_zoom(m.text)
   // Intersect with text slot's own Clip if present
   let clip = if tst.overflow is Clip {
     let tr = self.rects[text_slot]
@@ -495,10 +511,10 @@ pub fn Scene::materialize_presented_caret(
     anc_clip
   }
   let vp_caret = @nb.Rect::new(
-    Float::from_double(anchor_x + local_caret.x.to_double()),
-    Float::from_double(anchor_y + local_caret.y.to_double()),
-    local_caret.w,
-    local_caret.h,
+    Float::from_double(anchor_x + local_caret.x.to_double() * zoom),
+    Float::from_double(anchor_y + local_caret.y.to_double() * zoom),
+    local_caret.w * Float::from_double(zoom),
+    local_caret.h * Float::from_double(zoom),
   )
   let visible = vp_caret.intersect(clip) is Some(_)
   Some({ caret_utf16: base_cg.caret_utf16, rect_pt: vp_caret, visible, })

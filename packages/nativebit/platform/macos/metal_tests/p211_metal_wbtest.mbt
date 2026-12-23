@@ -326,6 +326,7 @@ test "P2.11 Metal rounded SDF clip: nested clips, (2,1) border zero-sliver, coll
       scale_y: 1.0,
       pivot_x: 0.0,
       pivot_y: 0.0,
+      zooms_text: false,
     },
     [],
   )
@@ -348,6 +349,7 @@ test "P2.11 Metal rounded SDF clip: nested clips, (2,1) border zero-sliver, coll
       scale_y: 1.0,
       pivot_x: 0.0,
       pivot_y: 0.0,
+      zooms_text: false,
     },
     [],
   )

@@ -95,6 +95,7 @@ pub fn[A] SignalWebEntry::init(
   web.set_primary_mod(primary_mod.reinterpret_as_uint())
   // An app's copy commands write through the page's `command_copy`.
   web.enable_command_clipboard()
+  web.clock = Some(host_monotonic_ms)
   (self.on_session)(web)
   let host = web.host()
   if host.state() is Loaded {

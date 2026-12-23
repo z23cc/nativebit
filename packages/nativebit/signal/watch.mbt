@@ -53,6 +53,7 @@ priv struct WatchCtl {
   active : Signal[Bool]
   /// The topmost node under the pointer, kept only while someone watches hover.
   mut top : @engine.StableId
+  mut reveal : RevealHook?
 }
 
 ///|
@@ -70,6 +71,7 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
         behind: [],
         active: self.root_scope.signal(self.window_focused),
         top: @engine.StableId::invalid(),
+        reveal: None,
       }
       self.watch_ctl = Some(ctl)
       self.watch = Some(ctl as &WatchHooks)
@@ -269,7 +271,8 @@ pub fn SceneDriver::watch_layout(
 }
 
 ///|
-/// Where `node` is in the window; a reactive read that follows its ancestors and their scrolling.
+/// Where `node` is in the window; a reactive read that follows its ancestors, their scrolling and
+/// their transforms, past what a spring animates.
 pub fn SceneDriver::watch_window_rect(
   self : SceneDriver,
   node : NodeHandle,
@@ -278,7 +281,7 @@ pub fn SceneDriver::watch_window_rect(
   self.watch_node(
     node,
     ctl => ctl.window_rects,
-    _ => self.scene.abs_rect(node.id()),
+    _ => self.scene.window_rect(node.id()),
     zero,
   )
 }
@@ -413,7 +416,8 @@ impl WatchHooks for WatchCtl with fn window_focus(self, focused) {
 }
 
 ///|
-/// The pointer in local points, absent outside the node or behind a layer.
+/// The pointer from the node's top left corner, in the node's own points as the accepted frame
+/// shows it, zoomed or not; absent outside the node or behind a layer.
 pub fn SceneDriver::watch_pointer(
   self : SceneDriver,
   node : NodeHandle,
@@ -421,8 +425,14 @@ pub fn SceneDriver::watch_pointer(
   self.watch_hit(node, None, (_, inside) => {
     if inside &&
       self.pointer_at is Some((x, y)) &&
-      self.scene.abs_rect(node.id()) is Some(r) {
-      Some((x - r.x, y - r.y))
+      self.shown_rect(node.id()) is Some(r) {
+      let m = self.scene.accepted_map(node.id())
+      Some(
+        (
+          (x - r.x) / Float::from_double(m.sx),
+          (y - r.y) / Float::from_double(m.sy),
+        ),
+      )
     } else {
       None
     }

@@ -373,6 +373,7 @@ test "p211_rounded_clip_hit_self_vs_child_nonuniform_scale_and_collapsed_axis" {
       scale_y: 1.0,
       pivot_x: 0.0,
       pivot_y: 0.0,
+      zooms_text: false,
     },
     [],
   )
@@ -395,6 +396,7 @@ test "p211_rounded_clip_hit_self_vs_child_nonuniform_scale_and_collapsed_axis" {
       scale_y: 1.0,
       pivot_x: 0.0,
       pivot_y: 0.0,
+      zooms_text: false,
     },
     [],
   )

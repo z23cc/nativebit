@@ -101,6 +101,10 @@ test "Signal entry translates pointer phases and routes AX by the published id" 
   assert_true(driver.set_ax_role(button, Some(Button)))
   let text = @signal.TextBuffer::new(scope)
   let _ = driver.mount_text_field(scope, root, 42UL, text, layout~).unwrap()
+  entry.web.unwrap().clock = Some(() => 5.0)
+  let times = []
+  driver.on_drag(button, e => if e.phase is Down { times.push(e.press.time_ns) })
+  |> ignore
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
 
@@ -108,6 +112,8 @@ test "Signal entry translates pointer phases and routes AX by the published id" 
   assert_eq(presses, 0)
   entry.push_pointer(50.0, 10.0, 2, 0, 8, 17)
   assert_eq(presses, 1)
+  // A press knows when it was made, for double clicks.
+  assert_eq(times, [5_000_000UL])
   host.flush(shaper) |> ignore
   let packet = @host.decode_nbax_v6(driver.encode_ax_packet_v6(37U).unwrap()).unwrap()
   // A tree the page no longer shows names nothing.

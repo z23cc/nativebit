@@ -294,7 +294,7 @@ fn Ui::combo_popup(
   let refit = () => {
     let m = self.metrics.peek()
     let (_, vh) = self.driver.viewport()
-    let count = match self.scene().abs_rect(trigger.id()) {
+    let count = match self.scene().window_rect(trigger.id()) {
       Some(r) if m.row_h_pt > 0.0 => {
         let below = vh - r.y - r.h
         let room = (if below > r.y { below } else { r.y.min(vh) }) -

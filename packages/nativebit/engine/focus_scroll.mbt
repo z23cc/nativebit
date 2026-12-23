@@ -54,8 +54,16 @@ fn Scene::reveal_focus(
   id : StableId,
   tab~ : Bool = false,
 ) -> Unit {
+  let mut id = id
   let mut i = self.parents[id.idx]
   while i >= 0 {
+    if self.is_zoomed(i) && self.parents[i] >= 0 {
+      // Whoever zooms it pans to the node; from here out the box it is shown in counts.
+      i = self.parents[i]
+      id = { idx: i, gen: self.slot_gen[i], }
+      i = self.parents[i]
+      continue
+    }
     if !(tab && (self.control_flags[i] & ctrl_virtual_list) != 0U) &&
       self.layouts[i].overflow is Clip &&
       self.text_slot[i] != id.idx {

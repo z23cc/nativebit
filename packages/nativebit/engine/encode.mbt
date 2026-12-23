@@ -167,6 +167,9 @@ fn push_text_quads(
 /// Callers reach here only once ADR-3 has found the node's grown rect to touch `clip`;
 /// `cull_reach_pt` covers glyph ink and the overlay rects, so no separate paragraph-level
 /// cull is needed and the per-line test below stays the only one.
+///
+/// `zoom` is one hosts can draw at (`shape_zoom`). It scales everything here, the quads as well as
+/// the glyphs.
 fn Scene::encode_text_layers(
   self : Scene,
   slot : Int32,
@@ -175,10 +178,12 @@ fn Scene::encode_text_layers(
   tx_px_d : Double,
   ty_px_d : Double,
   scale_d : Double,
+  zoom : Double,
   opacity : Float,
   clip : PixelClip,
   enc : PacketEncoder,
 ) -> Unit {
+  let scale_d = scale_d * zoom
   // Validate TextOverlay strictly against current (shape_id, font_epoch) so stale overlays
   // are never painted across NeedReshape or Retry.
   let valid_ov : TextOverlay? = match self.text_overlays.get(slot) {
@@ -224,6 +229,7 @@ fn Scene::encode_text_layers(
         Float::from_double(ty_px_d + ln.y_pt.to_double() * scale_d),
         color,
         opacity,
+        zoom~,
       )
     }
   }
@@ -310,6 +316,7 @@ fn Scene::encode_text_line_numbers(
   origin_x : Double,
   origin_y : Double,
   transform : Affine2D,
+  zoom : Double,
   opacity : Float,
   scale : Float,
   clip : PixelClip,
@@ -342,6 +349,7 @@ fn Scene::encode_text_line_numbers(
   )
   let right = snap_edge_px_i64_d(right_pt, scale_d).to_double()
   let top = snap_edge_px_i64_d(top_pt, scale_d).to_double()
+  let scale_d = scale_d * zoom
   let source_lines = editable_visual_lines(
     text,
     source,
@@ -375,6 +383,7 @@ fn Scene::encode_text_line_numbers(
         ),
         self.text_styles[slot].color,
         opacity,
+        zoom~,
       )
     }
     index += 1
@@ -438,6 +447,7 @@ fn Scene::encode_node(
       parent_origin_x,
       parent_origin_y,
       Affine2D::identity(),
+      1.0,
       node_opacity,
       scale,
       clip,
@@ -597,7 +607,7 @@ fn Scene::encode_node(
             self.text_styles[slot].color
           }
           self.encode_text_layers(
-            slot, sp, color, tx_px_d, ty_px_d, scale_d, node_opacity, child_clip,
+            slot, sp, color, tx_px_d, ty_px_d, scale_d, 1.0, node_opacity, child_clip,
             enc,
           )
         }

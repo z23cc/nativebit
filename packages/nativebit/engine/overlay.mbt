@@ -715,7 +715,7 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
       let aid = self.find_unique_by_key(anchor.anchor_key)
       let anc_li = if aid.is_present() { self.layer_index_of(aid) } else { -1 }
       if aid.is_present() && anc_li >= 0 && anc_li < li {
-        match self.abs_rect(aid) {
+        match self.window_rect(aid) {
           Some(ar) => {
             anchor_rect = ar
             has_anchor_rect = true
@@ -939,7 +939,7 @@ fn Scene::collect_layer_clipped_regions(
 }
 
 ///|
-/// Compute the ancestor-clipped visible logical rectangle for an overlay anchor so
+/// Compute the ancestor-clipped visible rectangle an overlay anchor settles at so
 /// overflow-clipped invisible anchor portions never swallow outside-clicks.
 fn Scene::clipped_logical_anchor_rect(
   self : Scene,
@@ -952,18 +952,7 @@ fn Scene::clipped_logical_anchor_rect(
   if layer.anchor.anchor_key != 0UL {
     let aid = self.find_unique_by_key(layer.anchor.anchor_key)
     if self.is_valid(aid) {
-      let (ox, oy, _, anc_clip) = self.compose_chain_for_slot(
-        aid.idx,
-        Option::None,
-        vp,
-      )
-      let lr = self.rects[aid.idx]
-      let raw = @nb.Rect::new(
-        Float::from_double(ox),
-        Float::from_double(oy),
-        lr.w,
-        lr.h,
-      )
+      let (raw, anc_clip) = self.settled_rect(aid.idx, vp)
       match raw.intersect(anc_clip) {
         Some(cr) if cr.w > 0.0 && cr.h > 0.0 => return (cr, true)
         _ => return (@nb.Rect::zero(), false)

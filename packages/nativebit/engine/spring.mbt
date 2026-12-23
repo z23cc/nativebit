@@ -222,6 +222,9 @@ pub fn SpringSpec::new(
 ///|
 /// Pure presentation-layer 2D axis-aligned transform (translation + scale around pivot, no rotation).
 /// Stored strictly in cold metadata (`ArenaColdData` / `SceneColdState`), never in hot `PaintStyle`.
+///
+/// Glyphs keep their own size, which suits a button that dips when pressed. With `zooms_text` they
+/// are drawn as much larger as the rest: a zoomed page. Text is still laid out once, at its own size.
 #derive(Eq, Debug)
 pub(all) struct TransformStyle {
   translate_x_pt : Float
@@ -230,6 +233,7 @@ pub(all) struct TransformStyle {
   scale_y : Float
   pivot_x : Float
   pivot_y : Float
+  zooms_text : Bool
 }
 
 ///|
@@ -241,8 +245,13 @@ pub fn TransformStyle::default() -> TransformStyle {
     scale_y: 1.0,
     pivot_x: 0.5,
     pivot_y: 0.5,
+    zooms_text: false,
   }
 }
+
+///|
+/// The smallest scale one node's transform can have.
+pub let min_node_scale : Double = 0.001
 
 ///|
 fn sanitize_local_scale_f(v : Float) -> Float {
@@ -256,8 +265,8 @@ fn sanitize_local_scale_f(v : Float) -> Float {
 
 ///|
 fn sanitize_local_scale_d(v : Double) -> Double {
-  if !is_finite_double(v) || v < 0.001 {
-    0.001
+  if !is_finite_double(v) || v < min_node_scale {
+    min_node_scale
   } else {
     v
   }
@@ -284,6 +293,7 @@ pub fn TransformStyle::sanitize(self : TransformStyle) -> TransformStyle {
     scale_y: sanitize_local_scale_f(self.scale_y),
     pivot_x: sanitize_pivot_f(self.pivot_x),
     pivot_y: sanitize_pivot_f(self.pivot_y),
+    zooms_text: self.zooms_text,
   }
 }
 
@@ -412,29 +422,36 @@ fn resolve_transform_style(
     scale_y: sy,
     pivot_x: clean_base.pivot_x,
     pivot_y: clean_base.pivot_y,
+    zooms_text: clean_base.zooms_text,
   }
 }
 
 ///|
 /// Axis-aligned 2D affine transform mapping layout `pt` coordinates into presented `pt` coordinates.
 /// `sx` and `sy` are strictly positive and finite (local floor `>= 0.001` applies per node;
-/// nested compositions remain strictly positive finite).
+/// nested compositions remain strictly positive finite). `text` is how much larger than laid out
+/// glyphs are drawn: the product of the scales around them that zoom text.
 #derive(Eq, Debug)
 pub(all) struct Affine2D {
   tx : Double
   ty : Double
   sx : Double
   sy : Double
+  text : Double
 }
 
 ///|
 pub fn Affine2D::identity() -> Affine2D {
-  { tx: 0.0, ty: 0.0, sx: 1.0, sy: 1.0, }
+  { tx: 0.0, ty: 0.0, sx: 1.0, sy: 1.0, text: 1.0, }
 }
 
 ///|
 pub fn Affine2D::is_identity(self : Affine2D) -> Bool {
-  self.tx == 0.0 && self.ty == 0.0 && self.sx == 1.0 && self.sy == 1.0
+  self.tx == 0.0 &&
+  self.ty == 0.0 &&
+  self.sx == 1.0 &&
+  self.sy == 1.0 &&
+  self.text == 1.0
 }
 
 ///|
@@ -444,6 +461,19 @@ pub fn Affine2D::map_point(
   y : Double,
 ) -> (Double, Double) {
   (self.tx + self.sx * x, self.ty + self.sy * y)
+}
+
+///|
+/// The layout point shown at `(x, y)`.
+pub fn Affine2D::unmap_point(
+  self : Affine2D,
+  x : Float,
+  y : Float,
+) -> (Float, Float) {
+  (
+    Float::from_double((x.to_double() - self.tx) / self.sx),
+    Float::from_double((y.to_double() - self.ty) / self.sy),
+  )
 }
 
 ///|
@@ -522,7 +552,12 @@ pub fn compose_node_affine(
     is_finite_double(mty) &&
     msx > 0.0 &&
     msy > 0.0 {
-    { tx: mtx, ty: mty, sx: msx, sy: msy, }
+    let text = if local_xf.zooms_text {
+      parent.text * lsx.min(lsy)
+    } else {
+      parent.text
+    }
+    { tx: mtx, ty: mty, sx: msx, sy: msy, text, }
   } else {
     parent
   }

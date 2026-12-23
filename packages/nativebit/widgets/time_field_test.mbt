@@ -45,6 +45,38 @@ fn time_fixture(
 }
 
 ///|
+test "disabling a time field drops a digit that waits for its second" {
+  for frames in [0, 1] {
+    let f = fx()
+    let value = f.scope.signal(clock_time(9, 30))
+    let enabled = f.scope.signal(true)
+    let changes = Ref(0)
+    f.ui.time_field(
+      f.scope,
+      f.root,
+      30UL,
+      "Alarm",
+      () => value.get(),
+      _ => changes.val += 1,
+      enabled=() => enabled.get(),
+    )
+    |> ignore
+    f.ui.button(f.scope, f.root, 31UL, () => "Next", () => ()) |> ignore
+    f.frame()
+    f.step_key(@engine.vk_tab)
+    f.time_char('1')
+    enabled.set(false)
+    for _ in 0..<frames {
+      f.frame()
+    }
+    f.click_key(31UL)
+    f.frame()
+    assert_eq(changes.val, 0)
+    assert_eq(f.ax_by_key(time_segment(0UL)).label, "Alarm hour, 09")
+  }
+}
+
+///|
 test "TimeOfDay accepts just the hours, minutes and seconds of one day" {
   assert_eq(clock_time(0, 0).iso(), "00:00:00")
   assert_eq(clock_time(23, 59, s=59).iso(), "23:59:59")

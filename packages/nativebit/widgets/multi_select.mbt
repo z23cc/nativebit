@@ -143,6 +143,55 @@ pub fn Ui::tag_group(
   self.driver.set_ax_role(row, Some(Group)) |> ignore
   self.driver.set_ax_label(row, label) |> ignore
   let nodes : Map[UInt64, @signal.NodeHandle] = Map([])
+  let scene = self.scene()
+  // Scrolls the row until the whole tag shows. A clipped node cannot take focus.
+  let reveal = (tag : @signal.NodeHandle) => {
+    if scene.abs_rect(row.id()) is Some(box) &&
+      scene.abs_rect(tag.id()) is Some(r) &&
+      scene.scroll_offset(row.id()) is Some((x, y)) {
+      let left = r.x - box.x - 2.0
+      let right = r.x + r.w - box.x - box.w + 2.0
+      let by : Float = if left < 0.0 {
+        left
+      } else if right > 0.0 {
+        right
+      } else {
+        0.0
+      }
+      if by != 0.0 {
+        scene.set_scroll_offset(row.id(), x + by, y)
+      }
+    }
+  }
+  let focus_tag = (k : UInt64) => {
+    if nodes.get(k) is Some(tag) {
+      reveal(tag)
+      self.driver.focus_id(tag.id()) |> ignore
+    }
+  }
+  let move_by = (delta : Int32) => {
+    () => {
+      let all = source.peek()
+      let focused = scene.focused_id()
+      let at = all.search_by(t => {
+        nodes.get(t.key) is Some(n) && n.id() == focused
+      })
+      if at is Some(i) {
+        focus_tag(all[(i + delta + all.length()) % all.length()].key)
+      }
+    }
+  }
+  self.driver.on_keys(
+    row,
+    () => {
+      [
+        (@engine.chord_key(0U, @engine.vk_left), move_by(-1)),
+        (@engine.chord_key(0U, @engine.vk_right), move_by(1)),
+      ]
+    },
+    repeat=arrow_repeats,
+  )
+  |> ignore
   @signal.for_each_in(sc, row, () => source.get().map(t => t.key), (child, k) => {
     let mut last = ""
     let find = () => source.get().iter().find_first(t => t.key == k)
@@ -164,8 +213,8 @@ pub fn Ui::tag_group(
             Some(t) => Some(t)
             None => all.get(i - 1)
           }
-          if near is Some(t) && nodes.get(t.key) is Some(n) {
-            self.driver.focus_id(n.id()) |> ignore
+          if near is Some(t) {
+            focus_tag(t.key)
           }
         }
         on_remove(k)
@@ -176,9 +225,14 @@ pub fn Ui::tag_group(
     )
     nodes[k] = node
     child.on_cleanup(() => nodes.remove(k))
+    // Tab can land on a tag that is only partly in view.
+    let focused = self.driver.watch_focus(node)
+    child.effect(() => if focused() { reveal(node) })
     node
   })
-  roving_horizontal(row) |> ignore
+  // For the single Tab stop. A horizontal group would take Left and Right before the row's keys and
+  // skip the tags that are scrolled out of view.
+  roving_vertical(row) |> ignore
   row
 }
 

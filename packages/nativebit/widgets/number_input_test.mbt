@@ -55,6 +55,22 @@ fn NumberFixture::replace(self : NumberFixture, text : String) -> Unit raise {
 }
 
 ///|
+test "disabling a number input drops what was typed" {
+  for frames in [0, 1] {
+    let t = number_fixture(initial=3.0)
+    t.replace("7")
+    t.enabled.set(false)
+    for _ in 0..<frames {
+      t.f.frame()
+    }
+    t.f.click_key(51UL)
+    t.f.frame()
+    assert_true(t.changes.is_empty())
+    assert_eq(t.f.ax_of(t.field).value, "3")
+  }
+}
+
+///|
 test "number input displays decimal sums and steps without accumulated error" {
   let t = number_fixture(initial=0.1 + 0.2, step=0.1)
   let f = t.f

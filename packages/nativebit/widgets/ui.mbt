@@ -62,6 +62,19 @@ fn part_key_at(key : UInt64, salt : UInt64, index : UInt64) -> UInt64 {
 }
 
 ///|
+/// The chords that run again while held: arrows and Page keys, with or without Shift.
+fn arrow_repeats(chord : UInt32) -> Bool {
+  let keys = [
+    @engine.vk_left, @engine.vk_right, @engine.vk_up, @engine.vk_down, @engine.vk_page_up,
+    @engine.vk_page_down,
+  ]
+  keys.any(vk => {
+    chord == @engine.chord_key(0U, vk) ||
+    chord == @engine.chord_key(@engine.mod_shift, vk)
+  })
+}
+
+///|
 fn Ui::scene(self : Ui) -> @engine.Scene {
   self.driver.scene()
 }

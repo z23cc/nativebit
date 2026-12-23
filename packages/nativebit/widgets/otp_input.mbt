@@ -328,12 +328,17 @@ pub fn Ui::otp_input(
     })
     |> ignore
   }
+  // Edits the caller has not heard of yet. Keys can arrive faster than their reports run, and until
+  // the last one has run the caller's value is behind the cells, not a different one.
+  let unheard = Ref(0)
   let report = (text : String, was : String) => {
+    unheard.val += 1
     self.driver.push_app_input(sc, () => {
+      unheard.val -= 1
       on_change(text)
       // A caller that keeps another value gets it shown.
       let kept = fit(graph.untrack(value))
-      if kept != code.val {
+      if unheard.val == 0 && kept != code.val {
         code.val = kept
         write(kept, kept.length(), kept.length())
       }
@@ -417,7 +422,7 @@ pub fn Ui::otp_input(
   sc.effect(() => {
     let next = fit(value())
     graph.untrack(() => {
-      if next != code.val {
+      if unheard.val == 0 && next != code.val {
         code.val = next
         write(next, next.length(), next.length())
       }

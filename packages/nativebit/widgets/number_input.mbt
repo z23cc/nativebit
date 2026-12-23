@@ -365,29 +365,36 @@ pub fn Ui::number_input(
       }
     })
   })
-  self.driver.on_blur(field, commit) |> ignore
-  self.driver.on_keys(field, () => {
-    guard enabled() else { return [] }
-    let shift = @engine.mod_shift
-    let keys = [
-      (return_chord(), commit),
-      (@engine.chord_key(0U, @engine.vk_up), () => move_by(1.0)),
-      (@engine.chord_key(0U, @engine.vk_down), () => move_by(-1.0)),
-      (@engine.chord_key(shift, @engine.vk_up), () => move_by(10.0)),
-      (@engine.chord_key(shift, @engine.vk_down), () => move_by(-10.0)),
-      (@engine.chord_key(0U, @engine.vk_page_up), () => move_by(10.0)),
-      (@engine.chord_key(0U, @engine.vk_page_down), () => move_by(-10.0)),
-    ]
-    if buffer.is_dirty() {
-      keys.push((@engine.chord_key(0U, @engine.vk_escape), reset))
-    } else if min is Some(lo) && max is Some(hi) {
-      keys.push(
-        (@engine.chord_key(0U, @engine.vk_home), () => send(settle(lo))),
-      )
-      keys.push((@engine.chord_key(0U, @engine.vk_end), () => send(settle(hi))))
-    }
-    keys
-  })
+  self.driver.on_blur(field, () => if enabled() { commit() }) |> ignore
+  self.driver.on_keys(
+    field,
+    () => {
+      guard enabled() else { return [] }
+      let shift = @engine.mod_shift
+      let keys = [
+        (return_chord(), commit),
+        (@engine.chord_key(0U, @engine.vk_up), () => move_by(1.0)),
+        (@engine.chord_key(0U, @engine.vk_down), () => move_by(-1.0)),
+        (@engine.chord_key(shift, @engine.vk_up), () => move_by(10.0)),
+        (@engine.chord_key(shift, @engine.vk_down), () => move_by(-10.0)),
+        (@engine.chord_key(0U, @engine.vk_page_up), () => move_by(10.0)),
+        (@engine.chord_key(0U, @engine.vk_page_down), () => move_by(-10.0)),
+      ]
+      if buffer.is_dirty() {
+        keys.push((@engine.chord_key(0U, @engine.vk_escape), reset))
+      } else if min is Some(lo) && max is Some(hi) {
+        keys.push(
+          (@engine.chord_key(0U, @engine.vk_home), () => send(settle(lo))),
+        )
+        keys.push(
+          (@engine.chord_key(0U, @engine.vk_end), () => send(settle(hi))),
+        )
+      }
+      keys
+    },
+    repeat=arrow_repeats,
+  )
   |> ignore
+  sc.effect(() => if !enabled() { reset() })
   field
 }

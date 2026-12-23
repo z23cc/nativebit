@@ -229,22 +229,26 @@ pub fn Ui::range_slider(
     let by = (steps : Int32) => {
       () => move_to(of_pair(pair()) + steps.to_double() * unit)
     }
-    self.driver.on_keys(t, () => {
-      if enabled() {
-        [
-          (@engine.chord_key(0U, @engine.vk_left), by(-1)),
-          (@engine.chord_key(0U, @engine.vk_down), by(-1)),
-          (@engine.chord_key(0U, @engine.vk_right), by(1)),
-          (@engine.chord_key(0U, @engine.vk_up), by(1)),
-          (@engine.chord_key(0U, @engine.vk_page_down), by(-page_steps)),
-          (@engine.chord_key(0U, @engine.vk_page_up), by(page_steps)),
-          (@engine.chord_key(0U, @engine.vk_home), () => move_to(min)),
-          (@engine.chord_key(0U, @engine.vk_end), () => move_to(spec.max)),
-        ]
-      } else {
-        []
-      }
-    })
+    self.driver.on_keys(
+      t,
+      () => {
+        if enabled() {
+          [
+            (@engine.chord_key(0U, @engine.vk_left), by(-1)),
+            (@engine.chord_key(0U, @engine.vk_down), by(-1)),
+            (@engine.chord_key(0U, @engine.vk_right), by(1)),
+            (@engine.chord_key(0U, @engine.vk_up), by(1)),
+            (@engine.chord_key(0U, @engine.vk_page_down), by(-page_steps)),
+            (@engine.chord_key(0U, @engine.vk_page_up), by(page_steps)),
+            (@engine.chord_key(0U, @engine.vk_home), () => move_to(min)),
+            (@engine.chord_key(0U, @engine.vk_end), () => move_to(spec.max)),
+          ]
+        } else {
+          []
+        }
+      },
+      repeat=arrow_repeats,
+    )
     |> ignore
     t
   }

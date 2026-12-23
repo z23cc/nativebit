@@ -256,6 +256,103 @@ fn mount_input_set(f : Fx, base : UInt64) -> Unit {
 }
 
 ///|
+test "the keyboard reaches and shows every tag of a row that does not fit" {
+  let f = fx(w=200.0)
+  let tags = f.scope.signal(
+    Array::makei(15, i => {
+      @widgets.Choice::new((i + 1).to_uint64(), "Label \{i + 1}")
+    }),
+  )
+  let row = f.ui.tag_group(f.scope, f.root, 80UL, "Tags", () => tags.get(), k => {
+    tags.update(all => all.filter(t => t.key != k))
+  })
+  f.frame()
+  let shows = (k : UInt64) => {
+    let id = f.scene().find_unique_by_key(tag_key(80UL, k))
+    let box = f.scene().abs_rect(row.id()).unwrap()
+    let tag = f.scene().abs_rect(id).unwrap()
+    tag.x >= box.x && tag.x + tag.w <= box.x + box.w
+  }
+  f.step_key(@engine.vk_tab)
+  for k in 2UL..<16UL {
+    // No frame between press and check: a held key may come faster than frames do.
+    f.press(@engine.vk_right) |> ignore
+    assert_true(f.on(tag_key(80UL, k)), msg="tag \{k}")
+    assert_true(shows(k), msg="tag \{k} is clipped")
+  }
+  f.frame()
+  f.step_key(@engine.vk_right)
+  assert_true(f.on(tag_key(80UL, 1UL)) && shows(1UL))
+  for k in 2UL..<16UL {
+    f.step_key(@engine.vk_forward_delete)
+    assert_true(f.on(tag_key(80UL, k)), msg="after deleting \{k - 1UL}")
+    assert_true(shows(k))
+  }
+  assert_eq(tags.get().length(), 1)
+}
+
+///|
+test "a held arrow keeps stepping, and a held Return does not" {
+  let f = fx()
+  let count = f.scope.signal(0.0)
+  let time = f.scope.signal(clock_time(9, 0))
+  let range = f.scope.signal((0.0, 10.0))
+  let chord = f.scope.signal(0U)
+  let field = f.ui.number_input(
+    f.scope,
+    f.root,
+    50UL,
+    "Count",
+    () => count.get(),
+    v => count.set(v),
+  )
+  f.ui.time_field(f.scope, f.root, 30UL, "Alarm", () => time.get(), v => {
+    time.set(v)
+  })
+  |> ignore
+  f.ui.range_slider(
+    f.scope,
+    f.root,
+    20UL,
+    "Price",
+    () => range.get(),
+    v => range.set(v),
+    max=10.0,
+    step=1.0,
+  )
+  |> ignore
+  let recorder = f.ui.shortcut_input(
+    f.scope,
+    f.root,
+    40UL,
+    "Open",
+    () => chord.get(),
+    v => chord.set(v),
+  )
+  f.frame()
+  let hold = (vk : UInt32) => {
+    let key = @signal.KeyInput::key(vk)
+    f.driver.push_key(key) |> ignore
+    for _ in 0..<3 {
+      f.driver.push_key({ ..key, repeat: true, }) |> ignore
+    }
+  }
+  f.driver.focus_id(field.id()) |> ignore
+  hold(@engine.vk_up)
+  assert_eq(count.get(), 4.0)
+  f.driver.focus_id(f.scene().find_unique_by_key(time_segment(0UL))) |> ignore
+  hold(@engine.vk_down)
+  assert_eq(time.get().hour, 5)
+  f.driver.focus_id(f.scene().find_unique_by_key(range_low)) |> ignore
+  hold(@engine.vk_right)
+  assert_eq(range.get(), (4.0, 10.0))
+  // The Return that starts recording is still down and must not be recorded.
+  f.driver.focus_id(recorder.id()) |> ignore
+  hold(@engine.vk_return)
+  assert_eq(chord.get(), 0U)
+}
+
+///|
 test "two copies of each input mount together with unique keys for their parts" {
   let f = layered_fx(h=3200.0)
   mount_input_set(f, 100UL)

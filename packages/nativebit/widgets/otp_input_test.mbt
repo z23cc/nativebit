@@ -125,6 +125,27 @@ test "OTP paste over a selected cell counts the replaced digit" {
 }
 
 ///|
+test "OTP keeps its place when keys arrive faster than their reports" {
+  let t = otp_fixture()
+  let d = t.f.driver
+  t.type_code("12345")
+  for _ in 0..<4 {
+    t.edit(@engine.sel_move_left)
+  }
+  // Both keys are queued, so the report of the first runs after the second.
+  d.push_app_input(t.f.scope, () => {
+    d.push_key(@signal.KeyInput::text("8")) |> ignore
+    d.push_key(@signal.KeyInput::text("9")) |> ignore
+  })
+  |> ignore
+  t.f.frame()
+  assert_eq(t.value.get(), "18945")
+  t.type_code("0")
+  assert_eq(t.value.get(), "18905")
+  assert_eq(t.changes, ["12345", "18345", "18945", "18905"])
+}
+
+///|
 test "OTP waits for IME commit and restores a value refused by the caller" {
   let t = otp_fixture()
   let d = t.f.driver

@@ -370,7 +370,7 @@ pub fn Ui::time_field(
     self.driver.set_ax_hidden(glyphs, true) |> ignore
     self.driver.set_ax_role(node, Some(Group)) |> ignore
     self.bind_ax_label(sc, node, () => "\{label} \{segment.name()}, \{text()}")
-    self.driver.on_blur(node, () => settle(segment)) |> ignore
+    self.driver.on_blur(node, () => if enabled() { settle(segment) }) |> ignore
     let step = (delta : Int32) => {
       () => {
         settle(segment)
@@ -411,44 +411,49 @@ pub fn Ui::time_field(
         focus_at(i + 1)
       }
     }
-    self.driver.on_keys(node, () => {
-      guard enabled() else { return [] }
-      let keys = [
-        (@engine.chord_key(0U, @engine.vk_up), step(1)),
-        (@engine.chord_key(0U, @engine.vk_down), step(-1)),
-        (@engine.chord_key(0U, @engine.vk_left), go(i - 1)),
-        (@engine.chord_key(0U, @engine.vk_right), go(i + 1)),
-      ]
-      if segment is Period {
-        let half = (n : Int32) => {
-          () => {
-            if spec.read(now(), Period) != n {
-              send(spec.step(now(), Period, 1))
+    self.driver.on_keys(
+      node,
+      () => {
+        guard enabled() else { return [] }
+        let keys = [
+          (@engine.chord_key(0U, @engine.vk_up), step(1)),
+          (@engine.chord_key(0U, @engine.vk_down), step(-1)),
+          (@engine.chord_key(0U, @engine.vk_left), go(i - 1)),
+          (@engine.chord_key(0U, @engine.vk_right), go(i + 1)),
+        ]
+        if segment is Period {
+          let half = (n : Int32) => {
+            () => {
+              if spec.read(now(), Period) != n {
+                send(spec.step(now(), Period, 1))
+              }
             }
           }
+          keys.push((@engine.chord_char(0U, 'a'), half(0)))
+          keys.push((@engine.chord_char(0U, 'p'), half(1)))
+        } else {
+          for d in 0..<10 {
+            keys.push(
+              (
+                @engine.chord_char(0U, ('0'.to_int() + d).unsafe_to_char()),
+                digit(d),
+              ),
+            )
+          }
         }
-        keys.push((@engine.chord_char(0U, 'a'), half(0)))
-        keys.push((@engine.chord_char(0U, 'p'), half(1)))
-      } else {
-        for d in 0..<10 {
-          keys.push(
-            (
-              @engine.chord_char(0U, ('0'.to_int() + d).unsafe_to_char()),
-              digit(d),
-            ),
-          )
+        // Bound only with a digit to drop, so Escape still closes a dialog around the field.
+        if pending.peek() is Some((s, _)) && s == segment {
+          for vk in [@engine.vk_backspace, @engine.vk_escape] {
+            keys.push((@engine.chord_key(0U, vk), drop_pending))
+          }
         }
-      }
-      // Bound only with a digit to drop, so Escape still closes a dialog around the field.
-      if pending.peek() is Some((s, _)) && s == segment {
-        for vk in [@engine.vk_backspace, @engine.vk_escape] {
-          keys.push((@engine.chord_key(0U, vk), drop_pending))
-        }
-      }
-      keys
-    })
+        keys
+      },
+      repeat=arrow_repeats,
+    )
     |> ignore
   }
+  sc.effect(() => if !enabled() { drop_pending() })
   @signal.show_in(sc, outer, has_error, child => {
     let message = self.new_text(
       child,

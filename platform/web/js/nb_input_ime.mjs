@@ -28,6 +28,8 @@ const UNKNOWN_KEY = 0x100;
 // chord queued behind a frame in flight that the accepted keymap matches.
 const KEYMAP_TIER = 5;
 const QUEUED_KEYMAP_TIER = 9;
+// Nothing took the key.
+const UNHANDLED_TIER = 7;
 const TOUCH_SLOP_PT = 8;
 const INPUT_KEY_CODES = {
   deleteContentBackward: "Backspace",
@@ -280,7 +282,8 @@ export function createInput(canvas, send, {
     },
   };
 
-  function sendKey(event, phase) {
+  // `target` is the node ({ lo, hi }) a key is for; without one it goes to the runtime's focus.
+  function sendKey(event, phase, target) {
     let mods = modifiers(event);
     const composing = Boolean(composition || event.isComposing || event.keyCode === 229 ||
       event.key === "Process");
@@ -309,8 +312,8 @@ export function createInput(canvas, send, {
       !event.ctrlKey && !event.altKey && !event.metaKey && !event.getModifierState?.("AltGraph") &&
       event.key?.length === 1;
     const tier = push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, phase, Number(composing),
-      unmodified, inline ? event.key : "");
-    if (inline) event.preventDefault();
+      unmodified, inline ? event.key : "", ...(target ? [target.lo, target.hi] : []));
+    if (inline && tier !== UNHANDLED_TIER) event.preventDefault();
 
     if (phase === 1 || composing) return;
     // The app's keymap took the key, or will once the frame in flight
@@ -323,14 +326,18 @@ export function createInput(canvas, send, {
       event.preventDefault();
       return;
     }
+    // A key nobody took is the browser's: it reloads the page or goes back in history. In a field
+    // being edited here that is only a function key; any other would edit the browser's copy.
+    const editing = active && !target;
+    if (tier === UNHANDLED_TIER && (!editing || /^F\d+$/.test(code))) return;
     const shortcut = (mods & 10) && !event.getModifierState?.("AltGraph");
     if (shortcut && /^[ackxyz]$/i.test(unmodified)) event.preventDefault();
-    if (code === "Space" ? !active : vk >= 0) event.preventDefault();
+    if (code === "Space" ? !editing : vk >= 0) event.preventDefault();
   }
 
-  function keyDown(event) {
+  function keyDown(event, target) {
     textareaCommit = null;
-    sendKey(event, event.repeat ? 2 : 0);
+    sendKey(event, event.repeat ? 2 : 0, target);
   }
 
   // Signal reserves a nonzero inactive session for a focused secret field.

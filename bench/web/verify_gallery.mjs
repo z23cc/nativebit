@@ -301,6 +301,36 @@ async function verifyChoices(page, shot) {
   }
 }
 
+// The runtime refuses the focus to a control outside the window. Keys pressed on its mirror element
+// must not reach the control that has the focus instead.
+async function verifyRefusedFocus(page) {
+  await page.setViewportSize({ width: 390, height: 340 });
+  assert((await page.goto(url))?.ok(), "Gallery page did not load");
+  await page.waitForFunction(() => window.__nbWebHost?.acceptedFrames > 0);
+  const mirror = page.locator("#mirror");
+  const role = (kind, name) => mirror.getByRole(kind, { name, exact: true });
+  const alerts = role("switch", "Enable alerts"), email = role("checkbox", "Email alerts");
+  const radios = ["Instant", "Daily"].map(name => role("radio", name));
+  const states = () => Promise.all([alerts, email, ...radios].map(node => node.getAttribute("aria-checked")));
+  const pressOn = async (target, key) => {
+    await target.evaluate(node => node.focus());
+    await page.keyboard.press(key);
+    await assertSettled(page);
+  };
+  await role("tab", "Choices").evaluate(node => node.click());
+  await alerts.waitFor({ state: "attached" });
+  await assertSettled(page);
+  assert((await radios[0].boundingBox()).y >= 340, "the radio must be outside the window");
+  const initial = await states();
+  await pressOn(alerts, "Space");
+  await pressOn(alerts, "Space");
+  assert.deepEqual(await states(), initial, "two presses on the switch undo each other");
+  for (const key of ["Space", "ArrowRight", "Enter"]) await pressOn(radios[0], key);
+  assert.deepEqual(await states(), initial, "a refused focus must keep its keys from the focused switch");
+  await pressOn(email, "Space");
+  assert.deepEqual(await states(), initial.with(1, String(initial[1] !== "true")));
+}
+
 async function verifySchedule(page, shot) {
   const mirror = page.locator("#mirror");
   const role = (kind, name) => mirror.getByRole(kind, { name, exact: true });
@@ -856,6 +886,7 @@ async function verify(page, engine) {
   for (const viewport of [{ width: 320, height: 480 }, { width: 960, height: 720 }]) {
     await verifyLayers(page, viewport, shot);
   }
+  await verifyRefusedFocus(page);
   assert.deepEqual(errors, []);
 }
 

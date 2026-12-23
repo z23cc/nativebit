@@ -435,6 +435,27 @@ def compile_and_run_c_probe() -> str:
         return compiler
 
 
+def web_consumer_mismatches(newest: int | None) -> list[str]:
+    """Every page that mounts the mirror speaks the newest NBAX and hands it a key handler."""
+    wire = REPO_ROOT / "platform/web/js/nb_wire.mjs"
+    declared = re.search(r"^export const AX_VERSION = (\d+);", wire.read_text(encoding="utf-8"), re.MULTILINE)
+    problems = []
+    if declared is None or int(declared[1]) != newest:
+        problems.append(f"AX_VERSION in {wire.name} is not NB_AX_VERSION_V6={newest}")
+    for top in ("platform", "bench", "scripts", "templates", "examples", "apps"):
+        for path in sorted((REPO_ROOT / top).rglob("*")):
+            if path.suffix not in {".mjs", ".js", ".html", ".in"} or "node_modules" in path.parts:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            where = path.relative_to(REPO_ROOT)
+            # A test may publish an older packet on purpose.
+            if not path.name.startswith("test_") and re.search(r"\.negotiate\(\s*\d", text):
+                problems.append(f"{where} negotiates a fixed NBAX version instead of AX_VERSION")
+            if re.search(r"(?<!function )createMirror\(\s*[^,()]+,\s*(?:\(\)\s*=>\s*\{\}|[^,()]+)\s*\)", text):
+                problems.append(f"{where} calls createMirror without the keyDown of createInput")
+    return problems
+
+
 def main() -> int:
     compiler = compile_and_run_c_probe()
     c_vals = parse_c_macros(WIRE_H)
@@ -591,6 +612,7 @@ def main() -> int:
             mismatches.append(f"missing MoonBit pub let {mbt_name}")
         elif cv != mv:
             mismatches.append(f"mismatch {c_name}={cv} vs {mbt_name}={mv}")
+    mismatches += web_consumer_mismatches(c_vals.get("NB_AX_VERSION_V6"))
 
     if mismatches:
         print("WIRE_ABI_PARITY_FAIL:")

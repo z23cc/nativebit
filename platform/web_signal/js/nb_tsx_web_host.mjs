@@ -3,6 +3,7 @@ import { createRenderer } from "../../web/js/nb_canvas_renderer.mjs";
 import { connectFetchSse } from "./nb_fetch_sse.mjs";
 import { createInput, startClipboardWrite } from "../../web/js/nb_input_ime.mjs";
 import { createShaper } from "../../web/js/nb_text_shaper.mjs";
+import { AX_VERSION } from "../../web/js/nb_wire.mjs";
 
 const importFallbacks = {
   submit_frame_ext: 4,
@@ -336,7 +337,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
   try {
     input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
     ax = createMirror(mirror, input.push, input.keyDown);
-    ax.negotiate(6);
+    ax.negotiate(AX_VERSION);
     session = await instantiateTsxApp(bytes, {
       app, templatesJson, now, wake,
       imports: {

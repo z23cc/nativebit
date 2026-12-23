@@ -2,6 +2,7 @@ import { createRenderer } from "./nb_canvas_renderer.mjs";
 import { createShaper } from "./nb_text_shaper.mjs";
 import { createInput, startClipboardWrite } from "./nb_input_ime.mjs";
 import { createMirror } from "./nb_aria_mirror.mjs";
+import { AX_VERSION } from "./nb_wire.mjs";
 
 // Arm before startApp, as with inspectFrames.
 const actionInspections = new WeakMap();
@@ -239,11 +240,11 @@ export async function startApp(canvas, mirror, wasmURL, {
       input.setFocusSync(() => wasm.nb_wb_sync_input(view.performance.now()));
     }
     for (let i = 0; i < 6; i++) {
-      if (wasm.nb_wb_protocol_version(i) !== (i === 4 ? 6 : 1)) {
+      if (wasm.nb_wb_protocol_version(i) !== (i === 4 ? AX_VERSION : 1)) {
         throw new Error("unsupported protocol " + i);
       }
     }
-    mirrorHost.negotiate(6);
+    mirrorHost.negotiate(AX_VERSION);
     hooks.beforeStep?.();
     const platform = view.navigator.userAgentData?.platform || view.navigator.platform;
     const apple = /Mac|iPhone|iPad|iPod/i.test(platform);

@@ -1,4 +1,4 @@
-import { decodeAx, modifiers, unpackU16Bytes } from "./nb_wire.mjs";
+import { AX_VERSION, decodeAx, modifiers, unpackU16Bytes } from "./nb_wire.mjs";
 
 const roles = [null, "group", "button", "textbox", "textbox", null,
   "listbox", "option", "menu", "menuitem", "dialog",
@@ -43,8 +43,8 @@ function treeFromRecords(revision, records) {
     if (!node.disabled) {
       if (flags & 4 && role !== 18) node.actions.push("press");
       if (flags & (role === 18 || role === 27 ? 4 : 0x1000)) node.actions.push(flags & 0x100 ? "collapse" : "expand");
-      if (role === 28) node.actions.push("increment", "decrement");
-      if (flags & 8) node.actions.push("setValue");
+      if (flags & 0x2000) node.actions.push("increment", "decrement");
+      if (flags & 8) node.actions.push(role === 28 ? "setRange" : "setValue");
       // Only NBAX v1 roles predate the independent focusable bit.
       if (flags & 0x200 || role <= 10 && flags & 12) node.actions.push("focus");
     }
@@ -113,8 +113,10 @@ function linkRelations(list) {
   }
 }
 
-/** `push` sends an AX action to Wasm; `keyDown` handles a keydown event as the canvas would. */
+/** `push` sends an AX action to Wasm. `keyDown(event, node)` is the `keyDown` of the page's
+ *  `createInput`: it handles a keydown event as the canvas would, for `node` alone when given. */
 export function createMirror(container, push, keyDown) {
+  if (typeof keyDown !== "function") throw new TypeError("createMirror needs the keyDown of createInput");
   let records = new Map(), rev = 0, version = 1, live = null, announced = null;
   let syncingFocus = false, hasPopover = false;
   const composing = new WeakSet();
@@ -131,7 +133,7 @@ export function createMirror(container, push, keyDown) {
     // A ComboBox click names the target state, so clicks against one snapshot all agree.
     if (kind === 1 && record.role === 18) kind = record.flags & 0x100 ? 5 : 4;
     if (kind === 2 && record.role >= 15 && !(record.flags & 0x200)) return false;
-    if (kind === 3 ? !(record.flags & 8) : kind !== 2 && !(record.flags & 4)) return false;
+    if (kind === 3 ? !(record.flags & 8) || record.role === 28 : kind !== 2 && !(record.flags & 4)) return false;
     const value = kind === 3 ? el.textContent : "";
     // The browser owns the search caret. Restoring the previous frame's text
     // here would erase characters typed between two accepted snapshots.
@@ -150,6 +152,9 @@ export function createMirror(container, push, keyDown) {
     push("nb_wb_push_ax_action", kind, rev, record.lo, record.hi, value);
     return true;
   }
+  // DOM focus and the runtime's focus can differ: SetFocus may be refused, or still wait for a
+  // frame. So a key names the node it is for, and the runtime takes it only while that node has
+  // the focus. Keys that address a dialog or popover as a whole name none.
   function mirrorKey(event) {
     const record = records.get(event.target.closest("[data-nb-id]")?.dataset.nbId);
     if (!record || event.isComposing || event.keyCode === 229) return;
@@ -169,7 +174,11 @@ export function createMirror(container, push, keyDown) {
     // The browser edits the mirrored text. A field gets only the keys that edit nothing.
     if (role === 3 || role === 4) {
       if (!mods && (key === "Escape" || role === 3 &&
-          ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"].includes(key))) keyDown(event);
+          ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"].includes(key))) {
+        keyDown(event, record);
+        // One line has no line break to insert, whether or not Enter meant something.
+        if (key === "Enter") event.preventDefault();
+      }
       return;
     }
     const kind = !combo || mods & 11 ? 0 : !expanded ? key === "ArrowDown" && 4 :
@@ -179,21 +188,24 @@ export function createMirror(container, push, keyDown) {
       event.preventDefault();
       return;
     }
-    // The runtime applies a key to its own focus. A node that may not hold it is pressed by name.
+    // A node that does not say it may hold the focus is pressed by name. In a dialog the runtime
+    // moves the focus itself, also to the v1 and v2 controls, which have no way to say so.
     const checkable = role === 11 || role === 13 || role === 14, activates = key === " " || key === "Enter";
-    if (!mods && !dialog && (flags & 0x204) === 4 && activates && !(checkable && key === "Enter")) {
+    const trapped = dialog && role < 15 && flags & 4 && activates;
+    if (!mods && !trapped && (flags & 0x204) === 4 && activates && !(checkable && key === "Enter")) {
       if (!event.repeat) action(event, 1);
       event.preventDefault();
       return;
     }
-    // Its other keys count only while the list, menu, tree or ComboBox it belongs to has the
-    // focus. Anywhere else they would edit or operate an unrelated control.
-    const list = [...records.values()];
+    // Its other keys are for the list, menu, tree or ComboBox it belongs to.
     let holder = record;
-    while (holder && !(holder.flags & 2)) {
-      holder = list[holder.role === 19 && holder.relation >= 0 ? holder.relation : holder.parent];
+    if (!trapped && !(flags & 0x202)) {
+      const list = flags & 4 ? [...records.values()] : [];
+      while (holder && !(holder.flags & 2)) {
+        holder = list[holder.role === 19 && holder.relation >= 0 ? holder.relation : holder.parent];
+      }
     }
-    if (flags & 0x202 || flags & 4 && (holder || dialog && activates)) keyDown(event);
+    if (holder) keyDown(event, holder);
   }
   const listeners = [["click", 1], ["focusin", 2], ["input", 3]].map(([type, kind]) => {
     const listener = event => action(event, kind);
@@ -340,7 +352,7 @@ export function createMirror(container, push, keyDown) {
   return {
     /** Sets the NBAX version negotiated with the Wasm entry; packets must match it. */
     negotiate(next) {
-      if (!Number.isInteger(next) || next < 1 || next > 6) throw new Error("unsupported NBAX version " + next);
+      if (!Number.isInteger(next) || next < 1 || next > AX_VERSION) throw new Error("unsupported NBAX version " + next);
       version = next;
       if (version >= 4) live ??= createLiveRegion();
     },

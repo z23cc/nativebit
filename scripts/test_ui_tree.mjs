@@ -89,7 +89,7 @@ try {
     assert.equal(await page.evaluate(async () => {
       const { createMirror, readMirrorTree } = await import("/js/nb_aria_mirror.mjs");
       const container = document.querySelector("#mirror");
-      const bridge = createMirror(container, () => {});
+      const bridge = createMirror(container, () => {}, () => {});
       bridge.negotiate(4);
       globalThis.fixture = { bridge, container, read: () => readMirrorTree(container) };
       return fixture.read();

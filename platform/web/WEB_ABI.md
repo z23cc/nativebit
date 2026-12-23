@@ -100,8 +100,8 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
   (`phase`: `0=Down, 1=Move, 2=Up, 3=Cancel`; `btn`: `0=Primary, 1=Aux, 2=Secondary`).
 - `nb_wb_push_scroll(x_pt: Float, y_pt: Float, dx_pt: Float, dy_pt: Float, precise: Int32, scroll_phase: Int32, momentum_phase: Int32, mods: Int32) -> Unit`
   (`phase`: `0=None, 1=MayBegin, 2=Began, 3=Changed, 4=Ended, 5=Cancelled`).
-- `nb_wb_push_key(vk: Int32, mods: Int32, phase: Int32, composing: Int32, unmod_text: String, insert_text: String) -> Int32`
-  (`vk`: NB Virtual Key Table v1 `NB_VK_*`; `phase`: `0=Down, 1=Up, 2=Repeat`).
+- `nb_wb_push_key(vk: Int32, mods: Int32, phase: Int32, composing: Int32, unmod_text: String, insert_text: String, id_lo: Int32, id_hi: Int32) -> Int32`
+  (`vk`: NB Virtual Key Table v1 `NB_VK_*`; `phase`: `0=Down, 1=Up, 2=Repeat`). The packed ID names the only node that may take the key. A canvas key leaves it out, which reads as `0, 0`, and goes to the focused node. The result is the tier that took the key: `0`–`6` handled, `7` nobody took it, `8` queued behind a frame in flight, `9` queued and matched by the keymap. The browser acts only on a key nobody took. Tab on the canvas never moves browser focus. While a field is edited through the canvas, the browser also gets no unhandled editing key, because it would edit its own copy of the text.
 - `nb_wb_push_ime_marked(text: String, sel_start: Int32, sel_len: Int32, clause_start: Int32, clause_len: Int32, clause_style: Int32) -> Unit`
   Enqueues synthetic IME `Key` (`NB_KEY_CODE_SYNTHETIC_IME`, `SetMarkedText`).
 - `nb_wb_push_ime_commit(text: String) -> Unit`
@@ -111,7 +111,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 - `nb_wb_push_paste(text: String) -> Unit`
   JS checks the session when an asynchronous clipboard read resolves. Wasm captures the current IME session when it queues a paste, marked text, commit, or unmark. If an earlier event in the same frame transfers focus, the runtime discards stale input before editing the new field.
 - `nb_wb_push_ax_action(action_kind: Int32, ax_rev: Int32, packed_id_lo: Int32, packed_id_hi: Int32, value_text: String) -> Unit`
-  (`action_kind`: `1=Press, 2=SetFocus, 3=SetValue, 4=Expand, 5=Collapse, 6=Increment, 7=Decrement`; `4`–`7` carry empty `value_text` and act on the explicit target. `6`/`7` reach the slider's `on_ax_step`; the mirror itself steps a slider with its keys).
+  (`action_kind`: `1=Press, 2=SetFocus, 3=SetValue, 4=Expand, 5=Collapse, 6=Increment, 7=Decrement, 8=SetRange`; all but `3` and `8` carry empty `value_text`). `ax_rev` is the revision of the packet the action was read from, `0` for the last one published. The action runs only if the node was bound to the same record and action in that packet as it is now, and could and still can do what is asked. The mirror sends `1`–`5`. It steps a slider with its keys. The Web entry refuses `8`, because browsers report no value set on a `slider` element.
 - `nb_wb_font_ready() -> Unit`
   The JS host waits for `document.fonts.ready` after each `loading` event and reports newly loaded faces once per batch. A pending `font_epoch` change waits for the next non-reentrant `nb_wb_step` after `UnmarkText` if composition is active.
 - `nb_wb_finish_copy(id_lo: Int32, id_hi: Int32, result: Int32, generation: Int32) -> Unit` (command entries only)
@@ -167,8 +167,10 @@ there goes through the canvas's own keydown handler, so it reaches the same runt
 the same modifiers and is claimed from the browser by the same rules:
 
 - This covers every enabled node with `FOCUSABLE` or `FOCUSED`. Roles `1..10` have no `FOCUSABLE` bit, so their keys count once the `SetFocus` that DOM focus sent shows up as `FOCUSED`. Keys on passive or disabled nodes stay with the browser, as do Tab outside a dialog and IME processing keys.
-- The runtime applies a key to its own focus, which a node with `PRESS` but without `FOCUSABLE` may not hold. There, plain Enter or Space sends one `Press` to that node instead and a held key does not repeat it. On a check box, radio button or switch only Space does this. Legacy buttons (role 2) always take this path outside dialogs. The other keys of such a node are handled only while the list, menu, tree or ComboBox it belongs to has the runtime's focus, so they cannot edit an unrelated control.
+- Such a key names its node. DOM focus and the runtime's focus can differ, because the runtime may refuse a `SetFocus` (the node is scrolled out of view) or still hold it behind a frame. Then nothing takes the key and the browser acts on it.
+- A node with `PRESS` but without `FOCUSABLE` may not hold the runtime's focus. There, plain Enter or Space sends one `Press` to that node instead and a held key does not repeat it. On a check box, radio button or switch only Space does this. Legacy buttons (role 2) always take this path outside dialogs. The other keys of such a node name the list, menu, tree or ComboBox it belongs to, while that has the runtime's focus.
 - The browser edits the text of a mirrored text field. The mirror passes on only plain Escape, and from a single-line field ArrowUp, ArrowDown, PageUp, PageDown and Enter.
+- Tab and Escape in a dialog, and Escape beside an open popover, address the layer and name no node.
 - When a key moves the runtime's focus, DOM focus follows to the newly focused element after the frame is accepted.
 
 ### Modal dialogs, tooltips and status messages in v4
@@ -197,15 +199,15 @@ The mirror links the owner to the message using `aria-errormessage`.
 ### Links, sliders, headings and trees in v6
 
 Version 6 keeps the record layout and the v5 rules for roles `1..24`. It adds roles `25..36`,
-the flag `EXPANDABLE` (`0x1000`) and the actions Increment and Decrement. Each new role has its
-own flag mask and `row_index` range:
+the flags `EXPANDABLE` (`0x1000`) and `STEPPABLE` (`0x2000`), and the actions Increment, Decrement
+and SetRange. Each new role has its own flag mask and `row_index` range:
 
 | Role | ARIA role | Flags | `row_index` | State attributes |
 |---|---|---:|---|---|
 | 25 Link | `link` | `0x237` | `-1` | — |
 | 26 ToggleButton | `button` | `0x277` | `-1` | `aria-pressed` from `CHECKED` |
 | 27 Disclosure | `button` | `0x337` | `-1` | `aria-expanded` from `EXPANDED` |
-| 28 Slider | `slider` | `0x233` | `0..10000` | `aria-valuemin`, `-max`, `-now` and `-text` |
+| 28 Slider | `slider` | `0x223b` | `0..10000` | `aria-valuemin`, `-max`, `-now` and `-text` |
 | 29 ProgressBar | `progressbar` | `0x031` | `-1..10000` | The same, without `-now` at `-1` |
 | 30 Separator | `separator` | `0x001` | `-1` | — |
 | 31 Toolbar | `toolbar` | `0x001` | `-1` | — |
@@ -215,13 +217,20 @@ own flag mask and `row_index` range:
 | 35 Tree | `tree` | `0x233` | `-1` | `aria-activedescendant` names the `ACTIVE` item below it |
 | 36 TreeItem | `treeitem` | `0x17b7` | level, from `1` | `aria-level`, `aria-selected`, `aria-expanded` |
 
-- `FOCUSABLE` and `ACTIVE` need an enabled node. A TreeItem sets `EXPANDED` only with `EXPANDABLE`. A leaf has neither and gets no `aria-expanded`.
+- On these roles `FOCUSABLE`, `ACTIVE`, `SETTABLE` and `STEPPABLE` need an enabled node. A TreeItem sets `EXPANDED` only with `EXPANDABLE`. A leaf has neither and gets no `aria-expanded`. `EXPANDABLE` is set only when the app handles `on_ax_expand`.
+- A Disclosure works with `on_ax_expand`, `on_action` or both, and sets `PRESS` with either. Press asks for the opposite state. Expand and Collapse do nothing in the state they ask for.
+- A Slider sets `STEPPABLE` when it takes Increment and Decrement (`on_ax_step`), and `SETTABLE` when it takes SetRange (`on_ax_set_range`). SetRange carries the target position as decimal basis points. Its `row_count` holds the small step in the low 16 bits and the large step in the high 16, each `0..10000` basis points, `0` for unknown.
 - A Slider or ProgressBar position is in basis points. The mirror reports it as a percentage and puts the packet's value string in `aria-valuetext`.
 - A Tooltip may also describe a node of roles `25..36`.
 
 Clicking an enabled node with `PRESS` sends `Press`, for a Disclosure too. `readMirrorTree` adds
 `pressed`, `level` and `position` (a percentage, or `null` when unknown) to these nodes, and the
-actions `expand`, `collapse`, `increment` and `decrement`.
+actions `expand`, `collapse`, `increment`, `decrement` and `setRange`.
+
+A page that mounts the mirror itself calls `createMirror(container, input.push, input.keyDown)` with
+the parts of its `createInput`, then `negotiate(AX_VERSION)` with the constant from `nb_wire.mjs`.
+`createMirror` throws without the key handler, and `check_wire_abi_parity.py` rejects a page that
+leaves it out or names a fixed version.
 
 ## 5. Explorer template
 

@@ -655,9 +655,12 @@ class TestEditContext extends EventTarget {
   updateCharacterBounds() {}
 }
 
-function inputFixture({ hasEditContext = true, forceTextarea = false } = {}) {
+function inputFixture({ hasEditContext = true, forceTextarea = false, tier } = {}) {
   const events = [];
-  const push = (name, ...args) => events.push([name.replace(/^nb_wb_push_/, ""), ...args]);
+  const push = (name, ...args) => {
+    events.push([name.replace(/^nb_wb_push_/, ""), ...args]);
+    return tier;
+  };
   const createElement = tag => {
     assert.equal(tag, "textarea");
     return Object.assign(new InputTarget(), { ownerDocument: document });
@@ -1019,7 +1022,7 @@ async function withWebHostFixture(test, {
   WebAssembly.compile = async () => ({});
   WebAssembly.instantiate = async (_module, { host }) => {
     const calls = [];
-    const record = name => (...args) => calls.push([name, ...args]);
+    const record = name => (...args) => { calls.push([name, ...args]); };
     const session = { host, calls, initCaps: [], settled: 1 };
     sessions.push(session);
     return {
@@ -1142,37 +1145,45 @@ async function testMirrorKeysMatchCanvas() {
   const focusedNodes = [6, 8, 2].map(role => ({ role, flags: role === 2 ? 7 : 3 }));
   const keys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown",
     "Escape", "Enter", "Space"].map(code => ({ code, key: code === "Space" ? " " : code }));
-  keys.push({ code: "KeyJ", key: "j" }, { code: "KeyK", key: "k", metaKey: true }, { code: "ArrowDown", key: "ArrowDown", altKey: true });
+  keys.push({ code: "KeyJ", key: "j" }, { code: "KeyK", key: "k", metaKey: true }, { code: "ArrowDown", key: "ArrowDown", altKey: true },
+    // Reload and history: the browser's, unless the app binds them.
+    { code: "F5", key: "F5" }, { code: "ArrowLeft", key: "ArrowLeft", altKey: true }, { code: "Backspace", key: "Backspace" });
   await withWebHostFixture(async ({ start, sessions, canvas, mirror }) => {
     const handle = await start();
     const [{ calls }] = sessions;
+    let tier;
     handle.exports.nb_wb_push_key = (...args) => {
       calls.push(["key", ...args]);
-      return args[4] === "k" ? 5 : 7;
+      return tier;
     };
-    const check = (element, { role }, skip = []) => {
+    // Every key of a mirrored node is the canvas's key for the node `owner` names, and the browser
+    // acts on it only when nothing took it.
+    const check = (element, { role }, owner, skip = []) => {
       for (const fields of keys) for (const repeat of [false, true]) {
         if (skip.includes(fields.key)) continue;
-        const event = { ...fields, repeat };
-        const prevented = dispatchAx(mirror, element, "keydown", event).defaultPrevented;
-        const sent = calls.splice(0), what = `role ${role}: ${fields.key}`;
-        assert.equal(prevented, !dispatch(canvas, "keydown", event), what);
-        assert.equal(sent.length, 1, what);
-        assert.deepEqual(sent, calls.splice(0), what);
+        for (tier of [3, 5, 7, 8, 9]) {
+          const event = { ...fields, repeat };
+          const prevented = dispatchAx(mirror, element, "keydown", event).defaultPrevented;
+          const sent = calls.splice(0), what = `role ${role}: ${fields.key}, tier ${tier}`;
+          assert.equal(prevented, !dispatch(canvas, "keydown", event), what);
+          if (fields.key !== "j") assert.equal(prevented, tier !== 7, what);
+          assert.deepEqual(sent, calls.splice(0).map(call => [...call, owner, 0]), what);
+          assert.equal(sent.length, 1, what);
+        }
       }
       assert.equal(dispatchAx(mirror, element, "keydown", { code: "Tab", key: "Tab" }).defaultPrevented, false);
       assert.deepEqual(calls, [], "the browser keeps Tab");
     };
-    for (const [index, node] of nodes.entries()) check(mirror.children[index], node);
+    for (const [index, node] of nodes.entries()) check(mirror.children[index], node, index + 1);
     let revision = 1;
     const publish = nodes => publishAx(sessions[0].host, axSnapshot({ revision: ++revision, nodes }));
     for (const node of focusedNodes) {
       publish([node]);
-      check(mirror.children[0], node, node.role === 2 ? ["Enter", " "] : []);
+      check(mirror.children[0], node, 1, node.role === 2 ? ["Enter", " "] : []);
     }
 
     // A row, item or option holds no focus itself. Enter and Space press it by name, and its
-    // other keys go on only while the control it belongs to has the runtime's focus.
+    // other keys are for the control it belongs to, while that has the runtime's focus.
     const owned = [
       [{ role: 6, flags: 1 }, { role: 7, flags: 5, parent: 0 }],
       [{ role: 8, flags: 1 }, { role: 9, flags: 5, parent: 0 }],
@@ -1193,16 +1204,63 @@ async function testMirrorKeysMatchCanvas() {
         assert.deepEqual(calls.splice(0), repeat ? [] : [["ax_action", 1, revision, index + 1, 0, ""]]);
       }
       if (holds) {
-        check(element, node, ["Enter", " "]);
+        check(element, node, 1, ["Enter", " "]);
         continue;
       }
-      for (const fields of [...keys, { code: "Backspace", key: "Backspace" }]) {
+      for (const fields of keys) {
         if (fields.key === "Enter" || fields.key === " ") continue;
         assert.equal(dispatchAx(mirror, element, "keydown", fields).defaultPrevented, false, fields.key);
         assert.deepEqual(calls, [], `role ${node.role}: ${fields.key} must not reach the focused text field`);
       }
     }
+    // In a dialog the runtime moves the focus itself, so Enter and Space go to it for the control
+    // they were pressed on. An option there is still pressed by name.
+    publish([{ role: 23, flags: 1 }, { role: 2, flags: 5, parent: 0 }, { role: 3, flags: 11, parent: 0 },
+      { role: 19, flags: 1, parent: 0 }, { role: 20, flags: 5, parent: 3 }]);
+    const [button, , list] = mirror.children[0].children;
+    tier = 7;
+    for (const key of ["Enter", " "]) {
+      assert.equal(dispatchAx(mirror, button, "keydown", { key }).defaultPrevented, false);
+      const [[name, , , , , text, , lo, hi]] = calls.splice(0);
+      assert.deepEqual([name, text, lo, hi], ["key", key === " " ? key : "", 2, 0]);
+      assert(dispatchAx(mirror, list.children[0], "keydown", { key }).defaultPrevented);
+      assert.deepEqual(calls.splice(0), [["ax_action", 1, revision, 5, 0, ""]]);
+    }
   }, { initialAx: axSnapshot({ nodes }) });
+}
+
+// A field edited through the canvas: the browser may not edit its own copy with a key the runtime
+// had no use for, and gets only the keys that edit nothing.
+function testUnhandledKeysInAField() {
+  for (const forceTextarea of [false, true]) {
+    const { canvas, events, input } = inputFixture({ forceTextarea, tier: 7 });
+    try {
+      input.imports.sync_ime_model(1, 1, 0, "Grace", 5, 0, -1, 0);
+      const target = forceTextarea ? input.textarea : canvas;
+      // What a browser does with a key left to it.
+      const edits = { Backspace: "deleteContentBackward", Delete: "deleteContentForward", Enter: "insertLineBreak" };
+      const press = code => {
+        const left = dispatch(target, "keydown", { code, key: code });
+        if (left && forceTextarea && edits[code]) dispatch(target, "beforeinput", { inputType: edits[code] });
+        if (left && !forceTextarea && code === "Backspace") {
+          dispatch(input.editContext, "textupdate", { updateRangeStart: 4, updateRangeEnd: 5, text: "" });
+        }
+        return left;
+      };
+      for (const [code, left] of [["Backspace", false], ["Delete", false], ["Enter", false], ["ArrowUp", false],
+        ["F5", true]]) {
+        assert.equal(press(code), left, code);
+        assert.deepEqual(events.splice(0).map(([name, vk]) => [name, vk]), [["key", keyCode(code)]], code);
+      }
+      // The same key for a mirrored node is not the field's: its browser default touches no text here.
+      const event = Object.assign(new Event("keydown", { cancelable: true }), { code: "Backspace", key: "Backspace" });
+      input.keyDown(event, { lo: 9, hi: 1 });
+      assert.equal(event.defaultPrevented, false);
+      assert.deepEqual(events.splice(0), [["key", 51, 0, 0, 0, "", "", 9, 1]]);
+    } finally {
+      input.dispose();
+    }
+  }
 }
 
 async function testMirrorTextKeys() {
@@ -1214,7 +1272,7 @@ async function testMirrorTextKeys() {
     const press = (target, key, fields = {}) => dispatchAx(mirror, target, "keydown", { key, ...fields }).defaultPrevented;
     for (const key of ["Escape", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"]) {
       assert(press(field, key), key);
-      assert.deepEqual(calls.splice(0), [["key", keyCode(key), 0, 0, 0, "", ""]]);
+      assert.deepEqual(calls.splice(0), [["key", keyCode(key), 0, 0, 0, "", "", 1, 0]]);
       assert.equal(press(area, key), key === "Escape", key);
       assert.equal(calls.splice(0).length, Number(key === "Escape"));
     }
@@ -1495,7 +1553,7 @@ async function testWebHostTabAndComboActions() {
       assert.equal(key(combo, name), true);
       // Focus is still on its way, so a character travels in the key queue, as from the canvas.
       const text = name === " " ? name : "";
-      assert.deepEqual(calls.splice(0), [["key", vk, 0, 0, 0, text, text]]);
+      assert.deepEqual(calls.splice(0), [["key", vk, 0, 0, 0, text, text, 4, 19]]);
     }
     dispatchAx(mirror, combo, "keydown", { key: "Enter", isComposing: true });
     assert.equal(key(disabledCombo, "Escape"), false);
@@ -1519,7 +1577,7 @@ async function testWebHostV6Roles() {
     { role: 25, flags: 0x205, label: "Docs" },
     { role: 26, flags: 0x245, label: "Bold" },
     { role: 27, flags: 0x305, label: "Details" },
-    { role: 28, flags: 0x211, rowIndex: 3050, label: "Volume", value: "Volume 3 of 10" },
+    { role: 28, flags: 0x2219, rowIndex: 3050, rowCount: 1000, label: "Volume", value: "Volume 3 of 10" },
     { role: 29, flags: 0x11, rowIndex: 4200, label: "Upload", value: "42%" },
     { role: 30, flags: 1 }, { role: 31, flags: 1 }, { role: 32, flags: 1 }, { role: 33, flags: 1, label: "Logo" },
     { role: 34, flags: 1, rowIndex: 2, label: "Title" },
@@ -1550,7 +1608,7 @@ async function testWebHostV6Roles() {
     const read = readMirrorTree(mirror).nodes;
     assert.deepEqual(read.map(node => node.actions), [
       ["press", "focus"], ["press", "focus"], ["press", "collapse", "focus"],
-      ["increment", "decrement", "focus"], [], [], [], [], [], [], ["focus"], [],
+      ["increment", "decrement", "setRange", "focus"], [], [], [], [], [], [], ["focus"], [],
       ["press", "collapse", "focus"], ["press"],
     ]);
     assert.equal(read[1].pressed, true);
@@ -1569,6 +1627,8 @@ async function testWebHostV6Roles() {
     for (const target of [progress, heading]) {
       for (const name of ["ArrowDown", "Enter", " ", "Escape"]) assert.equal(key(target, name), false, name);
     }
+    // A slider's position is no text to set.
+    dispatchAx(mirror, slider, "input");
     assert.deepEqual(calls, []);
     for (const target of [slider, tree, folder, leaf, progress]) dispatchAx(mirror, target, "focusin");
     assert.deepEqual(calls.splice(0), [4, 11, 13].map(lo => ["ax_action", 2, 1, lo, 0, ""]));
@@ -1637,7 +1697,9 @@ async function testSearchableComboFocusAndKeys() {
     assert.deepEqual(calls.splice(0), [["ax_action", 3, 2, 3, 0, "梨"]]);
     for (const key of ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter", "Tab", "Escape"]) {
       assert(press(key), key);
-      assert.deepEqual(calls.splice(0), [["key", keyCode(key), 0, 0, 0, "", ""]], key);
+      // Tab and Escape address the panel, the others its field.
+      const target = key === "Tab" || key === "Escape" ? [] : [3, 0];
+      assert.deepEqual(calls.splice(0), [["key", keyCode(key), 0, 0, 0, "", "", ...target]], key);
     }
     publishAx(host, axSnapshot({ revision: 3, nodes: [trigger] }));
     assert.equal(document.activeElement, opener);
@@ -1722,7 +1784,8 @@ async function testWebHostTooltipsAndDialogs() {
 
 async function testAccessibilityV4LiveRegion() {
   await withWebHostFixture(({ mirror }) => {
-    const bridge = createMirror(mirror, assert.fail);
+    assert.throws(() => createMirror(mirror, () => {}, undefined), /needs the keyDown of createInput/);
+    const bridge = createMirror(mirror, assert.fail, assert.fail);
     let revision = 0;
     const publish = nodes => publishAx(bridge, axSnapshot({ version: 4, revision: ++revision, nodes }));
     const first = { role: 22, flags: 1, lo: 1, label: "Saved" };
@@ -2192,6 +2255,7 @@ testImeRoutes();
 testWheel();
 await testMirrorKeyboardActivation();
 await testMirrorKeysMatchCanvas();
+testUnhandledKeysInAField();
 await testMirrorTextKeys();
 await testMirrorFollowsRuntimeFocus();
 await testWebHostCheckableRoles();

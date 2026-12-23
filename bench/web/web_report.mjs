@@ -382,6 +382,7 @@ import { createShaper } from "/platform/web/js/nb_text_shaper.mjs";
 import { createRenderer } from "/platform/web/js/nb_canvas_renderer.mjs";
 import { createInput } from "/platform/web/js/nb_input_ime.mjs";
 import { createMirror } from "/platform/web/js/nb_aria_mirror.mjs";
+import { AX_VERSION } from "/platform/web/js/nb_wire.mjs";
 import { instantiateTsxApp } from "/platform/web_signal/js/nb_tsx_web_host.mjs";
 
 const WASM_OPTS = { builtins: ["js-string"], importedStringConstants: "_" };
@@ -432,8 +433,8 @@ async function runSignal(workload) {
   let lastLen = 0;
   let axPublishCount = 0;
   const input = createInput(canvas, () => {}, { forceTextarea: true, pasteWhileImeInactive: true });
-  const mirrorHost = createMirror(mirror, () => {});
-  mirrorHost.negotiate(5);
+  const mirrorHost = createMirror(mirror, input.push, input.keyDown);
+  mirrorHost.negotiate(AX_VERSION);
   const unexpectedBundleCall = name => () => {
     throw new Error("Pure Signal unexpectedly called JS bundle primitive: " + name);
   };
@@ -526,8 +527,8 @@ async function runTsx(workload) {
   let lastLen = 0;
   let axPublishCount = 0;
   const input = createInput(canvas, () => {}, { forceTextarea: true, pasteWhileImeInactive: true, scriptKeymap: true });
-  const mirrorHost = createMirror(mirror, () => {});
-  mirrorHost.negotiate(5);
+  const mirrorHost = createMirror(mirror, input.push, input.keyDown);
+  mirrorHost.negotiate(AX_VERSION);
   const runId = ++runCounter;
   const [{ default: app }, templatesRes, mod] = await Promise.all([
     import("/tsx/" + workload + "/app.bundle.js?run=" + runId),

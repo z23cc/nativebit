@@ -33,7 +33,7 @@ fn LanguageSession::cancel_symbol(self : LanguageSession) -> Unit {
   if self.query is Some(q) &&
     q.id is Some(id) &&
     q.answer is None &&
-    self.client is Some(client) {
+    self.workspace.client is Some(client) {
     rpc(client, {
       "jsonrpc": "2.0",
       "method": "$/cancelRequest",
@@ -88,9 +88,13 @@ fn Studio::navigate(self : Studio, action : NavigationAction) -> Unit {
     self.visit_history(session, forward)
     return
   }
-  guard !session.inbox.offline else {
-    return session.notify("Language service unavailable")
+  if session.inbox.offline {
+    guard self.language_drafts else {
+      return session.notify("Language service unavailable")
+    }
+    session.retry()
   }
+  session.sync_drafts()
   if action is Problems {
     return session.open_problems()
   }
@@ -187,7 +191,8 @@ fn Studio::show_symbol(
   guard self.language is Some(current) &&
     physical_equal(current, session) &&
     session.query is Some(q) &&
-    physical_equal(q, query) else {
+    physical_equal(q, query) &&
+    session.current() else {
     return
   }
   session.cancel_symbol()
@@ -195,7 +200,7 @@ fn Studio::show_symbol(
     return self.receive_rename(session, answer)
   }
   if query.rpc_name == "workspace/symbol" {
-    session.symbols.publish(session.root, session.serial, answer)
+    session.symbols.publish(session.root, session.workspace.serial, answer)
     return
   }
   guard session.revision.get() == query.revision &&
@@ -243,10 +248,16 @@ fn Studio::jump_to_symbol(
     DefinitionAt(_) => "Definition changed · check the target"
     Declaration(_) => "Symbol changed · search again"
   }
+  guard session.current() else { return session.notify(stale) }
+  let draft = session.workspace.drafts.get(path)
+  let use_draft = draft is Some(_) &&
+    (destination is DefinitionAt(_) || destination is ProblemAt(_))
   let doc = match existing {
     Some(doc) => {
-      if path != self.path || destination is Declaration(_) {
-        if doc.dirty() || doc.buffer.is_composing() {
+      if path != self.path || destination is Declaration(_) || use_draft {
+        if (doc.dirty() && !use_draft) ||
+          doc.buffer.is_composing() ||
+          doc.conflict {
           return session.notify("Save the target before jumping")
         }
         let disk = @files.DocumentFile::open(self.root, path) catch {
@@ -272,10 +283,20 @@ fn Studio::jump_to_symbol(
     }
   }
   let target = doc.buffer.text()
-  let resolved = match (definition_range(target, range), destination) {
+  let span = if destination is DefinitionAt(_) &&
+    session.workspace.implicit_encoding {
+    match editor_range(target, lsp_line_starts(target), range, true) {
+      Some(converted) => definition_range(target, converted)
+      None => None
+    }
+  } else {
+    definition_range(target, range)
+  }
+  let resolved = match (span, destination) {
     (_, ProblemAt(problem)) => {
       let valid = match (problem.file, doc.file) {
-        (None, _) => path == self.path && target == session.source
+        (None, _) =>
+          use_draft || (path == self.path && target == session.source)
         (Some(snapshot), Some(file)) =>
           snapshot.same_file(file) &&
           snapshot.version() == file.version() &&

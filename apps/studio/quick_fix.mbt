@@ -9,6 +9,7 @@ priv struct QuickFix {
 
 ///|
 priv struct FixPreview {
+  epoch : UInt64
   revision : Int32
   source : String
   fixes : Array[QuickFix]
@@ -125,7 +126,12 @@ fn Studio::show_fixes(
     return session.notify("File changed · reload before fixing")
   }
   session.problems.preview.set(
-    Some({ revision: session.revision.get(), source: session.source, fixes, }),
+    Some({
+      epoch: session.workspace.epoch,
+      revision: session.revision.get(),
+      source: session.source,
+      fixes,
+    }),
   )
   self.touch()
 }
@@ -160,7 +166,9 @@ fn Studio::apply_fix(
   session.problems.preview.set(None)
   let editor = doc.buffer
   let before = preview.source
-  guard editor.text() == before &&
+  guard session.workspace.epoch == preview.epoch &&
+    session.current() &&
+    editor.text() == before &&
     session.revision.get() == preview.revision &&
     self.fix_current(doc) else {
     return session.notify("File changed · no fix applied")

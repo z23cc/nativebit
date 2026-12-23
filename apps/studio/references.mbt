@@ -71,11 +71,17 @@ fn Studio::show_references(
   }
   let (locations, limited) = project_references(session.root, answer)
   guard !locations.is_empty() else {
-    return session.notify("No references in this project")
+    return session.notify(
+      if self.language_drafts {
+        "No references in disk index"
+      } else {
+        "No references in this project"
+      },
+    )
   }
   let items = locations.mapi((i, loc) => {
     @widgets.CommandItem::new(
-      (session.serial.reinterpret_as_uint() << 10) |
+      (session.workspace.serial.reinterpret_as_uint() << 10) |
       (i + 1).reinterpret_as_uint(),
       "\{loc.path}:\{loc.line+1}:\{loc.column+1}",
     )

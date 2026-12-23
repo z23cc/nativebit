@@ -11,7 +11,7 @@ async test "Problems follows late diagnostics and clears each file before Return
     fn rows() -> Array[AxNode] raise {
       replay.nodes().filter(n => n.role is ListOption(_, _))
     }
-    wait_language(replay, () => !session.checking && rows().is_empty())
+    wait_language(replay, () => !session.workspace.checking && rows().is_empty())
     @fs.write_text(studio.root + "/publish", "")
     wait_language(replay, () => {
       let items = rows()

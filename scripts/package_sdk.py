@@ -95,6 +95,7 @@ REQUIRED = {
     "apps/studio/extensions.mbt",
     "apps/studio/lifecycle.mbt",
     "apps/studio/language.mbt",
+    "apps/studio/workspace_language.mbt",
     "apps/studio/language_protocol.mbt",
     "apps/studio/navigation.mbt",
     "apps/studio/references.mbt",

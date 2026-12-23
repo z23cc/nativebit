@@ -39,32 +39,40 @@ moon run --target native --deny-warn apps/studio
 
 Open a project `.mbt` file and pause for a check. Try changing a function's return value to the wrong type without saving. Press **F8** to select the issue. Type a prefix from a neighboring file and use **Ctrl+Space** or **Complete**, then **Return** to insert a name. **Escape** cancels a pending request. Only plain replacements of the typed prefix are supported. Suggestions with snippets, custom edit ranges or extra import edits are skipped.
 
+### Check open drafts together
+
+The configured server runs locally with your permissions. By default Studio sends only the active file’s committed text, including unsaved changes. To let a trusted server read other open project drafts in the same window, set `NATIVEBIT_STUDIO_LSP_DRAFTS=1` alongside `NATIVEBIT_STUDIO_LSP` before launching Studio. Unset the drafts flag and relaunch to restore single-file checks. Neither mode saves your edits.
+
+Studio sends the full committed text of each open project `.mbt` file, up to the window’s 16-file limit. This includes recovered drafts still bound to their original files. Scratch text, detached recovery copies, other file types and uncommitted IME input are excluded. Unopened files still come from disk.
+
+For example, apply a three-file rename with **F2**. Without saving, change the return type in the definition, open **⇧⌘M** and select a caller’s error. **F12** and the problems list can now jump into another modified draft. Use **Ctrl+.** to preview a supported fix, **⌘Z** to undo it there and **Ctrl+-** to return. If any participating draft changes, request a fresh fix. References and project symbol search still use the disk index. Save the affected files before another rename.
+
 ### Navigate a MoonBit project
 
 With a single caret in the code editor, press **⌘T** and type a symbol name. Studio queries the MoonBit project index after a short pause and lists up to 512 distinct matches in project `.mbt` files. Refine the name to narrow the list. Use **↑** and **↓** to select a declaration, **Return** to jump to its name or **Escape** to return to the editor. You can search from an unsaved draft. Save a modified destination before jumping, even in the same file. Studio checks the name at the reported location before changing navigation history.
 
 For a lookup at the caret, place it inside a symbol.
 
-- **F12** selects its definition in the current draft or opens the matching project file. Studio accepts one unambiguous `.mbt` location inside the project. Save a modified destination buffer before jumping into it. For cross-file jumps the selected word must still match the reference. Studio refuses a mismatched location without changing history. Navigation never saves the source draft.
+- **F12** selects its definition in the current draft or opens the matching project file. Studio accepts one unambiguous `.mbt` location inside the project. In single-file mode, save a modified destination buffer before jumping into it. For cross-file jumps the selected word must still match the reference. Studio refuses a mismatched location without changing history. Navigation never saves the source draft.
 - **Ctrl+F12** lists references and declarations in project `.mbt` files. Type part of a file name or line number to filter, use **↑** and **↓** to select, then press **Return** to jump or **Escape** to dismiss. The list shows up to 512 unique locations, sorted by path, line and column. Lines and UTF-16 columns start at 1.
 - **Shift+F12** shows a one-line signature or summary in the document header without moving focus. **Escape** dismisses it or cancels a pending lookup. Moving the caret or editing also invalidates the request.
 - **Ctrl+-** goes back and **Ctrl+Shift+-** goes forward. Each direction retains up to 16 locations per window. History skips modified or closed buffers. A new definition jump clears the forward list.
 
 Reference lookup uses the project on disk. Save the current file first, or reload it if it changed outside Studio. Other unsaved buffers can differ from the listed locations. Studio checks the source again on selection and refuses a jump into a modified destination or a mismatched word. It never saves files during a lookup.
 
-The configured executable runs locally with your permissions. It receives the active file's committed text, including unsaved changes. Other files come from disk. Scratch buffers and active IME composition are excluded. The editor waits 350 ms after changes before launching a check. Explicit completion and navigation requests skip that delay. Each checked draft owns one process because moon-lsp can omit the document version from diagnostics. Changing the draft or unmounting the editor releases that process.
+The editor waits 350 ms after changes before launching a check. Explicit completion and navigation requests skip that delay. Since moon-lsp can omit document versions, Studio retires the process when the checked set of drafts changes. In multi-file mode, switching between these drafts reuses the process and the diagnostics for each file. A fresh project check or a window close releases the previous process.
 
-On a fresh toolchain, moon-lsp may need to check the standard library for every backend. Studio allows up to 45 seconds for the first completion or symbol lookup until the mounted editor gets its first successful response. Later lookups and draft checks each have a 10-second limit. A navigation timeout cancels just that lookup. You can retry immediately. A failed launch, disconnected server, or timeout during checking or completion returns that editor to local assistance. Switch away and back to retry. Unset `NATIVEBIT_STUDIO_LSP` before launch to disable the integration.
+On a fresh toolchain, moon-lsp may need to check the standard library for every backend. Studio allows up to 45 seconds for the first completion or symbol lookup until the mounted editor gets its first successful response. Later lookups and draft checks each have a 10-second limit. A navigation timeout cancels just that lookup. You can retry immediately. A failed launch, disconnected server, or timeout during checking or completion returns that editor to local assistance. Switch away and back to retry. In multi-file mode you can also retry with a navigation command. Unset `NATIVEBIT_STUDIO_LSP` before launch to disable the integration.
 
 ### Project problems and quick fixes
 
 With moon-lsp enabled, focus a MoonBit editor with one caret or selection.
 
 1. Press **⇧⌘M** to check the current draft and other project files on disk. The panel lists errors first, then warnings and information. Type a severity, code, path or part of a message to filter the list. Line numbers and UTF-16 columns start at 1.
-2. Use **↑** and **↓**, then **Return** to open the file and select the reported range. **Ctrl+-** takes you back. **Escape** closes the list without jumping. If a destination changed or has unsaved edits, save or reload it and reopen the panel.
+2. Use **↑** and **↓**, then **Return** to open the file and select the reported range. **Ctrl+-** takes you back. **Escape** closes the list without jumping. If a file changed on disk or a modified target was outside the check, save or reload it and reopen the panel.
 3. Press **Ctrl+.** on the diagnostic to request quick fixes. For example, moon-lsp can suggest removing an unnecessary `mut` from a binding reported as E0015. Compare the two excerpts, then choose **Apply fix** or **Cancel**. **Next fix** cycles through alternatives when available. The edit stays in the current buffer. Use **⌘Z** to undo or **⌘S** to save.
 
-While the panel is open, each new batch of diagnostics replaces the previous results for that file. An empty batch clears that file. Reopen the panel to start a fresh project check. Studio checks up to 64 sibling files with reported issues, verifies their versions across a fresh language-service check and shows up to 256 issues per file and 512 overall. The current draft is included separately. A partial check is flagged if files cannot be verified or limits are reached.
+While the panel is open, each new batch of diagnostics replaces the previous results for that file. An empty batch clears that file. Reopen the panel to start a fresh project check. Studio checks up to 64 sibling files with reported issues. It checks open participants against the same draft snapshot and verifies disk-only results across a fresh language-service check. The list shows up to 256 issues per file and 512 overall. It reflects the server’s reports. MoonBit RC3 can merge identical messages at the same line and column across files. The current draft is included separately. A partial check is flagged if files cannot be verified or limits are reached.
 
 If a quick fix request fails, press **Ctrl+.** to retry. A successful request with no supported edit shows **No supported quick fix here**.
 

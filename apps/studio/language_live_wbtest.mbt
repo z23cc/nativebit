@@ -83,7 +83,9 @@ async test "Studio live moon-lsp diagnoses drafts and completes a sibling symbol
   pump_live_language(session, "pending completion", () => {
     session.sent is Some(_)
   })
-  assert_true(session.deadline > @host.host_now_ns() + 30_000_000_000UL)
+  assert_true(
+    session.workspace.deadline > @host.host_now_ns() + 30_000_000_000UL,
+  )
   assert_true(editor.buffer().set_text(prefix + "true }\n", dirty=true))
   pump_live_language(session, "edit during completion", () => {
     has_type_error("Bool")
@@ -97,11 +99,13 @@ async test "Studio live moon-lsp diagnoses drafts and completes a sibling symbol
     () => assist.completions().contains("project_answer"),
     timeout_ms=60_000L,
   )
-  assert_true(session.index_ready)
+  assert_true(session.workspace.index_ready)
   assert_true(assist.cancel_completion())
   ignore(assist.complete())
   session.pump()
-  assert_true(session.deadline <= @host.host_now_ns() + 10_000_000_000UL)
+  assert_true(
+    session.workspace.deadline <= @host.host_now_ns() + 10_000_000_000UL,
+  )
   pump_live_language(session, "warm completion", () => {
     assist.completions().contains("project_answer")
   })

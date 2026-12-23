@@ -20,6 +20,7 @@ priv struct ProblemsPanel {
   snapshots : Map[String, @files.DocumentFile]
   mut pending : Bool
   mut limited : Bool
+  mut published_epoch : UInt64
   mut revision : Int32
   mut serial : UInt32
 }
@@ -38,6 +39,7 @@ fn ProblemsPanel::new(sc : @signal.Scope) -> ProblemsPanel {
     snapshots: Map([]),
     pending: false,
     limited: false,
+    published_epoch: 0UL,
     revision: 0,
     serial: 0U,
   }
@@ -77,9 +79,9 @@ fn ProblemsPanel::collect(
 ///|
 fn LanguageSession::check_project(self : LanguageSession) -> Unit {
   self.reset()
-  self.index_ready = false
-  self.checking = true
-  self.due = 0UL
+  self.workspace.index_ready = false
+  self.workspace.checking = true
+  self.workspace.due = 0UL
   self.status.set("Checking…")
 }
 
@@ -151,7 +153,7 @@ fn LanguageSession::finish_problems(self : LanguageSession) -> Unit {
   let panel = self.problems
   let mut discovered = false
   for path, _ in panel.batches {
-    if panel.snapshots.contains(path) {
+    if self.workspace.drafts.contains(path) || panel.snapshots.contains(path) {
       continue
     }
     if panel.snapshots.length() >= 64 {
@@ -179,6 +181,10 @@ fn LanguageSession::finish_problems(self : LanguageSession) -> Unit {
     panel.append(rows, path, None, self.source, panel.current)
   }
   for path, batch in panel.batches {
+    if self.workspace.drafts.get(path) is Some(draft) {
+      panel.append(rows, path, None, draft.source, batch)
+      continue
+    }
     guard panel.snapshots.get(path) is Some(snapshot) else {
       panel.limited = true
       continue
@@ -216,6 +222,7 @@ fn LanguageSession::finish_problems(self : LanguageSession) -> Unit {
       "No reported problems"
     },
   )
+  panel.published_epoch = self.workspace.epoch
   panel.rows.set(rows)
 }
 
@@ -237,8 +244,9 @@ fn Studio::pick_problem(
     return
   }
   let row = rows[index]
-  guard session.revision.get() == panel.revision &&
-    session.editor.text() == session.source &&
+  guard session.workspace.epoch == panel.published_epoch &&
+    session.revision.get() == panel.revision &&
+    session.current() &&
     !session.editor.is_composing() else {
     return session.notify("Source changed · check again")
   }

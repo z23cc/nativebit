@@ -69,6 +69,8 @@ Studio puts buffer navigation next to the window title and groups editing, file 
 
 In a MoonBit file, press **⌘D** repeatedly to edit matching selections together. **Ctrl+Space** offers completions, **F8** visits delimiter errors and **⇧⌘O** opens the [folded source navigator](docs/editor.md#studio-editing-tools). Press **Return** to jump back to the selected line. Enable [moon-lsp in Studio](docs/studio.md#moonbit-language-service) for project completions and type diagnostics on unsaved edits. Use **F12** to jump to a definition, **Ctrl+-** to return and **Shift+F12** to see a signature. Press **⌘T** to search project symbols by name. In a saved file, **Ctrl+F12** lists [project references](docs/studio.md#navigate-a-moonbit-project) and **F2** opens a [cross-file rename preview](docs/studio.md#rename-a-symbol). Press **⇧⌘M** for [project problems](docs/studio.md#project-problems-and-quick-fixes), **Return** to jump and **Ctrl+.** to preview a suggested fix.
 
+To [check open drafts together](docs/studio.md#check-open-drafts-together), set `NATIVEBIT_STUDIO_LSP_DRAFTS=1` with a trusted `NATIVEBIT_STUDIO_LSP`. After a rename, you can check callers and jump to an unsaved definition before saving any file. By default only the active draft goes to the server. Reference search still uses the disk index.
+
 ![NativeBit Studio with a native macOS toolbar above the file browser, editor and terminal](docs/studio-toolbar.png)
 
 [Project search with highlighted matches](docs/studio-search.png) · [Studio command palette](docs/studio-commands.png)

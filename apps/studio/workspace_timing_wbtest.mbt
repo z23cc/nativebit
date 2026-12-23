@@ -95,7 +95,7 @@ async test "Switching existing MoonBit drafts reuses the peer until window dispo
       ignore(replay.focus_editor())
       assert_eq(workspace_snapshot(replay, expected), pid)
     }
-    let client = studio.language.unwrap().client.unwrap()
+    let client = studio.language.unwrap().workspace.client.unwrap()
     assert_true(client.alive())
     studio.owner.dispose()
     assert_false(client.alive())
@@ -111,7 +111,7 @@ async test "Editing a sibling retires the peer before a queued definition can mo
       ["draft.mbt", "project_ans"],
       ["other.mbt", "sibling_draft"],
     ])
-    let client = studio.language.unwrap().client.unwrap()
+    let client = studio.language.unwrap().workspace.client.unwrap()
     replay.key(@engine.vk_f12)
     wait_language(replay, () => @fs.exists(studio.root + "/sent"))
     @fs.write_text(studio.root + "/release", "")
@@ -136,5 +136,84 @@ async test "Editing a sibling retires the peer before a queued definition can mo
     assert_eq(studio.path, save_test_path)
     assert_eq(source.selection_range(), (11, 11))
     assert_true(studio.back.is_empty())
+  })
+}
+
+///|
+async test "Unversioned diagnostics with identical ranges stay distinct by URI" {
+  with_workspace_peer(replay => {
+    let s = replay.studio
+    s.documents["notes.txt"].text.close()
+    s.documents.remove("notes.txt")
+    for i in 0..<14 {
+      let path = "peer\{i}.mbt"
+      @fs.write_text(s.root + "/" + path, "x\r\n")
+      s.documents[path] = s.open_document(path)
+    }
+    @fs.write_text(s.root + "/same-range", "")
+    replay.key(46U, modifiers=@engine.mod_meta | @engine.mod_shift, chars="m")
+    let panel = s.language.unwrap().problems
+    wait_language(replay, () => {
+      !panel.pending && panel.rows.peek().length() == 15
+    })
+    for path, _ in s.documents {
+      if path != save_test_path {
+        assert_true(
+          panel.rows
+          .peek()
+          .any(row => {
+            row.path == path && row.issue.start == 0 && row.issue.end == 1
+          }),
+        )
+      }
+    }
+  })
+}
+
+///|
+async test "Detached recovery and scratch are excluded, reopening the same text replaces the peer" {
+  with_workspace_peer(replay => {
+    let s = replay.studio
+    s.documents["recovery.mbt"] = s.new_document(
+      "detached",
+      MoonBit,
+      None,
+      detached="old",
+    )
+    s.documents[""] = s.scratch()
+    let expected : Json = [
+      ["draft.mbt", "project_ans"],
+      ["other.mbt", "sibling_draft"],
+    ]
+    let pid = workspace_snapshot(replay, expected)
+    let old = s.documents[save_test_other]
+    let next = s.open_document(save_test_other)
+    ignore(next.buffer.buffer().set_text(old.buffer.text(), dirty=true))
+    s.documents[save_test_other] = next
+    old.text.close()
+    replay.key(@engine.vk_escape, interps=[
+      Selector(@engine.sel_cancel_operation),
+    ])
+    assert_true(workspace_snapshot(replay, expected) != pid)
+  })
+}
+
+///|
+async test "A lookup retries a disconnected workspace without remounting the editor" {
+  with_workspace_peer(replay => {
+    let session = replay.studio.language.unwrap()
+    let expected : Json = [
+      ["draft.mbt", "project_ans"],
+      ["other.mbt", "sibling_draft"],
+    ]
+    let pid = workspace_snapshot(replay, expected)
+    session.workspace.client.unwrap().close()
+    replay.frame()
+    wait_language(replay, () => session.inbox.offline)
+    replay.key(@engine.vk_escape, interps=[
+      Selector(@engine.sel_cancel_operation),
+    ])
+    assert_true(workspace_snapshot(replay, expected) != pid)
+    assert_false(session.inbox.offline)
   })
 }

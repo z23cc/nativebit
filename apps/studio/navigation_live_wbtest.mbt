@@ -526,7 +526,7 @@ async test "Studio F2 rejects a stale reply even when the old range still spells
       })
       assert_true(session.rename.phase.peek() is Pending(_))
       // A replay frame would poll the reply before the external edit.
-      let client = session.client.unwrap()
+      let client = session.workspace.client.unwrap()
       let deadline = @async.now() + 12_000L
       while !client.ready() && @async.now() < deadline {
         @async.sleep(50)

@@ -8,6 +8,9 @@ priv struct Studio {
   rev : @signal.Signal[Int32]
   root : String
   native_toolbar : Bool
+  mut language_installed : Bool
+  mut language_drafts : Bool
+  mut workspace_language : WorkspaceLanguage?
   mut language_server : String?
   mut language : LanguageSession?
   back : Array[NavigationPoint]
@@ -76,6 +79,9 @@ fn Studio::new(
     rev: owner.signal(0),
     root,
     native_toolbar,
+    language_installed: false,
+    language_drafts: false,
+    workspace_language: None,
     language_server: None,
     language: None,
     back: [],

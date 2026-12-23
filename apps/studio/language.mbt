@@ -5,9 +5,11 @@ priv struct LanguageInbox {
 }
 
 ///|
-/// moon-lsp publishes diagnostics without a document version. A process sees
-/// exactly one immutable source, so even a late notification has a known owner.
+/// Editor-bound interaction state. Switching buffers releases the UI and
+/// its outstanding requests, but the window can keep its checked snapshot.
 priv struct LanguageSession {
+  workspace : WorkspaceLanguage
+  path : String
   editor : @widgets.CodeEditor
   assist : @widgets.EditorAssist
   inbox : LanguageInbox
@@ -16,13 +18,6 @@ priv struct LanguageSession {
   uri : String
   status : @signal.Signal[String]
   mut source : String
-  mut due : UInt64
-  mut deadline : UInt64
-  mut client : @lsp.Client?
-  mut initialized : Bool
-  mut barrier : Bool
-  mut latest : Json?
-  mut checking : Bool
   revision : @signal.Memo[Int32]
   notice : @signal.Signal[(Int32, String)?]
   problems : ProblemsPanel
@@ -31,8 +26,6 @@ priv struct LanguageSession {
   references : @signal.Signal[@widgets.CommandPaletteModel]
   mut results : ReferenceResults?
   mut query : SymbolQuery?
-  mut index_ready : Bool
-  mut serial : Int32
   mut sent : @widgets.CompletionRequest?
 }
 
@@ -43,6 +36,7 @@ fn LanguageSession::new(
   executable : String,
   root : String,
   path : String,
+  workspace~ : WorkspaceLanguage = WorkspaceLanguage::new(),
 ) -> LanguageSession {
   let inbox : LanguageInbox = { pending: None, offline: false, }
   let status = scope.signal("Checking…")
@@ -79,34 +73,53 @@ fn LanguageSession::new(
     uri: lsp_uri(root.trim_end(chars="/").to_owned() + "/" + path),
     status,
     source: editor.text(),
-    due: 1UL,
-    deadline: 0UL,
-    client: None,
-    initialized: false,
-    barrier: false,
-    latest: None,
-    checking: true,
-    index_ready: false,
-    serial: 1,
+    workspace,
+    path,
     sent: None,
   }
-  scope.on_cleanup(() => session.close())
+  if workspace.documents is None {
+    scope.on_cleanup(() => session.close())
+  } else {
+    scope.on_cleanup(() => {
+      if session.query is Some(q) && q.id is Some(id) {
+        session.cancel_request(id)
+      }
+      if session.sent is Some(_) {
+        session.cancel_request(workspace.serial)
+      }
+      session.query = None
+      session.sent = None
+    })
+    if !workspace.matches() {
+      session.reset()
+      workspace.capture()
+      workspace.due = 0UL
+    } else if workspace.client is Some(_) {
+      session.problems.implicit_encoding = workspace.implicit_encoding
+      session.publish()
+    }
+  }
   session
 }
 
 ///|
-fn LanguageSession::reset(self : LanguageSession) -> Unit {
-  if self.client is Some(client) {
-    client.close()
+fn LanguageSession::cancel_request(self : LanguageSession, id : Int32) -> Unit {
+  if self.workspace.client is Some(client) {
+    rpc(client, {
+      "jsonrpc": "2.0",
+      "method": "$/cancelRequest",
+      "params": { "id": Json::number(id.to_double()) },
+    })
+    |> ignore
   }
-  self.client = None
-  self.initialized = false
-  self.barrier = false
-  self.latest = None
+}
+
+///|
+fn LanguageSession::reset(self : LanguageSession) -> Unit {
+  self.workspace.disconnect()
   self.problems.current = Json::null()
   self.problems.batches.clear()
   self.sent = None
-  self.deadline = 0UL
 }
 
 ///|
@@ -139,29 +152,35 @@ fn LanguageSession::fallback(self : LanguageSession, reason : String) -> Unit {
 ///|
 fn LanguageSession::active(self : LanguageSession) -> Bool {
   guard !self.inbox.offline else { return false }
-  if self.client is Some(client) && !client.alive() {
+  if self.workspace.client is Some(client) &&
+    (!client.alive() || client.ready()) {
     return true
   }
   !self.editor.is_composing() &&
   (
-    self.checking ||
+    self.workspace.checking ||
     self.query is Some(_) ||
     self.inbox.pending is Some(_) ||
     self.sent is Some(_) ||
-    self.source != self.editor.text() ||
-    (self.client is Some(client) && client.ready())
+    !self.current()
   )
 }
 
 ///|
 fn LanguageSession::publish(self : LanguageSession) -> Unit {
-  guard !self.barrier &&
-    self.latest is Some(batch) &&
-    self.assist.request_diagnostics() is Some(req) &&
+  let ws = self.workspace
+  guard !self.workspace.barrier && ws.diagnostics.contains(ws.trigger) else {
+    return
+  }
+  self.workspace.checking = false
+  guard ws.diagnostics.get(self.path) is Some(batch) else {
+    self.status.set("MoonBit · awaiting diagnostics")
+    return
+  }
+  guard self.assist.request_diagnostics() is Some(req) &&
     req.source == self.source else {
     return
   }
-  self.latest = None
   self.problems.current = batch
   if self.problems.model.peek().open {
     self.problems.pending = true
@@ -175,7 +194,6 @@ fn LanguageSession::publish(self : LanguageSession) -> Unit {
     ),
   )
   |> ignore
-  self.checking = false
   self.status.set("MoonBit · checked")
 }
 
@@ -189,7 +207,7 @@ fn LanguageSession::start(self : LanguageSession) -> Bool {
   guard @lsp.Client::start(self.executable, self.root) is Some(client) else {
     return false
   }
-  self.client = Some(client)
+  self.workspace.client = Some(client)
   let uri = Json::string(lsp_uri(self.root))
   rpc(client, {
     "jsonrpc": "2.0",
@@ -211,27 +229,47 @@ fn LanguageSession::start(self : LanguageSession) -> Bool {
 
 ///|
 fn LanguageSession::open(self : LanguageSession, client : @lsp.Client) -> Bool {
-  self.initialized = true
+  self.workspace.initialized = true
   let uri = Json::string(self.uri)
   let text = Json::string(self.source)
-  // didOpen alone does not reliably trigger a project check in moon-lsp.
-  rpc(client, {
+  let ws = self.workspace
+  ws.trigger = self.path
+  guard rpc(client, {
     "jsonrpc": "2.0",
     "method": "initialized",
     "params": Json::empty_object(),
-  }) &&
-  rpc(client, {
-    "jsonrpc": "2.0",
-    "method": "textDocument/didOpen",
-    "params": {
-      "textDocument": {
-        "languageId": "moonbit",
-        "version": 1,
-        "uri": uri,
-        "text": text,
+  }) else {
+    return false
+  }
+  let paths = ws.drafts.keys().to_array()
+  if ws.documents is None {
+    paths.push(self.path)
+  }
+  paths.sort()
+  for path in paths {
+    let draft = if ws.documents is None {
+      self.source
+    } else {
+      ws.drafts[path].source
+    }
+    guard rpc(client, {
+      "jsonrpc": "2.0",
+      "method": "textDocument/didOpen",
+      "params": {
+        "textDocument": {
+          "languageId": "moonbit",
+          "version": 1,
+          "uri": Json::string(
+            lsp_uri(self.root.trim_end(chars="/").to_owned() + "/" + path),
+          ),
+          "text": Json::string(draft),
+        },
       },
-    },
-  }) &&
+    }) else {
+      return false
+    }
+  }
+  // didOpen alone does not reliably trigger a project check in moon-lsp.
   rpc(client, {
     "jsonrpc": "2.0",
     "method": "textDocument/didChange",
@@ -243,7 +281,7 @@ fn LanguageSession::open(self : LanguageSession, client : @lsp.Client) -> Bool {
   // moon-lsp can publish disk diagnostics during initialization. Its
   // documentSymbol response follows the preceding draft check on stdio.
   (
-    !self.barrier ||
+    !self.workspace.barrier ||
     rpc(client, {
       "jsonrpc": "2.0",
       "id": 0,
@@ -267,40 +305,37 @@ fn LanguageSession::receive(
         "id": id,
         "error": { "code": -32601, "message": "Unsupported method" },
       })
-    { "id": 1, "result": { "capabilities": caps, .. }, .. } if !self.initialized => {
+    { "id": 1, "result": { "capabilities": caps, .. }, .. } if !self.workspace.initialized => {
       if caps is { "positionEncoding": String(encoding), .. } &&
         encoding != "utf-16" {
         return false
       }
       self.problems.implicit_encoding = !(caps is { "positionEncoding": _, .. })
-      self.barrier = caps is { "documentSymbolProvider": true | Object(_), .. }
+      self.workspace.implicit_encoding = self.problems.implicit_encoding
+      self.workspace.barrier = caps
+        is { "documentSymbolProvider": true | Object(_), .. }
       return self.open(client)
     }
     { "id": 1, .. } => return false
-    { "id": 0, .. } if self.barrier => {
+    { "id": 0, .. } if self.workspace.barrier => {
       guard msg is { "result": _, .. } else { return false }
-      self.barrier = false
+      self.workspace.barrier = false
       self.publish()
     }
-    { "method": "textDocument/publishDiagnostics", "params": params, .. } if self.initialized => {
+    { "method": "textDocument/publishDiagnostics", "params": params, .. } if self.workspace.initialized => {
       guard params is { "uri": String(uri), "diagnostics": Array(items), .. } else {
         return true
       }
-      if uri != self.uri {
-        if self.problems.model.peek().open &&
-          definition_path(self.root, uri) is Some(path) {
-          self.problems.collect(path, items)
-        }
+      guard definition_path(self.root, uri) is Some(path) else { return true }
+      let ws = self.workspace
+      let version = if path == ws.trigger { 2.0 } else { 1.0 }
+      if params is { "version": Number(v, ..), .. } && v != version {
         return true
       }
-      if params is { "version": Number(v, ..), .. } && v != 2.0 {
-        return true
-      }
-      self.latest = Some(Json::array(items))
-      self.publish()
+      self.remember_batch(path, items)
     }
-    { "id": Number(id, ..), .. } if id == self.serial.to_double() => {
-      if self.query is Some(q) && q.id == Some(self.serial) {
+    { "id": Number(id, ..), .. } if id == self.workspace.serial.to_double() => {
+      if self.query is Some(q) && q.id == Some(self.workspace.serial) {
         if q.rpc_name == "textDocument/codeAction" && msg is { "error": _, .. } {
           self.cancel_symbol()
           self.notify("Quick fix failed · try again")
@@ -309,7 +344,7 @@ fn LanguageSession::receive(
         q.answer = Some(
           match msg {
             { "result": answer, .. } => {
-              self.index_ready = true
+              self.workspace.index_ready = true
               answer
             }
             _ => Json::null()
@@ -320,7 +355,7 @@ fn LanguageSession::receive(
       guard self.sent is Some(req) else { return true }
       self.sent = None
       if msg is { "result": result, .. } {
-        self.index_ready = true
+        self.workspace.index_ready = true
         let items = lsp_candidates(result, req.prefix)
         if !items.is_empty() {
           self.assist.publish_completions(req, items) |> ignore
@@ -344,9 +379,13 @@ fn LanguageSession::send_lookup(
   rpc_name : String,
   offset : Int32,
 ) -> Bool {
-  self.serial += 1
-  self.deadline = now +
-    (if self.index_ready { 10_000_000_000UL } else { 45_000_000_000UL })
+  self.workspace.serial += 1
+  self.workspace.deadline = now +
+    (if self.workspace.index_ready {
+      10_000_000_000UL
+    } else {
+      45_000_000_000UL
+    })
   let params : Map[String, Json] = if rpc_name == "workspace/symbol" {
     { "query": Json::string(self.symbols.term) }
   } else if rpc_name == "textDocument/codeAction" {
@@ -354,7 +393,12 @@ fn LanguageSession::send_lookup(
   } else {
     {
       "textDocument": { "uri": Json::string(self.uri) },
-      "position": lsp_position(self.source, offset),
+      "position": lsp_position(
+        self.source,
+        offset,
+        scalars=rpc_name == "textDocument/definition" &&
+          self.workspace.implicit_encoding,
+      ),
     }
   }
   if rpc_name == "textDocument/rename" &&
@@ -366,7 +410,7 @@ fn LanguageSession::send_lookup(
   }
   rpc(client, {
     "jsonrpc": "2.0",
-    "id": Json::number(self.serial.to_double()),
+    "id": Json::number(self.workspace.serial.to_double()),
     "method": Json::string(rpc_name),
     "params": Json::object(params),
   })
@@ -375,32 +419,30 @@ fn LanguageSession::send_lookup(
 ///|
 fn LanguageSession::pump(self : LanguageSession) -> Unit {
   guard self.active() else { return }
-  if self.client is Some(client) && !client.alive() {
+  if self.workspace.client is Some(client) && !client.alive() {
     return self.fallback("server exited")
   }
-  let now = @host.host_now_ns()
-  let text = self.editor.text()
-  if self.source != text {
-    self.reset()
-    self.source = text
-    self.checking = true
-    self.status.set("Checking…")
-    self.due = now + 350000000UL
+  if self.editor.is_composing() {
+    if self.workspace.client is Some(client) && client.poll() is Some(body) {
+      let msg = @json.parse(body[:]) catch {
+        _ => return self.fallback("invalid JSON")
+      }
+      guard self.receive(client, msg) else {
+        return self.fallback("protocol error")
+      }
+    }
+    return
   }
+  let now = @host.host_now_ns()
+  self.sync_drafts()
+  let text = self.source
   if self.sent is Some(req) && !self.assist.completion_pending(req) {
     self.sent = None
-    if self.client is Some(client) {
-      rpc(client, {
-        "jsonrpc": "2.0",
-        "method": "$/cancelRequest",
-        "params": { "id": Json::number(self.serial.to_double()) },
-      })
-      |> ignore
-    }
+    self.cancel_request(self.workspace.serial)
   }
   if self.inbox.pending is Some(req) {
     if req.source == text && self.assist.completion_pending(req) {
-      self.due = now
+      self.workspace.due = now
     } else {
       self.inbox.pending = None
     }
@@ -412,33 +454,35 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
         self.rename.phase.set(Prompt("Selection changed. Preview again."))
       }
     } else {
-      self.due = now
+      self.workspace.due = now
     }
   }
-  if now < self.due {
+  if now < self.workspace.due {
     return
   }
-  if self.client is None {
+  if self.workspace.client is None {
     guard self.start() else { return self.fallback("launch failed") }
-    self.deadline = now + 10000000000UL
+    self.workspace.deadline = now + 10000000000UL
   }
-  guard self.client is Some(client) else { return }
+  guard self.workspace.client is Some(client) else { return }
   // initialize acknowledges the protocol, not the project index. A request
   // sent before the first check can return an empty list for a sibling symbol.
-  if !self.checking && self.inbox.pending is Some(req) && self.sent is None {
+  if !self.workspace.checking &&
+    self.inbox.pending is Some(req) &&
+    self.sent is None {
     self.inbox.pending = None
     self.sent = Some(req)
     guard self.send_lookup(client, now, "textDocument/completion", req.end) else {
       return self.fallback("completion send failed")
     }
-  } else if !self.checking &&
+  } else if !self.workspace.checking &&
     self.query is Some(q) &&
     q.id is None &&
     (q.rpc_name != "workspace/symbol" || now >= self.symbols.due) {
     guard self.send_lookup(client, now, q.rpc_name, q.offset) else {
       return self.fallback("navigation send failed")
     }
-    q.id = Some(self.serial)
+    q.id = Some(self.workspace.serial)
   }
   if client.poll() is Some(body) {
     let msg = @json.parse(body[:]) catch {
@@ -448,11 +492,11 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
       return self.fallback("protocol error")
     }
   }
-  if !self.checking &&
+  if !self.workspace.checking &&
     self.query is Some(q) &&
     q.id is Some(_) &&
     q.answer is None &&
-    now >= self.deadline {
+    now >= self.workspace.deadline {
     self.cancel_symbol()
     if q.rpc_name == "textDocument/rename" {
       self.rename.phase.set(Prompt("Request timed out. Preview again."))
@@ -468,16 +512,19 @@ fn LanguageSession::pump(self : LanguageSession) -> Unit {
       )
     }
   }
-  if !self.checking && self.problems.collecting() && !client.ready() {
+  if !self.workspace.checking && self.problems.collecting() && !client.ready() {
     self.finish_problems()
     return
   }
   if !client.alive() ||
-    ((self.checking || self.sent is Some(_)) && now >= self.deadline) {
+    (
+      (self.workspace.checking || self.sent is Some(_)) &&
+      now >= self.workspace.deadline
+    ) {
     self.fallback(
       if !client.alive() {
         "transport closed"
-      } else if self.checking {
+      } else if self.workspace.checking {
         "check timed out"
       } else {
         "completion timed out"
@@ -504,42 +551,92 @@ fn Studio::editor_assist(
   } else {
     self.root
   }
-  let session = LanguageSession::new(sc, doc.buffer, exe, root, self.path)
+  let shared = self.language_drafts
+  if shared && doc.draft_file(self.path) is None {
+    let assist = @widgets.EditorAssist::new(sc, doc.buffer)
+    assist.diagnose() |> ignore
+    return assist
+  }
+  let ws = if shared {
+    if self.workspace_language is Some(existing) {
+      existing
+    } else {
+      let created = WorkspaceLanguage::new(documents=self.documents)
+      self.workspace_language = Some(created)
+      self.owner.on_cleanup(() => created.disconnect())
+      created
+    }
+  } else {
+    WorkspaceLanguage::new()
+  }
+  let session = LanguageSession::new(
+    sc,
+    doc.buffer,
+    exe,
+    root,
+    self.path,
+    workspace=ws,
+  )
   self.language = Some(session)
   sc.on_cleanup(() => {
     if self.language is Some(active) && physical_equal(active, session) {
       self.language = None
     }
   })
-  if !root.has_prefix("/") ||
-    !work.on_frame(
-      sc,
-      () => session.active(),
-      () => {
-        if !sc.graph().is_write_gate_closed() {
-          // Autofocus transfers (Find and modal layers) can bypass on_blur.
-          if (session.inbox.pending is Some(_) || session.sent is Some(_)) &&
-            !(self.mounted is Some((key, field)) &&
-            key == doc.key &&
-            self.driver.scene().focused_id() == field.id()) {
-            session.assist.cancel_completion() |> ignore
-          }
-          if session.query is Some(pending) &&
-            pending.rpc_name != "workspace/symbol" &&
-            pending.rpc_name != "textDocument/rename" &&
-            !self.owns_editor(doc.key) {
-            session.cancel_symbol()
-          }
-          session.pump()
-          if session.query is Some(q) && q.answer is Some(answer) {
-            self.window.invoke(() => self.show_symbol(session, q, answer))
-            |> ignore
-          }
-        }
-      },
-      while_hidden=true,
-    ) {
+  if !root.has_prefix("/") || !self.install_language(work) {
     session.fallback("no project session")
   }
   session.assist
+}
+
+///|
+fn Studio::install_language(
+  self : Studio,
+  work : @signal_work.FrameWork,
+) -> Bool {
+  if self.language_installed {
+    return true
+  }
+  self.language_installed = work.on_frame(
+    self.owner,
+    () => {
+      match self.language {
+        Some(active) => active.active()
+        None => self.workspace_language is Some(ws) && ws.client is Some(_)
+      }
+    },
+    () => {
+      if !self.owner.graph().is_write_gate_closed() {
+        guard self.language is Some(session) &&
+          self.documents.get(self.path) is Some(doc) &&
+          physical_equal(session.editor, doc.buffer) else {
+          if self.workspace_language is Some(ws) {
+            ws.disconnect()
+            ws.drafts.clear()
+          }
+          return
+        }
+        // Autofocus transfers (Find and modal layers) can bypass on_blur.
+        if (session.inbox.pending is Some(_) || session.sent is Some(_)) &&
+          !(self.mounted is Some((key, field)) &&
+          key == doc.key &&
+          self.driver.scene().focused_id() == field.id()) {
+          session.assist.cancel_completion() |> ignore
+        }
+        if session.query is Some(pending) &&
+          pending.rpc_name != "workspace/symbol" &&
+          pending.rpc_name != "textDocument/rename" &&
+          !self.owns_editor(doc.key) {
+          session.cancel_symbol()
+        }
+        session.pump()
+        if session.query is Some(q) && q.answer is Some(answer) {
+          self.window.invoke(() => self.show_symbol(session, q, answer))
+          |> ignore
+        }
+      }
+    },
+    while_hidden=true,
+  )
+  self.language_installed
 }

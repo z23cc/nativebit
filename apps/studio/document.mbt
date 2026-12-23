@@ -7,6 +7,7 @@ priv struct DocumentText {
 
 ///|
 priv struct Document {
+  mut content_version : UInt64
   key : UInt64
   text : @signal_work.Entity[DocumentText]
   buffer : @widgets.CodeEditor
@@ -64,6 +65,7 @@ fn Studio::new_document(
     language~,
   )
   let doc : Document = {
+    content_version: 0UL,
     key: self.allocate_key(),
     text: model,
     buffer,
@@ -107,6 +109,17 @@ fn Studio::note_edit(self : Studio, path : String, doc : Document) -> Unit {
 }
 
 ///|
+// A newly mounted editor can see the committed text before the edit effect runs.
+fn Document::committed_version(self : Document) -> UInt64 {
+  if self.text.peek() is Some(previous) &&
+    self.buffer.text() != previous.committed {
+    self.content_version + 1UL
+  } else {
+    self.content_version
+  }
+}
+
+///|
 fn Studio::edited(self : Studio, path : String, doc : Document) -> Unit {
   guard doc.text.peek() is Some(previous) else { return }
   let refresh_window = path == "" ||
@@ -119,6 +132,7 @@ fn Studio::edited(self : Studio, path : String, doc : Document) -> Unit {
   doc.confirm_reload = false
   let text = doc.buffer.text()
   if text != previous.committed {
+    doc.content_version = doc.committed_version()
     self.recovery.schedule()
   }
   if !doc.conflict {

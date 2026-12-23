@@ -630,7 +630,11 @@ fn editor_panel(
             }
           },
           id => s.pick_reference(session, id),
-          title="Project references",
+          title=if s.language_drafts {
+            "Project references · disk index"
+          } else {
+            "Project references"
+          },
           placeholder="Filter by file or line",
           width=(s.bounds().w - 24).clamp(min=180, max=560),
         )

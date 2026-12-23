@@ -119,8 +119,8 @@ fn LanguageSession::request_rename(
   lookup : RenameLookup,
 ) -> Unit {
   session.reset()
-  session.index_ready = false
-  session.checking = true
+  session.workspace.index_ready = false
+  session.workspace.checking = true
   session.status.set("Checking…")
   session.rename.phase.set(Pending(lookup))
   session.query = Some({

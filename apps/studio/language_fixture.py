@@ -45,6 +45,13 @@ while True:
         send(method="textDocument/publishDiagnostics", params={"uri": uri, "diagnostics": []})
     elif method == "textDocument/documentSymbol":
         send(id=request["id"], result=[])
+        if mode == "workspace" and Path("same-range").exists():
+            span = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}
+            issue = {"range": span, "severity": 1, "code": "E4014", "message": "Same range"}
+            for path, _ in sorted(seen):
+                if path != "draft.mbt":
+                    target = uri.rsplit("/", 1)[0] + "/" + path
+                    send(method="textDocument/publishDiagnostics", params={"uri": target, "diagnostics": [issue]})
         if mode == "late_problems":
             assert request["id"] == 0
             sibling = uri.rsplit("/", 1)[0] + "/lib.mbt"

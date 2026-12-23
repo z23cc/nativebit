@@ -685,8 +685,8 @@ async function verify(page, engine) {
   await button("Dark theme").waitFor({ state: "attached" });
   const versions = await page.evaluate(() => Array.from({ length: 6 }, (_, index) =>
     window.__nbWebHost.exports.nb_wb_protocol_version(index)));
-  // Index 4 is the NBAX version: Signal entries publish v5.
-  assert.deepEqual(versions, [1, 1, 1, 1, 5, 1]);
+  // Index 4 is the NBAX version: Signal entries publish v6.
+  assert.deepEqual(versions, [1, 1, 1, 1, 6, 1]);
   await assertTabPanel(mirror, "Basics");
   await count(0);
   await current("Iris");

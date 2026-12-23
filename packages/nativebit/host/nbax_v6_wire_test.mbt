@@ -30,7 +30,15 @@ fn nbax_v6_write_flags(bytes : FixedArray[Byte], flags : UInt32) -> Unit {
   let record = nbax_v4_record_offset(0)
   let mode = (flags >> 4) & 3U
   nbax_v4_write_u32(bytes, record + nbax_v4_flags_offset, flags)
-  nbax_v4_write_u32(bytes, 12, if (flags & 2U) != 0U { 0U } else { 0xFFFF_FFFFU })
+  nbax_v4_write_u32(
+    bytes,
+    12,
+    if (flags & 2U) != 0U {
+      0U
+    } else {
+      0xFFFF_FFFFU
+    },
+  )
   nbax_v4_write_u32(bytes, record + 68, if mode == 0U { 0U } else { 1U })
   nbax_v4_write_u32(bytes, record + 44, if mode == 1U { 1U } else { 0U })
 }
@@ -98,7 +106,7 @@ test "NBAX v6 round-trips every new role with its state" {
   assert_eq(nodes.map(n => (n.role, n.row_index, n.flags)), roles)
   // The element-side bits rebuild the same payload.
   for entry in roles {
-    let meta : @host.AxMeta = { role_flags: entry.0.meta_bits(), label: "" }
+    let meta : @host.AxMeta = { role_flags: entry.0.meta_bits(), label: "", }
     assert_eq(meta.role(), entry.0)
   }
 }

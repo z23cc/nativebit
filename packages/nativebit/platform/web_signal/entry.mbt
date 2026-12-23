@@ -3,7 +3,7 @@ fn host_monotonic_ms() -> Double = "host" "monotonic_ms"
 
 ///|
 /// A Signal app behind the `nb_wb_*` entry ABI in `platform/web/WEB_ABI.md` §3.
-/// The host requires `nb_wb_input_settled` and NBAX v5. Each accepted frame
+/// The host requires `nb_wb_input_settled` and NBAX v6. Each accepted frame
 /// publishes its accessibility tree.
 struct SignalWebEntry[A] {
   host_of : (A) -> @runtime_abi.RuntimeHost
@@ -48,14 +48,14 @@ fn[A] SignalWebEntry::busy(self : SignalWebEntry[A]) -> Bool {
 }
 
 ///|
-/// NBAX (index 4) uses v5. All other protocols use v1.
+/// NBAX (index 4) uses v6. All other protocols use v1.
 pub fn[A] SignalWebEntry::protocol_version(
   self : SignalWebEntry[A],
   index : Int32,
 ) -> Int32 {
   ignore(self)
   if index == 4 {
-    @host.nbax_version_v5.to_int()
+    @host.nbax_version_v6.to_int()
   } else {
     @web.protocol_version(index)
   }
@@ -65,7 +65,7 @@ pub fn[A] SignalWebEntry::protocol_version(
 /// Loads a fresh app, mounts it and submits its first frame, replacing any
 /// previous session. Returns the first frame's submit code (`0` Accepted),
 /// `4` without touching the current session when `shell_caps` lack the NBAX
-/// v2–v5 chain, `-1` when re-entered, `-5` when `load` raises and the mount's
+/// v2–v6 chain, `-1` when re-entered, `-5` when `load` raises and the mount's
 /// error code when the bundle does not mount. A refused or failed `load`
 /// leaves the current session in place; a successful replacement first
 /// publishes an inactive IME model, so the page drops the old session and
@@ -120,13 +120,13 @@ pub fn[A] SignalWebEntry::init(
 
 ///|
 /// What `init` answers before it touches the session: `0` to go on, `-1`
-/// when re-entered, `4` when `shell_caps` lack the NBAX v2–v5 chain.
+/// when re-entered, `4` when `shell_caps` lack the NBAX v2–v6 chain.
 fn[A] SignalWebEntry::check_init(
   self : SignalWebEntry[A],
   shell_caps : Int32,
 ) -> Int32 {
   guard !self.busy() else { return -1 }
-  @host.check_nbax_v5(shell_caps.reinterpret_as_uint()) catch {
+  @host.check_nbax_v6(shell_caps.reinterpret_as_uint()) catch {
     _ => return 4
   }
   0
@@ -137,7 +137,7 @@ fn[A] SignalWebEntry::encode_ax(
   self : SignalWebEntry[A],
   driver : @signal.SceneDriver,
 ) -> @host.AxEncodedPacket? {
-  guard driver.encode_ax_publish_packet_v5(self.ax_rev + 1U) is Some(packet) else {
+  guard driver.encode_ax_publish_packet_v6(self.ax_rev + 1U) is Some(packet) else {
     return None
   }
   // The page takes every packet it is handed: its ids are the ones an AX
@@ -375,7 +375,7 @@ pub fn[A] SignalWebEntry::push_paste(
 }
 
 ///|
-/// An AX request on the node an NBAX v5 packet names `(id_hi << 32) | id_lo`.
+/// An AX request on the node an NBAX v6 packet names `(id_hi << 32) | id_lo`.
 /// The packet revision is not needed: a stale generation names no node.
 pub fn[A] SignalWebEntry::push_ax_action(
   self : SignalWebEntry[A],

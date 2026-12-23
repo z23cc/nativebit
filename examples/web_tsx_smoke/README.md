@@ -12,7 +12,7 @@ Deploy a fresh bundle instance per mounted session. The foreign library in
 this directory shows how to export the `SignalWebDriver` methods and the 20
 frozen `nb_rt_*` operations. Supply your application's `FormPort` and optional
 accepted-frame AX encoder returning an `AxEncodedPacket` when creating the driver. The smoke fixture uses a
-local in-memory form backend and generates a small NBAX v5 packet to exercise
+local in-memory form backend and generates a small NBAX v6 packet to exercise
 the wire handshake while the shared signal AX producer is integrated.
 
 Export `nb_tsx_sync_input()` forwarding to `SignalWebDriver::sync_input` to

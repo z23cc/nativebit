@@ -6,10 +6,10 @@ The [Signal driver](../../packages/nativebit/platform/web_signal/signal_driver.m
 
 | Generated entry | NBAX | Copy command completion | Additional entry requirements |
 |---|---:|---|---|
-| Counter | v5 | — | Shared host |
-| Gallery | v5 | — | Shared host |
-| Logviewer | v5 | `nb_wb_finish_copy` | Command bindings |
-| Explorer | v5 | `nb_wb_finish_copy` | Command bindings and [template exports](#5-explorer-template) |
+| Counter | v6 | — | Shared host |
+| Gallery | v6 | — | Shared host |
+| Logviewer | v6 | `nb_wb_finish_copy` | Command bindings |
+| Explorer | v6 | `nb_wb_finish_copy` | Command bindings and [template exports](#5-explorer-template) |
 
 The Web packages and `apps/web_workbench` compile with `supported_targets = "wasm-gc"` and `link: { "wasm-gc": { "use-js-builtin-string": true } }`.
 JS compiles the module with:
@@ -78,7 +78,7 @@ Each Web entry is a `wasm-gc` foreign library. It declares its own `#export_name
 
 Only the workbench uses the two demo surface arguments of `nb_wb_init`, `nb_wb_surface_dirty`, debug kinds `6–8`, `nb_wb_debug_last_clipboard` and `nb_wb_run_script`.
 
-A Signal entry owns one `@web_signal.SignalWebEntry[A]`. Its `nb_wb_input_settled() -> Int32` export identifies the entry and returns `1` unless a `Retry` holds a frame in flight. It reports NBAX `5` at index `4`. If the shell lacks the NBAX v2–v5 capability chain, `nb_wb_init` returns `4` without disturbing the active session. The key handler `nb_wb_push_key` returns the tier that took the key. Signal reports debug kinds `0–3`, `5`, `11`, `12` and `18–23`. See `templates/counter/web/main.mbt.in`.
+A Signal entry owns one `@web_signal.SignalWebEntry[A]`. Its `nb_wb_input_settled() -> Int32` export identifies the entry and returns `1` unless a `Retry` holds a frame in flight. It reports NBAX `6` at index `4`. If the shell lacks the NBAX v2–v6 capability chain, `nb_wb_init` returns `4` without disturbing the active session. The key handler `nb_wb_push_key` returns the tier that took the key. Signal reports debug kinds `0–3`, `5`, `11`, `12` and `18–23`. See `templates/counter/web/main.mbt.in`.
 
 Signal apps that request a copy export `nb_wb_finish_copy`. The Signal Log viewer starts the write during the input event and forwards the result to `driver.finish_copy(...)`. It puts the session in `id_hi` so replies from an earlier session are ignored.
 
@@ -86,15 +86,15 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 `dispose()` is idempotent. It cancels the pending rAF, the ResizeObserver, the DPR media query and the font listener, calls `nb_wb_dispose`, disposes input and the ARIA mirror, and removes `debugGlobal`. After disposal, late input such as an asynchronous paste is dropped. A failed start disposes before it rejects.
 
 - `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[NBFP, NBEX, event ring, dispatch ledger, NBAX, wire ABI]`; others `0`).
-  The required values are `[1, 1, 1, 1, 5, 1]`. The JS host rejects a mismatched version or a missing `nb_wb_input_settled` export before initialization.
+  The required values are `[1, 1, 1, 1, 6, 1]`. The JS host rejects a mismatched version or a missing `nb_wb_input_settled` export before initialization.
 - `nb_wb_init(vw_pt: Float, vh_pt: Float, dpr: Float, primary_mod: Int32, shell_caps: Int32, ...) -> Int32`
-  The host sets all four NBAX capability bits (11–14) and passes the viewport, primary keyboard modifier and shell capabilities. A nonzero result fails initialization.
+  The host sets all five NBAX capability bits (11–15) and passes the viewport, primary keyboard modifier and shell capabilities. A nonzero result fails initialization.
 - `nb_wb_dispose() -> Int32`
   Releases the session's shapes and icons through the host and drops queued input. Repeated calls return `0`. A call made during a step returns `-1`.
 - `nb_wb_sync_input(now_ms: Double) -> Int32` (optional)
   Forward to `SignalWebEntry::sync_input`. After pointer down, Tab or AX focus, drain input and publish the new IME owner without drawing (`0`, or `-1` on reentry). The host waits for any active composition to end. Without this export only plain keystrokes can follow a focus change immediately.
 - `nb_wb_step(now_ms: Double, vw_pt: Float, vh_pt: Float, dpr: Float) -> Int32`
-  Drains input and updates the scene. The driver publishes NBAX v5 after an accepted frame. Zero means idle and a positive result requests another frame. Negative step results terminate the session.
+  Drains input and updates the scene. The driver publishes NBAX v6 after an accepted frame. Zero means idle and a positive result requests another frame. Negative step results terminate the session.
 - `nb_wb_needs_frame() -> Int32` (`0` or `1`).
 - `nb_wb_push_pointer(x_pt: Float, y_pt: Float, phase: Int32, btn: Int32, mods: Int32, seq_id: Int32) -> Unit`
   (`phase`: `0=Down, 1=Move, 2=Up, 3=Cancel`; `btn`: `0=Primary, 1=Aux, 2=Secondary`).
@@ -111,7 +111,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 - `nb_wb_push_paste(text: String) -> Unit`
   JS checks the session when an asynchronous clipboard read resolves. Wasm captures the current IME session when it queues a paste, marked text, commit, or unmark. If an earlier event in the same frame transfers focus, the runtime discards stale input before editing the new field.
 - `nb_wb_push_ax_action(action_kind: Int32, ax_rev: Int32, packed_id_lo: Int32, packed_id_hi: Int32, value_text: String) -> Unit`
-  (`action_kind`: `1=Press, 2=SetFocus, 3=SetValue, 4=Expand, 5=Collapse`; `4`/`5` carry empty `value_text` and map to `AxAction::Expand` / `Collapse` on the explicit target).
+  (`action_kind`: `1=Press, 2=SetFocus, 3=SetValue, 4=Expand, 5=Collapse, 6=Increment, 7=Decrement`; `4`–`7` carry empty `value_text` and act on the explicit target. `6`/`7` reach the slider's `on_ax_step`; the mirror itself steps a slider with its keys).
 - `nb_wb_font_ready() -> Unit`
   The JS host waits for `document.fonts.ready` after each `loading` event and reports newly loaded faces once per batch. A pending `font_epoch` change waits for the next non-reentrant `nb_wb_step` after `UnmarkText` if composition is active.
 - `nb_wb_finish_copy(id_lo: Int32, id_hi: Int32, result: Int32, generation: Int32) -> Unit` (command entries only)
@@ -129,7 +129,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 
 ## 4. NBAX Versions and ARIA Mirror
 
-JS rejects packets that do not match the version negotiated at startup. NBFP and NBEX stay at version `1`. The Signal host negotiates v5 only. Earlier versions below document the evolution of the wire format and the low-level decoder.
+JS rejects packets that do not match the version negotiated at startup. NBFP and NBEX stay at version `1`. The Signal host negotiates v6 only. Earlier versions below document the evolution of the wire format and the low-level decoder.
 
 - v1 accepts roles `1..10` with a node flag mask of `0x3f`.
 - v2 accepts roles `1..14` with a node flag mask of `0x27f`. Only roles `11`, `13` and `14` can set `CHECKED` (`0x40`). Only enabled nodes with roles `11..14` can set `FOCUSABLE` (`0x200`), independently of `PRESS`. Bits 7, 8 and 10 are reserved in v2.
@@ -189,6 +189,38 @@ Version 5 keeps the record layout and expands the flag mask to `0xfff`. An inval
 sets `0x800`, which the mirror maps to `aria-invalid="true"`. Role 24 (`ErrorMessage`)
 is passive and allows only the enabled bit. Its `row_index` identifies the invalid owner.
 The mirror links the owner to the message using `aria-errormessage`.
+
+### Links, sliders, headings and trees in v6
+
+Version 6 keeps the record layout and the v5 rules for roles `1..24`. It adds roles `25..36`,
+the flag `EXPANDABLE` (`0x1000`) and the actions Increment and Decrement. Each new role has its
+own flag mask and `row_index` range:
+
+| Role | ARIA role | Flags | `row_index` | State attributes |
+|---|---|---:|---|---|
+| 25 Link | `link` | `0x237` | `-1` | — |
+| 26 ToggleButton | `button` | `0x277` | `-1` | `aria-pressed` from `CHECKED` |
+| 27 Disclosure | `button` | `0x337` | `-1` | `aria-expanded` from `EXPANDED` |
+| 28 Slider | `slider` | `0x233` | `0..10000` | `aria-valuemin`, `-max`, `-now` and `-text` |
+| 29 ProgressBar | `progressbar` | `0x031` | `-1..10000` | The same, without `-now` at `-1` |
+| 30 Separator | `separator` | `0x001` | `-1` | — |
+| 31 Toolbar | `toolbar` | `0x001` | `-1` | — |
+| 32 MenuBar | `menubar` | `0x001` | `-1` | — |
+| 33 Image | `img` | `0x001` | `-1` | — |
+| 34 Heading | `heading` | `0x001` | level, from `1` | `aria-level` |
+| 35 Tree | `tree` | `0x233` | `-1` | `aria-activedescendant` names the `ACTIVE` item below it |
+| 36 TreeItem | `treeitem` | `0x17b7` | level, from `1` | `aria-level`, `aria-selected`, `aria-expanded` |
+
+- `FOCUSABLE` and `ACTIVE` need an enabled node. A TreeItem sets `EXPANDED` only with `EXPANDABLE`. A leaf has neither and gets no `aria-expanded`.
+- A Slider or ProgressBar position is in basis points. The mirror reports it as a percentage and puts the packet's value string in `aria-valuetext`.
+- A Tooltip may also describe a node of roles `25..36`.
+
+Clicking an enabled node with `PRESS` sends `Press`, for a Disclosure too. With DOM focus on
+a focusable Slider, Tree or TreeItem, the mirror forwards unmodified arrow keys, Home and End to
+the runtime through `nb_wb_push_key`. A Slider also forwards PageUp and PageDown, and a Tree or
+TreeItem Enter and Space. A Link answers Enter only. `readMirrorTree` adds `pressed`, `level` and
+`position` (a percentage, or `null` when unknown) to these nodes, and the actions `expand`,
+`collapse`, `increment` and `decrement`.
 
 ## 5. Explorer template
 

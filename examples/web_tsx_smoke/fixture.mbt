@@ -140,7 +140,7 @@ fn encode_ax(driver : @signal.SceneDriver) -> @host.AxEncodedPacket? {
     row_count: 0,
   }
   let frame = scene.accepted_frame_id()
-  let packet = @host.encode_nbax_v5(
+  let packet = @host.encode_nbax_v6(
     {
       frame_id: frame,
       focused_idx: -1,

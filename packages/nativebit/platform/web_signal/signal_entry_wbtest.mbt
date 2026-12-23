@@ -15,15 +15,15 @@ fn mounted_entry() -> SignalWebEntry[@runtime_abi.RuntimeHost] raise {
 }
 
 ///|
-test "Signal entry requires the entire NBAX v5 chain before replacing a session" {
+test "Signal entry requires the entire NBAX v6 chain before replacing a session" {
   let entry = mounted_entry()
   let host = entry.app().unwrap()
   let web = entry.web.unwrap()
   for index in -1..<=6 {
-    let version = if index == 4 { 5 } else { @web.protocol_version(index) }
+    let version = if index == 4 { 6 } else { @web.protocol_version(index) }
     assert_eq(entry.protocol_version(index), version)
   }
-  let all = 2048 | 4096 | 8192 | 16384
+  let all = 2048 | 4096 | 8192 | 16384 | 32768
   // Calling init itself would link the browser's submit imports into moonrun.
   assert_eq(entry.check_init(all), 0)
   entry.in_init = true
@@ -37,9 +37,11 @@ test "Signal entry requires the entire NBAX v5 chain before replacing a session"
     2048,
     2048 | 4096,
     2048 | 4096 | 8192,
+    2048 | 4096 | 8192 | 16384,
     all ^ 2048,
     all ^ 4096,
     all ^ 8192,
+    all ^ 16384,
   ]
   for caps in incomplete {
     assert_eq(entry.check_init(caps), 4)
@@ -107,7 +109,7 @@ test "Signal entry translates pointer phases and routes AX by the published id" 
   entry.push_pointer(50.0, 10.0, 2, 0, 8, 17)
   assert_eq(presses, 1)
   host.flush(shaper) |> ignore
-  let packet = @host.decode_nbax_v5(driver.encode_ax_packet_v5(37U).unwrap()).unwrap()
+  let packet = @host.decode_nbax_v6(driver.encode_ax_packet_v6(37U).unwrap()).unwrap()
   for node in packet.nodes {
     let lo = node.packed_id.to_int()
     let hi = (node.packed_id >> 32).to_int()

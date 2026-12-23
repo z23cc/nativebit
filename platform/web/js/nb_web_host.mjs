@@ -239,18 +239,18 @@ export async function startApp(canvas, mirror, wasmURL, {
       input.setFocusSync(() => wasm.nb_wb_sync_input(view.performance.now()));
     }
     for (let i = 0; i < 6; i++) {
-      if (wasm.nb_wb_protocol_version(i) !== (i === 4 ? 5 : 1)) {
+      if (wasm.nb_wb_protocol_version(i) !== (i === 4 ? 6 : 1)) {
         throw new Error("unsupported protocol " + i);
       }
     }
-    mirrorHost.negotiate(5);
+    mirrorHost.negotiate(6);
     hooks.beforeStep?.();
     const platform = view.navigator.userAgentData?.platform || view.navigator.platform;
     const apple = /Mac|iPhone|iPad|iPod/i.test(platform);
     const touch = view.navigator.maxTouchPoints > 0;
     const mobile = /Android|iPhone|iPad|iPod/.test(view.navigator.userAgent) || (apple && touch);
-    // NBAX v5 requires the full v2–v5 capability chain.
-    const axCaps = (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14);
+    // NBAX v6 requires the full v2–v6 capability chain.
+    const axCaps = 31 << 11;
     const caps = axCaps | (view.matchMedia("(any-hover:hover)").matches ? 16 : 0) |
       (touch ? 32 : 0) | (mobile ? 64 : 0);
     const result = wasm.nb_wb_init(...lastSize, apple ? 8 : 2, caps, ...initArgs);

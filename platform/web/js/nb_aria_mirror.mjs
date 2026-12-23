@@ -5,13 +5,20 @@ const roles = [null, "group", "button", "textbox", "textbox", null,
   "checkbox", "radiogroup", "radio", "switch",
   "tablist", "tab", "tabpanel", "combobox", "listbox", "option",
   // Status (22) has no role here: its text is announced through the mirror's own live region.
-  "tooltip", null, "dialog"];
+  "tooltip", null, "dialog", null,
+  "link", "button", "button", "slider", "progressbar", "separator",
+  "toolbar", "menubar", "img", "heading", "tree", "treeitem"];
+const treeKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Enter", "Space"];
+const navigationKeys = {
+  28: [...treeKeys.slice(0, 6), "PageUp", "PageDown"], 35: treeKeys, 36: treeKeys,
+};
 const identity = (lo, hi) => (hi >>> 0) + ":" + (lo >>> 0);
 const flagState = (flags, bit) => String(Boolean(flags & bit));
 // Every attribute the mirror derives from role, state flags and relations.
 const ariaNames = ["aria-checked", "aria-selected", "aria-expanded", "aria-modal",
   "aria-controls", "aria-labelledby", "aria-activedescendant", "aria-describedby",
-  "aria-invalid", "aria-errormessage"];
+  "aria-invalid", "aria-errormessage", "aria-pressed", "aria-level",
+  "aria-valuemin", "aria-valuemax", "aria-valuenow", "aria-valuetext"];
 const readers = new WeakMap();
 let mirrorCount = 0;
 
@@ -38,30 +45,43 @@ function treeFromRecords(revision, records) {
     };
     node.actions = [];
     if (!node.disabled) {
-      if (flags & 4) node.actions.push(role === 18 ? (flags & 0x100 ? "collapse" : "expand") : "press");
+      if (flags & 4 && role !== 18) node.actions.push("press");
+      if (flags & (role === 18 || role === 27 ? 4 : 0x1000)) node.actions.push(flags & 0x100 ? "collapse" : "expand");
+      if (role === 28) node.actions.push("increment", "decrement");
       if (flags & 8) node.actions.push("setValue");
       // Only NBAX v1 roles predate the independent focusable bit.
       if (flags & 0x200 || role <= 10 && flags & 12) node.actions.push("focus");
     }
-    for (const state of ["checked", "selected", "expanded", "modal", "invalid"]) {
+    for (const state of ["checked", "selected", "expanded", "modal", "invalid", "pressed"]) {
       const value = aria["aria-" + state];
       if (value !== undefined) node[state] = value === "true";
     }
+    if (role === 34 || role === 36) node.level = record.rowIndex;
+    // Percent, or null while a progress bar has no position.
+    if (role === 28 || role === 29) node.position = record.rowIndex < 0 ? null : record.rowIndex / 100;
     if (textbox) {
       node.editable = Boolean(flags & 8);
       node.multiline = role === 4;
     }
-    if (role === 20) node.active = Boolean(flags & 0x400);
+    if (role === 20 || role === 36) node.active =Boolean(flags & 0x400);
     return node;
   });
   return { revision, focused, nodes };
 }
 
-function stateAttributes({ role, flags }) {
+function stateAttributes({ role, flags, rowIndex }, value) {
   const aria = {};
   if (role === 11 || role === 13 || role === 14) aria["aria-checked"] = flagState(flags, 0x40);
-  if (role === 16 || role === 20) aria["aria-selected"] = flagState(flags, 0x80);
-  if (role === 18) aria["aria-expanded"] = flagState(flags, 0x100);
+  if (role === 26) aria["aria-pressed"] = flagState(flags, 0x40);
+  if (role === 16 || role === 20 || role === 36) aria["aria-selected"] = flagState(flags, 0x80);
+  if (role === 18 || role === 27 || flags & 0x1000) aria["aria-expanded"] = flagState(flags, 0x100);
+  if (role === 34 || role === 36) aria["aria-level"] = String(rowIndex);
+  if (role === 28 || role === 29) {
+    aria["aria-valuemin"] = "0";
+    aria["aria-valuemax"] = "100";
+    if (rowIndex >= 0) aria["aria-valuenow"] = String(rowIndex / 100);
+    if (value) aria["aria-valuetext"] = value;
+  }
   if (role === 23) aria["aria-modal"] = "true";
   if (flags & 0x800) aria["aria-invalid"] = "true";
   return aria;
@@ -88,6 +108,11 @@ function linkRelations(list) {
     if (record.role === 20 && (record.flags & 0x400) && popup?.role === 19) {
       const combo = list[popup.relation];
       if (combo) combo.aria["aria-activedescendant"] = record.el.id;
+    }
+    if (record.role === 36 && (record.flags & 0x400)) {
+      let tree = popup;
+      while (tree && tree.role !== 35) tree = list[tree.parent];
+      if (tree) tree.aria["aria-activedescendant"] = record.el.id;
     }
   }
 }
@@ -142,12 +167,18 @@ export function createMirror(container, push) {
       event.preventDefault();
       return;
     }
+    // A slider or tree moves through the runtime's own bindings, in a dialog too.
+    if (navigationKeys[record.role]?.includes(code) && (record.flags & 0x201) === 0x201 && !modifiers(event)) {
+      push("nb_wb_push_key", keyCode(code), 0, event.repeat ? 2 : 0, 0, "", "");
+      event.preventDefault();
+      return;
+    }
     if ((record.flags & 5) !== 5) return;
     if (record.role !== 18) {
       // Mirror divs have no default keyboard activation.
       if (record.dialog || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       const role = roles[record.role];
-      const activate = code === "Enter" && role === "button" ||
+      const activate = code === "Enter" && ["button", "link"].includes(role) ||
         code === "Space" && ["button", "checkbox", "radio", "switch"].includes(role);
       if (activate) {
         event.preventDefault();
@@ -249,7 +280,8 @@ export function createMirror(container, push) {
         el.removeAttribute("aria-posinset");
         el.removeAttribute("aria-setsize");
       }
-      const content = value || (n.role === 5 || n.role === 21 || n.role === 22 || n.role === 24 ? n.label : "");
+      // A slider or progress bar says its value in aria-valuetext.
+      const content = n.role === 28 || n.role === 29 ? "" : value || (n.role === 5 || n.role === 21 || n.role === 22 || n.role === 24 ? n.label : "");
       if (old?.dialog?.picker && old.role === 3) {
         if (!composing.has(el) && el.textContent !== content) {
           el.replaceChildren(text);
@@ -257,7 +289,7 @@ export function createMirror(container, push) {
         }
       } else if (text.data !== content) text.data = content;
       const dialog = n.role === 10 || n.role === 23 ? { picker: false } : parent?.dialog;
-      const record = { ...n, el, text, value, left, top, listed, dialog, aria: stateAttributes(n), old };
+      const record = { ...n, el, text, value, left, top, listed, dialog, aria: stateAttributes(n, value), old };
       next.set(key, record);
       parents.push(record);
     }
@@ -316,7 +348,7 @@ export function createMirror(container, push) {
   return {
     /** Sets the NBAX version negotiated with the Wasm entry; packets must match it. */
     negotiate(next) {
-      if (!Number.isInteger(next) || next < 1 || next > 5) throw new Error("unsupported NBAX version " + next);
+      if (!Number.isInteger(next) || next < 1 || next > 6) throw new Error("unsupported NBAX version " + next);
       version = next;
       if (version >= 4) live ??= createLiveRegion();
     },

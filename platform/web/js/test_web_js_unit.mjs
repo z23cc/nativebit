@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { setImmediate as nextTick } from "node:timers/promises";
-import { createMirror } from "./nb_aria_mirror.mjs";
+import { createMirror, readMirrorTree } from "./nb_aria_mirror.mjs";
 import { createRenderer } from "./nb_canvas_renderer.mjs";
 import { createInput } from "./nb_input_ime.mjs";
 import { createShaper } from "./nb_text_shaper.mjs";
@@ -387,6 +387,10 @@ function testAccessibilityVersions() {
   assert.throws(() => decodeAx(v5, 2), unsupported);
   assert.equal(decodeAx(v5, 5).version, 5);
   assert.throws(() => decodeAx(v5, 6), unsupported);
+  const v6 = axSnapshot({ version: 6 });
+  assert.equal(decodeAx(v6, 6).version, 6);
+  assert.throws(() => decodeAx(v6, 5), unsupported);
+  assert.throws(() => decodeAx(axSnapshot({ version: 7 }), 7), unsupported);
 
   const decodeNode = (version, role, flags) =>
     decodeAx(axSnapshot({ version, nodes: [{ role, flags }] }), version).nodes[0];
@@ -497,8 +501,6 @@ function testAccessibilityV4VersionsAndFlags() {
     assert.throws(() => decodeAx(v4, version), unsupported);
     assert.throws(() => decodeAx(axSnapshot({ version }), 4), unsupported);
   }
-  assert.equal(decodeAx(axSnapshot({ version: 5 }), 5).version, 5);
-  assert.throws(() => decodeAx(axSnapshot({ version: 6 }), 6), unsupported);
 
   const decodeNode = (role, flags, { version = 4, focused } = {}) =>
     decodeAx(axSnapshot({ version, focused, nodes: [{ role, flags }] }), version).nodes[0];
@@ -548,6 +550,53 @@ function testAccessibilityV4TooltipRelations() {
   ]) {
     assert.throws(() => decodeNodes(invalid), { message: "invalid NBAX relation" }, reason);
   }
+}
+
+// Role, allowed flags, least and greatest row_index: the table scripts/check_wire_abi_parity.py
+// holds against the C and MoonBit validators.
+const v6Rules = [
+  [25, 0x237, -1, -1], [26, 0x277, -1, -1], [27, 0x337, -1, -1], [28, 0x233, 0, 10000],
+  [29, 0x031, -1, 10000], [30, 0x001, -1, -1], [31, 0x001, -1, -1], [32, 0x001, -1, -1],
+  [33, 0x001, -1, -1], [34, 0x001, 1, 0x7fffffff], [35, 0x233, -1, -1], [36, 0x17b7, 1, 0x7fffffff],
+];
+
+function testAccessibilityV6Rules() {
+  const accepts = (node, version = 6) => {
+    try {
+      decodeAx(axSnapshot({ version, nodes: [{ value: node.flags & 0x10 && !(node.flags & 0x20) ? "v" : "", ...node }] }), version);
+      return true;
+    } catch (error) {
+      assert.match(error.message, /^invalid NBAX (node|geometry or flags)$/);
+      return false;
+    }
+  };
+  for (const [role, mask, least, greatest] of v6Rules) {
+    for (let flags = 0; flags < 0x4000; flags++) {
+      const valid = !(flags & ~mask) && (!(flags & 0x600) || Boolean(flags & 1)) &&
+        (role !== 36 || !(flags & 0x100) || Boolean(flags & 0x1000));
+      assert.equal(accepts({ role, flags, rowIndex: greatest }), valid, `role ${role}, flags 0x${flags.toString(16)}`);
+    }
+    for (const rowIndex of [-0x80000000, -2, -1, 0, 1, 2, 9999, 10000, 10001, 0x7fffffff]) {
+      assert.equal(accepts({ role, flags: 1, rowIndex }), rowIndex >= least && rowIndex <= greatest,
+        `role ${role}, row_index ${rowIndex}`);
+    }
+    assert.equal(accepts({ role, flags: 1, rowIndex: greatest }, 5), false, `v5 role ${role}`);
+  }
+  // Roles 1..24 keep their v5 rules, so EXPANDABLE stays illegal on them.
+  for (let role = 1; role <= 24; role++) {
+    for (const bit of [0, 2, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000]) {
+      const node = { role, flags: 1 | bit };
+      assert.equal(accepts(node), accepts(node, 5), `role ${role}, flag 0x${bit.toString(16)}`);
+      if (bit === 0x1000) assert.equal(accepts(node), false);
+    }
+  }
+  const tooltip = { role: 21, flags: 1, rowIndex: 0 };
+  for (const [role, , , rowIndex] of v6Rules) {
+    const { nodes } = decodeAx(axSnapshot({ version: 6, nodes: [{ role, flags: 1, rowIndex }, tooltip] }), 6);
+    assert.equal(nodes[1].relation, 0);
+  }
+  assert.throws(() => decodeAx(axSnapshot({ version: 6, nodes: [{ role: 24, flags: 1 }, tooltip] }), 6),
+    { message: "invalid NBAX relation" });
 }
 
 function testKeys() {
@@ -849,11 +898,11 @@ class AxTarget extends HostTarget {
 }
 
 function axSnapshot({
-  version = 5, revision = 1, nodes = [{ role: 2, flags: 5 }], focused = nodes.findIndex(({ flags }) => flags & 2),
+  version = 6, revision = 1, nodes = [{ role: 2, flags: 5 }], focused = nodes.findIndex(({ flags }) => flags & 2),
 } = {}) {
   const pool = 32 + nodes.length * 72;
-  const labelBytes = nodes.reduce((length, { label = "" }) => length + label.length * 2, 0);
-  const { bytes, u16, u32 } = packet(pool + labelBytes, "NBAX");
+  const stringBytes = nodes.reduce((length, { label = "", value = "" }) => length + (label + value).length * 2, 0);
+  const { bytes, u16, u32 } = packet(pool + stringBytes, "NBAX");
   u16(4, version);
   u16(6, 32);
   u32(12, focused);
@@ -861,19 +910,26 @@ function axSnapshot({
   u32(20, pool);
   u32(24, bytes.length);
   u32(28, revision);
-  let labelOffset = pool;
-  nodes.forEach(({ role, flags, parent = -1, lo, hi = 0, rowIndex = version >= 3 ? -1 : 0, label = "" }, index) => {
+  let stringOffset = pool;
+  const string = text => {
+    for (let i = 0; i < text.length; i++, stringOffset += 2) u16(stringOffset, text.charCodeAt(i));
+  };
+  // `value` is an inline value; its node sets the mode bit 0x10 itself.
+  nodes.forEach(({ role, flags, parent = -1, lo, hi = 0, rowIndex = version >= 3 ? -1 : 0, label = "", value = "" }, index) => {
     const offset = 32 + index * 72;
     u32(offset, lo ?? index + 1);
     u32(offset + 4, hi);
     u32(offset + 8, parent);
     u32(offset + 12, role);
-    u32(offset + 32, labelOffset - pool);
+    u32(offset + 32, stringOffset - pool);
     u32(offset + 36, label.length);
-    for (let i = 0; i < label.length; i++, labelOffset += 2) u16(labelOffset, label.charCodeAt(i));
+    string(label);
+    if (value) u32(offset + 40, stringOffset - pool);
+    u32(offset + 44, value.length);
+    string(value);
     u32(offset + 56, flags);
     u32(offset + 60, rowIndex);
-    u32(offset + 68, (flags & 0x20) ? 1 : 0);
+    u32(offset + 68, (flags & 0x20) ? 1 : value.length);
   });
   return bytes;
 }
@@ -882,8 +938,8 @@ function publishAx(host, bytes) {
   host.publish_ax_snapshot(packBytesU16(bytes), bytes.length);
 }
 
-const webProtocols = [1, 1, 1, 1, 5, 1];
-const nbaxCaps = 2048 | 4096 | 8192 | 16384;
+const webProtocols = [1, 1, 1, 1, 6, 1];
+const nbaxCaps = 2048 | 4096 | 8192 | 16384 | 32768;
 
 async function withWebHostFixture(test, {
   initResult = 0, protocolVersions = webProtocols, initialAx = axSnapshot(), debugStats = {},
@@ -1121,7 +1177,7 @@ async function testWebHostSignalInput() {
     const { host, calls, initCaps } = session;
     assert.deepEqual(initCaps, [nbaxCaps]);
     assert.equal(mirror.firstElementChild.getAttribute("role"), "button");
-    for (const version of [1, 2, 3, 4]) {
+    for (const version of [1, 2, 3, 4, 5]) {
       assert.throws(() => publishAx(host, axSnapshot({ version })),
         { message: "unsupported packet version", submitResult: 4 });
     }
@@ -1324,6 +1380,95 @@ async function testWebHostTabAndComboActions() {
     assertMirrorDisposed(mirror);
     assert.equal(key(combo, "Escape"), false);
     assert.deepEqual(calls, [["dispose"]]);
+  }, { initialAx: snapshot(1, nodes) });
+}
+
+async function testWebHostV6Roles() {
+  const nodes = [
+    { role: 25, flags: 0x205, label: "Docs" },
+    { role: 26, flags: 0x245, label: "Bold" },
+    { role: 27, flags: 0x305, label: "Details" },
+    { role: 28, flags: 0x211, rowIndex: 3050, label: "Volume", value: "Volume 3 of 10" },
+    { role: 29, flags: 0x11, rowIndex: 4200, label: "Upload", value: "42%" },
+    { role: 30, flags: 1 }, { role: 31, flags: 1 }, { role: 32, flags: 1 }, { role: 33, flags: 1, label: "Logo" },
+    { role: 34, flags: 1, rowIndex: 2, label: "Title" },
+    { role: 35, flags: 0x203, label: "Files" },
+    { role: 1, flags: 1, parent: 10 },
+    { role: 36, flags: 0x1705, parent: 11, rowIndex: 1, label: "src" },
+    { role: 36, flags: 0x85, parent: 11, rowIndex: 2, label: "main" },
+  ];
+  const snapshot = (revision, nodes) => axSnapshot({ revision, nodes });
+  await withWebHostFixture(async ({ start, sessions, mirror }) => {
+    await start();
+    const [{ host, calls }] = sessions;
+    const [link, toggle, disclosure, slider, progress, , , , , heading, tree] = mirror.children;
+    const [folder, leaf] = tree.children[0].children;
+    const attrs = (element, ...names) => names.map(name => element.getAttribute("aria-" + name));
+    assert.deepEqual(mirror.children.slice(0, 11).map(element => element.getAttribute("role")),
+      ["link", "button", "button", "slider", "progressbar", "separator", "toolbar", "menubar", "img", "heading", "tree"]);
+    assert.deepEqual(attrs(toggle, "pressed", "checked", "expanded"), ["true", null, null]);
+    assert.deepEqual(attrs(disclosure, "pressed", "expanded"), [null, "true"]);
+    const range = ["valuemin", "valuemax", "valuenow", "valuetext"];
+    assert.deepEqual(attrs(slider, ...range), ["0", "100", "30.5", "Volume 3 of 10"]);
+    assert.deepEqual(attrs(progress, ...range), ["0", "100", "42", "42%"]);
+    assert.deepEqual(attrs(heading, "level"), ["2"]);
+    assert.deepEqual(attrs(folder, "level", "expanded", "selected"), ["1", "true", "false"]);
+    assert.deepEqual(attrs(leaf, "level", "expanded", "selected"), ["2", null, "true"]);
+    assert.deepEqual(attrs(tree, "activedescendant"), [folder.id]);
+
+    const read = readMirrorTree(mirror).nodes;
+    assert.deepEqual(read.map(node => node.actions), [
+      ["press", "focus"], ["press", "focus"], ["press", "collapse", "focus"],
+      ["increment", "decrement", "focus"], [], [], [], [], [], [], ["focus"], [],
+      ["press", "collapse", "focus"], ["press"],
+    ]);
+    assert.equal(read[1].pressed, true);
+    assert.equal(read[2].expanded, true);
+    assert.deepEqual([read[3].position, read[3].value, read[4].position], [30.5, "Volume 3 of 10", 42]);
+    assert.equal(read[9].level, 2);
+    assert.deepEqual([read[12].level, read[12].expanded, read[12].active, read[12].selected], [1, true, true, false]);
+    assert.deepEqual([read[13].level, read[13].expanded, read[13].active, read[13].selected], [2, undefined, false, true]);
+
+    const press = lo => ["ax_action", 1, 1, lo, 0, ""];
+    for (const target of [link, toggle, disclosure, slider, progress, folder, leaf]) clickAx(mirror, target);
+    assert.deepEqual(calls.splice(0), [1, 2, 3, 13, 14].map(press));
+    const key = (target, key, fields = {}) =>
+      dispatchAx(mirror, target, "keydown", { key, ...fields }).defaultPrevented;
+    // A link answers Enter alone; the two buttons answer Space as well.
+    assert.deepEqual([link, toggle, disclosure].map(target => [key(target, "Enter"), key(target, " ")]),
+      [[true, false], [true, true], [true, true]]);
+    assert.deepEqual(calls.splice(0), [1, 2, 2, 3, 3].map(press));
+    const keys = { ArrowLeft: 123, ArrowRight: 124, ArrowDown: 125, ArrowUp: 126, Home: 115, End: 119,
+      PageUp: 116, PageDown: 121, Enter: 36, " ": 49 };
+    for (const [target, unused] of [[slider, ["Enter", " "]], [tree, ["PageUp", "PageDown"]], [folder, ["PageUp", "PageDown"]]]) {
+      for (const [name, vk] of Object.entries(keys)) {
+        const used = !unused.includes(name);
+        assert.equal(key(target, name), used, name);
+        assert.equal(key(target, name, { ctrlKey: true }), false, name);
+        assert.deepEqual(calls.splice(0), used ? [["key", vk, 0, 0, 0, "", ""]] : []);
+      }
+    }
+    key(slider, "ArrowRight", { repeat: true });
+    assert.deepEqual(calls.splice(0), [["key", 124, 0, 2, 0, "", ""]]);
+    // This row is no focus target, so its keys stay with the page.
+    assert.equal(key(leaf, "ArrowDown"), false);
+    for (const target of [slider, tree, folder, leaf, progress]) dispatchAx(mirror, target, "focusin");
+    assert.deepEqual(calls.splice(0), [4, 11, 13].map(lo => ["ax_action", 2, 1, lo, 0, ""]));
+
+    // The states leave with what they described, and a disabled slider answers nothing.
+    publishAx(host, snapshot(2, nodes.map((node, index) =>
+      index === 1 ? { ...node, role: 2, flags: 5 } :
+      index === 3 ? { ...node, flags: 0x10 } :
+      index === 4 ? { ...node, flags: 1, rowIndex: -1, value: "" } :
+      index === 12 ? { ...node, flags: 0x205 } : node)));
+    assert.deepEqual(attrs(toggle, "pressed"), [null]);
+    assert.deepEqual(attrs(progress, ...range), ["0", "100", null, null]);
+    assert.deepEqual(attrs(folder, "expanded"), [null]);
+    assert.deepEqual(attrs(tree, "activedescendant"), [null]);
+    assert.equal(key(slider, "ArrowRight"), false);
+    const next = readMirrorTree(mirror).nodes;
+    assert.deepEqual([next[3].actions, next[4].position], [[], null]);
+    assert.deepEqual(calls, []);
   }, { initialAx: snapshot(1, nodes) });
 }
 
@@ -1921,6 +2066,7 @@ testAccessibilityTabAndComboRelations(3);
 testAccessibilityTabAndComboRelations(4);
 testAccessibilityV4VersionsAndFlags();
 testAccessibilityV4TooltipRelations();
+testAccessibilityV6Rules();
 testKeys();
 testTouch();
 testImeRoutes();
@@ -1929,6 +2075,7 @@ await testMirrorKeyboardActivation();
 await testWebHostCheckableRoles();
 await testWebHostTabAndComboRelations();
 await testWebHostTabAndComboActions();
+await testWebHostV6Roles();
 await testSearchableComboFocusAndKeys();
 await testPopoverEscapeFromOpener();
 await testWebHostTooltipsAndDialogs();

@@ -106,15 +106,18 @@ const invalidRoles = [3, 4, 11, 13, 14, 18];
 const flagRoles = { 0x800: invalidRoles, 0x40: [11, 13, 14], 0x80: [16, 20], 0x100: [18], 0x400: [20] };
 const focusableRoles = [11, 12, 13, 14, 16, 18];
 // Roles 17 and 19 carry a relation in row_index: the selected Tab and the expanded ComboBox.
-// A v4 Tooltip (21) names its trigger, any earlier node of roles 1..20, whatever its flags.
+// A v4 Tooltip (21) names its trigger, any earlier node that is no overlay (21..24), whatever its flags.
 const relationTarget = { 17: [16, 0x80], 19: [18, 0x100], 21: [0, 0], 24: [0, 0x800] };
+// v6 roles 25..36: allowed flags, then the least (-1) and greatest (the least) row_index.
+const v6Rules = [[0x237], [0x277], [0x337], [0x233, 0, 10000], [0x31, -1, 10000],
+  [1], [1], [1], [1], [1, 1, Infinity], [0x233], [0x17b7, 1, Infinity]];
 
 // FOCUSABLE (0x200) is independent of PRESS and valid only on enabled v2/v3 control roles.
 // Passive v4 roles 21..23 and v5 ErrorMessage (24) carry only ENABLED.
 export function decodeAx(bytes, version = 1) {
-  check(version >= 1 && Number.isInteger(version) && version <= 5, "unsupported NBAX version", 4);
+  check(version >= 1 && Number.isInteger(version) && version <= 6, "unsupported NBAX version", 4);
   const { u, i, f, short } = reader(bytes, 0x5841424e, 32, version);
-  const maxRole = [10, 14, 20, 23, 24][version - 1], flagMask = [0x3f, 0x27f, 0x7ff, 0x7ff, 0xfff][version - 1];
+  const maxRole = [10, 14, 20, 23, 24, 36][version - 1], flagMask = [0x3f, 0x27f, 0x7ff, 0x7ff, 0xfff, 0xfff][version - 1];
   const count = u(16), pool = u(20), revFlags = u(28), rev = revFlags & 0x3fffffff;
   check(short(6) === 32 && count <= 174761 && bytes.length <= 16777216 && rev > 0 &&
     pool === 32 + 72 * count && u(24) === bytes.length && pool <= bytes.length &&
@@ -132,18 +135,21 @@ export function decodeAx(bytes, version = 1) {
     check((lo || hi) && !ids.has(key) && parent >= -1 && parent < n && role >= 1 && role <= maxRole, "invalid NBAX node");
     ids.add(key);
     const [x,y,w,h] = words(f, at+16, 4), flags = u(at+56), mode = (flags >> 4) & 3;
-    check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && !(flags & ~flagMask) &&
-      (!(flags & 0x200) || (focusableRoles.includes(role) && (flags & 1))) &&
-      Object.entries(flagRoles).every(([bit, allowed]) => !(flags & bit) || allowed.includes(role)) &&
-      (!(flags & 0x400) || (flags & 1)) &&
-      (role <= 20 || !(flags & ~1)) &&
+    const target = relationTarget[role], rowIndex = i(at+60), rule = v6Rules[role - 25];
+    const [mask, least = -1, greatest = least] = rule ?? [flagMask];
+    check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && !(flags & ~mask) &&
+      (!(flags & 0x600) || (flags & 1)) &&
+      (rule ? rowIndex >= least && rowIndex <= greatest &&
+          (role !== 36 || !(flags & 0x100) || (flags & 0x1000)) :
+        (!(flags & 0x200) || focusableRoles.includes(role)) &&
+        Object.entries(flagRoles).every(([bit, allowed]) => !(flags & bit) || allowed.includes(role)) &&
+        (role <= 20 || !(flags & ~1))) &&
       Boolean(flags & 2) === (focused === n), "invalid NBAX geometry or flags");
-    const target = relationTarget[role], rowIndex = i(at+60);
     if (target) {
       const related = nodes[rowIndex];
       check(rowIndex === -1 || (rowIndex >= 0 && rowIndex < n && (target[0] ?
         related.role === target[0] && (related.flags & target[1]) :
-        role === 24 ? invalidRoles.includes(related.role) && (related.flags & target[1]) : related.role <= 20)),
+        role === 24 ? invalidRoles.includes(related.role) && (related.flags & target[1]) : related.role <= 20 || related.role > 24)),
         "invalid NBAX relation");
     }
     const labelCU = u(at+36), totalCU = u(at+68), valueCU = u(at+44), valueOff = u(at+40);

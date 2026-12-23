@@ -85,7 +85,7 @@ function headlessImports() {
       command_copy: () => 2,
       ax_stage_value: (rev, lo, hi, value) => staged.set(`${rev}/${hi}:${lo}`, value),
       publish_ax_snapshot(packed, len) {
-        const packet = decodeAx(unpackU16Bytes(packed, len), 5);
+        const packet = decodeAx(unpackU16Bytes(packed, len), 6);
         for (const node of packet.nodes) {
           if (node.mode === 3) {
             node.value = staged.get(`${packet.rev}/${node.hi}:${node.lo}`);
@@ -346,7 +346,7 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
   assert.equal(session.stat(7), 0);
   assert.equal(host.shapes.size, 0);
   assert.equal(session.exports.nb_rt_set_visible(node, 1), -1);
-  console.log("TSX_WASM_GC_PASS (240 frames, syn-240, Retry, NeedReshape, font epoch, keymap, IME, AX v5)");
+  console.log("TSX_WASM_GC_PASS (240 frames, syn-240, Retry, NeedReshape, font epoch, keymap, IME, AX v6)");
 }
 
 // The bundle binds keymaps by index into its own manifest: an IR from another
@@ -795,7 +795,7 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
       }
     }
   });
-  console.log(`TSX_CHROMIUM_PASS (${playwright ? "Playwright" : "CDP"}, 240 frames, syn-240, AX v5 DOM, fetch-SSE, step hooks and idle rAF)`);
+  console.log(`TSX_CHROMIUM_PASS (${playwright ? "Playwright" : "CDP"}, 240 frames, syn-240, AX v6 DOM, fetch-SSE, step hooks and idle rAF)`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -336,7 +336,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
   try {
     input = createInput(canvas, push, { forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
     ax = createMirror(mirror, input.push);
-    ax.negotiate(5);
+    ax.negotiate(6);
     session = await instantiateTsxApp(bytes, {
       app, templatesJson, now, wake,
       imports: {

@@ -144,13 +144,17 @@ for pure in ("markdown", "graphemes"):
             sys.exit(f"{pure_path} imports unexpected layer {imp}")
 
 widget_path = f"{SDK}/widgets/moon.pkg"
+widget_models = {f"{MODULE}/diff", f"{MODULE}/terminal"}
+for model in widget_models:
+    if extract_imports(f"{SDK}/{model.rsplit('/', 1)[1]}/moon.pkg") - {"moonbitlang/core/encoding/utf8"}:
+        sys.exit(f"{model} must remain a standalone pure model")
 widget_deps = {
     MODULE,
     f"{MODULE}/engine",
     f"{MODULE}/graphemes",
     f"{MODULE}/signal",
     f"{MODULE}/markdown",
-}
+} | widget_models
 for imp in extract_imports(widget_path):
     if package_source(imp) is not None and imp not in widget_deps:
         sys.exit(f"{widget_path} imports unexpected layer {imp}")

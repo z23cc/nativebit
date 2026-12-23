@@ -4,10 +4,12 @@ package "z23cc/nativebit/widgets"
 import {
   "moonbitlang/core/debug",
   "z23cc/nativebit",
+  "z23cc/nativebit/diff",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
   "z23cc/nativebit/markdown",
   "z23cc/nativebit/signal",
+  "z23cc/nativebit/terminal",
 }
 
 // Values
@@ -209,6 +211,13 @@ pub fn CodeEditor::undo(Self) -> Bool
 pub(all) enum CodeLanguage {
   PlainText
   MoonBit
+}
+
+pub struct CodePane {
+  list : @signal.VirtualListHandle
+  scroll : @signal.Scroll
+  horizontal : @signal.Scroll
+  region : @signal.TextRegion
 }
 
 #derive(Eq, @debug.Debug)
@@ -435,6 +444,31 @@ pub(all) enum DiagnosticSeverity {
   Info
 }
 
+pub(all) enum DiffInput {
+  Texts(String, String)
+  Patch(Array[@diff.FilePatch])
+}
+
+#derive(Eq)
+pub(all) enum DiffLayout {
+  Split
+  Unified
+}
+
+pub struct DiffView {
+  left : CodePane
+  right : CodePane?
+  // private fields
+}
+pub fn DiffView::accept_hunk(Self, Int32) -> Unit
+pub fn DiffView::expand(Self, Int32, Expand) -> Unit
+pub fn DiffView::next_change(Self) -> Unit
+pub fn DiffView::previous_change(Self) -> Unit
+pub fn DiffView::revert_hunk(Self, Int32) -> Unit
+pub fn DiffView::scroll_to_file(Self, Int32) -> Unit
+pub fn DiffView::stats(Self) -> (Int32, Int32)
+pub fn DiffView::toggle_file(Self, Int32) -> Unit
+
 type DragGroup[T]
 pub fn[T] DragGroup::new() -> Self[T]
 
@@ -485,6 +519,12 @@ pub fn EmojiPickerSpec::new(columns? : Int32, rows? : Int32, recents? : () -> Ar
 
 type EmojiSet
 pub fn EmojiSet::new(Array[Bytes], Array[(Int32, Int32)], newest? : (Int32, Int32)) -> Self
+
+pub(all) enum Expand {
+  Up
+  Down
+  All
+}
 
 type FoldMap
 pub fn FoldMap::is_folded(Self, Int32) -> Bool
@@ -542,6 +582,12 @@ pub(all) struct GridRange {
   end_col : Int32
 }
 
+pub struct HunkActions {
+  index : Int32
+  accept : () -> Unit
+  revert : () -> Unit
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum ImageFit {
   Contain
@@ -562,6 +608,13 @@ pub(all) struct InspectorGeometryLayout {
   presented_rect : @nativebit.Rect?
   clip_rect : @nativebit.Rect?
 }
+
+pub struct LogView {
+  pane : CodePane
+  // private fields
+}
+pub fn LogView::follows_end(Self) -> Bool
+pub fn LogView::jump_to_latest(Self) -> Unit
 
 type MediaItem
 pub fn MediaItem::new(@signal.ImageSource, alt~ : String, caption? : String, thumb? : @signal.ImageSource) -> Self
@@ -1081,6 +1134,7 @@ pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String,
 pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::description_list(Self, @signal.Scope, @signal.NodeHandle, Array[(String, () -> String)], label_w_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
+pub fn Ui::diff_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> DiffInput, viewport_h~ : Double, layout? : DiffLayout, name? : String, context_lines? : Int32, ignore_whitespace? : Bool, soft_wrap? : Bool, highlight? : (String) -> Array[@engine.TextRun], on_change? : (String, String) -> Unit, actions? : (@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit) -> DiffView
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn[T] Ui::draggable(Self, @signal.NodeHandle, DragGroup[T], () -> T, enabled? : () -> Bool) -> Bool
 pub fn[T] Ui::drop_target(Self, @signal.NodeHandle, DragGroup[T], (T) -> Bool, (T) -> Unit) -> () -> Bool
@@ -1096,6 +1150,7 @@ pub fn Ui::is_compact(Self, Float) -> Bool
 pub fn Ui::kbd(Self, @signal.Scope, @signal.NodeHandle, () -> String, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::link(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, focusable? : Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
+pub fn Ui::log_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, @terminal.LogBuffer, viewport_h~ : Double, line_numbers? : Bool, timestamp? : (UInt64) -> String, filter? : () -> String, soft_wrap? : Bool, live? : Bool) -> LogView
 pub fn Ui::master_detail(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> UInt64, () -> Unit, (UInt64) -> String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit, master_title? : () -> String, empty? : (@signal.Scope, @signal.NodeHandle) -> Unit, split_at? : Float, master_width? : Float, header? : Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::media_viewer(Self, @signal.Scope, UInt64, () -> Bool, () -> Array[MediaItem], () -> Int32, (Int32) -> Unit, (@signal.DismissReason) -> Unit, dismiss_on_outside? : Bool, cache? : @signal.ImageCache, max_side? : Int32) -> Bool
 pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, anchor_key? : UInt64, placement? : @engine.Placement, width? : Float, topmost? : Bool, on_close? : () -> Unit) -> Unit

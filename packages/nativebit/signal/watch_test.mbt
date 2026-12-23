@@ -212,3 +212,30 @@ test "late hover, focus and layout readers start live and notify a surviving eff
   watch_frame(d, 4UL)
   assert_eq(seen.val, (false, false, 0.0F, 0.0F))
 }
+
+///|
+test "disposing the driver root releases the window's hooks" {
+  let (d, root) = watch_fx()
+  // An independent owner ensures layer_scope cannot fail just because the owner died.
+  let owner = @signal.Scope::root(root.scope().graph())
+  let timer = d.timer(root.scope(), () => ())
+  timer.start(1000)
+  assert_true(d.on_context_menu(root, (_, _) => ()))
+  assert_true(d.on_drag(root, _ => ()))
+  assert_true(d.on_blur(root, () => ()))
+  assert_true(d.layer_scope(owner) is Some(_))
+  watch_frame(d, 100UL)
+  d.push_pointer(20.0, 30.0, Down, button=Secondary, seq_id=42U)
+  d.push_pointer(20.0, 30.0, Up, button=Secondary, seq_id=42U)
+  assert_eq(d.last_context_menu_seq(), 42U)
+  d.push_pointer(20.0, 30.0, Down)
+  assert_true(d.dragging())
+  assert_true(timer.is_pending())
+  d.root_scope().dispose()
+  assert_false(timer.is_pending())
+  assert_false(d.dragging())
+  assert_eq(d.last_context_menu_seq(), 0U)
+  assert_true(d.layer_scope(owner) is None)
+  assert_true(d.window_active())
+  owner.dispose()
+}

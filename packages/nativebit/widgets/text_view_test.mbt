@@ -1,0 +1,602 @@
+///|
+priv struct Reader {
+  f : Fx
+  view : @widgets.TextView
+  source : @signal.Signal[@widgets.TextSource]
+  shaper : @engine.DeterministicMetricsShaper
+  height : @signal.Signal[Float]
+}
+
+///|
+fn reader(
+  initial : @widgets.TextSource,
+  bounded : Bool,
+  w~ : Float = 480.0,
+  h~ : Float = 400.0,
+  follow_end~ : Bool = false,
+  selectable~ : Bool = true,
+  on_link? : (@markdown.Link) -> Unit,
+  image? : (@markdown.Image) -> @signal.ImageSource?,
+  highlight? : (@markdown.CodeBlock, @widgets.Palette) -> Array[@engine.TextRun],
+) -> Reader raise {
+  let f = layered_fx(w~)
+  if bounded || image is Some(_) {
+    f.driver.set_surface_host(
+      Some(
+        @signal.SurfaceHost::new(
+          @engine.MockPixelPort::new(),
+          images=@engine.MockImagePort::new(),
+        ),
+      ),
+    )
+  }
+  let source = f.scope.signal(initial)
+  let height = f.scope.signal(h)
+  let view = f.ui.text_view(
+    f.scope,
+    f.root,
+    10UL,
+    () => source.get(),
+    height?=if bounded { Some(() => height.get()) } else { None },
+    follow_end~,
+    selectable~,
+    on_link?,
+    image?,
+    highlight?,
+    label="Article",
+  )
+  let r : Reader = {
+    f,
+    view,
+    source,
+    height,
+    shaper: @engine.DeterministicMetricsShaper::new(),
+  }
+  r.frame()
+  r
+}
+
+///|
+fn Reader::frame(self : Reader) -> Unit raise {
+  let d = self.f.driver
+  if d.surface_host() is None {
+    self.f.frame_with(self.shaper)
+    return
+  }
+  for _ in 0..<6 {
+    match d.frame_ext(self.shaper, viewport_w=480.0, viewport_h=640.0) {
+      Staged(_) => ()
+      Unchanged => ()
+      _ => fail("frame rejected")
+    }
+    if !d.ext_needs_frame() {
+      break
+    }
+  }
+}
+
+///|
+fn Reader::nodes(self : Reader) -> Array[@engine.StableId] {
+  let scene = self.f.scene()
+  let ids = [self.view.node.id()]
+  for i = 0; i < ids.length(); i = i + 1 {
+    ids.append(scene.children_ids(ids[i]))
+  }
+  ids
+}
+
+///|
+fn Reader::text_id(self : Reader, text : String) -> @engine.StableId raise {
+  for id in self.nodes() {
+    if self.f.scene().text_of(id) is Some((s, _)) && s == text {
+      return id
+    }
+  }
+  fail("missing text \{text.escape()}")
+}
+
+///|
+fn Reader::ax(self : Reader) -> Array[AxView] {
+  ax_view(self.f.driver.encode_ax_packet_v6(1U).unwrap())
+}
+
+///|
+fn Reader::named(self : Reader, label : String) -> @engine.StableId raise {
+  for row in self.ax() {
+    if row.label == label {
+      for id in self.nodes() {
+        if row.packed == ((id.gen.to_uint64() << 32) | id.idx.to_uint64()) {
+          return id
+        }
+      }
+    }
+  }
+  fail("missing label \{label}")
+}
+
+///|
+fn Reader::point(
+  self : Reader,
+  text : String,
+  offset : Int32,
+) -> (Float, Float) raise {
+  let id = self.text_id(text)
+  let r = self.f.scene().text_range_rects(self.shaper, id, offset, offset + 1)[0]
+  (r.x + 1.0, r.y + r.h / 2.0)
+}
+
+///|
+fn Reader::drag(
+  self : Reader,
+  from : (Float, Float),
+  to : (Float, Float),
+) -> Unit {
+  let d = self.f.driver
+  d.push_pointer(from.0, from.1, Down)
+  d.push_pointer(to.0, to.1, Move)
+  d.push_pointer(to.0, to.1, Up)
+}
+
+///|
+fn Reader::chord(self : Reader, key : Char) -> Unit {
+  let d = self.f.driver
+  d.push_key(@signal.KeyInput::chord(d.primary_mod(), key)) |> ignore
+}
+
+///|
+test "text view copies a drag through a list, table cells and code in reading order" {
+  let md = "begin\n\n- one\n- **two**\n\nA|B\n-|-\nx|y\n\n```mbt\ncode line\n```"
+  for bounded in [false, true] {
+    let r = reader(Markdown(md), bounded)
+    let writes = r.f.capture_copies()
+    r.drag(r.point("begin", 1), r.point("code line", 4))
+    r.chord('c')
+    assert_eq(writes, ["egin\none\ntwo\nA\tB\nx\ty\ncode"])
+    check_selection(r.view.region.unwrap(), 1, 4, writes[0])
+  }
+}
+
+///|
+test "word and line clicks in cells and code are local to that item" {
+  let code = "first line\nsecond line"
+  let md = "A|B\n-|-\ncell text|y\n\n```\n" + code + "\n```"
+  for bounded in [false, true] {
+    let r = reader(Markdown(md), bounded)
+    for
+      (text, offset, start, word, line) in [
+        ("cell text", 1, 0, "cell", "cell text"),
+        (code, 12, 11, "second", "second line"),
+      ] {
+      let (x, y) = r.point(text, offset)
+      for i in 1..<4 {
+        r.f.driver.push_pointer(
+          x,
+          y,
+          Down,
+          now_ns=i.to_uint64() * 100_000_000UL,
+        )
+        r.f.driver.push_pointer(x, y, Up)
+        if i > 1 {
+          let expected = if i == 2 { word } else { line }
+          check_selection(
+            r.view.region.unwrap(),
+            start,
+            start + expected.length(),
+            expected,
+          )
+        }
+      }
+    }
+  }
+}
+
+///|
+test "text view links activate on click and Return but a drag only selects" {
+  for bounded in [false, true] {
+    let calls = []
+    let r = reader(Markdown("[Read more](/url \"Details\")"), bounded, on_link=l => {
+      calls.push((l.url, l.title))
+    })
+    let start = r.point("Read more", 1)
+    r.f.click_at(start.0, start.1)
+    assert_eq(calls, [("/url", "Details")])
+    r.f.press(@engine.vk_return) |> ignore
+    assert_eq(calls.length(), 2)
+    r.drag(start, r.point("Read more", 6))
+    check_selection(r.view.region.unwrap(), 1, 6, "ead m")
+    assert_eq(calls, [("/url", "Details"), ("/url", "Details")])
+  }
+}
+
+///|
+test "text view exposes heading levels, task labels and states, a rule, a link and its name" {
+  let md = "# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six\n\n- [ ] Todo\n- [x] Done\n\n---\n\n[link](u)"
+  for bounded in [false, true] {
+    let r = reader(Markdown(md), bounded, h=600.0)
+    let ax = r.ax()
+    assert_true(ax.any(a => a.role == 1U && a.label == "Article"))
+    assert_eq(ax.filter(a => a.role == 34U).map(a => a.row_index), [
+      1, 2, 3, 4, 5, 6,
+    ])
+    assert_eq(
+      ax
+      .filter(a => a.role == 11U)
+      .map(a => (a.label, has(a.flags, ax_checked))),
+      [("Todo", false), ("Done", true)],
+    )
+    assert_eq(ax.filter(a => a.role == 30U).length(), 1)
+    assert_eq(ax.filter(a => a.role == 25U).map(a => a.label), ["link"])
+  }
+}
+
+///|
+test "disabling selection leaves no region or copy shortcut" {
+  for bounded in [false, true] {
+    let r = reader(Markdown("plain"), bounded, selectable=false)
+    assert_true(r.view.region is None)
+    let writes = r.f.capture_copies()
+    r.drag(r.point("plain", 0), r.point("plain", 4))
+    r.chord('a')
+    r.chord('c')
+    assert_eq(writes, [])
+    assert_false(r.f.driver.is_over_selectable())
+  }
+}
+
+///|
+test "the code toolbar waits for a receipt and highlight ranges follow the palette" {
+  let code = "let x = 1\n  x"
+  for bounded in [false, true] {
+    let seen = []
+    let r = reader(Markdown("```mbt\n" + code + "\n```"), bounded, highlight=(
+      block,
+      p,
+    ) => {
+      seen.push((block.language, block.code, p.accent))
+      [@engine.TextRun::colored(0, 3, p.accent)]
+    })
+    let id = r.text_id(code)
+    for p in [@widgets.Palette::light(), @widgets.Palette::dark()] {
+      r.f.ui.set_palette(p)
+      r.frame()
+      assert_eq(seen.last(), Some(("mbt", code, p.accent)))
+      let runs = r.f.scene().text_runs(id)
+      assert_eq(runs.length(), 1)
+      assert_eq(
+        (runs[0].start, runs[0].end, runs[0].color()),
+        (0, 3, Some(p.accent)),
+      )
+    }
+    let writes = []
+    let receipts : Array[(@signal.ClipboardResult) -> Unit] = []
+    r.f.driver.set_clipboard_writer(
+      Some((text, done) => {
+        writes.push(text)
+        receipts.push(done)
+      }),
+    )
+    let button = r.named("Copy")
+    let (x, y) = center(r.f.scene().abs_rect(button).unwrap())
+    r.f.click_at(x, y)
+    assert_eq(writes, [code])
+    r.frame()
+    assert_eq(r.named("Copy"), button)
+    receipts[0](Done)
+    r.frame()
+    assert_eq(r.named("Copied"), button)
+  }
+}
+
+///|
+test "streaming preserves finished text nodes and selection at every prefix" {
+  let first = "# Title\n\nstart here\n\n"
+  let tail = "**bold** and `inline`\n\n```mbt\nx = 1\n```\n\n| a | b |\n| - | - |\n| c | d |"
+  for bounded in [false, true] {
+    let r = reader(Growing(first), bounded)
+    let title = r.text_id("Title")
+    let start = r.text_id("start here")
+    r.drag(r.point("start here", 0), r.point("start here", 5))
+    let mut table = None
+    let mut code = None
+    for i in 0..<(tail.length() + 1) {
+      let text = first + tail[:i].to_owned()
+      r.source.set(Growing(text))
+      r.frame()
+      assert_eq(r.text_id("Title"), title)
+      assert_eq(r.text_id("start here"), start)
+      check_selection(r.view.region.unwrap(), 0, 5, "start")
+      let words = r
+        .nodes()
+        .filter_map(id => r.f.scene().text_of(id).map(t => t.0))
+      for word in words {
+        assert_false(
+          word.contains("*") || word.contains("`") || word.contains("|"),
+          msg=text,
+        )
+      }
+      if code is Some(id) {
+        assert_eq(r.text_id("mbt"), id)
+      } else if words.contains("mbt") {
+        code = Some(r.text_id("mbt"))
+      }
+      if table is Some(id) {
+        assert_eq(r.inner_scroll("a"), id)
+      } else if words.contains("a") {
+        table = Some(r.inner_scroll("a"))
+      }
+    }
+    assert_true(code is Some(_) && table is Some(_))
+    r.source.set(Markdown(first + tail))
+    r.frame()
+    assert_eq(r.text_id("start here"), start)
+    assert_eq(r.text_id("mbt"), code.unwrap())
+    assert_eq(r.inner_scroll("a"), table.unwrap())
+    check_selection(r.view.region.unwrap(), 0, 5, "start")
+  }
+}
+
+///|
+test "follow end tracks growth and height changes until a user scrolls up and back" {
+  let text = "line\n\n".repeat(93) + "anchor\n\n" + "line\n\n".repeat(6)
+  let r = reader(Growing(text), true, h=120.0, follow_end=true)
+  let s = r.view.scroll.unwrap()
+  assert_true(s.at_edge().3 && s.offset().1 > 0.0)
+  let before = s.offset().1
+  r.source.set(Growing(text + "more\n\n"))
+  r.frame()
+  assert_true(s.at_edge().3 && s.offset().1 > before)
+  assert_true(r.f.driver.push_scroll(40.0, 60.0, 0.0, -200.0))
+  r.frame()
+  assert_false(s.at_edge().3)
+  // Row measurements can change the estimated scroll offset while the same text stays put.
+  let held = r.f.scene().abs_rect(r.text_id("anchor")).unwrap().y
+  r.source.set(Growing(text + "more\n\nlast"))
+  r.frame()
+  assert_eq(r.f.scene().abs_rect(r.text_id("anchor")).unwrap().y, held)
+  assert_false(s.at_edge().3)
+  assert_true(r.f.driver.push_scroll(40.0, 60.0, 0.0, 10000.0))
+  r.frame()
+  assert_true(s.at_edge().3)
+  r.source.set(Growing(text + "more\n\nlast\n\nagain"))
+  r.frame()
+  assert_true(s.at_edge().3)
+  r.height.set(180.0)
+  r.frame()
+  assert_eq(s.viewport().1, 180.0)
+  assert_true(s.at_edge().3)
+}
+
+///|
+test "an unresolved image remains inline with its link, label and surrounding text" {
+  for bounded in [false, true] {
+    for ask in [false, true] {
+      let calls = []
+      let r = reader(
+        Markdown("a [![missing](pic)](url) b"),
+        bounded,
+        image?=if ask { Some(_ => None) } else { None },
+        on_link=l => calls.push(l.url),
+      )
+      let (x, y) = r.point("a missing b", 3)
+      r.f.click_at(x, y)
+      assert_eq(calls, ["url"])
+      let writes = r.f.capture_copies()
+      let region = r.view.region.unwrap()
+      region.select_all()
+      region.copy()
+      assert_eq(writes, ["a missing b"])
+    }
+  }
+}
+
+///|
+test "a linked picture fits its column and activates on press and Return" {
+  for bounded in [false, true] {
+    let calls = []
+    let r = reader(
+      Markdown("[![photo](pic)](/full \"Full size\")"),
+      bounded,
+      w=24.0,
+      image=img => {
+        if img.url == "pic" {
+          Some(Data("test", widget_png))
+        } else {
+          None
+        }
+      },
+      on_link=l => calls.push((l.url, l.title)),
+    )
+    let id = r.named("photo")
+    let rect = r.f.scene().abs_rect(id).unwrap()
+    assert_eq((rect.w, rect.h), (24.0, 12.0))
+    assert_true(r.ax().any(a => a.label == "photo" && a.role == 25U))
+    let (x, y) = center(rect)
+    r.f.click_at(x, y)
+    assert_eq(calls, [("/full", "Full size")])
+    r.f.press(@engine.vk_return) |> ignore
+    assert_eq(calls, [("/full", "Full size"), ("/full", "Full size")])
+  }
+}
+
+///|
+test "image auto height follows the width after the maximum is applied" {
+  let auto = @engine.LayoutStyle::default()
+  for (layout, w) in [(auto, 40.0F), (auto.with_max_w(Pt(16.0)), 16.0F)] {
+    let (f, _) = picture_fx()
+    let image = f.ui.image(
+      f.scope,
+      f.root,
+      () => Data("photo", widget_png),
+      alt="photo",
+      layout~,
+    )
+    f.picture_frames()
+    for id in [image.id(), f.scene().children_ids(image.id())[0]] {
+      let box = f.scene().abs_rect(id).unwrap()
+      assert_eq((box.w, box.h), (w, w * 0.5))
+    }
+  }
+}
+
+///|
+test "a document table ignores cells beyond its header" {
+  let cell = (s : String) => [@markdown.Inline::Text(@markdown.Span::new(s))]
+  let table : @markdown.Table = {
+    align: [Natural],
+    header: [cell("A")],
+    rows: [[cell("one"), cell("extra")]],
+  }
+  for bounded in [false, true] {
+    let r = reader(Document({ blocks: [Table(table)], }), bounded)
+    let region = r.view.region.unwrap()
+    region.select_all()
+    assert_eq(region.selected_text(), "A\none")
+    assert_true(r.text_id("one").is_present())
+  }
+}
+
+///|
+test "ten thousand paragraphs copy in full without building offscreen rows" {
+  let r = reader(Markdown("a\n\n".repeat(9999) + "last"), true, h=120.0)
+  let d = r.f.driver
+  let writes = r.f.capture_copies()
+  let count = r.f.scene().live_node_count()
+  assert_true(count < 500)
+  r.view.region.unwrap().take_focus()
+  r.chord('a')
+  r.chord('c')
+  assert_eq(writes.length(), 1)
+  assert_true(writes[0] == "a\n".repeat(9999) + "last")
+  assert_eq(d.scene().live_node_count(), count)
+}
+
+///|
+test "a virtual selection repaints on return and Shift+Right reveals an unmounted row" {
+  let r = reader(
+    Markdown("first\n\nsecond\n\n" + "later\n\n".repeat(500)),
+    true,
+    h=120.0,
+  )
+  let s = r.view.scroll.unwrap()
+  let region = r.view.region.unwrap()
+  let writes = r.f.capture_copies()
+  let first = r.text_id("first")
+  let second = r.text_id("second")
+  let (x, y) = r.point("first", 0)
+  r.drag((x, y), (x + 60.0, y))
+  check_selection(region, 0, 5, "first")
+  s.set_offset(0.0, 5000.0)
+  r.frame()
+  assert_false(r.f.scene().is_valid(first))
+  assert_false(r.f.scene().is_valid(second))
+  check_selection(region, 0, 5, "first")
+  s.set_offset(0.0, 0.0)
+  r.frame()
+  let now = r.text_id("first")
+  assert_true(now != first)
+  let paint = @engine.decode_packet(r.f.driver.staged_packet().unwrap())
+  let ink = r.f.ui.palette.peek().selection()
+  assert_true(paint.quads.any(q => q.fill == ink && q.w > 0.0))
+  r.chord('c')
+  assert_eq(writes, ["first"])
+  let next = r.text_id("second")
+  s.set_offset(0.0, 5000.0)
+  r.frame()
+  assert_false(r.f.scene().is_valid(next))
+  r.f.press(@engine.vk_right, mods=@engine.mod_shift) |> ignore
+  r.frame()
+  check_selection(region, 0, 0, "first\n")
+  assert_true(
+    r.f.scene().visible_rect(r.text_id("second"), 480.0, 640.0) is Some(_),
+  )
+}
+
+///|
+test "dragging below a text viewport scrolls and extends the selection" {
+  let r = reader(Markdown("start\n\n" + "next\n\n".repeat(100)), true, h=90.0)
+  let d = r.f.driver
+  let s = r.view.scroll.unwrap()
+  let (x, y) = r.point("start", 0)
+  d.push_pointer(x, y, Down)
+  d.push_pointer(70.0, 155.0, Move)
+  let region = r.view.region.unwrap()
+  let initial = region.selected_text()
+  for i in 0..<9 {
+    d.set_frame_time(100UL + i.to_uint64() * 16UL)
+    r.frame()
+  }
+  let after = region.selected_text()
+  assert_true(s.offset().1 > 0.0)
+  assert_true(after.has_prefix(initial) && after.length() > initial.length())
+  assert_true(after.has_prefix("start\nnext\nnext\nnext"))
+  d.push_pointer(70.0, 155.0, Up)
+}
+
+///|
+fn Reader::inner_scroll(self : Reader, text : String) -> @engine.StableId raise {
+  let scene = self.f.scene()
+  let ids = self.nodes()
+  let mut child = self.text_id(text)
+  while child != self.view.node.id() {
+    guard ids.iter().find_first(id => scene.children_ids(id).contains(child))
+      is Some(parent) else {
+      fail("missing parent")
+    }
+    if scene.is_scroll_container(parent) {
+      return parent
+    }
+    child = parent
+  }
+  fail("no inner scroller")
+}
+
+///|
+test "code and tables take horizontal input only when wider than the view" {
+  for table in [false, true] {
+    for wide in [false, true] {
+      let text = if wide { "wide".repeat(30) } else { "short" }
+      let block = if table {
+        "A|B\n-|-\n" + text + "|c"
+      } else {
+        "```\n" + text + "\n```"
+      }
+      let r = reader(
+        Markdown(block + "\n\n" + "more\n\n".repeat(40)),
+        true,
+        w=220.0,
+        h=160.0,
+      )
+      let scene = r.f.scene()
+      let outer = r.view.scroll.unwrap()
+      let inner = r.inner_scroll(text)
+      assert_true(inner != outer.node.id())
+      assert_eq(scene.scroll_limits(inner).0 > 0.0, wide)
+      let mut focused = false
+      for _ in 0..<8 {
+        r.f.press(@engine.vk_tab) |> ignore
+        r.frame()
+        if r.f.focused() == inner {
+          focused = true
+          break
+        }
+      }
+      assert_eq(focused, wide)
+      if !wide {
+        continue
+      }
+      r.f.press(@engine.vk_right) |> ignore
+      r.frame()
+      assert_true(scene.scroll_offset_d(inner).unwrap().0 > 0.0)
+      r.f.press(@engine.vk_left) |> ignore
+      r.frame()
+      assert_eq(scene.scroll_offset_d(inner).unwrap().0, 0.0)
+      let (x, y) = r.point(text, 1)
+      let top = outer.offset().1
+      assert_true(r.f.driver.push_scroll(x, y, 50.0, 0.0))
+      r.frame()
+      let left = scene.scroll_offset_d(inner).unwrap().0
+      assert_true(left > 0.0)
+      assert_eq(outer.offset().1, top)
+    }
+  }
+}

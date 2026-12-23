@@ -105,3 +105,19 @@ test "HTML tags stay text, named entities are limited and labels fold only ASCII
     assert_eq(dump(@markdown.parse(source).blocks), expected, msg=source)
   }
 }
+
+///|
+test "a reference label accepts up to 999 characters between brackets" {
+  for n in [998, 999, 1000] {
+    let label = "[" + "x".repeat(n) + "]"
+    let source = label + ": /u\n\n" + label
+    let blocks = @markdown.parse(source).blocks
+    if n <= 999 {
+      assert_true(
+        blocks is [Paragraph([Text({ link: Some({ url: "/u", .. }), .. })])],
+      )
+    } else {
+      assert_true(blocks is [Paragraph(_), Paragraph(_)])
+    }
+  }
+}

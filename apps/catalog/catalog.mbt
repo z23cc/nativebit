@@ -52,6 +52,7 @@ fn pages() -> Array[Page] {
     },
     { id: 104UL, slug: "feedback", title: "Feedback", build: feedback_page, },
     { id: 105UL, slug: "inputs", title: "Inputs", build: inputs_page, },
+    { id: 301UL, slug: "pickers", title: "Pickers", build: pickers_page, },
     { id: 201UL, slug: "overlays", title: "Overlays", build: overlays_page, },
     {
       id: 202UL,
@@ -77,7 +78,8 @@ struct Catalog {
 ///|
 /// Opens on the page `page` names by slug, or on the first one. `open` starts one of its overlays
 /// open, for a snapshot: `menubar`, `menu`, `sheet`, `sheet-bottom`, `hover` or `toasts` on the
-/// overlays page and `detail` on the navigation page.
+/// overlays page, `detail` on the navigation page and `emoji`, `swipe` or `swipe-leading` on the
+/// pickers page.
 pub fn Catalog::load(
   platform~ : String,
   width~ : Float = 960.0,

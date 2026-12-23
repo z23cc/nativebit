@@ -36,6 +36,7 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "disclosure" => 1200UL
           "feedback" => 1301UL
           "inputs" => 1501UL
+          "pickers" => 5101UL
           "overlays" => 3100UL
           "navigation" => 4200UL
           "data" => 1401UL
@@ -123,6 +124,28 @@ test "F10 reaches the menu bar with no focus and from a menu, for as long as its
   assert_true(press(@engine.vk_down))
   assert_false(scene.find_by_key(3100UL).is_present())
   assert_false(press(@engine.vk_f10))
+  app.host().close() |> ignore
+}
+
+///|
+test "the emoji table of the SDK fills the picker and answers a search" {
+  let app = Catalog::load(platform="test", page="pickers", open="emoji")
+  assert_eq(app.host().mount(), 0)
+  catalog_frame(app, 960.0)
+  let driver = app.host().driver()
+  let scene = driver.scene()
+  let anchor = scene.abs_rect(scene.find_unique_by_key(5101UL)).unwrap()
+  let picker = scene.abs_rect(scene.find_unique_by_key(5103UL)).unwrap()
+  assert_true(picker.x >= anchor.x && picker.y > anchor.y + anchor.h)
+  for c in "rocket" {
+    driver.push_key(@signal.KeyInput::chord(0U, c)) |> ignore
+  }
+  driver.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore
+  catalog_frame(app, 960.0)
+  // The application closed the popover, and shows the last one picked beside the button.
+  assert_false(scene.find_by_key(5103UL).is_present())
+  let shown = scene.find_unique_by_key(5105UL)
+  assert_eq(scene.text_of(shown).unwrap().0, "🚀")
   app.host().close() |> ignore
 }
 

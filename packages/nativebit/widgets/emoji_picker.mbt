@@ -557,6 +557,15 @@ pub fn Ui::emoji_picker(
       }
     }
   })
+  // Back in the field, Return picks the first match again, so that is the one to show.
+  let on_field = self.driver.watch_focus(field)
+  sc.effect(() => {
+    if on_field() && query.peek() != "" {
+      active.set(0)
+      goal = 0
+      jump.start(0)
+    }
+  })
   let move_to = (cell : Int32) => {
     let now = graph.untrack(() => grid.get())
     active.set(cell)
@@ -612,7 +621,15 @@ pub fn Ui::emoji_picker(
           }
         },
       ),
-      (return_chord(), () => if query.peek() != "" { pick_active() }),
+      (
+        return_chord(),
+        () => {
+          if query.peek() != "" {
+            active.set(0)
+            pick_active()
+          }
+        },
+      ),
     ]
   })
   |> ignore

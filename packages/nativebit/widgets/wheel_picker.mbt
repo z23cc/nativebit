@@ -258,7 +258,12 @@ fn Ui::wheel_column(
     let laid_out = scroll.viewport().1 > 0.0 &&
       scroll.content().1 >= offset_of(n * turns() + side * 2) - 1.0
     graph.untrack(() => {
-      guard n > 0 && laid_out else { return }
+      if n <= 0 {
+        // Emptying it took it back to the top, so the same rows start afresh.
+        size = 0
+        return
+      }
+      guard laid_out else { return }
       let home = turns() / 2 * n
       if n != size {
         size = n

@@ -7,6 +7,10 @@ let swipe_slop : Float = 6.0
 let swipe_full : Float = 0.6
 
 ///|
+/// The least width of an action.
+let swipe_action_min : Float = 64.0
+
+///|
 /// The edge of a row its actions come from: `Leading` is the left one.
 #derive(Eq, Debug)
 pub(all) enum SwipeSide {
@@ -311,7 +315,8 @@ pub fn Ui::swipe_row(
         )
       }
       Up => {
-        spent = across == Some(true) || side.peek() is Some(_)
+        // A drag up or down is no press either.
+        spent = across is Some(_) || side.peek() is Some(_)
         forget.start(0)
         guard across == Some(true) else {
           close()
@@ -320,14 +325,18 @@ pub fn Ui::swipe_row(
         across = None
         dragging.set(false)
         // The record under the pointer went away; what is there now was not swiped.
-        guard record == graph.untrack(id) else { return }
+        guard enabled() && record == graph.untrack(id) else { return }
         let at = if shift.peek() > 0.0 { Leading } else { Trailing }
         let gone = shift.peek().abs()
-        let wide = graph.untrack(() => limit(at))
-        let first = match at {
-          Leading => leading.get(0)
-          Trailing => trailing.get(0)
+        let actions = match at {
+          Leading => leading
+          Trailing => trailing
         }
+        let first = actions.get(0)
+        // Let go before a frame has measured the actions, they are at least this wide.
+        let wide = graph
+          .untrack(() => limit(at))
+          .max(swipe_action_min * Float::from_int(actions.length()))
         if full_swipe &&
           gone > wide &&
           gone > graph.untrack(width) * swipe_full &&
@@ -444,7 +453,7 @@ fn Ui::swipe_panel(
       node.bind_layout(() => {
         let m = self.metrics.get()
         {
-          ..@engine.LayoutStyle::default().with_min_w(Pt(64.0)),
+          ..@engine.LayoutStyle::default().with_min_w(Pt(swipe_action_min)),
           direction: Row,
           align_items: Center,
           justify_content: Center,

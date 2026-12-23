@@ -2144,12 +2144,20 @@ async function testCompositionInAMirroredField() {
     assert.deepEqual(calls, []);
     el.textNode.data = "你";
     dispatchAx(mirror, el, "compositionend", {});
+    // Safari reports the input after the end, when the text is the last frame's again.
+    dispatchAx(mirror, el, "input", {});
     assert.deepEqual(calls.splice(0), [["ax_action", 3, 3, 1, 0, "你"]]);
     publishAx(host, axSnapshot({ revision: 4, nodes: field("你") }));
     assert.equal(el.textContent, "你");
     // Frames own the text again.
     publishAx(host, axSnapshot({ revision: 5, nodes: field("好") }));
     assert.equal(el.textContent, "好");
+    // One that is given up edits nothing.
+    el.textNode.data = "好n";
+    dispatchAx(mirror, el, "input", { isComposing: true });
+    el.textNode.data = "好";
+    dispatchAx(mirror, el, "compositionend", {});
+    assert.deepEqual(calls, []);
   }, { initialAx: axSnapshot({ nodes: field("") }) });
 }
 

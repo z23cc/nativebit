@@ -150,6 +150,7 @@ export function createMirror(container, push, keyDown) {
       if (record.sent === value) return false;
       record.sent = value;
     } else if (kind === 3) {
+      if (value === record.value) return false;
       el.replaceChildren(record.text);
       record.text.data = record.value;
     }

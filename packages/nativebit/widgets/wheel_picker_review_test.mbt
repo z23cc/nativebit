@@ -136,3 +136,15 @@ test "losing the window's focus lets a turned wheel come to rest" {
   assert_eq(w.told, [5])
   assert_eq(w.middle(), "r5")
 }
+
+///|
+test "AX may focus a wheel, but not one that is disabled" {
+  for enabled in [true, false] {
+    let w = wheel_fx(enabled=() => enabled)
+    let wheels = w.f.ax().filter(r => r.role == 19U)
+    assert_eq(wheels.length(), 2)
+    w.f.driver.push_ax_action_packed(2, wheels[1].packed) |> ignore
+    w.f.settle_layout()
+    assert_eq(w.f.on(wheel_key(1)), enabled)
+  }
+}

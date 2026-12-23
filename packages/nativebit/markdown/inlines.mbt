@@ -905,7 +905,7 @@ fn read_title(s : String, start : Int32) -> (String, Int32)? {
 /// The label in brackets at `start`.
 fn read_label(s : String, start : Int32) -> (String, Int32)? {
   let mut p = start + 1
-  while p - start < max_label {
+  while p - start <= max_label {
     match at(s, p) {
       -1 | '[' => return None
       ']' => return Some((slice(s, start + 1, p), p + 1))

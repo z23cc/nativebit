@@ -169,7 +169,8 @@ fn SceneDriver::typed_while_focused(
 }
 
 ///|
-/// Windows 宿主仅在左 Alt 单独按下并释放时通知。已有监听时返回 false。
+/// Calls the handler when the left Alt key is pressed and released with nothing in between.
+/// Only the Windows host reports it. Returns false while another handler is registered.
 pub fn SceneDriver::on_alt_release(
   self : SceneDriver,
   owner : Scope,

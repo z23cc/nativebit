@@ -1,5 +1,6 @@
 ///|
-/// 使用与指针分发相同的已接受快照，避免重试期间拖动区域提前移动。
+/// Reads the accepted snapshot that pointer dispatch uses, so that a drag region does not move
+/// ahead of what is on screen while a frame is retried.
 pub fn[T] Scene::window_regions(
   self : Scene,
   bounds : @nb.Rect,

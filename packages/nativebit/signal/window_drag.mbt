@@ -7,7 +7,8 @@ pub(all) struct TitlebarInsets {
 }
 
 ///|
-/// 在绑定或 effect 中读取当前窗口的标题栏安全边距（pt）。Web 返回全零。
+/// The room the system takes in the title bar of this window, in points; a reactive read. All
+/// zero on the web.
 pub fn SceneDriver::titlebar_insets(self : SceneDriver) -> TitlebarInsets {
   let bar = match self.titlebar {
     Some(value) => value
@@ -36,7 +37,8 @@ pub fn SceneDriver::set_titlebar_insets(
 }
 
 ///|
-/// 标记节点为窗口拖动区域，随节点作用域销毁。交互控件由宿主自动扣除。
+/// Makes `node` an area that drags the window, until its scope is disposed. Controls inside it
+/// keep their clicks: the host takes them out of the area.
 pub fn SceneDriver::window_drag_region(
   self : SceneDriver,
   node : NodeHandle,
@@ -59,7 +61,8 @@ priv enum WindowRegion {
 }
 
 ///|
-/// 标记自绘窗口按钮的命中区域。实际操作由节点的点击处理器触发。
+/// Marks `node` as a window button that the app draws, for the system to hit test. The click
+/// handler of the node does the action itself.
 pub fn SceneDriver::window_control(
   self : SceneDriver,
   node : NodeHandle,

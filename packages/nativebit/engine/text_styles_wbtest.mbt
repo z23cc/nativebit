@@ -284,6 +284,23 @@ test "center and end ignore hanging blanks and follow a width-only change" {
 }
 
 ///|
+test "text that loses its format goes back to the left edge" {
+  let port = DeterministicMetricsShaper::new()
+  let (scene, id) = style_scene("ab", ten_pt().with_format(align=End))
+  let line = () => {
+    scene.layout(100.0, 100.0, port)
+    scene.shaped[id.idx].unwrap().lines[0]
+  }
+  assert_eq(line().x_pt, 88.0)
+  assert_true(scene.set_text_style(id, ten_pt()))
+  let plain = line()
+  assert_eq(
+    (plain.x_pt, plain.ink_left_pt, plain.ink_right_pt),
+    (0.0, 0.0, 12.0),
+  )
+}
+
+///|
 test "line height centers glyphs at natural, single and one-and-a-half pitch" {
   for
     (pitch, height, baselines) in [

@@ -179,6 +179,8 @@ fn shape_change(held : TextStyle, next : TextStyle) -> ShapeChange {
   let next_runs = shown_runs(b.runs)
   if ((a.bits ^ b.bits) & AlignBits.lnot()) != 0U ||
     a.line_height != b.line_height ||
+    // A plain style never comes to `place`, which would move the lines back.
+    (b.ops is None && (a.bits & AlignBits) != 0U) ||
     (b.ellipsis() && held.wrap != next.wrap) ||
     !same_runs(runs, next_runs, RunShapeMask) {
     Lines

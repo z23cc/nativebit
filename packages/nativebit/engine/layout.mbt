@@ -508,6 +508,11 @@ fn[T : TextLayoutPort] Scene::measure_node(
                 None => ()
               }
               if w_cap >= 0.0 {
+                // Placement widens the box up to `min_w`, so its content gets that width too.
+                match resolve_dim(st.min_w(), pct_w) {
+                  Some(mn) => w_cap = max_f(w_cap, mn)
+                  None => ()
+                }
                 max_f(0.0, w_cap - pad_h)
               } else {
                 -1.0
@@ -662,7 +667,12 @@ fn[T : TextLayoutPort] Scene::measure_node(
                 height += line_h
                 start = end
               }
-              main_sum = width
+              // Reporting the wide item's own width would make placement break lines elsewhere.
+              main_sum = if st.flex_wrap {
+                min_f(width, inner_avail_w)
+              } else {
+                width
+              }
               cross_max = height
             }
 
@@ -956,7 +966,7 @@ fn[T : TextLayoutPort] Scene::layout_box(
   let mut start = 0
   let mut line_y = pt
   while start < n {
-    let (end, resolved_main_sum, inner_cross) = if wrap {
+    let (end, resolved_main_sum, line_cross) = if wrap {
       self.resolve_row_line(
         children, start, final_main, final_cross, margin_h, margin_v, gap, inner_w,
         inner_h, child_pct_w, child_pct_h, shaper, true, 0.0, 0.0, 0.0, 0.0,
@@ -964,6 +974,8 @@ fn[T : TextLayoutPort] Scene::layout_box(
     } else {
       (n, resolved_main_sum, inner_cross)
     }
+    // A line that holds every child takes the whole row, as it does without wrapping.
+    let inner_cross = if end - start < n { line_cross } else { inner_cross }
     let n = end - start
     let rem = max_f(0.0, inner_main - resolved_main_sum)
     let (start_offset, extra_gap) : (Float, Float) = match st.justify_content {

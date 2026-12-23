@@ -260,3 +260,70 @@ test "a wrapping row sized to its content keeps it on one line at fractional siz
   }
   assert_eq(bad, 0)
 }
+
+///|
+test "one line in a taller wrapping row is aligned and stretched over the row's height" {
+  let scene = Scene::new()
+  let root = scene.create_box(1UL, LayoutStyle::default())
+  assert_true(scene.set_root_node(root))
+  let center : LayoutStyle = {
+    ..LayoutStyle::default(),
+    direction: Row,
+    flex_wrap: true,
+    align_items: Center,
+  }
+  let fixed = wrap_box(scene, root, 2UL, center.with_h(Pt(44.0)))
+  let in_fixed = wrap_box(scene, fixed, 3UL, cull_fixed(20.0, 20.0))
+  let least = wrap_box(scene, root, 4UL, center.with_min_h(Pt(44.0)))
+  let in_least = wrap_box(scene, least, 5UL, cull_fixed(20.0, 20.0))
+  let stretch : LayoutStyle = { ..center, align_items: Stretch, }
+  let tall = wrap_box(scene, root, 6UL, stretch.with_h(Pt(44.0)))
+  let in_tall = wrap_box(
+    scene,
+    tall,
+    7UL,
+    LayoutStyle::default().with_w(Pt(20.0)),
+  )
+  scene.layout(200.0, 400.0, DeterministicMetricsShaper::new())
+  assert_eq(scene.layout_rect(in_fixed).unwrap().y, 12.0)
+  assert_eq(scene.layout_rect(in_least).unwrap().y, 12.0)
+  assert_eq(scene.layout_rect(in_tall).unwrap().h, 44.0)
+}
+
+///|
+test "a wrapping row is as tall as its placed lines when min_w or an item exceeds the space" {
+  // (row min_w, item widths, expected row width, expected item tops)
+  let cases : Array[(Float, Array[Float], Float, Array[Float])] = [
+    (100.0, [30.0, 30.0, 30.0], 100.0, [0.0, 0.0, 0.0]),
+    (0.0, [60.0, 20.0, 20.0, 20.0], 50.0, [0.0, 10.0, 10.0, 20.0]),
+  ]
+  for align in ([Start, Center, Stretch] : Array[AlignItems]) {
+    for item in cases {
+      let (min_w, widths, row_w, tops) = item
+      let scene = Scene::new()
+      let root = scene.create_box(1UL, {
+        ..LayoutStyle::default().with_w(Pt(50.0)),
+        align_items: align,
+      })
+      assert_true(scene.set_root_node(root))
+      let row = wrap_box(scene, root, 2UL, {
+        ..LayoutStyle::default().with_min_w(Pt(min_w)),
+        direction: Row,
+        flex_wrap: true,
+      })
+      let items = widths.mapi((i, w) => {
+        wrap_box(scene, row, 10UL + i.to_uint64(), {
+          ..cull_fixed(w, 10.0),
+          flex_shrink: 0.0,
+        })
+      })
+      let after = wrap_box(scene, root, 3UL, cull_fixed(10.0, 10.0))
+      scene.layout(50.0, 400.0, DeterministicMetricsShaper::new())
+      let bottom = tops[tops.length() - 1] + 10.0
+      assert_eq(scene.layout_rect(row).unwrap().w, row_w)
+      assert_eq(scene.layout_rect(row).unwrap().h, bottom)
+      assert_eq(items.map(id => scene.layout_rect(id).unwrap().y), tops)
+      assert_eq(scene.layout_rect(after).unwrap().y, bottom)
+    }
+  }
+}

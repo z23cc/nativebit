@@ -7,6 +7,7 @@ import {
   "z23cc/nativebit/markdown",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
+  "z23cc/nativebit/terminal",
   "z23cc/nativebit/widgets",
   "z23cc/nativebit/charts",
   "moonbitlang/core/math",

@@ -283,6 +283,7 @@ pub fn Ui::log_view(
     let at_end = pane.scroll.at_edge().3
     if height != last_height && following.peek() {
       pane.scroll.set_offset(0.0, 1.0e12)
+      pane.list.converge() |> ignore
     } else {
       following.set_if_changed(at_end) |> ignore
     }

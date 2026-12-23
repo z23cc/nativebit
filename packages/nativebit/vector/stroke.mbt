@@ -392,5 +392,12 @@ pub fn Canvas::stroke(
       paths.push({ points, closed: true, })
     }
   }
-  c.raster(paths, NonZero, shader(paint, c.state.matrix), None, outline=direct)
+  c.raster(
+    paths,
+    NonZero,
+    shader(paint, c.state.matrix),
+    None,
+    outline=direct,
+    paint~,
+  )
 }

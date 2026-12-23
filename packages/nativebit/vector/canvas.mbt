@@ -9,6 +9,8 @@ priv struct State {
 pub struct Canvas {
   bitmap : Bitmap
   priv mut state : State
+  priv ramps : Array[RampTable]
+  priv indices : FixedArray[Int32]
   priv layers : Array[Bitmap]
   priv masks : Array[FixedArray[Byte]]
   priv stack : Array[State]
@@ -26,6 +28,8 @@ pub fn Canvas::new(bitmap : Bitmap, scale~ : Double = 1) -> Canvas {
     stack: [],
     masks: [],
     layers: [],
+    ramps: [],
+    indices: FixedArray::make(bitmap.width_px, 0),
     coverage: FixedArray::make((bitmap.width_px + 1) * bitmap.height_px, 0),
     lo: FixedArray::make(bitmap.height_px, bitmap.width_px),
     hi: FixedArray::make(bitmap.height_px, 0),
@@ -159,6 +163,7 @@ fn Canvas::raster(
   shade : (Double, Double) -> Pixel,
   mask : FixedArray[Byte]?,
   outline~ : Bool = false,
+  paint? : Paint,
 ) -> Unit {
   let m = c.state.matrix
   let b = c.bitmap
@@ -177,6 +182,10 @@ fn Canvas::raster(
         a = z
       }
     }
+  }
+  if paint is Some(p) && mask is None && c.prepare(p, m) is Some(g) {
+    g.draw(c, shade)
+    return
   }
   let mut residual = 0.0
   for y in 0..<b.height_px {
@@ -388,7 +397,7 @@ pub fn Canvas::fill(
   rule~ : FillRule = NonZero,
 ) -> Unit {
   if !c.opaque_rect(p, paint) {
-    c.raster(c.flat(p), rule, shader(paint, c.state.matrix), None)
+    c.raster(c.flat(p), rule, shader(paint, c.state.matrix), None, paint~)
   }
 }
 

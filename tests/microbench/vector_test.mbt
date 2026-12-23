@@ -48,6 +48,31 @@ test "vector native raster costs" {
       spread,
     )
     vector_sample("vector 30 degree gradient", () => c.fill(rect, angled))
+    let rounded = @vector.Path::new()
+    rounded.round_rect({ x: 0, y: 0, w: 1600, h: 800, }, 96, 96, 96, 96)
+    let center : @vector.Point = { x: 800, y: 400, }
+    let radial = @vector.Paint::Radial(
+      center,
+      850,
+      { x: 520, y: 250, },
+      stops,
+      Pad,
+    )
+    let conic = @vector.Paint::Conic(center, 0.3, stops, Pad)
+    let alpha = @vector.Paint::Linear(
+      origin,
+      { x: 800.0 * 3.0.sqrt(), y: 800, },
+      [
+        { offset: 0, color: @nb.Color::rgba(0, 80, 255, 32), },
+        { offset: 0.5, color: @nb.Color::rgba(255, 0, 0, 200), },
+        { offset: 1, color: @nb.Color::rgba(255, 255, 0, 80), },
+      ],
+      Pad,
+    )
+    vector_sample("rounded linear", () => c.fill(rounded, angled))
+    vector_sample("rounded focal radial", () => c.fill(rounded, radial))
+    vector_sample("rounded conic", () => c.fill(rounded, conic))
+    vector_sample("rounded alpha", () => c.fill(rounded, alpha))
   }
   let icon = @vector.parse_svg(
     "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><path d='M8 12l3 3 5-6'/></svg>",

@@ -32,7 +32,10 @@ fn claim_fx(claim~ : (@signal.DragEvent) -> Bool = _ => false) -> ClaimFx raise 
   let field = driver.mount_text_field(sc, outer, 4UL, buffer).unwrap()
   row(field, 100.0)
   // What shows the record.
-  sc.effect(() => driver.set_ax_label(outer, "\{record.get()}") |> ignore)
+  outer.bind_paint(() => {
+    let v = record.get().to_int()
+    Some({ ..@engine.PaintStyle::default(), bg: @nb.Color::rgb(v, v, v), })
+  })
   assert_true(driver.bind_record_key(outer, () => Some(record.get())))
   assert_true(
     driver.on_drag(outer, e => {

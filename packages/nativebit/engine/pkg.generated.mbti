@@ -57,6 +57,8 @@ pub let ctrl_roving_selected : UInt32
 
 pub let ctrl_scroll_only : UInt32
 
+pub let ctrl_secret_input : UInt32
+
 pub let ctrl_text_input : UInt32
 
 pub let ctrl_text_line_numbers : UInt32
@@ -1287,10 +1289,12 @@ pub fn Scene::is_mutated_since_accept(Self) -> Bool
 pub fn Scene::is_node_interactive_in_stack(Self, StableId) -> Bool
 pub fn Scene::is_scroll_container(Self, StableId) -> Bool
 pub fn Scene::is_scroll_unsettled(Self, StableId) -> Bool
+pub fn Scene::is_secret_input(Self, StableId) -> Bool
 pub fn Scene::is_stale_since_accept(Self) -> Bool
 pub fn Scene::is_text_truncated(Self, StableId) -> Bool
 pub fn Scene::is_valid(Self, StableId) -> Bool
 pub fn Scene::laid_out_text_shape(Self, StableId, String, UInt32) -> (ShapedParagraph, Float)?
+pub fn Scene::last_scrolled(Self) -> StableId
 pub fn Scene::layer_eligibility(Self, StableId) -> (Bool, Bool)
 pub fn Scene::layer_index_of(Self, StableId) -> Int32
 pub fn Scene::layer_main_root(Self) -> StableId

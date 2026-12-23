@@ -52,7 +52,7 @@
 | Color picker | 有 | [拾色器](color.md) `color_picker`、`color_button`，可单独组合面板、滑条、色样和输入框。屏幕取色由应用提供回调 |
 | Emoji picker | 有 | `Ui::emoji_picker`，分组、按名称和关键词检索、肤色、最近使用（由调用方保存）。数据在单独的 `emoji` 包，由 `scripts/generate_emoji.py` 生成，不引用就不会链接；默认只列到 Emoji 16，更新的要用 `newest` 打开 |
 | Wheel picker | 有 | `Ui::wheel_picker`，一列或多列，停下时对齐到行，可首尾相接，可禁用某些行 |
-| Number pad | 有 | `Ui::number_pad`，数字、小数点、退格（按住清空），可加自定义键，也接收实体键盘输入 |
+| Number pad | 有 | `Ui::number_pad`，数字、小数点、退格（按住清空），可加自定义键，也接收实体键盘输入；`secret` 让输入记录不写下按了哪个键 |
 
 ## 导航与弹层
 
@@ -87,7 +87,7 @@
 | Table | 有 | `Ui::table` 支持固定、按比例和按内容分配列宽，支持条纹、汇总和行操作 |
 | Scroll area、Scrollbar | 有 | `Ui::scroll_area`、`Ui::scrollbar` 支持双轴滚动条和键盘翻页，`SceneDriver::watch_scroll` 读取位置、尺寸和边界，支持平滑定位 |
 | Drag and drop、Sortable | 有 | `Ui::draggable`、`Ui::drop_target` 传递类型化数据，`Ui::sortable` 支持列表、网格和同组跨列表拖动。空格拾取和放下，方向键移动，Esc 取消 |
-| Swipe row | 有 | `Ui::swipe_row`，两侧操作、滑到底直接执行，每个列表只开一行；行尾“…”菜单给键盘和 AX 同样的操作。用鼠标按住拖动，触控板横向轻扫还不支持 |
+| Swipe row | 有 | `Ui::swipe_row`，两侧操作，`full_swipe` 打开后滑到底直接执行，每个列表只开一行；行尾“…”菜单给键盘和 AX 同样的操作。用鼠标按住拖动，触控板横向轻扫还不支持 |
 | 换行排列、单项对齐 | 有 | 布局字段 `flex_wrap`（仅横向）和 `align_self` |
 | Grid layout | 部分 | `grid` 按列排布，缺跨行跨列 |
 | Safe area | 宿主 | 只对移动端有意义 |
@@ -106,7 +106,7 @@
 | Text view、Markdown | P35 | 可在 `Ui::rich_text` 之上实现 |
 | Diff view | P35 | 文本片段样式已有，缺逐行背景 |
 | ANSI log | P35 | 复用终端解析器 |
-| Rolling text | 有 | `Ui::rolling_text`，逐位滚动到新值，AX 只读最终值；动画需要传入 `WorkbenchExt` |
+| Rolling text | 有 | `Ui::rolling_text`，按字素逐位滚动到新值，AX 只读最终值；动画需要传入 `WorkbenchExt` |
 | Rich editor | P36 | 在文本片段样式和编辑模型之上实现 |
 | Math、Mermaid | P36 | 先评估依赖和体积再定范围 |
 

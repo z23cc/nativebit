@@ -139,6 +139,7 @@ pub(all) struct DragEvent {
   start_x : Float
   start_y : Float
   rect : @nativebit.Rect
+  record : UInt64?
 }
 
 type ExtPart
@@ -369,6 +370,7 @@ pub fn SceneDriver::cancel_drag(Self) -> Bool
 pub fn SceneDriver::cancel_pointer_capture(Self) -> Bool
 pub fn SceneDriver::canvas(Self, Scope, UInt64, (CanvasSize) -> @engine.PixelBuffer, layout? : @engine.LayoutStyle) -> NodeHandle
 pub fn SceneDriver::capture_keys(Self, NodeHandle, () -> Bool) -> Bool
+pub fn SceneDriver::claim_drag(Self) -> Bool
 pub fn SceneDriver::close_window(Self) -> Bool
 pub fn SceneDriver::committed_source(Self, TextBuffer) -> String
 pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
@@ -567,6 +569,7 @@ pub fn Scroll::into_view(Self, NodeHandle, align? : ScrollAlign, smooth? : Bool)
 pub fn Scroll::offset(Self) -> (Double, Double)
 pub fn Scroll::scroll_by(Self, Double, Double, smooth? : Bool) -> Unit
 pub fn Scroll::set_offset(Self, Double, Double, smooth? : Bool) -> Unit
+pub fn Scroll::user_scrolls(Self) -> Int32
 pub fn Scroll::variable_row(Self, VarListHandle, Int32, align? : ScrollAlign, smooth? : Bool) -> Unit
 pub fn Scroll::viewport(Self) -> (Double, Double)
 

@@ -128,12 +128,15 @@ pub fn SceneDriver::push_window_focus(
 /// commit of the same text is stale and dropped.
 ///
 /// A blur also ends the pointer session with `Cancel`: the release may go to another window, and not
-/// every host sends a pointer cancel of its own.
+/// every host sends a pointer cancel of its own. It ends a scroll gesture for the same reason.
 fn SceneDriver::apply_window_focus(self : SceneDriver, focused : Bool) -> Unit {
   guard focused != self.window_focused else { return }
   self.window_focused = focused
   if !focused {
     self.end_pointer(Cancel) |> ignore
+    self.scene.apply_scroll(0UL, Cancelled, None, false, 0.0, 0.0, 0.0, 0.0)
+    |> ignore
+    self.drop_scroll_settled()
   }
   if self.watch is Some(w) {
     self.invoke_app(() => w.window_focus(focused))

@@ -4,11 +4,13 @@ let wheel_wrap_rows : Int32 = 2000
 
 ///|
 /// One wheel of a `Ui::wheel_picker`. The caller owns `value`, an index below `count`; `on_change`
-/// gets the one the wheel came to rest on, or the keyboard went to.
+/// gets the one a person turned the wheel to, or the keyboard went to. A wheel that turns because
+/// `value` changed tells nothing.
 ///
 /// `disabled` rows are drawn as such and never come to rest in the middle, unless the caller puts
 /// one there. `wrap` joins the last row to the first. `count` and `text` may change with other
-/// columns, as the days of a month do; a value past the end then becomes the last row.
+/// columns, as the days of a month do; for a value past the end `on_change` then gets the enabled row
+/// nearest to it, and nothing when there is none.
 pub struct WheelColumn {
   label : String
   count : () -> Int32
@@ -204,6 +206,10 @@ fn Ui::wheel_column(
   let dragging = sc.signal(false)
   // Where the wheel is meant to come to rest: what the caller has, or was last told.
   let mut aim = -1
+  // Whether a person turned it last, by the wheel or a drag: only such a turn chooses the row it
+  // comes to rest on. `heard` is how many of their scrolls it has taken note of.
+  let mut turned = false
+  let mut heard = 0
   let offset_of = (row : Int32) => row.to_double() * row_h
   // The row for `index` in the turn that is nearest to where the wheel is.
   let row_of = (index : Int32) => {
@@ -225,6 +231,7 @@ fn Ui::wheel_column(
     }
   }
   let go = (index : Int32) => {
+    turned = false
     aim = index
     turn_to(row_of(index), true)
   }
@@ -243,8 +250,19 @@ fn Ui::wheel_column(
   // Runs after the wheel has come to rest, never inside the effect that saw it.
   let report = self.driver.timer(sc, () => {
     let n = count.peek()
-    guard n > 0 && scroll.at_rest() && !dragging.peek() else { return }
-    choose(aim)
+    guard n > 0 && turned && scroll.at_rest() && !dragging.peek() else {
+      return
+    }
+    turned = false
+    // The row may have been disabled since.
+    let own = graph.untrack(column.value)
+    let row = nearest_row(aim, n, at => at == own || usable(at))
+    if row >= 0 {
+      if row != aim {
+        go(row)
+      }
+      choose(row)
+    }
     follow()
   })
   // The number of rows it was laid out for, and the value it last followed.
@@ -261,17 +279,28 @@ fn Ui::wheel_column(
       if n <= 0 {
         // Emptying it took it back to the top, so the same rows start afresh.
         size = 0
+        turned = false
         return
       }
       guard laid_out else { return }
       let home = turns() / 2 * n
+      if heard != scroll.user_scrolls() {
+        heard = scroll.user_scrolls()
+        turned = true
+      }
       if n != size {
         size = n
         seen = own
-        aim = own
-        middle.set_if_changed(home + own) |> ignore
-        turn_to(home + own, false)
-        if own != (column.value)() {
+        // What the caller has is gone: it is told the enabled row that is nearest, if there is one.
+        turned = own != (column.value)()
+        aim = if turned { nearest_row(own, n, usable) } else { own }
+        if aim < 0 {
+          turned = false
+          aim = own
+        }
+        middle.set_if_changed(home + aim) |> ignore
+        turn_to(home + aim, false)
+        if turned {
           report.start(0)
         }
         return
@@ -280,6 +309,8 @@ fn Ui::wheel_column(
         seen = own
         if own != aim {
           go(own)
+        } else {
+          turned = false
         }
       }
       if stale is Some(old) && old == y && still {
@@ -289,9 +320,11 @@ fn Ui::wheel_column(
       let near = (y / row_h).round().to_int()
       middle.set_if_changed(near) |> ignore
       guard still else { return }
-      let row = nearest_row(near, n * turns(), row => {
-        row % n == own || usable(row % n)
-      })
+      let row = if turned {
+        nearest_row(near, n * turns(), row => row % n == own || usable(row % n))
+      } else {
+        row_of(own)
+      }
       guard row >= 0 else { return }
       aim = row % n
       if (y - offset_of(row)).abs() > 0.5 {
@@ -342,13 +375,10 @@ fn Ui::wheel_column(
       }
     }
   }
-  // The click at the end of a drag is none. It comes at once, if it comes at all, so the next frame
-  // forgets about it.
-  let mut moved = false
-  let forget = self.driver.timer(sc, () => moved = false)
   press.val = row => {
-    if !moved && count.peek() > 0 && usable(row % count.peek()) {
+    if count.peek() > 0 && usable(row % count.peek()) {
       let index = row % count.peek()
+      turned = false
       aim = index
       turn_to(row, true)
       choose(index)
@@ -359,20 +389,15 @@ fn Ui::wheel_column(
   let mut from = 0.0
   self.driver.on_drag(node, event => {
     match event.phase {
-      Down => {
-        moved = false
-        from = graph.untrack(() => scroll.offset().1)
-      }
+      Down => from = graph.untrack(() => scroll.offset().1)
       Move =>
-        if moved || (event.y - event.start_y).abs() > 4.0 {
-          moved = true
+        if dragging.peek() || (event.y - event.start_y).abs() > 4.0 {
+          self.driver.claim_drag() |> ignore
+          turned = true
           dragging.set_if_changed(true) |> ignore
           scroll.set_offset(0.0, from - (event.y - event.start_y).to_double())
         }
-      Up | Cancel => {
-        forget.start(0)
-        dragging.set_if_changed(false) |> ignore
-      }
+      Up | Cancel => dragging.set_if_changed(false) |> ignore
     }
   })
   |> ignore

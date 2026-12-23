@@ -915,13 +915,13 @@ fn SceneDriver::apply_scroll(
   if self.trace is Some(t) {
     (t.node)(Wheel, self.hit_accepted(x, y, false))
   }
-  if self.scroll_hook is Some(h) {
-    h.wheel = h.wheel + 1
-  }
   let moved = match self.ext {
     Some({ scroll: Some(f), .. }) =>
       f(now_ns, phase, momentum, precise, x, y, dx, dy)
     _ => self.scene.apply_scroll(now_ns, phase, momentum, precise, x, y, dx, dy)
+  }
+  if moved && self.scroll_hook is Some(h) {
+    (h.wheeled)()
   }
   self.drop_scroll_settled()
   for list in self.lists {

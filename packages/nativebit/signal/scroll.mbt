@@ -7,10 +7,19 @@ pub(all) enum ScrollAlign {
 }
 
 ///|
+/// How many frames in a row an effect may ask for by moving a watched scroll, on top of one for
+/// each reader: a chain of lists in which each moves the next is done by then.
+let scroll_echo_max : Int32 = 8
+
+///|
 priv struct ScrollHook {
-  mut wheel : Int32
-  readers : Array[() -> Bool]
-  sync : () -> Bool
+  readers : Array[Scroll]
+  /// The frames in a row that nothing but such an effect asked for.
+  mut echoes : Int32
+  /// Reads the offsets and runs what follows them; whether one had changed.
+  sync : (&@engine.TextLayoutPort) -> Bool
+  /// A wheel or trackpad event moved a node.
+  wheeled : () -> Unit
 }
 
 ///|
@@ -26,6 +35,9 @@ pub struct Scroll {
   priv timer : Timer
   priv grace : Timer
   priv reduced : () -> Bool
+  priv mut wheels : Int32
+  /// Where the last frame left the content.
+  priv mut left : (Double, Double)?
 }
 
 ///|
@@ -57,13 +69,36 @@ pub fn Scroll::at_rest(self : Scroll) -> Bool {
 }
 
 ///|
-fn Scroll::moving(self : Scroll) -> Bool {
+/// How many wheel and trackpad events have moved the content since the reader was made; not a
+/// reactive read. What moves its content itself tells by it which motion a person started.
+pub fn Scroll::user_scrolls(self : Scroll) -> Int32 {
+  self.wheels
+}
+
+///|
+/// Every reader of the same node, this one too: any of them may be the one that moves it.
+fn Scroll::peers(self : Scroll) -> Iter[Scroll] {
   let id = self.node.id()
-  // Another reader of the same node may be the one that moves it.
-  self.driver.watch_ctl().glides
-  .iter()
-  .any(g => g.0.id() == id && g.1.is_pending()) ||
-  self.driver.scene.is_scroll_unsettled(id)
+  match self.driver.scroll_hook {
+    Some(h) => h.readers.iter().filter(s => s.node.id() == id)
+    None => Iter::empty()
+  }
+}
+
+///|
+fn Scroll::moving(self : Scroll) -> Bool {
+  self.peers().any(s => s.timer.is_pending()) ||
+  self.driver.scene.is_scroll_unsettled(self.node.id())
+}
+
+///|
+/// Whether the content stands elsewhere than the last read said.
+fn Scroll::moved(self : Scroll) -> Bool {
+  let id = self.node.id()
+  self.node.is_alive() &&
+  self.driver.scene.layout_rect(id) is Some(_) &&
+  self.driver.scene.scroll_offset_d(id) is Some(now) &&
+  now != self.pos.peek()
 }
 
 ///|
@@ -100,6 +135,57 @@ fn Scroll::sync(self : Scroll) -> Bool {
 }
 
 ///|
+/// Reads every offset and runs the effects that follow them. One that moves a watched scroll is
+/// read in the next frame, up to the limit; then the content goes back to what was last read.
+fn ScrollHook::follow(
+  self : ScrollHook,
+  driver : SceneDriver,
+  shaper : &@engine.TextLayoutPort,
+) -> Bool {
+  let at = (s : Scroll) => driver.scene.scroll_offset_d(s.node.id())
+  let mut dirty = false
+  for s in self.readers {
+    // Input, a timer, momentum or the model moved it since the last frame.
+    if at(s) != s.left {
+      self.echoes = 0
+    }
+    if s.sync() {
+      dirty = true
+    }
+  }
+  if dirty {
+    driver.flush_and_layout(shaper)
+  }
+  if self.readers.iter().any(s => s.moved()) {
+    dirty = true
+    self.echoes += 1
+    if self.echoes > self.readers.length() + scroll_echo_max {
+      self.echoes = 0
+      for s in self.readers {
+        if s.moved() {
+          let (x, y) = s.pos.peek()
+          driver.scene.apply_scroll_request(s.node.id(), x, y) |> ignore
+        }
+      }
+      driver.flush_and_layout(shaper)
+    }
+  } else {
+    self.echoes = 0
+  }
+  for s in self.readers {
+    s.left = at(s)
+  }
+  dirty
+}
+
+///|
+/// Reads where `node` is scrolled to, as reactive reads, and moves it. The reads change once per
+/// frame, before what follows them runs.
+///
+/// An effect that reads one scroll may move another, or the same: the move is read in the frame
+/// after. Effects that keep moving what they read, such as two lists that each follow the other to a
+/// different place, are stopped after a few frames in which nothing else moved a scroll: the
+/// content then stays where the last read said. A chain that ends by itself always gets to its end.
 pub fn SceneDriver::watch_scroll(
   self : SceneDriver,
   node : NodeHandle,
@@ -122,51 +208,46 @@ pub fn SceneDriver::watch_scroll(
       self.drop_scroll_settled()
     }),
     reduced: reduced_motion,
+    wheels: 0,
+    left: None,
   }
   // An effect that scrolls while the frame reads the offsets leaves them behind too.
   let behind = () => {
     s.node.is_alive() &&
-    (
-      s.rest.peek() == s.moving() ||
-      s.grace_due() ||
-      (
-        self.scene.layout_rect(node.id()) is Some(_) &&
-        self.scene.scroll_offset_d(node.id()) is Some(now) &&
-        now != s.pos.peek()
-      )
-    )
+    (s.rest.peek() == s.moving() || s.grace_due() || s.moved())
   }
-  let { behind: watched, glides, .. } = self.watch_ctl()
+  let { behind: watched, .. } = self.watch_ctl()
   watched.push(behind)
-  let glide = (node, s.timer)
-  glides.push(glide)
   let readers = match self.scroll_hook {
     Some(h) => h.readers
     None => {
-      let readers : Array[() -> Bool] = []
-      self.scroll_hook = Some({
-        wheel: 0,
+      let readers : Array[Scroll] = []
+      let mut hook : ScrollHook? = None
+      let made : ScrollHook = {
         readers,
-        sync: () => {
-          let mut dirty = false
-          for read in readers {
-            if read() {
-              dirty = true
+        echoes: 0,
+        sync: shaper => hook is Some(h) && h.follow(self, shaper),
+        wheeled: () => {
+          let id = self.scene.last_scrolled()
+          for s in readers {
+            if s.node.id() == id {
+              s.wheels += 1
+              // The person has the last word over a smooth move of the same content.
+              s.timer.stop()
             }
           }
-          dirty
         },
-      })
+      }
+      hook = Some(made)
+      self.scroll_hook = hook
       readers
     }
   }
-  let read = () => s.sync()
-  readers.push(read)
+  readers.push(s)
   sc.on_cleanup(() => {
     step.val = () => ()
-    forget(readers, read)
+    forget(readers, s)
     forget(watched, behind)
-    forget(glides, glide)
     if readers.is_empty() {
       self.scroll_hook = None
     }
@@ -176,6 +257,8 @@ pub fn SceneDriver::watch_scroll(
 }
 
 ///|
+/// Moves the content, at once or, with `smooth`, over a moment. The last move wins, whichever reader
+/// of the node made it; a wheel or trackpad that scrolls this node ends a smooth one.
 pub fn Scroll::set_offset(
   self : Scroll,
   x : Double,
@@ -187,8 +270,9 @@ pub fn Scroll::set_offset(
   guard self.node.is_alive() && scene.scroll_offset_d(id) is Some((a, b)) else {
     return
   }
-  self.timer.stop()
-  self.step.val = () => ()
+  for s in self.peers() {
+    s.timer.stop()
+  }
   if !smooth || self.driver.reduced_scroll || (self.reduced)() {
     scene.apply_scroll_request(id, x, y) |> ignore
     return
@@ -197,13 +281,7 @@ pub fn Scroll::set_offset(
   let x = x.clamp(min=0.0, max=mx)
   let y = y.clamp(min=0.0, max=my)
   let mut start : UInt64? = None
-  guard self.driver.scroll_hook is Some(h) else { return }
-  let wheel = h.wheel
   self.step.val = () => {
-    if h.wheel != wheel {
-      self.step.val = () => ()
-      return
-    }
     let now = self.driver.frame_ms()
     if start is None {
       start = Some(now)

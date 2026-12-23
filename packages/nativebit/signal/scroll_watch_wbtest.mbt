@@ -11,11 +11,11 @@ test "a scroll reader leaves nothing behind when its node goes away" {
   })
   driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
   let ctl = driver.watch_ctl()
-  assert_eq(ctl.glides.length(), 2)
+  assert_eq(driver.scroll_hook.unwrap().readers.length(), 2)
   assert_eq(ctl.behind.length(), 2)
   show.set(false)
   driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
-  assert_eq(ctl.glides.length(), 1)
+  assert_eq(driver.scroll_hook.unwrap().readers.length(), 1)
   assert_eq(ctl.behind.length(), 1)
   assert_true(kept.at_rest())
 }

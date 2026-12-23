@@ -1128,6 +1128,17 @@ pub fn Scene::is_scroll_unsettled(self : Scene, id : StableId) -> Bool {
 }
 
 ///|
+/// The node a wheel, trackpad or its momentum moved last; invalid before that and once it is gone.
+pub fn Scene::last_scrolled(self : Scene) -> StableId {
+  let slot = self.last_scrolled_slot
+  if slot >= 0 {
+    { idx: slot, gen: self.slot_gen[slot], }
+  } else {
+    StableId::invalid()
+  }
+}
+
+///|
 /// Returns true iff engine-side scroll inertia is currently active (DisplayLink should stay awake).
 pub fn Scene::has_active_scroll_inertia(self : Scene) -> Bool {
   !self.os_momentum_active &&

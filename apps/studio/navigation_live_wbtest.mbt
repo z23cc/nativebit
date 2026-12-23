@@ -9,13 +9,9 @@ async fn with_live_navigation(
     !project.is_empty() else {
     return
   }
-  // Concurrent live servers must not write different drafts to one module cache.
   let tmp = @fs.tmpdir(prefix="studio navigation")
   defer @fs.remove(tmp, recursive=true)
-  let root = @fs.realpath(tmp[:])
-  for file in ["moon.mod", "moon.pkg", "sample.mbt", "lib.mbt"] {
-    @fs.write_text(root + "/" + file, @fs.read_text(project + "/" + file))
-  }
+  let root = mounted_lsp_project(project, tmp)
   let prefix = "pub fn sample() -> Int { project_"
   let draft = prefix + "answer() }\n"
   if saved {

@@ -1,4 +1,15 @@
 ///|
+/// Async tests run concurrently. Each mounted editor needs its own module
+/// cache so the draft in one server cannot replace a sibling test's index.
+async fn mounted_lsp_project(project : String, tmp : String) -> String {
+  let root = @fs.realpath(tmp[:])
+  for file in ["moon.mod", "moon.pkg", "sample.mbt", "lib.mbt"] {
+    @fs.write_text(root + "/" + file, @fs.read_text(project + "/" + file))
+  }
+  root
+}
+
+///|
 async fn pump_live_language(
   session : LanguageSession,
   phase : String,
@@ -110,9 +121,12 @@ async test "Studio live moon-lsp diagnoses drafts and completes a sibling symbol
 ///|
 async test "Studio mounted field routes Ctrl+Space to project and returns to editing" {
   guard @env.get_env_var("NATIVEBIT_TEST_MOON_LSP") is Some(executable) &&
-    @env.get_env_var("NATIVEBIT_TEST_LSP_ROOT") is Some(root) else {
+    @env.get_env_var("NATIVEBIT_TEST_LSP_ROOT") is Some(project) else {
     return
   }
+  let tmp = @fs.tmpdir(prefix="studio completion")
+  defer @fs.remove(tmp, recursive=true)
+  let root = mounted_lsp_project(project, tmp)
   let tree = @filetree.Tree::new()
   complete_listing(tree, "", [{ name: "sample.mbt", kind: File, }])
   let shell = Shell::new()
@@ -133,6 +147,9 @@ async test "Studio mounted field routes Ctrl+Space to project and returns to edi
   let deadline = @async.now() + 60_000L
   while !replay.nodes().any(node => node.label == "Completions") &&
         @async.now() < deadline {
+    if studio.language is Some(session) && session.inbox.offline {
+      fail(session.status.peek() + " during mounted completion")
+    }
     @async.sleep(15)
     replay.frame()
   }

@@ -385,8 +385,9 @@ fn measure_run_quads(
       }
       // The blanks at a wrap hang past the box of an end-aligned line.
       let mut end = run.end
-      if li + 1 < sp.lines.length() && end >= ln.utf16_start + ln.utf16_len {
-        end = ln.utf16_start + ln.utf16_len
+      let stop = ln.utf16_start + ln.utf16_len
+      if end >= stop && stop < text.length() && !(text[stop] is ('\n' | '\r')) {
+        end = stop
         while end > ln.utf16_start && text[end - 1] is (' ' | '\t') {
           end -= 1
         }

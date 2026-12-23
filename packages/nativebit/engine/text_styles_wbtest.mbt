@@ -372,6 +372,47 @@ test "decorations follow each visible stretch, excluding the blank at the wrap" 
 }
 
 ///|
+test "blanks typed before a line break keep their background" {
+  let bg = @nb.Color::rgb(1, 2, 3)
+  let style = ten_pt().with_runs([TextRun::new(0, 6, background=bg)])
+  let (scene, id) = style_scene("ab \ncd", style)
+  scene.layout(100.0, 100.0, DeterministicMetricsShaper::new())
+  let runs = scene.text_styles[id.idx].format.runs.unwrap()
+  assert_eq(runs.below.map(q => q.rect.w), [15.5, 12.0])
+}
+
+///|
+test "nodes given one style keep their own decorations and colors" {
+  let bg = @nb.Color::rgb(1, 2, 3)
+  let style = ten_pt()
+    .with_format(align=End)
+    .with_runs([TextRun::new(0, 2, background=bg, underline=true)])
+  let (scene, a) = style_scene("ab", style, w=20.0)
+  let b = scene.create_text(
+    3UL,
+    LayoutStyle::default().with_w(Pt(50.0)),
+    "ab",
+    style,
+  )
+  ignore(scene.append_child(scene.root_id(), b))
+  let port = DeterministicMetricsShaper::new()
+  scene.layout(100.0, 100.0, port)
+  let left = (id : StableId) => {
+    let runs = scene.text_styles[id.idx].format.runs.unwrap()
+    (runs.below.map(q => q.rect.x), runs.below.map(q => q.color))
+  }
+  assert_eq(left(a), ([8.0], [bg]))
+  assert_eq(left(b), ([38.0], [bg]))
+  let other = @nb.Color::rgb(9, 9, 9)
+  assert_true(
+    scene.set_text_runs(a, Some([TextRun::new(0, 2, background=other)])),
+  )
+  scene.layout(100.0, 100.0, port)
+  assert_eq(left(a), ([8.0], [other]))
+  assert_eq(left(b), ([38.0], [bg]))
+}
+
+///|
 test "underline with no ink takes the current paragraph tint when encoded" {
   let style = ten_pt().with_runs([TextRun::new(0, 2, underline=true)])
   let (scene, id) = style_scene("ab", style)

@@ -70,6 +70,7 @@ fn pages() -> Array[Page] {
     },
     { id: 302UL, slug: "charts", title: "Charts", build: charts_page, },
     { id: 304UL, slug: "media", title: "Media", build: media_page, },
+    { id: 401UL, slug: "text-view", title: "Text view", build: text_view_page, },
   ]
 }
 

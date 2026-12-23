@@ -1,0 +1,212 @@
+///|
+/// A small bar chart, 480 x 140.
+let chart_png : Bytes = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x01\xe0\x00\x00\x00\x8c\x02\x03\x00\x00\x00\xd9\xfb\x92\x93\x00\x00\x00\x09\x50\x4c\x54\x45\xdb\xea\xfe\x25\x63\xeb\x93\xc5\xfd\x31\x39\xba\x2b\x00\x00\x00\x73\x49\x44\x41\x54\x78\xda\xed\xd4\xb1\x0d\x80\x30\x0c\x45\x41\x2f\xc9\x92\x99\x92\xce\x92\x9b\x08\x09\x30\x28\xb9\xd7\xfd\xc6\xd7\x39\x42\x92\x24\x6d\xd3\x91\x81\xc1\x60\x30\x18\xfc\x1d\x3c\x32\x30\x18\x0c\x06\x83\x3b\xe1\x7a\x1c\x0c\x06\x83\xc1\x60\x70\x0f\x5c\xcf\x81\xc1\xe0\xd5\xe0\xd9\x02\x83\xc1\xbd\xf0\xf5\xb7\x00\x06\x83\xc1\xe0\x7f\xc0\xcf\x2c\x30\x18\x0c\x06\xdf\x85\xdf\xa0\xc0\x60\x30\x18\x0c\x06\x83\xc1\x60\x30\x18\x0c\x06\x83\xc1\xe0\x36\xf8\x04\x6f\xe6\xf1\xd3\x97\xf3\xc3\x0d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82"
+
+///|
+let reading_text : String =
+  #|# Weekly report
+  #|
+  #|Orders grew **12%** over last week, _mostly_ from the new `checkout` flow. See the
+  #|[full dashboard](https://example.com/dashboard) or ask in ~~#sales~~ **#growth**.
+  #|中文段落同样可用：**涨幅：**5%，详见 https://example.com/report。
+  #|
+  #|![Orders per week, highest in the last one](chart)
+  #|
+  #|## What changed
+  #|
+  #|- One page instead of three
+  #|- Payment methods
+  #|  - Cards and transfers
+  #|  - Wallets, which now ask for the name of the account holder only when the bank needs it
+  #|- Clearer errors
+  #|
+  #|1. Read the numbers
+  #|2. Pick the next experiment
+  #|
+  #|   It needs an owner and a date.
+  #|3. Ship it
+  #|
+  #|- [x] Collect the data
+  #|- [ ] Write the summary
+  #|
+  #|> Small steps are easier to undo.
+  #|>
+  #|> > Quoted inside a quote.
+  #|
+  #|### Results
+  #|
+  #|| Region | Orders | Change | Note |
+  #||:--|--:|:-:|---|
+  #|| North | 1,204 | +8% | Steady |
+  #|| South | 986 | +21% | The campaign started here on Monday, two days before the others |
+  #|| 华东 | 2,310 | +12% | `promo` active |
+  #|
+  #|```moonbit
+  #|fn growth(now : Double, before : Double) -> Double {
+  #|  // Both numbers are for a whole week, and "before" is never zero in this report.
+  #|  (now - before) / before * 100.0
+  #|}
+  #|```
+  #|
+  #|---
+  #|
+  #|HTML stays text: <b>bold</b>.
+
+///|
+/// Colors the comments, strings and keywords of a small sample. An app would use a real one.
+fn highlight(
+  code : String,
+  palette : @widgets.Palette,
+) -> Array[@engine.TextRun] {
+  let runs = []
+  let mut i = 0
+  let letter = (c : UInt16) => {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+  }
+  while i < code.length() {
+    let start = i
+    let c = code[i]
+    let color = if c == '/' && i + 1 < code.length() && code[i + 1] == '/' {
+      while i < code.length() && code[i] != '\n' {
+        i += 1
+      }
+      Some(palette.text_muted)
+    } else if c == '"' {
+      i += 1
+      while i < code.length() && code[i] != '"' {
+        i += 1
+      }
+      i = (i + 1).min(code.length())
+      Some(palette.success)
+    } else if letter(c) {
+      while i < code.length() && letter(code[i]) {
+        i += 1
+      }
+      match code[start:i].to_owned() {
+        "fn" | "let" | "if" | "else" | "match" => Some(palette.accent)
+        "Double" | "Int" | "String" => Some(palette.info)
+        _ => None
+      }
+    } else {
+      i += 1
+      None
+    }
+    if color is Some(color) {
+      runs.push(@engine.TextRun::colored(start, i, color))
+    }
+  }
+  runs
+}
+
+///|
+fn text_view_page(
+  d : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let ui = d.ui
+  let pressed = sc.signal("")
+  let open = (link : @markdown.Link) => pressed.set(link.url)
+  let image = (image : @markdown.Image) => {
+    if image.url == "chart" {
+      Some(@signal.ImageSource::Data("catalog-chart", chart_png))
+    } else {
+      None
+    }
+  }
+  let color = (code : @markdown.CodeBlock, palette : @widgets.Palette) => {
+    highlight(code.code, palette)
+  }
+  d.section(sc, page, "Markdown", "Select across blocks, then copy.", body => {
+    ui.text_view(
+      sc,
+      body,
+      4010UL,
+      () => Markdown(reading_text),
+      on_link=open,
+      image~,
+      highlight=color,
+      label="Weekly report",
+    )
+    |> ignore
+    d.note(sc, body, () => {
+      let url = pressed.get()
+      if url == "" {
+        "Links report here."
+      } else {
+        "Pressed \{url}"
+      }
+    })
+  })
+  d.section(
+    sc,
+    page,
+    "Streaming",
+    "Text that grows at its end. Finished blocks and the selection in them stay.",
+    body => {
+      // The snapshot of the page shows it halfway, inside the table.
+      let length = sc.signal(reading_text.length() * 2 / 3)
+      let tick : Ref[() -> Unit] = Ref(() => ())
+      let timer = ui.driver.timer(sc, () => (tick.val)())
+      tick.val = () => {
+        length.update(n => (n + 7).min(reading_text.length()))
+        if length.peek() < reading_text.length() {
+          timer.start(30)
+        }
+      }
+      let row = d.line(sc, body)
+      ui.button(sc, row, 4011UL, () => "Start again", () => {
+        length.set(0)
+        timer.start(30)
+      })
+      |> ignore
+      ui.button(sc, row, 4012UL, () => "Go on", () => timer.start(30)) |> ignore
+      ui.text_view(
+        sc,
+        body,
+        4013UL,
+        () => {
+          let n = length.get()
+          if n < reading_text.length() {
+            Growing(reading_text[:n].to_owned())
+          } else {
+            Markdown(reading_text)
+          }
+        },
+        height=() => 300.0,
+        padding=12.0,
+        follow_end=true,
+        on_link=open,
+        image~,
+        highlight=color,
+        label="Streaming report",
+      )
+      |> ignore
+    },
+  )
+  d.section(
+    sc,
+    page,
+    "Long document",
+    "10,000 blocks, of which only those on screen are built.",
+    body => {
+      let text = StringBuilder()
+      for i in 1..<2501 {
+        text.write_string(
+          "### Entry \{i}\n\nParagraph with **bold** text and `code`, number \{i}.\n\n- first point\n- second point\n\n> A quote that belongs to entry \{i}.\n\n",
+        )
+      }
+      let text = text.to_string()
+      ui.text_view(
+        sc,
+        body,
+        4014UL,
+        () => Markdown(text),
+        height=() => 260.0,
+        padding=12.0,
+        label="Long document",
+      )
+      |> ignore
+    },
+  )
+}

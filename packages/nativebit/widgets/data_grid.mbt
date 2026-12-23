@@ -451,6 +451,7 @@ pub fn Ui::data_grid(
     if f.footer is Some(get) {
       v.band(self, sc, self.add_box(sc, sheet, 0UL), Summary(get), key)
     }
+    sc.effect(() => if !(f.enabled)() { v.edit.set_if_changed(None) |> ignore })
     self.driver.on_row(body, n => {
       let col = if f.range.peek() is Some(r) { r.end_col } else { 0 }
       v.start(self, n, col)
@@ -458,10 +459,13 @@ pub fn Ui::data_grid(
     |> ignore
     sc.effect(() => {
       let i = active_idx.get()
-      if i >= 0 && i < total() && f.range.peek() is Some(r) && r.end_row != i {
-        f.range.set(
-          Some({ row: i, end_row: i, col: r.end_col, end_col: r.end_col, }),
-        )
+      if i >= 0 && i < total() {
+        let current = f.range.peek()
+        if current is Some(r) && r.end_row == i {
+          return
+        }
+        let col = if current is Some(r) { r.end_col } else { 0 }
+        f.range.set(Some({ row: i, end_row: i, col, end_col: col, }))
       }
     })
   }

@@ -227,6 +227,13 @@ fn GridView::choose(
   let col = col.clamp(min=0, max=cols.length() - 1)
   let range = if expand_range && self.features.range.peek() is Some(old) {
     { ..old, end_row: row, end_col: col, }
+  } else if expand_range {
+    {
+      row: ui.driver.list_cursor(body).max(0),
+      col: 0,
+      end_row: row,
+      end_col: col,
+    }
   } else {
     { row, col, end_row: row, end_col: col, }
   }
@@ -297,8 +304,10 @@ fn GridView::editor(
     })
     .unwrap()
   ui.driver.set_ax_label(input, "Edit " + id.to_string()) |> ignore
-  ui.text(sc, cell, () => error.get(), size=11.0, color=p => p.text_error)
-  |> ignore
+  let message = ui.text(sc, cell, () => error.get(), size=11.0, color=p => {
+    p.text_error
+  })
+  ui.driver.set_ax_error_message(message, Some(input)) |> ignore
   let finish = (step : Int32) => {
     self.edit.set(None)
     if self.body.val is Some(body) {
@@ -328,7 +337,7 @@ fn GridView::editor(
         Some(msg) => {
           error.set(msg)
           ui.driver.set_ax_invalid(input, true) |> ignore
-          ui.driver.set_ax_value(input, msg) |> ignore
+          ui.driver.set_ax_label(message, msg) |> ignore
         }
         None => finish(step)
       }
@@ -338,8 +347,13 @@ fn GridView::editor(
     [
       (return_chord(), () => save(0)),
       (@engine.chord_key(0U, @engine.vk_escape), () => finish(0)),
-      (@engine.chord_key(0U, @engine.vk_tab), () => save(1)),
-      (@engine.chord_key(@engine.mod_shift, @engine.vk_tab), () => save(-1)),
+      // Tab is reserved for traversal in engine keymaps. Only the mounted
+      // editor consumes the normalized native event during a cell edit.
+      (@engine.normalize_chord(@engine.vk_tab, 0U, ""), () => save(1)),
+      (
+        @engine.normalize_chord(@engine.vk_tab, @engine.mod_shift, ""),
+        () => save(-1),
+      ),
     ]
   })
   |> ignore
@@ -354,7 +368,7 @@ fn GridView::keys(
   body : @signal.VirtualListHandle,
 ) -> Array[(UInt32, () -> Unit)] {
   let f = self.features
-  guard (f.enabled)() else { return [] }
+  guard (f.enabled)() && self.edit.peek() is None else { return [] }
   let col = () => if f.range.peek() is Some(r) { r.end_col } else { 0 }
   let row = () => ui.driver.list_cursor(body).max(0)
   let copy = () => ui.driver.request_copy(f.tsv((self.total)()), _ => ())

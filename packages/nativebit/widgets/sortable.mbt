@@ -150,6 +150,7 @@ fn SortGroup::finish(self : SortGroup, commit : Bool) -> Unit {
 ///|
 /// Bind a slot in a vertical list (columns=1), row (columns=item count)
 /// or grid. Share the group across lists. Positions are final display indices.
+/// Alt+Left/Right moves a picked item between lists.
 /// NBAX v5 uses a Group handle and a live Status for moves.
 pub fn Ui::sortable(
   self : Ui,
@@ -228,6 +229,12 @@ pub fn Ui::sortable(
   grip.bind_control_flags(() => control_flags(enabled(), 0U))
   self.driver.set_ax_role(grip, Some(Group)) |> ignore
   self.bind_ax_label(sc, grip, label)
+  sc.effect(() => {
+    if !enabled() && here() {
+      stop()
+      group.finish(false)
+    }
+  })
   let status = self.add_box(
     sc,
     slot,
@@ -335,6 +342,36 @@ pub fn Ui::sortable(
       }
     }
   }
+  let switch_list = (direction : Int32) => {
+    guard here() && group.target.peek() is Some(cur) else { return }
+    let lists : Array[UInt64] = []
+    for item in group.slots {
+      if (item.enabled)() && !lists.contains(item.pos.list) {
+        lists.push(item.pos.list)
+      }
+    }
+    guard lists.search(cur.list) is Some(i) && lists.length() > 1 else {
+      return
+    }
+    let list = lists[(i + direction + lists.length()) % lists.length()]
+    let mut best : SortSlot? = None
+    for item in group.slots {
+      if item.pos.list == list && (item.enabled)() {
+        if best is Some(other) &&
+          (cur.index - other.pos.index).abs() <=
+          (cur.index - item.pos.index).abs() {
+          continue
+        }
+        best = Some(item)
+      }
+    }
+    if best is Some(target) {
+      group.target.set(Some(target.pos))
+      if target.scroll is Some(s) {
+        s.into_view(target.node)
+      }
+    }
+  }
   let toggle = () => {
     if enabled() {
       if here() {
@@ -352,6 +389,18 @@ pub fn Ui::sortable(
     if group.from.get() == Some(pos) {
       keys.push(
         (@engine.chord_key(0U, @engine.vk_escape), () => group.finish(false)),
+      )
+      keys.push(
+        (
+          @engine.chord_key(@engine.mod_alt, @engine.vk_left),
+          () => switch_list(-1),
+        ),
+      )
+      keys.push(
+        (
+          @engine.chord_key(@engine.mod_alt, @engine.vk_right),
+          () => switch_list(1),
+        ),
       )
       keys.push((@engine.chord_key(0U, @engine.vk_up), () => shift(-columns)))
       keys.push((@engine.chord_key(0U, @engine.vk_down), () => shift(columns)))

@@ -659,9 +659,7 @@ pub fn RuntimeHost::nb_rt_resolve_frozen(
 
 ///|
 fn error_json(code : Int32) -> String {
-  let m : Map[String, Json] = Map([])
-  m["error"] = Json::number(code.to_double())
-  Json::object(m).stringify()
+  "{\"error\":\{code}}"
 }
 
 ///|

@@ -141,3 +141,26 @@ test "load_static rejects re-entry during bundle load" {
   assert_eq(host.state(), Loaded)
   assert_eq(host.close(), OK)
 }
+
+///|
+test "the contract metadata is valid JSON for any configured text" {
+  for
+    text in [
+      "", "taskdesk@0.1.0", "a\"b\\c/d", "line\nbreak\ttab\u{1}\u{1f}", "计数器 🎛",
+    ] {
+    let config = HostConfig::new(
+      contract_version=text,
+      contract_sha256="abc",
+      platform="desktop",
+    )
+    let meta = static_load_host(config~).contract_meta_json()
+    let expected : Json = {
+      "abi_version": ABI_VERSION.to_double(),
+      "contract_version": text,
+      "contract_sha256": "abc",
+      "platform": "desktop",
+    }
+    assert_eq(@json.parse(meta), expected)
+  }
+  assert_eq(error_json(-1), "{\"error\":-1}")
+}

@@ -31,7 +31,9 @@ def build_wasm():
     # Keep Moon's cached linker output intact on incremental builds.
     output = Path("_build/dist/web_workbench.wasm")
     (ROOT / output).parent.mkdir(parents=True, exist_ok=True)
-    run("moon-wasm-opt", linked, "-Os", "--converge",
+    # Closed world: JS sees numbers, strings and functions, never a GC type, so types can be
+    # refined and calls resolved. wasm-opt rejects the module if a type does reach the host.
+    run("moon-wasm-opt", linked, "--closed-world", "-Os", "--converge",
         "--enable-gc", "--enable-reference-types", "--enable-multivalue",
         "--enable-bulk-memory", "--enable-sign-ext", "--enable-nontrapping-float-to-int",
         "-o", output)

@@ -560,13 +560,13 @@ pub fn spring_eval_scalar(
     } else {
       let wd = (-disc).sqrt()
       let u = wd * t
+      let (s, c) = sin_cos(u)
       let sinc = if u.abs() < 1.0e-4 {
         let u2 = u * u
         1.0 - u2 / 6.0 + u2 * u2 / 120.0
       } else {
-        @math.sin(u) / u
+        s / u
       }
-      let c = @math.cos(u)
       let s_term = t * sinc
       let e = @math.exp(-gt)
       let d_val = e * (d0 * c + (v0 + gamma * d0) * s_term)
@@ -622,12 +622,70 @@ pub fn spring_eval_scalar(
 }
 
 ///|
+/// Sine and cosine for the phase of a spring, with fdlibm's kernels. `@math` reduces angles of any
+/// size and that code is 4 KB in every app. Here the reduction is exact up to 2^20 quarter turns,
+/// about 260,000 swings; past that the phase drifts, the result stays within the unit circle.
+fn sin_cos(u : Double) -> (Double, Double) {
+  let k = (u * 0.6366197723675814).round()
+  let r = u - k * 1.57079632673412561417 - k * 6.07710050650619224932e-11
+  // Only a phase beyond any precision leaves the quarter.
+  let r = clamp_double(r, -0.79, 0.79)
+  let z = r * r
+  let s = r +
+    r *
+    z *
+    (
+      -1.66666666666666324348e-01 +
+      z *
+      (
+        8.33333333332248946124e-03 +
+        z *
+        (
+          -1.98412698298579493134e-04 +
+          z *
+          (
+            2.75573137070700676789e-06 +
+            z * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)
+          )
+        )
+      )
+    )
+  let c = 1.0 -
+    0.5 * z +
+    z *
+    z *
+    (
+      4.16666666666666019037e-02 +
+      z *
+      (
+        -1.38888888888741095749e-03 +
+        z *
+        (
+          2.48015872894767294178e-05 +
+          z *
+          (
+            -2.75573143513906633035e-07 +
+            z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11)
+          )
+        )
+      )
+    )
+  match (k - 4.0 * (k / 4.0).floor()).to_int() {
+    0 => (s, c)
+    1 => (c, -s)
+    2 => (-s, -c)
+    _ => (-c, s)
+  }
+}
+
+///|
 fn srgb_unit_to_linear(u : Double) -> Double {
   let c = clamp_double(u, 0.0, 1.0)
   if c <= 0.04045 {
     c / 12.92
   } else {
-    @math.pow((c + 0.055) / 1.055, 2.4)
+    // `exp` is linked for springs already; `pow` would add 2 KB to every app.
+    @math.exp(2.4 * @math.ln((c + 0.055) / 1.055))
   }
 }
 
@@ -637,7 +695,7 @@ fn linear_unit_to_srgb(l : Double) -> Double {
   if c <= 0.0031308 {
     c * 12.92
   } else {
-    1.055 * @math.pow(c, 1.0 / 2.4) - 0.055
+    1.055 * @math.exp(@math.ln(c) / 2.4) - 0.055
   }
 }
 

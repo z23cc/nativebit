@@ -385,16 +385,16 @@ The fourth case includes both reconciliation and layout. It alternates two prebu
 
 ### Web size budgets
 
-Local release measurements on top of [`2b5b746`](https://github.com/z23cc/nativebit/commit/2b5b746bc3d281b0c972180d2190d09c75fca809) cover two Web builds. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](apps/web_workbench/) includes the browser host, text input and accessibility.
+Local release measurements on top of [`d87b68e`](https://github.com/z23cc/nativebit/commit/d87b68e9dd5d98d56bc9314fb5949bca52c6f7ad) cover two Web builds. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](apps/web_workbench/) includes the browser host, text input and accessibility.
 
 | Local Signal release build | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 97,653 B | 98,200 B |
-| Preview defined functions / imports | 484 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 531,955 B | 600,000 B |
-| Workbench assets, gzip | 217,409 B | 230,000 B |
+| Preview Wasm, uncompressed | 97,758 B | 98,200 B |
+| Preview defined functions / imports | 477 / 0 | 484 / 0 |
+| Workbench Wasm, JS and HTML | 493,524 B | 600,000 B |
+| Workbench assets, gzip | 198,468 B | 230,000 B |
 
-The workbench build runs the MoonBit toolchain's `moon-wasm-opt` after linking and bundles its JavaScript with the esbuild version pinned in [bench/web](bench/web/package.json). The browser tests, benchmark and local server use the optimized `_build/dist/web_workbench.wasm` and `_build/dist/app.mjs`. Moon's intermediate Wasm stays in its build cache. Keep both `moon` and `moon-wasm-opt` on PATH.
+The workbench build runs the MoonBit toolchain's `moon-wasm-opt --closed-world` after linking and bundles its JavaScript with the esbuild version pinned in [bench/web](bench/web/package.json). The browser tests, benchmark and local server use the optimized `_build/dist/web_workbench.wasm` and `_build/dist/app.mjs`. Moon's intermediate Wasm stays in its build cache. Keep both `moon` and `moon-wasm-opt` on PATH.
 
 The preview limit is a working budget under the unchanged `102,400 B` (100 KiB) and zero-import red lines; [`bench/run_bench.py`](bench/run_bench.py) records the measured section breakdown behind each change to it. The workbench download budget is enforced at build time. The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
 

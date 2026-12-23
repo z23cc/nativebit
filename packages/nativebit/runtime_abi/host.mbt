@@ -304,17 +304,47 @@ pub fn RuntimeHost::take_platform_actions(
 ///|
 /// The `contractMetaJson` this host hands the bundle at `load`.
 pub fn RuntimeHost::contract_meta_json(self : RuntimeHost) -> String {
-  let m : Map[String, Json] = Map([])
-  m["abi_version"] = Json::number(ABI_VERSION.to_double())
-  m["contract_version"] = Json::string(self.config.contract_version)
-  m["contract_sha256"] = Json::string(self.config.contract_sha256)
-  m["platform"] = Json::string(self.config.platform)
+  let out = StringBuilder()
+  out.write_string("{\"abi_version\":\{ABI_VERSION},\"contract_version\":")
+  write_json_string(out, self.config.contract_version)
+  out.write_string(",\"contract_sha256\":")
+  write_json_string(out, self.config.contract_sha256)
+  out.write_string(",\"platform\":")
+  write_json_string(out, self.config.platform)
   // The bundle binds keymaps by index into its own manifest; it checks the
   // ids against the table this host loaded.
-  if !self.keymaps.is_empty() {
-    m["keymaps"] = Json::array(self.keymaps.map(k => Json::string(k.id)))
+  for i, k in self.keymaps {
+    out.write_string(if i == 0 { ",\"keymaps\":[" } else { "," })
+    write_json_string(out, k.id)
   }
-  Json::object(m).stringify()
+  if !self.keymaps.is_empty() {
+    out.write_char(']')
+  }
+  out.write_char('}')
+  out.to_string()
+}
+
+///|
+/// The metadata is the only JSON a host with a native bundle writes. The library's printer and its
+/// object map would add 5 KB to every such app.
+fn write_json_string(out : StringBuilder, s : String) -> Unit {
+  out.write_char('"')
+  for c in s {
+    let n = c.to_int()
+    if n < 0x20 {
+      out.write_string(if n < 0x10 { "\\u000" } else { "\\u001" })
+      let low = n % 16
+      out.write_char(
+        (if low < 10 { 48 + low } else { 87 + low }).unsafe_to_char(),
+      )
+    } else {
+      if c == '"' || c == '\\' {
+        out.write_char('\\')
+      }
+      out.write_char(c)
+    }
+  }
+  out.write_char('"')
 }
 
 // ---------------------------------------------------------------------------

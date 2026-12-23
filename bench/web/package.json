@@ -2,6 +2,7 @@
   "name": "nativebit-web-checks",
   "private": true,
   "devDependencies": {
+    "esbuild": "0.28.2",
     "playwright": "1.62.0"
   }
 }

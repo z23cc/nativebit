@@ -119,9 +119,10 @@ These examples use the same macOS host archive as Studio. The [shared workbench]
 
 These commands build the repository's workbench directly. They do not use the project generated above.
 
-**Web** · With Node.js 24 and `moon-wasm-opt` on PATH, run the following command and open the printed localhost URL in Chrome. Stop the server with Ctrl+C.
+**Web** · With Node.js 24 and `moon-wasm-opt` on PATH, run the following commands and open the printed localhost URL in Chrome. Stop the server with Ctrl+C.
 
 ```sh
+npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
 python3 scripts/build_web_workbench.py --serve
 ```
 
@@ -384,16 +385,16 @@ The fourth case includes both reconciliation and layout. It alternates two prebu
 
 ### Web size budgets
 
-Local release measurements at [`8aaca52`](https://github.com/z23cc/nativebit/commit/8aaca52de86b17e8241294c20d96590407fa7f59) cover two Web builds. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](apps/web_workbench/) includes the browser host, text input and accessibility.
+Local release measurements on top of [`2b5b746`](https://github.com/z23cc/nativebit/commit/2b5b746bc3d281b0c972180d2190d09c75fca809) cover two Web builds. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](apps/web_workbench/) includes the browser host, text input and accessibility.
 
 | Local Signal release build | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 95,796 B | 98,200 B |
-| Preview defined functions / imports | 479 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 583,278 B | 600,000 B |
-| Workbench assets, gzip | 228,271 B | 230,000 B |
+| Preview Wasm, uncompressed | 97,653 B | 98,200 B |
+| Preview defined functions / imports | 484 / 0 | 484 / 0 |
+| Workbench Wasm, JS and HTML | 531,955 B | 600,000 B |
+| Workbench assets, gzip | 217,409 B | 230,000 B |
 
-The workbench build runs the MoonBit toolchain's `moon-wasm-opt` after linking. The browser tests, benchmark and local server use the optimized `_build/dist/web_workbench.wasm`. Moon's intermediate Wasm stays in its build cache. Keep both `moon` and `moon-wasm-opt` on PATH.
+The workbench build runs the MoonBit toolchain's `moon-wasm-opt` after linking and bundles its JavaScript with the esbuild version pinned in [bench/web](bench/web/package.json). The browser tests, benchmark and local server use the optimized `_build/dist/web_workbench.wasm` and `_build/dist/app.mjs`. Moon's intermediate Wasm stays in its build cache. Keep both `moon` and `moon-wasm-opt` on PATH.
 
 The preview limit is a working budget under the unchanged `102,400 B` (100 KiB) and zero-import red lines; [`bench/run_bench.py`](bench/run_bench.py) records the measured section breakdown behind each change to it. The workbench download budget is enforced at build time. The workbench total includes its Wasm, production JavaScript and HTML. Each file is compressed separately at gzip level 9. The [four templates and RequestLab](docs/phase7.md#74-本地验证记录) are measured separately. The workbench limits apply only to the workbench.
 
@@ -551,11 +552,11 @@ python scripts/build_windows_host.py --package
 
 ### Web Workbench
 
-Put the MoonBit toolchain (including `moon-wasm-opt`) and Node.js 24 on PATH. The build optimizes a copy of the linked Wasm before measuring and serving it. Put Chrome or Chromium on PATH or set `CHROME_PATH`. The pinned Playwright dependencies are only needed for cross-browser tests on macOS.
+Put the MoonBit toolchain (including `moon-wasm-opt`) and Node.js 24 on PATH. The build optimizes a copy of the linked Wasm and bundles the JavaScript before measuring and serving them. Put Chrome or Chromium on PATH or set `CHROME_PATH`. The Playwright browsers are only needed for cross-browser tests on macOS.
 
 ```sh
-python3 scripts/build_web_workbench.py
 npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
+python3 scripts/build_web_workbench.py
 PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
 python3 scripts/build_web_workbench.py --cross-browser
 NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer -v

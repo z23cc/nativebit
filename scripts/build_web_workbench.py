@@ -17,6 +17,7 @@ from repo_layout import package_id
 ROOT = Path(__file__).resolve().parents[1]
 APP = Path("apps/web_workbench")
 JS = Path("platform/web/js")
+ESBUILD = Path("bench/web/node_modules/.bin/esbuild")
 KIT = Path("_build/dist/NativeBit-web-acceptance.zip")
 
 
@@ -34,6 +35,15 @@ def build_wasm():
         "--enable-gc", "--enable-reference-types", "--enable-multivalue",
         "--enable-bulk-memory", "--enable-sign-ext", "--enable-nontrapping-float-to-int",
         "-o", output)
+    return output
+
+
+def bundle_js():
+    if not (ROOT / ESBUILD).exists():
+        raise SystemExit("Missing esbuild; run `npm ci --prefix bench/web --ignore-scripts` first.")
+    output = Path("_build/dist/app.mjs")
+    run(ESBUILD, APP / "app.mjs", "--bundle", "--minify", "--format=esm", "--log-level=warning",
+        f"--outfile={output}")
     return output
 
 
@@ -65,14 +75,13 @@ def package_kit(root: Path, output: Path) -> None:
         archive.writestr(zipfile.ZipInfo("SHA256SUMS"), "".join(sums))
 
 
-def browser_test(wasm, assets, runner, *, package=False):
+def browser_test(site, runner, *, package=False):
     with tempfile.TemporaryDirectory(prefix="nativebit-workbench-") as directory:
         root = Path(directory)
-        for path in assets:
+        for path, source in site.items():
             dest = root / path
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / path, dest)
-        shutil.copyfile(ROOT / wasm, root / APP / "web_workbench.wasm")
+            shutil.copyfile(ROOT / source, dest)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             url = f"http://127.0.0.1:{server.server_port}/{APP}/index.html"
@@ -115,17 +124,23 @@ def main():
         run("node", "--check", path)
     run("node", JS / "test_web_js_unit.mjs")
     if args.check_js_only:
-        budget(modules)
         return
-    wasm = build_wasm()
-    assets = [*modules, APP / "index.html"]
-    budget([wasm, *assets])
+    site = {
+        APP / "web_workbench.wasm": build_wasm(),
+        APP / "app.mjs": bundle_js(),
+        APP / "index.html": APP / "index.html",
+    }
+    budget(site.values())
     run("moon", "test", "packages/nativebit/platform/web_core", "packages/nativebit/platform/web_signal", "--target", "wasm-gc")
     if args.bench or args.serve:
-        browser_test(wasm, assets, None if args.serve else "bench/web/scroll.mjs")
+        browser_test(site, None if args.serve else "bench/web/scroll.mjs")
         return
-    runner = "bench/web/verify.mjs" if args.cross_browser or args.package else APP / "e2e_chrome.mjs"
-    browser_test(wasm, assets, runner, package=args.package)
+    runner = APP / "e2e_chrome.mjs"
+    if args.cross_browser or args.package:
+        runner = "bench/web/verify.mjs"
+        # render.mjs drives the host modules directly. The page itself loads only the bundle.
+        site.update((path, path) for path in modules if path.parent == JS)
+    browser_test(site, runner, package=args.package)
     print("WEB_WORKBENCH_GATE_PASS")
 
 

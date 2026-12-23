@@ -44,10 +44,12 @@ class WorkbenchKitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             wasm = Path(tmp) / "optimized.wasm"
             wasm.write_bytes(b"wasm")
+            site = {build.APP / "web_workbench.wasm": wasm,
+                    build.APP / "index.html": build.APP / "index.html"}
             with patch.object(build, "run", side_effect=subprocess.CalledProcessError(1, "node")), \
                     patch.object(build, "package_kit") as package:
                 with self.assertRaises(subprocess.CalledProcessError):
-                    build.browser_test(wasm, [build.APP / "index.html"], "verify.mjs", package=True)
+                    build.browser_test(site, "verify.mjs", package=True)
                 package.assert_not_called()
 
 

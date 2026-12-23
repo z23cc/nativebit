@@ -306,3 +306,162 @@ test "pointer events of another numbered sequence neither move nor end a drag" {
   driver.push_pointer(r.x + 6.0, r.y + 6.0, Up, seq_id=9U)
   assert_true(drag_phases(log) == [Down, Up])
 }
+
+///|
+test "Backspace editing has priority, then only the empty field's own binding can run" {
+  let event = {
+    ..@signal.KeyInput::selector(@engine.sel_delete_backward),
+    key_code: @engine.vk_backspace,
+  }
+  for bound in [false, true] {
+    let (d, b, node) = field_fixture(initial="a")
+    let hits = []
+    let chord = @engine.chord_key(0U, @engine.vk_backspace)
+    assert_true(
+      d.on_keys(d.root().unwrap(), () => [(chord, () => hits.push("root"))]),
+    )
+    if bound {
+      assert_true(d.on_keys(node, () => [(chord, () => hits.push("field"))]))
+    }
+    watch_frame(d, 1UL)
+    assert_true(d.focus_id(node.id()))
+    assert_eq(d.push_key(event), L1)
+    assert_eq(b.text(), "")
+    // The command alone carries no physical key for a chord binding.
+    assert_eq(
+      d.push_key(@signal.KeyInput::selector(@engine.sel_delete_backward)),
+      L1,
+    )
+    assert_true(hits.is_empty())
+    let tier : @signal.KeyTier = if bound { L3 } else { L1 }
+    assert_eq(d.push_key(event), tier)
+    assert_eq(d.push_key({ ..event, repeat: true, }), tier)
+    assert_eq(hits, if bound { ["field"] } else { [] })
+  }
+}
+
+///|
+test "key capture swallows ancestor and unbound keys but permits both Tab directions and Escape" {
+  let (d, node, sc) = native_fixture()
+  let root = d.root().unwrap()
+  let other = @signal.NodeHandle::box(
+    sc,
+    d.scene(),
+    42UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(40.0)).with_h(Pt(20.0)),
+  )
+  other.bind_control_flags(() => @engine.ctrl_focusable)
+  assert_true(root.append(other))
+  let active = sc.signal(true)
+  let hits = []
+  assert_true(
+    d.on_keys(root, () => {
+      [
+        (@engine.chord_key(0U, @engine.vk_f1), () => hits.push("F1")),
+        (@engine.chord_key(0U, @engine.vk_escape), () => hits.push("Escape")),
+      ]
+    }),
+  )
+  assert_true(d.capture_keys(node, () => active.get()))
+  watch_frame(d, 1UL)
+  assert_true(d.focus_id(node.id()))
+  let press = (code : UInt32) => d.push_key(@signal.KeyInput::key(code))
+  assert_eq(press(@engine.vk_f1), L3)
+  assert_eq(press(@engine.vk_f2), L3)
+  assert_true(hits.is_empty())
+  assert_eq(press(@engine.vk_escape), L3)
+  assert_eq(hits, ["Escape"])
+  for mods in [0U, @engine.mod_shift] {
+    d.focus_id(node.id()) |> ignore
+    assert_eq(d.push_key(@signal.KeyInput::key(@engine.vk_tab, mods~)), L4)
+    assert_eq(d.scene().focused_id(), other.id())
+  }
+  active.set(false)
+  assert_true(d.focus_id(node.id()))
+  assert_eq(press(@engine.vk_f1), L3)
+  assert_eq(press(@engine.vk_f2), Unhandled)
+  assert_eq(hits, ["Escape", "F1"])
+}
+
+///|
+fn ax_replace_text(
+  d : @signal.SceneDriver,
+  node : @signal.NodeHandle,
+  value : String,
+) -> Unit raise {
+  d.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+  assert_true(d.encode_ax_packet_v5(1U) is Some(_))
+  let id = node.id()
+  let packed = (id.gen.to_uint64() << 32) | id.idx.to_uint64()
+  assert_true(d.push_ax_action_packed(3, packed, value~))
+}
+
+///|
+test "typed and composed replacements remember the original selection, AX replaces all" {
+  for ime in [false, true] {
+    let (d, b, node) = field_fixture(initial="abcd")
+    watch_frame(d, 1UL)
+    assert_true(d.focus_id(node.id()))
+    for
+      sel in [
+        @engine.sel_move_left, @engine.sel_move_left_and_modify_selection, @engine.sel_move_left_and_modify_selection,
+      ] {
+      d.push_key(@signal.KeyInput::selector(sel)) |> ignore
+    }
+    assert_eq(b.selected_text(), "bc")
+    if ime {
+      let session = d.ime_session()
+      assert_true(d.push_ime_marked("xy", session~))
+      assert_true(d.push_ime_commit("X", session~))
+    } else {
+      d.push_key(@signal.KeyInput::text("X")) |> ignore
+    }
+    assert_eq(b.text(), "aXd")
+    assert_eq(b.replaced(), Some((1, 3)))
+    ax_replace_text(d, node, "12345")
+    assert_eq(b.text(), "12345")
+    assert_eq(b.replaced(), Some((0, 3)))
+    d.push_key(@signal.KeyInput::selector(@engine.sel_delete_backward))
+    |> ignore
+    assert_eq(b.text(), "1234")
+    assert_true(b.replaced() is None)
+    d.push_key(@signal.KeyInput::text("X")) |> ignore
+    assert_eq(b.replaced(), Some((4, 4)))
+    assert_true(b.set_text("reset"))
+    assert_true(b.replaced() is None)
+  }
+}
+
+///|
+test "secret replacements distinguish insertion, AX replacement and deletion at the locked end" {
+  let (d, root) = watch_fx()
+  let secret = @signal.SecretBuffer::new(root.scope(), end_only=true)
+  let node = d
+    .mount_secret_field(
+      root.scope(),
+      root,
+      12UL,
+      secret,
+      layout=@engine.LayoutStyle::default().with_w(Pt(100.0)).with_h(Pt(30.0)),
+    )
+    .unwrap()
+  watch_frame(d, 1UL)
+  assert_true(d.focus_id(node.id()))
+  d.push_key(@signal.KeyInput::text("12")) |> ignore
+  assert_eq(secret.replaced(), Some((0, 0)))
+  d.push_key(@signal.KeyInput::text("3")) |> ignore
+  assert_eq(secret.replaced(), Some((2, 2)))
+  ax_replace_text(d, node, "987654")
+  assert_eq(secret.replaced(), Some((0, 3)))
+  for sel in [@engine.sel_move_to_beginning_of_line, @engine.sel_move_left] {
+    d.push_key(@signal.KeyInput::selector(sel)) |> ignore
+    assert_eq(secret.caret(), 6)
+  }
+  d.push_key(@signal.KeyInput::selector(@engine.sel_delete_backward)) |> ignore
+  assert_eq(secret.with_plaintext(s => s), "98765")
+  assert_true(secret.replaced() is None)
+  d.push_key(@signal.KeyInput::text("4")) |> ignore
+  assert_eq(secret.replaced(), Some((5, 5)))
+  secret.clear()
+  assert_true(secret.replaced() is None)
+}

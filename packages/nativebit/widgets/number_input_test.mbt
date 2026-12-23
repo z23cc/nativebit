@@ -55,18 +55,33 @@ fn NumberFixture::replace(self : NumberFixture, text : String) -> Unit raise {
 }
 
 ///|
-test "disabling a number input drops what was typed" {
-  for frames in [0, 1] {
+test "a disabled number draft survives outside changes until a real focus visit ends" {
+  for tab in [true, false] {
     let t = number_fixture(initial=3.0)
+    let f = t.f
     t.replace("7")
     t.enabled.set(false)
-    for _ in 0..<frames {
-      t.f.frame()
+    f.frame()
+    t.value.set(9.0)
+    let disabled = f.ax_of(t.field)
+    assert_false(has(disabled.flags, ax_enabled))
+    assert_eq(disabled.value, "7")
+    t.enabled.set(true)
+    f.frame()
+    if tab {
+      f.step_key(@engine.vk_tab)
+    } else {
+      f.click_key(51UL)
+      f.frame()
     }
-    t.f.click_key(51UL)
-    t.f.frame()
+    assert_eq(f.ax_of(t.field).value, "7")
     assert_true(t.changes.is_empty())
-    assert_eq(t.f.ax_of(t.field).value, "3")
+    f.click(t.field)
+    f.frame()
+    assert_true(f.is_focused(t.field))
+    f.step_key(@engine.vk_tab)
+    assert_eq(t.changes, [7.0])
+    assert_eq(f.ax_of(t.field).value, "7")
   }
 }
 
@@ -250,5 +265,214 @@ test "number hold stops on Cancel, disable, limit and scope disposal" {
     t.tick(2000UL)
     assert_eq(t.changes, [1.0, 2.0])
     assert_eq(f.driver.work_wait_ms(2000UL, -1), -1)
+  }
+}
+
+///|
+test "number commits round decimal ties away from zero, round limits inward and preserve integers" {
+  for
+    (text, expected, shown) in [
+      ("1.005", 1.01, "1.01"),
+      ("-1.005", -1.01, "-1.01"),
+      ("4503599627370497", 4503599627370497.0, "4503599627370497.00"),
+      ("55", 5.99, "5.99"),
+      ("8", 10.0, "10.00"),
+    ] {
+    let t = match text {
+      "55" => number_fixture(precision=2, max=5.999)
+      "8" => number_fixture(precision=2, min=10.0, max=2.0)
+      _ => number_fixture(precision=2)
+    }
+    t.replace(text)
+    t.f.step_key(@engine.vk_return)
+    let actual = t.f.ax_of(t.field).value
+    assert_eq(actual, shown)
+    assert_eq(t.changes, [expected])
+    assert_eq(@string.parse_double(actual), t.changes[0])
+  }
+}
+
+///|
+test "number steps use decimal rounding, clamp inside the shown limit and reject overflow" {
+  for button in [false, true] {
+    for
+      (initial, step, expected) in [
+        (1.0, 0.005, 1.01),
+        (-1.0, 0.005, -1.01),
+        (5.0, 1.0, 5.99),
+        (1.0e308, 1.0e308, 1.0e308),
+      ] {
+      let t = if initial == 5.0 {
+        number_fixture(initial~, step~, precision=2, max=5.999)
+      } else {
+        number_fixture(initial~, step~, precision=2)
+      }
+      let f = t.f
+      let before = f.ax_of(t.field).value
+      if button {
+        f.click_key(
+          if initial < 0.0 {
+            part_key_of(50UL, 0x44454352UL)
+          } else {
+            increase_count
+          },
+        )
+        f.frame()
+      } else {
+        f.step_key(@engine.vk_tab)
+        f.step_key(if initial < 0.0 { @engine.vk_down } else { @engine.vk_up })
+      }
+      let shown = f.ax_of(t.field).value
+      if initial == expected {
+        assert_true(t.changes.is_empty())
+        assert_eq(shown, before)
+      } else {
+        assert_eq(t.changes, [expected])
+        assert_eq(@string.parse_double(shown), t.changes[0])
+      }
+    }
+  }
+}
+
+///|
+test "a nonfinite number stays blank and sends nothing until a finite value arrives" {
+  for initial in [0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0] {
+    let t = number_fixture(initial~, precision=2)
+    let f = t.f
+    assert_eq(f.ax_of(t.field).value, "")
+    f.step_key(@engine.vk_tab)
+    f.step_key(@engine.vk_return)
+    f.step_key(@engine.vk_up)
+    f.click_key(increase_count)
+    f.frame()
+    assert_true(t.changes.is_empty())
+    assert_eq(f.ax_of(t.field).value, "")
+    t.value.set(2.5)
+    assert_eq(f.ax_of(t.field).value, "2.50")
+  }
+}
+
+///|
+test "invalid number drafts cannot step by key or button and survive blur and an outside write" {
+  for text in ["-", "1e2"] {
+    let t = number_fixture(initial=4.0)
+    let f = t.f
+    t.replace(text)
+    for key in [@engine.vk_return, @engine.vk_up, @engine.vk_down] {
+      f.step_key(key)
+      let rec = f.ax_of(t.field)
+      assert_true(has(rec.flags, ax_invalid))
+      assert_eq(rec.value, text)
+    }
+    for button in [increase_count, part_key_of(50UL, 0x44454352UL)] {
+      f.click_key(button)
+      f.frame()
+      let rec = f.ax_of(t.field)
+      assert_true(has(rec.flags, ax_invalid))
+      assert_eq(rec.value, text)
+    }
+    f.step_key(@engine.vk_escape)
+    assert_eq(f.ax_of(t.field).value, "4")
+    t.replace(text)
+    f.step_key(@engine.vk_tab)
+    t.value.set(10.0)
+    assert_eq(f.ax_of(t.field).value, text)
+    assert_true(t.changes.is_empty())
+  }
+}
+
+///|
+test "number composition defers an outside change until commit or cancellation" {
+  for finish in ["commit", "cancel mark", "empty commit"] {
+    let t = number_fixture(initial=4.0)
+    let f = t.f
+    let d = f.driver
+    f.step_key(@engine.vk_tab)
+    d.push_key(@signal.KeyInput::selector(@engine.sel_move_to_end_of_line))
+    |> ignore
+    let session = d.ime_session()
+    assert_true(d.push_ime_marked("５", session~))
+    f.frame()
+    t.value.set(9.0)
+    f.frame()
+    assert_eq(d.ime_model().unwrap().text, "4５")
+    assert_true(t.changes.is_empty())
+    if finish == "commit" {
+      assert_true(d.push_ime_commit("５", session~))
+      f.frame()
+      assert_eq(f.ax_of(t.field).value, "4５")
+      f.step_key(@engine.vk_return)
+      assert_eq(t.changes, [45.0])
+      assert_eq(@string.parse_double(f.ax_of(t.field).value), t.changes[0])
+    } else {
+      if finish == "cancel mark" {
+        d.push_ime_marked("", session~) |> ignore
+      } else {
+        d.push_ime_commit("", session~) |> ignore
+      }
+      f.frame()
+      assert_eq(f.ax_of(t.field).value, "9")
+      assert_true(t.changes.is_empty())
+    }
+  }
+}
+
+///|
+test "a refused number commit displays the caller's own value" {
+  let f = fx()
+  let changes = []
+  let field = f.ui.number_input(f.scope, f.root, 50UL, "Count", () => 3.0, n => {
+    changes.push(n)
+  })
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  f.driver.push_key(@signal.KeyInput::chord(f.driver.primary_mod(), 'a'))
+  |> ignore
+  f.driver.push_key(@signal.KeyInput::text("79")) |> ignore
+  f.frame()
+  f.step_key(@engine.vk_return)
+  assert_eq(changes, [79.0])
+  assert_eq(f.ax_of(field).value, "3")
+}
+
+///|
+test "a repeating step stays stopped after cancel inside on_change, window blur or Tab" {
+  for stop in ["handler", "window", "Tab"] {
+    let f = fx()
+    let d = f.driver
+    let value = f.scope.signal(0.0)
+    let changes = []
+    let cancelled = Ref(false)
+    f.ui.number_input(f.scope, f.root, 50UL, "Count", () => value.get(), v => {
+      changes.push(v)
+      value.set(v)
+      if v == 2.0 && stop == "handler" {
+        cancelled.val = d.cancel_drag()
+      }
+    })
+    |> ignore
+    f.ui.button(f.scope, f.root, 51UL, () => "Next", () => ()) |> ignore
+    f.frame()
+    f.step_key(@engine.vk_tab)
+    let r = f.key_rect(increase_count)
+    d.push_pointer(r.x + 4.0, r.y + 4.0, Down)
+    d.set_frame_time(1000UL)
+    f.frame()
+    d.set_frame_time(1400UL)
+    f.frame()
+    assert_eq(changes, [1.0, 2.0])
+    match stop {
+      "handler" => assert_true(cancelled.val)
+      "window" => d.push_window_focus(false)
+      _ => f.step_key(@engine.vk_tab)
+    }
+    assert_false(d.dragging())
+    d.push_pointer(r.x + 4.0, r.y + 4.0, Up)
+    for now in [1460UL, 1520UL, 3000UL] {
+      d.set_frame_time(now)
+      f.frame()
+      assert_eq(changes, [1.0, 2.0])
+      assert_eq(d.work_wait_ms(now, -1), -1)
+    }
   }
 }

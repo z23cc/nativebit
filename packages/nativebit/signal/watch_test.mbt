@@ -150,3 +150,65 @@ test "window_active follows window focus" {
   d.push_window_focus(true)
   assert_true(d.window_active())
 }
+
+///|
+test "a frame during owner or ancestor teardown cannot fire or restart a timer" {
+  for ancestor in [false, true] {
+    let (d, root) = watch_fx()
+    let parent = root.scope().child()
+    let owner = if ancestor { parent.child() } else { parent }
+    let runs = Ref(0)
+    let timer = d.timer(owner, () => runs.val += 1)
+    timer.start(20)
+    watch_frame(d, 100UL)
+    assert_eq(d.work_wait_ms(100UL, -1), 20)
+    // Cleanups and children both unwind in reverse order.
+    let later = if ancestor { parent.child() } else { owner }
+    let drew = Ref(false)
+    later.on_cleanup(() => {
+      watch_frame(d, 150UL)
+      drew.val = true
+    })
+    parent.dispose()
+    assert_true(drew.val)
+    assert_eq(runs.val, 0)
+    timer.start(1)
+    assert_false(timer.is_pending())
+    watch_frame(d, 200UL)
+    watch_frame(d, 250UL)
+    assert_eq(runs.val, 0)
+    assert_eq(d.work_wait_ms(250UL, -1), -1)
+  }
+}
+
+///|
+test "late hover, focus and layout readers start live and notify a surviving effect on disposal" {
+  let (d, root) = watch_fx()
+  let child = root.scope().child()
+  let node = @signal.NodeHandle::box(
+    child,
+    d.scene(),
+    2UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(100.0)).with_h(Pt(30.0)),
+  )
+  node.bind_control_flags(() => @engine.ctrl_focusable)
+  assert_true(root.append(node))
+  watch_frame(d, 1UL)
+  d.push_pointer(5.0, 5.0, Move)
+  assert_true(d.focus_id(node.id()))
+  watch_frame(d, 2UL)
+  let hover = d.watch_hover(node)
+  let focus = d.watch_focus(node)
+  let layout = d.watch_layout(node)
+  assert_true(hover() && focus())
+  assert_eq((layout().w, layout().h), (100.0F, 30.0F))
+  let seen = Ref((false, false, 0.0F, 0.0F))
+  root
+  .scope()
+  .effect(() => seen.val = (hover(), focus(), layout().w, layout().h))
+  watch_frame(d, 3UL)
+  assert_eq(seen.val, (true, true, 100.0F, 30.0F))
+  child.dispose()
+  watch_frame(d, 4UL)
+  assert_eq(seen.val, (false, false, 0.0F, 0.0F))
+}

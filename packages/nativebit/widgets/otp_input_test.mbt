@@ -220,3 +220,117 @@ test "disabled OTP rejects edits and exposes its error" {
   assert_false(f.on(60UL))
   assert_true(t.changes.is_empty() && t.complete.is_empty())
 }
+
+///|
+test "OTP AX SetValue replaces the entire code and completes once even under a mask" {
+  for masked in [false, true] {
+    let t = otp_fixture(masked~)
+    t.type_code("12")
+    for (text, want) in [("987654", "987654"), ("12345678", "123456")] {
+      let field = t.f.ax_by_key(60UL)
+      assert_true(t.f.driver.push_ax_action_packed(3, field.packed, value=text))
+      t.f.frame()
+      assert_eq(t.value.get(), want)
+    }
+    assert_eq(t.changes, ["12", "987654", "123456"])
+    assert_eq(t.complete, ["987654", "123456"])
+  }
+}
+
+///|
+test "a pasted OTP replaces a partial prefix, a clicked cell or a mid-code caret" {
+  for masked in [false, true] {
+    for position in ["end", "selected", "middle"] {
+      let t = otp_fixture(masked~)
+      t.type_code("1234")
+      if position == "selected" {
+        t.f.click_key(part_key_of(part_key_of(60UL, 0x43454C00UL), 1UL))
+        t.f.frame()
+      } else if position == "middle" {
+        t.edit(@engine.sel_move_left)
+        t.edit(@engine.sel_move_left)
+      }
+      assert_true(t.f.driver.push_paste("987654"))
+      t.f.frame()
+      assert_eq(t.changes, ["1234", "987654"])
+      assert_eq(t.complete, ["987654"])
+    }
+  }
+}
+
+///|
+test "a rejected OTP keystroke or composition leaves the selected digit selected" {
+  for ime in [false, true] {
+    let t = otp_fixture()
+    let d = t.f.driver
+    t.type_code("123456")
+    t.f.click_key(part_key_of(part_key_of(60UL, 0x43454C00UL), 1UL))
+    t.f.frame()
+    let before = d.ime_model().unwrap()
+    assert_eq((before.sel_start, before.sel_len), (1, 1))
+    if ime {
+      let session = d.ime_session()
+      assert_true(d.push_ime_marked("X", session~))
+      t.f.frame()
+      assert_true(d.push_ime_commit("X", session~))
+      t.f.frame()
+    } else {
+      t.type_code("X")
+    }
+    let after = d.ime_model().unwrap()
+    assert_eq((after.sel_start, after.sel_len), (1, 1))
+    assert_eq(after.text, "123456")
+    assert_eq(t.changes, ["123456"])
+    assert_eq(t.complete, ["123456"])
+    t.type_code("9")
+    assert_eq(t.value.get(), "193456")
+  }
+}
+
+///|
+test "OTP composition defers an outside code until refusal or cancellation" {
+  for finish in ["commit", "refused", "filtered", "cancel"] {
+    let t = otp_fixture(accept=finish != "refused")
+    let d = t.f.driver
+    let session = d.ime_session()
+    assert_true(d.push_ime_marked("１２３", session~))
+    t.f.frame()
+    t.value.set("98")
+    t.f.frame()
+    let model = d.ime_model().unwrap()
+    assert_eq(model.text, "１２３")
+    assert_eq(model.marked_len, 3)
+    assert_true(t.changes.is_empty())
+    let text = match finish {
+      "cancel" => ""
+      "filtered" => "X"
+      _ => "１２３"
+    }
+    d.push_ime_commit(text, session~) |> ignore
+    t.f.frame()
+    let expected = if finish == "commit" { "123" } else { "98" }
+    assert_eq(t.f.ax_by_key(60UL).value, expected)
+    assert_eq(t.value.get(), expected)
+    assert_eq(
+      t.changes,
+      if finish == "commit" || finish == "refused" {
+        ["123"]
+      } else {
+        []
+      },
+    )
+  }
+}
+
+///|
+test "a masked OTP keeps the caret at the end for Backspace and forward deletion" {
+  let t = otp_fixture(masked=true)
+  t.type_code("123456")
+  t.edit(@engine.sel_move_left)
+  t.edit(@engine.sel_move_to_beginning_of_line)
+  t.edit(@engine.sel_delete_word_forward)
+  assert_eq(t.changes, ["123456"])
+  t.edit(@engine.sel_move_to_beginning_of_line)
+  t.edit(@engine.sel_delete_backward)
+  assert_eq(t.changes, ["123456", "12345"])
+}

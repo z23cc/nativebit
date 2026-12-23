@@ -45,25 +45,39 @@ fn time_fixture(
 }
 
 ///|
-test "disabling a time field drops a digit that waits for its second" {
+fn alarm_changes(
+  f : Fx,
+  hour12~ : Bool = false,
+  enabled~ : () -> Bool = () => true,
+) -> Array[String] raise {
+  let value = f.scope.signal(clock_time(8, 30))
+  let changes = []
+  f.ui.time_field(
+    f.scope,
+    f.root,
+    30UL,
+    "Alarm",
+    () => value.get(),
+    t => {
+      changes.push(t.iso())
+      value.set(t)
+    },
+    hour12~,
+    enabled~,
+  )
+  |> ignore
+  f.ui.button(f.scope, f.root, 31UL, () => "Next", () => ()) |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  changes
+}
+
+///|
+test "disabled time field dims the pending digit, then commits it with the next segment" {
   for frames in [0, 1] {
     let f = fx()
-    let value = f.scope.signal(clock_time(9, 30))
     let enabled = f.scope.signal(true)
-    let changes = Ref(0)
-    f.ui.time_field(
-      f.scope,
-      f.root,
-      30UL,
-      "Alarm",
-      () => value.get(),
-      _ => changes.val += 1,
-      enabled=() => enabled.get(),
-    )
-    |> ignore
-    f.ui.button(f.scope, f.root, 31UL, () => "Next", () => ()) |> ignore
-    f.frame()
-    f.step_key(@engine.vk_tab)
+    let changes = alarm_changes(f, enabled=() => enabled.get())
     f.time_char('1')
     enabled.set(false)
     for _ in 0..<frames {
@@ -71,9 +85,56 @@ test "disabling a time field drops a digit that waits for its second" {
     }
     f.click_key(31UL)
     f.frame()
-    assert_eq(changes.val, 0)
-    assert_eq(f.ax_by_key(time_segment(0UL)).label, "Alarm hour, 09")
+    let hour = time_segment(0UL)
+    let rec = f.ax_by_key(hour)
+    assert_false(has(rec.flags, ax_enabled))
+    assert_eq(rec.label, "Alarm hour, 01")
+    let glyph = f.scene().children_ids(f.scene().find_unique_by_key(hour))[0]
+    assert_eq(
+      f.scene().text_of(glyph).unwrap().1.color,
+      f.ui.palette.get().text_disabled,
+    )
+    enabled.set(true)
+    f.frame()
+    assert_eq(f.ax_by_key(hour).label, "Alarm hour, 01")
+    f.click_key(time_segment(1UL))
+    f.frame()
+    f.time_char('4')
+    assert_true(changes.is_empty())
+    f.time_char('5')
+    assert_eq(changes, ["01:45:00"])
   }
+}
+
+///|
+test "invalid hour pairs keep the first digit and stay in the same segment" {
+  for
+    (hour12, first, second, draft, last, expected) in [
+      (false, '2', '4', "02", '3', "23:30:00"),
+      (false, '2', '9', "02", '3', "23:30:00"),
+      (true, '1', '3', "01", '2', "00:30:00"),
+      (true, '0', '0', "00", '9', "09:30:00"),
+    ] {
+    let f = fx()
+    let changes = alarm_changes(f, hour12~)
+    f.time_char(first)
+    f.time_char(second)
+    assert_true(changes.is_empty())
+    assert_true(f.on(time_segment(0UL)))
+    assert_eq(f.ax_by_key(time_segment(0UL)).label, "Alarm hour, " + draft)
+    f.time_char(last)
+    assert_eq(changes, [expected])
+    assert_true(f.on(time_segment(1UL)))
+  }
+}
+
+///|
+test "stepping a pending hour sends just the resulting time" {
+  let f = fx()
+  let changes = alarm_changes(f)
+  f.time_char('1')
+  f.step_key(@engine.vk_up)
+  assert_eq(changes, ["02:30:00"])
 }
 
 ///|

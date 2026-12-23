@@ -159,3 +159,67 @@ test "range slider stops at the other thumb and restores the pair on Escape, Can
     }
   }
 }
+
+///|
+test "release preserves an outside change to the other thumb, cancellation restores only the dragged thumb" {
+  for end in ["release", "cancel", "window"] {
+    let t = range_fixture()
+    let f = t.f
+    let r = f.key_rect(range_low)
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    f.driver.push_pointer(x, y, Down)
+    f.frame()
+    if end != "release" {
+      f.driver.push_pointer(x + 30.0, y, Move)
+      f.frame()
+      assert_true(t.value.get().0 > 20.0)
+    }
+    t.value.set((t.value.get().0, 95.0))
+    f.frame()
+    match end {
+      "cancel" => f.driver.push_pointer(x + 30.0, y, Cancel)
+      "window" => f.driver.push_window_focus(false)
+      _ => f.driver.push_pointer(x, y, Up)
+    }
+    assert_false(f.driver.dragging())
+    f.frame()
+    assert_eq(t.value.get(), (20.0, 95.0))
+    if end == "release" {
+      assert_true(t.changes.is_empty())
+      assert_eq(t.commits, [(20.0, 95.0)])
+    } else {
+      assert_true(t.commits.is_empty())
+    }
+  }
+}
+
+///|
+test "a slider whose caller declines changes commits the actual pair on key and release" {
+  let f = fx()
+  let changes = []
+  let commits = []
+  f.ui.range_slider(
+    f.scope,
+    f.root,
+    20UL,
+    "Price",
+    () => (20.0, 80.0),
+    pair => changes.push(pair),
+    on_commit=pair => commits.push(pair),
+    step=1.0,
+    max=100.0,
+  )
+  |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  f.step_key(@engine.vk_right)
+  assert_eq(changes, [(21.0, 80.0)])
+  let low = f.key_rect(range_low)
+  f.driver.push_pointer(low.x + 4.0, low.y + 4.0, Down)
+  f.driver.push_pointer(low.x + 30.0, low.y + 4.0, Move)
+  f.driver.push_pointer(low.x + 30.0, low.y + 4.0, Up)
+  f.frame()
+  assert_true(changes.length() > 1)
+  assert_eq(commits, [(20.0, 80.0), (20.0, 80.0)])
+}

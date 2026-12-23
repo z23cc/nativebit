@@ -171,3 +171,34 @@ test "Escape cancels recording before it closes the enclosing dialog" {
   f.step_key(@engine.vk_escape)
   assert_false(shown.get())
 }
+
+///|
+test "unrecordable layout keys cannot escape the recorder and focus loss stops it" {
+  for stop in ["Tab", "Escape", "window"] {
+    let f = fx()
+    let hits = Ref(0)
+    let chord = @engine.chord_key(@engine.mod_meta, 40U)
+    let key = @signal.KeyInput::key(40U, mods=@engine.mod_meta, chars="ж")
+    assert_true(f.driver.on_keys(f.root, () => [(chord, () => hits.val += 1)]))
+    let v = recorder(f)
+    let before = v.get()
+    f.driver.push_key(key) |> ignore
+    assert_eq(hits.val, 1)
+    f.step_key(@engine.vk_return)
+    f.driver.push_key(key) |> ignore
+    f.frame()
+    assert_eq(hits.val, 1)
+    assert_eq(f.ax_by_key(40UL).label, "Open, recording")
+    match stop {
+      "Tab" => {
+        f.step_key(@engine.vk_tab)
+        assert_true(f.on(41UL))
+      }
+      "Escape" => f.step_key(@engine.vk_escape)
+      _ => f.driver.push_window_focus(false)
+    }
+    f.frame()
+    assert_eq(f.ax_by_key(40UL).label, "Open, F1")
+    assert_eq(v.get(), before)
+  }
+}

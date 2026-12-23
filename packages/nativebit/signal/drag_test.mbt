@@ -451,3 +451,27 @@ test "a tracked drop zone follows accepted frames without becoming a drag source
   d.root_scope().dispose()
   assert_eq(bounds(), None)
 }
+
+///|
+test "window focus loss or Tab cancels drag once and disarms the release click" {
+  for tab in [false, true] {
+    let (d, node, _) = native_fixture()
+    let clicks = Ref(0)
+    assert_true(d.on_action(node, () => clicks.val += 1))
+    let log = drag_log(d, node)
+    assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+    let r = d.scene().abs_rect(node.id()).unwrap()
+    d.push_pointer(r.x + 4.0, r.y + 4.0, Down)
+    assert_true(d.dragging())
+    if tab {
+      d.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+    } else {
+      d.push_window_focus(false)
+    }
+    assert_false(d.dragging())
+    assert_true(drag_phases(log) == [Down, Cancel])
+    d.push_pointer(r.x + 4.0, r.y + 4.0, Up)
+    assert_true(drag_phases(log) == [Down, Cancel])
+    assert_eq(clicks.val, 0)
+  }
+}

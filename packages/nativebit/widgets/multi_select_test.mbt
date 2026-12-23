@@ -446,3 +446,75 @@ test "idle inputs request neither a frame nor a wakeup" {
   assert_false(f.driver.needs_frame())
   assert_eq(f.driver.work_wait_ms(5000UL, -1), -1)
 }
+
+///|
+test "multi select keeps missing keys out of AX and overflow and never removes them" {
+  let f = layered_fx()
+  let options = f.scope.signal([@widgets.SelectOption::new(1UL, "Lime")])
+  let selected : @signal.Signal[Array[UInt64]] = f.scope.signal([1UL, 99UL])
+  let changes = []
+  let model = f.scope.signal(@widgets.SelectModel::closed())
+  f.ui.multi_select(
+    f.scope,
+    f.root,
+    50UL,
+    "Fruit",
+    () => options.get(),
+    () => selected.get(),
+    keys => {
+      changes.push(keys)
+      selected.set(keys)
+    },
+    model,
+    max_tags=1,
+  )
+  |> ignore
+  f.frame()
+  assert_eq(f.ax_by_key(50UL).value, "Lime")
+  assert_false(input_scene_text(f.scene(), f.scene().root_id()).contains("+1"))
+  f.step_key(@engine.vk_tab)
+  f.step_key(@engine.vk_backspace)
+  assert_eq(selected.get(), [99UL])
+  assert_eq(f.ax_by_key(50UL).value, "")
+  f.step_key(@engine.vk_backspace)
+  assert_eq(changes, [[99UL]])
+  selected.set([1UL, 99UL])
+  f.frame()
+  f.step_key(@engine.vk_return)
+  f.click_key(part_key_of(50UL, 0x4D53434CUL))
+  f.frame()
+  assert_eq(changes, [[99UL], [99UL]])
+  f.step_key(@engine.vk_escape)
+  options.set(multi_options())
+  selected.set([1UL, 2UL, 4UL])
+  f.frame()
+  assert_eq(f.ax_by_key(50UL).value, "Lime, Apple, Grape")
+  options.set([@widgets.SelectOption::new(1UL, "Lime")])
+  f.frame()
+  assert_eq(f.ax_by_key(50UL).value, "Lime")
+  assert_false(input_scene_text(f.scene(), f.scene().root_id()).contains("+2"))
+  f.press(@engine.vk_backspace, mods=f.driver.primary_mod()) |> ignore
+  f.frame()
+  assert_eq(selected.get(), [2UL, 4UL])
+}
+
+///|
+test "Backspace edits the search query before removing a selected option" {
+  let t = multi_fixture([1UL, 2UL])
+  let f = t.f
+  t.search_ap()
+  let event = {
+    ..@signal.KeyInput::selector(@engine.sel_delete_backward),
+    key_code: @engine.vk_backspace,
+  }
+  for query in ["a", ""] {
+    assert_eq(f.driver.push_key(event), L1)
+    f.frame()
+    assert_eq(f.ax_by_key(combo_field).value, query)
+    assert_eq(t.selected.get(), [1UL, 2UL])
+  }
+  assert_eq(f.driver.push_key(event), L3)
+  f.frame()
+  assert_eq(t.selected.get(), [1UL])
+  assert_true(t.model.get().open && f.on(combo_field))
+}

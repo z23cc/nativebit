@@ -135,3 +135,67 @@ test "range calendar sorts either order, drops a half range on Escape and restar
   click_calendar_item(f, cal_day(14).iso())
   assert_eq(picks, [(3, 5), (4, 7), (11, 14)])
 }
+
+///|
+test "a mounted calendar day follows reactive availability in AX and accepts clicks only when enabled" {
+  for initial in [false, true] {
+    let f = fx()
+    let available = f.scope.signal(initial)
+    let picks = []
+    f.ui.calendar(
+      f.scope,
+      f.root,
+      10UL,
+      "Date",
+      () => Some(cal_day(1)),
+      d => picks.push(d.day),
+      selectable=d => d.day != 6 || available.get(),
+    )
+    |> ignore
+    f.frame()
+    let expected = []
+    for enabled in [initial, !initial, initial] {
+      available.set(enabled)
+      f.frame()
+      click_calendar_item(f, cal_day(6).iso(), enabled~)
+      if enabled {
+        expected.push(6)
+      }
+      assert_eq(picks, expected)
+    }
+  }
+}
+
+///|
+test "range calendar abandons an unavailable anchor or one superseded by the caller" {
+  for external in [false, true] {
+    let f = fx()
+    let selected : @signal.Signal[@widgets.DateRange?] = f.scope.signal(None)
+    let available = f.scope.signal(true)
+    let picks = []
+    f.ui.range_calendar(
+      f.scope,
+      f.root,
+      10UL,
+      "Stay",
+      () => selected.get(),
+      r => picks.push((r.start.day, r.end.day)),
+      min=cal_day(1),
+      selectable=d => d.day != 6 || available.get(),
+    )
+    |> ignore
+    f.frame()
+    click_calendar_item(f, cal_day(if external { 5 } else { 6 }).iso())
+    if external {
+      selected.set(Some(@widgets.DateRange::new(cal_day(10), cal_day(14))))
+    } else {
+      available.set(false)
+    }
+    f.frame()
+    let next = if external { 15 } else { 2 }
+    click_calendar_item(f, cal_day(next).iso())
+    assert_true(picks.is_empty())
+    click_calendar_item(f, cal_day(next + 1).iso())
+    assert_eq(picks, [(next, next + 1)])
+  }
+}

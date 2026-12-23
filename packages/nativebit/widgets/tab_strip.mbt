@@ -95,7 +95,7 @@ pub fn Ui::tab_strip(
     }
   })
   let root = self.add_box(sc, parent, key, layout={
-    ..@engine.LayoutStyle::default(),
+    ..@engine.LayoutStyle::default().with_max_w(Pct(100.0)),
     direction: Row,
     align_items: Center,
     flex_shrink: 1.0,

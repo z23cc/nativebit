@@ -115,7 +115,7 @@ fn Ui::fold_slot(
 
 ///|
 /// A row that may fold what does not fit: `node`, with the caller's key, name and role, and `row`,
-/// which holds the parts. In a column it is as wide as the column; in a row it asks for the width
+/// which holds the parts. In a column that stretches it, it is as wide as the column; elsewhere it asks for the width
 /// given to `Ui::fold_row_width` and shrinks from there. A percentage would do neither in a parent
 /// sized by its content: it then resolves to the width of the parts, and nothing ever folds.
 fn Ui::fold_row(
@@ -124,8 +124,9 @@ fn Ui::fold_row(
   parent : @signal.NodeHandle,
   key : UInt64,
 ) -> (@signal.NodeHandle, @signal.NodeHandle) {
+  // The limit holds in a column that does not stretch what is in it.
   let node = self.add_box(sc, parent, key, layout={
-    ..@engine.LayoutStyle::default(),
+    ..@engine.LayoutStyle::default().with_max_w(Pct(100.0)),
     direction: Column,
     flex_shrink: 1.0,
     overflow: Clip,

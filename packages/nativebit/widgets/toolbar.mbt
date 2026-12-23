@@ -234,7 +234,8 @@ fn Ui::toolbar_line(
 
 ///|
 /// The "…" button of a row whose overflow is a menu. The menu closes when `needed` stops holding,
-/// since its button is gone with it; focus that was on the button goes into `refuge()`.
+/// since its button is gone with it; focus that was on the button or in the menu goes into
+/// `refuge()`.
 fn Ui::menu_button_glyph(
   self : Ui,
   sc : @signal.Scope,
@@ -278,10 +279,14 @@ fn Ui::menu_button_glyph(
     keys=() => [(@engine.chord_key(0U, @engine.vk_down), () => set_open(true))],
   )
   self.driver.on_ax_expand(node, set_open) |> ignore
-  sc.effect(() => if !needed() || !enabled() { set_open(false) })
   let focus = self.driver.watch_focus(node)
   sc.effect(() => {
-    if !needed() && focus() {
+    // An open menu holds focus and would give it back to the button.
+    let lost = !needed() && (focus() || open.peek())
+    if !needed() || !enabled() {
+      set_open(false)
+    }
+    if lost {
       self.focus_soon(sc.graph().untrack(refuge))
     }
   })

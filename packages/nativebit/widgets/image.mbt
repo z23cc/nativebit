@@ -161,8 +161,7 @@ pub fn Ui::image(
     },
   )
   if alt != "" {
-    // There is no image role yet; a group is read with its label.
-    driver.set_ax_role(frame, Some(Group)) |> ignore
+    driver.set_ax_role(frame, Some(Image)) |> ignore
     driver.set_ax_label(frame, alt) |> ignore
   }
   frame
@@ -215,7 +214,7 @@ pub fn Ui::canvas(
   let node = self.add_box(sc, parent, key, layout~)
   self.driver.bind_canvas(node, draw)
   if alt != "" {
-    self.driver.set_ax_role(node, Some(Group)) |> ignore
+    self.driver.set_ax_role(node, Some(Image)) |> ignore
     self.driver.set_ax_label(node, alt) |> ignore
   }
   node

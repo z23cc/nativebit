@@ -113,8 +113,9 @@
 |---|---|---|
 | Progress | 有 | `progress`，含不确定状态 |
 | Plot、Charts | P35 | 依赖 P34 的路径 |
-| Image、GIF | P34 | 三个宿主已能绘制外部位图表面，缺解码、缓存和普通窗口接入 |
-| SVG、Path、Canvas | P34 | 用纯 MoonBit 光栅器画进位图表面，各宿主不另写路径着色器 |
+| Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF，按需解码、按预算缓存。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md) |
+| Canvas | 有 | `Ui::canvas`，应用按设备像素自绘，读到的信号变化时重画 |
+| SVG、Path | P34 | 用纯 MoonBit 光栅器画进位图表面，各宿主不另写路径着色器 |
 | Gradient、Pattern | P34 | 同上，方块的背景填充仍只有纯色 |
 | Rotation | P34 | 画布内可旋转，节点变换仍只有平移和缩放 |
 | Zoom pan、Media viewer | P36 | 依赖图片 |
@@ -122,11 +123,6 @@
 | Shader | P36 | 各平台着色语言不同，先做预置效果 |
 | Video | 宿主 | 使用系统解码器，经外部表面显示 |
 | Web view | 宿主 | 使用系统网页控件 |
-
-## 已知缺陷
-
-- 滚动区域里露在外面的控件，用 Tab 走不到。P33 改为聚焦时自动滚动到可见处。
-- 持有焦点的控件被移除后焦点丢失，下一次 Tab 从窗口开头重新开始。P33 改为从原位置继续。
 
 ## 查看组件
 

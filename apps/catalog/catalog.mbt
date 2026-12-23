@@ -60,6 +60,7 @@ fn pages() -> Array[Page] {
       build: navigation_page,
     },
     { id: 106UL, slug: "data", title: "Data", build: data_page, },
+    { id: 303UL, slug: "color", title: "Color", build: color_page, },
   ]
 }
 

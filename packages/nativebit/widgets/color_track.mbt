@@ -1,0 +1,315 @@
+///|
+fn color_keys(
+  adjust : (Double) -> Unit,
+  vertical : (Double) -> Unit,
+) -> Array[(UInt32, () -> Unit)] {
+  let keys = [
+    (@engine.chord_key(0U, @engine.vk_home), () => adjust(-1)),
+    (@engine.chord_key(0U, @engine.vk_end), () => adjust(1)),
+    (@engine.chord_key(0U, @engine.vk_page_up), () => vertical(0.1)),
+    (@engine.chord_key(0U, @engine.vk_page_down), () => vertical(-0.1)),
+  ]
+  for mod in [0U, @engine.mod_shift] {
+    let step = if mod == 0U { 0.01 } else { 0.1 }
+    keys.push((@engine.chord_key(mod, @engine.vk_left), () => adjust(-step)))
+    keys.push((@engine.chord_key(mod, @engine.vk_right), () => adjust(step)))
+    keys.push((@engine.chord_key(mod, @engine.vk_down), () => vertical(-step)))
+    keys.push((@engine.chord_key(mod, @engine.vk_up), () => vertical(step)))
+  }
+  keys
+}
+
+///|
+fn color_description(ch : ColorChannel, v : Double) -> String {
+  let unit = match ch {
+    Hue => "°"
+    Saturation | Lightness | Brightness | Alpha => "%"
+    _ => ""
+  }
+  ch.name() + " " + slider_default_format(v) + unit
+}
+
+///|
+fn Ui::color_space_before(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  grow : () -> Float,
+) -> Unit {
+  let node = self.add_box(sc, parent, 0UL)
+  node.bind_layout(() => {
+    ..@engine.LayoutStyle::default(),
+    flex_grow: grow(),
+  })
+}
+
+///|
+fn Ui::color_track(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  picker : ColorPicker,
+  space : ColorSpace,
+  ch : ColorChannel,
+  second : ColorChannel?,
+  vertical : Bool,
+  width : Float,
+  height : Float,
+) -> @signal.NodeHandle {
+  let node = self.add_box(sc, parent, key)
+  let enabled = picker.enabled
+  let read = () => picker.channels(space)
+  let area = second is Some(_)
+  let y = second.unwrap_or(ch)
+  let start : Ref[ColorEdit?] = Ref(None)
+  let cancel = () => {
+    if start.val is Some(origin) {
+      start.val = None
+      picker.send(origin, false)
+    }
+  }
+  node.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(Pt(width)).with_h(Pt(height)),
+    direction: Row,
+    flex_shrink: 0,
+  })
+  // Remove moving coordinates from the canvas dependency.
+  let fixed = sc.memo(() => {
+    let v = read().put(ch, 0)
+    let v = if area { v.put(y, 0) } else { v }
+    if ch == Alpha || y == Alpha {
+      v
+    } else {
+      { ..v, alpha: 100, }
+    }
+  })
+  node.bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      opacity: if enabled() {
+        1
+      } else {
+        0.45
+      },
+      bg: if enabled() {
+        let c = picker.value()
+        @nb.Color::rgb(c.r(), c.g(), c.b())
+      } else {
+        self.palette.get().bg_input
+      },
+    })
+  })
+  self.driver.bind_canvas(node, size => {
+    let base = fixed.get()
+    color_pixels(size, (fx, fy) => {
+      let v = base.at(ch, if vertical { fy } else { fx })
+      (if area { v.at(y, fy) } else { v }).to_color()
+    })
+  })
+  let fx = () => {
+    if vertical {
+      0.5F
+    } else {
+      Float::from_double(read().fraction(ch))
+    }
+  }
+  let fy = () => {
+    if vertical || area {
+      1.0F - Float::from_double(read().fraction(y))
+    } else {
+      0.5F
+    }
+  }
+  self.color_space_before(sc, node, fx)
+  let strip = self.add_box(sc, node, 0UL)
+  strip.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(Pt(16)),
+    direction: Column,
+  })
+  self.color_space_before(sc, node, () => 1.0F - fx())
+  self.color_space_before(sc, strip, fy)
+  let thumb = self.add_box(sc, strip, part_key(key, 0x5448554DUL))
+  thumb.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(Pt(16)).with_h(Pt(16)),
+    border_width: 2,
+  })
+  thumb.bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      bg: @nb.Color::rgb(255, 255, 255),
+      border_color: @nb.Color::rgb(32, 32, 32),
+      radius: @nb.Corners::all(8),
+    })
+  })
+  let dot = self.add_box(sc, thumb, 0UL)
+  dot.bind_layout(() => {
+    ..@engine.LayoutStyle::default(),
+    flex_grow: 1,
+    border_width: 2,
+  })
+  dot.bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      opacity: if enabled() {
+        1
+      } else {
+        0.45
+      },
+      bg: if enabled() {
+        picker.value()
+      } else {
+        self.palette.get().text_disabled
+      },
+      border_color: @nb.Color::rgb(255, 255, 255),
+      radius: @nb.Corners::all(6),
+    })
+  })
+  self.color_space_before(sc, strip, () => 1.0F - fy())
+  let set = (axis : ColorChannel, f : Double) => {
+    picker.apply(read().at(axis, f), true)
+  }
+  let step = (axis : ColorChannel, d : Double) => {
+    set(axis, read().fraction(axis) + d)
+  }
+  let bind = (target : @signal.NodeHandle, axis : ColorChannel) => {
+    target.bind_control_flags(() => control_flags(enabled(), 0U))
+    self.color_focus(target, enabled)
+    self.driver.set_ax_label(
+      target,
+      if area {
+        label + " " + axis.name()
+      } else {
+        label
+      },
+    )
+    |> ignore
+    sc.effect(() => {
+      let v = read()
+      self.driver.set_ax_role(
+        target,
+        Some(Slider(Float::from_double(v.fraction(axis)))),
+      )
+      |> ignore
+      self.driver.set_ax_value(target, color_description(axis, v.get(axis)))
+      |> ignore
+    })
+    self.driver.on_ax_step(
+      target,
+      n => step(axis, n.to_double() / 100),
+      small=0.01,
+      large=0.1,
+    )
+    |> ignore
+    self.driver.on_ax_set_range(target, f => set(axis, f.to_double())) |> ignore
+    self.driver.on_keys(
+      target,
+      () => {
+        guard enabled() else { return [] }
+        color_keys(d => step(ch, d), d => step(y, d))
+      },
+      repeat=arrow_repeats,
+    )
+    |> ignore
+  }
+  bind(node, ch)
+  if area {
+    bind(thumb, y)
+  }
+  self.driver.on_drag(node, ev => {
+    guard enabled() else {
+      start.val = None
+      return
+    }
+    match ev.phase {
+      Cancel => {
+        cancel()
+        return
+      }
+      Down => start.val = Some(picker.current.peek())
+      Move | Up => if start.val is None { return }
+    }
+    let fx = ((ev.x - ev.rect.x - 8) / (ev.rect.w - 16).max(1)).to_double()
+    let fy = 1.0 -
+      ((ev.y - ev.rect.y - 8) / (ev.rect.h - 16).max(1)).to_double()
+    let v = read().at(ch, if vertical { fy } else { fx })
+    let done = ev.phase is Up
+    if done {
+      start.val = None
+    }
+    picker.apply(if area { v.at(y, fy) } else { v }, done)
+  })
+  |> ignore
+  node
+}
+
+///|
+/// The first channel increases rightwards, the second upwards.
+pub fn Ui::color_area(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  picker : ColorPicker,
+  space~ : ColorSpace = Hsb,
+  x~ : ColorChannel = Saturation,
+  y~ : ColorChannel = Brightness,
+  width~ : Float = 240,
+  height~ : Float = 144,
+) -> @signal.NodeHandle {
+  let a = space.axis(x)
+  let b = space.axis(y)
+  let (_, middle, last) = space.axes()
+  self.color_track(
+    sc,
+    parent,
+    key,
+    label,
+    picker,
+    space,
+    a,
+    Some(if b != a { b } else if a == middle { last } else { middle }),
+    false,
+    width,
+    height,
+  )
+}
+
+///|
+/// A vertical track starts at the bottom.
+pub fn Ui::color_slider(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  picker : ColorPicker,
+  channel : ColorChannel,
+  space~ : ColorSpace = Hsb,
+  vertical~ : Bool = false,
+  length~ : Float = 240,
+) -> @signal.NodeHandle {
+  self.color_track(
+    sc,
+    parent,
+    key,
+    label,
+    picker,
+    space,
+    space.axis(channel),
+    None,
+    vertical,
+    if vertical {
+      22
+    } else {
+      length
+    },
+    if vertical {
+      length
+    } else {
+      22
+    },
+  )
+}

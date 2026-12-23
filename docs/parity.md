@@ -49,7 +49,7 @@
 | Multi-select、Tags | 有 | `multi_select`、`tag`、`tag_group`。标签单行横向滚动，换行显示后续再做 |
 | Shortcut input | 有 | `shortcut_input`、`chord_label` |
 | Range slider | 有 | `range_slider`，双滑块不交叉，可设最小间距 |
-| Color picker | P35 | 依赖 P34 的渐变 |
+| Color picker | 有 | [拾色器](color.md) `color_picker`、`color_button`，可单独组合面板、滑条、色样和输入框。屏幕取色由应用提供回调 |
 | Emoji picker | P35 | 三个宿主都已支持彩色字形，缺分类与检索数据 |
 | Wheel picker、Number pad | P35 | 触屏优先的控件 |
 

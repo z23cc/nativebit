@@ -36,6 +36,7 @@
 | 管理标签页与后台任务 | [模块订阅与生命周期](actions.md#模块订阅与生命周期)介绍文档身份、任务回执和资源释放 |
 | 并发任务、进度、持续事件和取消 | [任务组](phase7.md#79-并发任务组)按编号管理窗口内的任务 |
 | 发送 GET 或 JSON POST | [HTTP 接入](phase7.md#71-http)介绍 macOS 和 Web 适配器。独立示例 [RequestLab](../examples/README.md) 使用旧版 Elm 界面，复建需使用它锁定的 0.1.0 SDK |
+| 选择颜色、编辑 CSS 色值 | [拾色器](color.md) 介绍面板、通道、色样、取色回调和对比度 |
 | 显示图片和动图，或逐像素绘制画布 | [图片与画布](images.md) 介绍 `Ui::image`、`Ui::canvas`、图片缓存和三端宿主 |
 | 设置字重、对齐、省略号，混排样式和行内链接 | [文本样式](text.md) 介绍段落格式、样式区间和文本查询 |
 | 自定义控件外观、搜索选择器、弹层与菜单 | [Signal 控件](../packages/nativebit/widgets/pkg.generated.mbti) |

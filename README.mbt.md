@@ -1,12 +1,12 @@
 # NativeBit (`z23cc/nativebit`)
 
-NativeBit is a self-drawn UI framework for MoonBit. Build a retained scene with Signal, bind widget properties to application state and handle input with callbacks. The host receives drawing commands and publishes the accessibility tree for each accepted frame.
+NativeBit is a self-drawn UI framework for MoonBit. Write one view for macOS, Windows x64 and the Web. Signal binds widget properties to application state and updates a retained scene. Each host draws the scene and publishes an accessibility tree for each accepted frame.
 
-The [same workbench](apps/workbench_app/app.mbt) runs on macOS, Windows x64 and the Web. It includes a 100,000-row list, a multiline editor and a command palette. The desktop hosts draw with Metal or D3D11 and run without a bundled browser. iOS and Android are experimental [platform probes](#ios-and-android-probes).
+Try the [shared workbench](#run-the-shared-workbench) to scroll 100,000 rows, edit text and run commands from the keyboard. The desktop hosts draw with Metal or D3D11 and run without a bundled browser. iOS and Android are experimental [platform probes](#ios-and-android-probes).
 
-[Quick start](#quick-start) · [Signal and TSX](#signal-and-tsx) · [NativeBit Studio](#nativebit-studio) · [Gallery](#component-gallery) · [Log viewer](#standalone-log-viewer) · [Explorer](#file-and-log-explorer) · [RequestLab](https://github.com/z23cc/RequestLab) · [Platforms](#implementation-status) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [中文文档](docs/README.md)
+[Quick start](#quick-start) · [Signal and TSX](#signal-and-tsx) · [Studio](#nativebit-studio) · [Gallery](#component-gallery) · [Inspector](#inspect-a-frame) · [Platforms](#implementation-status) · [Benchmarks](#benchmarks) · [Build and test](#commands) · [中文文档](docs/README.md)
 
-**[Source SDK 0.2.0-rc.1](#local-source-sdk)** · Build a [Counter](#quick-start) for macOS, Windows x64 or Web from a source checkout or an extracted SDK. This release candidate is for local evaluation. The **0.2.0 Developer Preview** still needs device testing. See [platform status](#implementation-status) for the remaining device and accessibility checks.
+**[Source SDK 0.2.0-rc.1](#local-source-sdk)** is available for local evaluation from a source checkout or an extracted SDK. The **0.2.0 Developer Preview** still needs [device and accessibility checks](#implementation-status).
 
 **[Migrating from Elm](docs/README.md#升级到-signal)** · Replace the platform entries and port the view to Signal. Pin the exact SDK snapshot so the app and its host use the same interfaces.
 
@@ -16,10 +16,12 @@ The [same workbench](apps/workbench_app/app.mbt) runs on macOS, Windows x64 and 
 |---|---|
 | Build a desktop or Web app | [Run Counter](#quick-start) and see how the [Signal bindings](#quick-example) fit together |
 | Build a code editor | [Run Studio](#nativebit-studio) or embed the [editor](docs/editor.md) and [project scanner](docs/files.md#project-scans) in your own app |
-| Customize controls | [Signal widgets](packages/nativebit/widgets/) share keyboard behavior and accessibility across themes |
+| Style a panel | [Scope a theme](docs/phase7.md#局部主题与密度) with `Ui::with_theme` or use `Metrics::touch()` for larger controls |
+| Browse large datasets | Explore the [virtual tree](docs/headless.md#文件树) and [data grid](docs/headless.md#虚拟表格) in [Explorer](#file-and-log-explorer), or scroll the [log viewer](#standalone-log-viewer) |
+| Add commands and panels | [Register a window extension](#window-extensions) to share actions between shortcuts and the command palette |
 | Manage tabs and requests | [RequestLab](https://github.com/z23cc/RequestLab) demonstrates [concurrent requests](docs/phase7.md#79-并发任务组) on macOS and Web with its pinned 0.1.0 SDK |
 | Coordinate macOS and Windows peers | Run two counters on [macOS](docs/phase7.md#716-macos-多窗口) or [Windows](docs/phase7.md#717-windows-多窗口) with independent state and [send a message to the other window](apps/peers_app/app.mbt) |
-| Inspect a frame | Open the [macOS Inspector](docs/ui-testing.md#工作台-inspector) with Option+Command+I to browse accepted frames, select a component and trace input |
+| Inspect a frame | [Trace a click](#inspect-a-frame) in the macOS workbench and compare the component's layout with its position on screen |
 | Check an interaction | [Capture screenshots and replay UI tests](docs/ui-testing.md) in Chromium and WebKit, or capture a native macOS first frame |
 | Bind a form to a Webbit operation | Try the [Issues client](https://github.com/z23cc/op_binding/tree/main/examples/web_preview) with a local HTTP server |
 | Compare Signal and TSX | Run the [same workloads](#signal-and-tsx-benchmarks) and inspect frame output and timing separately |
@@ -46,6 +48,8 @@ Edit `app/counter.mbt` in the generated project. The `check` command tests a cli
 - Desktop `run` selects the system host and rebuilds its native library. Click the counter to increment it. Close the window to return to the shell. The macOS entry also handles Cmd+Q. The Windows SDK entry passed the x64 MSVC and WARP checks. Interactive desktop validation remains open. Use `python scripts/nativebit.py probe "../Counter Example" --warp` on Windows to test offscreen drawing and a synthetic click.
 - Web `run` prints a local URL. Open it in a browser with Wasm-GC support. Press Ctrl+C in the terminal to stop the server. Only the generated site is served.
 
+For [automatic reload on save](docs/dev-restart.md), run `python3 scripts/nativebit.py dev "../Counter Example" --target web`. The URL stays the same across edits. If a build fails, the browser shows diagnostics over the last successful build, or on a recovery page if the first build failed. Save a fix to reload the app.
+
 Builds use the SDK containing the CLI. The CLI creates a temporary workspace under the project's `_build/` and leaves existing `moon.work` files alone. If your counter predates `nativebit.json` or lacks a platform entry, create a fresh project with `new` and copy your `app/` sources into it. Keep the new platform entries.
 
 ## Signal and TSX
@@ -64,7 +68,7 @@ Studio puts buffer navigation next to the window title and groups editing, file 
 
 ![NativeBit Studio with a native macOS toolbar above the file browser, editor and terminal](docs/studio-toolbar.png)
 
-[See project search with highlighted matches](docs/studio-search.png)
+[Project search with highlighted matches](docs/studio-search.png) · [Studio command palette](docs/studio-commands.png)
 
 ### Try it on a copy
 
@@ -86,8 +90,17 @@ NATIVEBIT_STUDIO_DRAFTS="$state_dir/drafts" \
 1. Open `demo.mbt` and add `// unique draft` on a new line. Leave it unsaved and switch to `view.mbt`.
 2. Press **⇧⌘F**, search for `unique draft` and press **Return**. Studio selects the text in the original draft. Press **⇧⌘F** again and replace the query with `Studio` to see matches across files. Use **↑** and **↓** to choose a result or **Esc** to cancel.
 3. Press **⌘S** in the editor to save. If another program changed the file, Studio keeps your draft and [reports a conflict](docs/studio.md#save-and-resolve-a-conflict). Use **⌘P** to find an open file by name and **⌘W** to close it.
+4. Drag the **Activity** tab to another group, then switch to the editor. Press **⇧⌘P**, type `Show Activity` and press **Return**. Studio selects the tab in its new group.
 
 [Project search](docs/studio.md#search-project-text) matches case-sensitive, single-line text and shows up to 200 results. The scanner reads regular UTF-8 files up to 128 KiB each. See [scan limits and exclusions](docs/files.md#project-scans) and [draft recovery](docs/studio.md#recover-drafts).
+
+### Window extensions
+
+[Studio](apps/studio/extensions.mbt) registers its project, editor and console with one `ExtensionHost[Msg]` per window. Each extension contributes typed commands and dockable panels. Extensions compile with the app and run in its process, so use trusted code only.
+
+1. Follow the [registration example](docs/actions.md#按窗口注册扩展) to define commands, shortcuts and panels. A duplicate extension name, command ID, shortcut or panel ID within the host rejects the entire installation.
+2. Call `bind_dock` after installing the initial extensions. Keep panel IDs stable so later changes preserve user moves and split ratios. See [workspace persistence](docs/workspace.md) for saving layouts.
+3. Use `uninstall` to release the extension's scope. A shortcut callback captured before uninstall cannot invoke a replacement with the same command ID.
 
 ## Desktop examples
 
@@ -120,6 +133,18 @@ moon run --target native --release apps/workbench
 python scripts/build_windows_host.py --package
 ```
 
+Resize the [workbench](apps/workbench_app/view.mbt) below 640 points to stack the list and editor. The editor keeps focus and any active IME composition as the panes move. The buttons follow the system's reduced motion setting. See [responsive layout and transitions](docs/headless.md#响应式布局与动效) for `Ui::responsive_stack` and `Ui::transition`.
+
+### Inspect a frame
+
+1. In the macOS workbench, press **Option+Command+I** to open the [Inspector](docs/ui-testing.md#工作台-inspector). Click a control in the workbench, then select the event in **Trace**.
+2. The Inspector pauses on the last accepted frame at dispatch. If the target is available, **Box & Props** opens. Click the [geometry preview](docs/inspector-geometry.png) to compare layout, presented bounds and clipping.
+3. Use **Previous** and **Next** to compare frames. Check **Perf & Audit** for active springs and layout issues. Press **Live** to follow new frames. The workbench keeps running while you inspect history.
+
+The Inspector retains up to eight accepted frames and 128 input events. If a frame has expired, repeat the action. Events omit typed text, key codes and clipboard contents. Frame snapshots can include text previews.
+
+For scripted checks, the [Signal replay protocol](docs/ui-testing.md#signal-回放查询) supports `query inspector` and `query pick X Y`. Send `trace on` before the interaction, then `query trace` to read up to 64 events.
+
 ## Component Gallery
 
 Generate a standalone copy of the [gallery](apps/gallery_app/gallery.mbt) in a new directory. Edit `app/gallery.mbt` to change the view or update logic. The desktop and Web entry points share that file. The headless `probe` command is specific to the counter.
@@ -141,7 +166,7 @@ python3 scripts/nativebit.py run "../Gallery" --target web
 - In **Schedule**, open **Time zone** with Space or Enter. Press Down to move from London to Tokyo, skipping Paris. Page Up and Page Down move by one page while the list is open. The preview keeps London until you confirm with Enter or Space. Escape, Tab and clicking outside cancel the change.
 - In **Layers**, hover over or focus **Review changes** to see its tooltip. Press Escape to hide the tip, then open the dialog. Tab and Shift+Tab cycle between **Cancel** and **Save**. Escape returns focus to **Review changes**. Save shows a status message. Try **Show toast** twice, then **Dismiss toast**. In a wide window, open **Preview message**. Press Escape to return to the trigger or choose **Sync complete** to announce it.
 
-Use `Ui::segmented_control` for a few short, mutually exclusive choices, `Ui::radio_group` for longer labels, and `Ui::select` for large option sets. The [interaction guide](docs/actions.md) shows how to share shortcut labels and handlers across a window, its menus and its command palette.
+Use `Ui::segmented_control` for a few short choices, `Ui::radio_group` for longer labels and `Ui::select` for a fixed list. For [searchable choices](docs/headless.md#搜索和选择), `Ui::combo_box` opens a search field in a popup. To anchor custom content to a control, use [`Ui::popover`](docs/headless.md#弹层与菜单). Both popups require a layered root. The [interaction guide](docs/actions.md) shows how to share shortcut labels and handlers across a window, its menus and its command palette.
 
 All four templates use the Signal entry points and publish NBAX v5. Pair the Web build with the JavaScript host from the same SDK.
 
@@ -238,8 +263,6 @@ pub fn Counter::count(self : Counter) -> Int32 {
 
 See [the Gallery](apps/gallery_app/) for reusable [widgets](packages/nativebit/widgets/pkg.generated.mbti) and the [platform templates](templates/counter/) for how a host loads the app.
 
-Resize the [workbench](apps/workbench_app/view.mbt) below 640 points to stack the list and editor. The editor keeps its focus and composition as the panes move. Its buttons follow the system motion preference. See [responsive layout and transitions](docs/headless.md#响应式布局与动效) for the widget APIs.
-
 To test just the root package and the geometry example below, run `moon test --target all -p z23cc/nativebit`.
 
 ```mbt check
@@ -268,7 +291,12 @@ Open `_build/bench/compare_results.json` to check each workload. Signal supplies
 
 #### W2 · Scrolling 100,000 rows
 
-At [`d0d9b54`](https://github.com/z23cc/nativebit/commit/d0d9b54d5008682f073b5b508fdfe6bdb1ceff23), each TSX row owns its fixed template subtree. Scrolling no longer allocates a separate Signal handle and cleanup callback for every child. On an Apple M5 Max running macOS 27.3, TSX passed both W2 timing thresholds against Signal over 24 interleaved rounds. All 11,520 frames matched on visible text and normalized drawing commands. No measured scroll frame entered JavaScript.
+At [`8aaca52`](https://github.com/z23cc/nativebit/commit/8aaca52de86b17e8241294c20d96590407fa7f59), Signal and TSX matched on visible text and normalized drawing commands across 11,520 accepted frames. TSX passed both timing thresholds over 24 interleaved rounds on an Apple M5 Max running macOS 27.3.
+
+| Median of per-round p95s | Signal | TSX | Rounds with lower TSX time |
+|---|---:|---:|---:|
+| Thread CPU | 0.5241 ms | 0.5176 ms | 17 of 24 |
+| Elapsed | 0.5726 ms | 0.5671 ms | 15 of 24 |
 
 To repeat the W2 check after the [native setup](bench/bench_gate/README.md), run this from the repository root and inspect `verdict` in the output file.
 
@@ -277,7 +305,9 @@ MACOSX_DEPLOYMENT_TARGET=14.0 python3 -B bench/run_bench.py --mode compare \
   --workloads W2 --rounds 24 --out-json _build/bench/w2.json
 ```
 
-A separate 36-round comparison rotated the order of the two TSX versions and the Signal reference. Each value is the median of the per-round p95s, measured in milliseconds.
+#### W2 · Earlier TSX renderer comparison
+
+At [`d0d9b54`](https://github.com/z23cc/nativebit/commit/d0d9b54d5008682f073b5b508fdfe6bdb1ceff23), each TSX row owns its fixed template subtree. Scrolling no longer allocates a separate Signal handle and cleanup callback for every child. A separate 36-round comparison rotated the order of the two TSX versions and the Signal reference. Each value is the median of the per-round p95s, measured in milliseconds.
 
 | W2 metric | TSX before (`9d57bcb`) | TSX after (`d0d9b54`) | Signal (`d0d9b54`) |
 |---|---:|---:|---:|
@@ -346,14 +376,14 @@ The fourth case includes both reconciliation and layout. It alternates two prebu
 
 ### Web size budgets
 
-The two Web builds serve different purposes. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](apps/web_workbench/) includes the browser host, text input and accessibility.
+Local release measurements at [`8aaca52`](https://github.com/z23cc/nativebit/commit/8aaca52de86b17e8241294c20d96590407fa7f59) cover two Web builds. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](apps/web_workbench/) includes the browser host, text input and accessibility.
 
 | Local Signal release build | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 95,742 B | 98,200 B |
+| Preview Wasm, uncompressed | 95,796 B | 98,200 B |
 | Preview defined functions / imports | 479 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 574,473 B | 600,000 B |
-| Workbench assets, gzip | 225,088 B | 230,000 B |
+| Workbench Wasm, JS and HTML | 583,278 B | 600,000 B |
+| Workbench assets, gzip | 228,271 B | 230,000 B |
 
 The workbench build runs the MoonBit toolchain's `moon-wasm-opt` after linking. The browser tests, benchmark and local server use the optimized `_build/dist/web_workbench.wasm`. Moon's intermediate Wasm stays in its build cache. Keep both `moon` and `moon-wasm-opt` on PATH.
 
@@ -373,9 +403,10 @@ The [MoonBit workspace](moon.work) has seven modules. The root [moon.mod](moon.m
 | [engine](packages/nativebit/engine/) | Retained scene, layout, virtual lists, text editing, focus, animation, NBFP drawing packets and NBEX extensions |
 | [signal_host](packages/nativebit/signal_host/) and [runtime_abi](packages/nativebit/runtime_abi/) | Mounting, frame scheduling, input and host callbacks |
 | [tools/nb-tsx](tools/nb-tsx/) and [packages/runtime/quickjs](packages/runtime/quickjs/) | Optional TSX compiler and native JavaScript runtime |
-| [signal_work](packages/nativebit/signal_work/), [signal_inspector](packages/nativebit/signal_inspector/) and [signal_replay](packages/nativebit/signal_replay/) | Commands, tasks, inspection and script replay |
+| [signal_work](packages/nativebit/signal_work/), [signal_inspector](packages/nativebit/signal_inspector/) and [signal_replay](packages/nativebit/signal_replay/) | Tasks, accepted frame history, input tracing and script replay |
 | [signal](packages/nativebit/signal/) | Fine-grained signals, memos, scopes, order-preserving control flow, virtual list binding and the frame driver that writes straight into the retained scene |
-| [widgets](packages/nativebit/widgets/) | Text inputs, menus, command palette, lists, tabs and other Signal controls |
+| [widgets](packages/nativebit/widgets/) | Scoped themes, responsive layouts, transitions, text inputs, virtual trees, grids and command palettes |
+| [extensions](packages/nativebit/extensions/) | Window-scoped registration and removal of commands, shortcuts and dock panels |
 | [http](packages/nativebit/http/) | Portable request validation, JSON diagnostics, formatting and response types |
 | [dock/layout](packages/nativebit/dock/layout/), [dock/signal](packages/nativebit/dock/signal/) and [workspace](packages/nativebit/workspace/) | Split panes, tab groups, layout validation and workspace snapshots |
 | [filetree](packages/nativebit/filetree/) | Directory expansion, selection and visible rows |
@@ -560,6 +591,7 @@ For hardware validation, follow the [10-cycle Adreno and Mali procedure](docs/pr
 
 Start with the [documentation index](docs/README.md) for task-based navigation, [Windows acceptance](docs/windows-acceptance.md) for hardware checks or [browser tests](bench/web/README.md) for replay instructions.
 
+- [Themes and density](docs/phase7.md#局部主题与密度) · [Widgets and layouts](docs/headless.md) · [Window extensions](docs/actions.md#按窗口注册扩展) · [Inspector and replay](docs/ui-testing.md#工作台-inspector)
 - [Phase 9 · Project search, file saves and recovery](docs/phase9.md) · [Document API](docs/files.md#source-documents)
 - [Phase 8 · Editor, terminal and desktop integration](docs/phase8.md) · [Studio walkthrough](docs/studio.md)
 - [Phase 7 · Tasks, HTTP, themes, code text, SDK snapshots and UI testing](docs/phase7.md) · [Build and test results](docs/phase7.md#74-本地验证记录)

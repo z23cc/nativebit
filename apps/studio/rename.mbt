@@ -21,10 +21,16 @@ priv struct RenamePlan {
 }
 
 ///|
+priv struct RenameLookup {
+  name : String
+  snapshot : RenamePlan?
+}
+
+///|
 priv enum RenamePhase {
   Closed
   Prompt(String)
-  Pending(String)
+  Pending(RenameLookup)
   Preview(RenamePlan)
 }
 
@@ -101,16 +107,26 @@ fn Studio::preview_rename(self : Studio, session : LanguageSession) -> Unit {
       Prompt("Check the language service and reload the saved source."),
     )
   }
-  // Re-index disk siblings even when only another file changed since the last lookup.
+  session.request_rename({ name, snapshot: None, })
+}
+
+///|
+/// A rename response has no target versions. The first server discovers
+/// the target set. Only trust edits repeated by a fresh server started
+/// after capturing those files, with the same versions on both sides.
+fn LanguageSession::request_rename(
+  session : LanguageSession,
+  lookup : RenameLookup,
+) -> Unit {
   session.reset()
   session.index_ready = false
   session.checking = true
   session.status.set("Checking…")
-  dialog.phase.set(Pending(name))
+  session.rename.phase.set(Pending(lookup))
   session.query = Some({
     rpc_name: "textDocument/rename",
     revision: session.revision.get(),
-    offset: dialog.at,
+    offset: session.rename.at,
     id: None,
     answer: None,
   })
@@ -227,14 +243,36 @@ fn Studio::receive_rename(
   answer : Json,
 ) -> Unit {
   let dialog = session.rename
-  guard dialog.phase.peek() is Pending(name) else { return }
-  if self.rename_plan(session, answer, name) is Some(plan) {
-    dialog.phase.set(Preview(plan))
-  } else {
-    dialog.phase.set(
+  guard dialog.phase.peek() is Pending(lookup) else { return }
+  guard self.rename_plan(session, answer, lookup.name) is Some(plan) else {
+    return dialog.phase.set(
       Prompt("Cannot preview. Check the symbol, saved files and buffer limit."),
     )
   }
+  guard lookup.snapshot is Some(previous) else {
+    return session.request_rename({ ..lookup, snapshot: Some(plan), })
+  }
+  if !same_rename(previous, plan) {
+    return dialog.phase.set(
+      Prompt("Files changed during lookup. Preview again."),
+    )
+  }
+  dialog.phase.set(Preview(plan))
+}
+
+///|
+fn same_rename(before : RenamePlan, after : RenamePlan) -> Bool {
+  guard before.files.length() == after.files.length() else { return false }
+  for i, file in before.files {
+    let current = after.files[i]
+    guard file.path == current.path &&
+      file.disk.same_file(current.disk) &&
+      file.disk.version() == current.disk.version() &&
+      file.after == current.after else {
+      return false
+    }
+  }
+  true
 }
 
 ///|

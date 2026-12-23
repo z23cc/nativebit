@@ -31,7 +31,7 @@ fn Studio::rename_dialog(
       c.effect(() => {
         dialog.input.display() |> ignore
         let expected = match dialog.phase.get() {
-          Pending(name) => name
+          Pending(lookup) => lookup.name
           Preview(plan) => plan.name
           _ => return
         }
@@ -47,7 +47,12 @@ fn Studio::rename_dialog(
         () => {
           match dialog.phase.get() {
             Prompt(text) => text
-            Pending(_) => "Finding changes…"
+            Pending(lookup) =>
+              if lookup.snapshot is Some(_) {
+                "Checking file versions…"
+              } else {
+                "Finding changes…"
+              }
             Preview(plan) =>
               "\{plan.rows.length()} edits in \{plan.files.length()} files · Review before applying. Files stay unsaved."
             Closed => ""

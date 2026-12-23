@@ -328,8 +328,8 @@ fn LanguageSession::send_lookup(
     }
   }
   if rpc_name == "textDocument/rename" &&
-    self.rename.phase.peek() is Pending(name) {
-    params["newName"] = Json::string(name)
+    self.rename.phase.peek() is Pending(lookup) {
+    params["newName"] = Json::string(lookup.name)
   }
   if rpc_name == "textDocument/references" {
     params["context"] = { "includeDeclaration": true }

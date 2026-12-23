@@ -125,8 +125,14 @@ fn rename_identifier(name : String) -> Bool {
     | "while"
     | "with"
     | "using"
-    | "typealias"
-    | "traitalias"
+    | "and"
+    | "declare"
+    | "import"
+    | "letrec"
+    | "noraise"
+    | "readonly"
+    | "throw"
+    | "var"
     | "defer"
     | "where" => false
     _ => true

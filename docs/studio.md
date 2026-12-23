@@ -59,7 +59,7 @@ On a fresh toolchain, moon-lsp may need to check the standard library for every 
 ### Rename a symbol
 
 1. Save the affected files. With `NATIVEBIT_STUDIO_LSP` configured, put one caret inside a name in a project `.mbt` file and press **F2**.
-2. Enter a different name and press **Return** or **Preview**. Studio queries a fresh moon-lsp process for the declaration and its uses. Select a location to compare the old and new excerpts. Editing the new name invalidates the preview. **Escape** cancels.
+2. Enter a different name and press **Return** or **Preview**. Studio asks moon-lsp for the declaration and its uses, snapshots the affected files, then verifies the same edits with a fresh process. Each rename lookup has its own 45-second deadline. Select a location to compare the old and new excerpts. Editing the new name invalidates the preview. **Escape** cancels.
 3. Choose **Apply to buffers** to open the affected files as unsaved drafts. Studio checks each file again first. If any target changed, the whole operation stops. **⌘Z** undoes the rename in the current file. Use **⌘P** to switch buffers and **⌘S** to save each file you want to keep.
 
 This version accepts ASCII identifiers up to 128 characters, preserving the uppercase or lowercase naming convention. It supports plain `WorkspaceEdit.changes` replacements within the project. The entire edit must fit the 16 project buffer limit, 512 replacements and 128 KiB per file. Studio rejects overlapping edits, mismatched names and modified destinations. The preview reflects the server’s results. Check for naming conflicts and run `moon check` after saving.

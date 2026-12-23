@@ -2,12 +2,13 @@
 extern "C" fn pause_for_server(microseconds : UInt32) -> Int32 = "usleep"
 
 ///|
-fn start_fixture() -> @lsp.Client raise {
-  let root = "packages/nativebit/platform/macos/lsp"
-  let executable = @env.current_dir().unwrap() +
-    "/" +
-    root +
-    "/stdio_fixture.py"
+// ZIP extraction does not preserve executable bits. Never change the installed SDK.
+async fn start_fixture(root : String) -> @lsp.Client {
+  let executable = root + "/stdio_fixture.py"
+  let source = @fs.read_binary(
+    "packages/nativebit/platform/macos/lsp/stdio_fixture.py",
+  )
+  @fs.write_binary(executable, source, permission=0o700)
   guard @lsp.Client::start(executable, root) is Some(client) else {
     fail("could not start the stdio fixture")
   }
@@ -27,8 +28,10 @@ fn next_body(client : @lsp.Client) -> String raise {
 }
 
 ///|
-test "LSP queues UTF-8 frames and polls split and adjacent replies in order" {
-  let client = start_fixture()
+async test "LSP queues UTF-8 frames and polls split and adjacent replies in order" {
+  let root = @fs.tmpdir(prefix="nativebit-lsp")
+  defer @fs.remove(root, recursive=true)
+  let client = start_fixture(root)
   defer client.close()
   assert_true(client.alive())
   assert_true(client.poll() is None)
@@ -54,17 +57,21 @@ test "LSP queues UTF-8 frames and polls split and adjacent replies in order" {
 }
 
 ///|
-test "LSP rejects outgoing bodies over eight MiB by UTF-8 byte length" {
-  let client = start_fixture()
+async test "LSP rejects outgoing bodies over eight MiB by UTF-8 byte length" {
+  let root = @fs.tmpdir(prefix="nativebit-lsp")
+  defer @fs.remove(root, recursive=true)
+  let client = start_fixture(root)
   defer client.close()
   let body = "{\"method\":\"" + "é".repeat(4 * 1024 * 1024) + "\"}"
   assert_false(client.send(body))
 }
 
 ///|
-test "LSP closes on malformed or oversized lengths without waiting for a body" {
+async test "LSP closes on malformed or oversized lengths without waiting for a body" {
   for scenario in ["malformed", "oversized"] {
-    let client = start_fixture()
+    let root = @fs.tmpdir(prefix="nativebit-lsp")
+    defer @fs.remove(root, recursive=true)
+    let client = start_fixture(root)
     defer client.close()
     assert_true(client.send("{\"jsonrpc\":\"2.0\",\"method\":\"\{scenario}\"}"))
     for _ in 0..<500 {

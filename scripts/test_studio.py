@@ -86,8 +86,10 @@ class StudioSmokeTests(unittest.TestCase):
         self.assertEqual(self.demo.read_bytes(), DEMO_SOURCE, "demo source changed")
         self.assertEqual(self.unrelated.read_bytes(), UNRELATED_CONTENT, "unrelated file changed")
 
-    @unittest.skipUnless(shutil.which("moon-lsp"), "moon-lsp not installed")
     def test_language_service(self):
+        executable = shutil.which("moon-lsp")
+        if executable is None:
+            self.skipTest("moon-lsp not installed")
         project = self.root / "project space"
         project.mkdir()
         (project / "moon.mod").write_text('name = "local/studio_check"\n', encoding="utf-8")
@@ -100,7 +102,7 @@ class StudioSmokeTests(unittest.TestCase):
         subprocess.run(
             ["moon", "test", "--target", "native", "--deny-warn",
              "apps/studio/language_live_wbtest.mbt"],
-            env=dict(os.environ, NATIVEBIT_TEST_MOON_LSP=shutil.which("moon-lsp"),
+            env=dict(os.environ, NATIVEBIT_TEST_MOON_LSP=str(Path(executable).absolute()),
                      NATIVEBIT_TEST_LSP_ROOT=str(project)),
             cwd=REPO, check=True, timeout=90,
         )

@@ -101,6 +101,53 @@ test "two nodes with one key share a decode; the picture outlives them until the
 }
 
 ///|
+test "a picture ahead is decoded without a size, and another waits until it can be seen" {
+  let (driver, root, port) = canvas_window()
+  let images = @engine.MockImagePort::new()
+  driver.set_surface_host(Some(@signal.SurfaceHost::new(port, images~)))
+  let empty = (key : UInt64) => {
+    let node = @signal.NodeHandle::box(root.scope(), driver.scene(), key)
+    root.append(node) |> ignore
+    node
+  }
+  let next = driver.bind_image(
+    empty(2UL),
+    () => Data("next", png(8, 4)),
+    ahead=true,
+  )
+  let far = driver.bind_image(empty(3UL), () => Data("far", png(8, 4)))
+  for _ in 0..<3 {
+    canvas_frame(driver) |> ignore
+  }
+  assert_true(next() is Shown(_))
+  assert_true(far() is Loading(_))
+  assert_eq(images.decode_count(), 1)
+}
+
+///|
+test "a picture ahead that never comes holds nothing up, and one decoded ahead yields to the budget" {
+  let (driver, root, port) = canvas_window()
+  let images = @engine.MockImagePort::new()
+  driver.set_surface_host(Some(@signal.SurfaceHost::new(port, images~)))
+  let cache = @signal.ImageCache::new(budget_bytes=0L)
+  let add = (key : UInt64, source) => {
+    let node = @signal.NodeHandle::box(root.scope(), driver.scene(), key)
+    root.append(node) |> ignore
+    driver.bind_image(node, () => source, cache~, ahead=true) |> ignore
+  }
+  add(2UL, Load("never", _ => ()))
+  add(3UL, Data("next", png(8, 4)))
+  for _ in 0..<6 {
+    canvas_frame(driver) |> ignore
+  }
+  assert_false(driver.pictures_pending())
+  assert_false(driver.ext_needs_frame())
+  // Decoded once, dropped, and not asked for again before it is seen.
+  assert_eq(images.decode_count(), 1)
+  assert_eq(port.live_count(), 0)
+}
+
+///|
 test "a loader is asked once, its failure is a status, and reload asks again" {
   let (driver, root, port) = canvas_window()
   let images = @engine.MockImagePort::new()

@@ -137,6 +137,8 @@ priv struct ImageUse {
   mut sizes : Bool
   /// The picture itself is visible, and motion is not reduced.
   mut moving : Bool
+  /// To be decoded before it is seen. Once only: what the budget takes back waits to be seen.
+  mut ahead : Bool
 }
 
 ///|
@@ -430,8 +432,8 @@ fn ImageFile::status(self : ImageFile, entry : ImageEntry) -> ImageStatus {
 
 ///|
 /// What the entry should have decoded next: `0` for a picture in sight, `1` for
-/// the next frame of an animation, `2` for one a layout needs the size of, `-1`
-/// for nothing. Lower goes first.
+/// the next frame of an animation, `2` for one a layout needs the size of or that
+/// may be shown next, `-1` for nothing. Lower goes first.
 fn ImageFile::wants(self : ImageFile, entry : ImageEntry) -> Int32 {
   guard self.bytes is Some(_) &&
     self.error is None &&
@@ -442,7 +444,9 @@ fn ImageFile::wants(self : ImageFile, entry : ImageEntry) -> Int32 {
   if entry.surface is None {
     if entry.seen() {
       0
-    } else if entry.info is None && entry.uses.iter().any(u => u.sizes) {
+    } else if entry.uses
+      .iter()
+      .any(u => u.ahead || (u.sizes && entry.info is None)) {
       2
     } else {
       -1
@@ -679,6 +683,9 @@ fn ImageCache::finish(
     None => 1
   }
   entry.info = Some({ width_px: full.0, height_px: full.1, frames, })
+  for u in entry.uses {
+    u.ahead = false
+  }
   let cost = host.pixels.surface_bytes(w, h)
   if !entry.seen() && self.used_bytes() + cost > self.budget {
     entry.close_ticket()
@@ -984,6 +991,7 @@ priv struct ImageView {
   /// What decides whether the picture is in sight.
   frame : NodeHandle
   auto_size : Bool
+  ahead : Bool
   status : Signal[ImageStatus]
   use_ : ImageUse
   mut shows : (ImageFile, ImageEntry)?
@@ -1041,6 +1049,7 @@ fn ImageDesk::close(self : ImageDesk) -> Unit {
     v.use_.visible = false
     v.use_.sizes = false
     v.use_.moving = false
+    v.use_.ahead = false
   }
   self.cache.leave(self.mark)
 }
@@ -1108,6 +1117,7 @@ fn ImageDesk::pending(self : ImageDesk, d : SceneDriver) -> Bool {
   .any(v => {
     v.stale(d, host) ||
     (
+      !v.ahead &&
       host is Some(_) &&
       v.shows is Some((_, entry)) &&
       v.answer(d, host) is (Loading(_) | Shown(_)) &&
@@ -1136,6 +1146,9 @@ fn ImageDesk::pending(self : ImageDesk, d : SceneDriver) -> Bool {
 /// that the layout follows the picture: then a file whose size is not known is
 /// fetched out of sight too. An empty node counts as one.
 ///
+/// `ahead` loads and decodes the picture for the one likely to be shown next, after those a window
+/// shows. It never counts as seen: the budget may take it back, and no snapshot waits for it.
+///
 /// Where the window has no decoder or takes no surfaces the status is
 /// `Failed(Unavailable)`. The node's border and shadow are not drawn, and its
 /// `bg` shows until the picture is there. One picture per node.
@@ -1147,6 +1160,7 @@ pub fn SceneDriver::bind_image(
   max_side~ : Int32 = image_default_side,
   frame~ : NodeHandle = node,
   auto_size~ : Bool = false,
+  ahead~ : Bool = false,
 ) -> () -> ImageStatus {
   let scope = node.scope()
   let cache = match cache {
@@ -1158,8 +1172,9 @@ pub fn SceneDriver::bind_image(
     node,
     frame,
     auto_size,
+    ahead,
     status: scope.signal(Loading(None)),
-    use_: { fresh: true, visible: false, sizes: false, moving: false, },
+    use_: { fresh: true, visible: false, sizes: false, moving: false, ahead, },
     shows: None,
   }
   let status = () => view.status.get()
@@ -1207,6 +1222,7 @@ fn ImageView::show(
   }
   let file = self.cache.file(source.key())
   let entry = self.cache.entry(file, max_side)
+  self.use_.ahead = self.ahead
   entry.uses.push(self.use_)
   self.cache.supply(file, source)
   self.cache.touch(entry)
@@ -1233,12 +1249,12 @@ fn ImageView::sight(
 ) -> (Bool, Bool, Bool) {
   guard host is Some(host) else { return (false, false, false) }
   let id = self.frame.id()
-  let visible = d.scene.in_view(id, d.vw, d.vh)
+  let visible = !self.ahead && d.scene.in_view(id, d.vw, d.vh)
   let empty = !(d.scene.abs_rect(id) is Some(r) && r.w > 0.0 && r.h > 0.0)
   let moving = visible &&
     !d.is_still(host) &&
     d.scene.in_view(self.node.id(), d.vw, d.vh)
-  (visible, self.auto_size || empty, moving)
+  (visible, self.auto_size || self.ahead || empty, moving)
 }
 
 ///|

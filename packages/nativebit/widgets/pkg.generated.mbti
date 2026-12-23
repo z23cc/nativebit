@@ -848,6 +848,20 @@ pub struct StripTab {
 }
 pub fn StripTab::new(UInt64, String, dirty? : Bool, closable? : Bool, disabled? : Bool) -> Self
 
+pub struct SwipeAction {
+  label : String
+  run : (UInt64) -> Unit
+  tone : Tone
+  enabled : () -> Bool
+}
+pub fn SwipeAction::new(String, (UInt64) -> Unit, tone? : Tone, enabled? : () -> Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SwipeSide {
+  Leading
+  Trailing
+}
+
 pub(all) struct TableColumn {
   title : String
   width : TableWidth
@@ -987,6 +1001,7 @@ pub fn Ui::canvas(Self, @signal.Scope, @signal.NodeHandle, (@signal.CanvasSize) 
 pub fn Ui::card(Self, @signal.Scope, @signal.NodeHandle, (@signal.NodeHandle) -> Unit, title? : String, description? : String, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::carousel(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Int32, () -> Int32, (Int32) -> Unit, (@signal.Scope, @signal.NodeHandle, Int32) -> Unit, name? : (Int32) -> String, height? : Float, wrap? : Bool, auto_ms? : () -> Int32, enabled? : () -> Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::close_swipe_on_scroll(Self, @signal.Scope, @signal.NodeHandle, @signal.Signal[(UInt64, SwipeSide)?]) -> Unit
 pub fn Ui::code_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, CodeEditor, width~ : Float, height~ : Float, find_open? : () -> Bool, size? : () -> (Float, Float), assist? : EditorAssist) -> @signal.NodeHandle
 pub fn Ui::collapsible(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Bool, (Bool) -> Unit, (@signal.Scope, @signal.NodeHandle) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::color_area(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, space? : ColorSpace, x? : ColorChannel, y? : ColorChannel, width? : Float, height? : Float) -> @signal.NodeHandle
@@ -1060,6 +1075,7 @@ pub fn Ui::spacer(Self, @signal.Scope, @signal.NodeHandle) -> @signal.NodeHandle
 pub fn Ui::split_pane(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Float, (Float) -> Unit, on_commit? : (Float) -> Unit, min_pt? : Float, max_pt~ : Float, step_pt? : Float, page_pt? : Float, label? : String, enabled? : () -> Bool, handle_pt? : Float) -> SplitPane
 pub fn Ui::status_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, (BarSlots) -> Unit, label? : String) -> @signal.NodeHandle
 pub fn Ui::surface(Self, @signal.Scope, @signal.NodeHandle, layout? : @engine.LayoutStyle, paint? : (Palette) -> @engine.PaintStyle, deltas? : (Palette) -> Array[@engine.StateDelta], key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::swipe_row(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> UInt64, () -> String, @signal.Signal[(UInt64, SwipeSide)?], (@signal.Scope, @signal.NodeHandle) -> Unit, leading? : Array[SwipeAction], trailing? : Array[SwipeAction], on_press? : (UInt64) -> Unit, full_swipe? : Bool, enabled? : () -> Bool, menu_label? : String, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::tab_strip(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[StripTab], () -> UInt64, (UInt64) -> Unit, on_close? : (UInt64) -> Unit, on_move? : (UInt64, Int32) -> Unit, enabled? : () -> Bool, more_label? : String) -> @signal.NodeHandle
 pub fn Ui::table(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[TableColumn], Int32, (Int32, Int32) -> String, footer? : (Int32) -> String, action? : (Int32) -> Unit, action_label? : String, striped? : Bool, enabled? : () -> Bool, label? : String) -> @signal.NodeHandle
 pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, gap? : Float, focusable? : Bool) -> @signal.NodeHandle

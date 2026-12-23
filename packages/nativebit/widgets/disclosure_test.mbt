@@ -1,0 +1,209 @@
+///|
+test "accordion_toggle replaces or appends a missing key without mutating the input" {
+  let open = [2UL, 4UL]
+  assert_eq(@widgets.accordion_toggle([], 3UL), [3UL])
+  assert_eq(@widgets.accordion_toggle(open, 3UL), [3UL])
+  assert_eq(@widgets.accordion_toggle(open, 3UL, multiple=true), [2UL, 4UL, 3UL])
+  assert_eq(@widgets.accordion_toggle(open, 2UL, multiple=true), [4UL])
+  assert_eq(@widgets.accordion_toggle([2UL], 2UL), [])
+  assert_eq(@widgets.accordion_toggle([2UL], 2UL, collapsible=false), [2UL])
+  assert_eq(open, [2UL, 4UL])
+}
+
+///|
+test "collapsible exposes its next action and owns a fresh scope per opening" {
+  let f = fx()
+  let open = f.scope.signal(false)
+  let events = []
+  let header = f.ui.collapsible(
+    f.scope,
+    f.root,
+    10UL,
+    () => "Details",
+    () => open.get(),
+    v => open.set(v),
+    (sc, body) => {
+      events.push("build")
+      sc.on_cleanup(() => events.push("cleanup"))
+      f.ui.button(sc, body, 11UL, () => "Edit", () => ()) |> ignore
+    },
+  )
+  assert_eq(f.ax_of(header).label, "Expand Details")
+  assert_eq(events, [])
+  f.click(header)
+  assert_eq(f.ax_of(header).label, "Collapse Details")
+  assert_eq(events, ["build"])
+  assert_true(f.driver.focus_id(header.id()))
+  f.step_key(@engine.vk_space)
+  assert_false(open.get())
+  assert_eq(events, ["build", "cleanup"])
+  assert_false(f.scene().find_by_key(11UL).is_present())
+  f.step_key(@engine.vk_return)
+  assert_true(open.get())
+  assert_eq(events, ["build", "cleanup", "build"])
+  assert_eq(f.ax_by_key(11UL).label, "Edit")
+  assert_true(f.driver.push_ax_action(1, header.key()))
+  assert_eq(f.ax_of(header).label, "Expand Details")
+  assert_true(f.driver.push_ax_action(4, header.key()))
+  assert_eq(f.ax_of(header).label, "Collapse Details")
+  assert_true(f.driver.push_ax_action(4, header.key()))
+  f.frame()
+  assert_eq(events, ["build", "cleanup", "build", "cleanup", "build"])
+}
+
+///|
+test "closing a collapsible with focus inside returns focus to its header" {
+  let f = fx()
+  let open = f.scope.signal(true)
+  let header = f.ui.collapsible(
+    f.scope,
+    f.root,
+    10UL,
+    () => "Details",
+    () => open.get(),
+    v => open.set(v),
+    (sc, body) => f.ui.button(sc, body, 11UL, () => "Edit", () => ()) |> ignore,
+  )
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(11UL))
+  f.click(header)
+  f.frame()
+  assert_false(open.get())
+  assert_true(f.is_focused(header))
+}
+
+///|
+test "switching accordion sections disposes the old content and rebuilds it on return" {
+  let f = fx()
+  let open = f.scope.signal([11UL])
+  let events = []
+  let first = @widgets.AccordionItem::new(11UL, "Shipping", (sc, body) => {
+    events.push("build")
+    sc.on_cleanup(() => events.push("cleanup"))
+    f.ui.button(sc, body, 21UL, () => "Change", () => ()) |> ignore
+  })
+  let second = @widgets.AccordionItem::new(12UL, "Billing", (_, _) => ())
+  f.ui.accordion(
+    f.scope,
+    f.root,
+    10UL,
+    "Questions",
+    [first, second],
+    () => open.get(),
+    next => open.set(next),
+  )
+  |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(21UL))
+  f.click_key(12UL)
+  f.frame()
+  assert_eq(events, ["build", "cleanup"])
+  assert_true(f.on(12UL))
+  f.click_key(11UL)
+  f.frame()
+  assert_eq(events, ["build", "cleanup", "build"])
+  assert_eq(f.ax_by_key(21UL).label, "Change")
+}
+
+///|
+fn make_accordion(
+  f : Fx,
+  multiple~ : Bool = false,
+  collapsible~ : Bool = true,
+) -> @signal.Signal[Array[UInt64]] {
+  let open : @signal.Signal[Array[UInt64]] = f.scope.signal([])
+  let empty = (_ : @signal.Scope, _ : @signal.NodeHandle) => ()
+  f.ui.accordion(
+    f.scope,
+    f.root,
+    10UL,
+    "Questions",
+    [
+      @widgets.AccordionItem::new(11UL, "First", empty, disabled=true),
+      @widgets.AccordionItem::new(12UL, "Shipping", empty),
+      @widgets.AccordionItem::new(13UL, "Billing", empty, disabled=true),
+      @widgets.AccordionItem::new(14UL, "Returns", empty),
+      @widgets.AccordionItem::new(15UL, "Last", empty, disabled=true),
+    ],
+    () => open.get(),
+    next => open.set(next),
+    multiple~,
+    collapsible~,
+  )
+  |> ignore
+  open
+}
+
+///|
+test "accordion wraps through enabled headers without opening them" {
+  let f = fx()
+  let open = make_accordion(f)
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(12UL))
+  for
+    step in [
+      (@engine.vk_up, 14UL),
+      (@engine.vk_down, 12UL),
+      (@engine.vk_down, 14UL),
+      (@engine.vk_up, 12UL),
+      (@engine.vk_end, 14UL),
+      (@engine.vk_home, 12UL),
+    ] {
+    f.step_key(step.0)
+    assert_true(f.on(step.1))
+  }
+  assert_eq(open.get(), [])
+  for key in [11UL, 13UL, 15UL] {
+    assert_false(has_any(f.ax_by_key(key).flags, ax_enabled | ax_press))
+    f.click_key(key)
+    assert_eq(open.get(), [])
+    assert_false(f.driver.push_ax_action(1, key))
+    assert_false(f.driver.push_ax_action(4, key))
+    assert_eq(open.get(), [])
+  }
+}
+
+///|
+test "single accordion switches by Space and Return and names the AX action" {
+  let f = fx()
+  let open = make_accordion(f)
+  assert_eq(f.ax_by_key(12UL).label, "Expand Shipping")
+  f.step_key(@engine.vk_tab)
+  f.step_key(@engine.vk_space)
+  assert_eq(open.get(), [12UL])
+  assert_eq(f.ax_by_key(12UL).label, "Collapse Shipping")
+  f.step_key(@engine.vk_down)
+  f.step_key(@engine.vk_return)
+  assert_eq(open.get(), [14UL])
+  assert_eq(f.ax_by_key(12UL).label, "Expand Shipping")
+  assert_true(f.driver.push_ax_action(4, 12UL))
+  assert_eq(open.get(), [12UL])
+  assert_eq(f.ax_by_key(14UL).label, "Expand Returns")
+  assert_true(f.driver.push_ax_action(1, 12UL))
+  assert_eq(open.get(), [])
+}
+
+///|
+test "multiple accordion lets a click close all but the last required section" {
+  let f = fx()
+  let open = make_accordion(f, multiple=true, collapsible=false)
+  f.frame()
+  f.click_key(12UL)
+  f.frame()
+  f.click_key(14UL)
+  assert_eq(open.get(), [12UL, 14UL])
+  f.frame()
+  f.click_key(12UL)
+  assert_eq(open.get(), [14UL])
+  f.frame()
+  f.click_key(14UL)
+  assert_eq(open.get(), [14UL])
+  assert_eq(f.ax_by_key(14UL).label, "Collapse Returns")
+  assert_true(f.driver.push_ax_action(5, 14UL))
+  assert_eq(open.get(), [14UL])
+}

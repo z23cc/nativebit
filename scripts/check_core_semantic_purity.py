@@ -23,6 +23,7 @@ PURE_PACKAGES = (
     f"{SDK}/markdown",
     f"{SDK}/graphemes",
     f"{SDK}/diff",
+    f"{SDK}/richdoc",
     f"{SDK}/cmd/main",
     f"{SDK}/engine",
     f"{SDK}/host",

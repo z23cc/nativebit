@@ -35,6 +35,7 @@ ROOTS = (
     f"{SDK}/vector",
     f"{SDK}/markdown",
     f"{SDK}/graphemes",
+    f"{SDK}/richdoc",
     f"{SDK}/engine",
     f"{SDK}/host",
     f"{SDK}/host/dialog_codec",

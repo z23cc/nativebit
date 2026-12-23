@@ -1,0 +1,211 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/richdoc"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Atom {
+  Picture(Picture)
+  Mention(Mention)
+}
+pub fn Atom::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub struct Block {
+  id : UInt64
+  levels : ReadOnlyArray[Level]
+  body : Body
+}
+pub fn Block::new(Body, levels? : Array[Level], id? : UInt64) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Body {
+  Paragraph(Inlines)
+  Heading(HeadingLevel, Inlines)
+  Code(String, String)
+  Divider
+  Picture(Picture)
+  Custom(Custom)
+}
+pub fn Body::inlines(Self) -> Inlines?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Custom {
+  kind : String
+  data : String
+  text : String
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Document {
+  blocks : ReadOnlyArray[Block]
+}
+pub fn Document::new(Array[Block]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct Edit {
+  from : Gap
+  to : Gap
+  removed : Slice
+  inserted : Slice
+  // private fields
+}
+pub fn Edit::map(Self, Pos, after~ : Bool) -> Pos
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Gap {
+  Before(UInt64)
+  At(Pos)
+  End
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HeadingLevel {
+  H1
+  H2
+  H3
+  H4
+  H5
+  H6
+}
+pub fn HeadingLevel::of(Int32) -> Self
+pub fn HeadingLevel::to_int(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Ink {
+  Tone(Tone)
+  Rgb(Rgb)
+}
+
+#derive(Eq, @debug.Debug)
+type Inlines
+pub fn Inlines::atom(Atom, style? : Style) -> Self
+pub fn Inlines::concat(Array[Self]) -> Self
+pub fn Inlines::is_empty(Self) -> Bool
+pub fn Inlines::length(Self) -> Int32
+pub fn Inlines::new(String, style? : Style) -> Self
+pub fn Inlines::plain_text(Self) -> String
+pub fn Inlines::runs(Self) -> ReadOnlyArray[Run]
+pub fn Inlines::slice(Self, Int32, Int32) -> Self
+pub fn Inlines::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Level {
+  Quote(UInt64)
+  Item(UInt64, Marker)
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Link {
+  url : String
+  title : String
+}
+pub fn Link::is_absolute(Self) -> Bool
+pub fn Link::new(String, title? : String) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Mark {
+  Bold
+  Italic
+  Underline
+  Strike
+  Code
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Marker {
+  Bullet
+  Ordered(Int32)
+  Task(Bool)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Mention {
+  kind : String
+  id : String
+  label : String
+}
+
+#derive(Eq, @debug.Debug)
+pub struct OutlineLevel {
+  level : Level
+  first : Bool
+  number : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Picture {
+  url : String
+  alt : String
+  title : String
+  width : Int32?
+  height : Int32?
+}
+pub fn Picture::new(String, alt? : String, title? : String, width? : Int32, height? : Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Pos {
+  text : UInt64
+  offset : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Rgb {
+  r : Byte
+  g : Byte
+  b : Byte
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Run {
+  start : Int32
+  end : Int32
+  style : Style
+  atom : Atom?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Slice {
+  head : Inlines
+  blocks : ReadOnlyArray[Block]
+}
+pub fn Slice::is_empty(Self) -> Bool
+pub fn Slice::text(Inlines) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Style {
+  bold : Bool
+  italic : Bool
+  underline : Bool
+  strike : Bool
+  code : Bool
+  link : Link?
+  color : Ink?
+  highlight : Ink?
+}
+pub fn Style::has(Self, Mark) -> Bool
+pub fn Style::plain() -> Self
+pub fn Style::with_mark(Self, Mark, Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Tone {
+  Gray
+  Red
+  Orange
+  Yellow
+  Green
+  Blue
+  Purple
+  Pink
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,285 @@
+///|
+pub(all) enum ScrollAlign {
+  Nearest
+  Start
+  Center
+  End
+}
+
+///|
+priv struct ScrollHook {
+  readers : Array[() -> Bool]
+  sync : () -> Bool
+}
+
+///|
+pub struct Scroll {
+  node : NodeHandle
+  priv driver : SceneDriver
+  priv pos : Signal[(Double, Double)]
+  priv size : Signal[(Double, Double)]
+  priv extent : Signal[(Double, Double)]
+  priv edges : Signal[(Bool, Bool, Bool, Bool)]
+  priv step : Ref[() -> Unit]
+  priv timer : Timer
+  priv reduced : () -> Bool
+}
+
+///|
+pub fn Scroll::offset(self : Scroll) -> (Double, Double) {
+  self.pos.get()
+}
+
+///|
+pub fn Scroll::viewport(self : Scroll) -> (Double, Double) {
+  self.size.get()
+}
+
+///|
+pub fn Scroll::content(self : Scroll) -> (Double, Double) {
+  self.extent.get()
+}
+
+///|
+/// Left, top, right, bottom.
+pub fn Scroll::at_edge(self : Scroll) -> (Bool, Bool, Bool, Bool) {
+  self.edges.get()
+}
+
+///|
+fn Scroll::sync(self : Scroll) -> Bool {
+  let scene = self.driver.scene
+  let id = self.node.id()
+  guard self.node.is_alive() &&
+    scene.layout_rect(id) is Some(r) &&
+    scene.scroll_offset_d(id) is Some((x, y)) else {
+    return false
+  }
+  let (a, b) = scene.scroll_limits(id)
+  let w = r.w.to_double()
+  let h = r.h.to_double()
+  let p = self.pos.set_if_changed((x, y))
+  let v = self.size.set_if_changed((w, h))
+  let c = self.extent.set_if_changed(
+    if self.node.is_virtual_list() {
+      (w, b + h)
+    } else {
+      (r.content_w.to_double(), r.content_h.to_double())
+    },
+  )
+  let e = self.edges.set_if_changed((x <= 0.0, y <= 0.0, x >= a, y >= b))
+  p || v || c || e
+}
+
+///|
+pub fn SceneDriver::watch_scroll(
+  self : SceneDriver,
+  node : NodeHandle,
+  reduced_motion~ : () -> Bool = () => false,
+) -> Scroll {
+  let sc = node.scope()
+  let step : Ref[() -> Unit] = Ref(() => ())
+  let s : Scroll = {
+    node,
+    driver: self,
+    pos: sc.signal((0.0, 0.0)),
+    size: sc.signal((0.0, 0.0)),
+    extent: sc.signal((0.0, 0.0)),
+    edges: sc.signal((true, true, true, true)),
+    step,
+    timer: self.timer(sc, () => (step.val)()),
+    reduced: reduced_motion,
+  }
+  let readers = match self.scroll_hook {
+    Some(h) => h.readers
+    None => {
+      let readers : Array[() -> Bool] = []
+      self.scroll_hook = Some({
+        readers,
+        sync: () => {
+          let mut dirty = false
+          for read in readers {
+            if read() {
+              dirty = true
+            }
+          }
+          dirty
+        },
+      })
+      readers
+    }
+  }
+  let read = () => s.sync()
+  readers.push(read)
+  sc.on_cleanup(() => {
+    forget(readers, read)
+    if readers.is_empty() {
+      self.scroll_hook = None
+    }
+  })
+  s.sync() |> ignore
+  s
+}
+
+///|
+pub fn Scroll::set_offset(
+  self : Scroll,
+  x : Double,
+  y : Double,
+  smooth~ : Bool = false,
+) -> Unit {
+  let scene = self.driver.scene
+  let id = self.node.id()
+  guard self.node.is_alive() && scene.scroll_offset_d(id) is Some((a, b)) else {
+    return
+  }
+  self.timer.stop()
+  self.step.val = () => ()
+  if !smooth || (self.reduced)() {
+    scene.apply_scroll_request(id, x, y) |> ignore
+    return
+  }
+  let start = self.driver.frame_ms()
+  self.step.val = () => {
+    let elapsed = (self.driver.frame_ms() - start).to_double()
+    let t = if (self.reduced)() {
+      0.0
+    } else {
+      (1.0 - elapsed / 180.0).max(0.0)
+    }
+    scene.apply_scroll_request(
+      id,
+      x + (a - x) * t * t * t,
+      y + (b - y) * t * t * t,
+    )
+    |> ignore
+    if t > 0.0 {
+      self.timer.start(16)
+    } else {
+      self.step.val = () => ()
+    }
+  }
+  self.timer.start(16)
+}
+
+///|
+pub fn Scroll::scroll_by(
+  self : Scroll,
+  dx : Double,
+  dy : Double,
+  smooth~ : Bool = false,
+) -> Unit {
+  if self.driver.scene.scroll_offset_d(self.node.id()) is Some((x, y)) {
+    self.set_offset(x + dx, y + dy, smooth~)
+  }
+}
+
+///|
+fn scroll_delta(
+  start : Double,
+  len : Double,
+  view : Double,
+  align : ScrollAlign,
+) -> Double {
+  let end = start + len - view
+  match align {
+    Start => start
+    End => end
+    Center => (start + end) / 2.0
+    Nearest =>
+      if start < 0.0 && end < 0.0 {
+        start.max(end)
+      } else if start > 0.0 && end > 0.0 {
+        start.min(end)
+      } else {
+        0.0
+      }
+  }
+}
+
+///|
+fn Scroll::reveal(
+  self : Scroll,
+  id : @engine.StableId,
+  align : ScrollAlign,
+  smooth : Bool,
+) -> Unit {
+  let scene = self.driver.scene
+  let parent = self.node.id()
+  guard id != parent &&
+    scene.is_valid(id) &&
+    scene.ax_live_is_hidden(id, p => engine_unpack(p) == parent) &&
+    scene.abs_rect(parent) is Some(r) &&
+    scene.abs_rect(id) is Some(c) else {
+    return
+  }
+  self.scroll_by(
+    scroll_delta(
+      (c.x - r.x).to_double(),
+      c.w.to_double(),
+      r.w.to_double(),
+      align,
+    ),
+    scroll_delta(
+      (c.y - r.y).to_double(),
+      c.h.to_double(),
+      r.h.to_double(),
+      align,
+    ),
+    smooth~,
+  )
+}
+
+///|
+pub fn Scroll::into_view(
+  self : Scroll,
+  child : NodeHandle,
+  align~ : ScrollAlign = Nearest,
+  smooth~ : Bool = false,
+) -> Unit {
+  if physical_equal(child.scene(), self.driver.scene) {
+    self.reveal(child.id(), align, smooth)
+  }
+}
+
+///|
+fn Scroll::row(
+  self : Scroll,
+  top : Double,
+  height : Double,
+  align : ScrollAlign,
+  smooth : Bool,
+) -> Unit {
+  let (_, y) = self.pos.peek()
+  self.scroll_by(
+    0.0,
+    scroll_delta(top - y, height, self.size.peek().1, align),
+    smooth~,
+  )
+}
+
+///|
+pub fn Scroll::fixed_row(
+  self : Scroll,
+  list : VirtualListHandle,
+  index : Int32,
+  align~ : ScrollAlign = Nearest,
+  smooth~ : Bool = false,
+) -> Unit {
+  if list.id() == self.node.id() && index >= 0 && index < list.total_rows() {
+    self.row(index.to_double() * list.row_h, list.row_h, align, smooth)
+  }
+}
+
+///|
+pub fn Scroll::variable_row(
+  self : Scroll,
+  list : VarListHandle,
+  index : Int32,
+  align~ : ScrollAlign = Nearest,
+  smooth~ : Bool = false,
+) -> Unit {
+  if list.id() == self.node.id() && index >= 0 && index < list.total_rows() {
+    self.row(list.row_top(index), list.row_height(index), align, smooth)
+  }
+}

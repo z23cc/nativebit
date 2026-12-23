@@ -433,6 +433,7 @@ pub fn SceneDriver::viewport(Self) -> (Float, Float)
 pub fn SceneDriver::watch_focus(Self, NodeHandle) -> () -> Bool
 pub fn SceneDriver::watch_hover(Self, NodeHandle) -> () -> Bool
 pub fn SceneDriver::watch_layout(Self, NodeHandle) -> () -> @engine.LayoutRect
+pub fn SceneDriver::watch_scroll(Self, NodeHandle, reduced_motion? : () -> Bool) -> Scroll
 pub fn SceneDriver::watch_viewport(Self) -> (Float, Float)
 pub fn SceneDriver::window_active(Self) -> Bool
 pub fn SceneDriver::window_id(Self) -> UInt32
@@ -453,6 +454,27 @@ pub fn Scope::owns(Self, Self) -> Bool
 pub fn Scope::root(Graph) -> Self
 pub fn Scope::show_while(Self, () -> Bool) -> Unit
 pub fn[T] Scope::signal(Self, T) -> Signal[T]
+
+pub struct Scroll {
+  node : NodeHandle
+  // private fields
+}
+pub fn Scroll::at_edge(Self) -> (Bool, Bool, Bool, Bool)
+pub fn Scroll::content(Self) -> (Double, Double)
+pub fn Scroll::fixed_row(Self, VirtualListHandle, Int32, align? : ScrollAlign, smooth? : Bool) -> Unit
+pub fn Scroll::into_view(Self, NodeHandle, align? : ScrollAlign, smooth? : Bool) -> Unit
+pub fn Scroll::offset(Self) -> (Double, Double)
+pub fn Scroll::scroll_by(Self, Double, Double, smooth? : Bool) -> Unit
+pub fn Scroll::set_offset(Self, Double, Double, smooth? : Bool) -> Unit
+pub fn Scroll::variable_row(Self, VarListHandle, Int32, align? : ScrollAlign, smooth? : Bool) -> Unit
+pub fn Scroll::viewport(Self) -> (Double, Double)
+
+pub(all) enum ScrollAlign {
+  Nearest
+  Start
+  Center
+  End
+}
 
 type SecretBuffer
 pub fn SecretBuffer::apply_selector(Self, UInt32) -> Bool

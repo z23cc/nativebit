@@ -213,6 +213,7 @@ struct SceneDriver {
   mut trace : TraceHook?
   /// Timers and the hover, focus and layout readers (`watch.mbt`).
   mut watch : &WatchHooks?
+  mut scroll_hook : ScrollHook?
   mut watch_ctl : WatchCtl?
   /// Where the pointer was last, `None` once it left. Kept without `watch` too, for a hover reader
   /// that comes later.
@@ -315,6 +316,7 @@ pub fn SceneDriver::new(
     staged_ext: None,
     trace: None,
     watch: None,
+    scroll_hook: None,
     watch_ctl: None,
     pointer_at: None,
   }
@@ -729,6 +731,10 @@ fn[X : FramePoints] SceneDriver::stage_frame(
         self.flush_and_layout(shaper)
         converged = true
       }
+    }
+    if self.scroll_hook is Some(h) && (h.sync)() {
+      self.flush_and_layout(shaper)
+      converged = true
     }
     for list in self.lists {
       if list.converge() > 0 {

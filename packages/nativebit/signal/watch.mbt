@@ -50,6 +50,7 @@ priv struct NodeWatch[T] {
 priv struct WatchCtl {
   driver : SceneDriver
   timers : Array[Timer]
+  positions : Array[() -> Bool]
   hovers : Array[NodeWatch[Bool]]
   focuses : Array[NodeWatch[Bool]]
   window_rects : Array[NodeWatch[@nb.Rect]]
@@ -67,6 +68,7 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
       let ctl : WatchCtl = {
         driver: self,
         timers: [],
+        positions: [],
         hovers: [],
         focuses: [],
         window_rects: [],
@@ -338,7 +340,11 @@ impl WatchHooks for WatchCtl with fn refresh(self) {
 impl WatchHooks for WatchCtl with fn sync_state(self) {
   let hover = self.write(self.hovers, self.top)
   let focus = self.write(self.focuses, self.driver.owner_focus())
-  hover || focus
+  let mut changed = hover || focus
+  for update in self.positions {
+    changed = update() || changed
+  }
+  changed
 }
 
 ///|
@@ -413,4 +419,36 @@ impl WatchHooks for WatchCtl with fn suspend(self) {
 ///|
 impl WatchHooks for WatchCtl with fn window_focus(self, focused) {
   self.active.set_if_changed(focused) |> ignore
+}
+
+///|
+/// The pointer in local points, absent outside the node or behind a layer.
+pub fn SceneDriver::watch_pointer(
+  self : SceneDriver,
+  node : NodeHandle,
+) -> () -> (Float, Float)? {
+  let inside = self.watch_hover(node)
+  let sc = node.scope()
+  guard !sc.is_disposed() && physical_equal(self.scene, node.scene()) else {
+    return () => None
+  }
+  let ctl = self.watch_ctl()
+  let point : Signal[(Float, Float)?] = sc.signal(None)
+  let update = () => {
+    let coords = if inside() &&
+      self.pointer_at is Some((x, y)) &&
+      self.scene.abs_rect(node.id()) is Some(r) {
+      Some((x - r.x, y - r.y))
+    } else {
+      None
+    }
+    point.set_if_changed(coords)
+  }
+  sc.graph().untrack(update) |> ignore
+  ctl.positions.push(update)
+  sc.on_cleanup(() => {
+    forget(ctl.positions, update)
+    point.set(None)
+  })
+  () => point.get()
 }

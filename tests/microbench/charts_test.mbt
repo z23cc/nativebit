@@ -1,0 +1,17 @@
+///|
+test "chart layout, hit targets, clear and raster at 800 x 300 points @2x" {
+  let canvas = @vector.Canvas::new(try! @vector.Bitmap::new(1600, 600), scale=2)
+  for n in [1000, 10000] {
+    let values = Array::makei(n, i => {
+      let x = i.to_double() * 1000 / n.to_double()
+      300.0 + 200.0 * @math.sin(x * 0.03) + 40.0 * @math.sin(x * 0.13)
+    })
+    let p = @charts.line_chart(n, i => Some(values[i]))
+    vector_sample("chart redraw \{n}", () => {
+      canvas.clear()
+      p.frame(800, 300, scale=2).draw(canvas)
+    })
+    let f = p.frame(800, 300, scale=2)
+    vector_sample("chart hit \{n}", () => f.nearest(300, 120) |> ignore)
+  }
+}

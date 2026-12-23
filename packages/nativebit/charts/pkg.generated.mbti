@@ -1,0 +1,140 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/charts"
+
+import {
+  "z23cc/nativebit",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/vector",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn area_chart(Int32, (Int32) -> Double?, curve? : Curve) -> Plot
+
+pub fn band(categories? : Array[String], inner? : Double, outer? : Double, max_width? : Double, reverse? : Bool) -> Scale
+
+pub fn bar_chart(Int32, (Int32) -> Double?, horizontal? : Bool) -> Plot
+
+pub fn candlestick_chart(Int32, (Int32) -> Double?, (Int32) -> Double?, (Int32) -> Double?, (Int32) -> Double?) -> Plot
+
+pub fn categorical(Int32, dark? : Bool) -> @nativebit.Color
+
+pub fn chart(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> Plot, alt~ : String, key? : UInt64, height? : Float, enabled? : () -> Bool, interactive? : Bool, on_hover? : (Int32?) -> Unit, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
+
+pub fn grid() -> Mark
+
+pub fn heatmap(Int32, Array[String], Array[String], (Int32) -> Double?, (Int32) -> Double?, (Int32) -> Double?, dark? : Bool) -> Plot
+
+pub fn legend(@widgets.Ui, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> @nativebit.Color, visible? : () -> Bool, toggle? : (Bool) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
+
+pub fn line_chart(Int32, (Int32) -> Double?, curve? : Curve) -> Plot
+
+pub fn linear(domain? : (Double, Double), reverse? : Bool) -> Scale
+
+pub fn mark(Kind, (Int32) -> Double?, x? : (Int32) -> Double?, base? : (Int32) -> Double?, radius? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, curve? : Curve, secondary? : Bool, stack? : String, width? : Double) -> Mark
+
+pub fn plot(Int32, Array[Mark], x? : Scale, y? : Scale, y2? : Scale, align_ticks? : Bool, format_x? : (Double) -> String, format_y? : (Double) -> String, format_y2? : (Double) -> String, tooltip? : (Int32) -> String, label? : (Int32) -> String) -> Plot
+
+pub fn point(reverse? : Bool) -> Scale
+
+pub fn scatter_chart(Int32, (Int32) -> Double?, (Int32) -> Double?, radius? : (Int32) -> Double?) -> Plot
+
+pub fn sequential(Double, dark? : Bool) -> @nativebit.Color
+
+pub fn sparkline(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> (Int32, (Int32) -> Double?), alt~ : String, height? : Float, key? : UInt64) -> @signal.NodeHandle
+
+// Errors
+
+// Types and methods
+pub struct Axis {
+  scale : Scale
+  lo : Double
+  hi : Double
+  ticks : Array[Double]
+  width : Double
+  // private fields
+}
+pub fn Axis::position(Self, Double) -> Double
+
+pub(all) enum Curve {
+  Natural
+  Linear
+  Step
+}
+
+pub struct Frame {
+  hits : Array[Hit]
+  // private fields
+}
+pub fn Frame::draw(Self, @vector.Canvas) -> Unit
+pub fn Frame::nearest(Self, Double, Double) -> Int32?
+
+pub struct Hit {
+  row : Int32
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+  color : @nativebit.Color
+  // private fields
+}
+
+pub(all) enum Kind {
+  Line
+  Area
+  Bar
+  Rule
+  Dot
+  Cell
+  Grid
+}
+
+pub struct Mark {
+  kind : Kind
+  value : (Int32) -> Double?
+  x : (Int32) -> Double?
+  base : (Int32) -> Double?
+  radius : (Int32) -> Double?
+  color : ((Int32) -> @nativebit.Color)?
+  curve : Curve
+  secondary : Bool
+  stack : String?
+  width : Double
+}
+
+pub struct Plot {
+  rows : Int32
+  marks : Array[Mark]
+  x : Scale
+  y : Scale
+  y2 : Scale
+  align_ticks : Bool
+  format_x : ((Double) -> String)?
+  format_y : ((Double) -> String)?
+  format_y2 : ((Double) -> String)?
+  tooltip : (Int32) -> String
+  label : ((Int32) -> String)?
+}
+pub fn Plot::frame(Self, Double, Double, dark? : Bool, scale? : Double) -> Frame
+
+pub struct Scale {
+  kind : ScaleKind
+  domain : (Double, Double)?
+  reverse : Bool
+  inner : Double
+  outer : Double
+  cap : Double
+  categories : Array[String]
+}
+pub fn Scale::resolve(Self, Int32, Double, extent? : (Double, Double), vertical? : Bool) -> Axis
+
+pub(all) enum ScaleKind {
+  Point
+  Linear
+  Band
+}
+
+// Type aliases
+pub type Value = (Int32) -> Double?
+
+// Traits

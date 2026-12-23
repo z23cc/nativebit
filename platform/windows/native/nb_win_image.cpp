@@ -24,6 +24,9 @@ struct Picture {
   std::vector<uint8_t> bytes; // premultiplied BGRA8, rows of `w * 4`
   uint32_t w = 0;
   uint32_t h = 0;
+  // The size before it was scaled down.
+  uint32_t full_w = 0;
+  uint32_t full_h = 0;
 };
 
 struct Waker {
@@ -123,6 +126,8 @@ int32_t copy_scaled(IWICImagingFactory *factory, ComPtr<IWICBitmapSource> source
   }
   const uint32_t longest = std::max(w, h);
   const bool scales = longest > max_side;
+  out.full_w = w;
+  out.full_h = h;
   out.w = scales ? scaled_side(w, longest, max_side) : w;
   out.h = scales ? scaled_side(h, longest, max_side) : h;
   if (!fits_upload(out.w, out.h)) {
@@ -167,6 +172,8 @@ void turn(Picture &picture, uint32_t orientation) {
   Picture out;
   out.w = sideways ? h : w;
   out.h = sideways ? w : h;
+  out.full_w = sideways ? picture.full_h : picture.full_w;
+  out.full_h = sideways ? picture.full_w : picture.full_h;
   out.bytes.resize(picture.bytes.size());
   uint8_t *to = out.bytes.data();
   for (uint32_t y = 0; y < out.h; ++y) {
@@ -433,14 +440,16 @@ void nb_host_image_decode(int64_t app_handle, int32_t ticket, int32_t frame, int
   }
 }
 
-int32_t nb_host_image_poll(int64_t app_handle, int32_t ticket, int32_t *out_wh2) {
+int32_t nb_host_image_poll(int64_t app_handle, int32_t ticket, int32_t *out_wh4) {
   const auto job = job_from(app_handle, ticket);
-  if (!job || out_wh2 == nullptr) {
+  if (!job || out_wh4 == nullptr) {
     return NB_IMAGE_CORRUPT;
   }
   NbWinSrwReadGuard guard(&job->lock);
-  out_wh2[0] = static_cast<int32_t>(job->picture.w);
-  out_wh2[1] = static_cast<int32_t>(job->picture.h);
+  out_wh4[0] = static_cast<int32_t>(job->picture.w);
+  out_wh4[1] = static_cast<int32_t>(job->picture.h);
+  out_wh4[2] = static_cast<int32_t>(job->picture.full_w);
+  out_wh4[3] = static_cast<int32_t>(job->picture.full_h);
   return job->state;
 }
 

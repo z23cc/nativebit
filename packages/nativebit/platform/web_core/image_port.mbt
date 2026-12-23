@@ -14,6 +14,12 @@ fn host_image_w(ticket : Int32) -> Int32 = "host" "image_w"
 fn host_image_h(ticket : Int32) -> Int32 = "host" "image_h"
 
 ///|
+fn host_image_full_w(ticket : Int32) -> Int32 = "host" "image_full_w"
+
+///|
+fn host_image_full_h(ticket : Int32) -> Int32 = "host" "image_full_h"
+
+///|
 fn host_image_place(ticket : Int32, id : UInt32, gen : UInt32) -> Int32 = "host" "image_place"
 
 ///|
@@ -66,7 +72,12 @@ pub impl @engine.ImagePort for WebImagePort with fn decode(
 pub impl @engine.ImagePort for WebImagePort with fn poll(self, ticket) {
   match host_image_state(ticket) {
     0 => Pending
-    1 => Ready(host_image_w(ticket), host_image_h(ticket))
+    1 =>
+      Ready(
+        host_image_w(ticket),
+        host_image_h(ticket),
+        full=(host_image_full_w(ticket), host_image_full_h(ticket)),
+      )
     3 => Failed(Unsupported(self.formats.get_or_default(ticket, Gif)))
     _ => Failed(Corrupt)
   }

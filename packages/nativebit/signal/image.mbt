@@ -1,6 +1,12 @@
 ///|
 /// Pictures from files: a cache from keys to decoded surfaces, and the nodes
 /// that show them.
+///
+/// Three things are kept apart. An `ImageFile` is what a key stands for: the
+/// bytes, and the request for them. An `ImageEntry` is that file decoded at one
+/// size: the surface and the ticket it holds, each with the host that made it.
+/// An `ImageUse` is one node's interest in an entry: whether its window shows
+/// it. What to do next follows from these; nothing records it.
 
 ///|
 /// Where a picture comes from. The key names it in the cache, so one key always
@@ -11,9 +17,9 @@ pub(all) enum ImageSource {
   Key(String)
   /// The bytes of a PNG, JPEG, WebP or GIF file.
   Data(String, Bytes)
-  /// Asked for the bytes when the cache has none. The callback takes the answer
-  /// on the UI thread, at once or later; an `Err` carries the message of
-  /// `ImageError::NotLoaded`.
+  /// Asked for the bytes when the cache has none and a node needs them. The
+  /// callback takes the answer on the UI thread, at once or later; an `Err`
+  /// carries the message of `ImageError::NotLoaded`.
   Load(String, ((Result[Bytes, String]) -> Unit) -> Unit)
 }
 
@@ -35,7 +41,8 @@ pub fn ImageSource::key(self : ImageSource) -> String {
 }
 
 ///|
-/// A picture that is there: its own size, upright, and how many frames it has.
+/// What is known of a picture: its own size, upright, and how many frames it
+/// has.
 #derive(Eq, Debug)
 pub(all) struct ImageInfo {
   width_px : Int32
@@ -46,74 +53,114 @@ pub(all) struct ImageInfo {
 ///|
 #derive(Eq, Debug)
 pub(all) enum ImageStatus {
-  Loading
+  /// On its way, or out of sight and not started. The size is there as soon as
+  /// the file's header tells it, so a layout can make room for the picture.
+  Loading(ImageInfo?)
+  /// The picture has been decoded. It stays `Shown` while it is out of sight,
+  /// also when its surface went to the budget meanwhile.
   Shown(ImageInfo)
   Failed(@engine.ImageError)
 }
 
 ///|
-priv enum ImageStage {
-  /// Without bytes, and nobody asked for them yet.
-  Empty
-  /// The loader has been asked.
-  Asked
-  /// Has bytes, waits for a decode.
-  Queued
-  Decoding
-  Ready
-  Broken(@engine.ImageError)
+priv struct ImageFile {
+  serial : Int32
+  key : String
+  /// Given with `ImageCache::put`: it stays without a node.
+  mut pinned : Bool
+  mut load : (((Result[Bytes, String]) -> Unit) -> Unit)?
+  mut asking : Bool
+  /// Counts the requests. Only the answer to the last one counts, and none once
+  /// the file is dropped.
+  mut ask : Int32
+  mut bytes : Bytes?
+  mut header : @engine.ImageHeader?
+  /// It could not be loaded, or is no picture.
+  mut error : @engine.ImageError?
+  entries : Array[ImageEntry]
 }
 
 ///|
-/// Where the next frame of an animation is.
+/// A surface and the host whose context it lives in.
+priv struct HeldSurface {
+  host : SurfaceHost
+  surface : @engine.SurfaceRef
+  cost : Int64
+}
+
+///|
+/// A decoder ticket and the port that opened it.
+priv struct HeldTicket {
+  images : &@engine.ImagePort
+  id : Int32
+  /// The frame it decodes or has decoded.
+  mut frame : Int32
+  /// That frame is on the surface: the ticket is free for the next one.
+  mut taken : Bool
+}
+
+///|
+/// Where an animation is.
 priv struct Playback {
   mut frame : Int32
   /// When the frame shown has had its time, `None` before it was seen.
   mut due_ns : UInt64?
-  /// The ticket is on the frame after `frame`.
-  mut asked : Bool
   mut plays : Int32
   mut over : Bool
 }
 
 ///|
 priv struct ImageEntry {
-  id : String
-  key : String
   max_side : Int32
-  mut load : (((Result[Bytes, String]) -> Unit) -> Unit)?
-  mut asks : Int32
-  mut bytes : Bytes?
-  mut header : @engine.ImageHeader?
-  mut stage : ImageStage
   mut info : ImageInfo?
-  mut ticket : Int32
-  mut surface : @engine.SurfaceRef?
-  mut surface_cost : Int64
+  /// It was decoded since the file last changed.
+  mut shown : Bool
+  /// The file could not be decoded.
+  mut error : @engine.ImageError?
   /// The device generation that had no room for the surface.
   mut refused_gen : UInt32?
+  mut surface : HeldSurface?
+  mut ticket : HeldTicket?
   mut play : Playback
-  mut watchers : Int32
+  uses : Array[ImageUse]
+  /// When a node last showed it, on the cache's clock.
   mut used_at : UInt64
-  /// Moves with what `status` answers.
-  mut version : Int32
 }
 
 ///|
-/// Decoded pictures by key. Over its budget it gives back the ones no node
-/// shows, least recently shown first; a picture on a node always stays.
+/// One node's interest in an entry, as of its window's last layout.
+priv struct ImageUse {
+  /// Not laid out yet: it may be about to be seen.
+  mut fresh : Bool
+  mut visible : Bool
+  /// The node takes its size from the picture.
+  mut sizes : Bool
+  /// Visible, and motion is not reduced.
+  mut moving : Bool
+}
+
+///|
+/// Decoded pictures by key. Over its budget it gives back what no window shows,
+/// longest out of sight first; a picture in sight always stays.
 ///
 /// Every window has one of its own (`SceneDriver::image_cache`). Windows of one
 /// run may share one made with `ImageCache::new`: a picture both show is
-/// decoded once and drawn from one surface.
+/// decoded once and drawn from one surface. A window uses such a cache while a
+/// node of it shows a picture of it; when the last window leaves, every surface
+/// goes, so a cache made for one page is freed with the page.
 struct ImageCache {
   budget : Int64
   max_pixels : Int64
-  files : Map[String, Bytes]
-  entries : Map[String, ImageEntry]
-  /// The windows that use the cache now. Any of them can create, write and
-  /// release its surfaces.
-  windows : Array[(SceneDriver, SurfaceHost)]
+  /// Every file, also one that `remove` took off its key while a node shows it.
+  files : Map[Int32, ImageFile]
+  keys : Map[String, ImageFile]
+  mut next_serial : Int32
+  /// The windows that use the cache now, each by the mark of its desk. Any of
+  /// them can create, write and release its surfaces.
+  windows : Array[(Ref[Bool], SurfaceHost)]
+  /// Surfaces nothing holds any more. A packet in flight may still name one, so
+  /// they go with the next frame.
+  trash : Array[HeldSurface]
   mut clock : UInt64
 }
 
@@ -127,8 +174,9 @@ pub let image_default_side : Int32 = 2048
 
 ///|
 /// `budget_bytes` counts surfaces as the window's `PixelPort::surface_bytes`
-/// does, plus the files they were decoded from. A file of more than
-/// `max_pixels` is refused before it is decoded.
+/// does, plus every file the cache holds, once each. Files given with `put`
+/// count but are never dropped for the budget. A file of more than `max_pixels`
+/// is refused before it is decoded.
 pub fn ImageCache::new(
   budget_bytes~ : Int64 = 134_217_728L,
   max_pixels~ : Int64 = @engine.image_max_pixels,
@@ -137,62 +185,62 @@ pub fn ImageCache::new(
     budget: budget_bytes,
     max_pixels,
     files: Map([]),
-    entries: Map([]),
+    keys: Map([]),
+    next_serial: 0,
     windows: [],
+    trash: [],
     clock: 0UL,
   }
 }
 
 ///|
 /// Gives the file behind `key`, for `ImageSource::Key`; it stays until `remove`.
-/// Nothing is decoded before a node shows it. Nodes showing the key already
+/// Nothing is decoded before a window shows it. Nodes showing the key already
 /// change to the new picture.
 pub fn ImageCache::put(self : ImageCache, key : String, bytes : Bytes) -> Unit {
-  self.files[key] = bytes
-  for entry in self.under(key) {
-    self.close_ticket(entry)
-    self.give(entry, bytes)
-  }
+  let file = self.file(key)
+  file.pinned = true
+  self.restart(file)
+  self.give(file, bytes)
   self.wake()
 }
 
 ///|
-/// Forgets the file and the pictures of `key`. A picture a node shows stays
-/// until the node lets go of it.
+/// Forgets the picture of `key`. A node showing it keeps it until the node lets
+/// go of it, and does not take up what is given for the key later; every other
+/// node starts over.
 pub fn ImageCache::remove(self : ImageCache, key : String) -> Unit {
-  self.files.remove(key)
-  for entry in self.under(key) {
-    if entry.watchers == 0 {
-      self.drop_entry(entry)
-    }
-  }
+  guard self.keys.get(key) is Some(file) else { return }
+  self.keys.remove(key)
+  file.pinned = false
+  self.drop_unused(file)
+  self.wake()
 }
 
 ///|
 /// Gets the picture again: from its loader if it has one, else from its bytes.
 /// This is the way back from a failed load.
 pub fn ImageCache::reload(self : ImageCache, key : String) -> Unit {
-  for entry in self.under(key) {
-    if entry.watchers == 0 {
-      self.drop_entry(entry)
-      continue
-    }
-    self.reset(entry)
-    if entry.load is Some(_) {
-      entry.bytes = None
-      entry.stage = Empty
-    }
-    entry.version = entry.version + 1
+  guard self.keys.get(key) is Some(file) else { return }
+  self.drop_unused(file)
+  self.restart(file)
+  if file.load is Some(_) {
+    file.bytes = None
+    file.header = None
+    file.error = None
   }
   self.wake()
 }
 
 ///|
-/// What the decoded pictures take now, shown ones included.
+/// What the cache holds now: surfaces, those in sight included, and files.
 pub fn ImageCache::used_bytes(self : ImageCache) -> Int64 {
   let mut sum = 0L
-  for _, entry in self.entries {
-    sum = sum + entry.cost()
+  for _, file in self.files {
+    sum = sum + file.cost()
+    for entry in file.entries {
+      sum = sum + entry.cost()
+    }
   }
   sum
 }
@@ -200,18 +248,11 @@ pub fn ImageCache::used_bytes(self : ImageCache) -> Int64 {
 ///|
 /// Pictures held, decoded or not.
 pub fn ImageCache::length(self : ImageCache) -> Int32 {
-  self.entries.length()
-}
-
-///|
-fn ImageCache::under(self : ImageCache, key : String) -> Array[ImageEntry] {
-  let found : Array[ImageEntry] = []
-  for _, entry in self.entries {
-    if entry.key == key {
-      found.push(entry)
-    }
+  let mut n = 0
+  for _, file in self.files {
+    n = n + file.entries.length()
   }
-  found
+  n
 }
 
 ///|
@@ -230,325 +271,463 @@ fn ImageCache::wake(self : ImageCache) -> Unit {
 }
 
 ///|
-fn ImageEntry::cost(self : ImageEntry) -> Int64 {
-  self.surface_cost +
-  (match self.bytes {
+fn ImageFile::cost(self : ImageFile) -> Int64 {
+  match self.bytes {
     Some(b) => b.length().to_int64()
     None => 0L
-  })
-}
-
-///|
-fn ImageEntry::status(self : ImageEntry) -> ImageStatus {
-  match (self.stage, self.info) {
-    (Broken(error), _) => Failed(error)
-    (_, Some(info)) => Shown(info)
-    (Empty, _) if self.load is None =>
-      Failed(NotLoaded("no image under \{self.key}"))
-    _ => Loading
   }
 }
 
 ///|
-fn ImageEntry::animated(self : ImageEntry) -> Bool {
-  self.header is Some(h) && h.delays_ms.length() > 1
+fn ImageEntry::cost(self : ImageEntry) -> Int64 {
+  match self.surface {
+    Some(s) => s.cost
+    None => 0L
+  }
 }
 
 ///|
-fn Playback::start() -> Playback {
-  { frame: 0, due_ns: None, asked: false, plays: 0, over: false, }
+/// The file `key` stands for, made when there is none.
+fn ImageCache::file(self : ImageCache, key : String) -> ImageFile {
+  if self.keys.get(key) is Some(file) {
+    return file
+  }
+  self.next_serial = self.next_serial + 1
+  let file : ImageFile = {
+    serial: self.next_serial,
+    key,
+    pinned: false,
+    load: None,
+    asking: false,
+    ask: 0,
+    bytes: None,
+    header: None,
+    error: None,
+    entries: [],
+  }
+  self.files[file.serial] = file
+  self.keys[key] = file
+  file
+}
+
+///|
+/// Takes what a node's source brings: a loader, or bytes where there are none.
+fn ImageCache::supply(
+  self : ImageCache,
+  file : ImageFile,
+  source : ImageSource,
+) -> Unit {
+  match source {
+    Load(_, load) => if file.load is None { file.load = Some(load) }
+    Data(_, bytes) => if file.bytes is None { self.give(file, bytes) }
+    Key(_) => ()
+  }
+}
+
+///|
+/// The file's bytes. One that is no picture, or too big a one, ends here.
+fn ImageCache::give(self : ImageCache, file : ImageFile, bytes : Bytes) -> Unit {
+  file.asking = false
+  file.bytes = Some(bytes)
+  file.header = None
+  file.error = None
+  file.header = Some(
+    @engine.read_image_header(bytes, max_pixels=self.max_pixels) catch {
+      error => {
+        file.error = Some(error)
+        return
+      }
+    },
+  )
+  for entry in file.entries {
+    entry.info = file.info()
+  }
+}
+
+///|
+fn ImageFile::info(self : ImageFile) -> ImageInfo? {
+  guard self.header is Some(header) &&
+    header.upright_size() is Some((width_px, height_px)) else {
+    return None
+  }
+  Some({ width_px, height_px, frames: header.delays_ms.length(), })
+}
+
+///|
+/// Every entry back to before its first decode.
+fn ImageCache::restart(self : ImageCache, file : ImageFile) -> Unit {
+  file.asking = false
+  for entry in file.entries {
+    self.give_back(entry)
+    entry.shown = false
+    entry.error = None
+    entry.info = file.info()
+  }
 }
 
 ///|
 fn ImageCache::entry(
   self : ImageCache,
-  source : ImageSource,
+  file : ImageFile,
   max_side : Int32,
 ) -> ImageEntry {
-  let key = source.key()
-  let id = "\{max_side}|\{key}"
-  let entry = match self.entries.get(id) {
-    Some(entry) => entry
-    None => {
-      let entry : ImageEntry = {
-        id,
-        key,
-        max_side,
-        load: None,
-        asks: 0,
-        bytes: None,
-        header: None,
-        stage: Empty,
-        info: None,
-        ticket: 0,
-        surface: None,
-        surface_cost: 0L,
-        refused_gen: None,
-        play: Playback::start(),
-        watchers: 0,
-        used_at: 0UL,
-        version: 0,
-      }
-      self.entries[id] = entry
-      entry
+  for entry in file.entries {
+    if entry.max_side == max_side {
+      return entry
     }
   }
-  if source is Load(_, load) && entry.load is None {
-    entry.load = Some(load)
+  self.clock = self.clock + 1UL
+  let entry : ImageEntry = {
+    max_side,
+    info: file.info(),
+    shown: false,
+    error: None,
+    refused_gen: None,
+    surface: None,
+    ticket: None,
+    play: Playback::start(),
+    uses: [],
+    used_at: self.clock,
   }
-  if entry.stage is Empty {
-    let known = match source {
-      Data(_, bytes) => Some(bytes)
-      _ =>
-        match self.files.get(key) {
-          Some(bytes) => Some(bytes)
-          None =>
-            self
-            .under(key)
-            .iter()
-            .find_first(e => e.bytes is Some(_))
-            .bind(e => e.bytes)
-        }
-    }
-    if known is Some(bytes) {
-      self.give(entry, bytes)
-    }
-  }
+  file.entries.push(entry)
   entry
 }
 
 ///|
-/// The entry has its file: a file that is no picture, or too big a one, ends here.
-fn ImageCache::give(
-  self : ImageCache,
-  entry : ImageEntry,
-  bytes : Bytes,
-) -> Unit {
-  entry.bytes = Some(bytes)
-  entry.info = None
-  entry.play = Playback::start()
-  entry.version = entry.version + 1
-  let header = @engine.read_image_header(bytes, max_pixels=self.max_pixels) catch {
-    error => {
-      entry.header = None
-      entry.stage = Broken(error)
-      return
+fn Playback::start() -> Playback {
+  { frame: 0, due_ns: None, plays: 0, over: false, }
+}
+
+///|
+/// Whether a window shows the entry.
+fn ImageEntry::seen(self : ImageEntry) -> Bool {
+  self.uses.iter().any(u => u.visible)
+}
+
+///|
+fn ImageFile::animated(self : ImageFile) -> Bool {
+  self.header is Some(h) && h.delays_ms.length() > 1
+}
+
+///|
+fn ImageFile::status(self : ImageFile, entry : ImageEntry) -> ImageStatus {
+  if self.error is Some(error) {
+    return Failed(error)
+  }
+  if entry.error is Some(error) {
+    return Failed(error)
+  }
+  match entry.info {
+    Some(info) if entry.shown => Shown(info)
+    info =>
+      if self.bytes is None && self.load is None {
+        Failed(NotLoaded("no image under \{self.key}"))
+      } else {
+        Loading(info)
+      }
+  }
+}
+
+///|
+/// What the entry should have decoded next: `0` for a picture in sight, `1` for
+/// the next frame of an animation, `2` for one a layout needs the size of, `-1`
+/// for nothing. Lower goes first.
+fn ImageFile::wants(self : ImageFile, entry : ImageEntry) -> Int32 {
+  guard self.bytes is Some(_) &&
+    self.error is None &&
+    entry.error is None &&
+    !(entry.ticket is Some({ taken: false, .. })) else {
+    return -1
+  }
+  if entry.surface is None {
+    if entry.seen() {
+      0
+    } else if entry.info is None && entry.uses.iter().any(u => u.sizes) {
+      2
+    } else {
+      -1
     }
-  }
-  entry.header = Some(header)
-  entry.stage = Queued
-}
-
-///|
-fn ImageCache::loaded(
-  self : ImageCache,
-  entry : ImageEntry,
-  ask : Int32,
-  answer : Result[Bytes, String],
-) -> Unit {
-  guard entry.stage is Asked && entry.asks == ask else { return }
-  match answer {
-    Ok(bytes) => self.give(entry, bytes)
-    Err(message) => {
-      entry.stage = Broken(NotLoaded(message))
-      entry.version = entry.version + 1
-    }
-  }
-  if entry.watchers == 0 {
-    self.unused(entry)
-  }
-  self.wake()
-}
-
-///|
-/// Whether `step` would move this entry on.
-fn ImageCache::has_work(
-  self : ImageCache,
-  entry : ImageEntry,
-  host : SurfaceHost,
-) -> Bool {
-  guard entry.watchers > 0 else { return false }
-  match entry.stage {
-    Empty => entry.load is Some(_)
-    Asked => false
-    Queued => self.decoding() < image_decode_lanes
-    Decoding =>
-      host.images is Some(images) && !(images.poll(entry.ticket) is Pending)
-    Ready =>
-      !(entry.surface is Some(s) &&
-      @engine.SurfacePort::is_alive(host.pixels, s))
-    Broken(OutOfMemory) =>
-      entry.refused_gen is Some(gen) && gen != host.pixels.device_gen()
-    Broken(_) => false
+  } else if self.animated() &&
+    !entry.play.over &&
+    entry.uses.iter().any(u => u.moving) {
+    1
+  } else {
+    -1
   }
 }
 
 ///|
-fn ImageCache::decoding(self : ImageCache) -> Int32 {
+/// Whether the loader should be asked: a node shows the picture, or needs its
+/// size.
+fn ImageFile::wants_bytes(self : ImageFile) -> Bool {
+  self.bytes is None &&
+  self.error is None &&
+  !self.asking &&
+  self.load is Some(_) &&
+  self.entries.iter().any(e => e.uses.iter().any(u => u.visible || u.sizes))
+}
+
+///|
+fn HeldSurface::alive(self : HeldSurface) -> Bool {
+  @engine.SurfacePort::is_alive(self.host.pixels, self.surface)
+}
+
+///|
+fn HeldTicket::pending(self : HeldTicket) -> Bool {
+  !self.taken && self.images.poll(self.id) is Pending
+}
+
+///|
+/// Whether something happened to the entry that `update` takes up: its first
+/// frame is decoded, the device took its surface, or has room again.
+fn ImageEntry::changed(self : ImageEntry, host : SurfaceHost) -> Bool {
+  match (self.surface, self.ticket) {
+    (Some(s), _) => !s.alive() && self.uses.iter().any(u => u.visible)
+    (None, Some(t)) => !t.taken && !t.pending()
+    (None, None) =>
+      self.error is Some(OutOfMemory) &&
+      self.refused_gen != Some(host.pixels.device_gen()) &&
+      self.seen()
+  }
+}
+
+///|
+/// Decodes on their way. Every one of them holds a lane, a first frame and the
+/// next frame of an animation alike.
+fn ImageCache::busy_lanes(self : ImageCache) -> Int32 {
   let mut n = 0
-  for _, entry in self.entries {
-    if entry.stage is Decoding {
-      n = n + 1
+  for _, file in self.files {
+    for entry in file.entries {
+      if entry.ticket is Some(t) && t.pending() {
+        n = n + 1
+      }
     }
   }
   n
 }
 
 ///|
-/// Asks loaders, starts decodes and takes finished ones.
-fn ImageCache::step(self : ImageCache) -> Unit {
-  guard self.host() is Some(host) else { return }
-  // A copy: a loader is app code.
-  let entries = self.entries.values().collect()
-  for entry in entries {
-    guard self.has_work(entry, host) else { continue }
-    match entry.stage {
-      Empty =>
-        if entry.load is Some(load) {
-          entry.asks = entry.asks + 1
-          entry.stage = Asked
-          let ask = entry.asks
-          load(answer => self.loaded(entry, ask, answer))
-        }
-      Decoding => self.finish(entry, host)
-      Ready | Broken(_) => {
-        // The device took the surface with it; the file is still here.
-        entry.stage = Queued
-        entry.surface = None
-        entry.surface_cost = 0L
-        entry.play = Playback::start()
+/// Whether `step` would do something now.
+fn ImageCache::ready(self : ImageCache) -> Bool {
+  guard self.host() is Some(host) else { return false }
+  if !self.trash.is_empty() {
+    return true
+  }
+  let mut waiting = false
+  for _, file in self.files {
+    if file.wants_bytes() {
+      return true
+    }
+    for entry in file.entries {
+      if entry.changed(host) {
+        return true
       }
-      _ => ()
-    }
-    if entry.stage is Queued && self.has_work(entry, host) {
-      self.start(entry, host)
+      waiting = waiting || file.wants(entry) >= 0
     }
   }
+  waiting && self.busy_lanes() < image_decode_lanes
 }
 
 ///|
-fn ImageCache::fail(
+/// One round of work after a layout: asks loaders, takes what was decoded,
+/// makes room and starts what is wanted next.
+fn ImageCache::step(self : ImageCache) -> Unit {
+  self.empty_trash()
+  guard self.host() is Some(host) else { return }
+  // Copies: a loader is app code.
+  for file in self.files.values().to_array() {
+    if file.wants_bytes() && file.load is Some(load) {
+      file.ask = file.ask + 1
+      file.asking = true
+      let ask = file.ask
+      load(answer => self.loaded(file, ask, answer))
+    }
+    for entry in file.entries.copy() {
+      if entry.changed(host) {
+        self.update(file, entry, host)
+      }
+    }
+  }
+  self.trim()
+  self.empty_trash()
+  self.pump()
+}
+
+///|
+fn ImageCache::loaded(
   self : ImageCache,
-  entry : ImageEntry,
-  error : @engine.ImageError,
+  file : ImageFile,
+  ask : Int32,
+  answer : Result[Bytes, String],
 ) -> Unit {
-  self.close_ticket(entry)
-  entry.stage = Broken(error)
-  entry.version = entry.version + 1
-}
-
-///|
-/// Opens the entry's file with the decoder and asks for `frame`.
-fn ImageEntry::decode(
-  self : ImageEntry,
-  host : SurfaceHost,
-  frame : Int32,
-) -> @engine.ImageError? {
-  guard host.images is Some(images) &&
-    self.bytes is Some(bytes) &&
-    self.header is Some(header) else {
-    return Some(Unavailable)
-  }
-  if self.ticket == 0 {
-    self.ticket = images.open(bytes, header.format)
-    if self.ticket == 0 {
-      return Some(OutOfMemory)
+  guard file.asking && file.ask == ask else { return }
+  match answer {
+    Ok(bytes) => self.give(file, bytes)
+    Err(message) => {
+      file.asking = false
+      file.error = Some(NotLoaded(message))
     }
   }
-  images.decode(
-    self.ticket,
-    frame~,
-    max_side=self.max_side.min(host.pixels.max_size()),
-  )
-  None
+  self.wake()
 }
 
 ///|
+fn ImageCache::update(
+  self : ImageCache,
+  file : ImageFile,
+  entry : ImageEntry,
+  host : SurfaceHost,
+) -> Unit {
+  match (entry.surface, entry.ticket) {
+    (Some(_), _) => {
+      // The device took the surface with it; the file is still here.
+      entry.surface = None
+      self.give_back(entry)
+    }
+    (None, Some(t)) => self.finish(file, entry, t, host)
+    (None, None) => entry.error = None
+  }
+}
+
+///|
+/// Starts wanted decodes while a lane is free. A picture in sight goes before
+/// the next frame of an animation, and that before one only a layout asks for.
+fn ImageCache::pump(self : ImageCache) -> Unit {
+  guard self.host() is Some(host) else { return }
+  let mut busy = self.busy_lanes()
+  for rank in 0..<3 {
+    for _, file in self.files {
+      for entry in file.entries {
+        if busy >= image_decode_lanes {
+          return
+        }
+        if file.wants(entry) == rank {
+          self.start(file, entry, host)
+          if entry.ticket is Some(t) && t.pending() {
+            busy = busy + 1
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
+/// Has the entry's next frame decoded: the first while it has no surface.
 fn ImageCache::start(
   self : ImageCache,
+  file : ImageFile,
   entry : ImageEntry,
   host : SurfaceHost,
 ) -> Unit {
-  match entry.decode(host, 0) {
-    Some(error) => self.fail(entry, error)
-    None => entry.stage = Decoding
+  guard host.images is Some(images) &&
+    file.bytes is Some(bytes) &&
+    file.header is Some(header) else {
+    return
   }
+  let ticket = match entry.ticket {
+    Some(t) => t
+    None => {
+      let id = images.open(bytes, header.format)
+      if id == 0 {
+        if entry.surface is None {
+          self.refuse(entry, host)
+        } else {
+          entry.play.over = true
+        }
+        return
+      }
+      let t : HeldTicket = { images, id, frame: 0, taken: false, }
+      entry.ticket = Some(t)
+      t
+    }
+  }
+  ticket.frame = if entry.surface is None {
+    0
+  } else {
+    (entry.play.frame + 1) % header.delays_ms.length()
+  }
+  ticket.taken = false
+  ticket.images.decode(
+    ticket.id,
+    frame=ticket.frame,
+    max_side=entry.max_side.min(host.pixels.max_size()),
+  )
 }
 
 ///|
+/// The first frame is decoded: gives it a surface. A picture out of sight that
+/// the budget has no room for only leaves its size.
 fn ImageCache::finish(
   self : ImageCache,
+  file : ImageFile,
   entry : ImageEntry,
+  ticket : HeldTicket,
   host : SurfaceHost,
 ) -> Unit {
-  guard host.images is Some(images) && entry.header is Some(header) else {
-    return
-  }
-  let (w, h) = match images.poll(entry.ticket) {
+  let (w, h, full) = match ticket.images.poll(ticket.id) {
     Pending => return
     Failed(error) => {
-      self.fail(entry, error)
+      entry.close_ticket()
+      entry.error = Some(error)
       return
     }
-    Ready(w, h) => (w, h)
+    Ready(w, h, full~) => (w, h, full)
   }
-  self.drop_surface(entry)
+  let frames = match file.header {
+    Some(header) => header.delays_ms.length()
+    None => 1
+  }
+  entry.info = Some({ width_px: full.0, height_px: full.1, frames, })
+  let cost = host.pixels.surface_bytes(w, h)
+  if !entry.seen() && self.used_bytes() + cost > self.budget {
+    entry.close_ticket()
+    return
+  }
   let surface = match host.pixels.create(w, h) {
-    Some(s) if write_image(host, entry.ticket, s, w, h) => s
+    Some(s) if write_image(host, ticket, s, w, h) => s
     made => {
       if made is Some(s) {
         @engine.SurfacePort::release(host.pixels, s)
       }
-      entry.refused_gen = Some(host.pixels.device_gen())
-      self.fail(entry, OutOfMemory)
+      self.refuse(entry, host)
       return
     }
   }
-  if !entry.animated() {
-    self.close_ticket(entry)
-  }
-  entry.surface = Some(surface)
-  entry.surface_cost = host.pixels.surface_bytes(w, h)
-  entry.refused_gen = None
+  entry.surface = Some({ host, surface, cost, })
+  entry.shown = true
   entry.play = Playback::start()
-  entry.stage = Ready
-  // The header has the size as stored; the decoder turned the picture upright.
-  let turned = (w > h && header.width_px < header.height_px) ||
-    (w < h && header.width_px > header.height_px)
-  entry.info = Some(
-    if turned {
-      {
-        width_px: header.height_px,
-        height_px: header.width_px,
-        frames: header.delays_ms.length(),
-      }
-    } else {
-      {
-        width_px: header.width_px,
-        height_px: header.height_px,
-        frames: header.delays_ms.length(),
-      }
-    },
-  )
-  entry.version = entry.version + 1
-  self.trim()
+  ticket.taken = true
+  if frames == 1 {
+    entry.close_ticket()
+  }
+}
+
+///|
+/// No room for the picture until the device changes.
+fn ImageCache::refuse(
+  self : ImageCache,
+  entry : ImageEntry,
+  host : SurfaceHost,
+) -> Unit {
+  self.give_back(entry)
+  entry.error = Some(OutOfMemory)
+  entry.refused_gen = Some(host.pixels.device_gen())
 }
 
 ///|
 fn write_image(
   host : SurfaceHost,
-  ticket : Int32,
+  ticket : HeldTicket,
   surface : @engine.SurfaceRef,
   w : Int32,
   h : Int32,
 ) -> Bool {
-  guard host.images is Some(images) else { return false }
-  images.place(ticket, surface) ||
+  ticket.images.place(ticket.id, surface) ||
   (
-    images.pixels(ticket) is Some(p) &&
+    ticket.images.pixels(ticket.id) is Some(p) &&
     p.width_px == w &&
     p.height_px == h &&
-    p.is_valid() &&
     host.pixels.upload(
       surface,
       { x: 0, y: 0, w, h, },
@@ -560,100 +739,98 @@ fn write_image(
 }
 
 ///|
-/// Whether the animation has something to do at `now_ns`: a frame to ask for,
-/// or one to show.
-fn ImageEntry::play_due(
-  self : ImageEntry,
-  host : SurfaceHost,
-  now_ns : UInt64,
-) -> Bool {
-  guard self.stage is Ready && self.animated() && !self.play.over else {
-    return false
+/// Whether the animation has a frame to show at `now_ns`, or has just come into
+/// sight.
+fn ImageEntry::play_due(self : ImageEntry, now_ns : UInt64) -> Bool {
+  guard self.surface is Some(_) && !self.play.over else { return false }
+  match self.play.due_ns {
+    None => true
+    Some(due) =>
+      now_ns >= due &&
+      self.ticket is Some(t) &&
+      !t.taken &&
+      !(t.images.poll(t.id) is Pending)
   }
-  let play = self.play
-  guard play.asked && play.due_ns is Some(due) else { return true }
-  now_ns >= due &&
-  host.images is Some(images) &&
-  !(images.poll(self.ticket) is Pending)
 }
 
 ///|
-/// Shows the frame that is due and has the one after it decoded ahead.
-fn ImageCache::play(
-  self : ImageCache,
-  entry : ImageEntry,
-  host : SurfaceHost,
+/// Shows the frame that is due.
+fn ImageEntry::play(
+  self : ImageEntry,
+  header : @engine.ImageHeader,
   now_ns : UInt64,
 ) -> Unit {
-  guard entry.play_due(host, now_ns) &&
-    entry.header is Some(header) &&
-    entry.surface is Some(surface) &&
-    host.images is Some(images) else {
-    return
-  }
-  let play = entry.play
-  let count = header.delays_ms.length()
+  guard self.play_due(now_ns) && self.surface is Some(held) else { return }
+  let play = self.play
   let hold = fn(frame : Int32) {
     header.delays_ms[frame].to_uint64() * 1_000_000UL
   }
-  let next = (play.frame + 1) % count
-  match play.due_ns {
-    None => play.due_ns = Some(now_ns + hold(play.frame))
-    Some(due) if play.asked && now_ns >= due =>
-      match images.poll(entry.ticket) {
-        Pending => return
-        Ready(w, h) if @engine.SurfacePort::size_px(host.pixels, surface) ==
-          Some((w, h)) => {
-          // Refused while the last frames are on their way to the screen: the
-          // next one tries again.
-          guard write_image(host, entry.ticket, surface, w, h) else { return }
-          play.frame = next
-          play.asked = false
-          if next == 0 {
-            play.plays = play.plays + 1
-          }
-          // In step with the clock, unless the picture was out of sight.
-          let on_time = due + hold(next)
-          play.due_ns = Some(
-            if on_time > now_ns {
-              on_time
-            } else {
-              now_ns + hold(next)
-            },
-          )
-          if header.plays > 0 &&
-            next == count - 1 &&
-            play.plays + 1 >= header.plays {
-            self.stop(entry)
-            return
-          }
-        }
-        // A frame that does not decode ends the animation where it is.
-        _ => {
-          self.stop(entry)
-          return
-        }
-      }
-    _ => ()
+  guard play.due_ns is Some(due) && self.ticket is Some(t) else {
+    play.due_ns = Some(now_ns + hold(play.frame))
+    return
   }
-  if !play.asked {
-    match entry.decode(host, (play.frame + 1) % count) {
-      Some(_) => self.stop(entry)
-      None => play.asked = true
+  // A frame that does not decode ends the animation where it is.
+  guard t.images.poll(t.id) is Ready(w, h, ..) &&
+    @engine.SurfacePort::size_px(held.host.pixels, held.surface) == Some((w, h)) else {
+    self.stop()
+    return
+  }
+  // Refused while the last frames are on their way to the screen: the next
+  // window frame tries again.
+  guard write_image(held.host, t, held.surface, w, h) else { return }
+  t.taken = true
+  play.frame = t.frame
+  if play.frame == 0 {
+    play.plays = play.plays + 1
+  }
+  // In step with the clock, unless the picture was out of sight.
+  let on_time = due + hold(play.frame)
+  play.due_ns = Some(
+    if on_time > now_ns {
+      on_time
+    } else {
+      now_ns + hold(play.frame)
+    },
+  )
+  if header.plays > 0 &&
+    play.frame == header.delays_ms.length() - 1 &&
+    play.plays + 1 >= header.plays {
+    self.stop()
+  }
+}
+
+///|
+fn ImageEntry::stop(self : ImageEntry) -> Unit {
+  self.play.over = true
+  self.close_ticket()
+}
+
+///|
+fn ImageEntry::close_ticket(self : ImageEntry) -> Unit {
+  if self.ticket is Some(t) {
+    t.images.close(t.id)
+    self.ticket = None
+  }
+}
+
+///|
+/// Gives back everything the entry holds, whatever it was doing.
+fn ImageCache::give_back(self : ImageCache, entry : ImageEntry) -> Unit {
+  entry.close_ticket()
+  if entry.surface is Some(s) {
+    self.trash.push(s)
+    entry.surface = None
+  }
+  entry.play = Playback::start()
+}
+
+///|
+fn ImageCache::empty_trash(self : ImageCache) -> Unit {
+  while self.trash.pop() is Some(s) {
+    if s.alive() {
+      @engine.SurfacePort::release(s.host.pixels, s.surface)
     }
   }
-}
-
-///|
-fn ImageCache::stop(self : ImageCache, entry : ImageEntry) -> Unit {
-  entry.play.over = true
-  self.close_ticket(entry)
-}
-
-///|
-fn ImageCache::watch(self : ImageCache, entry : ImageEntry) -> Unit {
-  entry.watchers = entry.watchers + 1
-  self.touch(entry)
 }
 
 ///|
@@ -663,124 +840,153 @@ fn ImageCache::touch(self : ImageCache, entry : ImageEntry) -> Unit {
 }
 
 ///|
-fn ImageCache::unwatch(self : ImageCache, entry : ImageEntry) -> Unit {
-  entry.watchers = entry.watchers - 1
-  self.touch(entry)
-  if entry.watchers == 0 {
-    self.unused(entry)
+/// A node lets go of the entry. A decoded picture stays warm for the next one;
+/// a load or a failure nobody waits for is forgotten, so a new node tries again.
+fn ImageCache::unwatch(
+  self : ImageCache,
+  file : ImageFile,
+  entry : ImageEntry,
+  use_ : ImageUse,
+) -> Unit {
+  if entry.uses.search_by(u => physical_equal(u, use_)) is Some(i) {
+    entry.uses.remove(i) |> ignore
   }
-}
-
-///|
-/// No node shows the entry: what it was doing stops, and it may be evicted.
-fn ImageCache::unused(self : ImageCache, entry : ImageEntry) -> Unit {
-  self.close_ticket(entry)
-  match entry.stage {
-    Decoding => entry.stage = Queued
-    Ready => entry.play.asked = false
-    // A new node tries a failed picture again.
-    Broken(_) | Empty => self.drop_entry(entry)
-    Asked | Queued => ()
+  self.touch(entry)
+  if entry.uses.is_empty() {
+    entry.close_ticket()
+    let listed = self.keys.get(file.key) is Some(f) && physical_equal(f, file)
+    if !listed ||
+      file.bytes is None ||
+      file.error is Some(_) ||
+      entry.error is Some(_) ||
+      (entry.surface is None && file.entries.length() > 1) {
+      self.drop_entry(file, entry)
+    } else if file.entries.iter().all(e => e.uses.is_empty()) {
+      file.load = None
+    }
   }
   self.trim()
+  self.empty_trash()
 }
 
 ///|
+fn ImageCache::drop_entry(
+  self : ImageCache,
+  file : ImageFile,
+  entry : ImageEntry,
+) -> Unit {
+  self.give_back(entry)
+  if file.entries.search_by(e => physical_equal(e, entry)) is Some(i) {
+    file.entries.remove(i) |> ignore
+  }
+  self.drop_file(file)
+}
+
+///|
+fn ImageCache::drop_unused(self : ImageCache, file : ImageFile) -> Unit {
+  for entry in file.entries.copy() {
+    if entry.uses.is_empty() {
+      self.drop_entry(file, entry)
+    }
+  }
+  self.drop_file(file)
+}
+
+///|
+/// Drops the file unless something needs it. A late answer finds it not asking.
+fn ImageCache::drop_file(self : ImageCache, file : ImageFile) -> Unit {
+  guard file.entries.is_empty() else { return }
+  file.load = None
+  file.asking = false
+  guard !file.pinned else { return }
+  self.files.remove(file.serial)
+  if self.keys.get(file.key) is Some(f) && physical_equal(f, file) {
+    self.keys.remove(file.key)
+  }
+}
+
+///|
+/// What dropping an entry no window shows would free: its surface, and the file
+/// when no node wants the picture and nothing else needs it.
+fn ImageFile::gain(self : ImageFile, entry : ImageEntry) -> Int64 {
+  if entry.uses.is_empty() && !self.pinned && self.entries.length() == 1 {
+    entry.cost() + self.cost()
+  } else {
+    entry.cost()
+  }
+}
+
+///|
+/// Back under the budget, as far as pictures out of sight can do it. One that a
+/// node still shows somewhere out of sight gives up its surface only.
 fn ImageCache::trim(self : ImageCache) -> Unit {
   let mut used = self.used_bytes()
   while used > self.budget {
-    let mut oldest : ImageEntry? = None
-    for _, entry in self.entries {
-      if entry.watchers == 0 &&
-        entry.cost() > 0L &&
-        !(oldest is Some(o) && o.used_at <= entry.used_at) {
-        oldest = Some(entry)
-      }
-    }
-    guard oldest is Some(entry) else { return }
-    used = used - entry.cost()
-    self.drop_entry(entry)
-  }
-}
-
-///|
-fn ImageCache::drop_entry(self : ImageCache, entry : ImageEntry) -> Unit {
-  self.close_ticket(entry)
-  self.drop_surface(entry)
-  self.entries.remove(entry.id)
-}
-
-///|
-fn ImageCache::drop_surface(self : ImageCache, entry : ImageEntry) -> Unit {
-  if entry.surface is Some(s) && self.host() is Some(host) {
-    @engine.SurfacePort::release(host.pixels, s)
-  }
-  entry.surface = None
-  entry.surface_cost = 0L
-}
-
-///|
-fn ImageCache::close_ticket(self : ImageCache, entry : ImageEntry) -> Unit {
-  if entry.ticket != 0 &&
-    self.host() is Some(host) &&
-    host.images is Some(images) {
-    images.close(entry.ticket)
-  }
-  entry.ticket = 0
-}
-
-///|
-/// Back to its file, as if never decoded.
-fn ImageCache::reset(self : ImageCache, entry : ImageEntry) -> Unit {
-  self.close_ticket(entry)
-  self.drop_surface(entry)
-  entry.info = None
-  entry.refused_gen = None
-  entry.play = Playback::start()
-  if entry.bytes is Some(_) && entry.header is Some(_) {
-    entry.stage = Queued
-  }
-}
-
-///|
-/// A window opens or closes. The last one takes every surface with it: they
-/// belong to the native context the windows shared.
-fn ImageCache::set_window(
-  self : ImageCache,
-  driver : SceneDriver,
-  host : SurfaceHost?,
-) -> Unit {
-  let at = self.windows.search_by(w => physical_equal(w.0, driver))
-  if at is Some(_) && host is None && self.windows.length() == 1 {
-    for _, entry in self.entries {
-      match entry.stage {
-        Decoding | Ready | Broken(OutOfMemory) => {
-          self.reset(entry)
-          entry.version = entry.version + 1
+    let mut oldest : (ImageFile, ImageEntry)? = None
+    for _, file in self.files {
+      for entry in file.entries {
+        if !entry.uses.iter().any(u => u.visible || u.fresh) &&
+          file.gain(entry) > 0L &&
+          !(oldest is Some((_, o)) && o.used_at <= entry.used_at) {
+          oldest = Some((file, entry))
         }
-        _ => ()
+      }
+    }
+    guard oldest is Some((file, entry)) else { return }
+    used = used - file.gain(entry)
+    if entry.uses.is_empty() {
+      self.drop_entry(file, entry)
+    } else {
+      self.give_back(entry)
+    }
+  }
+}
+
+///|
+fn ImageCache::join(
+  self : ImageCache,
+  mark : Ref[Bool],
+  host : SurfaceHost,
+) -> Unit {
+  if !mark.val {
+    mark.val = true
+    self.windows.push((mark, host))
+  }
+}
+
+///|
+/// A window stops using the cache. The last one takes every surface and ticket
+/// with it: they belong to the native context the windows shared.
+fn ImageCache::leave(self : ImageCache, mark : Ref[Bool]) -> Unit {
+  guard mark.val else { return }
+  mark.val = false
+  if self.windows.search_by(w => physical_equal(w.0, mark)) is Some(i) {
+    self.windows.remove(i) |> ignore
+  }
+  guard self.windows.is_empty() else { return }
+  for _, file in self.files {
+    for entry in file.entries {
+      self.give_back(entry)
+      entry.shown = false
+      if entry.error is Some(OutOfMemory) {
+        entry.error = None
       }
     }
   }
-  match (at, host) {
-    (Some(i), Some(host)) => self.windows[i] = (driver, host)
-    (Some(i), None) => self.windows.remove(i) |> ignore
-    (None, Some(host)) => self.windows.push((driver, host))
-    (None, None) => ()
-  }
+  self.empty_trash()
 }
 
 ///|
 /// One node showing a picture of the cache.
 priv struct ImageView {
-  driver : SceneDriver
   cache : ImageCache
   node : NodeHandle
+  /// What decides whether the picture is in sight.
+  frame : NodeHandle
+  auto_size : Bool
   status : Signal[ImageStatus]
-  mut entry : ImageEntry?
-  mut seen : Int32
-  /// The last frame showed some of the node.
-  mut visible : Bool
+  use_ : ImageUse
+  mut shows : (ImageFile, ImageEntry)?
 }
 
 ///|
@@ -788,6 +994,8 @@ priv struct ImageView {
 priv struct ImageDesk {
   cache : ImageCache
   views : Array[ImageView]
+  /// Names the window in the cache, and tells whether it is in there.
+  mark : Ref[Bool]
 }
 
 ///|
@@ -808,44 +1016,94 @@ pub fn SceneDriver::image_cache(self : SceneDriver) -> ImageCache {
 ///|
 fn SceneDriver::image_desk(self : SceneDriver, cache : ImageCache) -> ImageDesk {
   let board = self.picture_board()
-  for desk in board.desks {
-    if physical_equal(desk.cache, cache) {
-      return desk
+  for w in board.works {
+    if physical_equal(w.desk.cache, cache) {
+      return w.desk
     }
   }
-  let desk : ImageDesk = { cache, views: [], }
-  board.desks.push(desk)
+  let desk : ImageDesk = { cache, views: [], mark: Ref(false), }
   board.works.push({
-    ready: () => {
-      desk.views.iter().any(v => v.stale()) ||
-      (
-        cache.host() is Some(host) &&
-        cache.entries.values().any(e => cache.has_work(e, host))
-      )
-    },
-    settle: () => {
-      cache.step()
-      let mut wrote = false
-      for v in desk.views.copy() {
-        if v.sync() {
-          wrote = true
-        }
-      }
-      wrote
-    },
-    pending: () => {
-      desk.views
-      .iter()
-      .any(v => {
-        v.stale() ||
-        (v.entry is Some(e) && e.stage is (Asked | Queued | Decoding)) ||
-        (v.entry is Some(e) && e.stage is Empty && e.load is Some(_))
-      })
-    },
-    window: host => cache.set_window(self, host),
+    desk,
+    ready: d => desk.ready(d),
+    settle: d => desk.settle(d),
+    pending: d => desk.pending(d),
+    close: () => cache.leave(desk.mark),
   })
-  cache.set_window(self, board.host)
   desk
+}
+
+///|
+/// The host that decodes and shows this window's images, `None` when it has no
+/// decoder or its window takes no surfaces.
+fn SceneDriver::image_host(self : SceneDriver) -> SurfaceHost? {
+  match self.surface_host() {
+    Some(host) if host.images is Some(_) && self.takes_surfaces() => Some(host)
+    _ => None
+  }
+}
+
+///|
+fn ImageDesk::ready(self : ImageDesk, d : SceneDriver) -> Bool {
+  let host = d.image_host()
+  (host is Some(_)) != self.mark.val ||
+  self.views.iter().any(v => v.stale(d, host)) ||
+  self.cache.ready()
+}
+
+///|
+/// Tells the cache what this window shows now, moves its work on, and tells the
+/// nodes' readers what came of it; `true` when that wrote a signal.
+fn ImageDesk::settle(self : ImageDesk, d : SceneDriver) -> Bool {
+  // The last node went, and no other came in its frame. The window's own cache
+  // stays with the window.
+  if self.views.is_empty() &&
+    d.pictures is Some(board) &&
+    !(board.cache is Some(own) && physical_equal(own, self.cache)) {
+    if board.works.search_by(w => physical_equal(w.desk, self)) is Some(i) {
+      board.works.remove(i) |> ignore
+    }
+    self.cache.leave(self.mark)
+    return false
+  }
+  let host = d.image_host()
+  match host {
+    Some(h) => self.cache.join(self.mark, h)
+    None => self.cache.leave(self.mark)
+  }
+  for v in self.views {
+    v.look(d, host)
+  }
+  if host is Some(_) {
+    self.cache.step()
+  }
+  let mut wrote = false
+  for v in self.views.copy() {
+    if v.status.set_if_changed(v.answer(d, host)) {
+      wrote = true
+    }
+  }
+  wrote
+}
+
+///|
+/// Whether a picture the window shows, or a size its layout needs, is still to
+/// come.
+fn ImageDesk::pending(self : ImageDesk, d : SceneDriver) -> Bool {
+  let host = d.image_host()
+  self.views
+  .iter()
+  .any(v => {
+    v.stale(d, host) ||
+    (
+      host is Some(_) &&
+      v.shows is Some((_, entry)) &&
+      v.answer(d, host) is (Loading(_) | Shown(_)) &&
+      (
+        (v.use_.visible && entry.surface is None) ||
+        (v.use_.sizes && entry.info is None)
+      )
+    )
+  })
 }
 
 ///|
@@ -853,20 +1111,29 @@ fn SceneDriver::image_desk(self : SceneDriver, cache : ImageCache) -> ImageDesk 
 /// how far it has come: a tracked read. `source` is a tracked read as well; the
 /// node changes to another picture when its key changes.
 ///
-/// The file is decoded off the UI thread, at most `max_side` pixels wide and
-/// high; a smaller one takes less of the cache's budget, so a page of
-/// thumbnails should ask for one. An animated GIF plays while the window shows
-/// some of the node, and not with reduced motion. The picture stays in `cache`,
-/// or the window's own, when the node goes.
+/// The file is loaded and decoded, off the UI thread, once the window shows
+/// some of the node, at most `max_side` pixels wide and high; a smaller one
+/// takes less of the cache's budget, so a page of thumbnails should ask for
+/// one. An animated GIF plays while the window shows some of the node, and not
+/// with reduced motion. The picture stays in `cache`, or the window's own, when
+/// the node goes.
 ///
-/// The node's border and shadow are not drawn, and its `bg` shows until the
-/// picture is there. One picture per node.
+/// `frame` is looked at instead of `node` to tell whether the picture can be
+/// seen, for a node that has no size until it has a picture. `auto_size` says
+/// that the layout follows the picture: then a file whose size is not known is
+/// fetched out of sight too. An empty node counts as one.
+///
+/// Where the window has no decoder or takes no surfaces the status is
+/// `Failed(Unavailable)`. The node's border and shadow are not drawn, and its
+/// `bg` shows until the picture is there. One picture per node.
 pub fn SceneDriver::bind_image(
   self : SceneDriver,
   node : NodeHandle,
   source : () -> ImageSource,
   cache? : ImageCache,
   max_side~ : Int32 = image_default_side,
+  frame~ : NodeHandle = node,
+  auto_size~ : Bool = false,
 ) -> () -> ImageStatus {
   let scope = node.scope()
   let cache = match cache {
@@ -874,13 +1141,13 @@ pub fn SceneDriver::bind_image(
     None => self.image_cache()
   }
   let view : ImageView = {
-    driver: self,
     cache,
     node,
-    status: scope.signal(Loading),
-    entry: None,
-    seen: 0,
-    visible: false,
+    frame,
+    auto_size,
+    status: scope.signal(Loading(None)),
+    use_: { fresh: true, visible: false, sizes: false, moving: false, },
+    shows: None,
   }
   let status = () => view.status.get()
   guard !scope.is_disposed() && node.is_alive() else { return status }
@@ -888,7 +1155,10 @@ pub fn SceneDriver::bind_image(
   desk.views.push(view)
   scope.effect(() => {
     let source = source()
-    self.graph.untrack(() => view.show(source, max_side.max(1)))
+    self.graph.untrack(() => {
+      view.show(source, max_side.max(1))
+      view.status.set_if_changed(view.answer(self, self.image_host())) |> ignore
+    })
   })
   scope.on_cleanup(() => {
     if desk.views.search_by(v => physical_equal(v, view)) is Some(i) {
@@ -896,13 +1166,17 @@ pub fn SceneDriver::bind_image(
     }
     // A packet in flight may still name the surface.
     self.graph.run_or_defer(() => view.leave())
+    // Without a host no frame comes to let go of the cache.
+    if desk.views.is_empty() && self.surface_host() is None {
+      desk.settle(self) |> ignore
+    }
   })
   self.add_picture(scope, {
     id: node.id(),
-    wants: (host, size) => view.wants(host, size),
-    paint: (host, size, _) => view.paint(host, size),
+    wants: (d, host, size) => view.wants(d, host, size),
+    paint: (d, host, size, _) => view.paint(d, host, size),
     drop: _ => (),
-    due_ns: () => view.due_ns(),
+    due_ns: d => view.due_ns(d),
   })
   status
 }
@@ -913,98 +1187,150 @@ fn ImageView::show(
   source : ImageSource,
   max_side : Int32,
 ) -> Unit {
-  let entry = self.cache.entry(source, max_side)
-  if self.entry is Some(old) && physical_equal(old, entry) {
-    self.sync() |> ignore
+  // By key, not by file: `remove` leaves this node its picture.
+  if self.shows is Some((file, _)) && file.key == source.key() {
+    self.cache.supply(file, source)
     return
   }
-  self.cache.watch(entry)
+  let file = self.cache.file(source.key())
+  let entry = self.cache.entry(file, max_side)
+  entry.uses.push(self.use_)
+  self.cache.supply(file, source)
+  self.cache.touch(entry)
   self.leave()
-  self.entry = Some(entry)
-  self.seen = entry.version - 1
-  self.sync() |> ignore
+  self.shows = Some((file, entry))
 }
 
 ///|
 fn ImageView::leave(self : ImageView) -> Unit {
-  if self.entry is Some(old) {
-    self.entry = None
-    self.cache.unwatch(old)
+  if self.shows is Some((file, entry)) {
+    self.shows = None
+    self.cache.unwatch(file, entry, self.use_)
   }
 }
 
 ///|
-fn ImageView::stale(self : ImageView) -> Bool {
-  self.entry is Some(e) && e.version != self.seen
+/// Whether the window shows some of the node, whether its layout waits for the
+/// picture's size, and whether an animation may play.
+fn ImageView::sight(
+  self : ImageView,
+  d : SceneDriver,
+  host : SurfaceHost?,
+) -> (Bool, Bool, Bool) {
+  guard host is Some(host) else { return (false, false, false) }
+  let id = self.frame.id()
+  let visible = d.scene.in_view(id, d.vw, d.vh)
+  let empty = !(d.scene.abs_rect(id) is Some(r) && r.w > 0.0 && r.h > 0.0)
+  (visible, self.auto_size || empty, visible && !d.is_still(host))
 }
 
 ///|
-/// Tells the node's readers what became of its picture. Each window does so for
-/// its own nodes, inside its own frame.
-fn ImageView::sync(self : ImageView) -> Bool {
-  guard self.entry is Some(e) && e.version != self.seen else { return false }
-  self.seen = e.version
-  self.status.set_if_changed(e.status())
+fn ImageView::look(
+  self : ImageView,
+  d : SceneDriver,
+  host : SurfaceHost?,
+) -> Unit {
+  let (visible, sizes, moving) = self.sight(d, host)
+  let was = self.use_.visible
+  self.use_.fresh = false
+  self.use_.visible = visible
+  self.use_.sizes = sizes
+  self.use_.moving = moving
+  if was && !visible && self.shows is Some((_, entry)) {
+    self.cache.touch(entry)
+  }
+}
+
+///|
+/// Whether the window's next `settle` finds this node changed.
+fn ImageView::stale(
+  self : ImageView,
+  d : SceneDriver,
+  host : SurfaceHost?,
+) -> Bool {
+  let use_ = self.use_
+  self.sight(d, host) != (use_.visible, use_.sizes, use_.moving) ||
+  self.status.peek() != self.answer(d, host)
+}
+
+///|
+fn ImageView::answer(
+  self : ImageView,
+  d : SceneDriver,
+  host : SurfaceHost?,
+) -> ImageStatus {
+  if host is None && d.surface_host() is Some(_) {
+    return Failed(Unavailable)
+  }
+  match self.shows {
+    Some((file, entry)) => file.status(entry)
+    None => self.status.peek()
+  }
 }
 
 ///|
 fn ImageView::surface(self : ImageView) -> @engine.SurfaceRef? {
-  match self.entry {
-    Some({ stage: Ready, surface, .. }) => surface
+  match self.shows {
+    Some((_, { surface: Some(s), .. })) => Some(s.surface)
     _ => None
   }
 }
 
 ///|
-fn ImageView::still(self : ImageView, host : SurfaceHost) -> Bool {
-  (self.driver.workbench is Some(ext) && ext.reduced_motion()) ||
+fn SceneDriver::is_still(self : SceneDriver, host : SurfaceHost) -> Bool {
+  (self.workbench is Some(ext) && ext.reduced_motion()) ||
   (host.reduced_motion)()
 }
 
 ///|
 fn ImageView::wants(
   self : ImageView,
+  d : SceneDriver,
   host : SurfaceHost,
   size : (Int32, Int32)?,
 ) -> Bool {
-  guard size is Some(_) && self.entry is Some(entry) else { return false }
-  self.driver.scene.node_surface(self.node.id()).map(s => s.surface) !=
-  self.surface() ||
-  (
-    entry.animated() &&
-    entry.play_due(host, self.driver.frame_ns) &&
-    !self.still(host)
-  )
+  guard size is Some(_) && self.shows is Some((file, entry)) else {
+    return false
+  }
+  d.scene.node_surface(self.node.id()).map(s => s.surface) != self.surface() ||
+  (file.animated() && entry.play_due(d.frame_ns) && !d.is_still(host))
 }
 
 ///|
 fn ImageView::paint(
   self : ImageView,
+  d : SceneDriver,
   host : SurfaceHost,
   size : (Int32, Int32)?,
 ) -> Unit {
-  self.visible = size is Some(_)
-  guard self.entry is Some(entry) else { return }
-  if self.visible && entry.animated() && !self.still(host) {
-    self.cache.play(entry, host, self.driver.frame_ns)
+  if size is Some(_) &&
+    self.shows is Some((file, entry)) &&
+    file.animated() &&
+    file.header is Some(header) &&
+    !d.is_still(host) {
+    let before = entry.play.frame
+    entry.play(header, d.frame_ns)
+    if entry.play.frame != before {
+      self.cache.pump()
+    }
   }
-  self.driver.show_surface(self.node.id(), host, self.surface())
+  d.show_surface(self.node.id(), host, self.surface())
 }
 
 ///|
-/// When the next frame is due, `None` while there is none or it still decodes:
-/// the decoder wakes the window for that.
-fn ImageView::due_ns(self : ImageView) -> UInt64? {
-  guard self.visible &&
-    self.driver.surface_host() is Some(host) &&
-    self.entry is Some(entry) &&
-    entry.stage is Ready &&
-    entry.animated() &&
+/// When the next frame is due, `None` while there is none: the decoder wakes
+/// the window for one on its way, and one without a lane waits for that too.
+fn ImageView::due_ns(self : ImageView, d : SceneDriver) -> UInt64? {
+  guard self.use_.visible &&
+    d.surface_host() is Some(host) &&
+    !d.is_still(host) &&
+    self.shows is Some((file, entry)) &&
+    file.animated() &&
+    entry.surface is Some(_) &&
     !entry.play.over &&
-    !self.still(host) &&
-    !(host.images is Some(images) &&
-    entry.ticket != 0 &&
-    images.poll(entry.ticket) is Pending) else {
+    entry.ticket is Some(t) &&
+    !t.taken &&
+    !t.pending() else {
     return None
   }
   entry.play.due_ns

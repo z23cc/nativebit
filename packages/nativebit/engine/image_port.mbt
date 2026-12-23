@@ -38,11 +38,26 @@ pub(all) struct ImageHeader {
   format : ImageFormat
   width_px : Int32
   height_px : Int32
+  /// The EXIF orientation, 1 to 8. `0` when the file carries metadata that only
+  /// the decoder reads, so that the picture may turn out sideways.
+  orientation : Int32
   /// How long each frame of an animated GIF shows, in milliseconds; one entry
   /// for a still image.
   delays_ms : Array[Int32]
   /// How many times the animation plays, `0` for forever.
   plays : Int32
+}
+
+///|
+/// The size the picture is shown at, or `None` when only the decoder can tell.
+pub fn ImageHeader::upright_size(self : ImageHeader) -> (Int32, Int32)? {
+  if self.orientation == 0 && self.width_px != self.height_px {
+    None
+  } else if self.orientation >= 5 {
+    Some((self.height_px, self.width_px))
+  } else {
+    Some((self.width_px, self.height_px))
+  }
 }
 
 ///|
@@ -102,8 +117,32 @@ fn still(
   format : ImageFormat,
   width_px : Int32,
   height_px : Int32,
+  orientation : Int32,
 ) -> ImageHeader {
-  { format, width_px, height_px, delays_ms: [0], plays: 1, }
+  { format, width_px, height_px, orientation, delays_ms: [0], plays: 1, }
+}
+
+///|
+/// The orientation in the TIFF block at `from`: `1` when it names none, `0`
+/// when it cannot be read.
+fn exif_orientation(b : Bytes, from : Int32, end : Int32) -> Int32 {
+  guard end <= b.length() && from + 8 <= end else { return 0 }
+  let big = has_tag(b, from, b"MM\x00\x2a")
+  guard big || has_tag(b, from, b"II\x2a\x00") else { return 0 }
+  let u16 = fn(at : Int32) { if big { be16(b, at) } else { le16(b, at) } }
+  let (hi, lo) = if big { (4, 6) } else { (6, 4) }
+  guard u16(from + hi) == 0 else { return 0 }
+  let dir = from + u16(from + lo)
+  guard dir + 2 <= end else { return 0 }
+  for i in 0..<u16(dir) {
+    let entry = dir + 2 + i * 12
+    guard entry + 12 <= end else { return 0 }
+    if u16(entry) == 0x112 {
+      let turn = u16(entry + 8)
+      return if turn >= 1 && turn <= 8 { turn } else { 1 }
+    }
+  }
+  1
 }
 
 ///|
@@ -114,10 +153,24 @@ fn png_header(b : Bytes) -> ImageHeader raise ImageError {
     b[20].to_int() < 0x80 else {
     raise Corrupt
   }
+  let mut turn = 1
+  let mut at = 33
+  while at + 8 <= b.length() && b[at].to_int() < 0x80 {
+    if has_tag(b, at + 4, b"eXIf") {
+      turn = 0
+      break
+    }
+    let next = at.to_int64() +
+      12L +
+      ((be16(b, at) << 16) | be16(b, at + 2)).to_int64()
+    guard next < b.length().to_int64() else { break }
+    at = next.to_int()
+  }
   still(
     Png,
     (be16(b, 16) << 16) | be16(b, 18),
     (be16(b, 20) << 16) | be16(b, 22),
+    turn,
   )
 }
 
@@ -125,6 +178,7 @@ fn png_header(b : Bytes) -> ImageHeader raise ImageError {
 /// Walks the segments to the frame header; what comes before may be metadata
 /// with thumbnails of its own.
 fn jpeg_header(b : Bytes) -> ImageHeader raise ImageError {
+  let mut turn = 1
   let mut at = 2
   while at + 4 <= b.length() {
     guard b[at] == b'\xff' else { raise Corrupt }
@@ -142,7 +196,10 @@ fn jpeg_header(b : Bytes) -> ImageHeader raise ImageError {
     // SOF0–SOF15, less DHT, JPG and DAC, which share the range.
     if marker >= 0xC0 && marker <= 0xCF && !(marker is (0xC4 | 0xC8 | 0xCC)) {
       guard len >= 7 && at + 9 <= b.length() else { raise Corrupt }
-      return still(Jpeg, be16(b, at + 7), be16(b, at + 5))
+      return still(Jpeg, be16(b, at + 7), be16(b, at + 5), turn)
+    }
+    if marker == 0xE1 && has_tag(b, at + 4, b"Exif\x00\x00") {
+      turn = exif_orientation(b, at + 10, at + 2 + len)
     }
     at = at + 2 + len
   }
@@ -155,7 +212,8 @@ fn webp_header(b : Bytes) -> ImageHeader raise ImageError {
   if has_tag(b, 12, b"VP8X") {
     let w = le16(b, 24) | (b[26].to_int() << 16)
     let h = le16(b, 27) | (b[29].to_int() << 16)
-    still(Webp, w + 1, h + 1)
+    let has_exif = (b[20].to_int() & 0x08) != 0
+    still(Webp, w + 1, h + 1, if has_exif { 0 } else { 1 })
   } else if has_tag(b, 12, b"VP8L") && b[20] == b'\x2f' {
     let bits = le16(b, 21).reinterpret_as_uint() |
       (le16(b, 23).reinterpret_as_uint() << 16)
@@ -163,9 +221,10 @@ fn webp_header(b : Bytes) -> ImageHeader raise ImageError {
       Webp,
       (bits & 0x3FFFU).reinterpret_as_int() + 1,
       ((bits >> 14) & 0x3FFFU).reinterpret_as_int() + 1,
+      1,
     )
   } else if has_tag(b, 12, b"VP8 ") && has_tag(b, 23, b"\x9d\x01\x2a") {
-    still(Webp, le16(b, 26) & 0x3FFF, le16(b, 28) & 0x3FFF)
+    still(Webp, le16(b, 26) & 0x3FFF, le16(b, 28) & 0x3FFF, 1)
   } else {
     raise Corrupt
   }
@@ -222,6 +281,7 @@ fn gif_header(b : Bytes) -> ImageHeader raise ImageError {
     format: Gif,
     width_px: le16(b, 6),
     height_px: le16(b, 8),
+    orientation: 1,
     delays_ms: delays,
     plays: if delays.length() == 1 {
       1
@@ -256,7 +316,8 @@ pub fn fit_image_size(
 pub(all) enum ImagePoll {
   Pending
   /// The picture's `(width, height)`: upright, and within the asked size.
-  Ready(Int32, Int32)
+  /// `full` is the upright size of the whole picture, before it was scaled down.
+  Ready(Int32, Int32, full~ : (Int32, Int32))
   Failed(ImageError)
 }
 
@@ -364,18 +425,21 @@ pub fn MockImagePort::decode_count(self : MockImagePort) -> Int32 {
 fn MockImagePort::complete(self : MockImagePort, t : MockDecode) -> Unit {
   t.state = match self.fails {
     Some(e) => Failed(e)
-    None => Ready(t.size.0, t.size.1)
+    None => Ready(t.size.0, t.size.1, full=(t.width, t.height))
   }
 }
 
 ///|
 pub impl ImagePort for MockImagePort with fn open(self, bytes, _) {
   let header = read_image_header(bytes) catch { _ => return 0 }
+  let (width, height) = header
+    .upright_size()
+    .unwrap_or((header.width_px, header.height_px))
   let ticket = self.next
   self.next = self.next + 1
   self.tickets[ticket] = {
-    width: header.width_px,
-    height: header.height_px,
+    width,
+    height,
     frame: 0,
     size: (0, 0),
     state: Pending,
@@ -411,10 +475,10 @@ pub impl ImagePort for MockImagePort with fn poll(self, ticket) {
 ///|
 /// Opaque, with the frame number in the blue channel.
 pub impl ImagePort for MockImagePort with fn pixels(self, ticket) {
-  guard self.tickets.get(ticket) is Some({ state: Ready(w, h), frame, .. }) else {
+  guard self.tickets.get(ticket) is Some({ state: Ready(w, h, ..), frame, .. }) &&
+    PixelBuffer::new(w, h) is Some(out) else {
     return None
   }
-  let out = PixelBuffer::new(w, h)
   for i in 0..<(w * h) {
     out.pixels[i * 4] = frame.to_byte()
     out.pixels[i * 4 + 3] = b'\xff'

@@ -16,6 +16,8 @@
   uint8_t *_pixels;
   int32_t _width;
   int32_t _height;
+  int32_t _fullWidth;
+  int32_t _fullHeight;
   // Used on `_queue` only.
   CGImageSourceRef _source;
 }
@@ -49,10 +51,24 @@ static NbImageJob *nb_image_job(int64_t app_handle, int32_t ticket) {
   return store.jobs[@(ticket)];
 }
 
+// The upright size of the frame as the file has it. `wh` keeps the decoded size without one.
+static void nb_image_full_size(CGImageSourceRef source, int32_t frame, int32_t *wh) {
+  NSDictionary *info =
+      CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, (size_t)frame, NULL));
+  const int32_t w = [info[(__bridge NSString *)kCGImagePropertyPixelWidth] intValue];
+  const int32_t h = [info[(__bridge NSString *)kCGImagePropertyPixelHeight] intValue];
+  if (w > 0 && h > 0) {
+    const BOOL sideways = [info[(__bridge NSString *)kCGImagePropertyOrientation] intValue] >= 5;
+    wh[0] = sideways ? h : w;
+    wh[1] = sideways ? w : h;
+  }
+}
+
 // The upright frame no wider or higher than `max_side`, as premultiplied sRGB BGRA8 rows of
-// `width * 4` bytes. Answers a poll code; the caller frees `*out`.
+// `width * 4` bytes, and in `out_wh4` what `nb_host_image_poll` answers. Answers a poll code; the
+// caller frees `*out`.
 static int32_t nb_image_decode_frame(NbImageJob *job, int32_t frame, int32_t max_side,
-                                     uint8_t **out, int32_t *out_w, int32_t *out_h) {
+                                     uint8_t **out, int32_t *out_wh4) {
   if (job->_source == NULL) {
     NSDictionary *keep = @{(__bridge NSString *)kCGImageSourceShouldCache : @NO};
     job->_source = CGImageSourceCreateWithData((__bridge CFDataRef)job.file,
@@ -89,8 +105,9 @@ static int32_t nb_image_decode_frame(NbImageJob *job, int32_t frame, int32_t max
       CGContextDrawImage(draw, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), image);
       CGContextRelease(draw);
       *out = pixels;
-      *out_w = (int32_t)w;
-      *out_h = (int32_t)h;
+      out_wh4[0] = out_wh4[2] = (int32_t)w;
+      out_wh4[1] = out_wh4[3] = (int32_t)h;
+      nb_image_full_size(job->_source, frame, out_wh4 + 2);
       state = NB_IMAGE_READY;
     } else {
       free(pixels);
@@ -152,15 +169,16 @@ void nb_host_image_decode(int64_t app_handle, int32_t ticket, int32_t frame, int
           return;
         }
         uint8_t *pixels = NULL;
-        int32_t w = 0;
-        int32_t h = 0;
-        const int32_t state = nb_image_decode_frame(job, frame, max_side, &pixels, &w, &h);
+        int32_t wh[4] = {0, 0, 0, 0};
+        const int32_t state = nb_image_decode_frame(job, frame, max_side, &pixels, wh);
         os_unfair_lock_lock(&job->_lock);
         if (job->_asked == asked) {
           job->_state = state;
           job->_pixels = pixels;
-          job->_width = w;
-          job->_height = h;
+          job->_width = wh[0];
+          job->_height = wh[1];
+          job->_fullWidth = wh[2];
+          job->_fullHeight = wh[3];
           pixels = NULL;
         }
         os_unfair_lock_unlock(&job->_lock);
@@ -173,16 +191,18 @@ void nb_host_image_decode(int64_t app_handle, int32_t ticket, int32_t frame, int
   }
 }
 
-int32_t nb_host_image_poll(int64_t app_handle, int32_t ticket, int32_t *out_wh2) {
+int32_t nb_host_image_poll(int64_t app_handle, int32_t ticket, int32_t *out_wh4) {
   @autoreleasepool {
     NbImageJob *job = nb_image_job(app_handle, ticket);
-    if (job == nil || out_wh2 == NULL) {
+    if (job == nil || out_wh4 == NULL) {
       return NB_IMAGE_CORRUPT;
     }
     os_unfair_lock_lock(&job->_lock);
     const int32_t state = job->_state;
-    out_wh2[0] = job->_width;
-    out_wh2[1] = job->_height;
+    out_wh4[0] = job->_width;
+    out_wh4[1] = job->_height;
+    out_wh4[2] = job->_fullWidth;
+    out_wh4[3] = job->_fullHeight;
     os_unfair_lock_unlock(&job->_lock);
     return state;
   }

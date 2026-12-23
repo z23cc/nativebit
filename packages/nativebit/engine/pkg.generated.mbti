@@ -807,14 +807,16 @@ pub(all) struct ImageHeader {
   format : ImageFormat
   width_px : Int32
   height_px : Int32
+  orientation : Int32
   delays_ms : Array[Int32]
   plays : Int32
 }
+pub fn ImageHeader::upright_size(Self) -> (Int32, Int32)?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ImagePoll {
   Pending
-  Ready(Int32, Int32)
+  Ready(Int32, Int32, full~ : (Int32, Int32))
   Failed(ImageError)
 }
 
@@ -1111,15 +1113,15 @@ pub(all) struct PaintStyle {
 }
 pub fn PaintStyle::default() -> Self
 
-pub(all) struct PixelBuffer {
+pub struct PixelBuffer {
   width_px : Int32
   height_px : Int32
   stride : Int32
   pixels : FixedArray[Byte]
 }
 pub fn PixelBuffer::clear(Self) -> Unit
-pub fn PixelBuffer::is_valid(Self) -> Bool
-pub fn PixelBuffer::new(Int32, Int32) -> Self
+pub fn PixelBuffer::from_pixels(Int32, Int32, Int32, FixedArray[Byte]) -> Self?
+pub fn PixelBuffer::new(Int32, Int32) -> Self?
 pub fn PixelBuffer::set(Self, Int32, Int32, @nativebit.Color) -> Unit
 
 #derive(Eq, @debug.Debug)
@@ -1251,6 +1253,7 @@ pub fn Scene::hit_test_accepted(Self, Float, Float, require_action? : Bool) -> S
 pub fn Scene::hit_test_accepted_ext(Self, Float, Float, require_action? : Bool) -> StableId
 pub fn Scene::hit_test_context_menu_candidates_ext(Self, Float, Float) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::hovered_id(Self) -> StableId
+pub fn Scene::in_view(Self, StableId, Float, Float) -> Bool
 pub fn Scene::inert_floor(Self) -> Int32
 pub fn Scene::insert_child_before(Self, StableId, StableId, StableId) -> Bool
 pub fn Scene::is_code_text(Self, StableId) -> Bool

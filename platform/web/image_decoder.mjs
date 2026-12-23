@@ -64,7 +64,7 @@ export function connectImages(context) {
       image_open(packed, length, mime) {
         const bytes = new Uint8Array(length);
         for (let i = 0; i < length; i++) bytes[i] = packed.charCodeAt(i >> 1) >>> (i & 1) * 8;
-        jobs.set(++last, { bytes, mime, asked: 0, state: pending, bitmap: null, decoder: null });
+        jobs.set(++last, { bytes, mime, asked: 0, state: pending, bitmap: null, full: [0, 0], decoder: null });
         return last;
       },
       image_decode(ticket, frame, maxSide) {
@@ -72,13 +72,20 @@ export function connectImages(context) {
         if (!job) return;
         const asked = ask(job);
         decodeFrame(job, frame)
-          .then(bitmap => bitmap && fit(bitmap, maxSide))
+          .then(bitmap => {
+            if (!bitmap) return null;
+            // Every frame of a file has one size, so a decode given up may write it too.
+            job.full = [bitmap.width, bitmap.height];
+            return fit(bitmap, maxSide);
+          })
           .then(bitmap => settle(job, asked, bitmap ? ready : unsupported, bitmap),
             () => settle(job, asked, corrupt, null));
       },
       image_state: ticket => jobs.get(ticket)?.state ?? corrupt,
       image_w: ticket => jobs.get(ticket)?.bitmap?.width ?? 0,
       image_h: ticket => jobs.get(ticket)?.bitmap?.height ?? 0,
+      image_full_w: ticket => jobs.get(ticket)?.full[0] ?? 0,
+      image_full_h: ticket => jobs.get(ticket)?.full[1] ?? 0,
       image_place(ticket, id, gen) {
         const bitmap = jobs.get(ticket)?.bitmap;
         if (!bitmap) return 0;

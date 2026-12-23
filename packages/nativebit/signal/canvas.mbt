@@ -37,7 +37,8 @@ pub fn CanvasSize::buffer(self : CanvasSize) -> @engine.PixelBuffer {
       b
     }
     _ => {
-      let b = @engine.PixelBuffer::new(self.width_px, self.height_px)
+      // `Canvas::fits` let only sizes through that a buffer can have.
+      let b = @engine.PixelBuffer::new(self.width_px, self.height_px).unwrap()
       self.canvas.buffer = Some(b)
       b
     }
@@ -57,14 +58,16 @@ priv struct Canvas {
   mut buffer : @engine.PixelBuffer?
   /// Drawn and not written to the surface yet.
   mut ready : @engine.PixelBuffer?
-  /// The size and device generation no surface could be made for.
+  /// The node size and device generation at which the last drawing got no
+  /// surface: it was too large, or there was no room. The canvas sleeps until
+  /// one of them or what `draw` reads changes.
   mut refused : (Int32, Int32, UInt32)?
 }
 
 ///|
 /// Draws `node` with `draw`: premultiplied BGRA8 pixels, sRGB encoded, for the
 /// size it is given (`CanvasSize::buffer`). A buffer of another size is
-/// stretched over the node.
+/// stretched over the node; one over `PixelPort::max_size` is not shown.
 ///
 /// `draw` runs just before a frame is sent, at most once per frame: when a
 /// signal or memo it read last time changed, when the node's size in device
@@ -103,10 +106,10 @@ pub fn SceneDriver::bind_canvas(
   }
   self.add_picture(scope, {
     id: node.id(),
-    wants: (host, size) => canvas.wants(host, size),
-    paint: (host, size, scale) => canvas.paint(self, host, size, scale),
+    wants: (_, host, size) => canvas.wants(host, size),
+    paint: (d, host, size, scale) => canvas.paint(d, host, size, scale),
     drop: host => canvas.drop(host),
-    due_ns: () => None,
+    due_ns: _ => None,
   })
 }
 
@@ -140,15 +143,24 @@ fn Canvas::is_refused(
 }
 
 ///|
+/// Whether a surface can be this large, whatever room there is.
+fn SurfaceHost::fits(self : SurfaceHost, size : (Int32, Int32)) -> Bool {
+  let longest = self.pixels.max_size()
+  size.0 <= longest &&
+  size.1 <= longest &&
+  size.0.to_int64() * size.1.to_int64() * 4L <= 0x7fff_ffffL
+}
+
+///|
 fn Canvas::wants(
   self : Canvas,
   host : SurfaceHost,
   size : (Int32, Int32)?,
 ) -> Bool {
-  guard size is Some(px) && !self.is_refused(host, px) else { return false }
+  guard size is Some(px) && host.fits(px) else { return false }
   self.ready is Some(_) ||
   px != self.size ||
-  self.lost(host) ||
+  (self.lost(host) && !self.is_refused(host, px)) ||
   self.draw.is_stale()
 }
 
@@ -160,9 +172,15 @@ fn Canvas::paint(
   size : (Int32, Int32)?,
   scale : Float,
 ) -> Unit {
-  guard size is Some(px) && !self.is_refused(host, px) else { return }
-  self.refused = None
-  if px != self.size || scale != self.scale || self.lost(host) {
+  guard size is Some(px) else { return }
+  guard host.fits(px) else {
+    self.drop(host)
+    driver.show_surface(self.node.id(), host, None)
+    return
+  }
+  if px != self.size ||
+    scale != self.scale ||
+    (self.lost(host) && !self.is_refused(host, px)) {
     self.size = px
     self.scale = scale
     self.draw.state = Dirty
@@ -170,13 +188,14 @@ fn Canvas::paint(
   self.draw.settle() |> ignore
   // `draw` is app code: it may have unmounted the node.
   guard !self.draw.disposed && self.ready is Some(pixels) else { return }
-  guard pixels.is_valid() else {
-    self.ready = None
-    return
-  }
+  self.refused = None
   let port = host.pixels
   let (w, h) = (pixels.width_px, pixels.height_px)
   let surface = match self.surface {
+    _ if !host.fits((w, h)) => {
+      self.drop_surface(host)
+      None
+    }
     Some(s) if @engine.SurfacePort::size_px(port, s) == Some((w, h)) => Some(s)
     Some(s) if port.resize(s, w, h) => Some(s)
     _ => {

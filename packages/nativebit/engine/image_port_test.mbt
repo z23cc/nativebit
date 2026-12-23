@@ -29,6 +29,45 @@ test "WebP dimensions use the encoding of each chunk" {
 }
 
 ///|
+/// A 64 by 48 JPEG header whose metadata names `turn`, in either byte order.
+fn turned_jpeg(turn : Byte, big : Bool) -> Bytes {
+  let tiff = if big {
+    b"MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00" +
+    [turn] +
+    b"\x00\x00\x00\x00\x00\x00"
+  } else {
+    b"II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00" +
+    [turn] +
+    b"\x00\x00\x00\x00\x00\x00\x00"
+  }
+  b"\xff\xd8\xff\xe1\x00\x22Exif\x00\x00" +
+  tiff +
+  b"\xff\xc0\x00\x0b\x08\x00\x30\x00\x40\x01\x01\x11\x00"
+}
+
+///|
+test "the upright size follows the EXIF orientation, and says when it cannot" {
+  let upright = fn(bytes) raise {
+    @engine.read_image_header(bytes).upright_size()
+  }
+  for big in [false, true] {
+    assert_eq(upright(turned_jpeg(b'\x01', big)), Some((64, 48)))
+    assert_eq(upright(turned_jpeg(b'\x03', big)), Some((64, 48)))
+    assert_eq(upright(turned_jpeg(b'\x06', big)), Some((48, 64)))
+    assert_eq(upright(turned_jpeg(b'\x08', big)), Some((48, 64)))
+    assert_eq(upright(turned_jpeg(b'\x63', big)), Some((64, 48)))
+  }
+  let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x08\x00\x00\x00\x04\x08\x06\x00\x00\x00abcd"
+  assert_eq(upright(png + b"\x00\x00\x00\x00IDATabcd"), Some((8, 4)))
+  assert_eq(
+    upright(png + b"\x00\x00\x00\x02gAMAxxabcd\x00\x00\x00\x01eXIfxabcd"),
+    None,
+  )
+  let webp = b"RIFF\x16\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x08\x00\x00\x00\x02\x00\x00\x03\x00\x00"
+  assert_eq(upright(webp), None)
+}
+
+///|
 test "GIF delays, repetitions and truncation between frames" {
   let head = b"GIF89a\x02\x00\x01\x00\x00\x00\x00\x21\xff\x0bNETSCAPE2.0\x03\x01"
   let frame = b"\x2c\x00\x00\x00\x00\x02\x00\x01\x00\x00\x02\x02\x04\x0a\x00"

@@ -24,8 +24,9 @@ int32_t nb_host_image_open(int64_t app_handle, const uint8_t *bytes, int32_t len
 // Starts decoding one frame, upright and no wider or higher than `max_side`. A decode still
 // running for the ticket is given up.
 void nb_host_image_decode(int64_t app_handle, int32_t ticket, int32_t frame, int32_t max_side);
-// The state of the last decode, and the picture's width and height once it is ready.
-int32_t nb_host_image_poll(int64_t app_handle, int32_t ticket, int32_t *out_wh2);
+// The state of the last decode. Once it is ready: the picture's width and height, then those of
+// the whole picture before it was scaled down, upright too.
+int32_t nb_host_image_poll(int64_t app_handle, int32_t ticket, int32_t *out_wh4);
 // Copies the picture: premultiplied sRGB BGRA8 rows without padding, exactly `len` bytes.
 int32_t nb_host_image_read(int64_t app_handle, int32_t ticket, uint8_t *out, int32_t len);
 // Uploads the picture into a surface of its size (`nb_host_surface_upload_pixels`).

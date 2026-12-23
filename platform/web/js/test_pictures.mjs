@@ -14,16 +14,17 @@ function replaceGlobal(t, name, value) {
   });
 }
 
-function surfaces(t) {
+function surfaces(t, { made = [], without = () => false } = {}) {
   const uploads = [];
   class Canvas extends EventTarget {
     constructor(width, height) {
       super();
       this.width = width;
       this.height = height;
+      made.push(this);
     }
     getContext() {
-      return {
+      return without(this) ? null : {
         canvas: this,
         createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
         putImageData: ({ data }, x, y) => uploads.push([x, y, ...data]),
@@ -32,9 +33,10 @@ function surfaces(t) {
   }
   replaceGlobal(t, "OffscreenCanvas", Canvas);
   const canvas = new Canvas(40, 30);
-  const renderer = createRenderer(canvas, {});
+  const wake = t.mock.fn();
+  const renderer = createRenderer(canvas, {}, wake);
   t.after(() => renderer.dispose());
-  return { canvas, renderer, port: renderer.imports, uploads };
+  return { canvas, renderer, port: renderer.imports, uploads, wake };
 }
 
 test("surface uploads convert premultiplied BGRA to straight RGBA at the requested offset", t => {
@@ -77,6 +79,31 @@ test("page surfaces survive app writes, releases and context restoration", t => 
   assert.equal(port.surface_revision(5, gen), 9);
   assert.equal(port.surface_size_w(5, gen), 40);
   assert.equal(port.surface_is_alive(port.surface_create(2, 2), next), 1);
+});
+
+test("an app surface whose own context is lost is made again once it is back", t => {
+  const made = [];
+  const { renderer, wake } = surfaces(t, { made });
+  const port = renderer.imports, gen = port.surface_device();
+  const id = port.surface_create(4, 2), other = port.surface_create(4, 2);
+  const canvas = made.at(-2);
+  canvas.dispatchEvent(new Event("contextlost"));
+  assert.equal(wake.mock.callCount(), 0);
+  canvas.dispatchEvent(new Event("contextrestored"));
+  assert.equal(port.surface_is_alive(id, gen), 0);
+  assert.equal(port.surface_is_alive(other, gen), 1);
+  assert.equal(port.surface_device(), gen);
+  assert.equal(wake.mock.callCount(), 1);
+  // Nobody waits for one that was given back.
+  port.surface_release(other, gen);
+  made.at(-1).dispatchEvent(new Event("contextrestored"));
+  assert.equal(wake.mock.callCount(), 1);
+});
+
+test("a canvas without a context is refused", t => {
+  const { port } = surfaces(t, { without: canvas => canvas.width === 4 });
+  assert.equal(port.surface_create(4, 2), 0);
+  assert.ok(port.surface_create(5, 2) > 0);
 });
 
 function bitmap(width, height) {
@@ -132,6 +159,7 @@ test("without ImageDecoder the upright first GIF frame is fitted and later frame
   assert.deepEqual([calls[1][1].resizeWidth, calls[1][1].resizeHeight], [4, 7]);
   assert.equal(original.closes, 1);
   assert.deepEqual([port.image_w(ticket), port.image_h(ticket)], [4, 7]);
+  assert.deepEqual([port.image_full_w(ticket), port.image_full_h(ticket)], [5, 10]);
   port.image_decode(ticket, 1, 7);
   await nextTurn();
   assert.equal(port.image_state(ticket), 3);

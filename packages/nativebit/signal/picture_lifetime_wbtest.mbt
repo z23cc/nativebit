@@ -33,8 +33,7 @@ test "a thousand canvas and animation mounts release their nodes, tickets and su
     step()
     assert_eq((pixels.live_count(), images.open_count()), (0, 0))
     assert_eq(board.pictures.length(), 0)
-    assert_eq(board.desks.length(), 1)
-    assert_eq(board.desks[0].views.length(), 0)
+    assert_eq((board.works.length(), cache.windows.length()), (0, 0))
     assert_eq(cache.length(), 0)
     assert_eq(root.scope().child_count(), initial)
   }

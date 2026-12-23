@@ -15,11 +15,11 @@ extern "C" fn nb_host_image_decode(
 ) = "nb_host_image_decode"
 
 ///|
-#borrow(out_wh2)
+#borrow(out_wh4)
 extern "C" fn nb_host_image_poll(
   app_handle : Int64,
   ticket : Int32,
-  out_wh2 : FixedArray[Int32],
+  out_wh4 : FixedArray[Int32],
 ) -> Int32 = "nb_host_image_poll"
 
 ///|
@@ -50,13 +50,12 @@ extern "C" fn nb_host_image_open_count(app_handle : Int64) -> Int32 = "nb_host_i
 /// the `AppContext`, so every port of one context answers for them.
 struct WinImagePort {
   app : AppContext
-  formats : Map[Int32, @engine.ImageFormat]
   wh_buf : FixedArray[Int32]
 }
 
 ///|
 pub fn WinImagePort::new(app : AppContext) -> WinImagePort {
-  { app, formats: Map([]), wh_buf: FixedArray::make(2, 0), }
+  { app, wh_buf: FixedArray::make(4, 0), }
 }
 
 ///|
@@ -74,7 +73,7 @@ pub impl @engine.ImagePort for WinImagePort with fn open(self, bytes, format) {
   guard self.app.handle != 0L else { return 0 }
   let ticket = nb_host_image_open(self.app.handle, bytes, bytes.length())
   if ticket > 0 {
-    self.formats[ticket] = format
+    self.app.image_formats[ticket] = format
   }
   ticket
 }
@@ -96,8 +95,13 @@ pub impl @engine.ImagePort for WinImagePort with fn poll(self, ticket) {
   guard self.app.handle != 0L else { return Failed(Unavailable) }
   match nb_host_image_poll(self.app.handle, ticket, self.wh_buf) {
     0 => Pending
-    1 => Ready(self.wh_buf[0], self.wh_buf[1])
-    3 => Failed(Unsupported(self.formats.get_or_default(ticket, Png)))
+    1 =>
+      Ready(
+        self.wh_buf[0],
+        self.wh_buf[1],
+        full=(self.wh_buf[2], self.wh_buf[3]),
+      )
+    3 => Failed(Unsupported(self.app.image_formats.get_or_default(ticket, Png)))
     4 => Failed(OutOfMemory)
     _ => Failed(Corrupt)
   }
@@ -105,10 +109,10 @@ pub impl @engine.ImagePort for WinImagePort with fn poll(self, ticket) {
 
 ///|
 pub impl @engine.ImagePort for WinImagePort with fn pixels(self, ticket) {
-  guard @engine.ImagePort::poll(self, ticket) is Ready(w, h) else {
+  guard @engine.ImagePort::poll(self, ticket) is Ready(w, h, ..) &&
+    @engine.PixelBuffer::new(w, h) is Some(out) else {
     return None
   }
-  let out = @engine.PixelBuffer::new(w, h)
   if nb_host_image_read(
       self.app.handle,
       ticket,
@@ -130,7 +134,7 @@ pub impl @engine.ImagePort for WinImagePort with fn place(self, ticket, surface)
 
 ///|
 pub impl @engine.ImagePort for WinImagePort with fn close(self, ticket) {
-  self.formats.remove(ticket)
+  self.app.image_formats.remove(ticket)
   if self.app.handle != 0L {
     nb_host_image_close(self.app.handle, ticket)
   }

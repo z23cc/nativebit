@@ -134,6 +134,20 @@ test "p34_pixel_port_partial_upload_keeps_the_rest_and_blends_soft_edges_in_srgb
 }
 
 ///|
+/// Each window has a port of its own, and a ticket outlives the one that opened it.
+test "p34_every_port_of_a_context_names_the_format_of_a_shared_ticket" {
+  let app = @macos_host.AppContext::new()
+  let one = @macos_host.MacosImagePort::new(app)
+  let two = @macos_host.MacosImagePort::new(app)
+  let ticket = @engine.ImagePort::open(one, b"no picture at all", Webp)
+  @engine.ImagePort::decode(two, ticket, frame=0, max_side=16)
+  assert_eq(p34_wait(two, ticket), Failed(Unsupported(Webp)))
+  @engine.ImagePort::close(two, ticket)
+  assert_eq(one.open_count(), 0)
+  app.destroy()
+}
+
+///|
 test "p34_image_port_turns_scales_composites_and_reports_typed_errors" {
   let app = @macos_host.AppContext::new()
   let pixels = @macos_host.MacosSurfacePort::new(app)
@@ -146,7 +160,7 @@ test "p34_image_port_turns_scales_composites_and_reports_typed_errors" {
   }
   let jpeg = open(p34_turned_jpeg, Jpeg)
   @engine.ImagePort::decode(port, jpeg, frame=0, max_side=2048)
-  assert_eq(p34_wait(port, jpeg), Ready(32, 16))
+  assert_eq(p34_wait(port, jpeg), Ready(32, 16, full=(32, 16)))
   let surface = @engine.PixelPort::create(pixels, 32, 16).unwrap()
   assert_true(@engine.ImagePort::place(port, jpeg, surface))
   p34_show(target, surface)
@@ -154,11 +168,11 @@ test "p34_image_port_turns_scales_composites_and_reports_typed_errors" {
   p34_near(target.read_pixel(27, 8), (0, 0, 255), within=6)
   // Half the size, by the longer side after the turn; the old surface no longer fits.
   @engine.ImagePort::decode(port, jpeg, frame=0, max_side=16)
-  assert_eq(p34_wait(port, jpeg), Ready(16, 8))
+  assert_eq(p34_wait(port, jpeg), Ready(16, 8, full=(32, 16)))
   assert_false(@engine.ImagePort::place(port, jpeg, surface))
   let gif = open(p34_partial_gif, Gif)
   @engine.ImagePort::decode(port, gif, frame=1, max_side=2048)
-  assert_eq(p34_wait(port, gif), Ready(8, 8))
+  assert_eq(p34_wait(port, gif), Ready(8, 8, full=(8, 8)))
   let frame = @engine.ImagePort::pixels(port, gif).unwrap()
   let at = fn(p : @engine.PixelBuffer, x : Int32, y : Int32) {
     let i = y * p.stride + x * 4
@@ -169,13 +183,13 @@ test "p34_image_port_turns_scales_composites_and_reports_typed_errors" {
   assert_eq(at(frame, 6, 6), (b'\x00', b'\xff', b'\x00', b'\xff'))
   let png = open(p34_alpha_png, Png)
   @engine.ImagePort::decode(port, png, frame=0, max_side=2048)
-  assert_eq(p34_wait(port, png), Ready(2, 1))
+  assert_eq(p34_wait(port, png), Ready(2, 1, full=(2, 1)))
   let soft = @engine.ImagePort::pixels(port, png).unwrap()
   assert_eq(at(soft, 0, 0), (b'\xff', b'\x00', b'\x00', b'\xff'))
   assert_eq(at(soft, 1, 0), (b'\x00', b'\x00', b'\x80', b'\x80'))
   let webp = open(p34_green_webp, Webp)
   @engine.ImagePort::decode(port, webp, frame=0, max_side=2048)
-  assert_eq(p34_wait(port, webp), Ready(8, 4))
+  assert_eq(p34_wait(port, webp), Ready(8, 4, full=(8, 4)))
   let broken = open(p34_alpha_png[:30].to_owned(), Png)
   @engine.ImagePort::decode(port, broken, frame=0, max_side=2048)
   assert_true(p34_wait(port, broken) is Failed(_))

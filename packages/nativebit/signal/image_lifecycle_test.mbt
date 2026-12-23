@@ -67,7 +67,7 @@ test "only the first loader answer counts and a late result cannot revive an unm
   assert_eq(status(), Shown({ width_px: 7, height_px: 3, frames: 1, }))
   key.set("second")
   settle_image(driver)
-  assert_eq(status(), Loading)
+  assert_eq(status(), Loading(None))
   assert_eq(answers.length(), 2)
   scope.dispose()
   answers[1](Ok(png(2, 2)))

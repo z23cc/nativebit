@@ -34,17 +34,31 @@ test "upload bounds include the final byte and reject integer wraparound" {
 }
 
 ///|
-test "PixelBuffer stores premultiplied BGRA and validates the last padded row" {
-  let buf : @engine.PixelBuffer = {
-    width_px: 1,
-    height_px: 2,
-    stride: 8,
-    pixels: FixedArray::make(12, b'\x00'),
+test "a buffer is refused unless every row its size and stride promise is there" {
+  let bytes = FixedArray::make(12, b'\x00')
+  let made = fn(w, h, stride) {
+    @engine.PixelBuffer::from_pixels(w, h, stride, bytes) is Some(_)
   }
-  assert_true(buf.is_valid())
-  assert_false({ ..buf, stride: 9, }.is_valid())
-  assert_false({ ..buf, stride: 3, }.is_valid())
-  assert_false({ ..buf, width_px: 0x40000001, }.is_valid())
+  assert_true(made(1, 2, 8))
+  assert_false(made(1, 2, 9))
+  assert_false(made(1, 2, 3))
+  assert_false(made(0, 2, 8))
+  assert_false(made(1, -1, 8))
+  assert_false(made(0x40000001, 1, 8))
+  assert_false(made(1, 3, 0x7fffffff))
+  for size in [(0, 1), (1, -1), (0x40000001, 1), (32768, 32768)] {
+    assert_true(@engine.PixelBuffer::new(size.0, size.1) is None)
+  }
+}
+
+///|
+test "PixelBuffer stores premultiplied BGRA" {
+  let buf = @engine.PixelBuffer::from_pixels(
+    1,
+    2,
+    8,
+    FixedArray::make(12, b'\x00'),
+  ).unwrap()
   buf.set(0, 1, @nb.Color::rgba(255, 127, 32, 128))
   assert_eq(
     buf.pixels,

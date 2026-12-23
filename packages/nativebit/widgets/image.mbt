@@ -38,12 +38,15 @@ fn ImageFit::size(
 ///
 /// `layout` sizes the box. A side it leaves `Auto` follows the picture: from
 /// the other side by the picture's shape, or from its own size when both are,
-/// one image pixel per point. `radius` rounds the box and what is in it.
+/// one image pixel per point. The box has that size as soon as the file is
+/// there, before the picture is decoded. `radius` rounds the box and what is in
+/// it.
 ///
 /// `alt` says what the picture shows, for assistive technology; `""` marks one
 /// that only decorates. While it loads, and when it cannot be shown, the box is
 /// filled in the input colour, with the `alt` text after a failure;
-/// `placeholder` draws something else instead. It is never called with `Shown`.
+/// `placeholder` draws something else instead. It is built once while loading
+/// and once per error, and never called with `Shown`.
 pub fn Ui::image(
   self : Ui,
   sc : @signal.Scope,
@@ -61,15 +64,23 @@ pub fn Ui::image(
   let driver = self.driver
   let frame = self.add_box(sc, parent, key, layout~)
   let picture = self.add_box(sc, frame, 0UL)
-  let status = driver.bind_image(picture, source, cache?, max_side?)
+  let status = driver.bind_image(
+    picture,
+    source,
+    cache?,
+    max_side?,
+    frame~,
+    auto_size=layout.w() is Auto || layout.h() is Auto,
+  )
   let box = driver.watch_node_size(frame)
   let natural = sc.memo(() => {
     match status() {
-      Shown(info) =>
+      Shown(info) | Loading(Some(info)) =>
         (Float::from_int(info.width_px), Float::from_int(info.height_px))
       _ => (0.0, 0.0)
     }
   })
+  let waiting = sc.memo(() => !(status() is Shown(_)))
   frame.bind_layout(() => {
     let base = {
       ..layout,
@@ -96,7 +107,7 @@ pub fn Ui::image(
     let (bw, bh) = box()
     let (w, h) = fit.size((bw, bh), natural.get())
     // Out of the placeholder's way until there is something to show.
-    guard w > 0.0 && h > 0.0 else {
+    guard !waiting.get() && w > 0.0 && h > 0.0 else {
       return @engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pt(0.0))
     }
     {
@@ -112,7 +123,6 @@ pub fn Ui::image(
     |> ignore
   }
   let plain = placeholder is None
-  let waiting = sc.memo(() => !(status() is Shown(_)))
   frame.bind_paint(() => {
     Some({
       ..@engine.PaintStyle::default(),
@@ -124,18 +134,32 @@ pub fn Ui::image(
       radius: @nb.Corners::all(radius),
     })
   })
-  // One at a time, so a placeholder is built for the status it stands for.
-  let failed = sc.memo(() => status() is Failed(_))
-  let stand_in = fn(want : Bool) {
-    @signal.show_in(sc, frame, () => waiting.get() && failed.get() == want, s => {
+  // A placeholder belongs to the state it was built for: loading is one, and
+  // each error another. The key is new each time that changes.
+  let state = sc.memo(() => {
+    match status() {
+      Shown(_) => None
+      Loading(_) => Some(None)
+      Failed(error) => Some(Some(error))
+    }
+  })
+  let mut built = 0UL
+  @signal.for_each_in(
+    sc,
+    frame,
+    () => {
+      guard state.get() is Some(_) else { return [] }
+      built = built + 1UL
+      [built]
+    },
+    (s, _) => {
       match placeholder {
         Some(build) => build(s, status())
-        None => self.image_failed(s, if want { alt } else { "" })
+        None =>
+          self.image_failed(s, if status() is Failed(_) { alt } else { "" })
       }
-    })
-  }
-  stand_in(false)
-  stand_in(true)
+    },
+  )
   if alt != "" {
     // There is no image role yet; a group is read with its label.
     driver.set_ax_role(frame, Some(Group)) |> ignore

@@ -127,7 +127,7 @@ pub fn WorkbenchExt::install(self : WorkbenchExt) -> Bool {
   guard self.driver.set_frame_ext(Some(self.hook())) else { return false }
   self.driver.workbench = Some(self)
   if self.driver.pictures is Some(b) {
-    (b.installed)()
+    (b.installed)(self.driver)
   }
   true
 }
@@ -354,7 +354,7 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
       }
     },
     after_layout=shaper => {
-      let mut again = d.pictures is Some(b) && (b.settle)()
+      let mut again = d.pictures is Some(b) && (b.settle)(d)
       for p in self.parts {
         if p.live && (p.after_layout)(shaper) {
           again = true
@@ -372,7 +372,7 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
     needs_frame=() => {
       d.scene.has_active_springs() ||
       self.parts.iter().any(p => p.live && (p.needs_frame)()) ||
-      (d.pictures is Some(b) && (b.needs_frame)(self))
+      (d.pictures is Some(b) && (b.needs_frame)(d, self))
     },
     encode=(w, h, scale, clear) => self.encode(w, h, scale, clear),
     settle_accepted=(vw, vh) => {
@@ -425,7 +425,7 @@ fn WorkbenchExt::encode(
   scene.sync_spring_targets(now)
   scene.evaluate_springs_and_xforms(now) |> ignore
   if self.driver.pictures is Some(b) {
-    (b.paint)(self, scale)
+    (b.paint)(self.driver, scale)
   }
   self.sync_icons()
   guard scene.needs_ext_encode() else {

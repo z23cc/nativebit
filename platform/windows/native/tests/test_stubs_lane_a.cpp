@@ -1,8 +1,11 @@
 #include "../nb_win_internal.h"
 
+#include <atomic>
+
 int32_t nb_win_test_tsf_accepts = 0;
 int32_t nb_win_test_uia_accepts = 0;
-int32_t nb_win_test_surface_changes = 0;
+// Image decodes count into it from pool threads.
+std::atomic<int32_t> nb_win_test_surface_changes{0};
 
 void nb_win_ledger_init(NbWinAppContext *) {}
 void nb_win_ledger_shutdown(NbWinAppContext *) {}

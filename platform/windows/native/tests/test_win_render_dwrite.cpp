@@ -2,6 +2,7 @@
 #include "image_fixtures.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +11,7 @@
 
 extern int32_t nb_win_test_tsf_accepts;
 extern int32_t nb_win_test_uia_accepts;
-extern int32_t nb_win_test_surface_changes;
+extern std::atomic<int32_t> nb_win_test_surface_changes;
 
 namespace {
 
@@ -246,7 +247,7 @@ void test_icon(int64_t app, int64_t target) {
 void test_surface(int64_t app, int64_t target, uint32_t (&ref)[2]) {
   CHECK(nb_host_surface_create(app, 2, 1, NB_SURFACE_STORAGE_SHARED, ref) == 1);
   const std::array<uint8_t, 8> red_edge{0, 0, 255, 255, 0, 255, 0, 0};
-  const auto changes = nb_win_test_surface_changes;
+  const int32_t changes = nb_win_test_surface_changes.load();
   CHECK(nb_host_surface_upload_bgra8(app, ref[0], ref[1], red_edge.data(), 8, 2, 1, 8) == 1);
   CHECK(nb_win_test_surface_changes == changes + 1);
   const auto bytes = base_packet(0, {draw_quads(0)}, {quad(16, 16, 17, 16, 0)});
@@ -331,7 +332,7 @@ void image_pixel(int64_t app, int32_t ticket, const int32_t *wh, int32_t x, int3
 
 // Decodes finish on pool threads, which count into `nb_win_test_surface_changes`: this runs last.
 void test_images(int64_t app) {
-  int32_t wh[2]{};
+  int32_t wh[4]{};
   const int32_t jpeg = open_image(app, kTurnedJpeg);
   CHECK(decode_image(app, jpeg, 0, 2048, wh) == NB_IMAGE_READY && wh[0] == 32 && wh[1] == 16);
   image_pixel(app, jpeg, wh, 4, 8, {0, 0, 255, 255}, 8);
@@ -340,12 +341,14 @@ void test_images(int64_t app) {
   CHECK(nb_host_surface_create(app, 32, 16, NB_SURFACE_STORAGE_SHARED, ref) == 1);
   CHECK(nb_host_image_place(app, jpeg, ref[0], ref[1]) == 1);
   CHECK(decode_image(app, jpeg, 0, 16, wh) == NB_IMAGE_READY && wh[0] == 16 && wh[1] == 8);
+  CHECK(wh[2] == 32 && wh[3] == 16);
   image_pixel(app, jpeg, wh, 2, 4, {0, 0, 255, 255}, 8);
   CHECK(nb_host_image_place(app, jpeg, ref[0], ref[1]) == 0);
   nb_host_surface_destroy(app, ref[0], ref[1]);
 
   const int32_t gif = open_image(app, kPartialGif);
   CHECK(decode_image(app, gif, 1, 2048, wh) == NB_IMAGE_READY && wh[0] == 8 && wh[1] == 8);
+  CHECK(wh[2] == 8 && wh[3] == 8);
   image_pixel(app, gif, wh, 1, 1, {0, 0, 255, 255}, 0);
   image_pixel(app, gif, wh, 6, 6, {0, 255, 0, 255}, 0);
   CHECK(decode_image(app, gif, 0, 2048, wh) == NB_IMAGE_READY);

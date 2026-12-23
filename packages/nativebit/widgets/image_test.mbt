@@ -121,19 +121,96 @@ test "custom placeholders receive loading and failure, then leave when the image
     },
   )
   f.picture_frames()
-  assert_eq(seen, [Loading])
+  assert_eq(seen, [Loading(None)])
   answers[0](Err("offline"))
   f.picture_frames()
-  assert_eq(seen, [Loading, Failed(NotLoaded("offline"))])
+  assert_eq(seen, [Loading(None), Failed(NotLoaded("offline"))])
   f.driver.image_cache().reload("photo")
   f.picture_frames()
-  assert_eq(seen, [Loading, Failed(NotLoaded("offline")), Loading])
+  assert_eq(seen, [Loading(None), Failed(NotLoaded("offline")), Loading(None)])
   answers[1](Ok(widget_png))
   f.picture_frames()
   let children = f.scene().children_ids(node.id())
   assert_eq(children.length(), 1)
   assert_true(f.scene().node_surface(children[0]) is Some(_))
   assert_eq(seen.length(), 3)
+}
+
+///|
+test "an image without a size has its final one in the first settled frame" {
+  let (f, _) = picture_fx()
+  let node = f.ui.image(
+    f.scope,
+    f.root,
+    () => Data("photo", widget_png),
+    alt="",
+  )
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  while f.driver.frame_ext(shaper, viewport_w=480.0, viewport_h=640.0)
+        is Staged(_) &&
+        f.driver.ext_needs_frame() {
+
+  }
+  let scene = f.scene()
+  let size = fn(id : @engine.StableId) {
+    let r = scene.abs_rect(id).unwrap()
+    (r.w, r.h)
+  }
+  assert_eq(size(node.id()), (40.0, 20.0))
+  assert_eq(size(scene.children_ids(node.id())[0]), (40.0, 20.0))
+}
+
+///|
+test "an image without a size makes room for the picture before it is decoded" {
+  let f = fx()
+  let images = @engine.MockImagePort::new()
+  images.hold()
+  f.driver.set_surface_host(
+    Some(@signal.SurfaceHost::new(@engine.MockPixelPort::new(), images~)),
+  )
+  let node = f.ui.image(
+    f.scope,
+    f.root,
+    () => Data("photo", widget_png),
+    alt="",
+    layout=@engine.LayoutStyle::default().with_w(Pt(90.0)),
+  )
+  let size = fn() {
+    let r = f.scene().abs_rect(node.id()).unwrap()
+    (r.w, r.h)
+  }
+  f.picture_frames()
+  assert_eq(size(), (90.0, 45.0))
+  assert_eq(images.open_count(), 1)
+  images.finish()
+  f.picture_frames()
+  assert_eq(size(), (90.0, 45.0))
+  assert_eq(f.scene().children_ids(node.id()).length(), 1)
+}
+
+///|
+test "a failure placeholder is rebuilt when the error changes" {
+  let (f, _) = picture_fx()
+  let key = f.scope.signal("a")
+  let seen : Array[@signal.ImageStatus] = []
+  f.ui.image(
+    f.scope,
+    f.root,
+    () => Key(key.get()),
+    alt="Portrait",
+    layout=@engine.LayoutStyle::default().with_w(Pt(100.0)).with_h(Pt(80.0)),
+    placeholder=(scope, status) => {
+      seen.push(status)
+      f.ui.new_box(scope, 42UL)
+    },
+  )
+  |> ignore
+  f.picture_frames()
+  let count = seen.length()
+  key.set("b")
+  f.picture_frames()
+  assert_eq(seen.length(), count + 1)
+  assert_true(seen[count - 1] != seen[count])
 }
 
 ///|

@@ -14,7 +14,8 @@
 /// The frame calls, in order:
 /// - `before_layout` once per staged frame, before the first layout.
 /// - `after_layout` after each layout of a shaping pass; `true` asks for
-///   effects and layout to run again, at most twice per pass.
+///   effects and layout to run again, at most twice per pass. Pictures may
+///   have layout follow a resized box a few times more (`watch_node_size`).
 /// - `finish_layout` once after those reruns, when any ran: a read-only
 ///   pass over the last layout (measure, compensate, publish), never another
 ///   rerun.
@@ -246,6 +247,14 @@ impl FramePoints for ExtSlot with fn after_layout(_, d, shaper) {
     d.effect_runs_in_frame = d.effect_runs_in_frame + d.graph.flush()
     d.run_layout(shaper)
     reran = true
+  }
+  // The last rerun may have resized a node a picture is fitted to. Following it
+  // takes a layout and none of the hook's work, so the picture is in place in
+  // the frame that shows it.
+  for _ in 0..<3 {
+    guard reran && d.pictures is Some(b) && (b.settle_sizes)(d) else { break }
+    d.effect_runs_in_frame = d.effect_runs_in_frame + d.graph.flush()
+    d.run_layout(shaper)
   }
   if reran {
     (h.finish_layout)(shaper)

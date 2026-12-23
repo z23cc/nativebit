@@ -59,7 +59,7 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 Entries made with `SignalWebEntry::with_surfaces` or `SignalWebExtEntry::with_surfaces` also create canvases of their own ([`WebPixelPort`](../../packages/nativebit/platform/web_core/pixel_port.mbt)). Other entries link none of these imports.
 
 - `host.surface_device() -> UInt32` returns the generation new surfaces get. It moves when the output canvas is restored after a lost context, and every surface the app created is dropped then.
-- `host.surface_create(width_px: Int32, height_px: Int32) -> UInt32` returns the ID of a transparent canvas of the current generation. IDs start at `0x80000000`; a page numbers its own `registerSurface` calls below that.
+- `host.surface_create(width_px: Int32, height_px: Int32) -> UInt32` returns the ID of a transparent canvas of the current generation. IDs start at `0x80000000`; a page numbers its own `registerSurface` calls below that. `0` means the browser gave the canvas no 2D context. A canvas that loses only its own context is dropped when it is restored, and the page requests a frame.
 - `host.surface_resize(surface_id: UInt32, surface_gen: UInt32, width_px: Int32, height_px: Int32) -> Int32` keeps the ID and drops the pixels.
 - `host.surface_upload(surface_id: UInt32, surface_gen: UInt32, x: Int32, y: Int32, w: Int32, h: Int32, packed_bgra_u16: String) -> Int32`
   Replaces a rectangle with `w * h` premultiplied BGRA8 pixels, packed without row padding. JS converts them to straight RGBA for `putImageData`. The caller has checked the rectangle.
@@ -371,6 +371,7 @@ does not instantiate, because its imports are missing.
 | `image_decode(ticket: Int32, frame: Int32, max_side: Int32) -> Unit` | Decode one frame off the main thread, upright, with neither side over `max_side`. A decode still running for the ticket is given up. |
 | `image_state(ticket: Int32) -> Int32` | `0` pending, `1` ready, `2` corrupt, `3` unsupported. |
 | `image_w(ticket: Int32) -> Int32`, `image_h(ticket: Int32) -> Int32` | The size of the finished picture. |
+| `image_full_w(ticket: Int32) -> Int32`, `image_full_h(ticket: Int32) -> Int32` | Its upright size before it was scaled down to `max_side`. |
 | `image_place(ticket: Int32, surface_id: UInt32, surface_gen: UInt32) -> Int32` | Draw the finished picture on a surface the app created. Return `0` when it is gone. |
 | `image_close(ticket: Int32) -> Unit` | Cancel and free the ticket. |
 | `image_wake(ms: Int32) -> Unit` | Request a frame after `ms`, or earlier if one is already due. |

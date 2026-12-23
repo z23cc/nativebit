@@ -79,6 +79,8 @@ struct AppContext {
   mut cmd_str_buf : FixedArray[Byte]
   mut in_poll : Bool
   mut pending_poll_error : Bool
+  /// By ticket, which belongs to the context like its format.
+  image_formats : Map[Int32, @engine.ImageFormat]
 }
 
 ///|
@@ -103,6 +105,7 @@ fn AppContext::from_handle(handle : Int64) -> AppContext raise HostError {
     cmd_str_buf: FixedArray::make(4096, b'\x00'),
     in_poll: false,
     pending_poll_error: false,
+    image_formats: Map([]),
   }
 }
 

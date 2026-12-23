@@ -68,7 +68,7 @@ test "two nodes with one key share a decode; the picture outlives them until the
   let status = driver.bind_image(node, () => Data(shown.get(), file), cache~)
   let other = driver.bind_image(twin, () => Data("a", file), cache~)
   assert_true(canvas_frame(driver) is Staged(_))
-  assert_eq(status(), Loading)
+  assert_eq(status(), Loading(Some({ width_px: 8, height_px: 4, frames: 1, })))
   assert_eq(images.decode_count(), 1)
   assert_true(driver.pictures_pending())
   assert_false(driver.ext_needs_frame())
@@ -113,18 +113,18 @@ test "a loader is asked once, its failure is a status, and reload asks again" {
   })
   canvas_frame(driver) |> ignore
   assert_eq(answers.length(), 1)
-  assert_eq(status(), Loading)
+  assert_eq(status(), Loading(None))
   answers[0](Err("offline"))
   assert_true(driver.ext_needs_frame())
   canvas_frame(driver) |> ignore
   assert_eq(status(), Failed(NotLoaded("offline")))
   driver.image_cache().reload("k")
   canvas_frame(driver) |> ignore
-  assert_eq(status(), Loading)
+  assert_eq(status(), Loading(None))
   assert_eq(answers.length(), 2)
   // The first answer is over; only the second one counts.
   answers[0](Ok(b"junk"))
-  assert_eq(status(), Loading)
+  assert_eq(status(), Loading(None))
   answers[1](Ok(png(300, 200)))
   for _ in 0..<3 {
     canvas_frame(driver) |> ignore

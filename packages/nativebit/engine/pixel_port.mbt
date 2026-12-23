@@ -5,8 +5,9 @@
 
 ///|
 /// A picture in memory: BGRA8 with premultiplied alpha, sRGB encoded. Row `y`
-/// starts at byte `y * stride`.
-pub(all) struct PixelBuffer {
+/// starts at byte `y * stride`. Every row its size and stride promise is there:
+/// the constructors refuse anything else.
+pub struct PixelBuffer {
   width_px : Int32
   height_px : Int32
   stride : Int32
@@ -14,27 +15,39 @@ pub(all) struct PixelBuffer {
 }
 
 ///|
-/// A transparent buffer without row padding; both sides are at least 1.
-pub fn PixelBuffer::new(width_px : Int32, height_px : Int32) -> PixelBuffer {
-  let w = width_px.max(1)
-  let h = height_px.max(1)
-  {
-    width_px: w,
-    height_px: h,
-    stride: w * 4,
-    pixels: FixedArray::make(w * h * 4, b'\x00'),
+/// A transparent buffer without row padding. `None` when a side is not positive
+/// or the pixels take more than 2 GiB.
+pub fn PixelBuffer::new(width_px : Int32, height_px : Int32) -> PixelBuffer? {
+  guard width_px > 0 &&
+    height_px > 0 &&
+    width_px.to_int64() <= 0x7fff_ffffL / 4L / height_px.to_int64() else {
+    return None
   }
+  let pixels = FixedArray::make(width_px * height_px * 4, b'\x00')
+  Some({ width_px, height_px, stride: width_px * 4, pixels, })
 }
 
 ///|
-/// Whether the buffer holds every row its size and stride promise.
-pub fn PixelBuffer::is_valid(self : PixelBuffer) -> Bool {
-  self.width_px > 0 &&
-  self.height_px > 0 &&
-  self.stride.to_int64() >= self.width_px.to_int64() * 4L &&
-  self.stride.to_int64() * (self.height_px - 1).to_int64() +
-  self.width_px.to_int64() * 4L <=
-  self.pixels.length().to_int64()
+/// A buffer over `pixels`, which it keeps without a copy. `None` when a side is
+/// not positive, a row does not fit in `stride`, or the last row ends past the
+/// bytes.
+pub fn PixelBuffer::from_pixels(
+  width_px : Int32,
+  height_px : Int32,
+  stride : Int32,
+  pixels : FixedArray[Byte],
+) -> PixelBuffer? {
+  guard pixel_upload_fits(
+    { x: 0, y: 0, w: width_px, h: height_px, },
+    width_px,
+    height_px,
+    pixels.length(),
+    offset=0,
+    stride~,
+  ) else {
+    return None
+  }
+  Some({ width_px, height_px, stride, pixels, })
 }
 
 ///|

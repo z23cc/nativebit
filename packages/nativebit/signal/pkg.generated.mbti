@@ -210,7 +210,7 @@ pub fn ImageSource::key(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ImageStatus {
-  Loading
+  Loading(ImageInfo?)
   Shown(ImageInfo)
   Failed(@engine.ImageError)
 }
@@ -359,7 +359,7 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame_ext(Self, Float, Flo
 pub fn SceneDriver::bind_canvas(Self, NodeHandle, (CanvasSize) -> @engine.PixelBuffer) -> Unit
 pub fn SceneDriver::bind_code_commands(Self, NodeHandle, handle~ : (UInt32) -> Bool, copy~ : () -> String?, same~ : ((Int32, Int32)) -> Unit) -> Bool
 pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.CodeDecoration], on_hover? : (Int32?) -> Unit) -> Bool
-pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32) -> () -> ImageStatus
+pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool

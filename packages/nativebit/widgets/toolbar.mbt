@@ -229,11 +229,15 @@ fn Ui::menu_button_glyph(
   on_pick : (UInt32) -> Unit,
   enabled : () -> Bool,
   needed : () -> Bool,
+  before_open~ : () -> Unit = () => (),
 ) -> Unit {
   let open = sc.memo(() => model.get().is_open())
   let set_open = (want : Bool) => {
     if want == open.peek() || (want && !enabled()) {
       return
+    }
+    if want {
+      before_open()
     }
     model.set(
       if want {

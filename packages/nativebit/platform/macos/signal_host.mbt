@@ -273,6 +273,11 @@ pub fn run_signal(
     .bind_window(win.window_id(), dialogs=SignalDialogPort::{ ctx, win, }) else {
     raise @signal_host.DriverInUse
   }
+  host
+  .driver()
+  .set_surface_host(
+    Some(signal_surface_host(ctx, () => window_scale(win), window=win)),
+  )
   win.show()
   let (w_px, h_px, s) = win.metrics()
   let (width_pt, height_pt, scale) = if w_px > 0 && h_px > 0 && s > 0.0 {

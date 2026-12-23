@@ -61,6 +61,22 @@ extern "C" fn nb_host_surface_upload_bgra8(
 ) -> Int32 = "nb_host_surface_upload_bgra8"
 
 ///|
+#borrow(bytes)
+extern "C" fn nb_host_surface_upload_pixels(
+  app_handle : Int64,
+  surface_id : UInt32,
+  surface_gen : UInt32,
+  bytes : FixedArray[Byte],
+  byte_len : Int32,
+  offset : Int32,
+  stride : Int32,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> Int32 = "nb_host_surface_upload_pixels"
+
+///|
 extern "C" fn nb_host_surface_gpu_fill_rgba(
   app_handle : Int64,
   surface_id : UInt32,
@@ -99,15 +115,22 @@ fn SurfaceStorageMode::to_wire(self : SurfaceStorageMode) -> UInt32 {
 /// a stale native pointer.
 struct MacosSurfacePort {
   app : AppContext
+  scale : () -> Float
   ref_buf : FixedArray[UInt32]
   wh_buf : FixedArray[Int32]
   stats_buf : FixedArray[Int32]
 }
 
 ///|
-pub fn MacosSurfacePort::new(app : AppContext) -> MacosSurfacePort {
+/// `scale` answers `PixelPort::device_scale`: the device pixels per point of the window the
+/// surfaces are drawn for, 1 without it.
+pub fn MacosSurfacePort::new(
+  app : AppContext,
+  scale? : () -> Float,
+) -> MacosSurfacePort {
   {
     app,
+    scale: scale.unwrap_or(() => 1.0),
     ref_buf: FixedArray::make(2, 0U),
     wh_buf: FixedArray::make(2, 0),
     stats_buf: FixedArray::make(6, 0),
@@ -288,4 +311,70 @@ pub impl @engine.SurfacePort for MacosSurfacePort with fn revision(self, ref_) {
 ///|
 pub impl @engine.SurfacePort for MacosSurfacePort with fn release(self, ref_) {
   self.release(ref_)
+}
+
+///|
+/// The longest side of a Metal texture on every Mac the SDK runs on.
+let surface_max_side : Int32 = 16384
+
+///|
+/// Surfaces made and written here hold straight alpha: show them with `straight_alpha: true`.
+pub impl @engine.PixelPort for MacosSurfacePort with fn create(self, w, h) {
+  guard w <= surface_max_side && h <= surface_max_side else { return None }
+  let s = MacosSurfacePort::create(self, w, h)
+  if s.is_valid() {
+    Some(s)
+  } else {
+    None
+  }
+}
+
+///|
+pub impl @engine.PixelPort for MacosSurfacePort with fn resize(self, ref_, w, h) {
+  w <= surface_max_side &&
+  h <= surface_max_side &&
+  MacosSurfacePort::resize(self, ref_, w, h)
+}
+
+///|
+pub impl @engine.PixelPort for MacosSurfacePort with fn upload(
+  self,
+  ref_,
+  rect,
+  bytes,
+  offset~,
+  stride~,
+) {
+  self.app.handle != 0L &&
+  ref_.is_valid() &&
+  nb_host_surface_upload_pixels(
+    self.app.handle,
+    ref_.id,
+    ref_.gen,
+    bytes,
+    bytes.length(),
+    offset,
+    stride,
+    rect.x,
+    rect.y,
+    rect.w,
+    rect.h,
+  ) !=
+  0
+}
+
+///|
+pub impl @engine.PixelPort for MacosSurfacePort with fn max_size(_) {
+  surface_max_side
+}
+
+///|
+pub impl @engine.PixelPort for MacosSurfacePort with fn device_scale(self) {
+  (self.scale)()
+}
+
+///|
+/// A Metal device stays for the life of the context.
+pub impl @engine.PixelPort for MacosSurfacePort with fn device_gen(_) {
+  1U
 }

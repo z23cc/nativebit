@@ -13,6 +13,7 @@ import {
   "z23cc/nativebit/host/dialog_codec",
   "z23cc/nativebit/host/menu_codec",
   "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
   "z23cc/nativebit/signal_host",
   "z23cc/nativebit/signal_desktop",
 }

@@ -1,4 +1,5 @@
 #import "nb_apple_internal.h"
+#include "../../common/nb_pixels.h"
 #import <ImageIO/ImageIO.h>
 #include <TargetConditionals.h>
 #include <limits.h>
@@ -2744,28 +2745,14 @@ int32_t nb_host_surface_resize(
   }
 }
 
-int32_t nb_host_surface_upload_bgra8(
+// Writes a free slot of a shared surface with `write(slot, shown)` and publishes it; `shown` is
+// the slot on screen, nil before the first. `fits(width, height)` is asked before anything moves.
+static int32_t nb_surface_write_shared(
     int64_t app_handle,
     uint32_t surface_id,
     uint32_t surface_gen,
-    const uint8_t *bgra_bytes,
-    int32_t byte_len,
-    int32_t src_w_px,
-    int32_t src_h_px,
-    int32_t src_bytes_per_row) {
-  if (app_handle == 0 || bgra_bytes == NULL || byte_len <= 0 ||
-      src_w_px <= 0 || src_h_px <= 0 || src_bytes_per_row <= 0) {
-    return 0;
-  }
-  uint64_t min_row = (uint64_t)(uint32_t)src_w_px * 4ULL;
-  if ((uint64_t)(uint32_t)src_bytes_per_row < min_row) {
-    return 0;
-  }
-  uint64_t needed =
-      (uint64_t)(uint32_t)src_bytes_per_row * (uint64_t)(uint32_t)(src_h_px - 1) + min_row;
-  if (needed > (uint64_t)(uint32_t)byte_len) {
-    return 0;
-  }
+    BOOL (^fits)(int32_t width_px, int32_t height_px),
+    BOOL (^write)(id<MTLTexture> slot, id<MTLTexture> shown)) {
   @autoreleasepool {
     NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
     NbOffscreenSurface *surf = nb_lookup_surface(app, surface_id, surface_gen);
@@ -2775,6 +2762,7 @@ int32_t nb_host_surface_upload_bgra8(
 
     NbSurfaceBacking *leasedBacking = nil;
     id<MTLTexture> leasedTex = nil;
+    id<MTLTexture> shownTex = nil;
     int32_t leasedSlot = -1;
     uint64_t leaseTok = 0ULL;
     uint64_t leasedGen = 0ULL;
@@ -2782,7 +2770,7 @@ int32_t nb_host_surface_upload_bgra8(
     os_unfair_lock_lock(&surf->_lock);
     NbSurfaceBacking *b = surf.backing;
     if (surf.alive && b != nil && b.storageMode == NB_SURFACE_STORAGE_SHARED &&
-        b.widthPx == src_w_px && b.heightPx == src_h_px) {
+        fits(b.widthPx, b.heightPx)) {
       int32_t s = nb_backing_pick_free_slot_locked(b);
       if (s >= 0) {
         b.producerLeasedSlot = s;
@@ -2792,6 +2780,7 @@ int32_t nb_host_surface_upload_bgra8(
         leasedGen = b.backingGen;
         leasedSlot = s;
         leasedTex = b.slots[(NSUInteger)s];
+        shownTex = b.publishedSlot >= 0 ? b.slots[(NSUInteger)b.publishedSlot] : nil;
       }
     }
     os_unfair_lock_unlock(&surf->_lock);
@@ -2801,18 +2790,16 @@ int32_t nb_host_surface_upload_bgra8(
     }
 
     // Perform CPU texture upload OUTSIDE lock while holding a strong ref to immutable backing generation.
-    MTLRegion region = MTLRegionMake2D(0, 0, (NSUInteger)src_w_px, (NSUInteger)src_h_px);
-    [leasedTex replaceRegion:region
-                 mipmapLevel:0
-                   withBytes:bgra_bytes
-                 bytesPerRow:(NSUInteger)src_bytes_per_row];
+    // The lease keeps any other producer from publishing over `shownTex` meanwhile.
+    BOOL written = write(leasedTex, shownTex);
 
     BOOL published = NO;
     os_unfair_lock_lock(&surf->_lock);
     if (leasedBacking.leaseToken == leaseTok && leasedBacking.producerLeasedSlot == leasedSlot) {
       leasedBacking.producerLeasedSlot = -1;
     }
-    if (surf.alive && surf.backing == leasedBacking && leasedBacking.backingGen == leasedGen) {
+    if (written && surf.alive && surf.backing == leasedBacking &&
+        leasedBacking.backingGen == leasedGen) {
       leasedBacking.publishedSlot = leasedSlot;
       surf.revision += 1ULL;
       if (surf.revision == 0ULL) {
@@ -2828,6 +2815,76 @@ int32_t nb_host_surface_upload_bgra8(
     }
     return 0;
   }
+}
+
+int32_t nb_host_surface_upload_bgra8(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    const uint8_t *bgra_bytes,
+    int32_t byte_len,
+    int32_t src_w_px,
+    int32_t src_h_px,
+    int32_t src_bytes_per_row) {
+  NbPixelRect rect = {0, 0, src_w_px, src_h_px};
+  if (app_handle == 0 || bgra_bytes == NULL ||
+      !nb_pixel_rows_fit(rect, src_w_px, src_h_px, byte_len, 0, src_bytes_per_row)) {
+    return 0;
+  }
+  return nb_surface_write_shared(
+      app_handle, surface_id, surface_gen,
+      ^BOOL(int32_t width_px, int32_t height_px) {
+        return width_px == src_w_px && height_px == src_h_px;
+      },
+      ^BOOL(id<MTLTexture> slot, __unused id<MTLTexture> shown) {
+        [slot replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)src_w_px, (NSUInteger)src_h_px)
+                mipmapLevel:0
+                  withBytes:bgra_bytes
+                bytesPerRow:(NSUInteger)src_bytes_per_row];
+        return YES;
+      });
+}
+
+int32_t nb_host_surface_upload_pixels(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    const uint8_t *bytes,
+    int32_t byte_len,
+    int32_t offset,
+    int32_t stride,
+    int32_t x,
+    int32_t y,
+    int32_t w,
+    int32_t h) {
+  NbPixelRect rect = {x, y, w, h};
+  if (app_handle == 0 || bytes == NULL) {
+    return 0;
+  }
+  return nb_surface_write_shared(
+      app_handle, surface_id, surface_gen,
+      ^BOOL(int32_t width_px, int32_t height_px) {
+        return nb_pixel_rows_fit(rect, width_px, height_px, byte_len, offset, stride) != 0;
+      },
+      ^BOOL(id<MTLTexture> slot, id<MTLTexture> shown) {
+        const NSUInteger row = slot.width * 4U;
+        uint8_t *picture = calloc(slot.height, row);
+        if (picture == NULL) {
+          return NO;
+        }
+        const MTLRegion all = MTLRegionMake2D(0, 0, slot.width, slot.height);
+        const BOOL covers = (NSUInteger)w == slot.width && (NSUInteger)h == slot.height;
+        if (shown != nil && !covers) {
+          [shown getBytes:picture bytesPerRow:row fromRegion:all mipmapLevel:0];
+        }
+        for (int32_t i = 0; i < h; i++) {
+          nb_unpremultiply_row(picture + (NSUInteger)(y + i) * row + (NSUInteger)x * 4U,
+                               bytes + offset + (int64_t)i * stride, w);
+        }
+        [slot replaceRegion:all mipmapLevel:0 withBytes:picture bytesPerRow:row];
+        free(picture);
+        return YES;
+      });
 }
 
 int32_t nb_host_surface_gpu_fill_rgba(

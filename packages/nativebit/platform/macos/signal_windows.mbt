@@ -94,6 +94,12 @@ fn signal_window_ops(
   if on_window is Some(f) {
     f(ctx, win, req)
   }
+  // After `on_window`, so an icon port the app gave its own extension stays.
+  req.host
+  .driver()
+  .set_surface_host(
+    Some(signal_surface_host(ctx, () => window_scale(win), window=win)),
+  )
   let width = Float::from_int(req.width)
   let height = Float::from_int(req.height)
   {

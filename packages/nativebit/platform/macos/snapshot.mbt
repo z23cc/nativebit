@@ -7,10 +7,15 @@ extern "C" fn posix_link(existing : Bytes, new_path : Bytes) -> Int32 = "link"
 extern "C" fn posix_unlink(path : Bytes) -> Int32 = "unlink"
 
 ///|
+extern "C" fn posix_usleep(us : UInt32) -> Int32 = "usleep"
+
+///|
 #derive(Debug)
 priv suberror SnapshotError {
   InvalidArgs(String)
   NotAccepted(Int32)
+  /// An image was still loading after `snapshot_image_wait_ns`.
+  ImagesNotLoaded
   /// The path already exists or its filesystem cannot hard-link.
   WriteRefused(String)
 }
@@ -161,9 +166,26 @@ impl @signal_host.SignalWindowPort for SnapshotPort with fn now_ns(_) {
 }
 
 ///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn supports_ext(_) {
+  true
+}
+
+///|
+impl @signal_host.SignalWindowPort for SnapshotPort with fn submit_ext(
+  self,
+  base_bytes,
+  sidecar_bytes,
+  _,
+  _,
+) {
+  self.target.submit_packet_ext(base_bytes, sidecar_bytes)
+}
+
+///|
 /// `run_signal`'s counterpart of `run_snapshot`: mounts `host` on an offscreen Metal target at
-/// scale 1, renders until a frame is accepted and writes it as a PNG. The image depends only on
-/// what the bundle builds on mount and the size.
+/// scale 1, renders until a frame is accepted and no image is loading, and writes it as a PNG.
+/// The image depends only on what the bundle builds on mount and the size: an animation shows
+/// its first frame.
 fn run_signal_snapshot(
   host : @runtime_abi.RuntimeHost,
   req : SnapshotRequest,
@@ -179,19 +201,32 @@ fn run_signal_snapshot(
   defer target.destroy()
   let shaper = MacosTextShaper::new(ctx)
   host.driver().set_primary_mod(ctx.primary_mod())
+  host
+  .driver()
+  .set_surface_host(Some(signal_surface_host(ctx, () => 1.0, still=true)))
   let sig = SignalMacHost::new(
     host,
     SnapshotPort::{ target, },
     width_pt=Float::from_int(w),
     height_pt=Float::from_int(h),
   )
-  defer host.close() |> ignore
-  let mut accepted = false
-  for _i = 0; _i < snapshot_max_frames && !accepted; _i = _i + 1 {
-    accepted = sig.step(shaper) == 0
-    sig.check_mount()
+  defer sig.shutdown() |> ignore
+  let give_up_ns = host_now_ns() + snapshot_image_wait_ns
+  while true {
+    let mut accepted = false
+    for _i = 0; _i < snapshot_max_frames && !accepted; _i = _i + 1 {
+      accepted = sig.step(shaper) == 0
+      sig.check_mount()
+    }
+    guard accepted else { raise NotAccepted(snapshot_max_frames) }
+    if !host.driver().pictures_pending() {
+      break
+    }
+    guard host_now_ns() < give_up_ns else { raise ImagesNotLoaded }
+    // The dispatch pump does not block without a window.
+    posix_usleep(2000U) |> ignore
+    ctx.ack_barrier(sig.process(ctx.poll_dispatch(wait_ms=0)))
   }
-  guard accepted else { raise NotAccepted(snapshot_max_frames) }
   save_png_new(target, req.path)
   println("NATIVEBIT_SNAPSHOT_OK path=\{req.path} size=\{w}x\{h}")
 }
@@ -199,3 +234,7 @@ fn run_signal_snapshot(
 ///|
 /// Maximum initial frames tried before the snapshot gives up.
 let snapshot_max_frames : Int32 = 16
+
+///|
+/// How long the snapshot waits for images that load on mount.
+let snapshot_image_wait_ns : UInt64 = 10_000_000_000UL

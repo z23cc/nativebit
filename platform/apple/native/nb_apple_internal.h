@@ -230,6 +230,8 @@ typedef struct {
 - (instancetype)initWithApp:(NbAppContext *)app;
 @end
 
+@class NbImageStore;
+
 // Window/menu/dialog shell fields below are only touched by the OS shell; they are plain
 // Foundation/CF types so this interface stays UI-toolkit free.
 @interface NbAppContext : NSObject {
@@ -251,6 +253,7 @@ typedef struct {
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbOffscreenSurface *> *surfaces;
 @property(nonatomic, assign) uint32_t nextSurfaceId;
 @property(nonatomic, assign) uint32_t nextSurfaceGen;
+@property(nonatomic, strong) NbImageStore *imageStore;  // nil before the first image
 @property(nonatomic, strong) NbResourceDomain *mainDomain;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbWindowContext *> *windows;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbImeSpillPayload *> *imeSpills;

@@ -184,7 +184,11 @@ test "P33 driver resumes on either side of a disposed, disabled or hidden subtre
         Hide => assert_true(driver.set_hidden(branch, true))
       }
       p33_frame(driver)
-      assert_false(scene.focused_id().is_present())
+      if loss is Hide {
+        assert_eq(scene.focused_id(), controls[2].id())
+      } else {
+        assert_false(scene.focused_id().is_present())
+      }
       p33_key(driver, @engine.vk_tab, shift~)
       assert_eq(scene.focused_id(), controls[if shift { 1 } else { 3 }].id())
     }

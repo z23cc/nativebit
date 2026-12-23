@@ -165,7 +165,11 @@ test "P33 scoped Tab resumes beside a lost stop unless explicit focus supersedes
           Hide => scene.set_focus_hidden(nodes[2], true)
         }
         p33_publish(scene)
-        assert_false(scene.focused_id().is_present())
+        if loss is Hide {
+          assert_eq(scene.focused_id(), nodes[2])
+        } else {
+          assert_false(scene.focused_id().is_present())
+        }
         if explicit {
           assert_true(
             scene.focus_id(nodes[if backwards { 4 } else { 0 }], 100.0, 100.0),

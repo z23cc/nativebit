@@ -36,15 +36,11 @@ fn focus_shift(a : Float, size : Float, view : Float) -> Double {
 }
 
 ///|
-fn Scene::focus_blocked(self : Scene, id : StableId) -> Bool {
+/// A hidden node keeps the focus, so showing it again gives the focus back. A disabled one loses it.
+fn Scene::focus_disabled(self : Scene, id : StableId) -> Bool {
   let mut slot = id.idx
   while slot >= 0 {
-    if (self.control_flags[slot] & ctrl_disabled) != 0U ||
-      (
-        self.cold is Some(c) &&
-        c.hidden_focus is Some(h) &&
-        h.contains(self.slot_pack(slot))
-      ) {
+    if (self.control_flags[slot] & ctrl_disabled) != 0U {
       return true
     }
     slot = self.parents[slot]

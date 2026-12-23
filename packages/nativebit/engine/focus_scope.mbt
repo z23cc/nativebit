@@ -1393,7 +1393,7 @@ pub fn Scene::settle_focus_scopes(
     self.try_restore_focus(request, viewport_w_pt, viewport_h_pt)
   if self.is_valid(self.focused_node) &&
     !settled &&
-    self.focus_blocked(self.focused_node) {
+    self.focus_disabled(self.focused_node) {
     let lost = self.focused_node
     self.set_focused(StableId::invalid(), false) |> ignore
     scold.last_focus = lost

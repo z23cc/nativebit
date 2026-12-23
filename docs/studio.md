@@ -44,8 +44,11 @@ Open a project `.mbt` file and pause for a check. Try changing a function's retu
 With the code field focused, put a single caret inside a symbol.
 
 - **F12** selects its definition in the current draft or opens the matching project file. Studio accepts one unambiguous `.mbt` location inside the project. Save a modified destination buffer before jumping into it. For cross-file jumps the selected word must still match the reference. Studio refuses a mismatched location without changing history. Navigation never saves the source draft.
+- **Ctrl+F12** lists references and declarations in project `.mbt` files. Type part of a file name or line number to filter, use **↑** and **↓** to select, then press **Return** to jump or **Escape** to dismiss. The list shows up to 512 unique locations, sorted by path, line and column. Lines and UTF-16 columns start at 1.
 - **Shift+F12** shows a one-line signature or summary in the document header without moving focus. **Escape** dismisses it or cancels a pending lookup. Moving the caret or editing also invalidates the request.
 - **Ctrl+-** goes back and **Ctrl+Shift+-** goes forward. Each direction retains up to 16 locations per window. History skips modified or closed buffers. A new definition jump clears the forward list.
+
+Reference lookup uses the project on disk. Save the current file first, or reload it if it changed outside Studio. Other unsaved buffers can differ from the listed locations. Studio checks the source again on selection and refuses a jump into a modified destination or a mismatched word. It never saves files during a lookup.
 
 The configured executable runs locally with your permissions. It receives the active file's committed text, including unsaved changes. Other files come from disk. Scratch buffers and active IME composition are excluded. The editor waits 350 ms after changes before launching a check. Explicit completion and navigation requests skip that delay. Each checked draft owns one process because moon-lsp can omit the document version from diagnostics. Changing the draft or unmounting the editor releases that process.
 

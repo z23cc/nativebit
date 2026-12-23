@@ -220,6 +220,7 @@ async test "Studio references include declarations, filter callers and preserve 
       let s = replay.studio
       let editor = replay.node("Code editor")
       open_live_references(replay)
+      assert_false(s.can_search())
       assert_true(replay.node("lib.mbt:1:8").role is ListOption(_, true))
       assert_true(replay.node("other.mbt:1:25").role is ListOption(_, false))
       assert_true(replay.node("sample.mbt:1:26").role is ListOption(_, false))
@@ -227,6 +228,7 @@ async test "Studio references include declarations, filter callers and preserve 
         Selector(@engine.sel_cancel_operation),
       ])
       replay.assert_editor_focus(editor)
+      assert_true(s.can_search())
       assert_true(s.back.is_empty())
       open_live_references(replay)
       replay.key(@engine.key_code_synthetic_ime, chars="other", interps=[
@@ -287,6 +289,29 @@ async test "Studio rechecks a reference destination at activation" {
       )
       assert_eq(s.documents[s.path].buffer.selection_range(), (caret, caret))
       @fs.write_text(path, old)
+    },
+    saved=true,
+  )
+}
+
+///|
+async test "Reference selection refuses an origin edited externally with results open" {
+  with_live_navigation(
+    (replay, caret) => {
+      let s = replay.studio
+      open_live_references(replay)
+      let path = s.root + "/sample.mbt"
+      let saved = @fs.read_text(path)
+      @fs.write_text(path, "// changed\n" + saved)
+      replay.key(@engine.vk_return)
+      assert_true(
+        replay.nodes().any(n => n.label == "Source changed · search again"),
+      )
+      assert_eq(s.path, "sample.mbt")
+      assert_true(s.back.is_empty())
+      assert_eq(s.documents[s.path].buffer.selection_range(), (caret, caret))
+      assert_eq(@fs.read_text(path), "// changed\n" + saved)
+      @fs.write_text(path, saved)
     },
     saved=true,
   )

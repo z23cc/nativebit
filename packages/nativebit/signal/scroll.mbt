@@ -8,6 +8,7 @@ pub(all) enum ScrollAlign {
 
 ///|
 priv struct ScrollHook {
+  mut wheel : Int32
   readers : Array[() -> Bool]
   sync : () -> Bool
 }
@@ -89,6 +90,7 @@ pub fn SceneDriver::watch_scroll(
     None => {
       let readers : Array[() -> Bool] = []
       self.scroll_hook = Some({
+        wheel: 0,
         readers,
         sync: () => {
           let mut dirty = false
@@ -137,9 +139,19 @@ pub fn Scroll::set_offset(
   let (mx, my) = scene.scroll_limits(id)
   let x = x.clamp(min=0.0, max=mx)
   let y = y.clamp(min=0.0, max=my)
-  let start = self.driver.frame_ms()
+  let mut start : UInt64? = None
+  guard self.driver.scroll_hook is Some(h) else { return }
+  let wheel = h.wheel
   self.step.val = () => {
-    let elapsed = (self.driver.frame_ms() - start).to_double()
+    if h.wheel != wheel {
+      self.step.val = () => ()
+      return
+    }
+    let now = self.driver.frame_ms()
+    if start is None {
+      start = Some(now)
+    }
+    let elapsed = (now - start.unwrap_or(now)).to_double()
     let t = if self.driver.reduced_scroll || (self.reduced)() {
       0.0
     } else {
@@ -248,10 +260,14 @@ fn Scroll::row(
   align : ScrollAlign,
   smooth : Bool,
 ) -> Unit {
-  let (_, y) = self.pos.peek()
+  let scene = self.driver.scene
+  guard scene.scroll_offset_d(self.node.id()) is Some((_, y)) &&
+    scene.layout_rect(self.node.id()) is Some(r) else {
+    return
+  }
   self.scroll_by(
     0.0,
-    scroll_delta(top - y, height, self.size.peek().1, align),
+    scroll_delta(top - y, height, r.h.to_double(), align),
     smooth~,
   )
 }

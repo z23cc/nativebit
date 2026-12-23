@@ -60,6 +60,9 @@ fn Scene::apply_slot_paint(
   paint : PaintStyle?,
 ) -> Unit {
   self.paints[slot] = paint
+  if !self.had_fill && paint is Some(p) && !p.fill.is_none() {
+    self.had_fill = true
+  }
 }
 
 ///|

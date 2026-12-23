@@ -5,8 +5,9 @@
 /// the node's opacity applies to it and `bg` as one layer. It never changes layout or hits.
 ///
 /// - Only a window with a `WorkbenchExt` whose host takes `host_cap_box_fill` draws it
-///   (`SceneDriver::surface_ext` makes one). Anywhere else the box shows `bg`, so give `bg` the
-///   colour the fill reads as. A box that shows a surface or a picture draws no fill.
+///   (`SceneDriver::surface_ext` makes one in a window with a `SurfaceHost`). Anywhere else the
+///   box shows `bg`, so give `bg` the colour the fill reads as. A box that shows a surface or a
+///   picture draws no fill.
 /// - The value is immutable and compares by content, so a changed stop is a changed paint.
 ///
 /// Packed into a string because `PaintStyle` is compared on every path: string equality is linked
@@ -262,7 +263,7 @@ fn Scene::slot_is_ext(self : Scene, slot : Int32) -> Bool {
   self.alive[slot] &&
   (
     (self.control_flags[slot] & ctrl_clip_rounded) != 0U ||
-    (self.paints[slot] is Some(p) && !p.fill.is_none())
+    (self.had_fill && self.paints[slot] is Some(p) && !p.fill.is_none())
   )
 }
 

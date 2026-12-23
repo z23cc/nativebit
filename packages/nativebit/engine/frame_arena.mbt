@@ -474,6 +474,8 @@ struct Scene {
   //      chain whenever a rect is written behind `layout_box`'s back.
   // Reach is orthogonal: `stop_below` already carries `cull_reach_pt`.
   mut cull_layout_ordered : Bool
+  // Whether a paint ever had a `BoxFill`: without one, counting extended nodes reads no paint.
+  mut had_fill : Bool
   // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
   accepted_hits : Array[AcceptedHitEntry]
   // Cumulative `accepted_hits` rebuilds, so tests can pin the `dirty_hit` skip behaviour.
@@ -588,6 +590,7 @@ pub fn Scene::new() -> Scene {
     children_y_sorted: [],
     cull_reach_pt: 0.0,
     cull_layout_ordered: true,
+    had_fill: false,
     accepted_hits: [],
     accepted_hits_rebuilds: 0U,
     keymap_dirty: true,

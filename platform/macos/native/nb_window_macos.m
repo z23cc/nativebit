@@ -738,6 +738,7 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, strong) NSMutableArray<NSData *> *imeCapturedInterps;
 // Phase 2 P2.1: Cursor stability (H3) & versioned titlebar drag regions (H4)
 @property(nonatomic, assign) int32_t desiredCursorKind;
+@property(nonatomic, assign) BOOL cursorHiddenWhileTyping;
 @property(nonatomic, assign) BOOL pointerInside;
 @property(nonatomic, assign) BOOL pendingLeave;
 @property(nonatomic, assign) BOOL swallowingPrimaryGesture;
@@ -1693,6 +1694,7 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
 }
 
 - (void)mouseMoved:(NSEvent *)event {
+  if (self.winCtx != nil) self.winCtx.cursorHiddenWhileTyping = NO;
   [self enqueuePointerFromEvent:event phase:1U buttonNumber:0 useActiveSeq:NO];
 }
 
@@ -1917,6 +1919,14 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
   }
 }
 
+static void nb_hide_cursor_for_typing(NbWindowContext *ctx) {
+  if (ctx == nil || !ctx.imeActive) return;
+  ctx.cursorHiddenWhileTyping = YES;
+  if (ctx.nsWindow != nil && ctx.nsWindow.isVisible) {
+    [NSCursor setHiddenUntilMouseMoves:YES];
+  }
+}
+
 - (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.imeDiscardingMarked || !ctx.imeActive) return;
@@ -1924,6 +1934,7 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
                       ? [(NSAttributedString *)string string]
                       : (string != nil ? (NSString *)string : @"");
   if (str.length > (NSUInteger)0x3FFFFFFF) return;
+  if (str.length > 0U) nb_hide_cursor_for_typing(ctx);
   BOOL composingBefore = [self hasMarkedText];
 
   // Normalize replacement range once so host mirror and wire share identical clamped bounds.
@@ -1982,6 +1993,7 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
                       ? [(NSAttributedString *)string string]
                       : (string != nil ? (NSString *)string : @"");
   if (str.length > (NSUInteger)0x3FFFFFFF) return;
+  if (str.length > 0U) nb_hide_cursor_for_typing(ctx);
   BOOL composingBefore = [self hasMarkedText];
 
   // Normalize replacement & relative selection ranges ONCE and share identically across mirror & wire.

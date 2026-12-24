@@ -3128,6 +3128,29 @@ void test_physical_peer_windows(int64_t app) {
   const double fit_scale = ctx(first)->scale;
   CHECK(std::abs((fit_cr.right - fit_cr.left) - std::lround(420.0 * fit_scale)) <= 2);
   CHECK(std::abs((fit_cr.bottom - fit_cr.top) - std::lround(260.0 * fit_scale)) <= 2);
+  // Pointer hides while typing in an active text field and returns on first real move.
+  nb_host_window_sync_ime_model(first, 1, 1, 0, nullptr, 0, 0, 0, -1, 0);
+  SendMessageW(first_hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(20, 20));
+  SendMessageW(first_hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(first_hwnd),
+               MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+  CHECK(GetCursor() != nullptr);
+  const uint16_t ch_a = 'a';
+  CHECK(nb_win_window_inject_key(app, first_id, 'A', 0, 0, 0, &ch_a, 1));
+  SendMessageW(first_hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(first_hwnd),
+               MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+  CHECK(GetCursor() == nullptr);
+  // Duplicate WM_MOUSEMOVE at the same point must not unhide the pointer.
+  SendMessageW(first_hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(20, 20));
+  SendMessageW(first_hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(first_hwnd),
+               MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+  CHECK(GetCursor() == nullptr);
+  // First real move restores the cursor.
+  SendMessageW(first_hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(25, 20));
+  SendMessageW(first_hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(first_hwnd),
+               MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+  CHECK(GetCursor() != nullptr);
+  nb_host_window_sync_ime_model(first, 0, 1, 0, nullptr, 0, 0, 0, -1, 0);
+  drain(app);
   test_pointer_leave(app, first_hwnd);
   // A precision touchpad reports Ctrl and fractions of a notch.
   float previous = 0;

@@ -136,6 +136,10 @@ struct NbWindowExtra {
   uint32_t active_seq[5]{};
   bool quiet_show = false;
   int32_t cursor_kind = 0;
+  bool cursor_hidden_typing = false;
+  bool has_last_move = false;
+  LONG last_move_x = 0;
+  LONG last_move_y = 0;
   bool tracking_leave = false;
   bool tracking_nc = false;
   bool pending_leave = false;
@@ -471,6 +475,8 @@ void nb_pointer_leave(NbWinWindowContext *win) {
   ex.pending_leave = ex.active_seq[0] || ex.active_seq[1] || ex.active_seq[2] || ex.active_seq[3] || ex.active_seq[4];
   if (ex.pending_leave) return;
   ex.pointer_inside = false;
+  ex.has_last_move = false;
+  ex.cursor_hidden_typing = false;
   nb_win_ledger_push_pointer(win->app, win->window_id, 0U, 1U, 0U, 0U, -1.0f, -1.0f);
 }
 
@@ -531,8 +537,14 @@ void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool nc = fa
     ex.tracking_leave = (TrackMouseEvent(&tme) != 0);
   }
   ex.pointer_inside = true;
-  if (popup || (GET_X_LPARAM(lp) >= 0 && GET_Y_LPARAM(lp) >= 0 &&
-      GET_X_LPARAM(lp) < win->width_px && GET_Y_LPARAM(lp) < win->height_px)) {
+  const LONG mx = GET_X_LPARAM(lp), my = GET_Y_LPARAM(lp);
+  if (!ex.has_last_move || mx != ex.last_move_x || my != ex.last_move_y) {
+    ex.has_last_move = true;
+    ex.last_move_x = mx;
+    ex.last_move_y = my;
+    nb_win_set_typing_cursor_hidden(win, false);
+  }
+  if (popup || (mx >= 0 && my >= 0 && mx < win->width_px && my < win->height_px)) {
     ex.pending_leave = false;
   }
   uint32_t seq = 0U;
@@ -985,8 +997,8 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       break;
     case WM_SETCURSOR:
       if (LOWORD(lp) == HTCLIENT) {
-        const int32_t k = nb_extra(win).cursor_kind;
-        SetCursor(nb_cursor_for_kind(k));
+        const NbWindowExtra &ex = nb_extra(win);
+        SetCursor(ex.cursor_hidden_typing ? nullptr : nb_cursor_for_kind(ex.cursor_kind));
         return TRUE;
       }
       break;
@@ -2230,12 +2242,22 @@ int32_t nb_host_window_submit(int64_t window_handle, const uint8_t *packet_bytes
   return nb_host_window_submit_ext(window_handle, packet_bytes, packet_len, nullptr, 0);
 }
 
+void nb_win_set_typing_cursor_hidden(NbWinWindowContext *win, bool hidden) {
+  if (win == nullptr) return;
+  NbWindowExtra &ex = nb_extra(win);
+  if (ex.cursor_hidden_typing == hidden) return;
+  ex.cursor_hidden_typing = hidden;
+  if (win->hwnd != nullptr && ex.pointer_inside && win->is_key) {
+    SetCursor(hidden ? nullptr : nb_cursor_for_kind(ex.cursor_kind));
+  }
+}
+
 void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind) {
   NbWinWindowContext *win = nb_win_from_handle(window_handle);
   if (win == nullptr) return;
   NbWindowExtra &ex = nb_extra(win);
   ex.cursor_kind = cursor_kind;
-  if (win != nb_locked && win->hwnd != nullptr && ex.pointer_inside && win->is_key) {
+  if (win != nb_locked && win->hwnd != nullptr && ex.pointer_inside && win->is_key && !ex.cursor_hidden_typing) {
     SetCursor(nb_cursor_for_kind(cursor_kind));
   }
 }

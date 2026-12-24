@@ -143,6 +143,23 @@ int main(void) {
     assert(nb_host_window_op(h, 1, 17, v, NULL, 0));
     NSRect cr = [pw contentRectForFrameRect:pw.frame];
     assert(fabs(cr.size.width - 420.0) < 1.0 && fabs(cr.size.height - 260.0) < 1.0);
+    // Pointer hides while typing in an active text field and returns on first mouse move.
+    NbMetalView *view = [[NbMetalView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    view.winCtx = probe;
+    probe.app = app;
+    probe.imeMirrorText = [NSMutableString string];
+    probe.imeMarkedRange = NSMakeRange(NSNotFound, 0);
+    probe.imeActive = NO;
+    [view insertText:@"x" replacementRange:NSMakeRange(NSNotFound, 0)];
+    assert(!probe.cursorHiddenWhileTyping);
+    probe.imeActive = YES;
+    [view insertText:@"a" replacementRange:NSMakeRange(NSNotFound, 0)];
+    assert(probe.cursorHiddenWhileTyping);
+    NSEvent *mv = [NSEvent mouseEventWithType:NSEventTypeMouseMoved
+        location:NSMakePoint(10, 10) modifierFlags:0 timestamp:0
+        windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0];
+    [view mouseMoved:mv];
+    assert(!probe.cursorHiddenWhileTyping);
     [app.windows removeObjectForKey:@1];
     app.testSuppressTerminateCall = YES;
     Class cls = NSAppleEventManager.class;

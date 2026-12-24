@@ -666,6 +666,18 @@ class NbTextStore final : public ITextStoreACP, public ITfContextOwnerCompositio
 
   void AfterLock();
 
+  void TestCompose(const uint16_t *text, int32_t len) {
+    if (st_ == nullptr || text == nullptr || len <= 0) return;
+    {
+      NbWinSrwWriteGuard g(&st_->lock);
+      st_->mirror.text.insert(st_->mirror.text.end(), text, text + len);
+      st_->mirror.sel_start = static_cast<int32_t>(st_->mirror.text.size());
+      st_->mirror.sel_len = 0;
+    }
+    edited_ = true;
+    AfterLock();
+  }
+
  private:
   ~NbTextStore() {
     if (sink_ != nullptr) sink_->Release();
@@ -723,6 +735,12 @@ void NbTextStore::AfterLock() {
       m.marked_len = 0;
     }
     nb_reconcile_locked(st_, e);
+  }
+  for (const auto &r : e.interps) {
+    if (r.size() >= 2U && (r[0] == 0U || r[0] == 2U || r[0] == 4U) && r[1] == 0U) {
+      nb_win_set_typing_cursor_hidden(st_->win, true);
+      break;
+    }
   }
   nb_emit(st_, e);
 }
@@ -928,6 +946,7 @@ void nb_win_tsf_emit_key(
   e.mods = mods;
   e.phase = phase;
   if (unmod != nullptr && unmod_len > 0U) e.unmod.assign(unmod, unmod + unmod_len);
+  bool hide_cursor = false;
   if (st != nullptr) {
     NbWinSrwWriteGuard g(&st->lock);
     const bool composing = (st->mirror.marked_start >= 0);
@@ -949,10 +968,12 @@ void nb_win_tsf_emit_key(
         st->baseline = m;
         st->host_edit_seq += 1ULL;
         e.interps.push_back(nb_interp_insert(win, st->session, -1, 0, text, text_len));
+        hide_cursor = true;
       }
       e.edit_seq = (st->host_edit_seq > before) ? st->host_edit_seq : 0ULL;
     }
   }
+  if (hide_cursor) nb_win_set_typing_cursor_hidden(win, true);
   nb_emit(st, e);
   if (st == nullptr) {
     // No IME state (should not happen for registered windows): plain key record.
@@ -1314,6 +1335,13 @@ int32_t nb_win_test_query_tsf_caret_screen_rect(
   NbWinSrwReadGuard g(&st->lock);
   if (out_session_id != nullptr) *out_session_id = st->committed.session;
   if (out_edit_seq != nullptr) *out_edit_seq = st->committed.edit_seq;
+  return 1;
+}
+
+int32_t nb_win_test_tsf_compose(int64_t window_handle, const uint16_t *text, int32_t len) {
+  NbWinTsfState *st = nb_tsf_of(window_handle);
+  if (st == nullptr || st->store == nullptr) return 0;
+  st->store->TestCompose(text, len);
   return 1;
 }
 

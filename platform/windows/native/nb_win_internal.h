@@ -314,6 +314,7 @@ void nb_win_tsf_init_window(NbWinWindowContext *win);
 void nb_win_tsf_shutdown_window(NbWinWindowContext *win);
 void nb_win_tsf_on_focus_changed(NbWinWindowContext *win, bool focused);
 void nb_win_tsf_on_frame_accepted(NbWinWindowContext *win);
+void nb_win_set_typing_cursor_hidden(NbWinWindowContext *win, bool hidden);
 bool nb_win_tsf_handle_imm_message(
     NbWinWindowContext *win,
     UINT msg,

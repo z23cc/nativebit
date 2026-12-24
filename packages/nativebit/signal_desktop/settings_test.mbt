@@ -319,9 +319,6 @@ test "explicit quit and native quit both win over outstanding holds" {
     assert_eq(confirmed, if native { [1UL] } else { [] })
   }
 }
-<<<<<<< HEAD
-
-///|
 test "front order comes from the host and quiet show precedes visibility" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let quiet = []
@@ -358,8 +355,6 @@ test "front order comes from the host and quiet show precedes visibility" {
     assert_true(unsupported)
   })
 }
-||||||| parent of 92aa317 (Add SizeToContent window setting with fixed-ceiling measurement)
-=======
 
 ///|
 struct WrapBundle {
@@ -532,4 +527,3 @@ test "size_to_content fits wrapping text without looping and yields to user resi
     assert_eq(resizes.length(), 2)
   })
 }
->>>>>>> 92aa317 (Add SizeToContent window setting with fixed-ceiling measurement)

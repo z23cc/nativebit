@@ -80,7 +80,7 @@ int main(void) {
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     app.windows[@1] = probe;
-    double v[13] = {0};
+    double v[14] = {0};
     assert(nb_host_window_op(h, 0, 0, v, NULL, 0) && v[9] > 0 && v[10]);
     memset(v, 0, sizeof(v));
     v[4] = 16.0 / 9;

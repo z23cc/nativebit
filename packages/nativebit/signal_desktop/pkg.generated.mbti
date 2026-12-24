@@ -182,6 +182,7 @@ pub struct WindowState {
   full_screen : Bool
   minimized : Bool
   zoomed : Bool
+  // private fields
 }
 
 // Type aliases

@@ -2279,6 +2279,9 @@ static BOOL nb_window_has_presented(NbWindowContext *ctx) {
 }
 
 @implementation NbWindowDelegate
+- (void)windowDidMove:(NSNotification *)n { (void)n; nb_post_wake_if_blocking(self.winCtx.app); }
+- (void)windowDidMiniaturize:(NSNotification *)n { (void)n; nb_post_wake_if_blocking(self.winCtx.app); }
+- (void)windowDidDeminiaturize:(NSNotification *)n { (void)n; nb_post_wake_if_blocking(self.winCtx.app); }
 
 - (void)windowWillStartLiveResize:(NSNotification *)notification {
   (void)notification;
@@ -5468,6 +5471,7 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
       case 4: w.representedURL = len ? [NSURL fileURLWithPath:
                 [NSString stringWithCharacters:text length:len]] : nil; break;
       case 5:
+        if (w.styleMask & NSWindowStyleMaskFullScreen) return 0;
         [w setFrame:NSMakeRect(v[0], NSMaxY(NSScreen.screens.firstObject.frame) - v[1] - v[3],
                                v[2], v[3]) display:YES];
         break;

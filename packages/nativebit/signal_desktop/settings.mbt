@@ -42,10 +42,11 @@ pub struct WindowState {
   full_screen : Bool
   minimized : Bool
   zoomed : Bool
+  priv pixel_scale : Float
 }
 
 ///|
-/// Synchronous host bridge. A display or window snapshot fits in 13 doubles.
+/// Synchronous host bridge. A display or window snapshot fits in 14 doubles.
 pub type WindowPort = (UInt32, Int32, FixedArray[Double], String) -> Bool
 
 ///|
@@ -65,7 +66,7 @@ pub fn SignalWindowManager::displays(
   guard !self.group.stopped else { raise WindowClosed }
   guard self.group.window_port is Some(call) else { raise Unsupported }
   let out = []
-  let v = FixedArray::make(13, 0.0)
+  let v = FixedArray::make(14, 0.0)
   while call(out.length().reinterpret_as_uint(), 0, v, "") {
     out.push(Display::{
       id: v[8].to_uint(),
@@ -85,7 +86,7 @@ fn SignalWindowManager::state(
   id : UInt32,
 ) -> WindowState raise WindowError {
   guard self.group.window_port is Some(call) else { raise Unsupported }
-  let v = FixedArray::make(13, 0.0)
+  let v = FixedArray::make(14, 0.0)
   guard call(id, 1, v, "") else { raise Unsupported }
   fn size(i : Int32) -> @nb.Size? {
     guard v[i] != 0 else { return None }
@@ -105,6 +106,7 @@ fn SignalWindowManager::state(
     full_screen: v[10] != 0,
     minimized: v[11] != 0,
     zoomed: v[12] != 0,
+    pixel_scale: Float::from_double(v[13]),
   }
 }
 
@@ -152,6 +154,7 @@ fn restore(
   saved : @nb.Rect,
   screens : Array[Display],
   target : UInt32?,
+  pixel_scale~ : Float = 0,
 ) -> @nb.Rect raise WindowError {
   guard saved == saved.sanitize() && !saved.is_empty() else {
     raise InvalidSetting
@@ -167,13 +170,20 @@ fn restore(
       None => 0.0F
     }
     if overlap > area || (overlap == area && d.primary) {
-      best = Some(d.work)
+      best = Some(d)
       area = overlap
     }
   }
-  guard best is Some(r) else { raise MissingDisplay }
-  let w = saved.w.min(r.w)
-  let h = saved.h.min(r.h)
+  guard best is Some(d) else { raise MissingDisplay }
+  let r = d.work
+  // Only Win32 uses pixels. A saved outer frame already has its final units.
+  let scale = if target is Some(_) && pixel_scale > 0 {
+    d.scale / pixel_scale
+  } else {
+    1.0
+  }
+  let w = (saved.w * scale).min(r.w)
+  let h = (saved.h * scale).min(r.h)
   if target is Some(_) || area == 0 {
     @nb.Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h)
   } else {
@@ -203,7 +213,7 @@ fn SignalWindowManager::apply(
   option : WindowSetting,
 ) -> Unit raise WindowError {
   guard self.group.window_port is Some(call) else { raise Unsupported }
-  let v = FixedArray::make(13, 0.0)
+  let v = FixedArray::make(14, 0.0)
   fn flag(n : Int32, b : Bool) -> Int32 {
     v[0] = if b { 1 } else { 0 }
     n
@@ -219,8 +229,12 @@ fn SignalWindowManager::apply(
     Title(_) => 2
     Edited(b) => flag(3, b)
     RepresentedFile(_) => 4
-    OnDisplay(d) =>
-      place(restore(self.state(id).bounds, self.displays(), Some(d)))
+    OnDisplay(d) => {
+      let s = self.state(id)
+      place(
+        restore(s.bounds, self.displays(), Some(d), pixel_scale=s.pixel_scale),
+      )
+    }
     Restore(r) => place(restore(r, self.displays(), None))
     Limits(min~, max~, aspect~) => {
       let lo = min.unwrap_or(@nb.Size::new(1, 1))

@@ -105,6 +105,7 @@ struct NbWindowExtra {
   bool lone_alt = false;
   bool pointer_inside = false;
   bool in_dpi_change = false;
+  bool placing = false;
   bool accepts_file_drops = false;
   bool edited = false;
   double limits[5]{};
@@ -845,6 +846,7 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     case WM_DPICHANGED: {
       NbWindowExtra &ex = nb_extra(win);
+      if (ex.placing) return 0;  // The outer SetWindowPos already uses destination pixels.
       ex.in_dpi_change = true;
       const RECT *sug = reinterpret_cast<const RECT *>(lp);
       SetWindowPos(
@@ -2035,6 +2037,7 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
       RECT r{};
       if (!GetWindowRect(h, &r)) return 0;
       nb_outer(r, v);
+      v[13] = nb_scale_for_hwnd(h);
       std::copy_n(ex.limits, 5, v + 4);
       v[9] = !!((ex.saved_style ? ex.saved_style : style) & WS_THICKFRAME);
       v[10] = ex.saved_style != 0; v[11] = !!IsIconic(h); v[12] = !!IsZoomed(h);
@@ -2055,9 +2058,14 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
       ex.edited = edited;
       return 1;
     }
-    case 5:
-      return !ex.saved_style && SetWindowPos(h, nullptr, std::lround(v[0]), std::lround(v[1]),
-                                             std::lround(v[2]), std::lround(v[3]), flags);
+    case 5: {
+      if (ex.saved_style) return 0;
+      ex.placing = true;
+      const BOOL ok = SetWindowPos(h, nullptr, std::lround(v[0]), std::lround(v[1]),
+                                   std::lround(v[2]), std::lround(v[3]), flags);
+      ex.placing = false;
+      return ok;
+    }
     case 6: std::copy_n(v, 5, ex.limits); return 1;
     case 7: {
       constexpr LONG_PTR bits = WS_THICKFRAME | WS_MAXIMIZEBOX;

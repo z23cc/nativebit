@@ -2686,7 +2686,7 @@ void test_physical_peer_windows(int64_t app) {
   CHECK(first_hwnd != second_hwnd && first_id != 0 && second_id > first_id);
   drain(app);
 
-  double limits[13]{};
+  double limits[14]{};
   limits[4] = 16.0 / 9;
   CHECK(nb_host_window_op(app, first_id, 6, limits, nullptr, 0));
   RECT wr{}, cr{};

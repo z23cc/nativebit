@@ -44,6 +44,23 @@ from the last component of the module name in `moon.mod`.
 
 On macOS the packager removes local symbols from the executable and signs the finished bundle ad hoc. Ship only `counter.app` and keep the matching unstripped `symbols/counter` from the same output directory for crash reports. Check the UUID with `/usr/bin/dwarfdump --uuid symbols/counter`, then run `atos -o symbols/counter -l <load-address> <address>` using the addresses in the report.
 
+## 网页静态首屏
+
+公开展示页可以把文字、标题、链接、背景盒和图片直接写进 index.html。浏览器禁用脚本或 Wasm 尚未下载时也能阅读。
+
+```sh
+python3 -B scripts/nativebit.py package ../counter --target web --out-dir ../site --first-frame
+python3 -B scripts/nativebit.py package ../counter --target web --out-dir ../small --first-frame 390x844,1280x800
+```
+
+用 Node.js 22 或更新版本和已安装的 Chrome、Edge 或 Chromium。可以把浏览器可执行文件的路径写入环境变量 `NATIVEBIT_CHROMIUM`。未启用时打包不需要这些工具。只适用于标准单画布 `startApp` 入口。
+打包器在临时配置中运行应用，阻止外部资源请求，使用 UTC 1970 年元旦零点的 JS 墙钟和固定的 Math.random 序列，等待首帧和字体就绪。请用相同系统、浏览器和字体复现构建。**打包时的内容会原样写进页面**。不要对含登录内容、密钥或私人信息的页面开启此选项。应用仍可能使用其他时间源、随机源和异步数据。
+
+默认采集 390×844、820×1180、1440×900 三个视口的浅色和深色主题。最多八个不同宽度，宽高各 1 到 4096。网页按系统明暗偏好选用不超过当前宽度的最宽样本，比最窄样本还小时选最窄的。左上对齐，原尺寸显示，背景铺满，多余部分裁掉。只在视口与样本一致且应用初始内容、字体一致时保证布局不跳，文字边缘可能有抗锯齿差异。没有选中的样本用 `display:none` 隐藏。
+静态层不能编辑或操作应用。输入框的内容不导出。页面原有输入框和画布不会被替换，首次成功提交立即移除静态层，焦点在静态链接上时交给画布。保留标题级别，链接需在无障碍链接节点中带网址，只有回调时只显示文字。视频、动态效果、复杂变换和原生控件不复刻。
+
+新增 HTML 和 CSS 合计最多 gzip 40 KiB。超出时先省略图片，仍超出就打包失败，不截断文字。应用字体继续使用页面的 `@font-face`，通过字体端口注册的二进制字体另存一份相同字节的资源，请完整发布 js 目录并确认字体允许分发。新增样式集中在一个 `<style>` 中。内容安全策略需允许该样式块的哈希或部署时添加的 nonce，允许 `font-src 'self'` 和 `img-src 'self' data:`。运行应用还需允许同源模块和 Wasm 编译。
+
 ## Rebuild against a pinned SDK
 
 After validating an application with an extracted SDK, [record the snapshot](sdk.md) once. To reproduce it, use the SDK that matches the project's `nativebit.lock`. Keep the original ZIP and the lock with the source distribution.

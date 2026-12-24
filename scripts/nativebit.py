@@ -739,7 +739,7 @@ def main() -> int:
         dev_nativebit.develop(args)
         return 0
     if args.command == "package":
-        print(package_app.package(args.project, args.target, args.out_dir, locked=args.locked))
+        print(package_app.package(args.project, args.target, args.out_dir, locked=args.locked, first_frame=args.first_frame))
         return 0
     if args.command == "release-check":
         if (SDK / sdk_snapshot.MANIFEST).exists():

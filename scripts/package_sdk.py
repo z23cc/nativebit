@@ -198,6 +198,7 @@ REQUIRED = {
     "scripts/check_web_preview.cjs",
     "scripts/package_sdk.py",
     "scripts/package_app.py",
+    "scripts/first_frame.mjs", "scripts/static_page.mjs",
     "scripts/dev_nativebit.py",
     "scripts/local_server.py",
     "docs/package-app.md",

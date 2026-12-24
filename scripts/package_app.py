@@ -8,6 +8,7 @@ import bundle
 import html as html_lib
 import io
 import json
+import os
 import plistlib
 import re
 import shutil
@@ -162,7 +163,43 @@ def stage_macos(output: Path, binary: Path, name: str, app: dict, *, accessory=F
         )
 
 
-def package(project: Path, target: str, output: Path, *, locked: bool = False) -> Path:
+def first_frame_options(value: str) -> tuple[str, str, str]:
+    samples = {}
+    for pair in value.split(","):
+        match = re.fullmatch(r"([1-9][0-9]{0,3})x([1-9][0-9]{0,3})", pair)
+        if not match:
+            raise ValueError("expected --first-frame WIDTHxHEIGHT,... (for example 390x844,1280x800)")
+        width, height = map(int, match.groups())
+        if width in samples or max(width, height) > 4096 or len(samples) == 8:
+            raise ValueError("--first-frame takes up to 8 distinct widths, dimensions 1 to 4096")
+        samples[width] = height
+    explicit = os.environ.get("NATIVEBIT_CHROMIUM")
+    paths = ["google-chrome", "google-chrome-stable", "msedge", "chromium", "chromium-browser"]
+    if sys.platform == "darwin":
+        for root in (Path("/Applications"), Path.home() / "Applications"):
+            paths.extend(str(root / f"{name}.app/Contents/MacOS/{name}") for name in
+                         ("Google Chrome", "Microsoft Edge", "Chromium"))
+    elif sys.platform == "win32":
+        for key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            if key in os.environ:
+                paths.extend(str(Path(os.environ[key]) / path) for path in
+                             ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe",
+                              "Chromium/Application/chrome.exe"))
+    chrome = next((path for name in ([explicit] if explicit else paths) if (path := shutil.which(name))), None)
+    if not chrome:
+        raise ValueError("Install Chrome, Edge or Chromium (e.g. brew install --cask google-chrome) "
+                         "and set NATIVEBIT_CHROMIUM to its executable for --first-frame")
+    node = shutil.which("node")
+    if not node:
+        raise ValueError("Install Node.js 22 or newer for --first-frame")
+    return node, chrome, json.dumps(sorted(samples.items()))
+
+
+def package(project: Path, target: str, output: Path, *, locked: bool = False,
+            first_frame: str | None = None) -> Path:
+    if first_frame is not None and target != "web":
+        raise ValueError("--first-frame requires --target web")
+    capture = first_frame_options(first_frame) if first_frame is not None else None
     if output.exists() or output.is_symlink():
         raise FileExistsError(f"output path already exists: {output}")
     if not output.parent.is_dir():
@@ -225,6 +262,10 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
                 strip_and_sign(app_bundle / "Contents" / "MacOS" / name, app_bundle)
             if target not in DESKTOP_HOSTS:
                 stage_page(output, project, name, nativebit.page_config(project))
+                if capture:
+                    node, chrome, dimensions = capture
+                    subprocess.run([node, Path(__file__).with_name("first_frame.mjs"),
+                                    chrome, output, dimensions], check=True)
         except BaseException:
             shutil.rmtree(output)
             raise
@@ -235,6 +276,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("project", type=Path)
     parser.add_argument("--target", required=True, choices=[*DESKTOP_HOSTS, "web"])
     parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument("--first-frame", nargs="?", const="390x844,820x1180,1440x900",
+                        metavar="WIDTHxHEIGHT,...", help="write the public first Web frame into index.html")
     parser.add_argument("--locked", action="store_true", help="require a matching nativebit.lock")
 
 
@@ -242,7 +285,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     add_arguments(parser)
     args = parser.parse_args()
-    print(package(args.project, args.target, args.out_dir, locked=args.locked))
+    print(package(args.project, args.target, args.out_dir, locked=args.locked, first_frame=args.first_frame))
     return 0
 
 

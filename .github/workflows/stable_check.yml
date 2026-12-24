@@ -729,6 +729,11 @@ jobs:
       - name: Verify the workbench and its textarea fallback
         run: python3 scripts/build_web_workbench.py --cross-browser
 
+      - name: Compare a packaged first frame with the live Web app
+        run: |
+          export NATIVEBIT_CHROMIUM="$(node -p "require('./bench/web/node_modules/playwright').chromium.executablePath()")"
+          python3 -B scripts/test_first_frame.py -v
+
       - name: Check streamed OPFS files in Chromium
         run: node bench/web/test_files.mjs
 

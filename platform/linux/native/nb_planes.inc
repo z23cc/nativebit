@@ -65,7 +65,7 @@ extern "C" void nb_popup_screen(int64_t handle,float x,float y,float *out) {
   for (unsigned i=0;i<g_list_model_get_n_items(list);++i) {
     auto m=GDK_MONITOR(g_list_model_get_item(list,i));
     GdkRectangle r;
-    double scale=gdk_monitor_get_scale(m);
+    double scale=gdk_monitor_get_scale_factor(m);
     if (GDK_IS_X11_MONITOR(m)) gdk_x11_monitor_get_workarea(m,&r);
     else {
       // Wayland keeps desktop coordinates private. GTK slides or flips the popup.

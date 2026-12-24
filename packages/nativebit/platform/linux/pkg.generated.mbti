@@ -9,9 +9,11 @@ import {
 }
 
 // Values
-pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32, on_close? : () -> Bool, on_window? : (@core.AppContext, @core.NativeWindow) -> Unit raise, services? : (Int64) -> (() -> Unit, () -> Unit)) -> Unit raise
+pub fn notification_actions() -> Bool?
 
-pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, on_window? : (@core.AppContext, @core.NativeWindow, @signal_desktop.WindowRequest) -> Unit raise, services? : (Int64) -> (() -> Unit, () -> Unit)) -> Unit raise
+pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32, on_close? : () -> Bool, on_window? : (@core.AppContext, @core.NativeWindow) -> Unit raise, shutdown_reason? : () -> String, services? : (Int64) -> (() -> Unit, () -> Unit)) -> Unit raise
+
+pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, on_window? : (@core.AppContext, @core.NativeWindow, @signal_desktop.WindowRequest) -> Unit raise, shutdown_reason? : () -> String, services? : (Int64) -> (() -> Unit, () -> Unit)) -> Unit raise
 
 // Errors
 

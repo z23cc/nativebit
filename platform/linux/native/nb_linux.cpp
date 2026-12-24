@@ -271,7 +271,9 @@ struct Device : Textures {
 struct Window;
 struct Dialog;
 struct Picture;
+struct Session;
 struct App {
+  std::shared_ptr<Session> session;
   int nextImage = 0;
   std::map<int,std::shared_ptr<Picture>> images;
   std::map<uint64_t,Dialog *> dialogs;
@@ -791,6 +793,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 
 #include "nb_window.inc"
 #include "nb_clip.inc"
+#include "nb_session.inc"
 #include "nb_machine.inc"
 #include "nb_input.inc"
 #include "nb_planes.inc"

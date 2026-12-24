@@ -10,12 +10,16 @@ struct Machine {
   int group=0;
   std::deque<int> events;
   GNetworkMonitor *monitor=g_network_monitor_get_default();
-  GDBusConnection *system=g_bus_get_sync(G_BUS_TYPE_SYSTEM,nullptr,nullptr);
+  GDBusConnection *system=nullptr;
+  GCancellable *loads=g_cancellable_new();
+  int lastPower=-1,lastActive=-1;
   GDBusConnection *session=g_bus_get_sync(G_BUS_TYPE_SESSION,nullptr,nullptr);
   std::vector<std::pair<GDBusConnection *,guint>> listeners;
   GDBusProxy *battery=nullptr,*power=nullptr,*active=nullptr;
   explicit Machine(App *a):app(a) {}
   ~Machine() {
+    g_cancellable_cancel(loads);
+    g_object_unref(loads);
     g_signal_handlers_disconnect_by_data(monitor,this);
     for (auto [bus,id]:listeners) g_dbus_connection_signal_unsubscribe(bus,id);
     for (auto p:{power,battery,active}) if (p) {
@@ -53,17 +57,39 @@ struct Machine {
   }
   static void change(GDBusProxy *p,GVariant *,char **,void *data) {
     auto m=static_cast<Machine *>(data);
-    if (p==m->active) return m->push(flag(p,"Active") ? 6 : 5);
-    if (!m->power) return;
+    if (p==m->active) {
+      g_autoptr(GVariant) v=g_dbus_proxy_get_cached_property(p,"Active");
+      int code=flag(p,"Active") ? 6 : 5;
+      if (v && code!=m->lastActive) m->push(m->lastActive=code);
+      return;
+    }
+    if (!m->power || !m->battery) return;
+    g_autoptr(GVariant) supply=g_dbus_proxy_get_cached_property(m->power,"OnBattery");
+    if (!supply) return;
     g_autoptr(GVariant) value=m->battery ? g_dbus_proxy_get_cached_property(m->battery,"Percentage") : nullptr;
     double pct=value && g_variant_is_of_type(value,G_VARIANT_TYPE_DOUBLE) ? g_variant_get_double(value) : -1;
     int n=flag(m->battery,"IsPresent") && pct>=0 && pct<=100 ? int(pct+0.5) : 127;
-    m->push(256 | n | (flag(m->power,"OnBattery") ? 128 : 0));
+    int code=256 | n | (flag(m->power,"OnBattery") ? 128 : 0);
+    if (code!=m->lastPower) m->push(m->lastPower=code);
   }
-  GDBusProxy *proxy(const char *name,const char *path,const char *iface) {
-    auto p=g_dbus_proxy_new_sync(system,G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,nullptr,name,path,iface,nullptr,nullptr);
-    if (p) g_signal_connect(p,"g-properties-changed",G_CALLBACK(change),this);
-    return p;
+  struct Pending {
+    Machine *owner;
+    GCancellable *cancel;
+    GDBusProxy **slot=nullptr;
+    explicit Pending(Machine *m,GDBusProxy **s=nullptr):owner(m),cancel(G_CANCELLABLE(g_object_ref(m->loads))),slot(s) {}
+    ~Pending(){g_object_unref(cancel);}
+    bool closed(){return g_cancellable_is_cancelled(cancel);}
+  };
+  void proxy(GDBusProxy **slot,const char *name,const char *path,const char *iface) {
+    g_dbus_proxy_new(system,G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,nullptr,name,path,iface,loads,
+      [](GObject *,GAsyncResult *r,void *data) {
+        std::unique_ptr<Pending> j(static_cast<Pending *>(data));
+        g_autoptr(GDBusProxy) p=g_dbus_proxy_new_finish(r,nullptr);
+        if (j->closed() || !p) return;
+        g_signal_connect(p,"g-properties-changed",G_CALLBACK(change),j->owner);
+        *j->slot=g_steal_pointer(&p);
+        change(*j->slot,nullptr,nullptr,j->owner);
+      },new Pending(this,slot));
   }
   void start() {
     push(9);
@@ -71,21 +97,27 @@ struct Machine {
     for (auto s:{"notify::network-available","notify::network-metered"})
       g_signal_connect(monitor,s,G_CALLBACK(network),this);
     listen(session,saverName,saverPath,saverName,"ActiveChanged",edge);
+    g_bus_get(G_BUS_TYPE_SYSTEM,loads,[](GObject *,GAsyncResult *r,void *data) {
+      std::unique_ptr<Pending> j(static_cast<Pending *>(data));
+      g_autoptr(GDBusConnection) bus=g_bus_get_finish(r,nullptr);
+      if (!j->closed() && bus) j->owner->connected(g_steal_pointer(&bus));
+    },new Pending(this));
+  }
+  void connected(GDBusConnection *bus) {
+    system=bus;
     listen(system,loginName,loginPath,"org.freedesktop.login1.Manager","PrepareForSleep",edge);
-    if (!system) return;
-    power=proxy(upower,powerPath,upower);
-    battery=proxy(upower,displayPath,"org.freedesktop.UPower.Device");
-    g_autoptr(GVariant) supply=power ? g_dbus_proxy_get_cached_property(power,"OnBattery") : nullptr;
-    if (supply) change(power,nullptr,nullptr,this);
-    g_autoptr(GVariant) result=g_dbus_connection_call_sync(system,loginName,loginPath,
-        "org.freedesktop.login1.Manager","GetSessionByPID",g_variant_new("(u)",getpid()),G_VARIANT_TYPE("(o)"),
-        G_DBUS_CALL_FLAGS_NO_AUTO_START,500,nullptr,nullptr);
-    if (result) {
-      const char *path;
-      g_variant_get(result,"(&o)",&path);
-      active=proxy(loginName,path,"org.freedesktop.login1.Session");
-      if (active) change(active,nullptr,nullptr,this);
-    }
+    proxy(&power,upower,powerPath,upower);
+    proxy(&battery,upower,displayPath,"org.freedesktop.UPower.Device");
+    g_dbus_connection_call(system,loginName,loginPath,"org.freedesktop.login1.Manager","GetSessionByPID",
+      g_variant_new("(u)",getpid()),G_VARIANT_TYPE("(o)"),G_DBUS_CALL_FLAGS_NO_AUTO_START,1500,loads,
+      [](GObject *o,GAsyncResult *r,void *data) {
+        std::unique_ptr<Pending> j(static_cast<Pending *>(data));
+        g_autoptr(GVariant) v=g_dbus_connection_call_finish(G_DBUS_CONNECTION(o),r,nullptr);
+        if (!v || j->closed()) return;
+        const char *path;
+        g_variant_get(v,"(&o)",&path);
+        j->owner->proxy(&j->owner->active,loginName,path,"org.freedesktop.login1.Session");
+      },new Pending(this));
   }
 };
 static Machine *machine;

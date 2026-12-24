@@ -33,6 +33,12 @@ impl @host.DialogPort for Dialogs with fn cancel_file_dialog(self, id) {
 }
 
 ///|
+extern "C" fn monitor(app : Int64) = "nb_linux_session"
+
+///|
+extern "C" fn interval(app : Int64, id : UInt32) -> UInt64 = "nb_linux_interval"
+
+///|
 /// Run peer windows on GTK's UI thread. Only the shared desktop loop owns application turns.
 pub fn run_signal_windows(
   start : (@signal_desktop.SignalWindowManager) -> Unit raise,
@@ -43,12 +49,14 @@ pub fn run_signal_windows(
     @native.NativeWindow,
     @signal_desktop.WindowRequest,
   ) -> Unit raise,
+  shutdown_reason? : () -> String,
   services? : (Int64) -> (() -> Unit, () -> Unit),
 ) -> Unit raise {
   @host.check_host_protocol(@native.host_protocol_versions())
   let app = @native.AppContext::new()
   defer app.destroy()
   @host.check_nbax_v7(app.shell_caps())
+  monitor(app.surface_context())
   let drain = services.map(f => app.attach_services(f))
   let live : Map[UInt32, @signal_host.SignalHost] = Map([])
   @signal_desktop.drive(
@@ -63,6 +71,9 @@ pub fn run_signal_windows(
     },
     create=req => open(app, req, live, on_window),
     poll=(ms, _) => {
+      if shutdown_reason is Some(f) {
+        app.set_shutdown_reason(f())
+      }
       let idle = on_turn is None &&
         ms == @signal_desktop.IDLE_WAIT_MS &&
         !live.is_empty() &&
@@ -71,7 +82,8 @@ pub fn run_signal_windows(
     },
     window_port=app.window_port(),
     ack=s => app.ack_barrier(s),
-    cancel_quit=_ => (),
+    cancel_quit=t => app.cancel_quit(t) |> ignore,
+    confirm_quit=t => app.confirm_quit(t) |> ignore,
     pace_in_loop=true,
     on_window_error?,
   )
@@ -147,7 +159,7 @@ fn open(
       sig.step_paced(
         shaper,
         generation=win.metrics_gen(),
-        frame_ns=16_666_667UL,
+        frame_ns=interval(app.surface_context(), id),
       )
     },
     set_frame_demand: demand => win.set_frame_demand(demand),
@@ -169,6 +181,7 @@ pub fn run_signal(
   height~ : Int32 = 600,
   on_close? : () -> Bool,
   on_window? : (@native.AppContext, @native.NativeWindow) -> Unit raise,
+  shutdown_reason? : () -> String,
   services? : (Int64) -> (() -> Unit, () -> Unit),
 ) -> Unit raise {
   run_signal_windows(
@@ -185,6 +198,20 @@ pub fn run_signal(
       |> ignore
     },
     on_window=(ctx, win, _) => if on_window is Some(f) { f(ctx, win) },
+    shutdown_reason?,
     services?,
   )
+}
+
+///|
+extern "C" fn actions() -> Int32 = "nb_linux_notification_actions"
+
+///|
+/// Button support reported by the last notification capability query, if known.
+pub fn notification_actions() -> Bool? {
+  match actions() {
+    1 => Some(true)
+    0 => Some(false)
+    _ => None
+  }
 }

@@ -165,12 +165,13 @@ static bool material(Window *w,double *v) {
   return true;
 }
 
-static void quitRequest(App *app) {
+static uint64_t quitRequest(App *app) {
   auto &l=app->ledger;
   auto token=l.next++;
   Payload p{{0,NB_DISPATCH_CHAN_HOST_CMD,0,token},{NB_HOST_CMD_APP_QUIT_REQUESTED,0,0,0}};
   p.number=token;
   l.entries.emplace(token,std::move(p));
+  return token;
 }
 
 static bool roleAction(Window *w,int role) {

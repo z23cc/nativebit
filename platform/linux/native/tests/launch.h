@@ -120,14 +120,27 @@ static void controls(int64_t h) {
 }
 
 static void machine(int64_t app) {
+  auto start=g_get_monotonic_time();
+  auto old=nb_machine_start(app);
+  nb_machine_stop(old);
   auto h=nb_machine_start(app);
+  assert(g_get_monotonic_time()-start<150000);
   assert(h);
   uint16_t buf[2048];
   auto next=[&]{ return nb_machine_next(h,buf,2048); };
   int n=-next();
   assert(n>37 && std::count(buf,buf+n,'\n')==37);
   assert((next()&16)!=0);
-  assert(next()==(256|128|63) && next()==6);
+  assert(!next());
+  int battery=0,active=0;
+  while (!active || !battery) {
+    int code=next();
+    if (code==6) ++active;
+    else if (code==(256|128|63)) ++battery;
+    else { assert(!code); g_main_context_iteration(nullptr,true); }
+  }
+  assert(active==1 && battery==1);
+  puts("LINUX_ASYNC_POWER_PASS");
   auto system=nb_machine_hold(0,u"test",4);
   auto screen=nb_machine_hold(1,u"test",4);
   assert(system && screen);

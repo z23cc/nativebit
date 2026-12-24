@@ -1,6 +1,7 @@
 """Fixture services on the disposable session bus, also used as the test system bus."""
 from gi.repository import Gio, GLib
 import os
+import time
 
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 login = "org.freedesktop.login1"
@@ -13,7 +14,58 @@ r, w = os.pipe()
 loop = GLib.MainLoop()
 
 
+portal = "/org/freedesktop/portal/desktop"
+monitor = portal + "/session/test"
+inhibitor = "org.freedesktop.portal.Inhibit"
+answered = released = 0
+done = False
+
+
+def state(sender, n):
+    bus.emit_signal(sender, portal, inhibitor, "StateChanged",
+                    GLib.Variant("(oa{sv})", (monitor, {"session-state": GLib.Variant("u", n)})))
+
+
 def call(conn, sender, path, iface, method, params, reply):
+    global answered, released, done
+    if method in ("CreateMonitor", "Inhibit") and path == portal:
+        options = params.unpack()[-1]
+        req = portal + "/request/" + sender[1:].replace(".", "_") + "/" + options["handle_token"]
+        reply.return_value(GLib.Variant("(o)", (req,)))
+        if method == "CreateMonitor":
+            bus.emit_signal(sender, req, "org.freedesktop.portal.Request", "Response",
+                            GLib.Variant("(ua{sv})", (0, {"session_handle": GLib.Variant("s", monitor)})))
+            state(sender, 2)
+        else:
+            assert options["reason"] == "Unsaved" and params.unpack()[1] == 1
+            register(req, "org.freedesktop.portal.Request", {"Close": ("", "")})
+        return
+    if method == "QueryEndResponse":
+        assert params.unpack()[0] == monitor
+        answered += 1
+        reply.return_value(None)
+        if answered < 3:
+            state(sender, 1)
+            GLib.timeout_add(40, state, sender, 2)
+        return
+    if method == "Close":
+        if path == monitor:
+            assert released == 1 and answered == 3
+            done = True
+            print("LINUX_LOGOUT_PASS", flush=True)
+        else:
+            released += 1
+        return reply.return_value(None)
+    if method == "AddNotification":
+        ident, note = params.unpack()
+        assert note["buttons"] == [{"label": "Open", "action": "nb-open"}]
+        reply.return_value(None)
+        GLib.timeout_add(50, lambda: bus.emit_signal(sender, portal, iface, "ActionInvoked",
+                         GLib.Variant("(ssav)", (ident, "nb-open", []))) and False)
+        return
+    if method == "RemoveNotification":
+        assert params.unpack()[0] == "a"
+        return reply.return_value(None)
     if method == "PreparePrint":
         options = params.unpack()[-1]
         request = "/org/freedesktop/portal/desktop/request/" + sender[1:].replace(".", "_") + "/" + options["handle_token"]
@@ -45,6 +97,7 @@ def call(conn, sender, path, iface, method, params, reply):
     reply.return_value(None)
     assert os.read(r, 1) == b""
     print("LINUX_INHIBIT_RELEASE_PASS", flush=True)
+    assert done
     loop.quit()
 
 
@@ -57,7 +110,19 @@ def register(path, iface, methods=None, values=None):
         items.append(f'<property name="{k}" type="{t}" access="read"/>')
     definition = f'<node><interface name="{iface}">{"".join(items)}</interface></node>'
     info = Gio.DBusNodeInfo.new_for_xml(definition).interfaces[0]
-    bus.register_object(path, info, call, lambda *args: GLib.Variant(*values[args[-1]]), None)
+    def read(*args):
+        if args[-1] in ("Active", "OnBattery"):
+            time.sleep(.22)
+        return GLib.Variant(*values[args[-1]])
+    bus.register_object(path, info, call, read, None)
+
+
+register(portal, inhibitor, {"CreateMonitor": (["s", "a{sv}"], "o"),
+          "QueryEndResponse": ("o", ""), "Inhibit": (["s", "u", "a{sv}"], "o")})
+register(monitor, "org.freedesktop.portal.Session", {"Close": ("", "")})
+register(portal, "org.freedesktop.portal.Notification",
+         {"AddNotification": (["s", "a{sv}"], ""), "RemoveNotification": ("s", "")},
+         {"version": ("u", 2)})
 
 
 register(session, login + ".Session", values={"Active": ("b", True)})

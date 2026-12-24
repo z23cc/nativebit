@@ -61,4 +61,10 @@ tar -xzf ../examples.tar.gz -C ..
 - HTTP 和 SSE 使用 libsoup 3，在 GTK 主循环中异步收发。程序没有使用 HTTP 时不会链接这个适配器。图片缓存遵循 `XDG_CACHE_HOME`（默认 `~/.cache`），Explorer 偏好保存在 `XDG_CONFIG_HOME`（默认 `~/.config`）下的 `nativebit-explorer`。
 - 对话框使用 GTK 和可用的桌面门户。通知、托盘、无障碍和密钥需要会话 D-Bus 及对应服务。托盘要求 StatusNotifierWatcher，GNOME 可使用 AppIndicator 扩展。密钥使用 libsecret 和 Secret Service（如 GNOME Keyring），同步调用可能等待解锁。没有对应服务时需处理不可用的结果。
 - GTK 通过 AT-SPI 暴露文本、范围、焦点和动作。GTK 4.14 可以读取选区。使用 GTK 4.16 以上头文件构建时接入可见文字边界与按坐标定位，4.22 以上支持写入光标与选区。已在私有会话验证 Orca 生成的朗读文本，未验证语音输出。
-- CI 使用 Xvfb（2 倍）和无屏 Weston（1 倍）。Weston 13 无屏后端只接受整数缩放，未验证分数缩放。尚未在真实 GNOME/KDE 会话验证 IBus 候选窗、Wayland 跨应用粘贴和拖放、桌面门户及面板。
+- CI 使用 Xvfb（2 倍）和无屏 Weston（1 倍）。嵌套 Sway 已验证跨进程粘贴文本、拖出文件以及 125% 和 150% 缩放。GTK 4.14 的 GtkGLArea 此时按 2 倍分配，宿主直接按同样大小绘制，GTK 最后缩放一次，细线和文字仍可能稍软。尚未在真实 GNOME/KDE 会话验证 IBus 候选窗、桌面门户和面板，未测跨沙箱文件授权。
+
+## 会话和通知
+
+`run_signal_windows`、`run_signal` 接受 `shutdown_reason=() => "尚未保存"`。支持 Inhibit v3 会话监控的桌面在注销前发出退出投票。拒绝时提交原因，桌面决定是否继续。750 毫秒内未作决定时放行，恢复会话或退出时释放阻止请求。不提供该门户的环境只有应用内投票。窗口按所在显示器的刷新率推进，未知时按 60 Hz。
+
+设备接入不等待 UPower 和 login1 的初始属性，首次读到有效值后通知。通知服务的权限查询返回 Undecided，系统能接受请求不代表用户允许展示。查询或发送后用 `@linux.notification_actions()` 读取最近一次服务声明的按钮能力。返回 `Some(false)` 时只发标题和正文。直接服务不存在时才尝试通知门户，门户不报告按钮能力，返回 `None`。

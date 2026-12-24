@@ -15,6 +15,11 @@ void nb_host_dialog_release(int64_t,uint64_t);
 void nb_links_send(int64_t,int,int,const uint16_t *,int);
 int nb_notify_init(const uint16_t *,int);
 void nb_notify_close();
+int nb_linux_notification_actions();
+void nb_host_app_set_shutdown_reason(int64_t,const char16_t *,int);
+int nb_host_app_cancel_quit(int64_t,uint64_t);
+int nb_host_app_confirm_quit(int64_t,uint64_t);
+uint64_t nb_linux_interval(int64_t,uint32_t);
 void nb_notify_send(int64_t,int,int,const uint16_t *,int);
 }
 
@@ -89,7 +94,12 @@ static void dialogs(int64_t app,int64_t win) {
 static unsigned shown,closed;
 static void method(GDBusConnection *,const char *,const char *,const char *,const char *name,
                    GVariant *params,GDBusMethodInvocation *inv,void *) {
-  if (!std::strcmp(name,"Notify")) {
+  if (!std::strcmp(name,"GetCapabilities")) {
+    const char *list[]={"actions","body-markup",nullptr};
+    g_dbus_method_invocation_return_value(inv,g_variant_new("(^as)",list+(shown<2 ? 0 : 1)));
+  } else if (!std::strcmp(name,"Notify")) {
+    g_autoptr(GVariant) keys=g_variant_get_child_value(params,5);
+    assert(g_variant_n_children(keys)==(shown<2 ? 4 : 0));
     uint32_t prior;
     const char *body;
     g_variant_get_child(params,1,"u",&prior);
@@ -127,6 +137,19 @@ static void services(int64_t app) {
   nb_links_send(q,3,0,uri,16);
   g_free(uri);
   wait(0);
+  char16_t withKey[]=u"a\0T\0<a>\0b\0open\0Open";
+  assert(nb_notify_init(nullptr,0)==1);
+  nb_notify_send(q,7,0,nullptr,0);
+  wait(0);
+  assert(nb_linux_notification_actions()==-1);
+  nb_notify_send(q,8,2,reinterpret_cast<const uint16_t *>(withKey),sizeof(withKey)/2-1);
+  wait(1);
+  std::u16string clicked;
+  while ((clicked=arrival()).empty()) g_main_context_iteration(nullptr,true);
+  assert(clicked==std::u16string(u"na\0open",7));
+  nb_notify_send(q,9,4,nullptr,0);
+  wait(1);
+  puts("LINUX_PORTAL_NOTIFY_PASS");
   auto bus=g_bus_get_sync(G_BUS_TYPE_SESSION,nullptr,nullptr);
   auto result=g_dbus_connection_call_sync(bus,"org.freedesktop.DBus","/org/freedesktop/DBus",
     "org.freedesktop.DBus","RequestName",g_variant_new("(su)","org.freedesktop.Notifications",0u),
@@ -134,7 +157,8 @@ static void services(int64_t app) {
   assert(result);
   g_variant_unref(result);
   auto info=g_dbus_node_info_new_for_xml(
-    "<node><interface name='org.freedesktop.Notifications'><method name='Notify'>"
+    "<node><interface name='org.freedesktop.Notifications'><method name='GetCapabilities'><arg direction='out' type='as'/></method>"
+    "<method name='Notify'>"
     "<arg type='s'/><arg type='u'/><arg type='s'/><arg type='s'/><arg type='s'/>"
     "<arg type='as'/><arg type='a{sv}'/><arg type='i'/><arg direction='out' type='u'/></method>"
     "<method name='CloseNotification'><arg type='u'/></method></interface></node>",nullptr);
@@ -142,9 +166,11 @@ static void services(int64_t app) {
   table.method_call=method;
   auto reg=g_dbus_connection_register_object(bus,"/org/freedesktop/Notifications",info->interfaces[0],
                                               &table,nullptr,nullptr,nullptr);
-  assert(reg && nb_notify_init(nullptr,0)==1);
+  assert(reg);
   uint16_t notice[]={'a',0,'T',0,'<','a','>'};
-  char16_t withKey[]=u"a\0T\0<a>\0b\0open\0Open";
+  nb_notify_send(q,3,1,nullptr,0);
+  wait(0);
+  assert(nb_linux_notification_actions()==1);
   for (int i=0;i<2;++i) {
     nb_notify_send(q,4+i,2,reinterpret_cast<const uint16_t *>(withKey),sizeof(withKey)/2-1);
     wait(1);
@@ -173,7 +199,7 @@ static void services(int64_t app) {
     }
     assert(ticket==i && code==1);
   }
-  assert(shown==52 && closed==51);
+  assert(shown==52 && closed==51 && nb_linux_notification_actions()==0);
   nb_services_close(other);
   puts("LINUX_NOTIFY_FIFO_PASS");
   nb_notify_close();
@@ -188,6 +214,25 @@ static void services(int64_t app) {
 
 #include "files.h"
 
+static void logout() {
+  auto app=nb_host_app_create();
+  nb_host_app_set_shutdown_reason(app,u"Unsaved",7);
+  for (int i=0;i<3;++i) {
+    NbDispatchEntry e{};
+    while (!nb_host_peek_dispatch(app,-1,&e,1)) {}
+    uint32_t meta[4];
+    uint64_t token;
+    float xy[2];
+    int n;
+    assert(nb_host_take_host_command(app,e.payload_handle,meta,&token,xy,nullptr,0,&n)==1);
+    assert(meta[0]==NB_HOST_CMD_APP_QUIT_REQUESTED && token);
+    if (!i) assert(nb_host_app_cancel_quit(app,token));
+    if (i==2) assert(nb_host_app_confirm_quit(app,token));
+    if (i!=1) assert(!nb_host_app_cancel_quit(app,token));
+  }
+  nb_host_app_destroy(app);
+}
+
 int main(int argc,char **argv) {
   if (argc>1 && !strcmp(argv[1],"proc-helper")) return proc_test::helper(argc,argv);
   if (g_getenv("NB_TEST_SECOND") || (argc>1 && !strcmp(argv[1],"--nb-file"))) return nb_launch_start(std::u16string(80,u'x').c_str(),80)==-1 ? 0 : 1;
@@ -197,6 +242,8 @@ int main(int argc,char **argv) {
   auto win=nb_host_window_create(app,nullptr,0,320,200);
   assert(win);
   nb_host_window_show(win);
+  assert(nb_linux_interval(app,nb_host_window_id(win))>0);
+  logout();
   launch(argv[0],app);
   preferences(app);
   tray(app);

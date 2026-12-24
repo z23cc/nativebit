@@ -197,7 +197,8 @@ struct Window : Presenter {
       initial = false;
       gtk_widget_set_size_request(widget,minW,minH);
     }
-    float s = float(gdk_surface_get_scale(surface));
+    // GtkGLArea allocates in widget pixels. Let GTK resample once at presentation.
+    float s = gtk_widget_get_scale_factor(widget);
     int x = std::lround(gtk_widget_get_width(widget)*s);
     int y = std::lround(gtk_widget_get_height(widget)*s);
     if (x == w && y == h && s == scale) return;

@@ -6,7 +6,7 @@
 
 | 项目 | 提交 |
 |---|---|
-| [longbridge/nsh](https://github.com/longbridge/nsh/tree/e70858bbd7feb74def0a0735327e9145cf930aaa) | `e70858b` |
+| [longbridge/nsh](https://github.com/longbridge/nsh/tree/d5c9c3c45999f83fd8c6673f4c96cc2fc0f86d63) | `d5c9c3c` |
 | [anomalyco/rune](https://github.com/anomalyco/rune/tree/fe9b5cfd5409a32d66958d3ecad4645197ae2c75) | `fe9b5cf` |
 | [zed-industries/gpui](https://github.com/zed-industries/gpui/tree/cdd4e3f8a47e338e8a0f0142f8072668e9612cc6) | `cdd4e3f` |
 
@@ -309,3 +309,24 @@ const setup = context => connectSpelling(context, {
 ```
 
 `words_for_language` 自动提供语言标签。自定义 `with_words` 可为 `SpellingLanguage` 返回如 `en-US` 的标签，返回空串则沿用系统语言。`SpellIgnore` 和 `SpellLearn` 是两个菜单项的译文。
+
+## 这一轮不补的能力
+
+对方有、NativeBit 没有，且已经决定这一轮不做的能力。需要其中一项时先提出来，再排批次。
+
+| 能力 | 对方 | 原因 |
+|---|---|---|
+| 苹果远程推送 | rune | 需要应用作者自己的推送证书和服务器，SDK 单独做不完 |
+| 差量更新包 | rune | 只减少下载量，完整更新包已经可用 |
+| 独立的 Brotli、Zstd 库 | rune | HTTP 响应由系统解压，应用自己的数据可用 DEFLATE |
+| 显卡就绪前先用 CPU 绘制 | rune | 要在 Windows 和 Linux 上再维护一套完整的绘制后端 |
+| 最小化后释放显卡资源 | rune | 恢复窗口时要重建全部资源，收益只限长期最小化的窗口 |
+| 直接画进编码器的显卡纹理、同一帧内的计算着色器 | rune | 只有录制和图形工具需要，应用可传入自己的外部纹理 |
+| 把整个 NativeBit 界面嵌进别家的原生窗口 | nsh | 窗口、输入和生命周期的归属要另行设计。反方向已支持，见[原生视图](host-views.md) |
+| 应用自己写 `Cookie` 请求头 | nsh | 有意拒绝。浏览器不允许网页写这个头，桌面端保持一致，[受控字段](phase7.md)都返回错误 |
+| 沿曲线排字、现成的调参面板 | rune | 用得少，应用可用[逐字定位](vector.md)和现有滑杆拼出 |
+| 按语言标签换数字字形、原位隐藏一段文字、滚轮逐格缓动 | nsh | 用得少，没有它们也能完成相同的任务 |
+| 列宽下限取最长单词、Windows 次像素文字、竖排光标 | gpui | 用得少。Windows 文字统一用灰度抗锯齿 |
+| 过热时降帧、系统查找剪贴板、按住字母连发、凭据只在不存在时创建 | gpui | 只影响个别 macOS 应用 |
+| 禁止最小化、禁止移动、当前桌面全屏、列出原生标签 | gpui | 只影响个别 macOS 应用，窗口的其他设置已覆盖常见情形 |
+| macOS 服务菜单接收文字、切换桌面的通知 | rune | 只影响个别 macOS 应用 |

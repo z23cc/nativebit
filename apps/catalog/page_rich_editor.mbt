@@ -1,0 +1,128 @@
+///|
+let editor_text : String =
+  #|# Release plan
+  #|
+  #|The new editor goes out on **Thursday**. Ask in _#editor_ first, or read the
+  #|[checklist](https://example.com/checklist). The flag is `rich_editor`, and ~~the old one~~ is gone.
+  #|中文输入、粗体**加粗**和标点都在同一个段落里。
+  #|
+  #|![Orders per week, highest in the last one](chart)
+  #|
+  #|## Before the release
+  #|
+  #|- [x] Collect what is still open
+  #|- [ ] Write the notes
+  #|- [ ] Tell the teams that build on it
+  #|
+  #|1. Freeze the branch
+  #|2. Run the long tests
+  #|   - on macOS and Windows
+  #|   - in the browser, where the keyboard of a phone covers half of the page
+  #|3. Ship it
+  #|
+  #|> Small steps are easier to undo.
+  #|>
+  #|> - And easier to read.
+  #|
+  #|```moonbit
+  #|fn growth(now : Double, before : Double) -> Double {
+  #|  // Both numbers are for a whole week, and "before" is never zero in this report.
+  #|  (now - before) / before * 100.0
+  #|}
+  #|```
+  #|
+  #|---
+  #|
+  #|### After it
+  #|
+  #|Watch the numbers for a week.
+
+///|
+fn rich_editor_page(
+  d : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let ui = d.ui
+  let image = (picture : @richdoc.Picture) => {
+    if picture.url == "chart" {
+      Some(@signal.ImageSource::Data("catalog-chart", chart_png))
+    } else {
+      None
+    }
+  }
+  let color = (code : @markdown.CodeBlock, palette : @widgets.Palette) => {
+    highlight(code.code, palette)
+  }
+  let editor = (markdown : String) => {
+    @widgets.RichEditor::new(
+      ui.driver,
+      sc,
+      @richdoc.read_markdown(markdown).document,
+    )
+  }
+  d.section(
+    sc,
+    page,
+    "Document",
+    "Type, select across blocks, undo. Tab changes the level in a list.",
+    body => {
+      let editor = editor(editor_text)
+      ui.rich_editor(
+        sc,
+        body,
+        4040UL,
+        editor,
+        height=() => 820.0,
+        label="Release plan",
+        image~,
+        highlight=color,
+      )
+      |> ignore
+      if d.open == "selection" {
+        let blocks = editor.document().blocks
+        editor.select({ text: blocks[1].id, offset: 24, }, {
+          text: blocks[5].id,
+          offset: 9,
+        })
+        |> ignore
+        @widgets.focus_scope(body, autofocus=true)
+      }
+    },
+  )
+  d.section(sc, page, "Empty", "With a placeholder.", body => {
+    ui.rich_editor(
+      sc,
+      body,
+      4041UL,
+      editor(""),
+      height=() => 120.0,
+      label="Notes",
+      placeholder="Write something",
+    )
+    |> ignore
+  })
+  d.section(
+    sc,
+    page,
+    "Long document",
+    "10,000 blocks, of which only those on screen are built.",
+    body => {
+      let text = StringBuilder()
+      for i in 1..<2501 {
+        text.write_string(
+          "### Entry \{i}\n\nParagraph with **bold** text and `code`, number \{i}.\n\n- first point\n- second point\n\n",
+        )
+      }
+      ui.rich_editor(
+        sc,
+        body,
+        4042UL,
+        editor(text.to_string()),
+        height=() => 260.0,
+        label="Long document",
+      )
+      |> ignore
+    },
+  )
+}

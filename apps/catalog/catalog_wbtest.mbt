@@ -48,6 +48,7 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "timeline" => 305001UL
           "nodes" => 308001UL
           "text-view" => 4010UL
+          "rich-editor" => 4040UL
           "diff" => 4020UL
           "log" => 4030UL
           _ => fail("missing catalog page marker for \{slug}")

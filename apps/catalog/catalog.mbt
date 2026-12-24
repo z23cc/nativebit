@@ -75,6 +75,12 @@ fn pages() -> Array[Page] {
     { id: 305UL, slug: "timeline", title: "Timeline", build: timeline_page, },
     { id: 308UL, slug: "nodes", title: "Node graph", build: nodes_page, },
     { id: 401UL, slug: "text-view", title: "Text view", build: text_view_page, },
+    {
+      id: 404UL,
+      slug: "rich-editor",
+      title: "Rich editor",
+      build: rich_editor_page,
+    },
     { id: 402UL, slug: "diff", title: "Diff", build: diff_page, },
     { id: 403UL, slug: "log", title: "Log", build: log_page, },
   ]
@@ -94,7 +100,8 @@ struct Catalog {
 /// Opens on the page `page` names by slug, or on the first one. `open` starts one of its overlays
 /// open, for a snapshot: `menubar`, `menu`, `sheet`, `sheet-bottom`, `hover` or `toasts` on the
 /// overlays page, `detail` on the navigation page, `emoji`, `swipe` or `swipe-leading` on the
-/// pickers page, `viewer` or `zoom` on the media page, and `large` on the nodes page.
+/// pickers page, `viewer` or `zoom` on the media page, `large` on the nodes page, and `selection` on
+/// the rich editor page.
 pub fn Catalog::load(
   video~ : @signal.VideoPort = { base: Desktop("/"), open: (_, _, _) => None, },
   platform~ : String,

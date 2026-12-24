@@ -712,7 +712,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
   function paintSurface(q, entry) {
     const [id, gen, alpha, fit] = entry.p;
     const surface = surfaceFor(id, gen);
-    const source = surface?.canvas;
+    let source = surface?.canvas;
     if (!source?.width || !source.height) {
       drawQuad(ctx, q);
       return false;
@@ -723,6 +723,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
       surface.prepare();
       surface.prepare = null;
     }
+    if (entry.p[4] && effects) source = effects.picture(surface, entry);
     const { x, y, w, h, fill } = q;
     const topLeft = (fit & 255) === 1, tile = (fit & 255) === 2;
     const width = topLeft ? Math.min(w, source.width) : w;

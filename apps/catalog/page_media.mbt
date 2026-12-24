@@ -334,6 +334,7 @@ fn zoom_section(
             s,
             sheet,
             () => sceneries[2].source(480, 320),
+            matrix=() => @engine.PictureMatrix::new(contrast=1.2, grayscale=0.6),
             alt="Glacier",
             radius=8.0,
             layout=@engine.LayoutStyle::default()

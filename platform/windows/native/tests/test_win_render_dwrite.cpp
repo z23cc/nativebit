@@ -10,6 +10,7 @@
 #include "../../../common/tests/turn_pixels.h"
 #include "../../../common/tests/shadow_pixels.h"
 #include "../../../common/tests/group_pixels.h"
+#include "../../../common/tests/matrix_pixels.h"
 #include "image_fixtures.h"
 
 #include <algorithm>
@@ -1809,6 +1810,7 @@ int main() {
   blur_app = app;
   CHECK(check_shadow_pixels(app));
   CHECK(check_group_pixels(app));
+  CHECK(check_matrix_pixels(app));
   CHECK(check_backdrop_blur_pixels(app, [](int n) { return nb_win_test_fail_blur(blur_app, n); }));
   test_icon(app, target);
   uint32_t surface[2]{};

@@ -40,9 +40,10 @@
 #define NB_CAP_TURN (1U << 9)
 #define NB_CAP_SHADOW (1U << 10)
 #define NB_CAP_GROUP (1U << 11)
+#define NB_CAP_PICTURE_MATRIX (1U << 12)
 #define NB_CAP_ALL                                                                        \
   (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BOX_FILL | \
-   NB_CAP_INK_FILL | NB_CAP_SURFACE_TILE | NB_CAP_BACKDROP_BLUR | NB_CAP_STROKES | NB_CAP_TURN | NB_CAP_SHADOW | NB_CAP_GROUP)
+   NB_CAP_INK_FILL | NB_CAP_SURFACE_TILE | NB_CAP_BACKDROP_BLUR | NB_CAP_STROKES | NB_CAP_TURN | NB_CAP_SHADOW | NB_CAP_GROUP | NB_CAP_PICTURE_MATRIX)
 #define NB_EXT_ROUNDED_CLIP 1U
 #define NB_EXT_ICON_QUAD 2U
 #define NB_EXT_SURFACE_QUAD 3U
@@ -289,6 +290,16 @@ static inline void nb_shadow_instance(NbQuad *q, const uint32_t p[10]) {
   q->reserved = (p[0] & ~1U) | p[1]; // Low mantissa bit carries inset.
   q->fill_rgba = 0;
   q->border_rgba = 0;
+}
+
+// p4..9 of SURFACE_QUAD. Plain surfaces still require six zero words.
+static inline int nb_wire_matrix(const uint32_t p[10], uint32_t *caps) {
+  if (!p[4]) return !(p[5] | p[6] | p[7] | p[8] | p[9]);
+  float m[3];
+  memcpy(m, p + 5, sizeof(m));
+  *caps |= NB_CAP_PICTURE_MATRIX;
+  return p[4] == 1 && m[0] >= 0 && m[0] <= 8 && m[1] >= 0 && m[1] <= 8 &&
+         m[2] >= 0 && m[2] <= 1 && !(p[8] | p[9]);
 }
 
 // PUSH_CLIP with its original box, left/top/right/bottom fades and group opacity.

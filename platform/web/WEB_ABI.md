@@ -738,3 +738,11 @@ p8 is opacity (f32 in 0..1) and p9 is zero. Multiply both linear edge ramps
 and opacity into premultiplied RGBA. A packet has up to four groups.
 No group inside a turn or another group, no backdrop blur within a group.
 The boxEffects option on startApp enables compositing in Canvas.
+
+### Picture matrix
+
+Capability 4096 (NB_CAP_PICTURE_MATRIX) allows a SURFACE_QUAD with p4 = 1.
+Its compressed matrix has f32 brightness b and contrast c (p5, p6 in 0..8)
+and grayscale g (p7 in 0..1). p8 and p9 are zero. For straight sRGB x, apply
+`clamp((b * mix(x, dot(x, [0.2126, 0.7152, 0.0722]), g) - 0.5) * c + 0.5, 0, 1)`
+and keep alpha. Ordinary surfaces still have p4..9 zero.

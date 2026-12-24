@@ -169,6 +169,8 @@ pub let host_cap_none : UInt32
 
 pub let host_cap_offscreen_surface : UInt32
 
+pub let host_cap_picture_matrix : UInt32
+
 pub let host_cap_r8_icon_atlas : UInt32
 
 pub let host_cap_rounded_clip : UInt32
@@ -1422,6 +1424,14 @@ pub(all) struct PaintStyle {
 }
 pub fn PaintStyle::default() -> Self
 
+#derive(Eq, @debug.Debug)
+pub struct PictureMatrix {
+  brightness : Float
+  contrast : Float
+  grayscale : Float
+}
+pub fn PictureMatrix::new(brightness? : Float, contrast? : Float, grayscale? : Float) -> Self
+
 pub struct PixelBuffer {
   width_px : Int32
   height_px : Int32
@@ -1691,6 +1701,7 @@ pub fn Scene::set_node_transform(Self, StableId, TransformStyle, Array[Transform
 pub fn Scene::set_node_zoom(Self, StableId, Double, Double, Double) -> Bool
 pub fn Scene::set_paint(Self, StableId, PaintStyle?) -> Bool
 pub fn Scene::set_picture_fault(Self, StableId, String?) -> Unit
+pub fn Scene::set_picture_matrix(Self, StableId, PictureMatrix) -> Bool
 pub fn Scene::set_popup_host(Self, PopupHost?) -> Unit
 pub fn Scene::set_popups_enabled(Self, Bool) -> Unit
 pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit
@@ -1865,6 +1876,7 @@ pub fn SidecarEncoder::required_caps(Self) -> UInt32
 pub(all) enum SidecarEntry {
   RoundedClip(UInt32, Float, Float, Float, Float, Float, Float, Float, Float)
   IconQuad(UInt32, UInt32, @nativebit.Color, UInt32)
+  PictureQuad(UInt32, UInt32, UInt32, UInt32, UInt32, PictureMatrix)
   SurfaceQuad(UInt32, UInt32, UInt32, UInt32, UInt32)
   FillQuad(UInt32, FillShape, Array[(Float, @nativebit.Color)])
   FillBorder(UInt32, FillShape, Array[(Float, @nativebit.Color)])

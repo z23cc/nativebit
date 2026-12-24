@@ -17,6 +17,7 @@
 #include "platform/common/tests/turn_pixels.h"
 #include "platform/common/tests/shadow_pixels.h"
 #include "platform/common/tests/group_pixels.h"
+#include "platform/common/tests/matrix_pixels.h"
 
 extern int32_t g_nb_test_stub_surface_notifications;
 extern int32_t g_nb_test_stub_cleanup_calls;
@@ -947,6 +948,7 @@ int main(void) {
     watch_textures(app.device);
     CHECK(check_shadow_pixels(appH));
     CHECK(check_group_pixels(appH));
+    CHECK(check_matrix_pixels(appH));
     CHECK(check_backdrop_blur_pixels(appH, fail_blur_texture));
     CHECK(check_turn_pixels(appH));
 

@@ -910,6 +910,9 @@ fn Scene::settle_ext_nodes(self : Scene) -> Unit {
     }
     return
   }
+  if ext.matrices is Some(m) {
+    m.retain((pk, _) => self.is_valid(unpack_stable_id(pk)))
+  }
   if ext.groups is Some(g) && (g.prune)(self) {
     ext.groups = None
   }

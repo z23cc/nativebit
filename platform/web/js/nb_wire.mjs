@@ -94,7 +94,7 @@ export function decodeFrame(bytes) {
 // The capability an entry of each kind needs. Bits 16 and 32 have no kind of their own; 128 and
 // kind 6 are not read.
 const kindCaps = { 1: 1, 2: 2, 3: 4, 4: 8, 5: 64, 7: 256, 8: 512, 9: 1024, 10: 2048 };
-const knownCaps = 3967;
+const knownCaps = 8063;
 // How large the numbers of a turn may be, WEB_ABI.md, "Turned nodes".
 const turnLimits = [64, 64, 64, 64, 1e9, 1e9, 2 ** 24, 2 ** 24, 2 ** 25, 2 ** 25];
 
@@ -160,7 +160,13 @@ export function decodeExt(bytes) {
     // Fit 2 repeats the surface.
     else if (kind === 3 && (p[3] & 255) === 2) observed |= 32;
     // `readBlurs` checks a blur, which needs the viewport.
-    if (kind === 2 || kind === 3) check(p[0] && (kind !== 3 || (p[1] && (p[3] & ~0x100) >>> 0 <= 2)) && p[2] <= 65535 && p.slice(kind === 2 ? 3 : 4).every(v => !v), "invalid extension payload");
+    const matrix = kind === 3 && p[4] === 1;
+    if (matrix) {
+      observed |= 4096;
+      check(floats[5] >= 0 && floats[5] <= 8 && floats[6] >= 0 && floats[6] <= 8 &&
+        floats[7] >= 0 && floats[7] <= 1, "invalid picture matrix");
+    }
+    if (kind === 2 || kind === 3) check(p[0] && (kind !== 3 || (p[1] && (p[3] & ~0x100) >>> 0 <= 2)) && p[2] <= 65535 && p.slice(kind === 2 ? 3 : matrix ? 8 : 4).every(v => !v), "invalid extension payload");
     entries.push({ ordinal, kind, p, f:floats });
   }
   check(nextStop === stopCount, "unused colour stops", 4);

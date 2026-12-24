@@ -46,6 +46,8 @@ fn ImageFit::size(
 /// An SVG file is drawn as sharp as the box needs it, once the window can draw them
 /// (`docs/images.md`).
 ///
+/// `matrix` adjusts only the image, leaving its placeholder and the cached pixels untouched.
+/// Web entries enable it with the boxEffects option.
 /// `alt` says what the picture shows, for assistive technology; `""` marks one
 /// that only decorates. While it loads, and when it cannot be shown, the box is
 /// filled in the input colour, with the `alt` text after a failure;
@@ -57,6 +59,7 @@ pub fn Ui::image(
   parent : @signal.NodeHandle,
   source : () -> @signal.ImageSource,
   alt~ : String,
+  matrix? : () -> @engine.PictureMatrix,
   fit~ : ImageFit = Contain,
   radius~ : Float = 0.0,
   placeholder? : (@signal.Scope, @signal.ImageStatus) -> @signal.NodeHandle,
@@ -68,6 +71,13 @@ pub fn Ui::image(
   let driver = self.driver
   let frame = self.add_box(sc, parent, key, layout~)
   let picture = self.add_box(sc, frame, 0UL)
+  if matrix is Some(compute) {
+    picture
+    .scope()
+    .effect(() => {
+      picture.scene().set_picture_matrix(picture.id(), compute()) |> ignore
+    })
+  }
   let box = driver.watch_node_size(frame)
   let mut fitted = () => (0.0F, 0.0F)
   let status = driver.bind_image(

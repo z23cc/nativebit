@@ -271,6 +271,28 @@ export async function checkRender(scale) {
     check(submit(draw,f,e) === 4, "group opacity > 1");
   }
 
+  {
+    const { boxEffects } = await import("/platform/web/box_effects.mjs");
+    const target = document.createElement("canvas"), draw = createRenderer(target, createShaper(), undefined, boxEffects);
+    const src = document.createElement("canvas"), g = src.getContext("2d");
+    src.width = 3;
+    src.height = 1;
+    g.putImageData(new ImageData(new Uint8ClampedArray([255,0,0,255, 0,255,0,128, 0,0,255,0]),3,1),0,0);
+    draw.registerSurface(1,1,src,1);
+    const f = encodeFrame([[2,0,1]], [quad(10,20,3/scale,1/scale,0)]);
+    const e = encodeExtensions([[0,3,1,1,65535,256,1,...[0.75,0.5,1].map(x => bits(x/scale))]],1,4100);
+    check(submit(draw,f,e) === 0,"picture matrix");
+    const rgba = read(target).slice(4*scale*(20*target.width+10),4*scale*(20*target.width+10)+12);
+    const gl = document.createElement("canvas").getContext("webgl2");
+    const expected = gl ? [84,84,84,255, 132,132,132,128, 0,0,0,0] : [255,0,0,255, 0,255,0,128, 0,0,0,0];
+    check(rgba.every((v,i) => Math.abs(v-expected[i])<=3), "matrix pixel " + rgba + " expected " + expected);
+    const plain = createRenderer(target, createShaper());
+    plain.registerSurface(1,1,src,1);
+    check(submit(plain,f,e) === 0 && read(target)[4*scale*(20*target.width+10)] === 255,"no matrix hook");
+    e[17] = bits(1.5);
+    check(submit(draw,f,e) !== 0,"invalid grayscale");
+  }
+
   const damageCanvas = document.createElement("canvas");
   const damageInspection = inspectFrames(damageCanvas);
   const previous = createRenderer(damageCanvas, createShaper());

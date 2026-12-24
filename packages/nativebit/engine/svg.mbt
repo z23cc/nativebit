@@ -530,7 +530,8 @@ pub fn nbfp_to_svg_ext(
       RoundedClip(ord, _, _, _, _, _, _, _, _) =>
         entry_by_ord[ord.reinterpret_as_int()] = e
       IconQuad(ord, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
-      SurfaceQuad(ord, _, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
+      PictureQuad(ord, _, _, _, _, _) | SurfaceQuad(ord, _, _, _, _) =>
+        entry_by_ord[ord.reinterpret_as_int()] = e
       Strokes(ord, _, _) | Turn(ord, _) =>
         entry_by_ord[ord.reinterpret_as_int()] = e
       FillQuad(ord, _, _)
@@ -624,7 +625,8 @@ pub fn nbfp_to_svg_ext(
             write_quad_bits_attr(q, buf)
             buf.write_string("/>")
           }
-          Some(SurfaceQuad(_, surface_id, surface_gen, op_u16, flags_u32)) => {
+          Some(PictureQuad(_, surface_id, surface_gen, op_u16, flags_u32, _))
+          | Some(SurfaceQuad(_, surface_id, surface_gen, op_u16, flags_u32)) => {
             let qi = first.reinterpret_as_int()
             let q = decoded.quads[qi]
             let fit_str = if (flags_u32 & 0xFFU) == 1U {

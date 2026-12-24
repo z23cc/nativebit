@@ -52,6 +52,17 @@ ui.image(
 | `Shown(info)` | 已经解码。滚出视口后仍保持这个状态 |
 | `Failed(error)` | 无法显示，原因见下一节 |
 
+## 图片调色
+
+为 `Ui::image` 传入 `matrix=() => @engine.PictureMatrix::new(brightness=0.9, contrast=1.1, grayscale=0.6)`。
+亮度、对比度的范围是 0 到 8，默认均为 1。灰度范围是 0 到 1，默认是 0。
+三项合成一张 4×5 矩阵，在去预乘的 sRGB 上计算，最后截到显示范围并保留透明度。
+更改参数只重绘这张图片，不改缓存、占位符和布局。见目录第 304 页。
+
+网页入口从 `./js/box_effects.mjs` 导入 `boxEffects`，传入 `startApp` 的选项。
+WebGL 2 不可用、上传失败或宿主没有启用调色时显示原图。
+读取渲染包时，穷举 `SidecarEntry` 需要处理新增的 `PictureQuad`。
+
 ## 按网址显示图片
 
 导入 `z23cc/nativebit/picture`。每窗口创建一个加载器，复用[已绑定的 HTTP 端口](phase7.md#71-http)返回的 `send`。在桌面端再导入 `z23cc/nativebit/platform/desktop_picture`，用服务总线和应用标识建立磁盘缓存。

@@ -355,7 +355,7 @@ fn SceneExtState::seal_blurs(
       FillQuad(_, _, stops) | FillBorder(_, _, stops) | FillText(_, _, stops) =>
         stops.length()
       Strokes(_, _, run) => run.count * stroke_slots
-      SurfaceQuad(_, id, gen, _, _) => {
+      PictureQuad(_, id, gen, _, _, _) | SurfaceQuad(_, id, gen, _, _) => {
         let rev = surface_revs
           .get({ id, gen, }.pack())
           .unwrap_or(pkt_read_u32_le(base, 8).to_uint64() | (1UL << 63))

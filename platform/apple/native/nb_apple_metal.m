@@ -654,6 +654,7 @@ struct NbSurfaceUniform {
   uint straight_alpha;  // 0 = premultiplied linear-sRGB, 1 = straight alpha sRGB
   uint pad0;
   uint pad1;
+  float4 adjust;
 };
 
 struct SurfaceVarying {
@@ -769,6 +770,13 @@ fragment float4 nb_surface_fragment(
       sample_surface_premul_linear(surfaceTex, surfaceSampler, uv, su.tex_size, su.straight_alpha);
   float3 surf_lin_premul = surf_premul.rgb;
   float surf_a = surf_premul.a;
+  if (su.adjust.w > 0 && surf_a > 0) {
+    float3 lin = saturate(surf_lin_premul / surf_a);
+    float3 rgb = select(12.92f * lin, 1.055f * pow(lin, float3(1.0f / 2.4f)) - 0.055f, lin > 0.0031308f);
+    rgb = mix(rgb, float3(dot(rgb, float3(0.2126f, 0.7152f, 0.0722f))), su.adjust.z);
+    rgb = (rgb * su.adjust.x - 0.5f) * su.adjust.y + 0.5f;
+    surf_lin_premul = srgb_to_linear(saturate(rgb)) * surf_a;
+  }
   float bg_a_raw = (fill.a > 0.0f && su.opacity > 1e-5f)
                        ? clamp(fill.a / su.opacity, 0.0f, 1.0f)
                        : 0.0f;
@@ -858,9 +866,10 @@ typedef struct {
   uint32_t straight_alpha;
   uint32_t pad0;
   uint32_t pad1;
+  float adjust[4];
 } NbSurfaceUniform;
 
-_Static_assert(sizeof(NbSurfaceUniform) == 64, "NbSurfaceUniform must be 64 bytes");
+_Static_assert(sizeof(NbSurfaceUniform) == 80, "NbSurfaceUniform must be 80 bytes");
 
 @implementation NbSurfaceBacking
 @end
@@ -1105,7 +1114,7 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     sfdesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
     app.surfacePSO = nb_metal_pipeline(app, lib, sfdesc, @"nb_surface_vertex", @"nb_surface_fragment");
     if (app.surfacePSO != nil) {
-      caps |= NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE | NB_CAP_GROUP;
+      caps |= NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE | NB_CAP_GROUP | NB_CAP_PICTURE_MATRIX;
     }
     // Its pipelines wait for the first blur. Should they fail then, the panels stay flat.
     caps |= NB_CAP_BACKDROP_BLUR;
@@ -1732,11 +1741,7 @@ static int32_t nb_validate_ext_packet(
       if ((ent.p[3] & 0xFFU) == NB_SURFACE_FIT_TILE) {
         seen_caps |= NB_CAP_SURFACE_TILE;
       }
-      for (int k = 4; k < 10; k++) {
-        if (ent.p[k] != 0U) {
-          return NB_SUBMIT_RETRY;
-        }
-      }
+      if (!nb_wire_matrix(ent.p, &seen_caps)) return NB_SUBMIT_RETRY;
       ci = ent.cmd_ordinal + 1U;
     } else if (ent.kind == NB_EXT_FILL_QUAD) {
       seen_caps |= NB_CAP_BOX_FILL;
@@ -2897,6 +2902,10 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             su.opacity = ps.opacity;
             su.fit = ps.fit;
             su.straight_alpha = ps.straightAlpha;
+            if (ent.p[4]) {
+              memcpy(su.adjust, ent.p + 5, sizeof(float) * 3);
+              su.adjust[3] = 1;
+            }
             nb_metal_use(enc, app, &clipUniform, app.surfacePSO);
             [enc setVertexBytes:&su length:sizeof(su) atIndex:0];
             [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];

@@ -30,7 +30,10 @@ pub let host_cap_group : UInt32 = 2048U
 pub let ext_kind_group : UInt32 = 10U
 
 ///|
-pub let host_cap_all : UInt32 = 3967U
+pub let host_cap_picture_matrix : UInt32 = 4096U
+
+///|
+pub let host_cap_all : UInt32 = 8063U
 
 ///|
 /// Little-endian `"NBEX"` magic (`0x5845424EU`).
@@ -77,6 +80,7 @@ pub(all) enum SidecarEntry {
     @nb.Color, // tint_rgba
     UInt32,
   ) // opacity_u16 (0..65535)
+  PictureQuad(UInt32, UInt32, UInt32, UInt32, UInt32, PictureMatrix)
   SurfaceQuad(
     UInt32, // cmd_ordinal -> NB_CMD_DRAW_QUAD_RANGE(first, 1)
     UInt32, // surface_id (> 0)
@@ -371,14 +375,26 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
         buf.unsafe_write_uint32_le(off + 16, op_u16 & 0xFFFFU)
         // p3..p9 remain zero
       }
-      SurfaceQuad(ord, sid, sgen, op_u16, flags_u32) => {
+      SurfaceQuad(ord, sid, sgen, op_u16, flags_u32)
+      | PictureQuad(ord, sid, sgen, op_u16, flags_u32, _) as draw => {
         buf.unsafe_write_uint32_le(off + 0, ord)
         buf.unsafe_write_uint32_le(off + 4, ext_kind_surface_quad)
         buf.unsafe_write_uint32_le(off + 8, sid)
         buf.unsafe_write_uint32_le(off + 12, sgen)
         buf.unsafe_write_uint32_le(off + 16, op_u16 & 0xFFFFU)
         buf.unsafe_write_uint32_le(off + 20, flags_u32)
-        // p4..p9 remain zero
+        if draw is PictureQuad(_, _, _, _, _, m) {
+          buf.unsafe_write_uint32_le(off + 24, 1U)
+          buf.unsafe_write_uint32_le(
+            off + 28,
+            m.brightness.reinterpret_as_uint(),
+          )
+          buf.unsafe_write_uint32_le(off + 32, m.contrast.reinterpret_as_uint())
+          buf.unsafe_write_uint32_le(
+            off + 36,
+            m.grayscale.reinterpret_as_uint(),
+          )
+        }
       }
       FillQuad(ord, shape, stops)
       | FillBorder(ord, shape, stops)
@@ -769,15 +785,39 @@ pub fn decode_sidecar_ext(
         raise InvalidEntryPayload(ei)
       }
       seen_caps = seen_caps | fit.caps()
-      for pi = 4; pi < 10; pi = pi + 1 {
+      let matrix = pkt_read_u32_le(sidecar_bytes, off + 24) == 1U
+      for pi = (if matrix { 8 } else { 4 }); pi < 10; pi = pi + 1 {
         if pkt_read_u32_le(sidecar_bytes, off + 8 + pi * 4) != 0U {
           raise InvalidEntryPayload(ei)
         }
       }
       ci = ord_i + 1
-      entries.push(
-        SurfaceQuad(ord, surface_id, surface_gen, op_word, flags_word),
-      )
+      if matrix {
+        let read = i => {
+          Float::reinterpret_from_uint(pkt_read_u32_le(sidecar_bytes, off + i))
+        }
+        let m : PictureMatrix = {
+          brightness: read(28),
+          contrast: read(32),
+          grayscale: read(36),
+        }
+        guard m.brightness >= 0 &&
+          m.brightness <= 8 &&
+          m.contrast >= 0 &&
+          m.contrast <= 8 &&
+          m.grayscale >= 0 &&
+          m.grayscale <= 1 else {
+          raise InvalidEntryPayload(ei)
+        }
+        seen_caps = seen_caps | host_cap_picture_matrix
+        entries.push(
+          PictureQuad(ord, surface_id, surface_gen, op_word, flags_word, m),
+        )
+      } else {
+        entries.push(
+          SurfaceQuad(ord, surface_id, surface_gen, op_word, flags_word),
+        )
+      }
     } else if kind == ext_kind_fill_quad {
       seen_caps = seen_caps | host_cap_box_fill
       let stops_off = sidecar_header_bytes + entry_count_i * sidecar_entry_bytes

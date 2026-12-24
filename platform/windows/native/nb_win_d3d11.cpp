@@ -615,6 +615,12 @@ float4 ps_surface(Varying input) : SV_Target {
     result = premul(fill, coverage);
   } else {
     float4 c = sample_surface(uv, q);
+    if (q.uv.w > 0 && c.a > 0) {
+      float3 lin = saturate(c.rgb / c.a);
+      float3 rgb = lin > 0.0031308 ? 1.055 * pow(lin, 1.0 / 2.4) - 0.055 : 12.92 * lin;
+      rgb = lerp(rgb, dot(rgb, float3(0.2126, 0.7152, 0.0722)), q.uv.z);
+      c.rgb = linear_rgb(saturate((rgb * q.uv.x - 0.5) * q.uv.y + 0.5)) * c.a;
+    }
     float background_alpha = q.opacity > 1e-5 ? saturate(fill.a / q.opacity) : 0.0;
     fill.a = background_alpha;
     result = (c + premul(fill, 1.0 - c.a)) * (q.opacity * coverage);
@@ -958,7 +964,8 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
       }
       const auto q = record<NbQuad>(packet.quads, cmd.w1);
       if (q.w <= 0.0f || q.h <= 0.0f ||
-          std::any_of(entry.p + (icon ? 3 : 4), entry.p + 10, [](uint32_t v) { return v != 0; })) {
+          (icon ? std::any_of(entry.p + 3, entry.p + 10, [](uint32_t v) { return v != 0; })
+                : !nb_wire_matrix(entry.p, &caps))) {
         return NB_SUBMIT_RETRY;
       }
       break;
@@ -1625,6 +1632,10 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
         draw.texture_size[1] = static_cast<float>(slot.target.height);
         draw.opacity = opacity(e.p[2]);
         draw.mode = e.p[3];
+        if (e.p[4]) {
+          std::memcpy(draw.uv, e.p + 5, sizeof(float) * 3);
+          draw.uv[3] = 1;
+        }
         frame.instances.push_back(draw);
         batch_draw(frame, first, Surface, slot.srv, scissor, clip);
         frame.sampled_slots.push_back(&slot);

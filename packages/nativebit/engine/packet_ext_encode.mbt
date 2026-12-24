@@ -472,6 +472,7 @@ fn[H : HostPass] Scene::encode_node_ext(
 
     if (surface_opt is Some(_) || watch is Some(_)) && pw > 0L && ph > 0L {
       self.draw_surface(
+        pk,
         surface_opt,
         watch,
         quad,
@@ -881,6 +882,7 @@ fn[H : HostPass] Scene::encode_node_ext(
 /// A surface that shows through the clip needs a quad even when the fallback colour is clear.
 fn Scene::draw_surface(
   self : Scene,
+  pk : UInt64,
   surface_opt : SurfaceSpec?,
   watch : DrawnWatch?,
   quad : NbQuad,
@@ -925,6 +927,22 @@ fn Scene::draw_surface(
       if cap_surface_on && spec.surface.is_valid() {
         let ord = enc.push_surface_quad(squad, eff_opacity)
         if ord >= 0 {
+          if (effective_caps & host_cap_picture_matrix) != 0U &&
+            self.cold is Some({ ext: Some({ matrices: Some(m), .. }), .. }) &&
+            m.get(pk) is Some(matrix) {
+            sidecar.req_caps = sidecar.req_caps | need | host_cap_picture_matrix
+            sidecar.entries.push(
+              PictureQuad(
+                ord.reinterpret_as_uint(),
+                spec.surface.id,
+                spec.surface.gen,
+                op_u16,
+                spec.wire_flags(),
+                matrix,
+              ),
+            )
+            return
+          }
           sidecar.push_surface_quad(
             ord.reinterpret_as_uint(),
             spec.surface.id,

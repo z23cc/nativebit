@@ -13,15 +13,15 @@ pub fn write_json(document : Document) -> String {
 }
 
 ///|
-/// The document that `write_json` wrote. The limits are for text from elsewhere, so raise them for
-/// an app whose own files are larger. A link with a target that `Link::new` refuses is left out.
+/// The document that `write_json` wrote, of any size. Set the limits for text from strangers, over
+/// which it raises `TooLarge`. A link with a target that `Link::new` refuses is left out.
 pub fn read_json(
   text : String,
-  max_units~ : Int32 = max_units,
-  max_blocks~ : Int32 = max_blocks,
+  max_units? : Int32,
+  max_blocks? : Int32,
 ) -> Document raise FormatError {
   let root = read_root(text, max_units)
-  let budget = Ref(max_blocks)
+  let budget = Ref(max_blocks.unwrap_or(0x7FFFFFFF))
   let blocks = read_blocks(root.get("blocks"), budget)
   if blocks.is_empty() {
     raise Invalid("blocks: there is none")
@@ -58,14 +58,15 @@ pub fn write_edits(edits : Array[Edit]) -> String {
 
 ///|
 /// The edits that `write_edits` wrote, for `Editor::apply_remote`. They do not know what they
-/// remove, so map places with the ones in the `Update` that comes of them.
+/// remove, so map places with the ones in the `Update` that comes of them. Of any size, as in
+/// `read_json`.
 pub fn read_edits(
   text : String,
-  max_units~ : Int32 = max_units,
-  max_blocks~ : Int32 = max_blocks,
+  max_units? : Int32,
+  max_blocks? : Int32,
 ) -> Array[Edit] raise FormatError {
   let root = read_root(text, max_units)
-  let budget = Ref(max_blocks)
+  let budget = Ref(max_blocks.unwrap_or(0x7FFFFFFF))
   read_array(root.get("edits"), "edits").map(edit => {
     let edit = read_object(Some(edit), "edits")
     {
@@ -300,9 +301,9 @@ fn rgb(r : Int32, g : Int32, b : Int32) -> Ink {
 ///|
 fn read_root(
   text : String,
-  max_units : Int32,
+  max_units : Int32?,
 ) -> Map[String, Json] raise FormatError {
-  if text.length() > max_units {
+  if max_units is Some(most) && text.length() > most {
     raise TooLarge
   }
   let json = @json.parse(text) catch {
@@ -472,16 +473,21 @@ fn read_block(json : Json) -> Block raise FormatError {
 
 ///|
 fn read_level(json : Json) -> Level raise FormatError {
+  // A container may have the id 0, which only for a block says that it has none.
+  let read = (id : Json, name : String) => {
+    if id is String("0") {
+      0UL
+    } else {
+      read_id(Some(id), name)
+    }
+  }
   match read_object(Some(json), "level") {
-    { "quote": id, .. } => Quote(read_id(Some(id), "quote"))
-    { "bullet": id, .. } => Item(read_id(Some(id), "bullet"), Bullet)
+    { "quote": id, .. } => Quote(read(id, "quote"))
+    { "bullet": id, .. } => Item(read(id, "bullet"), Bullet)
     { "ordered": id, "start"? : start, .. } =>
-      Item(
-        read_id(Some(id), "ordered"),
-        Ordered(read_int(start, "start", 0, 999999999)),
-      )
+      Item(read(id, "ordered"), Ordered(read_int(start, "start", 0, 999999999)))
     { "task": id, "done"? : done, .. } =>
-      Item(read_id(Some(id), "task"), Task(read_flag(done, "done")))
+      Item(read(id, "task"), Task(read_flag(done, "done")))
     _ => raise Invalid("levels: no quote and no item")
   }
 }
@@ -492,7 +498,7 @@ fn read_picture(json : Json?) -> Picture raise FormatError {
   let size = (name : String) => {
     match picture.get(name) {
       None => None
-      size => Some(read_int(size, name, 1, 1000000))
+      size => Some(read_int(size, name, 1, 0x7FFFFFFF))
     }
   }
   {

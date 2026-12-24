@@ -47,6 +47,159 @@ test "JSON has all of a document" {
 }
 
 ///|
+/// Text that no one types, as an app may hand it over.
+fn Dice::odd_text(self : Dice) -> String {
+  let out = StringBuilder()
+  for _ in 0..<self.below(6) {
+    out.write_string(
+      self.pick([
+        "a", " ", "\n", "\r\n", "\r", "\t", "\u{0}", "\u{1B}", "\u{7F}", "\u{85}",
+        "\u{2028}", "\u{A0}", "\u{3000}", "\u{FEFF}", "\u{FFFC}", "\u{FFFF}", "👍",
+        "\"", "\\", "\\u0041", "</script>", "https://", "javascript:", "/",
+      ]),
+    )
+  }
+  let text = out.to_string()
+  // Sometimes half a surrogate pair at an end.
+  if self.below(4) == 0 {
+    "👍\{text}👍".unsafe_substring(start=1, end=text.length() + 3)
+  } else {
+    text
+  }
+}
+
+///|
+fn Dice::odd_number(self : Dice) -> Int32 {
+  self.pick([-2147483648, -1, 0, 1, 7, 999999999, 1000000000, 2147483647])
+}
+
+///|
+/// A block of anything that the types allow.
+fn Dice::odd_block(self : Dice) -> Block {
+  let id = () => {
+    self.pick([
+      0UL, 1UL, 2UL, 3UL, 4294967295UL, 4294967296UL, 18446744073709551615UL,
+    ])
+  }
+  let picture = () => Picture::{
+    url: self.odd_text(),
+    alt: self.odd_text(),
+    title: self.odd_text(),
+    width: self.pick([None, Some(self.odd_number())]),
+    height: self.pick([None, Some(self.odd_number())]),
+  }
+  let style = () => {
+    ..self.style(),
+    link: Link::new(self.odd_text(), title=self.odd_text()),
+  }
+  let text = () => {
+    Inlines::concat(
+      Array::makei(self.below(5), _ => {
+        match self.below(4) {
+          0 =>
+            Inlines::atom(
+              Mention({
+                kind: self.odd_text(),
+                id: self.odd_text(),
+                label: self.odd_text(),
+              }),
+              style=style(),
+            )
+          1 => Inlines::atom(Picture(picture()), style=style())
+          _ => Inlines::new(self.odd_text(), style=style())
+        }
+      }),
+    )
+  }
+  let body : Body = match self.below(7) {
+    0 => Heading(HeadingLevel::of(self.odd_number()), text())
+    1 => Code(self.odd_text(), self.odd_text())
+    2 => Divider
+    3 => Picture(picture())
+    4 =>
+      Custom({
+        kind: self.odd_text(),
+        data: self.odd_text(),
+        text: self.odd_text(),
+      })
+    _ => Paragraph(text())
+  }
+  let levels = Array::makei(self.below(40), _ => {
+    match self.below(4) {
+      0 => Level::Quote(id())
+      1 => Item(id(), Bullet)
+      2 => Item(id(), Ordered(self.odd_number()))
+      _ => Item(id(), Task(self.below(2) == 0))
+    }
+  })
+  Block::new(body, levels~, id=id())
+}
+
+///|
+test "what is written as JSON is read back, whatever it is" {
+  let dice = Dice(6UL)
+  for _ in 0..<3000 {
+    let blocks = Array::makei(dice.below(6), _ => dice.odd_block())
+    let document = Document::new(blocks)
+    let back = read_json(write_json(document)) catch {
+      Invalid(why) => fail("\{why}: \{write_json(document)}")
+      TooLarge => fail("too large")
+    }
+    assert_eq(back, document)
+    // And what commands make of it.
+    let editor = Editor::new(document)
+    let peer = Editor::new(document)
+    random_select(dice, editor)
+    let update = match dice.below(4) {
+      0 => editor.run(InsertBlock(dice.odd_block().body), at_ms=0UL)
+      1 => editor.insert(dice.odd_text(), at_ms=0UL)
+      2 => editor.run(SetKind(Code(dice.odd_text())), at_ms=0UL)
+      _ => {
+        let blocks = Array::makei(dice.below(3), _ => dice.odd_block())
+        editor.run(
+          Paste({ head: no_inlines, blocks: ReadOnlyArray::from_array(blocks), }),
+          at_ms=0UL,
+        )
+      }
+    }
+    let made = editor.document()
+    assert_eq(read_json(write_json(made)), made)
+    if update is Some({ edits, .. }) && !edits.is_empty() {
+      ignore(peer.apply_remote(read_edits(write_edits(edits))))
+      assert_eq(peer.document(), made)
+    }
+    // Ids stay apart also behind the last one, which a file can have.
+    for _ in 0..<4 {
+      ignore(editor.now(random_command(dice, editor)))
+    }
+    check_blocks(editor.blocks)
+    while editor.can_undo() {
+      ignore(editor.undo())
+      check_blocks(editor.blocks)
+    }
+    assert_eq(editor.document(), document)
+  }
+}
+
+///|
+test "JSON of our own has no limit" {
+  let text = Inlines::new("word ".repeat(30))
+  let blocks = Array::makei(25000, _ => Block::new(Paragraph(text)))
+  let document = Document::new(blocks)
+  let json = write_json(document)
+  assert_true(json.length() > 2 * max_units && blocks.length() > max_blocks)
+  assert_eq(read_json(json), document)
+  let editor = Editor::new(Document::new([]))
+  let peer = Editor::new(Document::new([]))
+  let slice = { head: no_inlines, blocks: document.blocks, }
+  guard editor.run(Paste(slice), at_ms=0UL) is Some({ edits, .. }) else {
+    fail("no paste")
+  }
+  assert_true(peer.apply_remote(read_edits(write_edits(edits))) is Some(_))
+  assert_eq(peer.document(), editor.document())
+}
+
+///|
 test "JSON that is no document is an error" {
   let blocks = (blocks : String) => "{\"version\":1,\"blocks\":[\{blocks}]}"
   let good = "{\"id\":\"1\",\"kind\":\"divider\"}"

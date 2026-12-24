@@ -11,6 +11,8 @@ struct Editor {
   redos : Array[Entry]
   mut state : State
   mut work : Work
+  /// Every id there is, once the serials went round. A file may hold the last one.
+  mut taken : Map[UInt64, Unit]?
 }
 
 ///|
@@ -84,6 +86,7 @@ pub fn Editor::new(document : Document, site~ : UInt32 = 0U) -> Editor {
       rule: false,
     },
     work: Work(),
+    taken: None,
   }
   editor.note_ids(blocks.list[:])
   editor
@@ -92,19 +95,39 @@ pub fn Editor::new(document : Document, site~ : UInt32 = 0U) -> Editor {
 ///|
 /// Makes no id again that is there.
 fn Editor::note_ids(self : Editor, blocks : ArrayView[Block]) -> Unit {
+  if self.taken is Some(taken) {
+    each_id(blocks, id => taken[id] = ())
+    return
+  }
   let mut serial = self.state.serial
-  let note = (id : UInt64) => {
+  each_id(blocks, id => {
     if id >> 32 << 32 == self.site {
       serial = serial.max(id - self.site)
     }
-  }
-  for block in blocks {
-    note(block.id)
-    for level in block.levels {
-      note(level.id())
+  })
+  self.state = { ..self.state, serial, }
+}
+
+///|
+/// Every id that the document has, or can have again by a step of the history.
+fn Editor::all_ids(self : Editor) -> Map[UInt64, Unit] {
+  let ids : Map[UInt64, Unit] = Map([])
+  let note = (blocks : ArrayView[Block]) => each_id(blocks, id => ids[id] = ())
+  note(self.blocks.list[:])
+  let note_edits = (edits : Array[Edit]) => {
+    for edit in edits {
+      note(edit.removed.blocks[:])
+      note(edit.inserted.blocks[:])
     }
   }
-  self.state = { ..self.state, serial, }
+  note_edits(self.work.inverses)
+  for entry in self.undos {
+    note_edits(entry.edits)
+  }
+  for entry in self.redos {
+    note_edits(entry.edits)
+  }
+  ids
 }
 
 ///|
@@ -185,7 +208,15 @@ pub fn Editor::can_redo(self : Editor) -> Bool {
 
 ///|
 fn Editor::fresh_id(self : Editor) -> UInt64 {
-  let serial = self.state.serial + 1UL
+  let mut serial = self.state.serial
+  if serial == last_serial && self.taken is None {
+    self.taken = Some(self.all_ids())
+  }
+  if self.taken is Some(taken) {
+    serial = free_serial(taken, self.site, serial)
+  } else {
+    serial += 1UL
+  }
   self.state = { ..self.state, serial, }
   self.site + serial
 }

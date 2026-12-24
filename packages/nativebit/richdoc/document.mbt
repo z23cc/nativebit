@@ -251,20 +251,17 @@ pub struct Document {
 /// Without a block it is one empty paragraph.
 pub fn Document::new(blocks : Array[Block]) -> Document {
   let seen : Map[UInt64, Unit] = Map([])
+  let taken : Map[UInt64, Unit] = Map([])
   let mut last = 0UL
-  for block in blocks {
-    if is_local(block.id) {
-      last = last.max(block.id)
+  each_id(blocks[:], id => {
+    taken[id] = ()
+    if id <= last_serial {
+      last = last.max(id)
     }
-    for level in block.levels {
-      if is_local(level.id()) {
-        last = last.max(level.id())
-      }
-    }
-  }
+  })
   let out = blocks.map(block => {
     let block = if block.id == 0UL || seen.contains(block.id) {
-      last += 1UL
+      last = free_serial(taken, 0UL, last)
       { ..block, id: last, }
     } else {
       block
@@ -279,7 +276,35 @@ pub fn Document::new(blocks : Array[Block]) -> Document {
 }
 
 ///|
-/// Whether site 0 made the id.
-fn is_local(id : UInt64) -> Bool {
-  id >> 32 == 0UL
+/// The lower half of an id ends here. The next one would be of another site.
+let last_serial : UInt64 = 0xFFFFFFFFUL
+
+///|
+/// The next lower half after `serial` whose id at the site is not taken, which it is then. After
+/// the last one it goes on from the first.
+fn free_serial(
+  taken : Map[UInt64, Unit],
+  site : UInt64,
+  serial : UInt64,
+) -> UInt64 {
+  let mut serial = serial
+  while true {
+    serial = if serial >= last_serial { 1UL } else { serial + 1UL }
+    if !taken.contains(site + serial) {
+      break
+    }
+  }
+  taken[site + serial] = ()
+  serial
+}
+
+///|
+/// Calls `f` with the ids of the blocks and of what they are in.
+fn each_id(blocks : ArrayView[Block], f : (UInt64) -> Unit) -> Unit {
+  for block in blocks {
+    f(block.id)
+    for level in block.levels {
+      f(level.id())
+    }
+  }
 }

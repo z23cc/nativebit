@@ -2,12 +2,23 @@
 /// The document after `edit`. It raises `Stale` when something the edit says or its plan relied on is
 /// no longer so: a node or edge it changes is not as it was, a node it removes has got another edge
 /// or child, a group it moves holds other nodes. An edit that would break a rule of the document
-/// raises that rule, a port that has been filled since for example. The document is as it was then.
+/// raises that rule, a port that has been filled since for example, and so does one the app's
+/// `connects` refuses now. The document is as it was then.
 pub fn Document::apply(self : Document, edit : Edit) -> Document raise Problem {
   for item in edit.read {
     let (group, inside) = item
     if self.inside.get(group).unwrap_or([]) != inside {
       raise Stale(group)
+    }
+  }
+  for c in edit.nodes {
+    if c is { before: Some(a), after: Some(b), } && a.key != b.key {
+      raise Renamed(b.key)
+    }
+  }
+  for c in edit.edges {
+    if c is { before: Some(a), after: Some(b), } && a.key != b.key {
+      raise Renamed(b.key)
     }
   }
   let mut nodes = self.nodes
@@ -76,54 +87,100 @@ pub fn Document::apply(self : Document, edit : Edit) -> Document raise Problem {
     edges,
     links: regroup(self.links, link_out, link_in, k => k),
     inside: regroup(self.inside, child_out, child_in, k => k),
-    order: self.reorder(edit, nodes),
     node_grid: self.node_grid.update(node_out, node_in),
-    extent: if edit.nodes.is_empty() {
-      self.extent
-    } else {
-      nodes.fold(init=None, (all : Box?, _, n) => {
-        match all {
-          Some(b) => Some(b.join(n.spot().at))
-          None => Some(n.spot().at)
-        }
-      })
-    },
   }
+  let next = next.nest(edit)
   next.check(self, edit)
-  next.place(self, edit, edge_out)
+  let next = next.place(self, edit, edge_out, node_out, node_in)
+  for ends in edit.asks {
+    if (self.rules.connects)(self, ends.0, ends.1) is Some(reason) {
+      raise Refused(reason)
+    }
+  }
+  next
 }
 
 ///|
-fn Document::reorder(
-  self : Document,
-  edit : Edit,
-  nodes : @hashmap.HashMap[UInt64, Node],
-) -> Array[UInt64] {
-  let added = []
-  let mut fewer = false
+/// Finds again how deep the groups lie that `edit` has put elsewhere, and all in them, and with it
+/// the order of the nodes.
+fn Document::nest(self : Document, edit : Edit) -> Document raise Problem {
+  let moved = []
+  let mut depths = self.depths
+  let mut same = true
   for c in edit.nodes {
-    match (c.before, c.after) {
-      (Some(a), Some(b)) if a.key == b.key => ()
-      (before, after) => {
-        fewer = fewer || before is Some(_)
-        if after is Some(n) {
-          added.push(n.key)
+    if c is { before: Some(a), after: Some(b), } &&
+      a.parent == b.parent &&
+      a.group == b.group {
+      continue
+    }
+    if c is { before: None, after: None, } {
+      continue
+    }
+    let key = match c {
+      { after: Some(n), .. } | { before: Some(n), .. } => n.key
+      _ => continue
+    }
+    self.check_parent(key)
+    same = same &&
+      c
+      is {
+        before: Some({ group: false, .. }),
+        after: Some({ group: false, .. }),
+      }
+    depths = depths.remove(key)
+    if c.after is Some({ group: true, .. }) {
+      moved.push(key)
+    }
+  }
+  if same {
+    return self
+  }
+  // The depth of each of them, -1 while the way up from another goes through it.
+  let found : Map[UInt64, Int32?] = Map([])
+  let left = moved.copy()
+  while left.pop() is Some(k) {
+    if !found.contains(k) {
+      found[k] = None
+      for i in self.inside.get(k).unwrap_or([]) {
+        if self.nodes[i].group {
+          left.push(i)
         }
       }
     }
   }
-  if !fewer && added.is_empty() {
-    return self.order
-  }
-  let order = self.order.filter(k => nodes.contains(k))
-  // A key that was removed and added again under another change is there already.
-  for k in added {
-    if !self.nodes.contains(k) {
-      order.push(k)
+  for k in [..moved, ..found.keys()] {
+    let way = []
+    let mut at = Some(k)
+    let mut depth = -1
+    while at is Some(g) {
+      match found.get(g) {
+        None => {
+          depth = depths[g]
+          break
+        }
+        Some(Some(-1)) => raise Parent(g)
+        Some(Some(d)) => {
+          depth = d
+          break
+        }
+        Some(None) => {
+          found[g] = Some(-1)
+          way.push(g)
+          at = self.nodes[g].parent
+        }
+      }
+    }
+    while way.pop() is Some(g) {
+      depth += 1
+      found[g] = Some(depth)
+      depths = depths.insert(g, depth)
     }
   }
+  let next = { ..self, depths, }
+  let order = Array(capacity=self.nodes.length())
+  self.nodes.each((_, n) => order.push(next.rank(n)))
   order.sort()
-  order
+  { ..next, order, }
 }
 
 ///|
@@ -136,20 +193,8 @@ fn Document::check(
   let touched : Map[UInt64, Unit] = Map([])
   for c in edit.nodes {
     match (c.before, c.after) {
-      (Some(a), Some(b)) => {
-        if a.key != b.key || a.ports != b.ports {
-          touched[a.key] = ()
-          touched[b.key] = ()
-        }
-        if a.key != b.key || a.parent != b.parent || a.group != b.group {
-          self.check_parent(a.key)
-          self.check_parent(b.key)
-        }
-      }
-      (Some(n), None) | (None, Some(n)) => {
-        touched[n.key] = ()
-        self.check_parent(n.key)
-      }
+      (Some(a), Some(b)) => if a.ports != b.ports { touched[a.key] = () }
+      (Some(n), None) | (None, Some(n)) => touched[n.key] = ()
       (None, None) => ()
     }
   }
@@ -176,6 +221,7 @@ fn Document::check(
 }
 
 ///|
+/// Checks that a node with others in it is a group, and that its own parent is one.
 fn Document::check_parent(self : Document, key : UInt64) -> Unit raise Problem {
   let inside = self.inside.get(key) is Some(_)
   guard self.nodes.get(key) is Some(node) else {
@@ -187,15 +233,11 @@ fn Document::check_parent(self : Document, key : UInt64) -> Unit raise Problem {
   if inside && !node.group {
     raise Parent(key)
   }
-  let mut at = node.parent
-  let mut steps = 0
-  while at is Some(k) {
+  if node.parent is Some(k) {
     guard self.nodes.get(k) is Some(p) else { raise Missing(k) }
-    steps += 1
-    if !p.group || k == key || steps > self.order.length() {
+    if !p.group {
       raise Parent(key)
     }
-    at = p.parent
   }
 }
 
@@ -295,12 +337,14 @@ fn Document::check_cycles(
 
 ///|
 /// Finds the routes again of the edges that `edit` changed, of those at nodes it moved, and of those
-/// beside an edge it added or took away.
+/// beside an edge it added or took away, and with them the extent.
 fn Document::place(
   self : Document,
   old : Document,
   edit : Edit,
   out : Array[Spot],
+  node_out : Array[Spot],
+  node_in : Array[Spot],
 ) -> Document raise Problem {
   let again : Map[UInt64, Unit] = Map([])
   for c in edit.nodes {
@@ -355,5 +399,23 @@ fn Document::place(
     into.push(spot)
     edges = edges.insert(k, (e, spot))
   }
-  { ..self, edges, edge_grid: old.edge_grid.update(out, into), }
+  let next = { ..self, edges, edge_grid: old.edge_grid.update(out, into), }
+  let around = (all : Box?, at : Box) => {
+    match all {
+      Some(b) => Some(b.join(at))
+      None => Some(at)
+    }
+  }
+  // Only what was at the border can make it smaller.
+  let shrinks = old.extent is Some(e) &&
+    [..node_out, ..out].any(s => {
+      s.at.x0 <= e.x0 || s.at.y0 <= e.y0 || s.at.x1 >= e.x1 || s.at.y1 >= e.y1
+    })
+  let extent = if shrinks {
+    let all = self.nodes.fold(init=None, (all, _, n) => around(all, n.spot().at))
+    edges.fold(init=all, (all, _, e) => around(all, e.1.at))
+  } else {
+    [..node_in, ..into].fold(init=old.extent, (all, s) => around(all, s.at))
+  }
+  { ..next, extent, }
 }

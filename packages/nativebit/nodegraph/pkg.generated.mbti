@@ -20,6 +20,7 @@ pub suberror Problem {
   Locked(UInt64)
   Bounds(UInt64)
   Stale(UInt64)
+  Renamed(UInt64)
   Parent(UInt64)
   Direction(UInt64)
   Kind(UInt64)
@@ -57,7 +58,7 @@ type Document
 pub fn Document::apply(Self, Edit) -> Self raise Problem
 pub fn Document::children(Self, UInt64) -> Array[UInt64]
 pub fn Document::edge(Self, UInt64) -> Edge?
-pub fn Document::edge_at(Self, Double, Double, Double) -> Edge?
+pub fn Document::edge_at(Self, Double, Double, Double, scale? : Double) -> Edge?
 pub fn Document::edge_count(Self) -> Int32
 pub fn Document::edges(Self) -> Array[Edge]
 pub fn Document::edges_in(Self, @nativebit.Rect) -> Array[Edge]
@@ -95,8 +96,8 @@ pub(all) enum EdgeColor {
 
 #derive(Eq, @debug.Debug)
 pub struct Edit {
-  nodes : Array[Change[Node]]
-  edges : Array[Change[Edge]]
+  nodes : ReadOnlyArray[Change[Node]]
+  edges : ReadOnlyArray[Change[Edge]]
   // private fields
 }
 pub fn Edit::inverse(Self) -> Self
@@ -125,7 +126,7 @@ pub(all) struct Node {
   w : Double
   h : Double
   parent : UInt64?
-  ports : Array[Port]
+  ports : ReadOnlyArray[Port]
   locked : Bool
   group : Bool
 }
@@ -152,7 +153,7 @@ pub fn Port::input(UInt64, String, Double, side? : Side, kind? : Int32, max? : I
 pub fn Port::output(UInt64, String, Double, side? : Side, kind? : Int32, max? : Int32) -> Self
 
 pub struct Route {
-  curves : Array[@engine.Stroke]
+  curves : ReadOnlyArray[@engine.Stroke]
 }
 pub fn Route::distance(Self, Double, Double) -> Double
 pub fn Route::middle(Self) -> (Double, Double)

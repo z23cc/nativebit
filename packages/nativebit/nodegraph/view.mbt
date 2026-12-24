@@ -31,20 +31,26 @@ struct NodeGraph {
   root : @signal.NodeHandle
   content : @signal.NodeHandle
   driver : @signal.SceneDriver
-  /// The document the last accepted frame shows, and the one the next frame will, for frames after
-  /// the number `since`.
+  /// The document on the screen, and the one that will be with the first frame after the number
+  /// `since`.
   mut shown : Document
   mut staged : Document
   mut since : Int32
 }
 
 ///|
-/// The document of the last accepted frame.
+/// The document that is on the screen.
 fn NodeGraph::accepted(self : NodeGraph) -> Document {
-  if self.driver.accepted_frames() > self.since {
+  if self.frames() > self.since {
     self.shown = self.staged
   }
   self.shown
+}
+
+///|
+/// The frames that are on the screen, and those that had nothing new to draw.
+fn NodeGraph::frames(self : NodeGraph) -> Int32 {
+  self.driver.accepted_frames() + self.driver.unchanged_frames()
 }
 
 ///|
@@ -82,7 +88,8 @@ fn NodeGraph::point(
 
 ///|
 /// What the user sees at a point of the window, such as `window_x` and `window_y` of a `DragEvent`: a
-/// node, else the nearest edge at most `reach` points of the screen away, else a group.
+/// node, else the nearest edge at most `reach` points of the screen away, else a group. An edge is what
+/// is drawn of it, so it ends at the rim of its ports.
 pub fn NodeGraph::hit_window(
   self : NodeGraph,
   x : Float,
@@ -95,20 +102,32 @@ pub fn NodeGraph::hit_window(
   if node is Some({ group: false, key, .. }) {
     return Some(OnNode(key))
   }
-  match doc.edge_at(x, y, reach / k) {
+  match doc.edge_at(x, y, reach / k, scale=k) {
     Some(e) => Some(OnEdge(e.key))
     None => node.map(n => OnNode(n.key))
   }
 }
 
 ///|
-/// Which part of the document is drawn, and for which scale. It changes when the view has moved by a
-/// hundred points or so, and not on the way: until then a frame of a pan only moves what is there.
+/// The order of the nodes of a document, the same one as long as none comes, goes or changes places.
+priv struct Order(Document)
+
+///|
+impl Eq for Order with fn equal(self, other) {
+  physical_equal(self.0.order, other.0.order)
+}
+
+///|
+/// Which part of the document is drawn, and how. It changes when the view has moved by a hundred points
+/// or so, and not on the way: until then a frame of a pan only moves what is there.
 #derive(Eq)
 priv struct Look {
   area : Box
-  /// The scale, rounded down to a step of a fifth.
-  k : Double
+  /// Whether nodes have widgets, and edges what `Detail` says.
+  cards : Bool
+  detail : Bool
+  /// Points of the document between two lines of the grid.
+  grid : Double
 }
 
 ///|
@@ -118,25 +137,32 @@ fn Look::new(
   y : Double,
   w : Double,
   h : Double,
+  grid~ : Double = 0,
 ) -> Look? {
   guard k > 0 && w > 0 && h > 0 else { return None }
-  let step = @math.pow(2.0, (@math.log2(k) * 4).floor() / 4)
-  let cell = 128.0 / step
+  // The area goes by steps of the scale, so that a slow zoom does not ask for a new one each time.
+  let cell = 128.0 / @math.pow(2.0, (@math.log2(k) * 4).floor() / 4)
   let down = (v : Double) => (v / k / cell).floor() * cell
   let up = (v : Double) => (v / k / cell).ceil() * cell
+  let mut grid = if grid > 0 && !grid.is_inf() { grid } else { 0 }
+  while grid > 0 && grid * k < 12 {
+    grid *= 2
+  }
   Some({
     area: { x0: down(-x), y0: down(-y), x1: up(w - x), y1: up(h - y), },
-    k: step,
+    cards: k >= Cards,
+    detail: k >= Detail,
+    grid,
   })
 }
 
 ///|
-/// Lower on the screen than this a node is one line as thick as it is high.
-const CardHeight : Double = 24
+/// Below this scale no node has widgets: each is one line as thick as it is high.
+const Cards : Double = 0.25
 
 ///|
 /// The most nodes that have widgets, and the most labels, at a time. Beyond it, where many lie over
-/// each other, nodes are lines and labels are left out.
+/// each other, the ones below are lines and have no labels.
 const Mounts : Int32 = 1000
 
 ///|
@@ -144,48 +170,38 @@ const Mounts : Int32 = 1000
 const Detail : Double = 0.4
 
 ///|
-/// The nodes of `d` in view: the keys of those with widgets, groups and others, and the rest.
-fn Look::nodes(
-  self : Look,
-  d : Document,
-) -> (Array[UInt64], Array[UInt64], Array[Node]) {
-  let groups = []
-  let cards = []
-  let rest = []
-  for n in d.nodes_at(self.area) {
-    if n.h * self.k < CardHeight || groups.length() + cards.length() >= Mounts {
-      rest.push(n)
-    } else if n.group {
-      groups.push(n)
-    } else {
-      cards.push(n.key)
+/// The nodes in view from the bottom to the top: groups and others, each with those that are lines
+/// first and then the keys of those with widgets.
+#derive(Eq)
+priv struct Drawn {
+  flat_groups : Array[Node]
+  groups : Array[UInt64]
+  flat : Array[Node]
+  cards : Array[UInt64]
+}
+
+///|
+fn Look::nodes(self : Look, d : Document) -> Drawn {
+  let out : Drawn = { flat_groups: [], groups: [], flat: [], cards: [], }
+  let all = d.nodes_at(self.area)
+  let lines = if self.cards { all.length() - Mounts } else { all.length() }
+  for i, n in all {
+    match (i < lines, n.group) {
+      (true, true) => out.flat_groups.push(n)
+      (true, false) => out.flat.push(n)
+      (false, true) => out.groups.push(n.key)
+      (false, false) => out.cards.push(n.key)
     }
   }
-  // The outer group first, so that the inner one lies on it.
-  groups.sort_by((a, b) => {
-    let by = d.depth(a).compare(d.depth(b))
-    if by == 0 {
-      a.key.compare(b.key)
-    } else {
-      by
-    }
-  })
-  (groups.map(n => n.key), cards, rest)
+  out
 }
 
 ///|
 /// The lines of the visible grid, at least 12 points of the screen apart.
-fn Look::grid(
-  self : Look,
-  step : Double,
-  color : @nb.Color,
-) -> Array[@engine.Stroke] {
+fn Look::lines(self : Look, color : @nb.Color) -> Array[@engine.Stroke] {
   let out = []
-  let mut step = step
-  guard step > 0 && !step.is_inf() else { return out }
-  while step * self.k < 12 {
-    step *= 2
-  }
+  let step = self.grid
+  guard step > 0 else { return out }
   let { x0, y0, x1, y1, } = self.area
   // Thinner than a pixel is one pixel.
   let line = (a, b, c, d) => {
@@ -220,7 +236,7 @@ fn Look::edges(
       Some(c) => c.resolve(p)
       None => p.text_muted
     }
-    out.append(d.run(e).draw(e, color, plain=self.k < Detail))
+    out.append(d.run(e).draw(e, color, plain=!self.detail))
   }
   out
 }
@@ -278,7 +294,14 @@ fn face(
   @signal.for_each_in(
     sc,
     parent,
-    () => ports.get().filter(p => p.side is (Left | Right)).map(p => p.key),
+    () => {
+      ports
+      .get()
+      .iter()
+      .filter(p => p.side is (Left | Right))
+      .map(p => p.key)
+      .to_array()
+    },
     (sc, key) => {
       let port = sc.memo(() => ports.get().iter().find_first(p => p.key == key))
       let row = ui.new_box(sc, 0)
@@ -295,7 +318,7 @@ fn face(
                 } else {
                   12
                 },
-                p.at - 8,
+                p.at.clamp(min=0, max=node().h) - 8,
                 half(),
                 16,
               )
@@ -355,8 +378,8 @@ fn Node::dots(
 ///
 /// `build` makes what is in a node, laid out in its `w` by `h` points from its corner and cut off
 /// there; without it a node shows its name and those of its ports. It gets a tracked read of the
-/// node. Only the nodes in view and near it have content, so keep what must last outside of it. On a
-/// screen where a node is less than 24 points high it is a plain bar.
+/// node. Only the nodes in view and near it have content, so keep what must last outside of it. Below a
+/// scale of 25 % all nodes are plain blocks. A press on a node does not reach what lies under it.
 ///
 /// Lines of a grid of `grid` points lie under everything, every second or fourth of them when zoomed
 /// out; 0 for none. An app that uses no graph links none of this.
@@ -376,6 +399,7 @@ pub fn node_graph(
   let driver = ui.driver
   let doc = sc.memo(source)
   let mut content = parent
+  let mut mover = () => view
   let mut inner = sc
   let root = ui.zoom_pan(
     sc,
@@ -387,6 +411,7 @@ pub fn node_graph(
       inner = sc
       content = node
     },
+    moved_by=by => mover = by,
     size=() => (0, 0),
     extent=() => {
       match doc.get().extent {
@@ -408,24 +433,28 @@ pub fn node_graph(
     driver,
     shown: doc.peek(),
     staged: doc.peek(),
-    since: driver.accepted_frames(),
+    since: driver.accepted_frames() + driver.unchanged_frames(),
   }
+  // A frame also for a document that looks the same. It draws nothing then.
+  let wake = driver.timer(sc, () => ())
   sc.effect(() => {
     let next = doc.get()
     graph.accepted() |> ignore
     graph.staged = next
-    graph.since = driver.accepted_frames()
+    graph.since = graph.frames()
+    wake.start(0)
   })
   let room = driver.watch_layout(root)
   let look = sc.memo(() => {
     let r = room()
+    let view = mover()
     let (x, y) = view.offset()
-    Look::new(view.scale(), x, y, r.w.to_double(), r.h.to_double())
+    Look::new(view.scale(), x, y, r.w.to_double(), r.h.to_double(), grid~)
   })
   let drawn = sc.memo(() => {
     match look.get() {
       Some(look) => look.nodes(doc.get())
-      None => ([], [], [])
+      None => { flat_groups: [], groups: [], flat: [], cards: [], }
     }
   })
   let lines = (strokes : (Look, @widgets.Palette) -> Array[@engine.Stroke]) => {
@@ -437,6 +466,7 @@ pub fn node_graph(
     })
     |> ignore
   }
+  let order = sc.memo(() => Order(doc.get()))
   let nodes = (keys : () -> Array[UInt64]) => {
     @signal.for_each_in(sc, content, keys, (sc, key) => {
       card(
@@ -444,26 +474,33 @@ pub fn node_graph(
         sc,
         key,
         doc,
+        order,
         look,
         words,
         build.unwrap_or((sc, node, read) => face(ui, sc, node, read)),
       )
     })
   }
-  if grid > 0 {
-    lines((look, p) => look.grid(grid, p.border.with_opacity(0.45)))
-  }
-  nodes(() => drawn.get().0)
-  lines((look, p) => look.edges(doc.get(), p))
-  lines((_, p) => {
-    drawn.get().2.map(n => {
-      let y = n.y + n.h * 0.5
-      let color = if n.group { p.bg_hover } else { p.text_disabled }
-      @engine.Stroke::line(n.x, y, n.x + n.w, y, width=n.h, color~)
+  let blocks = (
+    of : (Drawn) -> Array[Node],
+    color : (@widgets.Palette) -> @nb.Color,
+  ) => {
+    lines((_, p) => {
+      of(drawn.get()).map(n => {
+        let y = n.y + n.h * 0.5
+        @engine.Stroke::line(n.x, y, n.x + n.w, y, width=n.h, color=color(p))
+      })
     })
-  })
-  nodes(() => drawn.get().1)
+  }
+  if grid > 0 {
+    lines((look, p) => look.lines(p.border.with_opacity(0.45)))
+  }
+  blocks(d => d.flat_groups, p => p.bg_hover)
+  nodes(() => drawn.get().groups)
+  lines((look, p) => look.edges(doc.get(), p))
   labels(ui, sc, content, doc, look)
+  blocks(d => d.flat, p => p.text_disabled)
+  nodes(() => drawn.get().cards)
   graph
 }
 
@@ -473,6 +510,7 @@ fn card(
   sc : @signal.Scope,
   key : UInt64,
   doc : @signal.Memo[Document],
+  order : @signal.Memo[Order],
   look : @signal.Memo[Look?],
   words : Words,
   build : (@signal.Scope, @signal.NodeHandle, () -> Node) -> Unit,
@@ -496,6 +534,8 @@ fn card(
     },
     layout=() => { ..@engine.LayoutStyle::default(), border_width: 1, },
   )
+  driver.scene().set_control_flags(me.id(), @engine.ctrl_pointer_barrier)
+  |> ignore
   me.bind_paint(() => {
     let p = ui.palette.get()
     Some({
@@ -509,7 +549,7 @@ fn card(
       radius: @nb.Corners::all(8),
     })
   })
-  let near = sc.memo(() => look.get() is Some(l) && l.k >= Detail)
+  let near = sc.memo(() => look.get() is Some({ detail: true, .. }))
   let ports = sc.memo(() => node.get().ports)
   driver.bind_strokes(me, () => {
     let p = ui.palette.get()
@@ -523,7 +563,7 @@ fn card(
   |> ignore
   driver.set_ax_role(me, Some(List)) |> ignore
   sc.effect(() => {
-    let d = doc.get()
+    let d = order.get().0
     guard d.position(key) is Some(i) &&
       @signal.AxPosition::new(i + 1, d.node_count()) is Some(at) else {
       return
@@ -564,7 +604,7 @@ fn Node::describe(self : Node, words : Words) -> String {
 }
 
 ///|
-/// The labels of the edges in view, each in the middle of its edge.
+/// The labels of the edges in view, each in the middle of its edge and under the nodes.
 fn labels(
   ui : @widgets.Ui,
   sc : @signal.Scope,
@@ -573,18 +613,9 @@ fn labels(
   look : @signal.Memo[Look?],
 ) -> Unit {
   let named = sc.memo(() => {
-    match look.get() {
-      Some(look) if look.k >= Detail =>
-        doc
-        .get()
-        .edges_at(look.area)
-        .iter()
-        .filter(e => e.label != "")
-        .take(Mounts)
-        .map(e => e.key)
-        .to_array()
-      _ => []
-    }
+    guard look.get() is Some({ detail: true, area, .. }) else { return [] }
+    let all = doc.get().edges_at(area).filter(e => e.label != "")
+    all.iter().drop((all.length() - Mounts).max(0)).map(e => e.key).to_array()
   })
   @signal.for_each_in(sc, content, () => named.get(), (sc, key) => {
     let first = doc.peek()

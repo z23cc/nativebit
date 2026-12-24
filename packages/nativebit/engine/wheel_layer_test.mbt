@@ -88,3 +88,45 @@ test "a popup that can scroll receives its own wheel" {
     }
   }
 }
+
+///|
+test "a pointer barrier with no action keeps a press from the control under it" {
+  let a = @engine.FrameArena::new()
+  let stack = a.push_box(-1, 10UL, wheel_box(160.0, 160.0), None, -1, -1)
+  a.set_layer_stack_root(stack)
+  a.push_box(stack, 1UL, wheel_box(160.0, 160.0), None, 7, 1) |> ignore
+  let wrap = a.push_box(stack, 11UL, wheel_box(100.0, 100.0), None, -1, -1)
+  a.set_overlay_layer(
+    wrap,
+    @engine.layer_flag_layer,
+    0UL,
+    @engine.AnchorSpec::centered(),
+  )
+  let card = a.push_box(wrap, 12UL, wheel_box(80.0, 80.0), None, -1, -1)
+  a.push_box(card, 13UL, wheel_box(80.0, 20.0), None, 7, 13) |> ignore
+  a.set_root(stack)
+  let scene = publish_wheel(a, true).scene
+  let hit = (y : Float) => {
+    scene.hit_test_accepted_ext(80.0, y, require_action=true)
+  }
+  let page = scene.find_by_key(1UL)
+  assert_eq(hit(100.0), page)
+  assert_true(
+    scene.set_control_flags(
+      scene.find_by_key(12UL),
+      @engine.ctrl_pointer_barrier,
+    ),
+  )
+  scene.encode_ext(
+    160.0,
+    160.0,
+    1.0,
+    @nb.Color::rgb(0, 0, 0),
+    @engine.host_cap_all,
+  )
+  |> ignore
+  scene.on_submit_result_presented(Accepted, 160.0, 160.0)
+  assert_false(hit(100.0).is_present())
+  assert_eq(hit(40.0), scene.find_by_key(13UL))
+  assert_eq(hit(10.0), page)
+}

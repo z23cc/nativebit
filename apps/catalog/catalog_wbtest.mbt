@@ -278,3 +278,61 @@ test "page 309 opens with a visible video viewport in either layout" {
     app.host().close() |> ignore
   }
 }
+
+///|
+test "the name on the node page follows a scroll and a zoom under a pointer that rests" {
+  let app = Catalog::load(
+    platform="test",
+    width=960.0,
+    height=900.0,
+    page="nodes",
+  )
+  let driver = app.host().driver()
+  driver.set_surface_host(
+    Some(@signal.SurfaceHost::new(@engine.MockPixelPort::new())),
+  )
+  assert_eq(app.host().mount(), 0)
+  let scene = driver.scene()
+  let mut now = 0UL
+  let settle = () => {
+    for _ in 0..<6 {
+      now = now + 16_000_000UL
+      driver.set_frame_time_ns(now)
+      let out = driver.frame_ext(
+        @engine.DeterministicMetricsShaper::new(),
+        viewport_w=960.0,
+        viewport_h=900.0,
+      )
+      assert_true(out is (Staged(_) | Unchanged))
+    }
+  }
+  let shows = (text : String) => {
+    let stack = [scene.root_id()]
+    while stack.pop() is Some(id) {
+      if scene.text_of(id) is Some((t, _)) && t == text {
+        return true
+      }
+      stack.append(scene.children_ids(id))
+    }
+    false
+  }
+  settle()
+  let graph = scene.find_unique_by_key(308001UL)
+  let at = scene.accepted_node(graph).unwrap().window_rect
+  let (x, y) = (at.x + 65.0F, at.y + 105.0F)
+  let nothing = "8 nodes, 8 connections"
+  // Above the first node, then over it, then left of it.
+  driver.push_pointer(x, y, Move)
+  settle()
+  assert_true(shows(nothing))
+  driver.push_scroll(x, y, 0.0, 100.0) |> ignore
+  settle()
+  assert_false(shows(nothing))
+  assert_true(driver.focus_id(graph))
+  for _ in 0..<3 {
+    driver.push_key(@signal.KeyInput::chord(0U, '-')) |> ignore
+  }
+  settle()
+  assert_true(shows(nothing))
+  app.host().close() |> ignore
+}

@@ -12,6 +12,8 @@ pub suberror Problem {
   Bounds(UInt64)
   /// It has changed since the edit was planned.
   Stale(UInt64)
+  /// The two sides of a `Change` have different keys. Remove the one and add the other.
+  Renamed(UInt64)
   /// The parent of the node is no group, or lies in the node itself.
   Parent(UInt64)
   /// The edge does not go from an output to an input.
@@ -88,8 +90,8 @@ pub fn Port::output(
 /// send a `Resize`.
 ///
 /// A `group` can be the parent of other nodes. They move and are removed with it. A `locked` node
-/// refuses to be moved, resized or removed, and can still be connected. The keys of ports are the
-/// node's own.
+/// is one that `Document::plan` refuses to move, resize or remove; it can still be connected. The
+/// keys of ports are the node's own.
 #derive(Eq, Debug)
 pub(all) struct Node {
   key : UInt64
@@ -99,7 +101,7 @@ pub(all) struct Node {
   w : Double
   h : Double
   parent : UInt64?
-  ports : Array[Port]
+  ports : ReadOnlyArray[Port]
   locked : Bool
   group : Bool
 }
@@ -117,6 +119,7 @@ pub fn Node::new(
   locked~ : Bool = false,
   group~ : Bool = false,
 ) -> Node {
+  let ports = ReadOnlyArray::from_array(ports)
   { key, name, x, y, w, h, parent, ports, locked, group, }
 }
 
@@ -243,8 +246,8 @@ fn Edge::joins(self : Edge, other : Edge) -> Bool {
 }
 
 ///|
-/// One node or edge as it was and as it is after: added without a `before`, removed without an
-/// `after`.
+/// One node or edge as it was and as it is after, with the same key: added without a `before`,
+/// removed without an `after`.
 #derive(Eq, Debug)
 pub(all) struct Change[T] {
   before : T?
@@ -253,13 +256,16 @@ pub(all) struct Change[T] {
 
 ///|
 /// A step from one document to the next, all of it or nothing. `Document::plan` makes one, and an app
-/// makes its own with `Edit::new`, to add nodes for example.
+/// makes its own with `Edit::new`, to add nodes for example. That is the app's own decision: a locked
+/// node does not stop it, nor does `connects`.
 #derive(Eq, Debug)
 pub struct Edit {
-  nodes : Array[Change[Node]]
-  edges : Array[Change[Edge]]
+  nodes : ReadOnlyArray[Change[Node]]
+  edges : ReadOnlyArray[Change[Edge]]
   /// The groups the plan went through, with the nodes that were in them.
-  priv read : Array[(UInt64, Array[UInt64])]
+  priv read : ReadOnlyArray[(UInt64, Array[UInt64])]
+  /// The ends the app's `connects` is asked about.
+  priv asks : ReadOnlyArray[(End, End)]
 }
 
 ///|
@@ -267,16 +273,22 @@ pub fn Edit::new(
   nodes~ : Array[Change[Node]] = [],
   edges~ : Array[Change[Edge]] = [],
 ) -> Edit {
-  { nodes, edges, read: [], }
+  {
+    nodes: ReadOnlyArray::from_array(nodes),
+    edges: ReadOnlyArray::from_array(edges),
+    read: [],
+    asks: [],
+  }
 }
 
 ///|
-/// The edit that takes this one back.
+/// The edit that takes this one back. It does not ask `connects`, and neither does its own inverse.
 pub fn Edit::inverse(self : Edit) -> Edit {
   {
     nodes: self.nodes.map(c => { before: c.after, after: c.before, }),
     edges: self.edges.map(c => { before: c.after, after: c.before, }),
     read: self.read,
+    asks: [],
   }
 }
 
@@ -297,15 +309,21 @@ priv struct Rules {
 
 ///|
 /// Nodes and the edges between them. A document never changes: `apply` makes a new one that shares
-/// what is the same, so keeping old ones for undo is cheap. Nodes and edges are drawn, listed and
-/// read out in the order of their keys, the highest on top.
+/// what is the same, so keeping old ones for undo is cheap.
+///
+/// It has one order, from the bottom to the top: groups, the outer before the inner, then the other
+/// nodes, each by key. Edges lie between the two. Nodes are drawn, listed, found under the pointer and
+/// read out in it.
 struct Document {
   nodes : @hashmap.HashMap[UInt64, Node]
   edges : @hashmap.HashMap[UInt64, (Edge, Spot)]
   /// The edges of a node and the nodes in a group, by key.
   links : @hashmap.HashMap[UInt64, Array[UInt64]]
   inside : @hashmap.HashMap[UInt64, Array[UInt64]]
-  order : Array[UInt64]
+  /// How many groups a group is in.
+  depths : @hashmap.HashMap[UInt64, Int32]
+  /// The nodes in the order of the document: `rank` and key.
+  order : Array[(Int32, UInt64)]
   node_grid : Grid
   edge_grid : Grid
   extent : Box?
@@ -318,11 +336,12 @@ struct Document {
 /// `duplicates` allows more than one edge between the same two ports, which are then drawn beside
 /// each other, `loops` edges from a node to itself, and `cycles` circles of edges. `connects` is the
 /// app's own rule: it gets the document and the two ends and gives the reason to refuse, or `None`.
-/// It is asked when an edge is planned, not for data that is there already or for an undo.
+/// It is asked when an edge is planned and again when that edit is applied, about the document it is
+/// applied to; not for data that is there already or for an undo.
 ///
 /// `route` replaces the way edges run. It gives curves, each beginning where the one before ends, and
-/// is used to draw an edge, to find it under the pointer and to place its label. It must give the
-/// same curves for the same values.
+/// is used to draw an edge, to find it under the pointer and to place its label. Only their points
+/// count: an edge has its own width and colour. It must give the same curves for the same values.
 pub fn Document::new(
   nodes : Array[Node],
   edges : Array[Edge],
@@ -337,6 +356,7 @@ pub fn Document::new(
     edges: @hashmap.HashMap::empty(),
     links: @hashmap.HashMap::empty(),
     inside: @hashmap.HashMap::empty(),
+    depths: @hashmap.HashMap::empty(),
     order: [],
     node_grid: Grid::new(),
     edge_grid: Grid::new(),
@@ -368,9 +388,18 @@ pub fn Document::edge(self : Document, key : UInt64) -> Edge? {
 }
 
 ///|
-/// All nodes, by key. This and `edges` go through the whole document.
+/// All nodes, in the order of the document. This and `edges` go through all of it.
 pub fn Document::nodes(self : Document) -> Array[Node] {
-  self.order.map(k => self.nodes[k])
+  self.order.map(at => self.nodes[at.1])
+}
+
+///|
+/// Above every group.
+const NoGroup : Int32 = 0x7FFFFFFF
+
+///|
+fn Document::rank(self : Document, node : Node) -> (Int32, UInt64) {
+  (if node.group { self.depths[node.key] } else { NoGroup }, node.key)
 }
 
 ///|
@@ -405,27 +434,25 @@ pub fn Document::children(self : Document, group : UInt64) -> Array[UInt64] {
 }
 
 ///|
-/// Which of all nodes it is, counted from 0 in the order of the keys.
+/// Which of all nodes it is, counted from 0 in the order of the document.
 pub fn Document::position(self : Document, node : UInt64) -> Int32? {
+  guard self.node(node) is Some(n) else { return None }
+  let rank = self.rank(n)
   let mut low = 0
   let mut high = self.order.length()
   while low < high {
     let mid = (low + high) / 2
-    if self.order[mid] < node {
+    if self.order[mid] < rank {
       low = mid + 1
     } else {
       high = mid
     }
   }
-  if low < self.order.length() && self.order[low] == node {
-    Some(low)
-  } else {
-    None
-  }
+  Some(low)
 }
 
 ///|
-/// The rectangle around all nodes, empty when there are none.
+/// The rectangle around all nodes and edges, empty when there are none.
 pub fn Document::extent(self : Document) -> @nb.Rect {
   match self.extent {
     Some(b) => b.rect()
@@ -434,17 +461,17 @@ pub fn Document::extent(self : Document) -> @nb.Rect {
 }
 
 ///|
-/// The nodes that touch `area`, by key.
+/// The nodes that touch `area`, in the order of the document.
 pub fn Document::nodes_in(self : Document, area : @nb.Rect) -> Array[Node] {
   self.nodes_at(Box::of(area.sanitize()))
 }
 
 ///|
 fn Document::nodes_at(self : Document, area : Box) -> Array[Node] {
-  let keys = []
-  self.node_grid.query(area, s => keys.push(s.key))
-  keys.sort()
-  keys.map(k => self.nodes[k])
+  let found = []
+  self.node_grid.query(area, s => found.push(self.rank(self.nodes[s.key])))
+  found.sort()
+  found.map(at => self.nodes[at.1])
 }
 
 ///|
@@ -469,46 +496,37 @@ fn around(x : Double, y : Double, reach : Double) -> Box {
 ///|
 /// The node at a point, the one on top where several are; a group only where no other node is.
 pub fn Document::node_at(self : Document, x : Double, y : Double) -> Node? {
-  self
-  .nodes_at(around(x, y, 0))
-  .fold(init=None, (best, n) => {
-    match best {
-      Some(b) =>
-        if (n.group && !b.group) ||
-          (n.group && b.group && self.depth(n) < self.depth(b)) {
-          best
-        } else {
-          Some(n)
-        }
-      None => Some(n)
+  let mut top : ((Int32, UInt64), Node)? = None
+  self.node_grid.query(around(x, y, 0), s => {
+    let node = self.nodes[s.key]
+    let rank = self.rank(node)
+    if !(top is Some((best, _)) && best > rank) {
+      top = Some((rank, node))
     }
   })
+  top.map(t => t.1)
 }
 
 ///|
-/// How many groups it is in.
-fn Document::depth(self : Document, node : Node) -> Int32 {
-  let mut n = 0
-  let mut at = node.parent
-  while at is Some(k) && self.nodes.get(k) is Some(p) {
-    n += 1
-    at = p.parent
-  }
-  n
-}
-
-///|
-/// The edge nearest to a point and at most `reach` from it, the one on top of equal ones.
+/// The edge nearest to a point and at most `reach` from it, the one on top of equal ones. What counts
+/// is what a graph draws of the edge at `scale`: its line with the arrow heads, from the rim of one
+/// port to that of the other, and only the line below 40 %.
 pub fn Document::edge_at(
   self : Document,
   x : Double,
   y : Double,
   reach : Double,
+  scale~ : Double = 1,
 ) -> Edge? {
   let mut best = reach
   let mut found = None
   for e in self.edges_at(around(x, y, reach)) {
-    let d = self.run(e).distance(x, y)
+    let route = self.run(e)
+    // The heads are what lies farthest from the way.
+    if route.distance(x, y) - Head > best {
+      continue
+    }
+    let d = route.shown_distance(e, x, y, scale)
     if d <= best {
       best = d
       found = Some(e)
@@ -539,10 +557,15 @@ fn Document::run(self : Document, e : Edge) -> Route {
   let a = RouteEnd::of(from, from.port(e.from.port).unwrap(), offset)
   let b = RouteEnd::of(to, to.port(e.to.port).unwrap(), offset)
   {
-    curves: match self.rules.route {
-      Some(route) => route(e, a, b)
-      None => run_edge(e, a, b)
-    },
+    curves: ReadOnlyArray::from_array(
+      match self.rules.route {
+        Some(route) =>
+          route(e, a, b).map(c => {
+            arc((c.x0, c.y0), (c.x1, c.y1), (c.x2, c.y2), (c.x3, c.y3))
+          })
+        None => run_edge(e, a, b)
+      },
+    ),
   }
 }
 

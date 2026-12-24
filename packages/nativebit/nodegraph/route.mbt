@@ -42,9 +42,10 @@ fn Side::away(self : Side) -> (Double, Double) {
 ///|
 /// How an edge runs: curves in points of the document, each beginning where the one before ends. What
 /// is drawn, the box an edge is found by, the distance to the pointer and the place of the label all
-/// come from it.
+/// come from it. It is only the way: the width of the curves is that of every edge, and they have no
+/// colour.
 pub struct Route {
-  curves : Array[@engine.Stroke]
+  curves : ReadOnlyArray[@engine.Stroke]
 }
 
 ///|
@@ -103,91 +104,122 @@ fn run_edge(e : Edge, a : RouteEnd, b : RouteEnd) -> Array[@engine.Stroke] {
   let to = (b.x, b.y)
   let u = a.side.away()
   let v = b.side.away()
-  let shift = a.lane * LaneGap
-  if a.node == b.node && a.side != b.side {
-    // Over the top of the node and back in.
-    let y = a.top - 40.0 - shift * 0.5
-    let top = (a.middle, y)
+  if a.node == b.node {
+    let more = outward(a.lane) * LaneGap
+    if a.side != b.side {
+      // Over the top of the node and back in.
+      let y = a.top - 40.0 - more
+      let top = (a.middle, y)
+      let far = 60.0 + more
+      let near = 20.0 + more
+      // Upright ends lean away from the other one.
+      let s = if u.0 == 0 { -v.0 } else { u.0 }
+      let t = if v.0 == 0 { -u.0 } else { v.0 }
+      return [
+        arc(from, (a.x + u.0 * far, a.y + u.1 * far), (a.x + s * near, y), top),
+        arc(top, (b.x + t * near, y), (b.x + v.0 * far, b.y + v.1 * far), to),
+      ]
+    }
+    let far = 60.0 + more * 4 / 3
+    let wide = (20.0 + more) * (if b.x < a.x || b.y < a.y { -1 } else { 1 })
+    let (tx, ty) = (u.1.abs() * wide, u.0.abs() * wide)
     return [
-      arc(from, (a.x + u.0 * 60, a.y + u.1 * 60), (a.x + u.0 * 20, y), top),
-      arc(top, (b.x + v.0 * 20, y), (b.x + v.0 * 60, b.y + v.1 * 60), to),
+      arc(
+        from,
+        (a.x + u.0 * far - tx, a.y + u.1 * far - ty),
+        (b.x + v.0 * far + tx, b.y + v.1 * far + ty),
+        to,
+      ),
     ]
   }
   let dx = b.x - a.x
   let dy = b.y - a.y
-  let far = @math.hypot(dx, dy)
-  // Lanes lie beside each other across the way from one end to the other. The middle of a cubic goes
-  // three quarters as far as its inner points.
-  let (sx, sy) = if far > 0 && shift != 0 {
-    (-dy / far * shift * 4 / 3, dx / far * shift * 4 / 3)
-  } else {
-    (0.0, 0.0)
+  let shift = a.lane * LaneGap
+  // Lanes lie beside each other across the way where it is halfway. The middle of a cubic goes three
+  // quarters as far as its inner points.
+  let lane = (p : (Double, Double), q : (Double, Double)) => {
+    let along = (dx + q.0 - p.0, dy + q.1 - p.1)
+    let long = @math.hypot(along.0, along.1)
+    let (nx, ny) = if long > 0.01 {
+      (-along.1 / long, along.0 / long)
+    } else {
+      (0.0, 1.0)
+    }
+    let s = shift * 4 / 3
+    arc(from, (p.0 + nx * s, p.1 + ny * s), (q.0 + nx * s, q.1 + ny * s), to)
   }
   match e.line {
     Straight =>
       if shift == 0 {
         [segment(from, to)]
       } else {
-        [
-          arc(
-            from,
-            (a.x + dx / 3 + sx, a.y + dy / 3 + sy),
-            (b.x - dx / 3 + sx, b.y - dy / 3 + sy),
-            to,
-          ),
-        ]
+        [lane((a.x + dx / 3, a.y + dy / 3), (b.x - dx / 3, b.y - dy / 3))]
       }
     Curve => {
-      let pull = (far * 0.5).clamp(min=30, max=180)
+      let pull = (@math.hypot(dx, dy) * 0.5).clamp(min=30, max=180)
       [
-        arc(
-          from,
-          (a.x + u.0 * pull + sx, a.y + u.1 * pull + sy),
-          (b.x + v.0 * pull + sx, b.y + v.1 * pull + sy),
-          to,
+        lane(
+          (a.x + u.0 * pull, a.y + u.1 * pull),
+          (b.x + v.0 * pull, b.y + v.1 * pull),
         ),
       ]
     }
-    Step => corners(step_points(a, b, shift))
+    Step => corners(step_points(a, b))
+  }
+}
+
+///|
+/// A lane as a whole number from 0, for ways that can only make room to one side: another one for each
+/// of the lanes between the same ports.
+fn outward(lane : Double) -> Double {
+  let n = lane.abs() * 2
+  if lane < 0 {
+    n - 1
+  } else {
+    n
   }
 }
 
 ///|
 /// The corners of a way of level and upright lines.
-fn step_points(
-  a : RouteEnd,
-  b : RouteEnd,
-  shift : Double,
-) -> Array[(Double, Double)] {
-  let stub = 20.0
+fn step_points(a : RouteEnd, b : RouteEnd) -> Array[(Double, Double)] {
+  let shift = a.lane * LaneGap
+  let more = outward(a.lane) * LaneGap
   let u = a.side.away()
   let v = b.side.away()
-  let from = (a.x, a.y)
-  let to = (b.x, b.y)
-  let p = (a.x + u.0 * stub, a.y + u.1 * stub)
-  let q = (b.x + v.0 * stub, b.y + v.1 * stub)
   let level = u.0 != 0
   if level != (v.0 != 0) {
-    return if level {
-      [from, p, (p.0, q.1), q, to]
-    } else {
-      [from, p, (q.0, p.1), q, to]
-    }
+    let p = (a.x + u.0 * (20 + more), a.y + u.1 * (20 + more))
+    let q = (b.x + v.0 * (20 + more), b.y + v.1 * (20 + more))
+    let corner = if level { (p.0, q.1) } else { (q.0, p.1) }
+    return [(a.x, a.y), p, corner, q, (b.x, b.y)]
   }
-  // Both leave to the same axis: across between them if there is room, else around.
-  let mx = (a.x + b.x) * 0.5 + shift
-  let my = (a.y + b.y) * 0.5 + shift
-  if level {
-    if (mx - a.x) * u.0 >= 8 && (mx - b.x) * v.0 >= 8 {
-      [from, (mx, a.y), (mx, b.y), to]
-    } else {
-      [from, p, (p.0, my), (q.0, my), q, to]
-    }
-  } else if (my - a.y) * u.1 >= 8 && (my - b.y) * v.1 >= 8 {
-    [from, (a.x, my), (b.x, my), to]
+  // Both ends leave along one axis: x is along it here, y across.
+  let turn = (p : (Double, Double)) => if level { p } else { (p.1, p.0) }
+  let (ax, ay) = turn((a.x, a.y))
+  let (bx, by) = turn((b.x, b.y))
+  let d = u.0 + u.1
+  let f = v.0 + v.1
+  let middle = (ax + bx) * 0.5
+  let room = if d == f { 0.0 } else { (bx - ax) * d }
+  let points = if shift == 0 && room >= 16 {
+    [(ax, ay), (middle, ay), (middle, by), (bx, by)]
+  } else if shift != 0 && room >= 56 + 2 * shift.abs() {
+    // Beside the others all along. The lane that is on the outside of the first turn is on the inside
+    // of the next.
+    let s = ax + d * 20
+    let t = bx - d * 20
+    let m = middle - (if (by - ay) * d < 0 { -shift } else { shift })
+    let (y0, y1) = (ay + shift, by + shift)
+    [(ax, ay), (s, ay), (s, y0), (m, y0), (m, y1), (t, y1), (t, by), (bx, by)]
   } else {
-    [from, p, (mx, p.1), (mx, q.1), q, to]
+    let stub = 20.0 + (if (by - ay).abs() >= LaneGap { more } else { 0 })
+    let p = ax + d * stub
+    let q = bx + f * stub
+    let y = (ay + by) * 0.5 + shift
+    [(ax, ay), (p, ay), (p, y), (q, y), (q, by), (bx, by)]
   }
+  points.map(turn)
 }
 
 ///|
@@ -298,29 +330,47 @@ pub fn Route::middle(self : Route) -> (Double, Double) {
 }
 
 ///|
-fn backwards(c : @engine.Stroke) -> @engine.Stroke {
-  arc((c.x3, c.y3), (c.x2, c.y2), (c.x1, c.y1), (c.x0, c.y0))
+fn backwards(route : Array[@engine.Stroke]) -> Array[@engine.Stroke] {
+  route
+  .rev()
+  .map(c => arc((c.x3, c.y3), (c.x2, c.y2), (c.x1, c.y1), (c.x0, c.y0)))
 }
 
 ///|
-/// The curve up to where it is `room` points from its end; `None` when all of it is nearer.
-fn shorter(c : @engine.Stroke, room : Double) -> @engine.Stroke? {
-  let far = (t : Double) => {
-    let p = c.point_at(t)
-    @math.hypot(p.0 - c.x3, p.1 - c.y3)
-  }
-  guard far(0) > room else { return None }
-  let mut low = 0.0
-  let mut high = 1.0
-  for _ in 0..<20 {
-    let t = (low + high) * 0.5
-    if far(t) > room {
-      low = t
-    } else {
-      high = t
+/// Cuts off the end of `route`: back from its tip to the first point that is `room` away from the
+/// tip. That is where it ends then. `None` and nothing left when all of it is nearer.
+fn trim(route : Array[@engine.Stroke], room : Double) -> (Double, Double)? {
+  guard route.last() is Some(end) else { return None }
+  while route.pop() is Some(c) {
+    let far = (t : Double) => {
+      let p = c.point_at(t)
+      @math.hypot(p.0 - end.x3, p.1 - end.y3) >= room
+    }
+    let mut near = 1.0
+    for i in 1..<=32 {
+      let mut t = 1.0 - i.to_double() / 32
+      if !far(t) {
+        near = t
+        continue
+      }
+      for _ in 0..<20 {
+        let half = (t + near) * 0.5
+        if far(half) {
+          t = half
+        } else {
+          near = half
+        }
+      }
+      route.push(up_to(c, t))
+      return Some(c.point_at(t))
     }
   }
-  let t = low
+  None
+}
+
+///|
+/// The curve from its start to `t`.
+fn up_to(c : @engine.Stroke, t : Double) -> @engine.Stroke {
   let mix = (a : (Double, Double), b : (Double, Double)) => {
     (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
   }
@@ -328,27 +378,23 @@ fn shorter(c : @engine.Stroke, room : Double) -> @engine.Stroke? {
   let q = mix(p, (c.x1, c.y1))
   let m = mix((c.x1, c.y1), (c.x2, c.y2))
   let r = mix(q, m)
-  let s = mix(r, mix(m, mix((c.x2, c.y2), (c.x3, c.y3))))
-  Some(arc(p, q, r, s))
+  arc(p, q, r, mix(r, mix(m, mix((c.x2, c.y2), (c.x3, c.y3)))))
 }
 
 ///|
-/// The curve without its last part, and the arrow head there. Its tip is at the rim of the port. On a
-/// curve too short for that only the head is left, from its start.
-fn headed(c : @engine.Stroke) -> (@engine.Stroke?, @engine.Stroke) {
-  let line = shorter(c, PortDot * 0.5).unwrap_or(c)
-  let rest = shorter(line, Head)
-  let (x, y) = match rest {
-    Some(r) => (r.x3, r.y3)
-    None => (c.x0, c.y0)
+/// Takes the end off `route` for an arrow head and gives the head. On a route too short for it only the
+/// head is left, from its start.
+fn cut_head(route : Array[@engine.Stroke]) -> @engine.Stroke? {
+  guard route.get(0) is Some(first) && route.last() is Some(last) else {
+    return None
   }
-  (
-    rest,
+  let (x, y) = trim(route, Head).unwrap_or((first.x0, first.y0))
+  Some(
     @engine.Stroke::line(
       x,
       y,
-      line.x3,
-      line.y3,
+      last.x3,
+      last.y3,
       width=Head,
       color=@nb.Color::transparent(),
     ).tapered(0),
@@ -356,7 +402,8 @@ fn headed(c : @engine.Stroke) -> (@engine.Stroke?, @engine.Stroke) {
 }
 
 ///|
-/// The strokes that draw it. `plain` leaves out heads and dashes, for an edge too small to show them.
+/// The strokes that draw it, from the rim of one port to that of the other. `plain` is the way alone,
+/// for an edge too small to show more.
 fn Route::draw(
   self : Route,
   e : Edge,
@@ -377,29 +424,47 @@ fn Route::draw(
       color~,
     )
   }
-  let n = self.curves.length()
-  if plain || n == 0 {
-    return self.curves.map(paint)
+  let out = []
+  if plain {
+    for c in self.curves {
+      out.push(paint(c))
+    }
+    return out
   }
-  let curves = self.curves.copy()
+  let mut way = [..self.curves]
   let heads = []
-  if e.arrows != NoArrow {
-    let (rest, head) = headed(curves[n - 1])
-    curves.pop() |> ignore
-    if rest is Some(c) {
-      curves.push(c)
+  for pointed in [e.arrows != NoArrow, e.arrows == AtBoth] {
+    trim(way, PortDot * 0.5) |> ignore
+    if pointed && cut_head(way) is Some(h) {
+      heads.push(h)
     }
-    heads.push(paint(head).tapered(0))
+    way = backwards(way)
   }
-  if e.arrows == AtBoth && !curves.is_empty() {
-    let (rest, head) = headed(backwards(curves[0]))
-    match rest {
-      Some(c) => curves[0] = backwards(c)
-      None => curves.remove(0) |> ignore
-    }
-    heads.push(paint(head).tapered(0))
+  if e.dashed {
+    way = @engine.dash_route(way, 6, 5)
   }
-  let line = curves.map(paint)
-  let line = if e.dashed { @engine.dash_route(line, 6, 5) } else { line }
-  [..line, ..heads]
+  for c in way {
+    out.push(paint(c).dashed(c.dash, c.gap, phase=c.phase))
+  }
+  for c in heads {
+    out.push(paint(c).tapered(c.end_width))
+  }
+  out
+}
+
+///|
+/// How far a point is from what a graph at `scale` draws of the edge.
+fn Route::shown_distance(
+  self : Route,
+  e : Edge,
+  x : Double,
+  y : Double,
+  scale : Double,
+) -> Double {
+  if e.color is Some(Custom(c)) && c.a() == 0 {
+    return double_max
+  }
+  self
+  .draw(e, @nb.Color::transparent(), plain=scale < Detail)
+  .fold(init=double_max, (best, c) => best.min(c.distance(x, y, scale~)))
 }

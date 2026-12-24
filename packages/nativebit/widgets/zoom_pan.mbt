@@ -573,6 +573,9 @@ fn zoom_repeats(chord : UInt32) -> Bool {
 ///
 /// The focus ring lies just outside the viewport: leave 4 pt around it where a parent clips.
 ///
+/// `moved_by` gets a tracked read of what moves this viewport, before `build` runs: `view`, or a
+/// stand-in while another viewport has it. Content that makes only what is in view asks that one.
+///
 /// AX reads a group named `label` with the scale as its value. A browser app needs a surface host
 /// (`SignalWebEntry::with_surfaces`), and `input.captureZoom()` for Ctrl with the wheel. Without a
 /// surface host the content stays at 100 % in the corner.
@@ -586,12 +589,14 @@ pub fn Ui::zoom_pan(
   build : (@signal.Scope, @signal.NodeHandle) -> Unit,
   size? : () -> (Float, Float),
   extent? : () -> @nb.Rect,
+  moved_by~ : (() -> ZoomPan) -> Unit = _ => (),
   navigation_keys~ : Bool = true,
   enabled~ : () -> Bool = always,
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
 ) -> @signal.NodeHandle {
   let driver = self.driver
   let view = view.mount(sc)
+  moved_by(view)
   let root = self.add_box(sc, parent, key, layout={
     ..layout,
     direction: Column,

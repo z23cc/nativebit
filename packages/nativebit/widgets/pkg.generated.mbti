@@ -1250,7 +1250,7 @@ pub fn Ui::wheel_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String,
 pub fn Ui::with_metrics(Self, @signal.Signal[Metrics]) -> Self
 pub fn Ui::with_theme(Self, @signal.Scope, () -> Theme) -> Self
 pub fn Ui::zoom_controls(Self, @signal.Scope, @signal.NodeHandle, UInt64, ZoomPan, enabled? : () -> Bool) -> @signal.NodeHandle
-pub fn Ui::zoom_pan(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, ZoomPan, (@signal.Scope, @signal.NodeHandle) -> Unit, size? : () -> (Float, Float), extent? : () -> @nativebit.Rect, navigation_keys? : Bool, enabled? : () -> Bool, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::zoom_pan(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, ZoomPan, (@signal.Scope, @signal.NodeHandle) -> Unit, size? : () -> (Float, Float), extent? : () -> @nativebit.Rect, moved_by? : (() -> ZoomPan) -> Unit, navigation_keys? : Bool, enabled? : () -> Bool, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WeekStart {

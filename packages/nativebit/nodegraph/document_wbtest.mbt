@@ -343,16 +343,17 @@ fn large(count~ : Int32 = 5000) -> Document raise Problem {
 ///|
 test "a question about a place or a node never goes through the whole document" {
   let d = large()
-  let cost = (f : () -> Unit) => {
-    looked.val = 0
-    f()
-    looked.val
+  let cost = (grid : Grid, area : Box) => {
+    let mut looked = 0
+    grid.squares(area, (_, _, _, spots) => looked += 1 + spots.length())
+    looked
   }
-  assert_true(cost(() => d.node_at(9000, 5000) |> ignore) < 60)
-  assert_true(cost(() => d.edge_at(9000, 5000, 6) |> ignore) < 400)
-  let area = @nb.Rect::new(9000, 5000, 1440, 900)
-  assert_true(cost(() => d.nodes_in(area) |> ignore) < 400)
-  assert_true(cost(() => d.edges_in(area) |> ignore) < 3000)
+  let point = around(9000, 5000, 6)
+  assert_true(cost(d.node_grid, point) < 60)
+  assert_true(cost(d.edge_grid, point) < 400)
+  let area : Box = { x0: 9000, y0: 5000, x1: 10440, y1: 5900, }
+  assert_true(cost(d.node_grid, area) < 400)
+  assert_true(cost(d.edge_grid, area) < 3000)
 }
 
 ///|

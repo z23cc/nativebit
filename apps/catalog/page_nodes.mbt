@@ -8,7 +8,7 @@ fn picture_graph() -> @nodegraph.Document {
         end,
         @nodegraph.Port::output(2UL, "Depth", 72, kind=1),
       ]),
-      @nodegraph.Node::new(2UL, "Title", 0, 250, 170, 80, ports=[end]),
+      @nodegraph.Node::new(2UL, "Title", 0, 290, 170, 80, ports=[end]),
       @nodegraph.Node::new(3UL, "Tone", 230, -60, 460, 200, group=true),
       @nodegraph.Node::new(4UL, "Blur", 260, -10, 180, 120, parent=3UL, ports=[
         end,
@@ -19,7 +19,7 @@ fn picture_graph() -> @nodegraph.Document {
         @nodegraph.Port::input(2UL, "Image", 48),
         @nodegraph.Port::input(3UL, "Amount", 72, kind=2),
       ]),
-      @nodegraph.Node::new(6UL, "Fog", 280, 190, 170, 104, ports=[
+      @nodegraph.Node::new(6UL, "Fog", 250, 154, 170, 104, ports=[
         end,
         @nodegraph.Port::input(2UL, "Image", 48),
         @nodegraph.Port::input(3UL, "Depth", 72, kind=1),
@@ -143,7 +143,16 @@ fn nodes_page(
       )
       let pointer = ui.driver.watch_pointer(graph.node())
       let rect = ui.driver.watch_window_rect(graph.node())
+      // A zoom or a scroll moves other things under a pointer that rests: ask again once it shows.
+      let asked = sc.signal(0)
+      let again = ui.driver.timer(sc, () => asked.update(n => n + 1))
+      sc.effect(() => {
+        view.scale() |> ignore
+        view.offset() |> ignore
+        again.start(0)
+      })
       demo.note(sc, body, () => {
+        asked.get() |> ignore
         let r = rect()
         let hit = match pointer() {
           Some((x, y)) => graph.hit_window(r.x + x, r.y + y)

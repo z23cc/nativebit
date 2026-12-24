@@ -265,11 +265,12 @@ fn Scene::hit_test_entry_accepted_ext(
   let y = @nb.sanitize_float(y_pt)
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if require_action && !e.has_action {
+    let barrier = (e.control_flags & ctrl_pointer_barrier) != 0U
+    if require_action && !e.has_action && !barrier {
       continue
     }
     if self.hit_admits_ext(e, x, y) {
-      return Some(e)
+      return if require_action && !e.has_action { None } else { Some(e) }
     }
   }
   None

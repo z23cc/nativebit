@@ -127,8 +127,7 @@ test "what is drawn, what is hit and where the label is agree at every scale" {
     for n in r.doc.peek().nodes() {
       r.center(n.x + n.w * 0.5, n.y + n.h * 0.9, scale)
       assert_eq(r.hit(n.x + n.w * 0.5, n.y + n.h * 0.9), Some(OnNode(n.key)))
-      let shown = n.h * scale >= 24 * 1.2
-      if shown {
+      if scale >= 0.25 {
         // Its content lies where the document says, below zero too.
         let at = r.driver.scene().accepted_node(r.live[n.key].id()).unwrap().window_rect
         let (x, y) = r.window(n.x, n.y)
@@ -198,16 +197,23 @@ test "a changed document moves, adds and removes only the nodes it changed" {
 
 ///|
 test "a pan of a point only moves what is there" {
-  let r = rig(large())
+  let d = large()
+  let mut routes = 0
+  let r = rig(
+    Document::new(d.nodes(), d.edges(), route=(e, a, b) => {
+      routes += 1
+      run_edge(e, a, b)
+    }),
+  )
   r.center(9000, 5000, 1)
   let mounted = r.live.keys().to_array()
   let nodes = r.driver.scene().live_node_count()
   let mut still = 0
   for _ in 0..<20 {
-    looked.val = 0
+    routes = 0
     r.view.pan_by(1, 0) |> ignore
     r.go()
-    if looked.val == 0 {
+    if routes == 0 {
       still += 1
       assert_eq(r.live.keys().to_array(), mounted)
       assert_eq(r.driver.scene().live_node_count(), nodes)
@@ -288,12 +294,15 @@ test "far out, edges are plain lines without labels, and small nodes are bars" {
   assert_true(near.any(s => s.dash > 0))
   let far = look(0.2).edges(d, palette)
   assert_false(far.any(s => s.dash > 0 || s.end_width == 0))
-  let (groups, cards, bars) = look(0.2).nodes(d)
-  assert_eq((groups, cards), ([3], []))
-  assert_eq(bars.map(n => n.key), [1, 2, 4])
+  let { flat_groups, groups, flat, cards, } = look(0.2).nodes(d)
+  assert_eq((groups, cards), ([], []))
+  assert_eq(flat_groups.map(n => n.key), [3])
+  assert_eq(flat.map(n => n.key), [1, 2, 4])
   // The grid has as few lines as keep them apart.
   for k in [0.05, 0.3, 1.0, 8.0] {
-    assert_true(look(k).grid(24, palette.border).length() < 260)
+    let look = Look::new(k, 720, 450, 1440, 900, grid=24).unwrap()
+    let lines = look.lines(palette.border).length()
+    assert_true(lines > 10 && lines < 260)
   }
   let r = rig(d)
   r.center(0, 0, 1)
@@ -313,7 +322,22 @@ test "far out, edges are plain lines without labels, and small nodes are bars" {
 test "a screen reader gets a list of nodes, each with its place among all" {
   let r = rig(small())
   r.center(-100, 0, 1)
-  let packet = r.driver.encode_ax_packet_v7(1).unwrap()
+  assert_eq(r.spoken(), [
+    ("Group 3, inputs 0, outputs 0", 1, 4),
+    ("Node 1, inputs 2, outputs 1", 2, 4),
+    ("Node 2, inputs 2, outputs 1", 3, 4),
+    ("Node 4, inputs 2, outputs 1", 4, 4),
+  ])
+  let d = r.doc.peek()
+  r.doc.set(d.apply(d.plan(Remove([2], []))))
+  r.go()
+  assert_eq(r.spoken().map(s => (s.1, s.2)), [(1, 3), (2, 3), (3, 3)])
+}
+
+///|
+/// The nodes as a screen reader goes through them, each with its place and how many there are.
+fn Rig::spoken(self : Rig) -> Array[(String, Int32, Int32)] {
+  let packet = self.driver.encode_ax_packet_v7(1).unwrap()
   let text = (at : Int32, long : Int32) => {
     let out = StringBuilder()
     for i in 0..<long {
@@ -337,11 +361,5 @@ test "a screen reader gets a list of nodes, each with its place among all" {
       names.push((name, int(at + 60), int(at + 64)))
     }
   }
-  names.sort()
-  assert_eq(names, [
-    ("Node 1, inputs 2, outputs 1", 1, 4),
-    ("Node 2, inputs 2, outputs 1", 2, 4),
-    ("Node 4, inputs 2, outputs 1", 4, 4),
-    ("Group 3, inputs 0, outputs 0", 3, 4),
-  ])
+  names
 }

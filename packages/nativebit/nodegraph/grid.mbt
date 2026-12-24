@@ -68,10 +68,6 @@ priv struct Grid {
 }
 
 ///|
-/// How many squares and items the queries have looked at, for the tests.
-let looked : Ref[Int32] = Ref(0)
-
-///|
 fn Grid::new() -> Grid {
   { levels: Array::make(Levels, @hashmap.HashMap::empty()), }
 }
@@ -172,37 +168,44 @@ fn[K : Eq + Hash, V] regroup(
 ///|
 /// Calls `visit` once for each item whose box meets `b`, in no order.
 fn Grid::query(self : Grid, b : Box, visit : (Spot) -> Unit) -> Unit {
+  self.squares(b, (level, x, y, spots) => {
+    let (l, t, _, _) = cells(b, level)
+    for s in spots {
+      // An item in several squares counts in the first of them that is looked at.
+      let (sx, sy, _, _) = cells(s.at, level)
+      if s.at.meets(b) && x == sx.max(l) && y == sy.max(t) {
+        visit(s)
+      }
+    }
+  })
+}
+
+///|
+/// Calls `visit` with each square that meets `b` and has items: its level, its column and row.
+fn Grid::squares(
+  self : Grid,
+  b : Box,
+  visit : (Int32, Int32, Int32, Array[Spot]) -> Unit,
+) -> Unit {
   for level, map in self.levels {
     if map.is_empty() {
       continue
     }
     let (l, t, r, bottom) = cells(b, level)
-    let look = (x : Int32, y : Int32, spots : Array[Spot]) => {
-      looked.val += 1 + spots.length()
-      for s in spots {
-        // An item in several squares counts in the first of them that is looked at.
-        let (sx, sy, _, _) = cells(s.at, level)
-        if s.at.meets(b) && x == sx.max(l) && y == sy.max(t) {
-          visit(s)
-        }
-      }
-    }
     let wide = (r - l + 1).to_double() * (bottom - t + 1).to_double()
     if wide > map.length().to_double() {
-      looked.val += map.length()
       map.each((k, spots) => {
         let x = (k >> 32).to_int()
         let y = k.to_int()
         if x >= l && x <= r && y >= t && y <= bottom {
-          look(x, y, spots)
+          visit(level, x, y, spots)
         }
       })
     } else {
       for y in t..<=bottom {
         for x in l..<=r {
-          looked.val += 1
           if map.get(cell_key(x, y)) is Some(spots) {
-            look(x, y, spots)
+            visit(level, x, y, spots)
           }
         }
       }

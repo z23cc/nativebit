@@ -29,7 +29,7 @@ pub fn Document::plan(self : Document, action : Action) -> Edit raise Problem {
           nodes.push({ before: Some(n), after: Some(after), })
         }
       }
-      { nodes, edges: [], read, }
+      { ..Edit::new(nodes~), read: ReadOnlyArray::from_array(read), }
     }
     Resize(key, x, y, w, h) => {
       let n = self.free(key)
@@ -37,19 +37,14 @@ pub fn Document::plan(self : Document, action : Action) -> Edit raise Problem {
       after.check()
       Edit::new(nodes=change(n, after))
     }
-    Connect(e) => {
-      let edit = Edit::new(edges=[{ before: None, after: Some(e), }])
-      self.allow(edit, e)
-      edit
-    }
+    Connect(e) => self.asking([{ before: None, after: Some(e), }], e)
     Reconnect(key, from, to) => {
       guard self.edge(key) is Some(e) else { raise Missing(key) }
       let after = { ..e, from, to, }
-      let edit = Edit::new(edges=change(e, after))
-      if !edit.is_empty() {
-        self.allow(edit, after)
+      if e == after {
+        return Edit::new()
       }
-      edit
+      self.asking([{ before: Some(e), after: Some(after), }], after)
     }
     Remove(keys, edges) => {
       let nodes = self.with_inside(keys, [])
@@ -134,14 +129,13 @@ fn Document::with_inside(
 }
 
 ///|
-/// Checks an edit that brings `e` against the rules of the document, then that of the app.
-fn Document::allow(
+/// The edit that brings `e`, once it has passed the rules of the document and that of the app.
+fn Document::asking(
   self : Document,
-  edit : Edit,
+  edges : Array[Change[Edge]],
   e : Edge,
-) -> Unit raise Problem {
+) -> Edit raise Problem {
+  let edit = { ..Edit::new(edges~), asks: [(e.from, e.to)], }
   self.apply(edit) |> ignore
-  if (self.rules.connects)(self, e.from, e.to) is Some(reason) {
-    raise Refused(reason)
-  }
+  edit
 }

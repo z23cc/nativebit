@@ -121,6 +121,68 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
     )
     l.scroll.snap(item_pt=116, vertical=false)
   })
+  d.section(
+    sc,
+    page,
+    "Async value",
+    "Refresh the build report in one second. The last result stays visible.",
+    body => {
+      let mut fail = d.open == "failed"
+      let mut count = 0
+      let deliver : Ref[() -> Unit] = Ref(() => ())
+      let timer = ui.driver.timer(sc, () => (deliver.val)())
+      let report : @signal.AsyncValue[Int32, String] = sc.async_value(run => {
+        count += 1
+        let result = if fail {
+          Err("Build service offline.")
+        } else {
+          Ok(count)
+        }
+        fail = false
+        deliver.val = () => run.finish(result)
+        if count == 1 && (d.open == "ready" || d.open == "failed") {
+          (deliver.val)()
+        } else {
+          run.on_cancel(() => timer.stop())
+          timer.start(1000)
+        }
+      })
+      let actions = d.line(sc, body)
+      ui.button(
+        sc,
+        actions,
+        1406UL,
+        () => "Reload",
+        () => report.refetch(),
+        primary=true,
+      )
+      |> ignore
+      ui.button(sc, actions, 1407UL, () => "Simulate failure", () => {
+        fail = true
+        report.refetch()
+      })
+      |> ignore
+      ui.async_view(
+        sc,
+        body,
+        1408UL,
+        report,
+        (s, panel, read) => {
+          ui.text(
+            s,
+            panel,
+            () => "Build #" + read().to_string() + " · 3 targets passed",
+            size=15,
+            color=p => p.text_primary,
+          )
+          |> ignore
+        },
+        message=e => e,
+        motion=ui.driver.surface_ext(),
+      )
+      |> ignore
+    },
+  )
   let items = sc.signal([
     "Review changes", "Run tests", "Build release", "Publish notes", "Archive build",
     "Notify team",

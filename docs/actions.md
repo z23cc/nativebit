@@ -85,3 +85,46 @@ ui.command_palette(owner, 901UL, model, () => host.items(),
 - [Rune Listbox](https://github.com/anomalyco/rune/blob/5179a24ce6bba6f65c10e61da08bfb32ce054dca/crates/rune-headless/src/listbox.rs)和 [NSH Listbox](https://github.com/longbridge/nsh/blob/58f2f6415d38ed36bb25d62bee5037da32301e80/crates/nsh-base/src/listbox.rs)区分高亮、禁用与确认。NativeBit 让焦点留在触发器上，用窗口内的选项创建行，滚动时保留重叠行。测试比较 100 项与 10,000 项在相同可见行数下的订阅数，并在关闭后检查释放。
 - [NSH 的命令搜索](https://github.com/longbridge/nsh/blob/58f2f6415d38ed36bb25d62bee5037da32301e80/crates/nsh-base/src/command.rs)启发了增量过滤。仅当数据源不变且新查询延长旧查询时，才对上次命中的项重新评分。退格或换源后全量计算，分数相同且标题等长时仍按原始顺序排列。
 - [GPUI 的动作](https://github.com/zed-industries/gpui/blob/3a887c8b1ecff68d0783a5383626f877ffda44fb/docs/src/concepts/actions.md)和[焦点分发](https://github.com/zed-industries/gpui/blob/3a887c8b1ecff68d0783a5383626f877ffda44fb/docs/src/concepts/focus.md)将操作与触发方式分开。NativeBit 沿用 Signal 的 `on_keys`，由节点的作用域负责注销。测试对焦点内外的同一组合键分别验证处理者。
+
+## 派生值与异步加载
+
+下面四段放在同一处。用 `sc` 表示页面作用域，`ui` 和 `parent` 表示当前界面和父节点。
+[目录页](../apps/catalog/page_data.mbt)中可以试用加载、失败和重试。
+
+**允许手动选择。** 列表变化后，`writable_memo` 在下一次读取时重新计算，即使还在同一批更新里。默认值与上次相同也会覆盖手动选择。编辑表单时也可用记录的字段作默认值。
+
+```moonbit
+let rows = sc.signal(["首页", "日志"])
+let selected = sc.writable_memo(() => rows.get().get(0))
+selected.set(Some("日志"))
+```
+
+**给后代提供值。** 用同一个键沿作用域向上找，最近的提供者优先，找不到就用默认值。绑定在构建时提供。需要响应更新时，传入信号或读取函数。
+
+```moonbit
+let choice = @signal.ContextKey::new(() => (None : String?))
+sc.provide(choice, () => selected.get())
+let detail = sc.child()
+let read = choice.get(detail)
+```
+
+**加载当前选择。** 这里只演示立即返回。实际任务拿到 `run` 后可用 `progress` 报告 0 到 1 的进度，用 `on_cancel` 登记一个停止回调，完成时调用一次 `finish`。参见[任务队列示例](../packages/nativebit/signal_work/async_value_test.mbt)。
+
+```moonbit
+let report : @signal.AsyncValue[String, String] = detail.async_value(run => {
+  guard read() is Some(name) else { return run.skip() }
+  run.finish(Ok(name + "已就绪"))
+})
+```
+
+启动时同步读取的信号决定何时重载。来源变化或调用 `refetch()` 后，旧请求的后续回执立即失效，即使在启动回调里重试也一样。一次批更新只启动一次新请求。`report.set(value)` 直接采用手动结果并取消当前请求。释放作用域也会取消请求。
+
+`report.get()` 返回 `Idle`、`Loading(上次结果, 进度)`、`Ready(结果)` 或 `Failed(错误, 上次结果)`。没有选中项时用 `skip()` 清空上次结果，回到 `Idle`。
+
+**显示结果。** 默认首次加载显示转圈，失败时用 `message` 把错误转成提示并提供重试按钮。可传入 `loading` 和 `failed` 自定义这两处内容。`failed` 只接收应用通过 `finish(Err(error))` 报告的错误，构建函数不抛异常。刷新期间和刷新失败时保留已有视图，绑定读取函数即可更新内容。
+
+```moonbit
+ui.async_view(detail, parent, 401UL, report, (s, box, text) => {
+  ui.text(s, box, text, size=14, color=p => p.text_primary) |> ignore
+}, message=e => e) |> ignore
+```

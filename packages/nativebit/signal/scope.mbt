@@ -15,8 +15,10 @@ struct Scope {
   cleanups : Array[() -> Unit]
   nodes : Array[Node]
   mut parent : Scope?
+  mut context_parent : Scope?
   mut disposed : Bool
   mut shown : (() -> Bool)?
+  mut providers : Map[UInt64, () -> Unit]?
 }
 
 ///|
@@ -28,8 +30,10 @@ pub fn Scope::root(graph : Graph) -> Scope {
     cleanups: [],
     nodes: [],
     parent: None,
+    context_parent: None,
     disposed: false,
     shown: None,
+    providers: None,
   }
 }
 
@@ -49,8 +53,10 @@ pub fn Scope::child(self : Scope) -> Scope {
       cleanups: [],
       nodes: [],
       parent: None,
+      context_parent: None,
       disposed: true,
       shown: None,
+      providers: None,
     }
   }
   let c : Scope = {
@@ -59,8 +65,10 @@ pub fn Scope::child(self : Scope) -> Scope {
     cleanups: [],
     nodes: [],
     parent: Some(self),
+    context_parent: Some(self),
     disposed: false,
     shown: None,
+    providers: None,
   }
   self.graph.live_scopes = self.graph.live_scopes + 1
   self.children.push(c)
@@ -144,7 +152,9 @@ pub fn Scope::dispose(self : Scope) -> Unit {
     }
   }
   self.parent = None
+  self.context_parent = None
   self.shown = None
+  self.providers = None
   // Computations die before the cleanups run: a queued effect must be off the
   // graph's pending list before a cleanup frees the `Scene` node it writes to.
   for node in self.nodes {

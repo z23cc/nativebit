@@ -1218,6 +1218,7 @@ pub struct Ui {
 pub fn Ui::accordion(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[AccordionItem], () -> Array[UInt64], (Array[UInt64]) -> Unit, multiple? : Bool, collapsible? : Bool, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::adaptive_columns(Self, @signal.Scope, min_width~ : Float, gap? : Float, max_columns? : Int32, width? : () -> Float) -> @signal.Memo[Int32]
 pub fn Ui::alert_dialog(Self, @signal.Scope, UInt64, () -> Bool, String, () -> String, Array[AlertAction], (UInt64) -> Unit, width? : () -> Float) -> Bool
+pub fn[T, E] Ui::async_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.AsyncValue[T, E], (@signal.Scope, @signal.NodeHandle, () -> T) -> Unit, message~ : (E) -> String, loading? : (@signal.Scope, @signal.NodeHandle) -> Unit, failed? : (@signal.Scope, @signal.NodeHandle, () -> E) -> Unit, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::avatar(Self, @signal.Scope, @signal.NodeHandle, () -> String, size_pt? : Float, key? : UInt64, image? : () -> @signal.ImageSource) -> @signal.NodeHandle
 pub fn Ui::avatar_group(Self, @signal.Scope, @signal.NodeHandle, String, () -> Array[String], max? : Int32, size_pt? : Float, key? : UInt64, images? : () -> Array[@signal.ImageSource?]) -> @signal.NodeHandle
 pub fn Ui::badge(Self, @signal.Scope, @signal.NodeHandle, () -> String, tone? : () -> Tone, variant? : ControlVariant, key? : UInt64) -> @signal.NodeHandle

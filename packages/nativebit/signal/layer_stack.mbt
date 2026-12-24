@@ -554,6 +554,8 @@ fn LayerCtl::open(self : LayerCtl, r : LayerRow) -> Unit {
   let d = self.driver
   let scene = d.scene
   let scope = self.scope.child()
+  // Layers live under the stack but inherit values from their declaration.
+  scope.context_parent = Some(r.owner)
   let wrapper = NodeHandle::box(scope, scene, r.spec.key)
   let content = NodeHandle::box(
     scope,

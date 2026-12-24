@@ -1,3 +1,4 @@
+#include <gtk/gtk.h>
 #include <unistd.h>
 #include <hb-ot.h>
 #include <pango/pangocairo.h>
@@ -106,6 +107,7 @@ struct Buffer {
 struct Device : Textures {
   BlurProgram blur{};
   GlyphCache glyphs;
+  GdkGLContext *desktop = nullptr;
   EGLDisplay display = EGL_NO_DISPLAY;
   EGLContext context = EGL_NO_CONTEXT;
   GLuint shader = 0, instances = 0, clips = 0;
@@ -118,11 +120,25 @@ struct Device : Textures {
   bool lost = false;
 
   void drop() {
-    if (!context) return;
-    if (eglGetCurrentContext() == context)
-      eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    eglDestroyContext(display, context);
-    context = EGL_NO_CONTEXT;
+    if (desktop) {
+      gdk_gl_context_make_current(desktop);
+      if (gdk_gl_context_get_current() == desktop) {
+        glDeleteProgram(shader);
+        glDeleteProgram(blur.id);
+        glDeleteBuffers(1,&instances);
+        glDeleteBuffers(1,&clips);
+        glDeleteTextures(1,&atlas);
+        for (auto &s : surfaces) glDeleteTextures(1,&s.second.texture);
+        glyphs.reset(true);
+        gdk_gl_context_clear_current();
+      }
+      g_clear_object(&desktop);
+    } else if (context) {
+      if (eglGetCurrentContext() == context)
+        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+      eglDestroyContext(display, context);
+      context = EGL_NO_CONTEXT;
+    }
     shader = 0;
     blur = {};
     atlas = 0;
@@ -135,11 +151,7 @@ struct Device : Textures {
     if (display) eglTerminate(display);
   }
 
-  bool current() {
-    if (lost) {
-      drop();
-      lost = false;
-    }
+  bool headless() {
     if (!display) {
       display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
       if (!display || !eglInitialize(display, nullptr, nullptr)) return false;
@@ -161,6 +173,29 @@ struct Device : Textures {
       lost = true;
       return false;
     }
+    return true;
+  }
+
+  bool current() {
+    if (lost) {
+      drop();
+      lost = false;
+    }
+    if (auto d = gdk_display_get_default()) {
+      if (!desktop) {
+        desktop = gdk_display_create_gl_context(d,nullptr);
+        if (!desktop) return false;
+        gdk_gl_context_set_allowed_apis(desktop,GDK_GL_API_GLES);
+        gdk_gl_context_set_required_version(desktop,3,0);
+        if (!gdk_gl_context_realize(desktop,nullptr)) {
+          g_clear_object(&desktop);
+          return false;
+        }
+        ++generation;
+      }
+      gdk_gl_context_make_current(desktop);
+      if (gdk_gl_context_get_current() != desktop) return false;
+    } else if (!headless()) return false;
     if (shader) return true;
     shader = program((std::string(prologue)+vertex).c_str(), (std::string(prologue)+fragment).c_str());
     if (!shader) return false;
@@ -194,7 +229,10 @@ struct Device : Textures {
   }
 };
 
+struct Window;
 struct App {
+  uint32_t nextWindow = 1;
+  std::map<uint32_t,Window *> windows;
   Device device;
   Book book;
 };
@@ -528,11 +566,16 @@ int32_t nb_host_protocol_versions(uint32_t *out) {
 }
 
 int64_t nb_host_app_create() {
+  if (g_getenv("DISPLAY") || g_getenv("WAYLAND_DISPLAY")) gtk_init_check();
   std::unique_ptr<App> app(new (std::nothrow) App);
   return app && app->device.current() ? reinterpret_cast<int64_t>(app.release()) : 0;
 }
 
-void nb_host_app_destroy(int64_t app) { delete reinterpret_cast<App *>(app); }
+void nb_host_app_destroy(int64_t handle) {
+  std::unique_ptr<App> app(reinterpret_cast<App *>(handle));
+  while (app && !app->windows.empty())
+    nb_host_window_destroy(reinterpret_cast<int64_t>(app->windows.begin()->second));
+}
 uint32_t nb_host_app_caps(int64_t app) { return app ? caps : 0; }
 uint32_t nb_host_shell_caps(int64_t) { return NB_SHELLCAP_NONE; }
 uint32_t nb_host_primary_mod(int64_t) { return NB_MOD_CTRL; }
@@ -578,6 +621,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
   return glGetError() == GL_NO_ERROR ? pixel : 0;
 }
 
+#include "nb_window.inc"
 #include "nb_surfaces.inc"
 #include "nb_text.inc"
 #include "nb_outline.inc"

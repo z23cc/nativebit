@@ -44,6 +44,7 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "backgrounds" => 30601UL
           "charts" => 3021UL
           "media" => 304010UL
+          "timeline" => 305001UL
           "text-view" => 4010UL
           "diff" => 4020UL
           "log" => 4030UL

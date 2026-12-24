@@ -10,5 +10,6 @@ import {
   "z23cc/nativebit/terminal",
   "z23cc/nativebit/widgets",
   "z23cc/nativebit/charts",
+  "z23cc/nativebit/timeline",
   "moonbitlang/core/math",
 }

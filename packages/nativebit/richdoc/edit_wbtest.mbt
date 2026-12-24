@@ -91,7 +91,7 @@ fn random_slice(dice : Dice, blocks : Blocks, from : Gap) -> Slice {
     let to = (at + dice.below(3)).min(blocks.list.length())
     come.append(blocks.list[at:to].iter().collect())
   }
-  { head, blocks: ReadOnlyArray::from_array(come), }
+  { ..no_slice, head, blocks: ReadOnlyArray::from_array(come), }
 }
 
 ///|
@@ -292,6 +292,7 @@ test "places keep their order in an edit" {
       At({ text: 1UL, offset: 0, }),
       At({ text: last.id, offset: last.extent(), }),
       {
+        ..no_slice,
         head: Inlines::new(now.0),
         blocks: match now.1 {
           Some(text) => [paragraph(3UL, text)]
@@ -403,12 +404,12 @@ test "an edit that no document could take is refused" {
     (At({ text: 2UL, offset: 0, }), End, no_slice),
     (Before(3UL), Before(1UL), no_slice),
     (At({ text: 1UL, offset: 2, }), At({ text: 1UL, offset: 1, }), no_slice),
-    (End, End, { head: no_inlines, blocks: [paragraph(1UL, "twice")], }),
-    (End, End, { head: no_inlines, blocks: [paragraph(0UL, "no id")], }),
+    (End, End, { ..no_slice, blocks: [paragraph(1UL, "twice")], }),
+    (End, End, { ..no_slice, blocks: [paragraph(0UL, "no id")], }),
     (
       End,
       End,
-      { head: no_inlines, blocks: [paragraph(7UL, ""), paragraph(7UL, "")], },
+      { ..no_slice, blocks: [paragraph(7UL, ""), paragraph(7UL, "")], },
     ),
     (End, End, Slice::text(Inlines::new("no block to hold it"))),
   ]
@@ -445,7 +446,7 @@ test "what comes into code is plain, and nothing comes into an atom" {
         blocks,
         At({ text: 1UL, offset: 1, }),
         At({ text: 2UL, offset: 2, }),
-        { head: no_inlines, blocks: [Block::new(Divider, id=5UL)], },
+        { ..no_slice, blocks: [Block::new(Divider, id=5UL)], },
       ),
     ),
   )

@@ -185,7 +185,7 @@ fn Editor::perform(self : Editor, command : Command) -> Unit raise Stop {
       guard self.blocks.find(id) is Some(i) else { raise Refused }
       let block = { ..self.blocks.list[i], body: Block::new(body).body, }
       self.edit(Before(id), self.blocks.boundary(i + 1), {
-        head: no_inlines,
+        ..no_slice,
         blocks: [block],
       })
     }
@@ -427,7 +427,7 @@ fn Editor::enter(self : Editor) -> Unit raise Stop {
       body: Paragraph(no_inlines),
     }
     self.edit(Before(block.id), Before(block.id), {
-      head: no_inlines,
+      ..no_slice,
       blocks: [above],
     })
     return
@@ -437,10 +437,7 @@ fn Editor::enter(self : Editor) -> Unit raise Stop {
   } else {
     body.with_inlines(no_inlines)
   }
-  self.edit(At(start), At(start), {
-    head: no_inlines,
-    blocks: [{ ..fresh, body, }],
-  })
+  self.edit(At(start), At(start), { ..no_slice, blocks: [{ ..fresh, body, }], })
   if depth >= 0 && levels[depth] is Item(_, _) {
     self.rehome(i + 2, depth, levels[depth], Some(fresh.levels[depth]))
   }
@@ -467,7 +464,7 @@ fn Editor::add_paragraph(
   let id = self.fresh_id()
   let gap = self.blocks.boundary(i)
   self.edit(gap, gap, {
-    head: no_inlines,
+    ..no_slice,
     blocks: [{ id, levels, body: Paragraph(no_inlines), }],
   })
   self.state = { ..self.state, pending: None, }
@@ -715,7 +712,7 @@ fn Editor::set_kind(self : Editor, kind : TextKind) -> Unit raise Stop {
     }
     let code = code.to_string()
     self.edit(Before(picked[0].id), blocks.boundary(span.last + 1), {
-      head: no_inlines,
+      ..no_slice,
       blocks: [{ id, levels, body: Code(clean_line(language), code), }],
     })
     self.set_selection(
@@ -744,7 +741,7 @@ fn Editor::insert_block(self : Editor, body : Body) -> Unit raise Stop {
   let at = start.offset
   let fresh = { ..block, id: self.fresh_id(), body, }
   let come : ReadOnlyArray[Block] = [fresh]
-  let one = { head: no_inlines, blocks: come, }
+  let one = { ..no_slice, blocks: come, }
   let after = blocks.boundary(i + 1)
   if block.extent() == 0 {
     self.edit(Before(block.id), after, one)
@@ -754,7 +751,7 @@ fn Editor::insert_block(self : Editor, body : Body) -> Unit raise Stop {
     self.edit(after, after, one)
   } else {
     let tail = { ..block.mark(), id: self.fresh_id(), }
-    self.edit(At(start), At(start), { head: no_inlines, blocks: [fresh, tail], })
+    self.edit(At(start), At(start), { ..no_slice, blocks: [fresh, tail], })
   }
   let place = blocks.find(fresh.id).unwrap_or(0)
   if body.is_text() {
@@ -770,7 +767,8 @@ fn Editor::insert_block(self : Editor, body : Body) -> Unit raise Stop {
 ///|
 /// What is selected, to paste it elsewhere or to write it in a format. A block that is selected from
 /// its start comes whole, and one that is alone when all of it is selected. Quotes and items around
-/// all of it stay behind, unless all of them is selected.
+/// all of it stay behind, unless all of them is selected. It is closed behind whole blocks and behind
+/// the end of code.
 pub fn Editor::copy(self : Editor) -> Slice {
   let list = self.blocks.list
   let span = self.blocks.span(self.state.selection)
@@ -825,7 +823,10 @@ pub fn Editor::copy(self : Editor) -> Slice {
     levels.is_empty() {
     Slice::text(text)
   } else {
-    { head, blocks: ReadOnlyArray::from_array(blocks), }
+    let closed = span.to > 0 &&
+      span.to == last.extent() &&
+      (span.from == 0 || last.body is Code(_, _))
+    { head, blocks: ReadOnlyArray::from_array(blocks), closed, }
   }
 }
 
@@ -886,37 +887,42 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
     }
   }
   let come = self.renewed(slice.blocks, block.levels[:around])
+  let end = come[come.length() - 1]
+  let joins = !slice.closed && end.body.is_text()
   let is_head = depth >= 0 && blocks.head_of(i, depth) == i
   let mut follows = true
   if whole && block.extent() == 0 {
     self.edit(Before(block.id), blocks.boundary(i + 1), {
-      head: no_inlines,
+      ..no_slice,
       blocks: ReadOnlyArray::from_array(come),
     })
   } else if whole && at == 0 {
-    follows = !is_head
-    self.edit(Before(block.id), Before(block.id), {
-      head: no_inlines,
+    let joins = joins && come.length() > 1
+    follows = joins || !is_head
+    let to = if joins { At(start) } else { Before(block.id) }
+    self.edit(Before(block.id), to, {
+      ..no_slice,
       blocks: ReadOnlyArray::from_array(come),
     })
   } else {
-    let last = come[come.length() - 1]
-    if !last.body.is_text() && at < block.extent() {
-      come.push({ ..block.mark(), id: self.fresh_id(), levels: last.levels, })
+    if !joins && at < block.extent() {
+      come.push({ ..block.mark(), id: self.fresh_id(), levels: end.levels, })
     }
     self.edit(At(start), At(start), {
+      ..no_slice,
       head: slice.head,
       blocks: ReadOnlyArray::from_array(come),
     })
   }
   let last = come[come.length() - 1]
-  let next = blocks.find(last.id).unwrap_or(0) + 1
   if beside && follows {
+    let next = blocks.find(last.id).unwrap_or(0) + 1
     self.rehome(next, depth, block.levels[depth], last.levels.get(depth))
   }
-  if last.body.is_text() {
-    self.set_caret(last.id, last.extent())
+  if end.body.is_text() {
+    self.set_caret(end.id, end.extent())
   } else {
+    let next = blocks.find(end.id).unwrap_or(0) + 1
     self.set_selection(blocks.caret_near(next, false))
   }
 }

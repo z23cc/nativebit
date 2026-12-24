@@ -238,7 +238,7 @@ test "the edits of a peer are made all or none" {
       ..good,
       from: End,
       to: End,
-      inserted: { head: no_inlines, blocks: [paragraph(id, "")], },
+      inserted: { ..no_slice, blocks: [paragraph(id, "")], },
     },
   ]
   for one in bad {

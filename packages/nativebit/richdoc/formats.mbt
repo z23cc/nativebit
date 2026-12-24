@@ -17,22 +17,24 @@ pub struct Imported {
   /// Whether the text was larger than the limits, so that its end is missing.
   cut : Bool
   priv whole : Bool
+  priv closed : Bool
 }
 
 ///|
 /// What to paste of it. A paragraph at the start goes into the text at the caret, as people expect
-/// of lines from elsewhere. What `Editor::copy` gave comes through `write_html` as it was.
+/// of lines from elsewhere, and that text goes on in the last block, unless it is code or the row of
+/// a table. What `Editor::copy` gave comes through `write_html` as it was.
 pub fn Imported::to_slice(self : Imported) -> Slice {
-  let blocks = self.document.blocks
+  let { document: { blocks, }, closed, .. } = self
   if self.whole {
-    { head: no_inlines, blocks, }
+    { head: no_inlines, blocks, closed, }
   } else if blocks.length() > 1 &&
     blocks[0].body is Paragraph(text) &&
     blocks[0].levels.is_empty() &&
     !text.is_empty() {
-    { head: text, blocks: ReadOnlyArray::from_array(blocks[1:]), }
+    { head: text, blocks: ReadOnlyArray::from_array(blocks[1:]), closed, }
   } else {
-    self.document.to_slice()
+    { ..self.document.to_slice(), closed, }
   }
 }
 
@@ -55,7 +57,7 @@ pub fn Document::to_slice(self : Document) -> Slice {
     self.blocks[0].levels.is_empty() {
     Slice::text(text)
   } else {
-    { head: no_inlines, blocks: self.blocks, }
+    { head: no_inlines, blocks: self.blocks, closed: true, }
   }
 }
 
@@ -77,6 +79,9 @@ priv struct Collector {
   mut cut : Bool
   /// Whether the first block is one of its own, see `Imported::to_slice`.
   mut whole : Bool
+  /// What the source says of the end of a block, with the count of blocks up to it: whether the text
+  /// that it is pasted in stays behind it.
+  mut end : (Int32, Bool)
   most : Int32
   /// How much text all addresses may have together. One that stands once in the source can be in
   /// each of many runs, so the document could be far larger than what it was read from.
@@ -91,6 +96,7 @@ fn Collector::Collector(most : Int32, units : Int32) -> Collector {
     serial: 0UL,
     cut: false,
     whole: false,
+    end: (-1, false),
     most,
     link_units: units + 1000000,
   }
@@ -129,7 +135,13 @@ fn Collector::affords(self : Collector, url : String, title : String) -> Bool {
 
 ///|
 fn Collector::done(self : Collector) -> Imported {
-  { document: Document::new(self.blocks), cut: self.cut, whole: self.whole, }
+  let { blocks, cut, whole, .. } = self
+  let closed = if self.end.0 == blocks.length() {
+    self.end.1
+  } else {
+    blocks.last() is Some({ body: Code(_, _), .. })
+  }
+  { document: Document::new(blocks), cut, whole, closed, }
 }
 
 ///|

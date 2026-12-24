@@ -100,6 +100,7 @@ fn read_slice(
 ) -> Slice raise FormatError {
   let slice = read_object(json, name)
   {
+    ..no_slice,
     head: match slice.get("text") {
       None => no_inlines
       text => read_inlines(text)

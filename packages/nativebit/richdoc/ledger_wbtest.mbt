@@ -183,7 +183,7 @@ fn Ledger::action(
             Inlines::new(self.text(2))
           }
           let blocks = self.blocks(dice, dice.below(4))
-          Paste({ head, blocks: ReadOnlyArray::from_array(blocks), })
+          Paste({ ..no_slice, head, blocks: ReadOnlyArray::from_array(blocks), })
         }
         command => command
       }

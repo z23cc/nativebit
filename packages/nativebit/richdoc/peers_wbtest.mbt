@@ -323,5 +323,5 @@ test "an empty first line is a break" {
   }
   // Whole blocks stay blocks of their own.
   copied.pick((0, 0), (1, 3))
-  assert_eq(paste("xy←", copied.copy()), "x⏎abc⏎def|y")
+  assert_eq(paste("xy←", copied.copy()), "x⏎abc⏎def|⏎y")
 }

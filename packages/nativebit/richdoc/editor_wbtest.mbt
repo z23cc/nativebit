@@ -292,6 +292,7 @@ fn random_command(dice : Dice, editor : Editor) -> Command {
         Paste({
           head: dice.inlines(),
           blocks: ReadOnlyArray::from_array(dice.blocks(dice.below(4))),
+          closed: dice.below(2) == 0,
         })
       }
   }

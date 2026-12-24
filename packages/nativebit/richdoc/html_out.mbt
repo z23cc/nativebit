@@ -27,6 +27,8 @@ pub fn write_html(slice : Slice) -> String {
   }
   for i, block in blocks.list {
     let levels = outline[i]
+    let ends = slice.closed && i > 0 && i == blocks.list.length() - 1
+    let item = if ends { "<li data-whole=\"\">" } else { "<li>" }
     let kept = if i > 0 { shared(blocks.list[i - 1], block) } else { 0 }
     while open.length() > kept + 1 {
       close()
@@ -44,7 +46,7 @@ pub fn write_html(slice : Slice) -> String {
         _ => false
       }
       if goes_on {
-        out.write_string("</li><li>")
+        out.write_string("</li>\{item}")
       } else {
         if open.length() > d {
           close()
@@ -58,15 +60,15 @@ pub fn write_html(slice : Slice) -> String {
             open.push("ol")
             out.write_string(
               if n == 1 {
-                "<ol><li>"
+                "<ol>\{item}"
               } else {
-                "<ol start=\"\{n}\"><li>"
+                "<ol start=\"\{n}\">\{item}"
               },
             )
           }
           Item(_, _) => {
             open.push("ul")
-            out.write_string("<ul><li>")
+            out.write_string("<ul>\{item}")
           }
         }
       }
@@ -85,11 +87,21 @@ pub fn write_html(slice : Slice) -> String {
     }
     let first = kept < levels.length() &&
       levels[levels.length() - 1].level is Item(_, _)
-    let whole = i == 0 &&
+    let starts = i == 0 &&
       slice.head.is_empty() &&
       !slice.blocks.is_empty() &&
-      levels.is_empty()
-    write_html_block(out, block, bare=first, whole~)
+      levels.is_empty() &&
+      block.body is Paragraph(_)
+    let mark = if starts || (ends && !first) {
+      " data-whole=\"\""
+    } else if block.body is Code(_, _) &&
+      !slice.closed &&
+      i == blocks.list.length() - 1 {
+      " data-open=\"\""
+    } else {
+      ""
+    }
+    write_html_block(out, block, bare=first, mark)
   }
   while !open.is_empty() {
     close()
@@ -98,15 +110,14 @@ pub fn write_html(slice : Slice) -> String {
 }
 
 ///|
-/// `bare` is for the first block of an item, whose text needs no paragraph. `whole` is for a first
-/// block that is not to go into the text it is pasted in, see `Imported::to_slice`.
+/// `bare` is for the first block of an item, whose text needs no paragraph. `mark` says of a block at
+/// the start or the end whether it joins the text it is pasted in, see `Imported::to_slice`.
 fn write_html_block(
   out : StringBuilder,
   block : Block,
   bare~ : Bool,
-  whole~ : Bool,
+  mark : String,
 ) -> Unit {
-  let whole = if whole { " data-whole=\"\"" } else { "" }
   let element = (name : String, more : String, text : Inlines) => {
     out.write_string("<\{name}\{more}>")
     write_html_inlines(out, text)
@@ -120,15 +131,15 @@ fn write_html_block(
     Paragraph(text) =>
       if text.runs is [{ atom: Some(Picture(_)), .. }] {
         // Else it would be a picture block.
-        element("p", " data-inline=\"\"\{whole}", text)
+        element("p", " data-inline=\"\"\{mark}", text)
       } else if bare && !text.is_empty() && !text.text.has_suffix("\n") {
         write_html_inlines(out, text)
       } else {
-        element("p", whole, text)
+        element("p", mark, text)
       }
-    Heading(level, text) => element("h\{level.to_int()}", "", text)
+    Heading(level, text) => element("h\{level.to_int()}", mark, text)
     Code(language, code) => {
-      out.write_string("<pre")
+      out.write_string("<pre\{mark}")
       if !language.is_empty() {
         out.write_string(" data-language=\"\{html_text(language)}\"")
       }

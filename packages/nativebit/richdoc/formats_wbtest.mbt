@@ -157,7 +157,7 @@ test "what is written as JSON is read back, whatever it is" {
       _ => {
         let blocks = Array::makei(dice.below(3), _ => dice.odd_block())
         editor.run(
-          Paste({ head: no_inlines, blocks: ReadOnlyArray::from_array(blocks), }),
+          Paste({ ..no_slice, blocks: ReadOnlyArray::from_array(blocks), }),
           at_ms=0UL,
         )
       }
@@ -191,7 +191,7 @@ test "JSON of our own has no limit" {
   assert_eq(read_json(json), document)
   let editor = Editor::new(Document::new([]))
   let peer = Editor::new(Document::new([]))
-  let slice = { head: no_inlines, blocks: document.blocks, }
+  let slice = { ..no_slice, blocks: document.blocks, }
   guard editor.run(Paste(slice), at_ms=0UL) is Some({ edits, .. }) else {
     fail("no paste")
   }

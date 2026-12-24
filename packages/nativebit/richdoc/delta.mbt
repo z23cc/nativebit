@@ -781,5 +781,5 @@ fn slice_of(pieces : Iter[Piece]) -> Slice {
     }
   }
   close()
-  { head, blocks: ReadOnlyArray::from_array(blocks), }
+  { ..no_slice, head, blocks: ReadOnlyArray::from_array(blocks), }
 }

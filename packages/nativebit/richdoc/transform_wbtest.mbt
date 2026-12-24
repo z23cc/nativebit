@@ -11,7 +11,7 @@ fn random_edit(dice : Dice, blocks : Blocks) -> Edit? {
       let middle = from + 1 + dice.below(to - from - 1)
       let blocks_now = [..list[middle:to], ..list[from:middle]]
       blocks.fit(Before(list[from].id), blocks.boundary(to), {
-        head: no_inlines,
+        ..no_slice,
         blocks: ReadOnlyArray::from_array(blocks_now),
       })
     }
@@ -46,7 +46,7 @@ fn random_edit(dice : Dice, blocks : Blocks) -> Edit? {
         })
         .collect()
       blocks.fit(Before(list[from].id), blocks.boundary(to), {
-        head: no_inlines,
+        ..no_slice,
         blocks: ReadOnlyArray::from_array(now),
       })
     }

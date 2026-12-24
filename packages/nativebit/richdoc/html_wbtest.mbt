@@ -23,15 +23,17 @@ fn check_html(document : Document) -> Unit raise {
 test "HTML out" {
   let cases = [
     ("a", "a"),
-    ("a⏎b", "<p data-whole=\"\">a</p><p>b</p>"),
-    ("a⏎", "<p data-whole=\"\">a</p><p><br></p>"),
+    ("a⏎b", "<p data-whole=\"\">a</p><p data-whole=\"\">b</p>"),
+    ("a⏎", "<p data-whole=\"\">a</p><p data-whole=\"\"><br></p>"),
     ("# a", "<h1>a</h1>"),
-    ("- a⏎b⏎⇥c", "<ul><li>a</li><li>b<ul><li>c</li></ul></li></ul>"),
-    ("3. a⏎b", "<ol start=\"3\"><li>a</li><li>b</li></ol>"),
     (
-      "[x] a⏎b", "<ul><li><input type=\"checkbox\" checked disabled>a</li><li><input type=\"checkbox\" disabled>b</li></ul>",
+      "- a⏎b⏎⇥c", "<ul><li>a</li><li>b<ul><li data-whole=\"\">c</li></ul></li></ul>",
     ),
-    ("> a⏎b", "<blockquote><p>a</p><p>b</p></blockquote>"),
+    ("3. a⏎b", "<ol start=\"3\"><li>a</li><li data-whole=\"\">b</li></ol>"),
+    (
+      "[x] a⏎b", "<ul><li><input type=\"checkbox\" checked disabled>a</li><li data-whole=\"\"><input type=\"checkbox\" disabled>b</li></ul>",
+    ),
+    ("> a⏎b", "<blockquote><p>a</p><p data-whole=\"\">b</p></blockquote>"),
     ("a  b", "<span style=\"white-space: pre-wrap\">a  b</span>"),
     ("a<b>&", "a&lt;b&gt;&amp;"),
     ("a↵b", "a<br>b"),
@@ -151,6 +153,72 @@ test "a document that is cut and pasted, here or elsewhere, is the same" {
 }
 
 ///|
+test "the text after an open end goes on in it" {
+  // What is cut comes back as it was, here and through a clipboard.
+  for
+    keys in [
+      "One⏎Two", "# One⏎Two", "One⏎# Two", "- One⏎Two", "> One⏎Two", "One⏎``` Two",
+    ] {
+    for from in 0..<=3 {
+      for to in 0..<=3 {
+        let editor = played(keys)
+        editor.pick((0, from), (1, to))
+        let cut = editor.copy()
+        let was = editor.draw()
+        let ways = [cut, read_html(write_html(cut)).to_slice()]
+        if keys == "One⏎Two" {
+          ways.push(read_text(write_text(cut)).to_slice())
+        }
+        for slice in ways {
+          let editor = played(keys)
+          editor.pick((0, from), (1, to))
+          assert_true(editor.now(Delete))
+          assert_true(editor.now(Paste(slice)))
+          assert_eq(
+            (was, editor.draw().replace_all(old="|", new="")),
+            (
+              was,
+              was.replace_all(old="‹", new="").replace_all(old="›", new=""),
+            ),
+          )
+        }
+      }
+    }
+  }
+  let paste = (keys : String, read : Imported) => {
+    let editor = played(keys)
+    assert_true(editor.now(Paste(read.to_slice())))
+    editor.draw().replace_all(old="\n", new="⏎")
+  }
+  for
+    case in [
+      (read_text("a\nb"), "a⏎b|xy", "xa⏎b|y"),
+      (read_text("a\nb\n"), "a⏎b⏎|xy", "xa⏎b⏎|y"),
+      (read_html("<p>a</p><h1>b</h1>"), "a⏎# b|xy", "xa⏎# b|y"),
+      (read_html("<p>a</p><hr>"), "a⏎---⏎|xy", "xa⏎---⏎|y"),
+      (
+        read_html("<p>a</p><pre>b\nc</pre>"),
+        "a⏎`` b↵c|⏎xy",
+        "xa⏎`` b↵c|⏎y",
+      ),
+      (
+        read_html("<p>a</p><table><tr><td>b<td>c</table>"),
+        "a⏎b\tc|⏎xy",
+        "xa⏎b\tc|⏎y",
+      ),
+      (
+        read_html("<table><tr><td>b<td>c</table><p>a</p>"),
+        "b\tc⏎a|xy",
+        "xb\tc⏎a|y",
+      ),
+    ] {
+    let (read, before, within) = case
+    assert_eq(paste("xy←←", read), before)
+    assert_eq(paste("xy←", read), within)
+  }
+}
+
+///|
 test "a whole block goes into a text as its text" {
   for
     case in [
@@ -174,7 +242,7 @@ test "a whole block goes into a text as its text" {
   let code = read_html("<pre>a\nb</pre>").to_slice()
   let editor = played("xy←")
   assert_true(editor.now(Paste(code)))
-  assert_eq(editor.draw(), "x\n`` a↵b|y")
+  assert_eq(editor.draw(), "x\n`` a↵b|\ny")
   // What has no text of its own keeps its quote, so a cut comes back behind a text.
   let html = "<p>x</p><blockquote><hr></blockquote><hr>"
   let editor = Editor::new(read_html(html).document)

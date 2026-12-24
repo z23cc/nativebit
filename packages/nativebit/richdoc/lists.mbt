@@ -54,12 +54,12 @@ fn Editor::remark(self : Editor, i : Int32, block : Block) -> Unit raise Stop {
   let blocks : ReadOnlyArray[Block] = [block.mark()]
   if old.body.is_text() {
     self.edit(Before(old.id), At({ text: old.id, offset: 0, }), {
-      head: no_inlines,
+      ..no_slice,
       blocks,
     })
   } else {
     self.edit(Before(old.id), self.blocks.boundary(i + 1), {
-      head: no_inlines,
+      ..no_slice,
       blocks,
     })
   }
@@ -480,7 +480,7 @@ fn Editor::move_to(self : Editor, id : UInt64, gap : Gap) -> Unit raise Stop {
     (from, at, [..list[to:at], ..moved])
   }
   self.edit(Before(list[start].id), blocks.boundary(end), {
-    head: no_inlines,
+    ..no_slice,
     blocks: ReadOnlyArray::from_array(come),
   })
 }
@@ -520,7 +520,7 @@ fn Editor::move_blocks(self : Editor, up : Bool) -> Unit raise Stop {
   }
   let moved = [..list[middle:end], ..list[start:middle]]
   self.edit(Before(list[start].id), blocks.boundary(end), {
-    head: no_inlines,
+    ..no_slice,
     blocks: ReadOnlyArray::from_array(moved),
   })
 }

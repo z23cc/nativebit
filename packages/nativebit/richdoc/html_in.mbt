@@ -560,6 +560,16 @@ fn HtmlReader::start_block(
   if !self.push(name) {
     return false
   }
+  let count = self.out.blocks.length()
+  if attributes.contains("data-open") {
+    self.out.end = (count + 1, false)
+  } else if attributes.contains("data-whole") {
+    if count == 0 {
+      self.out.whole = true
+    } else {
+      self.out.end = (count + 1, true)
+    }
+  }
   match name {
     "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
       let level = HeadingLevel::of(name.code_unit_at(1).to_int() - '0')
@@ -603,12 +613,8 @@ fn HtmlReader::start_block(
       }
     }
     "tr" => self.row = Some(0)
-    "p" => {
+    "p" =>
       self.now = { ..self.now, inline: attributes.contains("data-inline"), }
-      if attributes.contains("data-whole") && self.out.blocks.is_empty() {
-        self.out.whole = true
-      }
-    }
     _ => ()
   }
   true
@@ -697,6 +703,7 @@ fn HtmlReader::pop(self : HtmlReader) -> Unit {
       self.space = None
       if cells > 0 && self.line.length > 0 {
         self.flush()
+        self.out.end = (self.out.blocks.length(), true)
       }
     } else if is_html_block(name) && !(name is ("td" | "th")) {
       self.put_space()

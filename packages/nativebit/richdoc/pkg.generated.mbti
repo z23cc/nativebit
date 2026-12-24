@@ -309,6 +309,7 @@ pub struct ShownRun {
 pub(all) struct Slice {
   head : Inlines
   blocks : ReadOnlyArray[Block]
+  closed : Bool
 }
 pub fn Slice::is_empty(Self) -> Bool
 pub fn Slice::replaces_code(Self) -> Bool

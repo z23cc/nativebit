@@ -28,12 +28,14 @@ pub(all) enum Gap {
 pub(all) struct Slice {
   head : Inlines
   blocks : ReadOnlyArray[Block]
+  /// For a paste: the text after it keeps a block of its own, as it always does after an atom.
+  closed : Bool
 }
 
 ///|
 /// A slice of text that starts no block.
 pub fn Slice::text(head : Inlines) -> Slice {
-  { head, blocks: [], }
+  { ..no_slice, head, }
 }
 
 ///|
@@ -42,7 +44,7 @@ pub fn Slice::is_empty(self : Slice) -> Bool {
 }
 
 ///|
-let no_slice : Slice = { head: no_inlines, blocks: [], }
+let no_slice : Slice = { head: no_inlines, blocks: [], closed: false, }
 
 ///|
 /// The one way a document changes: what is between two places becomes `inserted`. An editor makes
@@ -519,7 +521,7 @@ fn Blocks::fit(self : Blocks, from : Gap, to : Gap, inserted : Slice) -> Edit? {
     from: a.gap,
     to: b.gap,
     removed,
-    inserted: { head, blocks: ReadOnlyArray::from_array(blocks), },
+    inserted: { ..no_slice, head, blocks: ReadOnlyArray::from_array(blocks), },
     near: self.near(a, b),
     start: if a.offset is Some(_) {
       self.list[a.block].start()
@@ -608,7 +610,7 @@ fn Blocks::between(self : Blocks, a : Place, b : Place) -> Slice {
   if b.offset is Some(to) {
     blocks.push(list[b.block].part(0, to))
   }
-  { head, blocks: ReadOnlyArray::from_array(blocks), }
+  { ..no_slice, head, blocks: ReadOnlyArray::from_array(blocks), }
 }
 
 ///|
@@ -655,10 +657,10 @@ fn Blocks::widened(self : Blocks, edit : Edit) -> Edit {
       ..edit,
       to: At({ text: id, offset: 0, }),
       removed: {
-        head: no_inlines,
+        ..no_slice,
         blocks: ReadOnlyArray::from_array([..edit.removed.blocks, mark]),
       },
-      inserted: { head: no_inlines, blocks: [mark], },
+      inserted: { ..no_slice, blocks: [mark], },
     }
   }
   if self.find(edit.removed.blocks[0].id) is Some(i) &&

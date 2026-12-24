@@ -141,7 +141,7 @@ fn Work::close_rows(self : Work) -> Unit {
       }
       guard start < end else { return }
       let part = (blocks : Array[Block]) => {
-        head: no_inlines,
+        ..no_slice,
         blocks: ReadOnlyArray::from_array(blocks[start:end].to_owned()),
       }
       {
@@ -631,7 +631,7 @@ fn Editor::put_for(
   } else {
     let id = self.fresh_id()
     let block = { ..first, id, body: Paragraph(text), }
-    self.cut(from, to, { head: no_inlines, blocks: [block], })
+    self.cut(from, to, { ..no_slice, blocks: [block], })
     { text: id, offset: 0, }
   }
   self.set_caret(start.text, start.offset + text.length())

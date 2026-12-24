@@ -256,6 +256,59 @@ class PackageAppTests(unittest.TestCase):
             self.invoke_mocked(*self.args("web"), ok=False).assert_not_called()
             self.assert_no_output()
 
+    def test_page_metadata_is_written_and_escaped(self):
+        (self.project / "web" / "cover.png").write_bytes(b"png")
+        page = {"description": 'A "quoted" </script> app', "image": "cover.png",
+                "language": "zh-Hans", "url": "https://example.com/app"}
+        (self.project / "nativebit.json").write_text(
+            json.dumps({"format": 1, "page": page}), encoding="utf-8")
+        binary = self.root / "binary"
+        binary.write_bytes(b"not executable")
+        self.invoke_mocked(*self.args("web"), build=lambda *a, **k: binary)
+        staged = (self.output / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<html lang="zh-Hans">', staged)
+        self.assertIn("A &quot;quoted&quot; &lt;/script&gt; app", staged)
+        self.assertNotIn('content="A "quoted"', staged)
+        self.assertIn('<meta property="og:image" content="https://example.com/app/cover.png">', staged)
+        self.assertIn('<meta property="og:url" content="https://example.com/app">', staged)
+        self.assertEqual((self.output / "cover.png").read_bytes(), b"png")
+        self.assertIn('<meta name="twitter:card" content="summary_large_image">', staged)
+        self.assertIn('<meta property="og:title" content="NativeBit Counter">', staged)
+
+    def test_page_rejects_hostile_values(self):
+        (self.project / "web" / "cover.png").write_bytes(b"png")
+        for page in [{"description": "line\nbreak"}, {"description": "x" * 321},
+                     {"image": "http://example.com/x.png"}, {"image": "missing.png"},
+                     {"image": "cover.png"}, {"language": "x"}, {"url": "https://exa mple.com"},
+                     {"url": 'https://example.com/"'}, {"unknown": 1}]:
+            (self.project / "nativebit.json").write_text(
+                json.dumps({"format": 1, "page": page}), encoding="utf-8")
+            self.invoke_mocked(*self.args("web"), ok=False).assert_not_called()
+            self.assert_no_output()
+
+    def test_page_backslash_and_title_entities(self):
+        index = self.project / "web" / "index.html"
+        index.write_text(index.read_text(encoding="utf-8").replace(
+            "NativeBit Counter", "A &amp; B"), encoding="utf-8")
+        page = {"description": r"back \1 and \g<0> slash"}
+        (self.project / "nativebit.json").write_text(
+            json.dumps({"format": 1, "page": page}), encoding="utf-8")
+        binary = self.root / "binary"
+        binary.write_bytes(b"not executable")
+        self.invoke_mocked(*self.args("web"), build=lambda *a, **k: binary)
+        staged = (self.output / "index.html").read_text(encoding="utf-8")
+        self.assertIn(r'content="back \1 and \g&lt;0&gt; slash"', staged)
+        self.assertIn('<meta property="og:title" content="A &amp; B">', staged)
+        self.assertNotIn("amp;amp;", staged)
+
+    def test_no_page_leaves_index_byte_identical(self):
+        binary = self.root / "binary"
+        binary.write_bytes(b"not executable")
+        self.invoke_mocked(*self.args("web"), build=lambda *a, **k: binary)
+        staged = (self.output / "index.html").read_bytes()
+        source = (self.project / "web" / "index.html").read_bytes()
+        self.assertEqual(staged, source)
+
     def test_notify_stages_launch_and_root_worker_only_on_import(self):
         wasm = self.root / "built.wasm"
         wasm.write_bytes(b"wasm")

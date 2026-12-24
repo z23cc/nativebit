@@ -101,6 +101,23 @@ that the worker ran. See the [Web entry contract](../platform/web/WEB_ABI.md#5-e
 
 Applications using the [optional HTTP adapter](../platform/web/WEB_ABI.md#6-optional-http-transport) must reference `./js/http_client.mjs` from `web/app.mjs`. The CLI then adds `js/http_client.mjs` from the SDK to the site. A reference to `./js/image_decoder.mjs` adds the [image decoder](../platform/web/WEB_ABI.md#11-optional-image-decoder) in the same way. The CLI checks the shared host modules and the target entry before compiling. Keep the JS and Wasm files from the same build together.
 
+### Link preview text (`page`)
+
+Link previews are fetched without running any script, so the text a preview shows must already be in `index.html`. An optional `page` object in `nativebit.json` declares it:
+
+```json
+{ "format": 1, "page": {
+  "description": "Count things, together.",
+  "image": "cover.png",
+  "language": "en",
+  "url": "https://example.com/counter"
+} }
+```
+
+All four fields are optional. Web packaging writes the description as `description` and `og:description`, the page's existing `<title>` as `og:title`, the image as `og:image`, the URL as `og:url`, `summary_large_image` (or `summary` without an image) as `twitter:card`, and `language` as the `<html lang>` value. Every value is escaped. `description` is printable text of at most 320 characters; `language` is a BCP 47 tag; `url` is an absolute HTTP(S) URL.
+
+`image` is either an absolute HTTPS URL, used as written, or the name of a file in the project's `web/` directory, which packaging copies into the site; a project file requires `page.url`, because crawlers do not resolve relative image URLs. A page without a `page` object produces an `index.html` that is byte-for-byte identical to today's.
+
 Packaging copies the compiled application and the listed Web deployment files.
 Project source trees, SDK source trees, build caches, and user data directories
 stay outside the output. Native entry points should use the system libraries

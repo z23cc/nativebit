@@ -58,6 +58,8 @@ MACOS_SRCS=(
   platform/macos/native/nb_sf_symbol_macos.m
   platform/macos/native/nb_window_macos.m
   platform/macos/native/nb_video_macos.m
+  platform/macos/native/nb_services.m
+  platform/macos/native/nb_links.m
   platform/macos/native/nb_views_macos.m
 )
 FRAMEWORKS=(

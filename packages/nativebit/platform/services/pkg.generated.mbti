@@ -1,0 +1,19 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/services"
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct Desktop {
+  pump : @z23cc/nativebit/services.Pump
+  mut handle : Int64
+  // private fields
+}
+pub fn Desktop::attach(Self, Int64) -> (() -> Unit, () -> Unit)
+pub fn Desktop::new((() -> Unit) -> Unit) -> Self
+
+// Type aliases
+
+// Traits

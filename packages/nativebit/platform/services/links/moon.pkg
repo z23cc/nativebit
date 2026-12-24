@@ -1,0 +1,7 @@
+import {
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/services/links" @api,
+  "z23cc/nativebit/platform/services" @desktop,
+}
+
+supported_targets = "-all+native"

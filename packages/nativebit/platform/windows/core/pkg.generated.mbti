@@ -53,6 +53,7 @@ pub suberror HostError {
 type AppContext
 pub fn AppContext::ack_barrier(Self, UInt64) -> Unit
 pub fn AppContext::atlas_evictions(Self) -> UInt32
+pub fn AppContext::attach_services(Self, (Int64) -> (() -> Unit, () -> Unit)) -> () -> Unit
 pub fn AppContext::begin_file_dialog_wire(Self, NativeWindow, UInt32, FixedArray[Byte]) -> UInt64 raise HostError
 pub fn AppContext::bump_font_epoch(Self) -> UInt32
 pub fn AppContext::bump_icon_epoch(Self) -> UInt32

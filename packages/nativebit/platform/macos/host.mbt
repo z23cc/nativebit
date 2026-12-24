@@ -102,6 +102,7 @@ struct AppContext {
   mut cmd_str_buf : FixedArray[Byte]
   mut in_poll : Bool
   mut pending_poll_error : Bool
+  mut stop_services : (() -> Unit)?
   /// By ticket, which belongs to the context like its format.
   image_formats : Map[Int32, @engine.ImageFormat]
   mut view_focus : Map[UInt32, () -> Unit]?
@@ -126,6 +127,7 @@ pub fn AppContext::new() -> AppContext raise HostError {
     cmd_str_buf: FixedArray::make(4096, b'\x00'),
     in_poll: false,
     pending_poll_error: false,
+    stop_services: None,
     image_formats: Map([]),
     view_focus: None,
   }
@@ -203,7 +205,22 @@ pub fn host_now_ns() -> UInt64 {
 }
 
 ///|
+pub fn AppContext::attach_services(
+  self : AppContext,
+  attach : (Int64) -> (() -> Unit, () -> Unit),
+) -> () -> Unit {
+  guard self.handle != 0L && self.stop_services is None else { return () => () }
+  let (drain, stop) = attach(self.handle)
+  self.stop_services = Some(stop)
+  drain
+}
+
+///|
 pub fn AppContext::destroy(self : AppContext) -> Unit {
+  if self.stop_services is Some(stop) {
+    self.stop_services = None
+    stop()
+  }
   if self.handle != 0L {
     active_live_resize_hooks.remove(self.handle)
     nb_host_clear_live_resize_callback(self.handle)

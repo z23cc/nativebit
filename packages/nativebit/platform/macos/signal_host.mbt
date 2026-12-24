@@ -258,6 +258,7 @@ pub fn run_signal(
   on_close? : () -> Bool,
   on_menu_command? : (UInt32, UInt64, UInt32) -> Unit,
   on_turn? : (SignalMacHost) -> Unit,
+  services? : (Int64) -> (() -> Unit, () -> Unit),
 ) -> Unit raise {
   @signal_host.validate_window_size(width, height)
   @host.check_host_protocol(host_protocol_versions())
@@ -269,6 +270,7 @@ pub fn run_signal(
   defer bench.emit_exit()
   let ctx = AppContext::new()
   defer ctx.destroy()
+  let drain = services.map(f => ctx.attach_services(f))
   // `SignalMacHost` publishes NBAX v7 packets and takes AX actions by their
   // `packed_id` from the dispatch ledger.
   @host.check_nbax_v7(ctx.shell_caps())
@@ -418,6 +420,9 @@ pub fn run_signal(
     ctx.ack_barrier(mac.process(batch))
     if mac.exit_requested() {
       break
+    }
+    if drain is Some(f) {
+      f()
     }
     step()
     after_turn()

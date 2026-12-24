@@ -307,12 +307,14 @@ pub fn run_signal(
   on_close? : () -> Bool,
   shutdown_reason? : () -> String,
   on_menu_command? : (UInt32, UInt64, UInt32) -> Unit,
+  services? : (Int64) -> (() -> Unit, () -> Unit),
 ) -> Unit raise {
   @signal_host.validate_window_size(width, height)
   @host.check_host_protocol(@win.host_protocol_versions())
   let ctx = @win.AppContext::new()
   defer ctx.destroy()
   let sync_reason = shutdown_sync(ctx, shutdown_reason)
+  let drain = services.map(f => ctx.attach_services(f))
   // `SignalHost` publishes NBAX v7 packets and takes AX actions by their `packed_id` from the
   // dispatch ledger.
   @host.check_nbax_v7(ctx.shell_caps())
@@ -391,6 +393,9 @@ pub fn run_signal(
     ctx.ack_barrier(sig.process(batch))
     if sig.exit_requested() {
       break
+    }
+    if drain is Some(f) {
+      f()
     }
     step()
   }

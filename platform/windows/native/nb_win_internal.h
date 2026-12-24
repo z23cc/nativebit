@@ -105,6 +105,7 @@ struct NbWinAppContext {
   std::atomic<uint32_t> next_window_id{1};
   std::atomic<uint32_t> next_window_gen{1};
   std::atomic<uint32_t> next_pointer_seq_id{1};
+  std::atomic<bool> service_ready{false};
   std::atomic<int32_t> idle_pump_ticks{0};
   std::atomic<uint32_t> submits_accepted{0};
   DWORD ui_thread_id = 0;

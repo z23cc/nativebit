@@ -2444,7 +2444,7 @@ static void nb_dialog_cleanup_all_on_app_destroy(NbAppContext *app);
 }
 @end
 
-static BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
+BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
   if (app == nil) {
     return NO;
   }

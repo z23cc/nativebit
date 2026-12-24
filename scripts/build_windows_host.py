@@ -44,7 +44,7 @@ MOON_PACKAGES = (*HOST_PACKAGES, "examples/signal_min_win", EXAMPLE, GATES)
 LANE_A_SOURCES = (
     "nb_win_d3d11.cpp", "nb_win_dwrite.cpp", "nb_win_image.cpp", "nb_win_outline.cpp", "nb_win_effect.cpp")
 LANE_B_SOURCES = ("nb_win_ledger.cpp", "nb_win_window.cpp", "nb_win_tsf.cpp", "nb_win_uia.cpp")
-HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + ("nb_win_video.cpp", "nb_win_views.cpp")
+HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + ("nb_win_video.cpp", "nb_win_views.cpp", "nb_win_services.cpp", "nb_win_links.cpp")
 
 # Lane A (D3D11 / DXGI / DirectWrite / D2D / WIC) + Lane B (Win32 shell / DWM / IMM / TSF / UIA).
 # Keep in sync with apps/workbench_win/moon.pkg `cc-link-flags`.

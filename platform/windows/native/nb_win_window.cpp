@@ -1225,6 +1225,8 @@ void nb_win_window_pump(NbWinAppContext *app, int32_t wait_ms) {
   NbShellApp *sh = nb_shell(app);
   HANDLE ev = nb_win_ledger_wake_handle(app);
   if (ev != nullptr) ResetEvent(ev);
+  // A callback just before ResetEvent still owns a turn.
+  if (app->service_ready.exchange(false)) wait_ms = 0;
   const bool ui = (app->ui_thread_id == 0U || GetCurrentThreadId() == app->ui_thread_id);
   auto pump_os = [&]() {
     if (!ui) return;

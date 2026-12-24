@@ -19,15 +19,24 @@ pub fn run_signal_windows(
   on_app_menu? : (UInt64, UInt32) -> Unit,
   on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
   on_window? : (AppContext, NativeWindow, @signal_desktop.WindowRequest) -> Unit raise,
+  services? : (Int64) -> (() -> Unit, () -> Unit),
 ) -> Unit raise {
   @host.check_host_protocol(host_protocol_versions())
   let ctx = AppContext::new()
   defer ctx.destroy()
+  let drain = services.map(f => ctx.attach_services(f))
   // Signal windows publish NBAX v7 packets and take AX actions by their `packed_id`.
   @host.check_nbax_v7(ctx.shell_caps())
   @signal_desktop.drive(
     start,
-    on_turn?,
+    on_turn=manager => {
+      if drain is Some(f) {
+        f()
+      }
+      if on_turn is Some(f) {
+        f(manager)
+      }
+    },
     create=req => signal_window_ops(ctx, req, on_window),
     poll=(ms, resize) => {
       match resize {

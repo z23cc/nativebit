@@ -80,6 +80,7 @@ struct AppContext {
   mut view_focus : Map[UInt32, () -> Unit]?
   mut in_poll : Bool
   mut pending_poll_error : Bool
+  mut stop_services : (() -> Unit)?
   /// By ticket, which belongs to the context like its format.
   image_formats : Map[Int32, @engine.ImageFormat]
 }
@@ -107,6 +108,7 @@ fn AppContext::from_handle(handle : Int64) -> AppContext raise HostError {
     in_poll: false,
     view_focus: None,
     pending_poll_error: false,
+    stop_services: None,
     image_formats: Map([]),
   }
 }
@@ -193,7 +195,22 @@ pub fn host_now_ns() -> UInt64 {
 }
 
 ///|
+pub fn AppContext::attach_services(
+  self : AppContext,
+  attach : (Int64) -> (() -> Unit, () -> Unit),
+) -> () -> Unit {
+  guard self.handle != 0L && self.stop_services is None else { return () => () }
+  let (drain, stop) = attach(self.handle)
+  self.stop_services = Some(stop)
+  drain
+}
+
+///|
 pub fn AppContext::destroy(self : AppContext) -> Unit {
+  if self.stop_services is Some(stop) {
+    self.stop_services = None
+    stop()
+  }
   if self.handle != 0L {
     self.view_focus = None
     nb_host_app_destroy(self.handle)

@@ -38,9 +38,9 @@ pub fn prefers_reduced_motion() -> Bool
 
 pub fn prefers_reduced_transparency() -> Bool
 
-pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, unified_titlebar? : Bool, width? : Int32, height? : Int32, toolbar? : SignalToolbar, on_window? : (AppContext, NativeWindow) -> Unit raise, on_close? : () -> Bool, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit, on_turn? : (@signal_host.SignalHost) -> Unit) -> Unit raise
+pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, unified_titlebar? : Bool, width? : Int32, height? : Int32, toolbar? : SignalToolbar, on_window? : (AppContext, NativeWindow) -> Unit raise, on_close? : () -> Bool, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit, on_turn? : (@signal_host.SignalHost) -> Unit, services? : (Int64) -> (() -> Unit, () -> Unit)) -> Unit raise
 
-pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, on_window? : (AppContext, NativeWindow, @signal_desktop.WindowRequest) -> Unit raise) -> Unit raise
+pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, on_window? : (AppContext, NativeWindow, @signal_desktop.WindowRequest) -> Unit raise, services? : (Int64) -> (() -> Unit, () -> Unit)) -> Unit raise
 
 pub fn test_clipboard_get_rich() -> (String, String)
 
@@ -69,6 +69,7 @@ pub fn AppContext::accept_quit(Self, UInt64) -> Bool
 pub fn AppContext::ack_barrier(Self, UInt64) -> Unit
 pub fn AppContext::active_display_links(Self) -> Int32
 pub fn AppContext::atlas_evictions(Self) -> UInt32
+pub fn AppContext::attach_services(Self, (Int64) -> (() -> Unit, () -> Unit)) -> () -> Unit
 pub fn AppContext::begin_file_dialog(Self, NativeWindow, @host.FileDialogKind, @host.FileDialogSpec) -> UInt64 raise HostError
 pub fn AppContext::bump_font_epoch(Self) -> UInt32
 pub fn AppContext::bump_icon_epoch(Self) -> UInt32

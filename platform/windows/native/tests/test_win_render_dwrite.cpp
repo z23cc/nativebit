@@ -2,6 +2,7 @@
 #include "../../../common/nb_strokes.h"
 #include "../../../common/tests/backdrop_blur_pixels.h"
 #include "../../../common/tests/line_end_blanks.h"
+#include "../../../common/tests/turn_pixels.h"
 #include "image_fixtures.h"
 
 #include <algorithm>
@@ -1678,6 +1679,9 @@ int main() {
   test_images(app);
   nb_host_offscreen_destroy(target);
   nb_host_app_destroy(app);
+  const int64_t turned = nb_host_app_create_warp();
+  CHECK(check_turn_pixels(turned));
+  nb_host_app_destroy(turned);
   test_outlines();
   std::puts("WIN_RENDER_DWRITE_TEST_PASS");
   return EXIT_SUCCESS;

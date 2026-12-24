@@ -1180,6 +1180,7 @@ bool upload_raster(NbWinDWriteState &d, ID3D11Device *device, ID3D11DeviceContex
   out.uv[1] = static_cast<float>(y + 1U) * inverse;
   out.uv[2] = static_cast<float>(x + 1U + r.width) * inverse;
   out.uv[3] = static_cast<float>(y + 1U + r.height) * inverse;
+  out.texel = inverse;
   return true;
 }
 

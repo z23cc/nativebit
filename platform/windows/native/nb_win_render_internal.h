@@ -10,6 +10,7 @@ struct NbWinAtlasQuad {
   Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
   float rect[4]{};
   float uv[4]{};
+  float texel = 0.0f; // the size of one in `uv`; around the quad they are clear
   bool color = false;
   uint32_t tint = 0;
   bool own_tint = false; // from a range with a color of its own, not from the command

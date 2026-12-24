@@ -299,8 +299,8 @@ static void nb_tt_light(const NbBlurShot *shot, int x, int y, double out[3]) {
 
 static int nb_tt_compare(const NbTurnStep *steps, int count, const double *outer,
                          const NbBlurShot *shot) {
-  double most = 0.0, total = 0.0, sum = 0.0;
-  int at[2] = {0, 0}, edges = 0;
+  double most = 0.0, total = 0.0;
+  int at[2] = {0, 0};
   for (int y = 0; y < NB_TT_SIZE; y++) {
     for (int x = 0; x < NB_TT_SIZE; x++) {
       double want[3] = {0, 0, 0}, got[3], off = 0.0;
@@ -311,11 +311,7 @@ static int nb_tt_compare(const NbTurnStep *steps, int count, const double *outer
         for (int c = 0; c < 3; c++) want[c] += on[c] / (NB_TT_POINTS * NB_TT_POINTS);
       }
       nb_tt_light(shot, x, y, got);
-      for (int c = 0; c < 3; c++) {
-        off = fmax(off, fabs(got[c] - want[c]));
-        sum += (got[c] - want[c]) / 3.0;
-      }
-      edges += off > 0.02;
+      for (int c = 0; c < 3; c++) off = fmax(off, fabs(got[c] - want[c]));
       total += off;
       if (off > most) {
         most = off;
@@ -325,12 +321,10 @@ static int nb_tt_compare(const NbTurnStep *steps, int count, const double *outer
     }
   }
   total /= NB_TT_SIZE * NB_TT_SIZE;
-  sum /= NB_TT_SIZE * NB_TT_SIZE;
-  if (getenv("NB_TT_SHOW") != NULL) {
-    fprintf(stderr, "%-18s %5.0f %3.0f most %.3f at (%d,%d) mean %.4f signed %+.4f, %d apart\n",
-            steps->name, outer != NULL ? outer[0] : 0.0, outer != NULL ? outer[1] : 0.0, most, at[0],
-            at[1], total, sum, edges);
-  }
+#ifdef NB_TT_SHOW
+  fprintf(stderr, "%-18s %5.0f %3.0f most %.3f at (%d,%d) mean %.4f\n", steps->name,
+          outer != NULL ? outer[0] : 0.0, outer != NULL ? outer[1] : 0.0, most, at[0], at[1], total);
+#endif
   if (most <= NB_TT_MOST && total <= NB_TT_MEAN) return 1;
   fprintf(stderr, "turned %s by %g, skewed %g: off by %.3f at (%d,%d) and %.4f on average\n",
           steps->name, outer != NULL ? outer[0] : 0.0, outer != NULL ? outer[1] : 0.0, most, at[0],

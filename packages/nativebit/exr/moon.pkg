@@ -1,0 +1,11 @@
+import {
+  "z23cc/nativebit/compress",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/sorted_map",
+  "moonbitlang/core/encoding/ascii",
+}
+
+import {
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/buffer",
+} for "wbtest"

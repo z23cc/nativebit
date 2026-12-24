@@ -278,6 +278,7 @@ REQUIRED = {
     "docs/images.md",
     "docs/effects.md",
     "packages/nativebit/compress/decode.mbt",
+    *(f"packages/nativebit/exr/{name}" for name in ("moon.pkg", "decode.mbt", "piz.mbt", "LICENSE.openexr-images")),
     "packages/nativebit/digest/digest.mbt",
     "packages/nativebit/platform/entropy/entropy.mbt",
     "packages/nativebit/platform/entropy/entropy.c",

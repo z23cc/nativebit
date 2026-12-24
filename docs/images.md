@@ -439,3 +439,19 @@ driver.on_action(node, () => {
 - macOS 直接传 AppKit 的 deltaX、deltaY（点，采用系统的鼠标加速）。
 - Windows 传 Raw Input 相对计数，在系统指针加速之前。
 - Web 传 movementX、movementY，浏览器默认加速，单位随浏览器和系统变化，可能是逻辑或物理像素。
+
+## OpenEXR
+
+导入 `z23cc/nativebit/exr`。用 `@exr.Decoder::new(bytes)` 读取文件头，随后在每帧的空闲时间调用
+`decoder.step(budget=64, yield_now=到达本帧截止时间)`。回调无参数，返回布尔值。
+一次最多处理 64 个工作单元，默认只做一个。单元可以是分配一页、解压一段数据或还原部分小波系数。
+只在单元之间检查时间。返回 `None` 时留到下一帧继续，`Some(image)` 表示完成。
+调用 `decoder.cancel()` 会释放解码状态，之后再调用 `step` 会抛出 `Cancelled`。完成或失败后再调用则抛出 `Closed`。
+
+`image.pixel(x, y)` 使用文件的数据窗口坐标，左上角为 `image.x, image.y`，可以为负。
+越界返回 `None`。RGBA 保留文件里的线性数值与原始透明度关系，包括负数、超白和非有限值。
+Y 复制给 RGB，缺少的 A 为 1。`chromaticities` 按文件顺序提供红、绿、蓝、白的 xy，缺失时为 `None`。解码本身不做色域转换或色调映射。
+
+支持单部件、非深度、全采样的 HALF 和 FLOAT，可混用。扫描线或瓦片均可，多分辨率只读取最高分辨率。
+接受 RGB 或 Y，可带 A。支持 NONE、RLE、ZIPS、ZIP、PIZ。其他压缩方式以 `Unsupported` 给出名称。
+上限为 1 MiB 文件头、256 项属性、16 Mi 像素、256 MiB 原始通道数据、262144 个全分辨率块。每块最多展开到 64 MiB 和压缩大小的 1024 倍。

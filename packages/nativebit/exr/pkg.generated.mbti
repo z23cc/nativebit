@@ -1,0 +1,38 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/exr"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror Failure {
+  Corrupt
+  Unsupported(String)
+  Limit
+  Cancelled
+  Closed
+}
+
+// Types and methods
+type Decoder
+pub fn Decoder::cancel(Self) -> Unit
+pub fn Decoder::new(Bytes) -> Self raise Failure
+pub fn Decoder::step(Self, budget? : Int32, yield_now? : () -> Bool) -> Image? raise Failure
+
+pub struct Image {
+  width : Int32
+  height : Int32
+  x : Int32
+  y : Int32
+  chromaticities : FixedArray[Float]?
+  // private fields
+}
+pub fn Image::pixel(Self, Int32, Int32) -> (Float, Float, Float, Float)?
+
+// Type aliases
+
+// Traits

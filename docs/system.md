@@ -290,3 +290,5 @@ macOS 按系统的「查询与数据检测器」设置处理用力点按或三�
 每次最多 1,000 项。id 和 group 不可为空，分别最多 512 字节。标题最多 1 KiB，正文 64 KiB，缩略图 256 KiB。字符串按 UTF-8 计，越界时整批返回 `Invalid`。没有包标识或系统禁用索引时返回 `Unsupported`。Windows Search 面向文件和协议处理程序，没有等价的应用私有条目与激活回调。Windows、Linux 和 Web 可用 `services/search.unsupported()`。
 
 在创建窗口之前调用 `launch.start`，按启动事件的接入方式监听 `Arrival.Search(id)`，即使应用此前没有运行，队列也保留该事件直到第一次监听。打开前按当前账号重新检查访问权限。
+
+Linux 手柄使用 evdev。仅活动窗口监听时读取有 BTN_GAMEPAD 的设备，权限不足的设备不显示。按键按位置映射，摇杆死区由共享层应用一次。震动需可写且支持 FF_RUMBLE。实体手柄和震动未实测。

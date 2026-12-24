@@ -752,6 +752,8 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 #include "nb_player.inc"
 #include "nb_speech.inc"
 #include "nb_playing.inc"
+#include "nb_gamepad.inc"
+#include "nb_midi.inc"
 #include "nb_files.inc"
 #include "nb_preferences.inc"
 #include "nb_tray.inc"
@@ -761,6 +763,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 #include "nb_ime.inc"
 
 #ifdef NB_LINUX_TEST
+#include "tests/devices.inc"
 extern "C" uint64_t nb_test_group_allocations(int64_t target) {
   return reinterpret_cast<Target *>(target)->groupAllocations;
 }

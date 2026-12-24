@@ -58,7 +58,7 @@ REQUIRED = {
     "platform/linux/native/nb_spell.inc",
     "platform/linux/native/nb_pointer.inc",
     "platform/common/nb_animation.h", "platform/linux/native/nb_effect.inc", "platform/linux/native/nb_effect_draw.inc",
-    *(f"platform/linux/native/nb_{name}.inc" for name in ("audio", "speech", "playing", "player")),
+    *(f"platform/linux/native/nb_{name}.inc" for name in ("audio", "speech", "playing", "player", "gamepad", "midi")),
     "platform/linux/native/nb_launch.inc", "platform/linux/native/nb_launcher.inc",
     "platform/linux/native/nb_controls.inc",
     "platform/linux/native/nb_machine.inc", "platform/linux/native/nb_tcp.cpp",

@@ -107,7 +107,9 @@ static void panel(){
   wait([&]{return done;});assert(nb_panel_poll()==-1);
   publish(0);assert(image().empty());g_object_unref(bus);
 }
+extern "C" void test_devices();
 int main(){
+  test_devices();
   assert(getenv("NB_PRIVATE_AUDIO")&&!strcmp(getenv("PULSE_SINK"),"nb_null"));
   monitor();track();panel();puts("LINUX_MEDIA_PASS");
 }

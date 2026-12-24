@@ -9,10 +9,6 @@ static void nb_services_wake(int64_t h) {
 #include <filesystem>
 #include "nb_launch.inc"
 
-extern "C" int64_t nb_hw_start(int64_t,int){return 0;}
-extern "C" int nb_hw_take(int64_t,uint8_t*,double*){return 0;}
-extern "C" int nb_hw_send(int64_t,int,const uint8_t*,int,double){return 0;}
-extern "C" int64_t nb_hw_close(int64_t,int){return 0;}
 namespace {
 struct Service {
   int64_t queue;
@@ -192,8 +188,3 @@ void nb_notify_close() {
   notices.reset();
 }
 }
-
-extern "C" void nb_pad_active(int64_t,int) {}
-extern "C" int nb_pad_ready() { return 0; }
-extern "C" int nb_pad_read(int,float *,uint16_t *) { return 0; }
-extern "C" int nb_pad_motors(int,float,float) { return 0; }

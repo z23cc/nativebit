@@ -4,7 +4,7 @@
 ///
 /// It is safe for any text. Nothing of a script, a style sheet or a frame comes in, links go to
 /// http, https or mailto and pictures come from http or https. It looks at each character once and
-/// has at most 64 elements open. A `custom` block comes in only when the app says so, for the page
+/// has at most 128 elements open. A `custom` block comes in only when the app says so, for the page
 /// that was copied chose its data. Else it is its text.
 ///
 /// Grays are left out: a page has them on all its text, and they would not follow the theme.
@@ -18,9 +18,10 @@ pub fn read_html(
   let reader = {
     text,
     at: 0,
-    out: Collector(max_blocks),
+    out: Collector(max_blocks, text.length()),
     allows: custom,
     open: [],
+    unopened: Map([]),
     lists: [],
     levels: [],
     now: { style: plain_style, heading: None, spaces: false, inline: false, },
@@ -37,7 +38,9 @@ pub fn read_html(
 }
 
 ///|
-let max_open : Int32 = 64
+/// Enough for what `write_html` makes of 32 levels, two elements for each, and what a browser puts
+/// around it.
+let max_open : Int32 = 128
 
 ///|
 priv struct HtmlReader {
@@ -46,6 +49,8 @@ priv struct HtmlReader {
   out : Collector
   allows : (Custom) -> Bool
   open : Array[HtmlOpen]
+  /// How many elements of each name did not open, so that their ends close no other ones.
+  unopened : Map[String, Int32]
   lists : Array[HtmlList]
   levels : Array[Level]
   mut now : HtmlContext
@@ -329,7 +334,13 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
       }
       return
     }
-    "img" => return self.put_picture(attributes)
+    "img" => {
+      // A hidden one is there to see who opens the page.
+      if css.get("display") != Some("none") {
+        self.put_picture(attributes)
+      }
+      return
+    }
     "input" => {
       if attributes.get("type").map(kind => kind.to_lower()) == Some("checkbox") {
         self.tick(attributes.contains("checked"))
@@ -363,9 +374,7 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
     if language.is_empty() && code.is_empty() {
       self.code = Some((html_language(attributes), code))
     }
-    if self.open.length() < max_open {
-      self.push(name)
-    }
+    ignore(self.push(name))
     return
   }
   if attributes.get("data-mention") is Some(kind) {
@@ -395,10 +404,9 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
       return
     }
   } else {
-    if self.open.length() >= max_open {
+    if !self.push(name) {
       return
     }
-    self.push(name)
     let style = styled_by(self.now.style, name, attributes, css)
     self.now = { ..self.now, style, }
   }
@@ -409,7 +417,12 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
 }
 
 ///|
-fn HtmlReader::push(self : HtmlReader, name : String) -> Unit {
+/// Opens an element, unless too many are open.
+fn HtmlReader::push(self : HtmlReader, name : String) -> Bool {
+  if self.open.length() >= max_open {
+    self.unopened[name] = self.unopened.get(name).unwrap_or(0) + 1
+    return false
+  }
   self.open.push({
     name,
     before: self.now,
@@ -417,6 +430,7 @@ fn HtmlReader::push(self : HtmlReader, name : String) -> Unit {
     lists: self.lists.length(),
     blocks: self.out.blocks.length(),
   })
+  true
 }
 
 ///|
@@ -487,20 +501,15 @@ fn HtmlReader::start_block(
       }
       _ => self.put_space()
     }
-    if self.open.length() >= max_open {
-      return false
-    }
-    self.push(name)
-    return true
+    return self.push(name)
   }
   if ends is Some(i) {
     self.close_to(i)
   }
   self.flush()
-  if self.open.length() >= max_open {
+  if !self.push(name) {
     return false
   }
-  self.push(name)
   match name {
     "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
       let level = HeadingLevel::of(name.code_unit_at(1).to_int() - '0')
@@ -544,8 +553,12 @@ fn HtmlReader::start_block(
       }
     }
     "tr" => self.row = Some(0)
-    "p" =>
+    "p" => {
       self.now = { ..self.now, inline: attributes.contains("data-inline"), }
+      if attributes.contains("data-whole") && self.out.blocks.is_empty() {
+        self.out.whole = true
+      }
+    }
     _ => ()
   }
   true
@@ -572,6 +585,10 @@ fn HtmlReader::tick(self : HtmlReader, done : Bool) -> Unit {
 fn HtmlReader::end(self : HtmlReader, name : String) -> Unit {
   if name == "br" {
     return self.put_break()
+  }
+  if self.unopened.get(name) is Some(n) && n > 0 {
+    self.unopened[name] = n - 1
+    return
   }
   let within : ArrayView[String] = match name {
     "li" => ["ul", "ol", "menu"][:]
@@ -642,6 +659,17 @@ fn HtmlReader::flush(self : HtmlReader) -> Unit {
     line.slice(0, line.length() - 1)
   } else {
     line
+  }
+  let fits = text.runs.all(run => {
+    match run.style.link {
+      Some(link) => self.out.affords(link.url, link.title)
+      None => true
+    }
+  })
+  let text = if fits {
+    text
+  } else {
+    text.restyled(0, text.length(), style => { ..style, link: None, })
   }
   let body : Body = match self.now.heading {
     Some(level) => Heading(level, text)
@@ -737,7 +765,7 @@ fn HtmlReader::put_picture(
   }
   match Link::new(of("src"), title="") {
     Some(link) if self.code is None &&
-      link.is_absolute() &&
+      (link.is_absolute() || attributes.contains("data-relative")) &&
       !link.url[:7].to_lower().has_prefix("mailto:") =>
       self.put_atom(
         Picture(

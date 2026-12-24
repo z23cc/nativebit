@@ -85,7 +85,11 @@ pub fn write_html(slice : Slice) -> String {
     }
     let first = kept < levels.length() &&
       levels[levels.length() - 1].level is Item(_, _)
-    write_html_block(out, block, first)
+    let whole = i == 0 &&
+      slice.head.is_empty() &&
+      !slice.blocks.is_empty() &&
+      levels.is_empty()
+    write_html_block(out, block, bare=first, whole~)
   }
   while !open.is_empty() {
     close()
@@ -94,8 +98,15 @@ pub fn write_html(slice : Slice) -> String {
 }
 
 ///|
-/// `bare` is for the first block of an item, whose text needs no paragraph.
-fn write_html_block(out : StringBuilder, block : Block, bare : Bool) -> Unit {
+/// `bare` is for the first block of an item, whose text needs no paragraph. `whole` is for a first
+/// block that is not to go into the text it is pasted in, see `Imported::to_slice`.
+fn write_html_block(
+  out : StringBuilder,
+  block : Block,
+  bare~ : Bool,
+  whole~ : Bool,
+) -> Unit {
+  let whole = if whole { " data-whole=\"\"" } else { "" }
   let element = (name : String, more : String, text : Inlines) => {
     out.write_string("<\{name}\{more}>")
     write_html_inlines(out, text)
@@ -109,11 +120,11 @@ fn write_html_block(out : StringBuilder, block : Block, bare : Bool) -> Unit {
     Paragraph(text) =>
       if text.runs is [{ atom: Some(Picture(_)), .. }] {
         // Else it would be a picture block.
-        element("p", " data-inline=\"\"", text)
+        element("p", " data-inline=\"\"\{whole}", text)
       } else if bare && !text.is_empty() && !text.text.has_suffix("\n") {
         write_html_inlines(out, text)
       } else {
-        element("p", "", text)
+        element("p", whole, text)
       }
     Heading(level, text) => element("h\{level.to_int()}", "", text)
     Code(language, code) => {
@@ -150,6 +161,9 @@ fn write_html_block(out : StringBuilder, block : Block, bare : Bool) -> Unit {
 ///|
 fn write_html_picture(out : StringBuilder, picture : Picture) -> Unit {
   out.write_string("<img src=\"\{html_text(picture.url)}\"")
+  if Link::new(picture.url) is Some(link) && !link.is_absolute() {
+    out.write_string(" data-relative=\"\"")
+  }
   let put = (name : String, value : String) => {
     if !value.is_empty() {
       out.write_string(" \{name}=\"\{html_text(value)}\"")
@@ -168,6 +182,7 @@ fn write_html_inlines(out : StringBuilder, text : Inlines) -> Unit {
   if kept {
     out.write_string("<span style=\"white-space: pre-wrap\">")
   }
+  let mut open : Link? = None
   for run in text.runs {
     let ends = []
     let wrap = (start : String, name : String) => {
@@ -175,15 +190,22 @@ fn write_html_inlines(out : StringBuilder, text : Inlines) -> Unit {
       ends.push("</\{name}>")
     }
     let style = run.style
-    if style.link is Some(link) {
-      let title = if link.title.is_empty() {
-        ""
-      } else {
-        " title=\"\{html_text(link.title)}\""
+    // One link for all runs that have it, for it can be long.
+    if style.link != open {
+      if open is Some(_) {
+        out.write_string("</a>")
       }
-      // `read_html` drops the relative links of a page, for they lead nowhere outside of it.
-      let own = if link.is_absolute() { "" } else { " data-relative=\"\"" }
-      wrap("a href=\"\{html_text(link.url)}\"\{title}\{own}", "a")
+      open = style.link
+      if open is Some(link) {
+        let title = if link.title.is_empty() {
+          ""
+        } else {
+          " title=\"\{html_text(link.title)}\""
+        }
+        // `read_html` drops the relative links of a page, for they lead nowhere outside of it.
+        let own = if link.is_absolute() { "" } else { " data-relative=\"\"" }
+        out.write_string("<a href=\"\{html_text(link.url)}\"\{title}\{own}>")
+      }
     }
     if style.color is Some(ink) {
       wrap(
@@ -221,6 +243,9 @@ fn write_html_inlines(out : StringBuilder, text : Inlines) -> Unit {
     while ends.pop() is Some(end) {
       out.write_string(end)
     }
+  }
+  if open is Some(_) {
+    out.write_string("</a>")
   }
   if kept {
     out.write_string("</span>")

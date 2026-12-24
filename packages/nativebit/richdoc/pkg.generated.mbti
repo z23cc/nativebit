@@ -159,7 +159,9 @@ pub fn HeadingLevel::to_int(Self) -> Int32
 pub struct Imported {
   document : Document
   cut : Bool
+  // private fields
 }
+pub fn Imported::to_slice(Self) -> Slice
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Ink {
@@ -185,13 +187,14 @@ pub(all) enum Level {
   Item(UInt64, Marker)
 }
 
-#derive(Eq, @debug.Debug)
+#derive(@debug.Debug)
 pub struct Link {
   url : String
   title : String
 }
 pub fn Link::is_absolute(Self) -> Bool
 pub fn Link::new(String, title? : String) -> Self?
+pub impl Eq for Link
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ListKind {

@@ -23,8 +23,8 @@ fn check_html(document : Document) -> Unit raise {
 test "HTML out" {
   let cases = [
     ("a", "a"),
-    ("a⏎b", "<p>a</p><p>b</p>"),
-    ("a⏎", "<p>a</p><p><br></p>"),
+    ("a⏎b", "<p data-whole=\"\">a</p><p>b</p>"),
+    ("a⏎", "<p data-whole=\"\">a</p><p><br></p>"),
     ("# a", "<h1>a</h1>"),
     ("- a⏎b⏎⇥c", "<ul><li>a</li><li>b<ul><li>c</li></ul></li></ul>"),
     ("3. a⏎b", "<ol start=\"3\"><li>a</li><li>b</li></ol>"),
@@ -68,9 +68,59 @@ test "a document comes back from its HTML" {
     Code("a \"b\" <c>", "\n\na\n\n"),
     Code("c++", "</code></pre>"),
     Custom({ kind: "k\"", data: "{\"a\": \"<&>\"}\n\n", text: "a\n\tb", }),
+    Picture(Picture::new("images/a.png", alt="a")),
+    Paragraph(Inlines::atom(Picture(Picture::new("/a.png")))),
+    Paragraph(
+      Inlines::concat([
+        Inlines::new("a", style=relative),
+        Inlines::new("b", style={ ..relative, bold: true, }),
+      ]),
+    ),
   ]
   for body in odd {
     check_html(Document::new([Block::new(body)]))
+  }
+  let deep = Array::makei(max_levels, i => {
+    if i % 3 == 0 {
+      Level::Quote(100UL + i.to_uint64())
+    } else {
+      Item(100UL + i.to_uint64(), Ordered(2))
+    }
+  })
+  let text = Inlines::new("a", style={ ..relative, bold: true, code: true, })
+  let blocks = [Block::new(Paragraph(text), levels=deep), Block::new(Divider)]
+  check_html(Document::new(blocks))
+}
+
+///|
+test "what is copied is the same through HTML" {
+  let dice = Dice(93UL)
+  for _ in 0..<6000 {
+    let from = Editor::new(dice.document(1 + dice.below(5)))
+    random_select(dice, from)
+    let slice = from.copy()
+    let to = dice.document(1 + dice.below(3))
+    let (one, two) = (Editor::new(to), Editor::new(to))
+    random_select(dice, one)
+    two.state = one.state
+    let html = write_html(slice)
+    let did = one.now(Paste(slice))
+    let read = read_html(html, custom=_ => true)
+    let did_too = !slice.is_empty() && two.now(Paste(read.to_slice()))
+    if did != did_too || seen(one.document()) != seen(two.document()) {
+      fail("\n\{html}\nis\n\{two.draw()}\nand not\n\{one.draw()}")
+    }
+  }
+  // Lines from elsewhere go on in the line of the caret.
+  for
+    read in [
+      read_html("<p>a</p><p>b</p>"),
+      read_text("a\nb"),
+      read_markdown("a\n\nb"),
+    ] {
+    let editor = played("xy←")
+    assert_true(editor.now(Paste(read.to_slice())))
+    assert_eq(editor.draw(), "xa\nb|y")
   }
 }
 
@@ -176,6 +226,9 @@ test "nothing of a page that runs or leads elsewhere comes in" {
     ("<a href=\"file:///etc/passwd\">a</a><a href=\"/b\">b</a>", "ab"),
     ("<a data-relative href=\"javascript:x\">a</a>", "a"),
     ("<img onerror=\"x\" src=\"javascript:x\">a", "a"),
+    ("<img data-relative src=\"javascript:x\">a", "a"),
+    ("a<img src=\"https://a.b/c\" style=\"display: none\">b", "ab"),
+    ("a<img src=\"/c\">b", "ab"),
     (
       "<div data-custom=\"chart\" data-custom-data=\"x\">a chart</div>", "a chart",
     ),
@@ -227,6 +280,39 @@ test "HTML of any size and depth is read once" {
   let half = read_html("a👍", max_units=2)
   assert_true(half.cut)
   assert_eq(html_of(half.document), "a")
+  // Elements that are too deep leave what is in them, and their ends close nothing.
+  let deep = "<div>".repeat(max_open - 3) +
+    "<ul><li><div><div><b>x</b></div></div>y</li></ul>"
+  assert_eq(html_drawn(deep), "- |x\n  y")
+}
+
+///|
+test "a long address stands in a document only as often as there is room" {
+  let url = "https://a.b/" + "x".repeat(900000)
+  let runs = "a<b>a</b>".repeat(100000)
+  let label = "[a] **[a]** ".repeat(80000)
+  for
+    read in [
+      read_html("<a href='\{url}'>\{runs}</a>"),
+      read_html("<a href='\{url}'>\{"a ".repeat(500000)}</a>"),
+      read_html("<a href='\{url}'>\{"<p>a".repeat(15000)}</a>"),
+      read_markdown("[a]: \{url}\n\n\{label}"),
+      read_markdown("[a]: \{url}\n\n\{"![a] ".repeat(100000)}"),
+      read_markdown("[a]: \{url}\n\n\{"[a]\n\n".repeat(100000)}"),
+      read_markdown("[**a** \{"a **a** ".repeat(50000)}](\{url})"),
+      read_markdown(
+        "a|".repeat(128) +
+        "\n" +
+        "-|".repeat(128) +
+        "\n" +
+        "a|\n".repeat(300000),
+      ),
+    ] {
+    let most = 20000000
+    assert_true(write_json(read.document).length() < most)
+    assert_true(html_of(read.document).length() < most)
+    assert_true(markdown_of(read.document).length() < most)
+  }
 }
 
 ///|

@@ -70,19 +70,21 @@ let opened = Editor::new(@richdoc.read_json(saved))
 |---|---|---|---|
 | JSON | `write_json` | `read_json` | 全部，包括编号。用它保存文档 |
 | 改动的 JSON | `write_edits` | `read_edits` | 全部，用来发给协作者 |
-| HTML | `write_html` | `read_html` | 除编号外的全部，适合剪贴板 |
+| HTML | `write_html` | `read_html` | 除编号和[少数图片地址](#html)外的全部，适合剪贴板 |
 | Markdown | `write_markdown` | `read_markdown` | 见下文 |
 | 纯文本 | `write_text` | `read_text` | 文字、列表标记和引用标记。读入时每行是一个段落 |
 
-写出 HTML、Markdown 和纯文本时传入片段：`editor.copy()` 是选中的内容，`document.to_slice()` 是整个文档。粘贴时把读到的文档转成片段：
+写出 HTML、Markdown 和纯文本时传入片段：`editor.copy()` 是选中的内容，`document.to_slice()` 是整个文档。粘贴时用读取结果的 `to_slice()`：
 
 ```moonbit
 let read = @richdoc.read_html(html, custom=one => one.kind == "chart")
-editor.run(Paste(read.document.to_slice()), at_ms=now) |> ignore
+editor.run(Paste(read.to_slice()), at_ms=now) |> ignore
 if read.cut {
   // 告诉用户内容太长，只粘贴了开头。
 }
 ```
+
+来自其他应用的第一段文字会接在光标所在的段落里。从本编辑器复制的内容经过 HTML 后，粘贴结果与直接粘贴 `editor.copy()` 相同。
 
 ### 大小限制
 
@@ -97,13 +99,14 @@ if read.cut {
 `read_html` 可以直接读取来自网页的内容：
 
 - 脚本、样式表、框架和隐藏的元素连同内容一起丢弃。
-- 网页里的相对链接和不允许的链接只留下文字。图片只接受 `http` 和 `https` 地址，其他图片换成说明文字。
+- 网页里的相对链接和不允许的链接只留下文字。图片只接受 `http` 和 `https` 地址，其他图片换成说明文字。`write_html` 写出的相对地址可以读回，`data:` 等其他地址的图片不行。
+- 同一个超长地址被大量文字引用时，超出限额的部分只留下文字，避免文档膨胀。Markdown 也是如此。
 - `Custom` 块默认只留下文字，因为 `data` 可能由网页伪造。只对应用能安全解释的种类让 `custom` 返回 `true`。
 - 提及会原样读入，网页同样可以伪造。使用 `kind` 和 `id` 之前要自行核对。
-- 表格的每一行变成一个段落，单元格之间是制表符。
+- 表格的每一行变成一个段落，单元格之间是制表符。单元格里的多个段落会连成一行，所以用表格排版的邮件粘贴后可能只有一段。
 - 灰色和黑白的文字颜色会忽略，这样粘贴的文字能适应深色主题。
 
-读入时最多同时打开 64 层元素，更深的元素只留下内容。Word 的列表是带符号的段落，读入后仍是段落。
+读入时最多同时打开 128 层元素，更深的元素只留下内容。Word 的列表是带符号的段落，读入后仍是段落。
 
 ### Markdown
 

@@ -11,6 +11,24 @@ pub struct Imported {
   document : Document
   /// Whether the text was larger than the limits, so that its end is missing.
   cut : Bool
+  priv whole : Bool
+}
+
+///|
+/// What to paste of it. A paragraph at the start goes into the text at the caret, as people expect
+/// of lines from elsewhere. What `Editor::copy` gave comes through `write_html` as it was.
+pub fn Imported::to_slice(self : Imported) -> Slice {
+  let blocks = self.document.blocks
+  if self.whole {
+    { head: no_inlines, blocks, }
+  } else if blocks.length() > 1 &&
+    blocks[0].body is Paragraph(text) &&
+    blocks[0].levels.is_empty() &&
+    !text.is_empty() {
+    { head: text, blocks: ReadOnlyArray::from_array(blocks[1:]), }
+  } else {
+    self.document.to_slice()
+  }
 }
 
 ///|
@@ -52,12 +70,25 @@ priv struct Collector {
   blocks : Array[Block]
   mut serial : UInt64
   mut cut : Bool
+  /// Whether the first block is one of its own, see `Imported::to_slice`.
+  mut whole : Bool
   most : Int32
+  /// How much text all addresses may have together. One that stands once in the source can be in
+  /// each of many runs, so the document could be far larger than what it was read from.
+  mut link_units : Int32
 }
 
 ///|
-fn Collector::Collector(most : Int32) -> Collector {
-  { blocks: [], serial: 0UL, cut: false, most, }
+/// A collector for a text of `units`.
+fn Collector::Collector(most : Int32, units : Int32) -> Collector {
+  {
+    blocks: [],
+    serial: 0UL,
+    cut: false,
+    whole: false,
+    most,
+    link_units: units + 1000000,
+  }
 }
 
 ///|
@@ -81,8 +112,19 @@ fn Collector::add(
 }
 
 ///|
+/// Whether there is room for one more use of this address.
+fn Collector::affords(self : Collector, url : String, title : String) -> Bool {
+  let units = url.length() + title.length()
+  let fits = units <= self.link_units
+  if fits {
+    self.link_units -= units
+  }
+  fits
+}
+
+///|
 fn Collector::done(self : Collector) -> Imported {
-  { document: Document::new(self.blocks), cut: self.cut, }
+  { document: Document::new(self.blocks), cut: self.cut, whole: self.whole, }
 }
 
 ///|
@@ -130,7 +172,7 @@ pub fn read_text(
   max_blocks~ : Int32 = max_blocks,
 ) -> Imported {
   let (text, cut) = capped(text, max_units)
-  let out = Collector(max_blocks)
+  let out = Collector(max_blocks, text.length())
   for line in clean(text).split("\n") {
     out.add([][:], Paragraph(from_clean(line.to_owned(), plain_style)))
   }

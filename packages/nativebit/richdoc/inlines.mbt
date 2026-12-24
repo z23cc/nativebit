@@ -1,10 +1,17 @@
 ///|
 /// Where a link leads. `Link::new` is the only way to make one, so every link of a document, of a
 /// pasted text or of a file has a target that is safe to hand to a browser.
-#derive(Eq, Debug)
+#derive(Debug)
 pub struct Link {
   url : String
   title : String
+}
+
+///|
+/// Many runs share one link, whose address can be long.
+pub impl Eq for Link with fn equal(self, other) {
+  physical_equal(self, other) ||
+  (self.url == other.url && self.title == other.title)
 }
 
 ///|

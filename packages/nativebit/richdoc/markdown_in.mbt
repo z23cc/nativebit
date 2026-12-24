@@ -13,7 +13,7 @@ pub fn read_markdown(
   max_blocks~ : Int32 = max_blocks,
 ) -> Imported {
   let (text, cut) = capped(text, max_units)
-  let out = Collector(max_blocks)
+  let out = Collector(max_blocks, text.length())
   out.markdown_blocks(@markdown.parse(text).blocks, [])
   out.cut = out.cut || cut
   out.done()
@@ -32,16 +32,16 @@ fn Collector::markdown_blocks(
   for block in blocks {
     match block {
       Paragraph([Image({ link: None, .. } as image)]) =>
-        match picture_of(image) {
+        match self.picture_of(image) {
           Some(picture) => self.add(levels[:], Picture(picture))
           None => self.add(levels[:], Paragraph(Inlines::new(image.alt)))
         }
       Paragraph(inlines) =>
-        self.add(levels[:], Paragraph(from_markdown(inlines)))
+        self.add(levels[:], Paragraph(self.from_markdown(inlines)))
       Heading(level, inlines) =>
         self.add(
           levels[:],
-          Heading(HeadingLevel::of(level), from_markdown(inlines)),
+          Heading(HeadingLevel::of(level), self.from_markdown(inlines)),
         )
       Quote(blocks) =>
         self.markdown_blocks(blocks, [..levels, Quote(self.id())])
@@ -68,16 +68,21 @@ fn Collector::markdown_blocks(
           self.markdown_blocks(blocks, [..levels, Item(self.id(), marker)])
         }
       Code(code) => self.add(levels[:], Code(code.language, code.code))
-      Table(table) => self.add(levels[:], Custom(table_block(table)))
+      Table(table) => self.add(levels[:], Custom(self.table_block(table)))
       Rule => self.add(levels[:], Divider)
     }
   }
 }
 
 ///|
-fn from_markdown(inlines : Array[@markdown.Inline]) -> Inlines {
+fn Collector::from_markdown(
+  self : Collector,
+  inlines : Array[@markdown.Inline],
+) -> Inlines {
   let link_of = (link : @markdown.Link?) => {
-    link.bind(link => Link::new(link.url, title=link.title))
+    link
+    .filter(link => self.affords(link.url, link.title))
+    .bind(link => Link::new(link.url, title=link.title))
   }
   let out = InlinesBuilder()
   for one in inlines {
@@ -93,7 +98,7 @@ fn from_markdown(inlines : Array[@markdown.Inline]) -> Inlines {
         })
       Image(image) => {
         let style = { ..plain_style, link: link_of(image.link), }
-        match picture_of(image) {
+        match self.picture_of(image) {
           Some(picture) => out.add_atom(Picture(picture), style)
           None => out.add_text(image.alt, style)
         }
@@ -104,23 +109,27 @@ fn from_markdown(inlines : Array[@markdown.Inline]) -> Inlines {
 }
 
 ///|
-fn picture_of(image : @markdown.Image) -> Picture? {
+fn Collector::picture_of(self : Collector, image : @markdown.Image) -> Picture? {
+  if !self.affords(image.url, image.title) {
+    return None
+  }
   Link::new(image.url).map(link => {
     Picture::new(link.url, alt=image.alt, title=image.title)
   })
 }
 
 ///|
-fn table_block(table : @markdown.Table) -> Custom {
+fn Collector::table_block(self : Collector, table : @markdown.Table) -> Custom {
   let data = StringBuilder()
   let text = StringBuilder()
-  let columns = table.align.length()
+  // A row with fewer cells than the header stays short: many of them would fill up to far more
+  // text than there was.
   let row = (cells : Array[Array[@markdown.Inline]]) => {
-    for i in 0..<columns {
-      let cell = match cells.get(i) {
-        Some(inlines) => from_markdown(inlines)
-        None => no_inlines
-      }
+    if cells.is_empty() {
+      data.write_string("| ")
+    }
+    for i, inlines in cells {
+      let cell = self.from_markdown(inlines)
       data.write_string("| ")
       let written = markdown_inlines(cell, one_line=true, cell=true)
       if !written.is_empty() {

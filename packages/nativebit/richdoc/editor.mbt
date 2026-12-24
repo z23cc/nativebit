@@ -749,6 +749,7 @@ pub fn Editor::composition(self : Editor) -> (Pos, Pos)? {
 /// A composition goes on when its text is still as it was. Else it ends with the text that is there
 /// now, and `Update::composition_ended` says so.
 pub fn Editor::apply_remote(self : Editor, edits : Array[Edit]) -> Update? {
+  let was = self.state
   self.begin()
   guard self.attempt(() => {
     self.touch()
@@ -784,11 +785,21 @@ pub fn Editor::apply_remote(self : Editor, edits : Array[Edit]) -> Update? {
     rebase_entries(self.redos, others, redo=true)
   }
   self.state = { ..self.state, open: false, rule: false, }
-  if self.state.compose is Some(composing) &&
-    !self.blocks.has_text(composing.from, composing.to, composing.text) {
-    self.state = { ..self.state, compose: None, }
-    self.record({ ..composing.entry, kind: Typing, })
-    self.work.composition_ended = true
+  if self.state.compose is Some(composing) {
+    let { from, to, text, entry, .. } = composing
+    if !self.blocks.has_text(from, to, text) {
+      self.state = { ..self.state, compose: None, }
+      self.record({ ..entry, kind: Typing, })
+      self.work.composition_ended = true
+    } else if was.compose is Some({ from: old, .. }) &&
+      was.selection is Range(anchor, focus) {
+      // At an end of the composition the caret could stay with the text beside that.
+      let place = (pos : Pos) => {
+        ..from,
+        offset: from.offset + pos.offset - old.offset,
+      }
+      self.set_selection(Range(place(anchor), place(focus)))
+    }
   }
   self.finish(true)
 }

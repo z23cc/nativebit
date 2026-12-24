@@ -103,7 +103,10 @@ fn Slice::start(self : Slice, from : Gap, near : Pos) -> Pos {
 /// - In a block that comes back under the same id, and in the text where the edit starts, it stays
 ///   with what is the same at the start and the end. So a mark, another kind or a move of the block
 ///   does not touch it.
-/// - Otherwise it goes to the start of what was inserted or, with `after`, to its end.
+/// - In the text where the edit ends it stays with what is the same at the end, also when that is in
+///   another block now, as when code is joined to a paragraph.
+/// - Otherwise it goes to the start of what was inserted or, with `after`, to its end, before the
+///   text that is the same there.
 /// - The start of what was removed goes to the start and its end to the end. When nothing was
 ///   removed the two are one place, and `after` decides.
 pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
@@ -124,7 +127,7 @@ pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
     return if was.text == now.text || offset <= shared_ends(was, now).0 {
       pos
     } else {
-      self.collapse(after)
+      self.from_end(pos).unwrap_or(self.collapse(after))
     }
   }
   guard self.removed.blocks.iter().find_first(b => b.id == pos.text)
@@ -138,8 +141,36 @@ pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
       } else {
         { ..pos, offset: moved_in_text(old, new, pos.offset, after), }
       }
-    _ => self.collapse(after)
+    _ => self.from_end(pos).unwrap_or(self.collapse(after))
   }
+}
+
+///|
+/// Where a place before `to` is when the text from there to the end came back at the end of what was
+/// inserted.
+fn Edit::from_end(self : Edit, pos : Pos) -> Pos? {
+  guard self.to is At(to) && to.text == pos.text else { return None }
+  let back = to.offset - pos.offset
+  guard back <= self.tail() else { return None }
+  let end = self.inserted.end(self.from, self.near)
+  Some({ ..end, offset: end.offset - back, })
+}
+
+///|
+/// How much text at the end of what was removed came back at the end of what was inserted.
+fn Edit::tail(self : Edit) -> Int32 {
+  let last = (slice : Slice) => {
+    match slice.blocks.last() {
+      Some(block) => block.body.inlines()
+      None => Some(slice.head)
+    }
+  }
+  guard self.to is At(_) &&
+    last(self.removed) is Some(was) &&
+    last(self.inserted) is Some(now) else {
+    return 0
+  }
+  shared_end(was, was.length(), now, now.length())
 }
 
 ///|
@@ -187,7 +218,8 @@ fn moved_in_text(
 ///|
 fn Edit::collapse(self : Edit, after : Bool) -> Pos {
   if after {
-    self.inserted.end(self.from, self.near)
+    let end = self.inserted.end(self.from, self.near)
+    { ..end, offset: end.offset - self.tail(), }
   } else {
     self.inserted.start(self.from, self.near)
   }

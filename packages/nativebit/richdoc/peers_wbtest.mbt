@@ -118,6 +118,23 @@ test "where a peer changed the style that a step gave, it stays" {
 }
 
 ///|
+test "a caret in code keeps its text when a peer joins that to a paragraph" {
+  let pair = Pair("abc⏎code")
+  pair.a.pick((1, 0), (1, 0))
+  pair.run(true, SetKind(Code("")))
+  pair.a.pick((1, 2), (1, 2))
+  ignore(pair.go(true, editor => editor.compose("ni", caret=(2, 2), at_ms=0UL)))
+  pair.b.pick((0, 3), (0, 3))
+  pair.run(false, Delete)
+  assert_eq(pair.a.lines(), "abcconide")
+  assert_true(pair.a.is_composing())
+  assert_eq(pair.a.draw(), "abcconi|de")
+  ignore(pair.go(false, editor => editor.undo()))
+  assert_true(pair.a.is_composing())
+  assert_eq(pair.a.draw(), "abc\n`` coni|de")
+}
+
+///|
 test "a peer in the text of a composition ends it" {
   for
     one in (
@@ -152,6 +169,15 @@ test "a peer in the text of a composition ends it" {
   assert_eq(pair.a.lines(), "X你X")
   pair.undo()
   assert_eq(pair.a.lines(), "XX")
+  // The caret stays in it, also at its start.
+  let pair = Pair("ab")
+  pair.a.pick((0, 1), (0, 1))
+  ignore(pair.go(true, editor => editor.compose("ni", caret=(0, 0), at_ms=0UL)))
+  pair.b.pick((0, 1), (0, 1))
+  pair.typed(false, "X")
+  assert_eq(pair.a.draw(), "aX|nib")
+  pair.run(false, Enter)
+  assert_eq(pair.a.draw(), "aX\n|nib")
 }
 
 ///|

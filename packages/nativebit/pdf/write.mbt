@@ -2,6 +2,7 @@
 pub struct PreparedPdf {
   bytes : Bytes
   priv pages : Array[Page]
+  priv glyphs : Array[(String, String, Double, Double)]
 }
 
 ///|
@@ -250,6 +251,7 @@ pub fn PdfDocument::finish(doc : PdfDocument) -> PreparedPdf raise PdfError {
   guard w.buf.length() <= 67108864 else { raise Limit }
   {
     bytes: w.buf.to_bytes(),
+    glyphs,
     pages: doc.pages.map(p => { ..p, marks: p.marks.copy(), }),
   }
 }

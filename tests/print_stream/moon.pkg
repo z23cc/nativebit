@@ -1,0 +1,10 @@
+import {
+  "moonbitlang/core/async/fs",
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/pdf",
+  "z23cc/nativebit/engine",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

@@ -91,6 +91,7 @@ class BuildWindowsHostTests(unittest.TestCase):
             "nb_win_http.cpp",
             "nb_win_secrets.cpp",
             "nb_win_share.cpp",
+            "nb_win_print.cpp",
             "nb_win_alert.cpp",
             "nb_win_outline.cpp",
             "nb_win_effect.cpp",

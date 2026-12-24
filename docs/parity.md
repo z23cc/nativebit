@@ -223,7 +223,7 @@ moon run --target native apps/catalog_mac
 |---|---|---|
 | 打开链接 | 有 | `Links.open_url`，Web 需要用户手势 |
 | PDF | 有 | [多页矢量文档、文字子集和链接](pdf.md) |
-| 打印 | 部分 | [系统打印面板](pdf.md#系统打印)，macOS 和支持内置 PDF 查看器的 Web 浏览器 |
+| 打印 | 有 | [系统打印面板](pdf.md#系统打印)，macOS、Windows 和支持内置 PDF 查看器的 Web 浏览器 |
 | 文件 | 有 | [异步读写、分页目录、应用目录与监听](files.md)。Web 仅 OPFS，无监听 |
 | 子进程 | 有 | [参数、管道、退出码与进程树清理](system.md#子进程)。Web 不支持 |
 | 打开文件或文件夹 | 有 | `Links.open`，桌面 |

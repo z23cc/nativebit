@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 from build_windows_host import LIB, SYSTEM_LIBS
 
@@ -58,6 +59,17 @@ def main():
                         "packages/nativebit/platform/services/store"], cwd=root, check=True)
         probe = Path(cwd) / "secret.exe"
         if sys.platform == "win32":
+            # The D2D target only writes to memory, even if a real printer is installed.
+            subprocess.run(["moon", "run", "--target", "native", "tests/print_stream"], cwd=root, check=True)
+            (Path(cwd) / "pages.bin").write_bytes((root / "_build/pages.bin").read_bytes())
+            control = Path(cwd) / "control.exe"
+            subprocess.run(["cl", "/std:c++17", "/EHsc", "/MT", root / "tests/pdf_suite/stream.cpp",
+                            root / LIB, *SYSTEM_LIBS, "/Fe:" + str(control)], cwd=cwd, check=True)
+            subprocess.run([control], cwd=cwd, check=True, timeout=30)
+            with zipfile.ZipFile(Path(cwd) / "result.xps") as xps:
+                pages = [xps.read(f) for f in xps.namelist() if f.lower().endswith(".fpage")]
+                assert len(pages) == 2 and all(b"Path" in page for page in pages), xps.namelist()
+            print("D2D_PRINT_STREAM_PASS pages=2")
             compile_secret = ["cl", "/std:c++17", "/EHsc", "/MT", root / "tests/services/test_secrets.cpp",
                               root / LIB, *SYSTEM_LIBS, "/Fe:" + str(probe)]
         else:

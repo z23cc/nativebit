@@ -45,6 +45,7 @@ pub struct PreparedPdf {
   // private fields
 }
 pub fn PreparedPdf::count(Self) -> Int32
+pub fn PreparedPdf::vectors(Self) -> Bytes?
 
 // Type aliases
 pub type Outlines = (String, String, FixedArray[Double], Bool) -> FixedArray[Double]

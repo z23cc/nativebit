@@ -80,18 +80,22 @@ pub fn Panels::preview(_self : Panels) -> PreviewOp {
 }
 
 ///|
-#cfg(not(platform="windows"))
 #borrow(c, data)
 extern "C" fn print_pdf(c : FixedArray[Int64], data : Bytes) = "nb_print"
 
 ///|
 #cfg(platform="windows")
-pub fn Panels::printer(_self : Panels) -> @api.Printer {
-  @services.Op::absent()
+fn payload(pdf : @pdf.PreparedPdf) -> Bytes? {
+  pdf.vectors()
 }
 
 ///|
 #cfg(not(platform="windows"))
+fn payload(pdf : @pdf.PreparedPdf) -> Bytes? {
+  Some(pdf.bytes)
+}
+
+///|
 pub fn Panels::printer(self : Panels) -> @api.Printer {
   let bus = self.bus
   guard bus.handle != 0L && self.app != 0L else {
@@ -100,8 +104,11 @@ pub fn Panels::printer(self : Panels) -> @api.Printer {
   {
     status: () => Available,
     call: (pdf, done) => {
+      guard payload(pdf) is Some(data) else {
+        done(Err(Invalid))
+        return () => ()
+      }
       let send = (t : Int32) => {
-        let data = pdf.bytes
         print_pdf(
           [
             bus.handle,

@@ -1246,7 +1246,7 @@ pub fn Ui::wheel_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String,
 pub fn Ui::with_metrics(Self, @signal.Signal[Metrics]) -> Self
 pub fn Ui::with_theme(Self, @signal.Scope, () -> Theme) -> Self
 pub fn Ui::zoom_controls(Self, @signal.Scope, @signal.NodeHandle, UInt64, ZoomPan, enabled? : () -> Bool) -> @signal.NodeHandle
-pub fn Ui::zoom_pan(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, ZoomPan, (@signal.Scope, @signal.NodeHandle) -> Unit, size? : () -> (Float, Float), navigation_keys? : Bool, enabled? : () -> Bool, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::zoom_pan(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, ZoomPan, (@signal.Scope, @signal.NodeHandle) -> Unit, size? : () -> (Float, Float), extent? : () -> @nativebit.Rect, navigation_keys? : Bool, enabled? : () -> Bool, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WeekStart {
@@ -1272,10 +1272,11 @@ pub fn ZoomPan::actual_size(Self, center? : (Double, Double)) -> Unit
 pub fn ZoomPan::center(Self) -> Unit
 pub fn ZoomPan::fit(Self) -> Unit
 pub fn ZoomPan::is_fitted(Self) -> Bool
-pub fn ZoomPan::new(@signal.Scope, min? : Double, max? : Double, fitted? : Bool) -> Self
+pub fn ZoomPan::new(@signal.Scope, min? : Double, max? : Double, fitted? : Bool, loose? : Bool) -> Self
 pub fn ZoomPan::offset(Self) -> (Double, Double)
 pub fn ZoomPan::pan_by(Self, Double, Double) -> Bool
 pub fn ZoomPan::scale(Self) -> Double
+pub fn ZoomPan::show(Self, @nativebit.Rect) -> Unit
 pub fn ZoomPan::visible_rect(Self) -> @nativebit.Rect
 pub fn ZoomPan::zoom_by(Self, Double, center? : (Double, Double)) -> Unit
 pub fn ZoomPan::zoom_to(Self, Double, center? : (Double, Double)) -> Unit

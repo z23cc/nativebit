@@ -6,10 +6,10 @@ The [Signal driver](../../packages/nativebit/platform/web_signal/signal_driver.m
 
 | Generated entry | NBAX | Copy command completion | Additional entry requirements |
 |---|---:|---|---|
-| Counter | v6 | — | Shared host |
-| Gallery | v6 | — | Shared host |
-| Logviewer | v6 | `nb_wb_finish_copy` | Command bindings |
-| Explorer | v6 | `nb_wb_finish_copy` | Command bindings and [template exports](#5-explorer-template) |
+| Counter | v7 | — | Shared host |
+| Gallery | v7 | — | Shared host |
+| Logviewer | v7 | `nb_wb_finish_copy` | Command bindings |
+| Explorer | v7 | `nb_wb_finish_copy` | Command bindings and [template exports](#5-explorer-template) |
 
 The Web packages and `apps/web_workbench` compile with `supported_targets = "wasm-gc"` and `link: { "wasm-gc": { "use-js-builtin-string": true } }`.
 JS compiles the module with:
@@ -103,7 +103,7 @@ Each Web entry is a `wasm-gc` foreign library. It declares its own `#export_name
 
 Only the workbench uses the two demo surface arguments of `nb_wb_init`, `nb_wb_surface_dirty`, debug kinds `6–8`, `nb_wb_debug_last_clipboard` and `nb_wb_run_script`.
 
-A Signal entry owns one `@web_signal.SignalWebEntry[A]`. Its `nb_wb_input_settled() -> Int32` export identifies the entry and returns `1` unless a `Retry` holds a frame in flight. It reports NBAX `6` at index `4`. If the shell lacks the NBAX v2–v6 capability chain, `nb_wb_init` returns `4` without disturbing the active session. The key handler `nb_wb_push_key` returns the tier that took the key. Signal reports debug kinds `0–3`, `5`, `11`, `12` and `18–23`. See `templates/counter/web/main.mbt.in`.
+A Signal entry owns one `@web_signal.SignalWebEntry[A]`. Its `nb_wb_input_settled() -> Int32` export identifies the entry and returns `1` unless a `Retry` holds a frame in flight. It reports NBAX `7` at index `4`. If the shell lacks the NBAX v7 capability, `nb_wb_init` returns `4` without disturbing the active session. The key handler `nb_wb_push_key` returns the tier that took the key. Signal reports debug kinds `0–3`, `5`, `11`, `12` and `18–23`. See `templates/counter/web/main.mbt.in`.
 
 Signal apps that request a copy export `nb_wb_finish_copy`. The Signal Log viewer starts the write during the input event and forwards the result to `driver.finish_copy(...)`. It puts the session in `id_hi` so replies from an earlier session are ignored.
 
@@ -112,15 +112,15 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 `dispose()` is idempotent. It cancels the pending rAF, the ResizeObserver, the DPR media query and the font listener, calls `nb_wb_dispose`, disposes input and the ARIA mirror, and removes `debugGlobal`. After disposal, late input such as an asynchronous paste is dropped. A failed start disposes before it rejects.
 
 - `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[NBFP, NBEX, event ring, dispatch ledger, NBAX, wire ABI]`; others `0`).
-  The required values are `[1, 1, 1, 1, 6, 1]`. The JS host rejects a mismatched version or a missing `nb_wb_input_settled` export before initialization.
+  The required values are `[1, 1, 1, 1, 7, 1]`. The JS host rejects a mismatched version or a missing `nb_wb_input_settled` export before initialization.
 - `nb_wb_init(vw_pt: Float, vh_pt: Float, dpr: Float, primary_mod: Int32, shell_caps: Int32, ...) -> Int32`
-  The host sets all five NBAX capability bits (11–15) and passes the viewport, primary keyboard modifier and shell capabilities. A nonzero result fails initialization.
+  The host sets the NBAX v7 capability bit (16) and passes the viewport, primary keyboard modifier and shell capabilities. A nonzero result fails initialization.
 - `nb_wb_dispose() -> Int32`
   Releases the session's shapes and icons through the host and drops queued input. Repeated calls return `0`. A call made during a step returns `-1`.
 - `nb_wb_sync_input(now_ms: Double) -> Int32` (optional)
   Forward to `SignalWebEntry::sync_input`. After pointer down, Tab or AX focus, drain input and publish the new IME owner without drawing (`0`, or `-1` on reentry). The host waits for any active composition to end. Without this export only plain keystrokes can follow a focus change immediately.
 - `nb_wb_step(now_ms: Double, vw_pt: Float, vh_pt: Float, dpr: Float) -> Int32`
-  Drains input and updates the scene. The driver publishes NBAX v6 after an accepted frame. Zero means idle and a positive result requests another frame. Negative step results terminate the session.
+  Drains input and updates the scene. The driver publishes NBAX v7 after an accepted frame. Zero means idle and a positive result requests another frame. Negative step results terminate the session.
 - `nb_wb_needs_frame() -> Int32` (`0` or `1`).
 - `nb_wb_push_window_focus(focused: Int32) -> Unit`（Signal 可选，1 为获得焦点，0 为失去焦点）。画布、输入法文本框和无障碍镜像属于同一个窗口；在三者间移动焦点不发事件。
 - `nb_wb_push_pointer(x_pt: Float, y_pt: Float, phase: Int32, btn: Int32, mods: Int32, seq_id: Int32) -> Unit`
@@ -156,10 +156,20 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 
 ## 4. NBAX Versions and ARIA Mirror
 
-JS rejects packets that do not match the version negotiated at startup. NBFP and NBEX stay at version `1`. The Signal host negotiates v6 only. Earlier versions below document the evolution of the wire format and the low-level decoder.
+宿主仅接受 NBAX v7，启动时检查版本和能力位，解码时再次检查包头。NBFP 和 NBEX 仍为版本 1。固定包头为 32 字节，每个节点记录为 72 字节。按节点顺序把定长扩展紧接在所有记录后面，再接 UTF-16 字符串池。解码前累加各角色的扩展长度，所得终点必须等于 `str_pool_off`。没有扩展的 1,000 个节点仍占 72,032 字节，另计字符串。
 
-- v1 accepts roles `1..10` with a node flag mask of `0x3f`.
-- v2 accepts roles `1..14` with a node flag mask of `0x27f`. Only roles `11`, `13` and `14` can set `CHECKED` (`0x40`). Only enabled nodes with roles `11..14` can set `FOCUSABLE` (`0x200`), independently of `PRESS`. Bits 7, 8 and 10 are reserved in v2.
+记录偏移 56 的 `0x1c000` 为当前项，右移 14 位得到 0（无）、1（page）、2（step）、3（date）、4（true）。仅按钮、文本、链接、标签页和选项可用。偏移 60 和 64 为两个小端有符号整数。列表项、菜单项、标签页、选项用它们表示从 1 开始的序号与总数，均为 0 表示未知。树项在偏移 60 保留层级，在扩展中增加 8 字节序号与总数。对应属性为 `aria-current`、`aria-posinset` 和 `aria-setsize`。
+
+| 编号与角色 | 偏移 60、64 | 扩展 | ARIA |
+|---|---|---|---|
+| 37 Grid、38 Table | 总行数、总列数 | 无 | grid、table，aria-rowcount、aria-colcount |
+| 39 TableRow | 行号、0 | 无 | row，aria-rowindex |
+| 40 ColumnHeader | 行号、列号 | 12 字节，行跨度、列跨度、排序（0 无、1 升、2 降） | columnheader，aria-sort |
+| 41 RowHeader、42 Cell | 行号、列号 | 8 字节，行跨度、列跨度 | rowheader、cell 或 gridcell |
+| 43 MenuCheck、44 MenuRadio | 序号、总数 | 无 | menuitemcheckbox、menuitemradio，aria-checked。仅复选允许 0x20000 表示 mixed |
+| 45 SpinButton | 保留 | 32 字节，小端双精度当前值、下限、上限、步长 | spinbutton，aria-valuenow、aria-valuemin、aria-valuemax、aria-valuetext |
+
+标题和单元格均报告 `aria-rowindex`、`aria-colindex`、`aria-rowspan`、`aria-colspan`。坐标从 1 开始，跨度须大于零且不得越界。数值必须有限，当前值在上下限内，步长为正。
 
 | Role | ARIA role | `aria-checked` |
 | --- | --- | --- |
@@ -168,8 +178,7 @@ JS rejects packets that do not match the version negotiated at startup. NBFP and
 | 13 RadioButton | `radio` | `true`/`false` from `CHECKED` |
 | 14 Switch | `switch` | `true`/`false` from `CHECKED` |
 
-- v3 accepts roles `1..20` with a node flag mask of `0x7ff`. `CHECKED` keeps the v2 rule. `SELECTED` (`0x80`) is allowed only on roles `16` and `20`, `EXPANDED` (`0x100`) only on role `18`, and `ACTIVE` (`0x400`) only on enabled role `20`. `FOCUSABLE` is allowed only on enabled roles `11..14`, `16` and `18`.
-- In v3, roles `17` and `19` use `row_index` as a relation, not a position: `-1` means none; otherwise it must name an earlier node in the same snapshot, a `SELECTED` Tab (`16`) for a TabPanel and an `EXPANDED` ComboBox (`18`) for a ListBox. `decodeAx` reports it as `relation` and gives those nodes `rowIndex` `-1`. The wire adds no other topology rules; the app keeps options under their ListBox, tabs under their TabList and a single active option.
+- Roles `17` and `19` use `row_index` as a relation, not a position: `-1` means none; otherwise it must name an earlier node in the same snapshot, a `SELECTED` Tab (`16`) for a TabPanel and an `EXPANDED` ComboBox (`18`) for a ListBox. `decodeAx` reports it as `relation` and gives those nodes `rowIndex` `-1`. The wire adds no other topology rules; the app keeps options under their ListBox, tabs under their TabList and a single active option.
 
 | Role | ARIA role | State attribute |
 | --- | --- | --- |
@@ -201,9 +210,9 @@ the same modifiers and is claimed from the browser by the same rules:
 - Tab and Escape in a dialog, and Escape beside an open popover, address the layer and name no node.
 - When a key moves the runtime's focus, DOM focus follows to the newly focused element after the frame is accepted.
 
-### Modal dialogs, tooltips and status messages in v4
+### Modal dialogs, tooltips and status messages
 
-Version 4 keeps the v3 flag mask and all rules for roles `1..20`. Roles `21..23` allow only the `ENABLED` flag. They carry their text in the label and have no actions.
+Roles `21..23` allow only the `ENABLED` flag. They carry their text in the label and have no actions.
 
 | Role | ARIA role | Mirror behavior |
 | --- | --- | --- |
@@ -215,18 +224,18 @@ A Tooltip's `row_index` points to an earlier node with role `1..20`, or is `-1` 
 
 When DOM focus is inside a mirrored modal, the mirror forwards Tab, Shift+Tab and Escape to the runtime. It also forwards Enter and Space on pressable controls. During composition it leaves these keys to the IME. For users already focused in the mirror, DOM focus follows the accepted focus through modal entry, traversal and restoration. Canvas users keep their input path.
 
-Each v4 session keeps one visually hidden live region with `role="status"`, `aria-live="polite"` and `aria-atomic="true"`. After each accepted snapshot the mirror compares the first Status node with the last announcement. A nonempty label is announced when the packed ID or the text changes. Alternating a trailing U+00A0 ensures that repeated text under a new ID causes a DOM mutation. Hiding the status clears the live region and retains the last announced pair. Announcements use no timers and leave focus unchanged.
+每个 Status 节点独立维护一个隐藏的 `role="status"`、`aria-live="polite"` 区域。首次出现或文本变化时按树顺序更新，销毁时移除。
 
-### Invalid controls and error messages in v5
+### Invalid controls and error messages
 
-Version 5 keeps the record layout and expands the flag mask to `0xfff`. An invalid control
+An invalid control
 sets `0x800`, which the mirror maps to `aria-invalid="true"`. Role 24 (`ErrorMessage`)
 is passive and allows only the enabled bit. Its `row_index` identifies the invalid owner.
 The mirror links the owner to the message using `aria-errormessage`.
 
-### Links, sliders, headings and trees in v6
+### Links, sliders, headings and trees
 
-Version 6 keeps the record layout and the v5 rules for roles `1..24`. It adds roles `25..36`,
+Roles `25..36` use
 the flags `EXPANDABLE` (`0x1000`) and `STEPPABLE` (`0x2000`), and the actions Increment, Decrement
 and SetRange. Each new role has its own flag mask and `row_index` range:
 

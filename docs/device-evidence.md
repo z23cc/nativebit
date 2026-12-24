@@ -56,7 +56,7 @@ python3 scripts/build_android_spike.py --run-emu --serial DEVICE_SERIAL --lifecy
 
 在对应提交的 `check` 工作流中下载 `NativeBit-macos-ax-acceptance`。也可从源码根目录运行 `python3 -B scripts/package_macos_ax.py`，生成 `_build/dist/NativeBit-macos-ax-acceptance.zip`。包内包含同一架构的 `NativeBit-AX` 和 `NativeBit-Workbench`、构建记录、校验清单和[逐台操作记录表](macos-acceptance.md)。旧包若只含 AX 示例，请从对应提交构建工作台。
 
-`--check` 走 Signal 输入框、NBAX v6 与 AppKit 的实际发布和按钮回调，检查单行和多行字段的值、选区、错误帮助及双向关联。无效状态翻转的 `AXInvalidStatusChanged` 通知由原生桥接测试覆盖。实际朗读仍需按表检查。滚动中的候选窗另在工作台验证。
+`--check` 走 Signal 输入框、NBAX v7 与 AppKit 的实际发布和按钮回调，检查单行和多行字段的值、选区、错误帮助及双向关联。无效状态翻转的 `AXInvalidStatusChanged` 通知由原生桥接测试覆盖。实际朗读仍需按表检查。滚动中的候选窗另在工作台验证。
 
 ## Safari
 

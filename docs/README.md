@@ -13,7 +13,7 @@
 - 自绘标题栏可向桌面 `run_signal`、`SignalWindowManager::open` 或 `SignalHost::new` 传入 `unified_titlebar=true`。在布局绑定中读取 `let insets = driver.titlebar_insets()`，例如用 `max(insets.height, 36.0)` 保证最小高度。macOS 全屏时系统标题栏高度为 0。仅在系统标题栏高度内为 `safe_left` 和 `safe_right`（单位 pt）留白，系统按钮在右侧时预留右边距。
 - 手写标题栏可读取 `driver.draws_window_controls()` 判断是否需要绘制按钮。Windows 开启统一标题栏后由应用绘制按钮，`safe_right` 为 0。用 `driver.window_control(node, Maximize)` 等标记命中区域（`Minimize`、`Maximize`、`Close`），并在按钮点击时分别调用 `driver.minimize_window()`、`driver.toggle_maximize_window()`、`driver.close_window()`。关闭仍通过正常关闭请求。绑定 `driver.window_maximized()` 可切换还原图标。macOS 上操作对应最小化、缩放和关闭。Web 上操作和最大化状态均返回 `false`。
 - 用 `driver.window_drag_region(node)` 标记拖动区域。宿主按绘制顺序扣除后绘制的交互控件，模态层或点击外部关闭的浮层打开时暂停拖动。Web 的边距均为零，标记不触发窗口操作。`Ui::menu_bar` 自动监听 Windows 左 Alt 单键释放，进入菜单栏后再按 Alt 或 Escape 恢复原焦点。如需自定义，可用 `driver.on_alt_release(scope, handler)` 监听左 Alt 单键释放。重复注册返回 `false`，作用域销毁时自动注销。
-- 桌面端使用 `run_signal` 或 `run_signal_windows`。Web 使用 [SignalWebEntry](../packages/nativebit/platform/web_signal/entry.mbt)，与同一 SDK 的 JS 一起发布。宿主要求 NBAX v6。
+- 桌面端使用 `run_signal` 或 `run_signal_windows`。Web 使用 [SignalWebEntry](../packages/nativebit/platform/web_signal/entry.mbt)，与同一 SDK 的 JS 一起发布。宿主要求 NBAX v7。
 - 旧版阶段记录和示例保留历史接口。当前 API 以各包的 `pkg.generated.mbti` 和模板为准。
 
 ## 先选一个入口
@@ -81,8 +81,8 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 |---|---|---|
 | B1 · 响应式内核与宿主 ABI | `signal` 在保留式场景上提供细粒度响应式前端，包括条件渲染、`VirtualList` 和受管文本输入。`runtime_abi` 冻结宿主 ABI v1：句柄表、表单、行模板和 7 个生命周期原语 | 两个包的 `pkg.generated.mbti` |
 | B1 · `nb-tsx` 编译器 | Bun 编译受限 TSX，读取 `webbit-tsgen` 生成的契约或 Contract IR，输出 `app.bundle.js` 和 `row_templates.ir.json` | [nb-tsx 说明](../tools/nb-tsx/README.md)，`bun run tools/nb-tsx/verify.ts` |
-| B2 · macOS 运行时 | `packages/runtime/quickjs` 用加固的 QuickJS-NG 实现桌面 `BundlePort`。`platform/macos` 的 `SignalMacHost` 接入窗口，并从已接受的场景发布 NBAX v6 无障碍树 | 先运行 `bash packages/runtime/quickjs/build.sh`，再运行 `moon test --target native ./packages/runtime/quickjs` |
-| 1e · Windows Signal 宿主 | `signal_host` 是两个桌面共用的 Signal 窗口循环。`platform/windows/signal` 的 `run_signal` 经 D3D11/DirectWrite 提交帧，经 TSF 接入输入法，并通过 UIA 发布 NBAX v6 无障碍树，依赖链不含 `element`。`examples/signal_min` 是两端共用的最小应用和确定性检查 | `moon run --target native examples/signal_min_mac -- --check`；Windows 运行 `examples/signal_min_win -- --ci-smoke`，手工项见 [Signal 最小示例](windows-acceptance.md#signal-最小示例) |
+| B2 · macOS 运行时 | `packages/runtime/quickjs` 用加固的 QuickJS-NG 实现桌面 `BundlePort`。`platform/macos` 的 `SignalMacHost` 接入窗口，并从已接受的场景发布 NBAX v7 无障碍树 | 先运行 `bash packages/runtime/quickjs/build.sh`，再运行 `moon test --target native ./packages/runtime/quickjs` |
+| 1e · Windows Signal 宿主 | `signal_host` 是两个桌面共用的 Signal 窗口循环。`platform/windows/signal` 的 `run_signal` 经 D3D11/DirectWrite 提交帧，经 TSF 接入输入法，并通过 UIA 发布 NBAX v7 无障碍树，依赖链不含 `element`。`examples/signal_min` 是两端共用的最小应用和确定性检查 | `moon run --target native examples/signal_min_mac -- --check`；Windows 运行 `examples/signal_min_win -- --ci-smoke`，手工项见 [Signal 最小示例](windows-acceptance.md#signal-最小示例) |
 | B2 · Web 运行时 | `platform/web_signal` 提供 `SignalWebDriver`。`startTsxApp` 在浏览器挂载编译好的包，`connectSse` 接入带鉴权的 fetch SSE | [Web TSX 冒烟示例](../examples/web_tsx_smoke/README.md)，`node platform/web_signal/js/test_tsx_web_host.mjs` |
 
 QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。`scripts/check_js_runtime_isolation.py` 检查零 JS 制品不会引入它。

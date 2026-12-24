@@ -1,0 +1,5 @@
+// What an app writes for the GPU: a function over numbers, kept as arithmetic.
+import {
+  "moonbitlang/core/math",
+  "z23cc/nativebit" @nb,
+}

@@ -1,0 +1,5 @@
+// Effects that hosts draw in their tests, and what their pictures have to be. No app needs this.
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/effect",
+}

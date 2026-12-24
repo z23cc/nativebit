@@ -1,0 +1,25 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/effect/samples"
+
+import {
+  "z23cc/nativebit/effect",
+}
+
+// Values
+pub fn samples() -> Array[Sample]
+
+pub let side : Int32
+
+// Errors
+
+// Types and methods
+pub struct Sample {
+  name : String
+  effect : @effect.Effect
+  block : FixedArray[Float]
+}
+pub fn Sample::fault(Self, FixedArray[Byte]) -> String?
+
+// Type aliases
+
+// Traits

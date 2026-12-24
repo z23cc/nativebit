@@ -1,0 +1,96 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/effect"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+}
+
+// Values
+pub let max_effect_inputs : Int32
+
+pub let max_effect_ops : Int32
+
+// Errors
+
+// Types and methods
+type Effect
+pub fn Effect::block(Self, Int32, Int32, Double, Double, Array[EffectInput]) -> FixedArray[Float]
+pub fn Effect::edge(Self, FixedArray[Float], Int32) -> String?
+pub fn Effect::error(Self) -> String?
+pub fn Effect::misfit(Self, Array[EffectInput]) -> String?
+pub fn Effect::moves(Self) -> Bool
+pub fn Effect::new((Point) -> V4) -> Self
+pub fn Effect::ops(Self) -> Int32
+pub fn Effect::pixels(Self, FixedArray[Float], nudge? : Int32) -> FixedArray[Byte]
+pub fn Effect::source(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EffectInput {
+  Number(Double)
+  Place(Double, Double)
+  Color(@nativebit.Color)
+}
+
+pub(all) struct F(Double)
+pub fn F::abs(Self) -> Self
+pub fn F::atan2(Self, Self) -> Self
+pub fn F::below(Self, Self) -> Self
+pub fn F::clamp(Self, Self, Self) -> Self
+pub fn F::cos(Self) -> Self
+pub fn F::exp(Self) -> Self
+pub fn F::floor(Self) -> Self
+pub fn F::fract(Self) -> Self
+pub fn F::hash(Self, Self) -> Self
+pub fn F::ln(Self) -> Self
+pub fn F::max(Self, Self) -> Self
+pub fn F::min(Self, Self) -> Self
+pub fn F::mix(Self, Self, Self) -> Self
+pub fn F::pick(Self, Self, Self) -> Self
+pub fn F::pow(Self, Self) -> Self
+pub fn F::sin(Self) -> Self
+pub fn F::smoothstep(Self, Self, Self) -> Self
+pub fn F::sqrt(Self) -> Self
+pub impl Add for F
+pub impl Div for F
+pub impl Mul for F
+pub impl Neg for F
+pub impl Sub for F
+
+type Point
+pub fn Point::color(Self) -> V4
+pub fn Point::number(Self) -> F
+pub fn Point::place(Self) -> V2
+pub fn Point::scale(Self) -> F
+pub fn Point::size(Self) -> V2
+pub fn Point::time(Self) -> F
+pub fn Point::uv(Self) -> V2
+
+pub(all) struct V2 {
+  x : F
+  y : F
+}
+pub fn V2::clouds(Self, Int32) -> F
+pub fn V2::dot(Self, Self) -> F
+pub fn V2::length(Self) -> F
+pub fn V2::new(F, F) -> Self
+pub fn V2::noise(Self) -> F
+pub fn V2::scale(Self, F) -> Self
+pub impl Add for V2
+pub impl Mul for V2
+pub impl Sub for V2
+
+pub(all) struct V4 {
+  r : F
+  g : F
+  b : F
+  a : F
+}
+pub fn V4::mix(Self, Self, F) -> Self
+pub fn V4::of(@nativebit.Color) -> Self
+pub fn V4::rgb(F, F, F) -> Self
+pub fn V4::with_alpha(Self, F) -> Self
+
+// Type aliases
+
+// Traits

@@ -156,6 +156,7 @@ REQUIRED = {
     "docs/math.md",
     *(f"packages/nativebit/diagram/{name}" for name in ("moon.pkg", "reader.mbt", "flowchart.mbt", "layout.mbt", "draw.mbt", "view.mbt")),
     "docs/diagram.md",
+    *(f"packages/nativebit/effect/{name}" for name in ("moon.pkg", "number.mbt", "vector.mbt", "effect.mbt", "print.mbt", "run.mbt")),
     "packages/nativebit/widgets/command_registry.mbt",
     *(f"packages/nativebit/widgets/{name}.mbt" for name in ("data_grid", "grid_resize", "date_picker", "form")),
     "packages/nativebit/widgets/inspector_panel.mbt",

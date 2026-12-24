@@ -63,6 +63,10 @@ struct Readable {
     double best=HUGE_VAL;
     for (auto &b:doc->boxes) {
       float py=p->y+y;
+      if (p->x+x>=b.x && p->x+x<b.x+b.w && py>=b.y && py<b.y+b.h) {
+        *out=at(b.start);
+        return true;
+      }
       auto d=std::hypot(p->x+x-b.caret,py-std::clamp(py,b.y,b.y+b.h));
       if (d<best) { best=d; *out=at(b.start); }
     }

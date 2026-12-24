@@ -81,7 +81,7 @@ extern "C" {
 uint64_t nb_host_dialog_begin(int64_t h,int64_t win,uint32_t kind,const uint8_t *spec,int n) {
   auto app=application(h);
   auto w=window(win);
-  if (!app || !w || w->app!=app || kind<1 || kind>3 || !spec || n<16 ||
+  if (!app || !w || w->panel || w->app!=app || kind<1 || kind>3 || !spec || n<16 ||
       read_wire<uint32_t>(spec)!=0x4e424447 || read_wire<uint32_t>(spec+4)!=1) return 0;
   auto flags=read_wire<uint32_t>(spec+8),extensions=read_wire<uint32_t>(spec+12);
   if (flags>1 || extensions>128) return 0;

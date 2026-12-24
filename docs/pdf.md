@@ -26,6 +26,8 @@ macOS 入口用 [系统面板](system.md)的 `panels.printer()`，通过 PDFKit 
 
 Web 打印时，离屏框架在发起下一次打印、两分钟超时或会话结束时释放，避免浏览器提前发送 `afterprint` 导致内容丢失。
 
+Linux 用 GTK 4.14 打印对话框，把已准备的 PDF 写入打印流。提交表示流已写完，不保证纸张已输出。测试覆盖模拟打印门户的取消，未连接打印机。
+
 Windows 入口同样用 `panels.printer()`。在单独的 STA 线程显示 PrintDlgEx，沿用设备设置生成打印票据。Direct2D 根据同一份 `PreparedPdf` 冻结的图元列表绘制每页，文字复用原始字形轮廓。显示列表上限 64 MiB，超出时返回 Invalid。此端口不接收外部 PDF，不会从文件重新解析图元。
 
 ## 阅读 PDF

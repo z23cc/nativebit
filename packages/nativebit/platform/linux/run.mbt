@@ -122,9 +122,13 @@ fn open(
     window_id: id,
     port: @binding.SignalWinWindow::new(win),
     dialogs: Dialogs::{ app, win, },
-    show: () => win.show(),
+    show: () => {
+      win.install_popups(req.host)
+      win.show()
+    },
     metrics,
     step: sig => {
+      win.sync_popups()
       live[id] = sig
       sig.step_paced(
         shaper,

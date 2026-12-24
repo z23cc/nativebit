@@ -71,7 +71,7 @@
 | Tabs、Nav list | 有 | `tabs` 支持 `vertical=true`，上下键切换、Home/End 跳转。另有 `Ui::nav_list` |
 | Dialog、Alert dialog | 有 | `dialog`、`Ui::alert_dialog` |
 | Popover、Tooltip、Menu、Context menu | 有 | `popover`、`tooltip`、`menu`、`context_menu` |
-| 独立弹窗 | 有 | [弹层与菜单](headless.md#弹层与菜单)在 macOS 和 Windows 使用不抢焦点的子窗口，按锚点所在屏幕的工作区布局。Web 仍在窗内绘制 |
+| 独立弹窗 | 有 | [弹层与菜单](headless.md#弹层与菜单)在 macOS 和 Windows 使用不抢焦点的子窗口，按锚点所在屏幕的工作区布局。Linux 使用 [GTK 弹层](linux.md)。Web 仍在窗内绘制 |
 | Command | 有 | `command_palette` 支持分组、隐藏关键词、禁用与勾选、应用搜索和保留旧结果。注册表用 `CommandRegistry::palette`，见[命令](actions.md) |
 | Callout、Empty state | 有 | `Ui::callout`、`Ui::empty_state` |
 | Skeleton | 有 | `Ui::skeleton`，传入 `motion` 时有流光，看不见时休眠，减少动态效果时静止 |
@@ -287,7 +287,7 @@ moon run --target native apps/catalog_mac
 
 在支持弹层的桌面窗口中，从 `z23cc/nativebit/platform/services/spelling` 取得 `let port = @spelling.desktop(ui.driver)`。对 `text_input` 返回的单行或多行节点调用 `ui.spellcheck(field, port)`。富文本见[编辑器](rich-editor.md)。默认不启用，密码框和代码编辑器不接入。SDK 不附带词典。
 
-macOS 交给 NSSpellChecker，Windows 在后台线程调用 ISpellChecker。停笔 260 毫秒后只检查变动的段落，每个编辑器每帧最多提交一段。单段超过 32,768 个 UTF-16 单位时跳过，单个节点最多画 1,024 处。当前输入的词和组字不画红色波浪线。右键点错词先列建议，再列「忽略」和「学习拼写」。忽略只在这个编辑器生效，只有选择学习才会写入系统用户词典。
+macOS 交给 NSSpellChecker，Windows 在后台线程调用 ISpellChecker，Linux 按需加载 Enchant 2。停笔 260 毫秒后只检查变动的段落，每个编辑器每帧最多提交一段。单段超过 32,768 个 UTF-16 单位时跳过，单个节点最多画 1,024 处。当前输入的词和组字不画红色波浪线。右键点错词先列建议，再列「忽略」和「学习拼写」。忽略只在这个编辑器生效，只有选择学习才会写入系统用户词典。
 
 Web 入口导入 `z23cc/nativebit/platform/web_services/spelling` 为 `@spelling`，把下面的 `setup` 传给 `startApp`。两种检查可单独开启。
 

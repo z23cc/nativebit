@@ -119,11 +119,7 @@ struct Tray {
     push(3,row.id,0);
     auto role=row.kind ? row.kind : row.flags>>4;
     if (role==1) {
-      auto &l=app->ledger;
-      auto token=l.next++;
-      Payload p{{0,NB_DISPATCH_CHAN_HOST_CMD,0,token},{NB_HOST_CMD_APP_QUIT_REQUESTED,0,0,0}};
-      p.number=token;
-      l.entries.emplace(token,std::move(p));
+      quitRequest(app);
     } else if (role==2 || role==21) {
       for (auto &[_,w]:app->windows)
         (role==2 ? gtk_window_minimize : gtk_window_unminimize)(w->shell);

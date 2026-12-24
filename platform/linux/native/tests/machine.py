@@ -14,6 +14,21 @@ loop = GLib.MainLoop()
 
 
 def call(conn, sender, path, iface, method, params, reply):
+    if method == "PreparePrint":
+        options = params.unpack()[-1]
+        request = "/org/freedesktop/portal/desktop/request/" + sender[1:].replace(".", "_") + "/" + options["handle_token"]
+        reply.return_value(GLib.Variant("(o)", (request,)))
+        bus.emit_signal(sender, request, "org.freedesktop.portal.Request", "Response",
+                        GLib.Variant("(ua{sv})", (1, {})))
+        return
+    if method == "ComposeEmail":
+        options = params.unpack()[1]
+        if "body" in options:
+            assert options["body"] == "draft"
+        else:
+            fds = reply.get_message().get_unix_fd_list()
+            assert fds.get_length() == 1 and options["attachment_fds"] == [0]
+        return reply.return_value(GLib.Variant("(o)", ("/fixture",)))
     if method == "GetSessionByPID":
         return reply.return_value(GLib.Variant("(o)", (session,)))
     if method == "Inhibit" and path == manager:
@@ -51,6 +66,10 @@ register("/org/freedesktop/UPower", power, values={"OnBattery": ("b", True)})
 register("/org/freedesktop/UPower/devices/DisplayDevice", power + ".Device",
          values={"IsPresent": ("b", True), "Percentage": ("d", 63.0)})
 register(screen, saver, {"Inhibit": ("ss", "u"), "UnInhibit": ("u", "")})
-for key in [login, power, saver, "org.nativebit.TestReady"]:
+register("/org/freedesktop/portal/desktop", "org.freedesktop.portal.Print",
+         {"PreparePrint": (["s", "s", "a{sv}", "a{sv}", "a{sv}"], "o")}, {"version": ("u", 3)})
+register("/org/freedesktop/portal/desktop", "org.freedesktop.portal.Email",
+         {"ComposeEmail": (["s", "a{sv}"], "o")})
+for key in [login, power, saver, "org.freedesktop.portal.Desktop", "org.nativebit.TestReady"]:
     Gio.bus_own_name_on_connection(bus, key, Gio.BusNameOwnerFlags.NONE, None, None)
 loop.run()

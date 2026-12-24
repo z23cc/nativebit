@@ -220,6 +220,8 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/settings` 为 `@web_sett
 
 `Click(rect)` 和 `Secondary(rect)` 与 `Restore` 同坐标，macOS 用点，Windows 用像素。找到 bounds 与图标相交的显示器，靠上时用图标底边作窗口顶边，靠下时用顶边减窗口高度，再用 Restore 将窗口限制在工作区。Windows 的 WindowSetting 新增 `Taskbar(false)` 隐藏任务栏按钮。带系统标题栏的窗口会改用较小的工具窗口标题栏，建议配合无边框窗口使用。
 
+Linux 通过 StatusNotifierItem 接收点击位置，桌面未给出图标大小，按点定位。X11 可以用 Restore 移动窗口，Wayland 由合成器安排位置。详见 [Linux 桌面](linux.md)。
+
 菜单栏应用把 nativebit.json 的 `app.accessory` 设为 true，macOS 包写入 LSUIElement。开发运行时在 services 中显式调用 `accessory(h)`。这类应用不显示 Dock 图标，也不进入 Cmd+Tab 列表。
 
 ## 启动菜单与最近文档

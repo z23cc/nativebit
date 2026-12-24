@@ -7,7 +7,7 @@ struct PointerCapture {
   GdkCursor *cursor=nullptr;
   Ledger *ledger=nullptr;
   unsigned window=0,generation=0,timeout=0;
-  bool granted=false;
+  bool granted=false,warping=false;
   Display *x=nullptr;
   int savedX=0,savedY=0;
   float centerX=0,centerY=0;
@@ -51,12 +51,15 @@ struct PointerCapture {
     if (!gtk_widget_compute_point(area,GTK_WIDGET(gtk_widget_get_native(area)),&zero,&origin)) return;
     centerX=gtk_widget_get_width(area)/2;
     centerY=gtk_widget_get_height(area)/2;
+    warping=true;
     XWarpPointer(x,None,gdk_x11_surface_get_xid(surface),0,0,0,0,
                  (origin.x+centerX)*scale,(origin.y+centerY)*scale);
     XFlush(x);
   }
   void motion(float px,float py) {
-    if (!x || (px==centerX && py==centerY)) return;
+    if (!x) return;
+    if (px==centerX && py==centerY) { warping=false; return; }
+    if (warping) return;
     send(1,px-centerX,py-centerY);
     warp();
   }
@@ -142,7 +145,7 @@ struct PointerCapture {
       if (gen==generation && window==w->id) release();
       return true;
     }
-    if (!gen || generation || !gtk_window_is_active(w->shell) || w->dragging) return false;
+    if (!gen || generation || !gtk_window_is_active(w->shell) || w->dragging || !w->planes.empty()) return false;
     generation=gen;
     window=w->id;
     area=GTK_WIDGET(w->area);

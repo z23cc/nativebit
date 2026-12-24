@@ -11,9 +11,13 @@ constexpr const char *presentFragment = R"glsl(#version 300 es
 precision highp float;
 in vec2 uv;
 uniform highp sampler2D frame;
+uniform vec4 backdrop[3];
 out vec4 pixel;
 void main() {
   vec4 c = texture(frame,uv);
+  vec2 pos = uv*vec2(textureSize(frame,0));
+  bool inside = all(greaterThanEqual(pos,backdrop[0].xy)) && all(lessThan(pos,backdrop[0].zw));
+  c += (inside ? backdrop[1] : backdrop[2])*(1.0-c.a);
   vec3 rgb = clamp(c.rgb/max(c.a,1e-6),0.0,1.0);
   rgb = mix(1.055*pow(rgb,vec3(1.0/2.4))-0.055,12.92*rgb,lessThanEqual(rgb,vec3(0.0031308)));
   pixel = vec4(rgb*c.a,c.a);
@@ -21,7 +25,84 @@ void main() {
 )glsl";
 
 struct Paste;
-struct Window {
+struct Window;
+static void hints(Window *);
+struct Presenter {
+  App *app;
+  int w,h;
+  Presenter(App *a,int x,int y):app(a),w(x),h(y) {}
+  std::unique_ptr<Target> target;
+  GLuint present = 0;
+  GLint location=-1;
+  float backdrop[12]{};
+  GLsync fence = nullptr;
+#ifdef NB_LINUX_TEST
+  uint32_t samples[2]{}, mismatches = 0;
+#endif
+
+  void wait() {
+    if (!fence) return;
+    glWaitSync(fence,0,GL_TIMEOUT_IGNORED);
+    glDeleteSync(fence);
+    fence = nullptr;
+  }
+
+  void signal() {
+    fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+    glFlush();
+  }
+
+  static gboolean render(GtkGLArea *, GdkGLContext *context, Presenter *win) {
+    auto &t = win->target;
+    auto &gpu = win->app->device;
+    // A resize requests a render before the new viewport event has reached the driver.
+    if (!t || !t->accepted || t->w!=win->w || t->h!=win->h || t->generation != gpu.generation ||
+        !gpu.desktop || !gdk_gl_context_is_shared(context,gpu.desktop)) return FALSE;
+    if (!win->present) {
+      win->present=program(presentVertex,presentFragment);
+      if (win->present) win->location=glGetUniformLocation(win->present,"backdrop");
+    }
+    if (!win->present) return FALSE;
+    win->wait();
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glUseProgram(win->present);
+    glUniform4fv(win->location,3,win->backdrop);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,t->image.texture);
+    glDrawArrays(GL_TRIANGLES,0,3);
+#ifdef NB_LINUX_TEST
+    GLint viewport[4];
+    glGetIntegerv(GL_VIEWPORT,viewport);
+    if (viewport[2]!=t->w || viewport[3]!=t->h) {
+      ++win->mismatches;
+      std::fprintf(stderr,"viewport %dx%d for %dx%d frame\n",viewport[2],viewport[3],t->w,t->h);
+    }
+    glReadPixels(1,viewport[3]-2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,win->samples);
+    glReadPixels(1,1,1,1,GL_RGBA,GL_UNSIGNED_BYTE,win->samples+1);
+#endif
+    glBindTexture(GL_TEXTURE_2D,0);
+    win->signal();
+    return TRUE;
+  }
+
+  ~Presenter() {
+    if (app->device.current()) {
+      wait();
+      glDeleteProgram(present);
+    }
+  }
+};
+
+struct Plane;
+struct Window : Presenter {
+  std::vector<std::shared_ptr<Plane>> planes;
+  int staged=0,closing=0;
+  void listenPointer(GtkWidget *widget);
+  int maxW=0,maxH=0;
+  double aspect=0;
+  bool aux=false,holes=false,blur=false;
+  GCancellable *panel=nullptr;
   Paste *paste=nullptr;
   void cancelPaste();
   void readClipboard(uint64_t token=0);
@@ -40,17 +121,13 @@ struct Window {
   void queueAction(GtkWidget *,uint32_t,const std::string &value={});
   Ime ime{};
   std::vector<float> drag;
-  App *app;
   uint32_t id, generation = 1;
   GtkWindow *shell = nullptr;
   GtkGLArea *area = nullptr;
-  int w, h, minW = 0, minH = 0;
+  int minW = 0, minH = 0;
   float scale = 1;
   bool edited = false, initial = true;
   std::string title;
-  std::unique_ptr<Target> target;
-  GLuint present = 0;
-  GLsync fence = nullptr;
   unsigned tick = 0, active[3]{};
   double zoom=1;
   void releasePointer();
@@ -60,28 +137,14 @@ struct Window {
   void process(const Key &);
   void key(GtkEventControllerKey *,guint,guint,GdkModifierType,bool);
   void pointer(GtkEventController *,unsigned,unsigned,float,float);
-#ifdef NB_LINUX_TEST
-  uint32_t samples[2]{}, mismatches = 0;
-#endif
-
-  Window(App *host, int width, int height) : app(host), id(host->nextWindow++), w(width), h(height) {}
-
-  void wait() {
-    if (!fence) return;
-    glWaitSync(fence,0,GL_TIMEOUT_IGNORED);
-    glDeleteSync(fence);
-    fence = nullptr;
-  }
-
-  void signal() {
-    fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
-    glFlush();
-  }
+  Window(App *host, int width, int height) : Presenter(host,width,height), id(host->nextWindow++) {}
 
   ~Window() {
     if (!shell) return;
+    planes.clear();
     releasePointer();
     app->cancelDialogs(id);
+    if (panel) g_cancellable_cancel(panel);
     syncing=true;
     for (auto peer:peers) g_signal_handlers_disconnect_by_data(peer,this);
     g_object_set_data(G_OBJECT(shell),"nb-window",nullptr);
@@ -94,10 +157,6 @@ struct Window {
     }
     ime.detach();
     app->windows.erase(id);
-    if (app->device.current()) {
-      wait();
-      glDeleteProgram(present);
-    }
     gtk_window_destroy(shell);
     app->ledger.close(id);
   }
@@ -121,45 +180,29 @@ struct Window {
     w = x;
     h = y;
     scale = s;
+    if (maxW || aspect) hints(this);
     ++generation;
     app->ledger.signal(id,4,w,h,scale);
   }
 
-  static gboolean render(GtkGLArea *, GdkGLContext *context, Window *win) {
-    auto &t = win->target;
-    auto &gpu = win->app->device;
-    // A resize requests a render before the new viewport event has reached the driver.
-    if (!t || !t->accepted || t->w!=win->w || t->h!=win->h || t->generation != gpu.generation ||
-        !gpu.desktop || !gdk_gl_context_is_shared(context,gpu.desktop)) return FALSE;
-    if (!win->present) win->present = program(presentVertex,presentFragment);
-    if (!win->present) return FALSE;
-    win->wait();
-    glDisable(GL_BLEND);
-    glDisable(GL_SCISSOR_TEST);
-    glUseProgram(win->present);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D,t->image.texture);
-    glDrawArrays(GL_TRIANGLES,0,3);
-#ifdef NB_LINUX_TEST
-    GLint viewport[4];
-    glGetIntegerv(GL_VIEWPORT,viewport);
-    if (viewport[2]!=t->w || viewport[3]!=t->h) {
-      ++win->mismatches;
-      std::fprintf(stderr,"viewport %dx%d for %dx%d frame\n",viewport[2],viewport[3],t->w,t->h);
-    }
-    glReadPixels(1,viewport[3]-2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,win->samples);
-    glReadPixels(1,1,1,1,GL_RGBA,GL_UNSIGNED_BYTE,win->samples+1);
-#endif
-    glBindTexture(GL_TEXTURE_2D,0);
-    win->signal();
-    return TRUE;
-  }
-
   bool create(const uint8_t *name, int n, Window *owner) {
     shell = GTK_WINDOW(gtk_window_new());
+    g_object_set_data(G_OBJECT(shell),"nb-window",this);
     if (n) title.assign(reinterpret_cast<const char *>(name),n);
     updateTitle();
-    if (owner) gtk_window_set_transient_for(shell,owner->shell);
+    if (owner) {
+      aux=true;
+      gtk_window_set_transient_for(shell,owner->shell);
+      gtk_widget_set_focusable(GTK_WIDGET(shell),false);
+    }
+    auto d=gtk_widget_get_display(GTK_WIDGET(shell));
+    if (!g_object_get_data(G_OBJECT(d),"nb-style")) {
+      auto css=gtk_css_provider_new();
+      gtk_css_provider_load_from_string(css,"window.nativebit-clear, popover.nb-plane > contents {"
+          "padding:0; margin:0; border:none; border-radius:0; box-shadow:none; background:transparent; }");
+      gtk_style_context_add_provider_for_display(d,GTK_STYLE_PROVIDER(css),GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+      g_object_set_data_full(G_OBJECT(d),"nb-style",css,g_object_unref);
+    }
 
     area = GTK_GL_AREA(gtk_gl_area_new());
     gtk_gl_area_set_allowed_apis(area,GDK_GL_API_GLES);
@@ -177,7 +220,7 @@ struct Window {
       gtk_overlay_add_overlay(GTK_OVERLAY(overlay),access);
       gtk_window_set_child(shell,overlay);
     } else gtk_window_set_child(shell,GTK_WIDGET(area));
-    g_signal_connect(area,"render",G_CALLBACK(render),this);
+    g_signal_connect(area,"render",G_CALLBACK(render),static_cast<Presenter *>(this));
     g_signal_connect(area,"resize",G_CALLBACK(+[](GtkGLArea *,int,int,Window *win) {
       win->resize();
     }),this);
@@ -206,6 +249,7 @@ Window *window(int64_t handle) { return reinterpret_cast<Window *>(handle); }
 } // namespace
 
 #include "nb_pointer.inc"
+#include "nb_shell.inc"
 void Window::releasePointer() { if (capture.area==GTK_WIDGET(area)) capture.release(); }
 
 int64_t nb_host_window_create_ex(int64_t handle, uint32_t role, uint32_t policy, uint32_t owner,
@@ -226,7 +270,18 @@ int64_t nb_host_window_create(int64_t app, const uint8_t *title, int n, int w, i
 }
 
 void nb_host_window_destroy(int64_t handle) { delete window(handle); }
-void nb_host_window_show(int64_t handle) { gtk_window_present(window(handle)->shell); }
+void nb_host_window_show(int64_t handle) {
+  auto w=window(handle);
+  if (w->aux) {
+    if (auto d=xdisplay(w)) {
+      XSetWindowAttributes attrs{};
+      attrs.override_redirect=True;
+      XChangeWindowAttributes(d,gdk_x11_surface_get_xid(native(w)),CWOverrideRedirect,&attrs);
+    }
+    gtk_widget_set_visible(GTK_WIDGET(w->shell),true);
+  } else gtk_window_present(w->shell);
+  if (w->maxW || w->aspect) hints(w);
+}
 uint32_t nb_host_window_id(int64_t handle) { return window(handle)->id; }
 int64_t nb_host_window_resource_domain(int64_t handle) { return reinterpret_cast<int64_t>(window(handle)->app); }
 int32_t nb_host_window_is_key(int64_t handle) { return gtk_window_is_active(window(handle)->shell); }
@@ -249,8 +304,19 @@ int32_t nb_host_window_submit_ext(int64_t handle, const uint8_t *base, int n, co
   auto &t = win->target;
   if (!t || t->w != win->w || t->h != win->h)
     t.reset(new (std::nothrow) Target{win->app->device,win->app->book,win->w,win->h});
-  int status = nb_host_offscreen_submit_ext(reinterpret_cast<int64_t>(t.get()),base,n,side,len);
+  int status;
+  if ((win->holes || win->blur) && t) {
+    Packet packet;
+    status=validate(base,n,side,len,packet);
+    if (status==NB_SUBMIT_ACCEPTED) {
+      if (win->blur) linearColor(win->backdrop+8,packet.header.clear_rgba,1);
+      packet.header.clear_rgba=0;
+      try { status=t->submit(packet); }
+      catch (const std::bad_alloc &) { return NB_SUBMIT_RETRY; }
+    }
+  } else status=nb_host_offscreen_submit_ext(reinterpret_cast<int64_t>(t.get()),base,n,side,len);
   if (status == NB_SUBMIT_ACCEPTED && t->painted) {
+    if (win->holes) hitRegion(win);
     win->signal();
     gtk_gl_area_queue_render(win->area);
   }
@@ -278,6 +344,10 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const 
     GdkRectangle r{};
     gdk_monitor_get_geometry(monitor,&r);
     for (int i : {0,4}) { v[i]=r.x; v[i+1]=r.y; v[i+2]=r.width; v[i+3]=r.height; }
+    if (GDK_IS_X11_MONITOR(monitor)) {
+      gdk_x11_monitor_get_workarea(monitor,&r);
+      v[4]=r.x; v[5]=r.y; v[6]=r.width; v[7]=r.height;
+    }
     v[8]=id+1;
     v[9]=gdk_monitor_get_scale(monitor);
     v[10]=id==0;
@@ -292,10 +362,15 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const 
     case 1: {
       auto surface = gtk_native_get_surface(GTK_NATIVE(shell));
       std::fill(v,v+14,0.);
+      int x,y;
+      origin(win,x,y);
+      auto scale=gdk_surface_get_scale(surface);
+      v[0]=x/scale; v[1]=y/scale;
       v[2]=win->w/win->scale;
       v[3]=win->h/win->scale;
       v[4]=win->minW;
       v[5]=win->minH;
+      v[6]=win->maxW; v[7]=win->maxH; v[8]=win->aspect;
       v[9]=gtk_window_get_resizable(shell);
       v[10]=gtk_window_is_fullscreen(shell);
       v[11]=surface && (gdk_toplevel_get_state(GDK_TOPLEVEL(surface)) & GDK_TOPLEVEL_STATE_MINIMIZED);
@@ -304,8 +379,24 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const 
     }
     case 2: win->title=utf8(name,n); win->updateTitle(); break;
     case 3: win->edited=v[0]!=0; win->updateTitle(); break;
+    case 5: {
+      auto d=xdisplay(win);
+      if (!d) return 0;
+      auto scale=gdk_surface_get_scale(native(win));
+      gtk_window_set_default_size(shell,std::ceil(v[2]),std::ceil(v[3]));
+      if (win->initial) gtk_widget_set_size_request(GTK_WIDGET(win->area),win->minW,win->minH);
+      XMoveResizeWindow(d,gdk_x11_surface_get_xid(native(win)),std::lround(v[0]*scale),
+          std::lround(v[1]*scale),std::lround(v[2]*scale),std::lround(v[3]*scale));
+      XFlush(d);
+      break;
+    }
     case 6:
-      if (v[2] || v[3] || v[4] || !(v[0]>=0 && v[0]<=1e6 && v[1]>=0 && v[1]<=1e6)) return 0;
+      for (int i=0;i<5;++i) if (!(v[i]>=0 && v[i]<=1e6)) return 0;
+      if ((v[2] || v[3] || v[4]) && !xdisplay(win)) return 0;
+      win->maxW=std::ceil(v[2]);
+      win->maxH=std::ceil(v[3]);
+      win->aspect=v[4];
+      hints(win);
       win->minW=std::ceil(v[0]);
       win->minH=std::ceil(v[1]);
       gtk_widget_set_size_request(GTK_WIDGET(win->area),win->initial ? std::max(win->w,win->minW) : win->minW,
@@ -314,6 +405,21 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const 
     case 7: gtk_window_set_resizable(shell,v[0]!=0); break;
     case 8: (v[0] ? gtk_window_fullscreen : gtk_window_unfullscreen)(shell); break;
     case 9: (v[0] ? gtk_window_minimize : gtk_window_unminimize)(shell); break;
+    case 11: return stateHint(win,"_NET_WM_STATE_ABOVE",v[0]!=0);
+    case 12: return stateHint(win,"_NET_WM_STATE_STICKY",v[0]!=0);
+    case 13:
+      if (win->blur && v[0]) return 0;
+      if (win->holes==(v[0]!=0)) return 1;
+      win->holes=v[0]!=0;
+      if (!win->holes) gdk_surface_set_input_region(native(win),nullptr);
+      transparent(win);
+      break;
+    case 14: return roleAction(win,int(v[0]));
+    case 15:
+      if (!xdisplay(win)) return 0;
+      gdk_x11_surface_set_skip_taskbar_hint(native(win),v[0]==0);
+      break;
+    case 22: return material(win,v);
     case 23: return capture.change(win,uint32_t(v[0]),v[1]!=0);
     case 10: (v[0] ? gtk_window_maximize : gtk_window_unmaximize)(shell); break;
     default: return 0;

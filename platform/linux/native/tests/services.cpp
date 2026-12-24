@@ -85,6 +85,7 @@ static void dialogs(int64_t app,int64_t win) {
 }
 
 #include "launch.h"
+#include "panels.h"
 static unsigned shown,closed;
 static void method(GDBusConnection *,const char *,const char *,const char *,const char *name,
                    GVariant *params,GDBusMethodInvocation *inv,void *) {
@@ -200,6 +201,8 @@ int main(int argc,char **argv) {
   preferences(app);
   tray(app);
   services(app);
+  spelling();
+  panels(app,win);
   machine(app);
   dialogs(app,win);
   nb_launch_close();

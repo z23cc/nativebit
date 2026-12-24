@@ -43,7 +43,12 @@ tar -xzf ../examples.tar.gz -C ..
 
 ## 桌面能力与验证范围
 
-- 窗口使用 GTK 装饰。Wayland 无法自由定位顶层窗口，不提供不激活的辅助面板或系统菜单栏。暂不支持音视频播放、嵌入原生视图、自动更新，不需要 GStreamer。
+- 窗口使用 GTK 装饰。弹层用 GtkPopover，不抢主窗口的键盘焦点。需要读取下层背景时退回窗内绘制。菜单栏在窗内，右键点击可拖动区域可以请求系统窗口菜单。没有 macOS 式全局菜单栏。
+- X11 可按工作区恢复窗口、定位托盘窗口、显示不激活的辅助面板，向窗口管理器请求置顶、跨桌面显示、隐藏任务栏按钮、最大尺寸和宽高比。管理器可忽略这些提示。Wayland 由合成器决定顶层位置、层级、辅助面板焦点和弹层翻转，工作区按整屏估算，不提供上述 X11 控制。两端都可按帧的透明像素设置输入区域，会增加读回成本。
+- X11 只在窗口管理器声明 KDE 模糊区域协议时请求背景模糊，不和透明穿透共用。Wayland 和不支持协议的桌面使用应用的实色回退。未在实际 KWin 会话验证模糊效果。
+- 提示框使用 GTK，提示音由桌面决定。分享通过 Email 门户打开邮件草稿，仅支持正文、链接或本地普通文件，需要用户自行发送。打印把已准备的 PDF 交给 GTK 4.14 打印对话框。无系统取色器和快速预览。
+- 拼写检查按需加载 Enchant 2，缺少库或词典时不标错。英语词典示例为 Ubuntu 的 `libenchant-2-2 hunspell-en-us`、Fedora 的 `enchant2 hunspell-en-US` 和 Arch 的 `enchant hunspell-en_us`。
+- 暂不支持音视频播放、嵌入原生视图、自动更新，不需要 GStreamer。
 - GdkPixbuf 在线程池中解码 PNG、JPEG、GIF 和系统支持的 WebP，按 JPEG 的 EXIF 方向旋转。Ubuntu 的 WebP 加载器是 `webp-pixbuf-loader`。GIF 由系统合成。APNG、动态 WebP 共用 Windows 的分帧代码，在工作线程合成并缓存局部帧。AVIF 只解第一帧，需要可选的 `libavif-gdk-pixbuf` 加载器。符号图标从当前 GTK 主题读取，缺失时沿用矢量回退。可安装 Adwaita 主题和 SVG 加载器。
 - `Ui::effect` 在共享的 EGL 上下文中后台编译，失败时保留填充。像素图支持最近邻放大。
 - 触控板捏合通过 GTK 传递，Ctrl 加滚轮使用共享的缩放逻辑。X11 指针锁用鼠标抓取和重新居中，位移受桌面加速设置影响。Wayland 要求合成器同时支持 pointer constraints 和 relative pointer，可能需要点击授权，1.5 秒未授权会报告拒绝。CI 用嵌套 Weston 验证锁定，未在实体触控板验证。

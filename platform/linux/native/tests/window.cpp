@@ -7,6 +7,11 @@
 #include <string>
 #include <cstdio>
 
+extern "C" void nb_popup_screen(int64_t,float,float,float *);
+extern "C" int nb_popup_stage_plane(int64_t,int,float,float,float,float,int,const uint8_t *,int,const uint8_t *,int);
+extern "C" void nb_popup_finish(int64_t,int);
+bool nb_test_position(int64_t,float,float);
+uint32_t nb_test_plane(int64_t);
 uint32_t nb_test_presented(int64_t,int);
 
 template<class F> void until(F condition) {
@@ -86,6 +91,7 @@ static void ime(int64_t app,int64_t handle,GObject *keys) {
 }
 
 #include "transfer.h"
+#include <X11/Xatom.h>
 #include "capture.h"
 static void input(int64_t app, int64_t win, GtkWindow *top) {
   NbDispatchEntry events[64]{};
@@ -285,7 +291,7 @@ int main(int argc,char **argv) {
   auto id = nb_host_window_id(window);
   double v[14]{};
   assert(id && nb_host_window_op(app,0,0,v,nullptr,0) && v[2]>0 && v[9]>=1);
-  assert(!nb_host_window_op(app,id,11,v,nullptr,0));
+  assert(bool(nb_host_window_op(app,id,11,v,nullptr,0))==GDK_IS_X11_DISPLAY(gdk_display_get_default()));
   uint16_t name[] = {'T','e','s','t'};
   assert(nb_host_window_op(app,id,2,v,name,4));
   v[0] = 1;
@@ -346,6 +352,98 @@ int main(int argc,char **argv) {
     g_object_unref(top);
     return 0;
   }
+  auto x11=GDK_IS_X11_DISPLAY(gdk_display_get_default());
+  auto focus=gtk_window_get_focus(top);
+  double options[14]={100,80,800,600,1.5};
+  auto op=[&](int k){ return nb_host_window_op(app,id,k,options,nullptr,0); };
+  assert(bool(op(6))==x11);
+  if (x11) {
+    XSizeHints hints;
+    long mask;
+    assert(XGetWMNormalHints(gdk_x11_display_get_xdisplay(gdk_display_get_default()),
+           gdk_x11_surface_get_xid(gtk_native_get_surface(GTK_NATIVE(top))),&hints,&mask));
+    assert((hints.flags&PAspect) && (hints.flags&PMaxSize) && hints.max_width==800*scale);
+    assert(op(1) && options[6]==800 && options[8]==1.5);
+    std::fill(options,options+14,0.);
+    assert(op(6));
+  }
+  options[0]=1;
+  assert(!op(22));
+  if (x11) {
+    auto d=gdk_x11_display_get_xdisplay(gdk_display_get_default());
+    auto key=XInternAtom(d,"_KDE_NET_WM_BLUR_BEHIND_REGION",False);
+    XChangeProperty(d,DefaultRootWindow(d),XInternAtom(d,"_NET_SUPPORTED",False),XA_ATOM,32,
+                    PropModeReplace,reinterpret_cast<unsigned char *>(&key),1);
+    options[3]=0xffffffff;
+    assert(op(22) && submit()==NB_SUBMIT_ACCEPTED);
+    until([&]{return (nb_test_presented(window,1)>>24)==31;});
+    options[0]=0;
+    assert(op(22) && submit()==NB_SUBMIT_ACCEPTED);
+    until([&]{return nb_test_presented(window,1)==h.clear_rgba;});
+  }
+  float screen[8]{};
+  nb_popup_screen(window,0,0,screen);
+  assert(screen[2]>0 && screen[3]>0 && screen[7]==scale);
+  auto panel=frame;
+  panel.h.viewport_w_px=120*scale;
+  panel.h.viewport_h_px=60*scale;
+  panel.h.clear_rgba=0xff6f3720;
+  panel.q.w=panel.h.viewport_w_px;
+  panel.q.h=panel.h.viewport_h_px/2;
+  panel.q.fill_rgba=0xffe7c143;
+  auto stage=[&](int i,int passive=0) {
+    return nb_popup_stage_plane(window,i,32,48,screen[5],screen[6],passive,
+        reinterpret_cast<uint8_t *>(&panel),sizeof(panel),nullptr,0);
+  };
+  assert(!stage(1) && stage(0));
+  auto pop=gtk_widget_get_first_child(gtk_window_get_child(top));
+  assert(GTK_IS_POPOVER(pop) && !gtk_widget_get_mapped(pop));
+  nb_popup_finish(window,1);
+  until([&]{ return nb_test_plane(window)==panel.q.fill_rgba; });
+  assert(gtk_widget_get_mapped(pop) && gtk_window_get_focus(top)==focus);
+  auto child=gtk_popover_get_child(GTK_POPOVER(pop));
+  assert(gtk_widget_get_width(child)==120);
+  auto controllers=gtk_widget_observe_controllers(child);
+  for (unsigned i=0;i<g_list_model_get_n_items(controllers);++i) {
+    auto c=g_list_model_get_item(controllers,i);
+    if (GTK_IS_EVENT_CONTROLLER_MOTION(c)) g_signal_emit_by_name(c,"motion",7.,9.);
+    g_object_unref(c);
+  }
+  g_object_unref(controllers);
+  assert(nb_test_position(window,39,57));
+  if (x11 && g_getenv("NB_POPUP_PNG")) {
+    auto d=gdk_x11_display_get_xdisplay(gdk_display_get_default());
+    auto xid=gdk_x11_surface_get_xid(gtk_native_get_surface(GTK_NATIVE(pop)));
+    auto end=g_get_monotonic_time()+200000;
+    while (g_get_monotonic_time()<end) { g_main_context_iteration(nullptr,FALSE); g_usleep(1000); }
+    XWindowAttributes a;
+    assert(XGetWindowAttributes(d,xid,&a));
+    auto image=XGetImage(d,xid,0,0,a.width,a.height,AllPlanes,ZPixmap);
+    auto pix=gdk_pixbuf_new(GDK_COLORSPACE_RGB,FALSE,8,a.width,a.height);
+    for (int y=0;y<a.height;++y) for (int x=0;x<a.width;++x) {
+      auto rgb=XGetPixel(image,x,y);
+      auto dest=gdk_pixbuf_get_pixels(pix)+gdk_pixbuf_get_rowstride(pix)*y+x*3;
+      dest[0]=rgb>>16; dest[1]=rgb>>8; dest[2]=rgb;
+    }
+    assert(gdk_pixbuf_save(pix,g_getenv("NB_POPUP_PNG"),"png",nullptr,nullptr));
+    g_object_unref(pix);
+    XDestroyImage(image);
+  }
+  assert(stage(0,1));
+  nb_popup_finish(window,1);
+  panel.h.magic=0;
+  assert(!stage(0));
+  nb_popup_finish(window,0);
+  assert(!gtk_widget_get_first_child(gtk_window_get_child(top)));
+  options[0]=1;
+  assert(op(13) && submit()==NB_SUBMIT_ACCEPTED);
+  until([&]{ return nb_test_presented(window,1)==0; });
+  options[0]=0;
+  assert(op(13) && submit()==NB_SUBMIT_ACCEPTED);
+  until([&]{ return nb_test_presented(window,1)==h.clear_rgba; });
+  options[0]=27;
+  assert(op(14));
+  puts("LINUX_PLANES_PASS");
   input(app,window,top);
   dragFiles(app,window,top);
   g_object_unref(top);

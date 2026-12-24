@@ -10,7 +10,7 @@ static HWND panelWindow(int64_t app, uint32_t id) {
   auto win = ctx->windows.find(id);
   return win == ctx->windows.end() ? nullptr : win->second->hwnd;
 }
-#else
+#elif defined(__APPLE__)
 #import "../macos/native/nb_internal.h"
 #import <AppKit/AppKit.h>
 static inline NSWindow *panelWindow(int64_t app, uint32_t wid) {

@@ -122,6 +122,7 @@ fn Ui::text_input_with(
   let field = self.driver
     .mount_text_field(sc, row, key, buffer, style=text_style(), layout=box)
     .unwrap()
+  self.driver.lookup_title(sc, field, () => self.word(LookUp, "Look Up"))
   field.bind_paint(() => {
     let style = self.palette
       .get()

@@ -24,6 +24,7 @@ fn Fx::selection_line(
 ///|
 /// The deterministic shaper advances 6 pt per Latin letter at 10 pt.
 fn selectable_fx(
+  language~ : String = "en",
   follow~ : () -> Unit = () => (),
   on_copy? : (@signal.ClipboardResult) -> Unit,
   menu~ : Bool = true,
@@ -35,15 +36,17 @@ fn selectable_fx(
   @engine.DeterministicMetricsShaper,
 ) raise {
   let f = layered_fx()
-  let area = f.ui.selectable(
-    f.scope,
-    f.root,
-    10UL,
-    menu~,
-    on_copy?,
-    copy_label="Duplicate",
-    select_all_label="Everything",
-  )
+  let area = f.ui
+    .with_words(@widgets.words_for_language(() => language))
+    .selectable(
+      f.scope,
+      f.root,
+      10UL,
+      menu~,
+      on_copy?,
+      copy_label="Duplicate",
+      select_all_label="Everything",
+    )
   let plain = f.selection_line(area.node, "one two")
   let rich = f.ui.rich_text(
     f.scope,

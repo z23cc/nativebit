@@ -895,6 +895,7 @@ pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::list_cursor(Self, VirtualListHandle) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
 pub fn SceneDriver::lock_pointer(Self, NodeHandle, (Float, Float) -> Unit, (LockResult) -> Unit, on_button? : (@engine.PointerPhase, @engine.PointerButton) -> Unit, on_wheel? : (Float, Float) -> Unit) -> Bool
+pub fn SceneDriver::lookup_title(Self, Scope, NodeHandle, () -> String) -> Unit
 pub fn SceneDriver::mark_link(Self, NodeHandle) -> Bool
 pub fn SceneDriver::minimize_window(Self) -> Bool
 pub fn SceneDriver::mount_code_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle, code? : () -> Array[@engine.TextRun], line_numbers? : () -> @nativebit.Color, tab_inserts? : Bool, on_edit_op? : (@engine.EditOp) -> Unit, keys? : () -> Array[(UInt32, () -> Unit)]) -> (NodeHandle, NodeHandle)?
@@ -988,7 +989,7 @@ pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?, rich? : () -> Cl
 pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_data_writer(Self, ((Bytes, String, String, (CopyResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
-pub fn SceneDriver::set_dictionary(Self, (String, Float, Float, UInt32, Float, Bool) -> Unit) -> Unit
+pub fn SceneDriver::set_dictionary(Self, (String, Float, Float, UInt32, Float, String) -> Unit) -> Unit
 pub fn SceneDriver::set_double_click_interval_ns(Self, UInt64) -> Unit
 pub fn SceneDriver::set_drag_writer(Self, ((Int32, Bytes, String, String) -> Int32)?) -> Unit
 pub fn SceneDriver::set_draws_window_controls(Self, Bool) -> Unit

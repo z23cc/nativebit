@@ -1,9 +1,26 @@
 ///|
-/// Install the system dictionary. The last argument asks for a native context menu.
+pub fn SceneDriver::lookup_title(
+  self : SceneDriver,
+  sc : Scope,
+  node : NodeHandle,
+  title : () -> String,
+) -> Unit {
+  if self.lookup_titles is Some(register) {
+    register(sc, pack_id(node.id()), title)
+  }
+}
+
+///|
+/// Install the system dictionary before mounting any controls. The last argument is the native menu caption, empty for a direct lookup.
 pub fn SceneDriver::set_dictionary(
   self : SceneDriver,
-  show : (String, Float, Float, UInt32, Float, Bool) -> Unit,
+  show : (String, Float, Float, UInt32, Float, String) -> Unit,
 ) -> Unit {
+  let labels : Map[UInt64, () -> String] = Map([])
+  self.lookup_titles = Some((sc, key, title) => {
+    labels[key] = title
+    sc.on_cleanup(() => labels.remove(key))
+  })
   self.dictionary = Some((x, y) => {
     let top = self.hit_accepted(x, y, false)
     guard top.is_present() &&
@@ -70,7 +87,14 @@ pub fn SceneDriver::set_dictionary(
     let (_, scale) = at.map.scale()
     Some(menu => {
       if scene.is_valid(id) {
-        show(term, x, y, face, size * Float::from_double(scale.abs()), menu)
+        let title = if !menu {
+          ""
+        } else if labels.get(pack_id(id)) is Some(t) {
+          t()
+        } else {
+          "Look Up"
+        }
+        show(term, x, y, face, size * Float::from_double(scale.abs()), title)
       }
     })
   })

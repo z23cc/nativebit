@@ -1,6 +1,6 @@
 ///|
 test "dictionary uses the selected text or the word with its own size" {
-  let (f, region, r, _, shaper) = selectable_fx()
+  let (f, region, r, _, shaper) = selectable_fx(language="zh-CN")
   let calls = []
   let x = r.x + 2
   let y = r.y + 2
@@ -9,11 +9,17 @@ test "dictionary uses the selected text or the word with its own size" {
     calls.push((word, size, menu))
   })
   f.driver.push_scroll(x, y, 0, 0, mods=0x0800U) |> ignore
-  assert_true(calls == [("one", 10.0, false)])
+  assert_true(calls == [("one", 10.0, "")])
   region.select_all()
   f.frame_with(shaper)
   f.driver.push_pointer(x, y, Down, button=Secondary)
   f.frame_with(shaper)
+  f.frame_with(shaper)
+  assert_true(
+    ax_view(f.driver.encode_ax_packet_v7(1U).unwrap()).any(r => {
+      r.role == 9U && r.label == "查询"
+    }),
+  )
   f.click_key(@widgets.menu_item_key(0x53454C4D454E55UL, 0x4C4F4F4BUL))
   f.frame_with(shaper)
   assert_eq(calls.length(), 2)
@@ -39,5 +45,21 @@ test "system dictionary accepts plain fields only" {
     f.driver.push_scroll(r.x + 2, r.y + 2, 0, 0, mods=0x0800U) |> ignore
   }
   assert_eq(calls.length(), 2)
-  assert_true(calls == [("apple", true), ("apple", false)])
+  assert_true(calls == [("apple", "Look Up"), ("apple", "")])
+}
+
+///|
+test "the native field menu follows the language of its UI" {
+  let labels = []
+  for tag in ["zh-CN", "de"] {
+    let f = layered_fx()
+    let ui = f.ui.with_words(@widgets.words_for_language(() => tag))
+    let b = @signal.TextBuffer::new(f.scope, initial="apple pie")
+    f.driver.set_dictionary((_, _, _, _, _, label) => labels.push(label))
+    let node = ui.text_input(f.scope, f.root, 123UL, b)
+    f.frame()
+    let r = f.scene().abs_rect(node.id()).unwrap()
+    f.driver.push_pointer(r.x + 5, r.y + r.h / 2, Down, button=Secondary)
+  }
+  assert_eq(labels, ["查询", "Nachschlagen"])
 }

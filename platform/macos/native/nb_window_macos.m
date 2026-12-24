@@ -5870,18 +5870,21 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
     if (!w) return 0;
     if (op == 24 && len > 0) {
       NSPoint point = NSMakePoint(v[0], v[1]);
-      NSString *word = [NSString stringWithCharacters:text length:len];
+      if (!(v[4] >= 1 && v[4] <= len)) return 0;
+      NSUInteger n = (NSUInteger)v[4];
+      NSString *word = [NSString stringWithCharacters:text length:n];
+      NSString *caption = [NSString stringWithCharacters:text+n length:len-n];
       NSFont *font = CFBridgingRelease(nb_create_face_font(ctx.app, (uint32_t)v[2], v[3]));
       if (!font) return 0;
       NSAttributedString *entry = [[NSAttributedString alloc] initWithString:word attributes:@{NSFontAttributeName:font}];
       NSView *view = ctx.metalView;
-      BOOL vMenu = v[4] != 0;
+      BOOL vMenu = caption.length != 0;
       dispatch_async(dispatch_get_main_queue(), ^{
         if (!view.window) return;
         if (vMenu) {
           NSMenu *menu = [NSMenu new];
           menu.autoenablesItems = NO;
-          [menu addItemWithTitle:@"Look Up" action:nil keyEquivalent:@""];
+          [menu addItemWithTitle:caption action:nil keyEquivalent:@""];
           if (![menu popUpMenuPositioningItem:nil atLocation:point inView:view]) return;
         }
         [view showDefinitionForAttributedString:entry atPoint:point];

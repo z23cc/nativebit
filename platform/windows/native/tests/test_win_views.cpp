@@ -1,5 +1,7 @@
 #include "../nb_win_views.h"
 #include <dwmapi.h>
+#include <xinput.h>
+#include <chrono>
 #include <ole2.h>
 #include <uiautomation.h>
 #include <wrl/implements.h>
@@ -1546,5 +1548,13 @@ int main(int argc, char **argv) {
   if (hosted) for (int mode = 0; mode < 4; ++mode) realDrag(app, mode);
   nb_host_app_destroy(app);
   CHECK(failures == 0);
+  XINPUT_STATE state{};
+  int empty = 0;
+  using Timer = std::chrono::steady_clock;
+  const auto startPad = Timer::now();
+  for (int i=0; i<32; ++i) for (DWORD slot=0; slot<4; ++slot)
+    if (XInputGetState(slot,&state)==ERROR_DEVICE_NOT_CONNECTED) ++empty;
+  std::printf("PAD_PROBE four slots %.3f us, %d/128 empty\n",
+    std::chrono::duration<double,std::micro>(Timer::now()-startPad).count()/32,empty);
   std::puts("WIN_VIEWS_TEST_PASS");
 }

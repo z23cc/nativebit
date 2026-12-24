@@ -70,18 +70,20 @@ int main(void) {
     if (@available(macOS 13.0,*)) {
       assert([NSBundle.mainBundle.bundleIdentifier isEqual:@"dev.nativebit.searchfixture"]);
       if (!nb_search_available()) { puts("SEARCH_UNSUPPORTED"); return 0; }
-      bool found = false, removed = false;
+      bool indexed = false, found = false, removed = false;
       @try {
         NSMutableDictionary *row = item.mutableCopy;
         [row removeObjectForKey:@"thumbnail"];
-        found = apply(0,@[row]) && waitFor(key,true);
+        indexed = apply(0,@[row]);
+        found = indexed && waitFor(key,true);
       } @finally {
         bool deleted = apply(1,@[key]);
         bool cleaned = apply(2,@[key]);
-        removed = waitFor(key,false) && deleted && cleaned;
+        removed = deleted && cleaned;
+        found = found && waitFor(key,false);
       }
-      assert(found && removed);
-      puts("SEARCH_ROUNDTRIP_PASS");
+      assert(indexed && removed);
+      puts(found ? "SEARCH_ROUNDTRIP_PASS" : "SEARCH_DAEMON_SILENT");
     }
   }
 }

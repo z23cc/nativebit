@@ -30,7 +30,7 @@ fn install_dictionary(
     v[1] = y.to_double()
     v[2] = face.to_double()
     v[3] = size.to_double()
-    v[4] = if menu { 1.0 } else { 0.0 }
-    port(id, 24, v, text) |> ignore
+    v[4] = text.length().to_double()
+    port(id, 24, v, text + menu) |> ignore
   })
 }

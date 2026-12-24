@@ -192,3 +192,8 @@ void nb_notify_close() {
   notices.reset();
 }
 }
+
+extern "C" void nb_pad_active(int64_t,int) {}
+extern "C" int nb_pad_ready() { return 0; }
+extern "C" int nb_pad_read(int,float *,uint16_t *) { return 0; }
+extern "C" int nb_pad_motors(int,float,float) { return 0; }

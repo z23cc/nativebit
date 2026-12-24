@@ -558,6 +558,7 @@ pub enum WidgetText {
   PdfOutline
   PdfPrepare
   PdfPrint
+  LookUp
 }
 
 ///|

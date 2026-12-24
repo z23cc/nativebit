@@ -105,7 +105,13 @@ pub fn Ui::context_menu(
         e.id == lookup_key.to_uint64() || e.kind == Action(lookup_key)
       }) {
       let entries = entries.copy()
-      entries.push(menu_action(lookup_key.to_uint64(), "Look Up", lookup_key))
+      entries.push(
+        menu_action(
+          lookup_key.to_uint64(),
+          self.word(LookUp, "Look Up"),
+          lookup_key,
+        ),
+      )
       return entries
     }
     entries

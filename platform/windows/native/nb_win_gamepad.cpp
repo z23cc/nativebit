@@ -5,7 +5,7 @@
 static NbWinAppContext *owner;
 static HWND listener;
 static bool dirty;
-static ULONGLONG until[4];
+static ULONGLONG until[4], probeAfter[4];
 static LRESULT CALLBACK device(HWND h, UINT msg, WPARAM w, LPARAM l) {
   if (msg == WM_DEVICECHANGE && owner) {
     dirty = true;
@@ -45,9 +45,18 @@ extern "C" void nb_pad_active(int64_t app, int on) {
 }
 
 extern "C" int nb_pad_read(int s, float *out, wchar_t *name) {
-  dirty = false;
+  if (dirty) {
+    for (auto &deadline : probeAfter) deadline = 0;
+    dirty = false;
+  }
+  const auto now = GetTickCount64();
+  if (!owner || now < probeAfter[s]) return 0;
   XINPUT_STATE state{};
-  if (!owner || XInputGetState(s,&state)!=ERROR_SUCCESS) return 0;
+  if (XInputGetState(s,&state)!=ERROR_SUCCESS) {
+    probeAfter[s] = now + 2000;
+    return 0;
+  }
+  probeAfter[s] = 0;
   if (until[s] && GetTickCount64()>=until[s]) nb_pad_motors(s,0,0);
   const auto &g = state.Gamepad;
   static constexpr WORD masks[]={0x1000,0x2000,0x4000,0x8000,256,512,0,0,32,16,64,128,1,2,4,8,0};

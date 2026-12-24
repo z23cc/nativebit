@@ -2070,6 +2070,8 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
       const BOOL ok = SetWindowPos(h, nullptr, std::lround(v[0]), std::lround(v[1]),
                                    std::lround(v[2]), std::lround(v[3]), flags);
       ex.placing = false;
+      if (nb_sync_metrics(win, true) && !win->in_live_sizing)
+        nb_win_d3d11_window_on_resize(win, win->width_px, win->height_px);
       return ok;
     }
     case 6: std::copy_n(v, 5, ex.limits); return 1;

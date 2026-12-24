@@ -27,6 +27,7 @@
 #import "../../platform/macos/native/nb_login.h"
 #endif
 #include "files.h"
+#include "process.h"
 extern "C" void nb_links_send(int64_t, int32_t, int, const char16_t *, int);
 
 extern "C" int nb_notify_init(const char16_t *, int);
@@ -380,6 +381,7 @@ static void tray(int64_t app) {
 }
 
 int main(int argc, char **argv) {
+  if (argc > 1 && std::string(argv[1]) == "proc-helper") return proc_test::helper(argc,argv);
   const char *runner = std::getenv("RUNNER_ENVIRONMENT");
   if (!runner || std::string(runner) != "github-hosted") return 77;
   if (!std::getenv("GITHUB_ACTIONS") || !std::getenv("RUNNER_TEMP")) return 77;
@@ -403,6 +405,7 @@ int main(int argc, char **argv) {
   (void)argv;
 #endif
   file_test::verify(fs::current_path() / "files");
+  proc_test::verify(fs::absolute(argv[0]),fs::current_path() / "process");
   settings(app);
   machine(app);
   tray(app);

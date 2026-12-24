@@ -93,3 +93,122 @@ test "LSP requires an absolute executable path" {
     fail("accepted a relative executable path")
   }
 }
+
+///|
+extern "C" fn check_pid(pid : Int32, sig : Int32) -> Int32 = "kill"
+
+///|
+async test "scope disposal kills the group and retracts already posted output" {
+  let root = @fs.tmpdir(prefix="nativebit-process")
+  defer @fs.remove(root, recursive=true)
+  let executable = root + "/tree.py"
+  @fs.write_binary(
+    executable,
+    b"#!/usr/bin/python3\nimport os, time\npid = os.fork()\nif pid:\n    with open('ids','wb') as f: f.write(os.getpid().to_bytes(4,'little')+pid.to_bytes(4,'little'))\n    print('ready',flush=True)\ntime.sleep(15)\n",
+    permission=0o700,
+  )
+  let scope = @signal.Scope::root(@signal.Graph::new())
+  let posted : Array[() -> Unit] = []
+  let bus = @desktop.Desktop::new(f => posted.push(f))
+  let (drain, close) = bus.attach(0L)
+  defer close()
+  defer scope.dispose()
+  let mut seen = false
+  guard @native.processes(bus).spawn(
+      scope,
+      executable,
+      [],
+      _ => seen = true,
+      max_bytes=4096L,
+      cwd=root,
+    )
+    is Ok(child) else {
+    fail("spawn failed")
+  }
+  for _ in 0..<500 {
+    drain()
+    if !posted.is_empty() {
+      break
+    }
+    ignore(pause_for_server(10000U))
+  }
+  assert_false(posted.is_empty())
+  let data = @fs.read_binary(root + "/ids")
+  let ids = [0, 4].map(i => {
+    data[i].to_int() +
+    256 *
+    (
+      data[i + 1].to_int() +
+      256 * (data[i + 2].to_int() + 256 * data[i + 3].to_int())
+    )
+  })
+  assert_eq(ids.length(), 2)
+  for pid in ids {
+    assert_true(pid > 0 && check_pid(pid, 0) == 0)
+  }
+  scope.dispose()
+  assert_false((child.write)(b"x"))
+  for f in posted {
+    f()
+  }
+  assert_false(seen)
+  for _ in 0..<200 {
+    if ids.all(pid => check_pid(pid, 0) != 0) {
+      return
+    }
+    ignore(pause_for_server(10000U))
+  }
+  fail("process group survived disposal")
+}
+
+///|
+async test "checking readiness twice does not consume a pending LSP event" {
+  let root = @fs.tmpdir(prefix="nativebit-ready")
+  defer @fs.remove(root, recursive=true)
+  let executable = root + "/quiet.py"
+  @fs.write_binary(
+    executable,
+    b"#!/usr/bin/python3\nimport time\ntime.sleep(15)\n",
+    permission=0o700,
+  )
+  guard @lsp.Client::start(executable, root) is Some(client) else {
+    fail("failed to start test peer")
+  }
+  defer client.close()
+  assert_true(client.send("{}"))
+  for _ in 0..<500 {
+    if client.ready() {
+      assert_true(client.ready())
+      assert_true(client.poll() is None)
+      return
+    }
+    ignore(pause_for_server(10000U))
+  }
+  fail("no writable notification")
+}
+
+///|
+async test "a queued peer exit cannot overtake a readable frame" {
+  let root = @fs.tmpdir(prefix="nativebit-ready")
+  defer @fs.remove(root, recursive=true)
+  let executable = root + "/once.py"
+  @fs.write_binary(
+    executable,
+    b"#!/usr/bin/python3\nimport sys\nsys.stdout.buffer.write(b'Content-Length: 2\\r\\n\\r\\n{}')\n",
+    permission=0o700,
+  )
+  guard @lsp.Client::start(executable, root) is Some(client) else {
+    fail("failed to start test peer")
+  }
+  defer client.close()
+  for _ in 0..<500 {
+    if client.ready() {
+      ignore(pause_for_server(100000U))
+      assert_true(client.ready())
+      assert_eq(client.poll(), Some("{}"))
+      return
+    }
+    ignore(pause_for_server(10000U))
+  }
+  fail("no peer output")
+}

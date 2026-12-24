@@ -1,0 +1,47 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/process"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn connect((@signal.Scope, String, Int32, Bool, Int64, (Event) -> Unit) -> Result[Child, Failure]) -> Port
+
+pub fn unsupported() -> Port
+
+// Errors
+
+// Types and methods
+pub(all) struct Child {
+  write : (Bytes) -> Bool
+  close_stdin : () -> Unit
+  kill : () -> Unit
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Event {
+  Stdout(Bytes)
+  Stderr(Bytes)
+  Writable
+  InputClosed
+  Exited(Int32)
+  Limit
+  Failed
+}
+
+pub(all) enum Failure {
+  Invalid
+  Unsupported
+  Busy
+  Closed
+}
+
+pub struct Port((@signal.Scope, String, Int32, Bool, Int64, (Event) -> Unit) -> Result[Child, Failure])
+pub fn Port::spawn(Self, @signal.Scope, String, Array[String], (Event) -> Unit, max_bytes~ : Int64, cwd? : String, env? : Map[String, String]) -> Result[Child, Failure]
+
+// Type aliases
+pub type Launch = (@signal.Scope, String, Int32, Bool, Int64, (Event) -> Unit) -> Result[Child, Failure]
+
+// Traits

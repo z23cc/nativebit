@@ -220,6 +220,7 @@ moon run --target native apps/catalog_mac
 |---|---|---|
 | 打开链接 | 有 | `Links.open_url`，Web 需要用户手势 |
 | 文件 | 有 | [异步读写、分页目录、应用目录与监听](files.md)。Web 仅 OPFS，无监听 |
+| 子进程 | 有 | [参数、管道、退出码与进程树清理](system.md#子进程)。Web 不支持 |
 | 打开文件或文件夹 | 有 | `Links.open`，桌面 |
 | 选择和保存文件 | 有 | [文件选择器](system.md#文件选择器) 支持桌面和 Web。Web 返回一次性键，保存可回退到下载 |
 | 拖入文件 | 有 | 桌面和 Web 的 [`on_file_drag`](system.md#拖入文件) 按扩展名或 MIME 类型选择最内层接收节点，其余文件交给窗口 |

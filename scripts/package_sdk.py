@@ -38,6 +38,7 @@ HOST_FILES = (
     "files",
     "tray",
     "recents",
+    "process",
     "share",
     "alert",
 )
@@ -74,7 +75,7 @@ REQUIRED = {
     "platform/web/insets.mjs", "platform/web/history.mjs",
     *(f"packages/nativebit/{p}/insets/{f}" for p in ("services", "platform/web_services")
       for f in ("moon.pkg", "insets.mbt")),
-    *(f"packages/nativebit/{p}/{n}/{f}" for n in ("tray", "recents")
+    *(f"packages/nativebit/{p}/{n}/{f}" for n in ("tray", "recents", "process")
       for p in ("services", "platform/services") for f in ("moon.pkg", f"{n}.mbt")),
     "packages/nativebit/services/machine/controls.mbt", "platform/macos/native/nb_login.h",
     "platform/common/nb_launch.h", "platform/web/launch.mjs", "platform/web/settings.mjs",
@@ -150,7 +151,7 @@ REQUIRED = {
     "packages/nativebit/platform/macos/pty/session.mbt",
     "packages/nativebit/platform/macos/lsp/moon.pkg",
     "packages/nativebit/platform/macos/lsp/client.mbt",
-    "packages/nativebit/platform/macos/lsp/transport.c",
+    "platform/common/nb_process.h",
     "docs/studio.md",
     "apps/studio/document.mbt",
     "apps/studio/extensions.mbt",

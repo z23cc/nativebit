@@ -1,86 +1,196 @@
 ///|
-priv type Handle
-
-///|
 struct Client {
-  handle : Handle
+  scope : @signal.Scope
+  child : @process.Child
+  available : () -> Bool
+  incoming : () -> @process.Event?
+  out : @deque.Deque[Bytes]
+  mut queued : Int32
+  mut writable : Bool
+  input : @buffer.Buffer
+  mut header : Int32
+  mut total : Int32
 }
 
 ///|
-#borrow(executable, root)
-extern "C" fn spawn(executable : Bytes, root : Bytes) -> Handle = "nb_lsp_spawn"
-
-///|
-#borrow(handle, body)
-extern "C" fn enqueue(handle : Handle, body : Bytes) -> Bool = "nb_lsp_enqueue"
-
-///|
-#borrow(handle)
-extern "C" fn pump(handle : Handle) -> Bytes = "nb_lsp_pump"
-
-///|
-#borrow(handle)
-extern "C" fn running(handle : Handle) -> Bool = "nb_lsp_running"
-
-///|
-#borrow(handle)
-extern "C" fn ready(handle : Handle) -> Bool = "nb_lsp_ready"
-
-///|
-/// True if poll can make progress, including buffered messages or peer exit.
-pub fn Client::ready(self : Client) -> Bool {
-  ready(self.handle)
-}
-
-///|
-#borrow(handle)
-extern "C" fn stop(handle : Handle) -> Unit = "nb_lsp_stop"
+#borrow(path)
+extern "C" fn access(path : Bytes, mode : Int32) -> Int32 = "access"
 
 ///|
 pub fn Client::start(executable : String, root : String) -> Client? {
-  if !executable.has_prefix("/") ||
-    executable.contains("\u0000") ||
-    root.contains("\u0000") {
+  guard executable.has_prefix("/") &&
+    !executable.contains("\u0000") &&
+    access(@utf8.encode(executable + "\u0000"), 1) == 0 else {
     return None
   }
-  let handle = spawn(
-    @utf8.encode(executable + "\u0000"),
-    @utf8.encode(root + "\u0000"),
-  )
-  if running(handle) {
-    Some({ handle, })
-  } else {
-    None
+  let mut step : (() -> Unit)? = None
+  let mut event : @process.Event? = None
+  let bus = @desktop.Desktop::new(f => step = Some(f))
+  let (drain, close) = bus.attach(0L)
+  let scope = @signal.Scope::root(@signal.Graph::new())
+  scope.on_cleanup(() => {
+    step = None
+    close()
+  })
+  guard @native.processes(bus).spawn(
+      scope,
+      executable,
+      ["--stdio"],
+      e => event = Some(e),
+      cwd=root,
+      max_bytes=9223372036854775807L,
+    )
+    is Ok(child) else {
+    scope.dispose()
+    return None
   }
+  // Only poll runs the posted callback. Running it also arms the next event.
+  let available = () => {
+    drain()
+    step is Some(_)
+  }
+  let incoming = () => {
+    guard step is Some(f) else { return None }
+    step = None
+    f()
+    let value = event
+    event = None
+    value
+  }
+  Some({
+    scope,
+    child,
+    available,
+    incoming,
+    out: @deque.Deque([]),
+    queued: 0,
+    writable: true,
+    input: @buffer.Buffer(),
+    header: 0,
+    total: 0,
+  })
 }
 
 ///|
-/// Queue one JSON body. Call poll regularly to advance both directions.
-pub fn Client::send(self : Client, body : String) -> Bool {
-  body.length() <= 8388608 && enqueue(self.handle, @utf8.encode(body))
-}
-
-///|
-/// Return at most one message. A malformed frame closes the connection.
-pub fn Client::poll(self : Client) -> String? {
-  let bytes = pump(self.handle)
-  if bytes.is_empty() {
-    return None
-  }
-  Some(@utf8.decode(bytes)) catch {
-    _ => {
+fn Client::flush(self : Client) -> Unit {
+  if self.writable && self.out.pop_front() is Some(data) {
+    self.queued -= data.length()
+    self.writable = false
+    if !(self.child.write)(data) {
       self.close()
-      None
     }
   }
 }
 
 ///|
+pub fn Client::send(self : Client, body : String) -> Bool {
+  guard self.alive() && !body.is_empty() && body.length() <= 8388608 else {
+    return false
+  }
+  let bytes = @utf8.encode(body)
+  let frame = @utf8.encode("Content-Length: \{bytes.length()}\r\n\r\n") + bytes
+  guard bytes.length() <= 8388608 && self.queued + frame.length() <= 16777216 else {
+    return false
+  }
+  self.queued += frame.length()
+  for i = 0; i < frame.length(); i = i + 65536 {
+    self.out.push_back(frame[i:(i + 65536).min(frame.length())].to_owned())
+  }
+  self.flush()
+  self.alive()
+}
+
+///|
+fn content_length(bytes : BytesView) -> Int32 {
+  let header = @utf8.decode(bytes) catch { _ => return 0 }
+  if header.contains("\u0000") {
+    return 0
+  }
+  let mut length = 0
+  for line in header.split("\r\n") {
+    guard line.split_once(":") is Some((key, value)) else { return 0 }
+    if key.to_owned().to_lower() == "content-length" {
+      if length != 0 {
+        return 0
+      }
+      for c in value.trim(chars=" \t") {
+        guard c.is_ascii_digit() else { return 0 }
+        length = length * 10 + c.to_int() - 48
+        if length > 8388608 {
+          return 0
+        }
+      }
+      if length == 0 {
+        return 0
+      }
+    }
+  }
+  length
+}
+
+///|
+fn Client::complete(self : Client) -> Bool {
+  if self.header == 0 && self.input.length() >= 4 {
+    let data = self.input.to_bytes()
+    guard data.find(b"\r\n\r\n") is Some(n) && n <= 8188 else {
+      if data.length() >= 8192 {
+        self.close()
+      }
+      return false
+    }
+    let size = content_length(data[:n])
+    if size == 0 {
+      self.close()
+      return false
+    }
+    self.header = n + 4
+    self.total = self.header + size
+  }
+  self.total > 0 && self.input.length() >= self.total
+}
+
+///|
+pub fn Client::ready(self : Client) -> Bool {
+  self.alive() && (self.complete() || (self.available)())
+}
+
+///|
+pub fn Client::poll(self : Client) -> String? {
+  guard self.ready() else { return None }
+  if !self.complete() {
+    match (self.incoming)() {
+      Some(Stdout(bytes)) => self.input.write_bytesview(bytes[:])
+      Some(Writable) => {
+        self.writable = true
+        self.flush()
+      }
+      Some(Stderr(_)) => ()
+      _ => self.close()
+    }
+    guard self.complete() else { return None }
+  }
+  let data = self.input.to_bytes()
+  let body = @utf8.decode(data[self.header:self.total]) catch {
+    _ => {
+      self.close()
+      return None
+    }
+  }
+  self.input.reset()
+  self.input.write_bytesview(data[self.total:])
+  self.header = 0
+  self.total = 0
+  Some(body)
+}
+
+///|
 pub fn Client::alive(self : Client) -> Bool {
-  running(self.handle)
+  !self.scope.is_disposed()
 }
 
 ///|
 pub fn Client::close(self : Client) -> Unit {
-  stop(self.handle)
+  self.scope.dispose()
+  self.input.reset()
+  self.out.clear()
 }

@@ -244,3 +244,23 @@ ui.color_picker(sc, parent, key, "Accent", picker, pick?) |> ignore
 无需打包。取色不可用时省略按钮，取消时保持原色。分享参数为 `(Text(text) | Url(url) | Files(paths), rect)`，锚点为窗口内的逻辑坐标，仅 macOS 使用。桌面文件传绝对路径，最多 64 项。`Submitted` 只表示已提交。快速查看用 `Show(paths, index)`，前后翻页时重发当前下标，退出时传 `Close`。消息框指定样式和 1 到 3 个按钮，默认、取消和返回值都是从零开始的下标，Esc 返回取消按钮。响铃见 `@sound.Audio::alert`。
 
 Web 在安全上下文中接入 `./js/panels.mjs` 的 `connectPanels(ctx, resolveFile)`，从用户手势调用 `platform/web_services/panels` 的 `pick()` 或 `share()`。文件以应用的键传递，由 `resolveFile(key)` 同步返回浏览器的 File。测试可给 `services/panels` 的同名操作传 `fake` 或 `None` 模拟结果或不支持。
+
+## 子进程
+
+桌面应用用 `platform/services/process` 的 `processes(bus)` 取得
+`services/process.Port`，Web 用 `unsupported()`，启动返回 `Err(Unsupported)`。
+调用 `port.spawn(scope, program, args, receive, max_bytes~, cwd?, env?)`。
+传可执行文件的绝对路径。参数逐项传递，不经 shell，允许空参数。
+省略工作目录或环境时继承应用的值。指定 `env` 会替换整个环境。
+字段不可含 NUL，单项最多 32767 个 UTF-16 单元。
+
+启动成功受理后返回 `Ok(child)`。在应用线程上依次收到 `Stdout` 和 `Stderr`
+字节块（每块最多 16 KiB，可跨字符）。回调返回后才取下一块，消费慢会让管道暂停。
+两个流共用字节上限，超限时只交付限额内的部分，终止进程树并报告 `Limit`。
+正常结束在输出排空后报告 `Exited(code)`，启动或读取出错报告 `Failed`。
+
+`child.write(bytes)` 一次接受 1 到 65536 字节，返回是否入队，等 `Writable`
+再写。写入失败收到 `InputClosed`。`child.close_stdin()` 在已接受的输入写完后关闭管道。
+`child.kill()` 终止进程树，仍会收到结束事件。作用域或桌面服务关闭时终止并取消回调。
+macOS 使用独立进程组（信号退出码为负信号值），Windows 使用作业对象。
+主进程退出时一并清理仍在组内的后代。主动脱离进程组的程序不受此约束。

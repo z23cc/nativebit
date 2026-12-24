@@ -10,6 +10,11 @@
 static SRWLOCK mutex_launch = SRWLOCK_INIT;
 #define ENTER() AcquireSRWLockExclusive(&mutex_launch)
 #define LEAVE() ReleaseSRWLockExclusive(&mutex_launch)
+#elif defined(__linux__)
+#define ENTRY extern "C"
+static GMutex mutex_launch;
+#define ENTER() g_mutex_lock(&mutex_launch)
+#define LEAVE() g_mutex_unlock(&mutex_launch)
 #else
 #include <os/lock.h>
 #define ENTRY
@@ -54,6 +59,9 @@ ENTRY int nb_launch_take(void *buffer) {
     unsigned i = inbox.head;
     n = inbox.sizes[i];
     memcpy(buffer, inbox.data[i], n);
+#ifdef __linux__
+    if (n == 2 && *(uint16_t *)buffer == 'r' && launch_visible(inbox.app)) *(uint16_t *)buffer = 'v';
+#endif
     free(inbox.data[i]);
     inbox.bytes -= n;
     inbox.head = (i + 1) % CAP;

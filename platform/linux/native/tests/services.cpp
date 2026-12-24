@@ -84,6 +84,7 @@ static void dialogs(int64_t app,int64_t win) {
   puts("LINUX_DIALOG_PASS");
 }
 
+#include "launch.h"
 static unsigned shown,closed;
 static void method(GDBusConnection *,const char *,const char *,const char *,const char *name,
                    GVariant *params,GDBusMethodInvocation *inv,void *) {
@@ -142,9 +143,17 @@ static void services(int64_t app) {
                                               &table,nullptr,nullptr,nullptr);
   assert(reg && nb_notify_init(nullptr,0)==1);
   uint16_t notice[]={'a',0,'T',0,'<','a','>'};
+  char16_t withKey[]=u"a\0T\0<a>\0b\0open\0Open";
   for (int i=0;i<2;++i) {
-    nb_notify_send(q,4+i,2,notice,7);
+    nb_notify_send(q,4+i,2,reinterpret_cast<const uint16_t *>(withKey),sizeof(withKey)/2-1);
     wait(1);
+  }
+  for (auto key:{"default","nb-open"}) {
+    assert(g_dbus_connection_emit_signal(bus,nullptr,"/org/freedesktop/Notifications",
+      "org.freedesktop.Notifications","ActionInvoked",g_variant_new("(us)",81u,key),nullptr));
+    std::u16string a;
+    while ((a=arrival()).empty()) g_main_context_iteration(nullptr,true);
+    assert(a==(!strcmp(key,"default") ? u"na" : std::u16string(u"na\0open",7)));
   }
   nb_notify_send(q,6,3,notice,1);
   wait(1);
@@ -180,15 +189,19 @@ static void services(int64_t app) {
 
 int main(int argc,char **argv) {
   if (argc>1 && !strcmp(argv[1],"proc-helper")) return proc_test::helper(argc,argv);
+  if (g_getenv("NB_TEST_SECOND") || (argc>1 && !strcmp(argv[1],"--nb-file"))) return nb_launch_start(u"org.notes",9)==-1 ? 0 : 1;
   files(argv[0]);
   g_set_prgname("NativeBit");
   auto app=nb_host_app_create();
   auto win=nb_host_window_create(app,nullptr,0,320,200);
   assert(win);
   nb_host_window_show(win);
+  launch(argv[0],app);
   preferences(app);
   tray(app);
   services(app);
+  machine(app);
   dialogs(app,win);
+  nb_launch_close();
   nb_host_app_destroy(app);
 }

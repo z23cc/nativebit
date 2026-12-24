@@ -234,6 +234,22 @@ class PackageAppTests(unittest.TestCase):
             entitlements = plistlib.loads(data) if data else {}
             self.assertEqual(entitlements.get("com.apple.security.device.audio-input", False), enabled)
 
+    def test_linux_entries(self):
+        from xml.etree import ElementTree as xml
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            package_app.linux_entries(dest, "counter", {
+                "app": {"identifier": "org.notes", "name": "A & B"},
+                "schemes": ["web+notes"], "types": [{"mime": "text/x-note", "name": "A & B",
+                                                        "extensions": ["note", "note2"]}]})
+            self.assertIn("Exec=counter\n", (dest / "org.notes.desktop").read_text())
+            for flag, pattern, mime in [("url", "%u", "x-scheme-handler/web+notes"),
+                                        ("file", "%f", "text/x-note")]:
+                entry = (dest / f"org.notes-{flag}.desktop").read_text()
+                self.assertIn(f"Exec=counter --nb-{flag} {pattern}\nMimeType={mime};", entry)
+            doc = xml.parse(dest / "org.notes.xml")
+            self.assertEqual([n.get("pattern") for n in doc.findall(".//{*}glob")], ["*.note", "*.note2"])
+
     def test_app_metadata_for_package_and_development(self):
         default = nativebit.launch_config(self.project)["app"]
         self.assertEqual(default["name"], "counter")

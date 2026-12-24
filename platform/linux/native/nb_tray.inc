@@ -206,12 +206,10 @@ struct Tray {
 };
 } // namespace
 
-extern "C" {
-int64_t nb_tray_put(int64_t h,int64_t old,const uint8_t *bgra,int size,int stride,int,
-                     const uint16_t *tip,int n,const uint16_t *title,int len,const uint8_t *menu,int count) {
-  if (!h || !bgra || size<1 || size>512 || stride<4*size || !menu || count<24 ||
+static bool menu_rows(const uint8_t *menu,int count,std::vector<TrayRow> &rows) {
+  if (!menu || count<24 ||
       read_wire<uint32_t>(menu)!=0x4E424D4E || read_wire<uint32_t>(menu+4)!=1) return 0;
-  std::vector<TrayRow> rows{{0,0,1,1,""}};
+  rows.push_back({0,0,1,1,""});
   for (int i=24;i<count;) {
     auto p=menu+i;
     if (count-i<16 || rows.size()>4096) return 0;
@@ -222,6 +220,15 @@ int64_t nb_tray_put(int64_t h,int64_t old,const uint8_t *bgra,int size,int strid
     i+=16+bytes+skip;
   }
   if (rows.size()!=1ull+read_wire<uint32_t>(menu+20)) return 0;
+  return true;
+}
+
+extern "C" {
+int64_t nb_tray_put(int64_t h,int64_t old,const uint8_t *bgra,int size,int stride,int,
+                     const uint16_t *tip,int n,const uint16_t *title,int len,const uint8_t *menu,int count) {
+  if (!h || !bgra || size<1 || size>512 || stride<4*size) return 0;
+  std::vector<TrayRow> rows;
+  if (!menu_rows(menu,count,rows)) return 0;
   auto tray=reinterpret_cast<Tray *>(old);
   if (!tray) {
     // The watcher tracks the item by its unique sender. Closing this private

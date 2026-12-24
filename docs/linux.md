@@ -34,12 +34,22 @@ tar -xzf ../examples.tar.gz -C ..
 ../nativebit/catalog --workbench
 ```
 
+## 启动与关联
+
+程序、`nativebit.info` 和 `assets/` 一起保留。把程序所在目录加入 `PATH`，或在已有搜索路径中创建指向程序的符号链接。归档不会安装关联或改动默认程序。需要时检查并安装下列文件。用户数据目录为 `$XDG_DATA_HOME`，默认为 `~/.local/share`。
+
+- 把 `.desktop` 文件放到用户数据目录的 `applications/`。带 `-url`、`-file` 后缀的条目分别接收单个 URL、文件。程序只能更新有自身标记的主条目中的一级启动任务。
+- 有文档类型时把 `.xml` 放到 `mime/packages/`，有应用图标时把对应的 `.png` 放到 `icons/hicolor/1024x1024/apps/`。按桌面环境需要运行 `update-mime-database` 和 `update-desktop-database` 更新相应目录。
+
 ## 桌面能力与验证范围
 
-- 窗口使用 GTK 装饰。Wayland 无法自由定位顶层窗口，不提供不激活的辅助面板或系统菜单栏。暂不支持音视频播放、嵌入原生视图、自动更新和系统文件关联，不需要 GStreamer。应用图标注册和发行版安装包由分发方处理。
+- 窗口使用 GTK 装饰。Wayland 无法自由定位顶层窗口，不提供不激活的辅助面板或系统菜单栏。暂不支持音视频播放、嵌入原生视图、自动更新，不需要 GStreamer。
 - GdkPixbuf 在线程池中解码 PNG、JPEG、GIF 和系统支持的 WebP，按 JPEG 的 EXIF 方向旋转。Ubuntu 的 WebP 加载器是 `webp-pixbuf-loader`。GIF 的局部帧由系统合成，未验证 APNG、动态 WebP 或 AVIF。符号图标从当前 GTK 主题读取，缺失时沿用矢量回退。可安装 Adwaita 主题和 SVG 加载器。
 - 文件读写、复制和分页枚举在同一后台队列执行。数据、缓存和临时目录分别用 GLib 的用户数据目录、缓存目录和运行目录，后接应用标识。递归监听用 inotify，每个子目录占一个系统监听名额，不跟进符号链接。目录改名、增删或事件溢出后重新登记并请求扫描。系统名额不足时监听会失败。
 - 子进程使用独立进程组，主动脱离组的后代无法一并终止。交互终端用系统的 `/bin/sh` 和 POSIX PTY。WebSocket 使用 GIO 和系统 TLS，按条读取，不协商压缩，不跟随跳转。握手响应头上限为 64 KiB。
+- TCP 与 WebSocket 共用 GIO。TCP 支持明文、连接时 TLS 和显式 StartTLS，按系统信任库校验证书和主机名。读写分别超时，升级时留在流中的字节进入 TLS 握手。
+- 单实例通过会话 D-Bus 转交，服务不可用或未获确认时独立启动。无参数再次打开会报告当前窗口可见性。通知支持点击和按钮，未接入文本回复。角标、进度和提醒使用 Unity LauncherEntry，桌面可能忽略这些信号或启动任务。最近文档写入 XBEL，清理时保留其他应用的记录。
+- 网络状态来自 GNetworkMonitor，键盘布局按下一次按键的组号刷新，不提供本地化名称。电量依赖 UPower，会话与睡眠依赖 login1。屏保激活状态不能代表物理显示器断电。系统和显示器抑制分别需要 login1 和 ScreenSaver 授权。
 - HTTP 和 SSE 使用 libsoup 3，在 GTK 主循环中异步收发。程序没有使用 HTTP 时不会链接这个适配器。图片缓存遵循 `XDG_CACHE_HOME`（默认 `~/.cache`），Explorer 偏好保存在 `XDG_CONFIG_HOME`（默认 `~/.config`）下的 `nativebit-explorer`。
 - 对话框使用 GTK 和可用的桌面门户。通知、托盘、无障碍和密钥需要会话 D-Bus 及对应服务。托盘要求 StatusNotifierWatcher，GNOME 可使用 AppIndicator 扩展。密钥使用 libsecret 和 Secret Service（如 GNOME Keyring），同步调用可能等待解锁。没有对应服务时需处理不可用的结果。
 - GTK 通过 AT-SPI 暴露文本、范围、焦点和动作。GTK 4.14 的文本坐标及设置选区能力有限。已在私有会话验证 Orca 生成的朗读文本，未验证语音输出。

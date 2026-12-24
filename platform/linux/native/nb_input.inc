@@ -27,6 +27,7 @@ void Window::key(GtkEventControllerKey *c, guint symbol, guint hardware, GdkModi
   auto event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(c));
   guint unmodified = gdk_keyval_to_lower(symbol);
   if (event) {
+    keyboard_group(app,gdk_key_event_get_layout(event));
     guint base;
     if (gdk_display_translate_key(gdk_display_get_default(),hardware,GdkModifierType(0),
                                   gdk_key_event_get_layout(event),&base,nullptr,nullptr,nullptr))

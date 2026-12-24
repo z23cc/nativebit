@@ -1,6 +1,4 @@
 ///|
 fn main {
-  if !@http_desktop.run_tcp() {
-    @http_desktop.run(windows=false)
-  }
+  @http_desktop.run(windows=false)
 }

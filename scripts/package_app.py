@@ -29,6 +29,34 @@ def linux_archive(folder: Path, output: Path) -> None:
         archive.add(folder, arcname=folder.name)
 
 
+def linux_entries(folder: Path, name: str, config: dict) -> None:
+    from xml.etree import ElementTree as xml
+    app = config["app"]
+    key, title = app["identifier"], app["name"].replace(chr(92), chr(92) * 2)
+    common = f"[Desktop Entry]\nType=Application\nName={title}\nX-NativeBit=true\n"
+    if "icon" in config:
+        shutil.copyfile(config["icon"], folder / f"{key}.png")
+        common += f"Icon={key}\n"
+    # The user installs the executable on PATH. The extraction path isn't known yet.
+    (folder / f"{key}.desktop").write_text(common + f"Exec={name}\n", encoding="utf-8")
+    types = config.get("types", [])
+    for flag, token, values in (
+        ("url", "%u", ["x-scheme-handler/" + x for x in config.get("schemes", [])]),
+        ("file", "%f", [x["mime"] for x in types]),
+    ):
+        if values:
+            entry = f"NoDisplay=true\nExec={name} --nb-{flag} {token}\nMimeType={';'.join(values)};\n"
+            (folder / f"{key}-{flag}.desktop").write_text(common + entry, encoding="utf-8")
+    if types:
+        root = xml.Element("mime-info", xmlns="http://www.freedesktop.org/standards/shared-mime-info")
+        for item in types:
+            node = xml.SubElement(root, "mime-type", type=item["mime"])
+            xml.SubElement(node, "comment").text = item["name"]
+            for suffix in item["extensions"]:
+                xml.SubElement(node, "glob", pattern="*." + suffix)
+        xml.ElementTree(root).write(folder / f"{key}.xml", encoding="utf-8")
+
+
 def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
     schemes, types = config.get("schemes", []), config.get("types", [])
     reason = config.get("microphone") if target == "macos" else None
@@ -258,6 +286,7 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False,
                 nativebit.write_info(stage, config["app"])
                 if "assets" in config:
                     bundle.copy_assets(config["assets"], stage)
+                linux_entries(stage, name, config)
                 linux_archive(stage, output / f"{name}-linux-x64.tar.gz")
             elif target == "windows":
                 shutil.copy2(binary, output / f"{name}.exe")
@@ -271,7 +300,8 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False,
                     or (target == "windows" and config.keys() & {"updates", "icon", "assets"})):
                 import updates
                 updates.embed(output, name, target, config, folder=folder)
-            stage_launch(output, target, name, config)
+            if target != "linux":
+                stage_launch(output, target, name, config)
             if target == "macos":
                 app_bundle = output / f"{name}.app"
                 strip_and_sign(app_bundle / "Contents" / "MacOS" / name, app_bundle)

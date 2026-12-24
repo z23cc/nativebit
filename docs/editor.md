@@ -13,6 +13,8 @@ assist.diagnose() |> ignore
 ui.code_editor(scope, parent, document_key, editor, width=width, height=height, assist~)
 ```
 
+传入 `max_height=() => 480` 时，`height`（或 `size()` 的高度）是下限。编辑器按换行后的正文、行间视图和工具栏总高伸缩，达到上限后滚动正文以显示光标。省略上限、上限非有限或不大于下限时保持固定高度。
+
 Save `editor.text()` after composition ends. Call `editor.checkpoint()` only after a successful write. The checkpoint separates later typing from the saved edit.
 
 `PlainText` is the default. `MoonBit` adds lexical colors for keywords, comments, quoted and line strings, and number tokens. NativeBit hosts with code shaping render the monospace font and colors. The lexer reuses tokens from unchanged lines, including the suffix after a line insertion. The comparison and conversion back to absolute offsets still traverse the document. `editor.last_relexed_lines()` reports how many lines the last pass lexed. The editor is intended for ordinary source files and uses a built-in dark palette.

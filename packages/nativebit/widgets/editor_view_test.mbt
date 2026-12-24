@@ -742,3 +742,45 @@ test "Find follows language changes for visible and spoken labels without losing
   f.frame()
   assert_true(f.scene().text_of(count) is Some(("«2 matches»", _)))
 }
+
+///|
+test "growing code editor fits its lines then scrolls its last caret at the cap" {
+  let f = fx(w=640, h=480)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let ed = @widgets.CodeEditor::new(f.driver, f.scope, "")
+  let cap = f.scope.signal(120.0F)
+  let field = f.ui.code_editor(
+    f.scope,
+    f.root,
+    81UL,
+    ed,
+    width=640,
+    height=48,
+    max_height=() => cap.get(),
+    find_open=() => false,
+  )
+  let height = () => {
+    f.driver.frame(shaper) |> ignore
+    f.key_rect(81UL).h
+  }
+  assert_eq(height(), 48)
+  let box = f.scene().find_unique_by_key(part_key_of(81UL, 0x434F4445UL))
+  let scroll = () => f.scene().scroll_offset(box).unwrap().1
+  assert_true(f.driver.focus_id(field.id()))
+  ed.buffer().insert_text("1\n2\n3") |> ignore
+  let mid = height()
+  assert_true(mid > 48 && mid < 120, msg="mid=\{mid}")
+  assert_eq(scroll(), 0)
+  ed.buffer().insert_text("\nmore".repeat(12)) |> ignore
+  assert_eq(height(), 120)
+  assert_true(scroll() > 0)
+  assert_true(f.driver.ime_caret_rect() is Some(_))
+  cap.set(150)
+  assert_eq(height(), 150)
+  cap.set(0.0 / 0.0)
+  assert_eq(height(), 48)
+  cap.set(120)
+  ed.buffer().set_text("") |> ignore
+  assert_eq(height(), 48)
+  assert_eq(scroll(), 0)
+}

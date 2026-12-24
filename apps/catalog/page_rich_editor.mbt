@@ -112,6 +112,7 @@ fn rich_editor_page(
           assist~,
           width=300,
           height=360,
+          max_height=() => 460,
           find_open=() => box().w >= 440,
           size=() => (box().w, if box().w < 440 { 184 } else { 336 }),
         )

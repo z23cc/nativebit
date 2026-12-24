@@ -51,6 +51,9 @@ fn CodeEditor::count_label(self : CodeEditor, ui : Ui, idle : String) -> String 
 ///
 /// With `size`, the editor follows `size()` as `(width, height)` instead, so a host that resizes
 /// it keeps the same field, its scroll position and a live composition.
+/// With `max_height`, height is the minimum. Grow to fit the text and bars,
+/// then scroll the code to reveal the caret. A smaller or nonfinite cap
+/// leaves the height fixed.
 ///
 /// Pass assistance for this editor to enable the tools bar, secondary cursors,
 /// diagnostics and the two navigators. The navigators require a layered root.
@@ -63,6 +66,7 @@ pub fn Ui::code_editor(
   editor : CodeEditor,
   width~ : Float,
   height~ : Float,
+  max_height? : () -> Float,
   find_open? : () -> Bool,
   size? : () -> (Float, Float),
   assist? : EditorAssist,
@@ -82,11 +86,17 @@ pub fn Ui::code_editor(
       Some(size) => size()
       None => (width, height)
     }
-    {
-      ..@engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h)),
-      direction: Column,
-      overflow: Clip,
+    let base = @engine.LayoutStyle::default().with_w(Pt(w))
+    let cap = match max_height {
+      Some(limit) => limit()
+      None => h
     }
+    let layout = if cap.is_finite() && cap > h {
+      base.with_min_h(Pt(h)).with_max_h(Pt(cap))
+    } else {
+      base.with_h(Pt(h))
+    }
+    { ..layout, direction: Column, overflow: Clip, }
   })
   root.bind_paint(() => {
     Some({ ..@engine.PaintStyle::default(), bg: self.palette.get().bg_input, })

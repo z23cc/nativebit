@@ -77,3 +77,43 @@ pub fn cancel(id : Int32) -> Unit {
 pub fn close() -> Unit {
   port.close()
 }
+
+///|
+let scene : @signal.SceneDriver = @signal.SceneDriver::new(@signal.Graph::new())
+
+///|
+let messages : StringBuilder = StringBuilder()
+
+///|
+#export_name("subscribe")
+pub fn subscribe(url : String) -> Unit {
+  scene.mount_root(1UL).unwrap() |> ignore
+  let work = @signal_work.FrameWork::install(scene).unwrap()
+  let scope = scene.root_scope()
+  let send = @web_http.port().bind(work, scope).unwrap()
+  @http.subscribe(
+    send,
+    scene,
+    scope,
+    url,
+    e => messages.write_string(e.id + "/" + e.event + "/" + e.data),
+    result => {
+      messages.write_string(
+        match result {
+          Ok(_) => "/done"
+          Err(Unsupported) => "/unsupported"
+          Err(_) => "/error"
+        },
+      )
+    },
+  )
+  |> ignore
+}
+
+///|
+#export_name("frame")
+pub fn frame(ms : Int32) -> String {
+  scene.set_frame_time(ms.to_uint64())
+  scene.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+  messages.to_string()
+}

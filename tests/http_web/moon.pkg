@@ -1,4 +1,7 @@
 import {
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal_work",
   "z23cc/nativebit/http",
   "z23cc/nativebit/platform/web_http",
 }

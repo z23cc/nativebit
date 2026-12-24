@@ -35,6 +35,7 @@ pub struct Call {
   idle_ms : Int32
   total_ms : Int32?
   redirects : Int32
+  event_stream : Bool
 }
 
 ///|
@@ -61,6 +62,7 @@ pub fn Call::new(
     idle_ms,
     total_ms,
     redirects,
+    event_stream: false,
   }
 }
 
@@ -84,12 +86,21 @@ fn Call::validate(self : Call) -> Result[Unit, Failure] {
     guard name.length() <= left && value.length() <= left - name.length() else {
       return Err(Limit)
     }
+    let cursor = self.event_stream && name == "Last-Event-ID"
     guard valid_name(name[:]) &&
       !managed(name.to_lower()) &&
-      value.iter().all(c => c >= ' ' && c <= '~') else {
+      value.iter().all(c => c >= ' ' && c != '\u007f' && (cursor || c <= '~')) else {
       return Err(Invalid)
     }
-    left -= name.length() + value.length()
+    left -= name.length()
+    if cursor {
+      for c in value {
+        left -= utf8_width(c)
+        guard left >= 0 else { return Err(Limit) }
+      }
+    } else {
+      left -= value.length()
+    }
   }
   Ok(())
 }
@@ -243,7 +254,7 @@ fn Port::offer(self : Port, job : Job, update : Update) -> @streams.PostResult {
         Chunk(bytes) =>
           if !job.headed {
             Some(Protocol)
-          } else if bytes.length() > job.remaining {
+          } else if !job.call.event_stream && bytes.length() > job.remaining {
             Some(Limit)
           } else {
             None
@@ -259,7 +270,10 @@ fn Port::offer(self : Port, job : Job, update : Update) -> @streams.PostResult {
           job.credit = Pending
           match part {
             Head(_, _) => job.headed = true
-            Chunk(bytes) => job.remaining -= bytes.length()
+            Chunk(bytes) =>
+              if !job.call.event_stream {
+                job.remaining -= bytes.length()
+              }
           }
         }
         Gap(_) => self.finish(job, Err(Protocol))

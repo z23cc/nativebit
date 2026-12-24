@@ -18,6 +18,7 @@ export function connectHttp({ wake }) {
 
   function start(method, url, fields, packed, size, limit, headerLimit, idle, total, hops) {
     if (closed || serial === 0x7fffffff) return 0;
+    if (limit === -1) limit = Infinity; // SSE caps individual lines and events.
     const id = ++serial, controller = new AbortController();
     const q = { code: 0, value: "", resume: null, length: -1, end: 0,
       ring: null, offset: 0, used: 0, held: 0 };

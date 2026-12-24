@@ -59,6 +59,14 @@ macOS 目前仍用旧的 JSON Request 和字符串 Response，限 256 KiB、15 �
 
 Fetch 不存取 Cookie 或缓存，只暴露浏览器可见头。不提供上传进度，带正文时收到响应头前不计静默，可设总时限。默认 `redirects=5`，Web 正数均由浏览器跟随，无法逐跳限制数量、转发头或降级。敏感自定义头建议设 `redirects=0`，遇跳转返回 Redirect。不同源仍受 CORS 限制。
 
+### 服务器发送事件（SSE）
+
+`let stop = @http.subscribe(send, driver, scope, url, on_event, done)` 使用上面的绑定发 GET。每个事件有 `id`、`event` 和 `data`，默认类型为 message。接受 200 和 text/event-stream，204 正常结束，其他状态或错误类型返回 Protocol。调用 `stop()` 或销毁作用域会取消请求和重试，不调用 done。
+
+空行提交游标，空 id 清除，断开的半条丢弃。EOF、网络错误或静默 60 秒后用新票和 Last-Event-ID 重连。默认等待 3 秒，服务端 retry 限 250–30,000 毫秒。注释可保活。单行最多 64 KiB，单事件最多 1 MiB，不限累计下载量。活动连接占一个并发名额。
+
+WebKit 会把高于 0x7F 的头字节再次编码，因此所有 Web 宿主都原样交付事件，但需要带非 ASCII ID 重连时以 Unsupported 结束，不发送错误游标。
+
 ### 独立验证
 
 [RequestLab](https://github.com/z23cc/RequestLab) 是独立于 SDK 模板的 HTTP 客户端示例。它通过公开接口实现请求编辑、发送、取消和历史复用。历史只保留最近五条方法、去掉查询参数与片段的 URL 和 HTTP 状态码，不保存请求头、请求正文或响应内容。Windows 还没有 HTTP 传输适配器。

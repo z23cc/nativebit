@@ -80,6 +80,14 @@ pub fn port(capacity~ : Int32 = 6) -> @http.Port {
     {
       capabilities: { upload_progress: false, controlled_redirects: false, },
       start: (id, call, offer) => {
+        if call.event_stream &&
+          call.headers
+          .iter()
+          .any(h => {
+            h.0 == "Last-Event-ID" && h.1.iter().any(c => c.to_int() > 127)
+          }) {
+          return Err(Unsupported)
+        }
         let headers = call.headers.map(h => h.0 + ":" + h.1).join("\n")
         let handle = start(
           call.verb.as_str(),
@@ -87,7 +95,11 @@ pub fn port(capacity~ : Int32 = 6) -> @http.Port {
           headers,
           @web.pack_bytes_view_u16(call.body[:]),
           call.body.length(),
-          call.max_download,
+          if call.event_stream {
+            -1
+          } else {
+            call.max_download
+          },
           call.max_headers,
           call.idle_ms,
           call.total_ms.unwrap_or(0),

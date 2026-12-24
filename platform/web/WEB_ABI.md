@@ -342,6 +342,11 @@ on each wake. Idle applies during reads. Errors follow all accepted bytes.
 Fetch handles positive redirect limits itself. Set zero to reject redirects.
 A nonempty upload has no observable progress or idle timer until headers arrive.
 Use a total timeout to bound that interval. Dispose aborts all handles.
+The SSE adapter uses the same imports with a cumulative limit of -1. MoonBit
+caps individual events and lines. A non-ASCII resume ID fails before Fetch.
+On a cut 307,200-byte loopback response WebKit sometimes returned only the
+first 16,232 bytes. The adapter must deliver every byte returned by the reader
+before reporting the network error.
 
 ## 7. Optional action inspection
 

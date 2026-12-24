@@ -180,6 +180,7 @@ REQUIRED = {
     "packages/nativebit/http/moon.pkg",
     "packages/nativebit/http/request.mbt",
     "packages/nativebit/http/port.mbt",
+    "packages/nativebit/http/sse.mbt",
     "packages/nativebit/platform/macos/http_client/moon.pkg",
     "packages/nativebit/platform/macos/http_client/client.mbt",
     "packages/nativebit/platform/macos/http_client/http.c",

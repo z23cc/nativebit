@@ -18,6 +18,18 @@ function serve(req, res) {
   if (req.url === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end("HTTP");
   if (req.url === "/module") return res.writeHead(200, { "Content-Type": "text/javascript" }).end(adapter);
   if (req.url === "/wasm") return res.writeHead(200, { "Content-Type": "application/wasm" }).end(wasm);
+  if (req.url === "/events" || req.url === "/unicode") {
+    if (req.headers.accept !== "text/event-stream") return res.writeHead(400).end();
+    const cursor = req.headers["last-event-id"];
+    if (cursor) {
+      return res.writeHead(cursor === "resume" && req.url === "/events" ? 204 : 400).end();
+    }
+    res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8" });
+    res.write(Buffer.from([0xef]));
+    const id = req.url === "/events" ? "resume" : "值";
+    const body = Buffer.from(`\uFEFF: ping\r\nretry:250\nid:${id}\nevent:t\ndata:👋\ndata:y\n\ndata:last\n\nid:discard\n`);
+    return setTimeout(() => res.end(body.subarray(1)), 20);
+  }
   if (req.url === "/jump") return res.writeHead(302, { Location: "/empty" }).end();
   if (req.url === "/empty") return res.writeHead(204).end();
   if (req.url === "/slow") return;
@@ -75,7 +87,7 @@ function serve(req, res) {
 }
 
 // Run the exact same Wasm entry and Fetch adapter under Node and both browsers.
-async function exercise({ origin, source }) {
+async function exercise({ origin, source, engine }) {
   const { connectHttp } = await import(source);
   const bytes = await (await fetch(origin + "/wasm")).arrayBuffer();
   const compiled = await WebAssembly.compile(bytes, { builtins: ["js-string"], importedStringConstants: "_" });
@@ -207,12 +219,10 @@ async function exercise({ origin, source }) {
     start(14, "/truncated", { limit: big, idle: 4000 });
     globalThis.fetch = original;
     want(await next(), "14:200/false");
-    // A completed server write can still be inside the browser. Cut only
-    // once the driver owns the entire prefix, before the first app ack.
-    for (let i = 0; received < 300 * 1024 && i < 250; ++i) await pause(10);
-    await fetch(origin + "/cut-now");
-    want(received, 300 * 1024);
+    // WebKit can keep bytes 16233..307200 inside the network process
+    // until a cut and discard them. Every byte returned by read() is owed.
     await pause(100);
+    await fetch(origin + "/cut-now");
     port.ack(14);
     let cut = 0;
     for (;;) {
@@ -224,6 +234,9 @@ async function exercise({ origin, source }) {
       await pause(100);
       port.ack(14);
     }
+    want(cut, received);
+    if (engine !== "webkit") want(cut, 300 * 1024);
+    if (!cut) throw Error("browser delivered no cut prefix");
     received = last = 0;
     globalThis.fetch = observe;
     start(15, "/held", { limit: big, idle: 150 });
@@ -260,7 +273,24 @@ async function exercise({ origin, source }) {
       port.ack(16);
     }
     want(buffered, windowSize + 7);
-    if (turns > 128 || cut !== 300 * 1024 || held < windowSize || held > windowSize + tail) {
+    for (const [path, id, end] of [["/events", "resume", "done"], ["/unicode", "值", "unsupported"]]) {
+      const { exports: stream } = await WebAssembly.instantiate(compiled, { host: hooks.imports });
+      let sends = 0;
+      globalThis.fetch = (...args) => { ++sends; return original(...args); };
+      stream.subscribe(origin + path);
+      const until = performance.now() + 5000;
+      let result;
+      do {
+        result = stream.frame(Math.floor(performance.now()));
+        if (/\/(done|error|unsupported)$/.test(result)) break;
+        await pause(10);
+      } while (performance.now() < until);
+      globalThis.fetch = original;
+      want(result, id + "/t/👋\ny" + id + "/message/last/" + end);
+      want(sends, end === "done" ? 2 : 1);
+    }
+
+    if (turns > 128 || held < windowSize || held > windowSize + tail) {
       throw Error(JSON.stringify({ turns, cut, held, tail }));
     }
   } finally {
@@ -269,7 +299,7 @@ async function exercise({ origin, source }) {
   }
 }
 
-test("HTTP Wasm queue, binary stream, limits, redirects, idle, total and cancellation", async t => {
+test("HTTP Wasm queue, binary stream, limits, redirects, idle, total, cancellation and SSE resume", async t => {
   const server = createServer(serve).listen(0, "127.0.0.1");
   await once(server, "listening");
   const origin = "http://127.0.0.1:" + server.address().port;
@@ -284,7 +314,7 @@ test("HTTP Wasm queue, binary stream, limits, redirects, idle, total and cancell
         try {
           const page = await browser.newPage();
           await page.goto(origin);
-          await page.evaluate(exercise, { origin, source: origin + "/module" });
+          await page.evaluate(exercise, { origin, source: origin + "/module", engine: engine.name() });
         } finally { await browser.close(); }
       });
     }

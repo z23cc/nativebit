@@ -10,7 +10,11 @@ pub fn cancel(Int32) -> Unit
 
 pub fn close() -> Unit
 
+pub fn frame(Int32) -> String
+
 pub fn poll() -> String
+
+pub fn subscribe(String) -> Unit
 
 // Errors
 

@@ -18,6 +18,8 @@ pub fn format_json_detailed(String) -> Result[String, JsonIssue]
 
 pub fn parse_json_body(String) -> Result[@json.Json, JsonIssue]
 
+pub fn subscribe((@signal.Scope, Call, (@streams.Update[Part, Progress, Failure]) -> Unit) -> Result[() -> Unit, Failure], @signal.SceneDriver, @signal.Scope, String, (SseEvent) -> Unit, (Result[Unit, Failure]) -> Unit, headers? : Array[(String, String)], last_event_id? : String, idle_ms? : Int32, redirects? : Int32) -> () -> Unit
+
 // Errors
 
 // Types and methods
@@ -32,6 +34,7 @@ pub struct Call {
   idle_ms : Int32
   total_ms : Int32?
   redirects : Int32
+  event_stream : Bool
 }
 pub fn Call::new(Method, String, headers? : Array[(String, String)], body? : Bytes, max_upload? : Int32, max_download? : Int32, max_headers? : Int32, idle_ms? : Int32, total_ms? : Int32, redirects? : Int32) -> Self
 
@@ -120,6 +123,13 @@ pub fn Response::body(Self) -> String
 pub fn Response::elapsed_ms(Self) -> Int32
 pub fn Response::new(status~ : Int32, elapsed_ms~ : Int32, body~ : String) -> Self
 pub fn Response::status(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct SseEvent {
+  id : String
+  event : String
+  data : String
+}
 
 pub(all) struct Transport {
   capabilities : Capabilities

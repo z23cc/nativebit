@@ -391,7 +391,8 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
     ignore(self.push(name))
     return
   }
-  // A browser has this for a plain space next to another element.
+  // A browser has this for a plain space next to another element. It counts at the edges as well, but
+  // not behind the box of a task.
   if name == "span" &&
     (
       attributes.is_empty() ||
@@ -399,7 +400,17 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
     ) {
     for space in (["\u{a0}</span>", "&nbsp;</span>"] : Array[String]) {
       if self.text[self.at:].has_prefix(space) {
-        self.put_space()
+        if self.row is Some(_) ||
+          (
+            self.line.length == 0 &&
+            self.levels.last() is Some(Item(_, Task(_)))
+          ) {
+          self.put_space()
+        } else {
+          self.settle_space()
+          self.line.add_text(" ", self.now.style)
+          self.fresh = false
+        }
         self.at += space.length()
         return
       }

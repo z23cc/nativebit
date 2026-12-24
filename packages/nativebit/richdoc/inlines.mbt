@@ -324,7 +324,7 @@ fn Inlines::restyled(
 
 ///|
 /// The style of the unit at `offset`, `None` outside the text.
-fn Inlines::style_at(self : Inlines, offset : Int32) -> Style? {
+pub fn Inlines::style_at(self : Inlines, offset : Int32) -> Style? {
   self.run_at(offset).map(run => run.style)
 }
 

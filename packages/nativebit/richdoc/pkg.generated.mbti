@@ -194,6 +194,7 @@ pub fn Inlines::new(String, style? : Style) -> Self
 pub fn Inlines::plain_text(Self) -> String
 pub fn Inlines::runs(Self) -> ReadOnlyArray[Run]
 pub fn Inlines::slice(Self, Int32, Int32) -> Self
+pub fn Inlines::style_at(Self, Int32) -> Style?
 pub fn Inlines::text(Self) -> String
 
 type Kept
@@ -310,6 +311,7 @@ pub(all) struct Slice {
   blocks : ReadOnlyArray[Block]
 }
 pub fn Slice::is_empty(Self) -> Bool
+pub fn Slice::replaces_code(Self) -> Bool
 pub fn Slice::text(Inlines) -> Self
 
 #derive(Eq, @debug.Debug)

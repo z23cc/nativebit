@@ -92,19 +92,21 @@ pub fn Editor::run(
     Enter if self.fence() is Some(_) => Rule
     _ => Other
   }
-  self.begin()
   // An address is typed to its end with the line.
-  let linked = command is (Enter | HardBreak) &&
-    self.input_rules &&
-    self.step(Rule, at_ms, () => {
-      guard self.caret() is Some((i, at)) &&
-        self.blocks.list[i].body is (Paragraph(text) | Heading(_, text)) else {
-        raise Refused
-      }
-      self.address_rule(i, text, at)
-    })
+  let line = match command {
+    Enter | HardBreak if self.input_rules =>
+      self.caret().map(caret => (self.blocks.list[caret.0].id, caret.1))
+    _ => None
+  }
+  self.begin()
   let done = self.step(kind, at_ms, () => self.perform(command))
-  self.finish(done || linked)
+  if done &&
+    line is Some((id, at)) &&
+    self.blocks.find(id) is Some(i) &&
+    self.blocks.list[i].body is (Paragraph(text) | Heading(_, text)) {
+    ignore(self.step(Rule, at_ms, () => self.address_rule(i, text, at)))
+  }
+  self.finish(done)
 }
 
 ///|
@@ -767,19 +769,17 @@ fn Editor::insert_block(self : Editor, body : Body) -> Unit raise Stop {
 
 ///|
 /// What is selected, to paste it elsewhere or to write it in a format. A block that is selected from
-/// its start comes whole, unless it is alone. Quotes and items around all of it stay behind, unless
-/// all of them is selected.
+/// its start comes whole, and one that is alone when all of it is selected. Quotes and items around
+/// all of it stay behind, unless all of them is selected.
 pub fn Editor::copy(self : Editor) -> Slice {
   let list = self.blocks.list
   let span = self.blocks.span(self.state.selection)
   let first = list[span.first]
   let last = list[span.last]
-  if span.first == span.last {
-    return if first.body.inlines() is Some(text) {
-      Slice::text(text.slice(span.from, span.to))
-    } else {
-      { head: no_inlines, blocks: [{ ..first, levels: no_levels, }], }
-    }
+  if span.first == span.last &&
+    first.body.inlines() is Some(text) &&
+    (span.is_caret() || span.from > 0 || span.to < first.extent()) {
+    return Slice::text(text.slice(span.from, span.to))
   }
   let mut common = first.levels.length()
   for i in (span.first + 1)..<=span.last {
@@ -820,7 +820,13 @@ pub fn Editor::copy(self : Editor) -> Slice {
     let levels = ReadOnlyArray::from_array(block.levels[common:])
     blocks.push({ ..part, levels, })
   }
-  { head, blocks: ReadOnlyArray::from_array(blocks), }
+  if span.first == span.last &&
+    blocks is [{ body: Paragraph(text), levels, .. }] &&
+    levels.is_empty() {
+    Slice::text(text)
+  } else {
+    { head, blocks: ReadOnlyArray::from_array(blocks), }
+  }
 }
 
 ///|
@@ -835,9 +841,14 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
   let at = start.offset
   self.set_caret(start.text, at)
   self.state = { ..self.state, pending: None, }
-  if block.body is Code(_, _) {
+  if block.body is Code(_, _) && !(block.extent() == 0 && slice.replaces_code()) {
     ignore(self.put(from_clean(slice.raw_text(), plain_style)))
     return
+  }
+  let slice = if block.extent() > 0 && slice.head.is_empty() {
+    slice.without_block()
+  } else {
+    slice
   }
   if slice.blocks.is_empty() {
     ignore(self.put(slice.head))
@@ -852,17 +863,29 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
   }
   // Items go beside the item that they are pasted into, and other blocks into it.
   let depth = block.levels.length() - 1
+  let first = slice.blocks[0].levels
   let beside = depth >= 0 &&
     block.levels[depth] is Item(_, _) &&
-    slice.blocks[0].levels.get(0) is Some(Item(_, _))
-  let come = self.renewed(
-    slice.blocks,
-    if beside {
-      block.levels[:depth]
-    } else {
-      block.levels[:]
-    },
-  )
+    first.get(0) is Some(Item(_, _))
+  let mut around = if beside { depth } else { depth + 1 }
+  if whole && block.extent() == 0 {
+    // What a cut left goes with the quotes and items that hold nothing else and that come back.
+    let back = slice.rest().levels
+    for d = depth; d >= 0; d = d - 1 {
+      guard blocks.head_of(i, d) == i && blocks.end_of(i, d) == i + 1 else {
+        break
+      }
+      let left = block.levels[d:]
+      if left.length() <= back.length() &&
+        left
+        .iter()
+        .zip(back.iter())
+        .all(pair => pair is ((Quote(_), Quote(_)) | (Item(_, _), Item(_, _)))) {
+        around = d
+      }
+    }
+  }
+  let come = self.renewed(slice.blocks, block.levels[:around])
   let is_head = depth >= 0 && blocks.head_of(i, depth) == i
   let mut follows = true
   if whole && block.extent() == 0 {
@@ -915,6 +938,42 @@ fn Slice::starts_empty(self : Slice) -> Bool {
   self.blocks[0].levels.is_empty() &&
   self.blocks[0].body is Paragraph(text) &&
   text.is_empty()
+}
+
+///|
+/// The block that a cut of these blocks leaves without its text: the first, or the last when that
+/// is an atom.
+fn Slice::rest(self : Slice) -> Block {
+  let first = self.blocks[0]
+  if first.body.is_text() {
+    first
+  } else {
+    self.blocks[self.blocks.length() - 1]
+  }
+}
+
+///|
+/// Whether an empty block of code gives way to it, as to what was cut there. Other code, and that
+/// for any other slice, takes text alone.
+pub fn Slice::replaces_code(self : Slice) -> Bool {
+  self.head.is_empty() &&
+  self.blocks.length() > 1 &&
+  self.rest().body is Code(_, _)
+}
+
+///|
+/// For a place with text in it: a block that is alone goes in as its text, and an atom or lines of
+/// code without the quotes and items around them.
+fn Slice::without_block(self : Slice) -> Slice {
+  guard self.blocks is [block] else { return self }
+  match block.body {
+    Code(_, code) if code.contains("\n") => ()
+    body =>
+      if body.inlines() is Some(text) && !text.is_empty() {
+        return Slice::text(text)
+      }
+  }
+  { ..self, blocks: [{ ..block, levels: no_levels, }], }
 }
 
 ///|

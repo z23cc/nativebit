@@ -125,6 +125,59 @@ test "what is copied is the same through HTML" {
 }
 
 ///|
+test "a document that is cut and pasted, here or elsewhere, is the same" {
+  let dice = Dice(97UL)
+  let check = (document : Document) => {
+    let from = Editor::new(document)
+    ignore(from.now(SelectAll))
+    guard !from.copy().is_empty() else { return }
+    let html = write_html(from.copy())
+    let read = read_html(html, allow=_ => true).to_slice()
+    let elsewhere = Editor::new(Document::new([]))
+    ignore(elsewhere.now(Paste(read)))
+    ignore(from.now(Delete))
+    let left = from.draw()
+    ignore(from.now(Paste(read)))
+    for to in [elsewhere, from] {
+      if seen(to.document()) != seen(document) {
+        fail("\n\{html}\ninto\n\{left}\nis\n\{to.draw()}")
+      }
+    }
+  }
+  for _ in 0..<1000 {
+    check(dice.document(1))
+    check(dice.document(2 + dice.below(4)))
+  }
+}
+
+///|
+test "a whole block goes into a text as its text" {
+  for
+    case in [
+      ("# ab", "xaby"),
+      ("- ab", "xaby"),
+      ("> ab", "xaby"),
+      ("``` ab", "xaby"),
+      ("---", "x\n---\ny"),
+    ] {
+    let (keys, drawn) = case
+    let from = played(keys)
+    ignore(from.now(SelectAll))
+    if keys == "---" {
+      from.pick((0, 0), (0, 1))
+    }
+    let editor = played("xy←")
+    assert_true(editor.now(Paste(from.copy())))
+    assert_eq((keys, editor.draw().replace_all(old="|", new="")), (keys, drawn))
+  }
+  // Lines of code stay code.
+  let code = read_html("<pre>a\nb</pre>").to_slice()
+  let editor = played("xy←")
+  assert_true(editor.now(Paste(code)))
+  assert_eq(editor.draw(), "x\n`` a↵b|y")
+}
+
+///|
 test "HTML of other apps" {
   let cases = [
     // Browsers and Google Docs.
@@ -158,6 +211,17 @@ test "HTML of other apps" {
     ),
     (
       "a&nbsp;&#x1F44D;&#128077;&lt;&amp;lt;&bogus;&#xD800;&", "a\u{A0}👍👍<&lt;&bogus;\u{FFFD}&",
+    ),
+    // A space that a browser marks is one, also at the ends of what is copied.
+    ("<b>one</b><span>&nbsp;</span>", "{b:one} "),
+    ("<span class=\"Apple-converted-space\">&nbsp;</span>two", " two"),
+    ("a <span>&nbsp;</span> b", "a   b"),
+    (
+      "<span style=\"white-space:pre\">a<span>&nbsp;</span><span>&nbsp;</span>b</span>",
+      "a  b",
+    ),
+    (
+      "<ul><li><input type=\"checkbox\"><span>&nbsp;</span>three</li></ul>", "[ ] three",
     ),
     ("1 < 2 <3 a<", "1 < 2 <3 a<"),
     (

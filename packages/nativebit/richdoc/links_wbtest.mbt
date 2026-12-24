@@ -76,6 +76,28 @@ test "an address that is typed becomes a link with what ends it" {
     }
     assert_eq(editor.draw(), "https://a.b |")
   }
+  for case in [("⏎", "\n|"), ("↵", "↵|")] {
+    let (key, end) = case
+    let line = () => {
+      let editor = played("https://a.b")
+      editor.play(key)
+      assert_eq(editor.draw(), "{l=https://a.b:https://a.b}\{end}")
+      editor
+    }
+    let editor = line()
+    ignore(editor.undo())
+    assert_eq(editor.draw(), "https://a.b\{end}")
+    let editor = line()
+    editor.play("⌫")
+    assert_eq(editor.draw(), "https://a.b\{end}")
+  }
+  // The style that goes on in the next line is still there.
+  let editor = played("https://a.b")
+  ignore(editor.now(SelectAll))
+  ignore(editor.now(Toggle(Bold)))
+  editor.pick((0, 11), (0, 11))
+  editor.play("⏎c")
+  assert_eq(editor.draw(), "{bl=https://a.b:https://a.b}\n{b:c}|")
   let editor = Editor::new(Document::new([]), input_rules=false)
   editor.play("https://a.b www.a.b⏎")
   assert_eq(editor.draw(), "https://a.b www.a.b\n|")

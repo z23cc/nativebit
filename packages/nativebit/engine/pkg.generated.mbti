@@ -1236,8 +1236,8 @@ pub fn Scene::accepted_keymap_node_count(Self) -> Int32
 pub fn Scene::accepted_keymap_rebuilds(Self) -> UInt32
 pub fn Scene::accepted_layer_view(Self) -> (Array[(StableId, Int32, UInt32, Int32, Int32)], Int32)
 pub fn Scene::accepted_node(Self, StableId) -> ShownNode?
+pub fn Scene::accepted_text(Self, StableId) -> ShownText?
 pub fn Scene::accepted_text_origin(Self, StableId) -> (Float, Float)?
-pub fn Scene::accepted_text_point(Self, StableId, Float, Float) -> (Float, Float)?
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
 pub fn Scene::active_focus_trap(Self) -> StableId
 pub fn Scene::active_icon_sources(Self) -> Array[(StableId, IconSource)]
@@ -1515,6 +1515,13 @@ pub struct ShownNode {
   map : Affine2D
 }
 pub fn ShownNode::local_point(Self, Float, Float) -> (Float, Float)
+
+pub struct ShownText {
+  window_x : Float
+  window_y : Float
+  zoom : Float
+}
+pub fn ShownText::local_point(Self, Float, Float) -> (Float, Float)
 
 type SidecarEncoder
 pub fn SidecarEncoder::finish(Self) -> FixedArray[Byte]

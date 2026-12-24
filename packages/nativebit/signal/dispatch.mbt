@@ -947,8 +947,11 @@ fn SceneDriver::apply_scroll(
       }
     }
   }
-  if moved && self.scroll_hook is Some(h) {
-    (h.wheeled)()
+  if moved {
+    self.wheeled = self.accepted
+    if self.scroll_hook is Some(h) {
+      (h.wheeled)()
+    }
   }
   self.drop_scroll_settled()
   for list in self.lists {

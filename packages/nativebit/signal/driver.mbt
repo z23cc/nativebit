@@ -141,6 +141,8 @@ struct SceneDriver {
   mut outbox : Array[HostAction]
   mut drag_hook : DragHook?
   mut wheel_hook : WheelHook?
+  /// The frame in which a wheel last scrolled, by `accepted`.
+  mut wheeled : Int32
   /// Code editing, installed by `mount_code_field` (`code_field.mbt`).
   mut code : CodeHook?
   /// Pointer presses of any button so far; a click run counts only adjacent ones.
@@ -292,6 +294,7 @@ pub fn SceneDriver::new(
     outbox: [],
     drag_hook: None,
     wheel_hook: None,
+    wheeled: -1,
     code: None,
     presses: 0U,
     context_hook: None,

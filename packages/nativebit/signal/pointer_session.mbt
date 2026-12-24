@@ -36,12 +36,42 @@ fn DragSession::move_to(self : DragSession, x : Float, y : Float) -> Unit {
 }
 
 ///|
-/// An open text-selection drag (rule L3): the plain field a press landed
-/// in, and the exact shown text its accepted geometry was read from. The
-/// session lives only while the buffer still shows that text.
+/// An open text-selection drag (rule L3): the field a press landed in, the
+/// exact shown text its accepted geometry was read from, and where the frame
+/// of the press drew it. The session lives only while the buffer still shows
+/// that text. A zoom or a layout change under a still pointer selects
+/// nothing: only a wheel moves the text on for it.
 priv struct TextDragSession {
   id : @engine.StableId
   text : String
+  mut at : @engine.ShownText
+  /// The frame `at` is from, by `accepted`.
+  mut seen : Int32
+}
+
+///|
+fn SceneDriver::text_drag(
+  self : SceneDriver,
+  id : @engine.StableId,
+  text : String,
+) -> TextDragSession? {
+  self.scene.accepted_text(id).map(at => { id, text, at, seen: self.accepted, })
+}
+
+///|
+/// Where the press of `ts` finds its text: as at Down, or as the first frame after the last wheel
+/// shows it.
+fn SceneDriver::text_drag_at(
+  self : SceneDriver,
+  ts : TextDragSession,
+) -> @engine.ShownText {
+  if self.wheeled >= ts.seen &&
+    self.accepted > self.wheeled &&
+    self.scene.accepted_text(ts.id) is Some(at) {
+    ts.at = at
+    ts.seen = self.accepted
+  }
+  ts.at
 }
 
 ///|
@@ -114,13 +144,14 @@ fn SceneDriver::check_pointer(self : SceneDriver) -> Bool {
 }
 
 ///|
-/// The caret offset the accepted frame's geometry for field `id` reads at
-/// viewport `(x, y)` (rule L3): the published glyphs of the last
+/// The caret offset the accepted frame's geometry for field `id`, drawn at
+/// `at`, reads at viewport `(x, y)` (rule L3): the published glyphs of the last
 /// `Accepted` frame, never the live layout, and only while the buffer
 /// still shows the exact text those glyphs were shaped from.
 fn SceneDriver::text_pointer_offset(
   self : SceneDriver,
   id : @engine.StableId,
+  at : @engine.ShownText,
   x : Float,
   y : Float,
 ) -> (Int32, @engine.CaretAffinity)? {
@@ -132,9 +163,7 @@ fn SceneDriver::text_pointer_offset(
     return None
   }
   guard self.input_shaper is Some(shaper) else { return None }
-  guard self.scene.accepted_text_point(id, x, y) is Some((x, y)) else {
-    return None
-  }
+  let (x, y) = at.local_point(x, y)
   @engine.hit_test_visual_text(shaper, g.text, g.shape, g.font_size, x, y)
 }
 
@@ -161,7 +190,8 @@ fn SceneDriver::press_text_field(
     b.state.text == g.text else {
     return None
   }
-  guard self.text_pointer_offset(id, x, y) is Some((off, aff)) else {
+  guard self.text_drag(id, g.text) is Some(ts) &&
+    self.text_pointer_offset(id, ts.at, x, y) is Some((off, aff)) else {
     return None
   }
   let st = b.state
@@ -180,12 +210,12 @@ fn SceneDriver::press_text_field(
     }
   }
   self.edit_field(Plain(b, key), _ => b.apply_pointer_caret(off, aff)) |> ignore
-  Some({ id, text: b.state.text, })
+  Some({ ..ts, text: b.state.text, })
 }
 
 ///|
 /// A text drag at `(x, y)`: extend the selection from the anchor the
-/// press folded, by the same accepted geometry (rule L3).
+/// press folded, in the text as the press found it (rule L3).
 fn SceneDriver::extend_text_selection(
   self : SceneDriver,
   ts : TextDragSession,
@@ -196,7 +226,8 @@ fn SceneDriver::extend_text_selection(
     b.state.text == ts.text else {
     return
   }
-  guard self.text_pointer_offset(ts.id, x, y) is Some((off, aff)) else {
+  guard self.text_pointer_offset(ts.id, self.text_drag_at(ts), x, y)
+    is Some((off, aff)) else {
     return
   }
   self.edit_field(Plain(b, key), _ => {

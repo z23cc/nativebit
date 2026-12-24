@@ -49,8 +49,8 @@ priv struct CodeField {
   /// `0` caret, `1` word, `2` paragraph: what a drag of this press extends by.
   mut unit : Int32
   mut anchor : (Int32, Int32)
-  /// The text the press positioned in; a drag extends only while it is shown.
-  mut press_text : String?
+  /// The press while it can be dragged on.
+  mut press : TextDragSession?
 }
 
 ///|
@@ -555,24 +555,25 @@ fn SceneDriver::code_page(
 }
 
 ///|
-/// The UTF-16 offset of the glyph under viewport `(x, y)` in field `id`, by
+/// The UTF-16 offset of the glyph under viewport `(x, y)` in field `id`, drawn at `at`, by
 /// the accepted frame's geometry and only while it still names the shown text
 /// (rule L3); the nearest caret offset when the port cannot tell glyphs apart.
 fn SceneDriver::code_glyph_offset(
   self : SceneDriver,
   id : @engine.StableId,
+  at : @engine.ShownText,
   x : Float,
   y : Float,
 ) -> Int32? {
-  guard self.text_pointer_offset(id, x, y) is Some((off, _)) else {
+  guard self.text_pointer_offset(id, at, x, y) is Some((off, _)) else {
     return None
   }
   guard self.publish is Some(p) &&
     (p.text_geom)(id) is Some(g) &&
-    self.input_shaper is Some(shaper) &&
-    self.scene.accepted_text_point(id, x, y) is Some((x, y)) else {
+    self.input_shaper is Some(shaper) else {
     return Some(off)
   }
+  let (x, y) = at.local_point(x, y)
   match
     @engine.hit_test_glyph_visual_text(
       shaper,
@@ -615,7 +616,7 @@ fn SceneDriver::code_press(
   x : Float,
   y : Float,
 ) -> Unit {
-  cf.press_text = None
+  cf.press = None
   cf.unit = 0
   let (ns, mods) = match self.pointer {
     Some({ drag: Some(ds), .. }) => (ds.down_ns, ds.down_mods)
@@ -632,7 +633,8 @@ fn SceneDriver::code_press(
   }
   if (mods & @engine.mod_shift) != 0U && !b.is_composing() {
     cf.clicks = 0
-    guard self.text_pointer_offset(cf.id, x, y) is Some((off, aff)) else {
+    guard self.text_drag(cf.id, b.state.text) is Some(ts) &&
+      self.text_pointer_offset(cf.id, ts.at, x, y) is Some((off, aff)) else {
       return
     }
     self.edit_field(Plain(b, cf.key), _ => {
@@ -640,7 +642,7 @@ fn SceneDriver::code_press(
     })
     |> ignore
     cf.anchor = (b.state.anchor, b.state.anchor)
-    cf.press_text = Some(b.state.text)
+    cf.press = Some(ts)
     return
   }
   let composing = b.is_composing()
@@ -648,7 +650,7 @@ fn SceneDriver::code_press(
     cf.clicks = 0
     return
   }
-  cf.press_text = Some(ts.text)
+  cf.press = Some(ts)
   if composing || b.is_composing() {
     cf.clicks = 0
     cf.anchor = (b.state.focus, b.state.focus)
@@ -676,7 +678,7 @@ fn SceneDriver::code_press(
     cf.anchor = (b.state.focus, b.state.focus)
     return
   }
-  guard self.code_glyph_offset(cf.id, x, y) is Some(at) else { return }
+  guard self.code_glyph_offset(cf.id, ts.at, x, y) is Some(at) else { return }
   let range = code_unit_range(ts.text, count - 1, at)
   cf.unit = count - 1
   cf.anchor = range
@@ -684,7 +686,6 @@ fn SceneDriver::code_press(
     b.install(b.state.apply_pointer_range(range, range))
   })
   |> ignore
-  cf.press_text = Some(b.state.text)
 }
 
 ///|
@@ -698,18 +699,20 @@ fn SceneDriver::code_drag(
   y : Float,
 ) -> Unit {
   let b = cf.buffer
-  guard cf.press_text is Some(text) &&
-    b.state.text == text &&
+  guard cf.press is Some(ts) &&
+    b.state.text == ts.text &&
     self.input_focus() == cf.id else {
-    cf.press_text = None
+    cf.press = None
     return
   }
   if cf.unit == 0 || b.is_composing() {
-    self.extend_text_selection({ id: cf.id, text, }, x, y)
+    self.extend_text_selection(ts, x, y)
     return
   }
-  guard self.code_glyph_offset(cf.id, x, y) is Some(at) else { return }
-  let range = code_unit_range(text, cf.unit, at)
+  guard self.code_glyph_offset(cf.id, self.text_drag_at(ts), x, y) is Some(at) else {
+    return
+  }
+  let range = code_unit_range(ts.text, cf.unit, at)
   self.edit_field(Plain(b, cf.key), _ => {
     b.install(b.state.apply_pointer_range(cf.anchor, range))
   })
@@ -889,7 +892,7 @@ pub fn SceneDriver::mount_code_field(
     press_no: 0U,
     unit: 0,
     anchor: (0, 0),
-    press_text: None,
+    press: None,
   }
   hook.fields.push(cf)
   // A reveal asked for before the buffer was shown happens in the first frame.
@@ -913,7 +916,7 @@ pub fn SceneDriver::mount_code_field(
       Down => self.code_press(cf, ev.window_x, ev.window_y)
       Move | Up => self.code_drag(cf, ev.window_x, ev.window_y)
       Cancel => {
-        cf.press_text = None
+        cf.press = None
         cf.clicks = 0
       }
     }
@@ -922,7 +925,7 @@ pub fn SceneDriver::mount_code_field(
   // A selection drag lives only while the field keeps the focus and may take
   // text (rule L3): the settle that takes either away ends it.
   self.guard_drag(outer, () => {
-    cf.press_text is None ||
+    cf.press is None ||
     (self.window_text_focus() == cf.id && self.pointer_ok(cf.id))
   })
   let pg_up = @engine.chord_key(0U, @engine.vk_page_up)
@@ -1033,8 +1036,9 @@ pub fn SceneDriver::bind_code_decorations(
         !items.val.is_empty() &&
         !buffer.is_composing() &&
         self.focus_target(self.hit_accepted(x, y, false)) == cf.id &&
-        self.layer_ok(cf.id) {
-        self.code_glyph_offset(cf.id, x, y)
+        self.layer_ok(cf.id) &&
+        self.scene.accepted_text(cf.id) is Some(at) {
+        self.code_glyph_offset(cf.id, at, x, y)
       } else {
         None
       }

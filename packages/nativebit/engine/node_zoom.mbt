@@ -127,20 +127,32 @@ pub fn Scene::accepted_node(self : Scene, id : StableId) -> ShownNode? {
 }
 
 ///|
-/// The window point `(x, y)` in the text of field `id` as the accepted frame drew it: from the
-/// text's origin, in the points it was laid out in.
-pub fn Scene::accepted_text_point(
-  self : Scene,
-  id : StableId,
+/// Where one accepted frame drew the text of a field: its origin in the window and how much larger
+/// than laid out.
+pub struct ShownText {
+  window_x : Float
+  window_y : Float
+  zoom : Float
+}
+
+///|
+/// The window point `(x, y)` from the text's origin, in the points it was laid out in.
+pub fn ShownText::local_point(
+  self : ShownText,
   x : Float,
   y : Float,
-) -> (Float, Float)? {
-  guard self.accepted_text_origin(id) is Some((ox, oy)) &&
+) -> (Float, Float) {
+  ((x - self.window_x) / self.zoom, (y - self.window_y) / self.zoom)
+}
+
+///|
+pub fn Scene::accepted_text(self : Scene, id : StableId) -> ShownText? {
+  guard self.accepted_text_origin(id) is Some((window_x, window_y)) &&
     self.accepted_node(id) is Some(n) else {
     return None
   }
   let zoom = Float::from_double(shape_zoom(n.map.text))
-  Some(((x - ox) / zoom, (y - oy) / zoom))
+  Some({ window_x, window_y, zoom, })
 }
 
 ///|

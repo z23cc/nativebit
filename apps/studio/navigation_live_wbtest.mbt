@@ -10,7 +10,7 @@ async fn with_live_navigation(
     return
   }
   let tmp = @fs.tmpdir(prefix="studio navigation")
-  defer @fs.remove(tmp, recursive=true)
+  defer @async.protect_from_cancel(() => remove_live_project(tmp))
   let root = mounted_lsp_project(project, tmp)
   let prefix = "pub fn sample() -> Int { project_"
   let draft = prefix + "answer() }\n"

@@ -9,7 +9,7 @@ async fn with_live_problems(
     return
   }
   let tmp = @fs.tmpdir(prefix="studio problems")
-  defer @fs.remove(tmp, recursive=true)
+  defer @async.protect_from_cancel(() => remove_live_project(tmp))
   let root = mounted_lsp_project(project, tmp)
   let library = "pub fn project_answer() -> Int { let mut count = 3; count }\n"
   let prefix = "pub fn sample() -> Int { project_"

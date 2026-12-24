@@ -9,7 +9,7 @@ async fn with_live_workspace(
     return
   }
   let tmp = @fs.tmpdir(prefix="studio workspace")
-  defer @fs.remove(tmp, recursive=true)
+  defer @async.protect_from_cancel(() => remove_live_project(tmp))
   let root = mounted_lsp_project(project, tmp)
   let prefix = "pub fn sample() -> Int { project_"
   let saved : Map[String, String] = {

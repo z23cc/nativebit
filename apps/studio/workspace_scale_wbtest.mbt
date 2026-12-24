@@ -7,7 +7,7 @@ async test "Studio checks all 16 unsaved MoonBit buffers and clears sibling erro
     return
   }
   let tmp = @fs.tmpdir(prefix="studio workspace scale")
-  defer @fs.remove(tmp, recursive=true)
+  defer @async.protect_from_cancel(() => remove_live_project(tmp))
   let root = mounted_lsp_project(project, tmp)
   let disk : Map[String, String] = {
     "lib.mbt": "pub fn project_answer() -> Int { 42 }\n",

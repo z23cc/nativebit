@@ -10,6 +10,23 @@ async fn mounted_lsp_project(project : String, tmp : String) -> String {
 }
 
 ///|
+/// Removes the folder of `mounted_lsp_project`. The server has stopped by then, but a check it
+/// started can go on writing into `_build`, and a folder that gets a file while it goes is not empty.
+async fn remove_live_project(tmp : String) -> Unit {
+  let deadline = @async.now() + 5_000L
+  while true {
+    @fs.remove(tmp, recursive=true) catch {
+      e => {
+        guard @async.now() < deadline else { raise e }
+        @async.sleep(20)
+        continue
+      }
+    }
+    return
+  }
+}
+
+///|
 async fn pump_live_language(
   session : LanguageSession,
   phase : String,
@@ -129,7 +146,7 @@ async test "Studio mounted field routes Ctrl+Space to project and returns to edi
     return
   }
   let tmp = @fs.tmpdir(prefix="studio completion")
-  defer @fs.remove(tmp, recursive=true)
+  defer @async.protect_from_cancel(() => remove_live_project(tmp))
   let root = mounted_lsp_project(project, tmp)
   let tree = @filetree.Tree::new()
   complete_listing(tree, "", [{ name: "sample.mbt", kind: File, }])

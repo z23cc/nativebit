@@ -232,7 +232,7 @@ fn LanguageSession::start(self : LanguageSession) -> Bool {
       "capabilities": {
         "general": { "positionEncodings": ["utf-16"] },
         "textDocument": {
-          "completion": { "completionItem": { "snippetSupport": false } },
+          "completion": { "completionItem": { "snippetSupport": true } },
         },
       },
     },
@@ -421,9 +421,7 @@ fn LanguageSession::receive(
       self.sent = None
       if msg is { "result": result, .. } {
         self.workspace.index_ready = true
-        let items = lsp_candidates(result, req.prefix)
-        if !items.is_empty() {
-          self.assist.publish_completions(req, items) |> ignore
+        if publish_candidates(self.assist, req, result) {
           return true
         }
       }

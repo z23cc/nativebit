@@ -1198,6 +1198,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Entry 1
       #|Document
       #|INI editor
+      #|Add section
       #|Select port
       #|Release plan
       #|Long document

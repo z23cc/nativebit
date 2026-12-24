@@ -98,15 +98,18 @@ test "Studio LSP array and CompletionList deduplicate case-sensitive insertion t
     { "label": "private", "insertText": "other" },
   ]
   let expected = ["print", "println"]
-  assert_eq(lsp_candidates(items, "pri"), expected)
+  assert_eq(lsp_candidates(items, "pri", "pri").map(t => t.label), expected)
   assert_eq(
-    lsp_candidates({ "isIncomplete": false, "items": items }, "pri"),
+    lsp_candidates({ "isIncomplete": false, "items": items }, "pri", "pri").map(t => {
+        t.label
+      },
+    ),
     expected,
   )
 }
 
 ///|
-test "Studio LSP excludes snippet and edit completions even with matching labels" {
+test "Studio LSP keeps snippet and custom edit completions and validates import ranges" {
   let edit : Json = { "range": protocol_range(0, 0, 0, 1), "newText": "print" }
   let items : Json = [
     { "label": "print", "insertTextFormat": 2, "insertText": "print($1)" },
@@ -114,5 +117,47 @@ test "Studio LSP excludes snippet and edit completions even with matching labels
     { "label": "probe", "additionalTextEdits": [edit] },
     { "label": "project", "insertTextFormat": 1 },
   ]
-  assert_eq(lsp_candidates(items, "pr"), ["project"])
+  let candidates = lsp_candidates(items, "pr", "pr")
+  assert_eq(candidates.map(t => t.label), [
+    "print", "private", "probe", "project",
+  ])
+  assert_true(candidates[0].snippet)
+  assert_eq(candidates[1].range, Some((0, 1)))
+  assert_eq(candidates[2].additional, [(0, 1, "print")])
+  let malformed : Json = [
+    { "label": "print", "additionalTextEdits": [edit, {}] },
+    { "label": "print", "textEdit": edit },
+  ]
+  assert_true(lsp_candidates(malformed, "pr", "😀").is_empty())
+}
+
+///|
+test "Studio accepts one completion with a custom range, linked snippet and import" {
+  let d = @signal.SceneDriver::new(@signal.Graph::new())
+  let scope = d.root_scope()
+  let ed = @widgets.CodeEditor::new(d, scope, "// 😀\npr_old")
+  let assist = @widgets.EditorAssist::new(scope, ed)
+  assert_true(ed.set_selections([(8, 8)]))
+  let req = assist.request_completion().unwrap()
+  let items : Json = [
+    {
+      "label": "print",
+      "insertTextFormat": 2,
+      "textEdit": {
+        "range": protocol_range(1, 0, 1, 6),
+        "newText": "print(${1:arg}, $1)$0",
+      },
+      "additionalTextEdits": [
+        { "range": protocol_range(0, 0, 0, 0), "newText": "import\n" },
+      ],
+    },
+  ]
+  assert_true(publish_candidates(assist, req, items))
+  assert_eq(assist.completions(), ["print"])
+  assert_true(assist.accept_completion())
+  assert_eq(ed.text(), "import\n// 😀\nprint(arg, arg)")
+  assert_eq(ed.selections(), [(19, 22), (24, 27)])
+  assert_true(ed.undo())
+  assert_eq(ed.text(), "// 😀\npr_old")
+  assert_false(ed.can_undo())
 }

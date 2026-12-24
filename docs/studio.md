@@ -44,7 +44,7 @@ export NATIVEBIT_STUDIO_LSP="$(command -v moon-lsp)"
 moon run --target native --deny-warn apps/studio
 ```
 
-Open a project `.mbt` file and pause for a check. Try changing a function's return value to the wrong type without saving. Press **F8** to select the issue. Type a prefix from a neighboring file and use **Ctrl+Space** or **Complete**, then **Return** to insert a name. **Escape** cancels a pending request. Only plain replacements of the typed prefix are supported. Suggestions with snippets, custom edit ranges or extra import edits are skipped.
+Open a project `.mbt` file and pause for a check. Try changing a function's return value to the wrong type without saving. Press **F8** to select the issue. Type a prefix from a neighboring file and use **Ctrl+Space** or **Complete**, then **Return** to insert a name. **Escape** cancels a pending request. Studio accepts snippets, explicit UTF-16 replacement ranges and disjoint import edits in one undo step. Commands and completion lists that require item defaults are skipped.
 
 ### Check open drafts together
 

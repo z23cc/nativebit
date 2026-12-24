@@ -83,3 +83,9 @@ Call `editor.reveal_range(hit.start, query)` after checking document identity. C
 在挂载前调用 `assist.inline_help(hints~, suggest~)`。`hints()` 返回 UTF-16 位置和单行文字组成的数组。`suggest` 接收 `InlineRequest`，带有已提交的源码、光标位置、修订号和一次性的 `reply`。在编辑器所在的事件循环中调用 `(request.reply)(text)`。移动光标、改动文档或开始输入法组字后，过期回复会被拒绝。
 
 同一位置的光标在提示之后、建议之前。Tab 接受整条建议，一次撤销即可恢复。Alt + → 接受下一个词，Esc 关闭建议。输入法组字时隐藏两者。提示和建议的首行参与换行，后续建议行显示在源码行下方。它们不占用文档位置，选择、复制、查找、保存和辅助功能的文本范围都按源码计算。
+
+## 代码片段
+
+在 `publish_completions` 的 `accept` 回调中调用 `assist.insert_completion(text, snippet=true)`。可传 `range` 和 `additional`，所有范围均按修改前的 UTF-16 源码计算，不能重叠或同起点。附加编辑为纯文本，与主编辑一次撤销。
+
+支持 `$1`、`${1:name}`、`${2|red,blue|}`（取第一项）和 `$0`。同号占位符一起修改。Tab 和 Shift + Tab 按编号前进和后退，末尾停在 `$0` 或片段末端。Esc、离开占位符或焦点移出编辑器时结束。嵌套项和变量只展开默认文本，不执行转换。

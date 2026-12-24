@@ -28,6 +28,9 @@ fn EditorAssist::sync(
     let lo = op.start_u16
     let hi = lo + (if undo { op.inserted } else { op.removed }).length()
     let end = lo + (if undo { op.removed } else { op.inserted }).length()
+    if self.snippet is Some(s) && (undo || !s.shift(lo, hi, end)) {
+      self.snippet = None
+    }
     let left = (x : Int32) => if x < lo { x } else { end + (x - hi).max(0) }
     let right = (x : Int32) => {
       if x <= lo {

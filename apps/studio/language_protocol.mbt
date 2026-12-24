@@ -121,25 +121,12 @@ fn lsp_diagnostics(
 }
 
 ///|
-fn lsp_issues(
-  source : String,
-  items : Json,
-  scalars : Bool,
-) -> Array[(@widgets.EditorDiagnostic, Json, Json)] {
-  guard items is Array(batch) && !source.is_empty() else { return [] }
-  let starts = lsp_line_starts(source)
-  fn offset(pos : Json) -> Int32? {
-    guard pos is { "line": Number(l, ..), "character": Number(c, ..), .. } &&
-      l >= 0 &&
-      l < starts.length().to_double() &&
-      l == l.floor() &&
-      c >= 0 &&
-      c <= source.length().to_double() &&
-      c == c.floor() else {
+fn lsp_offsets(source : String, starts : Array[Int32]) -> (Json) -> Int32? {
+  pos => {
+    guard navigation_position(pos) is Some((line, column)) &&
+      starts.get(line) is Some(start) else {
       return None
     }
-    let line = l.to_int()
-    let start = starts[line]
     let mut end = if line + 1 < starts.length() {
       starts[line + 1] - 1
     } else {
@@ -148,12 +135,22 @@ fn lsp_issues(
     if end > start && source[end - 1] == '\r' {
       end -= 1
     }
-    let value = start + c.to_int()
-    guard value <= end && source.get_view(start~, end=value) is Some(_) else {
-      return None
-    }
+    guard column <= end - start else { return None }
+    let value = start + column
+    guard source.get_view(start~, end=value) is Some(_) else { return None }
     Some(value)
   }
+}
+
+///|
+fn lsp_issues(
+  source : String,
+  items : Json,
+  scalars : Bool,
+) -> Array[(@widgets.EditorDiagnostic, Json, Json)] {
+  guard items is Array(batch) && !source.is_empty() else { return [] }
+  let starts = lsp_line_starts(source)
+  let offset = lsp_offsets(source, starts)
   let issues : Array[(@widgets.EditorDiagnostic, Json, Json)] = []
   for item in batch {
     guard item is { "range": wire, "message": String(message), .. } &&
@@ -206,35 +203,94 @@ fn lsp_issues(
 }
 
 ///|
-/// The editor accepts one plain replacement of the current prefix. Don't apply
-/// only a fragment of an import edit, a snippet or a custom replacement range.
-fn lsp_candidates(result : Json, prefix : String) -> Array[String] {
+priv struct Candidate {
+  label : String
+  text : String
+  range : (Int32, Int32)?
+  snippet : Bool
+  additional : Array[(Int32, Int32, String)]
+}
+
+///|
+fn lsp_candidates(
+  result : Json,
+  prefix : String,
+  source : String,
+) -> Array[Candidate] {
   let items = match result {
     Array(items) => items
     { "itemDefaults": _, .. } => return []
     { "items": Array(items), .. } => items
     _ => return []
   }
-  let found : Array[String] = []
+  let offset = lsp_offsets(source, lsp_line_starts(source))
+  let edit = (item : Json) => {
+    guard item is { "range": range, "newText": String(value), .. } &&
+      range is { "start": left, "end": right, .. } &&
+      offset(left) is Some(a) &&
+      offset(right) is Some(b) &&
+      a <= b else {
+      return None
+    }
+    Some((a, b, value))
+  }
+  let found = []
   let seen : Map[String, Bool] = Map([])
   for item in items {
-    let name = match item {
-      { "insertTextFormat": 2, .. }
-      | { "textEdit": _, .. }
-      | { "additionalTextEdits": _, .. }
-      | { "command": _, .. } => continue
-      { "insertText": String(s), .. } | { "label": String(s), .. } => s
-      _ => continue
+    guard item is { "label": String(label), .. } &&
+      !(item is { "command": _, .. }) else {
+      continue
     }
-    if name.length() > prefix.length() &&
-      name.has_prefix(prefix[:]) &&
-      !seen.contains(name) {
-      seen[name] = true
-      found.push(name)
-      if found.length() == 128 {
-        break
+    let snippet = item is { "insertTextFormat": 2, .. }
+    let (text, range) = match item {
+      { "textEdit": raw, .. } => {
+        guard edit(raw) is Some((a, b, value)) else { continue }
+        (value, Some((a, b)))
       }
+      { "insertText": String(s), .. } => (s, None)
+      _ => (label, None)
+    }
+    let name = if snippet || range is Some(_) { label } else { text }
+    guard name.has_prefix(prefix[:]) && !seen.contains(name) else { continue }
+    let additional = match item {
+      { "additionalTextEdits": Array(edits), .. } => {
+        let all = edits.filter_map(edit)
+        guard all.length() == edits.length() else { continue }
+        all
+      }
+      { "additionalTextEdits": _, .. } => continue
+      _ => []
+    }
+    if name == prefix && range is None && !snippet && additional.is_empty() {
+      continue
+    }
+    seen[name] = true
+    found.push({ label: name, text, range, snippet, additional, })
+    if found.length() == 128 {
+      break
     }
   }
   found
+}
+
+///|
+fn publish_candidates(
+  assist : @widgets.EditorAssist,
+  req : @widgets.CompletionRequest,
+  result : Json,
+) -> Bool {
+  let items = lsp_candidates(result, req.prefix, req.source)
+  guard !items.is_empty() else { return false }
+  assist.publish_completions(req, items.map(t => t.label), accept=(owner, label) => {
+    guard items.search_by(item => item.label == label) is Some(i) else {
+      return false
+    }
+    let { text, range, additional, snippet, .. } = items[i]
+    owner.insert_completion(
+      text,
+      range=range.unwrap_or((req.start, req.end)),
+      additional~,
+      snippet~,
+    )
+  })
 }

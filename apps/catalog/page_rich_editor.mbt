@@ -111,16 +111,9 @@ fn rich_editor_page(
           },
         ])
         |> ignore
-        assist.block(2, 36, (child, row) => {
-          ui.button(child, d.line(child, row), 4056UL, () => "Select port", () => {
-            ini.reveal_range(33, "8080") |> ignore
-          })
-          |> ignore
-        })
-        |> ignore
         let slot = ui.column(sc, body)
         let box = ui.driver.watch_layout(slot)
-        ui.code_editor(
+        let field = ui.code_editor(
           sc,
           slot,
           4055UL,
@@ -132,11 +125,32 @@ fn rich_editor_page(
           find_open=() => d.open == "code" && box().w >= 440,
           size=() => (box().w, if box().w < 440 { 184 } else { 336 }),
         )
+        let add = () => {
+          let n = ini.text().length()
+          if assist.insert_completion(
+              "\n[${1:cache}]\npath = /var/$1\nmode = ${2|local,shared|}$0",
+              range=(n, n),
+              snippet=true,
+            ) {
+            ui.driver.focus_id(field.id()) |> ignore
+          }
+        }
+        assist.block(2, 36, (child, row) => {
+          let buttons = d.line(child, row)
+          ui.button(child, buttons, 4056UL, () => "Select port", () => {
+            ini.reveal_range(33, "8080") |> ignore
+          })
+          |> ignore
+          ui.button(child, buttons, 4057UL, () => "Add section", add) |> ignore
+        })
         |> ignore
+        if d.open == "snippet" {
+          add()
+        }
       },
     )
   }
-  if d.open == "code" {
+  if d.open == "code" || d.open == "snippet" {
     code()
   }
   let image = (picture : @richdoc.Picture) => {
@@ -249,7 +263,7 @@ fn rich_editor_page(
       |> ignore
     },
   )
-  if d.open != "code" {
+  if d.open != "code" && d.open != "snippet" {
     code()
   }
 }

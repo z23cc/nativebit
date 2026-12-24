@@ -574,12 +574,13 @@ pub fn EditorAssist::diagnostic_at_caret(Self) -> EditorDiagnostic?
 pub fn EditorAssist::diagnostics(Self) -> Array[EditorDiagnostic]
 pub fn EditorAssist::fold_map(Self) -> FoldMap
 pub fn EditorAssist::inline_help(Self, hints? : () -> Array[(Int32, String)], suggest? : (InlineRequest) -> Unit) -> Unit
+pub fn EditorAssist::insert_completion(Self, String, range? : (Int32, Int32), snippet? : Bool, additional? : Array[(Int32, Int32, String)]) -> Bool
 pub fn EditorAssist::new(@signal.Scope, CodeEditor, provider? : (CompletionRequest) -> Bool, provider_status? : () -> String, hover? : (Int32, (Int32, Int32, (@signal.Scope, @signal.NodeHandle) -> Unit) -> Unit) -> Unit, definition? : (Int32) -> Unit, actions? : (Int32) -> Array[MenuItem], on_action? : (UInt32) -> Unit) -> Self
 pub fn EditorAssist::next_completion(Self) -> Bool
 pub fn EditorAssist::next_diagnostic(Self) -> Bool
 pub fn EditorAssist::previous_completion(Self) -> Bool
 pub fn EditorAssist::previous_diagnostic(Self) -> Bool
-pub fn EditorAssist::publish_completions(Self, CompletionRequest, Array[String]) -> Bool
+pub fn EditorAssist::publish_completions(Self, CompletionRequest, Array[String], accept? : (Self, String) -> Bool) -> Bool
 pub fn EditorAssist::publish_diagnostics(Self, DiagnosticRequest, Array[EditorDiagnostic]) -> Bool
 pub fn EditorAssist::request_completion(Self) -> CompletionRequest?
 pub fn EditorAssist::request_diagnostics(Self) -> DiagnosticRequest?

@@ -118,6 +118,13 @@ fn EditorTools::bindings(
         () => self.assist.cancel_completion() |> ignore,
       ),
     )
+  } else if self.assist.snippet is Some(_) {
+    keys.push(
+      (
+        @engine.chord_key(0U, @engine.vk_escape),
+        () => self.assist.end_snippet(),
+      ),
+    )
   } else if editor.selections().length() > 1 {
     keys.push(
       (
@@ -139,14 +146,25 @@ fn Ui::editor_tools(
 ) -> Unit {
   let assist = t.assist
   let editor = assist.editor
-  if assist.provider is Some(_) {
-    self.driver.on_blur(field, () => {
-      if assist.current_completion() is Pending(_) {
-        assist.cancel_completion() |> ignore
+  sc.effect(() => {
+    editor.doc.display() |> ignore
+    if assist.snippet is Some(s) && !editor.is_composing() {
+      let (a, b) = editor.selection_range()
+      if !editor.in_sync() ||
+        !s.stops.any(t => t.id == s.order[s.index] && t.a <= a && b <= t.b) {
+        assist.snippet = None
       }
-    })
-    |> ignore
-  }
+    }
+  })
+  self.driver.on_blur(field, () => {
+    if assist.snippet is Some(_) {
+      assist.end_snippet()
+    }
+    if assist.current_completion() is Pending(_) {
+      assist.cancel_completion() |> ignore
+    }
+  })
+  |> ignore
   let bar = self.add_box(sc, root, 0UL, layout={
     ..@engine.LayoutStyle::default().with_h(Pt(30.0)),
     direction: Row,
@@ -259,7 +277,7 @@ fn Ui::editor_tools(
         panel,
         part_key(key, 0x454421UL),
         () => {
-          if assist.current_completion() is Open(_, items, _) {
+          if assist.current_completion() is Open(_, items, _, _) {
             items.length()
           } else {
             0
@@ -270,7 +288,7 @@ fn Ui::editor_tools(
         selected=s.signal(-1),
         (rs, row, i, state) => {
           self.editor_option(rs, row, state, () => {
-            if assist.current_completion() is Open(_, items, _) {
+            if assist.current_completion() is Open(_, items, _, _) {
               items.get(i).unwrap_or("")
             } else {
               ""
@@ -278,10 +296,10 @@ fn Ui::editor_tools(
           })
         },
         on_activate=i => {
-          if assist.current_completion() is Open(req, items, _) &&
+          if assist.current_completion() is Open(req, items, _, accept) &&
             i >= 0 &&
             i < items.length() {
-            assist.completion.set(Open(req, items, i))
+            assist.completion.set(Open(req, items, i, accept))
             assist.accept_completion() |> ignore
           }
         },

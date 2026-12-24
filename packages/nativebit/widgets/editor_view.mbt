@@ -167,6 +167,11 @@ pub fn Ui::code_editor(
   self.driver.bind_code_commands(
     field,
     handle=selector => {
+      (
+        tools is Some(t) &&
+        t.assist.snippet is Some(_) &&
+        t.assist.snippet_tab(selector)
+      ) ||
       (inline_help is Some(h) && (h.command)(selector)) ||
       editor.multi_command(selector)
     },

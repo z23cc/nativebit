@@ -13,7 +13,12 @@ pub struct CompletionRequest {
 priv enum CompletionState {
   Closed
   Pending(CompletionRequest)
-  Open(CompletionRequest, Array[String], Int32)
+  Open(
+    CompletionRequest,
+    Array[String],
+    Int32,
+    ((EditorAssist, String) -> Bool)?,
+  )
 }
 
 ///|
@@ -22,6 +27,7 @@ priv enum CompletionState {
 struct EditorAssist {
   scope : @signal.Scope
   editor : CodeEditor
+  mut snippet : Snippet?
   mut inline_help : InlineHooks?
   blocks : @signal.Signal[Array[EditorBlock]]
   mut serial : UInt64
@@ -81,6 +87,7 @@ pub fn EditorAssist::new(
     folds: [],
     revision: observed,
     scroll,
+    snippet: None,
     inline_help: None,
     blocks: scope.signal([]),
     serial: 0UL,
@@ -107,7 +114,7 @@ fn EditorAssist::current_completion(self : EditorAssist) -> CompletionState {
   let state = self.completion.get()
   match state {
     Closed => Closed
-    Pending(req) | Open(req, _, _) =>
+    Pending(req) | Open(req, _, _, _) =>
       if req.revision == self.revision.get() && !self.editor.is_composing() {
         state
       } else {
@@ -156,23 +163,26 @@ pub fn EditorAssist::completion_pending(
 }
 
 ///|
-/// Publish once, in provider order. Empty strings and no-op edits are ignored.
+/// Publish labels once. Without a custom accept handler a label replaces the prefix.
 /// A valid empty result closes the list.
 pub fn EditorAssist::publish_completions(
   self : EditorAssist,
   request : CompletionRequest,
   items : Array[String],
+  accept? : (EditorAssist, String) -> Bool,
 ) -> Bool {
   guard self.current_completion() is Pending(current) &&
     physical_equal(current, request) else {
     return false
   }
-  let valid = items.filter(item => !item.is_empty() && item != request.prefix)
+  let valid = items.filter(item => {
+    !item.is_empty() && (accept is Some(_) || item != request.prefix)
+  })
   self.completion.set(
     if valid.is_empty() {
       Closed
     } else {
-      Open(request, valid, 0)
+      Open(request, valid, 0, accept)
     },
   )
   true
@@ -181,24 +191,24 @@ pub fn EditorAssist::publish_completions(
 ///|
 /// A snapshot of the active list, in keyboard navigation order.
 pub fn EditorAssist::completions(self : EditorAssist) -> Array[String] {
-  guard self.current_completion() is Open(_, items, _) else { return [] }
+  guard self.current_completion() is Open(_, items, _, _) else { return [] }
   items.copy()
 }
 
 ///|
 /// Zero-based selection, or -1 while closed or waiting.
 pub fn EditorAssist::completion_index(self : EditorAssist) -> Int32 {
-  guard self.current_completion() is Open(_, _, index) else { return -1 }
+  guard self.current_completion() is Open(_, _, index, _) else { return -1 }
   index
 }
 
 ///|
 fn EditorAssist::cycle(self : EditorAssist, step : Int32) -> Bool {
-  guard self.current_completion() is Open(req, items, index) else {
+  guard self.current_completion() is Open(req, items, index, accept) else {
     return false
   }
   let next = (index + step + items.length()) % items.length()
-  self.completion.set(Open(req, items, next))
+  self.completion.set(Open(req, items, next, accept))
   true
 }
 
@@ -225,12 +235,14 @@ pub fn EditorAssist::cancel_completion(self : EditorAssist) -> Bool {
 ///|
 /// Replace the prefix in one history edit. A refused write keeps the list open.
 pub fn EditorAssist::accept_completion(self : EditorAssist) -> Bool {
-  guard self.current_completion() is Open(req, items, index) else {
+  guard self.current_completion() is Open(req, items, index, accept) else {
     return false
   }
-  guard self.editor.replace_range(req.start, req.end, items[index]) else {
-    return false
+  let accepted = match accept {
+    Some(apply) => apply(self, items[index])
+    None => self.editor.replace_range(req.start, req.end, items[index])
   }
+  guard accepted else { return false }
   self.completion.set(Closed)
   true
 }

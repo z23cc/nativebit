@@ -561,7 +561,7 @@ fn CodeEditor::replace_hits(self : CodeEditor, hits : Array[FindHit]) -> Bool {
     [self.selection_range()],
     hits.map(h => (h.start, h.end)),
     replacement,
-    hits~,
+    replacements=hits.map(h => h.expand(replacement)),
   )
 }
 

@@ -19,6 +19,7 @@ const iconQuad = 2;
 const surfaceQuad = 3;
 const blurredQuad = 5;
 const turnedGroup = 8;
+const effectGroup = 10;
 const noBlurs = Object.freeze([]);
 const pageSize = 1024;
 const mayHaveColorEmoji = /[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20e3]/u;
@@ -313,7 +314,7 @@ function paintList(frame, entries, shaper, surfaceFor) {
     const { tag, words } = command;
     const entry = entries[index]?.ordinal === i ? entries[index++] : null;
     // What changed in a turned group is not where its boxes say.
-    if (entry?.kind === turnedGroup || entry?.kind === 10) return null;
+    if (entry?.kind === turnedGroup || entry?.kind === effectGroup) return null;
     if (tag === pushClip) {
       clips.push(clip);
       clip += "/" + words.join(",") + ":" + (entry?.p.join(",") ?? "");
@@ -790,15 +791,15 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
       const { tag, words } = frame.commands[i];
       const entry = ext.entries[entryIndex]?.ordinal === i ? ext.entries[entryIndex++] : null;
       if (tag === pushClip) {
-        if (entry?.kind === 10 && (turned || clips.includes(10) || ++groups > 4)) return unsupportedFeature;
+        if (entry?.kind === effectGroup && (turned || clips.includes(effectGroup) || ++groups > 4)) return unsupportedFeature;
         clips.push(entry?.kind);
         count(entry?.kind, 1);
         if (rounded > 8 || turned > 4) return unsupportedFeature;
       } else if (tag === popClip) count(clips.pop(), -1);
       if (!entry) continue;
-      if (entry.kind === roundedClip || entry.kind === turnedGroup || entry.kind === 10) {
+      if (entry.kind === roundedClip || entry.kind === turnedGroup || entry.kind === effectGroup) {
         if (tag !== pushClip) return entry.kind === roundedClip ? retry : unsupportedFeature;
-      } else if (entry.kind === blurredQuad && (turned || clips.includes(10))) {
+      } else if (entry.kind === blurredQuad && (turned || clips.includes(effectGroup))) {
         return unsupportedFeature;
       } else if (entry.fill && tag === drawShape) {
         if (!(ext.caps & 16) || entry.fill.onBorder) return unsupportedFeature;
@@ -857,7 +858,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
       const { tag, words } = command;
       const entry = entries[entryIndex]?.ordinal === i ? entries[entryIndex++] : null;
       if (tag === pushClip) {
-        if (entry?.kind === 10 && effects) {
+        if (entry?.kind === effectGroup && effects) {
           ctx = effects.begin(width, height) ?? main;
           if (ctx !== main) {
             group = entry.f;

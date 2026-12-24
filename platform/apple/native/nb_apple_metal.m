@@ -1884,6 +1884,11 @@ int64_t nb_host_offscreen_create(int64_t app_handle, int32_t width_px, int32_t h
   }
 }
 
+uint64_t nb_test_group_allocations(int64_t handle) {
+  NbOffscreenTarget *target = (__bridge NbOffscreenTarget *)(void *)(uintptr_t)handle;
+  return target.blurs.groupAllocations;
+}
+
 void nb_host_offscreen_destroy(int64_t target_handle) {
   if (target_handle == 0) {
     return;
@@ -2617,16 +2622,23 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       break;
     }
 
+    NbMetalBlurs *blurs = offscreen_target ? offscreen_target.blurs : present_tracker.blurs;
     MTLRenderPassDescriptor *groupPass = nil;
     NbSurfaceUniform group = {0};
     int groupDepth = -1;
     NbClipUniform groupParent = {0};
     if (has_sidecar && (sc_hdr.required_caps & NB_CAP_GROUP)) {
-      MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:colorTexture.pixelFormat
-                                          width:width_px height:height_px mipmapped:NO];
-      desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-      desc.storageMode = MTLStorageModePrivate;
-      id<MTLTexture> scratch = [app.device newTextureWithDescriptor:desc];
+      id<MTLTexture> scratch = blurs.groupTexture;
+      if (scratch.width != colorTexture.width || scratch.height != colorTexture.height ||
+          scratch.pixelFormat != colorTexture.pixelFormat) {
+        MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:colorTexture.pixelFormat
+                                            width:colorTexture.width height:colorTexture.height mipmapped:NO];
+        desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModePrivate;
+        scratch = [app.device newTextureWithDescriptor:desc];
+        blurs.groupTexture = scratch;
+        if (scratch) blurs.groupAllocations++;
+      }
       if (scratch) {
         groupPass = [MTLRenderPassDescriptor renderPassDescriptor];
         groupPass.colorAttachments[0].texture = scratch;
@@ -2641,7 +2653,6 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     // Bind zeroed NbClipUniform at [[buffer(2)]] BEFORE ANY draw (even when sidecar_len == 0).
     nb_metal_bind_clips(enc, &clipUniform);
 
-    NbMetalBlurs *blurs = offscreen_target ? offscreen_target.blurs : present_tracker.blurs;
     NSArray<NbMetalBlur *> *blurPlan =
         has_sidecar ? nb_metal_plan_blurs(app, colorTexture, &sc_hdr, entry_base, blurs.shown) : nil;
     NSMutableArray<NbMetalBlur *> *blursShown = blurPlan ? [NSMutableArray array] : nil;

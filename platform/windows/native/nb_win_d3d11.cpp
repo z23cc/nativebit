@@ -707,6 +707,10 @@ struct Target {
   uint32_t width = 0;
   uint32_t height = 0;
   std::vector<BackdropBlur> blurs; // of the last packet
+  // Both views retain their texture. Resize replaces the whole fixed-format target.
+  ComPtr<ID3D11RenderTargetView> group_rtv;
+  ComPtr<ID3D11ShaderResourceView> group_image;
+  uint64_t group_allocations = 0;
 };
 
 struct Damage {
@@ -1933,16 +1937,18 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
     auto *instance_view = d.instances.view.Get();
     ID3D11ShaderResourceView *const tables[]{instance_view, nullptr, d.strokes.view.Get()};
     ctx->VSSetShaderResources(0, 3, tables);
-    Target scratch{};
-    ComPtr<ID3D11ShaderResourceView> group_image;
-    if ((p.sidecar.required_caps & NB_CAP_GROUP) != 0U) {
+    auto &group_image = target.group_image;
+    if (!group_image && (p.sidecar.required_caps & NB_CAP_GROUP) != 0U) {
+      Target scratch{};
       D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
       srv.Format = kColor;
       srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
       srv.Texture2D.MipLevels = 1;
       if (SUCCEEDED(make_target(d.device.Get(), target.width, target.height,
                                 D3D11_BIND_SHADER_RESOURCE, scratch))) {
-        d.device->CreateShaderResourceView(scratch.texture.Get(), &srv, group_image.GetAddressOf());
+        ++target.group_allocations;
+        if (SUCCEEDED(d.device->CreateShaderResourceView(scratch.texture.Get(), &srv, group_image.GetAddressOf())))
+          target.group_rtv = std::move(scratch.rtv);
       }
     }
     for (const auto &batch : frame.batches) {
@@ -1959,7 +1965,7 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
         if (group_image) {
           ID3D11ShaderResourceView *none = nullptr;
           ctx->PSSetShaderResources(1, 1, &none);
-          auto *view = scratch.rtv.Get();
+          auto *view = target.group_rtv.Get();
           const float clear[4]{};
           ctx->ClearRenderTargetView(view, clear);
           ctx->OMSetRenderTargets(1, &view, nullptr);
@@ -2340,6 +2346,10 @@ int64_t nb_host_offscreen_create(int64_t app_handle, int32_t w, int32_t h) {
     return 0;
   }
   return static_cast<int64_t>(reinterpret_cast<intptr_t>(off.release()));
+}
+
+extern "C" uint64_t nb_test_group_allocations(int64_t handle) {
+  return offscreen_from(handle)->target.group_allocations;
 }
 
 void nb_host_offscreen_destroy(int64_t target_handle) { delete offscreen_from(target_handle); }

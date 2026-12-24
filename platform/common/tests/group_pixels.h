@@ -1,6 +1,11 @@
 #pragma once
 #include "backdrop_blur_pixels.h"
 
+#ifdef __cplusplus
+extern "C"
+#endif
+uint64_t nb_test_group_allocations(int64_t handle);
+
 static int check_group_pixels(int64_t app) {
   static NbBlurShot shot;
   NbBlurTest t;
@@ -21,7 +26,11 @@ static int check_group_pixels(int64_t app) {
     nb_bt_cmd(&t, NB_CMD_POP_CLIP);
   }
   nb_bt_quad(&t, 140, 20, 10, 10, 0xff0000ffu);
-  int ok = nb_bt_draw(&t, target, &shot);
+  int ok = nb_test_group_allocations(target) == 0;
+  for (int frame = 0; ok && frame < 10; ++frame) {
+    t.entries[0].p[8] = nb_bt_bits(frame == 9 ? 0.5f : 0.05f * (frame + 1));
+    ok = nb_bt_draw(&t, target, &shot) && nb_test_group_allocations(target) == 1;
+  }
   for (int y = 0; ok && y < 140; y++) {
     for (int x = 0; x < 140; x++) {
       if (x < 25 && y < 25) continue;

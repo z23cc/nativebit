@@ -285,21 +285,21 @@ pub fn Ui::rich_menu(
     found.map(entry => SelectOption::new(entry.key, entry.label))
   })
   let model = sc.signal(SelectModel::closed())
-  let mut seen : (String?, UInt64) = (None, 0UL)
+  let mut seen : (String?, UInt64?) = (None, None)
   // Asked before a key as well, which may come before the effect.
   let settle = () => {
     let shown = options.peek()
     let now = query.peek()
     let m = model.peek()
     let kept = if seen.0 == now {
-      shown.search_by(one => one.key == seen.1)
+      shown.search_by(one => Some(one.key) == seen.1)
     } else {
       None
     }
     let active = kept.unwrap_or(select_edge(shown, false))
     let top = if kept is None { 0 } else { m.top }
     let top = select_window_top(top, active, shown.length(), rows)
-    seen = (now, shown.get(active).map_or(0UL, one => one.key))
+    seen = (now, shown.get(active).map(one => one.key))
     model.set_if_changed({ open: true, active, top, }) |> ignore
   }
   sc.effect(() => {
@@ -341,10 +341,7 @@ pub fn Ui::rich_menu(
       Picked(picked) => choose(picked)
       Closed => close()
       Idle => {
-        seen = (
-          seen.0,
-          options.peek().get(next.active).map_or(0UL, one => one.key),
-        )
+        seen = (seen.0, options.peek().get(next.active).map(one => one.key))
         model.set_if_changed(next) |> ignore
       }
     }

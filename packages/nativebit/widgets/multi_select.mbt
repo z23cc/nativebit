@@ -280,8 +280,19 @@ pub fn Ui::multi_select(
   // Whether the user can take `k` out of the value. What has no option now cannot be seen, so it
   // must not go unnoticed either.
   let removable = (k : UInt64) => option(k) is Some({ disabled: false, .. })
-  // The first enabled option of the value, for the popup to open at.
-  let seed = () => selected().iter().find_first(removable).unwrap_or(0UL)
+  // The first enabled option of the value, for the popup to open at, or the key of no option.
+  let seed = () => {
+    selected()
+    .iter()
+    .find_first(removable)
+    .unwrap_or_else(() => {
+      for k = 0UL; option(k) is Some(_); k = k + 1UL {
+
+      } nobreak {
+        k
+      }
+    })
+  }
   let send = (next : Array[UInt64]) => if next != held() { on_change(next) }
   let drop_key = (k : UInt64) => {
     if removable(k) {

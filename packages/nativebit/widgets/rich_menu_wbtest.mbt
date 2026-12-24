@@ -497,3 +497,30 @@ test "a list goes with its text when the page around the editor scrolls" {
   page.press(@engine.vk_return, @engine.sel_insert_newline, false)
   assert_eq(editor.draw(), "abc @⏎|")
 }
+
+///|
+test "a list that comes late starts at its first entry, whatever the keys" {
+  let page = RichPage("")
+  let { editor, driver, .. } = page
+  let scope = driver.root_scope()
+  let ready = scope.signal(false)
+  let entries : Array[RichEntry] = [
+    { key: 1UL, label: "First", pick: Run(Enter), },
+    { key: 0UL, label: "Last", pick: Run(Enter), },
+  ]
+  assert_true(
+    Ui::new(driver, scope).rich_menu(scope, 20UL, editor, '/', "Insert", _ => {
+      if ready.get() {
+        entries
+      } else {
+        []
+      }
+    }),
+  )
+  page.frame()
+  page.click((0, 0))
+  page.type_each("/")
+  ready.set(true)
+  page.frame()
+  assert_eq(page.listed(), "Insert: First* Last")
+}

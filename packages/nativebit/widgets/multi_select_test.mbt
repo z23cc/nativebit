@@ -19,6 +19,7 @@ priv struct MultiFixture {
 fn multi_fixture(
   keys : Array[UInt64],
   enabled~ : Bool = true,
+  options~ : Array[@widgets.SelectOption] = multi_options(),
 ) -> MultiFixture raise {
   let f = layered_fx()
   let selected = f.scope.signal(keys)
@@ -28,7 +29,7 @@ fn multi_fixture(
     f.root,
     50UL,
     "Fruit",
-    multi_options,
+    () => options,
     () => selected.get(),
     ks => selected.set(ks),
     model,
@@ -88,6 +89,18 @@ test "multi select adds enabled query matches and Clear keeps locked choices" {
   f.frame()
   assert_eq(t.selected.get(), [4UL])
   assert_true(t.model.get().open)
+}
+
+///|
+test "multi select without a choice opens at the first option, whatever the keys" {
+  let options = multi_options()
+  options.push(@widgets.SelectOption::new(0UL, "Zero"))
+  for case in ([([], 0), ([0UL], 4)] : Array[(Array[UInt64], Int32)]) {
+    let t = multi_fixture(case.0, options~)
+    t.f.click_key(50UL)
+    t.f.frame()
+    assert_eq(t.model.get().active, case.1)
+  }
 }
 
 ///|

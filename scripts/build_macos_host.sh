@@ -120,6 +120,11 @@ if [[ "${RUN_TESTS}" -eq 1 ]]; then
   "${OUT}/test_apple_shared_smoke"
   "${OUT}/test_f3_key_norm"
   "${OUT}/test_ax_bridge"
-  "${OUT}/test_video"
+  "${OUT}/test_video" || {
+    # Without an answer from the system's video service, not with a wrong one: see test_video.m.
+    [[ $? -eq 75 ]]
+    echo "AVPLAYER_RETRY" >&2
+    "${OUT}/test_video"
+  }
   "${OUT}/test_views"
 fi

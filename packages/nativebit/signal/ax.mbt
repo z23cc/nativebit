@@ -657,7 +657,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
     }
     let own = match self.ax_notes.get(pks[i]) {
       Some(n) if !n.label.is_empty() => n.label
-      _ => if raw[i].kind is Text { raw[i].text } else { desc_text[i] }
+      _ => ax_join_label(raw[i].text, desc_text[i])
     }
     let p = raw[i].parent_idx
     if p >= 0 && p < i && !own.is_empty() {
@@ -940,7 +940,9 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       _ => (-1, 0)
     }
     let idx = out.length()
-    export_of[i] = idx
+    // Readers take a static text for a leaf, so what lies on it follows it.
+    let leaf = nd.kind is Text && role is StaticText
+    export_of[i] = if leaf { parent_export } else { idx }
     exported[pk] = idx
     if is_focused && !role.is_passive() {
       focused_idx = idx

@@ -20,16 +20,15 @@ test "a holder tracks the selected box without taking room or catching clicks wh
   |> ignore
   let holder = d.inline_box_place(sc, label, () => at.get())
   assert_true(label.append(holder))
-  let add = fn(parent : @signal.NodeHandle, key, h) raise {
-    let node = @signal.NodeHandle::box(sc, s, key, layout={
-      ..canvas_box(16, h),
-      flex_shrink: 0,
-    })
+  let add = fn(parent : @signal.NodeHandle, key, h, flex_shrink) raise {
+    let layout = { ..canvas_box(16, h), flex_shrink, }
+    let node = @signal.NodeHandle::box(sc, s, key, layout~)
     assert_true(parent.append(node))
     node
   }
-  let content = add(holder, 3UL, 14)
-  let tail = add(root, 4UL, 160)
+  // As large as its box, so there is nothing to shrink.
+  let content = add(holder, 3UL, 14, 1)
+  let tail = add(root, 4UL, 160, 0)
   let clicks = Ref(0)
   assert_true(d.on_action(content, () => clicks.val += 1))
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -78,6 +77,30 @@ test "a holder tracks the selected box without taking room or catching clicks wh
   assert_eq(frame(), Some(here))
   click(here)
   assert_eq(clicks.val, 2)
+}
+
+///|
+test "a button on a text comes after it for readers, and is in the names around it" {
+  let run = @engine.TextRun::inline_box(4, 20, 10, 4)
+  let format = @engine.TextFormat::plain()
+  let (d, label) = query_label("see \u{FFFC}", 100, format, runs=[run])
+  let sc = label.scope()
+  let holder = d.inline_box_place(sc, label, () => 4)
+  let button = @signal.NodeHandle::box(sc, d.scene(), 3UL)
+  let name = @signal.NodeHandle::text(sc, d.scene(), 4UL, "me")
+  assert_true(label.append(holder) && holder.append(button))
+  assert_true(button.append(name))
+  for node in [d.root().unwrap(), button] {
+    assert_true(d.on_action(node, () => ()))
+  }
+  d.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+  let nodes = ax_view(d.encode_ax_packet_v7(1U).unwrap()).0
+  assert_eq(nodes.map(n => (n.parent, n.label)), [
+    (-1, "see \u{FFFC} me"),
+    (0, "see \u{FFFC}"),
+    (0, "me"),
+    (2, "me"),
+  ])
 }
 
 ///|

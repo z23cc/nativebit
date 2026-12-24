@@ -103,9 +103,8 @@ pub fn SceneDriver::text_range_rects(
 /// A box that lies on the inline box at offset `at` of `text` and follows it. What it holds shows in
 /// the line of text. Append it to `text`: it takes no room there, and scrolls and is cut with it.
 ///
-/// Its content starts at the top left corner of the inline box and has a size of its own. While there
-/// is no inline box at `at`, a tracked read, or the text hides it, the content does not show and gets
-/// no input.
+/// It is as large as the inline box. While there is none at `at`, a tracked read, or the text hides it,
+/// its content does not show and gets no input.
 pub fn SceneDriver::inline_box_place(
   self : SceneDriver,
   sc : Scope,
@@ -120,7 +119,7 @@ pub fn SceneDriver::inline_box_place(
   }
   let node = NodeHandle::box(sc, scene, 0UL, layout=closed)
   self.set_hidden(node, true) |> ignore
-  let mut shown = false
+  let mut layout = closed
   let mut placed = -1
   let mut now = -1
   sc.effect(() => {
@@ -133,29 +132,26 @@ pub fn SceneDriver::inline_box_place(
       Some(shaper) => scene.inline_box_rect(shaper, text.id(), now)
       None => None
     }
-    let overflow : @engine.Overflow = if shown { Clip } else { Visible }
-    if shown != (rect is Some(_)) &&
-      self.set_hidden(node, shown) &&
-      scene.set_layout(node.id(), { ..closed, overflow, }) {
-      shown = !shown
-      placed = -1
-      return true
-    }
     placed = now
+    let next = match rect {
+      Some({ w, h, .. }) =>
+        @engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h))
+      None => closed
+    }
+    let resized = next != layout
+    if resized {
+      layout = next
+      self.set_hidden(node, rect is None) |> ignore
+      scene.set_layout(node.id(), next) |> ignore
+    }
     // Where it was tells where the text starts under any scroll offset.
     if rect is Some(r) &&
       scene.abs_rect(node.id()) is Some(from) &&
       scene.layout_rect(node.id()) is Some(own) {
-      scene.set_layout_rect(node.id(), {
-        x: r.x - from.x + own.x,
-        y: r.y - from.y + own.y,
-        w: r.w,
-        h: r.h,
-        content_w: r.w,
-        content_h: r.h,
-      })
+      let (x, y) = (r.x - from.x + own.x, r.y - from.y + own.y)
+      scene.set_layout_rect(node.id(), { ..own, x, y, })
     }
-    false
+    resized
   })
   |> ignore
   node

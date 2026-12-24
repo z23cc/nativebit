@@ -650,7 +650,11 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @end
 
 @class NbToolbar;
+@class NbPopupPanel;
 @interface NbWindowContext : NSObject
+@property(nonatomic,strong) NSMutableArray<NbPopupPanel *> *popupPanels;
+@property(nonatomic) int32_t popupShown;
+@property(nonatomic) int32_t popupClose;
 // Until the window is first reported visible, the last Accepted packet is kept so the host can
 // present it again then: drawables presented before the window server shows the window are
 // dropped (presentedTime == 0), and the app may not draw again until much later. The packet is
@@ -1167,6 +1171,13 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   return 2U;                        // Aux (middle, back, forward, ...)
 }
 
+static NSPoint nb_event_point(NSView *view, NSEvent *event) {
+  NSPoint pt = event.locationInWindow;
+  if (event.window && event.window != view.window)
+    pt = [view.window convertPointFromScreen:[event.window convertPointToScreen:pt]];
+  return [view convertPoint:pt fromView:nil];
+}
+
 @implementation NbMetalView
 
 - (BOOL)isFlipped {
@@ -1450,7 +1461,7 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
                    useActiveSeq:(BOOL)useActiveSeq {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil) return;
-  NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+  NSPoint pt = nb_event_point(self, event);
   uint16_t mods = nb_modifiers_from_ns(event.modifierFlags);
   uint8_t wire_btn = nb_wire_button_from_number(buttonNumber);
   NSNumber *key = @(buttonNumber);
@@ -1600,7 +1611,7 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
 - (void)scrollWheel:(NSEvent *)event {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil) return;
-  NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+  NSPoint pt = nb_event_point(self, event);
   uint8_t sp = nb_scroll_phase_from_ns(event.phase);
   uint8_t mp = nb_momentum_phase_from_ns(event.momentumPhase);
   uint8_t precise = event.hasPreciseScrollingDeltas ? 1U : 0U;
@@ -2351,6 +2362,8 @@ static BOOL nb_window_has_presented(NbWindowContext *ctx) {
   return presented;
 }
 
+#include "nb_popup_macos.inc.m"
+
 @implementation NbWindowDelegate
 - (void)windowDidMove:(NSNotification *)n { (void)n; nb_post_wake_if_blocking(self.winCtx.app); }
 - (void)windowDidMiniaturize:(NSNotification *)n { (void)n; nb_post_wake_if_blocking(self.winCtx.app); }
@@ -3001,6 +3014,8 @@ void nb_host_window_destroy(int64_t window_handle) {
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     ctx.windowInitialized = NO;
+    nb_popup_finish(window_handle, 0);
+    ctx.popupPanels = nil;
     [ctx.plane closeViews];
     ctx.plane = nil;
     nb_ax_invalidate_window(ctx);

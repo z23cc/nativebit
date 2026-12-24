@@ -18,7 +18,7 @@ pub type SignalMacHost = @signal_host.SignalHost
 
 ///|
 pub impl SignalWindowPort for NativeWindow with fn submit(self, bytes) {
-  self.submit_packet(bytes)
+  self.with_popups(() => self.submit_packet(bytes))
 }
 
 ///|
@@ -236,7 +236,7 @@ pub impl SignalWindowPort for NativeWindow with fn submit_ext(
   _required_caps,
   _metrics_gen,
 ) {
-  self.submit_packet_ext(base_bytes, sidecar_bytes)
+  self.with_popups(() => self.submit_packet_ext(base_bytes, sidecar_bytes))
 }
 
 ///|
@@ -403,6 +403,7 @@ pub fn run_signal(
   if unified_titlebar {
     win.set_unified_titlebar(true)
   }
+  win.install_popups(host)
   win.show()
   let (w_px, h_px, s) = win.metrics()
   let (width_pt, height_pt, scale) = if w_px > 0 && h_px > 0 && s > 0.0 {
@@ -445,6 +446,7 @@ pub fn run_signal(
   // The one place a step runs, in the loop and inside live resize alike, so each submit is
   // counted once by the bench and once toward `SubmitStalled`.
   let step = fn() raise {
+    win.sync_popups()
     let fps = win.max_fps()
     let frame_ns = 1_000_000_000UL /
       (if fps > 0 { fps } else { 60 }).to_uint64()

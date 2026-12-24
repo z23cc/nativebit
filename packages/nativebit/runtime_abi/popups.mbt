@@ -4,6 +4,7 @@
 pub fn RuntimeHost::set_popup_host(
   self : RuntimeHost,
   host : @engine.PopupHost?,
+  screen_points~ : Bool = false,
 ) -> Unit {
-  self.driver.scene().set_popup_host(host)
+  self.driver.scene().set_popup_host(host, screen_points~)
 }

@@ -185,7 +185,7 @@ pub fn RuntimeHost::register_styles(Self, Array[(Int32, StyleSpec)]) -> Bool
 pub fn RuntimeHost::root_node(Self) -> Int32
 pub fn RuntimeHost::root_scope(Self) -> Int32
 pub fn RuntimeHost::set_action_enabled(Self, Int32, Bool) -> Int32
-pub fn RuntimeHost::set_popup_host(Self, @engine.PopupHost?) -> Unit
+pub fn RuntimeHost::set_popup_host(Self, @engine.PopupHost?, screen_points? : Bool) -> Unit
 pub fn RuntimeHost::set_vlist_viewport_height(Self, Int32, Double) -> Int32
 pub fn RuntimeHost::stale_drops(Self) -> Int32
 pub fn RuntimeHost::state(Self) -> HostState

@@ -126,7 +126,10 @@ fn signal_window_ops(
     window_id: win.window_id(),
     port: win,
     dialogs: SignalDialogPort::{ ctx, win, },
-    show: () => win.show(),
+    show: () => {
+      win.install_popups(req.host)
+      win.show()
+    },
     metrics: () => {
       let (w_px, h_px, s) = win.metrics()
       if w_px > 0 && h_px > 0 && s > 0.0 {
@@ -136,6 +139,7 @@ fn signal_window_ops(
       }
     },
     step: sig => {
+      win.sync_popups()
       let fps = win.max_fps()
       let frame_ns = 1_000_000_000UL /
         (if fps > 0 { fps } else { 60 }).to_uint64()

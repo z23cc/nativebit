@@ -144,6 +144,7 @@ struct NativeWindow {
   id : UInt32
   mut last_menu_revision : UInt64
   mut views : ViewBindings?
+  mut popups : PopupSession?
 }
 
 ///|
@@ -176,7 +177,7 @@ pub fn NativeWindow::open(
   )
   guard handle != 0L else { raise WindowInitFailed }
   let id = nb_host_window_id(handle)
-  { handle, id, last_menu_revision: 0UL, views: None, }
+  { handle, id, last_menu_revision: 0UL, views: None, popups: None, }
 }
 
 ///|
@@ -284,6 +285,10 @@ pub fn NativeWindow::destroy(self : NativeWindow) -> Unit {
     if self.views is Some(v) {
       self.views = None
       (v.close)()
+    }
+    if self.popups is Some(p) {
+      p.driver.scene().set_popup_host(None)
+      self.popups = None
     }
     nb_host_window_destroy(self.handle)
     self.handle = 0L

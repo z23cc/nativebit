@@ -1,5 +1,5 @@
 ///|
-/// Screen pixels of the scene origin and physical pixels per scene point.
+/// Screen coordinates of the scene origin and screen units per scene point.
 /// A monitor change keeps the anchor fixed and changes the scale around it.
 pub(all) struct PopupMap {
   x : Float
@@ -23,7 +23,7 @@ pub fn PopupMap::point(
 }
 
 ///|
-/// The selected screen's work area in physical pixels, with its backing scale.
+/// The selected screen's work area and physical pixels per point.
 pub(all) struct PopupScreen {
   work : @nb.Rect
   scale : Float
@@ -31,7 +31,8 @@ pub(all) struct PopupScreen {
 
 ///|
 /// Called at placement, never while dispatching input. Coordinates run down
-/// from the top of the desktop. Screen lookup falls back to the nearest screen.
+/// from the top of the desktop. The default unit is a pixel. With screen_points,
+/// all positions and extents are logical points and only rasterization uses the backing scale.
 pub(all) struct PopupHost {
   owner : () -> PopupMap
   screen : (Float, Float) -> PopupScreen
@@ -51,6 +52,7 @@ pub(all) struct PopupPacket {
 
 ///|
 priv struct PopupPlane {
+  backing : Float
   map : PopupMap
   area : @nb.Rect
 }
@@ -59,6 +61,7 @@ priv struct PopupPlane {
 priv struct Popups {
   mut host : PopupHost?
   mut enabled : Bool
+  mut screen_points : Bool
   mut drawing : @nb.Rect?
   planes : Map[UInt64, PopupPlane]
   packets : Array[PopupPacket]
@@ -74,6 +77,7 @@ fn Scene::popup_state(self : Scene) -> Popups {
     host: None,
     drawing: None,
     enabled: true,
+    screen_points: false,
     planes: Map([]),
     packets: [],
   }
@@ -82,9 +86,14 @@ fn Scene::popup_state(self : Scene) -> Popups {
 }
 
 ///|
-pub fn Scene::set_popup_host(self : Scene, host : PopupHost?) -> Unit {
+pub fn Scene::set_popup_host(
+  self : Scene,
+  host : PopupHost?,
+  screen_points~ : Bool = false,
+) -> Unit {
   let p = self.popup_state()
   p.host = host
+  p.screen_points = screen_points
   self.dirty = self.dirty | dirty_layout | dirty_paint
 }
 
@@ -183,10 +192,13 @@ fn SceneColdState::popup_area(
     work.h > 0.0 else {
     return fallback
   }
+  // AppKit already converts between screens in logical points. Only the drawable changes scale.
+  let backing = scale
+  let scale = if p.screen_points { 1.0F } else { scale }
   let map : PopupMap = { x: px - x * scale, y: py - y * scale, scale, }
   let (left, top) = map.point(work.x, work.y, inverse=true)
   let area = @nb.Rect::new(left, top, work.w / scale, work.h / scale)
-  p.planes[pack_stable_id(layer.id)] = { map, area, }
+  p.planes[pack_stable_id(layer.id)] = { map, area, backing, }
   area
 }
 
@@ -226,7 +238,8 @@ fn[H : HostPass] Scene::encode_popups(
   p.packets.clear()
   guard cold.has_layer_stack && !p.planes.is_empty() else { return }
   for layer in cold.layers {
-    guard p.planes.get(pack_stable_id(layer.id)) is Some({ map, area, }) &&
+    guard p.planes.get(pack_stable_id(layer.id))
+      is Some({ map, area, backing, }) &&
       self.is_valid(layer.id) else {
       continue
     }
@@ -238,7 +251,7 @@ fn[H : HostPass] Scene::encode_popups(
       is Some(bounds) else {
       continue
     }
-    let scale = map.scale
+    let scale = backing
     let w = snap_edge_px(bounds.w, scale)
     let h = snap_edge_px(bounds.h, scale)
     guard w > 0 && h > 0 else { continue }

@@ -132,7 +132,7 @@ if [[ "${BUILD_TESTS}" -eq 1 ]]; then
   /usr/bin/clang "${FLAGS[@]}" -I. platform/macos/native/tests/test_views.m \
     "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -o "${OUT}/test_views"
   # The macOS shell suites #include nb_window_macos.m directly, so link every other object.
-  for t in test_f3_key_norm test_ax_bridge test_quit; do
+  for t in test_f3_key_norm test_ax_bridge test_quit test_popups; do
     /usr/bin/clang "${FLAGS[@]}" -I. \
       "platform/macos/native/tests/${t}.m" \
       "${SHARED_OBJS[@]}" "${OUT}/nb_sf_symbol_macos.o" \
@@ -148,6 +148,7 @@ if [[ "${RUN_TESTS}" -eq 1 ]]; then
   "${OUT}/test_f3_key_norm"
   "${OUT}/test_quit"
   "${OUT}/test_ax_bridge"
+  "${OUT}/test_popups"
   "${OUT}/test_video" || {
     # Without an answer from the system's video service, not with a wrong one: see test_video.m.
     [[ $? -eq 75 ]]

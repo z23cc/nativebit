@@ -328,7 +328,9 @@ struct Plane final : NbWinViews {
           [p](float x, float y) { return contains(p, x, y); });
       auto visit = [&](auto& self, HWND child, HWND parent, RECT clip) -> void {
         RECT r{};
-        if (!GetWindowRect(child, &r) || !(GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE)) return;
+        // Signal shows a resumed slot after submit. Only descendants own their WS_VISIBLE state.
+        if (parent && !(GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE)) return;
+        if (!GetWindowRect(child, &r)) return;
         MapWindowPoints(nullptr, s->hwnd, reinterpret_cast<POINT*>(&r), 2);
         RECT scaled{std::lround(p.x + float(r.left) * sx), std::lround(p.y + float(r.top) * sy),
                     std::lround(p.x + float(r.right) * sx), std::lround(p.y + float(r.bottom) * sy)};

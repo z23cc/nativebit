@@ -272,7 +272,11 @@ void input(int64_t handle) {
     CHECK(nb_views_place(handle, 2, 98, 1, inert, values, 28) == 2);
     CHECK(submit(handle, 128, false, 8) == NB_SUBMIT_ACCEPTED);
   };
+  // A slot resumes after submit returns. The very first accepted frame must expose its children.
+  nb_views_action(handle, 2, 2);
+  CHECK(!IsWindowVisible(editField));
   stage(0);
+  nb_views_action(handle, 2, 3);
   auto ax = test_ax(handle);
   auto mouse = [&](UINT msg, int x, int y) {
     SendMessageW(parent, msg, msg == WM_LBUTTONDOWN ? MK_LBUTTON : 0, MAKELPARAM(x, y));

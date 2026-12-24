@@ -38,7 +38,9 @@ static BOOL openURL(id self, SEL sel, NSURL *url) {
 // adapter's own read, so the adapter must have the same address by then.
 static void (*commit)(id, SEL, WKWebView *, WKNavigation *);
 static int commits, falseAddresses;
+static int strays; // Commits next to a request that is not theirs.
 static void didCommit(id self, SEL sel, WKWebView *web, WKNavigation *nav) {
+  if (nav != [self valueForKeyPath:@"pending.navigation"]) strays++;
   commit(self, sel, web, nav);
   commits++;
   id doc = [self valueForKey:@"document"];
@@ -51,13 +53,24 @@ static void didCommit(id self, SEL sel, WKWebView *web, WKNavigation *nav) {
     fprintf(stderr, "FALSE ADDRESS state=%s page=%s\n", url.UTF8String, page.UTF8String);
   }];
 }
+// A page of which the server holds the text back has only its commit to come.
+static void (*respond)(id, SEL, WKWebView *, WKNavigationResponse *, id);
+static NSString *held;
+static void didRespond(id self, SEL sel, WKWebView *web, WKNavigationResponse *r, id done) {
+  respond(self, sel, web, r, done);
+  if ([r.response.URL.query hasPrefix:@"hold="]) held = [r.response.URL.query copy];
+}
 int32_t nb_page_test_port(void) {
   const char *port = getenv("NB_PAGE_TEST_PORT");
   if (!port) return 0;
+  held = nil;
   probe = nil; // Not retained: a new page may get the address of the last one.
   if (!commit) {
-    Method method = class_getInstanceMethod(NSClassFromString(@"NbWebPage"), @selector(webView:didCommitNavigation:));
+    Class page = NSClassFromString(@"NbWebPage");
+    Method method = class_getInstanceMethod(page, @selector(webView:didCommitNavigation:));
     commit = (void *)method_setImplementation(method, (IMP)didCommit);
+    method = class_getInstanceMethod(page, @selector(webView:decidePolicyForNavigationResponse:decisionHandler:));
+    respond = (void *)method_setImplementation(method, (IMP)didRespond);
   }
   class_addMethod(NSClassFromString(@"NbWebPage"), @selector(webView:didReceiveAuthenticationChallenge:completionHandler:),
                   (IMP)challenge, "v@:@@@?");
@@ -88,6 +101,11 @@ int32_t nb_page_probe(int32_t op) {
       case 8: probe.configuration.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone; return 0;
       case 9: return falseAddresses;
       case 10: return commits;
+      case 11: return strays;
+      case 12: return held != nil;
+      // Blocks, and leaves the run loop alone.
+      case 13: return [NSData dataWithContentsOfURL:[NSURL URLWithString:
+        [NSString stringWithFormat:@"%s?%@", getenv("NB_PAGE_RELEASE"), held]]] != nil;
     }
     return 0;
   }

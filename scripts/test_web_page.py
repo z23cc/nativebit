@@ -13,6 +13,7 @@ from local_server import LocalServer
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 hits = []
+gates = {}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -35,6 +36,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path
         hits.append(path)
+        # The text of /state/evil?hold=N waits for /release?hold=N. A gate stays open.
+        gate = gates.setdefault(path.partition("?hold=")[2], threading.Event())
+        if path.startswith("/release"):
+            gate.set()
         delay = int(path.partition("?wait=")[2] or 0) / 1000 if path.startswith("/state/") else 0
         if path.startswith("/state/c/") or path.startswith(("/state/third", "/state/pending", "/state/stop")):
             time.sleep(delay)
@@ -127,6 +132,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if delay:
                 self.wfile.flush()
                 time.sleep(delay)
+            if "?hold=" in path:
+                gate.wait(20)
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
             if path not in ("/slow", "/interrupted", "/image") and not path.startswith("/state/"):
@@ -179,6 +186,7 @@ def main():
                 ["moon", "test", "--target", "native", "-v",
                  "packages/nativebit/platform/macos/metal_tests/page_state_wbtest.mbt"],
                 env={**os.environ, "NB_PAGE_TEST_PORT": str(remote.server_port),
+                     "NB_PAGE_RELEASE": f"http://127.0.0.1:{local.server_port}/release",
                      "NB_PAGE_SEEDS": str(args.seeds), "NB_PAGE_SEED": str(args.seed)},
                 check=True,
             )

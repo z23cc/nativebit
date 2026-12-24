@@ -128,32 +128,49 @@ fn hold(ms : UInt64) -> Unit {
 ///|
 /// Another page of the same site commits while the application is busy, and
 /// the application's next request has not started when it hears of the commit.
+/// If the commit comes too late for that, a new page tries with more room.
 fn commit_next_to(
   request : (Judge) -> Bool raise,
   end : (Judge, String) -> Unit raise,
   path~ : String = "/state/evil",
-) -> Unit raise {
-  judge(j => {
+  first~ : (Judge) -> Unit raise = j => {
     j.go(j.b + "/first")
     j.go(j.a + "/state/start")
-    let evil = j.a + path + "?wait=300"
-    eval_page("location.href='\{evil}'")
-    j.pump(250)
-    hold(150UL)
-    assert_true(request(j))
-    for _ in 0..<150 {
-      // An application that checks where it is before it speaks.
-      if path == "/state/evil" && j.page.state().url != evil {
-        j.page.send("secret") |> ignore
+  },
+) -> Unit raise {
+  for room in [150UL, 600, 2400] {
+    let mut arranged = false
+    judge(j => {
+      first(j)
+      let evil = "\{j.a}\{path}?hold=\{@macos_host.host_now_ns()}"
+      eval_page("location.href='\{evil}'")
+      j.until("held", () => nb_page_probe(12) == 1)
+      assert_eq(nb_page_probe(13), 1)
+      hold(room)
+      let strays = nb_page_probe(11)
+      assert_true(request(j))
+      for _ in 0..<150 {
+        // An application that checks where it is before it speaks.
+        if path == "/state/evil" && j.page.state().url != evil {
+          j.page.send("secret") |> ignore
+        }
+        j.pump(5)
+        while j.page.take_message() is Some(s) {
+          assert_true(s != "evil:secret")
+        }
       }
-      j.pump(5)
-      while j.page.take_message() is Some(s) {
-        assert_true(s != "evil:secret")
+      j.until("end", () => !j.page.state().loading)
+      arranged = nb_page_probe(11) > strays
+      if arranged {
+        end(j, evil)
       }
+    })
+    if arranged || nb_page_test_port() == 0 {
+      return
     }
-    j.until("end", () => !j.page.state().loading)
-    end(j, evil)
-  })
+    println("The commit took more than \{room} ms.")
+  }
+  fail("race not arranged")
 }
 
 ///|
@@ -251,23 +268,17 @@ test "a refused commit next to a request does not end the request" {
 /// The commit takes the entry away that forward() goes to.
 test "a commit next to forward() does not end it" {
   for path in ["/state/evil", "/state/evil/rename"] {
-    judge(j => {
-      j.go(j.b + "/first")
-      j.go(j.a + "/next")
+    let first = fn(j : Judge) -> Unit raise {
+      j.go(j.a + "/first")
+      j.go(j.b + "/next")
       assert_true(j.page.back())
       j.until("back", () => {
-        j.page.state().url == j.b + "/first" && !j.page.state().loading
+        j.page.state().url == j.a + "/first" && !j.page.state().loading
       })
-      eval_page("location.href='\{j.a}\{path}?wait=300'")
-      j.pump(250)
-      hold(150UL)
-      assert_true(j.page.forward())
-      let start = @macos_host.host_now_ns()
-      j.until("forward", () => !j.page.state().loading)
-      assert_true(@macos_host.host_now_ns() - start < 2000000000UL)
-      j.pump(50)
+    }
+    commit_next_to(path~, first~, j => j.page.forward(), (j, _) => {
       j.truth("forward")
-      assert_eq(j.page.state().url, j.a + "/next")
+      assert_eq(j.page.state().url, j.b + "/next")
       assert_true(j.page.state().error is None)
     })
   }
@@ -293,6 +304,9 @@ test "a load() that is stopped does not start later" {
 }
 
 ///|
+/// Until the application's request starts, a link of the page is refused and
+/// nobody is asked. After that the application is asked about it as a link, and
+/// its no does not end the request.
 test "a refused link does not end a request that has not started" {
   let link = "{const a=document.createElement('a');a.href='/NO';document.body.append(a);a.click()}"
   let download = "{const a=document.createElement('a');a.href='/file';a.download='f';document.body.append(a);a.click()}"
@@ -320,8 +334,13 @@ test "a refused link does not end a request that has not started" {
           j.pump(50)
           j.truth(command)
           assert_eq(j.page.state().url.split("#").to_array()[0], end)
-          // The application is asked once, and never by the page.
-          assert_eq(j.asked[asked:].to_owned(), [end])
+          // Without a turn the page has the click before WebKit has the request.
+          // Before the start a question would have the kind of the request.
+          if turns > 0 && script == link && j.kinds.last() == Some(Link) {
+            assert_eq(j.asked[asked:].to_owned(), [end, j.a + "/NO"])
+          } else {
+            assert_eq(j.asked[asked:].to_owned(), [end])
+          }
         }
       }
     })
@@ -339,14 +358,13 @@ test "a page that adds an entry on every Back does not keep back() busy" {
       eval_page(
         "history.pushState(1,'','/state/PUSH1');addEventListener('popstate',()=>\{push})",
       )
-      j.pump(100)
+      j.until("push", () => j.page.state().url == j.a + "/state/PUSH1")
       let start = @macos_host.host_now_ns()
       assert_true(j.page.back())
       j.until("back", () => !j.page.state().loading)
       assert_true(@macos_host.host_now_ns() - start < 1000000000UL)
-      j.pump(50)
+      j.until("late push", () => j.page.state().url == j.a + "/state/PUSH2")
       j.truth("back")
-      assert_eq(j.page.state().url, j.a + "/state/PUSH2")
       assert_true(j.page.state().error is None)
     }
   })

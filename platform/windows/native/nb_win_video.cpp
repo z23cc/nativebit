@@ -117,12 +117,9 @@ extern "C" int64_t nb_video_open(int64_t app, const wchar_t *src, int32_t length
   if (!app || !src || length <= 0 || !api.start || !api.stop || !api.manager || !api.attributes) return 0;
   std::wstring url(src, static_cast<size_t>(length));
   if (url.find(L'\0') != std::wstring::npos) return 0;
-  if (url.compare(0,8,L"https://") != 0 && url.compare(0,5,L"file:") != 0) {
-    if (url.find(L':') != std::wstring::npos && url.find(L':') != 1) return 0;
-    wchar_t path[32768];
-    const DWORD n = GetFullPathNameW(url.c_str(), 32768, path, nullptr);
-    if (!n || n >= 32768) return 0;
-    url = path;
+  if (url.compare(0, 8, L"https://") != 0) {
+    if (url.size() < 3 || url[1] != L':' || (url[2] != L'/' && url[2] != L'\\')) return 0;
+    for (wchar_t &c : url) if (c == L'/') c = L'\\';
   }
   auto v = std::make_unique<Player>();
   if (FAILED(api.start(MF_VERSION, MFSTARTUP_FULL))) return 0;

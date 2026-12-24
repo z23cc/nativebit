@@ -17,9 +17,14 @@ let (_, player) = ui.video(
   radius=12.0,
 )
 ui.button(sc, parent, 1UL, () => {
-  if player.state().ended { "重播" } else if paused.get() { "播放" } else { "暂停" }
+  if player.state().error is Some(_) { "重试" }
+  else if player.state().ended { "重播" }
+  else if paused.get() { "播放" } else { "暂停" }
 }, () => {
-  if player.state().ended {
+  if player.state().error is Some(_) {
+    player.retry() |> ignore
+    paused.set(false)
+  } else if player.state().ended {
     player.seek(0.0) |> ignore
     paused.set(false)
   } else {
@@ -28,27 +33,27 @@ ui.button(sc, parent, 1UL, () => {
 }) |> ignore
 ```
 
-给盒子指定尺寸。`fit` 与[图片](images.md)相同，默认 `Contain` 完整显示，另有 `Cover`、`Fill` 和 `Natural`。暂停是初始状态，首次播放或定位之前只显示封面，没有封面就显示 `alt`。暂停后保留最后一帧。macOS 的 `--nb-snapshot` 始终使用封面，不启动播放器。
+给盒子指定尺寸。`fit` 与[图片](images.md)相同，默认 `Contain` 完整显示，另有 `Cover`、`Fill` 和 `Natural`。暂停是初始状态，首次播放或定位之前只显示封面，没有封面就显示 `alt`。暂停后保留最后一帧。纯音频或定位到只有声音的部分时显示封面。macOS 的 `--nb-snapshot` 始终使用封面，不启动播放器。
 
 `VideoWish` 表示应用想要的设置。`src` 改变会关闭旧播放器并清空进度。默认 `muted=false`、`volume=1.0`、`rate=1.0`、`repeat=false`。音量限制在 0 到 1，速率应为系统支持的正数。静音和音量不依赖新画面。
 
-`player.state()` 读取播放器的报告。时间以秒计，播放时进度约每 250 毫秒更新一次。滑块只在用户操作时调用 `player.seek(seconds)`，把它返回的编号与 `completed` 比较即可判断定位是否完成。连续拖动只确认最新一次定位。不要把进度报告回写成定位请求。
+`player.state()` 读取播放器的报告。时间以秒计，播放时进度约每 250 毫秒更新一次。滑块只在用户操作时调用 `player.seek(seconds)`，把它返回的编号与 `completed` 比较即可判断定位是否完成。连续拖动只确认最新一次定位。定位可能产生新画面、复用已有画面或落在无画面的区间，三种结果都会确认编号。不要把进度报告回写成定位请求。
 
 | 字段 | 含义 |
 |---|---|
 | `time`、`duration` | 当前位置和总时长，时长未知时为 0 |
-| `width`、`height` | 已显示画面的像素尺寸，首帧前为 0 |
-| `buffering` | 播放中正在等待数据 |
+| `width`、`height` | 按显示方向和像素宽高比修正后的画面尺寸，首帧前为 0 |
+| `buffering` | 等待播放数据或定位结果，暂停定位时也会置为真 |
 | `ends`、`ended` | 到达片尾的次数和是否已停在片尾。循环时自动回到开头 |
-| `error` | `UnsupportedFormat` 格式不支持、`Network` 网络失败、`AutoplayBlocked` 浏览器阻止播放、`MissingDecoder` 播放器或解码器不可用 |
+| `error` | `LoadFailed` 无法加载、`UnsupportedFormat` 格式不支持、`Network` 网络失败、`AutoplayBlocked` 浏览器阻止播放、`MissingDecoder` 播放器或解码器不可用 |
 
-播放器等待首帧或定位时，连续 10 秒没有进展会报告 `MissingDecoder`。宿主正在等待网络数据时，时限延长到 60 秒，超时报告 `Network`。收到时长、完成定位或恢复显示后重新计时，暂停和隐藏期间不单独设定时器。
+播放器等待首帧或定位时，连续 10 秒没有进展会报告 `MissingDecoder`。宿主正在等待网络数据时，时限延长到 60 秒，超时报告 `Network`。收到时长、完成定位或恢复显示后重新计时，暂停定位时由播放器在数据变化时唤醒窗口，并保留超时期限。Windows 已有数据时须继续读取视频流，直到定位完成。暂停稳定后或隐藏时不请求帧。
 
-错误会显示在画面和辅助功能名称中。可以换源，或把暂停状态从真改为假重试。未展示的窗口和完全移出裁剪区的画面暂停播放，重新显示时读取最新设置。移除节点立即停音。播放中没有空闲表面槽位时可跳帧，暂停和定位的最后一帧会等槽位释放。
+错误会显示在画面和辅助功能名称中。可以换源，或调用 `player.retry()` 重建同一来源的播放器。它返回递增编号，同一帧的多次重试只执行最后一次。切换暂停状态不会清除错误。浏览器可能无法区分文件不存在、跨域拒绝和不支持的资源，此时统一报告 `LoadFailed`。macOS 本地文件不存在时也报告该错误。未展示的窗口和完全移出裁剪区的画面暂停播放，重新显示时读取最新设置并补上最后的进度和画面。图形设备重建后，播放器从最近采样的位置恢复。移除节点立即停音。播放中没有空闲表面槽位时可跳帧，暂停和定位的最后一帧会等槽位释放。
 
 ## 宿主和资源
 
-macOS 按需加载 AVFoundation，通过 Metal 复制到表面。Windows 按需加载 Media Foundation，通过 D3D11 写入表面，缺少媒体功能的系统可能无法播放。桌面可传本地路径或 HTTPS 地址。相对路径按进程工作目录解析，发布时需随应用携带资源。各端的编码格式由系统决定。
+macOS 按需加载 AVFoundation，将 HLG、PQ 等输入转换为 BT.709。常规画面直接通过 Metal 复制到表面，旋转或非方形像素的画面先由 Core Image 在 GPU 上校正。Windows 按需加载 Media Foundation，通过 D3D11 写入表面，缺少媒体功能的系统可能无法播放。Windows 的定位与颜色测试使用 WARP 软件渲染，尚未验证硬件显卡。桌面可传本地路径或 HTTPS 地址，不接受 UNC、设备路径和 `file:` 地址。相对路径按创建 `native_video()` 时的进程工作目录解析，发布时需随应用携带资源。各端的编码格式由系统决定。
 
 Web 入口使用 `SignalWebEntry::with_surfaces` 和 `@web_signal.web_video()`。在 `web/app.mjs` 使用下面的固定导入路径，运行和打包命令会复制适配器。
 

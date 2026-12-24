@@ -36,7 +36,9 @@ fn video_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         line,
         30902UL,
         () => {
-          if player.state().ended {
+          if player.state().error is Some(_) {
+            "Retry"
+          } else if player.state().ended {
             "Replay"
           } else if paused.get() {
             "Play"
@@ -45,7 +47,10 @@ fn video_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
           }
         },
         () => {
-          if player.state().ended {
+          if player.state().error is Some(_) {
+            player.retry() |> ignore
+            paused.set(false)
+          } else if player.state().ended {
             player.seek(0.0) |> ignore
             paused.set(false)
           } else {

@@ -49,7 +49,10 @@ static bool system_library(const wchar_t *name) {
 }
 
 static int64_t open_player(int64_t app, const wchar_t *path) {
-  return nb_video_open(app, path, static_cast<int32_t>(std::wcslen(path)));
+  wchar_t absolute[32768];
+  const DWORD n = GetFullPathNameW(path, 32768, absolute, nullptr);
+  CHECK(n && n < 32768);
+  return nb_video_open(app, absolute, static_cast<int32_t>(n));
 }
 
 static void seek_to(int64_t player, int request, double seconds, double *out) {

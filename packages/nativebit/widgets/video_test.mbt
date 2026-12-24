@@ -5,7 +5,7 @@ test "video uses a poster at rest and names a decoder failure" {
   let (box, player) = f.ui.video(
     f.scope,
     f.root,
-    { open: (_, _, _) => None, },
+    { base: Desktop("/"), open: (_, _, _) => None, },
     () => @signal.VideoWish::new("/test.mp4", paused=paused.get()),
     alt="Waves",
     poster=() => Data("waves", widget_png),

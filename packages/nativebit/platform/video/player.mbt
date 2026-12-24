@@ -31,6 +31,7 @@ extern "C" fn close(handle : Int64) = "nb_video_close"
 /// texture publication are pulled synchronously by that generation's owner.
 pub fn native_video() -> @signal.VideoPort {
   {
+    base: Desktop(@env.current_dir().unwrap_or("")),
     open: (app, src, generation) => {
       let h = open_player(app, src, src.length())
       guard h != 0L else { return None }
@@ -46,6 +47,7 @@ pub fn native_video() -> @signal.VideoPort {
             0 => None
             1 => Some(@signal.VideoError::UnsupportedFormat)
             2 => Some(Network)
+            5 => Some(LoadFailed)
             _ => Some(MissingDecoder)
           }
           @signal.VideoSample::{

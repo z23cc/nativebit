@@ -791,11 +791,18 @@ pub fn VarListHandle::total_rows(Self) -> Int32
 pub fn VarListHandle::window(Self) -> (Int32, Int32)
 
 type Video
+pub fn Video::retry(Self) -> Int32
 pub fn Video::seek(Self, Double) -> Int32
 pub fn Video::state(Self) -> VideoState
 
+pub(all) enum VideoBase {
+  Desktop(String)
+  Page
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum VideoError {
+  LoadFailed
   UnsupportedFormat
   Network
   AutoplayBlocked
@@ -820,6 +827,7 @@ pub(all) struct VideoPlayer {
 }
 
 pub(all) struct VideoPort {
+  base : VideoBase
   open : (Int64, String, Int32) -> VideoPlayer?
 }
 

@@ -41,8 +41,9 @@ int main(void) {
   @autoreleasepool {
     int64_t app = nb_host_app_create();
     assert(app);
-    NSString *path = @"apps/catalog/sunrise.mp4";
-    unichar raw[256];
+    NSString *path = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"apps/catalog/sunrise.mp4"];
+    unichar raw[4096];
+    assert(path.length + 10 <= 4096);
     [path getCharacters:raw range:NSMakeRange(0, path.length)];
     int64_t h = nb_video_open(app, raw, (int32_t)path.length);
     assert(h);
@@ -96,6 +97,18 @@ int main(void) {
       fixture(app, [dir stringByAppendingPathComponent:@"anamorphic.mp4"], 0.5, 640, 180, wide);
       fixture(app, [dir stringByAppendingPathComponent:@"hlgc.mp4"], 0.5, 320, 180, hdr);
     }
+    NSString *missing = [path stringByAppendingPathExtension:@"missing"];
+    [missing getCharacters:raw range:NSMakeRange(0, missing.length)];
+    h = nb_video_open(app, raw, (int32_t)missing.length);
+    assert(h);
+    nb_video_seek(h, 1, 0.5);
+    int error = nb_video_sample(h, out);
+    for (int i = 0; i < 400 && !error; i++) {
+      [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+      if (nb_video_changed(h, 10000)) error = nb_video_sample(h, out);
+    }
+    assert(error == 5);
+    nb_video_close(h);
     nb_host_app_destroy(app);
     puts("AVPlayer offscreen frame and latest paused seek passed");
   }

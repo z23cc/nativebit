@@ -1,6 +1,7 @@
 ///|
 #derive(Eq, Debug)
 pub(all) enum VideoError {
+  LoadFailed
   UnsupportedFormat
   Network
   AutoplayBlocked
@@ -10,6 +11,7 @@ pub(all) enum VideoError {
 ///|
 pub fn VideoError::message(self : VideoError) -> String {
   match self {
+    LoadFailed => "Video could not be loaded"
     UnsupportedFormat => "Unsupported video format"
     Network => "Video unavailable"
     AutoplayBlocked => "Playback blocked"
@@ -78,8 +80,61 @@ pub(all) struct VideoPlayer {
 }
 
 ///|
+pub(all) enum VideoBase {
+  Desktop(String)
+  Page
+}
+
+///|
 pub(all) struct VideoPort {
+  base : VideoBase
   open : (Int64, String, Int32) -> VideoPlayer?
+}
+
+///|
+fn VideoBase::resolve(base : VideoBase, src : String) -> String? {
+  guard !src.is_empty() && !src.iter().any(c => c.is_ascii_control()) else {
+    return None
+  }
+  if src.to_lower().has_prefix("https://") {
+    let rest = src[8:]
+    guard !rest.is_empty() &&
+      !rest.contains_any(chars=" \\") &&
+      !rest.has_prefix("/") &&
+      !rest.has_prefix("?") &&
+      !rest.has_prefix("#") else {
+      return None
+    }
+    return Some("https://" + rest.to_owned())
+  }
+  let path = src.replace_all(old="\\", new="/")
+  guard !path.has_prefix("//") else { return None }
+  match base {
+    Page =>
+      if src.has_prefix("blob:") || !src.contains(":") {
+        Some(src)
+      } else {
+        None
+      }
+    Desktop(cwd) => {
+      let dir = cwd.replace_all(old="\\", new="/")
+      let drive = (p : String) => {
+        p.length() >= 3 &&
+        p[1:3] == ":/" &&
+        p.iter().next().unwrap().is_ascii_alphabetic()
+      }
+      if drive(path) {
+        guard drive(dir) && !path[2:].contains(":") else { return None }
+        return Some(path)
+      }
+      guard !path.contains(":") && !dir.has_prefix("//") else { return None }
+      if path.has_prefix("/") {
+        return if dir.has_prefix("/") { Some(path) } else { None }
+      }
+      guard dir.has_prefix("/") || drive(dir) else { return None }
+      Some(dir.trim_end(chars="/").to_owned() + "/" + path)
+    }
+  }
 }
 
 ///|
@@ -115,6 +170,7 @@ fn empty_video() -> VideoState {
 struct Video {
   report : Signal[VideoState]
   request : Signal[(Int32, Double)]
+  retries : Signal[Int32]
 }
 
 ///|
@@ -133,7 +189,16 @@ pub fn Video::seek(self : Video, seconds : Double) -> Int32 {
 }
 
 ///|
+/// Start a new source generation on the next update, even when the wish is unchanged.
+pub fn Video::retry(self : Video) -> Int32 {
+  let n = self.retries.peek() + 1
+  self.retries.set(n)
+  n
+}
+
+///|
 priv struct VideoView {
+  mut retried : Int32
   api : Video
   port : VideoPort
   frame : @engine.StableId
@@ -221,6 +286,16 @@ fn VideoView::lost(v : VideoView, h : SurfaceHost) -> Bool {
 }
 
 ///|
+fn VideoView::ready(v : VideoView, d : SceneDriver) -> Bool {
+  if v.deadline is Some(due) && v.player is Some(p) {
+    d.frame_ns >= due ||
+    (p.changed)(((due - d.frame_ns + 999_999UL) / 1_000_000UL).to_int())
+  } else {
+    v.active
+  }
+}
+
+///|
 fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
   guard d.surface_host() is Some(h) &&
     !h.snapshot &&
@@ -231,7 +306,8 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
   }
   let state = v.api.report.peek()
   guard state.error is None && v.last != Some(d.frame_ns) else { return false }
-  if v.lost(h) {
+  let recovering = v.lost(h)
+  if recovering {
     v.close()
     v.release(h)
     v.generation += 1
@@ -246,7 +322,21 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
   guard d.takes_surfaces() else { return v.fail(h, MissingDecoder) }
   if v.player is None {
     v.device = h.pixels.device_gen()
-    v.player = (v.port.open)(h.video_context, v.wish.src, v.generation)
+    guard v.port.base.resolve(v.wish.src) is Some(src) else {
+      return v.fail(h, LoadFailed)
+    }
+    v.player = (v.port.open)(h.video_context, src, v.generation)
+    if recovering && v.player is None {
+      // Win32 replaces the lost device on submit. Give it that one submit.
+      v.active = true
+      d.scene.mark_dirty(@engine.dirty_paint)
+      return v.api.report.set_if_changed({
+        ..state,
+        width: 0,
+        height: 0,
+        buffering: true,
+      })
+    }
   }
   guard v.player is Some(p) else { return v.fail(h, MissingDecoder) }
   v.owes = true
@@ -254,8 +344,13 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
   v.control(playing && v.pending is None)
   if v.pending is Some((n, t)) && n != v.issued {
     v.waiting = None
+    v.deadline = None
     v.issued = n
     (p.seek)(n, if state.duration > 0.0 { t.min(state.duration) } else { t })
+  }
+  // Other pictures can make the window draw while this player is asleep.
+  if !playing && !v.ready(d) {
+    return false
   }
   let tick = (p.sample)()
   guard tick.generation == v.generation else { return false }
@@ -270,8 +365,7 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
     10_000_000_000UL
   }
   v.deadline = None
-  // Metadata and seek completion each buy one new interval. A running audio
-  // clock alone cannot establish that a first or requested video frame exists.
+  // Metadata buys one more interval. For an audio-only source the clock itself is progress.
   if awaiting ||
     (
       playing &&
@@ -394,6 +488,7 @@ pub fn SceneDriver::bind_video(
   let api : Video = {
     report: sc.signal(empty_video()),
     request: sc.signal((0, 0.0)),
+    retries: sc.signal(0),
   }
   let v : VideoView = {
     api,
@@ -407,6 +502,7 @@ pub fn SceneDriver::bind_video(
     pending: None,
     issued: 0,
     observed: 0,
+    retried: 0,
     surface: None,
     active: false,
     owes: false,
@@ -422,14 +518,7 @@ pub fn SceneDriver::bind_video(
   let work : PictureWork = {
     desk: None,
     suspend: () => v.suspend(),
-    ready: d => {
-      if v.deadline is Some(due) && v.player is Some(p) {
-        d.frame_ns >= due ||
-        (p.changed)(((due - d.frame_ns + 999_999UL) / 1_000_000UL).to_int())
-      } else {
-        v.active
-      }
-    },
+    ready: d => v.ready(d),
     settle: d => v.step(d),
     pending: _ => false,
     close: () => v.close(),
@@ -438,7 +527,10 @@ pub fn SceneDriver::bind_video(
   sc.effect(() => {
     let w = read()
     let req = api.request.get()
-    if v.generation == 0 || v.wish.src != w.src {
+    let retry = api.retries.get()
+    if v.generation == 0 || v.wish.src != w.src || v.retried != retry {
+      v.retried = retry
+      v.position = 0.0
       v.close()
       if board.host is Some(h) {
         v.release(h)
@@ -451,11 +543,6 @@ pub fn SceneDriver::bind_video(
     if req.0 != v.observed {
       v.observed = req.0
       v.pending = Some(req)
-    }
-    if v.wish.paused && !w.paused && api.report.peek().error is Some(_) {
-      v.at_end = false
-      v.generation += 1
-      api.report.set(empty_video())
     }
     v.wish = w
     v.last = None

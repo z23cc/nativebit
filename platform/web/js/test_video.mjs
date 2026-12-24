@@ -16,7 +16,7 @@ function fixture() {
   let draws = 0;
   const { imports: api, dispose } = connectVideo({
     canvas: { ownerDocument: doc }, wake() {},
-    renderer: { writeSurface(_id, _gen, write) { write({ drawImage() { draws++; } }); return 1; } },
+    renderer: { writeSurface(_id, _gen, write) { write({ save() {}, restore() {}, drawImage() { assert.equal(this.globalCompositeOperation, "copy"); draws++; } }); return 1; } },
   });
   return { api, doc, dispose, open: () => [api.video_open("clip.mp4"), video], draws: () => draws };
 }
@@ -75,5 +75,20 @@ test("audio-only seek wakes the paused owner without a picture", () => {
   assert.equal(api.video_read(id, 4), 1);
   assert.equal(api.video_read(id, 5), 0);
   assert.equal(api.video_changed(id, 500), 1);
+  dispose();
+});
+
+test("surface reuse replaces translucent pixels and opaque load errors stay unclassified", async () => {
+  const { api, open, dispose } = fixture();
+  const [id, el] = open();
+  el.onloadeddata();
+  assert.equal(api.video_place(id, 1, 1), 1);
+  el.error = { code: 4 };
+  el.onerror();
+  assert.equal(api.video_read(id, 8), 5);
+  el.play = () => Promise.reject({ name: "NotSupportedError" });
+  api.video_control(id, 1, 1, 1);
+  await Promise.resolve();
+  assert.equal(api.video_read(id, 8), 5);
   dispose();
 });

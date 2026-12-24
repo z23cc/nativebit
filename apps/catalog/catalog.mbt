@@ -95,7 +95,7 @@ struct Catalog {
 /// overlays page, `detail` on the navigation page, `emoji`, `swipe` or `swipe-leading` on the
 /// pickers page, and `viewer` or `zoom` on the media page.
 pub fn Catalog::load(
-  video~ : @signal.VideoPort = { open: (_, _, _) => None, },
+  video~ : @signal.VideoPort = { base: Desktop("/"), open: (_, _, _) => None, },
   platform~ : String,
   width~ : Float = 960.0,
   height~ : Float = 720.0,

@@ -23,6 +23,7 @@ fn video_close(h : Int32) = "host" "video_close"
 /// Requires `connectVideo` in the page setup and an entry with surfaces.
 pub fn web_video() -> @signal.VideoPort {
   {
+    base: Page,
     open: (_, src, generation) => {
       let h = open_video(src)
       guard h != 0 else { return None }
@@ -38,6 +39,7 @@ pub fn web_video() -> @signal.VideoPort {
             1 => Some(@signal.VideoError::UnsupportedFormat)
             2 => Some(Network)
             3 => Some(AutoplayBlocked)
+            5 => Some(LoadFailed)
             _ => Some(MissingDecoder)
           }
           let wait = video_read(h, 6)

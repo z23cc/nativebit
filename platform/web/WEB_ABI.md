@@ -491,6 +491,7 @@ A positive ticket owns one video element for one source generation.
 | `video_open(src: String) -> i32` | Create a ticket or return zero when unavailable. |
 | `video_control(ticket: i32, play: i32, volume: f64, rate: f64)` | Apply playback settings, including audio without a frame. |
 | `video_seek(ticket: i32, request: i32, seconds: f64)` | Replace any pending seek. |
-| `video_read(ticket: i32, field: i32) -> f64` | Fields 0–8 are width, height, current seconds, duration, completed request, frame available, buffering, ended and error. Buffering is 0 when ready, 1 when waiting locally, 2 when waiting for the network. Errors 0–4 mean none, format, network, autoplay blocked and unavailable. |
+| `video_changed(ticket: i32, delay_ms: i32) -> i32` | Report a pending notification and arm the timeout for a paused seek. A negative delay cancels the wake. |
+| `video_read(ticket: i32, field: i32) -> f64` | Fields 0–8 are width, height, current seconds, duration, completed request, picture, buffering, ended and error. Picture codes 0–2 mean absent, new and already shown. Buffering is 0 when ready, 1 when waiting locally, 2 when waiting for the network. Errors 0–5 mean none, format, network, autoplay blocked, unavailable and load failed. Read field 8 first to consume the notification. |
 | `video_place(ticket: i32, id: u32, gen: u32) -> i32` | Copy the settled frame to a surface. Zero keeps the frame pending. |
 | `video_close(ticket: i32)` | Stop playback, detach callbacks and discard the ticket. |

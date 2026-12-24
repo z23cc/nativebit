@@ -112,7 +112,6 @@ int64_t nb_video_open(int64_t app, const unichar *src, int32_t length) {
     if (!app || length <= 0 || !loadVideo()) return 0;
     NSString *s = [[NSString alloc] initWithCharacters:src length:(NSUInteger)length];
     NSURL *url = [s hasPrefix:@"/"] ? [NSURL fileURLWithPath:s] : [NSURL URLWithString:s];
-    if (!url.scheme) url = [NSURL fileURLWithPath:s];
     if (!url || !(url.fileURL || [url.scheme.lowercaseString isEqual:@"https"])) return 0;
     NbVideo *v = [NbVideo new];
     v.app = (__bridge NbAppContext *)(void *)(uintptr_t)app;
@@ -170,6 +169,8 @@ int32_t nb_video_sample(int64_t h, double *out) {
     AVPlayerItem *item = v.player.currentItem;
     if (v.failed || item.status == AVPlayerItemStatusFailed || v.player.status == AVPlayerStatusFailed) {
       NSError *error = item.error ?: v.player.error;
+      NSURL *url = [(AVURLAsset *)item.asset URL];
+      if (!v.remote && ![NSFileManager.defaultManager fileExistsAtPath:url.path]) return 5;
       if (error.code == AVErrorDecoderNotFound) return 3;
       if (error.code == AVErrorFileFormatNotRecognized || error.code == AVErrorFileFailedToParse) return 1;
       return v.remote ? 2 : 1;

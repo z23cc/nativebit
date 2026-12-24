@@ -33,7 +33,8 @@ export function connectVideo(context) {
     requestFrame(p);
     el.play().catch(error => {
       if (!players.has(p.id) || turn !== p.turn) return;
-      p.error = error.name === "NotAllowedError" ? 3 : 1;
+      p.error = error.name === "NotAllowedError" ? 3 : (p.error || 5);
+      notify(p);
     });
   }
 
@@ -86,7 +87,7 @@ export function connectVideo(context) {
           notify(p);
           p.frame = true;
         };
-        el.onerror = () => { p.error = el.error?.code === 2 ? 2 : 1; notify(p); };
+        el.onerror = () => { p.error = el.error?.code === 2 ? 2 : el.error?.code === 3 ? 1 : 5; notify(p); };
         el.src = url.href;
         return id;
       },
@@ -155,7 +156,13 @@ export function connectVideo(context) {
         const p = players.get(id);
         if (!p || doc.hidden || p.request !== p.completed || p.el.seeking) return 0;
         const ok = context.renderer.writeSurface(sid, gen, target => {
-          target.drawImage(p.el, 0, 0);
+          target.save();
+          try {
+            target.globalCompositeOperation = "copy";
+            target.drawImage(p.el, 0, 0);
+          } finally {
+            target.restore();
+          }
         });
         if (ok) {
           p.frame = false;

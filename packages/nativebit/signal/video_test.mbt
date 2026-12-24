@@ -12,11 +12,16 @@ priv struct PlayerProbe {
   polls : Ref[Int32]
   writes : Ref[Int32]
   busy : Ref[Bool]
+  missing_device : Ref[Bool]
   closes : Ref[Int32]
+  sources : Array[String]
 }
 
 ///|
-fn player_probe(clipped~ : Bool = false) -> PlayerProbe {
+fn player_probe(
+  clipped~ : Bool = false,
+  base~ : @signal.VideoBase = Desktop("/app"),
+) -> PlayerProbe {
   let (d, root, pixels) = canvas_window()
   let scope = root.scope().child()
   let node = image_box(d, scope, 2UL)
@@ -47,9 +52,16 @@ fn player_probe(clipped~ : Bool = false) -> PlayerProbe {
   let polls = Ref(0)
   let writes = Ref(0)
   let busy = Ref(false)
+  let missing_device = Ref(false)
   let closes = Ref(0)
+  let sources = []
   let port : @signal.VideoPort = {
-    open: (_, _, _) => {
+    base,
+    open: (_, src, _) => {
+      sources.push(src)
+      if missing_device.val {
+        return None
+      }
       Some({
         control: (p, v, r) => controls.push((p, v, r)),
         seek: (n, t) => seeks.push((n, t)),
@@ -86,7 +98,9 @@ fn player_probe(clipped~ : Bool = false) -> PlayerProbe {
     polls,
     writes,
     busy,
+    missing_device,
     closes,
+    sources,
   }
   f.tick(1UL)
   f
@@ -210,6 +224,7 @@ test "failures are stable, distinguishable and have nonempty fallback text" {
   for
     e in [
       @signal.VideoError::UnsupportedFormat,
+      LoadFailed,
       Network,
       AutoplayBlocked,
       MissingDecoder,
@@ -454,4 +469,96 @@ test "lost device reopens the player at its last clock with a new generation" {
       f.idle()
     }
   }
+}
+
+///|
+test "refuse remote shares and device paths before opening a player" {
+  for
+    src in [
+      "\\\\host\\share\\clip.mp4", "//host/share/clip.mp4", "file://host/clip.mp4",
+      "\\\\?\\C:\\clip.mp4", "\\\\.\\pipe\\x", "/\\host/share", "http://test/video",
+      "C:relative", "https:///missing-host", "a\u0000b",
+    ] {
+    let f = player_probe()
+    f.wish.set({ ..f.wish.peek(), src, })
+    f.tick(30UL)
+    assert_eq(f.sources, ["/one.mp4"])
+    assert_true(f.video.state().error is Some(_))
+  }
+}
+
+///|
+test "canonicalize HTTPS without changing the path" {
+  let f = player_probe()
+  f.wish.set({ ..f.wish.peek(), src: "HTTPS://example.test/Clip.mp4?A=B", })
+  f.tick(30UL)
+  assert_eq(f.sources.last(), Some("https://example.test/Clip.mp4?A=B"))
+}
+
+///|
+test "paused is a state and only numbered retry reopens a failed generation" {
+  let f = player_probe()
+  f.sample.val = { ..f.sample.val, error: Some(AutoplayBlocked), }
+  f.tick(30UL)
+  f.wish.set({ ..f.wish.peek(), paused: true, })
+  f.tick(50UL)
+  f.wish.set({ ..f.wish.peek(), paused: false, })
+  f.tick(60UL)
+  assert_eq(f.sources.length(), 1)
+  assert_eq(f.video.state().error, Some(AutoplayBlocked))
+  assert_eq(f.video.retry(), 1)
+  assert_eq(f.video.retry(), 2)
+  f.sample.val = { ..f.sample.val, generation: 2, error: None, }
+  f.tick(70UL)
+  assert_eq(f.sources.length(), 2)
+  assert_true(f.video.state().error is None)
+}
+
+///|
+test "unrelated edits cannot poll a paused player waiting on the network" {
+  let f = player_probe()
+  f.wish.set({ ..f.wish.peek(), paused: true, })
+  f.video.seek(2.0) |> ignore
+  f.sample.val = {
+    ..f.sample.val,
+    network_wait: true,
+    buffering: true,
+    picture: Same,
+  }
+  f.tick(40UL)
+  let polls = f.polls.val
+  for i in 1..<50 {
+    f.d.scene().mark_dirty(@engine.dirty_paint)
+    f.tick(40UL + i.to_uint64() * 16UL)
+  }
+  assert_eq(f.polls.val, polls)
+  f.tick(60040UL)
+  assert_eq(f.video.state().error, Some(Network))
+}
+
+///|
+test "source base is resolved before the desktop backend is called" {
+  let f = player_probe(base=Desktop("C:\\app"))
+  for src in ["clips/a.mp4", "D:\\clips\\a.mp4"] {
+    f.wish.set({ ..f.wish.peek(), src, })
+    f.tick(40UL + f.sources.length().to_uint64())
+  }
+  assert_eq(f.sources, ["C:/app/clips/a.mp4", "D:/clips/a.mp4"])
+}
+
+///|
+test "the Windows device is absent until the lost frame is submitted" {
+  let f = player_probe()
+  f.pixels.lose_device()
+  f.missing_device.val = true
+  f.tick(100UL)
+  assert_true(f.video.state().error is None)
+  assert_true(f.d.ext_needs_frame())
+  f.missing_device.val = false
+  f.pixels.lose_device()
+  f.sample.val = { ..f.sample.val, generation: 2, }
+  f.tick(150UL)
+  f.sample.val = { ..f.sample.val, completed: f.seeks.last().unwrap().0, }
+  f.tick(200UL)
+  assert_eq(f.pixels.live_count(), 1)
 }

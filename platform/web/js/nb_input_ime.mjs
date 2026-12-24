@@ -77,6 +77,17 @@ export function createInput(canvas, send, {
   const contextListeners = [];
   let editContext = null;
   let textarea = null;
+  // The mirrored node of the field with the focus. It has the DOM focus and takes the text. Without
+  // one, as before the first frame, that is the canvas, or `textarea` where there is no EditContext.
+  let field = null, mirrored = null, fieldStyle = "", placed = "";
+  const fieldListeners = [];
+  // The field a reader has left, until the mirror moves the DOM focus on.
+  let left = null;
+  // Whether the DOM focus came to the mirror by itself, and did not follow from the canvas.
+  let reading = false, moving = false;
+  let model = { text: "", start: 0, end: 0, lo: 0, hi: 0 };
+  // The browser has edited its copy of the text since the runtime last wrote it.
+  let edited = false;
   let active = false;
   let session = 0;
   let disposed = false;
@@ -85,7 +96,8 @@ export function createInput(canvas, send, {
   let geometry = null;
   let composition = null;
   let textareaCommit = null;
-  let textareaBaseline = "";
+  // The text and the selection the browser's next edit starts from.
+  let baseline = { text: "", start: 0, end: 0 };
   let pointer = null, plane, nativeFocused;
   let nextSeq = 0;
   // Whether the last key asked for a paste without formatting.
@@ -121,7 +133,37 @@ export function createInput(canvas, send, {
   }
 
   function focus() {
-    (active && textarea ? textarea : canvas).focus({ preventScroll: true });
+    moving = true;
+    try { (field ?? (active && textarea ? textarea : canvas)).focus({ preventScroll: true }); }
+    finally { moving = false; }
+  }
+
+  // Makes the mirrored node of the focused field the element that takes text. `moved` when the
+  // runtime's focus did: then the DOM focus follows from any node of the mirror.
+  function takeField(moved) {
+    if (composition) return;
+    const next = (session && mirrored?.find(model.lo, model.hi)) || null;
+    const old = field, focused = document.activeElement;
+    if (next !== old) {
+      for (const remove of fieldListeners.splice(0)) remove();
+      if (old && textarea) {
+        old.style.cssText = fieldStyle;
+        old.readOnly = old.getAttribute("aria-readonly") === "true";
+      }
+      field = next;
+      placed = fieldStyle = field?.style.cssText ?? "";
+      if (editContext) hostContext();
+      if (field) listenText(field, fieldListeners);
+    }
+    // Without `readOnly` an input method would compose its text into the node of a secret field.
+    if (field && textarea) field.readOnly = !active;
+    if (field) left = null;
+    else if (reading && old && focused === old) left = old;
+    if (left) return;
+    if (focused === canvas || (textarea && focused === textarea) || (old && focused === old) ||
+        (moved && field && mirrored.owns(focused))) {
+      if (focused !== (field ?? (active && textarea ? textarea : canvas))) focus();
+    }
   }
 
   function sendMarked(text, first, selectionStart, selectionEnd) {
@@ -152,6 +194,7 @@ export function createInput(canvas, send, {
     const owner = composition.session;
     const marked = composition.mark?.[0];
     composition = null;
+    edited = true;
     if (session === owner) {
       if (text || marked) push(COMMIT, text);
       else push(UNMARK);
@@ -172,9 +215,19 @@ export function createInput(canvas, send, {
 
   function positionIme() {
     if (editContext) {
-      const bounds = canvas.getBoundingClientRect();
+      const bounds = (field ?? canvas).getBoundingClientRect();
       editContext.updateControlBounds(rect(bounds.left, bounds.top, bounds.width, bounds.height));
       editContext.updateSelectionBounds(caretBounds());
+    } else if (field) {
+      if (field.style.cssText !== placed) placed = fieldStyle = field.style.cssText;
+      if (!geometry) return;
+      // Its text has no width and no height, so the padding alone places the caret.
+      const caret = caretBounds(), box = field.getBoundingClientRect();
+      const left = clamp(caret.x - box.left, box.width);
+      field.style.paddingLeft = `${left}px`;
+      if (mobile) field.style.paddingRight = `${box.width - left}px`;
+      field.style.paddingTop = `${clamp(caret.y + caret.height - box.top, box.height)}px`;
+      placed = field.style.cssText;
     } else {
       const caret = caretBounds();
       textarea.style.left = `${caret.x}px`;
@@ -187,14 +240,23 @@ export function createInput(canvas, send, {
     if (range) sendMarked(range.text, range.start, range.selectionStart, range.selectionEnd);
   }
 
+  let contextHost = null;
+  function hostContext() {
+    const next = field ?? canvas;
+    if (contextHost && contextHost !== next) contextHost.editContext = null;
+    contextHost = next;
+    next.editContext = editContext;
+  }
+
   function attachEditContext() {
     const context = new EditContext();
     editContext = context;
-    canvas.editContext = context;
+    hostContext();
     const listen = (type, handler) => on(context, type, handler, undefined, contextListeners);
     listen("compositionstart", startComposition);
     listen("compositionend", () => finishComposition(composition?.range?.text ?? ""));
     listen("textupdate", event => {
+      edited = true;
       if (!active || resetting) return;
       const start = event.updateRangeStart;
       const end = event.updateRangeEnd;
@@ -229,7 +291,7 @@ export function createInput(canvas, send, {
 
   function detachEditContext() {
     for (const remove of contextListeners.splice(0)) remove();
-    canvas.editContext = null;
+    contextHost.editContext = contextHost = null;
     editContext = null;
   }
 
@@ -241,41 +303,55 @@ export function createInput(canvas, send, {
     if (editContext) {
       detachEditContext();
       attachEditContext();
-    } else if (document.activeElement === textarea) {
-      textarea.blur();
-      focus();
+    } else {
+      const el = field ?? textarea;
+      if (document.activeElement === el) {
+        el.blur();
+        moving = true;
+        el.focus({ preventScroll: true });
+        moving = false;
+      }
     }
     resetting = false;
   }
 
-  function mirrorModel(text, start, length) {
-    const end = start + length;
+  function mirrorModel() {
+    edited = false;
+    const { text, start, end } = active || field ? model : { text: "", start: 0, end: 0 };
     if (editContext) {
       if (editContext.text !== text) editContext.updateText(0, editContext.text.length, text);
       if (editContext.selectionStart !== start || editContext.selectionEnd !== end) {
         editContext.updateSelection(start, end);
       }
-    } else {
-      if (textarea.value !== text) textarea.value = text;
-      textareaBaseline = textarea.value;
-      if (textarea.selectionStart !== start || textarea.selectionEnd !== end) {
-        textarea.setSelectionRange(start, end);
+      // An EditContext tells a reader nothing, and the browser edits no text of its element. So the
+      // text and the selection of the node are written here too.
+      if (!field) return;
+      const node = field.firstChild, selection = view.getSelection?.();
+      if (node.data !== text) node.data = text;
+      if (document.activeElement === field && selection && (selection.anchorNode !== node ||
+          selection.anchorOffset !== start || selection.focusOffset !== end)) {
+        selection.setBaseAndExtent(node, start, node, end);
       }
+    } else {
+      const el = field ?? textarea;
+      if (el.value !== text) el.value = text;
+      if (el.selectionStart !== start || el.selectionEnd !== end) el.setSelectionRange(start, end);
+      baseline = { text: el.value, start, end };
     }
   }
 
   const imports = {
-    sync_ime_model(enabled, sessionId, _confirmedSeq, text, start, length) {
+    sync_ime_model(enabled, sessionId, _confirmedSeq, text, start, length, lo = 0, hi = 0) {
       const changed = session !== (sessionId >>> 0) || active !== Boolean(enabled);
       session = sessionId >>> 0;
       active = Boolean(enabled);
+      model = { text, start, end: start + length, lo, hi };
       if (changed) {
         geometry = null;
         resetComposition();
       }
-      if (!composition) mirrorModel(active ? text : "", active ? start : 0, active ? length : 0);
-      if (textarea && active && document.activeElement === canvas) focus();
-      if (textarea && !active && document.activeElement === textarea) focus();
+      takeField(changed);
+      if (!composition) mirrorModel();
       if (changed) positionIme();
     },
     sync_ime_geometry(sessionId, caret, x, y, w, h, visible) {
@@ -379,7 +455,11 @@ export function createInput(canvas, send, {
     if (code === "Space" ? !editing : vk >= 0) event.preventDefault();
   }
 
+  // A key can take the focus from its field, and then comes past the mirror as a key of any node.
+  let lastKey = null;
   function keyDown(event, target) {
+    if (event === lastKey) return;
+    lastKey = event;
     textareaCommit = null;
     sendKey(event, event.repeat ? 2 : 0, target);
   }
@@ -432,8 +512,14 @@ export function createInput(canvas, send, {
       (textareaCommit !== null && event.data === textareaCommit.text);
   }
 
-  function beforeInput(event) {
-    if (!active || resetting || composition || event.isComposing || !event.cancelable) return;
+  // `stray` for one on a mirrored text that is not the field with the focus. The browser edits no
+  // such text, but its undo names the element it edited last, whichever that was.
+  function beforeInput(event, stray = false) {
+    if (resetting || composition || event.isComposing || !event.cancelable) return;
+    if (!active || (stray && !event.inputType?.startsWith("history"))) {
+      event.preventDefault();
+      return;
+    }
     if (duplicateTextareaCommit(event) || event.inputType === "insertFromPaste" || inputCommand(event)) {
       event.preventDefault();
     }
@@ -443,38 +529,63 @@ export function createInput(canvas, send, {
     if (!composition || resetting) return;
     const commit = { text };
     textareaCommit = commit;
-    textareaBaseline = textarea.value;
+    readBaseline();
     setTimeout(() => {
       if (textareaCommit === commit) textareaCommit = null;
     }, 0);
     finishComposition(text);
   }
 
+  function readBaseline() {
+    const { value: text, selectionStart: start, selectionEnd: end } = field ?? textarea;
+    baseline = { text, start, end };
+  }
+
+  // An element for text that the mirror shows. Where the browser edits an element of its own, the
+  // text has no size, so that the caret is where `positionIme` puts it. A phone zooms in on small
+  // text, so there each character has a line without height, and the caret is off by one at most.
+  const fieldCss = !forceTextarea && !mobile && typeof EditContext === "function" ? "white-space:pre-wrap" :
+    "box-sizing:border-box;margin:0;border:0;padding:0;outline:0;resize:none;overflow:hidden;" +
+    (mobile ? "font-size:16px;line-height:0;white-space:pre-wrap;word-break:break-all" : "font-size:0;white-space:pre");
+  function createField() {
+    const el = document.createElement(editContext ? "div" : "textarea");
+    if (!editContext) Object.assign(el, { autocomplete: "off", spellcheck: false });
+    return el;
+  }
+
   function attachTextarea() {
-    textarea = document.createElement("textarea");
+    textarea = createField();
     textarea.tabIndex = -1;
     textarea.setAttribute("data-nb-ime", "");
     textarea.setAttribute("aria-hidden", "true");
-    textarea.autocomplete = "off";
-    textarea.spellcheck = false;
     Object.assign(textarea.style, {
       position: "fixed", width: "0", height: "0", padding: "0", border: "0",
       opacity: "0", pointerEvents: "none", fontSize: "16px",
     });
     (canvas.parentNode ?? document.body).appendChild(textarea);
-    on(textarea, "compositionstart", startComposition);
-    on(textarea, "compositionupdate", event => {
+    listenText(textarea, listeners);
+  }
+
+  function listenText(el, registered) {
+    const listen = (type, handler) => on(el, type, handler, undefined, registered);
+    listen("keydown", event => keyDown(event));
+    listen("keyup", event => sendKey(event, 1));
+    listen("beforeinput", event => beforeInput(event));
+    if (el === canvas || editContext) return;
+    listen("compositionstart", startComposition);
+    listen("compositionupdate", event => {
       if (!composition) return;
       const text = event.data ?? "";
       sendMarked(text, 0, text.length, text.length);
     });
-    on(textarea, "compositionend", event => {
+    listen("compositionend", event => {
       finishTextareaComposition(event.data ?? composition?.mark?.[0] ?? "");
     });
-    on(textarea, "input", event => {
+    listen("input", event => {
+      edited = true;
       if (!active || resetting) return;
-      const previous = textareaBaseline;
-      textareaBaseline = textarea.value;
+      const before = baseline;
+      readBaseline();
       if (composition) {
         const text = event.data ?? composition.mark?.[0] ?? "";
         // Chromium can deliver a committed insertText without compositionend.
@@ -488,18 +599,19 @@ export function createInput(canvas, send, {
       }
       if (event.isComposing || duplicateTextareaCommit(event) ||
           event.inputType === "insertFromPaste" || inputCommand(event)) return;
-      const text = event.data ?? addedText(previous, textarea.value);
-      if (text) push(COMMIT, text);
+      const text = inserted(before, baseline.text);
+      if (text === null && field) mirrored.setValue(model.lo, model.hi, baseline.text);
+      else if (text || event.data) push(COMMIT, text || event.data);
+      else if (text === "" && before.end > before.start) push(COMMIT, "");
     });
   }
 
-  function addedText(before, after) {
-    let first = 0;
-    let last = 0;
-    while (first < before.length && first < after.length && before[first] === after[first]) first++;
-    while (last < before.length - first && last < after.length - first &&
-        before[before.length - 1 - last] === after[after.length - 1 - last]) last++;
-    return after.slice(first, after.length - last);
+  // What took the place of the selection, or null for any other edit: one of an assistive
+  // technology, a password manager or a correction.
+  function inserted({ text, start, end }, after) {
+    const tail = text.slice(end);
+    return after.length >= start + tail.length && after.startsWith(text.slice(0, start)) &&
+      after.endsWith(tail) ? after.slice(start, after.length - tail.length) : null;
   }
 
   if (!forceTextarea && !mobile && typeof EditContext === "function") attachEditContext();
@@ -508,16 +620,12 @@ export function createInput(canvas, send, {
   canvas.style.touchAction = "none";
   positionIme();
 
-  for (const target of textarea ? [canvas, textarea] : [canvas]) {
-    on(target, "keydown", keyDown);
-    on(target, "keyup", event => sendKey(event, 1));
-    on(target, "beforeinput", beforeInput);
-  }
+  listenText(canvas, listeners);
   // Chromium sends the paste of a canvas with an EditContext to where the selection of the page is,
   // mostly the body. On its way through the document it is seen once, wherever it goes.
   on(document, "paste", event => {
     const focused = document.activeElement;
-    if (focused === canvas || (textarea && focused === textarea)) paste(event);
+    if (focused === canvas || (textarea && focused === textarea) || (field && focused === field)) paste(event);
   }, true);
   if (typeof view.addEventListener === "function") {
     on(view, "resize", positionIme);
@@ -542,7 +650,10 @@ export function createInput(canvas, send, {
       focused = next;
       push("nb_wb_push_window_focus", Number(next));
     }
-    on(document, "focusin", e => updateFocus(owns(e.target)), { capture: true });
+    on(document, "focusin", e => {
+      if (!moving && (e.target === canvas || mirrored?.owns(e.target))) reading = e.target !== canvas;
+      updateFocus(owns(e.target));
+    }, { capture: true });
     on(document, "focusout", e => {
       if (!resetting && owns(e.target)) updateFocus(owns(e.relatedTarget));
     });
@@ -557,6 +668,7 @@ export function createInput(canvas, send, {
   function pointerDown(event) {
     if (pointer || event.isPrimary === false) return;
     event.preventDefault();
+    reading = false;
     const [x, y] = point(event);
     const touch = event.pointerType === "touch";
     const button = buttonOf(event.button);
@@ -643,10 +755,32 @@ export function createInput(canvas, send, {
   }
 
   return {
-    imports, push, keyDown, wheel,
+    imports, push, keyDown, wheel, createField, fieldCss, beforeInput,
+    /** `find(lo, hi)` is the element of a mirrored text, `owns(el)` tells a node of the mirror and
+     *  `setValue(lo, hi, text)` sends a text that nobody typed. */
+    bindMirror(port) { mirrored = port; },
+    /** Whether `el` is the field with the focus, whose text, selection and keys are handled here. */
+    holds: el => field !== null && el === field,
+    get reading() { return reading; },
+    get left() { return left; },
+    /** After the mirror's nodes changed. `lost` when the field had the DOM focus before. */
+    mirrorChanged(lost) {
+      const old = field;
+      left = null;
+      takeField(false);
+      if (!field) return;
+      if (lost && document.activeElement !== field) focus();
+      if (field !== old || field.style.cssText !== placed) positionIme();
+      if (field !== old && !composition) mirrorModel();
+    },
+    historyCommand: event => active && event.inputType?.startsWith("history") && inputCommand(event),
     bindPlane(target, ownsFocus) { plane = target; nativeFocused = ownsFocus; bindPointers(target); },
     setFocusSync(fn) { syncInput = fn; },
-    frameSettled() { pendingFocus = false; },
+    frameSettled() {
+      pendingFocus = false;
+      // A field can refuse what was typed. Its model is then what it was, and no one sends it.
+      if (edited && !composition) mirrorModel();
+    },
     // Ctrl+wheel, which is also how a trackpad pinch arrives, goes to the app and not to page zoom.
     captureZoom(on = true) { zoomWheel = on; },
     get editContext() { return editContext; },
@@ -657,7 +791,7 @@ export function createInput(canvas, send, {
       disposed = true;
       composition = null;
       textareaCommit = null;
-      for (const remove of listeners.splice(0)) remove();
+      for (const remove of [...listeners.splice(0), ...fieldListeners.splice(0)]) remove();
       if (editContext) detachEditContext();
       if (textarea) textarea.remove();
       canvas.tabIndex = oldTabIndex;

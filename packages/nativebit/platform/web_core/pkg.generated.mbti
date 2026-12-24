@@ -51,6 +51,7 @@ type WebHostOutbound
 pub fn WebHostOutbound::discard_ime_count(Self) -> Int32
 pub fn WebHostOutbound::has_marked(Self) -> Bool
 pub fn WebHostOutbound::new() -> Self
+pub fn WebHostOutbound::set_field(Self, UInt64) -> Unit
 pub impl @host.HostOutboundPort for WebHostOutbound
 
 type WebIconPort

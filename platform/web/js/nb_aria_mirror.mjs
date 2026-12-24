@@ -12,6 +12,8 @@ const roles = [null, "group", "button", "textbox", "textbox", null,
   "link", "button", "button", "slider", "progressbar", "separator",
   "toolbar", "menubar", "img", "heading", "tree", "treeitem",
   "grid","table","row","columnheader","rowheader","cell","menuitemcheckbox","menuitemradio","spinbutton"];
+// A node that shows text to edit, or to read where it may not be edited.
+const isText = n => n.role === 3 || n.role === 4 || n.role !== 28 && Boolean(n.flags & 8);
 const roleName = n => n.role === AX_ROLE_CELL && n.grid ? "gridcell" : roles[n.role];
 const identity = (lo, hi) => (hi >>> 0) + ":" + (lo >>> 0);
 const flagState = (flags, bit) => String(Boolean(flags & bit));
@@ -132,9 +134,6 @@ function linkRelations(list) {
       // The list of a text field has a label of its own.
       if (owner.role > 4) record.aria["aria-labelledby"] = owner.el.id;
     }
-    if (record.role === 19 && owner?.role === 18 && record.dialog && owner.dialog !== record.dialog) {
-      record.dialog.picker = true;
-    }
     const popup = list[record.parent];
     if (record.role === 20 && (record.flags & 0x400) && popup?.role === 19) {
       // A ComboBox or text field keeps the focus for its popup. A ListBox of its own holds it itself.
@@ -149,21 +148,30 @@ function linkRelations(list) {
   }
 }
 
-/** `push` sends an AX action to Wasm. `keyDown(event, node)` is the `keyDown` of the page's
- *  `createInput`: it handles a keydown event as the canvas would, for `node` alone when given. */
-export function createMirror(container, push, keyDown) {
-  if (typeof keyDown !== "function") throw new TypeError("createMirror needs the keyDown of createInput");
+/** `input` is what the page's `createInput` returned. It sends the actions and the keys, and it alone
+ *  handles the text field that has the focus. */
+export function createMirror(container, input) {
+  if (typeof input?.bindMirror !== "function") throw new TypeError("createMirror needs the input of createInput");
+  const { push, keyDown } = input;
   let records = new Map(), rev = 0, version = AX_VERSION, live = null, lastSerial = 0, pending = Promise.resolve();
   let syncingFocus = false, hasPopover = false, views;
-  const composing = new WeakSet();
   const staged = new Map(), idPrefix = "nb-ax" + ++mirrorCount + "-";
   const readTree = () => treeFromRecords(rev, records);
   readers.set(container, readTree);
+  const setValue = ({ lo, hi }, text) => push("nb_wb_push_ax_action", 3, rev, lo, hi, text);
+  input.bindMirror({
+    find(lo, hi) {
+      const record = records.get(identity(lo, hi));
+      return record && isText(record) ? record.el : null;
+    },
+    owns: el => el?.dataset?.nbId !== undefined && records.get(el.dataset.nbId)?.el === el,
+    setValue: (lo, hi, text) => setValue({ lo, hi }, text),
+  });
 
-  // Kinds: 1 Press, 2 SetFocus, 3 SetValue, 4 Expand, 5 Collapse.
+  // Kinds: 1 Press, 2 SetFocus, 4 Expand, 5 Collapse.
   function action(event, kind) {
-    if (kind === 2 && syncingFocus) return false;
     const el = event.target.closest("[data-nb-id]");
+    if (kind === 2 && (syncingFocus || input.holds(el))) return false;
     const record = records.get(el?.dataset.nbId);
     if (!record || !(record.flags & 1)) return false;
     // A ComboBox click names the target state, so clicks against one snapshot all agree.
@@ -172,33 +180,29 @@ export function createMirror(container, push, keyDown) {
     // refuses it for one that may not.
     const ownList = record.role === 19 && !(record.relation >= 0);
     if (kind === 2 && record.role >= 15 && !ownList && !(record.flags & 0x200)) return false;
-    if (kind === 3 ? !(record.flags & 8) || record.role === 28 : kind !== 2 && !(record.flags & 4)) return false;
-    const value = kind === 3 ? el.textContent : "";
-    // The browser owns the search caret. Restoring the previous frame's text
-    // here would erase characters typed between two accepted snapshots.
-    // The IME composes in this text; it is one edit once it has ended.
-    if (kind === 3 && event.isComposing) {
-      composing.add(el);
-      return false;
-    }
-    composing.delete(el);
-    if (kind === 3 && record.dialog?.picker && record.role === 3) {
-      if (record.sent === value) return false;
-      record.sent = value;
-    } else if (kind === 3) {
-      if (value === record.value) return false;
-      el.replaceChildren(record.text);
-      record.text.data = record.value;
-    }
-    push("nb_wb_push_ax_action", kind, rev, record.lo, record.hi, value);
+    if (kind !== 2 && !(record.flags & 4)) return false;
+    push("nb_wb_push_ax_action", kind, rev, record.lo, record.hi, "");
     return true;
+  }
+  // The browser edits only the field with the focus, for `input`. What changes another text is an
+  // assistive technology or a password manager, which sets all of it, or an undo of the browser.
+  function strayText(event) {
+    const record = records.get(event.target.dataset?.nbId);
+    if (!record || !isText(record) || input.holds(record.el)) return;
+    if (event.type === "beforeinput") return input.beforeInput(event, true);
+    const text = textOf(record.el);
+    if (text === record.value) return;
+    writeText(record.el, record.value);
+    if (!input.historyCommand(event) && (record.flags & 9) === 9) setValue(record, text);
   }
   // DOM focus and the runtime's focus can differ: SetFocus may be refused, or still wait for a
   // frame. So a key names the node it is for, and the runtime takes it only while that node has
   // the focus. Keys that address a dialog or popover as a whole name none.
   function mirrorKey(event) {
     const record = records.get(event.target.closest("[data-nb-id]")?.dataset.nbId);
-    if (!record || event.isComposing || event.keyCode === 229) return;
+    if (!record || input.holds(record.el) || event.isComposing || event.keyCode === 229) return;
+    // Its key is on the way to what has the focus now.
+    if (record.el === input.left) return keyDown(event);
     const { role, flags, dialog } = record, { key } = event, mods = modifiers(event);
     const combo = role === 18 && (flags & 5) === 5, expanded = flags & 0x100;
     // The browser keeps Tab, except in a dialog, which traps it.
@@ -212,18 +216,7 @@ export function createMirror(container, push, keyDown) {
       return;
     }
     if (!(flags & 1)) return;
-    // The browser edits the mirrored text. A field gets only the keys that edit nothing, and those
-    // that its open list takes.
-    if (role === 3 || role === 4 || role === AX_ROLE_SPIN_BUTTON && flags & 8) {
-      const list = record.aria["aria-activedescendant"];
-      if (!mods && (key === "Escape" || (role !== 4 || list) &&
-          ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"].includes(key))) {
-        keyDown(event, record);
-        // One line has no line break to insert, whether or not Enter meant something.
-        if (key === "Enter" || list) event.preventDefault();
-      }
-      return;
-    }
+    if (isText(record)) return keyDown(event, record);
     const kind = !combo || mods & 11 ? 0 : !expanded ? key === "ArrowDown" && 4 :
       (key === "Escape" || mods && key === "ArrowUp") && 5;
     if (kind) {
@@ -250,22 +243,21 @@ export function createMirror(container, push, keyDown) {
     }
     if (holder) keyDown(event, holder);
   }
-  const listeners = [["click", 1], ["focusin", 2], ["input", 3]].map(([type, kind]) => {
-    const listener = event => action(event, kind);
-    container.addEventListener(type, listener);
-    return [type, listener];
-  });
-  function finishSearch(event) {
-    if (composing.delete(event.target)) action(event, 3);
+  const listeners = [["click", event => action(event, 1)], ["focusin", event => action(event, 2)],
+    ["beforeinput", strayText], ["input", strayText], ["keydown", mirrorKey]];
+  for (const [type, listener] of listeners) container.addEventListener(type, listener);
+
+  const isArea = el => el.nodeName === "TEXTAREA";
+  const textOf = el => isArea(el) ? el.value : el.textContent;
+  function writeText(el, text) {
+    if (isArea(el)) {
+      if (el.value !== text) el.value = text;
+    } else if (el.firstChild.data !== text) el.firstChild.data = text;
   }
-  container.addEventListener("compositionend", finishSearch);
-  listeners.push(["compositionend", finishSearch]);
-  container.addEventListener("keydown", mirrorKey);
-  listeners.push(["keydown", mirrorKey]);
 
   function publish(packed, len) {
     const snapshot = decodeAx(unpackU16Bytes(packed, len), version);
-    const active = container.ownerDocument?.activeElement;
+    const active = container.ownerDocument?.activeElement, held = input.holds(active);
     const previousFocus = records.get(active?.dataset?.nbId);
     const next = new Map(), parents = [], previousSibling = new Map();
     const values = snapshot.nodes.map(n => {
@@ -277,21 +269,31 @@ export function createMirror(container, push, keyDown) {
       if (value?.length !== n.totalCU) throw new Error("NBAX value unavailable for " + key);
       return value;
     });
+    // What is gone leaves first. So a node that stays, and may have the focus, stays where it is.
+    const kept = new Set(snapshot.nodes.map(n => identity(n.lo, n.hi)));
+    for (const [key, record] of records) if (!kept.has(key)) record.el.remove();
     for (const [index, n] of snapshot.nodes.entries()) {
-      const key = identity(n.lo, n.hi), value = values[index];
+      const key = identity(n.lo, n.hi), value = values[index], text = isText(n);
       let old = records.get(key);
       // The rows of a list are slots. Another entry in the active one is another element to a reader.
-      if (old && n.role === 20 && n.flags & 0x400 && (old.pos !== n.pos || old.label !== n.label)) {
+      if (old && (old.text !== text ||
+          n.role === 20 && n.flags & 0x400 && (old.pos !== n.pos || old.label !== n.label))) {
         old.el.remove();
         old = undefined;
       }
-      const el = old?.el ?? document.createElement("div");
-      const text = old?.text ?? el.appendChild(document.createTextNode(""));
+      const el = old?.el ?? (text ? input.createField() : document.createElement("div"));
+      if (!old && !isArea(el)) el.appendChild(document.createTextNode(""));
       const parent = parents[n.parent];
       const root = parent?.el ?? container;
       const previous = previousSibling.get(root);
       const following = previous ? previous.nextElementSibling : root.firstElementChild;
-      if (following !== el) root.insertBefore(el, following);
+      if (following !== el && el.parentElement === root && el.contains(active)) {
+        // To move a node takes the focus from it, so the others move away from before it.
+        for (let node = following, after; node !== el; node = after) {
+          after = node.nextElementSibling;
+          root.insertBefore(node, null);
+        }
+      } else if (following !== el) root.insertBefore(el, following);
       previousSibling.set(root, el);
       if (!old) {
         el.dataset.nbId = key;
@@ -304,7 +306,7 @@ export function createMirror(container, push, keyDown) {
       }
       const left = n.x - (parent?.x ?? 0), top = n.y - (parent?.y ?? 0);
       if (!old || old.left !== left || old.top !== top || old.w !== n.w || old.h !== n.h) {
-        el.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${n.w}px;height:${n.h}px`;
+        el.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${n.w}px;height:${n.h}px;${text ? input.fieldCss : ""}`;
       }
       if (!old || old.label !== n.label) {
         if (n.label) el.setAttribute("aria-label", n.label);
@@ -313,27 +315,15 @@ export function createMirror(container, push, keyDown) {
       if (!old || (old.flags & 1) !== (n.flags & 1)) {
         el.setAttribute("aria-disabled", String(!(n.flags & 1)));
       }
-      const editable = n.role === 3 || n.role === 4 || n.role === AX_ROLE_SPIN_BUTTON && Boolean(n.flags & 8);
-      if (!old || old.role !== n.role || (old.flags & 8) !== (n.flags & 8)) {
-        if (editable) {
-          el.contentEditable = n.flags & 8 ? "plaintext-only" : "false";
-          el.setAttribute("aria-multiline", String(n.role === 4));
-          el.setAttribute("aria-readonly", String(!(n.flags & 8)));
-        } else {
-          el.removeAttribute("contenteditable");
-          el.removeAttribute("aria-multiline");
-          el.removeAttribute("aria-readonly");
-        }
+      if (text && (!old || old.role !== n.role || (old.flags & 8) !== (n.flags & 8))) {
+        el.setAttribute("aria-multiline", String(n.role === 4));
+        el.setAttribute("aria-readonly", String(!(n.flags & 8)));
+        if (isArea(el) && !input.holds(el)) el.readOnly = !(n.flags & 8);
       }
       // A slider or progress bar says its value in aria-valuetext.
       const content = n.sort || n.role === 28 || n.role === 29 ? "" : value || (n.role === AX_ROLE_CELL || n.role === 5 || n.role === 21 || n.role === 22 || n.role === 24 ? n.label : "");
-      if (old?.dialog?.picker && old.role === 3) {
-        if (!composing.has(el) && el.textContent !== content) {
-          el.replaceChildren(text);
-          text.data = content;
-        }
-      } else if (!composing.has(el) && text.data !== content) text.data = content;
-      const dialog = n.role === 10 || n.role === 23 ? { picker: false } : parent?.dialog;
+      if (!input.holds(el)) writeText(el, content);
+      const dialog = n.role === 10 || n.role === 23 || Boolean(parent?.dialog);
       const record = { ...n, el, text, value, left, top, dialog, aria: stateAttributes(n, value), old };
       next.set(key, record);
       parents.push(record);
@@ -359,7 +349,6 @@ export function createMirror(container, push, keyDown) {
     }
     const focused = parents[snapshot.focused];
     const moved = focused && !(records.get(focused.el.dataset.nbId)?.flags & 2);
-    for (const [key, record] of records) if (!next.has(key)) record.el.remove();
     records = next;
     rev = snapshot.rev;
     staged.clear();
@@ -367,12 +356,13 @@ export function createMirror(container, push, keyDown) {
     announce(snapshot.nodes);
     // Follow a runtime focus that moved, as an arrow key moves it between tabs, and let the
     // runtime handle dialog focus and restoration. Only role 23 traps Tab.
-    if (previousFocus && previousFocus.el === active && focused &&
+    if (input.reading && previousFocus && previousFocus.el === active && focused &&
         (moved || previousFocus.dialog || focused.dialog) && focused.el !== container.ownerDocument.activeElement) {
       syncingFocus = true;
       try { focused.el.focus({ preventScroll: true }); }
       finally { syncingFocus = false; }
     }
+    input.mirrorChanged(held);
   }
 
   function announce(nodes) {

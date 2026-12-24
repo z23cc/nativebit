@@ -98,7 +98,9 @@ async function verify(browser, url, templatesJson, signal, forceTextarea, legacy
     return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
   });
   const snapshot = () => page.evaluate(() => {
-    const field = document.querySelector("canvas").editContext || document.querySelector("textarea");
+    // What takes the text: the element with the focus, or before there is one what waits for it.
+    const field = [document.activeElement, document.querySelector("canvas"), document.querySelector("textarea[data-nb-ime]")]
+      .map(el => el?.editContext ?? (el instanceof HTMLTextAreaElement ? el : null)).find(Boolean);
     return {
       text: field.text ?? field.value, owner, ack, frames, textarea: field instanceof HTMLTextAreaElement,
       stale: window.tsx?.stat(9), selected: [field.selectionStart, field.selectionEnd],

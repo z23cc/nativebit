@@ -45,7 +45,7 @@ function snapshot(revision, nodes) {
 
 const chrome = process.argv[2] ?? process.env.CHROME_PATH;
 assert(chrome, "Pass the Chrome executable or set CHROME_PATH");
-const modules = new Map(await Promise.all(["nb_aria_mirror.mjs", "nb_wire.mjs", "nb_strokes.mjs"].map(async name => [
+const modules = new Map(await Promise.all(["nb_aria_mirror.mjs", "nb_wire.mjs", "nb_strokes.mjs", "nb_input_ime.mjs"].map(async name => [
   "/js/" + name, await readFile(new URL("../platform/web/js/" + name, import.meta.url)),
 ])));
 const server = createServer((request, response) => {
@@ -88,8 +88,9 @@ try {
     }
     assert.equal(await page.evaluate(async () => {
       const { createMirror, readMirrorTree } = await import("/js/nb_aria_mirror.mjs");
+      const { createInput } = await import("/js/nb_input_ime.mjs");
       const container = document.querySelector("#mirror");
-      const bridge = createMirror(container, () => {}, () => {});
+      const bridge = createMirror(container, createInput(document.createElement("canvas"), () => {}));
       bridge.negotiate(7);
       globalThis.fixture = { bridge, container, read: () => readMirrorTree(container) };
       return fixture.read();

@@ -31,9 +31,10 @@ async function check(page, engine) {
   assert.equal(await page.locator("#failure").textContent(), "");
   assert.equal(await page.evaluate(() => __nbWebHost.reducedMotion), false);
   const canvas = page.locator("#workbench");
-  const textarea = page.locator("textarea[data-nb-ime]");
+  // The editor's own node, which is a textarea in both ways that this runs in.
+  const textarea = page.locator(editor);
   await page.locator(editor).waitFor({ state: "attached" });
-  assert.equal(await textarea.count(), 1);
+  assert.equal(await page.locator("textarea[data-nb-ime]").count(), 1);
   assert(await page.locator(list + ' [role="option"][aria-setsize="100000"]').count() > 0);
   await page.setViewportSize({ width: 1180, height: 760 });
   await page.waitForFunction(() => {
@@ -44,10 +45,10 @@ async function check(page, engine) {
 
   const at = await center(page, editor);
   await page.mouse.click(at.x, at.y);
-  await page.waitForFunction(() => document.activeElement === document.querySelector("textarea[data-nb-ime]"));
-  const initial = await page.locator(editor).textContent();
+  await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), editor);
+  const initial = await page.locator(editor).inputValue();
   await page.keyboard.insertText("Test");
-  await page.waitForFunction(selector => document.querySelector(selector).textContent.includes("Test"), editor);
+  await page.waitForFunction(selector => document.querySelector(selector).value.includes("Test"), editor);
   const before = await page.evaluate(() => [__nbWebHost.stat(1), __nbWebHost.stat(8), __nbWebHost.stat(12)]);
   // Synthetic composition events check the fallback bridge without an OS input method.
   await compose(textarea, "compositionstart", "");
@@ -101,37 +102,37 @@ async function check(page, engine) {
   await wheelProbe.dispose();
   assert(sameEditor, "wheel replaced the editor element during composition");
   assert.deepEqual(attributes, [], "wheel rewrote editor attributes during composition");
-  const top = await textarea.evaluate(el => parseFloat(el.style.top));
   const field = await page.locator(editor).boundingBox();
+  const top = field.y + await textarea.evaluate(el => parseFloat(el.style.paddingTop));
   await page.mouse.move(at.x, at.y);
   await page.mouse.wheel(0, 32);
-  await page.waitForFunction(previous =>
-    parseFloat(document.querySelector("textarea[data-nb-ime]").style.top) < previous, top);
-  const moved = await textarea.evaluate(el => parseFloat(el.style.top));
+  await page.waitForFunction(([selector, previous]) =>
+    parseFloat(document.querySelector(selector).style.paddingTop) < previous, [editor, top - field.y]);
+  const moved = field.y + await textarea.evaluate(el => parseFloat(el.style.paddingTop));
   assert(moved >= field.y && moved <= field.y + field.height, "IME anchor left the editor");
   assert(await textarea.evaluate(el => document.activeElement === el), "wheel moved IME focus");
   assert.deepEqual(await page.evaluate(() => [1, 2, 5, 12].map(k => __nbWebHost.stat(k))),
     [before[0], 0, 1, before[2]]);
   await compose(textarea, "compositionend", "你好");
   await page.waitForFunction(epoch => __nbWebHost.stat(1) === epoch + 1 && !__nbWebHost.stat(5), before[0]);
-  const committed = await page.locator(editor).textContent();
+  const committed = await page.locator(editor).inputValue();
   assert(committed.includes("你好") && committed.length === initial.length + "Test你好".length);
   assert.equal(await page.evaluate(() => __nbWebHost.stat(2)), 0);
 
-  const oldSearch = await page.locator(search).textContent();
+  const oldSearch = await page.locator(search).inputValue();
   await page.evaluate(pasteDuringFocusChange, { ...await center(page, search), marker: "late-paste" });
   await page.waitForFunction(session => __nbWebHost.stat(12) !== session, before[2]);
-  assert.equal(await page.locator(search).textContent(), oldSearch);
-  assert.equal(await page.locator(editor).textContent(), committed);
+  assert.equal(await page.locator(search).inputValue(), oldSearch);
+  assert.equal(await page.locator(editor).inputValue(), committed);
   await page.keyboard.insertText("ok");
-  await page.waitForFunction(selector => document.querySelector(selector).textContent.includes("ok"), search);
+  await page.waitForFunction(selector => document.querySelector(selector).value.includes("ok"), search);
 
   // Real keys and the real clipboard, which only Chromium wants permission for.
   if (engine.name() === "chromium") await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.evaluate(countClipboardWrites);
-  const whole = await page.locator(search).textContent();
+  const whole = await page.locator(search).inputValue();
   const becomes = (text, writes) => page.waitForFunction(([selector, text, writes]) =>
-    document.querySelector(selector).textContent === text && __clipboardWrites === writes, [search, text, writes]);
+    document.querySelector(selector).value === text && __clipboardWrites === writes, [search, text, writes]);
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("ControlOrMeta+x");
   await becomes("", 1);
@@ -169,7 +170,7 @@ async function check(page, engine) {
     await page.waitForFunction(old => __nbWebHost.stat(6) !== old, dark);
     assert.equal(await page.evaluate(() => __nbWebHost.axActionCount), actions + 1);
     assert(await theme.evaluate(el => document.activeElement === el), "theme activation moved focus");
-    assert.equal(await page.locator(editor).textContent(), committed);
+    assert.equal(await page.locator(editor).inputValue(), committed);
   }
 }
 
@@ -182,9 +183,11 @@ async function checkTypedBlanks(page) {
     const caret = async text => {
       await page.keyboard.insertText(text);
       await page.waitForFunction(([selector, text]) => !__nbWebHost.pendingFrame &&
-        document.querySelector(selector).textContent.endsWith(text), [selector, text]);
-      return page.locator("textarea[data-nb-ime]")
-        .evaluate(({ style }) => ({ x: parseFloat(style.left), y: parseFloat(style.top) }));
+        document.querySelector(selector).value.endsWith(text), [selector, text]);
+      return page.locator(selector).evaluate(el => {
+        const { x, y } = el.getBoundingClientRect();
+        return { x: x + parseFloat(el.style.paddingLeft), y: y + parseFloat(el.style.paddingTop) };
+      });
     };
     const word = await caret("word");
     const field = await page.locator(selector).boundingBox();
@@ -217,8 +220,9 @@ async function checkTouch(page) {
   await page.goto(url);
   await page.locator(editor).waitFor({ state: "attached" });
   assert.equal(await page.evaluate(() => __nbWebHost.reducedMotion), true);
-  const textarea = page.locator("textarea[data-nb-ime]");
-  assert.equal(await textarea.count(), 1);
+  // The editor's own node, which is a textarea in both ways that this runs in.
+  const textarea = page.locator(editor);
+  assert.equal(await page.locator("textarea[data-nb-ime]").count(), 1);
   assert.equal(await page.evaluate(() => __nbWebHost.stat(13) & 64), 64);
   const field = await page.locator(editor).boundingBox();
   const rows = await page.locator(list).boundingBox();
@@ -231,8 +235,8 @@ async function checkTouch(page) {
   assert(rows.height > 80 && rows.y >= field.y + field.height);
   const at = await center(page, editor);
   await page.touchscreen.tap(at.x, at.y);
-  await page.waitForFunction(() => document.activeElement.matches("textarea[data-nb-ime]"));
-  const initial = await page.locator(editor).textContent();
+  await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), editor);
+  const initial = await page.locator(editor).inputValue();
   const before = await page.evaluate(() => [2, 8, 12].map(k => __nbWebHost.stat(k)));
   await compose(textarea, "compositionstart", "");
   await compose(textarea, "compositionupdate", "ni");
@@ -250,7 +254,7 @@ async function checkTouch(page) {
   }, await center(page, selector));
   await swipe(list);
   assert(await page.evaluate(() => __nbWebHost.stat(8)) > before[1]);
-  const caret = () => textarea.evaluate(node => parseFloat(node.style.top));
+  const caret = () => textarea.evaluate(node => node.getBoundingClientRect().top + parseFloat(node.style.paddingTop));
   const top = await caret();
   await swipe(editor);
   const moved = await caret();
@@ -269,14 +273,14 @@ async function checkTouch(page) {
   }
   await compose(textarea, "compositionend", "你好");
   await page.waitForFunction(() => !__nbWebHost.stat(5));
-  const value = await page.locator(editor).textContent();
+  const value = await page.locator(editor).inputValue();
   assert.equal(value.replace("你好", ""), initial);
   const next = await center(page, search);
   await page.touchscreen.tap(next.x, next.y);
   await page.waitForFunction(session => __nbWebHost.stat(12) !== session, before[2]);
   await page.keyboard.insertText("mobile");
-  await page.waitForFunction(selector => document.querySelector(selector).textContent.includes("mobile"), search);
-  assert.equal(await page.locator(editor).textContent(), value);
+  await page.waitForFunction(selector => document.querySelector(selector).value.includes("mobile"), search);
+  assert.equal(await page.locator(editor).inputValue(), value);
   const dark = await page.evaluate(() => __nbWebHost.stat(6));
   await page.getByRole("button", { name: "主题", exact: true }).evaluate(node => node.click());
   await page.waitForFunction(old => __nbWebHost.stat(6) !== old, dark);

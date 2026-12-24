@@ -433,7 +433,7 @@ async function runSignal(workload) {
   let lastLen = 0;
   let axPublishCount = 0;
   const input = createInput(canvas, () => {}, { forceTextarea: true, pasteWhileImeInactive: true });
-  const mirrorHost = createMirror(mirror, input.push, input.keyDown);
+  const mirrorHost = createMirror(mirror, input);
   mirrorHost.negotiate(AX_VERSION);
   const unexpectedBundleCall = name => () => {
     throw new Error("Pure Signal unexpectedly called JS bundle primitive: " + name);
@@ -527,7 +527,7 @@ async function runTsx(workload) {
   let lastLen = 0;
   let axPublishCount = 0;
   const input = createInput(canvas, () => {}, { forceTextarea: true, pasteWhileImeInactive: true, scriptKeymap: true });
-  const mirrorHost = createMirror(mirror, input.push, input.keyDown);
+  const mirrorHost = createMirror(mirror, input);
   mirrorHost.negotiate(AX_VERSION);
   const runId = ++runCounter;
   const [{ default: app }, templatesRes, mod] = await Promise.all([

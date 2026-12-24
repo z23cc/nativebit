@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { engines } from "./engines.mjs";
+import { engines, fieldText } from "./engines.mjs";
+
+const fieldShows = (field, text) => field.evaluate((el, text) => new Promise(done => {
+  const check = () => (el.value ?? el.textContent) === text ? done() : requestAnimationFrame(check);
+  check();
+}), text);
 
 const url = process.argv[2];
 assert(url, "usage: node bench/web/verify_gallery.mjs <url>");
@@ -388,7 +393,6 @@ async function verifySchedule(page, shot) {
   await assertSettled(page);
   await assertTabPanel(mirror, "Schedule");
   await checkCombo("London");
-  assert.equal(await combo.getAttribute("contenteditable"), null);
   assert.equal(await language.textContent(), "English");
   assert.equal(await language.getAttribute("aria-disabled"), "true");
   assert.equal(await language.getAttribute("aria-expanded"), "false");
@@ -758,10 +762,10 @@ async function verify(page, engine) {
   assert.equal(await disabled.getAttribute("aria-disabled"), "true");
   assert.equal(await input.getAttribute("aria-disabled"), "false");
   assert.equal(await input.getAttribute("aria-multiline"), "false");
-  assert.equal(await input.textContent(), "Ada");
+  assert.equal(await fieldText(input), "Ada");
   assert.equal(await submitted.getAttribute("aria-disabled"), "true");
-  assert.equal(await submitted.getAttribute("contenteditable"), "false");
-  assert.equal(await submitted.textContent(), "");
+  assert.equal(await submitted.getAttribute("aria-readonly"), "true");
+  assert.equal(await fieldText(submitted), "");
   assert.equal(await option("Iris").getAttribute("aria-posinset"), "1");
   assert.equal(await option("Ocean").getAttribute("aria-posinset"), "2");
   assert.equal(await option("Ocean").getAttribute("aria-setsize"), "24");
@@ -786,8 +790,8 @@ async function verify(page, engine) {
   await press(`${primary}+a`);
   await assertSettled(page);
   await page.keyboard.insertText("Grace");
-  await input.filter({ hasText: /^Grace$/ }).waitFor({ state: "attached" });
-  assert.equal(await submitted.textContent(), "", "editing alone must leave the submitted value unchanged");
+  await fieldShows(input, "Grace");
+  assert.equal(await fieldText(submitted), "", "editing alone must leave the submitted value unchanged");
   // A palette row cannot take the runtime's focus: with DOM focus on one, keys must not edit the field.
   const editor = await page.evaluateHandle(() => document.activeElement);
   await option("Ocean").focus();
@@ -795,17 +799,17 @@ async function verify(page, engine) {
   await press("ArrowLeft");
   await press("Delete");
   await assertSettled(page);
-  assert.equal(await input.textContent(), "Grace");
+  assert.equal(await fieldText(input), "Grace");
   await editor.evaluate(node => node.focus());
   await press("Enter");
-  await submitted.filter({ hasText: /^Grace$/ }).waitFor({ state: "attached" });
+  await fieldShows(submitted, "Grace");
   await press(`${primary}+a`);
   await page.keyboard.insertText("  ");
   await press("Enter");
   await assertSettled(page);
   assert.equal(await input.getAttribute("aria-invalid"), "true");
   await assertAriaReference(input, "aria-errormessage", mirror.getByText("Enter a name", { exact: true }));
-  assert.equal(await submitted.textContent(), "Grace");
+  assert.equal(await fieldText(submitted), "Grace");
   await press(`${primary}+a`);
   await page.keyboard.insertText("Grace");
   await assertSettled(page);
@@ -874,7 +878,7 @@ async function verify(page, engine) {
   const narrowList = await list.boundingBox();
   assert(narrowField.y + narrowField.height < narrowList.y, "narrow palette should stack below the fields");
   assert(narrowList.x >= 0 && narrowList.x + narrowList.width <= narrow.width, "narrow palette should fit horizontally");
-  assert.equal(await submitted.textContent(), "Grace");
+  assert.equal(await fieldText(submitted), "Grace");
   await button("Light theme").waitFor({ state: "attached" });
   await current("Iris");
   await shot("narrow");

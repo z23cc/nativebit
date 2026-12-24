@@ -20,6 +20,7 @@ struct SignalWebDriver {
   mut in_step : Bool
   mut accepted_frames : Int32
   mut last_ime : @signal.ImeModel?
+  mut last_field : UInt64
   mut ime_seq : UInt64
   mut last_submit : Int32
   /// The last error a `dispatch` returned, `0` when none has.
@@ -75,6 +76,7 @@ pub fn SignalWebDriver::new(
     in_step: false,
     accepted_frames: 0,
     last_ime: None,
+    last_field: 0UL,
     ime_seq: 0UL,
     last_submit: 0,
     dispatch_error: 0,
@@ -488,10 +490,18 @@ fn SignalWebDriver::apply_platform_actions(self : SignalWebDriver) -> Unit {
 /// Publishes the focused field's IME model when it changed.
 fn SignalWebDriver::sync_ime_model(self : SignalWebDriver) -> Unit {
   let model = self.driver().ime_model()
-  if model == self.last_ime {
+  let field = if model is Some(_) {
+    let { idx, gen, } = self.driver().scene().focused_id()
+    (gen.to_uint64() << 32) | idx.reinterpret_as_uint().to_uint64()
+  } else {
+    0UL
+  }
+  if model == self.last_ime && field == self.last_field {
     return
   }
   self.last_ime = model
+  self.last_field = field
+  self.outbound.set_field(field)
   self.ime_seq = self.ime_seq + 1UL
   match model {
     Some(m) =>
@@ -530,6 +540,8 @@ fn SignalWebDriver::sync_ime_model(self : SignalWebDriver) -> Unit {
 fn SignalWebDriver::invalidate_ime(self : SignalWebDriver) -> Unit {
   self.ime_seq = self.ime_seq + 1UL
   self.last_ime = None
+  self.last_field = 0UL
+  self.outbound.set_field(0UL)
   @host.HostOutboundPort::sync_ime_model(
     self.outbound,
     false,

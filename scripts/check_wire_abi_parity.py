@@ -537,7 +537,7 @@ def stroke_shape_mismatches() -> list[str]:
 
 
 def web_consumer_mismatches(newest: int | None) -> list[str]:
-    """Every page that mounts the mirror speaks the newest NBAX and hands it a key handler."""
+    """Every page that mounts the mirror speaks the newest NBAX."""
     wire = REPO_ROOT / "platform/web/js/nb_wire.mjs"
     declared = re.search(r"^export const AX_VERSION = (\d+);", wire.read_text(encoding="utf-8"), re.MULTILINE)
     problems = []
@@ -552,8 +552,6 @@ def web_consumer_mismatches(newest: int | None) -> list[str]:
             # A test may publish an older packet on purpose.
             if not path.name.startswith("test_") and re.search(r"\.negotiate\(\s*\d", text):
                 problems.append(f"{where} negotiates a fixed NBAX version instead of AX_VERSION")
-            if re.search(r"(?<!function )createMirror\(\s*[^,()]+,\s*(?:\(\)\s*=>\s*\{\}|[^,()]+)\s*\)", text):
-                problems.append(f"{where} calls createMirror without the keyDown of createInput")
     return problems
 
 

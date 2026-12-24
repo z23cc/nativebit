@@ -1491,6 +1491,14 @@ class AxTarget extends HostTarget {
   parentElement = null;
   textNode = null;
 
+  // The document sees who has the focus. The mirror's own `focusin` is up to a test.
+  focus() {
+    super.focus();
+    const event = new Event("focusin");
+    Object.defineProperty(event, "target", { value: this });
+    this.ownerDocument.dispatchEvent(event);
+  }
+
   contains(node) { return node === this || this.children.some(child => child.contains(node)); }
 
   get textContent() {
@@ -1523,6 +1531,7 @@ class AxTarget extends HostTarget {
     this.parentElement = null;
   }
 
+  get firstChild() { return this.textNode; }
   appendChild(child) { this.textNode = child; return child; }
   replaceChildren(text) { this.textNode = text; }
   closest(selector) {
@@ -1681,6 +1690,8 @@ async function withWebHostFixture(test, {
         nb_wb_push_ax_action: record("ax_action"),
         nb_wb_push_key: record("key"),
         nb_wb_push_paste: record("paste"),
+        nb_wb_push_ime_marked: record("ime_marked"),
+        nb_wb_push_ime_commit: record("ime_commit"),
         nb_wb_font_ready: record("font_ready"),
         ...(hasFinishCopy ? { nb_wb_finish_copy: record("finish_copy") } : {}),
         ...(inputSync ? { nb_wb_sync_input: inputSync } : {}),
@@ -1741,10 +1752,16 @@ function clickAx(mirror, button) {
 
 function dispatchAx(mirror, target, type, fields = {}) {
   const event = new Event(type, { cancelable: true });
+  Object.assign(event, fields);
+  // It comes to the node first, and then past the mirror.
+  target.dispatchEvent(event);
   Object.defineProperty(event, "target", { value: target });
-  mirror.dispatchEvent(Object.assign(event, fields));
+  mirror.dispatchEvent(event);
   return event;
 }
+
+// What the mirror needs of an input, without a field that has the focus.
+const mirrorInput = keyDown => ({ push: assert.fail, keyDown, holds: () => false, bindMirror() {}, mirrorChanged() {} });
 
 async function testMirrorKeyboardActivation() {
   const nodes = [
@@ -1906,27 +1923,87 @@ function testUnhandledKeysInAField() {
 
 async function testMirrorTextKeys() {
   const nodes = [{ role: 3, flags: 9 }, { role: 4, flags: 9 }];
-  await withWebHostFixture(async ({ start, sessions, mirror }) => {
+  const keys = ["Escape", "ArrowUp", "PageDown", "Enter", "a", " ", "ArrowLeft", "Home", "Backspace", "Delete"];
+  await withWebHostFixture(async ({ start, sessions, mirror, document }) => {
     await start();
-    const [{ calls }] = sessions;
+    const [{ host, calls }] = sessions;
     const [field, area] = mirror.children;
     const press = (target, key, fields = {}) => dispatchAx(mirror, target, "keydown", { key, ...fields }).defaultPrevented;
-    for (const key of ["Escape", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"]) {
-      assert(press(field, key), key);
-      assert.deepEqual(calls.splice(0), [["key", keyCode(key), 0, 0, 0, "", "", 1, 0]]);
-      assert.equal(press(area, key), key === "Escape", key);
-      assert.equal(calls.splice(0).length, Number(key === "Escape"));
-    }
-    // The browser edits and composes in the mirrored text.
-    for (const target of [field, area]) {
-      for (const key of ["a", " ", "ArrowLeft", "ArrowRight", "Home", "End", "Backspace", "Delete", "Tab"]) {
-        assert.equal(press(target, key), false, key);
+    // Until the runtime's focus is on a text, its keys name it, and the browser composes nothing in it.
+    for (const [index, target] of [field, area].entries()) {
+      for (const key of keys) {
+        press(target, key);
+        const [[name, , , , , , , ...id], ...more] = calls.splice(0);
+        assert.deepEqual([name, id, more], ["key", [index + 1, 0], []], key);
       }
-      for (const fields of [{ metaKey: true }, { ctrlKey: true }]) assert.equal(press(target, "c", fields), false);
+      assert.equal(press(target, "Tab"), false);
       for (const fields of [{ isComposing: true }, { keyCode: 229 }]) assert.equal(press(target, "Enter", fields), false);
+      assert.deepEqual(calls, []);
     }
-    assert.deepEqual(calls, []);
+    // Then they are the runtime's, all of them and once.
+    field.focus();
+    calls.splice(0);
+    host.sync_ime_model(1, 1, 0, "", 0, 0, 1, 0);
+    assert.equal(document.activeElement, field);
+    assert.equal(field.editContext?.text, "");
+    for (const key of [...keys, "Tab"]) {
+      press(field, key);
+      const [[name, , , , , , , ...id], ...more] = calls.splice(0);
+      assert.deepEqual([name, id, more], ["key", [], []], key);
+    }
+    assert(press(field, "Tab"), "the runtime moves the focus");
   }, { initialAx: axSnapshot({ nodes }) });
+}
+
+// The node of the field with the focus takes the text, whichever way the browser hands it over.
+function testMirroredField() {
+  for (const forceTextarea of [false, true]) {
+    const { canvas, document, events, input } = inputFixture({ forceTextarea, tier: 7 });
+    const make = () => Object.assign(new AxTarget(), { ownerDocument: document, textNode: { data: "" } });
+    const nodes = [make(), make()], set = [];
+    for (const el of nodes) el.style.cssText = "width:80px";
+    input.bindMirror({
+      find: lo => nodes[lo - 1] ?? null, owns: el => nodes.includes(el), setValue: (lo, hi, text) => set.push([lo, hi, text]),
+    });
+    const text = el => forceTextarea ? el.value : el.textNode.data;
+    try {
+      canvas.focus();
+      input.imports.sync_ime_model(1, 1, 0, "Ada", 1, 2, 1, 0);
+      const [first, second] = nodes;
+      assert.equal(document.activeElement, first);
+      assert.deepEqual([input.holds(first), input.holds(second), text(first)], [true, false, "Ada"]);
+      const key = Object.assign(new Event("keydown", { cancelable: true }), { code: "KeyO", key: "o" });
+      first.dispatchEvent(key);
+      input.keyDown(key);
+      assert.deepEqual(events.splice(0).map(([name]) => name), ["key"], "a key that comes by twice is sent once");
+      if (forceTextarea) {
+        // The browser's edit of its copy: over the selection, and one elsewhere in the text.
+        first.value = "Ao";
+        dispatch(first, "input", { inputType: "insertText", data: "o" });
+        first.value = "Eo";
+        dispatch(first, "input", { inputType: "insertReplacementText" });
+      } else {
+        dispatch(input.editContext, "textupdate", { updateRangeStart: 1, updateRangeEnd: 3, text: "o" });
+      }
+      assert.deepEqual(events.splice(0), [["ime_commit", "o"]]);
+      assert.deepEqual(set, forceTextarea ? [[1, 0, "Eo"]] : []);
+      // The runtime took none of it.
+      input.frameSettled();
+      assert.equal(forceTextarea ? first.value : input.editContext.text, "Ada");
+
+      // A secret has no text for the browser, and leaves the style of its node as it was.
+      input.imports.sync_ime_model(0, 2, 0, "\u2022\u2022", 2, 0, 2, 0);
+      assert.equal(document.activeElement, second);
+      assert.deepEqual([text(second), first.style.cssText], ["\u2022\u2022", "width:80px"]);
+      if (forceTextarea) assert.equal(second.readOnly, true);
+      assert.equal(dispatch(second, "beforeinput", { inputType: "insertText", data: "7" }), false);
+      input.imports.sync_ime_model(0, 0, 0, "", 0, 0, 0, 0);
+      assert.deepEqual([document.activeElement, second.style.cssText], [canvas, "width:80px"]);
+      assert.deepEqual(events, []);
+    } finally {
+      input.dispose();
+    }
+  }
 }
 
 async function testMirrorFollowsRuntimeFocus() {
@@ -2378,38 +2455,20 @@ async function testSearchableComboFocusAndKeys() {
       { role: 19, flags: 1, parent: 1, rowIndex: 0 },
       { role: 20, flags: 0x485, parent: 3, label: "Lime" },
     ] }));
-    host.sync_ime_model(1, 1, 0, "", 0, 0);
+    host.sync_ime_model(1, 1, 0, "", 0, 0, 3, 0);
     const panel = mirror.children[1], field = panel.firstElementChild;
     assert.equal(panel.getAttribute("role"), "dialog");
     assert.equal(panel.getAttribute("aria-modal"), null);
     assert.equal(field.getAttribute("role"), "textbox");
-    assert.equal(field.contentEditable, "plaintext-only");
     assert.equal(document.activeElement, field);
-    assert.equal(press("a"), false);
-    assert.equal(press(" "), false);
-    assert.equal(press("Enter", { isComposing: true }), false);
-    assert.deepEqual(calls, []);
-    for (const char of "syd") {
-      field.textNode.data += char;
-      const value = field.textContent;
-      dispatchAx(mirror, field, "input", {});
-      assert.equal(field.textContent, value);
-      assert.deepEqual(calls.splice(0), [["ax_action", 3, 2, 3, 0, value]]);
+    assert.equal(field.getAttribute("aria-readonly"), "false");
+    calls.splice(0);
+    // Its text comes from the browser, and its keys are the runtime's.
+    for (const key of ["a", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter", "Tab", "Escape"]) {
+      press(key);
+      assert.deepEqual(calls.splice(0).map(([name, vk]) => [name, vk]), [["key", keyCode(key) < 0 ? 0x100 : keyCode(key)]], key);
     }
-    assert.equal(field.textContent, "syd");
-    field.textNode.data = "li";
-    dispatchAx(mirror, field, "input", { isComposing: true });
-    assert.deepEqual(calls, []);
-    field.textNode.data = "梨";
-    dispatchAx(mirror, field, "compositionend", {});
-    dispatchAx(mirror, field, "input", {});
-    assert.deepEqual(calls.splice(0), [["ax_action", 3, 2, 3, 0, "梨"]]);
-    for (const key of ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter", "Tab", "Escape"]) {
-      assert(press(key), key);
-      // Tab and Escape address the panel, the others its field.
-      const target = key === "Tab" || key === "Escape" ? [] : [3, 0];
-      assert.deepEqual(calls.splice(0), [["key", keyCode(key), 0, 0, 0, "", "", ...target]], key);
-    }
+    host.sync_ime_model(0, 0, 0, "", 0, 0, 0, 0);
     publishAx(host, axSnapshot({ revision: 3, nodes: [trigger] }));
     assert.equal(document.activeElement, opener);
   }, { initialAx: axSnapshot({ nodes: [trigger] }) });
@@ -2422,7 +2481,7 @@ async function testTextFieldWithAList() {
     { role: 19, flags: 1, parent: 1, rowIndex: 0, label: "Insert" },
     { role: 20, flags: 0x485, parent: 2, label: "Heading" },
   ];
-  await withWebHostFixture(async ({ start, sessions, mirror, document }) => {
+  await withWebHostFixture(async ({ start, sessions, mirror, document, frames }) => {
     await start();
     const [{ host, calls }] = sessions;
     const field = mirror.firstElementChild;
@@ -2430,8 +2489,10 @@ async function testTextFieldWithAList() {
     const press = (key, fields = {}) =>
       dispatchAx(mirror, field, "keydown", { key, ...fields }).defaultPrevented;
     field.focus();
-    for (const key of keys) assert.equal(press(key), false);
-    assert.deepEqual(calls.splice(0), []);
+    host.sync_ime_model(1, 1, 0, "", 0, 0, 1, 0);
+    // A key before the first frame would bring its text along.
+    for (const callback of [...frames.values()]) callback(16);
+    calls.splice(0);
     publishAx(host, axSnapshot({ revision: 2, nodes: [area, ...list] }));
     const [box] = mirror.children[1].children;
     assert.equal(document.activeElement, field);
@@ -2446,6 +2507,7 @@ async function testTextFieldWithAList() {
       const [row, ...others] = box.children;
       assert.deepEqual([row.getAttribute("aria-label"), others], [label, []]);
       assert.equal(field.getAttribute("aria-activedescendant"), row.id);
+      assert.equal(document.activeElement, field);
       return [row, row.id];
     };
     const rows = [shown(3, 8, "Quote"), shown(4, 9, "Code block"), shown(5, 9, "Code"), shown(6, 9, "Code")];
@@ -2453,16 +2515,15 @@ async function testTextFieldWithAList() {
       for (const part of [0, 1]) assert.equal(rows[i][part] === rows[i - 1][part], same);
     for (const key of keys) {
       assert(press(key), key);
-      assert.deepEqual(calls.splice(0), [["key", keyCode(key), 0, 0, 0, "", "", 1, 0]], key);
+      assert.deepEqual(calls.splice(0), [["key", keyCode(key), 0, 0, 0, "", ""]], key);
     }
-    // The input method and the browser keep theirs.
+    // The input method keeps its own, and the browser hands over the text.
     assert.equal(press("Enter", { isComposing: true }), false);
-    assert.equal(press("Enter", { shiftKey: true }), false);
     assert.equal(press("a"), false);
-    assert.deepEqual(calls, []);
+    assert.deepEqual(calls.splice(0).map(([name, , , , composing]) => [name, composing]), [["key", 1], ["key", 0]]);
     publishAx(host, axSnapshot({ revision: 7, nodes: [area] }));
     assert.equal(field.getAttribute("aria-activedescendant"), null);
-    assert.equal(press("Enter"), false);
+    assert.equal(document.activeElement, field);
   }, { initialAx: axSnapshot({ nodes: [area] }) });
   const field = role => axSnapshot({ nodes: [{ role, flags: 1 }, { role: 19, flags: 1, rowIndex: 0 }] });
   for (const role of [3, 4]) assert.equal(decodeAx(field(role)).nodes[1].relation, 0);
@@ -2497,36 +2558,28 @@ async function testStandaloneListBox() {
 }
 
 async function testCompositionInAMirroredField() {
-  const field = value => [{ role: 3, flags: value ? 27 : 11, label: "Search", value }];
-  await withWebHostFixture(async ({ start, sessions, mirror }) => {
+  const field = (value, lo = 1) => ({ lo, role: 3, flags: value ? 27 : 11, label: "Search", value });
+  await withWebHostFixture(async ({ start, sessions, mirror, document }) => {
     await start();
-    const [{ host, calls }] = sessions;
-    const el = mirror.firstElementChild;
-    for (const [revision, text] of [[2, "n"], [3, "ni"]]) {
-      el.textNode.data = text;
-      dispatchAx(mirror, el, "input", { isComposing: true });
-      // A frame in the middle of it leaves the text of the IME alone.
-      publishAx(host, axSnapshot({ revision, nodes: field("") }));
-      assert.equal(el.textContent, text);
-    }
-    assert.deepEqual(calls, []);
-    el.textNode.data = "你";
-    dispatchAx(mirror, el, "compositionend", {});
-    // Safari reports the input after the end, when the text is the last frame's again.
-    dispatchAx(mirror, el, "input", {});
-    assert.deepEqual(calls.splice(0), [["ax_action", 3, 3, 1, 0, "你"]]);
-    publishAx(host, axSnapshot({ revision: 4, nodes: field("你") }));
-    assert.equal(el.textContent, "你");
-    // Frames own the text again.
-    publishAx(host, axSnapshot({ revision: 5, nodes: field("好") }));
-    assert.equal(el.textContent, "好");
-    // One that is given up edits nothing.
-    el.textNode.data = "好n";
-    dispatchAx(mirror, el, "input", { isComposing: true });
-    el.textNode.data = "好";
-    dispatchAx(mirror, el, "compositionend", {});
-    assert.deepEqual(calls, []);
-  }, { initialAx: axSnapshot({ nodes: field("") }) });
+    const [{ host }] = sessions;
+    const el = mirror.children[0];
+    el.focus();
+    host.sync_ime_model(1, 1, 0, "", 0, 0, 1, 0);
+    const context = el.editContext;
+    dispatch(context, "compositionstart");
+    context.updateText(0, 0, "ni");
+    dispatch(context, "textupdate", { updateRangeStart: 0, updateRangeEnd: 0, text: "ni", selectionStart: 2, selectionEnd: 2 });
+    // Frames in the middle of it leave the text of the input method and the focus alone.
+    let left = 0;
+    el.blur = () => left++;
+    publishAx(host, axSnapshot({ revision: 2, nodes: [{ lo: 2, role: 2, flags: 5 }, field("ni")] }));
+    host.sync_ime_model(1, 1, 0, "ni", 2, 0, 1, 0);
+    publishAx(host, axSnapshot({ revision: 3, nodes: [field("ni")] }));
+    assert.deepEqual([el.editContext, context.text, left, document.activeElement], [context, "ni", 0, el]);
+    dispatch(context, "compositionend");
+    host.sync_ime_model(1, 1, 0, "\u4f60", 1, 0, 1, 0);
+    assert.deepEqual([context.text, el.textContent], ["\u4f60", "\u4f60"]);
+  }, { initialAx: axSnapshot({ nodes: [field("")] }) });
 }
 
 async function testPopoverEscapeFromOpener() {
@@ -2607,9 +2660,9 @@ async function testWebHostTooltipsAndDialogs() {
 
 async function testAccessibilityV4LiveRegion() {
   await withWebHostFixture(async ({mirror}) => {
-    assert.throws(() => createMirror(mirror, () => {}, undefined), /needs the keyDown of createInput/);
+    assert.throws(() => createMirror(mirror, () => {}), /needs the input of createInput/);
     const keys = [];
-    const bridge = createMirror(mirror, assert.fail, (event,node) => keys.push([event.key,node.role]));
+    const bridge = createMirror(mirror, mirrorInput((event,node) => keys.push([event.key,node.role])));
     bridge.negotiate(7);
     const regions = () => mirror.children.filter(el => el.getAttribute("role") === "status");
     const [live] = regions();
@@ -3229,6 +3282,7 @@ testImeRoutes();
 testWheel();
 await testMirrorKeyboardActivation();
 await testMirrorKeysMatchCanvas();
+testMirroredField();
 testUnhandledKeysInAField();
 await testMirrorTextKeys();
 await testMirrorFollowsRuntimeFocus();
@@ -3264,7 +3318,7 @@ async function testAccessibilityStates() {
     assert.throws(() => decodeAx(axSnapshot({nodes:nodes.with(i,{...nodes[i],...patch})})),RangeError);
   }
   await withWebHostFixture(({mirror}) => {
-    const bridge = createMirror(mirror,assert.fail,assert.fail);
+    const bridge = createMirror(mirror,mirrorInput(assert.fail));
     bridge.negotiate(7);
     publishAx(bridge,axSnapshot({nodes}));
     const [grid,spin,tree,check,link,row] = mirror.children;

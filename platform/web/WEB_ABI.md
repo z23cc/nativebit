@@ -94,7 +94,8 @@ A write to a surface the app created repaints the boxes that show it. A frame th
 - `host.submit_frame_ext(nbfp_u16: String, nbfp_len: Int32, nbex_u16: String, nbex_len: Int32) -> Int32`
   Returns `NB_SUBMIT_*` (`0=Accepted`, `1=Retry`, `2=NeedFull`, `3=NeedReshape`, `4=UnsupportedFeature`, `5=NeedIconRefresh`).
   JS renders NBFP v1 + NBEX v1 on Canvas2D (if `Retry` is returned, JS MUST NOT commit candidate geometry/ARIA/IME bounds). A DrawShape's zoom multiplies the frame's scale for its text. The font keeps its size in points and the canvas scales the glyphs, so text is as wide at every scale as the shaper measured it.
-- `host.sync_ime_model(active: Int32, session_id: UInt32, confirmed_seq: Int32, text: String, sel_start: Int32, sel_len: Int32, marked_start: Int32, marked_len: Int32) -> Unit`
+- `host.sync_ime_model(active: Int32, session_id: UInt32, confirmed_seq: Int32, text: String, sel_start: Int32, sel_len: Int32, id_lo: Int32, id_hi: Int32) -> Unit`
+  Describes the text field with the focus. The packed ID is its node in the NBAX packets, `0, 0` for no field. `active` is `0` with a nonzero session for a field that takes no text from the browser, a secret or a read-only one.
 - `host.sync_ime_geometry(session_id: UInt32, caret_utf16: Int32, x_pt: Float, y_pt: Float, w_pt: Float, h_pt: Float, visible: Int32) -> Unit`
 - `host.discard_ime(session_id: UInt32) -> Unit`
 - `host.set_cursor(cursor_kind: Int32) -> Unit`
@@ -136,7 +137,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 - `nb_wb_push_scroll(x_pt: Float, y_pt: Float, dx_pt: Float, dy_pt: Float, precise: Int32, scroll_phase: Int32, momentum_phase: Int32, mods: Int32) -> Unit`
   (`phase`: `0=None, 1=MayBegin, 2=Began, 3=Changed, 4=Ended, 5=Cancelled`).
 - `nb_wb_push_key(vk: Int32, mods: Int32, phase: Int32, composing: Int32, unmod_text: String, insert_text: String, id_lo: Int32, id_hi: Int32) -> Int32`
-  (`vk`: NB Virtual Key Table v1 `NB_VK_*`; `phase`: `0=Down, 1=Up, 2=Repeat`). The packed ID names the only node that may take the key. A canvas key leaves it out, which reads as `0, 0`, and goes to the focused node. The result is the tier that took the key: `0`–`6` handled, `7` nobody took it, `8` queued behind a frame in flight, `9` queued and matched by the keymap or by a chord of the focused rich editor. The browser acts only on a key nobody took. Tab on the canvas never moves browser focus. While a field is edited through the canvas, the browser also gets no unhandled editing key, because it would edit its own copy of the text.
+  (`vk`: NB Virtual Key Table v1 `NB_VK_*`; `phase`: `0=Down, 1=Up, 2=Repeat`). The packed ID names the only node that may take the key. A canvas key leaves it out, which reads as `0, 0`, and goes to the focused node. The result is the tier that took the key: `0`–`6` handled, `7` nobody took it, `8` queued behind a frame in flight, `9` queued and matched by the keymap or by a chord of the focused rich editor. The browser acts only on a key nobody took. Tab on the canvas or in a text field never moves browser focus. In a text field the browser also gets no unhandled editing key, because it would edit its own copy of the text.
 - `nb_wb_push_ime_marked(text: String, sel_start: Int32, sel_len: Int32, clause_start: Int32, clause_len: Int32, clause_style: Int32) -> Unit`
   Enqueues synthetic IME `Key` (`NB_KEY_CODE_SYNTHETIC_IME`, `SetMarkedText`).
 - `nb_wb_push_ime_commit(text: String) -> Unit`
@@ -209,7 +210,7 @@ Each mirror assigns a unique DOM `id` to each node. The following attributes lin
 
 The mirror removes obsolete attributes when a node changes role, state or relations. The bridge compares accepted focusable IDs as well as snapshot nodes because `FOCUSABLE` comes from the runtime bindings. For roles 15–20, `focusin` sends `SetFocus` only when the node can receive focus. The packet has no `FOCUSABLE` for a ListBox, so one without a ComboBox always asks and the runtime refuses what cannot hold the focus. Disabled nodes send no actions.
 
-Clicking an enabled node with `PRESS` sends `Press`. A ComboBox instead requests the explicit target state through `Expand` or `Collapse`. Repeated clicks against one snapshot request the same state. With DOM focus on the ComboBox, ArrowDown opens the popup. Escape and Alt+ArrowUp close it. Tab closes the popup and leaves browser focus traversal intact. Composition events do not operate the popup. In a text field they are held back: the mirror sends one `SetValue` when the composition ends, and no snapshot touches the text before that.
+Clicking an enabled node with `PRESS` sends `Press`. A ComboBox instead requests the explicit target state through `Expand` or `Collapse`. Repeated clicks against one snapshot request the same state. With DOM focus on the ComboBox, ArrowDown opens the popup. Escape and Alt+ArrowUp close it. Tab closes the popup and leaves browser focus traversal intact. Composition events do not operate the popup.
 
 An assistive technology puts DOM focus on a mirror element instead of the canvas. A key pressed
 there goes through the canvas's own keydown handler, so it reaches the same runtime bindings with
@@ -218,9 +219,21 @@ the same modifiers and is claimed from the browser by the same rules:
 - This covers every enabled node with `FOCUSABLE` or `FOCUSED`. Roles `1..10` have no `FOCUSABLE` bit, so their keys count once the `SetFocus` that DOM focus sent shows up as `FOCUSED`. Keys on passive or disabled nodes stay with the browser, as do Tab outside a dialog and IME processing keys.
 - Such a key names its node. DOM focus and the runtime's focus can differ, because the runtime may refuse a `SetFocus` (the node is scrolled out of view) or still hold it behind a frame. Then nothing takes the key and the browser acts on it.
 - A node with `PRESS` but without `FOCUSABLE` may not hold the runtime's focus. There, plain Enter or Space sends one `Press` to that node instead and a held key does not repeat it. On a check box, radio button or switch only Space does this. Legacy buttons (role 2) always take this path outside dialogs. The other keys of such a node name the list, menu, tree or ComboBox it belongs to, while that has the runtime's focus.
-- The browser edits the text of a mirrored text field. The mirror passes on only plain Escape, and from a single-line field ArrowUp, ArrowDown, PageUp, PageDown and Enter.
+- The text field with the focus is not among them. Its keys belong to the input layer, see below.
 - Tab and Escape in a dialog, and Escape beside an open popover, address the layer and name no node.
 - When a key moves the runtime's focus, DOM focus follows to the newly focused element after the frame is accepted.
+
+### Typing
+
+There is one way to type. The mirrored node of the field with the runtime's focus has the DOM focus and takes the text, whether the focus came from the canvas or from an assistive technology. `nb_input_ime.mjs` holds this node and alone writes its text and selection. The mirror writes all other texts.
+
+- With `EditContext` the node is a `div` that has the context. Elsewhere, and on phones, a mirrored text is a `textarea`, also where it has one line. Its text takes no space, and its padding puts the browser's caret on the caret of the canvas, for the candidate window and the keyboard of a phone.
+- Every key goes to the runtime once, Tab included, and names no node. Text arrives as `push_ime_commit`, a composition as `push_ime_marked`. After each frame the node shows what the runtime made of it.
+- A secret field's node holds its mask. The browser edits no text there, and the runtime takes the characters from the keys.
+- `SetValue` carries only a text that nobody typed, as a password manager or an assistive technology sets it.
+- When the field loses the runtime's focus, the DOM focus goes back to the canvas, or for a user who came through the mirror to the node that has the focus next.
+- Before the first frame, and for a field that the last snapshot does not have, the canvas takes the text, or one hidden `textarea[data-nb-ime]` where there is no `EditContext`.
+- A frame never moves the node that has the DOM focus, because that would end a composition. The others move around it.
 
 ### Modal dialogs, tooltips and status messages
 
@@ -276,10 +289,10 @@ Clicking an enabled node with `PRESS` sends `Press`, for a Disclosure too. `read
 `pressed`, `level` and `position` (a percentage, or `null` when unknown) to these nodes, and the
 actions `expand`, `collapse`, `increment`, `decrement` and `setRange`.
 
-A page that mounts the mirror itself calls `createMirror(container, input.push, input.keyDown)` with
-the parts of its `createInput`, then `negotiate(AX_VERSION)` with the constant from `nb_wire.mjs`.
-`createMirror` throws without the key handler, and `check_wire_abi_parity.py` rejects a page that
-leaves it out or names a fixed version.
+A page that mounts the mirror itself calls `createMirror(container, input)` with what its
+`createInput` returned, then `negotiate(AX_VERSION)` with the constant from `nb_wire.mjs`.
+`createMirror` throws without it, and `check_wire_abi_parity.py` rejects a page that names a fixed
+version.
 
 ## 5. Explorer template
 

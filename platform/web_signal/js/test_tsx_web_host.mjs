@@ -574,7 +574,7 @@ async function verifyBrowser({ bytes, templatesJson, bundle }) {
         keys.push(["@", action?.[0] ?? null, altGraph.defaultPrevented]);
         const invalid = mirror.querySelector('[aria-invalid="true"]');
         const error = document.getElementById(invalid.getAttribute("aria-errormessage"));
-        const externalTitle = invalid.textContent;
+        const externalTitle = invalid.value;
         const [entries, calls] = [session.appJsCalls, session.bundleCalls];
         const rect = canvas.getBoundingClientRect();
         const point = { clientX: rect.x + 12, clientY: rect.y + 12 };

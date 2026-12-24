@@ -45,7 +45,7 @@ async function run(browser, dpr) {
       // The app keymap claims every forwarded key.
       if (args[0] === "nb_wb_push_key") return 5;
     }, { mirror });
-    const mirrorHost = createMirror(mirror, input.push, input.keyDown);
+    const mirrorHost = createMirror(mirror, input);
     const adapter = connectHostViews({ canvas, renderer, mirror, mirrorHost, input }, new Map([["station", () => {
       const el = document.createElement("button");
       el.style.cssText = "border:0;padding:0;background:linear-gradient(#f5b241 50%,#007b86 50%);color:white;text-align:left;font:600 16px system-ui";

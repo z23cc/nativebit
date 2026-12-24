@@ -245,7 +245,7 @@ export async function startApp(canvas, mirror, wasmURL, {
       mirror, forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true,
       takesClip: () => Boolean(wasm?.nb_wb_takes_html?.()),
     });
-    mirrorHost = createMirror(mirror, input.push, input.keyDown);
+    mirrorHost = createMirror(mirror, input);
     hooks = setup?.({
       canvas, renderer, shaper, input, wake, mirror, mirrorHost,
       get exports() { return wasm; },

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { engines } from "./engines.mjs";
+import { engines, fieldText } from "./engines.mjs";
 
 const url = process.argv[2];
 assert(url, "usage: node bench/web/verify_logviewer.mjs <url>");
@@ -155,14 +155,13 @@ async function verify(page, engine, viewport, otherViewport) {
   await canvas.focus();
   await press("Tab", "Tab", "Tab");
   const imeRoute = await page.evaluate(() => {
-    if (document.activeElement.matches("textarea[data-nb-ime]")) return "textarea";
-    const canvas = document.querySelector("#app");
-    if (document.activeElement === canvas && canvas.editContext) return "EditContext";
+    if (document.activeElement.matches("textarea[role=textbox]")) return "textarea";
+    if (document.activeElement.matches("[role=textbox]") && document.activeElement.editContext) return "EditContext";
     throw new Error("Tab did not focus the search input");
   });
   // Synthetic events exercise the browser's active IME bridge without an OS input method.
   await page.evaluate(text => {
-    const target = document.querySelector("#app").editContext ?? document.activeElement;
+    const target = document.activeElement.editContext ?? document.activeElement;
     target.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
     if (target === document.activeElement) {
       target.dispatchEvent(new CompositionEvent("compositionupdate", { data: text, bubbles: true }));
@@ -184,11 +183,12 @@ async function verify(page, engine, viewport, otherViewport) {
   assert.equal(await page.evaluate(() => window.__nbWebHost.stat(5)), 1);
   await expectState(100000, 1);
   await page.evaluate(text => {
-    const target = document.querySelector("#app").editContext ?? document.activeElement;
+    const target = document.activeElement.editContext ?? document.activeElement;
     target.dispatchEvent(new CompositionEvent("compositionend", { data: text, bubbles: true }));
   }, "超时");
   await page.waitForFunction(() => window.__nbWebHost.stat(5) === 0);
-  assert.equal(await field.textContent(), "超时");
+  await settled(page);
+  assert.equal(await fieldText(field), "超时");
   await expectState(100000, 1);
   await press("Enter");
   await expectState(1000, 100);
@@ -244,12 +244,12 @@ async function verify(page, engine, viewport, otherViewport) {
   await click(button("Clear"));
   await expectState(100100, 100100);
   await expectVisible(timeoutLine(100100));
-  assert.equal(await field.textContent(), "");
+  assert.equal(await fieldText(field), "");
 
   await click(field);
   await page.keyboard.insertText("no-such-entry");
   await settled(page);
-  assert.equal(await field.textContent(), "no-such-entry");
+  assert.equal(await fieldText(field), "no-such-entry");
   await expectState(100100, 100100);
   await click(button("Search"));
   await expectState(0, null);

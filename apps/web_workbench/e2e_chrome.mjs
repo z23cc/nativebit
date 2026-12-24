@@ -251,20 +251,18 @@ async function exercise(call) {
   }
 
   async function editorValue() {
-    return evaluate(`document.querySelector(${JSON.stringify(editor)})?.textContent`);
+    return evaluate(`(el => el?.value ?? el?.textContent)(document.querySelector(${JSON.stringify(editor)}))`);
   }
 
   async function focusEditor(fallback) {
     await click(editor);
     await waitForState("editable IME session", state => state.session > 0);
     const mode = await evaluate(`(() => {
-      const canvas = document.getElementById("workbench");
-      const fallback = document.querySelectorAll(${JSON.stringify(textarea)});
-      return [Boolean(canvas.editContext), fallback.length,
-        document.activeElement === canvas ? "canvas" :
-          document.activeElement === fallback[0] ? "textarea" : "other"];
+      const el = document.activeElement;
+      return [Boolean(el.editContext), document.querySelectorAll(${JSON.stringify(textarea)}).length,
+        el === document.querySelector(${JSON.stringify(editor)}) && el.nodeName];
     })()`);
-    assert.deepEqual(mode, fallback ? [false, 1, "textarea"] : [true, 0, "canvas"]);
+    assert.deepEqual(mode, fallback ? [false, 1, "TEXTAREA"] : [true, 0, "DIV"]);
   }
 
   async function checkComposition(fallback, text) {
@@ -302,7 +300,7 @@ async function exercise(call) {
     const at = await point(search);
     const marker = "late-paste";
     const values = () => evaluate(`[${JSON.stringify(editor)}, ${JSON.stringify(search)}]
-      .map(selector => document.querySelector(selector).textContent)`);
+      .map(selector => document.querySelector(selector)).map(el => el.value ?? el.textContent)`);
     const initial = await values();
     await evaluate(`(${pasteDuringFocusChange})(${JSON.stringify({ ...at, marker })})`);
     await waitForState("search field focused after editor paste",
@@ -374,7 +372,7 @@ async function exercise(call) {
 
     await focusEditor(true);
     const values = () => evaluate(`[${JSON.stringify(editor)}, ${JSON.stringify(search)}]
-      .map(selector => document.querySelector(selector).textContent)`);
+      .map(selector => document.querySelector(selector)).map(el => el.value ?? el.textContent)`);
     const freshValues = await values();
     const marker = "retired-workbench-paste";
     assert(freshValues.every(value => !value.includes(marker)));

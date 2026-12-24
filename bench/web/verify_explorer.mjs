@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { engines } from "./engines.mjs";
+import { engines, fieldText } from "./engines.mjs";
 
 const url = process.argv[2];
 assert(url, "usage: node bench/web/verify_explorer.mjs <url>");
@@ -334,7 +334,7 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
   await click(button("Clear"));
   await checkSelectedTab("File");
   await waitText("100000 lines");
-  assert.equal(await field.textContent(), "");
+  assert.equal(await fieldText(field), "");
 
   // Sorting reveals the selected row, so select the first ascending result before sorting.
   await click(rowAt(5, firstMatch));
@@ -369,7 +369,7 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
   await click(field);
   await page.keyboard.insertText("needle");
   await settled();
-  assert.equal(await field.textContent(), "needle");
+  assert.equal(await fieldText(field), "needle");
   await click(button("Search"));
   await checkSelectedTab("Matches");
   await waitText("2 matches");
@@ -451,7 +451,7 @@ async function verify(page, engine, pickerPaths, droppedPath, batchPaths, invali
   await click(button("Clear"));
   await checkSelectedTab("File");
   await attached(mirror.getByRole("heading", { name: "zeta.log", level: 1, exact: true }));
-  assert.equal(await field.textContent(), "");
+  assert.equal(await fieldText(field), "");
   await click(button("Next file"));
   await attached(mirror.getByRole("heading", { name: "alpha.txt", level: 1, exact: true }));
   await attached(rowAt(1, alphaRow));

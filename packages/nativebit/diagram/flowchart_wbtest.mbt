@@ -104,6 +104,9 @@ test "a directive ends at a semicolon outside its quotes" {
     summary(titles),
     "group:P [one]; x group:c;d group:Tom &amp box:Jerry@2",
   )
+  // A subgraph has its own name for links, and not its title.
+  let names = "graph;subgraph \"a b\" [c];A;end;subgraph \"d\" [c];end;c-->d"
+  assert_eq(summary(names), "group:c box:A@0 group:c box:c 3->2")
 }
 
 ///|
@@ -120,7 +123,7 @@ test "bad or incomplete diagrams are refused as a whole" {
       "A[foo (bar)]", "A[foo", "subgraph S\nA", "A; end", "A@{ shape: rect }", "subgraph S\nA\nend\nS --> A",
       "subgraph S [hello)\nA\nend", "subgraph S (hello}\nA\nend", "subgraph S {hello]\nA\nend",
       "subgraph \"a b\" [c)\nA\nend", "subgraph a \"b\"\nA\nend", "subgraph Step #35;1\nA\nend",
-      "subgraph S#35;1\nA\nend",
+      "subgraph S#35;1\nA\nend", "subgraph [c]\nA\nend",
     ] {
     assert_true(refused("graph\n" + body), msg=body)
   }

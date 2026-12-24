@@ -281,7 +281,7 @@ fn Graph::read_nodes(self : Graph, r : Reader) -> Array[Int32] raise Refused {
 }
 
 ///|
-/// What follows `subgraph`: a name, a name and a title, or only a title.
+/// What follows `subgraph`: a name, or a name and a title. Links find it by a name without spaces.
 fn Graph::read_group(self : Graph, r : Reader) -> Unit raise Refused {
   r.blanks()
   let start = r.at
@@ -303,14 +303,14 @@ fn Graph::read_group(self : Graph, r : Reader) -> Unit raise Refused {
       } else {
         clean(r.run(c => !(c is ('\n' | ';' | '[' | '"'))))
       }
-      r.blanks()
-      if r.take("[") {
-        title = r.label(["]"]).0
-      }
       id = if title == "" || title.contains(" ") {
         "subgraph \{self.nodes.length()}"
       } else {
         title
+      }
+      r.blanks()
+      if title != "" && r.take("[") {
+        title = r.label(["]"]).0
       }
     }
     r.blanks()

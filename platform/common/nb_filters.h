@@ -138,13 +138,13 @@ float4 fxPass(float2 pos,float coverage FXPARAM FXTEX) { \
     for (int x=-r;x<=r;++x) { \
       float2 uv=p+(stage==3?float2(float(x),0.0):float2(0.0,float(x))); \
       int i=abs(x); \
-      if (min(uv.x,uv.y)>=0.0 && uv.x*stride<fx[18].z && uv.y*stride<fx[18].w) c+=FXREAD(uv)*fx[19+i/4][i%4]; \
+      if (min(uv.x,uv.y)>=0.0 && uv.x*stride<fx[18].z && uv.y*stride<fx[18].w) c+=FXREAD(uv)*fx[19+(i>>2)][i&3]; \
     } \
   } else { \
     int i=int(fx[16].y); \
     float2 q=(pos-fx[i].zw)/stride-0.5; \
     for(int j=0;j<4;++j) { \
-      float2 uv=floor(q)+float2(float(j%2),float(j/2)),f=1.0-abs(q-uv); \
+      float2 uv=floor(q)+float2(float(j&1),float(j>>1)),f=1.0-abs(q-uv); \
       if (min(uv.x,uv.y)>=0.0 && uv.x*stride<fx[18].z && uv.y*stride<fx[18].w) c+=FXREAD(uv)*f.x*f.y; \
     } \
     if (fx[i].x==10.0) { \

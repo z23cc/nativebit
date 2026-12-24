@@ -3529,6 +3529,8 @@ console.log("WEB_JS_UNIT_PASS");
   const fs = await import("node:fs");
   const read = path => fs.readFileSync(new URL(path, import.meta.url), "utf8");
   const shader = read("../../common/nb_filters.h").split("float fxChannel(")[1].split("\n)")[0];
+  // FXC treats signed integer division and remainder as fatal X3556 in the WARP build.
+  assert.doesNotMatch(shader, /%|\/\s*\d+\b(?!\.)/);
   const glsl = ("float fxChannel(" + shader).replaceAll(/\\\s+/g," ").replaceAll(/float([234])/g,"vec$1");
   const file = "../box_effects.mjs", source = read(file);
   if (process.argv.includes("--shader"))

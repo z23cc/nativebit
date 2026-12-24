@@ -1,0 +1,9 @@
+// Diagrams from Mermaid text, drawn with boxes, texts and strokes. Nothing links this package unless
+// the app names it.
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/markdown",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/widgets",
+}

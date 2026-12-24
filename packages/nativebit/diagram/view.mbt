@@ -1,0 +1,190 @@
+///|
+/// What a diagram tells assistive technology.
+pub(all) enum Said {
+  /// The whole diagram.
+  Flowchart(nodes~ : Int32, links~ : Int32)
+  /// A node, and where its links lead, each with its label or "".
+  Node(String, Array[(String, String)])
+}
+
+///|
+fn in_english(said : Said) -> String {
+  match said {
+    Flowchart(nodes~, links~) => "Flowchart, \{nodes} nodes, \{links} links"
+    Node(name, []) => name
+    Node(name, links) => {
+      let links = links.map(l => if l.1 == "" { l.0 } else { "\{l.0}: \{l.1}" })
+      "\{name} → \{links.join(", ")}"
+    }
+  }
+}
+
+///|
+/// Shows the diagrams of a text view: pass it as `fence` to `Ui::text_view`.
+///
+/// A code block whose language is `mermaid` shows as a diagram. One that this package cannot show
+/// whole stays a code block. `say` gives the words for assistive technology, in English without it.
+pub fn markdown(
+  say~ : (Said) -> String = in_english,
+) -> (@markdown.CodeBlock) -> @widgets.ShowFence? {
+  block => {
+    guard block.language == "mermaid" else { return None }
+    try {
+      let diagram = read_flowchart(Reader::new(block.code)).diagram(say)
+      let first = (diagram.place)(diagram.texts.map(guess_size))
+      Some((ui, sc, parent, width) => diagram.show(first, ui, sc, parent, width))
+    } catch {
+      Refused => None
+    }
+  }
+}
+
+///|
+/// A text in a diagram.
+priv struct Label {
+  text : String
+  size : Float
+  muted : Bool
+  /// It wraps at this width.
+  width : Double
+  /// What it is called, or "" where another text tells of it.
+  said : String
+}
+
+///|
+priv struct Placed {
+  width : Double
+  height : Double
+  boxes : Array[Box]
+  /// The middle of each text.
+  middles : Array[(Double, Double)]
+  strokes : (@widgets.Palette) -> Array[@engine.Stroke]
+}
+
+///|
+/// A diagram before its texts are measured. Its boxes lie below its strokes, and those below its
+/// texts.
+priv struct Diagram {
+  said : String
+  texts : Array[Label]
+  paints : Array[(@widgets.Palette, Box) -> @engine.PaintStyle]
+  /// Lays it out for the size of each text. It is `Refused` for all sizes or for none.
+  place : (Array[(Double, Double)]) -> Placed raise Refused
+}
+
+///|
+let label_width : Double = 200
+
+///|
+let line_height : Float = 1.4
+
+///|
+/// About how large a text is, before anything is laid out.
+fn guess_size(label : Label) -> (Double, Double) {
+  let mut width = 0.0
+  let mut lines = 0.0
+  for line in label.text.split("\n") {
+    let mut w = 0.0
+    for c in line {
+      w += if c.to_int() >= 0x1100 { 1.0 } else { 0.56 }
+    }
+    w *= label.size.to_double()
+    lines += (w / label.width).ceil().max(1)
+    width = width.max(w.min(label.width))
+  }
+  (width, lines * (label.size * line_height).to_double())
+}
+
+///|
+/// Adds the diagram to `parent`, for a view of this width: at its own size, down to 80 % of it where
+/// that helps, and below that as wide as it is.
+fn Diagram::show(
+  self : Diagram,
+  first : Placed,
+  ui : @widgets.Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  width : () -> Float,
+) -> Unit {
+  let scene = ui.driver.scene()
+  let fixed = {
+    ..@engine.LayoutStyle::default(),
+    flex_shrink: 0.0,
+    align_self: Start,
+  }
+  let placed = sc.signal(first)
+  let holder = ui.surface(sc, parent, layout=fixed)
+  ui.driver.set_ax_role(holder, Some(Group)) |> ignore
+  ui.driver.set_ax_label(holder, self.said) |> ignore
+  let sheet = ui.surface(sc, holder, layout=fixed)
+  let boxes = self.paints.mapi((i, paint) => {
+    let layout = { ..fixed, border_width: 1.0, }
+    ui.surface(sc, sheet, layout~, paint=p => paint(p, placed.get().boxes[i]))
+  })
+  let lines = ui
+    .strokes(sc, sheet, () => (placed.get().strokes)(ui.palette.get()))
+    .node()
+  let texts = self.texts.map(label => {
+    let text = ui.text(
+      sc,
+      lines,
+      () => label.text,
+      size=label.size,
+      color=p => if label.muted { p.text_muted } else { p.text_primary },
+      wrap=true,
+      format=@engine.TextFormat::new(align=Center, line_height~),
+      layout=fixed.with_max_w(Pt(Float::from_double(label.width))),
+    )
+    // The diagram is one character of a selection, and its texts are none.
+    ui.driver.skip_selection(text) |> ignore
+    if label.said == "" {
+      ui.driver.set_ax_hidden(text, true) |> ignore
+    } else {
+      ui.driver.set_ax_label(text, label.said) |> ignore
+    }
+    text
+  })
+  let mut sizes = []
+  let mut size = (-1.0, -1.0)
+  ui.driver.on_layout(holder, _ => {
+    let shapes = texts.filter_map(text => scene.shaped_of(text.id()))
+    guard shapes.length() == texts.length() else { return false }
+    let now = shapes.map(s => (s.width_pt.to_double(), s.height_pt.to_double()))
+    if now != sizes && !ui.driver.graph().is_write_gate_closed() {
+      sizes = now
+      placed.set((self.place)(now) catch { _ => first })
+    }
+    let all = placed.peek()
+    let zoom = (width().to_double() / all.width).clamp(min=0.8, max=1.0)
+    let put = (node : @signal.NodeHandle, x : Double, y : Double, w : Double, h) => {
+      let (x, y) = (Float::from_double(x), Float::from_double(y))
+      let (w, h) = (Float::from_double(w), Float::from_double(h))
+      scene.set_layout_rect(node.id(), {
+        x,
+        y,
+        w,
+        h,
+        content_w: w,
+        content_h: h,
+      })
+    }
+    put(sheet, 0, 0, all.width, all.height)
+    put(lines, 0, 0, all.width, all.height)
+    for i, box in all.boxes {
+      put(boxes[i], box.x, box.y, box.w, box.h)
+    }
+    for i, at in all.middles {
+      let (w, h) = now[i]
+      put(texts[i], at.0 - w / 2, at.1 - h / 2, w, h)
+    }
+    scene.set_node_zoom(sheet.id(), zoom, 0, 0) |> ignore
+    let was = size
+    size = (all.width * zoom, all.height * zoom)
+    if size != was {
+      let (w, h) = (Float::from_double(size.0), Float::from_double(size.1))
+      scene.set_layout(holder.id(), fixed.with_w(Pt(w)).with_h(Pt(h))) |> ignore
+    }
+    size != was
+  })
+  |> ignore
+}

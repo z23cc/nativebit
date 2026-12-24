@@ -1,0 +1,23 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/diagram"
+
+import {
+  "z23cc/nativebit/markdown",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn markdown(say? : (Said) -> String) -> (@markdown.CodeBlock) -> ((@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> Float) -> Unit)?
+
+// Errors
+
+// Types and methods
+pub(all) enum Said {
+  Flowchart(nodes~ : Int32, links~ : Int32)
+  Node(String, Array[(String, String)])
+}
+
+// Type aliases
+
+// Traits

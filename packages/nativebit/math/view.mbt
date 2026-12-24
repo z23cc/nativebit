@@ -62,8 +62,14 @@ pub fn formula(
   color~ : (@widgets.Palette) -> @nb.Color = p => p.text_primary,
 ) -> @signal.NodeHandle {
   match first_try(tex, display, size) {
-    Some(first) =>
-      View::new(ui, sc, parent, tex, first, display, size, color).node
+    Some(first) => {
+      let shown = View::new(ui, sc, parent, tex, first, display, size, color)
+      // A text view selects a formula as one character. Here nothing stands for all of it.
+      for word in shown.words {
+        ui.driver.skip_selection(word.0) |> ignore
+      }
+      shown.node
+    }
     None =>
       ui.text(
         sc,
@@ -171,7 +177,6 @@ fn View::new(
       ),
       layout=fixed,
     )
-    ui.driver.skip_selection(text) |> ignore
     ui.driver.set_ax_hidden(text, true) |> ignore
     (text, word, Ref(None))
   })

@@ -114,6 +114,35 @@ test "blanks go beside a formula, and stay beside a picture and in code" {
 }
 
 ///|
+test "a new width asks once for the text to be read again" {
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  defer sc.dispose()
+  let math = TextMath::new(
+    @markdown.MathSyntax::tex(),
+    measure=(f, _) => {
+      let width : Float = if f.tex == "x" { 20.0 } else { 300.0 }
+      Some({ width, ascent: 12.0, descent: 4.0, })
+    },
+    show=(_, _, parent, _, _, _, _) => parent,
+  )
+  let text = "$x$ and $wide$."
+  for source in [TextSource::Growing(text), Markdown(text)] {
+    let rows = TextRows::new(sc, _ => None, math=Some(math))
+    rows.update(source)
+    for width in [(480.0 : Float), 60.0, 480.0, 60.0] {
+      if rows.set_width(width) {
+        rows.update(source)
+      }
+      assert_false(rows.set_width(width))
+      assert_eq(
+        rows.rows[0].body.item_text(0),
+        "\u{fffc} and " + (if width == 60.0 { "$wide$." } else { "\u{fffc}." }),
+      )
+    }
+  }
+}
+
+///|
 test "a table column makes room for a formula wider than the view" {
   let sc = @signal.Scope::root(@signal.Graph::new())
   defer sc.dispose()

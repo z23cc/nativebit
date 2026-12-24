@@ -407,7 +407,38 @@ test "inline math is named once in its text and cell without separate images" {
   let p = page(Markdown("$x$ and $y$\n\nA|B\n-|-\narea $r^2$|b"))
   let nodes = p.ax()
   assert_false(nodes.any(n => n.1 == 33 || n.2.contains("\u{fffc}")))
-  for name in ["x and y", "area r^2"] {
+  for name in ["x and y", "area r^2", "A", "B", "b"] {
     assert_eq(nodes.filter(n => n.2 == name).length(), 1, msg=name)
   }
+}
+
+///|
+test "a selection starts on a formula, on a word in it, and by a double click" {
+  for tex in ["x^2", "\\text{中文}"] {
+    let p = page(Markdown("a $\{tex}$, b"))
+    let id = p.text("a \u{fffc}, b")
+    let box = p.scene.inline_box_rect(p.shaper, id, 2).unwrap()
+    let y = box.y + box.h / 2
+    let end = p.scene.text_range_rects(p.shaper, id, 5, 6)[0]
+    let r = p.view.region.unwrap()
+    let push = (x : Float, phase) => p.ui.driver.push_pointer(x, y, phase)
+    push(box.x + 3, Down)
+    push(end.x + end.w, Move)
+    push(end.x + end.w, Up)
+    assert_eq(r.selected_text(), "$\{tex}$, b")
+    r.clear()
+    for t in [100_000_000UL, 200_000_000UL] {
+      p.ui.driver.push_pointer(box.x + 3, y, Down, now_ns=t)
+      push(box.x + 3, Up)
+    }
+    assert_eq(r.selected_text(), "$\{tex}$")
+  }
+  let p = page(Markdown("$$\\text{中文}$$\n\nb"))
+  let word = p.scene.abs_rect(p.text("中文")).unwrap()
+  let end = p.scene.abs_rect(p.text("b")).unwrap()
+  let push = (x, y, phase) => p.ui.driver.push_pointer(x, y, phase)
+  push(word.x + 1, word.y + 5, Down)
+  push(end.x + 100, end.y + 5, Move)
+  push(end.x + 100, end.y + 5, Up)
+  assert_eq(p.view.region.unwrap().selected_text(), "$$\\text{中文}$$\nb")
 }

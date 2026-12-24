@@ -706,13 +706,15 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
       document.blocks
     }
     Markdown(text) | Growing(text) => {
-      if !self.streamed {
+      let goes_on = self.streamed
+      if !goes_on {
         self.stream = @markdown.Stream::new(math?=self.math.map(m => m.syntax))
         self.streamed = true
       }
       self.stream.update(text, growing=source is Growing(_))
       kept = self.stream.kept()
-      grew = self.stream.grew()
+      // A new stream has grown from nothing, not from the rows that are here.
+      grew = goes_on && self.stream.grew()
       self.stream.blocks(start=(kept - 1).max(0))
     }
   }

@@ -489,9 +489,13 @@ fn TextViewBuild::words(
   )
   if formulas is Some(formulas) {
     formulas.mount(ui, node, text, color)
+    let mut had = false
     sc.effect(() => {
       let inlines = inlines()
       let some = inlines.any(inline => inline is Math(_))
+      // A text that is told nothing is left out of a cell that has the same name.
+      guard some || had else { return }
+      had = some
       if cell || header {
         // The cell has the same name.
         ui.driver.set_ax_hidden(text, some) |> ignore

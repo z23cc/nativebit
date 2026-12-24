@@ -91,7 +91,7 @@ export function createInput(canvas, send, {
   let active = false;
   let session = 0;
   let disposed = false;
-  let zoomWheel = false;
+  let zoomWheel = true;
   let resetting = false;
   let geometry = null;
   let composition = null;

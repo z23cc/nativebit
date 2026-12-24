@@ -198,7 +198,9 @@ ui.zoom_pan(
 
 自己处理拖动时，`DragEvent` 的 `x`、`y` 是节点布局时的坐标，`window_x`、`window_y` 是窗口坐标。`rect` 和 `track_drag_bounds` 与 `x`、`y` 是同一套坐标。查找指针下的其他节点（`drop_path`）用窗口坐标，判断指针是否在某个区域内用 `track_window_bounds`，它的 `local_point` 把窗口坐标换算成该区域自己的坐标。
 
-浏览器把触控板捏合上报为 Ctrl 加滚轮。Web 应用要用 `SignalWebEntry::with_surfaces`，并调用 `input.captureZoom()`，否则 Ctrl 加滚轮缩放的是整个网页。macOS 和 Windows 宿主目前不上报捏合，将来接入时调用 `ZoomPan::zoom_by(factor, center=...)`。
+`driver.on_pinch(node, e => ...)` 收到节点内的坐标和本次缩放倍数。最内层接受 `Began` 的节点接收后续 `Changed` 和 `Ended` 或 `Cancelled`。macOS 双指轻点两次会单独发送 `Smart`，在适应窗口和原始大小间切换。Windows 和浏览器用 Ctrl 加滚轮表示捏合，无阶段的每次增量都带开始和结束，连续精细增量保持同一目标。把聊天图片放在 `zoom_pan` 内即可在列表中独立缩放。
+
+Web 使用 `SignalWebEntry::with_surfaces`。画布默认拦截 Ctrl 加滚轮，即使没有处理器也不缩放网页。显式调用 `input.captureZoom(false)` 可交还给浏览器。
 
 ## 图片查看器
 

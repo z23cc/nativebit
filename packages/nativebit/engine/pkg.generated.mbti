@@ -427,6 +427,8 @@ pub let vk_tab : UInt32
 
 pub let vk_up : UInt32
 
+pub fn wheel_factor(Float, Bool) -> Double
+
 pub fn word_range_at(String, Int32) -> (Int32, Int32)
 
 // Errors

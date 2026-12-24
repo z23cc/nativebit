@@ -15,6 +15,39 @@ pub struct WheelEvent {
 }
 
 ///|
+#derive(Eq, Debug)
+pub(all) enum PinchPhase {
+  Began
+  Changed
+  Ended
+  Cancelled
+  Smart
+}
+
+///|
+/// Incremental magnification about a point in the node's own coordinates.
+pub struct PinchEvent {
+  phase : PinchPhase
+  factor : Double
+  x : Float
+  y : Float
+}
+
+///|
+/// Two reserved scroll modifier bits distinguish native magnification and smart zoom.
+/// Native magnification carries its unscaled factor in dy.
+const MAGNIFY : UInt32 = 0x8000U
+
+///|
+const SMART : UInt32 = 0x4000U
+
+///|
+priv struct WheelSlot {
+  mut wheel : ((WheelEvent) -> Bool)?
+  mut pinch : ((WheelEvent, Float) -> Bool)?
+}
+
+///|
 /// Whose a gesture is, from the first movement to the end of its momentum.
 priv enum WheelOwner {
   Nobody
@@ -42,7 +75,7 @@ priv enum WheelRoute {
 ///|
 /// Made by the first `on_wheel`, gone with the last handler and its gesture.
 priv struct WheelHook {
-  nodes : Map[UInt64, (WheelEvent) -> Bool]
+  nodes : Map[UInt64, WheelSlot]
   owner : Ref[WheelOwner]
   take : (WheelEvent, UInt64) -> WheelRoute
   /// Scrolls the node named, wherever the pointer is.
@@ -64,8 +97,97 @@ pub fn SceneDriver::on_wheel(
   node : NodeHandle,
   handler : (WheelEvent) -> Bool,
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
+  guard self.wheel_slot(node) is Some(slot) else { return false }
+  slot.wheel = Some(handler)
+  true
+}
+
+///|
+/// The first node to accept Began owns the gesture. Smart is a standalone
+/// two-finger double tap. Hosts with no phase report a complete gesture per
+/// wheel sample, keeping the same target across a precise burst.
+pub fn SceneDriver::on_pinch(
+  self : SceneDriver,
+  node : NodeHandle,
+  handler : (PinchEvent) -> Bool,
+) -> Bool {
+  guard self.wheel_slot(node) is Some(slot) else { return false }
+  let mut active = false
+  slot.pinch = Some((e, raw) => {
+    let send = (phase, factor) => handler({ phase, factor, x: e.x, y: e.y, })
+    if (e.mods & SMART) != 0U {
+      return send(Smart, 1.0)
+    }
+    let factor = if (e.mods & MAGNIFY) != 0U {
+      raw.to_double()
+    } else {
+      @engine.wheel_factor(raw, e.precise)
+    }
+    guard factor > 0.0 &&
+      factor.is_finite() &&
+      e.x.is_finite() &&
+      e.y.is_finite() else {
+      return false
+    }
+    if !active && e.phase is (Ended | Cancelled) {
+      return false
+    }
+    if !active || e.phase is Began {
+      active = send(Began, 1.0)
+      guard active else { return false }
+    }
+    if factor != 1.0 && !(e.phase is Cancelled) {
+      send(Changed, factor) |> ignore
+    }
+    if e.phase is (Cancelled | Ended) ||
+      e.momentum is Ended ||
+      (e.phase is None && e.momentum is None) {
+      active = false
+      send(if e.phase is Cancelled { Cancelled } else { Ended }, 1.0) |> ignore
+    }
+    true
+  })
+  true
+}
+
+///|
+pub fn SceneDriver::push_pinch(
+  self : SceneDriver,
+  x : Float,
+  y : Float,
+  factor : Double,
+  phase : PinchPhase,
+  now_ns~ : UInt64 = 0UL,
+) -> Bool {
+  guard x.is_finite() &&
+    y.is_finite() &&
+    Float::from_double(factor) > 0 &&
+    Float::from_double(factor).is_finite() else {
     return false
+  }
+  let scroll : @engine.ScrollPhase = match phase {
+    Smart => None
+    Began => Began
+    Changed => Changed
+    Ended => Ended
+    Cancelled => Cancelled
+  }
+  self.push_scroll(
+    x,
+    y,
+    0,
+    Float::from_double(factor),
+    now_ns~,
+    phase=scroll,
+    precise=phase != Smart,
+    mods=if phase == Smart { SMART } else { MAGNIFY },
+  )
+}
+
+///|
+fn SceneDriver::wheel_slot(self : SceneDriver, node : NodeHandle) -> WheelSlot? {
+  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
+    return None
   }
   let hook = match self.wheel_hook {
     Some(h) => h
@@ -80,16 +202,18 @@ pub fn SceneDriver::on_wheel(
     }
   }
   let key = pack_id(node.id())
-  if !hook.nodes.contains(key) {
-    node
-    .scope()
-    .on_cleanup(() => {
-      hook.nodes.remove(key)
-      self.drop_idle_wheel()
-    })
+  if hook.nodes.get(key) is Some(slot) {
+    return Some(slot)
   }
-  hook.nodes[key] = handler
-  true
+  let slot = WheelSlot::{ wheel: None, pinch: None, }
+  hook.nodes[key] = slot
+  node
+  .scope()
+  .on_cleanup(() => {
+    hook.nodes.remove(key)
+    self.drop_idle_wheel()
+  })
+  Some(slot)
 }
 
 ///|
@@ -104,17 +228,21 @@ fn SceneDriver::drop_idle_wheel(self : SceneDriver) -> Unit {
 
 ///|
 fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
-  let nodes : Map[UInt64, (WheelEvent) -> Bool] = Map([])
+  let nodes : Map[UInt64, WheelSlot] = Map([])
   let scene = self.scene
   let mut mods = 0U
   let mut last = 0UL
+  let zooms = (mods : UInt32) => {
+    (mods & (MAGNIFY | SMART | @engine.mod_ctrl | self.primary_mod)) != 0U
+  }
   let ask = (id : @engine.StableId, ev : WheelEvent) => {
     let took = Ref(false)
-    if nodes.get(pack_id(id)) is Some(handler) &&
+    if nodes.get(pack_id(id)) is Some(slot) &&
       self.pointer_ok(id) &&
       scene.accepted_node(id) is Some(at) {
       let (x, y) = at.local_point(ev.x, ev.y)
       let (sx, sy) = at.map.scale()
+      let raw = ev.dy
       let ev = {
         ..ev,
         x,
@@ -122,15 +250,21 @@ fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
         dx: ev.dx / Float::from_double(sx),
         dy: ev.dy / Float::from_double(sy),
       }
-      self.invoke_app(() => took.val = handler(ev))
+      if zooms(ev.mods) && slot.pinch is Some(pinch) {
+        self.invoke_app(() => took.val = pinch(ev, raw))
+      } else if (ev.mods & (MAGNIFY | SMART)) == 0U && slot.wheel is Some(wheel) {
+        self.invoke_app(() => took.val = wheel(ev))
+      }
     }
     took.val
   }
   let owner : Ref[WheelOwner] = Ref(Nobody)
   let first = (ev : WheelEvent) => {
     // A finger that only touches has not chosen yet.
-    guard ev.dx != 0.0 || ev.dy != 0.0 else { return WheelRoute::Plain }
-    let zooms = (ev.mods & (@engine.mod_ctrl | self.primary_mod)) != 0U
+    guard ev.dx != 0.0 || ev.dy != 0.0 || zooms(ev.mods) else {
+      return WheelRoute::Plain
+    }
+    let zooms = zooms(ev.mods)
     let route = Ref(if zooms { WheelRoute::Stays } else { Plain })
     scene.offer_wheel_ext(ev.x, ev.y, id => {
       if ask(id, ev) {
@@ -178,17 +312,26 @@ fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
     take: (ev, now) => {
       let unmarked = ev.phase is None && ev.momentum is None
       let goes_on = if unmarked {
-        ev.precise && last > 0UL && now >= last && now - last < 150_000_000UL
+        ev.precise &&
+        zooms(mods) == zooms(ev.mods) &&
+        last > 0UL &&
+        now >= last &&
+        now - last < 150_000_000UL
       } else {
         ev.phase is (Changed | Ended | Cancelled) || !(ev.momentum is None)
       }
       last = if unmarked && ev.precise { now } else { 0UL }
-      if !goes_on {
+      if !goes_on ||
+        (
+          owner.val is Nobody &&
+          ev.phase is Changed &&
+          (ev.mods & MAGNIFY) != 0U
+        ) {
         owner.val = Nobody
         mods = ev.mods
         if nodes.is_empty() {
           self.wheel_hook = None
-          return Plain
+          return if zooms(mods) { Stays } else { Plain }
         }
       }
       let ev = { ..ev, mods, }

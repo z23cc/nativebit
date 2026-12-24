@@ -643,6 +643,22 @@ pub fn NodeHandle::text_line_at(Self, Int32) -> (Int32, Int32)?
 pub fn NodeHandle::text_word_at(Self, Int32) -> (Int32, Int32)?
 pub fn NodeHandle::write_layout(Self, @engine.LayoutStyle) -> Bool
 
+pub struct PinchEvent {
+  phase : PinchPhase
+  factor : Double
+  x : Float
+  y : Float
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PinchPhase {
+  Began
+  Changed
+  Ended
+  Cancelled
+  Smart
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct ProposalSpec {
   key : UInt64
@@ -773,6 +789,7 @@ pub fn SceneDriver::on_files_dropped(Self, Scope, (Array[String]) -> Unit) -> Bo
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_layout(Self, NodeHandle, (Bool) -> Bool) -> Bool
 pub fn SceneDriver::on_paste_data(Self, NodeHandle, (ClipData) -> Unit) -> Unit
+pub fn SceneDriver::on_pinch(Self, NodeHandle, (PinchEvent) -> Bool) -> Bool
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::on_reveal(Self, NodeHandle, (@nativebit.Rect) -> @nativebit.Rect) -> Bool
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
@@ -800,6 +817,7 @@ pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? 
 pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool
 pub fn SceneDriver::push_key(Self, KeyInput, target? : @engine.StableId) -> KeyTier
 pub fn SceneDriver::push_paste(Self, String, html? : String, bare? : Bool, session? : UInt32) -> Bool
+pub fn SceneDriver::push_pinch(Self, Float, Float, Double, PinchPhase, now_ns? : UInt64) -> Bool
 pub fn SceneDriver::push_png(Self, UInt32, Bytes) -> Unit
 pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton, now_ns? : UInt64, seq_id? : UInt32, mods? : UInt32) -> Unit
 pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool, mods? : UInt32) -> Bool

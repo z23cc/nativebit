@@ -548,7 +548,7 @@ fn zoom_repeats(chord : UInt32) -> Bool {
 /// without it a text that wraps has the viewport's width to do so.
 ///
 /// Ctrl or the primary modifier with the wheel zooms at the pointer, and so does a trackpad pinch
-/// where the host reports it as that, as browsers do; the wheel alone and a drag pan. A double click
+/// on desktop and Web; the wheel alone and a drag pan. A double click
 /// goes from fit to 100 % at the pointer and back. While focus is on the viewport or in it, + and -
 /// zoom, 0 fits, 1 shows 100 %, arrows pan and Home centres; `navigation_keys` false leaves all but
 /// Shift with an arrow to what is around. Nothing is animated.
@@ -577,7 +577,7 @@ fn zoom_repeats(chord : UInt32) -> Bool {
 /// stand-in while another viewport has it. Content that makes only what is in view asks that one.
 ///
 /// AX reads a group named `label` with the scale as its value. A browser app needs a surface host
-/// (`SignalWebEntry::with_surfaces`), and `input.captureZoom()` for Ctrl with the wheel. Without a
+/// (`SignalWebEntry::with_surfaces`). Without a
 /// surface host the content stays at 100 % in the corner.
 pub fn Ui::zoom_pan(
   self : Ui,
@@ -685,19 +685,19 @@ pub fn Ui::zoom_pan(
     repeat=zoom_repeats,
   )
   |> ignore
-  driver.on_wheel(root, e => {
+  driver.on_pinch(root, e => {
     guard enabled() else { return false }
-    if (e.mods & (@engine.mod_ctrl | driver.primary_mod())) != 0U {
-      // A pinch comes in small steps, a wheel in notches of many points.
-      let rate = if e.precise { 0.01 } else { 0.005 }
-      view().zoom_by(
-        @math.exp(-e.dy.to_double() * rate),
-        center=(e.x.to_double(), e.y.to_double()),
-      )
-      true
-    } else {
-      view().pan_by(-e.dx.to_double(), -e.dy.to_double())
+    let center = (e.x.to_double(), e.y.to_double())
+    match e.phase {
+      Smart => view().toggle(center)
+      Changed => view().zoom_by(e.factor, center~)
+      _ => ()
     }
+    true
+  })
+  |> ignore
+  driver.on_wheel(root, e => {
+    enabled() && view().pan_by(-e.dx.to_double(), -e.dy.to_double())
   })
   |> ignore
   self.zoom_drag(root, view, enabled)

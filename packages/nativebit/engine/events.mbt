@@ -900,3 +900,14 @@ pub fn encode_event_ring(
   }
   FixedArray::from_array(out)
 }
+
+///|
+/// Dimensionless zoom before converting the wheel distance to local points.
+pub fn wheel_factor(dy : Float, precise : Bool) -> Double {
+  @math.exp(
+    (-dy.to_double() * (if precise { 0.01 } else { 0.005 })).clamp(
+      min=-100,
+      max=100,
+    ),
+  )
+}

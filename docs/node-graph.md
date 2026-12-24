@@ -69,7 +69,7 @@ fn apply(doc : @signal.Signal[@nodegraph.Document], action : @nodegraph.Action) 
 - 节点挡住它下面的一切，被盖住的控件按不到。在节点上拖动仍然移动画布。
 - 画布在静止的指针下移动后，应用要自己再问一次指针下是什么，[示例页](../apps/catalog/page_nodes.mbt)用一个 0 毫秒的定时器。
 - 读屏软件读到一个列表，每个节点报告名称、输入和输出的数量，以及它在全部节点中的位置。只包括有控件的节点。文字由 `words` 提供，默认是英文。
-- 浏览器应用需要 `SignalWebEntry::with_surfaces`，并调用 `input.captureZoom()`，否则 Ctrl 加滚轮缩放的是整个网页。
+- 浏览器应用需要 `SignalWebEntry::with_surfaces`，画布默认接收触控板捏合。
 
 ## 用鼠标和键盘编辑
 

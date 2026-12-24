@@ -60,3 +60,49 @@ test "a wheel behind a frame in flight keeps its modifiers" {
   f.driver.on_submit_result_ext(Accepted)
   assert_eq(heard, [@engine.mod_meta])
 }
+
+///|
+test "pinch takes the innermost picture, with a dimensionless factor, even in a zoomed list" {
+  let f = zoom_fx(() => (2.0, 0.0, 0.0))
+  let list = f.list(f.scope, 11UL)
+  let phases = []
+  let points = []
+  let d = f.driver
+  d.on_pinch(f.page, _ => {
+    phases.push("outer")
+    true
+  })
+  |> ignore
+  d.on_pinch(list, e => {
+    phases.push(
+      match e.phase {
+        Began => "begin"
+        Changed => "change"
+        Ended => "end"
+        _ => "other"
+      },
+    )
+    points.push((e.x, e.y, e.factor))
+    true
+  })
+  |> ignore
+  d.on_wheel(list, _ => {
+    phases.push("wheel")
+    true
+  })
+  |> ignore
+  f.frame()
+  assert_true(d.push_pinch(60, 50, 1, Began))
+  assert_true(d.push_pinch(70, 150, 1.25, Changed))
+  assert_true(d.push_pinch(70, 150, 1, Ended))
+  assert_eq(phases, ["begin", "change", "end"])
+  assert_eq(points[1], (15.0, 60.0, 1.25))
+  assert_eq(f.scrolled(list), 0.0)
+  phases.clear()
+  assert_false(d.push_pinch(60, 50, 0, Changed))
+  assert_false(d.push_pinch(ax_v6_nan, 50, 1, Changed))
+  assert_true(d.push_scroll(60, 50, 0, -2, mods=@engine.mod_ctrl))
+  assert_eq(phases, ["begin", "change", "end"])
+  assert_eq(points[4].2, @engine.wheel_factor(-2, true))
+  assert_eq(f.scrolled(list), 0.0)
+}

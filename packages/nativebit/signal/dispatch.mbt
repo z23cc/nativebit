@@ -990,7 +990,12 @@ fn SceneDriver::apply_scroll(
     }
   }
   let moved = match self.wheel_hook {
-    None => plain(dx, dy)
+    None =>
+      if (mods & (MAGNIFY | SMART | @engine.mod_ctrl)) != 0U {
+        false
+      } else {
+        plain(dx, dy)
+      }
     Some(h) => {
       let ev : WheelEvent = { x, y, dx, dy, mods, precise, phase, momentum, }
       match (h.take)(ev, now_ns) {

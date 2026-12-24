@@ -2745,6 +2745,18 @@ void test_physical_peer_windows(int64_t app) {
   limits[4] = 0;
   CHECK(nb_host_window_op(app, first_id, 6, limits, nullptr, 0));
   test_pointer_leave(app, first_hwnd);
+  // A precision touchpad reports Ctrl and fractions of a notch.
+  float previous = 0;
+  for (WORD delta : {WORD{3}, WORD{6}}) {
+    SendMessageW(first_hwnd, WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, delta), 0);
+    uint8_t packet[80]{};
+    CHECK(nb_host_poll_events(app, 0, packet, sizeof(packet)) == 40);
+    CHECK(rd16(packet) == 2 && packet[18] && (rd16(packet + 20) & NB_MOD_CTRL));
+    float dy;
+    std::memcpy(&dy, packet + 36, sizeof(dy));
+    CHECK(dy < 0 && (previous == 0 || dy == 2 * previous));
+    previous = dy;
+  }
   test_lone_alt(app, first_hwnd);
   test_caption_controls(app, first);
 

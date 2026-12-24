@@ -1551,6 +1551,20 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
   [self enqueuePointerFromEvent:event phase:1U buttonNumber:0 useActiveSeq:NO];
 }
 
+// Same ledger and ordering as scroll; see signal/wheel.mbt for the two tags.
+- (void)nbMagnify:(NSEvent *)event smart:(BOOL)smart {
+  NbWindowContext *ctx = self.winCtx;
+  if (!ctx.app) return;
+  NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+  float factor = smart ? 1.0f : 1.0f + (float)event.magnification;
+  if (!isfinite(factor) || factor <= 0) factor = 1;
+  nb_event_append_scroll(ctx.app, ctx.windowId, nb_host_now_ns(),
+      smart ? 0 : nb_scroll_phase_from_ns(event.phase), 0, !smart, smart ? 0x4000 : 0x8000,
+      (float)p.x, (float)p.y, 0, factor);
+}
+- (void)magnifyWithEvent:(NSEvent *)event { [self nbMagnify:event smart:NO]; }
+- (void)smartMagnifyWithEvent:(NSEvent *)event { [self nbMagnify:event smart:YES]; }
+
 - (void)scrollWheel:(NSEvent *)event {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil) return;

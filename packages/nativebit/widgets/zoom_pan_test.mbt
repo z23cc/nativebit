@@ -247,3 +247,17 @@ test "zoom buttons stop at the bounds and hand focus on" {
   f.click_key(part(0x5A434654UL))
   assert_true(view.is_fitted())
 }
+
+///|
+test "smart magnification toggles fit and actual size around the tapped point" {
+  let (f, _) = picture_fx()
+  let (view, _) = zoom_view(f, 400, 200)
+  f.picture_frames()
+  assert_eq(view.scale(), 0.5)
+  assert_true(f.driver.push_pinch(60, 30, 1, Smart))
+  assert_eq(view.scale(), 1.0)
+  assert_true(zoom_near(view.offset(), (-60.0, -30.0)))
+  f.picture_frames()
+  assert_true(f.driver.push_pinch(60, 30, 1, Smart))
+  assert_eq(view.scale(), 0.5)
+}

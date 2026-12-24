@@ -43,6 +43,8 @@ const SMART : UInt32 = 0x4000U
 
 ///|
 priv struct WheelSlot {
+  mut rotate : ((RotationEvent) -> Bool)?
+  mut pressure : ((PressureEvent) -> Bool)?
   mut wheel : ((WheelEvent) -> Bool)?
   mut pinch : ((WheelEvent, Float) -> Bool)?
 }
@@ -205,7 +207,12 @@ fn SceneDriver::wheel_slot(self : SceneDriver, node : NodeHandle) -> WheelSlot? 
   if hook.nodes.get(key) is Some(slot) {
     return Some(slot)
   }
-  let slot = WheelSlot::{ wheel: None, pinch: None, }
+  let slot = WheelSlot::{
+    wheel: None,
+    pinch: None,
+    rotate: None,
+    pressure: None,
+  }
   hook.nodes[key] = slot
   node
   .scope()
@@ -229,6 +236,7 @@ fn SceneDriver::drop_idle_wheel(self : SceneDriver) -> Unit {
 ///|
 fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
   let nodes : Map[UInt64, WheelSlot] = Map([])
+  let trackpad = self.trackpad(nodes)
   let scene = self.scene
   let mut mods = 0U
   let mut last = 0UL
@@ -310,6 +318,9 @@ fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
       )
     },
     take: (ev, now) => {
+      if (ev.mods & (ROTATE | PRESSURE)) != 0U {
+        return trackpad(ev)
+      }
       let unmarked = ev.phase is None && ev.momentum is None
       let goes_on = if unmarked {
         ev.precise &&

@@ -712,6 +712,14 @@ pub(all) enum PinchPhase {
   Smart
 }
 
+pub struct PressureEvent {
+  phase : @engine.ScrollPhase
+  stage : Int32
+  pressure : Float
+  x : Float
+  y : Float
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct ProposalSpec {
   key : UInt64
@@ -732,6 +740,13 @@ pub(all) enum RejectReason {
   NodeBudgetExceeded(Int32, Int32)
   FrameInFlight
   InvalidParent
+}
+
+pub struct RotationEvent {
+  phase : @engine.ScrollPhase
+  degrees : Float
+  x : Float
+  y : Float
 }
 
 type SceneDriver
@@ -855,7 +870,9 @@ pub fn SceneDriver::on_layout(Self, NodeHandle, (Bool) -> Bool) -> Bool
 pub fn SceneDriver::on_paste_data(Self, NodeHandle, (ClipData) -> Unit) -> Unit
 pub fn SceneDriver::on_pinch(Self, NodeHandle, (PinchEvent) -> Bool) -> Bool
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool
+pub fn SceneDriver::on_pressure(Self, NodeHandle, (PressureEvent) -> Bool) -> Bool
 pub fn SceneDriver::on_reveal(Self, NodeHandle, (@nativebit.Rect) -> @nativebit.Rect) -> Bool
+pub fn SceneDriver::on_rotate(Self, NodeHandle, (RotationEvent) -> Bool) -> Bool
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
 pub fn SceneDriver::on_submit_result_ext(Self, @engine.SubmitResult) -> Unit

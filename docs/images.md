@@ -381,3 +381,9 @@ function setup(context) {
 
 - 桌面入口传 `@widgets.WebImages::Address(url => pictures.source(url))`，使用普通网址图片的请求规则和缓存。
 - Web 入口按[宿主视图](host-views.md)安装 views 并传 `@widgets.WebImages::Browser(views, @web_signal.web_image_factory)`，JS 从 `./js/web_images.mjs` 导入 `connectWebImages` 替代 `connectHostViews`。图片挂载后由浏览器的 img 加载，遵循页面的 img-src 策略。默认 `lazy_load=true`、`referrer_policy="no-referrer"`。只支持 HTTP(S)，不读取像素，不参与画布导出。
+
+## 触控板
+
+在节点上注册 `driver.on_rotate(node, e => ...)`、`on_pressure` 或 `on_pinch`。接受 Began（返回 true）后，Changed、Ended 或 Cancelled 仍交给该节点。中心 x、y 是节点内的点，缩放不影响逆时针为正的增量角度 degrees、压力所在档 stage 和档内的 pressure（0 到 1）。旋转和压力只在 macOS 设备提供时发送。
+
+Windows 支持时让系统处理[触控板 WM_POINTER](https://learn.microsoft.com/en-us/windows/win32/input-precisiontouchpad/registertouchpadcapable)，把明确标为触控板的缩放滚轮转换为捏合。没有来源信息的 Windows 和浏览器仍沿用 Ctrl + 滚轮，无法可靠区分两者，缺少阶段时每个样本是一组完整手势。

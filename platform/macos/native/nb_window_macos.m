@@ -1611,7 +1611,19 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
   [self enqueuePointerFromEvent:event phase:1U buttonNumber:0 useActiveSeq:NO];
 }
 
-// Same ledger and ordering as scroll; see signal/wheel.mbt for the two tags.
+// The scroll ledger preserves ordering against clicks and magnification.
+- (void)nbTrackpad:(NSEvent *)event pressure:(BOOL)pressure {
+  NbWindowContext *ctx = self.winCtx;
+  uint8_t phase = nb_scroll_phase_from_ns(event.phase);
+  if (!ctx.app || !phase) return;
+  NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+  nb_event_append_scroll(ctx.app, ctx.windowId, nb_host_now_ns(), phase, 0, 1,
+      pressure ? 0x1000 : 0x2000, p.x, p.y, pressure ? event.stage : 0,
+      pressure ? event.pressure : event.rotation);
+}
+- (void)rotateWithEvent:(NSEvent *)event { [self nbTrackpad:event pressure:NO]; }
+- (void)pressureChangeWithEvent:(NSEvent *)event { [self nbTrackpad:event pressure:YES]; }
+
 - (void)nbMagnify:(NSEvent *)event smart:(BOOL)smart {
   NbWindowContext *ctx = self.winCtx;
   if (!ctx.app) return;

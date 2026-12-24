@@ -537,6 +537,14 @@ void nb_wheel(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool horizontal) {
   float x, y;
   nb_pointer_xy(win, pt.x, pt.y, x, y);
   const int delta = GET_WHEEL_DELTA_WPARAM(wp);
+  INPUT_MESSAGE_SOURCE source{};
+  if (!horizontal && (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL) &&
+      GetCurrentInputMessageSource(&source) && source.deviceType == IMDT_TOUCHPAD &&
+      !(GetAsyncKeyState(VK_CONTROL) & 0x8000)) {
+    nb_win_ledger_push_scroll(win->app, win->window_id, 0, 0, 1, 0x8000,
+        x, y, 0, std::exp(static_cast<float>(delta) / 240.0f));
+    return;
+  }
   UINT lines = 3U;
   (void)SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
   if (lines == 0U || lines > 100U) lines = 3U;
@@ -752,6 +760,12 @@ std::pair<long, long> nb_aspect(const double *v, double scale, long w, long h, b
 
 LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_NCCREATE) {
+    // DefWindowProc recognizes WM_POINTER pans and zooms using the user's settings.
+    using RegisterPad = BOOL(WINAPI *)(HWND, BOOL);
+    RegisterPad pad{};
+    auto proc = GetProcAddress(GetModuleHandleW(L"user32.dll"), "RegisterTouchpadCapableWindow");
+    std::memcpy(&pad, &proc, sizeof(pad));
+    if (pad) pad(hwnd, TRUE);
     const CREATESTRUCTW *cs = reinterpret_cast<const CREATESTRUCTW *>(lp);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
     return DefWindowProcW(hwnd, msg, wp, lp);

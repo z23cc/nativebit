@@ -106,3 +106,39 @@ test "pinch takes the innermost picture, with a dimensionless factor, even in a 
   assert_eq(points[4].2, @engine.wheel_factor(-2, true))
   assert_eq(f.scrolled(list), 0.0)
 }
+
+///|
+test "rotation and Force Touch keep independent owners and unscaled readings" {
+  let f = zoom_fx(() => (2.0, 0.0, 0.0))
+  let list = f.list(f.scope, 11UL)
+  let d = f.driver
+  let rotation = []
+  let pressure = []
+  assert_true(
+    d.on_rotate(list, e => {
+      rotation.push((e.x, e.y, e.degrees, e.phase))
+      true
+    }),
+  )
+  assert_true(
+    d.on_pressure(f.page, e => {
+      pressure.push((e.stage, e.pressure, e.phase))
+      true
+    }),
+  )
+  f.frame()
+  d.push_scroll(60, 50, 0, 0, mods=0x2000U, phase=Began) |> ignore
+  d.push_scroll(60, 50, 1, 0.7, mods=0x1000U, phase=Began) |> ignore
+  d.push_scroll(70, 150, 0, -5, mods=0x2000U, phase=Changed) |> ignore
+  d.push_scroll(70, 150, 2, 1.2, mods=0x1000U, phase=Changed) |> ignore
+  d.push_scroll(70, 150, 2, 0.1, mods=0x1000U, phase=Changed) |> ignore
+  d.push_scroll(70, 150, 0, 0, mods=0x2000U, phase=Cancelled) |> ignore
+  d.push_scroll(70, 150, 0, 0, mods=0x1000U, phase=Ended) |> ignore
+  assert_eq(rotation.length(), 3)
+  assert_true(rotation[1] is (15, 60, -5, Changed))
+  assert_true(rotation[2].3 is Cancelled)
+  assert_eq(pressure.length(), 3)
+  assert_true(pressure[1] is (2, 0.1, Changed))
+  assert_true(pressure[2].2 is Ended)
+  assert_eq(f.scrolled(list), 0)
+}

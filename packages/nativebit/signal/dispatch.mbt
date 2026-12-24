@@ -991,7 +991,7 @@ fn SceneDriver::apply_scroll(
   }
   let moved = match self.wheel_hook {
     None =>
-      if (mods & (MAGNIFY | SMART | @engine.mod_ctrl)) != 0U {
+      if (mods & (MAGNIFY | SMART | ROTATE | PRESSURE | @engine.mod_ctrl)) != 0U {
         false
       } else {
         plain(dx, dy)

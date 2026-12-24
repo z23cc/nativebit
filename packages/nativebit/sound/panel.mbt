@@ -41,12 +41,21 @@ struct Panel {
   stack : Array[Publication]
   mut owner : Publication?
   mut bits : Int32
+  mut sent : (Double, Double, Double, Double)
   mut mask : Int32
 }
 
 ///|
 pub fn Panel::new(scope : @signal.Scope, port : PanelPort) -> Panel {
-  let panel : Panel = { port, scope, stack: [], owner: None, bits: 0, mask: 0, }
+  let panel : Panel = {
+    port,
+    scope,
+    stack: [],
+    owner: None,
+    bits: 0,
+    mask: 0,
+    sent: (0, 0, 0, 0),
+  }
   scope.on_cleanup(() => {
     panel.stack.clear()
     panel.refresh()
@@ -194,15 +203,29 @@ fn Panel::refresh(self : Panel) -> Unit {
       _ => mask = mask | k.bit()
     }
   }
-  let mode = if self.owner is Some(old) &&
-    physical_equal(old, p) &&
-    mask == self.mask {
+  let mode = if self.owner is Some(old) && physical_equal(old, p) {
     1
   } else if p.source is Voice(_) {
     3
   } else {
     2
   }
+  let audio = match p.source {
+    Track(a) => a
+    Voice(v) => v.clip.audio
+  }
+  let now = (audio.clock)().to_double() / 1.0e9
+  let (stamp, last, span, speed) = self.sent
+  let elapsed = now - stamp
+  if mode == 1 &&
+    mask == self.mask &&
+    length == span &&
+    rate == speed &&
+    (rate == 0 || elapsed < 5) &&
+    (at - last - elapsed * rate).abs() <= 1 {
+    return
+  }
+  self.sent = (now, at, length, rate)
   self.owner = Some(p)
   self.mask = mask
   self.bits = (self.port.send)(
@@ -232,7 +255,7 @@ pub fn Panel::capabilities(self : Panel) -> Int32 {
 }
 
 ///|
-/// Pump on UI turns, including while paused. None means no request.
+/// Pump on UI turns. None means no request.
 pub fn Panel::step(self : Panel) -> Bool? {
   self.refresh()
   guard self.owner is Some(p) && self.bits != 0 else { return None }

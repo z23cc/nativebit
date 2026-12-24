@@ -136,3 +136,65 @@ test "an unsupported panel reports the missing capability and holds no source" {
   assert_eq(panel.capabilities(), 0)
   sc.dispose()
 }
+
+///|
+test "ten seconds need only two corrections, seek once and pause keeps one cover and queue" {
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  let now = Ref(0UL)
+  let audio = @sound.Audio::new(sc, now_ns=() => now.val)
+  audio.simulate_track(60)
+  let wish = @signal.MediaWish::new("a", paused=false)
+  audio.set_track(wish)
+  audio.step()
+  let modes = []
+  let key = Ref(-64.0)
+  let panel = @sound.Panel::new(sc, {
+    send: (mode, _, _, b, k, _, _, _) => {
+      modes.push((mode, b.length() > 0))
+      k | 64
+    },
+    poll: () => {
+      let v = key.val
+      key.val = -64
+      v
+    },
+  })
+  let run = paused => {
+    audio.set_track({ ..wish, paused, })
+    true
+  }
+  assert_true(
+    panel.publish(
+      Track(audio),
+      "a",
+      "",
+      [(Play, _ => run(false)), (Pause, _ => run(true))],
+      cover=@vector.Bitmap::new(2, 2),
+    )
+    is Ok(_),
+  )
+  for i in 1..<=600 {
+    now.val = i.to_uint64() * 1000000000UL / 60UL
+    audio.step()
+    ignore(panel.step())
+  }
+  assert_eq(modes, [(2, true), (1, false), (1, false)])
+  ignore(audio.track().seek(23))
+  audio.step()
+  ignore(panel.step())
+  ignore(panel.step())
+  assert_eq(modes.length(), 4)
+  key.val = -2
+  assert_eq(panel.step(), Some(true))
+  key.val = -1
+  assert_eq(panel.step(), Some(true))
+  assert_eq(modes, [
+    (2, true),
+    (1, false),
+    (1, false),
+    (1, false),
+    (1, false),
+    (1, false),
+  ])
+  sc.dispose()
+}

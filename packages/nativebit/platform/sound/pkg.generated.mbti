@@ -6,7 +6,7 @@ pub fn desktop() -> @z23cc/nativebit/sound.Port
 
 pub fn microphone() -> @z23cc/nativebit/sound.InputPort
 
-pub fn panel() -> @z23cc/nativebit/sound.PanelPort
+pub fn panel(Int64) -> @z23cc/nativebit/sound.PanelPort
 
 // Errors
 

@@ -379,7 +379,7 @@ function nowPlaying(win, wake) {
         clear();
         if (mode !== 2 || !win.MediaMetadata || !win.navigator?.mediaSession?.setActionHandler) return 0;
         session = win.navigator.mediaSession;
-        const queue = pending = [];
+        pending = [];
         if (n) {
           const bytes = new Uint8Array(n);
           for (let i = 0; i < n; i++) bytes[i] = png.charCodeAt(i >> 1) >> (i % 2 * 8);
@@ -387,7 +387,11 @@ function nowPlaying(win, wake) {
         }
         session.metadata = new win.MediaMetadata({title, artist, artwork: cover ? [{src: cover, type: "image/png"}] : []});
         bits = 64 | 128;
-        keys.forEach((key, i) => {
+      }
+      if (!session) return 0;
+      const queue = pending;
+      bits &= ~63;
+      keys.forEach((key, i) => {
           const bit = 1 << i;
           try {
             session.setActionHandler(key, mask & bit ? event => {
@@ -398,9 +402,7 @@ function nowPlaying(win, wake) {
             } : null);
             bits |= mask & bit;
           } catch {}
-        });
-      }
-      if (!session) return 0;
+      });
       session.playbackState = rate ? "playing" : "paused";
       if (session.setPositionState) {
         bits &= ~256;

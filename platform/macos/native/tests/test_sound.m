@@ -3,12 +3,22 @@
 #include <assert.h>
 #include "../../../../tests/sound/capture_test.h"
 
+static dispatch_semaphore_t wake;
+void nb_panel_wake(int64_t h) { assert(h == 1); dispatch_semaphore_signal(wake); }
+
 // Test the actual callback and upload path, without constructing an audio graph.
 int main(void) {
     @autoreleasepool {
         test_capture_ring();
         pending = [NSMutableArray array];
         NSMutableArray *old = pending;
+        app = 1;
+        enabledKeys = 1;
+        wake = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_global_queue(0,0), ^{ assert(pushKey(old, -1) == MPRemoteCommandHandlerStatusSuccess); });
+        assert(!dispatch_semaphore_wait(wake,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC)));
+        assert(nb_panel_poll() == -1);
+        app = 0;
         for (int i = 0; i < 16; i++) assert(pushKey(old, i) == MPRemoteCommandHandlerStatusSuccess);
         assert(pushKey(old, 16) == MPRemoteCommandHandlerStatusCommandFailed);
         assert(nb_panel_poll() == 0 && nb_panel_poll() == 1);
@@ -17,13 +27,13 @@ int main(void) {
         assert(nb_panel_poll() == -64);
         if (getenv("NB_TEST_PANEL") && getenv("GITHUB_ACTIONS")) {
             const unichar title[] = {'N', 'B'};
-            assert(nb_panel_send(2,title,2,title,0,NULL,0,34,1,3,1) == (34|448));
+            assert(nb_panel_send(0,2,title,2,title,0,NULL,0,34,1,3,1) == (34|448));
             MPRemoteCommandCenter *remote = MPRemoteCommandCenter.sharedCommandCenter;
             assert(remote.pauseCommand.enabled && !remote.playCommand.enabled && !remote.nextTrackCommand.enabled);
             assert(MPNowPlayingInfoCenter.defaultCenter.playbackState == MPNowPlayingPlaybackStatePlaying);
-            assert(nb_panel_send(2,title,2,title,0,NULL,0,1,1,3,0));
+            assert(nb_panel_send(0,1,title,2,title,0,NULL,0,1,1,3,0));
             assert(remote.playCommand.enabled && !remote.pauseCommand.enabled);
-            nb_panel_send(0,NULL,0,NULL,0,NULL,0,0,0,0,0);
+            nb_panel_send(0,0,NULL,0,NULL,0,NULL,0,0,0,0,0);
             assert(!buttons && !targets && !pending && !remote.playCommand.enabled);
             puts("MAC_PANEL_TEST_PASS");
         }

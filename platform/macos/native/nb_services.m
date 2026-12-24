@@ -10,3 +10,5 @@ static void nb_services_wake(int64_t app) {
 }
 #define NB_SERVICES_IMPLEMENTATION
 #include "../../common/nb_services.h"
+
+void nb_panel_wake(int64_t app) { nb_services_wake(app); }

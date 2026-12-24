@@ -196,6 +196,11 @@ test("panel releases targets, old commands and cover URLs on every owner change"
   const old = actions.get("pause");
   old();
   assert.equal(wakes,1);
+  const first = session.metadata;
+  assert.equal(send(1,"A","artist","",0,33,1,3,0),448 | 33);
+  assert.equal(session.metadata, first);
+  assert.deepEqual(revoked, []);
+  assert.equal(poll(),-2);
   assert.equal(send(2,"B","","",0,33,1,3,0),448 | 33);
   assert.deepEqual(revoked, ["blob:3"]);
   old();

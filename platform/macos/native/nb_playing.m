@@ -1,14 +1,20 @@
 @import MediaPlayer;
 #import <AppKit/AppKit.h>
 
+extern void nb_panel_wake(int64_t);
+static int64_t app;
+static int enabledKeys;
 static NSMutableDictionary *info;
 static NSMutableArray *buttons, *targets, *pending;
 
 static MPRemoteCommandHandlerStatus pushKey(NSMutableArray *queue, double value) {
     @synchronized ([MPRemoteCommand class]) {
         if (!queue || queue != pending) return MPRemoteCommandHandlerStatusNoActionableNowPlayingItem;
+        if (value == -64) value = enabledKeys & 1 ? -1 : -2;
+        if (value < 0 && !(enabledKeys & -(int)value)) return MPRemoteCommandHandlerStatusCommandFailed;
         if (queue.count >= 16) return MPRemoteCommandHandlerStatusCommandFailed;
         [queue addObject:@(value)];
+        if (app) nb_panel_wake(app);
         return MPRemoteCommandHandlerStatusSuccess;
     }
 }
@@ -18,17 +24,18 @@ double nb_panel_poll(void) {
         if (!pending.count) return -64;
         double key = [pending.firstObject doubleValue];
         [pending removeObjectAtIndex:0];
+        if (pending.count && app) nb_panel_wake(app);
         return key;
     }
 }
 
-int nb_panel_send(int mode, const unichar *title, int t, const unichar *artist, int a,
+int nb_panel_send(int64_t handle, int mode, const unichar *title, int t, const unichar *artist, int a,
                   const uint8_t *png, int n, int mask, double pos, double duration, double rate) {
     if (!mode && !info) return 0;
     MPNowPlayingInfoCenter *panel = MPNowPlayingInfoCenter.defaultCenter;
     if (mode != 1) {
         NSMutableArray *queue = mode ? [NSMutableArray array] : nil;
-        @synchronized ([MPRemoteCommand class]) { pending = queue; }
+        @synchronized ([MPRemoteCommand class]) { pending = queue; app = mode ? handle : 0; }
         for (NSUInteger i = 0; i < buttons.count; i++) {
             MPRemoteCommand *button = buttons[i];
             [button removeTarget:targets[i]];
@@ -48,9 +55,7 @@ int nb_panel_send(int mode, const unichar *title, int t, const unichar *artist, 
                          c.nextTrackCommand,c.changePlaybackPositionCommand,c.togglePlayPauseCommand];
         for (NSUInteger i = 0; i < all.count; i++) {
             MPRemoteCommand *button = all[i];
-            int bit = i == 6 ? (rate ? 2 : 1) : (1 << i);
-            button.enabled = (mask & bit) != 0;
-            if (!button.enabled) continue;
+            int bit = 1 << i;
             [buttons addObject:button];
             [targets addObject:[button addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
                 return pushKey(queue, bit == 32 ? [(MPChangePlaybackPositionCommandEvent *)e positionTime] : -bit);
@@ -64,6 +69,9 @@ int nb_panel_send(int mode, const unichar *title, int t, const unichar *artist, 
                 initWithBoundsSize:image.size requestHandler:^NSImage *(CGSize size) { (void)size; return image; }];
         }
     }
+    @synchronized ([MPRemoteCommand class]) { enabledKeys = mask; }
+    for (NSUInteger i = 0; i < buttons.count; i++)
+        ((MPRemoteCommand *)buttons[i]).enabled = (mask & (i == 6 ? 3 : (1 << i))) != 0;
     info[MPMediaItemPropertyPlaybackDuration] = @(duration);
     info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(pos);
     info[MPNowPlayingInfoPropertyPlaybackRate] = @(rate);

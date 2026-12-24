@@ -81,6 +81,8 @@ priv struct ImageFile {
   mut refused : @engine.ImageError?
   /// Keeps what was read of an SVG, for its next size.
   mut kept : HeldTicket?
+  /// Whether its pictures have text in fonts that changed.
+  mut outdated : () -> Bool
   /// Counts the bytes given for it. An entry belongs to the edition it was made for.
   mut edition : Int32
   entries : Array[ImageEntry]
@@ -340,6 +342,7 @@ fn ImageCache::file(self : ImageCache, key : String) -> ImageFile {
     error: None,
     refused: None,
     kept: None,
+    outdated: () => false,
     edition: 0,
     entries: [],
   }
@@ -410,6 +413,7 @@ fn ImageFile::is_svg(self : ImageFile) -> Bool {
 fn ImageCache::restart(self : ImageCache, file : ImageFile) -> Unit {
   file.asking = false
   file.refused = None
+  file.outdated = () => false
   file.drop_kept()
   file.edition = file.edition + 1
   file.entries.retain(entry => {
@@ -604,7 +608,7 @@ fn ImageCache::ready(self : ImageCache) -> Bool {
   }
   let mut waiting = false
   for _, file in self.files {
-    if file.wants_bytes() {
+    if file.wants_bytes() || (file.outdated)() {
       return true
     }
     for entry in file.entries {
@@ -625,6 +629,10 @@ fn ImageCache::step(self : ImageCache) -> Unit {
   guard self.host() is Some(host) else { return }
   // Copies: a loader is app code.
   for file in self.files.values().to_array() {
+    if (file.outdated)() {
+      self.drop_unused(file)
+      self.restart(file)
+    }
     if file.wants_bytes() && file.load is Some(load) {
       file.ask = file.ask + 1
       file.asking = true
@@ -766,6 +774,7 @@ fn ImageCache::finish(
   ticket : HeldTicket,
   host : SurfaceHost,
 ) -> Unit {
+  file.outdated = ticket.images.outdated(ticket.id)
   let (w, h, full) = match ticket.images.poll(ticket.id) {
     Pending => return
     Failed(OutOfMemory) => {

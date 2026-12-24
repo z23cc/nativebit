@@ -23,10 +23,14 @@ priv struct SvgWindow {
   root : @signal.NodeHandle
   pixels : @engine.MockPixelPort
   images : @engine.MockImagePort
+  shaper : @engine.DeterministicMetricsShaper
 }
 
 ///|
-fn svg_window(install~ : Bool = true) -> SvgWindow {
+fn svg_window(
+  install~ : Bool = true,
+  outlines~ : @signal.Outlines = squares,
+) -> SvgWindow {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let root = driver.mount_root(1UL).unwrap()
   let pixels = @engine.MockPixelPort::new()
@@ -35,21 +39,22 @@ fn svg_window(install~ : Bool = true) -> SvgWindow {
     ignore(@graphics.install_svg(driver))
   }
   driver.set_surface_host(
-    Some(@signal.SurfaceHost::new(pixels, images~, outlines=squares)),
+    Some(@signal.SurfaceHost::new(pixels, images~, outlines~)),
   )
   let ui = @widgets.Ui::new(
     driver,
     root.scope(),
     palette=@widgets.Palette::light(),
   )
-  { ui, root, pixels, images, }
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  { ui, root, pixels, images, shaper, }
 }
 
 ///|
 /// Frames until nothing is on its way. How many there were.
 fn SvgWindow::settle(self : SvgWindow, scale~ : Float = 1) -> Int32 raise {
   for i in 0..<5000 {
-    draw_frame(self.ui, scale~)
+    draw_frame(self.ui, scale~, shaper=self.shaper)
     if !self.ui.driver.pictures_pending() && !self.ui.driver.ext_needs_frame() {
       return i + 1
     }
@@ -453,6 +458,135 @@ test "text comes from the fonts of the host" {
   assert_eq(@graphics.read_svg(w.ui.driver, svg).unsupported, [])
   let bare = @signal.SceneDriver::new(@signal.Graph::new())
   assert_eq(@graphics.read_svg(bare, svg).unsupported, ["text"])
+}
+
+///|
+test "what an SVG keeps when its last view goes is finished and counted" {
+  let w = svg_window()
+  let cache = w.ui.driver.image_cache()
+  let svg = with_png(200, 100, "20 10", "width='20' height='10'")
+  let show = (key, side) => {
+    w.show(key, () => data("a", svg), () => (side, side / 2))
+  }
+  let mut count = 0L
+  for held in [false, true] {
+    // All sizes of one file share its pictures: only the last drawing takes a decode with it.
+    w.images.hold()
+    let (one, _) = show(2, 40.0F)
+    let (two, _) = show(3, 60.0F)
+    for _ in 0..<8 {
+      draw_frame(w.ui)
+    }
+    assert_eq(w.images.open_count(), 1)
+    one.scope().dispose()
+    draw_frame(w.ui)
+    assert_eq(w.images.open_count(), 1)
+    if held {
+      two.scope().dispose()
+      ignore(w.settle())
+      assert_eq(w.images.open_count(), 0)
+      w.images.finish()
+      // Without the pixels of its picture, which nobody has.
+      assert_true(cache.used_bytes() < 60_000L)
+    }
+    w.images.finish()
+    let (node, status) = show(4, 50.0F)
+    ignore(w.settle())
+    assert_true(status() is Shown(_))
+    let surface = w.surface(node).unwrap()
+    assert_eq(w.pixels.pixel(surface, 25, 12).unwrap().3, b'\xff')
+    assert_eq(w.images.open_count(), 0)
+    if !two.scope().is_disposed() {
+      two.scope().dispose()
+    }
+    node.scope().dispose()
+    ignore(w.settle())
+    // Whichever way it was reached, the same is kept.
+    let all = cache.used_bytes()
+    assert_true(all > 200L * 100L * 4L)
+    if held {
+      assert_true(all <= count)
+    } else {
+      count = all
+    }
+    cache.remove("a")
+    ignore(w.settle())
+    assert_eq((cache.used_bytes(), w.images.open_count()), (0L, 0))
+  }
+}
+
+///|
+test "an SVG with text is read again when the fonts change, for every size and key" {
+  let wide = Ref(false)
+  let asked = Ref(0)
+  let w = svg_window(outlines=(text, names, spans, rtl) => {
+    asked.val += 1
+    // The family that comes later has letters of twice the size.
+    if wide.val {
+      let spans = spans.copy()
+      spans[2] *= 2
+      squares(text, names, spans, rtl)
+    } else {
+      squares(text, names, spans, rtl)
+    }
+  })
+  let cache = w.ui.driver.image_cache()
+  let text = @utf8.encode(
+    "<svg viewBox='0 0 20 10'><text y='10' font-size='10'>a</text></svg>",
+  )
+  let plain = @utf8.encode(RedAndBlue)
+  let size = w.root.scope().signal(40.0F)
+  let sized = () => (size.get(), size.get() / 2)
+  let (a, _) = w.show(2, () => Data("a", text), sized)
+  let (b, _) = w.show(3, () => Data("b", text), sized)
+  let (none, _) = w.show(4, () => Data("c", plain), () => (40, 20))
+  // The letter ends at a quarter of the width, and at half of it in the other font.
+  let looks = (node, wide : Bool) => {
+    let side = size.peek().to_int()
+    let s = w.surface(node).unwrap()
+    let at = x => w.pixels.pixel(s, x, side / 2 - 2).unwrap().3 == b'\xff'
+    assert_eq((at(side / 8), at(side * 3 / 8)), (true, wide))
+  }
+  ignore(w.settle())
+  looks(a, false)
+  looks(b, false)
+  let still = w.surface(none)
+  wide.val = true
+  ignore(w.shaper.bump_font_epoch())
+  ignore(w.settle())
+  looks(a, true)
+  looks(b, true)
+  // One that asked for no font is not drawn again.
+  assert_eq(w.surface(none), still)
+  // The next size, the same bytes under a new key, and a reload.
+  size.set(80)
+  ignore(w.settle())
+  looks(a, true)
+  cache.reload("a")
+  b.scope().dispose()
+  let (c, _) = w.show(5, () => Data("d", text), sized)
+  ignore(w.settle())
+  looks(a, true)
+  looks(c, true)
+  // One that is out of sight meanwhile waits until it is seen, and then nothing changes any more.
+  a.bind_layout(() => @engine.LayoutStyle::default().with_h(Pt(200)))
+  wide.val = false
+  ignore(w.settle())
+  ignore(w.shaper.bump_font_epoch())
+  ignore(w.settle())
+  a.scope().dispose()
+  ignore(w.settle())
+  looks(c, false)
+  let calls = asked.val
+  ignore(w.settle())
+  assert_eq(asked.val, calls)
+  // `a` was drawn in the last fonts and stays warm. `b` went before that, and nothing of it is left.
+  let used = cache.used_bytes()
+  cache.remove("b")
+  assert_eq((cache.used_bytes(), w.pixels.live_count()), (used, 3))
+  cache.remove("a")
+  ignore(w.settle())
+  assert_eq(w.pixels.live_count(), 2)
 }
 
 ///|

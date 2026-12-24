@@ -2128,6 +2128,7 @@ pub(open) trait ImagePort {
   fn draws_svg(Self) -> Bool = _
   fn work(Self, Int32) -> Unit = _
   fn kept_bytes(Self, Int32) -> Int64 = _
+  fn outdated(Self, Int32) -> () -> Bool = _
   fn close(Self, Int32) -> Unit
   fn wake_after(Self, Int32) -> Unit = _
 }

@@ -12,9 +12,13 @@ fn drawing_window() -> (@widgets.Ui, @signal.NodeHandle, @engine.MockPixelPort) 
 }
 
 ///|
-fn draw_frame(ui : @widgets.Ui, scale~ : Float = 1) -> Unit raise {
+fn draw_frame(
+  ui : @widgets.Ui,
+  scale~ : Float = 1,
+  shaper~ : @engine.DeterministicMetricsShaper = @engine.DeterministicMetricsShaper::new(),
+) -> Unit raise {
   let result = ui.driver.frame_ext(
-    @engine.DeterministicMetricsShaper::new(),
+    shaper,
     viewport_w=160,
     viewport_h=100,
     scale~,

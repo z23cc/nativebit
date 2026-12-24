@@ -9,7 +9,16 @@
 ///
 /// An image that failed before the call stays so until `ImageCache::reload`.
 pub fn install_svg(driver : @signal.SceneDriver) -> Bool {
-  driver.wrap_images(host => SvgImagePort::new(host))
+  driver.wrap_images(host => {
+    let port : SvgImagePort = {
+      inner: host.images(),
+      outlines: host.outlines(),
+      driver,
+      tickets: Map([]),
+      next: FirstTicket,
+    }
+    port
+  })
 }
 
 ///|
@@ -20,14 +29,16 @@ pub fn read_svg(
   source : String,
 ) -> @vector.Svg raise @vector.SvgError {
   let outlines = driver.surface_host().bind(host => host.outlines())
-  @vector.parse_svg(source, glyphs?=outlines.map(glyphs_of))
+  @vector.parse_svg(source, glyphs?=outlines.map(o => glyphs_of(o, () => ())))
 }
 
 ///|
 fn glyphs_of(
   outlines : @signal.Outlines,
+  asked : () -> Unit,
 ) -> (@vector.FontQuery) -> FixedArray[Double] {
   q => {
+    asked()
     let (families, spans) = q.packed()
     outlines(q.text, families, spans, q.rtl)
   }
@@ -39,6 +50,7 @@ fn glyphs_of(
 priv struct SvgImagePort {
   inner : &@engine.ImagePort?
   outlines : @signal.Outlines?
+  driver : @signal.SceneDriver
   tickets : Map[Int32, SvgTicket]
   mut next : Int32
 }
@@ -62,6 +74,8 @@ priv struct SvgDoc {
   mut ticket : Int32
   /// The bytes of the decoded ones.
   mut kept : Int64
+  /// Whether it asked for fonts that have changed since.
+  outdated : () -> Bool
 }
 
 ///|
@@ -71,16 +85,6 @@ const PicturePixels = 16_000_000L
 ///|
 /// Tickets of the host are far below these.
 const FirstTicket = 0x40000000
-
-///|
-fn SvgImagePort::new(host : @signal.SurfaceHost) -> SvgImagePort {
-  {
-    inner: host.images(),
-    outlines: host.outlines(),
-    tickets: Map([]),
-    next: FirstTicket,
-  }
-}
 
 ///|
 impl @engine.ImagePort for SvgImagePort with fn draws_svg(_) {
@@ -170,13 +174,16 @@ impl @engine.ImagePort for SvgImagePort with fn close(self, ticket) {
     return
   }
   self.tickets.remove(ticket)
+  // Nobody draws it any more. A finished ticket only keeps it, and the next drawing asks again.
   if t.doc is Some(doc) &&
     self.inner is Some(inner) &&
     !self.tickets
     .values()
-    .any(k => k.doc is Some(other) && physical_equal(other, doc)) {
+    .any(k => {
+      k.state is Pending && k.doc is Some(other) && physical_equal(other, doc)
+    }) {
     inner.close(doc.ticket)
-    doc.waiting.clear()
+    doc.ticket = 0
   }
 }
 
@@ -212,6 +219,14 @@ impl @engine.ImagePort for SvgImagePort with fn kept_bytes(self, ticket) {
   match self.tickets.get(ticket) {
     Some({ doc: Some(doc), .. }) => doc.svg.bytes + doc.kept
     _ => 0L
+  }
+}
+
+///|
+impl @engine.ImagePort for SvgImagePort with fn outdated(self, ticket) {
+  match self.tickets.get(ticket) {
+    Some({ doc: Some(doc), .. }) => doc.outdated
+    _ => () => false
   }
 }
 
@@ -304,13 +319,17 @@ fn SvgImagePort::document(
   bytes : Bytes,
 ) -> SvgDoc raise @engine.ImageError {
   for _, t in self.tickets {
-    if t.doc is Some(doc) && physical_equal(t.bytes, bytes) {
+    if physical_equal(t.bytes, bytes) && t.doc is Some(doc) && !(doc.outdated)() {
       return doc
     }
   }
+  let fonts = () => self.driver.scene().font_epoch()
+  let read_with = fonts()
+  let mut asked = false
+  let outdated = () => asked && fonts() != 0 && fonts() != read_with
   let svg = @vector.parse_svg(
     @utf8.decode_lossy(bytes, ignore_bom=true),
-    glyphs?=self.outlines.map(glyphs_of),
+    glyphs?=self.outlines.map(o => glyphs_of(o, () => asked = true)),
   ) catch {
     e => raise failure(e)
   }
@@ -335,7 +354,7 @@ fn SvgImagePort::document(
     }
     files[picture.bytes] = (format, [picture])
   }
-  { svg, waiting: files.values().collect(), ticket: 0, kept: 0L, }
+  { svg, waiting: files.values().collect(), ticket: 0, kept: 0L, outdated, }
 }
 
 ///|

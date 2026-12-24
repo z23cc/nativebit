@@ -63,7 +63,7 @@ fn rules_for(index : RuleIndex, n : Node, work : Work) -> Array[Rule] {
     take("#" + id)
   }
   if n.attrs.get("class") is Some(v) && work.spend(v.length() * 4) {
-    v.split(" ").each(name => take("." + name.to_owned()))
+    words(v).each(name => take("." + name.to_owned()))
   }
   found.sort_by_key(r => r.0)
   found.map(r => r.1)
@@ -376,11 +376,15 @@ fn Scanner::ident(t : Scanner) -> String? {
 }
 
 ///|
+/// Any white space of XML divides words, also when it is written as a reference.
+fn words(s : String) -> Iter[StringView] {
+  String::from_iter(s.iter().map(c => if c < ' ' { ' ' } else { c })).split(" ")
+}
+
+///|
 /// Splitting costs far more for each character than to search or to compare.
 fn has_word(s : String, word : String, work : Work) -> Bool {
-  s.contains(word) &&
-  work.spend(s.length() / 3) &&
-  s.split(" ").any(w => w == word)
+  s.contains(word) && work.spend(s.length() / 3) && words(s).any(w => w == word)
 }
 
 ///|

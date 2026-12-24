@@ -383,6 +383,9 @@ pub(open) trait ImagePort {
   fn work(Self, Int32) -> Unit = _
   /// About the memory of what an open ticket keeps of an SVG, for the next size.
   fn kept_bytes(Self, Int32) -> Int64 = _
+  /// Tells whether what an open ticket drew of an SVG is out of date, because it has text and the
+  /// fonts changed. The answer can be asked again after `close`.
+  fn outdated(Self, Int32) -> () -> Bool = _
   /// Ends the ticket, cancelling what it decodes.
   fn close(Self, Int32) -> Unit
   /// Wakes the window in `ms`, on a host whose loop does not wait for the
@@ -413,6 +416,11 @@ impl ImagePort with fn work(_, _) {
 ///|
 impl ImagePort with fn kept_bytes(_, _) {
   0L
+}
+
+///|
+impl ImagePort with fn outdated(_, _) {
+  () => false
 }
 
 ///|

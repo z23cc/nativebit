@@ -399,6 +399,15 @@ test "SVG style sheets follow the case and space rules of CSS" {
       "<style>rect{fill:red ! important }</style><rect width='100' height='100' style='fill:blue'/>",
       Red,
     ),
+    // Any white space of XML divides names, also when it is written as a reference.
+    spot(
+      "<style>.b{fill:red}</style><rect width='100' height='100' class='a&#9;b&#10;c'/>",
+      Red,
+    ),
+    spot(
+      "<style>[class~='b']{fill:red}</style><rect width='100' height='100' class='a&#13;b'/>",
+      Red,
+    ),
     spot("<style>[id = 'a']{fill:red}</style>" + plain, Red),
     spot("<style>[ id=\"a\" ]{FILL : RED}</style>" + plain, Red),
     spot("<style>\n.k\n,\n#z\n{\n\tfill\n:\nred\n}\n</style>" + plain, Red),

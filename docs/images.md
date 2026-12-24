@@ -97,6 +97,7 @@ ui.image(sc, parent, () => Data("logo", logo_svg), alt="标志")
 - 自身尺寸来自 `width`、`height` 或 `viewBox`，都没有时为 300 × 150。`width` 和 `height` 按样式表层叠后的结果计算，各平台一致。根元素的 `min-width`、`max-height`、内外边距和边框不影响尺寸。文件头不含尺寸，所以先是 `Loading(None)`。
 - `currentColor` 为黑色。需要跟随主题颜色的图标用 `graphics.svg`。
 - 桌面端的文字使用系统字体的轮廓，彩色表情不画。**浏览器不提供字体轮廓，所以 Web 上不画文字**，`unsupported` 会列出 `text`。需要在 Web 上显示的文字请先转成路径。支持的内容见[矢量绘制](vector.md#支持的内容)。不支持的内容会略过，不算失败，可以用 `@graphics.read_svg(ui.driver, source).unsupported` 查看。
+- 窗口的字体变化后，含文字的 SVG 会重新读取并重画，画好之前图片暂时空白。不含文字的 SVG 不受影响。
 
 **来自网络的 SVG 按不可信文件处理。它不执行脚本，也不加载文件以外的任何内容**，包括图片、字体和样式表。单个文件的计算量和内存有上限，超过后得到 `TooComplex`，应用可以照常显示占位。
 

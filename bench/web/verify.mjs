@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { devices } from "playwright";
 import { engines } from "./engines.mjs";
-import { pasteDuringFocusChange } from "./paste.mjs";
+import { countClipboardWrites, pasteDuringFocusChange } from "./paste.mjs";
 import { checkRender } from "./render.mjs";
 
 const url = process.argv[2];
@@ -122,6 +122,24 @@ async function check(page, engine) {
   assert.equal(await page.locator(editor).textContent(), committed);
   await page.keyboard.insertText("ok");
   await page.waitForFunction(selector => document.querySelector(selector).textContent.includes("ok"), search);
+
+  // Real keys and the real clipboard, which only Chromium wants permission for.
+  if (engine.name() === "chromium") await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(countClipboardWrites);
+  const whole = await page.locator(search).textContent();
+  const becomes = (text, writes) => page.waitForFunction(([selector, text, writes]) =>
+    document.querySelector(selector).textContent === text && __clipboardWrites === writes, [search, text, writes]);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+x");
+  await becomes("", 1);
+  await page.keyboard.press("ControlOrMeta+v");
+  await becomes(whole, 1);
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+c");
+  await becomes(whole, 2);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ControlOrMeta+v");
+  await becomes(whole + whole, 2);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.waitForFunction(() => __nbWebHost.reducedMotion === true);

@@ -464,8 +464,13 @@ export function createInput(canvas, send, {
     on(target, "keydown", keyDown);
     on(target, "keyup", event => sendKey(event, 1));
     on(target, "beforeinput", beforeInput);
-    on(target, "paste", paste);
   }
+  // Chromium sends the paste of a canvas with an EditContext to where the selection of the page is,
+  // mostly the body. On its way through the document it is seen once, wherever it goes.
+  on(document, "paste", event => {
+    const focused = document.activeElement;
+    if (focused === canvas || (textarea && focused === textarea)) paste(event);
+  }, true);
   if (typeof view.addEventListener === "function") {
     on(view, "resize", positionIme);
     on(view, "scroll", positionIme, true);

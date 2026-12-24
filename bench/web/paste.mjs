@@ -1,4 +1,15 @@
-// Run in the page so focus and the late clipboard result land in the same rAF batch.
+// Run in the page to count what has reached the real clipboard, which is a moment after the key.
+export function countClipboardWrites() {
+  const clipboard = navigator.clipboard, write = clipboard.writeText;
+  window.__clipboardWrites = 0;
+  clipboard.writeText = async text => {
+    await write.call(clipboard, text);
+    window.__clipboardWrites++;
+  };
+}
+
+// Run in the page so focus and the late clipboard result land in the same rAF batch. The event is
+// made up: a real one carries its text, and only one without text makes the host read it late.
 export async function pasteDuringFocusChange({ x, y, marker }) {
   const target = document.activeElement;
   const canvas = document.getElementById("workbench");

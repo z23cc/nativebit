@@ -1,4 +1,4 @@
-import { pasteDuringFocusChange } from "../../bench/web/paste.mjs";
+import { countClipboardWrites, pasteDuringFocusChange } from "../../bench/web/paste.mjs";
 import assert from "node:assert/strict";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
@@ -121,10 +121,17 @@ async function exercise(call) {
     return state;
   }
 
-  async function key(key, code, windowsVirtualKeyCode, modifiers = 0) {
+  async function key(key, code, windowsVirtualKeyCode, modifiers = 0, commands = []) {
     const params = { key, code, windowsVirtualKeyCode, modifiers };
-    await call("Input.dispatchKeyEvent", { type: "rawKeyDown", ...params });
+    await call("Input.dispatchKeyEvent", { type: "rawKeyDown", ...params, commands });
     await call("Input.dispatchKeyEvent", { type: "keyUp", ...params });
+  }
+
+  // On a Mac the menu turns these keys into commands, and DevTools has to name them.
+  async function editKey(letter, command) {
+    const mac = await evaluate("__nbWebHost.stat(14) === 8");
+    await key(letter, "Key" + letter.toUpperCase(), letter.toUpperCase().charCodeAt(0),
+      mac ? 4 : 2, mac ? [command] : []);
   }
 
   async function point(selector) {
@@ -303,13 +310,26 @@ async function exercise(call) {
     const [editorText, searchText] = await values();
     assert.equal(searchText, initial[1], "a delayed paste must stay out of the next field");
     assert.equal(editorText, initial[0], "inactive editor must ignore a delayed paste");
-    await evaluate(`(() => {
-      const data = new DataTransfer();
-      data.setData("text/plain", ${JSON.stringify(marker)});
-      document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, cancelable: true }));
-    })()`);
-    await eventually(async () => (await values())[1].includes(marker), "paste into the current field");
-    assert.equal((await values())[1].length, initial[1].length + marker.length);
+    // Real keys and the real clipboard: Chrome decides where these events go.
+    await call("Input.insertText", { text: marker });
+    await evaluate(`(${countClipboardWrites})()`);
+    const becomes = (text, writes, name) => eventually(async () =>
+      (await values())[1] === text && await evaluate("__clipboardWrites") === writes, name);
+    await eventually(async () => (await values())[1].includes(marker), "text in the current field");
+    const [, whole] = await values();
+    assert.equal(whole.length, initial[1].length + marker.length);
+    await editKey("a", "selectAll");
+    await editKey("x", "cut");
+    await becomes("", 1, "primary+X cuts the field");
+    await editKey("v", "paste");
+    await becomes(whole, 1, "primary+V pastes what was cut");
+    await editKey("a", "selectAll");
+    await editKey("c", "copy");
+    await becomes(whole, 2, "primary+C copies the field");
+    await key("ArrowRight", "ArrowRight", 39);
+    await editKey("v", "paste");
+    await becomes(whole + whole, 2, "primary+V pastes what was copied");
+    assert.equal((await values())[0], initial[0], "the clipboard keys stay out of the other field");
   }
 
   async function checkPasteAcrossWorkbenchRestart() {
@@ -329,6 +349,7 @@ async function exercise(call) {
         Object.defineProperty(clipboard, "readText", {
           configurable: true, value: () => { reads++; return pending.promise; },
         });
+        // Made up: a real paste carries its text, and only one without text is read late.
         target.dispatchEvent(new ClipboardEvent("paste", { cancelable: true }));
       } finally {
         if (readText) Object.defineProperty(clipboard, "readText", readText);

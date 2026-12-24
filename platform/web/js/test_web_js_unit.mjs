@@ -1374,7 +1374,7 @@ function testImeRoutes() {
       assert.deepEqual(events.filter(([name]) => name === "ime_commit"), [["ime_commit", "你"]],
         "the composition's committed text is sent once");
 
-      dispatch(focusTarget, "paste", {
+      dispatch(document, "paste", {
         clipboardData: { getData: mime => mime === "text/plain" ? "贴📋" : "" },
       });
       assert.deepEqual(events.filter(([name]) => name === "paste"), [["paste", "贴📋"]]);
@@ -1414,6 +1414,8 @@ class AxTarget extends HostTarget {
   attributes = new Map();
   parentElement = null;
   textNode = null;
+
+  contains(node) { return node === this || this.children.some(child => child.contains(node)); }
 
   get textContent() {
     return (this.textNode?.data ?? "") + this.children.map(child => child.textContent).join("");
@@ -1557,7 +1559,7 @@ async function withWebHostFixture(test, {
       return target;
     },
   });
-  const document = {
+  const document = Object.assign(new HostTarget(), {
     defaultView: view,
     fonts,
     createElement(tag) {
@@ -1572,7 +1574,7 @@ async function withWebHostFixture(test, {
         set data(value) { data = value; this.writes++; },
       };
     },
-  };
+  });
   canvas.ownerDocument = document;
   mirror.ownerDocument = document;
 
@@ -1643,7 +1645,7 @@ function assertInputRestored(canvas, view) {
   assert.equal(canvas.tabIndex, -1);
   assert.equal(canvas.style.touchAction, "pan-y");
   assert.equal(canvas.style.cursor, "crosshair");
-  assert.equal(canvas.listenerCount("paste"), 0);
+  assert.equal(canvas.ownerDocument.listenerCount("paste"), 0);
   assert.equal(canvas.listenerCount("contextlost"), 0);
   assert.equal(canvas.listenerCount("contextrestored"), 0);
   assert.equal(view.listenerCount("resize"), 0);
@@ -1999,7 +2001,8 @@ async function testWebHostSignalInput() {
 
     host.sync_ime_model(0, 7, 0, "", 0, 0);
     const clipboardData = { getData: () => "hello" };
-    assert.equal(dispatch(canvas, "paste", { clipboardData }), false);
+    canvas.focus();
+    assert.equal(dispatch(canvas.ownerDocument, "paste", { clipboardData }), false);
     assert.deepEqual(calls, [["paste", "hello"]]);
 
     // The script keymap normalizes Shift+1 to the physical digit.
@@ -2634,7 +2637,7 @@ async function testPasteAcrossWebHostRestart() {
     const old = await start();
     sessions[0].host.sync_ime_model(1, 1, 0, "", 0, 0);
     canvas.focus();
-    assert.equal(dispatch(canvas, "paste"), false, "the active editor handled the paste event");
+    assert.equal(dispatch(document, "paste"), false,"the active editor handled the paste event");
     assert.equal(reads, 1);
     canvas.blur();
     assert.equal(document.activeElement, null);

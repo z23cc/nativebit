@@ -215,6 +215,7 @@ async function verify(browser, url, templatesJson, signal, forceTextarea, legacy
         Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
           readText: () => new Promise(resolve => { window.paste = resolve; }),
         } });
+        // Made up: a real paste carries its text, and only one without text is read late.
         document.activeElement.dispatchEvent(new ClipboardEvent("paste", { cancelable: true }));
       });
       await page.mouse.click(...b);

@@ -298,6 +298,9 @@ jobs:
       - name: Check DOM views beneath the canvas in WebKit
         run: node bench/web/verify_views.mjs
 
+      - name: Check who gets a paste in WebKit
+        run: node bench/web/verify_clipboard.mjs
+
       - name: Decode the catalog video in WebKit
         run: node bench/web/verify_video.mjs
 
@@ -490,6 +493,9 @@ jobs:
 
       - name: Check DOM views beneath the canvas
         run: node bench/web/verify_views.mjs
+
+      - name: Check who gets a paste
+        run: node bench/web/verify_clipboard.mjs
 
       - name: Decode the catalog video
         run: node bench/web/verify_video.mjs

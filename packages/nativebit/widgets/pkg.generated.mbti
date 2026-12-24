@@ -71,6 +71,8 @@ pub fn inspector_tree_label(@engine.InspectorNode) -> String
 
 pub fn match_entries(Array[RichEntry], String) -> Array[RichEntry]
 
+pub fn max_length(Int32, String) -> (String) -> String
+
 pub fn menu_action(UInt64, String, UInt32, shortcut_label? : String, disabled? : Bool, checked? : MenuMark) -> MenuItem
 
 pub fn menu_item_key(UInt64, UInt64) -> UInt64
@@ -86,6 +88,8 @@ pub fn menu_submenu(UInt64, String, UInt64, disabled? : Bool) -> MenuItem
 pub fn menu_submenu_anchor_key(UInt64, UInt64, UInt64) -> UInt64
 
 pub fn menu_update(MenuModel, MenuEvent, (UInt64) -> Array[MenuItem]) -> (MenuModel, MenuOutcome)
+
+pub fn min_length(Int32, String) -> (String) -> String
 
 pub fn mix_color(@nativebit.Color, @nativebit.Color, Int32) -> @nativebit.Color
 
@@ -106,6 +110,8 @@ pub fn pagination_items(Int32, Int32, siblings? : Int32) -> Array[PageItem]
 pub fn parse_color(String) -> @nativebit.Color?
 
 pub fn part_key(UInt64, UInt64) -> UInt64
+
+pub fn pattern(String, String) -> (String) -> String
 
 pub fn[T : @engine.TextLayoutPort] pdf_page(@pdf.PdfDocument, Float, Float, T, (Ui, @signal.Scope, @signal.NodeHandle) -> Unit, palette? : Palette) -> Unit raise @pdf.PdfError
 
@@ -142,6 +148,8 @@ pub fn tab_drop_index(Array[(Float, Float)], Int32, Float) -> Int32
 pub fn tree_update(TreeModel, TreeEvent, Array[TreeItem], UInt64) -> (TreeModel, TreeOutcome)
 
 pub fn words_for_language(() -> String) -> (WidgetText, String) -> String
+
+pub fn wrapped_chip_count(Array[Float], Float, Float, Int32, Float) -> Int32
 
 // Errors
 
@@ -1520,11 +1528,14 @@ pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, vi
 pub fn Ui::log_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, @terminal.LogBuffer, viewport_h~ : Double, row_h_pt? : Double, line_numbers? : Bool, timestamp? : (UInt64) -> String, include_line? : (@terminal.LogLine) -> Bool, palette? : AnsiPalette, filter? : () -> String, soft_wrap? : () -> Bool, live? : Bool) -> LogView
 pub fn Ui::master_detail(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> UInt64, () -> Unit, (UInt64) -> String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit, master_title? : () -> String, empty? : (@signal.Scope, @signal.NodeHandle) -> Unit, split_at? : Float, master_width? : Float, header? : Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::media_viewer(Self, @signal.Scope, UInt64, () -> Bool, () -> Array[MediaItem], () -> Int32, (Int32) -> Unit, (@signal.DismissReason) -> Unit, dismiss_on_outside? : Bool, cache? : @signal.ImageCache, max_side? : Int32, pixelated? : Bool) -> Bool
+pub fn Ui::max_length(Self, Int32) -> (String) -> String
+pub fn Ui::media_viewer(Self, @signal.Scope, UInt64, () -> Bool, () -> Array[MediaItem], () -> Int32, (Int32) -> Unit, (@signal.DismissReason) -> Unit, dismiss_on_outside? : Bool, cache? : @signal.ImageCache, max_side? : Int32) -> Bool
 pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, anchor_key? : UInt64, placement? : @engine.Placement, width? : Float, topmost? : Bool, on_close? : () -> Unit) -> Unit
 pub fn Ui::menu_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[Choice], @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, label? : String, width? : Float) -> MenuBar
 pub fn Ui::menu_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, enabled? : () -> Bool, variant? : ControlVariant, placement? : @engine.Placement, width? : Float, on_close? : () -> Unit) -> @signal.NodeHandle
 pub fn Ui::menu_word(Self, String) -> String
-pub fn Ui::multi_select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> Array[UInt64], (Array[UInt64]) -> Unit, @signal.Signal[SelectModel], parts? : SelectParts, placeholder? : String, search_label? : String, empty_label? : String, max_tags? : Int32, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
+pub fn Ui::min_length(Self, Int32) -> (String) -> String
+pub fn Ui::multi_select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> Array[UInt64], (Array[UInt64]) -> Unit, @signal.Signal[SelectModel], parts? : SelectParts, placeholder? : String, search_label? : String, empty_label? : String, max_tags? : Int32, enabled? : () -> Bool, visible_rows? : Int32, width? : Float, max_lines? : Int32) -> @signal.NodeHandle
 pub fn Ui::nav_list(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::nav_stack(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[UInt64], (Array[UInt64]) -> Unit, (UInt64) -> String, (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit, header? : Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::new(@signal.SceneDriver, @signal.Scope, palette? : Palette, metrics? : Metrics) -> Self
@@ -1536,6 +1547,7 @@ pub fn Ui::otp_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ()
 pub fn Ui::pagination(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Int32, () -> Int32, (Int32) -> Unit, siblings? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::panels(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[Panel], (Array[Panel]) -> Unit, (@signal.Scope, @signal.NodeHandle, Int32) -> Unit, on_commit? : (Array[Panel]) -> Unit, vertical? : Bool, enabled? : () -> Bool, label? : String, handle_pt? : Float, step_pt? : Float, page_pt? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::pdf_viewer(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> PdfBook, @signal.Signal[PdfPosition], height? : Float, open_url? : (String) -> Unit, print? : (@pdf.PreparedPdf) -> Unit) -> @signal.NodeHandle
+pub fn Ui::pattern(Self, String) -> (String) -> String
 pub fn Ui::placeholder(Self, @signal.Scope, @signal.NodeHandle, () -> String, color? : () -> @nativebit.Color) -> Unit
 pub fn Ui::popover(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, placement? : @engine.Placement, width? : () -> Float, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, topmost? : Bool, gap_pt? : Float, margin_pt? : Float, label? : String, fade_out? : @signal.WorkbenchExt, on_exit_done? : () -> Unit) -> Bool
 pub fn Ui::positioned_text(Self, @signal.Scope, @signal.NodeHandle, UInt64, PositionedPage, on_reveal? : (@nativebit.Rect) -> Unit) -> PositionedText
@@ -1584,7 +1596,7 @@ pub fn Ui::tab_strip(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ()
 pub fn Ui::table(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[TableColumn], Int32, (Int32, Int32) -> String, footer? : (Int32) -> String, action? : (Int32) -> Unit, action_label? : String, striped? : Bool, enabled? : () -> Bool, label? : String) -> @signal.NodeHandle
 pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, vertical? : Bool, gap? : Float, focusable? : Bool) -> @signal.NodeHandle
 pub fn Ui::tag(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, on_remove? : () -> Unit, tone? : Tone, enabled? : () -> Bool) -> @signal.NodeHandle
-pub fn Ui::tag_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[Choice], (UInt64) -> Unit, tone? : Tone, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::tag_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[Choice], (UInt64) -> Unit, tone? : Tone, enabled? : () -> Bool, max_lines? : Int32) -> @signal.NodeHandle
 pub fn Ui::terminal_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @terminal.Terminal, viewport_h~ : Double, on_input~ : (Bytes) -> Unit, on_resize~ : (Int32, Int32) -> Unit, shortcut? : (@signal.KeyInput) -> (() -> Unit)?, option_as_meta? : () -> Bool, palette? : AnsiPalette, motion? : @signal.WorkbenchExt) -> LogView
 pub fn Ui::terminal_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, @terminal.Terminal, viewport_h~ : Double, row_h_pt? : Double, palette? : AnsiPalette) -> LogView
 pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
@@ -1683,6 +1695,9 @@ pub enum WidgetText {
   PreviousOptions
   NextOptions
   Required
+  PatternMismatch
+  TooShort(Int32)
+  TooLong(Int32)
   InvalidNumber
   InvalidDate
   Decrease(String)

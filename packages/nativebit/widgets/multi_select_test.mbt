@@ -615,6 +615,68 @@ test "multi select wraps chips and grows while the popup stays anchored" {
 }
 
 ///|
+test "backspace on the last visible chip focuses the visible one before it" {
+  let f = fx(w=170.0)
+  let tags = f.scope.signal(
+    Array::makei(15, i => @widgets.Choice::new((i + 1).to_uint64(), "T\{i + 1}")),
+  )
+  f.ui.tag_group(
+    f.scope,
+    f.root,
+    80UL,
+    "Tags",
+    () => tags.get(),
+    k => tags.update(all => all.filter(t => t.key != k)),
+    max_lines=1,
+  )
+  |> ignore
+  f.frame()
+  f.frame()
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(tag_key(80UL, 1UL)))
+  f.step_key(@engine.vk_right)
+  assert_true(f.on(tag_key(80UL, 2UL)))
+  f.step_key(@engine.vk_backspace)
+  assert_true(f.on(tag_key(80UL, 1UL)))
+  assert_eq(tags.get().length(), 14)
+}
+
+///|
+test "wrapped multi select keeps inner space around its chips" {
+  let f = layered_fx()
+  let selected = f.scope.signal([1UL, 2UL, 3UL])
+  let model = f.scope.signal(@widgets.SelectModel::closed())
+  let trigger = f.ui.multi_select(
+    f.scope,
+    f.root,
+    50UL,
+    "Fruit",
+    () => multi_options(),
+    () => selected.get(),
+    ks => selected.set(ks),
+    model,
+    max_tags=3,
+    width=140.0,
+  )
+  f.frame()
+  f.frame()
+  let box = f.scene().abs_rect(trigger.id()).unwrap()
+  // The tag chip of the first option sits inside the field, not on its border.
+  let first = f
+    .scene()
+    .find_unique_by_key(
+      @widgets.part_key(@widgets.part_key(50UL, 0x54414700UL), 1UL),
+    )
+  assert_true(first.is_present())
+  let r = f.scene().abs_rect(first).unwrap()
+  assert_true(
+    r.y > box.y + 2.0 && r.y + r.h < box.y + box.h - 2.0,
+    msg="chip inset",
+  )
+}
+
+///|
 test "Backspace edits the search query before removing a selected option" {
   let t = multi_fixture([1UL, 2UL])
   let f = t.f

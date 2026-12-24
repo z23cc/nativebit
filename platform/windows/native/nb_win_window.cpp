@@ -180,10 +180,14 @@ void nb_bump_metrics_gen(NbWinWindowContext *win) {
   win->metrics_gen.store(g);
 }
 
+void nb_emit_origin(NbWinWindowContext *win);
+
 void nb_emit_viewport(NbWinWindowContext *win) {
   nb_win_ledger_push_signal(
       win->app, win->window_id, 4U, static_cast<uint32_t>(win->width_px),
       static_cast<float>(win->height_px), win->scale_factor, false);
+  // A window that was never moved still reports where it is.
+  nb_emit_origin(win);
 }
 
 // HostSignal 6 (WindowMoved): the client origin in screen logical points, so a
@@ -400,7 +404,7 @@ bool nb_sync_metrics(NbWinWindowContext *win, bool emit) {
   win->scale_factor = s;
   if (changed) nb_bump_metrics_gen(win);
   if (changed && emit) nb_emit_viewport(win);
-  if ((changed || moved) && emit) nb_emit_origin(win);
+  if (moved && !changed && emit) nb_emit_origin(win);
   if (moved && !changed) {
     nb_win_tsf_on_window_moved(win);
     nb_win_uia_on_window_moved(win);

@@ -155,6 +155,34 @@ test "a dismissed toast leaves with motion, then the gap closes" {
 }
 
 ///|
+test "an update while leaving cancels the exit and the spring runs at 140 ms" {
+  let f = layered_fx()
+  let ext = @signal.WorkbenchExt::new(f.driver)
+  let toasts = @widgets.Toasts::new(f.scope)
+  assert_true(f.ui.toast_stack(f.scope, 70UL, toasts, motion=ext))
+  assert_true(ext.install())
+  let id = toasts.push(@widgets.ToastSpec::new("Old", duration_ms=0))
+  f.at_ms(1000UL)
+  f.at_ms(1600UL)
+  f.at_ms(2200UL)
+  f.click_key(@widgets.part_key(toast_card_key(id), 0x434C4F53UL))
+  f.at_ms(2300UL)
+  assert_eq(toasts.visible(), [id])
+  // At 140 ms into the exit the card is still there, on its spring.
+  f.at_ms(2440UL)
+  assert_eq(toasts.visible(), [id])
+  assert_true(f.scene().has_active_springs())
+  // An update now brings it back with the new text, and it stays.
+  assert_true(toasts.update(id, @widgets.ToastSpec::new("New", duration_ms=0)))
+  f.at_ms(2600UL)
+  assert_eq(toasts.visible(), [id])
+  let texts = input_scene_text(f.scene(), f.scene().root_id())
+  assert_true(texts.iter().any(t => t == "New"), msg="updated text")
+  f.at_ms(3400UL)
+  assert_eq(toasts.visible(), [id])
+}
+
+///|
 test "reduced motion removes a dismissed toast at once" {
   let f = layered_fx()
   let ext = @signal.WorkbenchExt::new(f.driver)

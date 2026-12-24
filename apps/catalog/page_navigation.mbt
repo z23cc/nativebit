@@ -101,9 +101,6 @@ fn navigation_page(
         },
       )
       |> ignore
-      // In the catalog the driver has no host window; a real host reports the
-      // origin with WindowMoved, and the drop point arrives in screen points.
-      ui.driver.set_screen_origin(Some((120.0, 80.0)))
     },
   )
   d.section(

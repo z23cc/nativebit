@@ -58,6 +58,67 @@ test "stepper says the current step in words and opens enabled steps only" {
 }
 
 ///|
+test "stepper folds five wide names at 360 and unfolds for shorter ones" {
+  let f = fx(w=360.0)
+  let names = f.scope.signal([
+    @widgets.Step::new(1UL, "第一步结算"),
+    @widgets.Step::new(2UL, "第二步结算"),
+    @widgets.Step::new(3UL, "第三步结算"),
+    @widgets.Step::new(4UL, "第四步结算"),
+    @widgets.Step::new(5UL, "第五步结算"),
+  ])
+  f.ui.stepper(f.scope, f.root, 90UL, "Checkout", () => names.get(), () => 1)
+  |> ignore
+  f.frame()
+  f.frame()
+  f.frame()
+  let texts = input_scene_text(f.scene(), f.scene().root_id())
+  assert_true(
+    texts.iter().any(t => t.has_prefix("Step 2 of 5")),
+    msg="folded wide names",
+  )
+  assert_true(
+    f
+    .ax()
+    .iter()
+    .any(r => r.label.contains("Step 2 of 5") || r.value.contains("Step 2 of 5")),
+    msg="folded text reaches the screen reader",
+  )
+  names.set([
+    @widgets.Step::new(1UL, "A"),
+    @widgets.Step::new(2UL, "B"),
+    @widgets.Step::new(3UL, "C"),
+  ])
+  f.frame()
+  f.frame()
+  f.frame()
+  assert_true(f.scene().find_unique_by_key(step_body(1UL)).is_present())
+  let texts = input_scene_text(f.scene(), f.scene().root_id())
+  assert_false(
+    texts.iter().any(t => t.has_prefix("Step 2 of 5")),
+    msg="unfolded again",
+  )
+}
+
+///|
+test "the current step keeps its place with an error" {
+  let f = fx(w=800.0)
+  let steps = () => {
+    [
+      @widgets.Step::new(1UL, "Cart"),
+      @widgets.Step::new(2UL, "Payment", error=true),
+      @widgets.Step::new(3UL, "Done"),
+    ]
+  }
+  f.ui.stepper(f.scope, f.root, 90UL, "Checkout", steps, () => 1) |> ignore
+  f.frame()
+  assert_eq(@widgets.step_state(1, 1, false, true), @widgets.Current)
+  assert_eq(f.ax_by_key(step_body(2UL)).label, "Payment, error, current step")
+  let texts = input_scene_text(f.scene(), f.scene().root_id())
+  assert_true(texts.iter().any(t => t == "!"), msg="error mark")
+}
+
+///|
 test "stepper without on_open takes no input and folds when there is no room" {
   let f = fx(w=220.0)
   f.ui.stepper(f.scope, f.root, 90UL, "Checkout", () => wizard_steps(), () => 1)

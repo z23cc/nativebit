@@ -307,18 +307,26 @@ fn Ui::toast_card(
   let dismiss = () => toasts.dismiss(id)
   let leaving = sc.signal(false)
   let exit_timer = self.driver.timer(sc, dismiss)
+  let mut leaving_round = -1
   // With motion, a dismissal first plays the exit, then removes the toast; an action
   // cannot run twice because every press checks `leaving` first.
   let exit = () => {
     guard !leaving.peek() else { return }
     match motion {
       Some(ext) if !ext.reduced_motion() => {
+        leaving_round = entry().round
         leaving.set(true)
         exit_timer.start(280)
       }
       _ => dismiss()
     }
   }
+  sc.effect(() => {
+    if leaving.get() && entry().round != leaving_round {
+      leaving.set(false)
+      exit_timer.stop()
+    }
+  })
   let card = self.new_box(sc, key)
   card.bind_layout(() => {
     let n = depth()

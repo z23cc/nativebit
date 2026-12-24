@@ -1695,6 +1695,7 @@ pub fn[P : IconPort] Scene::resolve_icons_with_port(Self, P) -> Unit
 pub fn Scene::resolve_keymap_dispatch(Self, UInt32) -> KeymapMatch
 pub fn Scene::resolved_icon_id(Self, StableId) -> UInt32?
 pub fn Scene::resolved_paint(Self, StableId) -> PaintProps?
+pub fn Scene::reveal(Self, StableId) -> Unit
 pub fn Scene::reveal_virtual_list_row(Self, StableId, Int32) -> Bool
 pub fn Scene::root_id(Self) -> StableId
 pub fn Scene::scroll_content(Self, StableId) -> (Double, Double)

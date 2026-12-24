@@ -58,6 +58,25 @@ pub fn Ui::tour(
     }
     step.set(next)
   }
+  let prev_mounted = (from : Int32) => {
+    let mut found : Int32? = None
+    for i, stop in steps() {
+      if i < from && mounted(stop) {
+        found = Some(i)
+      }
+    }
+    found
+  }
+  let mut saved_focus = @engine.StableId::invalid()
+  sc.effect(() => {
+    if step.get() is Some(_) && saved_focus == @engine.StableId::invalid() {
+      saved_focus = self.scene().focused_id()
+    }
+    if step.get() is None && saved_focus != @engine.StableId::invalid() {
+      self.driver.focus_id(saved_focus) |> ignore
+      saved_focus = @engine.StableId::invalid()
+    }
+  })
   // A step that opens on a missing target is skipped at once.
   sc.effect(() => {
     guard step.get() is Some(i) else { return }
@@ -83,10 +102,18 @@ pub fn Ui::tour(
       let all = steps()
       guard all.get(i) is Some(stop) && mounted(stop) else { return }
       let target = stop.target
-      // Scroll the target into view where it can take focus; the card then takes over.
-      self.driver.focus_id(target.id()) |> ignore
-      let pad : Float = 6.0
+      self.scene().reveal(target.id())
       let rect = self.driver.watch_window_rect(target)
+      let hole = () => {
+        let r = rect()
+        let (vw, vh) = self.driver.watch_viewport()
+        (
+          (r.x - 6.0).max(0.0),
+          (r.y - 6.0).max(0.0),
+          ((r.x + r.w + 6.0).min(vw) - (r.x - 6.0).max(0.0)).max(0.0),
+          ((r.y + r.h + 6.0).min(vh) - (r.y - 6.0).max(0.0)).max(0.0),
+        )
+      }
       let dim_paint = () => {
         Some({
           ..@engine.PaintStyle::default(),
@@ -99,7 +126,6 @@ pub fn Ui::tour(
         () => true,
         @signal.LayerSpec::new(
           dim_key,
-          topmost=true,
           modal=locked,
           passive=!locked,
           placement=ViewportOffset(0.0, 0.0),
@@ -119,37 +145,46 @@ pub fn Ui::tour(
             child : @signal.Scope,
             parent : @signal.NodeHandle,
             k : UInt64,
-            layout : @engine.LayoutStyle,
+            layout : () -> @engine.LayoutStyle,
           ) => {
-            let box = self.add_box(child, parent, k, layout~)
+            let box = self.add_box(child, parent, k)
+            box.bind_layout(layout)
             box.bind_paint(dim_paint)
             box
           }
-          dim(
-            ls,
-            root,
-            part_key(dim_key, 0x54554C31UL),
-            @engine.LayoutStyle::default().with_h(Pt((rect().y - pad).max(0.0))),
-          )
+          dim(ls, root, part_key(dim_key, 0x54554C31UL), () => {
+            ..@engine.LayoutStyle::default().with_h(Pt(hole().1)),
+            flex_shrink: 0.0,
+          })
           |> ignore
           let mid = self.add_box(ls, root, part_key(dim_key, 0x54554C32UL))
           mid.bind_layout(() => {
-            ..@engine.LayoutStyle::default().with_h(Pt(rect().h + pad * 2.0)),
+            ..@engine.LayoutStyle::default().with_h(Pt(hole().3)),
             direction: Row,
             flex_shrink: 0.0,
           })
-          dim(
-            ls,
-            mid,
-            part_key(dim_key, 0x54554C33UL),
-            @engine.LayoutStyle::default().with_w(Pt((rect().x - pad).max(0.0))),
-          )
-          |> ignore
+          let side = (first : Bool) => {
+            () => {
+              let (hx, _, hw, _) = hole()
+              let (vw, _) = self.driver.watch_viewport()
+              let outer = (vw - hx - hw).max(0.0)
+              let w = if (self.driver.direction(sc) is Rtl) == first {
+                outer
+              } else {
+                hx
+              }
+              {
+                ..@engine.LayoutStyle::default().with_w(Pt(w)),
+                flex_shrink: 0.0,
+              }
+            }
+          }
+          dim(ls, mid, part_key(dim_key, 0x54554C33UL), side(true)) |> ignore
           let ring = self.add_box(ls, mid, part_key(dim_key, 0x54554C34UL))
           ring.bind_layout(() => {
             ..@engine.LayoutStyle::default()
-            .with_w(Pt(rect().w + pad * 2.0))
-            .with_h(Pt(rect().h + pad * 2.0)),
+            .with_w(Pt(hole().2))
+            .with_h(Pt(hole().3)),
             flex_shrink: 0.0,
             border_width: 2.0,
           })
@@ -160,12 +195,8 @@ pub fn Ui::tour(
               radius: @nb.Corners::all(self.metrics.get().radius(Md)),
             })
           })
-          dim(ls, mid, part_key(dim_key, 0x54554C35UL), {
-            ..@engine.LayoutStyle::default(),
-            flex_grow: 1.0,
-          })
-          |> ignore
-          dim(ls, root, part_key(dim_key, 0x54554C36UL), {
+          dim(ls, mid, part_key(dim_key, 0x54554C35UL), side(false)) |> ignore
+          dim(ls, root, part_key(dim_key, 0x54554C36UL), () => {
             ..@engine.LayoutStyle::default(),
             flex_grow: 1.0,
           })
@@ -199,17 +230,9 @@ pub fn Ui::tour(
             wrap=true,
           )
           |> ignore
-          let foot = self.add_box(cs, panel, part_key(key, 0x54554654UL))
-          foot.bind_layout(() => {
-            ..@engine.LayoutStyle::default(),
-            direction: Row,
-            align_items: Center,
-            gap: self.metrics.get().space(Sm),
-            flex_shrink: 0.0,
-          })
           let progress = self.add_text(
             cs,
-            foot,
+            panel,
             part_key(key, 0x54555047UL),
             () => {
               let n = steps().length()
@@ -217,16 +240,24 @@ pub fn Ui::tour(
             },
             size=m => m.label_size_pt,
             color=p => p.text_muted,
-            layout={ ..@engine.LayoutStyle::default(), flex_grow: 1.0, },
           )
           self.driver.set_ax_hidden(progress, true) |> ignore
-          if i > 0 {
+          let foot = self.add_box(cs, panel, part_key(key, 0x54554654UL))
+          foot.bind_layout(() => {
+            ..@engine.LayoutStyle::default(),
+            direction: Row,
+            align_items: Center,
+            justify_content: End,
+            gap: self.metrics.get().space(Sm),
+            flex_shrink: 0.0,
+          })
+          if prev_mounted(i) is Some(prev) {
             self.button(
               cs,
               foot,
               part_key(key, 0x5455424BUL),
               () => self.word(Back, "Back"),
-              () => step.set(Some(i - 1)),
+              () => step.set(Some(prev)),
               variant=Ghost,
             )
             |> ignore
@@ -264,6 +295,9 @@ pub fn Ui::tour(
           }
         },
         dismiss_on_outside=false,
+        topmost=true,
+        gap_pt=12.0,
+        restore_focus=false,
         label=stop.title,
       )
       |> ignore

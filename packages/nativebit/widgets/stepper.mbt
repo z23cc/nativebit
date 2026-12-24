@@ -44,12 +44,12 @@ pub fn step_state(
 ) -> StepState {
   if disabled {
     Disabled
+  } else if index == current {
+    Current
   } else if error {
     Error
   } else if index < current {
     Done
-  } else if index == current {
-    Current
   } else {
     Open
   }
@@ -115,15 +115,19 @@ pub fn Ui::stepper(
       flex_shrink: 1.0,
     })
     |> ignore
-    row.write_layout({
-      ..@engine.LayoutStyle::default(),
-      direction: Column,
-      align_items: Start,
-      flex_shrink: 0.0,
-      gap: 0.0,
-    })
-    |> ignore
   }
+  row.write_layout({
+    ..@engine.LayoutStyle::default(),
+    direction: if vertical {
+      Column
+    } else {
+      Row
+    },
+    align_items: Start,
+    flex_shrink: 0.0,
+    gap: 0.0,
+  })
+  |> ignore
   self.driver.set_ax_role(root, Some(List)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
   if on_open is Some(_) {
@@ -133,19 +137,29 @@ pub fn Ui::stepper(
       roving_horizontal(row) |> ignore
     }
   }
-  // Estimated room: a mark, the longest name and a share of every other step.
+  let body_widths : Map[UInt64, () -> Float] = Map([])
+  let body_slots = sc.signal(0)
   let need = () => {
-    let m = self.metrics.peek()
     let mut w : Float = 0.0
-    for s in source.peek() {
-      w = w +
-        34.0 +
-        Float::from_int(s.label.length()) * m.font_size_pt * 0.62 +
-        m.space(Lg)
+    let all = source.get()
+    for i, s in all {
+      match body_widths.get(s.key) {
+        Some(read) if read() > 0.0 => {
+          w = w + read()
+          if i + 1 < all.length() {
+            w = w + 28.0 + self.metrics.peek().space(Sm)
+          }
+        }
+        _ => return (0.0 : Float)
+      }
     }
     w
   }
   fold.ask(() => need())
+  sc.effect(() => {
+    source.get() |> ignore
+    body_widths.clear()
+  })
   let short = sc.memo(() => !vertical && room() is Some(w) && w + 0.5 < need())
   let mark_key = part_key(key, 0x5354454DUL)
   @signal.for_each_in(
@@ -182,7 +196,6 @@ pub fn Ui::stepper(
           color=p => p.text_primary,
           layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
         )
-        self.driver.set_ax_hidden(text, true) |> ignore
         text
       } else {
         let index = s.memo(() => {
@@ -212,6 +225,7 @@ pub fn Ui::stepper(
           }
         })
         let body = self.add_box(s, host, part_key(scoped, 0x53544244UL))
+        self.track_width(body_widths, body_slots, k, body)
         body.bind_layout(() => {
           let m = self.metrics.get()
           {
@@ -242,6 +256,12 @@ pub fn Ui::stepper(
             Disabled => (p.bg_surface, p.border)
             Open => (p.bg_surface, p.text_muted)
           }
+          let border = if state() is Current &&
+            step() is Some({ error: true, .. }) {
+            p.text_error
+          } else {
+            border
+          }
           Some({
             ..@engine.PaintStyle::default(),
             bg: if enabled() {
@@ -258,18 +278,18 @@ pub fn Ui::stepper(
           mark,
           part_key(scoped, 0x5354474CUL),
           () => {
-            match state() {
-              Done => "✓"
-              Error => "!"
+            match (step() is Some({ error: true, .. }), state()) {
+              (true, _) => "!"
+              (_, Done) => "✓"
               _ => "\{index.get() + 1}"
             }
           },
           size=m => m.label_size_pt,
           color=p => {
-            match state() {
-              Done => p.bg_surface
-              Current => p.accent
-              Error => p.text_error
+            match (step() is Some({ error: true, .. }), state()) {
+              (true, _) => p.text_error
+              (_, Done) => p.bg_surface
+              (_, Current) => p.accent
               _ => p.text_muted
             }
           },
@@ -337,11 +357,18 @@ pub fn Ui::stepper(
         }
         self.bind_ax_label(s, body, () => {
           let name = step().map(s2 => s2.label).unwrap_or("")
-          match state() {
-            Current => self.word(CurrentStep(name), "\{name}, current step")
-            Done => self.word(DoneStep(name), "\{name}, completed")
-            Error => self.word(ErrorStep(name), "\{name}, error")
-            _ => name
+          if state() is Current && step() is Some({ error: true, .. }) {
+            self.word(
+              CurrentStep(self.word(ErrorStep(name), "\{name}, error")),
+              "\{name}, error, current step",
+            )
+          } else {
+            match state() {
+              Current => self.word(CurrentStep(name), "\{name}, current step")
+              Done => self.word(DoneStep(name), "\{name}, completed")
+              Error => self.word(ErrorStep(name), "\{name}, error")
+              _ => name
+            }
           }
         })
         s.effect(() => {

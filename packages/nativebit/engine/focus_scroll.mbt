@@ -36,6 +36,13 @@ fn focus_shift(a : Float, size : Float, view : Float) -> Double {
 }
 
 ///|
+pub fn Scene::reveal(self : Scene, id : StableId) -> Unit {
+  if self.is_valid(id) {
+    self.reveal_focus(id)
+  }
+}
+
+///|
 /// A hidden node keeps the focus, so showing it again gives the focus back. A disabled one loses it.
 fn Scene::focus_disabled(self : Scene, id : StableId) -> Bool {
   let mut slot = id.idx

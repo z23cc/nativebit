@@ -1355,9 +1355,53 @@ static void timing(int64_t app) {
   }
 }
 
+// After show, exactly one WindowMoved (signal 6) reports the client origin in
+// screen points: ClientToScreen divided by the window display's scale.
+static void origin_after_show() {
+  auto app = nb_host_app_create_warp();
+  CHECK(app);
+  auto handle = nb_host_window_create(app, nullptr, 0, 320, 200);
+  auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
+  CHECK(win && win->hwnd);
+  nb_host_window_show(handle);
+  uint8_t buf[8192];
+  const int32_t n = nb_host_poll_events(app, 0, buf, sizeof(buf));
+  CHECK(n > 0);
+  int found = 0;
+  float gotX = 0, gotY = 0;
+  for (int32_t off = 0; off + 32 <= n;) {
+    uint16_t kind = 0, len = 0;
+    std::memcpy(&kind, buf + off, 2);
+    std::memcpy(&len, buf + off + 2, 2);
+    CHECK(len >= 32);
+    if (kind == 4) {
+      uint32_t skind = 0, bits = 0;
+      std::memcpy(&skind, buf + off + 16, 4);
+      if (skind == 6) {
+        std::memcpy(&bits, buf + off + 20, 4);
+        std::memcpy(&gotY, buf + off + 24, 4);
+        std::memcpy(&gotX, &bits, 4);
+        ++found;
+      }
+    }
+    off += len;
+  }
+  POINT pt{};
+  CHECK(ClientToScreen(win->hwnd, &pt));
+  const float s = win->scale_factor > 0.0f ? win->scale_factor : 1.0f;
+  std::printf("WIN_ORIGIN want=%.2f,%.2f got=%.2f,%.2f found=%d\n",
+              pt.x / s, pt.y / s, gotX, gotY, found);
+  CHECK(found == 1);
+  CHECK(std::fabs(gotX - pt.x / s) < 0.51f && std::fabs(gotY - pt.y / s) < 0.51f);
+  nb_host_window_destroy(handle);
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && std::string(argv[1]) == "--background") return background();
-  if (argc == 1) popup_coordinates();
+  if (argc == 1) {
+    origin_after_show();
+    popup_coordinates();
+  }
   wchar_t runner[64]{};
   bool hosted = GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT", runner, 64) &&
                 wcscmp(runner, L"github-hosted") == 0;

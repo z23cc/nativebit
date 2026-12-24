@@ -169,6 +169,15 @@ test "form rules report through the field error and the widget language" {
 }
 
 ///|
+test "length messages name the count in English" {
+  let f = fx()
+  assert_eq(f.ui.min_length(3)("ab"), "Enter at least 3 characters")
+  assert_eq(f.ui.max_length(2)("abc"), "Enter at most 2 characters")
+  assert_eq(@widgets.min_length(3, "")("ab"), "Enter at least 3 characters")
+  assert_eq(@widgets.max_length(2, "")("abc"), "Enter at most 2 characters")
+}
+
+///|
 test "disposing the form scope prevents submission of a valid draft" {
   let f = fx()
   let sc = f.scope.child()

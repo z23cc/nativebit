@@ -230,6 +230,35 @@ int main(void) {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)win;
     nb_host_window_show(win);
     for (int i=0; i<20; ++i) tick();
+    // WindowMoved (signal 6) reports the content origin in screen points,
+    // exactly once per move, matching the view's own screen conversion.
+    [ctx.nsWindow setFrameOrigin:NSMakePoint(300, 200)];
+    for (int i=0; i<20; ++i) tick();
+    {
+      NSRect content = [ctx.nsWindow contentRectForFrameRect:ctx.nsWindow.frame];
+      CGFloat primaryH = NSMaxY(NSScreen.screens.firstObject.frame);
+      float wantX = (float)content.origin.x;
+      float wantY = (float)(primaryH - NSMaxY(content));
+      int found = 0;
+      float gotX = 0, gotY = 0;
+      for (NSNumber *k in [ctx.app.eventGroups.allKeys
+               sortedArrayUsingSelector:@selector(compare:)]) {
+        NSData *data = ctx.app.eventGroups[k].wireBytes;
+        const uint8_t *p = data.bytes;
+        if (data.length < 32 || p[0] != 4) continue;
+        uint32_t skind = 0;
+        memcpy(&skind, p + 16, 4);
+        if (skind != 6) continue;
+        uint32_t bits = 0;
+        memcpy(&bits, p + 20, 4);
+        memcpy(&gotY, p + 24, 4);
+        memcpy(&gotX, &bits, 4);
+        found++;
+      }
+      printf("POPUP_ORIGIN want=%.1f,%.1f got=%.1f,%.1f found=%d\n",
+             wantX, wantY, gotX, gotY, found);
+      assert(found >= 1 && fabsf(gotX - wantX) < 0.51f && fabsf(gotY - wantY) < 0.51f);
+    }
     int32_t wh[2]; float scale;
     assert(nb_host_window_get_metrics(win,wh,&scale));
     float x = wh[0]/scale + 10;

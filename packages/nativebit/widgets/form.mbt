@@ -165,7 +165,7 @@ fn required_with(message : () -> String) -> (String) -> String {
 pub fn min_length(min : Int32, message : String) -> (String) -> String {
   min_length_with(min, () => {
     if message.is_empty() {
-      "Too short"
+      "Enter at least \{min.max(0)} characters"
     } else {
       message
     }
@@ -175,7 +175,9 @@ pub fn min_length(min : Int32, message : String) -> (String) -> String {
 ///|
 /// A minimum-length validator that follows the widget language.
 pub fn Ui::min_length(self : Ui, min : Int32) -> (String) -> String {
-  min_length_with(min, () => self.word(TooShort(min.max(0)), "Too short"))
+  min_length_with(min, () => {
+    self.word(TooShort(min.max(0)), "Enter at least \{min.max(0)} characters")
+  })
 }
 
 ///|
@@ -190,7 +192,7 @@ fn min_length_with(min : Int32, message : () -> String) -> (String) -> String {
 pub fn max_length(max : Int32, message : String) -> (String) -> String {
   max_length_with(max, () => {
     if message.is_empty() {
-      "Too long"
+      "Enter at most \{max.max(0)} characters"
     } else {
       message
     }
@@ -200,7 +202,9 @@ pub fn max_length(max : Int32, message : String) -> (String) -> String {
 ///|
 /// A maximum-length validator that follows the widget language.
 pub fn Ui::max_length(self : Ui, max : Int32) -> (String) -> String {
-  max_length_with(max, () => self.word(TooLong(max.max(0)), "Too long"))
+  max_length_with(max, () => {
+    self.word(TooLong(max.max(0)), "Enter at most \{max.max(0)} characters")
+  })
 }
 
 ///|

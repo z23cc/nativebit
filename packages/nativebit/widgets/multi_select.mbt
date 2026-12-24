@@ -155,6 +155,45 @@ pub fn wrapped_chip_count(
 /// The group is one Tab stop: Left and Right walk the chips in reading order (mirrored in
 /// RTL), Backspace and Delete remove the focused one and focus goes to the next, or to the
 /// one before when it was the last. AX: a `Group` named `label`.
+
+///|
+fn drop_stale_widths(
+  widths : Map[UInt64, () -> Float],
+  live : Array[UInt64],
+) -> Unit {
+  let stale = widths
+    .iter()
+    .filter(pair => live.search_by(v => v == pair.0) is None)
+    .map(pair => pair.0)
+    .to_array()
+  for k in stale {
+    widths.remove(k)
+  }
+}
+
+///|
+
+///|
+fn Ui::track_width(
+  self : Ui,
+  widths : Map[UInt64, () -> Float],
+  slots : @signal.Signal[Int32],
+  key : UInt64,
+  node : @signal.NodeHandle,
+) -> Unit {
+  let rect = self.driver.watch_layout(node)
+  let mut last : Float = 0.0
+  widths[key] = () => {
+    let w = rect().w
+    if w > 0.0 {
+      last = w
+    }
+    last
+  }
+  slots.update(n => n + 1)
+}
+
+///|
 pub fn Ui::tag_group(
   self : Ui,
   sc : @signal.Scope,
@@ -221,6 +260,7 @@ pub fn Ui::tag_group(
     all.iter().take(n).map(t => t.key).to_array()
   })
   let hidden = () => source.get().length() - visible.get().length()
+  sc.effect(() => drop_stale_widths(widths, source.get().map(t => t.key)))
   let badge_key = part_key(key, 0x54474244UL)
   let focus_tag = (k : UInt64) => {
     if nodes.get(k) is Some(tag) {
@@ -262,16 +302,18 @@ pub fn Ui::tag_group(
     },
     (child, k) => {
       if k == badge_key {
-        let text = self.new_text(
+        self.new_text(
           child,
           0UL,
           () => "+\{hidden()}",
           size=m => m.label_size_pt,
           color=p => p.text_muted,
-          layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
+          layout={
+            ..@engine.LayoutStyle::default(),
+            flex_shrink: 0.0,
+            margin_t: 5.0,
+          },
         )
-        self.driver.set_ax_hidden(text, true) |> ignore
-        text
       } else {
         let mut last = ""
         let find = () => source.get().iter().find_first(t => t.key == k)
@@ -287,14 +329,14 @@ pub fn Ui::tag_group(
           },
           tone,
           Some(() => {
-            let all = source.peek()
-            if all.search_by(t => t.key == k) is Some(i) {
-              let near = match all.get(i + 1) {
+            let shown = visible.get()
+            if shown.search_by(v => v == k) is Some(i) {
+              let near = match shown.get(i + 1) {
                 Some(t) => Some(t)
-                None => all.get(i - 1)
+                None => shown.get(i - 1)
               }
               if near is Some(t) {
-                focus_tag(t.key)
+                focus_tag(t)
               }
             }
             on_remove(k)
@@ -304,16 +346,7 @@ pub fn Ui::tag_group(
           true,
         )
         nodes[k] = node
-        let rect = self.driver.watch_layout(node)
-        let mut last_w : Float = 0.0
-        widths[k] = () => {
-          let w = rect().w
-          if w > 0.0 {
-            last_w = w
-          }
-          last_w
-        }
-        slots.update(n => n + 1)
+        self.track_width(widths, slots, k, node)
         // The last measured width stays: a folded chip has no layout to measure,
         // and forgetting it would unfold the group again on the next frame.
         child.on_cleanup(() => nodes.remove(k))
@@ -508,6 +541,9 @@ pub fn Ui::multi_select(
       border_width: 1.0,
       pad_l: m.space(Xs),
       pad_r: m.space(Md),
+      // The same inner space above and below the chips as on one line.
+      pad_t: ((m.control_h() - (m.label_size_pt + 12.0)) / 2.0).max(2.0),
+      pad_b: ((m.control_h() - (m.label_size_pt + 12.0)) / 2.0).max(2.0),
     }
   })
   let style = () => self.palette.get().input_style(disabled=!enabled())
@@ -547,6 +583,7 @@ pub fn Ui::multi_select(
     let n = wrapped_chip_count(ws, strip_room().w, 4.0, max_lines, 40.0)
     all.iter().take(n).to_array()
   })
+  sc.effect(() => drop_stale_widths(chip_widths, named.get()))
   @signal.show_in(sc, strip, () => named.get().is_empty(), child => {
     let text = self.new_text(
       child,
@@ -576,16 +613,7 @@ pub fn Ui::multi_select(
       enabled,
       false,
     )
-    let rect = self.driver.watch_layout(node)
-    let mut last_w : Float = 0.0
-    chip_widths[k] = () => {
-      let w = rect().w
-      if w > 0.0 {
-        last_w = w
-      }
-      last_w
-    }
-    chip_slots.update(n => n + 1)
+    self.track_width(chip_widths, chip_slots, k, node)
     node
   })
   let more = () => named.get().length() - shown_chips.get().length()

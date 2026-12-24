@@ -16,6 +16,7 @@ fn read_states(r : Reader) -> Graph raise Refused {
     } else {
       text
     }
+    guard node.label.length() <= max_label else { raise Refused }
     described[i] = ()
   }
   for ;; {
@@ -79,7 +80,9 @@ fn read_states(r : Reader) -> Graph raise Refused {
     if r.take("-->") {
       let to = g.read_state(r, "end")
       let label = r.told()
-      guard g.edges.length() < max_links else { raise Refused }
+      guard g.edges.length() + g.notes.length() < max_links else {
+        raise Refused
+      }
       g.edges.push({ from, to, label, pen: Solid, start: Plain, end: Arrow, })
     } else {
       describe(from, r.told())
@@ -155,7 +158,13 @@ fn Graph::state(self : Graph, name : String) -> Int32 raise Refused {
   })
   guard self.nodes.length() <= max_nodes + max_groups else { raise Refused }
   if parent >= 0 {
-    guard parent != i && !self.is_within(parent, i) else { raise Refused }
+    // No state is in itself, and none too deep.
+    let mut at = parent
+    for _ in 0..<max_depth {
+      guard at != i else { raise Refused }
+      at = if at < 0 { at } else { self.nodes[at].parent }
+    }
+    guard at < 0 else { raise Refused }
     self.nodes[i].parent = parent
   }
   i

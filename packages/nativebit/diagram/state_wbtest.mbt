@@ -102,6 +102,17 @@ test "the last permitted state diagram is shown and a larger one refused" {
         "}\n".repeat(n)
       },
     ),
+    (
+      "transitions after notes",
+      250,
+      n => "note right of A: x\n".repeat(250) + "A --> B\n".repeat(n),
+    ),
+    (
+      "composites that were closed",
+      8,
+      n => Array::makei(n, i => "state s\{i} {\ns\{i + 1}\n}\n").join(""),
+    ),
+    ("descriptions", 500, n => "A: x\n".repeat(n)),
     ("label", 1000, n => "A --> B: " + "字".repeat(n)),
     ("note", 1000, n => "note left of A: " + "字".repeat(n)),
   ]

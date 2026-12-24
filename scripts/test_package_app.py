@@ -391,6 +391,7 @@ class PackageAppTests(unittest.TestCase):
                 with_it = {
                     "files.mjs": {"store.mjs"},
                     "web_images.mjs": {"host_views.mjs"},
+                    "web_page.mjs": {"host_views.mjs"},
                 }.get(name, set())
                 self.assertEqual(staged & adapters, {name} | with_it)
         entry.write_text('import "./js/not_there.mjs";', encoding="utf-8")

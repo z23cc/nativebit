@@ -407,6 +407,28 @@ static void check_lifetime(int64_t app) {
   }
 }
 
+// An application frame has no pool of its own, so the calls must not leave a closed view to one.
+static void check_closed(int64_t win) {
+  NSHashTable *views = [NSHashTable weakObjectsHashTable];
+  const uint8_t name[] = "NbTestEditor";
+  for (int i = 0; i < 5; i++) {
+    assert(nb_views_create(win, 9, 77, name, sizeof(name) - 1) == 1);
+    @autoreleasepool {
+      NbViewSlot *slot = planeFor(win).slots[@9];
+      [views addObject:slot.subviews.firstObject];
+    }
+    nb_views_action(win, 9, 1);
+    nb_views_action(win, 9, 0);
+  }
+  releases -= 5;
+  NSUInteger alive;
+  @autoreleasepool {
+    alive = views.allObjects.count;
+  }
+  if (alive) printf("%lu of 5 closed views are still allocated\n", (unsigned long)alive);
+  assert(!alive);
+}
+
 #include "../../../common/nb_services.h"
 static void test_spelling(void) {
   if (!getenv("RUNNER_ENVIRONMENT") || strcmp(getenv("RUNNER_ENVIRONMENT"), "github-hosted")) return;
@@ -556,6 +578,7 @@ int main(int argc, char **argv) {
     assert(!editor.window && releases == 1);
     test_spelling();
     check_lifetime(app);
+    check_closed(win);
     check_keys(win, ctx.app, f);
     check_colors();
     assert(nb_views_create(win, 2, 77, name, sizeof(name) - 1) == 1);

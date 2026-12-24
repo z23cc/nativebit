@@ -342,6 +342,9 @@ int32_t nb_views_enable(int64_t handle) {
 }
 
 static NbNativePlane *planeFor(int64_t handle) { return (NbNativePlane *)nb_window_plane(handle); }
+NSView *nb_views_content(int64_t handle, uint64_t instance) {
+  return planeFor(handle).slots[@(instance)].subviews.firstObject;
+}
 
 static BOOL nb_views_add(int64_t handle, uint64_t instance, uint64_t packed, NSView *view) {
   NbNativePlane *plane = planeFor(handle);
@@ -429,25 +432,27 @@ int32_t nb_views_press(int64_t handle, float *xy) {
 }
 
 void nb_views_action(int64_t handle, uint64_t instance, int32_t action) {
-  NbNativePlane *plane = planeFor(handle);
-  NbViewSlot *slot = plane.slots[@(instance)];
-  if (action == 7) {
-    [plane reconcile:slot action:action];
-    return;
-  }
-  if (!slot) return;
-  if (action == 0 || action == 1 || action == 6) [plane yieldSlot:slot];
-  NSView<NbHostedView> *view = (id)slot.subviews.firstObject;
-  if (action == 0) {
-    [plane.slots removeObjectForKey:@(instance)];
-    [slot removeFromSuperview];
-    if ([view respondsToSelector:@selector(nbInvalidate)]) [view nbInvalidate];
-  } else if (action == 1) {
-    slot.retired = YES;
-    slot.group = nil;
-  } else if (action == 2 || action == 3) {
-    if ([view respondsToSelector:@selector(nbSetSuspended:)]) [view nbSetSuspended:action == 2];
-  } else if (action == 4 || action == 5) {
-    [plane reconcile:slot action:action];
+  @autoreleasepool {
+    NbNativePlane *plane = planeFor(handle);
+    NbViewSlot *slot = plane.slots[@(instance)];
+    if (action == 7) {
+      [plane reconcile:slot action:action];
+      return;
+    }
+    if (!slot) return;
+    if (action == 0 || action == 1 || action == 6) [plane yieldSlot:slot];
+    NSView<NbHostedView> *view = (id)slot.subviews.firstObject;
+    if (action == 0) {
+      [plane.slots removeObjectForKey:@(instance)];
+      [slot removeFromSuperview];
+      if ([view respondsToSelector:@selector(nbInvalidate)]) [view nbInvalidate];
+    } else if (action == 1) {
+      slot.retired = YES;
+      slot.group = nil;
+    } else if (action == 2 || action == 3) {
+      if ([view respondsToSelector:@selector(nbSetSuspended:)]) [view nbSetSuspended:action == 2];
+    } else if (action == 4 || action == 5) {
+      [plane reconcile:slot action:action];
+    }
   }
 }

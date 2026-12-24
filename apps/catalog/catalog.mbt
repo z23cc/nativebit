@@ -26,6 +26,7 @@ priv struct Demo {
   spelling : @widgets.SpellPort
   uuid : () -> String?
   video : @signal.MediaPort
+  web : (@signal.HostViews, (@signal.Scope) -> @signal.WebPort)?
   ui : @widgets.Ui
   open : String
   /// The chords of the page that is up, bound on the window's root: they answer wherever focus is.
@@ -75,6 +76,7 @@ fn pages() -> Array[Page] {
     { id: 313UL, slug: "system", title: "System", build: system_page, },
     { id: 314UL, slug: "fonts", title: "Fonts", build: fonts_page, },
     { id: 302UL, slug: "charts", title: "Charts", build: charts_page, },
+    { id: 310UL, slug: "web-page", title: "Web view", build: web_page, },
     { id: 309UL, slug: "video", title: "Video", build: video_page, },
     { id: 304UL, slug: "media", title: "Media", build: media_page, },
     { id: 307UL, slug: "svg", title: "SVG", build: svg_page, },
@@ -100,6 +102,7 @@ struct Catalog {
   spelling : @widgets.SpellPort
   uuid : () -> String?
   video : @signal.MediaPort
+  mut web : (@signal.HostViews, (@signal.Scope) -> @signal.WebPort)?
   host : @runtime_abi.RuntimeHost
   start : UInt64
   start_dark : Bool
@@ -146,6 +149,7 @@ pub fn Catalog::load(
     manager: None,
     spelling: spelling.map_or(sample_spelling, make => make(host.driver())),
     uuid,
+    web: None,
     video,
     host,
     start,
@@ -238,6 +242,7 @@ fn Catalog::build(
   let demo : Demo = {
     spelling: self.spelling,
     uuid: self.uuid,
+    web: self.web,
     video: self.video,
     ui,
     open: self.start_open,

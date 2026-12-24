@@ -146,6 +146,11 @@ pub fn WebJsBundlePort::new() -> Self
 pub fn WebJsBundlePort::request_work(Self, drain? : Bool) -> Unit
 pub impl @runtime_abi.BundlePort for WebJsBundlePort
 
+type WebPages
+pub fn WebPages::loaded(Self, Int32, Int32) -> Unit
+pub fn WebPages::new() -> Self
+pub fn WebPages::web_port(Self, @signal.Scope) -> @signal.WebPort
+
 // Type aliases
 
 // Traits

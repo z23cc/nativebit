@@ -1,0 +1,231 @@
+"""Offline WebKit and browser fixtures. The temporary certificate is trusted only by tests."""
+
+import argparse
+import http.server
+import os
+import pathlib
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+from local_server import LocalServer
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+hits = []
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionResetError:
+            # WebKit closes speculative sockets when the page changes.
+            self.close_connection = True
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/post-hop":
+            self.send_response(303)
+            self.send_header("Location", "/posted")
+            self.end_headers()
+            return
+        self.do_GET()
+
+    def do_GET(self):
+        path = self.path
+        hits.append(path)
+        delay = int(path.partition("?wait=")[2] or 0) / 1000 if path.startswith("/state/") else 0
+        if path.startswith("/state/c/") or path.startswith(("/state/third", "/state/pending", "/state/stop")):
+            time.sleep(delay)
+            delay = 0
+        if path == "/image":
+            time.sleep(2)
+        if path == "/empty":
+            self.send_response(204)
+            self.end_headers()
+            return
+        if path == "/reset":
+            self.close_connection = True
+            return
+        if path in ("/slow", "/interrupted"):
+            time.sleep(0.5)
+        if path in ("/jump", "/more", "/state-redirect") or path == "/reload" and hits.count(path) > 1:
+            self.send_response(302)
+            self.send_header("Location", "/state/next" if path == "/state-redirect" else "/jump" if path == "/more" else "/denied")
+            self.end_headers()
+            return
+        data = b"""<title>Report</title><a target="_blank" id="new" href="/popup">new</a>
+        <a download id="download" href="/file">download</a><script>
+        addEventListener('message',e=>nativebit.postMessage('echo:'+e.data))
+        </script>"""
+        if path.startswith("/state/evil"):
+            data = b"""<title>Evil</title><script>addEventListener('message',e=>{
+            nativebit.postMessage('evil:'+e.data);fetch('/heard?'+e.data)})</script>"""
+            if path.startswith("/state/evil/rename"):
+                data = b"<script>history.replaceState(null,'','/NO-PUSH')</script>" + data
+        if path == "/frame":
+            data = f'<title>Frame</title><iframe src="https://localhost:{self.connection.getsockname()[1]}/child"></iframe>'.encode()
+        if path == "/child":
+            data = b"""<body onclick="top.location='/state/frame?wait=400';setTimeout(()=>top.location='nbprobe-x:blocked',130)">
+                <script>webkit.messageHandlers.gesture.postMessage('ready')</script></body>"""
+        if path == "/picture":
+            data = b"<title>Picture</title><img src=/image>"
+        if self.command == "POST":
+            data = b"<title>POST</title>"
+        mime = "text/html"
+        if path == "/":
+            data = b"<style>html,body{margin:0}canvas,#mirror{position:absolute;inset:0}</style><canvas></canvas><div id=mirror></div>"
+        if path in ("/start", "/slow", "/reload"):
+            data = b"""<title>Home</title><script>
+            if (typeof nativebit === 'object') {
+              nativebit.postMessage(window.webkit?.messageHandlers?.nb ? 'raw' : 'early')
+              nativebit.postMessage('x'.repeat(16385))
+              addEventListener('message',e=>nativebit.postMessage('echo:'+e.data))
+            }</script><script src="/late.js"></script>
+            <a id="link" href="/more">jump</a><a id="hash" href="#here">hash</a>
+            <a id="new" target="_blank" href="/popup">new</a><a id="save" download href="/file">save</a>"""
+        if path == "/talk":
+            data = """<!doctype html><meta charset=utf-8><title>Talk</title><script>
+            for (let i = 0; i < 20; i++) nativebit.postMessage('head ' + i + ' \U0001f30d')
+            addEventListener('message',e=>nativebit.postMessage('echo:'+e.data))
+            addEventListener('pageshow',e=>{window.kept=e.persisted})
+            </script><script>nativebit.postMessage('body')</script>""".encode()
+        if path == "/late.js":
+            data = b"nativebit.postMessage('late')"
+            mime = "text/javascript"
+        if path.startswith("/js/") or path == "/app.wasm":
+            if path == "/app.wasm":
+                p = (
+                    ROOT
+                    / "_build/wasm-gc/release/build/z23cc/nativebit_tests/page_web/page_web.wasm"
+                )
+                mime = "application/wasm"
+            else:
+                name = pathlib.Path(path).name
+                p = (
+                    ROOT
+                    / "platform/web"
+                    / ("js" if name.startswith("nb_") else "")
+                    / name
+                )
+                mime = "text/javascript"
+            if p.suffix not in {".wasm", ".mjs"} or not p.is_file():
+                return self.send_error(404)
+            data = p.read_bytes()
+        self.send_response(200)
+        if path == "/attachment":
+            self.send_header("Content-Disposition", "attachment")
+        if path != "/talk":
+            self.send_header("Cache-Control", "max-age=600" if path == "/cached" else "no-store")
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        if path == "/":
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        self.end_headers()
+        try:
+            if delay:
+                self.wfile.flush()
+                time.sleep(delay)
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+            if path not in ("/slow", "/interrupted", "/image") and not path.startswith("/state/"):
+                raise
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mac", action="store_true")
+    parser.add_argument("--state-only", action="store_true")
+    parser.add_argument("--seeds", type=int, default=4)
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args()
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        LocalServer(Handler) as remote,
+        LocalServer(Handler) as local,
+    ):
+        cert = pathlib.Path(tmp) / "cert.pem"
+        key = cert.with_suffix(".key")
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-keyout",
+                key,
+                "-out",
+                cert,
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=127.0.0.1",
+            ],
+            check=True,
+            stderr=subprocess.DEVNULL,
+        )
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        remote.socket = tls.wrap_socket(remote.socket, server_side=True)
+        for server in [remote, local]:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"https://127.0.0.1:{remote.server_port}"
+        if args.mac or args.state_only:
+            subprocess.run(
+                ["moon", "test", "--target", "native", "-v",
+                 "packages/nativebit/platform/macos/metal_tests/page_state_wbtest.mbt"],
+                env={**os.environ, "NB_PAGE_TEST_PORT": str(remote.server_port),
+                     "NB_PAGE_SEEDS": str(args.seeds), "NB_PAGE_SEED": str(args.seed)},
+                check=True,
+            )
+            # Both sites count here: only the page the application speaks to hears it.
+            assert "/heard?open" in hits and "/heard?secret" not in hits, hits
+            if args.state_only:
+                return
+        subprocess.run(
+            [
+                "moon",
+                "build",
+                "--target",
+                "wasm-gc",
+                "--release",
+                "--strip",
+                "tests/page_web",
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                "node",
+                "bench/web/verify_page.mjs",
+                f"http://127.0.0.1:{local.server_port}",
+                base,
+            ],
+            check=True,
+        )
+        if args.mac:
+            first = len(hits)
+            subprocess.run(
+                [
+                    "moon",
+                    "test",
+                    "--target",
+                    "native",
+                    "packages/nativebit/platform/macos/metal_tests/remote_page_wbtest.mbt",
+                ],
+                env={**os.environ, "NB_PAGE_TEST_PORT": str(remote.server_port)},
+                check=True,
+            )
+            seen = hits[first:]
+            assert seen.count("/interrupted") == 2, seen
+            assert "/start" in seen and not set(seen).intersection(
+                {"/denied", "/file", "/closed", "/expired"}
+            ), seen
+        assert not any(x.startswith(("/leak", "/popup")) for x in hits), hits
+
+
+if __name__ == "__main__":
+    main()

@@ -204,6 +204,7 @@ pub fn NativeWindow::test_ime_matches(Self, UInt32, String, Int32) -> Bool
 pub fn NativeWindow::test_simulate_ime_session(Self) -> Int32
 pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
 pub fn NativeWindow::view_factory(Self, @signal.Scope, String) -> @signal.HostViewFactory
+pub fn NativeWindow::web_port(Self, @signal.Scope) -> @signal.WebPort
 pub fn NativeWindow::window_id(Self) -> UInt32
 pub impl @signal_host.SignalWindowPort for NativeWindow
 

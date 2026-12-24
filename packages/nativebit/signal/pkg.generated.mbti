@@ -1361,6 +1361,91 @@ pub fn VirtualListHandle::total_rows(Self) -> Int32
 pub fn VirtualListHandle::validate(Self) -> Array[@engine.VirtualListDefect]
 pub fn VirtualListHandle::window(Self) -> (Int32, Int32)
 
+pub(all) struct WebCapabilities {
+  controls_navigation : Bool
+  reports_blocked_actions : Bool
+  document_messages : Bool
+  history : Bool
+  private_mode : Bool
+}
+pub fn WebCapabilities::browser() -> Self
+pub fn WebCapabilities::desktop() -> Self
+
+pub(all) enum WebCommand {
+  Load(String)
+  Fragment(String)
+  Inline(String)
+  Refused(WebError, String)
+  Send(Int32, String)
+  Back
+  Forward
+  Reload
+  Stop
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WebError {
+  Unsupported
+  Denied
+  Popup
+  Download
+  External
+  LoadFailed
+  Cancelled
+  NoContent
+  TimedOut
+  ProcessEnded
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WebNavigation {
+  Initial
+  Link
+  Redirect
+  History
+  Reload
+}
+
+type WebPage
+pub fn WebPage::back(Self) -> Bool
+pub fn WebPage::close(Self) -> Unit
+pub fn WebPage::decide(Self, WebNavigation, String) -> Result[String, WebError]
+pub fn WebPage::factory(Self) -> HostViewFactory
+pub fn WebPage::forward(Self) -> Bool
+pub fn WebPage::inline_html(Self, String) -> Bool
+pub fn WebPage::load(Self, String) -> Bool
+pub fn WebPage::new(Scope, WebPort, allow? : (String, WebNavigation) -> Bool, messages? : Bool, private_mode? : Bool) -> Result[Self, WebError]
+pub fn WebPage::options(Self) -> (Bool, Bool)
+pub fn WebPage::publish(Self, Int32, String, String, String?, WebError?, Bool, Bool) -> Unit
+pub fn WebPage::receive(Self, Int32, String, Bool, String) -> Bool
+pub fn WebPage::reload(Self) -> Bool
+pub fn WebPage::send(Self, String) -> Bool
+pub fn WebPage::state(Self) -> WebState
+pub fn WebPage::stop(Self) -> Unit
+pub fn WebPage::take_message(Self) -> String?
+pub fn WebPage::terminate(Self) -> Unit
+
+pub(all) struct WebPort {
+  capabilities : WebCapabilities
+  origin : String
+  factory : HostViewFactory
+  mount : (HostViewId, WebPage) -> Bool
+  command : (WebCommand) -> Bool
+  close : () -> Unit
+}
+
+#derive(Eq, @debug.Debug)
+pub struct WebState {
+  url : String
+  pending : String?
+  title : String
+  loading : Bool
+  can_back : Bool
+  can_forward : Bool
+  error : WebError?
+  received : Int32
+}
+
 pub struct WheelEvent {
   x : Float
   y : Float

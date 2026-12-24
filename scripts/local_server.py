@@ -41,3 +41,8 @@ class SiteHandler(http.server.SimpleHTTPRequestHandler):
                                      (root / "index.html").read_bytes(),
                                      lambda name: Path(self.translate_path(name)).exists())
         return super().send_head()
+
+    def end_headers(self):
+        # A framed page that comes back to the app's own origin could lift its sandbox (docs/web-page.md).
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        super().end_headers()

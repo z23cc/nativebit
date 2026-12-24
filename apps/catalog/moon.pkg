@@ -48,6 +48,7 @@ import {
   "z23cc/nativebit/timeline",
   "z23cc/nativebit/nodegraph",
   "moonbitlang/core/math",
+  "moonbitlang/core/encoding/base64",
 }
 
 import {

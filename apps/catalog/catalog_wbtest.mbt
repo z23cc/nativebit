@@ -86,6 +86,7 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "system" => 31301UL
           "fonts" => 31401UL
           "charts" => 3021UL
+          "web-page" => 31001UL
           "video" => 30901UL
           "media" => 304010UL
           "svg" => 307001UL
@@ -448,5 +449,21 @@ test "page 313 exercises simulated operations without a native adapter" {
       stack.append(scene.children_ids(id))
     }
     assert_true(seen, msg=expected)
+  }
+}
+
+///|
+test "the web report picture fills its card on desktop and stays inside on phones" {
+  for width in ([390.0, 960.0] : Array[Float]) {
+    let app = Catalog::load(platform="test", page="310", width~)
+    assert_eq(app.host().mount(), 0)
+    catalog_frame(app, width)
+    let scene = app.host().driver().scene()
+    let rect = scene.abs_rect(scene.find_unique_by_key(31001UL)).unwrap()
+    assert_true(
+      rect.w > width * 0.65 && rect.x + rect.w <= width - 30,
+      msg=rect.w.to_string(),
+    )
+    app.host().close() |> ignore
   }
 }

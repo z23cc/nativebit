@@ -27,7 +27,17 @@ fn main {
         height=720,
       )
     } else {
-      @mac.run_signal_windows(manager => app.open(manager))
+      @mac.run_signal_windows(manager => app.open(manager), on_window=(
+        ctx,
+        win,
+        req,
+      ) => {
+        if physical_equal(req.host, app.host()) &&
+          win.install_host_views(ctx, app.host().driver(), session=1UL)
+          is Some(views) {
+          app.set_web_pages(views, sc => win.web_port(sc))
+        }
+      })
     }
   }
   run() catch {

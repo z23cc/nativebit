@@ -49,6 +49,7 @@
 | 发送 GET 或 JSON POST | [HTTP 接入](phase7.md#71-http)介绍 macOS、Windows 和 Web 适配器。独立示例 [RequestLab](../examples/README.md) 使用旧版 Elm 界面，复建需使用它锁定的 0.1.0 SDK |
 | 选择颜色、编辑 CSS 色值 | [拾色器](color.md) 介绍面板、通道、色样、取色回调和对比度 |
 | 显示图片和动图，或逐像素绘制画布 | [图片与画布](images.md) 介绍 `Ui::image`、`Ui::canvas`、图片缓存和三端宿主 |
+| 展示网页或离线 HTML 报告 | [网页](web-page.md) 介绍主文档授权、消息和浏览器限制 |
 | 在布局中放置系统视图 | [宿主视图](host-views.md) 介绍 macOS 的 NSView 工厂、输入和无障碍接入 |
 | 应用静音、提示音与回放 | [声音](sound.md) |
 | 播放视频、定位和自定义控件 | [视频](video.md) 介绍 `Ui::video`、播放状态和各平台入口 |

@@ -14,6 +14,7 @@ fn direction_tree(page : Page) -> (@signal.SceneDriver, @signal.NodeHandle) {
   let sc = root.scope()
   driver.bind_direction(sc, () => Rtl)
   let demo : Demo = {
+    web: None,
     spelling: sample_spelling,
     ui: @widgets.Ui::new(driver, sc),
     uuid: () => None,

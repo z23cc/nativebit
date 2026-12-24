@@ -18,6 +18,7 @@ fn app_words(page : Page) -> String raise {
     "«" + english + "»"
   })
   let demo : Demo = {
+    web: None,
     spelling: sample_spelling,
     ui,
     uuid: () => None,
@@ -945,6 +946,14 @@ test "only application text remains in Latin script across the catalog" {
       #|Orders from Monday through Sunday: 18, 24, 21, 35, 31, 28, 37
       #|Curves of different widths, one with round ends and two dashed
       #|Move over the chart or use the arrow keys. Escape clears the value.
+      #|== web-page ==
+      #|Offline
+      #|Show evening
+      #|Harbour at dawn
+      #|Coastal landscape
+      #|Coastal observations
+      #|06:15   •   12 °C   •   Wind SE 4 kn
+      #|An offline HTML report with a picture embedded in the document.
       #|== video ==
       #|Play
       #|Repeat

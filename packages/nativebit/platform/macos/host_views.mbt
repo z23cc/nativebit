@@ -52,6 +52,8 @@ extern "C" fn nb_views_action(
 ///|
 priv struct ViewBindings {
   session : UInt64
+  failed : (@signal.HostViewId) -> Unit
+  pages : Map[UInt64, (Bool) -> Unit]
   stage : () -> Bool
   close : () -> Unit
 }
@@ -146,8 +148,13 @@ pub fn NativeWindow::install_host_views(
       m
     }
   }
+  let pages : Map[UInt64, (Bool) -> Unit] = Map([])
   let xy : FixedArray[Float] = [0, 0]
   windows[self.id] = () => {
+    guard self.handle != 0L else { return }
+    for f in pages.values().to_array() {
+      f(false)
+    }
     guard self.handle != 0L else { return }
     let instance = nb_views_focused(self.handle)
     while self.handle != 0L && nb_views_press(self.handle, xy) != 0 {
@@ -174,7 +181,17 @@ pub fn NativeWindow::install_host_views(
   self.views = Some({
     session,
     stage: () => self.stage_views(views),
-    close: () => windows.remove(self.id),
+    pages,
+    failed: id => {
+      views.report(id, Failed(Unavailable("Web process ended"))) |> ignore
+    },
+    close: () => {
+      windows.remove(self.id)
+      for f in pages.values().to_array() {
+        f(true)
+      }
+      pages.clear()
+    },
   })
   Some(views)
 }

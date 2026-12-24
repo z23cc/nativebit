@@ -150,18 +150,32 @@ test "the last permitted sequence diagram is shown and a larger one refused" {
 }
 
 ///|
-test "many bars below many notes are refused before anything is laid out" {
-  // 2 lifelines and so many bars, and 2 heads and 98 notes.
-  let make = bars => {
-    "A->>B: x\n" + "activate A\n".repeat(bars) + "Note over A,B: x\n".repeat(98)
+test "a text that would cut the lines into too many pieces is refused" {
+  let pieces = source => {
+    let d = story(source).diagram(_ => "") catch { Refused => return -1 }
+    let strokes = (d.place)(d.texts.map(guess_size)).strokes
+    strokes(@widgets.Palette::light()).length()
   }
-  assert_false(untold(make(149)))
-  assert_true(untold(make(150)))
   let people = Array::makei(50, i => "participant p\{i}\n").join("")
-  let wide = people +
-    "p0->>p1: x\n".repeat(13) +
-    "Note over p0,p49: x\n".repeat(437)
-  assert_false(untold(wide))
+  // Notes, messages and frames over 50 lifelines, or over many bars. Of these, the first is small enough.
+  let long = "word ".repeat(7)
+  for
+    i, source in [
+      people + "p0->>p1: x\n".repeat(13) + "Note over p0,p49: x\n".repeat(437),
+      "A->>B: x\n" +
+      "activate A\n".repeat(249) +
+      "Note over A,B: x\n".repeat(249),
+      Array::makei(200, i => "activate p\{i % 40}\n").join("") +
+      "Note over p0,p39: x\n".repeat(299),
+      "actor A\nactor B\nactor C\n" +
+      "activate B\n".repeat(56) +
+      "A->>C: \{long}\n".repeat(440),
+      "A->>B:\n" + "activate A\n".repeat(249) + "opt \{long}\nend\n".repeat(124),
+    ] {
+    let count = pieces(source)
+    assert_true(count < 32000, msg="\{i}: \{count}")
+    assert_eq(count > 0, i == 0)
+  }
 }
 
 ///|

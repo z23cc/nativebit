@@ -11,7 +11,7 @@ let bar : Double = 5
 let bar_step : Double = 4
 
 ///|
-/// Into how many pieces the boxes may cut the lifelines and the bars. 50 lifelines alone stay below it.
+/// Into how many pieces the texts may cut the lifelines and the bars. 50 lifelines alone stay below it.
 let max_pieces : Int32 = 30000
 
 ///|
@@ -79,6 +79,8 @@ priv struct Rows {
   /// below the first.
   bars : Array[(Int32, Int32, Double, Double)]
   mut messages : Int32
+  /// How many pieces of lines there are if each text cuts all of them. A bar has two lines.
+  mut pieces : Int32
   /// Where the next row begins, and where a bar ends that ends before it: at the message above, or
   /// below what else is above.
   mut y : Double
@@ -103,6 +105,9 @@ fn Rows::text(
   }
   self.texts.push(label)
   self.sizes.push(size)
+  self.pieces = self.on.fold(init=self.pieces, (n, on) => {
+    n + 1 + 2 * on.length()
+  })
   size
 }
 
@@ -233,10 +238,10 @@ fn Rows::add(
         self.places.push(place)
         self.box(place, p => (p.bg_elevated, p.warning))
         self.y += place.h
-        self.end = self.y
       }
       Frame(parts) => self.parts(parts, within)
     }
+    self.end = self.y
     self.y += row_gap
   }
 }
@@ -257,7 +262,7 @@ fn Rows::message(self : Rows, edge : Edge, within : Int32) -> Unit {
     let span = { first, last, left, right, width: 0, }
     self.spans.push(span)
     self.places.push({ span, y: top, h, part: Some((6, w)), })
-    self.end = line + 24
+    self.y = line + 24
     self.draw({ span, y: line, h: 24, part: Some((0, 40)), }, (at, p, out) => {
       let { x, y, w, h, } = at
       let (a, b) = ((x, y), (x + w, y))
@@ -269,7 +274,7 @@ fn Rows::message(self : Rows, edge : Edge, within : Int32) -> Unit {
     let span = { first, last, left, right, width: w.max(24) + 20, }
     self.spans.push(span)
     self.places.push({ span, y: top, h, part: None, })
-    self.end = line
+    self.y = line
     self.draw({ span, y: line, h: 0, part: None, }, (at, p, out) => {
       let path = [at.top()]
       if from > to {
@@ -278,11 +283,10 @@ fn Rows::message(self : Rows, edge : Edge, within : Int32) -> Unit {
       edge.draw(path, p.text_muted, out)
     })
   }
-  self.y = self.end
   // A bar that begins with this message begins at its line.
   for i, y in self.on[to] {
     if y == top {
-      self.on[to][i] = self.end
+      self.on[to][i] = self.y
     }
   }
   self.messages += 1
@@ -331,7 +335,6 @@ fn Rows::parts(
     self.add(events, within)
   }
   self.y += 10 - row_gap
-  self.end = self.y
   frame.h = self.y - frame.y
   span.around(self.spans[from:])
   self.spans.push(span)
@@ -385,6 +388,7 @@ fn Sequence::rows(
     on: people.map(_ => []),
     bars: [],
     messages: 0,
+    pieces: 0,
     y: 2,
     end: 0,
   }
@@ -425,9 +429,7 @@ fn Sequence::rows(
     all.bars.push((i, -1, top, all.y))
   }
   all.bars.sort()
-  // A bar is drawn as two lines, and a lifeline as one.
-  let lines = 2 * all.bars.length() - people.length()
-  guard lines * all.boxes.length() <= max_pieces else { raise Refused }
+  guard all.pieces <= max_pieces else { raise Refused }
   all.y += room
   for frame in frames {
     frame.h = all.y - frame.y

@@ -171,7 +171,6 @@ fn Pictures::fetch(
     url,
     headers~,
     max_download=self.limit,
-    redirects=0,
     browser_cache=true,
   )
   let mut status = 0

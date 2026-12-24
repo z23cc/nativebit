@@ -63,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(b"", 302, Location=str(count-1) if count else "/image")
         if self.path == "/image":
             return self.send(bytes.fromhex("89504e470d0a1a0a0000000d494844520000000800000004080600000000000000"),
-                             Content_Type="image/png")
+                             Content_Type="image/png", Cache_Control="max-age=60", Vary="Accept-Encoding")
         if self.path == "/loop":
             return self.send(b"", 302, Location="/loop")
         if self.path == "/target":
@@ -228,6 +228,9 @@ def main():
         for host in (server, tls, other):
             threading.Thread(target=host.serve_forever, daemon=True).start()
         try:
+            (Path(tmp) / "Library/Caches").mkdir(parents=True)
+            subprocess.run([exe, "--cache", str(server.server_port)], check=True, timeout=10,
+                           env=dict(os.environ, LOCALAPPDATA=tmp, HOME=tmp))
             subprocess.run([exe, str(server.server_port), str(tls.server_port)], check=True, timeout=45)
             assert paused.is_set(), "server saw no backpressure"
             assert cancel_seen.wait(2), "server did not observe cancellation"

@@ -64,7 +64,7 @@ let avatar = pictures.source(url)
 
 把 `() => avatar` 传给 `ui.image`。给 `ui.text_view` 或 `ui.rich_editor` 传 `image=p => Some(pictures.source(p.url))`，两者共用窗口的图片缓存。只给可信内容接入自动下载。Web 省去 `disk`，使用浏览器缓存。
 
-- 默认只读 HTTPS，不跟随重定向。开发时传 `loopback=true` 可读 `http://127.0.0.1`。单张默认限 8 MiB（`limit`），解码仍受像素上限约束。HTML 响应显示失败占位。
+- 默认只读 HTTPS。桌面端最多跟随 5 次跳转，禁止 HTTPS 降级到 HTTP，仍按原网址缓存。Web 交给浏览器跟随，HTTPS 页面受混合内容限制，HTTP 页面只用于开发。开发时传 `loopback=true` 可读 `http://127.0.0.1`。单张默认限 8 MiB（`limit`），解码仍受像素上限约束。HTML 响应显示失败占位。
 - 同一网址只请求一次，最后一个节点移除时取消。默认同时处理 4 张（`capacity`），先处理可见图片。网络错误、超时和 5xx 最多再试两次，分别等待 250 和 500 毫秒。4xx 不自动重试。手动重试用 `pictures.retry(url)`。
 - 内存缓存未命中时才读磁盘。缓存位于 macOS 的 `~/Library/Caches` 或 Windows 的 `%LOCALAPPDATA%` 下，子目录名为 `nb-应用标识.pictures`。默认 64 MiB（`budget`），按写入时间先淘汰最旧的文件。读写在后台排队，用地址哈希命名，临时文件写完再替换。校验失败会重新下载。
 - `max-age` 内可复用，`no-cache` 或过期后用 ETag 和 Last-Modified 请求验证，304 复用原图。`no-store` 或带 `Vary: *` 的响应不写入磁盘。加载器使用固定请求头，`Vary: Accept-Encoding` 等具名字段允许缓存。

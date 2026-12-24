@@ -114,7 +114,7 @@ test "same address shares one ticket until its last node leaves; cancel skips sc
   let (b, _) = f.view(3UL, address)
   f.tick(count=3)
   assert_eq(f.calls.length(), 1)
-  assert_eq(f.calls[0].redirects, 0)
+  assert_eq(f.calls[0].redirects, 5)
   assert_eq(f.calls[0].max_download, 64)
   assert_true(f.calls[0].browser_cache)
   a.dispose()

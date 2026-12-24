@@ -2,6 +2,7 @@ import {
   "moonbitlang/core/bench",
   "moonbitlang/core/debug",
   "moonbitlang/core/env",
+  "z23cc/nativebit" @nb,
   "z23cc/nativebit/http",
   "z23cc/nativebit/picture",
   "z23cc/nativebit/platform/desktop_picture",

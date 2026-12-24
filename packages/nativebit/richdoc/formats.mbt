@@ -22,8 +22,8 @@ pub struct Imported {
 
 ///|
 /// What to paste of it. A paragraph at the start goes into the text at the caret, as people expect
-/// of lines from elsewhere, and that text goes on in the last block, unless it is code or the row of
-/// a table. What `Editor::copy` gave comes through `write_html` as it was.
+/// of lines from elsewhere, and that text goes on in the last block, unless it is code. What
+/// `Editor::copy` gave comes through `write_html` as it was.
 pub fn Imported::to_slice(self : Imported) -> Slice {
   let { document: { blocks, }, closed, .. } = self
   if self.whole {
@@ -83,9 +83,14 @@ priv struct Collector {
   /// that it is pasted in stays behind it.
   mut end : (Int32, Bool)
   most : Int32
+  /// How many more cells all tables may have. A row with one cell can fill up to 64 of them, so it
+  /// can be far more than there is text.
+  mut cells : Int32
   /// How much text all addresses may have together. One that stands once in the source can be in
   /// each of many runs, so the document could be far larger than what it was read from.
   mut link_units : Int32
+  /// The HTML in a Markdown file, see `Collector::take_html`.
+  html : Array[String]
 }
 
 ///|
@@ -98,7 +103,9 @@ fn Collector::Collector(most : Int32, units : Int32) -> Collector {
     whole: false,
     end: (-1, false),
     most,
+    cells: most,
     link_units: units + 1000000,
+    html: [],
   }
 }
 
@@ -118,6 +125,29 @@ fn Collector::add(
     let id = self.id()
     self.blocks.push(Block::new(body, levels=levels.iter().collect(), id~))
   } else {
+    self.cut = true
+  }
+}
+
+///|
+/// Adds a table of rows of any length, as far as there is room for its cells.
+fn Collector::add_table(
+  self : Collector,
+  levels : ArrayView[Level],
+  columns : Array[Column],
+  rows : Array[Array[Inlines]],
+  header~ : Bool,
+) -> Unit {
+  let longest = rows.iter().fold(init=1, (n, row) => n.max(row.length()))
+  let wide = longest.min(max_columns)
+  let high = rows.length().min(max_cells.min(self.cells) / wide)
+  if high > 0 {
+    self.cells -= high * wide
+    let columns = columns[:wide.min(columns.length())].to_owned()
+    let rows = rows[:high].to_owned()
+    self.add(levels, Table(Table::new(rows, columns~, header~)))
+  }
+  if longest > wide || rows.length() > high {
     self.cut = true
   }
 }

@@ -6,13 +6,15 @@ pub(all) enum Claim {
 }
 
 ///|
-/// The document in HTML from the clipboard: text, styles, links, lists, quotes, code, pictures and
-/// what `write_html` marks as its own. The rows of a table become paragraphs with tabs.
+/// The document in HTML from the clipboard: text, styles, links, lists, quotes, code, tables, pictures
+/// and what `write_html` marks as its own. What is in a cell becomes lines of text, and a cell over
+/// several rows or columns is the first one of them, with the others empty.
 ///
 /// It is safe for any text. Nothing of a script, a style sheet or a frame comes in, links go to
 /// http, https or mailto and pictures come from http or https. It looks at each character once and
-/// has at most 128 elements open. A block with more than 4000 changes of style is cut there. A mention or a custom block comes in only when `allow` says so,
-/// for the page that was copied chose what is in it. Else it is its text.
+/// has at most 128 elements open. A block with more than 4000 changes of style is cut there. All
+/// tables together have at most `max_blocks` cells. A mention or a custom block comes in only when
+/// `allow` says so, for the page that was copied chose what is in it. Else it is its text.
 ///
 /// Grays are left out: a page has them on all its text, and they would not follow the theme.
 pub fn read_html(
@@ -22,26 +24,39 @@ pub fn read_html(
   max_blocks~ : Int32 = max_blocks,
 ) -> Imported {
   let (text, cut) = capped(text, max_units)
-  let reader = {
+  let out = Collector(max_blocks, text.length())
+  out.html_blocks(text, [], allow)
+  out.cut = out.cut || cut
+  out.done()
+}
+
+///|
+/// Adds what the HTML has inside of `levels`.
+fn Collector::html_blocks(
+  self : Collector,
+  text : String,
+  levels : Array[Level],
+  allow : (Claim) -> Bool,
+) -> Unit {
+  let reader : HtmlReader = {
     text,
     at: 0,
-    out: Collector(max_blocks, text.length()),
+    out: self,
     allow,
     open: [],
     unopened: Map([]),
     lists: [],
-    levels: [],
+    levels,
     now: { style: plain_style, heading: None, spaces: false, inline: false, },
     line: InlinesBuilder(),
     space: None,
     fresh: true,
     broken: false,
+    parted: false,
     code: None,
-    row: None,
+    table: None,
   }
   reader.run()
-  reader.out.cut = reader.out.cut || cut
-  reader.out.done()
 }
 
 ///|
@@ -69,10 +84,11 @@ priv struct HtmlReader {
   mut fresh : Bool
   /// Whether there was a `br` in the block.
   mut broken : Bool
+  /// Whether a block in a cell ended or starts here, so that what follows is in another line.
+  mut parted : Bool
   /// In a `pre`, its language, its text and how many elements are around it.
   mut code : (String, StringBuilder, Int32)?
-  /// In a row of a table, how many cells it has.
-  mut row : Int32?
+  mut table : HtmlTable?
 }
 
 ///|
@@ -326,7 +342,7 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
     })
   match name {
     // A hidden picture is there to see who opens the page.
-    "br" | "img" | "input" | "hr" if hidden => return
+    "br" | "img" | "input" | "hr" | "col" if hidden => return
     "script"
     | "style"
     | "title"
@@ -361,9 +377,15 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
       return
     }
     "hr" => {
-      if self.code is None && self.row is None {
+      if self.code is None && !self.in_cell() {
         self.flush()
         self.out.add(self.levels[:], Divider)
+      }
+      return
+    }
+    "col" => {
+      if self.table is Some(table) && !self.in_cell() {
+        table.add_columns(attributes, css)
       }
       return
     }
@@ -371,7 +393,6 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
     | "link"
     | "base"
     | "wbr"
-    | "col"
     | "source"
     | "track"
     | "area"
@@ -402,7 +423,7 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
     ) {
     for space in (["\u{a0}</span>", "&nbsp;</span>"] : Array[String]) {
       if self.text[self.at:].has_prefix(space) {
-        if self.row is Some(_) ||
+        if self.in_cell() ||
           (
             self.line.length == 0 &&
             self.levels.last() is Some(Item(_, Task(_)))
@@ -431,7 +452,7 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
     }
     return self.skip_element(name)
   }
-  if attributes.get("data-custom") is Some(kind) && self.row is None {
+  if attributes.get("data-custom") is Some(kind) && !self.in_cell() {
     let custom : Custom = {
       kind,
       data: attributes.get("data-custom-data").unwrap_or(""),
@@ -444,12 +465,12 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
     }
   }
   if is_html_block(name) {
-    if !self.start_block(name, attributes) {
+    if !self.start_block(name, attributes, css) {
       return
     }
     // What VS Code copies.
     if name == "div" &&
-      self.row is None &&
+      !self.in_cell() &&
       css.get("white-space") is Some("pre") &&
       css.get("font-family") is Some(fonts) &&
       fonts.contains("monospace") {
@@ -521,6 +542,7 @@ fn HtmlReader::start_block(
   self : HtmlReader,
   name : String,
   attributes : Map[String, String],
+  css : Map[String, String],
 ) -> Bool {
   // The elements that end where another one starts.
   let ends = match name {
@@ -530,34 +552,33 @@ fn HtmlReader::start_block(
     "tr" => self.find_open(["tr"], ["table"])
     _ => self.find_open(["p"], ["li", "td", "th", "blockquote", "table"])
   }
-  if self.row is Some(cells) {
-    // A cell has only text. All that would part it is a space.
-    match name {
-      "td" | "th" => {
-        if ends is Some(i) {
-          self.close_to(i)
-        }
-        if self.find_open(["td", "th"], []) is Some(_) {
-          self.put_space()
-        } else {
-          self.space = None
-          if cells > 0 {
-            self.line.add_text("\t", plain_style)
-          }
-          self.fresh = true
-          self.row = Some(cells + 1)
-        }
+  if self.table is Some({ cell: Some(depth), .. }) {
+    // A cell has only text. The cells of a table in it are words.
+    if ends is Some(i) && (i > depth || name is ("td" | "th" | "tr")) {
+      self.close_to(i)
+      if i <= depth {
+        return self.start_block(name, attributes, css)
       }
-      "tr" if ends is Some(i) => {
-        self.close_to(i)
-        return self.start_block(name, attributes)
-      }
-      _ => self.put_space()
     }
-    return self.push(name)
+    if name is ("td" | "th") {
+      self.put_space()
+    } else {
+      self.part()
+    }
+    let opens = self.push(name)
+    if opens && name == "pre" {
+      self.now = { ..self.now, spaces: true, }
+    }
+    return opens
   }
   if ends is Some(i) {
     self.close_to(i)
+  }
+  if name is ("td" | "th") &&
+    self.table is Some(_) &&
+    self.find_open(["tr"], ["table"]) is None {
+    // As a browser does it.
+    ignore(self.start_block("tr", Map([]), Map([])))
   }
   self.flush()
   if !self.push(name) {
@@ -606,12 +627,160 @@ fn HtmlReader::start_block(
         list.last = Some(item)
       }
     }
-    "tr" => self.row = Some(0)
+    "table" if self.table is None =>
+      self.table = Some(HtmlTable(self.open.length() - 1))
+    "tr" if self.table is Some(table) => table.rows.push([])
+    "td" | "th" if self.table is Some(table) => {
+      if name == "td" && self.find_open(["thead"], ["table"]) is None {
+        table.header = table.header && table.rows.length() > 1
+      }
+      table.start_cell(attributes, css)
+      table.cell = Some(self.open.length() - 1)
+    }
     "p" =>
       self.now = { ..self.now, inline: attributes.contains("data-inline"), }
     _ => ()
   }
   true
+}
+
+///|
+/// A table that is open. One in a cell of it is not known as one.
+priv struct HtmlTable {
+  /// How many elements are around it.
+  depth : Int32
+  columns : Array[Column]
+  rows : Array[Array[Inlines]]
+  /// For each column the row in which the cells from above it have ended.
+  until : Array[Int32]
+  /// Whether the first row has only names, so far.
+  mut header : Bool
+  /// How many elements are around the cell that is open, and how many columns that takes.
+  mut cell : Int32?
+  mut span : Int32
+  /// How many cells there are.
+  mut count : Int32
+}
+
+///|
+fn HtmlTable::HtmlTable(depth : Int32) -> HtmlTable {
+  {
+    depth,
+    columns: [],
+    rows: [],
+    until: [],
+    header: true,
+    cell: None,
+    span: 1,
+    count: 0,
+  }
+}
+
+///|
+/// What a `col` says of one column or several.
+fn HtmlTable::add_columns(
+  self : HtmlTable,
+  attributes : Map[String, String],
+  css : Map[String, String],
+) -> Unit {
+  // The attribute is in pixels, unless it is a part of the whole. The style can be in points.
+  let width = match css.get("width") {
+    Some(text) if text.has_suffix("px") => whole_number(text)
+    _ =>
+      attributes
+      .get("width")
+      .filter(text => !text.contains("%"))
+      .bind(text => whole_number(text))
+  }
+  let width = width.bind(picture_size)
+  for _ in 0..<span_of(attributes, "span") {
+    if self.columns.length() < max_columns {
+      self.columns.push({ id: 0UL, align: None, width, })
+    }
+  }
+}
+
+///|
+/// How many columns something takes. No table has more than 64.
+fn span_of(attributes : Map[String, String], name : String) -> Int32 {
+  attributes
+  .get(name)
+  .bind(text => whole_number(text))
+  .unwrap_or(1)
+  .clamp(min=1, max=max_columns)
+}
+
+///|
+/// Begins a cell of the last row, behind those of the rows above that go on in this one.
+fn HtmlTable::start_cell(
+  self : HtmlTable,
+  attributes : Map[String, String],
+  css : Map[String, String],
+) -> Unit {
+  let at = self.rows.length() - 1
+  let row = self.rows[at]
+  while self.until.get(row.length()) is Some(end) && end > at {
+    row.push(no_inlines)
+    self.count += 1
+  }
+  self.span = span_of(attributes, "colspan")
+  // None is for all the rows that follow.
+  let high = match attributes.get("rowspan").bind(text => whole_number(text)) {
+    Some(0) => max_cells
+    Some(n) => n
+    None => 1
+  }
+  if high > 1 {
+    for k in row.length()..<(row.length() + self.span).min(max_columns) {
+      while self.until.length() <= k {
+        self.until.push(0)
+      }
+      self.until[k] = at + high
+    }
+  }
+  if at == 0 && row.length() < max_columns {
+    while self.columns.length() <= row.length() {
+      self.columns.push({ id: 0UL, align: None, width: None, })
+    }
+    let align : Align? = match
+      css.get("text-align").unwrap_or(attributes.get("align").unwrap_or("")) {
+      "left" => Some(Left)
+      "center" => Some(Center)
+      "right" => Some(Right)
+      _ => None
+    }
+    let k = row.length()
+    self.columns[k] = { ..self.columns[k], align, }
+  }
+}
+
+///|
+/// Ends the cell with its text. A row has one cell more than it may have when there are others: see
+/// `Collector::add_table`.
+fn HtmlTable::end_cell(self : HtmlTable, text : Inlines) -> Unit {
+  let row = self.rows[self.rows.length() - 1]
+  for i in 0..<self.span {
+    if row.length() <= max_columns {
+      row.push(if i == 0 { text } else { no_inlines })
+      self.count += 1
+    }
+  }
+  self.cell = None
+}
+
+///|
+fn HtmlReader::in_cell(self : HtmlReader) -> Bool {
+  self.table is Some({ cell: Some(_), .. })
+}
+
+///|
+/// Makes what follows in the cell another line.
+fn HtmlReader::part(self : HtmlReader) -> Unit {
+  if self.line.length > 0 && !self.fresh {
+    self.parted = true
+    self.space = None
+    self.fresh = true
+  }
 }
 
 ///|
@@ -632,7 +801,7 @@ fn HtmlReader::end_code_line(self : HtmlReader) -> Unit {
 ///|
 /// Makes the item that starts here a task.
 fn HtmlReader::tick(self : HtmlReader, done : Bool) -> Unit {
-  guard self.row is None &&
+  guard !self.in_cell() &&
     self.line.length == 0 &&
     self.find_open(["li"], ["ul", "ol", "menu", "blockquote"]) is Some(i) &&
     self.open[i].blocks == self.out.blocks.length() &&
@@ -704,17 +873,16 @@ fn HtmlReader::close(self : HtmlReader, element : HtmlOpen) -> Unit {
     }
     return
   }
-  if self.row is Some(cells) {
-    // The rows of a table in a cell belong to the cell.
-    if name == "tr" && self.find_open(["tr"], []) is None {
-      self.row = None
-      self.space = None
-      if cells > 0 && self.line.length > 0 {
-        self.flush()
-        self.out.end = (self.out.blocks.length(), true)
+  if self.table is Some({ cell: Some(depth), .. } as table) {
+    if self.open.length() == depth {
+      table.end_cell(self.take_line())
+      if table.count > max_cells {
+        self.out.cut = true
       }
-    } else if is_html_block(name) && !(name is ("td" | "th")) {
+    } else if name is ("td" | "th") {
       self.put_space()
+    } else if is_html_block(name) {
+      self.part()
     }
   } else if is_html_block(name) {
     self.flush()
@@ -723,6 +891,22 @@ fn HtmlReader::close(self : HtmlReader, element : HtmlOpen) -> Unit {
     }
     self.levels.truncate(levels)
     self.lists.truncate(lists)
+    if self.table is Some({ rows, columns, header, until, depth, .. }) {
+      // A row without cells is none, unless cells from above it go through it.
+      let last = rows.length() - 1
+      if name == "tr" &&
+        last >= 0 &&
+        rows[last].is_empty() &&
+        !until.any(end => end > last) {
+        ignore(rows.pop())
+      }
+      if self.open.length() == depth {
+        self.table = None
+        if !rows.is_empty() {
+          self.out.add_table(self.levels[:], columns, rows, header~)
+        }
+      }
+    }
   }
   self.now = before
 }
@@ -730,15 +914,34 @@ fn HtmlReader::close(self : HtmlReader, element : HtmlOpen) -> Unit {
 ///|
 /// Ends the block that the text so far is in, if there is any.
 fn HtmlReader::flush(self : HtmlReader) -> Unit {
+  let is_empty = self.line.length == 0
+  let text = self.take_line()
+  // A line with a break alone is an empty one.
+  if is_empty {
+    return
+  }
+  let body : Body = match self.now.heading {
+    Some(level) => Heading(level, text)
+    None =>
+      match text.runs {
+        [{ atom: Some(Picture(picture)), style, .. }] if style.link is None &&
+          !self.now.inline => Picture(picture)
+        _ => Paragraph(text)
+      }
+  }
+  self.out.add(self.levels[:], body)
+}
+
+///|
+/// The text of the block or cell so far. The next one starts.
+fn HtmlReader::take_line(self : HtmlReader) -> Inlines {
   let line = self.line.done()
   let broken = self.broken
   self.line = InlinesBuilder()
   self.space = None
   self.fresh = true
   self.broken = false
-  if line.is_empty() {
-    return
-  }
+  self.parted = false
   let line = match line.runs.get(max_runs) {
     Some(run) => {
       self.out.cut = true
@@ -758,21 +961,11 @@ fn HtmlReader::flush(self : HtmlReader) -> Unit {
       None => true
     }
   })
-  let text = if fits {
+  if fits {
     text
   } else {
     text.restyled(0, text.length(), style => { ..style, link: None, })
   }
-  let body : Body = match self.now.heading {
-    Some(level) => Heading(level, text)
-    None =>
-      match text.runs {
-        [{ atom: Some(Picture(picture)), style, .. }] if style.link is None &&
-          !self.now.inline => Picture(picture)
-        _ => Paragraph(text)
-      }
-  }
-  self.out.add(self.levels[:], body)
 }
 
 ///|
@@ -785,10 +978,17 @@ fn HtmlReader::put_text(self : HtmlReader, text : String) -> Unit {
     return
   }
   let style = self.now.style
-  if self.now.spaces && self.row is None {
+  if self.now.spaces {
+    let in_cell = self.in_cell()
+    // What is between the cells shows nothing.
+    if text.is_empty() ||
+      (self.table is Some(_) && !in_cell && text.trim().is_empty()) {
+      return
+    }
     self.settle_space()
     self.line.add_text(text, style)
-    self.fresh = false
+    self.fresh = in_cell && text.has_suffix("\n")
+    self.broken = self.broken || self.fresh
     return
   }
   let mut at = 0
@@ -822,6 +1022,10 @@ fn HtmlReader::put_space(self : HtmlReader) -> Unit {
 
 ///|
 fn HtmlReader::settle_space(self : HtmlReader) -> Unit {
+  if self.parted {
+    self.line.add_text("\n", plain_style)
+    self.parted = false
+  }
   if self.space is Some(style) {
     self.line.add_text(" ", style)
     self.space = None
@@ -833,10 +1037,9 @@ fn HtmlReader::put_break(self : HtmlReader) -> Unit {
   if self.code is Some((_, code, _)) {
     code.write_char('\n')
     self.fresh = true
-  } else if self.row is Some(_) {
-    self.put_space()
   } else {
     self.space = None
+    self.settle_space()
     self.line.add_text("\n", self.now.style)
     self.fresh = true
     self.broken = true

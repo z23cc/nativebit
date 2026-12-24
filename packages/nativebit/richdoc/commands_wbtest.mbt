@@ -471,11 +471,13 @@ fn contents(document : Document) -> Array[(Body?, Atom?, String, Link?)] {
 
 ///|
 test "a paste at a caret loses nothing of the document" {
-  let dice = Dice(101UL, tables=false)
+  let dice = Dice(101UL)
   let check = (slice : Slice, to : Editor) => {
-    guard to.selection() is Range(at, _) else { return }
+    // A table that is pasted into a cell takes the place of what is there.
+    guard to.selection() is Range(at, _) && to.blocks.find(at.text) is Some(i) else {
+      return
+    }
     let was = contents(to.document())
-    let i = to.blocks.find(at.text).unwrap()
     let blocks = to.blocks.list[:i].iter().collect()
     blocks.push(to.blocks.list[i].part(0, at.offset))
     let before = contents({ blocks: ReadOnlyArray::from_array(blocks), })

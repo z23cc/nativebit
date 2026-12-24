@@ -10,8 +10,6 @@ pub fn allow_scheme(String) -> Bool
 
 pub fn leaves_out(String, Int32) -> Bool
 
-pub let markdown_table : String
-
 pub fn read_edits(String, max_units? : Int32, max_blocks? : Int32) -> Array[Edit] raise FormatError
 
 pub fn read_html(String, allow? : (Claim) -> Bool, max_units? : Int32, max_blocks? : Int32) -> Imported

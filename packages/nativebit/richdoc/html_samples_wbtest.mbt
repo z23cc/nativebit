@@ -156,7 +156,7 @@ test "what other apps copy" {
         #|  c
         #|```
         #|
-        #|1	2
+        #|<table><tbody><tr><td>1</td><td>2</td></tr></tbody></table>
       ),
     )
   }

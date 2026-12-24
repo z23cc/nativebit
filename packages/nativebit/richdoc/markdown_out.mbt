@@ -3,7 +3,9 @@
 /// underlines, colors and the size of pictures. Mentions and custom blocks are text then, empty
 /// paragraphs go, and a line break in a heading below the second level or in code within a text is
 /// a space. A style that ends at a space takes it out, and where Markdown has no way to change the
-/// style within a word, the text around has only the styles that go through whole words.
+/// style within a word, the text around has only the styles that go through whole words. A table loses
+/// the widths of its columns. One without a header, or with a line break or `\|` in code in a cell, is
+/// HTML.
 pub fn write_markdown(slice : Slice) -> String {
   let blocks = slice.to_blocks()
   blocks.drop_empty()
@@ -89,7 +91,7 @@ fn Blocks::drop_empty(self : Blocks) -> Unit {
   let empty = (i : Int32) => {
     match list[i].body {
       Paragraph(text) => is_blank(text.text)
-      Custom(custom) => custom.kind != markdown_table && is_blank(custom.text)
+      Custom(custom) => is_blank(custom.text)
       _ => false
     }
   }
@@ -184,14 +186,50 @@ fn markdown_lines(block : Block) -> Array[String] {
     Divider => [if block.levels.is_empty() { "---" } else { "***" }]
     Picture(picture) => [markdown_picture(picture)]
     Custom(custom) =>
-      if custom.kind == markdown_table && !custom.data.is_empty() {
-        split(custom.data)
-      } else {
-        split(markdown_inlines(Inlines::new(custom.text), one_line=false))
+      split(markdown_inlines(Inlines::new(custom.text), one_line=false))
+    Table(table) => {
+      let fits = table.header &&
+        table.rows.all(row => {
+          row.texts.all(text => {
+            // In code nothing says a backslash before a bar.
+            !text.text.contains_char('\n') &&
+            !(text.runs.any(run => run.style.code) &&
+            text.plain_text().contains("\\|"))
+          })
+        })
+      if fits {
+        return markdown_table(table)
       }
-    Table(table) =>
-      split(markdown_inlines(Inlines::new(table.plain_text()), one_line=false))
+      let out = StringBuilder()
+      write_html_table(out, table, "")
+      [out.to_string()]
+    }
   }
+}
+
+///|
+fn markdown_table(table : Table) -> Array[String] {
+  let lines = table.rows
+    .iter()
+    .map(row => {
+      let cells = row.texts
+        .iter()
+        .map(text => markdown_inlines(text, one_line=true, cell=true))
+      "| \{cells.join(" | ")} |"
+    })
+    .collect()
+  let aligns = table.columns
+    .iter()
+    .map(column => {
+      match column.align {
+        None => "---"
+        Some(Left) => ":--"
+        Some(Center) => ":-:"
+        Some(Right) => "--:"
+      }
+    })
+  lines.insert(1, "| \{aligns.join(" | ")} |")
+  lines
 }
 
 ///|

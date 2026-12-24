@@ -64,7 +64,7 @@ test "HTML out" {
 
 ///|
 test "a document comes back from its HTML" {
-  let dice = Dice(91UL, tables=false)
+  let dice = Dice(91UL)
   for _ in 0..<6000 {
     check_html(dice.document(1 + dice.below(8)))
   }
@@ -104,7 +104,7 @@ test "a document comes back from its HTML" {
 
 ///|
 test "what is copied is the same through HTML" {
-  let dice = Dice(93UL, tables=false)
+  let dice = Dice(93UL)
   for _ in 0..<6000 {
     let from = Editor::new(dice.document(1 + dice.below(5)))
     random_select(dice, from)
@@ -136,7 +136,7 @@ test "what is copied is the same through HTML" {
 
 ///|
 test "a document that is cut and pasted, here or elsewhere, is the same" {
-  let dice = Dice(97UL, tables=false)
+  let dice = Dice(97UL)
   let check = (document : Document) => {
     let from = Editor::new(document)
     ignore(from.now(SelectAll))
@@ -211,13 +211,13 @@ test "the text after an open end goes on in it" {
       ),
       (
         read_html("<p>a</p><table><tr><td>b<td>c</table>"),
-        "a⏎b\tc|⏎xy",
-        "xa⏎b\tc|⏎y",
+        "a⏎(b:c)⏎|xy",
+        "xa⏎(b:c)⏎|y",
       ),
       (
         read_html("<table><tr><td>b<td>c</table><p>a</p>"),
-        "b\tc⏎a|xy",
-        "xb\tc⏎a|y",
+        "(b:c)⏎a|xy",
+        "x⏎(b:c)⏎a|y",
       ),
     ] {
     let (read, before, within) = case
@@ -302,10 +302,10 @@ test "HTML of other apps" {
     ),
     (
       "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td><p>c</p><p>d</p></td><td></td><td>e<br>f</td></tr></tbody></table>g",
-      "a\tb\nc d\t\te f\ng",
+      "‹(a:b:/c\nd::e\nf)›\ng",
     ),
     (
-      "<table><tr><td>a<table><tr><td>b<td>c</table>d<td>e</table>", "a b c d\te",
+      "<table><tr><td>a<table><tr><td>b<td>c<tr><td>x</table>d<td>e</table>", "‹(a\nb c\nx\nd:e)›",
     ),
     (
       "<div class=\"highlight\"><pre lang=\"js\"><code class=\"hljs language-js\"><span>let</span> a\n  b\n</code></pre></div>",
@@ -541,12 +541,13 @@ test "any text is HTML" {
     "<", ">", "</", "/>", "<p>", "</p>", "<ul>", "</ul>", "<ol start=2>", "</ol>",
     "<li>", "</li>", "<b>", "</b>", "<a href='https://a.b'>", "</a>", "<pre>", "</pre>",
     "<code class=language-a>", "</code>", "<table>", "</table>", "<tr>", "</tr>",
-    "<td>", "</td>", "<blockquote>", "</blockquote>", "<h1>", "</h1>", "<br>", "<hr>",
-    "<img src=https://a.b/c>", "<input type=checkbox checked>", "<!--", "-->", "<script>",
-    "</script>", "<svg>", "</svg>", "\"", "'", "=", "&", "&amp;", "&#x", ";", " ",
-    "\n", "\r\n", "\t", "a", "👍", "\u{0}", "中", "\u{FFFC}", "<span style='white-space:pre'>",
-    "</span>", "<span data-mention=a data-label=b>", "<div data-custom=a>", "</div>",
-    "<span style=\"", "color:red", "<s", "<dd>", "<p style='display:none'>",
+    "<td>", "</td>", "<td rowspan=2>", "<th colspan=2>", "<col width=9>", "<blockquote>",
+    "</blockquote>", "<h1>", "</h1>", "<br>", "<hr>", "<img src=https://a.b/c>",
+    "<input type=checkbox checked>", "<!--", "-->", "<script>", "</script>", "<svg>",
+    "</svg>", "\"", "'", "=", "&", "&amp;", "&#x", ";", " ", "\n", "\r\n", "\t",
+    "a", "👍", "\u{0}", "中", "\u{FFFC}", "<span style='white-space:pre'>", "</span>",
+    "<span data-mention=a data-label=b>", "<div data-custom=a>", "</div>", "<span style=\"",
+    "color:red", "<s", "<dd>", "<p style='display:none'>",
   ]
   for i in 0..<20000 {
     let html = StringBuilder()

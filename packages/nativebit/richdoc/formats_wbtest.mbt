@@ -13,7 +13,20 @@ fn seen(document : Document) -> Array[(Array[(String, Bool)], Body)] {
       }
       (name, one.first)
     })
-    (levels, block.body)
+    let body : Body = match block.body {
+      Table({ columns, rows, header, }) =>
+        Table({
+          columns: ReadOnlyArray::from_iter(
+            columns.iter().map(column => { ..column, id: 0UL, }),
+          ),
+          rows: ReadOnlyArray::from_iter(
+            rows.iter().map(row => { ..row, id: 0UL, }),
+          ),
+          header,
+        })
+      body => body
+    }
+    (levels, body)
   })
 }
 
@@ -381,29 +394,43 @@ fn as_markdown(document : Document) -> Document {
     color: None,
     highlight: None,
   }
+  let text_of = (text : Inlines, is_html : Bool) => {
+    let out = InlinesBuilder()
+    for run in text.runs {
+      let style = if is_html { run.style } else { style_of(run.style) }
+      match run.atom {
+        Some(Mention(mention)) => out.add_text(mention.label, style)
+        Some(Picture(_) as picture) if is_html => out.add_atom(picture, style)
+        Some(Picture(picture)) =>
+          out.add_atom(Picture({ ..picture, width: None, height: None, }), {
+            ..plain_style,
+            link: run.style.link,
+          })
+        None => out.add_text(text.text[run.start:run.end].to_owned(), style)
+      }
+    }
+    out.done()
+  }
   let blocks = document.blocks
     .iter()
     .map(block => {
       let body : Body = match block.body {
-        Paragraph(text) | Heading(_, text) as body => {
-          let out = InlinesBuilder()
-          for run in text.runs {
-            match run.atom {
-              Some(Mention(mention)) =>
-                out.add_text(mention.label, style_of(run.style))
-              Some(Picture(picture)) =>
-                out.add_atom(
-                  Picture({ ..picture, width: None, height: None, }),
-                  { ..plain_style, link: run.style.link, },
-                )
-              None =>
-                out.add_text(
-                  text.text[run.start:run.end].to_owned(),
-                  style_of(run.style),
-                )
-            }
-          }
-          body.with_inlines(out.done())
+        Paragraph(text) | Heading(_, text) as body =>
+          body.with_inlines(text_of(text, false))
+        Table(table) => {
+          let is_html = markdown_lines(block).length() == 1
+          let table = each_text(table, text => text_of(text, is_html))
+          let columns = table.columns
+            .iter()
+            .map(column => {
+              ..column,
+              width: if is_html {
+                column.width
+              } else {
+                None
+              },
+            })
+          Table({ ..table, columns: ReadOnlyArray::from_iter(columns), })
         }
         Picture(picture) => Picture({ ..picture, width: None, height: None, })
         Custom(custom) => Paragraph(Inlines::new(custom.text))
@@ -416,28 +443,45 @@ fn as_markdown(document : Document) -> Document {
 }
 
 ///|
+fn each_text(table : Table, f : (Inlines) -> Inlines) -> Table {
+  let rows = table.rows
+    .iter()
+    .map(row => {
+      ..row,
+      texts: ReadOnlyArray::from_iter(row.texts.iter().map(f)),
+    })
+  { ..table, rows: ReadOnlyArray::from_iter(rows), }
+}
+
+///|
 /// The same with no bold, italic or struck spaces. Markdown keeps those only within a style.
 fn quiet(document : Document) -> Document {
+  let text_of = (text : Inlines) => {
+    let out = InlinesBuilder()
+    for run in text.runs {
+      for i in run.start..<run.end {
+        let style = if is_space(text.text.code_unit_at(i).to_int()) &&
+          !run.style.code {
+          { ..run.style, bold: false, italic: false, strike: false, }
+        } else {
+          run.style
+        }
+        out.text.write_view(text.text.unsafe_substring(start=i, end=i + 1))
+        out.push(1, style, run.atom)
+      }
+    }
+    out.done()
+  }
   let blocks = document.blocks
     .iter()
     .map(block => {
-      guard block.body is (Paragraph(text) | Heading(_, text)) else {
-        return block
+      let body : Body = match block.body {
+        Paragraph(text) | Heading(_, text) as body =>
+          body.with_inlines(text_of(text))
+        Table(table) => Table(each_text(table, text_of))
+        body => body
       }
-      let out = InlinesBuilder()
-      for run in text.runs {
-        for i in run.start..<run.end {
-          let style = if is_space(text.text.code_unit_at(i).to_int()) &&
-            !run.style.code {
-            { ..run.style, bold: false, italic: false, strike: false, }
-          } else {
-            run.style
-          }
-          out.text.write_view(text.text.unsafe_substring(start=i, end=i + 1))
-          out.push(1, style, run.atom)
-        }
-      }
-      { ..block, body: block.body.with_inlines(out.done()), }
+      { ..block, body, }
     })
     .collect()
   { blocks: ReadOnlyArray::from_array(blocks), }
@@ -589,7 +633,7 @@ test "styles that overlap within a word leave the text as it is" {
 
 ///|
 test "blocks come back from Markdown" {
-  let dice = Dice(79UL, tables=false)
+  let dice = Dice(79UL)
   for _ in 0..<3000 {
     let document = dice.document(1 + dice.below(8))
     let blocks = document.blocks
@@ -604,7 +648,19 @@ test "blocks come back from Markdown" {
           Code(language, _) =>
             Code(
               language,
-              dice.pick(["", "a", "a\n\n  b  ", "```", "\n", " a\n~~~~`", "> a"]),
+              dice.pick([
+                "", "a", "a\n\n  b  ", "```", "\n", " a\n~~~~`", "> a", "a\n\n <table>\n   <tr>\n </table>\n",
+              ]),
+            )
+          Table(table) if markdown_lines(block).length() > 1 =>
+            Table(
+              each_text(table, _ => {
+                let text = dice.pick([
+                  "", "one", "two  three", "|", " - ", "\\", "a\\|b",
+                ])
+                let style = { ..plain_style, code: dice.below(3) == 0, }
+                Inlines::new(text, style~)
+              }),
             )
           body => body
         }
@@ -666,23 +722,21 @@ test "a Markdown table comes back as it was" {
       table.replace_all(old="\n", new="\n  ") +
       "\n",
     ).document
-  guard document.blocks[1].body is Custom(custom) else { fail("no table") }
-  assert_eq(custom.kind, markdown_table)
-  assert_eq(custom.data, table)
-  assert_eq(custom.text, "a\tb|c\nd\te|f\ng\t")
-  assert_eq(document.blocks[3].body, Custom(custom))
-  let again = read_markdown(markdown_of(document)).document
-  assert_eq(seen(again), seen(document))
+  assert_eq(
+    Editor::new(document).draw(),
+    "|x\n(a:b|c/d:e|f/g:)\n- y\n  (a:b|c/d:e|f/g:)",
+  )
+  let again = markdown_of(document)
+  assert_true(again.contains(table.replace_all(old="| g | |", new="| g |  |")))
+  assert_eq(seen(read_markdown(again).document), seen(document))
   // A bar in what a cell leads to does not end it.
   for
     cell in [
       "[a](b\\|c)", "[a](b \"c\\|d\")", "![a](b\\|c)", "![a\\|b](c \"d\\|e\")",
     ] {
     let document = read_markdown("| h | j |\n|---|---|\n| \{cell} | 2 |\n").document
-    guard document.blocks[0].body is Custom({ data, .. }) else {
-      fail("no table")
-    }
-    assert_true(data.contains(cell))
-    assert_eq(seen(read_markdown(data).document), seen(document))
+    let again = markdown_of(document)
+    assert_eq(again, "| h | j |\n| --- | --- |\n| \{cell} | 2 |\n")
+    assert_eq(seen(read_markdown(again).document), seen(document))
   }
 }

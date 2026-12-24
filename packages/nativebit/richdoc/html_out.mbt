@@ -166,8 +166,58 @@ fn write_html_block(
         " data-custom=\"\{html_text(custom.kind)}\" data-custom-data=\"\{html_text(custom.data)}\" data-custom-text=\"\{html_text(custom.text)}\"",
         Inlines::new(custom.text),
       )
-    Table(table) => element("p", "", Inlines::new(table.plain_text()))
+    Table(table) => write_html_table(out, table, mark)
   }
+}
+
+///|
+fn write_html_table(out : StringBuilder, table : Table, mark : String) -> Unit {
+  let { columns, rows, header, } = table
+  out.write_string("<table\{mark}>")
+  if columns.iter().any(column => column.width is Some(_)) {
+    out.write_string("<colgroup>")
+    for column in columns {
+      out.write_string(
+        match column.width {
+          Some(width) => "<col style=\"width: \{width}px\">"
+          None => "<col>"
+        },
+      )
+    }
+    out.write_string("</colgroup>")
+  }
+  for i, row in rows {
+    let name = if header && i == 0 { "th" } else { "td" }
+    out.write_string(
+      if name == "th" {
+        "<thead><tr>"
+      } else if i == 0 || (header && i == 1) {
+        "<tbody><tr>"
+      } else {
+        "<tr>"
+      },
+    )
+    for k, text in row.texts {
+      let align = match columns[k].align {
+        Some(align) => " style=\"text-align: \{align.name()}\""
+        None => ""
+      }
+      out.write_string("<\{name}\{align}>")
+      write_html_inlines(out, text)
+      if text.text.has_suffix("\n") {
+        out.write_string("<br>")
+      }
+      out.write_string("</\{name}>")
+    }
+    out.write_string("</tr>")
+    if name == "th" {
+      out.write_string("</thead>")
+    }
+  }
+  if rows.length() > 1 || !header {
+    out.write_string("</tbody>")
+  }
+  out.write_string("</table>")
 }
 
 ///|

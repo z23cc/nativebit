@@ -47,6 +47,7 @@ fn clips() -> @api.ClipPort {
     unplug: () => send(h, 7, 0) != 0,
     track: on => send(h, 5, if on { 1 } else { 0 }) |> ignore,
     close: () => send(h, 6, 0) |> ignore,
+    decoded: () => @api.clip_metadata(send(h, 8, 0), send(h, 9, 0)),
     load: (id, b, off, n, ch, hz) => upload(h, id, b, off, n, ch, hz) != 0,
     play: (i, id, m) => {
       play(h, i, id, m.volume, m.rate, m.pan, if m.looping { 1 } else { 0 }) !=

@@ -7,6 +7,7 @@ import {
 }
 
 // Values
+pub fn clip_metadata(Int32, Int32) -> Result[(Int32, Int32, Int32), Failure]
 
 // Errors
 
@@ -38,6 +39,7 @@ pub(all) struct ClipPort {
   output : () -> Output
   enable : () -> Unit
   load : (Int32, Bytes, Int32, Int32, Int32, Int32) -> Bool
+  decoded : () -> Result[(Int32, Int32, Int32), Failure]
   play : (Int32, Int32, Mix) -> Bool
   gain : (Int32, Double) -> Unit
   active : (Int32) -> Bool
@@ -52,6 +54,7 @@ pub(all) struct ClipPort {
 pub(all) enum Command {
   Play(Int32, Mix, Int32)
   GroupVolume(Group, Double)
+  Decode(Int32, Int32, Int32)
   Stop(Int32)
   Mute(Bool)
   Alert

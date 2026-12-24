@@ -126,15 +126,43 @@ export function connectSound(context) {
         const a = apps.get(id);
         if (!a) return op === 0 ? NoDevice : 0;
         switch (op) {
-          case 0: return a.state;
+          case 0: return a.decoding ? Warming : a.state;
+          case 8: return a.frames;
+          case 9: return a.format;
           case 1: enable(a); break;
           case 2: return +a.voices.has(arg);
           case 3: finish(a, arg, a.voices.get(arg), true); break;
-          case 4: a.bank.delete(arg); break;
+          case 4:
+            if (a.decoding === arg) a.cancelled = arg;
+            a.bank.delete(arg);
+            break;
           case 5: a.track = !!arg; idle(a); break;
           case 6: close(a); break;
         }
         return 0;
+      },
+      sound_decode(id, key, n, data) {
+        const a = apps.get(id);
+        if (!a || a.decoding) return 0;
+        a.decoding = key;
+        a.frames = -1;
+        const bytes = new Uint8Array(n);
+        for (let i = 0; i < n; i++) bytes[i] = data.charCodeAt(i >> 1) >> (8 * (i & 1));
+        Promise.resolve().then(() =>
+          new win.OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes.buffer)
+        ).then(buffer => {
+          if (!apps.has(id) || a.cancelled === key || buffer.numberOfChannels > 2) return;
+          if (buffer.length > buffer.sampleRate * 5) { a.frames = -2; return; }
+          a.frames = buffer.length;
+          a.format = 2 * buffer.sampleRate + buffer.numberOfChannels - 1;
+          a.bank.set(key, buffer);
+          a.loaded = true;
+          idle(a);
+        }, () => {}).finally(() => {
+          a.decoding = 0;
+          if (apps.has(id)) context.wake();
+        });
+        return 1;
       },
       sound_alloc(id, key, length, numberOfChannels, sampleRate) {
         const a = apps.get(id);

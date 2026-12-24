@@ -19,6 +19,7 @@ pub(all) enum Failure {
 pub(all) enum Command {
   Play(Int32, Mix, Int32)
   GroupVolume(Group, Double)
+  Decode(Int32, Int32, Int32)
   Stop(Int32)
   Mute(Bool)
   Alert

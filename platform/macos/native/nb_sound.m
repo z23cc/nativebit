@@ -1,5 +1,6 @@
 #import <AVFAudio/AVFAudio.h>
 #import <CoreAudio/CoreAudio.h>
+#import <AudioToolbox/AudioToolbox.h>
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
 #include <sched.h>
@@ -48,7 +49,7 @@ static void render(Slot *v, unsigned count, float *left, float *right) {
     AudioDeviceID device;
     BOOL headphones, loaded, track, closed, ticking;
     int idle;
-    atomic_int state;
+    atomic_int state, frames, format;
     atomic_bool unplug, uploading;
     unsigned serial;
     Slot voices[16];
@@ -177,9 +178,81 @@ int64_t nb_sound_new(void) {
 
 typedef struct { int frames, channels, hz; float samples[]; } PCM;
 
+static SInt64 clip_size(void *ref) { return ((__bridge NSData *)ref).length; }
+
+static OSStatus clip_read(void *ref, SInt64 at, UInt32 count, void *out, UInt32 *read) {
+    NSData *data = (__bridge id)ref;
+    *read = at < 0 || (NSUInteger)at >= data.length ? 0 : MIN(data.length - at, count);
+    if (*read) memcpy(out, (const uint8_t *)data.bytes + at, *read);
+    return noErr;
+}
+
+static int decode_clip(NBClipEngine *e, int key, NSData *input) {
+    static void *lib;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lib = dlopen("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", RTLD_LAZY); });
+    if (!lib) return -1;
+#define SOUND_FN(name) typeof(&name) fn##name = dlsym(lib, #name); if (!fn##name) return -1
+    SOUND_FN(AudioFileOpenWithCallbacks);
+    SOUND_FN(AudioFileClose);
+    SOUND_FN(ExtAudioFileWrapAudioFileID);
+    SOUND_FN(ExtAudioFileDispose);
+    SOUND_FN(ExtAudioFileGetProperty);
+    SOUND_FN(ExtAudioFileSetProperty);
+    SOUND_FN(ExtAudioFileRead);
+#undef SOUND_FN
+    AudioFileID f = NULL;
+    ExtAudioFileRef ext = NULL;
+    if (fnAudioFileOpenWithCallbacks((__bridge void *)input, clip_read, NULL, clip_size, NULL, 0, &f)) return -1;
+    int result = -1;
+    do {
+        if (fnExtAudioFileWrapAudioFileID(f, false, &ext)) break;
+        AudioStreamBasicDescription src = {};
+        UInt32 size = sizeof(src);
+        if (fnExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileDataFormat, &size, &src)) break;
+        UInt32 c = src.mChannelsPerFrame;
+        if (!c || c > 2 || !(src.mSampleRate >= 8000 && src.mSampleRate <= 48000)) break;
+        AudioStreamBasicDescription dst = {src.mSampleRate, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat |
+            kAudioFormatFlagIsPacked, 4*c, 1, 4*c, c, 32, 0};
+        if (fnExtAudioFileSetProperty(ext, kExtAudioFileProperty_ClientDataFormat, sizeof(dst), &dst)) break;
+        UInt32 cap = 5 * (int)src.mSampleRate + 1, used = 0;
+        NSMutableData *data = [NSMutableData dataWithLength:sizeof(PCM) + cap*c*4];
+        PCM *p = data.mutableBytes;
+        result = -3;
+        while (used < cap) {
+            UInt32 n = cap - used;
+            AudioBufferList list = {1, {{c, n*c*4, p->samples + used*c}}};
+            if (fnExtAudioFileRead(ext, &n, &list)) break;
+            if (!n) {
+                if (used) {
+                    result = p->frames = used; p->channels = c; p->hz = src.mSampleRate;
+                    e->format = 2*p->hz + c-1;
+                    data.length = sizeof(PCM) + used*c*4;
+                    e->bank[@(key)] = data;
+                }
+                break;
+            }
+            used += n;
+        }
+        if (used >= cap) result = -2;
+    } while (0);
+    if (ext) fnExtAudioFileDispose(ext);
+    fnAudioFileClose(f);
+    return result;
+}
+
 int nb_sound_upload(int64_t h, int key, const uint8_t *bytes, int start, int n, int c, int hz) {
     NBClipEngine *e = (__bridge id)(void *)h;
     if (atomic_exchange(&e->uploading, true)) return 0;
+    if (start < 0) {
+        NSData *data = [NSData dataWithBytes:bytes length:n];
+        dispatch_async(e->queue, ^{
+            e->frames = decode_clip(e, key, data);
+            if (e->frames > 0) e->loaded = YES;
+            e->uploading = false;
+        });
+        return 1;
+    }
     NSData *input = [NSData dataWithBytes:bytes + start length:2 * n * c];
     dispatch_async(e->queue, ^{
         NSMutableData *data = [NSMutableData dataWithLength:sizeof(PCM) + n * c * sizeof(float)];
@@ -260,6 +333,8 @@ int nb_sound_cmd(int64_t h, int op, int arg) {
         CFBridgingRelease((void *)h);
         break; }
     case 7: return atomic_exchange(&e->unplug, false);
+    case 8: return e->frames;
+    case 9: return e->format;
     }
     return 0;
 }

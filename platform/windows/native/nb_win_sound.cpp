@@ -2,6 +2,9 @@
 #include <windows.h>
 #include <initguid.h>
 #include <mmdeviceapi.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
 #include <propsys.h>
 #include <xaudio2.h>
 #include <wrl/client.h>
@@ -64,6 +67,72 @@ struct PCM {
   std::vector<int16_t> samples;
 };
 
+// Media Foundation is optional on N editions. Resolve only on a compressed load.
+template<typename Fn>
+Fn audio_proc(HMODULE module, const char *name) {
+  auto p = module ? GetProcAddress(module, name) : nullptr;
+  Fn fn;
+  static_assert(sizeof(fn) == sizeof(p));
+  std::memcpy(&fn, &p, sizeof(fn));
+  return fn;
+}
+
+int decode_clip(const std::vector<BYTE> &bytes, PCM &out, int &format) {
+  static HMODULE mf = LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  static HMODULE rw = LoadLibraryExW(L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  static HMODULE sh = LoadLibraryExW(L"shlwapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  auto start = audio_proc<decltype(&MFStartup)>(mf, "MFStartup");
+  auto stop = audio_proc<decltype(&MFShutdown)>(mf, "MFShutdown");
+  auto type = audio_proc<decltype(&MFCreateMediaType)>(mf, "MFCreateMediaType");
+  auto stream = audio_proc<HRESULT(WINAPI *)(IStream *, IMFByteStream **)>(mf, "MFCreateMFByteStreamOnStream");
+  auto memory = audio_proc<IStream *(WINAPI *)(const BYTE *, UINT)>(sh, "SHCreateMemStream");
+  auto open = audio_proc<decltype(&MFCreateSourceReaderFromByteStream)>(rw, "MFCreateSourceReaderFromByteStream");
+  if (!start || !stop || !type || !memory || !stream || !open || FAILED(start(MF_VERSION, MFSTARTUP_LITE))) return -1;
+  struct Session { decltype(stop) end; ~Session() { end(); } } session{stop};
+  ComPtr<IStream> data;
+  data.Attach(memory(bytes.data(), static_cast<UINT>(bytes.size())));
+  ComPtr<IMFByteStream> input;
+  ComPtr<IMFSourceReader> reader;
+  ComPtr<IMFMediaType> request, actual;
+  const DWORD audio = static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
+  UINT32 hz = 0, channels = 0, bits = 0;
+  if (!data || FAILED(stream(data.Get(), &input)) || FAILED(open(input.Get(), nullptr, &reader)) ||
+      FAILED(type(&request)) || FAILED(request->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio)) ||
+      FAILED(request->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM)) ||
+      FAILED(request->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16)) ||
+      FAILED(reader->SetCurrentMediaType(audio, nullptr, request.Get())) ||
+      FAILED(reader->GetCurrentMediaType(audio, &actual)) ||
+      FAILED(actual->GetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, &bits)) || bits != 16 ||
+      FAILED(actual->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &channels)) || !channels || channels > 2 ||
+      FAILED(actual->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &hz)) || hz < 8000 || hz > 48000) return -1;
+  out.hz = static_cast<int>(hz);
+  format = 2*out.hz + static_cast<int>(channels)-1;
+  for (int i = 0; i < 8192; ++i) {
+    DWORD flags = 0;
+    ComPtr<IMFSample> sample;
+    if (FAILED(reader->ReadSample(audio, 0, nullptr, &flags, nullptr, &sample)) ||
+        flags & (MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED | MF_SOURCE_READERF_ERROR)) return -3;
+    if (sample) {
+      ComPtr<IMFMediaBuffer> buffer;
+      DWORD n = 0;
+      BYTE *p = nullptr;
+      if (FAILED(sample->ConvertToContiguousBuffer(&buffer)) || FAILED(buffer->GetCurrentLength(&n))) return -3;
+      size_t count = n / (channels*2);
+      if (count + out.samples.size()/2 > 5*hz) return -2;
+      if (n % (channels*2) || FAILED(buffer->Lock(&p, nullptr, nullptr))) return -3;
+      const auto *values = reinterpret_cast<const int16_t *>(p);
+      for (size_t j = 0; j < count; ++j) {
+        out.samples.push_back(values[channels*j]);
+        out.samples.push_back(values[channels*(j+1)-1]);
+      }
+      buffer->Unlock();
+    }
+    if (flags & MF_SOURCE_READERF_ENDOFSTREAM)
+      return out.samples.empty() ? -3 : static_cast<int>(out.samples.size()/2);
+  }
+  return -3;
+}
+
 struct Voice final : IXAudio2VoiceCallback {
   std::atomic<uintptr_t> ticket{0};
   IXAudio2SourceVoice *source = nullptr;
@@ -93,7 +162,7 @@ struct Device final : IXAudio2EngineCallback {
   ComPtr<IXAudio2> engine;
   IXAudio2MasteringVoice *master = nullptr;
   Voice voices[16];
-  std::atomic<int> state{Cold};
+  std::atomic<int> state{Cold}, frames{0}, decodedFormat{0};
   std::atomic<bool> unplug{false}, uploading{false};
   bool headphones = false, track = false, quitting = false, loaded = false;
   HMODULE library = nullptr;
@@ -261,6 +330,21 @@ extern "C" int64_t nb_sound_new() {
 extern "C" int nb_sound_upload(int64_t h, int key, const uint8_t *bytes, int start, int n, int c, int hz) {
   auto *d = reinterpret_cast<Device *>(h);
   if (!d || d->uploading.exchange(true)) return 0;
+  if (start < 0) {
+    d->post([d, key, encoded = std::vector<BYTE>(bytes, bytes + n)] {
+      PCM p{};
+      int format = 0;
+      int frames = decode_clip(encoded, p, format);
+      if (frames > 0) {
+        d->bank[key] = std::move(p);
+        d->loaded = true;
+      }
+      d->frames = frames;
+      d->decodedFormat = format;
+      d->uploading = false;
+    });
+    return 1;
+  }
   std::vector<int16_t> input(static_cast<size_t>(n) * c);
   std::memcpy(input.data(), bytes + start, input.size() * sizeof(int16_t));
   d->post([d, key, hz, c, n, input = std::move(input)]() mutable {
@@ -318,6 +402,8 @@ extern "C" int nb_sound_cmd(int64_t h, int op, int arg) {
     case 5: d->post([=] { if (arg) d->observe(); d->track = arg != 0; }); break;
     case 6: d->post([=] { d->quitting = true; }); break;
     case 7: return d->unplug.exchange(false);
+    case 8: return d->frames;
+    case 9: return d->decodedFormat;
   }
   return 0;
 }

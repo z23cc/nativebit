@@ -28,11 +28,14 @@ pub(all) enum Output {
 }
 
 ///|
-/// One host instance per Audio. load receives validated interleaved PCM16.
+/// One host instance per Audio. load receives interleaved PCM16, or
+/// offset -1 and a byte count for compressed input. Report Warming
+/// until decoded returns (frames, sample rate, channels).
 pub(all) struct ClipPort {
   output : () -> Output
   enable : () -> Unit
   load : (Int32, Bytes, Int32, Int32, Int32, Int32) -> Bool
+  decoded : () -> Result[(Int32, Int32, Int32), Failure]
   play : (Int32, Int32, Mix) -> Bool
   gain : (Int32, Double) -> Unit
   active : (Int32) -> Bool
@@ -126,44 +129,101 @@ pub fn Audio::load(
     return reject(Busy)
   }
   let w = match wave(bytes) {
-    Ok(w) => w
+    Ok(w) => Some(w)
+    Err(UnsupportedFormat) if bytes.length() >= 4 &&
+      word(bytes, 0) != 0x46464952 => None
     Err(e) => return reject(e)
   }
-  let size = w.frames * w.channels * 4
-  if bank.count >= 64 || size > 8388608 - bank.bytes {
+  let room = 8388608 - bank.bytes
+  if bank.count >= 64 || (w is Some(p) && p.frames * p.channels * 4 > room) {
     return reject(Limit)
   }
   let id = bank.serial + 1
   if bank.host is Some(h) {
-    if !(h.load)(id, bytes, w.start, w.frames, w.channels, w.hz) {
-      // A cancelled load can still be on its way in the host.
+    let p = w.unwrap_or({
+      start: -1,
+      frames: bytes.length(),
+      channels: 0,
+      hz: 0,
+    })
+    if !(h.load)(id, bytes, p.start, p.frames, p.channels, p.hz) {
       return reject(if (h.output)() is NoDevice { NoDevice } else { Busy })
     }
     self.enable()
   } else if self.port.alert is Some(_) {
     return reject(Unsupported)
-  }
-  let clip : Clip = {
-    audio: self,
-    id,
-    size,
-    seconds: w.frames.to_double() / w.hz.to_double(),
-    dead: false,
+  } else if w is None && self.expected is None {
+    return reject(UnsupportedFormat)
   }
   bank.serial = id
-  bank.bytes += size
-  bank.count += 1
   let live = Ref(true)
+  let drop = () => if bank.host is Some(h) { (h.drop)(id) }
   bank.pending = Some(() => {
     live.val = false
-    done(Ok(clip))
+    let metadata = match w {
+      Some(p) => Ok((p.frames, p.hz, p.channels))
+      None => {
+        let r = if bank.host is Some(h) {
+          (h.decoded)()
+        } else if self.expected is Some(log) &&
+          self.cursor < log.length() &&
+          log[self.cursor].command is Decode(n, hz, c) {
+          log[self.cursor].result.map(_ => (n, hz, c))
+        } else {
+          Err(ReplayMismatch)
+        }
+        let (n, hz, c) = r.unwrap_or((0, 0, 0))
+        self.event(Decode(n, hz, c), r.map(_ => ())).map(_ => (n, hz, c))
+      }
+    }
+    let (frames, hz, channels) = match metadata {
+      Ok(m) => m
+      Err(e) => {
+        drop()
+        return done(Err(e))
+      }
+    }
+    guard frames > 0 && hz >= 8000 && hz <= 48000 && channels is (1 | 2) else {
+      drop()
+      return done(Err(Invalid))
+    }
+    if frames > 5 * hz || frames * channels * 4 > 8388608 - bank.bytes {
+      drop()
+      return done(Err(Limit))
+    }
+    let size = frames * channels * 4
+    bank.bytes += size
+    bank.count += 1
+    done(
+      Ok({
+        audio: self,
+        id,
+        size,
+        seconds: frames.to_double() / hz.to_double(),
+        dead: false,
+      }),
+    )
   })
   () => {
-    if live.val {
+    if live.val && !self.scope.is_disposed() {
       live.val = false
       bank.pending = None
-      clip.dispose()
+      drop()
     }
+  }
+}
+
+///|
+/// Shared result of the single outstanding decode. The low bit selects stereo.
+pub fn clip_metadata(
+  frames : Int32,
+  format : Int32,
+) -> Result[(Int32, Int32, Int32), Failure] {
+  match frames {
+    -1 => Err(UnsupportedFormat)
+    -2 => Err(Limit)
+    n if n > 0 => Ok((n, format >> 1, 1 + (format & 1)))
+    _ => Err(Invalid)
   }
 }
 

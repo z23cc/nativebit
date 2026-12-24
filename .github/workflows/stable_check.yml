@@ -451,6 +451,9 @@ jobs:
       - name: Decode the catalog video in WebKit
         run: node bench/web/verify_video.mjs
 
+      - name: Decode and mix short clips offline
+        run: node bench/web/verify_sound.mjs
+
       - name: Compare effects with the CPU version in WebKit
         run: node bench/web/verify_effects.mjs
 
@@ -724,6 +727,9 @@ jobs:
 
       - name: Decode the catalog video
         run: node bench/web/verify_video.mjs
+
+      - name: Decode and mix short clips offline
+        run: node bench/web/verify_sound.mjs
 
       - name: Compare effects with the CPU version
         run: node bench/web/verify_effects.mjs

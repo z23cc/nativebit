@@ -1,0 +1,65 @@
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { engines } from "./engines.mjs";
+
+const source = readFileSync(new URL("../../platform/web/sound.mjs", import.meta.url), "utf8");
+const fixtures = ["mp3", "flac", "long.flac", "m4a", "ogg"].map(ext => {
+  const data = readFileSync(new URL("../../tests/sound/clip." + ext, import.meta.url));
+  return [ext, data.toString("base64")];
+});
+for (const engine of engines) {
+  const browser = await engine.launch();
+  try {
+    const page = await browser.newPage();
+    await page.addScriptTag({ content: source.replace("export function", "function") });
+    const [sizes, left, right] = await page.evaluate(async files => {
+      let wake, click;
+      const offline = new OfflineAudioContext(2, 4808, 48000);
+      const ctx = {
+        state: "running", resume: async () => {}, close: async () => {},
+        createBufferSource: () => offline.createBufferSource(),
+        createGain: () => offline.createGain(),
+        createChannelSplitter: n => offline.createChannelSplitter(n),
+        createChannelMerger: n => offline.createChannelMerger(n),
+        destination: offline.destination,
+      };
+      const doc = {
+        addEventListener(type, fn) { if (type === "click") click = fn; },
+        removeEventListener() {},
+        defaultView: { OfflineAudioContext, AudioContext: class { constructor() { return ctx; } },
+          setTimeout: () => 0, clearTimeout() {}, AudioBuffer },
+      };
+      const host = connectSound({ canvas: { ownerDocument: doc }, wake() { wake?.(); } });
+      const api = host.imports, id = api.sound_open();
+      const sizes = {};
+      for (const [i, [ext, file]] of files.entries()) {
+        const bytes = atob(file);
+        let packed = "";
+        for (let j = 0; j < bytes.length; j += 2) {
+          packed += String.fromCharCode(bytes.charCodeAt(j) | (bytes.charCodeAt(j + 1) << 8));
+        }
+        const ready = new Promise(resolve => { wake = resolve; });
+        if (!api.sound_decode(id, i + 1, bytes.length, packed)) throw Error(ext);
+        await ready;
+        sizes[ext] = api.sound_cmd(id, 8);
+      }
+      click({ isTrusted: true });
+      api.sound_cmd(id, 1);
+      await Promise.resolve();
+      if (!api.sound_play(id, 0, 2, 1, 1, -1, 1) ||
+          !api.sound_play(id, 1, 2, 1, 1, 1, 1)) throw Error(JSON.stringify([sizes, api.sound_cmd(id,0)]));
+      api.sound_play(id, 1, 0, .5, 1);
+      // Two stereo frames of PCM16 from the WAV adapter, then stop before rendering.
+      if (!api.sound_alloc(id, 6, 2, 2, 48000) ||
+          !api.sound_chunk(id, 6, 0, String.fromCharCode(16384, 49152, 8192, 0)) ||
+          !api.sound_play(id, 2, 6, 1, 1, 0, 1)) throw Error("PCM16");
+      api.sound_cmd(id, 3, 2);
+      const buffer = await offline.startRendering();
+      host.dispose();
+      return [sizes, buffer.getChannelData(0)[4800], buffer.getChannelData(1)[4800]];
+    }, fixtures);
+    console.log(engine.name(), sizes, left, right);
+    assert.ok(sizes.mp3 > 0 && sizes.flac === 4800 && sizes["long.flac"] === -2);
+    assert.ok(Math.abs(left - .5) < 1 / 32768 && Math.abs(right + .25) < 1 / 32768);
+  } finally { await browser.close(); }
+}

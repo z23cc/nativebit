@@ -150,6 +150,7 @@ test "locked host and automatic recovery, first play after rest, route loss and 
   let host : @sound.ClipPort = {
     output: () => state.val,
     enable: () => (),
+    decoded: () => Ok((8000, 8000, 1)),
     load: (_, _, _, _, _, _) => !(state.val is Warming),
     gain: (_, _) => (),
     play: (i, _, _) => {
@@ -230,6 +231,7 @@ test "loops retain their slots and group volume adjusts only matching live voice
   let host : @sound.ClipPort = {
     output: () => Ready,
     enable: () => (),
+    decoded: () => Ok((8000, 8000, 1)),
     load: (_, _, _, _, _, _) => true,
     play: (i, _, m) => {
       gains.push((i, m.volume))
@@ -253,4 +255,65 @@ test "loops retain their slots and group volume adjusts only matching live voice
   assert_true(b.set_group_volume(Music, 0.5) is Ok(_))
   assert_true(clip.play(group=Music) is Ok(_))
   assert_eq(gains, [(0, 0.5), (1, 1.0), (0, 0.25), (2, 0.5)])
+}
+
+///|
+test "compressed loads keep a single ticket, check decoded bounds and replay without host data" {
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  defer sc.dispose()
+  let state : Ref[@sound.Output] = Ref(Warming)
+  let answer = Ref(@sound.clip_metadata(4800, 96001))
+  let dropped = []
+  let host : @sound.ClipPort = {
+    output: () => state.val,
+    enable: () => (),
+    load: (_, bytes, start, n, _, _) => start == -1 && n == bytes.length(),
+    decoded: () => answer.val,
+    play: (_, _, _) => true,
+    gain: (_, _) => (),
+    active: _ => false,
+    stop: _ => (),
+    drop: i => dropped.push(i),
+    track: _ => (),
+    unplug: () => false,
+    close: () => (),
+  }
+  let log = []
+  let a = @sound.Audio::new(
+    sc,
+    port=@sound.Port::new(() => Err(Unsupported), clips=() => host),
+    record=e => log.push(e),
+  )
+  let data = b"fLaC"
+  let cancel = a.load(data, _ => abort("late completion"))
+  a.step()
+  cancel()
+  assert_eq(dropped, [1])
+  state.val = Ready
+  let checked = (app : @sound.Audio) => {
+    let errors = []
+    for status in [-1, -2, 0, 240001] {
+      answer.val = @sound.clip_metadata(status, 96001)
+      ignore(app.load(data, r => if r is Err(e) { errors.push(e) }))
+      app.step()
+    }
+    assert_eq(errors, [UnsupportedFormat, Limit, Invalid, Limit])
+    answer.val = @sound.clip_metadata(240000, 96001)
+    for _ in 0..<4 {
+      ignore(load_clip(app, data))
+    }
+    let _ = app.load(data, r => if r is Err(e) { errors.push(e) })
+    app.step()
+    assert_eq(errors.length(), 5)
+    assert_true(errors[4] is Limit)
+  }
+  checked(a)
+  let replay = @sound.Audio::replay(sc, log, now_ns=() => 0UL)
+  // The cancelled request never reached the command log.
+  checked(replay)
+  assert_true(replay.replayed())
+  let late = a.load(data, _ => abort("disposed decode"))
+  sc.dispose()
+  late()
+  assert_eq(dropped, [1, 2, 3, 4, 5, 10])
 }

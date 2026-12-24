@@ -36,6 +36,24 @@ int main(void) {
         nb_sound_cmd(h, 4, 1);
         dispatch_sync(e->queue, ^{});
         assert(!e->bank.count && !e->graph);
+        for (NSString *ext in @[@"mp3", @"m4a", @"flac", @"ogg", @"long.flac"]) {
+            NSData *file = [NSData dataWithContentsOfFile:[@"tests/sound/clip." stringByAppendingString:ext]];
+            assert(file.length > 0);
+            assert(nb_sound_upload(h, 2, file.bytes, -1, (int)file.length, 0, 0));
+            dispatch_sync(e->queue, ^{});
+            int frames = nb_sound_cmd(h, 8, 0);
+            printf("CoreAudio %s %d\n", ext.UTF8String, frames);
+            if ([ext isEqual:@"long.flac"]) assert(frames == -2);
+            else if ([ext isEqual:@"ogg"] && frames == -1) assert(!e->bank.count);
+            else {
+                assert(frames > 0 && nb_sound_cmd(h, 9, 0) == 96001);
+                const PCM *p = e->bank[@2].bytes;
+                if ([ext isEqual:@"flac"]) assert(p->samples[0] == .5f && p->samples[1] == -.5f);
+            }
+            nb_sound_cmd(h, 4, 2);
+            dispatch_sync(e->queue, ^{});
+            assert(!e->bank.count && !e->graph);
+        }
         nb_sound_cmd(h, 6, 0);
         dispatch_sync(e->queue, ^{});
     }

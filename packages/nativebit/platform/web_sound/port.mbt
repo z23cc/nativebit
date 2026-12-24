@@ -11,6 +11,9 @@ fn alloc(h : Int32, id : Int32, n : Int32, c : Int32, hz : Int32) -> Int32 = "ho
 fn chunk(h : Int32, id : Int32, frame : Int32, data : String) -> Int32 = "host" "sound_chunk"
 
 ///|
+fn decode(h : Int32, id : Int32, n : Int32, data : String) -> Int32 = "host" "sound_decode"
+
+///|
 fn play(
   h : Int32,
   slot : Int32,
@@ -42,7 +45,11 @@ fn clips() -> @api.ClipPort {
     track: on => cmd(h, 5, if on { 1 } else { 0 }) |> ignore,
     close: () => cmd(h, 6, 0) |> ignore,
     unplug: () => false,
+    decoded: () => @api.clip_metadata(cmd(h, 8, 0), cmd(h, 9, 0)),
     load: (id, b, off, n, c, hz) => {
+      if off < 0 {
+        return decode(h, id, n, @web.pack_bytes_view_u16(b[:])) != 0
+      }
       guard alloc(h, id, n, c, hz) != 0 else { return false }
       let stride = 2 * c
       for i = 0; i < n; i = i + 8192 {

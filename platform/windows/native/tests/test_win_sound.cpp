@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cstdio>
 #include <future>
+#include <fstream>
 
 static void drain(Device *d) {
   std::promise<void> ready;
@@ -23,6 +24,26 @@ int main() {
   assert(nb_sound_upload(h, 1, reinterpret_cast<const uint8_t *>(silence), 0, 24000, 1, 48000));
   drain(d);
   assert(d->bank[1].samples.size() == 48000);
+  for (const std::string ext : {"mp3", "flac", "long.flac", "m4a", "ogg"}) {
+    std::ifstream f("tests/sound/clip." + ext, std::ios::binary);
+    std::vector<BYTE> bytes;
+    for (char value; f.get(value); ) bytes.push_back(static_cast<BYTE>(value));
+    assert(!bytes.empty());
+    assert(nb_sound_upload(h, 2, bytes.data(), -1, static_cast<int>(bytes.size()), 0, 0));
+    drain(d);
+    int frames = nb_sound_cmd(h, 8, 0);
+    std::printf("Media Foundation %s frames=%d\n", ext.c_str(), frames);
+    std::fflush(stdout);
+    if (ext == "mp3") assert(frames > 0);
+    if (ext == "long.flac") assert(frames == -2 || frames == -1);
+    else if (frames > 0) {
+      assert(nb_sound_cmd(h, 9, 0) == 96001);
+      if (ext == "flac") assert(d->bank[2].samples[0] == 16384);
+    } else assert(frames == -1);
+    nb_sound_cmd(h, 4, 2);
+    drain(d);
+    assert(d->bank.size() == 1);
+  }
   Voice &v = d->voices[0];
   v.events = d->events.get();
   v.ticket = 22;

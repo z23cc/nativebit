@@ -24,27 +24,90 @@ pub struct Token {
 pub struct Language {
   name : String
   comment : String
-  priv words : Map[String, Bool]
+  priv words : Map[String, Kind]
+  priv lines : Array[String]
+  priv block : (String, String)?
+  priv nested : Bool
+  priv strings : Array[Mode]
+  priv suffix : Array[StringView]
+  priv separator : UInt16
+  priv member_kind : Kind?
+  priv labels : Bool
+  priv prefixes : String
+  priv declares : Map[String, Kind]
+  priv modules : Array[StringView]
+  priv extras : (Cursor, Language) -> Bool
   priv embedded : Array[Language]
   priv resolve : ((String) -> Language)?
 }
 
 ///|
 fn language(
-  name : String,
-  comment : String,
-  w : String,
+  spec : String,
+  types~ : String = "",
+  calls~ : String = "",
+  constants~ : String = "true false null",
+  nested~ : Bool = false,
+  strings~ : Array[Mode] = [double, single],
+  suffix~ : String = "",
+  separator~ : UInt16 = 95,
+  member_kind~ : Kind? = Some(Property),
+  labels~ : Bool = false,
+  prefixes~ : String = "",
+  modules~ : String = "",
+  extras~ : (Cursor, Language) -> Bool = (_, _) => false,
   embedded~ : Array[Language] = [],
+  block~ : (String, String)? = if spec.contains("|//") {
+    Some(("/*", "*/"))
+  } else {
+    None
+  },
 ) -> Language {
+  let fields = spec.split("|").to_array()
+  let comment = fields[1]
   let words = Map([])
-  for word in w.split(" ") {
-    words[word.to_owned()] = true
+  let declares = Map([])
+  fn put(map : Map[String, Kind], list : String, k : Kind) -> Unit {
+    for w in list.split(" ") {
+      if !w.is_empty() {
+        map[w.to_owned()] = k
+      }
+    }
   }
-  { name, comment, words, embedded, resolve: None, }
+  put(words, fields[2].to_owned(), Keyword)
+  put(words, types, TypeName)
+  put(words, calls, Function)
+  put(words, constants, Constant)
+  put(declares, "class struct enum interface trait", TypeName)
+  put(declares, "fn func fun def function", Function)
+  let lines = comment
+    .split(" ")
+    .filter(x => !x.is_empty())
+    .map(x => x.to_owned())
+    .to_array()
+  {
+    name: fields[0].to_owned(),
+    comment: lines.get(0).unwrap_or(""),
+    words,
+    lines,
+    block,
+    nested,
+    strings,
+    suffix: suffix.split(" ").to_array(),
+    separator,
+    member_kind,
+    labels,
+    prefixes,
+    declares,
+    modules: modules.split(" ").to_array(),
+    extras,
+    embedded,
+    resolve: None,
+  }
 }
 
 ///|
-pub let plain : Language = language("", "", "")
+pub let plain : Language = language("||", strings=[], constants="")
 
 ///|
 #derive(Eq, Hash)
@@ -56,7 +119,15 @@ priv enum Mode {
   Element(Bool, String)
   Body
   Script(Int32)
+  Sheet(Bool)
+  Data
 }
+
+///|
+let double : Mode = Quote("\"", false, false, "")
+
+///|
+let single : Mode = Quote("'", false, false, "")
 
 ///|
 /// A state number belongs to one scanner. Replacing it also invalidates all stored line states.
@@ -103,406 +174,295 @@ fn space(s : StringView, at : Int32) -> Int32 {
 }
 
 ///|
-fn number_end(s : StringView, at : Int32) -> Int32 {
+priv struct Cursor {
+  s : StringView
+  mut i : Int32
+  stack : Array[Mode]
+  tokens : Array[Token]
+  mut failed : Bool
+  mut value : Bool
+  mut expect : Kind?
+  mut path : Bool
+}
+
+///|
+fn Cursor::take(x : Cursor, j : Int32, k : Kind?) -> Bool {
+  if k is Some(kind) && j > x.i {
+    x.tokens.push({ start: x.i, end: j, kind, })
+  }
+  x.i = j
+  true
+}
+
+///|
+fn Cursor::has(x : Cursor, t : StringView) -> Bool {
+  x.s[x.i:].has_prefix(t)
+}
+
+///|
+fn Cursor::pop(x : Cursor) -> Unit {
+  x.stack.pop() |> ignore
+}
+
+///|
+fn at(s : StringView, i : Int32) -> UInt16 {
+  if i < 0 || i >= s.length() {
+    0
+  } else {
+    s[i]
+  }
+}
+
+///|
+fn number_end(s : StringView, at_ : Int32, l : Language) -> Int32 {
   let n = s.length()
-  let mut i = at
-  let hex = s[at] == 48 && at + 1 < n && (s[at + 1] == 120 || s[at + 1] == 88)
-  if hex ||
-    (
-      s[at] == 48 &&
-      at + 1 < n &&
-      (
-        s[at + 1] == 98 ||
-        s[at + 1] == 66 ||
-        s[at + 1] == 111 ||
-        s[at + 1] == 79
-      )
-    ) {
+  let mut i = at_
+  let hex = s[i] == 48 && (at(s, i + 1) == 120 || at(s, i + 1) == 88)
+  if hex || (s[i] == 48 && at(s, i + 1) is (98 | 66 | 111 | 79)) {
     i += 2
   }
   let mut dot = false
   while i < n {
     let c = s[i]
     if digit(c) ||
-      c == 95 ||
+      (c == l.separator && i + 1 < n && (digit(s[i + 1]) || hex)) ||
       (hex && ((c >= 65 && c <= 70) || (c >= 97 && c <= 102))) {
       i += 1
-    } else if c == 46 && !dot && i + 1 < n && digit(s[i + 1]) {
+    } else if c == 46 && !dot && digit(at(s, i + 1)) {
       dot = true
       i += 1
     } else {
       break
     }
   }
-  if i < n &&
-    (if hex { s[i] == 112 || s[i] == 80 } else { s[i] == 101 || s[i] == 69 }) {
-    let mut a = i + 1
-    if a < n && (s[a] == 43 || s[a] == 45) {
-      a += 1
+  let exponent = at(s, i)
+  if (hex && exponent is (112 | 80)) || (!hex && exponent is (101 | 69)) {
+    let mut j = i + 1
+    if at(s, j) is (43 | 45) {
+      j += 1
     }
-    if a < n && digit(s[a]) {
-      i = a
-      while i < n && (digit(s[i]) || s[i] == 95) {
+    if digit(at(s, j)) {
+      i = j
+      while i < n && (digit(s[i]) || s[i] == l.separator) {
         i += 1
       }
     }
   }
-  i
+  let mut end = i
+  for suffix in l.suffix {
+    if s[i:].has_prefix(suffix) {
+      end = end.max(i + suffix.length())
+    }
+  }
+  end
 }
 
 ///|
-fn class_of(
-  lang : Language,
-  key : String,
-  prev : UInt16,
-  next : UInt16,
-) -> Kind? {
-  let name = lang.name
-  if (name == "css" || name == "scss") && next == 58 {
-    return Some(Property)
+fn Cursor::identifier(x : Cursor, l : Language) -> Unit {
+  let s = x.s
+  let a = x.i
+  let mut j = a
+  let mut caps = s[a] >= 65 && s[a] <= 90
+  while j < s.length() && (word(s[j]) || digit(s[j])) {
+    if s[j] >= 97 {
+      caps = false
+    }
+    j += 1
   }
-  if prev == 46 {
-    return Some(if next == 40 { Function } else { Property })
-  }
-  match key {
-    "true"
-    | "false"
-    | "null"
-    | "nil"
-    | "nullptr"
-    | "undefined"
-    | "YES"
-    | "NO"
-    | "NULL" => Some(Constant)
-    "True" | "False" | "None" if name == "python" => Some(Constant)
-    _ if lang.words.contains(key) => Some(Keyword)
+  let key = s[a:j].to_owned()
+  let prev = at(s, a - 1)
+  let next = at(s, space(s, j))
+  let decl = x.expect
+  x.expect = None
+  let kind = match prev {
+    _ if x.path => None
+    _ if decl is Some(_) => decl
+    _ if l.labels && next == 58 && at(s, j + 1) != 58 => Some(Property)
+    46 if next == 40 => Some(Function)
+    46 => l.member_kind
+    62 if at(s, a - 2) == 45 =>
+      Some(if next == 40 { Function } else { Property })
+    64 if l.prefixes.contains("@") => Some(Function)
+    91 if at(s, a - 2) == 35 && l.prefixes.contains("#") => Some(Function)
+    36 if l.prefixes.contains("$") => None
+    _ if at(s, j) == 33 &&
+      l.prefixes.contains("!") &&
+      at(s, j + 1) is (40 | 91 | 123) => {
+      j += 1
+      Some(Function)
+    }
+    _ if l.words.contains(key) => {
+      let k = l.words[key]
+      if k is Keyword {
+        x.expect = l.declares.get(key)
+        x.path = l.modules.contains(s[a:j])
+      }
+      Some(k)
+    }
+    _ if caps && j > a + 1 => Some(Constant)
     _ if next == 40 => Some(Function)
-    _ if key[0] >= 65 && key[0] <= 90 => Some(TypeName)
-    _ if next == 58 &&
-      (
-        name == "javascript" ||
-        name == "typescript" ||
-        name == "tsx" ||
-        name == "jsx"
-      ) => Some(Property)
+    _ if s[a] >= 65 && s[a] <= 90 => Some(TypeName)
     _ => None
   }
+  x.value = kind != Some(Keyword) || key == "this" || key == "self"
+  x.take(j, kind) |> ignore
 }
 
 ///|
-/// Scan one line. A negative state means the nesting limit was exceeded.
-/// Keep the suffix plain rather than treating closing quotes as new openings.
+fn Cursor::quoted(
+  x : Cursor,
+  end : String,
+  multi : Bool,
+  raw : Bool,
+  hole : String,
+) -> Unit {
+  let s = x.s
+  let mut j = x.i
+  while j < s.length() {
+    if s[j:].has_prefix(end[:]) {
+      j += end.length()
+      x.pop()
+      x.value = true
+      break
+    }
+    if hole != "" && s[j:].has_prefix(hole[:]) {
+      if hole == "{" && s[j:].has_prefix("{{") {
+        j += 2
+        continue
+      }
+      x.take(j, Some(Literal)) |> ignore
+      x.stack.push(Expr(0))
+      x.i += hole.length()
+      x.value = false
+      return
+    }
+    j += if !raw && s[j] == 92 && j + 1 < s.length() { 2 } else { 1 }
+  }
+  if !multi && j == s.length() && x.stack.last() is Some(Quote(_, false, _, _)) {
+    x.pop()
+  }
+  x.take(j, Some(Literal)) |> ignore
+}
+
+///|
+fn Cursor::step(x : Cursor, l : Language) -> Unit {
+  let s = x.s
+  let i = x.i
+  let c = s[i]
+  let n = s.length()
+  let stack = x.stack
+  if (stack.last() is Some(Script(0)) && x.has("</script")) ||
+    (stack.last() is Some(Script(1)) && x.has("</style")) {
+    x.pop()
+    return
+  }
+  match stack.last() {
+    Some(Block(end)) => {
+      let mut j = i
+      while j < n {
+        if s[j:].has_prefix(end[:]) {
+          j += end.length()
+          x.pop()
+          break
+        }
+        if l.nested && l.block is Some((open, _)) && s[j:].has_prefix(open[:]) {
+          stack.push(Block(end))
+          j += open.length()
+          break
+        }
+        j += 1
+      }
+      x.take(j, Some(Comment)) |> ignore
+      return
+    }
+    Some(Quote(end, multi, raw, hole)) => {
+      x.quoted(end, multi, raw, hole)
+      return
+    }
+    Some(Expr(depth)) if c == 125 || c == 123 => {
+      x.pop()
+      if c == 123 || depth > 0 {
+        stack.push(Expr(if c == 123 { depth + 1 } else { depth - 1 }))
+      }
+      x.value = c == 125
+      x.i += 1
+      return
+    }
+    _ => ()
+  }
+  if c == 32 || c == 9 {
+    x.i += 1
+    return
+  }
+  guard !(l.extras)(x, l) else { return }
+  for mark in l.lines {
+    if x.has(mark[:]) {
+      x.take(n, Some(Comment)) |> ignore
+      return
+    }
+  }
+  if l.block is Some((open, end)) && x.has(open[:]) {
+    stack.push(Block(end))
+    x.take(i + open.length(), Some(Comment)) |> ignore
+    return
+  }
+  for q in l.strings {
+    if q is Quote(open, multi, _, _) && x.has(open[:]) {
+      if multi || i + open.length() < n {
+        stack.push(q)
+      }
+      x.take(i + open.length(), Some(Literal)) |> ignore
+      return
+    }
+  }
+  if digit(c) || (c == 46 && digit(at(s, i + 1))) {
+    x.value = true
+    x.take(number_end(s, i, l), Some(Number)) |> ignore
+  } else if word(c) {
+    x.identifier(l)
+  } else {
+    if c == 59 || c == 123 {
+      x.path = false
+    }
+    x.value = c == 41 || c == 93 || c == 125
+    x.i += 1
+  }
+}
+
+///|
+/// States are local to this scanner. On overflow the remaining suffix stays plain.
 pub fn Scanner::line(
   self : Scanner,
   s : StringView,
   initial : Int32,
 ) -> (Array[Token], Int32) {
-  let n = s.length()
-  let tokens : Array[Token] = []
-  if self.lang.name == "" ||
-    n > 8192 ||
+  let tokens = []
+  if self.lang.strings.is_empty() ||
+    s.length() > 8192 ||
     initial < 0 ||
     initial >= self.states.length() {
     return (tokens, initial)
   }
   let stack = self.states[initial].copy()
-  fn pop() -> Unit {
-    stack.pop() |> ignore
+  let x : Cursor = {
+    s,
+    i: 0,
+    stack,
+    tokens,
+    failed: false,
+    value: false,
+    expect: None,
+    path: false,
   }
-  fn emit(a : Int32, b : Int32, k : Kind) -> Unit {
-    if a < b {
-      tokens.push({ start: a, end: b, kind: k, })
-    }
-  }
-  outer~: for i = 0; i < n; {
-    if stack.length() > 16 {
-      return (tokens, -1)
-    }
-    let c = s[i]
-    let mut j = i + 1
-    let prev : UInt16 = if i == 0 { 0 } else { s[i - 1] }
-    let next = if j < n { s[j] } else { 0 }
-    let lang = match stack.get(0) {
+  while x.i < s.length() {
+    let l = match stack.get(0) {
       Some(Script(k)) => self.lang.embedded[k]
       _ => self.lang
     }
-    let name = lang.name
-    let jsx = name == "jsx" || name == "tsx"
-    let js = jsx || name == "javascript" || name == "typescript"
-    let markup = name == "html" || name == "xml"
-    fn has(x : StringView) -> Bool {
-      s[i:].has_prefix(x)
-    }
-    match stack.last() {
-      Some(Here(end)) => {
-        if s[space(s, 0):].trim_end(chars=";\r \t") == end[:] {
-          pop()
-        }
-        emit(i, n, Literal)
-        break outer~
-      }
-      Some(Block(end)) => {
-        let nested = end == "*/" &&
-          (
-            name == "rust" ||
-            name == "swift" ||
-            name == "kotlin" ||
-            name == "scala" ||
-            name == "dart"
-          )
-        j = i
-        while j < n {
-          if s[j:].has_prefix(end[:]) {
-            j += end.length()
-            pop()
-            break
-          }
-          if nested && s[j:].has_prefix("/*") {
-            stack.push(Block(end))
-            j += 2
-            break
-          }
-          j += 1
-        }
-        emit(i, j, Comment)
-        continue outer~ j
-      }
-      Some(Quote(end, multi, raw, hole)) => {
-        j = i
-        while j < n {
-          if s[j:].has_prefix(end[:]) {
-            j += end.length()
-            pop()
-            break
-          }
-          if hole != "" && s[j:].has_prefix(hole[:]) {
-            if hole == "{" && s[j:].has_prefix("{{") {
-              j += 2
-              continue
-            }
-            emit(i, j, Literal)
-            stack.push(Expr(0))
-            continue outer~ j + hole.length()
-          }
-          j += if !raw && s[j] == 92 && j + 1 < n { 2 } else { 1 }
-        }
-        if !multi && j == n && stack.last() is Some(Quote(_, false, _, _)) {
-          pop()
-        }
-        emit(i, j, Literal)
-        continue outer~ j
-      }
-      Some(Expr(depth)) if c == 125 || c == 123 => {
-        pop()
-        if c == 123 || depth > 0 {
-          stack.push(Expr(if c == 123 { depth + 1 } else { depth - 1 }))
-        }
-        continue outer~ j
-      }
-      Some(Element(close, tag)) => {
-        if c == 62 || has("/>") {
-          pop()
-          if c != 62 {
-            j += 1
-          } else if close {
-            if stack.last() is Some(Body) {
-              pop()
-            }
-          } else if name == "html" && (tag == "script" || tag == "style") {
-            stack.push(Script(if tag == "script" { 0 } else { 1 }))
-          } else if jsx {
-            stack.push(Body)
-          }
-          continue outer~ j
-        }
-        if word(c) {
-          while j < n && (word(s[j]) || digit(s[j]) || s[j] == 45 || s[j] == 58) {
-            j += 1
-          }
-          emit(i, j, Property)
-          continue outer~ j
-        }
-        if jsx && c == 123 {
-          stack.push(Expr(0))
-          continue outer~ j
-        }
-        if c != 34 && c != 39 {
-          continue outer~ j
-        }
-      }
-      Some(Script(k)) if (k == 0 && has("</script")) ||
-        (k == 1 && has("</style")) => {
-        pop()
-        continue outer~ i
-      }
-      _ => ()
-    }
-    if markup && stack.last() is None && has("<!--") {
-      stack.push(Block("-->"))
-      emit(i, i + 4, Comment)
-      continue outer~ i + 4
-    }
-    if (markup || jsx) && c == 60 && (word(next) || next == 47 || next == 62) {
-      let close = next == 47
-      if close {
-        j += 1
-      }
-      let a = j
-      while j < n &&
-            (
-              word(s[j]) ||
-              digit(s[j]) ||
-              s[j] == 45 ||
-              s[j] == 46 ||
-              s[j] == 58
-            ) {
-        j += 1
-      }
-      let tag = if j - a <= 64 { s[a:j].to_owned().to_lower() } else { "" }
-      stack.push(Element(close, tag))
-      emit(a, j, Tag)
-      continue outer~ j
-    }
-    if stack.last() is Some(Body) {
-      if c == 123 {
-        stack.push(Expr(0))
-      }
-      continue outer~ j
-    }
-    if markup && stack.is_empty() {
-      continue outer~ j
-    }
-    if (lang.comment != "" && has(lang.comment[:])) ||
-      (name == "php" && c == 35 && next != 91) {
-      emit(i, n, Comment)
-      break outer~
-    }
-    if name == "moonbit" && (c == 35 || c == 36) && next == 124 {
-      emit(i, n, Literal)
-      break outer~
-    }
-    if ((lang.comment == "//" && name != "moonbit") || name == "css") &&
-      has("/*") {
-      stack.push(Block("*/"))
-      emit(i, i + 2, Comment)
-      continue outer~ i + 2
-    }
-    if (name == "ruby" && has("<<")) || (name == "php" && has("<<<")) {
-      j = i + (if name == "php" { 3 } else { 2 })
-      if j < n && (s[j] == 45 || s[j] == 126) {
-        j += 1
-      }
-      let quoted = j < n && (s[j] == 34 || s[j] == 39)
-      if quoted {
-        j += 1
-      }
-      let a = j
-      while j < n && (word(s[j]) || digit(s[j])) {
-        j += 1
-      }
-      if j - a > 64 {
-        return (tokens, -1)
-      }
-      if j > a {
-        stack.push(Here(s[a:j].to_owned()))
-        emit(i, n, Literal)
-        break outer~
-      }
-    }
-    if name == "rust" && c == 114 && (next == 35 || next == 34) {
-      while j < n && s[j] == 35 {
-        j += 1
-      }
-      if j < n && s[j] == 34 {
-        if j - i > 64 {
-          return (tokens, -1)
-        }
-        stack.push(Quote("\"" + s[i + 1:j].to_owned(), true, true, ""))
-        emit(i, j + 1, Literal)
-        continue outer~ j + 1
-      }
-    }
-    if name == "rust" && c == 39 && word(next) && (i + 2 >= n || s[i + 2] != 39) {
-      continue outer~ j
-    }
-    if c == 34 ||
-      (c == 39 && name != "json" && name != "jsonc") ||
-      (c == 96 && (js || name == "go" || name == "ruby" || name == "php")) {
-      let triple = next == c &&
-        j + 1 < n &&
-        s[j + 1] == c &&
-        (
-          name == "python" ||
-          name == "java" ||
-          name == "kotlin" ||
-          name == "swift" ||
-          name == "scala" ||
-          name == "dart" ||
-          name == "csharp"
-        )
-      if triple {
-        j += 2
-      }
-      let hole = if (js && c == 96) || name == "kotlin" || name == "dart" {
-        "${"
-      } else if name == "ruby" && c != 39 {
-        "#{"
-      } else if (name == "python" && (prev == 102 || prev == 70)) ||
-        (name == "csharp" && prev == 36) {
-        "{"
-      } else {
-        ""
-      }
-      let multi = triple ||
-        c == 96 ||
-        markup ||
-        name == "rust" ||
-        name == "ruby" ||
-        name == "php" ||
-        (name == "csharp" && prev == 64)
-      if j < n || multi {
-        stack.push(
-          Quote(
-            s[i:j].to_owned(),
-            multi,
-            (name == "go" && c == 96) || (name == "kotlin" && triple),
-            hole,
-          ),
-        )
-      }
-      emit(i, j, Literal)
-      continue outer~ j
-    }
-    if digit(c) || (c == 46 && digit(next) && name != "json" && name != "jsonc") {
-      j = number_end(s, i)
-      emit(i, j, Number)
-    } else if word(c) || (js && c == 36) {
-      while j < n && (word(s[j]) || digit(s[j]) || (js && s[j] == 36)) {
-        j += 1
-      }
-      let after = space(s, j)
-      if class_of(
-          lang,
-          s[i:j].to_owned(),
-          prev,
-          if after < n {
-            s[after]
-          } else {
-            0
-          },
-        )
-        is Some(k) {
-        emit(i, j, k)
-      }
-    }
-    continue outer~ j
+    x.step(l)
+    guard x.i >= 0 && stack.length() <= 16 else { return (tokens, -1) }
   }
-  if stack.length() > 16 {
-    return (tokens, -1)
-  }
-  if stack.is_empty() {
-    return (tokens, 0)
-  }
+  guard !stack.is_empty() else { return (tokens, 0) }
   let id = self.ids.get_or_init(stack, () => {
     self.states.push(stack)
     self.states.length() - 1

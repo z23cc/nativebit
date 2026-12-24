@@ -1220,13 +1220,13 @@ test "only application text remains in Latin script across the catalog" {
       #|Grows as you type. / lists blocks and @ lists people.
       #|10,000 blocks, of which only those on screen are built.
       #|Alt + drag selects columns. Ctrl or Cmd + / toggles comments.
+      #|Choose a sample, then edit it. Each language keeps your changes.
       #|Select text to style or link it. Tab changes the level in a list.
       #|[server]
       #|host = localhost
       #|port = 8080
       #|root	= /var/www/site/public
       #|; Restart to apply
-      #|Choose a sample, then edit it. Each language keeps your changes.
       #|fn price(count: u32) -> u32 {
       #|  // Two for the price of one
       #|  let pairs = count / 2;

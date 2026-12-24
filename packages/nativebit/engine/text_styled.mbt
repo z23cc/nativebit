@@ -922,3 +922,21 @@ pub fn TextStyle::with_code_gaps(
   }
   { ..self, format: { ..self.format, ops: Some(ops), }, }
 }
+
+///|
+/// Native font descriptor for the attributed text at a UTF-16 offset.
+pub fn Scene::text_face_at(
+  self : Scene,
+  id : StableId,
+  offset : Int32,
+) -> (UInt32, Float)? {
+  guard self.text_of(id) is Some((_, style)) else { return None }
+  for r in self.text_runs(id) {
+    if r.start <= offset && offset < r.end {
+      return Some(
+        (run_face(style.format.bits, r.attrs), style.font_size_pt * r.scale),
+      )
+    }
+  }
+  Some((run_face(style.format.bits, 0U), style.font_size_pt))
+}

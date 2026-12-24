@@ -94,6 +94,32 @@ pub fn Ui::context_menu(
   sc.on_cleanup(() => link.dispose())
   let origin : (Float, Float) = (0.0, 0.0)
   let at = sc.signal(origin)
+  let lookup : Ref[((Bool) -> Unit)?] = Ref(None)
+  let rows = items
+  let lookup_key = 0x4C4F4F4BU
+  let items = id => {
+    let entries = rows(id)
+    if id == menu_id &&
+      lookup.val is Some(_) &&
+      !entries.any(e => {
+        e.id == lookup_key.to_uint64() || e.kind == Action(lookup_key)
+      }) {
+      let entries = entries.copy()
+      entries.push(menu_action(lookup_key.to_uint64(), "Look Up", lookup_key))
+      return entries
+    }
+    entries
+  }
+  let pick = on_pick
+  let on_pick = cmd => {
+    if cmd == lookup_key &&
+      lookup.val is Some(f) &&
+      !rows(menu_id).any(e => e.kind == Action(cmd)) {
+      f(false)
+    } else {
+      pick(cmd)
+    }
+  }
   self.menu_layers(
     sc,
     model,
@@ -114,6 +140,7 @@ pub fn Ui::context_menu(
       if on_open is Some(f) {
         f()
       }
+      lookup.val = self.driver.dictionary_action(x, y)
       at.set((x, y))
       let (next, _) = menu_update(model.peek(), Open(menu_id), items)
       model.set_if_changed(next) |> ignore

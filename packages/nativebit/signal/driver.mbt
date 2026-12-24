@@ -264,6 +264,7 @@ struct SceneDriver {
   mut lock : PointerLock?
   mut lock_port : ((UInt32, Bool) -> Bool)?
   mut lock_gen : UInt32
+  mut dictionary : ((Float, Float) -> ((Bool) -> Unit)?)?
   mut releasing : Bool
 }
 
@@ -401,6 +402,7 @@ pub fn SceneDriver::new(
     lock: None,
     lock_port: None,
     lock_gen: 0U,
+    dictionary: None,
     releasing: false,
   }
 }

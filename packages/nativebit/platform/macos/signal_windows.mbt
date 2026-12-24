@@ -106,6 +106,7 @@ fn signal_window_ops(
     win.window_id(),
     ctx.window_port(),
   )
+  install_dictionary(req.host.driver(), win.window_id(), ctx.window_port())
   req.host.driver().set_haptic_output(haptic)
   let toolbar = req.toolbar.map(spec => {
     SignalToolbar::grouped(

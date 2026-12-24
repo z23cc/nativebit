@@ -387,6 +387,7 @@ pub fn run_signal(
     win.window_id(),
     ctx.window_port(),
   )
+  install_dictionary(host.driver(), win.window_id(), ctx.window_port())
   host.driver().set_haptic_output(haptic)
   // Installed before the driver binds the window, so a refused toolbar leaves nothing bound.
   if toolbar is Some(bar) {

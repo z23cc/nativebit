@@ -921,9 +921,17 @@ fn SceneDriver::apply_pointer(
   if self.layers is Some(l) && l.pointer(x, y, phase, button) {
     return
   }
-  if button is Secondary && phase is Down && self.context_hook is Some(h) {
-    (h.open)(x, y, seq_id) |> ignore
-    return
+  if button is Secondary && phase is Down {
+    if self.context_hook is Some(h) && (h.open)(x, y, seq_id) {
+      return
+    }
+    if self.dictionary_action(x, y) is Some(show) {
+      show(true)
+      return
+    }
+    if self.context_hook is Some(_) {
+      return
+    }
   }
   if self.focus_hook is Some(h) && button is Primary {
     if !(phase is Down && (h.press_outside)(x, y)) {
@@ -978,6 +986,12 @@ fn SceneDriver::apply_scroll(
   dy : Float,
   mods : UInt32,
 ) -> Bool {
+  if mods == 0x0800U {
+    if self.lock is None && self.dictionary_action(x, y) is Some(show) {
+      show(false)
+    }
+    return true
+  }
   if self.lock is Some(lock) && (lock.wheel)(dx, dy) {
     return true
   }

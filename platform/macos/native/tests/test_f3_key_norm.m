@@ -23,6 +23,7 @@
 @end
 
 @implementation NbFakeKeyEvent
+- (NSWindow *)window { return nil; }
 - (NSEventPhase)phase { return NSEventPhaseChanged; }
 - (float)rotation { return -15; }
 - (float)pressure { return 0.5f; }
@@ -1010,8 +1011,10 @@ int main(void) {
       NbFakeKeyEvent *event = [NbFakeKeyEvent new];
       [view rotateWithEvent:event];
       [view pressureChangeWithEvent:event];
+      [view quickLookWithEvent:event];
       uint8_t buf[128];
-      assert(drain_test_events(app, buf, sizeof(buf)) == 80);
+      assert(drain_test_events(app, buf, sizeof(buf)) == 120);
+      assert(read_u16_le(buf + 100) == 0x0800);
       assert(buf[16] == 2 && read_u16_le(buf + 20) == 0x2000 && read_u32_le(buf + 36) == 0xc1700000);
       assert(read_u16_le(buf + 60) == 0x1000 && read_u32_le(buf + 72) == 0x40000000 &&
              read_u32_le(buf + 76) == 0x3f000000);

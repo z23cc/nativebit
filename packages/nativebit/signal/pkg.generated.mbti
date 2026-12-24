@@ -843,6 +843,7 @@ pub fn SceneDriver::cursor(Self) -> @host.CursorKind?
 pub fn SceneDriver::dark_appearance(Self) -> Bool
 pub fn SceneDriver::detach_window(Self, UInt64) -> Bool
 pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, NodeHandle) -> Unit, (Scope, NodeHandle) -> Unit, (DismissReason) -> Unit, dismiss_on_outside? : Bool, panel_layout? : @engine.LayoutStyle, panel_paint? : @engine.PaintStyle) -> Bool
+pub fn SceneDriver::dictionary_action(Self, Float, Float) -> ((Bool) -> Unit)?
 pub fn SceneDriver::direction(Self, Scope) -> @engine.WritingDirection
 pub fn SceneDriver::direction_at(Self, @engine.StableId) -> @engine.WritingDirection
 pub fn SceneDriver::discard_pending_input(Self) -> Int32
@@ -987,6 +988,7 @@ pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?, rich? : () -> Cl
 pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_data_writer(Self, ((Bytes, String, String, (CopyResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
+pub fn SceneDriver::set_dictionary(Self, (String, Float, Float, UInt32, Float, Bool) -> Unit) -> Unit
 pub fn SceneDriver::set_double_click_interval_ns(Self, UInt64) -> Unit
 pub fn SceneDriver::set_drag_writer(Self, ((Int32, Bytes, String, String) -> Int32)?) -> Unit
 pub fn SceneDriver::set_draws_window_controls(Self, Bool) -> Unit

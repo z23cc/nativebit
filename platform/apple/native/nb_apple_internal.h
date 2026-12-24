@@ -444,6 +444,7 @@ int32_t nb_apple_write_gpu(int64_t app_handle, uint32_t surface_id, uint32_t sur
                            uint32_t storage, BOOL (^encode)(id<MTLCommandBuffer>, id<MTLTexture>));
 void nb_apple_gpu_submit_end(NbGpuSubmitGate *gate);
 
+CTFontRef nb_create_face_font(NbAppContext *, uint32_t, CGFloat);
 CTFontRef nb_named_font(const uint16_t *, int32_t, double, int32_t, bool);
 int32_t nb_outline_resolved(void *, CTFontRef (*)(void *, const uint16_t *, int32_t, double, int32_t, bool),
     const uint16_t *, int32_t, const uint16_t *, int32_t, const double *, int32_t, int32_t, double *, int32_t);

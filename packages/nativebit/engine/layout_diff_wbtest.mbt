@@ -24,23 +24,30 @@ fn diff_sample(seed : Int32, overlays : Bool) -> UInt32 raise {
     } else {
       st
     }
+    // Draw before the record: compilers disagree on the order in which an update of a large
+    // struct evaluates its fields. The golden bits need this one.
+    let flex_grow = Float::from_int(roll(3))
+    let flex_shrink = Float::from_int(roll(3))
+    let gap = Float::from_int(roll(15)) / 3
+    let pad_t = Float::from_int(roll(10)) / 3
+    let margin_r = Float::from_int(roll(12) - 4) / 3
+    let direction : FlexDirection = if roll(2) == 0 { Row } else { Column }
+    let flex_wrap = roll(2) == 0
+    let align_items = [AlignItems::Start, Center, End, Stretch][roll(4)]
+    let justify_content = [JustifyContent::Start, Center, End, SpaceBetween][roll(
+        4,
+      )]
     let id = scene.create_box(i.to_uint64() + 1UL, {
       ..st,
-      direction: if roll(2) == 0 {
-        Row
-      } else {
-        Column
-      },
-      flex_wrap: roll(2) == 0,
-      gap: Float::from_int(roll(15)) / 3,
-      flex_grow: Float::from_int(roll(3)),
-      flex_shrink: Float::from_int(roll(3)),
-      margin_r: Float::from_int(roll(12) - 4) / 3,
-      pad_t: Float::from_int(roll(10)) / 3,
-      justify_content: [JustifyContent::Start, Center, End, SpaceBetween][roll(
-        4,
-      )],
-      align_items: [AlignItems::Start, Center, End, Stretch][roll(4)],
+      flex_grow,
+      flex_shrink,
+      gap,
+      pad_t,
+      margin_r,
+      direction,
+      flex_wrap,
+      align_items,
+      justify_content,
     })
     if i == 0 {
       assert_true(scene.set_root_node(id))

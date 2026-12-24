@@ -1,4 +1,9 @@
 // Compile inside a disposable fixture. Never launch or swap a system app.
+#include <unistd.h>
+static int fixture_sync(int fd) {
+    return access("full-disk",F_OK)==0 ? -1 : fsync(fd);
+}
+#define fsync fixture_sync
 #include "../packages/nativebit/platform/updates/stage.c"
 #include <assert.h>
 #include <sys/file.h>

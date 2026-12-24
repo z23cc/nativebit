@@ -1,4 +1,11 @@
 // Exercise the actual running EXE and CRT startup, with no windows.
+#define _CRT_SECURE_NO_WARNINGS
+#include <windows.h>
+static BOOL fixture_sync(HANDLE file) {
+    if (GetFileAttributesW(L"full-disk")!=INVALID_FILE_ATTRIBUTES) return FALSE;
+    return FlushFileBuffers(file);
+}
+#define FlushFileBuffers fixture_sync
 #include "../packages/nativebit/platform/updates/stage.c"
 #include <assert.h>
 #include <fcntl.h>

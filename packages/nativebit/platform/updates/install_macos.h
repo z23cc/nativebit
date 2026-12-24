@@ -142,11 +142,13 @@ static int exchange(Swap *t) {
     return renameatx_np(AT_FDCWD,t->live,AT_FDCWD,t->other,RENAME_SWAP)==0;
 }
 
-static void restore(Swap *t) {
-    if (!exchange(t)) { perror("NativeBit rollback"); return; }
+static int restore(Swap *t) {
+    if (!exchange(t)) { perror("NativeBit rollback"); return 0; }
     record_rollback(t->version);
     removefile(t->dir,NULL,REMOVEFILE_RECURSIVE);
-    if (launch_app(t->live)<0) fprintf(stderr,"NativeBit: reopen restored app manually\n");
+    if (launch_app(t->live)>0) return 1;
+    fprintf(stderr,"NativeBit: reopen restored app manually\n");
+    return 0;
 }
 
 static void retire(Swap *t) {
@@ -223,9 +225,13 @@ __attribute__((constructor)) static void recover_update(void) {
     if (pread(t->fd,line,sizeof line-1,0)<=0 ||
         sscanf(line+1,"%d %31[0-9.]",&t->supervisor,t->version)!=2) { close(t->fd); return; }
     if (line[0]=='Y') { retire(t); close(t->fd); return; }
-    if (line[0]=='2') { restore(t); _exit(0); }
+    if (line[0]=='2') {
+        if (restore(t)) _exit(0);
+        close(t->fd);
+        return;
+    }
     char starts=line[0]+1;
-    if (pwrite(t->fd,&starts,1,0)!=1 || fsync(t->fd)) _exit(1);
+    if (pwrite(t->fd,&starts,1,0)!=1 || fsync(t->fd)) { close(t->fd); return; }
     atomic_store(&waiting,true);
 }
 

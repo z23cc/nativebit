@@ -98,6 +98,21 @@ class AWindowsUpdates(unittest.TestCase):
         self.start("restart")
         self.wait("closed\nnew\n2.10.0\n")
 
+    def test_blocked_restore_keeps_running(self):
+        self.start("quit")
+        self.start(status=17)
+        self.start(status=17)
+        old, = self.root.glob(".nb-update-*/!old-*.exe")
+        with old.open("rb"):
+            self.start(status=17)
+        self.assertEqual(self.events.read_text(), "new\nnew\nnew\n")
+
+    def test_failed_start_counter_keeps_running(self):
+        self.start("quit")
+        (self.root/"full-disk").touch()
+        self.start(status=17)
+        self.assertEqual(self.events.read_text(), "new\n")
+
     def test_on_quit_third_start(self):
         self.start("quit")
         self.assertFalse(self.events.exists())
@@ -355,6 +370,20 @@ class MacUpdates(unittest.TestCase):
         self.start("restart", self.stage)
         self.assertEqual(self.events.read_text(), "closed\nnew\n2.10.0\n")
         self.assertFalse(self.stage.exists())
+
+    def test_blocked_restore_keeps_running(self):
+        self.start("quit", self.stage)
+        self.start(status=17)
+        self.start(status=17)
+        (self.stage/"candidate.app").rename(self.stage/"missing.app")
+        self.start(status=17)
+        self.assertEqual(self.events.read_text(), "new\nnew\nnew\n")
+
+    def test_failed_start_counter_keeps_running(self):
+        self.start("quit", self.stage)
+        (self.root/"full-disk").touch()
+        self.start(status=17)
+        self.assertEqual(self.events.read_text(), "new\n")
 
     def test_unattended_third_start_restores_before_main(self):
         self.start("quit", self.stage)

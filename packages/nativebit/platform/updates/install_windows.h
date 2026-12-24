@@ -246,19 +246,20 @@ static int exchange(Ch *live,Ch *next,Ch *retired) {
     return 0;
 }
 
-static void relaunch(Swap *t) {
+static int relaunch(Swap *t) {
     HANDLE child=launch_app(t->live);
-    if (child) CloseHandle(child);
-    else fprintf(stderr,"NativeBit: reopen app manually\n");
+    if (child) { CloseHandle(child); return 1; }
+    fprintf(stderr,"NativeBit: reopen app manually\n");
+    return 0;
 }
 
-static void restore(Swap *t) {
-    if (!exchange(t->live,t->old,t->bad)) return;
+static int restore(Swap *t) {
+    if (!exchange(t->live,t->old,t->bad)) return 0;
     record_rollback(t);
     t->r.starts='R'; t->r.owner=GetCurrentProcessId();
     io_record(t,1);
     CloseHandle(t->file); t->file=NULL;
-    relaunch(t);
+    return relaunch(t);
 }
 
 static void supervise(Swap *t,DWORD timeout) {
@@ -374,9 +375,13 @@ static void recover_update(void) {
             CloseHandle(t->file);
             continue;
         }
-        if (t->r.starts=='2') { restore(t); ExitProcess(0); }
+        if (t->r.starts=='2') {
+            if (restore(t)) ExitProcess(0);
+            if (t->file) CloseHandle(t->file);
+            break;
+        }
         t->r.starts++;
-        if (!io_record(t,1)) ExitProcess(1);
+        if (!io_record(t,1)) { CloseHandle(t->file); break; }
         nb_update_frame=nb_update_presented;
         InterlockedExchange(&waiting,1);
         break;

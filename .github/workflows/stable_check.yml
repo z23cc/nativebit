@@ -7,17 +7,36 @@ on:
   pull_request:
 
 jobs:
+  # A commit that passed on a candidate branch does not repeat those jobs on main (scripts/ci_plan.py).
+  plan:
+    name: plan (ubuntu-latest)
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      systems: ${{ steps.plan.outputs.systems }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choose the jobs
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NB_JOBS: ""
+        run: python3 -B scripts/ci_plan.py
+
   # Pure MoonBit packages run across Linux, macOS, and Windows on all targets (including wasm-gc).
   # Note: supported_targets = "-all+native" filters by backend, not OS, so macOS-only native packages
   # must never be included in this matrix.
   core-check:
     name: core-check (${{ matrix.os }})
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'core-check')
     strategy:
       fail-fast: false
       matrix:
-        # Not ubuntu-latest: gcc 15.2 there miscompiles release builds (IPA-CP passes 0 for
-        # `n > 0 ? n : 0` when another call passes 0). gcc 13, gcc 14 and clang are correct.
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # From scripts/ci_plan.py. Not ubuntu-latest: gcc 15.2 there miscompiles release builds (IPA-CP passes 0
+        # for `n > 0 ? n : 0` when another call passes 0). gcc 13, gcc 14 and clang are correct.
+        os: ${{ fromJSON(needs.plan.outputs.systems) }}
     runs-on: ${{ matrix.os }}
     continue-on-error: false
     env:
@@ -74,13 +93,6 @@ jobs:
       - name: moon test (pure MoonBit packages, all targets)
         run: moon test --target all ${{ steps.pure.outputs.tests }}
 
-      - name: moon test --release (pure MoonBit packages, wasm and js on macOS)
-        if: matrix.os == 'macos-latest'
-        run: |
-          for target in wasm wasm-gc js; do
-            moon test --release --target "$target" ${{ steps.pure.outputs.tests }}
-          done
-
       - name: Test Signal single-update allocation budget
         if: matrix.os == 'ubuntu-24.04'
         run: sh tests/alloc_regression/run.sh
@@ -108,6 +120,7 @@ jobs:
         run: |
           python3 -B -m unittest scripts/test_proc_harness.py -v
           node --test scripts/test_proc_harness.mjs
+          cd scripts && python3 -B -m unittest test_ci_plan -v
 
       - name: Verify pure package boundaries & web_preview import whitelist
         if: matrix.os == 'ubuntu-24.04'
@@ -137,20 +150,20 @@ jobs:
         shell: bash
 
   # The release half of core-check. Nearly all of its time goes into compiling the native tests with -O2,
-  # so those have jobs of their own. Five Macs can run at once, so core-check has their wasm and js.
+  # so those have jobs of their own.
   core-release:
     name: core-release (${{ matrix.os }}, ${{ matrix.part }})
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'core-release')
     strategy:
       fail-fast: false
       matrix:
+        os: ${{ fromJSON(needs.plan.outputs.systems) }}
+        part: [wasm and js, native 1, native 2]
         include:
-          - { os: ubuntu-24.04, part: wasm and js, targets: wasm wasm-gc js, tests: tests }
-          - { os: ubuntu-24.04, part: native 1, targets: native, tests: half1 }
-          - { os: ubuntu-24.04, part: native 2, targets: native, tests: half2 }
-          - { os: windows-latest, part: wasm and js, targets: wasm wasm-gc js, tests: tests }
-          - { os: windows-latest, part: native 1, targets: native, tests: half1 }
-          - { os: windows-latest, part: native 2, targets: native, tests: half2 }
-          - { os: macos-latest, part: native, targets: native, tests: tests }
+          - { part: wasm and js, targets: wasm wasm-gc js, tests: tests }
+          - { part: native 1, targets: native, tests: half1 }
+          - { part: native 2, targets: native, tests: half2 }
     runs-on: ${{ matrix.os }}
     continue-on-error: false
     steps:
@@ -179,6 +192,8 @@ jobs:
   # This one has the native host library (-fobjc-arc), its windows and the native apps.
   macos-host:
     name: macos-host (macos-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'macos-host')
     runs-on: macos-latest
     continue-on-error: false
     steps:
@@ -281,6 +296,8 @@ jobs:
   # The SDK archive, the command line and the packaging tools.
   macos-tools:
     name: macos-tools (macos-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'macos-tools')
     runs-on: macos-latest
     continue-on-error: false
     env:
@@ -351,6 +368,8 @@ jobs:
   # The browser checks of web-chromium in WebKit.
   macos-webkit:
     name: macos-webkit (macos-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'macos-webkit')
     runs-on: macos-latest
     continue-on-error: false
     env:
@@ -436,6 +455,8 @@ jobs:
   # Phase 4 P4.0c Windows x64 MSVC + headless D3D11 WARP probe (`docs/phase4-spec.md` §2.3 W-P1).
   windows-warp-probe:
     name: windows-warp-probe (windows-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-warp-probe')
     runs-on: windows-latest
     continue-on-error: false
     steps:
@@ -459,6 +480,8 @@ jobs:
   # Phase 4 P4.1 Windows x64 single-window flagship host & workbench (`docs/phase4-spec.md` §3.1).
   windows-host:
     name: windows-host (windows-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-host')
     runs-on: windows-latest
     continue-on-error: false
     steps:
@@ -553,6 +576,8 @@ jobs:
   # Phase 4 P4.3 production Web host (`platform/web/` + `apps/web_workbench/`, `docs/phase4-spec.md` §4.1).
   web-workbench:
     name: web-workbench (ubuntu-latest, Chrome + Node 24)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'web-workbench')
     runs-on: ubuntu-latest
     continue-on-error: false
     steps:
@@ -599,6 +624,8 @@ jobs:
   # The browser checks of macos-webkit in Chromium.
   web-chromium:
     name: web-chromium (ubuntu-latest, Playwright)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'web-chromium')
     runs-on: ubuntu-latest
     continue-on-error: false
     env:

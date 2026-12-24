@@ -1723,6 +1723,7 @@ pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit
 pub fn Scene::set_root_node(Self, StableId) -> Bool
 pub fn Scene::set_scroll_offset(Self, StableId, Float, Float) -> Unit
 pub fn Scene::set_scroll_offset_d(Self, StableId, Double, Double) -> Unit
+pub fn Scene::set_scroll_size(Self, StableId, Bool, Double) -> Bool
 pub fn Scene::set_strokes(Self, StableId, ArrayView[Stroke]) -> Bool
 pub fn Scene::set_style_deltas(Self, StableId, Array[StateDelta]) -> Bool
 pub fn Scene::set_text(Self, StableId, String) -> Bool
@@ -1822,6 +1823,14 @@ pub(all) enum ScrollPhase {
   Ended
   Cancelled
 }
+
+type ScrollTrack
+pub fn ScrollTrack::accept(Self) -> Unit
+pub fn ScrollTrack::clipped(Self, StableId) -> Bool
+pub fn ScrollTrack::get(Self) -> Double
+pub fn ScrollTrack::independent(Self, Scene, StableId) -> Bool
+pub fn ScrollTrack::new(StableId, StableId?, difference~ : Bool, vertical~ : Bool, input~ : (Double, Double), output~ : (Double, Double), ease~ : Ease) -> Self?
+pub fn ScrollTrack::stage(Self, Scene) -> Double?
 
 #derive(Eq, @debug.Debug)
 pub struct Shadow {

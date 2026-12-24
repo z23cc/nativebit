@@ -914,26 +914,40 @@ test "only application text remains in Latin script across the catalog" {
       #|6 steps
       #|Lean 0°
       #|RECEIVED
+      #|Stations
       #|Turn -8°
       #|Spin both
       #|Straighten
       #|On a spring
       #|Station Café
+      #|Station stops
       #|Turn and lean
+      #|1   ·   Harbor
+      #|2   ·   Market
+      #|9   ·   Summit
       #|Back on Sunday
       #|Original · −8°
       #|Total    $12.50
+      #|10   ·   Terminal
       #|Follow the system
       #|Straighten a scan
+      #|5   ·   University
+      #|6   ·   Maple Park
+      #|8   ·   North Hill
+      #|7   ·   Lake Street
       #|Requests per second
+      #|4   ·   Civic Center
       #|Pictures and effects
+      #|3   ·   Arts District
       #|Two seconds, one turn
       #|A card that says Scalable
+      #|Blue line   /   Northbound
       #|2 flat whites  ·  1 croissant
       #|What is on the card works where it shows.
       #|A new angle turns the arrow from where it is.
       #|Compare the original receipt with the corrected copy.
       #|They turn with the card, and a card can turn in another.
+      #|Scroll down to hide the route. Scroll up to bring it back.
       #|Compare six equal jumps with a sweep capped at 12 frames per second.
       #|== timeline ==
       #|Snap

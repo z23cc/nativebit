@@ -1076,6 +1076,25 @@ pub(all) enum ScrollAlign {
   End
 }
 
+pub(all) enum ScrollLinkError {
+  InvalidLink
+  LayoutDependency
+  DuplicateSize
+}
+
+pub(all) enum ScrollSource {
+  Offset
+  Difference
+  Progress(NodeHandle)
+}
+
+type ScrollValue
+pub fn ScrollValue::bind(Self, NodeHandle, @engine.SpringProp) -> Bool
+pub fn ScrollValue::bind_size(Self, NodeHandle, vertical? : Bool) -> Result[Unit, ScrollLinkError]
+pub fn ScrollValue::error(Self) -> ScrollLinkError?
+pub fn ScrollValue::get(Self) -> Double
+pub fn ScrollValue::on_cross(Self, Double, (Bool) -> Unit) -> Bool
+
 type SecretBuffer
 pub fn SecretBuffer::apply_selector(Self, UInt32) -> Bool
 pub fn SecretBuffer::caret(Self) -> Int32
@@ -1355,6 +1374,7 @@ pub fn WorkbenchExt::presented_rect(Self, NodeHandle) -> @nativebit.Rect?
 pub fn WorkbenchExt::reduced_motion(Self) -> Bool
 pub fn WorkbenchExt::release_icons(Self) -> Unit
 pub fn WorkbenchExt::render_aborted(Self) -> Bool
+pub fn WorkbenchExt::scroll_value(Self, Scope, Scroll, ScrollSource, input? : (Double, Double), output? : (Double, Double), ease? : @engine.Ease, vertical? : Bool) -> Result[ScrollValue, ScrollLinkError]
 pub fn WorkbenchExt::set_host_caps(Self, UInt32) -> Unit
 pub fn WorkbenchExt::set_icon_port(Self, &@engine.IconPort?) -> Unit
 pub fn WorkbenchExt::set_reduced_motion(Self, Bool) -> Unit

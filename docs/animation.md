@@ -39,6 +39,46 @@ if ext.motion_value(sc, 0) is Some(v) {
 
 `bind_color` 的首列是动画值，至少给出两个递增的值。每段使用右端的曲线，在预乘透明度的线性颜色空间中插值，超出范围取端点颜色。支持 `Bg`、`BorderColor`、`TextColor`、`OutlineColor` 和 `ShadowColor`。可与数值属性共用动画值，见[席位已满的提示](../apps/catalog/page_feedback.mbt)。
 
+## 跟随滚动
+
+`ext.scroll_value(sc, scroll, source, input~, output~, ease~, vertical~)` 从布局后的滚动位置取样。输入区间映射到 0 到 1，钳制后应用缓动，再限制在输出区间内。两个区间默认都是 (0, 1)，可反向。输入两端不能相等。横向用 `vertical=false`，从行首算起，RTL 从右边算。减少动态效果时仍跟手。要关闭视差，在绑定前检查 `ext.reduced_motion()`。
+
+**收窄标题栏。** 在同一个容器里先放滚动视图，再放绝对定位的标题栏，内容顶部留出标题栏最大高度。下面的 `body` 是滚动视图与标题栏的共同父节点。
+
+```moonbit
+let area = ui.scroll_area(sc, body, 4201UL, height=240)
+let scroll = area.scroll
+let content = ui.surface(sc, area.viewport, layout={
+  ..@engine.LayoutStyle::default(), pad_t: 64, flex_shrink: 0 })
+let header = ui.surface(sc, body, layout=@engine.LayoutStyle::default()
+  .with_h(Pt(64)).with_absolute(left=Pt(0), right=Pt(12), top=Pt(0)))
+if ext.scroll_value(sc, scroll, Offset, input=(0, 48), output=(64, 32)) is Ok(h) {
+  h.bind_size(header) |> ignore
+}
+```
+
+`bind_size` 默认改高度，`vertical=false` 改宽度。尺寸目标必须绝对定位，且与所有已关联滚动视图都没有祖先或后代关系。否则返回 `Err(LayoutDependency)`，因为目标可能改变读取的视口或滚动范围。运行时关系改变会停止绑定，可用 `error()` 查询。位移、透明度等不改变测量结果。
+
+**下滑隐藏，上滑返回。** `Difference` 累加每次已显示的位移差，并在输入区间内截断。跳转到某行、查找和恢复位置都按一次完整位移处理，到顶后归零。外层容器开启裁剪。
+
+```moonbit
+if ext.scroll_value(sc, scroll, Difference,
+  input=(0, 64), output=(0, -64)) is Ok(y) {
+  y.bind(header, TranslateY) |> ignore
+}
+```
+
+**列表行进入时淡入。** `Progress(row)` 按滚动视图内后代的布局位置计算，前缘刚进入是 0，后缘完全离开是 1。
+
+```moonbit
+if ext.scroll_value(sc, scroll, Progress(row),
+  input=(0, 0.25), output=(0.2, 1), ease=Out) is Ok(alpha) {
+  alpha.bind(row, Opacity) |> ignore
+}
+```
+
+`get()` 只读上次接受的数值，不订阅更新。跨过阈值时，`v.on_cross(40, above => shadow.set(above))` 在下一个可见帧回调一次，等于阈值算上方。重新登记会替换回调。滚动视图卸载后保留最后读数，目标卸载时移除绑定。见 [Turns 页的车站列表](../apps/catalog/page_turns.mbt)。
+
 ## 布局动画
 
 对需要移动或改变大小的行、面板调用一次 `ext.glide(node, Timed(280, InOut))`，也可传 `Spring(config)`。首次显示建立起点，此后新增节点淡入，已有节点从上一帧实际显示的位置和尺寸过渡。中途改变布局会从最近一次接受的画面接续。嵌套节点可各自设置，滚动立即生效。见[订单明细](../apps/catalog/page_disclosure.mbt)。

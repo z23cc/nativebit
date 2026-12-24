@@ -7,6 +7,8 @@ pub(all) enum MotionEnd {
 ///|
 priv struct MotionBook {
   values : Array[MotionValue]
+  links : Array[ScrollValue]
+  mut link_frame : ((&@engine.TextLayoutPort) -> Unit)?
   ready : Array[(Scope, () -> Unit)]
   mut wake : Bool
   sample : (UInt64, Bool) -> Unit
@@ -60,6 +62,8 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
   })
   let book : MotionBook = {
     values,
+    links: [],
+    link_frame: None,
     ready,
     wake: false,
     conflicts: (id, specs) => {
@@ -74,6 +78,9 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
       m.wake = false
       timer.stop()
       let mut delay = 0UL
+      if m.link_frame is Some(stage) && d.text_shaper is Some(shaper) {
+        stage(shaper)
+      }
       let still = self.motion_still()
       for v in values {
         if v.track is Some(t) {

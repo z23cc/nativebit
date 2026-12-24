@@ -331,4 +331,93 @@ fn turns_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       |> ignore
     },
   )
+  d.section(
+    sc,
+    page,
+    "Station stops",
+    "Scroll down to hide the route. Scroll up to bring it back.",
+    body => {
+      let ext = ui.driver.surface_ext()
+      let stage = ui.surface(sc, body, layout={
+        ..@engine.LayoutStyle::default().with_h(Pt(224)),
+        overflow: Clip,
+        flex_shrink: 0,
+      })
+      let area = ui.scroll_area(
+        sc,
+        stage,
+        31251UL,
+        height=224,
+        label="Stations",
+      )
+      ui.surface(sc, area.viewport, layout=sized(1, 64)) |> ignore
+      for
+        i, name in [
+          "Harbor", "Market", "Arts District", "Civic Center", "University", "Maple Park",
+          "Lake Street", "North Hill", "Summit", "Terminal",
+        ] {
+        let row = ui.surface(sc, area.viewport, layout={
+          ..@engine.LayoutStyle::default().with_h(Pt(40)),
+          flex_shrink: 0,
+          pad_l: 16,
+          justify_content: Center,
+        })
+        words(row, () => "\{i+1}   ·   \{name}", 15)
+        if ext.scroll_value(
+            sc,
+            area.scroll,
+            Progress(row),
+            input=(0, 0.25),
+            output=(0.2, 1),
+          )
+          is Ok(v) {
+          v.bind(row, Opacity) |> ignore
+        }
+      }
+      let header = ui.surface(
+        sc,
+        stage,
+        layout={
+          ..@engine.LayoutStyle::default()
+          .with_h(Pt(64))
+          .with_absolute(left=Pt(0), right=Pt(14), top=Pt(0)),
+          pad_l: 16,
+          justify_content: Center,
+        },
+        paint=p => {
+          ..@engine.PaintStyle::default(),
+          bg: p.tone_soft(Accent),
+          radius: @nb.Corners::all(8),
+        },
+      )
+      words(header, () => "Blue line   /   Northbound", 16)
+      if ext.scroll_value(
+          sc,
+          area.scroll,
+          Offset,
+          input=(0, 64),
+          output=(64, 40),
+        )
+        is Ok(height) {
+        height.bind_size(header) |> ignore
+      }
+      if ext.scroll_value(
+          sc,
+          area.scroll,
+          Difference,
+          input=(0, 40),
+          output=(0, -40),
+        )
+        is Ok(shift) {
+        shift.bind(header, TranslateY) |> ignore
+      }
+      for y in [0, 8, 16, 24, 32, 40, 80, 140] {
+        if d.open == "stops-\{y}" {
+          ui.driver
+          .scene()
+          .set_scroll_offset_d(area.viewport.id(), 0, y.to_double())
+        }
+      }
+    },
+  )
 }

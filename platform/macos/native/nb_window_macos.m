@@ -781,6 +781,7 @@ static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx);
 @class NbPromise;
 @interface NbMetalView : NSView <NSTextInputClient, NSDraggingSource>
 @property(nonatomic,strong) NbPromise *promise;
+@property(nonatomic) int visit; // 1 paths/text, 2 promises
 @property(nonatomic) NSInteger fileSequence;
 @property(nonatomic, strong) NSArray<NSString *> *filePaths;
 @property(nonatomic, strong) NSData *fileTypes;
@@ -1273,7 +1274,8 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
   self.filePaths = nil;
   self.fileTypes = nil;
   NbWindowContext *ctx = self.winCtx;
-  if (ctx.fileHover) ctx.fileHover((int64_t)(__bridge void *)ctx,0,0,0,self.promise ? -3 : 0);
+  if (ctx.fileHover && self.visit) ctx.fileHover((int64_t)(__bridge void *)ctx,0,0,0,self.visit==2 ? -3 : 0);
+  self.visit=0;
   self.promise=nil;
   nb_post_wake_if_blocking(ctx.app);
 }
@@ -1299,7 +1301,7 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
     }
     self.filePaths = paths;
     self.fileTypes = [[types componentsJoinedByString:@"\0"] dataUsingEncoding:NSUTF8StringEncoding];
-    if (!urls.count && ctx.fileHover) {
+    if (ctx.fileHover) {
       NSPasteboard *pb = sender.draggingPasteboard;
       if ([[NSSet setWithArray:pb.types] intersectsSet:[NSSet setWithArray:NSFilePromiseReceiver.readableDraggedTypes]]) {
         NbPromise *p=[NbPromise new];
@@ -1307,24 +1309,30 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
         p->sources=[pb readObjectsForClasses:@[NSFilePromiseReceiver.class] options:@{}];
         p->types=[NSMutableArray array];
         for (NSFilePromiseReceiver *r in p->sources) {
-          if (r.fileTypes.count>128-p->types.count) return NSDragOperationNone;
+          if (r.fileTypes.count>128-p->types.count) { [p->types removeAllObjects]; break; }
           [p->types addObjectsFromArray:r.fileTypes];
         }
         if (p->types.count) self.promise=p;
       }
-      NSString *value = [pb stringForType:NSPasteboardTypeURL] ?: [pb stringForType:NSPasteboardTypeString];
+      NSString *value = urls.count ? nil : [pb stringForType:NSPasteboardTypeURL] ?: [pb stringForType:NSPasteboardTypeString];
       if (value.length && value.length <= 32767) {
         self.filePaths = @[value];
         self.fileTypes = [@"text/plain" dataUsingEncoding:NSUTF8StringEncoding];
       }
     }
   }
-  if (self.promise) {
+  if (self.promise && ctx.fileHover) {
     NSPoint pt=[self convertPoint:sender.draggingLocation fromView:nil];
     nb_post_wake_if_blocking(ctx.app);
-    return ctx.fileHover && ctx.fileHover((int64_t)(__bridge void *)ctx,pt.x,pt.y,
-        (int64_t)(__bridge void *)self.promise,-1) ? NSDragOperationCopy : NSDragOperationNone;
+    int64_t h=(int64_t)(__bridge void *)ctx;
+    if (ctx.fileHover(h,pt.x,pt.y,(int64_t)(__bridge void *)self.promise,-1)) {
+      if (self.visit==1) ctx.fileHover(h,0,0,0,0);
+      self.visit=2;
+      return NSDragOperationCopy;
+    }
+    if (self.visit==2) ctx.fileHover(h,0,0,0,-3);
   }
+  self.visit=0;
   if (!self.filePaths.count) return NSDragOperationNone;
   if (ctx.fileHover) {
     NSData *bytes = self.fileTypes;
@@ -1333,6 +1341,7 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
     if (!ctx.fileHover((int64_t)(__bridge void *)ctx, (float)pt.x, (float)pt.y,
                        (int64_t)bytes.bytes, (int32_t)bytes.length)) return NSDragOperationNone;
   }
+  self.visit=1;
   return NSDragOperationCopy;
 }
 
@@ -1354,17 +1363,17 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
     return NO;
   }
   NSArray *paths = self.filePaths;
-  if (self.promise) {
-    NbPromise *p=self.promise;
-    self.promise=nil;
-    self.filePaths=nil;
+  NbPromise *p=self.visit==2 ? self.promise : nil;
+  self.visit=0;
+  self.promise=nil;
+  self.filePaths=nil;
+  if (p) {
     NSPoint pt=[self convertPoint:sender.draggingLocation fromView:nil];
     if (!ctx.fileHover((int64_t)(__bridge void *)ctx,pt.x,pt.y,(int64_t)(__bridge void *)p,-2)) return NO;
     [p start];
     return YES;
   }
   BOOL text = [self.fileTypes isEqualToData:[@"text/plain" dataUsingEncoding:NSUTF8StringEncoding]];
-  self.filePaths = nil;
   self.fileTypes = nil;
   NSPoint pt = [self convertPoint:sender.draggingLocation fromView:nil];
   return nb_ledger_push_host_command(

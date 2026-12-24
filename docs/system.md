@@ -52,7 +52,9 @@ scope.on_cleanup(cancel)
 
 `port.receive(driver, node, handler, max_bytes=1073741824L)` 接收邮件附件等。进入时 `Enter(items)` 给出已知信息，未知名称和类型为空，大小未知为 `None`。macOS 放下前只有类型。离开收到 `Leave`，放下收到 `Drop(batch)`，随后每项一次 `File(index, result)`。成功返回临时路径，名称带序号。用完调用 `batch.close()`，节点销毁或窗口关闭也会删除文件。需要保留的文件请先复制。
 
-每次最多 128 项，总量默认 1 GiB。超限返回 `Invalid`，磁盘或来源错误返回 `Os`。连续 60 秒没有新增字节或完成项目时取消未完成项。macOS 由发送方写入暂存目录，限额限制交付量，无法阻止发送方短暂写入更多数据。Windows 接收 IStream 或 HGLOBAL，不接收 IStorage。
+每次最多 128 项，总量默认 1 GiB。超限返回 `Invalid`，磁盘或来源错误返回 `Os`。连续 60 秒没有新增字节或完成项目时取消未完成项。macOS 由发送方写入暂存目录，限额限制交付量，无法阻止发送方短暂写入更多数据。macOS 上文件夹和 `.pages`、`.app` 等包返回 `Os`。Windows 接收 IStream 或 HGLOBAL，不接收 IStorage。
+
+同一次拖动同时提供待生成文件和路径或网址时，优先交给指针下的待生成文件区域。区域不接收时，按原规则尝试路径或文本。
 
 ## 剪贴板的应用格式
 

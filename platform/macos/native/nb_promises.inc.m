@@ -79,28 +79,26 @@
 - (void)start {
   queue=[NSOperationQueue new];
   queue.maxConcurrentOperationCount=1;
-  [queue addOperationWithBlock:^{
-    char path[PATH_MAX];
-    if (![[NSTemporaryDirectory() stringByAppendingPathComponent:@"nb-drop-XXXXXX"]
-          getFileSystemRepresentation:path maxLength:sizeof(path)] || !mkdtemp(path)) { [self end:-1]; return; }
-    self->root=[NSURL fileURLWithFileSystemRepresentation:path isDirectory:YES relativeToURL:nil];
-    self->inbox=[self->root URLByAppendingPathComponent:@"in" isDirectory:YES];
-    if (![NSFileManager.defaultManager createDirectoryAtURL:self->inbox withIntermediateDirectories:NO
-        attributes:nil error:nil]) { [self end:-1]; return; }
-    self->idle.since=(uint64_t)(NSProcessInfo.processInfo.systemUptime*1000);
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ [self watch]; });
-    NSUInteger offset=0;
-    for (NSFilePromiseReceiver *r in self->sources) {
-      @synchronized(self) { if (self->stopped) return; }
-      __block NSUInteger next=offset;
-      offset+=r.fileTypes.count;
-      [r receivePromisedFilesAtDestination:self->inbox options:@{} operationQueue:self->queue
-          reader:^(NSURL *url,NSError *error) {
-            if (next<offset) [self publish:error ? nil : url at:next++];
-          }];
-    }
-    self->sources=nil;
-  }];
+  char path[PATH_MAX];
+  if (![[NSTemporaryDirectory() stringByAppendingPathComponent:@"nb-drop-XXXXXX"]
+        getFileSystemRepresentation:path maxLength:sizeof(path)] || !mkdtemp(path)) { [self end:-1]; return; }
+  root=[NSURL fileURLWithFileSystemRepresentation:path isDirectory:YES relativeToURL:nil];
+  inbox=[self->root URLByAppendingPathComponent:@"in" isDirectory:YES];
+  if (![NSFileManager.defaultManager createDirectoryAtURL:inbox withIntermediateDirectories:NO
+      attributes:nil error:nil]) { [self end:-1]; return; }
+  idle.since=(uint64_t)(NSProcessInfo.processInfo.systemUptime*1000);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ [self watch]; });
+  NSUInteger offset=0;
+  for (NSFilePromiseReceiver *r in sources) {
+    @synchronized(self) { if (stopped) return; }
+    __block NSUInteger next=offset;
+    offset+=r.fileTypes.count;
+    [r receivePromisedFilesAtDestination:inbox options:@{} operationQueue:self->queue
+        reader:^(NSURL *url,NSError *error) {
+          if (next<offset) [self publish:error ? nil : url at:next++];
+        }];
+  }
+  sources=nil;
 }
 @end
 

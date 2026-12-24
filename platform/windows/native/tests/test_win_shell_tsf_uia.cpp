@@ -33,7 +33,7 @@
 #include <vector>
 
 int nb_win_test_drag(decltype(&DoDragDrop));
-bool nb_win_test_promise_drop(int64_t,IDataObject *);
+IDropTarget *nb_win_test_file_target(int64_t);
 IRawElementProviderFragmentRoot *nb_win_uia_test_root(NbWinWindowContext *win);
 extern "C" int32_t nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int,int,
     const uint8_t *,const int32_t *,int,const int32_t *,int,int);
@@ -2832,6 +2832,14 @@ struct MockPhotos final : Microsoft::WRL::RuntimeClass<
       GlobalUnlock(m->hGlobal);
       return S_OK;
     }
+    if (fmt->cfFormat==RegisterClipboardFormatW(L"UniformResourceLocatorW")) {
+      constexpr wchar_t address[]=L"https://example.org";
+      m->tymed=TYMED_HGLOBAL;
+      m->hGlobal=GlobalAlloc(GHND,sizeof(address));
+      memcpy(GlobalLock(m->hGlobal),address,sizeof(address));
+      GlobalUnlock(m->hGlobal);
+      return S_OK;
+    }
     if (fmt->cfFormat!=RegisterClipboardFormatW(L"FileContents")) return DV_E_FORMATETC;
     if (GetCurrentThreadId()==ui || !started.load()) return E_UNEXPECTED;
     if (fmt->lindex==0 && (fmt->tymed&TYMED_ISTREAM)) {
@@ -2871,14 +2879,49 @@ void test_promises(int64_t w) {
   NbIdle idle{};
   for (unsigned i=1;i<=8;i++) CHECK(!nb_stalled(&idle,i*30000,i,0));
   CHECK(!nb_stalled(&idle,280000,8,1) && nb_stalled(&idle,340000,8,1));
-  nb_host_file_hover(w,[](int64_t,float,float,int64_t ptr,int32_t n)->int32_t {
-    if (n==-1) return nb_promise(ptr,1,0,0,nullptr,nullptr)==4;
+  static int promiseLeaves=0,textLeaves=0;
+  static bool listening=false;
+  nb_host_file_hover(w,[](int64_t,float x,float,int64_t ptr,int32_t n)->int32_t {
+    if (n==-1) return listening && x<50 && nb_promise(ptr,1,0,0,nullptr,nullptr)==4;
+    if (n==-3) { ++promiseLeaves; return 0; }
+    if (!n) { ++textLeaves; return 0; }
+    if (n==10) return !memcmp(reinterpret_cast<void *>(ptr),"text/plain",10);
     if (n!=-2) return 0;
     key=ptr;
     return nb_promise(ptr,4,0,9,nullptr,nullptr)==4;
   });
   auto data=Microsoft::WRL::Make<MockPhotos>();
-  CHECK(nb_win_test_promise_drop(w,data.Get()));
+  Microsoft::WRL::ComPtr<IDropTarget> target;
+  target.Attach(nb_win_test_file_target(w));
+  POINT origin{};
+  CHECK(ClientToScreen(ctx(w)->hwnd,&origin));
+  POINTL a{origin.x,origin.y},b{origin.x+500,origin.y};
+  DWORD effect=DROPEFFECT_COPY;
+  int64_t app=reinterpret_cast<int64_t>(ctx(w)->app);
+  drain(app);
+  CHECK(target->DragEnter(data.Get(),0,a,&effect)==S_OK && effect==DROPEFFECT_COPY);
+  CHECK(target->Drop(data.Get(),0,a,&effect)==S_OK && effect==DROPEFFECT_COPY && !key);
+  NbDispatchEntry entry{};
+  CHECK(nb_host_poll_dispatch(app,0,&entry,1)==1 && entry.channel==NB_DISPATCH_CHAN_HOST_CMD);
+  uint32_t meta[4]{};
+  uint64_t req=0;
+  float xy[2]{};
+  int32_t lenBytes=0;
+  uint8_t packed[128]{};
+  CHECK(nb_host_take_host_command(app,entry.payload_handle,meta,&req,xy,packed,sizeof(packed),&lenBytes));
+  CHECK(meta[2]==1 && lenBytes==23 && !memcmp(packed+4,"https://example.org",19));
+  nb_host_ack_barrier(app,entry.barrier_serial);
+  listening=true;
+  CHECK(target->DragEnter(data.Get(),0,a,&effect)==S_OK && effect);
+  CHECK(target->DragOver(0,b,&effect)==S_OK && effect && promiseLeaves==1);
+  CHECK(target->DragOver(0,b,&effect)==S_OK && effect && promiseLeaves==1);
+  CHECK(target->DragLeave()==S_OK && textLeaves==1);
+  CHECK(target->DragEnter(data.Get(),0,b,&effect)==S_OK && effect);
+  CHECK(target->DragOver(0,a,&effect)==S_OK && effect && textLeaves==2);
+  CHECK(target->DragLeave()==S_OK && promiseLeaves==2);
+  CHECK(target->DragEnter(data.Get(),0,a,&effect)==S_OK && effect);
+  CHECK(target->Drop(data.Get(),0,a,&effect)==S_OK && effect);
+  target.Reset();
   CHECK(key && data->started==1);
   for (int i=0;i<2000 && !data->ended;i++) Sleep(2);
   CHECK(data->ended==1 && data->requests==2);

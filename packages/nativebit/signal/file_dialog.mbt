@@ -370,6 +370,7 @@ pub fn SceneDriver::accepts_file_drops(self : SceneDriver) -> Bool {
 }
 
 ///|
+/// The promises adapter reserves a drop region until its node or window closes.
 pub fn SceneDriver::reserve_promises(
   self : SceneDriver,
   node : NodeHandle,

@@ -5,6 +5,7 @@ let receivers : Map[Int64, (Float, Float, String) -> Bool] = Map([])
 let promises : Ref[((UInt32, Float, Float, Int64, Int32) -> Bool)?] = Ref(None)
 
 ///|
+/// Used by the desktop promises adapter to replace the process-wide hover listener.
 pub fn listen_promises(
   cb : ((UInt32, Float, Float, Int64, Int32) -> Bool)?,
 ) -> Unit {

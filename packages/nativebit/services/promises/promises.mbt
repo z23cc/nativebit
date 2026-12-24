@@ -1,4 +1,5 @@
 ///|
+/// Metadata available before drop. Unknown names and types are empty and unknown sizes are None.
 pub struct Info {
   name : String
   file_type : String
@@ -6,6 +7,7 @@ pub struct Info {
 }
 
 ///|
+/// Construct metadata for one file, with the size in bytes when known.
 pub fn Info::new(
   name : String,
   file_type~ : String = "",
@@ -15,6 +17,8 @@ pub fn Info::new(
 }
 
 ///|
+/// Enter ends with either Leave (no drop) or Drop. After Drop the receiver
+/// sends one File per zero-based index until the batch or its owner closes.
 pub enum Event {
   Enter(Array[Info])
   Leave
@@ -23,12 +27,14 @@ pub enum Event {
 }
 
 ///|
+/// The owner of one drop's temporary directory. Copy files out before closing.
 struct Batch {
   stop : () -> Unit
   mut closed : Bool
 }
 
 ///|
+/// Cancel unfinished reads and remove all files of this batch. Safe to repeat.
 pub fn Batch::close(self : Batch) -> Unit {
   if !self.closed {
     self.closed = true
@@ -46,6 +52,7 @@ priv struct Zone {
 }
 
 ///|
+/// Open once per desktop app. Opening another port replaces the current hover listener.
 struct Port {
   jobs : Array[() -> Bool]
   queue : Array[() -> Unit]
@@ -57,6 +64,7 @@ struct Port {
 }
 
 ///|
+/// Use this port on hosts without file promises. Operations return Absent(Unsupported).
 pub fn Port::unsupported() -> Port {
   {
     jobs: [],
@@ -70,6 +78,8 @@ pub fn Port::unsupported() -> Port {
 }
 
 ///|
+/// Register a target until its node, window or port closes. The innermost target wins.
+/// At most 128 items share max_bytes, which defaults to 1 GiB.
 pub fn Port::receive(
   self : Port,
   driver : @signal.SceneDriver,
@@ -95,6 +105,7 @@ pub fn Port::receive(
 }
 
 ///|
+/// Call on the UI thread each service turn to deliver queued events and completions.
 pub fn Port::drain(self : Port) -> Unit {
   let events = self.queue.copy()
   self.queue.clear()
@@ -114,6 +125,7 @@ pub fn Port::drain(self : Port) -> Unit {
 }
 
 ///|
+/// Close before the application host shuts down. This also closes all live batches.
 pub fn Port::close(self : Port) -> Unit {
   if self.closed {
     return
@@ -134,6 +146,7 @@ pub fn Port::close(self : Port) -> Unit {
 }
 
 ///|
+/// Host adapter entry point. Only the drop claims a ticket. Release it once on close.
 pub fn connect(
   listen : (((UInt32, Float, Float, Int64, Int32) -> Bool)?) -> Unit,
   describe : (Int64) -> Array[Info],

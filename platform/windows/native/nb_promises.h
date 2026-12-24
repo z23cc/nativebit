@@ -130,6 +130,7 @@ struct NbPromise : std::enable_shared_from_this<NbPromise> {
       completed++;
       PostMessageW(hwnd,kPromiseReady,0,0);
     }
+    if (stopped) RemoveDirectoryW(root.c_str());
   }
   void start(IDataObject *data,HWND window) {
     hwnd=window;

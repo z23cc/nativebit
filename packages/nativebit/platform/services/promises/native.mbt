@@ -10,6 +10,7 @@ extern "C" fn call(
 ) -> Int32 = "nb_promise"
 
 ///|
+/// Called by the app's service hook. A second open replaces the previous listener.
 pub fn open(_app : Int64) -> @api.Port {
   let buf = FixedArray::make(32768, b'\x00')
   let size = FixedArray::make(1, -1L)

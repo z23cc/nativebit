@@ -396,8 +396,9 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
 - (NSArray *)fileTypes { return @[@"public.data",@"public.text",@"public.data"]; }
 - (void)receivePromisedFilesAtDestination:(NSURL *)dir options:(NSDictionary *)opts
     operationQueue:(NSOperationQueue *)queue reader:(void (^)(NSURL *,NSError *))read {
-  assert(!NSThread.isMainThread && queue && opts);
+  assert(NSThread.isMainThread && queue && opts);
   [queue addOperationWithBlock:^{
+    assert(!NSThread.isMainThread);
     NSURL *url=[dir URLByAppendingPathComponent:@"CON.txt"];
     assert([@"one" writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:nil]);
     read(url,nil);
@@ -408,11 +409,13 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
 }
 @end
 static int64_t ticket;
-static int leaves;
+static int leaves,promiseLeaves;
+static BOOL listening;
 static int32_t test_hover(int64_t win,float x,float y,int64_t ptr,int32_t n) {
   assert(win);
   if (!n) { ++leaves; return 0; }
-  if (n==-1) return nb_promise(ptr,1,0,0,NULL,NULL)==3;
+  if (n==-3) { ++promiseLeaves; return 0; }
+  if (n==-1) return listening && x>10 && nb_promise(ptr,1,0,0,NULL,NULL)==3;
   if (n==-2) {
     ticket=ptr;
     return nb_promise(ptr,4,0,5,NULL,NULL)==3;
@@ -576,8 +579,25 @@ static void test_drag_data(void) {
   assert([view performDragOperation:drag]);
   assert([app.hostCommands[@2].strings isEqual:@[files.selection]] && app.hostCommands[@2].u32Arg0 == 1);
   incoming.draggingSequenceNumber++;
-  files.selection=@"";
+  files.selection=@"https://example.org";
   files.promises=@[[NbFakePromise new]];
+  assert([view draggingEntered:drag]==NSDragOperationCopy && [view performDragOperation:drag]);
+  assert([app.hostCommands[@3].strings isEqual:@[files.selection]] && !ticket);
+  listening=YES;
+  incoming.draggingSequenceNumber++;
+  assert([view draggingEntered:drag]==NSDragOperationCopy);
+  incoming.draggingLocation=NSMakePoint(3,50);
+  assert([view draggingUpdated:drag]==NSDragOperationCopy && promiseLeaves==1);
+  assert([view draggingUpdated:drag]==NSDragOperationCopy && promiseLeaves==1);
+  [view draggingExited:drag];
+  assert(leaves==2);
+  incoming.draggingSequenceNumber++;
+  assert([view draggingEntered:drag]==NSDragOperationCopy);
+  incoming.draggingLocation=NSMakePoint(30,50);
+  assert([view draggingUpdated:drag]==NSDragOperationCopy && leaves==3);
+  [view draggingExited:drag];
+  assert(promiseLeaves==2);
+  incoming.draggingSequenceNumber++;
   assert([view draggingEntered:drag] == NSDragOperationCopy);
   assert(!ticket && [view performDragOperation:drag] && ticket);
   NbPromise *job=(__bridge NbPromise *)(void *)ticket;
@@ -596,7 +616,7 @@ static void test_drag_data(void) {
   for (unsigned i=1;i<=8;i++) assert(!nb_stalled(&clock,i*30000,i,0));
   assert(!nb_stalled(&clock,280000,8,1) && nb_stalled(&clock,340000,8,1));
   assert(nb_host_window_set_file_drop(h,0));
-  assert(files.reads == 4);
+  assert(files.reads == 7);
   NSString *url = @"https://example.org";
   uint16_t chars[32] = {};
   [url getCharacters:chars range:NSMakeRange(0,url.length)];
@@ -674,6 +694,69 @@ static void test_clip_data(void) {
   puts("CLIP_DATA_OK");
 }
 
+@interface NbRealWriter : NSObject<NSFilePromiseProviderDelegate>
+@property(atomic) BOOL invoked;
+@property(nonatomic) BOOL refuse;
+@end
+@implementation NbRealWriter
+- (NSString *)filePromiseProvider:(NSFilePromiseProvider *)provider fileNameForType:(NSString *)type {
+  return @"example.txt";
+}
+- (void)filePromiseProvider:(NSFilePromiseProvider *)provider writePromiseToURL:(NSURL *)url
+         completionHandler:(void (^)(NSError *))done {
+  self.invoked=YES;
+  NSError *error=nil;
+  if (self.refuse) error=[NSError errorWithDomain:NSPOSIXErrorDomain code:ENOSPC userInfo:nil];
+  else assert([@"abc" writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:&error]);
+  done(error);
+}
+@end
+
+static void test_local_promise(BOOL refuse) {
+  NSPasteboard *pb=[NSPasteboard pasteboardWithUniqueName];
+  NbRealWriter *writer=[NbRealWriter new];
+  writer.refuse=refuse;
+  NSFilePromiseProvider *provider=[[NSFilePromiseProvider alloc] initWithFileType:@"public.plain-text" delegate:writer];
+  NbPromise *job=[NbPromise new];
+  int64_t k=(int64_t)(__bridge void *)job;
+  BOOL claimed=NO;
+  @try {
+    BOOL written=[pb writeObjects:@[provider]];
+    job->sources=[pb readObjectsForClasses:@[NSFilePromiseReceiver.class] options:@{}];
+    job->types=job->sources.firstObject.fileTypes.mutableCopy;
+    if (!written || job->sources.count!=1 || job->types.count!=1) {
+      NSLog(@"LOCAL_PROMISE_UNAVAILABLE written=%d receivers=%lu types=%@",written,
+          (unsigned long)job->sources.count,pb.types);
+      return;
+    }
+    claimed=nb_promise(k,4,0,100,NULL,NULL)==1;
+    assert(claimed);
+    [job start];
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:4];
+    uint8_t buf[32768];
+    int n;
+    while (!(n=nb_promise(k,5,0,0,buf,NULL)) && deadline.timeIntervalSinceNow>0)
+      [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    if (!writer.invoked) {
+      NSLog(@"LOCAL_PROMISE_NO_WRITER result=%d error_case=%d",n,refuse);
+      return;
+    }
+    if (refuse) assert(n==-1);
+    else {
+      assert(n>0);
+      NSString *path=[[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding];
+      assert([[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] isEqual:@"abc"]);
+    }
+    printf("LOCAL_PROMISE_OK error_case=%d\n",refuse);
+  } @catch (NSException *ex) {
+    NSLog(@"LOCAL_PROMISE_REFUSED %@",ex);
+    assert(!writer.invoked);
+  } @finally {
+    if (claimed) nb_promise(k,6,0,0,NULL,NULL);
+    [pb releaseGlobally];
+  }
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -685,6 +768,7 @@ int main(int argc, char **argv) {
     nb_open_options((id)panel, NO, NB_DIALOG_KIND_OPEN_ONE);
     assert(panel.canChooseFiles && !panel.canChooseDirectories && !panel.allowsMultipleSelection);
     if (argc == 2 && !strcmp(argv[1],"--transfer-only")) { test_drag_data(); return 0; }
+    if (getenv("GITHUB_ACTIONS")) { test_local_promise(NO); test_local_promise(YES); }
 
     int64_t appH = nb_host_app_create();
     assert(appH != 0);

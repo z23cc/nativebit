@@ -102,9 +102,9 @@ pub(all) enum AxExtension {
 ///|
 pub fn ax_extension_size(role : UInt32) -> Int32 {
   match role {
-    36U | 41U | 42U => 8
-    40U => 12
-    45U => 32
+    36U | AX_ROLE_ROW_HEADER | AX_ROLE_CELL => 8
+    AX_ROLE_COLUMN_HEADER => 12
+    AX_ROLE_SPIN_BUTTON => 32
     _ => 0
   }
 }
@@ -163,7 +163,7 @@ fn ax_read_extension(
   nodes : Array[DecodedNbaxNode],
 ) -> AxExtension? {
   match role {
-    7U | 9U | 16U | 20U | 43U | 44U =>
+    7U | 9U | 16U | 20U | AX_ROLE_MENU_CHECK | AX_ROLE_MENU_RADIO =>
       if (row == 0 && col == 0) || (row > 0 && row <= col) {
         Some(Empty)
       } else {
@@ -178,10 +178,18 @@ fn ax_read_extension(
       guard AxPosition::new(index, size) is Some(p) else { return None }
       Some(Siblings(Some(p)))
     }
-    37U | 38U => if row >= 0 && col > 0 { Some(Empty) } else { None }
-    39U | 40U | 41U | 42U => {
+    AX_ROLE_GRID | AX_ROLE_TABLE =>
+      if row >= 0 && col > 0 {
+        Some(Empty)
+      } else {
+        None
+      }
+    AX_ROLE_TABLE_ROW
+    | AX_ROLE_COLUMN_HEADER
+    | AX_ROLE_ROW_HEADER
+    | AX_ROLE_CELL => {
       guard parent >= 0 else { return None }
-      let table = if role == 39U {
+      let table = if role == AX_ROLE_TABLE_ROW {
         parent
       } else {
         guard nodes[parent].role is TableRow(_) &&
@@ -195,7 +203,7 @@ fn ax_read_extension(
       }
       let t = nodes[table]
       guard row > 0 && row <= t.row_index else { return None }
-      if role == 39U {
+      if role == AX_ROLE_TABLE_ROW {
         return if col == 0 { Some(Empty) } else { None }
       }
       guard AxCell::new(
@@ -211,7 +219,7 @@ fn ax_read_extension(
         c.columns - 1 <= t.row_count - col else {
         return None
       }
-      let sort = if role == 40U {
+      let sort = if role == AX_ROLE_COLUMN_HEADER {
         match nbax_read_i32_le(bytes, off + 8) {
           0 => Some(Unsorted)
           1 => Some(Ascending)
@@ -223,7 +231,7 @@ fn ax_read_extension(
       }
       Some(Span(c, sort))
     }
-    45U => {
+    AX_ROLE_SPIN_BUTTON => {
       let read = fn(i) {
         nbax_read_u64_le(bytes, off + i).reinterpret_as_double()
       }

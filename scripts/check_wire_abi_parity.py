@@ -400,7 +400,7 @@ def parse_mbt_uint_lets(paths: list[pathlib.Path]) -> dict[str, int]:
     out: dict[str, int] = {}
     for p in paths:
         for line in p.read_text(encoding="utf-8").splitlines():
-            m = re.match(r"^(?:pub\s+)?let\s+([a-z0-9_]+)\s*:\s*(?:UInt32|Int32|UInt16)\s*=\s*(.+)$", line)
+            m = re.match(r"^(?:pub\s+)?(?:let|const)\s+([A-Za-z0-9_]+)\s*:\s*(?:UInt32|Int32|UInt16)\s*=\s*(.+)$", line)
             if m:
                 expr = re.sub(r"\((\d+)\s*:\s*UInt16\)", r"\1", m.group(2))
                 val = eval_c_uint(expr)
@@ -552,6 +552,17 @@ def main() -> int:
         ("NB_AX_ROLE_HEADING", "ax_role_heading"),
         ("NB_AX_ROLE_TREE", "ax_role_tree"),
         ("NB_AX_ROLE_TREE_ITEM", "ax_role_tree_item"),
+        ("NB_AX_ROLE_GRID", "AX_ROLE_GRID"),
+        ("NB_AX_ROLE_TABLE", "AX_ROLE_TABLE"),
+        ("NB_AX_ROLE_TABLE_ROW", "AX_ROLE_TABLE_ROW"),
+        ("NB_AX_ROLE_COLUMN_HEADER", "AX_ROLE_COLUMN_HEADER"),
+        ("NB_AX_ROLE_ROW_HEADER", "AX_ROLE_ROW_HEADER"),
+        ("NB_AX_ROLE_CELL", "AX_ROLE_CELL"),
+        ("NB_AX_ROLE_MENU_CHECK", "AX_ROLE_MENU_CHECK"),
+        ("NB_AX_ROLE_MENU_RADIO", "AX_ROLE_MENU_RADIO"),
+        ("NB_AX_ROLE_SPIN_BUTTON", "AX_ROLE_SPIN_BUTTON"),
+        ("NB_AX_NODE_CURRENT", "AX_NODE_CURRENT"),
+        ("NB_AX_NODE_MIXED", "AX_NODE_MIXED"),
         ("NB_AX_ROLE_MAX_V7", "ax_role_max_v7"),
         ("NB_AX_NODE_MASK_V1", "ax_node_mask_v1"),
         ("NB_AX_NODE_MASK_V2", "ax_node_mask_v2"),
@@ -644,15 +655,19 @@ def main() -> int:
     ]
 
     mismatches: list[str] = []
+    wire_js = (REPO_ROOT / "platform/web/js/nb_wire.mjs").read_text(encoding="utf-8")
+    js_vals = dict(re.findall(r"^export const (AX_\w+) = (0x[\da-fA-F]+|\d+);", wire_js, re.MULTILINE))
     for c_name, mbt_name in parity_pairs:
         cv = c_vals.get(c_name)
         mv = mbt_vals.get(mbt_name)
         if cv is None:
             mismatches.append(f"missing C macro {c_name} in nb_wire.h")
         elif mv is None:
-            mismatches.append(f"missing MoonBit pub let {mbt_name}")
+            mismatches.append(f"missing MoonBit constant {mbt_name}")
         elif cv != mv:
             mismatches.append(f"mismatch {c_name}={cv} vs {mbt_name}={mv}")
+        if mbt_name.startswith("AX_") and int(js_vals.get(mbt_name, "-1"), 0) != cv:
+            mismatches.append(f"missing or mismatched JS constant {mbt_name} in nb_wire.mjs")
     mismatches += web_consumer_mismatches(c_vals.get("NB_AX_VERSION_V7"))
 
     if mismatches:

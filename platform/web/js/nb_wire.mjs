@@ -135,17 +135,30 @@ export function decodeExt(bytes) {
   return { id:u(8), caps, epoch:u(16), entries };
 }
 
-const invalidRoles = [3, 4, 11, 13, 14, 18, 45];
+export const AX_ROLE_GRID = 37;
+export const AX_ROLE_TABLE = 38;
+export const AX_ROLE_TABLE_ROW = 39;
+export const AX_ROLE_COLUMN_HEADER = 40;
+export const AX_ROLE_ROW_HEADER = 41;
+export const AX_ROLE_CELL = 42;
+export const AX_ROLE_MENU_CHECK = 43;
+export const AX_ROLE_MENU_RADIO = 44;
+export const AX_ROLE_SPIN_BUTTON = 45;
+export const AX_NODE_CURRENT = 0x1C000;
+export const AX_NODE_MIXED = 0x20000;
+const axSizes = {36:8, [AX_ROLE_COLUMN_HEADER]:12, [AX_ROLE_ROW_HEADER]:8,
+  [AX_ROLE_CELL]:8, [AX_ROLE_SPIN_BUTTON]:32};
+const invalidRoles = [3, 4, 11, 13, 14, 18, AX_ROLE_SPIN_BUTTON];
 const flagRoles = { 0x800: invalidRoles, 0x40: [11, 13, 14], 0x80: [16, 20], 0x100: [18], 0x400: [20] };
 const focusableRoles = [11, 12, 13, 14, 16, 18];
 // Roles 17 and 19 carry a relation in row_index: the selected Tab and the expanded ComboBox.
 // A v4 Tooltip (21) names its trigger, any earlier node that is no overlay (21..24), whatever its flags.
 const relationTarget = { 17: [16, 0x80], 19: [18, 0x100], 21: [0, 0], 24: [0, 0x800] };
 // v6 roles 25..36: allowed flags, then the least (-1) and greatest (the least) row_index.
-const axRules = [[0x1c237], [0x277], [0x337], [0x223b, 0, 10000], [0x31, -1, 10000],
+const axRules = [[AX_NODE_CURRENT | 0x237], [0x277], [0x337], [0x223b, 0, 10000], [0x31, -1, 10000],
   [1], [1], [1], [1], [1, 1, Infinity], [0x233], [0x17b7, 1, Infinity],
   [0x237,0,Infinity], [0x237,0,Infinity], [0x2b7,1,Infinity], [0x237,1,Infinity],
-  [0x237,1,Infinity], [0x2b7,1,Infinity], [0x20277,0,Infinity], [0x277,0,Infinity], [0x2a3b]];
+  [0x237,1,Infinity], [0x2b7,1,Infinity], [AX_NODE_MIXED | 0x277,0,Infinity], [0x277,0,Infinity], [0x2a3b]];
 /** The NBAX version this module's host speaks: what an entry must report and a mirror negotiate. */
 export const AX_VERSION = 7;
 
@@ -155,13 +168,12 @@ export function decodeAx(bytes, version = AX_VERSION) {
   check(version === AX_VERSION, "unsupported NBAX version", 4);
   const { u, i, f, short } = reader(bytes, 0x5841424e, 32, version);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const sizes = {36:8, 40:12, 41:8, 42:8, 45:32};
   const count = u(16), pool = u(20), revFlags = u(28), rev = revFlags & 0x3fffffff;
   check(short(6) === 32 && count <= 174761 && bytes.length <= 16777216 && rev > 0 &&
     pool >= 32 + 72 * count && u(24) === bytes.length && pool <= bytes.length &&
     !(bytes.length % 2) && bytes.length-pool <= 4194304, "invalid NBAX header");
   let ext = 32 + 72 * count, end = ext;
-  for (let n = 0; n < count; n++) end += sizes[u(44 + 72*n)] ?? 0;
+  for (let n = 0; n < count; n++) end += axSizes[u(44 + 72*n)] ?? 0;
   check(end === pool, "invalid NBAX extensions");
   const string = (off, len) => {
     check(!(off % 2) && pool + off + len * 2 <= bytes.length, "invalid NBAX string");
@@ -173,13 +185,13 @@ export function decodeAx(bytes, version = AX_VERSION) {
   for (let n = 0; n < count; n++) {
     const at = 32 + 72 * n, lo = u(at), hi = u(at+4), parent = i(at+8), role = u(at+12);
     const key = hi + ":" + lo;
-    check((lo || hi) && !ids.has(key) && parent >= -1 && parent < n && role >= 1 && role <= 45, "invalid NBAX node");
+    check((lo || hi) && !ids.has(key) && parent >= -1 && parent < n && role >= 1 && role <= AX_ROLE_SPIN_BUTTON, "invalid NBAX node");
     ids.add(key);
     const [x,y,w,h] = words(f, at+16, 4), flags = u(at+56), mode = (flags >> 4) & 3;
     const target = relationTarget[role], rowIndex = i(at+60), rowCount = i(at+64), rule = axRules[role - 25];
-    const [mask, least = -1, greatest = least] = rule ?? [[2,5,16,20].includes(role) ? 0x1cfff : 0xfff];
+    const [mask, least = -1, greatest = least] = rule ?? [[2,5,16,20].includes(role) ? AX_NODE_CURRENT | 0xfff : 0xfff];
     // A slider's row_count is its small step (low half) and its large one, in basis points.
-    check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && !(flags & ~mask) && (flags & 0x1c000) <= 0x10000 && (flags & 0x20040) !== 0x20040 &&
+    check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && !(flags & ~mask) && (flags & AX_NODE_CURRENT) <= 0x10000 && (flags & (AX_NODE_MIXED | 0x40)) !== (AX_NODE_MIXED | 0x40) &&
       (!(flags & (rule ? 0x2608 : 0x600)) || (flags & 1)) &&
       (role !== 28 || (rowCount & 0xffff) <= 10000 && rowCount >>> 16 <= 10000) &&
       (rule ? rowIndex >= least && rowIndex <= greatest &&
@@ -203,36 +215,36 @@ export function decodeAx(bytes, version = AX_VERSION) {
     const state = {};
     const current = flags >> 14 & 7;
     if (current) state.current = [null,"page","step","date","true"][current];
-    if ([7,9,16,20,36,43,44].includes(role)) {
+    if ([7,9,16,20,36,AX_ROLE_MENU_CHECK,AX_ROLE_MENU_RADIO].includes(role)) {
       const pos = role === 36 ? i(ext) : rowIndex, size = role === 36 ? i(ext+4) : rowCount;
       check(pos === 0 && size === 0 || pos > 0 && pos <= size, "invalid NBAX position");
       if (pos) Object.assign(state, {pos, size});
     }
-    if (role === 37 || role === 38) check(rowCount > 0, "invalid NBAX table");
-    if (role >= 39 && role <= 42) {
-      const owner = nodes[parent], table = role === 39 ? owner : nodes[owner?.parent];
-      check((table?.role === 37 || table?.role === 38) && rowIndex <= table.rowIndex, "invalid NBAX row");
-      state.grid = table.role === 37;
-      if (role === 39) check(!rowCount, "invalid NBAX row");
+    if (role === AX_ROLE_GRID || role === AX_ROLE_TABLE) check(rowCount > 0, "invalid NBAX table");
+    if (role >= AX_ROLE_TABLE_ROW && role <= AX_ROLE_CELL) {
+      const owner = nodes[parent], table = role === AX_ROLE_TABLE_ROW ? owner : nodes[owner?.parent];
+      check((table?.role === AX_ROLE_GRID || table?.role === AX_ROLE_TABLE) && rowIndex <= table.rowIndex, "invalid NBAX row");
+      state.grid = table.role === AX_ROLE_GRID;
+      if (role === AX_ROLE_TABLE_ROW) check(!rowCount, "invalid NBAX row");
       else {
         const rows = i(ext), columns = i(ext+4);
-        check(owner.role === 39 && owner.rowIndex === rowIndex && rowCount > 0 &&
+        check(owner.role === AX_ROLE_TABLE_ROW && owner.rowIndex === rowIndex && rowCount > 0 &&
           rows > 0 && columns > 0 && rowIndex+rows-1 <= table.rowIndex &&
           rowCount+columns-1 <= table.rowCount, "invalid NBAX cell");
         Object.assign(state,{rows,columns});
-        if (role === 40) {
+        if (role === AX_ROLE_COLUMN_HEADER) {
           check(u(ext+8) <= 2, "invalid NBAX sort");
           state.sort = ["none","ascending","descending"][u(ext+8)];
         }
       }
     }
-    if (role === 45) {
+    if (role === AX_ROLE_SPIN_BUTTON) {
       const range = [0,8,16,24].map(k => view.getFloat64(ext+k,true));
       const [now,min,max,step] = range;
       check(range.every(Number.isFinite) && min <= now && now <= max && step > 0, "invalid NBAX range");
       Object.assign(state,{now,min,max,step});
     }
-    ext += sizes[role] ?? 0;
+    ext += axSizes[role] ?? 0;
     nodes.push({ ...state,lo,hi,parent,role,x,y,w,h,label:string(u(at+32), labelCU),
       value:mode === 1 ? string(valueOff,valueCU) : "", mode, flags, selStart,selLen,
       rowIndex:target ? -1 : rowIndex, relation:target ? rowIndex : -1, rowCount,totalCU });

@@ -106,7 +106,16 @@ fn SceneDriver::ax_binding(
 /// The role `set_ax_role` declared for the node, as its handlers bear it out: a tree item no
 /// `on_ax_expand` answers for is a leaf.
 fn SceneDriver::ax_declared(self : SceneDriver, id : UInt64) -> AxRole? {
-  match self.ax_notes.get(id) {
+  self.ax_role_for_note(id, self.ax_notes.get(id))
+}
+
+///|
+fn SceneDriver::ax_role_for_note(
+  self : SceneDriver,
+  id : UInt64,
+  note : AxNote?,
+) -> AxRole? {
+  match note {
     Some({ role: Some(TreeItem(item)), .. }) if item.expanded is Some(_) &&
       !(self.native is Some(h) && h.expand.contains(pack_id(engine_unpack(id)))) =>
       Some(TreeItem({ ..item, expanded: None, }))

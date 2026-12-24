@@ -95,7 +95,7 @@ static inline int nb_ax_valid_role_flags(uint16_t version, uint32_t role, uint32
 static inline int nb_ax_valid_relation(uint32_t role, int32_t idx, uint32_t current,
                                        uint32_t target_role, uint32_t target_flags) {
   if (role > NB_AX_ROLE_MAX_V5) {
-    if (role >= 37 && role <= 44) return 1;
+    if (role >= NB_AX_ROLE_GRID && role <= NB_AX_ROLE_MENU_RADIO) return 1;
     if (role == NB_AX_ROLE_HEADING || role == NB_AX_ROLE_TREE_ITEM) return idx >= 1;
     if (role == NB_AX_ROLE_SLIDER) return idx >= 0 && idx <= NB_AX_RANGE_MAX;
     return idx == -1 || (role == NB_AX_ROLE_PROGRESS_BAR && idx >= 0 && idx <= NB_AX_RANGE_MAX);
@@ -181,7 +181,7 @@ static inline int nb_ax_read_state(const uint8_t *records, const uint8_t **curso
   const uint8_t *p = *cursor;
   *cursor += nb_ax_extension_size(n.role);
   switch (n.role) {
-    case 7: case 9: case 16: case 20: case 43: case 44:
+    case 7: case 9: case 16: case 20: case NB_AX_ROLE_MENU_CHECK: case NB_AX_ROLE_MENU_RADIO:
       s->position = n.row_index;
       s->size = n.row_count;
       break;

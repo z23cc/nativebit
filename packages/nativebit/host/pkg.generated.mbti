@@ -8,6 +8,28 @@ import {
 }
 
 // Values
+pub const AX_NODE_CURRENT : UInt32 = 0x1C000
+
+pub const AX_NODE_MIXED : UInt32 = 0x20000
+
+pub const AX_ROLE_CELL : UInt32 = 42
+
+pub const AX_ROLE_COLUMN_HEADER : UInt32 = 40
+
+pub const AX_ROLE_GRID : UInt32 = 37
+
+pub const AX_ROLE_MENU_CHECK : UInt32 = 43
+
+pub const AX_ROLE_MENU_RADIO : UInt32 = 44
+
+pub const AX_ROLE_ROW_HEADER : UInt32 = 41
+
+pub const AX_ROLE_SPIN_BUTTON : UInt32 = 45
+
+pub const AX_ROLE_TABLE : UInt32 = 38
+
+pub const AX_ROLE_TABLE_ROW : UInt32 = 39
+
 pub let ax_action_collapse : UInt32
 
 pub let ax_action_decrement : UInt32

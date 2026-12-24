@@ -249,6 +249,15 @@ test "data grid AX reports grid, rows and column headers" {
   let g = make_grid()
   g.click_header(10UL)
   let recs = g.f.ax()
+  assert_true(recs.any(r => r.role == 42U && !r.label.is_empty()))
+  assert_false(
+    recs.any(r => {
+      r.role == 5U &&
+      r.parent_idx >= 0 &&
+      recs[r.parent_idx].role == 42U &&
+      recs[r.parent_idx].label == r.label
+    }),
+  )
   let list = recs.filter(r => r.role == 37U)
   assert_eq(list.length(), 1)
   assert_true(recs.any(r => r.role == 39U && r.label == "Record 10"))

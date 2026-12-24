@@ -1,4 +1,7 @@
-import { AX_VERSION, decodeAx, modifiers, unpackU16Bytes } from "./nb_wire.mjs";
+import {
+  AX_ROLE_GRID, AX_ROLE_TABLE, AX_ROLE_TABLE_ROW, AX_ROLE_CELL,
+  AX_ROLE_MENU_CHECK, AX_ROLE_MENU_RADIO, AX_ROLE_SPIN_BUTTON, AX_NODE_MIXED,
+  AX_VERSION, decodeAx, modifiers, unpackU16Bytes } from "./nb_wire.mjs";
 
 const roles = [null, "group", "button", "textbox", "textbox", null,
   "listbox", "option", "menu", "menuitem", "dialog",
@@ -9,7 +12,7 @@ const roles = [null, "group", "button", "textbox", "textbox", null,
   "link", "button", "button", "slider", "progressbar", "separator",
   "toolbar", "menubar", "img", "heading", "tree", "treeitem",
   "grid","table","row","columnheader","rowheader","cell","menuitemcheckbox","menuitemradio","spinbutton"];
-const roleName = n => n.role === 42 && n.grid ? "gridcell" : roles[n.role];
+const roleName = n => n.role === AX_ROLE_CELL && n.grid ? "gridcell" : roles[n.role];
 const identity = (lo, hi) => (hi >>> 0) + ":" + (lo >>> 0);
 const flagState = (flags, bit) => String(Boolean(flags & bit));
 // Every attribute the mirror derives from role, state flags and relations.
@@ -32,7 +35,7 @@ function treeFromRecords(revision, records) {
   let focused = null;
   const nodes = Array.from(records, ([id, record]) => {
     const { parent, role, label, value, flags, x, y, w, h, selStart, selLen, aria } = record;
-    const textbox = role === 3 || role === 4 || role === 45 && Boolean(flags & 8);
+    const textbox = role === 3 || role === 4 || role === AX_ROLE_SPIN_BUTTON && Boolean(flags & 8);
     const hasFocus = Boolean(flags & 2);
     if (hasFocus) focused = id;
     const node = {
@@ -57,7 +60,7 @@ function treeFromRecords(revision, records) {
     }
     for (const k of ["current","pos","size","sort","rows","columns","now","min","max","step"])
       if (record[k] !== undefined) node[k] = record[k];
-    if (role >= 37 && role <= 42) Object.assign(node,{rowIndex:record.rowIndex,rowCount:record.rowCount});
+    if (role >= AX_ROLE_GRID && role <= AX_ROLE_CELL) Object.assign(node,{rowIndex:record.rowIndex,rowCount:record.rowCount});
     if (role === 34 || role === 36) node.level = record.rowIndex;
     // Percent, or null while a progress bar has no position.
     if (role === 28 || role === 29) node.position = record.rowIndex < 0 ? null : record.rowIndex / 100;
@@ -79,20 +82,20 @@ function stateAttributes(n, value) {
     aria["aria-posinset"] = String(n.pos);
     aria["aria-setsize"] = String(n.size);
   }
-  if (role === 37 || role === 38) {
+  if (role === AX_ROLE_GRID || role === AX_ROLE_TABLE) {
     aria["aria-rowcount"] = String(rowIndex);
     aria["aria-colcount"] = String(rowCount);
   }
-  if (role >= 39 && role <= 42) aria["aria-rowindex"] = String(rowIndex);
-  if (n.grid && (role === 39 || role === 42)) aria["aria-selected"] = flagState(flags, 128);
+  if (role >= AX_ROLE_TABLE_ROW && role <= AX_ROLE_CELL) aria["aria-rowindex"] = String(rowIndex);
+  if (n.grid && (role === AX_ROLE_TABLE_ROW || role === AX_ROLE_CELL)) aria["aria-selected"] = flagState(flags, 128);
   if (n.rows) {
     aria["aria-colindex"] = String(rowCount);
     aria["aria-rowspan"] = String(n.rows);
     aria["aria-colspan"] = String(n.columns);
     if (n.sort) aria["aria-sort"] = n.sort;
   }
-  if (role === 43 || role === 44) aria["aria-checked"] = flags & 0x20000 ? "mixed" : flagState(flags,64);
-  if (role === 45) {
+  if (role === AX_ROLE_MENU_CHECK || role === AX_ROLE_MENU_RADIO) aria["aria-checked"] = flags & AX_NODE_MIXED ? "mixed" : flagState(flags,64);
+  if (role === AX_ROLE_SPIN_BUTTON) {
     aria["aria-valuenow"] = String(n.now);
     aria["aria-valuemin"] = String(n.min);
     aria["aria-valuemax"] = String(n.max);
@@ -208,8 +211,8 @@ export function createMirror(container, push, keyDown) {
     }
     if (!(flags & 1)) return;
     // The browser edits the mirrored text. A field gets only the keys that edit nothing.
-    if (role === 3 || role === 4 || role === 45 && flags & 8) {
-      if (!mods && (key === "Escape" || (role === 3 || role === 45) &&
+    if (role === 3 || role === 4 || role === AX_ROLE_SPIN_BUTTON && flags & 8) {
+      if (!mods && (key === "Escape" || (role === 3 || role === AX_ROLE_SPIN_BUTTON) &&
           ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"].includes(key))) {
         keyDown(event, record);
         // One line has no line break to insert, whether or not Enter meant something.
@@ -300,7 +303,7 @@ export function createMirror(container, push, keyDown) {
       if (!old || (old.flags & 1) !== (n.flags & 1)) {
         el.setAttribute("aria-disabled", String(!(n.flags & 1)));
       }
-      const editable = n.role === 3 || n.role === 4 || n.role === 45 && Boolean(n.flags & 8);
+      const editable = n.role === 3 || n.role === 4 || n.role === AX_ROLE_SPIN_BUTTON && Boolean(n.flags & 8);
       if (!old || old.role !== n.role || (old.flags & 8) !== (n.flags & 8)) {
         if (editable) {
           el.contentEditable = n.flags & 8 ? "plaintext-only" : "false";

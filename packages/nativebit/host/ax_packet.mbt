@@ -26,6 +26,39 @@ pub let ax_role_max_v4 : UInt32 = 23U
 pub let ax_role_max_v5 : UInt32 = 24U
 
 ///|
+pub const AX_ROLE_GRID : UInt32 = 37U
+
+///|
+pub const AX_ROLE_TABLE : UInt32 = 38U
+
+///|
+pub const AX_ROLE_TABLE_ROW : UInt32 = 39U
+
+///|
+pub const AX_ROLE_COLUMN_HEADER : UInt32 = 40U
+
+///|
+pub const AX_ROLE_ROW_HEADER : UInt32 = 41U
+
+///|
+pub const AX_ROLE_CELL : UInt32 = 42U
+
+///|
+pub const AX_ROLE_MENU_CHECK : UInt32 = 43U
+
+///|
+pub const AX_ROLE_MENU_RADIO : UInt32 = 44U
+
+///|
+pub const AX_ROLE_SPIN_BUTTON : UInt32 = 45U
+
+///|
+pub const AX_NODE_CURRENT : UInt32 = 0x1C000U
+
+///|
+pub const AX_NODE_MIXED : UInt32 = 0x20000U
+
+///|
 pub let ax_role_max_v7 : UInt32 = 45U
 
 ///|
@@ -187,7 +220,7 @@ let ax_role_tree_item : UInt32 = 36U
 /// The v5 controls whose value can be rejected, so `ax_node_flag_invalid` and an
 /// `ErrorMessage` owner relationship are meaningful on them (`aria-invalid` parity).
 pub fn ax_role_allows_invalid(role : UInt32) -> Bool {
-  role == 45U ||
+  role == AX_ROLE_SPIN_BUTTON ||
   role == ax_role_text_field ||
   role == ax_role_text_area ||
   role == ax_role_check_box ||
@@ -391,15 +424,15 @@ pub fn AxRole::to_u32(self : AxRole) -> UInt32 {
     Heading => ax_role_heading
     Tree => ax_role_tree
     TreeItem(..) => ax_role_tree_item
-    Grid => 37U
-    Table => 38U
-    TableRow(_) => 39U
-    ColumnHeader => 40U
-    RowHeader => 41U
-    Cell(_) => 42U
-    MenuCheck(_) => 43U
-    MenuRadio(_) => 44U
-    SpinButton => 45U
+    Grid => AX_ROLE_GRID
+    Table => AX_ROLE_TABLE
+    TableRow(_) => AX_ROLE_TABLE_ROW
+    ColumnHeader => AX_ROLE_COLUMN_HEADER
+    RowHeader => AX_ROLE_ROW_HEADER
+    Cell(_) => AX_ROLE_CELL
+    MenuCheck(_) => AX_ROLE_MENU_CHECK
+    MenuRadio(_) => AX_ROLE_MENU_RADIO
+    SpinButton => AX_ROLE_SPIN_BUTTON
     CurrentButton(_) => 2U
     CurrentLink(_) => 25U
     CurrentText(_) => 5U
@@ -463,7 +496,7 @@ fn AxRole::with_states(
     MenuRadio(_) => MenuRadio(checked)
     MenuCheck(_) =>
       MenuCheck(
-        if (state & 0x20000U) != 0U {
+        if (state & AX_NODE_MIXED) != 0U {
           Mixed
         } else if checked {
           On
@@ -501,7 +534,7 @@ fn AxRole::wire_state_flags(self : AxRole) -> UInt32 {
   match self {
     CheckBox(true) | RadioButton(true) | Switch(true) | ToggleButton(true) =>
       ax_node_flag_checked
-    MenuCheck(Mixed) => 0x20000U
+    MenuCheck(Mixed) => AX_NODE_MIXED
     MenuRadio(true) | MenuCheck(On) => ax_node_flag_checked
     Tab(true) | TableRow(true) | Cell(true) => ax_node_flag_selected
     CurrentButton(c) | CurrentLink(c) | CurrentText(c) => c.flags()
@@ -564,15 +597,15 @@ pub fn AxRole::from_u32(v : UInt32) -> AxRole? {
     34U => Some(Heading)
     35U => Some(Tree)
     36U => Some(TreeItem(selected=false, active=false, expanded=None))
-    37U => Some(Grid)
-    38U => Some(Table)
-    39U => Some(TableRow(false))
-    40U => Some(ColumnHeader)
-    41U => Some(RowHeader)
-    42U => Some(Cell(false))
-    43U => Some(MenuCheck(Off))
-    44U => Some(MenuRadio(false))
-    45U => Some(SpinButton)
+    AX_ROLE_GRID => Some(Grid)
+    AX_ROLE_TABLE => Some(Table)
+    AX_ROLE_TABLE_ROW => Some(TableRow(false))
+    AX_ROLE_COLUMN_HEADER => Some(ColumnHeader)
+    AX_ROLE_ROW_HEADER => Some(RowHeader)
+    AX_ROLE_CELL => Some(Cell(false))
+    AX_ROLE_MENU_CHECK => Some(MenuCheck(Off))
+    AX_ROLE_MENU_RADIO => Some(MenuRadio(false))
+    AX_ROLE_SPIN_BUTTON => Some(SpinButton)
     _ => None
   }
 }
@@ -606,7 +639,8 @@ pub fn AxMeta::role(self : AxMeta) -> AxRole {
 /// Role code plus the element-side state bits, as stored in `AxMeta::role_flags`.
 pub fn AxRole::meta_bits(self : AxRole) -> UInt32 {
   let state = self.wire_state_flags()
-  let mut bits = (self.to_u32() & 0xFFFFU) | ((state & 0x3C000U) << 9)
+  let mut bits = (self.to_u32() & 0xFFFFU) |
+    ((state & (AX_NODE_CURRENT | AX_NODE_MIXED)) << 9)
   if (state & ax_node_flag_checked) != 0U {
     bits = bits | ax_flag_checked_state
   }
@@ -698,21 +732,25 @@ fn ax_role_mask(role : UInt32) -> UInt32 {
     ax_node_flag_focusable |
     value_mode
   if role == ax_role_link {
-    control | ax_node_flag_press | 0x1C000U
-  } else if role == 43U || role == 44U {
+    control | ax_node_flag_press | AX_NODE_CURRENT
+  } else if role == AX_ROLE_MENU_CHECK || role == AX_ROLE_MENU_RADIO {
     control |
     ax_node_flag_press |
     ax_node_flag_checked |
-    (if role == 43U { 0x20000U } else { 0U })
-  } else if role == 45U {
+    (if role == AX_ROLE_MENU_CHECK { AX_NODE_MIXED } else { 0U })
+  } else if role == AX_ROLE_SPIN_BUTTON {
     control |
     ax_node_flag_steppable |
     ax_node_flag_settable |
     ax_node_flag_invalid
-  } else if role >= 37U && role <= 42U {
+  } else if role >= AX_ROLE_GRID && role <= AX_ROLE_CELL {
     control |
     ax_node_flag_press |
-    (if role == 39U || role == 42U { ax_node_flag_selected } else { 0U })
+    (if role == AX_ROLE_TABLE_ROW || role == AX_ROLE_CELL {
+      ax_node_flag_selected
+    } else {
+      0U
+    })
   } else if role == ax_role_toggle_button {
     control | ax_node_flag_press | ax_node_flag_checked
   } else if role == ax_role_disclosure {
@@ -746,8 +784,9 @@ fn nbax_valid_role_flags(
   flags : UInt32,
 ) -> Bool {
   if role == 0U ||
-    (flags & 0x1C000U) > 0x10000U ||
-    (flags & 0x20040U) == 0x20040U {
+    (flags & AX_NODE_CURRENT) > 0x10000U ||
+    (flags & (AX_NODE_MIXED | ax_node_flag_checked)) ==
+    (AX_NODE_MIXED | ax_node_flag_checked) {
     return false
   }
   if version != nbax_version_v7 {
@@ -769,7 +808,7 @@ fn nbax_valid_role_flags(
       (flags & ax_node_flag_expandable) != 0U
   }
   let flags = if role == 2U || role == 5U || role == 16U || role == 20U {
-    flags & 0x1C000U.lnot()
+    flags & AX_NODE_CURRENT.lnot()
   } else {
     flags
   }
@@ -825,7 +864,7 @@ fn nbax_valid_relation(
   target_flags : UInt32,
 ) -> Bool {
   if role > ax_role_max_v5 {
-    if role >= 37U && role <= 44U {
+    if role >= AX_ROLE_GRID && role <= AX_ROLE_MENU_RADIO {
       return true
     }
     return if role == ax_role_heading || role == ax_role_tree_item {
@@ -1507,7 +1546,8 @@ fn encode_nbax(
     // `TabPanel`/`ListBox`/`Tooltip`/`ErrorMessage` carry a relationship, never a positional row
     // index; an unusable target (dropped, later, wrong role, or no longer
     // selected/expanded/invalid) is published as -1.
-    let row_index = if role_u32 is (7U | 9U | 16U | 20U | 43U | 44U) &&
+    let row_index = if role_u32
+      is (7U | 9U | 16U | 20U | AX_ROLE_MENU_CHECK | AX_ROLE_MENU_RADIO) &&
       nd.row_count == 0 {
       0
     } else if ax_role_row_is_link(role_u32) {
@@ -1522,7 +1562,7 @@ fn encode_nbax(
       } else {
         -1
       }
-    } else if role_u32 > ax_role_max_v5 && role_u32 < 37U {
+    } else if role_u32 > ax_role_max_v5 && role_u32 < AX_ROLE_GRID {
       ax_level_or_range(role_u32, nd.row_index)
     } else {
       nd.row_index
@@ -1531,9 +1571,9 @@ fn encode_nbax(
     let extra = match (role_u32, extension_value) {
       (36U, Empty) => AxExtension::Siblings(None)
       (36U, Siblings(_))
-      | (40U, Span(_, Some(_)))
-      | (41U | 42U, Span(_, None))
-      | (45U, Range(_)) => extension_value
+      | (AX_ROLE_COLUMN_HEADER, Span(_, Some(_)))
+      | (AX_ROLE_ROW_HEADER | AX_ROLE_CELL, Span(_, None))
+      | (AX_ROLE_SPIN_BUTTON, Range(_)) => extension_value
       (_, Empty) if ax_extension_size(role_u32) == 0 => Empty
       _ => abort("nbax: wrong extension")
     }

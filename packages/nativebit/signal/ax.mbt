@@ -155,15 +155,15 @@ fn AxRole::code(self : AxRole) -> UInt32 {
     CurrentLink(_) => 25U
     CurrentButton(_) => 2U
     CurrentText(_) => 5U
-    Grid(_, _) => 37U
-    Table(_, _) => 38U
-    TableRow(_, _) => 39U
-    ColumnHeader(_, _) => 40U
-    RowHeader(_) => 41U
-    Cell(_, _) => 42U
-    MenuCheck(_, _) => 43U
-    MenuRadio(_, _) => 44U
-    SpinButton(_) => 45U
+    Grid(_, _) => @host.AX_ROLE_GRID
+    Table(_, _) => @host.AX_ROLE_TABLE
+    TableRow(_, _) => @host.AX_ROLE_TABLE_ROW
+    ColumnHeader(_, _) => @host.AX_ROLE_COLUMN_HEADER
+    RowHeader(_) => @host.AX_ROLE_ROW_HEADER
+    Cell(_, _) => @host.AX_ROLE_CELL
+    MenuCheck(_, _) => @host.AX_ROLE_MENU_CHECK
+    MenuRadio(_, _) => @host.AX_ROLE_MENU_RADIO
+    SpinButton(_) => @host.AX_ROLE_SPIN_BUTTON
   }
 }
 
@@ -217,7 +217,7 @@ fn AxRole::state_flags(self : AxRole, enabled : Bool) -> UInt32 {
     CheckBox(true) | RadioButton(true) | Switch(true) | ToggleButton(true) =>
       FLAG_CHECKED
     CurrentLink(c) | CurrentButton(c) | CurrentText(c) => c.flags()
-    MenuCheck(Mixed, _) => 0x20000U
+    MenuCheck(Mixed, _) => @host.AX_NODE_MIXED
     MenuCheck(On, _) | MenuRadio(true, _) => FLAG_CHECKED
     NavItem(true, _) => FLAG_SELECTED | 0x4000U
     CalendarDay(sel, active, _, today) =>
@@ -638,8 +638,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
     let is_vl = (nd.control_flags & @engine.ctrl_virtual_list) != 0U
     let is_row = vl_row_idx[i] >= 0
     let is_root = p < 0
-    let source = self.ax_declared(pk)
-    let declared = source
+    let source = self.ax_role_for_note(pk, note)
     let label_note = match note {
       Some(n) => n.label
       None => ""
@@ -650,7 +649,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       continue
     }
     let in_box = parent_export >= 0 && out[parent_export].role is ListBox
-    let role : AxRole? = match declared {
+    let role : AxRole? = match source {
       Some(r) => Some(r)
       None =>
         if field is Some(_) {
@@ -667,7 +666,16 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
         } else if has_click || focusable {
           Some(Button)
         } else if nd.kind is Text {
-          Some(StaticText)
+          // A plain glyph run already supplies the cell name. Keep explicit nodes and controls.
+          if note is None &&
+            parent_export >= 0 &&
+            out[parent_export].role is Cell(_, _) &&
+            out[parent_export].label == nd.text &&
+            pk != focused_pk {
+            None
+          } else {
+            Some(StaticText)
+          }
         } else if is_root || !label_note.is_empty() {
           Some(Group)
         } else {
@@ -696,7 +704,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
     }
     let keep_zero_area = focused_chain[i] ||
       is_root ||
-      declared is Some(_) ||
+      source is Some(_) ||
       !label_note.is_empty()
     if !(r.w > 0.0 && r.h > 0.0) && !keep_zero_area {
       export_of[i] = parent_export
@@ -1041,7 +1049,10 @@ fn SceneDriver::encode_ax(
   let label_offs = FixedArray::make(n, 0U)
   let label_cus = FixedArray::make(n, 0U)
   let mut label_bytes = 0
+  let mut ext = NBAX_HEADER_BYTES + n * NBAX_RECORD_BYTES
+  let mut pool_off = ext
   for i in 0..<n {
+    pool_off += @host.ax_extension_size(nodes[i].role.code())
     let budget_cu = (NBAX_LABEL_BUDGET_BYTES - label_bytes) / 2
     let (fitted, cut) = ax_truncate_utf16(
       nodes[i].label,
@@ -1083,11 +1094,6 @@ fn SceneDriver::encode_ax(
       val_offs[i] = off
       val_cus[i] = cu
     }
-  }
-  let mut ext = NBAX_HEADER_BYTES + n * NBAX_RECORD_BYTES
-  let mut pool_off = ext
-  for node in nodes {
-    pool_off += @host.ax_extension_size(node.role.code())
   }
   let total = pool_off + pool.length()
   let out = FixedArray::make(total, b'\x00')
@@ -1136,14 +1142,17 @@ fn SceneDriver::encode_ax(
     ax_put_i32(out, base + 60, nd.row_index)
     ax_put_i32(out, base + 64, nd.row_count)
     ax_put_u32(out, base + 68, val_cus[i])
-    let extra : @host.AxExtension = match nd.role {
-      TreeItem(t) => Siblings(t.position)
-      ColumnHeader(c, s) => Span(c, Some(s))
-      RowHeader(c) | Cell(c, _) => Span(c, None)
-      SpinButton(r) => Range(r)
-      _ => Empty
+    ext = match nd.role {
+      TreeItem(t) => @host.AxExtension::Siblings(t.position).write(out, ext)
+      ColumnHeader(c, s) => @host.AxExtension::Span(c, Some(s)).write(out, ext)
+      RowHeader(c) | Cell(c, _) => {
+        ax_put_i32(out, ext, c.rows)
+        ax_put_i32(out, ext + 4, c.columns)
+        ext + 8
+      }
+      SpinButton(r) => @host.AxExtension::Range(r).write(out, ext)
+      _ => ext
     }
-    ext = extra.write(out, ext)
   }
   for j in 0..<pool.length() {
     out[pool_off + j] = pool[j]

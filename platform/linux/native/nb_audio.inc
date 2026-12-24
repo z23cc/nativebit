@@ -85,16 +85,19 @@ struct Mixer {
   std::map<int,Clip> bank;
   Voice voices[16];
   int state=0,frames=0,format=0,loading=0;
-  bool track=false,quit=false;
+  bool track=false,quit=false,reopen=false;
+  int rest=3000;
   void run() {
     void *sink=nullptr;
     std::unique_lock<std::mutex> lock(mutex);
     int idle=0;
     while(!quit){
       if(!sink){
-        cv.wait(lock,[&]{return quit||state==1;});
+        cv.wait(lock,[&]{return quit||state==1||reopen;});
         if(quit)break;
         lock.unlock(); sink=pulse().open(false); lock.lock();
+        reopen=false;
+        if(!sink)for(auto &v:voices)v.key=0;
         state=sink?2:4; idle=0; continue;
       }
       float mix[960]={};
@@ -114,7 +117,7 @@ struct Mixer {
         }
       }
       idle=busy?0:idle+1;
-      if(idle>=3000){
+      if(idle>=rest){
         state=3;lock.unlock();pulse().pa_simple_free(sink);sink=nullptr;lock.lock();continue;
       }
       lock.unlock();
@@ -129,7 +132,7 @@ struct Mixer {
     }
     lock.unlock();if(sink)pulse().pa_simple_free(sink);
   }
-  void enable(){if(state!=2){state=1;cv.notify_one();}}
+  void enable(){if(state!=2){if(state==3)reopen=true;else state=1;cv.notify_one();}}
 };
 using MixHandle=std::shared_ptr<Mixer>;
 struct Capture {
@@ -174,6 +177,9 @@ extern "C" int nb_sound_cmd(int64_t h,int op,int arg){
       m->bank.erase(arg);if(m->loading==arg)m->loading=0;break;
     case 5:m->track=arg;break;
     case 6:m->quit=true;m->cv.notify_one();delete p;break;
+#ifdef NB_LINUX_TEST
+    case 99:m->rest=arg;break;
+#endif
     case 8:return m->frames;
     case 9:return m->format;
   }

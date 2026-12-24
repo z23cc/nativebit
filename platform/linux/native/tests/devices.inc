@@ -1,5 +1,11 @@
 #include <cassert>
 extern "C" void test_devices(){
+  pads::Pad trigger;
+  trigger.range[ABS_Z].maximum=255;
+  trigger.event(EV_KEY,BTN_TL2,1);
+  for(int value:{30,200,0})trigger.event(EV_ABS,ABS_Z,value);
+  trigger.event(EV_KEY,BTN_TL2,0);
+  assert(trigger.n==2&&trigger.data[21]==7&&trigger.data[22]==-7);
   pads::Pad p;
   p.event(EV_KEY,BTN_SOUTH,1);p.event(EV_KEY,BTN_SOUTH,0);
   assert(p.n==2&&p.data[21]==1&&p.data[22]==-1);

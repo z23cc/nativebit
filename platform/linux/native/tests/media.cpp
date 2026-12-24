@@ -68,6 +68,11 @@ static void monitor(){
   assert(nb_sound_play(h,0,2,1,1,0,1));sample(16000,120);
   assert(nb_sound_play(h,0,2,0.5,2,-1,1));sample(4000,60);
   nb_sound_cmd(h,3,0);sample(0,0);
+  nb_sound_cmd(h,99,4);
+  wait([&]{return nb_sound_cmd(h,0,0)==3;});
+  assert(nb_sound_play(h,0,2,.5,1,-1,1));
+  assert(nb_sound_play(h,1,2,.5,1,1,1));
+  sample(8000,120);
   nb_mic_cmd(m,2);assert(nb_mic_cmd(m,0)==3);
   nb_mic_cmd(m,3);nb_sound_cmd(h,6,0);
 }

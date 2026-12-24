@@ -10,9 +10,7 @@
 extern "C" void nb_panel_wake(int64_t app){nb_services_wake(app);}
 namespace linux_hw {
 #include "../../common/nb_hardware.h"
-#if __has_include("../../common/nb_serial.h")
 #include "../../common/nb_serial.h"
-#endif
 namespace {
 struct Alsa:media::Library {
   Alsa():Library("libasound.so.2"){}
@@ -78,12 +76,11 @@ struct Midi:Device {
         auto caps=a.snd_seq_port_info_get_capability(pi);
         if(caps&SNDRV_SEQ_PORT_CAP_NO_EXPORT)continue;
         char *s=g_utf8_make_valid(a.snd_seq_port_info_get_name(pi),-1);
-        g_strdelimit(s,"\t\r\n",' ');
         for(int i=0;i<2;++i){
           auto required=(SNDRV_SEQ_PORT_CAP_READ|SNDRV_SEQ_PORT_CAP_SUBS_READ)<<i;
           if((caps&required)!=unsigned(required))continue;
           auto key=(i?"O":"I")+std::to_string(id)+":"+std::to_string(addr.port);
-          ports[key]=addr;names+=key+"\t"+s+"\n";
+          ports[key]=addr;names+=key+"\t"+deviceName(s)+"\n";
         }
         g_free(s);
       }
@@ -174,9 +171,7 @@ struct Midi:Device {
   }
 };
 HwLink hardware(int k,const std::u16string&,int){
-#if __has_include("../../common/nb_serial.h")
   if(k==3)return serialPorts();
-#endif
   if(k!=1&&k!=2)return {};
   auto m=std::make_shared<Midi>();
   if(m->start(k==2))return m;

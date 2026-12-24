@@ -24,6 +24,10 @@ struct Pad {
   }
   void event(int type,int code,int v){
     if(type==EV_KEY){
+      if(code==BTN_TL2||code==BTN_TR2){
+        auto &a=range[code==BTN_TL2?ABS_Z:ABS_RZ];
+        if(a.maximum>a.minimum)return;
+      }
       for(int i=0;i<17;++i)if(keys[i]==code)button(i,v!=0);
     }else if(type==EV_ABS&&code<ABS_CNT){
       if(code==ABS_HAT0X||code==ABS_HAT0Y){

@@ -69,6 +69,54 @@ test "a tile needs a bit of its own, and a host without it gets the background" 
 }
 
 ///|
+test "a box that shows a surface keeps its border and its shadow, above the picture" {
+  let layout = @engine.LayoutStyle::default().with_w(Pt(40)).with_h(Pt(30))
+  let clear = @nb.Color::transparent()
+  let plain = {
+    ..@engine.PaintStyle::default(),
+    bg: @nb.Color::rgb(0, 0, 255),
+    radius: @nb.Corners::all(6),
+  }
+  let framed = {
+    ..plain,
+    border_color: @nb.Color::rgb(255, 0, 0),
+    shadow_color: @nb.Color::rgb(0, 0, 0),
+    shadow_blur_pt: 4,
+    shadow_offset_y_pt: 2,
+  }
+  let quads = (paint, border_width : Float, shows) => {
+    let scene = @engine.Scene::new()
+    let node = scene.create_box(1UL, { ..layout, border_width, }, paint~)
+    scene.set_root_node(node) |> ignore
+    if shows {
+      let surface = @engine.SurfaceRef::{ id: 7U, gen: 3U, }
+      scene.set_node_surface(
+        node,
+        Some({ surface, fit: Stretch, straight_alpha: true, }),
+      )
+      |> ignore
+    }
+    scene.layout(80, 60, @engine.DeterministicMetricsShaper::new())
+    scene.evaluate_springs_and_xforms(0UL) |> ignore
+    let (base, _, _) = scene.encode_ext(80, 60, 2, clear, @engine.host_cap_all)
+    @engine.decode_packet(base).quads
+  }
+  guard quads(framed, 3, false) is [whole] else { fail("one box is one quad") }
+  guard quads(framed, 3, true) is [picture, frame] else { fail("no frame") }
+  assert_eq(frame, { ..whole, fill: clear, })
+  assert_eq(whole, {
+    ..picture,
+    border: whole.border,
+    border_width: 6,
+    shadow: whole.shadow,
+    shadow_blur: 8,
+    shadow_offset_y: 4,
+  })
+  // Nothing to draw, nothing sent.
+  assert_eq(quads(plain, 3, true).length(), 1)
+}
+
+///|
 test "p34_push_surface_quad_transparent_not_culled_and_kind3_validation" {
   // 1. PacketEncoder::push_surface_quad MUST NOT cull transparent placeholder bg,
   //    while culling empty_clip_depth > 0, w/h <= 0, and opacity <= 0.

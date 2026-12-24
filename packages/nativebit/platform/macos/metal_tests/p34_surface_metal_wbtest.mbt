@@ -115,6 +115,67 @@ test "p34_metal_kind3_bijective_validation_parity" {
 }
 
 ///|
+test "Metal draws the border and shadow of a box with a surface as those of any box" {
+  let app = @macos_host.AppContext::new()
+  defer app.destroy()
+  let surfaces = @macos_host.MacosSurfacePort::new(app)
+  let surface = surfaces.create(1, 1, storage=Shared)
+  // The colour of the box, so both pictures are the same.
+  let green : FixedArray[Byte] = [b'\x00', b'\xC0', b'\x00', b'\xFF']
+  assert_true(surfaces.upload_bgra8(surface, green, 1, 1, 4))
+  for radius in ([0, 9] : Array[Float]) {
+    let shot = shows => {
+      let scene = @engine.Scene::new()
+      let root = scene.create_box(1UL, {
+        ..@engine.LayoutStyle::default().with_w(Pt(80)).with_h(Pt(60)),
+        pad_t: 14,
+        pad_l: 16,
+      })
+      let node = scene.create_box(
+        2UL,
+        {
+          ..@engine.LayoutStyle::default().with_w(Pt(46)).with_h(Pt(30)),
+          border_width: 4,
+        },
+        paint={
+          ..@engine.PaintStyle::default(),
+          bg: @nb.Color::rgb(0, 192, 0),
+          radius: @nb.Corners::all(radius),
+          border_color: @nb.Color::rgb(255, 0, 0),
+          shadow_color: @nb.Color::rgb(0, 0, 0),
+          shadow_blur_pt: 3,
+        },
+      )
+      scene.append_child(root, node) |> ignore
+      scene.set_root_node(root) |> ignore
+      if shows {
+        scene.set_node_surface(
+          node,
+          Some({ surface, fit: Stretch, straight_alpha: true, }),
+        )
+        |> ignore
+      }
+      scene.layout(80, 60, @engine.DeterministicMetricsShaper::new())
+      scene.evaluate_springs_and_xforms(0UL) |> ignore
+      let white = @nb.Color::rgb(255, 255, 255)
+      let (base, side, _) = scene.encode_ext(80, 60, 1, white, app.caps())
+      let target = @macos_host.OffscreenTarget::new(app, 80, 60)
+      defer target.destroy()
+      assert_eq(target.submit_packet_ext(base, side), Accepted)
+      target.read_all_rgba()
+    }
+    let (want, got) = (shot(false), shot(true))
+    let mut worst = 0
+    for i, v in want {
+      worst = worst.max((v.to_int() - got[i].to_int()).abs())
+    }
+    // At a round corner a little of the picture shows in the pixels the border covers in part.
+    let most = if radius == 0 { 0 } else { 50 }
+    assert_true(worst <= most, msg="radius \{radius}: \{worst} off")
+  }
+}
+
+///|
 test "Metal repeats a tile from the top left, pixel for pixel and over the background" {
   let app = @macos_host.AppContext::new()
   defer app.destroy()

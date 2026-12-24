@@ -104,8 +104,8 @@ let canvas_step_ns : UInt64 = 33_333_333UL
 /// with its window.
 ///
 /// The node's `bg` shows through transparent pixels, and alone where the
-/// window has no surfaces; its border and shadow are not drawn. One canvas per
-/// node.
+/// window has no surfaces. The border lies on the canvas and the shadow around
+/// it. One canvas per node.
 ///
 /// `keep=false` gives the surface and its buffer back while the node is out of
 /// sight, and draws again when it returns: for many small drawings in a long

@@ -393,6 +393,23 @@ fn[H : HostPass] Scene::encode_node_ext(
         }
       }
     }
+    // The border lies on the picture, the shadow only outside the box.
+    if surface_opt is Some(_) && rp.has_quad && own_visible {
+      enc.push_clipped_quad(
+        {
+          ..squad,
+          fill: @nb.Color::transparent(),
+          border: rp.border_color,
+          border_width: bw_pt * min_ms_f * scale,
+          shadow_blur: rp.shadow_blur_pt * min_ms_f * scale,
+          shadow: rp.shadow_color,
+          shadow_offset_y: rp.shadow_offset_y_pt * msy_f * scale,
+          shadow_offset_x: rp.shadow_offset_x_pt * msx_f * scale,
+        },
+        eff_opacity,
+        clip,
+      )
+    }
   }
 
   // Declarative R8 icon box (`docs/phase2-p211-inspector-spec.md` §4.1)

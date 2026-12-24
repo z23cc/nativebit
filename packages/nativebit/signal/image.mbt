@@ -1298,8 +1298,9 @@ fn ImageDesk::pending(self : ImageDesk, d : SceneDriver) -> Bool {
 /// shows. It never counts as seen: the budget may take it back, and no snapshot waits for it.
 ///
 /// Where the window has no decoder or takes no surfaces the status is
-/// `Failed(Unavailable)`. The node's border and shadow are not drawn, and its
-/// `bg` shows until the picture is there. One picture per node.
+/// `Failed(Unavailable)`. The node's border lies on the picture and its shadow
+/// around it, and its `bg` shows until the picture is there. One picture per
+/// node.
 pub fn SceneDriver::bind_image(
   self : SceneDriver,
   node : NodeHandle,

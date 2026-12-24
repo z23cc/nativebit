@@ -255,6 +255,8 @@ typedef struct {
 @property(nonatomic, strong) id<MTLRenderPipelineState> glyphFillPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> iconPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> surfacePSO;
+// From each of these to the one that draws the same in a turned group.
+@property(nonatomic, strong) NSMapTable<id<MTLRenderPipelineState>, id<MTLRenderPipelineState>> *turnedPSOs;
 @property(nonatomic, strong) id<MTLRenderPipelineState> blurPassPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> blurPanelPSO;
 @property(nonatomic, assign) BOOL blurAttempted;

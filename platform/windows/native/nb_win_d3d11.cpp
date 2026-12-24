@@ -77,7 +77,7 @@ cbuffer DrawUniform : register(b0) {
   uint first;
   uint pipeline;
 };
-// NbOpenTurn and NbClipUniform of nb_clips.h.
+// NbOpenTurn of nb_clips.h, and NbClipUniform up to its turns, which have a buffer of their own.
 struct OpenTurn {
   float4 axes;
   float4 inverse;
@@ -87,13 +87,21 @@ struct OpenTurn {
 };
 cbuffer ClipUniform : register(b1) {
   uint clip_count;
-  uint turn_count;
+  uint open_turns;
   uint clip_owners;
   uint clip_zero;
   float4 clip_rect[8];
   float4 clip_radii[8];
+};
+cbuffer TurnUniform : register(b5) {
   OpenTurn turns[4];
 };
+// TURNED makes the shaders for what is in a turned group. The others have no code for turns.
+#ifdef TURNED
+#define turn_count open_turns
+#else
+#define turn_count 0u
+#endif
 // NbBoxFill of nb_box_fill.h.
 cbuffer FillUniform : register(b2) {
   float4 fill_f;
@@ -131,6 +139,20 @@ float flat_pixel(float2 n, uint group) {
 float2 flat_pixels(uint group) {
   return float2(flat_pixel(float2(1.0, 0.0), group), flat_pixel(float2(0.0, 1.0), group));
 }
+// The most a pixel of the window has of what lies between edges `size` flat pixels apart. A skew
+// brings both into one pixel. Without one, what is thinner than a pixel is drawn as it is upright.
+float2 between_edges(float2 size, uint group) {
+  float2 pixels = flat_pixels(group);
+  return max(size + max(1.0 - size, 0.0) * saturate(2.0 - pixels), 0.0) / max(pixels, 1e-30);
+}
+// `part` of a pixel by the nearest edge of a box of `size`, held to what lies between its edges.
+float box_part(float part, float2 size, uint group) {
+  if (group != 0u) {
+    float2 most = between_edges(size, group);
+    part = min(part, min(most.x, most.y));
+  }
+  return part;
+}
 // The place in the clip space of `p`, in the pixels of what is drawn.
 float4 clip_place(float2 p, float2 size) {
   if (turn_count != 0u) {
@@ -146,7 +168,7 @@ Varying vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   Instance q = instances[output.index];
   bool box = pipeline == 0u || pipeline == 4u;
   float2 pad = float2(0.0, 0.0);
-  if (box || pipeline == 3u) {
+  if (box || pipeline == 3u || (turn_count != 0u && pipeline == 2u)) {
     pad = max(flat_pixels(turn_count), float2(1.0, 1.0));
   }
   float2 lo = q.rect.xy - pad;
@@ -194,17 +216,21 @@ float edge_scale(float2 p, float4 rect, float4 radii, uint group) {
 // `window` is where the pixel is in the window.
 float clip_mask(float2 window) {
   float mask = 1.0;
+#ifdef TURNED
   for (uint t = 0u; t < turn_count; ++t) {
     float2 at = to_flat(window, t + 1u);
     float4 edge = turns[t & 3u].clip;
     float2 part = saturate(min(at - edge.xy, edge.zw - at) / flat_pixels(t + 1u) + 0.5);
+    part = min(part, between_edges(edge.zw - edge.xy, t + 1u));
     mask *= part.x * part.y;
   }
+#endif
   for (uint i = 0u; i < clip_count; ++i) {
-    uint owner = (clip_owners >> (4u * i)) & 15u;
+    uint owner = turn_count != 0u ? (clip_owners >> (4u * i)) & 15u : 0u;
     float2 p = to_flat(window, owner);
-    mask *= saturate(0.5 - distance_to_rect(p, clip_rect[i], clip_radii[i]) *
-                               edge_scale(p, clip_rect[i], clip_radii[i], owner));
+    mask *= box_part(saturate(0.5 - distance_to_rect(p, clip_rect[i], clip_radii[i]) *
+                                        edge_scale(p, clip_rect[i], clip_radii[i], owner)),
+                     clip_rect[i].zw, owner);
   }
   return mask;
 }
@@ -233,14 +259,21 @@ float shadow_erf(float x) {
 float4 shade_box(Instance q, float2 p, float4 fill, float4 border) {
   float scale = edge_scale(p, q.rect, q.radii, turn_count);
   float sd = distance_to_rect(p, q.rect, q.radii) * scale;
-  float body = saturate(0.5 - sd);
-  float inner = saturate(0.5 - sd - max(q.border_width, 0.0) * scale);
+  float width = max(q.border_width, 0.0);
+  float body = box_part(saturate(0.5 - sd), q.rect.zw, turn_count);
+  float inner = box_part(saturate(0.5 - sd - width * scale), q.rect.zw - 2.0 * width, turn_count);
   float4 c = premul(fill, inner) +
              premul(border, max(0.0, body - inner));
   if ((q.shadow >> 24) != 0u && body < 1.0) {
     float2 back = p - float2(q.shadow_dx, q.shadow_dy);
     float sh = distance_to_rect(back, q.rect, q.radii);
-    float cov = 1.0 - smoothstep(-0.5, 0.5, sh * edge_scale(back, q.rect, q.radii, turn_count));
+    float edge = sh * edge_scale(back, q.rect, q.radii, turn_count);
+    float cov = 1.0 - smoothstep(-0.5, 0.5, edge);
+    if (turn_count != 0u) {
+      // Without what lies beyond the opposite edge.
+      float2 most = between_edges(q.rect.zw, turn_count);
+      cov = max(cov - smoothstep(-0.5, 0.5, -min(most.x, most.y) - edge), 0.0);
+    }
     if (q.shadow_blur > 0.0) {
       cov = saturate(0.5 * (1.0 - shadow_erf(sh / (1.41421356 * q.shadow_blur))));
     }
@@ -347,6 +380,9 @@ struct StrokeVarying {
   float3 along : TEXCOORD1;
   nointerpolation float3 shape : TEXCOORD2; // dash and period in units, 1 for round ends
   nointerpolation float4 color : TEXCOORD3;
+#ifdef TURNED
+  float pixel : TEXCOORD4; // flat px across the line for one of the window
+#endif
 };
 float2 cubic_at(float2 a, float2 b, float2 c, float2 d, float t) {
   float u = 1.0 - t;
@@ -434,7 +470,7 @@ StrokeVarying vs_stroke(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     from_end /= pixel.y;
   }
   float across = ((vid & 1u) != 0u ? 1.0 : -1.0) * (half_width + 0.5 / slant);
-  p +=dir * grow + float2(-dir.y, dir.x) * across;
+  p += dir * grow + float2(-dir.y, dir.x) * across;
   float4 color = unpack_rgba(s.rgba);
   StrokeVarying output;
   output.pos = clip_place(p, stroke_viewport);
@@ -442,6 +478,9 @@ StrokeVarying vs_stroke(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   output.along = float3(along, rate, slant);
   output.shape = float3(s.dash, s.dash + s.gap, round_ends ? 1.0 : 0.0);
   output.color = float4(linear_rgb(color.rgb), color.a * stroke_opacity);
+#ifdef TURNED
+  output.pixel = pixel.x;
+#endif
   return output;
 }
 float dash_length(float x, float2 shape) {
@@ -455,7 +494,11 @@ float4 ps_stroke(StrokeVarying input) : SV_Target {
   if (round_ends) {
     away = length(float2(away, max(0.0, -min(input.place.z, input.place.w))));
   }
-  float coverage = min(saturate((half_width - away) * input.along.z + 0.5), 2.0 * half_width);
+  float most = 2.0 * half_width;
+#ifdef TURNED
+  most /= max(input.pixel, 1e-30);
+#endif
+  float coverage = min(saturate((half_width - away) * input.along.z + 0.5), most);
   if (!round_ends) {
     // What a pixel has of the way from end to end: nothing of a line without a length.
     coverage *= saturate(min(input.place.z, 0.5) + min(input.place.w, 0.5));
@@ -501,8 +544,18 @@ float4 ps_glyph_fill(Varying input) : SV_Target {
 float4 ps_icon(Varying input) : SV_Target {
   Instance q = instances[input.index];
   float2 p = to_flat(input.pos.xy, turn_count);
+  float part = 1.0;
+  if (turn_count != 0u) {
+    // The edge is that of its quad. The ink is that of the upright pixel nearest to here.
+    float2 middle = q.rect.xy + 0.5 * q.rect.zw;
+    float2 inside = max(0.5 * q.rect.zw - 0.5, 0.0);
+    float edge = distance_to_rect(p, q.rect, float4(0.0, 0.0, 0.0, 0.0)) *
+                 edge_scale(p, q.rect, float4(0.0, 0.0, 0.0, 0.0), turn_count);
+    part = box_part(saturate(0.5 - edge), q.rect.zw, turn_count);
+    p = middle + clamp(p - middle, -inside, inside);
+  }
   float coverage = image.Sample(linear_clamp, atlas_uv(p, q)).r;
-  return premul(unpack_rgba(q.fill), coverage * q.opacity * clip_mask(input.pos.xy));
+  return premul(unpack_rgba(q.fill), coverage * q.opacity * clip_mask(input.pos.xy) * part);
 }
 float4 surface_tap(int2 xy, int2 limit) {
   float4 c = image.Load(int3(clamp(xy, int2(0, 0), limit), 0));
@@ -528,7 +581,7 @@ float4 ps_surface(Varying input) : SV_Target {
   Instance q = instances[input.index];
   float2 p = to_flat(input.pos.xy, turn_count);
   float edge = distance_to_rect(p, q.rect, q.radii) * edge_scale(p, q.rect, q.radii, turn_count);
-  float coverage = saturate(0.5 - edge) * clip_mask(input.pos.xy);
+  float coverage = box_part(saturate(0.5 - edge), q.rect.zw, turn_count) * clip_mask(input.pos.xy);
   float2 local = p - q.rect.xy;
   float4 fill = unpack_rgba(q.fill);
   float2 uv = saturate(local / q.rect.zw);
@@ -1004,10 +1057,12 @@ void clear_color(ID3D11DeviceContext *context, ID3D11RenderTargetView *rtv, uint
 }
 
 bool compile(const char *entry, const char *target, ComPtr<ID3DBlob> &blob,
-             std::string_view source = kShaders) {
+             std::string_view source = kShaders, bool turned = false) {
+  static const D3D_SHADER_MACRO macros[]{{"TURNED", "1"}, {nullptr, nullptr}};
   ComPtr<ID3DBlob> errors;
   const HRESULT hr =
-      D3DCompile(source.data(), source.size(), "NativeBit D3D11", nullptr, nullptr, entry, target,
+      D3DCompile(source.data(), source.size(), "NativeBit D3D11", turned ? macros : nullptr, nullptr,
+                 entry, target,
                  D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS, 0,
                  blob.GetAddressOf(), errors.GetAddressOf());
   if (FAILED(hr) && errors) {
@@ -1067,14 +1122,19 @@ struct Table {
   UINT capacity = 0;
 };
 
+struct Shaders {
+  ComPtr<ID3D11VertexShader> vertex;
+  ComPtr<ID3D11VertexShader> stroke_vertex;
+  std::array<ComPtr<ID3D11PixelShader>, PipelineCount> pixels;
+};
+
 } // namespace
 
 struct NbWinD3D11State {
   ComPtr<ID3D11Device> device;
   ComPtr<ID3D11DeviceContext> context;
-  ComPtr<ID3D11VertexShader> vertex;
-  ComPtr<ID3D11VertexShader> stroke_vertex;
-  std::array<ComPtr<ID3D11PixelShader>, PipelineCount> pixels;
+  Shaders shaders[2]; // the second for what is in a turned group, made for the first one
+  ComPtr<ID3D11Buffer> turn_uniform;
   ComPtr<ID3D11SamplerState> sampler;
   ComPtr<ID3D11BlendState> blend;
   ComPtr<ID3D11RasterizerState> rasterizer;
@@ -1122,17 +1182,22 @@ struct NbWinSwapchainState {
 
 namespace {
 
-bool make_pipelines(NbWinD3D11State &d) {
+bool make_shaders(NbWinD3D11State &d, bool turned) {
+  auto &made = d.shaders[turned ? 1 : 0];
+  if (made.pixels.back()) {
+    return true;
+  }
+  made = {};
   ComPtr<ID3DBlob> code;
-  if (!compile("vs_main", "vs_5_0", code) ||
+  if (!compile("vs_main", "vs_5_0", code, kShaders, turned) ||
       FAILED(d.device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
-                                          d.vertex.GetAddressOf()))) {
+                                          made.vertex.GetAddressOf()))) {
     return false;
   }
   code.Reset();
-  if (!compile("vs_stroke", "vs_5_0", code) ||
+  if (!compile("vs_stroke", "vs_5_0", code, kShaders, turned) ||
       FAILED(d.device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
-                                          d.stroke_vertex.GetAddressOf()))) {
+                                          made.stroke_vertex.GetAddressOf()))) {
     return false;
   }
   const char *const entries[] = {"ps_quad",    "ps_glyph", "ps_icon",
@@ -1140,11 +1205,18 @@ bool make_pipelines(NbWinD3D11State &d) {
                                  "ps_stroke"};
   for (unsigned i = 0; i < PipelineCount; ++i) {
     code.Reset();
-    if (!compile(entries[i], "ps_5_0", code) ||
+    if (!compile(entries[i], "ps_5_0", code, kShaders, turned) ||
         FAILED(d.device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
-                                           d.pixels[i].GetAddressOf()))) {
+                                           made.pixels[i].GetAddressOf()))) {
       return false;
     }
+  }
+  return true;
+}
+
+bool make_pipelines(NbWinD3D11State &d) {
+  if (!make_shaders(d, false)) {
+    return false;
   }
   D3D11_BLEND_DESC blend{};
   auto &rt = blend.RenderTarget[0];
@@ -1178,8 +1250,12 @@ bool make_pipelines(NbWinD3D11State &d) {
       FAILED(d.device->CreateBuffer(&constant, nullptr, d.draw_uniform.GetAddressOf()))) {
     return false;
   }
-  constant.ByteWidth = static_cast<UINT>(sizeof(NbClipUniform));
+  constant.ByteWidth = static_cast<UINT>(offsetof(NbClipUniform, turn));
   if (FAILED(d.device->CreateBuffer(&constant, nullptr, d.clip_uniform.GetAddressOf()))) {
+    return false;
+  }
+  constant.ByteWidth = static_cast<UINT>(sizeof(NbClipUniform::turn));
+  if (FAILED(d.device->CreateBuffer(&constant, nullptr, d.turn_uniform.GetAddressOf()))) {
     return false;
   }
   constant.ByteWidth = static_cast<UINT>(sizeof(NbBoxFill));
@@ -1342,6 +1418,10 @@ void append_atlas(std::vector<DrawInstance> &draws, const NbWinAtlasQuad &atlas,
 }
 
 int32_t preflight(NbWinAppContext *app, const Packet &p) {
+  if ((p.sidecar.required_caps & NB_CAP_TURN) != 0U && !make_shaders(*app->d3d, true)) {
+    mark_device_result(app, E_FAIL);
+    return app->d3d->lost ? NB_SUBMIT_RETRY : NB_SUBMIT_UNSUPPORTED_FEATURE;
+  }
   for (uint32_t i = 0; i < p.header.cmd_count; ++i) {
     const auto cmd = record<NbCmdWire>(p.commands, i);
     if (cmd.tag == NB_CMD_DRAW_SHAPE) {
@@ -1481,7 +1561,7 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
         return false;
       }
       const auto q = record<NbQuad>(p.quads, cmd.w1);
-      append_atlas(frame.instances, atlas, e.p[1], opacity(e.p[2]), &q, clip.turns != 0);
+      append_atlas(frame.instances, atlas, e.p[1], opacity(e.p[2]), &q, false);
       batch_draw(frame, first, Icon, atlas.view, scissor, clip);
       continue;
     }
@@ -1778,8 +1858,14 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
     ctx->PSSetSamplers(0, 1, &sampler);
     ID3D11Buffer *const buffers[]{d.draw_uniform.Get(), d.clip_uniform.Get(),
                                   d.fill_uniform.Get()};
-    ctx->VSSetConstantBuffers(0, 2, buffers);
+    const bool turns = (p.sidecar.required_caps & NB_CAP_TURN) != 0U;
+    ctx->VSSetConstantBuffers(0, turns ? 2 : 1, buffers);
     ctx->PSSetConstantBuffers(0, 3, buffers);
+    if (turns) {
+      auto *turn_uniform = d.turn_uniform.Get();
+      ctx->VSSetConstantBuffers(5, 1, &turn_uniform);
+      ctx->PSSetConstantBuffers(5, 1, &turn_uniform);
+    }
     auto *stroke_uniform = d.stroke_uniform.Get();
     ctx->VSSetConstantBuffers(3, 1, &stroke_uniform);
     auto *instance_view = d.instances.view.Get();
@@ -1796,7 +1882,8 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
       }
       auto *image = batch.view.Get();
       const Pipeline shape = batch.pipeline < PipelineCount ? batch.pipeline : Quad;
-      auto *pixels = d.pixels[shape].Get();
+      const auto &shaders = d.shaders[batch.clip.turns != 0U ? 1 : 0];
+      auto *pixels = shaders.pixels[shape].Get();
       if (batch.pipeline == Backdrop && !frame.blurs[batch.fill].steps.empty()) {
         // `target` and not a backing: a frame that blurs is never retained.
         auto &behind = frame.blurs[batch.fill];
@@ -1817,6 +1904,9 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
       const DrawUniform u{w, h, batch.first, shape};
       ctx->UpdateSubresource(d.draw_uniform.Get(), 0, nullptr, &u, 0, 0);
       ctx->UpdateSubresource(d.clip_uniform.Get(), 0, nullptr, &batch.clip, 0, 0);
+      if (batch.clip.turns != 0U) {
+        ctx->UpdateSubresource(d.turn_uniform.Get(), 0, nullptr, batch.clip.turn, 0, 0);
+      }
       if (batch.pipeline == Fill || batch.pipeline == GlyphFill) {
         ctx->UpdateSubresource(d.fill_uniform.Get(), 0, nullptr, &frame.fills[batch.fill], 0, 0);
       }
@@ -1826,7 +1916,8 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
         ctx->UpdateSubresource(stroke_uniform, 0, nullptr, &uniform, 0, 0);
         vertices = 2U * (uniform.steps + 1U);
       }
-      ctx->VSSetShader((batch.pipeline == Stroke ? d.stroke_vertex : d.vertex).Get(), nullptr, 0);
+      ctx->VSSetShader((batch.pipeline == Stroke ? shaders.stroke_vertex : shaders.vertex).Get(),
+                       nullptr, 0);
       ctx->RSSetScissorRects(1, &scissor);
       ctx->PSSetShader(pixels, nullptr, 0);
       ID3D11ShaderResourceView *const views[]{instance_view, image};

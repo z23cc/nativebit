@@ -49,7 +49,10 @@ struct NbGlyphInstance {
   uint page_index;
 };
 
-// NbOpenTurn and NbClipUniform of nb_clips.h.
+// Whether these are the pipelines for what is in a turned group. The others have no code for turns.
+constant bool nb_turned [[function_constant(0)]];
+
+// NbOpenTurn of nb_clips.h, and NbClipUniform up to its turns, which have a buffer of their own.
 struct NbOpenTurn {
   float4 axes;
   float4 inverse;
@@ -72,20 +75,27 @@ struct NbClipUniform {
   uint zero;
   float4 rects[8];
   float4 radii[8];
-  NbOpenTurn turn[4];
 
-  constant NbOpenTurn &last() const constant { return turn[min(turns, 4u) - 1u]; }
+  // Of all open turns the one that is drawn in.
+  constant NbOpenTurn &last(constant NbOpenTurn *all) const constant { return all[min(turns, 4u) - 1u]; }
 };
 
 // The place in the clip space of `at`, in the pixels of what is drawn.
-inline float4 clip_place(float2 at, float2 viewport, constant NbClipUniform &cu) {
-  if (cu.turns > 0u) at = cu.last().to_window(at);
+inline float4 clip_place(float2 at, float2 viewport, constant NbOpenTurn &turn) {
+  if (nb_turned) at = turn.to_window(at);
   return float4((at.x / viewport.x) * 2.0f - 1.0f, 1.0f - (at.y / viewport.y) * 2.0f, 0.0f, 1.0f);
 }
 
 // How far a box must be drawn beyond its edges to smooth them.
-inline float2 edge_room(constant NbClipUniform &cu) {
-  return (cu.turns > 0u) ? max(cu.last().pixels(), 1.0f) : float2(1.0f);
+inline float2 edge_room(constant NbOpenTurn &turn) {
+  return nb_turned ? max(turn.pixels(), 1.0f) : float2(1.0f);
+}
+
+// The most a pixel of the window has of what lies between edges `size` flat pixels apart. A skew
+// brings both into one pixel. Without one, what is thinner than a pixel is drawn as it is upright.
+inline float2 between_edges(float2 size, constant NbOpenTurn &turn) {
+  float2 pixels = turn.pixels();
+  return max(size + max(1.0f - size, 0.0f) * saturate(2.0f - pixels), 0.0f) / pixels;
 }
 
 inline float srgb_ch_to_linear(float c) {
@@ -122,26 +132,40 @@ inline float box_edge(float sd, float2 p, float2 b, float4 radii, constant NbOpe
   return sd / turn.pixel(select(n, -n, p < 0.0f));
 }
 
+// What a pixel has of a box of twice `b`, `sd` pixels of the window outside of its nearest edge.
+inline float box_part(float sd, float2 b, constant NbOpenTurn &turn) {
+  float2 most = between_edges(2.0f * b, turn);
+  return min(saturate(0.5f - sd), min(most.x, most.y));
+}
+
 // `px_pos` is where `window` is in the pixels of what is drawn.
-inline float eval_clip_mask(float2 window, float2 px_pos, constant NbClipUniform &cu) {
+inline float eval_clip_mask(float2 window, float2 px_pos, constant NbClipUniform &cu,
+                            constant NbOpenTurn *turns) {
   float mask = 1.0f;
-  uint n = min(cu.turns, 4u);
-  for (uint i = 0u; i < n; i++) {
-    constant NbOpenTurn &turn = cu.turn[i];
-    float2 p = turn.to_flat(window);
-    float2 part = saturate(min(p - turn.clip.xy, turn.clip.zw - p) / turn.pixels() + 0.5f);
-    mask *= part.x * part.y;
+  if (nb_turned) {
+    for (uint i = 0u; i < min(cu.turns, 4u); i++) {
+      constant NbOpenTurn &turn = turns[i];
+      float2 p = turn.to_flat(window);
+      float2 part = min(saturate(min(p - turn.clip.xy, turn.clip.zw - p) / turn.pixels() + 0.5f),
+                        between_edges(turn.clip.zw - turn.clip.xy, turn));
+      mask *= part.x * part.y;
+    }
   }
-  n = min(cu.count, 8u);
+  uint n = min(cu.count, 8u);
   for (uint i = 0u; i < n; i++) {
     float4 rc = cu.rects[i];
     float2 half_size = rc.zw * 0.5f;
     float2 center = rc.xy + half_size;
-    uint owner = (cu.owners >> (4u * i)) & 7u;
-    float2 p = ((owner == cu.turns) ? px_pos : (owner == 0u) ? window : cu.turn[(owner - 1u) & 3u].to_flat(window)) - center;
-    float sd = sd_rounded_box(p, half_size, cu.radii[i]);
-    if (owner > 0u) sd = box_edge(sd, p, half_size, cu.radii[i], cu.turn[(owner - 1u) & 3u]);
-    mask *= clamp(0.5f - sd, 0.0f, 1.0f);
+    uint owner = nb_turned ? (cu.owners >> (4u * i)) & 7u : 0u;
+    if (owner > 0u) {
+      constant NbOpenTurn &turn = turns[(owner - 1u) & 3u];
+      float2 p = ((owner == cu.turns) ? px_pos : turn.to_flat(window)) - center;
+      float sd = sd_rounded_box(p, half_size, cu.radii[i]);
+      mask *= box_part(box_edge(sd, p, half_size, cu.radii[i], turn), half_size, turn);
+    } else {
+      float sd = sd_rounded_box((nb_turned ? window : px_pos) - center, half_size, cu.radii[i]);
+      mask *= clamp(0.5f - sd, 0.0f, 1.0f);
+    }
     if (mask <= 0.0f) {
       return 0.0f;
     }
@@ -170,7 +194,7 @@ vertex QuadVarying nb_quad_vertex(
     uint iid [[instance_id]],
     device const NbQuad *quads [[buffer(0)]],
     constant float2 &viewport [[buffer(1)]],
-    constant NbClipUniform &clipUniform [[buffer(2)]]) {
+    constant NbOpenTurn &turn [[buffer(2), function_constant(nb_turned)]]) {
   NbQuad q = quads[iid];
   QuadVarying out;
   out.instance_id = iid;
@@ -179,7 +203,7 @@ vertex QuadVarying nb_quad_vertex(
     out.px_pos = float2(0.0f);
     return out;
   }
-  float2 room = edge_room(clipUniform);
+  float2 room = edge_room(turn);
   float2 body_min = float2(q.x, q.y) - room;
   float2 body_max = float2(q.x + q.w, q.y + q.h) + room;
   float2 box_min = body_min;
@@ -194,28 +218,28 @@ vertex QuadVarying nb_quad_vertex(
   }
   float2 corner = float2((vid & 1u) ? box_max.x : box_min.x,
                          (vid & 2u) ? box_max.y : box_min.y);
-  out.position = clip_place(corner, viewport, clipUniform);
+  out.position = clip_place(corner, viewport, turn);
   out.px_pos = corner;
   return out;
 }
 
 // The box at `px_pos`, body, border and shadow. `fill` and `border` are linear, alpha apart.
 inline float4 shade_quad(NbQuad q, float2 px_pos, float4 fill, float4 border, float clip_mask,
-                         constant NbClipUniform &cu) {
+                         constant NbClipUniform &cu, constant NbOpenTurn *turns) {
   float2 half_size = float2(q.w, q.h) * 0.5f;
   float2 center = float2(q.x, q.y) + half_size;
   float4 radii = float4(q.r_tl, q.r_tr, q.r_br, q.r_bl);
 
   float sd_body = sd_rounded_box(px_pos - center, half_size, radii);
-  float bw = max(0.0f, q.border_width);
-  if (cu.turns > 0u) {
-    float edge = box_edge(1.0f, px_pos - center, half_size, radii, cu.last());
-    sd_body *= edge;
-    bw *= edge;
-  }
   float body_cov = clamp(0.5f - sd_body, 0.0f, 1.0f);
 
+  float bw = max(0.0f, q.border_width);
   float inner_cov = (bw > 0.0f) ? clamp(0.5f - (sd_body + bw), 0.0f, 1.0f) : body_cov;
+  if (nb_turned) {
+    float edge = box_edge(1.0f, px_pos - center, half_size, radii, cu.last(turns));
+    body_cov = box_part(sd_body * edge, half_size, cu.last(turns));
+    inner_cov = box_part((sd_body + bw) * edge, half_size - bw, cu.last(turns));
+  }
   float border_cov = max(0.0f, body_cov - inner_cov);
 
   float fill_a = fill.a * inner_cov;
@@ -230,8 +254,13 @@ inline float4 shade_quad(NbQuad q, float2 px_pos, float4 fill, float4 border, fl
     float sd_sh = sd_rounded_box(px_pos - sh_center, half_size, radii);
     float sh_cov = 0.0f;
     if (q.shadow_blur <= 0.0f) {
-      if (cu.turns > 0u) sd_sh = box_edge(sd_sh, px_pos - sh_center, half_size, radii, cu.last());
+      if (nb_turned) sd_sh = box_edge(sd_sh, px_pos - sh_center, half_size, radii, cu.last(turns));
       sh_cov = 1.0f - smoothstep(-0.5f, 0.5f, sd_sh);
+      if (nb_turned) {
+        // Without what lies beyond the opposite edge.
+        float2 most = between_edges(2.0f * half_size, cu.last(turns));
+        sh_cov = max(sh_cov - smoothstep(-0.5f, 0.5f, -min(most.x, most.y) - sd_sh), 0.0f);
+      }
     } else {
       float z = sd_sh / (1.41421356f * q.shadow_blur);
       sh_cov = clamp(0.5f * (1.0f - nb_erf(z)), 0.0f, 1.0f);
@@ -252,8 +281,9 @@ inline float4 unpack_linear(uint packed) {
 fragment float4 nb_quad_fragment(
     QuadVarying in [[stage_in]],
     device const NbQuad *quads [[buffer(0)]],
+    constant NbOpenTurn *turns [[buffer(4), function_constant(nb_turned)]],
     constant NbClipUniform &clipUniform [[buffer(2)]]) {
-  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform);
+  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   if (clip_mask <= 0.0f) {
     discard_fragment();
   }
@@ -262,7 +292,7 @@ fragment float4 nb_quad_fragment(
     discard_fragment();
   }
   return shade_quad(q, in.px_pos, unpack_linear(q.fill_rgba), unpack_linear(q.border_rgba),
-                    clip_mask, clipUniform);
+                    clip_mask, clipUniform, turns);
 }
 
 // NbBoxFill of nb_box_fill.h.
@@ -322,8 +352,9 @@ fragment float4 nb_fill_fragment(
     QuadVarying in [[stage_in]],
     device const NbQuad *quads [[buffer(0)]],
     constant NbFillUniform &u [[buffer(1)]],
+    constant NbOpenTurn *turns [[buffer(4), function_constant(nb_turned)]],
     constant NbClipUniform &clipUniform [[buffer(2)]]) {
-  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform);
+  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   if (clip_mask <= 0.0f) {
     discard_fragment();
   }
@@ -331,7 +362,7 @@ fragment float4 nb_fill_fragment(
   float4 color = fill_color(u, in.px_pos - float2(q.x + q.w * 0.5f, q.y + q.h * 0.5f));
   bool on_border = u.on_border != 0u;
   return shade_quad(q, in.px_pos, on_border ? unpack_linear(q.fill_rgba) : color,
-                    on_border ? color : unpack_linear(q.border_rgba), clip_mask, clipUniform);
+                    on_border ? color : unpack_linear(q.border_rgba), clip_mask, clipUniform, turns);
 }
 
 // NbStroke and NbStrokeUniform of nb_strokes.h.
@@ -365,6 +396,7 @@ struct StrokeVarying {
   float along;       // units into the dash pattern
   float rate;        // units along the line for one px of the window
   float slant;       // of a side of a taper there: px across it for one across the line
+  float pixel [[function_constant(nb_turned)]]; // flat px across the line for one of the window
   bool round [[flat]]; // the ends are half circles
   float2 dash [[flat]]; // dash and period, units
   float4 color [[flat]];
@@ -396,7 +428,7 @@ vertex StrokeVarying nb_stroke_vertex(
     uint iid [[instance_id]],
     device const NbStroke *strokes [[buffer(0)]],
     constant NbStrokeUniform &u [[buffer(1)]],
-    constant NbClipUniform &clipUniform [[buffer(2)]]) {
+    constant NbOpenTurn &turn [[buffer(2), function_constant(nb_turned)]]) {
   device const NbStroke &s = strokes[iid];
   NbCubic q;
   q.a = u.origin + u.scale * float2(s.p[0], s.p[1]);
@@ -437,9 +469,10 @@ vertex StrokeVarying nb_stroke_vertex(
   out.round = s.ends == 4u;
   // Flat pixels for one of the window, across the line and along it.
   float2 pixel = 1.0f;
-  if (clipUniform.turns > 0u) {
-    pixel = float2(clipUniform.last().pixel(float2(-dir.y, dir.x)), clipUniform.last().pixel(dir));
+  if (nb_turned) {
+    pixel = float2(turn.pixel(float2(-dir.y, dir.x)), turn.pixel(dir));
     out.slant /= pixel.x;
+    out.pixel = pixel.x;
   }
   float beyond = 0.5f * pixel.y + (out.round ? half_width : 0.0f);
   float grow = 0.0f;
@@ -456,7 +489,7 @@ vertex StrokeVarying nb_stroke_vertex(
     out.from_end = (i == n) ? -beyond : (i + 1u == n) ? last - min(grow, 0.0f) : last + 1.0f;
   }
   out.along += grow * out.rate;
-  if (clipUniform.turns > 0u) {
+  if (nb_turned) {
     out.rate *= pixel.y;
     if (!out.round) {
       out.from_start /= pixel.y;
@@ -467,7 +500,7 @@ vertex StrokeVarying nb_stroke_vertex(
   out.across = ((vid & 1u) ? 1.0f : -1.0f) * (half_width + 0.5f / out.slant);
   pos += dir * grow + float2(-dir.y, dir.x) * out.across;
   out.px_pos = pos;
-  out.position = clip_place(pos, u.viewport, clipUniform);
+  out.position = clip_place(pos, u.viewport, turn);
   out.dash = float2(s.dash, s.dash + s.gap);
   float4 color = unpack_rgba8(s.rgba);
   out.color = float4(srgb_to_linear(color.rgb), color.a * u.opacity);
@@ -476,11 +509,12 @@ vertex StrokeVarying nb_stroke_vertex(
 
 fragment float4 nb_stroke_fragment(
     StrokeVarying in [[stage_in]],
+    constant NbOpenTurn *turns [[buffer(4), function_constant(nb_turned)]],
     constant NbClipUniform &clipUniform [[buffer(2)]]) {
   float away = abs(in.across);
   if (in.round) away = length(float2(away, max(0.0f, -min(in.from_start, in.from_end))));
   float coverage = saturate((in.half_width - away) * in.slant + 0.5f);
-  coverage = min(coverage, 2.0f * in.half_width);
+  coverage = min(coverage, nb_turned ? 2.0f * in.half_width / in.pixel : 2.0f * in.half_width);
   // What a pixel has of the way from end to end: nothing of a line without a length.
   if (!in.round) coverage *= saturate(min(in.from_start, 0.5f) + min(in.from_end, 0.5f));
   if (in.dash.x > 0.0f) {
@@ -489,7 +523,7 @@ fragment float4 nb_stroke_fragment(
     coverage *= (fill_line_length(a + in.rate, in.dash.x, in.dash.y) -
                  fill_line_length(a, in.dash.x, in.dash.y)) / in.rate;
   }
-  float alpha = in.color.a * coverage * eval_clip_mask(in.position.xy, in.px_pos, clipUniform);
+  float alpha = in.color.a * coverage * eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   return float4(in.color.rgb * alpha, alpha);
 }
 
@@ -507,14 +541,14 @@ vertex GlyphVarying nb_glyph_vertex(
     uint iid [[instance_id]],
     device const NbGlyphInstance *glyphs [[buffer(0)]],
     constant float2 &viewport [[buffer(1)]],
-    constant NbClipUniform &clipUniform [[buffer(2)]]) {
+    constant NbOpenTurn &turn [[buffer(2), function_constant(nb_turned)]]) {
   NbGlyphInstance g = glyphs[iid];
   float2 pos = float2((vid & 1u) ? (g.x + g.w) : g.x,
                       (vid & 2u) ? (g.y + g.h) : g.y);
   float2 uv = float2((vid & 1u) ? g.u1 : g.u0,
                      (vid & 2u) ? g.v1 : g.v0);
   GlyphVarying out;
-  out.position = clip_place(pos, viewport, clipUniform);
+  out.position = clip_place(pos, viewport, turn);
   out.px_pos = pos;
   out.uv = uv;
   out.color_srgb = unpack_rgba8(g.color_rgba);
@@ -536,8 +570,9 @@ fragment float4 nb_glyph_fragment(
     GlyphVarying in [[stage_in]],
     texture2d<float> atlasTex [[texture(0)]],
     sampler atlasSampler [[sampler(0)]],
+    constant NbOpenTurn *turns [[buffer(4), function_constant(nb_turned)]],
     constant NbClipUniform &clipUniform [[buffer(2)]]) {
-  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform);
+  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   if (clip_mask <= 0.0f) {
     discard_fragment();
   }
@@ -560,9 +595,10 @@ fragment float4 nb_glyph_fill_fragment(
     texture2d<float> atlasTex [[texture(0)]],
     sampler atlasSampler [[sampler(0)]],
     constant NbFillUniform &u [[buffer(1)]],
+    constant NbOpenTurn *turns [[buffer(4), function_constant(nb_turned)]],
     constant NbClipUniform &clipUniform [[buffer(2)]],
     constant float2 &origin [[buffer(3)]]) {
-  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform);
+  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   if (clip_mask <= 0.0f) {
     discard_fragment();
   }
@@ -575,12 +611,25 @@ fragment float4 nb_icon_fragment(
     GlyphVarying in [[stage_in]],
     texture2d<float> atlasTex [[texture(0)]],
     sampler iconSampler [[sampler(0)]],
+    constant NbGlyphInstance &icon [[buffer(0), function_constant(nb_turned)]],
+    constant NbOpenTurn *turns [[buffer(4), function_constant(nb_turned)]],
     constant NbClipUniform &clipUniform [[buffer(2)]]) {
-  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform);
+  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   if (clip_mask <= 0.0f) {
     discard_fragment();
   }
-  float cov = atlasTex.sample(iconSampler, in.uv).r;
+  float2 uv = in.uv;
+  if (nb_turned) {
+    // The edge is that of its quad. The ink is that of the upright pixel nearest to here.
+    constant NbOpenTurn &turn = clipUniform.last(turns);
+    float2 half_size = float2(icon.w, icon.h) * 0.5f;
+    float2 p = in.px_pos - float2(icon.x, icon.y) - half_size;
+    float2 inside = max(half_size - 0.5f, 0.0f);
+    clip_mask *= box_part(box_edge(sd_rounded_box(p, half_size, 0.0f), p, half_size, 0.0f, turn), half_size, turn);
+    uv = mix(float2(icon.u0, icon.v0), float2(icon.u1, icon.v1),
+             (clamp(p, -inside, inside) + half_size) / float2(icon.w, icon.h));
+  }
+  float cov = atlasTex.sample(iconSampler, uv).r;
   float3 lin_rgb = srgb_to_linear(in.color_srgb.rgb);
   float out_a = cov * in.color_srgb.a * in.opacity * clip_mask;
   return float4(lin_rgb * out_a, out_a);
@@ -607,19 +656,19 @@ vertex SurfaceVarying nb_surface_vertex(
     uint vid [[vertex_id]],
     constant NbSurfaceUniform &su [[buffer(0)]],
     constant float2 &viewport [[buffer(1)]],
-    constant NbClipUniform &clipUniform [[buffer(2)]]) {
+    constant NbOpenTurn &turn [[buffer(2), function_constant(nb_turned)]]) {
   SurfaceVarying out;
   if (!(su.rect.z > 0.0f && su.rect.w > 0.0f)) {
     out.position = float4(-2.0f, -2.0f, 0.0f, 1.0f);
     out.px_pos = float2(0.0f);
     return out;
   }
-  float2 room = edge_room(clipUniform);
+  float2 room = edge_room(turn);
   float2 box_min = su.rect.xy - room;
   float2 box_max = su.rect.xy + su.rect.zw + room;
   float2 corner = float2((vid & 1u) ? box_max.x : box_min.x,
                          (vid & 2u) ? box_max.y : box_min.y);
-  out.position = clip_place(corner, viewport, clipUniform);
+  out.position = clip_place(corner, viewport, turn);
   out.px_pos = corner;
   return out;
 }
@@ -665,18 +714,20 @@ fragment float4 nb_surface_fragment(
     constant NbSurfaceUniform &su [[buffer(0)]],
     texture2d<float> surfaceTex [[texture(0)]],
     sampler surfaceSampler [[sampler(0)]],
+    constant NbOpenTurn *turns [[buffer(4), function_constant(nb_turned)]],
     constant NbClipUniform &clipUniform [[buffer(2)]]) {
-  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform);
+  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   if (clip_mask <= 0.0f) {
     discard_fragment();
   }
   float2 half_size = su.rect.zw * 0.5f;
   float2 center = su.rect.xy + half_size;
   float sd_body = sd_rounded_box(in.px_pos - center, half_size, su.radii);
-  if (clipUniform.turns > 0u) {
-    sd_body = box_edge(sd_body, in.px_pos - center, half_size, su.radii, clipUniform.last());
-  }
   float body_cov = clamp(0.5f - sd_body, 0.0f, 1.0f);
+  if (nb_turned) {
+    constant NbOpenTurn &turn = clipUniform.last(turns);
+    body_cov = box_part(box_edge(sd_body, in.px_pos - center, half_size, su.radii, turn), half_size, turn);
+  }
   if (body_cov <= 0.0f) {
     discard_fragment();
   }
@@ -767,10 +818,11 @@ fragment float4 nb_blur_panel_fragment(
     QuadVarying in [[stage_in]],
     device const NbQuad *quads [[buffer(0)]],
     constant NbBlurPanelUniform &u [[buffer(1)]],
+    constant NbOpenTurn *turns [[buffer(4), function_constant(nb_turned)]],
     constant NbClipUniform &clipUniform [[buffer(2)]],
     texture2d<float> blurred [[texture(0)]],
     sampler blurSampler [[sampler(0)]]) {
-  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform);
+  float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   if (clip_mask <= 0.0f) {
     discard_fragment();
   }
@@ -778,7 +830,7 @@ fragment float4 nb_blur_panel_fragment(
   float3 behind = blurred.sample(blurSampler, (in.px_pos - u.source.xy) * u.source.zw).rgb;
   float3 color = mix(behind, u.tint.rgb, u.tint.a);
   return shade_quad(q, in.px_pos, float4(srgb_to_linear(color), u.opacity),
-                    unpack_linear(q.border_rgba), clip_mask, clipUniform);
+                    unpack_linear(q.border_rgba), clip_mask, clipUniform, turns);
 }
 )";
 
@@ -904,11 +956,32 @@ void nb_metal_correct_holes(id<MTLRenderCommandEncoder> enc, const NbMetalHoles 
   }
 }
 
+static id<MTLFunction> nb_metal_function(id<MTLLibrary> lib, NSString *name, BOOL turned) {
+  MTLFunctionConstantValues *values = [MTLFunctionConstantValues new];
+  [values setConstantValue:&turned type:MTLDataTypeBool atIndex:0];
+  return [lib newFunctionWithName:name constantValues:values error:NULL];
+}
+
+// The pipeline of `desc` with these functions of `lib`. Its twin for turned groups goes to
+// `turnedPSOs`.
+static id<MTLRenderPipelineState> nb_metal_pipeline(NbAppContext *app, id<MTLLibrary> lib,
+                                                    MTLRenderPipelineDescriptor *desc,
+                                                    NSString *vertex, NSString *fragment) {
+  id<MTLRenderPipelineState> made[2];
+  for (int turned = 0; turned < 2; turned++) {
+    desc.vertexFunction = nb_metal_function(lib, vertex, turned != 0);
+    desc.fragmentFunction = nb_metal_function(lib, fragment, turned != 0);
+    made[turned] = [app.device newRenderPipelineStateWithDescriptor:desc error:NULL];
+  }
+  if (made[0] != nil && made[1] != nil) [app.turnedPSOs setObject:made[1] forKey:made[0]];
+  return made[0];
+}
+
 id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device) {
   id<MTLLibrary> lib = [device newLibraryWithSource:kNbMetalShaders options:nil error:NULL];
   MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
-  p.vertexFunction = [lib newFunctionWithName:@"nb_quad_vertex"];
-  p.fragmentFunction = [lib newFunctionWithName:@"nb_quad_fragment"];
+  p.vertexFunction = nb_metal_function(lib, @"nb_quad_vertex", NO);
+  p.fragmentFunction = nb_metal_function(lib, @"nb_quad_fragment", NO);
   if (!p.vertexFunction || !p.fragmentFunction) return nil;
   MTLRenderPipelineColorAttachmentDescriptor *a = p.colorAttachments[0];
   a.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
@@ -928,9 +1001,9 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     return NO;
   }
 
+  app.turnedPSOs = [NSMapTable strongToStrongObjectsMapTable];
+
   MTLRenderPipelineDescriptor *qdesc = [[MTLRenderPipelineDescriptor alloc] init];
-  qdesc.vertexFunction = [lib newFunctionWithName:@"nb_quad_vertex"];
-  qdesc.fragmentFunction = [lib newFunctionWithName:@"nb_quad_fragment"];
   qdesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
   qdesc.colorAttachments[0].blendingEnabled = YES;
   qdesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
@@ -939,14 +1012,12 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
   qdesc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
   qdesc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
   qdesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
-  app.quadPSO = [app.device newRenderPipelineStateWithDescriptor:qdesc error:&err];
+  app.quadPSO = nb_metal_pipeline(app, lib, qdesc, @"nb_quad_vertex", @"nb_quad_fragment");
   if (app.quadPSO == nil) {
     return NO;
   }
 
   MTLRenderPipelineDescriptor *gdesc = [[MTLRenderPipelineDescriptor alloc] init];
-  gdesc.vertexFunction = [lib newFunctionWithName:@"nb_glyph_vertex"];
-  gdesc.fragmentFunction = [lib newFunctionWithName:@"nb_glyph_fragment"];
   gdesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
   gdesc.colorAttachments[0].blendingEnabled = YES;
   gdesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
@@ -955,7 +1026,7 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
   gdesc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
   gdesc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
   gdesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
-  app.glyphPSO = [app.device newRenderPipelineStateWithDescriptor:gdesc error:&err];
+  app.glyphPSO = nb_metal_pipeline(app, lib, gdesc, @"nb_glyph_vertex", @"nb_glyph_fragment");
   if (app.glyphPSO == nil) {
     return NO;
   }
@@ -974,19 +1045,15 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
   app.corePipelinesReady = YES;
   uint32_t caps = NB_CAP_ROUNDED_CLIP;
 
-  qdesc.fragmentFunction = [lib newFunctionWithName:@"nb_fill_fragment"];
-  app.fillPSO = [app.device newRenderPipelineStateWithDescriptor:qdesc error:&err];
+  app.fillPSO = nb_metal_pipeline(app, lib, qdesc, @"nb_quad_vertex", @"nb_fill_fragment");
   if (app.fillPSO != nil) {
     caps |= NB_CAP_BOX_FILL;
   }
-  gdesc.fragmentFunction = [lib newFunctionWithName:@"nb_glyph_fill_fragment"];
-  app.glyphFillPSO = [app.device newRenderPipelineStateWithDescriptor:gdesc error:&err];
+  app.glyphFillPSO = nb_metal_pipeline(app, lib, gdesc, @"nb_glyph_vertex", @"nb_glyph_fill_fragment");
   if (app.fillPSO != nil && app.glyphFillPSO != nil) {
     caps |= NB_CAP_INK_FILL;
   }
-  qdesc.vertexFunction = [lib newFunctionWithName:@"nb_stroke_vertex"];
-  qdesc.fragmentFunction = [lib newFunctionWithName:@"nb_stroke_fragment"];
-  app.strokePSO = [app.device newRenderPipelineStateWithDescriptor:qdesc error:&err];
+  app.strokePSO = nb_metal_pipeline(app, lib, qdesc, @"nb_stroke_vertex", @"nb_stroke_fragment");
   if (app.strokePSO != nil) {
     caps |= NB_CAP_STROKES;
   }
@@ -1000,8 +1067,6 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
 
   if (app.iconSampler != nil) {
     MTLRenderPipelineDescriptor *idesc = [[MTLRenderPipelineDescriptor alloc] init];
-    idesc.vertexFunction = [lib newFunctionWithName:@"nb_glyph_vertex"];
-    idesc.fragmentFunction = [lib newFunctionWithName:@"nb_icon_fragment"];
     idesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
     idesc.colorAttachments[0].blendingEnabled = YES;
     idesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
@@ -1010,14 +1075,12 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     idesc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
     idesc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     idesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
-    app.iconPSO = [app.device newRenderPipelineStateWithDescriptor:idesc error:&err];
+    app.iconPSO = nb_metal_pipeline(app, lib, idesc, @"nb_glyph_vertex", @"nb_icon_fragment");
     if (app.iconPSO != nil) {
       caps |= NB_CAP_R8_ICON_ATLAS;
     }
 
     MTLRenderPipelineDescriptor *sfdesc = [[MTLRenderPipelineDescriptor alloc] init];
-    sfdesc.vertexFunction = [lib newFunctionWithName:@"nb_surface_vertex"];
-    sfdesc.fragmentFunction = [lib newFunctionWithName:@"nb_surface_fragment"];
     sfdesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
     sfdesc.colorAttachments[0].blendingEnabled = YES;
     sfdesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
@@ -1026,14 +1089,14 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     sfdesc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
     sfdesc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     sfdesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
-    app.surfacePSO = [app.device newRenderPipelineStateWithDescriptor:sfdesc error:&err];
+    app.surfacePSO = nb_metal_pipeline(app, lib, sfdesc, @"nb_surface_vertex", @"nb_surface_fragment");
     if (app.surfacePSO != nil) {
       caps |= NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE;
     }
     // Its pipelines wait for the first blur. Should they fail then, the panels stay flat.
     caps |= NB_CAP_BACKDROP_BLUR;
-    // Turned glyphs need the sampler alone.
-    caps |= NB_CAP_TURN;
+    // Turned glyphs need the sampler, and each pipeline above its twin.
+    if (app.turnedPSOs.count == 7U) caps |= NB_CAP_TURN;
   }
 
   app.supportedCaps = caps;
@@ -1084,8 +1147,8 @@ static BOOL nb_metal_blur_pipelines(NbAppContext *app) {
       desc.fragmentFunction = [lib newFunctionWithName:@"nb_blur_fragment"];
       desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGB10A2Unorm;
       app.blurPassPSO = [app.device newRenderPipelineStateWithDescriptor:desc error:&err];
-      desc.vertexFunction = [lib newFunctionWithName:@"nb_quad_vertex"];
-      desc.fragmentFunction = [lib newFunctionWithName:@"nb_blur_panel_fragment"];
+      desc.vertexFunction = nb_metal_function(lib, @"nb_quad_vertex", NO);
+      desc.fragmentFunction = nb_metal_function(lib, @"nb_blur_panel_fragment", NO);
       desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
       desc.colorAttachments[0].blendingEnabled = YES;
       desc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
@@ -1928,8 +1991,16 @@ static NbHostColorRange nb_color_range_at(
 }
 
 static void nb_metal_bind_clips(id<MTLRenderCommandEncoder> enc, const NbClipUniform *clips) {
-  [enc setVertexBytes:clips length:sizeof(*clips) atIndex:2];
-  [enc setFragmentBytes:clips length:sizeof(*clips) atIndex:2];
+  [enc setFragmentBytes:clips length:offsetof(NbClipUniform, turn) atIndex:2];
+  if (clips->turns > 0U) {
+    [enc setFragmentBytes:clips->turn length:clips->turns * sizeof(clips->turn[0]) atIndex:4];
+    [enc setVertexBytes:&clips->turn[clips->turns - 1U] length:sizeof(clips->turn[0]) atIndex:2];
+  }
+}
+
+static void nb_metal_use(id<MTLRenderCommandEncoder> enc, NbAppContext *app,
+                         const NbClipUniform *clips, id<MTLRenderPipelineState> pipeline) {
+  [enc setRenderPipelineState:clips->turns > 0U ? [app.turnedPSOs objectForKey:pipeline] : pipeline];
 }
 
 // Inner body: must only be called while holding one GPU gate reservation. Sets *out_committed = YES
@@ -2701,23 +2772,19 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                 NO,
                 (int32_t)glyphs[g_idx].page_index);
             if (atlasTex != nil) {
-              [enc setRenderPipelineState:app.iconPSO];
+              nb_metal_use(enc, app, &clipUniform, app.iconPSO);
               [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
               if (clipUniform.turns > 0U) {
-                // Half a texel into the clear ones around it, where an icon with ink up to its edge
-                // fades out.
+                // Room around it to smooth its edges, as for a box.
                 NbGlyphInstance icon = glyphs[g_idx];
-                const float half = 0.5f * inv;
-                const float dx = half * icon.w / (icon.u1 - icon.u0);
-                const float dy = half * icon.h / (icon.v1 - icon.v0);
+                const float *m = clipUniform.turn[clipUniform.turns - 1U].inverse;
+                const float dx = fmaxf(hypotf(m[0], m[2]), 1.0f);
+                const float dy = fmaxf(hypotf(m[1], m[3]), 1.0f);
+                [enc setFragmentBytes:&icon length:sizeof(icon) atIndex:0];
                 icon.x -= dx;
                 icon.y -= dy;
                 icon.w += 2.0f * dx;
                 icon.h += 2.0f * dy;
-                icon.u0 -= half;
-                icon.v0 -= half;
-                icon.u1 += half;
-                icon.v1 += half;
                 [enc setVertexBytes:&icon length:sizeof(icon) atIndex:0];
               } else {
                 [enc setVertexBuffer:slot.glyphBuffer
@@ -2752,7 +2819,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             su.opacity = ps.opacity;
             su.fit = ps.fit;
             su.straight_alpha = ps.straightAlpha;
-            [enc setRenderPipelineState:app.surfacePSO];
+            nb_metal_use(enc, app, &clipUniform, app.surfacePSO);
             [enc setVertexBytes:&su length:sizeof(su) atIndex:0];
             [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
             [enc setFragmentBytes:&su length:sizeof(su) atIndex:0];
@@ -2764,7 +2831,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                   instanceCount:1];
           } else if (matched_kind == NB_EXT_STROKES) {
             NbStrokeUniform su = nb_stroke_uniform(sidecar_bytes, &sc_hdr, &ent, viewport[0], viewport[1]);
-            [enc setRenderPipelineState:app.strokePSO];
+            nb_metal_use(enc, app, &clipUniform, app.strokePSO);
             [enc setVertexBuffer:slot.strokeBuffer
                           offset:(NSUInteger)ent.p[1] * sizeof(NbSidecarStop)
                          atIndex:0];
@@ -2783,7 +2850,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
               [enc setFragmentTexture:behind->result atIndex:0];
               [enc setFragmentSamplerState:app.iconSampler atIndex:0];
             } else {
-              [enc setRenderPipelineState:filled ? app.fillPSO : app.quadPSO];
+              nb_metal_use(enc, app, &clipUniform, filled ? app.fillPSO : app.quadPSO);
             }
             if (filled) {
               [enc setFragmentBytes:&fill length:sizeof(fill) atIndex:1];
@@ -2840,7 +2907,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                 cur_color == 1U,
                 (int32_t)cur_page);
             if (atlasTex != nil) {
-              [enc setRenderPipelineState:cur_color == 2U ? app.glyphFillPSO : app.glyphPSO];
+              nb_metal_use(enc, app, &clipUniform, cur_color == 2U ? app.glyphFillPSO : app.glyphPSO);
               [enc setVertexBuffer:slot.glyphBuffer
                             offset:((NSUInteger)g_idx * sizeof(NbGlyphInstance))
                            atIndex:0];

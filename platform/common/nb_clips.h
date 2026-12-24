@@ -20,7 +20,8 @@ typedef struct {
   float clip[4]; // left, top, right, bottom of the plain clips of the group, in flat pixels
 } NbOpenTurn;
 
-// The shaders take this as their constant buffer as it is, in rows of 16 bytes.
+// The shaders take this as it is, in rows of 16 bytes: all up to `turn` in one constant buffer, and
+// `turn` in another, which is there in a turned group alone.
 typedef struct {
   uint32_t count; // of rounded clips
   uint32_t turns;

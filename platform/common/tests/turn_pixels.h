@@ -454,6 +454,81 @@ static int nb_tt_check_rules(NbTurnTest *t, int64_t app, int64_t target) {
   return ok;
 }
 
+// A skew brings both edges of a thin shape into one pixel. A row still has as much ink as it is wide.
+static int nb_tt_check_thin(NbTurnTest *t, int64_t target) {
+  static NbBlurShot shot;
+  static const NbTurnStep thin[][4] = {
+      {{NB_TT_CASE, "thin box", {0}}, {NB_TT_BOX, NULL, {47.5, 10, 1, 76, 0, 0xFF000000}}},
+      {{NB_TT_CASE, "thin line", {0}}, {NB_TT_LINE, NULL, {48, 10, 48, 86, 1, 0xFF000000, 0}}},
+      {{NB_TT_CASE, "thin clip", {0}},
+       {NB_TT_CLIP, NULL, {48, 10, 1, 76, 0}},
+       {NB_TT_BOX, NULL, {0, 0, 96, 96, 0, 0xFF000000}},
+       {NB_TT_POP, NULL, {0}}},
+      {{NB_TT_CASE, "thin border", {0}},
+       {NB_TT_BOX, NULL, {38, 10, 20, 76, 0, 0xFFFFFFFF, 1, 0xFF000000}}},
+      {{NB_TT_CASE, "thin shadow", {0}},
+       {NB_TT_BOX, NULL, {7.5, 10, 1, 76, 0, 0xFFFFFFFF, 0, 0, 0xFF000000, 0, 40, 0}}},
+      {{NB_TT_CASE, "box 0.5 wide", {0}}, {NB_TT_BOX, NULL, {47.75, 10, 0.5, 76, 0, 0xFF000000}}},
+      {{NB_TT_CASE, "box 3 wide", {0}}, {NB_TT_BOX, NULL, {46.5, 10, 3, 76, 0, 0xFF000000}}}};
+  static const double wide[] = {1, 1, 1, 2, 1, 0.5, 3};
+  int ok = 1;
+  for (size_t i = 0; i < sizeof(thin) / sizeof(thin[0]); i++) {
+    const double outer[12] = {0, 80, NB_TT_SIZE / 2, NB_TT_SIZE / 2};
+    double ink = 0.0;
+    int count = 0;
+    while (count < 3 && thin[i][1 + count].op != NB_TT_CASE) count++;
+    NB_BT_CHECK(nb_tt_draw(t, target, thin[i] + 1, count, outer, 0xFFFFFFFFU, &shot));
+    for (int y = 43; y < 53; y++) {
+      for (int x = 0; x < NB_TT_SIZE; x++) {
+        double got[3];
+        nb_tt_light(&shot, x, y, got);
+        ink += (1.0 - got[0]) / 10.0;
+      }
+    }
+    if (fabs(ink - wide[i]) > 0.04 * wide[i]) {
+      fprintf(stderr, "%s skewed by 80 has %.3f of ink in a row, not %g\n", thin[i][0].name, ink, wide[i]);
+      ok = 0;
+    }
+  }
+  return ok;
+}
+
+// A mask drawn larger than it is has soft edges, inside its quad.
+static int nb_tt_check_masks(NbTurnTest *t, int64_t app, int64_t target) {
+  static NbBlurShot upright, shot;
+  const NbTurnMatrix window = {{1, 0, 0, 1, 0, 0}};
+  const NbTurnStep mask = {NB_TT_ICON, NULL, {24, 24, 48, 48, 0xFF000000}};
+  const uint32_t icon = t->icon, epoch = t->epoch;
+  uint8_t ink[16 * 16];
+  int ok = 1;
+  memset(ink, 255, sizeof(ink));
+  for (int n = 4; n <= 16; n *= 2) {
+    char name[32];
+    snprintf(name, sizeof(name), "mask of %d at 48", n);
+    t->icon = nb_host_register_r8_icon(app, n, n, ink, n * n, &t->epoch);
+    NB_BT_CHECK(t->icon != 0U && nb_tt_draw(t, target, &mask, 1, NULL, 0xFFFFFFFFU, &upright));
+    for (int quarters = 0; quarters < 4; quarters++) {
+      const double outer[12] = {quarters ? 90.0 * quarters : 30.0, 0, NB_TT_SIZE / 2, NB_TT_SIZE / 2};
+      const NbTurnMatrix m = nb_tt_turned(&window, outer);
+      NB_BT_CHECK(nb_tt_draw(t, target, &mask, 1, outer, 0xFFFFFFFFU, &shot));
+      if (quarters) ok &= nb_tt_same_turned(name, &shot, &upright, quarters);
+      for (int i = 0; ok && i < NB_TT_SIZE * NB_TT_SIZE; i++) {
+        double p[2];
+        nb_tt_back(&m, i % NB_TT_SIZE + 0.5, i / NB_TT_SIZE + 0.5, p);
+        if (nb_tt_away(mask.v, 0, p[0], p[1]) > 0.75 && shot.px[4 * i] != 255) {
+          fprintf(stderr, "%s turned by %g is outside its quad at (%d,%d)\n", name, outer[0],
+                  i % NB_TT_SIZE, i / NB_TT_SIZE);
+          ok = 0;
+        }
+      }
+    }
+    nb_host_release_icon(app, t->icon, t->epoch);
+  }
+  t->icon = icon;
+  t->epoch = epoch;
+  return ok;
+}
+
 static int check_turn_pixels(int64_t app) {
   static const double views[][2] = {{90, 0}, {180, 0}, {270, 0}, {30, 0}, {-75, 0}, {200, 25}};
   static NbTurnTest t;
@@ -496,9 +571,11 @@ static int check_turn_pixels(int64_t app) {
     from += 1 + count;
   }
   ok &= nb_tt_check_text(&t, target);
+  ok &= nb_tt_check_thin(&t, target);
   ok &= nb_tt_check_rules(&t, app, target);
   nb_host_surface_destroy(app, t.surface[0], t.surface[1]);
   nb_host_release_icon(app, t.icon, t.epoch);
+  ok &= nb_tt_check_masks(&t, app, target);
   nb_host_release_shape(app, t.text);
   nb_host_offscreen_destroy(target);
   nb_bt_w = NB_BT_MAX_W;

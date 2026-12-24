@@ -15,8 +15,8 @@
 /// Enter goes to the widgets in the node, where Tab stays until Escape. Several steps of a held key
 /// are one to undo with `Edit::merge`.
 ///
-/// The list is a layer, so the driver needs a layered root (`mount_layered_root`). Without one the
-/// function aborts.
+/// The list is a layer, so the driver needs a layered root (`mount_layered_root`), and `key` is one that
+/// no other editor has. Otherwise the function aborts.
 ///
 /// `new_edge` makes the edge between an output and an input, with a key that is not in use. It is asked
 /// once when the edge is made; without it only edges that are there can be changed. `selection` is a
@@ -48,6 +48,7 @@ pub fn node_editor(
     y: 0,
     free: false,
     over: false,
+    down: false,
   })
   let own = sc.signal(Selection::none())
   let raw = selection.unwrap_or(() => own.get())
@@ -180,7 +181,7 @@ pub fn node_editor(
     pointer,
     hold,
     shown,
-    note: sc.signal({ text: "", bad: false, turn: 1, }),
+    note: sc.signal({ text: "", bad: false, turn: 0, }),
     press: None,
     cursor,
     here,
@@ -230,7 +231,7 @@ pub fn node_editor(
     empty_text=() => edit_words.nothing,
   )
   if !listed {
-    abort("node_editor: the driver has no layered root")
+    abort("node_editor needs a layered root and a key of its own")
   }
   graph
 }
@@ -418,6 +419,7 @@ fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
       Move => self.drag(e)
       Up => self.up(e)
       Cancel => {
+        self.follow(e)
         self.press = None
         self.drop()
       }
@@ -431,12 +433,12 @@ fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
   let hover = driver.watch_pointer(root)
   sc.effect(() => {
     let at = hover()
-    if self.gesture.peek() is Some(Drawing({ pending: true, .. })) {
-      let was = self.pointer.peek()
+    let was = self.pointer.peek()
+    if self.gesture.peek() is Some(Drawing(_)) && !was.down {
       self.pointer.set_if_changed(
         match at {
           Some((x, y)) =>
-            { x: x.to_double(), y: y.to_double(), free: false, over: true, }
+            { ..was, x: x.to_double(), y: y.to_double(), over: true, }
           None => { ..was, over: false, }
         },
       )
@@ -456,9 +458,10 @@ fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
       }
     }
     match self.hold.get().gesture {
-      Some(Drawing({ pending: true, .. }) | Panning | Held) | None => (0.0, 0.0)
+      Some(Panning | Held) | None => (0.0, 0.0)
       _ => {
-        let { x, y, .. } = self.pointer.get()
+        let { x, y, down, .. } = self.pointer.get()
+        guard down else { return (0.0, 0.0) }
         (one(x, r.w.to_double()), one(y, r.h.to_double()))
       }
     }

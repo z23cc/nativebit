@@ -250,6 +250,25 @@ test "an edge or a port that is another one now is left alone, by each way to co
       }
     }
   }
+  // The same for the port it would end at.
+  for list_ in [true, false] {
+    let r = plain_desk()
+    if list_ {
+      list(r)
+    } else {
+      one_edge(r)
+    }
+    r.replaces(6, n => {
+      ..n,
+      ports: [Port::input(1, "Other", 30, max=0), Port::output(3, "Out", 65)],
+    })
+    if list_ {
+      enter(r)
+    } else {
+      up(r)
+    }
+    assert_eq((r.sent.length(), r.line()), (0, "The graph has changed"))
+  }
   // What does not matter to it may change: the colour, and where the nodes are.
   let r = plain_desk()
   one_edge(r)
@@ -404,6 +423,52 @@ test "the same words said again are a new announcement" {
     last = n
   }
   assert_eq(r.line(), "The node is locked")
+  // Also when a screen reader hears of several at once, and when a click comes in between.
+  for n in 1..<5 {
+    for i in 0..<n {
+      if i == 1 {
+        r.tap(900, 550)
+        r.tap(150, 340)
+      }
+      r.keys([@engine.vk_forward_delete])
+    }
+    guard news() is [n] else { fail("one announcement") }
+    assert_true(n != last)
+    last = n
+  }
+}
+
+///|
+test "the second press of two clicks scrolls at the edge while it is held, the hover does not" {
+  let r = plain_desk()
+  let mut now = 0UL
+  let ticks = () => {
+    let was = r.view.offset().0
+    for _ in 0..<5 {
+      now += 20_000_000UL
+      r.driver.set_frame_time_ns(now)
+      r.go()
+    }
+    was - r.view.offset().0
+  }
+  r.tap(r.port(2, 3).0, r.port(2, 3).1)
+  r.driver.push_pointer(990, 300, Move)
+  assert_eq(ticks(), 0)
+  r.driver.push_pointer(990, 300, Down)
+  assert_true(ticks() > 20)
+  r.driver.push_pointer(990, 300, Up)
+  ticks() |> ignore
+  assert_eq(ticks(), 0)
+}
+
+///|
+test "a node that has gone since the last frame is not selected" {
+  let r = plain_desk()
+  r.ptr(50, 50, Down)
+  r.ptr(450, 160, Move)
+  r.does(Remove([2], []))
+  r.ptr(450, 160, Up)
+  assert_eq(r.picked.peek().nodes, [1])
 }
 
 ///|
@@ -588,7 +653,7 @@ fn wild(seed : Int32, steps : Int32) -> (Int32, Int32, Int32) raise {
       Float::from_double(at.0),
       Float::from_double(at.1),
       phase,
-      mods=@engine.mod_alt,
+      mods=if dice.roll(3) == 0 { 0 } else { @engine.mod_alt },
     )
   }
   for _ in 0..<steps {
@@ -687,7 +752,7 @@ fn wild(seed : Int32, steps : Int32) -> (Int32, Int32, Int32) raise {
       boxes += 1
       assert_eq(
         r.picked.peek().nodes.copy()..sort(),
-        screen.picks.copy()..sort(),
+        screen.picks.filter(k => r.doc.peek().nodes.contains(k))..sort(),
       )
     }
     if shows {
@@ -740,4 +805,35 @@ test "every edit is what the screen showed, whatever the app and the view do mea
   }
   println("GRAPH \{seed} runs: \{moves} moves, \{edges} edges, \{boxes} frames")
   assert_true(moves > 50 && edges > 8 && boxes > 20)
+}
+
+///|
+test "an editor can come later, with the state of the app" {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = driver.mount_layered_root(1UL).unwrap()
+  let sc = root.scope()
+  let ui = @widgets.Ui::new(driver, sc)
+  let keys : @signal.Signal[Array[UInt64]] = sc.signal([])
+  let mut made = 0
+  @signal.for_each_in(sc, root, () => keys.get(), (sc, key) => {
+    let place = ui.new_box(sc, 0)
+    node_editor(
+      ui,
+      sc,
+      place,
+      key,
+      () => Document::new([], []) catch { _ => abort("empty") },
+      @widgets.ZoomPan::new(sc),
+      on_edit=(_, _) => None,
+    )
+    |> ignore
+    made += 1
+    place
+  })
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  for now in [[], [7UL], [7, 8], [8], [7]] {
+    keys.set(now)
+    driver.frame_ext(shaper, viewport_w=1000, viewport_h=600) |> ignore
+  }
+  assert_eq(made, 3)
 }

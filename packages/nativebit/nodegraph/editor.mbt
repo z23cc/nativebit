@@ -85,6 +85,8 @@ priv struct Pointer {
   /// Whether Alt is held, and whether the graph is seen there.
   free : Bool
   over : Bool
+  /// Whether a button is held.
+  down : Bool
 }
 
 ///|
@@ -129,8 +131,6 @@ priv struct Draft {
   fixed : End
   /// Whether the loose end is the one at an input.
   input : Bool
-  /// Begun by a click: it follows the pointer until the next press.
-  pending : Bool
 }
 
 ///|
@@ -243,9 +243,14 @@ priv struct Editor {
 }
 
 ///|
+/// So many times the same may be said between two looks of a screen reader.
+const Turns : Int32 = 8
+
+///|
 fn Editor::say(self : Editor, text : String, bad~ : Bool = false) -> Unit {
   let { turn, .. } = self.note.peek()
-  self.note.set({ text, bad, turn: 1 - turn, })
+  let turn = if text == "" { turn } else { (turn + 1) % Turns }
+  self.note.set({ text, bad, turn, })
 }
 
 ///|
@@ -268,8 +273,9 @@ fn Editor::refuse(self : Editor, p : Problem) -> Unit {
 fn Editor::line(self : Editor) -> Note {
   match self.shown.get() {
     { target: Some(_), problem: Some(p), .. } =>
-      { text: self.because(p), bad: true, turn: 2, }
-    { target: Some(end), .. } => { text: self.name(end), bad: false, turn: 2, }
+      { text: self.because(p), bad: true, turn: Turns, }
+    { target: Some(end), .. } =>
+      { text: self.name(end), bad: false, turn: Turns, }
     _ => self.note.get()
   }
 }
@@ -373,6 +379,7 @@ fn Editor::follow(self : Editor, e : @signal.DragEvent) -> Unit {
     y: (e.y - e.rect.y).to_double(),
     free: (e.mods & @engine.mod_alt) != 0U,
     over: self.graph.point(e.window_x, e.window_y) is Some(_),
+    down: e.phase is (Down | Move),
   })
   |> ignore
 }
@@ -417,9 +424,7 @@ fn Editor::up(self : Editor, e : @signal.DragEvent) -> Unit {
 ///|
 fn Editor::click(self : Editor, p : Press) -> Unit {
   if p.hit is Some(OnPort(end)) {
-    self.gesture.set(
-      self.draft(p.doc, end).map(d => Drawing({ ..d, pending: true, })),
-    )
+    self.gesture.set(self.draft(p.doc, end).map(d => Drawing(d)))
   } else {
     self.pick(p.hit, p.adds)
   }
@@ -506,7 +511,7 @@ fn Editor::begin(self : Editor, p : Press) -> Unit {
 /// The edge `e` with one end loose.
 fn Draft::of(doc : Document, e : Edge, input : Bool) -> Draft {
   let fixed = if input { e.from } else { e.to }
-  { doc, edge: Some(e), fixed, input, pending: false, }
+  { doc, edge: Some(e), fixed, input, }
 }
 
 ///|
@@ -521,7 +526,7 @@ fn Editor::draft(self : Editor, doc : Document, end : End) -> Draft? {
     return Some(Draft::of(doc, e, true))
   }
   guard self.new_edge is Some(_) else { return None }
-  Some({ doc, edge: None, fixed: end, input: !p.input, pending: false, })
+  Some({ doc, edge: None, fixed: end, input: !p.input, })
 }
 
 ///|
@@ -661,7 +666,14 @@ fn Editor::finish(self : Editor) -> Unit {
         let said = (self.words.moved)(g.items.length())
         self.send((self.doc)().plan(Move(g.keys, dx, dy)), said) |> ignore
       }
-      Boxing(_) => (self.select)(shown.picks)
+      Boxing(_) => {
+        let doc = (self.doc)()
+        let { nodes, edges, } = shown.picks
+        (self.select)({
+          nodes: nodes.filter(k => doc.nodes.contains(k)),
+          edges: edges.filter(k => doc.edges.contains(k)),
+        })
+      }
       Drawing(d) => {
         guard shown.target is Some(end) else { return }
         if shown.problem is Some(p) {

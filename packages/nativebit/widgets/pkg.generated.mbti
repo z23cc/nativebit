@@ -811,6 +811,17 @@ pub fn Palette::tone(Self, Tone) -> @nativebit.Color
 pub fn Palette::tone_soft(Self, Tone) -> @nativebit.Color
 pub fn Palette::tone_text(Self, Tone) -> @nativebit.Color
 
+#derive(Eq)
+pub struct Panel {
+  size : Float?
+  min : Float
+  max : Float
+  fixed : Bool
+  hidden : Bool
+}
+pub fn Panel::new(size? : Float, min? : Float, max? : Float, fixed? : Bool, hidden? : Bool) -> Self
+pub fn Panel::with_hidden(Self, Bool) -> Self
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Radius {
   Square
@@ -1164,7 +1175,7 @@ pub struct ToolbarItem {
   glyph : String
   // private fields
 }
-pub fn ToolbarItem::new(UInt64, String, () -> Unit, glyph? : String, enabled? : () -> Bool, checked? : () -> Bool) -> Self
+pub fn ToolbarItem::new(UInt64, String, () -> Unit, glyph? : String, enabled? : () -> Bool, separator_before? : Bool, checked? : () -> Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TreeBranch {
@@ -1289,6 +1300,7 @@ pub fn Ui::number_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String,
 pub fn Ui::number_pad(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> String, (String) -> Unit, spec? : NumberPadSpec, on_submit? : () -> Unit, enabled? : () -> Bool, secret? : Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::otp_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> String, (String) -> Unit, on_complete? : (String) -> Unit, length? : Int32, kind? : OtpKind, masked? : Bool, groups? : Array[Int32], enabled? : () -> Bool, error? : () -> String, show_label? : Bool, cell_pt? : Float) -> @signal.NodeHandle
 pub fn Ui::pagination(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Int32, () -> Int32, (Int32) -> Unit, siblings? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::panels(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[Panel], (Array[Panel]) -> Unit, (@signal.Scope, @signal.NodeHandle, Int32) -> Unit, on_commit? : (Array[Panel]) -> Unit, vertical? : Bool, enabled? : () -> Bool, label? : String, handle_pt? : Float, step_pt? : Float, page_pt? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::popover(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, placement? : @engine.Placement, width? : () -> Float, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, topmost? : Bool, gap_pt? : Float, margin_pt? : Float, label? : String, fade_out? : @signal.WorkbenchExt, on_exit_done? : () -> Unit) -> Bool
 pub fn Ui::progress(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Float, indeterminate? : () -> Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::progress_circle(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Float, size_pt? : Float, text? : () -> String, indeterminate? : () -> Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
@@ -1310,7 +1322,7 @@ pub fn Ui::selectable(Self, @signal.Scope, @signal.NodeHandle, UInt64, layout? :
 pub fn Ui::set_metrics(Self, Metrics) -> Unit
 pub fn Ui::set_palette(Self, Palette) -> Unit
 pub fn Ui::set_theme(Self, Theme) -> Unit
-pub fn Ui::sheet(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, side? : SheetSide, size? : () -> SheetSize, dismiss_on_outside? : Bool, drag_handle? : Bool, motion? : @signal.WorkbenchExt, on_exit_done? : () -> Unit) -> Bool
+pub fn Ui::sheet(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, side? : SheetSide, size? : () -> SheetSize, dismiss_on_outside? : Bool, heights? : Array[Float], drag_handle? : Bool, motion? : @signal.WorkbenchExt, on_exit_done? : () -> Unit) -> Bool
 pub fn Ui::shortcut_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> UInt32, (UInt32) -> Unit, validate? : (UInt32) -> String, placeholder? : String, enabled? : () -> Bool, show_label? : Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::skeleton(Self, @signal.Scope, @signal.NodeHandle, height_pt~ : Float, width_pt? : Float, round? : Bool, key? : UInt64, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double, (Double) -> Unit, on_commit? : (Double) -> Unit, min? : Double, max? : Double, step? : Double, page_steps? : Int32, enabled? : () -> Bool, vertical? : Bool, logarithmic? : Bool, width_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle
@@ -1338,11 +1350,11 @@ pub fn Ui::tiled(Self, @signal.Scope, @signal.NodeHandle, (Palette) -> @engine.P
 pub fn Ui::time_field(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> TimeOfDay, (TimeOfDay) -> Unit, min? : TimeOfDay, max? : TimeOfDay, seconds? : Bool, hour12? : Bool, enabled? : () -> Bool, error? : () -> String, show_label? : Bool) -> @signal.NodeHandle
 pub fn Ui::title_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, (BarSlots) -> Unit, label? : String, inset_start? : Float, inset_end? : Float) -> @signal.NodeHandle
 pub fn Ui::toast(Self, @signal.Scope, () -> UInt64, () -> String, width? : Float) -> Unit
-pub fn Ui::toast_stack(Self, @signal.Scope, UInt64, Toasts, place? : ToastPlace, width? : Float, motion? : @signal.WorkbenchExt) -> Bool
+pub fn Ui::toast_stack(Self, @signal.Scope, UInt64, Toasts, folded? : Bool, place? : ToastPlace, width? : Float, motion? : @signal.WorkbenchExt) -> Bool
 pub fn Ui::toggle(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, text? : String, enabled? : () -> Bool, focusable? : Bool) -> @signal.NodeHandle
 pub fn Ui::toggle_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], (UInt64) -> Bool, (UInt64) -> Unit, texts? : Array[String], enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::toggle_switch(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
-pub fn Ui::toolbar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Array[ToolbarItem]], enabled? : () -> Bool, more_label? : String) -> @signal.NodeHandle
+pub fn Ui::toolbar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Array[ToolbarItem]], enabled? : () -> Bool, vertical? : Bool, more_label? : String) -> @signal.NodeHandle
 pub fn Ui::tooltip(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> String, when? : () -> Bool, width? : Float) -> Unit
 pub fn Ui::transition(Self, @signal.NodeHandle, @signal.WorkbenchExt, Array[@engine.SpringSpec]) -> Bool
 pub fn Ui::tree(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, width_pt? : Float, indent_pt? : Float, initial_active? : UInt64) -> @signal.NodeHandle

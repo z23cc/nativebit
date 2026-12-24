@@ -154,7 +154,7 @@ fn sheet_section(
     sc,
     page,
     "Sheet",
-    "A modal panel from any edge. The bottom one has a grip to drag it out by.",
+    "A modal panel from any edge. Drag the bottom grip between three heights.",
     body => {
       let open = sc.signal(
         match d.open {
@@ -208,7 +208,7 @@ fn sheet_section(
               Fixed(300.0)
             }
           },
-          drag_handle=side is Bottom,
+          heights=[200, 400, 600],
         )
         |> ignore
       }
@@ -267,10 +267,10 @@ fn toasts_section(
     sc,
     page,
     "Toasts",
-    "Three show at once and the rest wait. Time stops under the pointer.",
+    "Hover or focus to unfold the stack and pause its timers.",
     body => {
       let toasts = @widgets.Toasts::new(sc)
-      ui.toast_stack(sc, 3400UL, toasts) |> ignore
+      ui.toast_stack(sc, 3400UL, toasts, folded=true) |> ignore
       let saved = () => {
         toasts.push(
           @widgets.ToastSpec::new(

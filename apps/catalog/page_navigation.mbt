@@ -4,6 +4,53 @@ fn navigation_page(
   sc : @signal.Scope,
   page : @signal.NodeHandle,
 ) -> Unit {
+  d.section(
+    sc,
+    page,
+    "Resizable panels",
+    "Drag a divider or double-click to reset. Use ↑ and ↓ in Tools.",
+    body => {
+      let panes = sc.signal([
+        @widgets.Panel::new(size=92, min=72),
+        @widgets.Panel::new(min=80),
+        @widgets.Panel::new(size=110, min=76),
+      ])
+      let tool = sc.signal("Select")
+      d.ui.panels(
+        sc,
+        d.pane(sc, body, height=156),
+        4760UL,
+        () => panes.get(),
+        v => panes.set(v),
+        (s, p, i) => {
+          if i == 0 {
+            let tools = ["Select", "Move", "Crop", "Draw", "Text"].mapi((j, t) => {
+              @widgets.ToolbarItem::new(
+                4770UL + j.to_uint64(),
+                t,
+                () => tool.set(t),
+                separator_before=j == 2,
+              )
+            })
+            d.ui.toolbar(s, p, 4761UL, "Tools", [tools], vertical=true)
+            |> ignore
+          } else {
+            let rect = d.ui.driver.watch_layout(p)
+            let box = d.ui.surface(s, p, layout={
+              ..@engine.LayoutStyle::default(),
+              pad_l: 10,
+              pad_t: 10,
+            })
+            let width = () => "\{rect().w.to_int()} pt"
+            let text = if i == 1 { () => tool.get() } else { width }
+            d.note(s, box, text)
+          }
+        },
+      )
+      |> ignore
+    },
+  )
+  nav_section(d, sc, page)
   d.section(sc, page, "Vertical tabs", "Use Up and Down to change sections.", body => {
     let chosen = sc.signal(202901UL)
     let panel = d.ui.tabs(
@@ -40,7 +87,6 @@ fn navigation_page(
   toolbar_section(d, sc, page)
   path_section(d, sc, page)
   strip_section(d, sc, page)
-  nav_section(d, sc, page)
   carousel_section(d, sc, page)
   bars_section(d, sc, page)
 }
@@ -273,6 +319,67 @@ fn nav_section(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
   d.section(
     sc,
     page,
+    "Master and detail",
+    "Folders, messages and detail share a stack on small screens.",
+    body => {
+      let mails = ["Welcome", "Your invoice", "Meeting notes"]
+      let folder = sc.signal(1UL)
+      let detail = sc.signal(if d.open == "detail" { 2UL } else { 0UL })
+      let pane = d.pane(sc, body, height=220)
+      let folders = () => folder.set(0UL)
+      ui.master_detail(
+        sc,
+        pane,
+        4500UL,
+        () => folder.get(),
+        folders,
+        _ => "Inbox",
+        (s, p) => {
+          ui.button(s, p, 4501UL, () => "Inbox", () => folder.set(1UL))
+          |> ignore
+        },
+        (s, p, _) => {
+          ui.master_detail(
+            s,
+            p,
+            4510UL,
+            () => detail.get(),
+            () => detail.set(0UL),
+            _ => "Message",
+            (t, list) => {
+              ui.button(t, list, 4511UL, () => "Folders", folders) |> ignore
+              for i, name in mails {
+                ui.button(
+                  t,
+                  list,
+                  4512UL + i.to_uint64(),
+                  () => name,
+                  () => detail.set(i.to_uint64() + 1UL),
+                  variant=Ghost,
+                )
+                |> ignore
+              }
+            },
+            (t, msg, id) => {
+              let box = ui.surface(t, msg, layout=pad)
+              d.note(t, box, () => mails[id.to_int() - 1])
+            },
+            master_title=() => "Inbox",
+            split_at=480,
+            master_width=165,
+          )
+          |> ignore
+        },
+        header=false,
+        split_at=640,
+        master_width=125,
+      )
+      |> ignore
+    },
+  )
+  d.section(
+    sc,
+    page,
     "Navigation stack",
     "A covered page keeps its state. Alt+Left goes back, and focus with it.",
     body => {
@@ -304,53 +411,6 @@ fn nav_section(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
           )
           |> ignore
         },
-      )
-      |> ignore
-    },
-  )
-  d.section(
-    sc,
-    page,
-    "Master and detail",
-    "Two panes when there is room, a stack when there is not.",
-    body => {
-      let mails = ["Welcome", "Your invoice", "Meeting notes"]
-      let detail = sc.signal(if d.open == "detail" { 2UL } else { 0UL })
-      let pane = d.pane(sc, body, height=190.0)
-      ui.master_detail(
-        sc,
-        pane,
-        4500UL,
-        () => detail.get(),
-        () => detail.set(0UL),
-        id => mails.get(id.to_int() - 1).unwrap_or(""),
-        (s, body) => {
-          let box = ui.surface(s, body, layout=pad)
-          ui.nav_list(
-            s,
-            box,
-            4510UL,
-            "Mails",
-            mails.mapi((i, name) => {
-              @widgets.Choice::new(4511UL + i.to_uint64(), name)
-            }),
-            () => 4510UL + detail.get(),
-            key => detail.set(key - 4510UL),
-          )
-          |> ignore
-        },
-        (s, body, id) => {
-          let box = ui.surface(s, body, layout=pad)
-          d.note(s, box, () => "The text of mail \{id}.")
-          let row = d.line(s, box)
-          ui.button(s, row, 4520UL + id, () => "Reply", () => ()) |> ignore
-        },
-        master_title=() => "Inbox",
-        empty=(s, pane) => {
-          ui.empty_state(s, pane, () => "Pick a mail") |> ignore
-        },
-        split_at=520.0,
-        master_width=200.0,
       )
       |> ignore
     },
@@ -403,7 +463,7 @@ fn carousel_section(
           |> ignore
         },
         name=i => names[i],
-        height=140.0,
+        height=156.0,
         wrap=true,
         auto_ms=() => if auto.get() { 3000 } else { 0 },
       )

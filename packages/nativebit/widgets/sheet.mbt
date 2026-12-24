@@ -38,6 +38,7 @@ fn sheet_corners(side : SheetSide, r : Float) -> @nb.Corners {
 }
 
 ///|
+/// Bottom sheets with `heights` snap to the nearest named point size, starting near `size`.
 /// A modal sheet keyed `key` along one edge of the window, open while `when()` holds, with the
 /// window behind it dimmed. `build` fills the body below the title, which scrolls when it is
 /// taller than the sheet. Focus moves to the first control inside, Tab stays inside, and focus
@@ -65,6 +66,7 @@ pub fn Ui::sheet(
   side~ : SheetSide = Right,
   size~ : () -> SheetSize = () => Fixed(320.0),
   dismiss_on_outside~ : Bool = true,
+  heights~ : Array[Float] = [],
   drag_handle~ : Bool = false,
   motion? : @signal.WorkbenchExt,
   on_exit_done? : () -> Unit,
@@ -72,6 +74,10 @@ pub fn Ui::sheet(
   if motion is Some(ext) && !physical_equal(ext.driver(), self.driver) {
     return false
   }
+  let stops = heights.filter(v => side is Bottom && v.is_finite() && v > 0)
+  stops.sort()
+  let snap = !stops.is_empty()
+  let drag_handle = drag_handle || snap
   let driver = self.driver
   let spec = @signal.LayerSpec::new(
     key,
@@ -91,20 +97,32 @@ pub fn Ui::sheet(
     when,
     spec,
     (s, mount) => {
+      let nearest = (v : Float) => {
+        let mut best = 0
+        for i, h in stops {
+          if (h - v).abs() < (stops[best] - v).abs() {
+            best = i
+          }
+        }
+        best
+      }
+      let initial = () => nearest(size().resolve(driver.viewport().1))
+      let index = s.signal(if snap { initial() } else { 0 })
+      let sliding : @signal.Signal[Float?] = s.signal(None)
       let extent = s.memo(() => {
         let (w, h) = driver.watch_viewport()
-        size().resolve(if horizontal { w } else { h })
+        if snap {
+          sliding.get().unwrap_or(stops[index.get()]).clamp(min=0, max=h)
+        } else {
+          size().resolve(if horizontal { w } else { h })
+        }
       })
       let root = self.add_box(s, mount, part_key(key, 0x53485254UL))
       root.bind_layout(() => {
         let (w, h) = driver.watch_viewport()
         {
           ..@engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h)),
-          direction: if horizontal {
-            Row
-          } else {
-            Column
-          },
+          direction: flow_axis(!horizontal),
           overflow: Clip,
         }
       })
@@ -135,16 +153,8 @@ pub fn Ui::sheet(
       panel.bind_layout(() => {
         let base = @engine.LayoutStyle::default()
         {
-          ..(if horizontal {
-            base.with_w(Pt(extent.get()))
-          } else {
-            base.with_h(Pt(extent.get()))
-          }),
-          direction: if horizontal {
-            Row
-          } else {
-            Column
-          },
+          ..along_axis(base, !horizontal, Pt(extent.get())),
+          direction: flow_axis(!horizontal),
           flex_shrink: 0.0,
         }
       })
@@ -189,16 +199,8 @@ pub fn Ui::sheet(
           let thick = self.metrics.get().space(Lg)
           let base = @engine.LayoutStyle::default()
           {
-            ..(if horizontal {
-              base.with_w(Pt(thick))
-            } else {
-              base.with_h(Pt(thick))
-            }),
-            direction: if horizontal {
-              Row
-            } else {
-              Column
-            },
+            ..along_axis(base, !horizontal, Pt(thick)),
+            direction: flow_axis(!horizontal),
             align_items: Center,
             justify_content: Center,
             flex_shrink: 0.0,
@@ -219,6 +221,57 @@ pub fn Ui::sheet(
             radius: @nb.Corners::all(2.0),
           })
         })
+        if snap {
+          let end = stops.length() - 1
+          let choose = (v : Float) => {
+            index.set(v.round().to_int().clamp(min=0, max=end))
+          }
+          self.adjust_grip(
+            s,
+            grip,
+            title,
+            true,
+            () => (0, Float::from_int(index.get()), Float::from_int(end)),
+            choose,
+            reverse=true,
+            always,
+            1,
+            1,
+            text=() => "\{extent.get().round().to_int()} pt",
+          )
+          driver.bind_cursor(grip, _ => Some(ResizeRow)) |> ignore
+          let timer = driver.timer(s, () => ())
+          let mut start : Float = 0
+          driver.on_drag(grip, e => {
+            let dy = e.window_y - start
+            let height = stops[index.peek()].min(driver.viewport().1) - dy
+            match e.phase {
+              Down => {
+                start = e.window_y
+                timer.start(180)
+              }
+              Move => sliding.set(Some(height))
+              Up | Cancel => {
+                sliding.set(None)
+                if e.phase is Up {
+                  if dismiss_on_outside && height < stops[0] * 0.7 {
+                    on_dismiss(Cancel)
+                  } else if timer.is_pending() && dy.abs() > 12 {
+                    choose(
+                      Float::from_int(index.peek()) +
+                      (if dy > 0 { -1 } else { 1 }),
+                    )
+                  } else {
+                    index.set(nearest(height))
+                  }
+                }
+                timer.stop()
+              }
+            }
+          })
+          |> ignore
+          return
+        }
         driver.set_ax_hidden(grip, true) |> ignore
         driver.bind_cursor(grip, grab_cursor) |> ignore
         driver.on_drag(grip, event => {

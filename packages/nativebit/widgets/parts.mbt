@@ -107,50 +107,65 @@ priv struct FoldSlot {
 }
 
 ///|
-/// The caller puts `node` in the row.
+fn flow_axis(vertical : Bool) -> @engine.FlexDirection {
+  if vertical {
+    Column
+  } else {
+    Row
+  }
+}
+
+///|
+fn along_axis(
+  base : @engine.LayoutStyle,
+  vertical : Bool,
+  size : @engine.Dim,
+) -> @engine.LayoutStyle {
+  if vertical {
+    base.with_h(size)
+  } else {
+    base.with_w(size)
+  }
+}
+
+///|
 fn Ui::fold_slot(
   self : Ui,
   sc : @signal.Scope,
   key : UInt64,
   shown : () -> Bool,
+  vertical~ : Bool = false,
 ) -> FoldSlot {
+  let base = {
+    ..@engine.LayoutStyle::default(),
+    direction: flow_axis(vertical),
+    align_items: Center,
+    flex_shrink: 0,
+  }
   let slot = self.new_box(sc, key)
   slot.bind_layout(() => {
-    let base = {
-      ..@engine.LayoutStyle::default(),
-      direction: Row,
-      align_items: Center,
-      flex_shrink: 0.0,
-    }
     if shown() {
       base
     } else {
-      { ..base.with_w(Pt(0.0)), overflow: Clip, }
+      { ..along_axis(base, vertical, Pt(0)), overflow: Clip, }
     }
   })
   sc.effect(() => self.driver.set_hidden(slot, !shown()) |> ignore)
   let lane = self.add_box(sc, slot, part_key(key, 0x464F4C4EUL))
   lane.bind_layout(() => {
-    let base = {
-      ..@engine.LayoutStyle::default(),
-      direction: Row,
-      align_items: Center,
-      flex_shrink: 0.0,
-    }
     if shown() {
       base
     } else {
-      base.with_w(Pt(fold_lane_pt))
+      along_axis(base, vertical, Pt(fold_lane_pt))
     }
   })
-  let content = self.add_box(sc, lane, part_key(key, 0x464F4C44UL), layout={
-    ..@engine.LayoutStyle::default(),
-    direction: Row,
-    align_items: Center,
-    flex_shrink: 0.0,
-  })
+  let content = self.add_box(sc, lane, part_key(key, 0x464F4C44UL), layout=base)
   let rect = self.driver.watch_layout(content)
-  { node: slot, content, width: () => rect().w, }
+  {
+    node: slot,
+    content,
+    width: () => if vertical { rect().h } else { rect().w },
+  }
 }
 
 ///|
@@ -175,11 +190,18 @@ fn Ui::fold_row(
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
   key : UInt64,
+  vertical~ : Bool = false,
   gap~ : (Metrics) -> Float = _ => 0.0,
 ) -> FoldRow {
+  let base = @engine.LayoutStyle::default()
+  let direction : @engine.FlexDirection = if vertical { Column } else { Row }
   let node = self.add_box(sc, parent, key, layout={
-    ..@engine.LayoutStyle::default().with_max_w(Pct(100.0)),
-    direction: Row,
+    ..(if vertical {
+      base.with_max_h(Pct(100))
+    } else {
+      base.with_max_w(Pct(100))
+    }),
+    direction,
     align_items: Start,
     flex_shrink: 1.0,
     overflow: Clip,
@@ -187,13 +209,13 @@ fn Ui::fold_row(
   let strut = self.add_box(sc, node, part_key(key, 0x464F5354UL))
   let row = self.add_box(sc, strut, part_key(key, 0x464F5257UL))
   row.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_w(Pt(fold_lane_pt)),
-    direction: Row,
+    ..along_axis(base, vertical, Pt(fold_lane_pt)),
+    direction,
     align_items: Center,
     flex_shrink: 0.0,
     gap: gap(self.metrics.get()),
   })
-  { node, row, strut, room: self.fold_room(sc, node, strut), }
+  { node, row, strut, room: self.fold_room(sc, node, strut, vertical~), }
 }
 
 ///|
@@ -204,13 +226,15 @@ fn Ui::fold_room(
   sc : @signal.Scope,
   node : @signal.NodeHandle,
   parts : @signal.NodeHandle,
+  vertical~ : Bool = false,
 ) -> () -> Float? {
   let rect = self.driver.watch_layout(node)
-  sc.effect(() => self.driver.set_hidden(parts, rect().w <= 0.0) |> ignore)
+  let extent = () => if vertical { rect().h } else { rect().w }
+  sc.effect(() => self.driver.set_hidden(parts, extent() <= 0.0) |> ignore)
   () => {
     let r = rect()
     if r.w > 0.0 || r.h > 0.0 {
-      Some(r.w)
+      Some(extent())
     } else {
       None
     }
@@ -219,10 +243,14 @@ fn Ui::fold_room(
 
 ///|
 /// `width` is that of the row with nothing folded, so that it gets wider again when there is room.
-fn FoldRow::ask(self : FoldRow, width : () -> Float) -> Unit {
+fn FoldRow::ask(
+  self : FoldRow,
+  width : () -> Float,
+  vertical~ : Bool = false,
+) -> Unit {
   self.strut.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_w(Pt(width())),
-    direction: Row,
+    ..along_axis(@engine.LayoutStyle::default(), vertical, Pt(width())),
+    direction: flow_axis(vertical),
     align_items: Start,
     flex_shrink: 1.0,
   })

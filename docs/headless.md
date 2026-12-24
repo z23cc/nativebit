@@ -78,6 +78,16 @@ name.bind(input) |> ignore
 
 单日选择器保留原有的非空回调。传入 `empty` 和 `on_clear` 即可清空，空值时不调用 `selected`。`date_range_picker` 用 `DateRange?`，选第二个端点时按先后排序并提交。两者均可用 `presets` 传入名称和值，由应用计算“今天”等日期。`date_time_picker` 使用 `CalendarDateTime?`，按 Apply 一次提交日期与时间。上下限按整个值比较，只有边界日限制时间。`iso()` 返回不含时区的本地钟面时间 `YYYY-MM-DDTHH:MM:SS`。后两种选择器清空时返回 `None`。三个选择器都可传入 `open` 信号控制浮层。
 
+## 分栏布局
+
+横向两栏用 `Ui::split_pane`。纵向两栏或多栏用 `Ui::panels`，`vertical=true` 从上到下排列。应用用信号保存固定顺序、固定数量的 `Panel` 数组，`on_resize` 写回数组，`on_commit` 在松手时保存。用 `Panel::new(size=180, min=80, max=300)` 指定期望宽度，省略 `size` 共享余量。`fixed=true` 不让出空间，空间不足时保留最小值并裁剪。用 `panel.with_hidden(true)` 隐藏并保留尺寸。窗口变化不会写回。方向键、Page Up/Down、Home、End 调整分隔条，双击恢复初始尺寸。
+
+[导航页示例](../apps/catalog/page_navigation.mbt) 把第二个 `master_detail` 放进第一个的详情区。外层控制文件夹，内层控制邮件，选中值为 `0UL` 时只保留相应列表。外层关闭标题栏，在邮件列表提供返回文件夹的按钮。两层各按自己的可用宽度决定是否并排，窄屏用 Alt+← 从邮件退到列表，再退到文件夹。
+
+在面板内保存 `let rect = ui.driver.watch_layout(panel)`，在子节点的 `bind_layout` 内读 `rect().w` 选择布局。首次测量前宽度为零。让父级决定面板宽度，子节点不反过来改变它，宽度变化时同一帧内只补一次布局。
+
+底部 `Ui::sheet` 传入 `heights=[200, 400, 600]` 后自动显示手柄。初始高度取最接近 `size` 的档位，快划移动一档，慢拖就近停靠。允许外部关闭时，拖出最低档三成即可关闭。列表仍在内容区滚动。
+
 ## 鼠标光标
 
 [SceneDriver::bind_cursor](../packages/nativebit/signal/cursor.mbt) 给一个节点及其内容指定光标。读取函数收到指针在该节点布局坐标里的位置、节点的矩形，以及拖动是否从这个节点开始，返回 `CursorKind`，返回 `None` 则交给外层节点决定。

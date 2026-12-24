@@ -65,14 +65,14 @@
 | Command | 有 | `command_palette` 支持分组、隐藏关键词、禁用与勾选、应用搜索和保留旧结果。注册表用 `CommandRegistry::palette`，见[命令](actions.md) |
 | Callout、Empty state | 有 | `Ui::callout`、`Ui::empty_state` |
 | Skeleton | 有 | `Ui::skeleton`，传入 `motion` 时有流光，看不见时休眠，减少动态效果时静止 |
-| Toast | 有 | `Ui::toast` 显示一条；`Toasts`、`Ui::toast_stack` 支持堆叠、排队、更新、操作和进度，没有退场动画 |
+| Toast | 有 | `Ui::toast` 显示一条；`Toasts`、`Ui::toast_stack` 支持堆叠、排队、更新、操作和进度。`folded=true` 折叠旧通知，悬停或获得焦点时展开并暂停计时。没有退场动画 |
 | Hover card | 有 | `Ui::hover_card`，指针停留或获得焦点后显示，可移入内容 |
-| Sheet、Drawer | 有 | `Ui::sheet`，从四边滑出的模态面板，可拖动关闭 |
+| Sheet、Drawer | 有 | `Ui::sheet`，从四边滑出的模态面板。底部可用 `heights` 指定多档高度，支持拖动、键盘和读屏调整 |
 | Menubar、Menu button | 有 | `Ui::menu_bar`、`Ui::menu_button`，窗口内菜单栏，F10 或 Windows 左 Alt 单键进入，再按一次或按 Escape 恢复原焦点。`MenuItem` 为此多了 `checked` 字段：用 `menu_action` 等函数构造的不受影响，直接写记录字面量的要补上它 |
-| Toolbar | 有 | `Ui::toolbar`，放不下的项目收进菜单；macOS 另有 AppKit 工具栏 |
+| Toolbar | 有 | `Ui::toolbar`，`vertical=true` 纵排，`separator_before` 在项目之前分隔，放不下的项目收进菜单；macOS 另有 AppKit 工具栏 |
 | Breadcrumb、Pagination | 有 | `Ui::breadcrumb`、`Ui::pagination`，放不下时中间层级收进菜单，页码改为“3 / 20” |
 | Title bar、Status bar | 有 | `Ui::title_bar` 自动标记拖动区，避开系统按钮和交互控件。统一标题栏在 Windows 绘制窗口按钮，macOS 保留系统按钮。`Ui::status_bar` 提供底部状态栏 |
-| Nav stack、Master detail | 有 | `Ui::nav_stack`、`Ui::master_detail`，返回时恢复页面状态和焦点 |
+| Nav stack、Master detail | 有 | `Ui::nav_stack`、`Ui::master_detail`，返回时恢复页面状态和焦点。嵌套两层可做三栏，见[分栏布局](headless.md#分栏布局) |
 | Carousel | 有 | `Ui::carousel`，自动播放默认关闭 |
 | Tab strip | 有 | `Ui::tab_strip`，可滚动、可关闭、可重排的标签条 |
 
@@ -82,7 +82,7 @@
 |---|---|---|
 | List、Tree | 有 | `list`、`tree`、`tree_view`，均支持虚拟化，树按首字符循环定位可见层级中的可用项，自动滚入视口 |
 | Lazy list | 有 | [虚拟列表](lists.md)支持固定行高、实测行高、分组吸顶、共用页面滚动和定宽横排。滚动停止后可按固定间距或整页对齐 |
-| Split view、Resizable、Dock | 有 | `split_pane`、`dock/signal` |
+| Split view、Resizable、Dock | 有 | `split_pane` 横向两栏，`panels` 纵横多栏，`dock/signal` 停靠 |
 | Responsive | 有 | `responsive_stack`、`adaptive_columns` |
 | Data table | 有 | `Ui::data_grid` 的 `GridFeatures` 支持固定、隐藏和拖动列，Alt + 左右键调序，多列排序，分组、汇总、范围复制和行内校验。分组和排序由调用方提供显示行 |
 | Table | 有 | `Ui::table` 支持固定、按比例和按内容分配列宽，支持条纹、汇总和行操作 |
@@ -194,7 +194,7 @@ moon run --target native apps/catalog_mac
 | 后代取值 | 有 | [ContextKey 和 Scope::provide](actions.md#派生值与异步加载) 取最近的值，弹层继承声明处的值 |
 | 本地键值存储 | 部分 | 只能存一份界面状态包。没有按名称存取的键值存储 |
 | 网络进度与取消 | 部分 | 请求只能等完成。看不到字节进度，不能按时限取消单个请求 |
-| 容器宽度响应 | 部分 | 能按窗口宽度分支。面板不能问自己的宽度并改样式 |
+| 容器宽度响应 | 有 | `driver.watch_layout(panel)` 读取自身宽度并调整内部布局，见[分栏布局](headless.md#分栏布局) |
 | 独立动画值 | 部分 | 弹簧绑在节点上。不能持有一个动画值绑到多处 |
 | 离屏导出 PNG | 部分 | 能画到位图。没有把位图变成 PNG 字节的接口 |
 | 测试标识与帧预算 | 部分 | 测试只能绑数字键，不能按名称找节点。帧耗时能读到，没有超限即失败的断言 |

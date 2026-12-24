@@ -168,6 +168,7 @@ pub fn Ui::toast_stack(
   sc : @signal.Scope,
   key : UInt64,
   toasts : Toasts,
+  folded~ : Bool = false,
   place~ : ToastPlace = BottomRight,
   width~ : Float = 320.0,
   motion? : @signal.WorkbenchExt,
@@ -200,14 +201,19 @@ pub fn Ui::toast_stack(
     spec,
     (ls, mount) => {
       let column = self.add_box(ls, mount, part_key(key, 0x54535443UL))
+      let hover = self.driver.watch_hover(column)
+      let focus = self.driver.watch_focus(column)
+      let compact = () => folded && !hover() && !focus()
       column.bind_layout(() => {
         ..@engine.LayoutStyle::default().with_w(Pt(fitted())),
         direction: Column,
-        gap: self.metrics.get().space(Sm),
+        gap: if compact() {
+          0
+        } else {
+          self.metrics.get().space(Sm)
+        },
         flex_shrink: 0.0,
       })
-      let hover = self.driver.watch_hover(column)
-      let focus = self.driver.watch_focus(column)
       let paused = ls.memo(() => {
         hover() || focus() || !self.driver.window_active()
       })
@@ -234,6 +240,14 @@ pub fn Ui::toast_stack(
             toasts,
             id,
             paused,
+            () => {
+              if compact() {
+                let ids = visible()
+                ids.length() - 1 - ids.search_by(v => v == id).unwrap_or(0)
+              } else {
+                0
+              }
+            },
             if top {
               -1.0
             } else {
@@ -272,6 +286,7 @@ fn Ui::toast_card(
   toasts : Toasts,
   id : UInt64,
   paused : @signal.Memo[Bool],
+  depth : () -> Int32,
   from : Float,
   motion : @signal.WorkbenchExt?,
 ) -> @signal.NodeHandle {
@@ -289,6 +304,19 @@ fn Ui::toast_card(
   let dismiss = () => toasts.dismiss(id)
   let card = self.new_box(sc, key)
   card.bind_layout(() => {
+    let n = depth()
+    if n > 0 {
+      let inset = Float::from_int(n) * 6
+      return {
+        ..@engine.LayoutStyle::default().with_h(Pt(8)),
+        margin_l: inset,
+        margin_r: inset,
+        flex_shrink: 0,
+        overflow: Clip,
+        pad_t: 8,
+        border_width: 1,
+      }
+    }
     let m = self.metrics.get()
     {
       ..@engine.LayoutStyle::default(),

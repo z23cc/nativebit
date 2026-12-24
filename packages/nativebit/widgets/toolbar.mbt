@@ -8,6 +8,7 @@ pub struct ToolbarItem {
   glyph : String
   priv on_press : () -> Unit
   priv enabled : () -> Bool
+  priv separator_before : Bool
   priv checked : (() -> Bool)?
 }
 
@@ -18,9 +19,10 @@ pub fn ToolbarItem::new(
   on_press : () -> Unit,
   glyph~ : String = "",
   enabled~ : () -> Bool = always,
+  separator_before~ : Bool = false,
   checked? : () -> Bool,
 ) -> ToolbarItem {
-  { key, label, glyph, on_press, enabled, checked, }
+  { key, label, glyph, on_press, enabled, checked, separator_before, }
 }
 
 ///|
@@ -47,7 +49,7 @@ pub fn overflow_count(
 }
 
 ///|
-/// A row of buttons in `groups`, with a line between groups. Items that do not fit the width move,
+/// Groups and `separator_before` place lines. With `vertical`, Up and Down move focus. Overflow moves,
 /// last first, into a "more" menu at the end, and come back when there is room. The toolbar is as
 /// wide as the column it is in, or as wide as all its items in a row, and gives way there; what it
 /// shows never changes the width it asks for. The menu needs a layered root.
@@ -63,6 +65,7 @@ pub fn Ui::toolbar(
   label : String,
   groups : Array[Array[ToolbarItem]],
   enabled~ : () -> Bool = always,
+  vertical~ : Bool = false,
   more_label~ : String = "More",
 ) -> @signal.NodeHandle {
   let items : Array[ToolbarItem] = []
@@ -70,14 +73,15 @@ pub fn Ui::toolbar(
   let opens : Array[Bool] = []
   for group in groups {
     for i, item in group {
-      opens.push(i == 0 && !items.is_empty())
+      opens.push((i == 0 || item.separator_before) && !items.is_empty())
       items.push(item)
     }
   }
   let count = items.length()
-  let fold = self.fold_row(sc, parent, key)
+  let fold = self.fold_row(sc, parent, key, vertical~)
   let { node: root, row, room, .. } = fold
-  roving_horizontal(row) |> ignore
+  (if vertical { roving_vertical(row) } else { roving_horizontal(row) })
+  |> ignore
   self.driver.set_ax_role(root, Some(Toolbar)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
   let widths : Array[() -> Float] = []
@@ -103,14 +107,17 @@ pub fn Ui::toolbar(
   let contents : Array[@signal.NodeHandle] = []
   let on = (item : ToolbarItem) => enabled() && (item.enabled)()
   for i, item in items {
-    let slot = self.fold_slot(sc, part_key(item.key, 0x54424C53UL), () => {
-      i < shown.get()
-    })
+    let slot = self.fold_slot(
+      sc,
+      part_key(item.key, 0x54424C53UL),
+      () => i < shown.get(),
+      vertical~,
+    )
     row.append(slot.node) |> ignore
     widths.push(slot.width)
     contents.push(slot.content)
     if opens[i] {
-      self.toolbar_line(sc, slot.content)
+      self.toolbar_line(sc, slot.content, vertical)
     }
     let checked = () => item.checked is Some(f) && f()
     let node = self.glyph_button(
@@ -143,17 +150,17 @@ pub fn Ui::toolbar(
     focused.push(focus)
     sc.effect(() => if focus() { entry.set_if_changed(i) |> ignore })
   }
-  let more_slot = self.fold_slot(sc, part_key(key, 0x54424D53UL), () => {
-    shown.get() < count
-  })
+  let more_slot = self.fold_slot(
+    sc,
+    part_key(key, 0x54424D53UL),
+    () => shown.get() < count,
+    vertical~,
+  )
   row.append(more_slot.node) |> ignore
-  fold.ask(() => {
-    let mut all : Float = 0.0
-    for i in 0..<count {
-      all = all + widths[i]()
-    }
-    all
-  })
+  let total = () => {
+    widths[:count].fold(init=(0 : Float), (sum, read) => sum + read())
+  }
+  fold.ask(total, vertical~)
   widths.push(more_slot.width)
   let menu_id = part_key(key, 0x54424D4EUL)
   let model = sc.signal(MenuModel::closed())
@@ -215,18 +222,22 @@ fn Ui::toolbar_line(
   self : Ui,
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
+  vertical : Bool,
 ) -> Unit {
   let line = self.add_box(sc, parent, 0UL)
   self.driver.set_ax_role(line, Some(Separator)) |> ignore
   line.bind_layout(() => {
     let m = self.metrics.get()
-    {
-      ..@engine.LayoutStyle::default()
-      .with_w(Pt(1.0))
-      .with_h(Pt(m.control_h() * 0.6)),
-      flex_shrink: 0.0,
-      margin_l: m.space(Xs),
-      margin_r: m.space(Xs),
+    let base = along_axis(@engine.LayoutStyle::default(), vertical, Pt(1))
+    let gap = m.space(Xs)
+    let line = {
+      ..along_axis(base, !vertical, Pt(m.control_h() * 0.6)),
+      flex_shrink: 0,
+    }
+    if vertical {
+      { ..line, margin_t: gap, margin_b: gap, }
+    } else {
+      { ..line, margin_l: gap, margin_r: gap, }
     }
   })
   line.bind_paint(() => {

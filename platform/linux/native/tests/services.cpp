@@ -176,7 +176,11 @@ static void services(int64_t app) {
 
 #include "preferences.h"
 
-int main() {
+#include "files.h"
+
+int main(int argc,char **argv) {
+  if (argc>1 && !strcmp(argv[1],"proc-helper")) return proc_test::helper(argc,argv);
+  files(argv[0]);
   g_set_prgname("NativeBit");
   auto app=nb_host_app_create();
   auto win=nb_host_window_create(app,nullptr,0,320,200);

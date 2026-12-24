@@ -369,8 +369,6 @@ def main():
             subprocess.run(["node", "scripts/test_socket.mjs", Handler.other], cwd=ROOT, check=True, timeout=90)
             check_closes()
         return
-    if LINUX and "--socket-only" in sys.argv:
-        raise SystemExit("Linux WebSockets are not available")
     if not WINDOWS and not LINUX:
         check_link_table()
     name = "win" if WINDOWS else "mac"
@@ -413,8 +411,9 @@ def main():
                         "-subj", "/CN=127.0.0.1", "-keyout", key, "-out", cert], check=True, stderr=subprocess.PIPE)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
-        from tcp_loopback import tcp_check
-        tcp_check(exe, context)
+        if not LINUX:  # no TCP host there yet
+            from tcp_loopback import tcp_check
+            tcp_check(exe, context)
         if "--tcp-only" in sys.argv:
             return
         tls.socket = context.wrap_socket(tls.socket, server_side=True)
@@ -433,9 +432,8 @@ def main():
                 assert Handler.manual_count == 1
                 if "--upload-only" in sys.argv:
                     return
-            if not LINUX:
-                subprocess.run([exe, "--socket", str(server.server_port), str(tls.server_port)], check=True, timeout=45)
-                check_closes()
+            subprocess.run([exe, "--socket", str(server.server_port), str(tls.server_port)], check=True, timeout=45)
+            check_closes()
             if "--socket-only" in sys.argv:
                 return
             (Path(tmp) / (".cache" if LINUX else "Library/Caches")).mkdir(parents=True)

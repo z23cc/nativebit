@@ -76,3 +76,11 @@ fn tcp_checks(addr : Int32) -> Unit {
   require(wait() is Err(Closed), "cancel dial")
   println("TCP_DESKTOP_PASS")
 }
+
+///|
+/// Linux has no TCP host yet, so its executable must not reach this.
+pub fn run_tcp() -> Bool {
+  guard @env.args() is [_, "--tcp", addr] else { return false }
+  tcp_checks(addr.iter().fold(init=0, (p, c) => p * 10 + c.to_int() - 48))
+  true
+}

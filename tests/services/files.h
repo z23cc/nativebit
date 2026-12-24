@@ -103,12 +103,24 @@ static void verify(const P &root) {
 #else
   struct stat info;
   assert(!stat(p.c_str(),&info) && (info.st_mode & 0777)==0751);
+#ifdef __linux__
+  struct rlimit previous;
+  assert(!getrlimit(RLIMIT_FSIZE,&previous));
+  auto small=previous;
+  small.rlim_cur=1;
+  auto handler=signal(SIGXFSZ,SIG_IGN);
+  assert(!setrlimit(RLIMIT_FSIZE,&small));
+#else
   assert(!chflags(p.c_str(),UF_IMMUTABLE));
 #endif
-  // Refuse the commit after the sibling was flushed.
+#endif
+  // A failed write or commit must leave the original untouched.
   assert(Request(u"write",p,{},"new").pull(bus)<0);
 #ifdef _WIN32
   CloseHandle(locked);
+#elif defined(__linux__)
+  assert(!setrlimit(RLIMIT_FSIZE,&previous));
+  signal(SIGXFSZ,handler);
 #else
   assert(!chflags(p.c_str(),0));
 #endif

@@ -283,7 +283,7 @@ fn Suite::run(
 }
 
 ///|
-pub fn run(windows~ : Bool) -> Unit {
+pub fn run(windows~ : Bool, linux~ : Bool = false) -> Unit {
   if @env.args() is [_, "--socket", addr, tls] {
     let bus = @desktop.Desktop::new(f => f())
     let (drain, stop) = bus.attach(1L)
@@ -303,7 +303,7 @@ pub fn run(windows~ : Bool) -> Unit {
         base,
         mode,
         web=false,
-        mac=!windows,
+        mac=!windows && !linux,
       )
       for i in 1..<800 {
         sleep(10000)
@@ -318,15 +318,11 @@ pub fn run(windows~ : Bool) -> Unit {
     println("SOCKET_DESKTOP_PASS")
     return
   }
-  if @env.args() is [_, "--tcp", addr] {
-    tcp_checks(addr.iter().fold(init=0, (p, c) => p * 10 + c.to_int() - 48))
-    return
-  }
-  run_http(windowed=windows)
+  run_http(windowed=windows || linux)
 }
 
 ///|
-pub fn run_http(windowed~ : Bool) -> Unit {
+fn run_http(windowed~ : Bool) -> Unit {
   require(redirect_rules() == 1, "redirect policy")
   if @env.args() is [_, "--upload", addr] {
     require(boundary() == 1, "boundary spanning blocks")

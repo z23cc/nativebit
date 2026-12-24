@@ -1,6 +1,6 @@
 # Local terminal
 
-NativeBit provides a reusable terminal screen model and a desktop pseudo-terminal (macOS PTY or Windows ConPTY). The PTY starts an interactive local shell for a developer tool. The renderer and window lifecycle belong to the application.
+NativeBit provides a reusable terminal screen model and a desktop pseudo-terminal (macOS/Linux PTY or Windows ConPTY). The PTY starts an interactive local shell for a developer tool. The renderer and window lifecycle belong to the application.
 
 ## Run the macOS demo
 

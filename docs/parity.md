@@ -113,7 +113,7 @@
 |---|---|---|
 | Code editor | 有 | `code_editor`，含随内容增高、自定义语言、行间视图、花括号和应用指定的折叠范围、多光标、[列选择](editor.md#列选择)、补全、[代码片段](editor.md#代码片段)、[行内建议与类型提示](editor.md#行内建议与提示)、诊断、悬停卡片、定义跳转和操作菜单。没有拼写检查 |
 | Find bar | 有 | 编辑器查找与替换，[文本视图](text-view.md#在正文中查找)和日志查找与定位，支持忽略大小写、全词和正则 |
-| Terminal | 有 | [交互终端](terminal.md#交互终端)、macOS PTY、Windows ConPTY、只读输出、输入法、键鼠报告、有界带样式历史、备用屏幕、宽字符、滚动区域与 Studio 终端 |
+| Terminal | 有 | [交互终端](terminal.md#交互终端)、macOS/Linux PTY、Windows ConPTY、只读输出、输入法、键鼠报告、有界带样式历史、备用屏幕、宽字符、滚动区域与 Studio 终端 |
 | 图片文字层 | 有 | [定位文字](text.md) 通过 `Ui::positioned_text` 覆盖扫描件，支持旋转、缩放、选择、复制、行内查找和按阅读顺序朗读 |
 | 段落断行 | 有 | [段落换行](text.md) 支持贪心、标题均衡、两端对齐和按整段代价断行。`ParagraphFlow` 增加 `Pretty`、`PrettyJustify`，穷举匹配需补齐 |
 | 字重、斜体、字体族、下划线 | 有 | `Ui::rich_text`、`TextRun`，另有背景、删除线、字号倍数和行内链接，见[文本样式](text.md)。Web 端含双向控制字符的段落按单一方向近似排布。`Ui::styled_text` 配合 `inline_control` 在行内放置控件。片段不能隐藏并保留占位 |
@@ -228,7 +228,7 @@ moon run --target native apps/catalog_mac
 | 键盘布局 | 有 | [桌面与 Web](system.md#设备状态)的无修饰键位和布局变化，Web 取决于浏览器支持 |
 | 应用级快捷键表 | 有 | [CommandRegistry](actions.md#应用级快捷键表) 按作用域列出命令，支持搜索、录制、冲突查询、用户改绑与导入导出、两键序列及后续键提示。浏览器保留的组合键除外 |
 | 后代取值 | 有 | [ContextKey 和 Scope::provide](actions.md#派生值与异步加载) 取最近的值，弹层继承声明处的值 |
-| [WebSocket](phase7.md#websocket) | 有 | macOS、Windows 和 Web 支持文本与二进制消息、子协议、收发限额和关闭原因。只有桌面可加握手头 |
+| [WebSocket](phase7.md#websocket) | 有 | macOS、Windows、Linux 和 Web 支持文本与二进制消息、子协议、收发限额和关闭原因。只有桌面可加握手头 |
 | 网络进度与取消 | 有 | [macOS](phase7.md#macos)、[Windows](phase7.md#windows) 和 [Web](phase7.md#web) 共用字节流、下载进度、限时、取消和 [SSE](phase7.md#服务器发送事件sse)。三端支持[文件、切片和表单上传](phase7.md#文件上传)，桌面还报告已上传字节和总量 |
 | 容器宽度响应 | 有 | `driver.watch_layout(panel)` 读取自身宽度并调整内部布局，见[分栏布局](headless.md#分栏布局) |
 | 独立动画值 | 有 | [MotionValue](animation.md) 可绑定多个数值和颜色属性，支持弹簧、定时缓动、延迟、有界滑行和结束回调 |

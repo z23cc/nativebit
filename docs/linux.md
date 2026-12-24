@@ -4,7 +4,7 @@ x86_64 的 Wayland 和 X11 共用 GTK 4.14 或更高版本、EGL 和 OpenGL ES 3
 
 | 系统 | 运行包（含 Mesa 软件驱动） | 编译另装 |
 | --- | --- | --- |
-| Ubuntu 24.04 | `libgtk-4-1 libsecret-1-0 libsoup-3.0-0 glib-networking libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri` | `build-essential pkg-config libgtk-4-dev libsecret-1-dev libsoup-3.0-dev libegl-dev libgles-dev` |
+| Ubuntu 24.04 | `libgtk-4-1 libsecret-1-0 libsoup-3.0-0 glib-networking ca-certificates libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri` | `build-essential pkg-config libgtk-4-dev libsecret-1-dev libsoup-3.0-dev libegl-dev libgles-dev` |
 | Fedora | `gtk4 libsecret libsoup3 glib-networking libglvnd-egl libglvnd-gles mesa-libEGL mesa-dri-drivers` | `gcc-c++ pkgconf-pkg-config gtk4-devel libsecret-devel libsoup3-devel libglvnd-devel` |
 | Arch | `gtk4 libsecret libsoup3 glib-networking libglvnd mesa` | `base-devel` |
 
@@ -38,6 +38,8 @@ tar -xzf ../examples.tar.gz -C ..
 
 - 窗口使用 GTK 装饰。Wayland 无法自由定位顶层窗口，不提供不激活的辅助面板或系统菜单栏。暂不支持音视频播放、嵌入原生视图、自动更新和系统文件关联，不需要 GStreamer。应用图标注册和发行版安装包由分发方处理。
 - GdkPixbuf 在线程池中解码 PNG、JPEG、GIF 和系统支持的 WebP，按 JPEG 的 EXIF 方向旋转。Ubuntu 的 WebP 加载器是 `webp-pixbuf-loader`。GIF 的局部帧由系统合成，未验证 APNG、动态 WebP 或 AVIF。符号图标从当前 GTK 主题读取，缺失时沿用矢量回退。可安装 Adwaita 主题和 SVG 加载器。
+- 文件读写、复制和分页枚举在同一后台队列执行。数据、缓存和临时目录分别用 GLib 的用户数据目录、缓存目录和运行目录，后接应用标识。递归监听用 inotify，每个子目录占一个系统监听名额，不跟进符号链接。目录改名、增删或事件溢出后重新登记并请求扫描。系统名额不足时监听会失败。
+- 子进程使用独立进程组，主动脱离组的后代无法一并终止。交互终端用系统的 `/bin/sh` 和 POSIX PTY。WebSocket 使用 GIO 和系统 TLS，按条读取，不协商压缩，不跟随跳转。握手响应头上限为 64 KiB。
 - HTTP 和 SSE 使用 libsoup 3，在 GTK 主循环中异步收发。程序没有使用 HTTP 时不会链接这个适配器。图片缓存遵循 `XDG_CACHE_HOME`（默认 `~/.cache`），Explorer 偏好保存在 `XDG_CONFIG_HOME`（默认 `~/.config`）下的 `nativebit-explorer`。
 - 对话框使用 GTK 和可用的桌面门户。通知、托盘、无障碍和密钥需要会话 D-Bus 及对应服务。托盘要求 StatusNotifierWatcher，GNOME 可使用 AppIndicator 扩展。密钥使用 libsecret 和 Secret Service（如 GNOME Keyring），同步调用可能等待解锁。没有对应服务时需处理不可用的结果。
 - GTK 通过 AT-SPI 暴露文本、范围、焦点和动作。GTK 4.14 的文本坐标及设置选区能力有限。已在私有会话验证 Orca 生成的朗读文本，未验证语音输出。

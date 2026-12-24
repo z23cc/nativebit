@@ -1,4 +1,4 @@
 ///|
 fn main {
-  @http_desktop.run_http(windowed=true)
+  @http_desktop.run(windows=false, linux=true)
 }

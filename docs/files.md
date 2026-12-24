@@ -8,11 +8,11 @@ let stop = files.read(scope, path, done, offset=4096L, length=1024, max_bytes=10
 
 - 每项调用返回取消函数。一次性操作按提交顺序在后台执行，结果由主线程派发。参数错误可以当场返回。调用取消函数或释放 scope 后，已投递的回调也不执行。已开始的系统修改可能完成。所有接口拒绝空路径和 NUL。
 - `read` 默认读到结尾，`offset` 为字节偏移，给出 `length` 时至多读取这么多字节，遇到结尾返回短数据。整读、写入和 `copy` 受 `max_bytes` 限制，超出报告 `Limit`。内容为原始字节。
-- `write` 默认跟随指向已有文件的链接，在目标旁写临时文件，刷盘后原子替换。macOS 保留目标模式，Windows 用 ReplaceFileW 保留访问控制和文件属性。`append=true` 直接追加，不提供整文件替换保证。OPFS 在可写流关闭时提交。
+- `write` 默认跟随指向已有文件的链接，在目标旁写临时文件，刷盘后原子替换。macOS 和 Linux 保留目标模式，Windows 用 ReplaceFileW 保留访问控制和文件属性。`append=true` 直接追加，不提供整文件替换保证。OPFS 在可写流关闭时提交。
 - `info` 返回类型、字节数和修改时间（Unix 毫秒，未知为 0）。`mkdir` 创建一层目录，`rename` 移动条目，`remove` 删除一个文件、链接本身或空目录。回收使用 `Links.trash`。Web 优先用句柄的 `move`。不支持时，在新位置复制整个条目后再从叶子起逐个删除源，限 4096 个条目，目标已存在则返回 `Exists`。这一路径不保证原子性，中断可能留下两份数据。支持 Web Locks 时同应用各页的文件修改串行执行。移动期间不要绕过接口另写同一条目。
 - `folder(scope, Data, done)` 创建并返回应用数据目录，桌面端可直接传给 `@store.open(directory)`。`Cache` 和 `Temporary` 分别用于可重建的数据和临时文件。Web 三者都在本应用的 OPFS 空间内。
-- `list(scope, path, done, count=100, max_bytes=65536)` 保持同一个枚举句柄。每次回调收到一页，`page.next` 为 `Some(next)` 时调用一次 `next()` 继续，`None` 表示结束。提前停止要取消以关闭句柄。每页最多 count 个条目，文件名 UTF-8 总字节数超过预算则报告 `Limit`。每页反映系统当时给出的条目，目录变化时应重新枚举。可选的 `below` 供 Studio 在 macOS 逐层拒绝子目录链接，Windows 不支持这个参数。
-- `watch(scope, path, on_change)` 注册后先回报 `Rescan`。FSEvents 或 ReadDirectoryChangesW 把创建、修改、移动和删除合并为 `Paths` 提示。名称可能缺失或重复，不要用来重建操作历史。溢出或通知积压时 `Rescan` 要求重新检查整个目录。Web 递归监听 OPFS，`Paths` 含监听目录前缀。没有 `FileSystemObserver` 时每 500 毫秒比较路径、文件大小和修改时间，可能漏掉间隔内的短暂变化或同时间戳的等长改写。超过 4096 项或路径总长超过 1048576 个 UTF-16 单元时，每两秒提示 `Rescan`。
+- `list(scope, path, done, count=100, max_bytes=65536)` 保持同一个枚举句柄。每次回调收到一页，`page.next` 为 `Some(next)` 时调用一次 `next()` 继续，`None` 表示结束。提前停止要取消以关闭句柄。每页最多 count 个条目，文件名 UTF-8 总字节数超过预算则报告 `Limit`。每页反映系统当时给出的条目，目录变化时应重新枚举。可选的 `below` 在 macOS 和 Linux 逐层拒绝子目录链接，Windows 不支持这个参数。
+- `watch(scope, path, on_change)` 注册后先回报 `Rescan`。FSEvents、ReadDirectoryChangesW 或 [Linux inotify](linux.md) 把创建、修改、移动和删除合并为 `Paths` 提示。名称可能缺失或重复，不要用来重建操作历史。溢出或通知积压时 `Rescan` 要求重新检查整个目录。Web 递归监听 OPFS，`Paths` 含监听目录前缀。没有 `FileSystemObserver` 时每 500 毫秒比较路径、文件大小和修改时间，可能漏掉间隔内的短暂变化或同时间戳的等长改写。超过 4096 项或路径总长超过 1048576 个 UTF-16 单元时，每两秒提示 `Rescan`。
 - `@files.fake` 把每次请求的编号、参数和回调交给测试。列表下一页和监听复用编号。见 [files_test.mbt](../packages/nativebit/services/files/files_test.mbt)。
 
 ## Studio 目录树

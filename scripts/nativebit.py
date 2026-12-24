@@ -451,7 +451,10 @@ def build_linux_http(work: Path) -> Path:
     flags = subprocess.check_output(["pkg-config", "--cflags", "libsoup-3.0"], text=True)
     subprocess.run([os.getenv("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror",
                     *shlex.split(flags), "-c", SDK / "platform/linux/native/nb_http.c", "-o", obj], check=True)
-    subprocess.run(["ar", "rcs", archive, obj], check=True)
+    ws = archive.with_name("nb_socket.o")
+    subprocess.run([os.getenv("CXX", "g++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+                    *shlex.split(flags), "-c", SDK / "platform/linux/native/nb_socket.cpp", "-o", ws], check=True)
+    subprocess.run(["ar", "rcs", archive, obj, ws], check=True)
     return archive
 
 

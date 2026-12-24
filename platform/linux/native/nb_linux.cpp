@@ -651,6 +651,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 #include "nb_text.inc"
 #include "nb_outline.inc"
 #include "nb_services.inc"
+#include "nb_files.inc"
 #include "nb_preferences.inc"
 #include "nb_tray.inc"
 #include "nb_dialog.inc"

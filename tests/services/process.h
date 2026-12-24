@@ -194,6 +194,11 @@ static void verify(const fs::path &exe, const fs::path &dir) {
 #ifdef _WIN32
   assert(WaitForSingleObject(h,3000) == WAIT_OBJECT_0);
   CloseHandle(h);
+#elif defined(__linux__)
+  // The Linux test executable adopts the orphan so this also works under a non-reaping PID 1.
+  int status;
+  for (int n=0;n<3000 && waitpid(pid,&status,WNOHANG)==0;++n) std::this_thread::sleep_for(1ms);
+  assert(kill(pid,0) != 0 && WIFSIGNALED(status));
 #else
   for (int n=0; n<3000 && kill(pid,0)==0; ++n) std::this_thread::sleep_for(1ms);
   assert(kill(pid,0) != 0);

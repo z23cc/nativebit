@@ -7,6 +7,9 @@ static Path folder(const Text &kind, const Text &app) {
   Path p(raw);
   CoTaskMemFree(raw);
   return p / app / kind;
+#elif defined(__linux__)
+  if (kind == u"tmp") return Path(g_get_user_runtime_dir()) / app;
+  return Path(kind == u"data" ? g_get_user_data_dir() : g_get_user_cache_dir()) / app;
 #else
   NSString *root = kind == u"tmp" ? NSTemporaryDirectory() :
     NSSearchPathForDirectoriesInDomains(kind == u"data" ? NSApplicationSupportDirectory : NSCachesDirectory,

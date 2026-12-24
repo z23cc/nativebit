@@ -262,5 +262,5 @@ Web 在安全上下文中接入 `./js/panels.mjs` 的 `connectPanels(ctx, resolv
 `child.write(bytes)` 一次接受 1 到 65536 字节，返回是否入队，等 `Writable`
 再写。写入失败收到 `InputClosed`。`child.close_stdin()` 在已接受的输入写完后关闭管道。
 `child.kill()` 终止进程树，仍会收到结束事件。作用域或桌面服务关闭时终止并取消回调。
-macOS 使用独立进程组（信号退出码为负信号值），Windows 使用作业对象。
+macOS 和 Linux 使用独立进程组（信号退出码为负信号值），Windows 使用作业对象。
 主进程退出时一并清理仍在组内的后代。主动脱离进程组的程序不受此约束。

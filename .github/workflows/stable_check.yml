@@ -113,6 +113,9 @@ jobs:
           LC_CTYPE=C.UTF-8 CXX=/usr/lib/ccache/g++ sh scripts/test_linux_host.sh
           python3 -B scripts/test_http_desktop.py
           sh scripts/test_linux_images.sh _build/linux
+          moon test --target native --deny-warn packages/nativebit/platform/macos/pty
+          g++ -O2 -Wall -Wextra -Werror -std=c++17 platform/linux/native/tests/socket.cpp _build/linux/host.o _build/linux/libnb_http.a $(pkg-config --cflags --libs gtk4 pangofc libsecret-1 libsoup-3.0) -lEGL -lGLESv2 -o _build/linux/socket
+          python3 -B scripts/test_linux_socket.py _build/linux/socket
           # Reuse the test object for each external project in the CLI suite.
           printf '%s\n' '#!/bin/sh' 'export LC_CTYPE=C.UTF-8' 'exec ccache g++ -Wall -Wextra -Werror -DNB_LINUX_TEST "$@"' > "$RUNNER_TEMP/nb-cxx"
           chmod +x "$RUNNER_TEMP/nb-cxx"

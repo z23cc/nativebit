@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #ifndef _WIN32
 #include <errno.h>
 #include <fcntl.h>
@@ -10,7 +13,11 @@
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <pty.h>
+#else
 #include <util.h>
+#endif
 
 enum { transfer_limit = 16384 };
 
@@ -67,6 +74,9 @@ static void close_session(void *payload) {
 
 static void run_shell(char *home, int fd_limit) {
   // After fork, stay within async-signal-safe operations until exec.
+#ifdef __linux__
+  if (close_range(3, ~0U, 0) < 0)
+#endif
   for (int fd = STDERR_FILENO + 1; fd < fd_limit; ++fd) close(fd);
   struct sigaction action = { .sa_handler = SIG_DFL };
   sigemptyset(&action.sa_mask);
@@ -77,13 +87,19 @@ static void run_shell(char *home, int fd_limit) {
 
   char *const args[] = { "sh", "-i", NULL };
   char *const env[] = {
-    "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "TERM=ansi", "LANG=en_US.UTF-8",
+    "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "TERM=ansi",
+#ifdef __linux__
+    "LANG=C.UTF-8",
+#else
+    "LANG=en_US.UTF-8",
+#endif
     "ENV=/dev/null", "INPUTRC=/dev/null", "HISTFILE=/dev/null", "PS1=$ ",
     home, NULL,
   };
   execve("/bin/sh", args, env);
   const char message[] = "Could not execute /bin/sh\r\n";
-  (void)write(STDERR_FILENO, message, sizeof(message) - 1);
+  ssize_t ignored = write(STDERR_FILENO, message, sizeof(message) - 1);
+  (void)ignored;
   _exit(127);
 }
 

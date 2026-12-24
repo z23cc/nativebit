@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The counter template under `nativebit dev --target web` keeps its count
-across the reload that follows a source edit (sessionStorage state), driven
+across the reload that follows a source edit (localStorage state), driven
 in headless Chrome through the page's accessibility mirror."""
 
 import json

@@ -26,7 +26,9 @@ pub fn provide_dev_state(
 /// applies the saved text once, `save` is compared at most once every
 /// 500 ms and written when changed, on a driver timer whose deadline
 /// wakes an idle page or window per interval. Without a store nothing
-/// is called. State above the store's limit is not kept; one line says so.
+/// is called and no deadline stays pending after the first tick. A
+/// state the store refuses (too large is one cause) is not kept; one
+/// printed line says so.
 pub fn keep_dev_state(
   driver : @signal.SceneDriver,
   save : () -> String,
@@ -52,7 +54,9 @@ pub fn keep_dev_state(
             _ =>
               if !dev_reported.val {
                 dev_reported.val = true
-                (dev_report.val)("nativebit dev: state is too large to keep")
+                (dev_report.val)(
+                  "nativebit dev: could not save the app state (it may be too large)",
+                )
               }
           }
         }
@@ -63,7 +67,7 @@ pub fn keep_dev_state(
   let slot : Ref[@signal.Timer?] = Ref(None)
   let timer = driver.timer(driver.root_scope(), () => {
     tick()
-    if slot.val is Some(t) {
+    if slot.val is Some(t) && dev_store.val is Some(_) {
       t.start(500)
     }
   })

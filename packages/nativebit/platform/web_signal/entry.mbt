@@ -211,8 +211,6 @@ pub fn[A] SignalWebEntry::step(
 }
 
 ///|
-
-///|
 /// Milliseconds until the driver's next deadline (negative: none).
 pub fn[A] SignalWebEntry::wait_ms(
   self : SignalWebEntry[A],

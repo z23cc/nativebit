@@ -19,7 +19,7 @@ python3 -B NativeBitSDK/scripts/nativebit.py run Counter --target web
 ## 升级与回退
 
 1. 保存 0.1.0 的应用源码、`nativebit.lock`、SDK ZIP 与工具链版本。用原 SDK 运行 `check PROJECT --locked`，确认可复建。在独立目录试用候选版。
-2. 在应用副本的 `moon.mod` 中将 `"z23cc/nativebit@0.1.0"` 改为 `"z23cc/nativebit@0.2.0-rc.1"`。保留应用自己的 `version`。如有自定义平台入口，生成同类模板进行比较。旧 Elm 项目先完成 [Signal 迁移](README.md#升级到-signal)。自行写出 `Palette` 全部字段的主题要补上 `success`、`warning`、`info`，以 `..Palette::light()` 展开的写法不受影响。逐一匹配 `ControlVariant` 的代码要处理新增的 `Soft`。
+2. 在应用副本的 `moon.mod` 中将 `"z23cc/nativebit@0.1.0"` 改为 `"z23cc/nativebit@0.2.0-rc.1"`。保留应用自己的 `version`。如有自定义平台入口，生成同类模板进行比较。旧 Elm 项目先完成 [Signal 迁移](README.md#升级到-signal)。自行写出 `Palette` 全部字段的主题要补上 `success`、`warning`、`info`，以 `..Palette::light()` 展开的写法不受影响。逐一匹配 `ControlVariant` 的代码要处理新增的 `Soft`。`Svg::render` 不再返回 `Bool`，超过上限时抛出 `SvgError`。`SvgError::Limit` 多带一段说明原因的文字。
 3. 用候选版执行下列命令。旧锁与新 SDK 不符时普通检查会警告，`--locked` 会拒绝。确认共享测试和目标应用正常后才执行最后两行。只有 `pin` 会更新锁文件。
 
 ```sh

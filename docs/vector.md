@@ -43,12 +43,12 @@ svg.render(canvas, { x: 0, y: 0, w: 24, h: 24 }, ink)
 ### 支持的内容
 
 - 结构：基本图形、路径、组、`use`、`symbol`、嵌套 `svg`、`switch`、实体、CDATA 和命名空间。
-- 样式：`<style>` 样式表、`style` 属性和展示属性。选择器支持类型、类、id、属性、后代、子元素和 `:first-child`，按优先级和 `!important` 层叠。长度可用 px、pt、pc、mm、cm、in、em、ex 和百分比。
+- 样式：`<style>` 样式表、`style` 属性和展示属性。选择器支持类型、类、id、属性、后代、子元素和 `:first-child`，按优先级和 `!important` 层叠。CSS 里的 `width`、`height` 等几何属性同样生效，无效的声明不会覆盖有效的值。`media` 只区分屏幕与其他介质，不计算宽度等条件。长度可用 px、pt、pc、mm、cm、in、em、ex 和百分比。
 - 填充与描边：线性和径向渐变、`pattern`、`marker`、`paint-order`、虚线、`vector-effect: non-scaling-stroke`、`context-fill` 和 `context-stroke`。
 - 合成：`clip-path`、`mask`（亮度或 alpha）、`opacity`、`mix-blend-mode`、`isolation`。
 - 滤镜：`feGaussianBlur`、`feOffset`、`feFlood`、`feColorMatrix`、`feComponentTransfer`、`feBlend`、`feComposite`、`feMerge`、`feDropShadow`、`feMorphology`。默认在线性光中计算。
 
-文件用到但没有画出的元素和属性列在 `svg.unsupported`，例如 `text`、`feTurbulence` 或 `filter: blur(2px)`。滤镜含有不支持的步骤时整个滤镜不生效，元素照常画出。
+文件用到但没有画出的元素和属性列在 `svg.unsupported`，例如 `text`、`feTurbulence` 或 `filter: blur(2px)`。滤镜含有不支持的步骤或输入时整个滤镜不生效，元素照常画出。下列内容也会列出：外部的填充引用（改用后备颜色）、`BackgroundImage` 和 `FillPaint` 一类的滤镜输入、`edgeMode` 的非默认值、带条件的 `media`、`var()` 和不支持的选择器。
 
 ### 图片与安全
 
@@ -64,7 +64,7 @@ for picture in svg.pictures {
 
 ### 分段绘制与上限
 
-大图可以分几帧画完。`step` 大约每半毫秒问一次是否该停，返回 true 表示已经画完。画完之前不要在同一画布上画别的内容。
+大图可以分几帧画完。一万个点的折线、虚线或标记也会分成许多小段。`step` 大约每半毫秒问一次是否该停，返回 true 表示已经画完。画完之前不要在同一画布上画别的内容。中途放弃的任务直接丢弃即可，画布清空后照常使用。
 
 ```moonbit
 let job = svg.start(canvas, dst, ink)
@@ -77,9 +77,10 @@ while !job.step(() => out_of_time()) {
 
 ### 已知差异
 
-- `symbol` 里的百分比不参考 `use` 给出的宽高。
-- 径向渐变的焦点在圆外时会被移到圆内。
+- `clip-path` 或视口的边缘落在像素中间时，多个子元素先合成再裁剪，下层不会从接缝透出。Chromium 对溢出裁剪逐个计算覆盖率。
+- 文件用到 `mix-blend-mode` 时视口裁剪不合成图层，混合才能看到下面的内容。
 - 旋转或倾斜的元素先在自身坐标轴上计算滤镜，再转到画面上，边缘会略微变软。
+- 模糊的耗时随面积增长。在 M 系列 Mac 上，1600 × 1200 的图层做 `stdDeviation` 为 8 的模糊约 111 ms，分段绘制时每段不超过几毫秒。
 
 `python3 -B scripts/check_svg_suite.py` 把结果与 resvg 测试集的参考图比较，见[对照测试](../tests/svg_suite/README.md)。
 

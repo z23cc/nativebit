@@ -6,10 +6,13 @@ test "each window removes exactly its own listener" {
   source.watch(a) |> ignore
   source.watch(b) |> ignore
   assert_eq(source.listeners.length(), 2)
+  assert_eq(source.readers.length(), 2)
   b.dispose()
   assert_eq(source.listeners.length(), 1)
+  assert_eq(source.readers.length(), 1)
   a.dispose()
   assert_eq(source.listeners.length(), 0)
+  assert_eq(source.readers.length(), 0)
 }
 
 ///|

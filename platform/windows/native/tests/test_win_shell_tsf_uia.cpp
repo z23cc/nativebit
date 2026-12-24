@@ -411,6 +411,8 @@ void test_retry_geometry(int64_t app) {
 }
 
 // --- (4) UIA provider / NBAX validation / stale wrappers / actions / hysteresis -----------------
+void check_uia_packed_id(IUnknown *provider, uint64_t expected);
+
 void test_uia(int64_t app) {
   const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
   CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
@@ -450,6 +452,7 @@ void test_uia(int64_t app) {
   std::vector<AxNodeSpec> ext = good;
   ext[2].vmode = 3;
   ext[2].total_cu = 4;
+  ext.push_back({0x13,1,2,0,0,0,0,5 | NB_AX_NODE_NAMED,u"Pin",u"",0,0});
   CHECK(publish(w, build_ax(3, 2, ext)) == 1);
 
   IRawElementProviderFragmentRoot *root = nb_win_uia_test_root(ctx(w));
@@ -476,6 +479,24 @@ void test_uia(int64_t app) {
   SAFEARRAY *rid = nullptr;
   CHECK(SUCCEEDED(button->GetRuntimeId(&rid)) && rid != nullptr);
   SafeArrayDestroy(rid);
+  IRawElementProviderFragment *hit = nullptr;
+  CHECK(root->ElementProviderFromPoint(20, 20, &hit) == S_OK && hit);
+  check_uia_packed_id(hit, 0x11);
+  hit->Release();
+  IRawElementProviderFragment *pin = nullptr;
+  CHECK(button->Navigate(NavigateDirection_FirstChild, &pin)==S_OK && pin);
+  IInvokeProvider *pin_action = nullptr;
+  CHECK(pin->QueryInterface(__uuidof(IInvokeProvider), reinterpret_cast<void **>(&pin_action))==S_OK);
+  CHECK(pin_action->Invoke()==S_OK);
+  auto events = poll_all(app);
+  CHECK(events.size()==1);
+  uint32_t detail[3]{};
+  uint64_t target = 0;
+  int32_t pin_bytes = 0;
+  uint8_t empty[1]{};
+  CHECK(nb_host_take_ax_action(app,events[0].e.payload_handle,detail,&target,empty,1,&pin_bytes)==1);
+  CHECK(target==0x13 && detail[0]==NB_AX_ACTION_PRESS);
+  nb_host_ack_barrier(app,events[0].e.barrier_serial);
   CHECK(SUCCEEDED(invoke->Invoke()));
   CHECK(SUCCEEDED(value->SetValue(L"hi")));
   std::vector<Polled> v = poll_all(app);
@@ -496,6 +517,9 @@ void test_uia(int64_t app) {
   std::vector<AxNodeSpec> fewer = {good[0], good[2]};
   CHECK(publish(w, build_ax(4, 1, fewer)) == 1);
   CHECK(invoke->Invoke() == kElementNotAvailable);
+  CHECK(pin_action->Invoke() == kElementNotAvailable);
+  pin_action->Release();
+  pin->Release();
   CHECK(nb_win_uia_test_notification_count(ctx(w)) >= 1);
 
   // 30 s hysteresis: invalidation only after 30 s without any UIA query.
@@ -1851,19 +1875,20 @@ void test_uia_v5(int64_t app) {
   check_valid(field_provider, true);
   for (bool tip : {false, true}) {
     auto hinted = legacy_field;
-    hinted.flags |= NB_AX_NODE_PLACEHOLDER;
+    hinted.flags |= NB_AX_NODE_PLACEHOLDER | NB_AX_NODE_SHORTCUT;
     std::vector<AxNodeSpec> nodes{hinted};
     if (tip) nodes.push_back(legacy_hint);
     auto packet = build_ax(++rev, -1, nodes);
     NbAxHeader h{};
     std::memcpy(&h, packet.data(), sizeof(h));
     // A separate slice of the pool, "mail" inside "Email".
-    packet.insert(packet.begin() + h.str_pool_off, {2,0,0,0,4,0,0,0});
-    h.str_pool_off += 8;
-    h.total_bytes += 8;
+    packet.insert(packet.begin() + h.str_pool_off, {2,0,0,0,4,0,0,0,0,0,0,0,1,0,0,0});
+    h.str_pool_off += 16;
+    h.total_bytes += 16;
     std::memcpy(packet.data(), &h, sizeof(h));
     CHECK(publish(w, packet) == 1);
     check_text(field_provider, UIA_NamePropertyId, L"Email");
+    check_text(field_provider, UIA_AcceleratorKeyPropertyId, L"E");
     check_text(field_provider, UIA_HelpTextPropertyId, tip ? L"Old hint" : L"mail");
   }
   CHECK(publish(w, build_ax(++rev, -1, {legacy_field, legacy_hint}, NB_AX_VERSION_V7)) == 1);

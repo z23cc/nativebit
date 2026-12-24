@@ -178,6 +178,25 @@ Web 入口使用 `platform/web_services/notify` 的 notifications() 和上节的
 
 进度和请求注意无须通知授权。macOS 角标是否显示取决于系统通知设置中该应用的“标记”开关。显式调用 Request 时会一并请求提醒和角标权限。桌面在 services 钩子中用 `platform/services/indicators` 的 `indicators(h)` 创建，多窗口的 Windows 应指定 window，窗口显示后再调用。Web 由 `./js/indicators.mjs` 导入 connectIndicators，传 `setup: connectIndicators`，再调用 `platform/web_services/indicators` 的 indicators()。badge 接受非负数，0 清除。progress 接受 Some(0) 到 Some(100)，None 清除。attention 传 true 请求，false 取消。每个应用创建一份，宿主销毁前调用 close 清除。
 
+## 读屏状态与节点动作
+
+下节的窗口偏好另有只读值 `prefs.screen_reader.get()`。macOS 跟随 VoiceOver，Windows 读取 `SPI_GETSCREENREADER`，Linux 订阅会话总线的 `org.a11y.Status.ScreenReaderEnabled`。系统报告开启或关闭时分别为 `Some(true)` 和 `Some(false)`。Web、尚无初值或系统不提供状态时为 `None`。第三方读屏器可能不更新系统标志。始终提供无障碍信息，勿按此值隐藏操作。测试用 `source.publish_reader(Some(true))`。
+
+给节点注册一次动作列表，名称取自应用译文。例如：
+
+```moonbit
+driver.on_ax_actions(row, () => [
+  @signal.AxAction::new(1UL, pin_label(), pin),
+  @signal.AxAction::new(2UL, archive_label(), archive),
+]) |> ignore
+```
+
+同一节点内用固定编号表示同一动作，排序和翻译可变。超过 16 项、名称为空或编号重复时整组不发布。执行时再次检查节点、记录和动作，已撤销的请求不能触发替代动作。看板卡片以目标列和位置命名上移、下移和移入下一列的操作。
+
+macOS 显示为 VoiceOver 自定操作。Windows 的 [UIA Invoke](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementinginvoke) 每个控件只提供一个操作，因此将每项发布为可单独导航并调用的子按钮。Linux 使用带 AT-SPI Action 的按钮，Web 将同级按钮放在控件之后，以免浏览器合并控件内部的语义。这些按钮不增加 Tab 停靠点。
+
+注册 `on_keys` 或 `on_action` 的本地按键后调用一次 `ui.expose_shortcuts(node)`。它从绑定中读取可表示的单个组合键，响应改绑，禁用时不发布。快捷键与控件名称分开，分别对应 AXKeyShortcuts、UIA AcceleratorKey、[GTK KeyShortcuts](https://docs.gtk.org/gtk4/enum.AccessibleProperty.html) 对应的 AT-SPI 键绑定和 Web 的 `aria-keyshortcuts`。不推断应用级多段序列。
+
 ## 窗口偏好
 
 导入 `z23cc/nativebit/services/settings`。每个宿主提供一个 `Source`，用 `source.snapshot()` 读取当前值，`source.changes()` 只发送变化后的完整快照。每个窗口挂载时调用一次 `let prefs = source.watch(sc)`，作用域销毁时自动退订。七个只读信号同时更新，应用自己决定哪些跟随系统。

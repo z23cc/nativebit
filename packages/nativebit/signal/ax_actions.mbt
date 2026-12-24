@@ -334,6 +334,10 @@ fn SceneDriver::ax_stands(self : SceneDriver, request : AxRequest) -> Bool {
     self.ax_binding(id) == request.offer.binding else {
     return false
   }
+  if self.ax_notes.get(request.id) is Some({ named: Some(live), .. }) &&
+    !self.graph.untrack(live) {
+    return false
+  }
   request.kind == AX_FOCUS ||
   (
     ax_can(request.offer.can, request.kind) &&

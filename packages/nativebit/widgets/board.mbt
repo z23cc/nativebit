@@ -298,6 +298,7 @@ fn Board::card(
       ui.bind_ax_label(s, node, () => (self.label)(id))
       self.keys(node, c, i, action=true)
       (self.draw)(s, node, id, held, before)
+      self.card_actions(node, id, c, i)
       node
     },
   )
@@ -593,4 +594,45 @@ pub fn Ui::board(
     }
   })
   root
+}
+
+///|
+/// Each secondary action names the resulting place, using the board's own words.
+fn Board::card_actions(
+  self : Board,
+  node : @signal.NodeHandle,
+  id : UInt64,
+  c : Int32,
+  i : Int32,
+) -> Unit {
+  ignore(
+    self.ui.driver.on_ax_actions(node, () => {
+      guard self.held.get() is None && self.rows(c).get(i) == Some(id) else {
+        return []
+      }
+      let out = []
+      let add = (key, col, index) => {
+        guard (self.columns)().get(col) is Some(name) else { return }
+        let count = self.rows(col).length() + (col != c).to_int()
+        guard index >= 0 && index < count else { return }
+        let place = self.ui.word(
+          BoardPlace(name, index + 1, count),
+          "\{name}, position \{index+1} of \{count}.",
+        )
+        out.push(
+          @signal.AxAction::new(key, place, () => {
+            self.pick(c, i)
+            if self.held.peek() is Some(h) {
+              self.aim(h, col, index, scroll=false)
+              self.finish(true)
+            }
+          }),
+        )
+      }
+      add(1UL, c, i - 1)
+      add(2UL, c, i + 1)
+      add(3UL, c + 1, i.min(self.rows(c + 1).length()))
+      out
+    }),
+  )
 }

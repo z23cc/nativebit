@@ -66,6 +66,12 @@ pub const AX_NODE_SECURE : UInt32 = 0x40000U
 pub const AX_NODE_PLACEHOLDER : UInt32 = 0x80000U
 
 ///|
+pub const AX_NODE_SHORTCUT : UInt32 = 0x100000U
+
+///|
+pub const AX_NODE_NAMED : UInt32 = 0x200000U
+
+///|
 pub let ax_role_max_v7 : UInt32 = 45U
 
 ///|
@@ -825,6 +831,8 @@ fn nbax_valid_role_flags(
   if version != nbax_version_v7 {
     return false
   }
+  let flags = flags & AX_NODE_SHORTCUT.lnot()
+  let flags = if role == 2U { flags & AX_NODE_NAMED.lnot() } else { flags }
   if role > ax_role_max_v5 {
     if role > ax_role_max_v7 || (flags & ax_role_mask(role).lnot()) != 0U {
       return false
@@ -1004,6 +1012,7 @@ pub(all) struct AxEncodedPacket {
 ///|
 #derive(Eq, Debug)
 pub(all) struct DecodedNbaxNode {
+  shortcut : String
   placeholder : String
   extension : AxExtension
   packed_id : UInt64
@@ -1722,6 +1731,9 @@ fn decode_nbax(
     if (nbax_read_u32_le(bytes, base + 56) & AX_NODE_PLACEHOLDER) != 0U {
       end += 8
     }
+    if (nbax_read_u32_le(bytes, base + 56) & AX_NODE_SHORTCUT) != 0U {
+      end += 8
+    }
     end += ax_extension_size(nbax_read_u32_le(bytes, base + 12))
   }
   if str_pool_off_u != end.reinterpret_as_uint() {
@@ -1852,6 +1864,28 @@ fn decode_nbax(
       pool_base + label_off.reinterpret_as_int(),
       label_cu.reinterpret_as_int(),
     )
+    let property = bit => {
+      if (flags & bit) == 0U {
+        return Some("")
+      }
+      let off = nbax_read_i32_le(bytes, ext)
+      let cu = nbax_read_i32_le(bytes, ext + 4)
+      ext += 8
+      guard off >= 0 &&
+        off % 2 == 0 &&
+        cu >= 0 &&
+        cu <= 256 &&
+        off <= pool_bytes - cu * 2 else {
+        return None
+      }
+      Some(nbax_decode_utf16_le(bytes, pool_base + off, cu))
+    }
+    guard property(AX_NODE_PLACEHOLDER) is Some(placeholder) else {
+      return Err("nbax: invalid placeholder")
+    }
+    guard property(AX_NODE_SHORTCUT) is Some(shortcut) else {
+      return Err("nbax: invalid shortcut")
+    }
     guard ax_read_extension(
         bytes, ext, role_u, row_index, row_count, parent_idx, nodes,
       )
@@ -1859,22 +1893,8 @@ fn decode_nbax(
       return Err("nbax: invalid state")
     }
     ext += ax_extension_size(role_u)
-    let placeholder = if (flags & AX_NODE_PLACEHOLDER) != 0U {
-      let off = nbax_read_i32_le(bytes, ext)
-      let cu = nbax_read_i32_le(bytes, ext + 4)
-      ext += 8
-      if off < 0 ||
-        off % 2 != 0 ||
-        cu < 0 ||
-        cu > 256 ||
-        off > pool_bytes - cu * 2 {
-        return Err("nbax: invalid placeholder")
-      }
-      nbax_decode_utf16_le(bytes, pool_base + off, cu)
-    } else {
-      ""
-    }
     nodes.push({
+      shortcut,
       placeholder,
       extension,
       packed_id,

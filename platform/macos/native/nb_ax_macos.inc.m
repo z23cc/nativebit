@@ -64,6 +64,7 @@ static const NSUInteger NB_AX_MAX_SET_VALUE_UTF8 = 4194304U; // 4 MiB max incomi
 @property(nonatomic, assign) uint32_t axRole;
 @property(nonatomic, assign) NSRect viewRectPt;
 @property(nonatomic, copy) NSString *axLabel;
+@property(nonatomic, copy) NSString *axShortcut;
 @property(nonatomic, assign) int32_t selStart;
 @property(nonatomic, assign) int32_t selLen;
 @property(nonatomic, assign) uint32_t axFlags;
@@ -607,6 +608,7 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 - (NSDictionary *)nbAdditionalAttributes {
   if (self.invalidated) return @{};
   NSMutableDictionary *a = [NSMutableDictionary dictionary];
+  if (self.axShortcut.length) a[@"AXKeyShortcuts"] = self.axShortcut;
   if (self.state.position) {
     a[@"AXARIAPosInSet"] = @(self.state.position);
     a[@"AXARIASetSize"] = @(self.state.size);
@@ -1913,6 +1915,9 @@ int32_t nb_host_window_publish_ax_snapshot(
       el.axRole = rec.role;
       el.viewRectPt = NSMakeRect((CGFloat)rec.x, (CGFloat)rec.y, (CGFloat)rec.w, (CGFloat)rec.h);
       el.axLabel = decodedLabels[i];
+      el.axShortcut = states[i].key_cu ?
+          nb_ax_decode_utf16_slice(pool_base,states[i].key_off,states[i].key_cu) : nil;
+      el.accessibilityCustomActions = nil;
       el.accessibilityPlaceholderValue = states[i].hint_cu ?
           nb_ax_decode_utf16_slice(pool_base,states[i].hint_off,states[i].hint_cu) : nil;
       el.selStart = rec.sel_start;
@@ -1942,7 +1947,20 @@ int32_t nb_host_window_publish_ax_snapshot(
         NbAxElement *par = flatEls[(NSUInteger)rec.parent_idx];
         el.axParent = par;
         newParPk = par.packedId;
-        [childLists[(NSUInteger)rec.parent_idx] addObject:el];
+        if (rec.flags & NB_AX_NODE_NAMED) {
+          NSArray *actions = par.accessibilityCustomActions ?: @[];
+          if (actions.count < 16 && (rec.flags & NB_AX_NODE_FLAG_PRESS) && el.axLabel.length) {
+            __weak NbAxElement *weak = el;
+            NSAccessibilityCustomAction *action = [[NSAccessibilityCustomAction alloc]
+                initWithName:el.axLabel handler:^BOOL{
+                  NbAxElement *target = weak;
+                  return target.winCtx.axSnapshotRev == rev && [target accessibilityPerformPress];
+                }];
+            par.accessibilityCustomActions = [actions arrayByAddingObject:action];
+          }
+        } else {
+          [childLists[(NSUInteger)rec.parent_idx] addObject:el];
+        }
       }
       NSNumber *oldParNum = oldParentPkMap[@(el.packedId)];
       if (oldParNum != nil && oldParNum.unsignedLongLongValue != newParPk) {

@@ -61,6 +61,9 @@ pub fn[T, E] AsyncValue::get(Self[T, E]) -> AsyncState[T, E]
 pub fn[T, E] AsyncValue::refetch(Self[T, E]) -> Unit
 pub fn[T, E] AsyncValue::set(Self[T, E], T) -> Unit
 
+type AxAction
+pub fn AxAction::new(UInt64, String, () -> Unit) -> Self
+
 #derive(Eq, @debug.Debug)
 pub(all) enum AxRole {
   Group
@@ -917,6 +920,7 @@ pub fn SceneDriver::enable_virtual_text(Self) -> Unit
 pub fn SceneDriver::encode_ax_packet_v7(Self, UInt32) -> FixedArray[Byte]?
 pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32, baseline? : Bool) -> @host.AxEncodedPacket?
 pub fn SceneDriver::encode_ax_text_v1(Self, UInt32, Bool, (UInt32, AxText) -> Bool) -> FixedArray[Byte]?
+pub fn SceneDriver::expose_shortcuts(Self, NodeHandle, (UInt32) -> String) -> Bool
 pub fn SceneDriver::ext_needs_frame(Self) -> Bool
 pub fn SceneDriver::field_hint(Self, NodeHandle, String) -> String
 pub fn SceneDriver::fit_text(Self, NodeHandle, size~ : Float, min_scale~ : Float) -> Unit
@@ -966,6 +970,7 @@ pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_action(Self, NodeHandle, () -> Unit, keys? : () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_alt_release(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::on_aux_press(Self, NodeHandle, () -> Unit) -> Bool
+pub fn SceneDriver::on_ax_actions(Self, NodeHandle, () -> Array[AxAction]) -> Bool
 pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
 pub fn SceneDriver::on_ax_set_range(Self, NodeHandle, (Float) -> Unit) -> Bool
 pub fn SceneDriver::on_ax_step(Self, NodeHandle, (Int32) -> Unit, small? : Float, large? : Float) -> Bool

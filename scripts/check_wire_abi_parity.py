@@ -650,6 +650,8 @@ def main() -> int:
         ("NB_AX_NODE_CURRENT", "AX_NODE_CURRENT"),
         ("NB_AX_NODE_MIXED", "AX_NODE_MIXED"),
         ("NB_AX_NODE_SECURE", "AX_NODE_SECURE"),
+        ("NB_AX_NODE_SHORTCUT", "AX_NODE_SHORTCUT"),
+        ("NB_AX_NODE_NAMED", "AX_NODE_NAMED"),
         ("NB_AX_NODE_PLACEHOLDER", "AX_NODE_PLACEHOLDER"),
         ("NB_AX_ROLE_MAX_V7", "ax_role_max_v7"),
         ("NB_AX_NODE_MASK_V1", "ax_node_mask_v1"),

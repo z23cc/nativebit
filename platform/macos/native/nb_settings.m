@@ -43,6 +43,10 @@ int32_t nb_settings_clock(uint16_t *buf, int32_t cap) {
 @property(nonatomic) BOOL dirty, adjusted;
 @end
 @implementation NbSettings
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)obj change:(NSDictionary *)change context:(void *)ctx {
+  (void)key; (void)obj; (void)change; (void)ctx;
+  [self changed:nil];
+}
 - (void)changed:(NSNotification *)note {
 
   if (!NSThread.isMainThread) {
@@ -65,6 +69,7 @@ int64_t nb_settings_start(int64_t handle) {
     NbSettings *s = [NbSettings new];
     s.app = (__bridge NbAppContext *)(void *)(uintptr_t)handle;
     s.dirty = YES;
+    [NSWorkspace.sharedWorkspace addObserver:s forKeyPath:@"voiceOverEnabled" options:0 context:NULL];
     for (NSString *name in @[NSSystemClockDidChangeNotification, NSSystemTimeZoneDidChangeNotification,
                             NSCurrentLocaleDidChangeNotification, NSApplicationDidBecomeActiveNotification,
                             NSUserDefaultsDidChangeNotification]) {
@@ -74,6 +79,10 @@ int64_t nb_settings_start(int64_t handle) {
        name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
     return (int64_t)(uintptr_t)(__bridge_retained void *)s;
   }
+}
+
+int32_t nb_settings_reader(int64_t handle) {
+  return handle ? NSWorkspace.sharedWorkspace.isVoiceOverEnabled : -1;
 }
 
 int32_t nb_settings_take(int64_t handle) {
@@ -87,6 +96,7 @@ int32_t nb_settings_take(int64_t handle) {
 void nb_settings_stop(int64_t handle) {
   @autoreleasepool {
     NbSettings *s = (__bridge_transfer NbSettings *)(void *)(uintptr_t)handle;
+    [NSWorkspace.sharedWorkspace removeObserver:s forKeyPath:@"voiceOverEnabled"];
     s.app = nil;
     [NSNotificationCenter.defaultCenter removeObserver:s];
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:s];

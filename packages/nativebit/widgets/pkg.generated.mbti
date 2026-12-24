@@ -1540,6 +1540,7 @@ pub fn Ui::effect(Self, @signal.Scope, @signal.NodeHandle, @effect.Effect, input
 pub fn Ui::ellipsized_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, @signal.EllipsisSide, size~ : Float, color~ : (Palette) -> @nativebit.Color, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::emoji_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, EmojiSet, (String) -> Unit, spec? : EmojiPickerSpec, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::empty_state(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? : () -> String, build? : (@signal.NodeHandle) -> Unit, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::expose_shortcuts(Self, @signal.NodeHandle) -> Bool
 pub fn Ui::field_colors(Self, @signal.Scope, @signal.NodeHandle, caret~ : () -> @nativebit.Color, selection~ : () -> @nativebit.Color) -> Unit
 pub fn Ui::frames(Self, @signal.Scope, @signal.NodeHandle, () -> @signal.FrameSource?, alt~ : String, layout~ : @engine.LayoutStyle, key? : UInt64, fit? : ImageFit) -> (@signal.NodeHandle, () -> @signal.FrameState)
 pub fn Ui::gradient(Self, @nativebit.Gradient) -> @engine.BoxFill

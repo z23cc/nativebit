@@ -2,6 +2,12 @@
 test "a field hint has its own bounded UTF16 range after the label" {
   let (driver, _, field) = field_fixture(initial="")
   driver.set_ax_label(field, "Title") |> ignore
+  assert_true(
+    driver.on_keys(field, () => {
+      [(@engine.chord_char(@engine.mod_ctrl, 's'), () => ())]
+    }),
+  )
+  assert_true(driver.expose_shortcuts(field, _ => "Control+S"))
   let long = "a".repeat(255) + "😀"
   assert_eq(driver.field_hint(field, long), long)
   driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
@@ -11,6 +17,10 @@ test "a field hint has its own bounded UTF16 range after the label" {
   let node = tree.nodes.last().unwrap()
   assert_eq(node.placeholder, "a".repeat(255))
   assert_eq(node.label, "Title")
+  assert_eq(node.shortcut, "Control+S")
+  let bad_key = packet.copy()
+  bad_key[32 + tree.nodes.length() * 72 + 8] = b'\x01'
+  assert_true(@host.decode_nbax_v7(bad_key) is Err(_))
   assert_eq(node.value_total_cu, 0U)
   packet[32 + tree.nodes.length() * 72] = b'\x01'
   assert_true(@host.decode_nbax_v7(packet) is Err(_))

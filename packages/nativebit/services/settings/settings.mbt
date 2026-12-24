@@ -19,6 +19,8 @@ fn Snapshot::copy(self : Snapshot) -> Snapshot {
 ///|
 /// One source per host. A test can publish snapshots without an adapter.
 struct Source {
+  mut reader : Bool?
+  readers : Map[Int32, @signal.Signal[Bool?]]
   mut current : Snapshot
   mut clock : Clock
   clocks : Map[Int32, (Clock) -> Unit]
@@ -29,6 +31,8 @@ struct Source {
 ///|
 pub fn Source::new(initial : Snapshot) -> Source {
   {
+    reader: None,
+    readers: {},
     clock: { revision: 0, zone: None, short_date_pattern: None, },
     clocks: {},
     current: initial.copy(),
@@ -72,7 +76,20 @@ pub fn Source::publish(self : Source, next : Snapshot) -> Unit {
 }
 
 ///|
+pub fn Source::publish_reader(self : Source, active : Bool?) -> Unit {
+  if self.reader == active {
+    return
+  }
+  self.reader = active
+  for _, v in self.readers {
+    v.set(active)
+  }
+}
+
+///|
 pub struct Window {
+  /// None when the desktop has no screen-reader status (including the Web).
+  screen_reader : @signal.Memo[Bool?]
   languages : @signal.Memo[Array[String]]
   region : @signal.Memo[String]
   first_day : @signal.Memo[Int32]
@@ -86,8 +103,13 @@ pub struct Window {
 /// Each window observes one atomic snapshot and owns its subscription.
 pub fn Source::watch(self : Source, sc : @signal.Scope) -> Window {
   let v = sc.signal(self.snapshot())
+  let screen_reader = sc.signal(self.reader)
+  let id = self.serial
+  self.readers[id] = screen_reader
+  sc.on_cleanup(() => self.readers.remove(id))
   sc.on_cleanup((self.changes().listen)(s => v.set(s)))
   {
+    screen_reader: sc.memo(() => screen_reader.get()),
     languages: sc.memo(() => v.get().languages),
     region: sc.memo(() => v.get().region),
     first_day: sc.memo(() => v.get().first_day),

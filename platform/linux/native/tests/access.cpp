@@ -12,6 +12,11 @@ int nb_test_text_extent(int64_t,uint64_t);
 extern "C" int nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int,int,
   const uint8_t *,const int *,int,const int *,int,int);
 
+extern "C" int64_t nb_settings_start(int64_t);
+extern "C" int nb_settings_take(int64_t);
+extern "C" int nb_settings_reader(int64_t);
+extern "C" void nb_settings_stop(int64_t);
+
 static AtspiAccessible *find(AtspiAccessible *obj,const char *target,int depth=0) {
   auto name=atspi_accessible_get_name(obj,nullptr);
   bool found=name && !std::strcmp(name,target);
@@ -93,7 +98,13 @@ static void client() {
       ++*static_cast<int *>(p);
   },&count,nullptr);
   assert(atspi_event_listener_register(listener,"object:announcement",nullptr));
+  auto pin=find(parent,"Pin");
+  auto toggle=atspi_accessible_get_action_iface(pin);
+  assert(toggle && atspi_action_do_action(toggle,0,nullptr));
   auto action=atspi_accessible_get_action_iface(button);
+  auto key=atspi_action_get_key_binding(action,0,nullptr);
+  assert(key && strstr(key,"Control+S"));
+  g_free(key);
   assert(action && atspi_action_get_n_actions(action,nullptr)>0);
   assert(atspi_action_do_action(action,0,nullptr));
   auto until=g_get_monotonic_time()+750000;
@@ -105,11 +116,11 @@ static void client() {
 
 struct Packet {
   NbAxHeader h{};
-  NbAxNodeRecord nodes[11]{};
-  int ext[3]{2,2,1};
-  char16_t text[46]=u"EditorSaveNameSecretVolumeDataHeaderSavedHere";
+  NbAxNodeRecord nodes[12]{};
+  int ext[5]{96,9,2,2,1};
+  char16_t text[58]=u"EditorSaveNameSecretVolumeDataHeaderSavedHerePinControl+S";
   Packet() {
-    h={NB_AX_MAGIC,NB_AX_VERSION_V7,32,1,1,11,32+72*11+12,32+72*11+12+90,1};
+    h={NB_AX_MAGIC,NB_AX_VERSION_V7,32,1,1,12,32+72*12+20,32+72*12+20+114,1};
     auto &root=nodes[0];
     root.packed_id=97;
     root.parent_idx=-1;
@@ -122,6 +133,7 @@ struct Packet {
     button.packed_id=98;
     button.role=2;
     button.flags=NB_AX_NODE_FLAG_ENABLED|NB_AX_NODE_FLAG_PRESS|NB_AX_NODE_FLAG_FOCUSED;
+    button.flags|=NB_AX_NODE_SHORTCUT;
     button.label_off=12;
     button.label_cu=4;
     button.w=120;
@@ -169,6 +181,8 @@ struct Packet {
     row(9,1,0,0,0);
     row(10,NB_AX_ROLE_LINK,0,41,4,-1);
     nodes[10].flags|=1<<14;
+    row(11,2,1,45,3);
+    nodes[11].flags|=NB_AX_NODE_FLAG_PRESS|NB_AX_NODE_NAMED;
   }
 };
 
@@ -178,14 +192,17 @@ int main(int argc,char **) {
   auto app=nb_host_app_create();
   auto win=nb_host_window_create(app,nullptr,0,320,200);
   assert(win && !nb_host_window_ax_is_active(win));
-  auto enable=[&](bool value) {
+  auto setStatus=[&](const char *key,bool value) {
     auto bus=g_bus_get_sync(G_BUS_TYPE_SESSION,nullptr,nullptr);
     auto reply=g_dbus_connection_call_sync(bus,"org.a11y.Bus","/org/a11y/bus",
-      "org.freedesktop.DBus.Properties","Set",g_variant_new("(ssv)","org.a11y.Status","IsEnabled",
+      "org.freedesktop.DBus.Properties","Set",g_variant_new("(ssv)","org.a11y.Status",key,
       g_variant_new_boolean(value)),nullptr,G_DBUS_CALL_FLAGS_NONE,3000,nullptr,nullptr);
     assert(reply);
     g_variant_unref(reply);
     g_object_unref(bus);
+  };
+  auto enable=[&](bool value) {
+    setStatus("IsEnabled",value);
     auto deadline=g_get_monotonic_time()+3000000;
     while (nb_host_window_ax_is_active(win)!=value) {
       g_main_context_iteration(nullptr,FALSE);
@@ -193,6 +210,19 @@ int main(int argc,char **) {
       g_usleep(1000);
     }
   };
+  enable(true);
+  auto watch=nb_settings_start(app);
+  for(bool on:{true,false}) {
+    setStatus("ScreenReaderEnabled",on);
+    auto deadline=g_get_monotonic_time()+3000000;
+    while (nb_settings_reader(watch)!=int(on)) {
+      g_main_context_iteration(nullptr,FALSE);
+      assert(g_get_monotonic_time()<deadline);
+      g_usleep(1000);
+    }
+    assert(nb_settings_take(watch));
+  }
+  nb_settings_stop(watch);
   enable(true);
   nb_host_window_show(win);
   auto top=GTK_WINDOW(g_list_model_get_item(gtk_window_get_toplevels(),0));
@@ -214,7 +244,7 @@ int main(int argc,char **) {
   publish(packet);
   auto save=gtk_window_get_focus(top);
   assert(save && GTK_IS_BUTTON(save));
-  bool set=false;
+  bool set=false,pinned=false;
   int selectionCount=0;
   auto take=[&](uint32_t version,int ms) {
     NbDispatchEntry entries[64];
@@ -242,6 +272,7 @@ int main(int argc,char **) {
       }
       if (!version) assert(!got);
       else {
+        if (got==1 && meta[0]==NB_AX_ACTION_PRESS && id==108) { pinned=true; continue; }
         assert(got==1 && meta[0]==NB_AX_ACTION_PRESS && id==98);
         assert(meta[1]==nb_host_window_id(win) && meta[2]==version);
       }
@@ -258,7 +289,7 @@ int main(int argc,char **) {
   assert(child);
   auto end=g_get_monotonic_time()+10000000;
   while (!take(2,100)) assert(g_get_monotonic_time()<end);
-  assert(set && selectionCount==(GTK_CHECK_VERSION(4,22,0) ? 3 : 1));
+  assert(pinned && set && selectionCount==(GTK_CHECK_VERSION(4,22,0) ? 3 : 1));
   for (int serial:{1,1,2,2,3}) {
     ++packet.h.rev_flags;
     packet.nodes[8].row_count=serial;

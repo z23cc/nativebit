@@ -62,6 +62,8 @@ static inline uint32_t nb_ax_role_mask(uint32_t role) {
 static inline int nb_ax_valid_role_flags(uint16_t version, uint32_t role, uint32_t flags) {
   if (version != NB_AX_VERSION_V7 || role == 0 || (flags & NB_AX_NODE_CURRENT) > 0x10000U ||
       ((flags & NB_AX_NODE_MIXED) && (flags & NB_AX_NODE_FLAG_CHECKED))) return 0;
+  flags &= ~NB_AX_NODE_SHORTCUT;
+  if (role == 2) flags &= ~NB_AX_NODE_NAMED;
   if (role == 2 || role == 5 || role == 16 || role == 20) flags &= ~NB_AX_NODE_CURRENT;
   if (role == NB_AX_ROLE_CHECK_BOX) flags &= ~NB_AX_NODE_MIXED;
   if (role == NB_AX_ROLE_TEXT_FIELD) flags &= ~NB_AX_NODE_SECURE;
@@ -157,7 +159,7 @@ static inline int nb_ax_allows_set_range(uint32_t role, uint32_t flags) {
 
 typedef struct {
   int32_t position, size, rows, columns, sort;
-  uint32_t hint_off, hint_cu;
+  uint32_t hint_off, hint_cu, key_off, key_cu;
   double value, min, max, step;
 } NbAxState;
 
@@ -180,16 +182,18 @@ static inline int nb_ax_extensions(const uint8_t *bytes, uint32_t length, NbAxHe
   for (uint32_t i = 0; i < h.node_count; ++i) {
     uint32_t role;
     memcpy(&role, bytes + NB_AX_HEADER_BYTES + i * NB_AX_RECORD_BYTES + 12, 4);
-    end += nb_ax_extension_size(role);
     uint32_t flags;
     memcpy(&flags, bytes + NB_AX_HEADER_BYTES + i * NB_AX_RECORD_BYTES + 56, 4);
-    if (flags & NB_AX_NODE_PLACEHOLDER) {
-      if (!nb_ax_role_is_text(role) || end + 8 > h.str_pool_off) return 0;
+    if ((flags & NB_AX_NODE_PLACEHOLDER) && !nb_ax_role_is_text(role)) return 0;
+    for (uint32_t bit = NB_AX_NODE_PLACEHOLDER; bit <= NB_AX_NODE_SHORTCUT; bit <<= 1) {
+      if (!(flags & bit)) continue;
+      if (end + 8 > h.str_pool_off) return 0;
       uint32_t hint[2];
       memcpy(hint, bytes + end, 8);
       if (hint[0] % 2 || hint[1] > NB_AX_MAX_LABEL_CU || hint[0] + 2ULL * hint[1] > length - h.str_pool_off) return 0;
       end += 8;
     }
+    end += nb_ax_extension_size(role);
   }
   return end == h.str_pool_off;
 }
@@ -199,12 +203,17 @@ static inline int nb_ax_read_state(const uint8_t *records, const uint8_t **curso
                                    NbAxNodeRecord n, NbAxState *s) {
   memset(s, 0, sizeof(*s));
   const uint8_t *p = *cursor;
-  *cursor += nb_ax_extension_size(n.role);
   if (n.flags & NB_AX_NODE_PLACEHOLDER) {
     memcpy(&s->hint_off, p, 4);
     memcpy(&s->hint_cu, p+4, 4);
-    *cursor += 8;
+    p += 8;
   }
+  if (n.flags & NB_AX_NODE_SHORTCUT) {
+    memcpy(&s->key_off, p, 4);
+    memcpy(&s->key_cu, p+4, 4);
+    p += 8;
+  }
+  *cursor = p + nb_ax_extension_size(n.role);
   switch (n.role) {
     case 7: case 9: case 16: case 20: case NB_AX_ROLE_MENU_CHECK: case NB_AX_ROLE_MENU_RADIO:
       s->position = n.row_index;

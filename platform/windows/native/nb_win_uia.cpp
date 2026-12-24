@@ -59,7 +59,7 @@ struct NbDocument {
 };
 
 struct NbAxNode {
-  std::vector<uint16_t> placeholder;
+  std::vector<uint16_t> placeholder, shortcut;
   std::shared_ptr<const NbDocument> doc;
   bool password() const { return doc && doc->focus < 0; }
   uint64_t packed_id = 0ULL;
@@ -641,6 +641,10 @@ class NbUiaProvider final : public IRawElementProviderSimple,
         pRetVal->vt = VT_I4;
         pRetVal->lVal = nb_control_type(n.role);
         break;
+      case UIA_AcceleratorKeyPropertyId:
+        if (!n.shortcut.empty())
+          SetBstr(pRetVal, reinterpret_cast<const wchar_t *>(n.shortcut.data()), static_cast<UINT>(n.shortcut.size()));
+        break;
       case UIA_NamePropertyId:
         SetBstr(pRetVal, reinterpret_cast<const wchar_t *>(n.label.data()), static_cast<UINT>(n.label.size()));
         break;
@@ -661,7 +665,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
                              snap->nodes[static_cast<size_t>(snap->effective_focus_idx)].packed_id == packed_id_);
         break;
       case UIA_IsKeyboardFocusablePropertyId:
-        if (nb_uses_focusable_bit(n.role)) {
+        if (n.flags & NB_AX_NODE_NAMED) SetBool(pRetVal, false);
+        else if (nb_uses_focusable_bit(n.role)) {
           SetBool(pRetVal, (n.flags & NB_AX_NODE_FLAG_FOCUSABLE) != 0U);
         } else {
           SetBool(pRetVal, n.role == 2U || n.role == 3U || n.role == 4U || n.role == 7U || n.role == 9U ||
@@ -915,6 +920,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       }
       // Later records paint above earlier ones: the last containing node wins.
       for (const NbAxNode &c : snap->nodes) {
+        // Secondary actions borrow the owner's bounds but never cover its hit target.
+        if (c.flags & NB_AX_NODE_NAMED) continue;
         int32_t r[4];
         nb_scene_rect(sh_.get(), c, r);
         if (x >= r[0] && x < r[2] && y >= r[1] && y < r[3]) hit = c.packed_id;
@@ -2136,10 +2143,15 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
     n.sel_start = rec.sel_start;
     n.sel_len = rec.sel_len;
     if (!nb_ax_read_state(rec_base, &ext, rec, &n.state)) return nullptr;
+    if (n.state.key_cu) n.shortcut = nb_decode_utf16(pool+n.state.key_off,n.state.key_cu);
     if (n.state.hint_cu) n.placeholder = nb_decode_utf16(pool+n.state.hint_off,n.state.hint_cu);
     n.row_index = rec.row_index;
     n.row_count = rec.row_count;
     n.label = nb_decode_utf16(pool + rec.label_off, rec.label_cu);
+    if ((n.flags & NB_AX_NODE_NAMED) && n.parent >= 0) {
+      const auto &owner = snap->nodes[static_cast<size_t>(n.parent)];
+      n.x = owner.x; n.y = owner.y; n.w = owner.w; n.h = owner.h;
+    }
     if (rec.parent_idx >= 0) {
       snap->nodes[static_cast<size_t>(rec.parent_idx)].children.push_back(static_cast<int32_t>(i));
     } else {

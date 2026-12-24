@@ -49,6 +49,10 @@ extern "C" int64_t nb_settings_start(int64_t handle) {
   app->watch_settings = app->settings_dirty = true;
   return handle;
 }
+extern "C" int32_t nb_settings_reader(int64_t) {
+  BOOL on = FALSE;
+  return SystemParametersInfoW(SPI_GETSCREENREADER, 0, &on, 0) ? (on ? 1 : 0) : -1;
+}
 extern "C" int32_t nb_settings_take(int64_t handle) {
   auto *app = reinterpret_cast<NbWinAppContext *>(handle);
   int changed = app->clock_dirty ? 2 : app->settings_dirty;

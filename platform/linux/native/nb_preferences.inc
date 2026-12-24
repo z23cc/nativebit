@@ -10,6 +10,8 @@ static const char *zone_link() {
 struct SettingsWatch {
   App *app;
   GtkSettings *settings;
+  GDBusProxy *status=nullptr;
+  GCancellable *cancel=g_cancellable_new();
   bool pending=true,adjusted=false;
   int timer=-1;
   guint source=0;
@@ -106,7 +108,30 @@ int64_t nb_settings_start(int64_t h) {
   };
   for (auto name:{"notify::gtk-theme-name","notify::gtk-enable-animations","notify::gtk-xft-dpi"})
     g_signal_connect(s,name,G_CALLBACK(changed),w);
+  g_object_set_data(G_OBJECT(w->cancel),"watch",w);
+  g_dbus_proxy_new_for_bus(G_BUS_TYPE_SESSION,G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,nullptr,"org.a11y.Bus",
+    "/org/a11y/bus","org.a11y.Status",w->cancel,[](GObject *,GAsyncResult *r,void *data) {
+      auto p=g_dbus_proxy_new_for_bus_finish(r,nullptr);
+      auto w=static_cast<SettingsWatch *>(g_object_get_data(G_OBJECT(data),"watch"));
+      if (p && w) {
+        w->status=p;
+        auto update=+[](GDBusProxy *,GVariant *,const char **,SettingsWatch *watch) {
+          watch->pending=true;
+          watch->app->ledger.frame=true;
+        };
+        g_signal_connect(p,"g-properties-changed",G_CALLBACK(update),w);
+        update(p,nullptr,nullptr,w);
+      } else g_clear_object(&p);
+      g_object_unref(data);
+    },g_object_ref(w->cancel));
   return reinterpret_cast<int64_t>(w);
+}
+int nb_settings_reader(int64_t h) {
+  auto w=reinterpret_cast<SettingsWatch *>(h);
+  auto v=w && w->status ? g_dbus_proxy_get_cached_property(w->status,"ScreenReaderEnabled") : nullptr;
+  int state=v && g_variant_is_of_type(v,G_VARIANT_TYPE_BOOLEAN) ? int(g_variant_get_boolean(v)) : -1;
+  if (v) g_variant_unref(v);
+  return state;
 }
 int nb_settings_take(int64_t h) {
   auto w=reinterpret_cast<SettingsWatch *>(h);
@@ -127,6 +152,11 @@ void nb_settings_stop(int64_t h) {
     g_file_monitor_cancel(w->monitor);
     g_object_unref(w->monitor);
   }
+  g_object_set_data(G_OBJECT(w->cancel),"watch",nullptr);
+  g_cancellable_cancel(w->cancel);
+  g_clear_object(&w->cancel);
+  if (w->status) g_signal_handlers_disconnect_by_data(w->status,w);
+  g_clear_object(&w->status);
   delete w;
 }
 

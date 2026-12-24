@@ -2503,6 +2503,36 @@ int main(int argc, char **argv) {
     }
 
 
+    {
+      NbAxNodeRecord inbox[] = {
+        nb_test_make_rec(71, -1, 1, 0, 0, 100, 30, 1 | NB_AX_NODE_SHORTCUT),
+        nb_test_make_rec(72, 0, 2, 0, 0, 0, 0, 5 | NB_AX_NODE_NAMED)
+      };
+      inbox[0].label_cu = 5;
+      inbox[1].label_off = 10;
+      inbox[1].label_cu = 3;
+      NSMutableData *pkt = nb_test_build_nbax(axSerial, -1, axSerial, inbox, 2, nil);
+      axSerial++;
+      uint32_t chord[] = {16, 9};
+      [pkt appendBytes:chord length:8];
+      [pkt appendData:[@"InboxPinControl+P" dataUsingEncoding:NSUTF16LittleEndianStringEncoding]];
+      NbAxHeader *header = pkt.mutableBytes;
+      header->str_pool_off += 8;
+      header->total_bytes = (uint32_t)pkt.length;
+      assert(nb_host_window_publish_ax_snapshot(winH,pkt.bytes,(int32_t)pkt.length));
+      NbAxElement *owner = ctx.axElementsById[@71];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+      assert([[owner accessibilityAttributeNames] containsObject:@"AXKeyShortcuts"]);
+      assert([[owner accessibilityAttributeValue:@"AXKeyShortcuts"] isEqual:@"Control+P"]);
+#pragma clang diagnostic pop
+      NSAccessibilityCustomAction *pin = owner.accessibilityCustomActions.firstObject;
+      assert(!owner.axChildren.count && [pin.name isEqual:@"Pin"] && pin.handler());
+      nb_test_expect_ax_action(appH, NB_AX_ACTION_PRESS, 72);
+      nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, NULL, 0U, nil, 1);
+      assert(!pin.handler());
+    }
+
     // 44. Window destroy invalidates all retained NbAxElements and purges pending AX actions!
     NSMutableData *pktFinal = nb_test_build_nbax(axSerial, 4, axSerial, recs1, 6U, pool1);
     assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pktFinal.bytes, (int32_t)pktFinal.length) == 1);

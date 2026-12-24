@@ -55,3 +55,18 @@ test "reject damaged settings and invalid week, text scale and flag values" {
     assert_true(@settings.decode(raw) is None)
   }
 }
+
+///|
+test "n16 a reader can start and stop with the same other settings" {
+  let source = @settings.Source::new(
+    @settings.decode("en-US\nUS\n7\n0\n100\n1\n0").unwrap(),
+  )
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  let w = source.watch(sc)
+  assert_eq(w.screen_reader.get(), None)
+  for value in [Some(true), Some(false), None] {
+    source.publish_reader(value)
+    ignore(sc.graph().flush())
+    assert_eq(w.screen_reader.get(), value)
+  }
+}

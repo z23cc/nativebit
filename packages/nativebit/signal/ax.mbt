@@ -285,6 +285,9 @@ fn AxRole::links_owner(self : AxRole) -> Bool {
 ///|
 /// What the host declared about one node.
 priv struct AxNote {
+  mut named : (() -> Bool)?
+  mut actions : Bool
+  mut shortcut : String
   mut placeholder : String
   mut announced : String
   mut serial : Int32
@@ -387,6 +390,9 @@ fn SceneDriver::ax_note(self : SceneDriver, node : NodeHandle) -> AxNote? {
     Some(n) => Some(n)
     None => {
       let n : AxNote = {
+        named: None,
+        actions: false,
+        shortcut: "",
         placeholder: "",
         announced: "",
         serial: 0,
@@ -559,6 +565,8 @@ fn settle_table_role(
 priv struct AxRec {
   mut name_span : (UInt32, UInt32)
   mut value_span : (UInt32, UInt32)
+  shortcut : String
+  mut key_span : (UInt32, UInt32)?
   placeholder : String
   mut hint : (UInt32, UInt32)?
   packed_id : UInt64
@@ -659,7 +667,9 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
   // text is its value, never a label.
   let desc_text = FixedArray::make(m, "")
   for i = m - 1; i >= 0; i = i - 1 {
-    if hidden[i] || is_field[i] {
+    if hidden[i] ||
+      is_field[i] ||
+      self.ax_notes.get(pks[i]) is Some({ named: Some(_), .. }) {
       continue
     }
     let own = match self.ax_notes.get(pks[i]) {
@@ -749,7 +759,9 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
           } else {
             Some(StaticText)
           }
-        } else if is_root || !label_note.is_empty() {
+        } else if is_root ||
+          !label_note.is_empty() ||
+          note is Some({ actions: true, .. }) {
           Some(Group)
         } else {
           None
@@ -788,7 +800,11 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       export_of[i] = parent_export
       continue
     }
-    let enabled = (nd.control_flags & @engine.ctrl_disabled) == 0U
+    let enabled = (nd.control_flags & @engine.ctrl_disabled) == 0U &&
+      (
+        !(note is Some({ named: Some(_), .. })) ||
+        (parent_export >= 0 && (out[parent_export].flags & FLAG_ENABLED) != 0U)
+      )
     let is_focused = focused_pk != 0UL && pk == focused_pk
     let raw_label = if !label_note.is_empty() {
       label_note
@@ -972,6 +988,12 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
         _ => ""
       },
       hint: None,
+      shortcut: if note is Some(n) && enabled {
+        n.shortcut
+      } else {
+        ""
+      },
+      key_span: None,
       parent_idx: parent_export,
       role,
       rect: r,
@@ -986,7 +1008,11 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       },
       sel_start,
       sel_len,
-      flags,
+      flags: if note is Some({ named: Some(_), .. }) {
+        flags | @host.AX_NODE_NAMED
+      } else {
+        flags
+      },
       row_index,
       row_count,
       can,
@@ -1004,16 +1030,19 @@ fn ax_cap_nodes(
 ) -> (Array[AxRec], Int32, Bool) {
   let n = nodes.length()
   let mut limit = NBAX_MAX_NODES
-  if n > 120_989 {
+  if n > 112_347 {
     let mut cost = NBAX_HEADER_BYTES + NBAX_POOL_MAX_BYTES
     for node in nodes {
       cost += NBAX_RECORD_BYTES + @host.ax_extension_size(node.role.code())
+      if !node.shortcut.is_empty() {
+        cost += 8
+      }
       if !node.placeholder.is_empty() {
         cost += 8
       }
     }
     if cost > 16_777_216 {
-      limit = 120_989
+      limit = 112_347
     }
   }
   if n <= limit {
@@ -1194,6 +1223,13 @@ fn SceneDriver::encode_ax(
       )
       pool_off += 8
     }
+    if !node.shortcut.is_empty() {
+      node.flags = node.flags | @host.AX_NODE_SHORTCUT
+      node.key_span = Some(
+        strings.push(node.shortcut, NBAX_MAX_LABEL_CU, NBAX_POOL_MAX_BYTES),
+      )
+      pool_off += 8
+    }
     if prepare is Some(stage) {
       let mode = stage(node)
       if mode < 0 {
@@ -1260,6 +1296,11 @@ fn SceneDriver::encode_ax(
     ax_put_i32(out, base + 48, sel_start)
     ax_put_i32(out, base + 52, sel_len)
     if nd.hint is Some((off, len)) {
+      ax_put_u32(out, ext, off)
+      ax_put_u32(out, ext + 4, len)
+      ext += 8
+    }
+    if nd.key_span is Some((off, len)) {
       ax_put_u32(out, ext, off)
       ax_put_u32(out, ext + 4, len)
       ext += 8

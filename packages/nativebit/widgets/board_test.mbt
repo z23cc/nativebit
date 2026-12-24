@@ -481,23 +481,44 @@ fn board_sessions(seed : Int32, count : Int32) -> Unit raise {
 }
 
 ///|
-test "board sessions 1-50" {
-  board_sessions(17, 50)
+// Split each run at its 25th PRNG state to keep the same 200 sessions on debug Wasm.
+test "board sessions 1-25" {
+  board_sessions(17, 25)
 }
 
 ///|
-test "board sessions 51-100" {
-  board_sessions(140, 50)
+test "board sessions 26-50" {
+  board_sessions(5191, 25)
 }
 
 ///|
-test "board sessions 101-150" {
-  board_sessions(263, 50)
+test "board sessions 51-75" {
+  board_sessions(140, 25)
 }
 
 ///|
-test "board sessions 151-200" {
-  board_sessions(386, 50)
+test "board sessions 76-100" {
+  board_sessions(24038, 25)
+}
+
+///|
+test "board sessions 101-125" {
+  board_sessions(263, 25)
+}
+
+///|
+test "board sessions 126-150" {
+  board_sessions(22030, 25)
+}
+
+///|
+test "board sessions 151-175" {
+  board_sessions(386, 25)
+}
+
+///|
+test "board sessions 176-200" {
+  board_sessions(8902, 25)
 }
 
 ///|
@@ -586,5 +607,26 @@ test "removing rows clamps a held gap and inserting before the source updates it
   f.step_key(@engine.vk_return)
   let m = app.moves.peek()[0]
   assert_eq((m.from_index, m.to_index), (1, 1))
+  assert_true(f.is_focused(app.nodes[1UL]))
+}
+
+///|
+test "board accessibility actions move a card without first picking it up" {
+  let f = fx()
+  let app = board_app(f, [[1UL, 2UL], [3UL], []])
+  f.frame()
+  let bytes = f.driver.encode_ax_publish_packet_v7(1U).unwrap().bytes
+  f.driver.ax_published()
+  let rows = ax_view(bytes)
+  let card = rows.search_by(n => n.label == "Card 1" && n.role == 2U).unwrap()
+  let moves = rows.filter(n => {
+    n.parent_idx == card && (n.flags & 0x200000U) != 0U
+  })
+  assert_eq(moves.map(n => n.label), [
+    "To do, position 2 of 2.", "Doing, position 1 of 2.",
+  ])
+  assert_true(f.driver.push_ax_action_packed(1, moves[1].packed, rev=1U))
+  f.frame()
+  assert_eq(app.data.peek(), [[2UL], [1UL, 3UL], []])
   assert_true(f.is_focused(app.nodes[1UL]))
 }

@@ -250,6 +250,8 @@ export const AX_NODE_CURRENT = 0x1C000;
 export const AX_NODE_MIXED = 0x20000;
 export const AX_NODE_SECURE = 0x40000;
 export const AX_NODE_PLACEHOLDER = 0x80000;
+export const AX_NODE_SHORTCUT = 0x100000;
+export const AX_NODE_NAMED = 0x200000;
 const axSizes = {36:8, [AX_ROLE_COLUMN_HEADER]:12, [AX_ROLE_ROW_HEADER]:8,
   [AX_ROLE_CELL]:8, [AX_ROLE_SPIN_BUTTON]:32};
 const invalidRoles = [3, 4, 11, 13, 14, 18, AX_ROLE_SPIN_BUTTON];
@@ -278,8 +280,10 @@ export function decodeAx(bytes, version = AX_VERSION) {
     pool >= 32 + 72 * count && u(24) === bytes.length && pool <= bytes.length &&
     !(bytes.length % 2) && bytes.length-pool <= 4194304, "invalid NBAX header");
   let ext = 32 + 72 * count, end = ext;
-  for (let n = 0; n < count; n++)
-    end += u(88 + 72*n) & AX_NODE_PLACEHOLDER ? 8 : axSizes[u(44 + 72*n)] ?? 0;
+  for (let n = 0; n < count; n++) {
+    const flags = u(88 + 72*n);
+    end += (flags & AX_NODE_PLACEHOLDER ? 8 : axSizes[u(44 + 72*n)] ?? 0) + (flags & AX_NODE_SHORTCUT ? 8 : 0);
+  }
   check(end === pool, "invalid NBAX extensions");
   const string = (off, len) => {
     check(!(off % 2) && pool + off + len * 2 <= bytes.length, "invalid NBAX string");
@@ -298,14 +302,14 @@ export function decodeAx(bytes, version = AX_VERSION) {
     const [mask, least = -1, greatest = least] = rule ?? [[2,5,16,20].includes(role) ? AX_NODE_CURRENT | 0xfff : role === 11 ? AX_NODE_MIXED | 0xfff :
       role === 3 ? AX_NODE_SECURE | AX_NODE_PLACEHOLDER | 0xfff : role === 4 ? AX_NODE_PLACEHOLDER | 0xfff : 0xfff];
     // A slider's row_count is its small step (low half) and its large one, in basis points.
-    check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && !(flags & ~mask) && (flags & AX_NODE_CURRENT) <= 0x10000 && (flags & (AX_NODE_MIXED | 0x40)) !== (AX_NODE_MIXED | 0x40) &&
+    check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && !(flags & ~(mask | AX_NODE_SHORTCUT | (role === 2 ? AX_NODE_NAMED : 0))) && (flags & AX_NODE_CURRENT) <= 0x10000 && (flags & (AX_NODE_MIXED | 0x40)) !== (AX_NODE_MIXED | 0x40) &&
       (!(flags & (rule ? 0x2608 : 0x600)) || (flags & 1)) &&
       (role !== 28 || (rowCount & 0xffff) <= 10000 && rowCount >>> 16 <= 10000) &&
       (rule ? rowIndex >= least && rowIndex <= greatest &&
           (role !== 36 || !(flags & 0x100) || (flags & 0x1000)) :
         (!(flags & 0x200) || focusableRoles.includes(role)) &&
         Object.entries(flagRoles).every(([bit, allowed]) => !(flags & bit) || allowed.includes(role)) &&
-        (role <= 20 || !(flags & ~1))) &&
+        (role <= 20 || !(flags & ~(1 | AX_NODE_SHORTCUT)))) &&
       Boolean(flags & 2) === (focused === n), "invalid NBAX geometry or flags");
     if (target) {
       const related = nodes[rowIndex];
@@ -323,6 +327,11 @@ export function decodeAx(bytes, version = AX_VERSION) {
     if (flags & AX_NODE_PLACEHOLDER) {
       check(u(ext+4) <= 256, "invalid NBAX string");
       state.placeholder = string(u(ext),u(ext+4));
+      ext += 8;
+    }
+    if (flags & AX_NODE_SHORTCUT) {
+      check(u(ext+4) <= 256, "invalid NBAX string");
+      state.shortcut = string(u(ext),u(ext+4));
       ext += 8;
     }
     const current = flags >> 14 & 7;

@@ -71,7 +71,7 @@ void updatePeer(GtkWidget *widget,const AxNode &node) {
   gtk_widget_set_sensitive(widget,f&NB_AX_NODE_FLAG_ENABLED);
   bool legacy=r.role==2 || r.role==3 || r.role==4 || r.role==7 || r.role==9 ||
               (r.flags&(NB_AX_NODE_FLAG_PRESS|NB_AX_NODE_FLAG_SETTABLE));
-  gtk_widget_set_focusable(widget,r.role<=NB_AX_ROLE_MAX_V1 ? legacy : bool(f&NB_AX_NODE_FLAG_FOCUSABLE));
+  gtk_widget_set_focusable(widget,!(f&NB_AX_NODE_NAMED) && (r.role<=NB_AX_ROLE_MAX_V1 ? legacy : bool(f&NB_AX_NODE_FLAG_FOCUSABLE)));
   gtk_widget_set_size_request(widget,int(std::clamp(r.w,1.f,65535.f)),int(std::clamp(r.h,1.f,65535.f)));
   // GTK 4.14 does not export all ARIA relations over AT-SPI. Keep the
   // same context available to clients that can only read Description.
@@ -102,6 +102,7 @@ void updatePeer(GtkWidget *widget,const AxNode &node) {
     }
   }
   gtk_accessible_update_property(a,GTK_ACCESSIBLE_PROPERTY_LABEL,node.label.c_str(),
+    GTK_ACCESSIBLE_PROPERTY_KEY_SHORTCUTS,node.shortcut.c_str(),
     GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,description.c_str(),-1);
   if (peer(widget)->text) peer(widget)->text->update(widget,node);
   if (GTK_IS_ACCESSIBLE_RANGE(widget)) readRange(a,node);

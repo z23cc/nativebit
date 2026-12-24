@@ -36,6 +36,7 @@ extern "C" int nb_indicate(int64_t, uint32_t, int, int);
 extern "C" int32_t nb_settings_clock(uint16_t *, int32_t);
 extern "C" int32_t nb_settings_read(uint16_t *, int32_t);
 extern "C" int64_t nb_settings_start(int64_t);
+extern "C" int32_t nb_settings_reader(int64_t);
 extern "C" int32_t nb_settings_take(int64_t);
 extern "C" void nb_settings_stop(int64_t);
 
@@ -43,6 +44,8 @@ static void settings(int64_t app) {
   auto handle = nb_settings_start(app);
   assert(handle && nb_settings_take(handle));
   assert(!nb_settings_take(handle));
+  int reader=nb_settings_reader(handle);
+  assert(reader==0 || reader==1);
   uint16_t buf[32768];
   assert(!nb_settings_read(buf, 1));
   int n = nb_settings_read(buf, 32768);

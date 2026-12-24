@@ -11,7 +11,7 @@ struct AxNode {
   std::shared_ptr<AxDocument> doc;
   NbAxNodeRecord record{};
   NbAxState state{};
-  std::string label, hint;
+  std::string label, hint, shortcut;
   std::shared_ptr<std::vector<uint16_t>> value;
 };
 
@@ -74,6 +74,7 @@ struct Snapshot {
           !nb_ax_read_state(records,&extra,r,&node.state)) return false;
       if (r.label_off%2 || r.label_cu>NB_AX_MAX_LABEL_CU || r.label_off+2ull*r.label_cu>bytes) return false;
       node.label = utf8(slice(r.label_off,r.label_cu).data(),r.label_cu);
+      node.shortcut = utf8(slice(node.state.key_off,node.state.key_cu).data(),node.state.key_cu);
       node.hint = utf8(slice(node.state.hint_off,node.state.hint_cu).data(),node.state.hint_cu);
       if (rev==docRev && docs.count(r.packed_id)) {
         node.doc=docs.at(r.packed_id);

@@ -4,6 +4,8 @@ priv struct RichPage {
   editor : RichEditor
   driver : @signal.SceneDriver
   field : @signal.NodeHandle
+  /// The page that the editor is on.
+  around : @signal.NodeHandle
   shaper : @engine.DeterministicMetricsShaper
   mut now_ns : UInt64
   /// Whether the editor can only be read.
@@ -68,6 +70,7 @@ fn RichPage::RichPage(
     editor,
     driver,
     field,
+    around,
     shaper: @engine.DeterministicMetricsShaper::new(),
     now_ns: 1000000000UL,
     locked,

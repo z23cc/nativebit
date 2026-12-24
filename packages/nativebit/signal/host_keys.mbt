@@ -36,8 +36,9 @@ priv struct HostKey {
   chars : String
   interps : Array[@engine.KeyInterp]
   batch : UInt64
-  /// The clipboard as it was when the key of a paste arrived.
-  paste : Clip?
+  /// The clipboard as it was when the key of a paste arrived, and whether it
+  /// was read for a field that takes HTML.
+  paste : (Clip, Bool)?
 }
 
 ///|
@@ -45,7 +46,7 @@ priv struct HostKey {
 /// typed, and for a host key its input batch and the clipboard it saw.
 priv struct KeyOrigin {
   batch : UInt64
-  paste : Clip?
+  paste : (Clip, Bool)?
   types : Bool
 }
 
@@ -91,7 +92,8 @@ let text_mods_mask : UInt32 = (@engine.mod_ctrl | @engine.mod_meta) ^
 ///|
 /// Queues one key-down or repeat from a host behind the input ahead of it.
 /// `batch` numbers the host's dispatch batches, from `1`; a primary-mod `V`
-/// reads the clipboard now, for a paste that may run later.
+/// reads the clipboard now, for a paste that may run later, when the field
+/// with the focus has it.
 pub fn SceneDriver::push_host_key(
   self : SceneDriver,
   source : KeySource,
@@ -106,13 +108,15 @@ pub fn SceneDriver::push_host_key(
   batch~ : UInt64 = 0UL,
 ) -> Unit {
   let chord = @engine.normalize_chord(code, mods, chars)
+  let styled = chord == @engine.chord_char(self.primary_mod, 'v')
+  let rich = self.takes_html()
   let paste = match self.clipboard_reader {
-    Some(read) if chord == @engine.chord_char(self.primary_mod, 'v') ||
-      (self.is_bare_paste(chord) && self.has_doc_field()) => {
+    Some(read) if (styled && self.focused_field() is Some(_)) ||
+      (rich && self.is_bare_paste(chord)) => {
       if batch > self.keys.read_batch {
         self.keys.read_batch = batch
       }
-      Some(self.read_clip(read))
+      Some((self.read_clip(read, rich && styled), rich))
     }
     _ => None
   }
@@ -268,19 +272,33 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
 
 ///|
 /// What a primary-mod `V` pastes: what a cut or copy earlier in its own batch
-/// wrote, else the clipboard as the key found it, else the clipboard now.
+/// wrote, else the clipboard as the key found it, else the clipboard now. So
+/// does a field that takes HTML when the key found another one with the focus,
+/// unless that is a newer text.
 fn SceneDriver::pasted(
   self : SceneDriver,
   origin : KeyOrigin,
   read : () -> String,
+  rich~ : Bool = false,
 ) -> Clip {
   if origin.batch != 0UL && origin.batch == self.keys.clip_batch {
-    self.keys.clip
-  } else {
-    match origin.paste {
-      Some(clip) => clip
-      None => self.read_clip(read)
-    }
+    return self.keys.clip
+  }
+  if origin.paste is Some((clip, for_rich)) && (for_rich || !rich) {
+    return clip
+  }
+  let wrote = self.outbox
+    .rev_iter()
+    .find_first(a => a is (ClipboardWrite(_) | ClipboardWriteRich(_)))
+  let now = match wrote {
+    // Not with the host yet.
+    Some(ClipboardWrite(text)) => Clip::text(text)
+    Some(ClipboardWriteRich(clip)) => clip
+    _ => self.read_clip(read, rich)
+  }
+  match origin.paste {
+    Some((clip, _)) if clip.text != now.text => clip
+    _ => now
   }
 }
 

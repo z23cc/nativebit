@@ -224,6 +224,12 @@ pub fn nb_wb_push_clip(text : String, html : String, bare : Int32) -> Unit {
 }
 
 ///|
+#export_name("nb_wb_takes_html")
+pub fn nb_wb_takes_html() -> Int32 {
+  entry.entry().takes_html().to_int()
+}
+
+///|
 #export_name("nb_wb_push_ax_action")
 pub fn nb_wb_push_ax_action(
   action_kind : Int32,

@@ -191,7 +191,7 @@ struct SceneDriver {
   mut ax_acked : AxOffers
   /// Synchronous clipboard read for primary-mod `V`, on hosts that have one.
   mut clipboard_reader : (() -> String)?
-  mut clipboard_html : (() -> String)?
+  mut clipboard_rich : (() -> Clip)?
   mut clipboard_writer : ((String, (ClipboardResult) -> Unit) -> Unit)?
   /// Edit sequences and clipboard batches of host keys (`host_keys.mbt`).
   keys : HostKeys
@@ -335,7 +335,7 @@ pub fn SceneDriver::new(
     ax_staged: AxOffers::none(),
     ax_acked: AxOffers::none(),
     clipboard_reader: None,
-    clipboard_html: None,
+    clipboard_rich: None,
     clipboard_writer: None,
     keys: HostKeys::new(),
     frame_work: None,

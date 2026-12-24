@@ -13,7 +13,6 @@ struct SignalWebDriver {
   copy_session : Int32
   /// Frames handed to the page's submit, whatever it answered.
   mut submit_attempts : Int32
-  pending_pastes : Array[(UInt32, @signal.Clip, Bool)]
   mut accepting_ax : Bool
   host : @runtime_abi.RuntimeHost
   shaper : @web.WebTextShaper
@@ -70,7 +69,6 @@ pub fn SignalWebDriver::new(
     next_copy: 0,
     copy_session: next_copy_session(),
     submit_attempts: 0,
-    pending_pastes: [],
     accepting_ax: false,
     shaper: @web.WebTextShaper::new(),
     outbound: @web.WebHostOutbound::new(),
@@ -434,25 +432,13 @@ pub fn SignalWebDriver::push_paste(
     session == self.driver().ime_session() else {
     return
   }
-  if self.driver().phase() is InFlight {
-    self.pending_pastes.push((session, { text, html, }, bare))
-  } else {
-    self.driver().push_paste(text, html~, bare~) |> ignore
-  }
+  self.driver().push_paste(text, html~, bare~, session~) |> ignore
 }
 
 ///|
-fn SignalWebDriver::settle_pastes(self : SignalWebDriver) -> Unit {
-  guard self.driver().phase() is Idle else { return }
-  let session = self.driver().ime_session()
-  // Retry may replay a focus change before the deferred paste can run.
-  for paste in self.pending_pastes {
-    let (owner, { text, html, }, bare) = paste
-    if owner == session {
-      self.driver().push_paste(text, html~, bare~) |> ignore
-    }
-  }
-  self.pending_pastes.clear()
+/// See `SceneDriver::takes_html`.
+pub fn SignalWebDriver::takes_html(self : SignalWebDriver) -> Bool {
+  self.driver().takes_html()
 }
 
 ///|
@@ -692,7 +678,6 @@ fn SignalWebDriver::step_frame(
     Frame(_, None) => ()
   }
   // Input replayed by the settle may have produced actions or edits.
-  self.settle_pastes()
   self.apply_platform_actions()
   self.sync_ime_model()
   self.needs_frame().to_int()
@@ -758,7 +743,6 @@ pub fn SignalWebDriver::dispose(self : SignalWebDriver) -> Int32 {
   self.form_statuses.clear()
   self.driver().set_clipboard_writer(None)
   self.copies.clear()
-  self.pending_pastes.clear()
   // No shapes survive the final presentation epoch.
   self.shaper.request_reshape()
   self.shaper.retire_old_shapes()

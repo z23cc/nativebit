@@ -307,8 +307,9 @@ pub fn SignalHost::new(
 ) -> SignalHost {
   host
   .driver()
-  .set_clipboard_reader(Some(() => window.read_clipboard()), html=() => {
-    window.read_clipboard_html()
+  .set_clipboard_reader(Some(() => window.read_clipboard()), rich=() => {
+    text: window.read_clipboard(),
+    html: window.read_clipboard_html(),
   })
   // The window's file events live in its own session (rule K). A driver drives one window at
   // a time: `bind_window` before the window shows reports a second one as an error.

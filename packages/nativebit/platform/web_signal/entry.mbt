@@ -408,6 +408,12 @@ pub fn[A] SignalWebEntry::push_paste(
 }
 
 ///|
+/// See `SceneDriver::takes_html`.
+pub fn[A] SignalWebEntry::takes_html(self : SignalWebEntry[A]) -> Bool {
+  self.web is Some(web) && web.takes_html()
+}
+
+///|
 /// An AX request on the node the NBAX v7 packet stamped `ax_rev` names `(id_hi << 32) | id_lo`.
 pub fn[A] SignalWebEntry::push_ax_action(
   self : SignalWebEntry[A],

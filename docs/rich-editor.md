@@ -85,7 +85,7 @@ effect 在每次输入后都会运行，长文档要由应用延迟写盘。
 
 粘贴的提及和自定义块默认变成文字，从本编辑器复制的也一样，因为任何网页都能写出相同的 HTML。要保留它们，向 `RichEditor::new` 传入 [`allow`](rich-document.md#读写格式)，核对后返回 `true`。
 
-自己写的 Web 入口要导出 `nb_wb_push_clip`，写法见 `templates/counter/web/main.mbt.in`。没有它时只能粘贴文字。
+自己写的 Web 入口要导出 `nb_wb_push_clip` 和 `nb_wb_takes_html`，写法见 `templates/counter/web/main.mbt.in`。缺少其中一个时只能粘贴文字。
 
 ## 链接
 

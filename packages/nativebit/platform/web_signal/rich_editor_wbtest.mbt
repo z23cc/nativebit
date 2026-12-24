@@ -19,7 +19,7 @@ fn rich_page(
     root,
     7UL,
     editor,
-    height=() => 200.0,
+    height=() => 100.0,
   )
   assert_true(driver.focus_id(field.id()))
   rich_frame(entry, Accepted)
@@ -58,4 +58,45 @@ test "a chord of the editor behind a frame in flight is claimed at once and runs
   assert_true(editor.undo())
   assert_false(editor.can_undo())
   assert_eq(key(unknown, @engine.mod_ctrl, "b"), 5)
+}
+
+///|
+test "a paste behind a frame in flight keeps its place before the next key" {
+  let (entry, editor) = rich_page("abc")
+  let web = entry.web.unwrap()
+  assert_true(entry.takes_html())
+  assert_true(editor.run(SelectAll))
+  web.last_ime = web.driver().ime_model()
+  let html = () => @richdoc.write_html(editor.document().to_slice())
+  let paste = () => {
+    web.driver().scene().mark_dirty(@engine.dirty_paint)
+    rich_frame(entry, Retry)
+    assert_true(web.driver().phase() is InFlight)
+    web.push_paste("Y", html="<b>Y</b>")
+  }
+  paste()
+  rich_frame(entry, Accepted)
+  assert_eq(html(), "<strong>Y</strong>")
+  assert_true(editor.run(SelectAll))
+  paste()
+  let undo = @engine.mod_ctrl.reinterpret_as_int()
+  web.push_key(0x7FFF, undo, 0, 0, "z", "", 0, 0) |> ignore
+  web.push_key(0x7FFF, undo, 0, 0, "z", "", 0, 0) |> ignore
+  rich_frame(entry, Accepted)
+  assert_eq(html(), "abc")
+  // One for a field that has lost the focus meanwhile goes nowhere.
+  let root = web.driver().root().unwrap()
+  let scope = root.scope()
+  let buffer = @signal.TextBuffer::new(scope)
+  @widgets.Ui::new(web.driver(), scope).text_input(scope, root, 8UL, buffer)
+  |> ignore
+  rich_frame(entry, Accepted)
+  web.driver().scene().mark_dirty(@engine.dirty_paint)
+  rich_frame(entry, Retry)
+  let tab = @engine.vk_tab.reinterpret_as_int()
+  assert_eq(web.push_key(tab, 0, 0, 0, "", "", 0, 0), 8)
+  web.push_paste("Y", html="<b>Y</b>")
+  rich_frame(entry, Accepted)
+  assert_false(entry.takes_html())
+  assert_eq((html(), buffer.text()), ("abc", ""))
 }

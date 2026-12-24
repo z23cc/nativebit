@@ -52,6 +52,8 @@ pub fn nb_wb_surface_dirty() -> Unit
 
 pub fn nb_wb_sync_input(Double) -> Int32
 
+pub fn nb_wb_takes_html() -> Int32
+
 // Errors
 
 // Types and methods

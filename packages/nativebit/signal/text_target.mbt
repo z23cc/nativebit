@@ -233,9 +233,10 @@ fn SceneDriver::target_chord(
     })
   } else if primary('v') || self.is_bare_paste(chord) {
     if self.clipboard_reader is Some(read) {
-      let clip = self.pasted(origin, read)
+      let bare = self.is_bare_paste(chord)
+      let clip = self.pasted(origin, read, rich=!bare)
       if !clip.is_empty() {
-        self.apply_paste(clip, self.is_bare_paste(chord)) |> ignore
+        self.apply_paste(clip, bare) |> ignore
       }
     }
     true

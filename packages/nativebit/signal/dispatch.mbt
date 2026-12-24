@@ -110,7 +110,7 @@ priv enum PendingInput {
   )
   ImeCommit(String, UInt32, Int32, Int32)
   ImeUnmark(UInt32)
-  Paste(Clip, Bool)
+  Paste(Clip, Bool, UInt32)
   Ax(AxRequest)
   /// A driver-delivered completion (a file dialog result), queued like any input.
   Deliver(() -> Unit)
@@ -187,14 +187,14 @@ pub fn SceneDriver::primary_mod(self : SceneDriver) -> UInt32 {
 ///|
 /// Installs the synchronous clipboard read primary-mod `V` pastes from. A host
 /// without one (the Web) leaves it unset and delivers pastes through
-/// `push_paste`. `html` reads what the clipboard has with formatting, "" for none.
+/// `push_paste`. `rich` reads the text and its HTML in one call, for a field that takes both.
 pub fn SceneDriver::set_clipboard_reader(
   self : SceneDriver,
   reader : (() -> String)?,
-  html? : () -> String,
+  rich? : () -> Clip,
 ) -> Unit {
   self.clipboard_reader = reader
-  self.clipboard_html = html
+  self.clipboard_rich = rich
 }
 
 ///|
@@ -1707,15 +1707,16 @@ fn SceneDriver::apply_ime_unmark(self : SceneDriver, session : UInt32) -> Bool {
 
 ///|
 /// What the host read from the clipboard for a paste. `bare` when the user asked for the text
-/// without its formatting.
+/// without its formatting. A paste that waits is for the field of `session`, or for any with `0`.
 pub fn SceneDriver::push_paste(
   self : SceneDriver,
   text : String,
   html~ : String = "",
   bare~ : Bool = false,
+  session~ : UInt32 = 0U,
 ) -> Bool {
   let clip = Clip::{ text, html, }.within_limit()
-  guard self.begin_consume(Paste(clip, bare)) else { return true }
+  guard self.begin_consume(Paste(clip, bare, session)) else { return true }
   let result = self.apply_paste(clip, bare)
   self.end_consume()
   result

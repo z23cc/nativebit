@@ -7,8 +7,8 @@ fn RichEditor::markdown(self : RichEditor) -> String {
 ///|
 /// An editor with a clipboard that Shift can leave the formatting out of, as on the desktop.
 fn RichEditor::connect(self : RichEditor, clip : Ref[@signal.Clip]) -> Unit {
-  self.driver.set_clipboard_reader(Some(() => clip.val.text), html=() => {
-    clip.val.html
+  self.driver.set_clipboard_reader(Some(() => clip.val.text), rich=() => {
+    clip.val
   })
 }
 
@@ -169,7 +169,7 @@ test "code takes text alone, and a field of plain text knows no HTML" {
     40UL,
     buffer,
   )
-  driver.set_clipboard_reader(Some(() => "a"), html=() => {
+  driver.set_clipboard_reader(Some(() => "a"), rich=() => {
     abort("HTML was read for a field of plain text")
   })
   assert_true(
@@ -181,6 +181,75 @@ test "code takes text alone, and a field of plain text knows no HTML" {
   assert_eq(buffer.text(), "a")
   assert_true(!driver.push_paste("", html="<b>b</b>"))
   assert_eq(buffer.text(), "a")
+}
+
+///|
+test "the field that takes a paste decides what is read for it" {
+  let page = RichPage("rich")
+  let { driver, editor, .. } = page
+  let sc = driver.root_scope()
+  let buffer = @signal.TextBuffer::new(sc)
+  let plain = Ui::new(driver, sc).text_input(sc, page.around, 40UL, buffer)
+  page.frame()
+  let reads : Array[String] = []
+  let took = () => {
+    let all = reads.copy()
+    reads.clear()
+    all
+  }
+  driver.set_clipboard_reader(
+    Some(() => {
+      reads.push("text")
+      "old"
+    }),
+    rich=() => {
+      reads.push("rich")
+      { text: "old", html: "<b>old</b>", }
+    },
+  )
+  let batch = Ref(0UL)
+  let chord = (c : String, shift : Bool) => {
+    batch.val += 1UL
+    let mods = driver.primary_mod() |
+      (if shift { @engine.mod_shift } else { 0U })
+    driver.push_host_key(Window, 0U, mods, chars=c, batch=batch.val)
+  }
+  // Nobody has the focus.
+  chord("v", false)
+  chord("v", true)
+  assert_eq(took(), [])
+  let start = () => {
+    assert_true(driver.focus_id(plain.id()))
+    ignore(buffer.set_text("cut me"))
+    chord("a", false)
+    let ground = @nb.Color::rgb(0, 0, 0)
+    ignore(driver.begin_frame_ext(480.0, 640.0, 1.0, ground, page.shaper))
+    driver.on_submit_result_ext(Retry)
+    assert_true(driver.phase() is InFlight)
+    chord("x", false)
+  }
+  let writes = () => driver.take_clipboard_writes().map(clip => clip.text)
+  // A field of plain text has no paste without formatting, so the cut stays the newest.
+  start()
+  chord("v", true)
+  driver.on_submit_result_ext(Accepted)
+  assert_eq((took(), writes(), buffer.text()), ([], ["cut me"], ""))
+  // Its own paste reads the text alone.
+  chord("v", false)
+  assert_eq((took(), buffer.text()), (["text"], "old"))
+  // The focus is on its way to the editor when the keys come. What it takes is the cut.
+  start()
+  page.pointer((0, 0), Down)
+  page.pointer((0, 0), Up)
+  chord("v", true)
+  driver.on_submit_result_ext(Accepted)
+  assert_eq((took(), editor.markdown()), ([], "cut merich"))
+  assert_eq(writes(), ["cut me"])
+  // What the editor takes it reads as one, and without formatting the text alone.
+  chord("v", false)
+  assert_eq((took(), editor.markdown()), (["rich"], "cut me**old**rich"))
+  chord("v", true)
+  assert_eq(took(), ["text"])
 }
 
 ///|

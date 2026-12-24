@@ -39,16 +39,20 @@ fn SceneDriver::is_bare_paste(self : SceneDriver, chord : UInt32) -> Bool {
 }
 
 ///|
-/// The clipboard of the host now. A field of plain text costs no read of HTML.
-fn SceneDriver::read_clip(self : SceneDriver, read : () -> String) -> Clip {
-  let html = match self.clipboard_html {
-    Some(read) if self.has_doc_field() => read()
-    _ => ""
+/// The clipboard of the host now, in one read. HTML is asked for only with `rich`.
+fn SceneDriver::read_clip(
+  self : SceneDriver,
+  read : () -> String,
+  rich : Bool,
+) -> Clip {
+  match self.clipboard_rich {
+    Some(read) if rich => read().within_limit()
+    _ => Clip::text(read())
   }
-  Clip::{ text: read(), html, }.within_limit()
 }
 
 ///|
-fn SceneDriver::has_doc_field(self : SceneDriver) -> Bool {
-  self.fields.values().any(field => field is Doc(_, _))
+/// Whether the field with the focus has a use for HTML. A host asks before it reads any.
+pub fn SceneDriver::takes_html(self : SceneDriver) -> Bool {
+  self.focused_field() is Some(Doc(_, _))
 }

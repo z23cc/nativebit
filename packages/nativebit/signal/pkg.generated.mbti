@@ -632,7 +632,7 @@ pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32, replace_sta
 pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause], replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool
 pub fn SceneDriver::push_key(Self, KeyInput, target? : @engine.StableId) -> KeyTier
-pub fn SceneDriver::push_paste(Self, String, html? : String, bare? : Bool) -> Bool
+pub fn SceneDriver::push_paste(Self, String, html? : String, bare? : Bool, session? : UInt32) -> Bool
 pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton, now_ns? : UInt64, seq_id? : UInt32, mods? : UInt32) -> Unit
 pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool, mods? : UInt32) -> Bool
 pub fn SceneDriver::push_window_focus(Self, Bool) -> Unit
@@ -655,7 +655,7 @@ pub fn SceneDriver::set_ax_label(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_ax_owner(Self, NodeHandle, NodeHandle?) -> Bool
 pub fn SceneDriver::set_ax_role(Self, NodeHandle, AxRole?) -> Bool
 pub fn SceneDriver::set_ax_value(Self, NodeHandle, String) -> Bool
-pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?, html? : () -> String) -> Unit
+pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?, rich? : () -> Clip) -> Unit
 pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
 pub fn SceneDriver::set_double_click_interval_ns(Self, UInt64) -> Unit
@@ -685,6 +685,7 @@ pub fn SceneDriver::surface_host(Self) -> SurfaceHost?
 pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
 pub fn SceneDriver::take_clipboard_writes(Self) -> Array[Clip]
 pub fn SceneDriver::take_context_menu_request(Self) -> ContextMenuRequest?
+pub fn SceneDriver::takes_html(Self) -> Bool
 pub fn SceneDriver::text_position_at(Self, NodeHandle, Float, Float) -> Int32?
 pub fn SceneDriver::text_range_rects(Self, NodeHandle, Int32, Int32) -> Array[@nativebit.Rect]
 pub fn SceneDriver::text_region(Self, NodeHandle, color~ : () -> @nativebit.Color, items? : () -> TextItems, focus? : NodeHandle, on_copy? : (ClipboardResult) -> Unit) -> TextRegion

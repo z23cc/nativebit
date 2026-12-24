@@ -2680,8 +2680,10 @@ async function testWebHostDisposeAndRestart() {
 }
 
 async function testRichClipboard() {
-  for (const [takes, apple] of [[true, false], [true, true], [false, true]]) {
-    const { canvas, document, events, input } = inputFixture({ tier: 3, takesClip: () => takes });
+  // Tier 8 is a key that waits behind a frame, which the field has not taken yet.
+  for (const [takes, apple, tier] of [[true, false, 3], [true, true, 3], [false, true, 3],
+    [true, true, 8], [true, false, 8], [false, true, 8]]) {
+    const { canvas, document, events, input } = inputFixture({ tier, takesClip: () => takes });
     const nav = document.defaultView.navigator;
     nav.vendor = apple ? "Apple Computer, Inc." : "Google Inc.";
     nav.clipboard = { readText: async () => "read" };
@@ -2691,8 +2693,10 @@ async function testRichClipboard() {
       code: "KeyV", key: "v", metaKey: false, ctrlKey: false, shiftKey: false, ...fields,
     });
     const paste = data => {
-      const types = Object.keys(data);
-      dispatch(document, "paste", { clipboardData: { types, getData: type => data[type] ?? "" } });
+      const types = Object.keys(data), read = [];
+      const getData = type => (read.push(type), data[type] ?? "");
+      dispatch(document, "paste", { clipboardData: { types, getData } });
+      assert.equal(read.includes("text/html"), takes, "HTML is read only for a field that takes it");
       return events.splice(0).filter(([name]) => name !== "key");
     };
     const both = { "text/plain": "a", "text/html": "<b>a</b>" };
@@ -2711,8 +2715,9 @@ async function testRichClipboard() {
     const bare = takes ? ["clip", "", "", 1] : ["paste", ""];
     const handled = !key("keydown", { metaKey: true, shiftKey: true });
     await nextTick();
-    assert.equal(handled, apple);
-    if (apple) {
+    const reads = apple && (tier === 3 || takes);
+    assert.equal(handled, reads);
+    if (reads) {
       bare[1] = "read";
       assert.deepEqual(events.splice(0).filter(([name]) => name !== "key"), [bare]);
     } else {

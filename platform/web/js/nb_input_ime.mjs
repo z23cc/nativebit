@@ -36,6 +36,7 @@ const UNKNOWN_KEY = 0x100;
 const KEYMAP_TIER = 5;
 // The field with the focus took it as one of the clipboard.
 const FIELD_TIER = 3;
+const QUEUED_TIER = 8;
 const QUEUED_KEYMAP_TIER = 9;
 // Nothing took the key.
 const UNHANDLED_TIER = 7;
@@ -362,8 +363,9 @@ export function createInput(canvas, send, {
       event.preventDefault();
       return;
     }
-    // A field took it as a paste without formatting, for which WebKit has no event.
-    if (barePaste && tier === FIELD_TIER && nav?.vendor?.startsWith("Apple")) {
+    // A field took it as a paste without formatting, or will, for which WebKit has no event.
+    if (barePaste && (tier === FIELD_TIER || (tier === QUEUED_TIER && takesClip())) &&
+      nav?.vendor?.startsWith("Apple")) {
       event.preventDefault();
       pasteText(true);
       return;

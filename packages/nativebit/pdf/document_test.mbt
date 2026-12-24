@@ -76,3 +76,13 @@ test "images use a separate alpha mask and freeze their source" {
   assert_eq(before, doc.finish().bytes)
   assert_true(before.find(b"/SMask") is Some(_))
 }
+
+///|
+test "repetitive image and alpha streams compress into a small PDF" {
+  let doc = @pdf.PdfDocument::new((_, _, _, _) => [])
+  let page = doc.page(100, 100)
+  let pixels = @engine.PixelBuffer::new(128, 128).unwrap()
+  page.image({ x: 0, y: 0, w: 100, h: 100, }, pixels)
+  let data = doc.finish().bytes
+  assert_true(data.length() < 4096)
+}

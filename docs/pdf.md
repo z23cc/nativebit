@@ -1,5 +1,7 @@
 # PDF 文档
 
+导出时逐个压缩页面内容、字形、图片及透明度数据。长度至少 256 字节且压缩能节省空间的流使用 FlateDecode。
+
 在纯包 `z23cc/nativebit/pdf` 中用 `PdfDocument::new(outlines, title~, lang~)` 建文档。传宿主的 `AppContext::outlines()` 或测试用的字形提供器。先等字体就绪。应用负责确认所用字体的许可允许嵌入。编码器不读取字体文件。
 
 `doc.page(w,h)` 的尺寸和坐标单位都是点（1/72 英寸），左上角为原点。`page.text` 接收一行文字、左端和基线坐标、字号与颜色，返回宽度。`path` 填充矢量路径，`image` 复制 BGRA 像素，`clip` 和 `restore` 成对使用。`link` 仅接受 HTTP(S)。`doc.finish()` 生成 `PreparedPdf`，`bytes` 可直接保存。相同命令、像素和字形轮廓给出相同字节。系统字体回退可能随设备而变。

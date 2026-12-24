@@ -36,8 +36,15 @@ fn Writer::put(w : Writer, body : String, stream? : Bytes) -> String {
   let id = w.offsets.length()
   w.offsets.push(w.buf.length())
   w.buf.write_utf8("\{id} 0 obj\n")
-  if stream is Some(b) {
-    w.buf.write_utf8("<<\{body}/Length \{b.length()}>>\nstream\n")
+  if stream is Some(raw) {
+    // Small glyph programs rarely recover the framing and filter overhead.
+    let compressed = if raw.length() >= 256 { @compress.zlib(raw) } else { raw }
+    let (filter, b) = if compressed.length() + 20 < raw.length() {
+      ("/Filter /FlateDecode", compressed)
+    } else {
+      ("", raw)
+    }
+    w.buf.write_utf8("<<\{body}\{filter}/Length \{b.length()}>>\nstream\n")
     w.buf.write_bytesview(b[:])
     w.buf.write_utf8("\nendstream")
   } else {

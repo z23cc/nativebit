@@ -256,7 +256,7 @@ test "a box with an effect is drawn again after the device is lost" {
   driver.bind_effect(node, effect, inputs=() => [Number(level.get())])
   let shaper = WinTextShaper::new(app)
   let mut target = OffscreenTarget::new(app, side, side)
-  // As a window does it: a frame the lost device refuses asks for another device.
+  // As a window does it: a frame the lost device refuses asks for another device and is sent again.
   let frame = () => {
     let out = driver.begin_frame_ext(
       points,
@@ -265,7 +265,7 @@ test "a box with an effect is drawn again after the device is lost" {
       @nb.Color::rgb(255, 255, 255),
       shaper,
     )
-    guard out is Staged(_) else { return }
+    guard out is (Staged(_) | HeldForRetry) else { return }
     let result = match driver.staged_ext_packet() {
       Some({ base, sidecar: Some(extra), .. }) =>
         target.submit_packet_ext(base, extra)
@@ -300,8 +300,11 @@ test "a box with an effect is drawn again after the device is lost" {
   // Lost with an input that changed, and once more while the program compiles again.
   level.set(0.75)
   assert_eq(nb_host_app_simulate_device_lost(app.handle), 1)
-  frame()
-  frame()
+  // Refused, sent again, and the one that has the program compiled for the new device.
+  for _ in 0..<3 {
+    frame()
+  }
+  assert_true(driver.pictures_pending())
   assert_eq(nb_host_app_simulate_device_lost(app.handle), 1)
   shows(0.75)
   assert_eq(app.device_gen(), 4U)

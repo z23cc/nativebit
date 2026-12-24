@@ -422,10 +422,13 @@ test "a lost device gets the programs again" {
   gpu.done()
   loop_at(driver, 1200UL) |> ignore
   assert_eq(gpu.draws.length(), 1)
+  assert_false(driver.pictures_pending())
   gpu.pixels.lose_device()
   loop_at(driver, 1300UL) |> ignore
+  assert_true(driver.pictures_pending())
   gpu.done()
   loop_at(driver, 1400UL) |> ignore
+  assert_false(driver.pictures_pending())
   assert_eq((gpu.opened, gpu.draws.length()), (3, 2))
   // A browser loses WebGL by itself: the port compiles the same programs again.
   gpu.works = false

@@ -102,6 +102,9 @@ fn EffectTable::follow(
     self.close()
     self.port = Some(port)
     self.device = device
+    for v in self.boxes {
+      v.stale = true
+    }
     self.start()
   }
 }

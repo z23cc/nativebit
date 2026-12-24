@@ -13,4 +13,8 @@ import {
   "z23cc/nativebit/platform/windows/core" @win,
 }
 
+import {
+  "z23cc/nativebit/effect",
+} for "wbtest"
+
 supported_targets = "-all+native"

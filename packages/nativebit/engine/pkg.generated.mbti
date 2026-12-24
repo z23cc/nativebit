@@ -807,6 +807,7 @@ pub fn EditHistory::checkpoint(Self) -> Self
 pub fn EditHistory::clear(Self) -> Self
 pub fn EditHistory::empty() -> Self
 pub fn EditHistory::push(Self, EditOp) -> Self
+pub fn EditHistory::push_field(Self, EditOp) -> Self
 pub fn EditHistory::push_group(Self, Array[EditOp]) -> Self
 pub fn EditHistory::redo(Self, TextEditState) -> (TextEditState, Self, Bool)
 pub fn EditHistory::redo_len(Self) -> Int32

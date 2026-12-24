@@ -408,6 +408,7 @@ fn utf16_len(s : String) -> Int32 {
 ///|
 /// A managed, filter-guarded text draft.
 struct TextBuffer {
+  mut history : FieldHistory?
   mut select_on_entry : Bool
   submit_composition : Bool
   mut state : @engine.TextEditState
@@ -435,6 +436,7 @@ pub fn TextBuffer::new(
   {
     state: @engine.TextEditState::new(text=initial),
     select_on_entry: false,
+    history: None,
     filter,
     multiline,
     submit_composition,
@@ -459,6 +461,9 @@ fn TextBuffer::install(self : TextBuffer, next : @engine.TextEditState) -> Bool 
     self.dirty = true
   }
   self.state = next
+  if self.history is Some(h) {
+    h.record(prev, next)
+  }
   self.replaced = None
   self.version.set_if_changed(self.version.peek() + 1) |> ignore
   true
@@ -712,7 +717,12 @@ pub fn TextBuffer::set_text(
   text : String,
   dirty~ : Bool = false,
 ) -> Bool {
+  let tracking = self.history is Some(_)
+  self.history = None
   let changed = self.install(@engine.TextEditState::new(text~))
+  if tracking {
+    self.keep_history()
+  }
   if !dirty {
     self.dirty = false
   }
@@ -738,7 +748,7 @@ fn TextBuffer::replace_from_input(self : TextBuffer, text : String) -> Bool {
     return false
   }
   let all = (0, utf16_len(self.text()))
-  self.set_text(kept, dirty=true) |> ignore
+  self.install(@engine.TextEditState::new(text=kept)) |> ignore
   self.replaced = Some(all)
   true
 }

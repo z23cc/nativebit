@@ -312,13 +312,28 @@ pub fn Workbench::editor_field_id(self : Workbench) -> @engine.StableId {
 }
 
 ///|
+fn Workbench::search_focused(self : Workbench) -> Bool {
+  let scene = self.driver().scene()
+  let id = scene.focused_id()
+  id.is_present() && id == scene.find_by_key(wb_search_key)
+}
+
+///|
 pub fn Workbench::can_undo(self : Workbench) -> Bool {
-  self.editor_focused() && self.st().editor.can_undo()
+  if self.search_focused() {
+    self.st().search.can_undo()
+  } else {
+    self.editor_focused() && self.st().editor.can_undo()
+  }
 }
 
 ///|
 pub fn Workbench::can_redo(self : Workbench) -> Bool {
-  self.editor_focused() && self.st().editor.can_redo()
+  if self.search_focused() {
+    self.st().search.can_redo()
+  } else {
+    self.editor_focused() && self.st().editor.can_redo()
+  }
 }
 
 ///|
@@ -596,9 +611,17 @@ fn Workbench::execute(self : Workbench, cmd : UInt32) -> Unit {
     self.driver().reload_text(s.search, "") |> ignore
     s.last_search.set("")
   } else if cmd == wb_cmd_undo {
-    s.editor.undo() |> ignore
+    if self.search_focused() {
+      s.search.undo() |> ignore
+    } else {
+      s.editor.undo() |> ignore
+    }
   } else if cmd == wb_cmd_redo {
-    s.editor.redo() |> ignore
+    if self.search_focused() {
+      s.search.redo() |> ignore
+    } else {
+      s.editor.redo() |> ignore
+    }
   } else if cmd == wb_cmd_toggle_var_vl {
     s.var_vl_mode.set(!s.var_vl_mode.peek())
   } else if cmd == wb_cmd_toggle_surface_demo {

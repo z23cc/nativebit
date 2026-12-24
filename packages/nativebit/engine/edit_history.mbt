@@ -142,7 +142,7 @@ fn is_inline_ws_cu(cu : Int32) -> Bool {
 }
 
 ///|
-fn try_coalesce_ops(prev : EditOp, cur : EditOp) -> EditOp? {
+fn try_coalesce_ops(prev : EditOp, cur : EditOp, field : Bool) -> EditOp? {
   if prev.kind != cur.kind {
     return None
   }
@@ -170,7 +170,7 @@ fn try_coalesce_ops(prev : EditOp, cur : EditOp) -> EditOp? {
         .code_unit_at(prev.inserted.length() - 1)
         .to_int()
       let cur_first = cur.inserted.code_unit_at(0).to_int()
-      if is_inline_ws_cu(prev_last) && !is_inline_ws_cu(cur_first) {
+      if !field && is_inline_ws_cu(prev_last) && !is_inline_ws_cu(cur_first) {
         return None
       }
       if prev.inserted.length() + cur.inserted.length() >
@@ -340,9 +340,16 @@ pub fn EditHistory::push_group(
 }
 
 ///|
+/// A prose field keeps 100 steps and at most 256 KiB of UTF-16 edits.
+pub fn EditHistory::push_field(self : EditHistory, op : EditOp) -> EditHistory {
+  self.push_entry({ op, batch: None, cost: op.cost_cu(), }, field=true)
+}
+
+///|
 fn EditHistory::push_entry(
   self : EditHistory,
   entry : HistoryEntry,
+  field~ : Bool = false,
 ) -> EditHistory {
   let op_cu = entry.cost
   if op_cu > edit_history_max_total_cu {
@@ -359,7 +366,7 @@ fn EditHistory::push_entry(
     entry.batch is None &&
     next_undo.last() is Some(prev) &&
     prev.batch is None &&
-    try_coalesce_ops(prev.op, entry.op) is Some(merged) {
+    try_coalesce_ops(prev.op, entry.op, field) is Some(merged) {
     cu = cu - prev.cost + merged.cost_cu()
     next_undo[next_undo.length() - 1] = {
       op: merged,
@@ -372,8 +379,10 @@ fn EditHistory::push_entry(
   }
   // Evict oldest entries until both entry-count (<=200) and total-CU (<=1M) caps hold.
   let mut drop_n = 0
-  while next_undo.length() - drop_n > edit_history_max_entries ||
-        (cu > edit_history_max_total_cu && drop_n < next_undo.length()) {
+  let entries = if field { 100 } else { edit_history_max_entries }
+  let units = if field { 131072 } else { edit_history_max_total_cu }
+  while next_undo.length() - drop_n > entries ||
+        (cu > units && drop_n < next_undo.length()) {
     cu = cu - next_undo[drop_n].cost
     drop_n = drop_n + 1
   }

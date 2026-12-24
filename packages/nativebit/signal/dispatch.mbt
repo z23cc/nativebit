@@ -1047,6 +1047,12 @@ fn SceneDriver::apply_edit(
   f : (FieldRef) -> Bool,
 ) -> Bool {
   let before = field_value_rev(field)
+  if field is Plain(b, _) && b.history is Some(h) {
+    if self.frame_ns - h.time > 750000000UL {
+      h.stack = h.stack.checkpoint()
+    }
+    h.time = self.frame_ns
+  }
   let composing = field_composing(field)
   let told = self.outbox.length()
   let handled = f(field)
@@ -1108,6 +1114,15 @@ fn SceneDriver::apply_clipboard_chord(
   }
   let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
   let pm = self.primary_mod
+  if field is Plain(b, _) && b.history is Some(_) {
+    let undo = chord == @engine.chord_char(pm, 'z')
+    if undo ||
+      chord == @engine.chord_char(pm | @engine.mod_shift, 'z') ||
+      chord == @engine.chord_char(@engine.mod_ctrl, 'y') {
+      self.edit_field(field, _ => b.restore(!undo)) |> ignore
+      return true
+    }
+  }
   if chord == @engine.chord_char(pm, 'a') {
     if field is Plain(b, _) {
       b.select_all() |> ignore
@@ -1761,7 +1776,16 @@ fn SceneDriver::apply_paste(
       self.intend(Paste)
       self.edit_field(f, fr => {
         match fr {
-          Plain(b, _) => b.insert_text(text)
+          Plain(b, _) => {
+            if b.history is Some(h) {
+              h.paste = true
+            }
+            let changed = b.insert_text(text)
+            if b.history is Some(h) {
+              h.paste = false
+            }
+            changed
+          }
           Secret(s, _) => s.insert_text(text)
           Doc(t, _) => {
             (t.paste)(if bare { Clip::text(text) } else { clip }, bare)

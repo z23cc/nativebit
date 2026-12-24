@@ -106,6 +106,16 @@ test "P1-1 the editor field survives the compact and wide remounts" {
   ])
   rf_frames(wb, shaper, 3_200_000UL, 600.0)
   assert_true(wb.can_undo())
+  rf_click_key(wb, wb_search_key, 4_000_000UL)
+  let search = wb.search_text()
+  d.push_key(@signal.KeyInput::text("Q")) |> ignore
+  let edited = wb.search_text()
+  assert_true(search != edited && wb.can_undo())
+  wb.run_command(wb_cmd_undo)
+  assert_eq(wb.search_text(), search)
+  assert_true(wb.can_redo())
+  wb.run_command(wb_cmd_redo)
+  assert_eq(wb.search_text(), edited)
 }
 
 ///|

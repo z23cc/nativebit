@@ -19,6 +19,80 @@ fn field_fixture(
 }
 
 ///|
+test "a plain field keeps only 100 steps and 256 KiB of changes" {
+  let (_, b, _) = field_fixture(initial="")
+  b.keep_history()
+  for _ in 0..<101 {
+    b.set_marked("n") |> ignore
+    b.commit("你") |> ignore
+  }
+  for _ in 0..<100 {
+    assert_true(b.undo())
+  }
+  assert_false(b.undo())
+  assert_eq(b.text(), "你")
+  let huge = String::make(131073, 'x')
+  b.set_text(huge) |> ignore
+  b.select_all() |> ignore
+  b.delete_selection() |> ignore
+  assert_false(b.can_undo())
+}
+
+///|
+test "field history groups typing and IME but separates paste, pause, navigation and deletion" {
+  let (d, b, n) = field_fixture(initial="")
+  b.keep_history()
+  assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+  assert_true(d.focus_id(n.id()))
+  let type_text = s => d.push_key(@signal.KeyInput::text(s)) |> ignore
+  let undo = () => {
+    d.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'z')) |> ignore
+  }
+  type_text("a ")
+  type_text("b")
+  d.set_frame_time_ns(1000000000UL)
+  type_text("c")
+  undo()
+  assert_eq(b.text(), "a b")
+  undo()
+  assert_eq(b.text(), "")
+  for mods in [@engine.mod_meta | @engine.mod_shift, @engine.mod_ctrl] {
+    d.push_key(
+      @signal.KeyInput::chord(
+        mods,
+        if mods == @engine.mod_ctrl {
+          'y'
+        } else {
+          'z'
+        },
+      ),
+    )
+    |> ignore
+  }
+  assert_eq(b.text(), "a bc")
+  type_text("x")
+  b.apply_selector(@engine.sel_move_left) |> ignore
+  b.apply_selector(@engine.sel_move_right) |> ignore
+  type_text("y")
+  d.push_paste("p") |> ignore
+  type_text("q")
+  b.apply_selector(@engine.sel_delete_backward) |> ignore
+  for text in ["a bcxypq", "a bcxyp", "a bcxy", "a bcx"] {
+    undo()
+    assert_eq(b.text(), text)
+  }
+  b.select_all() |> ignore
+  b.set_marked("n") |> ignore
+  b.set_marked("ni") |> ignore
+  assert_false(b.undo())
+  b.commit("你") |> ignore
+  undo()
+  assert_eq(b.selected_text(), "a bcx")
+  b.set_text("app") |> ignore
+  assert_false(b.can_undo() || b.can_redo())
+}
+
+///|
 test "select on entry distinguishes Tab and focus_id from a pointer" {
   let (d, b, n) = field_fixture()
   b.select_all_on_focus()

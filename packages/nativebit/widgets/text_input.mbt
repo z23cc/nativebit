@@ -31,6 +31,7 @@ pub fn Ui::text_input(
   input_h~ : Float = 34.0,
   layout~ : (@engine.LayoutStyle) -> @engine.LayoutStyle = identity_layout,
 ) -> @signal.NodeHandle {
+  buffer.keep_history()
   self.text_input_with(
     sc,
     parent,

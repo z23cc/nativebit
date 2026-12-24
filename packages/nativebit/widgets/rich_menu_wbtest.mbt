@@ -499,6 +499,42 @@ test "a list goes with its text when the page around the editor scrolls" {
 }
 
 ///|
+test "a list of an editor in a dialog comes to rest" {
+  let page = RichPage("")
+  let { driver, .. } = page
+  let scope = driver.root_scope()
+  let ui = Ui::new(driver, scope)
+  let editor = RichEditor::new(driver, scope, @richdoc.read_text("").document)
+  let mut shown : @signal.NodeHandle? = None
+  ui.dialog(
+    scope,
+    50UL,
+    () => true,
+    "Edit",
+    (sc, panel) => {
+      // In the middle of the window its place is no round number.
+      shown = Some(ui.rich_editor(sc, panel, 11UL, editor, height=() => 120.0))
+      ignore(
+        ui.rich_menu(sc, 20UL, editor, '/', "Insert", query => {
+          match_entries(rich_entries(), query)
+        }),
+      )
+    },
+    _ => (),
+  )
+  |> ignore
+  page.frame()
+  assert_true(driver.focus_id(shown.unwrap().id()))
+  editor.host([InsertText(-1, 0, "/")], ime=false)
+  for _ in 0..<3 {
+    page.frame()
+  }
+  let list = driver.scene().find_by_key(part_key(20UL, 0x524D4C53UL))
+  assert_true(list.is_present())
+  assert_true(!driver.scene().needs_layout())
+}
+
+///|
 test "a list that comes late starts at its first entry, whatever the keys" {
   let page = RichPage("")
   let { editor, driver, .. } = page

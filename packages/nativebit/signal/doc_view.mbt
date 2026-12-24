@@ -225,13 +225,25 @@ pub fn DocView::watch_range(
   node : NodeHandle,
   range : () -> (TextPoint, TextPoint)?,
 ) -> () -> @nb.Rect? {
+  let mut was : @nb.Rect? = None
   self.driver.watch_node(
     node,
     ctl => ctl.window_rects,
     _ => {
-      Some(
-        self.driver.graph.untrack(range).bind(range => self.range_rect(range)),
-      )
+      let now = self.driver.graph
+        .untrack(range)
+        .bind(range => self.range_rect(range))
+      // A layer is measured before it is placed as well, which rounds in another way. Taken for a
+      // move that would lay it out in every frame.
+      let same = was is Some(a) &&
+        now is Some(b) &&
+        [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h]
+        .iter()
+        .all(d => d.abs() < 0.01)
+      if !same {
+        was = now
+      }
+      Some(was)
     },
     None,
   )

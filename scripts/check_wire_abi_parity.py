@@ -648,6 +648,7 @@ def main() -> int:
         ("NB_FILL_ON_BORDER", "fill_place_border"),
         ("NB_EXT_STROKES", "ext_kind_strokes"),
         ("NB_MAX_ENTRY_STROKES", "max_entry_strokes"),
+        ("NB_MAX_FRAME_STROKES", "max_frame_strokes"),
         ("NB_STROKE_SLOTS", "stroke_slots"),
         ("NB_STROKE_JOINS_START", "stroke_joins_start"),
         ("NB_STROKE_JOINS_END", "stroke_joins_end"),

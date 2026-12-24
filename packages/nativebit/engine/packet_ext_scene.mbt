@@ -24,6 +24,9 @@ priv struct SceneExtState {
   mut fill_moving : Bool
   mut strokes : Map[UInt64, StrokeSet]?
   mut strokes_rise : Bool
+  /// What the last frame encoded shows of them, and the frame accepted before it.
+  mut strokes_next : StrokeFrame?
+  mut strokes_shown : StrokeFrame?
 }
 
 ///|
@@ -51,6 +54,8 @@ fn SceneExtState::new() -> SceneExtState {
     fill_moving: false,
     strokes: None,
     strokes_rise: false,
+    strokes_next: None,
+    strokes_shown: None,
   }
 }
 

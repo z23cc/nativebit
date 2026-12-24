@@ -338,11 +338,12 @@ void test_box_fill(int64_t target) {
 }
 
 std::vector<uint8_t> stroke_sidecar(const std::vector<NbStroke> &strokes, float x, float y,
-                                    float zoom, uint32_t opacity = 65535) {
+                                    float zoom, uint32_t opacity = 65535,
+                                    float zoom_y = 0) {
   auto extra = sidecar(NB_CAP_STROKES, 0,
                        {{0, NB_EXT_STROKES,
                          {static_cast<uint32_t>(strokes.size()), 0, bits(x), bits(y), bits(zoom),
-                          bits(zoom), opacity}}});
+                          bits(zoom_y > 0 ? zoom_y : zoom), opacity}}});
   for (const auto &stroke : strokes) {
     append(extra, stroke);
   }
@@ -487,6 +488,50 @@ void test_strokes(int64_t target) {
   CHECK(submit(target, base, stroke_sidecar({line(10, 40, 0)}, 0, 0, 1, 32768)) ==
         NB_SUBMIT_ACCEPTED);
   pixel(target, 20, 20, rgba(225, 225, 225));
+
+  // The cases of "Metal colours what the engine says a stroke covers": a loop whose two ends are one
+  // point stays within its box, and a flat line without a length is nothing.
+  const auto dark = [&](int x, int y) {
+    uint32_t got = 0;
+    std::memcpy(&got, image.data() + static_cast<size_t>(y * kWidth + x) * 4, 4);
+    return (got & 255U) < 250U;
+  };
+  const uint32_t black = rgba(0, 0, 0);
+  const NbStroke loop{{48, 50, 18, 14, 78, 14, 48, 50}, {8, 0}, 0, 0, 0, black, 0, 0};
+  CHECK(submit(target, base, stroke_sidecar({loop}, 0, 0, 1)) == NB_SUBMIT_ACCEPTED);
+  read();
+  int loop_ink = 0;
+  for (int y = 0; y < kHeight; ++y) {
+    for (int x = 0; x < kWidth; ++x) {
+      if (dark(x, y)) {
+        ++loop_ink;
+        CHECK(x > 27 && x < 69 && y > 17 && y < 56);
+      }
+    }
+  }
+  CHECK(loop_ink > 100);
+  const NbStroke none{{40.5f, 30.5f, 40.5f, 30.5f, 40.5f, 30.5f, 40.5f, 30.5f}, {12, 12}, 0, 0, 0,
+                      black, 0, 0};
+  CHECK(submit(target, base, stroke_sidecar({none}, 0, 0, 1)) == NB_SUBMIT_ACCEPTED);
+  read();
+  for (int y = 0; y < kHeight; ++y) {
+    for (int x = 0; x < kWidth; ++x) {
+      CHECK(!dark(x, y));
+    }
+  }
+  // Dashes are lengths in units: twice as wide is twice as long, in one piece and in two.
+  const auto dashed = [&](float x0, float x1, float phase, uint32_t ends) {
+    const float third = (x1 - x0) / 3;
+    return NbStroke{{x0, 20, x0 + third, 20, x1 - third, 20, x1, 20}, {4, 4}, 6, 4, phase, black,
+                    ends, 0};
+  };
+  for (const auto &list : {std::vector<NbStroke>{dashed(0, 40, 0, 0)},
+                           std::vector<NbStroke>{dashed(0, 15, 0, 2), dashed(15, 40, 5, 1)}}) {
+    CHECK(submit(target, base, stroke_sidecar(list, 0, 0, 2, 65535, 1)) == NB_SUBMIT_ACCEPTED);
+    for (int x = 1; x < 79; ++x) {
+      pixel(target, x, 20, x % 20 < 12 ? black : white);
+    }
+  }
 
   // As `bad_strokes` of `stroke_test.mbt`: the dashed stroke is the fourth record.
   const auto extra = stroke_sidecar(strokes, 0, 0, 1);

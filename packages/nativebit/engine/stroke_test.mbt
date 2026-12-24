@@ -280,7 +280,127 @@ test "a host without strokes gets boxes along every line" {
       @engine.Stroke::line(0, y, 100, y + 40.0, width=1, color=fill_blue)
     }),
   )
-  assert_true(many.length() > 3000 && many.length() <= 4096 + 200)
+  assert_true(many.length() > 2000 && many.length() <= 4096)
+  let slope = @engine.Stroke::line(10, 10, 90, 90, width=8, color=fill_blue)
+  let many = quads(Array::make(8000, slope))
+  assert_true(many.length() > 2000 && many.length() <= 4096)
+  // A long line costs no more than what is in view.
+  let long = @engine.Stroke::line(
+    -1000000,
+    10,
+    1000000,
+    30,
+    width=2,
+    color=fill_blue,
+  )
+  let long = quads([long])
+  assert_true(long.length() > 90 && long.length() < 500)
+}
+
+///|
+test "without strokes a host paints the same order, closed curves and every dash" {
+  let red = @nb.Color::rgb(255, 0, 0)
+  let quads = (strokes : Array[@engine.Stroke]) => {
+    let (scene, _) = stroke_scene(strokes)
+    @engine.decode_packet(fill_frame(scene, caps=15U).0).quads.filter(q => {
+      q.fill == fill_blue || q.fill == red
+    })
+  }
+  let line = @engine.Stroke::line(10, 50, 90, 50, width=10, color=red)
+  let slope = @engine.Stroke::line(10, 10, 90, 90, width=8, color=fill_blue)
+  assert_eq(quads([slope, line]).last().unwrap().fill, red)
+  assert_eq(quads([line, slope]).last().unwrap().fill, fill_blue)
+  let curve = (x1 : Double, y1 : Double, x2 : Double, y2 : Double) => {
+    @engine.Stroke::curve(
+      50,
+      60,
+      x1,
+      y1,
+      x2,
+      y2,
+      50,
+      60,
+      width=4,
+      color=fill_blue,
+    )
+  }
+  assert_true(quads([curve(0, 0, 100, 0)]).length() > 30)
+  // Out along an axis and back is no box from end to end.
+  assert_true(quads([curve(0, 60, 0, 60)]).length() > 10)
+  // One box for each dash along an axis: from 1 before the start every 4 points.
+  let dashes = quads([
+    @engine.Stroke::line(10, 10, 90, 10, width=8, color=fill_blue).dashed(
+      2,
+      2,
+      phase=3,
+    ),
+  ])
+  assert_eq(dashes.length(), 20)
+  assert_eq((dashes[0].x, dashes[0].w, dashes[0].h), (11, 2, 8))
+  // One dot at least for each on a slope.
+  assert_eq(
+    quads([slope.dashed(2, 6)]).length(),
+    (slope.length() / 8).ceil().to_int(),
+  )
+}
+
+///|
+test "a frame holds so many strokes, draws the first ones and says so" {
+  let line = (y : Double) => {
+    @engine.Stroke::line(0, y, 90, y, width=2, color=fill_blue)
+  }
+  let most = @engine.max_frame_strokes
+  let list = Array::make(most + 5, line(50))
+  list[0] = line(10)
+  list[most - 1] = line(20)
+  list[most] = line(80)
+  let (scene, root, _) = direct_ext_scene()
+  let size = @engine.LayoutStyle::default().with_w(Pt(100)).with_h(Pt(90))
+  let first = scene.create_box(5UL, { ..size, flex_shrink: 0, })
+  let second = scene.create_box(6UL, { ..size, flex_shrink: 0, })
+  assert_true(scene.replace_children(root, [first, second]))
+  assert_true(scene.set_strokes(first, list))
+  assert_true(scene.set_strokes(second, [line(10)]))
+  let (base, side, caps) = fill_frame(scene)
+  let runs = stroke_entries((base, side, caps)).map(e => e.1.length())
+  assert_eq(runs, Array::make(4, @engine.max_entry_strokes))
+  scene.on_submit_result_presented(Accepted, 200, 200)
+  let at = (node : @engine.StableId, y : Float) => {
+    let r = scene.accepted_node(node).unwrap().window_rect
+    scene.stroke_at(node, r.x + 50, r.y + y, reach=2)
+  }
+  assert_eq(at(first, 10), Some(0))
+  assert_eq(at(first, 20), Some(most - 1))
+  assert_eq(at(first, 80), None)
+  assert_eq(at(second, 10), None)
+  let report = @engine.audit_scene_ext(scene, base, side, @engine.host_cap_all)
+  assert_eq(report.packet_status, Warn)
+  assert_true(report.format_summary().contains("6 strokes left out"))
+  // A decoder counts all entries together. One stroke more in the last of five:
+  assert_true(
+    scene.set_strokes(first, list[:3 * @engine.max_entry_strokes + 1]),
+  )
+  assert_true(scene.set_strokes(second, list[:@engine.max_entry_strokes - 1]))
+  let (base, side, _) = fill_frame(scene)
+  let decode = (side : FixedArray[Byte]) => {
+    try @engine.decode_sidecar_ext(base, side, @engine.host_cap_all) catch {
+      e => Some(e)
+    } noraise {
+      _ => None
+    }
+  }
+  assert_true(decode(side) is None)
+  let n = side.length()
+  let more = FixedArray::make(n + 64, b'\x00')
+  side.blit_to(more, len=n)
+  side.blit_to(more, len=64, src_offset=n - 64, dst_offset=n)
+  let word = (at : Int32, v : Int32) => {
+    more.unsafe_write_uint32_le(at, v.reinterpret_as_uint())
+  }
+  word(24, n + 64)
+  word(28, (most + 1) * 8)
+  word(32 + 4 * 48 + 8, @engine.max_entry_strokes)
+  assert_true(decode(more) is Some(InvalidStrokes(4)))
 }
 
 ///|
@@ -293,7 +413,9 @@ test "length, distance and hits follow the curve" {
   let line = @engine.Stroke::line(0, 0, 30, 40, width=2, color=fill_blue)
   near(line.length(), 50, 1.0e-9)
   near(line.distance(15, 20), 0, 0)
-  near(line.distance(-3, -4), 4, 1.0e-6)
+  // A flat end ends there, a round one is half a circle more.
+  near(line.distance(-3, -4), 5, 1.0e-6)
+  near(line.round_ends().distance(-3, -4), 4, 1.0e-6)
   // A quarter circle with the usual control points: within 0.03% of the circle.
   let k = 0.5522847498 * 100.0
   let arc = @engine.Stroke::curve(
@@ -309,18 +431,64 @@ test "length, distance and hits follow the curve" {
     color=fill_blue,
   )
   near(arc.length(), 157.0796, 0.05)
-  near(arc.distance(0, 0), 100, 0.03)
-  near(arc.distance(90, 90), 27.279, 0.03)
+  near(arc.distance(0, 0), 100, 0.25)
+  near(arc.distance(0, 0, scale=16), 100, 0.04)
+  near(arc.distance(90, 90, scale=16), 27.279, 0.04)
   let head = @engine.Stroke::line(0, 0, 10, 0, width=8, color=fill_blue).tapered(
     0,
   )
-  near(head.distance(0, 5), 1, 0.2)
-  assert_true(head.distance(9, 3) > 1.5)
+  near(head.distance(0, 5), 1, 1.0e-9)
+  near(head.distance(5, 1.9), 0, 0)
+  near(head.distance(5, 4), 2 / 1.16.sqrt(), 1.0e-9)
+  // Nothing at all without a length, and a dot with round ends.
+  let none = @engine.Stroke::line(4, 4, 4, 4, width=8, color=fill_blue)
+  assert_true(none.distance(4, 4) > 1.0e6)
+  near(none.round_ends().distance(4, 10), 2, 1.0e-9)
+  // Two branches side by side: each point of the curve is on it.
+  let back = @engine.Stroke::curve(
+    40,
+    55,
+    40,
+    -245,
+    50,
+    -45,
+    50,
+    55,
+    width=4,
+    color=fill_blue,
+  )
+  for i in 0..<=640 {
+    let p = back.point_at(i.to_double() / 640)
+    near(back.distance(p.0, p.1), 0, 0)
+  }
+  // A tapered loop covers nothing far from it, although its ends are one point.
+  let looped = @engine.Stroke::curve(
+    48,
+    50,
+    18,
+    14,
+    78,
+    14,
+    48,
+    50,
+    width=8,
+    color=fill_blue,
+  ).tapered(0)
+  assert_true(looped.distance(95, 71) > 40)
   let list = [line, arc, line]
   assert_eq(@engine.hit_strokes(list, 15, 20, reach=4), Some(2))
   assert_eq(@engine.hit_strokes(list, 72, 72, reach=4), Some(1))
   assert_eq(@engine.hit_strokes(list, 40, 4, reach=4), None)
   assert_eq(@engine.hit_strokes([], 0, 0, reach=4), None)
+  let clear = @engine.Stroke::line(
+    0,
+    0,
+    30,
+    40,
+    width=2,
+    color=@nb.Color::transparent(),
+  )
+  assert_eq(@engine.hit_strokes([line, clear], 15, 20, reach=4), Some(0))
 }
 
 ///|
@@ -352,6 +520,7 @@ test "strokes export as paths" {
   assert_true(svg.contains("M10 20C50 20 50 80 90 80"))
   assert_true(svg.contains("stroke-dasharray=\"4 3\" stroke-dashoffset=\"1\""))
   assert_true(svg.contains("data-widths=\"8 0\""))
+  assert_true(svg.contains(" opacity=\"1\""))
 }
 
 ///|

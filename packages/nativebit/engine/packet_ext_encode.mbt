@@ -31,6 +31,8 @@ pub fn Scene::encode_ext(
   ext.candidate_rclip_floats.clear()
   ext.candidate_rclip_of.clear()
   ext.strokes_rise = self.prune_strokes()
+  ext.strokes_shown = self.accepted_strokes()
+  ext.strokes_next = None
 
   let sidecar = SidecarEncoder::new(fid, ext.resolved_icon_epoch)
   let active_rclips : Array[Float] = []
@@ -581,7 +583,8 @@ fn Scene::encode_node_ext(
 
   if ext.strokes is Some(sets) && sets.get(pk) is Some(set) {
     set.encode(
-      abs_x, abs_y, m, eff_opacity, scale_d, child_clip, effective_caps, enc, sidecar,
+      pk, abs_x, abs_y, m, eff_opacity, scale_d, child_clip, active_rclips, effective_caps,
+      ext, enc, sidecar,
     )
   }
 

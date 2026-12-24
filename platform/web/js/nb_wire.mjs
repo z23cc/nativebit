@@ -1,4 +1,4 @@
-import { readStrokes } from "./nb_strokes.mjs";
+import { maxFrameStrokes, readStrokes } from "./nb_strokes.mjs";
 
 export function unpackU16Bytes(str, byteLen) {
   if (!Number.isSafeInteger(byteLen) || byteLen < 0 || str.length !== Math.ceil(byteLen / 2))
@@ -101,7 +101,7 @@ export function decodeExt(bytes) {
   check((caps & ~knownCaps) === 0, "unsupported render caps", 4);
   check(!short(6) && (!stopCount || caps & 264) && u(24) === bytes.length && bytes.length === table + stopCount * 8,
     "invalid NBEX length or reserved bits");
-  let previous = -1, observed = 0, nextStop = 0;
+  let previous = -1, observed = 0, nextStop = 0, strokeRoom = maxFrameStrokes;
   // The numbers and stops of a box fill, WEB_ABI.md, "Box fills". A broken one is refused for good.
   function readFill(p, floats) {
     const shape = p[0] & 255, length = p[0] >>> 8, numbers = floats.slice(2, 7), [, a, b, c, d] = numbers;
@@ -129,9 +129,10 @@ export function decodeExt(bytes) {
     }
     if (kind === 7) {
       const strokes = p[1] === nextStop && nextStop + 8 * p[0] <= stopCount ?
-        readStrokes(bytes, table + 8 * nextStop, p, floats) : null;
+        readStrokes(bytes, table + 8 * nextStop, p, floats, strokeRoom) : null;
       check(strokes, "invalid strokes", 4);
       nextStop += 8 * strokes.count;
+      strokeRoom -= strokes.count;
       entries.push({ ordinal, kind, p, f:floats, strokes });
       continue;
     }

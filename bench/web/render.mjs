@@ -723,6 +723,29 @@ export async function checkRender(scale) {
     const moved = strokes.map((s, i) => i ? s : { ...s, p: s.p.with(3, 30) });
     check(submit(painter, area, packet(moved, place)) === 0 && frames.damage.last.kind !== "unchanged" &&
       !samePixels(before, pixels()), "a moved control point did not repaint");
+    // A loop whose two ends are one point stays within its box. A flat line without a length is nothing.
+    const alone = (stroke, at = place) => {
+      check(submit(painter, area, packet([].concat(stroke), at)) === 0, "strokes submit");
+      return pixels();
+    };
+    const inked = image => [...image.keys()].filter(i => image[i] !== white)
+      .map(i => [i % canvas.width / scale, Math.floor(i / canvas.width) / scale]);
+    const loop = inked(alone({ p: [48, 50, 18, 14, 78, 14, 48, 50], w: [8, 0], color: blue }));
+    check(loop.length > 100 && loop.every(([x, y]) => x > 27 && x < 69 && y > 17 && y < 56),
+      "a tapered loop drew outside its box");
+    check(!inked(alone({ p: Array(8).fill(40.5), w: [12, 12], color: blue })).length, "a flat line without a length drew");
+    // Dashes are lengths in units: twice as wide is twice as long, in one piece and in two.
+    const dashed = (x0, x1, phase) => ({
+      p: [x0, 20, x0 + (x1 - x0) / 3, 20, x1 - (x1 - x0) / 3, 20, x1, 20], w: [4, 4], color: blue, dash: [6, 4, phase],
+    });
+    for (const list of [dashed(0, 40, 0), [dashed(0, 15, 0), dashed(15, 40, 5)]]) {
+      const image = alone(list, [0, 0, 2 * scale, scale]);
+      for (let x = 0; x < 80; ++x) {
+        if (x % 20 === 0 || x % 20 === 11 || x % 20 === 12 || x % 20 === 19) continue;
+        const got = image[20 * scale * canvas.width + x * scale];
+        check(got === (x % 20 < 12 ? blue : white), `stretched dash at ${x}: ${got.toString(16)}`);
+      }
+    }
     painter.dispose();
   }
 }

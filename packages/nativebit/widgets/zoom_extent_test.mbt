@@ -103,8 +103,12 @@ test "show moves as little as it can, and zooms out only for what is too large" 
   view.show(@nb.Rect::new(-20.0, -20.0, 40.0, 40.0))
   assert_true(zoom_near(view.offset(), (100.0, 50.0)))
   view.show(@nb.Rect::new(300.0, 0.0, 40.0, 20.0))
-  // Its right edge is 4 pt from that of the viewport, and nothing moved up or down.
-  assert_true(zoom_near(view.offset(), (200.0 - 4.0 - 340.0, 50.0)))
+  // Its right edge is that of the viewport, and nothing moved up or down.
+  assert_true(zoom_near(view.offset(), (200.0 - 340.0, 50.0)))
+  // What touches an edge of the viewport is in view.
+  view.show(@nb.Rect::new(140.0, -50.0, 40.0, 20.0))
+  view.show(@nb.Rect::new(300.0, 30.0, 40.0, 20.0))
+  assert_true(zoom_near(view.offset(), (200.0 - 340.0, 50.0)))
   assert_eq(view.scale(), 1.0)
   view.show(@nb.Rect::new(-400.0, -100.0, 800.0, 200.0))
   assert_eq(view.scale(), 0.25)
@@ -114,6 +118,8 @@ test "show moves as little as it can, and zooms out only for what is too large" 
     r in [
       @nb.Rect::new(0.0, 0.0, -5.0, 5.0),
       @nb.Rect::new((0.0 : Float) / 0.0, 0.0, 5.0, 5.0),
+      @nb.Rect::new((0.0 : Float) / 0.0, 900.0, 5.0, 5.0),
+      @nb.Rect::new(900.0, 0.0, (1.0 : Float) / 0.0, 5.0),
     ] {
     view.show(r)
     assert_true(zoom_near(view.offset(), before))
@@ -161,7 +167,7 @@ test "what lies outside the laid out content is drawn and pressed" {
   )
   f.picture_frames()
   // The 20 pt of content are far out of view then.
-  view.show(@nb.Rect::new(-500.0, -500.0, 100.0, 90.0))
+  view.show(@nb.Rect::new(-510.0, -500.0, 120.0, 90.0))
   f.picture_frames()
   let (x, y) = view.offset()
   assert_eq(
@@ -171,8 +177,8 @@ test "what lies outside the laid out content is drawn and pressed" {
     Some(0),
   )
   let quads = @engine.decode_packet(f.driver.staged_packet().unwrap()).quads
-  // The box the strokes are drawn in, with half a width and a pixel on each side.
-  assert_true(quads.iter().any(q => q.w == 104.0 && q.h == 4.0))
+  // The box the strokes are drawn in, with half a width and 2 px on each side.
+  assert_true(quads.iter().any(q => q.w == 106.0 && q.h == 6.0))
   let at = f.scene().accepted_node(f.scene().find_unique_by_key(11UL)).unwrap()
   let r = at.window_rect
   assert_true(r.x > 0.0 && r.y > 0.0 && r.x + r.w < 200.0)

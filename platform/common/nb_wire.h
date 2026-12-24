@@ -50,6 +50,7 @@
 #define NB_FILL_MAX_STOPS 8U
 #define NB_FILL_ON_BORDER 1U
 #define NB_MAX_ENTRY_STROKES 65536U
+#define NB_MAX_FRAME_STROKES 262144U // of all entries: every host can hold them
 #define NB_STROKE_SLOTS 8U
 #define NB_STROKE_MAX_STEPS 128U
 #define NB_STROKE_JOINS_START 1U

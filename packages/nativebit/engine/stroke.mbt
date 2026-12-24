@@ -4,8 +4,8 @@
 ///
 /// - The width may change along the way (`tapered`), down to a point for an arrow head. Any other
 ///   line is never drawn thinner than one device pixel, however far it is zoomed out.
-/// - A line may have dashes (`dashed`, `dash_route`). They are measured along the curve, so they
-///   are even in a bend.
+/// - A line may have dashes (`dashed`, `dash_route`). They are measured along the curve in the node's
+///   own points, so they are even in a bend, and a transform changes them as it changes the line.
 /// - The ends are flat. Two strokes with the same width join without a seam where one ends and the
 ///   next of the list begins, as long as the direction does not change there.
 /// - A solid line of one width may have round ends (`round_ends`), half a circle beyond each end.
@@ -161,15 +161,21 @@ pub fn Stroke::point_at(self : Stroke, t : Double) -> (Double, Double) {
 }
 
 ///|
-fn Stroke::is_straight(self : Stroke) -> Bool {
-  let dx = self.x3 - self.x0
-  let dy = self.y3 - self.y0
-  (self.x1 - self.x0) * dy == (self.y1 - self.y0) * dx &&
-  (self.x2 - self.x0) * dy == (self.y2 - self.y0) * dx
+/// Whether it runs along an axis from one end to the other without leaving it or turning back.
+fn Stroke::along_axis(self : Stroke) -> Bool {
+  let level = self.y0 == self.y1 && self.y1 == self.y2 && self.y2 == self.y3
+  let upright = self.x0 == self.x1 && self.x1 == self.x2 && self.x2 == self.x3
+  let (a, b, c, d) = if level {
+    (self.x0, self.x1, self.x2, self.x3)
+  } else {
+    (self.y0, self.y1, self.y2, self.y3)
+  }
+  let between = (v : Double) => (v - a) * (d - v) >= 0.0
+  (level || upright) && between(b) && between(c)
 }
 
 ///|
-/// The length along the curve, in points.
+/// The length along the curve, in the node's own points: what dashes are measured in.
 pub fn Stroke::length(self : Stroke) -> Double {
   let n = 64
   let mut total = 0.0
@@ -199,65 +205,4 @@ pub fn Stroke::bounds(self : Stroke) -> (Double, Double, Double, Double) {
     high(self.x0, self.x1, self.x2, self.x3),
     high(self.y0, self.y1, self.y2, self.y3),
   )
-}
-
-///|
-/// How far `(x, y)` is from what the stroke covers, 0 on it. A gap between dashes counts as covered.
-pub fn Stroke::distance(self : Stroke, x : Double, y : Double) -> Double {
-  let off = (t : Double) => {
-    let p = self.point_at(t)
-    let half = 0.5 * (self.width + (self.end_width - self.width) * t)
-    @math.hypot(p.0 - x, p.1 - y) - half
-  }
-  let n = 32
-  let step = 1.0 / n.to_double()
-  let mut best = off(0.0)
-  let mut near = 0.0
-  for i in 1..<=n {
-    let t = i.to_double() * step
-    let d = off(t)
-    if d < best {
-      best = d
-      near = t
-    }
-  }
-  let mut low = max_d(0.0, near - step)
-  let mut high = -max_d(-1.0, -(near + step))
-  for _ in 0..<24 {
-    let a = low + (high - low) / 3.0
-    let b = high - (high - low) / 3.0
-    if off(a) < off(b) {
-      high = b
-    } else {
-      low = a
-    }
-  }
-  let refined = off((low + high) * 0.5)
-  max_d(0.0, if refined < best { refined } else { best })
-}
-
-///|
-/// The index of the stroke nearest to `(x, y)`, or of the last such one, the one on top; `None` when
-/// none is within `reach`. All of it is in the points of the strokes: under a zoom divide the reach
-/// by the scale.
-pub fn hit_strokes(
-  strokes : ArrayView[Stroke],
-  x : Double,
-  y : Double,
-  reach~ : Double,
-) -> Int32? {
-  let mut best = reach
-  let mut found : Int32? = None
-  for i, s in strokes {
-    let (x0, y0, x1, y1) = s.bounds()
-    guard x >= x0 - best && x <= x1 + best && y >= y0 - best && y <= y1 + best else {
-      continue
-    }
-    let d = s.distance(x, y)
-    if d <= best {
-      best = d
-      found = Some(i)
-    }
-  }
-  found
 }

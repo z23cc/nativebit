@@ -268,18 +268,24 @@ struct StrokeVarying {
   // px from the middle of the line, half its width, and px from an end that is smoothed, 1 and more
   // elsewhere.
   float4 place : TEXCOORD0;
-  float along : TEXCOORD1; // px into the dash pattern
-  nointerpolation float4 shape : TEXCOORD2; // dash and period in px, slant of a taper, 1 for round ends
+  // Units into the dash pattern, units along the line for one px, and the slant of a side of a taper:
+  // px across it for one across the line.
+  float3 along : TEXCOORD1;
+  nointerpolation float3 shape : TEXCOORD2; // dash and period in units, 1 for round ends
   nointerpolation float4 color : TEXCOORD3;
 };
 float2 cubic_at(float2 a, float2 b, float2 c, float2 d, float t) {
   float u = 1.0 - t;
   return u * u * u * a + 3.0 * u * t * (u * b + t * c) + t * t * t * d;
 }
+// How far the point goes for `t`, a third of it.
+float2 cubic_speed(float2 a, float2 b, float2 c, float2 d, float t) {
+  float u = 1.0 - t;
+  return u * u * (b - a) + 2.0 * u * t * (c - b) + t * t * (d - c);
+}
 // The unit direction at `t`. Where a control point lies on an end, of the next point.
 float2 cubic_direction(float2 a, float2 b, float2 c, float2 d, float t) {
-  float u = 1.0 - t;
-  float2 v = u * u * (b - a) + 2.0 * u * t * (c - b) + t * t * (d - c);
+  float2 v = cubic_speed(a, b, c, d, t);
   if (dot(v, v) < 1e-8) {
     v = t < 0.5 ? c - a : d - b;
   }
@@ -308,8 +314,11 @@ StrokeVarying vs_stroke(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   if (s.width.x == s.width.y) {
     half_width = max(half_width, 0.5);
   }
-  float widening = 0.5 * (width.y - width.x) / max(distance(a, d), 1e-3);
-  float slant = 1.0 / sqrt(1.0 + widening * widening);
+  // From how the curve runs here: its ends may be one point. Never less than 0.5, so that the
+  // smoothed side is at most a pixel wide.
+  float widening = 0.5 * (width.y - width.x) / max(3.0 * length(cubic_speed(a, b, c, d, t)), 1e-3);
+  float slant = max(1.0 / sqrt(1.0 + widening * widening), 0.5);
+  float rate = length(dir / stroke_scale);
   bool open_start = (s.ends & 1u) == 0u;
   bool open_end = (s.ends & 2u) == 0u;
   float along = 0.0;
@@ -317,10 +326,10 @@ StrokeVarying vs_stroke(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float2 last = a;
     [loop] for (uint k = 1u; k <= i; ++k) {
       float2 next = cubic_at(a, b, c, d, (float)k / (float)n);
-      along += distance(last, next);
+      along += length((next - last) / stroke_scale);
       last = next;
     }
-    along += s.phase * unit;
+    along += s.phase;
   }
   bool round_ends = s.ends == 4u;
   float beyond = 0.5 + (round_ends ? half_width : 0.0);
@@ -347,8 +356,8 @@ StrokeVarying vs_stroke(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   StrokeVarying output;
   output.pos = float4(2.0 * p.x / stroke_viewport.x - 1.0, 1.0 - 2.0 * p.y / stroke_viewport.y, 0.0, 1.0);
   output.place = float4(across, half_width, from_start, from_end);
-  output.along = along + grow;
-  output.shape = float4(s.dash * unit, (s.dash + s.gap) * unit, slant, round_ends ? 1.0 : 0.0);
+  output.along = float3(along + grow * rate, rate, slant);
+  output.shape = float3(s.dash, s.dash + s.gap, round_ends ? 1.0 : 0.0);
   output.color = float4(linear_rgb(color.rgb), color.a * stroke_opacity);
   return output;
 }
@@ -358,20 +367,22 @@ float dash_length(float x, float2 shape) {
 }
 float4 ps_stroke(StrokeVarying input) : SV_Target {
   float half_width = input.place.y;
-  bool round_ends = input.shape.w > 0.5;
+  bool round_ends = input.shape.z > 0.5;
   float away = abs(input.place.x);
   if (round_ends) {
     away = length(float2(away, max(0.0, -min(input.place.z, input.place.w))));
   }
-  float coverage = min(saturate((half_width - away) * input.shape.z + 0.5), 2.0 * half_width);
+  float coverage = min(saturate((half_width - away) * input.along.z + 0.5), 2.0 * half_width);
   if (!round_ends) {
-    coverage *= saturate(input.place.z + 0.5) * saturate(input.place.w + 0.5);
+    // What a pixel has of the way from end to end: nothing of a line without a length.
+    coverage *= saturate(min(input.place.z, 0.5) + min(input.place.w, 0.5));
   }
   if (input.shape.x > 0.0) {
     float2 shape = float2(input.shape.x, max(input.shape.y, 1e-30));
-    float a = input.along - 0.5;
+    float rate = max(input.along.y, 1e-30);
+    float a = input.along.x - 0.5 * rate;
     a -= floor(a / shape.y) * shape.y;
-    coverage *= dash_length(a + 1.0, shape) - dash_length(a, shape);
+    coverage *= (dash_length(a + rate, shape) - dash_length(a, shape)) / rate;
   }
   float alpha = input.color.a * coverage * clip_mask(input.pos.xy);
   return float4(input.color.rgb * alpha, alpha);
@@ -661,6 +672,7 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
   uint32_t caps = 0;
   uint32_t rounded = 0;
   uint32_t next_stop = 0;
+  uint32_t frame_strokes = 0;
   bool clip_is_rounded[kMaxClipDepth]{};
   uint64_t next_quad = 0;
   const auto count = packet.sidecar.entry_count;
@@ -737,7 +749,8 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
         return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }
       const auto q = record<NbQuad>(packet.quads, cmd.w1);
-      const auto slots = nb_check_strokes(packet.extra, &packet.sidecar, &entry, next_stop);
+      const auto slots = nb_check_strokes(packet.extra, &packet.sidecar, &entry, next_stop,
+                                         &frame_strokes);
       if (q.w <= 0.0f || q.h <= 0.0f || slots == 0) {
         return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }

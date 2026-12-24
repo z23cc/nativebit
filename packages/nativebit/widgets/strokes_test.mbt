@@ -43,7 +43,108 @@ test "a stroke layer says which line is where, on the screen's own scale under a
   assert_eq(at(10.0, 23.0), None)
   // Cut off by the viewport, 100 pt high.
   assert_eq(at(10.0, 40.0), None)
-  assert_eq(lines.hit(10.0, 40.0), Some(1))
+  assert_eq(lines.hit(10.0, 40.0), None)
+}
+
+///|
+test "a pointer meets the lines of the accepted frame, queued presses too" {
+  let (f, _) = picture_fx()
+  let y = f.scope.signal(20.0)
+  let extra = f.scope.signal(false)
+  let chart = f.ui.surface(f.scope, f.root, key=11UL)
+  let layer = f.ui.strokes(
+    f.scope,
+    chart,
+    () => {
+      let clear = across(20.0, color=@nb.Color::transparent())
+      if extra.get() {
+        [clear, across(y.get())]
+      } else {
+        [across(y.get()), clear]
+      }
+    },
+    layout=@engine.LayoutStyle::default().with_w(Pt(90)).with_h(Pt(90)),
+  )
+  let hits : Array[Int32?] = []
+  f.driver.on_drag(chart, e => {
+    if e.phase is Down {
+      hits.push(layer.hit_window(e.window_x, e.window_y))
+    }
+  })
+  |> ignore
+  f.picture_frames()
+  let r = f.scene().accepted_node(layer.node().id()).unwrap().window_rect
+  let press = (y : Float) => {
+    f.drag((r.x + 30.0, r.y + y), (r.x + 30.0, r.y + y))
+  }
+  let start = () => {
+    f.driver.begin_frame_ext(
+      480.0,
+      640.0,
+      1.0,
+      stroke_ink,
+      @engine.DeterministicMetricsShaper::new(),
+    )
+  }
+  // The transparent line on top is not there to be hit.
+  press(20.0)
+  assert_eq(hits, [Some(0)])
+  y.set(50.0)
+  extra.set(true)
+  assert_true(start() is Staged(_))
+  f.driver.on_submit_result_ext(Retry)
+  press(20.0)
+  press(50.0)
+  assert_true(start() is HeldForRetry)
+  f.driver.on_submit_result_ext(NeedFull)
+  // The user still sees the line at 20, the first of its list.
+  assert_eq(hits, [Some(0), Some(0), None])
+  assert_true(start() is Staged(_))
+  f.driver.on_submit_result_ext(Accepted)
+  press(20.0)
+  press(50.0)
+  assert_eq(hits[3:].to_owned(), [None, Some(1)])
+}
+
+///|
+test "a line is hit where it is painted: within the node's own clip, and as a stretch draws it" {
+  let (f, _) = picture_fx()
+  let layer = (key : UInt64, layout : @engine.LayoutStyle) => {
+    f.ui.strokes(f.scope, f.root, () => [across(20.0)], key~, layout={
+      ..layout,
+      flex_shrink: 0.0,
+    })
+  }
+  let size = (w : Float) => {
+    @engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(60))
+  }
+  let clipped = layer(21UL, { ..size(30.0), overflow: Clip, })
+  let tall = layer(22UL, size(90.0))
+  let faint = layer(23UL, size(90.0))
+  faint
+  .node()
+  .bind_paint(() => Some({ ..@engine.PaintStyle::default(), opacity: 0.0, }))
+  f.driver
+  .surface_ext()
+  .bind_transform(tall.node(), () => {
+    ..@engine.TransformStyle::default(),
+    pivot_x: 0.0,
+    pivot_y: 0.0,
+    scale_y: 4.0,
+  })
+  f.picture_frames()
+  let at = (layer : @widgets.StrokeLayer, x : Float, y : Float) => {
+    let r = f.scene().accepted_node(layer.node().id()).unwrap().window_rect
+    layer.hit_window(r.x + x, r.y + y)
+  }
+  assert_eq(at(clipped, 20.0, 20.0), Some(0))
+  assert_eq(at(clipped, 60.0, 20.0), None)
+  // 2 pt wide on the screen, however tall the box is: 1 and the reach of 4 around 80.
+  assert_eq(at(tall, 20.0, 80.0), Some(0))
+  assert_eq(at(tall, 20.0, 84.9), Some(0))
+  assert_eq(at(tall, 20.0, 85.1), None)
+  assert_eq(at(tall, 20.0, 98.0), None)
+  assert_eq(at(faint, 20.0, 20.0), None)
 }
 
 ///|

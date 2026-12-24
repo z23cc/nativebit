@@ -276,3 +276,169 @@ test "Metal refuses broken strokes for good and repaints a moved control point" 
   target.destroy()
   app.destroy()
 }
+
+///|
+test "Metal colours what the engine says a stroke covers, and nothing else" {
+  let app = @macos_host.AppContext::new()
+  let target = @macos_host.OffscreenTarget::new(app, 96, 72)
+  let black = @nb.Color::rgb(0, 0, 0)
+  let looped = @engine.Stroke::curve(
+    48,
+    50,
+    18,
+    14,
+    78,
+    14,
+    48,
+    50,
+    width=8,
+    color=black,
+  )
+  let narrow = @engine.Stroke::curve(
+    40,
+    55,
+    40,
+    -245,
+    50,
+    -45,
+    50,
+    55,
+    width=4,
+    color=black,
+  )
+  let line = @engine.Stroke::line(20.5, 30.5, 70.5, 40, width=12, color=black)
+  let dot = @engine.Stroke::line(40.5, 30.5, 40.5, 30.5, width=12, color=black)
+  let head = @engine.Stroke::line(30, 30, 33, 32, width=30, color=black).tapered(
+    0,
+  )
+  // The strokes, and how many pixels are black at least. The ends of a loop meet in a corner, where
+  // its pieces lie over each other.
+  for
+    item in [
+      (looped, 100),
+      (looped.tapered(0), 40),
+      (narrow, 100),
+      (line, 400),
+      (line.round_ends(), 450),
+      (dot, 0),
+      (dot.round_ends(), 80),
+      (head, 0),
+      (line.dashed(1000, 1), 400),
+    ] {
+    let (s, least) = item
+    let (base, side) = metal_stroke_frame([s], 1, 0, 0)
+    assert_eq(target.submit_packet_ext(base, side), Accepted)
+    let mut full = 0
+    let mut any = 0
+    for y in 0..<72 {
+      for x in 0..<96 {
+        let got = target.read_pixel(x, y).r()
+        let away = s.distance(x.to_double() + 0.5, y.to_double() + 0.5)
+        if got < 250 {
+          any += 1
+          if away > 1.0 {
+            fail("(\{x}, \{y}) is \{got}, \{away} px from the stroke")
+          }
+          assert_eq(
+            @engine.hit_strokes(
+              [s],
+              x.to_double() + 0.5,
+              y.to_double() + 0.5,
+              reach=1,
+            ),
+            Some(0),
+          )
+        }
+        if got == 0 {
+          full += 1
+          assert_true(away == 0)
+        }
+      }
+    }
+    assert_true(full >= least)
+    if s == dot {
+      assert_eq(any, 0)
+    }
+  }
+  target.destroy()
+  app.destroy()
+}
+
+///|
+test "Metal draws the same dashes for a line in one piece and in two, stretched too" {
+  let app = @macos_host.AppContext::new()
+  let target = @macos_host.OffscreenTarget::new(app, 96, 72)
+  let black = @nb.Color::rgb(0, 0, 0)
+  for scale in [((2 : Float), (1 : Float)), (2, 2), (1, 3), (0.5, 1)] {
+    let scene = @engine.Scene::new()
+    let root = scene.create_box(
+      1UL,
+      @engine.LayoutStyle::default().with_w(Pt(96)).with_h(Pt(72)),
+    )
+    scene.set_root_node(root) |> ignore
+    scene.layout(96, 72, @engine.DeterministicMetricsShaper::new())
+    scene.set_node_transform(
+      root,
+      {
+        ..@engine.TransformStyle::default(),
+        scale_x: scale.0,
+        scale_y: scale.1,
+        pivot_x: 0,
+        pivot_y: 0,
+      },
+      [],
+    )
+    |> ignore
+    scene.evaluate_springs_and_xforms(0UL) |> ignore
+    let line = (a : Double, b : Double) => {
+      @engine.Stroke::line(a, 20, b, 20, width=4, color=black)
+    }
+    let row = (pieces : Array[@engine.Stroke]) => {
+      scene.set_strokes(root, @engine.dash_route(pieces, 6, 4)) |> ignore
+      let (base, side, _) = scene.encode_ext(
+        96,
+        72,
+        1,
+        @nb.Color::rgb(255, 255, 255),
+        @engine.host_cap_all,
+      )
+      assert_eq(target.submit_packet_ext(base, side), Accepted)
+      let y = ((20.0 : Float) * scale.1).to_int()
+      Array::makei(96, x => target.read_pixel(x, y).r())
+    }
+    let whole = row([line(0, 40)])
+    let parts = row([line(0, 15), line(15, 32), line(32, 40)])
+    let sx = scale.0.to_double()
+    for x in 0..<96 {
+      assert_true((whole[x] - parts[x]).abs() <= 2)
+      let u = (x.to_double() + 0.5) / sx
+      let edge = (u % 10).min((u % 10 - 6).abs()).min(10 - u % 10) * sx
+      if edge >= 0.5 {
+        assert_eq(whole[x], if u < 40 && u % 10 < 6 { 0 } else { 255 })
+      }
+    }
+  }
+  target.destroy()
+  app.destroy()
+}
+
+///|
+test "Metal takes the largest frame of strokes, and refuses a larger one for good" {
+  let app = @macos_host.AppContext::new()
+  let target = @macos_host.OffscreenTarget::new(app, 96, 72)
+  let black = @nb.Color::rgb(0, 0, 0)
+  let n = @engine.max_frame_strokes
+  let lines = Array::make(
+    n + 1,
+    @engine.Stroke::line(1, -50, 4, -50, width=1, color=black),
+  )
+  lines[n - 1] = @engine.Stroke::line(10, 30, 90, 30, width=4, color=black)
+  lines[n] = @engine.Stroke::line(10, 50, 90, 50, width=4, color=black)
+  let (base, side) = metal_stroke_frame(lines, 1, 0, 0)
+  assert_eq(side.length(), 32 + 4 * 48 + n * 64)
+  assert_eq(target.submit_packet_ext(base, side), Accepted)
+  assert_eq(target.read_pixel(40, 30), black)
+  assert_eq(target.read_pixel(40, 50), @nb.Color::rgb(255, 255, 255))
+  target.destroy()
+  app.destroy()
+}

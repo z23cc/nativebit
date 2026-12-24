@@ -365,16 +365,16 @@ pub fn ZoomPan::center(self : ZoomPan) -> Unit {
 
 ///|
 /// Brings `r`, in the content's own points, into view: it moves the content as little as shows all of
-/// it, and zooms out when it is too large for the viewport. Nothing changes when it is in view.
+/// it, and zooms out when it is too large for the viewport. Nothing changes when it is in view, or
+/// when a number of it is not finite.
 pub fn ZoomPan::show(self : ZoomPan, r : @nb.Rect) -> Unit {
-  let r = r.sanitize()
+  guard r.sanitize() == r && r.w >= 0.0 && r.h >= 0.0 else { return }
   self.catch_up()
   let (_, view, _) = self.read(false)
   guard view.0 > 0.0 && view.1 > 0.0 else { return }
   let (k, x, y) = self.shown(false)
   let w = r.w.to_double()
   let h = r.h.to_double()
-  guard w >= 0.0 && h >= 0.0 else { return }
   let left = r.x.to_double()
   let top = r.y.to_double()
   if w * k > view.0 || h * k > view.1 {
@@ -395,6 +395,7 @@ pub fn ZoomPan::show(self : ZoomPan, r : @nb.Rect) -> Unit {
         Float::from_double(w * k),
         Float::from_double(h * k),
       ),
+      0.0,
     )
     |> ignore
   }
@@ -414,15 +415,15 @@ fn ZoomPan::toggle(self : ZoomPan, at : (Double, Double)) -> Unit {
 }
 
 ///|
-/// Pans as little as shows `r`, a rectangle in points of the viewport, its start when it is too
-/// large for it. Where it is then.
-fn ZoomPan::reveal(self : ZoomPan, r : @nb.Rect) -> @nb.Rect {
+/// Pans as little as shows `r`, a rectangle in points of the viewport, with up to `room` points
+/// around it, or its start when it is too large. Where it is then.
+fn ZoomPan::reveal(self : ZoomPan, r : @nb.Rect, room : Double) -> @nb.Rect {
   let (_, view, _) = self.read(false)
   let before = self.shown(false)
   let shift = (at : Float, size : Float, view : Double) => {
     let at = at.to_double()
     let size = size.to_double()
-    let pad = ((view - size) * 0.5).clamp(min=0.0, max=4.0)
+    let pad = ((view - size) * 0.5).clamp(min=0.0, max=room)
     if at < pad || size > view {
       pad - at
     } else if at + size > view - pad {
@@ -695,7 +696,7 @@ pub fn Ui::zoom_pan(
   })
   |> ignore
   self.zoom_drag(root, view, enabled)
-  driver.on_reveal(root, r => view().reveal(r)) |> ignore
+  driver.on_reveal(root, r => view().reveal(r, 4.0)) |> ignore
   build(sc, content)
   root
 }

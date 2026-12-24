@@ -3,7 +3,6 @@
 struct StrokeLayer {
   node : @signal.NodeHandle
   driver : @signal.SceneDriver
-  strokes : () -> Array[@engine.Stroke]
 }
 
 ///|
@@ -13,40 +12,37 @@ pub fn StrokeLayer::node(self : StrokeLayer) -> @signal.NodeHandle {
 
 ///|
 /// The index of the stroke at `(x, y)`, in points from the box's corner as `SceneDriver::watch_pointer`
-/// has them; the one on top where several are. It is measured from the curve that is drawn, and
-/// `reach` more points around it count, on the screen, at any zoom. `None` when there is none, and
-/// before the first frame.
+/// has them; `hit_window` for that point.
 pub fn StrokeLayer::hit(
   self : StrokeLayer,
   x : Double,
   y : Double,
   reach~ : Double = 4.0,
 ) -> Int32? {
-  let scene = self.driver.scene()
-  guard scene.accepted_node(self.node.id()) is Some(at) else { return None }
-  let strokes = self.node.scope().graph().untrack(self.strokes)
-  let scale = at.map.sx.min(at.map.sy)
-  @engine.hit_strokes(strokes, x, y, reach=reach / scale)
+  guard self.driver.scene().accepted_node(self.node.id()) is Some(at) else {
+    return None
+  }
+  self.hit_window(
+    at.window_rect.x + Float::from_double(x * at.map.sx),
+    at.window_rect.y + Float::from_double(y * at.map.sy),
+    reach~,
+  )
 }
 
 ///|
-/// `hit` for a point of the window, such as `window_x` and `window_y` of a `DragEvent`. A line a clip
-/// has cut off there is not hit.
+/// The index of the stroke at a point of the window, such as `window_x` and `window_y` of a
+/// `DragEvent`: the nearest one, of equal ones the one on top. It is measured from what is drawn, and
+/// `reach` more points around it count, on the screen, at any zoom. `None` when there is none, where a
+/// clip has cut the line off, and before the first frame.
+///
+/// It answers for what the user sees: the last frame the host accepted, with the list as it was then.
 pub fn StrokeLayer::hit_window(
   self : StrokeLayer,
   x : Float,
   y : Float,
   reach~ : Double = 4.0,
 ) -> Int32? {
-  guard self.driver.scene().accepted_node(self.node.id()) is Some(at) else {
-    return None
-  }
-  let clip = at.window_clip
-  guard x >= clip.x && x < clip.x + clip.w && y >= clip.y && y < clip.y + clip.h else {
-    return None
-  }
-  let (x, y) = at.local_point(x, y)
-  self.hit(x.to_double(), y.to_double(), reach~)
+  self.driver.scene().stroke_at(self.node.id(), x, y, reach~)
 }
 
 ///|
@@ -77,5 +73,5 @@ pub fn Ui::strokes(
     driver.set_ax_role(node, Some(Image)) |> ignore
     driver.set_ax_label(node, alt) |> ignore
   }
-  { node, driver, strokes: () => lines.get(), }
+  { node, driver, }
 }

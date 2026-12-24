@@ -195,6 +195,8 @@ pub let max_entry_strokes : Int32
 
 pub let max_fill_stops : Int32
 
+pub let max_frame_strokes : Int32
+
 pub let max_rounded_clip_depth : Int32
 
 pub let min_node_scale : Double
@@ -1463,6 +1465,7 @@ pub fn Scene::settled_node(Self, StableId, Float, Float) -> ShownNode?
 pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
 pub fn Scene::stable_ids_in_arena_order(Self, FrameArena) -> Array[StableId]
+pub fn Scene::stroke_at(Self, StableId, Float, Float, reach~ : Double) -> Int32?
 pub fn Scene::stroke_node_count(Self) -> Int32
 pub fn Scene::style_table_live_count(Self) -> Int32
 pub fn Scene::sync_cold_after_reconcile(Self, FrameArena, StableId) -> Unit
@@ -1746,7 +1749,7 @@ pub struct Stroke {
 pub fn Stroke::bounds(Self) -> (Double, Double, Double, Double)
 pub fn Stroke::curve(Double, Double, Double, Double, Double, Double, Double, Double, width~ : Double, color~ : @nativebit.Color) -> Self
 pub fn Stroke::dashed(Self, Double, Double, phase? : Double) -> Self
-pub fn Stroke::distance(Self, Double, Double) -> Double
+pub fn Stroke::distance(Self, Double, Double, scale? : Double) -> Double
 pub fn Stroke::length(Self) -> Double
 pub fn Stroke::line(Double, Double, Double, Double, width~ : Double, color~ : @nativebit.Color) -> Self
 pub fn Stroke::point_at(Self, Double) -> (Double, Double)

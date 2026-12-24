@@ -576,6 +576,7 @@ pub fn decode_sidecar_ext(
   let mut seen_caps = 0U
   let mut prev_ordinal = 0U
   let mut next_stop = 0U
+  let mut stroke_room = max_frame_strokes
   let mut ci = 0
   let cmd_count = base.cmds.length()
 
@@ -757,11 +758,14 @@ pub fn decode_sidecar_ext(
         base.quads[first.reinterpret_as_int()] is q &&
         q.w > 0.0 &&
         q.h > 0.0 &&
-        read_strokes_entry(sidecar_bytes, off, stops_off, next_stop, stop_count)
+        read_strokes_entry(
+          sidecar_bytes, off, stops_off, next_stop, stop_count, stroke_room,
+        )
         is Some((place, run)) else {
         raise InvalidStrokes(ei)
       }
       next_stop = next_stop + (run.count * stroke_slots).reinterpret_as_uint()
+      stroke_room -= run.count
       ci = ord_i + 1
       entries.push(Strokes(ord, place, run))
     } else {

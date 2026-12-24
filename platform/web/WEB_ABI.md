@@ -511,7 +511,7 @@ clip. It is transparent and not drawn.
 
 | Word | Content |
 |---|---|
-| `p0` | Number of strokes, `1` to `65536`. A longer list is sent as several entries. |
+| `p0` | Number of strokes, `1` to `65536`. A longer list is sent as several entries. All entries of a packet have at most `262144`. |
 | `p1` | First slot. Entries use the table in order and use all of it. |
 | `p2`, `p3` | `f32` origin of the strokes in physical pixels. |
 | `p4`, `p5` | `f32` pixels per unit across and down, above zero. |
@@ -522,7 +522,7 @@ clip. It is transparent and not drawn.
 |---|---|
 | 0 | `x0 y0 x1 y1 x2 y2 x3 y3`, `f32`: a cubic, in units. A straight line is one too. |
 | 32 | Width at the start and at the end, `f32`, in units, not negative. |
-| 40 | Dash, gap and phase, `f32`, in units along the curve. |
+| 40 | Dash, gap and phase, `f32`: lengths along the curve in units, before `p4` and `p5`. |
 | 52 | Colour as RGBA8 with red in the low byte. |
 | 56 | Bit `0`: the start joins the stroke before. Bit `1`: the end joins the one after. Or `4` alone: both ends are round. |
 | 60 | `0`. |
@@ -536,7 +536,10 @@ clip. It is transparent and not drawn.
 - A round end is half a circle as wide as the line, beyond the end of the curve.
   Other ends are flat. The sides, the ends that do not join and both ends of a dash are
   smoothed over one pixel. An end that joins is cut exactly there, so the two
-  strokes cover each pixel between them once.
+  strokes cover each pixel between them once. A stroke with flat ends and no
+  length covers nothing.
+- Dashes are transformed with the line: where `p4` and `p5` differ, a dash along
+  the stretched axis is longer in pixels.
 - The colour is multiplied by the opacity. Strokes are drawn in order, each over
   the ones before.
 - A renderer that draws straight pieces uses `n = ceil(sqrt(3 * (m + w)))`,
@@ -544,6 +547,8 @@ clip. It is transparent and not drawn.
   `|p0 - 2 p1 + p2|` and `|p1 - 2 p2 + p3|` and `w` the width, both in physical
   pixels. Where `m` is below `0.01`, one piece is enough. The error is at most
   0.25 pixel while `m + w` is below 5,461 pixels, and `m / 21845` pixels above.
+  A side is smoothed across the piece it belongs to. Nothing is coloured more
+  than 2 pixels outside the pieces, and the quad has that margin.
 - A host checks every rule before it draws and reads nothing beyond
   `total_bytes`. It answers `UnsupportedFeature` to an entry that breaks one, as
   for a fill. The window then sends boxes.

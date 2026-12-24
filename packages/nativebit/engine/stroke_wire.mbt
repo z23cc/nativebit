@@ -24,14 +24,20 @@
 /// - Every number is finite and not above 1e9 in size. `dash` and `gap` are both zero, for a solid
 ///   line with phase zero, or both above zero with `0 <= phase <= dash + gap`. A stroke whose widths
 ///   differ has no dashes. Round ends are for a solid stroke of one width.
+/// - A packet has at most `max_frame_strokes` strokes in all its entries. Every host can hold that
+///   many, so a packet is never refused for a time because of its size.
 /// - A broken entry is `UnsupportedFeature`, as for a fill, and the window sends boxes instead.
 /// - Hosts draw a stroke `max(width * min(p4, p5), 1)` px wide when its widths are equal. The quad
 ///   says where the strokes are and is not drawn. Clips apply as to any quad.
 /// - The edge of a stroke, an end that does not join and both ends of a dash are smoothed over one
 ///   pixel. An end that joins is cut exactly there, so the two pieces cover each pixel once.
 ///   A round end is half a circle as wide as the line, beyond the end of the curve.
-/// - A host that draws straight pieces uses `n = ceil(sqrt(3 * (m + w)))` of them, 1 to 128, even in
-///   `t`, with `m` the larger of `|p0 - 2 p1 + p2|` and `|p1 - 2 p2 + p3|` in px and `w` the width in
+/// - `dash`, `gap` and `phase` are lengths along the curve in units, before `p4` and `p5`. A dash
+///   along an axis that is stretched is stretched with it.
+/// - A flat stroke without a length covers nothing. What a stroke covers is `StrokeCut` of
+///   `stroke_shape.mbt`: pieces between cuts across the curve. A side is smoothed over one pixel
+///   across the piece it belongs to, and nothing is coloured more than 2 px outside the pieces.
+/// - A host draws straight pieces, `n = ceil(sqrt(3 * (m + w)))` of them, 1 to 128, even in `t`, with `m` the larger of `|p0 - 2 p1 + p2|` and `|p1 - 2 p2 + p3|` in px and `w` the width in
 ///   px; 1 where `m < 0.01`. The curve is then at most a quarter pixel off while `m + w` is below
 ///   5,461 px, and `m / 21,845` px beyond.
 pub let host_cap_strokes : UInt32 = 256U
@@ -42,6 +48,10 @@ pub let ext_kind_strokes : UInt32 = 7U
 ///|
 /// The most strokes one entry has. A longer list is sent as several entries.
 pub let max_entry_strokes : Int32 = 65536
+
+///|
+/// The most strokes one frame has: 16 MB of them, four full entries.
+pub let max_frame_strokes : Int32 = 262144
 
 ///|
 let stroke_bytes : Int32 = 64
@@ -120,27 +130,30 @@ pub fn StrokeRun::length(self : StrokeRun) -> Int32 {
 ///|
 /// The strokes as they are in the packet, their numbers rounded to 32 bits.
 pub fn StrokeRun::strokes(self : StrokeRun) -> Array[Stroke] {
-  Array::makei(self.count, i => {
-    let at = self.at + i * stroke_bytes
-    let f = (k : Int32) => stroke_float(self.bytes, at, k).to_double()
-    {
-      x0: f(0),
-      y0: f(1),
-      x1: f(2),
-      y1: f(3),
-      x2: f(4),
-      y2: f(5),
-      x3: f(6),
-      y3: f(7),
-      width: f(8),
-      end_width: f(9),
-      dash: f(10),
-      gap: f(11),
-      phase: f(12),
-      round: pkt_read_u32_le(self.bytes, at + 56) == stroke_round_ends,
-      color: @nb.Color(pkt_read_u32_le(self.bytes, at + 52)),
-    }
-  })
+  Array::makei(self.count, i => self.stroke(i))
+}
+
+///|
+fn StrokeRun::stroke(self : StrokeRun, i : Int32) -> Stroke {
+  let at = self.at + i * stroke_bytes
+  let f = (k : Int32) => stroke_float(self.bytes, at, k).to_double()
+  {
+    x0: f(0),
+    y0: f(1),
+    x1: f(2),
+    y1: f(3),
+    x2: f(4),
+    y2: f(5),
+    x3: f(6),
+    y3: f(7),
+    width: f(8),
+    end_width: f(9),
+    dash: f(10),
+    gap: f(11),
+    phase: f(12),
+    round: pkt_read_u32_le(self.bytes, at + 56) == stroke_round_ends,
+    color: @nb.Color(pkt_read_u32_le(self.bytes, at + 52)),
+  }
 }
 
 ///|
@@ -280,13 +293,15 @@ fn write_strokes_entry(
 
 ///|
 /// Reads what `write_strokes_entry` wrote; `None` when it breaks a rule above. The caller has
-/// checked the target and that the table holds `slot_count` slots.
+/// checked the target and that the table holds `slot_count` slots. `room` is how many strokes the
+/// frame may still have.
 fn read_strokes_entry(
   bytes : FixedArray[Byte],
   off : Int32,
   stops_off : Int32,
   first_slot : UInt32,
   slot_count : UInt32,
+  room : Int32,
 ) -> (StrokePlace, StrokeRun)? {
   let word = (i : Int32) => pkt_read_u32_le(bytes, off + 8 + 4 * i)
   let f = (i : Int32) => Float::reinterpret_from_uint(word(i))
@@ -300,6 +315,7 @@ fn read_strokes_entry(
   }
   guard n >= 1U &&
     n <= max_entry_strokes.reinterpret_as_uint() &&
+    n <= room.reinterpret_as_uint() &&
     word(1) == first_slot &&
     n * stroke_slots.reinterpret_as_uint() <= slot_count - first_slot &&
     (word(7) | word(8) | word(9)) == 0U &&
@@ -328,7 +344,7 @@ fn write_strokes_svg(
   buf : StringBuilder,
 ) -> Unit {
   buf.write_string(
-    "<g fill=\"none\" data-strokes=\"\{run.count}\" data-opacity=\"\{place.opacity_u16}\" transform=\"translate(\{place.x} \{place.y}) scale(\{place.sx} \{place.sy})\">",
+    "<g fill=\"none\" data-strokes=\"\{run.count}\" opacity=\"\{place.opacity_u16.to_double() / 65535.0}\" transform=\"translate(\{place.x} \{place.y}) scale(\{place.sx} \{place.sy})\">",
   )
   for s in run.strokes() {
     buf.write_string(

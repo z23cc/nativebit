@@ -53,15 +53,18 @@ static inline int nb_stroke_number_ok(float v) { return v >= -1.0e9f && v <= 1.0
 // How many slots of the table the entry uses, or 0 when it breaks a rule. The host then answers
 // NB_SUBMIT_UNSUPPORTED_FEATURE, as for a box fill. `sidecar` is as long as
 // `nb_sidecar_expected_bytes` says, and `first_slot` is what the entries before this one used.
+// `frame_strokes` counts the strokes of the frame and is 0 before its first entry.
 static inline uint32_t nb_check_strokes(const uint8_t *sidecar, const NbSidecarHeader *header,
-                                        const NbSidecarEntry *entry, uint32_t first_slot) {
+                                        const NbSidecarEntry *entry, uint32_t first_slot,
+                                        uint32_t *frame_strokes) {
   const uint32_t count = entry->p[0];
   const uint8_t *records;
   float place[4];
   uint32_t i;
   int k;
   memcpy(place, &entry->p[2], sizeof(place));
-  if (count == 0U || count > NB_MAX_ENTRY_STROKES || entry->p[1] != first_slot ||
+  if (count == 0U || count > NB_MAX_ENTRY_STROKES ||
+      count > NB_MAX_FRAME_STROKES - *frame_strokes || entry->p[1] != first_slot ||
       first_slot > header->stop_count ||
       count * NB_STROKE_SLOTS > header->stop_count - first_slot || entry->p[6] > 0xFFFFU ||
       (entry->p[7] | entry->p[8] | entry->p[9]) != 0U) {
@@ -96,6 +99,7 @@ static inline uint32_t nb_check_strokes(const uint8_t *sidecar, const NbSidecarH
       return 0;
     }
   }
+  *frame_strokes += count;
   return count * NB_STROKE_SLOTS;
 }
 

@@ -702,6 +702,24 @@ function testStrokes() {
     words[at] = word;
     assert.throws(() => decode(words), { name: "RangeError", submitResult: 2 });
   }
+  // Bytes that are a part of a larger buffer, as those of Node.
+  const loose = Buffer.concat([Buffer.alloc(20), Buffer.from(side(records).buffer)]).subarray(20);
+  assert.deepEqual(Array.from(decodeExt(loose).entries[0].strokes.words), records.flat());
+  // So many strokes in all entries of a frame, and not one more.
+  const filled = last => {
+    const counts = [65536, 65536, 65536, 65536 - 1, last], n = counts.reduce((a, b) => a + b);
+    const words = new Uint32Array(8 + 12 * counts.length + 16 * n);
+    words.set([0x5845424e, 1, 1, 256, 0, counts.length, words.byteLength, 8 * n]);
+    let first = 0;
+    counts.forEach((count, i) => {
+      words.set([i, 7, count, first, ...[0, 0, 1, 1].map(bits), 65535], 8 + 12 * i);
+      first += 8 * count;
+    });
+    for (let at = 8 + 12 * counts.length; at < words.length; at += 16) words.set(records[1], at);
+    return words;
+  };
+  assert.equal(decode(filled(1)).entries.length, 5);
+  assert.throws(() => decode(filled(2)), { name: "RangeError", submitResult: 4 });
   const moved = side(records);
   moved[23] = bits(21);
   assert(sameStrokes(strokes, decode(side(records)).entries[0].strokes));
@@ -732,6 +750,20 @@ function testStrokes() {
   made = calls(records, [0, 0, 2, 2]);
   assert.deepEqual([made("setLineDash"), made("lineDashOffset")], [[[[8, 6]], [[]]], [[2]]]);
   assert.deepEqual([made("moveTo").at(-1), made("lineTo")], [[180, 168], [[198, 160], [198, 160], [180, 152]]]);
+  // Lengths of dashes are units, whichever way the line runs. In one piece or two, the ink is the same.
+  const rule = (from, to, phase) =>
+    [...[from, 20, from + (to - from) / 3, 20, to - (to - from) / 3, 20, to, 20, 4, 4, 6, 4, phase].map(bits), blue, 0, 0];
+  const ink = records => {
+    const made = calls(records, [0, 0, 2, 1]), on = new Set();
+    assert.equal(made("setLineDash").length, 0);
+    const from = made("moveTo"), to = made("lineTo");
+    assert.equal(from.length, to.length);
+    from.forEach(([x], i) => { for (let at = Math.round(x); at < Math.round(to[i][0]); ++at) on.add(at); });
+    return [...on].sort((a, b) => a - b);
+  };
+  const whole = ink([rule(0, 40, 0)]);
+  assert.deepEqual(whole, Array.from({ length: 80 }, (_, x) => x).filter(x => x % 20 < 12));
+  assert.deepEqual(ink([rule(0, 15, 0), rule(15, 40, 5)]), whole);
   // Dashes shorter than a pixel are a paler line.
   made = calls(records, [0, 0, 0.125, 0.125]);
   assert.deepEqual([made("setLineDash").length, made("globalAlpha")[0]], [1, [4 / 7]]);

@@ -769,6 +769,18 @@ pub fn audit_scene_ext(
   // P3.3b: Check mounted variable-height VirtualList row heights against indexed heights (> 0.5 pt -> Warn).
   let issues = base_rep.issues.copy()
   let mut clip_status = base_rep.clip_status
+  let mut packet_status = base_rep.packet_status
+  if !base_rep.stale &&
+    scene.accepted_strokes() is Some({ beyond: n, .. }) &&
+    n > 0L {
+    packet_status = upgrade_status(packet_status, Warn)
+    issues.push({
+      check: PacketIntegrity,
+      severity: Warn,
+      node: None,
+      detail: "\{n} strokes left out: a frame has \{max_frame_strokes} at most",
+    })
+  }
   match scene.cold {
     Some(cold) =>
       if !cold.var_vl_indexed_heights.is_empty() {
@@ -819,5 +831,5 @@ pub fn audit_scene_ext(
       }
     None => ()
   }
-  { ..base_rep, clip_status, issues, }
+  { ..base_rep, clip_status, packet_status, issues, }
 }

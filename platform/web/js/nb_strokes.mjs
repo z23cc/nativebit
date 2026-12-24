@@ -1,16 +1,17 @@
 // Reads and draws an NBEX stroke entry with Canvas 2D. The rules are in WEB_ABI.md, "Strokes".
 export const maxEntryStrokes = 65536;
+export const maxFrameStrokes = 262144;
 
 // A number a stroke may have; false for NaN.
 const ok = v => v >= -1e9 && v <= 1e9;
 
 // The strokes of an entry, or null when it breaks a rule. `first` is the byte its records begin at.
-// The records stay in two views of one copy: sixteen words each.
-export function readStrokes(bytes, first, p, f) {
+// The records stay in two views of one copy: sixteen words each. `room` is how many the frame may still have.
+export function readStrokes(bytes, first, p, f, room = maxFrameStrokes) {
   const count = p[0], place = f.slice(2, 6);
-  if (!(count >= 1 && count <= maxEntryStrokes && first + 64 * count <= bytes.length && place.every(ok) &&
+  if (!(count >= 1 && count <= Math.min(maxEntryStrokes, room) && first + 64 * count <= bytes.length && place.every(ok) &&
       place[2] > 0 && place[3] > 0 && p[6] <= 65535) || p[7] || p[8] || p[9]) return null;
-  const { buffer } = bytes.slice(first, first + 64 * count);
+  const { buffer } = Uint8Array.from(bytes.subarray(first, first + 64 * count));
   const words = new Uint32Array(buffer), floats = new Float32Array(buffer);
   for (let at = 0; at < words.length; at += 16) {
     for (let k = 0; k < 13; ++k) if (!ok(floats[at + k])) return null;
@@ -30,25 +31,59 @@ export function sameStrokes(a, b) {
     a.words.every((v, i) => v === b.words[i]);
 }
 
-// The outline of a stroke whose width changes from `w0` to `w1`: canvas has no such stroke.
-function taper(ctx, [x0, y0, x1, y1, x2, y2, x3, y3], w0, w1) {
+// Calls `at(t, x, y)` for each cut of a cubic into straight pieces, as WEB_ABI.md has them.
+function cuts([x0, y0, x1, y1, x2, y2, x3, y3], width, at) {
   const bend = Math.max(Math.hypot(x0 - 2 * x1 + x2, y0 - 2 * y1 + y2), Math.hypot(x1 - 2 * x2 + x3, y1 - 2 * y2 + y3));
-  const steps = bend < 0.01 ? 1 : Math.min(128, Math.ceil(Math.sqrt(3 * (bend + Math.max(w0, w1)))));
-  const back = [];
+  const steps = bend < 0.01 ? 1 : Math.min(128, Math.ceil(Math.sqrt(3 * (bend + width))));
   for (let i = 0; i <= steps; ++i) {
-    const t = i / steps, u = 1 - t, half = (w0 * u + w1 * t) / 2;
-    const x = u * u * u * x0 + 3 * u * t * (u * x1 + t * x2) + t * t * t * x3;
-    const y = u * u * u * y0 + 3 * u * t * (u * y1 + t * y2) + t * t * t * y3;
+    const t = i / steps, u = 1 - t;
+    at(t, u * u * u * x0 + 3 * u * t * (u * x1 + t * x2) + t * t * t * x3,
+      u * u * u * y0 + 3 * u * t * (u * y1 + t * y2) + t * t * t * y3);
+  }
+}
+
+// The outline of a stroke whose width changes from `w0` to `w1`: canvas has no such stroke.
+function taper(ctx, points, w0, w1) {
+  const [x0, y0, x1, y1, x2, y2, x3, y3] = points, back = [];
+  cuts(points, Math.max(w0, w1), (t, x, y) => {
+    const u = 1 - t, half = (w0 * u + w1 * t) / 2;
     let dx = u * u * (x1 - x0) + 2 * u * t * (x2 - x1) + t * t * (x3 - x2);
     let dy = u * u * (y1 - y0) + 2 * u * t * (y2 - y1) + t * t * (y3 - y2);
-    if (Math.hypot(dx, dy) < 1e-6) [dx, dy] = [x3 - x0, y3 - y0];
+    if (Math.hypot(dx, dy) < 1e-4) [dx, dy] = t < 0.5 ? [x2 - x0, y2 - y0] : [x3 - x1, y3 - y1];
+    if (Math.hypot(dx, dy) < 1e-4) [dx, dy] = [x3 - x0, y3 - y0];
     const k = half / (Math.hypot(dx, dy) || 1);
-    if (i) ctx.lineTo(x - dy * k, y + dx * k);
+    if (t) ctx.lineTo(x - dy * k, y + dx * k);
     else ctx.moveTo(x - dy * k, y + dx * k);
     back.push([x + dy * k, y - dx * k]);
-  }
+  });
   while (back.length) ctx.lineTo(...back.pop());
   ctx.closePath();
+}
+
+// The dashes of a stroke one by one, for a scale that is not the same both ways: they are lengths in units, and
+// canvas measures its own in pixels.
+function dashes(ctx, points, width, sx, sy, dash, gap, phase) {
+  // `left` units go on until the ink begins or ends.
+  let inked = phase < dash, left = inked ? dash - phase : dash + gap - phase, last;
+  cuts(points, width, (t, x, y) => {
+    if (!last) {
+      if (inked) ctx.moveTo(x, y);
+    } else {
+      const [px, py] = last, long = Math.hypot((x - px) / sx, (y - py) / sy);
+      let at = 0;
+      while (long - at > left) {
+        at += left;
+        const k = at / long;
+        if (inked) ctx.lineTo(px + (x - px) * k, py + (y - py) * k);
+        else ctx.moveTo(px + (x - px) * k, py + (y - py) * k);
+        inked = !inked;
+        left = inked ? dash : gap;
+      }
+      left -= long - at;
+      if (inked) ctx.lineTo(x, y);
+    }
+    last = [x, y];
+  });
 }
 
 // Strokes of one colour, width and kind of end in a row are one path. Only opaque ones: where two translucent
@@ -75,11 +110,12 @@ export function drawStrokes(ctx, { place: [ox, oy, sx, sy], opacity, words, floa
     const wide = Math.max(1, w0 * unit), alone = dash > 0 || (ink >>> 24) * opacity < 255;
     const ends = words[at + 14] === 4 ? "round" : "butt";
     if (alone || w0 !== w1 || ink !== color || wide !== width || ends !== cap) flush();
-    let alpha = opacity;
+    let alpha = opacity, own = false;
     if (dash > 0) {
       // Dashes too short to be seen are a paler line, and thousands of them would be slow.
       const period = dash + floats[at + 11] * unit;
       if (period < 1) alpha *= dash / period;
+      else if (sx !== sy) own = true;
       else {
         ctx.setLineDash([dash, period - dash]);
         ctx.lineDashOffset = floats[at + 12] * unit;
@@ -98,14 +134,17 @@ export function drawStrokes(ctx, { place: [ox, oy, sx, sy], opacity, words, floa
       ctx.lineWidth = wide;
       ctx.lineCap = ends;
     }
-    if (!open || !(words[at + 14] & 1)) ctx.moveTo(x0, y0);
-    ctx.bezierCurveTo(x1, y1, x2, y2, x3, y3);
+    if (own) dashes(ctx, points, wide, sx, sy, floats[at + 10], floats[at + 11], floats[at + 12]);
+    else {
+      if (!open || !(words[at + 14] & 1)) ctx.moveTo(x0, y0);
+      ctx.bezierCurveTo(x1, y1, x2, y2, x3, y3);
+    }
     open = true;
     [color, width, cap] = [ink, wide, ends];
     if (alone) {
       flush();
       color = -1;
-      if (dash > 0) ctx.setLineDash([]);
+      if (dash > 0 && !own) ctx.setLineDash([]);
     }
   }
   flush();

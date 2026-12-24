@@ -304,10 +304,11 @@ struct StrokeVarying {
   float half_width;
   float from_start;  // px along it from an end that is smoothed, 1 and more elsewhere
   float from_end;
-  float along;       // px into the dash pattern
-  float slant [[flat]];
+  float along;       // units into the dash pattern
+  float rate;        // units along the line for one px
+  float slant;       // of a side of a taper there: px across it for one across the line
   bool round [[flat]]; // the ends are half circles
-  float2 dash [[flat]]; // dash and period, px
+  float2 dash [[flat]]; // dash and period, units
   float4 color [[flat]];
 };
 
@@ -317,10 +318,14 @@ struct NbCubic {
     float u = 1.0f - t;
     return u * u * u * a + 3.0f * u * t * (u * b + t * c) + t * t * t * d;
   }
+  // How far the point goes for `t`, a third of it.
+  float2 speed(float t) const {
+    float u = 1.0f - t;
+    return u * u * (b - a) + 2.0f * u * t * (c - b) + t * t * (d - c);
+  }
   // The unit direction at `t`. Where a control point lies on an end, of the next point.
   float2 direction(float t) const {
-    float u = 1.0f - t;
-    float2 v = u * u * (b - a) + 2.0f * u * t * (c - b) + t * t * (d - c);
+    float2 v = speed(t);
     if (dot(v, v) < 1e-8f) v = (t < 0.5f) ? c - a : d - b;
     if (dot(v, v) < 1e-8f) v = d - a;
     float l = length(v);
@@ -355,17 +360,20 @@ vertex StrokeVarying nb_stroke_vertex(
   bool ends_end = (s.ends & 2u) == 0u;
 
   StrokeVarying out;
-  float widening = 0.5f * (w1 - w0) / max(distance(q.a, q.d), 1e-3f);
-  out.slant = rsqrt(1.0f + widening * widening);
+  // From how the curve runs here: its ends may be one point. Never less than 0.5, so that the
+  // smoothed side is at most a pixel wide.
+  float widening = 0.5f * (w1 - w0) / max(3.0f * length(q.speed(t)), 1e-3f);
+  out.slant = max(rsqrt(1.0f + widening * widening), 0.5f);
+  out.rate = length(dir / u.scale);
   out.along = 0.0f;
   if (s.dash > 0.0f) {
     float2 last = q.a;
     for (uint k = 1u; k <= i; k++) {
       float2 next = q.at(float(k) / float(n));
-      out.along += distance(last, next);
+      out.along += length((next - last) / u.scale);
       last = next;
     }
-    out.along += s.phase * unit;
+    out.along += s.phase;
   }
   out.round = s.ends == 4u;
   float beyond = 0.5f + (out.round ? half_width : 0.0f);
@@ -382,13 +390,13 @@ vertex StrokeVarying nb_stroke_vertex(
     float last = distance(q.d, q.at(1.0f - 1.0f / float(n)));
     out.from_end = (i == n) ? -beyond : (i + 1u == n) ? last - min(grow, 0.0f) : last + 1.0f;
   }
-  out.along += grow;
+  out.along += grow * out.rate;
   out.half_width = half_width;
   out.across = ((vid & 1u) ? 1.0f : -1.0f) * (half_width + 0.5f / out.slant);
   pos += dir * grow + float2(-dir.y, dir.x) * out.across;
   out.px_pos = pos;
   out.position = float4(pos.x / u.viewport.x * 2.0f - 1.0f, 1.0f - pos.y / u.viewport.y * 2.0f, 0.0f, 1.0f);
-  out.dash = float2(s.dash, s.dash + s.gap) * unit;
+  out.dash = float2(s.dash, s.dash + s.gap);
   float4 color = unpack_rgba8(s.rgba);
   out.color = float4(srgb_to_linear(color.rgb), color.a * u.opacity);
   return out;
@@ -401,11 +409,13 @@ fragment float4 nb_stroke_fragment(
   if (in.round) away = length(float2(away, max(0.0f, -min(in.from_start, in.from_end))));
   float coverage = saturate((in.half_width - away) * in.slant + 0.5f);
   coverage = min(coverage, 2.0f * in.half_width);
-  if (!in.round) coverage *= saturate(in.from_start + 0.5f) * saturate(in.from_end + 0.5f);
+  // What a pixel has of the way from end to end: nothing of a line without a length.
+  if (!in.round) coverage *= saturate(min(in.from_start, 0.5f) + min(in.from_end, 0.5f));
   if (in.dash.x > 0.0f) {
-    float a = in.along - 0.5f;
+    float a = in.along - 0.5f * in.rate;
     a -= floor(a / in.dash.y) * in.dash.y;
-    coverage *= fill_line_length(a + 1.0f, in.dash.x, in.dash.y) - fill_line_length(a, in.dash.x, in.dash.y);
+    coverage *= (fill_line_length(a + in.rate, in.dash.x, in.dash.y) -
+                 fill_line_length(a, in.dash.x, in.dash.y)) / in.rate;
   }
   float alpha = in.color.a * coverage * eval_rounded_clip_mask(in.px_pos, clipUniform);
   return float4(in.color.rgb * alpha, alpha);
@@ -1183,6 +1193,7 @@ static int32_t nb_validate_ext_packet(
   uint32_t seen_caps = 0U;
   uint32_t prev_ordinal = 0U;
   uint32_t next_stop = 0U;
+  uint32_t frame_strokes = 0U;
   uint32_t ci = 0U;
 
   for (uint32_t ei = 0; ei < sh.entry_count; ei++) {
@@ -1302,7 +1313,7 @@ static int32_t nb_validate_ext_packet(
       }
       NbQuad box;
       memcpy(&box, quad_base + (size_t)target.w1 * sizeof(NbQuad), sizeof(NbQuad));
-      uint32_t slots = nb_check_strokes(sidecar_bytes, &sh, &ent, next_stop);
+      uint32_t slots = nb_check_strokes(sidecar_bytes, &sh, &ent, next_stop, &frame_strokes);
       if (!(box.w > 0.0f && box.h > 0.0f) || slots == 0U) {
         return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }

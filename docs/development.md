@@ -78,6 +78,7 @@ PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chro
 python3 scripts/build_web_workbench.py --cross-browser
 NATIVEBIT_TEST_WEB=1 python3 scripts/test_nativebit.py NativeBitTests.test_web_counter NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer -v
 node platform/web/js/test_explorer_files.mjs
+node scripts/test_web_line_breaks.mjs "$CHROME_PATH"
 NATIVEBIT_TEST_WEB=1 python3 -B scripts/test_explorer.py -v
 ```
 

@@ -29,6 +29,27 @@ const numbers = new RegExp(number, "gu");
 const strongText = new RegExp(`(?:${rtlLetter}\\p{M}*)+|(?:(?!${rtlLetter})\\p{L}\\p{M}*)+|` +
   `${sign}*${number}(?:[+\\-]${number})*${sign}*`, "gu");
 
+// Where Chromium breaks lines in the text of a page, in terms of the characters on both sides.
+const stays = /^[\p{Pe}\p{Pf}\p{M}!"',./:;?|%\-\u00a0\u00b0\u2010\u2011\u2013\u2026\u2030\u2032\u2033\u2060\u3001\u3002\u3005\uff01\uff05\uff0c\uff0e\uff1a\uff1b\uff1f]/u;
+const holds = /[\p{Ps}\p{Pi}\p{Sc}"'+\\\u00a0\u00b1\u2011\u2019\u2060]$/u;
+const wide = "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}" +
+  "\\p{Emoji_Presentation}\\ufe0f\\u2014\\u3000-\\u303f\\u30fc\\uff01-\\uff60]";
+const splits = new RegExp(`(?:\\s|${wide}|[\\p{L}\\p{N}]-|[?\\u00ad\\u200b\\u2010\\u2013\\u2026])$`, "u");
+const wideStart = new RegExp(`^${wide}`, "u");
+const minus = /-$/, closed = /[!%),.:;\]}|]$/, digitStart = /^\p{N}/u, bracket = /^[(<[{]/;
+// Scripts without blanks between their words.
+const unspaced = "[\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}]";
+const unspacedEnd = new RegExp(`${unspaced}\\p{M}*$`, "u"), unspacedStart = new RegExp(`^${unspaced}`, "u");
+
+function mayBreak(text, at) {
+  const before = text.slice(Math.max(0, at - 4), at), after = text.slice(at, at + 2);
+  if (stays.test(after) || holds.test(before)) return /[^\S\u00a0]$/.test(before);
+  // A blank that does not fit starts the next line.
+  if (/^\s/.test(after)) return true;
+  return splits.test(before) || wideStart.test(after) || (minus.test(before) && !digitStart.test(after)) ||
+    (closed.test(before) && bracket.test(after)) || (unspacedEnd.test(before) && unspacedStart.test(after));
+}
+
 function readsRtl(text) {
   const firstLetter = mayReadRtl.test(text) && text.match(/\p{Letter}/u)?.[0];
   return Boolean(firstLetter) && rtlStart.test(firstLetter);
@@ -471,10 +492,14 @@ export function createShaper() {
         if (end === length) return end;
         wordEnds ??= new Set(Array.from(words.segment(hardLine),
           ({ index, segment }) => index + segment.length));
+        let split = end;
         for (let i = edgeIndex(edges, end); edges[i] > from; --i) {
+          if (!mayBreak(hardLine, edges[i])) continue;
           if (wordEnds.has(edges[i])) return edges[i];
+          // Within a word that fits on no line, but not before the comma after it.
+          if (split === end) split = edges[i];
         }
-        return end;
+        return split;
       };
       // The longest start that fits with a "…" in its own font, or without one when it never does.
       const shorten = from => {

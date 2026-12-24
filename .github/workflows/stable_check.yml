@@ -408,5 +408,6 @@ jobs:
           CHROME_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
           echo "Using Chrome: ${CHROME_BIN}"
           node scripts/test_ui_tree.mjs "${CHROME_BIN}"
+          node scripts/test_web_line_breaks.mjs "${CHROME_BIN}"
           npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
           CHROME_PATH="${CHROME_BIN}" python3 scripts/build_web_workbench.py

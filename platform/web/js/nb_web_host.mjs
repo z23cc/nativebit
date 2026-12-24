@@ -6,7 +6,7 @@ import { AX_VERSION, packBytesU16, unpackU16Bytes } from "./nb_wire.mjs";
 
 // Optional so an app with only text fields can leave the reader out of its bundle.
 export function pastePng(get, push, view, handle, canvas) {
-  const nav = view.navigator, held = new Map();
+  const nav = view.navigator, held = new Map(), downloads = new Map();
   let serial = 0;
   const remember = file => {
     const key = "paste:" + (++serial);
@@ -70,6 +70,8 @@ export function pastePng(get, push, view, handle, canvas) {
   paste.dispose = () => {
     events.forEach(name => canvas?.removeEventListener(name, drag));
     cancel(); held.clear();
+    for (const [url,timer] of downloads) { view.clearTimeout(timer); URL.revokeObjectURL(url); }
+    downloads.clear();
   };
   function inputFiles(req, ext) {
     return new Promise((resolve, reject) => {
@@ -164,7 +166,7 @@ export function pastePng(get, push, view, handle, canvas) {
           const a = view.document.createElement("a");
           a.href = URL.createObjectURL(new Blob([bytes]));
           a.download = file.name;
-          view.setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+          downloads.set(a.href, view.setTimeout(() => { downloads.delete(a.href); URL.revokeObjectURL(a.href); }, 60000));
           a.click();
         } else {
           stream = await file.save.createWritable();
@@ -350,6 +352,7 @@ export async function startApp(canvas, mirror, wasmURL, {
       handle.dispose();
       throw new Error("Signal step refused (" + demand + ")");
     }
+    hooks.afterStep?.();
     // A Signal Retry keeps the frame in flight, and with it any focus change.
     if (wasm.nb_wb_input_settled() === 1) input.frameSettled();
     if (demand) wake();
@@ -502,6 +505,7 @@ export async function startApp(canvas, mirror, wasmURL, {
       (touch ? 32 : 0) | (mobile ? 64 : 0);
     const result = enter(() => wasm.nb_wb_init(...lastSize, apple ? 8 : 2, caps, ...initArgs));
     if (result !== 0) throw new Error("initial submit returned " + result);
+    hooks.afterStep?.();
     observer = new view.ResizeObserver(resize);
     observer.observe(canvas);
     watchScale();

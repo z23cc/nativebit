@@ -124,6 +124,25 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
   }
   doc.addEventListener("visibilitychange", visibility);
 
+  // Native fields follow the canvas in the DOM. At the last runtime stop, start
+  // the browser's Tab search beyond them so it cannot re-enter the first field.
+  const edge = doc.createElement("span");
+  edge.tabIndex = -1;
+  edge.style.position = "absolute";
+  function leave(e) {
+    if (e.key !== "Tab" || e.defaultPrevented || e.isComposing ||
+        !(e.target === canvas || mirror.contains(e.target))) return;
+    for (const { mount, el } of slots.values()) {
+      if (mount.contains(e.target) && e.target !== stops(el).at(e.shiftKey ? 0 : -1)) return;
+    }
+    if (e.shiftKey) input.leaveBackward();
+    else {
+      mirror.after(edge);
+      edge.focus({ preventScroll: true });
+    }
+  }
+  doc.addEventListener("keydown", leave);
+
   function listen(slot) {
     const { el, mount } = slot;
     const live = () => !slot.retired && !mount.hidden && !mount.inert;
@@ -287,6 +306,8 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
   return {
     imports,
     dispose() {
+      doc.removeEventListener("keydown", leave);
+      edge.remove();
       doc.removeEventListener("visibilitychange", visibility);
       renderer.setHostViews(null);
       mirrorHost.setHostViews(null);

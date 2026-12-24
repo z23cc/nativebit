@@ -325,8 +325,24 @@ pub fn[A] SignalWebEntry::push_scroll(
   momentum : Int32,
   mods : Int32,
 ) -> Unit {
-  if self.web is Some(web) {
-    web.push_scroll(
+  self.try_scroll(x, y, dx, dy, precise, phase, momentum, mods) |> ignore
+}
+
+///|
+/// Return 1 when the scene consumed the wheel, 0 to let the page scroll.
+pub fn[A] SignalWebEntry::try_scroll(
+  self : SignalWebEntry[A],
+  x : Float,
+  y : Float,
+  dx : Float,
+  dy : Float,
+  precise : Int32,
+  phase : Int32,
+  momentum : Int32,
+  mods : Int32,
+) -> Int32 {
+  let moved = if self.web is Some(web) {
+    web.try_scroll(
       x,
       y,
       dx,
@@ -337,7 +353,10 @@ pub fn[A] SignalWebEntry::push_scroll(
       host_monotonic_ms(),
       mods~,
     )
+  } else {
+    false
   }
+  moved.to_int()
 }
 
 ///|

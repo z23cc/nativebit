@@ -1558,7 +1558,7 @@ pub fn Scene::apply_roving_arrow(Self, UInt32, Float, Float) -> Bool
 pub fn Scene::apply_scroll(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float) -> Bool
 pub fn Scene::apply_scroll_ext(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float, target? : StableId) -> Bool
 pub fn Scene::apply_scroll_request(Self, StableId, Double, Double) -> Bool
-pub fn Scene::apply_tab_in_scope(Self, Bool, Float, Float) -> Bool
+pub fn Scene::apply_tab_in_scope(Self, Bool, Float, Float, exit_at_edge? : Bool) -> Bool
 pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(Self, StableId, TextEditState, TextOverlayStyle, Bool, Bool, Float, Float, T) -> CaretGeometry?
 pub fn Scene::ax_live_is_hidden(Self, StableId, (UInt64) -> Bool) -> Bool
 pub fn Scene::ax_live_node_check(Self, StableId) -> (Bool, UInt32, Int32, Int32)
@@ -1740,7 +1740,7 @@ pub fn Scene::sync_hover_latch_after_pointer(Self, PointerPhase, Float, Float, S
 pub fn Scene::sync_layer_stack(Self, StableId, Array[LayerDecl], Array[UInt32], opener? : StableId) -> Bool
 pub fn Scene::sync_spring_targets(Self, UInt64) -> Unit
 pub fn Scene::sync_springs_after_reconcile(Self, FrameArena) -> Unit
-pub fn Scene::tab_candidate(Self, Bool, Float, Float) -> StableId
+pub fn Scene::tab_candidate(Self, Bool, Float, Float, entering? : Bool) -> StableId
 pub fn Scene::take_scroll_settled(Self) -> Array[(StableId, Int32, Int32, Float, Float)]
 pub fn[T : TextLayoutPort] Scene::text_caret_at(Self, T, StableId, Float, Float) -> (Int32, CaretAffinity)?
 pub fn[T : TextLayoutPort] Scene::text_caret_rect(Self, T, StableId, Int32, affinity? : CaretAffinity) -> @nativebit.Rect?

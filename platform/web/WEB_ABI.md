@@ -134,10 +134,11 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 - `nb_wb_push_window_focus(focused: Int32) -> Unit`（Signal 可选，1 为获得焦点，0 为失去焦点）。画布、输入法文本框和无障碍镜像属于同一个窗口；在三者间移动焦点不发事件。
 - `nb_wb_push_pointer(x_pt: Float, y_pt: Float, phase: Int32, btn: Int32, mods: Int32, seq_id: Int32) -> Unit`
   (`phase`: `0=Down, 1=Move, 2=Up, 3=Cancel`; `btn`: `0=Primary, 1=Aux, 2=Secondary`).
-- `nb_wb_push_scroll(x_pt: Float, y_pt: Float, dx_pt: Float, dy_pt: Float, precise: Int32, scroll_phase: Int32, momentum_phase: Int32, mods: Int32) -> Unit`
+- `nb_wb_push_scroll(x_pt: Float, y_pt: Float, dx_pt: Float, dy_pt: Float, precise: Int32, scroll_phase: Int32, momentum_phase: Int32, mods: Int32) -> Int32`
+  Return SignalWebEntry::try_scroll (0 yields to the page, 1 consumes). Older void exports consume unconditionally.
   (`phase`: `0=None, 1=MayBegin, 2=Began, 3=Changed, 4=Ended, 5=Cancelled`).
 - `nb_wb_push_key(vk: Int32, mods: Int32, phase: Int32, composing: Int32, unmod_text: String, insert_text: String, id_lo: Int32, id_hi: Int32) -> Int32`
-  (`vk`: NB Virtual Key Table v1 `NB_VK_*`; `phase`: `0=Down, 1=Up, 2=Repeat`). The packed ID names the only node that may take the key. A canvas key leaves it out, which reads as `0, 0`, and goes to the focused node. The result is the tier that took the key: `0`–`6` handled, `7` nobody took it, `8` queued behind a frame in flight, `9` queued and matched by the keymap or by a chord of the focused rich editor. The browser acts only on a key nobody took. Tab on the canvas or in a text field never moves browser focus. In a text field the browser also gets no unhandled editing key, because it would edit its own copy of the text.
+  (`vk`: NB Virtual Key Table v1 `NB_VK_*`; `phase`: `0=Down, 1=Up, 2=Repeat, 3=Tab entering from the page`). The packed ID names the only node that may take the key. A canvas key leaves it out, which reads as `0, 0`, and goes to the focused node. The result is the tier that took the key: `0`–`6` handled, `7` nobody took it, `8` queued behind a frame in flight, `9` queued and matched by the keymap or by a chord of the focused rich editor. The browser acts only on a key nobody took. At the edge of the root Tab order return 7 so the browser can leave the app. Modal traps still wrap. In a text field the browser also gets no unhandled editing key, because it would edit its own copy of the text.
 - `nb_wb_push_ime_marked(text: String, sel_start: Int32, sel_len: Int32, clause_start: Int32, clause_len: Int32, clause_style: Int32) -> Unit`
   Enqueues synthetic IME `Key` (`NB_KEY_CODE_SYNTHETIC_IME`, `SetMarkedText`).
 - `nb_wb_push_ime_commit(text: String) -> Unit`

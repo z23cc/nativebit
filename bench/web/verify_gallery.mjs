@@ -118,6 +118,24 @@ async function assertTabPanel(mirror, selected) {
   }
 }
 
+// An app used to wrap at its last Tab stop. Check exit and enter from real page controls.
+async function throughPage(page) {
+  await page.evaluate(() => {
+    for (const side of ["before", "after"]) {
+      const outside = document.createElement("input");
+      outside.id = side;
+      outside.style.position = "fixed";
+      document.body[side === "before" ? "prepend" : "append"](outside);
+    }
+  });
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "after");
+  await page.focus("#before");
+  await page.keyboard.press("Tab");
+  await assertSettled(page);
+  await page.evaluate(() => document.querySelectorAll("#before,#after").forEach(el => el.remove()));
+}
+
 async function verifyChoices(page, shot) {
   const mirror = page.locator("#mirror");
   const role = (kind, name) => mirror.getByRole(kind, { name, exact: true });
@@ -171,9 +189,10 @@ async function verifyChoices(page, shot) {
     await selected(radio);
   };
 
-  // The preceding narrow replay ends on the list. Tab wraps to Theme, then Sections.
+  // Leave the list, then re-enter through Theme to Sections.
+  await throughPage(page);
   const headings = await Promise.all([basics.boundingBox(), choices.boundingBox()]);
-  await press("Tab", "Tab", "ArrowRight");
+  await press("Tab", "ArrowRight");
   await delivery.waitFor({ state: "attached" });
   await assertTabPanel(mirror, "Choices");
   for (const [i, tab] of [basics, choices].entries()) {
@@ -200,7 +219,8 @@ async function verifyChoices(page, shot) {
   await axPress(email, false);
   await axPress(sound, false);
   const light = await canvasBrightness(page);
-  await press("Tab", "Space");
+  await throughPage(page);
+  await press("Space");
   await role("button", "Light theme").waitFor({ state: "attached" });
   assert((await canvasBrightness(page)) < light, "Choices canvas did not darken");
   await press("Tab", "ArrowLeft");
@@ -224,7 +244,8 @@ async function verifyChoices(page, shot) {
     await press(key);
     await selected(index);
   }
-  await press("Tab", "Space");
+  await throughPage(page);
+  await press("Space");
   await role("button", "Dark theme").waitFor({ state: "attached" });
   await pointerClick(page, instant);
   await assertSettled(page);
@@ -427,7 +448,7 @@ async function verifySchedule(page, shot) {
   await press("Enter", "ArrowRight", "Enter");
   assert.equal(await date.textContent(), "2026-12-23");
   assert.equal(await date.getAttribute("aria-expanded"), "false");
-  await press("Tab");
+  await throughPage(page);
   await press("Space");
   await role("button", "Light theme").waitFor({ state: "attached" });
   await shot("schedule-dark");

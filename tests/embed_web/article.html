@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two weekends by the lake</title>
+<style>
+body{background:#f6f4ec;color:#142f2b;font:18px/1.6 Georgia,serif;margin:auto;max-width:640px;padding:18px 18px 100vh}
+small,a{font:600 14px system-ui;color:#09644b}
+h1{font-size:clamp(32px,6vw,52px);line-height:1.05;letter-spacing:-.03em;margin:16px 0}
+h2{margin:20px 0 8px}
+section{border-radius:12px;overflow:hidden;background:white}
+section:focus-within{outline:3px solid #148470}
+</style>
+<article>
+<small>TRAIL NOTES　 /　 07</small>
+<h1>Two weekends by the lake</h1>
+<a tabindex="0" id="before" href="#west">Compare stays ↓</a>
+<h2>The west bank</h2>
+<p>Follow the old railway to the water. At dawn the boathouse serves hot coffee.</p>
+<section id="west"></section>
+<h2>Across the water</h2>
+<p><a tabindex="0" id="middle" href="#east">Take the ferry</a> and spend a night near the reed beds.</p>
+<section id="east"></section>
+<p><a tabindex="0" id="after" href="#before">Back to the trail notes ↑</a></p>
+</article>
+<script type="module">
+import { mountIsland } from "./js/island.mjs";
+import { connectHostViews } from "./js/host_views.mjs";
+const mount = (node, options) => mountIsland(node, "./embed_web.wasm", { ...options, setup: ctx => connectHostViews(ctx, new Map()), label: node.previousElementSibling.previousElementSibling.textContent });
+const apps = await Promise.all(Array.from(document.querySelectorAll("section"), node => mount(node)));
+document.dispatchEvent(new CustomEvent("ready", {detail: {apps, mount}}));
+</script>
+</html>

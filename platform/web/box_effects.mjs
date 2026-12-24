@@ -2,6 +2,10 @@
 export function boxEffects(makeCanvas) {
   let layer, transform, target;
   return {
+    dispose() {
+      target?.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+      target = layer = transform = null;
+    },
     picture(surface, { f, p }) {
       try {
         if (!target) {

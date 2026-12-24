@@ -1645,8 +1645,16 @@ fn SceneDriver::apply_key_inner(
       s.click = @engine.StableId::invalid()
     }
     let from = scene.focused_id()
-    scene.apply_tab_in_scope(backwards, self.vw, self.vh) |> ignore
+    let took = scene.apply_tab_in_scope(
+      backwards,
+      self.vw,
+      self.vh,
+      exit_at_edge=self.tab_exit,
+    )
     self.sync_ime_owner() |> ignore
+    if !took {
+      return Unhandled
+    }
     if from != scene.focused_id() {
       self.select_on_entry()
     }

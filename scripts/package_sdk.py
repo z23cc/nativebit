@@ -290,7 +290,7 @@ REQUIRED = {
     "platform/web/sound.mjs",
     "platform/web/window.mjs", "packages/nativebit/signal_desktop/settings.mbt",
     *(f"packages/nativebit/platform/{p}/settings.mbt" for p in ("macos", "windows/core", "web_signal")),
-    "platform/web/host_views.mjs",
+    "platform/web/host_views.mjs", "platform/web/island.mjs",
     "packages/nativebit/platform/web_signal/host_views.mbt",
     "platform/macos/native/nb_video_macos.m",
     "platform/windows/native/nb_win_video.cpp",

@@ -442,7 +442,7 @@ export function createInput(canvas, send, {
       return;
     }
     if (code === "Tab") {
-      event.preventDefault();
+      if (tier !== UNHANDLED_TIER) event.preventDefault();
       return;
     }
     // A field took it as a paste without formatting, or will, for which WebKit has no event.
@@ -535,12 +535,14 @@ export function createInput(canvas, send, {
     }
   }
 
+  let commitTimer;
   function finishTextareaComposition(text) {
     if (!composition || resetting) return;
     const commit = { text };
     textareaCommit = commit;
     readBaseline();
-    setTimeout(() => {
+    clearTimeout(commitTimer);
+    commitTimer = setTimeout(() => {
       if (textareaCommit === commit) textareaCommit = null;
     }, 0);
     finishComposition(text);
@@ -668,9 +670,20 @@ export function createInput(canvas, send, {
       focused = next;
       push("nb_wb_push_window_focus", Number(next));
     }
+    // The browser chooses the next canvas. Enter its first or last stop
+    // without synthesizing a key on pointer or programmatic focus.
+    let tab;
+    on(document, "keydown", e => {
+      tab = e.key === "Tab" && !owns(e.target) ? Number(e.shiftKey) : undefined;
+    }, true);
+    on(document, "keyup", () => { tab = undefined; }, true);
     on(document, "focusin", e => {
       if (!moving && (e.target === canvas || mirrored?.owns(e.target))) reading = e.target !== canvas;
+      const enter = tab;
+      tab = undefined;
       updateFocus(owns(e.target));
+      if (enter !== undefined && e.target === canvas && !moving)
+        push(KEY, keyCode("Tab"), enter, 3, 0, "", "");
     }, { capture: true });
     on(document, "focusout", e => {
       if (!resetting && owns(e.target)) updateFocus(owns(e.relatedTarget));
@@ -778,14 +791,13 @@ export function createInput(canvas, send, {
 
   function wheel(event) {
     if (event.ctrlKey && !zoomWheel) return;
-    event.preventDefault();
     const rect = canvas.getBoundingClientRect();
     const [x, y] = point(event, rect);
     const mode = event.deltaMode;
     const scaleX = mode === 1 ? 32 : mode === 2 ? rect.width : 1;
     const scaleY = mode === 1 ? 32 : mode === 2 ? rect.height : 1;
-    push(SCROLL, x, y, event.deltaX * scaleX, event.deltaY * scaleY, mode === 0 ? 1 : 0,
-      0, 0, modifiers(event));
+    if (push(SCROLL, x, y, event.deltaX * scaleX, event.deltaY * scaleY, mode === 0 ? 1 : 0,
+      0, 0, modifiers(event)) !== 0) event.preventDefault();
   }
 
   return {
@@ -795,6 +807,7 @@ export function createInput(canvas, send, {
     bindMirror(port) { mirrored = port; },
     /** Whether `el` is the field with the focus, whose text, selection and keys are handled here. */
     holds: el => field !== null && el === field,
+    leaveBackward() { canvas.focus({preventScroll: true}); },
     get reading() { return reading; },
     get left() { return left; },
     /** After the mirror's nodes changed. `lost` when the field had the DOM focus before. */
@@ -823,6 +836,7 @@ export function createInput(canvas, send, {
     dispose() {
       if (disposed) return;
       disposed = true;
+      clearTimeout(commitTimer);
       composition = null;
       textareaCommit = null;
       for (const remove of [...listeners.splice(0), ...fieldListeners.splice(0)]) remove();

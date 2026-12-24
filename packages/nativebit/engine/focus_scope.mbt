@@ -1141,19 +1141,23 @@ pub fn Scene::apply_tab_in_scope(
   backwards : Bool,
   viewport_w_pt : Float,
   viewport_h_pt : Float,
+  exit_at_edge~ : Bool = false,
 ) -> Bool {
   if !self.is_valid(self.root) {
     return false
   }
   let target_slot = self.tab_target_slot(
-    backwards, viewport_w_pt, viewport_h_pt,
+    backwards,
+    viewport_w_pt,
+    viewport_h_pt,
+    exit_at_edge~,
   )
   if target_slot == tab_stay {
     return true
   }
   if target_slot == tab_clear {
     let _ = self.set_focused(StableId::invalid(), false)
-    return true
+    return !exit_at_edge
   }
   let target_id : StableId = {
     idx: target_slot,
@@ -1174,9 +1178,15 @@ pub fn Scene::tab_candidate(
   backwards : Bool,
   viewport_w_pt : Float,
   viewport_h_pt : Float,
+  entering~ : Bool = false,
 ) -> StableId {
   guard self.is_valid(self.root) else { return StableId::invalid() }
-  let slot = self.tab_target_slot(backwards, viewport_w_pt, viewport_h_pt)
+  let slot = self.tab_target_slot(
+    backwards,
+    viewport_w_pt,
+    viewport_h_pt,
+    entering~,
+  )
   guard slot >= 0 else { return StableId::invalid() }
   { idx: slot, gen: self.slot_gen[slot], }
 }
@@ -1206,6 +1216,8 @@ fn Scene::tab_target_slot(
   backwards : Bool,
   viewport_w_pt : Float,
   viewport_h_pt : Float,
+  exit_at_edge~ : Bool = false,
+  entering~ : Bool = false,
 ) -> Int32 {
   let trap_slot = self.find_active_trap_slot()
   let sub_root = if trap_slot >= 0 { trap_slot } else { self.root.idx }
@@ -1220,7 +1232,7 @@ fn Scene::tab_target_slot(
   // leaving. On entry, choices use selection, ordinary groups use focus history.
   let order : Array[Int32] = []
   let group_index : Map[Int32, Int32] = Map([])
-  let focused = if self.is_valid(self.focused_node) {
+  let focused = if !entering && self.is_valid(self.focused_node) {
     self.focused_node.idx
   } else {
     -1
@@ -1261,7 +1273,7 @@ fn Scene::tab_target_slot(
     return if trap_slot >= 0 || home >= 0 { tab_stay } else { tab_clear }
   }
   let mut cur_pos = -1
-  if self.is_valid(self.focused_node) {
+  if !entering && self.is_valid(self.focused_node) {
     for i = 0; i < order.length(); i = i + 1 {
       if order[i] == self.focused_node.idx {
         cur_pos = i
@@ -1269,7 +1281,8 @@ fn Scene::tab_target_slot(
       }
     }
   }
-  if cur_pos < 0 &&
+  if !entering &&
+    cur_pos < 0 &&
     self.cold is Some(state) &&
     state.last_focus.is_present() &&
     (match state.tab_anchor {
@@ -1284,6 +1297,12 @@ fn Scene::tab_target_slot(
         return ids[i].id.idx
       }
     }
+  }
+  if trap_slot < 0 &&
+    home < 0 &&
+    exit_at_edge &&
+    cur_pos == (if backwards { 0 } else { order.length() - 1 }) {
+    return tab_clear
   }
   let next_pos = if cur_pos < 0 {
     if backwards {

@@ -61,6 +61,7 @@ pub fn SignalWebDriver::new(
   ax_encoder? : (@signal.SceneDriver) -> @host.AxEncodedPacket?,
   clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
 ) -> SignalWebDriver {
+  host.driver().set_tab_exit(true)
   {
     host,
     bundle: WebJsBundlePort::new(),
@@ -216,20 +217,37 @@ pub fn SignalWebDriver::push_scroll(
   now_ms : Double,
   mods~ : Int32 = 0,
 ) -> Unit {
+  self.try_scroll(x, y, dx, dy, precise, phase, momentum, now_ms, mods~)
+  |> ignore
+}
+
+///|
+fn SignalWebDriver::try_scroll(
+  self : SignalWebDriver,
+  x : Float,
+  y : Float,
+  dx : Float,
+  dy : Float,
+  precise : Int32,
+  phase : Int32,
+  momentum : Int32,
+  now_ms : Double,
+  mods~ : Int32 = 0,
+) -> Bool {
   let phase : @engine.ScrollPhase = match phase {
     0 => None
     2 => Began
     3 => Changed
     4 => Ended
     5 => Cancelled
-    _ => return
+    _ => return false
   }
   let momentum : @engine.MomentumPhase = match momentum {
     0 => None
     1 => Began
     2 => Changed
     3 => Ended
-    _ => return
+    _ => return false
   }
   self
   .driver()
@@ -244,7 +262,6 @@ pub fn SignalWebDriver::push_scroll(
     precise=precise != 0,
     mods=mods.reinterpret_as_uint(),
   )
-  |> ignore
 }
 
 ///|
@@ -298,6 +315,20 @@ fn SignalWebDriver::push_key_to(
   insert_text : String,
   target : @engine.StableId?,
 ) -> Int32 {
+  // Page traversal enters the tab order, regardless of the last click.
+  // It is not a keystroke for an editor, shortcut or menu.
+  if phase == 3 && vk.reinterpret_as_uint() == @engine.vk_tab {
+    let d = self.driver()
+    d.push_app_input(d.root_scope(), () => {
+      let (w, h) = d.viewport()
+      let first = d.scene().tab_candidate(mods != 0, w, h, entering=true)
+      if first.is_present() {
+        d.focus_id(first) |> ignore
+      }
+    })
+    |> ignore
+    return 6
+  }
   guard phase == 0 || phase == 2 else { return 0 }
   let code = vk.reinterpret_as_uint()
   let mods = mods.reinterpret_as_uint()

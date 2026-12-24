@@ -212,7 +212,10 @@ export function createMirror(container, input) {
     const combo = role === 18 && (flags & 5) === 5, expanded = flags & 0x100;
     // The browser keeps Tab, except in a dialog, which traps it.
     if (key === "Tab" && !dialog) {
+      // The old field can lose focus in its own Tab handler, before bubbling here.
+      if (event.defaultPrevented) return;
       if (combo && expanded) action(event, 5);
+      if (event.shiftKey) input.leaveBackward?.();
       return;
     }
     // A dialog or popover hears these from any of its nodes, and Escape from its opener too.

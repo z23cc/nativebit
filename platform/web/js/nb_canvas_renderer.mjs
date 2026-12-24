@@ -1043,6 +1043,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
 
   return {
     dispose() {
+      effects?.dispose?.();
       canvas.removeEventListener?.("contextlost", invalidateCanvas);
       canvas.removeEventListener?.("contextrestored", restoreCanvas);
       invalidateCanvas();

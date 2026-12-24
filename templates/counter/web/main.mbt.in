@@ -117,8 +117,8 @@ pub fn nb_wb_push_scroll(
   phase : Int32,
   momentum : Int32,
   mods : Int32,
-) -> Unit {
-  driver.push_scroll(x, y, dx, dy, precise, phase, momentum, mods)
+) -> Int32 {
+  driver.try_scroll(x, y, dx, dy, precise, phase, momentum, mods)
 }
 
 ///|

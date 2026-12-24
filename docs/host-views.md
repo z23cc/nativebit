@@ -124,3 +124,9 @@ let (node, id) = views.host_view(
 - 画布在上方开孔，真实元素留在无障碍镜像里。命名的 Group 用 `aria-owns` 关联它，同一控件只存在一份。菜单的交互区域、圆角外部和模态层遮住的区域都归应用处理。拖动开始后即使指针越过输入框，原有捕获也继续有效。
 - 浏览器处理组字和控件内部的 Tab。边界的 Tab、未消费的 Esc 和应用声明的快捷键交回 Signal。上例声明了 ⌘P 或 Ctrl+P，浏览器保留的系统快捷键可能无法转交。原生元素无法继续滚动时，滚轮交给外层。以上事件转交只覆盖当前文档，跨域 iframe 内部事件不会冒泡到宿主页。
 - `node bench/web/verify_views.mjs` 在 Chromium 和 WebKit 以 DPR 1 和 2 检查半滚出视口的按钮、半透明菜单、圆角弧线上的中间色、命中、焦点、拒帧和释放。真实屏幕阅读器的朗读顺序和系统输入法还需要人工检查。
+
+## 在文章中嵌入多个应用
+
+在 Web 入口从 `./js/island.mjs` 导入 `mountIsland`。每次 `await mountIsland(parent, "./web.wasm", { label: "住宿天数" })` 在容器内创建独立的画布、读屏树和 Wasm 实例。其他选项沿用 startApp，请勿跨实例共用带状态的 setup 返回值。调用返回对象的 `dispose()` 卸载。见[两个独立计数器](../tests/embed_web/article.html)和[入口](../tests/embed_web/main.mbt)。
+
+根节点下放一个随宽度排版、高度为 Auto、`flex_shrink: 0` 的内容盒子。导出 `nb_wb_content_height() -> Float`，返回该盒子布局后的高度（逻辑点）。宿主在画面提交后向上取整，最多连续调整两次。内容高度不应按可用高度计算。滚轮入口返回 `entry.try_scroll(...)`，到边界后交给网页。普通 Tab 可双向进出画布，模态对话框仍限制焦点。

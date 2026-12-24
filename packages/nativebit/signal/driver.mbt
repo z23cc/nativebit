@@ -233,6 +233,7 @@ struct SceneDriver {
   /// The window's appearance as the host last reported it.
   dark : Signal[Bool]
   /// Whether the window has key focus; without it no field owns the IME.
+  mut tab_exit : Bool
   mut window_focused : Bool
   mut alt_release : (() -> Unit)?
   /// The first IME session after the window last lost focus: keys stamped
@@ -375,6 +376,7 @@ pub fn SceneDriver::new(
     refused_hits: false,
     dark: root_scope.signal(false),
     alt_release: None,
+    tab_exit: false,
     window_focused: true,
     focus_floor: 0U,
     ext: None,
@@ -1296,4 +1298,11 @@ pub fn SceneDriver::enable_virtual_text(self : SceneDriver) -> Unit {
   if self.project_text is None {
     self.project_text = Some(@engine.virtual_text_port())
   }
+}
+
+///|
+/// Set this on a scene embedded in a larger focus order. Modal scopes
+/// still wrap. At the outer boundary apply_tab_in_scope yields to the host.
+pub fn SceneDriver::set_tab_exit(self : SceneDriver, enabled : Bool) -> Unit {
+  self.tab_exit = enabled
 }

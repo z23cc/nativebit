@@ -172,13 +172,20 @@ async function run(browser, dpr) {
   console.log(browser.browserType().name(), "DPR", dpr, "intermediate pixels", samples[0]);
   await page.close();
 }
-// Exercise the production entry, native focus and reverse wrap across two fields.
+// Exercise the production entry, native focus and bidirectional entry across two fields.
 async function entryTest(browser) {
   const page = await browser.newPage({ viewport: { width:480, height:300 } });
   await page.goto("http://127.0.0.1:" + server.address().port);
   await page.evaluate(async () => {
     const { startApp } = await import("/js/nb_web_host.mjs");
     const { connectHostViews } = await import("/host_views.mjs");
+    for (const side of ["before","after"]) {
+      const link = document.createElement("input");
+      link.id = side;
+      link.style.position = "fixed";
+      link.style.top = "265px";
+      document.body[side === "before" ? "prepend" : "append"](link);
+    }
     window.native = [];
     const fields = new Map([["fields", () => {
       const fieldset = document.createElement("div");
@@ -202,8 +209,16 @@ async function entryTest(browser) {
   const focus = () => page.evaluate(() => document.activeElement.id);
   assert.equal(await focus(), "to");
   await page.keyboard.press("Tab");
+  assert.equal(await focus(), "after");
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(await focus(), "to");
+  await page.keyboard.press("Shift+Tab");
   assert.equal(await focus(), "from");
   await page.keyboard.press("Shift+Tab");
+  assert.equal(await focus(), "before");
+  await page.keyboard.press("Tab");
+  assert.equal(await focus(), "from");
+  await page.keyboard.press("Tab");
   assert.equal(await focus(), "to");
   await page.keyboard.type("Bay");
   assert.equal(await page.locator("#to").inputValue(), "Bay");

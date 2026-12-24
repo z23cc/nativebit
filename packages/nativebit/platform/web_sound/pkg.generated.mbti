@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/web_sound"
+
+import {
+  "z23cc/nativebit/sound",
+}
+
+// Values
+pub fn web_sound() -> @sound.Port
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

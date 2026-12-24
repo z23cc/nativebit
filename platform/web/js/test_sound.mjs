@@ -1,0 +1,138 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { connectSound } from "../sound.mjs";
+
+function fixture() {
+  const events = new Map(), timers = new Map(), contexts = [], sources = [];
+  let denied = false;
+  const devices = new EventTarget();
+  const win = {
+    navigator: { mediaDevices: devices },
+    setTimeout(f, ms) {
+      assert.equal(ms, 30000);
+      timers.set(f, ms);
+      return f;
+    },
+    clearTimeout(f) { timers.delete(f); },
+    AudioBuffer: class {
+      constructor(options) {
+        this.numberOfChannels = options.numberOfChannels;
+        this.data = Array.from({ length: this.numberOfChannels }, () => new Float32Array(options.length));
+      }
+      getChannelData(c) { return this.data[c]; }
+    },
+    AudioContext: class {
+      constructor() { contexts.push(this); }
+      async close() { this.state = "closed"; }
+      async resume() {
+        if (denied) throw new DOMException("", "NotAllowedError");
+        this.state = "running";
+      }
+      async suspend() { this.state = "suspended"; }
+      createBufferSource() {
+        const s = {
+          playbackRate: {}, start() { this.started = true; }, stop() { this.stopped = true; },
+          connect(g) { this.g = g; }, disconnect() {},
+        };
+        sources.push(s);
+        return s;
+      }
+      createGain() { return { gain: {}, connect() {}, disconnect() {} }; }
+    }
+  };
+  const doc = {
+    defaultView: win,
+    addEventListener(type, f) { events.set(type, f); },
+    removeEventListener(type) { events.delete(type); }
+  };
+  const host = connectSound({ canvas: { ownerDocument: doc }, wake() {} });
+  const api = host.imports;
+  const id = api.sound_open();
+  const cmd = (op, arg = 0) => api.sound_cmd(id, op, arg);
+  const load = () => {
+    assert.equal(api.sound_alloc(id, 7, 2, 2, 44100), 1);
+    assert.equal(api.sound_chunk(id, 7, 0, String.fromCharCode(0x8000, 16384)), 1);
+    assert.equal(api.sound_chunk(id, 7, 1, String.fromCharCode(0, 0xd800)), 1);
+    cmd(1);
+  };
+  return { cmd, contexts, dispose: host.dispose, load, sources, timers, events,
+    play: i => api.sound_play(id, i, 7, .6, 1.5),
+    deny(value) { denied = value; },
+    change() { devices.dispatchEvent(new Event("devicechange")); },
+    async click(ok = true) { events.get("click")({ isTrusted: ok }); await Promise.resolve(); },
+    rest() {
+      for (const f of [...timers.keys()]) { timers.delete(f); f(); }
+    },
+  };
+}
+
+test("loading before a gesture never opens a context or queues a click", async () => {
+  const f = fixture();
+  f.load();
+  assert.equal(f.cmd(0), 5);
+  assert.equal(f.play(0), 0);
+  await f.click(false);
+  assert.equal(f.contexts.length, 0);
+  await f.click();
+  assert.equal(f.sources.length, 0);
+  assert.equal(f.cmd(0), 2);
+  assert.equal(f.play(0), 1);
+  const s = f.sources[0];
+  assert.equal(s.playbackRate.value, 1.5);
+  assert.equal(s.g.gain.value, .6);
+  assert.deepEqual([...s.buffer.getChannelData(0)], [-1, 0]);
+  assert.deepEqual([...s.buffer.getChannelData(1)], [.5, -.3125]);
+  f.dispose();
+  assert.ok(s.stopped);
+  assert.equal(f.events.size + f.timers.size, 0);
+});
+
+test("prewarm alone has no timer, track holds the graph, two overlapping starts survive rest", async () => {
+  const f = fixture();
+  f.cmd(1);
+  await f.click();
+  assert.equal(f.timers.size, 0);
+  f.load();
+  assert.equal(f.timers.size, 1);
+  f.cmd(5, 1);
+  assert.equal(f.timers.size, 0);
+  f.cmd(5, 0);
+  f.rest();
+  assert.equal(f.cmd(0), 3);
+  assert.equal(f.play(0), 1);
+  assert.equal(f.play(1), 1);
+  await Promise.resolve();
+  assert.equal(f.cmd(0), 2);
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.sources[0].buffer, f.sources[1].buffer);
+  const stale = f.sources[0].onended;
+  f.cmd(3, 0);
+  f.play(0);
+  stale();
+  assert.equal(f.cmd(2, 0), 1);
+  f.sources[2].onended();
+  f.sources[1].onended();
+  assert.equal(f.timers.size, 1);
+  f.dispose();
+});
+
+test("denial is observable, endpoint change drops voices and restores ready without an app call", async () => {
+  const f = fixture();
+  f.deny(true);
+  f.load();
+  await f.click();
+  assert.equal(f.cmd(0), 5);
+  f.deny(false);
+  await f.click();
+  for (let i = 0; i < 16; i++) assert.equal(f.play(i), 1);
+  f.change();
+  await Promise.resolve();
+  assert.equal(f.cmd(0), 2);
+  assert.equal(f.contexts[0].state, "closed");
+  assert.ok(f.sources.every(s => s.stopped));
+  assert.equal(f.play(0), 1);
+  f.cmd(6);
+  assert.equal(f.contexts[1].state, "closed");
+  assert.equal(f.timers.size, 0);
+  f.dispose();
+});

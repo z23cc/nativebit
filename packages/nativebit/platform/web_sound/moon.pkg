@@ -1,0 +1,12 @@
+import {
+  "z23cc/nativebit/sound" @api,
+  "z23cc/nativebit/platform/web_core" @web,
+}
+
+supported_targets = "wasm-gc"
+
+pkgtype(kind: "library")
+
+options(
+  link: { "wasm-gc": { "use-js-builtin-string": true } },
+)

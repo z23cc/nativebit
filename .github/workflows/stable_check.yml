@@ -204,8 +204,10 @@ jobs:
 
       - name: Check the Web adapters with fakes
         run: |
-          for name in links launch notify settings window video store; do
-            node "platform/web/js/test_$name.mjs"
+          # Every adapter in platform/web with a test of its own name, so that a new one needs no line here.
+          for file in platform/web/*.mjs; do
+            test="platform/web/js/test_$(basename "$file")"
+            if [ -f "$test" ]; then echo "$test"; node "$test"; fi
           done
 
       - name: Test FileInbox routing and one-shot wakeup
@@ -490,10 +492,10 @@ jobs:
 
       - name: moon check (packages/nativebit/platform/web_core, packages/nativebit/platform/web_signal & apps/web_workbench, wasm-gc)
         run: |
-          moon check --deny-warn --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http tests/http_web apps/web_workbench
+          moon check --deny-warn --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound tests/http_web apps/web_workbench
           # Native is the canonical backend. Compare Wasm-GC's generated interfaces explicitly.
-          moon info --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http tests/http_web apps/web_workbench
-          for pkg in packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http tests/http_web apps/web_workbench; do
+          moon info --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound tests/http_web apps/web_workbench
+          for pkg in packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound tests/http_web apps/web_workbench; do
             id=$(PYTHONPATH=scripts python3 -c 'from repo_layout import package_id; import sys; print(package_id(sys.argv[1]))' "$pkg")
             diff -u "$pkg/pkg.generated.mbti" "_build/wasm-gc/debug/check/$id/${pkg##*/}.mbti"
           done

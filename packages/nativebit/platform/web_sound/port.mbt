@@ -1,0 +1,65 @@
+///|
+fn open() -> Int32 = "host" "sound_open"
+
+///|
+fn cmd(h : Int32, op : Int32, arg : Int32) -> Int32 = "host" "sound_cmd"
+
+///|
+fn alloc(h : Int32, id : Int32, n : Int32, c : Int32, hz : Int32) -> Int32 = "host" "sound_alloc"
+
+///|
+fn chunk(h : Int32, id : Int32, frame : Int32, data : String) -> Int32 = "host" "sound_chunk"
+
+///|
+fn play(
+  h : Int32,
+  slot : Int32,
+  id : Int32,
+  gain : Double,
+  rate : Double,
+) -> Int32 = "host" "sound_play"
+
+///|
+fn clips() -> @api.ClipPort {
+  let h = open()
+  {
+    output: () => {
+      match cmd(h, 0, 0) {
+        0 => Cold
+        1 => Warming
+        2 => Ready
+        3 => Resting
+        5 => Locked
+        _ => NoDevice
+      }
+    },
+    enable: () => cmd(h, 1, 0) |> ignore,
+    active: i => cmd(h, 2, i) != 0,
+    stop: i => cmd(h, 3, i) |> ignore,
+    drop: id => cmd(h, 4, id) |> ignore,
+    track: on => cmd(h, 5, if on { 1 } else { 0 }) |> ignore,
+    close: () => cmd(h, 6, 0) |> ignore,
+    unplug: () => false,
+    load: (id, b, off, n, c, hz) => {
+      guard alloc(h, id, n, c, hz) != 0 else { return false }
+      let stride = 2 * c
+      for i = 0; i < n; i = i + 8192 {
+        let data = @web.pack_bytes_view_u16(
+          b[off + i * stride:off + (i + 8192).min(n) * stride],
+        )
+        if chunk(h, id, i, data) == 0 {
+          ignore(cmd(h, 4, id))
+          return false
+        }
+      }
+      true
+    },
+    play: (i, id, v, r) => play(h, i, id, v, r) != 0,
+  }
+}
+
+///|
+/// Install connectSound in setup. The Web has no system alert sound.
+pub fn web_sound() -> @api.Port {
+  @api.Port::new(() => Err(Unsupported), clips~)
+}

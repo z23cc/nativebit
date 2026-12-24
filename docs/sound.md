@@ -45,3 +45,9 @@ audio.set_track({ ..wish, paused: true })
 `clip.play(volume=0.8, rate=1.0)` 返回 `Ok(voice)` 或错误。音量为 0–1，速率为 0.5–2，同时最多 16 个声部，第 17 个返回 `Busy`。用 `voice.stop()` 停一个，`audio.stop_all()` 停全部短音效，`clip.dispose()` 释放该段。无声部且音轨停止 30 秒后休眠，下一次播放自动唤醒。设备切换时丢弃正在播放的声部，设备恢复后可直接再播。检测到耳机断开时音轨暂停，需显式播放。
 
 Windows 使用系统 XAudio2。远程桌面没有重定向设备时返回 `NoDevice`，不回退到系统提示音。
+
+## Web 短音效
+
+入口从 `./js/sound.mjs` 导入 `connectSound` 作为 `setup`，MoonBit 导入 `z23cc/nativebit/platform/web_sound` 并传 `port=@web_sound.web_sound()`。也用音轨时，合并 `connectSound(context)` 和 `connectVideo(context)` 返回的 `imports`，退出时两者都调用 `dispose()`。
+
+可在手势前加载。此时播放返回 `Locked`，点击不会积压。首次真实手势尝试激活，浏览器拒绝时下次手势重试。若浏览器通知设备变更，丢弃当前声部并重建输出。Web 无法可靠判断耳机是否拔出。

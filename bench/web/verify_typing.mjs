@@ -20,6 +20,8 @@ const html = `<!doctype html><body style="margin:0">${["a", "b"].map((id, i) => 
   <div id="${id}-mirror" style="${style}left:${i * 500}px;opacity:0;pointer-events:none;overflow:hidden"></div>`).join("")}
   <input id="page" style="position:absolute;top:710px">`;
 const server = createServer(async (req, res) => {
+  if (req.url === "/fonts.mjs") return res.writeHead(200, { "Content-Type": "text/javascript" })
+    .end(await readFile(new URL("platform/web/fonts.mjs", root)));
   if (req.url === "/typing.wasm") return res.writeHead(200, { "Content-Type": "application/wasm" }).end(wasm);
   if (/^\/nb_[a-z_]+\.mjs$/.test(req.url)) {
     const file = await readFile(new URL("platform/web/js" + req.url, root));
@@ -50,12 +52,13 @@ async function open(browser, mode) {
   await page.goto("http://127.0.0.1:" + server.address().port);
   await page.evaluate(async forceTextarea => {
     const { startApp } = await import("/nb_web_host.mjs");
+    const { connectFonts } = await import("/fonts.mjs");
     window.apps = {};
     for (const id of ["a", "b"]) {
-      let wake;
+      let wake, shaper;
       const handle = await startApp(document.getElementById(id), document.getElementById(id + "-mirror"),
-        "/typing.wasm", { forceTextarea, setup: context => { wake = context.wake; } });
-      apps[id] = { app: handle.exports, wake, handle };
+        "/typing.wasm", { forceTextarea, setup: context => { ({ wake, shaper } = context); return connectFonts(context); } });
+      apps[id] = { app: handle.exports, wake, handle, shaper };
     }
   }, forceTextarea);
   const settle = async () => {
@@ -96,6 +99,41 @@ async function open(browser, mode) {
 }
 
 const cases = {
+  async "private fonts publish one epoch after all faces succeed"({ page, settle }) {
+    const read = async name => (await readFile(new URL("apps/catalog/fonts/" + name + ".ttf", root))).toString("latin1");
+    const regular = await read("Regular"), bold = await read("Bold");
+    const state = () => page.evaluate(() => [apps.a.handle.stat(1), apps.b.handle.stat(1), document.fonts.size]);
+    const initial = await state();
+    const register = async (file, high = 700) => {
+      const immediate = await page.evaluate(([regular, file, high]) => {
+        apps.a.app.register(regular, file, high);
+        return apps.a.app.font_status();
+      }, [regular, file, high]);
+      await page.waitForFunction(() => apps.a.app.font_status() !== "pending");
+      return [immediate, await page.evaluate(() => apps.a.app.font_status())];
+    };
+    for (const bad of ["", "bad!", bold.slice(0, 50), bold.slice(0, -32)])
+      assert.deepEqual(await register(bad), ["invalid", "invalid"]);
+    for (const bad of ["wOFF", "wOF2", "ttcf"])
+      assert.deepEqual(await register(bad), ["unsupported", "unsupported"]);
+    assert.deepEqual(await register(bold, 800), ["pending", "invalid"]);
+    assert.deepEqual(await state(), initial);
+    assert.deepEqual(await register(bold), ["pending", "nb-app-1"]);
+    await settle();
+    assert.deepEqual(await state(), [initial[0] + 1, initial[1], initial[2] + 2]);
+    assert.equal(await page.evaluate(() => {
+      const { shaper, handle } = apps.a, regular = shaper.appFamily(1), bold = shaper.appFamily(1, 700);
+      const words = Uint32Array.of(65536, 0, 1, 2, 65539, 0x3f800000, 0, 2, 3, 0, 0x3f800000, 0);
+      const style = String.fromCharCode(...new Uint16Array(words.buffer));
+      const id = shaper.imports.shape_styled("WWW", 20, -1, handle.stat(1), style, 0);
+      const pieces = shaper.get(id).lines[0].pieces;
+      return regular !== bold && pieces[0].family === regular && pieces[1].family === bold &&
+        pieces[2].family.startsWith("system-ui") && !apps.b.shaper.appFamily(1);
+    }), true);
+    await page.evaluate(() => apps.a.handle.dispose());
+    assert.equal((await state())[2], initial[2]);
+  },
+
   // A mirrored secret has only its mask. An edit of that text is no edit of the secret.
   async "a secret takes the keys and shows its mask"({ enter, press, read, text, focused, page, hold, settle }, how, { cdp, area }) {
     await enter("PIN", how);

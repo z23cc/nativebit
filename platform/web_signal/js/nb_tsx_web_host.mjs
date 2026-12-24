@@ -324,7 +324,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
     if (disposed) return;
     let family;
     for (const face of fonts) {
-      if (face.status !== "loaded" || loaded.has(face)) continue;
+      if (face.status !== "loaded" || loaded.has(face) || face.family.startsWith("nb-app-face-")) continue;
       loaded.add(face);
       family ??= face.family;
     }

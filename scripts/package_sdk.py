@@ -223,6 +223,8 @@ REQUIRED = {
     "platform/windows/native/nb_win_views.h",
     "platform/windows/native/views.manifest",
     "platform/web/image_decoder.mjs",
+    "platform/web/fonts.mjs",
+    "packages/nativebit/platform/web_signal/fonts.mbt",
     "platform/apple/native/nb_apple_image.m",
     "platform/apple/native/nb_apple_effect.m",
     "platform/windows/native/nb_win_image.cpp",

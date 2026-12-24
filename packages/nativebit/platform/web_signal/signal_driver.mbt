@@ -651,6 +651,10 @@ fn SignalWebDriver::step_frame(
     return drained
   }
   self.refresh_form_statuses()
+  if self.loan is Some({ fonts: Some(f), .. }) {
+    (f.step)()
+    self.driver().publish_fonts()
+  }
   // A font that finished loading moves the epoch, unless a composition is
   // on screen: reshaping under it would move the candidate window.
   if self.shaper.apply_pending_font_bump(self.marked()) {

@@ -4,6 +4,7 @@
 priv struct SurfaceLoan {
   /// Whether the app's pictures owe the page a frame. The page's loop has no
   /// deadline of its own, so this also arms a timer for the next one they owe.
+  fonts : WebFonts?
   owes : () -> Bool
   /// Takes the surfaces back as the session closes.
   end : () -> Unit
@@ -22,11 +23,12 @@ pub fn[A] SignalWebEntry::with_surfaces(
   images? : &@engine.ImagePort,
   effects? : &@engine.EffectPort,
   outlines? : @signal.Outlines,
+  fonts? : (@web.WebTextShaper) -> WebFonts,
 ) -> SignalWebEntry[A] {
   let self = SignalWebEntry::new(host)
   let icons = @web.WebIconPort::new()
   self.on_session = web => {
-    web.lend_surfaces(icons, images, effects, outlines)
+    web.lend_surfaces(icons, images, effects, outlines, fonts)
     web.flush = Some((web, vw, vh, scale) => {
       web.host.flush_ext(
         web.shaper,
@@ -61,11 +63,12 @@ pub fn[A] SignalWebExtEntry::with_surfaces(
   images? : &@engine.ImagePort,
   effects? : &@engine.EffectPort,
   outlines? : @signal.Outlines,
+  fonts? : (@web.WebTextShaper) -> WebFonts,
 ) -> SignalWebExtEntry[A] {
   let self = SignalWebExtEntry::new(host, ext)
   let on_session = self.entry.on_session
   self.entry.on_session = web => {
-    web.lend_surfaces(self.icons, images, effects, outlines)
+    web.lend_surfaces(self.icons, images, effects, outlines, fonts)
     on_session(web)
   }
   self
@@ -95,13 +98,19 @@ fn SignalWebDriver::lend_surfaces(
   images : &@engine.ImagePort?,
   effects : &@engine.EffectPort?,
   outlines : @signal.Outlines?,
+  make_fonts : ((@web.WebTextShaper) -> WebFonts)?,
 ) -> Unit {
   let d = self.driver()
+  let fonts = make_fonts.map(make => make(self.shaper))
   self.loan = Some({
+    fonts,
     owes: () => polls_pictures(d, @web.wake_after),
     end: () => {
       ext_session_teardown(d)
       d.set_surface_host(None)
+      if fonts is Some(f) {
+        (f.clear)()
+      }
     },
   })
   d.set_surface_host(
@@ -110,6 +119,7 @@ fn SignalWebDriver::lend_surfaces(
         @web.WebPixelPort::new(scale=@web.device_scale),
         caps=@web.web_host_caps,
         icons~,
+        fonts?=fonts.map(f => f.host),
         images?,
         effects?,
         outlines?,

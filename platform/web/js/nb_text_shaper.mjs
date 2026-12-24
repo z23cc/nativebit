@@ -352,14 +352,14 @@ function unpackStyle(style) {
   const fonts = [];
   const extra = (flags >> 6) & 1;
   // Without a spacing word a run is no box, and one that is no number counts as 0.
-  const faceBits = extra ? 15 | runBox : 15;
+  const baseBits = 0xff000f, faceBits = extra ? baseBits | runBox : baseBits;
   const spacingAt = i => extra && Number.isFinite(f32[i]) ? f32[i] : 0;
   const spacing = spacingAt(2);
   for (let i = 2 + extra; i + 5 + extra <= u32.length; i += 5 + extra) {
     const gap = spacingAt(i + 5);
     const start = u32[i], end = u32[i + 1], face = u32[i + 2], scale = f32[i + 3];
     if (face & runColored) colors.push({ start, end, color: u32[i + 4] });
-    if ((face & faceBits) !== (flags & 15) || scale !== 1 || gap !== spacing) {
+    if ((face & faceBits) !== (flags & baseBits) || scale !== 1 || gap !== spacing) {
       fonts.push({ start, end, face: `${face & faceBits}:${scale}:${gap}` });
     }
   }
@@ -396,6 +396,7 @@ export function createShaper() {
   const shapes = new Map();
   const released = new Set();
   const families = new Map();
+  const app = {};
   const cells = new WeakMap();
   let accepted = new Set();
   let nextId = 1;
@@ -441,10 +442,11 @@ export function createShaper() {
     const faces = new Map();
     const faceOf = (bits, scale, gap = spacing) => {
       const weight = bits & 3;
-      return { gap, box: Boolean(bits & runBox), size: size * scale, family: bits & 8 ? "monospace" : ui,
+      return { gap, box: Boolean(bits & runBox), size: size * scale, family: bits & 8 ? "monospace" :
+        app.resolve?.(bits >>> 16, 400 + weight * 100, (bits >> 2) & 1) ?? ui,
         style: `${bits & 4 ? "italic " : ""}${weight ? `${400 + weight * 100} ` : ""}` };
     };
-    const baseFace = faceOf(flags & 15, 1);
+    const baseFace = faceOf(flags & 0xff000f, 1);
     for (const { face } of fonts) {
       if (!faces.has(face)) faces.set(face, faceOf(...face.split(":").map(Number)));
     }
@@ -803,6 +805,8 @@ export function createShaper() {
       release_shape,
     },
     setFontFamily,
+    set appFamily(resolve) { app.resolve = resolve; },
+    get appFamily() { return app.resolve; },
     get,
     accept,
     get epoch() { return latestEpoch; },

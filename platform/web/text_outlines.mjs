@@ -123,7 +123,11 @@ function commands(loops, point) {
   return out;
 }
 
-export function connectOutlines() {
+export function connectOutlines({ shaper } = {}) {
+  function resolve(name, weight, italic) {
+    return /^nb-app-[0-9]+$/.test(name)
+      ? shaper?.appFamily?.(+name.slice(7), weight, italic) ?? "system-ui" : name;
+  }
   const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   const outlines = new Map(), fonts = document.fonts;
   let host = null, line = null, ink = null, kept = 0, stale = false;
@@ -269,7 +273,7 @@ export function connectOutlines() {
       text_outline(text, families, packed, rtl) {
         if (!host) start();
         if (!ink) return "";
-        if (!text) return installed(families) ? pack([letterWork]) : "";
+        if (!text) return installed(resolve(families, 400, 0)) ? pack([letterWork]) : "";
         // A letter may have come from another font than the one that loads.
         if (stale || kept > keptNumbers) outlines.clear(), kept = 0;
         stale = fonts.status === "loading";
@@ -279,7 +283,7 @@ export function connectOutlines() {
         for (let i = 0, from = 0, start = 0; i < numbers.length; i += 5) {
           const [to, end, points, weight, flags] = numbers.slice(i, i + 5), size = points * zoom;
           const style = `${flags & 1 ? "italic " : ""}${weight} `;
-          const family = `px ${familyOf(families.slice(start, end))}, serif`;
+          const family = `px ${familyOf(resolve(families.slice(start, end), weight, flags & 1))}, serif`;
           spans.push({ from, to, size, flags, large: `${style}1000${family}`, font: style + size + family });
           from = to;
           start = end;

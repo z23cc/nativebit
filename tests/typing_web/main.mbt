@@ -164,9 +164,9 @@ impl @runtime_abi.BundlePort for App with fn close(_) {
 
 ///|
 /// With surfaces, or the rich editors have no rows.
-let driver : @web_signal.SignalWebEntry[App] = @web_signal.SignalWebEntry::with_surfaces(app => {
-    app.host
-  },
+let driver : @web_signal.SignalWebEntry[App] = @web_signal.SignalWebEntry::with_surfaces(
+  app => app.host,
+  fonts=@web_signal.web_fonts,
 )
 
 ///|
@@ -372,4 +372,41 @@ pub fn nb_wb_font_ready() -> Unit {
 #export_name("nb_wb_debug_stat")
 pub fn nb_wb_debug_stat(kind : Int32) -> Int32 {
   driver.stat(kind)
+}
+
+///|
+let font_status : Ref[String] = Ref("")
+
+///|
+#export_name("font_status")
+pub fn status() -> String {
+  font_status.val
+}
+
+///|
+#export_name("register")
+pub fn register(regular : String, bold : String, high : Int32) -> Unit {
+  let unpack = text => {
+    let text : String = text
+    Bytes::from_array(
+      FixedArray::makei(text.length(), i => text.code_unit_at(i).to_byte())[:],
+    )
+  }
+  font_status.val = "pending"
+  driver.app().unwrap().host
+  .driver()
+  .register_font(
+    [
+      @engine.FontFace::new(unpack(regular)),
+      @engine.FontFace::new(unpack(bold), weight=700, max_weight=high),
+    ],
+    done=r => {
+      font_status.val = match r {
+        Ok(f) => f.outline_name()
+        Err(InvalidFont) => "invalid"
+        Err(UnsupportedFormat) => "unsupported"
+        _ => "error"
+      }
+    },
+  )
 }

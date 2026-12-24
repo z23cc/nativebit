@@ -5,6 +5,7 @@ import {
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
+  "z23cc/nativebit/platform/web_core",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/signal_desktop",
@@ -14,6 +15,8 @@ import {
 pub const EXT_STEP_RENDER_ABORTED : Int32 = -7
 
 pub fn stage_host_views(@signal.HostViews) -> Unit
+
+pub fn web_fonts(@web_core.WebTextShaper) -> WebFonts
 
 pub fn web_video() -> @signal.VideoPort
 
@@ -100,7 +103,7 @@ pub fn[A] SignalWebEntry::stat(Self[A], Int32) -> Int32
 pub fn[A] SignalWebEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebEntry::sync_input(Self[A], Double) -> Int32
 pub fn[A] SignalWebEntry::takes_html(Self[A]) -> Bool
-pub fn[A] SignalWebEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, images? : &@engine.ImagePort, effects? : &@engine.EffectPort, outlines? : (String, String, FixedArray[Double], Bool) -> FixedArray[Double]) -> Self[A]
+pub fn[A] SignalWebEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, images? : &@engine.ImagePort, effects? : &@engine.EffectPort, outlines? : (String, String, FixedArray[Double], Bool) -> FixedArray[Double], fonts? : (@web_core.WebTextShaper) -> WebFonts) -> Self[A]
 
 type SignalWebExtEntry[A]
 pub fn[A] SignalWebExtEntry::bind_host_views(Self[A], (A) -> @signal.HostViews) -> Unit
@@ -113,7 +116,9 @@ pub fn[A] SignalWebExtEntry::new((A) -> @runtime_abi.RuntimeHost, (A) -> @signal
 pub fn[A] SignalWebExtEntry::stat(Self[A], Int32) -> Int32
 pub fn[A] SignalWebExtEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebExtEntry::surface_dirty(Self[A]) -> Unit
-pub fn[A] SignalWebExtEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, (A) -> @signal.WorkbenchExt, images? : &@engine.ImagePort, effects? : &@engine.EffectPort, outlines? : (String, String, FixedArray[Double], Bool) -> FixedArray[Double]) -> Self[A]
+pub fn[A] SignalWebExtEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, (A) -> @signal.WorkbenchExt, images? : &@engine.ImagePort, effects? : &@engine.EffectPort, outlines? : (String, String, FixedArray[Double], Bool) -> FixedArray[Double], fonts? : (@web_core.WebTextShaper) -> WebFonts) -> Self[A]
+
+type WebFonts
 
 type WebJsBundlePort
 pub fn WebJsBundlePort::app_js_calls(Self) -> Int32

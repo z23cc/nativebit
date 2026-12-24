@@ -1,0 +1,103 @@
+///|
+fn font_bytes(data : String, len : Int32, at : Int32, total : Int32) -> Unit = "host" "font_bytes"
+
+///|
+fn font_stage(
+  slot : UInt32,
+  name : String,
+  weight : Int32,
+  high : Int32,
+  italic : Bool,
+  last : Bool,
+) -> Unit = "host" "font_stage"
+
+///|
+fn font_state(slot : UInt32) -> Int32 = "host" "font_state"
+
+///|
+fn font_publish() -> Unit = "host" "font_publish"
+
+///|
+fn font_clear() -> Unit = "host" "font_clear"
+
+///|
+priv struct WebLoad {
+  slot : UInt32
+  faces : Array[@engine.FontFace]
+  finish : (Result[Unit, @engine.FontError]) -> Unit
+  mut face : Int32
+  mut offset : Int32
+}
+
+///|
+struct WebFonts {
+  host : @signal.FontHost
+  step : () -> Unit
+  clear : () -> Unit
+}
+
+///|
+/// Pass as fonts=@web_signal.web_fonts to with_surfaces. The page supplies connectFonts.
+pub fn web_fonts(shaper : @web.WebTextShaper) -> WebFonts {
+  let staged : Array[WebLoad] = []
+  let book = @engine.FontBook::new(
+    prepare=(slot, faces, finish) => {
+      staged.push({ slot, faces, finish, face: 0, offset: 0, })
+      @web.wake_after(0)
+    },
+    publish=() => {
+      font_publish()
+      shaper.font_ready()
+    },
+  )
+  let host = @signal.FontHost::new(book)
+  let step = () => {
+    // Bound the wasm-gc string bridge cost even when the family contains several large faces.
+    let mut budget = 262144
+    for load in staged {
+      while load.face < load.faces.length() && budget > 0 {
+        let f = load.faces[load.face]
+        let total = f.bytes.length()
+        let end = (load.offset + budget).min(total)
+        if end > load.offset {
+          font_bytes(
+            @web.pack_bytes_view_u16(f.bytes[load.offset:end]),
+            end - load.offset,
+            load.offset,
+            total,
+          )
+          budget -= end - load.offset
+          load.offset = end
+        }
+        if end == total {
+          load.face += 1
+          load.offset = 0
+          font_stage(
+            load.slot,
+            f.installed.unwrap_or(""),
+            f.weight,
+            f.max_weight,
+            f.italic,
+            load.face == load.faces.length(),
+          )
+        }
+      }
+    }
+    staged.retain(load => {
+      if load.face < load.faces.length() {
+        return true
+      }
+      match font_state(load.slot) {
+        0 => return true
+        1 => (load.finish)(Ok(()))
+        -2 => (load.finish)(Err(Unavailable))
+        _ => (load.finish)(Err(InvalidFont))
+      }
+      false
+    })
+    if staged.any(l => l.face < l.faces.length()) {
+      @web.wake_after(0)
+    }
+  }
+  { host, step, clear: font_clear, }
+}

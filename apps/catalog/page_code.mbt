@@ -300,6 +300,15 @@ fn diff_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
           }
         },
       )
+      if d.open == "diff-focus" {
+        let mut pending = true
+        ui.driver.on_layout(col, _ => {
+          guard pending else { return false }
+          pending = false
+          ui.driver.focus_id(view.left.region.node.id())
+        })
+        |> ignore
+      }
       go.val = key => view.go_to_comment(key, focus=true) |> ignore
       ui.link(child, nav, 4023UL, () => "↑ Previous", () => {
         view.previous_change()

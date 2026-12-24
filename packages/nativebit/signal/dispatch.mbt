@@ -602,6 +602,10 @@ fn SceneDriver::focused_list(self : SceneDriver) -> VirtualListHandle? {
 /// the host under the session it was composed in, and the session moves on.
 fn SceneDriver::release_owner(self : SceneDriver) -> Unit {
   let cancelled = match self.fields.get(self.ime_owner) {
+    Some(Secret(s, _)) => {
+      s.selected = false
+      false
+    }
     Some(Plain(b, _)) if b.cancel_composition() => {
       if self.code is Some(h) {
         (h.cancelled)(b)

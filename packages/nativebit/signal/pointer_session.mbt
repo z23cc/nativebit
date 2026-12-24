@@ -292,6 +292,9 @@ fn SceneDriver::apply_pointer_inner(
       }
       if target.is_present() && self.layer_ok(target) {
         self.focus_node(target, pointer=true) |> ignore
+        if self.fields.get(pack_id(target)) is Some(Secret(s, _)) {
+          s.selected = false
+        }
       }
       // A press in a plain text field folds its selection to the pointer
       // caret unless the app explicitly captured this drag (rule F).

@@ -349,6 +349,46 @@ test "SceneDriver holds retry bytes, keeps the accepted action table and replays
 }
 
 ///|
+fn secret_selection(blur : Bool) -> Unit raise {
+  let (d, _, other) = field_fixture()
+  let secret = @signal.SecretBuffer::new(d.root_scope())
+  let field = d
+    .mount_secret_field(
+      d.root_scope(),
+      d.root().unwrap(),
+      19UL,
+      secret,
+      layout=@engine.LayoutStyle::default().with_w(Pt(180)).with_h(Pt(32)),
+    )
+    .unwrap()
+  secret.insert_text("abc") |> ignore
+  d.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+  assert_true(d.focus_id(field.id()))
+  d.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'a')) |> ignore
+  if blur {
+    assert_true(d.focus_id(other.id()))
+    d.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+    assert_true(d.scene().focused_id() == field.id())
+  } else {
+    let r = d.scene().abs_rect(field.id()).unwrap()
+    d.push_pointer(r.x + 10, r.y + 5, Down)
+    d.push_pointer(r.x + 10, r.y + 5, Up)
+  }
+  d.push_key(@signal.KeyInput::text("x")) |> ignore
+  assert_eq(secret.with_plaintext(s => s), "abcx")
+}
+
+///|
+test "a primary press ends password select all" {
+  secret_selection(false)
+}
+
+///|
+test "blur ends password select all before returning by Tab" {
+  secret_selection(true)
+}
+
+///|
 test "a secret field shows only its mask and refuses composition and copy" {
   let (_, driver) = sig_driver()
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()

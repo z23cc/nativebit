@@ -26,7 +26,8 @@ fn Editor::headers(
       })
       ui.driver.set_ax_role(node, Some(Row)) |> ignore
       sc.effect(() => {
-        ui.driver.set_ax_label(node, track_label(track.get())) |> ignore
+        ui.driver.set_ax_label(node, track_label(track.get(), self.words))
+        |> ignore
       })
       match header {
         Some(build) => build(sc, node, () => track.get())
@@ -37,22 +38,31 @@ fn Editor::headers(
             bg: track.get().color.resolve(p),
             radius: @nb.Corners::all(2),
           })
-          .bind_layout(() => place(6, (track.get().height - 16) / 2, 4, 16))
+          .bind_layout(() => place(2, (track.get().height - 16) / 2, 3, 16))
+          let state = () => {
+            if track.get().locked {
+              Some(Lock)
+            } else if track.get().muted {
+              Some(Mute)
+            } else {
+              None
+            }
+          }
+          symbol(ui, sc, node, state, () => ui.palette.get().text_primary, () => {
+            (track.get().height - 14) / 2
+          })
           ui
           .text(
             sc,
             node,
-            () => {
-              let t = track.get()
-              (if t.locked { "🔒 " } else if t.muted { "M  " } else { "" }) +
-              t.name
-            },
+            () => track.get().name,
             size=12,
             color=p => p.text_primary,
             wrap=false,
           )
           .bind_layout(() => {
-            place(16, (track.get().height - 18) / 2, Header - 20, 18)
+            let pad = if state() is Some(_) { 27.0 } else { 16.0 }
+            place(pad, (track.get().height - 18) / 2, Header - pad - 4, 18)
           })
         }
       }
@@ -84,11 +94,14 @@ pub fn timeline(
   format? : (Int64) -> String,
   rate~ : Int32 = 30,
   scale~ : Double = 2,
-  label~ : String = "Timeline",
+  label? : String,
+  words~ : Words = Words::english(),
+  new_key? : () -> UInt64,
   header? : (@signal.Scope, @signal.NodeHandle, () -> Track) -> Unit,
   height~ : Float = 280,
 ) -> @signal.NodeHandle {
   let driver = ui.driver
+  let label = label.unwrap_or(words.label)
   let root = ui.surface(
     sc,
     parent,
@@ -114,7 +127,34 @@ pub fn timeline(
     }
     Some((c.key, m.zone(c, x)))
   })
+  let raw = selection.unwrap_or(() => owned.get())
+  let selected = sc.memo(() => {
+    let d = source()
+    let seen = Map([])
+    raw().filter(k => {
+      if seen.contains(k) || d.clip(k) is None {
+        false
+      } else {
+        seen[k] = true
+        true
+      }
+    })
+  })
+  let chosen = sc.signal(Map([]))
+  sc.effect(() => {
+    let map = Map([])
+    for k in selected.get() {
+      map[k] = true
+    }
+    chosen.set(map)
+  })
   let ed : Editor = {
+    words,
+    new_key,
+    staged: None,
+    shown: None,
+    frame: driver.accepted_frames(),
+    chosen: () => chosen.get(),
     ui,
     hover: () => hover.get(),
     root,
@@ -123,7 +163,7 @@ pub fn timeline(
     head: playhead,
     seek: on_seek,
     submit: on_edit,
-    selection: selection.unwrap_or(() => owned.get()),
+    selection: () => selected.get(),
     select: keys => {
       if selection is None {
         owned.set(keys)
@@ -134,11 +174,16 @@ pub fn timeline(
     ripple,
     format: format.unwrap_or(f => timecode(f, rate)),
     rate: rate.max(1).to_int64(),
-    focus: sc.signal(None),
-    edge: sc.signal(None),
+    cursor: sc.signal(None),
     drag: sc.signal(None),
     message: sc.signal(""),
   }
+  sc.effect(() => {
+    let resolved = ed.resolved()
+    if resolved != ed.cursor.peek() {
+      ed.cursor.set(resolved)
+    }
+  })
   let read = driver.watch_layout(root)
   sc.effect(() => {
     let r = read()
@@ -151,13 +196,21 @@ pub fn timeline(
       scale=old.scale,
       scroll=old.scroll,
     )
-    view.set_if_changed(m.zoom(d, 0, 1)) |> ignore
+    let density = match driver.surface_host() {
+      Some(h) => h.device_scale().to_double().max(1)
+      None => 1.0
+    }
+    view.set_if_changed({ ..m, density, }.zoom(d, 0, 1)) |> ignore
   })
   sc.effect(() => {
     let f = playhead()
-    if follow() && ed.drag.peek() is None {
-      view.set_if_changed(view.peek().reveal(source(), f, None)) |> ignore
-    }
+    sc
+    .graph()
+    .untrack(() => {
+      if follow() && ed.drag.peek() is None {
+        view.set_if_changed(view.peek().reveal(source(), f, None)) |> ignore
+      }
+    })
   })
   let surface = (x : Double, y : Double, width : Double, h : Double) => {
     let node = ui.surface(sc, root)
@@ -186,8 +239,6 @@ pub fn timeline(
   let body = surface(Header, Ruler, 0, 0)
   let overlay = surface(Header, Ruler, 0, 0)
   ed.layer(sc, ruler, (d, m, p) => ed.ruler(d, m, p))
-  driver.set_ax_role(body, Some(ListBox)) |> ignore
-  driver.set_ax_label(body, label + " clips") |> ignore
   ed.layer(sc, body, (d, m, p) => ed.lanes(d, m, p))
   ed.layer(sc, overlay, (d, m, p) => ed.overlay(d, m, p))
   let cursor = ui.surface(sc, root, paint=p => {
@@ -241,9 +292,26 @@ pub fn timeline(
     node.bind_control_flags(() => @engine.ctrl_focusable)
     ui.bind_focus_ring(node)
   }
-  driver.set_ax_role(root, Some(Group)) |> ignore
+  driver.set_ax_role(root, Some(ListBox)) |> ignore
   driver.set_ax_label(root, label) |> ignore
-  driver.set_ax_label(slider, "Playhead") |> ignore
+  driver.on_ax_step(
+    slider,
+    by => on_seek((playhead() + by.to_int64()).max(0L).min(source().length)),
+    small=Float::from_double(1 / source().length.max(1L).to_double()),
+    large=Float::from_double(
+      rate.to_double() / source().length.max(1L).to_double(),
+    ),
+  )
+  |> ignore
+  driver.on_ax_set_range(slider, n => {
+    on_seek(
+      (n.to_double().max(0).min(1) * source().length.to_double())
+      .round()
+      .to_int64(),
+    )
+  })
+  |> ignore
+  driver.set_ax_label(slider, words.playhead) |> ignore
   sc.effect(() => {
     let f = playhead()
     driver.set_ax_role(
@@ -276,15 +344,19 @@ pub fn timeline(
   })
   driver.set_ax_role(status, Some(Status)) |> ignore
   sc.effect(() => {
-    let edge = match ed.edge.get() {
-      Some(Left) => ", trim start"
-      Some(Right) => ", trim end"
+    let edge = match ed.edge() {
+      Some(Left) => ", " + words.left
+      Some(Right) => ", " + words.right
       _ => ""
     }
     let desc = match ed.active() {
       Some(c) =>
         ed.describe(source(), c) +
-        (if (ed.selection)().contains(c.key) { ", selected" } else { "" })
+        (if (ed.selection)().contains(c.key) {
+          ", " + words.selected
+        } else {
+          ""
+        })
       None => ""
     }
     driver.set_ax_value(root, desc + edge + " " + ed.message.get()) |> ignore

@@ -22,9 +22,6 @@
 |---|---|
 | 绘制图表和随主题变化的 SVG | [绘图与图表](charts.md) |
 | 给方块加渐变、斜线背景或流光 | [渐变与图案背景](box-fill.md) |
-||||||| parent of e3172678 (Document timeline editing, shortcuts and undo in Chinese)
-| 绘制图表、渐变背景和随主题变化的 SVG | [绘图与图表](charts.md) |
-| 绘制图表、渐变背景和随主题变化的 SVG | [绘图与图表](charts.md) |
 | 编辑多轨片段、修剪素材和控制播放头 | [时间线编辑器](timeline.md) |
 | 绘制矢量路径或 SVG 图标 | [二维矢量绘制与 SVG](vector.md) |
 | 在 macOS 使用 Liquid Glass 原生工具栏 | [Studio 的 AppKit 接入](studio.md#native-macos-toolbar) |

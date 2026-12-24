@@ -24,7 +24,8 @@ priv struct Mark {
   bg : @nb.Color
   fg : @nb.Color
   label : String
-  option : (Bool, Bool)?
+  icon : Symbol?
+  option : (UInt64, Bool, Bool)?
   ax : String
 }
 
@@ -38,9 +39,10 @@ fn bar(
   label~ : String = "",
   fg~ : @nb.Color = @nb.Color::rgb(255, 255, 255),
   ax~ : String = "",
-  option? : (Bool, Bool),
+  icon? : Symbol,
+  option? : (UInt64, Bool, Bool),
 ) -> Mark {
-  { x, y, w, h, bg, fg, label, ax, option, }
+  { x, y, w, h, bg, fg, label, ax, icon, option, }
 }
 
 ///|
@@ -51,13 +53,55 @@ fn Editor::layer(
   draw : (Document, Mapping, @widgets.Palette) -> Array[Mark],
 ) -> Unit {
   let ui = self.ui
-  let slots : Array[@signal.Signal[Mark?]] = []
-  sc.effect(() => {
-    let marks = draw((self.source)(), self.view.get(), ui.palette.get())
-    while slots.length() < marks.length() {
-      let s : @signal.Signal[Mark?] = sc.signal(None)
-      slots.push(s)
-      let node = ui.surface(sc, parent)
+  let slots : Map[UInt64, @signal.Signal[Mark?]] = Map([])
+  let ids : Map[UInt64, UInt64] = Map([])
+  let mut next = 1UL
+  let mut current : Map[UInt64, Mark] = Map([])
+  @signal.for_each_in(
+    sc,
+    parent,
+    () => {
+      let marks = draw((self.source)(), self.view.get(), ui.palette.get())
+      let order = []
+      current = Map([])
+      for i, mark in marks {
+        let id = match mark.option {
+          Some((key, _, _)) => {
+            if !ids.contains(key) {
+              ids[key] = next
+              next += 2UL
+            }
+            ids[key]
+          }
+          None => i.to_uint64() * 2UL
+        }
+        current[id] = mark
+        order.push(id)
+        if slots.get(id) is Some(s) {
+          s.set_if_changed(Some(mark)) |> ignore
+        }
+      }
+      order
+    },
+    (sc, id) => {
+      let s = sc.signal(Some(current[id]))
+      slots[id] = s
+      let node = ui.new_box(sc, 0UL)
+      let clip = current[id].option
+      sc.on_cleanup(() => {
+        slots.remove(id)
+        if clip is Some((k, _, _)) {
+          ids.remove(k)
+        }
+      })
+      if clip is Some((k, _, _)) {
+        ui.driver.on_action(node, () => {
+          if (self.source)().clip(k) is Some(c) {
+            self.go(c, false)
+          }
+        })
+        |> ignore
+      }
       node.bind_layout(() => {
         match s.get() {
           Some(b) => place(b.x, b.y, b.w, b.h)
@@ -75,6 +119,16 @@ fn Editor::layer(
           None => None
         }
       })
+      if clip is Some(_) || current[id].icon is Some(_) {
+        symbol(
+          ui,
+          sc,
+          node,
+          () => s.get().unwrap().icon,
+          () => s.get().unwrap().fg,
+          () => (s.get().unwrap().h - 14) / 2,
+        )
+      }
       let label = ui.text(
         sc,
         node,
@@ -96,7 +150,10 @@ fn Editor::layer(
       )
       label.bind_layout(() => {
         match s.get() {
-          Some(b) => place(8, (b.h - 16) / 2, b.w - 16, 16)
+          Some(b) => {
+            let pad = if b.icon is Some(_) { 26.0 } else { 8.0 }
+            place(pad, (b.h - 16) / 2, b.w - pad - 8, 16)
+          }
           None => place(0, 0, 0, 0)
         }
       })
@@ -111,7 +168,7 @@ fn Editor::layer(
           node,
           Some(
             match s.get() {
-              Some({ option: Some((sel, active)), .. }) =>
+              Some({ option: Some((_, sel, active)), .. }) =>
                 ListOption(sel, active)
               _ => StaticText
             },
@@ -120,27 +177,25 @@ fn Editor::layer(
         |> ignore
         ui.driver.set_ax_label(node, ax) |> ignore
       })
-    }
-    for i, s in slots {
-      s.set_if_changed(marks.get(i)) |> ignore
-    }
-  })
+      node
+    },
+  )
 }
 
 ///|
-fn track_label(t : Track) -> String {
+fn track_label(t : Track, w : Words) -> String {
   t.name +
-  (if t.locked { " · Locked" } else { "" }) +
-  (if t.muted { " · Muted" } else { "" })
+  (if t.locked { " · " + w.locked } else { "" }) +
+  (if t.muted { " · " + w.muted } else { "" })
 }
 
 ///|
 fn Editor::describe(self : Editor, d : Document, c : Clip) -> String {
-  let t = track_label(d.lanes[d.rows[c.track]].track)
+  let t = track_label(d.lanes[d.rows[c.track]].track, self.words)
   let start = (self.format)(c.start)
   let length = (self.format)(c.length)
-  "\{c.name}, \{t}, start \{start}, length \{length}" +
-  (if c.locked { ", locked" } else { "" })
+  "\{c.name}, \{t}, \{self.words.start} \{start}, \{self.words.length} \{length}" +
+  (if c.locked { ", " + self.words.locked } else { "" })
 }
 
 ///|
@@ -198,6 +253,24 @@ fn clip_colors(
 }
 
 ///|
+fn Mapping::bucket(self : Mapping, f : Int64) -> Double {
+  ((self.x(f).max(0) * self.density).floor() + 1) / self.density
+}
+
+///|
+fn Mapping::span(self : Mapping, a : Int64, b : Int64) -> (Double, Double)? {
+  let left = (a - self.origin).to_double().max(0)
+  let right = (b - self.origin).to_double().min(self.width / self.scale)
+  if right <= left {
+    None
+  } else {
+    Some(
+      (left * self.scale, ((right - left) * self.scale).max(1 / self.density)),
+    )
+  }
+}
+
+///|
 fn Mapping::visible(
   self : Mapping,
   l : Lane,
@@ -208,25 +281,31 @@ fn Mapping::visible(
   let left = self.origin - shift
   let mut i = l.next(l.first(left).max(from), left)
   while i < l.items.length() {
-    let c = l.items[i]
-    let x = self.x(c.start + shift)
-    if x >= self.width {
+    let first = l.items[i]
+    if self.x(first.start + shift) >= self.width {
       break
     }
-    let end = self.x(c.end() + shift)
-    if end > 0 {
-      visit(c, x.max(0), (end.min(self.width) - x.max(0)).max(1))
+    let limit = if first.start + shift < self.origin {
+      0.0
+    } else {
+      self.bucket(first.start + shift)
     }
-    i = l.next(i + 1, left)
-    // Skip a run contained in the same pixel. Picking still uses exact intervals.
-    if !l.track.overlap &&
-      end - x < 1 &&
-      i < l.items.length() &&
-      self.x(l.items[i].end() + shift) <= x.floor() + 1 {
-      i = lower(l.items.length(), j => {
-        self.x(l.items[j].end() + shift) > x.floor() + 1
-      })
+    let j = if i + 1 < l.items.length() &&
+      self.x(l.items[i + 1].start + shift) < limit {
+      lower(l.items.length(), j => self.x(l.items[j].start + shift) >= limit)
+    } else {
+      i + 1
     }
+    let last = l.latest(i, j)
+    let c = if j == i + 1 || !l.track.overlap {
+      l.items[j - 1]
+    } else {
+      l.items[i + lower(j - i, k => l.latest(i, i + k + 1) >= last)]
+    }
+    if self.span(first.start + shift, last + shift) is Some((x, w)) {
+      visit(c, x, w)
+    }
+    i = l.next(j, left)
   }
 }
 
@@ -256,19 +335,15 @@ fn Editor::paint_clip(
   let (fill, fg) = clip_colors(p, color, t.muted, selected || ghost, hover)
   let bg = if dim { tint(p.bg_surface, fill, 32) } else { fill }
   let fg = if dim { ink(bg, p) } else { fg }
-  let edge = if active { self.edge.get() } else { None }
+  let edge = if active { self.edge() } else { None }
   let desc = self.describe(d, c) +
-    (if selected { ", selected" } else { "" }) +
+    (if selected { ", " + self.words.selected } else { "" }) +
     (match edge {
-      Some(Left) => ", trim start"
-      Some(Right) => ", trim end"
+      Some(Left) => ", " + self.words.left
+      Some(Right) => ", " + self.words.right
       _ => ""
     })
-  let label = if dim || w < 34 {
-    ""
-  } else {
-    (if locked { "🔒 " } else { "" }) + c.name
-  }
+  let label = if dim || w < 34 { "" } else { c.name }
   out.push(
     bar(
       x,
@@ -278,11 +353,23 @@ fn Editor::paint_clip(
       bg,
       label~,
       fg~,
+      icon?=if w < 34 || dim {
+        None
+      } else if locked {
+        Some(Lock)
+      } else if t.muted {
+        Some(Mute)
+      } else {
+        None
+      },
       ax=if ghost { "" } else { desc },
-      option=(selected, active),
+      option?=if ghost { None } else { Some((c.key, selected, active)) },
     ),
   )
-  if w < 8 {
+  if w < 18 {
+    if w >= 5 && (selected || active || ghost) {
+      out.push(bar(x, y + h - 3, w, 3, fg))
+    }
     return
   }
   if (selected || active || ghost) && !dim {
@@ -334,11 +421,8 @@ fn Editor::lanes(
   p : @widgets.Palette,
 ) -> Array[Mark] {
   let out = []
-  let chosen = Map([])
-  for k in (self.selection)() {
-    chosen[k] = true
-  }
-  let focus = self.focus.get()
+  let chosen = (self.chosen)()
+  let focus = self.resolved().map(v => v.0)
   let hover = (self.hover)()
   let seen = Map([])
   let drag = self.drag.get()
@@ -377,17 +461,24 @@ fn Editor::lanes(
     out.push(bar(0, m.y(r + 1) - 1, m.width, 1, p.border))
     m.visible(l, 0L, 0, emit)
   }
-  if focus is Some(k) && !chosen.contains(k) {
-    chosen[k] = false
-  }
-  for k, _ in chosen {
-    if !seen.contains(k) && d.clip(k) is Some(c) {
-      let r = d.rows[c.track]
-      let x = m.x(c.start).max(0)
-      let end = m.x(c.end()).min(m.width)
-      if m.y(r) < m.height && m.y(r + 1) > 0 && end > x {
-        emit(c, x, (end - x).max(4))
-      }
+  if focus is Some(k) && !seen.contains(k) && d.clip(k) is Some(c) {
+    let r = d.rows[c.track]
+    if m.y(r) < m.height &&
+      m.y(r + 1) > 0 &&
+      m.span(c.start, c.end()) is Some((x, w)) {
+      emit(c, x, w.max(4))
+    } else {
+      out.push(
+        bar(
+          0,
+          0,
+          0,
+          0,
+          p.bg_surface,
+          ax=self.describe(d, c) + ", " + self.words.selected,
+          option=(k, true, true),
+        ),
+      )
     }
   }
   out
@@ -485,7 +576,9 @@ fn Editor::ruler(
         fg=ink(bg, p),
       ),
     )
-    i = i + 1
+    i = lower(d.markers.length(), j => {
+      m.x(d.markers[j].frame) >= m.bucket(marker.frame)
+    })
   }
   out
 }
@@ -498,6 +591,8 @@ fn Editor::overlay(
   p : @widgets.Palette,
 ) -> Array[Mark] {
   let out = []
+  self.accepted()
+  self.staged = Some((d, m, None))
   guard self.drag.get() is Some(g) && g.moved else { return out }
   match g.op {
     Scrub => ()
@@ -518,7 +613,8 @@ fn Editor::overlay(
       let x = (g.x + 12).min(m.width - 96).max(0)
       let y = (g.y - 42).min(m.height - 24).max(0)
       let (plan, guide) = self.evaluate(g) catch {
-        _ => {
+        e => {
+          self.staged = Some((d, m, Some(Err(e))))
           out.push(bar(g.x, 0, 2, m.height, p.border_error))
           out.push(
             bar(
@@ -527,19 +623,36 @@ fn Editor::overlay(
               96,
               24,
               p.border_error,
-              label="Not allowed",
+              label=self.words.invalid,
               fg=ink(p.border_error, p),
             ),
           )
           return out
         }
       }
+      self.staged = Some((d, m, Some(Ok(plan))))
       let ghost = (c : Clip, x, w) => {
         self.paint_clip(out, d, m, p, c, x, w, ghost=true)
       }
-      for change in plan.changes {
-        let c = change.after
-        ghost(c, m.x(c.start), c.length.to_double() * m.scale)
+      if plan.batch is Some((group, by, delta)) {
+        for r, l in group.lanes {
+          let target = r + by
+          if m.y(target) < m.height && m.y(target + 1) > 0 {
+            m.visible(l, delta, 0, (c, x, w) => {
+              ghost({ ..c, track: d.lanes[target].track.key, }, x, w)
+            })
+          }
+        }
+      } else {
+        for change in plan.changes {
+          let c = change.after
+          let r = d.rows[c.track]
+          if m.y(r) < m.height &&
+            m.y(r + 1) > 0 &&
+            m.span(c.start, c.end()) is Some((x, w)) {
+            ghost(c, x, w)
+          }
+        }
       }
       if plan.suffix is Some((l, i, shift)) {
         m.visible(l, shift, i, ghost)
@@ -553,7 +666,8 @@ fn Editor::overlay(
           Left => c.after.source_in - c.before.source_in
           Right => c.after.length - c.before.length
         }
-        let text = (if delta > 0L { "+" } else { "" }) + "\{delta} frames"
+        let text = (if delta > 0L { "+" } else { "" }) +
+          "\{delta} \{self.words.frames}"
         out.push(bar(x, y, 96, 24, p.text_primary, label=text, fg=p.bg_surface))
       }
     }

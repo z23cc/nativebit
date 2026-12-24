@@ -1,6 +1,7 @@
 ///|
 #derive(Eq)
 pub struct Mapping {
+  priv density : Double
   priv offsets : Array[Double]
   origin : Int64
   scale : Double
@@ -21,6 +22,7 @@ pub fn Mapping::new(
   scroll~ : Double = 0.0,
 ) -> Mapping {
   {
+    density: 1,
     offsets: [],
     width: width.max(1),
     height: height.max(1),
@@ -80,6 +82,13 @@ pub fn Mapping::zoom(
   factor : Double,
 ) -> Mapping {
   let min_scale = 0.01.min(self.width / d.length.max(1L).to_double())
+  if factor == 0 {
+    return {
+      ..self,
+      origin: 0L,
+      scale: (self.width / d.length.max(1L).to_double()).min(128),
+    }.bound(d)
+  }
   let scale = (self.scale * factor).max(min_scale).min(128)
   let next = { ..self, scale, origin: 0L, }
   { ..next, origin: self.frame(x) - next.frame(x), }.bound(d)
@@ -147,7 +156,7 @@ fn Document::near(
       let n = match suffix {
         Some(c) if c.track == l.track.key =>
           if l.track.overlap && end {
-            0
+            items.length()
           } else {
             lower(items.length(), i => order(items[i], c) >= 0)
           }
@@ -155,13 +164,21 @@ fn Document::near(
       }
       let p = lower(n, i => edge(i) >= f)
       for j = p; j < n; j = j + 1 {
-        if !skip.contains(items[j].key) {
+        if !skip.contains(items[j].key) &&
+          (match suffix {
+            Some(c) if c.track == l.track.key => order(items[j], c) < 0
+            _ => true
+          }) {
           visit(edge(j))
           break
         }
       }
       for j = p - 1; j >= 0; j = j - 1 {
-        if !skip.contains(items[j].key) {
+        if !skip.contains(items[j].key) &&
+          (match suffix {
+            Some(c) if c.track == l.track.key => order(items[j], c) < 0
+            _ => true
+          }) {
           visit(edge(j))
           break
         }

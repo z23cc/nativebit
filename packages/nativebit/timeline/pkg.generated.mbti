@@ -11,7 +11,7 @@ import {
 // Values
 pub fn timecode(Int64, Int32) -> String
 
-pub fn timeline(@widgets.Ui, @signal.Scope, @signal.NodeHandle, UInt64, () -> Document, playhead~ : () -> Int64, on_seek~ : (Int64) -> Unit, on_edit~ : (Edit) -> String?, selection? : () -> Array[UInt64], on_selection? : (Array[UInt64]) -> Unit, snapping? : () -> Bool, ripple? : () -> Bool, follow? : () -> Bool, format? : (Int64) -> String, rate? : Int32, scale? : Double, label? : String, header? : (@signal.Scope, @signal.NodeHandle, () -> Track) -> Unit, height? : Float) -> @signal.NodeHandle
+pub fn timeline(@widgets.Ui, @signal.Scope, @signal.NodeHandle, UInt64, () -> Document, playhead~ : () -> Int64, on_seek~ : (Int64) -> Unit, on_edit~ : (Edit) -> String?, selection? : () -> Array[UInt64], on_selection? : (Array[UInt64]) -> Unit, snapping? : () -> Bool, ripple? : () -> Bool, follow? : () -> Bool, format? : (Int64) -> String, rate? : Int32, scale? : Double, label? : String, words? : Words, new_key? : () -> UInt64, header? : (@signal.Scope, @signal.NodeHandle, () -> Track) -> Unit, height? : Float) -> @signal.NodeHandle
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -60,6 +60,12 @@ pub(all) enum Color {
   Custom(@nativebit.Color)
 }
 
+pub(all) enum Command {
+  Split(UInt64, Int64)
+  Remove(Array[UInt64])
+  Insert(Array[Clip])
+}
+
 pub struct Document {
   minimum : Int64
   length : Int64
@@ -68,11 +74,14 @@ pub struct Document {
 pub fn Document::apply(Self, Edit) -> Self raise Problem
 pub fn Document::clip(Self, UInt64) -> Clip?
 pub fn Document::clips(Self) -> Array[Clip]
+pub fn Document::edit(Self, Command, new_key? : UInt64, ripple? : Bool) -> Edit raise Problem
 pub fn Document::new(Array[Track], Array[Clip], markers? : Array[Marker], minimum? : Int64, length? : Int64) -> Self raise Problem
 pub fn Document::plan(Self, Array[UInt64], Action, Int64, ripple? : Bool) -> Edit raise Problem
 
 type Edit
 pub fn Edit::changes(Self) -> Array[Change]
+pub fn Edit::deleted(Self) -> Array[Clip]
+pub fn Edit::inserted(Self) -> Array[Clip]
 pub fn Edit::inverse(Self) -> Self
 
 #derive(Eq)
@@ -107,6 +116,25 @@ pub(all) struct Track {
   overlap : Bool
 }
 pub fn Track::new(UInt64, String, locked? : Bool, muted? : Bool, overlap? : Bool, height? : Double, color? : Color) -> Self
+
+pub(all) struct Words {
+  label : String
+  playhead : String
+  locked : String
+  muted : String
+  selected : String
+  start : String
+  length : String
+  left : String
+  right : String
+  frames : String
+  refused : String
+  overlap : String
+  bounds : String
+  changed : String
+  invalid : String
+}
+pub fn Words::english() -> Self
 
 // Type aliases
 

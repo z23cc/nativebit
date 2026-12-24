@@ -14,8 +14,13 @@ priv struct Editor {
   format : (Int64) -> String
   rate : Int64
   view : @signal.Signal[Mapping]
-  focus : @signal.Signal[UInt64?]
-  edge : @signal.Signal[Action?]
+  words : Words
+  new_key : (() -> UInt64)?
+  cursor : @signal.Signal[(UInt64, Action)?]
+  chosen : () -> Map[UInt64, Bool]
+  mut staged : (Document, Mapping, Result[Plan, Problem]?)?
+  mut shown : (Document, Mapping, Result[Plan, Problem]?)?
+  mut frame : Int32
   drag : @signal.Signal[Gesture?]
   message : @signal.Signal[String]
 }
@@ -30,6 +35,11 @@ priv enum Operation {
 ///|
 priv struct Gesture {
   op : Operation
+  anchor : UInt64?
+  mut group : Group?
+  down : (Double, Double)
+  exact : Double
+  mut doc : Document
   frame : Int64
   row : Int32
   y0 : Double
@@ -58,7 +68,14 @@ fn Document::current(self : Document, clips : Array[Clip]) -> Bool {
 ///|
 fn Document::hit(self : Document, m : Mapping, x : Double, y : Double) -> Clip? {
   let row = m.row(y)
-  guard row >= 0 && row < self.lanes.length() && x >= 0 else { return None }
+  guard y >= 0 &&
+    y < m.height &&
+    row >= 0 &&
+    row < self.lanes.length() &&
+    x >= 0 &&
+    x < m.width else {
+    return None
+  }
   let l = self.lanes[row]
   let f = m.origin + (x / m.scale).floor().min(Limit.to_double()).to_int64()
   let hi = lower(l.items.length(), i => l.items[i].start > f)
@@ -102,15 +119,46 @@ fn Document::box(
 }
 
 ///|
+fn Editor::resolved(self : Editor) -> (UInt64, Action)? {
+  if self.cursor.get() is Some((k, a)) && (self.chosen)().contains(k) {
+    return Some((k, a))
+  }
+  match (self.selection)().get(0) {
+    Some(k) => Some((k, Move(0)))
+    None => None
+  }
+}
+
+///|
 fn Editor::active(self : Editor) -> Clip? {
-  let d = (self.source)()
-  match self.focus.get() {
-    Some(k) if d.clip(k) is Some(c) => Some(c)
-    _ =>
-      match (self.selection)().get(0) {
-        Some(k) => d.clip(k)
-        None => None
-      }
+  match self.resolved() {
+    Some((k, _)) => (self.source)().clip(k)
+    None => None
+  }
+}
+
+///|
+fn Editor::edge(self : Editor) -> Action? {
+  match self.resolved() {
+    Some((_, Left)) => Some(Left)
+    Some((_, Right)) => Some(Right)
+    _ => None
+  }
+}
+
+///|
+fn Editor::body(self : Editor) -> Unit {
+  if self.resolved() is Some((k, _)) {
+    self.cursor.set(Some((k, Move(0))))
+  }
+}
+
+///|
+fn Editor::accepted(self : Editor) -> Unit {
+  let n = self.ui.driver.accepted_frames()
+  if n != self.frame {
+    self.shown = self.staged
+    self.frame = n
   }
 }
 
@@ -128,8 +176,8 @@ fn Editor::go(self : Editor, c : Clip, grow : Bool) -> Unit {
       )
     _ => [c.key]
   }
-  self.focus.set(Some(c.key))
-  self.edge.set(None)
+  self.cursor.set(Some((c.key, Move(0))))
+  self.body()
   self.message.set("")
   (self.select)(keys)
   self.view.set_if_changed(
@@ -154,10 +202,15 @@ fn Editor::propose(self : Editor, p : Plan) -> Unit {
   if p.changes.is_empty() {
     return
   }
+  self.send(p.finish())
+}
+
+///|
+fn Editor::send(self : Editor, e : Edit) -> Unit {
   self.message.set(
-    match (self.submit)(p.finish()) {
+    match (self.submit)(e) {
       None => ""
-      Some(reason) => "Edit refused · " + reason
+      Some(reason) => self.words.refused + " · " + reason
     },
   )
 }
@@ -165,12 +218,14 @@ fn Editor::propose(self : Editor, p : Plan) -> Unit {
 ///|
 fn Editor::reject(self : Editor, e : Problem) -> Unit {
   self.message.set(
-    match e {
-      Locked(_) => "Edit refused · locked"
-      Overlap(_) => "Edit refused · overlap"
-      Bounds(_) => "Edit refused · outside bounds"
-      _ => "Edit refused · data changed"
-    },
+    self.words.refused +
+    " · " +
+    (match e {
+      Locked(_) => self.words.locked
+      Overlap(_) => self.words.overlap
+      Bounds(_) => self.words.bounds
+      _ => self.words.changed
+    }),
   )
 }
 
@@ -178,32 +233,54 @@ fn Editor::reject(self : Editor, e : Problem) -> Unit {
 fn Editor::evaluate(self : Editor, g : Gesture) -> (Plan, Int64?) raise Problem {
   guard g.op is Grab(clips, action) else { raise InvalidGesture }
   let d = (self.source)()
-  guard d.current(clips) else { raise InvalidGesture }
+  if !physical_equal(g.doc.lanes, d.lanes) {
+    guard d.current(clips) else { raise InvalidGesture }
+    if g.group is Some(group) {
+      g.group = Some(d.group(clips, d.clip(group.edges[0].key).unwrap()))
+    }
+    g.doc = d
+  }
   let m = self.view.get()
-  let act = if action is Move(_) { Move(m.row(g.y) - g.row) } else { action }
+  let act = if action is Move(_) {
+    Move(m.row(g.y).max(0).min(d.lanes.length() - 1) - g.row)
+  } else {
+    action
+  }
   let delta = m.frame(g.x) - g.frame
   let ripple = (self.ripple)()
   let (delta, guide) = if delta != 0L && !g.alt && (self.snapping)() {
-    d.snap(m, clips, act, delta, (self.head)(), ripple~)
+    match g.group {
+      Some(group) =>
+        group.targets.snap(m, group.edges, act, delta, (self.head)())
+      None => d.snap(m, clips, act, delta, (self.head)(), ripple~)
+    }
   } else {
     (delta, None)
+  }
+  if g.group is Some(group) && act is Move(by) {
+    return (group.translate(by, delta), guide)
   }
   (d.preview(clips.map(c => c.key), act, delta, ripple), guide)
 }
 
 ///|
 fn Editor::begin(self : Editor, x : Double, y : Double, mods : UInt32) -> Unit {
-  let d = (self.source)()
-  let m = self.view.peek()
+  self.accepted()
+  guard self.shown is Some((d, m, _)) && y < m.height else { return }
+  let mut anchor = None
+  let mut group = None
   let add = (mods & (@engine.mod_shift | self.ui.driver.primary_mod())) != 0U
-  self.edge.set(None)
+  self.body()
   self.message.set("")
   let op = if y < 0 {
     (self.seek)(m.frame(x).min(d.length))
     Scrub
   } else if d.hit(m, x, y) is Some(c) {
-    self.focus.set(Some(c.key))
+    guard (self.source)().current([c]) else { return }
+    anchor = Some(c.key)
+    self.cursor.set(Some((c.key, Move(0))))
     if add {
+      self.ui.driver.claim_drag() |> ignore
       self.toggle(c.key)
       return
     }
@@ -220,14 +297,22 @@ fn Editor::begin(self : Editor, x : Double, y : Double, mods : UInt32) -> Unit {
     } else {
       [c]
     }
+    if clips.length() > 1 {
+      group = Some(d.group(clips, c) catch { _ => return })
+    }
     Grab(clips, action)
   } else {
-    self.focus.set(None)
+    self.cursor.set(None)
     Box(if add { (self.selection)().copy() } else { [] })
   }
   self.drag.set(
     Some({
       op,
+      anchor,
+      group,
+      doc: d,
+      exact: m.origin.to_double() + x / m.scale,
+      down: (x, y),
       frame: m.frame(x),
       row: m.row(y),
       y0: y + m.scroll,
@@ -250,31 +335,51 @@ fn Editor::update(
   guard self.drag.peek() is Some(old) else { return }
   let d = (self.source)()
   let m = self.view.peek()
-  let g = {
-    ..old,
-    x,
-    y,
-    alt: (mods & @engine.mod_alt) != 0U,
-    moved: old.moved || x != old.x || y != old.y,
+  if !release {
+    let moved = old.moved ||
+      (x - old.down.0).abs() > 4 ||
+      (y - old.down.1).abs() > 4
+    if moved {
+      self.ui.driver.claim_drag() |> ignore
+    }
+    self.drag.set(
+      Some({ ..old, x, y, alt: (mods & @engine.mod_alt) != 0U, moved, }),
+    )
+    if old.op is Scrub {
+      (self.seek)(m.frame(x).min(d.length))
+    }
+    return
   }
-  self.drag.set(if release { None } else { Some(g) })
-  match g.op {
+  self.accepted()
+  self.drag.set(None)
+  match old.op {
     Scrub => (self.seek)(m.frame(x).min(d.length))
-    Box(base) =>
-      if release {
-        (self.select)(
-          if g.moved {
-            d.box(g.frame, m.frame(x), g.row, m.row(y), base)
-          } else {
-            base
-          },
-        )
-      }
-    Grab(_, _) =>
-      if release && g.moved {
-        self.propose(self.evaluate(g).0) catch {
-          e => self.reject(e)
+    Box(base) => {
+      let end = m.origin.to_double() + old.x / m.scale
+      let a = old.exact.min(end).floor().to_int64()
+      let b = old.exact.max(end).ceil().to_int64() - 1L
+      (self.select)(
+        if old.moved {
+          d.box(a, b.max(a), old.row, m.row(old.y), base)
+        } else {
+          base
+        },
+      )
+    }
+    Grab(cs, _) =>
+      if !old.moved {
+        if old.anchor is Some(k) && d.clip(k) is Some(_) {
+          (self.select)([k])
         }
+      } else if self.shown is Some((live, _, Some(result))) &&
+        physical_equal(live.lanes, d.lanes) &&
+        d.current(cs) {
+        match result {
+          Ok(plan) => self.propose(plan)
+          Err(e) => self.reject(e)
+        }
+      } else {
+        self.reject(InvalidGesture)
       }
   }
 }
@@ -299,6 +404,45 @@ const Ruler : Double = 48.0
 ///|
 fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
   let driver = self.ui.driver
+  driver.bind_cursor(self.root, at => {
+    let x = (at.x - at.rect.x).to_double() - Header
+    let y = (at.y - at.rect.y).to_double() - Ruler
+    let m = self.view.peek()
+    let d = (self.source)()
+    let row = m.row(y)
+    if at.dragging &&
+      self.drag.peek() is Some({ op: Grab(cs, _), .. }) &&
+      cs[0].locked {
+      return Some(NotAllowed)
+    }
+    if x >= 0 &&
+      y >= 0 &&
+      y < m.height &&
+      row >= 0 &&
+      row < d.lanes.length() &&
+      d.lanes[row].track.locked {
+      return Some(NotAllowed)
+    }
+    if at.dragging && self.drag.peek() is Some(g) {
+      return match g.op {
+        Grab(_, Left | Right) => Some(ResizeLeftRight)
+        Box(_) => Some(Crosshair)
+        _ => Some(ClosedHand)
+      }
+    }
+    if y < 0 && (m.x((self.head)()) - x).abs() <= 6 {
+      return Some(OpenHand)
+    }
+    guard d.hit(m, x, y) is Some(c) else { return None }
+    if c.locked {
+      Some(NotAllowed)
+    } else if m.zone(c, x) is Move(_) {
+      Some(OpenHand)
+    } else {
+      Some(ResizeLeftRight)
+    }
+  })
+  |> ignore
   let mut remainder = 0.0
   let scroll = (dx : Double, dy : Double) => {
     let m = self.view.peek()
@@ -370,9 +514,10 @@ fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
   sc.effect(() => {
     let m = self.view.get()
     let d = (self.source)()
-    timer.stop()
     if self.drag.get() is Some(g) {
-      if g.op is Grab(clips, _) && !d.current(clips) {
+      if g.op is Grab(clips, _) &&
+        !physical_equal(g.doc.lanes, d.lanes) &&
+        !d.current(clips) {
         self.drag.set(None)
         self.reject(InvalidGesture)
       } else if g.moved &&
@@ -380,8 +525,14 @@ fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
           speed(g.x, m.width) != 0 ||
           (!(g.op is Scrub) && speed(g.y, m.height) != 0)
         ) {
-        timer.start(17)
+        if !timer.is_pending() {
+          timer.start(17)
+        }
+      } else {
+        timer.stop()
       }
+    } else {
+      timer.stop()
     }
   })
 }

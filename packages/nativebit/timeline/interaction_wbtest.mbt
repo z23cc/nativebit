@@ -59,7 +59,7 @@ test "live changes, release only, refusal, escape and alt" {
   driver.push_pointer(190, 50, Up, mods=@engine.mod_alt)
   settle(driver)
   assert_eq(edits.length(), 1)
-  assert_eq(edits[0].changes[0].after.start, 20L)
+  assert_eq(edits[0].changes[0].after.start, 21L)
   assert_eq(edits[0].changes[0].before.name, "Renamed")
   assert_true(source.peek().clip(7UL) is Some({ start: 10L, .. }))
   driver.push_pointer(170, 50, Down)

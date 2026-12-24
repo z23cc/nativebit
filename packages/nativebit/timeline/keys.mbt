@@ -10,8 +10,8 @@ fn Editor::step(
   let active = self.active()
   if active is Some(c) {
     let row = d.rows[c.track]
-    if alt || (self.edge.peek() is Some(_) && dx != 0) {
-      let action = if alt { Move(dy) } else { self.edge.peek().unwrap() }
+    if alt || (self.edge() is Some(_) && dx != 0) {
+      let action = if alt { Move(dy) } else { self.edge().unwrap() }
       let group = (self.selection)()
       let keys = if alt && group.contains(c.key) { group } else { [c.key] }
       let delta = dx.to_int64() * (if shift { self.rate } else { 1L })
@@ -68,10 +68,14 @@ fn Editor::step(
 ///|
 fn Editor::keys(self : Editor, slider : @signal.NodeHandle) -> Unit {
   let driver = self.ui.driver
+  let slider_focus = driver.watch_focus(slider)
   let bind = (node : @signal.NodeHandle, play : Bool) => {
     driver.on_keys(
       node,
       () => {
+        if !play && slider_focus() {
+          return []
+        }
         let out : Array[(UInt32, () -> Unit)] = []
         let add = (mods, vk, fn_) => {
           out.push((@engine.chord_key(mods, vk), fn_))
@@ -128,22 +132,49 @@ fn Editor::keys(self : Editor, slider : @signal.NodeHandle) -> Unit {
           for (c, a) in [('[', Left), (']', Right)] {
             char(0U, c, () => {
               if self.active() is Some(c) {
-                self.focus.set(Some(c.key))
-                self.edge.set(Some(a))
+                self.cursor.set(Some((c.key, a)))
               }
             })
           }
-          add(0U, @engine.vk_return, () => self.edge.set(None))
+          add(0U, @engine.vk_return, () => self.body())
           add(0U, @engine.vk_space, () => {
             if self.active() is Some(c) {
               self.toggle(c.key)
             }
           })
-          add(0U, @engine.vk_escape, () => {
-            self.drag.set(None)
-            self.edge.set(None)
-            self.message.set("")
-          })
+          for vk in [@engine.vk_backspace, @engine.vk_forward_delete] {
+            add(0U, vk, () => {
+              let keys = (self.selection)()
+              if !keys.is_empty() {
+                self.send(
+                  (self.source)().edit(Remove(keys), ripple=(self.ripple)()),
+                ) catch {
+                  e => self.reject(e)
+                }
+              }
+            })
+          }
+          if self.new_key is Some(next) {
+            char(0U, 's', () => {
+              if self.active() is Some(c) {
+                self.send(
+                  (self.source)().edit(
+                    Split(c.key, (self.head)()),
+                    new_key=next(),
+                  ),
+                ) catch {
+                  e => self.reject(e)
+                }
+              }
+            })
+          }
+          if self.drag.get() is Some(_) || self.edge() is Some(_) {
+            add(0U, @engine.vk_escape, () => {
+              self.drag.set(None)
+              self.body()
+              self.message.set("")
+            })
+          }
         }
         out
       },

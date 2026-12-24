@@ -192,7 +192,8 @@ class WebPreview(LocalServer):
             closing = html.lower().rfind(b"</html>")
             if closing < 0:
                 closing = len(html)
-            script = f'<script src="/__nativebit_preview.mjs" data-revision="{revision}"></script>'.encode()
+            script = (b"<script>window.__nbDevState=true;</script>"
+                      + f'<script src="/__nativebit_preview.mjs" data-revision="{revision}"></script>'.encode())
             files["/"] = files["/index.html"] = html[:closing] + script + html[closing:]
             files["/__nativebit_preview.mjs"] = self.client
         self.current = PreviewState(revision, files or previous.files, error, threading.Event())
@@ -480,6 +481,10 @@ def develop(args: argparse.Namespace) -> None:
     if sys.platform == "win32":
         signal.signal(signal.SIGBREAK, request_stop)
     if args.target != "web":
+        # Development state lives here across rebuilds; `moon clean` resets it.
+        state = project / "_build" / "dev-state"
+        state.mkdir(parents=True, exist_ok=True)
+        os.environ["NB_DEV_STATE"] = str(state)
         watch(project, None, args.poll_interval, args.debounce, stopping, args.locked)
         return
     with tempfile.TemporaryDirectory(prefix="nativebit-dev-") as tmp, WebPreview(Path(tmp) / "site") as web:

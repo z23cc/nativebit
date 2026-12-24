@@ -211,6 +211,20 @@ pub fn[A] SignalWebEntry::step(
 }
 
 ///|
+
+///|
+/// Milliseconds until the driver's next deadline (negative: none).
+pub fn[A] SignalWebEntry::wait_ms(
+  self : SignalWebEntry[A],
+  now_ms : UInt64,
+) -> Int32 {
+  match self.web {
+    Some(web) => web.wait_ms(now_ms)
+    None => -1
+  }
+}
+
+///|
 pub fn[A] SignalWebEntry::needs_frame(self : SignalWebEntry[A]) -> Int32 {
   match self.web {
     Some(web) => web.needs_frame().to_int()

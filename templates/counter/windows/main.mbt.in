@@ -8,6 +8,7 @@ fn fail(msg : String) -> Unit {
 ///|
 fn run() -> Unit raise {
   @@NB_DESKTOP_SETUP@@let app = @@NB_LOAD@@(platform="windows")
+  @win_signal.arm_dev_state()
   @win_signal.run_signal(
     app.host(),
     title="@@NB_TITLE@@",

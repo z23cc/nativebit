@@ -1,6 +1,7 @@
 ///|
 fn run() -> Unit raise {
   @@NB_DESKTOP_SETUP@@let app = @@NB_LOAD@@(platform="macos")
+  @mac.arm_dev_state()
   defer app.host().driver().root_scope().dispose()
   @mac.run_signal(
     app.host(),

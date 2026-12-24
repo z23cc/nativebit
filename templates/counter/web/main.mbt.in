@@ -34,6 +34,7 @@ pub fn nb_wb_init(
     @@NB_LOAD@@(platform="web")
   })
   if result == 0 { driver.enable_data_copy() }
+  @host.arm_dev_state(driver)
   result
 }
 
@@ -78,6 +79,8 @@ pub fn nb_wb_needs_frame() -> Int32 {
   driver.needs_frame()
 }
 
+#export_name("nb_wb_wait_ms")
+pub fn nb_wb_wait_ms(now_ms : Double) -> Int32 { driver.wait_ms(now_ms.to_uint64()) }
 ///|
 #export_name("nb_wb_dispose")
 pub fn nb_wb_dispose() -> Int32 {

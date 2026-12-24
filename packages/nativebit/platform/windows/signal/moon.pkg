@@ -4,6 +4,9 @@
 // `_build/windows/libnb_host_win.lib` (see `scripts/build_windows_host.py`).
 import {
   "z23cc/nativebit/host",
+  "moonbitlang/core/env",
+  "z23cc/nativebit/platform/services/store" @store_desktop,
+  "z23cc/nativebit/signal_persist",
   "z23cc/nativebit/host/clip_codec",
   "z23cc/nativebit/host/dialog_codec",
   "z23cc/nativebit/runtime_abi",

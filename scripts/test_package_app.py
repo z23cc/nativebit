@@ -497,6 +497,7 @@ class PackageAppTests(unittest.TestCase):
         copies = {
             "index.html": self.project / "web" / "index.html",
             "app.mjs": self.project / "web" / "app.mjs",
+            "js/store.mjs": nativebit.SDK / "platform/web/store.mjs",
         }
         web_js = nativebit.SDK / "platform/web/js"
         copies.update(

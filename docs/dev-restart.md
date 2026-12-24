@@ -53,9 +53,23 @@ On desktop it stops the previous build or app and starts a fresh `nativebit.py r
 On Web it builds a temporary site with `nativebit.py package` and keeps serving
 the last successful build until the new one is ready. A development-only
 script listens for updates over EventSource. Each update reloads the whole
-page, so in-memory app state starts over. If your content security policy
+page. If your content security policy
 blocks the development script or EventSource, refresh the same URL manually.
 Standalone packages and `run --target web` contain no reload script.
+
+## State across restarts
+
+An app keeps its state across these restarts with one call to
+`signal_persist.keep_dev_state(driver, save, load)` (the counter does
+this with its count): `load` applies the saved text once, `save` is
+written back when changed, compared at most once every 500 ms. Under
+`dev` the platform entry opens the existing app store for it: desktop
+reads the folder in `NB_DEV_STATE` (`_build/dev-state`, so `moon clean`
+resets it), the Web uses the store's localStorage adapter. Because that
+is localStorage, Web state also survives closing the tab and restarting
+`dev` on the same port; it ends when the port changes or browser storage
+is cleared. Packaged runs keep nothing. State above the store's size
+limit is not kept, and one printed line says so.
 
 A build error or a closed window leaves the watcher running. Save another edit to try again. Press
 **Ctrl+C** in the watcher terminal to stop it and its build and app

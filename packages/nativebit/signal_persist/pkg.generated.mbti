@@ -4,6 +4,7 @@ package "z23cc/nativebit/signal_persist"
 import {
   "moonbitlang/core/debug",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/services/store",
   "z23cc/nativebit/signal",
 }
 
@@ -11,6 +12,10 @@ import {
 pub fn decode_persist_bundle(String) -> (Int32, String, @engine.UiPersistSlice)?
 
 pub fn encode_persist_bundle(Int32, String, @engine.UiPersistSlice) -> String
+
+pub fn keep_dev_state(@signal.SceneDriver, () -> String, (String) -> Unit) -> Unit
+
+pub fn provide_dev_state(@store.Store?, report? : (String) -> Unit) -> Unit
 
 // Errors
 

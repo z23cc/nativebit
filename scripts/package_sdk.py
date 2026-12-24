@@ -221,7 +221,7 @@ REQUIRED = {
     *(f"packages/nativebit/host/menu_codec/{name}" for name in ("moon.pkg", "menu.mbt")),
     *(f"packages/nativebit/host/clip_codec/{name}" for name in ("moon.pkg", "clip.mbt")),
     *(f"packages/nativebit/signal_desktop/{name}" for name in ("moon.pkg", "window.mbt", "group.mbt", "dialogs.mbt", "drive.mbt", "headless.mbt")),
-    *(f"packages/nativebit/signal_persist/{name}" for name in ("moon.pkg", "bundle.mbt", "persist.mbt")),
+    *(f"packages/nativebit/signal_persist/{name}" for name in ("moon.pkg", "bundle.mbt", "persist.mbt", "dev_state.mbt")),
     *(f"packages/nativebit/signal_inspector/{name}" for name in ("moon.pkg", "inspector.mbt")),
     *(f"packages/nativebit/emoji/{name}" for name in ("moon.pkg", "emoji.mbt", "emoji_data.mbt", "LICENSE-UNICODE")),
     *(f"packages/nativebit/graphemes/{name}" for name in ("moon.pkg", "graphemes.mbt", "tables.mbt", "LICENSE-UNICODE")),

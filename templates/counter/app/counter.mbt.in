@@ -14,6 +14,7 @@ pub fn Counter::load(platform~ : String) -> Counter raise {
     @runtime_abi.HostConfig::new(contract_version="counter@1", platform~),
   )
   let counter = { host, count: host.driver().root_scope().signal(0) }
+  @signal_persist.keep_dev_state(host.driver(), () => counter.count.peek().to_string(), s => counter.count.set(@string.parse_int(s) catch { _ => 0 }))
   let rc = host.load_static(counter)
   guard rc == 0 else { fail("counter: load failed with \{rc}") }
   counter

@@ -1,6 +1,6 @@
 export function storeKey(app) { return "nb:store:" + app; }
 
-export function connectStore({canvas, wake}, app) {
+export function connectStore({canvas, wake}, app, { devOnly = false } = {}) {
   const view = canvas.ownerDocument.defaultView, key = storeKey(app);
   let dirty = false, refresh;
   function changed(e) {
@@ -8,6 +8,7 @@ export function connectStore({canvas, wake}, app) {
   }
   view.addEventListener("storage", changed);
   function read() {
+    if (devOnly && view.__nbDevState !== true) return "!";
     try {
       const s = view.localStorage.getItem(key) ?? "{}";
       return s === "!" || s.length > 65536 || s.isWellFormed?.() === false ? "" : s;

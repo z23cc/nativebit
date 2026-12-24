@@ -254,6 +254,7 @@ test "plural families and explicit fallback" {
             entry.mkdir(parents=True, exist_ok=True)
             (entry / "moon.pkg").touch()
         shutil.copytree(self.sdk / "platform/web/js", legacy / "platform/web/js")
+        shutil.copy2(self.sdk / "platform/web/store.mjs", legacy / "platform/web/store.mjs")
         (self.project / "app/moon.pkg").write_text(
             'import { "z23cc/nativebit", "z23cc/nativebit/element" }', encoding="utf-8"
         )

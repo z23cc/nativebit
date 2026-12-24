@@ -14,13 +14,19 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
 import nativebit
 import sdk_snapshot
 
-DESKTOP_HOSTS = {"macos": "darwin", "windows": "win32"}
+DESKTOP_HOSTS = {"macos": "darwin", "windows": "win32", "linux": "linux"}
+
+
+def linux_archive(folder: Path, output: Path) -> None:
+    with tarfile.open(output, "x:gz") as archive:
+        archive.add(folder, arcname=folder.name)
 
 
 def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
@@ -244,6 +250,15 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False,
                     bundle.copy_assets(config["assets"], contents / "Resources")
                 if "icon" in config:
                     bundle.mac_icon(contents, config["icon"])
+            elif target == "linux":
+                stage = work / 'distribution' / name
+                stage.mkdir(parents=True)
+                shutil.copy2(binary, stage / name)
+                (stage / name).chmod(0o755)
+                nativebit.write_info(stage, config["app"])
+                if "assets" in config:
+                    bundle.copy_assets(config["assets"], stage)
+                linux_archive(stage, output / f"{name}-linux-x64.tar.gz")
             elif target == "windows":
                 shutil.copy2(binary, output / f"{name}.exe")
                 if "assets" in config:

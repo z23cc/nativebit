@@ -84,7 +84,11 @@ static int prefs_paths(char dir[PATH_MAX], char file[PATH_MAX], int create) {
   } else {
     const char *home = getenv("HOME");
     if (!home || home[0] != '/') return 0;
+#ifdef __linux__
+    length = snprintf(dir, PATH_MAX, "%s/.nativebit-explorer", home);
+#else
     length = snprintf(dir, PATH_MAX, "%s/Library/Application Support/NativeBit Explorer", home);
+#endif
   }
   if (length < 0 || length >= PATH_MAX) return 0;
   if (!override && create && mkdir(dir, 0700) != 0 && errno != EEXIST) return 0;

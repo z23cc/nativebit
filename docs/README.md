@@ -40,6 +40,7 @@
 | 搜索项目正文并跳到匹配位置 | [9.3 · 跨文件搜索](phase9.md#93-项目搜索与跨文件跳转) |
 | 保存本地源码、切换文档、关闭确认和恢复草稿 | [9.2 · 桌面文档](phase9.md) |
 | 在同一个桌面窗口验证文件、编辑器、终端和工作区恢复 | [8.3 · NativeBit Studio](studio.md) |
+| 在 Linux 构建、运行和打包 | [GTK 桌面与运行依赖](linux.md) |
 | 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是四套模板中唯一支持 `probe` 的模板 |
 | 试用受控组件、键盘导航和无障碍 | [Gallery](examples.md#component-gallery) 展示分段选择、下拉列表、标签页、模态框和通知 |
 | 改变窗口语言 | [生成强类型文案和处理复数](language.md) |

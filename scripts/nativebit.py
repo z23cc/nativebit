@@ -11,6 +11,7 @@ import json
 import mimetypes
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -49,6 +50,7 @@ TEMPLATES = {
         values={
             "MODULE": "outside/counter",
             "LOAD": "@app.Counter::load",
+            "LINUX_PROBE": 'app.increment()\n    println("NATIVEBIT_PROBE_OK count=\\{app.count()}")',
             "APP_TYPE": "@app.Counter",
             "MACOS_PROBE_IMPORTS": '  "z23cc/nativebit/host",\n',
             "WINDOWS_PROBE_IMPORTS": '  "z23cc/nativebit/host",\n  "z23cc/nativebit/signal_host",\n',
@@ -87,6 +89,7 @@ TEMPLATES = {
         values={
             "MODULE": "outside/explorer",
             "LOAD": "launch.load",
+            "LINUX_ENTRY": "desktop",
             "APP_TYPE": "@app.Explorer",
             # The adapter restores preferences, reads --open files and binds the
             # window's picker and drops; it saves preferences when the window closes.
@@ -129,7 +132,8 @@ def module_name(manifest: Path) -> str:
 def template_files(name: str) -> dict[Path, bytes]:
     starter = TEMPLATES[name]
     values = (
-        {"DESKTOP_SETUP": "", "MACOS_PROBE_IMPORTS": "", "WINDOWS_PROBE_IMPORTS": ""}
+        {"LINUX_ENTRY": "app", "LINUX_PROBE": 'println("NATIVEBIT_PROBE_UNSUPPORTED")\n    @env.exit(1)',
+         "DESKTOP_SETUP": "", "MACOS_PROBE_IMPORTS": "", "WINDOWS_PROBE_IMPORTS": ""}
         | starter.values
     )
     used = set()
@@ -288,6 +292,8 @@ def build_app(
             cwd=work,
             check=True,
         )
+    elif target == "linux":
+        build_linux_host(work)
     elif target == "windows":
         cc = shutil.which("cl.exe")
         if not cc:
@@ -435,8 +441,20 @@ def serve_web(work: Path, project: Path, wasm: Path) -> None:
             pass
 
 
+LINUX_LIBS = ("gtk4 >= 4.14", "pangofc", "libsecret-1", "egl", "glesv2")
+
+
+def build_linux_host(work: Path) -> Path:
+    host = work / "_build/linux/host.o"
+    host.parent.mkdir(parents=True, exist_ok=True)
+    flags = subprocess.check_output(["pkg-config", "--cflags", *LINUX_LIBS], text=True)
+    subprocess.run([os.getenv("CXX", "g++"), "-std=c++17", "-O2", *shlex.split(flags),
+                    "-c", SDK / "platform/linux/native/nb_linux.cpp", "-o", host], check=True)
+    return host
+
+
 def desktop_target() -> str:
-    return {"darwin": "macos", "win32": "windows"}.get(sys.platform, "")
+    return {"darwin": "macos", "win32": "windows", "linux": "linux"}.get(sys.platform, "")
 
 
 def doctor_tools(target: str) -> None:
@@ -445,6 +463,8 @@ def doctor_tools(target: str) -> None:
         tools.extend(["bash", "xcrun", "clang"])
     elif target == "windows":
         tools.append("cl.exe")
+    elif target == "linux":
+        tools.extend(["pkg-config", os.getenv("CXX", "g++"), os.getenv("MOON_CC") or "cc"])
     elif not target:
         compiler = "cl.exe" if sys.platform == "win32" else "cc"
         tools.extend(["node", os.getenv("MOON_CC") or compiler])
@@ -453,6 +473,8 @@ def doctor_tools(target: str) -> None:
         if not location:
             raise ValueError(f"missing tool: {tool}. Install it or check PATH.")
         print(f"{tool}: {location}")
+    if target == "linux":
+        subprocess.run(["pkg-config", "--print-errors", "--exists", *LINUX_LIBS], check=True)
 
 
 def require_entry(project: Path, name: str) -> None:
@@ -619,10 +641,10 @@ def preflight(
     source = sdk / field(metadata, "source", default=".")
     if command == "pin":
         # A single lock covers all shipped entries. Check them before writing it.
-        check_entry_imports(project, source, ("app", "desktop", "macos", "windows", "web"))
+        check_entry_imports(project, source, ("app", "desktop", "macos", "windows", "linux", "web"))
     elif command == "doctor":
         entries = ("app",)
-        if target in ("macos", "windows"):
+        if target in ("macos", "windows", "linux"):
             entries += ("desktop",)
         if target:
             entries += (target,)
@@ -634,12 +656,13 @@ def preflight(
             print("No nativebit.lock. Verify the app before pinning an extracted SDK.")
     sdk_snapshot.check(project, sdk, record, command=command, locked=locked)
     if not target and command in ("run", "probe", "dev"):
-        raise ValueError(f"{command} requires macOS or Windows x64. For Web use run PROJECT --target web.")
+        raise ValueError(f"{command} requires macOS, Windows x64 or Linux x64. For Web use run PROJECT --target web.")
     if target:
         require_entry(project, target)
         packages = {
             "web": ("web",) if (source / "platform/web/moon.pkg").is_file() else ("web_core", "web_signal"),
             "windows": ("windows/core", "windows/signal"),
+            "linux": ("linux", "windows/core", "windows/signal"),
             "macos": ("macos",),
         }
         for package in packages[target]:
@@ -649,8 +672,10 @@ def preflight(
         if target == "web":
             web_assets(project, sdk)
         elif target != desktop_target():
-            host = "macOS" if target == "macos" else "Windows x64 with MSVC"
+            host = {"macos": "macOS", "windows": "Windows x64 with MSVC", "linux": "Linux x64"}[target]
             raise ValueError(f"{target} requires {host}")
+        elif target == "linux" and os.uname().machine != "x86_64":
+            raise ValueError("linux requires Linux x64")
     if command == "doctor":
         doctor_tools(target)
         print(f"Prerequisites OK for {target or 'shared app'}. No compilation performed.")
@@ -711,7 +736,7 @@ def main() -> int:
         if command in ("doctor", "pin"):
             sub.add_argument("--sdk", type=Path, default=SDK, help="inspect this SDK directory")
         if command == "doctor":
-            sub.add_argument("--target", choices=["web", "macos", "windows"])
+            sub.add_argument("--target", choices=["web", "macos", "windows", "linux"])
         elif command == "run":
             sub.add_argument("--target", choices=["web"], help="serve a Web build")
         elif command == "probe":

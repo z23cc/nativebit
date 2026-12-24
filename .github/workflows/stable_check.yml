@@ -109,15 +109,21 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri ffmpeg libgtk-4-dev libsecret-1-dev libdbusmenu-glib-dev gnome-keyring libxtst-dev libatspi2.0-dev at-spi2-core xvfb xauth weston dbus-daemon fonts-dejavu-core fonts-noto-color-emoji
-          sh scripts/test_linux_host.sh
+          sudo apt-get install -y --no-install-recommends libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri ffmpeg libgtk-4-dev libsecret-1-dev ccache libdbusmenu-glib-dev gnome-keyring libxtst-dev libatspi2.0-dev at-spi2-core xvfb xauth weston dbus-daemon fonts-dejavu-core fonts-noto-color-emoji
+          CXX=/usr/lib/ccache/g++ sh scripts/test_linux_host.sh
+          # Reuse the test object for each external project in the CLI suite.
+          printf '%s\n' '#!/bin/sh' 'exec ccache g++ -Wall -Wextra -Werror -DNB_LINUX_TEST "$@"' > "$RUNNER_TEMP/nb-cxx"
+          chmod +x "$RUNNER_TEMP/nb-cxx"
 
       - name: Compare SVG drawing with reference pictures
         if: matrix.os == 'ubuntu-24.04'
         run: python3 -B scripts/check_svg_suite.py
 
       - name: Test standalone apps on all targets and probe native linking on macOS
-        run: ${{ env.CORE_PYTHON }} scripts/test_nativebit.py -v
+        shell: bash
+        run: |
+          if [ -x "$RUNNER_TEMP/nb-cxx" ]; then export CXX="$RUNNER_TEMP/nb-cxx"; fi
+          ${{ env.CORE_PYTHON }} scripts/test_nativebit.py -v
 
       - name: Test offline SDK installation and lock recovery
         if: matrix.os != 'macos-latest'

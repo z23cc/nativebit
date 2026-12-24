@@ -10,7 +10,8 @@ import tempfile
 from pathlib import Path
 
 MANIFEST = "nativebit-sdk.json"
-TARGETS = ["macos", "windows-x64", "web"]
+LEGACY_TARGETS = ["macos", "windows-x64", "web"]
+TARGETS = [*LEGACY_TARGETS, "linux-x64"]
 LOCK = "nativebit.lock"
 
 
@@ -56,7 +57,7 @@ def identify(sdk: Path, module: str, version: str) -> dict | None:
     manifest = read_json(path)
     hashes = manifest.get("sha256")
     if (manifest.get("module") != module or manifest.get("version") != version
-            or manifest.get("targets") != TARGETS or not isinstance(hashes, dict)
+            or manifest.get("targets") not in (LEGACY_TARGETS, TARGETS) or not isinstance(hashes, dict)
             or "moon.mod" not in hashes):
         raise ValueError(f"invalid SDK metadata in {path}, check moon.mod and targets")
     try:

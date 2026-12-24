@@ -1,0 +1,44 @@
+///|
+fn run() -> Unit raise {
+  @@NB_DESKTOP_SETUP@@let app = @@NB_LOAD@@(platform="linux")
+  let args = @env.args()
+  if args.contains("--probe") {
+    @@NB_LINUX_PROBE@@
+    return
+  }
+  let host = app.host()
+  let smoke = args.contains("--smoke")
+  @gtk.run_signal_windows(
+    m => {
+      m.open(
+        () => host,
+        title="@@NB_TITLE@@",
+        width=@@NB_WIDTH@@,
+        height=@@NB_HEIGHT@@,
+        primary=true,
+        extended_packets=true,
+      )
+      |> ignore
+    },
+    on_turn?=if smoke {
+      Some(m => {
+        if host.driver().accepted_frames() > 0 {
+          println("NATIVEBIT_SMOKE_OK")
+          m.request_quit() |> ignore
+        }
+      })
+    } else {
+      None
+    },
+  )
+}
+
+///|
+fn main {
+  run() catch {
+    e => {
+      println(@debug.to_string(e))
+      @env.exit(1)
+    }
+  }
+}

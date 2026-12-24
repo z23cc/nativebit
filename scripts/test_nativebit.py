@@ -142,7 +142,7 @@ class NativeBitTests(unittest.TestCase):
                 self.assertNotIn("z23cc/nativebit/element", source, path)
                 self.assertNotIn("z23cc/nativebit_", source, path)
                 self.assertNotRegex(source, r"@(?:element|base|headless)\b", path)
-        for entry, platform in (("macos", "macos"), ("windows", "windows"), ("web", "web")):
+        for entry, platform in (("macos", "macos"), ("windows", "windows"), ("linux", "linux"), ("web", "web")):
             source = (self.project / entry / "main.mbt").read_text(encoding="utf-8")
             self.assertIn(f'@app.Gallery::load(platform="{platform}")', source, entry)
             self.assertNotRegex(source, r"\bnbax_v\d\s*=", entry)
@@ -261,7 +261,7 @@ class NativeBitTests(unittest.TestCase):
     def test_probe_uses_current_source(self):
         self.require_native_toolchain()
         self.new_project()
-        if sys.platform not in {"darwin", "win32"}:
+        if sys.platform not in {"darwin", "win32", "linux"}:
             result = self.invoke("probe", ok=False)
             self.assertNotIn(PROBE_OK, result.stdout)
             return
@@ -313,7 +313,7 @@ class NativeBitTests(unittest.TestCase):
 
     def test_run_rejects_invalid_size(self):
         self.require_native_toolchain()
-        platform = {"darwin": "macos", "win32": "windows"}.get(sys.platform)
+        platform = {"darwin": "macos", "win32": "windows", "linux": "linux"}.get(sys.platform)
         for template, width, height in (("counter", 480, 320), ("gallery", 960, 720)):
             with self.subTest(template=template):
                 self.project = self.cwd / f"{template.title()} 示例"

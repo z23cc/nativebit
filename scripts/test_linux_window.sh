@@ -13,5 +13,6 @@ for app in "$out/window" "$out/signal/_build/native/debug/build/linux/counter/ma
   NB_CLIP_OWNER="$out/window" GDK_BACKEND=x11 GDK_SCALE=2 dbus-run-session -- xvfb-run -a timeout 30 "$app"
   GDK_BACKEND=wayland WAYLAND_DISPLAY=wayland-nb dbus-run-session -- timeout 30 "$app"
 done
+WAYLAND_DISPLAY=wayland-nb python3 -B scripts/test_linux_examples.py "$out/host.o"
 sh scripts/test_linux_access.sh "$out"
 sh scripts/test_linux_services.sh "$out"

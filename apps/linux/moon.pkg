@@ -1,0 +1,21 @@
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/env",
+  "z23cc/nativebit_apps/catalog",
+  "z23cc/nativebit_apps/workbench_app",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/platform/windows/core" @native,
+  "z23cc/nativebit/platform/linux" @gtk,
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")
+
+options(
+  link: {
+    "native": {
+      "cc-link-flags": "_build/linux/host.o -lstdc++ -lgtk-4 -lpangocairo-1.0 -lpangoft2-1.0 -lpango-1.0 -lharfbuzz -lfontconfig -lfreetype -lcairo -lsecret-1 -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lEGL -lGLESv2",
+    },
+  },
+)

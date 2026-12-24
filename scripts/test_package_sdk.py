@@ -99,7 +99,7 @@ class PackageSdkTests(unittest.TestCase):
             self.assertEqual(manifest["format"], 1)
             self.assertEqual(manifest["module"], "z23cc/nativebit")
             self.assertEqual(manifest["version"], version[1])
-            self.assertCountEqual(manifest["targets"], ["macos", "windows-x64", "web"])
+            self.assertCountEqual(manifest["targets"], ["macos", "windows-x64", "web", "linux-x64"])
             entries = [entry for entry in archive.infolist() if not entry.is_dir()]
             names = {entry.filename for entry in entries}
             self.assertEqual(len(entries), len(names))

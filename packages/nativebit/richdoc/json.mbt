@@ -23,7 +23,7 @@ pub fn read_json(
 ) -> Document raise FormatError {
   let root = read_root(text, max_units)
   let budget = Ref(max_blocks.unwrap_or(0x7FFFFFFF))
-  let blocks = read_blocks(root.get("blocks"), budget, no_slice)
+  let blocks = read_blocks(root.get("blocks"), budget, Some(no_slice))
   if blocks.is_empty() {
     raise Invalid("blocks: there is none")
   }
@@ -48,7 +48,7 @@ pub fn write_edits(edits : Array[Edit]) -> String {
       Map([
         ("from", edit.from.json()),
         ("to", edit.to.json()),
-        ("removed", edit.removed.json(no_slice)),
+        ("removed", edit.removed.json(edit.inserted.in_order_of(edit.removed))),
         ("inserted", edit.inserted.json(edit.removed)),
       ]),
     )
@@ -62,7 +62,9 @@ pub fn write_edits(edits : Array[Edit]) -> String {
 
 ///|
 /// The edits that `write_edits` wrote, for `Editor::apply_remote`. They say what they take away, by
-/// which that sees whether they are for the document it has. Of any size, as in `read_json`.
+/// which that sees whether they are for the document it has. Of a table they name the rows that they
+/// leave as they are, but not the texts of those, which are empty here. Of any size, as in
+/// `read_json`.
 pub fn read_edits(
   text : String,
   max_units? : Int32,
@@ -72,16 +74,45 @@ pub fn read_edits(
   let budget = Ref(max_blocks.unwrap_or(0x7FFFFFFF))
   read_array(root.get("edits"), "edits").map(edit => {
     let edit = read_object(Some(edit), "edits")
-    let removed = read_slice(edit.get("removed"), "removed", budget, no_slice)
+    let removed = read_slice(edit.get("removed"), "removed", budget, None)
     {
       from: read_gap(edit.get("from")),
       to: read_gap(edit.get("to")),
       removed,
-      inserted: read_slice(edit.get("inserted"), "inserted", budget, removed),
+      inserted: read_slice(
+        edit.get("inserted"),
+        "inserted",
+        budget,
+        Some(removed),
+      ),
       near: { text: 0UL, offset: 0, },
       start: Other,
     }
   })
+}
+
+///|
+/// Its tables whose rows are in the order of `was`, but for those that only one of the two has. An
+/// edit that makes another order has to know all of what was there: see `Blocks::caught_up`.
+fn Slice::in_order_of(self : Slice, was : Slice) -> Slice {
+  let blocks = self.blocks
+    .iter()
+    .filter(block => {
+      guard block.body is Table(now) && was.table(block.id) is Some(was) else {
+        return false
+      }
+      let places = Lines(was).rows
+      let mut last = -1
+      now.rows
+      .iter()
+      .all(row => {
+        guard places.get(row.id) is Some(i) else { return true }
+        let is_next = i > last
+        last = i
+        is_next
+      })
+    })
+  { ..self, blocks: ReadOnlyArray::from_iter(blocks), }
 }
 
 ///|
@@ -102,7 +133,7 @@ fn read_slice(
   json : Json?,
   name : String,
   budget : Ref[Int32],
-  was : Slice,
+  was : Slice?,
 ) -> Slice raise FormatError {
   let slice = read_object(json, name)
   {
@@ -505,11 +536,12 @@ fn read_gap(json : Json?) -> Gap raise FormatError {
 }
 
 ///|
-/// `budget` is how many blocks may still come, and `was` has the rows that come as their id.
+/// `budget` is how many blocks may still come, and `was` has the rows that come as their id. Without
+/// it these get empty texts.
 fn read_blocks(
   json : Json?,
   budget : Ref[Int32],
-  was : Slice,
+  was : Slice?,
 ) -> Array[Block] raise FormatError {
   let array = read_array(json, "blocks")
   budget.val -= array.length()
@@ -523,7 +555,8 @@ fn read_blocks(
 fn read_table(
   table : Map[String, Json],
   budget : Ref[Int32],
-  was : Table?,
+  id : UInt64,
+  was : Slice?,
 ) -> Table raise FormatError {
   let columns = read_array(table.get("columns"), "columns").map(column => {
     let column = read_object(Some(column), "columns")
@@ -549,14 +582,21 @@ fn read_table(
     raise TooLarge
   }
   budget.val -= rows.length() * wide
-  let known = was.map(was => Lines(was))
+  let blank = ReadOnlyArray::makei(wide, _ => no_inlines)
+  let known = if was is Some(was) {
+    Some(was.table(id).map(was => Lines(was)))
+  } else {
+    None
+  }
   let rows = rows.map(row => {
     let row : Row = if row is String(_) {
       let id = read_id(Some(row), "rows")
-      guard known is Some(known) && known.rows.get(id) is Some(i) else {
-        raise Invalid("rows: \{id} was not in the table")
+      match known {
+        None => { id, texts: blank, }
+        Some(Some({ table, rows, .. })) if rows.get(id) is Some(i) =>
+          table.rows[i]
+        _ => raise Invalid("rows: \{id} was not in the table")
       }
-      known.table.rows[i]
     } else {
       let row = read_object(Some(row), "rows")
       let texts = read_array(row.get("cells"), "cells").map(text => {
@@ -579,7 +619,7 @@ fn read_table(
 fn read_block(
   json : Json,
   budget : Ref[Int32],
-  was : Slice,
+  was : Slice?,
 ) -> Block raise FormatError {
   let block = read_object(Some(json), "block")
   let id = read_id(block.get("id"), "id")
@@ -610,7 +650,7 @@ fn read_block(
         data: read_option(block.get("data"), "data"),
         text: read_option(block.get("text"), "text"),
       })
-    "table" => Table(read_table(block, budget, was.table(id)))
+    "table" => Table(read_table(block, budget, id, was))
     kind => raise Invalid("kind: \"\{kind[:40]}\" is none")
   }
   Block::new(body, levels~, id~)

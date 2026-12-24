@@ -550,24 +550,43 @@ test "an edit of a table says each row once" {
   guard pair.a.alter(table => table.with_row(1)) is Some({ edits, .. }) else {
     fail("not made")
   }
+  // The rows that it leaves alone are only named.
   let json = write_edits(edits)
-  assert_eq(json.split("three").count(), 2)
+  assert_true(!json.contains("three"))
   let back = read_edits(json)
-  assert_eq(back.length(), 1)
-  assert_eq(back[0].inserted, edits[0].inserted)
-  // The row that did not change is one object.
-  assert_true(
-    back[0].removed.table(2UL) is Some(was) &&
-    back[0].inserted.table(2UL) is Some(now) &&
-    physical_equal(was.rows[1], now.rows[2]),
-  )
+  // A server that reads it and writes it again sends the same.
+  assert_eq(write_edits(back), json)
   assert_true(pair.b.apply_remote(back) is Some(_))
   assert_eq(pair.b.lines(), "p\n(one:two/:/three:four)\nq")
-  // With other columns every row is new.
-  guard pair.a.alter(table => table.with_column(0)) is Some({ edits, .. }) else {
-    fail("not made")
+  assert_eq(pair.b.document(), pair.a.document())
+  // One that goes away or changes is told, for a peer may have written in it.
+  let changes : Array[((Table) -> Table, String, String)] = [
+    (table => table.without_row(0), "one", "three"),
+    (table => table.with_text(2, 0, Inlines::new("x")), "three", "one"),
+  ]
+  for one in changes {
+    let (f, told, kept) = one
+    guard pair.a.alter(f) is Some({ edits, .. }) else { fail("not made") }
+    let json = write_edits(edits)
+    assert_true(json.contains(told) && !json.contains(kept))
+    ignore(pair.a.undo())
   }
-  assert_eq(read_edits(write_edits(edits))[0].inserted, edits[0].inserted)
+  // In another order and with other columns all rows are told.
+  let changes : Array[(Table) -> Table] = [
+    table => {
+      let rows = table.rows.iter().collect()
+      rows.rev_in_place()
+      Table::of(table.columns.iter().collect(), rows, table.header)
+    },
+    table => table.with_column(0),
+  ]
+  for f in changes {
+    guard pair.a.alter(f) is Some({ edits, .. }) else { fail("not made") }
+    let back = read_edits(write_edits(edits))
+    assert_eq(back[0].inserted, edits[0].inserted)
+    assert_eq(back[0].removed, edits[0].removed)
+    ignore(pair.a.undo())
+  }
 }
 
 ///|

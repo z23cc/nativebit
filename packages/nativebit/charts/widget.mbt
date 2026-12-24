@@ -454,6 +454,7 @@ pub fn chart(
   interactive~ : Bool = true,
   on_hover~ : (Selection?) -> Unit = _ => (),
   motion? : @signal.WorkbenchExt,
+  on_frame? : (Frame?) -> Unit,
   domain? : () -> (Double, Double)?,
   on_domain? : ((Double, Double)?) -> Unit,
 ) -> @signal.NodeHandle {
@@ -539,6 +540,9 @@ pub fn chart(
     guard w > 0 && h > 0 else {
       sync_labels([])
       model.set(None)
+      if on_frame is Some(call) {
+        sc.graph().untrack(() => call(None))
+      }
       return
     }
     let p = data.get().unwrap_or_else(source)
@@ -558,7 +562,11 @@ pub fn chart(
         None => 1
       },
     )
+    f.text_color = ui.palette.get().text_primary
     model.set(Some((p, f)))
+    if on_frame is Some(call) {
+      sc.graph().untrack(() => call(Some(f)))
+    }
     sync_labels(f.labels)
   })
   if interactive {

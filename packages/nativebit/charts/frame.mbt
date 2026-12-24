@@ -39,6 +39,8 @@ priv struct Shape {
 
 ///|
 pub struct Frame {
+  priv size : (Double, Double)
+  priv mut text_color : @nb.Color
   priv mut view : View?
   hits : Array[Hit]
   priv shapes : Array[Shape]
@@ -352,6 +354,16 @@ pub fn Plot::frame(
     h: height,
   }
   let f : Frame = {
+    size: if w > 0 && h > 0 && finite(w) && finite(h) {
+      (w, h)
+    } else {
+      (0, 0)
+    },
+    text_color: if dark {
+      @widgets.Palette::dark().text_primary
+    } else {
+      @widgets.Palette::light().text_primary
+    },
     view: None,
     box: b,
     drawing: 0,

@@ -351,4 +351,52 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       |> ignore
     },
   )
+  d.section(
+    sc,
+    page,
+    "导出图表",
+    "复制图形与文字，粘贴到文档或绘图工具。",
+    body => {
+      let mut latest : @charts.Frame? = None
+      @charts.chart(
+        ui,
+        sc,
+        body,
+        () => {
+          @charts.plot(
+            7,
+            [@charts.grid(), @charts.bar(sales)],
+            format_x=day,
+            format_y=integer,
+          )
+        },
+        alt="每日订单",
+        height=135,
+        on_frame=f => latest = f,
+      )
+      |> ignore
+      let row = d.line(sc, body)
+      let result = sc.signal("")
+      let done = (ok : Bool) => {
+        result.set(if ok { "已复制" } else { "无法复制" })
+      }
+      ui.button(sc, row, 30292UL, () => "复制 SVG", () => {
+        if latest is Some(f) {
+          ui.driver.request_copy(f.svg(), r => done(r is Done))
+        }
+      })
+      |> ignore
+      ui.button(sc, row, 30293UL, () => "复制 PNG", () => {
+        if latest is Some(f) {
+          let bytes = f.png(@graphics.text_cache(ui.driver), scale=2) catch {
+            _ => return done(false)
+          }
+          ui.driver.copy_data(Png(bytes), r => done(r is Done))
+        }
+      })
+      |> ignore
+      ui.text(sc, body, () => result.get(), size=12, color=p => p.text_muted)
+      |> ignore
+    },
+  )
 }

@@ -85,3 +85,9 @@ Tab 聚焦后用方向键移动，Home 和 End 选首末有效行，Escape 清�
 在全图拖选范围，放大后拖动平移，按住 Shift 拖选新区间。纵向滚轮或双指捏合以指针为中心缩放，横向滚轮平移。键盘用 + 和 − 缩放，Shift 加左右键平移，0 复位。读屏值包含当前范围和所选行。
 
 交互时缓存数据。按横坐标升序的折线和面积图每个物理像素列保留首尾和纵向极值，提示仍用原行号。离屏连续绘图可先用 `p.indexed()`，再多次调用 `frame(w, h, domain=(lo, hi))`。数据变化后重新建索引。
+
+## 导出当前图表
+
+给 `chart` 传 `on_frame=f => latest = f`，其中 `latest` 是 `@charts.Frame?`。每次生成画面都会更新，容器没有尺寸时收到 `None`。也可以直接用 `plot.frame(w, h)`。导出复用画面中的路径、裁剪和文字位置，背景透明，省略交互中的提示和选框。
+
+`frame.svg(family="system-ui")` 返回字符串，保留曲线和可编辑的文字。用 `frame.png(@graphics.text_cache(ui.driver), scale=2)` 得到两倍像素的 PNG 字节，可用 `family` 指定字体。尺寸无效、没有文字轮廓或含彩色字形时会抛出错误。

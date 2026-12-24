@@ -899,6 +899,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Search
       #|Source
       #|Visits
+      #|复制 PNG
+      #|复制 SVG
       #|Central
       #|Sign-up
       #|Website

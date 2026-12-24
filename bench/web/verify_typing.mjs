@@ -123,13 +123,13 @@ const cases = {
       const { properties } = nodes.find(node => node.name?.value === "PIN" && !node.ignored);
       assert.equal(properties.find(p => p.name === "readonly").value.value, false, "a secret can be edited");
     }
-    // A secret has no selection on any host. So `select all` and a digit adds one and loses none.
-    await press("ControlOrMeta+a", "Backspace", "ControlOrMeta+a", "9");
-    assert.equal(await read("pin"), "4279");
-    await press("Backspace", "Backspace", "Backspace", "Backspace", "9");
-    assert.equal(await read("pin"), "9");
-    assert.equal(await text("PIN"), "•");
     await press("Backspace");
+    assert.equal(await read("pin"), "427");
+    // `Select all` takes the whole mask, so the next key replaces the secret and ends the selection.
+    await press("ControlOrMeta+a", "9", "1");
+    assert.equal(await read("pin"), "91");
+    assert.equal(await text("PIN"), "••");
+    await press("ControlOrMeta+a", "Backspace");
     assert.equal(await read("pin"), "");
     assert.equal(await text("PIN"), "");
   },
@@ -439,11 +439,12 @@ const cases = {
     assert.equal(await text("Name"), "eve");
     await press("End", "x");
     assert.equal(await text("Name"), "evex");
+    // The undo of the browser is the undo of the field, not of the text the browser holds.
     await page.evaluate(() => document.execCommand("undo"));
     await settle();
-    assert.equal(await text("Name"), "evex");
+    assert.equal(await text("Name"), "eve");
     await press("y");
-    assert.equal(await text("Name"), "evexy");
+    assert.equal(await text("Name"), "evey");
   },
   async "the caret of the browser is where the canvas draws it"({ enter, press, page, node }, how, { area, phone }) {
     if (!area) return;

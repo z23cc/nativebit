@@ -67,6 +67,40 @@ test "a copy is one write of text and HTML, and comes back as it was" {
 }
 
 ///|
+test "all of a document comes back after a cut, with one block as well" {
+  for
+    case in [
+      ("# a *b*", "a b"),
+      ("- [x] a", "a"),
+      ("- a", "a"),
+      ("> a", "a"),
+      ("```rust\na\nb\n```", "a\nb"),
+      ("`a`", "a"),
+      ("![i](https://a.b/i.png)", "i"),
+      ("> a\n>\n> - b", "> a\n> - b"),
+      ("```rust\na\n```\n\n**b**", "a\nb"),
+      ("---\n\n```\na\n```", "---\na"),
+      ("- - [x] a\n\n      b\n  - [ ] c", "- [x] a\n    b\n  [ ] c"),
+    ] {
+    let (markdown, text) = case
+    let from = rich(markdown)
+    from.connect(Ref(@signal.Clip::text("old")))
+    ignore(from.run(SelectAll))
+    let was = from.markdown()
+    from.chord('c')
+    guard from.driver.take_clipboard_writes() is [clip] else { fail(markdown) }
+    assert_eq((markdown, clip.text), (markdown, text))
+    from.chord('x')
+    from.chord('v')
+    assert_eq(from.markdown(), was)
+    let to = rich("")
+    to.connect(Ref(clip))
+    to.chord('v')
+    assert_eq(to.markdown(), was)
+  }
+}
+
+///|
 test "what of a clip is pasted" {
   let clip = Ref(@signal.Clip::text(""))
   let editor = rich("x")
@@ -170,8 +204,39 @@ test "a pasted address is a link, of the selected words if there are any" {
   // Over an address, or more than one block, it takes the place of what is there.
   assert_eq(pasted("www\\.c.d", ((0, 0), (0, 7)), false), link)
   assert_eq(pasted("x\n\ny", ((0, 0), (1, 1)), false), link)
-  clip.val = { text: "https://a.b/c", html: "<a href='https://e.f'>x</a>", }
-  assert_eq(pasted("x y", ((0, 0), (0, 1)), false), "[x](https://a.b/c) y")
+  // The same address on its own words changes nothing.
+  assert_eq(
+    pasted("[x](https://a.b/c) y", ((0, 0), (0, 1)), false),
+    "[x](https://a.b/c) y",
+  )
+  // HTML that says nothing but the address is the same gesture, as a browser writes it as well.
+  for
+    html in [
+      "https://a.b/c", "<p>https://a.b/c</p>", "<meta charset='utf-8'><a href=\"https://a.b/c/\" style=\"color: rgb(9, 105, 218); text-decoration: underline;\">https://a.b/c</a>",
+    ] {
+    clip.val = { text: "https://a.b/c", html, }
+    assert_eq(
+      (html, pasted("x y", ((0, 0), (0, 1)), false)),
+      (html, "[x](https://a.b/c) y"),
+    )
+  }
+  // HTML that says more stays what it is.
+  for
+    case in [
+      ("https://a.b/c", "<a href='https://e.f'>x</a>", "[x](https://e.f)"),
+      (
+        "www.a.b", "<a href='https://a.b/detail'>www.a.b</a>", "[www\\.a.b](https://a.b/detail)",
+      ),
+      ("https://a.b", "<code>https://a.b</code>", "`https://a.b`"),
+      (
+        "https://a.b", "<a href='https://a.b'><b>https://a.b</b></a>", "[**https\\://a.b**](https://a.b)",
+      ),
+      ("https://a.b", "<h1>https://a.b</h1>", "# https\\://a.b"),
+    ] {
+    let (text, html, markdown) = case
+    clip.val = { text, html, }
+    assert_eq(pasted("", ((0, 0), (0, 0)), false), markdown)
+  }
   clip.val = @signal.Clip::text("javascript:alert(1)")
   assert_true(!pasted("x y", ((0, 0), (0, 1)), false).contains("]("))
 }
@@ -241,4 +306,7 @@ test "a link opens only when the user means it, and only the app opens it" {
   page.locked.set(false)
   page.frame()
   assert_eq(cursor((0, 5)), Some(IBeam))
+  let page = RichPage("x [🚀](/a) z", on_link=link => opened.push(link.url))
+  page.click((0, 2), mods=primary)
+  assert_eq(took(), ["/a"])
 }

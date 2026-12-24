@@ -2752,10 +2752,10 @@ void test_physical_peer_windows(int64_t app) {
     uint8_t packet[80]{};
     CHECK(nb_host_poll_events(app, 0, packet, sizeof(packet)) == 40);
     CHECK(rd16(packet) == 2 && packet[18] && (rd16(packet + 20) & NB_MOD_CTRL));
-    float dy;
-    std::memcpy(&dy, packet + 36, sizeof(dy));
-    CHECK(dy < 0 && (previous == 0 || dy == 2 * previous));
-    previous = dy;
+    float wheel_y;
+    std::memcpy(&wheel_y, packet + 36, sizeof(wheel_y));
+    CHECK(wheel_y < 0 && (previous == 0 || wheel_y == 2 * previous));
+    previous = wheel_y;
   }
   test_lone_alt(app, first_hwnd);
   test_caption_controls(app, first);

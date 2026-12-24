@@ -181,7 +181,7 @@ pub fn MenuBar::bindings(self : MenuBar) -> Array[(UInt32, () -> Unit)] {
 /// A press opens a menu; with one open the pointer opens the others by moving over their names.
 /// Left and Right move between names, and from an open menu to the next one except where they open
 /// or close a submenu; they go round, past disabled entries. Down, Space or Return opens the
-/// focused name, and an ASCII letter or digit moves to the next that starts with it.
+/// focused name, and typing finds the next matching name.
 ///
 /// The bar leaves focus where it is when the pointer uses it, so a command picked from it acts on
 /// the control that was focused. The keyboard reaches it through `MenuBar::bindings`; picking a
@@ -240,32 +240,7 @@ pub fn Ui::menu_bar(
     label.unwrap_or_else(() => self.word(MenuBar, "Menu bar"))
   })
   let nodes : Array[@signal.NodeHandle] = []
-  let chords = menus.map(menu => {
-    if menu.disabled {
-      0U
-    } else {
-      first_letter_chord(menu.label)
-    }
-  })
-  let type_ahead = (from : Int32) => {
-    let out : Array[(UInt32, () -> Unit)] = []
-    for chord in chords {
-      if chord != 0U && !out.iter().any(k => k.0 == chord) {
-        out.push(
-          (
-            chord,
-            () => {
-              let next = type_ahead_next(chords, from, chord)
-              if next >= 0 {
-                self.driver.focus_id(nodes[next].id()) |> ignore
-              }
-            },
-          ),
-        )
-      }
-    }
-    out
-  }
+  let find = TypeAhead::new()
   for i, menu in menus {
     let id = menu.key
     let is_open = () => current.get() == id
@@ -288,13 +263,23 @@ pub fn Ui::menu_bar(
         [
           (@engine.chord_key(0U, @engine.vk_down), () => show(id)),
           (@engine.chord_key(0U, @engine.vk_escape), leave),
-          ..type_ahead(i),
         ]
       },
       mark=false,
       flags=() => if is_open() { @engine.ctrl_roving_selected } else { 0U },
       focusable=() => keyboard.get(),
     )
+    self.driver.on_typed(node, text => {
+      find.find(
+        self.driver.frame_ms(),
+        text,
+        menus.length(),
+        i,
+        j => if menus[j].disabled { "" } else { menus[j].label },
+        j => self.driver.focus_id(nodes[j].id()) |> ignore,
+      )
+    })
+    |> ignore
     self.driver.on_ax_expand(node, want => {
       if want && !menu.disabled {
         show(id)

@@ -23,7 +23,7 @@ priv struct MenuDecl {
 /// opened it. Opening moves focus into the level and closing gives it back.
 ///
 /// Up and Down move the active row and Home and End jump to the ends, skipping separators and
-/// disabled rows; an ASCII letter or digit moves to the next row that starts with it; Return runs the active row or opens its submenu; Right opens the active row's
+/// disabled rows; typing finds the next matching label; Return runs the active row or opens its submenu; Right opens the active row's
 /// submenu and Left closes a submenu. Escape (or the primary modifier with `.`) closes the
 /// topmost level only, a press outside every level closes them all, and a press on a row of a
 /// lower level acts on that row. A disabled row is drawn as one and takes no pointer or AX Press.
@@ -367,46 +367,25 @@ fn Ui::menu_panel(
   } else if on_edge is Some(f) {
     keys.push((chord(@engine.vk_left), () => f(-1)))
   }
-  let type_ahead = () => {
-    let chords = items(menu_id).map(item => {
-      if menu_selectable(item) {
-        first_letter_chord(item.label)
-      } else {
-        0U
-      }
-    })
-    let out : Array[(UInt32, () -> Unit)] = []
-    for chord in chords {
-      if chord != 0U && !out.iter().any(k => k.0 == chord) {
-        out.push(
-          (
-            chord,
-            () => {
-              let cur = menu_effective(
-                model.peek(),
-                d,
-                menu_id,
-                chords.length(),
-              )
-              let next = type_ahead_next(chords, cur, chord)
-              if next >= 0 {
-                dispatch(SetActive(d, next))
-              }
-            },
-          ),
-        )
-      }
-    }
-    out
-  }
   let repeats = [
     chord(@engine.vk_up),
     chord(@engine.vk_down),
     chord(@engine.vk_page_up),
     chord(@engine.vk_page_down),
   ]
-  self.driver.on_keys(panel, () => [..keys, ..type_ahead()], repeat=c => {
-    repeats.contains(c)
+  self.driver.on_keys(panel, () => keys, repeat=c => repeats.contains(c))
+  |> ignore
+  let find = TypeAhead::new()
+  self.driver.on_typed(panel, text => {
+    let rows = items(menu_id)
+    find.find(
+      self.driver.frame_ms(),
+      text,
+      rows.length(),
+      menu_effective(model.peek(), d, menu_id, rows.length()),
+      i => if menu_selectable(rows[i]) { rows[i].label } else { "" },
+      i => dispatch(SetActive(d, i)),
+    )
   })
   |> ignore
   @signal.for_each_in(

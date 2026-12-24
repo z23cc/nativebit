@@ -324,6 +324,9 @@ fn SignalWebDriver::push_key_to(
     repeat: phase == 2,
     ime_session: 0U,
   }
+  if self.clock is Some(now) {
+    driver.set_frame_time_ns(@web.frame_time(now()))
+  }
   let tier = driver.push_key(ev, target?)
   match tier {
     L0 => 0

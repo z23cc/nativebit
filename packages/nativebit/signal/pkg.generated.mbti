@@ -795,6 +795,7 @@ pub fn SceneDriver::on_reveal(Self, NodeHandle, (@nativebit.Rect) -> @nativebit.
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
 pub fn SceneDriver::on_submit_result_ext(Self, @engine.SubmitResult) -> Unit
+pub fn SceneDriver::on_typed(Self, NodeHandle, (String) -> Bool) -> Bool
 pub fn SceneDriver::on_wheel(Self, NodeHandle, (WheelEvent) -> Bool) -> Bool
 pub fn SceneDriver::on_window_closing(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::owns_scope(Self, Scope) -> Bool

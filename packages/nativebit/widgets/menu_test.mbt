@@ -156,3 +156,30 @@ test "a dialog opened from a menu item closes back onto the menu's trigger" {
     assert_false(f.is_focused(other))
   }
 }
+
+///|
+test "a menu finds a longer prefix and ignores unavailable rows" {
+  let f = layered_fx()
+  let model = f.scope.signal(@widgets.MenuModel::closed())
+  let items = (_ : UInt64) => {
+    [
+      @widgets.menu_action(1UL, "Open", 10U),
+      @widgets.menu_action(2UL, "ماء", 11U),
+      @widgets.menu_action(3UL, "مدينة", 12U, disabled=true),
+      @widgets.menu_action(4UL, "مدرسة", 13U),
+    ]
+  }
+  f.ui.button(f.scope, f.root, 50UL, () => "Menu", () => {
+    model.set(@widgets.menu_update(model.peek(), Open(100UL), items).0)
+  })
+  |> ignore
+  let picked = Ref(0U)
+  f.ui.menu(f.scope, model, items, c => picked.val = c, anchor_key=50UL)
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  f.step_key(@engine.vk_return)
+  f.type_char('م')
+  f.type_char('د')
+  f.step_key(@engine.vk_return)
+  assert_eq(picked.val, 13U)
+}

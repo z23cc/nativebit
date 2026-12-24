@@ -577,7 +577,7 @@ fn zoom_repeats(chord : UInt32) -> Bool {
 /// stand-in while another viewport has it. Content that makes only what is in view asks that one.
 ///
 /// AX reads a group named `label` with the scale as its value. A browser app needs a surface host
-/// (`SignalWebEntry::with_surfaces`). Without a
+/// (`SignalWebEntry::with_surfaces`), and `input.captureZoom()` for Ctrl with the wheel. Without a
 /// surface host the content stays at 100 % in the corner.
 pub fn Ui::zoom_pan(
   self : Ui,

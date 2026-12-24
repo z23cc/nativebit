@@ -91,7 +91,7 @@ export function createInput(canvas, send, {
   let active = false;
   let session = 0;
   let disposed = false;
-  let zoomWheel = true;
+  let zoomWheel = false;
   let resetting = false;
   let geometry = null;
   let composition = null;
@@ -757,6 +757,22 @@ export function createInput(canvas, send, {
       if (event.pointerType !== "touch") leave();
     });
     on(target, "wheel", wheel, { passive: false });
+    // Safari reports cumulative scale. Precise wheel zoom uses exp(-dy / 100).
+    let last = 0;
+    for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+      on(target, type, event => {
+        if (!zoomWheel) { last = 0; return; }
+        event.preventDefault();
+        if (type === "gestureend") { last = 0; return; }
+        const scale = event.scale;
+        if (!Number.isFinite(scale) || scale <= 0) return;
+        if (type === "gesturechange" && last && scale !== last) {
+          const [x, y] = point(event, canvas.getBoundingClientRect());
+          push(SCROLL, x, y, 0, -100 * Math.log(scale / last), 1, 0, 0, 2);
+        }
+        last = scale;
+      }, { passive: false });
+    }
   }
   bindPointers(canvas);
 

@@ -490,3 +490,25 @@ test "type ahead previews only while open" {
   f.step_key(@engine.vk_return)
   assert_eq(sel.get(), 34UL)
 }
+
+///|
+test "type ahead uses the typed string rather than the key code" {
+  let f = fx()
+  let sel = f.scope.signal(31UL)
+  let model = f.scope.signal(@widgets.SelectModel::closed())
+  make_select(f, sel, model, options=[
+    @widgets.SelectOption::new(31UL, "abc"),
+    @widgets.SelectOption::new(32UL, "あさ"),
+    @widgets.SelectOption::new(33UL, "あめ"),
+  ])
+  |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  f.step_key(@engine.vk_space)
+  f.driver.push_key(@signal.KeyInput::key(0U, chars="あ")) |> ignore
+  f.driver.push_key(@signal.KeyInput::key(0U, chars="め")) |> ignore
+  assert_eq(model.get().active, 2)
+  assert_eq(sel.get(), 31UL)
+  f.step_key(@engine.vk_return)
+  assert_eq(sel.get(), 33UL)
+}

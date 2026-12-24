@@ -38,7 +38,7 @@
 |---|---|---|
 | Checkbox、Switch、Radio、Segmented | 有 | `checkbox`、`toggle_switch`、`radio_group`、`segmented_control`。复选框 `mixed~` 优先于勾选，切换由应用决定。signal 和 host 的 AxRole 新增 MixedCheckBox，穷举匹配需补分支 |
 | 输入框（Input、Textarea） | 有 | `text_input` 默认支持撤销和重做。对返回的节点调用 `placeholder` 设置占位文字和颜色，`field_colors` 设置光标和选区颜色，`grow_lines` 限制多行输入框的最小和最大行数。到达上限后滚动显示光标，拖选越过边缘会继续滚动 |
-| Select、Combobox | 有 | `select` 展开后按英文或数字首字符循环定位，跳过禁用项，确认才提交。关闭时保留快捷键。与 `combo_box`、`multi_select` 共用 `SelectParts`，支持分组、固定上下栏、前置节点和清空按钮（触发器上按主修饰键 + Backspace）。上下栏可用 Tab 到达，Esc 关闭 |
+| Select、Combobox | 有 | `select` 展开后输入连续字符按前缀定位，跳过禁用项，确认才提交。关闭时保留快捷键。与 `combo_box`、`multi_select` 共用 `SelectParts`，支持分组、固定上下栏、前置节点和清空按钮（触发器上按主修饰键 + Backspace）。上下栏可用 Tab 到达，Esc 关闭 |
 | Slider | 有 | `slider` 和 `range_slider` 支持 `vertical=true`（从下往上，`width_pt` 为轨道长度）、`logarithmic=true`（需 0 < min < max，非法范围禁用）。对数模式 step 是轨道比例，如 1–100 设 0.5 得 1、10、100。回调、读屏文本和最小间距均为实际值 |
 | Date picker | 有 | `date_picker`、`date_range_picker`、`date_time_picker` 均可清空。单日和区间支持应用提供的预设，日期时间按本地钟面值比较，不带时区 |
 | Form | 有 | `FormField` 与校验 |
@@ -72,7 +72,7 @@
 | Toast | 有 | `Ui::toast` 显示一条；`Toasts`、`Ui::toast_stack` 支持堆叠、排队、更新、操作和进度。`folded=true` 折叠旧通知，悬停或获得焦点时展开并暂停计时。没有退场动画 |
 | Hover card | 有 | `Ui::hover_card`，指针停留或获得焦点后显示，可移入内容 |
 | Sheet、Drawer | 有 | `Ui::sheet`，从四边滑出的模态面板。底部可用 `heights` 指定多档高度，支持拖动、键盘和读屏调整 |
-| Menubar、Menu button | 有 | `Ui::menu_bar`、`Ui::menu_button`，窗口内菜单栏，F10 或 Windows 左 Alt 单键进入，再按一次或按 Escape 恢复原焦点。`MenuItem` 为此多了 `checked` 字段：用 `menu_action` 等函数构造的不受影响，直接写记录字面量的要补上它 |
+| Menubar、Menu button | 有 | `Ui::menu_bar`、`Ui::menu_button`，菜单栏和菜单支持连续输入定位，F10 或 Windows 左 Alt 单键进入，再按一次或按 Escape 恢复原焦点。`MenuItem` 为此多了 `checked` 字段：用 `menu_action` 等函数构造的不受影响，直接写记录字面量的要补上它 |
 | Toolbar | 有 | `Ui::toolbar`，`vertical=true` 纵排，`separator_before` 在项目之前分隔，放不下的项目收进菜单；macOS 另有 AppKit 工具栏 |
 | Breadcrumb、Pagination | 有 | `Ui::breadcrumb`、`Ui::pagination`，放不下时中间层级收进菜单，页码改为“3 / 20” |
 | Title bar、Status bar | 有 | `Ui::title_bar` 自动标记拖动区，避开系统按钮和交互控件。统一标题栏在 Windows 绘制窗口按钮，macOS 保留系统按钮。`Ui::status_bar` 提供底部状态栏 |
@@ -84,7 +84,7 @@
 
 | 组件 | 状态 | 说明 |
 |---|---|---|
-| List、Tree | 有 | `list`、`tree`、`tree_view`，均支持虚拟化，树按首字符循环定位可见层级中的可用项，自动滚入视口 |
+| List、Tree | 有 | `list`、`tree`、`tree_view`，均支持虚拟化，树按输入前缀定位可见层级中的可用项，自动滚入视口 |
 | Lazy list | 有 | [虚拟列表](lists.md)支持固定行高、实测行高、分组吸顶、共用页面滚动和定宽横排。滚动停止后可按固定间距或整页对齐 |
 | Split view、Resizable、Dock | 有 | `split_pane` 横向两栏，`panels` 纵横多栏，[Dock](dock.md) 支持四向分组、三边停靠、整组放大、锁定、窄屏抽屉和 v1 布局迁移。拖出窗口需应用提供屏幕原点。 |
 | Responsive | 有 | `responsive_stack`、`adaptive_columns` |
@@ -223,3 +223,7 @@ moon run --target native apps/catalog_mac
 | 网络状态 | 有 | [网络状态](system.md#设备状态)随系统更新，在线不保证服务器可达 |
 | 密钥、字符串存储 | 部分 | [按名存储](system.md#字符串与密钥)，各端支持字符串，密钥仅限桌面 |
 | 取色、分享、快速查看、消息框、响铃 | 未排期 | 按平台能力提供 |
+
+### 键入定位
+
+菜单、菜单栏、展开的选择框和树在获得焦点时用键盘传来的文字匹配名称前缀。可用任意文字，重复同一首字符会跳到下一个匹配项，停顿一秒后重新开始。定位只移动高亮，按回车才确认。行内编辑器仍接收自己的输入。列表不启动输入法会话，也不会弹出候选窗，因此只能匹配键盘直接提供的文字。

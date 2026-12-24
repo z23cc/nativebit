@@ -200,7 +200,7 @@ ui.zoom_pan(
 
 `driver.on_pinch(node, e => ...)` 收到节点内的坐标和本次缩放倍数。最内层接受 `Began` 的节点接收后续 `Changed` 和 `Ended` 或 `Cancelled`。macOS 双指轻点两次会单独发送 `Smart`，在适应窗口和原始大小间切换。Windows 和浏览器用 Ctrl 加滚轮表示捏合，无阶段的每次增量都带开始和结束，连续精细增量保持同一目标。把聊天图片放在 `zoom_pan` 内即可在列表中独立缩放。
 
-Web 使用 `SignalWebEntry::with_surfaces`。画布默认拦截 Ctrl 加滚轮，即使没有处理器也不缩放网页。显式调用 `input.captureZoom(false)` 可交还给浏览器。
+Web 使用 `SignalWebEntry::with_surfaces`。有缩放区域的应用调用 `input.captureZoom()` 接管 Ctrl 加滚轮和 Safari 捏合手势，否则由浏览器缩放整个网页。
 
 ## 图片查看器
 

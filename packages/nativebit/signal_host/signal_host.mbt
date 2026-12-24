@@ -1165,7 +1165,7 @@ fn SignalHost::feed_events(
         |> ignore
       Key(
         _,
-        _,
+        time,
         code,
         mods,
         phase,
@@ -1185,6 +1185,9 @@ fn SignalHost::feed_events(
           !synthetic {
           d.push_alt_release()
         } else if !(phase is Up) {
+          if time != 0UL {
+            d.set_frame_time_ns(time)
+          }
           d.push_host_key(
             self.keys,
             code,

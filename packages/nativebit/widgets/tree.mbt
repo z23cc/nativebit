@@ -495,7 +495,6 @@ pub fn Ui::tree(
             @engine.chord_key(0U, @engine.vk_return),
             () => dispatch(Activate(position())),
           ),
-          ..tree_keys(items(), layout.get(), position, dispatch),
           (@engine.chord_key(0U, @engine.vk_home), () => dispatch(Edge(false))),
           (@engine.chord_key(0U, @engine.vk_end), () => dispatch(Edge(true))),
           (@engine.chord_key(0U, @engine.vk_left), () => dispatch(Left)),
@@ -513,6 +512,7 @@ pub fn Ui::tree(
     },
   )
   |> ignore
+  self.tree_typing(root, items, () => layout.get(), position, dispatch)
   // The visible rows, in order, keyed by item key.
   let visible_keys = () => {
     let its = items()
@@ -725,7 +725,6 @@ pub fn Ui::tree_view(
     () => {
       if enabled() {
         [
-          ..tree_keys(items(), layout.get(), () => active_pos.get(), dispatch),
           (@engine.chord_key(0U, @engine.vk_home), () => dispatch(Edge(false))),
           (@engine.chord_key(0U, @engine.vk_end), () => dispatch(Edge(true))),
           (@engine.chord_key(0U, @engine.vk_left), () => dispatch(Left)),
@@ -738,6 +737,13 @@ pub fn Ui::tree_view(
     repeat=_ => true,
   )
   |> ignore
+  self.tree_typing(
+    list.node(),
+    items,
+    () => layout.get(),
+    () => active_pos.get(),
+    dispatch,
+  )
   self.bind_tree_root(list.node(), label, enabled, @engine.ctrl_virtual_list)
   list
 }
@@ -1051,18 +1057,33 @@ fn Ui::bind_tree_row(
 }
 
 ///|
-fn tree_keys(
-  items : Array[TreeItem],
-  layout : TreeLayout,
+fn Ui::tree_typing(
+  self : Ui,
+  node : @signal.NodeHandle,
+  items : () -> Array[TreeItem],
+  layout : () -> TreeLayout,
   current : () -> Int32,
   dispatch : (TreeEvent) -> Unit,
-) -> Array[(UInt32, () -> Unit)] {
-  let chords = layout.visible.map(i => {
-    if tree_enabled(items, i) {
-      first_letter_chord(items[i].label)
-    } else {
-      0U
-    }
+) -> Unit {
+  let find = TypeAhead::new()
+  self.driver.on_typed(node, text => {
+    let rows = items()
+    let indices = layout().visible
+    find.find(
+      self.driver.frame_ms(),
+      text,
+      indices.length(),
+      current(),
+      i => {
+        let j = indices[i]
+        if tree_enabled(rows, j) {
+          rows[j].label
+        } else {
+          ""
+        }
+      },
+      i => dispatch(SetActive(i)),
+    )
   })
-  choice_keys(chords, current, i => dispatch(SetActive(i)))
+  |> ignore
 }

@@ -726,3 +726,34 @@ test "typing in a row editor leaves tree and tree_view cursors alone" {
     )
   }
 }
+
+///|
+test "one focused tree takes Unicode text, longer prefixes and repeated initials" {
+  let rows = ["Other", "北京", "北城", "北山", "山口", "🦉森林"].mapi((
+      i,
+      s,
+    ) => @widgets.TreeItem::new((i + 1).to_uint64(), s, disabled=i == 2),
+  )
+  let (t, list, _) = make_tree_view(rows)
+  let d = t.f.driver
+  assert_true(d.ime_model() is None)
+  d.set_frame_time(20UL)
+  t.f.type_char('北')
+  t.expect_cursor(list, 1, "北京")
+  d.set_frame_time(150UL)
+  t.f.type_char('山')
+  t.expect_cursor(list, 3, "北山")
+  d.set_frame_time(1700UL)
+  t.f.type_char('北')
+  t.expect_cursor(list, 1, "北京")
+  t.f.type_char('北')
+  t.expect_cursor(list, 3, "北山")
+  d.set_frame_time(3000UL)
+  t.f.type_char('山')
+  t.expect_cursor(list, 4, "山口")
+  t.f.type_char('🦉')
+  t.expect_cursor(list, 5, "🦉森林")
+  d.push_key(@signal.KeyInput::chord(@engine.mod_ctrl, '北')) |> ignore
+  t.expect_cursor(list, 5, "🦉森林")
+  assert_true(d.ime_model() is None)
+}

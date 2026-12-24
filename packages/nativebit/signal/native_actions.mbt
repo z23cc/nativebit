@@ -35,6 +35,7 @@ priv struct Bound[F] {
 
 ///|
 priv struct NativeKeys {
+  mut typed : ((String) -> Bool)?
   scope : Scope
   keys : () -> Array[(UInt32, () -> Unit)]
   repeat : (UInt32) -> Bool
@@ -308,6 +309,24 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
     }
   }
   let keys_bubble = (ev : KeyInput) => {
+    let focus = self.input_focus()
+    if !ev.repeat &&
+      ev.selector == 0U &&
+      (ev.mods & @engine.mod_shift.lnot()) == 0U &&
+      !ev.chars.is_empty() &&
+      ev.chars[0] > 32 &&
+      ev.chars[0] != 127 &&
+      keys.get(pack_id(focus)) is Some(nk) &&
+      nk.typed is Some(f) &&
+      self.native_available(focus, nk.scope) &&
+      self.focused_field() is None {
+      let mut took = false
+      self.invoke_app(() => took = f(ev.chars))
+      if took {
+        self.log.record(L3)
+        return true
+      }
+    }
     let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
     match resolve_keys(chord, ev.repeat) {
       Some((_, _, run)) => run()
@@ -399,7 +418,7 @@ pub fn SceneDriver::on_action(
   self.watch_action(node, () => entry)
   scope.on_cleanup(() => h.click.remove(k))
   if keys is Some(f) {
-    h.keys[k] = { scope, keys: f, repeat, }
+    h.keys[k] = { scope, keys: f, repeat, typed: None, }
     scope.on_cleanup(() => h.keys.remove(k))
   }
   true
@@ -419,7 +438,7 @@ pub fn SceneDriver::on_keys(
   let h = self.native_hook()
   let k = pack_id(node.id())
   let scope = node.scope()
-  h.keys[k] = { scope, keys, repeat, }
+  h.keys[k] = { scope, keys, repeat, typed: None, }
   scope.on_cleanup(() => h.keys.remove(k))
   true
 }
@@ -527,5 +546,21 @@ pub fn SceneDriver::on_ax_set_range(
 ) -> Bool {
   guard self.claim_for_native(node) else { return false }
   self.bind_ax(node, self.native_hook().range, handler)
+  true
+}
+
+///|
+/// Add to an existing key binding. Text while this exact node has focus. Does not
+/// claim an IME session, a field's input, Space or a shortcut.
+pub fn SceneDriver::on_typed(
+  self : SceneDriver,
+  node : NodeHandle,
+  handler : (String) -> Bool,
+) -> Bool {
+  guard self.claim_for_native(node) &&
+    self.native_hook().keys.get(pack_id(node.id())) is Some(keys) else {
+    return false
+  }
+  keys.typed = Some(handler)
   true
 }

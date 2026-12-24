@@ -69,35 +69,6 @@ pub fn menu_separator(id : UInt64) -> MenuItem {
 }
 
 ///|
-/// The unmodified chord a label is typed ahead by, `0` when it does not start with an ASCII
-/// letter or digit: chords know no other characters.
-fn first_letter_chord(label : String) -> UInt32 {
-  guard label.iter().next() is Some(ch) &&
-    (ch is ('a'..<='z') || ch is ('A'..<='Z') || ch is ('0'..<='9')) else {
-    return 0U
-  }
-  @engine.chord_char(0U, ch)
-}
-
-///|
-/// The next index after `from` that answers `chord`, going round once; `-1` for none.
-fn type_ahead_next(
-  chords : Array[UInt32],
-  from : Int32,
-  chord : UInt32,
-) -> Int32 {
-  let n = chords.length()
-  let start = if from < 0 || from >= n { n - 1 } else { from }
-  for i in 1..<=n {
-    let at = (start + i) % n
-    if chords[at] == chord {
-      return at
-    }
-  }
-  -1
-}
-
-///|
 /// One open level: the menu shown, its active row (`-1` for none) and the row of the level
 /// above that opened it (`0` at the root).
 #derive(Eq, Debug)
@@ -414,18 +385,47 @@ pub fn menu_update(
 }
 
 ///|
-fn choice_keys(
-  chords : Array[UInt32],
-  current : () -> Int32,
+/// A prefix belongs to one mounted list, shared by its headings when focus moves.
+priv struct TypeAhead {
+  mut prefix : String
+  mut last : UInt64
+}
+
+///|
+fn TypeAhead::new() -> TypeAhead {
+  { prefix: "", last: 0UL, }
+}
+
+///|
+fn TypeAhead::find(
+  self : TypeAhead,
+  now : UInt64,
+  text : String,
+  n : Int32,
+  from : Int32,
+  label : (Int32) -> String,
   activate : (Int32) -> Unit,
-) -> Array[(UInt32, () -> Unit)] {
-  let keys : Array[(UInt32, () -> Unit)] = []
-  for chord in chords {
-    if chord != 0U && !keys.iter().any(k => k.0 == chord) {
-      keys.push(
-        (chord, () => activate(type_ahead_next(chords, current(), chord))),
-      )
+) -> Bool {
+  let unit = text.to_lower()
+  let longer = now >= self.last &&
+    now - self.last < 1000UL &&
+    !self.prefix.is_empty() &&
+    self.prefix != unit
+  self.last = now
+  let prefix = if longer { self.prefix + unit } else { unit }
+  let start = if from < 0 || from >= n { n - 1 } else { from }
+  for pass in 0..<(if longer { 2 } else { 1 }) {
+    let keep = longer && pass == 0
+    let needle = if keep { prefix } else { unit }
+    for step in 0..<n {
+      let i = (start + step + (if keep { 0 } else { 1 })) % n
+      if label(i).to_lower().has_prefix(needle) {
+        self.prefix = needle
+        activate(i)
+        return true
+      }
     }
   }
-  keys
+  self.prefix = ""
+  false
 }

@@ -193,24 +193,7 @@ pub fn Ui::select(
       if !open() {
         return [..keys, ..clearing()]
       }
-      let chords = options.map(o => {
-        if o.disabled {
-          0U
-        } else {
-          first_letter_chord(o.label)
-        }
-      })
-      [
-        ..keys,
-        ..choice_keys(chords, current, i => {
-          model.set_if_changed({
-            open: true,
-            active: i,
-            top: select_window_top(model.peek().top, i, n, rows),
-          })
-          |> ignore
-        }),
-      ]
+      keys
     },
     // Navigation keys may repeat; Return, Space and Esc act once.
     repeat=chord => {
@@ -219,6 +202,27 @@ pub fn Ui::select(
       })
     },
   )
+  |> ignore
+  let find = TypeAhead::new()
+  sc.effect(() => if !open() { find.prefix = "" })
+  self.driver.on_typed(trigger, text => {
+    guard open() else { return false }
+    find.find(
+      self.driver.frame_ms(),
+      text,
+      n,
+      current(),
+      i => if options[i].disabled { "" } else { options[i].label },
+      i => {
+        model.set_if_changed({
+          open: true,
+          active: i,
+          top: select_window_top(model.peek().top, i, n, rows),
+        })
+        |> ignore
+      },
+    )
+  })
   |> ignore
   // AX Expand and Collapse name a state: asking for the one the list is in does nothing.
   self.driver.on_ax_expand(trigger, want => {

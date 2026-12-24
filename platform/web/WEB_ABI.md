@@ -432,9 +432,16 @@ of a pixel, its place `t` along the stops is:
   Before the first and after the last stop, that stop's colour holds.
 - That colour replaces the fill colour of the quad. The stops already include
   `bg` and the opacity of the node. Corners, border and shadow stay as they are.
-- An entry has two to eight stops, exactly two for stripes. Offsets are finite
-  and never fall. A host refuses a packet that breaks any rule here before it
-  draws, and reads nothing beyond `total_bytes`.
+- An entry has two to eight stops. Offsets are finite and never fall. Two stops
+  at one offset are a jump, also when they are the first or the last two.
+- Stripes have exactly two stops, at `0` and `1`: the colour between the lines
+  and the colour of the lines.
+- A host checks every rule before it draws and reads nothing beyond
+  `total_bytes`. It answers `UnsupportedFeature` to a kind `4` entry that breaks
+  one, and to stops that no entry uses. The window then sends the flat box. The
+  answer is not `Retry` or `NeedFull`, because those would bring the same fill
+  again every frame. A wrong header or entry order is answered as for the other
+  kinds.
 - The pixel exactly at the centre of a conic has no angle. Any colour of the
   gradient is right there.
 - A changed stop or number is a changed picture for damage tracking. Canvas

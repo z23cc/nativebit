@@ -1106,14 +1106,14 @@ static int32_t nb_validate_ext_packet(
     } else if (ent.kind == NB_EXT_FILL_QUAD) {
       seen_caps |= NB_CAP_BOX_FILL;
       if (target.tag != NB_CMD_DRAW_QUAD_RANGE || target.w2 != 1U) {
-        return NB_SUBMIT_RETRY;
+        return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }
       NbQuad fq;
       memcpy(&fq, quad_base + (size_t)target.w1 * sizeof(NbQuad), sizeof(NbQuad));
       NbBoxFill fill;
       if (!(fq.w > 0.0f && fq.h > 0.0f) ||
           !nb_read_box_fill(sidecar_bytes, &sh, &ent, next_stop, &fill)) {
-        return NB_SUBMIT_RETRY;
+        return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }
       next_stop += fill.count;
       ci = ent.cmd_ordinal + 1U;
@@ -1136,7 +1136,10 @@ static int32_t nb_validate_ext_packet(
     ci++;
   }
 
-  if (next_stop != sh.stop_count || seen_caps != sh.required_caps) {
+  if (next_stop != sh.stop_count) {
+    return NB_SUBMIT_UNSUPPORTED_FEATURE;
+  }
+  if (seen_caps != sh.required_caps) {
     return NB_SUBMIT_RETRY;
   }
   BOOL uses_icons = (sh.required_caps & NB_CAP_R8_ICON_ATLAS) != 0U;

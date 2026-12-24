@@ -607,7 +607,8 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
         if (tag !== pushClip) return retry;
       } else {
         const q = frame.quads[words[1]];
-        if (tag !== drawQuadRange || words[2] !== 1 || q.w <= 0 || q.h <= 0) return retry;
+        if (tag !== drawQuadRange || words[2] !== 1 || q.w <= 0 || q.h <= 0)
+          return entry.fill ? unsupportedFeature : retry;
       }
     }
     return entryIndex === ext.entries.length ? accepted : retry;

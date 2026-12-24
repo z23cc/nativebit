@@ -96,16 +96,17 @@ export function decodeExt(bytes) {
   check(!short(6) && (!stopCount || caps & 8) && u(24) === bytes.length && bytes.length === table + stopCount * 8,
     "invalid NBEX length or reserved bits");
   let previous = -1, observed = 0, nextStop = 0;
-  // The numbers and stops of a box fill, WEB_ABI.md, "Box fills".
+  // The numbers and stops of a box fill, WEB_ABI.md, "Box fills". A broken one is refused for good.
   function readFill(p, floats) {
     const shape = p[0] & 255, length = p[0] >>> 8, numbers = floats.slice(2, 7), [, a, b, c, d] = numbers;
     check(shape <= 3 && length >= 2 && length <= (shape === 3 ? 2 : 8) && p[1] === nextStop &&
       nextStop + length <= stopCount && !p[7] && !p[8] && !p[9] && (shape === 1 || (!p[5] && !p[6])) &&
-      numbers.every(Number.isFinite) && [a || b, c > 0 && d > 0, true, a > 0 && a <= b][shape], "invalid box fill");
+      numbers.every(Number.isFinite) && [a || b, c > 0 && d > 0, true, a > 0 && a <= b][shape], "invalid box fill", 4);
     const stops = [];
     for (let i = 0; i < length; ++i) {
       const at = table + 8 * nextStop++, offset = f(at);
-      check(Number.isFinite(offset) && (!i || offset >= stops[i - 1][0]), "invalid colour stop");
+      check(shape === 3 ? offset === i : Number.isFinite(offset) && (!i || offset >= stops[i - 1][0]),
+        "invalid colour stop", 4);
       stops.push([offset, u(at + 4)]);
     }
     return { shape, numbers, stops };
@@ -128,7 +129,7 @@ export function decodeExt(bytes) {
     else check(p[0] && (kind !== 3 || (p[1] && !(p[3] & ~0x101))) && p[2] <= 65535 && p.slice(kind === 2 ? 3 : 4).every(v => !v), "invalid extension payload");
     entries.push({ ordinal, kind, p, f:floats });
   }
-  check(nextStop === stopCount, "unused colour stops");
+  check(nextStop === stopCount, "unused colour stops", 4);
   check(observed === caps, "required caps disagree with NBEX entries");
   check(Boolean(caps & 2) === Boolean(u(16)), "invalid icon epoch");
   return { id:u(8), caps, epoch:u(16), entries };

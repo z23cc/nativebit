@@ -1,5 +1,6 @@
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/math",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/host",
   "z23cc/nativebit/signal",

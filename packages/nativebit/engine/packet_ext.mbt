@@ -109,6 +109,9 @@ pub suberror SidecarDecodeError {
   UnknownEntryKind(Int32, UInt32)
   InvalidEntryTarget(Int32, UInt32)
   InvalidEntryPayload(Int32)
+  /// The entry of a box fill that breaks a rule of `box_fill_wire.mbt`, or the number of entries
+  /// when they leave stops of the table over.
+  InvalidFill(Int32)
   RoundedClipDepthExceeded(Int32)
   RequiredCapsMismatch(UInt32, UInt32)
   InvalidIconEpoch(UInt32, UInt32)
@@ -125,6 +128,7 @@ pub fn SidecarDecodeError::to_submit_result(
     UnsupportedVersion(_)
     | UnsupportedCaps(_, _)
     | UnknownEntryKind(_, _)
+    | InvalidFill(_)
     | RoundedClipDepthExceeded(_) => UnsupportedFeature
     _ => Retry
   }
@@ -146,6 +150,7 @@ pub fn SidecarDecodeError::describe(self : SidecarDecodeError) -> String {
     UnknownEntryKind(ei, kind) => "sidecar_unknown_kind(\{ei},\{kind})"
     InvalidEntryTarget(ei, ord) => "sidecar_invalid_target(\{ei},\{ord})"
     InvalidEntryPayload(ei) => "sidecar_invalid_payload(\{ei})"
+    InvalidFill(ei) => "sidecar_invalid_fill(\{ei})"
     RoundedClipDepthExceeded(ei) => "sidecar_rounded_depth_exceeded(\{ei})"
     RequiredCapsMismatch(req, seen) =>
       "sidecar_required_caps_mismatch(\{req},\{seen})"
@@ -166,7 +171,6 @@ struct SidecarEncoder {
   icon_epoch : UInt32
   mut req_caps : UInt32
   entries : Array[SidecarEntry]
-  mut stop_count : Int32
 }
 
 ///|
@@ -174,7 +178,7 @@ pub fn SidecarEncoder::new(
   frame_id : UInt32,
   icon_epoch : UInt32,
 ) -> SidecarEncoder {
-  { frame_id, icon_epoch, req_caps: 0U, entries: [], stop_count: 0, }
+  { frame_id, icon_epoch, req_caps: 0U, entries: [], }
 }
 
 ///|
@@ -247,7 +251,14 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
     return FixedArray::make(0, b'\x00')
   }
   let stops_off = sidecar_header_bytes + count * sidecar_entry_bytes
-  let total_bytes = stops_off + self.stop_count * sidecar_stop_bytes
+  // Counted from what is written below: the writes are unchecked.
+  let mut stop_count = 0
+  for entry in self.entries {
+    if entry is FillQuad(_, _, stops) {
+      stop_count += stops.length()
+    }
+  }
+  let total_bytes = stops_off + stop_count * sidecar_stop_bytes
   let mut next_stop = 0
   let buf = FixedArray::make(total_bytes, b'\x00')
   let icon_ep = if (self.req_caps & host_cap_r8_icon_atlas) != 0U {
@@ -263,7 +274,7 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
   buf.unsafe_write_uint32_le(16, icon_ep)
   buf.unsafe_write_uint32_le(20, count.reinterpret_as_uint())
   buf.unsafe_write_uint32_le(24, total_bytes.reinterpret_as_uint())
-  buf.unsafe_write_uint32_le(28, self.stop_count.reinterpret_as_uint())
+  buf.unsafe_write_uint32_le(28, stop_count.reinterpret_as_uint())
 
   for i = 0; i < count; i = i + 1 {
     let off = sidecar_header_bytes + i * sidecar_entry_bytes
@@ -413,8 +424,8 @@ fn validate_legacy_base_p1a(
         raise BasePacketFailed(InvalidQuadRange(ci, w1, w2))
       }
     } else if tag == 3U {
-      if w7 >> 16 != 0U {
-        raise BasePacketFailed(NonZeroCommandReserved(ci, tag))
+      if !zoom_bits_valid(w7 >> 16) {
+        raise BasePacketFailed(NonZeroCommandReserved(ci, w7 >> 16))
       }
       let ox = Float::reinterpret_from_uint(w4)
       let oy = Float::reinterpret_from_uint(w5)
@@ -658,16 +669,14 @@ pub fn decode_sidecar_ext(
       )
     } else if kind == ext_kind_fill_quad {
       seen_caps = seen_caps | host_cap_box_fill
-      guard base.cmds[ord_i] is DrawQuadRange(first, 1U) else {
-        raise InvalidEntryTarget(ei, ord)
-      }
-      let q = base.quads[first.reinterpret_as_int()]
       let stops_off = sidecar_header_bytes + entry_count_i * sidecar_entry_bytes
-      guard q.w > 0.0 &&
+      guard base.cmds[ord_i] is DrawQuadRange(first, 1U) &&
+        base.quads[first.reinterpret_as_int()] is q &&
+        q.w > 0.0 &&
         q.h > 0.0 &&
         read_fill_entry(sidecar_bytes, off, stops_off, next_stop, stop_count)
         is Some((shape, stops)) else {
-        raise InvalidEntryPayload(ei)
+        raise InvalidFill(ei)
       }
       next_stop = next_stop + stops.length().reinterpret_as_uint()
       ci = ord_i + 1
@@ -692,7 +701,7 @@ pub fn decode_sidecar_ext(
   }
 
   if next_stop != stop_count {
-    raise InvalidLength(slen, total_bytes)
+    raise InvalidFill(entry_count_i)
   }
   if seen_caps != required_caps {
     raise RequiredCapsMismatch(required_caps, seen_caps)

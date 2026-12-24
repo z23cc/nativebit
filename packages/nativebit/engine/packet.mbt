@@ -463,6 +463,12 @@ fn zoom_bits(zoom : Double) -> UInt32 {
 }
 
 ///|
+/// Whether `bits` can be the zoom of a shape: what `zoom_bits` gives and the hosts accept.
+fn zoom_bits_valid(bits : UInt32) -> Bool {
+  bits == 0U || (bits >= 0x400U && bits < 0x7C00U)
+}
+
+///|
 /// The scale hosts draw a shape at when `PacketEncoder::push_shape` is asked for `zoom`: the
 /// nearest one a packet can hold. Boxes that line up with zoomed text are scaled by this value.
 pub fn shape_zoom(zoom : Double) -> Double {
@@ -842,7 +848,7 @@ pub fn decode_packet(
         let color = @nb.Color(pkt_read_u32_le(bytes, off + 24))
         let op_u16 = pkt_read_u16_le(bytes, off + 28)
         let zoom = pkt_read_u16_le(bytes, off + 30)
-        if zoom != 0U && (zoom < 0x400U || zoom >= 0x7C00U) {
+        if !zoom_bits_valid(zoom) {
           raise NonZeroCommandReserved(ci, zoom)
         }
         cmds.push(

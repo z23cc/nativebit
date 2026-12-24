@@ -39,8 +39,13 @@ function addStops(gradient, stops, low, high) {
   add(low, low > stops[0][0] ? colorAt(stops, low) : straight(stops[0][1]));
   for (let i = 1; i < stops.length; ++i) {
     const [a, first] = stops[i - 1], [b, last] = stops[i];
-    if (b < low || a > high || a === b) continue;
+    if (b < low || a > high) continue;
     let from = straight(first), to = straight(last);
+    if (a === b) {
+      add(a, from);
+      add(b, to);
+      continue;
+    }
     // A clear end has no colour of its own.
     if (!from[3]) from = [...to.slice(0, 3), 0];
     if (!to[3]) to = [...from.slice(0, 3), 0];
@@ -59,11 +64,19 @@ function colorAt(stops, t) {
   return mix(straight(from), straight(to), (t - a) / (b - a));
 }
 
-// A range a canvas gradient can have: one with a length, so a lone edge keeps both its sides.
-const range = (low, high) => high > low ? [low, high] : [low, low + 1];
+// The places a canvas gradient runs between, none before `least`. It has to have a length. A jump
+// at either end gets room beyond it, because WebKit colours what lies before a jump at the very
+// start with the far side of it.
+function range(stops, least = -Infinity) {
+  const [[first], [second]] = stops, [[before], [last]] = stops.slice(-2);
+  const room = last - first || 1;
+  const low = Math.max(least, first === second ? first - room : first);
+  const high = Math.max(least, before === last ? last + room : last);
+  return high > low ? [low, high] : [low, low + 1];
+}
 
 function linear(ctx, cx, cy, [f0, gx, gy], stops) {
-  const [low, high] = range(stops[0][0], stops.at(-1)[0]);
+  const [low, high] = range(stops);
   const square = gx * gx + gy * gy;
   const [a, b] = [low, high].map(t => (t - f0) / square);
   const gradient = ctx.createLinearGradient(cx + a * gx, cy + a * gy, cx + b * gx, cy + b * gy);
@@ -72,7 +85,7 @@ function linear(ctx, cx, cy, [f0, gx, gy], stops) {
 }
 
 function radial(ctx, cx, cy, [f0, x, y, kx, ky], stops) {
-  const [low, high] = range(Math.max(f0, stops[0][0]), Math.max(f0, stops.at(-1)[0]));
+  const [low, high] = range(stops, f0);
   // Canvas radii are circles, so an ellipse is a circle under a transform.
   const round = kx === ky, k = round ? kx : 1;
   const [ox, oy] = round ? [cx + x, cy + y] : [0, 0];

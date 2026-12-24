@@ -516,6 +516,22 @@ static void test_box_fill(int64_t target, NbMetalDamage *damage) {
   CHECK(!nb_read_box_fill(bytes, &side.header, &side.entry, 0U, &fill));
   side.stops[1].offset = 1.0f;
 
+  // Stripes have their stops at 0 and 1 and nowhere else.
+  NbSidecarEntry stripes = side.entry;
+  const float lines[] = {0.0f, 3.0f, 8.0f};
+  stripes.p[0] = NB_FILL_STRIPES | (2U << 8);
+  memcpy(stripes.p + 2, lines, sizeof(lines));
+  CHECK(nb_read_box_fill(bytes, &side.header, &stripes, 0U, &fill));
+  const float places[][2] = {{0.0f, 0.5f}, {0.0f, 2.0f}, {-1.0f, 1.0f}, {0.5f, 1.0f}};
+  for (size_t i = 0; i < sizeof(places) / sizeof(places[0]); ++i) {
+    side.stops[0].offset = places[i][0];
+    side.stops[1].offset = places[i][1];
+    CHECK(!nb_read_box_fill(bytes, &side.header, &stripes, 0U, &fill));
+    CHECK(nb_read_box_fill(bytes, &side.header, &side.entry, 0U, &fill));
+  }
+  side.stops[0].offset = 0.0f;
+  side.stops[1].offset = 1.0f;
+
   NbTestFrame frame = {0};
   frame_add_quad(&frame, 0, 0, 32, 32, 0U);
   NSData *base = frame_encode(&frame, 110U, 0xFFFFFFFFU);

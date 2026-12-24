@@ -209,6 +209,61 @@ void test_png(int64_t target) {
   CHECK(saved == 1 && read == signature.size() && signature == png);
 }
 
+std::vector<uint8_t> fill_sidecar(const NbSidecarEntry &entry,
+                                  const std::vector<NbSidecarStop> &stops) {
+  auto extra = sidecar(NB_CAP_BOX_FILL, 0, {entry});
+  for (const auto &stop : stops) {
+    append(extra, stop);
+  }
+  NbSidecarHeader header{};
+  std::memcpy(&header, extra.data(), sizeof(header));
+  header.stop_count = static_cast<uint32_t>(stops.size());
+  header.total_bytes = static_cast<uint32_t>(extra.size());
+  std::memcpy(extra.data(), &header, sizeof(header));
+  return extra;
+}
+
+// Two stops at one place are a jump, alone, first or last. The same list is in
+// `metal_tests/box_fill_wbtest.mbt` and `bench/web/render.mjs`.
+void test_fill_jumps(int64_t target) {
+  const auto base = base_packet(0xffffffffU, {draw_quads(0)}, {quad(8, 8, 32, 32, 0)});
+  const uint32_t red = rgba(255, 0, 0), green = rgba(0, 255, 0), blue = rgba(0, 0, 255);
+  const std::vector<NbSidecarStop> jumps[] = {
+      {{0.5f, red}, {0.5f, blue}},
+      {{0.5f, red}, {0.5f, blue}, {1.0f, green}},
+      {{0.0f, green}, {0.5f, red}, {0.5f, blue}},
+  };
+  const NbSidecarEntry shapes[] = {
+      {0, NB_EXT_FILL_QUAD, {NB_FILL_LINEAR, 0, bits(0.5f), bits(1.0f / 32)}},
+      {0, NB_EXT_FILL_QUAD, {NB_FILL_RADIAL, 0, 0, 0, 0, bits(1.0f / 16), bits(1.0f / 16)}},
+      {0, NB_EXT_FILL_QUAD, {NB_FILL_CONIC, 0, 0}},
+  };
+  const int points[][2] = {{2, 9}, {14, 9}, {17, 9}, {29, 9}, {20, 22}, {11, 22}};
+  for (auto entry : shapes) {
+    const uint32_t shape = entry.p[0];
+    for (int n = 0; n < 3; ++n) {
+      entry.p[0] = shape | static_cast<uint32_t>(jumps[n].size()) << 8U;
+      CHECK(submit(target, base, fill_sidecar(entry, jumps[n])) == NB_SUBMIT_ACCEPTED);
+      for (const auto &point : points) {
+        const double dx = point[0] - 15.5, dy = point[1] - 15.5;
+        double t = 0.5 + dx / 32;
+        if (shape == NB_FILL_RADIAL) {
+          t = std::hypot(dx, dy) / 16;
+        } else if (shape == NB_FILL_CONIC) {
+          t = std::atan2(dx, -dy) / (2 * std::acos(-1.0));
+          t -= std::floor(t);
+        }
+        const auto byte = [](double v) {
+          return static_cast<uint32_t>(std::round(255 * std::clamp(v, 0.0, 1.0)));
+        };
+        const uint32_t after = n == 1 ? rgba(0, byte(2 * t - 1), byte(2 - 2 * t)) : blue;
+        const uint32_t before = n == 2 ? rgba(byte(2 * t), byte(1 - 2 * t), 0) : red;
+        pixel(target, 8 + point[0], 8 + point[1], t >= 0.5 ? after : before);
+      }
+    }
+  }
+}
+
 void test_box_fill(int64_t target) {
   const auto base = base_packet(0xffffffffU, {draw_quads(0)}, {quad(8, 8, 32, 32, 0, 10)});
   const NbSidecarEntry entries[] = {
@@ -219,14 +274,7 @@ void test_box_fill(int64_t target) {
       {0, NB_EXT_FILL_QUAD, {0x200U | NB_FILL_STRIPES, 0, 0, bits(3), bits(8)}},
   };
   for (const auto &entry : entries) {
-    auto extra = sidecar(NB_CAP_BOX_FILL, 0, {entry});
-    append(extra, NbSidecarStop{0.0f, rgba(255, 0, 0)});
-    append(extra, NbSidecarStop{1.0f, rgba(0, 0, 255)});
-    NbSidecarHeader header{};
-    std::memcpy(&header, extra.data(), sizeof(header));
-    header.stop_count = 2;
-    header.total_bytes = static_cast<uint32_t>(extra.size());
-    std::memcpy(extra.data(), &header, sizeof(header));
+    auto extra = fill_sidecar(entry, {{0.0f, rgba(255, 0, 0)}, {1.0f, rgba(0, 0, 255)}});
     CHECK(submit(target, base, extra) == NB_SUBMIT_ACCEPTED);
     pixel(target, 8, 8, 0xffffffffU);
     for (int x : {14, 17, 23, 30, 33}) {
@@ -256,15 +304,32 @@ void test_box_fill(int64_t target) {
                                  static_cast<uint32_t>(std::round(255 * t))));
       }
     }
-    const uint32_t bad_words[][2] = {
-        {12, 0}, {24, 95}, {28, 3}, {32, 1}, {40, 0x204}, {40, 0x100}, {44, 1},
-        {48, 0x7fc00000U}, {52, 0x7f800000U}, {68, 1}, {80, 0x7fc00000U}, {88, bits(-1)},
-    };
-    for (const auto &change : bad_words) {
+    // The header and the order of the entries answer as for every kind, a broken fill for good.
+    const auto refused = [&](uint32_t at, uint32_t word, int32_t answer) {
       auto invalid = extra;
-      std::memcpy(invalid.data() + change[0], &change[1], sizeof(uint32_t));
-      CHECK(submit(target, base, invalid) == NB_SUBMIT_RETRY);
+      std::memcpy(invalid.data() + at, &word, sizeof(word));
+      CHECK(submit(target, base, invalid) == answer);
+    };
+    const uint32_t bad_header[][2] = {{12, 0}, {24, 95}, {28, 3}, {32, 1}};
+    for (const auto &change : bad_header) {
+      refused(change[0], change[1], NB_SUBMIT_RETRY);
     }
+    const uint32_t bad_fill[][2] = {
+        {40, 0x204}, {40, 0x100}, {44, 1}, {48, 0x7fc00000U}, {52, 0x7f800000U},
+        {68, 1}, {80, 0x7fc00000U}, {88, bits(-1)},
+    };
+    for (const auto &change : bad_fill) {
+      refused(change[0], change[1], NB_SUBMIT_UNSUPPORTED_FEATURE);
+    }
+    if ((entry.p[0] & 255U) == NB_FILL_STRIPES) {
+      refused(80, bits(-1), NB_SUBMIT_UNSUPPORTED_FEATURE);
+      refused(80, bits(0.5f), NB_SUBMIT_UNSUPPORTED_FEATURE);
+      refused(88, bits(0.5f), NB_SUBMIT_UNSUPPORTED_FEATURE);
+      refused(88, bits(2), NB_SUBMIT_UNSUPPORTED_FEATURE);
+    }
+    CHECK(submit(target, base,
+                 fill_sidecar(entry, {{0.0f, 0}, {1.0f, 0}, {1.0f, 0}})) ==
+          NB_SUBMIT_UNSUPPORTED_FEATURE);
     extra.pop_back();
     CHECK(submit(target, base, extra) == NB_SUBMIT_RETRY);
   }
@@ -1029,6 +1094,7 @@ int main() {
   test_nbfp(target);
   test_png(target);
   test_box_fill(target);
+  test_fill_jumps(target);
   test_icon(app, target);
   uint32_t surface[2]{};
   test_surface(app, target, surface);

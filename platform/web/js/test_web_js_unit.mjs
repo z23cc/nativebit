@@ -595,16 +595,19 @@ function testBoxFill() {
       stops: [[0, red], [1, blue]] });
     return entries[0].fill;
   });
-  const reject = bytes => assert.throws(() => decodeExt(bytes), RangeError);
-  const badWord = (source, at, word) => {
+  // A broken fill is refused for good: the window sends the flat box instead of the same bytes.
+  const reject = (bytes, submitResult = 4) =>
+    assert.throws(() => decodeExt(bytes), { name: "RangeError", submitResult });
+  const badWord = (source, at, word, submitResult) => {
     const bytes = source.slice();
     new DataView(bytes.buffer).setUint32(at, word, true);
-    reject(bytes);
+    reject(bytes, submitResult);
   };
   const linear = side(0, cases[0]);
-  for (let n = 0; n < linear.length; ++n) reject(linear.subarray(0, n));
+  for (let n = 0; n < linear.length; ++n) reject(linear.subarray(0, n), 2);
+  for (const [at, word] of [[12, 0], [24, 95], [24, 97], [28, 0], [28, 3], [28, 0xffffffff]])
+    badWord(linear, at, word, 2);
   for (const [at, word] of [
-    [12, 0], [24, 95], [24, 97], [28, 0], [28, 3], [28, 0xffffffff],
     [40, 0x204], [44, 1], [44, 3], [52, 0], [60, 1], [64, 1],
     [68, 1], [72, 1], [76, 1], [88, 0xbf800000],
   ]) badWord(linear, at, word);
@@ -618,10 +621,12 @@ function testBoxFill() {
   reject(side(3, cases[3], 3));
   reject(side(3, [0, 7, 6]));
   reject(side(3, [0, 0, 6]));
+  for (const [at, word] of [[80, 0x80000001], [80, 0x3f000000], [88, 0x3f000000], [88, 0x40000000]])
+    badWord(side(3, cases[3]), at, word);
   const empty = packet(32, "NBEX");
   empty.u32(24, 32);
   empty.u32(12, 8);
-  reject(empty.bytes);
+  reject(empty.bytes, 2);
 
   withTextCanvas(() => {
     const ctx = new OffscreenCanvas(64, 64).getContext("2d");

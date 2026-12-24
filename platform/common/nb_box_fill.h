@@ -31,7 +31,9 @@ static inline uint64_t nb_sidecar_expected_bytes(const NbSidecarHeader *header) 
          (uint64_t)header->stop_count * (uint64_t)sizeof(NbSidecarStop);
 }
 
-// Fills `out` and returns 1, or returns 0 when the entry breaks a rule. `sidecar` is as long as
+// Fills `out` and returns 1, or returns 0 when the entry breaks a rule. The host then answers
+// NB_SUBMIT_UNSUPPORTED_FEATURE, never NB_SUBMIT_RETRY: the window would send the same bytes again
+// for ever, and so it sends the flat box instead. `sidecar` is as long as
 // `nb_sidecar_expected_bytes` says, and `first_stop` is what the entries before this one used.
 static inline int nb_read_box_fill(const uint8_t *sidecar, const NbSidecarHeader *header,
                                    const NbSidecarEntry *entry, uint32_t first_stop,
@@ -68,7 +70,8 @@ static inline int nb_read_box_fill(const uint8_t *sidecar, const NbSidecarHeader
     float alpha;
     int c;
     memcpy(&stop, stops + (size_t)i * sizeof(NbSidecarStop), sizeof(stop));
-    if (!isfinite(stop.offset) || (i > 0U && stop.offset < out->offsets[i - 1U])) {
+    if (!isfinite(stop.offset) || (i > 0U && stop.offset < out->offsets[i - 1U]) ||
+        (shape == NB_FILL_STRIPES && stop.offset != (float)i)) {
       return 0;
     }
     out->offsets[i] = stop.offset;

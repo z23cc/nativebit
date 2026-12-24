@@ -561,13 +561,13 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
     case NB_EXT_FILL_QUAD: {
       caps |= NB_CAP_BOX_FILL;
       if (cmd.tag != NB_CMD_DRAW_QUAD_RANGE || cmd.w2 != 1) {
-        return NB_SUBMIT_RETRY;
+        return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }
       const auto q = record<NbQuad>(packet.quads, cmd.w1);
       NbBoxFill fill;
       if (q.w <= 0.0f || q.h <= 0.0f ||
           nb_read_box_fill(packet.extra, &packet.sidecar, &entry, next_stop, &fill) == 0) {
-        return NB_SUBMIT_RETRY;
+        return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }
       next_stop += fill.count;
       break;
@@ -582,10 +582,14 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
       }
     }
   }
+  if (next_quad != h.quad_count || entry_index != count) {
+    return NB_SUBMIT_RETRY;
+  }
+  if (next_stop != packet.sidecar.stop_count) {
+    return NB_SUBMIT_UNSUPPORTED_FEATURE;
+  }
   const bool icons = (caps & NB_CAP_R8_ICON_ATLAS) != 0;
-  return next_quad == h.quad_count && entry_index == count &&
-                 next_stop == packet.sidecar.stop_count &&
-                 caps == packet.sidecar.required_caps && icons == (packet.sidecar.icon_epoch != 0)
+  return caps == packet.sidecar.required_caps && icons == (packet.sidecar.icon_epoch != 0)
              ? NB_SUBMIT_ACCEPTED
              : NB_SUBMIT_RETRY;
 }

@@ -471,6 +471,7 @@ pub suberror SidecarDecodeError {
   UnknownEntryKind(Int32, UInt32)
   InvalidEntryTarget(Int32, UInt32)
   InvalidEntryPayload(Int32)
+  InvalidFill(Int32)
   RoundedClipDepthExceeded(Int32)
   RequiredCapsMismatch(UInt32, UInt32)
   InvalidIconEpoch(UInt32, UInt32)
@@ -1562,7 +1563,6 @@ type SidecarEncoder
 pub fn SidecarEncoder::finish(Self) -> FixedArray[Byte]
 pub fn SidecarEncoder::is_empty(Self) -> Bool
 pub fn SidecarEncoder::new(UInt32, UInt32) -> Self
-pub fn SidecarEncoder::push_fill_quad(Self, UInt32, FillShape, Array[(Float, @nativebit.Color)]) -> Unit
 pub fn SidecarEncoder::push_icon_quad(Self, UInt32, UInt32, @nativebit.Color, UInt32) -> Unit
 pub fn SidecarEncoder::push_rounded_clip(Self, UInt32, Float, Float, Float, Float, Float, Float, Float, Float) -> Unit
 pub fn SidecarEncoder::push_surface_quad(Self, UInt32, UInt32, UInt32, UInt32, SurfaceFit, straight_alpha? : Bool) -> Unit

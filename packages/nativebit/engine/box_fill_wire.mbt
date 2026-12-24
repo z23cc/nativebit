@@ -16,8 +16,10 @@
 ///   it always had, and a decoder that knows fills reads it the same.
 /// - The entries use the table in order and use it up: `first_stop` is the number of stops used
 ///   so far, and after the last entry that is `stop_count`. No entry can point outside it.
-/// - An entry has 2 to 8 stops, exactly 2 for stripes. Offsets are finite and never fall. Numbers
-///   a shape does not use are zero.
+/// - An entry has 2 to 8 stops. Offsets are finite and never fall. Stripes have exactly 2, at 0 and
+///   1: what lies between the lines and the lines. Numbers a shape does not use are zero.
+/// - A fill that breaks a rule is `UnsupportedFeature`, not `Retry`: the bytes would be sent again
+///   for ever. The window sends the flat box instead.
 /// - With `p` the distance of a pixel centre from the centre of the quad, in physical px, `t` is
 ///   - linear:  `f0 + p.x * f1 + p.y * f2`, with `f1` or `f2` not zero
 ///   - radial:  `f0 + length((p - (f1, f2)) * (f3, f4))`, with `f3` and `f4` above zero
@@ -71,16 +73,15 @@ fn FillShape::is_valid(self : FillShape) -> Bool {
 
 ///|
 /// Adds the fill of the isolated quad at `cmd_ordinal`. `shape` is valid and `stops` are two to
-/// eight in order.
-pub fn SidecarEncoder::push_fill_quad(
+/// eight in order. They are copied, so nothing outside can change them before `finish`.
+fn SidecarEncoder::push_fill_quad(
   self : SidecarEncoder,
   cmd_ordinal : UInt32,
   shape : FillShape,
   stops : Array[(Float, @nb.Color)],
 ) -> Unit {
   self.req_caps = self.req_caps | host_cap_box_fill
-  self.stop_count += stops.length()
-  self.entries.push(FillQuad(cmd_ordinal, shape, stops))
+  self.entries.push(FillQuad(cmd_ordinal, shape, stops.copy()))
 }
 
 ///|
@@ -149,7 +150,9 @@ fn read_fill_entry(
     let at = stops_off +
       (first_stop.reinterpret_as_int() + i) * sidecar_stop_bytes
     let offset = Float::reinterpret_from_uint(pkt_read_u32_le(bytes, at))
-    guard is_finite_f32(offset) && (i == 0 || offset >= stops[i - 1].0) else {
+    guard is_finite_f32(offset) &&
+      (i == 0 || offset >= stops[i - 1].0) &&
+      (tag != fill_stripes || offset == Float::from_int(i)) else {
       return None
     }
     stops.push((offset, @nb.Color(pkt_read_u32_le(bytes, at + 4))))

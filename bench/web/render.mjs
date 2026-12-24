@@ -200,10 +200,11 @@ export async function checkRender(scale) {
   box[10] = bits(3);
   const pair = encodeFrame([drawFixed, [2, 1, 1]], [box, fixed], { width: 96, height: 72 });
   const float = v => new Uint32Array(new Float32Array([v]).buffer)[0];
-  const fillPacket = (shape, numbers) => {
-    const words = new Uint32Array(24);
-    words.set([0x5845424e, 1, 1, 8, 0, 1, 96, 2, 0, 4, 0x200 | shape, 0, ...numbers.map(float)]);
-    words.set([0, red, float(1), blue], 20);
+  const fillPacket = (shape, numbers, stops = [[0, red], [1, blue]]) => {
+    const words = new Uint32Array(20 + 2 * stops.length);
+    words.set([0x5845424e, 1, 1, 8, 0, 1, words.byteLength, stops.length, 0, 4,
+      stops.length << 8 | shape, 0, ...numbers.map(float)]);
+    words.set(stops.flatMap(([offset, color]) => [float(offset), color]), 20);
     return words;
   };
   const colors = () => new Uint32Array(read(fillCanvas).buffer);
@@ -239,7 +240,36 @@ export async function checkRender(scale) {
       });
     }
   }
+  // Two stops at one place are a jump, alone, first or last. The same list is in
+  // `metal_tests/box_fill_wbtest.mbt` and `test_win_render_dwrite.cpp`.
+  const jumps = [
+    [[0.5, red], [0.5, blue]],
+    [[0.5, red], [0.5, blue], [1, green]],
+    [[0, green], [0.5, red], [0.5, blue]],
+  ];
+  const jumpShapes = [
+    [[0.5, 1 / (32 * scale), 0], x => 0.5 + x / (32 * scale)],
+    [[0, 0, 0, 1 / (16 * scale), 1 / (16 * scale)], (x, y) => Math.hypot(x, y) / (16 * scale)],
+    [[0, 0, 0], (x, y) => (1 + Math.atan2(x, -y) / (2 * Math.PI)) % 1],
+  ];
+  const wrong = [];
+  for (const [shape, [numbers, position]] of jumpShapes.entries()) for (const [n, stops] of jumps.entries()) {
+    check(submit(painter, pair, fillPacket(shape, numbers, stops)) === 0, "jump submit");
+    const image = colors();
+    for (const [dx, dy] of [[-10, -7], [-2, -7], [2, -7], [10, -7], [5, 6], [-5, 6]]) {
+      const x = (24 + dx) * scale, y = (24 + dy) * scale;
+      const t = position(dx * scale + 0.5, dy * scale + 0.5);
+      const share = Math.min(1, Math.max(0, 2 * t - 1)), rest = Math.min(1, 2 * t);
+      const want = t >= 0.5 ? (n === 1 ? [0, share, 1 - share] : [0, 0, 1])
+        : n === 2 ? [rest, 1 - rest, 0] : [1, 0, 0];
+      const got = want.map((_, c) => image[index(x, y)] >>> (8 * c) & 255);
+      if (want.some((v, c) => Math.abs(got[c] - 255 * v) > 2.5))
+        wrong.push(`shape ${shape} jump ${n} at ${t.toFixed(3)}: ${got}`);
+    }
+  }
+  check(!wrong.length, wrong.join("; "));
   const changed = fillPacket(3, cases[3][0]);
+  check(submit(painter, pair, changed) === 0, "stripes submit");
   check(submit(painter, pair, changed) === 0 && fillFrames.damage.last.kind === "unchanged",
     "equal fill table redrew");
   const prior = colors();
@@ -263,10 +293,10 @@ export async function checkRender(scale) {
   missing[8] = 2;
   check(submit(painter, pair, missing) === 1, "accepted missing fill target");
   const multi = encodeFrame([[2, 0, 2]], [box, fixed]);
-  check(submit(painter, multi, changed) === 1, "accepted multi-quad fill target");
+  check(submit(painter, multi, changed) === 4, "multi-quad fill target not refused for good");
   for (const size of [[0, 32], [32, 0]]) {
     const empty = encodeFrame([drawFixed], [quad(8, 8, ...size, blue)]);
-    check(submit(painter, empty, changed) === 1, "accepted empty fill target");
+    check(submit(painter, empty, changed) === 4, "empty fill target not refused for good");
   }
   painter.dispose();
 }

@@ -11,6 +11,9 @@ int32_t nb_video_place(int64_t, uint32_t, uint32_t);
 int32_t nb_video_changed(int64_t, int32_t);
 void nb_video_close(int64_t);
 
+// Ticks of 10 ms. A loaded virtual Mac has taken more than 4 s for one seek.
+enum { kTicks = 3000 };
+
 static double out[8];
 #define CHECK(expr) do { if (!(expr)) { \
   fprintf(stderr, "AVPLAYER_FAIL line=%d %s out=[", __LINE__, #expr); \
@@ -43,7 +46,7 @@ static void fixture(int64_t app, NSString *path, double t, int w, int height, co
   nb_video_control(h, 0, 0, 1);
   nb_video_seek(h, 1, t);
   memset(out, 0, sizeof(out));
-  for (int i = 0; i < 400 && !out[4]; ++i) {
+  for (int i = 0; i < kTicks && !out[4]; ++i) {
     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     if (nb_video_changed(h, 10000)) CHECK(!nb_video_sample(h, out));
   }
@@ -74,7 +77,7 @@ int main(void) {
     CHECK(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, s));
     nb_video_control(h, 1, 0.0, 1.0);
     memset(out, 0, sizeof(out));
-    for (int i = 0; i < 400 && !out[5]; i++) {
+    for (int i = 0; i < kTicks && !out[5]; i++) {
       [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
       CHECK(!nb_video_sample(h,out));
     }
@@ -88,7 +91,7 @@ int main(void) {
     [ticket setValue:slow forKey:@"output"];
     nb_video_seek(h, 1, 1.0);
     nb_video_seek(h, 2, 2.0);
-    for (int i = 0; i < 400; i++) {
+    for (int i = 0; i < kTicks; i++) {
       [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
       if (!nb_video_changed(h, 10000)) continue;
       CHECK(!nb_video_sample(h,out));
@@ -103,7 +106,7 @@ int main(void) {
     nb_video_control(h, 0, 0.0, 1.0);
     for (int n = 1; n <= 3; n++) {
       nb_video_seek(h, n, n < 3 ? 1.0 : 4.0);
-      for (int i = 0; i < 400; i++) {
+      for (int i = 0; i < kTicks; i++) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         if (!nb_video_changed(h, 10000)) continue;
         CHECK(!nb_video_sample(h,out));
@@ -133,7 +136,7 @@ int main(void) {
     CHECK(h);
     nb_video_seek(h, 1, 0.5);
     int error = nb_video_sample(h, out);
-    for (int i = 0; i < 400 && !error; i++) {
+    for (int i = 0; i < kTicks && !error; i++) {
       [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
       if (nb_video_changed(h, 10000)) error = nb_video_sample(h, out);
     }

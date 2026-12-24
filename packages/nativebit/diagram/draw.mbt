@@ -27,6 +27,8 @@ fn Shape::around(self : Shape, w : Double, h : Double) -> (Double, Double) {
 /// The corners of a shape that is not a box.
 fn Shape::corners(self : Shape, b : Box) -> Array[(Double, Double)] {
   let { x, y, w, h, } = b
+  // How far they stand in follows the height, but not that of many lines.
+  let s = h.min(72)
   let six = k => {
     [
       (x + k, y),
@@ -39,16 +41,16 @@ fn Shape::corners(self : Shape, b : Box) -> Array[(Double, Double)] {
   }
   match self {
     Diamond => six(w / 2)
-    Hexagon => six(h / 3)
+    Hexagon => six(s / 3)
     Slanted(a, b, c, d) =>
       [
-        (x + a * h, y),
-        (x + w - b * h, y),
-        (x + w - c * h, y + h),
-        (x + d * h, y + h),
+        (x + a * s, y),
+        (x + w - b * s, y),
+        (x + w - c * s, y + h),
+        (x + d * s, y + h),
       ]
     Flag =>
-      [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x + h / 4, y + h / 2)]
+      [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x + s / 4, y + h / 2)]
     _ => []
   }
 }
@@ -218,14 +220,46 @@ fn Edge::draw(
 }
 
 ///|
+/// Every node with how deep it lies, from the bottom. A subgraph is named before or after what is in
+/// it, and lies below that.
+fn Graph::layers(self : Graph) -> Array[(Int32, Int32)] {
+  let layers = self.nodes.mapi((i, node) => {
+    let mut depth = if node.group { 0 } else { max_depth + 1 }
+    let mut at = node.parent
+    while node.group && at >= 0 {
+      depth += 1
+      at = self.nodes[at].parent
+    }
+    (depth, i)
+  })
+  layers.sort()
+  layers
+}
+
+///|
 fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
   let { nodes, edges, .. } = self
   let shown = edges.filter(e => !(e.pen is Hidden))
+  let said : Array[Array[NodeLink]] = nodes.map(_ => [])
+  for edge in shown {
+    let { from, to, label, start, end, .. } = edge
+    let way : LinkWay = match (start, end) {
+      (Plain, Plain) => Plain
+      (Plain, _) | (_, Plain) => To
+      _ => Both
+    }
+    let add = (at : Int32, other : Int32) => {
+      said[at].push({ node: nodes[other].label, label, way, })
+    }
+    if !(way is To && end is Plain) {
+      add(from, to)
+    }
+    if !(way is To && start is Plain) && (way is To || from != to) {
+      add(to, from)
+    }
+  }
   let texts : Array[Label] = nodes.mapi((i, node) => {
-    let links = shown
-      .filter(e => e.from == i)
-      .map(e => (nodes[e.to].label, e.label))
-    let said = say(Node(node.label, links))
+    let said = say(Node(node.label, said[i]))
     if node.group {
       { text: node.label, size: 12.0, muted: true, width: 320, said, }
     } else {
@@ -244,17 +278,7 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
     })
     texts.length() - 1
   })
-  // A subgraph is named before or after what is in it, and lies below that.
-  let layers = nodes.mapi((i, node) => {
-    let mut depth = if node.group { 0 } else { max_depth + 1 }
-    let mut at = node.parent
-    while node.group && at >= 0 {
-      depth += 1
-      at = nodes[at].parent
-    }
-    (depth, i)
-  })
-  layers.sort()
+  let layers = self.layers()
   let place = (sizes : Array[(Double, Double)]) => {
     let items : Array[Item] = nodes.mapi((i, node) => {
       let { parent, group, flow, shape, .. } = node
@@ -266,7 +290,11 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
       }
       let tip = shape is (Diamond | Circle)
       let pointed = (tip, tip || shape is (Stadium | Hexagon | Flag))
-      let waist = if shape is Diamond { 0.5 } else { 1.0 }
+      let waist = match shape {
+        Diamond => 0.5
+        Circle => 0.87
+        _ => 1.0
+      }
       { parent, group, width, height, flow, pointed, waist, }
     })
     let links : Array[Link] = edges.mapi((i, e) => {
@@ -285,7 +313,7 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
     )
     let middles = boxes.mapi((i, b) => {
       let y = if nodes[i].group {
-        b.y + 7 + sizes[i].1 / 2
+        b.y + title_top + sizes[i].1 / 2
       } else if nodes[i].shape is Cylinder {
         b.y + b.h / 2 + 4
       } else {

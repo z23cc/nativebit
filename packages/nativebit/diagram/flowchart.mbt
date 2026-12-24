@@ -120,7 +120,7 @@ fn read_flowchart(r : Reader) -> Graph raise Refused {
     let blank = is_blank(r.peek())
     match word {
       "style" | "classDef" | "linkStyle" | "class" | "click" if blank => {
-        r.line() |> ignore
+        r.statement() |> ignore
         continue
       }
       "accTitle" | "accDescr" => {
@@ -131,12 +131,12 @@ fn read_flowchart(r : Reader) -> Graph raise Refused {
           continue
         }
         if r.peek() == ':' {
-          r.line() |> ignore
+          r.run(c => c != '\n') |> ignore
           continue
         }
       }
       "direction" if blank =>
-        if flow_of(r.line()) is Some(flow) {
+        if flow_of(r.statement()) is Some(flow) {
           if g.open.last() is Some(group) {
             g.nodes[group].flow = Some(flow)
           }
@@ -175,15 +175,18 @@ fn read_flowchart(r : Reader) -> Graph raise Refused {
   guard g.nodes.iter().filter(n => !n.group).count() <= max_nodes else {
     raise Refused
   }
-  for node in g.nodes {
+  for i, node in g.nodes {
     let mut depth = 0
-    let mut at = node.parent
+    let mut at = if node.group { i } else { node.parent }
     while at >= 0 {
       depth += 1
       at = g.nodes[at].parent
     }
-    guard depth <= max_depth else { raise Refused }
+    guard depth <= max_depth && node.label.length() <= max_label else {
+      raise Refused
+    }
   }
+  guard g.edges.all(e => e.label.length() <= max_label) else { raise Refused }
   // A link from a subgraph to what is in it leads nowhere.
   guard !g.edges.any(e => g.is_within(e.from, e.to) || g.is_within(e.to, e.from)) else {
     raise Refused
@@ -286,14 +289,20 @@ fn Graph::read_group(self : Graph, r : Reader) -> Unit raise Refused {
   r.blanks()
   let mut title = id
   if id == "" || !r.is_done() {
-    if id != "" && (r.take("[") || r.take("(") || r.take("{")) {
-      title = r.label(["]", ")", "}"]).0
+    let pair = [("[", "]"), ("(", ")"), ("{", "}")]
+      .iter()
+      .find_first(p => id != "" && r.take(p.0))
+    if pair is Some((_, closer)) {
+      title = r.label([closer]).0
     } else {
       r.at = start
-      let line = r.line()
+      let line = r.statement()
       title = match line.find("[") {
-        Some(k) if line is [.. inner, ']'] => bare(inner[k + 1:])
-        _ => bare(line)
+        Some(k) => {
+          guard line is [.. inner, ']'] else { raise Refused }
+          bare(inner[k + 1:])
+        }
+        None => bare(line)
       }
       id = if line == "" || title.contains(" ") {
         "subgraph \{self.nodes.length()}"

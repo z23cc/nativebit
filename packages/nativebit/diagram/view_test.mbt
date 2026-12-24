@@ -11,6 +11,7 @@ priv struct Page {
 fn page(
   initial : @widgets.TextSource,
   bounded~ : Bool = false,
+  width~ : Float = 480,
   fence~ : ((@markdown.CodeBlock) -> @widgets.ShowFence?)? = Some(
     @diagram.markdown(),
   ),
@@ -25,6 +26,8 @@ fn page(
   let source = sc.signal(initial)
   let height = if bounded { Some(() => (140.0 : Float)) } else { None }
   let view = ui.text_view(sc, root, 2UL, () => source.get(), fence?, height?)
+  let layout = @engine.LayoutStyle::default().with_w(Pt(width))
+  d.scene().set_layout(view.node.id(), layout) |> ignore
   let shaper = @engine.DeterministicMetricsShaper::new()
   let p : Page = { ui, view, scene: d.scene(), source, shaper, }
   p.frame()
@@ -221,4 +224,80 @@ test "changing theme recolors the diagram without moving its labels" {
     let fills = p.nodes().map(id => p.scene.resolved_paint(id).unwrap().bg)
     assert_true(fills.contains(palette.bg_input))
   }
+}
+
+///|
+test "a link tells both of its nodes which way it leads" {
+  let names = body => {
+    page(Markdown("```mermaid\ngraph TD; \{body}\n```")).names()
+  }
+  for
+    (body, a, b) in [
+      ("A -->|x| B", "A → B: x", "B"),
+      ("A <-->|x| B", "A ↔ B: x", "B ↔ A: x"),
+      ("A --- B", "A – B", "B – A"),
+      ("A <--- B", "A", "B → A"),
+    ] {
+    let all = names(body)
+    assert_true(all.contains(a), msg=a)
+    assert_true(all.contains(b), msg=b)
+    assert_true(all.contains("Flowchart, 2 nodes, 1 links"))
+  }
+}
+
+///|
+test "the size depends on the width alone, whatever was before" {
+  let long = "字".repeat(100)
+  let size = (p : Page) => {
+    let rect = p.scene.window_rect(p.text("\u{fffc}").unwrap()).unwrap()
+    (rect.w, rect.h)
+  }
+  for
+    body in [
+      "A[\{long}]",
+      "A[We need to perform another operation each time]",
+      "subgraph S [\{long}]\nA\nend",
+      "A -->|\{long}| B",
+    ] {
+    let text = "```mermaid\nflowchart TD\n\{body}\n```\n\n```\n" +
+      "row\n".repeat(160) +
+      "```\n\n"
+    let p = page(Growing(text), bounded=true)
+    let scroll = p.view.scroll.unwrap()
+    let mut more = ""
+    for width in [87, 160, 320, 120, 60, 400, 230] {
+      let width = Float::from_int(width)
+      let fresh = size(page(Growing(text), bounded=true, width~))
+      let layout = @engine.LayoutStyle::default().with_w(Pt(width))
+      p.scene.set_layout(p.view.node.id(), layout) |> ignore
+      p.frame()
+      assert_eq(size(p), fresh)
+      more += "a"
+      p.source.set(Growing(text + more))
+      p.frame()
+      assert_eq(size(p), fresh)
+      scroll.set_offset(0, 2600)
+      p.frame()
+      assert_true(p.text("\u{fffc}") is None)
+      scroll.set_offset(0, 0)
+      p.frame()
+      assert_eq(size(p), fresh)
+    }
+  }
+}
+
+///|
+test "the hook is asked once for each block of a text that arrives in pieces" {
+  let text = "> ~~~a\n> one\n> two\n> ~~~\n\n- > ```b\n  > x\n\n    indented\n\n    more\n\n> > ```c\n> > y\n\nend\n"
+  let calls = []
+  let hook = (block : @markdown.CodeBlock) => {
+    calls.push(block.code)
+    None
+  }
+  let p = page(Growing(""), fence=Some(hook))
+  for i in 1..<=text.length() {
+    p.source.set(Growing(text[:i].to_owned()))
+    p.frame()
+  }
+  assert_eq(calls, ["one\ntwo", "x", "y"])
 }

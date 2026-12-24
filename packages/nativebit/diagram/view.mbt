@@ -3,18 +3,46 @@
 pub(all) enum Said {
   /// The whole diagram.
   Flowchart(nodes~ : Int32, links~ : Int32)
-  /// A node, and where its links lead, each with its label or "".
-  Node(String, Array[(String, String)])
+  /// A node, and its links but for those that only lead to it.
+  Node(String, Array[NodeLink])
+}
+
+///|
+/// A link as one of its nodes has it.
+pub(all) struct NodeLink {
+  /// The node at its other end.
+  node : String
+  /// The text at the link, or "".
+  label : String
+  way : LinkWay
+}
+
+///|
+/// Which way a link leads.
+pub(all) enum LinkWay {
+  /// To the other node.
+  To
+  /// To both. The other node has the link, too.
+  Both
+  /// Nowhere: it has no mark at its ends. The other node has it, too.
+  Plain
 }
 
 ///|
 fn in_english(said : Said) -> String {
   match said {
     Flowchart(nodes~, links~) => "Flowchart, \{nodes} nodes, \{links} links"
-    Node(name, []) => name
     Node(name, links) => {
-      let links = links.map(l => if l.1 == "" { l.0 } else { "\{l.0}: \{l.1}" })
-      "\{name} → \{links.join(", ")}"
+      let links = links.map(link => {
+        let { node, label, way, } = link
+        let mark = match way {
+          To => "→"
+          Both => "↔"
+          Plain => "–"
+        }
+        " \{mark} \{node}" + (if label == "" { "" } else { ": \{label}" })
+      })
+      name + links.join(",")
     }
   }
 }
@@ -116,7 +144,8 @@ fn Diagram::show(
   let holder = ui.surface(sc, parent, layout=fixed)
   ui.driver.set_ax_role(holder, Some(Group)) |> ignore
   ui.driver.set_ax_label(holder, self.said) |> ignore
-  let sheet = ui.surface(sc, holder, layout=fixed)
+  // The texts are measured in a width of their own, not in the one that the diagram had before.
+  let sheet = ui.surface(sc, holder, layout=fixed.with_w(Pt(1000)))
   let boxes = self.paints.mapi((i, paint) => {
     let layout = { ..fixed, border_width: 1.0, }
     ui.surface(sc, sheet, layout~, paint=p => paint(p, placed.get().boxes[i]))

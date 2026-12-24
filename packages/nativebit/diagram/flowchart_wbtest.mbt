@@ -92,6 +92,16 @@ test "metadata, styling and actions add no nodes and leave later lines alone" {
 }
 
 ///|
+test "a directive ends at a semicolon outside its quotes" {
+  let text = "graph TD;A-->B;style A fill:red;classDef hot fill:red;class A hot;" +
+    "click A \"x;y\" \"t;u\";linkStyle 0 stroke:red;B-->C"
+  assert_eq(summary(text), "box:A box:B box:C 0->1 1->2")
+  let inner = "graph;subgraph S;direction LR;A;end;subgraph T u;B;end;A-->B"
+  assert_eq(summary(inner), "group:S box:A@0 group:T u box:B@2 1->3")
+  assert_true(refused("graph;A-->B;style A fill:red;C@{ shape: rect }"))
+}
+
+///|
 fn refused(source : String) -> Bool {
   let _ = chart(source) catch { Refused => return true }
   false
@@ -103,6 +113,8 @@ test "bad or incomplete diagrams are refused as a whole" {
   for
     body in [
       "A[foo (bar)]", "A[foo", "subgraph S\nA", "A; end", "A@{ shape: rect }", "subgraph S\nA\nend\nS --> A",
+      "subgraph S [hello)\nA\nend", "subgraph S (hello}\nA\nend", "subgraph S {hello]\nA\nend",
+      "subgraph \"a b\" [c)\nA\nend",
     ] {
     assert_true(refused("graph\n" + body), msg=body)
   }
@@ -116,6 +128,11 @@ test "the last permitted size is accepted and one more is refused" {
   let cases : Array[(String, Int32, (Int32) -> String)] = [
     ("source", 50000, n => "graph;A" + " ".repeat(n - 7)),
     ("label", 1000, n => "graph;A[" + "字".repeat(n) + "]"),
+    ("name", 1000, n => "graph;" + "A".repeat(n)),
+    ("title", 1000, n => "graph\nsubgraph " + "A".repeat(n) + "\nend"),
+    ("words", 1000, n => "graph\nsubgraph A " + "B".repeat(n - 2) + "\nend"),
+    ("link", 1000, n => "graph;A-->|" + "l".repeat(n) + "|B"),
+    ("empty depth", 8, n => "graph\n" + groups(n) + "end\n".repeat(n)),
     ("links", 500, n => "graph;A" + "-->A".repeat(n)),
     ("groups", 200, n => "graph\n" + flat(n)),
     ("depth", 8, n => "graph\n" + groups(n) + "A\n" + "end\n".repeat(n)),

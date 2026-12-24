@@ -13,9 +13,21 @@ pub fn markdown(say? : (Said) -> String) -> (@markdown.CodeBlock) -> ((@widgets.
 // Errors
 
 // Types and methods
+pub(all) enum LinkWay {
+  To
+  Both
+  Plain
+}
+
+pub(all) struct NodeLink {
+  node : String
+  label : String
+  way : LinkWay
+}
+
 pub(all) enum Said {
   Flowchart(nodes~ : Int32, links~ : Int32)
-  Node(String, Array[(String, String)])
+  Node(String, Array[NodeLink])
 }
 
 // Type aliases

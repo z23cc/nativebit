@@ -107,9 +107,15 @@ fn Reader::blanks(self : Reader) -> Unit {
 }
 
 ///|
-/// The rest of the line.
-fn Reader::line(self : Reader) -> String {
-  self.run(c => c != '\n').trim(chars=" \t;").to_owned()
+/// The rest of the statement: to the end of the line, or to a `;` that is not in quotes.
+fn Reader::statement(self : Reader) -> String raise Refused {
+  let mut quoted = false
+  let text = self.run(c => {
+    quoted = quoted != (c == '"')
+    c != '\n' && (quoted || c != ';')
+  })
+  guard !quoted else { raise Refused }
+  text.trim(chars=" \t").to_owned()
 }
 
 ///|
@@ -153,7 +159,7 @@ fn Reader::label(
 
 ///|
 /// A label without the quotes around it.
-fn bare(text : StringView) -> String raise Refused {
+fn bare(text : StringView) -> String {
   match text.trim() {
     ['"', .. inner, '"'] => clean(inner)
     text => clean(text)
@@ -162,9 +168,8 @@ fn bare(text : StringView) -> String raise Refused {
 
 ///|
 /// What a label says: its entities and line breaks as characters, and no styles.
-fn clean(text : StringView) -> String raise Refused {
+fn clean(text : StringView) -> String {
   let mut text = text.trim(chars=" \n\t")
-  guard text.length() <= max_label else { raise Refused }
   let mut is_markdown = false
   if text is ['`', .. inner, '`'] {
     text = inner

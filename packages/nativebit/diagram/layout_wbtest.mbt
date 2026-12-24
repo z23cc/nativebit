@@ -8,14 +8,14 @@ fn border(b : Box, p : (Double, Double)) -> Bool {
 
 ///|
 /// Rectangular nodes with different sizes so misplaced borders are visible.
-fn checked_layout(g : Graph) -> Layout raise {
+fn checked_layout(g : Graph, pointed~ : Bool = false) -> Layout raise {
   let items : Array[Item] = g.nodes.mapi((i, n) => {
     parent: n.parent,
     group: n.group,
     width: 42 + i.to_double(),
     height: 26,
     flow: n.flow,
-    pointed: (false, false),
+    pointed: (pointed, pointed),
     waist: 1,
   })
   let links = g.edges.map(e => {
@@ -79,6 +79,27 @@ test "long links, loops and parallel links stay clear of nodes and take stable p
           ps.all(p => p.1 <= b.y) ||
           ps.all(p => p.1 >= b.y + b.h),
         )
+      }
+    }
+  }
+}
+
+///|
+test "links between the same two nodes have lanes of their own, whichever way they lead" {
+  for
+    body in [
+      "A --> B; B -.-> A", "A --> B; B --> A; A --> B", "B --> C --> A; A --> B; B --> A",
+    ] {
+    let g = chart("graph;" + body)
+    let l = checked_layout(g, pointed=true)
+    for i, a in g.edges {
+      for k in (i + 1)..<g.edges.length() {
+        let b = g.edges[k]
+        let turned = a.from == b.to && a.to == b.from
+        guard turned || (a.from == b.from && a.to == b.to) else { continue }
+        // The middles of two routes are apart, so that one does not hide the other.
+        let middle = (r : Route) => r.curves[r.curves.length() / 2].d.0
+        assert_true((middle(l.routes[i]) - middle(l.routes[k])).abs() > 5)
       }
     }
   }

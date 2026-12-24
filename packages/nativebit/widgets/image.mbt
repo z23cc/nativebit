@@ -98,36 +98,7 @@ pub fn Ui::image(
   })
   fitted = () => fit.size(box(), natural.get())
   let waiting = sc.memo(() => !(status() is Shown(_)))
-  frame.bind_layout(() => {
-    let base = {
-      ..layout,
-      direction: @engine.FlexDirection::Column,
-      align_items: @engine.AlignItems::Start,
-      justify_content: @engine.JustifyContent::Start,
-      overflow: @engine.Overflow::Clip,
-      gap: 0.0,
-      pad_t: 0.0,
-      pad_r: 0.0,
-      pad_b: 0.0,
-      pad_l: 0.0,
-    }
-    let (iw, ih) = natural.get()
-    guard iw > 0.0 && ih > 0.0 else { return base }
-    match (layout.w(), layout.h()) {
-      (Auto, Auto) => {
-        // A greatest width that holds the picture in makes it lower too.
-        let w = if layout.max_w() is Auto || box().0 <= 0.0 {
-          iw
-        } else {
-          box().0.min(iw)
-        }
-        base.with_w(Pt(iw)).with_h(Pt(w * ih / iw))
-      }
-      (_, Auto) => base.with_h(Pt(box().0 * ih / iw))
-      (Auto, _) => base.with_w(Pt(box().1 * iw / ih))
-      _ => base
-    }
-  })
+  bind_picture_layout(frame, layout, box, () => natural.get())
   picture.bind_layout(() => {
     let (bw, bh) = box()
     let (w, h) = fitted()
@@ -159,32 +130,7 @@ pub fn Ui::image(
       radius: @nb.Corners::all(radius),
     })
   })
-  // A placeholder belongs to the state it was built for: loading is one, and
-  // each error another. The key is new each time that changes.
-  let state = sc.memo(() => {
-    match status() {
-      Shown(_) => None
-      Loading(_) => Some(None)
-      Failed(error) => Some(Some(error))
-    }
-  })
-  let mut built = 0UL
-  @signal.for_each_in(
-    sc,
-    frame,
-    () => {
-      guard state.get() is Some(_) else { return [] }
-      built = built + 1UL
-      [built]
-    },
-    (s, _) => {
-      match placeholder {
-        Some(build) => build(s, status())
-        None =>
-          self.image_failed(s, if status() is Failed(_) { alt } else { "" })
-      }
-    },
-  )
+  self.picture_placeholder(sc, frame, status, alt, placeholder)
   if alt != "" {
     driver.set_ax_role(frame, Some(Image)) |> ignore
     driver.set_ax_label(frame, alt) |> ignore
@@ -277,4 +223,80 @@ pub fn Ui::effect(
   self.driver.bind_effect(node, effect, inputs?, fps?, detail?)
   self.name_picture(node, alt)
   node
+}
+
+///|
+fn bind_picture_layout(
+  frame : @signal.NodeHandle,
+  layout : @engine.LayoutStyle,
+  box : () -> (Float, Float),
+  natural : () -> (Float, Float),
+) -> Unit {
+  frame.bind_layout(() => {
+    let base = {
+      ..layout,
+      direction: @engine.FlexDirection::Column,
+      align_items: @engine.AlignItems::Start,
+      justify_content: @engine.JustifyContent::Start,
+      overflow: @engine.Overflow::Clip,
+      gap: 0.0,
+      pad_t: 0.0,
+      pad_r: 0.0,
+      pad_b: 0.0,
+      pad_l: 0.0,
+    }
+    let (iw, ih) = natural()
+    guard iw > 0.0 && ih > 0.0 else { return base }
+    match (layout.w(), layout.h()) {
+      (Auto, Auto) => {
+        // A greatest width that holds the picture in makes it lower too.
+        let w = if layout.max_w() is Auto || box().0 <= 0.0 {
+          iw
+        } else {
+          box().0.min(iw)
+        }
+        base.with_w(Pt(iw)).with_h(Pt(w * ih / iw))
+      }
+      (_, Auto) => base.with_h(Pt(box().0 * ih / iw))
+      (Auto, _) => base.with_w(Pt(box().1 * iw / ih))
+      _ => base
+    }
+  })
+}
+
+///|
+fn Ui::picture_placeholder(
+  self : Ui,
+  sc : @signal.Scope,
+  frame : @signal.NodeHandle,
+  status : () -> @signal.ImageStatus,
+  alt : String,
+  placeholder : ((@signal.Scope, @signal.ImageStatus) -> @signal.NodeHandle)?,
+) -> Unit {
+  // A placeholder belongs to the state it was built for: loading is one, and
+  // each error another. The key is new each time that changes.
+  let state = sc.memo(() => {
+    match status() {
+      Shown(_) => None
+      Loading(_) => Some(None)
+      Failed(error) => Some(Some(error))
+    }
+  })
+  let mut built = 0UL
+  @signal.for_each_in(
+    sc,
+    frame,
+    () => {
+      guard state.get() is Some(_) else { return [] }
+      built = built + 1UL
+      [built]
+    },
+    (s, _) => {
+      match placeholder {
+        Some(build) => build(s, status())
+        None =>
+          self.image_failed(s, if status() is Failed(_) { alt } else { "" })
+      }
+    },
+  )
 }

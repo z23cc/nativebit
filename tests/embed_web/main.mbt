@@ -35,7 +35,12 @@ fn load_app() -> App raise {
 impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
   guard self.host.driver().root() is Some(root) else { return -1 }
   let sc = root.scope().child()
-  let ui = @widgets.Ui::new(self.host.driver(), sc)
+  let palette = if dark.val {
+    @widgets.Palette::dark()
+  } else {
+    @widgets.Palette::light()
+  }
+  let ui = @widgets.Ui::new(self.host.driver(), sc, palette~)
   let card = ui.new_box(sc, 98UL, layout={
     ..@engine.LayoutStyle::default(),
     pad_l: 16,
@@ -44,6 +49,9 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
     pad_b: 14,
     gap: 8,
     flex_shrink: 0,
+  })
+  card.bind_paint(() => {
+    Some({ ..@engine.PaintStyle::default(), bg: palette.bg_elevated, })
   })
   root.append(card) |> ignore
   self.content = Some(card)
@@ -84,7 +92,42 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
     wrap=true,
   )
   |> ignore
+  if requested.val != "" {
+    ui.web_image(
+      sc,
+      card,
+      Browser(self.views, @web_signal.web_image_factory),
+      requested.val,
+      alt="Shoreline",
+      fit=Cover,
+      layout=@engine.LayoutStyle::default().with_w(Pt(124)),
+      placeholder=(scope, status) => {
+        state.val = if status is Failed(_) { -1 } else { 1 }
+        scope.on_cleanup(() => if state.val == 1 { state.val = 2 })
+        ui.new_box(scope, 0UL)
+      },
+    )
+    |> ignore
+  }
   0
+}
+
+///|
+let requested : Ref[String] = Ref("")
+
+///|
+let state : Ref[Int32] = Ref(0)
+
+///|
+#export_name("request")
+pub fn request(url : String) -> Unit {
+  requested.val = url
+}
+
+///|
+#export_name("state")
+pub fn state_now() -> Int32 {
+  state.val
 }
 
 ///|
@@ -153,6 +196,9 @@ impl @runtime_abi.BundlePort for App with fn close(_) {
 }
 
 ///|
+let dark : Ref[Bool] = Ref(false)
+
+///|
 #export_name("nb_wb_init")
 pub fn nb_wb_init(
   w : Float,
@@ -160,7 +206,9 @@ pub fn nb_wb_init(
   scale : Float,
   mods : Int32,
   caps : Int32,
+  theme : Int32,
 ) -> Int32 {
+  dark.val = theme == 1
   entry.init(w, h, scale, mods, caps, load_app)
 }
 

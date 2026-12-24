@@ -1517,6 +1517,7 @@ pub fn Ui::tree(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> A
 pub fn Ui::tree_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, viewport_h~ : Double, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, indent_pt? : Float, initial_active? : UInt64, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::turn(Self, @signal.NodeHandle, () -> Float, skew? : () -> Float, pivot? : (Float, Float), spring? : @engine.SpringConfig) -> Unit
 pub fn Ui::video(Self, @signal.Scope, @signal.NodeHandle, @signal.MediaPort, () -> @signal.MediaWish, alt~ : String, layout~ : @engine.LayoutStyle, key? : UInt64, fit? : ImageFit, radius? : Float, poster? : () -> @signal.ImageSource) -> (@signal.NodeHandle, @signal.Media)
+pub fn Ui::web_image(Self, @signal.Scope, @signal.NodeHandle, WebImages, String, alt~ : String, fit? : ImageFit, radius? : Float, referrer_policy? : String, lazy_load? : Bool, placeholder? : (@signal.Scope, @signal.ImageStatus) -> @signal.NodeHandle, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::wheel_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[WheelColumn], rows? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::with_locale(Self, () -> Locale) -> Self
 pub fn Ui::with_metrics(Self, @signal.Signal[Metrics]) -> Self
@@ -1524,6 +1525,11 @@ pub fn Ui::with_theme(Self, @signal.Scope, () -> Theme) -> Self
 pub fn Ui::with_words(Self, (WidgetText, String) -> String) -> Self
 pub fn Ui::zoom_controls(Self, @signal.Scope, @signal.NodeHandle, UInt64, ZoomPan, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::zoom_pan(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, ZoomPan, (@signal.Scope, @signal.NodeHandle) -> Unit, size? : () -> (Float, Float), extent? : () -> @nativebit.Rect, moved_by? : (() -> ZoomPan) -> Unit, navigation_keys? : Bool, enabled? : () -> Bool, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
+
+pub(all) enum WebImages {
+  Address((String) -> @signal.ImageSource)
+  Browser(@signal.HostViews, (@signal.Scope, String, String, String, String, Bool, (Int32, Int32) -> Unit) -> @signal.HostViewFactory)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WeekStart {

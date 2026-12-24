@@ -10,6 +10,7 @@ h1{font-size:clamp(32px,6vw,52px);line-height:1.05;letter-spacing:-.03em;margin:
 h2{margin:20px 0 8px}
 section{border-radius:12px;overflow:hidden;background:white}
 section:focus-within{outline:3px solid #148470}
+@media(prefers-color-scheme:dark){body{background:#102622;color:#eef8f2}small,a{color:#a2ebca}}
 </style>
 <article>
 <small>TRAIL NOTES　 /　 07</small>
@@ -25,8 +26,18 @@ section:focus-within{outline:3px solid #148470}
 </article>
 <script type="module">
 import { mountIsland } from "./js/island.mjs";
-import { connectHostViews } from "./js/host_views.mjs";
-const mount = (node, options) => mountIsland(node, "./embed_web.wasm", { ...options, setup: ctx => connectHostViews(ctx, new Map()), label: node.previousElementSibling.previousElementSibling.textContent });
+import { connectWebImages } from "./js/web_images.mjs";
+const mount = (node, options) => mountIsland(node, "./embed_web.wasm", {
+  ...options,
+  initArgs: [Number(matchMedia("(prefers-color-scheme: dark)").matches)],
+  label: node.previousElementSibling.previousElementSibling.textContent,
+  setup: ctx => ({
+    ...connectWebImages(ctx),
+    beforeStep() {
+      if (!ctx.acceptedFrames) ctx.exports.request(options?.image ?? "");
+    },
+  }),
+});
 const apps = await Promise.all(Array.from(document.querySelectorAll("section"), node => mount(node)));
 document.dispatchEvent(new CustomEvent("ready", {detail: {apps, mount}}));
 </script>

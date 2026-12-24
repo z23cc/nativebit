@@ -368,3 +368,10 @@ function setup(context) {
 - 单个表面的边长上限为桌面 16,384 像素、Web 8,192 像素。
 - 节点使用中的图片始终保留原始文件，超出预算也不会释放。
 - Windows 不读取嵌入的颜色配置文件，图片按 sRGB 显示。
+
+## 显示未开放跨域读取的网页图片
+
+共享界面调用 `ui.web_image(sc, parent, images, url, alt="湖边", fit=Cover, layout~)`。传入固定网址，更换图片时重建节点。`layout`、`radius`、四种 `fit` 和加载或失败时的 `placeholder` 沿用 `ui.image`。只给宽度时，网页先留方形位置，获知原图尺寸后按比例调整高度。
+
+- 桌面入口传 `@widgets.WebImages::Address(url => pictures.source(url))`，使用普通网址图片的请求规则和缓存。
+- Web 入口按[宿主视图](host-views.md)安装 views 并传 `@widgets.WebImages::Browser(views, @web_signal.web_image_factory)`，JS 从 `./js/web_images.mjs` 导入 `connectWebImages` 替代 `connectHostViews`。图片挂载后由浏览器的 img 加载，遵循页面的 img-src 策略。默认 `lazy_load=true`、`referrer_policy="no-referrer"`。只支持 HTTP(S)，不读取像素，不参与画布导出。

@@ -311,3 +311,24 @@ test "Ui.canvas attaches the drawing to a labelled node of the requested size" {
   assert_true(pixels.pixel(spec.surface, 12, 7) is None)
   assert_eq(f.picture_label(node), "Waveform")
 }
+
+///|
+test "a web image on desktop uses the ordinary source and its aspect ratio" {
+  let (f, _) = picture_fx()
+  let seen = Ref("")
+  let frame = f.ui.web_image(
+    f.scope,
+    f.root,
+    Address(url => {
+      seen.val = url
+      Data("shore", widget_png)
+    }),
+    "https://example.com/shore",
+    alt="Shoreline",
+    layout=@engine.LayoutStyle::default().with_w(Pt(124)),
+  )
+  f.picture_frames()
+  assert_eq(seen.val, "https://example.com/shore")
+  assert_eq(f.picture_label(frame), "Shoreline")
+  assert_eq(f.scene().abs_rect(frame.id()).unwrap().h, 62.0)
+}

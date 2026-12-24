@@ -367,7 +367,10 @@ class PackageAppTests(unittest.TestCase):
                 )
                 staged = {path.name for path in (output / "js").iterdir()}
                 # Files and stored values share the folder name of an app in the browser's file system.
-                with_it = {"store.mjs"} if name == "files.mjs" else set()
+                with_it = {
+                    "files.mjs": {"store.mjs"},
+                    "web_images.mjs": {"host_views.mjs"},
+                }.get(name, set())
                 self.assertEqual(staged & adapters, {name} | with_it)
         entry.write_text('import "./js/not_there.mjs";', encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "missing Web asset"):

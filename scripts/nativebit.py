@@ -373,6 +373,8 @@ def web_assets(project: Path, sdk: Path) -> list[Path]:
         sources.append(sdk / "platform/web" / name)
     if "./js/files.mjs" in entry and "./js/store.mjs" not in entry:
         sources.append(sdk / "platform/web/store.mjs")
+    if "./js/web_images.mjs" in entry and "./js/host_views.mjs" not in entry:
+        sources.append(sdk / "platform/web/host_views.mjs")
     if "./js/notify.mjs" in entry:
         sources.extend(sdk / "platform/web" / name for name in ("notify-worker.mjs", "launch.mjs"))
     host_files = {sdk / name for name in WEB_HOST_FILES}

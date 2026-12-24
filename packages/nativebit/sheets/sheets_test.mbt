@@ -91,7 +91,8 @@ test "sparse ranges including entire columns, row slices, lookup and criteria" {
       ("MATCH(3,B:B,0)", "3"),
       ("INDEX(A1:B3,2,1)", "Beta"),
       ("XLOOKUP(2,B:B,A:A)", "Beta"),
-      ("XLOOKUP(6,B1:B3,A:A,\"No\")", "No"),
+      ("XLOOKUP(6,B1:B3,A1:A3,\"No\")", "No"),
+      ("XLOOKUP(6,B1:B3,A:A,\"No\")", "#VALUE!"),
       ("SUM(A1:B3)*2", "12"),
     ] {
     ignore(b.set("Main", 5, 3, "=" + f))

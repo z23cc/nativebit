@@ -74,6 +74,9 @@ fn rewrite(cell : Cell, s : String, change : Change) -> String {
   let out = StringBuilder()
   let mut start = 0
   for (lo, hi, a) in cell.refs {
+    if lo < 0 {
+      continue
+    }
     guard s == a.sheet || change is Copy(_, _) else { continue }
     out.write_view(cell.source[start:lo])
     let raw = cell.source[lo:hi]

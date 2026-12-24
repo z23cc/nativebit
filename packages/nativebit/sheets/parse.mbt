@@ -51,7 +51,14 @@ fn literal(s : String) -> Value {
       .iter()
       .find_first(e => e.text() == t)
       .map_or(Text(s), e => Error(e))
-    _ => number(@string.parse_double(s[:])) catch { _ => Text(s) }
+    _ =>
+      lexmatch s.trim() {
+        re"^[+\-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+\-]?[0-9]+)?$" =>
+          number(@string.parse_double(s.trim())) catch {
+            _ => Text(s)
+          }
+        _ => Text(s)
+      }
   }
 }
 
@@ -170,7 +177,29 @@ fn Parser::atom(p : Parser, d : Int32) -> Expr raise Bad {
     let args = []
     if !p.eat(")") {
       for ;; {
-        args.push(p.expr(0, d))
+        if p.tokens[p.i] is ("," | ")") {
+          guard first != "(" else { raise Bad }
+          if args.is_empty() && name == "DATE" {
+            raise Bad
+          }
+          args.push(
+            Lit(
+              if name
+                is ("LEFT"
+                | "RIGHT"
+                | "MID"
+                | "SUBSTITUTE"
+                | "TEXT"
+                | "IFERROR") {
+                Blank
+              } else {
+                Number(0)
+              },
+            ),
+          )
+        } else {
+          args.push(p.expr(0, d))
+        }
         if p.eat(")") {
           break
         }
@@ -181,8 +210,22 @@ fn Parser::atom(p : Parser, d : Int32) -> Expr raise Bad {
       p.clock = true
     }
     if first != "(" {
+      if name == "IFERROR" && args is [Lit(Blank), _] {
+        return Lit(Error(NotAvailable))
+      }
       if name == "IF" && args.length() == 2 {
         args.push(Lit(Boolean(false)))
+      }
+      if name == "SUMIF" && args is [Read(a, _), _, Read(b, _)] {
+        let target = { ..b, h: a.h, w: a.w, }
+        guard valid(b.r + a.h - 1, b.c + a.w - 1) else {
+          return Lit(Error(Ref))
+        }
+        if target != b {
+          // This implicit dependency has no spelling in the source.
+          p.refs.push((-1, 0, target))
+          args[2] = Read(target, true)
+        }
       }
       return Call(name, args)
     }

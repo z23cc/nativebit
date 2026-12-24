@@ -57,11 +57,12 @@ fn num(v : Value) -> Double raise Fault {
     Blank => 0
     Boolean(b) => if b { 1 } else { 0 }
     Number(n) => n
-    Text(s) => {
-      let x = @string.parse_double(s.trim()) catch { _ => raise Fail(Value) }
-      guard x.is_finite() else { raise Fail(Num) }
-      x
-    }
+    Text(s) =>
+      match literal(s) {
+        Number(x) => x
+        Error(Num) => raise Fail(Num)
+        _ => raise Fail(Value)
+      }
     Error(e) => raise Fail(e)
     Pending => raise Fail(Value)
   }
@@ -77,12 +78,24 @@ fn truth(v : Value) -> Value {
 ///|
 fn cmp(x : Value, y : Value) -> Int32 raise Fault {
   match (x, y) {
+    (Boolean(a), Boolean(b)) => a.compare(b)
+    (Boolean(_), Blank) | (Blank, Boolean(_)) => num(x).compare(num(y))
+    (Boolean(_), _) => 1
+    (_, Boolean(_)) => -1
     (Text(a), Text(b)) => a.to_upper().compare(b.to_upper())
     (Text(a), Blank) => a.compare("")
     (Blank, Text(b)) => "".compare(b)
     (Text(_), _) => 1
     (_, Text(_)) => -1
-    _ => num(x).compare(num(y))
+    _ => {
+      let a = num(x)
+      let b = num(y)
+      if a == b || digits(a) == digits(b) {
+        0
+      } else {
+        a.compare(b)
+      }
+    }
   }
 }
 
@@ -130,8 +143,19 @@ fn date(n : Int32) -> (Int32, Int32, Int32) raise Fault {
 
 ///|
 fn rounded(n : Double, k : Int32) -> Double {
+  if k > 308 {
+    return n
+  }
+  if k < -308 {
+    return 0
+  }
   let scale = @math.pow(10, k.to_double())
-  let a = (n.abs() * scale + 0.5).floor() / scale
+  let scaled = n.abs() * scale
+  if scaled >= 1.0e15 {
+    return n
+  }
+  let decimal = @string.parse_double(digits(scaled)[:]) catch { _ => scaled }
+  let a = (decimal + 0.5).floor() / scale
   if n < 0 {
     -a
   } else {
@@ -142,7 +166,13 @@ fn rounded(n : Double, k : Int32) -> Double {
 ///|
 fn formatted(n : Double, pattern : String) -> String raise Fault {
   let f = pattern.to_lower()
+  lexmatch f[:] {
+    re"^yyyy(-|/)mm(-|/)dd$" => ()
+    re"^(#,##)?0(\.0+)?%?$" => ()
+    _ => raise Fail(Value)
+  }
   if f.contains("yy") {
+    guard n >= 0 && n < 2958466 else { raise Fail(Num) }
     let (y, m, d) = date(n.to_int())
     return f
       .replace_all(old="yyyy", new=y.to_string())
@@ -155,6 +185,9 @@ fn formatted(n : Double, pattern : String) -> String raise Fault {
   let v = rounded(if pct { n * 100 } else { n }, k)
   guard v.is_finite() else { raise Fail(Num) }
   let s = digits(v.abs())
+  if s.contains("E") {
+    raise Fail(Value)
+  }
   let (int, frac) = s.split_once(".").unwrap_or((s[:], ""))
   let out = StringBuilder()
   if v < 0 {
@@ -197,6 +230,15 @@ fn aggregate(f : String, args : Array[Arg]) -> Value raise Fault {
         count += 1
         continue
       }
+      if f == "COUNT" &&
+        !(v is Number(_)) &&
+        (
+          a is Block(_, _, _) ||
+          v is Error(_) ||
+          (v is Text(t) && !(literal(t) is Number(_)))
+        ) {
+        continue
+      }
       if !(v is Number(_)) &&
         a is Block(_, _, _) &&
         !(v is Boolean(_) && (f == "OR" || f == "AND")) &&
@@ -204,6 +246,9 @@ fn aggregate(f : String, args : Array[Arg]) -> Value raise Fault {
         continue
       }
       if f == "AND" || f == "OR" {
+        if v is Text(_) {
+          raise Fail(Value)
+        }
         if (num(v) != 0) == (f == "OR") {
           n = 1
         }
@@ -240,17 +285,41 @@ fn aggregate(f : String, args : Array[Arg]) -> Value raise Fault {
 ///|
 fn lookup(f : String, args : Array[Arg]) -> Value raise Fault {
   let key = args[0].at(0, 0)
+  if key is Error(e) {
+    raise Fail(e)
+  }
   let table = args[1]
+  guard table is Block(h, w, _) else { raise Fail(Value) }
+  if f == "XLOOKUP" {
+    guard args[2] is Block(r, c, _) && h == r && w == c else {
+      raise Fail(Value)
+    }
+  }
+  if f != "VLOOKUP" && h > 1 && w > 1 {
+    raise Fail(Value)
+  }
   let horizontal = f != "VLOOKUP" && table is Block(1, _, _)
   let col = if f == "VLOOKUP" { int_arg(args, 2) - 1 } else { 0 }
+  guard col >= 0 && col < w else { raise Fail(Value) }
   let approx = match f {
     "VLOOKUP" => args.length() == 3 || int_arg(args, 3) != 0
-    "MATCH" => args.length() == 2 || int_arg(args, 2) != 0
+    "MATCH" =>
+      args.length() == 2 ||
+      (match int_arg(args, 2) {
+        0 => false
+        1 => true
+        _ => raise Fail(Value)
+      })
     _ => false
   }
   let mut found = -1
   for (i, j), v in table.items() {
     if (if horizontal { i } else { j }) != 0 {
+      continue
+    }
+    if v is Error(_) ||
+      (v is Text(_)) != (key is Text(_)) ||
+      (v is Boolean(_)) != (key is Boolean(_)) {
       continue
     }
     let cmp = cmp(v, key)
@@ -298,7 +367,7 @@ fn compute(
 ) -> Value raise Fault {
   let n = args.length()
   for a in args {
-    if a is One(Error(e)) {
+    if a is One(Error(e)) && f != "COUNT" && f != "COUNTA" && f != "XLOOKUP" {
       raise Fail(e)
     }
   }
@@ -330,6 +399,20 @@ fn compute(
       )
     }
     ("<" | ">" | "<=" | ">=" | "=" | "<>", 2) => Boolean(test_cmp(f, cmp(a, b)))
+    (
+      "ABS"
+      | "SQRT"
+      | "NOT"
+      | "LEN"
+      | "TRIM"
+      | "UPPER"
+      | "LOWER"
+      | "VALUE"
+      | "YEAR"
+      | "MONTH"
+      | "DAY",
+      0,
+    ) => Error(Value)
     ("NOT", 1) => Boolean(num(a) == 0)
     ("ABS", 1) => number(num(a).abs())
     ("SQRT", 1) => number(num(a).sqrt())
@@ -358,7 +441,10 @@ fn compute(
     }
     ("FIND", 2 | 3) => {
       let i = if n == 3 { int(2) - 1 } else { 0 }
-      guard i >= 0 && i <= t.length() && t[i:].find(s[:]) is Some(j) else {
+      guard a != Blank &&
+        i >= 0 &&
+        i <= t.length() &&
+        t[i:].find(s[:]) is Some(j) else {
         raise Fail(Value)
       }
       Number((i + j + 1).to_double())
@@ -370,6 +456,9 @@ fn compute(
       let parts = s.split(t[:]).to_array()
       let replacement = at(2).display()
       let nth = if n == 4 { int(3) } else { 0 }
+      if n == 4 && nth <= 0 {
+        raise Fail(Value)
+      }
       let delta = replacement.length() - t.length()
       if delta > 0 &&
         (if nth == 0 { parts.length() - 1 } else { 1 }) >
@@ -386,7 +475,7 @@ fn compute(
       Text(out.to_string())
     }
     ("TEXT", 2) => Text(formatted(num(a), t))
-    ("VALUE", 1) => number(num(a))
+    ("VALUE", 1) => if a is Boolean(_) { a } else { number(num(a)) }
     ("DATE", 3) => {
       let y = int(0)
       let m = int(1)
@@ -416,27 +505,41 @@ fn compute(
       )
     }
     ("INDEX", 2 | 3) =>
-      args[0].at(int(1) - 1, if n == 2 { 0 } else { int(2) - 1 })
+      if int(1) <= 0 || (n == 3 && int(2) <= 0) {
+        Error(Value)
+      } else if n == 2 && args[0] is Block(1, _, _) {
+        args[0].at(0, int(1) - 1)
+      } else {
+        args[0].at(int(1) - 1, if n == 2 { 0 } else { int(2) - 1 })
+      }
     ("VLOOKUP" | "XLOOKUP", 3 | 4) | ("MATCH", 2 | 3) => lookup(f, args)
     ("COUNTIF", 2) | ("SUMIF", 2 | 3) => {
+      guard args[0] is Block(_, _, _) && (n < 3 || args[2] is Block(_, _, _)) else {
+        raise Fail(Value)
+      }
+      if t.contains("*") || t.contains("?") {
+        raise Fail(Value)
+      }
       let op = ["<>", "<=", ">=", "<", ">", "="]
         .iter()
         .find_first(x => t.has_prefix(x[:]))
         .unwrap_or("")
-      let target = if op == "" {
-        b
-      } else {
+      let target = if b == Blank {
+        Number(0)
+      } else if b is Text(_) {
         literal(t[op.length():].to_owned())
+      } else {
+        b
       }
       let mut total = 0.0
       let cells = args[0].items()
       if f == "COUNTIF" &&
         args[0] is Block(h, w, _) &&
-        test_cmp(op, cmp(Blank, target)) {
+        matches(Blank, op, target) {
         total = h.to_double() * w.to_double() - cells.length().to_double()
       }
       for (r, c), v in (if n == 3 { args[2].items() } else { cells }) {
-        if test_cmp(op, cmp(args[0].at(r, c), target)) {
+        if matches(args[0].at(r, c), op, target) {
           if f == "COUNTIF" {
             total += 1
           } else if v is Number(x) {
@@ -449,5 +552,17 @@ fn compute(
       number(total)
     }
     _ => Error(Name)
+  }
+}
+
+///|
+fn matches(v : Value, op : String, target : Value) -> Bool raise Fault {
+  if target == Blank {
+    return (v == Blank || v == Text("")) != (op == "<>")
+  }
+  match (v, target) {
+    (Number(_), Number(_)) | (Text(_), Text(_)) | (Boolean(_), Boolean(_)) =>
+      test_cmp(op, cmp(v, target))
+    _ => op == "<>"
   }
 }

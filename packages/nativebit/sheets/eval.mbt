@@ -37,7 +37,9 @@ pub fn Book::value(
   let s = sheet.to_upper()
   guard valid(r, c) && b.names.contains(s) else { return Error(Ref) }
   let stack : Array[Task] = [Visit((s, r, c))]
-  let path : Map[Key, Bool] = Map([])
+  let path : Map[Key, Int32] = Map([])
+  let chain = []
+  let cycles : Map[Key, Bool] = Map([])
   let vals : Array[Arg] = []
   let pop = () => vals.pop().unwrap().at(0, 0)
   let mut left = budget
@@ -51,16 +53,32 @@ pub fn Book::value(
         match b.cells.get(k) {
           None => vals.push(One(Blank))
           Some(cell) if cell.cache != Pending => vals.push(One(cell.cache))
-          _ if path.contains(k) => vals.push(One(Error(Cycle)))
+          _ if path.get(k) is Some(start) => {
+            for i in start..<chain.length() {
+              cycles[chain[i]] = true
+            }
+            vals.push(One(Error(Cycle)))
+          }
           Some(cell) => {
-            path[k] = true
+            path[k] = chain.length()
+            chain.push(k)
             stack.push(Save(k))
             stack.push(Eval(cell.expr))
           }
         }
       Save(k) => {
         path.remove(k)
-        let scalar = pop()
+        ignore(chain.pop())
+        let value = pop()
+        // Every active cell back to the repeated address is in the cycle,
+        // even if IFERROR or a counting function would normally swallow it.
+        let scalar = if cycles.contains(k) {
+          Error(Cycle)
+        } else if value == Blank {
+          Number(0)
+        } else {
+          value
+        }
         b.cells[k].cache = scalar
         vals.push(One(scalar))
       }
@@ -95,21 +113,21 @@ pub fn Book::value(
       }
       Eval(Call("IF", [cond, yes, no])) => {
         stack.push(Choose(yes, no))
-        stack.push(Eval(cond))
+        stack.push(Eval(scalar_expr(cond)))
       }
       Choose(yes, no) =>
         match truth(pop()) {
-          Boolean(v) => stack.push(Eval(if v { yes } else { no }))
+          Boolean(v) => stack.push(Eval(scalar_expr(if v { yes } else { no })))
           e => vals.push(One(e))
         }
       Eval(Call("IFERROR", [e, alt])) => {
         stack.push(Fallback(alt))
-        stack.push(Eval(e))
+        stack.push(Eval(scalar_expr(e)))
       }
       Fallback(alt) => {
         let v = pop()
         if v is Error(_) {
-          stack.push(Eval(alt))
+          stack.push(Eval(scalar_expr(alt)))
         } else {
           vals.push(One(v))
         }
@@ -131,7 +149,7 @@ pub fn Book::value(
           One(_) => Number(n)
           _ => calculate("SUM", [arg], b.today)
         }
-        if result is Number(x) {
+        if cycles.is_empty() && result is Number(x) {
           b.prefix[a] = x
         }
         vals.push(One(result))
@@ -139,7 +157,12 @@ pub fn Book::value(
       Eval(Call(f, args)) => {
         stack.push(Apply(f, args.length()))
         for i = args.length() - 1; i >= 0; i = i - 1 {
-          stack.push(Eval(args[i]))
+          match args[i] {
+            Read(a, _) if accepts_range(f, i) => stack.push(Eval(Read(a, true)))
+            Read(a, true) if a.h > 1 || a.w > 1 =>
+              stack.push(Eval(Lit(Error(Value))))
+            e => stack.push(Eval(e))
+          }
         }
       }
       Apply(f, n) => {
@@ -151,4 +174,26 @@ pub fn Book::value(
     }
   }
   pop()
+}
+
+///|
+fn scalar_expr(e : Expr) -> Expr {
+  if e is Read(a, true) && (a.h > 1 || a.w > 1) {
+    Lit(Error(Value))
+  } else {
+    e
+  }
+}
+
+///|
+fn accepts_range(f : String, i : Int32) -> Bool {
+  match f {
+    "SUM" | "AVERAGE" | "MIN" | "MAX" | "COUNT" | "COUNTA" | "AND" | "OR" =>
+      true
+    "INDEX" | "COUNTIF" => i == 0
+    "SUMIF" => i == 0 || i == 2
+    "MATCH" | "VLOOKUP" => i == 1
+    "XLOOKUP" => i == 1 || i == 2
+    _ => false
+  }
 }

@@ -1491,8 +1491,15 @@ async function withWebHostFixture(test, {
   fonts.ready = fontReady;
 
   const view = new HostTarget(), frames = new Map(), cancelled = [], observers = [], queries = [];
-  let nextFrame = 0;
+  let nextFrame = 0, nextTimer = 0;
+  const clock = { now: 0, timers: new Map() };
   Object.assign(view, {
+    performance: { now: () => clock.now },
+    setTimeout(callback, ms) {
+      clock.timers.set(++nextTimer, { callback, at: clock.now + ms });
+      return nextTimer;
+    },
+    clearTimeout: id => clock.timers.delete(id),
     devicePixelRatio: 2,
     EditContext: TestEditContext,
     DOMRect: class {
@@ -1593,7 +1600,7 @@ async function withWebHostFixture(test, {
   }
   try {
     await test({
-      start, sessions, canvas, document, mirror, view, frames, cancelled, observers, queries,
+      start, sessions, canvas, document, mirror, view, clock, frames, cancelled, observers, queries,
       fonts, faces, finishFonts, setFontFamilyCalls,
     });
   } finally {
@@ -2861,6 +2868,56 @@ async function testWebHostDisposeDuringStep() {
   });
 }
 
+async function testWebHostWakesWhenReducedMotionChanges() {
+  await withWebHostFixture(async ({ start, sessions, frames, queries }) => {
+    const handle = await start();
+    const { host } = sessions[0];
+    const motion = queries.filter(query => query.listenerCount("change") > 0 && /reduced-motion/.test(query.query));
+    assert.equal(motion.length, 1);
+    assert.equal(handle.pendingFrame, false);
+    for (const reduced of [true, false]) {
+      motion[0].matches = reduced;
+      dispatch(motion[0], "change");
+      assert.equal(host.reduced_motion(), Number(reduced));
+      assert.equal(frames.size, 1);
+      const [[id, step]] = frames;
+      frames.delete(id);
+      step(16);
+      assert.equal(handle.pendingFrame, false);
+    }
+    handle.dispose();
+    assert.equal(motion[0].listenerCount("change"), 0);
+    dispatch(motion[0], "change");
+    assert.equal(frames.size, 0);
+  }, { needsFrame: false });
+}
+
+async function testWebHostTimerKeepsTheEarliestDeadline() {
+  await withWebHostFixture(async ({ start, sessions, clock, frames }) => {
+    const handle = await start();
+    const { host } = sessions[0];
+    const { timers } = clock;
+    host.wake_after(100);
+    clock.now = 10;
+    host.wake_after(40);
+    clock.now = 30;
+    host.wake_after(30);
+    assert.deepEqual([...timers.values()].map(timer => timer.at), [50]);
+    clock.now = 50;
+    const [timer] = timers.values();
+    timers.clear();
+    assert.equal(handle.pendingFrame, false);
+    timer.callback();
+    assert.equal(frames.size, 1);
+    host.wake_after(80);
+    assert.deepEqual([...timers.values()].map(timer => timer.at), [130]);
+    handle.dispose();
+    assert.equal(timers.size, 0);
+    host.wake_after(5);
+    assert.equal(timers.size, 0);
+  }, { needsFrame: false });
+}
+
 async function testWebHostDebugGlobalCollisionCleanup() {
   await withWebHostFixture(async ({ start, sessions, canvas, mirror, view, frames, fonts, observers, queries }) => {
     canvas.editContext = null;
@@ -2990,6 +3047,8 @@ await testWebHostCommandCopiesOutOfOrder();
 await testWebHostStartupFailureCleanup();
 await testWebHostDisposeDuringStep();
 await testWebHostDebugGlobalCollisionCleanup();
+await testWebHostWakesWhenReducedMotionChanges();
+await testWebHostTimerKeepsTheEarliestDeadline();
 // The focused timeline list owns the active clip even without a combo box.
 await withWebHostFixture(async ({ start, mirror }) => {
   await start();

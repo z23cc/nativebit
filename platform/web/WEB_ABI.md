@@ -76,7 +76,8 @@ Entries made with `SignalWebEntry::with_surfaces` or `SignalWebExtEntry::with_su
 - `host.surface_upload(surface_id: UInt32, surface_gen: UInt32, x: Int32, y: Int32, w: Int32, h: Int32, packed_bgra_u16: String) -> Int32`
   Replaces a rectangle with `w * h` premultiplied BGRA8 pixels, packed without row padding. JS converts them to straight RGBA for `putImageData`. The caller has checked the rectangle.
 - `host.surface_release(surface_id: UInt32, surface_gen: UInt32) -> Unit`
-- `host.device_scale() -> Double` reads `devicePixelRatio`, and `host.reduced_motion() -> Int32` whether `prefers-reduced-motion` asks for less.
+- `host.device_scale() -> Double` reads `devicePixelRatio`, and `host.reduced_motion() -> Int32` whether `prefers-reduced-motion` asks for less. The host asks for a frame when that preference changes.
+- `host.wake_after(ms: Int32) -> Unit` asks for a frame after `ms` milliseconds. Of several requests the earliest one counts, and disposing the host cancels it.
 - `host.frame_cost() -> Double` is how many milliseconds the page lately took to draw a frame, averaged over about five. A canvas that moves by itself redraws less often when that is long.
 
 An `NB_EXT_SURFACE_QUAD` with fit `2` in the low byte of `p3` repeats the surface from the top left of the box, one of its pixels for one of the output. It needs capability bit `32` (`host_cap_surface_tile`, `NB_CAP_SURFACE_TILE`) next to `4`. A host without the bit is sent the background alone.
@@ -403,7 +404,6 @@ does not instantiate, because its imports are missing.
 | `image_full_w(ticket: Int32) -> Int32`, `image_full_h(ticket: Int32) -> Int32` | Its upright size before it was scaled down to `max_side`. |
 | `image_place(ticket: Int32, surface_id: UInt32, surface_gen: UInt32) -> Int32` | Draw the finished picture on a surface the app created. Return `0` when it is gone. |
 | `image_close(ticket: Int32) -> Unit` | Cancel and free the ticket. |
-| `image_wake(ms: Int32) -> Unit` | Request a frame after `ms`, or earlier if one is already due. |
 
 A finished decode requests a frame. `createImageBitmap` decodes still pictures.
 GIF frames after the first need `ImageDecoder`; a browser without it reports them

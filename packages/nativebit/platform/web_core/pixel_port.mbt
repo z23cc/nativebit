@@ -36,6 +36,15 @@ fn host_reduced_motion() -> Int32 = "host" "reduced_motion"
 fn host_frame_cost() -> Double = "host" "frame_cost"
 
 ///|
+fn host_wake_after(ms : Int32) -> Unit = "host" "wake_after"
+
+///|
+/// Asks the page for a frame in `ms`, or earlier if one is already due by then.
+pub fn wake_after(ms : Int32) -> Unit {
+  host_wake_after(ms)
+}
+
+///|
 /// Milliseconds the page lately took to draw a frame, without what the browser
 /// leaves to the GPU.
 pub fn frame_cost_ms() -> Double {

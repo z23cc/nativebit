@@ -26,9 +26,6 @@ fn host_image_place(ticket : Int32, id : UInt32, gen : UInt32) -> Int32 = "host"
 fn host_image_close(ticket : Int32) -> Unit = "host" "image_close"
 
 ///|
-fn host_image_wake(ms : Int32) -> Unit = "host" "image_wake"
-
-///|
 /// Decodes with the browser's codecs, in the page's `image_decoder.mjs`: an app
 /// that links this port needs `connectImages` in its `setup` (`docs/images.md`).
 /// A picture goes straight onto a `WebPixelPort` surface; `pixels` has none.
@@ -101,5 +98,5 @@ pub impl @engine.ImagePort for WebImagePort with fn close(self, ticket) {
 
 ///|
 pub impl @engine.ImagePort for WebImagePort with fn wake_after(_, ms) {
-  host_image_wake(ms)
+  wake_after(ms)
 }

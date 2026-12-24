@@ -32,6 +32,8 @@ pub fn submit_code(@engine.SubmitResult?) -> Int32
 
 pub fn submit_frame(FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
 
+pub fn wake_after(Int32) -> Unit
+
 pub let web_host_caps : UInt32
 
 // Errors

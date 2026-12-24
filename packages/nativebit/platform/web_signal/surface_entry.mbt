@@ -64,17 +64,19 @@ pub fn[A] SignalWebExtEntry::with_surfaces(
 }
 
 ///|
-/// Arms the page's timer for the next picture that moves by itself. The timer
-/// comes with the image port: without one the page has to keep asking, and this
-/// answers `true` for as long as something moves.
+/// Whether pictures owe a frame now. Otherwise arms the page's timer for the
+/// next one that moves by itself.
 fn polls_pictures(
   d : @signal.SceneDriver,
-  images : &@engine.ImagePort?,
+  wake_after : (Int32) -> Unit,
 ) -> Bool {
+  if d.ext_needs_frame() {
+    return true
+  }
   let wait = d.picture_wait_ms(-1)
-  guard wait >= 0 else { return false }
-  guard images is Some(images) else { return true }
-  images.wake_after(wait)
+  if wait >= 0 {
+    wake_after(wait)
+  }
   false
 }
 
@@ -86,7 +88,7 @@ fn SignalWebDriver::lend_surfaces(
 ) -> Unit {
   let d = self.driver()
   self.loan = Some({
-    owes: () => polls_pictures(d, images) || d.ext_needs_frame(),
+    owes: () => polls_pictures(d, @web.wake_after),
     end: () => {
       ext_session_teardown(d)
       d.set_surface_host(None)

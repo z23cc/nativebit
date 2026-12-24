@@ -34,7 +34,7 @@ async function fit(bitmap, maxSide) {
 
 export function connectImages(context) {
   const jobs = new Map();
-  let last = 0, disposed = false, timer = 0, wakeAt = Infinity;
+  let last = 0, disposed = false;
 
   function settle(job, asked, state, bitmap) {
     if (disposed || job.asked !== asked) {
@@ -101,20 +101,9 @@ export function connectImages(context) {
         jobs.delete(ticket);
         close(job);
       },
-      image_wake(ms) {
-        const at = performance.now() + ms;
-        if (disposed || at >= wakeAt) return;
-        clearTimeout(timer);
-        wakeAt = at;
-        timer = setTimeout(() => {
-          wakeAt = Infinity;
-          context.wake();
-        }, ms);
-      },
     },
     dispose() {
       disposed = true;
-      clearTimeout(timer);
       for (const job of jobs.values()) close(job);
       jobs.clear();
     },

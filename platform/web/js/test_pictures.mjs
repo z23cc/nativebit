@@ -194,31 +194,3 @@ test("disposing during animated decode closes the decoder, frame and late bitmap
   assert.equal(wake.mock.callCount(), 0);
   assert.equal(port.image_w(ticket), 0);
 });
-
-test("image_wake keeps the earliest absolute deadline and dispose cancels it", t => {
-  let now = 0, next = 0;
-  const timers = new Map();
-  replaceGlobal(t, "performance", { now: () => now });
-  replaceGlobal(t, "setTimeout", (callback, ms) => {
-    timers.set(++next, { callback, at: now + ms });
-    return next;
-  });
-  replaceGlobal(t, "clearTimeout", id => timers.delete(id));
-  const { port, wake, dispose } = decoder(t);
-  port.image_wake(100);
-  now = 10;
-  port.image_wake(40);
-  now = 30;
-  port.image_wake(30);
-  assert.deepEqual([...timers.values()].map(timer => timer.at), [50]);
-  now = 50;
-  const [timer] = timers.values();
-  timers.clear();
-  timer.callback();
-  assert.equal(wake.mock.callCount(), 1);
-  port.image_wake(80);
-  assert.equal(timers.size, 1);
-  dispose();
-  port.image_wake(5);
-  assert.equal(timers.size, 0);
-});

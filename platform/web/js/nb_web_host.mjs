@@ -129,6 +129,20 @@ export async function startApp(canvas, mirror, wasmURL, {
   function wake() {
     if (!pending && !disposed) pending = view.requestAnimationFrame(step);
   }
+  // One timer for every deadline of the app: the earliest one asked for.
+  let timer = 0, wakeAt = Infinity;
+  function wakeAfter(ms) {
+    const at = view.performance.now() + ms;
+    if (disposed || at >= wakeAt) return;
+    view.clearTimeout(timer);
+    wakeAt = at;
+    timer = view.setTimeout(() => {
+      wakeAt = Infinity;
+      wake();
+    }, ms);
+  }
+  // A picture that rests while motion is reduced has no deadline, so the change has to wake it.
+  const motion = view.matchMedia("(prefers-reduced-motion:reduce)");
   function step(now) {
     pending = 0;
     if (disposed) return;
@@ -208,6 +222,8 @@ export async function startApp(canvas, mirror, wasmURL, {
       disposed = true;
       if (pending) view.cancelAnimationFrame(pending);
       pending = 0;
+      view.clearTimeout(timer);
+      motion.removeEventListener("change", wake);
       observer?.disconnect();
       scaleQuery?.removeEventListener("change", onScale);
       fonts.removeEventListener("loading", onFontsLoading);
@@ -229,7 +245,8 @@ export async function startApp(canvas, mirror, wasmURL, {
       ...hooks.imports, ...shaper.imports, ...renderer.imports, ...input.imports,
       monotonic_ms: () => view.performance.now(),
       device_scale: () => view.devicePixelRatio || 1,
-      reduced_motion: () => Number(view.matchMedia("(prefers-reduced-motion:reduce)").matches),
+      reduced_motion: () => Number(motion.matches),
+      wake_after: wakeAfter,
       publish_ax_snapshot: mirrorHost.publish_ax_snapshot,
       ax_stage_value: mirrorHost.ax_stage_value,
       clipboard_write(text) {
@@ -280,6 +297,7 @@ export async function startApp(canvas, mirror, wasmURL, {
     observer = new view.ResizeObserver(resize);
     observer.observe(canvas);
     watchScale();
+    motion.addEventListener("change", wake);
     fonts.addEventListener("loading", onFontsLoading);
     Object.freeze(handle);
     if (debugGlobal) Object.defineProperty(view, debugGlobal, { value: handle, configurable: true });

@@ -27,12 +27,8 @@ export function startWorkbench(canvas, mirror, wasmURL, { forceTextarea = false 
       const motion = canvas.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)");
       let applied, revision = 0;
       return {
-        dispose() {
-          motion.removeEventListener("change", context.wake);
-        },
+        // The host wakes the page when the setting changes.
         beforeStep() {
-          // setup precedes Wasm instantiation. Only wake the app after its exports exist.
-          if (applied === undefined) motion.addEventListener("change", context.wake);
           if (applied !== motion.matches) {
             applied = motion.matches;
             context.exports.nb_wb_set_reduced_motion(Number(applied));

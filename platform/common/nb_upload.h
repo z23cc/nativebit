@@ -27,6 +27,7 @@ typedef struct {
 
 typedef struct {
   char delimiter[35];
+  bool generated, once;
   int count, length;
   NbPiece parts[514];
 } NbUpload;
@@ -65,6 +66,12 @@ static int nb_up_open(NbUpload **out, const char *p, int length, int limit) {
   NbUpload *u = *out = (NbUpload *)calloc(1, sizeof(NbUpload));
   if (!u) return HTTP_LIMIT;
   if (length <= 0 || p[length - 1]) return HTTP_INVALID;
+  if (*p == 'S' || *p == 'R') {
+    u->once = *p == 'S';
+    u->generated = true;
+    u->length = atoi(p + 1);
+    return u->length > limit ? HTTP_LIMIT : 0;
+  }
   if (*p == 'B') {
     unsigned char bytes[16];
 #ifdef _WIN32

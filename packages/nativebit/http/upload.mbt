@@ -1,8 +1,28 @@
 ///|
 pub(all) enum Upload {
+  Stream(Source)
   File(String)
   Range(String, Int64, Int32)
   Form(Array[FormPart])
+}
+
+///|
+pub struct Source {
+  read : (Int32, Int32, () -> Unit) -> Result[Bytes?, Failure]
+  length : Int32?
+  replayable : Bool
+}
+
+///|
+/// Called on the UI thread with offset, capacity and a one-shot wake.
+/// Return Ok(None) to wait, Ok(Some(b"")) for EOF. Never block.
+/// A replay starts again at offset zero only if explicitly allowed.
+pub fn Source::new(
+  read : (Int32, Int32, () -> Unit) -> Result[Bytes?, Failure],
+  length? : Int32,
+  replayable~ : Bool = false,
+) -> Source {
+  { read, length, replayable, }
 }
 
 ///|
@@ -34,6 +54,11 @@ pub fn Call::payload(self : Call) -> Bytes {
   guard self.upload is Some(u) else { return self.body }
   let parts : Array[String] = []
   match u {
+    Stream(s) =>
+      parts.push(
+        (if s.replayable { "R" } else { "S" }) +
+        s.length.unwrap_or(-1).to_string(),
+      )
     File(path) => parts.push("F0:-1:" + path)
     Range(path, off, len) => parts.push("F\{off}:\{len}:" + path)
     Form(form) => {
@@ -70,6 +95,7 @@ fn Upload::valid(self : Upload, headers : Headers) -> Bool {
     !s.is_empty() && !s.contains("\u0000")
   }
   match self {
+    Stream(s) => s.length.unwrap_or(0) >= 0
     File(path) => source(path)
     Range(path, off, len) => source(path) && off >= 0 && len >= 0
     Form(parts) =>

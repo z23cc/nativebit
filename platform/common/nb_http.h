@@ -9,6 +9,7 @@ int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size,
                       const uint8_t *body, int32_t length, int32_t limit,
                       int32_t head_limit, int32_t idle, int32_t total, int32_t redirects, int32_t upload);
 int32_t nb_http_take(int64_t handle, int64_t *info);
+int32_t nb_http_feed(int64_t handle, int token, const uint8_t *bytes, int n);
 void nb_http_copy(int64_t handle, uint8_t *out);
 void nb_http_ack(int64_t handle);
 void nb_http_cancel(int64_t handle);
@@ -112,6 +113,10 @@ typedef struct {
   uint8_t *headers;
   NbHttpBlock *first, *last;
   size_t header_size, count;
+  uint8_t *piece;
+  int offset, have, start, remaining, declared, attempt;
+  uint32_t token;
+  bool asking, asked, eof;
 } NbHttpSlot;
 
 // These hooks only enqueue work. The worker owns its slot through completion.
@@ -189,6 +194,7 @@ static void http_release(NbHttpSlot *s) {
   bool free_port = last && !--p->refs;
   HTTP_UNLOCK(p);
   if (last) {
+    free(s->piece);
     free(s->headers);
     while (s->first) http_shift(s);
     free(s);
@@ -196,14 +202,24 @@ static void http_release(NbHttpSlot *s) {
   if (free_port) free(p);
 }
 
+// One source credit per slot. A stale wake owns neither a newer ask nor a replay.
+static void http_unpark(NbHttpSlot *s);
+static void http_stop_source(NbHttpSlot *s) {
+  bool waiting = s->asking;
+  s->eof = true;
+  s->asking = false;
+  if (waiting) http_unpark(s);
+}
+
 static void http_end(NbHttpSlot *s, int code) {
   if (s->end || s->cancelled) return;
   s->end = code;
+  http_stop_source(s);
   http_ready(s);
 }
 
 static int http_timeout(NbHttpSlot *s, int64_t now) {
-  if (!s->paused && now >= s->due && s->due < s->deadline) return HTTP_IDLE;
+  if (!s->paused && !s->asking && now >= s->due && s->due < s->deadline) return HTTP_IDLE;
   return now >= s->deadline ? HTTP_TOTAL : 0;
 }
 
@@ -237,10 +253,67 @@ static void http_append(NbHttpSlot *s, void *owner, size_t length) {
   }
 }
 
+// Called under the slot lock. Only the first ask of a new attempt can rewind.
+static int http_begin_source(NbHttpSlot *s, int length) {
+  http_stop_source(s);
+  if (!s->piece) {
+    s->piece = (uint8_t *)malloc(65536);
+    s->remaining = s->upload_left;
+  }
+  if (!s->piece || length > s->remaining) http_end(s, HTTP_LIMIT);
+  s->offset = s->have = s->start = 0;
+  s->declared = length;
+  s->asked = false;
+  s->eof = false;
+  s->upload_total = length < 0 ? -1 : s->uploaded + length;
+  return ++s->attempt;
+}
+
+// Negative means the transport must park until signalled. Never wait under the lock.
+static int http_pull(NbHttpSlot *s, uint8_t *out, int cap) {
+  if (s->end || s->cancelled || s->eof) return 0;
+  if (!s->have) {
+    if (s->offset == s->declared) return 0;
+    s->asking = true;
+    http_ready(s);
+    return -1;
+  }
+  int n = cap < s->have ? cap : s->have;
+  memcpy(out, s->piece + s->start, n);
+  s->have -= n;
+  s->start += n;
+  return n;
+}
+
+int32_t nb_http_feed(int64_t handle, int token, const uint8_t *bytes, int n) {
+  NbHttpSlot *s = (NbHttpSlot *)(uintptr_t)handle;
+  HTTP_LOCK(s->port);
+  bool valid = s->asking && (s->asked || n != -1) && (uint32_t)token == s->token;
+  if (valid) {
+    s->asked = false;
+    if (n == -1) http_ready(s);
+    else if (n < 0 || n > 65536 || n > s->remaining) http_end(s, HTTP_LIMIT);
+    else {
+      s->asking = false;
+      s->have = n;
+      s->offset += n;
+      s->remaining -= n;
+      s->start = 0;
+      s->eof = !n;
+      memcpy(s->piece, bytes, n);
+      s->due = http_now() + s->idle;
+      http_unpark(s);
+    }
+  }
+  HTTP_UNLOCK(s->port);
+  return valid;
+}
+
 void nb_http_cancel(int64_t handle) {
   NbHttpSlot *s = (NbHttpSlot *)(uintptr_t)handle;
   HTTP_LOCK(s->port);
   s->cancelled = true;
+  http_stop_source(s);
   http_control(s, true);
   HTTP_UNLOCK(s->port);
   http_release(s);
@@ -269,6 +342,15 @@ int32_t nb_http_take(int64_t handle, int64_t *info) {
       s->progress = false;
       s->reported = true;
     } else if (s->end) code = s->held = s->end;
+    else if (s->asking && !s->asked) {
+      code = 4;
+      s->asked = true;
+      info[0] = ++s->token;
+      info[1] = s->offset;
+      info[2] = s->remaining < 65536 ? s->remaining : 65536;
+      if (s->declared >= 0 && s->declared - s->offset < info[2]) info[2] = s->declared - s->offset;
+      if (!info[2]) info[2] = 1; // Allow an EOF probe at the exact byte limit.
+    }
   }
   HTTP_UNLOCK(s->port);
   return code;

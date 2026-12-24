@@ -140,6 +140,13 @@ pub(all) struct SocketWire {
   control : (Int32, Bytes) -> Int32
 }
 
+pub struct Source {
+  read : (Int32, Int32, () -> Unit) -> Result[Bytes?, Failure]
+  length : Int32?
+  replayable : Bool
+}
+pub fn Source::new((Int32, Int32, () -> Unit) -> Result[Bytes?, Failure], length? : Int32, replayable? : Bool) -> Self
+
 #derive(Eq, @debug.Debug)
 pub struct SseEvent {
   id : String
@@ -156,6 +163,7 @@ pub(all) struct Transport {
 }
 
 pub(all) enum Upload {
+  Stream(Source)
   File(String)
   Range(String, Int64, Int32)
   Form(Array[FormPart])

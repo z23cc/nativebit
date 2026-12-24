@@ -38,7 +38,13 @@ extern "C" fn cancel(handle : Int64) = "nb_http_cancel"
 extern "C" fn close(handle : Int64) = "nb_http_close"
 
 ///|
+#borrow(bytes)
+extern "C" fn feed(h : Int64, token : Int32, bytes : Bytes, n : Int32) -> Int32 = "nb_http_feed"
+
+///|
 priv struct Transfer {
+  source : @http.Source?
+  mut live : Bool
   handle : Int64
   offer : @http.Offer
   mut seq : UInt64
@@ -46,8 +52,36 @@ priv struct Transfer {
 
 ///|
 fn Transfer::drain(self : Transfer, info : FixedArray[Int64]) -> Unit {
+  guard self.live else { return }
   let code = take(self.handle, info)
   guard code != 0 else { return }
+  if code == 4 && self.source is Some(src) {
+    let token = info[0].to_int()
+    let at = info[1].to_int()
+    let room = info[2].to_int()
+    let wake = () => {
+      if self.live {
+        feed(self.handle, token, b"", -1) |> ignore
+      }
+    }
+    let result = (src.read)(at, room, wake)
+    guard self.live else { return }
+    let failure = match result {
+      Ok(None) => return
+      Ok(Some(b)) if b.length() > room => @http.Limit
+      Ok(Some(b)) if b.is_empty() && src.length is Some(n) && n != at =>
+        @http.Invalid
+      Ok(Some(b)) => {
+        feed(self.handle, token, b, b.length()) |> ignore
+        return
+      }
+      Err(e) => e
+    }
+    if feed(self.handle, token, b"", -2) != 0 {
+      (self.offer)(End(Err(failure))) |> ignore
+    }
+    return
+  }
   let update : @http.Update = match code {
     3 =>
       Progress({
@@ -164,7 +198,11 @@ pub fn port(bus : @desktop.Desktop, capacity~ : Int32 = 6) -> @http.Port {
           release()
           return Err(Network)
         }
-        active[id] = { handle: slot, offer, seq: 0UL, }
+        let source = match call.upload {
+          Some(Stream(src)) => Some(src)
+          _ => None
+        }
+        active[id] = { handle: slot, offer, seq: 0UL, source, live: true, }
         Ok(())
       },
       ack: id => {
@@ -175,6 +213,7 @@ pub fn port(bus : @desktop.Desktop, capacity~ : Int32 = 6) -> @http.Port {
       },
       cancel: id => {
         if active.remove_and_get(id) is Some(t) {
+          t.live = false
           cancel(t.handle)
           release()
         }

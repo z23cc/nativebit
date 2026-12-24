@@ -14,6 +14,7 @@
   NbUpload *source;
   int length;
   NSInputStream *input;
+  dispatch_semaphore_t wake;
   __weak NSURLSessionDataTask *task;
   dispatch_queue_t queue;
   dispatch_source_t timer;
@@ -28,17 +29,45 @@
   CFStreamCreateBoundPair(NULL, &read, &write, 65536);
   input = CFBridgingRelease(read);
   NSOutputStream *out = CFBridgingRelease(write);
-  int64_t base = slot->upload_total - length;
+  bool generated = source->generated;
+  HTTP_LOCK(slot->port);
+  int attempt = generated ? http_begin_source(slot, length) : 0;
+  int64_t base = slot->uploaded;
+  dispatch_semaphore_t ready = wake = generated ? dispatch_semaphore_create(0) : nil;
+  HTTP_UNLOCK(slot->port);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     [out open];
     uint8_t buf[65536];
-    for (int at = 0; at < self->source->length;) {
+    NbHttpSlot *s = self->slot;
+    for (int at = 0; generated || at < self->source->length;) {
+      if (generated) {
+        HTTP_LOCK(s->port);
+        int count = attempt == s->attempt ? http_pull(s, buf, sizeof(buf)) : 0;
+        HTTP_UNLOCK(s->port);
+        if (count < 0) {
+          dispatch_semaphore_wait(ready, DISPATCH_TIME_FOREVER);
+          continue;
+        }
+        if (!count) break;
+        for (int pos = 0; pos < count;) {
+          NSInteger n = [out write:buf + pos maxLength:count-pos];
+          if (n <= 0) { [out close]; return; }
+          pos += (int)n;
+        }
+        HTTP_LOCK(s->port);
+        if (attempt == s->attempt && !s->end && !s->cancelled) {
+          s->uploaded += count;
+          s->progress = true;
+          http_ready(s);
+        }
+        HTTP_UNLOCK(s->port);
+        continue;
+      }
       int n;
       @synchronized(self) {
         n = nb_up_read(self->source, at, buf, sizeof(buf));
       }
       if (n <= 0) {
-        NbHttpSlot *s = self->slot;
         HTTP_LOCK(s->port);
         http_end(s, HTTP_INVALID);
         HTTP_UNLOCK(s->port);
@@ -48,7 +77,6 @@
       if (sent <= 0) break;
       at += (int)sent;
       // URLSession can omit didSendBodyData entirely on a quick response.
-      NbHttpSlot *s = self->slot;
       HTTP_LOCK(s->port);
       if (!s->end && !s->cancelled && base + at > s->uploaded) {
         s->uploaded = base + at;
@@ -69,6 +97,17 @@
 }
 @end
 
+static void http_unpark(NbHttpSlot *s) {
+  NBHTTPWork *w = (__bridge NBHTTPWork *)s->work;
+  if (w && w->wake) {
+    dispatch_semaphore_signal(w->wake);
+    dispatch_async(w->queue, ^{
+      if (w->timer && !dispatch_source_testcancel(w->timer))
+        dispatch_source_set_timer(w->timer, DISPATCH_TIME_NOW, DISPATCH_TIME_FOREVER, 0);
+    });
+  }
+}
+
 static void http_drop_block(void *owner) { CFRelease(owner); }
 
 static void http_copy_block(void *owner, size_t offset, size_t size, uint8_t *out) {
@@ -82,7 +121,7 @@ static NBHTTPWork *job(NSURLSessionTask *task) {
 
 static void schedule(NBHTTPWork *w) {
   NbHttpSlot *s = w->slot;
-  int64_t when = s->paused ? s->deadline : MIN(s->deadline, s->due);
+  int64_t when = (s->paused || s->asking) ? s->deadline : MIN(s->deadline, s->due);
   dispatch_time_t fire = when == INT64_MAX ? DISPATCH_TIME_FOREVER :
       dispatch_time(DISPATCH_TIME_NOW, MAX(0, when - http_now()) * NSEC_PER_MSEC);
   dispatch_source_set_timer(w->timer, fire, DISPATCH_TIME_FOREVER, NSEC_PER_MSEC);
@@ -189,7 +228,12 @@ static int port(NSURL *url) {
                  task:(NSURLSessionTask *)task
     needNewBodyStream:(void (^)(NSInputStream *))reply {
   NBHTTPWork *w = job(task);
-  reply(w->source && w->length ? [w stream] : nil);
+  if (w->source && w->source->once && w->length) {
+    HTTP_LOCK(w->slot->port);
+    http_end(w->slot, HTTP_REDIRECT);
+    HTTP_UNLOCK(w->slot->port);
+    reply(nil);
+  } else reply(w->source && w->length ? [w stream] : nil);
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
@@ -221,6 +265,8 @@ static int port(NSURL *url) {
                           same, old.HTTPMethod.UTF8String, w->length, s->upload_left)
             : HTTP_REDIRECT;
   HTTP_LOCK(s->port);
+  if (action >= 0 && !(action & HTTP_GET) && w->length && w->source && w->source->once)
+    action = HTTP_REDIRECT;
   int error = action < 0 ? action : head(s, response, true);
   if (!error) error = http_timeout(s, http_now());
   if (error) http_end(s, error);
@@ -230,8 +276,12 @@ static int port(NSURL *url) {
   if (stop) { reply(nil); return; }
   NSMutableURLRequest *next = [NSMutableURLRequest requestWithURL:b];
   next.HTTPMethod = (action & HTTP_GET) ? @"GET" : old.HTTPMethod;
-  if (action & HTTP_GET)
+  if (action & HTTP_GET) {
+    HTTP_LOCK(s->port);
+    http_stop_source(s);
+    HTTP_UNLOCK(s->port);
     w->length = 0;
+  }
   else if (!w->source)
     next.HTTPBody = old.HTTPBody;
   for (NSString *key in old.allHTTPHeaderFields)
@@ -239,7 +289,7 @@ static int port(NSURL *url) {
         !((action & HTTP_GET) && [key caseInsensitiveCompare:@"Content-Length"] == NSOrderedSame))
       [next setValue:old.allHTTPHeaderFields[key] forHTTPHeaderField:key];
   s->hops--;
-  s->upload_left -= w->length;
+  if (w->length > 0) s->upload_left -= w->length;
   HTTP_LOCK(s->port);
   s->upload_total = s->uploaded + w->length;
   HTTP_UNLOCK(s->port);
@@ -268,6 +318,7 @@ static int port(NSURL *url) {
   NbHttpSlot *s = job(task)->slot;
   HTTP_LOCK(s->port);
   if (!s->end && !s->cancelled) {
+    http_stop_source(s);
     NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
     int error = [job(task)->current valueForHTTPHeaderField:@"Accept-Encoding"] &&
         [http isKindOfClass:NSHTTPURLResponse.class] && [http valueForHTTPHeaderField:@"Content-Encoding"]
@@ -300,6 +351,7 @@ static int port(NSURL *url) {
   bool stable = nb_up_same(w->source);
   dispatch_source_cancel(w->timer);
   HTTP_LOCK(s->port);
+  http_stop_source(s);
   s->work = NULL;
   int code = stable ? failure(error) : HTTP_INVALID;
   if (code == HTTP_DONE && s->expected >= 0 && s->downloaded != s->expected) code = HTTP_NETWORK;
@@ -380,7 +432,7 @@ int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const u
               forHTTPHeaderField:@"Content-Type"];
       }
       w->length = length < 0 ? (error ? 0 : w->source->length) : length;
-      s->upload_left -= w->length;
+      if (!w->source || !w->source->generated) s->upload_left -= w->length;
       HTTP_LOCK(p);
       s->upload_total = w->length;
       bool stop = s->cancelled;
@@ -388,8 +440,12 @@ int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const u
       HTTP_UNLOCK(p);
       if (stop || error || !request) return;
       if (w->source && w->length) {
+        HTTP_LOCK(p);
+        s->work = (__bridge void *)w;
+        HTTP_UNLOCK(p);
         request.HTTPBodyStream = [w stream];
-        [request setValue:@(w->length).stringValue forHTTPHeaderField:@"Content-Length"];
+        if (w->length > 0)
+          [request setValue:@(w->length).stringValue forHTTPHeaderField:@"Content-Length"];
       }
       NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
       w->current = request;

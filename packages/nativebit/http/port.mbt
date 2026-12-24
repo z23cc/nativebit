@@ -102,6 +102,10 @@ fn Call::validate(self : Call) -> Result[Unit, Failure] {
     ) {
     return Err(Invalid)
   }
+  if self.upload is Some(Stream(src)) &&
+    src.length.unwrap_or(0) > self.max_upload {
+    return Err(Limit)
+  }
   guard self.body.length() <= self.max_upload else { return Err(Limit) }
   let mut left = self.max_headers
   for (name, value) in self.headers {
@@ -354,6 +358,9 @@ pub fn Port::start(
   guard self.waiting.length() < 256 else { return Err(Busy) }
   if call.validate() is Err(e) {
     return Err(e)
+  }
+  if call.upload is Some(Stream(_)) && !self.driver.capabilities.upload_progress {
+    return Err(Unsupported)
   }
   let job = {
     ticket,

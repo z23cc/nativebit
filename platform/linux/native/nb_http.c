@@ -7,16 +7,25 @@
 typedef struct {
   GInputStream parent;
   NbUpload *source;
+  NbHttpSlot *slot;
+  GSource *ready;
   int offset;
 } NbReader;
 typedef GInputStreamClass NbReaderClass;
 
 static gboolean readable(GPollableInputStream *stream) {
-  (void)stream;
-  return TRUE;
+  NbReader *r = (NbReader *)stream;
+  if (!r->source->generated) return TRUE;
+  NbHttpSlot *s = r->slot;
+  if (!s->have) http_pull(s, NULL, 0);
+  return !s->asking;
 }
 static GSource *reader_source(GPollableInputStream *stream, GCancellable *cancel) {
-  GSource *idle = g_idle_source_new();
+  NbReader *r = (NbReader *)stream;
+  GSource *idle = g_timeout_source_new(0);
+  g_clear_pointer(&r->ready, g_source_unref);
+  r->ready = g_source_ref(idle);
+  if (!readable(stream)) g_source_set_ready_time(idle, -1);
   GSource *source = g_pollable_source_new_full(stream, idle, cancel);
   g_source_unref(idle);
   return source;
@@ -31,6 +40,11 @@ G_DEFINE_TYPE_WITH_CODE(NbReader, nb_reader, G_TYPE_INPUT_STREAM,
 static gssize reader_read(GInputStream *stream, void *dst, gsize size, GCancellable *cancel, GError **error) {
   NbReader *r = (NbReader *)stream;
   if (g_cancellable_set_error_if_cancelled(cancel, error)) return -1;
+  if (r->source->generated) {
+    int n = http_pull(r->slot, dst, MIN(size, 65536));
+    if (n < 0) g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK, "Waiting");
+    return n;
+  }
   if (r->offset == r->source->length) return 0;
   uint8_t small[64];
   int n = nb_up_read(r->source, r->offset, size < 32 ? small : dst, size < 32 ? 64 : MIN(size, HTTP_BLOCK));
@@ -46,12 +60,21 @@ static gssize reader_read(GInputStream *stream, void *dst, gsize size, GCancella
   return n;
 }
 static void nb_reader_init(NbReader *r) { (void)r; }
-static void nb_reader_class_init(NbReaderClass *cls) { cls->read_fn = reader_read; }
+static void reader_free(GObject *obj) {
+  NbReader *r = (NbReader *)obj;
+  g_clear_pointer(&r->ready, g_source_unref);
+  G_OBJECT_CLASS(nb_reader_parent_class)->finalize(obj);
+}
+static void nb_reader_class_init(NbReaderClass *cls) {
+  cls->read_fn = reader_read;
+  G_OBJECT_CLASS(cls)->finalize = reader_free;
+}
 
 typedef struct {
   NbHttpSlot *slot;
   GCancellable *cancel;
   SoupMessage *message;
+  NbReader *reader;
   SoupMessageHeaders *fields;
   GInputStream *stream;
   GBytes *payload;
@@ -68,6 +91,7 @@ static void http_drop_block(void *owner) { g_bytes_unref(owner); }
 static void http_session_close(void *session) { g_object_unref(session); }
 
 static void clear_request(Job *w) {
+  g_clear_object(&w->reader);
   if (w->message) g_signal_handlers_disconnect_by_data(w->message, w);
   g_clear_object(&w->stream);
   g_clear_object(&w->message);
@@ -105,11 +129,16 @@ static gboolean expired(gpointer data) {
 
 static void schedule(Job *w) {
   NbHttpSlot *s = w->slot;
-  int64_t when = s->paused ? s->deadline : MIN(s->due, s->deadline);
+  int64_t when = (s->paused || s->asking) ? s->deadline : MIN(s->due, s->deadline);
   if (w->timer) g_source_remove(w->timer);
   w->timer = when == INT64_MAX ? 0 : g_timeout_add(MAX(0, when - http_now()), expired, w);
 }
 
+static void http_unpark(NbHttpSlot *s) {
+  Job *w = s->work;
+  if (w && w->reader && w->reader->ready) g_source_set_ready_time(w->reader->ready, 0);
+  if (w && !s->cancelled && !s->end) schedule(w);
+}
 static void receive(Job *w);
 static void http_control(NbHttpSlot *s, bool cancel) {
   Job *w = s->work;
@@ -172,6 +201,8 @@ static int follow(Job *w, const char *location, int status) {
   bool same = tls == secure && g_uri_get_port(a) == g_uri_get_port(b) &&
       !g_ascii_strcasecmp(g_uri_get_host(a), g_uri_get_host(b));
   int action = nb_redirect(status, s->hops, tls, secure, same, method, w->length, s->upload_left);
+  if (action >= 0 && !(action & HTTP_GET) && w->length && w->source && w->source->once)
+    action = HTTP_REDIRECT;
   SoupMessage *next = action < 0 ? NULL : soup_message_new_from_uri(action & HTTP_GET ? "GET" : method, b);
   g_uri_unref(b);
   if (!next) return action < 0 ? action : HTTP_REDIRECT;
@@ -251,6 +282,7 @@ static void sent(GObject *session, GAsyncResult *res, gpointer data) {
   if (!code && error) code = failure(error);
   g_clear_error(&error);
   if (code || s->end || s->cancelled) return finish(w, code);
+  http_stop_source(s);
   code = headers(w);
   if (code) finish(w, code);
 }
@@ -276,12 +308,17 @@ static void send_request(Job *w, SoupMessage *message) {
   while (soup_message_headers_iter_next(&it, &key, &value))
     soup_message_headers_append(dest, key, value);
   if (w->length && w->source) {
-    NbReader *reader = g_object_new(nb_reader_get_type(), NULL);
+    NbReader *reader = w->reader = g_object_new(nb_reader_get_type(), NULL);
+    reader->slot = s;
+    if (w->source->generated) {
+      http_begin_source(s, w->length);
+      soup_message_headers_set_expectations(dest, SOUP_EXPECTATION_CONTINUE);
+    }
     reader->source = w->source;
     soup_message_set_request_body(message, NULL, G_INPUT_STREAM(reader), w->length);
-    g_object_unref(reader);
+
   } else if (w->length) soup_message_set_request_body_from_bytes(message, NULL, w->payload);
-  s->upload_left -= w->length;
+  if (w->length > 0) s->upload_left -= w->length;
   w->pending = true;
   soup_session_send_async(s->port->session, message, G_PRIORITY_DEFAULT, w->cancel, sent, w);
 }

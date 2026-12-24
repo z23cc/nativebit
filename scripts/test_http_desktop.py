@@ -58,7 +58,32 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def handle_expect_100(self):
+        if self.path == "/generate/early":
+            self.close_connection = True
+            self.send(b"early", 413, Connection="close")
+            return False
+        return super().handle_expect_100()
+
     def do_POST(self):
+        if self.path.startswith("/generate/"):
+            if self.path.endswith("/early"):
+                self.close_connection = True
+                return self.send(b"early", 413, Connection="close")
+            if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+                body = b""
+                while size := int(self.rfile.readline(), 16):
+                    body += self.rfile.read(size)
+                    assert self.rfile.read(2) == b"\r\n"
+                assert self.rfile.readline() == b"\r\n"
+            else:
+                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            if self.path.endswith(("/cancel", "/timeout", "/source", "/short", "/limit")):
+                return
+            assert body == b"a\0b\xffc!", body
+            if self.path.endswith(("/again", "/once")):
+                return self.send(b"", 307, Location="/generate/known")
+            return self.send(b"yes")
         if self.path.startswith("/up/"):
             if self.path == "/up/empty":
                 assert self.headers.get("Content-Length","0") == "0"
@@ -421,6 +446,9 @@ def main():
             threading.Thread(target=host.serve_forever, daemon=True).start()
         try:
             if "--socket-only" not in sys.argv:
+                subprocess.run([exe, "--source", str(server.server_port)], check=True, timeout=40)
+                if "--source-only" in sys.argv:
+                    return
                 file = Path(tmp) / "附件"
                 file.write_bytes(b"a\0\xffbc")
                 Handler.grow = file.with_suffix(".grow")

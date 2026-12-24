@@ -87,6 +87,14 @@ let request = @http.Call::new(
 - 桌面端传应用信任或用户选择的文件路径，后台打开文件并按块读取。长度包括表单包装，超过 `max_upload` 返回 Limit。307、308 重新读取并累计上传量，改用 GET 时去掉正文。文件长度变化会使请求失败，已经发出的字节无法撤回。进度表示送入传输层的字节数，不能证明服务器已经保存文件。
 - Web 端传粘贴、拖入、选择文件或启动事件的一次性键。在 JS 入口给 `connectHttp` 提供取文件的函数，例如 `setup: ctx => connectHttp({ ...ctx, takeFile: key => handle.takePasteFile?.(key) ?? handle.takeLaunchFile?.(key) })`。这里的 `handle` 是 startApp 返回的句柄，使用启动文件时还需安装 launch 适配器。请求开始时取走键，浏览器用 File 和 Blob 发送，文件内容不经过 Wasm。Fetch 不报告上传进度，重定向由浏览器处理，可传 `redirects=0` 禁止跳转。
 
+### 按需上传
+
+macOS、Windows 和 Linux 支持 `upload=Stream(@http.Source::new(read, length=总字节数, replayable=true))`。长度未知时省略 `length`，进度里的 `upload_total` 为 `None`。Web 返回 `Unsupported`。匹配 `Upload` 时需处理新增的 `Stream`。
+
+`read(offset, room, wake)` 在 UI 线程运行，必须立即返回。每次只索取一块，最多 64 KiB，macOS 另有 64 KiB 管道。返回 `Ok(Some(bytes))`，空块表示结束，已知长度提前结束为 `Invalid`，超过本次容量或累计上限为 `Limit`。还没有数据就返回 `Ok(None)`，准备好后在 UI 线程调用本次的 `wake()`，框架从同一偏移重试。重复或过期的唤醒无效。等待期间暂停空闲计时，`total_ms` 继续计时。
+
+调用方用 `cancel`，来源用 `Err(Closed)` 取消，来源的其他错误原样交付。默认只发一次，要求重发正文时返回 `Redirect`。只有能从偏移零重新生成相同数据时才设 `replayable=true`。系统交付提前响应后停止取块。Linux 和 Windows 使用 `Expect: 100-continue` 让服务器可在读取正文前拒绝请求。若服务器在写入中途直接断开，系统可能只报告 `Network`。
+
 ### WebSocket
 
 桌面用 `@desktop_http.sockets(bus)`，每条连接占一个桌面服务名额。Web 用 `@web_http.sockets()`，从 `./js/socket.mjs` 导入 `connectSockets`，传给 startApp 的 `setup`。把得到的端口传给 `@http.connect(port, work, scope, url, receive, protocols=["chat"])`。用窗口的 FrameWork 和作用域，连接返回后再在 UI 线程交付事件。

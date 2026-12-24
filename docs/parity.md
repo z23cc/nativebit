@@ -271,6 +271,7 @@ moon run --target native apps/catalog_mac
 | 应用级快捷键表 | 有 | [CommandRegistry](actions.md#应用级快捷键表) 按作用域列出命令，支持搜索、录制、冲突查询、用户改绑与导入导出、一至四键序列、超时回退和节点条件。同页说明侧键和大写锁定。[桌面窗口](README.md) 支持按前后顺序查询和首次显示不激活，Wayland 除外 |
 | 后代取值 | 有 | [ContextKey 和 Scope::provide](actions.md#派生值与异步加载) 取最近的值，弹层继承声明处的值 |
 | [WebSocket](phase7.md#websocket) | 有 | macOS、Windows、Linux 和 Web 支持文本与二进制消息、子协议、收发限额和关闭原因。只有桌面可加握手头 |
+| 按需上传 | 有 | 桌面端 [Stream](phase7.md#按需上传) 每次取一块，可等待唤醒或取消。Web 返回 Unsupported |
 | 网络进度与取消 | 有 | [macOS](phase7.md#macos)、[Windows](phase7.md#windows) 和 [Web](phase7.md#web) 共用字节流、下载进度、限时、取消和 [SSE](phase7.md#服务器发送事件sse)。三端支持[文件、切片和表单上传](phase7.md#文件上传)，桌面还报告已上传字节和总量 |
 | 容器宽度响应 | 有 | `driver.watch_layout(panel)` 读取自身宽度并调整内部布局，见[分栏布局](headless.md#分栏布局) |
 | 独立动画值 | 有 | [MotionValue](animation.md) 可绑定多个数值和颜色属性，支持弹簧、定时缓动、延迟、有界滑行和结束回调 |

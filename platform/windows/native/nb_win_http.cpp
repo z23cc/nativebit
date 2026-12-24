@@ -34,7 +34,7 @@ struct Work {
   std::vector<uint8_t> body;
   uint8_t buffer[65536];
   NbUpload *source = nullptr;
-  bool stream = false;
+  bool stream = false, generated = false;
   int length = 0;
 
   ~Work() {
@@ -78,6 +78,7 @@ void CALLBACK completed(HINTERNET, DWORD_PTR context, DWORD status, void *data, 
       break;
     case WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE:
       w->count = *static_cast<DWORD *>(data);
+      if (w->generated) break;
       s->uploaded += w->count;
       s->progress = true;
       http_ready(s);
@@ -115,7 +116,7 @@ int wait_for(Work *w, DWORD expected) {
   for (;;) {
     HTTP_LOCK(s->port);
     int64_t now = http_now();
-    int64_t until = s->paused ? s->deadline : std::min(s->deadline, s->due);
+    int64_t until = (s->paused || s->asking) ? s->deadline : std::min(s->deadline, s->due);
     int result = 0;
     bool ready = false;
     if (s->cancelled || s->end) result = HTTP_NETWORK;
@@ -126,7 +127,7 @@ int wait_for(Work *w, DWORD expected) {
     } else if (until <= now) {
       result = http_timeout(s, now);
       http_end(s, result);
-    } else if (!expected && !s->paused) ready = true;
+    } else if (!expected && !s->paused && !s->asking) ready = true;
     HTTP_UNLOCK(s->port);
     if (result || ready) return result;
     DWORD ms = until == INT64_MAX ? INFINITE : static_cast<DWORD>(until - now);
@@ -224,6 +225,7 @@ int follow(Work *w, int code, const std::wstring &location) {
       nb_redirect(code, s->hops, a.nScheme == INTERNET_SCHEME_HTTPS, b.nScheme == INTERNET_SCHEME_HTTPS, same,
                   method.c_str(), w->length, s->upload_left);
   if (action < 0) return action;
+  if (!(action & HTTP_GET) && w->length && w->source && w->source->once) return HTTP_REDIRECT;
   if (action & HTTP_GET) {
     method = "GET";
     w->length = 0;
@@ -245,7 +247,7 @@ int follow(Work *w, int code, const std::wstring &location) {
   }
   w->fields.swap(next);
   s->hops--;
-  s->upload_left -= w->length;
+  if (w->length > 0) s->upload_left -= w->length;
   return HTTP_FOLLOW;
 }
 
@@ -321,6 +323,46 @@ int receive_head(Work *w) {
   return 0;
 }
 
+int write_piece(Work *w, const void *data, DWORD size) {
+  while (size) {
+    if (!WinHttpWriteData(w->request, data, size, nullptr)) return failure(GetLastError());
+    int code = wait_for(w, WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE);
+    if (code || !w->count) return code ? code : HTTP_NETWORK;
+    size -= w->count;
+    data = static_cast<const char *>(data) + w->count;
+  }
+  return 0;
+}
+
+int generate(Work *w) {
+  auto *s = w->slot;
+  bool chunked = w->length < 0;
+  for (;;) {
+    HTTP_LOCK(s->port);
+    int n = http_pull(s, w->buffer, sizeof(w->buffer));
+    HTTP_UNLOCK(s->port);
+    if (n < 0) {
+      int code = wait_for(w, 0);
+      if (code) return code;
+      continue;
+    }
+    if (chunked) {
+      char prefix[16];
+      int count = snprintf(prefix, sizeof(prefix), "%x\r\n", (unsigned)n);
+      int code = write_piece(w, prefix, (DWORD)count);
+      if (code) return code;
+    }
+    int result = write_piece(w, w->buffer, (DWORD)n);
+    if (!result && chunked) result = write_piece(w, "\r\n", 2);
+    if (result || !n) return result;
+    HTTP_LOCK(s->port);
+    s->uploaded += n;
+    s->progress = true;
+    http_ready(s);
+    HTTP_UNLOCK(s->port);
+  }
+}
+
 int transfer(Work *w) {
   NbHttpSlot *s = w->slot;
   if (w->stream && !w->source) {
@@ -333,20 +375,37 @@ int transfer(Work *w) {
       w->fields += "Content-Type:multipart/form-data; boundary=";
       w->fields += w->source->delimiter + 2;
     }
-    s->upload_left -= w->length;
+    if (!w->source->generated) s->upload_left -= w->length;
   }
   if (!nb_up_same(w->source)) return HTTP_INVALID;
   HTTP_LOCK(s->port);
-  s->upload_total = s->uploaded + w->length;
+  w->generated = w->stream && w->source->generated;
+  if (w->generated) http_begin_source(s, w->length);
+  else s->upload_total = s->uploaded + w->length;
   HTTP_UNLOCK(s->port);
   int result = open_request(w);
   if (result) return result;
-  DWORD length = static_cast<DWORD>(w->length);
+  DWORD length = w->length < 0 ? 0 : static_cast<DWORD>(w->length);
+  if (w->generated && w->length &&
+      !WinHttpAddRequestHeaders(w->request, L"Expect: 100-continue", DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD))
+    return HTTP_PROTOCOL;
+  if (w->length < 0 &&
+      !WinHttpAddRequestHeaders(w->request, L"Transfer-Encoding: chunked", DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD))
+    return HTTP_PROTOCOL;
   if (!WinHttpSendRequest(w->request, nullptr, 0, nullptr, 0, length, reinterpret_cast<DWORD_PTR>(w)))
     return failure(GetLastError());
   result = wait_for(w, WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE);
   if (result) return result;
-  for (DWORD at = 0; at < length; at += w->count) {
+  if (w->generated) {
+    result = generate(w);
+    if (result && result != HTTP_NETWORK) return result;
+    // An early response may interrupt the write. Ask for the pending response.
+    HTTP_LOCK(s->port);
+    w->error = 0;
+    bool stop = s->cancelled || s->end;
+    HTTP_UNLOCK(s->port);
+    if (stop) return HTTP_NETWORK;
+  } else for (DWORD at = 0; at < length; at += w->count) {
     DWORD n = std::min<DWORD>(65536, length - at);
     if (w->stream) {
       int got = nb_up_read(w->source, (int)at, w->buffer, sizeof(w->buffer));
@@ -419,6 +478,9 @@ static void http_copy_block(void *owner, size_t off, size_t size, uint8_t *out) 
   memcpy(out, static_cast<uint8_t *>(owner) + off, size);
 }
 
+static void http_unpark(NbHttpSlot *s) {
+  if (s->work) SetEvent(static_cast<Work *>(s->work)->wake);
+}
 static void http_control(NbHttpSlot *s, bool cancel) {
   if (s->work && (cancel || !s->paused)) SetEvent(static_cast<Work *>(s->work)->wake);
 }

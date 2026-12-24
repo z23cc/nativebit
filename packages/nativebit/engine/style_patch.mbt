@@ -617,13 +617,31 @@ fn deltas_equal(a : Array[StateDelta], b : Array[StateDelta]) -> Bool {
 /// Automatically reclaims unused styles across Theme changes without any `theme_epoch`.
 /// Strictly satisfies R1/R2/R3 (zero closures, zero generics, integer IDs only).
 priv struct StyleTable {
-  entries : Array[Array[StateDelta]]
+  /// As many as `refcounts` are in use (`deltas_with_room`).
+  mut entries : FixedArray[Array[StateDelta]]
   hashes : Array[UInt64]
   refcounts : Array[Int32]
   next_in_bucket : Array[Int32]
   free_ids : Array[Int32]
   buckets : Map[UInt64, Int32]
   mut live_entries : Int32
+}
+
+///|
+/// `pool` with room for one more after the `used` ones. Every element type of an `Array` that grows
+/// costs the Web preview seven functions, and this one grows in two places only.
+fn deltas_with_room(
+  pool : FixedArray[Array[StateDelta]],
+  used : Int32,
+) -> FixedArray[Array[StateDelta]] {
+  if used < pool.length() {
+    return pool
+  }
+  let grown = FixedArray::make(used * 2 + 8, [])
+  for i in 0..<used {
+    grown[i] = pool[i]
+  }
+  grown
 }
 
 ///|
@@ -672,8 +690,9 @@ fn StyleTable::intern(self : StyleTable, deltas : Array[StateDelta]) -> Int32 {
       reused
     }
     None => {
-      let idx = self.entries.length()
-      self.entries.push(canonical)
+      let idx = self.refcounts.length()
+      self.entries = deltas_with_room(self.entries, idx)
+      self.entries[idx] = canonical
       self.hashes.push(h)
       self.refcounts.push(1)
       self.next_in_bucket.push(prev_head)
@@ -729,7 +748,7 @@ fn StyleTable::release(self : StyleTable, id : Int32) -> Unit {
 
 ///|
 fn StyleTable::get(self : StyleTable, id : Int32) -> Array[StateDelta] {
-  if id < 0 || id >= self.entries.length() || self.refcounts[id] <= 0 {
+  if id < 0 || id >= self.refcounts.length() || self.refcounts[id] <= 0 {
     []
   } else {
     self.entries[id]

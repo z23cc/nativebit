@@ -17,7 +17,9 @@ struct FrameArena {
   action_slot : Array[Int32]
   control_flags : Array[UInt32]
   delta_idx : Array[Int32]
-  deltas_pool : Array[Array[StateDelta]]
+  /// The first `deltas_count` are in use (`deltas_with_room`).
+  mut deltas_pool : FixedArray[Array[StateDelta]]
+  mut deltas_count : Int32
   text_target_idx : Array[Int32]
   // P2.3: Zero-spacer Double virtual scroll columns (zero closures, R1/R2/R3)
   vl_row_h : Array[Double]
@@ -50,6 +52,7 @@ pub fn FrameArena::new() -> FrameArena {
     control_flags: [],
     delta_idx: [],
     deltas_pool: [],
+    deltas_count: 0,
     text_target_idx: [],
     vl_row_h: [],
     vl_total_rows: [],
@@ -78,7 +81,7 @@ pub fn FrameArena::clear(self : FrameArena) -> Unit {
   self.action_slot.clear()
   self.control_flags.clear()
   self.delta_idx.clear()
-  self.deltas_pool.clear()
+  self.deltas_count = 0
   self.text_target_idx.clear()
   self.vl_row_h.clear()
   self.vl_total_rows.clear()
@@ -185,13 +188,7 @@ pub fn FrameArena::push_box(
   self.action_scope.push(action_scope)
   self.action_slot.push(action_slot)
   self.control_flags.push(control_flags)
-  if state_deltas.length() > 0 {
-    let didx = self.deltas_pool.length()
-    self.deltas_pool.push(state_deltas)
-    self.delta_idx.push(didx)
-  } else {
-    self.delta_idx.push(-1)
-  }
+  self.push_deltas(state_deltas)
   self.text_target_idx.push(-1)
   self.vl_row_h.push(0.0)
   self.vl_total_rows.push(0)
@@ -234,13 +231,7 @@ pub fn FrameArena::push_text(
   self.action_scope.push(action_scope)
   self.action_slot.push(action_slot)
   self.control_flags.push(control_flags)
-  if state_deltas.length() > 0 {
-    let didx = self.deltas_pool.length()
-    self.deltas_pool.push(state_deltas)
-    self.delta_idx.push(didx)
-  } else {
-    self.delta_idx.push(-1)
-  }
+  self.push_deltas(state_deltas)
   self.text_target_idx.push(-1)
   self.vl_row_h.push(0.0)
   self.vl_total_rows.push(0)
@@ -251,6 +242,22 @@ pub fn FrameArena::push_text(
     self.link_child(parent, idx)
   }
   idx
+}
+
+///|
+fn FrameArena::push_deltas(
+  self : FrameArena,
+  deltas : Array[StateDelta],
+) -> Unit {
+  let at = self.deltas_count
+  guard deltas.length() > 0 else {
+    self.delta_idx.push(-1)
+    return
+  }
+  self.deltas_pool = deltas_with_room(self.deltas_pool, at)
+  self.deltas_pool[at] = deltas
+  self.deltas_count = at + 1
+  self.delta_idx.push(at)
 }
 
 ///|
@@ -529,7 +536,7 @@ struct Scene {
   mut last_scrolled_slot : Int32
   mut precise_settle_slot : Int32
   mut precise_settle_deadline_ns : UInt64
-  settled_scrolls : Array[(StableId, Int32, Int32, Float, Float)]
+  mut settled_scrolls : SettledScroll?
 }
 
 ///|
@@ -630,7 +637,7 @@ pub fn Scene::new() -> Scene {
     last_scrolled_slot: -1,
     precise_settle_slot: -1,
     precise_settle_deadline_ns: 0UL,
-    settled_scrolls: [],
+    settled_scrolls: None,
   }
 }
 

@@ -62,12 +62,27 @@ pub fn Scene::style_table_live_count(self : Scene) -> Int32 {
 pub fn Scene::take_scroll_settled(
   self : Scene,
 ) -> Array[(StableId, Int32, Int32, Float, Float)] {
-  if self.settled_scrolls.is_empty() {
-    return []
+  let out = []
+  let mut at = self.settled_scrolls
+  self.settled_scrolls = None
+  while at is Some(s) {
+    out.push((s.id, s.action_scope, s.action_slot, s.x, s.y))
+    at = s.before
   }
-  let out = self.settled_scrolls.copy()
-  self.settled_scrolls.clear()
+  out.rev_in_place()
   out
+}
+
+///|
+/// A scroll that came to rest, and the ones before it. A chain, so that only an app that asks for
+/// them links an array of them.
+priv struct SettledScroll {
+  id : StableId
+  action_scope : Int32
+  action_slot : Int32
+  x : Float
+  y : Float
+  before : SettledScroll?
 }
 
 ///|
@@ -938,15 +953,14 @@ fn Scene::flush_scroll_settled(self : Scene, slot : Int32) -> Unit {
   self.scroll_pending_scope[slot] = -1
   self.scroll_pending_slot[slot] = -1
   if act_slot >= 0 {
-    self.settled_scrolls.push(
-      (
-        { idx: slot, gen: self.slot_gen[slot], },
-        act_scope,
-        act_slot,
-        Float::from_double(self.scroll_x[slot]),
-        Float::from_double(self.scroll_y[slot]),
-      ),
-    )
+    self.settled_scrolls = Some({
+      id: { idx: slot, gen: self.slot_gen[slot], },
+      action_scope: act_scope,
+      action_slot: act_slot,
+      x: Float::from_double(self.scroll_x[slot]),
+      y: Float::from_double(self.scroll_y[slot]),
+      before: self.settled_scrolls,
+    })
   }
 }
 

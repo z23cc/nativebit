@@ -410,6 +410,17 @@ fn cut_head(route : Array[@engine.Stroke]) -> @engine.Stroke? {
 }
 
 ///|
+/// The way of `c` as a line of its own.
+fn inked(
+  c : @engine.Stroke,
+  width : Double,
+  color : @nb.Color,
+) -> @engine.Stroke {
+  let { x0, y0, x1, y1, x2, y2, x3, y3, .. } = c
+  @engine.Stroke::curve(x0, y0, x1, y1, x2, y2, x3, y3, width~, color~)
+}
+
+///|
 /// The strokes that draw it, from the rim of one port to that of the other. `plain` is the way alone,
 /// for an edge too small to show more.
 fn Route::draw(
@@ -418,27 +429,11 @@ fn Route::draw(
   color : @nb.Color,
   plain~ : Bool,
 ) -> Array[@engine.Stroke] {
-  let paint = (c : @engine.Stroke) => {
-    @engine.Stroke::curve(
-      c.x0,
-      c.y0,
-      c.x1,
-      c.y1,
-      c.x2,
-      c.y2,
-      c.x3,
-      c.y3,
-      width=c.width,
-      color~,
-    )
+  let paint = (c : @engine.Stroke) => inked(c, c.width, color)
+  if plain {
+    return [..self.curves.map(paint)]
   }
   let out = []
-  if plain {
-    for c in self.curves {
-      out.push(paint(c))
-    }
-    return out
-  }
   let mut way = [..self.curves]
   let heads = []
   for pointed in [e.arrows != NoArrow, e.arrows == AtBoth] {

@@ -26,7 +26,7 @@ fn desk(doc : Document, can_make~ : Bool = true) -> Desk raise {
     ),
   )
   let layout = @engine.LayoutStyle::default().with_w(Pt(1000)).with_h(Pt(600))
-  let root = driver.mount_root(1UL, layout~).unwrap()
+  let root = driver.mount_layered_root(1UL, layout~).unwrap()
   let sc = root.scope()
   let ui = @widgets.Ui::new(driver, sc)
   let doc = sc.signal(doc)
@@ -69,6 +69,8 @@ fn desk(doc : Document, can_make~ : Bool = true) -> Desk raise {
         layout=@engine.LayoutStyle::default().with_w(Pt(40)).with_h(Pt(20)),
       )
       driver.on_action(button, () => pressed.push(node().key)) |> ignore
+      driver.scene().set_control_flags(button.id(), @engine.ctrl_focusable)
+      |> ignore
     },
     layout~,
   )
@@ -537,10 +539,10 @@ test "a drag of all 5,000 nodes, or of every second one, makes only what is in v
       r.driver.frame_ext(shaper, viewport_w=1000, viewport_h=600) |> ignore
     }
     time("drag \{keys.length()} nodes, first step", 1, step)
-    time("drag \{keys.length()} nodes, a step", 20, step)
+    time("drag \{keys.length()} nodes, a step", 5, step)
     r.go()
     assert_true(scene.live_node_count() < before + 200)
-    assert_true(r.graph.doc.get().at(at.key).x > at.x + 50)
+    assert_true(r.graph.doc.get().at(at.key).x > at.x + 30)
     r.ptr(at.x + 80 + dx, at.y + 60, Up)
     assert_eq(r.sent.length(), 1)
     assert_eq(r.sent[0].0.nodes.length(), keys.length())

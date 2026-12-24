@@ -18,10 +18,18 @@ pub(all) struct EditWords {
   problem : (Problem) -> String
   /// How many nodes have been moved.
   moved : (Int32) -> String
-  /// The names of a node and of its port.
-  port : (String, String) -> String
+  /// How many nodes and edges have been removed.
+  removed : (Int32, Int32) -> String
+  /// The names of a node and of its port, and whether that is an input.
+  port : (String, String, Bool) -> String
   /// What an edge goes from and to, each as `port` says it.
   connected : (String, String) -> String
+  /// The same for the edge at the cursor, and which of how many of its node it is.
+  edge : (String, String, Int32, Int32) -> String
+  /// The title of the list of ports, the label of its field, and what it says when it is empty.
+  connect : String
+  find : String
+  nothing : String
 }
 
 ///|
@@ -42,8 +50,15 @@ pub fn EditWords::english() -> EditWords {
       }
     },
     moved: n => if n == 1 { "1 node moved" } else { "\{n} nodes moved" },
-    port: (node, port) => "\{node}, \{port}",
+    removed: (nodes, edges) => "Removed: nodes \{nodes}, connections \{edges}",
+    port: (node, port, input) => {
+      "\{node}, \{if input { "input" } else { "output" }} \{port}"
+    },
     connected: (from, to) => "Connected \{from} to \{to}",
+    edge: (from, to, i, n) => "\{from} to \{to}, \{i} of \{n}",
+    connect: "Connect",
+    find: "Find a port",
+    nothing: "Nothing to connect to",
   }
 }
 
@@ -145,6 +160,18 @@ priv struct Editor {
   mut shown : Gesture?
   mut staged : Gesture?
   mut since : Int32
+  /// Where the keyboard is: a node, and one of its edges.
+  cursor : @signal.Signal[Cursor?]
+  /// The same for the document as it is now, and where its node was last.
+  here : @signal.Memo[Cursor?]
+  mut place : (Double, Double)?
+  /// The last press was one of the pointer. The cursor is not drawn then.
+  pointed : @signal.Signal[Bool]
+  /// Whether the key that runs next repeats.
+  mut held : Bool
+  inside : Map[UInt64, @signal.NodeHandle]
+  ports : @signal.Signal[Ports]
+  list : @signal.Signal[@widgets.CommandPaletteModel]
 }
 
 ///|
@@ -239,8 +266,17 @@ fn Editor::down(self : Editor, e : @signal.DragEvent) -> Unit {
   let add = @engine.mod_shift | self.ui.driver.primary_mod()
   // A widget beside a port keeps its press.
   let on_control = e.press.on_control
+  let hit = self.hit(self.at.0, self.at.1, grips=!on_control)
+  self.pointed.set(true)
+  match hit {
+    Some(OnNode(node)) | Some(OnPort({ node, .. })) =>
+      self.put({ node, edge: None, })
+    Some(OnEdge(k)) if (self.doc)().edge(k) is Some(e) =>
+      self.put({ node: e.from.node, edge: Some(k), })
+    _ => ()
+  }
   self.press = Some({
-    hit: self.hit(self.at.0, self.at.1, grips=!on_control),
+    hit,
     x: self.at.0,
     y: self.at.1,
     adds: (e.mods & add) != 0U,
@@ -302,6 +338,17 @@ fn Editor::up(self : Editor, e : @signal.DragEvent) -> Unit {
 
 ///|
 fn Editor::click(self : Editor, p : Press) -> Unit {
+  if p.hit is Some(OnPort(end)) {
+    self.set(self.draft(end).map(d => Drawing({ ..d, pending: true, })))
+    self.update()
+  } else {
+    self.pick(p.hit, p.adds)
+  }
+}
+
+///|
+/// Selects what is there, or with `adds` turns it on or off.
+fn Editor::pick(self : Editor, hit : Spotted?, adds : Bool) -> Unit {
   let { nodes, edges, } = self.chosen.peek().all
   let toggled = (keys : Array[UInt64], k : UInt64) => {
     if keys.contains(k) {
@@ -310,14 +357,10 @@ fn Editor::click(self : Editor, p : Press) -> Unit {
       [..keys, k]
     }
   }
-  match p.hit {
-    Some(OnPort(end)) => {
-      self.set(self.draft(end).map(d => Drawing({ ..d, pending: true, })))
-      self.update()
-    }
+  match hit {
     Some(OnNode(k)) =>
       (self.select)(
-        if p.adds {
+        if adds {
           { nodes: toggled(nodes, k), edges, }
         } else {
           { nodes: [k], edges: [], }
@@ -325,14 +368,14 @@ fn Editor::click(self : Editor, p : Press) -> Unit {
       )
     Some(OnEdge(k)) =>
       (self.select)(
-        if p.adds {
+        if adds {
           { nodes, edges: toggled(edges, k), }
         } else {
           { nodes: [], edges: [k], }
         },
       )
-    Some(OnHandle(_, _)) => ()
-    None => if !p.adds { (self.select)(Selection::none()) }
+    Some(OnHandle(_, _)) | Some(OnPort(_)) => ()
+    None => if !adds { (self.select)(Selection::none()) }
   }
 }
 
@@ -551,7 +594,12 @@ fn Editor::problem(self : Editor, d : Draft, target : End) -> Problem? {
 ///|
 fn Editor::name(self : Editor, end : End) -> String {
   guard (self.doc)().node(end.node) is Some(n) else { return "" }
-  (self.words.port)(n.name, n.port(end.port).map(p => p.name).unwrap_or(""))
+  let port = n.port(end.port)
+  (self.words.port)(
+    n.name,
+    port.map(p => p.name).unwrap_or(""),
+    port is Some({ input: true, .. }),
+  )
 }
 
 ///|

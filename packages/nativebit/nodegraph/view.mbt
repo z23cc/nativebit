@@ -49,10 +49,13 @@ struct NodeGraph {
 }
 
 ///|
-/// What an editor shows on a graph: tracked reads of whether a node and an edge are selected.
+/// What an editor shows on a graph: tracked reads of whether a node and an edge are selected, and of
+/// the node at the cursor, which always has its widgets. `inside` is filled with what the nodes hold.
 priv struct Marks {
   node : (UInt64) -> Bool
   edge : (UInt64) -> Bool
+  cursor : () -> UInt64?
+  inside : Map[UInt64, @signal.NodeHandle]
 }
 
 ///|
@@ -271,7 +274,8 @@ priv struct Drawn {
 }
 
 ///|
-fn Look::nodes(self : Look, d : Document) -> Drawn {
+/// `pin` has widgets also when it is out of view or small.
+fn Look::nodes(self : Look, d : Document, pin~ : UInt64? = None) -> Drawn {
   let out : Drawn = { flat_groups: [], groups: [], flat: [], cards: [], }
   let all = d.nodes_at(self.area)
   let lines = if self.cards { all.length() - Mounts } else { all.length() }
@@ -281,6 +285,17 @@ fn Look::nodes(self : Look, d : Document) -> Drawn {
       (true, false) => out.flat.push(n)
       (false, true) => out.groups.push(n.key)
       (false, false) => out.cards.push(n.key)
+    }
+  }
+  if pin is Some(k) && d.node(k) is Some(n) {
+    let (flat, live) = if n.group {
+      (out.flat_groups, out.groups)
+    } else {
+      (out.flat, out.cards)
+    }
+    if !live.contains(k) {
+      flat.retain(n => n.key != k)
+      live.push(k)
     }
   }
   out
@@ -567,7 +582,8 @@ fn mount(
   })
   let drawn = sc.memo(() => {
     match look.get() {
-      Some(look) => look.nodes(doc.get())
+      Some(look) =>
+        look.nodes(doc.get(), pin=marks.map(m => (m.cursor)()).unwrap_or(None))
       None => { flat_groups: [], groups: [], flat: [], cards: [], }
     }
   })
@@ -671,8 +687,12 @@ fn card(
     })
   })
   let mut face = me
+  let mut option : () -> (Bool, Bool)? = () => None
   if marks is Some(m) {
     let chosen = sc.memo(() => (m.node)(key))
+    let active = sc.memo(() => (m.cursor)() == Some(key))
+    option = () => Some((chosen.get(), active.get()))
+    driver.scene().set_focus_scope(me.id(), @engine.scope_apart) |> ignore
     // Under what the app draws, so that it takes no press, and with the ports on it.
     let ring = ui.surface(sc, me, paint=p => {
       ..@engine.PaintStyle::default(),
@@ -713,7 +733,11 @@ fn card(
       @signal.AxPosition::new(i + 1, d.node_count()) is Some(at) else {
       return
     }
-    driver.set_ax_role(me, Some(ListItem(at))) |> ignore
+    let role : @signal.AxRole = match option() {
+      Some((chosen, active)) => OptionItem(chosen, active, at)
+      None => ListItem(at)
+    }
+    driver.set_ax_role(me, Some(role)) |> ignore
   })
   sc.effect(() => driver.set_ax_label(me, node.get().describe(words)) |> ignore)
   let inside = ui.new_box(sc, 0)
@@ -732,6 +756,10 @@ fn card(
       margin_t: -1,
     }
   })
+  if marks is Some(m) {
+    m.inside[key] = inside
+    sc.on_cleanup(() => m.inside.remove(key))
+  }
   build(sc, inside, () => node.get())
   me
 }

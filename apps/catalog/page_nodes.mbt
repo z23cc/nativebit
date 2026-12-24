@@ -143,14 +143,14 @@ fn nodes_page(
       to.set([..to.peek(), edit.inverse()])
     }
   }
-  let mut last = 1000UL
+  let mut last = 1000000UL
   let hand = sc.signal(false)
   let view = @widgets.ZoomPan::new(sc, min=0.05, loose=true)
   demo.section(
     sc,
     page,
     "Node graph",
-    "Drag a node to move it, and from port to port to connect. The wheel moves the view, with Ctrl it zooms.",
+    "Drag nodes to move and ports to connect, or use arrows, Space, Alt with arrows, and C.",
     body => {
       let bar = demo.line(sc, body)
       ui.zoom_controls(sc, bar, 308002UL, view) |> ignore
@@ -173,11 +173,19 @@ fn nodes_page(
         308001UL,
         () => doc.get(),
         view,
-        on_edit=(edit, _) => {
+        on_edit=(edit, repeats) => {
           doc.set(doc.peek().apply(edit)) catch {
             _ => return Some("The graph has changed")
           }
-          undo.set([..undo.peek(), edit.inverse()])
+          let back = undo.peek().copy()
+          let inverse = edit.inverse()
+          // The steps of a held key are one to undo.
+          match (repeats, back.last()) {
+            (true, Some(first)) if inverse.merge(first) is Some(both) =>
+              back[back.length() - 1] = both
+            _ => back.push(inverse)
+          }
+          undo.set(back)
           redo.set([])
           None
         },

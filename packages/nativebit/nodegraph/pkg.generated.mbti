@@ -104,13 +104,19 @@ pub struct Edit {
 }
 pub fn Edit::inverse(Self) -> Self
 pub fn Edit::is_empty(Self) -> Bool
+pub fn Edit::merge(Self, Self) -> Self?
 pub fn Edit::new(nodes? : Array[Change[Node]], edges? : Array[Change[Edge]]) -> Self
 
 pub(all) struct EditWords {
   problem : (Problem) -> String
   moved : (Int32) -> String
-  port : (String, String) -> String
+  removed : (Int32, Int32) -> String
+  port : (String, String, Bool) -> String
   connected : (String, String) -> String
+  edge : (String, String, Int32, Int32) -> String
+  connect : String
+  find : String
+  nothing : String
 }
 pub fn EditWords::english() -> Self
 

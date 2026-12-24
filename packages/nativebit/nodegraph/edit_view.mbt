@@ -9,6 +9,12 @@
 /// one on a second port ends it. A selected edge has a handle near each end that takes it to another
 /// port. Nodes stop at the lines of `grid`, unless Alt is held.
 ///
+/// The canvas is one stop for Tab, and the keyboard has a cursor in it: the arrows go to the next node
+/// that way, with Shift they select it too, `[` and `]` go through the edges of the node, Space selects,
+/// Alt and the arrows move what is selected, Delete removes it, C lists the ports to connect to, and
+/// Enter goes to the widgets in the node, where Tab stays until Escape. Several steps of a held key
+/// are one to undo with `Edit::merge`.
+///
 /// `new_edge` makes the edge between an output and an input, with a key that is not in use. It is asked
 /// once when the edge is made; without it only edges that are there can be changed. `selection` is a
 /// tracked read of what is selected and `on_selection` hears what the user selects; without the first
@@ -77,6 +83,11 @@ pub fn node_editor(
       _ => doc
     }
   })
+  let cursor : @signal.Signal[Cursor?] = sc.signal(None)
+  let here = sc.memo(() => {
+    cursor.get().map(c => c.on(doc.get())).unwrap_or(None)
+  })
+  let inside = Map([])
   let graph = mount(
     ui,
     sc,
@@ -92,8 +103,11 @@ pub fn node_editor(
     marks={
       node: k => chosen.get().nodes.contains(k),
       edge: k => chosen.get().edges.contains(k),
+      cursor: () => here.get().map(c => c.node),
+      inside,
     },
   )
+  ui.driver.set_ax_role(graph.root, Some(ListBox)) |> ignore
   let ed : Editor = {
     ui,
     graph,
@@ -120,32 +134,64 @@ pub fn node_editor(
     shown: None,
     staged: None,
     since: 0,
+    cursor,
+    here,
+    place: None,
+    pointed: sc.signal(false),
+    held: false,
+    inside,
+    ports: sc.signal({ draft: None, ends: [], items: [], }),
+    list: sc.signal(@widgets.CommandPaletteModel::closed()),
   }
   sc.effect(() => {
     let doc = doc.get()
     sc.graph().untrack(() => ed.renew(doc))
   })
-  ui.strokes(sc, graph.content, () => ed.overlay()) |> ignore
+  let focused = ui.driver.watch_focus(graph.root)
+  sc.effect(() => if !focused() { ed.pointed.set_if_changed(false) |> ignore })
+  ui.strokes(sc, graph.content, () => {
+    let out = if focused() && !ed.pointed.get() { ed.ring() } else { [] }
+    out.append(ed.overlay())
+    out
+  })
+  |> ignore
   ed.status(sc)
   ed.pointer(sc)
   ed.keys()
+  ui.command_palette(
+    sc,
+    key ^ 0x4E47_434F_4E4E,
+    ed.list,
+    () => ed.ports.get().items,
+    i => ed.choose(i.reinterpret_as_int()),
+    title=edit_words.connect,
+    placeholder=edit_words.find,
+    empty_text=() => edit_words.nothing,
+  )
+  |> ignore
   graph
 }
 
 ///|
-/// Lines around `b` and a light fill, `k` being the scale.
-fn framed(b : Box, k : Double, color : @nb.Color) -> Array[@engine.Stroke] {
-  let line = (x0, y0, x1, y1, width : Double, color) => {
-    @engine.Stroke::line(x0, y0, x1, y1, width~, color~)
+fn Route::traced(
+  self : Route,
+  width : Double,
+  color : @nb.Color,
+) -> Array[@engine.Stroke] {
+  [..self.curves.map(c => inked(c, width, color))]
+}
+
+///|
+/// Lines `w` thick around `b`.
+fn framed(b : Box, w : Double, color : @nb.Color) -> Array[@engine.Stroke] {
+  let line = (x0, y0, x1, y1) => {
+    @engine.Stroke::line(x0, y0, x1, y1, width=w, color~)
   }
-  let y = (b.y0 + b.y1) * 0.5
-  let w = 1.0 / k
   [
-    line(b.x0, y, b.x1, y, b.y1 - b.y0, color.with_opacity(0.12)),
-    line(b.x0, b.y0, b.x1, b.y0, w, color),
-    line(b.x0, b.y1, b.x1, b.y1, w, color),
-    line(b.x0, b.y0, b.x0, b.y1, w, color),
-    line(b.x1, b.y0, b.x1, b.y1, w, color),
+    line(b.x0, b.y0, b.x1, b.y0),
+    line(b.x0, b.y1, b.x1, b.y1),
+    line(b.x0, b.y0, b.x0, b.y1),
+    line(b.x1, b.y0, b.x1, b.y1),
   ]
 }
 
@@ -164,26 +210,17 @@ fn Editor::overlay(self : Editor) -> Array[@engine.Stroke] {
     }
   }
   match self.gesture.get() {
-    Some(Boxing(f)) => out.append(framed(f.area(), scale(), p.accent))
+    Some(Boxing(f)) => {
+      let { x0, y0, x1, y1, } as area = f.area()
+      let y = (y0 + y1) * 0.5
+      let color = p.accent.with_opacity(0.12)
+      out.push(@engine.Stroke::line(x0, y, x1, y, width=y1 - y0, color~))
+      out.append(framed(area, 1 / scale(), p.accent))
+    }
     Some(Drawing(d)) => {
       let color = if d.problem is Some(_) { p.text_error } else { p.accent }
       if self.sketch(d) is Some(route) {
-        for c in route.curves {
-          out.push(
-            @engine.Stroke::curve(
-              c.x0,
-              c.y0,
-              c.x1,
-              c.y1,
-              c.x2,
-              c.y2,
-              c.x3,
-              c.y3,
-              width=EdgeWidth.max(EdgeWidth / scale()),
-              color~,
-            ),
-          )
-        }
+        out.append(route.traced(EdgeWidth.max(EdgeWidth / scale()), color))
       }
       if d.target is Some(end) && self.end_at(end) is Some(at) {
         let room = PortDot + 6
@@ -386,34 +423,4 @@ fn Editor::cursor(self : Editor, x : Double, y : Double) -> @signal.CursorKind? 
     None if (self.hand)() => Some(OpenHand)
     _ => None
   }
-}
-
-///|
-/// In place of the keys of `zoom_pan`. They reach the canvas also from a widget in a node, but not
-/// from a text field.
-fn Editor::keys(self : Editor) -> Unit {
-  let driver = self.ui.driver
-  let char = (c : Char, run : () -> Unit) => {
-    [0U, @engine.mod_shift].map(mods => (@engine.chord_char(mods, c), run))
-  }
-  driver.on_keys(
-    self.graph.root,
-    () => {
-      let view = (self.graph.view)()
-      let out = []
-      if self.gesture.get() is Some(_) {
-        out.push((@engine.chord_key(0, @engine.vk_escape), () => self.drop()))
-      }
-      if driver.ime_model() is None {
-        out.append(char('+', () => view.zoom_by(1.25)))
-        out.append(char('=', () => view.zoom_by(1.25)))
-        out.append(char('-', () => view.zoom_by(0.8)))
-        out.push((@engine.chord_char(0, '0'), () => view.fit()))
-        out.push((@engine.chord_char(0, '1'), () => view.actual_size()))
-      }
-      out
-    },
-    repeat=_ => true,
-  )
-  |> ignore
 }

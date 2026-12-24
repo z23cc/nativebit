@@ -293,6 +293,26 @@ pub fn Edit::inverse(self : Edit) -> Edit {
 }
 
 ///|
+/// This edit and `next`, planned on what this one makes, in one, so that the steps of a held key are
+/// one to undo. `None` when they do not change the same nodes, or change edges.
+pub fn Edit::merge(self : Edit, next : Edit) -> Edit? {
+  guard self.edges.is_empty() &&
+    next.edges.is_empty() &&
+    self.read == next.read &&
+    self.nodes.length() == next.nodes.length() else {
+    return None
+  }
+  let nodes = []
+  for i, c in self.nodes {
+    guard c.after is Some(_) && c.after == next.nodes[i].before else {
+      return None
+    }
+    nodes.push({ before: c.before, after: next.nodes[i].after, })
+  }
+  Some({ ..self, nodes: ReadOnlyArray::from_array(nodes), })
+}
+
+///|
 pub fn Edit::is_empty(self : Edit) -> Bool {
   self.nodes.is_empty() && self.edges.is_empty()
 }

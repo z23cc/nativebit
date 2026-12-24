@@ -56,6 +56,16 @@ let editor_tables : String =
   #|| South | 98 | 95 | 101 | 110 | 108 | 117 | 121 | 119 | 130 |
 
 ///|
+let editor_details : String =
+  #|<details><summary><b>Can I change my order?</b></summary>
+  #|<p>Yes, until it is packed. Open the order and choose <i>Edit</i>.</p>
+  #|<ul><li>The price is worked out again.</li><li>The address can change, too.</li></ul>
+  #|<details><summary>What if it is packed already?</summary><p>Send it back within 30 days.</p></details>
+  #|</details>
+  #|
+  #|<details><summary>发票可以重新开具吗？</summary><p>可以，每个订单一次。</p></details>
+
+///|
 fn rich_editor_page(
   d : Demo,
   sc : @signal.Scope,
@@ -415,9 +425,40 @@ fn rich_editor_page(
       },
     )
   }
+  let details = () => {
+    d.section(
+      sc,
+      page,
+      "Details",
+      "The arrow opens and closes them. They start open where you can edit, and closed where you can only read.",
+      body => {
+        for
+          item in [
+            (4048UL, "Questions", false),
+            (4049UL, "Questions to read", true),
+          ] {
+          let (key, label, reads) = item
+          ui.rich_editor(
+            sc,
+            body,
+            key,
+            editor(editor_details),
+            height=() => 60.0,
+            max_height=() => 420.0,
+            label~,
+            read_only=() => reads,
+          )
+          |> ignore
+        }
+      },
+    )
+  }
   let shows_table = d.open is ("cells" | "rtl")
   if shows_table {
     tables()
+  }
+  if d.open == "details" {
+    details()
   }
   d.section(
     sc,
@@ -452,6 +493,9 @@ fn rich_editor_page(
   )
   if !shows_table {
     tables()
+  }
+  if d.open != "details" {
+    details()
   }
   d.section(
     sc,

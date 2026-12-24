@@ -1525,9 +1525,11 @@ test "only application text remains in Latin script across the catalog" {
       #|Notes
       #|Tables
       #|Add row
+      #|Details
       #|Entry 1
       #|Document
       #|Language
+      #|Questions
       #|Add column
       #|Header row
       #|INI editor
@@ -1541,7 +1543,9 @@ test "only application text remains in Latin script across the catalog" {
       #|Long document
       #|Code languages
       #|Delete columns
+      #|Questions to read
       #|releases/current/
+      #|Can I change my order?
       #|Who does what, and by when:
       #|Grows as you type. / lists blocks and @ lists people.
       #|10,000 blocks, of which only those on screen are built.
@@ -1555,6 +1559,7 @@ test "only application text remains in Latin script across the catalog" {
       #|root	= /var/www/site/public
       #|; Restart to apply
       #|Tab goes to the next cell. Drag over cells to select them, or the line after a cell to size its column.
+      #|The arrow opens and closes them. They start open where you can edit, and closed where you can only read.
       #|fn sum(xs : Array[Int]) -> Int {
       #|    let mut n = 0
       #|

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { chromium, webkit } from "playwright";
+import { engines } from "./engines.mjs";
 
 const url = process.argv[2];
 assert(url, "usage: node bench/web/verify_gallery.mjs <url>");
@@ -892,7 +892,7 @@ async function verify(page, engine) {
   assert.deepEqual(errors, []);
 }
 
-for (const engine of [webkit, chromium]) {
+for (const engine of engines) {
   const browser = await engine.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 960, height: 720 } });

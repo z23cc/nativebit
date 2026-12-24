@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chromium, webkit } from "playwright";
+import { engines } from "./engines.mjs";
 
 const url = process.argv[2];
 const button = count => `[role="button"][aria-label="Add one. Clicks: ${count}"]`;
@@ -93,7 +93,7 @@ async function checkRemount(page) {
   assert.deepEqual(labels, ["Add one. Clicks: 1"], "one click after remount should increment once");
 }
 
-for (const engine of [chromium, webkit]) {
+for (const engine of engines) {
   const browser = await engine.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 2 });

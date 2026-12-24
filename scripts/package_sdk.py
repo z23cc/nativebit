@@ -129,6 +129,7 @@ REQUIRED = {
     "scripts/package_sdk.py",
     "scripts/package_app.py",
     "scripts/dev_nativebit.py",
+    "scripts/local_server.py",
     "docs/package-app.md",
     "docs/dev-restart.md",
     "scripts/build_macos_host.sh",

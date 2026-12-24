@@ -378,12 +378,14 @@ def stage_web(site: Path, project: Path, wasm: Path) -> None:
 
 
 def serve_web(work: Path, project: Path, wasm: Path) -> None:
+    from local_server import LocalServer
+
     site = work / "site"
     stage_web(site, project, wasm)
     mimetypes.add_type("text/javascript", ".mjs")
     mimetypes.add_type("application/wasm", ".wasm")
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site))
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+    with LocalServer(handler) as server:
         print(f"http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()

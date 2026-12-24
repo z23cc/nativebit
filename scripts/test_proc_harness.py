@@ -439,7 +439,9 @@ class RegressionTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc")
     def test_r2_unreadable_proc_entry_is_an_error(self):
         from unittest import mock
-        from scripts import dev_nativebit
+
+        with mock.patch.object(sys, "path", [str(HERE), *sys.path]):
+            import dev_nativebit
 
         own = f"/proc/{os.getpid()}/stat"
         real_open, real_read = open, Path.read_bytes

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { chromium, webkit } from "playwright";
+import { engines } from "./engines.mjs";
 
 const url = process.argv[2];
 assert(url, "usage: node bench/web/verify_explorer.mjs <url>");
@@ -674,7 +674,7 @@ try {
       writeFile(batchPaths[index], first + `\n${body}`.repeat(batchLineCount - 1))),
   ]);
 
-  for (const engine of [chromium, webkit]) {
+  for (const engine of engines) {
     const browser = await engine.launch();
     try {
       const page = await browser.newPage({ viewport: wide, deviceScaleFactor });

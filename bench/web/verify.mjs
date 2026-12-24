@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chromium, devices, webkit } from "playwright";
+import { devices } from "playwright";
+import { engines } from "./engines.mjs";
 import { pasteDuringFocusChange } from "./paste.mjs";
 import { checkRender } from "./render.mjs";
 
@@ -22,7 +23,7 @@ function compose(textarea, type, data) {
 
 async function check(page, engine) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto(engine === webkit ? url : url + "?forceTextarea=1");
+  await page.goto(engine.name() === "webkit" ? url : url + "?forceTextarea=1");
   await page.waitForFunction(() => window.__nbWebHost || !document.querySelector("#failure").hidden);
   assert.equal(await page.locator("#failure").textContent(), "");
   assert.equal(await page.evaluate(() => __nbWebHost.reducedMotion), false);
@@ -239,7 +240,7 @@ async function checkTouch(page) {
   await page.waitForFunction(old => __nbWebHost.stat(6) !== old, dark);
 }
 
-for (const engine of [webkit, chromium]) {
+for (const engine of engines) {
   const browser = await engine.launch();
   try {
     console.log(engine.name(), browser.version());

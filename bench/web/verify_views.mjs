@@ -4,8 +4,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { engines } from "./engines.mjs";
 
-const { chromium, webkit } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = new URL("../../", import.meta.url);
 execFileSync("moon", ["build", "--target", "wasm-gc", "--release", "--strip", "tests/views_web", "tests/views_entry_web"],
   { cwd: fileURLToPath(root), stdio: "inherit" });
@@ -231,7 +231,7 @@ async function entryTest(browser) {
 server.listen(0,"127.0.0.1");
 await once(server,"listening");
 try {
-  for (const type of [chromium, webkit]) {
+  for (const type of engines) {
     const browser = await type.launch({ headless:true });
     try { for (const scale of [1,2]) await run(browser, scale); await entryTest(browser); }
     finally { await browser.close(); }

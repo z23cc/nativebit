@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
-import { chromium, webkit } from "playwright";
+import { engines } from "./engines.mjs";
 
 const [url, edit] = process.argv.slice(2);
 const broken = readFileSync(edit, "utf8");
@@ -24,7 +24,7 @@ const browsers = [];
 const pages = [];
 const errors = [];
 try {
-  for (const engine of [chromium, webkit]) {
+  for (const engine of engines) {
     const browser = await engine.launch();
     browsers.push(browser);
     const page = await browser.newPage();

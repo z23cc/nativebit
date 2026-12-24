@@ -12,6 +12,7 @@ import tempfile
 import threading
 import zipfile
 
+from local_server import LocalServer
 from repo_layout import package_id
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,7 +86,7 @@ def browser_test(site, runner, *, package=False):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / source, dest)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
-        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        with LocalServer(handler) as server:
             url = f"http://127.0.0.1:{server.server_port}/{APP}/index.html"
             if runner is None:
                 print(f"Workbench ready for manual checks (Ctrl+C to stop): {url}", flush=True)
@@ -113,7 +114,7 @@ def main():
     mode.add_argument("--cross-browser", action="store_true",
                       help="Run the pinned Chromium and WebKit checks from bench/web")
     mode.add_argument("--package", action="store_true",
-                      help="Test Chromium and WebKit, then package the tested site for Safari checks")
+                      help="Do the same, then package the tested site for Safari checks")
     mode.add_argument("--serve", action="store_true",
                       help="Serve release assets on localhost for Safari, IME and screen reader checks")
     mode.add_argument("--bench", action="store_true",

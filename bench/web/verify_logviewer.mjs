@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { chromium, webkit } from "playwright";
+import { engines } from "./engines.mjs";
 
 const url = process.argv[2];
 assert(url, "usage: node bench/web/verify_logviewer.mjs <url>");
@@ -288,7 +288,7 @@ async function verify(page, engine, viewport, otherViewport) {
   console.log("WEB_LOGVIEWER_PASS", engine, size, JSON.stringify({ imeRoute, initial, final }));
 }
 
-for (const engine of [chromium, webkit]) {
+for (const engine of engines) {
   const browser = await engine.launch();
   try {
     for (const [index, viewport] of viewports.entries()) {

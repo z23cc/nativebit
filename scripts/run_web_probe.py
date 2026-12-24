@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 
+from local_server import LocalServer
 from repo_layout import package_id
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +38,7 @@ def serve_fixture(browser_wasm, chrome):
             shutil.copy2(PROBE / name, directory)
         shutil.copy2(browser_wasm, directory)
         handler = functools.partial(QuietHandler, directory=directory)
-        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        with LocalServer(handler) as server:
             worker = threading.Thread(target=server.serve_forever)
             worker.start()
             try:

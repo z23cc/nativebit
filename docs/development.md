@@ -69,7 +69,7 @@ python scripts/build_windows_host.py --package
 
 ### Web Workbench
 
-Put the MoonBit toolchain (including `moon-wasm-opt`) and Node.js 24 on PATH. The build optimizes a copy of the linked Wasm and bundles the JavaScript before measuring and serving them. Put Chrome or Chromium on PATH or set `CHROME_PATH`. The Playwright browsers are only needed for cross-browser tests on macOS.
+Put the MoonBit toolchain (including `moon-wasm-opt`) and Node.js 24 on PATH. The build optimizes a copy of the linked Wasm and bundles the JavaScript before measuring and serving them. Put Chrome or Chromium on PATH or set `CHROME_PATH`. The Playwright browsers are only needed for the cross-browser tests. Those run in both browsers, or in the one that `NATIVEBIT_BROWSER` names.
 
 ```sh
 npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund

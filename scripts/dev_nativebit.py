@@ -12,7 +12,6 @@ import os
 import runpy
 import shutil
 import signal
-import socketserver
 import stat
 import subprocess
 import sys
@@ -22,6 +21,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
+
+from local_server import LocalServer
 
 IGNORED = {
     ".DS_Store", ".git", ".hg", ".svn", ".mooncakes", ".moonagent",
@@ -164,19 +165,13 @@ class PreviewState(NamedTuple):
     changed: threading.Event
 
 
-class WebPreview(http.server.ThreadingHTTPServer):
+class WebPreview(LocalServer):
     def __init__(self, output: Path) -> None:
         self.output = output
         self.diagnostics = output.with_name("diagnostics.txt")
         self.client = Path(__file__).with_name("dev_preview.mjs").read_bytes()
         self.current = PreviewState(0, {}, "", threading.Event())
-        super().__init__(("127.0.0.1", 0), PreviewHandler)
-
-    def server_bind(self) -> None:
-        # HTTPServer otherwise waits for reverse DNS before starting the first build.
-        socketserver.TCPServer.server_bind(self)
-        self.server_name = str(self.server_address[0])
-        self.server_port = self.server_address[1]
+        super().__init__(PreviewHandler)
 
     def install(self, *, files: dict[str, bytes] | None = None, error: str = "") -> None:
         previous = self.current

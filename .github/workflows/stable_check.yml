@@ -168,6 +168,9 @@ jobs:
     name: macos-host (macos-latest)
     runs-on: macos-latest
     continue-on-error: false
+    env:
+      # web-chromium has the other half. Macs are the scarcest machines here.
+      NATIVEBIT_BROWSER: webkit
     steps:
       - uses: actions/checkout@v4
 
@@ -285,17 +288,17 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Verify WebKit and Chromium textarea fallback with pinned Playwright
+      - name: Verify the WebKit textarea fallback with pinned Playwright
         run: |
           npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
           PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
           python3 -B scripts/test_web_workbench.py
           python3 scripts/build_web_workbench.py --package
 
-      - name: Check DOM views beneath the canvas in Chromium and WebKit
+      - name: Check DOM views beneath the canvas in WebKit
         run: node bench/web/verify_views.mjs
 
-      - name: Decode the catalog video in Chromium and WebKit
+      - name: Decode the catalog video in WebKit
         run: node bench/web/verify_video.mjs
 
       - name: Upload tested Web workbench for Safari acceptance
@@ -322,7 +325,7 @@ jobs:
           node platform/web/js/test_explorer_files.mjs
           python3 -B scripts/test_explorer.py -v
 
-      - name: Test the Signal counter, gallery and log viewer in Chromium and WebKit
+      - name: Test the Signal counter, gallery and log viewer in WebKit
         env:
           NATIVEBIT_TEST_WEB: "1"
         run: >-
@@ -447,3 +450,48 @@ jobs:
           node scripts/test_web_line_breaks.mjs "${CHROME_BIN}"
           npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
           CHROME_PATH="${CHROME_BIN}" python3 scripts/build_web_workbench.py
+
+  # The browser checks of macos-host in Chromium.
+  web-chromium:
+    name: web-chromium (ubuntu-latest, Playwright)
+    runs-on: ubuntu-latest
+    continue-on-error: false
+    env:
+      NATIVEBIT_BROWSER: chromium
+      NATIVEBIT_TEST_WEB: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon update
+        run: moon update
+
+      - name: Install the pinned Chromium
+        run: |
+          npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
+          bench/web/node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Verify the workbench and its textarea fallback
+        run: python3 scripts/build_web_workbench.py --cross-browser
+
+      - name: Check DOM views beneath the canvas
+        run: node bench/web/verify_views.mjs
+
+      - name: Decode the catalog video
+        run: node bench/web/verify_video.mjs
+
+      - name: Verify Explorer
+        run: python3 -B scripts/test_explorer.py ExplorerTests.test_web_explorer -v
+
+      - name: Test the Signal counter, gallery and log viewer
+        run: >-
+          python3 scripts/test_nativebit.py NativeBitTests.test_web_counter
+          NativeBitTests.test_web_dev_recovery
+          NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer -v

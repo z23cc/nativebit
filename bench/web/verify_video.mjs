@@ -4,8 +4,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { engines } from "./engines.mjs";
 
-const { chromium, webkit } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const root = new URL("../../", import.meta.url);
 execFileSync("moon", ["build", "--target", "wasm-gc", "--release", "--strip", "tests/video_web"],
   { cwd: fileURLToPath(root), stdio: "inherit" });
@@ -130,7 +130,7 @@ async function run(type) {
 
 try {
   for (const server of [main, other]) await once(server.listen(0, "127.0.0.1"), "listening");
-  const results = await Promise.allSettled([run(chromium), run(webkit)]);
+  const results = await Promise.allSettled(engines.map(run));
   for (const result of results) if (result.status === "rejected") console.error(result.reason);
   assert.ok(results.every(r => r.status === "fulfilled") && results.some(r => r.value), "real video suite did not complete");
 } finally {

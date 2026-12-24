@@ -34,6 +34,7 @@
   "PreviousOptions": "上一組選項",
   "NextOptions": "下一組選項",
   "Required": "必填",
+  "InvalidDate": "請輸入有效日期",
   "InvalidNumber": "請輸入數字",
   "Decrease": "減少{name}",
   "Increase": "增加{name}",

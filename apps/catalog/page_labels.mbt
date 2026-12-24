@@ -42,7 +42,16 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       |> ignore
       ui.button(sc, row, 1117UL, () => "+", () => count.update(n => n + 1))
       |> ignore
-      let localized = ui.with_words(@words.for_language(() => tags[lang.get()]))
+      let locale = () => @widgets.Locale::new(tags[lang.get()])
+      let localized = ui.with_locale(locale)
+      d.note(sc, body, () => {
+        let l = locale()
+        l.date(demo_day(16), style=Long) +
+        " · " +
+        l.currency(1234.5, "EUR") +
+        " · " +
+        l.relative(-3, Minutes)
+      })
       localized.copy_button(sc, row, 1118UL, files) |> ignore
     },
   )

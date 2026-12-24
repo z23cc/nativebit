@@ -222,24 +222,26 @@ pub fn Ui::number_input(
     max,
   )
   let graph = sc.graph()
-  let buffer = @signal.TextBuffer::new(
-    sc,
-    initial=spec.show(graph.untrack(value)),
-  )
-  let refused = sc.signal(false)
+  let (buffer, draft, refused, reset) = self.formatted_draft(sc, l => {
+    let raw = spec.show(value())
+    l.map(f => f.group(raw)).unwrap_or(raw)
+  })
+  let parse = () => {
+    match draft.val {
+      Some(f) => f.decimal(buffer.text())
+      None => number_parse(buffer.text())
+    }
+  }
+
   // The number a step starts from: what is typed, else the caller's value.
   let current = () => {
     buffer.display() |> ignore
     let own = value()
     if buffer.is_dirty() {
-      number_parse(buffer.text())
+      parse()
     } else {
       Decimal::of(own)
     }
-  }
-  let reset = () => {
-    refused.set_if_changed(false) |> ignore
-    buffer.set_text(spec.show(graph.untrack(value))) |> ignore
   }
   let refuse = () => refused.set_if_changed(true) |> ignore
   let send = (v : Double) => {
@@ -250,7 +252,7 @@ pub fn Ui::number_input(
   }
   let commit = () => {
     if buffer.is_dirty() && !buffer.is_composing() {
-      match number_parse(buffer.text()).bind(v => spec.settle(v)) {
+      match parse().bind(v => spec.settle(v)) {
         Some(v) => send(v)
         None => refuse()
       }
@@ -270,7 +272,7 @@ pub fn Ui::number_input(
   let message = () => {
     if refused.get() {
       buffer.display() |> ignore
-      if number_parse(buffer.text()) is None {
+      if parse() is None {
         return invalid_message.unwrap_or_else(() => {
           self.word(InvalidNumber, "Enter a number")
         })
@@ -339,24 +341,6 @@ pub fn Ui::number_input(
     )
     |> ignore
   })
-  // The caller's value replaces the text unless the user has typed or is composing; it is looked at
-  // again once a composition has ended, which may leave nothing typed.
-  let shown = sc.memo(() => spec.show(value()))
-  let composing = sc.memo(() => {
-    buffer.display() |> ignore
-    buffer.is_composing()
-  })
-  sc.effect(() => {
-    let text = shown.get()
-    if !composing.get() && !buffer.is_dirty() {
-      graph.untrack(() => {
-        refused.set_if_changed(false) |> ignore
-        if buffer.text() != text {
-          buffer.set_text(text) |> ignore
-        }
-      })
-    }
-  })
   self.on_leave(sc, field, enabled, commit)
   self.driver.on_keys(
     field,
@@ -387,4 +371,39 @@ pub fn Ui::number_input(
   )
   |> ignore
   field
+}
+
+///|
+/// Keep the editing locale until commit or reset, even across IME composition.
+fn Ui::formatted_draft(
+  self : Ui,
+  sc : @signal.Scope,
+  show : (Locale?) -> String,
+) -> (@signal.TextBuffer, Ref[Locale?], @signal.Signal[Bool], () -> Unit) {
+  let draft = Ref(self.locale_now())
+  let refused = sc.signal(false)
+  let buffer = @signal.TextBuffer::new(
+    sc,
+    initial=sc.graph().untrack(() => show(draft.val)),
+  )
+  let reset = () => {
+    refused.set_if_changed(false) |> ignore
+    draft.val = self.locale_now()
+    buffer.set_text(sc.graph().untrack(() => show(draft.val))) |> ignore
+  }
+  let composing = sc.memo(() => {
+    buffer.display() |> ignore
+    buffer.is_composing()
+  })
+  sc.effect(() => {
+    let l = self.locale_now()
+    let text = show(l)
+    if !composing.get() && !buffer.is_dirty() {
+      draft.val = l
+      if buffer.text() != text {
+        buffer.set_text(text) |> ignore
+      }
+    }
+  })
+  (buffer, draft, refused, reset)
 }

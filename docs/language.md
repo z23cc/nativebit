@@ -75,3 +75,33 @@ let summary = ui.with_words((key, english) => match key {
 维护内置译表时，编辑 `packages/nativebit/words/locales/` 下的 JSON，运行 `python3 -B scripts/generate_words.py`。CI 加 `--check` 检查全部 `WidgetText` 键、参数、复数分支和生成结果。只使用 widgets 的应用不会链接内置译表。
 
 已接入命令面板、表单输入、选项、标签、按钮和反馈组件。必填项用 `localized.required()`，已有的 `@widgets.required("请输入姓名")` 继续使用应用指定的提示。日期和时间字段、导航、颜色、表格、代码和富文本编辑器、差异与日志视图也通过同一入口读取默认文案。检查器、键盘键名、应用传入的字符串和表情数据集里的名称保留原文。表格的排序标签和表情面板的标签留空时使用对应的默认译文。
+
+## 窗口格式
+
+导入 `z23cc/nativebit/format`。每个窗口从[偏好](system.md#窗口偏好)读取首选语言、地区、周首日和时制，应用也可直接选用 `@format.de_de` 等常量或调用 `@format.Locale::new("en-GB", hour24=false, first_day=7)`。周一为 1，周日为 7。没有进程级设置。
+
+```moonbit
+let locale = sc.memo(() => @format.from_window(prefs))
+let fields = ui.with_locale(() => locale.get())
+fields.number_input(sc, body, 1UL, "金额", () => amount.get(), n => amount.set(n)) |> ignore
+fields.date_input(sc, body, 2UL, "日期", () => date.get(), d => date.set(d)) |> ignore
+```
+
+`with_locale` 同时设置组件词条、日历、日期选择器、时间框和数字框。需自定义文案时在它后面调用 `with_words`。显式 `week_start` 和 `hour12` 优先。切换时制或上下午位置会重建时间段，未完成的单个数字会丢弃。未调用时现有组件仍使用原来的显示方式。
+
+这是一份手写的小表，四端运行相同的 MoonBit 代码，不读取宿主格式器。支持英语、德语、简体中文、繁体中文和日语，其他语言回退到美式英语。地区独立设置，默认取标签中的地区。英语短日期在美国用月/日/年，加拿大用年-月-日，英国及其他地区用日/月/年。德语用日.月.年，瑞士用撇号分组、小数点分隔，其余德语地区用点分组、小数逗号分隔。中文和日语用年/月/日。简繁优先使用语言标签中的文字标记或地区，只有标签为 zh 时才根据窗口地区推断。
+
+| 方法 | 示例 |
+|---|---|
+| `de_de.number(1234.5)`、`de_de.percent(0.25)` | 1.234,5、25 % |
+| `de_de.currency(-1234.5, "EUR")` | -1.234,50 € |
+| `en_us.compact(1200)`、`zh_hans.compact(12000)` | 1.2K、1.2万 |
+| `de_de.bytes(1536)` | 1,5 KiB |
+| `en_gb.date(d, style=Long)`、`en_gb.weekday(d)` | 10 January 2024、Wednesday |
+| `zh_hant.time(t, seconds=true)` | 下午01:15:00 |
+| `en_us.relative(-3, Minutes)`、`en_us.relative(-1, Days)` | 3 minutes ago、yesterday |
+| `de_de.list(["A", "B", "C"])` | A, B und C |
+
+`number` 和 `percent` 最多保留十位小数，显式 `precision` 固定为 0 到 10 位，正中远离零。非有限值返回空串，负零显示为零。货币支持 USD、GBP、EUR、JPY、CNY、TWD、HKD，其他使用传入的代码。日元默认零位小数，其他两位。字节用 1024 进位。相对时间由调用者传有符号的 Minutes、Hours 或 Days。
+
+`date` 和 `range` 可选 Short、Medium、Long。公历年份限 1 到 9999，不换时区。键入日期时用 Short 的顺序和分隔符，`parse_date` 与 `parse_number` 失败返回 None。数字可省略分组符，写出时每组三位。接受全角数字和多种负号。数字或日期草稿在切换地区时保留原解析规则，回车或失焦后用新地区显示提交值。

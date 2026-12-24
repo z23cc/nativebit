@@ -172,7 +172,7 @@ pub fn Ui::time_field(
   min? : TimeOfDay,
   max? : TimeOfDay,
   seconds~ : Bool = false,
-  hour12~ : Bool = false,
+  hour12? : Bool,
   enabled~ : () -> Bool = always,
   error~ : () -> String = no_error,
   show_label~ : Bool = true,
@@ -187,7 +187,7 @@ pub fn Ui::time_field(
     min?,
     max?,
     seconds~,
-    hour12~,
+    hour12?,
     enabled~,
     error~,
     show_label~,
@@ -206,7 +206,7 @@ fn Ui::live_time_field(
   min? : TimeOfDay,
   max? : TimeOfDay,
   seconds~ : Bool = false,
-  hour12~ : Bool = false,
+  hour12? : Bool,
   enabled~ : () -> Bool = always,
   error~ : () -> String = no_error,
   show_label~ : Bool = true,
@@ -215,59 +215,6 @@ fn Ui::live_time_field(
   let day_end : TimeOfDay = { hour: 23, minute: 59, second: 59, }
   let low = min.unwrap_or(day_start)
   let high = max.unwrap_or(day_end)
-  let spec : TimeSpec = if low > high {
-    { hour12, min: day_start, max: day_end, }
-  } else {
-    { hour12, min: low, max: high, }
-  }
-  let graph = sc.graph()
-  let now = () => graph.untrack(value)
-  let segments : Array[TimeSegment] = [Hour, Minute]
-  if seconds {
-    segments.push(Second)
-  }
-  if hour12 {
-    segments.push(Period)
-  }
-  // Per segment, a first digit that waits for its second.
-  let pending : Array[@signal.Signal[Int32?]] = segments.map(_ => {
-    sc.signal(None)
-  })
-  // The waiting digit of segment `i` when it is a value by itself, as 0 is not for a 12 hour clock.
-  let waiting = (i : Int32) => {
-    match pending[i].peek() {
-      Some(n) if n >= spec.range(segments[i]).0 => Some(n)
-      _ => None
-    }
-  }
-  // The time as shown: the caller's, with the digits that wait in it. Every change starts here and
-  // goes out as one, so a digit left waiting while the field was disabled is not lost to the next.
-  let shown = () => {
-    let mut time = now()
-    for i, segment in segments {
-      if waiting(i) is Some(n) {
-        time = spec.write(time, segment, n)
-      }
-    }
-    spec.clamp(time)
-  }
-  let send = (next : TimeOfDay) => {
-    for i in 0..<segments.length() {
-      if waiting(i) is Some(_) {
-        pending[i].set(None)
-      }
-    }
-    if next != now() {
-      on_change(next)
-    }
-  }
-  let settle = (i : Int32) => {
-    if waiting(i) is Some(_) {
-      send(shown())
-    } else {
-      pending[i].set_if_changed(None) |> ignore
-    }
-  }
   let has_error = () => !error().is_empty()
   let outer = self.add_box(sc, parent, part_key(key, 0x4F555445UL), layout={
     ..@engine.LayoutStyle::default(),
@@ -316,191 +263,283 @@ fn Ui::live_time_field(
   })
   self.driver.set_ax_role(field, Some(Group)) |> ignore
   self.bind_ax_label(sc, field, label)
-  let nodes : Array[@signal.NodeHandle] = []
-  let focus_at = (i : Int32) => {
-    if nodes.get(i) is Some(node) {
-      self.driver.focus_id(node.id()) |> ignore
+  fn mount(
+    sc : @signal.Scope,
+    field : @signal.NodeHandle,
+    hour12 : Bool,
+    prefix : Bool,
+  ) -> Unit {
+    let spec : TimeSpec = if low > high {
+      { hour12, min: day_start, max: day_end, }
+    } else {
+      { hour12, min: low, max: high, }
     }
-  }
-  for i, segment in segments {
-    if segment is (Minute | Second) {
-      let colon = self.add_text(
+    let graph = sc.graph()
+    let now = () => graph.untrack(value)
+    let segments : Array[TimeSegment] = [Hour, Minute]
+    if seconds {
+      segments.push(Second)
+    }
+    if hour12 {
+      if prefix {
+        segments.insert(0, Period)
+      } else {
+        segments.push(Period)
+      }
+    }
+    // Per segment, a first digit that waits for its second.
+    let pending : Array[@signal.Signal[Int32?]] = segments.map(_ => {
+      sc.signal(None)
+    })
+    // The waiting digit of segment `i` when it is a value by itself, as 0 is not for a 12 hour clock.
+    let waiting = (i : Int32) => {
+      match pending[i].peek() {
+        Some(n) if n >= spec.range(segments[i]).0 => Some(n)
+        _ => None
+      }
+    }
+    // The time as shown: the caller's, with the digits that wait in it. Every change starts here and
+    // goes out as one, so a digit left waiting while the field was disabled is not lost to the next.
+    let shown = () => {
+      let mut time = now()
+      for i, segment in segments {
+        if waiting(i) is Some(n) {
+          time = spec.write(time, segment, n)
+        }
+      }
+      spec.clamp(time)
+    }
+    let send = (next : TimeOfDay) => {
+      for i in 0..<segments.length() {
+        if waiting(i) is Some(_) {
+          pending[i].set(None)
+        }
+      }
+      if next != now() {
+        on_change(next)
+      }
+    }
+    let settle = (i : Int32) => {
+      if waiting(i) is Some(_) {
+        send(shown())
+      } else {
+        pending[i].set_if_changed(None) |> ignore
+      }
+    }
+    let nodes : Array[@signal.NodeHandle] = []
+    let focus_at = (i : Int32) => {
+      if nodes.get(i) is Some(node) {
+        self.driver.focus_id(node.id()) |> ignore
+      }
+    }
+    for i, segment in segments {
+      if segment is (Minute | Second) {
+        let colon = self.add_text(
+          sc,
+          field,
+          0UL,
+          () => ":",
+          size=m => m.font_size_pt,
+          color=p => if enabled() { p.text_muted } else { p.text_disabled },
+        )
+        self.driver.set_ax_hidden(colon, true) |> ignore
+      }
+      let node = self.add_box(
         sc,
         field,
-        0UL,
-        () => ":",
-        size=m => m.font_size_pt,
-        color=p => if enabled() { p.text_muted } else { p.text_disabled },
-      )
-      self.driver.set_ax_hidden(colon, true) |> ignore
-    }
-    let node = self.add_box(
-      sc,
-      field,
-      part_key_at(
-        key,
-        0x53454700UL,
-        match segment {
-          Hour => 0UL
-          Minute => 1UL
-          Second => 2UL
-          Period => 3UL
-        },
-      ),
-    )
-    nodes.push(node)
-    let focused = self.driver.watch_focus(node)
-    let lit = () => focused() && enabled()
-    let text = () => {
-      if pending[i].get() is Some(n) {
-        return date_digits(n, 2)
-      }
-      spec.segment_text(self, value(), segment)
-    }
-    node.bind_layout(() => {
-      let m = self.metrics.get()
-      let em : Float = if segment is Period { 2.0 } else { 1.6 }
-      {
-        ..@engine.LayoutStyle::default()
-        .with_w(Pt(m.font_size_pt * em))
-        .with_h(Pt(m.font_size_pt + 8.0)),
-        direction: Row,
-        align_items: Center,
-        justify_content: Center,
-        flex_shrink: 0.0,
-        margin_l: if segment is Period {
-          m.space(Xs)
-        } else {
-          0.0
-        },
-      }
-    })
-    node.bind_paint(() => {
-      let base = @engine.PaintStyle::default()
-      let p = self.palette.get()
-      Some({
-        ..base,
-        bg: if lit() {
-          p.accent
-        } else {
-          base.bg
-        },
-        radius: @nb.Corners::all(self.metrics.get().radius(Sm)),
-      })
-    })
-    node.bind_style_deltas(() => {
-      if enabled() {
-        [
-          {
-            mask: @engine.StateMask::hover(),
-            patch: @engine.patch().bg(
-              if lit() {
-                self.palette.get().accent
-              } else {
-                self.palette.get().bg_hover
-              },
-            ),
+        part_key_at(
+          key,
+          0x53454700UL,
+          match segment {
+            Hour => 0UL
+            Minute => 1UL
+            Second => 2UL
+            Period => 3UL
           },
-        ]
-      } else {
-        []
+        ),
+      )
+      nodes.push(node)
+      let focused = self.driver.watch_focus(node)
+      let lit = () => focused() && enabled()
+      let text = () => {
+        if pending[i].get() is Some(n) {
+          return date_digits(n, 2)
+        }
+        spec.segment_text(self, value(), segment)
       }
-    })
-    node.bind_control_flags(() => control_flags(enabled(), 0U))
-    let glyphs = self.add_text(sc, node, 0UL, text, size=m => m.font_size_pt, color=p => {
-      if lit() {
-        p.control_style(Solid).foreground
-      } else if enabled() {
-        p.text_primary
-      } else {
-        p.text_disabled
-      }
-    })
-    self.driver.set_ax_hidden(glyphs, true) |> ignore
-    sc.effect(() => {
-      let (lo, hi) = spec.range(segment)
-      let v = spec.read(shown(), segment)
-      let range = @signal.AxRange::new(
-        v.to_double(),
-        lo.to_double(),
-        hi.to_double(),
-        1.0,
-      ).unwrap()
-      self.driver.set_ax_role(node, Some(SpinButton(range))) |> ignore
-      self.driver.set_ax_value(node, text()) |> ignore
-    })
-    self.bind_ax_label(sc, node, () => "\{label()} \{segment.name(self)}")
-    self.on_leave(sc, node, enabled, () => settle(i))
-    let step = (delta : Int32) => {
-      () => {
-        // A digit that is no value yet has nothing to step from.
-        if pending[i].peek() is None || waiting(i) is Some(_) {
-          send(spec.step(shown(), segment, delta))
+      node.bind_layout(() => {
+        let m = self.metrics.get()
+        let em : Float = if segment is Period { 2.0 } else { 1.6 }
+        {
+          ..@engine.LayoutStyle::default()
+          .with_w(Pt(m.font_size_pt * em))
+          .with_h(Pt(m.font_size_pt + 8.0)),
+          direction: Row,
+          align_items: Center,
+          justify_content: Center,
+          flex_shrink: 0.0,
+          margin_l: if segment is Period {
+            m.space(Xs)
+          } else {
+            0.0
+          },
+        }
+      })
+      node.bind_paint(() => {
+        let base = @engine.PaintStyle::default()
+        let p = self.palette.get()
+        Some({
+          ..base,
+          bg: if lit() {
+            p.accent
+          } else {
+            base.bg
+          },
+          radius: @nb.Corners::all(self.metrics.get().radius(Sm)),
+        })
+      })
+      node.bind_style_deltas(() => {
+        if enabled() {
+          [
+            {
+              mask: @engine.StateMask::hover(),
+              patch: @engine.patch().bg(
+                if lit() {
+                  self.palette.get().accent
+                } else {
+                  self.palette.get().bg_hover
+                },
+              ),
+            },
+          ]
+        } else {
+          []
+        }
+      })
+      node.bind_control_flags(() => control_flags(enabled(), 0U))
+      let glyphs = self.add_text(
+        sc,
+        node,
+        0UL,
+        text,
+        size=m => m.font_size_pt,
+        color=p => {
+          if lit() {
+            p.control_style(Solid).foreground
+          } else if enabled() {
+            p.text_primary
+          } else {
+            p.text_disabled
+          }
+        },
+      )
+      self.driver.set_ax_hidden(glyphs, true) |> ignore
+      sc.effect(() => {
+        let (lo, hi) = spec.range(segment)
+        let v = spec.read(shown(), segment)
+        let range = @signal.AxRange::new(
+          v.to_double(),
+          lo.to_double(),
+          hi.to_double(),
+          1.0,
+        ).unwrap()
+        self.driver.set_ax_role(node, Some(SpinButton(range))) |> ignore
+        self.driver.set_ax_value(node, text()) |> ignore
+      })
+      self.bind_ax_label(sc, node, () => "\{label()} \{segment.name(self)}")
+      self.on_leave(sc, node, enabled, () => settle(i))
+      let step = (delta : Int32) => {
+        () => {
+          // A digit that is no value yet has nothing to step from.
+          if pending[i].peek() is None || waiting(i) is Some(_) {
+            send(spec.step(shown(), segment, delta))
+          }
         }
       }
-    }
-    self.driver.on_ax_step(node, delta => step(delta)()) |> ignore
-    let go = (to : Int32) => {
-      () => {
-        settle(i)
-        focus_at(to)
-      }
-    }
-    let digit = (d : Int32) => {
-      () => {
-        let (low, high) = spec.range(segment)
-        let first = pending[i].peek()
-        let n = first.unwrap_or(0) * 10 + d
-        if first is None && d * 10 <= high {
-          pending[i].set(Some(d))
-        } else if n >= low && n <= high {
-          pending[i].set(Some(n))
-          send(shown())
-          focus_at(i + 1)
+      self.driver.on_ax_step(node, delta => step(delta)()) |> ignore
+      let go = (to : Int32) => {
+        () => {
+          settle(i)
+          focus_at(to)
         }
       }
-    }
-    self.driver.on_keys(
-      node,
-      () => {
-        guard enabled() else { return [] }
-        let keys = [
-          (@engine.chord_key(0U, @engine.vk_up), step(1)),
-          (@engine.chord_key(0U, @engine.vk_down), step(-1)),
-          (@engine.chord_key(0U, @engine.vk_left), go(i - 1)),
-          (@engine.chord_key(0U, @engine.vk_right), go(i + 1)),
-        ]
-        if segment is Period {
-          let half = (n : Int32) => {
-            () => {
-              if spec.read(shown(), Period) != n {
-                send(spec.step(shown(), Period, 1))
+      let digit = (d : Int32) => {
+        () => {
+          let (low, high) = spec.range(segment)
+          let first = pending[i].peek()
+          let n = first.unwrap_or(0) * 10 + d
+          if first is None && d * 10 <= high {
+            pending[i].set(Some(d))
+          } else if n >= low && n <= high {
+            pending[i].set(Some(n))
+            send(shown())
+            focus_at(i + 1)
+          }
+        }
+      }
+      self.driver.on_keys(
+        node,
+        () => {
+          guard enabled() else { return [] }
+          let keys = [
+            (@engine.chord_key(0U, @engine.vk_up), step(1)),
+            (@engine.chord_key(0U, @engine.vk_down), step(-1)),
+            (@engine.chord_key(0U, @engine.vk_left), go(i - 1)),
+            (@engine.chord_key(0U, @engine.vk_right), go(i + 1)),
+          ]
+          if segment is Period {
+            let half = (n : Int32) => {
+              () => {
+                if spec.read(shown(), Period) != n {
+                  send(spec.step(shown(), Period, 1))
+                }
               }
             }
+            keys.push((@engine.chord_char(0U, 'a'), half(0)))
+            keys.push((@engine.chord_char(0U, 'p'), half(1)))
+          } else {
+            for d in 0..<10 {
+              keys.push(
+                (
+                  @engine.chord_char(0U, ('0'.to_int() + d).unsafe_to_char()),
+                  digit(d),
+                ),
+              )
+            }
           }
-          keys.push((@engine.chord_char(0U, 'a'), half(0)))
-          keys.push((@engine.chord_char(0U, 'p'), half(1)))
-        } else {
-          for d in 0..<10 {
-            keys.push(
-              (
-                @engine.chord_char(0U, ('0'.to_int() + d).unsafe_to_char()),
-                digit(d),
-              ),
-            )
+          // Bound only with a digit to drop, so Escape still closes a dialog around the field.
+          if pending[i].peek() is Some(_) {
+            for vk in [@engine.vk_backspace, @engine.vk_escape] {
+              keys.push((@engine.chord_key(0U, vk), () => pending[i].set(None)))
+            }
           }
-        }
-        // Bound only with a digit to drop, so Escape still closes a dialog around the field.
-        if pending[i].peek() is Some(_) {
-          for vk in [@engine.vk_backspace, @engine.vk_escape] {
-            keys.push((@engine.chord_key(0U, vk), () => pending[i].set(None)))
-          }
-        }
-        keys
-      },
-      repeat=arrow_repeats,
-    )
-    |> ignore
+          keys
+        },
+        repeat=arrow_repeats,
+      )
+      |> ignore
+    }
+  }
+  if self.locale is Some(read) {
+    let mode = () => {
+      let l = read()
+      if !hour12.unwrap_or(!l.hour24) {
+        return [1UL]
+      }
+      [if l.east() { 2UL } else { 3UL }]
+    }
+    @signal.for_each_in(sc, field, mode, (s, id) => {
+      let row = self.new_box(s, 0UL, layout={
+        ..@engine.LayoutStyle::default(),
+        direction: Row,
+        align_items: Center,
+        gap: 1,
+      })
+      mount(s, row, id != 1UL, id == 2UL)
+      row
+    })
+  } else {
+    mount(sc, field, hour12.unwrap_or(false), false)
   }
   @signal.show_in(sc, outer, has_error, child => {
     let message = self.new_text(

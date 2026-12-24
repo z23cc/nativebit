@@ -36,6 +36,7 @@
   "PreviousOptions": "Vorherige Optionen",
   "NextOptions": "Nächste Optionen",
   "Required": "Pflichtfeld",
+  "InvalidDate": "Gültiges Datum eingeben",
   "InvalidNumber": "Zahl eingeben",
   "Decrease": "{name} verringern",
   "Increase": "{name} erhöhen",

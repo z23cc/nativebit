@@ -19,7 +19,7 @@ pub fn Ui::date_picker(
   min~ : CalendarDate = first_date,
   max~ : CalendarDate = last_date,
   selectable~ : (CalendarDate) -> Bool = every_date,
-  week_start~ : WeekStart = Monday,
+  week_start? : WeekStart,
   today~ : () -> CalendarDate? = no_date,
   enabled~ : () -> Bool = always,
   presets~ : Array[(String, CalendarDate)] = [],
@@ -41,7 +41,7 @@ pub fn Ui::date_picker(
         None => if on_clear is Some(clear) { clear() }
       }
     },
-    d => d.iso(),
+    d => self.short_date(d),
     () => min <= max && enabled(),
     open,
     width,
@@ -60,7 +60,7 @@ pub fn Ui::date_picker(
         min~,
         max~,
         selectable~,
-        week_start~,
+        week_start?,
         today~,
         enabled~,
         width=width.max(224),
@@ -84,7 +84,7 @@ pub fn Ui::date_range_picker(
   min~ : CalendarDate = first_date,
   max~ : CalendarDate = last_date,
   selectable~ : (CalendarDate) -> Bool = every_date,
-  week_start~ : WeekStart = Monday,
+  week_start? : WeekStart,
   today~ : () -> CalendarDate? = no_date,
   enabled~ : () -> Bool = always,
   open~ : @signal.Signal[Bool] = sc.signal(false),
@@ -102,7 +102,7 @@ pub fn Ui::date_range_picker(
     label,
     selected,
     on_pick,
-    r => r.start.iso() + " – " + r.end.iso(),
+    r => self.short_date(r.start) + " – " + self.short_date(r.end),
     () => min <= max && enabled(),
     open,
     width,
@@ -121,7 +121,7 @@ pub fn Ui::date_range_picker(
         min~,
         max~,
         selectable~,
-        week_start~,
+        week_start?,
         today~,
         enabled~,
         months=2,
@@ -163,9 +163,9 @@ pub fn Ui::date_time_picker(
     time: { hour: 23, minute: 59, second: 59, },
   },
   seconds~ : Bool = false,
-  hour12~ : Bool = false,
+  hour12? : Bool,
   selectable~ : (CalendarDate) -> Bool = every_date,
-  week_start~ : WeekStart = Monday,
+  week_start? : WeekStart,
   today~ : () -> CalendarDate? = no_date,
   enabled~ : () -> Bool = always,
   open~ : @signal.Signal[Bool] = sc.signal(false),
@@ -179,6 +179,10 @@ pub fn Ui::date_time_picker(
     selected,
     on_pick,
     v => {
+      if self.locale_now() is Some(l) {
+        return l.date(v.date) + " " + l.time(v.time, seconds~, hour12?)
+      }
+      let hour12 = hour12.unwrap_or(false)
       let spec : TimeSpec = { hour12, min: min.time, max: max.time, }
       let part = segment => spec.segment_text(self, v.time, segment)
       let clock = part(Hour) + ":" + part(Minute)
@@ -214,7 +218,7 @@ pub fn Ui::date_time_picker(
         max=max.date,
         selectable~,
         today~,
-        week_start~,
+        week_start?,
         enabled~,
         width=270,
       )
@@ -240,7 +244,7 @@ pub fn Ui::date_time_picker(
             () => draft.get().time,
             time => draft.set({ ..draft.peek(), time, }),
             seconds~,
-            hour12~,
+            hour12?,
             enabled~,
             show_label=false,
             min?=if day == min.date { Some(min.time) } else { None },
@@ -465,4 +469,63 @@ fn CalendarDateTime::clamp(
   } else {
     self
   }
+}
+
+///|
+fn Ui::short_date(self : Ui, d : CalendarDate) -> String {
+  self.locale_now().map(l => l.date(d)).unwrap_or_else(() => d.iso())
+}
+
+///|
+pub fn Ui::date_input(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  value : () -> CalendarDate,
+  on_change : (CalendarDate) -> Unit,
+  enabled~ : () -> Bool = always,
+) -> @signal.NodeHandle {
+  let (buffer, draft, refused, reset) = self.formatted_draft(sc, _ => {
+    self.short_date(value())
+  })
+  let parse = () => {
+    draft.val
+    .unwrap_or_else(() => Locale::new("en-CA"))
+    .parse_date(buffer.text())
+  }
+  let commit = () => {
+    if buffer.is_dirty() && !buffer.is_composing() {
+      guard parse() is Some(date) else {
+        refused.set(true)
+        return
+      }
+      if value() != date {
+        on_change(date)
+      }
+      reset()
+    }
+  }
+  let error = () => {
+    buffer.display() |> ignore
+    if refused.get() && parse() is None {
+      self.word(InvalidDate, "Enter a valid date")
+    } else {
+      ""
+    }
+  }
+  let submit = _ => commit()
+  let field = self.text_input(
+    sc,
+    parent,
+    key,
+    buffer,
+    label~,
+    error~,
+    enabled~,
+    on_submit=submit,
+  )
+  self.on_leave(sc, field, enabled, commit)
+  field
 }

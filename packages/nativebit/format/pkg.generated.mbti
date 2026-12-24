@@ -1,0 +1,35 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/format"
+
+import {
+  "z23cc/nativebit/services/settings",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub let de_de : @widgets.Locale
+
+pub let en_gb : @widgets.Locale
+
+pub let en_us : @widgets.Locale
+
+pub fn from_window(@settings.Window) -> @widgets.Locale
+
+pub let ja_jp : @widgets.Locale
+
+pub let zh_hans : @widgets.Locale
+
+pub let zh_hant : @widgets.Locale
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+pub using @widgets {type DateStyle}
+
+pub using @widgets {type Locale}
+
+pub using @widgets {type RelativeUnit}
+
+// Traits

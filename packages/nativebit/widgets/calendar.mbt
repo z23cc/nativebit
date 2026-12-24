@@ -112,14 +112,13 @@ pub(all) enum WeekStart {
 }
 
 ///|
-/// The column of `date`, 0 to 6.
-fn WeekStart::column(self : WeekStart, date : CalendarDate) -> Int32 {
-  let first = match self {
-    Monday => 0
-    Saturday => 5
-    Sunday => 6
+fn CalendarSpec::offset(self : CalendarSpec, ui : Ui) -> Int32 {
+  match self.week_start {
+    Some(Monday) => 0
+    Some(Saturday) => 5
+    Some(Sunday) => 6
+    None => ui.locale_now().map(l => l.first_day - 1).unwrap_or(0)
   }
-  (date.weekday() - first + 7) % 7
 }
 
 ///|
@@ -180,7 +179,7 @@ priv struct CalendarSpec {
   min : CalendarDate
   max : CalendarDate
   selectable : (CalendarDate) -> Bool
-  week_start : WeekStart
+  week_start : WeekStart?
   today : () -> CalendarDate?
   enabled : () -> Bool
 }
@@ -229,7 +228,7 @@ pub fn Ui::calendar(
   min~ : CalendarDate = first_date,
   max~ : CalendarDate = last_date,
   selectable~ : (CalendarDate) -> Bool = every_date,
-  week_start~ : WeekStart = Monday,
+  week_start? : WeekStart,
   today~ : () -> CalendarDate? = no_date,
   enabled~ : () -> Bool = always,
   months~ : Int32 = 1,
@@ -307,7 +306,7 @@ pub fn Ui::range_calendar(
   min~ : CalendarDate = first_date,
   max~ : CalendarDate = last_date,
   selectable~ : (CalendarDate) -> Bool = every_date,
-  week_start~ : WeekStart = Monday,
+  week_start? : WeekStart,
   today~ : () -> CalendarDate? = no_date,
   enabled~ : () -> Bool = always,
   months~ : Int32 = 1,
@@ -323,7 +322,7 @@ pub fn Ui::range_calendar(
     min~,
     max~,
     selectable~,
-    week_start~,
+    week_start?,
     today~,
     enabled~,
     months~,
@@ -345,7 +344,7 @@ fn Ui::range_view(
   min~ : CalendarDate = first_date,
   max~ : CalendarDate = last_date,
   selectable~ : (CalendarDate) -> Bool = every_date,
-  week_start~ : WeekStart = Monday,
+  week_start? : WeekStart,
   today~ : () -> CalendarDate? = no_date,
   enabled~ : () -> Bool = always,
   months~ : Int32 = 1,
@@ -600,7 +599,13 @@ fn Ui::calendar_month(
           let y = (id.to_int() - 140000) * 12 + 1
           "\{y}–\{(y+11).min(9999)}"
         }
-        _ => date_digits(date.year, 4) + "-" + date_digits(date.month, 2)
+        _ =>
+          match self.locale_now() {
+            Some(l) if l.east() => "\{date.year}年\{date.month}月"
+            Some(l) =>
+              l.month_name(date.month, true) + " " + date.year.to_string()
+            None => date_digits(date.year, 4) + "-" + date_digits(date.month, 2)
+          }
       }
     }
     self.button(
@@ -631,6 +636,7 @@ fn Ui::calendar_month(
     @engine.chord_key(0U, @engine.vk_space),
     @engine.chord_key(0U, @engine.vk_escape),
   ]
+  let column = () => (cursor.peek().weekday() + 7 - spec.offset(self)) % 7
   self.driver.on_keys(
     grid,
     () => {
@@ -665,14 +671,8 @@ fn Ui::calendar_month(
         (key(0U, @engine.vk_right), () => step(1)),
         (key(0U, @engine.vk_up), () => step(-7)),
         (key(0U, @engine.vk_down), () => step(7)),
-        (
-          key(0U, @engine.vk_home),
-          () => step(-spec.week_start.column(cursor.peek())),
-        ),
-        (
-          key(0U, @engine.vk_end),
-          () => step(6 - spec.week_start.column(cursor.peek())),
-        ),
+        (key(0U, @engine.vk_home), () => step(-column())),
+        (key(0U, @engine.vk_end), () => step(6 - column())),
         (key(0U, @engine.vk_page_up), () => page(-1)),
         (key(0U, @engine.vk_page_down), () => page(1)),
         (key(shift, @engine.vk_page_up), () => page(-12)),
@@ -685,7 +685,10 @@ fn Ui::calendar_month(
     repeat=chord => !confirms.contains(chord),
   )
   |> ignore
-  @signal.for_each_in(sc, grid, shown, (s, id) => {
+  let bodies = () => shown().map(id => id * 7UL + spec.offset(self).to_uint64())
+  @signal.for_each_in(sc, grid, bodies, (s, token) => {
+    let id = token / 7UL
+    let shift = (token % 7UL).to_int()
     let body = self.new_box(s, 0UL, layout={
       ..center,
       direction: Column,
@@ -700,10 +703,15 @@ fn Ui::calendar_month(
         for col in 0..<3 {
           let target = first + (row * 3 + col) * unit
           let date = first_date.page(target)
-          let label = if unit == 1 {
-            date_digits(date.month, 2)
-          } else {
-            date_digits(date.year, 4)
+          let label = () => {
+            if unit == 1 {
+              self
+              .locale_now()
+              .map(l => l.month_name(date.month, true))
+              .unwrap_or(date_digits(date.month, 2))
+            } else {
+              date_digits(date.year, 4)
+            }
           }
           if target > last_date.month_index() {
             self.add_box(s, line, 0UL, layout=center) |> ignore
@@ -714,7 +722,7 @@ fn Ui::calendar_month(
             s,
             line,
             self.next_key(),
-            () => label,
+            label,
             () => {
               page((target / unit - cursor.peek().month_index() / unit) * unit)
               level.set(0)
@@ -746,7 +754,8 @@ fn Ui::calendar_month(
       return body
     }
     let month = first_date.page(id.to_int())
-    let first = spec.week_start.column({ ..month, day: 1, })
+    let first = (({ ..month, day: 1, } : CalendarDate).weekday() + 7 - shift) %
+      7
     let last = month_days(month.year, month.month)
     // All visible months share one list box. Reindex retained days when the window slides.
     let positions = s.memo(() => {
@@ -772,11 +781,6 @@ fn Ui::calendar_month(
       () => self.word(Saturday, "Sa"),
       () => self.word(Sunday, "Su"),
     ]
-    let shift = match spec.week_start {
-      Monday => 0
-      Saturday => 5
-      Sunday => 6
-    }
     for i in 0..<7 {
       let col = self.add_box(s, weekdays, 0UL, layout=center.with_h(Pt(24.0)))
       self.add_text(
@@ -912,10 +916,11 @@ fn Ui::calendar_day(
     dot
   })
   sc.effect(() => {
+    let formatted = self.short_date(date)
     let name = if is_today() {
-      self.word(Today(date.iso()), "\{date.iso()}, today")
+      self.word(Today(formatted), "\{formatted}, today")
     } else {
-      date.iso()
+      formatted
     }
     self.driver.set_ax_label(cell, name) |> ignore
     self.driver.set_ax_role(

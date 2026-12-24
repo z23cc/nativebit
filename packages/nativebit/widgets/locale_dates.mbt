@@ -1,0 +1,169 @@
+///|
+// Year, month and day positions in the same short form used for editing.
+fn Locale::order(self : Locale) -> (Int32, Int32, Int32, String) {
+  match (self.language, self.region) {
+    ("de", _) => (2, 1, 0, ".")
+    ("en", "US") => (2, 0, 1, "/")
+    ("en", "CA") => (0, 1, 2, "-")
+    ("en", _) => (2, 1, 0, "/")
+    _ => (0, 1, 2, "/")
+  }
+}
+
+///|
+fn Locale::month_name(self : Locale, month : Int32, short : Bool) -> String {
+  if self.east() {
+    return "\{month}月"
+  }
+  let names = match (self.language == "de", short) {
+    (true, true) => "Jan Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez"
+    (true, false) =>
+      "Januar Februar März April Mai Juni Juli August September Oktober November Dezember"
+    (false, true) => "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
+    _ =>
+      "January February March April May June July August September October November December"
+  }
+  names.split(" ").to_array()[month - 1].to_owned()
+}
+
+///|
+pub fn Locale::weekday(self : Locale, d : CalendarDate) -> String {
+  let names = match self.language {
+    "de" => "Montag Dienstag Mittwoch Donnerstag Freitag Samstag Sonntag"
+    "ja" =>
+      "月曜日 火曜日 水曜日 木曜日 金曜日 土曜日 日曜日"
+    "en" => "Monday Tuesday Wednesday Thursday Friday Saturday Sunday"
+    _ => "星期一 星期二 星期三 星期四 星期五 星期六 星期日"
+  }
+  names.split(" ").to_array()[d.weekday()].to_owned()
+}
+
+///|
+pub fn Locale::date(
+  self : Locale,
+  d : CalendarDate,
+  style~ : DateStyle = Short,
+) -> String {
+  let y = date_digits(d.year, 4)
+  let m = date_digits(d.month, 2)
+  let day = date_digits(d.day, 2)
+  if style is Short {
+    let (year, month, date, sep) = self.order()
+    let parts = ["", "", ""]
+    parts[year] = y
+    parts[month] = m
+    parts[date] = day
+    return parts.join(sep)
+  }
+  let month = self.month_name(d.month, style is Medium)
+  if self.east() {
+    return if style is Medium {
+      "\{y}/\{d.month}/\{d.day}"
+    } else {
+      "\{y}年\{month}\{d.day}日"
+    }
+  }
+  if self.language == "de" {
+    return "\{d.day}. \{month} \{y}"
+  }
+  if self.order().2 == 0 {
+    "\{d.day} \{month} \{y}"
+  } else {
+    "\{month} \{d.day}, \{y}"
+  }
+}
+
+///|
+pub fn Locale::parse_date(self : Locale, text : String) -> CalendarDate? {
+  let (year, month, day, sep) = self.order()
+  let parts = normalize_digits(text).split(sep).to_array()
+  guard parts.length() == 3 else { return None }
+  let n = []
+  for i, p in parts {
+    guard p.length() <= (if i == year { 4 } else { 2 }) &&
+      p.iter().all(c => c is ('0'..<='9')) else {
+      return None
+    }
+    n.push(@string.parse_int(p) catch { _ => return None })
+  }
+  CalendarDate::new(n[year], n[month], n[day])
+}
+
+///|
+pub fn Locale::range(
+  self : Locale,
+  r : DateRange,
+  style~ : DateStyle = Short,
+) -> String {
+  self.date(r.start, style~) + " – " + self.date(r.end, style~)
+}
+
+///|
+pub fn Locale::time(
+  self : Locale,
+  t : TimeOfDay,
+  seconds~ : Bool = false,
+  hour12~ : Bool = !self.hour24,
+) -> String {
+  let h = if hour12 { (t.hour + 11) % 12 + 1 } else { t.hour }
+  let clock = date_digits(h, 2) +
+    ":" +
+    date_digits(t.minute, 2) +
+    (if seconds { ":" + date_digits(t.second, 2) } else { "" })
+  if !hour12 {
+    return clock
+  }
+  let am = t.hour < 12
+  match self.language {
+    "ja" => (if am { "午前" } else { "午後" }) + clock
+    "zh-Hant" | "zh-Hans" => (if am { "上午" } else { "下午" }) + clock
+    _ => clock + (if am { " AM" } else { " PM" })
+  }
+}
+
+///|
+pub fn Locale::list(self : Locale, items : Array[String]) -> String {
+  guard items is [.. init, last] && !init.is_empty() else {
+    return items.join("")
+  }
+  let end = match self.language {
+    "de" => " und "
+    "en" => " and "
+    "ja" => "、"
+    _ => "和"
+  }
+  init.to_owned().join(if self.east() { "、" } else { ", " }) + end + last
+}
+
+///|
+pub fn Locale::relative(
+  self : Locale,
+  count : Int32,
+  unit : RelativeUnit,
+) -> String {
+  let (names, days) = match self.language {
+    "de" => ("Minute Minuten Stunde Stunden Tag Tagen", "gestern heute morgen")
+    "ja" => ("分 分 時間 時間 日 日", "昨日 今日 明日")
+    "zh-Hans" => ("分钟 分钟 小时 小时 天 天", "昨天 今天 明天")
+    "zh-Hant" => ("分鐘 分鐘 小時 小時 天 天", "昨天 今天 明天")
+    _ => ("minute minutes hour hours day days", "yesterday today tomorrow")
+  }
+  let n = count.to_int64().abs()
+  if unit is Days && n <= 1L {
+    return days.split(" ").to_array()[count + 1].to_owned()
+  }
+  let pos = match unit {
+    Minutes => 0
+    Hours => 2
+    Days => 4
+  }
+  let name = names.split(" ").to_array()[pos + (if n == 1L { 0 } else { 1 })]
+  let ago = count < 0
+  match self.language {
+    "de" => (if ago { "vor " } else { "in " }) + "\{n} \{name}"
+    "en" => if ago { "\{n} \{name} ago" } else { "in \{n} \{name}" }
+    _ if ago => "\{n}\{name}前"
+    "zh-Hans" => "\{n}\{name}后"
+    _ => "\{n}\{name}後"
+  }
+}

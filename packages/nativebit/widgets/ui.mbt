@@ -7,6 +7,7 @@ pub struct Ui {
   palette : @signal.Signal[Palette]
   metrics : @signal.Signal[Metrics]
   priv words : (WidgetText, String) -> String
+  priv locale : (() -> Locale)?
   priv auto : Ref[UInt64]
 }
 
@@ -22,6 +23,7 @@ pub fn Ui::new(
     palette: scope.signal(palette),
     metrics: scope.signal(metrics),
     words: (_, english) => english,
+    locale: None,
     auto: Ref(0x7000_0000_0000_0000UL),
   }
 }
@@ -342,6 +344,7 @@ pub enum WidgetText {
   NextOptions
   Required
   InvalidNumber
+  InvalidDate
   Decrease(String)
   Increase(String)
   Minimum(String)

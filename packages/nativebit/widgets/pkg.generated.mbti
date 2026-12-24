@@ -133,6 +133,8 @@ pub fn tab_drop_index(Array[(Float, Float)], Int32, Float) -> Int32
 
 pub fn tree_update(TreeModel, TreeEvent, Array[TreeItem], UInt64) -> (TreeModel, TreeOutcome)
 
+pub fn words_for_language(() -> String) -> (WidgetText, String) -> String
+
 // Errors
 
 // Types and methods
@@ -471,6 +473,12 @@ pub struct DateRange {
 pub fn DateRange::contains(Self, CalendarDate) -> Bool
 pub fn DateRange::new(CalendarDate, CalendarDate) -> Self
 
+pub(all) enum DateStyle {
+  Short
+  Medium
+  Long
+}
+
 pub struct DiagnosticRequest {
   source : String
 }
@@ -692,6 +700,28 @@ pub(all) struct InspectorGeometryLayout {
   clip_rect : @nativebit.Rect?
 }
 
+#derive(Eq)
+pub struct Locale {
+  language : String
+  region : String
+  hour24 : Bool
+  first_day : Int32
+}
+pub fn Locale::bytes(Self, Double) -> String
+pub fn Locale::compact(Self, Double) -> String
+pub fn Locale::currency(Self, Double, String, precision? : Int32) -> String
+pub fn Locale::date(Self, CalendarDate, style? : DateStyle) -> String
+pub fn Locale::list(Self, Array[String]) -> String
+pub fn Locale::new(String, region? : String, first_day? : Int32, hour24? : Bool) -> Self
+pub fn Locale::number(Self, Double, precision? : Int32) -> String
+pub fn Locale::parse_date(Self, String) -> CalendarDate?
+pub fn Locale::parse_number(Self, String) -> Double?
+pub fn Locale::percent(Self, Double, precision? : Int32) -> String
+pub fn Locale::range(Self, DateRange, style? : DateStyle) -> String
+pub fn Locale::relative(Self, Int32, RelativeUnit) -> String
+pub fn Locale::time(Self, TimeOfDay, seconds? : Bool, hour12? : Bool) -> String
+pub fn Locale::weekday(Self, CalendarDate) -> String
+
 pub struct LogView {
   finder : TextFinder
   pane : CodePane
@@ -864,6 +894,12 @@ pub(all) enum Radius {
   Md
   Lg
   Pill
+}
+
+pub(all) enum RelativeUnit {
+  Minutes
+  Hours
+  Days
 }
 
 #derive(Eq, @debug.Debug)
@@ -1317,6 +1353,7 @@ pub fn Ui::copy_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> St
 pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, width? : () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], height? : () -> Double, selection? : @signal.Signal[UInt64?], cursor? : @signal.Signal[UInt64?], overscan? : Int32, stride? : Int32, features? : GridFeatures) -> DataGrid
 pub fn Ui::data_grid_header(Self, @signal.Scope, @signal.NodeHandle, UInt64, DataGridLayout, () -> DataGridSort?, (UInt64) -> Unit, in_grid? : Bool, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, RowState, muted? : Bool) -> @signal.NodeHandle
+pub fn Ui::date_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, presets? : Array[(String, CalendarDate)], empty? : () -> Bool, on_clear? : () -> Unit, open? : @signal.Signal[Bool], width? : Float) -> @signal.NodeHandle
 pub fn Ui::date_range_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> DateRange?, (DateRange?) -> Unit, presets? : Array[(String, DateRange)], min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, open? : @signal.Signal[Bool], width? : Float) -> @signal.NodeHandle
 pub fn Ui::date_time_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDateTime?, (CalendarDateTime?) -> Unit, min? : CalendarDateTime, max? : CalendarDateTime, seconds? : Bool, hour12? : Bool, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, open? : @signal.Signal[Bool], width? : Float) -> @signal.NodeHandle
@@ -1424,6 +1461,7 @@ pub fn Ui::tree_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ()
 pub fn Ui::turn(Self, @signal.NodeHandle, () -> Float, skew? : () -> Float, pivot? : (Float, Float), spring? : @engine.SpringConfig) -> Unit
 pub fn Ui::video(Self, @signal.Scope, @signal.NodeHandle, @signal.MediaPort, () -> @signal.MediaWish, alt~ : String, layout~ : @engine.LayoutStyle, key? : UInt64, fit? : ImageFit, radius? : Float, poster? : () -> @signal.ImageSource) -> (@signal.NodeHandle, @signal.Media)
 pub fn Ui::wheel_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[WheelColumn], rows? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::with_locale(Self, () -> Locale) -> Self
 pub fn Ui::with_metrics(Self, @signal.Signal[Metrics]) -> Self
 pub fn Ui::with_theme(Self, @signal.Scope, () -> Theme) -> Self
 pub fn Ui::with_words(Self, (WidgetText, String) -> String) -> Self
@@ -1489,6 +1527,7 @@ pub enum WidgetText {
   NextOptions
   Required
   InvalidNumber
+  InvalidDate
   Decrease(String)
   Increase(String)
   Minimum(String)

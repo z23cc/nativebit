@@ -26,16 +26,7 @@ fn Decimal::parse(text : String, exponent~ : Bool = false) -> Decimal? {
   let mut power_sign = 0
   let mut power = 0
   for c in trim_spaces(text) {
-    let code = c.to_int()
-    let c = if code >= 0xFF01 && code <= 0xFF5E {
-      (code - 0xFEE0).unsafe_to_char()
-    } else if c == '。' {
-      '.'
-    } else if c == '−' {
-      '-'
-    } else {
-      c
-    }
+    let c = digit_form(c)
     match c {
       '0'..<='9' =>
         if power_sign != 0 {
@@ -158,4 +149,18 @@ impl Eq for Decimal with fn equal(self, other) {
 impl Compare for Decimal with fn compare(self, other) {
   let scale = self.scale.max(other.scale)
   self.round(scale, Nearest).coef.compare(other.round(scale, Nearest).coef)
+}
+
+///|
+fn digit_form(c : Char) -> Char {
+  let code = c.to_int()
+  if code >= 0xFF01 && code <= 0xFF5E {
+    (code - 0xFEE0).unsafe_to_char()
+  } else if c == '。' {
+    '.'
+  } else if c is ('−' | '﹣') {
+    '-'
+  } else {
+    c
+  }
 }

@@ -34,6 +34,7 @@
   "PreviousOptions": "前の選択肢",
   "NextOptions": "次の選択肢",
   "Required": "必須です",
+  "InvalidDate": "有効な日付を入力してください",
   "InvalidNumber": "数値を入力してください",
   "Decrease": "{name}を減らす",
   "Increase": "{name}を増やす",

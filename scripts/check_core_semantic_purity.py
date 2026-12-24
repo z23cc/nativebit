@@ -68,6 +68,7 @@ PURE_PACKAGES = (
     f"{SDK}/widgets",
     f"{SDK}/words",
     f"{SDK}/testkit",
+    f"{SDK}/format",
     f"{SDK}/graphics",
     f"{SDK}/charts",
     f"{SDK}/timeline",

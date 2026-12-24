@@ -1,0 +1,8 @@
+import {
+  "z23cc/nativebit/widgets",
+  "z23cc/nativebit/services/settings",
+}
+
+import {
+  "z23cc/nativebit/signal",
+} for "wbtest"

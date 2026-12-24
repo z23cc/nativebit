@@ -25,6 +25,7 @@ C_PROBE_SOURCE = r'''
 #include <stddef.h>
 #include <stdio.h>
 #include "platform/common/nb_ax_wire.h"
+#include "platform/common/nb_backdrop_blur.h"
 #include "platform/common/nb_box_fill.h"
 #include "platform/common/nb_strokes.h"
 
@@ -45,6 +46,8 @@ NB_STATIC_ASSERT(offsetof(NbBoxFill, colors) == 64, "NbBoxFill.colors");
 NB_STATIC_ASSERT(offsetof(NbStroke, dash) == 40, "NbStroke.dash");
 NB_STATIC_ASSERT(offsetof(NbStroke, rgba) == 52, "NbStroke.rgba");
 NB_STATIC_ASSERT(offsetof(NbStrokeUniform, opacity) == 24, "NbStrokeUniform.opacity");
+NB_STATIC_ASSERT(offsetof(NbBlurPass, weights) == 32, "NbBlurPass.weights");
+NB_STATIC_ASSERT(offsetof(NbBlurPanel, opacity) == 32, "NbBlurPanel.opacity");
 NB_STATIC_ASSERT(offsetof(NbDispatchEntry, channel) == 8, "NbDispatchEntry.channel");
 NB_STATIC_ASSERT(offsetof(NbDispatchEntry, payload_handle) == 16, "NbDispatchEntry.payload_handle");
 NB_STATIC_ASSERT(offsetof(NbAxHeader, rev_flags) == 28, "NbAxHeader.rev_flags");
@@ -542,6 +545,7 @@ def main() -> int:
             SDK_ROOT / "engine" / "packet.mbt",
             SDK_ROOT / "engine" / "events.mbt",
             SDK_ROOT / "engine" / "packet_ext.mbt",
+            SDK_ROOT / "engine" / "backdrop_blur.mbt",
             SDK_ROOT / "engine" / "box_fill.mbt",
             SDK_ROOT / "engine" / "box_fill_wire.mbt",
             SDK_ROOT / "engine" / "stroke_wire.mbt",
@@ -672,6 +676,7 @@ def main() -> int:
         ("NB_CAP_BOX_FILL", "host_cap_box_fill"),
         ("NB_CAP_INK_FILL", "host_cap_ink_fill"),
         ("NB_CAP_SURFACE_TILE", "host_cap_surface_tile"),
+        ("NB_CAP_BACKDROP_BLUR", "host_cap_backdrop_blur"),
         ("NB_CAP_STROKES", "host_cap_strokes"),
         # NBEX entry kinds and box fills
         ("NB_EXT_ROUNDED_CLIP", "ext_kind_rounded_clip"),
@@ -684,6 +689,9 @@ def main() -> int:
         ("NB_FILL_STRIPES", "fill_stripes"),
         ("NB_FILL_MAX_STOPS", "max_fill_stops"),
         ("NB_FILL_ON_BORDER", "fill_place_border"),
+        ("NB_EXT_BACKDROP_BLUR", "ext_kind_backdrop_blur"),
+        ("NB_BLUR_MAX_COUNT", "max_backdrop_blurs"),
+        ("NB_BLUR_MAX_STEP", "max_backdrop_step"),
         ("NB_EXT_STROKES", "ext_kind_strokes"),
         ("NB_MAX_ENTRY_STROKES", "max_entry_strokes"),
         ("NB_MAX_FRAME_STROKES", "max_frame_strokes"),

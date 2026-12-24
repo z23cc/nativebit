@@ -1,0 +1,5 @@
+import {
+  "z23cc/nativebit/services/gamepad" @api,
+}
+
+supported_targets = "wasm-gc"

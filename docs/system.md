@@ -270,3 +270,11 @@ macOS 和 Linux 使用独立进程组（信号退出码为负信号值），Wind
 ## 查词
 
 macOS 按系统的「查询与数据检测器」设置处理用力点按或三指轻点，也可在可选文本和普通输入框的右键菜单选 Look Up。命中选区时查选中文字，否则查指针下的词。弹窗使用该处的字体，查询不会改变选区。密码框不提供查词，其他平台不加菜单项。
+
+### 游戏手柄
+
+从 `services/gamepad` 调用 `listen(driver, work, scope, port, notify)`。桌面端将宿主句柄交给 `platform/services/gamepad.gamepad(app)`，Web 从 `./js/gamepad.mjs` 导入 `connectGamepad` 作为 `startApp` 的 setup，使用 `platform/web_services/gamepad.gamepad()`。每个前台窗口绑定一次。失焦断开并停止振动，重新聚焦时重新发现。没有连接时靠系统设备通知唤醒。
+
+最多四个标准手柄。按钮按浏览器标准排列（A、B、X、Y、肩键、扳机、选择、开始、摇杆按键、上下左右、主页），范围 0–1。轴按左 X、左 Y、右 X、右 Y 排列，向下为正，默认逐轴去掉 ±0.15 后线性映射到 ±1。每帧一次 State，另发连接、断开和按钮变化。macOS 用 GCController，Windows 选 XInput 以便读取按键队列，设备名只有槽号，不含厂商。每帧每个手柄最多处理 64 条边沿。Web 监听 gamepadrawinputchanged，只有快照的浏览器可能漏掉帧间短按。
+
+`navigation=true` 时上下或左右移到前后焦点，A 发空格。支持振动时 `port.rumble(slot, low, high)` 请求约 200 毫秒的反馈，双零停止，返回值只表示已提交。

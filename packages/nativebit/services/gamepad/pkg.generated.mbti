@@ -1,0 +1,33 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/gamepad"
+
+import {
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_work",
+}
+
+// Values
+pub fn listen(@signal.SceneDriver, @signal_work.FrameWork, @signal.Scope, Port, (Event) -> Unit, navigation? : Bool, dead_zone? : Float) -> Bool
+
+// Errors
+
+// Types and methods
+pub(all) enum Event {
+  Connected(Int32, String)
+  Disconnected(Int32)
+  Button(Int32, Int32, Bool)
+  State(Int32, Array[Float], Array[Float])
+}
+
+pub(all) struct Port {
+  active : (Bool) -> Unit
+  ready : () -> Bool
+  poll : () -> Unit
+  read : (Int32, FixedArray[Float]) -> (String, Int32)
+  motors : (Int32, Float, Float) -> Bool
+}
+pub fn Port::rumble(Self, Int32, Float, Float) -> Bool
+
+// Type aliases
+
+// Traits

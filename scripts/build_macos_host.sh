@@ -66,6 +66,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_files.m
   platform/macos/native/nb_process.m
   platform/macos/native/nb_services.m
+  platform/macos/native/nb_gamepad.m
   platform/macos/native/nb_http.m
   platform/macos/native/nb_socket.m
   platform/macos/native/nb_tcp.m

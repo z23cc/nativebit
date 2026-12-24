@@ -1,0 +1,13 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/web_services/gamepad"
+
+// Values
+pub fn gamepad() -> @z23cc/nativebit/services/gamepad.Port
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

@@ -18,6 +18,7 @@ from sdk_snapshot import MANIFEST, TARGETS
 
 # One name per line, so that two branches can each add one.
 SERVICES = (
+    "gamepad",
     "indicators",
     "notify",
     "store",
@@ -28,6 +29,7 @@ SERVICES = (
 )
 HOST_FILES = (
     "hardware",
+    "gamepad",
     "services",
     "links",
     "launch",
@@ -81,7 +83,7 @@ REQUIRED = {
     "platform/web/notify.mjs", "platform/web/notify-worker.mjs", "platform/web/indicators.mjs", "platform/web/machine.mjs",
     *(f"packages/nativebit/{p}/{n}/{f}" for n in SERVICES
       for p in ("services", "platform/services", "platform/web_services") for f in ("moon.pkg", f"{n}.mbt")),
-    "platform/web/insets.mjs", "platform/web/history.mjs",
+    "platform/web/gamepad.mjs", "platform/web/insets.mjs", "platform/web/history.mjs",
     *(f"packages/nativebit/{p}/insets/{f}" for p in ("services", "platform/web_services")
       for f in ("moon.pkg", "insets.mbt")),
     *(f"packages/nativebit/{p}/{n}/{f}" for n in ("tray", "recents", "process")

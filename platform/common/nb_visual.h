@@ -49,11 +49,14 @@ float nbCurve(float x, float y, float r, float h, float s) { \
   float k=s*(1.32-0.32*s), a=1.0-k; \
   r=min(h,r*0.29289322/(1.0-1.0/sqrt(a+sqrt(1.0+k*k)))); \
   x+=r; y+=r; \
-  if (min(x,y)<=0.0 || r<=0.0) return max(x,y)-r; \
-  float l=sqrt(x*x+y*y); x/=l; y/=l; \
-  float u=x*x, v=y*y, t=2.0/(a+sqrt(a*a+4.0*k*(u*u+v*v))); \
-  float gx=x*(a+2.0*k*t*u), gy=y*(a+2.0*k*t*v); \
-  return (l-r*sqrt(t))*(x*gx+y*gy)/sqrt(gx*gx+gy*gy); \
+  float d=max(x,y)-r; \
+  if (min(x,y)>0.0 && r>0.0) { \
+    float l=sqrt(x*x+y*y); x/=l; y/=l; \
+    float u=x*x, v=y*y, t=2.0/(a+sqrt(a*a+4.0*k*(u*u+v*v))); \
+    float gx=x*(a+2.0*k*t*u), gy=y*(a+2.0*k*t*v); \
+    d=(l-r*sqrt(t))*(x*gx+y*gy)/sqrt(gx*gx+gy*gy); \
+  } \
+  return d; \
 })
 static inline int nb_validate_effects(NbEffects t, const uint8_t *cmd, uint32_t count) {
   if (t.n > 4096) return 0;

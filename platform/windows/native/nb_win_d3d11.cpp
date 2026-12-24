@@ -192,9 +192,11 @@ Varying vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
 float sdf(float2 p, float2 half_size, float4 radii, float bend) {
   float2 pair = p.x > 0.0 ? radii.yz : radii.xw;
   float radius = clamp(p.y > 0.0 ? pair.y : pair.x, 0.0, min(half_size.x, half_size.y));
-  if (bend > 0.0) return nbCurve(abs(p.x)-half_size.x,abs(p.y)-half_size.y,radius,min(half_size.x,half_size.y),bend);
+  // FXC warns about an uninitialized result for a return inside the bend branch.
   float2 q = abs(p) - half_size + radius;
-  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
+  float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
+  if (bend > 0.0) d = nbCurve(abs(p.x)-half_size.x,abs(p.y)-half_size.y,radius,min(half_size.x,half_size.y),bend);
+  return d;
 }
 float distance_to_rect(float2 p, float4 rect, float4 radii, float bend) {
   float2 half_size = rect.zw * 0.5;

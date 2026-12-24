@@ -3,6 +3,7 @@
 `Ui::list` 适合固定行高，`mount_var_list` 适合需要编辑记录和锚点恢复的变高列表。需要吸顶、共用滚动条或横排时用 `Ui::lazy_list`。在组件目录的 Data 页可以试用。
 
 - 竖排时 `item_pt` 是行高。设置 `measured=true` 后它是估计值，行高由内容决定。`headers` 返回从零开始、升序且不重复的标题行号。标题仍是原来的行，下一个标题会把它推出视口。
+- 聊天记录用独立竖排的 `Ui::lazy_list(..., anchor_mode=BottomAnchor)`，第 0 行在底部，行号向上递增。内容不足一屏时靠下，条数或视口高度变化时保持距底部的距离。上下键和翻页键按屏幕方向移动，Home 到第 0 行。横排和共用页面仍按通常顺序，底部模式不用吸顶标题。已有的 `mount_var_list` 的 `BottomAnchor` 保持原数据顺序，跟随末行。
 - 同一页可在 `scroll_area` 的 `viewport` 内依次放页头、几个列表和页脚。每个列表传 `page=area.scroll`，只由页面滚动，列表上方变高时会保留眼前的位置。无需独立视口时不用传 `viewport_h`。
 - 横排用 `vertical=false`，`item_pt` 是固定宽度，`viewport_h` 是视口高度。用左右键、滚轮或横向触控板手势浏览。两个方向都支持 Home、End、回车和空格。PageUp 和 PageDown 按完整可见的行数翻页，扣除吸顶标题遮挡的部分，至少移动一行。
 - 对独立视口调用一次 `list.scroll.snap(item_pt=40)`，松手且惯性结束后对齐到最近的固定间距。省略间距则按页对齐，横排加 `vertical=false`。开启减少动态效果时直接对齐，不播放动画。

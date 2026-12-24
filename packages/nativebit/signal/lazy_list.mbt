@@ -35,6 +35,10 @@ pub struct LazyListHandle {
   node : NodeHandle
   scroll : Scroll
   priv vertical : Bool
+  priv bottom : Bool
+  priv mut extent : Double
+  priv mut distance : Double
+  priv mut limit : Double
   priv index : @engine.VarHeightIndex
   priv rows : Map[Int32, (NodeHandle, NodeHandle)]
   priv wanted : Signal[Array[UInt64]]
@@ -58,7 +62,11 @@ pub fn LazyListHandle::page_rows(self : LazyListHandle) -> Int32 {
   let (first, end) = self.window()
   guard first < end else { return 1 }
   let axis = (p : (Double, Double)) => if self.vertical { p.1 } else { p.0 }
-  let start = axis(self.scroll.offset()) - self.origin
+  let start = if self.bottom {
+    self.distance
+  } else {
+    axis(self.scroll.offset()) - self.origin
+  }
   let bottom = start + axis(self.scroll.viewport())
   let (pin, next) = self.section(first)
   let index = self.index
@@ -184,7 +192,13 @@ fn LazyListHandle::place(
       continue
     }
     insets[engine_pack(row.id())] = self.gap(i)
-    let top = if i == pin { edge - index.row_h_pt(i) } else { p }
+    let top = if self.bottom {
+      self.extent - index.prefix_pt(i + 1)
+    } else if i == pin {
+      edge - index.row_h_pt(i)
+    } else {
+      p
+    }
     let cut = if i == pin { top } else { top.max(edge) }
     let h = Float::from_double((top + index.row_h_pt(i) - cut).max(0.0))
     scene.set_layout_rect(box.id(), {
@@ -242,6 +256,17 @@ fn LazyListHandle::layout(
   let delta = if self.owns_top { origin - self.origin } else { 0.0 }
   self.origin = origin
   let mut start = pos - origin + delta + self.correction
+  // In a bottom list the index grows upwards. Reuse its prefix arithmetic
+  // in that space, converting only at the scroll port and row placement.
+  let extent = index.total_h_pt().max(size)
+  let limit = extent - size
+  if self.bottom {
+    start = if limit != self.limit {
+      self.distance.min(limit)
+    } else {
+      limit - pos
+    }
+  }
   self.correction = 0.0
   if measure && start < index.total_h_pt() && start + size > 0.0 && n > 0 {
     // Anchor what the reader sees below a pinned header, not a covered row.
@@ -261,6 +286,10 @@ fn LazyListHandle::layout(
         (pos - origin) +
         index.prefix_pt(anchor) -
         before
+      if self.bottom {
+        self.distance = start + index.prefix_pt(anchor) - before
+        self.limit = -1
+      }
       self.resize()
       return true
     }
@@ -274,7 +303,15 @@ fn LazyListHandle::layout(
       Nearest,
     )
   }
-  if (start + origin - pos).abs() > 0.0001 {
+  if self.bottom {
+    self.limit = limit
+    self.extent = extent
+    self.distance = start.clamp(min=0.0, max=limit)
+    start = self.distance
+    if (limit - start - pos).abs() > 0.0001 {
+      scene.set_scroll_offset_d(port, x, limit - start)
+    }
+  } else if (start + origin - pos).abs() > 0.0001 {
     if self.vertical {
       scene.set_scroll_offset_d(port, x, start + origin)
     } else {
@@ -331,6 +368,7 @@ pub fn mount_lazy_list(
   item_pt~ : Double,
   vertical~ : Bool = true,
   measured~ : Bool = false,
+  anchor_mode~ : @engine.VarListAnchorMode = TopAnchor,
   headers~ : () -> Array[Int32] = () => [],
   row_items~ : Bool = true,
   render_row : (Scope, NodeHandle, Int32) -> Unit,
@@ -344,6 +382,12 @@ pub fn mount_lazy_list(
     node,
     scroll,
     vertical,
+    bottom: vertical &&
+    anchor_mode is BottomAnchor &&
+    parent.id() == scroll.node.id(),
+    extent: 0,
+    limit: -1,
+    distance: 0,
     index,
     rows: Map([]),
     wanted: owner.signal([]),
@@ -361,7 +405,7 @@ pub fn mount_lazy_list(
     } else if n < index.len() {
       index.splice(n, index.len() - n, 0)
     }
-    if vertical {
+    if vertical && !h.bottom {
       h.headers = headers()
     }
     h.resize()

@@ -14,6 +14,7 @@ pub fn Ui::lazy_list(
   page? : @signal.Scroll,
   vertical~ : Bool = true,
   measured~ : Bool = false,
+  anchor_mode~ : @engine.VarListAnchorMode = TopAnchor,
   headers~ : () -> Array[Int32] = () => [],
   active~ : @signal.Signal[Int32],
   selected~ : @signal.Signal[Int32],
@@ -50,6 +51,7 @@ pub fn Ui::lazy_list(
       f(i)
     }
   }
+  let bottom = page is None && vertical && anchor_mode is BottomAnchor
   let list = @signal.mount_lazy_list(
     sc,
     host,
@@ -59,6 +61,7 @@ pub fn Ui::lazy_list(
     item_pt~,
     vertical~,
     measured~,
+    anchor_mode=if bottom { BottomAnchor } else { TopAnchor },
     headers~,
     (s, row, i) => {
       self.bind_list_row(row, i, total, enabled, row_key, index_of, pick)
@@ -97,20 +100,34 @@ pub fn Ui::lazy_list(
     () => {
       guard enabled() else { return [] }
       let back = if vertical {
-        @engine.vk_up
+        if bottom {
+          @engine.vk_down
+        } else {
+          @engine.vk_up
+        }
       } else {
         self.inline_arrow(sc, false, false)
       }
       let next = if vertical {
-        @engine.vk_down
+        if bottom {
+          @engine.vk_up
+        } else {
+          @engine.vk_down
+        }
       } else {
         self.inline_arrow(sc, true, false)
       }
       [
         (@engine.chord_key(0U, back), () => go(cursor() - 1)),
         (@engine.chord_key(0U, next), () => go(cursor() + 1)),
-        (@engine.chord_key(0U, @engine.vk_page_up), () => turn(-1)),
-        (@engine.chord_key(0U, @engine.vk_page_down), () => turn(1)),
+        (
+          @engine.chord_key(0U, @engine.vk_page_up),
+          () => turn(if bottom { 1 } else { -1 }),
+        ),
+        (
+          @engine.chord_key(0U, @engine.vk_page_down),
+          () => turn(if bottom { -1 } else { 1 }),
+        ),
         (@engine.chord_key(0U, @engine.vk_home), () => go(0)),
         (@engine.chord_key(0U, @engine.vk_end), () => go(total() - 1)),
         (@engine.chord_key(0U, @engine.vk_return), () => pick(cursor())),

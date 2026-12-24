@@ -24,7 +24,7 @@ pub fn key_position(String) -> UInt32?
 
 pub let max_clip_html : Int32
 
-pub fn mount_lazy_list(Scope, NodeHandle, UInt64, Scroll, () -> Int32, item_pt~ : Double, vertical? : Bool, measured? : Bool, headers? : () -> Array[Int32], row_items? : Bool, (Scope, NodeHandle, Int32) -> Unit) -> LazyListHandle
+pub fn mount_lazy_list(Scope, NodeHandle, UInt64, Scroll, () -> Int32, item_pt~ : Double, vertical? : Bool, measured? : Bool, anchor_mode? : @engine.VarListAnchorMode, headers? : () -> Array[Int32], row_items? : Bool, (Scope, NodeHandle, Int32) -> Unit) -> LazyListHandle
 
 pub fn mount_var_list(WorkbenchExt, Scope, NodeHandle, UInt64, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, edit_log? : () -> @engine.VarListEditLog, initial_est_pt? : Double, overscan_pt? : Double, anchor_mode? : @engine.VarListAnchorMode, row_key? : (Int32) -> UInt64) -> VarListHandle
 

@@ -41,12 +41,12 @@
 | Select、Combobox | 有 | `select` 展开后输入连续字符按前缀定位，跳过禁用项，确认才提交。关闭时保留快捷键。与 `combo_box`、`multi_select` 共用 `SelectParts`，支持分组、固定上下栏、前置节点和清空按钮（触发器上按主修饰键 + Backspace）。上下栏可用 Tab 到达，Esc 关闭 |
 | Slider | 有 | `slider` 和 `range_slider` 支持 `vertical=true`（从下往上，`width_pt` 为轨道长度）、`logarithmic=true`（需 0 < min < max，非法范围禁用）。对数模式 step 是轨道比例，如 1–100 设 0.5 得 1、10、100。回调、读屏文本和最小间距均为实际值 |
 | Date picker | 有 | `date_picker`、`date_range_picker`、`date_time_picker` 均可清空。单日和区间支持应用提供的预设，日期时间按本地钟面值比较，不带时区 |
-| Form | 有 | `FormField` 与校验 |
+| Form | 有 | `FormField` 与校验。内置规则有必填 `required`、正则 `pattern`（与查找栏同一引擎，无回溯）和最短、最长长度 `min_length`、`max_length`，每条规则一条本地化消息；空值只由必填拦截 |
 | Calendar | 有 | `calendar`、`range_calendar` 按实测宽度并排显示整月。点击标题或按 Alt+↑ 逐级选择月份和年份 |
 | Number input | 有 | `number_input`，支持步进、范围、精度与按住连发 |
 | OTP input | 有 | `otp_input`，分格输入、整段粘贴、可遮盖 |
 | Time field | 有 | `time_field`，时、分、秒与上下午分段编辑 |
-| Multi-select、Tags | 有 | `multi_select`、`tag`、`tag_group`。标签单行横向滚动，换行显示后续再做 |
+| Multi-select、Tags | 有 | `multi_select`、`tag`、`tag_group`。标签按宽度多行排布，字段随之长高；`max_lines` 限制行数，超出的合入“+N”。方向键按阅读顺序走标签，RTL 镜像 |
 | Shortcut input | 有 | `shortcut_input`、`chord_label` |
 | Range slider | 有 | `range_slider`，双滑块不交叉，可设最小间距 |
 | Color picker | 有 | [拾色器](color.md) `color_picker`、`color_button`，可单独组合面板、滑条、色样和输入框。屏幕取色由应用提供回调 |
@@ -70,7 +70,7 @@
 | Command | 有 | `command_palette` 支持分组、隐藏关键词、禁用与勾选、应用搜索和保留旧结果。注册表用 `CommandRegistry::palette`，见[命令](actions.md) |
 | Callout、Empty state | 有 | `Ui::callout`、`Ui::empty_state` |
 | Skeleton | 有 | `Ui::skeleton`，传入 `motion` 时有流光，看不见时休眠，减少动态效果时静止 |
-| Toast | 有 | `Ui::toast` 显示一条；`Toasts`、`Ui::toast_stack` 支持堆叠、排队、更新、操作和进度。`folded=true` 折叠旧通知，悬停或获得焦点时展开并暂停计时。没有退场动画 |
+| Toast | 有 | `Ui::toast` 显示一条；`Toasts`、`Ui::toast_stack` 支持堆叠、排队、更新、操作和进度。`folded=true` 折叠旧通知，悬停或获得焦点时展开并暂停计时。传 `motion` 后，关闭或到期的通知滑出淡出，其余补位；退场中按钮不再响应，减少动态效果时直接移除 |
 | Hover card | 有 | `Ui::hover_card`，指针停留或获得焦点后显示，可移入内容 |
 | Sheet、Drawer | 有 | `Ui::sheet`，从四边滑出的模态面板。底部可用 `heights` 指定多档高度，支持拖动、键盘和读屏调整 |
 | Menubar、Menu button | 有 | `Ui::menu_bar`、`Ui::menu_button`，菜单栏和菜单支持连续输入定位，F10 或 Windows 左 Alt 单键进入，再按一次或按 Escape 恢复原焦点。`MenuItem` 为此多了 `checked` 字段：用 `menu_action` 等函数构造的不受影响，直接写记录字面量的要补上它 |
@@ -89,7 +89,9 @@
 | List、Tree | 有 | `list`、`tree`、`tree_view`，均支持虚拟化，树按输入前缀定位可见层级中的可用项，自动滚入视口 |
 | 虚拟网格列表 | 有 | [`Ui::lazy_grid`](lists.md) 按宽度分列，只挂载可见行，支持四向导航和输入前缀查找 |
 | Lazy list | 有 | [虚拟列表](lists.md)支持固定行高、实测行高、分组吸顶、共用页面滚动和定宽横排。滚动停止后可按固定间距或整页对齐 |
-| Split view、Resizable、Dock | 有 | `split_pane` 横向两栏，`panels` 纵横多栏，[Dock](dock.md) 支持四向分组、三边停靠、整组放大、锁定、窄屏抽屉和 v1 布局迁移。拖出窗口需应用提供屏幕原点。 |
+| Split view、Resizable、Dock | 有 | `split_pane` 横向两栏，`panels` 纵横多栏，[Dock](dock.md) 支持四向分组、三边停靠、整组放大、锁定、窄屏抽屉和 v1 布局迁移。拖出窗口的屏幕坐标由宿主随 `WindowMoved` 给出（Web 无） |
+| Stepper | 有 | `Ui::stepper` 向导步骤条，横向或纵向：已完成、当前、待办、出错、禁用，可带说明，可点击或只展示。读屏按列表读出位置与状态，放不下时折成“第 2 步，共 5 步” |
+| Tour | 有 | `Ui::tour` 聚光引导：页面变暗只留目标，目标旁弹出卡片（标题、正文、上一步、下一步、跳过、进度）。目标未挂载时跳过并回调，Escape 结束，焦点回到原处；可锁定目标或让它继续可用 |
 | Responsive | 有 | `responsive_stack`、`adaptive_columns` |
 | Data table | 有 | `Ui::data_grid` 的 `GridFeatures` 支持固定、隐藏和拖动列，Alt + 左右键调序，多列排序，分组、汇总、范围复制和行内校验。分组和排序由调用方提供显示行 |
 | Table | 有 | `Ui::table` 支持固定、按比例和按内容分配列宽，支持条纹、汇总和行操作 |

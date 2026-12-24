@@ -120,15 +120,20 @@ fn Scene::publish_node_snapshot_presented(
   )
   let st = self.layouts[slot]
   let flags = self.control_flags[slot]
+  // Round clips are asked only from the first node on that has one.
+  let own = if (flags & ctrl_clip_rounded) != 0U {
+    self.accepted_rounds()
+  } else {
+    None
+  }
+  let rounds = if own is None { rounds } else { own }
   let has_action = self.action_slot[slot] >= 0 &&
     (flags & ctrl_scroll_only) == 0U
   let (max_sx, max_sy) = self.max_scroll_d(slot)
   let scrollable = st.overflow is Clip && (max_sx > 0.0 || max_sy > 0.0)
   let bw_d = max_f(0.0, @nb.sanitize_float(st.border_width)).to_double()
   let child_clip = if st.overflow is Clip {
-    if (flags & ctrl_clip_rounded) != 0U &&
-      self.cold is Some({ ext: Some({ accepted_rounds, .. }), .. }) &&
-      accepted_rounds.inner.get(self.slot_pack(slot)) is Some(left) {
+    if own is Some(own) && own.inner.get(self.slot_pack(slot)) is Some(left) {
       left
     } else {
       let (ix, iy, iw, ih) = m.map_rect_d(
@@ -283,7 +288,6 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
     st.accepted_extra.clear()
   }
   let turns = scold.accepted_turns
-  let rounds = self.accepted_rounds()
   if scold.has_layer_stack && self.is_valid(self.root) {
     scold.accepted_layers.clear()
     scold.accepted_inert_floor = scold.inert_floor
@@ -304,7 +308,7 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
           vp,
           st_opt,
           turns,
-          rounds,
+          None,
         )
       }
       let hit_end = self.accepted_hits.length()
@@ -336,7 +340,7 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
       vp,
       st_opt,
       turns,
-      rounds,
+      None,
     )
   }
 

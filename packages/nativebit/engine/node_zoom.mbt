@@ -65,7 +65,8 @@ fn AcceptedHitEntry::is_shown(self : AcceptedHitEntry) -> Bool {
 pub fn ShownNode::contains(self : ShownNode, x : Float, y : Float) -> Bool {
   match self.finer {
     None => point_in_rect(x, y, self.clip) && point_in_rect(x, y, self.rect)
-    Some(finer) => finer.let_through(self, x, y)
+    Some(finer) =>
+      finer.let_through(self.id, self.rect, self.clip, self.map.turn, x, y)
   }
 }
 
@@ -78,8 +79,25 @@ fn AcceptedHitEntry::contains(
 ) -> Bool {
   match self.finer {
     None => point_in_rect(x, y, self.clip) && point_in_rect(x, y, self.rect)
-    Some(finer) => (finer.hit)(self, x, y)
+    Some(finer) => self.contains_finer(finer, x, y)
   }
+}
+
+///|
+/// Out of line, or a scan over nodes that nothing cuts pays for it too. Most of those that are cut are
+/// missed by their upright boxes already.
+#inline(never)
+fn AcceptedHitEntry::contains_finer(
+  self : AcceptedHitEntry,
+  finer : FrameRounds,
+  x : Float,
+  y : Float,
+) -> Bool {
+  (
+    self.map.turn is Some(_) ||
+    (point_in_rect(x, y, self.clip) && point_in_rect(x, y, self.rect))
+  ) &&
+  (finer.hit)(finer, self, x, y)
 }
 
 ///|
@@ -92,7 +110,7 @@ priv struct FrameRounds {
   of : Map[UInt64, UInt32]
   /// What a node with one leaves of the clip around it.
   inner : Map[UInt64, @nb.Rect]
-  hit : (AcceptedHitEntry, Float, Float) -> Bool
+  hit : (FrameRounds, AcceptedHitEntry, Float, Float) -> Bool
   /// `AcceptedHitEntry::is_shown`.
   shows : (AcceptedHitEntry) -> Bool
 }
@@ -103,7 +121,9 @@ fn FrameRounds::new() -> FrameRounds {
     shapes: [],
     of: Map([]),
     inner: Map([]),
-    hit: (e, x, y) => e.shown().contains(x, y),
+    hit: (finer, e, x, y) => {
+      finer.let_through(e.id, e.rect, e.clip, e.map.turn, x, y)
+    },
     shows: e => {
       e.rect.intersect(e.clip) is Some(r) &&
       e.map.turn.map_or(true, t => t.shows(r))
@@ -128,11 +148,14 @@ impl Debug for FrameRounds with fn to_repr(self) {
 ///|
 fn FrameRounds::let_through(
   self : FrameRounds,
-  n : ShownNode,
+  id : StableId,
+  rect : @nb.Rect,
+  clip : @nb.Rect,
+  turn : Turn?,
   x : Float,
   y : Float,
 ) -> Bool {
-  let (x, y) = match n.map.turn {
+  let (x, y) = match turn {
     Some(t) => {
       let (x, y) = (x.to_double(), y.to_double())
       guard t.is_open_at(x, y) else { return false }
@@ -141,9 +164,9 @@ fn FrameRounds::let_through(
     }
     None => (x, y)
   }
-  point_in_rect(x, y, n.clip) &&
-  point_in_rect(x, y, n.rect) &&
-  (match self.of.get(pack_stable_id(n.id)) {
+  point_in_rect(x, y, clip) &&
+  point_in_rect(x, y, rect) &&
+  (match self.of.get(pack_stable_id(id)) {
     Some(at) =>
       point_in_rclip_floats(
         self.shapes,

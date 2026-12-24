@@ -18,9 +18,10 @@ fn Cursor::on(self : Cursor, doc : Document) -> Cursor? {
 }
 
 ///|
-/// What the list for `C` offers: ends for the loose end of `draft`, or, without one, ports to begin at.
+/// What the list for `C` offers: places for the loose end of `draft`, or, without one, edges to begin.
 priv struct Ports {
   title : String
+  starts : Array[Draft]
   draft : Draft?
   ends : Array[End]
   items : Array[@widgets.CommandItem]
@@ -141,18 +142,43 @@ fn Editor::arrow(self : Editor, dx : Double, dy : Double, adds : Bool) -> Unit {
 }
 
 ///|
-/// Moves what is selected by a step of the grid.
+/// To the next node in the order of the document, or with -1 the one before.
+fn Editor::step(self : Editor, by : Int32) -> Unit {
+  let order = (self.doc)().order
+  let n = order.length()
+  guard n > 0 else { return }
+  let here = self.here.peek().map(c => c.node)
+  let at = match order.search_by(o => Some(o.1) == here) {
+    Some(i) => i + by
+    None => if by > 0 { 0 } else { -1 }
+  }
+  self.go({ node: order[(at + n) % n].1, edge: None, })
+}
+
+///|
+/// Moves what is selected by a step of the grid. It repeats the last step when the same key made that,
+/// and has been held since, and the nodes are where it left them.
 fn Editor::nudge(
   self : Editor,
+  chord : UInt32,
   dx : Double,
   dy : Double,
-  repeats : Bool,
+  held : Bool,
 ) -> Unit {
   let step = if self.grid > 0 && !self.grid.is_inf() { self.grid } else { 10 }
   try {
     let keys = self.chosen.peek().all.nodes
     let edit = (self.doc)().plan(Move(keys, dx * step, dy * step))
-    self.send(edit, (self.words.moved)(edit.nodes.length()), repeats~)
+    let repeats = held &&
+      self.run is Some((key, last)) &&
+      key == chord &&
+      last.merge(edit) is Some(_)
+    let done = (self.words.moved)(edit.nodes.length())
+    self.run = if self.send(edit, done, repeats~) {
+      Some((chord, edit))
+    } else {
+      None
+    }
     self.reveal()
   } catch {
     p => self.refuse(p)
@@ -165,7 +191,7 @@ fn Editor::remove(self : Editor) -> Unit {
   try {
     let edit = (self.doc)().plan(Remove(nodes, edges))
     let done = (self.words.removed)(edit.nodes.length(), edit.edges.length())
-    self.send(edit, done)
+    self.send(edit, done) |> ignore
   } catch {
     p => self.refuse(p)
   }
@@ -204,51 +230,54 @@ fn Editor::enter(self : Editor) -> Unit {
 
 ///|
 /// Lists what the keyboard can connect: the ports of the node, or for an edge the places for the end
-/// that is not at the node.
+/// that is not at the node. When both are, the end to keep comes first.
 fn Editor::connect(self : Editor) -> Unit {
   let doc = (self.doc)()
   guard self.here.peek() is Some({ node, edge, }) && doc.node(node) is Some(n) else {
     return
   }
+  let starts = []
   if edge is Some(k) && doc.edge(k) is Some(e) {
-    let input = e.from.node == node
-    self.offer(Some(self.redraw(e, input)))
-    return
-  }
-  let ends = []
-  for p in n.ports {
-    let end : End = { node, port: p.key, }
-    if self.start(end) is Some(_) {
-      ends.push(end)
+    if e.from.node == node {
+      starts.push(Draft::of(doc, e, true))
+    }
+    if e.to.node == node {
+      starts.push(Draft::of(doc, e, false))
+    }
+  } else {
+    for p in n.ports {
+      match self.draft(doc, { node, port: p.key, }) {
+        // A full input stays, and its edge gets another beginning.
+        Some({ edge: Some(e), .. }) => starts.push(Draft::of(doc, e, false))
+        Some(d) => starts.push(d)
+        None => ()
+      }
     }
   }
-  if ends is [end] {
-    self.offer(self.start(end))
+  if starts is [d] {
+    self.offer(d)
   } else {
-    self.ask(n.name, None, ends)
+    self.ask(n.name, starts, None, starts.map(d => d.fixed))
   }
 }
 
 ///|
-/// What `C` does at a port. A full input stays, and its edge gets another beginning.
-fn Editor::start(self : Editor, end : End) -> Draft? {
-  match self.draft(end) {
-    Some({ edge: Some(e), .. }) => Some(self.redraw(e, false))
-    d => d
+/// Lists where the loose end can go. The document must be as it was when `d` was listed.
+fn Editor::offer(self : Editor, d : Draft) -> Unit {
+  let doc = (self.doc)()
+  guard d.holds(doc) else {
+    self.refuse(Stale(d.fixed.node))
+    return
   }
-}
-
-///|
-fn Editor::offer(self : Editor, draft : Draft?) -> Unit {
-  guard draft is Some(d) else { return }
-  let ends = (self.doc)().targets(d.edge, d.fixed, d.input)
-  self.ask(self.name(d.fixed), draft, ends)
+  let ends = doc.targets(d.edge, d.fixed, d.input)
+  self.ask(self.name(d.fixed), [], Some({ ..d, doc, }), ends)
 }
 
 ///|
 fn Editor::ask(
   self : Editor,
   name : String,
+  starts : Array[Draft],
   draft : Draft?,
   ends : Array[End],
 ) -> Unit {
@@ -256,7 +285,8 @@ fn Editor::ask(
   let items = ends.mapi((i, end) => {
     @widgets.CommandItem::new(i.reinterpret_as_uint(), self.name(end))
   })
-  self.ports.set({ title: (self.words.connect)(name), draft, ends, items, })
+  let title = (self.words.connect)(name)
+  self.ports.set({ title, starts, draft, ends, items, })
   let (open, _) = @widgets.command_palette_update(
     self.list.peek(),
     Open,
@@ -268,11 +298,14 @@ fn Editor::ask(
 
 ///|
 fn Editor::choose(self : Editor, i : Int32) -> Unit {
-  let { draft, ends, .. } = self.ports.peek()
-  guard ends.get(i) is Some(end) else { return }
-  match draft {
-    Some(d) => self.finish(Some(Drawing({ ..d, target: Some(end), })))
-    None => self.offer(self.start(end))
+  let { starts, draft, ends, .. } = self.ports.peek()
+  match (draft, ends.get(i), starts.get(i)) {
+    (Some(d), Some(end), _) =>
+      self.join(d, end, d.doc) catch {
+        p => self.refuse(p)
+      }
+    (None, _, Some(d)) => self.offer(d)
+    _ => ()
   }
 }
 
@@ -393,8 +426,11 @@ fn Editor::keys(self : Editor) -> Unit {
           (
             chord,
             () => {
-              let held = self.held
-              self.held = false
+              let held = self.again
+              self.again = false
+              if self.run is Some((key, _)) && key != chord {
+                self.run = None
+              }
               self.pointed.set_if_changed(false) |> ignore
               run(held)
             },
@@ -407,10 +443,15 @@ fn Editor::keys(self : Editor) -> Unit {
       let key = @engine.chord_key
       let char = @engine.chord_char
       let escape = key(0, @engine.vk_escape)
-      if self.gesture.get() is Some(_) {
+      if self.hold.get().gesture is Some(_) {
         once(escape, () => self.drop())
       } else if driver.scene().focused_id() != root {
-        once(escape, () => driver.focus_id(root) |> ignore)
+        once(escape, () => {
+          if self.here.peek() is Some(at) {
+            self.put(at)
+          }
+          driver.focus_id(root) |> ignore
+        })
       } else {
         if self.here.get() is Some({ node, edge: Some(_), }) {
           once(escape, () => self.go({ node, edge: None, }))
@@ -425,8 +466,11 @@ fn Editor::keys(self : Editor) -> Unit {
           let (vk, dx, dy) = way
           steps(key(0, vk), _ => self.arrow(dx, dy, false))
           steps(key(@engine.mod_shift, vk), _ => self.arrow(dx, dy, true))
-          steps(key(@engine.mod_alt, vk), held => self.nudge(dx, dy, held))
+          let chord = key(@engine.mod_alt, vk)
+          steps(chord, held => self.nudge(chord, dx, dy, held))
         }
+        steps(char(0, 'n'), _ => self.step(1))
+        steps(char(0, 'p'), _ => self.step(-1))
         steps(char(0, '['), _ => self.turn(-1))
         steps(char(0, ']'), _ => self.turn(1))
         once(key(0, @engine.vk_space), () => {
@@ -457,7 +501,7 @@ fn Editor::keys(self : Editor) -> Unit {
     },
     repeat=_ => {
       // Asked just before a repeat runs.
-      self.held = true
+      self.again = true
       true
     },
   )

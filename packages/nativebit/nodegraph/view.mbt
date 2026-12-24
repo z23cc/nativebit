@@ -30,15 +30,49 @@ pub(all) enum Spotted {
 }
 
 ///|
+/// What a frame shows, computed from the document, the drag, the view and the pointer as they are
+/// then. All of it is drawn from one, and what the pointer does goes by the one on the screen.
+priv struct Shown {
+  /// The document as the drag shows it.
+  doc : Document
+  gesture : Gesture?
+  /// The point of the document under the pointer of a drag that needs one.
+  to : (Double, Double)
+  /// The port the edge would end at, and why it cannot.
+  target : End?
+  problem : Problem?
+  /// What is selected, and the edges that have handles.
+  picks : Selection
+  grips : Map[UInt64, Unit]
+}
+
+///|
+impl Eq for Shown with fn equal(self, other) {
+  physical_equal(self, other)
+}
+
+///|
+fn Shown::plain(doc : Document) -> Shown {
+  {
+    doc,
+    gesture: None,
+    to: (0, 0),
+    target: None,
+    problem: None,
+    picks: Selection::none(),
+    grips: Map([]),
+  }
+}
+
+///|
 /// A `node_graph` that is mounted.
 struct NodeGraph {
   root : @signal.NodeHandle
   content : @signal.NodeHandle
   driver : @signal.SceneDriver
-  /// The document on the screen, and the one that will be with the first frame after the number
-  /// `since`.
-  mut shown : Document
-  mut staged : Document
+  /// What is on the screen, and what will be with the first frame after the number `since`.
+  mut shown : Shown
+  mut staged : Shown
   mut since : Int32
   /// What moves the viewport of this graph.
   view : () -> @widgets.ZoomPan
@@ -50,17 +84,19 @@ struct NodeGraph {
 
 ///|
 /// What an editor shows on a graph: tracked reads of whether a node and an edge are selected, and of
-/// the node at the cursor, which always has its widgets. `inside` is filled with what the nodes hold.
+/// the node where the keyboard is, which always has its widgets. The graph tells what the nodes hold
+/// in `inside`, and which of them has the focus in it.
 priv struct Marks {
   node : (UInt64) -> Bool
   edge : (UInt64) -> Bool
   cursor : () -> UInt64?
   inside : Map[UInt64, @signal.NodeHandle]
+  focus : @signal.Signal[UInt64?]
 }
 
 ///|
-/// The document that is on the screen.
-fn NodeGraph::accepted(self : NodeGraph) -> Document {
+/// What is on the screen.
+fn NodeGraph::accepted(self : NodeGraph) -> Shown {
   if self.frames() > self.since {
     self.shown = self.staged
   }
@@ -129,12 +165,12 @@ fn NodeGraph::spot(
   grips : Bool,
 ) -> Spotted? {
   guard self.point(x, y) is Some((x, y, k)) else { return None }
-  let doc = self.accepted()
+  let shown = self.accepted()
+  let doc = shown.doc
   let node = doc.node_at(x, y)
   if grips &&
-    self.marks is Some(marks) &&
-    k >= Detail &&
-    doc.grip_at(x, y, k, node, marks.edge) is Some(grip) {
+    self.marks is Some(_) &&
+    doc.grip_at(x, y, k, node, shown.grips) is Some(grip) {
     return Some(grip)
   }
   if node is Some({ group: false, key, .. }) {
@@ -156,15 +192,16 @@ const HandleRoom : Double = 16
 
 ///|
 /// The nearest handle, else the nearest port at a point. A port under a higher node, `top` at the point
-/// or another one over its dot, is not there.
+/// or another one over its dot, is not there, and below 40 % there are none.
 fn Document::grip_at(
   self : Document,
   x : Double,
   y : Double,
   k : Double,
   top : Node?,
-  chosen : (UInt64) -> Bool,
+  grips : Map[UInt64, Unit],
 ) -> Spotted? {
+  guard k >= Detail else { return None }
   let near = around(x, y, GripReach / k)
   let mut best = GripReach / k
   let mut found = None
@@ -176,7 +213,7 @@ fn Document::grip_at(
     }
   }
   for e in self.edges_at(near) {
-    if chosen(e.key) {
+    if grips.contains(e.key) {
       let route = self.run(e)
       for input in [false, true] {
         see(route.handle(input, HandleRoom / k), OnHandle(e.key, input))
@@ -503,7 +540,8 @@ pub fn node_graph(
   words~ : Words = Words::english(),
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
 ) -> NodeGraph {
-  mount(ui, sc, parent, key, source, view, build, grid, label, words, layout)
+  let shown = () => Shown::plain(source())
+  mount(ui, sc, parent, key, shown, view, build, grid, label, words, layout)
 }
 
 ///|
@@ -512,7 +550,7 @@ fn mount(
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
   key : UInt64,
-  source : () -> Document,
+  source : () -> Shown,
   view : @widgets.ZoomPan,
   build : ((@signal.Scope, @signal.NodeHandle, () -> Node) -> Unit)?,
   grid : Double,
@@ -522,7 +560,8 @@ fn mount(
   marks? : Marks,
 ) -> NodeGraph {
   let driver = ui.driver
-  let doc = sc.memo(source)
+  let shown = sc.memo(source)
+  let doc = sc.memo(() => shown.get().doc)
   let mut content = parent
   let mut mover = () => view
   let mut inner = sc
@@ -567,14 +606,14 @@ fn mount(
     root,
     content,
     driver,
-    shown: doc.peek(),
-    staged: doc.peek(),
+    shown: shown.peek(),
+    staged: shown.peek(),
     since: driver.accepted_frames() + driver.unchanged_frames(),
   }
-  // A frame also for a document that looks the same. It draws nothing then.
+  // A frame also for what looks the same. It draws nothing then.
   let wake = driver.timer(sc, () => ())
   sc.effect(() => {
-    let next = doc.get()
+    let next = shown.get()
     graph.accepted() |> ignore
     graph.staged = next
     graph.since = graph.frames()
@@ -757,6 +796,10 @@ fn card(
     }
   })
   if marks is Some(m) {
+    let focused = driver.watch_focus(inside)
+    let leave = () => if m.focus.peek() == Some(key) { m.focus.set(None) }
+    sc.effect(() => if focused() { m.focus.set(Some(key)) } else { leave() })
+    sc.on_cleanup(leave)
     m.inside[key] = inside
     sc.on_cleanup(() => m.inside.remove(key))
   }

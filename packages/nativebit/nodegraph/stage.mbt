@@ -5,14 +5,20 @@ priv struct Shift {
   keys : Map[UInt64, Unit]
   dx : Double
   dy : Double
-  /// The edges with one end at these nodes, and the box around the nodes in their places.
-  border : Array[UInt64]
+  /// The edges of these nodes that are routed again: those with one end at them, and with the app's
+  /// own route all, for it may go elsewhere. The box is the one around the nodes in their places.
+  again : Array[UInt64]
   bounds : Box?
   hides : UInt64?
 }
 
 ///|
-fn Shift::new(doc : Document, nodes : Array[Node], hides? : UInt64) -> Shift {
+/// The document with these nodes ready to be moved by `Document::by`, and without the edge `hides`.
+fn Document::shifted(
+  self : Document,
+  nodes : Array[Node],
+  hides? : UInt64,
+) -> Document {
   let keys = Map([])
   let mut bounds : Box? = None
   for n in nodes {
@@ -20,25 +26,29 @@ fn Shift::new(doc : Document, nodes : Array[Node], hides? : UInt64) -> Shift {
     let at = n.spot().at
     bounds = Some(bounds.map(b => b.join(at)).unwrap_or(at))
   }
-  let border = []
+  let again = Map([])
   for n in nodes {
-    for k in doc.links.get(n.key).unwrap_or([]) {
-      let e = doc.edges[k].0
-      if !(keys.contains(e.from.node) && keys.contains(e.to.node)) {
-        border.push(k)
+    for k in self.links.get(n.key).unwrap_or([]) {
+      let e = self.edges[k].0
+      if self.rules.route is Some(_) ||
+        !(keys.contains(e.from.node) && keys.contains(e.to.node)) {
+        again[k] = ()
       }
     }
   }
-  { keys, dx: 0, dy: 0, border, bounds, hides, }
+  let again = again.keys().to_array()
+  { ..self, shift: Some({ keys, dx: 0, dy: 0, again, bounds, hides, }), }
 }
 
 ///|
-fn Document::shifted(self : Document, by : Shift) -> Document {
-  let extent = match (self.extent, by.bounds) {
-    (Some(all), Some(b)) => Some(all.join(b.by(by.dx, by.dy)))
+/// A `shifted` document with its nodes at a distance from their places.
+fn Document::by(self : Document, dx : Double, dy : Double) -> Document {
+  guard self.shift is Some(s) else { return self }
+  let extent = match (self.extent, s.bounds) {
+    (Some(all), Some(b)) => Some(all.join(b.by(dx, dy)))
     _ => self.extent
   }
-  { ..self, extent, shift: Some(by), }
+  { ..self, extent, shift: Some({ ..s, dx, dy, }), }
 }
 
 ///|
@@ -93,14 +103,14 @@ fn Document::edges_at(self : Document, area : Box) -> Array[Edge] {
           keys.push(s.key)
         }
       })
-      if !by.keys.is_empty() {
+      if !by.keys.is_empty() && self.rules.route is None {
         self.edge_grid.query(area.by(-by.dx, -by.dy), s => {
           if moved(s.key) is (true, true) {
             keys.push(s.key)
           }
         })
       }
-      for k in by.border {
+      for k in by.again {
         if self.run(self.edges[k].0).bounds() is Some(b) && b.meets(area) {
           keys.push(k)
         }

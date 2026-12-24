@@ -1248,8 +1248,9 @@ fn Scene::tab_target_slot(
     }
   }
   if order.is_empty() {
-    // Trap with no focusables consumes Tab without clearing or escaping focus
-    return if trap_slot >= 0 { tab_stay } else { tab_clear }
+    // Trap with no focusables consumes Tab without clearing or escaping focus, and so does a scope that
+    // Tab does not leave.
+    return if trap_slot >= 0 || home >= 0 { tab_stay } else { tab_clear }
   }
   let mut cur_pos = -1
   if self.is_valid(self.focused_node) {

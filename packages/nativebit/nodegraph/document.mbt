@@ -298,16 +298,28 @@ pub fn Edit::inverse(self : Edit) -> Edit {
 pub fn Edit::merge(self : Edit, next : Edit) -> Edit? {
   guard self.edges.is_empty() &&
     next.edges.is_empty() &&
-    self.read == next.read &&
-    self.nodes.length() == next.nodes.length() else {
+    self.nodes.length() == next.nodes.length() &&
+    self.read.length() == next.read.length() else {
     return None
   }
+  let after = Map([])
+  for c in next.nodes {
+    if c.before is Some(n) {
+      after[n.key] = c
+    }
+  }
   let nodes = []
-  for i, c in self.nodes {
-    guard c.after is Some(_) && c.after == next.nodes[i].before else {
+  for c in self.nodes {
+    guard c.after is Some(n) &&
+      after.get(n.key) is Some(to) &&
+      to.before == c.after else {
       return None
     }
-    nodes.push({ before: c.before, after: next.nodes[i].after, })
+    nodes.push({ before: c.before, after: to.after, })
+  }
+  let read = Map::from_iter(next.read.iter())
+  guard self.read.iter().all(r => read.get(r.0) == Some(r.1)) else {
+    return None
   }
   Some({ ..self, nodes: ReadOnlyArray::from_array(nodes), })
 }

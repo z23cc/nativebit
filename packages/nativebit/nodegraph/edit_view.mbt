@@ -10,10 +10,13 @@
 /// port. Nodes stop at the lines of `grid`, unless Alt is held.
 ///
 /// The canvas is one stop for Tab, and the keyboard has a cursor in it: the arrows go to the next node
-/// that way, with Shift they select it too, `[` and `]` go through the edges of the node, Space selects,
+/// that way, with Shift they select it too, N and P go through all nodes, `[` and `]` go through the edges of the node, Space selects,
 /// Alt and the arrows move what is selected, Delete removes it, C lists the ports to connect to, and
 /// Enter goes to the widgets in the node, where Tab stays until Escape. Several steps of a held key
 /// are one to undo with `Edit::merge`.
+///
+/// The list is a layer, so the driver needs a layered root (`mount_layered_root`). Without one the
+/// function aborts.
 ///
 /// `new_edge` makes the edge between an output and an input, with a key that is not in use. It is asked
 /// once when the edge is made; without it only edges that are there can be changed. `selection` is a
@@ -40,20 +43,26 @@ pub fn node_editor(
 ) -> NodeGraph {
   let doc = sc.memo(source)
   let gesture : @signal.Signal[Gesture?] = sc.signal(None)
+  let pointer : @signal.Signal[Pointer] = sc.signal({
+    x: 0,
+    y: 0,
+    free: false,
+    over: false,
+  })
   let own = sc.signal(Selection::none())
   let raw = selection.unwrap_or(() => own.get())
-  let frame = sc.memo(() => {
-    if gesture.get() is Some(Boxing(f)) {
-      Some(f)
-    } else {
-      None
-    }
-  })
+  // The graph knows how far its view can move, and is made below.
+  let mover = Ref(() => view)
+  let to = () => {
+    let { x, y, .. } = pointer.get()
+    at_view((mover.val)(), x, y)
+  }
+  let hold = sc.memo(() => Hold::new(gesture.get(), doc.get()))
   let chosen = sc.memo(() => {
-    let doc = doc.get()
-    let all = match frame.get() {
-      Some(f) => f.picks(doc)
-      None => raw()
+    let { gesture, doc, .. } = hold.get()
+    let all = match gesture {
+      Some(Boxing(base, from)) => doc.framed(base, frame_area(from, to()))
+      _ => raw()
     }
     let seen = (keys : Array[UInt64], is_there : (UInt64) -> Bool) => {
       let out = Map([])
@@ -72,20 +81,59 @@ pub fn node_editor(
     }
     ({ all, nodes, edges, } : Chosen)
   })
-  // What is drawn and hit: the document as the drag shows it.
-  let stage = sc.memo(() => {
-    let doc = doc.get()
-    match gesture.get() {
-      Some(Moving(g)) if g.shift.dx != 0 || g.shift.dy != 0 =>
-        doc.shifted(g.shift)
-      Some(Drawing({ edge: Some(e), .. })) =>
-        doc.shifted(Shift::new(doc, [], hides=e.key))
-      _ => doc
+  let target = sc.memo(() => {
+    guard hold.get() is { gesture: Some(Drawing(d)), doc, .. } &&
+      pointer.get().over else {
+      return None
+    }
+    let (x, y) = to()
+    let k = (mover.val)().scale()
+    match doc.grip_at(x, y, k, doc.node_at(x, y), Map([])) {
+      Some(OnPort(end)) if end != d.fixed => Some(end)
+      _ => None
+    }
+  })
+  // The rules are asked once for each port the pointer comes to.
+  let problem = sc.memo(() => {
+    guard hold.get().gesture is Some(Drawing(d)) && target.get() is Some(end) else {
+      return None
+    }
+    d.problem(doc.get(), end)
+  })
+  let shown = sc.memo(() => {
+    let hold = hold.get()
+    let chosen = chosen.get()
+    let at = match hold.gesture {
+      Some(Moving(_) | Boxing(_) | Drawing(_)) => to()
+      _ => (0.0, 0.0)
+    }
+    let near = if hold.gesture is Some(Moving(_)) && !pointer.get().free {
+      6.0 / (mover.val)().scale()
+    } else {
+      0.0
+    }
+    {
+      doc: hold.moved(at, grid, near),
+      gesture: hold.gesture,
+      to: at,
+      target: target.get(),
+      problem: problem.get(),
+      picks: chosen.all,
+      grips: if hold.gesture is None {
+        chosen.edges
+      } else {
+        Map([])
+      },
     }
   })
   let cursor : @signal.Signal[Cursor?] = sc.signal(None)
+  let focus : @signal.Signal[UInt64?] = sc.signal(None)
   let here = sc.memo(() => {
-    cursor.get().map(c => c.on(doc.get())).unwrap_or(None)
+    let at = match focus.get() {
+      Some(node) => Some({ node, edge: None, })
+      None => cursor.get()
+    }
+    at.map(c => c.on(doc.get())).unwrap_or(None)
   })
   let inside = Map([])
   let graph = mount(
@@ -93,7 +141,7 @@ pub fn node_editor(
     sc,
     parent,
     key,
-    () => stage.get(),
+    () => shown.get(),
     view,
     build,
     grid,
@@ -105,8 +153,10 @@ pub fn node_editor(
       edge: k => chosen.get().edges.contains(k),
       cursor: () => here.get().map(c => c.node),
       inside,
+      focus,
     },
   )
+  mover.val = graph.view
   ui.driver.set_ax_role(graph.root, Some(ListBox)) |> ignore
   let ed : Editor = {
     ui,
@@ -119,7 +169,7 @@ pub fn node_editor(
     words: edit_words,
     chosen,
     select: next => {
-      if next != chosen.peek().all || frame.peek() is Some(_) {
+      if next != chosen.peek().all {
         if selection is None {
           own.set(next)
         }
@@ -127,25 +177,36 @@ pub fn node_editor(
       }
     },
     gesture,
-    note: sc.signal({ text: "", bad: false, }),
+    pointer,
+    hold,
+    shown,
+    note: sc.signal({ text: "", bad: false, turn: 1, }),
     press: None,
-    at: (0, 0),
-    free: false,
-    shown: None,
-    staged: None,
-    since: 0,
     cursor,
     here,
     place: None,
     pointed: sc.signal(false),
-    held: false,
+    again: false,
+    run: None,
     inside,
-    ports: sc.signal({ title: "", draft: None, ends: [], items: [], }),
+    ports: sc.signal({
+      title: "",
+      starts: [],
+      draft: None,
+      ends: [],
+      items: [],
+    }),
     list: sc.signal(@widgets.CommandPaletteModel::closed()),
   }
+  // The app took away what was held.
   sc.effect(() => {
-    let doc = doc.get()
-    sc.graph().untrack(() => ed.renew(doc))
+    guard hold.get().ended is Some(p) else { return }
+    sc
+    .graph()
+    .untrack(() => {
+      gesture.set(None)
+      ed.refuse(p)
+    })
   })
   let focused = ui.driver.watch_focus(graph.root)
   sc.effect(() => if !focused() { ed.pointed.set_if_changed(false) |> ignore })
@@ -158,7 +219,7 @@ pub fn node_editor(
   ed.status(sc)
   ed.pointer(sc)
   ed.keys()
-  ui.command_palette(
+  let listed = ui.command_palette(
     sc,
     key ^ 0x4E47_434F_4E4E,
     ed.list,
@@ -168,7 +229,9 @@ pub fn node_editor(
     placeholder=edit_words.find,
     empty_text=() => edit_words.nothing,
   )
-  |> ignore
+  if !listed {
+    abort("node_editor: the driver has no layered root")
+  }
   graph
 }
 
@@ -209,33 +272,33 @@ fn Editor::overlay(self : Editor) -> Array[@engine.Stroke] {
       )
     }
   }
-  match self.gesture.get() {
-    Some(Boxing(f)) => {
-      let { x0, y0, x1, y1, } as area = f.area()
+  let shown = self.shown.get()
+  match shown.gesture {
+    Some(Boxing(_, from)) => {
+      let { x0, y0, x1, y1, } as area = frame_area(from, shown.to)
       let y = (y0 + y1) * 0.5
       let color = p.accent.with_opacity(0.12)
       out.push(@engine.Stroke::line(x0, y, x1, y, width=y1 - y0, color~))
       out.append(framed(area, 1 / scale(), p.accent))
     }
     Some(Drawing(d)) => {
-      let color = if d.problem is Some(_) { p.text_error } else { p.accent }
-      if self.sketch(d) is Some(route) {
+      let color = if shown.problem is Some(_) { p.text_error } else { p.accent }
+      if d.sketch(shown) is Some(route) {
         out.append(route.traced(EdgeWidth.max(EdgeWidth / scale()), color))
       }
-      if d.target is Some(end) && self.end_at(end) is Some(at) {
+      if shown.target is Some(end) && shown.doc.end_at(end) is Some(at) {
         let room = PortDot + 6
         dot((at.x, at.y), [(room, color), (PortDot, p.bg_elevated), (7, color)])
       }
     }
     _ => ()
   }
-  if !self.chosen.get().edges.is_empty() &&
-    self.gesture.get() is None &&
+  if !shown.grips.is_empty() &&
     (self.graph.look)() is Some({ detail: true, area, .. }) {
-    let doc = self.graph.doc.get()
+    let doc = shown.doc
     let k = scale()
     for e in doc.edges_at(area) {
-      if self.chosen.get().edges.contains(e.key) {
+      if shown.grips.contains(e.key) {
         let route = doc.run(e)
         for input in [false, true] {
           let at = route.handle(input, HandleRoom / k)
@@ -248,38 +311,44 @@ fn Editor::overlay(self : Editor) -> Array[@engine.Stroke] {
 }
 
 ///|
-fn Editor::end_at(self : Editor, end : End) -> RouteEnd? {
-  guard self.graph.doc.get().node(end.node) is Some(n) &&
-    n.port(end.port) is Some(p) else {
+fn Document::end_at(self : Document, end : End) -> RouteEnd? {
+  guard self.node(end.node) is Some(n) && n.port(end.port) is Some(p) else {
     return None
   }
   Some(RouteEnd::of(n, p, 0))
 }
 
 ///|
-/// The way of the edge that is drawn, to the port it would end at or to the pointer.
-fn Editor::sketch(self : Editor, d : Draft) -> Route? {
-  guard self.end_at(d.fixed) is Some(fixed) else { return None }
-  let loose = match d.target {
-    Some(end) => self.end_at(end).unwrap_or(fixed)
+/// The way of the edge that is drawn, to the port it would end at or to the pointer. That is at a
+/// node which is not in the document, and the edge says so too.
+fn Draft::sketch(self : Draft, shown : Shown) -> Route? {
+  let doc = shown.doc
+  guard doc.end_at(self.fixed) is Some(fixed) else { return None }
+  let target : End = match shown.target {
+    Some(end) => end
+    None => { node: unused(k => doc.nodes.contains(k)), port: 0, }
+  }
+  let loose = match doc.end_at(target) {
+    Some(end) => end
     None => {
-      let (x, y) = d.to
+      let (x, y) = shown.to
       let side : Side = match fixed.side {
         Left => Right
         Right => Left
         Top => Bottom
         Bottom => Top
       }
-      { x, y, side, top: y, middle: x, lane: 0, node: d.fixed.node ^ 1, }
+      { x, y, side, top: y, middle: x, lane: 0, node: target.node, }
     }
   }
-  let edge = d.edge.unwrap_or(Edge::new(0, (0, 0), (0, 0)))
-  let route = if d.input {
-    self.graph.doc.get().way(edge, fixed, loose)
-  } else {
-    self.graph.doc.get().way(edge, loose, fixed)
-  }
-  Some(route)
+  let edge = self.to(doc, target)
+  Some(
+    if self.input {
+      doc.way(edge, fixed, loose)
+    } else {
+      doc.way(edge, loose, fixed)
+    },
+  )
 }
 
 ///|
@@ -287,6 +356,7 @@ fn Editor::sketch(self : Editor, d : Draft) -> Route? {
 fn Editor::status(self : Editor, sc : @signal.Scope) -> Unit {
   let ui = self.ui
   let root = self.graph.root
+  let note = sc.memo(() => self.line())
   let room = ui.driver.watch_layout(root)
   let row = ui.new_box(sc, 0)
   root.append(row) |> ignore
@@ -306,7 +376,7 @@ fn Editor::status(self : Editor, sc : @signal.Scope) -> Unit {
     },
     paint=p => {
       ..@engine.PaintStyle::default(),
-      bg: if self.note.get().text == "" {
+      bg: if note.get().text == "" {
         @nb.Color::transparent()
       } else {
         p.bg_elevated
@@ -317,12 +387,17 @@ fn Editor::status(self : Editor, sc : @signal.Scope) -> Unit {
   let line = ui.text(
     sc,
     plate,
-    () => self.note.get().text,
+    () => note.get().text,
     size=12,
-    color=p => if self.note.get().bad { p.text_error } else { p.text_primary },
+    color=p => if note.get().bad { p.text_error } else { p.text_primary },
     format=@engine.TextFormat::new(max_lines=1, ellipsis=true),
   )
   ui.driver.set_ax_role(line, Some(Status)) |> ignore
+  sc.effect(() => {
+    let { text, turn, .. } = note.get()
+    let label = if text == "" { "" } else { text + "\u{a0}".repeat(turn) }
+    ui.driver.set_ax_label(line, label) |> ignore
+  })
 }
 
 ///|
@@ -355,15 +430,18 @@ fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
   |> ignore
   let hover = driver.watch_pointer(root)
   sc.effect(() => {
-    guard hover() is Some((x, y)) else { return }
-    sc
-    .graph()
-    .untrack(() => {
-      if self.gesture.peek() is Some(Drawing({ pending: true, .. })) {
-        self.at = (x.to_double(), y.to_double())
-        self.update()
-      }
-    })
+    let at = hover()
+    if self.gesture.peek() is Some(Drawing({ pending: true, .. })) {
+      let was = self.pointer.peek()
+      self.pointer.set_if_changed(
+        match at {
+          Some((x, y)) =>
+            { x: x.to_double(), y: y.to_double(), free: false, over: true, }
+          None => { ..was, over: false, }
+        },
+      )
+      |> ignore
+    }
   })
   let room = driver.watch_layout(root)
   let speed = () => {
@@ -377,22 +455,21 @@ fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
         0
       }
     }
-    match self.gesture.get() {
-      Some(Drawing({ pending: true, .. }))
-      | Some(Panning(_, _))
-      | Some(Held)
-      | None => (0.0, 0.0)
-      _ => (one(self.at.0, r.w.to_double()), one(self.at.1, r.h.to_double()))
+    match self.hold.get().gesture {
+      Some(Drawing({ pending: true, .. }) | Panning | Held) | None => (0.0, 0.0)
+      _ => {
+        let { x, y, .. } = self.pointer.get()
+        (one(x, r.w.to_double()), one(y, r.h.to_double()))
+      }
     }
   }
   let timer = driver.timer(sc, () => {
     let (dx, dy) = sc.graph().untrack(speed)
-    if (self.graph.view)().pan_by(dx, dy) {
-      self.update()
-    }
+    (self.graph.view)().pan_by(dx, dy) |> ignore
   })
-  // Each step moves the view and with it the gesture, which asks for the next one.
+  // Each step moves the view, which asks for the next one.
   sc.effect(() => {
+    (self.graph.view)().offset() |> ignore
     if speed() == (0.0, 0.0) {
       timer.stop()
     } else if !timer.is_pending() {
@@ -404,18 +481,18 @@ fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
 ///|
 /// Gives up the gesture. Nothing was written.
 fn Editor::drop(self : Editor) -> Unit {
-  self.set(None)
+  self.gesture.set(None)
   self.say("")
 }
 
 ///|
 fn Editor::cursor(self : Editor, x : Double, y : Double) -> @signal.CursorKind? {
-  match self.gesture.peek() {
-    Some(Moving(_)) | Some(Panning(_, _)) => return Some(ClosedHand)
-    Some(Held) | Some(Drawing({ problem: Some(_), .. })) =>
+  match self.graph.accepted() {
+    { gesture: Some(Held), .. } | { problem: Some(_), .. } =>
       return Some(NotAllowed)
-    Some(Drawing(_)) | Some(Boxing(_)) => return Some(Crosshair)
-    None => ()
+    { gesture: Some(Moving(_) | Panning), .. } => return Some(ClosedHand)
+    { gesture: Some(_), .. } => return Some(Crosshair)
+    _ => ()
   }
   match self.hit(x, y) {
     Some(OnPort(_)) => Some(Crosshair)

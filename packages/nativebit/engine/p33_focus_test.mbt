@@ -212,6 +212,14 @@ test "Tab passes a scope that is apart, stays in it, and leaves it with the scop
   // A press, a key of the app and assistive technology still get in.
   assert_true(scene.focus_id(one, 100, 100))
   assert_eq([tab(false), tab(false), tab(true)], [two, one, two])
+  // With no stop in it at all Tab stays where it is.
+  for n in [one, two] {
+    let skipped = @engine.ctrl_focusable | @engine.ctrl_skip_tab
+    assert_true(scene.set_control_flags(n, skipped))
+  }
+  p33_publish(scene)
+  assert_true(scene.focus_id(one, 100, 100))
+  assert_eq([tab(false), tab(true)], [one, one])
   scene.set_focus_scope(node, 0) |> ignore
   assert_eq(tab(false), after)
 }

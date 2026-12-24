@@ -15,7 +15,12 @@ priv struct Desk {
 }
 
 ///|
-fn desk(doc : Document, can_make~ : Bool = true) -> Desk raise {
+/// With `fields` a node holds a text field in place of a button.
+fn desk(
+  doc : Document,
+  can_make~ : Bool = true,
+  fields~ : Bool = false,
+) -> Desk raise {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   driver.set_surface_host(
     Some(
@@ -63,6 +68,17 @@ fn desk(doc : Document, can_make~ : Bool = true) -> Desk raise {
     on_selection=s => picked.set(s),
     hand=() => self_.val is Some({ hand: true, .. }),
     build=(sc, parent, node) => {
+      if fields {
+        driver.mount_text_field(
+          sc,
+          parent,
+          1000 + node().key,
+          @signal.TextBuffer::new(sc),
+          layout=@engine.LayoutStyle::default().with_w(Pt(80)).with_h(Pt(24)),
+        )
+        |> ignore
+        return
+      }
       let button = ui.surface(
         sc,
         parent,

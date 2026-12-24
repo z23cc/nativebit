@@ -84,6 +84,7 @@ static int create(Stage *s) {
 #else
     if (!live_path(s->live)) return 0;
     if (strstr(s->live,"/AppTranslocation/")) return -1;
+    if (access(s->live,W_OK)) return 0;
     strcpy(s->path,s->live);
     char *base=strrchr(s->path,'/');
     strcpy(base,"/.nb-update-XXXXXX");
@@ -339,3 +340,9 @@ void nb_update_install(int64_t h,int32_t restart,int64_t expires) {
     (void)h; (void)restart; (void)expires;
 }
 #endif
+
+void nb_update_confirm(void) {
+#if defined(__APPLE__) && TARGET_OS_OSX
+    nb_update_presented();
+#endif
+}

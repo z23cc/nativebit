@@ -293,7 +293,8 @@ fn Client::schedule(
     if armed {
       armed = false
       self.disarm = None
-      perform(normal && !expired())
+      // The installer must reopen the original app even if expiry prevents a swap.
+      perform(normal)
     }
   }
   self.disarm = Some(() => settle(false))

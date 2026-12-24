@@ -8,6 +8,8 @@ import {
 }
 
 // Values
+pub fn confirm() -> Unit
+
 pub fn current() -> Result[@z23cc/nativebit/updates.Package, @z23cc/nativebit/updates.Failure]
 
 pub fn desktop(@signal.SceneDriver, @signal.Scope, (@signal.Scope, @http.Call, (@streams.Update[@http.Part, @http.Progress, @http.Failure]) -> Unit) -> Result[() -> Unit, @http.Failure], rollback? : String) -> Result[@z23cc/nativebit/updates.Client, @z23cc/nativebit/updates.Failure]

@@ -178,21 +178,27 @@ static void supervise(Swap *t, int seconds) {
     else restore(t);
 }
 
-static int install(Swap *t, int restart, int64_t expires, int timeout) {
+static int try_swap(Swap *t, int restart, int64_t expires) {
     paths(t);
     // A second reservation cannot replace an unconfirmed update.
     if (getxattr(t->live,MARK,NULL,0,0,0)>=0 || errno!=ENOATTR) return 0;
     t->fd=open(t->journal,O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC,0600);
     if (t->fd<0) return 0;
     const char *base=strrchr(t->dir,'/')+1;
-    int ok=dprintf(t->fd,"0 %d %s\n",restart ? getpid() : 0,t->version)>0 &&
+    return dprintf(t->fd,"0 %d %s\n",restart ? getpid() : 0,t->version)>0 &&
         !fsync(t->fd) && !setxattr(t->other,MARK,base,strlen(base),0,XATTR_CREATE) &&
         (!expires || nb_update_now()<expires) && exchange(t);
-    if (ok && restart) {
+}
+
+static int install(Swap *t, int restart, int64_t expires, int timeout) {
+    t->fd=-1;
+    int ok=try_swap(t,restart,expires);
+    if (restart) {
         nb_launch_close();
-        supervise(t,timeout);
+        if (ok) supervise(t,timeout);
+        else if (launch_app(t->live)<0) fprintf(stderr,"NativeBit: reopen unchanged app manually\n");
     }
-    close(t->fd);
+    if (t->fd>=0) close(t->fd);
     return ok;
 }
 

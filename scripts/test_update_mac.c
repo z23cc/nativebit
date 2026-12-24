@@ -40,9 +40,13 @@ int main(int argc, char **argv) {
         assert(nb_update_previous(floor)==6 && !strcmp((char *)floor,"2.10.3"));
         return 0;
     }
-    if (argc>1 && !strcmp(argv[1],"clean")) {
-        CFPreferencesSetAppValue(FLOOR,NULL,kCFPreferencesCurrentApplication);
-        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+    if (argc>1 && !strcmp(argv[1],"confirm")) {
+        nb_update_confirm();
+        return 0;
+    }
+    if (argc>1 && !strcmp(argv[1],"readonly")) {
+        Stage stage={0};
+        assert(!create(&stage));
         return 0;
     }
     if (argc>2) {
@@ -52,14 +56,15 @@ int main(int argc, char **argv) {
         assert(realpath(argv[2],t.dir));
         strcpy(t.version,"2.10.0");
         int expire=!strcmp(argv[1],"expired");
-        assert(install(&t,!strcmp(argv[1],"restart"),expire ? time(NULL)-1 : 0,1)==!expire);
+        int refused=!strcmp(argv[1],"refused");
+        if (refused) assert(!chmod(t.live,0555));
+        assert(install(&t,strcmp(argv[1],"quit")!=0,expire ? time(NULL)-1 : 0,1)==!(expire || refused));
         return 0;
     }
     int fd=open("instance",O_CREAT|O_RDWR,0600);
     assert(fd>=0 && !flock(fd,LOCK_EX|LOCK_NB));
     if (strstr(argv[0],"/Old")) {
-        assert(nb_update_previous(floor)>0);
-        log_event((const char *)floor);
+        log_event(nb_update_previous(floor)>0 ? (const char *)floor : "old");
     } else {
         log_event("new");
         if (!access("confirm",F_OK)) { nb_update_presented(); nb_update_presented(); }

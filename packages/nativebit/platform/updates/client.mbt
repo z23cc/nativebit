@@ -102,3 +102,8 @@ pub fn desktop(
     }),
   )
 }
+
+///|
+/// Confirm startup explicitly once usable if no window will present a frame.
+/// Calling twice or outside a pending installation is harmless.
+pub extern "C" fn confirm() = "nb_update_confirm"

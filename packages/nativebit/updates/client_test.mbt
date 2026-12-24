@@ -197,7 +197,10 @@ test "scheduled installs honor expiry, disposal at teardown, cancellation and ab
       e => if mode != "abort" { raise e }
     }
     assert_eq(actions, [
-      (mode == "restart", mode == "quit" || mode == "restart"),
+      (
+        mode == "restart",
+        mode == "quit" || mode == "restart" || mode == "expired",
+      ),
     ])
   }
 }

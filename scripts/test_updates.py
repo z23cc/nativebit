@@ -169,11 +169,30 @@ class MacUpdates(unittest.TestCase):
             (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
                 CFBundleExecutable=name, CFBundleIdentifier=app_id, CFBundlePackageType="APPL",
                 CFBundleShortVersionString="2.10.0" if name == "New" else "1.0.0")))
-        self.addCleanup(self.start, "clean")
+        self.preferences = Path("Library/Preferences") / (app_id + ".plist")
+        user_file = Path.home() / self.preferences
+        self.assertFalse(user_file.exists())
+        self.addCleanup(self.assert_no_user_file, user_file)
+
+    def assert_no_user_file(self, path):
+        # cfprefsd ignores CFFIXED_USER_HOME on some releases.
+        # Delete the domain through the daemon. Clearing its last key can
+        # recreate an empty plist asynchronously after an unlink.
+        if path.exists():
+            subprocess.run(["/usr/bin/defaults", "delete", path.stem], check=True)
+            import plistlib
+            import time
+            for _ in range(100):
+                if not path.exists() or not plistlib.loads(path.read_bytes()):
+                    break
+                time.sleep(.02)
+            path.unlink(missing_ok=True)
+        self.assertFalse(path.exists())
 
     def start(self, *args, status=0):
         binary, = (self.live / "Contents/MacOS").iterdir()
-        run = subprocess.run([binary, *args], cwd=self.root, timeout=8, capture_output=True)
+        run = subprocess.run([binary, *args], cwd=self.root, timeout=8, capture_output=True,
+                             env=dict(os.environ, HOME=str(self.root), CFFIXED_USER_HOME=str(self.root)))
         self.assertEqual(run.returncode, status, run.stderr)
         return binary.name
 
@@ -181,7 +200,17 @@ class MacUpdates(unittest.TestCase):
         self.start("validate")
         self.start("expired", self.stage)
         self.assertTrue((self.live / "Contents/MacOS/Old").exists())
-        self.assertFalse(self.events.exists())
+        self.assertEqual(self.events.read_text(), "closed\nold\n")
+
+    def test_exchange_refused(self):
+        self.addCleanup(self.live.chmod, 0o755)
+        self.start("refused", self.stage)
+        self.assertEqual(self.events.read_text(), "closed\nold\n")
+
+    def test_readonly(self):
+        self.addCleanup(self.live.chmod, 0o755)
+        self.live.chmod(0o555)
+        self.start("readonly")
 
     def test_restart_confirmation(self):
         (self.root / "confirm").touch()
@@ -210,6 +239,12 @@ class MacUpdates(unittest.TestCase):
         self.start()
         self.assertEqual(self.events.read_text(), "new\nnew\n2.10.0\n")
         self.assertFalse(self.stage.exists())
+
+    def test_no_frame_confirmation(self):
+        self.start("quit", self.stage)
+        self.start("confirm")
+        self.assertFalse(self.stage.exists())
+        self.assertFalse(self.events.exists())
 
     def test_unattended_confirmation(self):
         self.start("quit", self.stage)

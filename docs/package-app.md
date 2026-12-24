@@ -175,8 +175,12 @@ python3 -B scripts/nativebit.py update-manifest counter-1.2.3.zip --key "$HOME/u
 
 ### macOS 安装与回退
 
-各版本都要链接 `platform/updates`，使用 `run_signal_windows` 并显示至少一帧。应用及其目录必须允许当前用户更新，不请求提权。新增的失败原因有 `NotWritable`（无法创建暂存文件）、`Translocated`（系统隔离运行）和 `CodeSignature`（包括未签名和临时签名）。穷举匹配 `Failure` 的应用需要处理这三项。
+各版本都要链接 `platform/updates`，使用 `run_signal_windows` 。应用及其目录必须允许当前用户更新，不请求提权。新增的失败原因有 `NotWritable`（无法创建暂存文件）、`Translocated`（系统隔离运行）和 `CodeSignature`（包括未签名和临时签名）。穷举匹配 `Failure` 的应用需要处理这三项。
 
 在 `Ready` 时从 `on_turn` 调用 `client.install_and_restart(manager)`。返回真表示已发起退出表决。等各窗口处理完在途帧后，任一关闭守卫拒绝都会保留窗口和 `Ready`。全体同意且窗口正常关闭后，再次检查有效期，原子交换两个应用包，关闭单实例服务，再启动新版。旧进程等待首帧实际显示，最多 60 秒。新版提前退出或超时，旧进程等新版结束后恢复并启动备份。
 
 也可调用 `client.install_on_quit(manager)`。正常退出时才交换，不启动新版。首次显示画面后清除备份。连续两次启动未显示画面，第三次会在单实例选举和应用入口之前恢复旧版。如果系统连新版进程都无法加载，计数器无法运行，需要手动恢复。备份在应用旁的隐藏目录 `.nb-update-XXXXXX/candidate.app` 内。
+
+如果登录时只进入托盘，或锁屏、窗口被遮挡时可能收不到首帧通知，请在应用完成初始化、可以正常使用后调用 `platform/updates.confirm()`。它与首次显示画面的确认效果相同，重复调用无影响。不要在初始化前确认。重启时若更新已过期或交换失败，会重新打开未改动的应用。
+
+新版由旧进程启动。macOS 是否会把麦克风、文件访问等权限归到新版应用，尚未用 Developer ID 签名的发行版验证。

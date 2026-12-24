@@ -1708,7 +1708,6 @@ pub fn Scene::set_node_zoom(Self, StableId, Double, Double, Double) -> Bool
 pub fn Scene::set_paint(Self, StableId, PaintStyle?) -> Bool
 pub fn Scene::set_picture_fault(Self, StableId, String?) -> Unit
 pub fn Scene::set_picture_matrix(Self, StableId, PictureMatrix) -> Bool
-pub fn Scene::set_popup_host(Self, PopupHost?) -> Unit
 pub fn Scene::set_popup_host(Self, PopupHost?, screen_points? : Bool) -> Unit
 pub fn Scene::set_popups_enabled(Self, Bool) -> Unit
 pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit

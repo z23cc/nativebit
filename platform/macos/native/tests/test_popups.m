@@ -112,7 +112,11 @@ static Sample firstFrame(NSWindow *window, NbPresentTracker *tracker, double sta
 static void checkHover(int64_t win, NbWindowContext *ctx, NbPopupPanel *panel, float x) {
   NSPoint pt = NSMakePoint(NSMidX(panel.frame), NSMidY(panel.frame));
   assert(!NSPointInRect(pt,ctx.nsWindow.frame));
-  assert(CGPreflightPostEventAccess());
+  // The runner image decides this permission, and asking for it would open a dialog.
+  if (!CGPreflightPostEventAccess()) {
+    puts("::warning::POPUP_HOVER did not run: this Mac does not let the test post pointer events");
+    return;
+  }
   for (int offset = -15; offset <= 15; offset += 30) {
     CGPoint loc = CGPointMake(pt.x + offset, NSMaxY(NSScreen.screens.firstObject.frame) - pt.y);
     CGEventRef move = CGEventCreateMouseEvent(NULL,kCGEventMouseMoved,loc,kCGMouseButtonLeft);

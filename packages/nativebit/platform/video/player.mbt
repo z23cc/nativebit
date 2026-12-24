@@ -29,11 +29,25 @@ extern "C" fn close(handle : Int64) = "nb_video_close"
 ///|
 /// The desktop player's callbacks only update their own handle. Samples and
 /// texture publication are pulled synchronously by that generation's owner.
-pub fn native_video() -> @signal.VideoPort {
+pub fn native_video() -> @signal.MediaPort {
+  media_port(open_player)
+}
+
+///|
+#borrow(src)
+extern "C" fn open_track(app : Int64, src : String, len : Int32) -> Int64 = "nb_track_open"
+
+///|
+pub fn native_track() -> @signal.MediaPort {
+  media_port(open_track)
+}
+
+///|
+fn media_port(open : (Int64, String, Int32) -> Int64) -> @signal.MediaPort {
   {
     base: Desktop(@env.current_dir().unwrap_or("")),
     open: (app, src, generation) => {
-      let h = open_player(app, src, src.length())
+      let h = open(app, src, src.length())
       guard h != 0L else { return None }
       let out = FixedArray::make(8, 0.0)
       Some({
@@ -45,12 +59,12 @@ pub fn native_video() -> @signal.VideoPort {
         sample: () => {
           let error = match sample(h, out) {
             0 => None
-            1 => Some(@signal.VideoError::UnsupportedFormat)
+            1 => Some(@signal.MediaError::UnsupportedFormat)
             2 => Some(Network)
             5 => Some(LoadFailed)
             _ => Some(MissingDecoder)
           }
-          @signal.VideoSample::{
+          @signal.MediaSample::{
             generation,
             width: out[0].to_int(),
             height: out[1].to_int(),

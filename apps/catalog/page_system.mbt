@@ -143,4 +143,71 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       ui.copy_button(sc, row, 31310UL, () => prefs.languages.get()[0]) |> ignore
     },
   )
+  d.section(sc, page, "Voice memo", "Silent simulation · 12 seconds", body => {
+    let now = Ref(0UL)
+    let audio = @sound.Audio::new(sc, now_ns=() => now.val)
+    audio.simulate_track(12.0)
+    let player = audio.track()
+    let paused = sc.signal(true)
+    let wish = @signal.MediaWish::new("memo.wav")
+    audio.set_track(wish)
+    let timer = d.ui.driver.timer(sc, () => {
+      now.val += 250000000UL
+      audio.step()
+    })
+    sc.effect(() => {
+      if paused.get() || player.state().ended {
+        timer.stop()
+      } else {
+        timer.start(250)
+      }
+    })
+    let row = d.line(sc, body)
+    d.ui.button(
+      sc,
+      row,
+      31311UL,
+      () => {
+        if player.state().ended {
+          "Replay"
+        } else if paused.get() {
+          "Play"
+        } else {
+          "Pause"
+        }
+      },
+      () => {
+        if player.state().ended {
+          player.seek(0.0) |> ignore
+          paused.set(false)
+        } else {
+          paused.set(!paused.get())
+        }
+        audio.set_track({ ..wish, paused: paused.get(), })
+      },
+      primary=true,
+    )
+    |> ignore
+    d.ui.toggle_switch(sc, row, 31312UL, "Mute", () => audio.muted(), () => {
+      audio.mute(!audio.muted())
+    })
+    |> ignore
+    d.ui.slider(
+      sc,
+      body,
+      31313UL,
+      "Seconds",
+      () => player.state().time,
+      t => player.seek(t) |> ignore,
+      max=12.0,
+      step=0.25,
+      width_pt=180.0,
+    )
+    |> ignore
+    d.note(sc, body, () => {
+      let elapsed = player.state().time.to_int()
+      let sound = if audio.muted() { "Muted" } else { "Sound on" }
+      "\{elapsed} / 12 s · \{sound}"
+    })
+  })
 }

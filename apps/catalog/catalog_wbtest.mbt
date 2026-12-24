@@ -372,7 +372,7 @@ test "an edit replaces only its lines" {
 }
 
 ///|
-test "page 313 exercises all four simulated operations without a native adapter" {
+test "page 313 exercises simulated links and sound without a native adapter" {
   let app = Catalog::load(platform="test", page="313", height=900.0)
   defer app.host().close() |> ignore
   assert_eq(app.host().mount(), 0)
@@ -390,9 +390,20 @@ test "page 313 exercises all four simulated operations without a native adapter"
       (31307UL, "Badge 3 · Progress 50%"),
       (31309UL, "DE · Mon · 24h · 125%"),
       (31308UL, "TW · Sun · 12h · 100%"),
+      (31311UL, "0 / 12 s · Sound on"),
+      (31312UL, "0 / 12 s · Muted"),
     ] {
     assert_true(driver.focus_id(scene.find_unique_by_key(key)))
-    driver.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore
+    driver.push_key(
+      @signal.KeyInput::key(
+        if key == 31312UL {
+          @engine.vk_space
+        } else {
+          @engine.vk_return
+        },
+      ),
+    )
+    |> ignore
     catalog_frame(app, 960.0)
     let stack = [scene.root_id()]
     let mut seen = false

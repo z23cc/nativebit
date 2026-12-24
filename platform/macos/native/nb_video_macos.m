@@ -62,6 +62,7 @@ static BOOL loadVideo(void) {
 @property(nonatomic) BOOL shown;
 @property(nonatomic) BOOL sought;
 @property(nonatomic) BOOL retry;
+@property(nonatomic) BOOL armed;
 @property(nonatomic) BOOL deferred;
 @property(nonatomic) double target;
 @property(nonatomic) CGAffineTransform transform;
@@ -109,10 +110,22 @@ static void observe(NbVideo *v) {
 int32_t nb_video_changed(int64_t h, int32_t delay) {
   NbVideo *v = video(h);
   if (delay < 0) v.retry = NO;
+  if (!v.output && delay > 0 && !v.armed) {
+    v.armed = YES;
+    __weak NbVideo *weak = v;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+      NbVideo *live = weak;
+      if (!live.app) return;
+      live.armed = NO;
+      live.changed = YES;
+      nb_apple_notify_surface_changed(live.app);
+    });
+  }
   return v.changed;
 }
 
-int64_t nb_video_open(int64_t app, const unichar *src, int32_t length) {
+static int64_t openMedia(int64_t app, const unichar *src, int32_t length, BOOL picture) {
   @autoreleasepool {
     if (!app || length <= 0 || !loadVideo()) return 0;
     NSString *s = [[NSString alloc] initWithCharacters:src length:(NSUInteger)length];
@@ -122,15 +135,26 @@ int64_t nb_video_open(int64_t app, const unichar *src, int32_t length) {
     v.app = (__bridge NbAppContext *)(void *)(uintptr_t)app;
     v.remote = !url.fileURL;
     AVPlayerItem *item = [itemClass playerItemWithURL:url];
-    v.output = [[outputClass alloc] initWithOutputSettings:settings];
-    if (!item || !v.output) return 0;
-    [item addOutput:v.output];
+    if (!item) return 0;
+    if (picture) {
+      v.output = [[outputClass alloc] initWithOutputSettings:settings];
+      if (!v.output) return 0;
+      [item addOutput:v.output];
+    }
     v.player = [playerClass playerWithPlayerItem:item];
     if (!v.player) return 0;
     [item addObserver:v forKeyPath:@"status" options:0 context:NULL];
     observe(v);
     return (int64_t)(uintptr_t)(__bridge_retained void *)v;
   }
+}
+
+int64_t nb_video_open(int64_t app, const unichar *src, int32_t length) {
+  return openMedia(app, src, length, YES);
+}
+
+int64_t nb_track_open(int64_t app, const unichar *src, int32_t length) {
+  return openMedia(app, src, length, NO);
 }
 
 void nb_video_control(int64_t h, int32_t play, double volume, double rate) {
@@ -234,6 +258,13 @@ int32_t nb_video_sample(int64_t h, double *out) {
     out[7] = v.ended || (duration > 0 && out[2] >= duration);
     out[0] = out[1] = out[5] = 0;
     if ((!v.sought && v.request != v.completed) || item.status != AVPlayerItemStatusReadyToPlay) return 0;
+    if (!v.output) {
+      if (v.sought) {
+        v.sought = NO;
+        out[4] = v.completed = v.request;
+      }
+      return 0;
+    }
     // The duration itself may already be beyond the last sample.
     if (out[7] && time.value > 0) time.value--;
     BOOL sought = v.sought;

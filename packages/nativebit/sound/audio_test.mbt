@@ -47,7 +47,7 @@ test "silent and replay ports never open a device, live mute restores the latest
   let opens = Ref(0)
   let closes = Ref(0)
   let gains = []
-  let device : @signal.VideoPort = {
+  let device : @signal.MediaPort = {
     base: Page,
     open: (_, _, _) => {
       opens.val += 1

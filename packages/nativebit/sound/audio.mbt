@@ -12,6 +12,9 @@ pub(all) enum Failure {
 pub(all) enum Command {
   Mute(Bool)
   Alert
+  Track(Int32, Bool, Bool, Double, Double, Bool)
+  Seek(Int32, Double)
+  Sample(@signal.MediaSample)
 }
 
 ///|
@@ -40,7 +43,7 @@ pub fn Port::silent() -> Port {
 
 ///|
 priv struct Gain {
-  player : @signal.VideoPlayer
+  player : @signal.MediaPlayer
   mut desired : (Bool, Double, Double)?
   mut closed : Bool
 }
@@ -48,6 +51,11 @@ priv struct Gain {
 ///|
 struct Audio {
   scope : @signal.Scope
+  media : @signal.Media
+  mut wish : @signal.MediaWish
+  mut source : Int32
+  mut step : () -> Unit
+  mut attached : Bool
   port : Port
   muted : @signal.Signal[Bool]
   gains : Array[Gain]
@@ -68,6 +76,11 @@ pub fn Audio::new(
 ) -> Audio {
   let a : Audio = {
     scope,
+    media: @signal.Media::new(scope),
+    wish: @signal.MediaWish::new(""),
+    source: 0,
+    step: () => (),
+    attached: false,
     port,
     muted: scope.signal(false),
     gains: [],
@@ -83,6 +96,7 @@ pub fn Audio::new(
     }
     a.gains.clear()
     a.expected = None
+    a.step = () => ()
   })
   a
 }
@@ -95,6 +109,7 @@ pub fn Audio::replay(
 ) -> Audio {
   let a = Audio::new(scope, now_ns~)
   a.expected = Some(entries.copy())
+  a.simulate_track(0.0)
   a
 }
 
@@ -190,8 +205,8 @@ fn Gain::close(self : Gain) -> Unit {
 /// A simulated app never opens the underlying device.
 pub fn Audio::video_port(
   self : Audio,
-  port : @signal.VideoPort,
-) -> @signal.VideoPort {
+  port : @signal.MediaPort,
+) -> @signal.MediaPort {
   {
     base: port.base,
     open: (app, src, generation) => {

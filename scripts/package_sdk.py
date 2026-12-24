@@ -44,6 +44,7 @@ REQUIRED = {
     *(f"packages/nativebit/{p}/{n}" for p, src in (
         ("services/settings", "settings"), ("platform/services/settings", "settings"), ("platform/web_services/settings", "settings"),
         ("services/launch", "launch"), ("platform/services/launch", "launch"), ("platform/web_services/launch", "launch"),
+        ("sound", "audio"), ("platform/sound", "desktop"),
         ("services", "port"), ("services/links", "links"), ("platform/services", "desktop"),
         ("platform/services/links", "links"), ("platform/web_services/links", "links"),
     ) for n in ("moon.pkg", f"{src}.mbt")),
@@ -204,6 +205,10 @@ REQUIRED = {
     "platform/web/http_client.mjs",
     "docs/images.md",
     "docs/effects.md",
+    "docs/sound.md",
+    "packages/nativebit/sound/track.mbt",
+    "packages/nativebit/signal/track.mbt",
+    "packages/nativebit/platform/sound/alert.c",
     "docs/video.md",
     "docs/host-views.md",
     "packages/nativebit/engine/host_box.mbt",

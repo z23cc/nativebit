@@ -16,7 +16,7 @@ pub fn page_slugs() -> Array[String]
 // Types and methods
 type Catalog
 pub fn Catalog::host(Self) -> @runtime_abi.RuntimeHost
-pub fn Catalog::load(video? : @signal.VideoPort, platform~ : String, width? : Float, height? : Float, page? : String, dark? : Bool, open? : String) -> Self raise
+pub fn Catalog::load(video? : @signal.MediaPort, platform~ : String, width? : Float, height? : Float, page? : String, dark? : Bool, open? : String) -> Self raise
 
 type Texts
 pub fn Texts::files(Self, count~ : Int32) -> String

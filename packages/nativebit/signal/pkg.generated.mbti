@@ -512,6 +512,82 @@ pub fn[T, E] Load::on_cancel(Self[T, E], () -> Unit) -> Unit
 pub fn[T, E] Load::progress(Self[T, E], Double) -> Unit
 pub fn[T, E] Load::skip(Self[T, E]) -> Unit
 
+type Media
+pub fn Media::bind_track(Self, Scope, MediaPort, Int64, () -> MediaWish, now_ns~ : () -> UInt64, hold~ : () -> () -> Unit) -> () -> Unit
+pub fn Media::new(Scope) -> Self
+pub fn Media::retry(Self) -> Int32
+pub fn Media::seek(Self, Double) -> Int32
+pub fn Media::state(Self) -> MediaState
+pub fn Media::sync_track(Self) -> Unit
+
+pub(all) enum MediaBase {
+  Desktop(String)
+  Page
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MediaError {
+  LoadFailed
+  UnsupportedFormat
+  Network
+  AutoplayBlocked
+  MissingDecoder
+}
+pub fn MediaError::message(Self) -> String
+
+pub(all) struct MediaPlayer {
+  control : (Bool, Double, Double) -> Unit
+  seek : (Int32, Double) -> Unit
+  changed : (Int32) -> Bool
+  sample : () -> MediaSample
+  place : (@engine.SurfaceRef) -> Bool
+  close : () -> Unit
+}
+
+pub(all) struct MediaPort {
+  base : MediaBase
+  open : (Int64, String, Int32) -> MediaPlayer?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MediaSample {
+  generation : Int32
+  width : Int32
+  height : Int32
+  time : Double
+  duration : Double
+  completed : Int32
+  picture : VideoPicture
+  network_wait : Bool
+  buffering : Bool
+  ended : Bool
+  error : MediaError?
+}
+
+#derive(Eq, @debug.Debug)
+pub struct MediaState {
+  time : Double
+  duration : Double
+  width : Int32
+  height : Int32
+  buffering : Bool
+  completed : Int32
+  ends : Int32
+  ended : Bool
+  error : MediaError?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MediaWish {
+  src : String
+  paused : Bool
+  muted : Bool
+  volume : Double
+  rate : Double
+  repeat : Bool
+}
+pub fn MediaWish::new(String, paused? : Bool, muted? : Bool, volume? : Double, rate? : Double, repeat? : Bool) -> Self
+
 type Memo[T]
 pub fn[T] Memo::computations(Self[T]) -> Int32
 pub fn[T] Memo::get(Self[T]) -> T
@@ -600,7 +676,7 @@ pub fn SceneDriver::bind_effect(Self, NodeHandle, @effect.Effect, inputs? : () -
 pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool, size? : () -> (Float, Float)) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_strokes(Self, NodeHandle, () -> Array[@engine.Stroke]) -> Bool
-pub fn SceneDriver::bind_video(Self, NodeHandle, NodeHandle, VideoPort, () -> VideoWish) -> Video
+pub fn SceneDriver::bind_video(Self, NodeHandle, NodeHandle, MediaPort, () -> MediaWish) -> Media
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
 pub fn SceneDriver::blur_cost(Self) -> @engine.BlurCost
 pub fn SceneDriver::cancel_drag(Self) -> Bool
@@ -1045,85 +1121,12 @@ pub fn VarListHandle::set_viewport_h(Self, Double) -> Bool
 pub fn VarListHandle::total_rows(Self) -> Int32
 pub fn VarListHandle::window(Self) -> (Int32, Int32)
 
-type Video
-pub fn Video::retry(Self) -> Int32
-pub fn Video::seek(Self, Double) -> Int32
-pub fn Video::state(Self) -> VideoState
-
-pub(all) enum VideoBase {
-  Desktop(String)
-  Page
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) enum VideoError {
-  LoadFailed
-  UnsupportedFormat
-  Network
-  AutoplayBlocked
-  MissingDecoder
-}
-pub fn VideoError::message(Self) -> String
-
 #derive(Eq, @debug.Debug)
 pub(all) enum VideoPicture {
   New
   Same
   NoPicture
 }
-
-pub(all) struct VideoPlayer {
-  control : (Bool, Double, Double) -> Unit
-  seek : (Int32, Double) -> Unit
-  changed : (Int32) -> Bool
-  sample : () -> VideoSample
-  place : (@engine.SurfaceRef) -> Bool
-  close : () -> Unit
-}
-
-pub(all) struct VideoPort {
-  base : VideoBase
-  open : (Int64, String, Int32) -> VideoPlayer?
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) struct VideoSample {
-  generation : Int32
-  width : Int32
-  height : Int32
-  time : Double
-  duration : Double
-  completed : Int32
-  picture : VideoPicture
-  network_wait : Bool
-  buffering : Bool
-  ended : Bool
-  error : VideoError?
-}
-
-#derive(Eq, @debug.Debug)
-pub struct VideoState {
-  time : Double
-  duration : Double
-  width : Int32
-  height : Int32
-  buffering : Bool
-  completed : Int32
-  ends : Int32
-  ended : Bool
-  error : VideoError?
-}
-
-#derive(Eq, @debug.Debug)
-pub(all) struct VideoWish {
-  src : String
-  paused : Bool
-  muted : Bool
-  volume : Double
-  rate : Double
-  repeat : Bool
-}
-pub fn VideoWish::new(String, paused? : Bool, muted? : Bool, volume? : Double, rate? : Double, repeat? : Bool) -> Self
 
 type VirtualListHandle
 pub fn VirtualListHandle::commits(Self) -> Int32

@@ -6,7 +6,9 @@ import {
 }
 
 // Values
-pub fn native_video() -> @signal.VideoPort
+pub fn native_track() -> @signal.MediaPort
+
+pub fn native_video() -> @signal.MediaPort
 
 // Errors
 

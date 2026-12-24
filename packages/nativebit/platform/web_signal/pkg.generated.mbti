@@ -18,7 +18,7 @@ pub fn stage_host_views(@signal.HostViews) -> Unit
 
 pub fn web_fonts(@web_core.WebTextShaper) -> WebFonts
 
-pub fn web_video() -> @signal.VideoPort
+pub fn web_video() -> @signal.MediaPort
 
 pub fn web_view_factory(@signal.Scope, String) -> @signal.HostViewFactory
 

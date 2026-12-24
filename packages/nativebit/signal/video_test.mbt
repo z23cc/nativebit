@@ -4,9 +4,9 @@ priv struct PlayerProbe {
   pixels : @engine.MockPixelPort
   scope : @signal.Scope
   node : @signal.NodeHandle
-  wish : @signal.Signal[@signal.VideoWish]
-  video : @signal.Video
-  sample : Ref[@signal.VideoSample]
+  wish : @signal.Signal[@signal.MediaWish]
+  video : @signal.Media
+  sample : Ref[@signal.MediaSample]
   controls : Array[(Bool, Double, Double)]
   seeks : Array[(Int32, Double)]
   polls : Ref[Int32]
@@ -20,7 +20,7 @@ priv struct PlayerProbe {
 ///|
 fn player_probe(
   clipped~ : Bool = false,
-  base~ : @signal.VideoBase = Desktop("/app"),
+  base~ : @signal.MediaBase = Desktop("/app"),
 ) -> PlayerProbe {
   let (d, root, pixels) = canvas_window()
   let scope = root.scope().child()
@@ -32,8 +32,8 @@ fn player_probe(
   } else {
     root.append(node) |> ignore
   }
-  let wish = scope.signal(@signal.VideoWish::new("/one.mp4", paused=false))
-  let sample = Ref(@signal.VideoSample::{
+  let wish = scope.signal(@signal.MediaWish::new("/one.mp4", paused=false))
+  let sample = Ref(@signal.MediaSample::{
     generation: 1,
     width: 8,
     height: 4,
@@ -55,7 +55,7 @@ fn player_probe(
   let missing_device = Ref(false)
   let closes = Ref(0)
   let sources = []
-  let port : @signal.VideoPort = {
+  let port : @signal.MediaPort = {
     base,
     open: (_, src, _) => {
       sources.push(src)
@@ -223,7 +223,7 @@ test "hidden windows stop now and resume the latest wish once" {
 test "failures are stable, distinguishable and have nonempty fallback text" {
   for
     e in [
-      @signal.VideoError::UnsupportedFormat,
+      @signal.MediaError::UnsupportedFormat,
       LoadFailed,
       Network,
       AutoplayBlocked,

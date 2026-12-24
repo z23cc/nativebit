@@ -13,17 +13,25 @@ import {
 // Types and methods
 type Audio
 pub fn Audio::alert(Self) -> Result[Unit, Failure]
+pub fn Audio::attach_track(Self, @signal.MediaPort, Int64, now_ns~ : () -> UInt64, hold~ : () -> () -> Unit) -> (() -> Unit, () -> Unit)
 pub fn Audio::mute(Self, Bool) -> Unit
 pub fn Audio::muted(Self) -> Bool
 pub fn Audio::new(@signal.Scope, port? : Port, now_ns? : () -> UInt64, record? : (Entry) -> Unit) -> Self
 pub fn Audio::replay(@signal.Scope, Array[Entry], now_ns~ : () -> UInt64) -> Self
 pub fn Audio::replayed(Self) -> Bool
-pub fn Audio::video_port(Self, @signal.VideoPort) -> @signal.VideoPort
+pub fn Audio::set_track(Self, @signal.MediaWish) -> Unit
+pub fn Audio::simulate_track(Self, Double) -> Unit
+pub fn Audio::step(Self) -> Unit
+pub fn Audio::track(Self) -> @signal.Media
+pub fn Audio::video_port(Self, @signal.MediaPort) -> @signal.MediaPort
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Command {
   Mute(Bool)
   Alert
+  Track(Int32, Bool, Bool, Double, Double, Bool)
+  Seek(Int32, Double)
+  Sample(@signal.MediaSample)
 }
 
 #derive(Eq, @debug.Debug)

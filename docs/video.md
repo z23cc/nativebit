@@ -10,7 +10,7 @@
 let paused = sc.signal(true)
 let (_, player) = ui.video(
   sc, parent, port,
-  () => @signal.VideoWish::new("clip.mp4", paused=paused.get()),
+  () => @signal.MediaWish::new("clip.mp4", paused=paused.get()),
   alt="晨光越过山脊",
   poster=() => @signal.ImageSource::Data("dawn", poster_bytes),
   layout=@engine.LayoutStyle::default().with_w(Pt(320.0)).with_h(Pt(180.0)),
@@ -35,7 +35,7 @@ ui.button(sc, parent, 1UL, () => {
 
 给盒子指定尺寸。`fit` 与[图片](images.md)相同，默认 `Contain` 完整显示，另有 `Cover`、`Fill` 和 `Natural`。暂停是初始状态，首次播放或定位之前只显示封面，没有封面就显示 `alt`。暂停后保留最后一帧。纯音频或定位到只有声音的部分时显示封面。macOS 的 `--nb-snapshot` 始终使用封面，不启动播放器。
 
-`VideoWish` 表示应用想要的设置。`src` 改变会关闭旧播放器并清空进度。默认 `muted=false`、`volume=1.0`、`rate=1.0`、`repeat=false`。音量限制在 0 到 1，速率应为系统支持的正数。静音和音量不依赖新画面。
+`MediaWish` 表示应用想要的设置。`src` 改变会关闭旧播放器并清空进度。默认 `muted=false`、`volume=1.0`、`rate=1.0`、`repeat=false`。音量限制在 0 到 1，速率应为系统支持的正数。静音和音量不依赖新画面。
 
 `player.state()` 读取播放器的报告。时间以秒计，播放时进度约每 250 毫秒更新一次。滑块只在用户操作时调用 `player.seek(seconds)`，把它返回的编号与 `completed` 比较即可判断定位是否完成。连续拖动只确认最新一次定位。定位可能产生新画面、复用已有画面或落在无画面的区间，三种结果都会确认编号。不要把进度报告回写成定位请求。
 

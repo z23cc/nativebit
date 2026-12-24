@@ -11,12 +11,12 @@ let driver : @signal.SceneDriver = @signal.SceneDriver::new(
 let root : @signal.NodeHandle = driver.mount_root(1UL).unwrap()
 
 ///|
-let wish : @signal.Signal[@signal.VideoWish] = root
+let wish : @signal.Signal[@signal.MediaWish] = root
   .scope()
-  .signal(@signal.VideoWish::new(""))
+  .signal(@signal.MediaWish::new(""))
 
 ///|
-let player : @signal.Video = {
+let player : @signal.Media = {
   driver.set_surface_host(
     Some(@signal.SurfaceHost::new(@web_core.WebPixelPort::new())),
   )
@@ -33,7 +33,7 @@ let player : @signal.Video = {
 ///|
 #export_name("load")
 pub fn load(src : String) -> Unit {
-  wish.set(@signal.VideoWish::new(src, muted=true, repeat=true))
+  wish.set(@signal.MediaWish::new(src, muted=true, repeat=true))
 }
 
 ///|

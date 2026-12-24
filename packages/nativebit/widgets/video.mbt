@@ -5,15 +5,15 @@ pub fn Ui::video(
   self : Ui,
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
-  port : @signal.VideoPort,
-  wish : () -> @signal.VideoWish,
+  port : @signal.MediaPort,
+  wish : () -> @signal.MediaWish,
   alt~ : String,
   layout~ : @engine.LayoutStyle,
   key~ : UInt64 = 0UL,
   fit~ : ImageFit = Contain,
   radius~ : Float = 0.0,
   poster? : () -> @signal.ImageSource,
-) -> (@signal.NodeHandle, @signal.Video) {
+) -> (@signal.NodeHandle, @signal.Media) {
   let frame = self.add_box(sc, parent, key, layout={
     ..layout,
     overflow: Clip,

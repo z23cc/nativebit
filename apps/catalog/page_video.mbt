@@ -14,7 +14,7 @@ fn video_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         card,
         d.video,
         () => {
-          @signal.VideoWish::new(
+          @signal.MediaWish::new(
             "apps/catalog/sunrise.mp4",
             paused=paused.get(),
             repeat=repeat.get(),

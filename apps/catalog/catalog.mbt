@@ -23,7 +23,7 @@ let breakpoint : Float = 640.0
 ///|
 /// What a page builder works with. `open` names an overlay that starts open.
 priv struct Demo {
-  video : @signal.VideoPort
+  video : @signal.MediaPort
   ui : @widgets.Ui
   open : String
   /// The chords of the page that is up, bound on the window's root: they answer wherever focus is.
@@ -94,7 +94,7 @@ fn pages() -> Array[Page] {
 ///|
 /// The catalog on a `RuntimeHost`, the app a desktop host runs.
 struct Catalog {
-  video : @signal.VideoPort
+  video : @signal.MediaPort
   host : @runtime_abi.RuntimeHost
   start : UInt64
   start_dark : Bool
@@ -108,7 +108,7 @@ struct Catalog {
 /// pickers page, `viewer` or `zoom` on the media page, `large` on the nodes page, and `selection` on
 /// the rich editor page.
 pub fn Catalog::load(
-  video~ : @signal.VideoPort = { base: Desktop("/"), open: (_, _, _) => None, },
+  video~ : @signal.MediaPort = { base: Desktop("/"), open: (_, _, _) => None, },
   platform~ : String,
   width~ : Float = 960.0,
   height~ : Float = 720.0,

@@ -1,6 +1,6 @@
 ///|
 #derive(Eq, Debug)
-pub(all) enum VideoError {
+pub(all) enum MediaError {
   LoadFailed
   UnsupportedFormat
   Network
@@ -9,19 +9,19 @@ pub(all) enum VideoError {
 }
 
 ///|
-pub fn VideoError::message(self : VideoError) -> String {
+pub fn MediaError::message(self : MediaError) -> String {
   match self {
-    LoadFailed => "Video could not be loaded"
-    UnsupportedFormat => "Unsupported video format"
-    Network => "Video unavailable"
+    LoadFailed => "Media could not be loaded"
+    UnsupportedFormat => "Unsupported media format"
+    Network => "Media unavailable"
     AutoplayBlocked => "Playback blocked"
-    MissingDecoder => "Video decoder unavailable"
+    MissingDecoder => "Media decoder unavailable"
   }
 }
 
 ///|
 #derive(Eq, Debug)
-pub(all) struct VideoWish {
+pub(all) struct MediaWish {
   src : String
   paused : Bool
   muted : Bool
@@ -31,14 +31,14 @@ pub(all) struct VideoWish {
 }
 
 ///|
-pub fn VideoWish::new(
+pub fn MediaWish::new(
   src : String,
   paused~ : Bool = true,
   muted~ : Bool = false,
   volume~ : Double = 1.0,
   rate~ : Double = 1.0,
   repeat~ : Bool = false,
-) -> VideoWish {
+) -> MediaWish {
   { src, paused, muted, volume, rate, repeat, }
 }
 
@@ -53,7 +53,7 @@ pub(all) enum VideoPicture {
 ///|
 /// One read of the player's clock. A frame stays available until placed or superseded.
 #derive(Eq, Debug)
-pub(all) struct VideoSample {
+pub(all) struct MediaSample {
   generation : Int32
   width : Int32
   height : Int32
@@ -64,35 +64,35 @@ pub(all) struct VideoSample {
   network_wait : Bool
   buffering : Bool
   ended : Bool
-  error : VideoError?
+  error : MediaError?
 }
 
 ///|
 /// One instance per source generation. Only the UI thread may publish a frame.
-pub(all) struct VideoPlayer {
+pub(all) struct MediaPlayer {
   control : (Bool, Double, Double) -> Unit
   seek : (Int32, Double) -> Unit
   /// Check for a change while awaiting a seek. A negative delay cancels the wake.
   changed : (Int32) -> Bool
-  sample : () -> VideoSample
+  sample : () -> MediaSample
   place : (@engine.SurfaceRef) -> Bool
   close : () -> Unit
 }
 
 ///|
-pub(all) enum VideoBase {
+pub(all) enum MediaBase {
   Desktop(String)
   Page
 }
 
 ///|
-pub(all) struct VideoPort {
-  base : VideoBase
-  open : (Int64, String, Int32) -> VideoPlayer?
+pub(all) struct MediaPort {
+  base : MediaBase
+  open : (Int64, String, Int32) -> MediaPlayer?
 }
 
 ///|
-fn VideoBase::resolve(base : VideoBase, src : String) -> String? {
+fn MediaBase::resolve(base : MediaBase, src : String) -> String? {
   guard !src.is_empty() && !src.iter().any(c => c.is_ascii_control()) else {
     return None
   }
@@ -142,7 +142,7 @@ fn VideoBase::resolve(base : VideoBase, src : String) -> String? {
 
 ///|
 #derive(Eq, Debug)
-pub struct VideoState {
+pub struct MediaState {
   time : Double
   duration : Double
   width : Int32
@@ -151,11 +151,11 @@ pub struct VideoState {
   completed : Int32
   ends : Int32
   ended : Bool
-  error : VideoError?
+  error : MediaError?
 }
 
 ///|
-fn empty_video() -> VideoState {
+fn empty_media() -> MediaState {
   {
     time: 0.0,
     duration: 0.0,
@@ -170,45 +170,46 @@ fn empty_video() -> VideoState {
 }
 
 ///|
-struct Video {
-  report : Signal[VideoState]
+struct Media {
+  report : Signal[MediaState]
   request : Signal[(Int32, Double)]
   retries : Signal[Int32]
+  mut sync : (() -> Unit)?
 }
 
 ///|
-pub fn Video::state(self : Video) -> VideoState {
+pub fn Media::state(self : Media) -> MediaState {
   self.report.get()
 }
 
 ///|
 /// Returns the request number that will appear in `completed` on publication.
-pub fn Video::seek(self : Video, seconds : Double) -> Int32 {
+pub fn Media::seek(self : Media, seconds : Double) -> Int32 {
   let n = self.request.peek().0 + 1
   self.request.set(
     (n, if seconds.is_finite() { seconds.max(0.0) } else { 0.0 }),
   )
+  self.sync_track()
   n
 }
 
 ///|
 /// Start a new source generation on the next update, even when the wish is unchanged.
-pub fn Video::retry(self : Video) -> Int32 {
+pub fn Media::retry(self : Media) -> Int32 {
   let n = self.retries.peek() + 1
   self.retries.set(n)
+  self.sync_track()
   n
 }
 
 ///|
-priv struct VideoView {
+priv struct MediaSession {
   mut retried : Int32
-  api : Video
-  port : VideoPort
-  frame : @engine.StableId
-  picture : @engine.StableId
-  mut wish : VideoWish
+  api : Media
+  port : MediaPort
+  mut wish : MediaWish
   mut generation : Int32
-  mut player : VideoPlayer?
+  mut player : MediaPlayer?
   mut sent : (Bool, Double, Double)?
   mut pending : (Int32, Double)?
   mut issued : Int32
@@ -226,7 +227,7 @@ priv struct VideoView {
 }
 
 ///|
-fn VideoView::control(v : VideoView, play : Bool) -> Unit {
+fn MediaSession::control(v : MediaSession, play : Bool) -> Unit {
   guard v.player is Some(p) else { return }
   let w = v.wish
   let volume = if w.muted || !w.volume.is_finite() {
@@ -242,7 +243,7 @@ fn VideoView::control(v : VideoView, play : Bool) -> Unit {
 }
 
 ///|
-fn VideoView::suspend(v : VideoView) -> Unit {
+fn MediaSession::suspend(v : MediaSession) -> Unit {
   v.waiting = None
   if v.deadline is Some(_) && v.player is Some(p) {
     (p.changed)(-1) |> ignore
@@ -253,7 +254,7 @@ fn VideoView::suspend(v : VideoView) -> Unit {
 }
 
 ///|
-fn VideoView::close(v : VideoView) -> Unit {
+fn MediaSession::close(v : MediaSession) -> Unit {
   v.suspend()
   if v.player is Some(p) {
     v.player = None
@@ -265,7 +266,7 @@ fn VideoView::close(v : VideoView) -> Unit {
 }
 
 ///|
-fn VideoView::release(v : VideoView, host : SurfaceHost) -> Unit {
+fn MediaSession::release(v : MediaSession, host : SurfaceHost) -> Unit {
   if v.surface is Some(s) {
     @engine.SurfacePort::release(host.pixels, s)
     v.surface = None
@@ -273,14 +274,20 @@ fn VideoView::release(v : VideoView, host : SurfaceHost) -> Unit {
 }
 
 ///|
-fn VideoView::fail(v : VideoView, host : SurfaceHost, e : VideoError) -> Bool {
+fn MediaSession::fail(
+  v : MediaSession,
+  host : SurfaceHost?,
+  e : MediaError,
+) -> Bool {
   v.close()
-  v.release(host)
-  v.api.report.set_if_changed({ ..empty_video(), error: Some(e), })
+  if host is Some(h) {
+    v.release(h)
+  }
+  v.api.report.set_if_changed({ ..empty_media(), error: Some(e), })
 }
 
 ///|
-fn VideoView::lost(v : VideoView, h : SurfaceHost) -> Bool {
+fn MediaSession::lost(v : MediaSession, h : SurfaceHost) -> Bool {
   v.player is Some(_) &&
   (
     v.device != h.pixels.device_gen() ||
@@ -289,7 +296,7 @@ fn VideoView::lost(v : VideoView, h : SurfaceHost) -> Bool {
 }
 
 ///|
-fn VideoView::ready(v : VideoView, d : SceneDriver) -> Bool {
+fn MediaSession::ready(v : MediaSession, d : SceneDriver) -> Bool {
   if v.deadline is Some(due) && v.player is Some(p) {
     d.frame_ns >= due ||
     (p.changed)(((due - d.frame_ns + 999_999UL) / 1_000_000UL).to_int())
@@ -299,11 +306,15 @@ fn VideoView::ready(v : VideoView, d : SceneDriver) -> Bool {
 }
 
 ///|
-fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
+fn MediaSession::step(
+  v : MediaSession,
+  d : SceneDriver,
+  frame : @engine.StableId,
+) -> Bool {
   guard d.surface_host() is Some(h) &&
     !h.snapshot &&
     !d.paused() &&
-    d.scene.in_view(v.frame, d.vw, d.vh) else {
+    d.scene.in_view(frame, d.vw, d.vh) else {
     v.suspend()
     return false
   }
@@ -319,17 +330,33 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
       v.pending = Some((-2147483648, v.position))
     }
   }
+  guard (!v.wish.paused && !state.ended) || v.pending is Some(_) || v.owes else {
+    return false
+  }
+  guard d.takes_surfaces() else { return v.fail(Some(h), MissingDecoder) }
+  v.device = h.pixels.device_gen()
+  v.advance(d.frame_ns, h.video_context, Some(h), Some(d), recovering)
+}
+
+///|
+fn MediaSession::advance(
+  v : MediaSession,
+  now : UInt64,
+  app : Int64,
+  host : SurfaceHost?,
+  view : SceneDriver?,
+  recovering : Bool,
+) -> Bool {
+  let state = v.api.report.peek()
   let playing = !v.wish.paused && (!state.ended || v.pending is Some(_))
   guard playing || v.pending is Some(_) || v.owes else { return false }
-  v.last = Some(d.frame_ns)
-  guard d.takes_surfaces() else { return v.fail(h, MissingDecoder) }
+  v.last = Some(now)
   if v.player is None {
-    v.device = h.pixels.device_gen()
     guard v.port.base.resolve(v.wish.src) is Some(src) else {
-      return v.fail(h, LoadFailed)
+      return v.fail(host, LoadFailed)
     }
-    v.player = (v.port.open)(h.video_context, src, v.generation)
-    if recovering && v.player is None {
+    v.player = (v.port.open)(app, src, v.generation)
+    if recovering && v.player is None && view is Some(d) {
       // Win32 replaces the lost device on submit. Give it that one submit.
       v.active = true
       d.scene.mark_dirty(@engine.dirty_paint)
@@ -341,7 +368,7 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
       })
     }
   }
-  guard v.player is Some(p) else { return v.fail(h, MissingDecoder) }
+  guard v.player is Some(p) else { return v.fail(host, MissingDecoder) }
   v.owes = true
   v.active = true
   v.control(playing && v.pending is None)
@@ -352,13 +379,13 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
     (p.seek)(n, if state.duration > 0.0 { t.min(state.duration) } else { t })
   }
   // Other pictures can make the window draw while this player is asleep.
-  if !playing && !v.ready(d) {
+  if !playing && view is Some(d) && !v.ready(d) {
     return false
   }
   let tick = (p.sample)()
   guard tick.generation == v.generation else { return false }
   if tick.error is Some(e) {
-    return v.fail(h, e)
+    return v.fail(host, e)
   }
   let awaiting = v.pending is Some((n, _)) && tick.completed != n
   let fresh = tick.picture is New
@@ -377,10 +404,10 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
       ((tick.width > 0 && state.width == 0) || tick.time <= state.time)
     ) {
     let stage = if tick.duration > 0.0 { 1 } else { 0 }
-    if v.waiting is Some((since, old)) && old >= stage && d.frame_ns >= since {
-      if d.frame_ns - since >= limit {
+    if v.waiting is Some((since, old)) && old >= stage && now >= since {
+      if now - since >= limit {
         return v.fail(
-          h,
+          host,
           if tick.network_wait {
             Network
           } else {
@@ -389,7 +416,7 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
         )
       }
     } else {
-      v.waiting = Some((d.frame_ns, stage))
+      v.waiting = Some((now, stage))
     }
   } else {
     v.waiting = None
@@ -402,24 +429,26 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
   }
   v.position = tick.time
   let size = (tick.width, tick.height)
-  if tick.picture is NoPicture {
-    v.release(h)
-  }
-  if fresh {
-    guard size.0 > 0 && size.1 > 0 && h.fits(size) else {
-      return v.fail(h, UnsupportedFormat)
-    }
-    if v.surface is Some(s) &&
-      @engine.SurfacePort::size_px(h.pixels, s) != Some(size) {
+  if host is Some(h) && view is Some(d) {
+    if tick.picture is NoPicture {
       v.release(h)
     }
-    if v.surface is None {
-      v.surface = h.pixels.create(size.0, size.1)
+    if fresh {
+      guard size.0 > 0 && size.1 > 0 && h.fits(size) else {
+        return v.fail(host, UnsupportedFormat)
+      }
+      if v.surface is Some(s) &&
+        @engine.SurfacePort::size_px(h.pixels, s) != Some(size) {
+        v.release(h)
+      }
+      if v.surface is None {
+        v.surface = h.pixels.create(size.0, size.1)
+      }
+      guard v.surface is Some(s) else { return v.fail(host, MissingDecoder) }
+      // A full ring keeps the pending seek and the last pause frame alive.
+      guard (p.place)(s) else { return false }
+      d.scene.mark_dirty(@engine.dirty_paint)
     }
-    guard v.surface is Some(s) else { return v.fail(h, MissingDecoder) }
-    // A full ring keeps the pending seek and the last pause frame alive.
-    guard (p.place)(s) else { return false }
-    d.scene.mark_dirty(@engine.dirty_paint)
   }
   let sought = v.pending is Some(_)
   v.pending = None
@@ -429,9 +458,9 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
     sought ||
     !playing ||
     state.width == 0 ||
-    d.frame_ns >= v.progress
+    now >= v.progress
   if update {
-    v.progress = d.frame_ns + 250_000_000UL
+    v.progress = now + 250_000_000UL
   }
   let ends = state.ends + (if at_end && !v.at_end { 1 } else { 0 })
   v.at_end = at_end
@@ -480,25 +509,21 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
 }
 
 ///|
-pub fn SceneDriver::bind_video(
-  self : SceneDriver,
-  node : NodeHandle,
-  frame : NodeHandle,
-  port : VideoPort,
-  read : () -> VideoWish,
-) -> Video {
-  let sc = node.scope()
-  let api : Video = {
-    report: sc.signal(empty_video()),
+pub fn Media::new(sc : Scope) -> Media {
+  {
+    report: sc.signal(empty_media()),
     request: sc.signal((0, 0.0)),
     retries: sc.signal(0),
+    sync: None,
   }
-  let v : VideoView = {
+}
+
+///|
+fn MediaSession::new(api : Media, port : MediaPort) -> MediaSession {
+  {
     api,
     port,
-    frame: frame.id(),
-    picture: node.id(),
-    wish: VideoWish::new(""),
+    wish: MediaWish::new(""),
     generation: 0,
     player: None,
     sent: None,
@@ -517,12 +542,54 @@ pub fn SceneDriver::bind_video(
     deadline: None,
     at_end: false,
   }
+}
+
+///|
+fn MediaSession::change(
+  v : MediaSession,
+  w : MediaWish,
+  host : SurfaceHost?,
+) -> Unit {
+  let req = v.api.request.get()
+  let retry = v.api.retries.get()
+  if v.generation == 0 || v.wish.src != w.src || v.retried != retry {
+    v.retried = retry
+    v.position = 0.0
+    v.close()
+    if host is Some(h) {
+      v.release(h)
+    }
+    v.at_end = false
+    v.generation += 1
+    v.pending = None
+    v.api.report.set_if_changed(empty_media()) |> ignore
+  }
+  if req.0 != v.observed {
+    v.observed = req.0
+    v.pending = Some(req)
+  }
+  v.wish = w
+  v.last = None
+}
+
+///|
+pub fn SceneDriver::bind_video(
+  self : SceneDriver,
+  node : NodeHandle,
+  frame : NodeHandle,
+  port : MediaPort,
+  read : () -> MediaWish,
+) -> Media {
+  let sc = node.scope()
+  let frame = frame.id()
+  let api = Media::new(sc)
+  let v = MediaSession::new(api, port)
   let board = self.picture_board()
   let work : PictureWork = {
     desk: None,
     suspend: () => v.suspend(),
     ready: d => v.ready(d),
-    settle: d => v.step(d),
+    settle: d => v.step(d, frame),
     pending: _ => false,
     work: _ => (),
     close: () => v.close(),
@@ -530,26 +597,7 @@ pub fn SceneDriver::bind_video(
   board.works.push(work)
   sc.effect(() => {
     let w = read()
-    let req = api.request.get()
-    let retry = api.retries.get()
-    if v.generation == 0 || v.wish.src != w.src || v.retried != retry {
-      v.retried = retry
-      v.position = 0.0
-      v.close()
-      if board.host is Some(h) {
-        v.release(h)
-      }
-      v.at_end = false
-      v.generation += 1
-      v.pending = None
-      api.report.set_if_changed(empty_video()) |> ignore
-    }
-    if req.0 != v.observed {
-      v.observed = req.0
-      v.pending = Some(req)
-    }
-    v.wish = w
-    v.last = None
+    v.change(w, board.host)
     self.scene.mark_dirty(@engine.dirty_paint)
   })
   sc.on_cleanup(() => {
@@ -560,8 +608,8 @@ pub fn SceneDriver::bind_video(
   })
   self.add_picture(
     sc,
-    v.picture,
-    wants=(d, h, _) => v.lost(h) && d.scene.in_view(v.frame, d.vw, d.vh),
+    node.id(),
+    wants=(d, h, _) => v.lost(h) && d.scene.in_view(frame, d.vw, d.vh),
     paint=(_, _, _, _) => v.surface,
     drop=h => v.release(h),
     left_ns=(d, _, _) => v.deadline.map(due => d.frame_ns_until(due)),

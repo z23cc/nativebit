@@ -572,14 +572,7 @@ pub fn Path::contains(
 ) -> Bool {
   let mut w = 0
   for c in p.flatten(tolerance) {
-    let mut a = c.points[c.points.length() - 1]
-    for b in c.points {
-      if (a.y > y) != (b.y > y) &&
-        x < a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y) {
-        w += if b.y > a.y { 1 } else { -1 }
-      }
-      a = b
-    }
+    w += crossings(c.points, None, x, y)
   }
   match rule {
     NonZero => w != 0
@@ -630,4 +623,24 @@ pub fn Path::clear(p : Path) -> Unit {
   p.commands.clear()
   p.start = pt(0, 0)
   p.current = p.start
+}
+
+///|
+/// A partial contour starts at its previous vertex instead of closing itself.
+fn crossings(
+  points : Array[Point],
+  from : Point?,
+  x : Double,
+  y : Double,
+) -> Int32 {
+  guard points.last() is Some(last) else { return 0 }
+  let mut a = from.unwrap_or(last)
+  let mut w = 0
+  for b in points {
+    if (a.y > y) != (b.y > y) && x < a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y) {
+      w += if b.y > a.y { 1 } else { -1 }
+    }
+    a = b
+  }
+  w
 }

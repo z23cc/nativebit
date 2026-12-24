@@ -120,7 +120,7 @@
 | Progress | 有 | `progress` 和 `progress_circle` 用 `indeterminate` 切换未知进度，此时读屏不报百分比。圆环可加居中文字。`spinner` 无名称时仅作装饰。传入 `motion` 才播放动画，减少动态效果时静止 |
 | Plot、Charts | 有 | [图表](charts.md)支持组合图形、双轴、键盘、提示和受控图例，见目录第 302 页 |
 | Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF、SVG，按需解码、按预算缓存。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md)。按网址加载要应用自己接下载和缓存 |
-| Canvas | 部分 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 用点，数据变化时重画。不能在画布上写字和量字，描边不能做命中测试，离屏位图不能导出为 PNG |
+| Canvas | 有 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 按点绘制。支持[文字测量与绘制、描边命中测试](vector.md#画布文字)，文字需要宿主提供轮廓 |
 | SVG、Path | 有 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，见[矢量绘制](vector.md)。SVG 支持样式表、遮罩、图案、标记、混合和常用滤镜，文字用系统字体的轮廓，Web 上要[另外启用](images.md#web-上的-svg-文字)。`Ui::image` 启用后可以直接打开 SVG，见[图片与画布](images.md#svg)和目录第 307 页。`graphics.svg` 跟随主题和布局 |
 | Gradient、Pattern | 有 | `Ui::gradient`、`Ui::stripes` 给任意方块画线性、径向、锥形渐变或斜线，也能画在文字和边框上，可移动，见[渐变与图案背景](box-fill.md)和目录第 306 页。`Ui::soft_picture` 画多点融色和云雾，`Ui::tiled` 重复位图，自带细颗粒。普通方块没有混合模式和滤镜 |
 | Backdrop blur | 有 | `PaintStyle.backdrop_blur_pt` 模糊面板身后的内容，见[背景模糊](box-fill.md#背景模糊)和目录第 306 页。只模糊本窗口的内容，压在宿主视图上时显示纯色，还没有窗口级的系统材质 |
@@ -174,7 +174,7 @@ moon run --target native apps/catalog_mac
 | 关键帧与布局动画 | 未排期 | 只有弹簧。没有关键帧和缓动曲线，尺寸和位置变化直接跳变 |
 | 共享元素动画 | 未排期 | 同一元素不能从一页飞到另一页 |
 | 应用字体 | 未排期 | 不能装入字体文件，也不能开字体特性和可变轴 |
-| 画布文字 | 未排期 | 画布不能写字和量字，图表标签要另叠文字节点 |
+| 画布文字 | 有 | [`text_cache` 和 `Canvas::text`](vector.md#画布文字) 量字、写字和描边文字，可随画布旋转。彩色表情不支持 |
 | 多语言 | 未排期 | 不能按键查译文，不能运行时切换语言 |
 | 本地数字与日期格式 | 未排期 | 数字、日期和时间的本地写法要应用自己拼 |
 | 从右到左布局 | 未排期 | 行、菜单和文字不镜像 |
@@ -192,7 +192,7 @@ moon run --target native apps/catalog_mac
 | 网络进度与取消 | 部分 | 请求只能等完成。看不到字节进度，不能按时限取消单个请求 |
 | 容器宽度响应 | 有 | `driver.watch_layout(panel)` 读取自身宽度并调整内部布局，见[分栏布局](headless.md#分栏布局) |
 | 独立动画值 | 部分 | 弹簧绑在节点上。不能持有一个动画值绑到多处 |
-| 离屏导出 PNG | 部分 | 能画到位图。没有把位图变成 PNG 字节的接口 |
+| 离屏导出 PNG | 有 | [`Bitmap::png()`](vector.md#从路径画到位图) 返回非预乘 RGBA 的 PNG 字节，使用未压缩的 DEFLATE 块 |
 | 测试标识与帧预算 | 部分 | 测试只能绑数字键，不能按名称找节点。帧耗时能读到，没有超限即失败的断言 |
 | 保存时重启 | 部分 | 保存后从头重启进程，不保留状态换入新代码 |
 

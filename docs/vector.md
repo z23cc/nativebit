@@ -20,6 +20,21 @@ canvas.fill(path, Solid(@nb.Color::rgb(32, 96, 224)))
 - 渐变色标按偏移递增传入，颜色在预乘空间插值。径向渐变指定圆心、半径和焦点。`Paint::gradient(gradient, rect)` 按 CSS 的规则把 `@nb.Gradient` 铺满一个矩形，同一个值也能直接作[方块背景](box-fill.md)。位图图案的矩阵把图像像素映射到用户坐标。用 `StrokeStyle::new(width, cap~, join~, dash~)` 配置描边。虚线按实段、空段交替，奇数项重复一次。单个子路径的周期小于 0.25 个设备像素或拆分超过 65536 步时改画实线。
 - `save` 和 `restore` 成对保护变换、裁剪和透明度。画布复用覆盖率、裁剪缓冲，最多缓存 8 个小型 SVG 描边的覆盖率数据，SVG 的图层按内容包围盒临时分配并在合成后释放。`clear` 清空整张位图并重置脏区。`dirty_rect()` 返回随后绘制涉及的设备像素包围盒，空时返回 None。
 - `bitmap.bytes` 为从上到下、逐行排列的预乘 BGRA8，可与 `width_px`、`height_px`、`stride` 一起传入桌面宿主的 `upload_bgra8`。每行字节数是宽度的四倍。`Bitmap::new(width, height)` 与 `Bitmap::from_bytes(width, height, bytes)` 拒绝负尺寸、单边超过 16384 像素或总计超过 16777216 像素的请求，抛出 `BitmapError::InvalidSize`。后者共享传入的数组，长度必须恰为 `width * height * 4`，否则抛出 `InvalidBuffer`。
+- `path.contains_stroke(x, y, style)` 在路径坐标中按倍率 1 判断点是否落在描边内，与绘制共用端帽、连接和虚线轮廓。画布有变换时，先把点逆变换到路径坐标。
+- `bitmap.png()` 返回 PNG 字节，按行把预乘 BGRA 转成非预乘 RGBA，原位图不变。宽或高为零返回空字节串。使用未压缩的 DEFLATE 块，1000 × 1000 像素占 4,001,373 字节。
+
+## 画布文字
+
+在绘制回调外创建一次 `let labels = @graphics.text_cache(ui.driver)`。独立画布或测试用 `@vector.TextCache::new(glyphs=…)`，传入与 [SVG 文字](#文字) 相同的轮廓函数。下面的代码可抛出 `TextError`。
+
+```moonbit
+let label = labels.measure("周一", size=12, family="system-ui", weight=600)
+canvas.text(label, 80, 32, Solid(@nb.Color::rgb(32, 96, 160)), anchor=Middle)
+```
+
+`measure` 只排版，返回的 `width`、`ascent`、`descent` 以逻辑单位计。相同文字和字体参数命中缓存时不再请求宿主。可传 `italic=true` 或 `rtl=true`，混排顺序由宿主决定。纵坐标是基线，横坐标默认对齐行首 `Start`，也可取 `Middle` 或 `End`。可用任意 `Paint`，传 `stroke=…` 时只画描边。
+
+空串尺寸为零。缺轮廓返回 `NoOutlines`，遇到彩色字形整行返回 `ColorGlyph`。换行、字号不在 (0, 1000000) 或字重不在 1 至 1000 时返回 `InvalidText`。
 
 ## 渐变精度
 

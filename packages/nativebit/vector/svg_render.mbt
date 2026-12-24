@@ -513,7 +513,11 @@ fn SvgJob::stroke(
     guard host.invert() is Some(inv) else { return }
     let place = inv.multiply(v.matrix)
     c.state = { matrix: host, opacity, clip: v.clip, }
-    draw(Trace::stroke(c, p, line, place~), paint.under(place), host)
+    draw(
+      Trace::stroke(c.state.matrix.size(), p, line, place~),
+      paint.under(place),
+      host,
+    )
     return
   }
   c.state = { matrix: v.matrix, opacity, clip: v.clip, }
@@ -533,6 +537,6 @@ fn SvgJob::stroke(
     )
     j.shape_rows(c, s, s.top)
   } else {
-    draw(Trace::stroke(c, p, line), paint, v.matrix)
+    draw(Trace::stroke(c.state.matrix.size(), p, line), paint, v.matrix)
   }
 }

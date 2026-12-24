@@ -117,3 +117,44 @@ test "SVG currentColor follows the palette without changing the source" {
     )
   }
 }
+
+///|
+test "a drawing finds late host outlines and reuses the label at another position" {
+  let (ui, root, port) = drawing_window()
+  let labels = @graphics.text_cache(ui.driver)
+  assert_true(
+    (Ok(labels.measure("a", size=10)) catch { e => Err(e) })
+    is Err(@vector.NoOutlines),
+  )
+  let mut calls = 0
+  ui.driver.set_surface_host(
+    Some(
+      @signal.SurfaceHost::new(port, outlines=(_, _, _, _) => {
+        calls += 1
+        [
+          10, 8, 2, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 5, 0, 0, 0, 1, 5, 0, 1, 5, -5,
+          1, 0, -5, 4, 0, 0,
+        ]
+      }),
+    ),
+  )
+  let x = root.scope().signal(1.0)
+  let node = @graphics.drawing(
+    ui,
+    root.scope(),
+    root,
+    (c, _, _) => {
+      let label = labels.measure("a", size=10) catch { _ => return }
+      c.text(label, x.get(), 10, Solid(@nb.Color::rgb(0, 0, 0)))
+    },
+    alt="a",
+    layout=@engine.LayoutStyle::default().with_w(Pt(40)).with_h(Pt(20)),
+  )
+  let surface = () => ui.driver.scene().node_surface(node.id()).unwrap().surface
+  draw_frame(ui)
+  assert_eq(port.pixel(surface(), 2, 8).unwrap().3, b'\xff')
+  x.set(20)
+  draw_frame(ui)
+  assert_eq(port.pixel(surface(), 21, 8).unwrap().3, b'\xff')
+  assert_eq(calls, 1)
+}

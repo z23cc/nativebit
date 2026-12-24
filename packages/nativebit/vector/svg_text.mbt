@@ -102,6 +102,7 @@ fn GlyphRun::outline(g : GlyphRun, p : Path, m : Affine) -> Unit {
   }
   for _ in 0..<g.next().to_int() {
     if g.i >= g.data.length() {
+      g.i += 1
       break
     }
     match g.next().to_int() {
@@ -824,7 +825,6 @@ fn Placer::line(p : Placer, line : TextLine, from : Int32, end : Int32) -> Bool 
     p.x + (x + space + moves[i - from].0) * p.stretch
   }
   let mut part : TextPart? = None
-  let mut colored = false
   let mut cluster = -1
   // The letter of the cluster, and where the host put that.
   let mut now = from
@@ -838,14 +838,7 @@ fn Placer::line(p : Placer, line : TextLine, from : Int32, end : Int32) -> Bool 
       space += p.letters[now].spacing() + p.gap
     }
   }
-  for _ in 0..<data.next().to_int() {
-    if data.i >= data.data.length() {
-      break
-    }
-    let at = data.next().to_int()
-    let x = data.next()
-    let y = data.next()
-    colored = data.next() != 0 || colored
+  let colored = data.paths((at, x, y) => {
     if at != cluster {
       close(x)
       cluster = at
@@ -864,15 +857,15 @@ fn Placer::line(p : Placer, line : TextLine, from : Int32, end : Int32) -> Bool 
         })
       }
     }
-    guard part is Some(t) else { continue }
+    guard part is Some(t) else { return None }
     let turn = p.letters[now].turn.unwrap_or(0) * @math.PI / 180
     let base = p.y + moves[now - from].1 + t.style.drop(t.metrics)
     let matrix = Affine::translate(place(now, origin), base)
       .multiply(Affine::scale(p.stretch, 1))
       .multiply(Affine::rotate(turn))
       .multiply(Affine::translate(x - origin, y))
-    data.outline(t.shape, matrix)
-  }
+    Some((t.shape, matrix))
+  })
   close(width)
   if part is Some(t) {
     p.finish(t)
@@ -990,4 +983,29 @@ fn font_parts(s : String) -> Array[(String, String)] {
     }
   }
   out
+}
+
+///|
+/// Decode host glyphs once in visual order. SVG can position each cluster separately.
+fn GlyphRun::paths(
+  data : GlyphRun,
+  place : (Int32, Double, Double) -> (Path, Affine)?,
+) -> Bool {
+  let mut colored = false
+  for _ in 0..<data.next().to_int() {
+    if data.i >= data.data.length() {
+      data.i += 1
+      break
+    }
+    let at = data.next().to_int()
+    let x = data.next()
+    let y = data.next()
+    colored = data.next() != 0 || colored
+    if place(at, x, y) is Some((path, matrix)) {
+      data.outline(path, matrix)
+    } else {
+      data.outline(Path::new(), Affine::identity())
+    }
+  }
+  colored
 }

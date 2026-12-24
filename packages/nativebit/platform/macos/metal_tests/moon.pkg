@@ -6,6 +6,7 @@ import {
   "z23cc/nativebit/effect/samples",
   "z23cc/nativebit/host",
   "z23cc/nativebit/signal",
+  "z23cc/nativebit/vector",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal_host",
   "z23cc/nativebit/engine",

@@ -646,7 +646,7 @@ fn Canvas::stroke_shape(
 
 ///|
 fn Canvas::add_stroke(c : Canvas, p : Path, style : StrokeStyle) -> Unit {
-  let t = Trace::stroke(c, p, style)
+  let t = Trace::stroke(c.state.matrix.size(), p, style)
   while t.next(c) {
 
   }
@@ -697,12 +697,11 @@ fn Trace::fill(c : Canvas, p : Path) -> Trace {
 ///|
 /// `place` moves the path first.
 fn Trace::stroke(
-  c : Canvas,
+  scale : Double,
   p : Path,
   style : StrokeStyle,
   place? : Affine,
 ) -> Trace {
-  let scale = c.state.matrix.size()
   let style = { ..style, width: safe(style.width), }
   let reader = RunReader::new(
     if style.width > 0 {
@@ -752,16 +751,16 @@ fn Trace::next(t : Trace, c : Canvas) -> Bool {
       }
       c.spend(f.cost)
     }
-    Stroke(s) => s.next(t, c)
+    Stroke(s) => s.next(t) is Some(cost) && c.spend(cost)
   }
 }
 
 ///|
-fn Stroker::next(s : Stroker, t : Trace, c : Canvas) -> Bool {
+fn Stroker::next(s : Stroker, t : Trace) -> Int32? {
   let { style, scale, .. } = s
   if s.at < s.runs.length() {
     s.outline(t)
-    return c.spend(16 * t.points.length() + 32)
+    return Some(16 * t.points.length() + 32)
   }
   if s.dasher is Some(d) {
     if d.next() is Some(runs) {
@@ -770,18 +769,18 @@ fn Stroker::next(s : Stroker, t : Trace, c : Canvas) -> Bool {
       s.at = 0
     }
     // A cut goes back and forth to find its place.
-    return c.spend(32 * Piece)
+    return Some(32 * Piece)
   }
   if s.reader.is_done() {
-    return false
+    return None
   }
-  guard s.reader.next() is Some(run) else { return c.spend(s.reader.cost) }
+  guard s.reader.next() is Some(run) else { return Some(s.reader.cost) }
   if run.drawn {
     s.dasher = Dasher::new(run, style, scale)
     s.runs = if s.dasher is None { [run] } else { [] }
     s.at = 0
   }
-  c.spend(s.reader.cost)
+  Some(s.reader.cost)
 }
 
 ///|
@@ -839,4 +838,26 @@ fn Stroker::outline(s : Stroker, t : Trace) -> Unit {
     }
   }
   t.points = points
+}
+
+///|
+/// Hit-test the same nonzero outline as a stroke in path coordinates at scale 1.
+pub fn Path::contains_stroke(
+  p : Path,
+  x : Double,
+  y : Double,
+  style : StrokeStyle,
+) -> Bool {
+  guard x.is_finite() && y.is_finite() else { return false }
+  let t = Trace::stroke(1, p, style)
+  guard t.source is Stroke(s) else { return false }
+  let mut w = 0
+  while s.next(t) is Some(_) {
+    if !t.points.is_empty() {
+      w += crossings(t.points, t.from, x, y)
+      t.points = []
+      t.from = None
+    }
+  }
+  w != 0
 }

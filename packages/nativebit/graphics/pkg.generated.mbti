@@ -18,6 +18,8 @@ pub fn read_svg(@signal.SceneDriver, String) -> @vector.Svg raise @vector.SvgErr
 
 pub fn svg(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> @vector.Svg, color? : () -> @nativebit.Color, alt~ : String, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 
+pub fn text_cache(@signal.SceneDriver) -> @vector.TextCache
+
 // Errors
 
 // Types and methods

@@ -241,6 +241,8 @@ ui.canvas(
 
 自己会动的画布用 `ui.driver.bind_canvas(node, draw, loop_ms=…)`，在 `draw` 里读 `size.phase()`，它在一轮里从 0 走到 1。每秒最多重画 30 次，节点在画面上看不到或减少动态效果时不重画。`moves=() => …` 返回 `false` 时停在起点，适合每个相位都画得一样的时候。`draw` 返回自己的缓冲区、大小与节点无关时传入 `own_size=true`，边长上限就只看这块缓冲区，不看节点大小。现成的融色和云雾见[柔和的图](box-fill.md#柔和的图)。
 
+用 `@graphics.drawing` 按点绘制时，`@graphics.text_cache(ui.driver)` 提供[文字测量和绘制](vector.md#画布文字)。Web 端要接入与 [SVG 文字](#web-上的-svg-文字)相同的轮廓函数。要保存画面，在回调内调用 `canvas.bitmap.png()`，只保留返回的字节。
+
 ## 只更新一部分像素
 
 绘制函数每次提交整块画布。需要局部更新时直接使用像素端口，例如视频或终端画面。

@@ -67,6 +67,61 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       |> ignore
     },
   )
+  d.section(sc, page, "Daily orders", "Canvas · weekday labels rotated 45°", body => {
+    let labels = @graphics.text_cache(ui.driver)
+    let week = [
+      "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+    ]
+    @graphics.drawing(
+      ui,
+      sc,
+      body,
+      (canvas, w, h) => {
+        let palette = ui.palette.get()
+        let step = (w - 38) / 7
+        let width = (step * 0.65).min(54)
+        let base = h - 66
+        for i, n in orders {
+          let x = 38.0 + (i.to_double() + 0.5) * step
+          let height = n * 2
+          let bar = @vector.Path::new()
+          bar.round_rect(
+            { x: x - width / 2, y: base - height, w: width, h: height, },
+            5,
+            5,
+            1,
+            1,
+          )
+          canvas.fill(
+            bar,
+            Solid(@charts.categorical(if n == 37 { 2 } else { 0 }, dark=dark())),
+          )
+          let value = labels.measure(integer(n), size=12, weight=600) catch {
+            _ => continue
+          }
+          canvas.text(
+            value,
+            x,
+            base - height - 6,
+            Solid(palette.text_primary),
+            anchor=Middle,
+          )
+          let name = labels.measure(week[i], size=12) catch { _ => continue }
+          canvas.save()
+          canvas.transform(
+            @vector.Affine::translate(x + 3, base + 14).multiply(
+              @vector.Affine::rotate(-0.7853981634),
+            ),
+          )
+          canvas.text(name, 0, 0, Solid(palette.text_primary), anchor=End)
+          canvas.restore()
+        }
+      },
+      alt="Orders from Monday through Sunday: 18, 24, 21, 35, 31, 28, 37",
+      layout=@engine.LayoutStyle::default().with_h(Pt(164)),
+    )
+    |> ignore
+  })
   d.section(sc, page, "Order mix", "Stacked bars · online and in store", body => {
     @charts.chart(
       ui,

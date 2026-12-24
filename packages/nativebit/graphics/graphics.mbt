@@ -84,3 +84,14 @@ pub fn svg(
     layout~,
   )
 }
+
+///|
+/// Create once for the drawing. The host can be installed after the view is built.
+pub fn text_cache(driver : @signal.SceneDriver) -> @vector.TextCache {
+  @vector.TextCache::new(epoch=() => driver.scene().font_epoch(), glyphs=q => {
+    match driver.surface_host().bind(h => h.outlines()) {
+      Some(o) => glyphs_of(o, () => ())(q)
+      None => []
+    }
+  })
+}

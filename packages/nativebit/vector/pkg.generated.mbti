@@ -19,6 +19,12 @@ pub suberror SvgError {
   Limit(Int32, String)
 }
 
+pub suberror TextError {
+  NoOutlines
+  ColorGlyph
+  InvalidText
+}
+
 // Types and methods
 pub(all) struct Affine {
   a : Double
@@ -46,6 +52,7 @@ pub struct Bitmap {
 pub fn Bitmap::fit_size(Int32, Int32) -> (Int32, Int32)
 pub fn Bitmap::from_bytes(Int32, Int32, FixedArray[Byte]) -> Self raise BitmapError
 pub fn Bitmap::new(Int32, Int32) -> Self raise BitmapError
+pub fn Bitmap::png(Self) -> Bytes
 
 pub struct Canvas {
   bitmap : Bitmap
@@ -61,6 +68,7 @@ pub fn Canvas::restore(Self) -> Unit
 pub fn Canvas::save(Self) -> Unit
 pub fn Canvas::set_opacity(Self, Double) -> Unit
 pub fn Canvas::stroke(Self, Path, Paint, StrokeStyle) -> Unit
+pub fn Canvas::text(Self, TextLabel, Double, Double, Paint, anchor? : TextAnchor, stroke? : StrokeStyle) -> Unit
 pub fn Canvas::transform(Self, Affine) -> Unit
 
 pub(all) enum Cap {
@@ -124,6 +132,7 @@ pub fn Path::circle(Self, Double, Double, Double) -> Unit
 pub fn Path::clear(Self) -> Unit
 pub fn Path::close(Self) -> Unit
 pub fn Path::contains(Self, Double, Double, FillRule, tolerance? : Double) -> Bool
+pub fn Path::contains_stroke(Self, Double, Double, StrokeStyle) -> Bool
 pub fn Path::cubic_to(Self, Double, Double, Double, Double, Double, Double) -> Unit
 pub fn Path::ellipse(Self, Double, Double, Double, Double) -> Unit
 pub fn Path::flatten(Self, Double) -> Array[Contour]
@@ -179,6 +188,23 @@ pub struct SvgPicture {
   // private fields
 }
 pub fn SvgPicture::set(Self, Bitmap, size? : (Int32, Int32)) -> Unit
+
+pub(all) enum TextAnchor {
+  Start
+  Middle
+  End
+}
+
+type TextCache
+pub fn TextCache::measure(Self, String, size~ : Double, family? : String, weight? : Int32, italic? : Bool, rtl? : Bool) -> TextLabel raise TextError
+pub fn TextCache::new(glyphs? : (FontQuery) -> FixedArray[Double], epoch? : () -> UInt32) -> Self
+
+pub struct TextLabel {
+  width : Double
+  ascent : Double
+  descent : Double
+  // private fields
+}
 
 pub(all) struct VectorRect {
   x : Double

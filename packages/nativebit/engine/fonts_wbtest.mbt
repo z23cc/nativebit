@@ -1,0 +1,81 @@
+///|
+/// Minimal bounded table directory for the simulated host.
+fn fixture_face(weight~ : Int32 = 400) -> FontFace {
+  let b : FixedArray[Byte] = FixedArray::make(128, 0)
+  b[1] = 1
+  b[5] = 3
+  for i, tag in [b"head", b"maxp", b"cmap"] {
+    let at = 12 + 16 * i
+    b.blit_from_bytes(at, tag, 0, 4)
+    b[at + 11] = [60, 116, 124][i].to_byte()
+    b[at + 15] = [54, 6, 4][i].to_byte()
+  }
+  FontFace::new(Bytes::from_array(b[:]), weight~)
+}
+
+///|
+test "a batch publishes once before callbacks, and duplicates share a slot and a host load" {
+  let shaper = DeterministicMetricsShaper::new()
+  let book = FontBook::deterministic(shaper)
+  let initial = shaper.current_font_epoch()
+  let seen = []
+  let family = [fixture_face(), fixture_face(weight=700)]
+  let done = r => seen.push((r, shaper.current_font_epoch()))
+  book.register(family, done~)
+  book.register(family, done~)
+  book.register([fixture_face()], done~)
+  family.clear()
+  assert_true(book.ready() && seen.is_empty())
+  assert_true(book.flush())
+  assert_eq(seen.length(), 3)
+  assert_eq(seen[0], (Ok(App({ slot: 1U, })), initial + 1U))
+  assert_eq(seen[1], seen[0])
+  assert_eq(seen[2], (Ok(App({ slot: 2U, })), initial + 1U))
+  book.register([fixture_face()], done~)
+  assert_eq(seen[3], seen[2])
+  assert_false(book.flush())
+}
+
+///|
+test "rejected fonts never publish or spend a slot, pending requests share the failure" {
+  let mut calls = 0
+  let results = []
+  let done = r => results.push(r)
+  let book = FontBook::new(
+    prepare=(_, _, finish) => {
+      calls += 1
+      finish(Err(InvalidFont))
+    },
+    publish=() => abort("published"),
+  )
+  for
+    b in [
+      b"",
+      b"ABCD",
+      b"\x00\x01\x00\x00",
+      fixture_face().bytes[:122].to_owned(),
+    ] {
+    book.register([fixture_face(), FontFace::new(b, weight=700)], done~)
+    assert_eq(results.pop(), Some(Err(InvalidFont)))
+  }
+  for b in [b"wOFF", b"wOF2", b"ttcf"] {
+    book.register([FontFace::new(b)], done~)
+    assert_eq(results.pop(), Some(Err(UnsupportedFormat)))
+  }
+  for batch in [[], [fixture_face(weight=0)], [fixture_face(), fixture_face()]] {
+    book.register(batch, done~)
+    assert_eq(results.pop(), Some(Err(InvalidFace)))
+  }
+  book.register(Array::make(33, fixture_face()), done~)
+  assert_eq(results.pop(), Some(Err(FontLimit)))
+  assert_eq(calls, 0)
+  for _ in 0..<40 {
+    book.register([fixture_face()], done~)
+    book.register([fixture_face()], done~)
+    assert_false(book.flush())
+    assert_eq(results.pop(), Some(Err(InvalidFont)))
+    assert_eq(results.pop(), Some(Err(InvalidFont)))
+  }
+  assert_eq(calls, 40)
+  assert_eq((book.bytes, book.count), (0, 0))
+}

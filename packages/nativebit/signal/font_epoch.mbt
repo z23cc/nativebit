@@ -29,3 +29,48 @@ fn SceneDriver::layout_for_input(
   self.run_layout(shaper)
   !self.epoch_moved(shaper, before)
 }
+
+///|
+/// Shared across the windows of one application.
+struct FontHost {
+  book : @engine.FontBook
+  drivers : Array[SceneDriver]
+}
+
+///|
+pub fn FontHost::new(book : @engine.FontBook) -> FontHost {
+  { book, drivers: [], }
+}
+
+///|
+/// Keep Ui while loading or on failure. Successful callbacks run before layout.
+pub fn SceneDriver::register_font(
+  self : SceneDriver,
+  faces : Array[@engine.FontFace],
+  done~ : (@engine.FontResult) -> Unit,
+) -> Unit {
+  guard self.surface_host() is Some(h) && h.fonts is Some(f) else {
+    return done(Err(Unavailable))
+  }
+  f.book.register(faces, done~)
+}
+
+///|
+pub fn SceneDriver::fonts_ready(self : SceneDriver) -> Bool {
+  self.surface_host() is Some(h) &&
+  h.fonts is Some(f) &&
+  f.book.ready() &&
+  !f.drivers.any(d => d.ime_model() is Some(m) && m.marked_len > 0)
+}
+
+///|
+pub fn SceneDriver::publish_fonts(self : SceneDriver) -> Unit {
+  if self.fonts_ready() &&
+    self.surface_host() is Some(h) &&
+    h.fonts is Some(f) &&
+    f.book.flush() {
+    for d in f.drivers {
+      d.scene.mark_dirty(@engine.dirty_layout | @engine.dirty_paint)
+    }
+  }
+}

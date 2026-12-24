@@ -918,6 +918,7 @@ fn SignalHost::needs_frame_at(self : SignalHost, now : UInt64) -> Bool {
   !(self.host.state() is Loaded && self.mount_error != 0) &&
   (
     self.window_dirty ||
+    self.host.driver().fonts_ready() ||
     !self.pending.is_empty() ||
     (
       !self.refused &&
@@ -1353,6 +1354,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   if error == 0 && drained < 0 {
     error = drained
   }
+  self.host.driver().publish_fonts()
   self.sync_ime_model()
   self.host.driver().set_frame_time_ns(self.window.now_ns())
   let gen_before = self.window.metrics_gen()

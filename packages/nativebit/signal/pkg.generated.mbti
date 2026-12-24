@@ -243,6 +243,9 @@ pub(all) struct DragPress {
 type ExtPart
 pub fn ExtPart::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, finish_layout? : (&@engine.TextLayoutPort) -> Unit, needs_frame? : () -> Bool, on_submit? : (@engine.SubmitResult) -> Unit, teardown? : () -> Unit) -> Self
 
+type FontHost
+pub fn FontHost::new(@engine.FontBook) -> Self
+
 type FrameExtHook
 pub fn FrameExtHook::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, finish_layout? : (&@engine.TextLayoutPort) -> Unit, needs_frame? : () -> Bool, encode? : (Float, Float, Float, @nativebit.Color) -> StagedExtPacket? raise @engine.PacketError, settle_accepted? : (Float, Float) -> Unit, on_submit? : (@engine.SubmitResult) -> Unit, recover_unsupported? : () -> Bool, hover? : (Float, Float) -> Unit, hit? : (Float, Float, Bool) -> @engine.StableId, scroll? : (UInt64, @engine.ScrollPhase, @engine.MomentumPhase, Bool, Float, Float, Float, Float) -> Bool, teardown? : () -> Unit) -> Self
 
@@ -627,6 +630,7 @@ pub fn SceneDriver::encode_ax_text_v1(Self, UInt32, Bool, (UInt32, AxText) -> Bo
 pub fn SceneDriver::ext_needs_frame(Self) -> Bool
 pub fn SceneDriver::flush_commands(Self) -> Bool
 pub fn SceneDriver::focus_id(Self, @engine.StableId) -> Bool
+pub fn SceneDriver::fonts_ready(Self) -> Bool
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame_ext(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
 pub fn SceneDriver::frame_ext_hook(Self) -> FrameExtHook?
@@ -690,6 +694,7 @@ pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::picture_wait_ms(Self, Int32) -> Int32
 pub fn SceneDriver::pictures_pending(Self) -> Bool
 pub fn SceneDriver::primary_mod(Self) -> UInt32
+pub fn SceneDriver::publish_fonts(Self) -> Unit
 pub fn SceneDriver::push_alt_release(Self) -> Unit
 pub fn SceneDriver::push_app_input(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::push_appearance(Self, Bool) -> Unit
@@ -707,6 +712,7 @@ pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, butto
 pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool, mods? : UInt32) -> Bool
 pub fn SceneDriver::push_window_focus(Self, Bool) -> Unit
 pub fn SceneDriver::register_action(Self, NodeHandle, Int32, payload? : () -> String) -> Bool
+pub fn SceneDriver::register_font(Self, Array[@engine.FontFace], done~ : (Result[@engine.FontFamily, @engine.FontError]) -> Unit) -> Unit
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
 pub fn SceneDriver::reload_text(Self, TextBuffer, String) -> Bool
 pub fn SceneDriver::request_context_menu(Self, FixedArray[Byte], Float, Float, trigger_seq_id? : UInt32) -> Bool
@@ -872,7 +878,7 @@ pub fn[T : Eq] StyleRegistry::set(Self[T], Int32, T) -> Unit
 type SurfaceHost
 pub fn SurfaceHost::device_scale(Self) -> Float
 pub fn SurfaceHost::images(Self) -> &@engine.ImagePort?
-pub fn SurfaceHost::new(&@engine.PixelPort, video_context? : Int64, snapshot? : Bool, caps? : UInt32, caps_now? : () -> UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, outlines? : (String, String, FixedArray[Double], Bool) -> FixedArray[Double], effects? : &@engine.EffectPort, reduced_motion? : () -> Bool, reduced_transparency? : () -> Bool, frame_cost_ms? : () -> Double) -> Self
+pub fn SurfaceHost::new(&@engine.PixelPort, video_context? : Int64, snapshot? : Bool, caps? : UInt32, caps_now? : () -> UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, fonts? : FontHost, outlines? : (String, String, FixedArray[Double], Bool) -> FixedArray[Double], effects? : &@engine.EffectPort, reduced_motion? : () -> Bool, reduced_transparency? : () -> Bool, frame_cost_ms? : () -> Double) -> Self
 pub fn SurfaceHost::outlines(Self) -> ((String, String, FixedArray[Double], Bool) -> FixedArray[Double])?
 pub fn SurfaceHost::pixels(Self) -> &@engine.PixelPort
 

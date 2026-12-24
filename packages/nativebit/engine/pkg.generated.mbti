@@ -870,6 +870,31 @@ pub(all) enum FlexDirection {
   Column
 }
 
+type FontBook
+pub fn FontBook::deterministic(DeterministicMetricsShaper) -> Self
+pub fn FontBook::flush(Self) -> Bool
+pub fn FontBook::new(prepare~ : (UInt32, Array[FontFace], (Result[Unit, FontError]) -> Unit) -> Unit, publish~ : () -> Unit) -> Self
+pub fn FontBook::ready(Self) -> Bool
+pub fn FontBook::register(Self, Array[FontFace], done~ : (Result[FontFamily, FontError]) -> Unit) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FontError {
+  InvalidFont
+  UnsupportedFormat
+  InvalidFace
+  FontLimit
+  Unavailable
+}
+
+#derive(Eq)
+pub struct FontFace {
+  bytes : Bytes
+  weight : Int32
+  max_weight : Int32
+  italic : Bool
+}
+pub fn FontFace::new(Bytes, weight? : Int32, max_weight? : Int32, italic? : Bool) -> Self
+
 #derive(Eq, @debug.Debug)
 pub(all) enum FontFamily {
   Ui
@@ -2193,6 +2218,7 @@ pub(all) struct VirtualListWindowSpec {
 }
 
 // Type aliases
+pub type FontResult = Result[FontFamily, FontError]
 
 // Traits
 pub(open) trait EffectPort {

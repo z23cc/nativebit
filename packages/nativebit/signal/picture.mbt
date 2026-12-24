@@ -18,6 +18,7 @@ struct SurfaceHost {
   pixels : &@engine.PixelPort
   icons : &@engine.IconPort?
   images : &@engine.ImagePort?
+  fonts : FontHost?
   outlines : Outlines?
   effects : &@engine.EffectPort?
   reduced_motion : () -> Bool
@@ -45,6 +46,7 @@ pub fn SurfaceHost::new(
   caps_now? : () -> UInt32,
   icons? : &@engine.IconPort,
   images? : &@engine.ImagePort,
+  fonts? : FontHost,
   outlines? : Outlines,
   effects? : &@engine.EffectPort,
   reduced_motion? : () -> Bool,
@@ -59,6 +61,7 @@ pub fn SurfaceHost::new(
     pixels,
     icons,
     images,
+    fonts,
     outlines,
     effects,
     reduced_motion: reduced_motion.unwrap_or(() => false),
@@ -369,6 +372,9 @@ pub fn SceneDriver::set_surface_host(
   guard host is Some(_) || self.pictures is Some(_) else { return }
   let board = self.picture_board()
   if board.host is Some(old) {
+    if old.fonts is Some(f) {
+      f.drivers.retain(d => !physical_equal(d, self))
+    }
     for p in board.pictures {
       (p.drop)(old)
       self.forget_surface(p)
@@ -381,7 +387,10 @@ pub fn SceneDriver::set_surface_host(
     (Some(h), Some(wrap)) => Some({ ..h, images: Some(wrap(h)), })
     _ => host
   }
-  if host is Some(_) {
+  if host is Some(h) {
+    if h.fonts is Some(f) {
+      f.drivers.push(self)
+    }
     self.adopt_pictures()
   } else if self.ext is None {
     // Never installed, so no teardown lets go of it.

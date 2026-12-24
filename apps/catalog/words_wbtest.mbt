@@ -1523,18 +1523,26 @@ test "only application text remains in Latin script across the catalog" {
       #|Rust
       #|Empty
       #|Notes
+      #|Tables
+      #|Add row
       #|Entry 1
       #|Document
       #|Language
+      #|Add column
+      #|Header row
       #|INI editor
       #|Add section
+      #|Align right
       #|Blanks: all
+      #|Delete rows
       #|Select port
       #|Release plan
       #|Editor guides
       #|Long document
       #|Code languages
+      #|Delete columns
       #|releases/current/
+      #|Who does what, and by when:
       #|Grows as you type. / lists blocks and @ lists people.
       #|10,000 blocks, of which only those on screen are built.
       #|Visible blanks, indent guides, column rulers and diff bars.
@@ -1546,6 +1554,7 @@ test "only application text remains in Latin script across the catalog" {
       #|port = 8080
       #|root	= /var/www/site/public
       #|; Restart to apply
+      #|Tab goes to the next cell. Drag over cells to select them, or the line after a cell to size its column.
       #|fn sum(xs : Array[Int]) -> Int {
       #|    let mut n = 0
       #|

@@ -38,6 +38,24 @@ let editor_text : String =
   #|Watch the numbers for a week.
 
 ///|
+let editor_tables : String =
+  #|Who does what, and by when:
+  #|
+  #|| Task | Owner | Due | Hours |
+  #|| --- | --- | :-: | --: |
+  #|| Collect **open** points | Ann Lee | 4 May | 6 |
+  #|| Write the [notes](https://example.com/notes) | Bob Stone | 6 May | 12 |
+  #|| 通知依赖它的团队 | 李雷 | 7 May | 2.5 |
+  #|| مراجعة الترجمة العربية | سارة | 8 May | 4 |
+  #|
+  #|Orders per week, with more columns than there is room for:
+  #|
+  #|| Region | W1 | W2 | W3 | W4 | W5 | W6 | W7 | W8 | W9 |
+  #|| --- | --: | --: | --: | --: | --: | --: | --: | --: | --: |
+  #|| North | 120 | 132 | 128 | 141 | 150 | 149 | 163 | 170 | 182 |
+  #|| South | 98 | 95 | 101 | 110 | 108 | 117 | 121 | 119 | 130 |
+
+///|
 fn rich_editor_page(
   d : Demo,
   sc : @signal.Scope,
@@ -331,6 +349,76 @@ fn rich_editor_page(
       @richdoc.read_markdown(markdown).document,
     )
   }
+  let tables = () => {
+    d.section(
+      sc,
+      page,
+      "Tables",
+      "Tab goes to the next cell. Drag over cells to select them, or the line after a cell to size its column.",
+      body => {
+        let editor = editor(editor_tables)
+        let buttons = d.line(sc, body)
+        let commands : Array[(String, @richdoc.TableCommand)] = [
+          ("Add row", AddRow(after=true)),
+          ("Add column", AddColumn(after=true)),
+          ("Delete rows", DeleteRows),
+          ("Delete columns", DeleteColumns),
+          ("Header row", ToggleHeader),
+          ("Align right", SetAlign(Some(Right))),
+        ]
+        for i, item in commands {
+          let (label, command) = item
+          ui.button(
+            sc,
+            buttons,
+            4070UL + i.to_uint64(),
+            () => label,
+            () => editor.run(Table(command)) |> ignore,
+            variant=Outline,
+            enabled=() => editor.can(Table(command)),
+          )
+          |> ignore
+        }
+        let box = ui.column(sc, body)
+        ui.rich_editor(
+          sc,
+          box,
+          4046UL,
+          editor,
+          height=() => 200.0,
+          max_height=() => 720.0,
+          label="Tables",
+        )
+        |> ignore
+        ui.rich_bubble(sc, 4047UL, editor) |> ignore
+        let blocks = editor.document().blocks
+        let select = (from, to) => {
+          guard blocks[1].body is Table(table) else { return }
+          let at = (cell : (Int32, Int32)) => {
+            let pos : @richdoc.Pos = {
+              text: table.cell(cell.0, cell.1),
+              offset: 0,
+            }
+            pos
+          }
+          editor.select(at(from), at(to)) |> ignore
+          @widgets.focus_scope(box, autofocus=true)
+        }
+        match d.open {
+          "cells" => select((1, 1), (2, 2))
+          "rtl" => {
+            ui.driver.bind_direction(sc, () => Rtl, root=body)
+            select((4, 0), (4, 0))
+          }
+          _ => ()
+        }
+      },
+    )
+  }
+  let shows_table = d.open is ("cells" | "rtl")
+  if shows_table {
+    tables()
+  }
   d.section(
     sc,
     page,
@@ -362,6 +450,9 @@ fn rich_editor_page(
       }
     },
   )
+  if !shows_table {
+    tables()
+  }
   d.section(
     sc,
     page,

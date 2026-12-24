@@ -50,6 +50,8 @@ editor.run(InsertBlock(Table(Table::new(texts))), at_ms=now) |> ignore
 
 单元格里可以有样式、链接、提及和换行，不能有列表等其他块。行和列各有编号，`table.cell(row, column)` 由两者算出单元格的编号，用作 `Pos` 的 `text`，行或列超出表格时程序中止。别人增删其他行列时，这个编号不变。
 
+`editor.text(id)` 返回一个块或单元格的文字，`editor.cell(id)` 返回单元格在第几个块、第几行、第几列，`editor.cells(i)` 返回第 `i` 个块里选中的单元格范围。
+
 `Command::Table` 的命令作用于光标或矩形所在的行和列：
 
 | 命令 | 作用 |

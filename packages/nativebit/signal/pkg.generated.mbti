@@ -227,6 +227,84 @@ pub(all) enum HostAction {
   DiscardIme(UInt32)
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum HostDirection {
+  Forward
+  Backward
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HostFailure {
+  Unsupported
+  Unavailable(String)
+  Overlap
+  NonUniformScale
+  NonAxisAligned
+  Opacity
+  Clip
+}
+
+pub struct HostFrame {
+  frame_id : UInt32
+  metrics_gen : UInt32
+  scale : Float
+  placements : ReadOnlyArray[HostPlacement]
+  reports : ReadOnlyArray[HostReport]
+}
+
+pub struct HostPlacement {
+  id : HostViewId
+  box : @engine.HostBox
+}
+pub fn HostPlacement::contains(Self, Float, Float) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HostReadiness {
+  Creating
+  Ready(Bool)
+  Failed(HostFailure)
+}
+
+pub struct HostReport {
+  id : HostViewId
+  state : HostViewState
+  focusable : Bool
+}
+
+pub(all) struct HostViewFactory {
+  create : (HostViewId) -> HostReadiness
+  destroy : (HostViewId) -> Unit
+  suspend : (HostViewId, Bool) -> Unit
+  enter : (HostViewId, HostDirection) -> Unit
+}
+
+#derive(Eq, @debug.Debug)
+pub struct HostViewId {
+  session : UInt64
+  window : UInt64
+  node : @engine.StableId
+  instance : UInt64
+}
+pub fn HostViewId::ax_id(Self) -> UInt64
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HostViewState {
+  Creating
+  Ready
+  Failed(HostFailure)
+  Suspended
+}
+
+type HostViews
+pub fn HostViews::accepted(Self) -> HostFrame?
+pub fn HostViews::host_view(Self, Scope, NodeHandle, UInt64, HostViewFactory, label~ : String, layout~ : @engine.LayoutStyle, radius? : Float, placeholder? : @nativebit.Color) -> (NodeHandle, HostViewId?)
+pub fn HostViews::leave(Self, HostViewId, HostDirection) -> Bool
+pub fn HostViews::report(Self, HostViewId, HostReadiness) -> Bool
+pub fn HostViews::staged(Self) -> HostFrame?
+pub fn HostViews::state(Self, HostViewId) -> HostViewState?
+pub fn HostViews::tab(Self, HostDirection) -> Unit
+pub fn HostViews::with_live(Self, HostViewId, () -> Unit) -> Bool
+
 type ImageCache
 pub fn ImageCache::length(Self) -> Int32
 pub fn ImageCache::new(budget_bytes? : Int64, max_pixels? : Int64) -> Self
@@ -921,6 +999,7 @@ pub fn WorkbenchExt::effective_caps(Self) -> UInt32
 pub fn WorkbenchExt::held_icons(Self) -> Int32
 pub fn WorkbenchExt::host_caps(Self) -> UInt32
 pub fn WorkbenchExt::install(Self) -> Bool
+pub fn WorkbenchExt::install_host_views(Self, session~ : UInt64, window~ : UInt64, opacity? : Bool, rounds? : Int32) -> HostViews?
 pub fn WorkbenchExt::last_accepted(Self) -> (FixedArray[Byte], FixedArray[Byte]?, UInt32)?
 pub fn WorkbenchExt::loop_fill_phase(Self, NodeHandle, from~ : Double, to~ : Double, period_ms~ : UInt64) -> Bool
 pub fn WorkbenchExt::new(SceneDriver, host_caps? : UInt32, clock? : () -> UInt64, metrics_gen? : () -> UInt32, icon_port? : &@engine.IconPort) -> Self

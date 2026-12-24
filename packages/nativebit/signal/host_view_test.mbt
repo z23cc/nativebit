@@ -1,0 +1,399 @@
+///|
+priv struct FakeViews {
+  d : @signal.SceneDriver
+  root : @signal.NodeHandle
+  views : @signal.HostViews
+  ext : @signal.WorkbenchExt
+  made : Array[@signal.HostViewId]
+  destroyed : Array[@signal.HostViewId]
+  changes : Array[Bool]
+  enters : Array[@signal.HostDirection]
+  factory : @signal.HostViewFactory
+}
+
+///|
+fn fake_views(
+  session~ : UInt64 = 5UL,
+  initial~ : @signal.HostReadiness = Ready(true),
+  opacity~ : Bool = true,
+  rounds~ : Int32 = 9,
+) -> FakeViews {
+  let (d, root, _) = canvas_window()
+  let ext = @signal.WorkbenchExt::new(d, host_caps=@engine.host_cap_all, metrics_gen=() => {
+    9U
+  })
+  let views = ext
+    .install_host_views(session~, window=7UL, opacity~, rounds~)
+    .unwrap()
+  let made = []
+  let destroyed = []
+  let changes = []
+  let enters = []
+  let factory : @signal.HostViewFactory = {
+    create: id => {
+      made.push(id)
+      initial
+    },
+    suspend: (_, v) => changes.push(v),
+    enter: (_, dir) => enters.push(dir),
+    destroy: id => destroyed.push(id),
+  }
+  { d, root, ext, views, made, destroyed, changes, enters, factory, }
+}
+
+///|
+fn FakeViews::add(
+  f : FakeViews,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+) -> @signal.NodeHandle {
+  f.views.host_view(sc, parent, key, f.factory, label="Map", radius=3.0, layout={
+    ..canvas_box(40.0, 20.0),
+    flex_shrink: 0.0,
+  }).0
+}
+
+///|
+test "host retries freeze the packet and table, refusal keeps the old scene" {
+  let f = fake_views()
+  let a = f.add(f.root.scope(), f.root, 2UL)
+  let scale = f.root.scope().signal(1.0)
+  f.ext.bind_zoom(a, () => (scale.get(), 0.0, 0.0))
+  assert_true(canvas_frame(f.d) is Staged(_))
+  let first = f.views.accepted().unwrap()
+  assert_eq(first.placements[0].box.bounds.w, 40.0)
+  scale.set(1.5)
+  assert_true(canvas_frame(f.d, answer=Retry) is Staged(_))
+  let held = f.views.staged().unwrap()
+  let packet = f.d.staged_ext_packet().unwrap()
+  let decoded = @engine.decode_packet(packet.base)
+  assert_eq(held.metrics_gen, 9U)
+  assert_eq(held.frame_id, decoded.header.frame_id)
+  let box = held.placements[0].box
+  assert_eq(box.bounds.w, 60.0)
+  assert_eq(box.zoom, 1.5)
+  assert_true(decoded.cmds[box.command] is DrawQuadRange(_, 1U))
+  scale.set(2.0)
+  assert_true(canvas_frame(f.d) is HeldForRetry)
+  assert_true(physical_equal(f.views.staged().unwrap(), held))
+  assert_true(
+    physical_equal(f.d.staged_ext_packet().unwrap().base, packet.base),
+  )
+  f.d.on_submit_result_ext(NeedFull)
+  assert_true(f.views.staged() is None)
+  assert_eq(f.views.accepted().unwrap().frame_id, first.frame_id)
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.views.accepted().unwrap().placements[0].box.bounds.w, 80.0)
+}
+
+///|
+test "scroll and rounded ancestor clips use the same device pixels as drawing" {
+  let f = fake_views()
+  let clip = picture_scroller(f.d, f.root)
+  clip.bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      radius: @nb.Corners::all(6.0),
+      opacity: 0.5,
+    })
+  })
+  f.d.scene().set_control_flags(clip.id(), @engine.ctrl_clip_rounded) |> ignore
+  let node = f.add(f.root.scope(), clip, 2UL)
+  canvas_frame(f.d, scale=2.0) |> ignore
+  assert_eq(f.views.accepted().unwrap().placements.length(), 0)
+  f.d.scene().set_scroll_offset(clip.id(), 0.0, 10.0)
+  canvas_frame(f.d, scale=2.0) |> ignore
+  let row = f.views.accepted().unwrap().placements[0]
+  assert_eq(row.id.node, node.id())
+  assert_eq(row.box.opacity, 0.5)
+  assert_eq(row.box.bounds.h, 40.0)
+  assert_eq(row.box.scissor.h, 20.0)
+  assert_eq(row.box.rounds.length(), 2)
+  assert_eq(row.box.rounds[0].1.tl, 12.0)
+  assert_eq(row.box.rounds[1].1.tl, 6.0)
+}
+
+///|
+test "paint order isolates a host command and an overlapping lower host falls back" {
+  let f = fake_views()
+  let a = f.add(f.root.scope(), f.root, 2UL)
+  let b = f.add(f.root.scope(), f.root, 3UL)
+  canvas_frame(f.d) |> ignore
+  let rows = f.views.accepted().unwrap().placements
+  assert_eq(rows.length(), 2)
+  assert_eq(rows[0].id.node, a.id())
+  assert_eq(rows[1].id.node, b.id())
+  assert_true(rows[0].box.command < rows[1].box.command)
+  let delta = rows[0].box.bounds.y - rows[1].box.bounds.y
+  f.ext.bind_zoom(b, () => (1.0, 0.0, delta.to_double()))
+  canvas_frame(f.d) |> ignore
+  let shown = f.views.accepted().unwrap().placements
+  assert_eq(shown.length(), 1)
+  assert_eq(shown[0].id.node, b.id())
+  assert_eq(f.views.state(f.made[0]), Some(Failed(Overlap)))
+}
+
+///|
+test "an unmounted view stops callbacks before the covering frame releases it" {
+  let f = fake_views()
+  let scope = f.root.scope().child()
+  f.add(scope, f.root, 2UL) |> ignore
+  canvas_frame(f.d) |> ignore
+  let first = f.made[0]
+  assert_true(f.views.with_live(first, () => scope.dispose()))
+  assert_false(f.views.with_live(first, () => abort("stale")))
+  assert_true(f.destroyed.is_empty())
+  canvas_frame(f.d, answer=Retry) |> ignore
+  assert_eq(f.views.staged().unwrap().placements.length(), 0)
+  assert_true(f.destroyed.is_empty())
+  f.d.on_submit_result_ext(Accepted)
+  assert_eq(f.destroyed, [first])
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  assert_true(first != f.made[1])
+  assert_false(f.views.with_live(first, () => abort("old generation")))
+  let other = fake_views(session=6UL)
+  other.add(other.root.scope(), other.root, 2UL) |> ignore
+  assert_false(other.views.with_live(first, () => abort("old session")))
+}
+
+///|
+test "destroying a window inside a host callback waits for its outer return" {
+  let f = fake_views()
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  let id = f.made[0]
+  canvas_frame(f.d) |> ignore
+  let events = []
+  assert_true(
+    f.views.with_live(id, () => {
+      f.d.set_frame_ext(None) |> ignore
+      events.push(f.destroyed.length())
+      if f.views.with_live(id, () => ()) {
+        abort("reentered a closed window")
+      }
+    }),
+  )
+  assert_eq(events, [0])
+  assert_eq(f.destroyed, [id])
+  assert_true(f.views.accepted() is None)
+  f.root.scope().dispose()
+  assert_eq(f.destroyed, [id])
+}
+
+///|
+test "unsupported factory and an unused host hook keep ordinary opaque bytes" {
+  fn frame(enabled : Bool, rounded : Bool) {
+    let (d, root, _) = canvas_window()
+    let ext = @signal.WorkbenchExt::new(d, host_caps=@engine.host_cap_all)
+    if enabled {
+      ext.install_host_views(session=1UL, window=1UL) |> ignore
+    } else {
+      ext.install() |> ignore
+    }
+    let parent = if rounded {
+      let clip = picture_scroller(d, root)
+      clip.bind_paint(() => {
+        Some({ ..@engine.PaintStyle::default(), radius: @nb.Corners::all(4.0), })
+      })
+      clip.bind_control_flags(() => @engine.ctrl_clip_rounded)
+      clip
+    } else {
+      root
+    }
+    let leaf = image_box(d, root.scope(), 2UL)
+    leaf.bind_paint(() => {
+      Some({ ..@engine.PaintStyle::default(), bg: @nb.Color::rgb(24, 32, 64), })
+    })
+    parent.append(leaf) |> ignore
+    canvas_frame(d, answer=Retry) |> ignore
+    if d.staged_ext_packet() is Some(packet) {
+      (packet.base, packet.sidecar)
+    } else {
+      (d.staged_packet().unwrap(), None)
+    }
+  }
+  assert_eq(frame(false, false), frame(true, false))
+  let clipped = frame(false, true)
+  assert_true(clipped.1 is Some(bytes) && bytes.length() > 0)
+  assert_eq(clipped, frame(true, true))
+  let f = fake_views(initial=Failed(Unsupported))
+  let node = f.add(f.root.scope(), f.root, 3UL)
+  canvas_frame(f.d) |> ignore
+  assert_true(f.views.accepted().unwrap().placements.is_empty())
+  assert_eq(f.views.state(f.made[0]), Some(Failed(Unsupported)))
+  f.check_group(node)
+}
+
+///|
+fn FakeViews::check_group(
+  f : FakeViews,
+  node : @signal.NodeHandle,
+) -> Unit raise {
+  let (nodes, _) = ax_view(f.d.encode_ax_packet_v7(1U).unwrap())
+  let group = nodes[ax_find(nodes, node.id())]
+  assert_eq(group.role, 1U)
+  assert_eq(group.label, "Map")
+  assert_eq(group.packed, f.made[0].ax_id())
+}
+
+///|
+test "asynchronous readiness crosses refusal but cannot revive an unmounted view" {
+  let f = fake_views(initial=Creating)
+  let sc = f.root.scope().child()
+  let n = f.add(sc, f.root, 2UL)
+  let id = f.made[0]
+  canvas_frame(f.d) |> ignore
+  f.check_group(n)
+  assert_eq(f.views.state(id), Some(Creating))
+  assert_true(f.views.accepted().unwrap().placements.is_empty())
+  canvas_frame(f.d, answer=NeedFull) |> ignore
+  assert_true(f.views.report(id, Ready(true)))
+  canvas_frame(f.d, answer=NeedFull) |> ignore
+  assert_true(f.views.accepted().unwrap().placements.is_empty())
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.views.accepted().unwrap().placements.length(), 1)
+  assert_eq(f.views.state(id), Some(Ready))
+  f.check_group(n)
+  sc.dispose()
+  assert_false(f.views.report(id, Ready(true)))
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.destroyed, [id])
+  let g = fake_views(initial=Creating)
+  let other = g.root.scope().child()
+  g.add(other, g.root, 4UL) |> ignore
+  other.dispose()
+  assert_false(g.views.report(g.made[0], Ready(true)))
+  assert_eq(g.destroyed, g.made)
+}
+
+///|
+test "readiness cannot punch a hole through a packet held for retry" {
+  let f = fake_views(initial=Creating)
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  canvas_frame(f.d, answer=Retry) |> ignore
+  assert_true(f.views.report(f.made[0], Ready(false)))
+  assert_true(f.views.staged().unwrap().placements.is_empty())
+  f.d.on_submit_result_ext(Accepted)
+  assert_eq(f.views.state(f.made[0]), Some(Creating))
+  assert_true(f.d.ext_needs_frame())
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.views.accepted().unwrap().placements.length(), 1)
+}
+
+///|
+test "only accepted visibility and window hiding change suspension" {
+  let f = fake_views()
+  let sc = f.root.scope()
+  let n = f.add(sc, f.root, 2UL)
+  let visible = sc.signal(true)
+  n.bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      opacity: if visible.get() {
+        1.0
+      } else {
+        0.0
+      },
+      bg: @nb.Color::rgb(1, 2, 3),
+    })
+  })
+  canvas_frame(f.d) |> ignore
+  visible.set(false)
+  canvas_frame(f.d, answer=Retry) |> ignore
+  assert_eq(f.changes, [])
+  f.d.on_submit_result_ext(NeedFull)
+  assert_eq(f.changes, [])
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.views.state(f.made[0]), Some(Suspended))
+  f.check_group(n)
+  f.d.set_occluded(true)
+  visible.set(true)
+  f.d.set_occluded(false)
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.changes, [true, false])
+  f.d.set_occluded(true)
+  f.d.set_occluded(true)
+  f.d.set_occluded(false)
+  canvas_frame(f.d, answer=Retry) |> ignore
+  assert_eq(f.changes, [true, false, true])
+  f.d.on_submit_result_ext(Accepted)
+  assert_eq(f.changes, [true, false, true, false])
+  n.bind_layout(() => canvas_box(0.0, 0.0))
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.changes, [true, false, true, false, true])
+}
+
+///|
+test "interaction removes later interactive bounds and preserves rounded corners" {
+  let f = fake_views()
+  let sc = f.root.scope()
+  f.add(sc, f.root, 2UL) |> ignore
+  let overlay = @signal.NodeHandle::box(
+    sc,
+    f.d.scene(),
+    3UL,
+    layout=canvas_box(14.0, 20.0),
+  )
+  overlay.bind_control_flags(() => @engine.ctrl_pointer_barrier)
+  f.root.append(overlay) |> ignore
+  f.ext.bind_zoom(overlay, () => (1.0, 0.0, -20.0))
+  canvas_frame(f.d) |> ignore
+  let p = f.views.accepted().unwrap().placements[0]
+  assert_eq(p.box.subtract.length(), 1)
+  assert_false(p.contains(6.0, 8.0))
+  assert_true(p.contains(20.0, 8.0))
+  assert_false(p.contains(39.9, 0.1))
+}
+
+///|
+test "a host reports why a visible node kept its placeholder" {
+  assert_eq(@engine.host_transform(1.0, 1.0, 0.1, 0.0), NonAxisAligned)
+  assert_eq(@engine.host_transform(0.0, 0.0, 1.0, -1.0), NonAxisAligned)
+  let f = fake_views(rounds=0)
+  let n = f.add(f.root.scope(), f.root, 2UL)
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.views.state(f.made[0]), Some(Failed(Clip)))
+  f.ext.bind_transform(n, () => {
+    ..@engine.TransformStyle::default(),
+    scale_y: 2.0,
+  })
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.views.state(f.made[0]), Some(Failed(NonUniformScale)))
+  let g = fake_views(opacity=false)
+  let v = g.add(g.root.scope(), g.root, 4UL)
+  v.bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      opacity: 0.5,
+      bg: @nb.Color::rgb(1, 2, 3),
+    })
+  })
+  canvas_frame(g.d) |> ignore
+  assert_eq(g.views.state(g.made[0]), Some(Failed(Opacity)))
+  assert_true(g.views.accepted().unwrap().placements.is_empty())
+}
+
+///|
+test "both tab directions cross a view once and skip an empty native subtree" {
+  let f = fake_views()
+  let sc = f.root.scope()
+  let before = image_box(f.d, sc, 4UL)
+  before.bind_control_flags(() => @engine.ctrl_focusable)
+  f.root.append(before) |> ignore
+  let a = f.add(sc, f.root, 2UL)
+  f.add(sc, f.root, 3UL) |> ignore
+  f.views.report(f.made[1], Ready(false)) |> ignore
+  let after = image_box(f.d, sc, 5UL)
+  after.bind_control_flags(() => @engine.ctrl_focusable)
+  f.root.append(after) |> ignore
+  canvas_frame(f.d) |> ignore
+  assert_true(f.d.focus_id(before.id()))
+  f.views.tab(Forward)
+  assert_eq(f.d.scene().focused_id(), a.id())
+  assert_true(f.views.leave(f.made[0], Forward))
+  assert_eq(f.d.scene().focused_id(), after.id())
+  f.views.tab(Backward)
+  assert_true(f.views.leave(f.made[0], Backward))
+  assert_eq(f.d.scene().focused_id(), before.id())
+  assert_eq(f.enters, [Forward, Backward])
+}

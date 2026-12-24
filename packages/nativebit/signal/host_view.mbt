@@ -1,0 +1,528 @@
+///|
+/// An opaque identity for one mounted view in one window session.
+#derive(Eq, Debug)
+pub struct HostViewId {
+  session : UInt64
+  window : UInt64
+  node : @engine.StableId
+  instance : UInt64
+}
+
+///|
+/// The stable identity packed as it appears in NBAX.
+pub fn HostViewId::ax_id(self : HostViewId) -> UInt64 {
+  engine_pack(self.node)
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum HostDirection {
+  Forward
+  Backward
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum HostFailure {
+  Unsupported
+  Unavailable(String)
+  Overlap
+  NonUniformScale
+  NonAxisAligned
+  Opacity
+  Clip
+}
+
+///|
+/// The platform reports whether the object is ready and has a native tab stop.
+#derive(Eq, Debug)
+pub(all) enum HostReadiness {
+  Creating
+  Ready(Bool)
+  Failed(HostFailure)
+}
+
+///|
+/// The state published with the accepted frame, including presentation fallbacks.
+#derive(Eq, Debug)
+pub(all) enum HostViewState {
+  Creating
+  Ready
+  Failed(HostFailure)
+  Suspended
+}
+
+///|
+/// Only the platform implementation knows the object. Every create, including
+/// asynchronous or unsuccessful creation, has one matching destroy.
+pub(all) struct HostViewFactory {
+  create : (HostViewId) -> HostReadiness
+  destroy : (HostViewId) -> Unit
+  suspend : (HostViewId, Bool) -> Unit
+  enter : (HostViewId, HostDirection) -> Unit
+}
+
+///|
+pub struct HostReport {
+  id : HostViewId
+  state : HostViewState
+  focusable : Bool
+}
+
+///|
+pub struct HostPlacement {
+  id : HostViewId
+  box : @engine.HostBox
+}
+
+///|
+/// Test device pixels against the exact visible and interactive region.
+pub fn HostPlacement::contains(
+  self : HostPlacement,
+  x : Float,
+  y : Float,
+) -> Bool {
+  self.box.contains(x, y)
+}
+
+///|
+/// Frozen alongside the corresponding NBFP and optional NBEX packets.
+/// In paint order. A missing placement leaves its normal placeholder in place.
+pub struct HostFrame {
+  frame_id : UInt32
+  metrics_gen : UInt32
+  scale : Float
+  placements : ReadOnlyArray[HostPlacement]
+  reports : ReadOnlyArray[HostReport]
+}
+
+///|
+priv struct HostEntry {
+  id : HostViewId
+  factory : HostViewFactory
+  mut live : Bool
+  mut depth : Int32
+  state : Signal[HostViewState]
+  mut reported : HostReadiness
+  mut focusable : Bool
+  mut sleeping : Bool
+}
+
+///|
+struct HostViews {
+  ext : WorkbenchExt
+  session : UInt64
+  window : UInt64
+  mut serial : UInt64
+  mut closed : Bool
+  opacity : Bool
+  rounds : Int32
+  mut changed : Bool
+  entries : Map[(Int32, UInt32), HostEntry]
+  mut pending : HostFrame?
+  mut shown : HostFrame?
+}
+
+///|
+/// Install before building the first node. The host supplies a fresh session
+/// on restart. An ordinary window still installs WorkbenchExt directly.
+pub fn WorkbenchExt::install_host_views(
+  self : WorkbenchExt,
+  session~ : UInt64,
+  window~ : UInt64,
+  opacity~ : Bool = true,
+  rounds~ : Int32 = 9,
+) -> HostViews? {
+  guard self.driver.ext is None else { return None }
+  let views : HostViews = {
+    ext: self,
+    session,
+    window,
+    serial: 0UL,
+    closed: false,
+    opacity,
+    rounds,
+    changed: false,
+    entries: Map([]),
+    pending: None,
+    shown: None,
+  }
+  let board = self.driver.picture_board()
+  let work : PictureWork = {
+    desk: None,
+    suspend: () => views.hide(),
+    ready: _ => false,
+    settle: _ => false,
+    pending: _ => false,
+    close: () => views.shutdown(),
+  }
+  let base = self.hook()
+  guard self.install_hook({
+    ..base,
+    needs_frame: () => views.changed || (base.needs_frame)(),
+    on_submit: res => {
+      (base.on_submit)(res)
+      views.settle(res)
+    },
+    teardown: () => {
+      if board.works.search_by(w => physical_equal(w, work)) is Some(i) {
+        board.works.remove(i) |> ignore
+      }
+      views.shutdown()
+      (base.teardown)()
+    },
+    settle_accepted: Some((w, h) => {
+      // Publish focus flags before the accepted hit and accessibility snapshots.
+      if views.pending is Some(frame) {
+        for r in frame.reports {
+          views.set_focusable(r)
+        }
+      }
+      if base.settle_accepted is Some(settle) {
+        settle(w, h)
+      }
+    }),
+    encode: (w, h, s, c) => views.encode(w, h, s, c),
+  }) else {
+    return None
+  }
+  board.works.push(work)
+  Some(views)
+}
+
+///|
+pub fn HostViews::staged(self : HostViews) -> HostFrame? {
+  self.pending
+}
+
+///|
+pub fn HostViews::accepted(self : HostViews) -> HostFrame? {
+  self.shown
+}
+
+///|
+fn HostViews::lookup(self : HostViews, id : HostViewId) -> HostEntry? {
+  guard !self.closed &&
+    self.entries.get((id.node.idx, id.node.gen)) is Some(e) &&
+    e.live &&
+    e.id == id &&
+    self.ext.driver.scene.is_valid(id.node) else {
+    return None
+  }
+  Some(e)
+}
+
+///|
+/// A tracked read. None means the identity has retired.
+pub fn HostViews::state(self : HostViews, id : HostViewId) -> HostViewState? {
+  self.lookup(id).map(e => e.state.get())
+}
+
+///|
+/// Called on the window thread. Never changes an already staged packet.
+pub fn HostViews::report(
+  self : HostViews,
+  id : HostViewId,
+  readiness : HostReadiness,
+) -> Bool {
+  guard self.lookup(id) is Some(e) else { return false }
+  if e.reported != readiness {
+    e.reported = readiness
+    self.changed = true
+    self.ext.driver.scene.mark_dirty(@engine.dirty_paint)
+  }
+  true
+}
+
+///|
+fn HostViews::fallback(
+  self : HostViews,
+  box : @engine.HostBox,
+  rows : Array[HostPlacement],
+) -> HostFailure? {
+  match box.transform {
+    NonAxisAligned => return Some(NonAxisAligned)
+    NonUniformScale => return Some(NonUniformScale)
+    Uniform => ()
+  }
+  if box.opacity < 1 && !self.opacity {
+    return Some(Opacity)
+  }
+  if box.clip_missing || box.rounds.length() > self.rounds {
+    return Some(Clip)
+  }
+  if rows.iter().any(row => row.box.scissor.intersect(box.scissor) is Some(_)) {
+    return Some(Overlap)
+  }
+  None
+}
+
+///|
+fn HostViews::encode(
+  self : HostViews,
+  w : Float,
+  h : Float,
+  scale : Float,
+  clear : @nb.Color,
+) -> StagedExtPacket? raise @engine.PacketError {
+  let ext = self.ext
+  let scene = ext.driver.scene
+  self.pending = None
+  self.changed = false
+  if self.entries.is_empty() &&
+    (
+      self.shown is None ||
+      (self.shown is Some({ placements: p, .. }) && p.is_empty())
+    ) {
+    return ext.encode(w, h, scale, clear)
+  }
+  ext.prepare_paint(w, h)
+  let nodes = []
+  for _, e in self.entries {
+    if e.live {
+      nodes.push(e.id.node)
+    }
+  }
+  let (base, extra, caps, boxes) = ext.driver.encode_pictures(scale, () => {
+    scene.encode_host_views(w, h, scale, clear, ext.effective_caps, nodes)
+  })
+  let metrics = (ext.metrics_gen)()
+  let rows : Array[HostPlacement] = []
+  let reports : Array[HostReport] = []
+  // Only the highest intersecting native layer can show through the top surface.
+  for i = boxes.length() - 1; i >= 0; i = i - 1 {
+    let box = boxes[i]
+    let entry = self.entries[(box.node.idx, box.node.gen)]
+    let id = entry.id
+    guard entry.reported is Ready(focusable) else { continue }
+    if self.fallback(box, rows) is Some(reason) {
+      reports.push({ id, state: Failed(reason), focusable: false, })
+    } else {
+      reports.push({ id, state: Ready, focusable, })
+      rows.push({ id, box, })
+    }
+  }
+  for _, e in self.entries {
+    if !e.live || reports.iter().any(r => r.id == e.id) {
+      continue
+    }
+    let state : HostViewState = match e.reported {
+      Creating => Creating
+      Failed(reason) => Failed(reason)
+      Ready(_) => Suspended
+    }
+    reports.push({ id: e.id, state, focusable: false, })
+  }
+  rows.rev_in_place()
+  self.pending = Some({
+    frame_id: scene.frame_id(),
+    metrics_gen: metrics,
+    scale,
+    placements: ReadOnlyArray::from_array(rows),
+    reports: ReadOnlyArray::from_array(reports),
+  })
+  ext.staged_caps = caps
+  let sidecar = if caps != 0U { Some(extra) } else { None }
+  Some(
+    StagedExtPacket::new(
+      base,
+      sidecar?,
+      required_caps=caps,
+      metrics_gen=metrics,
+    ),
+  )
+}
+
+///|
+fn HostViews::settle(self : HostViews, res : @engine.SubmitResult) -> Unit {
+  if res is Retry {
+    return
+  }
+  if res is Accepted {
+    self.shown = self.pending
+    if self.shown is Some(frame) {
+      for r in frame.reports {
+        self.publish(r)
+      }
+    }
+  }
+  self.pending = None
+  self.collect()
+}
+
+///|
+fn HostViews::set_focusable(self : HostViews, r : HostReport) -> Unit {
+  guard self.lookup(r.id) is Some(e) else { return }
+  if e.focusable != r.focusable {
+    e.focusable = r.focusable
+    let flags = @engine.ctrl_clip_rounded |
+      (if r.focusable { @engine.ctrl_focusable } else { 0U })
+    self.ext.driver.scene.set_control_flags(r.id.node, flags) |> ignore
+  }
+}
+
+///|
+fn HostViews::publish(self : HostViews, r : HostReport) -> Unit {
+  guard self.lookup(r.id) is Some(e) else { return }
+  let old = e.state.peek()
+  e.state.set_if_changed(r.state) |> ignore
+  let sleeping = !(r.state is Ready)
+  if sleeping != e.sleeping &&
+    (old is Ready || r.state is Suspended || e.sleeping) {
+    e.sleeping = sleeping
+    self.with_live(r.id, () => (e.factory.suspend)(r.id, sleeping)) |> ignore
+  }
+}
+
+///|
+fn HostViews::hide(self : HostViews) -> Unit {
+  if self.shown is Some(frame) {
+    for r in frame.reports {
+      if r.state is Ready {
+        self.publish({ ..r, state: Suspended, focusable: false, })
+      }
+    }
+  }
+}
+
+///|
+/// The window routes a Tab not consumed by native content through this method.
+pub fn HostViews::tab(self : HostViews, dir : HostDirection) -> Unit {
+  let d = self.ext.driver
+  guard !self.closed && !d.is_occluded() else { return }
+  let mods = if dir is Backward { @engine.mod_shift } else { 0U }
+  guard d.push_key(KeyInput::key(@engine.vk_tab, mods~)) is L4 else { return }
+  let id = d.scene.focused_id()
+  if self.entries.get((id.idx, id.gen)) is Some(e) && e.focusable {
+    self.with_live(e.id, () => (e.factory.enter)(e.id, dir)) |> ignore
+  }
+}
+
+///|
+/// Called when the platform's first/last focusable child traverses out.
+pub fn HostViews::leave(
+  self : HostViews,
+  id : HostViewId,
+  dir : HostDirection,
+) -> Bool {
+  guard self.lookup(id) is Some(e) &&
+    e.focusable &&
+    self.ext.driver.scene.focused_id() == id.node else {
+    return false
+  }
+  self.tab(dir)
+  true
+}
+
+///|
+/// The native object must remain available for an already submitted picture
+/// until the accepting frame covers its old hole or the window closes.
+fn HostViews::collect(self : HostViews) -> Unit {
+  let retired : Array[HostEntry] = []
+  for _, e in self.entries {
+    if e.live || e.depth != 0 {
+      continue
+    }
+    if self.shown is Some(f) && f.placements.any(p => p.id == e.id) {
+      continue
+    }
+    if self.pending is Some(f) && f.placements.any(p => p.id == e.id) {
+      continue
+    }
+    retired.push(e)
+  }
+  for e in retired {
+    self.entries.remove((e.id.node.idx, e.id.node.gen))
+  }
+  for e in retired {
+    (e.factory.destroy)(e.id)
+  }
+}
+
+///|
+fn HostViews::shutdown(self : HostViews) -> Unit {
+  self.closed = true
+  self.shown = None
+  self.pending = None
+  for _, e in self.entries {
+    e.live = false
+  }
+  self.collect()
+}
+
+///|
+/// Enter a callback only for the live identity. Detaching inside the callback
+/// invalidates it immediately and defers destruction until the outermost return.
+pub fn HostViews::with_live(
+  self : HostViews,
+  id : HostViewId,
+  f : () -> Unit,
+) -> Bool {
+  guard self.lookup(id) is Some(e) else { return false }
+  e.depth += 1
+  f()
+  e.depth -= 1
+  if !e.live {
+    self.collect()
+  }
+  true
+}
+
+///|
+/// Creates a leaf with a named placeholder. None means the node could not be mounted.
+pub fn HostViews::host_view(
+  self : HostViews,
+  sc : Scope,
+  parent : NodeHandle,
+  key : UInt64,
+  factory : HostViewFactory,
+  label~ : String,
+  layout~ : @engine.LayoutStyle,
+  radius~ : Float = 0.0,
+  placeholder~ : @nb.Color = @nb.Color::rgb(224, 224, 224),
+) -> (NodeHandle, HostViewId?) {
+  let d = self.ext.driver
+  let node = NodeHandle::box(sc, d.scene, key, layout~, paint={
+    ..@engine.PaintStyle::default(),
+    bg: placeholder,
+    radius: @nb.Corners::all(radius.max(0.0)),
+  })
+  guard !self.closed &&
+    physical_equal(parent.scene(), d.scene) &&
+    parent.append(node) else {
+    return (node, None)
+  }
+  d.set_ax_role(node, Some(Group)) |> ignore
+  d.set_ax_label(node, label) |> ignore
+  d.scene.set_control_flags(node.id(), @engine.ctrl_clip_rounded) |> ignore
+  self.serial += 1UL
+  let id : HostViewId = {
+    session: self.session,
+    window: self.window,
+    node: node.id(),
+    instance: self.serial,
+  }
+  let entry : HostEntry = {
+    id,
+    factory,
+    live: true,
+    depth: 0,
+    reported: Creating,
+    focusable: false,
+    sleeping: false,
+    state: sc.signal(Creating),
+  }
+  self.entries[(id.node.idx, id.node.gen)] = entry
+  sc.on_cleanup(() => {
+    entry.live = false
+    self.collect()
+  })
+  self.with_live(id, () => {
+    let result = (factory.create)(id)
+    if entry.reported is Creating {
+      entry.reported = result
+    }
+  })
+  |> ignore
+  (node, if entry.live { Some(id) } else { None })
+}

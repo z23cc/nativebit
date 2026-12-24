@@ -161,6 +161,8 @@ pub let host_cap_strokes : UInt32
 
 pub let host_cap_surface_tile : UInt32
 
+pub fn host_transform(Double, Double, Double, Double) -> HostTransform
+
 pub fn icon_source_key(IconSource) -> String
 
 pub let image_max_pixels : Int64
@@ -855,12 +857,31 @@ pub(all) enum GridTrack {
   Content
 }
 
+pub struct HostBox {
+  node : StableId
+  command : Int32
+  bounds : @nativebit.Rect
+  scissor : @nativebit.Rect
+  opacity : Float
+  zoom : Float
+  transform : HostTransform
+  rounds : ReadOnlyArray[(@nativebit.Rect, @nativebit.Corners)]
+  subtract : ReadOnlyArray[HostRegion]
+  clip_missing : Bool
+}
+pub fn HostBox::contains(Self, Float, Float) -> Bool
+
 #derive(Eq, @debug.Debug)
 pub(all) enum HostEvent {
   Pointer(UInt32, UInt64, UInt32, PointerPhase, PointerButton, UInt32, Float, Float)
   Scroll(UInt32, UInt64, ScrollPhase, MomentumPhase, Bool, UInt32, Float, Float, Float, Float)
   Key(UInt32, UInt64, UInt32, UInt32, KeyPhase, Bool, Bool, UInt32, UInt64, String, Array[KeyInterp])
   Signal(UInt32, UInt64, HostSignal)
+}
+
+pub struct HostRegion {
+  scissor : @nativebit.Rect
+  rounds : ReadOnlyArray[(@nativebit.Rect, @nativebit.Corners)]
 }
 
 #derive(Eq, @debug.Debug)
@@ -871,6 +892,13 @@ pub(all) enum HostSignal {
   WindowExposed
   ViewportChanged(Int32, Int32, Float)
   WindowFocusChanged(Bool)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HostTransform {
+  Uniform
+  NonUniformScale
+  NonAxisAligned
 }
 
 #derive(Eq, @debug.Debug)
@@ -1342,6 +1370,7 @@ pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
 pub fn Scene::encode(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
 pub fn Scene::encode_ext(Self, Float, Float, Float, @nativebit.Color, UInt32) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError
+pub fn Scene::encode_host_views(Self, Float, Float, Float, @nativebit.Color, UInt32, Array[StableId]) -> (FixedArray[Byte], FixedArray[Byte], UInt32, Array[HostBox]) raise PacketError
 pub fn Scene::encode_presented(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
 pub fn Scene::evaluate_springs_and_xforms(Self, UInt64) -> Bool
 pub fn Scene::exit_done_dispatched_count(Self) -> Int32

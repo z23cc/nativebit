@@ -124,7 +124,13 @@ pub fn WorkbenchExt::driver(self : WorkbenchExt) -> SceneDriver {
 /// Installs the extension as the driver's frame hook. `false` while a frame is
 /// in flight (`SceneDriver::set_frame_ext`).
 pub fn WorkbenchExt::install(self : WorkbenchExt) -> Bool {
-  guard self.driver.set_frame_ext(Some(self.hook())) else { return false }
+  self.install_hook(self.hook())
+}
+
+///|
+#inline
+fn WorkbenchExt::install_hook(self : WorkbenchExt, hook : FrameExtHook) -> Bool {
+  guard self.driver.set_frame_ext(Some(hook)) else { return false }
   self.driver.workbench = Some(self)
   if self.driver.pictures is Some(b) {
     (b.installed)(self.driver)
@@ -450,33 +456,15 @@ fn WorkbenchExt::encode(
   scale : Float,
   clear : @nb.Color,
 ) -> StagedExtPacket? raise @engine.PacketError {
+  self.prepare_paint(w, h)
   let scene = self.driver.scene
-  scene.prune_direct_ext()
-  let now = (self.clock)()
-  scene.sync_spring_targets(now)
-  scene.evaluate_springs_and_xforms(now) |> ignore
-  if self.driver.staged_caret is Some((session, caret)) &&
-    scene.materialize_presented_caret(
-      self.driver.input_focus(),
-      Some(caret),
-      w,
-      h,
-    )
-    is Some(shown) {
-    self.driver.staged_caret = Some((session, shown))
-  }
-  self.sync_icons()
-  scene.set_fill_clock(now, still=self.fills_rest())
   guard scene.needs_ext_encode() else {
     self.staged_caps = 0U
     return None
   }
-  let encode = () => scene.encode_ext(w, h, scale, clear, self.effective_caps)
-  let mut packet = encode()
-  if self.driver.pictures is Some(b) && (b.paint)(self.driver, scale) {
-    packet = encode()
-  }
-  let (base, sidecar, caps) = packet
+  let (base, sidecar, caps) = self.driver.encode_pictures(scale, () => {
+    scene.encode_ext(w, h, scale, clear, self.effective_caps)
+  })
   self.staged_caps = caps
   // A sidecar that needs no capability carries nothing the base does not
   // draw (placeholders included), so it is not sent.
@@ -544,4 +532,46 @@ fn WorkbenchExt::recover_unsupported(self : WorkbenchExt) -> Bool {
   }
   self.driver.scene.mark_dirty(@engine.dirty_paint)
   true
+}
+
+///|
+/// Encodes a frame and paints the pictures it draws, then encodes again when
+/// they changed what the nodes show. Every encoder of a window goes through it.
+fn[T] SceneDriver::encode_pictures(
+  self : SceneDriver,
+  scale : Float,
+  encode : () -> T raise @engine.PacketError,
+) -> T raise @engine.PacketError {
+  let packet = encode()
+  if self.pictures is Some(b) && (b.paint)(self, scale) {
+    encode()
+  } else {
+    packet
+  }
+}
+
+///|
+#inline
+fn WorkbenchExt::prepare_paint(
+  self : WorkbenchExt,
+  w : Float,
+  h : Float,
+) -> Unit {
+  let scene = self.driver.scene
+  scene.prune_direct_ext()
+  let now = (self.clock)()
+  scene.sync_spring_targets(now)
+  scene.evaluate_springs_and_xforms(now) |> ignore
+  if self.driver.staged_caret is Some((session, caret)) &&
+    scene.materialize_presented_caret(
+      self.driver.input_focus(),
+      Some(caret),
+      w,
+      h,
+    )
+    is Some(shown) {
+    self.driver.staged_caret = Some((session, shown))
+  }
+  self.sync_icons()
+  scene.set_fill_clock(now, still=self.fills_rest())
 }

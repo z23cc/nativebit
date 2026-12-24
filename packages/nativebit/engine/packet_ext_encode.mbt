@@ -13,6 +13,27 @@ pub fn Scene::encode_ext(
   clear_color : @nb.Color,
   effective_caps : UInt32,
 ) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError {
+  self.encode_pass(
+    viewport_w_pt,
+    viewport_h_pt,
+    scale_factor,
+    clear_color,
+    effective_caps,
+    sidecar => sidecar,
+  )
+}
+
+///|
+#inline
+fn[H : HostPass] Scene::encode_pass(
+  self : Scene,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+  scale_factor : Float,
+  clear_color : @nb.Color,
+  effective_caps : UInt32,
+  wrap : (SidecarEncoder) -> H,
+) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError {
   let clean_scale = @nb.sanitize_float(scale_factor)
   let scale : Float = if clean_scale > 0.0 { clean_scale } else { 1.0 }
   let vw_px = snap_edge_px(max_f(0.0, @nb.sanitize_float(viewport_w_pt)), scale)
@@ -51,7 +72,7 @@ pub fn Scene::encode_ext(
       { x0: 0L, y0: 0L, x1: vw_i64, y1: vh_i64, },
       active_rclips,
       enc,
-      sidecar,
+      wrap(sidecar),
     )
   }
 
@@ -95,7 +116,7 @@ fn Scene::cull_xforms_idle(self : Scene, st_opt : SpringState?) -> Bool {
 }
 
 ///|
-fn Scene::encode_node_ext(
+fn[H : HostPass] Scene::encode_node_ext(
   self : Scene,
   slot : Int32,
   parent_layout_x : Double,
@@ -109,8 +130,9 @@ fn Scene::encode_node_ext(
   clip : PixelClip,
   active_rclips : Array[Float],
   enc : PacketEncoder,
-  sidecar : SidecarEncoder,
+  pass : H,
 ) -> Unit raise PacketError {
+  let sidecar = pass.sidecar()
   let r = self.rects[slot]
   let abs_x = parent_layout_x + r.x.to_double()
   let abs_y = parent_layout_y + r.y.to_double()
@@ -239,6 +261,10 @@ fn Scene::encode_node_ext(
       (total_rclips.reinterpret_as_uint() & 0xFU)
   }
 
+  let capture = pass.capture()
+  if capture is Some(hosts) {
+    hosts.block(self, slot, pk, clip, px0, py0, pw, ph, scale, ext, st_opt)
+  }
   let surface_opt : SurfaceSpec? = if ext.surface_specs.is_empty() {
     None
   } else {
@@ -261,6 +287,10 @@ fn Scene::encode_node_ext(
       shadow: rp.shadow_color,
       shadow_offset_y: rp.shadow_offset_y_pt * msy_f * scale,
       shadow_offset_x: rp.shadow_offset_x_pt * msx_f * scale,
+    }
+    if capture is Some(hosts) &&
+      hosts.emit(self, pk, quad, clip, eff_opacity, m, scale, ext, enc, st_opt) {
+      return
     }
     if !self.push_filled_quad(
         slot,
@@ -662,7 +692,7 @@ fn Scene::encode_node_ext(
     }
     self.encode_node_ext(
       c, child_ox, child_oy, m, eff_opacity, st_opt, ext, effective_caps, scale,
-      child_clip, active_rclips, enc, sidecar,
+      child_clip, active_rclips, enc, pass,
     )
     c = self.next_sibling[c]
   }

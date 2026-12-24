@@ -34,10 +34,7 @@ fn FoldMap::column_point(
 
 ///|
 fn FoldMap::column_of(self : FoldMap, at : Int32) -> (Int32, Int32)? {
-  let line = match self.starts.binary_search(at) {
-    Ok(i) => i
-    Err(i) => i - 1
-  }
+  let line = self.line_of(at)
   guard self.visible_line(line) is Some(row) else { return None }
   Some((row, self.column_point(line, at~).1))
 }

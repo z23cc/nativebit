@@ -87,6 +87,7 @@ pub fn Ui::code_editor(
       folds: sc.signal(None),
     })
   let inline_help = tools.bind(t => t.assist.inline_help)
+  let guides = tools.bind(t => t.assist.guides)
   let root = self.add_box(sc, parent, key)
   let sc = self.driver.physical_scope(sc, root)
   root.bind_layout(() => {
@@ -109,13 +110,14 @@ pub fn Ui::code_editor(
   root.bind_paint(() => {
     Some({ ..@engine.PaintStyle::default(), bg: self.palette.get().bg_input, })
   })
-  let size : Float = 14.0
+  let size = () => guides.map_or(14.0F, _ => self.metrics.get().font_size_pt)
   let mono = @engine.TextStyle::default().with_family(Mono)
   let text_style = () => {
     ..mono,
-    font_size_pt: size,
+    font_size_pt: size(),
     color: self.palette.get().text_primary,
   }
+  let pad_r : Float = if guides is Some(_) { 23.0 } else { 9.0 }
   let (outer, field) = self.driver
     .mount_code_field(
       sc,
@@ -127,7 +129,7 @@ pub fn Ui::code_editor(
         ..@engine.LayoutStyle::default(),
         flex_grow: 1.0,
         pad_l: 9.0,
-        pad_r: 9.0,
+        pad_r,
         pad_t: 8.0,
         pad_b: 8.0,
       },
@@ -149,7 +151,8 @@ pub fn Ui::code_editor(
   let scene = self.scene()
   let field_id = field.id()
   sc.effect(() => {
-    let base = text_style().with_runs(editor.display_spans())
+    let raw = editor.display_spans()
+    let base = text_style().with_runs(guides.map_or(raw, g => g.spacing(raw)))
     let style = if tools is Some(t) {
       base.with_code_gaps(t.assist.gaps())
     } else {
@@ -187,6 +190,9 @@ pub fn Ui::code_editor(
   if tools is Some(t) {
     self.editor_marks(sc, key, t, outer, field)
     t.assist.mount_blocks(sc, outer, field)
+    if guides is Some(g) {
+      g.mount(self, sc, (root, outer, field), key, text_style)
+    }
     self.editor_tools(sc, root, key, field, t)
   }
   let inline = find_open is None

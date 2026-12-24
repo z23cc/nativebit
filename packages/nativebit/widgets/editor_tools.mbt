@@ -43,11 +43,7 @@ fn EditorTools::fold(self : EditorTools) -> Unit {
   let editor = self.assist.editor
   guard !editor.is_composing() else { return }
   let map = self.assist.fold_map()
-  let caret = editor.doc.state().focus
-  let mut line = 0
-  while line + 1 < map.starts.length() && map.starts[line + 1] <= caret {
-    line += 1
-  }
+  let line = map.line_of(editor.doc.state().focus)
   let mut focus = line
   for i = line; i >= 0; i = i - 1 {
     if map.ends.get(i) is Some(end) && line <= end {
@@ -408,6 +404,7 @@ fn Ui::fold_list(
     revision.get() |> ignore
     map.source_line(i)
   }
+  let fold_g = t.assist.guides.map(g => g.bind_fold((self, sc, map, revision)))
   let toggle = (collapse : Bool) => {
     if source(active.peek()) is Some(line) &&
       map.is_folded(line) != collapse &&
@@ -435,6 +432,9 @@ fn Ui::fold_list(
     active~,
     selected=sc.signal(-1),
     (rs, row, i, state) => {
+      if fold_g is Some(fg) {
+        fg(row, i)
+      }
       self.editor_option(rs, row, state, () => {
         guard source(i) is Some(line) else { return "" }
         let mark = if map.is_folded(line) {

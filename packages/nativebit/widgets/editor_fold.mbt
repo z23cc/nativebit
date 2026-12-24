@@ -154,19 +154,21 @@ pub fn EditorAssist::set_folds(
 }
 
 ///|
+fn FoldMap::line_of(self : FoldMap, at : Int32) -> Int32 {
+  match self.starts.binary_search(at.max(0)) {
+    Ok(i) => i
+    Err(i) => (i - 1).max(0)
+  }
+}
+
+///|
 /// Fresh navigator snapshot including app ranges tracked through edits.
 pub fn EditorAssist::fold_map(self : EditorAssist) -> FoldMap {
   self.sync()
   let map = FoldMap::new(self.source)
-  fn line(at : Int32) -> Int32 {
-    match map.starts.binary_search(at) {
-      Ok(i) => i
-      Err(i) => i - 1
-    }
-  }
   for (a, b) in self.folds {
-    if line(a) < line(b) {
-      map.ends[line(a)] = line(b)
+    if map.line_of(a) < map.line_of(b) {
+      map.ends[map.line_of(a)] = map.line_of(b)
     }
   }
   map

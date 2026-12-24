@@ -1492,13 +1492,16 @@ test "only application text remains in Latin script across the catalog" {
       #|Language
       #|INI editor
       #|Add section
+      #|Blanks: all
       #|Select port
       #|Release plan
+      #|Editor guides
       #|Long document
       #|Code languages
       #|releases/current/
       #|Grows as you type. / lists blocks and @ lists people.
       #|10,000 blocks, of which only those on screen are built.
+      #|Visible blanks, indent guides, column rulers and diff bars.
       #|Alt + drag selects columns. Ctrl or Cmd + / toggles comments.
       #|Choose a sample, then edit it. Each language keeps your changes.
       #|Select text to style or link it. Tab changes the level in a list.
@@ -1507,6 +1510,15 @@ test "only application text remains in Latin script across the catalog" {
       #|port = 8080
       #|root	= /var/www/site/public
       #|; Restart to apply
+      #|fn sum(xs : Array[Int]) -> Int {
+      #|    let mut n = 0
+      #|
+      #|    // 宽字符对齐列标尺
+      #|	for x in xs {
+      #|		n = n + x
+      #|	}
+      #|    n
+      #|}
       #|fn price(count: u32) -> u32 {
       #|  // Two for the price of one
       #|  let pairs = count / 2;

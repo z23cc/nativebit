@@ -30,6 +30,7 @@ struct EditorAssist {
   mut columns : ColumnSelection?
   mut snippet : Snippet?
   mut inline_help : InlineHooks?
+  mut guides : EditorGuides?
   blocks : @signal.Signal[Array[EditorBlock]]
   mut serial : UInt64
   mut source : String
@@ -91,6 +92,7 @@ pub fn EditorAssist::new(
     columns: None,
     snippet: None,
     inline_help: None,
+    guides: None,
     blocks: scope.signal([]),
     serial: 0UL,
     provider,

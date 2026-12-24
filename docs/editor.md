@@ -105,3 +105,12 @@ Call `editor.reveal_range(hit.start, query)` after checking document identity. C
 传入 `assist` 后，按住 Alt（macOS 为 Option）拖动，或按 Shift + Alt + 方向键扩展矩形。每行生成一个选区，主选区跟随活动端；输入会同时替换各行，撤销恢复全部选区。列按源码中的字素簇计算，制表符前进到下一个四列边界，行内提示不占列。短行只选到行尾，不补空格。
 
 `assist.select_columns((row, col), (row2, col2), folds=map)` 按折叠快照的可见行选择，行列从零计，隐藏行保持不变。普通编辑区显示完整源码，省略 `folds` 时按源码行选择。
+
+## 辅助线与改动条
+
+挂载前调用 `assist.guides(blanks~, indent_guides~, tab_stops~, rulers~, changes~)`，各项回调均可按需响应式切换：
+
+- `blanks` 返回 `Hidden`（默认）、`Selection` 或 `All`，用场景线条为空格画居中圆点、为制表符画右向箭头，组字时隐藏，每场至多绘制 1,024 处，不进入文本、选区、剪贴板或无障碍读屏。
+- `indent_guides` 按 `tab_stops`（默认 4，限制在 1–16）绘制缩进参考线，跨越空行，加粗并提亮光标所在块的包围线，兼容制表符、软换行、行间视图与折叠导航器。
+- `rulers` 按列号（1–10000）绘制纵向列标尺，宽字符按两列等宽字距对齐，跟随字号、DPI 与 `zoom_pan` 缩放，并在行间视图处断开。
+- `changes` 接受 `NoChanges`、`BaseText(base)`（调用 `@diff.compare`，长文本在键入后延后 140 毫秒更新）或应用提供的 `LineRanges(ranges)`。行号左侧与右侧滚动边概览条用满足明暗主题对比度的颜色和不同形状区分新增（实线）、修改（虚线）与删除（横杠），概览条同时显示查找命中与诊断标记，点击行号旁或概览条、以及在概览条按上下键或 Home/End 均可跳到对应改动行。

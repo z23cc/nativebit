@@ -280,8 +280,37 @@ fn rich_editor_page(
         }
       },
     )
+    let sub = "Visible blanks, indent guides, column rulers and diff bars."
+    d.section(sc, page, "Editor guides", sub, b => {
+      let base = "fn sum(xs : Array[Int]) -> Int {\n  let mut n = 0\n  n\n}\n"
+      let src = "fn sum(xs : Array[Int]) -> Int {\n    let mut n = 0\n\n    // 宽字符对齐列标尺\n\tfor x in xs {\n\t\tn = n + x\n\t}\n    n\n}"
+      let ed = @widgets.CodeEditor::new(ui.driver, sc, src, language=MoonBit)
+      ed.query_buffer().set_text("xs") |> ignore
+      let (a, bi) = (@widgets.EditorAssist::new(sc, ed), sc.signal(0))
+      let md : Array[@widgets.VisibleBlanks] = [All, Selection, Hidden]
+      let lb = ["Blanks: all", "Blanks: selection", "Blanks: off"]
+      let (bl, ig, rl) = (() => md[bi.get()], () => true, () => [24, 36])
+      let ch = () => @widgets.EditorChanges::BaseText(base)
+      a.guides(blanks=bl, indent_guides=ig, rulers=rl, changes=ch)
+      let nxt = () => bi.update(i => (i + 1) % 3)
+      let _ = ui.button(sc, d.line(sc, b), 4061UL, () => lb[bi.get()], nxt)
+      let slot = ui.column(sc, b)
+      let (box, nf) = (ui.driver.watch_layout(slot), () => false)
+      let _ = ui.code_editor(
+        sc,
+        slot,
+        4062UL,
+        ed,
+        assist=a,
+        width=300,
+        height=210,
+        find_open=nf,
+        size=() => (box().w, 210.0F),
+      )
+    })
   }
-  if d.open == "code" || d.open == "snippet" || d.open == "columns" {
+  let top_code = ["code", "snippet", "columns", "guides"].contains(d.open)
+  if top_code {
     code()
   }
   let image = (picture : @richdoc.Picture) => {
@@ -394,7 +423,7 @@ fn rich_editor_page(
       |> ignore
     },
   )
-  if d.open != "code" && d.open != "snippet" && d.open != "columns" {
+  if !top_code {
     code()
   }
 }

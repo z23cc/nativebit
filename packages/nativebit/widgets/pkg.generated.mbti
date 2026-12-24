@@ -627,6 +627,7 @@ pub fn EditorAssist::diagnose(Self, ui? : Ui) -> Bool
 pub fn EditorAssist::diagnostic_at_caret(Self) -> EditorDiagnostic?
 pub fn EditorAssist::diagnostics(Self) -> Array[EditorDiagnostic]
 pub fn EditorAssist::fold_map(Self) -> FoldMap
+pub fn EditorAssist::guides(Self, blanks? : () -> VisibleBlanks, indent_guides? : () -> Bool, tab_stops? : () -> Int32, rulers? : () -> Array[Int32], changes? : () -> EditorChanges) -> Unit
 pub fn EditorAssist::inline_help(Self, hints? : () -> Array[(Int32, String)], suggest? : (InlineRequest) -> Unit) -> Unit
 pub fn EditorAssist::insert_completion(Self, String, range? : (Int32, Int32), snippet? : Bool, additional? : Array[(Int32, Int32, String)]) -> Bool
 pub fn EditorAssist::new(@signal.Scope, CodeEditor, provider? : (CompletionRequest) -> Bool, provider_status? : () -> String, hover? : (Int32, (Int32, Int32, (@signal.Scope, @signal.NodeHandle) -> Unit) -> Unit) -> Unit, definition? : (Int32) -> Unit, actions? : (Int32) -> Array[MenuItem], on_action? : (UInt32) -> Unit) -> Self
@@ -641,6 +642,20 @@ pub fn EditorAssist::request_diagnostics(Self) -> DiagnosticRequest?
 pub fn EditorAssist::select_columns(Self, (Int32, Int32), (Int32, Int32), folds? : FoldMap) -> Bool
 pub fn EditorAssist::set_folds(Self, Array[(Int32, Int32)]) -> Unit
 pub fn EditorAssist::set_marks(Self, Array[EditorDiagnostic]) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EditorChange {
+  kind : LineChangeKind
+  start_line : Int32
+  end_line : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EditorChanges {
+  NoChanges
+  BaseText(String)
+  LineRanges(Array[EditorChange])
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct EditorDiagnostic {
@@ -762,6 +777,13 @@ pub(all) struct InspectorGeometryLayout {
   layout_rect : @nativebit.Rect?
   presented_rect : @nativebit.Rect?
   clip_rect : @nativebit.Rect?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LineChangeKind {
+  Added
+  Modified
+  Removed
 }
 
 #derive(Eq)
@@ -1675,6 +1697,13 @@ pub fn Ui::zoom_pan(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Strin
 pub(all) enum WebImages {
   Address((String) -> @signal.ImageSource)
   Browser(@signal.HostViews, (@signal.Scope, String, String, String, String, Bool, (Int32, Int32) -> Unit) -> @signal.HostViewFactory)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VisibleBlanks {
+  Hidden
+  Selection
+  All
 }
 
 #derive(Eq, @debug.Debug)

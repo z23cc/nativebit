@@ -116,7 +116,10 @@ fn Reader::text(self : Reader) -> String raise Refused {
   let text = String::from_array(self.text[start:end])
   let text = text.trim()
   let text = match text {
-    [.. "wrap:", .. rest] | [.. "nowrap:", .. rest] => rest
+    [.. "wrap:", .. rest]
+    | [.. "nowrap:", .. rest]
+    | [.. ":wrap:", .. rest]
+    | [.. ":nowrap:", .. rest] => rest
     _ => text
   }
   let text = clean(text, plain=true)
@@ -287,13 +290,19 @@ fn read_sequence(r : Reader) -> Sequence raise Refused {
       }
       "autonumber" => {
         r.blanks()
-        numbered = r.keyword() != "off"
-        let first = r.count()
-        if first > 0 {
-          number = first
+        let word = r.keyword()
+        guard word is ("" | "off") else { raise Refused }
+        numbered = word == ""
+        // A comment may follow.
+        let ends = () => r.is_done() || r.peek() is ('#' | '%')
+        r.blanks()
+        if numbered && !ends() {
+          number = r.count()
           r.blanks()
-          step = r.count().max(1)
+          step = if ends() { 1 } else { r.count() }
+          r.blanks()
         }
+        guard ends() else { raise Refused }
       }
       "acctitle" | "accdescr" if r.skip_told(brace=word == "accdescr") => ()
       "" => {
@@ -335,10 +344,13 @@ fn activate(events : Array[Event], i : Int32, on : Bool) -> Unit {
 }
 
 ///|
-/// A whole number, 0 where there is none.
-fn Reader::count(self : Reader) -> Int32 {
+/// A whole number from 1 to 999999.
+fn Reader::count(self : Reader) -> Int32 raise Refused {
   let digits = self.run(c => c.is_ascii_digit())
-  digits.iter().fold(init=0, (n, c) => (n * 10 + c.to_int() - 48).min(99999))
+  guard digits.length() <= 6 else { raise Refused }
+  let count = digits.iter().fold(init=0, (n, c) => n * 10 + c.to_int() - 48)
+  guard count > 0 else { raise Refused }
+  count
 }
 
 ///|

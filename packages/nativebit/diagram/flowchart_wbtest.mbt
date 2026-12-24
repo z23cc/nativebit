@@ -124,7 +124,8 @@ test "bad or incomplete diagrams are refused as a whole" {
       "A[foo (bar)]", "A[foo", "subgraph S\nA", "A; end", "A@{ shape: rect }", "subgraph S\nA\nend\nS --> A",
       "subgraph S [hello)\nA\nend", "subgraph S (hello}\nA\nend", "subgraph S {hello]\nA\nend",
       "subgraph \"a b\" [c)\nA\nend", "subgraph a \"b\"\nA\nend", "subgraph Step #35;1\nA\nend",
-      "subgraph S#35;1\nA\nend", "subgraph [c]\nA\nend",
+      "subgraph S#35;1\nA\nend", "subgraph [c]\nA\nend", "A[\"#ne;\"]", "A[\"&copy;\"]",
+      "A -->|#fff;| B", "A-->B\n%%{init: {\nB-->C",
     ] {
     assert_true(refused("graph\n" + body), msg=body)
   }

@@ -34,21 +34,20 @@ priv struct Reader {
 /// comments.
 fn Reader::new(source : String) -> Reader raise Refused {
   guard source.length() <= max_source else { raise Refused }
+  // Directives may stand anywhere, over several lines.
+  let parts = source.split("%%{").to_array()
+  for i in 1..<parts.length() {
+    guard parts[i].find("}%%") is Some(end) else { raise Refused }
+    parts[i] = parts[i][end + 3:]
+  }
   let kept = []
-  // What ends the part that is read over.
-  let mut until = ""
-  for line in source.split("\n") {
+  let mut in_front = false
+  for line in parts.join("").split("\n") {
     let line = line.trim(chars=" \t\r\u{FEFF}")
-    if until != "" {
-      if line.has_suffix(until) && (until != "---" || line.length() == 3) {
-        until = ""
-      }
-    } else if line == "---" && kept.is_empty() {
-      until = "---"
-    } else if line.has_prefix("%%{") {
-      if !line.contains("}%%") {
-        until = "}%%"
-      }
+    if line == "---" && (in_front || kept.is_empty()) {
+      in_front = !in_front
+    } else if in_front {
+      continue
     } else if !line.has_prefix("%%") && !(line.is_empty() && kept.is_empty()) {
       kept.push(line.to_owned())
     }
@@ -175,7 +174,7 @@ fn Reader::skip_told(self : Reader, brace~ : Bool) -> Bool {
 
 ///|
 /// A label without the quotes around it.
-fn bare(text : StringView) -> String {
+fn bare(text : StringView) -> String raise Refused {
   match text.trim() {
     ['"', .. inner, '"'] => clean(inner)
     text => clean(text)
@@ -184,8 +183,8 @@ fn bare(text : StringView) -> String {
 
 ///|
 /// What a label says: its entities and line breaks as characters, and no styles. A `plain` one has
-/// none: there, only `<br>` and entities mean anything.
-fn clean(text : StringView, plain~ : Bool = false) -> String {
+/// none: there, only `<br>` and entities mean anything. `Refused` for an entity that is not known.
+fn clean(text : StringView, plain~ : Bool = false) -> String raise Refused {
   let mut text = text.trim(chars=" \n\t")
   let mut is_markdown = false
   if !plain && text is ['`', .. inner, '`'] {
@@ -221,8 +220,11 @@ fn clean(text : StringView, plain~ : Bool = false) -> String {
     }
     if c is ('&' | '#') {
       r.take("#") |> ignore
-      let name = r.run(c => c.is_ascii_alphabetic() || c.is_ascii_digit())
-      if r.take(";") && entity(name) is Some(c) {
+      let name = r.run(c => {
+        c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '_'
+      })
+      if name != "" && r.take(";") {
+        guard entity(name) is Some(c) else { raise Refused }
         out.write_char(c)
         continue
       }
@@ -252,6 +254,7 @@ fn entity(name : String) -> Char? {
     "nbsp" => Some(' ')
     "le" => Some('≤')
     "ge" => Some('≥')
+    "infin" => Some('∞')
     _ => {
       let mut code = 0
       for c in name {

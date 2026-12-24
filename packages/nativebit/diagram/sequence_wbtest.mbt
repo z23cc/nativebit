@@ -82,6 +82,8 @@ test "a text ends at its line, a semicolon or a comment, and an entity ends noth
     told(text),
     "A B 0->1:a # b 1->0:\"q\"\n\\n **c** note1(0,0):x & y %% z 0->1:",
   )
+  let text = "A->>B::wrap:x\nA->>B: :nowrap: y #infin;\n%%{init: {}}%%A->>B:z%%{a\n}%%%%{b}%%"
+  assert_eq(told(text), "A B 0->1:x 0->1:y ∞ 0->1:z")
 }
 
 ///|
@@ -89,6 +91,11 @@ test "numbers count every message, seen or not" {
   let text = "A->>B: a\nautonumber\nA->>B: b\nautonumber off\nA->>B: c\n" +
     "autonumber 10 5\nA->>B: d\nA->>B: e"
   assert_eq(told(text), "A B 0->1:a 0->1:2. b 0->1:c 0->1:10. d 0->1:15. e")
+  let text = "autonumber 999999 999999\nA->>B: a\nA->>B: b\nautonumber 7 # c\nA->>B: c\nA->>B: d"
+  assert_eq(
+    told(text),
+    "A B 0->1:999999. a 0->1:1999998. b 0->1:7. c 0->1:8. d",
+  )
 }
 
 ///|
@@ -127,7 +134,12 @@ test "sequence diagrams that cannot be shown whole are refused" {
       "alt x\nand y\nend", "box x\nend\nA->>B: x", "box x\nparticipant A\nA->>B: x\nend",
       "box x\nparticipant A", "box x\nparticipant A\nend\nbox y\nparticipant A\nend",
       "participant A\nparticipant B\nparticipant C\nbox x\nparticipant A\nparticipant C\nend",
-      "Note A: x", "Note over A: x\nNote over A,B,C: x", "end->>A: x", "activate",
+      "autonumber 1000000\nA->>B: x", "autonumber 1 1000000\nA->>B: x", "autonumber 6 0\nA->>B: x",
+      "autonumber 0\nA->>B: x", "autonumber 1.5\nA->>B: x", "autonumber 1 2 3\nA->>B: x",
+      "autonumber A->>B: x", "autonumber off A->>B: x", "autonumber end\nA->>B: x",
+      "A->>B: #ne;", "A->>B: #GE;", "participant A as #copy;", "opt #a_b;\nend",
+      "A->>B: x\n%%{ bad\nC->>D: y", "Note A: x", "Note over A: x\nNote over A,B,C: x",
+      "end->>A: x", "activate",
     ] {
     assert_true(untold(text), msg=text)
   }
@@ -179,6 +191,109 @@ test "a text that would cut the lines into too many pieces is refused" {
 }
 
 ///|
+/// Each activation has a bar that is seen, and each end of a message is at the side of the bar that
+/// is there at its height, or at the lifeline where there is none.
+fn check_ends(
+  s : Sequence,
+  messages : Array[(Edge, Int32)],
+  starts : Map[(Int32, Int32), Int32],
+  heads : ArrayView[Box],
+  strokes : Array[@engine.Stroke],
+  height : (Int32) -> Double,
+  source : String,
+) -> Unit raise {
+  let xs = s.people.mapi((i, _) => heads[i].x + heads[i].w / 2)
+  let bars = strokes.filter(line => line.width == 10)
+  for key, count in starts {
+    let (i, level) = key
+    let x = xs[i] + 4 * level.to_double()
+    let seen = bars.filter(b => (b.x0 - x).abs() < 0.01 && b.y3 - b.y0 >= 3)
+    guard seen.length() >= count else { fail("a bar is missing in \{source}") }
+  }
+  let ink = @widgets.Palette::light().text_muted
+  let lines = strokes.filter(line => {
+    line.color == ink && (line.width is (1.2 | 1.5) || line.width == 8)
+  })
+  for message in messages {
+    let (edge, text) = message
+    let { from, to, start, end, .. } = edge
+    let y = height(text)
+    let low = if from == to { y + 24 } else { y }
+    for one in [(from, y, start, from <= to), (to, low, end, from >= to)] {
+      let (i, y, tip, is_right) = one
+      let next = if i + 1 < xs.length() { xs[i + 1] } else { 1.0e9 }
+      let mut x = xs[i]
+      for b in bars {
+        if b.x0 > xs[i] - 0.01 &&
+          b.x0 < next - 0.01 &&
+          b.y0 <= y + 0.01 &&
+          b.y3 >= y - 0.01 {
+          x = if is_right { x.max(b.x0 + 5) } else { xs[i] - 5 }
+        }
+      }
+      // A cross lies before the end of its line.
+      let near = if tip is Cross { 5.1 } else { 0.01 }
+      let meets = (x1 : Double, y1 : Double) => {
+        (x1 - x).abs() < near && (y1 - y).abs() < near
+      }
+      guard lines.any(l => meets(l.x0, l.y0) || meets(l.x3, l.y3)) else {
+        fail(
+          "a message ends beside \{s.people[i].name} at \{x} \{y} in \{source}",
+        )
+      }
+    }
+  }
+}
+
+///|
+test "short activations have bars, and messages end at them" {
+  for
+    source in [
+      "A->>+B:x\ndeactivate B", "A->>B:x\nactivate A", "A->>+A:x\nA->>-A:y", "A->>+B:x\nactivate B\ndeactivate B\ndeactivate B",
+      "activate A\ndeactivate A\nactivate A\nNote over A,B: x\ndeactivate A", "loop\nA->>B: x\nactivate B\nend\nB->>A: y",
+      "A->>+B:x\nA->>B:y\nactivate B\nB->>-A:z\nB->>-C:z",
+    ] {
+    assert_true(check_rows(story(source), source), msg=source)
+  }
+}
+
+///|
+test "a bar goes from the line of its first message to that of its last" {
+  let d = story("A->>+B: x\nB->>B: y\nB->>-A: z").diagram(_ => "")
+  let strokes = (d.place)(d.texts.map(guess_size)).strokes
+  let strokes = strokes(@widgets.Palette::light())
+  guard strokes.filter(line => line.width == 10) is [bar] else {
+    fail("no bar")
+  }
+  let lines = strokes.filter(line => line.width == 1.2 && line.y0 == line.y3)
+  guard lines is [first, last] else { fail("\{lines.length()} lines") }
+  assert_eq((bar.y0, bar.y3), (first.y0, last.y0))
+}
+
+///|
+test "a lifeline does not touch a title beside it" {
+  let source = "par\nloop often\nA->>B: 双向\nloop often\nend\nend\nend"
+  assert_true(check_rows(story(source), source))
+}
+
+///|
+test "a note over several participants is as wide as these" {
+  let width = source => {
+    let d = story(source).diagram(_ => "")
+    d.texts
+    .search_by(label => label.text is ['w', ..])
+    .map(i => d.texts[i].width)
+  }
+  let people = Array::makei(6, i => "participant p\{i}\n").join("")
+  let text = ": " + "word ".repeat(12)
+  let wide = width(people + "Note over p5,p0" + text)
+  assert_true(wide is Some(w) && w > label_width + 50)
+  assert_eq(width(people + "Note over p0,p1" + text), Some(label_width))
+  assert_eq(width(people + "Note over p0" + text), Some(label_width))
+  assert_eq(width(people + "p0->>p5" + text), Some(label_width))
+}
+
+///|
 /// Everything has its own room. A text, a note, a title or a head meets no other of them, no line
 /// and no border: it is within a frame or beside it. Nothing lies outside.
 fn check_rows(s : Sequence, source : String) -> Bool raise {
@@ -202,6 +317,11 @@ fn check_rows(s : Sequence, source : String) -> Bool raise {
   // Which of them are closed: all but the frames. Those beside a lifeline are over none.
   let solid = s.people.map(_ => true)
   let beside = []
+  // The messages with the places of their texts, and how many bars each lifeline has on each level.
+  let messages : Array[(Edge, Int32)] = []
+  let starts : Map[(Int32, Int32), Int32] = Map([])
+  let active = Array::make(s.people.length(), 0)
+  let mut text = around + s.people.length()
   letrec walk = (events : Array[Event]) => {
     for event in events {
       match event {
@@ -210,17 +330,28 @@ fn check_rows(s : Sequence, source : String) -> Bool raise {
             beside.push(solid.length())
           }
           solid.push(true)
+          text += 1
         }
         Frame(parts) => {
           solid.push(false)
           for part in parts {
             if part.word != "rect" {
               solid.push(true)
+              text += 1
             }
             walk(part.events)
           }
         }
-        _ => ()
+        Message(edge) => {
+          messages.push((edge, text))
+          text += 1
+        }
+        Start(i) => {
+          let key = (i, active[i])
+          starts[key] = starts.get(key).unwrap_or(0) + 1
+          active[i] += 1
+        }
+        End(i) => active[i] -= 1
       }
     }
   }
@@ -276,6 +407,20 @@ fn check_rows(s : Sequence, source : String) -> Bool raise {
     }
     texts.push((text, a))
   }
+  let palette = @widgets.Palette::light()
+  let strokes = (placed.strokes)(palette)
+  check_ends(
+    s,
+    messages,
+    starts,
+    boxes,
+    strokes,
+    i => {
+      let high = if d.texts[i].text == "" { 0.0 } else { sizes[i].1 / 2 }
+      placed.middles[i].1 + high + 7
+    },
+    source,
+  )
   // The figures of persons are within their heads.
   let n = s.people.length()
   let figures = boxes
@@ -284,7 +429,7 @@ fn check_rows(s : Sequence, source : String) -> Bool raise {
       (box, solid[i] && !(head >= 0 && s.people[head].actor))
     })
     .filter(box => box.1)
-  for stroke in (placed.strokes)(@widgets.Palette::light()) {
+  for stroke in strokes {
     let (x0, y0, x1, y1) = stroke.bounds()
     // The bounds go on past the ends by half of the width, and a line has no such ends.
     let (w, h, length) = (x1 - x0, y1 - y0, stroke.length())

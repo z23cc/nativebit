@@ -11,6 +11,11 @@ let bar : Double = 5
 let bar_step : Double = 4
 
 ///|
+/// How high a bar is at least. It is less than `row_gap`, so a bar that begins between two rows does
+/// not reach the one above.
+let bar_height : Double = 10
+
+///|
 /// Into how many pieces the texts may cut the lifelines and the bars. 50 lifelines alone stay below it.
 let max_pieces : Int32 = 30000
 
@@ -62,6 +67,8 @@ priv struct Rows {
   people : Array[Person]
   say : (Said) -> String
   size : (Int32, Label) -> (Double, Double)
+  /// Which of the texts are notes over several participants.
+  wide : Array[Int32]
   /// What needs room. The heads come first, and then the boxes around them.
   spans : Array[Span]
   texts : Array[Label]
@@ -198,6 +205,16 @@ fn Rows::reach(self : Rows, i : Int32) -> Double {
 }
 
 ///|
+/// From the middle of a lifeline to the side of its bars at `y`.
+fn Rows::reach_at(self : Rows, i : Int32, y : Double, right~ : Bool) -> Double {
+  self.bars.fold(init=0.0, (reach, b) => {
+    let (on, below, top, bottom) = b
+    guard on == i && below >= 0 && top <= y && y <= bottom else { reach }
+    reach.max(if right { bar + bar_step * below.to_double() } else { bar })
+  })
+}
+
+///|
 /// Adds the rows for these events, in the group `within`.
 fn Rows::add(
   self : Rows,
@@ -207,13 +224,17 @@ fn Rows::add(
   for event in events {
     match event {
       Start(i) => {
-        self.on[i].push(self.y)
+        self.on[i].push(self.y - bar_height)
         let right = self.reach(i)
         self.spans.push({ first: i, last: i, left: bar, right, width: 0, })
         continue
       }
       End(i) => {
         guard self.on[i].pop() is Some(from) else { raise Refused }
+        if self.end < from + bar_height {
+          self.end = from + bar_height
+          self.y = self.y.max(self.end + row_gap)
+        }
         self.bars.push((i, self.on[i].length(), from, self.end))
         continue
       }
@@ -222,6 +243,7 @@ fn Rows::add(
         let names = [self.people[first].name]
         if last != first {
           names.push(self.people[last].name)
+          self.wide.push(self.texts.length())
         }
         let said = (self.say)(Note(names, text))
         let (w, h) = self.text(text, said~, within~)
@@ -265,8 +287,9 @@ fn Rows::message(self : Rows, edge : Edge, within : Int32) -> Unit {
     self.y = line + 24
     self.draw({ span, y: line, h: 24, part: Some((0, 40)), }, (at, p, out) => {
       let { x, y, w, h, } = at
-      let (a, b) = ((x, y), (x + w, y))
-      let path = { a, b, c: (x + w, y + h), d: (x, y + h), }
+      let end = y => (x + left + self.reach_at(to, y, right=true), y)
+      let (b, c) = ((x + w, y), (x + w, y + h))
+      let path = { a: end(y), b, c, d: end(y + h), }
       edge.draw([path], p.text_muted, out)
     })
   } else {
@@ -276,7 +299,10 @@ fn Rows::message(self : Rows, edge : Edge, within : Int32) -> Unit {
     self.places.push({ span, y: top, h, part: None, })
     self.y = line
     self.draw({ span, y: line, h: 0, part: None, }, (at, p, out) => {
-      let path = [at.top()]
+      let { x, y, w, .. } = at
+      let a = x + left + self.reach_at(first, y, right=true)
+      let b = x + w - right - self.reach_at(last, y, right=false)
+      let path = [straight((a, y), (b, y))]
       if from > to {
         turn(path)
       }
@@ -285,7 +311,7 @@ fn Rows::message(self : Rows, edge : Edge, within : Int32) -> Unit {
   }
   // A bar that begins with this message begins at its line.
   for i, y in self.on[to] {
-    if y == top {
+    if y == top - bar_height {
       self.on[to][i] = self.y
     }
   }
@@ -377,6 +403,7 @@ fn Sequence::rows(
     people,
     say,
     size,
+    wide: [],
     spans: [],
     texts: [],
     sizes: [],
@@ -574,12 +601,19 @@ fn Sequence::diagram(
   say : (Said) -> String,
 ) -> Diagram raise Refused {
   let participants = self.people.length()
-  let { texts, groups, paints, messages, .. } = self.rows(say, (_, label) => {
-    guess_size(label)
-  })
+  let heads = participants + self.boxes.length()
+  let rows = self.rows(say, (_, label) => guess_size(label))
+  let { texts, groups, paints, messages, .. } = rows
+  // Notes over several participants may be as wide as the way between these.
+  let xs = rows.columns(heads)
+  for i in rows.wide {
+    let { first, last, left, right, .. } = rows.places[i].span
+    let width = xs[last] - xs[first] + left + right - 16
+    texts[i] = { ..texts[i], width: width.max(label_width), }
+  }
   let place : (Array[(Double, Double)]) -> Placed raise Refused = sizes => {
     let rows = self.rows(_ => "", (i, _) => sizes[i])
-    rows.placed(rows.columns(participants + self.boxes.length()))
+    rows.placed(rows.columns(heads))
   }
   let said = say(Sequence(participants~, messages~))
   { said, texts, groups, paints, place, }

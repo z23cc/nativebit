@@ -14,7 +14,8 @@ pub fn write_json(document : Document) -> String {
 
 ///|
 /// The document that `write_json` wrote, of any size. Set the limits for text from strangers, over
-/// which it raises `TooLarge`. A link with a target that `Link::new` refuses is left out.
+/// which it raises `TooLarge`. A link with a target that `Link::new` refuses is left out, and so is
+/// the address of a picture that `Picture::new` refuses.
 pub fn read_json(
   text : String,
   max_units? : Int32,
@@ -44,8 +45,8 @@ pub fn write_edits(edits : Array[Edit]) -> String {
       Map([
         ("from", edit.from.json()),
         ("to", edit.to.json()),
-        ("text", edit.inserted.head.json()),
-        ("blocks", blocks_json(edit.inserted.blocks)),
+        ("removed", edit.removed.json()),
+        ("inserted", edit.inserted.json()),
       ]),
     )
   })
@@ -57,9 +58,8 @@ pub fn write_edits(edits : Array[Edit]) -> String {
 }
 
 ///|
-/// The edits that `write_edits` wrote, for `Editor::apply_remote`. They do not know what they
-/// remove, so map places with the ones in the `Update` that comes of them. Of any size, as in
-/// `read_json`.
+/// The edits that `write_edits` wrote, for `Editor::apply_remote`. They say what they take away, by
+/// which that sees whether they are for the document it has. Of any size, as in `read_json`.
 pub fn read_edits(
   text : String,
   max_units? : Int32,
@@ -72,16 +72,43 @@ pub fn read_edits(
     {
       from: read_gap(edit.get("from")),
       to: read_gap(edit.get("to")),
-      removed: no_slice,
-      inserted: {
-        head: read_inlines(edit.get("text")),
-        blocks: ReadOnlyArray::from_array(
-          read_blocks(edit.get("blocks"), budget),
-        ),
-      },
+      removed: read_slice(edit.get("removed"), "removed", budget),
+      inserted: read_slice(edit.get("inserted"), "inserted", budget),
       near: { text: 0UL, offset: 0, },
+      start: Other,
     }
   })
+}
+
+///|
+fn Slice::json(self : Slice) -> Json {
+  let out : Map[String, Json] = Map([])
+  if !self.head.is_empty() {
+    out["text"] = self.head.json()
+  }
+  if !self.blocks.is_empty() {
+    out["blocks"] = blocks_json(self.blocks)
+  }
+  Json::object(out)
+}
+
+///|
+fn read_slice(
+  json : Json?,
+  name : String,
+  budget : Ref[Int32],
+) -> Slice raise FormatError {
+  let slice = read_object(json, name)
+  {
+    head: match slice.get("text") {
+      None => no_inlines
+      text => read_inlines(text)
+    },
+    blocks: match slice.get("blocks") {
+      None => []
+      blocks => ReadOnlyArray::from_array(read_blocks(blocks, budget))
+    },
+  }
 }
 
 ///|
@@ -485,7 +512,7 @@ fn read_level(json : Json) -> Level raise FormatError {
     { "quote": id, .. } => Quote(read(id, "quote"))
     { "bullet": id, .. } => Item(read(id, "bullet"), Bullet)
     { "ordered": id, "start"? : start, .. } =>
-      Item(read(id, "ordered"), Ordered(read_int(start, "start", 0, 999999999)))
+      Item(read(id, "ordered"), Ordered(read_int(start, "start", 0, max_start)))
     { "task": id, "done"? : done, .. } =>
       Item(read(id, "task"), Task(read_flag(done, "done")))
     _ => raise Invalid("levels: no quote and no item")
@@ -498,16 +525,16 @@ fn read_picture(json : Json?) -> Picture raise FormatError {
   let size = (name : String) => {
     match picture.get(name) {
       None => None
-      size => Some(read_int(size, name, 1, 0x7FFFFFFF))
+      size => Some(read_int(size, name, 1, max_picture_size))
     }
   }
-  {
-    url: read_string(picture.get("url"), "url"),
-    alt: read_option(picture.get("alt"), "alt"),
-    title: read_option(picture.get("title"), "title"),
-    width: size("width"),
-    height: size("height"),
-  }
+  Picture::new(
+    read_string(picture.get("url"), "url"),
+    alt=read_option(picture.get("alt"), "alt"),
+    title=read_option(picture.get("title"), "title"),
+    width?=size("width"),
+    height?=size("height"),
+  )
 }
 
 ///|

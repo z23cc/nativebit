@@ -13,7 +13,7 @@ test "typing without a pause is one step" {
   typed(editor, " three", 1000UL)
   assert_eq(editor.undos.length(), 2)
   // A step has one edit, however long it is.
-  assert_eq(editor.undos[0].edits.length(), 1)
+  assert_eq(editor.undos[0].steps.length(), 1)
   assert_true(editor.undo() is Some(_))
   assert_eq(editor.draw(), "one two|")
   assert_true(editor.undo() is Some(_))
@@ -32,8 +32,8 @@ test "typing without a pause is one step" {
   }
   assert_eq(editor.draw(), "one| th")
   assert_eq(editor.undos.length(), 4)
-  assert_eq(editor.undos[2].edits.length(), 1)
-  assert_eq(editor.undos[3].edits.length(), 1)
+  assert_eq(editor.undos[2].steps.length(), 1)
+  assert_eq(editor.undos[3].steps.length(), 1)
   assert_true(editor.undo() is Some(_))
   assert_eq(editor.draw(), "one| two th")
   assert_true(editor.undo() is Some(_))

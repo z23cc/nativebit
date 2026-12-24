@@ -121,7 +121,7 @@ pub fn Block::new(
         .map(level => {
           match level {
             Item(id, Ordered(n)) =>
-              Item(id, Ordered(n.clamp(min=0, max=999999999)))
+              Item(id, Ordered(n.clamp(min=0, max=max_start)))
             _ => level
           }
         })
@@ -131,6 +131,10 @@ pub fn Block::new(
     body: body.cleaned(),
   }
 }
+
+///|
+/// The largest number that a list starts at. Markdown reads no more than its nine digits.
+let max_start : Int32 = 999999999
 
 ///|
 let no_levels : ReadOnlyArray[Level] = []
@@ -169,6 +173,12 @@ fn Body::raw_text(self : Body) -> String {
     Code(_, code) => code
     Divider | Picture(_) | Custom(_) => ""
   }
+}
+
+///|
+fn Body::has_atoms(self : Body) -> Bool {
+  self is (Paragraph(text) | Heading(_, text)) &&
+  text.runs.iter().any(run => run.atom is Some(_))
 }
 
 ///|
@@ -251,20 +261,21 @@ pub struct Document {
 /// Without a block it is one empty paragraph.
 pub fn Document::new(blocks : Array[Block]) -> Document {
   let seen : Map[UInt64, Unit] = Map([])
-  let taken : Map[UInt64, Unit] = Map([])
-  let mut last = 0UL
-  each_id(blocks[:], id => {
-    taken[id] = ()
-    if id <= last_serial {
-      last = last.max(id)
-    }
-  })
+  let mut site = 0U
+  let mut ids = Ids(site).after(blocks[:])
   let out = blocks.map(block => {
-    let block = if block.id == 0UL || seen.contains(block.id) {
-      last = free_serial(taken, 0UL, last)
-      { ..block, id: last, }
-    } else {
-      block
+    let mut block = block
+    if block.id == 0UL || seen.contains(block.id) {
+      while true {
+        if ids.next() is Some((id, rest)) {
+          ids = rest
+          block = { ..block, id, }
+          break
+        }
+        // A document that somebody else made can hold the last id of a site.
+        site += 1U
+        ids = Ids(site).after(blocks[:])
+      }
     }
     seen[block.id] = ()
     block
@@ -276,26 +287,38 @@ pub fn Document::new(blocks : Array[Block]) -> Document {
 }
 
 ///|
-/// The lower half of an id ends here. The next one would be of another site.
-let last_serial : UInt64 = 0xFFFFFFFFUL
+/// The ids that one site gives to blocks and containers: its number in the upper half, and a lower
+/// half that only grows. No id comes twice, and after the last one there is none.
+priv struct Ids {
+  site : UInt64
+  /// The lower half of the last one.
+  last : UInt64
+}
 
 ///|
-/// The next lower half after `serial` whose id at the site is not taken, which it is then. After
-/// the last one it goes on from the first.
-fn free_serial(
-  taken : Map[UInt64, Unit],
-  site : UInt64,
-  serial : UInt64,
-) -> UInt64 {
-  let mut serial = serial
-  while true {
-    serial = if serial >= last_serial { 1UL } else { serial + 1UL }
-    if !taken.contains(site + serial) {
-      break
-    }
+fn Ids::Ids(site : UInt32) -> Ids {
+  { site: site.to_uint64(), last: 0UL, }
+}
+
+///|
+fn Ids::next(self : Ids) -> (UInt64, Ids)? {
+  if self.last == 0xFFFFFFFFUL {
+    return None
   }
-  taken[site + serial] = ()
-  serial
+  let last = self.last + 1UL
+  Some(((self.site << 32) + last, { ..self, last, }))
+}
+
+///|
+/// The ones after all that these blocks have.
+fn Ids::after(self : Ids, blocks : ArrayView[Block]) -> Ids {
+  let mut last = self.last
+  each_id(blocks, id => {
+    if id >> 32 == self.site {
+      last = last.max(id & 0xFFFFFFFFUL)
+    }
+  })
+  { ..self, last, }
 }
 
 ///|

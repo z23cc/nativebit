@@ -338,6 +338,7 @@ pub struct Update {
   context : (Int32, Int32)?
   edits : Array[Edit]
   selection : Selection
+  composition_ended : Bool
 }
 
 // Type aliases

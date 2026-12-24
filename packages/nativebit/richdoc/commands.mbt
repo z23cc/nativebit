@@ -645,19 +645,6 @@ fn Editor::set_text_kind(
     Heading(level) => Heading(level, no_inlines)
     Code(language) => Code(clean_line(language), "")
   }
-  if kind is Code(_) && block.body.inlines() is Some(text) {
-    // The labels of atoms first, so that the text is the same before and after the change of kind,
-    // and places in it stay.
-    for run in text.runs.iter().collect().rev() {
-      if run.atom is Some(atom) {
-        self.edit(
-          At({ text: block.id, offset: run.start, }),
-          At({ text: block.id, offset: run.end, }),
-          Slice::text(from_clean(atom.label(), plain_style)),
-        )
-      }
-    }
-  }
   self.remark(i, { ..block, body, })
 }
 
@@ -775,6 +762,9 @@ pub fn Editor::copy(self : Editor) -> Slice {
         head = block.part(span.from, block.extent()).body
           .inlines()
           .unwrap_or(no_inlines)
+        if head.is_empty() {
+          blocks.push(empty_line)
+        }
         continue
       }
       block
@@ -811,6 +801,13 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
     ignore(self.put(slice.head))
     return
   }
+  let breaks = slice.starts_empty()
+  let whole = slice.head.is_empty() && !(breaks && block.extent() > 0)
+  let slice = if breaks && !whole {
+    { ..slice, blocks: ReadOnlyArray::from_array(slice.blocks[1:]), }
+  } else {
+    slice
+  }
   // Items go beside the item that they are pasted into, and other blocks into it.
   let depth = block.levels.length() - 1
   let beside = depth >= 0 &&
@@ -824,7 +821,6 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
       block.levels[:]
     },
   )
-  let whole = slice.head.is_empty()
   let is_head = depth >= 0 && blocks.head_of(i, depth) == i
   let mut follows = true
   if whole && block.extent() == 0 {
@@ -861,32 +857,61 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
 }
 
 ///|
+/// The first line of what is copied from the end of a text on. Pasted into a text it is the break
+/// alone.
+let empty_line : Block = {
+  id: 0UL,
+  levels: no_levels,
+  body: Paragraph(no_inlines),
+}
+
+///|
+/// Whether the slice is lines of which the first one is empty.
+fn Slice::starts_empty(self : Slice) -> Bool {
+  self.head.is_empty() &&
+  self.blocks.length() > 1 &&
+  self.blocks[0].levels.is_empty() &&
+  self.blocks[0].body is Paragraph(text) &&
+  text.is_empty()
+}
+
+///|
 /// Copies of blocks with new ids for them and for their containers, inside of `around`. So what is
 /// pasted never goes on in what it was copied from.
 fn Editor::renewed(
   self : Editor,
   blocks : ReadOnlyArray[Block],
   around : ArrayView[Level],
-) -> Array[Block] {
+) -> Array[Block] raise Stop {
   let ids : Map[UInt64, UInt64] = Map([])
-  let renew = (id : UInt64) => ids.get_or_init(id, () => self.fresh_id())
-  blocks
-  .iter()
-  .map(block => {
+  let out = []
+  for block in blocks {
     let levels = around.iter().collect()
     for level in block.levels {
       if levels.length() < max_levels {
+        let id = match ids.get(level.id()) {
+          Some(id) => id
+          None => {
+            let id = self.fresh_id()
+            ids[level.id()] = id
+            id
+          }
+        }
         levels.push(
           match level {
-            Quote(id) => Quote(renew(id))
-            Item(id, marker) => Item(renew(id), marker)
+            Quote(_) => Quote(id)
+            Item(_, marker) => Item(id, marker)
           },
         )
       }
     }
-    { ..block, id: self.fresh_id(), levels: ReadOnlyArray::from_array(levels), }
-  })
-  .collect()
+    out.push({
+      ..block,
+      id: self.fresh_id(),
+      levels: ReadOnlyArray::from_array(levels),
+    })
+  }
+  out
 }
 
 ///|

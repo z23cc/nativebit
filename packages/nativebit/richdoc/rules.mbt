@@ -127,7 +127,7 @@ fn Editor::inline_rule(
   if text.style_at(at - 1) is Some({ code: true, .. }) {
     raise Refused
   }
-  let (from, come) = if text.text.code_unit_at(at - 1) == ')' {
+  let found = if text.text.code_unit_at(at - 1) == ')' {
     link_rule(text, at)
   } else {
     delimiter_rule(text, at)
@@ -135,18 +135,39 @@ fn Editor::inline_rule(
   // The text goes on as it was before.
   let style = self.typing_style()
   let id = self.blocks.list[i].id
-  self.edit(
-    At({ text: id, offset: from, }),
-    At({ text: id, offset: at, }),
-    Slice::text(come),
-  )
-  self.set_caret(id, from + come.length())
+  match found {
+    Atom(from, atom) => {
+      self.edit(
+        At({ text: id, offset: from, }),
+        At({ text: id, offset: at, }),
+        Slice::text(Inlines::atom(atom)),
+      )
+      self.set_caret(id, from + 1)
+    }
+    Styled(open~, from~, to~, f) => {
+      // The text between stays, so what a peer writes in it is there after an undo.
+      self.delete_text(i, to, at)
+      self.delete_text(i, open, from)
+      if self.blocks.list[i].body.inlines() is Some(text) {
+        self.restyle_part(i, text, open, open + to - from, f)
+      }
+      self.set_caret(id, open + to - from)
+    }
+  }
   self.state = { ..self.state, pending: Some(style), }
 }
 
 ///|
-/// Where the Markdown starts, and what it says.
-fn delimiter_rule(text : Inlines, at : Int32) -> (Int32, Inlines) raise Stop {
+/// What Markdown in a text says.
+priv enum Found {
+  /// It is this, from there to the caret.
+  Atom(Int32, Atom)
+  /// It starts at `open`, and the text between `from` and `to` gets another style.
+  Styled(open~ : Int32, from~ : Int32, to~ : Int32, (Style) -> Style)
+}
+
+///|
+fn delimiter_rule(text : Inlines, at : Int32) -> Found raise Stop {
   let all = text.text
   let unit = (i : Int32) => {
     if i >= 0 && i < all.length() {
@@ -184,14 +205,14 @@ fn delimiter_rule(text : Inlines, at : Int32) -> (Int32, Inlines) raise Stop {
       text.style_at(p) is Some({ code: false, .. }) else {
       continue
     }
-    return (p, text.restyled(p + n, end, f))
+    return Styled(open=p, from=p + n, to=end, f)
   }
   raise Refused
 }
 
 ///|
 /// `[text](address)`, or a picture with `!` before it.
-fn link_rule(text : Inlines, at : Int32) -> (Int32, Inlines) raise Stop {
+fn link_rule(text : Inlines, at : Int32) -> Found raise Stop {
   let all = text.text
   let mut open = at - 2
   while open > 0 &&
@@ -214,12 +235,12 @@ fn link_rule(text : Inlines, at : Int32) -> (Int32, Inlines) raise Stop {
   }
   if start > 0 && all.code_unit_at(start - 1) == '!' {
     let alt = text.slice(start + 1, open - 1).plain_text()
-    (start - 1, Inlines::atom(Picture(Picture::new(link.url, alt~))))
+    Atom(start - 1, Picture(Picture::new(link.url, alt~)))
   } else if start + 1 < open - 1 {
-    (
-      start,
-      text.restyled(start + 1, open - 1, style => { ..style, link: Some(link), }),
-    )
+    Styled(open=start, from=start + 1, to=open - 1, style => {
+      ..style,
+      link: Some(link),
+    })
   } else {
     raise Refused
   }

@@ -6,7 +6,7 @@ pub let markdown_table : String = "markdown-table"
 ///|
 /// The document that Markdown says, as `@markdown.parse` reads it. HTML in it is text. A paragraph
 /// that is only a picture is a picture block. A link or picture with an address that `Link::new`
-/// refuses is only its text.
+/// or `Picture::new` refuses is only its text.
 pub fn read_markdown(
   text : String,
   max_units~ : Int32 = max_units,
@@ -113,8 +113,8 @@ fn Collector::picture_of(self : Collector, image : @markdown.Image) -> Picture? 
   if !self.affords(image.url, image.title) {
     return None
   }
-  Link::new(image.url).map(link => {
-    Picture::new(link.url, alt=image.alt, title=image.title)
+  picture_url(image.url).map(url => {
+    Picture::new(url, alt=image.alt, title=image.title)
   })
 }
 

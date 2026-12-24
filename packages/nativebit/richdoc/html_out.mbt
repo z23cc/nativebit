@@ -161,7 +161,7 @@ fn write_html_block(
 ///|
 fn write_html_picture(out : StringBuilder, picture : Picture) -> Unit {
   out.write_string("<img src=\"\{html_text(picture.url)}\"")
-  if Link::new(picture.url) is Some(link) && !link.is_absolute() {
+  if !(Link::new(picture.url) is Some(link) && link.is_absolute()) {
     out.write_string(" data-relative=\"\"")
   }
   let put = (name : String, value : String) => {

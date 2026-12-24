@@ -138,18 +138,18 @@ fn random_select(dice : Dice, editor : Editor) -> Unit {
 fn state_of(
   editor : Editor,
 ) -> (Array[Block], Selection, Style?, UInt64, Bool, Bool, Array[Int32]) {
-  let { selection, pending, serial, open, rule, .. } = editor.state
+  let { selection, pending, ids, open, rule, .. } = editor.state
   (
     editor.blocks.list.copy(),
     selection,
     pending,
-    serial,
+    ids.last,
     open,
     rule,
     [
       editor.undos.length(),
       editor.redos.length(),
-      editor.undos.last().map_or(0, entry => entry.edits.length()),
+      editor.undos.last().map_or(0, entry => entry.steps.length()),
     ],
   )
 }

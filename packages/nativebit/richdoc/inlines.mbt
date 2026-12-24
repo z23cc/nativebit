@@ -148,7 +148,9 @@ pub fn Style::with_mark(self : Style, mark : Mark, on : Bool) -> Style {
 }
 
 ///|
-/// A picture by its address. The size is in pt, `None` for the size it has.
+/// A picture by its address, which goes to http or https or is a relative one. It is "" for any
+/// other, and the picture is only its `alt` then. The size is in pt from 1 to 100000, `None` for the
+/// size it has.
 #derive(Eq, Debug)
 pub(all) struct Picture {
   url : String
@@ -171,14 +173,33 @@ pub fn Picture::new(
 
 ///|
 fn Picture::cleaned(self : Picture) -> Picture {
-  let size = (n : Int32?) => n.filter(n => n > 0)
   {
-    url: clean_line(self.url),
+    url: picture_url(self.url).unwrap_or(""),
     alt: clean_line(self.alt),
     title: clean_line(self.title),
-    width: size(self.width),
-    height: size(self.height),
+    width: self.width.bind(picture_size),
+    height: self.height.bind(picture_size),
   }
+}
+
+///|
+let max_picture_size : Int32 = 100000
+
+///|
+fn picture_size(n : Int32) -> Int32? {
+  if n > 0 && n <= max_picture_size {
+    Some(n)
+  } else {
+    None
+  }
+}
+
+///|
+/// The address when a picture may have it.
+fn picture_url(url : String) -> String? {
+  Link::new(url)
+  .filter(link => !link.url[:7].to_lower().has_prefix("mailto:"))
+  .map(link => link.url)
 }
 
 ///|
@@ -359,9 +380,22 @@ fn Inlines::restyled(
 ///|
 /// The style of the unit at `offset`, `None` outside the text.
 fn Inlines::style_at(self : Inlines, offset : Int32) -> Style? {
+  self.run_at(offset).map(run => run.style)
+}
+
+///|
+/// The run with the unit at `offset`, `None` outside the text.
+fn Inlines::run_at(self : Inlines, offset : Int32) -> Run? {
   if offset < 0 || offset >= self.length() {
-    return None
+    None
+  } else {
+    Some(self.runs[self.run_index(offset)])
   }
+}
+
+///|
+/// The index of the run with the unit at `offset`, which is in the text.
+fn Inlines::run_index(self : Inlines, offset : Int32) -> Int32 {
   let mut low = 0
   let mut high = self.runs.length() - 1
   while low < high {
@@ -372,7 +406,7 @@ fn Inlines::style_at(self : Inlines, offset : Int32) -> Style? {
       high = mid
     }
   }
-  Some(self.runs[low].style)
+  low
 }
 
 ///|
@@ -434,10 +468,10 @@ fn InlinesBuilder::add(
     return
   }
   self.text.write_view(part.text[from:to])
-  for run in part.runs {
-    if run.end > from && run.start < to {
-      self.push(run.end.min(to) - run.start.max(from), run.style, run.atom)
-    }
+  let mut i = part.run_index(from)
+  while part.runs.get(i) is Some(run) && run.start < to {
+    self.push(run.end.min(to) - run.start.max(from), run.style, run.atom)
+    i += 1
   }
 }
 

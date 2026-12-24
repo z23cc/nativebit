@@ -317,7 +317,14 @@ fn is_html_block(name : String) -> Bool {
 fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
   let { name, attributes, .. } = tag
   let css = css_of(attributes.get("style").unwrap_or(""))
+  let hidden = css.get("visibility") is Some("hidden" | "collapse") ||
+    (match css.get("display") {
+      Some(display) => display == "none"
+      None => attributes.contains("hidden")
+    })
   match name {
+    // A hidden picture is there to see who opens the page.
+    "br" | "img" | "input" | "hr" if hidden => return
     "script"
     | "style"
     | "title"
@@ -342,10 +349,7 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
       return
     }
     "img" => {
-      // A hidden one is there to see who opens the page.
-      if css.get("display") != Some("none") {
-        self.put_picture(attributes)
-      }
+      self.put_picture(attributes)
       return
     }
     "input" => {
@@ -373,7 +377,7 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
     | "embed" => return
     _ => ()
   }
-  if css.get("display") == Some("none") {
+  if hidden {
     return self.skip_element(name)
   }
   if self.code is Some((language, code)) {
@@ -770,17 +774,22 @@ fn HtmlReader::put_picture(
   attributes : Map[String, String],
 ) -> Unit {
   let of = (name : String) => attributes.get(name).unwrap_or("")
-  let size = (name : String) => {
-    whole_number(of(name)).filter(n => n > 0 && n <= 100000)
+  let size = (name : String) => whole_number(of(name))
+  let own = attributes.contains("data-relative")
+  let url = match picture_url(of("src")) {
+    // Where a relative one leads is known in the page alone.
+    Some(url) if own || (Link::new(url) is Some(link) && link.is_absolute()) =>
+      Some(url)
+    // As `write_html` says that a picture has no address.
+    None if own && of("src").is_empty() => Some("")
+    _ => None
   }
-  match Link::new(of("src"), title="") {
-    Some(link) if self.code is None &&
-      (link.is_absolute() || attributes.contains("data-relative")) &&
-      !link.url[:7].to_lower().has_prefix("mailto:") =>
+  match url {
+    Some(url) if self.code is None =>
       self.put_atom(
         Picture(
           Picture::new(
-            link.url,
+            url,
             alt=of("alt"),
             title=of("title"),
             width?=size("width"),
@@ -906,10 +915,24 @@ fn css_of(text : String) -> Map[String, String] {
   if text.is_empty() {
     return out
   }
+  // The names whose value no later one takes the place of.
+  let fixed : Map[String, Unit] = Map([])
   for part in text.split(";") {
     if part.find(":") is Some(i) {
+      let name = part[:i].trim().to_owned().to_lower()
       let value = part[i + 1:].trim().to_owned().to_lower()
-      out[part[:i].trim().to_owned().to_lower()] = value
+      let (value, important) = if value is [.. rest, .. "important"] &&
+        rest.trim_end() is [.. rest, '!'] {
+        (rest.trim_end().to_owned(), true)
+      } else {
+        (value, false)
+      }
+      if important || !fixed.contains(name) {
+        out[name] = value
+      }
+      if important {
+        fixed[name] = ()
+      }
     }
   }
   out

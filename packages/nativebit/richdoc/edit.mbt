@@ -58,6 +58,18 @@ pub struct Edit {
   inserted : Slice
   /// Where a place goes when its block went and nothing came for it.
   priv near : Pos
+  priv start : Start
+}
+
+///|
+/// What is right before an edit, as far as `transform` has to know it.
+#derive(Eq, Debug)
+priv enum Start {
+  /// Nothing: it starts before the first block.
+  Top
+  /// Text of a block of code.
+  Code
+  Other
 }
 
 ///|
@@ -85,37 +97,91 @@ fn Slice::start(self : Slice, from : Gap, near : Pos) -> Pos {
 }
 
 ///|
-/// Where a place is after the edit, and whether its block went with nothing in its place.
+/// Where a place is after the edit. The text around it keeps it:
 ///
 /// - A place outside of what was removed keeps its text.
-/// - In text that was removed and put back as it was, under the same id, it stays. So a mark,
-///   another kind or a move of the block does not touch it.
+/// - In a block that comes back under the same id, and in the text where the edit starts, it stays
+///   with what is the same at the start and the end. So a mark, another kind or a move of the block
+///   does not touch it.
 /// - Otherwise it goes to the start of what was inserted or, with `after`, to its end.
 /// - The start of what was removed goes to the start and its end to the end. When nothing was
 ///   removed the two are one place, and `after` decides.
-fn Edit::follow(self : Edit, pos : Pos, after : Bool) -> (Pos, Bool) {
+pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
   if self.to is At(to) && to.text == pos.text && pos.offset >= to.offset {
     if !after && pos == to && self.from == self.to {
-      return (pos, false)
+      return pos
     }
     let end = self.inserted.end(self.from, self.near)
-    return ({ ..end, offset: end.offset + pos.offset - to.offset, }, false)
+    return { ..end, offset: end.offset + pos.offset - to.offset, }
   }
   if self.from is At(from) && from.text == pos.text {
-    let kept = pos.offset <= from.offset ||
-      self.inserted.head.text == self.removed.head.text
-    return (if kept { pos } else { self.collapse(after) }, false)
+    if pos.offset <= from.offset {
+      return pos
+    }
+    let was = self.removed.head
+    let now = self.inserted.head
+    let offset = pos.offset - from.offset
+    return if was.text == now.text || offset <= shared_ends(was, now).0 {
+      pos
+    } else {
+      self.collapse(after)
+    }
   }
   guard self.removed.blocks.iter().find_first(b => b.id == pos.text)
     is Some(old) else {
-    return (pos, false)
+    return pos
   }
   match self.inserted.blocks.iter().find_first(b => b.id == pos.text) {
-    Some(new) if new.body.is_text() == old.body.is_text() &&
-      new.body.raw_text() == old.body.raw_text() => (pos, false)
-    Some(_) => (self.collapse(after), false)
-    None => (self.collapse(after), true)
+    Some(new) if new.body.is_text() == old.body.is_text() =>
+      if new.body.raw_text() == old.body.raw_text() {
+        pos
+      } else {
+        { ..pos, offset: moved_in_text(old, new, pos.offset, after), }
+      }
+    _ => self.collapse(after)
   }
+}
+
+///|
+/// Where an offset in the text of a block is when the block has another text.
+fn moved_in_text(
+  old : Block,
+  new : Block,
+  offset : Int32,
+  after : Bool,
+) -> Int32 {
+  let ops = []
+  text_ops(
+    ops,
+    old.body.inlines().unwrap_or(no_inlines),
+    new.body.inlines().unwrap_or(no_inlines),
+  )
+  let mut was = 0
+  let mut now = 0
+  for i, op in ops {
+    let come = op.after().map_or(0, piece => piece.length())
+    match op.before() {
+      None =>
+        // Text in place of other text ends where that did.
+        if offset == was && !after && !(i > 0 && ops[i - 1] is Del(_)) {
+          return now
+        }
+      Some(piece) => {
+        if offset < was + piece.length() {
+          return if come > 0 {
+            now + offset - was
+          } else if after && offset > was && ops.get(i + 1) is Some(Ins(next)) {
+            now + next.length()
+          } else {
+            now
+          }
+        }
+        was += piece.length()
+      }
+    }
+    now += come
+  }
+  now
 }
 
 ///|
@@ -125,14 +191,6 @@ fn Edit::collapse(self : Edit, after : Bool) -> Pos {
   } else {
     self.inserted.start(self.from, self.near)
   }
-}
-
-///|
-/// Where a place is after the edit. The text around it keeps it, also when a mark, a kind or a
-/// place of a block changes. In text that was removed it goes to the start of what was inserted or,
-/// with `after`, to the end, and `after` puts it behind text that was inserted right at it.
-pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
-  self.follow(pos, after).0
 }
 
 ///|
@@ -150,7 +208,7 @@ fn Edit::inverse(self : Edit) -> Edit {
     At(_) => At(self.inserted.end(self.from, self.near))
     _ => self.to
   }
-  { from, to, removed: self.inserted, inserted: self.removed, near: self.near, }
+  { ..self, from, to, removed: self.inserted, inserted: self.removed, }
 }
 
 ///|
@@ -275,8 +333,8 @@ fn Blocks::fit(self : Blocks, from : Gap, to : Gap, inserted : Slice) -> Edit? {
   let mut head = inserted.head
   let mut b = b
   if a.offset is Some(_) {
-    if self.list[a.block].body is Code(_, _) && !head.is_plain() {
-      head = from_clean(head.plain_text(), plain_style)
+    if self.list[a.block].body is Code(_, _) {
+      head = head.plain()
     }
   } else if !head.is_empty() {
     return None
@@ -292,22 +350,23 @@ fn Blocks::fit(self : Blocks, from : Gap, to : Gap, inserted : Slice) -> Edit? {
       None
     }
     match holder {
-      Some(Code(_, _)) =>
-        if last.body.inlines() is Some(text) && offset < length {
+      Some(Code(_, _) | Paragraph(_) | Heading(_, _) as body) =>
+        // All of the text that becomes code, or is code no more, is part of the edit, the same as it
+        // may be. What a peer writes in it is then found to become code too.
+        if (last.body is Code(_, _)) != (body is Code(_, _)) &&
+          last.body.inlines() is Some(text) &&
+          offset < length {
           let tail = text.slice(offset, length)
-          if !tail.is_plain() {
-            let tail = from_clean(tail.plain_text(), plain_style)
-            if blocks.pop() is Some(block) {
-              let text = block.body.inlines().unwrap_or(no_inlines)
-              let body = block.body.with_inlines(Inlines::concat([text, tail]))
-              blocks.push({ ..block, body, })
-            } else {
-              head = Inlines::concat([head, tail])
-            }
-            b = self.at(b.block, length)
+          let tail = if body is Code(_, _) { tail.plain() } else { tail }
+          if blocks.pop() is Some(block) {
+            let text = block.body.inlines().unwrap_or(no_inlines)
+            let body = block.body.with_inlines(Inlines::concat([text, tail]))
+            blocks.push({ ..block, body, })
+          } else {
+            head = Inlines::concat([head, tail])
           }
+          b = self.at(b.block, length)
         }
-      Some(Paragraph(_) | Heading(_, _)) => ()
       Some(_) | None =>
         if holder is None || offset < length {
           guard a.block < b.block || a.offset is None else { return None }
@@ -367,7 +426,34 @@ fn Blocks::fit(self : Blocks, from : Gap, to : Gap, inserted : Slice) -> Edit? {
     removed,
     inserted: { head, blocks: ReadOnlyArray::from_array(blocks), },
     near,
+    start: if a.offset is Some(_) {
+      self.list[a.block].start()
+    } else if a.block == 0 {
+      Top
+    } else {
+      Other
+    },
   })
+}
+
+///|
+/// What an edit that starts in this block has before it.
+fn Block::start(self : Block) -> Start {
+  if self.body is Code(_, _) {
+    Code
+  } else {
+    Other
+  }
+}
+
+///|
+/// The text without styles, and with labels for its atoms, as code has it.
+fn Inlines::plain(self : Inlines) -> Inlines {
+  if self.is_plain() {
+    self
+  } else {
+    from_clean(self.plain_text(), plain_style)
+  }
 }
 
 ///|
@@ -422,6 +508,61 @@ priv struct Splice {
   at : Int32
   gone : Array[Block]
   come : Array[Block]
+}
+
+///|
+/// Whether the same blocks came with the same text, or with labels for the atoms in it.
+fn Splice::keeps_text(self : Splice) -> Bool {
+  let { gone, come, .. } = self
+  if gone.is_empty() || gone.length() != come.length() {
+    return false
+  }
+  for i, was in gone {
+    let now = come[i]
+    guard was.id == now.id && was.body.is_text() == now.body.is_text() else {
+      return false
+    }
+    if was.body.raw_text() != now.body.raw_text() &&
+      !(was.body.has_atoms() &&
+      was.body.inlines().map(text => text.plain_text()) ==
+      now.body.inlines().map(text => text.plain_text())) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// The edit with a text beside it, when it takes away whole blocks and leaves nothing. Text that a
+/// peer writes in them has a place to go on then: the start of the text after them, or at the end
+/// of the document the end of the one before.
+fn Blocks::widened(self : Blocks, edit : Edit) -> Edit {
+  guard edit.takes_blocks() else { return edit }
+  if edit.to is Before(id) &&
+    self.find(id) is Some(i) &&
+    self.list[i].body.is_text() {
+    let mark = self.list[i].mark()
+    return {
+      ..edit,
+      to: At({ text: id, offset: 0, }),
+      removed: {
+        head: no_inlines,
+        blocks: ReadOnlyArray::from_array([..edit.removed.blocks, mark]),
+      },
+      inserted: { head: no_inlines, blocks: [mark], },
+    }
+  }
+  if self.find(edit.removed.blocks[0].id) is Some(i) &&
+    i > 0 &&
+    self.list[i - 1].body.is_text() {
+    let before = self.list[i - 1]
+    return {
+      ..edit,
+      from: At({ text: before.id, offset: before.extent(), }),
+      start: before.start(),
+    }
+  }
+  edit
 }
 
 ///|

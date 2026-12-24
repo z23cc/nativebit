@@ -25,14 +25,39 @@ fn Span::is_caret(self : Span) -> Bool {
 }
 
 ///|
+/// Where a place goes that is not between two characters.
+priv enum Edge {
+  /// Out of a surrogate pair only. A text that an input method replaces can be part of what a reader
+  /// takes for one character, as an accent is.
+  Exact
+  /// To the start of the character. Both ends of what is selected go outward.
+  Start
+  /// To its end, where the caret is after typing.
+  End
+}
+
+///|
 /// The nearest selection to two places that the document has. `None` when one of their blocks is
 /// gone.
-fn Blocks::settle(self : Blocks, anchor : Pos, focus : Pos) -> Selection? {
+fn Blocks::settle(
+  self : Blocks,
+  anchor : Pos,
+  focus : Pos,
+  edge : Edge,
+) -> Selection? {
   guard self.find(anchor.text) is Some(a) && self.find(focus.text) is Some(f) else {
     return None
   }
-  let anchor = self.settle_pos(a, anchor)
-  let focus = self.settle_pos(f, focus)
+  let order = if a == f { anchor.offset.compare(focus.offset) } else { a - f }
+  let (anchor_edge, focus_edge) : (Edge, Edge) = if edge is Exact || order == 0 {
+    (edge, edge)
+  } else if order < 0 {
+    (Start, End)
+  } else {
+    (End, Start)
+  }
+  let anchor = self.settle_pos(a, anchor, anchor_edge)
+  let focus = self.settle_pos(f, focus, focus_edge)
   // Between two atoms, and in one, is no text for a caret.
   if !self.list[f].body.is_text() &&
     (
@@ -52,12 +77,39 @@ fn Blocks::settle(self : Blocks, anchor : Pos, focus : Pos) -> Selection? {
 }
 
 ///|
-fn Blocks::settle_pos(self : Blocks, i : Int32, pos : Pos) -> Pos {
+fn Blocks::settle_pos(self : Blocks, i : Int32, pos : Pos, edge : Edge) -> Pos {
   let block = self.list[i]
   if block.body.is_text() {
-    { ..pos, offset: align_down(block.body.raw_text(), pos.offset), }
+    let text = block.body.raw_text()
+    { ..pos, offset: edge.of(text, align_down(text, pos.offset)), }
   } else {
     { ..pos, offset: pos.offset.clamp(min=0, max=1), }
+  }
+}
+
+///|
+/// The edge of the character that `offset` is in, or `offset` between two.
+fn Edge::of(self : Edge, text : String, offset : Int32) -> Int32 {
+  if self is Exact || offset == 0 || offset == text.length() {
+    return offset
+  }
+  let start = @graphemes.prev_boundary(text, offset)
+  let end = @graphemes.next_boundary(text, start)
+  if end == offset || self is End {
+    end
+  } else {
+    start
+  }
+}
+
+///|
+/// Whether the focus is after the anchor.
+fn Blocks::is_forward(self : Blocks, selection : Selection) -> Bool {
+  guard selection is Range(anchor, focus) else { return true }
+  if anchor.text == focus.text {
+    anchor.offset < focus.offset
+  } else {
+    self.find(anchor.text).unwrap_or(0) < self.find(focus.text).unwrap_or(0)
   }
 }
 
@@ -78,25 +130,32 @@ fn Blocks::span(self : Blocks, selection : Selection) -> Span {
 }
 
 ///|
-/// The nearest selection that the document has.
+/// The nearest selection that the document has after an edit.
 fn Blocks::settled(self : Blocks, selection : Selection) -> Selection {
   let (anchor, focus) = match selection {
     Range(anchor, focus) => (anchor, focus)
     Atom(id) => ({ text: id, offset: 0, }, { text: id, offset: 1, })
   }
-  self.settle(anchor, focus).unwrap_or_else(() => self.caret_near(0, false))
+  self
+  .settle(anchor, focus, End)
+  .unwrap_or_else(() => self.caret_near(0, false))
 }
 
 ///|
-/// Where the selection is after an edit. `Blocks::settled` finds the place in the document.
-fn Selection::follow(self : Selection, edit : Edit) -> Selection {
+/// Where the selection is after an edit. `forward` says that the focus was after the anchor.
+/// `Blocks::settled` finds the place in the document.
+fn Selection::follow(
+  self : Selection,
+  edit : Edit,
+  forward : Bool,
+) -> Selection {
   match self {
     Range(anchor, focus) => {
       // Text that comes right at an end of the selection stays outside.
-      let inner = anchor.text == focus.text
+      let inner = anchor != focus
       Range(
-        edit.map(anchor, after=inner && anchor.offset < focus.offset),
-        edit.map(focus, after=inner && focus.offset < anchor.offset),
+        edit.map(anchor, after=inner && forward),
+        edit.map(focus, after=inner && !forward),
       )
     }
     Atom(id) => {

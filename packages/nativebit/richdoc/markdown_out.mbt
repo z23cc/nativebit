@@ -54,7 +54,7 @@ pub fn write_markdown(slice : Slice) -> String {
               }
             _ => false
           }
-          let number = levels[d].number.clamp(min=0, max=999999999).to_string()
+          let number = levels[d].number.clamp(min=0, max=max_start).to_string()
           let mark = number + (if is_paren { ") " } else { ". " })
           (mark, " ".repeat(mark.length()), is_paren)
         }
@@ -241,7 +241,7 @@ fn markdown_target(url : String, title : String) -> String {
 
 ///|
 /// A piece of a text on its way to Markdown.
-priv struct Piece {
+priv struct Chunk {
   text : String
   style : Style
   atom : Atom?
@@ -382,7 +382,7 @@ fn code_span(text : String) -> String {
 ///|
 /// The runs with each line break and each space at an end of a style on its own. Such a space has
 /// only the styles of both sides, for a delimiter beside a space is text.
-fn markdown_pieces(text : Inlines, one_line : Bool) -> Array[Piece] {
+fn markdown_pieces(text : Inlines, one_line : Bool) -> Array[Chunk] {
   // What Markdown has not is gone first, so that a run is as long as it can be.
   let flat = InlinesBuilder()
   for run in text.runs {
@@ -404,7 +404,7 @@ fn markdown_pieces(text : Inlines, one_line : Bool) -> Array[Piece] {
     }
   }
   let flat = flat.done()
-  let pieces : Array[Piece] = []
+  let pieces : Array[Chunk] = []
   for run in flat.runs {
     let { style, atom, .. } = run
     let push = (from : Int32, to : Int32) => {
@@ -469,7 +469,7 @@ fn markdown_pieces(text : Inlines, one_line : Bool) -> Array[Piece] {
 
 ///|
 /// Whether the piece is only space.
-fn Piece::is_gap(self : Piece) -> Bool {
+fn Chunk::is_gap(self : Chunk) -> Bool {
   self.atom is None &&
   !self.style.code &&
   is_space(self.text.code_unit_at(0).to_int())

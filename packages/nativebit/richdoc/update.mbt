@@ -17,6 +17,9 @@ pub struct Update {
   edits : Array[Edit]
   /// The selection now.
   selection : Selection
+  /// An edit of a peer changed the text of a composition, which is over. The host has to drop its
+  /// marked text. What it had stays as text that was typed.
+  composition_ended : Bool
 }
 
 ///|
@@ -35,15 +38,16 @@ fn Report::Report() -> Report {
 }
 
 ///|
-fn Report::add(self : Report, edit : Edit, splice : Splice) -> Unit {
-  self.edits.push(edit)
+fn Report::add(self : Report, splice : Splice) -> Unit {
   let { at, gone, come, } = splice
   let most = gone.length().min(come.length())
   let mut head = 0
   let mut levels = false
   while head < most && gone[head].id == come[head].id {
     levels = levels || gone[head].levels != come[head].levels
-    self.changed[come[head].id] = ()
+    if gone[head] != come[head] {
+      self.changed[come[head].id] = ()
+    }
     head += 1
   }
   let mut tail = 0
@@ -79,6 +83,7 @@ fn Report::done(
   self : Report,
   blocks : Blocks,
   selection : Selection,
+  composition_ended : Bool,
 ) -> Update {
   {
     changed: self.changed
@@ -101,5 +106,6 @@ fn Report::done(
     }),
     edits: self.edits,
     selection,
+    composition_ended,
   }
 }

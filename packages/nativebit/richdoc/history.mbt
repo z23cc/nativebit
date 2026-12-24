@@ -14,12 +14,24 @@ priv enum StepKind {
 ///|
 /// A step that can be taken back, or made again.
 priv struct Entry {
-  /// The edits that do it, the first one first.
-  edits : Array[Edit]
-  before : Selection
-  after : Selection
+  /// What does it, the first one first.
+  steps : Array[Step]
+  before : Spot
+  after : Spot
   kind : StepKind
   at_ms : UInt64
+}
+
+///|
+/// A selection of another time, and whether its focus was after its anchor then.
+priv struct Spot {
+  selection : Selection
+  forward : Bool
+}
+
+///|
+fn Blocks::spot(self : Blocks, selection : Selection) -> Spot {
+  { selection, forward: self.is_forward(selection), }
 }
 
 ///|
@@ -32,15 +44,17 @@ let pause_ms : UInt64 = 500UL
 ///|
 /// This entry and the one right before it as one.
 fn Entry::after(self : Entry, last : Entry) -> Entry {
-  { ..self, before: last.before, edits: absorb(self.edits, last.edits), }
+  { ..self, before: last.before, steps: absorb(self.steps, last.steps), }
 }
 
 ///|
-/// The edits `newer` and then `older`, in one edit where text beside text allows it. So a step of
+/// The steps `newer` and then `older`, in one edit where text beside text allows it. So a step of
 /// typing does not grow by an edit for each key.
-fn absorb(newer : Array[Edit], older : Array[Edit]) -> Array[Edit] {
-  if newer is [a] && older is [b, .. rest] && a.over(b) is Some(one) {
-    [one, ..rest]
+fn absorb(newer : Array[Step], older : Array[Step]) -> Array[Step] {
+  if newer is [{ edit: a, delta: None, }] &&
+    older is [{ edit: b, delta: None, }, .. rest] &&
+    a.over(b) is Some(one) {
+    [Step(one), ..rest]
   } else {
     [..newer, ..older]
   }
@@ -90,91 +104,61 @@ fn Edit::over(self : Edit, next : Edit) -> Edit? {
 }
 
 ///|
-fn Edit::is_nothing(self : Edit) -> Bool {
-  self.from == self.to && self.inserted.is_empty()
-}
-
-///|
-/// This edit for the document that `other` has changed. Both are for the document before. `None`
-/// when `other` took away the block it was in.
-fn Edit::rebase(self : Edit, other : Edit) -> Edit? {
-  let empty = self.from == self.to
-  guard other.move_gap(self.from, !empty) is Some(from) &&
-    other.move_gap(self.to, false) is Some(to) else {
-    return None
-  }
-  // When `other` replaced all of it, the two ends have crossed.
-  let from = match (from, to) {
-    (At(a), At(b)) if a.text == b.text && a.offset > b.offset => to
-    _ => from
-  }
-  Some({ ..self, from, to, })
-}
-
-///|
-fn Edit::move_gap(self : Edit, gap : Gap, after : Bool) -> Gap? {
-  match gap {
-    End => Some(End)
-    At(pos) =>
-      match self.follow(pos, after) {
-        (_, true) => None
-        (pos, false) => Some(At(pos))
-      }
-    Before(id) => {
-      let has = (blocks : ReadOnlyArray[Block]) => {
-        blocks.iter().any(b => b.id == id)
-      }
-      if !has(self.removed.blocks) || has(self.inserted.blocks) {
-        Some(gap)
-      } else if self.to is At(_) {
-        None
-      } else {
-        Some(self.to)
+/// Moves a step of the history over the edits `others`, which were made after it, and says what they
+/// are for the document before it. With `redo` it leads from `before` to `after`.
+fn Entry::rebase(
+  self : Entry,
+  others : Array[Step],
+  redo~ : Bool,
+) -> (Entry, Array[Step]) {
+  let steps = []
+  let mut others = others
+  let now = if redo { self.before } else { self.after }
+  let now = others.fold(init=now, (spot, other) => spot.after(other))
+  for step in self.steps {
+    let mut mine : Step? = Some(step)
+    let next = []
+    for other in others {
+      match mine {
+        Some(step) => {
+          let (step, other) = transform(step, other)
+          mine = step
+          next.append(other)
+        }
+        None => next.push(other)
       }
     }
+    if mine is Some(step) {
+      steps.push(step)
+    }
+    others = next
   }
+  let then = if redo { self.after } else { self.before }
+  let then = others.fold(init=then, (spot, other) => spot.after(other))
+  let (before, after) = if redo { (now, then) } else { (then, now) }
+  ({ ..self, steps, before, after, }, others)
 }
 
 ///|
-/// Moves the steps of a stack over an edit that was made after all of them. A step that has lost
-/// its place goes, and what it did is then a change like that edit for the older ones. `redo` says
-/// that the steps lead from `before` to `after`.
-fn rebase_entries(entries : Array[Entry], edit : Edit, redo~ : Bool) -> Unit {
-  let mut others = [edit]
+fn Spot::after(self : Spot, step : Step) -> Spot {
+  { ..self, selection: self.selection.follow(step.edit, self.forward), }
+}
+
+///|
+/// Moves a stack over the edits that were made after all of it. A step with nothing left to do
+/// goes.
+fn rebase_entries(
+  entries : Array[Entry],
+  others : Array[Step],
+  redo~ : Bool,
+) -> Unit {
+  let mut others = others
   let mut i = entries.length()
   while i > 0 && !others.is_empty() {
     i -= 1
-    let entry = entries[i]
-    let kept = []
-    let now = if redo { entry.before } else { entry.after }
-    let now = others.fold(init=now, (at, other) => at.follow(other))
-    for step in entry.edits {
-      let mut moved : Edit? = Some(step)
-      let next = []
-      // `other` for the document that has the step, and the step for the one that has `other`.
-      for other in others {
-        let here = moved
-        moved = here.bind(step => step.rebase(other))
-        match here {
-          Some(step) =>
-            if other.rebase(step) is Some(other) {
-              next.push(other)
-            }
-          None => next.push(other)
-        }
-      }
-      match moved {
-        Some(step) => {
-          kept.push(step)
-          others = next
-        }
-        None => others = [step.inverse(), ..others]
-      }
-    }
-    let then = if redo { entry.after } else { entry.before }
-    let then = others.fold(init=then, (at, other) => at.follow(other))
-    let (before, after) = if redo { (now, then) } else { (then, now) }
-    entries[i] = { ..entry, edits: kept, before, after, }
+    let (entry, rest) = entries[i].rebase(others, redo~)
+    entries[i] = entry
+    others = rest
   }
-  entries.retain(entry => !entry.edits.is_empty())
+  entries.retain(entry => !entry.steps.is_empty())
 }

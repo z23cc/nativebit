@@ -216,6 +216,10 @@ test "nothing of a page that runs or leads elsewhere comes in" {
     ("a<template><p>b<template>c</template>d</template>e", "ae"),
     ("a<svg><a href='https://a.b'><text>b</text></a></svg>c", "ac"),
     ("a<p style='display:none'>b<p>c</p></p>d", "ad"),
+    ("a<span hidden>b</span>c", "ac"),
+    ("a<span style='visibility:hidden'>b</span>c", "ac"),
+    ("a<span style='display:none !important; display:inline'>b</span>c", "ac"),
+    ("a<img hidden src='https://a.b/c.png'>b", "ab"),
     ("a<script>b", "a"),
     ("a<!-- <p>b --> c", "a c"),
     ("a<!--b", "a"),
@@ -243,6 +247,38 @@ test "nothing of a page that runs or leads elsewhere comes in" {
       (html, html_drawn(html).replace_all(old="|", new="")),
       (html, drawn),
     )
+  }
+}
+
+///|
+test "a picture is the same in every format" {
+  for
+    url in [
+      "https://a.b/c.png", "c.png", "/c.png", "", "urn:a:b", "mailto:a@b.c", "data:image/png;base64,AA",
+      "javascript:x",
+    ] {
+    for size in [0, 1, 100000, 100001, 2147483647] {
+      let picture = Picture::new(url, alt="a", width=size)
+      let document = Document::new([Block::new(Picture(picture))])
+      assert_eq(picture.width is Some(_), size is (1..<=100000))
+      assert_eq(
+        picture.url,
+        if url.contains(":") && !url.contains("//") {
+          ""
+        } else {
+          url
+        },
+      )
+      assert_eq(read_json(write_json(document)), document)
+      assert_eq(read_html(html_of(document)).document, document)
+      let markdown = Body::Picture({ ..picture, width: None, })
+      if !picture.url.is_empty() {
+        assert_eq(
+          read_markdown(markdown_of(document)).document.blocks[0].body,
+          markdown,
+        )
+      }
+    }
   }
 }
 

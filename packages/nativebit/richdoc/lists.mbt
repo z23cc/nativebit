@@ -38,7 +38,7 @@ fn Level::list_kind(self : Level) -> ListKind? {
 
 ///|
 /// An item like this one, for the block that comes after it.
-fn Editor::next_item(self : Editor, level : Level) -> Level {
+fn Editor::next_item(self : Editor, level : Level) -> Level raise Stop {
   let marker = match level {
     Item(_, Task(_)) => Marker::Task(false)
     Item(_, marker) => marker
@@ -279,11 +279,18 @@ fn Editor::toggle_list(self : Editor, kind : ListKind) -> Unit raise Stop {
       None
     }
   }
+  // The levels of the block as their heads have them, brought along instead of looked up for each.
+  let mut heads : Array[Level] = []
   let mut all = true
   for i in span.first..<=span.last {
-    all = all &&
-      own(i) is Some(depth) &&
-      blocks.level_of(i, depth).list_kind() == Some(kind)
+    let levels = blocks.list[i].levels
+    heads = if i == span.first {
+      Array::makei(levels.length(), depth => blocks.level_of(i, depth))
+    } else {
+      let kept = shared(blocks.list[i - 1], blocks.list[i])
+      [..heads[:kept], ..levels[kept:]]
+    }
+    all = all && own(i) is Some(depth) && heads[depth].list_kind() == Some(kind)
   }
   let mut i = span.first
   while i <= span.last {

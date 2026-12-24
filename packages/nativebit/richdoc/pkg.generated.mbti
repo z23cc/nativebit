@@ -225,6 +225,7 @@ pub fn Inlines::style_at(Self, Int32) -> Style?
 pub fn Inlines::text(Self) -> String
 
 type Kept
+pub fn Kept::changed(Self) -> Iter[UInt64]
 pub fn Kept::find(Self, UInt64, Int32, Int32) -> Array[(Int32, Int32, Pos)]
 
 #derive(Eq, @debug.Debug)

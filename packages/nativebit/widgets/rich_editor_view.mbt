@@ -348,12 +348,16 @@ fn RichEditor::in_cell(self : RichEditor, pos : @richdoc.Pos) -> @richdoc.Pos {
 }
 
 ///|
-/// What of a text is selected. Cells are selected as a whole, unless all of the selection is in one
-/// of them.
+/// Whether all of the selection is in one text. Else cells are selected as a whole.
+fn RichEditor::is_in_text(self : RichEditor) -> Bool {
+  self.doc.selection() is Range(a, b) && a.text == b.text
+}
+
+///|
+/// What of a text is selected.
 fn RichRows::share(self : RichRows, i : Int32) -> @signal.TextShare {
   let { doc, layer, .. } = self.editor
-  guard layer.text(i) is (at, Some((table, k))) &&
-    !(doc.selection() is Range(a, b) && a.text == b.text) else {
+  guard layer.text(i) is (at, Some((table, k))) && !self.editor.is_in_text() else {
     return Glyphs
   }
   let width = table.columns.length()

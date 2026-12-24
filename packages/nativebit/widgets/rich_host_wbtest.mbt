@@ -847,7 +847,7 @@ fn FakeWindow::look(self : FakeWindow) -> Unit raise {
     }
   }
   self.there = there
-  let { views, told, .. } = self.editor.host
+  let { views, told, log, .. } = self.editor.host
   let generation = self.editor.host.current().generation
   if !self.since.contains(generation) {
     self.since[generation] = self.step
@@ -856,7 +856,10 @@ fn FakeWindow::look(self : FakeWindow) -> Unit raise {
   for views in [views, told] {
     for view in views {
       let mut start = 0
-      for run in view.runs {
+      let runs = log.carry(view.runs, view.at)
+      let all = log.carry_all(view.runs, view.at)
+      assert_true(there_of(runs) == there_of(all))
+      for run in runs {
         let end = start + run.length
         let shows = view.text[start:end]
         if run.length > 0 && run.is_exact() && shows != selected_blocks {
@@ -893,6 +896,42 @@ fn FakeWindow::look(self : FakeWindow) -> Unit raise {
     check(a)
     check(b)
   }
+}
+
+///|
+/// What an edit can find in runs: those that are still there with the offset of each, and where the
+/// first one is. What went may be in more or fewer pieces.
+fn there_of(runs : Array[HostRun]) -> (HostRun, Array[(Int32, HostRun)]) {
+  let out = []
+  let mut start = 0
+  for run in runs {
+    if run.from < run.to {
+      out.push((start, run))
+    }
+    start += run.length
+  }
+  ({ ..runs[0], length: 0, to: runs[0].from, }, out)
+}
+
+///|
+/// What `carry` gives, by taking every run through every step.
+fn HostLog::carry_all(
+  self : HostLog,
+  runs : Array[HostRun],
+  at : Int32,
+) -> Array[HostRun] {
+  let mut runs = runs
+  for i in (at - self.start)..<self.steps.length() {
+    let (edit, kept) = self.steps[i]
+    let out = []
+    for run in runs {
+      for part in carried(run, edit, kept) {
+        add_run(out, part)
+      }
+    }
+    runs = out
+  }
+  runs
 }
 
 ///|

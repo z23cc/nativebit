@@ -1,6 +1,7 @@
 // Widgets bind to Signal controls. Application state stays with the caller.
 import {
   "z23cc/nativebit/wide",
+  "moonbitlang/core/deque",
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/effect",

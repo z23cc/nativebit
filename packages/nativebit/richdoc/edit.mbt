@@ -284,6 +284,13 @@ struct Kept {
 }
 
 ///|
+/// The blocks and cells that may have changed. `find`, and `map` of the edit, leave a place in any
+/// other one as it is.
+pub fn Kept::changed(self : Kept) -> Iter[UInt64] {
+  self.texts.keys()
+}
+
+///|
 pub fn Edit::kept(self : Edit) -> Kept {
   let kept = self.kept_blocks()
   for block in self.removed.blocks {

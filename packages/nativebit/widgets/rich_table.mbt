@@ -74,7 +74,7 @@ fn RichRows::picked(
   let { rev, doc, .. } = self.editor
   rev.get() |> ignore
   guard (self.focused)() &&
-    !(doc.selection() is Range(a, b) && a.text == b.text) &&
+    !self.editor.is_in_text() &&
     doc.index_of(id).bind(i => doc.cells(i)) is Some(area) &&
     row >= area.top &&
     row <= area.bottom else {

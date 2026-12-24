@@ -63,6 +63,152 @@ test "cells that are selected have the buttons, wherever the selection starts in
 }
 
 ///|
+test "an edit of many cells goes through the views that a host names, and no others" {
+  let (rows, columns) = (129, 12)
+  // Behind all that is selected, and for all of it, with what is selected now.
+  for case in [(0, false), (1, false), (0, true)] {
+    let (at, formats) = case
+    let editor = rich(grid_text(rows, columns))
+    let grow = (row, column) => {
+      editor.select(editor.in_table(0, 0, 4), editor.in_table(row, column, 0))
+      |> ignore
+    }
+    // The host asks for the text, and so it has a session.
+    editor.driver.confirmed_edit() |> ignore
+    for column in 1..<columns {
+      grow(0, column)
+    }
+    for row in 1..<(rows - 2) {
+      grow(row, columns - 1)
+    }
+    let host = LateHost(editor)
+    grow(rows - 2, columns - 1)
+    let { log, views, .. } = editor.host
+    assert_eq((views.length(), log.work.val), (max_host_views, 0))
+    let cells = (rows - 1) * columns
+    assert_true(editor.run(if formats { Toggle(Bold) } else { Delete }))
+    let work = log.work.val
+    assert_true(work >= cells && work <= 2 * cells, msg="\{work}")
+    host.put(at, 0, "Z")
+    assert_true(log.work.val <= 6 * cells, msg="\{log.work.val}")
+    let first = if formats { "Zr0c0" } else { "Z" }
+    assert_eq(
+      (
+        editor.doc.text(editor.in_table(0, 0, 0).text).unwrap().text(),
+        editor.spot(),
+      ),
+      (first, "0,0|1"),
+    )
+  }
+}
+
+///|
+test "a text that an assistive technology was told before the last one has its places" {
+  let editor = rich("abc\n\ndef")
+  editor.pick((0, 1), (0, 1))
+  let was = editor.host.read()
+  editor.pick((1, 1), (1, 1))
+  assert_true(editor.host.read().number != was.number)
+  editor.peer((0, 0), peer => peer.insert("XY", at_ms=0UL))
+  assert_true(editor.host.replace("Z", was.number, 0UL) is Some(_))
+  assert_eq(editor.flat(), "XYZ def")
+}
+
+///|
+test "a view from before the log is as one that was never there" {
+  let editor = rich("abc\n\ndef\n\n\{grid_text(300, 64)}")
+  let written = () => {
+    let lines = editor.draw().split("⏎").collect()
+    "\{lines[0]} \{lines[1]}"
+  }
+  // A peer takes the table away and back until the log is full.
+  let fill = () => {
+    let peer = @richdoc.Editor::new(editor.document(), site=9U)
+    let table = editor.id(2)
+    let start = editor.host.log.start
+    peer.select({ text: table, offset: 0, }, { text: table, offset: 1, })
+    let mut sent = peer.run(Delete, at_ms=0UL)
+    for i in 0..<8 {
+      assert_true(editor.apply_remote(sent.unwrap().edits))
+      sent = if i % 2 == 0 { peer.undo() } else { peer.redo() }
+    }
+    let { log, .. } = editor.host
+    assert_true(log.start > start && log.weight <= max_host_log)
+  }
+  editor.pick((0, 1), (0, 1))
+  let was = editor.host.read()
+  let host = LateHost(editor)
+  editor.pick((1, 1), (1, 1))
+  let told = editor.host.read()
+  fill()
+  host.put(0, 1, "Z")
+  assert_true(editor.host.replace("Z", was.number, 0UL) is None)
+  assert_eq(written(), "abc d|ef")
+  assert_true(editor.host.read().number == told.number)
+  // What the host has now is known, whatever comes in between.
+  editor.host([SetMarkedText(-1, 0, 1, 0, "n", [])])
+  fill()
+  assert_eq(written(), "abc d[n|]ef")
+  editor.host([InsertText(1, 1, "你")])
+  assert_eq(written(), "abc d你|ef")
+}
+
+///|
+/// The boxes that are selected, and the spot that the buttons go by.
+fn RichPage::boxes(self : RichPage) -> (Array[Int32], @nb.Rect?) {
+  let { layer, view, .. } = self.editor
+  let view = view.unwrap()
+  let out = []
+  for i in 0..<layer.text_at(self.editor.doc.count()) {
+    if view.rows.share(i) is Whole(_) {
+      out.push(i)
+    }
+  }
+  (out, self.driver.scene().window_rect(self.part(0x52425350UL)))
+}
+
+///|
+test "a rectangle is the same whichever corner it starts from, with its ends out of sight" {
+  let mut first = None
+  for corner in 0..<4 {
+    let page = bubble_page(grid_text(4, 10))
+    let editor = page.editor
+    page.click((10, 0))
+    let (row, column) = (1 + corner / 2, corner % 2 * 9)
+    editor.select(
+      editor.in_table(row, column, 0),
+      editor.in_table(3 - row, 9 - column, 0),
+    )
+    |> ignore
+    page.frame()
+    let old = page.lefts(4)[0].1
+    page.driver.push_scroll(290.0, 185.0, old - 180.0, 0.0) |> ignore
+    page.frame()
+    // The first and the last column are beside the page.
+    assert_true(page.lefts(0)[0].1 < -100.0 && page.lefts(9)[0].1 > 600.0)
+    let now = page.boxes()
+    assert_eq(now.0, Array::makei(20, i => 10 + i))
+    assert_eq(now, first.unwrap_or(now))
+    first = Some(now)
+    // The text of the picked cells is drawn as picked in the same ones.
+    for row in 0..<4 {
+      let id = editor.doc.block(0).unwrap().id
+      assert_eq(
+        editor.view.unwrap().rows.picked(id, row),
+        if row is (1..<3) {
+          Some((0, 9))
+        } else {
+          None
+        },
+      )
+    }
+    assert_true(page.has_buttons())
+    page.host_key(0U, page.driver.primary_mod(), chars="k")
+    assert_true(page.has_field())
+  }
+}
+
+///|
 test "a drag that leaves the table and comes back goes on from where it began" {
   for text in 1..<5 {
     let page = RichPage("before\n\n\{grid_text(2, 2)}\n\nafter")

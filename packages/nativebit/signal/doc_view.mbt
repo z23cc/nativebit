@@ -38,13 +38,14 @@ struct DocView {
 }
 
 ///|
-/// What of an item between the ends of the selection is selected.
+/// What of an item is selected. Only for `Glyphs` the ends of the selection say it: a rectangle of
+/// cells has some that are not between them.
 pub(all) enum TextShare {
-  /// Its text there, which the view draws.
+  /// Its text between the ends, which the view draws.
   Glyphs
   /// All of it, which the owner draws on a node around it.
   Whole(@engine.StableId)
-  /// Nothing, as of a cell beside the selected ones.
+  /// Nothing.
   Apart
 }
 
@@ -312,11 +313,10 @@ fn DocView::range_rect(
   let mut out : @nb.Rect? = None
   for item in (items.shown)() {
     let (k, id) = item
-    guard k >= i && k <= j else { continue }
     let (id, is_whole) = match (self.share)(k) {
-      Glyphs => (id, scene.text_of(id) is None)
+      Glyphs if k >= i && k <= j => (id, scene.text_of(id) is None)
       Whole(box) => (box, true)
-      Apart => continue
+      _ => continue
     }
     guard self.driver.settled_node(id) is Some(shown) else { continue }
     let rects = if is_whole {

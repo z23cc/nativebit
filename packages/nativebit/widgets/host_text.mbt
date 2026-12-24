@@ -17,6 +17,84 @@ priv struct HostText {
   views : Array[HostView]
   /// What an assistive technology was told, which has no session.
   told : Array[HostView]
+  log : HostLog
+}
+
+///|
+/// The edits since the views that are still there. A view goes through them when the host names it,
+/// so views that nobody asks for cost nothing however much they show.
+priv struct HostLog {
+  steps : @deque.Deque[(@richdoc.Edit, @richdoc.Kept)]
+  /// The number of the first step.
+  mut start : Int32
+  /// What the steps weigh: one for each, and one for each text that it changed.
+  mut weight : Int32
+  /// How often a run was taken through a step, or a text of a step was looked at. For the tests.
+  work : Ref[Int32]
+}
+
+///|
+/// The number of the next step.
+fn HostLog::end(self : HostLog) -> Int32 {
+  self.start + self.steps.length()
+}
+
+///|
+fn HostLog::add(self : HostLog, edits : Array[@richdoc.Edit]) -> Unit {
+  for edit in edits {
+    let kept = edit.kept()
+    self.steps.push_back((edit, kept))
+    self.weight += 1 + kept.changed().count()
+  }
+}
+
+///|
+/// Forgets the steps before `oldest`, and more of them when it is too heavy.
+fn HostLog::cut(self : HostLog, oldest : Int32) -> Unit {
+  while (self.start < oldest || self.weight > max_host_log) &&
+        self.steps.pop_front() is Some((_, kept)) {
+    self.start += 1
+    self.weight -= 1 + kept.changed().count()
+  }
+}
+
+///|
+/// The runs as they are now, from what they were before step `at`. Each goes only through the steps
+/// that changed its text.
+fn HostLog::carry(
+  self : HostLog,
+  runs : Array[HostRun],
+  at : Int32,
+) -> Array[HostRun] {
+  guard at < self.end() else { return runs }
+  let changes : Map[UInt64, Array[Int32]] = Map([])
+  for i in (at - self.start)..<self.steps.length() {
+    for text in self.steps[i].1.changed() {
+      self.work.val += 1
+      changes.get_or_init(text, () => []).push(i)
+    }
+  }
+  let out = []
+  for run in runs {
+    // What is left to do of it, the first part on top.
+    let todo = [(run, 0)]
+    while todo.pop() is Some((run, from)) {
+      let steps = changes.get(run.text).unwrap_or([])
+      let next = match steps.binary_search(from) {
+        Ok(next) | Err(next) => next
+      }
+      guard steps.get(next) is Some(i) else {
+        add_run(out, run)
+        continue
+      }
+      self.work.val += 1
+      let (edit, kept) = self.steps[i]
+      for part in carried(run, edit, kept).rev_iter() {
+        todo.push((part, i + 1))
+      }
+    }
+  }
+  out
 }
 
 ///|
@@ -32,9 +110,9 @@ priv struct HostView {
   /// Whether the end of the selection that moves is the first one. A host is not told of that.
   mut backward : Bool
   mut marked : (Int32, Int32)?
-  /// Where its characters are in the document as it is now. Every edit of that carries them along,
-  /// so nothing has to be looked up in what happened since. There is always one.
+  /// Where its characters were in the document before step `at` of the log. There is always one.
   mut runs : Array[HostRun]
+  mut at : Int32
 }
 
 ///|
@@ -59,8 +137,15 @@ fn HostRun::is_tied(self : HostRun) -> Bool {
 
 ///|
 fn HostText::HostText(editor : @richdoc.Editor) -> HostText {
-  let view = HostView::look(editor, 1UL)
-  { editor, session: 0U, views: [view], told: [], }
+  let log = { steps: @deque.Deque([]), start: 0, weight: 0, work: Ref(0), }
+  let view = HostView::look(editor, 1UL, 0)
+  { editor, session: 0U, views: [view], told: [], log, }
+}
+
+///|
+fn HostView::carry(self : HostView, log : HostLog) -> Unit {
+  self.runs = log.carry(self.runs, self.at)
+  self.at = log.end()
 }
 
 ///|
@@ -95,7 +180,7 @@ fn HostView::caret(self : HostView) -> Int32 {
 fn HostText::read(self : HostText) -> @signal.TextMirror {
   let last = self.told.last()
   let generation = last.map_or(0UL, last => last.generation)
-  let now = HostView::look(self.editor, generation + 1UL)
+  let now = HostView::look(self.editor, generation + 1UL, self.log.end())
   if last is Some(last) && last.text == now.text && last.runs == now.runs {
     return { ..now.mirror(), number: last.mirror().number, }
   }
@@ -117,11 +202,12 @@ fn HostText::replace(
   let generation = number >> @signal.host_edit_bits
   guard self.told.iter().find_first(view => view.generation == generation)
     is Some(view) &&
-    !view.atom &&
-    (
-      view.runs.iter().any(run => run.from < run.to) ||
-      (view.text.is_empty() && self.editor.index_of(view.blocks.0) is Some(_))
-    ) else {
+    !view.atom else {
+    return None
+  }
+  view.carry(self.log)
+  guard view.runs.iter().any(run => run.from < run.to) ||
+    (view.text.is_empty() && self.editor.index_of(view.blocks.0) is Some(_)) else {
     return None
   }
   view.put(self.editor, (0, view.text.length()), Insert(text), at_ms)
@@ -133,32 +219,17 @@ fn HostText::attend(self : HostText, session : UInt32) -> Unit {
   self.session = session
   let generation = self.current().generation + 1UL
   self.views.clear()
-  self.views.push(HostView::look(self.editor, generation))
+  self.views.push(HostView::look(self.editor, generation, self.log.end()))
 }
 
 ///|
 /// Takes down what something else than the host did: edits, or a move of the selection. Whether a
 /// composition of the host ended with it.
 fn HostText::follow(self : HostText, edits : Array[@richdoc.Edit]) -> Bool {
-  for edit in edits {
-    self.carry(edit, edit.kept())
-  }
+  self.log.add(edits)
   let lost = self.current().marked is Some(_) && !self.editor.is_composing()
   self.settle()
   lost
-}
-
-///|
-fn HostText::carry(
-  self : HostText,
-  edit : @richdoc.Edit,
-  kept : @richdoc.Kept,
-) -> Unit {
-  for views in [self.views, self.told] {
-    for view in views {
-      view.runs = carried(view.runs, edit, kept)
-    }
-  }
 }
 
 ///|
@@ -186,6 +257,9 @@ fn HostText::apply(
   } else {
     Some(self.current())
   }
+  if view is Some(view) {
+    view.carry(self.log)
+  }
   let (change, named, in_view) = match (edit.range, view) {
     (None, _) => (edit.change, None, None)
     (Some(_), None) => return (None, false)
@@ -197,37 +271,27 @@ fn HostText::apply(
     (_, _, Compose(text, caret)) => editor.compose(text, caret~, at_ms~)
     (_, _, Settle) => editor.commit(None, at_ms~)
   }
-  let edits = update.map_or([], update => update.edits)
+  let { log, .. } = self
+  let was = log.end()
+  log.add(update.map_or([], update => update.edits))
   let mut lost = false
   let mut renew = false
   if counts && view is Some(view) {
     // Its own text comes in after the edit that put it in, and before what Markdown in it did.
     let is_there = named is Some(range) && view.is_there(range, change)
     let (before, text, after) = view.take(change, in_view, is_there)
-    let mut before = before
-    let mut after = after
-    let mut put : Array[HostRun] = []
     let (start, made) = update
       .bind(update => update.placed)
       .unwrap_or((editor.selection().focus(), -1))
-    view.runs = []
-    for i, edit in edits {
-      if i == made {
-        put = put_runs(text, start)
-      }
-      let kept = edit.kept()
-      self.carry(edit, kept)
-      before = carried(before, edit, kept)
-      put = carried(put, edit, kept)
-      after = carried(after, edit, kept)
-    }
-    if made == edits.length() {
-      put = put_runs(text, start)
-    } else if made < 0 && !text.is_empty() {
-      put = [gone_run(text.length(), start)]
+    let put = if made >= 0 {
+      log.carry(put_runs(text, start), was + made)
+    } else if !text.is_empty() {
+      [gone_run(text.length(), start)]
+    } else {
+      []
     }
     let runs = []
-    for part in [before, put, after] {
+    for part in [log.carry(before, was), put, log.carry(after, was)] {
       for run in part {
         add_run(runs, run)
       }
@@ -236,14 +300,11 @@ fn HostText::apply(
       runs.push(gone_run(0, start))
     }
     view.runs = runs
+    view.at = log.end()
     lost = view.marked is Some(_) && !editor.is_composing()
     // Long before the numbers of one text could run into those of the next.
     renew = (edit.number & ((1UL << @signal.host_edit_bits) - 1UL)) >
       1UL << (@signal.host_edit_bits - 1)
-  } else {
-    for edit in edits {
-      self.carry(edit, edit.kept())
-    }
   }
   self.settle(renew~)
   (update, lost)
@@ -253,18 +314,29 @@ fn HostText::apply(
 /// Compares what the host has with what it should have. When the two differ, the text gets another
 /// number, and what the host still sends for the one before finds its places in that.
 fn HostText::settle(self : HostText, renew~ : Bool = false) -> Unit {
-  let last = self.views.length() - 1
-  let had = self.views[last]
-  let has = HostView::look(self.editor, had.generation + 1UL)
+  let { views, told, log, .. } = self
+  let last = views.length() - 1
+  let had = views[last]
+  // The last ones are always as of now, so a cut of the log leaves them.
+  had.carry(log)
+  if told.last() is Some(view) {
+    view.carry(log)
+  }
+  let has = HostView::look(self.editor, had.generation + 1UL, log.end())
   if !renew && had.is_same(has) {
-    self.views[last] = { ..has, generation: had.generation, }
+    views[last] = { ..has, generation: had.generation, }
   } else if had.composes_same(has) {
     had.backward = has.backward
   } else {
-    self.views.push(has)
+    views.push(has)
   }
-  if self.views.length() > max_host_views {
-    ignore(self.views.remove(0))
+  if views.length() > max_host_views {
+    ignore(views.remove(0))
+  }
+  let all = [..views, ..told]
+  log.cut(all.fold(init=log.end(), (at, view) => at.min(view.at)))
+  for list in [views, told] {
+    list.retain(view => view.at >= log.start)
   }
 }
 
@@ -272,6 +344,11 @@ fn HostText::settle(self : HostText, renew~ : Bool = false) -> Unit {
 /// A host is some edits behind. One that is further behind loses only the place of an edit with a
 /// range.
 let max_host_views = 64
+
+///|
+/// Enough for one command that changes each of the 20,000 cells that a table can have. A view that is
+/// older than the log is unknown, as one of more than `max_host_views` ago.
+let max_host_log = 65536
 
 ///|
 /// What an assistive technology asks for goes by the last tree that the window took, and that is
@@ -339,57 +416,59 @@ fn add_run(out : Array[HostRun], run : HostRun) -> Unit {
 }
 
 ///|
-/// The runs after an edit.
+/// What a run is after an edit.
 fn carried(
-  runs : Array[HostRun],
+  run : HostRun,
   edit : @richdoc.Edit,
   kept : @richdoc.Kept,
 ) -> Array[HostRun] {
   let out = []
-  for run in runs {
-    let { length, text, from, to, over, } = run
-    let went = (offset : Int32) => edit.map({ text, offset, }, after=false)
-    let parts = kept.find(text, from, to)
-    if parts.is_empty() {
-      let pos = went(from)
-      // A block of a selection that went has nothing to go with the others.
-      if !run.is_tied() || pos.text == text {
-        add_run(out, gone_run(length, pos, over~))
-      }
-      continue
+  let { length, text, from, to, over, } = run
+  let went = (offset : Int32) => edit.map({ text, offset, }, after=false)
+  let parts = kept.find(text, from, to)
+  if parts.is_empty() {
+    let pos = went(from)
+    // A block of a selection that went has nothing to go with the others.
+    if !run.is_tied() || pos.text == text {
+      out.push(gone_run(length, pos, over~))
     }
-    let is_exact = run.is_exact()
-    let mut at = from
-    for i, part in parts {
-      let (start, end, pos) = part
-      if is_exact && start > at {
-        add_run(out, gone_run(start - at, went(at)))
-      }
-      at = end
-      add_run(out, {
-        length: if is_exact {
-          end - start
-        } else if i == 0 {
-          length
-        } else {
-          0
-        },
-        text: pos.text,
-        from: pos.offset,
-        to: pos.offset + end - start,
-        over,
-      })
+    return out
+  }
+  let is_exact = run.is_exact()
+  let mut at = from
+  for i, part in parts {
+    let (start, end, pos) = part
+    if is_exact && start > at {
+      add_run(out, gone_run(start - at, went(at)))
     }
-    if is_exact && at < to {
-      add_run(out, gone_run(to - at, went(at)))
-    }
+    at = end
+    add_run(out, {
+      length: if is_exact {
+        end - start
+      } else if i == 0 {
+        length
+      } else {
+        0
+      },
+      text: pos.text,
+      from: pos.offset,
+      to: pos.offset + end - start,
+      over,
+    })
+  }
+  if is_exact && at < to {
+    add_run(out, gone_run(to - at, went(at)))
   }
   out
 }
 
 ///|
 /// The view with nothing in it yet but the blocks that it is of.
-fn HostView::look(editor : @richdoc.Editor, generation : UInt64) -> HostView {
+fn HostView::look(
+  editor : @richdoc.Editor,
+  generation : UInt64,
+  at : Int32,
+) -> HostView {
   let out = StringBuilder()
   let runs : Array[HostRun] = []
   let done = (
@@ -412,6 +491,7 @@ fn HostView::look(editor : @richdoc.Editor, generation : UInt64) -> HostView {
       backward,
       marked,
       runs,
+      at,
     }
   }
   match editor.selection() {

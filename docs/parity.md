@@ -94,6 +94,7 @@
 | Drag and drop、Sortable | 有 | `Ui::draggable`、`Ui::drop_target` 在窗口内传递类型化数据。拖出窗口时，`external` 可提供 `Text`、`Url` 或 `Data(Png/Files)`，`on_end` 收到 `Copied`、`Cancelled` 或 `Unsupported`。桌面拖出只允许复制，文件须已存在。如需移交文件，应用可在收到 `Copied` 后自行删除原件。Web 画布捕获指针后无法补发可信的 `dragstart`，返回 `Unsupported`，仍可拖回窗口。`Ui::sortable` 支持列表、网格和同组跨列表拖动，空格拾取和放下，方向键移动，Esc 取消。 |
 | Cursor styles | 有 | `SceneDriver::bind_cursor` 按节点和位置指定 16 种光标，见[鼠标光标](headless.md#鼠标光标)。Windows 没有抓取手形 |
 | Swipe row | 有 | `Ui::swipe_row`，两侧操作，`full_swipe` 打开后滑到底直接执行，每个列表只开一行；行尾“…”菜单给键盘和 AX 同样的操作。用鼠标按住拖动，触控板横向轻扫还不支持 |
+| 绝对定位 | 有 | 子项用 `with_absolute` 脱离排版，按父框内边框定位，支持点数、百分比和局部 `z` 顺序 |
 | 换行排列、单项对齐 | 有 | 布局字段 `flex_wrap`（仅横向）和 `align_self` |
 | Grid layout | 有 | `Ui::grid` 等宽分列，`LayoutStyle::with_grid` 支持固定、比例和内容轨道，`with_span` 跨行跨列 |
 | Safe area | 部分 | Web 通过 `services/insets` 实时读到安全区，桌面为 0 |
@@ -165,6 +166,8 @@ moon run --target native apps/catalog_mac
 同一窗口的每个状态节点独立播报。首次出现且文本非空、或文本更新为非空时按树顺序播报，节点销毁后清除记录。模态窗口关闭后只播报遮挡期间变化的文本。新连接首次同步时保持安静。网格报告活动行和选中项。网页只在一个列标题上报告排序方向。数字输入框只报告实际设置的上下限。
 
 ## 网格布局
+
+`with_absolute(top=Pt(8), end=Pct(5), z=1)` 从父框的内边框起算。百分比的基准未知时按 `Auto` 处理。同侧冲突时 `start`、`end` 优先于 `left`、`right`。两端固定时自动尺寸拉伸。绝对定位项不参与父框测量，随父框裁剪和滚动，可扩大滚动范围。先画普通项，再按 `z` 从小到大绘制，同值按声明顺序。命中取最上层，焦点和辅助功能仍按声明顺序。
 
 `with_grid([Fixed(80), Fraction(1), Content], rows=[Content, Content])` 按行从左到右找下一个放得下的位置，不回填空位。子项用 `with_span(columns=2, rows=2)` 跨格，内部间距计入宽高。跨度最小为一，列跨度最多占满全部列。行跨度可延伸到隐式行，上限为子项数和显式行数中较大的一项，至少允许跨两行，自动增加的行按内容定高。留在树上但不绘制的子项仍占位，移除后腾出位置。
 

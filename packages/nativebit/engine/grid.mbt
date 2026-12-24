@@ -9,10 +9,13 @@ pub(all) enum GridTrack {
 
 ///|
 /// Immutable snapshot. Only constructing a grid links its solver.
-enum GridStyle {
-  Flex
-  Tracks(GridSpec)
+struct GridStyle {
+  tracks : GridSpec?
+  absolute : Absolute?
 }
+
+///|
+let plain_grid : GridStyle = { tracks: None, absolute: None, }
 
 ///|
 priv struct GridSpec {
@@ -24,25 +27,31 @@ priv struct GridSpec {
     Int32,
     Float,
     Float,
-    (Int32, Float) -> (Float, Float),
-    ((Int32, Float, Float, Float, Float) -> Unit)?,
+    Float,
+    (Int32, Float, Float, Float, Float, Float) -> (Float, Float),
+    ((Int32, Float, Float, Float, Float, Float, Float) -> Unit)?,
   ) -> (Float, Float)
 }
 
 ///|
 pub impl Eq for GridStyle with fn equal(a, b) {
-  match (a, b) {
-    (Flex, Flex) => true
-    (Tracks(a), Tracks(b)) => (a.equal)(a, b)
+  match (a.absolute, b.absolute) {
+    (None, None) => ()
+    (Some(x), Some(y)) if (x.equal)(x.edges, y.edges) => ()
+    _ => return false
+  }
+  match (a.tracks, b.tracks) {
+    (None, None) => true
+    (Some(a), Some(b)) => (a.equal)(a, b)
     _ => false
   }
 }
 
 ///|
 pub impl Debug for GridStyle with fn to_repr(g) {
-  match g {
-    Flex => Debug::to_repr("Flex")
-    Tracks(t) => Debug::to_repr((t.columns, t.rows))
+  match g.tracks {
+    None => Debug::to_repr(("Flex", g.absolute.map(a => a.edges)))
+    Some(t) => Debug::to_repr((t.columns, t.rows, g.absolute.map(a => a.edges)))
   }
 }
 
@@ -56,18 +65,21 @@ pub fn LayoutStyle::with_grid(
 ) -> LayoutStyle {
   {
     ..self,
-    grid: Tracks({
-      columns: if columns.is_empty() {
-        [Content]
-      } else {
-        columns.copy()
-      },
-      rows: rows.copy(),
-      equal: (a, b) => {
-        physical_equal(a, b) || (a.columns == b.columns && a.rows == b.rows)
-      },
-      solve: solve_grid,
-    }),
+    grid: {
+      ..self.grid,
+      tracks: Some({
+        columns: if columns.is_empty() {
+          [Content]
+        } else {
+          columns.copy()
+        },
+        rows: rows.copy(),
+        equal: (a, b) => {
+          physical_equal(a, b) || (a.columns == b.columns && a.rows == b.rows)
+        },
+        solve: solve_grid,
+      }),
+    },
   }
 }
 
@@ -214,11 +226,12 @@ fn solve_grid(
   slot : Int32,
   w : Float,
   h : Float,
-  measure : (Int32, Float) -> (Float, Float),
-  place : ((Int32, Float, Float, Float, Float) -> Unit)?,
+  avail_h : Float,
+  measure : (Int32, Float, Float, Float, Float, Float) -> (Float, Float),
+  place : ((Int32, Float, Float, Float, Float, Float, Float) -> Unit)?,
 ) -> (Float, Float) {
   let style = scene.layouts[slot]
-  guard style.grid is Tracks(grid) else { return (0, 0) }
+  guard style.grid.tracks is Some(grid) else { return (0, 0) }
   let gap = @nb.sanitize_float(style.gap).max(0)
   let n = grid.columns.length()
   // The cursor never moves backwards, so each column needs only its first free row.
@@ -230,12 +243,21 @@ fn solve_grid(
   let mut child = scene.first_child[slot]
   let mut count = 0
   while child >= 0 {
-    count += 1
+    if scene.layouts[child].grid.absolute is None {
+      count += 1
+    }
     child = scene.next_sibling[child]
   }
   child = scene.first_child[slot]
   while child >= 0 {
     let st = scene.layouts[child]
+    if st.grid.absolute is Some(a) {
+      if place is Some(_) {
+        scene.measure_cache[slot].floating = Some(a)
+      }
+      child = scene.next_sibling[child]
+      continue
+    }
     let cols = st.column_span.clamp(min=1, max=n)
     let rows = st.row_span.clamp(
       min=1,
@@ -264,7 +286,7 @@ fn solve_grid(
     let mut need : Float = 0
     for i in col..<(col + cols) {
       if grid.columns[i] is Content || (w < 0 && grid.columns[i] is Fraction(_)) {
-        need = measure(child, -1).0
+        need = measure(child, -1, avail_h, -1, -1, -1).0
         break
       }
     }
@@ -272,26 +294,27 @@ fn solve_grid(
     col += cols
     child = scene.next_sibling[child]
   }
+  if count == 0 {
+    return (0, 0)
+  }
   let widths = grid_axis(grid.columns, cells, true, w, gap)
   let tracks = grid.rows.copy()
   while tracks.length() < height {
     tracks.push(Content)
   }
   for c in cells {
-    c.need = measure(c.slot, track_extent(widths, c.col, c.cols, gap)).1
+    let cw = track_extent(widths, c.col, c.cols, gap)
+    c.need = measure(c.slot, cw, avail_h, cw, -1, cw).1
   }
   let heights = grid_axis(tracks, cells, false, h, gap)
   if place is Some(put) {
     let xs = grid_offsets(widths, gap)
     let ys = grid_offsets(heights, gap)
+    let (pl, _, pt, _, _, _) = box_edges(style)
     for c in cells {
-      put(
-        c.slot,
-        xs[c.col],
-        ys[c.row],
-        track_extent(widths, c.col, c.cols, gap),
-        track_extent(heights, c.row, c.rows, gap),
-      )
+      let cw = track_extent(widths, c.col, c.cols, gap)
+      let ch = track_extent(heights, c.row, c.rows, gap)
+      put(c.slot, pl + xs[c.col], pt + ys[c.row], cw, ch, cw, ch)
     }
   }
   (track_extent(widths, 0, n, gap), track_extent(heights, 0, height, gap))

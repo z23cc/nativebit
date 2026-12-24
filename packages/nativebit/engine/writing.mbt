@@ -232,6 +232,7 @@ impl TextLayoutPort for WritingPort with fn flow_box(self, s, slot, placed) {
         s.retire_shape(slot)
       }
     }
+    s.measure_cache[slot].rtl = next is Some(Rtl)
     self.paragraph = next
     return
   }
@@ -274,7 +275,10 @@ impl TextLayoutPort for WritingPort with fn flow_box(self, s, slot, placed) {
     for c = s.first_child[slot]; c >= 0; c = s.next_sibling[c] {
       let r = s.rects[c]
       let child = s.layouts[c]
-      let diff = if st.grid is Tracks(_) {
+      if child.grid.absolute is Some(_) {
+        continue
+      }
+      let diff = if st.grid.tracks is Some(_) {
         0.0F
       } else {
         @nb.sanitize_float(child.margin_l) - @nb.sanitize_float(child.margin_r)

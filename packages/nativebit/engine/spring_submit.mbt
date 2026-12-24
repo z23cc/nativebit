@@ -191,12 +191,23 @@ fn Scene::publish_node_snapshot_presented(
   if child_clip.is_empty() {
     return
   }
-  let mut c = self.first_child[slot]
+  let order = self.measure_cache[slot].order
+  let mut pos = 0
+  let mut c = if order is Some(ids) { ids[0] } else { self.first_child[slot] }
   while c >= 0 {
     self.publish_node_snapshot_presented(
       c, child_ox, child_oy, map, child_clip, st_opt, turns, rounds,
     )
-    c = self.next_sibling[c]
+    c = if order is Some(ids) {
+      pos += 1
+      if pos < ids.length() {
+        ids[pos]
+      } else {
+        -1
+      }
+    } else {
+      self.next_sibling[c]
+    }
   }
 }
 

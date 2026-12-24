@@ -162,7 +162,7 @@ pub fn LayoutStyle::default() -> LayoutStyle {
     margin_b: 0.0,
     margin_l: 0.0,
     direction: Column,
-    grid: Flex,
+    grid: plain_grid,
     column_span: 1,
     row_span: 1,
     flex_wrap: false,

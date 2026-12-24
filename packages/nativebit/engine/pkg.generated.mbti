@@ -1185,6 +1185,7 @@ pub fn LayoutStyle::max_w(Self) -> Dim
 pub fn LayoutStyle::min_h(Self) -> Dim
 pub fn LayoutStyle::min_w(Self) -> Dim
 pub fn LayoutStyle::w(Self) -> Dim
+pub fn LayoutStyle::with_absolute(Self, top? : Dim, right? : Dim, bottom? : Dim, left? : Dim, start? : Dim, end? : Dim, z? : Int32) -> Self
 pub fn LayoutStyle::with_grid(Self, Array[GridTrack], rows? : Array[GridTrack]) -> Self
 pub fn LayoutStyle::with_h(Self, Dim) -> Self
 pub fn LayoutStyle::with_inline(Self, WritingDirection, pad_start? : Float, pad_end? : Float, margin_start? : Float, margin_end? : Float) -> Self

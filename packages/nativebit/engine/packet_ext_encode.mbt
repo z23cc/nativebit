@@ -771,7 +771,9 @@ fn[H : HostPass] Scene::encode_node_ext(
     self.cull_xforms_idle(st_opt) &&
     !ext.strokes_rise
   let stop_below = child_clip.y1.to_double() + self.reach_px(m, scale_d) + 3.0
-  let mut c = self.first_child[slot]
+  let order = self.measure_cache[slot].order
+  let mut pos = 0
+  let mut c = if order is Some(ids) { ids[0] } else { self.first_child[slot] }
   while c >= 0 {
     if can_stop &&
       m.map_point(
@@ -786,7 +788,16 @@ fn[H : HostPass] Scene::encode_node_ext(
       c, child_ox, child_oy, m, eff_opacity, st_opt, ext, effective_caps, scale,
       child_clip, active_rclips, turn, enc, pass,
     )
-    c = self.next_sibling[c]
+    c = if order is Some(ids) {
+      pos += 1
+      if pos < ids.length() {
+        ids[pos]
+      } else {
+        -1
+      }
+    } else {
+      self.next_sibling[c]
+    }
   }
 
   if pass.trailing(slot) is Some(roots) {

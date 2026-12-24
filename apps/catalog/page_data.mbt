@@ -1,6 +1,9 @@
 ///|
 fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   let ui = d.ui
+  if d.open == "rtl" {
+    ui.driver.bind_direction(sc, () => Rtl, root=page)
+  }
   d.section(
     sc,
     page,
@@ -69,6 +72,10 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
               line,
               () => if i % 3 == 0 { "Skipped" } else { "Passed" },
               size=13,
+              layout=@engine.LayoutStyle::default().with_absolute(
+                end=Pt(22),
+                top=Pt(7),
+              ),
               color=p => if i % 3 == 0 { p.text_muted } else { p.success },
             )
             |> ignore

@@ -626,7 +626,9 @@ fn Scene::encode_node(
   let stop_below = child_clip.y1.to_double() +
     self.cull_reach_pt.to_double() * scale_d +
     3.0
-  let mut c = first
+  let order = self.measure_cache[slot].order
+  let mut pos = 0
+  let mut c = if order is Some(ids) { ids[0] } else { self.first_child[slot] }
   while c >= 0 {
     if can_stop &&
       (child_origin_y + self.rects[c].y.to_double()) * scale_d > stop_below {
@@ -635,7 +637,16 @@ fn Scene::encode_node(
     self.encode_node(
       c, node_opacity, child_origin_x, child_origin_y, scale, child_clip, enc,
     )
-    c = self.next_sibling[c]
+    c = if order is Some(ids) {
+      pos += 1
+      if pos < ids.length() {
+        ids[pos]
+      } else {
+        -1
+      }
+    } else {
+      self.next_sibling[c]
+    }
   }
   if clipped {
     enc.pop_clip()

@@ -279,6 +279,9 @@ fn FrameArena::link_child(
 priv struct MeasureCache2 {
   // Nonzero only after placing a complete container. Measuring a new
   // constraint can replace descendant text shapes even at the same final size.
+  mut order : Array[Int32]?
+  mut rtl : Bool
+  mut floating : Absolute?
   mut placed_nodes : UInt64
   mut placed_pct_w : Float
   mut placed_pct_h : Float
@@ -304,6 +307,9 @@ priv struct MeasureCache2 {
 ///|
 fn MeasureCache2::empty() -> MeasureCache2 {
   {
+    order: None,
+    rtl: false,
+    floating: None,
     placed_nodes: 0UL,
     placed_pct_w: 0.0,
     placed_pct_h: 0.0,

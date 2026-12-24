@@ -13,3 +13,13 @@ test "system database resolves aliases, rejects unknown zones and paths" {
   }
   assert_eq(@zone.load("UTC").at(0L).offset_seconds, 0)
 }
+
+///|
+test "200 instant conversions on one loaded zone" (b : @bench.T) {
+  let ny = @zone.load("America/New_York")
+  b.bench(fn() {
+    for i in 0..<200 {
+      b.keep(ny.at(1767283200L + 3600L * i.to_int64()) catch { _ => panic() })
+    }
+  })
+}

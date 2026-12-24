@@ -2,6 +2,10 @@ import {
   "z23cc/nativebit/format/zone" @api,
 }
 
+import {
+  "moonbitlang/core/bench",
+} for "test"
+
 supported_targets = "-all+native"
 
 options(

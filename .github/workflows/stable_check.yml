@@ -572,6 +572,10 @@ jobs:
         run: |
           $env:MOON_CC = "cl"
           moon test --target native --deny-warn packages/nativebit/platform/windows/pty packages/nativebit/platform/zone
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cl /nologo /W4 /WX tests/services/zone.c /Fe:zone.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\zone.exe
 
       - name: Check desktop benchmark and acceptance kit invariants
         run: python scripts/test_windows_acceptance.py

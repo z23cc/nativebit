@@ -206,7 +206,9 @@ fn Catalog::build(
   root : @signal.NodeHandle,
 ) -> Unit {
   let driver = self.host.driver()
-  let ui = @widgets.Ui::new(driver, owner)
+  let ui = @widgets.Ui::new(driver, owner).with_words(
+    @words.for_language(() => self.start_open),
+  )
   let demo : Demo = {
     video: self.video,
     ui,

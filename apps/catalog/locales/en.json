@@ -1,5 +1,4 @@
 {
   "greeting": "Welcome, {name}",
-  "files": {"one": "{count} file ready", "other": "{count} files ready"},
-  "copy": "Copy", "copied": "Copied", "failed": "Copy failed"
+  "files": {"one": "{count} file ready", "other": "{count} files ready"}
 }

@@ -152,6 +152,10 @@ def generate(catalogs):
         else:
             lines.append("(self.0)() |> ignore")
         lines.extend([fallback, "}"])
+    return finish(lines, used)
+
+
+def finish(lines, used):
     for family in sorted(used):
         lines.extend(["///|", f"fn texts_{family}(count : Int32) -> Int32 {{",
                       "let n = count.to_int64().abs()"])

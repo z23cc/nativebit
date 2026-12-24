@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/words"
+
+import {
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn for_language(() -> String) -> (@widgets.WidgetText, String) -> String
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

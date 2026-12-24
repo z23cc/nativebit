@@ -1,5 +1,4 @@
 {
   "greeting": "你好，{name}",
-  "files": {"other": "{count} 个文件已就绪"},
-  "copy": "复制", "copied": "已复制", "failed": "复制失败"
+  "files": {"other": "{count} 个文件已就绪"}
 }

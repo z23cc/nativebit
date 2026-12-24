@@ -40,3 +40,53 @@ test "language negotiation, named arguments and Arabic integer forms" {
   assert_eq(ar.files(count=111), "111 ملفًا جاهزًا")
   assert_eq(ar.files(count=100), "100 ملف جاهز")
 }
+
+///|
+test "ready words follow each window, regional tags and German result counts" {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = driver
+    .mount_layered_root(
+      1UL,
+      layout=@engine.LayoutStyle::default().with_w(Pt(800)).with_h(Pt(600)),
+    )
+    .unwrap()
+  let sc = root.scope()
+  let language = sc.signal("de-CH")
+  let en = @widgets.Ui::new(driver, sc)
+  let ui = en.with_words(@words.for_language(() => language.get()))
+  let title = sc.memo(() => @widgets.rich_entries(ui~)[2].label)
+  let items = sc.signal([@widgets.CommandItem::new(1U, "A")])
+  let model = sc.signal(@widgets.CommandPaletteModel::closed())
+  assert_true(ui.command_palette(sc, 2UL, model, () => items.get(), _ => ()))
+  let run = () => {
+    driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+  }
+  run()
+  model.set({ ..model.peek(), open: true, })
+  run()
+  let scene = driver.scene()
+  let header = scene.find_unique_by_key(
+    @widgets.part_key(2UL, 0x50414C5F48454144UL),
+  )
+  assert_true(
+    scene.text_of(header) is Some(("Befehlspalette · 1 Ergebnis", _)),
+  )
+  items.set([])
+  run()
+  assert_true(
+    scene.text_of(header) is Some(("Befehlspalette · 0 Ergebnisse", _)),
+  )
+  for
+    (tag, label) in [
+      ("de", "Überschrift 2"),
+      ("zh_Hant_TW", "標題 2"),
+      ("ZH-HANS", "标题 2"),
+      ("ja-JP", "見出し 2"),
+      ("ar", "Heading 2"),
+      ("debug", "Heading 2"),
+    ] {
+    language.set(tag)
+    assert_eq(title.get(), label)
+    assert_eq(@widgets.rich_entries(ui=en)[2].label, "Heading 2")
+  }
+}

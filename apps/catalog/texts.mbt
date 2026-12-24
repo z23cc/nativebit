@@ -29,51 +29,6 @@ pub fn Texts::preferred(tags : Array[String]) -> String {
 }
 
 ///|
-pub fn Texts::copied(self : Texts) -> String {
-  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
-  if _lang == "zh-hans" || _lang.has_prefix("zh-hans-") {
-    return "已复制"
-  }
-  if _lang == "ar" || _lang.has_prefix("ar-") {
-    return "تم النسخ"
-  }
-  if _lang == "de" || _lang.has_prefix("de-") {
-    return "Kopiert"
-  }
-  "Copied"
-}
-
-///|
-pub fn Texts::copy(self : Texts) -> String {
-  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
-  if _lang == "zh-hans" || _lang.has_prefix("zh-hans-") {
-    return "复制"
-  }
-  if _lang == "ar" || _lang.has_prefix("ar-") {
-    return "نسخ"
-  }
-  if _lang == "de" || _lang.has_prefix("de-") {
-    return "Kopieren"
-  }
-  "Copy"
-}
-
-///|
-pub fn Texts::failed(self : Texts) -> String {
-  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
-  if _lang == "zh-hans" || _lang.has_prefix("zh-hans-") {
-    return "复制失败"
-  }
-  if _lang == "ar" || _lang.has_prefix("ar-") {
-    return "تعذر النسخ"
-  }
-  if _lang == "de" || _lang.has_prefix("de-") {
-    return "Kopieren fehlgeschlagen"
-  }
-  "Copy failed"
-}
-
-///|
 pub fn Texts::files(self : Texts, count~ : Int32) -> String {
   let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
   if _lang == "zh-hans" || _lang.has_prefix("zh-hans-") {

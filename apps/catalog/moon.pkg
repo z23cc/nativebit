@@ -21,6 +21,7 @@ import {
   "z23cc/nativebit/vector",
   "z23cc/nativebit/terminal",
   "z23cc/nativebit/widgets",
+  "z23cc/nativebit/words",
   "z23cc/nativebit/charts",
   "z23cc/nativebit/timeline",
   "z23cc/nativebit/nodegraph",

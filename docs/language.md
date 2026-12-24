@@ -53,16 +53,23 @@ language.set("zh-Hans")
 
 `ui.with_words` 返回共享原窗口状态的 Ui。回调接收 `WidgetText` 和英文原文。应用可在这里读语言信号，按需翻译默认文字和读屏标签。显式传给组件的文字优先。带参数的键表示整句话，例如 `Results(title, count)`，译文可以调整顺序和复数形式。
 
-目录示例在各语言表里还定义了 `copy`、`copied` 和 `failed`。
+应用可选择导入 `"z23cc/nativebit/words"`，内置简体中文、繁体中文、日语和德语。支持 `zh-Hans`、`zh-Hant`、`ja`、`de` 和带地区后缀的标签，忽略大小写，接受下划线。其余使用组件提供的英语。应用文案可以独立选择语言，例如目录的阿拉伯语模式下，问候和计数用阿拉伯语，复制按钮用英语。
 
 ```moonbit
-let localized = ui.with_words((key, english) => match key {
-  Copy => texts.copy()
-  Copied => texts.copied()
-  CopyFailed => texts.failed()
-  _ => english
-})
+let localized = ui.with_words(@words.for_language(() => language.get()))
 localized.copy_button(sc, body, 1118UL, () => texts.files(count=3)) |> ignore
 ```
+
+需要覆盖个别词时，把其他键交给预置函数。例如下面把“复制”明确为“复制摘要”。
+
+```moonbit
+let defaults = @words.for_language(() => language.get())
+let summary = ui.with_words((key, english) => match key {
+  Copy if language.get() == "zh-Hans" => "复制摘要"
+  _ => defaults(key, english)
+})
+```
+
+维护内置译表时，编辑 `packages/nativebit/words/locales/` 下的 JSON，运行 `python3 -B scripts/generate_words.py`。CI 加 `--check` 检查全部 `WidgetText` 键、参数、复数分支和生成结果。只使用 widgets 的应用不会链接内置译表。
 
 已接入命令面板、表单输入、选项、标签、按钮和反馈组件。必填项用 `localized.required()`，已有的 `@widgets.required("请输入姓名")` 继续使用应用指定的提示。日期和时间字段、导航、颜色、表格、代码和富文本编辑器、差异与日志视图也通过同一入口读取默认文案。检查器、键盘键名、应用传入的字符串和表情数据集里的名称保留原文。表格的排序标签和表情面板的标签留空时使用对应的默认译文。

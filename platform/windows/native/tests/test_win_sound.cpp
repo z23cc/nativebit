@@ -5,6 +5,7 @@
 #endif
 #include <cassert>
 #include "../../../../tests/sound/capture_test.h"
+#include "../../../../tests/sound/samples_test.h"
 #include <cstdio>
 #include <future>
 #include <fstream>
@@ -17,7 +18,7 @@ static void drain(Device *d) {
 }
 
 int main() {
-  test_capture_ring();
+  test_samples(); test_capture_ring();
   auto h = nb_sound_new();
   assert(h != 0);
   auto *d = reinterpret_cast<Device *>(h);

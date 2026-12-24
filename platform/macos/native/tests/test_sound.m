@@ -3,6 +3,7 @@
 #import "../nb_sound.m"
 #include <assert.h>
 #include "../../../../tests/sound/capture_test.h"
+#include "../../../../tests/sound/samples_test.h"
 
 static dispatch_semaphore_t wake;
 static void testSpeech(void) {
@@ -40,7 +41,7 @@ void nb_panel_wake(int64_t h) { assert(h == 1); dispatch_semaphore_signal(wake);
 // Test the actual callback and upload path, without constructing an audio graph.
 int main(void) {
     @autoreleasepool {
-        test_capture_ring();
+        test_samples(); test_capture_ring();
         testSpeech();
         pending = [NSMutableArray array];
         NSMutableArray *old = pending;

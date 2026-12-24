@@ -74,5 +74,28 @@ fn clips() -> @api.ClipPort {
 ///|
 /// Install connectSound in setup. The Web has no system alert sound.
 pub fn web_sound() -> @api.Port {
-  @api.Port::new(() => Err(Unsupported), clips~)
+  @api.Port::new(() => Err(Unsupported), clips~, decoder~, max_bytes=16777216)
+}
+
+///|
+fn pcm_open(data : String, n : Int32) -> Int32 = "host" "pcm_open"
+
+///|
+fn pcm_info(h : Int32, op : Int32) -> Int32 = "host" "pcm_info"
+
+///|
+fn pcm_read(h : Int32) -> String = "host" "pcm_read"
+
+///|
+fn decoder(bytes : Bytes) -> @api.PcmSource? {
+  let h = pcm_open(@web.pack_bytes_view_u16(bytes[:]), bytes.length())
+  guard h != 0 else { return None }
+  Some(
+    @api.PcmSource::new(op => pcm_info(h, op).to_int64(), _ => {
+      let data = pcm_read(h)
+      Bytes::makei(data.length() * 2, i => {
+        (data[i / 2].to_int() >> (8 * (i % 2))).to_byte()
+      })
+    }),
+  )
 }

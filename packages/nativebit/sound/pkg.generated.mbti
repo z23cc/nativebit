@@ -163,6 +163,22 @@ pub(all) struct PanelPort {
   poll : () -> Double
 }
 
+pub struct Pcm {
+  frames : Int32
+  rate : Int32
+  channels : Int32
+  total_frames : Int64?
+  bytes : Bytes
+}
+pub fn Pcm::sample(Self, Int32, Int32) -> Int32?
+
+type PcmJob
+pub fn PcmJob::cancel(Self) -> Unit
+pub fn PcmJob::poll(Self) -> Result[Pcm?, Failure]
+
+type PcmSource
+pub fn PcmSource::new((Int32) -> Int64, (Int32) -> Bytes) -> Self
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Permission {
   Unknown
@@ -172,7 +188,8 @@ pub(all) enum Permission {
 }
 
 type Port
-pub fn Port::new(() -> Result[Unit, Failure], clips? : () -> ClipPort) -> Self
+pub fn Port::decode_pcm(Self, @signal.Scope, Bytes) -> Result[PcmJob, Failure]
+pub fn Port::new(() -> Result[Unit, Failure], clips? : () -> ClipPort, decoder? : (Bytes) -> PcmSource?, max_bytes? : Int32) -> Self
 pub fn Port::silent() -> Self
 
 #derive(Eq, @debug.Debug)

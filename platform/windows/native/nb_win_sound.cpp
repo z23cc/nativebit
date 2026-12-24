@@ -19,6 +19,7 @@
 #include <thread>
 #include <vector>
 
+#include "../../common/nb_samples.h"
 namespace {
 using Microsoft::WRL::ComPtr;
 enum State { Cold, Warming, Ready, Resting, NoDevice };
@@ -77,7 +78,7 @@ Fn audio_proc(HMODULE module, const char *name) {
   return fn;
 }
 
-int decode_clip(const std::vector<BYTE> &bytes, PCM &out, int &format) {
+int decode_clip(const BYTE *bytes, UINT len, PCM &out, int &format, NBReader *r) {
   static HMODULE mf = LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
   static HMODULE rw = LoadLibraryExW(L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
   static HMODULE sh = LoadLibraryExW(L"shlwapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -90,7 +91,7 @@ int decode_clip(const std::vector<BYTE> &bytes, PCM &out, int &format) {
   if (!start || !stop || !type || !memory || !stream || !open || FAILED(start(MF_VERSION, MFSTARTUP_LITE))) return -1;
   struct Session { decltype(stop) end; ~Session() { end(); } } session{stop};
   ComPtr<IStream> data;
-  data.Attach(memory(bytes.data(), static_cast<UINT>(bytes.size())));
+  data.Attach(memory(bytes,len));
   ComPtr<IMFByteStream> input;
   ComPtr<IMFSourceReader> reader;
   ComPtr<IMFMediaType> request, actual;
@@ -103,11 +104,26 @@ int decode_clip(const std::vector<BYTE> &bytes, PCM &out, int &format) {
       FAILED(reader->SetCurrentMediaType(audio, nullptr, request.Get())) ||
       FAILED(reader->GetCurrentMediaType(audio, &actual)) ||
       FAILED(actual->GetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, &bits)) || bits != 16 ||
-      FAILED(actual->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &channels)) || !channels || channels > 2 ||
-      FAILED(actual->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &hz)) || hz < 8000 || hz > 48000) return -1;
+      FAILED(actual->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &channels)) || !channels || channels > (r ? 8U : 2U) ||
+      FAILED(actual->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &hz)) || !hz || hz > INT32_MAX) return -1;
+  if (r) {
+    r->hz = static_cast<int>(hz); r->channels = static_cast<int>(channels);
+    PROPVARIANT duration{};
+    if (SUCCEEDED(reader->GetPresentationAttribute(static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE),
+        MF_PD_DURATION, &duration)) && duration.vt == VT_UI8)
+      r->total = static_cast<int64_t>(duration.uhVal.QuadPart / 1e7 * hz + 0.5);
+    PropVariantClear(&duration);
+  } else if (hz < 8000 || hz > 48000) return -1;
   out.hz = static_cast<int>(hz);
-  format = 2*out.hz + static_cast<int>(channels)-1;
-  for (int i = 0; i < 8192; ++i) {
+  if (!r) format = 2*out.hz + static_cast<int>(channels)-1;
+  bool any = false;
+  for (unsigned i = 0; r || i < 8192; ++i) {
+    if (r) {
+      PCM_LOCK;
+      int stopRequested = r->cancelled;
+      PCM_UNLOCK;
+      if (stopRequested) return -3;
+    }
     DWORD flags = 0;
     ComPtr<IMFSample> sample;
     if (FAILED(reader->ReadSample(audio, 0, nullptr, &flags, nullptr, &sample)) ||
@@ -118,15 +134,19 @@ int decode_clip(const std::vector<BYTE> &bytes, PCM &out, int &format) {
       BYTE *p = nullptr;
       if (FAILED(sample->ConvertToContiguousBuffer(&buffer)) || FAILED(buffer->GetCurrentLength(&n))) return -3;
       size_t count = n / (channels*2);
-      if (count + out.samples.size()/2 > 5*hz) return -2;
+      if (!r && count + out.samples.size()/2 > 5*hz) return -2;
       if (n % (channels*2) || FAILED(buffer->Lock(&p, nullptr, nullptr))) return -3;
       const auto *values = reinterpret_cast<const int16_t *>(p);
-      for (size_t j = 0; j < count; ++j) {
+      if (r) {
+        any = any || count != 0;
+        if (!pcm_offer(r,values,static_cast<int>(count))) { buffer->Unlock(); return -3; }
+      } else for (size_t j = 0; j < count; ++j) {
         out.samples.push_back(values[channels*j]);
         out.samples.push_back(values[channels*(j+1)-1]);
       }
       buffer->Unlock();
     }
+    if (r && (flags & MF_SOURCE_READERF_ENDOFSTREAM)) return any ? -4 : -3;
     if (flags & MF_SOURCE_READERF_ENDOFSTREAM)
       return out.samples.empty() ? -3 : static_cast<int>(out.samples.size()/2);
   }
@@ -334,7 +354,7 @@ extern "C" int nb_sound_upload(int64_t h, int key, const uint8_t *bytes, int sta
     d->post([d, key, encoded = std::vector<BYTE>(bytes, bytes + n)] {
       PCM p{};
       int format = 0;
-      int frames = decode_clip(encoded, p, format);
+      int frames = decode_clip(encoded.data(), static_cast<UINT>(encoded.size()), p, format, nullptr);
       if (frames > 0) {
         d->bank[key] = std::move(p);
         d->loaded = true;
@@ -484,4 +504,13 @@ extern "C" int nb_mic_cmd(int64_t handle, int op) {
 
 extern "C" int nb_mic_pull(int64_t handle, int16_t *data, int n) {
   return capture_pull(&reinterpret_cast<Recorder *>(handle)->ring, data, n);
+}
+
+static int pcm_decode(NBReader *r) {
+  if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return -1;
+  PCM out{};
+  int format=0;
+  int result=decode_clip(r->bytes, static_cast<UINT>(r->size), out, format, r);
+  CoUninitialize();
+  return result;
 }

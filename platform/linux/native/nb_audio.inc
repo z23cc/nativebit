@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <algorithm>
 #include <mutex>
+#include "../../common/nb_samples.h"
 namespace media {
 struct Library {
   void *lib;
@@ -32,7 +33,8 @@ static Pulse &pulse(){static Pulse p; return p;}
 struct Source {
   std::vector<uint8_t> b;
   int64_t at=0;
-  static int64_t length(void *p){return static_cast<Source*>(p)->b.size();}
+  NBReader *input=nullptr;
+  static int64_t length(void *p){auto s=static_cast<Source*>(p); return s->input?s->input->size:int64_t(s->b.size());}
   static int64_t tell(void *p){return static_cast<Source*>(p)->at;}
   static int64_t seek(int64_t off,int whence,void *p) {
     auto base=whence==SEEK_END?length(p):whence==SEEK_CUR?tell(p):0;
@@ -42,12 +44,14 @@ struct Source {
   static int64_t read(void *d,int64_t n,void *p) {
     auto &s=*static_cast<Source*>(p);
     n=std::clamp<int64_t>(n,0,length(p)-s.at);
-    memcpy(d,s.b.data()+s.at,n); s.at+=n; return n;
+    memcpy(d,(s.input?s.input->bytes:s.b.data())+s.at,n); s.at+=n; return n;
   }
 };
 struct Snd:Library {
   Snd():Library("libsndfile.so.1"){}
   NB_FN(sf_open_virtual,void*,const void*,int,void*,void*);
+  NB_FN(sf_readf_short,int64_t,void*,int16_t*,int64_t);
+  NB_FN(sf_error,int,void*);
   NB_FN(sf_close,int,void*);
   NB_FN(sf_readf_float,int64_t,void*,float*,int64_t);
 };
@@ -63,6 +67,21 @@ struct Clip {
     auto file=api.sf_open_virtual(&io,0x10,&info,&src);
     if(!file)return -1;
     channels=info.ch; hz=info.rate;
+    if(auto r=src.input){
+      int result=-1;
+      if(hz>0 && channels>0 && channels<=8){
+        r->hz=hz;r->channels=channels;r->total=info.frames;
+        int16_t block[NB_PCM_BLOCK*8];
+        result=-3;
+        while(auto n=api.sf_readf_short(file,block,NB_PCM_BLOCK)){
+          if(n<0 || !pcm_offer(r,block,int(n))) break;
+          result=-4;
+        }
+        if(api.sf_error(file))result=-3;
+      }
+      api.sf_close(file);
+      return result;
+    }
     if(hz>=8000 && hz<=48000 && (channels==1 || channels==2)){
       data.resize((5*hz+1)*channels);
       frames=api.sf_readf_float(file,data.data(),5*hz+1);
@@ -233,4 +252,10 @@ extern "C" int nb_mic_pull(int64_t h,uint8_t *out,int n){
   int i=0;
   while(i<n&&!m->queue.empty()){memcpy(out+2*i++,&m->queue.front(),2);m->queue.pop_front();}
   return i;
+}
+
+static int pcm_decode(NBReader *r) {
+  media::Source src{};
+  src.input=r;
+  return media::Clip{}.decode(src);
 }

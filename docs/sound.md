@@ -133,3 +133,26 @@ let result = speech.speak(text, rate=1.0, pitch=1.0, volume=0.8, on_word=word =>
 | 朗读 | libspeechd.so.2 | libspeechd2、speech-dispatcher |
 
 实体音频设备、语音服务和桌面媒体面板未实测。音频设备路由由声音服务管理。录音按 48 kHz 输出。朗读声音列表异步取得，初次可为空，没有词边界高亮。媒体键使用当前会话的 MPRIS，发布期间才持有总线名称。封面写入运行时目录下仅用户可读写的临时文件，更换来源或关闭时删除，未设置 XDG_RUNTIME_DIR 时省略。
+
+## 离线读取采样
+
+用桌面端的 `@device.desktop()` 或 Web 的 `@web_sound.web_sound()` 调用 `port.decode_pcm(scope, bytes)`，无需启用输出。成功打开任务后每帧调用 `job.poll()`。收到 `Err(NotReady)` 等下一帧，`Ok(Some(block))` 交付一块，`Ok(None)` 表示结束。其余错误结束任务，例如文件损坏时的 `Invalid` 或 `UnsupportedFormat`。调用 `job.cancel()` 或释放作用域后返回 `Closed`。
+
+每块最多 16,384 帧，`bytes` 是小端交错的有符号 PCM16。`channels` 为 1 到 8，`rate` 是解码后的每秒帧数。`total_frames` 是文件报告的总帧数或根据时长估算的帧数，可能为空，以实际读到的为准。桌面输入最多 64 MiB，无时长上限。AudioToolbox、Media Foundation 和 libsndfile 在后台读完一块就等待应用取走，不重采样。支持 MP3、WAV 和系统能读的 FLAC 等格式。这里只接受文件内容，路径或网址请先用文件或网络服务读取。
+
+Web 使用 `OfflineAudioContext`，整段解码到 48 kHz 后分块交付。输入最多 16 MiB，解码后超过十分钟返回 `Limit`。浏览器在检查时长前已经分配整段内存，取消只能丢弃结果。
+
+每收到一块，用下列函数在已有画布上画一列峰值，然后把横坐标增加一点。这里取第一声道。
+
+```moonbit
+fn peak(canvas : @vector.Canvas, block : @sound.Pcm, x : Double) -> Unit {
+  let mut peak = 0
+  for i in 0..<block.frames {
+    peak = peak.max(block.sample(i, 0).unwrap().abs())
+  }
+  let h = peak.to_double() * 32.0 / 32768.0
+  let bar = @vector.Path::new()
+  bar.rect({ x, y: 32.0 - h, w: 1.0, h: 2.0 * h })
+  canvas.fill(bar, Solid(@nb.Color::rgb(47, 112, 191)))
+}
+```

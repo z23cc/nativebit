@@ -187,7 +187,8 @@ static OSStatus clip_read(void *ref, SInt64 at, UInt32 count, void *out, UInt32 
     return noErr;
 }
 
-static int decode_clip(NBClipEngine *e, int key, NSData *input) {
+#include "../../common/nb_samples.h"
+static int decode_clip(NBClipEngine *e, int key, NSData *input, NBReader *r) {
     static void *lib;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ lib = dlopen("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", RTLD_LAZY); });
@@ -211,6 +212,27 @@ static int decode_clip(NBClipEngine *e, int key, NSData *input) {
         UInt32 size = sizeof(src);
         if (fnExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileDataFormat, &size, &src)) break;
         UInt32 c = src.mChannelsPerFrame;
+        if (r) {
+            if (!c || c > 8 || !(src.mSampleRate >= 1 && src.mSampleRate <= INT32_MAX)) break;
+            AudioStreamBasicDescription dest = {src.mSampleRate,kAudioFormatLinearPCM,
+                kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,2*c,1,2*c,c,16,0};
+            if (fnExtAudioFileSetProperty(ext,kExtAudioFileProperty_ClientDataFormat,sizeof(dest),&dest)) break;
+            r->channels = c; r->hz = (int)src.mSampleRate;
+            size = sizeof(r->total);
+            fnExtAudioFileGetProperty(ext,kExtAudioFileProperty_FileLengthFrames,&size,&r->total);
+            int16_t *buf = malloc(NB_PCM_BLOCK*c*2);
+            if (!buf) break;
+            result = -3;
+            for (;;) {
+                UInt32 n = NB_PCM_BLOCK;
+                AudioBufferList list = {1, {{c,n*c*2,buf}}};
+                if (fnExtAudioFileRead(ext,&n,&list)) { result = -3; break; }
+                if (!n || !pcm_offer(r,buf,n)) break;
+                result = -4;
+            }
+            free(buf);
+            break;
+        }
         if (!c || c > 2 || !(src.mSampleRate >= 8000 && src.mSampleRate <= 48000)) break;
         AudioStreamBasicDescription dst = {src.mSampleRate, kAudioFormatLinearPCM, kAudioFormatFlagIsFloat |
             kAudioFormatFlagIsPacked, 4*c, 1, 4*c, c, 32, 0};
@@ -247,7 +269,7 @@ int nb_sound_upload(int64_t h, int key, const uint8_t *bytes, int start, int n, 
     if (start < 0) {
         NSData *data = [NSData dataWithBytes:bytes length:n];
         dispatch_async(e->queue, ^{
-            e->frames = decode_clip(e, key, data);
+            e->frames = decode_clip(e, key, data, NULL);
             if (e->frames > 0) e->loaded = YES;
             e->uploading = false;
         });
@@ -466,4 +488,11 @@ int nb_mic_cmd(int64_t handle, int op) {
 int nb_mic_pull(int64_t handle, int16_t *data, int n) {
     NBRecording *r = (__bridge id)(void *)handle;
     return capture_pull(&r->ring, data, n);
+}
+
+static int pcm_decode(NBReader *r) {
+    @autoreleasepool {
+        NSData *input = [NSData dataWithBytesNoCopy:r->bytes length:r->size freeWhenDone:NO];
+        return decode_clip(nil,0,input,r);
+    }
 }

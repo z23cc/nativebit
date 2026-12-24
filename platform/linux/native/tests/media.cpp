@@ -167,7 +167,9 @@ static void panel(){
   publish(0);assert(image().empty());g_object_unref(bus);
 }
 extern "C" void test_devices();
+#include "../../../../tests/sound/samples_test.h"
 int main(){
+  test_samples(); if(getenv("NB_PCM_ONLY"))return 0;
   assert(getenv("NB_PRIVATE_AUDIO")&&!strcmp(getenv("PULSE_SINK"),"nb_null"));
   if(getenv("NB_NO_MEDIA_SERVER")){
     auto mix=nb_sound_new();

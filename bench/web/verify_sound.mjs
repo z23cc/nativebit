@@ -96,7 +96,28 @@ for (const engine of engines) {
         if (!api.sound_decode(id, i + 1, bytes.length, packed)) throw Error(ext);
         await ready;
         sizes[ext] = api.sound_cmd(id, 8);
+        if (sizes[ext] > 0 || sizes[ext] === -2) {
+          const loaded = new Promise(resolve => { wake = resolve; });
+          const r = api.pcm_open(packed, bytes.length);
+          await loaded;
+          const channels = api.pcm_info(r, 2);
+          if (channels < 1 || api.pcm_info(r, 1) !== 48000) throw Error("format " + ext);
+          let frames = 0, parts = 0;
+          while (api.pcm_info(r,0) > 0) {
+            const n = api.pcm_info(r,0), samples = api.pcm_read(r);
+            if (n > 16384 || samples.length !== n*channels) throw Error("size");
+            if (ext === "flac" && Math.abs(samples.charCodeAt(0)-16384)>1) throw Error("first sample");
+            frames += n; parts++;
+          }
+          if (frames !== api.pcm_info(r,3) || (ext === "long.flac" && parts < 10)) throw Error("lost frames");
+          api.pcm_info(r,4);
+        }
       }
+      const bad = new Promise(resolve => { wake = resolve; });
+      const invalid = api.pcm_open("abcd", 8);
+      await bad;
+      if (api.pcm_info(invalid,0) >= 0) throw Error("invalid bytes");
+      api.pcm_info(invalid,4);
       click({ isTrusted: true });
       api.sound_cmd(id, 1);
       await Promise.resolve();

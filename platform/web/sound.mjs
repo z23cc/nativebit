@@ -8,7 +8,13 @@ export function connectSound(context) {
   const speech = speechOutput(win, () => context.wake());
   const panel = nowPlaying(win, () => context.wake());
   const devices = win.navigator?.mediaDevices;
-  const apps = new Map();
+  const apps = new Map(), readers = new Map();
+  function offline(n, data) {
+    const bytes = new Uint8Array(n);
+    for (let i = 0; i < n; i++) bytes[i] = data.charCodeAt(i >> 1) >> (8 * (i & 1));
+    return Promise.resolve().then(() =>
+      new win.OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes.buffer));
+  }
   const gestures = ["pointerup", "click", "keydown"];
   let serial = 0, activated = false;
 
@@ -122,6 +128,40 @@ export function connectSound(context) {
       ...mic.imports,
       ...speech.imports,
       panel_send: panel.panel_send, panel_poll: panel.panel_poll,
+      pcm_open(data, n) {
+        if (!win.OfflineAudioContext || n <= 0 || n > 16777216) return 0;
+        const id = ++serial, r = { state: 0, at: 0 };
+        readers.set(id, r);
+        offline(n, data).then(b => {
+          if (!readers.has(id)) return;
+          if (b.numberOfChannels > 8 || !b.length) r.state = -1;
+          else if (b.length > 600 * b.sampleRate) r.state = -2;
+          else r.b = b;
+        }, () => { r.state = -3; }).finally(() => {
+          if (readers.has(id)) context.wake();
+        });
+        return id;
+      },
+      pcm_info(id, op) {
+        const r = readers.get(id);
+        if (op === 4) { readers.delete(id); return 0; }
+        if (!r?.b) return r?.state ?? -3;
+        const b = r.b;
+        return [Math.min(16384, b.length - r.at) || -4, b.sampleRate, b.numberOfChannels, b.length][op];
+      },
+      pcm_read(id) {
+        const r = readers.get(id), b = r.b, end = Math.min(r.at + 16384, b.length);
+        const block = new Int16Array((end - r.at) * b.numberOfChannels);
+        for (let c = 0; c < b.numberOfChannels; c++) {
+          const src = b.getChannelData(c);
+          for (let i = r.at; i < end; i++)
+            block[(i-r.at)*b.numberOfChannels+c] = Math.max(-32768, Math.min(32767, Math.round(src[i]*32768)));
+        }
+        r.at = end;
+        let text = "";
+        for (let i = 0; i < block.length; i += 8192) text += String.fromCharCode(...block.subarray(i,i+8192));
+        return text;
+      },
       sound_open() {
         const id = ++serial;
         apps.set(id, { id, state: activated ? Cold : Locked, turn: 0,
@@ -152,11 +192,7 @@ export function connectSound(context) {
         if (!a || a.decoding) return 0;
         a.decoding = key;
         a.frames = -1;
-        const bytes = new Uint8Array(n);
-        for (let i = 0; i < n; i++) bytes[i] = data.charCodeAt(i >> 1) >> (8 * (i & 1));
-        Promise.resolve().then(() =>
-          new win.OfflineAudioContext(2, 1, 48000).decodeAudioData(bytes.buffer)
-        ).then(buffer => {
+        offline(n, data).then(buffer => {
           if (!apps.has(id) || a.cancelled === key || buffer.numberOfChannels > 2) return;
           if (buffer.length > buffer.sampleRate * 5) { a.frames = -2; return; }
           a.frames = buffer.length;
@@ -236,6 +272,7 @@ export function connectSound(context) {
       panel.clear();
       speech.close();
       mic.dispose();
+      readers.clear();
       for (const event of gestures) doc.removeEventListener(event, unlock, true);
       devices?.removeEventListener("devicechange", changed);
       for (const a of apps.values()) close(a);

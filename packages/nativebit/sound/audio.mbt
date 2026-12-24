@@ -38,6 +38,8 @@ pub(all) struct Entry {
 
 ///|
 struct Port {
+  decoder : ((Bytes) -> PcmSource?)?
+  max_bytes : Int32
   clips : (() -> ClipPort)?
   alert : (() -> Result[Unit, Failure])?
 }
@@ -46,14 +48,16 @@ struct Port {
 pub fn Port::new(
   alert : () -> Result[Unit, Failure],
   clips? : () -> ClipPort,
+  decoder? : (Bytes) -> PcmSource?,
+  max_bytes~ : Int32 = 67108864,
 ) -> Port {
-  { clips, alert: Some(alert), }
+  { clips, alert: Some(alert), decoder, max_bytes: max_bytes.min(67108864), }
 }
 
 ///|
 /// Simulation accepts requests without calling the host.
 pub fn Port::silent() -> Port {
-  { clips: None, alert: None, }
+  { clips: None, alert: None, decoder: None, max_bytes: 67108864, }
 }
 
 ///|

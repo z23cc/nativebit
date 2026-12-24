@@ -49,9 +49,10 @@ fn survives(
     assert_eq(job.layer_bytes, held(job), msg=name)
   }
   assert_true(job.step(() => true), msg=name)
-  // A tenth of a second in a debug build. Busy machines get far more.
+  // This is for loops that charge no work. The slowest file takes 0.4 seconds in a debug build, and
+  // took 7 on a busy Windows runner.
   let seconds = @bench.monotonic_clock_end(clock) / 1.0e6
-  assert_true(seconds < 5, msg="\{name}: \{seconds} s")
+  assert_true(seconds < 30, msg="\{name}: \{seconds} s")
   done
 }
 

@@ -156,36 +156,13 @@ fn Rig::frame_at(self : Rig, x : Double) -> Int64 {
 }
 
 ///|
-priv struct Ax {
-  id : (Int32, Int32)
-  role : Int32
-  flags : Int32
-  label : String
+fn Rig::packet(self : Rig) -> @host.DecodedNbax {
+  @host.decode_nbax_v7(self.driver.encode_ax_packet_v7(1U).unwrap()).unwrap()
 }
 
 ///|
-fn Rig::ax(self : Rig) -> Array[Ax] {
-  let b = self.driver.encode_ax_packet_v6(1U).unwrap()
-  let word = (i : Int32) => {
-    b[i].to_int() |
-    (b[i + 1].to_int() << 8) |
-    (b[i + 2].to_int() << 16) |
-    (b[i + 3].to_int() << 24)
-  }
-  Array::makei(word(16), i => {
-    let r = 32 + 72 * i
-    let sb = StringBuilder()
-    for j in 0..<word(r + 36) {
-      let k = word(20) + word(r + 32) + 2 * j
-      sb.write_char((b[k].to_int() | (b[k + 1].to_int() << 8)).unsafe_to_char())
-    }
-    {
-      id: (word(r), word(r + 4)),
-      role: word(r + 12),
-      flags: word(r + 56),
-      label: sb.to_string(),
-    }
-  })
+fn Rig::ax(self : Rig) -> Array[@host.DecodedNbaxNode] {
+  self.packet().nodes
 }
 
 ///|
@@ -345,7 +322,11 @@ test "H: trim state after the trimmed clip goes" {
   assert_eq(r.edits[0].changes[0].key, 8UL)
   r.doc.set(Document::new(t, [a], length=1000L))
   r.go()
-  let active = r.ax().filter(x => x.role == 20 && (x.flags & 1024) != 0)
+  let active = r
+    .ax()
+    .filter(x => {
+      x.role is ListOption(_, _) && (x.flags & @host.ax_node_flag_active) != 0U
+    })
   r.key(@engine.vk_right)
   assert_true(active.length() == 1 && r.edits.length() == 1)
 }
@@ -369,18 +350,24 @@ test "I: the strip under the lanes" {
 test "L: what assistive technology is offered" {
   let r = rig(one())
   for a in r.ax() {
-    if a.role == 28 {
-      assert_eq(a.flags & 8200, 8200)
-    } else if a.role == 20 {
-      assert_eq(a.flags & 4, 4)
+    if a.role is Slider {
+      assert_true(
+        (a.flags & @host.ax_node_flag_steppable) != 0U &&
+        (a.flags & @host.ax_node_flag_settable) != 0U,
+      )
+    } else if a.role is ListOption(_, _) {
+      assert_true((a.flags & @host.ax_node_flag_press) != 0U)
     }
   }
   // Box select.
   r.ptr(116 + 10, 60, Down)
   r.ptr(116 + 320, 60, Move)
   r.ptr(116 + 320, 60, Up)
-  let opts = r.ax().filter(a => a.role == 20)
-  assert_eq(opts.filter(a => (a.flags & 1024) != 0).length(), 1)
+  let opts = r.ax().filter(a => a.role is ListOption(_, _))
+  assert_eq(
+    opts.filter(a => (a.flags & @host.ax_node_flag_active) != 0U).length(),
+    1,
+  )
   r.key(@engine.vk_right, mods=@engine.mod_alt)
   assert_eq(r.edits[0].changes.length(), 2)
 }
@@ -440,10 +427,8 @@ test "S: box against what it covers at 128 points a frame" {
 test "X: the focused element of the packet" {
   let r = rig(one())
   r.key(@engine.vk_right)
-  let b = r.driver.encode_ax_packet_v6(1U).unwrap()
-  let f = b[12].to_int() | (b[13].to_int() << 8)
-  let a = r.ax()
-  assert_eq(a[f].role, 19)
+  let packet = r.packet()
+  assert_true(packet.nodes[packet.focused_idx].role is ListBox)
 }
 
 ///|
@@ -621,19 +606,21 @@ test "W: active options have distinct stable IDs" {
   let r = rig(
     Document::new(
       [Track::new(1UL, "V")],
-      Array::makei(4, i => {
+      Array::makei(40, i => {
         Clip::new(i.to_uint64(), 1UL, "C\{i}", i.to_int64() * 1000L, 200L)
       }),
-      length=5000L,
+      length=40000L,
     ),
   )
   let ids = []
   for _ in 0..<4 {
     r.key(@engine.vk_right)
-    let a = r.ax().filter(a => (a.flags & 1024) != 0)
+    let a = r.ax().filter(a => (a.flags & @host.ax_node_flag_active) != 0U)
     assert_eq(a.length(), 1)
-    assert_true(!ids.contains(a[0].id))
-    ids.push(a[0].id)
+    assert_true(!ids.contains(a[0].packed_id))
+    ids.push(a[0].packed_id)
+    assert_eq(a[0].row_index, ids.length())
+    assert_eq(a[0].row_count, 40)
   }
 }
 
@@ -685,10 +672,10 @@ test "C4: the app selects another clip while one has the focus" {
   r.ptr(116 + 60, 60, Up)
   r.picks.set([8UL])
   r.go()
-  let ax = r.ax().filter(a => a.role == 20)
+  let ax = r.ax().filter(a => a.role is ListOption(_, _))
   for a in ax {
     if a.label.contains("Next") {
-      assert_true((a.flags & 1024) != 0)
+      assert_true((a.flags & @host.ax_node_flag_active) != 0U)
     }
   }
   r.key(@engine.vk_right, mods=@engine.mod_alt)
@@ -735,7 +722,10 @@ test "V2: the active clip scrolls out of view" {
   r.key(@engine.vk_right)
   r.driver.push_scroll(300, 100, 2000, 0) |> ignore
   r.go()
-  assert_eq(r.ax().filter(a => (a.flags & 1024) != 0).length(), 1)
+  assert_eq(
+    r.ax().filter(a => (a.flags & @host.ax_node_flag_active) != 0U).length(),
+    1,
+  )
   r.key(@engine.vk_right, mods=@engine.mod_alt)
   assert_eq(r.edits[0].changes[0].key, 7UL)
 }
@@ -743,16 +733,17 @@ test "V2: the active clip scrolls out of view" {
 ///|
 test "press, step and set the published accessibility controls" {
   let r = rig(one())
-  let packed = (a : Ax) => (a.id.1.to_uint64() << 32) | a.id.0.to_uint64()
-  let slider = r.ax().filter(a => a.role == 28)[0]
-  assert_true(r.driver.push_ax_action_packed(6, packed(slider)))
+  let slider = r.ax().filter(a => a.role is Slider)[0]
+  assert_true(r.driver.push_ax_action_packed(6, slider.packed_id))
   r.go()
   assert_eq(r.head.peek(), 1L)
-  assert_true(r.driver.push_ax_action_packed(8, packed(slider), position=0.5))
+  assert_true(r.driver.push_ax_action_packed(8, slider.packed_id, position=0.5))
   r.go()
   assert_eq(r.head.peek(), 160L)
-  let option = r.ax().filter(a => a.role == 20 && a.label.contains("Next"))[0]
-  assert_true(r.driver.push_ax_action_packed(1, packed(option)))
+  let option = r
+    .ax()
+    .filter(a => a.role is ListOption(_, _) && a.label.contains("Next"))[0]
+  assert_true(r.driver.push_ax_action_packed(1, option.packed_id))
   r.go()
   assert_true(r.picks.peek() == [8UL])
   r.head.set(120L)
@@ -834,7 +825,12 @@ test "each shifted arrow extends from the newest option" {
           i + 1
         },
       )
-      let active = r.ax().filter(a => a.role == 20 && (a.flags & 1024) != 0)
+      let active = r
+        .ax()
+        .filter(a => {
+          a.role is ListOption(_, _) &&
+          (a.flags & @host.ax_node_flag_active) != 0U
+        })
       assert_true(active.length() == 1 && active[0].label.contains("C\{i}"))
     }
   }
@@ -855,13 +851,8 @@ test "pointer, AX and keyboard preserve the visible middle of a long clip" {
   }
   assert_eq(r.frame_at(0), 1000L)
   assert_eq(r.notices.length(), 1)
-  let a = r.ax().filter(a => a.role == 20)[0]
-  assert_true(
-    r.driver.push_ax_action_packed(
-      1,
-      (a.id.1.to_uint64() << 32) | a.id.0.to_uint64(),
-    ),
-  )
+  let a = r.ax().filter(a => a.role is ListOption(_, _))[0]
+  assert_true(r.driver.push_ax_action_packed(1, a.packed_id))
   r.go()
   assert_eq(r.frame_at(0), 1000L)
   r.key(@engine.vk_right, mods=@engine.mod_alt)

@@ -204,25 +204,14 @@ test "wheel and keyboard use the current viewport and app selection" {
 
 ///|
 fn active_option(driver : @signal.SceneDriver, label : String) -> Int32 raise {
-  let b = driver.encode_ax_packet_v6(1U).unwrap()
-  let word = (i : Int32) => {
-    b[i].to_int() |
-    (b[i + 1].to_int() << 8) |
-    (b[i + 2].to_int() << 16) |
-    (b[i + 3].to_int() << 24)
-  }
+  let nodes = @host.decode_nbax_v7(driver.encode_ax_packet_v7(1U).unwrap()).unwrap().nodes
   let mut id = None
-  for i in 0..<word(16) {
-    let r = 32 + 72 * i
-    if word(r + 12) == 20 && (word(r + 56) & 1024) != 0 {
+  for n in nodes {
+    if n.role is ListOption(_, true) {
       assert_true(id is None)
-      assert_eq(word(32 + 72 * word(r + 8) + 12), 19)
-      assert_eq(word(r + 36), label.length())
-      for j in 0..<label.length() {
-        let k = word(20) + word(r + 32) + 2 * j
-        assert_eq(b[k].to_int() | (b[k + 1].to_int() << 8), label[j].to_int())
-      }
-      id = Some(word(r))
+      assert_true(nodes[n.parent_idx].role is ListBox)
+      assert_eq(n.label, label)
+      id = Some(n.packed_id.to_int())
     }
   }
   guard id is Some(v) else { fail("missing active list option") }

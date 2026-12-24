@@ -53,6 +53,13 @@ fn Editor::layer(
   draw : (Document, Mapping, @widgets.Palette) -> Array[Mark],
 ) -> Unit {
   let ui = self.ui
+  let starts = sc.memo(() => {
+    let offsets = [0]
+    for l in (self.source)().lanes {
+      offsets.push(offsets.last().unwrap() + l.items.length())
+    }
+    offsets
+  })
   let slots : Map[UInt64, @signal.Signal[Mark?]] = Map([])
   let ids : Map[UInt64, UInt64] = Map([])
   let mut next = 1UL
@@ -168,8 +175,26 @@ fn Editor::layer(
           node,
           Some(
             match s.get() {
-              Some({ option: Some((_, sel, active)), .. }) =>
-                ListOption(sel, active)
+              Some({ option: Some((key, sel, active)), .. }) => {
+                let d = (self.source)()
+                match d.clip(key) {
+                  None => StaticText
+                  Some(c) => {
+                    let row = d.rows[c.track]
+                    let items = d.lanes[row].items
+                    let i = lower(items.length(), i => order(items[i], c) >= 0)
+                    let prefix = starts.get()
+                    OptionItem(
+                      sel,
+                      active,
+                      @signal.AxPosition::new(
+                        prefix[row] + i + 1,
+                        prefix.last().unwrap(),
+                      ).unwrap(),
+                    )
+                  }
+                }
+              }
               _ => StaticText
             },
           ),

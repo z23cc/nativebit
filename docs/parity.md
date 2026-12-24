@@ -123,7 +123,8 @@
 | Gradient、Pattern | 有 | `Ui::gradient`、`Ui::stripes` 给任意方块画线性、径向、锥形渐变或斜线，可移动，见[渐变与图案背景](box-fill.md)和目录第 306 页。渐变文字和渐变边框还没有，位图图案用 `vector` 画布 |
 | Rotation | 部分 | `vector` 画布内可旋转，节点变换仍只有平移和缩放 |
 | Zoom pan、Media viewer | 有 | `Ui::zoom_pan`、`Ui::zoom_controls`、`Ui::media_viewer`，见[图片与画布](images.md#缩放与平移)。原生触控板捏合要等宿主上报 |
-| Timeline、Node graph | P36 | 依赖路径 |
+| Timeline | 有 | [时间线编辑器](timeline.md)，见目录第 305 页。Shift 扩选不能反向收缩，触控板轻微横移可能拦截页面滚动，Windows 读屏尚不能跟随活动片段 |
+| Node graph | P36 | 依赖路径 |
 | Shader | P36 | 各平台着色语言不同，先做预置效果 |
 | Video | 宿主 | 使用系统解码器，经外部表面显示 |
 | Web view | 宿主 | 使用系统网页控件 |

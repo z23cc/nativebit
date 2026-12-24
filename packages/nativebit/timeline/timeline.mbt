@@ -24,7 +24,7 @@ fn Editor::headers(
         let v = self.view.get()
         place(0, v.y(v.row(0) + j), Header - 1, track.get().height - 1)
       })
-      ui.driver.set_ax_role(node, Some(Row)) |> ignore
+      ui.driver.set_ax_role(node, Some(Group)) |> ignore
       sc.effect(() => {
         ui.driver.set_ax_label(node, track_label(track.get(), self.words))
         |> ignore

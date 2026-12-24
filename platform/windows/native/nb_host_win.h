@@ -172,6 +172,9 @@ void nb_win_test_set_force_surface_busy(
     uint32_t surface_id,
     uint32_t surface_gen,
     int32_t busy_mask);
+// Has the `n`th texture or view made for a blur from now on fail, or none for -1. Returns whether
+// the last one asked for did.
+int32_t nb_win_test_fail_blur(int64_t app_handle, int32_t n);
 int32_t nb_win_test_window_set_origin_px(
     int64_t window_handle,
     int32_t origin_x_px,

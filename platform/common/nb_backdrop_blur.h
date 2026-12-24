@@ -36,7 +36,8 @@ typedef struct {
   int32_t along[2]; // the direction of the kernel; 0, 0 is a halving
   int32_t radius;
   int32_t pad;
-  float weights[28]; // weights[i] for the texels i to either side, 0 past the radius
+  float weights[28]; // weights[i] for the texels i to either side, 0 past the radius. A halving has
+                     // the part of the last column and of the last row that covers pixels
 } NbBlurPass;
 
 // What the shader of the panel needs, laid out as { float4 source; float4 tint; float opacity; }.
@@ -69,7 +70,8 @@ static inline int nb_read_backdrop_blur(const NbSidecarEntry *entry, uint32_t vi
   if (step == 0U || step > NB_BLUR_MAX_STEP || (step & (step - 1U)) != 0U || w == 0U || h == 0U ||
       w > viewport_w || h > viewport_h || x > viewport_w - w || y > viewport_h - h ||
       x % step != 0U || y % step != 0U || entry->p[9] != 0U ||
-      !(out->sigma > 0.0f && out->sigma <= NB_BLUR_MAX_SIGMA && out->sigma <= 8.0f * (float)step)) {
+      !(out->sigma > 0.0f && out->sigma <= NB_BLUR_MAX_SIGMA && out->sigma <= 8.0f * (float)step &&
+        (step == 1U || 2.0f * out->sigma >= (float)step))) {
     return 0;
   }
   out->x = (int32_t)x;
@@ -88,16 +90,16 @@ static inline int nb_read_backdrop_blur(const NbSidecarEntry *entry, uint32_t vi
   return 1;
 }
 
-// The same for a validator, which holds a packet to its limits too.
-static inline int nb_check_backdrop_blur(const NbSidecarEntry *entry, uint32_t viewport_w,
-                                         uint32_t viewport_h, NbBlurBudget *budget) {
+// The same for a validator, which holds a packet to its limits too, and to an opaque ground.
+static inline int nb_check_backdrop_blur(const NbSidecarEntry *entry, const NbFrameHeader *frame,
+                                         NbBlurBudget *budget) {
   NbBackdropBlur blur;
-  if (++budget->count > NB_BLUR_MAX_COUNT ||
-      !nb_read_backdrop_blur(entry, viewport_w, viewport_h, &blur)) {
+  if (++budget->count > NB_BLUR_MAX_COUNT || frame->clear_rgba >> 24 != 255U ||
+      !nb_read_backdrop_blur(entry, frame->viewport_w_px, frame->viewport_h_px, &blur)) {
     return 0;
   }
   budget->pixels += (uint64_t)blur.w * (uint64_t)blur.h;
-  return budget->pixels <= 2ULL * viewport_w * viewport_h;
+  return budget->pixels <= 2ULL * frame->viewport_w_px * frame->viewport_h_px;
 }
 
 // Whether the two blur the same pixels the same way.
@@ -106,9 +108,19 @@ static inline int nb_same_blur(const NbBackdropBlur *a, const NbBackdropBlur *b)
          a->y == b->y && a->w == b->w && a->h == b->h;
 }
 
-// The size of a side after `halvings`: the last texel may cover less than the others.
+// The texels of a side after `halvings`: the last one may cover less than the others.
 static inline int32_t nb_blur_texels(int32_t px, uint32_t halvings) {
   return (px + (1 << halvings) - 1) >> halvings;
+}
+
+// Has `pass` read what `done` halvings leave, as the next one does. That one weighs a texel by the
+// pixels it covers, so every texel is the mean of its pixels, also one that is cut off.
+static inline void nb_blur_halving(const NbBackdropBlur *blur, uint32_t done, NbBlurPass *pass) {
+  const float texel = (float)(1 << done);
+  pass->size[0] = nb_blur_texels(blur->w, done);
+  pass->size[1] = nb_blur_texels(blur->h, done);
+  pass->weights[0] = (float)(blur->w - ((pass->size[0] - 1) << done)) / texel;
+  pass->weights[1] = (float)(blur->h - ((pass->size[1] - 1) << done)) / texel;
 }
 
 // The Gaussian over the texels that are left. The averages and the stretch blur a little too, so

@@ -12,24 +12,24 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define NB_BT_W 256
-#define NB_BT_H 192
-#define NB_BT_BYTES (NB_BT_W * NB_BT_H * 4)
+#define NB_BT_MAX_W 256
+#define NB_BT_MAX_H 192
 // Steps of 255 a channel may differ from the sum: the averages, the stretch and ten bits a pass
-// leave that much on the hard edges of the page below. Within a texel of the edge of the source,
-// where a texel repeats and not a pixel, it is more.
+// leave that much on the hard edges of the pages below.
 #define NB_BT_TOLERANCE 3
-#define NB_BT_EDGE_TOLERANCE 8
+
+// The target drawn into. Odd sides end in texels that are cut off.
+static int nb_bt_w = NB_BT_MAX_W, nb_bt_h = NB_BT_MAX_H;
 
 typedef struct {
   NbCmdWire cmds[32];
   NbQuad quads[256];
   NbSidecarEntry entries[16];
-  uint32_t cmd_count, quad_count, entry_count, caps, frame_id;
+  uint32_t cmd_count, quad_count, entry_count, caps, frame_id, clear;
 } NbBlurTest;
 
 typedef struct {
-  uint8_t px[NB_BT_BYTES];
+  uint8_t px[NB_BT_MAX_W * NB_BT_MAX_H * 4];
 } NbBlurShot;
 
 static uint32_t nb_bt_bits(float v) {
@@ -71,11 +71,21 @@ static void nb_bt_quad(NbBlurTest *t, int x, int y, int w, int h, uint32_t rgba)
   nb_bt_add_quad(t, x, y, w, h, rgba);
 }
 
-// Tiles of 16 px in colours that have nothing to do with each other, or in their opposites.
-static void nb_bt_page(NbBlurTest *t, int opposite) {
+enum { NB_BT_TILES, NB_BT_OPPOSITE, NB_BT_RIM, NB_BT_WHITE };
+
+// Tiles of 16 px in colours that have nothing to do with each other, or in their opposites. Or
+// white, with a dark pixel at the left and at the right.
+static void nb_bt_page(NbBlurTest *t, int page) {
   uint32_t seed = 7U, frame_id = t->frame_id;
+  const int opposite = page == NB_BT_OPPOSITE;
   memset(t, 0, sizeof(*t));
   t->frame_id = frame_id;
+  t->clear = 0xFFFFFFFFU;
+  if (page == NB_BT_RIM) {
+    nb_bt_quad(t, 0, 0, 1, nb_bt_h, 0xFF000000U);
+    nb_bt_quad(t, nb_bt_w - 1, 0, 1, nb_bt_h, 0xFF000000U);
+  }
+  if (page >= NB_BT_RIM) return;
   nb_bt_cmd(t, NB_CMD_DRAW_QUAD_RANGE)->w2 = 16U * 12U;
   for (int i = 0; i < 16 * 12; i++) {
     seed = seed * 1664525U + 1013904223U;
@@ -94,8 +104,8 @@ static NbBackdropBlur nb_bt_blur(NbBlurTest *t, int x, int y, int w, int h, floa
   int y0 = y - reach < 0 ? 0 : (y - reach) / step * step;
   int x1 = (x + w + reach + step - 1) / step * step;
   int y1 = (y + h + reach + step - 1) / step * step;
-  if (x1 > NB_BT_W) x1 = NB_BT_W;
-  if (y1 > NB_BT_H) y1 = NB_BT_H;
+  if (x1 > nb_bt_w) x1 = nb_bt_w;
+  if (y1 > nb_bt_h) y1 = nb_bt_h;
   NbSidecarEntry *entry = nb_bt_entry(t, NB_EXT_BACKDROP_BLUR, NB_CAP_BACKDROP_BLUR);
   entry->p[0] = nb_bt_bits(sigma);
   entry->p[1] = (uint32_t)x0;
@@ -108,7 +118,7 @@ static NbBackdropBlur nb_bt_blur(NbBlurTest *t, int x, int y, int w, int h, floa
   entry->p[8] = (uint32_t)(key >> 32);
   nb_bt_quad(t, x, y, w, h, 0xFF0000FFU);
   NbBackdropBlur blur;
-  if (!nb_read_backdrop_blur(entry, NB_BT_W, NB_BT_H, &blur)) {
+  if (!nb_read_backdrop_blur(entry, (uint32_t)nb_bt_w, (uint32_t)nb_bt_h, &blur)) {
     fprintf(stderr, "backdrop blur: the test made a bad entry\n");
     exit(1);
   }
@@ -142,9 +152,9 @@ static int32_t nb_bt_submit(NbBlurTest *t, int64_t target) {
   h.version = NB_FRAME_VERSION;
   h.flags = 1U;
   h.frame_id = ++t->frame_id;
-  h.clear_rgba = 0xFFFFFFFFU;
-  h.viewport_w_px = NB_BT_W;
-  h.viewport_h_px = NB_BT_H;
+  h.clear_rgba = t->clear;
+  h.viewport_w_px = (uint32_t)nb_bt_w;
+  h.viewport_h_px = (uint32_t)nb_bt_h;
   h.scale_factor = 1.0f;
   h.cmd_count = t->cmd_count;
   h.quad_count = t->quad_count;
@@ -168,8 +178,9 @@ static int32_t nb_bt_submit(NbBlurTest *t, int64_t target) {
 }
 
 static int nb_bt_draw(NbBlurTest *t, int64_t target, NbBlurShot *out) {
+  const int32_t bytes = nb_bt_w * nb_bt_h * 4;
   return nb_bt_submit(t, target) == NB_SUBMIT_ACCEPTED &&
-         nb_host_offscreen_read_rgba(target, out->px, NB_BT_BYTES) == NB_BT_BYTES;
+         nb_host_offscreen_read_rgba(target, out->px, bytes) == bytes;
 }
 
 static double nb_bt_linear(double v) {
@@ -181,41 +192,51 @@ static double nb_bt_srgb(double v) {
 }
 
 typedef struct {
-  double px[NB_BT_W * NB_BT_H * 3];
+  double px[NB_BT_MAX_W * NB_BT_MAX_H * 3];
 } NbBlurSum;
 
-// One direction of the Gaussian of `b` over the pixels of its source, whose edges repeat.
-static void nb_bt_sum_along(const double *from, double *to, const NbBackdropBlur *b, int dx, int dy) {
-  double weights[1025]; // four deviations of 128 px to either side
-  const int reach = (int)ceil(4.0 * (double)b->sigma);
-  double total = 0.0;
-  for (int i = -reach; i <= reach; i++) {
-    weights[i + reach] = exp(-(double)(i * i) / (2.0 * (double)b->sigma * (double)b->sigma));
-    total += weights[i + reach];
-  }
-  for (int y = b->y; y < b->y + b->h; y++) {
-    for (int x = b->x; x < b->x + b->w; x++) {
-      double sum[3] = {0.0, 0.0, 0.0};
-      for (int i = -reach; i <= reach; i++) {
-        int px = x + dx * i, py = y + dy * i;
-        px = px < b->x ? b->x : px >= b->x + b->w ? b->x + b->w - 1 : px;
-        py = py < b->y ? b->y : py >= b->y + b->h ? b->y + b->h - 1 : py;
-        for (int c = 0; c < 3; c++) {
-          sum[c] += from[(py * NB_BT_W + px) * 3 + c] * weights[i + reach];
-        }
-      }
-      for (int c = 0; c < 3; c++) to[(y * NB_BT_W + x) * 3 + c] = sum[c] / total;
+// One direction of the Gaussian over `size` pixels from `low`, `next` values apart, for the pixels
+// `at` to `end` of one line. The first and the last texel go on past the source, before the blur and
+// after it: beyond their middle nothing changes, and what lies beyond the source is the mean of the
+// pixels they cover.
+static void nb_bt_sum_along(const double *from, double *to, int next, int low, int size, int step,
+                            double sigma, int at, int end) {
+  const int high = low + size, last = (high - 1) / step * step;
+  const int reach = (int)ceil(4.0 * sigma), first = low + step < high ? low + step : high;
+  double before = 0.0, after = 0.0;
+  for (int i = low; i < first; i++) before += from[i * next] / (first - low);
+  for (int i = last; i < high; i++) after += from[i * next] / (high - last);
+  for (; at < end; at++) {
+    const double middle = fmin(last + step / 2.0, fmax(low + step / 2.0, at + 0.5)) - 0.5;
+    double sum = 0.0, total = 0.0;
+    for (int i = (int)middle - reach; i <= (int)middle + reach + 1; i++) {
+      const double weight = exp(-(i - middle) * (i - middle) / (2.0 * sigma * sigma));
+      sum += (i < low ? before : i >= high ? after : from[i * next]) * weight;
+      total += weight;
     }
+    to[at * next] = sum / total;
   }
 }
 
-static void nb_bt_sum(const NbBlurShot *behind, const NbBackdropBlur *b, NbBlurSum *out) {
-  static double page[NB_BT_W * NB_BT_H * 3], rows[NB_BT_W * NB_BT_H * 3];
-  for (int i = 0; i < NB_BT_W * NB_BT_H; i++) {
+// The Gaussian of `b` over `behind`, for the pixels of the box.
+static void nb_bt_sum(const NbBlurShot *behind, const NbBackdropBlur *b, const int box[4],
+                      NbBlurSum *out) {
+  static double page[NB_BT_MAX_W * NB_BT_MAX_H * 3], rows[NB_BT_MAX_W * NB_BT_MAX_H * 3];
+  const int right = (int)fmin(box[0] + box[2], nb_bt_w), below = (int)fmin(box[1] + box[3], nb_bt_h);
+  for (int i = 0; i < nb_bt_w * nb_bt_h; i++) {
     for (int c = 0; c < 3; c++) page[3 * i + c] = behind->px[4 * i + c] / 255.0;
   }
-  nb_bt_sum_along(page, rows, b, 1, 0);
-  nb_bt_sum_along(rows, out->px, b, 0, 1);
+  for (int c = 0; c < 3; c++) {
+    for (int y = b->y; y < b->y + b->h; y++) {
+      const int line = y * nb_bt_w * 3 + c;
+      nb_bt_sum_along(page + line, rows + line, 3, b->x, b->w, (int)b->step, b->sigma, box[0], right);
+    }
+    for (int x = box[0]; x < right; x++) {
+      const int line = x * 3 + c;
+      nb_bt_sum_along(rows + line, out->px + line, nb_bt_w * 3, b->y, b->h, (int)b->step, b->sigma,
+                      box[1], below);
+    }
+  }
 }
 
 // What pixel (x, y) shows: `sum`, the tint over it, and all of it over `behind` at the opacity of
@@ -225,8 +246,8 @@ static void nb_bt_want(const NbBlurSum *sum, const NbBlurShot *behind, const NbB
   for (int c = 0; c < 3; c++) {
     const double tint = (double)b->tint[3];
     const double color =
-        sum->px[(y * NB_BT_W + x) * 3 + c] * (1.0 - tint) + (double)b->tint[c] * tint;
-    const double under = behind->px[(y * NB_BT_W + x) * 4 + c] / 255.0;
+        sum->px[(y * nb_bt_w + x) * 3 + c] * (1.0 - tint) + (double)b->tint[c] * tint;
+    const double under = behind->px[(y * nb_bt_w + x) * 4 + c] / 255.0;
     out[c] = 255.0 * nb_bt_srgb(nb_bt_linear(color) * (double)b->opacity +
                                 nb_bt_linear(under) * (1.0 - (double)b->opacity));
   }
@@ -236,33 +257,31 @@ static void nb_bt_want(const NbBlurSum *sum, const NbBlurShot *behind, const NbB
 static int nb_bt_compare(const char *name, const NbBlurShot *shot, const NbBlurShot *behind,
                          const NbBackdropBlur *b, int x, int y, int w, int h) {
   static NbBlurSum sum;
-  double most[2] = {0.0, 0.0}, total = 0.0;
-  const int step = (int)b->step;
-  nb_bt_sum(behind, b, &sum);
-  for (int py = 0; py < NB_BT_H; py++) {
-    for (int px = 0; px < NB_BT_W; px++) {
-      const uint8_t *got = &shot->px[(py * NB_BT_W + px) * 4];
+  const int box[4] = {x, y, w, h};
+  double most = 0.0, total = 0.0;
+  nb_bt_sum(behind, b, box, &sum);
+  for (int py = 0; py < nb_bt_h; py++) {
+    for (int px = 0; px < nb_bt_w; px++) {
+      const uint8_t *got = &shot->px[(py * nb_bt_w + px) * 4];
       double want[3];
       if (px >= x && px < x + w && py >= y && py < y + h) {
         nb_bt_want(&sum, behind, b, px, py, want);
-      } else if (memcmp(got, &behind->px[(py * NB_BT_W + px) * 4], 4) != 0) {
+      } else if (memcmp(got, &behind->px[(py * nb_bt_w + px) * 4], 4) != 0) {
         fprintf(stderr, "backdrop blur %s: drew outside the box at (%d,%d)\n", name, px, py);
         return 0;
       } else {
         continue;
       }
-      const int edge = px < b->x + step || py < b->y + step || px >= b->x + b->w - step ||
-                       py >= b->y + b->h - step;
       for (int c = 0; c < 3; c++) {
         const double off = fabs((double)got[c] - want[c]);
         total += off;
-        most[edge] = fmax(most[edge], off);
+        most = fmax(most, off);
       }
     }
   }
-  if (most[0] <= NB_BT_TOLERANCE && most[1] <= NB_BT_EDGE_TOLERANCE) return 1;
-  fprintf(stderr, "backdrop blur %s: off by up to %.2f, %.2f at the edge and %.2f on average\n",
-          name, most[0], most[1], total / (3.0 * w * h));
+  if (most <= NB_BT_TOLERANCE) return 1;
+  fprintf(stderr, "backdrop blur %s: off by up to %.2f and %.2f on average\n", name, most,
+          total / (3.0 * w * h));
   return 0;
 }
 
@@ -274,37 +293,71 @@ static int nb_bt_compare(const char *name, const NbBlurShot *shot, const NbBlurS
     }                                                                           \
   } while (0)
 
-static int check_backdrop_blur_pixels(int64_t app) {
+// Every step the encoder picks, in the middle and at two corners of a target of this size.
+static int nb_bt_check_sigmas(int64_t app, int w, int h) {
+  static const float sigmas[] = {0.4f, 1.5f, 4.0f, 7.0f, 12.0f, 20.0f, 30.0f, 48.0f, 90.0f};
+  static const int boxes[][4] = {{70, 50, 90, 70}, {0, 0, 61, 47}, {181, 121, 75, 71}};
+  static NbBlurTest t;
+  static NbBlurShot page, shot;
+  uint64_t key = 1U;
+  nb_bt_w = w;
+  nb_bt_h = h;
+  const int64_t target = nb_host_offscreen_create(app, w, h);
+  int ok = target != 0;
+  for (int kind = NB_BT_TILES; ok && kind <= NB_BT_WHITE; kind++) {
+    if (kind == NB_BT_OPPOSITE) continue;
+    nb_bt_page(&t, kind);
+    NB_BT_CHECK(nb_bt_draw(&t, target, &page));
+    for (size_t s = 0; s < sizeof(sigmas) / sizeof(sigmas[0]); s++) {
+      for (size_t i = 0; i < 3; i++) {
+        const int *b = boxes[i];
+        char name[64];
+        nb_bt_page(&t, kind);
+        const NbBackdropBlur blur =
+            nb_bt_blur(&t, b[0], b[1], b[2], b[3], sigmas[s], 1.0f, 0U, key++);
+        snprintf(name, sizeof(name), "sigma %.1f step %u box %d page %d of %d", (double)sigmas[s],
+                 blur.step, (int)i, kind, w);
+        NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
+        if (kind == NB_BT_WHITE) {
+          NB_BT_CHECK(memcmp(&shot, &page, (size_t)(w * h * 4)) == 0);
+        } else {
+          NB_BT_CHECK(nb_bt_compare(name, &shot, &page, &blur, b[0], b[1], b[2], b[3]));
+        }
+      }
+    }
+  }
+  nb_host_offscreen_destroy(target);
+  nb_bt_w = NB_BT_MAX_W;
+  nb_bt_h = NB_BT_MAX_H;
+  return ok;
+}
+
+// `fail` has the `n`th thing the renderer makes for a blur from now on fail, or none for -1. It
+// answers whether the last one asked for did.
+static int check_backdrop_blur_pixels(int64_t app, int (*fail)(int n)) {
   static NbBlurTest t;
   static NbBlurShot page, shot, other, under;
   static NbBlurSum sum;
-  const int64_t target = nb_host_offscreen_create(app, NB_BT_W, NB_BT_H);
-  int ok = target != 0;
+  int ok = nb_bt_check_sigmas(app, NB_BT_MAX_W, NB_BT_MAX_H);
+  ok &= nb_bt_check_sigmas(app, NB_BT_MAX_W - 9, NB_BT_MAX_H - 7);
+  const int64_t target = nb_host_offscreen_create(app, NB_BT_MAX_W, NB_BT_MAX_H);
   uint64_t key = 1U;
-  if (!ok) return 0;
+  if (target == 0) return 0;
   nb_bt_page(&t, 0);
   NB_BT_CHECK(nb_bt_draw(&t, target, &page));
 
-  // Every step the encoder picks, in the middle and at two corners of the window.
-  static const float sigmas[] = {0.4f, 1.5f, 4.0f, 7.0f, 12.0f, 20.0f, 30.0f, 48.0f, 90.0f};
-  static const int boxes[][4] = {{70, 50, 90, 70}, {0, 0, 61, 47}, {181, 121, 75, 71}};
-  for (size_t s = 0; s < sizeof(sigmas) / sizeof(sigmas[0]); s++) {
-    for (size_t i = 0; i < 3; i++) {
-      const int *b = boxes[i];
-      char name[64];
-      nb_bt_page(&t, 0);
-      const NbBackdropBlur blur =
-          nb_bt_blur(&t, b[0], b[1], b[2], b[3], sigmas[s], 1.0f, 0U, key++);
-      snprintf(name, sizeof(name), "sigma %.1f step %u box %d", (double)sigmas[s], blur.step,
-               (int)i);
-      NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
-      NB_BT_CHECK(nb_bt_compare(name, &shot, &page, &blur, b[0], b[1], b[2], b[3]));
-    }
-  }
+  // A source smaller than the box ends inside it, and goes on there.
+  nb_bt_page(&t, 0);
+  NbBackdropBlur blur = nb_bt_blur(&t, 70, 50, 90, 70, 5.0f, 1.0f, 0U, key++);
+  const uint32_t inner[4] = {90U, 60U, 30U, 22U};
+  memcpy(&t.entries[0].p[1], inner, sizeof(inner));
+  NB_BT_CHECK(nb_read_backdrop_blur(&t.entries[0], NB_BT_MAX_W, NB_BT_MAX_H, &blur));
+  NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
+  NB_BT_CHECK(nb_bt_compare("of a small source", &shot, &page, &blur, 70, 50, 90, 70));
 
   // The tint lies over the blur, and the opacity takes both back.
   nb_bt_page(&t, 0);
-  NbBackdropBlur blur = nb_bt_blur(&t, 70, 50, 90, 70, 9.0f, 0.5f, 0x80F0E0D0U, key++);
+  blur = nb_bt_blur(&t, 70, 50, 90, 70, 9.0f, 0.5f, 0x80F0E0D0U, key++);
   NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
   NB_BT_CHECK(nb_bt_compare("tint and opacity", &shot, &page, &blur, 70, 50, 90, 70));
 
@@ -319,14 +372,15 @@ static int check_backdrop_blur_pixels(int64_t app) {
     nb_bt_page(&t, 1);
     blur = nb_bt_blur(&t, 70, 50, 90, 70, 9.0f, 1.0f, 0x4000F020U, key + (uint64_t)pass);
     NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
+    const int box[4] = {100, 100, 1, 1};
     double want[2][3];
-    nb_bt_sum(&page, &blur, &sum);
+    nb_bt_sum(&page, &blur, box, &sum);
     nb_bt_want(&sum, &page, &blur, 100, 100, want[0]);
-    nb_bt_sum(&other, &blur, &sum);
+    nb_bt_sum(&other, &blur, box, &sum);
     nb_bt_want(&sum, &other, &blur, 100, 100, want[1]);
     double off[2] = {0.0, 0.0};
     for (int c = 0; c < 3; c++) {
-      const double got = shot.px[(100 * NB_BT_W + 100) * 4 + c];
+      const double got = shot.px[(100 * NB_BT_MAX_W + 100) * 4 + c];
       off[0] = fmax(off[0], fabs(got - want[0][c]));
       off[1] = fmax(off[1], fabs(got - want[1][c]));
     }
@@ -352,6 +406,28 @@ static int check_backdrop_blur_pixels(int64_t app) {
   NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
   NB_BT_CHECK(nb_bt_compare("over a blur", &shot, &under, &blur, 90, 70, 120, 90));
 
+  // Two in one place stay apart when only the upper one changes, and a new step is a new blur.
+  for (int pass = 0; pass < 2; pass++) {
+    nb_bt_page(&t, 0);
+    nb_bt_blur(&t, 64, 48, 90, 70, 2.0f, 1.0f, 0x800000FFU, key);
+    blur = nb_bt_blur(&t, 64, 48, 90, 70, 2.0f, 1.0f, pass ? 0x40000000U : 0U, key + 1U);
+    NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
+  }
+  nb_bt_page(&t, 0);
+  nb_bt_blur(&t, 64, 48, 90, 70, 2.0f, 1.0f, 0x800000FFU, key);
+  NB_BT_CHECK(nb_bt_draw(&t, target, &under));
+  NB_BT_CHECK(nb_bt_compare("in the place of another", &shot, &under, &blur, 64, 48, 90, 70));
+  for (int pass = 0; pass < 2; pass++) {
+    nb_bt_page(&t, 0);
+    blur = nb_bt_blur(&t, 0, 0, 90, 70, 4.0f, 1.0f, 0U, key + 2U);
+    if (pass != 0) blur.step = t.entries[0].p[5] = 2U;
+    t.entries[0].p[5] |= 0xFFFF0000U;
+    NB_BT_CHECK(nb_bt_draw(&t, target, pass != 0 ? &shot : &other));
+  }
+  NB_BT_CHECK(memcmp(&shot, &other, sizeof(shot)) != 0);
+  NB_BT_CHECK(nb_bt_compare("of another step", &shot, &page, &blur, 0, 0, 90, 70));
+  key += 3U;
+
   // Under a rounded clip, what is drawn after the blur is still cut by it. The clip goes on in a
   // render pass of its own where a renderer has to end one for the blur.
   nb_bt_page(&t, 0);
@@ -367,9 +443,9 @@ static int check_backdrop_blur_pixels(int64_t app) {
   nb_bt_quad(&t, 0, 60, 256, 30, 0xFF2040C0U);
   nb_bt_cmd(&t, NB_CMD_POP_CLIP);
   NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
-  for (int i = 0; i < NB_BT_W * NB_BT_H; i++) {
+  for (int i = 0; i < NB_BT_MAX_W * NB_BT_MAX_H; i++) {
     // A pixel on the round edge shows a little of what is under it.
-    const int x = i % NB_BT_W, y = i / NB_BT_W;
+    const int x = i % NB_BT_MAX_W, y = i / NB_BT_MAX_W;
     const double dx = fmax(fmax(70.0 - x - 0.5, x + 0.5 - 110.0), 0.0);
     const double dy = fmax(fmax(70.0 - y - 0.5, y + 0.5 - 90.0), 0.0);
     if (fabs(sqrt(dx * dx + dy * dy) - 30.0) > 1.0 &&
@@ -395,6 +471,39 @@ static int check_backdrop_blur_pixels(int64_t app) {
   nb_bt_blur(&t, 70, 50, 90, 70, 9.0f, 1.0f, 0U, key++);
   t.entries[0].p[5] = 3U;
   NB_BT_CHECK(nb_bt_submit(&t, target) == NB_SUBMIT_UNSUPPORTED_FEATURE);
+
+  // Texels so large that averaging them blurs more than is asked for, and a window that shows
+  // through, which has no ground to blur.
+  nb_bt_page(&t, 0);
+  nb_bt_blur(&t, 0, 0, 90, 70, 1.9f, 1.0f, 0U, key++);
+  t.entries[0].p[5] = 4U;
+  NB_BT_CHECK(nb_bt_submit(&t, target) == NB_SUBMIT_UNSUPPORTED_FEATURE);
+  t.entries[0].p[0] = nb_bt_bits(2.0f);
+  NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
+  t.clear =0xFEFFFFFFU;
+  NB_BT_CHECK(nb_bt_submit(&t, target) == NB_SUBMIT_UNSUPPORTED_FEATURE);
+
+  // Whatever cannot be made for a blur leaves its panel flat, and the frame is taken as it is.
+  // Another size each time, so that nothing of the last one will do.
+  for (int n = 0, failed = 1; failed; n++) {
+    nb_bt_page(&t, 0);
+    nb_bt_quad(&t, 70, 50, 90, 70 + n, 0xFF0000FFU);
+    NB_BT_CHECK(nb_bt_draw(&t, target, &other));
+    for (int pass = 0; pass < 2; pass++) {
+      nb_bt_page(&t, 0);
+      blur = nb_bt_blur(&t, 70, 50, 90, 70 + n, 12.0f, 1.0f, 0U, key + (uint64_t)pass);
+      fail(pass == 0 ? n : -1);
+      NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
+      if (pass == 0) failed = fail(-1);
+      if (pass == 0 && failed) {
+        NB_BT_CHECK(memcmp(&shot, &other, sizeof(shot)) == 0);
+      } else {
+        NB_BT_CHECK(nb_bt_compare("after a failure", &shot, &page, &blur, 70, 50, 90, 70 + n));
+      }
+    }
+    key += 2U;
+    NB_BT_CHECK(n >= 3 || failed);
+  }
   nb_host_offscreen_destroy(target);
   return ok;
 }

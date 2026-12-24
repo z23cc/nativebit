@@ -499,8 +499,12 @@ float4 ps_blur(float4 pos : SV_Position) : SV_Target {
   int2 p = int2(pos.xy);
   float3 sum = float3(0.0, 0.0, 0.0);
   if (blur_along.x == 0 && blur_along.y == 0) {
-    sum = (blur_tap(p * 2) + blur_tap(p * 2 + int2(1, 0)) + blur_tap(p * 2 + int2(0, 1)) +
-           blur_tap(p * 2 + 1)) * 0.25;
+    int2 a = p * 2, b = a + 1, last = blur_size - 1;
+    float2 part = float2(b.x < last.x ? 1.0 : b.x == last.x ? blur_weights[0].x : 0.0,
+                         b.y < last.y ? 1.0 : b.y == last.y ? blur_weights[0].y : 0.0);
+    sum = blur_tap(a) + blur_tap(int2(b.x, a.y)) * part.x +
+          (blur_tap(int2(a.x, b.y)) + blur_tap(b) * part.x) * part.y;
+    sum /= (1.0 + part.x) * (1.0 + part.y);
   } else {
     sum = blur_tap(p) * blur_weights[0].x;
     for (int i = 1; i <= blur_radius; ++i) {
@@ -531,7 +535,8 @@ struct BlurTexture {
 };
 
 // The blur behind one panel. `steps` are a copy of the source, the halvings, the blur along the
-// rows, and that along the columns too, each made from the one before it.
+// rows, and that along the columns too, each made from the one before it. There are none where one
+// of them could not be made.
 struct BackdropBlur {
   NbBackdropBlur blur{};
   std::vector<BlurTexture> steps;
@@ -841,7 +846,7 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
       const bool one = cmd.tag == NB_CMD_DRAW_QUAD_RANGE && cmd.w2 == 1;
       const auto q = one ? record<NbQuad>(packet.quads, cmd.w1) : NbQuad{};
       if (q.w <= 0.0f || q.h <= 0.0f ||
-          nb_check_backdrop_blur(&entry, h.viewport_w_px, h.viewport_h_px, &blur_budget) == 0) {
+          nb_check_backdrop_blur(&entry, &h, &blur_budget) == 0) {
         return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }
       break;
@@ -906,9 +911,8 @@ void clear_color(ID3D11DeviceContext *context, ID3D11RenderTargetView *rtv, uint
 }
 
 bool compile(const char *entry, const char *target, ComPtr<ID3DBlob> &blob,
-             const std::string &more = {}) {
+             std::string_view source = kShaders) {
   ComPtr<ID3DBlob> errors;
-  const std::string source = kShaders + more;
   const HRESULT hr =
       D3DCompile(source.data(), source.size(), "NativeBit D3D11", nullptr, nullptr, entry, target,
                  D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS, 0,
@@ -990,6 +994,7 @@ struct NbWinD3D11State {
   ComPtr<ID3D11PixelShader> backdrop_pixels;
   ComPtr<ID3D11Buffer> blur_uniform; // the last one made, so the others are there when it is
   bool tried_blur = false;
+  int32_t fail_blur = -1; // for tests: how many things are still made for a blur before one fails
   Table instances;
   Table strokes;
   std::unordered_map<uint32_t, SurfaceRing> surfaces;
@@ -1097,20 +1102,21 @@ bool make_blur_pipelines(NbWinD3D11State &d) {
     return d.blur_uniform.Get() != nullptr;
   }
   d.tried_blur = true;
+  const std::string source = std::string(kShaders) + kBlurShaders;
   ComPtr<ID3DBlob> code;
-  if (!compile("vs_blur", "vs_5_0", code, kBlurShaders) ||
+  if (!compile("vs_blur", "vs_5_0", code, source) ||
       FAILED(d.device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
                                           d.blur_vertex.GetAddressOf()))) {
     return false;
   }
   code.Reset();
-  if (!compile("ps_blur", "ps_5_0", code, kBlurShaders) ||
+  if (!compile("ps_blur", "ps_5_0", code, source) ||
       FAILED(d.device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
                                          d.blur_pixels.GetAddressOf()))) {
     return false;
   }
   code.Reset();
-  if (!compile("ps_backdrop", "ps_5_0", code, kBlurShaders) ||
+  if (!compile("ps_backdrop", "ps_5_0", code, source) ||
       FAILED(d.device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
                                          d.backdrop_pixels.GetAddressOf()))) {
     return false;
@@ -1437,8 +1443,9 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
   return true;
 }
 
-HRESULT make_blur_steps(ID3D11Device *device, BackdropBlur &item) {
+void make_blur_steps(NbWinD3D11State &d, BackdropBlur &item) {
   const auto &b = item.blur;
+  const auto fails = [&d] { return d.fail_blur >= 0 && d.fail_blur-- == 0; };
   item.steps.resize(size_t{b.halvings} + 3U);
   for (size_t i = 0; i < item.steps.size(); ++i) {
     auto &step = item.steps[i];
@@ -1447,24 +1454,21 @@ HRESULT make_blur_steps(ID3D11Device *device, BackdropBlur &item) {
     // Two bits more than the window for each colour: what the passes round off would show as steps.
     desc.Format = i == 0 ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_R10G10B10A2_UNORM;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-    HRESULT hr = device->CreateTexture2D(&desc, nullptr, step.texture.GetAddressOf());
-    if (SUCCEEDED(hr)) {
-      hr = device->CreateShaderResourceView(step.texture.Get(), nullptr, step.srv.GetAddressOf());
-    }
-    if (SUCCEEDED(hr)) {
-      hr = device->CreateRenderTargetView(step.texture.Get(), nullptr, step.rtv.GetAddressOf());
-    }
-    if (FAILED(hr)) {
-      return hr;
+    if (fails() || FAILED(d.device->CreateTexture2D(&desc, nullptr, step.texture.GetAddressOf())) ||
+        fails() || FAILED(d.device->CreateShaderResourceView(step.texture.Get(), nullptr,
+                                                             step.srv.GetAddressOf())) ||
+        fails() || FAILED(d.device->CreateRenderTargetView(step.texture.Get(), nullptr,
+                                                           step.rtv.GetAddressOf()))) {
+      item.steps.clear();
+      return;
     }
   }
-  return S_OK;
 }
 
 // Those `known` from the last packet are ready; the others take over the textures of one that is
-// gone, where it has the size. `known` keeps what is left.
-HRESULT plan_blurs(ID3D11Device *device, std::vector<BackdropBlur> &known,
-                   std::vector<BackdropBlur> &blurs) {
+// gone, where it has the size. What is left of `known` goes before anything new is made.
+void plan_blurs(NbWinD3D11State &d, std::vector<BackdropBlur> &known,
+                std::vector<BackdropBlur> &blurs) {
   const auto take = [&known](BackdropBlur &item, bool ready, auto fits) {
     const auto old = std::find_if(known.begin(), known.end(), [&](const BackdropBlur &k) {
       return !k.steps.empty() && fits(k.blur, item.blur);
@@ -1484,14 +1488,13 @@ HRESULT plan_blurs(ID3D11Device *device, std::vector<BackdropBlur> &known,
         return a.w == b.w && a.h == b.h && a.step == b.step;
       });
     }
+  }
+  known.clear();
+  for (auto &item : blurs) {
     if (item.steps.empty()) {
-      const HRESULT hr = make_blur_steps(device, item);
-      if (FAILED(hr)) {
-        return hr;
-      }
+      make_blur_steps(d, item);
     }
   }
-  return S_OK;
 }
 
 // Blurs what `scene` holds by now. Leaves the target, the viewport and the blending its own.
@@ -1510,8 +1513,7 @@ void draw_blur(NbWinD3D11State &d, ID3D11Texture2D *scene, BackdropBlur &item) {
   BlurUniform uniform{};
   for (size_t i = 1; i < item.steps.size(); ++i) {
     const auto from = item.halvings(i - 1), to = item.halvings(i);
-    uniform.pass.size[0] = nb_blur_texels(b.w, from);
-    uniform.pass.size[1] = nb_blur_texels(b.h, from);
+    nb_blur_halving(&b, from, &uniform.pass);
     if (from == to) {
       const bool rows = i + 2 == item.steps.size();
       nb_blur_weights(&b, &uniform.pass);
@@ -1625,8 +1627,11 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
                         !mark_device_result(app, upload(d, d.strokes, frame.strokes)))) {
     return NB_SUBMIT_RETRY;
   }
-  if (!mark_device_result(app, plan_blurs(d.device.Get(), target.blurs, frame.blurs))) {
-    return NB_SUBMIT_RETRY;
+  if (!frame.blurs.empty() || !target.blurs.empty()) {
+    plan_blurs(d, target.blurs, frame.blurs);
+    if (!mark_device_result(app, S_OK)) {
+      return NB_SUBMIT_RETRY;
+    }
   }
   auto *ctx = d.context.Get();
   auto *rtv = target.rtv.Get();
@@ -1682,7 +1687,7 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
       auto *image = batch.view.Get();
       const Pipeline shape = batch.pipeline < PipelineCount ? batch.pipeline : Quad;
       auto *pixels = d.pixels[shape].Get();
-      if (batch.pipeline == Backdrop) {
+      if (batch.pipeline == Backdrop && !frame.blurs[batch.fill].steps.empty()) {
         // `target` and not a backing: a frame that blurs is never retained.
         auto &behind = frame.blurs[batch.fill];
         if (!behind.ready) {
@@ -2473,6 +2478,14 @@ void nb_win_test_set_force_surface_busy(int64_t app_handle, uint32_t id, uint32_
       ring->force_busy = static_cast<uint32_t>(mask) & 7U;
     }
   }
+}
+
+int32_t nb_win_test_fail_blur(int64_t app_handle, int32_t n) {
+  auto *app = app_from(app_handle);
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  const int32_t failed = app->d3d->fail_blur < 0 ? 1 : 0;
+  app->d3d->fail_blur = n;
+  return failed;
 }
 
 bool nb_win_d3d11_window_attach(NbWinWindowContext *win) {

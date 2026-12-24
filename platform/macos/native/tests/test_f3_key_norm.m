@@ -814,6 +814,28 @@ static void test_native_toolbar(void) {
   nb_host_app_destroy(appH);
 }
 
+// A change of the display options wakes every window of an app that asked for the transparency since
+// the last one, and no other app.
+static void test_display_options_wake(void) {
+  int64_t appH = nb_host_app_create();
+  int64_t wins[2] = {nb_host_window_create(appH, NULL, 0, 360, 240),
+                     nb_host_window_create(appH, NULL, 0, 360, 240)};
+  assert(appH != 0 && wins[0] != 0 && wins[1] != 0);
+  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)appH;
+  uint8_t buf[256];
+  for (int pass = 0; pass < 4; pass++) {
+    clear_test_app_queue(app);
+    if (pass == 1 || pass == 3) (void)nb_host_prefers_reduced_transparency();
+    [NSWorkspace.sharedWorkspace.notificationCenter
+        postNotificationName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                      object:nil];
+    assert(drain_test_events(app, buf, (int32_t)sizeof(buf)) == (pass == 1 || pass == 3 ? 64 : 0));
+  }
+  nb_host_window_destroy(wins[0]);
+  nb_host_window_destroy(wins[1]);
+  nb_host_app_destroy(appH);
+}
+
 static void test_metal_view_perform_key_equivalent(void) {
   NbAppContext *app = make_test_app();
   NbWindowContext *ctx = make_test_window_ctx(app);
@@ -2271,6 +2293,7 @@ int main(void) {
     test_file_drop();
     test_native_close_request();
     test_native_toolbar();
+    test_display_options_wake();
     test_first_exposure_represent();
     test_first_exposure_kept_until_presented();
     test_failed_first_window_claims_nothing();

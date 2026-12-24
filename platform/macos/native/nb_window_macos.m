@@ -2769,13 +2769,6 @@ int64_t nb_host_window_create_ex(
     view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
     view.wantsLayer = YES;
     ctx.metalView = view;
-    // Less motion or transparency changes what the app draws, but not the appearance. The event
-    // makes the loop look, also while the settings are in front.
-    [NSWorkspace.sharedWorkspace.notificationCenter
-        addObserver:view
-           selector:@selector(viewDidChangeEffectiveAppearance)
-               name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
-             object:nil];
 
     NbWindowDelegate *del = [[NbWindowDelegate alloc] init];
     del.winCtx = ctx;
@@ -5146,8 +5139,30 @@ int32_t nb_host_prefers_reduced_motion(void) {
   }
 }
 
+// Asked for every frame of a window with a blur, and by nothing else. A change sends such an app one
+// event, which makes its loop look, also while the settings are in front.
 int32_t nb_host_prefers_reduced_transparency(void) {
+  static id observer;
+  static BOOL asked;
   @autoreleasepool {
+    asked = YES;
+    if (observer == nil) {
+      observer = [NSWorkspace.sharedWorkspace.notificationCenter
+          addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                      object:nil
+                       queue:nil
+                  usingBlock:^(NSNotification *note) {
+                    (void)note;
+                    if (!asked) return;
+                    asked = NO;
+                    for (NSWindow *window in NSApp.windows) {
+                      if ([window.delegate isKindOfClass:[NbWindowDelegate class]]) {
+                        [((NbWindowDelegate *)window.delegate)
+                                .winCtx.metalView viewDidChangeEffectiveAppearance];
+                      }
+                    }
+                  }];
+    }
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? 1 : 0;
   }
 }

@@ -5,6 +5,7 @@
 
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
+#import <objc/runtime.h>
 #include <stdio.h>
 #include "platform/common/nb_box_fill.h"
 #include "platform/common/tests/backdrop_blur_pixels.h"
@@ -642,6 +643,52 @@ static void test_metal_damage(int64_t appH) {
   nb_host_offscreen_destroy(targets.reference);
 }
 
+// Metal makes no texture and no view while `g_fail_in` counts down to nothing.
+static int g_fail_in = -1;
+static BOOL g_fail_hit = NO;
+
+typedef id (*NbNewTexture)(id, SEL, id) NS_RETURNS_RETAINED;
+typedef id (*NbNewView)(id, SEL, NSUInteger) NS_RETURNS_RETAINED;
+static NbNewTexture g_new_texture;
+static NbNewView g_new_view;
+
+static BOOL fails_now(void) {
+  BOOL hit = g_fail_in == 0;
+  if (g_fail_in >= 0) g_fail_in--;
+  g_fail_hit |= hit;
+  return hit;
+}
+
+static id NS_RETURNS_RETAINED new_texture(id device, SEL name, id descriptor) {
+  return fails_now() ? nil : g_new_texture(device, name, descriptor);
+}
+
+static id NS_RETURNS_RETAINED new_view(id texture, SEL name, NSUInteger format) {
+  return fails_now() ? nil : g_new_view(texture, name, format);
+}
+
+static int fail_blur_texture(int n) {
+  int hit = g_fail_hit;
+  g_fail_in = n;
+  g_fail_hit = NO;
+  return hit;
+}
+
+static void watch_textures(id<MTLDevice> device) {
+  id<MTLTexture> texture = [device
+      newTextureWithDescriptor:[MTLTextureDescriptor
+                                   texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB
+                                                                width:4
+                                                               height:4
+                                                            mipmapped:NO]];
+  Method make = class_getInstanceMethod(object_getClass(device), @selector(newTextureWithDescriptor:));
+  Method view =
+      class_getInstanceMethod(object_getClass(texture), @selector(newTextureViewWithPixelFormat:));
+  CHECK(texture != nil && make != NULL && view != NULL);
+  g_new_texture = (NbNewTexture)method_setImplementation(make, (IMP)new_texture);
+  g_new_view = (NbNewView)method_setImplementation(view, (IMP)new_view);
+}
+
 int main(void) {
   @autoreleasepool {
     CHECK(nb_host_arc() == 1);
@@ -853,7 +900,8 @@ int main(void) {
     test_run_color_and_gap(appH, target, rgba, rgba_cap);
     test_mono_emoji_color(appH, target, rgba, rgba_cap);
     test_metal_damage(appH);
-    CHECK(check_backdrop_blur_pixels(appH));
+    watch_textures(app.device);
+    CHECK(check_backdrop_blur_pixels(appH, fail_blur_texture));
 
     nb_host_surface_destroy(appH, sref[0], sref[1]);
     nb_host_offscreen_destroy(target);

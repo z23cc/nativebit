@@ -1592,6 +1592,8 @@ void test_recover(int64_t app, int64_t stale, const uint32_t (&ref)[2]) {
   nb_host_surface_destroy(app, fresh[0], fresh[1]);
 }
 
+int64_t blur_app = 0;
+
 } // namespace
 
 int main() {
@@ -1610,7 +1612,8 @@ int main() {
   test_box_fill(target);
   test_fill_jumps(target);
   test_strokes(target);
-  CHECK(check_backdrop_blur_pixels(app));
+  blur_app = app;
+  CHECK(check_backdrop_blur_pixels(app, [](int n) { return nb_win_test_fail_blur(blur_app, n); }));
   test_icon(app, target);
   uint32_t surface[2]{};
   test_surface(app, target, surface);

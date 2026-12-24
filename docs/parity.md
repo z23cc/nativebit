@@ -121,7 +121,7 @@
 | Plot、Charts | 有 | [图表](charts.md)支持组合图形、双轴、键盘、提示和受控图例，见目录第 302 页 |
 | Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF、SVG，按需解码、按预算缓存。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md)。按网址加载要应用自己接下载和缓存 |
 | Canvas | 有 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 按点绘制。支持[文字测量与绘制、描边命中测试](vector.md#画布文字)，文字需要宿主提供轮廓 |
-| SVG、Path | 有 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，见[矢量绘制](vector.md)。SVG 支持样式表、遮罩、图案、标记、混合和常用滤镜，文字用系统字体的轮廓，Web 上要[另外启用](images.md#web-上的-svg-文字)。`Ui::image` 启用后可以直接打开 SVG，见[图片与画布](images.md#svg)和目录第 307 页。`graphics.svg` 跟随主题和布局 |
+| SVG、Path | 有 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，见[矢量绘制](vector.md)。SVG 支持样式表、遮罩、图案、标记、混合和常用滤镜，文字用宿主提供的字体轮廓，Web 上要[另外启用](images.md#web-上的-svg-文字)。`Ui::image` 启用后可以直接打开 SVG，见[图片与画布](images.md#svg)和目录第 307 页。`graphics.svg` 跟随主题和布局 |
 | Gradient、Pattern | 有 | `Ui::gradient`、`Ui::stripes` 给任意方块画线性、径向、锥形渐变或斜线，也能画在文字和边框上，可移动，见[渐变与图案背景](box-fill.md)和目录第 306 页。`Ui::soft_picture` 画多点融色和云雾，`Ui::tiled` 重复位图，自带细颗粒。普通方块没有混合模式和滤镜 |
 | Backdrop blur | 有 | `PaintStyle.backdrop_blur_pt` 模糊面板身后的内容，见[背景模糊](box-fill.md#背景模糊)和目录第 306 页。只模糊本窗口的内容，压在宿主视图上时显示纯色，还没有窗口级的系统材质 |
 | Path stroke | 有 | `Ui::strokes` 由宿主直接画直线、三次曲线、虚线和渐细线，自带命中判断，见[线条](strokes.md)和目录第 302 页。端点是平头或圆头，没有填充路径 |
@@ -173,7 +173,7 @@ moon run --target native apps/catalog_mac
 | 可写派生值 | 有 | [writable_memo](actions.md#派生值与异步加载) 允许手动赋值，来源变化后重新计算 |
 | 关键帧与布局动画 | 部分 | [关键帧](animation.md#关键帧与颜色)支持分段缓动、重复、往返和颜色插值。[布局动画](animation.md#布局动画)支持位置与尺寸过渡、新增淡入。普通节点退出和共享元素待补 |
 | 共享元素动画 | 未排期 | 同一元素不能从一页飞到另一页 |
-| 应用字体 | 未排期 | 不能装入字体文件，也不能开字体特性和可变轴 |
+| 应用字体 | 部分 | macOS 支持[注册 TTF、OTF 和已安装字体](text.md#应用字体)，含多个字重和可变字重。枚举 `FontFamily` 新增 `App(_)`。Windows、Web、字体特性和其他可变轴待补 |
 | 画布文字 | 有 | [`text_cache` 和 `Canvas::text`](vector.md#画布文字) 量字、写字和描边文字，可随画布旋转。彩色表情不支持 |
 | 多语言 | 部分 | [texts](language.md) 从各语言 JSON 生成具名参数和整数复数方法，支持逐键回退与运行时切换。`Ui::with_words` 同步更新命令面板、表单、选择与反馈组件的文字和读屏标签 |
 | 本地数字与日期格式 | 未排期 | 数字、日期和时间的本地写法要应用自己拼 |

@@ -272,6 +272,8 @@ typedef struct {
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbEffect *> *effects;  // nil before the first
 @property(nonatomic, assign) uint32_t lastEffectId;
 @property(nonatomic, strong) NbResourceDomain *mainDomain;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSMutableArray *> *pendingFonts;
+@property(atomic, copy) NSDictionary<NSNumber *, NSArray *> *appFonts;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbWindowContext *> *windows;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbImeSpillPayload *> *imeSpills;
 @property(nonatomic, strong) NSMutableData *dispatchLedger;
@@ -432,6 +434,10 @@ BOOL nb_apple_gpu_submit_begin(NbGpuSubmitGate *gate);
 int32_t nb_apple_write_gpu(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen,
                            uint32_t storage, BOOL (^encode)(id<MTLCommandBuffer>, id<MTLTexture>));
 void nb_apple_gpu_submit_end(NbGpuSubmitGate *gate);
+
+CTFontRef nb_named_font(const uint16_t *, int32_t, double, int32_t, bool);
+int32_t nb_outline_resolved(void *, CTFontRef (*)(void *, const uint16_t *, int32_t, double, int32_t, bool),
+    const uint16_t *, int32_t, const uint16_t *, int32_t, const double *, int32_t, int32_t, double *, int32_t);
 
 // Internal helpers implemented in nb_apple_text_atlas.m
 NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor);

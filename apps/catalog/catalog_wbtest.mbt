@@ -58,6 +58,7 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "backgrounds" => 30601UL
           "effects" => 31101UL
           "system" => 31301UL
+          "fonts" => 31401UL
           "charts" => 3021UL
           "video" => 30901UL
           "media" => 304010UL

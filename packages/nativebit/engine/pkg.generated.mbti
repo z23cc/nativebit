@@ -888,11 +888,13 @@ pub(all) enum FontError {
 
 #derive(Eq)
 pub struct FontFace {
+  installed : String?
   bytes : Bytes
   weight : Int32
   max_weight : Int32
   italic : Bool
 }
+pub fn FontFace::installed(String) -> Self
 pub fn FontFace::new(Bytes, weight? : Int32, max_weight? : Int32, italic? : Bool) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -901,6 +903,7 @@ pub(all) enum FontFamily {
   Mono
   App(FontId)
 }
+pub fn FontFamily::outline_name(Self) -> String
 
 #derive(Eq, @debug.Debug)
 type FontId

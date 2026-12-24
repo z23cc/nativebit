@@ -1,0 +1,17 @@
+import {
+  "z23cc/nativebit/engine",
+}
+
+rule(
+  name: "regular",
+  command: "moon tool embed --binary --name regular -i $input -o $output",
+)
+
+rule(
+  name: "bold",
+  command: "moon tool embed --binary --name bold -i $input -o $output",
+)
+
+dev_build(rule: "regular", input: "Regular.ttf", output: "regular.mbt")
+
+dev_build(rule: "bold", input: "Bold.ttf", output: "bold.mbt")

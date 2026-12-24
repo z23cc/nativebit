@@ -24,11 +24,11 @@ ui.text(
 |---|---|---|
 | `weight` | `Regular`、`Medium`、`Semibold`、`Bold` | `Regular` |
 | `italic` | `Bool` | `false` |
-| `family` | `Ui` 是宿主的界面字体，`Mono` 是等宽字体 | `Ui` |
+| `family` | `Ui` 是宿主的界面字体，`Mono` 是等宽字体，`App(id)` 是[应用字体](#应用字体) | `Ui` |
 | `align` | `Start`、`Center`、`End`，`Start` 固定为左侧 | `Start` |
 | `letter_spacing` | 每个字符簇后的额外间距，单位为逻辑点 | `0` |
 | `line_height` | 字号的倍数。`0` 使用字体自身的行高 | `0` |
-| `max_lines` | 最多显示的视觉行数。`0` 表示不限制 | `0` |
+| `max_lines` | 最多显示的视觉行数。负值按 0，超过 65,535 按 65,535。`0` 表示不限制 | `0` |
 | `ellipsis` | 在最后一个可见行的末尾显示 `…` | `false` |
 
 - `line_height` 按该行实际出现的最大字号计算，文字在行高内垂直居中。
@@ -228,6 +228,24 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 | Web ARIA 镜像 | 同上 | 不提供 |
 
 NBAX v7 只为文本框传递选区，所以辅助技术能读到完整文字，但读不到只读文字的选区。全选和复制的快捷键不受影响。
+
+## 应用字体
+
+macOS 的窗口和快照可以在挂载时或以后注册字体。每次提交同一字体族的全部字重，加载完成前和失败时保留 `Ui`。例如在[目录第 314 页](../apps/catalog/page_fonts.mbt)中，文字片段读取 `family.get()`。
+
+```moonbit
+let family = sc.signal(@engine.FontFamily::Ui)
+ui.driver.register_font([
+  @engine.FontFace::new(regular),
+  @engine.FontFace::new(bold, weight=700),
+], done=result => {
+  if !sc.is_disposed() && result is Ok(f) { family.set(f) }
+})
+```
+
+传单个 `FontFace::installed("Helvetica")` 可使用已安装的字体。用 `italic=true` 标记斜体，`weight=100, max_weight=900` 声明可变字体支持的字重范围。相同斜体设置下的范围不能重叠。优先选择相同斜体设置，其次选最近字重，距离相同时选较轻的。注册值可传给段落或片段，画布和 SVG 用同一宿主的 `family.get().outline_name()`。穷举匹配 `FontFamily` 的代码要加上 `App(_)`。
+
+仅接受 TTF、OTF，每个文件最多 32 MiB，每个应用最多 32 个字面、64 MiB。文件由应用提供，随包分发时附上字体许可。损坏、格式不支持、描述错误、超过上限、宿主或已安装字体不可用分别返回 `InvalidFont`、`UnsupportedFormat`、`InvalidFace`、`FontLimit`、`Unavailable`。同一应用的窗口共享字体，在输入法组字结束后的帧边界一次发布就绪的字体族。重复请求复用原值。字体只在当前应用有效，关闭应用时释放。确定性回放用界面字体的度量。
 
 ## 宿主差异
 

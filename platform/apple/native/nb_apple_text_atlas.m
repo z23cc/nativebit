@@ -21,6 +21,8 @@ NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor) {
     CFStringRef full_name = CTFontCopyFullName(ct_font);
     name = (full_name != NULL) ? (__bridge_transfer NSString *)full_name : @"sys";
   }
+  id instance = CFBridgingRelease(CTFontCopyAttribute(ct_font, CFSTR("NBInstance")));
+  if (instance) name = [name stringByAppendingFormat:@"#%@", instance];
   CTFontSymbolicTraits traits = CTFontGetSymbolicTraits(ct_font);
   // Use exact IEEE-754 float bits for logical pt size and backing scale so cache lookup
   // matches rasterization bit-for-bit with zero quantization drift across cache history.
@@ -916,7 +918,7 @@ enum {
   NB_FACE_WEIGHT = 0x3U,
   NB_FACE_ITALIC = 0x4U,
   NB_FACE_MONO = 0x8U,
-  NB_FACE_MASK = 0xFU,
+  NB_FACE_MASK = 0xFF000FU,
   NB_STYLE_NOWRAP = 0x10U,
   NB_STYLE_ELLIPSIS = 0x20U,
   NB_RUN_COLORED = 0x10U,
@@ -924,7 +926,66 @@ enum {
   NB_RUN_WORDS = 5,
 };
 
-static CTFontRef nb_create_face_font(uint32_t face, CGFloat size_pt) {
+// Face data stays private to this app. A descriptor made from bytes works without
+// installing its PostScript name or looking it up again through the system.
+static CTFontRef nb_app_font(NbAppContext *app, uint32_t slot, double size, int weight, bool italic) {
+  NSArray *faces = app.appFonts[@(slot)];
+  NSDictionary *pick = nil;
+  int best = INT_MAX, picked = 0;
+  for (NSDictionary *item in faces) {
+    int w = MAX([item[@"lo"] intValue], MIN(weight, [item[@"hi"] intValue]));
+    int cost = abs(w - weight) + (italic == [item[@"italic"] boolValue] ? 0 : 2000);
+    if (cost < best || (cost == best && w < picked)) {
+      pick = item;
+      best = cost;
+      picked = w;
+    }
+  }
+  if (!pick) return NULL;
+  if (pick[@"name"]) {
+    NSData *data = pick[@"name"];
+    return nb_named_font(data.bytes, (int32_t)data.length / 2, size, weight, italic);
+  }
+  NSMutableDictionary *attrs = [@{@"NBInstance": [NSString stringWithFormat:@"%u/%d/%d",
+      slot, picked, [pick[@"italic"] intValue]]} mutableCopy];
+  if (![pick[@"lo"] isEqual:pick[@"hi"]]) {
+    attrs[(__bridge NSString *)kCTFontVariationAttribute] = @{@(0x77676874): @(picked)};
+  }
+  CTFontDescriptorRef d = CTFontDescriptorCreateCopyWithAttributes(
+      (__bridge CTFontDescriptorRef)pick[@"descriptor"], (__bridge CFDictionaryRef)attrs);
+  if (!d) return NULL;
+  CTFontRef font = CTFontCreateWithFontDescriptor(d, size, NULL);
+  CFRelease(d);
+  return font;
+}
+
+static CTFontRef nb_resolve_face(void *ctx, const uint16_t *name, int32_t len, double size,
+                                 int32_t weight, bool italic) {
+  if (len > 7 && len <= 10 && name[0] == 'n') {
+    NSString *key = [NSString stringWithCharacters:name length:len];
+    if ([key hasPrefix:@"nb-app-"]) {
+      NSInteger slot = [[key substringFromIndex:7] integerValue];
+      return nb_app_font((__bridge NbAppContext *)ctx, (uint32_t)slot, size, weight, italic);
+    }
+  }
+  return nb_named_font(name, len, size, weight, italic);
+}
+
+int32_t nb_app_outline(int64_t handle, const uint16_t *text, int32_t len,
+    const uint16_t *families, int32_t names, const double *spans, int32_t count,
+    int32_t rtl, double *out, int32_t capacity) {
+  @autoreleasepool {
+    return nb_outline_resolved((void *)(uintptr_t)handle, nb_resolve_face, text, len, families,
+                               names, spans, count, rtl, out, capacity);
+  }
+}
+
+static CTFontRef nb_create_face_font(NbAppContext *app, uint32_t face, CGFloat size_pt) {
+  if (face >> 16) {
+    CTFontRef font = nb_app_font(app, face >> 16, size_pt, 400 + 100 * (face & 3U), (face & 4U) != 0);
+    if (font) return font;
+    face &= 7U;
+  }
   if (face == 0U) {
     return CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size_pt, NULL);
   }
@@ -1055,6 +1116,7 @@ static void nb_make_box(
 }
 
 static void nb_apply_run_fonts(
+    NbAppContext *app,
     NSMutableAttributedString *attr_str,
     float size_pt,
     uint32_t base_face,
@@ -1103,7 +1165,7 @@ static void nb_apply_run_fonts(
     NSNumber *key = @(((uint64_t)face << 32) | nb_float_bits_canonical(run_size));
     id font = fonts[key];
     if (font == nil) {
-      font = (__bridge_transfer id)nb_create_face_font(face, (CGFloat)run_size);
+      font = (__bridge_transfer id)nb_create_face_font(app, face, (CGFloat)run_size);
       if (font == nil) {
         continue;
       }
@@ -1407,7 +1469,7 @@ static uint32_t nb_shape_paragraph_impl(
     BOOL constrained = bounded && (style & NB_STYLE_NOWRAP) == 0U;
     double suggest_w = constrained ? ((max_w_pt > 0.0f) ? (double)max_w_pt : 1.0e-3) : 1.0e7;
 
-    CTFontRef base_font = nb_create_face_font(face, (CGFloat)size_pt);
+    CTFontRef base_font = nb_create_face_font(domain.app, face, (CGFloat)size_pt);
     if (base_font == NULL) {
       return 0;
     }
@@ -1444,7 +1506,7 @@ static uint32_t nb_shape_paragraph_impl(
       if (word_count >= 3 && (style & 64U)) {
         spacedText = str;
       }
-      nb_apply_run_fonts(attr_str, size_pt, face, words, word_count);
+      nb_apply_run_fonts(domain.app, attr_str, size_pt, face, words, word_count);
       CTTypesetterRef ts = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attr_str);
       if (ts == NULL) {
         nb_free_shaped_lines(lines, count);

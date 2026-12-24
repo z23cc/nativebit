@@ -53,6 +53,7 @@ PURE_PACKAGES = (
     f"{SDK}/emoji",
     "apps/workbench_app",
     "apps/catalog",
+    "apps/catalog/fonts",
     "apps/gallery_app",
     "apps/logviewer_app",
     "apps/explorer_app",

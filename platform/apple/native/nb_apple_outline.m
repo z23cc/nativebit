@@ -98,7 +98,7 @@ static CTFontRef nb_family_font(CFStringRef name, double size, int32_t weight, b
   return font;
 }
 
-static CTFontRef nb_named_font(const uint16_t *family, int32_t len, double size, int32_t weight,
+CTFontRef nb_named_font(const uint16_t *family, int32_t len, double size, int32_t weight,
                                bool italic) {
   static const CFStringRef generic[][2] = {
       {CFSTR("serif"), CFSTR("Times")},         {CFSTR("sans-serif"), CFSTR("Helvetica")},
@@ -198,11 +198,12 @@ static void nb_style_span(CFMutableAttributedStringRef line, CFRange range, CTFo
   CFRelease(number);
 }
 
-int32_t nb_host_text_outline(
+int32_t nb_outline_resolved(
+    void *context, CTFontRef (*resolve)(void *, const uint16_t *, int32_t, double, int32_t, bool),
     const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
     const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity) {
   if (len == 0 && families && families_len > 0) {
-    CTFontRef font = nb_named_font(families, families_len, 16.0, 400, false);
+    CTFontRef font = resolve(context, families, families_len, 16.0, 400, false);
     if (font) {
       CFRelease(font);
     }
@@ -232,7 +233,7 @@ int32_t nb_host_text_outline(
     int32_t weight = (int32_t)spans[i + 3];
     bool italic = (flags & NB_OUTLINE_ITALIC) != 0;
     CTFontRef font =
-        nb_named_font(families + names_start, names_end - names_start, size, weight, italic);
+        resolve(context, families + names_start, names_end - names_start, size, weight, italic);
     found = font != NULL;
     if (found) {
       nb_put_metrics(&n, font, size);
@@ -259,4 +260,17 @@ int32_t nb_host_text_outline(
   CFRelease(styled);
   CFRelease(string);
   return line ? n.count : 0;
+}
+
+static CTFontRef nb_system_font(void *context, const uint16_t *name, int32_t len, double size,
+                               int32_t weight, bool italic) {
+  (void)context;
+  return nb_named_font(name, len, size, weight, italic);
+}
+
+int32_t nb_host_text_outline(
+    const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
+    const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity) {
+  return nb_outline_resolved(NULL, nb_system_font, text, len, families, families_len, spans,
+                             spans_len, rtl, out, capacity);
 }

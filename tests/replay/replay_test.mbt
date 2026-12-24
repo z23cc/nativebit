@@ -322,3 +322,28 @@ test "the replay window records IME model, geometry and discards" {
   assert_eq(replay.discard_ime_count(), 1)
   assert_eq(replay.last_ime_session(), 0U)
 }
+
+///|
+test "app fonts in replay publish together before layout without consulting machine fonts" {
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let (replay, app) = min_replay(shaper)
+  let driver = app.host().driver()
+  let fonts = @signal.FontHost::new(@engine.FontBook::deterministic(shaper))
+  driver.set_surface_host(
+    Some(@signal.SurfaceHost::new(@engine.MockPixelPort::new(), fonts~)),
+  )
+  defer driver.set_surface_host(None)
+  let before = shaper.current_font_epoch()
+  let seen = []
+  for name in ["Demo A", "Demo B"] {
+    driver.register_font([@engine.FontFace::installed(name)], done=r => {
+      if r is Ok(f) {
+        seen.push(f.outline_name())
+      }
+    })
+  }
+  assert_true(seen.is_empty())
+  @signal_replay.replay_script(replay, "frame 1000 accepted") |> ignore
+  assert_eq(seen, ["nb-app-1", "nb-app-2"])
+  assert_eq(driver.scene().font_epoch(), before + 1U)
+}

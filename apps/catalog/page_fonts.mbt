@@ -1,0 +1,101 @@
+///|
+fn fonts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let ui = d.ui
+  let family = sc.signal(@engine.FontFamily::Ui)
+  let compare = sc.signal(false)
+  let sample = () => {
+    if compare.get() {
+      @engine.FontFamily::Ui
+    } else {
+      family.get()
+    }
+  }
+  let state = sc.signal("Loading → Ui")
+  ui.driver.register_font(@fonts.lilex(), done=result => {
+    if !sc.is_disposed() {
+      match result {
+        Ok(f) => {
+          family.set(f)
+          state.set("Lilex · 2 faces ready")
+        }
+        Err(_) => state.set("Unavailable → Ui")
+      }
+    }
+  })
+  d.section(
+    sc,
+    page,
+    "Lilex",
+    "A monospaced family bundled with the catalog.",
+    body => {
+      d.note(sc, body, () => state.get())
+      ui.checkbox(
+        sc,
+        body,
+        31403UL,
+        "Compare with the interface font",
+        () => compare.get(),
+        () => compare.set(!compare.peek()),
+      )
+      |> ignore
+      for i, weight in ([Regular, Bold] : Array[@engine.FontWeight]) {
+        d.note(sc, body, () => {
+          if i == 0 {
+            "Regular · 400"
+          } else {
+            "Bold · 700"
+          }
+        })
+        ui.rich_text(
+          sc,
+          body,
+          () => {
+            [
+              @widgets.RichRun::new(
+                "Aa Bb 0123 {} =>",
+                family=sample(),
+                weight~,
+              ),
+            ]
+          },
+          size=24,
+          color=p => p.text_primary,
+          key=31401UL + i.to_uint64(),
+        )
+        |> ignore
+      }
+    },
+  )
+  d.section(sc, page, "Mixed scripts", "The system supplies missing glyphs.", body => {
+    ui.rich_text(
+      sc,
+      body,
+      () => [@widgets.RichRun::new("Hello, 世界 🌏", family=sample())],
+      size=23,
+      color=p => p.text_primary,
+    )
+    |> ignore
+  })
+  d.section(
+    sc,
+    page,
+    "Failed → Ui",
+    "A damaged file leaves the interface font in place.",
+    body => {
+      let fallback = sc.signal(@engine.FontFamily::Ui)
+      ui.driver.register_font([@engine.FontFace::new(b"bad")], done=result => {
+        if !sc.is_disposed() && result is Ok(f) {
+          fallback.set(f)
+        }
+      })
+      ui.rich_text(
+        sc,
+        body,
+        () => [@widgets.RichRun::new("Aa Bb 0123 {} =>", family=fallback.get())],
+        size=24,
+        color=p => p.text_primary,
+      )
+      |> ignore
+    },
+  )
+}

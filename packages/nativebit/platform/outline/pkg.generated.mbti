@@ -2,6 +2,8 @@
 package "z23cc/nativebit/platform/outline"
 
 // Values
+pub fn read_outlines((FixedArray[Double], Int32) -> Int32) -> FixedArray[Double]
+
 pub fn system_outlines(String, String, FixedArray[Double], Bool) -> FixedArray[Double]
 
 // Errors

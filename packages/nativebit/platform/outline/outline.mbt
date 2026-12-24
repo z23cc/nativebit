@@ -22,11 +22,20 @@ pub fn system_outlines(
   rtl : Bool,
 ) -> FixedArray[Double] {
   let (len, names, numbers) = (text.length(), families.length(), spans.length())
-  for size = 4096 {
-    let out = FixedArray::make(size, 0.0)
-    let need = nb_host_text_outline(
+  read_outlines((out, size) => {
+    nb_host_text_outline(
       text, len, families, names, spans, numbers, rtl, out, size,
     )
+  })
+}
+
+///|
+pub fn read_outlines(
+  fill : (FixedArray[Double], Int32) -> Int32,
+) -> FixedArray[Double] {
+  for size = 4096 {
+    let out = FixedArray::make(size, 0.0)
+    let need = fill(out, size)
     if need <= size {
       break if need > 0 { out } else { [] }
     }

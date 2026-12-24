@@ -12,6 +12,7 @@ pub(all) enum FontError {
 /// One TTF or OTF face. Set max_weight above weight for a variable weight range.
 #derive(Eq)
 pub struct FontFace {
+  installed : String?
   bytes : Bytes
   weight : Int32
   max_weight : Int32
@@ -25,7 +26,28 @@ pub fn FontFace::new(
   max_weight? : Int32,
   italic~ : Bool = false,
 ) -> FontFace {
-  { bytes, weight, max_weight: max_weight.unwrap_or(weight), italic, }
+  {
+    bytes,
+    installed: None,
+    weight,
+    max_weight: max_weight.unwrap_or(weight),
+    italic,
+  }
+}
+
+///|
+pub fn FontFace::installed(name : String) -> FontFace {
+  { ..FontFace::new(b""), installed: Some(name), }
+}
+
+///|
+/// Family spelling for the same application's canvas and SVG outline provider.
+pub fn FontFamily::outline_name(self : FontFamily) -> String {
+  match self {
+    Ui => "system-ui"
+    Mono => "monospace"
+    App(id) => "nb-app-" + id.slot.to_string()
+  }
 }
 
 ///|
@@ -135,7 +157,14 @@ pub fn FontBook::register(
     if f.bytes.length() > 33554432 || f.bytes.length() > 67108864 - size {
       return done(Err(FontLimit))
     }
-    if check_font(f.bytes) is Some(e) {
+    if f.installed is Some(name) {
+      if faces.length() != 1 ||
+        name.is_empty() ||
+        name.length() > 255 ||
+        name.has_prefix("nb-app-") {
+        return done(Err(InvalidFace))
+      }
+    } else if check_font(f.bytes) is Some(e) {
       return done(Err(e))
     }
     size += f.bytes.length()

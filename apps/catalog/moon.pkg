@@ -9,6 +9,7 @@ import {
   "z23cc/nativebit/effect",
   "z23cc/nativebit/emoji",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit_apps/catalog/fonts",
   "z23cc/nativebit/graphics",
   "z23cc/nativebit/markdown",
   // `math` is the standard library here.

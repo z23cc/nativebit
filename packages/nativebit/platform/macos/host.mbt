@@ -95,6 +95,7 @@ fn nb_live_resize_trampoline(app_handle : Int64) -> Unit {
 ///|
 /// Opaque handle to a macOS host `AppContext` (zero global singleton).
 struct AppContext {
+  mut fonts : @signal.FontHost?
   mut handle : Int64
   mut poll_buf : FixedArray[Byte]
   mut resize_poll_buf : FixedArray[Byte]
@@ -121,6 +122,7 @@ pub fn AppContext::new() -> AppContext raise HostError {
   guard handle != 0L else { raise AppInitFailed }
   {
     handle,
+    fonts: None,
     poll_buf: FixedArray::make(65536, b'\x00'),
     resize_poll_buf: FixedArray::make(4096, b'\x00'),
     dispatch_buf: FixedArray::make(128 * 3, 0UL),
@@ -225,6 +227,7 @@ pub fn AppContext::destroy(self : AppContext) -> Unit {
     active_live_resize_hooks.remove(self.handle)
     nb_host_clear_live_resize_callback(self.handle)
     self.view_focus = None
+    self.fonts = None
     nb_host_app_destroy(self.handle)
     self.handle = 0L
   }

@@ -83,7 +83,7 @@ fn CopyPage::flush(
 ///|
 fn CopyPage::click(self : CopyPage) -> Unit {
   self.entry.push_pointer(50.0, 10.0, 0, 0, 0, 1)
-  self.entry.push_pointer(50.0, 10.0, 2, 0, 0, 2)
+  self.entry.push_pointer(50.0, 10.0, 2, 0, 0, 1)
 }
 
 ///|
@@ -100,7 +100,7 @@ test "Signal entry starts copy before pointer up returns and delivers each verdi
   let page = copy_page(mounted_entry())
   page.entry.push_pointer(50.0, 10.0, 0, 0, 0, 1)
   assert_true(page.calls.is_empty())
-  page.entry.push_pointer(50.0, 10.0, 2, 0, 0, 2)
+  page.entry.push_pointer(50.0, 10.0, 2, 0, 0, 1)
   assert_eq(page.calls.length(), 1)
   let first = page.calls[0]
   assert_eq(first.text, "copy me")

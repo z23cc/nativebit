@@ -17,6 +17,7 @@ test "paint the labels and private fonts catalogs on WARP" {
       Some(
         @signal.SurfaceHost::new(
           @win.WinSurfacePort::new(ctx),
+          caps=ctx.caps(),
           fonts=ctx.fonts(),
         ),
       ),
@@ -26,9 +27,14 @@ test "paint the labels and private fonts catalogs on WARP" {
     defer host.close() |> ignore
     host.dispatch_pending() |> ignore
     defer host.driver().scene().release_all_shapes(shaper)
+    // A page may turn or animate a control, which only the extended entry draws.
     let flush = () => {
-      host.flush(shaper, viewport_w=390, viewport_h=1100, submit=packet => {
-        target.submit_packet(packet)
+      host.flush_ext(shaper, viewport_w=390, viewport_h=1100, submit=packet => {
+        match driver.staged_ext_packet() {
+          Some({ sidecar: Some(sidecar), base, .. }) =>
+            target.submit_packet_ext(base, sidecar)
+          _ => target.submit_packet(packet)
+        }
       })
     }
     assert_true(flush() is Frame(Staged(_), Some(Accepted)))

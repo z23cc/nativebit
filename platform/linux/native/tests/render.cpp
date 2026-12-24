@@ -1,3 +1,4 @@
+#include "../../../common/tests/line_end_blanks.h"
 #include <algorithm>
 #include <chrono>
 #include "../nb_linux.h"
@@ -180,9 +181,38 @@ static void textures(int64_t app) {
   nb_host_offscreen_destroy(target);
 }
 
+static void layout(int64_t app) {
+  uint32_t meta[4]{};
+  float bounds[2], spans[8];
+  uint16_t text[] = {'a','b',0x05d0,0x05d1,'c','\n',0xd83d,0xde00};
+  auto id = nb_host_shape_paragraph(app, text, 8, 20, -1, meta, bounds);
+  assert(id && meta[2] == 2 && meta[1] == nb_host_app_font_epoch(app));
+  assert(nb_host_shape_line_spans(app, id, 0, 1, 3, spans, 4) == 2);
+  assert(spans[1] < spans[2] && nb_host_shape_line_spans(app, id, 0, 1, 3, nullptr, 0) == 2);
+  float x = 0;
+  int hit = -1;
+  assert(nb_host_shape_caret_x(app, id, 1, 8, &x) && x > 0);
+  assert(nb_host_shape_utf16_for_x(app, id, 1, x*.75f, &hit) && hit == 8);
+  assert(nb_host_shape_glyph_utf16_for_x(app, id, 1, x*.75f, &hit) && hit == 6);
+  nb_host_release_shape_epoch(app, id, meta[1]+1);
+  assert(nb_host_app_shape_count(app) == 1);
+  nb_host_release_shape(app, id);
+  assert(nb_host_shape_line_spans(app, id, 0, 1, 3, nullptr, 0) == -1);
+  uint32_t style[] = {32, 1};
+  id = nb_host_shape_styled(app, text, 8, 20, 45, style, 2, 0, meta, bounds);
+  int lines[3];
+  float metrics[9];
+  assert(nb_host_shape_read_lines(app, id, lines, metrics, 1) == 1);
+  assert(lines[2] == NB_LINE_DOTTED && lines[1] < 5);
+  nb_host_app_bump_font_epoch(app);
+  assert(!nb_host_app_shape_count(app));
+}
+
 int main() {
   int64_t app = nb_host_app_create();
   assert(app);
+  assert(check_line_end_blanks(app));
+  layout(app);
   std::printf("%s · %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
   assert(nb_host_app_caps(app) == (NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW | NB_CAP_BOX_FILL |
                                    NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE |

@@ -1,3 +1,5 @@
+#include <pango/pangocairo.h>
+#include <string>
 #include "nb_linux.h"
 #include "../../common/nb_pixels.h"
 #include <unordered_map>
@@ -133,8 +135,11 @@ struct Device : Textures {
   }
 };
 
+#include "nb_layout.h"
+
 struct App {
   Device device;
+  Book book;
 };
 
 struct Buffer {
@@ -429,6 +434,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 }
 
 #include "nb_surfaces.inc"
+#include "nb_text.inc"
 
 #ifdef NB_LINUX_TEST
 void nb_test_lose_device(int64_t app) { reinterpret_cast<App *>(app)->device.lost = true; }

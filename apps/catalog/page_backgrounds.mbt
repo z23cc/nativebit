@@ -53,6 +53,35 @@ fn Demo::swatches(
 }
 
 ///|
+/// A box with a soft picture in it, `over` on top and its name below.
+fn Demo::soft_swatch(
+  self : Demo,
+  sc : @signal.Scope,
+  row : @signal.NodeHandle,
+  name : String,
+  picture : (@widgets.Palette) -> @widgets.SoftPicture,
+  loop_ms~ : UInt64 = 0UL,
+  key~ : UInt64 = 0UL,
+  over~ : (@signal.NodeHandle) -> Unit = _ => (),
+) -> Unit {
+  let ui = self.ui
+  let cell = ui.surface(sc, row, layout={
+    ..@engine.LayoutStyle::default().with_w(Pt(228.0)),
+    direction: Column,
+    gap: 6.0,
+    flex_shrink: 0.0,
+  })
+  over(
+    ui.soft_picture(sc, cell, picture, loop_ms~, radius=12.0, key~, layout={
+      ..@engine.LayoutStyle::default().with_h(Pt(128.0)),
+      direction: Column,
+      flex_shrink: 0.0,
+    }),
+  )
+  self.note(sc, cell, () => name)
+}
+
+///|
 fn backgrounds_page(
   d : Demo,
   sc : @signal.Scope,
@@ -307,6 +336,62 @@ fn backgrounds_page(
         step=0.01,
       )
       |> ignore
+    },
+  )
+  d.section(
+    sc,
+    page,
+    "Soft pictures and grain",
+    "Colors that run into each other, or clouds. Grain breaks up the bands.",
+    body => {
+      let mesh = (p : @widgets.Palette) => {
+        @widgets.SoftPicture::Mesh([
+          { x: 0.1, y: 0.1, color: p.accent, },
+          { x: 0.9, y: 0.0, color: p.info, },
+          { x: 0.6, y: 0.6, color: p.bg_surface, },
+          { x: 0.0, y: 1.0, color: p.success, },
+          { x: 1.0, y: 0.9, color: p.accent, },
+        ])
+      }
+      let clouds = (p : @widgets.Palette) => {
+        @widgets.SoftPicture::Noise(
+          [p.bg_surface, p.accent, p.bg_hover, p.info],
+          scale=2.0,
+          seed=4U,
+        )
+      }
+      let row = d.swatches(sc, body)
+      d.soft_swatch(sc, row, "Five colors", mesh, key=30631UL)
+      d.soft_swatch(
+        sc,
+        row,
+        "The same, one turn in 20 s",
+        mesh,
+        loop_ms=20000UL,
+      )
+      d.soft_swatch(sc, row, "Clouds", clouds)
+      d.soft_swatch(
+        sc,
+        row,
+        "Clouds, one turn in 24 s",
+        clouds,
+        loop_ms=24000UL,
+      )
+      let dusk = (_ : @widgets.Palette) => {
+        @widgets.SoftPicture::Mesh([
+          { x: 0.0, y: 0.0, color: @nb.Color::rgb(24, 26, 38), },
+          { x: 1.0, y: 1.0, color: @nb.Color::rgb(52, 48, 78), },
+        ])
+      }
+      let film = @widgets.grain()
+      d.soft_swatch(sc, row, "Two dark colors", dusk)
+      d.soft_swatch(sc, row, "With grain", dusk, over=box => {
+        ui.tiled(sc, box, _ => film, radius=12.0, layout={
+          ..@engine.LayoutStyle::default(),
+          flex_grow: 1.0,
+        })
+        |> ignore
+      })
     },
   )
 }

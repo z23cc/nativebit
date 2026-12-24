@@ -136,3 +136,29 @@ test "multi-lane moves respect stationary clips and share a delta" {
   assert_eq(m.zoom(d, 4, 1.25).frame(4), m.frame(4))
   assert_true(d.box(5L, 7L, 0, 1, []) == [1UL, 2UL])
 }
+
+///|
+test "structural edits undo and guard the ripple suffix" {
+  let d = Document::new([Track::new(1UL, "V")], [
+    Clip::new(1UL, 1UL, "a", 0L, 10L),
+    Clip::new(2UL, 1UL, "b", 14L, 12L),
+  ])
+  let split = d.edit(Split(1UL, 5L), new_key=3UL)
+  let next = d.apply(split)
+  assert_eq(next.clip(3UL).unwrap().source_in, 5L)
+  assert_true(next.apply(split.inverse()).clips() == d.clips())
+  let cut = next.edit(Remove([1UL, 3UL]), ripple=true)
+  let rest = next.apply(cut)
+  assert_eq(rest.clip(2UL).unwrap().start, 4L)
+  assert_true(rest.apply(cut.inverse()).clips() == next.clips())
+  let extra = next.apply(next.edit(Insert([Clip::new(4UL, 1UL, "c", 50L, 2L)])))
+  assert_true(
+    try {
+      ignore(extra.apply(cut))
+      false
+    } catch {
+      Stale(_) => true
+      _ => false
+    },
+  )
+}

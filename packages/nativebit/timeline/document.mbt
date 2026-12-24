@@ -306,7 +306,17 @@ pub(all) struct Change {
 }
 
 ///|
+priv struct Guard {
+  anchor : Clip
+  count : Int32
+}
+
+///|
 struct Edit {
+  added : Array[Clip]
+  removed : Array[Clip]
+  guards : Array[Guard]
+  reverse : Array[Guard]
   changes : Array[Change]
 }
 
@@ -318,6 +328,10 @@ pub fn Edit::changes(self : Edit) -> Array[Change] {
 ///|
 pub fn Edit::inverse(self : Edit) -> Edit {
   {
+    added: self.removed,
+    removed: self.added,
+    guards: self.reverse,
+    reverse: self.guards,
     changes: self.changes.map(c => {
       key: c.key,
       before: c.after,
@@ -331,6 +345,43 @@ pub fn Document::apply(self : Document, edit : Edit) -> Document raise Problem {
   let lanes = self.lanes.copy()
   let mut index = self.index
   let groups : Map[Int32, Array[Clip]] = Map([])
+  for g in edit.guards {
+    guard self.rows.get(g.anchor.track) is Some(r) else {
+      raise Stale(g.anchor.key)
+    }
+    let items = self.lanes[r].items
+    if items.length() -
+      lower(items.length(), i => order(items[i], g.anchor) >= 0) !=
+      g.count {
+      raise Stale(g.anchor.key)
+    }
+  }
+  for c in edit.removed {
+    if index.get(c.key) != Some(c) {
+      raise Stale(c.key)
+    }
+    let row = self.rows[c.track]
+    if c.locked || lanes[row].track.locked {
+      raise Locked(c.key)
+    }
+    groups[row] = []
+    index = index.remove(c.key)
+  }
+  for c in edit.added {
+    if index.get(c.key) is Some(_) {
+      raise Duplicate(c.key)
+    }
+    guard self.rows.get(c.track) is Some(row) else { raise Missing(c.track) }
+    if lanes[row].track.locked || c.locked {
+      raise Locked(c.key)
+    }
+    c.check(self.minimum)
+    if !groups.contains(row) {
+      groups[row] = []
+    }
+    groups[row].push(c)
+    index = index.insert(c.key, c)
+  }
   for change in edit.changes {
     let c = change.after
     if self.clip(c.key) != Some(change.before) {

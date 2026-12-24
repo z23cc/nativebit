@@ -8,12 +8,29 @@ pub(all) enum Action {
 
 ///|
 priv struct Plan {
+  batch : (Group, Int32, Int64)?
   changes : Array[Change]
   suffix : (Lane, Int32, Int64)?
 }
 
 ///|
 fn Plan::finish(self : Plan) -> Edit {
+  if self.batch is Some((g, by, delta)) {
+    let d = g.source
+    let changes = g.keys.map(key => {
+      let before = d.clip(key).unwrap()
+      {
+        key,
+        before,
+        after: {
+          ..before,
+          start: before.start + delta,
+          track: d.lanes[d.rows[before.track] + by].track.key,
+        },
+      }
+    })
+    return { changes, added: [], removed: [], guards: [], reverse: [], }
+  }
   let changes = self.changes.copy()
   if self.suffix is Some((l, i, d)) {
     for j in i..<l.items.length() {
@@ -25,7 +42,21 @@ fn Plan::finish(self : Plan) -> Edit {
       })
     }
   }
-  { changes, }
+  let guards = if self.suffix is Some(_) {
+    [{ anchor: changes[0].before, count: changes.length(), }]
+  } else {
+    []
+  }
+  {
+    changes,
+    added: [],
+    removed: [],
+    guards,
+    reverse: guards.map(g => {
+      ..g,
+      count: changes.filter(c => order(c.after, g.anchor) >= 0).length(),
+    }),
+  }
 }
 
 ///|
@@ -106,8 +137,8 @@ fn Document::preview(
           l.latest(i, l.items.length()) + shift > Limit {
           raise Bounds(k)
         }
-        return { changes, suffix: Some((l, i, shift)), }
       }
+      return { batch: None, changes, suffix: Some((l, i, shift)), }
     }
   }
   let groups : Map[UInt64, Array[Clip]] = Map([])
@@ -137,5 +168,111 @@ fn Document::preview(
       }
     }
   }
-  { changes, suffix: None, }
+  { batch: None, changes, suffix: None, }
+}
+
+///|
+pub(all) enum Command {
+  Split(UInt64, Int64)
+  Remove(Array[UInt64])
+  Insert(Array[Clip])
+}
+
+///|
+pub fn Edit::inserted(self : Edit) -> Array[Clip] {
+  self.added.copy()
+}
+
+///|
+pub fn Edit::deleted(self : Edit) -> Array[Clip] {
+  self.removed.copy()
+}
+
+///|
+pub fn Document::edit(
+  self : Document,
+  cmd : Command,
+  new_key? : UInt64,
+  ripple~ : Bool = false,
+) -> Edit raise Problem {
+  let changes = []
+  let added = []
+  let removed = []
+  let guards = []
+  let reverse = []
+  match cmd {
+    Split(k, at) => {
+      guard self.clip(k) is Some(c) else { raise Missing(k) }
+      guard new_key is Some(key) else { raise InvalidGesture }
+      if c.locked {
+        raise Locked(k)
+      }
+      if at <= c.start || at >= c.end() {
+        raise Bounds(k)
+      }
+      let length = at - c.start
+      changes.push({ key: k, before: c, after: { ..c, length, }, })
+      added.push({
+        ..c,
+        key,
+        start: at,
+        length: c.length - length,
+        source_in: c.source_in + length,
+      })
+    }
+    Insert(cs) => added.append(cs)
+    Remove(keys) => {
+      let selected = Map([])
+      let rows = Map([])
+      for k in keys {
+        guard self.clip(k) is Some(c) else { raise Missing(k) }
+        if selected.contains(k) {
+          raise Duplicate(k)
+        }
+        selected[k] = true
+        removed.push(c)
+        rows[c.track] = true
+      }
+      if ripple {
+        for track, _ in rows {
+          let items = self.lanes[self.rows[track]].items
+          let mut shift = 0L
+
+          let mut anchor = None
+          for i, c in items {
+            if selected.contains(c.key) {
+              if shift == 0L {
+                guards.push({ anchor: c, count: items.length() - i, })
+                anchor = Some(c)
+              }
+              if c.length > Limit - shift {
+                raise Bounds(c.key)
+              }
+              shift += c.length
+            } else if shift > 0L {
+              if c.locked {
+                raise Locked(c.key)
+              }
+              changes.push({
+                key: c.key,
+                before: c,
+                after: { ..c, start: c.start - shift, },
+              })
+            }
+          }
+          if anchor is Some(a) {
+            reverse.push({
+              anchor: a,
+              count: changes
+              .filter(v => v.after.track == track && order(v.after, a) >= 0)
+              .length(),
+            })
+          }
+        }
+      }
+    }
+  }
+  let edit = { changes, added, removed, guards, reverse, }
+  ignore(self.apply(edit))
+  edit
 }

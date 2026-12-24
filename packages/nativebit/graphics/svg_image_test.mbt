@@ -396,7 +396,7 @@ test "a picture inside of an SVG is decoded once for all sizes, and has its own 
     w.images.fail_with(Some(OutOfMemory))
   }
   assert_eq(w.images.decode_count(), 1)
-  // What is kept for the next size counts, and goes with the last node.
+  // What is kept for the next size counts, and goes with the file.
   let cache = w.ui.driver.image_cache()
   assert_true(cache.used_bytes() > 2048L * 205L * 4L)
   // One that never had its picture says so, and does not try again in every frame.
@@ -404,8 +404,46 @@ test "a picture inside of an SVG is decoded once for all sizes, and has its own 
   ignore(w.settle())
   assert_eq(status(), Failed(OutOfMemory))
   node.scope().dispose()
+  cache.remove("a")
   ignore(w.settle())
   assert_true(cache.used_bytes() < 100_000L)
+}
+
+///|
+test "an SVG is read once for all its sizes, and refused once" {
+  let w = svg_window()
+  let size = w.root.scope().signal(40.0F)
+  let cache = w.ui.driver.image_cache()
+  let sheet = "<style>" + "a{fill:red}".repeat(1000) + "</style>"
+  let good = "<svg viewBox='0 0 9 9'>\{sheet}<path d='M0 0h9v9'/></svg>"
+  let (node, status) = w.show(2, () => data("a", good), () => (size.get(), 40))
+  ignore(w.settle())
+  // What was read counts with the file, and only once.
+  let kept = cache.used_bytes() - 40L * 40L * 4L
+  assert_true(kept > good.length().to_int64() * 10L)
+  size.set(80)
+  ignore(w.settle())
+  size.set(40)
+  ignore(w.settle())
+  assert_true(status() is Shown(_))
+  assert_true(cache.used_bytes() < 2L * kept)
+  node.scope().dispose()
+  cache.remove("a")
+  ignore(w.settle())
+  // Every tile takes memory while the next one is drawn.
+  let tile = (i : Int32) => {
+    "<pattern id='p\{i + 1}' width='1' height='1'><path d='M0 0h99v99H0' fill='url(#p\{i})'/></pattern>"
+  }
+  let bad = "<svg viewBox='0 0 99 99'>" +
+    Array::makei(80, tile).join("") +
+    "<path d='M0 0h99v99H0' fill='url(#p80)'/></svg>"
+  let (_, status) = w.show(3, () => data("b", bad), () => (size.get(), 1000))
+  size.set(1000)
+  ignore(w.settle())
+  assert_true(status() is Failed(TooComplex(_)))
+  let (_, other) = w.show(4, () => data("b", bad), () => (500, 500))
+  assert_true(w.settle() <= 3)
+  assert_true(other() is Failed(TooComplex(_)))
 }
 
 ///|

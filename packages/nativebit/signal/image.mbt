@@ -77,6 +77,10 @@ priv struct ImageFile {
   mut header : @engine.ImageHeader?
   /// It could not be loaded, or is no picture.
   mut error : @engine.ImageError?
+  /// An SVG that could not be drawn in one size is not tried in another.
+  mut refused : @engine.ImageError?
+  /// Keeps what was read of an SVG, for its next size.
+  mut kept : HeldTicket?
   /// Counts the bytes given for it. An entry belongs to the edition it was made for.
   mut edition : Int32
   entries : Array[ImageEntry]
@@ -279,18 +283,42 @@ fn ImageCache::wake(self : ImageCache) -> Unit {
 
 ///|
 fn ImageFile::cost(self : ImageFile) -> Int64 {
-  match self.bytes {
-    Some(b) => b.length().to_int64()
-    None => 0L
+  self.bytes.map_or(0L, b => b.length().to_int64()) + self.kept_bytes()
+}
+
+///|
+fn ImageFile::kept_bytes(self : ImageFile) -> Int64 {
+  self.kept.map_or(0L, t => t.images.kept_bytes(t.id))
+}
+
+///|
+/// Takes over the ticket of `entry`, which is done, unless it has one already.
+fn ImageFile::keep(self : ImageFile, entry : ImageEntry) -> Unit {
+  if self.kept is None {
+    self.kept = entry.ticket
+    entry.ticket = None
+  } else {
+    entry.close_ticket()
   }
 }
 
 ///|
-fn ImageEntry::cost(self : ImageEntry) -> Int64 {
-  match self.surface {
-    Some(s) => s.cost + self.ticket.map_or(0L, t => t.images.kept_bytes(t.id))
-    None => 0L
+fn ImageFile::drop_kept(self : ImageFile) -> Unit {
+  if self.kept is Some(t) {
+    t.images.close(t.id)
+    self.kept = None
   }
+}
+
+///|
+/// Whether a window shows it or may be about to.
+fn ImageFile::seen(self : ImageFile) -> Bool {
+  self.entries.iter().any(e => e.uses.iter().any(u => u.visible || u.fresh))
+}
+
+///|
+fn ImageEntry::cost(self : ImageEntry) -> Int64 {
+  self.surface.map_or(0L, s => s.cost)
 }
 
 ///|
@@ -310,6 +338,8 @@ fn ImageCache::file(self : ImageCache, key : String) -> ImageFile {
     bytes: None,
     header: None,
     error: None,
+    refused: None,
+    kept: None,
     edition: 0,
     entries: [],
   }
@@ -339,6 +369,8 @@ fn ImageCache::give(self : ImageCache, file : ImageFile, bytes : Bytes) -> Unit 
   file.bytes = Some(bytes)
   file.header = None
   file.error = None
+  file.refused = None
+  file.drop_kept()
   file.header = Some(
     @engine.read_image_header(bytes, max_pixels=self.max_pixels) catch {
       error => {
@@ -377,6 +409,8 @@ fn ImageFile::is_svg(self : ImageFile) -> Bool {
 /// one with their next layout.
 fn ImageCache::restart(self : ImageCache, file : ImageFile) -> Unit {
   file.asking = false
+  file.refused = None
+  file.drop_kept()
   file.edition = file.edition + 1
   file.entries.retain(entry => {
     self.give_back(entry)
@@ -410,7 +444,7 @@ fn ImageCache::entry(
     drawn,
     info: file.info(),
     shown: false,
-    error: None,
+    error: file.refused,
     refused_gen: None,
     surface: None,
     ticket: None,
@@ -741,6 +775,10 @@ fn ImageCache::finish(
     Failed(error) => {
       entry.close_ticket()
       entry.error = Some(error)
+      if file.is_svg() {
+        file.refused = Some(error)
+        file.drop_kept()
+      }
       return
     }
     Ready(w, h, full~) => (w, h, full)
@@ -751,8 +789,8 @@ fn ImageCache::finish(
   }
   entry.info = Some({ width_px: full.0, height_px: full.1, frames, })
   if w == 0 {
-    // Only the size. The ticket stays, for the picture that is drawn from it.
-    ticket.taken = true
+    // Only the size.
+    file.keep(entry)
     return
   }
   for u in entry.uses {
@@ -777,8 +815,9 @@ fn ImageCache::finish(
   entry.shown = true
   entry.play = Playback::start()
   ticket.taken = true
-  // What it keeps is wanted again for the same SVG in another size.
-  if frames == 1 && ticket.images.kept_bytes(ticket.id) == 0L {
+  if file.is_svg() {
+    file.keep(entry)
+  } else if frames == 1 {
     entry.close_ticket()
   }
 }
@@ -976,6 +1015,7 @@ fn ImageCache::drop_unused(self : ImageCache, file : ImageFile) -> Unit {
 /// Drops the file unless something needs it. A late answer finds it not asking.
 fn ImageCache::drop_file(self : ImageCache, file : ImageFile) -> Unit {
   guard file.entries.is_empty() else { return }
+  file.drop_kept()
   file.load = None
   file.asking = false
   guard !file.pinned else { return }
@@ -986,13 +1026,16 @@ fn ImageCache::drop_file(self : ImageCache, file : ImageFile) -> Unit {
 }
 
 ///|
-/// What dropping an entry no window shows would free: its surface, and the file
-/// when no node wants the picture and nothing else needs it.
+/// What dropping an entry no window shows would free: its surface, what is kept
+/// of a file out of sight, and the file when no node wants the picture and
+/// nothing else needs it.
 fn ImageFile::gain(self : ImageFile, entry : ImageEntry) -> Int64 {
   if entry.uses.is_empty() && !self.pinned && self.entries.length() == 1 {
     entry.cost() + self.cost()
-  } else {
+  } else if self.seen() {
     entry.cost()
+  } else {
+    entry.cost() + self.kept_bytes()
   }
 }
 
@@ -1014,6 +1057,9 @@ fn ImageCache::trim(self : ImageCache) -> Unit {
     }
     guard oldest is Some((file, entry)) else { return }
     used = used - file.gain(entry)
+    if !file.seen() {
+      file.drop_kept()
+    }
     if entry.uses.is_empty() {
       self.drop_entry(file, entry)
     } else {
@@ -1045,6 +1091,7 @@ fn ImageCache::leave(self : ImageCache, mark : Ref[Bool]) -> Unit {
   }
   guard self.windows.is_empty() else { return }
   for _, file in self.files {
+    file.drop_kept()
     for entry in file.entries {
       self.give_back(entry)
       entry.shown = false

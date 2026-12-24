@@ -381,7 +381,7 @@ pub(open) trait ImagePort {
   /// Works on the SVG files that are pending for about so many milliseconds, on a host that draws
   /// them on the UI thread.
   fn work(Self, Int32) -> Unit = _
-  /// The bytes of the pictures inside of an SVG that its open ticket keeps, for the next size.
+  /// About the memory of what an open ticket keeps of an SVG, for the next size.
   fn kept_bytes(Self, Int32) -> Int64 = _
   /// Ends the ticket, cancelling what it decodes.
   fn close(Self, Int32) -> Unit

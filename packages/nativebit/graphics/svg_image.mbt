@@ -89,7 +89,7 @@ impl @engine.ImagePort for SvgImagePort with fn draws_svg(_) {
 
 ///|
 impl @engine.ImagePort for SvgImagePort with fn open(self, bytes, format) {
-  if format is Svg && !(self.inner is Some(inner) && inner.draws_svg()) {
+  if format is Svg {
     let ticket = self.next
     self.next += 1
     self.tickets[ticket] = {
@@ -210,7 +210,7 @@ impl @engine.ImagePort for SvgImagePort with fn work(self, budget_ms) {
 ///|
 impl @engine.ImagePort for SvgImagePort with fn kept_bytes(self, ticket) {
   match self.tickets.get(ticket) {
-    Some({ doc: Some(doc), .. }) => doc.kept
+    Some({ doc: Some(doc), .. }) => doc.svg.bytes + doc.kept
     _ => 0L
   }
 }

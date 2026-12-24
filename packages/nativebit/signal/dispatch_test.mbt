@@ -19,6 +19,32 @@ fn field_fixture(
 }
 
 ///|
+test "select on entry distinguishes Tab and focus_id from a pointer" {
+  let (d, b, n) = field_fixture()
+  b.select_all_on_focus()
+  let other = d
+    .mount_text_field(
+      d.root_scope(),
+      d.root().unwrap(),
+      44UL,
+      @signal.TextBuffer::new(d.root_scope()),
+      layout=@engine.LayoutStyle::default().with_w(Pt(100.0)).with_h(Pt(24.0)),
+    )
+    .unwrap()
+  assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+  assert_true(d.focus_id(n.id()))
+  assert_eq(b.selected_text(), "ab")
+  assert_true(d.focus_id(other.id()))
+  let r = d.scene().abs_rect(n.id()).unwrap()
+  d.push_pointer(r.x + 2, r.y + 4, Down)
+  d.push_pointer(r.x + 2, r.y + 4, Up)
+  assert_eq(b.selected_text(), "")
+  assert_true(d.focus_id(other.id()))
+  d.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+  assert_eq(b.selected_text(), "ab")
+}
+
+///|
 test "composition consumes every key at L1 and never asks the host to discard" {
   let (driver, buf, node) = field_fixture()
   let shaper = @engine.DeterministicMetricsShaper::new()

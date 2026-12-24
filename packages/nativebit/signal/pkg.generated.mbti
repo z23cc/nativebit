@@ -901,6 +901,7 @@ pub fn TextBuffer::new(Scope, initial? : String, filter? : InputFilterSpec, mult
 pub fn TextBuffer::rejected(Self) -> Int32
 pub fn TextBuffer::replaced(Self) -> (Int32, Int32)?
 pub fn TextBuffer::select_all(Self) -> Bool
+pub fn TextBuffer::select_all_on_focus(Self) -> Unit
 pub fn TextBuffer::selected_text(Self) -> String
 pub fn TextBuffer::selection(Self) -> (Int32, Int32)
 pub fn TextBuffer::set_marked(Self, String, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause]) -> Bool

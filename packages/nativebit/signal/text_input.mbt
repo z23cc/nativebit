@@ -408,6 +408,7 @@ fn utf16_len(s : String) -> Int32 {
 ///|
 /// A managed, filter-guarded text draft.
 struct TextBuffer {
+  mut select_on_entry : Bool
   submit_composition : Bool
   mut state : @engine.TextEditState
   filter : InputFilterSpec
@@ -433,6 +434,7 @@ pub fn TextBuffer::new(
 ) -> TextBuffer {
   {
     state: @engine.TextEditState::new(text=initial),
+    select_on_entry: false,
     filter,
     multiline,
     submit_composition,
@@ -907,6 +909,12 @@ fn TextBuffer::apply_shaped_selector(
   )
   self.install_step(next, true)
   true
+}
+
+///|
+/// Select the whole draft on keyboard or programmatic focus. A click still places the caret.
+pub fn TextBuffer::select_all_on_focus(self : TextBuffer) -> Unit {
+  self.select_on_entry = true
 }
 
 ///|

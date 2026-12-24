@@ -756,7 +756,19 @@ fn SceneDriver::focus_node(
   }
   guard ok else { return false }
   self.sync_ime_owner() |> ignore
+  if !pointer {
+    self.select_on_entry()
+  }
   true
+}
+
+///|
+fn SceneDriver::select_on_entry(self : SceneDriver) -> Unit {
+  if self.fields.get(self.ime_owner) is Some(Plain(b, _)) &&
+    b.select_on_entry &&
+    !b.is_composing() {
+    b.select_all() |> ignore
+  }
 }
 
 ///|
@@ -1541,6 +1553,9 @@ fn SceneDriver::apply_key_inner(
     let from = scene.focused_id()
     scene.apply_tab_in_scope(backwards, self.vw, self.vh) |> ignore
     self.sync_ime_owner() |> ignore
+    if from != scene.focused_id() {
+      self.select_on_entry()
+    }
     if self.focus_hook is Some(h) &&
       from.is_present() &&
       scene.focused_id() == from {

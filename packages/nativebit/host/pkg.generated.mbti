@@ -12,6 +12,8 @@ pub const AX_NODE_CURRENT : UInt32 = 0x1C000
 
 pub const AX_NODE_MIXED : UInt32 = 0x20000
 
+pub const AX_NODE_PLACEHOLDER : UInt32 = 0x80000
+
 pub const AX_NODE_SECURE : UInt32 = 0x40000
 
 pub const AX_ROLE_CELL : UInt32 = 42
@@ -422,6 +424,7 @@ pub(all) struct DecodedNbax {
 
 #derive(Eq, @debug.Debug)
 pub(all) struct DecodedNbaxNode {
+  placeholder : String
   extension : AxExtension
   packed_id : UInt64
   parent_idx : Int32

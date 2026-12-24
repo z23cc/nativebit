@@ -367,6 +367,7 @@ typedef struct {
 #define NB_AX_NODE_MIXED 0x20000U
 // A text field whose value is a mask.
 #define NB_AX_NODE_SECURE 0x40000U
+#define NB_AX_NODE_PLACEHOLDER 0x80000U
 #define NB_AX_HEADER_BYTES 32U
 #define NB_AX_RECORD_BYTES 72U
 #define NB_AX_MAX_NODES 174761U

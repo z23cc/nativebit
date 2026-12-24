@@ -1,4 +1,22 @@
 ///|
+test "a field hint has its own bounded UTF16 range after the label" {
+  let (driver, _, field) = field_fixture(initial="")
+  driver.set_ax_label(field, "Title") |> ignore
+  let long = "a".repeat(255) + "😀"
+  assert_eq(driver.field_hint(field, long), long)
+  driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+  let packet = driver.encode_ax_packet_v7(1U).unwrap()
+  guard @host.decode_nbax_v7(packet) is Ok(tree) else { fail("bad packet") }
+  assert_true(tree.str_truncated)
+  let node = tree.nodes.last().unwrap()
+  assert_eq(node.placeholder, "a".repeat(255))
+  assert_eq(node.label, "Title")
+  assert_eq(node.value_total_cu, 0U)
+  packet[32 + tree.nodes.length() * 72] = b'\x01'
+  assert_true(@host.decode_nbax_v7(packet) is Err(_))
+}
+
+///|
 test "page motion targets a whole cluster" {
   let fx = code_fx("ab\n" + "é̂z\n".repeat(10))
   fx.frame()

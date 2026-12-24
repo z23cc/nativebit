@@ -1913,6 +1913,8 @@ int32_t nb_host_window_publish_ax_snapshot(
       el.axRole = rec.role;
       el.viewRectPt = NSMakeRect((CGFloat)rec.x, (CGFloat)rec.y, (CGFloat)rec.w, (CGFloat)rec.h);
       el.axLabel = decodedLabels[i];
+      el.accessibilityPlaceholderValue = states[i].hint_cu ?
+          nb_ax_decode_utf16_slice(pool_base,states[i].hint_off,states[i].hint_cu) : nil;
       el.selStart = rec.sel_start;
       el.selLen = rec.sel_len;
       el.axFlags = rec.flags;

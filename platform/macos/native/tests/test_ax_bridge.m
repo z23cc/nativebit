@@ -239,7 +239,21 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
   for (int i=1;i<=2;i++) {
     assert(nb_host_window_ax_text_v1(h,i,41,text,4,i==1?2:0,i==1,marks,lines,2,(const int32_t *)boxes,28,0,0,i==1?4:0));
     assert(nb_host_window_ax_text_v1(h,i,42,NULL,0,-1,0,NULL,NULL,0,NULL,0,0,0,0));
-    NSData *pkt = nb_test_build_nbax_version(NB_AX_VERSION_V7,i,-1,i,recs,2,nil);
+    recs[0].flags |= NB_AX_NODE_PLACEHOLDER;
+    NSMutableData *pkt = nb_test_build_nbax_version(NB_AX_VERSION_V7,i,-1,i,recs,2,nil);
+    {
+      uint32_t offset = (uint32_t)pkt.length;
+      uint32_t hint[] = {0,4};
+      [pkt appendBytes:hint length:8];
+      [pkt appendData:[@"Hint" dataUsingEncoding:NSUTF16LittleEndianStringEncoding]];
+      NbAxHeader *header = pkt.mutableBytes;
+      header->str_pool_off += 8;
+      header->total_bytes = (uint32_t)pkt.length;
+      uint32_t *off = (uint32_t *)((uint8_t *)pkt.mutableBytes+offset);
+      *off = UINT32_MAX-1;
+      assert(!nb_host_window_publish_ax_snapshot(h,pkt.bytes,(int32_t)pkt.length));
+      *off = 0;
+    }
     NSData *secret = [@"hidden😀" dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
     assert([pkt rangeOfData:secret options:0 range:NSMakeRange(0,pkt.length)].location==NSNotFound);
     int posted = g_nb_test_ax_notifications_posted;
@@ -248,6 +262,7 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
     assert(nb_host_window_publish_ax_snapshot(h,pkt.bytes,(int32_t)pkt.length));
     if (i==2) assert(g_nb_test_ax_notifications_posted == posted+1);
     NbAxElement *field = ctx.axElementsById[@41];
+    assert([field.accessibilityPlaceholderValue isEqual:@"Hint"]);
     assert(field.accessibilityInsertionPointLineNumber == 0);
     NSRect caret = [field accessibilityFrameForRange:NSMakeRange(2,0)];
     assert(caret.origin.x == (i==1 ? -287 : -285));

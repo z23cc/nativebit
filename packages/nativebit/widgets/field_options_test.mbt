@@ -1,4 +1,38 @@
 ///|
+test "a hint is painted separately and never becomes a name or value" {
+  for multi in [true, false] {
+    let f = fx()
+    let b = @signal.TextBuffer::new(f.scope, multiline=multi)
+    let n = f.ui.text_input(f.scope, f.root, 12UL, b)
+    let hint = f.scope.signal("Search")
+    f.ui.placeholder(f.scope, n, () => hint.get())
+    f.frame()
+    let child = f.scene().children_ids(n.id())[0]
+    let painted = () => f.scene().text_of(child).unwrap().0
+    assert_eq(painted(), "Search")
+    assert_eq(b.text(), "")
+    let field = f.ax_of(n)
+    assert_eq(field.label, "")
+    assert_eq(field.value, "")
+    let bytes = f.driver.encode_ax_packet_v7(1U).unwrap()
+    let ext = 32 + ax_i32(bytes, 16) * 72
+    let off = ax_i32(bytes, 20) + ax_i32(bytes, ext)
+    assert_eq(ax_utf16(bytes, off, ax_i32(bytes, ext + 4)), "Search")
+    assert_true((field.flags & 0x80000U) != 0U)
+    b.set_marked("a") |> ignore
+    f.frame()
+    assert_eq(painted(), "")
+    b.commit("aa") |> ignore
+    f.frame()
+    assert_eq(painted(), "")
+    hint.set("Find")
+    b.set_text("") |> ignore
+    f.frame()
+    assert_eq(painted(), "Find")
+  }
+}
+
+///|
 test "field colors apply to the focused selection and caret" {
   let f = fx()
   let b = @signal.TextBuffer::new(f.scope, initial="abc")

@@ -3301,6 +3301,19 @@ await testWebHostFocusMovedInsideWasm();
 await testWebHostSignalInput();
 async function testAccessibilityStates() {
   const ints = (...values) => new Uint8Array(new Int32Array(values).buffer);
+  for (const role of [3,4]) await withWebHostFixture(({mirror,document}) => {
+    const bridge = createMirror(mirror,{...mirrorInput(assert.fail),createField:()=>document.createElement("div")});
+    bridge.negotiate(7);
+    const field = {role, flags:0x80001, label:"Search here", extra:ints(14,4)};
+    for (const off of [13,16,-2])
+      assert.throws(() => decodeAx(axSnapshot({nodes:[{...field,extra:ints(off,4)}]})),RangeError);
+    publishAx(bridge,axSnapshot({nodes:[field]}));
+    assert.equal(mirror.children[0].getAttribute("aria-placeholder"),"here");
+    assert.equal(mirror.children[0].getAttribute("aria-label"),"Search here");
+    publishAx(bridge,axSnapshot({revision:2,nodes:[{role,flags:1}]}));
+    assert.equal(mirror.children[0].getAttribute("aria-placeholder"),null);
+    bridge.dispose();
+  });
   const range = (...values) => new Uint8Array(new Float64Array(values).buffer);
   const nodes = [
     {role:37,flags:1,rowIndex:10000,rowCount:3},

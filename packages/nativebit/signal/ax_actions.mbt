@@ -206,7 +206,7 @@ fn SceneDriver::stage_ax_offers(
       }
     }
   }
-  for i, node in nodes {
+  for node in nodes {
     if node.role is Status && self.ax_notes.get(node.packed_id) is Some(note) {
       let mut stamp = note.serial
       if baseline || note.announced != node.label {
@@ -217,7 +217,7 @@ fn SceneDriver::stage_ax_offers(
         }
         statuses.push((note, node.label, stamp))
       }
-      nodes[i] = { ..node, row_count: stamp, }
+      node.row_count = stamp
     }
     let binding = self.ax_binding(engine_unpack(node.packed_id))
     let old = self.ax_acked.nodes.get(node.packed_id)

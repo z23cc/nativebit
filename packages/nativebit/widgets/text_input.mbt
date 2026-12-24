@@ -118,16 +118,9 @@ fn Ui::text_input_with(
     }
     style
   }
+  let box = field_box(self.metrics.peek().padding_pt).with_h(Pt(input_h))
   let field = self.driver
-    .mount_text_field(sc, row, key, buffer, style=text_style(), layout={
-      ..@engine.LayoutStyle::default().with_h(Pt(input_h)),
-      flex_grow: 1.0,
-      border_width: 1.0,
-      pad_l: self.metrics.peek().padding_pt,
-      pad_r: self.metrics.peek().padding_pt,
-      pad_t: self.metrics.peek().padding_pt,
-      pad_b: self.metrics.peek().padding_pt,
-    })
+    .mount_text_field(sc, row, key, buffer, style=text_style(), layout=box)
     .unwrap()
   field.bind_paint(() => {
     let style = self.palette
@@ -279,6 +272,29 @@ fn Ui::text_input_with(
 }
 
 ///|
+pub fn Ui::placeholder(
+  self : Ui,
+  sc : @signal.Scope,
+  field : @signal.NodeHandle,
+  text : () -> String,
+  color? : () -> @nb.Color,
+) -> Unit {
+  let hint = self.new_text(
+    sc,
+    0UL,
+    () => self.driver.field_hint(field, text()),
+    size=m => m.font_size_pt,
+    color=p => if color is Some(read) { read() } else { p.text_muted },
+  )
+  self.driver.set_ax_hidden(hint, true) |> ignore
+  hint.bind_layout(() => {
+    let p = self.metrics.get().padding_pt + 1
+    { ..@engine.LayoutStyle::default(), pad_l: p, pad_t: p, }
+  })
+  field.append(hint) |> ignore
+}
+
+///|
 pub fn Ui::field_colors(
   self : Ui,
   sc : @signal.Scope,
@@ -293,6 +309,19 @@ pub fn Ui::field_colors(
       selection_bg: selection(),
     })
   })
+}
+
+///|
+fn field_box(p : Float) -> @engine.LayoutStyle {
+  {
+    ..@engine.LayoutStyle::default(),
+    border_width: 1.0,
+    pad_l: p,
+    pad_r: p,
+    pad_t: p,
+    pad_b: p,
+    flex_grow: 1.0,
+  }
 }
 
 ///|
@@ -313,15 +342,7 @@ pub fn Ui::grow_lines(
       @engine.Dim::Pt((p + 1.0) * 2 + Float::from_int(n) * m.font_size_pt * 1.2)
     }
     field.write_layout({
-      ..@engine.LayoutStyle::default()
-      .with_min_h(height(lo))
-      .with_max_h(height(hi)),
-      border_width: 1.0,
-      pad_l: p,
-      pad_r: p,
-      pad_t: p,
-      pad_b: p,
-      flex_grow: 1.0,
+      ..field_box(p).with_min_h(height(lo)).with_max_h(height(hi)),
       overflow: Clip,
     })
     |> ignore

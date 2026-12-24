@@ -285,6 +285,7 @@ fn AxRole::links_owner(self : AxRole) -> Bool {
 ///|
 /// What the host declared about one node.
 priv struct AxNote {
+  mut placeholder : String
   mut announced : String
   mut serial : Int32
   mut role : AxRole?
@@ -388,6 +389,7 @@ fn SceneDriver::ax_note(self : SceneDriver, node : NodeHandle) -> AxNote? {
     Some(n) => Some(n)
     None => {
       let n : AxNote = {
+        placeholder: "",
         announced: "",
         serial: 0,
         role: None,
@@ -489,6 +491,29 @@ pub fn SceneDriver::set_ax_error_message(
 }
 
 ///|
+/// The hint is a separate AX property. Only its painted copy follows the empty state.
+pub fn SceneDriver::field_hint(
+  self : SceneDriver,
+  node : NodeHandle,
+  hint : String,
+) -> String {
+  let visible = match self.fields.get(pack_id(node.id())) {
+    Some(Plain(b, _)) => b.display().is_empty() && !b.is_composing()
+    Some(Secret(b, _)) => b.masked_display().is_empty()
+    _ => return ""
+  }
+  if self.ax_note(node) is Some(n) && n.placeholder != hint {
+    n.placeholder = hint
+    self.ax_revision += 1
+  }
+  if visible {
+    hint
+  } else {
+    ""
+  }
+}
+
+///|
 /// Moves on every effective annotation change, so a host can republish a
 /// tree whose scene did not change.
 pub fn SceneDriver::ax_revision(self : SceneDriver) -> Int32 {
@@ -535,6 +560,10 @@ fn settle_table_role(
 ///|
 /// One exported record before encoding.
 priv struct AxRec {
+  mut name_span : (UInt32, UInt32)
+  mut value_span : (UInt32, UInt32)
+  placeholder : String
+  mut hint : (UInt32, UInt32)?
   packed_id : UInt64
   parent_idx : Int32
   role : AxRole
@@ -543,22 +572,11 @@ priv struct AxRec {
   value : String
   sel_start : Int32
   sel_len : Int32
-  flags : UInt32
+  mut flags : UInt32
   row_index : Int32
-  row_count : Int32
+  mut row_count : Int32
   /// What the node can do (`ax_abilities`).
   can : UInt32
-}
-
-///|
-fn ax_truncate_utf16(s : String, max_cu : Int32) -> (String, Bool) {
-  if max_cu <= 0 {
-    return ("", s.length() > 0)
-  }
-  if s.length() <= max_cu {
-    return (s, false)
-  }
-  (s.unsafe_substring(start=0, end=@engine.align_utf16_down(s, max_cu)), true)
 }
 
 ///|
@@ -952,6 +970,13 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
     }
     out.push({
       packed_id: pk,
+      name_span: (0U, 0U),
+      value_span: (0U, 0U),
+      placeholder: match note {
+        Some(n) if role is (TextField | TextArea) => n.placeholder
+        _ => ""
+      },
+      hint: None,
       parent_idx: parent_export,
       role,
       rect: r,
@@ -988,6 +1013,9 @@ fn ax_cap_nodes(
     let mut cost = NBAX_HEADER_BYTES + NBAX_POOL_MAX_BYTES
     for node in nodes {
       cost += NBAX_RECORD_BYTES + @host.ax_extension_size(node.role.code())
+      if !node.placeholder.is_empty() {
+        cost += 8
+      }
     }
     if cost > 16_777_216 {
       limit = 120_989
@@ -1057,14 +1085,36 @@ fn ax_put_f32(buf : FixedArray[Byte], off : Int32, v : Float) -> Unit {
 }
 
 ///|
-fn ax_push_utf16(pool : Array[Byte], s : String) -> (UInt32, UInt32) {
-  let off = pool.length().reinterpret_as_uint()
-  for i in 0..<s.length() {
+priv struct AxPool {
+  bytes : Array[Byte]
+  mut truncated : Bool
+}
+
+///|
+fn AxPool::push(
+  self : AxPool,
+  s : String,
+  limit : Int32,
+  budget : Int32,
+) -> (UInt32, UInt32) {
+  let pool = self.bytes
+  let off = pool.length()
+  let room = limit.min((budget - off) / 2)
+  let len = if s.length() <= room {
+    s.length()
+  } else {
+    self.truncated = true
+    @engine.align_utf16_down(s, room)
+  }
+  if len == 0 {
+    return (0U, 0U)
+  }
+  for i in 0..<len {
     let cu = s.code_unit_at(i).to_uint()
     pool.push((cu & 0xFFU).to_byte())
     pool.push(((cu >> 8) & 0xFFU).to_byte())
   }
-  (off, s.length().reinterpret_as_uint())
+  (off.reinterpret_as_uint(), len.reinterpret_as_uint())
 }
 
 ///|
@@ -1129,71 +1179,43 @@ fn SceneDriver::encode_ax(
   let masked = rev & NBAX_REV_MASK
   let stamp = if masked == 0U { 1U } else { masked }
   self.stage_ax_offers(stamp, nodes, baseline)
-  let mut str_truncated = false
-  let pool : Array[Byte] = []
-  let label_offs = FixedArray::make(n, 0U)
-  let label_cus = FixedArray::make(n, 0U)
-  let mut label_bytes = 0
+  let strings : AxPool = { bytes: [], truncated: false, }
+  let pool = strings.bytes
   let mut ext = NBAX_HEADER_BYTES + n * NBAX_RECORD_BYTES
   let mut pool_off = ext
-  for i in 0..<n {
-    pool_off += @host.ax_extension_size(nodes[i].role.code())
-    let budget_cu = (NBAX_LABEL_BUDGET_BYTES - label_bytes) / 2
-    let (fitted, cut) = ax_truncate_utf16(
-      nodes[i].label,
-      if budget_cu < NBAX_MAX_LABEL_CU {
-        budget_cu
-      } else {
-        NBAX_MAX_LABEL_CU
-      },
+  for node in nodes {
+    pool_off += @host.ax_extension_size(node.role.code())
+    node.name_span = strings.push(
+      node.label,
+      NBAX_MAX_LABEL_CU,
+      NBAX_LABEL_BUDGET_BYTES,
     )
-    if cut {
-      str_truncated = true
-    }
-    if !fitted.is_empty() {
-      let (off, cu) = ax_push_utf16(pool, fitted)
-      label_offs[i] = off
-      label_cus[i] = cu
-      label_bytes = label_bytes + fitted.length() * 2
-    }
   }
-  let val_offs = FixedArray::make(n, 0U)
-  let val_cus = FixedArray::make(n, 0U)
-  for i in 0..<n {
+  for node in nodes {
+    if !node.placeholder.is_empty() {
+      node.flags = node.flags | @host.AX_NODE_PLACEHOLDER
+      node.hint = Some(
+        strings.push(node.placeholder, NBAX_MAX_LABEL_CU, NBAX_POOL_MAX_BYTES),
+      )
+      pool_off += 8
+    }
     if prepare is Some(stage) {
-      let mode = stage(nodes[i])
+      let mode = stage(node)
       if mode < 0 {
         return None
       }
       if mode > 0 {
         if mode > 1 {
-          nodes[i] = {
-            ..nodes[i],
-            flags: nodes[i].flags | (mode.reinterpret_as_uint() << 4),
-          }
+          node.flags = node.flags | (mode.reinterpret_as_uint() << 4)
         }
         continue
       }
     }
-    let v = nodes[i].value
-    if v.is_empty() {
-      continue
-    }
-    let pool_room = NBAX_POOL_MAX_BYTES - pool.length()
-    let room = if pool_room < NBAX_MAX_INLINE_VALUE_BYTES {
-      pool_room
-    } else {
-      NBAX_MAX_INLINE_VALUE_BYTES
-    }
-    let (fitted, cut) = ax_truncate_utf16(v, room / 2)
-    if cut {
-      str_truncated = true
-    }
-    if !fitted.is_empty() {
-      let (off, cu) = ax_push_utf16(pool, fitted)
-      val_offs[i] = off
-      val_cus[i] = cu
-    }
+    node.value_span = strings.push(
+      node.value,
+      NBAX_MAX_INLINE_VALUE_BYTES / 2,
+      NBAX_POOL_MAX_BYTES,
+    )
   }
   let total = pool_off + pool.length()
   let out = FixedArray::make(total, b'\x00')
@@ -1201,7 +1223,7 @@ fn SceneDriver::encode_ax(
   if tree_truncated {
     rev_flags = rev_flags | NBAX_REV_TREE_TRUNCATED
   }
-  if str_truncated {
+  if strings.truncated {
     rev_flags = rev_flags | NBAX_REV_STR_TRUNCATED
   }
   ax_put_u32(out, 0, NBAX_MAGIC)
@@ -1219,11 +1241,11 @@ fn SceneDriver::encode_ax(
     let total_cu = if (nd.flags & 48U) != 0U {
       nd.value.length()
     } else {
-      val_cus[i].reinterpret_as_int()
+      nd.value_span.1.reinterpret_as_int()
     }
     let sel_start = nd.sel_start.clamp(min=0, max=total_cu)
     let sel_len = nd.sel_len.clamp(min=0, max=total_cu - sel_start)
-    let mode = if val_cus[i] > 0U { VALUE_MODE_INLINE } else { 0U }
+    let mode = if nd.value_span.1 > 0U { VALUE_MODE_INLINE } else { 0U }
     let w = @nb.sanitize_float(nd.rect.w)
     let h = @nb.sanitize_float(nd.rect.h)
     let w : Float = if w < 0.0 { 0.0 } else { w }
@@ -1236,12 +1258,17 @@ fn SceneDriver::encode_ax(
     ax_put_f32(out, base + 20, nd.rect.y)
     ax_put_f32(out, base + 24, w)
     ax_put_f32(out, base + 28, h)
-    ax_put_u32(out, base + 32, label_offs[i])
-    ax_put_u32(out, base + 36, label_cus[i])
-    ax_put_u32(out, base + 40, val_offs[i])
-    ax_put_u32(out, base + 44, val_cus[i])
+    ax_put_u32(out, base + 32, nd.name_span.0)
+    ax_put_u32(out, base + 36, nd.name_span.1)
+    ax_put_u32(out, base + 40, nd.value_span.0)
+    ax_put_u32(out, base + 44, nd.value_span.1)
     ax_put_i32(out, base + 48, sel_start)
     ax_put_i32(out, base + 52, sel_len)
+    if nd.hint is Some((off, len)) {
+      ax_put_u32(out, ext, off)
+      ax_put_u32(out, ext + 4, len)
+      ext += 8
+    }
     ax_put_u32(out, base + 56, nd.flags | (mode << 4))
     ax_put_i32(out, base + 60, nd.row_index)
     ax_put_i32(out, base + 64, nd.row_count)

@@ -1839,6 +1839,23 @@ void test_uia_v5(int64_t app) {
   check_uia_packed_id(field_fragment, field.pk);
   auto *field_provider = uia_interface<IRawElementProviderSimple>(field_fragment);
   check_valid(field_provider, true);
+  for (bool tip : {false, true}) {
+    auto hinted = legacy_field;
+    hinted.flags |= NB_AX_NODE_PLACEHOLDER;
+    std::vector<AxNodeSpec> nodes{hinted};
+    if (tip) nodes.push_back(legacy_hint);
+    auto packet = build_ax(++rev, -1, nodes);
+    NbAxHeader h{};
+    std::memcpy(&h, packet.data(), sizeof(h));
+    // A separate slice of the pool, "mail" inside "Email".
+    packet.insert(packet.begin() + h.str_pool_off, {2,0,0,0,4,0,0,0});
+    h.str_pool_off += 8;
+    h.total_bytes += 8;
+    std::memcpy(packet.data(), &h, sizeof(h));
+    CHECK(publish(w, packet) == 1);
+    check_text(field_provider, UIA_NamePropertyId, L"Email");
+    check_text(field_provider, UIA_HelpTextPropertyId, tip ? L"Old hint" : L"mail");
+  }
   CHECK(publish(w, build_ax(++rev, -1, {legacy_field, legacy_hint}, NB_AX_VERSION_V7)) == 1);
   const int32_t before_legacy_reword = notifications();
   AxNodeSpec reworded_hint = legacy_hint;

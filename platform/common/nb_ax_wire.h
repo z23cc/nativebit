@@ -65,6 +65,7 @@ static inline int nb_ax_valid_role_flags(uint16_t version, uint32_t role, uint32
   if (role == 2 || role == 5 || role == 16 || role == 20) flags &= ~NB_AX_NODE_CURRENT;
   if (role == NB_AX_ROLE_CHECK_BOX) flags &= ~NB_AX_NODE_MIXED;
   if (role == NB_AX_ROLE_TEXT_FIELD) flags &= ~NB_AX_NODE_SECURE;
+  if (nb_ax_role_is_text(role)) flags &= ~NB_AX_NODE_PLACEHOLDER;
   {
     if (role > NB_AX_ROLE_MAX_V5) {
       if (role > NB_AX_ROLE_MAX_V7 || (flags & ~nb_ax_role_mask(role)) != 0) return 0;
@@ -156,6 +157,7 @@ static inline int nb_ax_allows_set_range(uint32_t role, uint32_t flags) {
 
 typedef struct {
   int32_t position, size, rows, columns, sort;
+  uint32_t hint_off, hint_cu;
   double value, min, max, step;
 } NbAxState;
 
@@ -179,6 +181,15 @@ static inline int nb_ax_extensions(const uint8_t *bytes, uint32_t length, NbAxHe
     uint32_t role;
     memcpy(&role, bytes + NB_AX_HEADER_BYTES + i * NB_AX_RECORD_BYTES + 12, 4);
     end += nb_ax_extension_size(role);
+    uint32_t flags;
+    memcpy(&flags, bytes + NB_AX_HEADER_BYTES + i * NB_AX_RECORD_BYTES + 56, 4);
+    if (flags & NB_AX_NODE_PLACEHOLDER) {
+      if (!nb_ax_role_is_text(role) || end + 8 > h.str_pool_off) return 0;
+      uint32_t hint[2];
+      memcpy(hint, bytes + end, 8);
+      if (hint[0] % 2 || hint[1] > NB_AX_MAX_LABEL_CU || hint[0] + 2ULL * hint[1] > length - h.str_pool_off) return 0;
+      end += 8;
+    }
   }
   return end == h.str_pool_off;
 }
@@ -189,6 +200,11 @@ static inline int nb_ax_read_state(const uint8_t *records, const uint8_t **curso
   memset(s, 0, sizeof(*s));
   const uint8_t *p = *cursor;
   *cursor += nb_ax_extension_size(n.role);
+  if (n.flags & NB_AX_NODE_PLACEHOLDER) {
+    memcpy(&s->hint_off, p, 4);
+    memcpy(&s->hint_cu, p+4, 4);
+    *cursor += 8;
+  }
   switch (n.role) {
     case 7: case 9: case 16: case 20: case NB_AX_ROLE_MENU_CHECK: case NB_AX_ROLE_MENU_RADIO:
       s->position = n.row_index;

@@ -18,7 +18,7 @@ const roleName = n => n.role === AX_ROLE_CELL && n.grid ? "gridcell" : roles[n.r
 const identity = (lo, hi) => (hi >>> 0) + ":" + (lo >>> 0);
 const flagState = (flags, bit) => String(Boolean(flags & bit));
 // Every attribute the mirror derives from role, state flags and relations.
-const ariaNames = ["aria-current","aria-posinset","aria-setsize","aria-sort","aria-rowcount","aria-colcount",
+const ariaNames = ["aria-placeholder","aria-current","aria-posinset","aria-setsize","aria-sort","aria-rowcount","aria-colcount",
   "aria-rowindex","aria-colindex","aria-rowspan","aria-colspan","aria-checked", "aria-selected", "aria-expanded", "aria-modal",
   "aria-controls", "aria-labelledby", "aria-activedescendant", "aria-describedby",
   "aria-invalid", "aria-errormessage", "aria-pressed", "aria-level",
@@ -79,6 +79,7 @@ function treeFromRecords(revision, records) {
 function stateAttributes(n, value) {
   const {role, flags, rowIndex, rowCount} = n;
   const aria = {};
+  if (n.placeholder) aria["aria-placeholder"] = n.placeholder;
   if (n.current) aria["aria-current"] = n.current;
   if (n.pos) {
     aria["aria-posinset"] = String(n.pos);

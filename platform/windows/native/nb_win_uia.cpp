@@ -59,6 +59,7 @@ struct NbDocument {
 };
 
 struct NbAxNode {
+  std::vector<uint16_t> placeholder;
   std::shared_ptr<const NbDocument> doc;
   bool password() const { return doc && doc->focus < 0; }
   uint64_t packed_id = 0ULL;
@@ -300,6 +301,7 @@ std::vector<uint16_t> nb_help_text(const NbAxSnapshot &snap, const NbAxNode &n) 
   static const char16_t kInvalidFallback[] = u"Invalid value";
   std::vector<uint16_t> tip;
   if (n.tooltip >= 0) tip = snap.nodes[static_cast<size_t>(n.tooltip)].label;
+  else tip = n.placeholder;
   std::vector<uint16_t> err;
   if (nb_is_invalid(n)) {
     if (n.error_message >= 0) err = snap.nodes[static_cast<size_t>(n.error_message)].label;
@@ -2144,6 +2146,7 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
     n.sel_start = rec.sel_start;
     n.sel_len = rec.sel_len;
     if (!nb_ax_read_state(rec_base, &ext, rec, &n.state)) return nullptr;
+    if (n.state.hint_cu) n.placeholder = nb_decode_utf16(pool+n.state.hint_off,n.state.hint_cu);
     n.row_index = rec.row_index;
     n.row_count = rec.row_count;
     n.label = nb_decode_utf16(pool + rec.label_off, rec.label_cu);

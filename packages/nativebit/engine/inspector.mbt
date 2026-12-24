@@ -151,7 +151,7 @@ fn Scene::collect_inspector_nodes_walk(
   let hit = hit_by_pk.get(pk).map(e => e.shown())
   let (cover, clip_cover) = match hit {
     Some(at) => (at.window_rect(), window_clip(at.map.turn, at.clip))
-    None => (self.unlisted_rect(id, layout_rect), @nb.Rect::zero())
+    None => (self.unlisted_rect(id), @nb.Rect::zero())
   }
   let (rclip_start, rclip_len) = match rclip_of_opt {
     Some(m) =>
@@ -410,13 +410,9 @@ fn Scene::collect_ax_scene_nodes_walk(
   let li = if has_stack { self.layer_index_of(id) } else { 0 }
   let exiting = has_stack && li >= 0 && self.is_layer_idx_exiting(li)
   let inert = has_stack && li >= 0 && li < accepted_inert_floor
-  let layout_rect = match self.abs_rect(id) {
-    Some(ar) => ar
-    None => @nb.Rect::zero()
-  }
   let presented_rect = match hit_by_pk.get(pk) {
     Some(e) => e.shown().window_rect()
-    None => self.unlisted_rect(id, layout_rect)
+    None => self.unlisted_rect(id)
   }
   let kind = self.kinds[slot]
   let text = if kind is Text { self.texts[slot] } else { "" }

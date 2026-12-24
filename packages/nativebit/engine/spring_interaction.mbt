@@ -1,15 +1,24 @@
 ///|
-fn Scene::find_accepted_hit_clipped(
+/// The hit entry of `id`, and how far up it is among them.
+fn Scene::accepted_hit(
   self : Scene,
   id : StableId,
 ) -> (Int32, AcceptedHitEntry)? {
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
     if e.id == id {
-      return if e.is_shown() { Some((i, e)) } else { None }
+      return Some((i, e))
     }
   }
   None
+}
+
+///|
+fn Scene::find_accepted_hit_clipped(
+  self : Scene,
+  id : StableId,
+) -> (Int32, AcceptedHitEntry)? {
+  self.accepted_hit(id).filter(e => e.1.is_shown())
 }
 
 ///|

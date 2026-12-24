@@ -28,14 +28,8 @@ pub fn Scene::in_view(
   guard at == self.root.idx else { return false }
   let vp = @nb.Rect::new(0.0, 0.0, viewport_w, viewport_h)
   let shows = (n : ShownNode) => {
-    n.rect.w > 0.0 &&
-    n.rect.h > 0.0 &&
     n.rect.intersect(n.clip) is Some(c) &&
-    !c.is_empty() &&
-    (match n.map.turn {
-      Some(t) => t.shows(c)
-      None => true
-    })
+    n.map.turn.map_or(true, t => t.shows(c))
   }
   shows(self.settled(id.idx, vp)) ||
   (

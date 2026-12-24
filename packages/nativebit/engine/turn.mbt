@@ -292,19 +292,14 @@ fn cut_by_rounds(
     let at = k => boxes[i + k].to_double()
     let (x0, y0) = (at(0), at(1))
     let (x1, y1) = (x0 + at(2), y0 + at(3))
-    for
-      side in [
-        (1.0, 0.0, x0),
-        (0.0, 1.0, y0),
-        (-1.0, 0.0, -x1),
-        (0.0, -1.0, -y1),
-      ] {
-      shape = cut_shape(shape, side)
-    }
-    if is_behind(shape, x0 + at(4), y0 + at(4), -1.0, -1.0, at(4)) ||
-      is_behind(shape, x1 - at(5), y0 + at(5), 1.0, -1.0, at(5)) ||
-      is_behind(shape, x1 - at(6), y1 - at(6), 1.0, 1.0, at(6)) ||
-      is_behind(shape, x0 + at(7), y1 - at(7), -1.0, 1.0, at(7)) {
+    shape = cut_shape(shape, 1.0, 0.0, x0)
+    shape = cut_shape(shape, 0.0, 1.0, y0)
+    shape = cut_shape(shape, -1.0, 0.0, -x1)
+    shape = cut_shape(shape, 0.0, -1.0, -y1)
+    if is_behind(shape, x0, y0, -1.0, -1.0, at(4)) ||
+      is_behind(shape, x1, y0, 1.0, -1.0, at(5)) ||
+      is_behind(shape, x1, y1, 1.0, 1.0, at(6)) ||
+      is_behind(shape, x0, y1, -1.0, 1.0, at(7)) {
       return []
     }
   }
@@ -312,16 +307,18 @@ fn cut_by_rounds(
 }
 
 ///|
-/// Whether a convex shape is all behind the curve of a corner of radius `r` around `(cx, cy)`, that
-/// opens towards `(right, down)`: it is all on that side, and no edge of it comes as near as `r`.
+/// Whether a convex shape is all behind the curve of the corner `(x, y)` of a box with the radius `r`,
+/// which points to `(right, down)`: it is all there from the middle of the curve, and no edge of it
+/// comes as near to that as `r`.
 fn is_behind(
   shape : Array[(Double, Double)],
-  cx : Double,
-  cy : Double,
+  x : Double,
+  y : Double,
   right : Double,
   down : Double,
   r : Double,
 ) -> Bool {
+  let (cx, cy) = (x - right * r, y - down * r)
   for i, p in shape {
     let q = shape[(i + 1) % shape.length()]
     let (px, py) = (p.0 - cx, p.1 - cy)
@@ -341,9 +338,10 @@ fn is_behind(
 /// What is left of a convex shape where `x * a + y * b >= c`.
 fn cut_shape(
   shape : Array[(Double, Double)],
-  side : (Double, Double, Double),
+  a : Double,
+  b : Double,
+  c : Double,
 ) -> Array[(Double, Double)] {
-  let (a, b, c) = side
   let left = []
   for i, p in shape {
     let q = shape[(i + 1) % shape.length()]
@@ -352,7 +350,7 @@ fn cut_shape(
     if dp >= 0.0 {
       left.push(p)
     }
-    if (dp > 0.0 && dq < 0.0) || (dp < 0.0 && dq > 0.0) {
+    if dp * dq < 0.0 {
       let t = dp / (dp - dq)
       left.push((p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t))
     }
@@ -459,11 +457,7 @@ pub fn NodeMap::rect_to(
   around : NodeMap,
   r : @nb.Rect,
 ) -> @nb.Rect {
-  if self.same_group(around) {
-    r
-  } else {
-    self.group().within(around).map_rect(r)
-  }
+  self.group().within(around).map_rect(r)
 }
 
 ///|

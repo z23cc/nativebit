@@ -324,10 +324,8 @@ pub fn Scene::accepted_node(self : Scene, id : StableId) -> ShownNode? {
 ///|
 /// `id` where the last accepted frame itself kept it.
 fn Scene::kept_node(self : Scene, id : StableId) -> ShownNode? {
-  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
-    if self.accepted_hits[i].id == id {
-      return Some(self.accepted_hits[i].shown())
-    }
+  if self.accepted_hit(id) is Some((_, e)) {
+    return Some(e.shown())
   }
   guard self.cold is Some({ springs: Some(st), .. }) else { return None }
   st.accepted_extra.get(pack_stable_id(id))
@@ -350,35 +348,23 @@ fn Scene::shown_accepted(
 }
 
 ///|
-/// The boxes in the window of the nodes that the last accepted frame has no hit entry of: a clip cut
-/// them away, or their layer takes no input.
-fn Scene::unlisted_rect(
-  self : Scene,
-  id : StableId,
-  laid_out : @nb.Rect,
-) -> @nb.Rect {
-  guard self.cold is Some({ springs: Some(st), .. }) &&
-    self.accepted_frame_id != 0U else {
-    return laid_out
+/// The box in the window of a node that the last accepted frame has no hit entry of: a clip cut it
+/// away, or its layer takes no input.
+fn Scene::unlisted_rect(self : Scene, id : StableId) -> @nb.Rect {
+  let n = if self.cold is Some({ springs: Some(st), .. }) &&
+    st.accepted_extra.get(pack_stable_id(id)) is Some(n) {
+    n
+  } else {
+    self.shown_accepted(id, @nb.Rect::zero())
   }
-  match st.accepted_extra.get(pack_stable_id(id)) {
-    Some(n) => n.window_rect()
-    None if st.accepted_local_xforms.is_empty() => laid_out
-    None => self.shown_accepted(id, @nb.Rect::zero()).window_rect()
-  }
+  n.window_rect()
 }
 
 ///|
 /// Where the last accepted frame drew the text of a field: a map from the points of the text, which
 /// begin where its first line does. A selection can leave the field, so ask for the id it began in.
 pub fn Scene::accepted_text(self : Scene, id : StableId) -> NodeMap? {
-  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
-    let e = self.accepted_hits[i]
-    if e.id == id && e.text is Some(_) {
-      return e.text
-    }
-  }
-  None
+  self.accepted_hit(id).bind(e => e.1.text)
 }
 
 ///|
@@ -454,12 +440,12 @@ pub fn Scene::rect_within(
   guard self.is_valid(id) && self.is_valid(around) else { return None }
   let n = self.settled(id.idx, @nb.Rect::zero())
   let at = self.settled(around.idx, @nb.Rect::zero())
-  if n.map.same_group(at.map) &&
-    self.abs_rect(id) is Some(r) &&
-    self.abs_rect(around) is Some(o) {
-    return Some({ ..r, x: r.x - o.x, y: r.y - o.y, })
+  if n.map.same_group(at.map) {
+    let (r, o) = (n.layout_rect, at.layout_rect)
+    Some({ ..r, x: r.x - o.x, y: r.y - o.y, })
+  } else {
+    Some(at.local_rect(n.rect_in(at.map)))
   }
-  Some(at.local_rect(n.rect_in(at.map)))
 }
 
 ///|

@@ -47,6 +47,8 @@ pub fn format_color(@nativebit.Color, format? : ColorFormat, legacy? : Bool) -> 
 
 pub fn fuzzy_match_score(String, String) -> Int32?
 
+pub fn grain(amount? : Float, seed? : UInt32) -> @engine.PixelBuffer
+
 pub fn initials(String) -> String
 
 pub fn inspector_caps_label(UInt32) -> String
@@ -676,6 +678,13 @@ pub(all) enum MenuOutcome {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct MeshPoint {
+  x : Float
+  y : Float
+  color : @nativebit.Color
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Metrics {
   font_size_pt : Float
   label_size_pt : Float
@@ -881,6 +890,12 @@ pub(all) enum SliderOutcome {
   Idle
   Changed(Double)
   Committed(Double)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SoftPicture {
+  Mesh(Array[MeshPoint])
+  Noise(Array[@nativebit.Color], scale~ : Float, seed~ : UInt32)
 }
 
 type SortGroup
@@ -1191,6 +1206,7 @@ pub fn Ui::sheet(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope
 pub fn Ui::shortcut_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> UInt32, (UInt32) -> Unit, validate? : (UInt32) -> String, placeholder? : String, enabled? : () -> Bool, show_label? : Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::skeleton(Self, @signal.Scope, @signal.NodeHandle, height_pt~ : Float, width_pt? : Float, round? : Bool, key? : UInt64, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double, (Double) -> Unit, on_commit? : (Double) -> Unit, min? : Double, max? : Double, step? : Double, page_steps? : Int32, enabled? : () -> Bool, width_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle
+pub fn Ui::soft_picture(Self, @signal.Scope, @signal.NodeHandle, (Palette) -> SoftPicture, loop_ms? : UInt64, radius? : Float, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::sortable(Self, @signal.NodeHandle, SortGroup, () -> SortPosition, () -> String, columns? : Int32, handle? : @signal.NodeHandle, scroll? : @signal.Scroll, enabled? : () -> Bool) -> Unit
 pub fn Ui::sortable_empty(Self, @signal.NodeHandle, SortGroup, UInt64) -> Unit
 pub fn Ui::spacer(Self, @signal.Scope, @signal.NodeHandle) -> @signal.NodeHandle
@@ -1209,6 +1225,7 @@ pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : F
 pub fn Ui::text_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.TextBuffer, label? : String, show_label? : Bool, error? : () -> String, enabled? : () -> Bool, on_submit? : (String) -> Unit, show_clear? : Bool, width? : Float, input_h? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::text_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> TextSource, height? : () -> Float, padding? : Float, follow_end? : Bool, on_link? : (@markdown.Link) -> Unit, image? : (@markdown.Image) -> @signal.ImageSource?, math? : TextMath, highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun], selectable? : Bool, label? : String, copy_label? : String, copied_label? : String, select_all_label? : String, on_copy? : (@signal.ClipboardResult) -> Unit) -> TextView
 pub fn Ui::theme(Self) -> Theme
+pub fn Ui::tiled(Self, @signal.Scope, @signal.NodeHandle, (Palette) -> @engine.PixelBuffer, radius? : Float, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::time_field(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> TimeOfDay, (TimeOfDay) -> Unit, min? : TimeOfDay, max? : TimeOfDay, seconds? : Bool, hour12? : Bool, enabled? : () -> Bool, error? : () -> String, show_label? : Bool) -> @signal.NodeHandle
 pub fn Ui::title_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, (BarSlots) -> Unit, label? : String, inset_start? : Float, inset_end? : Float) -> @signal.NodeHandle
 pub fn Ui::toast(Self, @signal.Scope, () -> UInt64, () -> String, width? : Float) -> Unit

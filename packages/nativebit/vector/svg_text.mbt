@@ -1,7 +1,8 @@
 ///|
 /// One line of text, for the function that `parse_svg` takes. The spans cover all of it.
 ///
-/// One without text asks whether the family of its only span is installed. Any numbers mean yes.
+/// One without text asks whether the family of its only span is installed. Any numbers mean yes, and
+/// the first is the work that a new letter costs the host, in the unit of `Work`.
 pub(all) struct FontQuery {
   text : String
   spans : Array[FontSpan]
@@ -420,23 +421,30 @@ fn Builder::check_text(b : Builder, n : Node) -> Unit {
 /// The fonts of the host, for one file and the files in it.
 priv struct Fonts {
   glyphs : (FontQuery) -> FixedArray[Double]
-  /// Whether a family is installed, for each that was asked for.
-  installed : Map[String, Bool]
+  /// The first number of the answer for each family that was asked for, or -1 when it is missing.
+  prices : Map[String, Int32]
+  /// The fonts and the letters in them that the host was asked for.
+  known : Map[String, Int32]
 }
 
 ///|
 fn Fonts::new(glyphs : (FontQuery) -> FixedArray[Double]) -> Fonts {
-  { glyphs, installed: Map([]), }
+  { glyphs, prices: Map([]), known: Map([]), }
 }
 
 ///|
-/// The first of `names` that is installed, or `serif`. A file asks the host only once for each name.
-fn Fonts::first(f : Fonts, names : Array[String], work : Work) -> String {
-  for name in names {
+/// The first of `names` that is installed, or `serif`, and what a new letter costs the host. A file
+/// asks the host only once for each name.
+fn Fonts::first(
+  f : Fonts,
+  names : Array[String],
+  work : Work,
+) -> (String, Int32) {
+  for name in names + ["serif"] {
     if !work.spend(8) {
       break
     }
-    let found = f.installed.get_or_init(name, () => {
+    let price = f.prices.get_or_init(name, () => {
       // CoreText takes most of a millisecond to find that there is none.
       ignore(work.spend(80000))
       let span : FontSpan = {
@@ -447,13 +455,56 @@ fn Fonts::first(f : Fonts, names : Array[String], work : Work) -> String {
         italic: false,
         ligatures: true,
       }
-      !(f.glyphs)({ text: "", spans: [span], rtl: false, }).is_empty()
+      let answer = (f.glyphs)({ text: "", spans: [span], rtl: false, })
+      if answer.is_empty() {
+        -1
+      } else {
+        answer[0].to_int()
+      }
     })
-    if found {
-      return name
+    if price >= 0 {
+      return (name, price)
     }
   }
-  "serif"
+  ("serif", 0)
+}
+
+///|
+/// Charge what the host does for `letters` in the font of `span`. Those that it knows cost it little,
+/// but those outside of the ranges here may join others to something new.
+fn Fonts::charge(
+  f : Fonts,
+  span : FontSpan,
+  letters : ArrayView[Letter],
+  price : Int32,
+  work : Work,
+  pos : Int32,
+) -> Unit raise SvgError {
+  let { family, size, weight, italic, .. } = span
+  // Its bits, as the code that writes a Double takes 5 KB in a page.
+  let size = size.reinterpret_as_uint64()
+  let font = "\{family}/\{size}/\{weight}/\{italic}/"
+  // To make a font ready is as much as a letter.
+  if !f.known.contains(font) {
+    f.known[font] = 0
+    work.charge(pos, price)
+  }
+  for l in letters {
+    let c = l.code
+    let name = "\{font}\{c}"
+    let cost = if !f.known.contains(name) {
+      f.known[name] = 0
+      price
+    } else if c
+      is ('\u{0}'..<='\u{2ff}'
+      | '\u{370}'..<='\u{52f}'
+      | '\u{3041}'..<='\u{d7a3}') {
+      price / 10
+    } else {
+      price / 3
+    }
+    work.charge(pos, cost)
+  }
 }
 
 ///|
@@ -698,15 +749,20 @@ fn Typesetter::line(
     if style.size > 0 {
       // Every span costs the host a lookup of its font.
       t.work.charge(pos, 5000)
-      heads.push(start)
-      spans.push({
+      let (family, price) = t.fonts.first(style.families, t.work)
+      let span : FontSpan = {
         length: owners.length() - before,
-        family: t.fonts.first(style.families, t.work),
+        family,
         size: style.size,
         weight: style.weight,
         italic: style.italic,
         ligatures: style.letter == 0,
-      })
+      }
+      if price > 0 {
+        t.fonts.charge(span, letters[start:i], price, t.work, pos)
+      }
+      heads.push(start)
+      spans.push(span)
     }
     start = i
   }

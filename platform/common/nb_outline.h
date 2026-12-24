@@ -2,7 +2,8 @@
 #define NATIVEBIT_OUTLINE_H
 
 // The outlines of a piece of text in installed fonts, for text in SVG pictures (`docs/vector.md`):
-// CoreText on Apple hosts, DirectWrite on Windows. It needs no window and keeps nothing.
+// CoreText on Apple hosts, DirectWrite on Windows. It needs no window and keeps nothing. In a browser
+// `platform/web/text_outlines.mjs` answers the same numbers.
 
 #include <stdint.h>
 
@@ -34,7 +35,9 @@ extern "C" {
 //   outline, the count of path commands, and each command with its points from the origin:
 //   0 move x y, 1 line x y, 2 quadratic x1 y1 x y, 3 cubic x1 y1 x2 y2 x y, 4 close.
 //
-// Without text it answers 1 when the family that `families` names is installed, and else 0.
+// Without text it answers 1 when the family that `families` names is installed, and else 0, and
+// writes nothing. Only the browser writes a number then: the work that a new letter costs it, in
+// units of 10 ns.
 int32_t nb_host_text_outline(
     const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
     const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity);

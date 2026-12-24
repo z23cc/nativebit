@@ -131,6 +131,65 @@ test "the host is asked once whether it has a font" {
     "<text font-family='\{names} g'>a</text>".repeat(50),
     fonts~,
   )
-  assert_eq(asked.length(), 21)
-  assert_true(cost > 21 * 80000 && cost < 30 * 80000)
+  // The last one is `serif`.
+  assert_eq(asked.length(), 22)
+  assert_true(cost > 22 * 80000 && cost < 31 * 80000)
+}
+
+///|
+test "a letter that the host has to draw is paid for once in each font" {
+  let extra = (body : String) => {
+    let cost = (price : Double) => {
+      let fonts = Fonts::new(q => {
+        if q.text == "" {
+          [price]
+        } else {
+          triangle(q)
+        }
+      })
+      reading(body, fonts~)
+    }
+    cost(3000) - cost(0)
+  }
+  for
+    item in [
+      ("abc", 4 * 3000),
+      ("aaaaa", 2 * 3000 + 4 * 300),
+      ("\u{5b57}\u{5b57}", 2 * 3000 + 300),
+      // These may join each other to something new.
+      ("\u{628}\u{628}\u{628}", 2 * 3000 + 2 * 1000),
+      ("a\u{301}a\u{301}", 3 * 3000 + 300 + 1000),
+    ] {
+    let (text, want) = item
+    assert_eq(extra("<text>\{text}</text>"), want.to_int64(), msg=text)
+  }
+  let a = "<text>a</text>"
+  assert_eq(extra(a + a), 2 * 3000 + 300)
+  for
+    other in [
+      "font-size='9'", "font-weight='700'", "font-style='italic'", "font-family='b'",
+    ] {
+    assert_eq(extra("\{a}<text \{other}>a</text>"), 4 * 3000, msg=other)
+  }
+}
+
+///|
+test "the host is not asked for letters that there is no work left for" {
+  // The font, two letters, and what else it takes to read the file.
+  for item in [(2900000L, 0), (3200000L, 1)] {
+    let (budget, want) = item
+    let mut lines = 0
+    let fonts = Fonts::new(q => {
+      if q.text == "" {
+        return [1.0e6]
+      }
+      lines += 1
+      triangle(q)
+    })
+    let work = Work::new(budget)
+    ignore(parse_within("<svg><text>ab</text></svg>", work, 0, Some(fonts))) catch {
+      e => assert_true(e is Limit(_, _))
+    }
+    assert_eq((lines, work.left >= 0), (want, want == 1))
+  }
 }

@@ -1117,6 +1117,7 @@ fn view(
     s.watch()
     s.bounds()
   }
+  @graphics.install_svg(ui.driver) |> ignore
   @dock.dock_view(
     ui,
     sc,
@@ -1126,7 +1127,6 @@ fn view(
     bounds,
     id => host.panel_title(id),
     (c, body, id) => host.mount_panel(c, body, id) |> ignore,
-    pill_tabs=true,
   )
   |> ignore
   recovery_dialog(ui, s, sc)

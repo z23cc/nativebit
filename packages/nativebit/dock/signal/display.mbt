@@ -6,16 +6,27 @@ pub(all) struct PanelPolicy {
 }
 
 ///|
-fn DockNode::visible(self : DockNode, hidden : (String) -> Bool) -> DockNode {
+fn DockNode::visible(
+  self : DockNode,
+  hidden : (String) -> Bool,
+  center~ : Bool = false,
+) -> DockNode? {
   match self {
     Tabs(id, tabs, active) => {
+      let empty = center && tabs.is_empty()
       let tabs = tabs.filter(t => !hidden(t))
+      if !empty && tabs.is_empty() {
+        return None
+      }
       let keep = active is Some(t) && tabs.contains(t)
-      Tabs(id, tabs, if keep { active } else { tabs.get(0) })
+      Some(Tabs(id, tabs, if keep { active } else { tabs.get(0) }))
     }
     // A leading dot separates app split IDs from the three display dividers.
     Split(id, axis, r, a, b) =>
-      Split("." + id, axis, r, a.visible(hidden), b.visible(hidden))
+      match (a.visible(hidden, center~), b.visible(hidden, center~)) {
+        (Some(l), Some(rgt)) => Some(Split("." + id, axis, r, l, rgt))
+        (other, None) | (None, other) => other
+      }
   }
 }
 
@@ -26,13 +37,19 @@ fn DockState::display(
   narrow : Bool,
   hidden : (String) -> Bool,
 ) -> DockNode {
-  let mut tree = self.layout.root().visible(hidden)
+  let center = self.layout.root()
+  let mut tree = center
+    .visible(hidden, center=true)
+    .unwrap_or_else(() => {
+      let mut id = ""
+      center.visit((g, _, _) => if id == "" { id = g })
+      Tabs(id, [], None)
+    })
   if self.zoomed is Some(group) {
     let mut found : DockNode? = None
     for t in self.layout.trees() {
-      t
-      .visible(hidden)
-      .visit((id, tabs, a) => {
+      guard t.visible(hidden) is Some(shown) else { continue }
+      shown.visit((id, tabs, a) => {
         if id == group && a is Some(_) {
           found = Some(Tabs(id, tabs, a))
         }
@@ -51,23 +68,20 @@ fn DockState::display(
         first = id
       }
       all.append(tabs)
-      if active is None {
-        active = a
-      }
-    })
-    if self.selected is Some(tab) && all.contains(tab) {
-      active = Some(tab)
-    }
-    tree.visit((id, tabs, _) => {
-      if active is Some(t) && tabs.contains(t) {
+      if self.selected is Some(t) && tabs.contains(t) {
         first = id
+        active = Some(t)
+      } else if active is None && a is Some(_) {
+        first = id
+        active = a
       }
     })
     return Tabs(first, all, active)
   }
   let size = (k : Edge) => {
     match self.layout.edge(k) {
-      Some({ open: true, size, .. }) => size
+      Some({ open: true, root, size, }) if root.visible(hidden) is Some(_) =>
+        size
       _ => 0.0
     }
   }
@@ -80,7 +94,7 @@ fn DockState::display(
     guard self.layout.edge(k) is Some({ open: true, root, size, }) else {
       continue
     }
-    let panel = root.visible(hidden)
+    guard root.visible(hidden) is Some(panel) else { continue }
     let axis : SplitAxis = if k == Bottom { Vertical } else { Horizontal }
     let ratio = match k {
       Left => size * scale / (width - right * scale).max(1.0)

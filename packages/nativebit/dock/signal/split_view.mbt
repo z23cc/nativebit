@@ -76,56 +76,44 @@ fn fixed(
 fn interactive(
   ui : @widgets.Ui,
   node : @sg.NodeHandle,
-  enabled : () -> Bool,
   extra~ : () -> UInt32 = () => 0U,
 ) -> Unit {
-  node.bind_control_flags(() => {
-    if enabled() {
-      @engine.ctrl_focusable | extra()
-    } else {
-      @engine.ctrl_disabled
-    }
-  })
-  node.bind_style_deltas(() => {
-    ui.palette.get().control_style(Ghost, disabled=!enabled()).deltas(0.0)
-  })
+  node.bind_control_flags(() => @engine.ctrl_focusable | extra())
+  node.bind_style_deltas(() => ui.palette.get().control_style(Ghost).deltas(0))
 }
 
 ///|
-fn button(
+fn icon(
   ui : @widgets.Ui,
   sc : @sg.Scope,
   parent : @sg.NodeHandle,
-  layout : () -> @engine.LayoutStyle,
-  glyph : () -> String,
-  label : () -> String,
-  enabled : () -> Bool,
+  key : UInt64,
+  path : String,
+  label : String,
   action : () -> Unit,
-  expanded? : () -> Bool,
 ) -> Unit {
-  let node = box(ui, sc, parent, layout)
-  interactive(ui, node, enabled)
-  sc.effect(() => {
-    let role : @sg.AxRole = if expanded is Some(read) {
-      Disclosure(read())
-    } else {
-      Button
-    }
-    ui.driver.set_ax_role(node, Some(role)) |> ignore
-    ui.driver.set_ax_label(node, label()) |> ignore
-  })
-  ui.driver.on_action(node, action, keys=() => {
+  let node = box(ui, sc, parent, () => fixed(28, 28, center=true), key~)
+  interactive(ui, node)
+  let d = ui.driver
+  d.set_ax_role(node, Some(Button)) |> ignore
+  d.set_ax_label(node, label) |> ignore
+  d.on_action(node, action, keys=() => {
     [(@engine.chord_key(0U, @engine.vk_return), action)]
   })
   |> ignore
-  let text = ui.text(sc, node, glyph, size=12.0, wrap=false, color=p => {
-    if enabled() {
-      p.text_primary
-    } else {
-      p.text_disabled
-    }
-  })
-  ui.driver.set_ax_hidden(text, true) |> ignore
+  let hover = d.watch_hover(node)
+  let focus = d.watch_focus(node)
+  let source = () => {
+    let p = ui.palette.get()
+    let c = if hover() || focus() { p.text_primary } else { p.text_muted }
+    let rgb = "rgb(\{c.r()},\{c.g()},\{c.b()})"
+    let svg = "<svg viewBox='0 0 16 16'><path fill='none' stroke='\{rgb}' stroke-width='1.5' stroke-linecap='round' d='\{path}'/></svg>"
+    @sg.ImageSource::bytes(
+      Bytes::makei(svg.length(), i => svg[i].to_int().to_byte()),
+    )
+  }
+  let image = ui.image(sc, node, source, alt="", layout=fixed(16, 16))
+  d.set_ax_hidden(image, true) |> ignore
 }
 
 ///|
@@ -192,50 +180,30 @@ fn split(
     let r = rects().0
     fixed(r.w, r.h)
   })
-  let handle = box(ui, sc, root, () => {
+  let grip = box(ui, sc, root, () => {
     let r = rects().1
-    fixed(r.w, r.h, row=!horizontal)
+    fixed(r.w, r.h, center=true)
   })
-  let part = (middle : Bool) => {
-    let r = rects().1
-    let length = if horizontal { r.h } else { r.w }
-    let edge = (length / 4.0).min(24.0)
-    let size = if middle { length - 2.0 * edge } else { edge }
-    if horizontal {
-      fixed(r.w, size, center=true)
-    } else {
-      fixed(size, r.h, center=true)
-    }
-  }
-  let nudge = (step : Double, glyph : String, direction : String) => {
-    let next = () => clamp(value() + step)
-    button(
-      ui,
-      sc,
-      handle,
-      () => part(false),
-      () => glyph,
-      () => "\{direction} first pane, \{label}",
-      () => next() != value(),
-      () => on_resize(next()),
-    )
-  }
-  nudge(-0.05, "−", "Shrink")
-  let grip = box(ui, sc, handle, () => part(true))
-  nudge(0.05, "+", "Grow")
+  let hover = ui.driver.watch_hover(grip)
+  let focus = ui.driver.watch_focus(grip)
+  let drag = sc.signal(false)
+  let hot = () => hover() || focus() || drag.get()
   let line = box(ui, sc, grip, () => {
     let r = rects().1
+    let thickness : Float = if hot() { 3 } else { 1 }
     if horizontal {
-      fixed(2.0, r.h.min(28.0))
+      fixed(thickness, r.h)
     } else {
-      fixed(r.w.min(28.0), 2.0)
+      fixed(r.w, thickness)
     }
   })
   line.bind_paint(() => {
-    Some({ ..@engine.PaintStyle::default(), bg: ui.palette.get().text_muted, })
+    let p = ui.palette.get()
+    let bg = if hot() { p.accent } else { p.border }
+    Some({ ..@engine.PaintStyle::default(), bg, })
   })
   ui.driver.set_ax_hidden(line, true) |> ignore
-  interactive(ui, grip, () => true)
+  grip.bind_control_flags(() => @engine.ctrl_focusable)
   ui.driver.set_ax_label(grip, label) |> ignore
   ui.driver.on_ax_step(
     grip,
@@ -273,6 +241,7 @@ fn split(
   // Freeze the container together with the accepted grip at Down.
   let mut origin = (0.5, 0.0)
   ui.driver.on_drag(grip, ev => {
+    drag.set(ev.phase is (Down | Move))
     match ev.phase {
       Down => {
         let r = accepted().unwrap_or(@nb.Rect::zero())

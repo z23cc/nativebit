@@ -11,8 +11,6 @@ fn navigation_page(
     "Drag a tab to a side to split. Shift+F10 opens its menu.",
     body => {
       let ui = d.ui
-      let pane = d.pane(sc, body, height=282)
-      let area = ui.driver.watch_layout(pane)
       let tabs = ["Notes", "Review", "Tasks", "Files"]
       let model = @dock.DockLayout::new(Tabs("work", tabs, Some("Notes")))
         .drop_tab("Files", ToEdge(Left))
@@ -29,6 +27,35 @@ fn navigation_page(
           _ => start
         },
       )
+      let sheet : @signal.Signal[@dock.Edge?] = sc.signal(None)
+      if d.open == "sheet" {
+        sheet.set(Some(Left))
+      }
+      let pane = d.pane(sc, body, height=282)
+      let area = ui.driver.watch_layout(pane)
+      let narrow = () => area().w < 442
+      let open = () => {
+        if narrow() {
+          sheet.get() == Some(Left)
+        } else {
+          state.get().layout().edge(Left) is Some({ open: true, .. })
+        }
+      }
+      ui.toggle_switch(sc, body, 202881UL, "Left dock", open, () => {
+        let next = !open()
+        state.update(s => s.zoom(None))
+        if narrow() {
+          sheet.set(if next { Some(Left) } else { None })
+        } else {
+          state.update(s => {
+            s.with_layout(s.layout().set_edge(Left, open=next)) catch {
+              _ => s
+            }
+          })
+        }
+      })
+      |> ignore
+      @graphics.install_svg(ui.driver) |> ignore
       @dock.dock_view(
         ui,
         sc,
@@ -44,20 +71,30 @@ fn navigation_page(
             "Review" => "Check the new layout"
             _ => "Reminders\n\nTeam meeting at 10:30\nReview release notes"
           }
-          ui.text_input(
-            c,
-            b,
-            id.hash().to_uint64(),
-            @signal.TextBuffer::new(c, initial=text, multiline=true),
-            label=id,
-            show_label=false,
-            input_h=155,
-            layout=style => style.with_w(Pct(1.0)),
-          )
-          |> ignore
+          let buffer = @signal.TextBuffer::new(c, initial=text, multiline=true)
+          let field = ui.driver
+            .mount_text_field(c, b, id.hash().to_uint64(), buffer, layout={
+              ..@engine.LayoutStyle::default(),
+              flex_grow: 1,
+              pad_t: 12,
+              pad_l: 12,
+              overflow: Clip,
+            })
+            .unwrap()
+          ui.driver.set_ax_label(field, id) |> ignore
+          c.effect(() => {
+            field
+            .scene()
+            .set_text_style(field.id(), {
+              ..@engine.TextStyle::default(),
+              font_size_pt: 14,
+              color: ui.palette.get().text_primary,
+            })
+            |> ignore
+          })
         },
         narrow_at=440,
-        sheet=sc.signal(if d.open == "sheet" { Some(Left) } else { None }),
+        sheet~,
         policy=id => { close: id != "Files", zoom: true, hidden: false, },
       )
       |> ignore

@@ -5,9 +5,10 @@ priv struct View {
   tab_label : (String) -> String
   group_label : (String) -> String
   content : (@sg.Scope, @sg.NodeHandle, String) -> Unit
-  pill_tabs : Bool
-  groups : @sg.Memo[Array[(String, Array[String])]]
-  zones : Array[(() -> @engine.ShownNode?, @sg.NodeHandle)]
+  focus : @sg.Signal[String?]
+  zones : Array[
+    (() -> @engine.ShownNode?, @sg.NodeHandle, String, () -> Array[String]),
+  ]
   locked : () -> Bool
   policy : (String) -> PanelPolicy
   close : (String) -> Bool
@@ -25,24 +26,31 @@ fn View::send(self : View, event : DockEvent) -> Unit {
 
 ///|
 fn View::target(self : View, ev : @sg.DragEvent) -> Placement? {
-  for i, (read, strip) in self.zones {
+  for (read, strip, id, items) in self.zones {
     guard read() is Some(zone) && zone.contains(ev.window_x, ev.window_y) else {
       continue
     }
     let (x, y) = zone.local_point(ev.window_x, ev.window_y)
-    let (id, tabs) = self.groups.get()[i]
+    let tabs = items()
     let n = tabs.length()
     let { w, h, .. } = zone.layout_rect
     if y < tab_bar_height && n > 0 {
       let offset = strip.scene().scroll_offset(strip.id()).unwrap_or((0.0, 0.0)).0
-      let pos = ((x + offset) / tab_width(w, n) + 0.5).to_int().min(n)
+      let mut pos = 0
+      for child in strip.scene().children_ids(strip.id()) {
+        if strip.scene().layout_rect(child) is Some(r) &&
+          x + offset >= r.x + r.w / 2 {
+          pos += 1
+        }
+      }
+      pos = pos.min(n)
       if ev.phase is Up {
         return Some(self.slot(id, tabs, pos))
       }
       return Some(At(id, pos))
     }
     let x = x / w
-    let y = (y - tab_bar_height) / (h - 62).max(1.0)
+    let y = (y - tab_bar_height) / (h - tab_bar_height).max(1.0)
     if n == 0 || (x - 0.5).abs().max((y - 0.5).abs()) <= 1.0 / 6.0 {
       return Some(Join(id))
     }
@@ -81,11 +89,26 @@ fn View::change(
   self : View,
   f : (DockLayout) -> DockLayout raise DockError,
 ) -> Unit {
-  self.state.update(s => {
-    { ..s, layout: f(s.layout), drag: None, } catch {
-      _ => s
+  self.state.update(s => s.with_layout(f(s.layout)) catch { _ => s })
+}
+
+///|
+fn View::close_tab(self : View, tab : String, group : String) -> Unit {
+  if (self.locked)() || !(self.policy)(tab).close || !(self.close)(tab) {
+    return
+  }
+  self.change(l => l.close(tab))
+  let mut next = None
+  for tree in self.state.peek().layout.trees() {
+    if tree.visible(t => (self.policy)(t).hidden, center=true) is Some(shown) {
+      shown.visit((g, _, a) => {
+        if next is None || g == group {
+          next = Some(a.unwrap_or(""))
+        }
+      })
     }
-  })
+  }
+  self.focus.set(Some(next.unwrap_or("")))
 }
 
 ///|
@@ -98,18 +121,15 @@ fn View::tab(
   index : Int32,
   count : Int32,
   selected : () -> Bool,
-  bounds : () -> @nb.Rect,
+  open : (String) -> Unit,
 ) -> @sg.NodeHandle {
   let ui = self.ui
-  let width = () => tab_width(bounds().w, count)
-  let node = box(
-    ui,
-    sc,
-    strip,
-    () => fixed(width(), bounds().h, row=true),
-    key=@widgets.part_key(self.key, tab.hash().to_uint64()),
-  )
-  interactive(ui, node, () => true, extra=() => {
+  let node = box(ui, sc, strip, () => {
+    ..@engine.LayoutStyle::default().with_h(Pt(tab_bar_height - 1)),
+    direction: Column,
+    flex_shrink: 0,
+  })
+  interactive(ui, node, extra=() => {
     if selected() {
       @engine.ctrl_roving_choice | @engine.ctrl_roving_selected
     } else {
@@ -122,7 +142,11 @@ fn View::tab(
     if !(self.locked)() {
       let release = ev.phase is Up &&
         (is_tab_drag(ev) || self.state.peek().drag is Some(_))
-      self.state.update(s => s.drag_tab(tab, ev, self.target(ev)))
+      let target = self.target(ev)
+      self.state.update(s => s.drag_tab(tab, ev, target))
+      if release && target is Some(_) {
+        self.focus.set(Some(tab))
+      }
       if release {
         (self.release)(tab, ev.window_x, ev.window_y)
       }
@@ -151,91 +175,72 @@ fn View::tab(
       None
     }
   })
-  let edge = (slot : Int32) => {
-    let mark = box(ui, sc, node, () => fixed(width().min(2.0) / 2.0, bounds().h))
-    mark.bind_paint(() => {
-      if slot >= 0 &&
-        self.state.get().drag is Some({ target: Some(At(g, i)), .. }) &&
-        g == group &&
-        i == slot {
-        Some({ ..@engine.PaintStyle::default(), bg: ui.palette.get().accent, })
-      } else {
-        None
-      }
-    })
-    ui.driver.set_ax_hidden(mark, true) |> ignore
-  }
-  edge(index)
+  let closable = () => !(self.locked)() && (self.policy)(tab).close
   let face = box(ui, sc, node, () => {
-    let pad : Float = if self.pill_tabs { 3.0 } else { 0.0 }
+    let pad = ui.metrics.get().space(Md)
     {
-      ..@engine.LayoutStyle::default(),
-      direction: Column,
-      flex_grow: 1.0,
-      overflow: Clip,
+      ..@engine.LayoutStyle::default().with_h(Pt(tab_bar_height - 3)),
+      direction: Row,
+      align_items: Center,
       pad_l: pad,
-      pad_r: pad,
-      pad_t: pad,
-      pad_b: pad,
-    }
-  })
-  ui.driver.set_ax_hidden(face, true) |> ignore
-  let label = box(ui, sc, face, () => {
-    ..fixed(0, 0, center=true).with_w(Auto),
-    flex_grow: 1.0,
-  })
-  ui.text(sc, label, () => (self.tab_label)(tab), size=13.0, wrap=false, color=p => {
-    if selected() {
-      p.text_primary
-    } else {
-      p.text_muted
-    }
-  })
-  |> ignore
-  let marker = if self.pill_tabs {
-    label
-  } else {
-    box(ui, sc, face, () => {
-      ..@engine.LayoutStyle::default().with_h(Pt(bounds().h.min(2))),
-      flex_shrink: 0,
-    })
-  }
-  marker.bind_paint(() => {
-    guard selected() else { return None }
-    let p = ui.palette.get()
-    Some({
-      ..@engine.PaintStyle::default(),
-      bg: if self.pill_tabs {
-        p.bg_hover
+      pad_r: if closable() {
+        0
       } else {
-        p.accent
+        pad
       },
-      radius: @nb.Corners::all(if self.pill_tabs { bounds().h / 2 } else { 0 }),
-    })
-  })
-  let allowed = () => !(self.locked)() && (self.policy)(tab).close
-  let close = () => {
-    if allowed() && (self.close)(tab) {
-      self.change(l => l.close(tab))
+      flex_shrink: 0,
     }
-  }
-  mount(sc, allowed, (c, show) => {
+  })
+  let text = ui.text(
+    sc,
+    face,
+    () => (self.tab_label)(tab),
+    size=ui.metrics.get().font_size_pt,
+    wrap=false,
+    color=p => if selected() { p.text_primary } else { p.text_muted },
+  )
+  ui.driver.set_ax_hidden(text, true) |> ignore
+  let marker = box(ui, sc, node, () => {
+    @engine.LayoutStyle::default().with_h(Pt(2))
+  })
+  marker.bind_paint(() => {
+    if selected() {
+      Some({ ..@engine.PaintStyle::default(), bg: ui.palette.get().accent, })
+    } else {
+      None
+    }
+  })
+  let close = () => self.close_tab(tab, group)
+  mount(sc, closable, (c, show) => {
     if show {
-      button(
-        ui,
-        c,
-        node,
-        () => fixed(22, bounds().h, center=true),
-        () => "×",
-        () => "Close " + (self.tab_label)(tab),
-        allowed,
-        close,
-      )
+      let label = "Close " + (self.tab_label)(tab)
+      icon(ui, c, face, 0UL, "M4 4L12 12M12 4L4 12", label, close)
     }
   })
   ui.driver.on_aux_press(node, close) |> ignore
-  self.menu(sc, node, tab, group)
-  edge(if index + 1 == count { count } else { -1 })
+  ui.driver.on_action(node, () => self.send(Select(tab)), keys=() => {
+    [(@engine.chord_key(@engine.mod_shift, @engine.vk_f10), () => open(tab))]
+  })
+  |> ignore
+  ui.driver.on_context_menu(node, (_, _) => open(tab)) |> ignore
+  let size = ui.driver.watch_layout(node)
+  let mark = box(ui, sc, node, () => {
+    let x : Float = match self.state.get().drag {
+      Some({ target: Some(At(g, i)), .. }) if g == group && i == index => 0
+      Some({ target: Some(At(g, i)), .. }) if g == group &&
+        i == count &&
+        i == index + 1 => size().w - 2
+      _ => -3
+    }
+    {
+      ..fixed(2, if x < 0 { 0 } else { tab_bar_height - 1 }),
+      margin_l: x,
+      margin_t: 1 - tab_bar_height,
+    }
+  })
+  mark.bind_paint(() => {
+    Some({ ..@engine.PaintStyle::default(), bg: ui.palette.get().accent, })
+  })
   node
 }
 
@@ -263,112 +268,6 @@ fn[T : Eq] mount(
 }
 
 ///|
-fn View::toolbar(
-  self : View,
-  sc : @sg.Scope,
-  parent : @sg.NodeHandle,
-  group : String,
-  tabs : () -> Array[String],
-  active : () -> String?,
-  bounds : () -> @nb.Rect,
-) -> Unit {
-  let group_index = self.zones.length() - 1
-  let size = () => fixed((bounds().w / 8.0).min(30.0), bounds().h, center=true)
-  for index, glyph in ["←", "→", "⇤", "⇥"] {
-    let destination = () => {
-      guard !(self.locked)() &&
-        active() is Some(tab) &&
-        tabs().search(tab) is Some(i) else {
-        return None
-      }
-      let delta = if index % 2 == 0 { -1 } else { 1 }
-      if index < 2 {
-        guard tabs().get(i + delta) is Some(_) else { return None }
-        return Some(
-          self.slot(group, tabs(), if delta < 0 { i - 1 } else { i + 2 }),
-        )
-      }
-      self.groups.get().get(group_index + delta).map(g => Join(g.0))
-    }
-    let label = () => {
-      guard active() is Some(tab) else { return "" }
-      let name = (self.tab_label)(tab)
-      match index {
-        0 => "Move \{name} one position left"
-        1 => "Move \{name} one position right"
-        _ => {
-          let target = match destination() {
-            Some(Join(id)) => (self.group_label)(id)
-            _ => if index == 2 { "previous group" } else { "next group" }
-          }
-          "Move \{name} to \{target}"
-        }
-      }
-    }
-    button(
-      self.ui,
-      sc,
-      parent,
-      size,
-      () => glyph,
-      label,
-      () => destination() is Some(_),
-      () => {
-        if active() is Some(tab) && destination() is Some(place) {
-          self.state.update(s => s.place(tab, place))
-        }
-      },
-    )
-  }
-  let zoom = () => self.state.get().zoomed == Some(group)
-  button(
-    self.ui,
-    sc,
-    parent,
-    size,
-    () => if zoom() { "⊟" } else { "⤢" },
-    () => if zoom() { "Restore" } else { "Zoom " + group },
-    () => zoom() || (active() is Some(tab) && (self.policy)(tab).zoom),
-    () => {
-      self.sheet.set(None)
-      self.state.update(s => s.zoom(if zoom() { None } else { Some(group) }))
-    },
-  )
-  for i, (k, name) in edges {
-    let info = () => self.state.get().layout.edge(k)
-    let open = () => {
-      if (self.narrow)() {
-        self.sheet.get() == Some(k)
-      } else {
-        info() is Some({ open: true, .. })
-      }
-    }
-    mount(sc, () => info() is Some(_), (c, show) => {
-      if show {
-        button(
-          self.ui,
-          c,
-          parent,
-          size,
-          () => ["◧", "◨", "⬒"][i],
-          () => name + " dock",
-          () => true,
-          () => {
-            let next = !open()
-            if (self.narrow)() {
-              self.sheet.set(if next { Some(k) } else { None })
-            } else {
-              self.change(l => l.set_edge(k, open=next))
-            }
-          },
-          expanded=open,
-        )
-      }
-    })
-  }
-}
-
-///|
 fn View::group(
   self : View,
   sc : @sg.Scope,
@@ -385,18 +284,22 @@ fn View::group(
   })
   let strip_rect = () => tab_rects(bounds()).0
   let bar = box(ui, sc, root, () => {
-    fixed(strip_rect().w, strip_rect().h, row=true)
+    ..fixed(strip_rect().w, (strip_rect().h - 1).max(0), row=true),
+    align_items: Center,
   })
   let strip = box(ui, sc, bar, () => {
-    ..fixed(0, strip_rect().h, row=true),
+    ..fixed(0, (strip_rect().h - 1).max(0), row=true),
+    gap: 2,
     flex_grow: 1.0,
   })
-  self.zones.push((ui.driver.track_window_bounds(root), strip))
+  self.zones.push((ui.driver.track_window_bounds(root), strip, group, tabs))
   let port = ui.driver.watch_layout(strip)
-  mount(sc, active, (child, id) => {
-    if id is Some(tab) {
-      (self.actions)(child, bar, tab)
-    }
+  let open = self.menu(sc, bar, group, tabs, active)
+  let border = box(ui, sc, root, () => {
+    fixed(strip_rect().w, strip_rect().h.min(1))
+  })
+  border.bind_paint(() => {
+    Some({ ..@engine.PaintStyle::default(), bg: ui.palette.get().border, })
   })
   @widgets.roving_horizontal(strip) |> ignore
   ui.driver.set_ax_role(strip, Some(TabList)) |> ignore
@@ -406,30 +309,27 @@ fn View::group(
     fixed(r.w, r.h)
   })
   ui.driver.set_ax_role(body, Some(TabPanel)) |> ignore
-  let actions = () => tab_rects(bounds()).2
-  let row = box(ui, sc, root, () => fixed(actions().w, actions().h, row=true))
-  self.toolbar(sc, row, group, tabs, active, actions)
-  mount(sc, tabs, (sc, tabs) => {
-    let nodes = tabs.mapi((i, tab) => {
-      self.tab(
-        sc,
-        strip,
-        group,
-        tab,
-        i,
-        tabs.length(),
-        () => active() == Some(tab),
-        strip_rect,
-      )
+  strip.bind_control_flags(() => {
+    if tabs().is_empty() {
+      @engine.ctrl_focusable
+    } else {
+      0U
+    }
+  })
+  mount(sc, tabs, (child, list) => {
+    let nodes = list.mapi((i, tab) => {
+      let selected = () => active() == Some(tab)
+      self.tab(child, strip, group, tab, i, list.length(), selected, open)
     })
-    sc.effect(() => {
-      let owner = if active() is Some(tab) && tabs.search(tab) is Some(i) {
-        let w = tab_width(bounds().w, tabs.length()).to_double()
+    let cells = nodes.map(n => ui.driver.watch_layout(n))
+    child.effect(() => {
+      let owner = if active() is Some(tab) && list.search(tab) is Some(i) {
+        let r = cells[i]()
         let width = port().w.to_double()
         let at = strip.scene().scroll_offset_d(strip.id()).unwrap_or((0.0, 0.0)).0
-        let left = i.to_double() * w
-        if width > 0 {
-          let next = at.max(left + w - width).min(left)
+        let left = r.x.to_double()
+        if width > 0 && r.w > 0 {
+          let next = at.max(left + r.w.to_double() - width).min(left)
           strip.scene().apply_scroll_request(strip.id(), next, 0) |> ignore
         }
         Some(nodes[i])
@@ -438,17 +338,24 @@ fn View::group(
       }
       ui.driver.set_ax_owner(body, owner) |> ignore
     })
+    child.effect(() => {
+      guard self.focus.get() is Some(tab) else { return }
+      let target = if tab == "" && list.is_empty() {
+        strip
+      } else if list.search(tab) is Some(i) {
+        nodes[i]
+      } else {
+        return
+      }
+      if ui.driver.focus_id(target.id()) {
+        self.focus.set(None)
+      }
+    })
   })
   mount(sc, active, (child, id) => {
     guard id is Some(tab) else {
-      ui.text(
-        child,
-        body,
-        () => "\{(self.group_label)(group)} · No tabs",
-        size=13.0,
-        color=p => p.text_muted,
-      )
-      |> ignore
+      let empty = () => (self.group_label)(group) + " · No tabs"
+      ui.text(child, body, empty, size=13, color=p => p.text_muted) |> ignore
       return
     }
     child.effect(() => {
@@ -467,7 +374,7 @@ fn View::group(
       Some({ target: Some(Join(g)), .. }) if g == group => (0, 0, w, h)
       _ => (0, 0, 0, 0)
     }
-    { ..fixed(a, b), margin_l: x, margin_t: y - h - tab_rects(bounds()).2.h, }
+    { ..fixed(a, b), margin_l: x, margin_t: y - h, }
   })
   mark.bind_paint(() => {
     Some({
@@ -479,23 +386,16 @@ fn View::group(
 }
 
 ///|
-#derive(Eq)
-priv enum Shape {
-  Group(String)
-  Branch(String, SplitAxis, Shape, Shape)
-}
-
-///|
 fn View::node(
   self : View,
   sc : @sg.Scope,
   parent : @sg.NodeHandle,
-  tree : Shape,
+  tree : DockNode,
   read : () -> DockNode,
   bounds : () -> @nb.Rect,
 ) -> Unit {
   match tree {
-    Group(group) => {
+    Tabs(group, _, _) => {
       let data = () => {
         match read() {
           Tabs(_, tabs, a) => (tabs, a)
@@ -504,15 +404,36 @@ fn View::node(
       }
       self.group(sc, parent, group, () => data().0, () => data().1, bounds)
     }
-    Branch(id, axis, a, b) => {
-      let ratio = () => {
+    Split(id, axis, _, a, b) => {
+      let parts = () => {
         match read() {
-          Split(_, _, v, _, _) => v
-          _ => 0.5
+          Split(_, _, v, l, r) => (v, l, r)
+          n => (0.5, n, n)
         }
       }
+      let ratio = () => parts().0
       let edge = edges.search_by(pair => pair.1 == id).map(i => edges[i].0)
-      let label = if edge is Some(_) { id + " dock" } else { id[1:].to_owned() }
+      let outer = edge is Some(_)
+      let label = if outer { id + " dock" } else { id[1:].to_owned() }
+      let resize = (v : Double) => {
+        guard edge is Some(k) else {
+          self.send(Resize(label, v))
+          return
+        }
+        if v == ratio() {
+          return
+        }
+        let span = if k == Bottom { bounds().h } else { bounds().w }
+        let size = (span.to_double() - 14) * (if k == Left { v } else { 1 - v })
+        self.change(l => {
+          if size < 48 {
+            l.set_edge(k, open=false)
+          } else {
+            l.set_edge(k, size=size.max(96))
+          }
+        })
+      }
+      let title = label + " pane divider"
       let panes = split(
         self.ui,
         sc,
@@ -521,46 +442,22 @@ fn View::node(
         axis,
         ratio,
         bounds,
-        v => {
-          guard edge is Some(k) else {
-            self.send(Resize(label, v))
-            return
-          }
-          if v == ratio() {
-            return
-          }
-          let span = if k == Bottom { bounds().h } else { bounds().w }
-          let size = (span.to_double() - 14) *
-            (if k == Left { v } else { 1 - v })
-          self.change(l => {
-            if size < 48 {
-              l.set_edge(k, open=false)
-            } else {
-              l.set_edge(k, size=size.max(96))
-            }
-          })
-        },
-        label + " pane divider",
-        edge is Some(_),
+        resize,
+        title,
+        outer,
       )
-      let parts = () => {
-        match read() {
-          Split(_, _, _, l, r) => (l, r)
-          n => (n, n)
-        }
-      }
       let boxes = () => split_rects(bounds(), axis, ratio())
-      self.node(sc, panes.start, a, () => parts().0, () => boxes().0)
-      self.node(sc, panes.end, b, () => parts().1, () => boxes().2)
+      self.node(sc, panes.start, a, () => parts().1, () => boxes().0)
+      self.node(sc, panes.end, b, () => parts().2, () => boxes().2)
     }
   }
 }
 
 ///|
-fn structure(tree : DockNode) -> Shape {
+fn structure(tree : DockNode) -> DockNode {
   match tree {
-    Tabs(group, _, _) => Group(group)
-    Split(id, axis, _, a, b) => Branch(id, axis, structure(a), structure(b))
+    Tabs(group, _, _) => Tabs(group, [], None)
+    Split(id, axis, _, a, b) => Split(id, axis, 0.5, structure(a), structure(b))
   }
 }
 
@@ -577,7 +474,6 @@ pub fn dock_view(
   tab_label : (String) -> String,
   content : (@sg.Scope, @sg.NodeHandle, String) -> Unit,
   group_label~ : (String) -> String = id => id,
-  pill_tabs~ : Bool = false,
   locked~ : () -> Bool = () => false,
   policy~ : (String) -> PanelPolicy = _ => {
     close: false,
@@ -597,6 +493,7 @@ pub fn dock_view(
   let hidden = (t : String) => policy(t).hidden
   let sheet = sheet.unwrap_or_else(() => sc.signal(None))
   // Only the host belongs to the current group. Panel scopes live with the dock.
+  let focus : @sg.Signal[String?] = sc.signal(None)
   let cache : Map[String, CachedPanel] = Map([])
   let show = (child : @sg.Scope, body : @sg.NodeHandle, tab : String) => {
     let panel = cache.get_or_init(tab, () => {
@@ -650,11 +547,6 @@ pub fn dock_view(
     bounds : () -> @nb.Rect,
   ) => {
     let tree = owner.memo(read)
-    let groups = owner.memo(() => {
-      let result = []
-      tree.get().visit((g, t, _) => result.push((g, t)))
-      result
-    })
     mount(owner, () => structure(tree.get()), (child, shape) => {
       let view : View = {
         ui,
@@ -662,8 +554,7 @@ pub fn dock_view(
         tab_label,
         group_label,
         content: show,
-        pill_tabs,
-        groups,
+        focus,
         zones: [],
         locked,
         policy,
@@ -701,7 +592,8 @@ pub fn dock_view(
           narrow() &&
           sheet.get() == Some(k) &&
           state.get().zoomed is None &&
-          state.get().layout.edge(k) is Some(_)
+          state.get().layout.edge(k) is Some(v) &&
+          v.root.visible(hidden) is Some(_)
         },
         name + " dock",
         (c, body) => {
@@ -711,7 +603,7 @@ pub fn dock_view(
             body,
             () => {
               match state.get().layout.edge(k) {
-                Some(v) => v.root.visible(hidden)
+                Some(v) => v.root.visible(hidden).unwrap_or(Tabs("", [], None))
                 None => Tabs("", [], None)
               }
             },
@@ -754,67 +646,152 @@ fn CachedPanel::detach(self : CachedPanel) -> Unit {
 fn View::menu(
   self : View,
   sc : @sg.Scope,
-  node : @sg.NodeHandle,
-  tab : String,
+  bar : @sg.NodeHandle,
   group : String,
-) -> Unit {
+  tabs : () -> Array[String],
+  active : () -> String?,
+) -> (String) -> Unit {
+  let key = @widgets.part_key(self.key, group.hash().to_uint64())
   let model = sc.signal(@widgets.MenuModel::closed())
-  let destinations = () => {
-    let result : Array[(String, Placement)] = []
-    for i, name in ["Left", "Right", "Above", "Below"] {
-      result.push(
-        (
-          "Split " + name,
-          Beside(group, if i < 2 { Horizontal } else { Vertical }, i % 2 == 0),
-        ),
-      )
+  let target = sc.signal("")
+  let zoomed = () => self.state.get().zoomed == Some(group)
+  let can_zoom = (id : String) => {
+    zoomed() || (id != "" && (self.policy)(id).zoom)
+  }
+  let zoom = (id : String) => {
+    self.state.update(s => s.zoom(if zoomed() { None } else { Some(group) }))
+    self.focus.set(Some(id))
+  }
+  let commands = () => {
+    let tab = target.get()
+    let list = tabs()
+    let i = list.search(tab).unwrap_or(-1)
+    let movable = i >= 0 && !(self.locked)()
+    let rows : Array[(@widgets.MenuItem, () -> Unit)] = []
+    let add = (name : String, enabled : Bool, run : () -> Unit) => {
+      let n = rows.length() + 1
+      let id = n.reinterpret_as_uint()
+      let key = n.to_uint64()
+      let item = @widgets.menu_action(key, name, id, disabled=!enabled)
+      rows.push((item, run))
     }
-    for (k, name) in edges {
-      result.push(("Move to " + name + " dock", ToEdge(k)))
+    let sep = () => {
+      let key = rows.length().to_uint64() + 1UL
+      rows.push((@widgets.menu_separator(key), () => ()))
     }
-    for tree in self.state.get().layout.trees() {
+    let place = (dest : Placement) => {
+      self.state.update(s => s.place(tab, dest))
+      self.focus.set(Some(tab))
+    }
+    add("Move left", movable && i > 0, () => {
+      place(self.slot(group, list, i - 1))
+    })
+    add("Move right", movable && i + 1 < list.length(), () => {
+      place(self.slot(group, list, i + 2))
+    })
+    sep()
+    for j, name in ["left", "right", "above", "below"] {
+      let axis : SplitAxis = if j < 2 { Horizontal } else { Vertical }
+      add("Split " + name, movable && list.length() > 1, () => {
+        place(Beside(group, axis, j % 2 == 0))
+      })
+    }
+    sep()
+    let layout = self.state.get().layout
+    let groups = (tree : DockNode, edge : Edge?) => {
       tree.visit((id, _, _) => {
         if id != group {
-          result.push(("Move to " + (self.group_label)(id), Join(id)))
+          add("Move to " + (self.group_label)(id), movable, () => {
+            place(Join(id))
+            if (self.narrow)() {
+              self.sheet.set(edge)
+            } else if edge is Some(k) {
+              self.change(l => l.set_edge(k, open=true))
+            }
+          })
         }
       })
     }
-    result
-  }
-  let items = (_ : UInt64) => {
-    destinations().mapi((i, d) => {
-      @widgets.menu_action(
-        i.to_uint64() + 1UL,
-        d.0,
-        i.reinterpret_as_uint() + 1U,
-        disabled=(self.locked)(),
-      )
+    groups(layout.root(), None)
+    for (k, name) in edges {
+      let mut same = false
+      if layout.edge(k) is Some(v) {
+        groups(v.root, Some(k))
+        v.root.visit((_, ids, _) => if ids.contains(tab) { same = true })
+      }
+      add("Move to " + name + " dock", movable && !same, () => {
+        place(ToEdge(k))
+        if (self.narrow)() {
+          self.sheet.set(Some(k))
+        }
+      })
+    }
+    sep()
+    add(if zoomed() { "Restore" } else { "Zoom" }, can_zoom(tab), () => {
+      zoom(tab)
     })
+    for (k, name) in edges {
+      guard layout.edge(k) is Some(v) &&
+        v.root.visible(t => (self.policy)(t).hidden) is Some(_) else {
+        continue
+      }
+      let narrow = (self.narrow)()
+      let open = if narrow { self.sheet.get() == Some(k) } else { v.open }
+      let verb = if open { "Hide " } else { "Show " }
+      add(verb + name + " dock", true, () => {
+        self.state.update(s => s.zoom(None))
+        if narrow {
+          self.sheet.set(if open { None } else { Some(k) })
+        } else {
+          self.change(l => l.set_edge(k, open=!open))
+        }
+      })
+    }
+    sep()
+    add("Close", movable && (self.policy)(tab).close, () => {
+      self.close_tab(tab, group)
+    })
+    rows
   }
-  let open = () => {
-    model.set(
-      @widgets.menu_update(
-        model.peek(),
-        Open(@widgets.part_key(node.key(), 1UL)),
-        items,
-      ).0,
-    )
+  let items = (_ : UInt64) => commands().map(c => c.0)
+  let menu_id = @widgets.part_key(key, 1UL)
+  let open = (id : String) => {
+    target.set(id)
+    model.set(@widgets.menu_update(model.peek(), Open(menu_id), items).0)
   }
-  self.ui.driver.on_action(node, () => self.send(Select(tab)), keys=() => {
-    [(@engine.chord_key(@engine.mod_shift, @engine.vk_f10), open)]
-  })
-  |> ignore
-  self.ui.driver.on_context_menu(node, (_, _) => open()) |> ignore
   self.ui.menu(
     sc,
     model,
     items,
     id => {
-      if !(self.locked)() &&
-        destinations().get(id.reinterpret_as_int() - 1) is Some((_, place)) {
-        self.change(l => l.drop_tab(tab, place))
+      if commands().get(id.reinterpret_as_int() - 1) is Some((item, run)) &&
+        !item.disabled {
+        run()
       }
     },
-    anchor_key=node.key(),
+    anchor_key=key,
   )
+  mount(
+    sc,
+    () => (active().unwrap_or(""), can_zoom(active().unwrap_or("")), zoomed()),
+    (c, info) => {
+      let (id, show, restore) = info
+      if id != "" {
+        (self.actions)(c, bar, id)
+      }
+      if show {
+        let path = if restore {
+          "M2 6H6V2M10 2V6H14M14 10H10V14M6 14V10H2"
+        } else {
+          "M2 6V2H6M10 2H14V6M14 10V14H10M6 14H2V10"
+        }
+        let label = if restore { "Restore" } else { "Zoom " + group }
+        icon(self.ui, c, bar, 0UL, path, label, () => zoom(id))
+      }
+      icon(self.ui, c, bar, key, "M3 8h.5M8 8h.5M13 8h.5", "More " + group, () => {
+        open(id)
+      })
+    },
+  )
+  open
 }

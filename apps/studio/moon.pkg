@@ -8,6 +8,7 @@ import {
   "z23cc/nativebit/signal_work",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/widgets",
+  "z23cc/nativebit/graphics",
   "z23cc/nativebit/extensions",
   "z23cc/nativebit/platform/macos" @host,
   "z23cc/nativebit/streams",

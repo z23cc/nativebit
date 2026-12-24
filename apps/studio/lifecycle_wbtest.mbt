@@ -641,3 +641,32 @@ test "Studio AX file tree exposes depth, folder actions and folder selection" {
   )
   assert_false(replay.nodes().any(n => n.label == "main.mbt"))
 }
+
+///|
+async test "Studio dock bars leave space for tabs and both actions" {
+  with_save_fixture(studio => {
+    let replay = LifecycleReplay::new(studio)
+    for group in ["sidebar", "document", "console"] {
+      let strip = replay.node(group).rect
+      let zoom = replay.node("Zoom " + group).rect
+      let more = replay.node("More " + group).rect
+      assert_true(strip.w > 0 && strip.x + strip.w <= zoom.x)
+      assert_true(zoom.w == 28 && more.w == 28 && zoom.x + zoom.w <= more.x)
+      assert_true(more.x + more.w <= Float::from_int(studio.width))
+    }
+    let nodes = replay.nodes()
+    let tabs = nodes.filter(n => n.role is Tab(_))
+    assert_true(tabs.length() >= 4)
+    for t in tabs {
+      assert_true(
+        nodes.any(n => {
+          n.role is TabList &&
+          n.rect.y == t.rect.y &&
+          t.rect.w > 0 &&
+          t.rect.x >= n.rect.x &&
+          t.rect.x + t.rect.w <= n.rect.x + n.rect.w
+        }),
+      )
+    }
+  })
+}

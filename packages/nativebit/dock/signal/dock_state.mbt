@@ -59,7 +59,21 @@ fn is_tab_drag(ev : @sg.DragEvent) -> Bool {
 
 ///|
 pub fn DockState::zoom(self : DockState, group : String?) -> DockState {
-  { ..self, zoomed: group, drag: None, }
+  let mut zoomed = None
+  if group is Some(g) {
+    for t in self.layout.trees() {
+      t.visit((id, _, a) => if id == g && a is Some(_) { zoomed = group })
+    }
+  }
+  { ..self, zoomed, drag: None, }
+}
+
+///|
+pub fn DockState::with_layout(
+  self : DockState,
+  layout : DockLayout,
+) -> DockState {
+  { ..self, layout, }.zoom(self.zoomed)
 }
 
 ///|
@@ -142,9 +156,12 @@ fn DockState::place(
       })
     }
   }
-  { ..self, layout: self.layout.drop_tab(tab, dest), } catch {
-    _ => self
+  let layout = self.layout.drop_tab(tab, dest) catch { _ => return self }
+  if physical_equal(layout, self.layout) {
+    return self
   }
+  let zoom = if dest is At(_, _) { self.zoomed } else { None }
+  { ..self, layout, selected: Some(tab), }.zoom(zoom)
 }
 
 ///|
@@ -156,7 +173,7 @@ pub fn DockState::update(self : DockState, event : DockEvent) -> DockState {
       Resize(split, ratio) =>
         { ..self, layout: self.layout.resize(split, ratio), }
       MoveTab(tab, group, index) =>
-        { ..self, layout: self.layout.move_tab(tab, group, index), }
+        self.with_layout(self.layout.move_tab(tab, group, index))
       DragTab(tab, ev, target) =>
         self.drag_tab(tab, ev, target.map(t => At(t.group, t.slot)))
     }
@@ -169,16 +186,10 @@ pub fn DockState::update(self : DockState, event : DockEvent) -> DockState {
 let tab_bar_height : Float = 34.0
 
 ///|
-fn tab_rects(bounds : @nb.Rect) -> (@nb.Rect, @nb.Rect, @nb.Rect) {
+fn tab_rects(bounds : @nb.Rect) -> (@nb.Rect, @nb.Rect) {
   let { x, y, w, h, } = bounds
   let strip = h.min(tab_bar_height)
-  let toolbar = (h - strip).min(28.0)
-  let body = h - strip - toolbar
-  (
-    @nb.Rect::new(x, y, w, strip),
-    @nb.Rect::new(x, y + strip, w, body),
-    @nb.Rect::new(x, y + strip + body, w, toolbar),
-  )
+  (@nb.Rect::new(x, y, w, strip), @nb.Rect::new(x, y + strip, w, h - strip))
 }
 
 ///|
@@ -189,7 +200,7 @@ fn DockNode::content_bounds(
 ) -> @nb.Rect? {
   match self {
     Tabs(_, _, Some(active)) if active == tab => {
-      let (_, body, _) = tab_rects(bounds)
+      let (_, body) = tab_rects(bounds)
       Some(body)
     }
     Tabs(_, _, _) => None
@@ -214,9 +225,4 @@ pub fn DockState::content_bounds(
   self
   .display(bounds.sanitize(), false, _ => false)
   .content_bounds(tab, bounds.sanitize())
-}
-
-///|
-fn tab_width(width : Float, count : Int32) -> Float {
-  (width / Float::from_int(count.max(1))).clamp(min=88.0, max=176.0)
 }

@@ -1,6 +1,6 @@
 ///|
 fn zoomed_dock() -> DockHarness raise {
-  let h = DockHarness::new()
+  let h = DockHarness::new(layered=false)
   let ext = @sg.WorkbenchExt::new(h.driver)
   assert_true(ext.install())
   let scene = h.driver.scene()
@@ -27,9 +27,9 @@ test "a click on the divider of a zoomed dock keeps the ratio, and a drag follow
 test "a tab dropped on the body of a zoomed group goes last" {
   let h = zoomed_dock()
   let (x, y) = center(h.ax("two", Tab(true)).rect)
-  let r = h.ax("three", Tab(true)).rect
+  let r = h.ax("three", TabPanel).rect
   h.driver.push_pointer(x, y, Down)
-  h.driver.push_pointer(r.x + r.w / 2, r.y + 50.0, Move)
-  h.driver.push_pointer(r.x + r.w / 2, r.y + 50.0, Up)
+  h.driver.push_pointer(r.x + r.w / 2, r.y + r.h / 2, Move)
+  h.driver.push_pointer(r.x + r.w / 2, r.y + r.h / 2, Up)
   assert_true(h.tree() is Split(_, _, _, _, Tabs(_, ["three", "two"], _)))
 }

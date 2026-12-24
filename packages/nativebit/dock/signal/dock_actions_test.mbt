@@ -38,6 +38,7 @@ test "four side previews are the size and location of the new pane, retaining th
     assert_eq(a, axis)
     assert_eq(first is Tabs(_, ["two"], _), before)
     assert_eq(h.ax("body two", Group).id, old)
+    assert_true(h.ax("two", Tab(true)).focused)
   }
 }
 
@@ -118,13 +119,24 @@ test "auxiliary press coexists with recording, respects lock and veto, and share
   h.pointer(Up, 420, 100)
   assert_eq(h.tree(), tree)
   assert_true(calls.is_empty())
-  assert_false(h.ax("Zoom left", Button).enabled)
-  h.press("Grow first pane, main pane divider")
+  h.press("More left")
+  for label in ["Zoom", "Move left", "Close"] {
+    assert_false(h.ax(label, MenuItem).enabled)
+  }
+  h.key(@engine.vk_escape)
+  assert_true(
+    h.driver.push_ax_action_packed(
+      6,
+      h.ax("main pane divider", Slider(0.5)).packed,
+    ),
+  )
+  h.frame()
   assert_eq(h.ratio(), 0.55)
   locked = false
   lock.unwrap().set(locked)
   h.frame()
-  aux()
+  let (x, y) = center(h.ax("two", Tab(true)).rect)
+  h.driver.push_pointer(x, y, Down, button=Aux)
   h.frame()
   assert_eq(calls, ["two"])
   trace.detach()
@@ -157,12 +169,8 @@ test "edge dividers collapse below half minimum, reopen at the last size and giv
   assert_true(
     h.state.peek().layout().edge(Left) is Some({ open: false, size: 116.5, .. }),
   )
-  assert_true(
-    h.driver.push_ax_action_packed(
-      1,
-      h.ax("Left dock", Disclosure(false)).packed,
-    ),
-  )
+  h.press("More center")
+  h.pick("Show Left dock")
   h.frame()
   assert_eq(h.ax("body b", Group).id, body)
   let all = l
@@ -233,12 +241,8 @@ test "narrow sheet and one center bar reuse every panel on widening" {
   h.state.update(s => s.update(Select("three")))
   h.frame()
   assert_eq(h.ax("three", TabPanel).rect.w, 380)
-  assert_true(
-    h.driver.push_ax_action_packed(
-      1,
-      h.ax("Left dock", Disclosure(false)).packed,
-    ),
-  )
+  h.press("More right")
+  h.pick("Show Left dock")
   h.frame()
   h.frame()
   assert_eq(h.ax("body two", Group).id, original)
@@ -255,7 +259,9 @@ test "Shift F10 and Return split beside a group without a pointer" {
   h.driver.push_key(@sg.KeyInput::key(@engine.vk_f10, mods=@engine.mod_shift))
   |> ignore
   h.frame()
+  h.key(@engine.vk_down)
   h.key(@engine.vk_return)
+  assert_true(h.ax("two", Tab(true)).focused)
   assert_true(
     h.tree()
     is Split(_, _, _, Split(_, Horizontal, _, Tabs(_, ["two"], _), _), _),
@@ -282,17 +288,100 @@ test "outside release needs screen coordinates and never removes a tab" {
 }
 
 ///|
-test "toolbar and drag count past hidden tabs" {
+test "menu and drag count past hidden tabs" {
   let h = DockHarness::new(tree=Tabs("docs", ["a", "b", "c"], Some("a")), policy=t => {
     close: false,
     zoom: true,
     hidden: t == "b",
   })
-  h.press("Move a one position right")
+  h.press("More docs")
+  h.pick("Move right")
   assert_eq(h.tree(), Tabs("docs", ["b", "c", "a"], Some("a")))
   let (x, y) = center(h.ax("a", Tab(true)).rect)
   h.pointer(Down, x, y)
   h.pointer(Move, 4, y)
   h.pointer(Up, 4, y)
   assert_eq(h.tree(), Tabs("docs", ["b", "a", "c"], Some("a")))
+}
+
+///|
+test "keyboard zoom, restore and close follow the tab down to the empty group" {
+  let h = DockHarness::new(tree=Tabs("docs", ["a", "b"], Some("b")), policy=_ => {
+    close: true,
+    zoom: true,
+    hidden: false,
+  })
+  assert_true(h.driver.focus_id(h.ax("b", Tab(true)).id))
+  for label in ["Restore", "Zoom docs"] {
+    h.menu()
+    h.key(@engine.vk_end)
+    h.key(@engine.vk_up)
+    h.key(@engine.vk_return)
+    assert_true(h.ax("b", Tab(true)).focused)
+    h.ax(label, Button) |> ignore
+  }
+  for id in ["b", "a"] {
+    assert_true(h.ax(id, Tab(true)).focused)
+    h.menu()
+    h.key(@engine.vk_end)
+    h.key(@engine.vk_return)
+  }
+  assert_eq(h.tree(), Tabs("docs", [], None))
+  assert_true(h.ax("docs", TabList).focused)
+}
+
+///|
+test "hidden groups and edge docks give up their space and return intact" {
+  let mut hide : @sg.Signal[Bool]? = None
+  let h = DockHarness::new(setup=c => hide = Some(c.signal(false)), policy=t => {
+    hidden: t != "two" && hide.unwrap().get(),
+    close: false,
+    zoom: true,
+  })
+  let layout = h.state
+    .peek()
+    .layout()
+    .drop_tab("one", ToEdge(Left))
+    .set_edge(Left, size=100)
+  h.state.set(@signal.DockState::new(layout))
+  h.frame()
+  let before = h.ax("two", TabPanel).rect
+  hide.unwrap().set(true)
+  h.frame()
+  assert_eq(h.ax("two", TabPanel).rect.w, 480)
+  hide.unwrap().set(false)
+  h.frame()
+  assert_eq(h.ax("two", TabPanel).rect, before)
+  assert_eq(h.state.peek().layout().to_json(), layout.to_json())
+}
+
+///|
+test "a zoomed group losing its last panel no longer blocks narrow sheets" {
+  let h = DockHarness::new(narrow_at=500)
+  let layout = h.state.peek().layout().drop_tab("one", ToEdge(Left))
+  h.state.set(@signal.DockState::new(layout).zoom(Some("right")))
+  h.frame()
+  h.state.update(s => s.update(MoveTab("three", "left", 0)))
+  h.frame()
+  h.press("More left")
+  h.pick("Show Left dock")
+  h.frame()
+  h.ax("body one", Group) |> ignore
+}
+
+///|
+test "keyboard move out of zoom reveals and focuses the destination tab" {
+  let h = DockHarness::new()
+  h.state.update(s => s.zoom(Some("left")))
+  h.frame()
+  assert_true(h.driver.focus_id(h.ax("two", Tab(true)).id))
+  h.menu()
+  for _ in 0..<5 {
+    h.key(@engine.vk_down)
+  }
+  h.key(@engine.vk_return)
+  assert_true(
+    h.tree() is Split(_, _, _, _, Tabs("right", ["three", "two"], Some("two"))),
+  )
+  assert_true(h.ax("two", Tab(true)).focused)
 }

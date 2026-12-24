@@ -15,7 +15,6 @@ fn DockHarness::new(
     Tabs("left", ["one", "two"], Some("two")),
     Tabs("right", ["three"], Some("three")),
   ),
-  pill_tabs~ : Bool = false,
   locked~ : () -> Bool = () => false,
   policy~ : (String) -> @signal.PanelPolicy = _ => {
     close: false,
@@ -28,7 +27,7 @@ fn DockHarness::new(
   content? : (@widgets.Ui, @sg.Scope, @sg.NodeHandle, String) -> Unit,
   actions? : (@sg.Scope, @sg.NodeHandle, String) -> Unit,
   area? : () -> @nb.Rect,
-  layered~ : Bool = false,
+  layered~ : Bool = true,
   screen_origin~ : () -> (Float, Float)? = () => None,
   on_tear_out? : (String, Float, Float) -> Unit,
 ) -> DockHarness raise {
@@ -74,7 +73,6 @@ fn DockHarness::new(
       driver.set_ax_role(body, Some(Group)) |> ignore
       driver.set_ax_label(body, "body \{tab}") |> ignore
     },
-    pill_tabs~,
     locked~,
     policy~,
     on_close~,
@@ -140,6 +138,7 @@ fn DockHarness::ax(
     let rec = 32 + 72 * i
     let flags = word(rec + 56)
     let actual : @sg.AxRole = match word(rec + 12) {
+      9U => MenuItem
       27U => Disclosure((flags & 256U) != 0U)
       28U =>
         Slider(Float::from_int(word(rec + 60).reinterpret_as_int()) / 10000.0)
@@ -271,21 +270,19 @@ test "divider supports AX focus, keyboard adjustment, AX press and disabled limi
   h.key(@engine.vk_right)
   assert_eq(h.ratio(), 0.55)
   assert_true(h.ax("main pane divider", Slider(0.55)).focused)
-  h.press("Shrink first pane, main pane divider")
+  h.key(@engine.vk_left)
   assert_eq(h.ratio(), 0.5)
   h.key(@engine.vk_end)
+  h.key(@engine.vk_right)
   assert_eq(h.ratio(), 0.9)
-  let grow = h.ax("Grow first pane, main pane divider", Button)
-  assert_false(grow.enabled)
-  assert_false(h.driver.push_ax_action_packed(1, grow.packed))
   h.key(@engine.vk_home)
+  h.key(@engine.vk_left)
   assert_eq(h.ratio(), 0.1)
-  assert_false(h.ax("Shrink first pane, main pane divider", Button).enabled)
   h.key(@engine.vk_return)
-  assert_eq(h.ratio(), 0.5)
   h.key(@engine.vk_left)
   assert_eq(h.ratio(), 0.45)
-  h.press("Grow first pane, main pane divider")
+  assert_true(h.driver.push_ax_action_packed(6, grip.packed))
+  h.frame()
   assert_eq(h.ratio(), 0.5)
 }
 
@@ -450,17 +447,36 @@ test "the empty group placeholder accepts a tab and prunes the vacated group" {
 }
 
 ///|
-test "toolbar moves the selected tab both ways in its row and between groups" {
+fn DockHarness::menu(self : DockHarness) -> Unit raise {
+  self.driver.push_key(
+    @sg.KeyInput::key(@engine.vk_f10, mods=@engine.mod_shift),
+  )
+  |> ignore
+  self.frame()
+}
+
+///|
+fn DockHarness::pick(self : DockHarness, name : String) -> Unit raise {
+  let item = self.ax(name, MenuItem)
+  assert_true(item.enabled, msg=name)
+  assert_true(self.driver.push_ax_action_packed(1, item.packed), msg=name)
+  self.frame()
+}
+
+///|
+test "one menu moves the selected tab both ways in its row and between groups" {
   let h = DockHarness::new()
   let original = h.tree()
-  assert_false(h.ax("Move two one position right", Button).enabled)
-  assert_false(h.ax("Move two to previous group", Button).enabled)
-  h.press("Move two one position left")
-  assert_true(h.ax("two", Tab(true)).rect.x < h.ax("one", Tab(false)).rect.x)
-  assert_false(h.ax("Move two one position left", Button).enabled)
-  h.press("Move two one position right")
+  h.press("More left")
+  assert_false(h.ax("Move right", MenuItem).enabled)
+  h.pick("Move left")
+  assert_true(h.ax("two", Tab(true)).focused)
+  h.menu()
+  assert_false(h.ax("Move left", MenuItem).enabled)
+  h.pick("Move right")
   assert_eq(h.tree(), original)
-  h.press("Move two to right")
+  h.menu()
+  h.pick("Move to right")
   assert_eq(
     h.tree(),
     Split(
@@ -471,65 +487,59 @@ test "toolbar moves the selected tab both ways in its row and between groups" {
       Tabs("right", ["three", "two"], Some("two")),
     ),
   )
-  assert_false(h.ax("Move two to next group", Button).enabled)
-  h.press("Move two to left")
+  assert_true(h.ax("two", Tab(true)).focused)
+  h.menu()
+  h.pick("Move to left")
   assert_eq(h.tree(), original)
 }
 
 ///|
-test "sub-threshold clicks move the selected underline or pill and mount the new content" {
-  for pill_tabs in [false, true] {
-    let h = DockHarness::new(pill_tabs~)
-    let scene = h.driver.scene()
-    let selected_mark = (tab : DockAx) => {
-      find_descendant(scene, tab.id, id => {
-        guard scene.resolved_paint(id) is Some(p) &&
-          scene.abs_rect(id) is Some(r) else {
-          return false
-        }
-        if pill_tabs {
-          p.bg == h.palette.bg_hover && p.radius.tl >= r.h / 2.0
-        } else {
-          p.bg == h.palette.accent && r.w > r.h && r.h == 2.0
-        }
-      })
-    }
-    let first = h.ax("one", Tab(false))
-    let second = h.ax("two", Tab(true))
-    assert_true(selected_mark(second) is Some(_))
-    assert_eq(selected_mark(first), None)
-    let (x, y) = center(first.rect)
-    h.pointer(Down, x, y)
-    h.pointer(Move, x + 4.0, y)
-    h.pointer(Up, x + 4.0, y)
-    assert_true(selected_mark(h.ax("one", Tab(true))) is Some(_))
-    assert_eq(selected_mark(h.ax("two", Tab(false))), None)
-    assert_eq(h.ax("body one", Group).rect, h.ax("one", TabPanel).rect)
-    assert_eq(h.state.peek().content_bounds("two", h.bounds), None)
+test "sub-threshold clicks move the selected underline and mount the new content" {
+  let h = DockHarness::new()
+  let scene = h.driver.scene()
+  let selected_mark = (tab : DockAx) => {
+    find_descendant(scene, tab.id, id => {
+      guard scene.resolved_paint(id) is Some(p) && scene.abs_rect(id) is Some(r) else {
+        return false
+      }
+      p.bg == h.palette.accent && r.w > r.h && r.h == 2.0
+    })
   }
+  let first = h.ax("one", Tab(false))
+  let second = h.ax("two", Tab(true))
+  assert_true(selected_mark(second) is Some(_))
+  assert_eq(selected_mark(first), None)
+  let (x, y) = center(first.rect)
+  h.pointer(Down, x, y)
+  h.pointer(Move, x + 4.0, y)
+  h.pointer(Up, x + 4.0, y)
+  assert_true(selected_mark(h.ax("one", Tab(true))) is Some(_))
+  assert_eq(selected_mark(h.ax("two", Tab(false))), None)
+  assert_eq(h.ax("body one", Group).rect, h.ax("one", TabPanel).rect)
+  assert_eq(h.state.peek().content_bounds("two", h.bounds), None)
 }
 
 ///|
-test "two Returns move the selected tab from third to first without losing toolbar focus" {
+test "keyboard moves the selected tab from third to first with focus and AX ownership" {
   let h = DockHarness::new(
     tree=Tabs("row", ["one", "two", "three"], Some("three")),
   )
-  let label = "Move three one position left"
-  let button = h.ax(label, Button)
   let body = h.ax("body three", Group)
-  assert_true(h.driver.push_ax_action_packed(2, button.packed))
-  h.key(@engine.vk_return)
-  assert_eq(h.tree(), Tabs("row", ["one", "three", "two"], Some("three")))
-  let moved = h.ax(label, Button)
-  assert_eq(moved.id, button.id)
-  assert_true(moved.focused && moved.enabled)
-  assert_eq(h.ax("body three", Group).id, body.id)
-  assert_eq(h.ax("three", TabPanel).owner_index, h.ax("three", Tab(true)).index)
-  h.key(@engine.vk_return)
+  assert_true(h.driver.focus_id(h.ax("three", Tab(true)).id))
+  for i in 0..<2 {
+    h.menu()
+    h.key(@engine.vk_return)
+    assert_true(h.ax("three", Tab(true)).focused)
+    assert_eq(h.ax("body three", Group).id, body.id)
+    assert_eq(
+      h.ax("three", TabPanel).owner_index,
+      h.ax("three", Tab(true)).index,
+    )
+    if i == 0 {
+      assert_eq(h.tree(), Tabs("row", ["one", "three", "two"], Some("three")))
+    }
+  }
   assert_eq(h.tree(), Tabs("row", ["three", "one", "two"], Some("three")))
-  assert_false(h.ax(label, Button).enabled)
-  assert_eq(h.ax("body three", Group).id, body.id)
-  assert_eq(h.ax("three", TabPanel).owner_index, h.ax("three", Tab(true)).index)
 }
 
 ///|

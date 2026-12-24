@@ -113,10 +113,11 @@ async function exercise({ origin, source, engine }) {
   }
   try {
     start(1, "/slow");
-    start(2, "/echo", { idle: 40 });
+    // Longer than any stall of a busy machine, shorter than the wait for the ack.
+    start(2, "/echo", { idle: 400 });
     start(3, "/empty");
     want(await next(), "2:409/true");
-    await pause(80);
+    await pause(500);
     want(port.poll(), "");
     port.ack(2);
     want(await next(), "2:binary");

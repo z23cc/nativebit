@@ -7,6 +7,7 @@ import {
   "z23cc/nativebit/diff",
   "z23cc/nativebit/effect",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/grammars",
   "z23cc/nativebit/host",
   "z23cc/nativebit/markdown",
   "z23cc/nativebit/richdoc",
@@ -1187,6 +1188,11 @@ pub(all) enum SwipeSide {
   Trailing
 }
 
+type Syntax
+pub fn Syntax::diff(Self, @signal.Scope, () -> DiffInput) -> (DiffLine) -> Array[@engine.TextRun]
+pub fn Syntax::install(Self, CodeEditor) -> Unit
+pub fn Syntax::markdown(Self) -> (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun]
+
 pub(all) struct TableColumn {
   title : String
   width : TableWidth
@@ -1479,6 +1485,7 @@ pub fn Ui::strokes(Self, @signal.Scope, @signal.NodeHandle, () -> Array[@engine.
 pub fn Ui::styled_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, runs~ : () -> Array[@engine.TextRun], size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::surface(Self, @signal.Scope, @signal.NodeHandle, layout? : @engine.LayoutStyle, paint? : (Palette) -> @engine.PaintStyle, deltas? : (Palette) -> Array[@engine.StateDelta], key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::swipe_row(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> UInt64, () -> String, @signal.Signal[(UInt64, SwipeSide)?], (@signal.Scope, @signal.NodeHandle) -> Unit, leading? : Array[SwipeAction], trailing? : Array[SwipeAction], on_press? : (UInt64) -> Unit, full_swipe? : Bool, enabled? : () -> Bool, menu_label? : String, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
+pub fn Ui::syntax(Self, @grammars.Language) -> Syntax
 pub fn Ui::tab_strip(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[StripTab], () -> UInt64, (UInt64) -> Unit, on_close? : (UInt64) -> Unit, on_move? : (UInt64, Int32) -> Unit, enabled? : () -> Bool, more_label? : String) -> @signal.NodeHandle
 pub fn Ui::table(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[TableColumn], Int32, (Int32, Int32) -> String, footer? : (Int32) -> String, action? : (Int32) -> Unit, action_label? : String, striped? : Bool, enabled? : () -> Bool, label? : String) -> @signal.NodeHandle
 pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, vertical? : Bool, gap? : Float, focusable? : Bool) -> @signal.NodeHandle

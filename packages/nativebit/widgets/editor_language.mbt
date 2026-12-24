@@ -1,5 +1,6 @@
 ///|
 priv struct SyntaxRules {
+  mut refresh : (Int32) -> Bool
   lex : (StringView, Int32) -> (Array[@engine.TextRun], Int32)
   comment : String
   pairs : String
@@ -19,6 +20,7 @@ pub fn CodeEditor::set_syntax(
   indent~ : (StringView) -> String = _ => "",
 ) -> Unit {
   self.rules = Some({
+    refresh: _ => false,
     lex,
     comment,
     pairs: if pairs.length() % 2 == 0 &&

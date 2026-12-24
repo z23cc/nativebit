@@ -49,7 +49,11 @@ fn syntax_memo(
   rules : SyntaxRules?,
 ) -> @signal.Memo[HighlightResult] {
   let mut previous : Array[HighlightLine] = []
+  let moon = @grammars.moonbit.scanner()
   scope.memo(() => {
+    if rules is Some(r) && (r.refresh)(previous.length()) {
+      previous = []
+    }
     guard language is MoonBit || rules is Some(_) else {
       return { spans: [], relexed_lines: 0, }
     }
@@ -80,7 +84,7 @@ fn syntax_memo(
         relexed_lines += 1
         match rules {
           Some(r) => (r.lex)(text, state)
-          None => (highlight_line(text), 0)
+          None => (token_runs(moon.line(text, 0).0, true), 0)
         }
       }
       // Keep only views into the new document, even for reused lines.
@@ -105,87 +109,23 @@ fn syntax_memo(
 }
 
 ///|
-fn highlight_line(text : StringView) -> Array[@engine.TextRun] {
-  let spans : Array[@engine.TextRun] = []
-  let keyword = @nb.Color::rgb(194, 160, 249)
-  let literal = @nb.Color::rgb(157, 219, 161)
-  let comment = @nb.Color::rgb(145, 163, 181)
-  let number = @nb.Color::rgb(246, 181, 130)
-  let n = text.length()
-  for start = 0; start < n; {
-    let c = text[start]
-    let mut end = start + 1
-    let color = if c == 0x2F && end < n && text[end] == 0x2F {
-      end = n
-      Some(comment)
-    } else if c == 0x22 || c == 0x27 {
-      while end < n {
-        let next = text[end]
-        end += 1
-        if next == c {
-          break
-        }
-        if next == 0x5C && end < n {
-          end += 1
-        }
-      }
-      Some(literal)
-    } else if (c == 0x23 || c == 0x24) && end < n && text[end] == 0x7C {
-      end = n
-      Some(literal)
-    } else if ascii_digit(c) {
-      while end < n && (identifier_unit(text[end]) || ascii_digit(text[end])) {
-        end += 1
-      }
-      Some(number)
-    } else if identifier_unit(c) {
-      while end < n && (identifier_unit(text[end]) || ascii_digit(text[end])) {
-        end += 1
-      }
-      match text[start:end] {
-        "as"
-        | "async"
-        | "break"
-        | "catch"
-        | "const"
-        | "continue"
-        | "derive"
-        | "else"
-        | "enum"
-        | "extern"
-        | "fn"
-        | "for"
-        | "guard"
-        | "if"
-        | "impl"
-        | "in"
-        | "is"
-        | "let"
-        | "loop"
-        | "match"
-        | "mut"
-        | "priv"
-        | "pub"
-        | "raise"
-        | "return"
-        | "struct"
-        | "suberror"
-        | "test"
-        | "trait"
-        | "try"
-        | "type"
-        | "while"
-        | "with" => Some(keyword)
-        "false" | "true" => Some(literal)
-        _ => None
-      }
-    } else {
-      None
+fn token_runs(
+  tokens : Array[@grammars.Token],
+  dark : Bool,
+) -> Array[@engine.TextRun] {
+  tokens.map(t => {
+    let rgb = @nb.Color::rgb
+    let c = match t.kind {
+      Keyword => if dark { rgb(194, 160, 249) } else { rgb(110, 44, 158) }
+      Literal => if dark { rgb(157, 219, 161) } else { rgb(17, 105, 55) }
+      Number => if dark { rgb(246, 181, 130) } else { rgb(145, 60, 13) }
+      Comment => if dark { rgb(145, 163, 181) } else { rgb(83, 99, 116) }
+      TypeName => if dark { rgb(120, 214, 220) } else { rgb(0, 94, 102) }
+      Function => if dark { rgb(141, 192, 255) } else { rgb(24, 78, 160) }
+      Property => if dark { rgb(208, 218, 235) } else { rgb(61, 78, 108) }
+      Tag => if dark { rgb(255, 160, 184) } else { rgb(159, 31, 63) }
+      Constant => if dark { rgb(250, 207, 114) } else { rgb(118, 76, 8) }
     }
-    if color is Some(color) {
-      spans.push(@engine.TextRun::colored(start, end, color))
-    }
-    continue end
-  }
-  spans
+    @engine.TextRun::colored(t.start, t.end, c)
+  })
 }

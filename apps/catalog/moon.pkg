@@ -7,6 +7,7 @@ import {
   "z23cc/nativebit/dock/signal" @dock,
   "z23cc/nativebit/diagram",
   "z23cc/nativebit/diff",
+  "z23cc/nativebit/grammars",
   "z23cc/nativebit/effect",
   "z23cc/nativebit/emoji",
   "z23cc/nativebit/engine",

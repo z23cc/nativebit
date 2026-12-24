@@ -161,7 +161,7 @@ for imp in extract_imports(f"{SDK}/effect/moon.pkg"):
         sys.exit(f"{SDK}/effect/moon.pkg imports unexpected layer {imp}")
 
 widget_path = f"{SDK}/widgets/moon.pkg"
-widget_models = {f"{MODULE}/diff", f"{MODULE}/terminal"}
+widget_models = {f"{MODULE}/grammars", f"{MODULE}/diff", f"{MODULE}/terminal"}
 for model in widget_models:
     if extract_imports(f"{SDK}/{model.rsplit('/', 1)[1]}/moon.pkg") - {"moonbitlang/core/encoding/utf8"}:
         sys.exit(f"{model} must remain a standalone pure model")

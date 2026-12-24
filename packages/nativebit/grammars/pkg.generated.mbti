@@ -1,0 +1,101 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/grammars"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub let auto : Language
+
+pub let c : Language
+
+pub let cpp : Language
+
+pub let csharp : Language
+
+pub let css : Language
+
+pub let dart : Language
+
+pub fn find(String) -> Language
+
+pub let go : Language
+
+pub let html : Language
+
+pub let java : Language
+
+pub let javascript : Language
+
+pub let json : Language
+
+pub let jsonc : Language
+
+pub let jsx : Language
+
+pub let kotlin : Language
+
+pub let moonbit : Language
+
+pub let objective_c : Language
+
+pub let php : Language
+
+pub let plain : Language
+
+pub let python : Language
+
+pub let ruby : Language
+
+pub let rust : Language
+
+pub let scala : Language
+
+pub let scss : Language
+
+pub let swift : Language
+
+pub let tsx : Language
+
+pub let typescript : Language
+
+pub let xml : Language
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Kind {
+  Keyword
+  Literal
+  Number
+  Comment
+  TypeName
+  Function
+  Property
+  Tag
+  Constant
+}
+
+pub struct Language {
+  name : String
+  comment : String
+  // private fields
+}
+pub fn Language::scanner(Self, path? : String) -> Scanner
+
+type Scanner
+pub fn Scanner::line(Self, StringView, Int32) -> (Array[Token], Int32)
+pub fn Scanner::states(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct Token {
+  start : Int32
+  end : Int32
+  kind : Kind
+}
+
+// Type aliases
+
+// Traits

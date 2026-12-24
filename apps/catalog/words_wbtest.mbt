@@ -1204,15 +1204,18 @@ test "only application text remains in Latin script across the catalog" {
       #|A formula stands on the baseline of its line, and a comma stays with it: f(x), x_1, (y^2). One that is higher than its line, like \sum_{i=1}^{n} \frac{x_i}{n}, makes room for itself. It has the color of its link a^2 + b^2.
       #|\begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix} \begin{pmatrix} x \\ y \end{pmatrix} = \begin{pmatrix} x\cos\theta - y\sin\theta \\ x\sin\theta + y\cos\theta \end{pmatrix}, \qquad \left| \frac{\partial (u, v)}{\partial (x,
       #|== rich-editor ==
+      #|Rust
       #|Empty
       #|Notes
       #|Entry 1
       #|Document
+      #|Language
       #|INI editor
       #|Add section
       #|Select port
       #|Release plan
       #|Long document
+      #|Code languages
       #|releases/current/
       #|Grows as you type. / lists blocks and @ lists people.
       #|10,000 blocks, of which only those on screen are built.
@@ -1223,6 +1226,12 @@ test "only application text remains in Latin script across the catalog" {
       #|port = 8080
       #|root	= /var/www/site/public
       #|; Restart to apply
+      #|Choose a sample, then edit it. Each language keeps your changes.
+      #|fn price(count: u32) -> u32 {
+      #|  // Two for the price of one
+      #|  let pairs = count / 2;
+      #|  (pairs + count % 2) * 12
+      #|}
       #|== diff ==
       #|Send
       #|Reset

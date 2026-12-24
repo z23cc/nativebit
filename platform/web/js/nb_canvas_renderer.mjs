@@ -905,7 +905,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
         if (visible()) {
           if (command.ink) {
             const dest = ctx;
-            effects.text(dest, command, target => { ctx = target; paintShape(command, entry?.fill); });
+            effects.text(dest, command, target => { ctx = target; paintShape(command, entry?.fill); }, entry?.fill);
             ctx = dest;
           } else paintShape(command, entry?.fill);
         }
@@ -1012,6 +1012,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
       if (!(error instanceof DOMException)) throw error;
       return retry;
     }
+    effects?.accepted?.(ext?.caps);
     views?.publish(holes, scale);
     canvasOwners.set(canvas, owner);
     if (items) previousPaint = next;

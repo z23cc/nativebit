@@ -803,3 +803,26 @@ test "ADR-3: a recycled virtual list window keeps its NBFP bytes" {
     scene.cull_layout_ordered = true
   }
 }
+
+///|
+test "rounded corners preserve the ordered stop and text shadows extend it by their reach" {
+  let scene = cull_rows(Clip)
+  for i in 0..<1000 {
+    let id = scene.find_by_key((i + 2).to_uint64())
+    scene.set_control_flags(id, ctrl_clip_rounded) |> ignore
+  }
+  let count = () => {
+    ignore(scene.encode_ext(64, 597, 1, @nb.Color::transparent(), host_cap_all))
+    scene.ensure_cold().ensure_ext().candidate_rounds.inner.length()
+  }
+  let n = count()
+  assert_true(n >= 50 && n <= 52)
+  assert_true(scene.set_corner_smoothing(scene.find_by_key(1UL), 0.6))
+  assert_eq(count(), n)
+  assert_true(
+    scene.set_text_shadows(scene.find_by_key(12UL), [
+      Shadow::new(@nb.Color::rgb(4, 5, 6), offset_y_pt=-36),
+    ]),
+  )
+  assert_eq(count(), n + 3)
+}

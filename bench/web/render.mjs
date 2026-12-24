@@ -230,7 +230,12 @@ export async function checkRender(scale) {
   {
     const { boxEffects } = await import("/platform/web/box_effects.mjs");
     const target = document.createElement("canvas"), fonts = createShaper();
-    const draw = createRenderer(target,fonts,undefined,boxEffects);
+    let reads=0;
+    const draw = createRenderer(target,fonts,undefined,(make,...args) => boxEffects((w,h) => {
+      const c=make(w,h), ctx=c.getContext("2d"), read=ctx.getImageData.bind(ctx);
+      ctx.getImageData=(...params)=>{ reads++; return read(...params); };
+      return c;
+    },...args));
     const mm = fonts.imports.shape_paragraph("MM",30,-1,1);
     const f = encodeFrame([[0,0,0,160*scale,120*scale],[3,mm,0,1,0,0,0xffffffff,65535],[1]],[]);
     const e = new Uint32Array([0x5845424e,0x30001,1,8192,0,0,128,0,
@@ -253,6 +258,12 @@ export async function checkRender(scale) {
       }
       check(counts.every(n=>n>5),"missing shadow "+counts);
     }
+    check(reads===1,"moving shadow read back glyphs again");
+    e[12]=blue;
+    check(!submit(draw,f,e) && reads===1,"tint change read back glyphs");
+    const tinted=read(target);
+    check(!tinted.slice(4*50*scale*target.width).some((v,i)=>!(i%4) && v),"old red shadow");
+    check(!submit(draw,f,null) && !submit(draw,f,e) && reads===2,"shadow scratch outlived its last frame");
   }
 
   {

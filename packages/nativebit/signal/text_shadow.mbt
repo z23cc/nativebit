@@ -17,3 +17,19 @@ pub fn SceneDriver::bind_text_shadows(
   })
   true
 }
+
+///|
+pub fn SceneDriver::bind_corner_smoothing(
+  self : SceneDriver,
+  node : NodeHandle,
+  compute : () -> Float,
+) -> Bool {
+  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
+    return false
+  }
+  self.surface_ext() |> ignore
+  node
+  .scope()
+  .effect(() => self.scene.set_corner_smoothing(node.id(), compute()) |> ignore)
+  true
+}

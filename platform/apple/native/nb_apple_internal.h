@@ -205,6 +205,7 @@ typedef struct {
   os_unfair_lock _lock;
 }
 @property(nonatomic, weak) NbAppContext *app;
+@property(nonatomic, strong) NSDictionary<NSArray *, NSArray *> *inkCache;
 @property(nonatomic, strong) NSArray<NbUploadSlot *> *uploadRing;
 @property(nonatomic, strong) NSMutableArray<NbAtlasPage *> *monoPages;
 @property(nonatomic, strong) NSMutableArray<NbAtlasPage *> *colorPages;

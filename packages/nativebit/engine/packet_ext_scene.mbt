@@ -20,6 +20,7 @@ priv struct SceneExtState {
   drawn : Map[UInt64, DrawnWatch]
   mut matrices : Map[UInt64, PictureMatrix]?
   mut groups : Groups?
+  mut shadow_reach_pt : Float
   mut visual : Map[UInt64, VisualStyle]?
   mut strokes : Map[UInt64, StrokeSet]?
   mut strokes_rise : Bool
@@ -53,6 +54,7 @@ fn SceneExtState::new() -> SceneExtState {
     drawn: Map([]),
     matrices: None,
     groups: None,
+    shadow_reach_pt: 0,
     visual: None,
     strokes: None,
     strokes_rise: false,

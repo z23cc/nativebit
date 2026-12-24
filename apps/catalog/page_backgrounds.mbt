@@ -602,7 +602,6 @@ fn backgrounds_page(
     "Continuous corners",
     "Smoothing at the same radius, with an outline and shadow.",
     body => {
-      ui.driver.surface_ext() |> ignore
       let row = d.swatches(sc, body)
       for (s, label) in [(0.0F, "0"), (0.6F, "0.6"), (1.0F, "1")] {
         let col = ui.surface(sc, row, layout={
@@ -637,7 +636,7 @@ fn backgrounds_page(
               ],
             },
           )
-          ui.driver.scene().set_corner_smoothing(tile.id(), s) |> ignore
+          ui.driver.bind_corner_smoothing(tile, () => s) |> ignore
         }
       }
     },

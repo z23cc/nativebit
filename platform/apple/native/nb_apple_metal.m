@@ -2184,6 +2184,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
 
   uint32_t room = 4U << 20;
   NSUInteger tiles = 0;
+  NSMutableDictionary *inkCache = nil;
   NbGlyphInstance *glyphs = NULL;
   int32_t glyphCount = 0;
   int32_t glyphCap = 0;
@@ -2411,17 +2412,34 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         }
         for (uint32_t j = 0; j < fx.n; ++j) {
           NbVisual e = nb_effect(fx, j);
-          NbInkTile t = nb_ink_tile(e, ink.bytes, ink.length/sizeof(NbInkGlyph), &room);
-          if (!t.pixels) continue;
-          id<MTLTexture> tex = tiles < slot.inkTiles.count ? slot.inkTiles[tiles] : nil;
-          if (tex.width != (NSUInteger)t.w || tex.height != (NSUInteger)t.h) {
+          // Immutable R8 coverage can be in flight on another upload slot.
+          NSArray *key = @[para,@(line_start),@(line_count),@(origin_x_px),@(origin_y_px),@(text_scale),
+                           @(e.start),@(e.end),@(e.sigma)];
+          NSArray *hit = domain.inkCache[key];
+          NbInkTile t;
+          id<MTLTexture> tex;
+          if (hit) {
+            tex = hit[0];
+            [hit[1] getValue:&t size:sizeof(t)];
+            if ((unsigned)(t.w*t.h)>room) continue;
+            room -= (unsigned)(t.w*t.h);
+          } else {
+            NbVisual mask = e;
+            mask.x = mask.y = 0;
+            t = nb_ink_tile(mask, ink.bytes, ink.length/sizeof(NbInkGlyph), &room);
+            if (!t.pixels) continue;
             tex = [app.device newTextureWithDescriptor:[MTLTextureDescriptor
                 texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:t.w height:t.h mipmapped:NO]];
-            if (tex) slot.inkTiles[tiles] = tex;
+            [tex replaceRegion:MTLRegionMake2D(0,0,t.w,t.h) mipmapLevel:0 withBytes:t.pixels bytesPerRow:t.w];
+            free(t.pixels);
+            if (!tex) continue;
+            t.pixels = NULL;
+            hit = @[tex,[NSValue value:&t withObjCType:@encode(NbInkTile)]];
           }
-          [tex replaceRegion:MTLRegionMake2D(0,0,t.w,t.h) mipmapLevel:0 withBytes:t.pixels bytesPerRow:t.w];
-          free(t.pixels);
-          if (!tex) continue;
+          if (!inkCache) inkCache = [NSMutableDictionary dictionary];
+          inkCache[key] = hit;
+          slot.inkTiles[tiles] = tex;
+          t.x += e.x; t.y += e.y;
           memmove(glyphs + span_start + 1, glyphs + span_start, (size_t)(glyphCount++ - span_start)*sizeof(*glyphs));
           glyphs[span_start] = (NbGlyphInstance){t.x,t.y,t.width,t.height,0,0,1,1,e.color,node_opacity,3,(uint32_t)tiles++};
         }
@@ -3176,6 +3194,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     }];
 
     // Command buffers run in the order they are committed, so the next packet can read these.
+    domain.inkCache = inkCache;
     blurs.shown = blursShown;
     blurs.drawn += blursDrawn;
     if (damage) {

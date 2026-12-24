@@ -234,9 +234,9 @@ ui.bind_focus_ring(outer)
 
 ## 连续圆角
 
-在布局和绘制样式中照常设置圆角半径，再调用
-`scene.set_corner_smoothing(id, 0.6)`。Signal 应用先调用
-`ui.driver.surface_ext()`，Web 启动时传入 `boxEffects`。
+在绘制样式中照常设置圆角半径，再调用
+`ui.driver.bind_corner_smoothing(tile, () => 0.6)`。
+虚线和点线边框仍沿圆弧绘制。Web 启动时传入 `boxEffects`。
 省略 Web 模块时仍校验记录，按普通圆角画。目录的 Backgrounds 页并排展示两个尺寸的三档效果。
 
 平滑度取 0 到 1。0 沿用圆弧，不增加帧记录。1 采用四次曲线。

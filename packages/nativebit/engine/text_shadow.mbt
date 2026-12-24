@@ -84,5 +84,7 @@ pub fn Scene::set_text_shadows(
       },
     })
   }
+  let ext = self.ensure_cold().ensure_ext()
+  ext.shadow_reach_pt = max_f(ext.shadow_reach_pt, reach)
   self.change_visual(id, v => { ..v, ink, })
 }

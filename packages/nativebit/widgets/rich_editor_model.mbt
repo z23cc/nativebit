@@ -23,8 +23,8 @@ struct RichEditor {
   /// The node that has the focus and the input method for it, once it is shown.
   mut field : @engine.StableId?
   mut on_edits : ((Array[@richdoc.Edit]) -> Unit)?
-  /// A mark that was typed for a list, and the place before it. See `Ui::rich_menu`.
-  asked : @signal.Signal[(Char, @richdoc.Pos)?]
+  /// What was typed for a list, see `Ui::rich_menu`.
+  asked : @signal.Signal[RichQuestion?]
   /// See `@richdoc.read_html`.
   allow : (@richdoc.Claim) -> Bool
 }
@@ -204,7 +204,7 @@ fn RichEditor::change(
     f(self.driver.graph().untrack(() => self.open())) is Some(update) else {
     return false
   }
-  self.show(Some(update), self.host.follow(update.edits))
+  self.show(Some(update), self.host.follow(update.edits), own=sends)
   if sends {
     self.send(update)
   }
@@ -213,11 +213,13 @@ fn RichEditor::change(
 
 ///|
 /// What follows from anything that was done with the document. Without an `update` the selection
-/// moved. `lost` says that the host still composes a text that is settled here.
+/// moved. `lost` says that the host still composes a text that is settled here, and `own` that it was
+/// not a peer.
 fn RichEditor::show(
   self : RichEditor,
   update : @richdoc.Update?,
   lost : Bool,
+  own~ : Bool = true,
 ) -> Unit {
   let edits = update.map_or([], update => update.edits)
   // As the ends of a selection.
@@ -225,11 +227,8 @@ fn RichEditor::show(
     let (from, to) = held
     (edit.map(from, after=from != to), edit.map(to, after=false))
   })
-  if self.asked.peek() is Some((mark, at)) {
-    let at = edits.fold(init=at, (at, edit) => edit.map(at, after=true))
-    let asked = (mark, at)
-    // Once the caret has left it is over.
-    self.asked.set(self.question(asked).map(_ => asked))
+  if self.asked.peek() is Some(asked) {
+    self.asked.set_if_changed(self.still_asked(asked, edits, own~)) |> ignore
   }
   let changed = self.unsettled || !edits.is_empty()
   self.unsettled = changed && self.doc.is_composing()

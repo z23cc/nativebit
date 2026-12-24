@@ -91,6 +91,34 @@ fn RichPage::press(
 }
 
 ///|
+/// Clicks a row of the list that is `key`. Where it was.
+fn RichPage::press_row(
+  self : RichPage,
+  key : UInt64,
+  row : UInt64,
+) -> @nb.Rect raise {
+  let scene = self.driver.scene()
+  let row = scene.find_unique_by_key(part_key(key, 0x524D524F5700UL + row))
+  let r = scene.window_rect(row).unwrap()
+  for phase in ([Down, Up] : Array[@engine.PointerPhase]) {
+    self.driver.push_pointer(r.x + 5.0, r.y + 5.0, phase, now_ns=self.now_ns)
+  }
+  self.frame()
+  r
+}
+
+///|
+/// What a peer does with the document as it is.
+fn RichPage::by_peer(
+  self : RichPage,
+  f : (@richdoc.Editor) -> @richdoc.Update?,
+) -> Unit raise {
+  let peer = @richdoc.Editor::new(self.editor.doc.document(), site=2U)
+  assert_true(self.editor.apply_remote(f(peer).unwrap().edits))
+  self.frame()
+}
+
+///|
 test "a mark opens its list, and what is typed narrows it down" {
   let page = menu_page("abc")
   page.click((0, 3))
@@ -215,17 +243,9 @@ test "a click picks, and a press or a caret elsewhere closes" {
     assert_true(page.listed() != "")
   }
   open()
-  let row = driver
-    .scene()
-    .find_unique_by_key(part_key(21UL, 0x524D524F5700UL + 1UL))
-  let r = driver.scene().window_rect(row).unwrap()
   // Below the mark and not over it.
   let (_, y) = page.point((1, 2))
-  assert_true(r.y > y)
-  for phase in ([Down, Up] : Array[@engine.PointerPhase]) {
-    driver.push_pointer(r.x + 5.0, r.y + 5.0, phase, now_ns=page.now_ns)
-  }
-  page.frame()
+  assert_true(page.press_row(21UL, 1UL).y > y)
   assert_eq(editor.draw(), "abc⏎d Bob|⏎e")
   assert_eq(page.listed(), "")
   assert_eq(driver.scene().focused_id(), page.field.id())
@@ -317,4 +337,108 @@ test "an entry that has no meaning at its place only takes the text away" {
   assert_eq(page.listed(), "Insert: New In Ask*")
   page.press(@engine.vk_return, @engine.sel_insert_newline, false)
   assert_eq((editor.draw(), called), ("a |", ["a |"]))
+}
+
+///|
+test "a question is over for good once more than its end changes" {
+  let enter = (page : RichPage) => {
+    page.press(@engine.vk_return, @engine.sel_insert_newline, false)
+  }
+  let run = (page : RichPage, command : @richdoc.Command, from, to) => {
+    page.by_peer(doc => {
+      doc.select(page.editor.at(0, from), page.editor.at(0, to))
+      doc.run(command, at_ms=1UL)
+    })
+  }
+  let write = (page : RichPage, at) => {
+    page.by_peer(doc => {
+      doc.insert(
+        "e",
+        range=(page.editor.at(0, at), page.editor.at(0, at)),
+        at_ms=1UL,
+      )
+    })
+  }
+  let changes : Array[((RichPage) -> Unit raise, String)] = [
+    // The caret goes on into what was there.
+    (page => page.keys([@engine.sel_move_right]), "x @bB⏎|udget"),
+    // Others write in it, or give it another look or kind.
+    (page => write(page, 3), "x @eb⏎|Budget"),
+    (page => run(page, Toggle(Code), 2, 4), "x @b⏎|Budget"),
+    (page => run(page, Toggle(Bold), 3, 4), "x @b⏎|Budget"),
+    (page => run(page, SetKind(Heading(H1)), 0, 0), "x @b⏎|Budget"),
+  ]
+  for i, change in changes {
+    let page = menu_page("x Budget")
+    page.click((0, 2))
+    page.type_each("@b")
+    assert_eq(page.listed(), "People: Bob*")
+    (change.0)(page)
+    assert_eq((i, page.listed()), (i, ""))
+    enter(page)
+    assert_eq((i, page.editor.draw()), (i, change.1))
+  }
+  // What others write around it is not in it.
+  let page = menu_page("x Budget")
+  page.click((0, 2))
+  page.type_each("@b")
+  write(page, 0)
+  write(page, 5)
+  assert_eq(page.listed(), "People: Bob*")
+  enter(page)
+  assert_eq(page.editor.draw(), "ex Bob|eBudget")
+  assert_true(page.editor.undo())
+  assert_eq(page.editor.draw(), "ex @b|eBudget")
+}
+
+///|
+test "what a mark has to follow" {
+  let page = menu_page("[a b](https://ex.org)")
+  page.click((0, 2))
+  page.type_each("@")
+  assert_eq(page.listed(), "")
+  let cases = [
+    ("中", true),
+    ("𠮷", true),
+    ("か", true),
+    ("ｶ", true),
+    ("，", true),
+    ("（", true),
+    ("。", true),
+    ("ＡＢ", false),
+    ("１", false),
+    ("𐐷", false),
+    ("한", false),
+    ("👩‍💻", false),
+    ("á", false),
+  ]
+  for case in cases {
+    let page = menu_page("")
+    page.click((0, 0))
+    page.type_text(case.0)
+    page.type_each("@")
+    assert_eq((case.0, page.listed() != ""), case)
+  }
+  // A mention.
+  let page = menu_page("")
+  page.click((0, 0))
+  page.type_each("@b")
+  page.press(@engine.vk_return, @engine.sel_insert_newline, false)
+  page.type_each("@")
+  assert_true(page.listed() != "")
+}
+
+///|
+test "nothing is picked while an input method composes" {
+  for key in [20UL, 21UL] {
+    let page = menu_page("")
+    let { editor, .. } = page
+    page.click((0, 0))
+    page.type_each(if key == 20UL { "/" } else { "@" })
+    editor.host([SetMarkedText(-1, 0, 2, 0, "li", [])])
+    page.frame()
+    let was = editor.draw()
+    ignore(page.press_row(key, 1UL))
+    assert_eq((editor.draw(), editor.is_composing()), (was, true))
+  }
 }

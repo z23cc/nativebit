@@ -50,10 +50,45 @@ pub fn match_entries(
 }
 
 ///|
-/// Whether a mark after this character asks for a list. In "and/or" and in an address it does not.
+/// Whether a mark at this place of a text asks for a list. In "and/or" and in an address it does not.
 /// Chinese and Japanese have no space before it.
-fn opens_question(before : UInt16) -> Bool {
-  before is (' ' | '\t' | '\n' | '(' | '[' | '{') || before.to_int() >= 0x2E80
+fn opens_question(text : @richdoc.Inlines, at : Int32) -> Bool {
+  let text = text.text()
+  match text.get_char(@graphemes.prev_boundary(text, at)) {
+    // An atom is U+FFFC.
+    Some(' ' | '\t' | '\n' | '(' | '[' | '{' | '\u{FFFC}')
+    // Han and its radicals.
+    | Some('\u{2E80}'..<='\u{2FDF}' | '\u{3400}'..<='\u{4DBF}')
+    | Some('\u{4E00}'..<='\u{9FFF}' | '\u{F900}'..<='\u{FAFF}')
+    | Some('\u{20000}'..<='\u{3FFFD}')
+    | Some('\u{3000}'..<='\u{30FF}' | '\u{31F0}'..<='\u{31FF}')
+    | Some('\u{FE30}'..<='\u{FE4F}' | '\u{1B000}'..<='\u{1B16F}')
+    | Some('\u{FF01}'..<='\u{FF0F}' | '\u{FF1A}'..<='\u{FF20}')
+    | Some(
+      '\u{FF3B}'..<='\u{FF40}'
+      // Punctuation and kana.
+      // The wide forms, but not of digits and Latin letters.
+      | '\u{FF5B}'..<='\u{FF9F}',
+    ) => true
+    _ => false
+  }
+}
+
+///|
+/// A mark that was typed for a list, with what was typed after it.
+#derive(Eq)
+priv struct RichQuestion {
+  mark : Char
+  /// Before the mark, and behind all of it. Every edit takes them along as the ends of a selection.
+  from : @richdoc.Pos
+  to : @richdoc.Pos
+  /// The mark and the query. Text of an input method is not in it before it is settled.
+  text : @richdoc.Inlines
+}
+
+///|
+fn RichQuestion::query(self : RichQuestion) -> String {
+  self.text.text()[self.mark.utf16_len():].to_owned()
 }
 
 ///|
@@ -62,54 +97,79 @@ fn RichEditor::ask(self : RichEditor, typed : String) -> Unit {
   guard self.view is Some(view) &&
     typed.get_char(0) is Some(mark) &&
     view.marks.contains(mark) &&
-    !self.doc.style().code &&
-    self.doc.selection() is Range(_, focus) else {
+    self.doc.selection() is Range(_, to) else {
     return
   }
-  let at = { ..focus, offset: focus.offset - typed.length(), }
-  if self.question((mark, at)) is Some(_) &&
-    (at.offset == 0 || opens_question(self.line(at.text)[at.offset - 1])) {
-    self.asked.set(Some((mark, at)))
+  let from = { ..to, offset: to.offset - typed.length(), }
+  if self.question(mark, from, to) is Some(asked) &&
+    (from.offset == 0 || opens_question(self.line(to.text), from.offset)) {
+    self.asked.set(Some(asked))
   }
 }
 
 ///|
-/// The text of a paragraph or a heading, "" for any other block.
-fn RichEditor::line(self : RichEditor, id : UInt64) -> String {
+/// The text of a paragraph or a heading. Any other block has none here.
+fn RichEditor::line(self : RichEditor, id : UInt64) -> @richdoc.Inlines {
   match self.doc.index_of(id).bind(i => self.doc.block(i)) {
-    Some({ body: Paragraph(text) | Heading(_, text), .. }) => text.text()
-    _ => ""
+    Some({ body: Paragraph(text) | Heading(_, text), .. }) => text
+    _ => @richdoc.Inlines::new("")
   }
 }
 
 ///|
-/// What is typed after a mark, up to the caret, and where that ends. Text of an input method is not
-/// in it before it is settled. `None` when the mark or the caret is gone from there.
+/// The question between two places. `None` when it cannot be one there, or the caret is not at its
+/// end.
 fn RichEditor::question(
   self : RichEditor,
-  asked : (Char, @richdoc.Pos),
-) -> (String, @richdoc.Pos)? {
-  let (mark, at) = asked
-  let composed = self.doc.composition()
-  guard self.doc.selection() is Range(anchor, focus) &&
-    (anchor == focus || composed is Some(_)) else {
+  mark : Char,
+  from : @richdoc.Pos,
+  to : @richdoc.Pos,
+) -> RichQuestion? {
+  let (settled, end) = match (self.doc.composition(), self.doc.selection()) {
+    (Some(range), _) => range
+    (None, Range(anchor, focus)) if anchor == focus => (focus, focus)
+    _ => return None
+  }
+  guard end == to && from.text == to.text && settled.text == to.text else {
     return None
   }
-  let end = composed.map_or(focus, range => range.0)
-  let from = at.offset + mark.utf16_len()
-  let text = self.line(at.text)
-  guard end.text == at.text &&
-    at.offset >= 0 &&
-    end.offset >= from &&
-    end.offset <= text.length() &&
-    text.get_char(at.offset) == Some(mark) else {
+  let text = self.line(to.text).slice(from.offset, settled.offset)
+  guard text.text().get_char(0) == Some(mark) &&
+    text
+    .runs()
+    .all(run => run.atom is None && run.style.link is None && !run.style.code) else {
     return None
   }
-  let query = text[from:end.offset].to_owned()
+  let asked = { mark, from, to, text, }
+  let query = asked.query()
   if query.has_prefix(" ") || query.contains("\n") {
     None
   } else {
-    Some((query, end))
+    Some(asked)
+  }
+}
+
+///|
+/// The question that is open after `edits`. It is over for good once more is done with it than
+/// typing and deleting at its end, which only those who asked can do.
+fn RichEditor::still_asked(
+  self : RichEditor,
+  was : RichQuestion,
+  edits : Array[@richdoc.Edit],
+  own~ : Bool,
+) -> RichQuestion? {
+  let from = edits.fold(init=was.from, (at, edit) => edit.map(at, after=true))
+  let to = edits.fold(init=was.to, (at, edit) => edit.map(at, after=own))
+  guard !edits.any(edit => edit.inserted.blocks.any(b => b.id == to.text)) &&
+    self.question(was.mark, from, to) is Some(now) else {
+    return None
+  }
+  let both = now.text.length().min(was.text.length())
+  if now.text == was.text ||
+    (own && now.text.slice(0, both) == was.text.slice(0, both)) {
+    Some(now)
+  } else {
+    None
   }
 }
 
@@ -216,14 +276,8 @@ pub fn Ui::rich_menu(
 ) -> Bool {
   guard editor.view is Some(view) else { return false }
   let rows = visible_rows.max(1)
-  let question = () => {
-    editor.rev.get() |> ignore
-    guard editor.asked.get() is Some((c, at) as asked) && c == mark else {
-      return None
-    }
-    editor.question(asked).map(one => (one.0, at, one.1))
-  }
-  let query = sc.memo(() => question().map(one => one.0))
+  let question = () => editor.asked.get().filter(asked => asked.mark == mark)
+  let query = sc.memo(() => question().map(asked => asked.query()))
   let mut found : Array[RichEntry] = []
   let options = sc.memo(() => {
     found = query.get().map_or([], entries)
@@ -255,7 +309,9 @@ pub fn Ui::rich_menu(
   let close = () => editor.asked.set(None)
   let choose = (picked : UInt64) => {
     options.peek() |> ignore
-    guard sc.graph().untrack(question) is Some((_, from, to)) &&
+    // The input method has the text at the end of it while it composes.
+    guard !editor.doc.is_composing() &&
+      sc.graph().untrack(question) is Some({ from, to, .. }) &&
       found.iter().find_first(entry => entry.key == picked) is Some(entry) else {
       return
     }
@@ -293,8 +349,9 @@ pub fn Ui::rich_menu(
     }
   }
   let (spot, in_sight) = self.rich_spot(sc, part_key(key, 0x524D5350UL), view, () => {
-    question().map(one => {
-      (one.1, { ..one.1, offset: one.1.offset + mark.utf16_len(), })
+    question().map(asked => {
+      let from = asked.from
+      (from, { ..from, offset: from.offset + mark.utf16_len(), })
     })
   })
   let is_open = () => {

@@ -385,14 +385,14 @@ The fourth case includes both reconciliation and layout. It alternates two prebu
 
 ### Web size budgets
 
-Local release measurements on top of [`d87b68e`](https://github.com/z23cc/nativebit/commit/d87b68e9dd5d98d56bc9314fb5949bca52c6f7ad) cover two Web builds. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](apps/web_workbench/) includes the browser host, text input and accessibility.
+Local release measurements at [`82c2190`](https://github.com/z23cc/nativebit/commit/82c2190be17bfb0429a775331d224b2e2213f6b0) cover two Web builds. The [preview](examples/web_preview/) tracks dead code elimination. The [workbench](apps/web_workbench/) includes the browser host, text input and accessibility.
 
 | Local Signal release build | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 97,758 B | 98,200 B |
-| Preview defined functions / imports | 477 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 493,524 B | 600,000 B |
-| Workbench assets, gzip | 198,468 B | 230,000 B |
+| Preview Wasm, uncompressed | 96,470 B | 98,200 B |
+| Preview defined functions / imports | 470 / 0 | 484 / 0 |
+| Workbench Wasm, JS and HTML | 519,337 B | 600,000 B |
+| Workbench assets, gzip | 210,627 B | 230,000 B |
 
 The workbench build runs the MoonBit toolchain's `moon-wasm-opt --closed-world` after linking and bundles its JavaScript with the esbuild version pinned in [bench/web](bench/web/package.json). The browser tests, benchmark and local server use the optimized `_build/dist/web_workbench.wasm` and `_build/dist/app.mjs`. Moon's intermediate Wasm stays in its build cache. Keep both `moon` and `moon-wasm-opt` on PATH.
 

@@ -14,6 +14,10 @@ fn signal_surface_host(
   }
   @signal.SurfaceHost::new(
     MacosSurfacePort::new(ctx, scale~),
+    wide=@desktop_wide.port(
+      () => ctx.handle,
+      window.map(w => w.window_id()).unwrap_or(0U),
+    ),
     caps=ctx.caps(),
     video_context=ctx.handle,
     snapshot=still,

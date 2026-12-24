@@ -250,6 +250,9 @@ typedef struct {
 @property(nonatomic, strong, readonly) id<MTLDevice> device;
 @property(nonatomic, strong, readonly) id<MTLCommandQueue> commandQueue;
 @property(nonatomic, strong, readonly) NbGpuSubmitGate *gpuGate;
+@property(nonatomic, strong) NbAppContext *widePipelines;
+@property(nonatomic) BOOL floating;
+- (instancetype)initWide:(id<MTLDevice>)device;
 @property(nonatomic, strong) id<MTLRenderPipelineState> quadPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> fillPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> strokePSO;
@@ -383,6 +386,7 @@ typedef struct { float bounds[4]; uint32_t surface, clear; float tint, pad; } Nb
 @property(nonatomic, assign) const NbMetalHoles *holes;
 @property(nonatomic, strong) id<MTLRenderPipelineState> alphaPSO;
 @property(nonatomic, strong) id<MTLTexture> alphaBacking;
+@property(nonatomic) float headroom;
 @property(nonatomic) NbMaterial material;
 @property(nonatomic, assign) uint64_t firstPresentNs;
 @property(nonatomic, assign) uint64_t presentCount;
@@ -493,6 +497,8 @@ BOOL nb_atlas_lookup_or_rasterize_icon(
 void nb_atlas_unpin_pages_locked(NbResourceDomain *domain, NSArray<NbAtlasPage *> *pages);
 
 // Internal helpers implemented in nb_apple_metal.m
+BOOL nb_metal_wide(NbAppContext *app);
+uint64_t nb_host_linear(int64_t, int32_t, int32_t, const uint16_t *, int32_t);
 BOOL nb_metal_init_pipelines(NbAppContext *app);
 
 int32_t nb_metal_precheck_window_packet_ext(

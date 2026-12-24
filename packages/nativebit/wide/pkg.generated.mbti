@@ -1,0 +1,63 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/wide"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn bind(@signal.SceneDriver, @signal.NodeHandle, () -> Pixels?) -> Unit
+
+pub fn fill(@signal.SceneDriver, @signal.NodeHandle, () -> LinearColor) -> Unit
+
+pub fn request(@signal.SceneDriver, @signal.Scope, () -> Mode) -> () -> Display
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Display {
+  requested : Mode
+  active : Mode
+  gamut : Gamut
+  headroom : Float?
+  potential : Float?
+  white_nits : Float?
+  hdr : Bool?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Gamut {
+  Unknown
+  Srgb
+  P3
+}
+
+pub(all) struct LinearColor {
+  r : Float
+  g : Float
+  b : Float
+  a : Float
+}
+pub fn LinearColor::linear(Float, Float, Float, alpha? : Float) -> Self
+pub fn LinearColor::p3(Float, Float, Float, alpha? : Float) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Mode {
+  Srgb
+  Wide
+  Hdr
+}
+
+pub struct Pixels {
+  width : Int32
+  height : Int32
+  // private fields
+}
+pub fn Pixels::new(Int32, Int32) -> Self?
+pub fn Pixels::set(Self, Int32, Int32, LinearColor) -> Unit
+
+// Type aliases
+
+// Traits

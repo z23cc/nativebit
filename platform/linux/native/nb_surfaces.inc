@@ -109,7 +109,7 @@ static int place_frame(NbFrames *f, NbLease *lease, uint32_t sid, uint32_t gen) 
 
 int32_t nb_host_surface_resize(int64_t app, uint32_t id, uint32_t gen, int w, int h) {
   auto *s = surface(app, id, gen);
-  return s && good_dimensions(w, h) && s->resize(w, h);
+  return s && !s->floating && good_dimensions(w, h) && s->resize(w, h);
 }
 
 static int upload(Surface *s, const uint8_t *data, int len, int off, int stride, NbPixelRect r,
@@ -212,4 +212,25 @@ uint32_t nb_linux_icon(int64_t app,const char *name,float px,uint32_t *epoch) {
     for (int x=0;x<w;x++) mask[(y+(n-h)/2)*n+x+(n-w)/2]=row[x*4+3];
   }
   return nb_host_register_r8_icon(app,n,n,mask,n*n,epoch);
+}
+
+extern "C" void nb_host_display(int64_t, uint32_t, int, float *) {}
+
+extern "C" uint64_t nb_host_linear(int64_t app, int w, int h, const uint16_t *pixels, int n) {
+  auto *d = device(app);
+  if (!d || !pixels || !good_dimensions(w, h) || n != w*h*4 || !d->next || !d->current()) return 0;
+  try {
+    auto id = d->next++;
+    auto &s = d->surfaces[id];
+    s.privateStorage = s.floating = true;
+    if (!s.resize(w, h)) { d->surfaces.erase(id); return 0; }
+    glBindTexture(GL_TEXTURE_2D, s.texture);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_HALF_FLOAT, pixels);
+    if (glGetError() != GL_NO_ERROR) {
+      nb_host_surface_destroy(app, id, d->generation);
+      return 0;
+    }
+    ++s.revision;
+    return (uint64_t(d->generation) << 32) | id;
+  } catch (const std::bad_alloc &) { return 0; }
 }

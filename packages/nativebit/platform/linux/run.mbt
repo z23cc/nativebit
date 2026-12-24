@@ -136,6 +136,7 @@ fn open(
       @signal.SurfaceHost::new(
         @native.WinSurfacePort::new(app, scale=() => metrics().2),
         video_context=app.surface_context(),
+        wide=@desktop_wide.port(() => app.surface_context(), win.window_id()),
         caps=app.caps(),
         icons=Icons::{ win, raw: @native.WinIconPort::for_window(app, win), },
         images=@native.WinImagePort::new(app),

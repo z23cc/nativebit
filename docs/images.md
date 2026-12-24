@@ -463,3 +463,24 @@ Y 复制给 RGB，缺少的 A 为 1。`chromaticities` 按文件顺序提供红�
 支持单部件、非深度、全采样的 HALF 和 FLOAT，可混用。扫描线或瓦片均可，多分辨率只读取最高分辨率。
 接受 RGB 或 Y，可带 A。支持 NONE、RLE、ZIPS、ZIP、PIZ。其他压缩方式以 `Unsupported` 给出名称。
 上限为 1 MiB 文件头、256 项属性、16 Mi 像素、256 MiB 原始通道数据、262144 个全分辨率块。每块最多展开到 64 MiB 和压缩大小的 1024 倍。
+
+## 广色域窗口
+
+在每个窗口的根作用域调用一次 `let display = @wide.request(driver, scope, () => Hdr)`。
+不调用时保持 sRGB。可改为 `Wide` 或 `Srgb`。作用域释放时恢复 sRGB。
+`display()` 是响应式读数，每 250 ms 复查。区分请求值 `requested` 和实际目标 `active`。
+`gamut` 是屏幕色域，`hdr` 表示屏幕能力，`headroom` 和 `potential` 是当前和最大白亮度倍数，
+`white_nits` 是 SDR 白的亮度。没有可靠读数时返回 `None` 或 `Unknown`。
+
+`@wide.fill(driver, node, () => @wide.LinearColor::p3(1, 0, 0))` 画 Display P3 红。
+`LinearColor::linear(4, 4, 4)` 表示四倍白。两者均接受未预乘的颜色和可选的 `alpha`。
+用 `Pixels::new(w, h)`、`set(x, y, color)` 和 `@wide.bind(driver, node, () => Some(image))`
+显示最多 16 Mi 像素的图。每次信号变化上传一张预乘的扩展线性 sRGB RGBA16F 纹理。
+已有 8 位图和 ICC 解码仍走 sRGB 路径。没有浮点上传能力时转成 SDR。目录第 303 页有对照色样。
+
+- Mac 普通窗口使用浮点 Metal 图层。只有 `Hdr` 启用 EDR，余量下降立即限亮，恢复时逐步放宽。绝对白亮度未知。
+- Windows 普通窗口按输出与交换链支持切到浮点 scRGB。HDR 桌面按系统 SDR 白点缩放，峰值除以白点只给上限，当前余量未知。
+- 桌面透明窗口或嵌有原生视图的窗口保持 sRGB。宽色窗口的分组、投影和历史纹理也用浮点。单独投影保留线性扩展值。混合、滤镜和图片着色器仍按 sRGB 计算，超出范围的颜色在进入效果时限幅。背景模糊先转成 sRGB，再复用 10 位中间纹理。
+- Web 在 `SignalWebEntry::with_surfaces` 传 `wide=@web_signal.wide_port()`，把 `platform/web/wide.mjs` 的 `wide` 传入 `startApp` 选项。
+  Canvas 2D 在第一次创建时申请 Display P3 和 float16，按浏览器支持回退到 8 位 P3 或 sRGB。只输出 SDR，即使屏幕支持 HDR。
+- Linux 使用浮点 GL 纹理和 sRGB 输出，屏幕能力未知。

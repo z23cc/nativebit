@@ -2,14 +2,14 @@
 struct Surface {
   int w, h;
   GLuint texture;
-  bool privateStorage;
+  bool privateStorage, floating = false;
   uint64_t revision = 1;
 
   bool resize(int width, int height) {
     GLuint next = 0;
     glGenTextures(1, &next);
     glBindTexture(GL_TEXTURE_2D, next);
-    glTexStorage2D(GL_TEXTURE_2D, 1, GL_SRGB8_ALPHA8, width, height);
+    glTexStorage2D(GL_TEXTURE_2D, 1, floating ? GL_RGBA16F : GL_SRGB8_ALPHA8, width, height);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);

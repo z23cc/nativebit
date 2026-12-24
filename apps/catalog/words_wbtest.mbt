@@ -725,9 +725,12 @@ test "only application text remains in Latin script across the catalog" {
       #|RGB and opacity
       #|rgb(39 134 218)
       #|Disabled  #2786da
+      #|Display P3 and HDR
+      #|sRGB   ·   Headroom unknown
       #|The same color in a compact button.
       #|Drag to preview. Escape restores the starting color.
       #|Red and green on the plane, blue on the vertical track.
+      #|P3 red, green, blue, diffuse white and four times white.
       #|Adjust lightness, chroma and hue. Out-of-gamut colors keep their coordinates.
       #|== backgrounds ==
       #|Blur

@@ -3,6 +3,7 @@
 import {
   "z23cc/nativebit/tcp",
   "z23cc/nativebit/compress",
+  "z23cc/nativebit/wide",
   "z23cc/nativebit/http",
   "z23cc/nativebit/digest",
   "moonbitlang/core/encoding/hex",

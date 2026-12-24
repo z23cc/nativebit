@@ -10,7 +10,7 @@
 #include <dcomp.h>
 #pragma comment(lib, "dcomp.lib")
 #include <d3dcompiler.h>
-#include <dxgi1_2.h>
+#include <dxgi1_6.h>
 #include <wincodec.h>
 
 #include <algorithm>
@@ -30,6 +30,7 @@ using Microsoft::WRL::ComPtr;
 
 using namespace nb_packet;
 static_assert(kMaxTexture == D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION);
+constexpr DXGI_FORMAT kFloat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr DXGI_FORMAT kColor = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 
 // Those after PipelineCount draw the box of Quad. The shader of Backdrop is not in `pixels`.
@@ -610,7 +611,8 @@ Texture2D<float4> pathMask : register(t4);
 #define FXTEX
 #define FXARG
 #define FXPATH(q) pathMask.Load(int3(q,0)).a
-#define FXREAD(q) fxSrgb(image.Load(int3(q,0)))
+// Projection without color operations interpolates the original linear values, including HDR.
+#define FXREAD(q) (all(fx[16]==0) ? image.Load(int3(q,0)) : fxSrgb(image.Load(int3(q,0))))
 #define FXOTHER(q) fxSrgb(fxOther.Load(int3(q,0)))
 )hlsl" NB_FILTER_SHADER R"hlsl(
 float4 fxLinear(float4 c) {return float4(linear_rgb(c.rgb/max(0.000001,c.a)),1.0)*c.a;}
@@ -623,7 +625,8 @@ float4 ps_surface(Varying input) : SV_Target {
     mask=q.radii>0?mask:1.0;
     float cover=clip_mask(input.pos.xy)*q.opacity*min(mask.x,mask.z)*min(mask.y,mask.w);
     if (fx[18].x<0 && fx[28].w==0) cover*=pathMask.Load(int3(input.pos.xy,0)).a;
-    result = fxLinear(fxPass(input.pos.xy,cover));
+    float4 resolved = fxPass(input.pos.xy,cover);
+    result = all(fx[16]==0) ? resolved : fxLinear(resolved);
   } else {
   float2 p = to_flat(input.pos.xy, turn_count);
   float edge = distance_to_rect(p, q.rect, q.radii, curve) * edge_scale(p, q.rect, q.radii, turn_count);
@@ -679,9 +682,10 @@ float4 vs_blur(uint vid : SV_VertexID) : SV_Position {
   return float4(vid == 1u ? 3.0 : -1.0, vid == 2u ? -3.0 : 1.0, 0.0, 1.0);
 }
 float3 blur_tap(int2 p) {
-  return image.Load(int3(blur_origin + clamp(p, int2(0, 0), blur_size - 1), 0)).rgb;
+  float4 c = image.Load(int3(blur_origin + clamp(p, int2(0, 0), blur_size - 1), 0));
+  return blur_pad ? fxSrgb(c).rgb : c.rgb;
 }
-// Every texture here has a UNORM view, so what is averaged are sRGB values.
+// Only the first pass of a float target needs encoding before averaging.
 float4 ps_blur(float4 pos : SV_Position) : SV_Target {
   int2 p = int2(pos.xy);
   float3 sum = float3(0.0, 0.0, 0.0);
@@ -725,6 +729,7 @@ struct BlurTexture {
 // rows, and that along the columns too, each made from the one before it. There are none where one
 // of them could not be made.
 struct BackdropBlur {
+  bool floating = false;
   NbBackdropBlur blur{};
   std::vector<BlurTexture> steps;
   bool ready = false;
@@ -734,6 +739,7 @@ struct BackdropBlur {
 };
 
 struct Target {
+  bool floating = false;
   ComPtr<ID3D11Texture2D> texture;
   ComPtr<ID3D11RenderTargetView> rtv;
   uint32_t width = 0;
@@ -877,13 +883,14 @@ D3D11_TEXTURE2D_DESC texture_desc(uint32_t w, uint32_t h) {
 
 HRESULT make_rtv(ID3D11Device *device, Target &target) {
   D3D11_RENDER_TARGET_VIEW_DESC desc{};
-  desc.Format = kColor;
+  desc.Format = target.floating ? kFloat : kColor;
   desc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
   return device->CreateRenderTargetView(target.texture.Get(), &desc, target.rtv.GetAddressOf());
 }
 
 HRESULT make_target(ID3D11Device *device, uint32_t w, uint32_t h, UINT bind, Target &target) {
   auto desc = texture_desc(w, h);
+  if (target.floating) desc.Format = kFloat;
   desc.BindFlags = bind | D3D11_BIND_RENDER_TARGET;
   HRESULT hr = device->CreateTexture2D(&desc, nullptr, target.texture.GetAddressOf());
   if (SUCCEEDED(hr)) {
@@ -970,6 +977,8 @@ struct NbWinSwapchainState {
   ComPtr<IDCompositionTarget> root;
   ComPtr<IDCompositionVisual> visual;
   bool scaled = false;
+  bool floating = false, wanted = false, unsupported = false;
+  float white = 1, limit = 1;
   ComPtr<ID3D11Buffer> material;
   ComPtr<ID3D11VertexShader> cover;
   ComPtr<ID3D11PixelShader> resolve;
@@ -1109,6 +1118,8 @@ bool make_device(NbWinD3D11State &state, bool warp) {
         D3D11_SDK_VERSION, state.device.ReleaseAndGetAddressOf(), nullptr,
         state.context.ReleaseAndGetAddressOf()));
   };
+  if (warp && GetEnvironmentVariableW(L"NATIVEBIT_TEST_D3D_DEBUG", nullptr, 0) &&
+      create(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_DEBUG)) return true;
   // MFCreateDXGIDeviceManager expects video support. Older display drivers
   // must still be able to open an ordinary window.
   return create(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT) ||
@@ -1142,22 +1153,25 @@ SurfaceRing *find_surface(NbWinAppContext *app, uint32_t id, uint32_t gen) {
 
 HRESULT make_surface_ring(ID3D11Device *device, uint32_t w, uint32_t h, SurfaceRing &ring) {
   D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-  srv.Format = kColor;
+  srv.Format = ring.storage == 16 ? kFloat : kColor;
   srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
   srv.Texture2D.MipLevels = 1;
   const D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0};
   for (auto &slot : ring.slots) {
+    slot.target.floating = ring.storage == 16;
     HRESULT hr = make_target(device, w, h, D3D11_BIND_SHADER_RESOURCE, slot.target);
     if (SUCCEEDED(hr)) {
       hr = device->CreateShaderResourceView(slot.target.texture.Get(), &srv,
                                             slot.srv.GetAddressOf());
     }
-    if (SUCCEEDED(hr)) {
+    // Completion queries protect a slot's next writer. Linear uploads are immutable.
+    if (SUCCEEDED(hr) && !slot.target.floating) {
       hr = device->CreateQuery(&query, slot.completion.GetAddressOf());
     }
     if (FAILED(hr)) {
       return hr;
     }
+    if (slot.target.floating) break;
   }
   return S_OK;
 }
@@ -1415,11 +1429,12 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
           draw.uv[3] = 1;
         }
         auto effects=nb_effects(p.extra,p.sidecar);
-        bool post=effects.n && nb_effects_at(effects,i).n;
+        auto list=nb_effects_at(effects,i);
+        bool post=list.n && nb_effect(list,list.n-1).op==3;
         if (post) draw.uv[3]+=2;
         frame.instances.push_back(draw);
         batch_draw(frame,first,Surface,slot.srv,scissor,clip,post?i+1:0);
-        frame.sampled_slots.push_back(&slot);
+        if (slot.completion) frame.sampled_slots.push_back(&slot);
         continue;
       }
     }
@@ -1485,7 +1500,7 @@ void make_blur_steps(NbWinD3D11State &d, BackdropBlur &item) {
     auto desc = texture_desc(static_cast<uint32_t>(nb_blur_texels(b.w, item.halvings(i))),
                              static_cast<uint32_t>(nb_blur_texels(b.h, item.halvings(i))));
     // Two bits more than the window for each colour: what the passes round off would show as steps.
-    desc.Format = i == 0 ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_R10G10B10A2_UNORM;
+    desc.Format = i == 0 ? (item.floating ? kFloat : DXGI_FORMAT_B8G8R8A8_UNORM) : DXGI_FORMAT_R10G10B10A2_UNORM;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
     if (fails() || FAILED(d.device->CreateTexture2D(&desc, nullptr, step.texture.GetAddressOf())) ||
         fails() || FAILED(d.device->CreateShaderResourceView(step.texture.Get(), nullptr,
@@ -1546,6 +1561,7 @@ void draw_blur(NbWinD3D11State &d, ID3D11Texture2D *scene, BackdropBlur &item) {
   BlurUniform uniform{};
   for (size_t i = 1; i < item.steps.size(); ++i) {
     const auto from = item.halvings(i - 1), to = item.halvings(i);
+    uniform.pass.pad = item.floating && i == 1;
     nb_blur_halving(&b, from, &uniform.pass);
     if (from == to) {
       const bool rows = i + 2 == item.steps.size();
@@ -1647,7 +1663,7 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
   }
   FrameDraws frame;
   nb_damage::Frame next;
-  bool retain = damage && d.supports_partial_clear() && capture(app, p, next);
+  bool retain = !target.floating && damage && d.supports_partial_clear() && capture(app, p, next);
   if (!prepare_draws(app, p, frame, retain ? &next : nullptr, plane ? plane->holes.data() : nullptr)) {
     mark_device_result(app, E_FAIL);
     return NB_SUBMIT_RETRY;
@@ -1666,6 +1682,7 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
     return NB_SUBMIT_RETRY;
   }
   if (!frame.blurs.empty() || !target.blurs.empty()) {
+    for (auto &panel : frame.blurs) panel.floating = target.floating;
     plan_blurs(d, target.blurs, frame.blurs);
     if (!mark_device_result(app, S_OK)) {
       return NB_SUBMIT_RETRY;
@@ -1728,7 +1745,8 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
       if (layer[i].texture) return true;
       Target scratch{};
       D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-      srv.Format=kColor; srv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D; srv.Texture2D.MipLevels=1;
+      scratch.floating = target.floating && i != 12; // Raster coverage is always four bytes per pixel.
+      srv.Format=scratch.floating ? kFloat : kColor; srv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D; srv.Texture2D.MipLevels=1;
       if (FAILED(make_target(d.device.Get(),target.width,target.height,D3D11_BIND_SHADER_RESOURCE,scratch)) ||
           FAILED(d.device->CreateShaderResourceView(scratch.texture.Get(),&srv,layer[i].srv.GetAddressOf()))) return false;
       ++target.group_allocations;
@@ -1862,8 +1880,8 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
           auto *buffer=target.program.Get();
           ctx->UpdateSubresource(buffer,0,nullptr,&fx.data,0,0);
           ctx->PSSetConstantBuffers(6,1,&buffer);
-          ID3D11ShaderResourceView *const views[]{instance_view,image,nullptr,other<0?nullptr:layer[other].srv.Get(),
-            dst<0 && fx.path.n ? layer[12].srv.Get() : nullptr};
+          ID3D11ShaderResourceView *const views[]{instance_view,image,nullptr,other<0?image:layer[other].srv.Get(),
+            dst<0 && fx.path.n ? layer[12].srv.Get() : image};
           ctx->PSSetShaderResources(0,5,views);
           if (other==5) ctx->OMSetBlendState(nullptr,nullptr,UINT_MAX);
           ctx->DrawInstanced(vertices,batch.count,0,0);
@@ -2207,7 +2225,7 @@ int32_t nb_host_app_recover_device(int64_t app_handle) {
   return 1;
 }
 
-int64_t nb_host_offscreen_create(int64_t app_handle, int32_t w, int32_t h) {
+extern "C" int64_t nb_test_offscreen(int64_t app_handle, int32_t w, int32_t h, bool floating) {
   auto *app = app_from(app_handle);
   if (!app || w <= 0 || h <= 0 ||
       !good_dimensions(static_cast<uint32_t>(w), static_cast<uint32_t>(h))) {
@@ -2218,6 +2236,7 @@ int64_t nb_host_offscreen_create(int64_t app_handle, int32_t w, int32_t h) {
     return 0;
   }
   auto off = std::make_unique<Offscreen>();
+  off->target.floating = floating;
   off->app = app;
   off->generation = app->device_gen.load();
   const auto width = static_cast<uint32_t>(w);
@@ -2227,7 +2246,7 @@ int64_t nb_host_offscreen_create(int64_t app_handle, int32_t w, int32_t h) {
     return 0;
   }
   auto desc = texture_desc(width, height);
-  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  desc.Format = floating ? kFloat : DXGI_FORMAT_B8G8R8A8_UNORM;
   desc.Usage = D3D11_USAGE_STAGING;
   desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
   if (!mark_device_result(app,
@@ -2235,6 +2254,30 @@ int64_t nb_host_offscreen_create(int64_t app_handle, int32_t w, int32_t h) {
     return 0;
   }
   return static_cast<int64_t>(reinterpret_cast<intptr_t>(off.release()));
+}
+
+int64_t nb_host_offscreen_create(int64_t app_handle, int32_t w, int32_t h) {
+  return nb_test_offscreen(app_handle, w, h, false);
+}
+
+extern "C" int nb_test_float_scene(int64_t handle, uint16_t *out) {
+  auto *off = offscreen_from(handle);
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  if (!off || !off->target.floating || !map_offscreen(*off,mapped)) return 0;
+  for (UINT y=0;y<off->target.height;++y)
+    std::memcpy(out+size_t(y)*off->target.width*4,static_cast<const uint8_t *>(mapped.pData)+size_t(y)*mapped.RowPitch,size_t(off->target.width)*8);
+  off->app->d3d->context->Unmap(off->staging.Get(),0);
+  return 1;
+}
+
+extern "C" bool nb_test_float_pixel(int64_t handle, int x, int y, uint16_t *pixel) {
+  auto *off = offscreen_from(handle);
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  if (!off || !off->target.floating || UINT(x) >= off->target.width || UINT(y) >= off->target.height ||
+      !map_offscreen(*off, mapped)) return false;
+  std::memcpy(pixel, static_cast<const uint8_t *>(mapped.pData) + size_t(y)*mapped.RowPitch + size_t(x)*8, 8);
+  off->app->d3d->context->Unmap(off->staging.Get(), 0);
+  return true;
 }
 
 extern "C" uint64_t nb_test_group_allocations(int64_t handle) {
@@ -2384,6 +2427,22 @@ int32_t nb_host_offscreen_save_png(int64_t target_handle, const uint8_t *path, i
   return 1;
 }
 
+extern "C" uint64_t nb_host_linear(int64_t handle, int w, int h, const uint16_t *pixels, int n) {
+  auto *app = app_from(handle);
+  if (!app || !pixels || w <= 0 || h <= 0 || !good_dimensions(UINT(w), UINT(h)) || n != w*h*4) return 0;
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  if (!app->d3d || !mark_device_result(app, S_OK) || !app->d3d->next_surface_id) return 0;
+  auto &d = *app->d3d;
+  SurfaceRing ring{};
+  ring.storage = 16;
+  if (!mark_device_result(app, make_surface_ring(d.device.Get(), UINT(w), UINT(h), ring))) return 0;
+  d.context->UpdateSubresource(ring.slots[0].target.texture.Get(), 0, nullptr, pixels, UINT(w)*8, 0);
+  ring.published = 0;
+  const auto id = d.next_surface_id++;
+  d.surfaces.emplace(id, std::move(ring));
+  return (uint64_t(app->device_gen.load()) << 32) | id;
+}
+
 int32_t nb_host_surface_create(int64_t app_handle, int32_t w, int32_t h, uint32_t storage,
                                uint32_t *ref) {
   auto *app = app_from(app_handle);
@@ -2473,9 +2532,7 @@ int32_t nb_host_surface_resize(int64_t app_handle, uint32_t id, uint32_t gen, in
   {
     NbWinSrwWriteGuard lock(&app->render_lock);
     auto *ring = find_surface(app, id, gen);
-    if (!ring) {
-      return 0;
-    }
+    if (!ring || ring->storage == 16) return 0;
     SurfaceRing next{};
     const HRESULT hr = make_surface_ring(app->d3d->device.Get(), static_cast<uint32_t>(w),
                                          static_cast<uint32_t>(h), next);
@@ -2503,7 +2560,7 @@ int32_t write_surface(NbWinAppContext *app, uint32_t id, uint32_t gen, uint32_t 
     // The lease and all D3D commands are serialized by the immediate-context lock.
     NbWinSrwWriteGuard lock(&app->render_lock);
     auto *ring = find_surface(app, id, gen);
-    if (!ring || ring->storage != storage || !mark_device_result(app, S_OK)) {
+    if (!ring || ring->storage != storage || storage == 16 || !mark_device_result(app, S_OK)) {
       return 0;
     }
     auto *context = app->d3d->context.Get();
@@ -2727,6 +2784,71 @@ void nb_win_d3d11_window_on_resize(NbWinWindowContext *win, int32_t w, int32_t h
 }
 
 // Keep the retained texture linear-premultiplied. User32 blends premultiplied sRGB bytes.
+static float nb_sdr_white(const WCHAR *name) {
+  UINT n = 0, m = 0;
+  if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &n, &m)) return -1;
+  std::vector<DISPLAYCONFIG_PATH_INFO> paths(n);
+  std::vector<DISPLAYCONFIG_MODE_INFO> modes(m);
+  if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &n, paths.data(), &m, modes.data(), nullptr)) return -1;
+  for (UINT i = 0; i < n; ++i) {
+    const auto &p = paths[i];
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+    source.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source), p.sourceInfo.adapterId, p.sourceInfo.id};
+    if (DisplayConfigGetDeviceInfo(&source.header) || _wcsicmp(source.viewGdiDeviceName, name)) continue;
+    DISPLAYCONFIG_SDR_WHITE_LEVEL value{};
+    value.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, sizeof(value), p.targetInfo.adapterId, p.targetInfo.id};
+    if (!DisplayConfigGetDeviceInfo(&value.header) && value.SDRWhiteLevel)
+      return 80.f * float(value.SDRWhiteLevel) / 1000.f;
+  }
+  return -1;
+}
+
+// A composition swap chain has no HWND. Match the monitor, including on a second adapter.
+extern "C" void nb_host_display(int64_t handle, uint32_t id, int mode, float *v) {
+  auto *app = app_from(handle);
+  if (!app) return;
+  NbWinWindowContext *win;
+  {
+    NbWinSrwReadGuard lock(&app->windows_lock);
+    auto it = app->windows.find(id);
+    if (it == app->windows.end()) return;
+    win = it->second;
+  }
+  if (!win->alive || !win->swapchain) return;
+  auto &s = *win->swapchain;
+  s.wanted = false;
+  if (s.floating) v[6] = 1;
+  auto monitor = MonitorFromWindow(win->hwnd, MONITOR_DEFAULTTONULL);
+  ComPtr<IDXGIFactory1> factory;
+  if (!monitor || FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
+  ComPtr<IDXGIAdapter1> adapter;
+  for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, &adapter)); ++i) {
+    ComPtr<IDXGIOutput> output;
+    for (UINT j = 0; SUCCEEDED(adapter->EnumOutputs(j, &output)); ++j) {
+      ComPtr<IDXGIOutput6> out;
+      DXGI_OUTPUT_DESC1 d{};
+      if (FAILED(output.As(&out)) || FAILED(out->GetDesc1(&d)) || d.Monitor != monitor) continue;
+      const bool hdr = d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+      v[5] = hdr ? 1.f : 0.f;
+      if (d.RedPrimary[0] > 0) v[1] = d.RedPrimary[0] >= .67f && d.GreenPrimary[1] >= .68f ? 1.f : 0.f;
+      v[4] = nb_sdr_white(d.DeviceName);
+      if (v[4] > 0 && d.MaxLuminance >= v[4]) v[3] = d.MaxLuminance / v[4];
+      ComPtr<IDXGISwapChain3> swap;
+      UINT support = 0;
+      s.wanted = mode && !s.unsupported && (hdr ? v[4] > 0 : v[1] > 0) && !win->views &&
+        !win->popup_owner && !win->pass_through && !win->material.surface && s.swap &&
+        SUCCEEDED(s.swap.As(&swap)) && SUCCEEDED(swap->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, &support)) &&
+        (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT);
+      s.white = hdr && v[4] > 0 ? v[4]/80.f : 1;
+      const bool extended = hdr && mode == 2 && v[3] > 1;
+      s.limit = extended ? std::min(s.limit + .5f, v[3]) : 1;
+      v[6] = s.floating != s.wanted || (extended && s.wanted && s.limit < v[3]) ? 1.f : 0.f;
+      v[0] = s.floating && s.wanted ? (extended ? 2.f : 1.f) : 0.f;
+      return;
+    }
+  }
+}
+
 static HRESULT nb_layer_target(ID3D11Device *device, Target &target, NbWinSwapchainState &s) {
   if (!s.resolve) {
     static constexpr char src[] = R"(
@@ -2737,6 +2859,11 @@ static HRESULT nb_layer_target(ID3D11Device *device, Target &target, NbWinSwapch
       }
       float4 resolve(float4 p : SV_Position) : SV_Target {
         float4 c = scene.Load(int3(int2(p.xy), 0));
+        if (tint.a < 0) {
+          float y = dot(c.rgb, float3(.2126, .7152, .0722));
+          if (y > 1) c.rgb *= (1 + (y-1)*(tint.y-1)/(y-1 + tint.y-1)) / y;
+          return float4(c.rgb*tint.x, c.a);
+        }
         bool inside = all(p.xy >= bounds.xy) && all(p.xy < bounds.zw);
         c += (inside ? tint : outside) * (1 - c.a);
         float3 x = saturate(c.rgb / max(c.a, 1.0 / 255.0));
@@ -2751,12 +2878,12 @@ static HRESULT nb_layer_target(ID3D11Device *device, Target &target, NbWinSwapch
       return E_FAIL;
   }
   D3D11_SHADER_RESOURCE_VIEW_DESC view{};
-  view.Format = kColor;
+  view.Format = target.floating ? kFloat : kColor;
   view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
   view.Texture2D.MipLevels = 1;
   auto hr = device->CreateShaderResourceView(target.texture.Get(), &view, &s.scene);
   if (FAILED(hr)) return hr;
-  if (s.composition) {
+  if (s.composition || target.floating) {
     D3D11_BUFFER_DESC b{};
     b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     b.ByteWidth = 48;
@@ -2789,6 +2916,7 @@ static void nb_layer_resolve(NbWinWindowContext *win, NbWinSwapchainState &s, RE
       v[i+4] = linear(channel(m.surface, i*8)) * a;
       v[i+8] = linear(channel(clear, i*8));
     }
+    if (s.floating) { v[4] = s.white; v[5] = s.limit; v[7] = -1; }
     ctx->UpdateSubresource(s.material.Get(), 0, nullptr, v, 0, 0);
   }
   ctx->PSSetConstantBuffers(0, 1, s.material.GetAddressOf());
@@ -2876,12 +3004,29 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
   if (state.swap && state.target.rtv && (state.target.width != w || state.target.height != h)) {
     state.resize = true;
   }
+  if (state.floating != state.wanted) state.resize = true;
   if (state.swap && state.resize) {
     state.target = {};
     state.output.Reset();
     state.scene.Reset();
     // DXGI may synchronously enter the window procedure.
-    const HRESULT hr = state.swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
+    ComPtr<IDXGISwapChain3> swap;
+    const bool changed = state.floating != state.wanted;
+    const auto bgra = DXGI_FORMAT_B8G8R8A8_UNORM;
+    HRESULT hr = state.swap->ResizeBuffers(0, w, h, state.wanted ? kFloat : bgra, 0);
+    if (state.wanted) {
+      if (SUCCEEDED(hr)) hr = state.swap.As(&swap);
+      if (SUCCEEDED(hr)) hr = swap->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709);
+      if (FAILED(hr)) {
+        state.unsupported = true;
+        state.wanted = false;
+        hr = state.swap->ResizeBuffers(0, w, h, bgra, 0);
+      }
+    }
+    if (!state.wanted && (changed || state.floating) && SUCCEEDED(hr) && SUCCEEDED(state.swap.As(&swap)))
+      hr = swap->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+    if (changed && state.damage) state.damage->previous = {};
+    state.floating = state.wanted;
     NbWinSrwWriteGuard lock(&app->render_lock);
     if (gen != app->device_gen.load() || !mark_device_result(app, hr)) {
       return NB_SUBMIT_RETRY;
@@ -2919,12 +3064,13 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     }
     auto *device = app->d3d->device.Get();
     HRESULT hr = S_OK;
-    if (win->is_logical_test || win->views || alpha) {
+    if (win->is_logical_test || win->views || alpha || state.floating) {
       if (state.resize || !state.target.rtv || state.target.width != w ||
           state.target.height != h) {
         Target next{};
-        hr = make_target(device, w, h, (win->views || alpha) ? D3D11_BIND_SHADER_RESOURCE : 0, next);
-        if (SUCCEEDED(hr) && alpha) {
+        next.floating = state.floating;
+        hr = make_target(device, w, h, (win->views || alpha || state.floating) ? D3D11_BIND_SHADER_RESOURCE : 0, next);
+        if (SUCCEEDED(hr) && (alpha || state.floating)) {
           hr = nb_layer_target(device, next, state);
           if (state.damage) state.damage->previous = {};
         }
@@ -2944,7 +3090,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     if (result != NB_SUBMIT_ACCEPTED) {
       return result;
     }
-    if (alpha && (painted || state.composition)) nb_layer_resolve(win, state, dirty, clear);
+    if (state.floating || (alpha && (painted || state.composition))) nb_layer_resolve(win, state, dirty, clear);
     present = state.swap;
     warp = app->d3d->warp;
   }

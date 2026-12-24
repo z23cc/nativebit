@@ -3,6 +3,7 @@
 // Library package intentionally declares NO `native-stub` and NO `link` flags; executables link
 // `_build/windows/libnb_host_win.lib` (see `scripts/build_windows_host.py`).
 import {
+  "z23cc/nativebit/platform/wide" @desktop_wide,
   "z23cc/nativebit/host",
   "moonbitlang/core/env",
   "z23cc/nativebit/platform/services/store" @store_desktop,

@@ -148,6 +148,17 @@
 @synthesize device = _device;
 @synthesize commandQueue = _commandQueue;
 
+// Only pipeline state, on the same device. Resource domains, queues and
+// surface ownership stay with the original context.
+- (instancetype)initWide:(id<MTLDevice>)device {
+  if ((self = [super init])) {
+    _deviceGroup = dispatch_group_create();
+    _device = device;
+    _floating = YES;
+  }
+  return self;
+}
+
 - (instancetype)init {
   self = [super init];
   if (self) {

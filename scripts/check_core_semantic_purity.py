@@ -27,6 +27,7 @@ PURE_PACKAGES = (
     f"{SDK}/grammars",
     f"{SDK}/compress",
     f"{SDK}/exr",
+    f"{SDK}/wide",
     f"{SDK}/digest",
     f"{SDK}/tcp",
     f"{SDK}/richdoc",

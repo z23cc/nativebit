@@ -6071,3 +6071,31 @@ int32_t nb_perform_haptic(int32_t pattern) {
       performanceTime:NSHapticFeedbackPerformanceTimeNow];
   return 1;
 }
+
+void nb_host_display(int64_t handle, uint32_t id, int32_t mode, float *v) {
+  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)handle;
+  NbWindowContext *ctx = app.windows[@(id)];
+  NSScreen *screen = ctx.nsWindow.screen;
+  CAMetalLayer *layer = ctx.metalView.metalLayer;
+  if (!layer || !screen) return;
+  v[1] = [screen canRepresentDisplayGamut:NSDisplayGamutP3];
+  v[2] = (float)screen.maximumExtendedDynamicRangeColorComponentValue;
+  v[3] = (float)screen.maximumPotentialExtendedDynamicRangeColorComponentValue;
+  v[5] = v[3] > 1;
+  BOOL hdr = mode == 2 && v[5];
+  BOOL wide = (hdr || (mode && v[1])) && !ctx.plane && !ctx.presentTracker.alphaPSO && nb_metal_wide(app);
+  v[0] = wide ? (hdr ? 2 : 1) : 0;
+  ctx.presentTracker.headroom = hdr ? fminf(v[2], fmaxf(1,ctx.presentTracker.headroom) + 0.5f) : 1;
+  v[6] = wide && hdr && ctx.presentTracker.headroom < v[2];
+  MTLPixelFormat fmt = wide ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm_sRGB;
+  if (fmt == layer.pixelFormat && layer.wantsExtendedDynamicRangeContent == (wide && hdr)) return;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  CGColorSpaceRef space = wide ? CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB) : NULL;
+  layer.pixelFormat = fmt;
+  layer.colorspace = space;
+  if (space) CGColorSpaceRelease(space);
+  layer.wantsExtendedDynamicRangeContent = wide && hdr;
+  ctx.presentTracker.damage = wide ? nil : [NbMetalDamage fromEnvironment];
+  [CATransaction commit];
+}

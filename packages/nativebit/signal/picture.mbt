@@ -11,6 +11,7 @@
 ///|
 /// What a window lends its pictures, for as long as it is open.
 struct SurfaceHost {
+  wide : WidePort?
   video_context : Int64
   snapshot : Bool
   mut caps : UInt32
@@ -40,6 +41,7 @@ struct SurfaceHost {
 /// frame lately took. `bind_canvas` loops and effects slow down by it.
 pub fn SurfaceHost::new(
   pixels : &@engine.PixelPort,
+  wide? : WidePort,
   video_context~ : Int64 = 0L,
   snapshot~ : Bool = false,
   caps~ : UInt32 = @engine.host_cap_all,
@@ -54,6 +56,7 @@ pub fn SurfaceHost::new(
   frame_cost_ms? : () -> Double,
 ) -> SurfaceHost {
   {
+    wide,
     video_context,
     snapshot,
     caps,
@@ -105,6 +108,7 @@ pub fn SurfaceHost::outlines(self : SurfaceHost) -> Outlines? {
 priv struct Picture {
   id : @engine.StableId
   fit : @engine.SurfaceFit
+  straight : () -> Bool
   drawn : @engine.DrawnWatch
   /// Whether the picture owes the window a frame.
   wants : (SceneDriver, SurfaceHost, (Int32, Int32)?) -> Bool
@@ -488,6 +492,7 @@ fn SceneDriver::add_picture(
   scope : Scope,
   id : @engine.StableId,
   fit~ : @engine.SurfaceFit = Stretch,
+  straight~ : () -> Bool = () => true,
   wants~ : (SceneDriver, SurfaceHost, (Int32, Int32)?) -> Bool,
   paint~ : (SceneDriver, SurfaceHost, (Int32, Int32)?, Float) -> @engine.SurfaceRef?,
   drop~ : (SurfaceHost) -> Unit,
@@ -497,6 +502,7 @@ fn SceneDriver::add_picture(
   let picture : Picture = {
     id,
     fit,
+    straight,
     drawn: self.scene.watch_drawn(id, fit.caps()),
     wants,
     paint,
@@ -567,7 +573,7 @@ fn SceneDriver::show_surface(
     fit: p.fit,
     // `PixelPort` surfaces hold straight alpha: the premultiplied mode blends
     // in linear light, which would darken the soft edges of an sRGB picture.
-    straight_alpha: true,
+    straight_alpha: (p.straight)(),
   })
   if self.scene.node_surface(p.id) != spec {
     self.scene.set_node_surface(p.id, spec) |> ignore
@@ -613,4 +619,64 @@ pub fn SceneDriver::picture_wait_ms(
     }
   }
   wait
+}
+
+///|
+/// Float uploads create an immutable, premultiplied linear-sRGB RGBA16F surface.
+/// The display probe returns active mode, gamut, current and maximum headroom,
+/// SDR white in nits and HDR capability. Negative readings mean unknown.
+pub(all) struct WidePort {
+  probe : (Int32) -> FixedArray[Float]
+  upload : (Int32, Int32, FixedArray[UInt16]) -> UInt64
+}
+
+///|
+pub fn SurfaceHost::wide(self : SurfaceHost) -> WidePort? {
+  self.wide
+}
+
+///|
+/// A visible, immutable upload. Recreate it when the source or device changes.
+pub fn SceneDriver::bind_upload(
+  self : SceneDriver,
+  node : NodeHandle,
+  source : () -> (SurfaceHost) -> @engine.SurfaceSpec?,
+) -> Unit {
+  let mut upload = (_ : SurfaceHost) => (None : @engine.SurfaceSpec?)
+  let mut current : @engine.SurfaceSpec? = None
+  let mut dirty = true
+  fn drop(h : SurfaceHost) {
+    if current is Some(s) {
+      @engine.SurfacePort::release(h.pixels, s.surface)
+    }
+    current = None
+    dirty = true
+  }
+  fn stale(h : SurfaceHost) {
+    dirty ||
+    (current is Some(s) && !@engine.SurfacePort::is_alive(h.pixels, s.surface))
+  }
+  self.add_picture(
+    node.scope(),
+    node.id(),
+    straight=() => current is Some({ straight_alpha: true, .. }),
+    wants=(_, h, size) => size is Some(_) && stale(h),
+    paint=(_, h, size, _) => {
+      if size is Some(_) && stale(h) {
+        drop(h)
+        current = upload(h)
+        dirty = false
+      }
+      current.map(s => s.surface)
+    },
+    drop~,
+    left_ns=(_, _, _) => None,
+  )
+  node
+  .scope()
+  .effect(() => {
+    upload = source()
+    dirty = true
+    self.owe_paint()
+  })
 }

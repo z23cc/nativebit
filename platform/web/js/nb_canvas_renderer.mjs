@@ -416,14 +416,15 @@ export function inspectFrames(canvas) {
 }
 
 // `wake` asks for a frame after a canvas came back from a lost context.
-export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
-  const output = canvas.getContext("2d");
+export function createRenderer(canvas, shaper, wake = () => {}, boxEffects, wide) {
+  const context = source => wide?.context(source) ?? source.getContext("2d");
+  const output = context(canvas);
   const owner = {};
   let previousPaint = null, views;
   // What `drawBlur` made of the blurs in the accepted frame.
   let keptBlurs = noBlurs;
   const staging = makeCanvas(1, 1);
-  const main = staging.getContext("2d"), effects = boxEffects?.(makeCanvas, shaper, shapeBounds, kernel, blurRows);
+  const main = context(staging), effects = boxEffects?.(makeCanvas, shaper, shapeBounds, kernel, blurRows);
   let ctx = main;
   let maskAtlas, colorAtlas, tintScratch, tintCtx, surfaceScratch, surfaceCtx;
   makeScratch();
@@ -451,7 +452,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
     tintScratch = makeCanvas(1, 1);
     tintCtx = tintScratch.getContext("2d");
     surfaceScratch = makeCanvas(1, 1);
-    surfaceCtx = surfaceScratch.getContext("2d");
+    surfaceCtx = context(surfaceScratch);
   }
 
   // A canvas over a limit of the browser, or one that lost its context, swallows what is drawn on
@@ -629,7 +630,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
       if (mask && own !== undefined) return { mask, own };
     }
     const paint = (color, own) => {
-      const canvas = makeCanvas(w, h), target = canvas.getContext("2d");
+      const canvas = makeCanvas(w, h), target = context(canvas);
       draw(target, 0, 0, color, own);
       if (isLost(target)) throw new DOMException("No canvas for text", "InvalidStateError");
       return { canvas, target };
@@ -1062,6 +1063,11 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
       invalidateCanvas();
     },
     imports: {
+      ...wide?.imports(output, main, makeCanvas, linear => {
+        const id = nextSurfaceId++;
+        surfaces.set(id, { gen: surfaceDevice, canvas: linear.canvas, linear, rev: 1, owned: true });
+        return BigInt(surfaceDevice) << 32n | BigInt(id);
+      }),
       register_r8_icon,
       release_icon,
       surface_is_alive: (id, gen) => surfaceFor(id, gen)?.canvas ? 1 : 0,

@@ -410,6 +410,8 @@ REQUIRED = {
     *(f"packages/nativebit/platform/web_core/{name}.mbt" for name in ("pixel_port", "image_port", "effect_port", "outline_port")),
     "platform/web/effects.mjs",
     "platform/web/box_effects.mjs",
+    "platform/web/wide.mjs",
+    *(f"packages/nativebit/{folder}/{name}" for folder in ("platform/wide", "wide") for name in ("moon.pkg", "wide.mbt")),
     "platform/web/text_outlines.mjs",
     "packages/nativebit/platform/web_signal/surface_entry.mbt",
     "packages/nativebit/platform/macos/signal_windows.mbt",

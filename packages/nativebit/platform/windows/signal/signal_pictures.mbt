@@ -13,6 +13,7 @@ fn signal_surface_host(
   }
   @signal_core.SurfaceHost::new(
     @win.WinSurfacePort::new(ctx, scale~),
+    wide=@desktop_wide.port(() => ctx.surface_context(), win.window_id()),
     caps=ctx.caps(),
     caps_now=() => ctx.caps(),
     video_context=ctx.surface_context(),

@@ -666,7 +666,7 @@ struct NbSurfaceUniform {
   float opacity;        // p2 / 65535.0
   uint fit;             // 0 = Stretch, 1 = TopLeft1to1, 2 = Tile
   uint straight_alpha;  // bit 0 straight alpha, bit 1 nearest
-  uint pad0;
+  float headroom;
   uint pad1;
   float4 adjust;
 };
@@ -742,7 +742,8 @@ static inline float4 sample_surface_premul_linear(
 #define FXARG ,fx
 #define FXTEX ,texture2d<float> src,texture2d<float> other,texture2d<float> path
 #define FXPATH(q) path.read(uint2(q)).a
-#define FXREAD(q) fxSrgb(src.read(uint2(q)))
+// Projection without color operations interpolates the original linear values, including HDR.
+#define FXREAD(q) (all(fx[16]==0) ? src.read(uint2(q)) : fxSrgb(src.read(uint2(q))))
 #define FXOTHER(q) fxSrgb(other.read(uint2(q)))
 )" NB_FILTER_SHADER R"(
 float4 fxLinear(float4 c) {return float4(srgb_to_linear(c.rgb/max(c.a,0.000001f)),1.0f)*c.a;}
@@ -760,7 +761,8 @@ fragment float4 nb_surface_fragment(
     mask=select(float4(1),mask,su.radii>0);
     float cover=eval_clip_mask(in.position.xy,in.px_pos,clipUniform,turns)*su.opacity*min(mask.x,mask.z)*min(mask.y,mask.w);
     if (fx[18].x<0 && fx[28].w==0) cover*=path.read(uint2(in.position.xy)).a;
-    return fxLinear(fxPass(in.position.xy,cover,fx,surfaceTex,other,path));
+    float4 resolved = fxPass(in.position.xy,cover,fx,surfaceTex,other,path);
+    return all(fx[16]==0) ? resolved : fxLinear(resolved);
   }
   float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   if (clip_mask <= 0.0f) {
@@ -801,6 +803,10 @@ fragment float4 nb_surface_fragment(
       sample_surface_premul_linear(surfaceTex, surfaceSampler, uv, su.tex_size, su.straight_alpha);
   float3 surf_lin_premul = surf_premul.rgb;
   float surf_a = surf_premul.a;
+  if (su.headroom > 0 && surf_a > 0) {
+    float y = dot(surf_lin_premul, float3(0.2126f,0.7152f,0.0722f));
+    if (y > surf_a * su.headroom) surf_lin_premul *= surf_a * su.headroom / y;
+  }
   if (su.adjust.w > 0 && surf_a > 0) {
     float3 lin = saturate(surf_lin_premul / surf_a);
     float3 rgb = select(12.92f * lin, 1.055f * pow(lin, float3(1.0f / 2.4f)) - 0.055f, lin > 0.0031308f);
@@ -838,7 +844,11 @@ vertex float4 nb_blur_vertex(uint id [[vertex_id]]) {
   return float4(id == 1 ? 3.0f : -1.0f, id == 2 ? -3.0f : 1.0f, 0.0f, 1.0f);
 }
 
-// Every texture here is a UNORM one, so what is averaged are sRGB values.
+// The first pass reads the linear target, all later passes read encoded values.
+float3 nb_blur_tap(texture2d<float> src, int2 pos, int linear) {
+  float4 c = src.read(uint2(pos));
+  return linear ? fxSrgb(c).rgb : c.rgb;
+}
 fragment float4 nb_blur_fragment(
     float4 position [[position]],
     texture2d<float> from [[texture(0)]],
@@ -849,17 +859,17 @@ fragment float4 nb_blur_fragment(
     int2 a = p * 2;
     int2 b = min(a + 1, last);
     float2 part = select(select(float2(1.0f), u.weights[0].xy, a + 1 == last), 0.0f, a == last);
-    float3 upper = from.read(uint2(u.origin + a)).rgb +
-                   from.read(uint2(u.origin + int2(b.x, a.y))).rgb * part.x;
-    float3 lower = from.read(uint2(u.origin + int2(a.x, b.y))).rgb +
-                   from.read(uint2(u.origin + b)).rgb * part.x;
+    float3 upper = nb_blur_tap(from, u.origin + a, u.pad) +
+                   nb_blur_tap(from, u.origin + int2(b.x, a.y), u.pad) * part.x;
+    float3 lower = nb_blur_tap(from, u.origin + int2(a.x, b.y), u.pad) +
+                   nb_blur_tap(from, u.origin + b, u.pad) * part.x;
     return float4((upper + lower * part.y) / ((1.0f + part.x) * (1.0f + part.y)), 1.0f);
   }
-  float3 sum = from.read(uint2(u.origin + p)).rgb * u.weights[0].x;
+  float3 sum = nb_blur_tap(from, u.origin + p, u.pad) * u.weights[0].x;
   for (int i = 1; i <= u.radius; i++) {
     float weight = u.weights[i >> 2][i & 3];
-    sum += (from.read(uint2(u.origin + clamp(p - u.along * i, int2(0), last))).rgb +
-            from.read(uint2(u.origin + clamp(p + u.along * i, int2(0), last))).rgb) * weight;
+    sum += (nb_blur_tap(from, u.origin + clamp(p - u.along * i, int2(0), last), u.pad) +
+            nb_blur_tap(from, u.origin + clamp(p + u.along * i, int2(0), last), u.pad)) * weight;
   }
   return float4(sum, 1.0f);
 }
@@ -899,7 +909,7 @@ typedef struct {
   float opacity;
   uint32_t fit;
   uint32_t straight_alpha;
-  uint32_t pad0;
+  float headroom;
   uint32_t pad1;
   float adjust[4];
 } NbSurfaceUniform;
@@ -1050,6 +1060,18 @@ id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device) {
   return [device newRenderPipelineStateWithDescriptor:p error:NULL];
 }
 
+BOOL nb_metal_wide(NbAppContext *app) {
+  os_unfair_lock_lock(&app->_lock);
+  if (!app.widePipelines && [app ensurePipelinesReady]) {
+    NbAppContext *pipes = [[NbAppContext alloc] initWide:app.device];
+    if (nb_metal_init_pipelines(pipes) && pipes.supportedCaps == app.supportedCaps)
+      app.widePipelines = pipes;
+  }
+  BOOL ready = app.widePipelines != nil;
+  os_unfair_lock_unlock(&app->_lock);
+  return ready;
+}
+
 BOOL nb_metal_init_pipelines(NbAppContext *app) {
   app.pipelinesAttempted = YES;
   app.corePipelinesReady = NO;
@@ -1063,7 +1085,7 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
   app.turnedPSOs = [NSMapTable strongToStrongObjectsMapTable];
 
   MTLRenderPipelineDescriptor *qdesc = [[MTLRenderPipelineDescriptor alloc] init];
-  qdesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+  qdesc.colorAttachments[0].pixelFormat = app.floating ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm_sRGB;
   qdesc.colorAttachments[0].blendingEnabled = YES;
   qdesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
   qdesc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
@@ -1077,7 +1099,7 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
   }
 
   MTLRenderPipelineDescriptor *gdesc = [[MTLRenderPipelineDescriptor alloc] init];
-  gdesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+  gdesc.colorAttachments[0].pixelFormat = app.floating ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm_sRGB;
   gdesc.colorAttachments[0].blendingEnabled = YES;
   gdesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
   gdesc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
@@ -1126,7 +1148,7 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
 
   if (app.iconSampler != nil) {
     MTLRenderPipelineDescriptor *idesc = [[MTLRenderPipelineDescriptor alloc] init];
-    idesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+    idesc.colorAttachments[0].pixelFormat = app.floating ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm_sRGB;
     idesc.colorAttachments[0].blendingEnabled = YES;
     idesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
     idesc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
@@ -1140,7 +1162,7 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     }
 
     MTLRenderPipelineDescriptor *sfdesc = [[MTLRenderPipelineDescriptor alloc] init];
-    sfdesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+    sfdesc.colorAttachments[0].pixelFormat = app.floating ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm_sRGB;
     sfdesc.colorAttachments[0].blendingEnabled = YES;
     sfdesc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
     sfdesc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
@@ -1213,7 +1235,7 @@ static BOOL nb_metal_blur_pipelines(NbAppContext *app) {
       app.blurPassPSO = [app.device newRenderPipelineStateWithDescriptor:desc error:&err];
       desc.vertexFunction = nb_metal_function(lib, @"nb_quad_vertex", NO);
       desc.fragmentFunction = nb_metal_function(lib, @"nb_blur_panel_fragment", NO);
-      desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+      desc.colorAttachments[0].pixelFormat = app.floating ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm_sRGB;
       desc.colorAttachments[0].blendingEnabled = YES;
       desc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
       desc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
@@ -1285,7 +1307,7 @@ static NSArray<NbMetalBlur *> *nb_metal_plan_blurs(
         break;
       }
     }
-    item->output = [output newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm];
+    item->output = app.floating ? output : [output newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm];
     BOOL made = item->output != nil;
     if (item->result == nil) {
       item->result = nb_metal_blur_texture(app.device, w, h);
@@ -1329,9 +1351,11 @@ static BOOL nb_metal_draw_blur(NbAppContext *app, id<MTLCommandBuffer> cb, NbMet
   memset(&pass, 0, sizeof(pass));
   pass.origin[0] = b->x;
   pass.origin[1] = b->y;
+  pass.pad = app.floating;
   nb_blur_halving(b, 0U, &pass);
   for (uint32_t i = 0; i < b->halvings; i++) {
     if (!nb_metal_blur_pass(app, cb, from, item->half[i], &pass)) return NO;
+    pass.pad = 0;
     from = item->half[i];
     pass.origin[0] = pass.origin[1] = 0;
     nb_blur_halving(b, i + 1U, &pass);
@@ -1341,6 +1365,7 @@ static BOOL nb_metal_draw_blur(NbAppContext *app, id<MTLCommandBuffer> cb, NbMet
   if (!nb_metal_blur_pass(app, cb, from, item->row, &pass)) return NO;
   pass.origin[0] = pass.origin[1] = 0;
   pass.along[0] = 0;
+  pass.pad = 0;
   pass.along[1] = 1;
   return nb_metal_blur_pass(app, cb, item->row, item->result, &pass);
 }
@@ -2096,7 +2121,9 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
   }
 
   os_unfair_lock_lock(&app->_lock);
-  BOOL pipes_ok = [app ensurePipelinesReady];
+  BOOL wide = colorTexture.pixelFormat == MTLPixelFormatRGBA16Float;
+  NbAppContext *pipes = wide ? app.widePipelines : app;
+  BOOL pipes_ok = wide ? pipes.corePipelinesReady : [app ensurePipelinesReady];
   uint32_t host_caps = pipes_ok ? app.supportedCaps : NB_CAP_NONE;
   os_unfair_lock_unlock(&app->_lock);
 
@@ -2673,7 +2700,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       [blit endEncoding];
     }
 
-    NbMetalDamage *damage = offscreen_target ? offscreen_target.damage : present_tracker.damage;
+    NbMetalDamage *damage = wide ? nil : offscreen_target ? offscreen_target.damage : present_tracker.damage;
     CGRect viewportRect = CGRectMake(0, 0, width_px, height_px);
     CGRect region = viewportRect;
     NbDamageFrame *candidate = nil;
@@ -2723,9 +2750,10 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     NbProgram programs[2];
     id<MTLTexture> (^layer)(int)=^id<MTLTexture>(int slot) {
       id<MTLTexture> scratch=blurs->layers[slot];
+      MTLPixelFormat fmt=slot==12 ? MTLPixelFormatBGRA8Unorm_sRGB : colorTexture.pixelFormat;
       if (scratch.width != colorTexture.width || scratch.height != colorTexture.height ||
-          scratch.pixelFormat != colorTexture.pixelFormat) {
-        MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:colorTexture.pixelFormat
+          scratch.pixelFormat != fmt) {
+        MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt
                                             width:colorTexture.width height:colorTexture.height mipmapped:NO];
         desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         desc.storageMode = MTLStorageModePrivate;
@@ -2743,7 +2771,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     nb_metal_bind_clips(enc, &clipUniform);
 
     NSArray<NbMetalBlur *> *blurPlan =
-        has_sidecar ? nb_metal_plan_blurs(app, rp.colorAttachments[0].texture, &sc_hdr, entry_base, blurs.shown) : nil;
+        has_sidecar ? nb_metal_plan_blurs(pipes, rp.colorAttachments[0].texture, &sc_hdr, entry_base, blurs.shown) : nil;
     NSMutableArray<NbMetalBlur *> *blursShown = blurPlan ? [NSMutableArray array] : nil;
     uint32_t blurIdx = 0U;
     uint64_t blursDrawn = 0U;
@@ -2933,7 +2961,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             enc=[cb renderCommandEncoderWithDescriptor:pass];
             if (!enc) {abort_result=NB_SUBMIT_RETRY; break;}
             nb_metal_bind_clips(enc,&clipUniform);
-            nb_metal_use(enc,app,&clipUniform,other==5 ? app.blendPSO : app.surfacePSO);
+            nb_metal_use(enc,pipes,&clipUniform,other==5 ? pipes.blendPSO : pipes.surfacePSO);
             NbFxRect r=nb_fx_rect(program);
             if (dst<0) {
               NbClipRect c=clipDepth?clipStack[clipDepth-1]:(NbClipRect){region.origin.x,region.origin.y,region.size.width,region.size.height};
@@ -3008,7 +3036,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         if (behind != nil && emptyClipDepth == 0) {
           if (!behind.ready) {
             [enc endEncoding];
-            behind.ready = nb_metal_draw_blur(app, cb, behind);
+            behind.ready = nb_metal_draw_blur(pipes, cb, behind);
             blursDrawn += behind.ready;
             rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
             enc = [cb renderCommandEncoderWithDescriptor:rp];
@@ -3043,7 +3071,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                 NO,
                 (int32_t)glyphs[g_idx].page_index);
             if (atlasTex != nil) {
-              nb_metal_use(enc, app, &clipUniform, app.iconPSO);
+              nb_metal_use(enc, pipes, &clipUniform, pipes.iconPSO);
               [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
               if (clipUniform.turns > 0U) {
                 // Room around it to smooth its edges, as for a box.
@@ -3070,7 +3098,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                     instanceCount:1];
             }
           } else if (matched_kind == NB_EXT_SURFACE_QUAD && surfaceDraws[@(ci)] != nil &&
-                     app.surfacePSO != nil && app.iconSampler != nil) {
+                     pipes.surfacePSO != nil && app.iconSampler != nil) {
             NbPinnedSurfaceSlot *ps = surfaceDraws[@(ci)];
             NbQuad sq;
             memcpy(&sq, quad_base + (size_t)cmd.w1 * sizeof(NbQuad), sizeof(NbQuad));
@@ -3089,12 +3117,14 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             su.fill_rgba = sq.fill_rgba;
             su.opacity = ps.opacity;
             su.fit = ps.fit;
+            if (ps.texture.pixelFormat == MTLPixelFormatRGBA16Float)
+              su.headroom = wide ? present_tracker.headroom : 1.0f;
             su.straight_alpha = ps.straightAlpha;
             if (ent.p[4]) {
               memcpy(su.adjust, ent.p + 5, sizeof(float) * 3);
               su.adjust[3] = 1;
             }
-            nb_metal_use(enc, app, &clipUniform, app.surfacePSO);
+            nb_metal_use(enc, pipes, &clipUniform, pipes.surfacePSO);
             [enc setVertexBytes:&su length:sizeof(su) atIndex:0];
             [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
             [enc setFragmentBytes:&su length:sizeof(su) atIndex:0];
@@ -3113,14 +3143,14 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             NbQuad q;
             memcpy(&q, quad_base + (size_t)cmd.w1 * sizeof(q), sizeof(q));
             nb_shadow_instance(&q, ent.p);
-            nb_metal_use(enc, app, &clipUniform, app.quadPSO);
+            nb_metal_use(enc, pipes, &clipUniform, pipes.quadPSO);
             [enc setVertexBytes:&q length:sizeof(q) atIndex:0];
             [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
             [enc setFragmentBytes:&q length:sizeof(q) atIndex:0];
             [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
           } else if (matched_kind == NB_EXT_STROKES) {
             NbStrokeUniform su = nb_stroke_uniform(sidecar_bytes, &sc_hdr, &ent, viewport[0], viewport[1]);
-            nb_metal_use(enc, app, &clipUniform, app.strokePSO);
+            nb_metal_use(enc, pipes, &clipUniform, pipes.strokePSO);
             [enc setVertexBuffer:slot.strokeBuffer
                           offset:(NSUInteger)ent.p[1] * sizeof(NbSidecarStop)
                          atIndex:0];
@@ -3130,16 +3160,16 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                     vertexCount:2 * (su.steps + 1U)
                   instanceCount:ent.p[0]];
           } else {
-            BOOL filled = matched_kind == NB_EXT_FILL_QUAD && app.fillPSO != nil;
+            BOOL filled = matched_kind == NB_EXT_FILL_QUAD && pipes.fillPSO != nil;
             if (behind != nil) {
               NbBlurPanel panel;
               nb_blur_panel(&behind->blur, &panel);
-              [enc setRenderPipelineState:app.blurPanelPSO];
+              [enc setRenderPipelineState:pipes.blurPanelPSO];
               [enc setFragmentBytes:&panel length:sizeof(panel) atIndex:1];
               [enc setFragmentTexture:behind->result atIndex:0];
               [enc setFragmentSamplerState:app.iconSampler atIndex:0];
             } else {
-              nb_metal_use(enc, app, &clipUniform, filled ? app.fillPSO : app.quadPSO);
+              nb_metal_use(enc, pipes, &clipUniform, filled ? pipes.fillPSO : pipes.quadPSO);
             }
             if (filled) {
               [enc setFragmentBytes:&fill length:sizeof(fill) atIndex:1];
@@ -3197,7 +3227,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                 cur_color == 1U,
                 (int32_t)cur_page);
             if (atlasTex != nil) {
-              nb_metal_use(enc, app, &clipUniform, cur_color == 2U ? app.glyphFillPSO : app.glyphPSO);
+              nb_metal_use(enc, pipes, &clipUniform, cur_color == 2U ? pipes.glyphFillPSO : pipes.glyphPSO);
               [enc setVertexBuffer:slot.glyphBuffer
                             offset:((NSUInteger)g_idx * sizeof(NbGlyphInstance))
                            atIndex:0];
@@ -3754,11 +3784,11 @@ static NbSurfaceBacking *nb_surface_alloc_backing(
   if (device == nil || width_px <= 0 || height_px <= 0 ||
       width_px > 16384 || height_px > 16384 ||
       (storage_mode != NB_SURFACE_STORAGE_SHARED &&
-       storage_mode != NB_SURFACE_STORAGE_PRIVATE)) {
+       storage_mode != NB_SURFACE_STORAGE_PRIVATE && storage_mode != 16)) {
     return nil;
   }
   MTLTextureDescriptor *tdesc = [MTLTextureDescriptor
-      texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB
+      texture2DDescriptorWithPixelFormat:(storage_mode == 16 ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm_sRGB)
                                    width:(NSUInteger)width_px
                                   height:(NSUInteger)height_px
                                mipmapped:NO];
@@ -3770,7 +3800,7 @@ static NbSurfaceBacking *nb_surface_alloc_backing(
     tdesc.usage = MTLTextureUsageShaderRead;
   }
   NSMutableArray<id<MTLTexture>> *slots = [NSMutableArray arrayWithCapacity:3];
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < (storage_mode == 16 ? 1 : 3); i++) {
     id<MTLTexture> tex = [device newTextureWithDescriptor:tdesc];
     if (tex == nil) {
       return nil;
@@ -3805,7 +3835,7 @@ static NbOffscreenSurface *nb_lookup_surface(
 }
 
 static int32_t nb_backing_pick_free_slot_locked(NbSurfaceBacking *b) {
-  if (b == nil || b.producerLeasedSlot >= 0) {
+  if (b == nil || b.storageMode == 16 || b.producerLeasedSlot >= 0) {
     return -1;
   }
   for (int32_t i = 0; i < 3; i++) {
@@ -3824,7 +3854,7 @@ int32_t nb_host_surface_create(
     uint32_t *out_ref2) {
   if (app_handle == 0 || out_ref2 == NULL || width_px <= 0 || height_px <= 0 ||
       (storage_mode != NB_SURFACE_STORAGE_SHARED &&
-       storage_mode != NB_SURFACE_STORAGE_PRIVATE)) {
+       storage_mode != NB_SURFACE_STORAGE_PRIVATE && storage_mode != 16)) {
     return 0;
   }
   @autoreleasepool {
@@ -3868,6 +3898,18 @@ int32_t nb_host_surface_create(
     out_ref2[1] = sgen;
     return 1;
   }
+}
+
+uint64_t nb_host_linear(int64_t handle, int32_t w, int32_t h, const uint16_t *pixels, int32_t n) {
+  uint32_t key[2];
+  if (!pixels || w <= 0 || w > 16384 || h <= 0 || h > 16384 || n != w*h*4 ||
+      !nb_host_surface_create(handle, w, h, 16, key)) return 0;
+  NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)handle;
+  NbOffscreenSurface *s = nb_lookup_surface(app, key[0], key[1]);
+  [s.backing.slots[0] replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0
+                            withBytes:pixels bytesPerRow:(NSUInteger)w * 8];
+  s.backing.publishedSlot = 0;
+  return ((uint64_t)key[1] << 32) | key[0];
 }
 
 void nb_host_surface_destroy(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen) {
@@ -3974,7 +4016,7 @@ int32_t nb_host_surface_resize(
       return 0;
     }
     os_unfair_lock_lock(&surf->_lock);
-    if (!surf.alive || surf.backing == nil) {
+    if (!surf.alive || surf.backing == nil || surf.backing.storageMode == 16) {
       os_unfair_lock_unlock(&surf->_lock);
       return 0;
     }

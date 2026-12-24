@@ -755,7 +755,16 @@ static void watch_textures(id<MTLDevice> device) {
   g_new_view = (NbNewView)method_setImplementation(view, (IMP)new_view);
 }
 
+static int read_float_scene(int64_t handle, uint16_t *out) {
+  NbOffscreenTarget *t = (__bridge NbOffscreenTarget *)(void *)(uintptr_t)handle;
+  [t.lastCB waitUntilCompleted];
+  if (t.lastCB.status != MTLCommandBufferStatusCompleted) return 0;
+  [t.colorTexture getBytes:out bytesPerRow:8*nb_bt_w fromRegion:MTLRegionMake2D(0,0,nb_bt_w,nb_bt_h) mipmapLevel:0];
+  return 1;
+}
+
 int main(void) {
+  setenv("MTL_DEBUG_LAYER","1",1);
   @autoreleasepool {
     CHECK(nb_host_arc() == 1);
     uint32_t versions[6] = {0};
@@ -974,6 +983,38 @@ int main(void) {
     CHECK(check_curve_pixels(appH));
     CHECK(check_ink_pixels(appH));
     CHECK(check_matrix_pixels(appH));
+    {
+      NbAppContext *a = (__bridge NbAppContext *)(void *)(uintptr_t)appH;
+      CHECK(nb_metal_wide(a));
+      int64_t off = nb_host_offscreen_create(appH, nb_bt_w, nb_bt_h);
+      NbOffscreenTarget *t = (__bridge NbOffscreenTarget *)(void *)(uintptr_t)off;
+      t.damage = nil;
+      MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+          width:nb_bt_w height:nb_bt_h mipmapped:NO];
+      desc.storageMode = MTLStorageModeShared;
+      desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+      t.colorTexture = [a.device newTextureWithDescriptor:desc];
+      CHECK(t.colorTexture);
+      const uint16_t rgba[] = {0x4400, 0xb400, 0x3800, 0x3c00};
+      CHECK(!nb_host_linear(appH, 1, 1, rgba, 3));
+      uint64_t key = nb_host_linear(appH, 1, 1, rgba, 4);
+      CHECK(key);
+      NbBlurTest test = {0};
+      NbSidecarEntry *e = nb_bt_entry(&test, NB_EXT_SURFACE_QUAD, NB_CAP_OFFSCREEN_SURFACE);
+      e->p[0] = (uint32_t)key;
+      e->p[1] = key >> 32;
+      e->p[2] = 65535;
+      nb_bt_quad(&test, 10, 20, 8, 8, 0);
+      CHECK(nb_bt_submit(&test, off) == NB_SUBMIT_ACCEPTED);
+      [t.lastCB waitUntilCompleted];
+      uint16_t got[4] = {0};
+      [t.colorTexture getBytes:got bytesPerRow:8 fromRegion:MTLRegionMake2D(13,23,1,1) mipmapLevel:0];
+      CHECK(memcmp(got, rgba, 8) == 0);
+      CHECK(check_wide_scene(appH, off, key, read_float_scene));
+      nb_host_surface_destroy(appH,e->p[0],e->p[1]);
+      nb_host_offscreen_destroy(off);
+      puts("FLOAT_METAL_PASS");
+    }
     CHECK(check_backdrop_blur_pixels(appH, fail_blur_texture));
     CHECK(check_turn_pixels(appH));
 

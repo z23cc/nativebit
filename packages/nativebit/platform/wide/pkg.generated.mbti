@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/wide"
+
+import {
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn port(() -> Int64, UInt32) -> @signal.WidePort
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

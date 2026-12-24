@@ -23,12 +23,13 @@ pub fn[A] SignalWebEntry::with_surfaces(
   images? : &@engine.ImagePort,
   effects? : &@engine.EffectPort,
   outlines? : @signal.Outlines,
+  wide? : @signal.WidePort,
   fonts? : (@web.WebTextShaper) -> WebFonts,
 ) -> SignalWebEntry[A] {
   let self = SignalWebEntry::new(host)
   let icons = @web.WebIconPort::new()
   self.on_session = web => {
-    web.lend_surfaces(icons, images, effects, outlines, fonts)
+    web.lend_surfaces(icons, images, effects, outlines, fonts, wide)
     web.flush = Some((web, vw, vh, scale) => {
       web.host.flush_ext(
         web.shaper,
@@ -63,12 +64,13 @@ pub fn[A] SignalWebExtEntry::with_surfaces(
   images? : &@engine.ImagePort,
   effects? : &@engine.EffectPort,
   outlines? : @signal.Outlines,
+  wide? : @signal.WidePort,
   fonts? : (@web.WebTextShaper) -> WebFonts,
 ) -> SignalWebExtEntry[A] {
   let self = SignalWebExtEntry::new(host, ext)
   let on_session = self.entry.on_session
   self.entry.on_session = web => {
-    web.lend_surfaces(self.icons, images, effects, outlines, fonts)
+    web.lend_surfaces(self.icons, images, effects, outlines, fonts, wide)
     on_session(web)
   }
   self
@@ -99,6 +101,7 @@ fn SignalWebDriver::lend_surfaces(
   effects : &@engine.EffectPort?,
   outlines : @signal.Outlines?,
   make_fonts : ((@web.WebTextShaper) -> WebFonts)?,
+  wide : @signal.WidePort?,
 ) -> Unit {
   let d = self.driver()
   let fonts = make_fonts.map(make => make(self.shaper))
@@ -118,6 +121,7 @@ fn SignalWebDriver::lend_surfaces(
       @signal.SurfaceHost::new(
         @web.WebPixelPort::new(scale=@web.device_scale),
         caps=@web.web_host_caps,
+        wide?,
         icons~,
         fonts?=fonts.map(f => f.host),
         images?,
@@ -129,4 +133,22 @@ fn SignalWebDriver::lend_surfaces(
       ),
     ),
   )
+}
+
+///|
+fn wide_probe(mode : Int32, index : Int32) -> Float = "host" "wide_probe"
+
+///|
+fn wide_upload(w : Int32, h : Int32, data : String) -> UInt64 = "host" "wide_upload"
+
+///|
+fn words(data : FixedArray[UInt16]) -> String = "%string.unsafe_from_uint16_fixedarray"
+
+///|
+/// Pass to with_surfaces when the page installs platform/web/wide.mjs.
+pub fn wide_port() -> @signal.WidePort {
+  {
+    probe: m => FixedArray::makei(7, i => wide_probe(m, i)),
+    upload: (w, h, data) => wide_upload(w, h, words(data)),
+  }
 }

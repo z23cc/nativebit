@@ -121,7 +121,28 @@ static int check_depth_pixels(int64_t target, NbBlurShot *shot) {
 #ifndef _WIN32
 #include <unistd.h>
 #endif
-static int check_picture_pixels(int64_t app,int64_t target,NbBlurShot *shot) {
+static int nb_compare_targets(NbBlurTest *t,int64_t sdr,NbBlurShot *shot,
+                              int64_t fp,int (*read_fp)(int64_t,uint16_t *)) {
+  static uint16_t words[NB_BT_MAX_W*NB_BT_MAX_H*4];
+  if (!nb_bt_draw(t,sdr,shot)) return 0;
+  if (!fp) return 1;
+  int ok=nb_bt_submit(t,fp)==NB_SUBMIT_ACCEPTED && read_fp(fp,words);
+  for (int i=0;ok && i<nb_bt_w*nb_bt_h*4;++i) {
+    int h=words[i], exponent=(h>>10)&31;
+    double linear=ldexp((h&1023)+(exponent?1024:0),exponent?exponent-25:-24);
+    if (h&32768) linear=-linear;
+    double expected=(i%4==3?linear:nb_bt_srgb(linear))*255;
+    if (fabs(expected-shot->px[i])>2) {
+      fprintf(stderr,"wide frame=%u x=%d y=%d channel=%d byte=%d float=%.2f\n",
+              t->frame_id,i/4%nb_bt_w,i/4/nb_bt_w,i%4,shot->px[i],expected);
+      ok=0;
+    }
+  }
+  return ok;
+}
+
+static int check_picture_pixels(int64_t app,int64_t target,NbBlurShot *shot,
+                                int64_t fp, int (*read_fp)(int64_t,uint16_t *)) {
   // Effect::source from effect/sample_test.mbt, with all four inputs.
   const char *source=
     "//nb-picture\n"
@@ -214,7 +235,7 @@ static int check_picture_pixels(int64_t app,int64_t target,NbBlurShot *shot) {
     t.visual[1].sigma=1;
     uint32_t words[]={31|(6<<16),nb_bt_bits(1),4};
     memcpy(&t.visual[0].sigma,words,12);
-    if (!nb_bt_draw(&t,target,shot)) {fprintf(stderr,"picture start refused\n");return 0;}
+    if (!nb_compare_targets(&t,target,shot,fp,read_fp)) {fprintf(stderr,"picture start refused\n");return 0;}
     const uint8_t *pixel=shot->px+4*(50*nb_bt_w+50);
     if (abs(pixel[0]-64)>2 || abs(pixel[1]-(theme?32:208))>2 || pixel[2]>2) {
       fprintf(stderr,"picture start %d %d %d\n",pixel[0],pixel[1],pixel[2]);return 0;
@@ -222,7 +243,7 @@ static int check_picture_pixels(int64_t app,int64_t target,NbBlurShot *shot) {
     t.quads[1].fill_rgba=0xff4060c0U;
     words[0]=31|(7<<16)|(6<<8)|(6<<12); words[1]=nb_bt_bits(.5f);
     memcpy(&t.visual[0].sigma,words,12);
-    if (!nb_bt_draw(&t,target,shot)) {fprintf(stderr,"picture history refused\n");return 0;}
+    if (!nb_compare_targets(&t,target,shot,fp,read_fp)) {fprintf(stderr,"picture history refused\n");return 0;}
     if (abs(pixel[0]-128)>2 || abs(pixel[1]-(theme?32:208))>2 || abs(pixel[2]-64)>2) {
       fprintf(stderr,"picture history %d %d %d\n",pixel[0],pixel[1],pixel[2]);return 0;
     }
@@ -230,7 +251,7 @@ static int check_picture_pixels(int64_t app,int64_t target,NbBlurShot *shot) {
     memcpy(t.visual+2,path,sizeof(path)); t.visual_count=5;
     if (nb_bt_submit(&t,target)==NB_SUBMIT_ACCEPTED) return 0;
     memmove(t.visual+3,t.visual,64); memcpy(t.visual,path,sizeof(path));
-    if (!nb_bt_draw(&t,target,shot) || abs(pixel[0]-128)>2 ||
+    if (!nb_compare_targets(&t,target,shot,fp,read_fp) || abs(pixel[0]-128)>2 ||
         abs(shot->px[4*(90*nb_bt_w+90)]-(theme?48:192))>2) {
       fprintf(stderr,"picture mask failed\n"); return 0;
     }
@@ -291,8 +312,60 @@ static int check_group_pixels(int64_t app) {
   t.entries[0].p[8] = nb_bt_bits(1.5f);
   ok &= nb_bt_submit(&t, target) == NB_SUBMIT_UNSUPPORTED_FEATURE;
   if (ok) ok=check_depth_pixels(target,&shot);
-  if (ok) ok=check_picture_pixels(app,target,&shot);
+  if (ok) ok=check_picture_pixels(app,target,&shot,0,NULL);
   if (ok) ok=check_filter_pixels(target,&shot);
   nb_host_offscreen_destroy(target);
   return ok;
 }
+
+#if defined(__APPLE__) || defined(_WIN32)
+// Compare the complete opaque scene, not just the centers of its quads.
+static int check_wide_scene(int64_t app, int64_t fp, uint64_t key,
+                            int (*read_fp)(int64_t,uint16_t *)) {
+  static NbBlurShot shot;
+  int64_t sdr=nb_host_offscreen_create(app,nb_bt_w,nb_bt_h);
+  NbBlurTest t;
+  memset(&t,0,sizeof(t));
+  t.clear=0xff000000u;
+  nb_bt_quad(&t,0,0,nb_bt_w,nb_bt_h,0xffa08060u);
+  nb_bt_quad(&t,180,0,60,nb_bt_h,0xff6080a0u);
+  const float box[]={20,20,100,100,0,0,0,0,1};
+  memcpy(nb_bt_entry(&t,NB_EXT_GROUP,NB_CAP_GROUP|NB_CAP_VISUAL)->p,box,sizeof(box));
+  nb_bt_clip(&t,20,20,100,100,0);
+  nb_bt_quad(&t,24,24,90,90,0xff6080a0u);
+  nb_bt_cmd(&t,NB_CMD_POP_CLIP);
+  NbSidecarEntry *e=nb_bt_entry(&t,NB_EXT_SURFACE_QUAD,NB_CAP_OFFSCREEN_SURFACE);
+  e->p[0]=(uint32_t)key; e->p[1]=(uint32_t)(key>>32); e->p[2]=65535;
+  nb_bt_quad(&t,16,130,60,40,0);
+  NbQuad *q=&t.quads[t.quad_count-1];
+  q->r_tl=q->r_tr=q->r_bl=q->r_br=12;
+  const NbVisual program[]={
+    {2,3,2,0,0,1,0,0},{2,3,9,0,0,2,0,0},{2,3,10,0,0x804080c0u,2,2,2},
+    {2,4,1,0,0,0,0,0},{2,4,0,0,0,0,1,0},{2,4,0,0,0,0,0,1},
+    {5,2,0,0,0,.75f,0,0},{5,3,7,0,0,.5f,0,0}};
+  t.visual_count=(uint16_t)(sizeof(program)/sizeof(program[0]));
+  memcpy(t.visual,program,sizeof(program));
+  nb_bt_blur(&t,140,20,90,70,3,1,0,11);
+  nb_bt_blur(&t,140,110,90,60,20,1,0,12);
+  // Blend an opaque swatch, so color burn cannot amplify UNORM rounding at
+  // the translucent edge of the filtered group into a multi-code difference.
+  const float swatch[]={88,130,40,40,0,0,0,0,1};
+  NbVisual *blend=&t.visual[t.visual_count++];
+  blend->cmd=t.cmd_count; blend->op=3;
+  memcpy(nb_bt_entry(&t,NB_EXT_GROUP,NB_CAP_GROUP)->p,swatch,sizeof(swatch));
+  nb_bt_clip(&t,88,130,40,40,0);
+  nb_bt_quad(&t,88,130,40,40,0xff4060c0u);
+  nb_bt_cmd(&t,NB_CMD_POP_CLIP);
+  int ok=sdr!=0;
+  for (uint32_t mode=0;ok && mode<16;++mode) {
+    blend->end=mode;
+    ok=nb_compare_targets(&t,sdr,&shot,fp,read_fp);
+    // Flat red is the packet's fallback. Check that both blur resolutions actually ran.
+    if (shot.px[4*(50*nb_bt_w+180)+1]<110 || shot.px[4*(140*nb_bt_w+180)+1]<110) ok=0;
+  }
+  if (ok) ok=check_picture_pixels(app,sdr,&shot,fp,read_fp);
+  nb_host_offscreen_destroy(sdr);
+  if (ok) puts("WIDE_VISUAL_PASS");
+  return ok;
+}
+#endif

@@ -109,4 +109,51 @@ fn color_page(
     })
     ui.color_button(sc, body, 30331UL, "Disabled", disabled) |> ignore
   })
+  demo.section(
+    sc,
+    page,
+    "Display P3 and HDR",
+    "P3 red, green, blue, diffuse white and four times white.",
+    body => {
+      let display = @wide.request(ui.driver, sc, () => Hdr)
+      let row = ui.row(sc, body, gap=6)
+      for
+        i, color in [
+          @wide.LinearColor::p3(1, 0, 0),
+          @wide.LinearColor::p3(0, 1, 0),
+          @wide.LinearColor::p3(0, 0, 1),
+          @wide.LinearColor::linear(1, 1, 1),
+          @wide.LinearColor::linear(4, 4, 4),
+        ] {
+        let swatch = @signal.NodeHandle::box(
+          sc,
+          ui.driver.scene(),
+          30340UL + i.to_uint64(),
+          layout={
+            ..@engine.LayoutStyle::default().with_w(Pt(40)).with_h(Pt(40)),
+            border_width: 1,
+          },
+        )
+        swatch.bind_paint(() => {
+          Some({
+            ..@engine.PaintStyle::default(),
+            border_color: ui.palette.get().border,
+          })
+        })
+        row.append(swatch) |> ignore
+        @wide.fill(ui.driver, swatch, () => color)
+      }
+      demo.note(sc, body, () => {
+        let d = display()
+        let mode = match d.active {
+          Hdr => "HDR"
+          Wide => "Wide"
+          Srgb => "sRGB"
+        }
+        mode +
+        "   ·   Headroom " +
+        d.headroom.map(x => x.to_string() + "×").unwrap_or("unknown")
+      })
+    },
+  )
 }

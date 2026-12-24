@@ -1,5 +1,6 @@
 #include "../nb_win_render_internal.h"
 #include <chrono>
+#include <d3d11sdklayers.h>
 #include <filesystem>
 #include <fstream>
 #include "../../../common/nb_strokes.h"
@@ -13,6 +14,10 @@
 #include "../../../common/tests/curve_pixels.h"
 #include "../../../common/tests/ink_pixels.h"
 #include "../../../common/tests/matrix_pixels.h"
+extern "C" int64_t nb_test_offscreen(int64_t, int, int, bool);
+extern "C" int nb_test_float_scene(int64_t, uint16_t *);
+extern "C" bool nb_test_float_pixel(int64_t, int, int, uint16_t *);
+extern "C" uint64_t nb_host_linear(int64_t, int, int, const uint16_t *, int);
 #include "../../../common/tests/damage_pixels.h"
 
 #include "image_fixtures.h"
@@ -1918,7 +1923,9 @@ int main() {
     nb_host_app_destroy(local);
     OleUninitialize();
   }).join();
+  SetEnvironmentVariableW(L"NATIVEBIT_TEST_D3D_DEBUG",L"1");
   const int64_t app = nb_host_app_create_warp();
+  SetEnvironmentVariableW(L"NATIVEBIT_TEST_D3D_DEBUG",nullptr);
   CHECK(app != 0 && nb_host_app_is_warp(app) == 1 && nb_host_app_d3d11_available(app) == 1);
   CHECK(nb_host_app_caps(app) == kWarpCaps);
   uint32_t counts[5]{};
@@ -1939,6 +1946,49 @@ int main() {
   CHECK(check_curve_pixels(app));
   CHECK(check_ink_pixels(app));
   CHECK(check_matrix_pixels(app));
+  {
+    auto fpTarget = nb_test_offscreen(app, nb_bt_w, nb_bt_h, true);
+    CHECK(fpTarget);
+    const uint16_t rgba[] = {0x4400, 0xb400, 0x3800, 0x3c00};
+    CHECK(!nb_host_linear(app, 1, 1, rgba, 3));
+    auto key = nb_host_linear(app, 1, 1, rgba, 4);
+    CHECK(key);
+    NbBlurTest test{};
+    auto *entry = nb_bt_entry(&test, NB_EXT_SURFACE_QUAD, NB_CAP_OFFSCREEN_SURFACE);
+    entry->p[0] = uint32_t(key);
+    entry->p[1] = uint32_t(key >> 32);
+    entry->p[2] = 65535;
+    CHECK(!nb_win_write_gpu(app, entry->p[0], entry->p[1], 16, nullptr,
+                            [](void *, ID3D11Texture2D *, ID3D11RenderTargetView *) { return true; }));
+    nb_bt_quad(&test, 10, 20, 8, 8, 0);
+    CHECK(nb_bt_submit(&test, fpTarget) == NB_SUBMIT_ACCEPTED);
+    uint16_t got[4]{};
+    CHECK(nb_test_float_pixel(fpTarget, 13, 23, got));
+    CHECK(std::memcmp(got, rgba, 8) == 0);
+    Microsoft::WRL::ComPtr<ID3D11InfoQueue> messages;
+    nb_win_surface_device(app).As(&messages);
+    if (messages) messages->ClearStoredMessages();
+    CHECK(check_wide_scene(app, fpTarget, key, nb_test_float_scene));
+    if (!messages) puts("WARP debug layer unavailable");
+    else {
+      const auto count=messages->GetNumStoredMessages();
+      bool clean=true;
+      for (UINT64 i=0;i<count;++i) {
+        SIZE_T bytes=0;
+        CHECK(SUCCEEDED(messages->GetMessage(i,nullptr,&bytes)));
+        std::vector<unsigned char> storage(bytes);
+        auto *message=reinterpret_cast<D3D11_MESSAGE *>(storage.data());
+        CHECK(SUCCEEDED(messages->GetMessage(i,message,&bytes)));
+        std::fprintf(stderr,"WARP debug: %s\n",message->pDescription);
+        if (message->Severity<=D3D11_MESSAGE_SEVERITY_WARNING) clean=false;
+      }
+      CHECK(clean);
+      puts("WARP debug validation passed");
+    }
+    nb_host_surface_destroy(app, entry->p[0], entry->p[1]);
+    nb_host_offscreen_destroy(fpTarget);
+    puts("FLOAT_D3D11_PASS");
+  }
   CHECK(check_backdrop_blur_pixels(app, [](int n) { return nb_win_test_fail_blur(blur_app, n); }));
   test_icon(app, target);
   uint32_t surface[2]{};

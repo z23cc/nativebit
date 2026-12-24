@@ -1,0 +1,10 @@
+import {
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/engine",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/math",
+}
+
+import {
+  "z23cc/nativebit" @nb,
+} for "wbtest"

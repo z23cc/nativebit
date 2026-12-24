@@ -78,6 +78,9 @@ typedef struct {
   uint32_t rgba;
 } NbHostColorRange;
 
+// The attribute of a run that is an inline box. Its glyph is not drawn.
+extern NSString *const nb_box_attribute;
+
 @interface NbHostShapedParagraph : NSObject
 @property(nonatomic, copy) NSString *spacedText;
 @property(nonatomic, assign) uint32_t shapeId;

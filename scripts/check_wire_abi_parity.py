@@ -514,6 +514,34 @@ def web_consumer_mismatches(newest: int | None) -> list[str]:
     return problems
 
 
+def run_face_mismatches() -> list[str]:
+    """The bits of a run's face in `StyledText::packed`, which each host names for itself."""
+    engine = "packages/nativebit/engine/text_style.mbt"
+    apple = "platform/apple/native/nb_apple_text_atlas.m"
+    windows = "platform/windows/native/nb_win_dwrite.cpp"
+    web = "platform/web/js/nb_text_shaper.mjs"
+    # The engine keeps the two flags four bits higher.
+    names = [
+        (0xF, 0, engine, r"const FaceBits : UInt32 = (\w+)U"),
+        (0xF, 0, apple, r"NB_FACE_MASK = (\w+)U"),
+        (0xF, 0, windows, r"kFaceMask = (\w+)U"),
+        (0x10, 4, engine, r"const RunColorBit : UInt32 = (\w+)U"),
+        (0x10, 0, apple, r"NB_RUN_COLORED = (\w+)U"),
+        (0x10, 0, windows, r"kRunColored = (\w+)U"),
+        (0x10, 0, web, r"\brunColored = (\w+)"),
+        (0x20, 4, engine, r"const RunBoxBit : UInt32 = (\w+)U"),
+        (0x20, 0, apple, r"NB_RUN_BOX = (\w+)U"),
+        (0x20, 0, windows, r"kRunBox = (\w+)U"),
+        (0x20, 0, web, r"\brunBox = (\w+)"),
+    ]
+    problems = []
+    for bit, shift, path, pattern in names:
+        found = re.search(pattern, (REPO_ROOT / path).read_text(encoding="utf-8"))
+        if found is None or int(found[1], 0) >> shift != bit:
+            problems.append(f"{path} does not have the run face bit {bit:#x} as {pattern}")
+    return problems
+
+
 def main() -> int:
     compiler = compile_and_run_c_probe()
     c_vals = parse_c_macros(WIRE_H)
@@ -704,6 +732,7 @@ def main() -> int:
             mismatches.append(f"missing or mismatched JS constant {mbt_name} in nb_wire.mjs")
     mismatches += stroke_shape_mismatches()
     mismatches += web_consumer_mismatches(c_vals.get("NB_AX_VERSION_V7"))
+    mismatches += run_face_mismatches()
 
     if mismatches:
         print("WIRE_ABI_PARITY_FAIL:")

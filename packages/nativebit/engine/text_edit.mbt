@@ -261,7 +261,8 @@ fn char_word_class(text : String, pos : Int32) -> Int32 {
   } else if is_high_surrogate(c) ||
     (c >= 0x3040 && c <= 0x9FFF) ||
     (c >= 0xAC00 && c <= 0xD7AF) ||
-    (c >= 0xF900 && c <= 0xFAFF) {
+    (c >= 0xF900 && c <= 0xFAFF) ||
+    c == 0xFFFC {
     2
   } else {
     3

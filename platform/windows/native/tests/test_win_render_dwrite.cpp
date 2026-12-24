@@ -888,6 +888,7 @@ constexpr uint32_t kMono = 8;
 constexpr uint32_t kNoWrap = 0x10;
 constexpr uint32_t kEllipsis = 0x20;
 constexpr uint32_t kColored = 0x10;
+constexpr uint32_t kBox = 0x20;
 
 struct Styled {
   uint32_t id = 0;
@@ -1225,6 +1226,60 @@ void test_mixed_table(int64_t app, int64_t target) {
   release(app, s.id);
 }
 
+// A box is as wide as its spacing word, whatever stands beside it, and nothing is drawn for it.
+void test_inline_box(int64_t app, int64_t target) {
+  const auto gap = bits(60.0f);
+  for (const uint16_t before : {uint16_t{'T'}, uint16_t{'V'}, uint16_t{'f'}, uint16_t{0x4E2D}}) {
+    const uint16_t alone[]{before};
+    const uint16_t text[]{before, 'I', 'x'};
+    uint32_t lines = 0;
+    const auto plain = shape(app, alone, 20.0f, lines);
+    const auto s =
+        shape_styled(app, text, 20.0f, -1.0f, {64U, 0, 0, 1, 2, kBox, bits(1.0f), 0, gap});
+    const float left = caret(app, s.id, 0, 1);
+    CHECK(std::abs(left - caret(app, plain, 0, 1)) < 0.05f);
+    CHECK(std::abs(caret(app, s.id, 0, 2) - left - 60.0f) < 0.05f);
+    int32_t hit = -1;
+    CHECK(nb_host_shape_utf16_for_x(app, s.id, 0, left + 28.0f, &hit) == 1 && hit == 1);
+    CHECK(nb_host_shape_utf16_for_x(app, s.id, 0, left + 32.0f, &hit) == 1 && hit == 2);
+    CHECK(nb_host_shape_glyph_utf16_for_x(app, s.id, 0, left + 50.0f, &hit) == 1 && hit == 1);
+    release(app, plain);
+    release(app, s.id);
+  }
+
+  // The line has the height of the paragraph's font, and the comma stays with the box.
+  constexpr uint16_t text[]{'a', 'a', ' ', '(', 'I', ')', ',', ' ', 'I'};
+  const auto s = shape_styled(app, text, 20.0f, 95.0f,
+                              {64U, 0, 0, 4, 5, kBox, bits(1.0f), 0, gap, 8, 9, kBox, bits(1.0f),
+                               0, gap});
+  int32_t ranges[9]{};
+  float measures[27]{};
+  CHECK(s.lines == 3 && nb_host_shape_read_lines(app, s.id, ranges, measures, 3) == 3);
+  CHECK(ranges[3] == 3 && ranges[6] == 8);
+  CHECK(std::abs(measures[1] - measures[19]) < 0.01f && std::abs(measures[18] - 60.0f) < 0.05f);
+  release(app, s.id);
+
+  // The `…` after a box is that of the paragraph.
+  constexpr uint16_t cut[]{'a', 'b', 'I', 'W', 'W', 'W'};
+  constexpr uint16_t mark[]{0x2026};
+  uint32_t lines = 0;
+  const auto dots = shape(app, mark, 20.0f, lines);
+  const auto dotted = shape_styled(app, cut, 20.0f, 110.0f,
+                                   {64U | kEllipsis, 1, 0, 2, 3, kBox, bits(1.0f), 0, gap});
+  CHECK(nb_host_shape_read_lines(app, dotted.id, ranges, measures, 1) == 1);
+  CHECK(ranges[1] == 3 && ranges[2] == NB_LINE_DOTTED);
+  const float left = caret(app, dotted.id, 0, 2);
+  CHECK(std::abs(dotted.width - left - 60.0f - caret(app, dots, 0, 1)) < 0.05f);
+  CHECK(submit(target, base_packet(0, {draw_shape(dotted.id, 1, 4, 4)}, {})) ==
+        NB_SUBMIT_ACCEPTED);
+  CHECK(ink_between(target, 0, 4 + left).gray > 20);
+  const Ink inside = ink_between(target, 7 + left, 61 + left);
+  CHECK(inside.gray + inside.red + inside.green + inside.other == 0);
+  CHECK(ink_between(target, 63 + left, kWidth).gray > 2);
+  release(app, dots);
+  release(app, dotted.id);
+}
+
 void test_styled_ellipsis(int64_t app) {
   constexpr uint16_t text[]{'a', 'b', 'c', 'd', ' ', 'a', 'b', 'c', 'd', ' ', 'a', 'b',
                             'c', 'd', ' ', 'a', 'b', 'c', 'd', ' ', 'a', 'b', 'c', 'd'};
@@ -1556,6 +1611,7 @@ int main() {
   test_ink_fill(app, target);
   test_mixed_table(app, target);
   test_styled_ellipsis(app);
+  test_inline_box(app, target);
   test_styled_cut_state(app);
   test_right_to_left_cut(app);
   test_line_spans(app);

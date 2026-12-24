@@ -292,7 +292,11 @@ pub struct TextRun {
 const RunColorBit : UInt32 = 0x100U
 
 ///|
-const RunScaleBit : UInt32 = 0x200U
+/// Next to `RunColorBit`, as `StyledText::packed` has them.
+const RunBoxBit : UInt32 = 0x200U
+
+///|
+const RunScaleBit : UInt32 = 0x2000U
 
 ///|
 const RunUnderlineBit : UInt32 = 0x400U
@@ -302,7 +306,7 @@ const RunStrikeBit : UInt32 = 0x800U
 
 ///|
 /// The attributes that move glyphs.
-const RunShapeMask : UInt32 = 0x12FFU
+const RunShapeMask : UInt32 = 0x32FFU
 
 ///|
 const RunSpacingBit : UInt32 = 0x1000U
@@ -386,9 +390,9 @@ pub fn TextRun::colored(
 }
 
 ///|
-/// A run can override a paragraph's spacing with zero.
+/// A run can override a paragraph's spacing with zero. An inline box has none.
 pub fn TextRun::letter_spacing(self : TextRun) -> Float? {
-  if (self.attrs & RunSpacingBit) != 0U {
+  if (self.attrs & (RunSpacingBit | RunBoxBit)) == RunSpacingBit {
     Some(self.spacing)
   } else {
     None

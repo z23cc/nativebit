@@ -21,6 +21,7 @@ constexpr uint32_t kFaceMask = 0xFU;
 constexpr uint32_t kStyleNoWrap = 0x10U;
 constexpr uint32_t kStyleEllipsis = 0x20U;
 constexpr uint32_t kRunColored = 0x10U;
+constexpr uint32_t kRunBox = 0x20U;
 constexpr int32_t kStyleWords = 2;
 constexpr int32_t kRunWords = 5;
 
@@ -457,6 +458,7 @@ const wchar_t *family_of(uint32_t face) {
 
 // `layout` holds the paragraph text of `[start, end)`, and a `…` after it when `cut`. The `…` has
 // the font of the character before it, or of the first hidden one on a line that shows no text.
+// Next to an inline box it has the font and spacing of the paragraph.
 bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts &fonts,
                  int32_t start, int32_t end, bool cut) {
   ComPtr<IDWriteTextLayout1> tracked;
@@ -476,12 +478,18 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
     return SUCCEEDED(layout->SetTypography(typography.Get(), range)) &&
            SUCCEEDED(tracked->SetCharacterSpacing(0.0f, gap, 0.0f, range));
   };
+  struct Box {
+    DWRITE_TEXT_RANGE range;
+    float gap;
+  };
+  std::vector<Box> boxes;
   int32_t cursor = start;
   for (int32_t i = 0; i <= fonts.run_words - fonts.stride; i += fonts.stride) {
     const uint32_t *run = fonts.runs + i;
     const int32_t from = std::max(static_cast<int32_t>(run[0]), start);
     int32_t to = std::min(static_cast<int32_t>(run[1]), end);
-    if (cut &&
+    const bool box = tracked && (run[2] & kRunBox) != 0U;
+    if (cut && !box &&
         (from < to ? to == end
                    : start == end && from == start && static_cast<int32_t>(run[1]) > start)) {
       to = end + 1;
@@ -494,10 +502,18 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
     if (tracked) {
       float gap;
       std::memcpy(&gap, run + kRunWords, sizeof(gap));
-      if (!space(cursor, from, fonts.spacing) || !space(from, to, gap)) {
+      if (!space(cursor, from, fonts.spacing) || (!box && !space(from, to, gap))) {
         return false;
       }
       cursor = to;
+      if (box) {
+        // Typography of its own keeps the letter out of ligatures.
+        if (FAILED(layout->SetTypography(typography.Get(), range))) {
+          return false;
+        }
+        boxes.push_back({range, gap});
+        continue;
+      }
     }
     const uint32_t face = run[2] & kFaceMask;
     const uint32_t changed = face ^ fonts.face;
@@ -512,7 +528,23 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
       return false;
     }
   }
-  return space(cursor, end + (cut ? 1 : 0), fonts.spacing);
+  if (!space(cursor, end + (cut ? 1 : 0), fonts.spacing)) {
+    return false;
+  }
+  // The letter that stands for a box counts as part of its width. All are measured first, because
+  // each change of the layout costs a new one.
+  std::vector<DWRITE_HIT_TEST_METRICS> spans;
+  for (auto &box : boxes) {
+    if (!range_spans(layout, box.range.startPosition, box.range.length, spans)) {
+      return false;
+    }
+    for (const auto &span : spans) {
+      box.gap -= span.width;
+    }
+  }
+  return std::all_of(boxes.begin(), boxes.end(), [&](const Box &box) {
+    return SUCCEEDED(tracked->SetCharacterSpacing(0.0f, box.gap, 0.0f, box.range));
+  });
 }
 
 // Lays out the paragraph text of `[start, end)` without its glyphs. `text` can have a `…` after it.
@@ -686,6 +718,27 @@ std::vector<ColorRange> run_colors(const Fonts &fonts, int32_t length) {
     }
   }
   return colors;
+}
+
+// Nothing is drawn for an inline box.
+void drop_box_letters(Shape &shape, const Fonts &fonts) {
+  for (int32_t i = 0; i <= fonts.run_words - fonts.stride; i += fonts.stride) {
+    const uint32_t *run = fonts.runs + i;
+    if ((run[2] & kRunBox) == 0U) {
+      continue;
+    }
+    const auto from = static_cast<int32_t>(run[0]);
+    for (auto &line : shape.lines) {
+      // The `…` of a cut line has the position of the first hidden character.
+      const int32_t to = std::min(static_cast<int32_t>(run[1]), line.start + line.length);
+      auto &glyphs = line.glyphs;
+      glyphs.erase(std::remove_if(glyphs.begin(), glyphs.end(),
+                                  [&](const PositionedGlyph &glyph) {
+                                    return glyph.position >= from && glyph.position < to;
+                                  }),
+                   glyphs.end());
+    }
+  }
 }
 
 // The range with a color of its own at `position`, or none.
@@ -1254,6 +1307,7 @@ uint32_t shape_text(int64_t handle, const uint16_t *utf16, int32_t len, float si
     return 0;
   }
   shape.colors = run_colors(fonts, length);
+  drop_box_letters(shape, fonts);
   return adopt_shape(d, std::move(shape), meta, out_size);
 }
 

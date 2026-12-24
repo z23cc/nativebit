@@ -1847,7 +1847,8 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           }
           CFDictionaryRef attrs = CTRunGetAttributes(run);
           CTFontRef run_font = (CTFontRef)CFDictionaryGetValue(attrs, kCTFontAttributeName);
-          if (run_font == NULL) {
+          if (run_font == NULL ||
+              CFDictionaryContainsKey(attrs, (__bridge CFStringRef)nb_box_attribute)) {
             continue;
           }
           CGGlyph *rg = (CGGlyph *)malloc((size_t)rc * sizeof(CGGlyph));

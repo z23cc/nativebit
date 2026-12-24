@@ -920,6 +920,7 @@ enum {
   NB_STYLE_NOWRAP = 0x10U,
   NB_STYLE_ELLIPSIS = 0x20U,
   NB_RUN_COLORED = 0x10U,
+  NB_RUN_BOX = 0x20U,
   NB_RUN_WORDS = 5,
 };
 
@@ -994,6 +995,20 @@ static float nb_letter_spacing(const uint32_t *word) {
   return isfinite(value) ? value : 0.0f;
 }
 
+// On an inline box, with the attributes of the paragraph for a `…` right after it.
+NSString *const nb_box_attribute = @"NBInlineBox";
+
+static double nb_text_width(NSString *text, NSDictionary *attrs) {
+  NSAttributedString *part = [[NSAttributedString alloc] initWithString:text attributes:attrs];
+  CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)part);
+  if (line == NULL) {
+    return 0.0;
+  }
+  double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+  CFRelease(line);
+  return w;
+}
+
 static void nb_space_range(NSMutableAttributedString *text, NSRange range, float spacing) {
   if (range.length == 0 || spacing == 0.0f) {
     return;
@@ -1036,7 +1051,19 @@ static void nb_apply_run_fonts(
       }
       nb_space_range(attr_str, NSMakeRange(cursor, start - cursor), base);
       range = NSMakeRange(start, end - start);
-      nb_space_range(attr_str, range, nb_letter_spacing(words + i + 5));
+      float spacing = nb_letter_spacing(words + i + 5);
+      if (words[i + 2] & NB_RUN_BOX) {
+        // The letter that stands for the box counts as part of its width.
+        NSDictionary *plain = [attr_str attributesAtIndex:start effectiveRange:NULL];
+        spacing -= (float)nb_text_width([text substringWithRange:range], plain);
+        NSMutableAttributedString *next = [[NSMutableAttributedString alloc] initWithString:@"\u2026"
+                                                                                 attributes:plain];
+        nb_space_range(next, NSMakeRange(0, 1), base);
+        [attr_str addAttribute:nb_box_attribute
+                         value:[next attributesAtIndex:0 effectiveRange:NULL]
+                         range:range];
+      }
+      nb_space_range(attr_str, range, spacing);
       cursor = end;
     }
     if (face == base_face && scale == 1.0f) {
@@ -1111,19 +1138,9 @@ static BOOL nb_reads_right_to_left(NSString *str, CFIndex start, CFIndex end) {
   return NO;
 }
 
-static double nb_dots_width(NSDictionary *attrs) {
-  NSAttributedString *dots = [[NSAttributedString alloc] initWithString:@"\u2026" attributes:attrs];
-  CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)dots);
-  if (line == NULL) {
-    return 0.0;
-  }
-  double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
-  CFRelease(line);
-  return w;
-}
-
 // The part of `[start, end)` that `StyledText` keeps of a cut line: the longest start that fits
-// with a `…` in its own font, or without one when the `…` never fits. The string keeps everything
+// with a `…` in its own font, or without one when the `…` never fits. After an inline box the `…`
+// has the font and spacing of the paragraph. The string keeps everything
 // before the cut, so the line answers queries with paragraph offsets. An empty line that has no
 // room gives a NULL line, and so does running out of memory with `*out_cut` at `NB_LINE_WHOLE`.
 static CTLineRef nb_create_cut_line(
@@ -1156,9 +1173,10 @@ static CTLineRef nb_create_cut_line(
     }
     NSDictionary *attrs = [attr_str attributesAtIndex:(NSUInteger)(cut > start ? cut - 1 : start)
                                        effectiveRange:NULL];
+    attrs = attrs[nb_box_attribute] ?: attrs;
     if (dots_attrs == nil || ![attrs isEqualToDictionary:dots_attrs]) {
       dots_attrs = attrs;
-      dots_w = nb_dots_width(attrs);
+      dots_w = nb_text_width(@"\u2026", attrs);
     }
     double room = max_w - dots_w;
     // Laying the line out is the exact answer, and this skips the ends that are far from it.

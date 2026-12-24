@@ -7,12 +7,13 @@ priv struct TextOps {
   /// The style a slot is shaped from, once its control flags have had their say.
   effective : (Scene, Int32) -> TextStyle
   /// What a shape made from the first effective style lacks to be one of the second.
-  compare : (TextStyle, TextStyle) -> ShapeChange
-  request : (String, TextStyle, Float, UInt32) -> StyledText
-  /// Does nothing until `TextStyle::with_format` sets a line height.
-  mut space : (Scene, Int32, ShapedParagraph) -> ShapedParagraph
+  mut compare : (TextStyle, TextStyle) -> ShapeChange
+  mut request : (String, TextStyle, Float, UInt32) -> StyledText
+  /// Does nothing until `TextStyle::with_format` sets a line height or `TextRun::inline_box` makes
+  /// a box.
   /// Does nothing until `TextStyle::with_format` aligns text or `TextRun::new` draws beside it, so
   /// an app that only colors code links neither.
+  mut space : (Scene, Int32, ShapedParagraph) -> ShapedParagraph
   // A closure and not the port: a trait object would link all of the port's queries into apps
   // that only lay text out.
   mut place : (Scene, Int32, Float, (SpanQuery) -> Array[(Float, Float)]) -> Unit
@@ -38,6 +39,15 @@ let text_ops : TextOps = {
 }
 
 ///|
+/// The last step of `space_styled_lines`. Does nothing until `TextRun::inline_box` makes a box.
+let grow_lines_hook : Ref[(Scene, Int32, ShapedParagraph) -> ShapedParagraph] = Ref((
+    _,
+    _,
+    sp,
+  ) => sp,
+)
+
+///|
 /// One styled paragraph for `TextLayoutPort::shape_styled`.
 ///
 /// The port wraps `text` at `max_w_pt` when `wrap` is true: below `0` means unconstrained, and `0`
@@ -46,9 +56,9 @@ let text_ops : TextOps = {
 /// wider than `max_w_pt`.
 ///
 /// A cut line keeps the longest start of the line that fits `max_w_pt` with a `…` in the font of
-/// its last cluster, less the blanks before the `…`. The `…` is at the end of the line in reading
-/// direction. When not even one cluster fits beside it, the line keeps what fits without it, and
-/// always one cluster. A line reports only the text it shows in `utf16_len`, while its `width_pt`
+/// its last cluster, less the blanks before the `…`. After an inline box it has the font, spacing
+/// and color of the paragraph instead. The `…` is at the end of the line in reading direction. When
+/// not even one cluster fits beside it, the line keeps what fits without it, and always one cluster. A line reports only the text it shows in `utf16_len`, while its `width_pt`
 /// includes the `…`, and `cut` says what it leaves out. Alignment and line height are not the
 /// port's business.
 ///
@@ -187,6 +197,10 @@ fn StyledText::spacing_runs(self : StyledText) -> Array[TextRun] {
 ///   color, the bits of its size scale as a float, and the color.
 ///
 /// Bit 6 adds a float word to the header and each run for spacing in logical points.
+///
+/// Bit 5 of a run's face makes it an inline box: one letter that the host does not draw, and makes as
+/// wide as the run's spacing whatever its own width is.
+///
 /// Runs that only paint a background or a line are left out.
 pub fn StyledText::packed(self : StyledText) -> Array[UInt32] {
   let base = self.format.bits
@@ -208,10 +222,7 @@ pub fn StyledText::packed(self : StyledText) -> Array[UInt32] {
     }
     out.push(run.start.reinterpret_as_uint())
     out.push(run.end.reinterpret_as_uint())
-    out.push(
-      run_face(base, attrs) |
-      (if (attrs & RunColorBit) != 0U { 0x10U } else { 0U }),
-    )
+    out.push(run_face(base, attrs) | ((attrs & (RunColorBit | RunBoxBit)) >> 4))
     out.push(run.scale.reinterpret_as_uint())
     out.push(run.ink.0)
     if spaced {
@@ -326,7 +337,7 @@ fn space_styled_lines(
 ) -> ShapedParagraph {
   let style = scene.text_styles[slot]
   let line_height = style.format.line_height
-  guard line_height > 0.0 else { return sp }
+  guard line_height > 0.0 else { return (grow_lines_hook.val)(scene, slot, sp) }
   let font_size_pt = style.font_size_pt
   let runs = shown_runs(style.format.runs)
   let mut y : Float = 0.0
@@ -358,7 +369,7 @@ fn space_styled_lines(
       y_pt: baseline - ln.baseline_y_pt,
     }
   })
-  { ..sp, height_pt: y, lines, }
+  (grow_lines_hook.val)(scene, slot, { ..sp, height_pt: y, lines, })
 }
 
 ///|
@@ -581,7 +592,11 @@ fn shape_deterministic(
   let factor = Array::make(len, deterministic_face_factor(req.format.bits))
   let runs = if spaced { req.spacing_runs() } else { req.runs }
   for run in runs {
-    let f = deterministic_face_factor(run_face(req.format.bits, run.attrs))
+    let f : Float = if (run.attrs & RunBoxBit) != 0U {
+      0.0
+    } else {
+      deterministic_face_factor(run_face(req.format.bits, run.attrs))
+    }
     for i in run.start..<run.end {
       size[i] = base * run.scale
       gaps[i] = run.scaled_spacing(req.format.letter_spacing)
@@ -676,9 +691,14 @@ fn shape_deterministic(
           w -= adv[end]
         }
         let last = (end - 1).max(start)
-        let dots = (size[last] * factor[last] * (0.6 : Float) + gaps[last]).max(
-          0,
-        )
+        let (wide, gap) = if end > start && factor[last] == 0.0 {
+          // After an inline box.
+          let face = deterministic_face_factor(req.format.bits)
+          (base * face, req.format.letter_spacing)
+        } else {
+          (size[last] * factor[last], gaps[last])
+        }
+        let dots = (wide * (0.6 : Float) + gap).max(0)
         if fits(w + dots) {
           push(start, end, w + dots, Dotted)
           return

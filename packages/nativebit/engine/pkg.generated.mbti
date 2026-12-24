@@ -1401,6 +1401,7 @@ pub fn Scene::hit_test_context_menu_candidates_ext(Self, Float, Float) -> Array[
 pub fn Scene::hovered_id(Self) -> StableId
 pub fn Scene::in_view(Self, StableId, Float, Float) -> Bool
 pub fn Scene::inert_floor(Self) -> Int32
+pub fn[T : TextLayoutPort] Scene::inline_box_rect(Self, T, StableId, Int32) -> @nativebit.Rect?
 pub fn Scene::insert_child_before(Self, StableId, StableId, StableId) -> Bool
 pub fn Scene::is_code_text(Self, StableId) -> Bool
 pub fn Scene::is_focus_trap(Self, StableId) -> Bool
@@ -1949,6 +1950,7 @@ pub struct TextRun {
 }
 pub fn TextRun::color(Self) -> @nativebit.Color?
 pub fn TextRun::colored(Int32, Int32, @nativebit.Color) -> Self
+pub fn TextRun::inline_box(Int32, Float, Float, Float) -> Self
 pub fn TextRun::letter_spacing(Self) -> Float?
 pub fn TextRun::new(Int32, Int32, color? : @nativebit.Color, background? : @nativebit.Color, weight? : FontWeight, italic? : Bool, family? : FontFamily, scale? : Float, letter_spacing? : Float, underline? : Bool, strikethrough? : Bool) -> Self
 pub fn TextRun::strikethrough(Self) -> Bool

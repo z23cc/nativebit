@@ -5,6 +5,8 @@ const words = new Intl.Segmenter(undefined, { granularity: "word" });
 const fallbackFamily = "system-ui, sans-serif";
 // What a line leaves out: nothing, some text, or some text with a "…" in its place.
 const whole = 0, hidden = 1, dotted = 2;
+// Bits of a run's face.
+const runColored = 16, runBox = 32;
 const plainStyle = { flags: 0, limit: 0, fonts: [], colors: [] };
 const noParts = new Map();
 // Marks that can turn the order of text that has only left-to-right letters.
@@ -280,9 +282,9 @@ function unpackStyle(style) {
   for (let i = 2 + extra; i + 5 + extra <= u32.length; i += 5 + extra) {
     const gap = extra ? f32[i + 5] : 0;
     const start = u32[i], end = u32[i + 1], face = u32[i + 2], scale = f32[i + 3];
-    if (face & 16) colors.push({ start, end, color: u32[i + 4] });
-    if ((face & 15) !== (flags & 15) || scale !== 1 || gap !== spacing) {
-      fonts.push({ start, end, face: `${face & 15}:${scale}:${gap}` });
+    if (face & runColored) colors.push({ start, end, color: u32[i + 4] });
+    if ((face & (15 | runBox)) !== (flags & 15) || scale !== 1 || gap !== spacing) {
+      fonts.push({ start, end, face: `${face & (15 | runBox)}:${scale}:${gap}` });
     }
   }
   return { flags, limit, fonts, colors, spacing };
@@ -363,10 +365,10 @@ export function createShaper() {
     const faces = new Map();
     const faceOf = (bits, scale, gap = spacing) => {
       const weight = bits & 3;
-      return { gap, size: size * scale, family: bits & 8 ? "monospace" : ui,
+      return { gap, box: Boolean(bits & runBox), size: size * scale, family: bits & 8 ? "monospace" : ui,
         style: `${bits & 4 ? "italic " : ""}${weight ? `${400 + weight * 100} ` : ""}` };
     };
-    const baseFace = faceOf(flags, 1);
+    const baseFace = faceOf(flags & 15, 1);
     for (const { face } of fonts) {
       if (!faces.has(face)) faces.set(face, faceOf(...face.split(":").map(Number)));
     }
@@ -382,14 +384,16 @@ export function createShaper() {
     };
     const pieceOf = (face, level, content, at, length) => {
       const m = metricsOf(face, level, content);
-      const width = content && face.gap ? Math.max(0, m.width + face.gap) : m.width;
+      const width = face.box ? face.gap : content && face.gap ? Math.max(0, m.width + face.gap) : m.width;
       const shift = level & 1 ? width - m.width : 0;
-      return { shift, size: face.size, style: face.style, family: face.family,
+      return { shift, box: face.box, size: face.size, style: face.style, family: face.family,
         text: content, start: at, length, direction: level & 1 ? "rtl" : "ltr", level, x: 0,
         width, ascent: m.fontBoundingBoxAscent ?? face.size * 0.8,
         descent: m.fontBoundingBoxDescent ?? face.size * 0.2,
-        left: shift - m.actualBoundingBoxLeft, top: -m.actualBoundingBoxAscent,
-        right: shift + m.actualBoundingBoxRight, bottom: m.actualBoundingBoxDescent };
+        // An inline box has no ink to draw, but all of its width is there to hit.
+        ...(face.box ? { left: 0, top: 0, right: width, bottom: 0 }
+          : { left: shift - m.actualBoundingBoxLeft, top: -m.actualBoundingBoxAscent,
+            right: shift + m.actualBoundingBoxRight, bottom: m.actualBoundingBoxDescent }) };
     };
 
     const ellipsis = flags & 32;
@@ -459,6 +463,8 @@ export function createShaper() {
           if (b > mid) pieces.push(part(run, base, mid, b));
           ({ face } = run);
         }
+        // After an inline box the "…" is that of the paragraph.
+        if (face.box) face = baseFace;
         if (dots || !pieces.length) pieces.push(pieceOf(face, base, dots ? "…" : "", start + to, 0));
         return pieces;
       };
@@ -641,8 +647,9 @@ export function createShaper() {
         configureText(ctx, cell.piece, cell.piece.direction);
         const metric = ctx.measureText(cell.segment);
         const origin = Math.min(cell.from, cell.to) + cell.piece.shift;
-        cell.ink = { origin, left: origin - metric.actualBoundingBoxLeft,
-          right: origin + metric.actualBoundingBoxRight };
+        cell.ink = cell.piece.box ? { origin, left: cell.piece.x, right: cell.piece.x + cell.piece.width }
+          : { origin, left: origin - metric.actualBoundingBoxLeft,
+            right: origin + metric.actualBoundingBoxRight };
       }
     }
     let hit;

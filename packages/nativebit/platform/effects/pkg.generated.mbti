@@ -10,6 +10,8 @@ pub fn drag_picker(Int64) -> (Int32, Float, Float) -> (Int32, UInt32, Float, Flo
 
 pub fn file_hover(Int64, ((Float, Float, String) -> Bool)?) -> Unit
 
+pub fn listen_promises(((UInt32, Float, Float, Int64, Int32) -> Bool)?) -> Unit
+
 // Errors
 
 // Types and methods

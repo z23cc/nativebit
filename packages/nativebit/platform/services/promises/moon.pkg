@@ -1,0 +1,7 @@
+import {
+  "z23cc/nativebit/services/promises" @api,
+  "z23cc/nativebit/platform/effects",
+  "moonbitlang/core/encoding/utf8",
+}
+
+supported_targets = "-all+native"

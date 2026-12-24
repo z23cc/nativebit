@@ -1,3 +1,5 @@
+extern "C" int32_t nb_promise(int64_t,int32_t,int32_t,int64_t,uint8_t *,int64_t *) { return 0; }
+
 namespace {
 // Only GDK carries the pointer across surfaces. Never deserialize a marker
 // offered by another process, even if its MIME type is identical.

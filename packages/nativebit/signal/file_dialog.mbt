@@ -43,6 +43,7 @@ priv struct FileSession {
   mut save : ((String, Bytes, (ClipboardResult) -> Unit) -> Unit)?
   drops : Array[DropTarget]
   zones : Array[FileZone]
+  promises : Array[Scope]
   mut over : FileZone?
   mut types : String
   mut closing : (Scope, () -> Unit)?
@@ -61,6 +62,7 @@ fn FileSession::new(serial : UInt64) -> FileSession {
     save: None,
     drops: [],
     zones: [],
+    promises: [],
     over: None,
     types: "",
     closing: None,
@@ -185,6 +187,9 @@ pub fn SceneDriver::detach_window(self : SceneDriver, serial : UInt64) -> Bool {
   s.save = None
   s.drops.clear()
   s.zones.clear()
+  for scope in s.promises.copy() {
+    scope.dispose()
+  }
   s.over = None
   if s.closing is Some((owner, snapshot)) {
     s.closing = None
@@ -359,7 +364,24 @@ pub fn SceneDriver::on_files_dropped(
 ///|
 /// Whether any live registration takes drops: the host accepts drops on the window only then.
 pub fn SceneDriver::accepts_file_drops(self : SceneDriver) -> Bool {
-  !self.files.zones.is_empty() || self.drop_target(self.files) is Some(_)
+  !self.files.promises.is_empty() ||
+  !self.files.zones.is_empty() ||
+  self.drop_target(self.files) is Some(_)
+}
+
+///|
+pub fn SceneDriver::reserve_promises(
+  self : SceneDriver,
+  node : NodeHandle,
+) -> Scope? {
+  let s = self.files
+  guard s.live && self.owns_node(node) && node.is_alive() else { return None }
+  let scope = node.scope().child()
+  s.promises.push(scope)
+  scope.on_cleanup(() => {
+    s.promises.retain(other => !physical_equal(scope, other))
+  })
+  Some(scope)
 }
 
 ///|

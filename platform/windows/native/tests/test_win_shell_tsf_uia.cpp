@@ -17,6 +17,10 @@
 
 #include <ole2.h>
 #include <shlobj.h>
+#include <shldisp.h>
+#include <shlwapi.h>
+#include <wrl/implements.h>
+#include "../../../common/nb_promises.h"
 #include <uiautomation.h>
 
 #include <cstdio>
@@ -29,6 +33,7 @@
 #include <vector>
 
 int nb_win_test_drag(decltype(&DoDragDrop));
+bool nb_win_test_promise_drop(int64_t,IDataObject *);
 IRawElementProviderFragmentRoot *nb_win_uia_test_root(NbWinWindowContext *win);
 extern "C" int32_t nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int,int,
     const uint8_t *,const int32_t *,int,const int32_t *,int,int);
@@ -2806,6 +2811,98 @@ LRESULT CALLBACK probe_destroy(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   return CallWindowProcW(previous_proc, hwnd, msg, wp, lp);
 }
 
+struct MockPhotos final : Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+    IDataObject, IDataObjectAsyncCapability, Microsoft::WRL::FtmBase> {
+  DWORD ui=GetCurrentThreadId();
+  std::atomic<int> started{0},ended{0},requests{0};
+  HRESULT STDMETHODCALLTYPE GetData(FORMATETC *fmt, STGMEDIUM *m) override {
+    *m={};
+    if (fmt->cfFormat==RegisterClipboardFormatW(L"FileGroupDescriptorW")) {
+      m->tymed=TYMED_HGLOBAL;
+      m->hGlobal=GlobalAlloc(GHND,sizeof(FILEGROUPDESCRIPTORW)+3*sizeof(FILEDESCRIPTORW));
+      auto g=static_cast<FILEGROUPDESCRIPTORW *>(GlobalLock(m->hGlobal));
+      g->cItems=4;
+      for (UINT i=0;i<4;i++) {
+        auto &f=g->fgd[i];
+        f.dwFlags=FD_FILESIZE;
+        f.nFileSizeLow=i==2 ? 10 : 3;
+        wcscpy_s(f.cFileName,L"..\\CON.txt");
+      }
+      GlobalUnlock(m->hGlobal);
+      return S_OK;
+    }
+    if (fmt->cfFormat!=RegisterClipboardFormatW(L"FileContents")) return DV_E_FORMATETC;
+    if (GetCurrentThreadId()==ui || !started.load()) return E_UNEXPECTED;
+    if (fmt->lindex==0 && (fmt->tymed&TYMED_ISTREAM)) {
+      requests++;
+      m->tymed=TYMED_ISTREAM;
+      m->pstm=SHCreateMemStream(reinterpret_cast<const BYTE *>("abc"),3);
+      return m->pstm ? S_OK : E_FAIL;
+    }
+    if (fmt->lindex==1 && (fmt->tymed&TYMED_HGLOBAL)) {
+      requests++;
+      m->tymed=TYMED_HGLOBAL;
+      m->hGlobal=GlobalAlloc(GHND,3);
+      memcpy(GlobalLock(m->hGlobal),"xyz",3);
+      GlobalUnlock(m->hGlobal);
+      return S_OK;
+    }
+    return DV_E_TYMED;
+  }
+  HRESULT STDMETHODCALLTYPE SetAsyncMode(BOOL) override {return S_OK;}
+  HRESULT STDMETHODCALLTYPE GetAsyncMode(BOOL *v) override {*v=TRUE;return S_OK;}
+  HRESULT STDMETHODCALLTYPE StartOperation(IBindCtx *) override {started++;return S_OK;}
+  HRESULT STDMETHODCALLTYPE InOperation(BOOL *v) override {*v=!ended;return S_OK;}
+  HRESULT STDMETHODCALLTYPE EndOperation(HRESULT,IBindCtx *,DWORD) override {ended++;return S_OK;}
+  HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC *) override {return E_NOTIMPL;}
+  HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC *,STGMEDIUM *) override {return E_NOTIMPL;}
+  HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC *,FORMATETC *) override {return E_NOTIMPL;}
+  HRESULT STDMETHODCALLTYPE SetData(FORMATETC *,STGMEDIUM *,BOOL) override {return E_NOTIMPL;}
+  HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD,IEnumFORMATETC **) override {return E_NOTIMPL;}
+  HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC *,DWORD,IAdviseSink *,DWORD *) override {return E_NOTIMPL;}
+  HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override {return E_NOTIMPL;}
+  HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA **) override {return E_NOTIMPL;}
+};
+
+void test_promises(int64_t w) {
+  CHECK(SUCCEEDED(OleInitialize(nullptr)));
+  static int64_t key=0;
+  NbIdle idle{};
+  for (unsigned i=1;i<=8;i++) CHECK(!nb_stalled(&idle,i*30000,i,0));
+  CHECK(!nb_stalled(&idle,280000,8,1) && nb_stalled(&idle,340000,8,1));
+  nb_host_file_hover(w,[](int64_t,float,float,int64_t ptr,int32_t n)->int32_t {
+    if (n==-1) return nb_promise(ptr,1,0,0,nullptr,nullptr)==4;
+    if (n!=-2) return 0;
+    key=ptr;
+    return nb_promise(ptr,4,0,9,nullptr,nullptr)==4;
+  });
+  auto data=Microsoft::WRL::Make<MockPhotos>();
+  CHECK(nb_win_test_promise_drop(w,data.Get()));
+  CHECK(key && data->started==1);
+  for (int i=0;i<2000 && !data->ended;i++) Sleep(2);
+  CHECK(data->ended==1 && data->requests==2);
+  uint8_t buf[32768]{};
+  int64_t size=0;
+  CHECK(nb_promise(key,2,0,0,buf,&size)==7 && size==3 && !memcmp(buf,"CON.txt",7));
+  for (int i=0;i<2;i++) {
+    int len=nb_promise(key,5,i,0,buf,&size);
+    CHECK(len>0);
+    wchar_t path[MAX_PATH]{};
+    CHECK(MultiByteToWideChar(CP_UTF8,0,reinterpret_cast<const char *>(buf),len,path,MAX_PATH)>0);
+    CHECK(wcsstr(path,i==0 ? L"\\0-CON.txt" : L"\\1-CON.txt")!=nullptr);
+    HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+    DWORD n=0;
+    CHECK(ReadFile(f,buf,4,&n,nullptr) && n==3 && !memcmp(buf,i==0 ? "abc" : "xyz",3));
+    CloseHandle(f);
+  }
+  CHECK(nb_promise(key,5,2,0,buf,&size)==-2 && nb_promise(key,5,3,0,buf,&size)==-1);
+  nb_promise(key,6,0,0,nullptr,nullptr);
+  nb_host_file_hover(w,nullptr);
+  data.Reset();
+  OleUninitialize();
+}
+
 void test_physical_peer_windows(int64_t app) {
   CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_MULTI_WINDOW) != 0);
   const auto create_peer = [app](std::string_view title) {
@@ -2828,6 +2925,7 @@ void test_physical_peer_windows(int64_t app) {
 
   const int64_t first = create_peer("NativeBit first peer");
   const int64_t second = create_peer("NativeBit second peer");
+  test_promises(first);
   const HWND first_hwnd = ctx(first)->hwnd;
   const HWND second_hwnd = ctx(second)->hwnd;
   const uint32_t first_id = win_id(first);

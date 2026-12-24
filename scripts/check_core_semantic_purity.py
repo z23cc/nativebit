@@ -47,6 +47,7 @@ PURE_PACKAGES = (
     f"{SDK}/services/launch",
     f"{SDK}/services/notify",
     f"{SDK}/services/clipboard",
+    f"{SDK}/services/promises",
     f"{SDK}/services/store",
     f"{SDK}/services/files",
     f"{SDK}/services/process",

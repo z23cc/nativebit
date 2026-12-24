@@ -1,0 +1,40 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/promises"
+
+import {
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn connect((((UInt32, Float, Float, Int64, Int32) -> Bool)?) -> Unit, (Int64) -> Array[Info], (Int64, Int64) -> Int32, (Int64, Int32) -> Result[String, @services.Failure]?, (Int64) -> Unit) -> Port
+
+// Errors
+
+// Types and methods
+type Batch
+pub fn Batch::close(Self) -> Unit
+
+pub enum Event {
+  Enter(Array[Info])
+  Leave
+  Drop(Batch)
+  File(Int32, Result[String, @services.Failure])
+}
+
+pub struct Info {
+  name : String
+  file_type : String
+  size : Int64?
+}
+pub fn Info::new(String, file_type? : String, size? : Int64) -> Self
+
+type Port
+pub fn Port::close(Self) -> Unit
+pub fn Port::drain(Self) -> Unit
+pub fn Port::receive(Self, @signal.SceneDriver, @signal.NodeHandle, (Event) -> Unit, max_bytes? : Int64) -> Result[Unit, @services.Failure]
+pub fn Port::unsupported() -> Self
+
+// Type aliases
+
+// Traits

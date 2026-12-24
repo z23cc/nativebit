@@ -17,6 +17,7 @@ void nb_win_fonts_changed();
 #include <objbase.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shldisp.h>
 #include <shlwapi.h>
 #include <shellscalingapi.h>
 #pragma comment(lib, "Shcore.lib")
@@ -26,6 +27,7 @@ void nb_win_fonts_changed();
 #include <wrl/client.h>
 #include <wrl/implements.h>
 #include <thread>
+#include "../../common/nb_promises.h"
 
 #include <algorithm>
 #include <cmath>
@@ -707,12 +709,15 @@ void nb_push_files_dropped(NbWinWindowContext *win, HDROP drop) {
   nb_push_dropped_paths(win, ok, paths, pt);
 }
 
+#include "nb_promises.h"
 struct NbFileTarget final : Microsoft::WRL::RuntimeClass<
     Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDropTarget> {
   NbWinWindowContext *win = nullptr;
   std::vector<std::wstring> paths;
   std::string types;
+  std::shared_ptr<NbPromise> promise;
   HRESULT STDMETHODCALLTYPE DragEnter(IDataObject *data, DWORD, POINTL pt, DWORD *effect) override {
+    promise.reset();
     paths.clear();
     types.clear();
     FORMATETC fmt{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
@@ -732,6 +737,8 @@ struct NbFileTarget final : Microsoft::WRL::RuntimeClass<
         types += file + '\0' + mime;
       }
     } else if (nb_extra(win).hover) {
+      promise=NbPromise::describe(data);
+      if (promise) return DragOver(0,pt,effect);
       for (UINT id : {RegisterClipboardFormatW(L"UniformResourceLocatorW"), static_cast<UINT>(CF_UNICODETEXT)}) {
         fmt.cfFormat = static_cast<CLIPFORMAT>(id);
         if (!id || FAILED(data->GetData(&fmt, &medium))) continue;
@@ -755,23 +762,37 @@ struct NbFileTarget final : Microsoft::WRL::RuntimeClass<
     if (cb) nb_win_ledger_wake_ui(win->app);
     const float s = win->scale_factor;
     *effect &= DROPEFFECT_COPY;
+    if (promise) {
+      if (!promise->count || !cb || !ScreenToClient(win->hwnd,&p) ||
+          !cb(reinterpret_cast<int64_t>(win),float(p.x)/s,float(p.y)/s,reinterpret_cast<int64_t>(promise.get()),-1))
+        *effect=0;
+      return S_OK;
+    }
     if (types.empty() || !ScreenToClient(win->hwnd, &p) ||
         (cb && !cb(reinterpret_cast<int64_t>(win), static_cast<float>(p.x)/s, static_cast<float>(p.y)/s,
                    reinterpret_cast<int64_t>(types.data()), static_cast<int32_t>(types.size())))) *effect = 0;
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE DragLeave() override {
-    if (auto cb = nb_extra(win).hover) cb(reinterpret_cast<int64_t>(win),0,0,0,0);
+    if (auto cb = nb_extra(win).hover) cb(reinterpret_cast<int64_t>(win),0,0,0,promise ? -3 : 0);
+    promise.reset();
     nb_win_ledger_wake_ui(win->app);
     paths.clear();
     types.clear();
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE Drop(IDataObject *, DWORD, POINTL pt, DWORD *effect) override {
+  HRESULT STDMETHODCALLTYPE Drop(IDataObject *data, DWORD, POINTL pt, DWORD *effect) override {
     DragOver(0, pt, effect);
     if (!*effect) return DragLeave();
     POINT p{pt.x,pt.y};
     ScreenToClient(win->hwnd, &p);
+    if (promise) {
+      auto job=std::move(promise);
+      if (nb_extra(win).hover(reinterpret_cast<int64_t>(win),float(p.x)/win->scale_factor,
+          float(p.y)/win->scale_factor,reinterpret_cast<int64_t>(job.get()),-2)) job->start(data,win->hwnd);
+      else *effect=0;
+      return S_OK;
+    }
     nb_push_dropped_paths(win, true, paths, p, types == "text/plain");
     paths.clear();
     types.clear();
@@ -828,6 +849,7 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         msg == WM_ENTERMENULOOP || (msg == WM_ACTIVATEAPP && !wp))
       nb_unlock(win, msg != WM_KILLFOCUS || IsChild(hwnd, reinterpret_cast<HWND>(wp)));
   }
+  if (msg == kPromiseReady) { win->app->service_ready=true; nb_win_ledger_wake_ui(win->app); return 0; }
   if (msg == WM_MOUSEACTIVATE && nb_extra(win).panel) return MA_NOACTIVATE;
   if (msg == WM_FONTCHANGE) nb_win_fonts_changed();
   if (win->app->watch_settings && (msg == WM_TIMECHANGE || msg == WM_SETTINGCHANGE ||
@@ -1748,8 +1770,42 @@ extern "C" int32_t nb_popup_take_close(int64_t handle) {
   return std::exchange(nb_win_from_handle(handle)->close_popups, 0);
 }
 
+extern "C" int32_t nb_promise(int64_t key,int op,int i,int64_t limit,uint8_t *buf,int64_t *size) {
+  if (!op) return 1;
+  auto p=reinterpret_cast<NbPromise *>(key);
+  if (op==1) return p->count;
+  if (op==4) { p->ticket=p->shared_from_this(); p->left=limit; return p->count; }
+  if (op==6) {
+    p->stopped=true;
+    auto job=std::move(p->ticket);
+    if (p->ready) std::thread([job] {
+      for (int j=0;j<job->count;j++) DeleteFileW(job->items[j].path.c_str());
+      RemoveDirectoryW(job->root.c_str());
+    }).detach();
+    return 0;
+  }
+  if (i<0 || i>=p->count || op==3) return 0;
+  auto &item=p->items[i];
+  if (op==2) *size=item.size;
+  else if (int status=item.status; status!=1) return status;
+  std::string text;
+  if (!nb_path_to_utf8((op==2 ? item.name : item.path).c_str(),&text) || text.size()>32768)
+    return op==2 ? 0 : -1;
+  memcpy(buf,text.data(),text.size());
+  return static_cast<int>(text.size());
+}
+
 std::weak_ptr<void> nb_win_test_drag_state(int64_t h) {
   return nb_extra(nb_win_from_handle(h)).drag;
+}
+
+bool nb_win_test_promise_drop(int64_t h,IDataObject *data) {
+  auto target=Microsoft::WRL::Make<NbFileTarget>();
+  target->win=nb_win_from_handle(h);
+  DWORD effect=DROPEFFECT_COPY;
+  target->DragEnter(data,0,{},&effect);
+  target->Drop(data,0,{},&effect);
+  return effect==DROPEFFECT_COPY;
 }
 
 int nb_win_test_drag(decltype(&DoDragDrop) run) {

@@ -1,0 +1,13 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/services/promises"
+
+// Values
+pub fn open(Int64) -> @z23cc/nativebit/services/promises.Port
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

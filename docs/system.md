@@ -46,6 +46,14 @@ scope.on_cleanup(cancel)
 
 进入时收到 `Enter` 和 `Over(x, y)`，移动时继续收到 `Over`。坐标以窗口左上角为原点，单位为点。离开或取消时收到 `Leave`，放下时收到 `Drop(x, y, files)`，两者都结束这次访问。节点随作用域销毁后不再收到回调。桌面返回路径，Web 返回与文件选择器相同的一次性键。自建 Web 入口还要按模板导出 `nb_wb_file_drag`。
 
+### 放下后才生成的文件
+
+桌面在服务钩子中用 `platform/services/promises` 的 `open(app)` 建立一个端口，每轮调用 `port.drain()`，退出前调用 `port.close()`。共享代码导入 `services/promises`。Linux 和 Web（用 `Port::unsupported()`）返回 `Absent(Unsupported)`。
+
+`port.receive(driver, node, handler, max_bytes=1073741824L)` 接收邮件附件等。进入时 `Enter(items)` 给出已知信息，未知名称和类型为空，大小未知为 `None`。macOS 放下前只有类型。离开收到 `Leave`，放下收到 `Drop(batch)`，随后每项一次 `File(index, result)`。成功返回临时路径，名称带序号。用完调用 `batch.close()`，节点销毁或窗口关闭也会删除文件。需要保留的文件请先复制。
+
+每次最多 128 项，总量默认 1 GiB。超限返回 `Invalid`，磁盘或来源错误返回 `Os`。连续 60 秒没有新增字节或完成项目时取消未完成项。macOS 由发送方写入暂存目录，限额限制交付量，无法阻止发送方短暂写入更多数据。Windows 接收 IStream 或 HGLOBAL，不接收 IStorage。
+
 ## 剪贴板的应用格式
 
 共享代码使用 `services/clipboard` 的 `Clipboard`。桌面在服务钩子中调用 `platform/services/clipboard` 的 `open(app)`，每个应用一次，返回剪贴板和每轮调用的 `drain`。关闭前调用 `board.close()`。Web 在 `startApp` 的 `setup` 接入 `platform/web/clipboard.mjs` 的 `connectClipboard`，在 MoonBit 调用 `platform/web_services/clipboard` 的 `open()`，读写放在用户手势中。

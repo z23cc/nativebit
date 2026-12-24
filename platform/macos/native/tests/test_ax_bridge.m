@@ -376,22 +376,47 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
 @property(nonatomic) int reads;
 @property(nonatomic) BOOL canChooseFiles,canChooseDirectories,allowsMultipleSelection;
 @property(nonatomic,copy) NSString *selection;
+@property(nonatomic,strong) NSArray *promises;
 @end
 @implementation NbCountFiles
 - (NSArray *)readObjectsForClasses:(NSArray *)classes options:(NSDictionary *)opts {
+  if (classes.firstObject == NSFilePromiseReceiver.class) return self.promises;
   assert(classes.count && opts.count);
   self.reads++;
   if (self.selection) return @[];
   return @[[NSURL fileURLWithPath:@"/tmp/row.txt" isDirectory:NO]];
 }
-- (NSArray *)types { return @[NSPasteboardTypeString]; }
+- (NSArray *)types { return self.promises ? NSFilePromiseReceiver.readableDraggedTypes : @[NSPasteboardTypeString]; }
 - (NSString *)stringForType:(NSString *)type { return [type isEqual:NSPasteboardTypeString] ? self.selection : nil; }
 @end
 
+@interface NbFakePromise : NSObject
+@end
+@implementation NbFakePromise
+- (NSArray *)fileTypes { return @[@"public.data",@"public.text",@"public.data"]; }
+- (void)receivePromisedFilesAtDestination:(NSURL *)dir options:(NSDictionary *)opts
+    operationQueue:(NSOperationQueue *)queue reader:(void (^)(NSURL *,NSError *))read {
+  assert(!NSThread.isMainThread && queue && opts);
+  [queue addOperationWithBlock:^{
+    NSURL *url=[dir URLByAppendingPathComponent:@"CON.txt"];
+    assert([@"one" writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    read(url,nil);
+    read(nil,[NSError errorWithDomain:NSPOSIXErrorDomain code:ENOSPC userInfo:nil]);
+    assert([@"two" writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    read(url,nil);
+  }];
+}
+@end
+static int64_t ticket;
 static int leaves;
 static int32_t test_hover(int64_t win,float x,float y,int64_t ptr,int32_t n) {
   assert(win);
   if (!n) { ++leaves; return 0; }
+  if (n==-1) return nb_promise(ptr,1,0,0,NULL,NULL)==3;
+  if (n==-2) {
+    ticket=ptr;
+    return nb_promise(ptr,4,0,5,NULL,NULL)==3;
+  }
   if (n == 10 && !memcmp((void *)ptr,"text/plain",10)) return 1;
   const char expected[] = "row.txt\0text/plain";
   assert(n == (int32_t)sizeof(expected)-1 && !memcmp((void *)ptr,expected,n));
@@ -550,8 +575,28 @@ static void test_drag_data(void) {
   assert([view draggingEntered:drag] == NSDragOperationCopy);
   assert([view performDragOperation:drag]);
   assert([app.hostCommands[@2].strings isEqual:@[files.selection]] && app.hostCommands[@2].u32Arg0 == 1);
+  incoming.draggingSequenceNumber++;
+  files.selection=@"";
+  files.promises=@[[NbFakePromise new]];
+  assert([view draggingEntered:drag] == NSDragOperationCopy);
+  assert(!ticket && [view performDragOperation:drag] && ticket);
+  NbPromise *job=(__bridge NbPromise *)(void *)ticket;
+  [job->queue waitUntilAllOperationsAreFinished];
+  uint8_t bytes[32768];
+  int len=nb_promise(ticket,5,0,0,bytes,NULL);
+  assert(len>0);
+  NSString *path=[[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
+  assert([path.lastPathComponent isEqual:@"0-CON.txt"]);
+  assert([[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] isEqual:@"one"]);
+  assert(nb_promise(ticket,5,1,0,bytes,NULL)==-1 && nb_promise(ticket,5,2,0,bytes,NULL)==-2);
+  nb_promise(ticket,6,0,0,NULL,NULL);
+  [job->queue waitUntilAllOperationsAreFinished];
+  assert(![NSFileManager.defaultManager fileExistsAtPath:job->root.path]);
+  NbIdle clock={};
+  for (unsigned i=1;i<=8;i++) assert(!nb_stalled(&clock,i*30000,i,0));
+  assert(!nb_stalled(&clock,280000,8,1) && nb_stalled(&clock,340000,8,1));
   assert(nb_host_window_set_file_drop(h,0));
-  assert(files.reads == 3);
+  assert(files.reads == 4);
   NSString *url = @"https://example.org";
   uint16_t chars[32] = {};
   [url getCharacters:chars range:NSMakeRange(0,url.length)];

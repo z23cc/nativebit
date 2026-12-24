@@ -778,7 +778,9 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 static void nb_ax_invalidate_window(NbWindowContext *ctx);
 static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx);
 
+@class NbPromise;
 @interface NbMetalView : NSView <NSTextInputClient, NSDraggingSource>
+@property(nonatomic,strong) NbPromise *promise;
 @property(nonatomic) NSInteger fileSequence;
 @property(nonatomic, strong) NSArray<NSString *> *filePaths;
 @property(nonatomic, strong) NSData *fileTypes;
@@ -1202,6 +1204,7 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
 }
 
 #include "nb_pointer_lock.inc.m"
+#include "nb_promises.inc.m"
 @implementation NbMetalView
 
 - (BOOL)isFlipped {
@@ -1270,7 +1273,8 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
   self.filePaths = nil;
   self.fileTypes = nil;
   NbWindowContext *ctx = self.winCtx;
-  if (ctx.fileHover) ctx.fileHover((int64_t)(__bridge void *)ctx,0,0,0,0);
+  if (ctx.fileHover) ctx.fileHover((int64_t)(__bridge void *)ctx,0,0,0,self.promise ? -3 : 0);
+  self.promise=nil;
   nb_post_wake_if_blocking(ctx.app);
 }
 
@@ -1282,6 +1286,7 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
   }
   if (!self.filePaths || self.fileSequence != sender.draggingSequenceNumber) {
     self.fileSequence = sender.draggingSequenceNumber;
+    self.promise=nil;
     NSDictionary *opts = @{NSPasteboardURLReadingFileURLsOnlyKey : @YES};
     NSArray *urls = [sender.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:opts];
     NSMutableArray *paths = [NSMutableArray array], *types = [NSMutableArray array];
@@ -1296,12 +1301,29 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
     self.fileTypes = [[types componentsJoinedByString:@"\0"] dataUsingEncoding:NSUTF8StringEncoding];
     if (!urls.count && ctx.fileHover) {
       NSPasteboard *pb = sender.draggingPasteboard;
+      if ([[NSSet setWithArray:pb.types] intersectsSet:[NSSet setWithArray:NSFilePromiseReceiver.readableDraggedTypes]]) {
+        NbPromise *p=[NbPromise new];
+        p->app=ctx.app;
+        p->sources=[pb readObjectsForClasses:@[NSFilePromiseReceiver.class] options:@{}];
+        p->types=[NSMutableArray array];
+        for (NSFilePromiseReceiver *r in p->sources) {
+          if (r.fileTypes.count>128-p->types.count) return NSDragOperationNone;
+          [p->types addObjectsFromArray:r.fileTypes];
+        }
+        if (p->types.count) self.promise=p;
+      }
       NSString *value = [pb stringForType:NSPasteboardTypeURL] ?: [pb stringForType:NSPasteboardTypeString];
       if (value.length && value.length <= 32767) {
         self.filePaths = @[value];
         self.fileTypes = [@"text/plain" dataUsingEncoding:NSUTF8StringEncoding];
       }
     }
+  }
+  if (self.promise) {
+    NSPoint pt=[self convertPoint:sender.draggingLocation fromView:nil];
+    nb_post_wake_if_blocking(ctx.app);
+    return ctx.fileHover && ctx.fileHover((int64_t)(__bridge void *)ctx,pt.x,pt.y,
+        (int64_t)(__bridge void *)self.promise,-1) ? NSDragOperationCopy : NSDragOperationNone;
   }
   if (!self.filePaths.count) return NSDragOperationNone;
   if (ctx.fileHover) {
@@ -1332,6 +1354,15 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
     return NO;
   }
   NSArray *paths = self.filePaths;
+  if (self.promise) {
+    NbPromise *p=self.promise;
+    self.promise=nil;
+    self.filePaths=nil;
+    NSPoint pt=[self convertPoint:sender.draggingLocation fromView:nil];
+    if (!ctx.fileHover((int64_t)(__bridge void *)ctx,pt.x,pt.y,(int64_t)(__bridge void *)p,-2)) return NO;
+    [p start];
+    return YES;
+  }
   BOOL text = [self.fileTypes isEqualToData:[@"text/plain" dataUsingEncoding:NSUTF8StringEncoding]];
   self.filePaths = nil;
   self.fileTypes = nil;
@@ -4357,7 +4388,8 @@ int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled) {
     ctx.acceptsFileDrops = on;
     if (!on) ctx.fileHover = NULL;
     if (on) {
-      [ctx.metalView registerForDraggedTypes:@[ NSPasteboardTypeFileURL, NSPasteboardTypeURL, NSPasteboardTypeString ]];
+      [ctx.metalView registerForDraggedTypes:[NSFilePromiseReceiver.readableDraggedTypes
+          arrayByAddingObjectsFromArray:@[ NSPasteboardTypeFileURL, NSPasteboardTypeURL, NSPasteboardTypeString ]]];
     } else {
       [ctx.metalView unregisterDraggedTypes];
     }

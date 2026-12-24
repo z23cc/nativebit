@@ -2,6 +2,19 @@
 let receivers : Map[Int64, (Float, Float, String) -> Bool] = Map([])
 
 ///|
+let promises : Ref[((UInt32, Float, Float, Int64, Int32) -> Bool)?] = Ref(None)
+
+///|
+pub fn listen_promises(
+  cb : ((UInt32, Float, Float, Int64, Int32) -> Bool)?,
+) -> Unit {
+  promises.val = cb
+}
+
+///|
+extern "C" fn owner(window : Int64) -> UInt32 = "nb_host_window_id"
+
+///|
 #borrow(id, point)
 extern "C" fn peer_point(
   window : Int64,
@@ -37,6 +50,13 @@ extern "C" fn copy_types(ptr : Int64, out : FixedArray[Byte], count : Int32) = "
 
 ///|
 fn hover(window : Int64, x : Float, y : Float, ptr : Int64, n : Int32) -> Int32 {
+  if n < 0 {
+    return if promises.val is Some(f) && f(owner(window), x, y, ptr, n) {
+      1
+    } else {
+      0
+    }
+  }
   guard receivers.get(window) is Some(cb) else { return 0 }
   let buf = FixedArray::make(n, b'\x00')
   if n > 0 {

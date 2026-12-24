@@ -167,7 +167,7 @@ fn RandomScene::frame(
   }
   let drawn = match kind {
     Turning(scale) => ext(turn_caps, scale)
-    Upright(scale) => ext(@engine.host_cap_all, scale)
+    Upright(scale) => ext(@engine.host_cap_all ^ @engine.host_cap_turn, scale)
     Presented => plain(scene.encode_presented(400.0, 300.0, 1.0, clear()))
     Plain => plain(scene.encode(400.0, 300.0, 1.0, clear()))
   }

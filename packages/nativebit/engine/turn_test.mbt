@@ -161,7 +161,7 @@ fn turn_scene(boxes : Array[TurnBox]) -> @engine.Scene {
 }
 
 ///|
-let turn_caps : UInt32 = @engine.host_cap_all | @engine.host_cap_turn
+let turn_caps : UInt32 = @engine.host_cap_all
 
 ///|
 fn turn_frame(
@@ -428,7 +428,7 @@ test "without the bit of the host a turned box is upright, drawn, hit and descri
   let boxes = nested_turns(30.0, 15.0)
   let scene = scrolled_turns(boxes)
   let straight = scrolled_turns(upright(boxes))
-  let caps = @engine.host_cap_all
+  let caps = turn_caps ^ @engine.host_cap_turn
   let packet = turn_frame(scene, caps~)
   assert_eq(packet, turn_frame(straight, caps~))
   check_turn_grid(upright(boxes), scene, "no bit") |> ignore
@@ -741,7 +741,7 @@ test "the entry of a turn that breaks a rule is refused" {
     }
   }
   assert_true(
-    refusal(base, sidecar, @engine.host_cap_all)
+    refusal(base, sidecar, turn_caps ^ @engine.host_cap_turn)
     is Some(UnsupportedCaps(512, _)),
   )
 }

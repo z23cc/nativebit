@@ -37,10 +37,10 @@
 #define NB_CAP_SURFACE_TILE (1U << 5) // NB_SURFACE_FIT_TILE in an NB_EXT_SURFACE_QUAD
 #define NB_CAP_BACKDROP_BLUR (1U << 6)
 #define NB_CAP_STROKES (1U << 8)
+#define NB_CAP_TURN (1U << 9)
 #define NB_CAP_ALL                                                                        \
   (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BOX_FILL | \
-   NB_CAP_INK_FILL | NB_CAP_SURFACE_TILE | NB_CAP_BACKDROP_BLUR | NB_CAP_STROKES)
-#define NB_CAP_TURN (1U << 9) // not in NB_CAP_ALL: a host adds it once it draws turned groups
+   NB_CAP_INK_FILL | NB_CAP_SURFACE_TILE | NB_CAP_BACKDROP_BLUR | NB_CAP_STROKES | NB_CAP_TURN)
 #define NB_EXT_ROUNDED_CLIP 1U
 #define NB_EXT_ICON_QUAD 2U
 #define NB_EXT_SURFACE_QUAD 3U

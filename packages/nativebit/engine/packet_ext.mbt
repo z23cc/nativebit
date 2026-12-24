@@ -18,7 +18,7 @@ pub let host_cap_offscreen_surface : UInt32 = 4U
 pub let host_cap_surface_tile : UInt32 = 32U
 
 ///|
-pub let host_cap_all : UInt32 = 383U
+pub let host_cap_all : UInt32 = 895U
 
 ///|
 /// Little-endian `"NBEX"` magic (`0x5845424EU`).

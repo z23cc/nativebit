@@ -94,6 +94,7 @@ priv struct Lane {
   max_end : Array[Int64]
   ends : Array[Clip]
   last_lock : Int32
+  tree : Array[Int64]
 }
 
 ///|
@@ -125,7 +126,50 @@ fn lane(track : Track, items : Array[Clip]) -> Lane raise Problem {
   if track.overlap {
     ends.sort_by((a, b) => a.end().compare(b.end()))
   }
-  { track, items, max_end, ends, last_lock, }
+  let n = items.length()
+  let tree = if track.overlap { Array::make(2 * n, 0L) } else { [] }
+  if track.overlap {
+    for i, c in items {
+      tree[i + n] = c.end()
+    }
+    for i = n - 1; i > 0; i = i - 1 {
+      tree[i] = tree[2 * i].max(tree[2 * i + 1])
+    }
+  }
+  { track, items, max_end, ends, last_lock, tree, }
+}
+
+///|
+/// Range maximum for overlapping clips, where one long clip can hide many short ones.
+fn Lane::latest(self : Lane, a : Int32, b : Int32) -> Int64 {
+  if !self.track.overlap {
+    return self.items[b - 1].end()
+  }
+  let mut lo = a + self.items.length()
+  let mut hi = b + self.items.length()
+  let mut best = 0L
+  while lo < hi {
+    if lo % 2 == 1 {
+      best = best.max(self.tree[lo])
+      lo = lo + 1
+    }
+    if hi % 2 == 1 {
+      hi = hi - 1
+      best = best.max(self.tree[hi])
+    }
+    lo = lo / 2
+    hi = hi / 2
+  }
+  best
+}
+
+///|
+fn Lane::next(self : Lane, i : Int32, left : Int64) -> Int32 {
+  let n = self.items.length()
+  if i >= n || self.items[i].end() > left {
+    return i
+  }
+  i + lower(n - i, j => self.latest(i, i + j + 1) > left)
 }
 
 ///|

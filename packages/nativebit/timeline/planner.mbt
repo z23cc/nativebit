@@ -103,7 +103,7 @@ fn Document::preview(
       }
       if i < l.items.length() {
         if l.items[i].start + shift < 0L ||
-          l.ends[l.ends.length() - 1].end() + shift > Limit {
+          l.latest(i, l.items.length()) + shift > Limit {
           raise Bounds(k)
         }
         return { changes, suffix: Some((l, i, shift)), }

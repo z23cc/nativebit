@@ -1,0 +1,102 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/timeline"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn timecode(Int64, Int32) -> String
+
+pub fn timeline(@widgets.Ui, @signal.Scope, @signal.NodeHandle, UInt64, () -> Document, playhead~ : () -> Int64, on_seek~ : (Int64) -> Unit, on_edit~ : (Edit) -> String?, selection? : () -> Array[UInt64], on_selection? : (Array[UInt64]) -> Unit, snapping? : () -> Bool, ripple? : () -> Bool, follow? : () -> Bool, format? : (Int64) -> String, rate? : Int32, scale? : Double, label? : String, header? : (@signal.Scope, @signal.NodeHandle, () -> Track) -> Unit, height? : Float) -> @signal.NodeHandle
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror Problem {
+  Duplicate(UInt64)
+  Missing(UInt64)
+  Locked(UInt64)
+  Bounds(UInt64)
+  Overlap(UInt64)
+  Stale(UInt64)
+  InvalidGesture
+}
+
+// Types and methods
+#derive(Eq)
+pub(all) enum Action {
+  Move(Int32)
+  Left
+  Right
+}
+
+#derive(Eq)
+pub(all) struct Change {
+  key : UInt64
+  before : Clip
+  after : Clip
+}
+
+#derive(Eq)
+pub(all) struct Clip {
+  key : UInt64
+  track : UInt64
+  name : String
+  start : Int64
+  length : Int64
+  source_in : Int64
+  source_length : Int64
+  locked : Bool
+}
+pub fn Clip::new(UInt64, UInt64, String, Int64, Int64, source_in? : Int64, source_length? : Int64, locked? : Bool) -> Self
+
+pub struct Document {
+  minimum : Int64
+  length : Int64
+  // private fields
+}
+pub fn Document::apply(Self, Edit) -> Self raise Problem
+pub fn Document::clip(Self, UInt64) -> Clip?
+pub fn Document::clips(Self) -> Array[Clip]
+pub fn Document::new(Array[Track], Array[Clip], markers? : Array[Marker], minimum? : Int64, length? : Int64) -> Self raise Problem
+pub fn Document::plan(Self, Array[UInt64], Action, Int64, ripple? : Bool) -> Edit raise Problem
+
+type Edit
+pub fn Edit::changes(Self) -> Array[Change]
+pub fn Edit::inverse(Self) -> Self
+
+#derive(Eq)
+pub struct Mapping {
+  origin : Int64
+  scale : Double
+  width : Double
+  scroll : Double
+  height : Double
+}
+pub fn Mapping::frame(Self, Double) -> Int64
+pub fn Mapping::new(Double, Double, scale? : Double, origin? : Int64, scroll? : Double) -> Self
+pub fn Mapping::x(Self, Int64) -> Double
+pub fn Mapping::zoom(Self, Document, Double, Double) -> Self
+
+#derive(Eq)
+pub(all) struct Marker {
+  key : UInt64
+  name : String
+  frame : Int64
+}
+
+#derive(Eq)
+pub(all) struct Track {
+  key : UInt64
+  name : String
+  locked : Bool
+  muted : Bool
+  overlap : Bool
+}
+pub fn Track::new(UInt64, String, locked? : Bool, muted? : Bool, overlap? : Bool) -> Self
+
+// Type aliases
+
+// Traits

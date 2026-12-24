@@ -119,6 +119,7 @@ fn Document::near(
   f : Int64,
   skip : Map[UInt64, Bool],
   visit : (Int64) -> Unit,
+  suffix? : Clip,
 ) -> Unit {
   let i = lower(self.markers.length(), i => self.markers[i].frame >= f)
   if i > 0 {
@@ -137,8 +138,17 @@ fn Document::near(
           items[i].start
         }
       }
-      let p = lower(items.length(), i => edge(i) >= f)
-      for j = p; j < items.length(); j = j + 1 {
+      let n = match suffix {
+        Some(c) if c.track == l.track.key =>
+          if l.track.overlap && end {
+            0
+          } else {
+            lower(items.length(), i => order(items[i], c) >= 0)
+          }
+        _ => items.length()
+      }
+      let p = lower(n, i => edge(i) >= f)
+      for j = p; j < n; j = j + 1 {
         if !skip.contains(items[j].key) {
           visit(edge(j))
           break
@@ -176,7 +186,11 @@ fn Document::snap(
   action : Action,
   delta : Int64,
   head : Int64,
+  ripple~ : Bool = false,
 ) -> (Int64, Int64?) {
+  let trimming = ripple && !(action is Move(_))
+  let reverse = trimming && action == Left
+  let delta = if reverse { -delta } else { delta }
   let skip = Map([])
   for c in clips {
     skip[c.key] = true
@@ -185,7 +199,7 @@ fn Document::snap(
   let mut guide = None
   for c in clips {
     let edges = match action {
-      Left => [c.start]
+      Left => [if reverse { c.end() } else { c.start }]
       Right => [c.end()]
       Move(_) => [c.start, c.end()]
     }
@@ -200,8 +214,14 @@ fn Document::snap(
       }
       consider(head)
       consider(0L)
-      self.near(f, skip, consider)
+      self.near(
+        f,
+        skip,
+        consider,
+        suffix?=if trimming { Some(c) } else { None },
+      )
     }
   }
-  (if guide is Some(_) { delta + best } else { delta }, guide)
+  let adjusted = if guide is Some(_) { delta + best } else { delta }
+  (if reverse { -adjusted } else { adjusted }, guide)
 }

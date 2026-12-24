@@ -103,3 +103,36 @@ test "source, locks, collision and duplicate keys" {
   assert_true(m.zoom(audio, 400, 0).x(audio.length) <= 800.001)
   assert_eq(timecode(48001L, 48000), "00:00:01:01")
 }
+
+///|
+test "multi-lane moves respect stationary clips and share a delta" {
+  let tracks = Array::makei(3, i => Track::new(i.to_uint64(), ""))
+  let clips = [
+    Clip::new(1UL, 0UL, "A", 5L, 12L),
+    Clip::new(2UL, 1UL, "B", 5L, 8L),
+    Clip::new(3UL, 2UL, "C", 18L, 1L),
+  ]
+  let d = Document::new(tracks, clips)
+  for delta in -5..<6 {
+    let edit = d.plan([2UL, 1UL], Move(1), delta.to_int64())
+    let after = d.apply(edit)
+    assert_true(after.apply(edit.inverse()).clips() == clips)
+    assert_true(after.clips() == Document::new(tracks, after.clips()).clips())
+    for c in edit.changes() {
+      assert_eq(c.after.start - c.before.start, delta.to_int64())
+      assert_eq(c.after.track, c.before.track + 1UL)
+    }
+  }
+  assert_true(
+    try {
+      ignore(d.plan([2UL, 1UL], Move(1), 6L))
+      false
+    } catch {
+      Overlap(_) => true
+      _ => false
+    },
+  )
+  let m = Mapping::new(10, 50, scale=2, origin=5L)
+  assert_eq(m.zoom(d, 4, 1.25).frame(4), m.frame(4))
+  assert_true(d.box(5L, 7L, 0, 1, []) == [1UL, 2UL])
+}

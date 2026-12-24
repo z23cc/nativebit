@@ -58,6 +58,7 @@ PURE_PACKAGES = (
     f"{SDK}/widgets",
     f"{SDK}/graphics",
     f"{SDK}/charts",
+    f"{SDK}/timeline",
     "tests/replay",
 )
 

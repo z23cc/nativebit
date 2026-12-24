@@ -6,9 +6,9 @@
 
 | 项目 | 提交 |
 |---|---|
-| [longbridge/nsh](https://github.com/longbridge/nsh/tree/b57d470b9f8f3b9928378a0e1bf00dbec2f1b466) | `b57d470` |
-| [anomalyco/rune](https://github.com/anomalyco/rune/tree/60692252b953373ac66b1322550544fcb3999d4f) | `6069225` |
-| [zed-industries/gpui](https://github.com/zed-industries/gpui/tree/c267f389bcaee615f712d2dfcd9c6154471852d7) | `c267f38` |
+| [longbridge/nsh](https://github.com/longbridge/nsh/tree/e70858bbd7feb74def0a0735327e9145cf930aaa) | `e70858b` |
+| [anomalyco/rune](https://github.com/anomalyco/rune/tree/fe9b5cfd5409a32d66958d3ecad4645197ae2c75) | `fe9b5cf` |
+| [zed-industries/gpui](https://github.com/zed-industries/gpui/tree/cdd4e3f8a47e338e8a0f0142f8072668e9612cc6) | `cdd4e3f` |
 
 **状态**一栏的含义：
 
@@ -37,7 +37,7 @@
 | 组件 | 状态 | 说明 |
 |---|---|---|
 | Checkbox、Switch、Radio、Segmented | 有 | `checkbox`、`toggle_switch`、`radio_group`、`segmented_control`。复选框 `mixed~` 优先于勾选，切换由应用决定。signal 和 host 的 AxRole 新增 MixedCheckBox，穷举匹配需补分支 |
-| Input、Textarea | 有 | `text_input` |
+| Input、Textarea | 部分 | `text_input`，高度固定，不能随文字长高后滚动。占位、光标和选区颜色跟随主题 |
 | Select、Combobox | 有 | `select` 展开后按英文或数字首字符循环定位，跳过禁用项，确认才提交。关闭时保留快捷键。另有 `combo_box` |
 | Slider | 有 | `slider` 和 `range_slider` 支持 `vertical=true`（从下往上，`width_pt` 为轨道长度）、`logarithmic=true`（需 0 < min < max，非法范围禁用）。对数模式 step 是轨道比例，如 1–100 设 0.5 得 1、10、100。回调、读屏文本和最小间距均为实际值 |
 | Date picker | 有 | `date_picker` |
@@ -86,7 +86,7 @@
 | Data table | 有 | `Ui::data_grid` 的 `GridFeatures` 支持固定、隐藏和拖动列，Alt + 左右键调序，多列排序，分组、汇总、范围复制和行内校验。分组和排序由调用方提供显示行 |
 | Table | 有 | `Ui::table` 支持固定、按比例和按内容分配列宽，支持条纹、汇总和行操作 |
 | Scroll area、Scrollbar | 有 | `Ui::scroll_area`、`Ui::scrollbar` 支持双轴滚动条和键盘翻页，`SceneDriver::watch_scroll` 读取位置、尺寸和边界，支持平滑定位 |
-| Drag and drop、Sortable | 有 | `Ui::draggable`、`Ui::drop_target` 传递类型化数据，`Ui::sortable` 支持列表、网格和同组跨列表拖动。空格拾取和放下，方向键移动，Esc 取消 |
+| Drag and drop、Sortable | 有 | `Ui::draggable`、`Ui::drop_target` 传递类型化数据，`Ui::sortable` 支持列表、网格和同组跨列表拖动。空格拾取和放下，方向键移动，Esc 取消。不能拖到其他应用 |
 | Cursor styles | 有 | `SceneDriver::bind_cursor` 按节点和位置指定 16 种光标，见[鼠标光标](headless.md#鼠标光标)。Windows 没有抓取手形 |
 | Swipe row | 有 | `Ui::swipe_row`，两侧操作，`full_swipe` 打开后滑到底直接执行，每个列表只开一行；行尾“…”菜单给键盘和 AX 同样的操作。用鼠标按住拖动，触控板横向轻扫还不支持 |
 | 换行排列、单项对齐 | 有 | 布局字段 `flex_wrap`（仅横向）和 `align_self` |
@@ -97,18 +97,18 @@
 
 | 组件 | 状态 | 说明 |
 |---|---|---|
-| Code editor | 有 | `code_editor`，含折叠、多光标、补全和诊断 |
+| Code editor | 有 | `code_editor`，含折叠、多光标、补全和诊断。没有拼写检查 |
 | Find bar | 有 | 编辑器查找与替换 |
 | Terminal | 有 | `terminal` 屏幕模型与 Studio 终端 |
-| 字重、斜体、字体族、下划线 | 有 | `Ui::rich_text`、`TextRun`，另有背景、删除线、字号倍数和行内链接，见[文本样式](text.md)。Web 端含双向控制字符的段落按单一方向近似排布 |
-| 省略号、行数上限、对齐、行高 | 有 | `Ui::text` 的 `format` 参数，三个宿主的截断规则相同 |
+| 字重、斜体、字体族、下划线 | 有 | `Ui::rich_text`、`TextRun`，另有背景、删除线、字号倍数和行内链接，见[文本样式](text.md)。Web 端含双向控制字符的段落按单一方向近似排布。片段不能隐藏并保留占位，片段本身不能是图片或控件 |
+| 省略号、行数上限、对齐、行高 | 有 | `Ui::text` 的 `format` 参数，三个宿主的截断规则相同。省略号只在末尾，下划线和删除线没有样式和颜色 |
 | 字间距 | 有 | [段落和片段](text.md#字间距) 都可以按点设置，三个宿主支持 |
 | Text selection | 有 | `Ui::selectable` 跨段落选择与复制，虚拟列表用 `SceneDriver::text_region`，见[选择与复制](text.md#选择与复制)。触摸屏没有长按选择 |
 | Text view、Markdown | 有 | `Ui::text_view` 显示 Markdown、流式文本和虚拟化的长文档，解析在独立的 `markdown` 包，见[文本视图](text-view.md)。标题、列表和表格有对应的[无障碍角色](text-view.md#无障碍)，HTML 标签显示为文字 |
 | Diff view | 有 | [差异视图](diff-log.md) 支持分栏、统一布局、逐行背景、词级高亮、补丁、按行选择、行间评审和按行接受或撤销。修改文本用代码编辑器，或在行间放小输入框 |
 | ANSI log | 有 | [日志视图](diff-log.md) 复用终端解析器，支持有界滚动记录、跟随、过滤和复制 |
 | Rolling text | 有 | `Ui::rolling_text`，按字素逐位滚动到新值，AX 只读最终值；动画需要传入 `WorkbenchExt` |
-| Rich editor | 有 | `Ui::rich_editor` 编辑标题、列表、任务、引用、代码和图片，支持撤销、协作、只读和长文档，复制和粘贴带格式，见[富文本编辑器](rich-editor.md) |
+| Rich editor | 有 | `Ui::rich_editor` 编辑标题、列表、任务、引用、代码和图片，支持撤销、协作、只读和长文档，复制和粘贴带格式，见[富文本编辑器](rich-editor.md)。不能从剪贴板粘贴图片和文件 |
 | Math | 有 | `math` 包显示行内公式和单独成行的公式，自带数学字体，不用的应用不链接，见[数学公式](math.md) |
 | Mermaid | 有 | `diagram` 包在文本视图里显示流程图、时序图和状态图，不用的应用不链接，见[流程图、时序图与状态图](diagram.md)。类图、甘特图等其他类型显示源码 |
 
@@ -118,10 +118,10 @@
 |---|---|---|
 | Progress | 有 | `progress` 和 `progress_circle` 用 `indeterminate` 切换未知进度，此时读屏不报百分比。圆环可加居中文字。`spinner` 无名称时仅作装饰。传入 `motion` 才播放动画，减少动态效果时静止 |
 | Plot、Charts | 有 | [图表](charts.md)支持组合图形、双轴、键盘、提示和受控图例，见目录第 302 页 |
-| Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF、SVG，按需解码、按预算缓存。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md) |
-| Canvas | 有 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 用点，数据变化时重画 |
+| Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF、SVG，按需解码、按预算缓存。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md)。按网址加载要应用自己接下载和缓存 |
+| Canvas | 部分 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 用点，数据变化时重画。不能在画布上写字和量字，描边不能做命中测试，离屏位图不能导出为 PNG |
 | SVG、Path | 有 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，见[矢量绘制](vector.md)。SVG 支持样式表、遮罩、图案、标记、混合和常用滤镜，文字用系统字体的轮廓，Web 上要[另外启用](images.md#web-上的-svg-文字)。`Ui::image` 启用后可以直接打开 SVG，见[图片与画布](images.md#svg)和目录第 307 页。`graphics.svg` 跟随主题和布局 |
-| Gradient、Pattern | 有 | `Ui::gradient`、`Ui::stripes` 给任意方块画线性、径向、锥形渐变或斜线，也能画在文字和边框上，可移动，见[渐变与图案背景](box-fill.md)和目录第 306 页。`Ui::soft_picture` 画多点融色和云雾，`Ui::tiled` 重复位图，自带细颗粒 |
+| Gradient、Pattern | 有 | `Ui::gradient`、`Ui::stripes` 给任意方块画线性、径向、锥形渐变或斜线，也能画在文字和边框上，可移动，见[渐变与图案背景](box-fill.md)和目录第 306 页。`Ui::soft_picture` 画多点融色和云雾，`Ui::tiled` 重复位图，自带细颗粒。普通方块没有混合模式和滤镜 |
 | Backdrop blur | 有 | `PaintStyle.backdrop_blur_pt` 模糊面板身后的内容，见[背景模糊](box-fill.md#背景模糊)和目录第 306 页。只模糊本窗口的内容，压在宿主视图上时显示纯色，还没有窗口级的系统材质 |
 | Path stroke | 有 | `Ui::strokes` 由宿主直接画直线、三次曲线、虚线和渐细线，自带命中判断，见[线条](strokes.md)和目录第 302 页。端点是平头或圆头，没有填充路径 |
 | Rotation | 部分 | `vector` 画布内可旋转。节点的[旋转与倾斜](turn.md)引擎已支持，三个宿主还没有绘制 |
@@ -163,3 +163,38 @@ moon run --target native apps/catalog_mac
 `with_grid([Fixed(80), Fraction(1), Content], rows=[Content, Content])` 按行从左到右找下一个放得下的位置，不回填空位。子项用 `with_span(columns=2, rows=2)` 跨格，内部间距计入宽高。跨度最小为一，列跨度最多占满全部列。行跨度可延伸到隐式行，上限为子项数和显式行数中较大的一项，至少允许跨两行，自动增加的行按内容定高。留在树上但不绘制的子项仍占位，移除后腾出位置。
 
 固定轨道按点计算，比例轨道按权重分剩余空间，最小为零。先满足单格，再按子项顺序处理跨格。只要有正权重的比例轨道，缺少的尺寸就只由它们按权重分担，轴长确定时直接分配剩余空间。否则由内容轨道均分，内容轨道不收缩。轴长不确定时，所有比例轨道采用最大的每份尺寸。先定列宽，再按实际宽度测量行高。子项填满网格区域，内边距放在子项内部。
+
+## 框架能力
+
+| 组件 | 状态 | 说明 |
+|---|---|---|
+| 异步派生值与失败占位 | 未排期 | 没有异步派生值。子节点加载中或失败时不能自动换成占位内容 |
+| 可写派生值 | 未排期 | 没有可由应用改写、来源变化时重置的派生值 |
+| 关键帧与布局动画 | 未排期 | 只有弹簧。没有关键帧和缓动曲线，尺寸和位置变化直接跳变 |
+| 共享元素动画 | 未排期 | 同一元素不能从一页飞到另一页 |
+| 应用字体 | 未排期 | 不能装入字体文件，也不能开字体特性和可变轴 |
+| 画布文字 | 未排期 | 画布不能写字和量字，图表标签要另叠文字节点 |
+| 多语言 | 未排期 | 不能按键查译文，不能运行时切换语言 |
+| 本地数字与日期格式 | 未排期 | 数字、日期和时间的本地写法要应用自己拼 |
+| 从右到左布局 | 未排期 | 行、菜单和文字不镜像 |
+| 声音 | 未排期 | 不能播放提示音或音频文件 |
+| 应用更新 | 未排期 | 不能检查、下载和装入新版本，也不能回退 |
+| 测试替身 | 未排期 | 测试不能替换网络回答 |
+| 剪贴板图片与文件 | 未排期 | 剪贴板只有文字和 HTML，不能放图片和文件 |
+| 窗口与显示器 | 部分 | 能读本窗口尺寸。不能列出显示器或选显示器，开窗后不能改标题 |
+| 网页标题与安全区 | 未排期 | 网页不能设标题和预览文字，也读不到安全区和键盘边距 |
+| 系统文字大小 | 未排期 | 读不到系统文字大小，字号只用应用自己的点数 |
+| 系统托盘与全局快捷键 | 未排期 | 不能放托盘图标，其他应用在前时快捷键不生效 |
+| 登录启动与单实例 | 未排期 | 不能设为登录时启动。第二个实例不能把文件和参数交给已运行的实例 |
+| 应用信息 | 未排期 | 读不到应用自己的名称、版本和构建号 |
+| 钥匙串 | 未排期 | 没有系统钥匙串的读写 |
+| 键盘布局 | 未排期 | 读不到当前键盘布局，也收不到布局变化 |
+| 应用级快捷键表 | 部分 | 快捷键绑在聚焦节点上。不能列出全应用的绑定和说明 |
+| 后代取值 | 部分 | 祖先的值要逐层传参，子节点不能从作用域直接查 |
+| 本地键值存储 | 部分 | 只能存一份界面状态包。没有按名称存取的键值存储 |
+| 网络进度与取消 | 部分 | 请求只能等完成。看不到字节进度，不能按时限取消单个请求 |
+| 容器宽度响应 | 部分 | 能按窗口宽度分支。面板不能问自己的宽度并改样式 |
+| 独立动画值 | 部分 | 弹簧绑在节点上。不能持有一个动画值绑到多处 |
+| 离屏导出 PNG | 部分 | 能画到位图。没有把位图变成 PNG 字节的接口 |
+| 测试标识与帧预算 | 部分 | 测试只能绑数字键，不能按名称找节点。帧耗时能读到，没有超限即失败的断言 |
+| 保存时重启 | 部分 | 保存后从头重启进程，不保留状态换入新代码 |

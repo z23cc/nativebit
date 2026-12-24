@@ -95,6 +95,7 @@ struct NbWinAppContext {
   SRWLOCK windows_lock = SRWLOCK_INIT;
   SRWLOCK ledger_lock = SRWLOCK_INIT;
 
+  unsigned view_windows = 0; // UI thread
   bool force_warp = false;
   std::atomic<uint32_t> device_gen{1};
   std::atomic<uint32_t> next_window_id{1};

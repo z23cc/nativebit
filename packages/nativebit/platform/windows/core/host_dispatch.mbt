@@ -540,6 +540,12 @@ pub fn AppContext::poll_dispatch(
 /// Explicitly acknowledge a 64-bit focus barrier serial after all preceding events/commands & IME
 /// models have been processed and synced, allowing OS pumping of subsequent keyboard events.
 pub fn AppContext::ack_barrier(self : AppContext, serial : UInt64) -> Unit {
+  // Keys already in the ledger precede a native click in the same poll.
+  if self.view_focus is Some(windows) {
+    for sync in windows.values().to_array() {
+      sync()
+    }
+  }
   if self.handle != 0L && serial != 0UL {
     nb_host_ack_barrier(self.handle, serial)
   }

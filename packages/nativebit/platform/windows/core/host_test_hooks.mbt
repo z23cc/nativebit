@@ -77,7 +77,7 @@ pub fn AppContext::test_create_logical_window(
     scale,
   )
   guard handle != 0L else { raise WindowInitFailed }
-  { handle, id: nb_host_window_id(handle), }
+  { handle, views: None, id: nb_host_window_id(handle), }
 }
 
 ///|
@@ -224,5 +224,5 @@ pub fn NativeWindow::test_push_files_dropped(
 /// Test value: a window with id `id` and no native window behind it; every native call on it
 /// is a no-op.
 pub fn NativeWindow::test_detached(id : UInt32) -> NativeWindow {
-  { handle: 0L, id, }
+  { handle: 0L, views: None, id, }
 }

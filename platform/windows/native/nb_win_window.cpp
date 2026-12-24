@@ -9,7 +9,7 @@
 #define _WIN32_WINNT 0x0A00
 #endif
 
-#include "nb_win_internal.h"
+#include "nb_win_views.h"
 
 #include <dwmapi.h>
 #include <objbase.h>
@@ -652,6 +652,20 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     nb_extra(win).lone_alt = false;
   }
   LRESULT r = 0;
+  if (win->views) {
+    if (win->views->pointer(msg, wp, lp, r)) {
+      if (msg == WM_MOUSEMOVE) nb_pointer_leave(win);
+      return r;
+    }
+    if ((msg == WM_SETFOCUS || msg == WM_KILLFOCUS) && IsChild(hwnd, reinterpret_cast<HWND>(wp))) {
+      nb_win_tsf_on_focus_changed(win, msg == WM_SETFOCUS);
+      return 0;
+    }
+    if (msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE && win->is_key && IsChild(hwnd, GetFocus())) {
+      win->is_key = false;
+      nb_win_ledger_push_signal(win->app, win->window_id, 5U, 0U, 0, 0, false);
+    }
+  }
   switch (msg) {
     case WM_NCCALCSIZE:
       if (wp == TRUE && win->unified_titlebar) {
@@ -1203,8 +1217,23 @@ void nb_win_window_pump(NbWinAppContext *app, int32_t wait_ms) {
         (void)nb_win_ledger_request_quit(app);
         continue;
       }
+      if (app->view_windows && msg.hwnd) {
+        HWND root = GetAncestor(msg.hwnd, GA_ROOT);
+        if (root != msg.hwnd) {
+          NbWinViews *plane = nullptr;
+          {
+            NbWinSrwReadGuard guard(&app->windows_lock);
+            for (const auto &entry : app->windows)
+              if (entry.second->hwnd == root) plane = entry.second->views;
+          }
+          if (plane && plane->translate(msg)) continue;
+        }
+      }
       if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) TranslateMessage(&msg);
       DispatchMessageW(&msg);
+      // Apply click/Tab ownership before taking another key from the OS queue.
+      if (app->view_windows && (msg.message == WM_LBUTTONDOWN ||
+          (msg.message == WM_KEYDOWN && (msg.wParam == VK_TAB || msg.wParam == VK_ESCAPE)))) break;
       if (!busy && nb_win_ledger_has_pending_barrier(app)) busy = true;
     }
   };

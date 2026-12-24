@@ -7,6 +7,7 @@ import {
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
+  "z23cc/nativebit/signal",
 }
 
 // Values
@@ -90,6 +91,7 @@ pub fn NativeWindow::close_window(Self) -> Bool
 pub fn NativeWindow::destroy(Self) -> Unit
 pub fn NativeWindow::discard_ime(Self, UInt32) -> Unit
 pub fn NativeWindow::ime_edit_seq(Self) -> UInt64
+pub fn NativeWindow::install_host_views(Self, AppContext, @signal.SceneDriver, session~ : UInt64, commands? : Array[String]) -> @signal.HostViews?
 pub fn NativeWindow::is_key(Self) -> Bool
 pub fn NativeWindow::metrics(Self) -> (Int32, Int32, Float)
 pub fn NativeWindow::metrics_gen(Self) -> UInt32
@@ -118,6 +120,7 @@ pub fn NativeWindow::test_set_next_submit_retry(Self, Bool) -> Bool
 pub fn NativeWindow::test_set_origin_px(Self, Int32, Int32, Float) -> Bool
 pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
 pub fn NativeWindow::toggle_maximize_window(Self) -> Bool
+pub fn NativeWindow::view_factory(Self, @signal.Scope, String) -> @signal.HostViewFactory
 pub fn NativeWindow::window_id(Self) -> UInt32
 pub fn NativeWindow::window_maximized(Self) -> Bool
 

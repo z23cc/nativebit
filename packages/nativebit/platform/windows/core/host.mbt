@@ -77,6 +77,7 @@ struct AppContext {
   mut resize_poll_buf : FixedArray[Byte]
   dispatch_buf : FixedArray[UInt64]
   mut cmd_str_buf : FixedArray[Byte]
+  mut view_focus : Map[UInt32, () -> Unit]?
   mut in_poll : Bool
   mut pending_poll_error : Bool
   /// By ticket, which belongs to the context like its format.
@@ -104,6 +105,7 @@ fn AppContext::from_handle(handle : Int64) -> AppContext raise HostError {
     dispatch_buf: FixedArray::make(128 * 3, 0UL),
     cmd_str_buf: FixedArray::make(4096, b'\x00'),
     in_poll: false,
+    view_focus: None,
     pending_poll_error: false,
     image_formats: Map([]),
   }
@@ -193,6 +195,7 @@ pub fn host_now_ns() -> UInt64 {
 ///|
 pub fn AppContext::destroy(self : AppContext) -> Unit {
   if self.handle != 0L {
+    self.view_focus = None
     nb_host_app_destroy(self.handle)
     self.handle = 0L
   }

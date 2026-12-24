@@ -18,8 +18,8 @@ struct Picture {
   NbCmdWire commands[4]{{NB_CMD_PUSH_CLIP, 128, 24, 272, 160, 0, 0, 0},
                         {NB_CMD_DRAW_QUAD_RANGE, 0, 1, 0, 0, 0, 0, 0},
                         {NB_CMD_POP_CLIP, 0, 0, 0, 0, 0, 0, 0},
-                        {NB_CMD_DRAW_QUAD_RANGE, 1, 3, 0, 0, 0, 0, 0}};
-  NbQuad quads[4]{};
+                        {NB_CMD_DRAW_QUAD_RANGE, 1, 4, 0, 0, 0, 0, 0}};
+  NbQuad quads[5]{};
 };
 
 NbQuad box(float x, float y, float w, float h, float r, uint32_t fill) {
@@ -33,7 +33,7 @@ NbQuad box(float x, float y, float w, float h, float r, uint32_t fill) {
   return q;
 }
 
-int submit(int64_t handle, float x, bool stage, uint32_t id = 1) {
+int submit(int64_t handle, float x, bool stage, uint32_t id = 1, bool caret = false) {
   auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
   Picture p;
   auto& h = p.header;
@@ -46,7 +46,7 @@ int submit(int64_t handle, float x, bool stage, uint32_t id = 1) {
   h.viewport_h_px = win->height_px;
   h.scale_factor = win->scale_factor;
   h.cmd_count = 4;
-  h.quad_count = 4;
+  h.quad_count = 5;
   h.cmd_offset = offsetof(Picture, commands);
   h.quad_offset = offsetof(Picture, quads);
   h.total_bytes = sizeof(p);
@@ -54,6 +54,7 @@ int submit(int64_t handle, float x, bool stage, uint32_t id = 1) {
   p.quads[1] = box(200, 84, 136, 66, 10, 0x66000000);
   p.quads[2] = box(218, 102, 99, 8, 4, 0xff653c19);
   p.quads[3] = box(218, 122, 68, 8, 4, 0xff885638);
+  p.quads[4] = box(440, 240, 1, 20, 0, caret ? 0xffffffff : 0);
   if (stage) {
     const float left = x < 128 ? 128 : x;
     const float values[]{
@@ -64,7 +65,7 @@ int submit(int64_t handle, float x, bool stage, uint32_t id = 1) {
   return nb_host_window_submit(handle, reinterpret_cast<const uint8_t*>(&p), sizeof(p));
 }
 
-void capture(HWND hwnd) {
+void capture(HWND hwnd, int right = 312) {
   POINT origin{};
   CHECK(ClientToScreen(hwnd, &origin));
   constexpr int w = 400, h = 192;
@@ -93,10 +94,12 @@ void capture(HWND hwnd) {
     CHECK(BitBlt(dc, 0, 0, w, h, screen, origin.x, origin.y, SRCCOPY | CAPTUREBLT));
     GdiFlush();
     auto pixel = [&](int x, int y) { return static_cast<unsigned*>(data)[y * w + x] & 0xffffffu; };
-    unsigned bg = pixel(20, 20), inside = pixel(160, 72), menu = pixel(232, 95), arc = pixel(309, 34);
+    unsigned bg = pixel(20, 20), inside = pixel(160, 72), menu = pixel(232, 95),
+             arc = pixel(right - 3, 34);
     auto grey = [](unsigned c) { return std::abs(int(c & 255u) - 203) <= 4; };
     if (bg == 0x263348 && inside == 0xffffff && grey(menu) && grey(menu >> 8) && grey(menu >> 16) &&
-        arc == bg && pixel(122, 72) == bg && pixel(310, 72) == inside && pixel(319, 72) == bg) {
+        arc == bg && pixel(122, 72) == bg && pixel(right - 2, 72) == inside &&
+        pixel(right + 7, 72) == bg) {
       std::printf("WARP bg=%06x hole=%06x menu=%06x corner=%06x\n", bg, inside, menu, arc);
       seen = true;
       break;
@@ -106,16 +109,16 @@ void capture(HWND hwnd) {
   if (!seen) {
     auto pixel = [&](int x, int y) { return static_cast<unsigned*>(data)[y * w + x] & 0xffffffu; };
     std::fprintf(stderr, "WARP bg=%06x hole=%06x menu=%06x arc=%06x left=%06x inside=%06x right=%06x\n",
-                 pixel(20, 20), pixel(160, 72), pixel(232, 95), pixel(309, 34), pixel(122, 72),
-                 pixel(310, 72), pixel(319, 72));
+                 pixel(20, 20), pixel(160, 72), pixel(232, 95), pixel(right - 3, 34), pixel(122, 72),
+                 pixel(right - 2, 72), pixel(right + 7, 72));
   }
   CHECK(seen);
   BITMAPFILEHEADER bmp{};
   bmp.bfType = 0x4d42;
   bmp.bfOffBits = sizeof(bmp) + sizeof(b);
   bmp.bfSize = bmp.bfOffBits + w * h * 4;
-  HANDLE file =
-      CreateFileW(L"_build/windows/views.bmp", GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+  HANDLE file = CreateFileW(right == 312 ? L"_build/windows/views.bmp" : L"_build/windows/retry.bmp",
+                            GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
   CHECK(file != INVALID_HANDLE_VALUE);
   DWORD n;
   CHECK(WriteFile(file, &bmp, sizeof(bmp), &n, nullptr));
@@ -127,15 +130,174 @@ void capture(HWND hwnd) {
   DeleteDC(dc);
   ReleaseDC(nullptr, screen);
 }
+HWND editField, button;
+WNDPROC original;
+int downs, doubles, wheels, leaves;
+LRESULT CALLBACK fieldProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_LBUTTONDOWN) ++downs;
+  if (msg == WM_LBUTTONDBLCLK) ++doubles;
+  if (msg == WM_MOUSELEAVE) ++leaves;
+  if (msg == WM_MOUSEWHEEL) {
+    ++wheels;
+    return DefWindowProcW(w, msg, wp, lp);
+  }
+  return CallWindowProcW(original, w, msg, wp, lp);
+}
+LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_CREATE) {
+    auto style = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
+    editField =
+        CreateWindowExW(0, L"EDIT", L"abcdef", style, 12, 6, 90, 22, w, nullptr, nullptr, nullptr);
+    button = CreateWindowExW(0, L"BUTTON", L"OK", style, 10, 35, 52, 22, w, nullptr, nullptr, nullptr);
+    original = reinterpret_cast<WNDPROC>(
+        SetWindowLongPtrW(editField, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(fieldProc)));
+  }
+  return DefWindowProcW(w, msg, wp, lp);
+}
+void input(int64_t handle) {
+  auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
+  HWND parent = win->hwnd;
+  WNDCLASSW wc{};
+  wc.lpfnWndProc = panelProc;
+  wc.hInstance = GetModuleHandleW(nullptr);
+  wc.lpszClassName = L"TestPanel";
+  CHECK(RegisterClassW(&wc));
+  const uint8_t name[] = "TestPanel";
+  CHECK(nb_views_create(handle, 2, 98, name, 9) > 0 && editField && button);
+  auto stage = [&](int inert) {
+    float values[]{128, 32,  240, 132, 128, 32, 240, 132, 1,  2,   128, 32,  240, 132,
+                   1,   128, 32,  240, 132, 24, 24,  24,  24, 200, 84,  136, 66,  0};
+    nb_views_begin(handle, 8, win->metrics_gen.load(), win->scale_factor);
+    CHECK(nb_views_place(handle, 2, 98, 1, inert, values, 28) == 2);
+    CHECK(submit(handle, 128, false, 8) == NB_SUBMIT_ACCEPTED);
+  };
+  stage(0);
+  auto mouse = [&](UINT msg, int x, int y) {
+    SendMessageW(parent, msg, msg == WM_LBUTTONDOWN ? MK_LBUTTON : 0, MAKELPARAM(x, y));
+  };
+  mouse(WM_LBUTTONDOWN, 156, 54);
+  CHECK(downs == 1 && GetFocus() == editField && GetCapture() == editField);
+  CHECK(nb_views_focused(handle) == 2);
+  float xy[2]{};
+  CHECK(nb_views_press(handle, xy) == 1 && xy[0] == 156 / win->scale_factor &&
+        !nb_views_press(handle, xy));
+  SendMessageW(editField, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(45, 8));
+  SendMessageW(editField, WM_LBUTTONUP, 0, MAKELPARAM(45, 8));
+  CHECK(GetCapture() == nullptr);
+  DWORD sel = static_cast<DWORD>(SendMessageW(editField, EM_GETSEL, 0, 0));
+  CHECK(HIWORD(sel) > LOWORD(sel));
+  mouse(WM_LBUTTONDOWN, 156, 54);
+  CHECK(doubles == 1);
+  SendMessageW(editField, WM_LBUTTONUP, 0, MAKELPARAM(2, 5));
+  mouse(WM_MOUSEMOVE, 156, 54);
+  mouse(WM_MOUSEMOVE, 220, 115);
+  CHECK(leaves > 0);
+  POINT p{156, 54};
+  ClientToScreen(parent, &p);
+  SendMessageW(parent, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), MAKELPARAM(p.x, p.y));
+  CHECK(wheels == 1);
+  mouse(WM_LBUTTONDOWN, 220, 115);
+  CHECK(GetCapture() == parent);
+  mouse(WM_MOUSEMOVE, 156, 54);
+  mouse(WM_LBUTTONUP, 156, 54);
+  CHECK(downs == 1 && GetFocus() == editField);
+  mouse(WM_LBUTTONDOWN, 160, 120);
+  CHECK(GetFocus() == button);
+  SendMessageW(button, WM_LBUTTONUP, 0, MAKELPARAM(6, 9));
+  nb_views_action(handle, 2, 4);
+  CHECK(GetFocus() == editField);
+  SendMessageW(editField, EM_SETSEL, 1, 3);
+  nb_views_action(handle, 2, 6);
+  CHECK(GetFocus() == parent);
+  nb_views_action(handle, 2, 7);
+  CHECK(GetFocus() == editField && SendMessageW(editField, EM_GETSEL, 0, 0) == MAKELONG(1, 3));
+  BYTE saved[256]{}, state[256]{};
+  CHECK(GetKeyboardState(saved));
+  state[VK_CONTROL] = 0x80;
+  CHECK(SetKeyboardState(state));
+  MSG key{editField, WM_KEYDOWN, 'A', 0, 0, {0, 0}};
+  CHECK(win->views->translate(key));
+  CHECK(SendMessageW(editField, EM_GETSEL, 0, 0) == MAKELONG(0, 6));
+  nb_views_reserve(handle, reinterpret_cast<const uint8_t*>("p"), 1);
+  key.wParam = 'P';
+  CHECK(!win->views->translate(key) && key.hwnd == parent);
+  key.hwnd = editField;
+  key.wParam = 'C';
+  CHECK(!win->views->translate(key) && key.hwnd == editField);
+  state[VK_CONTROL] = 0;
+  CHECK(SetKeyboardState(state));
+  key.wParam = VK_ESCAPE;
+  CHECK(!win->views->translate(key) && key.hwnd == parent);
+  MSG tab{editField, WM_KEYDOWN, VK_TAB, 0, 0, {0, 0}};
+  CHECK(win->views->translate(tab) && GetFocus() == button);
+  tab.hwnd = button;
+  CHECK(!win->views->translate(tab) && tab.hwnd == parent);
+  nb_views_action(handle, 2, 5);
+  CHECK(GetFocus() == button);
+  state[VK_SHIFT] = 0x80;
+  CHECK(SetKeyboardState(state));
+  tab.hwnd = button;
+  CHECK(win->views->translate(tab) && GetFocus() == editField);
+  tab.hwnd = editField;
+  CHECK(!win->views->translate(tab) && tab.hwnd == parent);
+  CHECK(SetKeyboardState(saved));
+  stage(1);
+  CHECK(GetFocus() == parent);
+  mouse(WM_LBUTTONDOWN, 156, 54);
+  mouse(WM_LBUTTONUP, 156, 54);
+  CHECK(downs == 1 && GetFocus() == parent);
+  nb_views_action(handle, 2, 1);
+  nb_views_action(handle, 2, 0);
+  CHECK(!IsWindow(editField));
+}
+double cpu_ms() {
+  FILETIME start, endTime, kernel, user;
+  CHECK(GetProcessTimes(GetCurrentProcess(), &start, &endTime, &kernel, &user));
+  auto n = [](FILETIME t) { return (uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+  return double(n(kernel) + n(user)) / 10000;
+}
+
+void measure(int64_t handle) {
+  auto* w = reinterpret_cast<NbWinWindowContext*>(handle);
+  RECT r{};
+  GetWindowRect(w->hwnd, &r);
+  CHECK(SetWindowPos(w->hwnd, HWND_TOPMOST, 10, 10, 1440 + r.right - r.left - w->width_px,
+                     900 + r.bottom - r.top - w->height_px, SWP_NOSENDCHANGING));
+  nb_host_window_show(handle);
+  CHECK(w->width_px == 1440 && w->height_px == 900);
+  bool views = w->views != nullptr;
+  LARGE_INTEGER hz{}, before{}, after{};
+  QueryPerformanceFrequency(&hz);
+  constexpr unsigned samples = 32;
+  for (int scroll : {0, 1}) {
+    auto frame = [&](unsigned i) {
+      CHECK(submit(handle, 72.0f + float(scroll * int(i % 2) * 8), views, i + 20, !scroll && i % 2) ==
+            NB_SUBMIT_ACCEPTED);
+    };
+    for (unsigned i = 0; i < 4; ++i) frame(i);
+    double cpu = cpu_ms();
+    QueryPerformanceCounter(&before);
+    for (unsigned i = 0; i < samples; ++i) frame(i + 4);
+    QueryPerformanceCounter(&after);
+    std::printf("WARP 1440x900 %s %s frames=%u wall=%.3fms process_cpu=%.3fms per frame\n",
+                views ? "views" : "opaque", scroll ? "scroll8" : "blink", samples,
+                1000.0 * double(after.QuadPart - before.QuadPart) / double(hz.QuadPart) / samples,
+                (cpu_ms() - cpu) / samples);
+  }
+}
 }  // namespace
 
 int main() {
+  wchar_t runner[64]{};
+  bool hosted = GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT", runner, 64) &&
+                wcscmp(runner, L"github-hosted") == 0;
   auto app = nb_host_app_create_warp();
   CHECK(app);
   auto handle = nb_host_window_create(app, nullptr, 0, 440, 240);
   auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
   CHECK(win && !win->views);
   CHECK(submit(handle, 132, false) == NB_SUBMIT_ACCEPTED && !win->views);
+  if (hosted) measure(handle);
   nb_host_window_destroy(handle);
   handle = nb_host_window_create(app, nullptr, 0, 440, 240);
   win = reinterpret_cast<NbWinWindowContext*>(handle);
@@ -160,12 +322,20 @@ int main() {
   check(132);
   CHECK(submit(handle, 72, false, 2) == NB_SUBMIT_ACCEPTED);
   check(72);
-  wchar_t runner[64]{};
-  if (GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT", runner, 64) &&
-      wcscmp(runner, L"github-hosted") == 0) {
+  if (hosted) {
+    SetEnvironmentVariableW(L"NB_WIN_PRESENT_STATS", L"1");
     SetWindowPos(win->hwnd, HWND_TOPMOST, 30, 30, 0, 0, SWP_NOSIZE);
     nb_host_window_show(handle);
     capture(win->hwnd);
+    win->views->fail_before_commit = true;
+    CHECK(submit(handle, 132, true, 7) == NB_SUBMIT_RETRY);
+    check(72);
+    capture(win->hwnd);
+    CHECK(submit(handle, 132, false, 7) == NB_SUBMIT_ACCEPTED);
+    check(132);
+    capture(win->hwnd, 372);
+    SetEnvironmentVariableW(L"NB_WIN_PRESENT_STATS", nullptr);
+    input(handle);
   }
   CHECK(SetWindowPos(win->hwnd, nullptr, 0, 0, 560, 350, SWP_NOMOVE | SWP_NOZORDER));
   CHECK(submit(handle, 80, true, 4) == NB_SUBMIT_ACCEPTED);
@@ -175,6 +345,7 @@ int main() {
   CHECK(nb_host_app_recover_device(app));
   CHECK(submit(handle, 90, true, 6) == NB_SUBMIT_ACCEPTED);
   check(90);
+  if (hosted) measure(handle);
   nb_host_window_destroy(handle);
   nb_host_app_destroy(app);
   std::puts("WIN_VIEWS_TEST_PASS");

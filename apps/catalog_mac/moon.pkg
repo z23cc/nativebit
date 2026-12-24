@@ -5,6 +5,10 @@ import {
   "z23cc/nativebit/platform/macos" @mac,
 }
 
+import {
+  "moonbitlang/core/encoding/utf8",
+} for "wbtest"
+
 supported_targets = "-all+native"
 
 pkgtype(kind: "executable")

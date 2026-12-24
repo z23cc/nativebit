@@ -1,7 +1,7 @@
 import {
   AX_ROLE_GRID, AX_ROLE_TABLE, AX_ROLE_TABLE_ROW, AX_ROLE_CELL,
   AX_ROLE_MENU_CHECK, AX_ROLE_MENU_RADIO, AX_ROLE_SPIN_BUTTON, AX_NODE_MIXED, AX_NODE_SECURE,
-  AX_VERSION, decodeAx, modifiers, unpackU16Bytes } from "./nb_wire.mjs";
+  AX_NODE_NAMED, AX_VERSION, decodeAx, modifiers, unpackU16Bytes } from "./nb_wire.mjs";
 
 const roles = [null, "group", "button", "textbox", "textbox", null,
   "listbox", "option", "menu", "menuitem", "dialog",
@@ -18,7 +18,7 @@ const roleName = n => n.role === AX_ROLE_CELL && n.grid ? "gridcell" : roles[n.r
 const identity = (lo, hi) => (hi >>> 0) + ":" + (lo >>> 0);
 const flagState = (flags, bit) => String(Boolean(flags & bit));
 // Every attribute the mirror derives from role, state flags and relations.
-const ariaNames = ["aria-placeholder","aria-current","aria-posinset","aria-setsize","aria-sort","aria-rowcount","aria-colcount",
+const ariaNames = ["aria-keyshortcuts","aria-placeholder","aria-current","aria-posinset","aria-setsize","aria-sort","aria-rowcount","aria-colcount",
   "aria-rowindex","aria-colindex","aria-rowspan","aria-colspan","aria-checked", "aria-selected", "aria-expanded", "aria-modal",
   "aria-controls", "aria-labelledby", "aria-activedescendant", "aria-describedby",
   "aria-invalid", "aria-errormessage", "aria-pressed", "aria-level",
@@ -79,6 +79,7 @@ function treeFromRecords(revision, records) {
 function stateAttributes(n, value) {
   const {role, flags, rowIndex, rowCount} = n;
   const aria = {};
+  if (n.shortcut) aria["aria-keyshortcuts"] = n.shortcut;
   if (n.placeholder) aria["aria-placeholder"] = n.placeholder;
   if (n.current) aria["aria-current"] = n.current;
   if (n.pos) {
@@ -291,7 +292,8 @@ export function createMirror(container, input) {
       }
       const el = old?.el ?? input.element?.(n,text) ?? (text ? input.createField(text === "secret") : document.createElement("div"));
       if (!old && !isArea(el)) el.appendChild(document.createTextNode(""));
-      const parent = parents[n.parent];
+      // A button can flatten its descendants in the browser's accessibility tree.
+      const parent = parents[n.flags & AX_NODE_NAMED ? parents[n.parent]?.parent : n.parent];
       const root = parent?.el ?? container;
       const previous = previousSibling.get(root);
       const following = previous ? previous.nextElementSibling : root.firstElementChild;

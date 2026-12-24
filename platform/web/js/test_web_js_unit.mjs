@@ -3433,6 +3433,28 @@ await testWebHostFocusMovedInsideWasm();
 await testWebHostSignalInput();
 async function testAccessibilityStates() {
   const ints = (...values) => new Uint8Array(new Int32Array(values).buffer);
+  await withWebHostFixture(({mirror}) => {
+    const sent = [];
+    const bridge = createMirror(mirror, {...mirrorInput(assert.fail), push:(...args)=>sent.push(args)});
+    bridge.negotiate(7);
+    const owner = {role:2,flags:0x100005,label:"Print",extra:ints(10,9)};
+    const pin = {role:2,parent:0,lo:71,flags:0x200005,label:"Pin"};
+    const key = {role:5,flags:1,label:"Control+P"};
+    const nodes = [owner,key,pin];
+    assert.throws(()=>decodeAx(axSnapshot({nodes:[{...owner,extra:ints(2,99)}]})),RangeError);
+    publishAx(bridge,axSnapshot({nodes}));
+    const row=mirror.children[0], action=mirror.children[2];
+    assert.equal(row.getAttribute("aria-keyshortcuts"),"Control+P");
+    assert.equal(row.getAttribute("aria-label"),"Print");
+    assert.equal(action.tabIndex,-1);
+    assert.equal(action.getAttribute("aria-label"),"Pin");
+    clickAx(mirror,action);
+    publishAx(bridge,axSnapshot({revision:2,nodes:[{role:2,flags:5,label:"Print"}]}));
+    assert.equal(row.getAttribute("aria-keyshortcuts"),null);
+    clickAx(mirror,action);
+    assert.deepEqual(sent,[["nb_wb_push_ax_action",1,1,71,0,""]]);
+    bridge.dispose();
+  });
   for (const role of [3,4]) await withWebHostFixture(({mirror,document}) => {
     const bridge = createMirror(mirror,{...mirrorInput(assert.fail),createField:()=>document.createElement("div")});
     bridge.negotiate(7);

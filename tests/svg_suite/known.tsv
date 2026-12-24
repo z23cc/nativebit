@@ -2,6 +2,13 @@
 # difference that nothing announces, `missing` with exactly what the renderer reports, `error`.
 filters/feFlood/complex-transform.svg	pixels	a filter region that ends inside of a pixel is rounded to another pixel
 filters/feOffset/complex-transform.svg	pixels	a filter region that ends inside of a pixel is rounded to another pixel
+filters/filter/in=BackgroundAlpha.svg	missing	in: BackgroundAlpha
+filters/filter/in=BackgroundImage.svg	missing	in: BackgroundImage
+filters/filter/in=FillPaint-with-gradient.svg	missing	in: FillPaint
+filters/filter/in=FillPaint-with-pattern.svg	missing	in: FillPaint
+filters/filter/in=FillPaint-with-target-on-g.svg	missing	in: FillPaint
+filters/filter/in=FillPaint.svg	missing	in: FillPaint
+filters/filter/in=StrokePaint.svg	missing	in: StrokePaint
 filters/filter/on-a-thin-rect.svg	pixels	a filter region that ends inside of a pixel is rounded to another pixel
 filters/filter/on-group-with-child-outside-of-canvas.svg	missing	feImage
 filters/filter/with-transform-outside-of-canvas.svg	missing	feImage

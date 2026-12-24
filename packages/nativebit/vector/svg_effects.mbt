@@ -40,7 +40,7 @@ fn SvgJob::reference(
   chain : Chain,
 ) -> Node? {
   guard n.attrs.get(key) is Some(s) &&
-    url(s) is Some((id, _)) &&
+    url(s) is Some((id, "")) &&
     j.svg.ids.get(id) is Some(target) &&
     !chain.has(target) else {
     return None
@@ -186,7 +186,7 @@ fn SvgJob::painted(
     j.run(steps)
   }
   if !filters.is_empty() {
-    j.filtered(v, space, filters, content, finish)
+    j.filtered(n, v, space, filters, content, finish)
     return
   }
   guard j.painted_box(n, v) is Some(box) && j.layer(v, box) is Some(inner) else {

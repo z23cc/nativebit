@@ -21,6 +21,8 @@ priv struct Node {
   mut path : Path?
   mut bounds : VectorRect?
   mut picture : Picture?
+  /// A filter that is left out, because something in it is not supported.
+  mut faulty : Bool
 }
 
 ///|
@@ -46,6 +48,7 @@ fn Node::new(
     path: None,
     bounds: None,
     picture: None,
+    faulty: false,
   }
 }
 
@@ -357,7 +360,7 @@ fn Builder::build(
     }
   }
   for key in ["clip-path", "mask"] {
-    if a.get(key) is Some(v) && v != "none" && url(v) is None {
+    if a.get(key) is Some(v) && v != "none" && !(url(v) is Some((_, ""))) {
       report(b.unsupported, "\{key}: \{v}")
     }
   }
@@ -397,6 +400,13 @@ fn Builder::build(
   }
   for child in n.children {
     b.build(child, view, n.font, outer)
+  }
+  if n.tag == "filter" {
+    let found = filter_faults(n)
+    n.faulty = !found.is_empty()
+    for name in found {
+      report(b.unsupported, name)
+    }
   }
   if n.tag == "switch" {
     let first = n.children.iter().find_first(k => allowed(k.attrs))

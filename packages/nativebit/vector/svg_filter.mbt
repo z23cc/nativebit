@@ -1,6 +1,6 @@
 ///|
-/// Filters work on pixels: everything here is in pixels of the canvas that the filter runs on,
-/// with premultiplied colors in 8 bits.
+/// Filters work on pixels: everything here is in pixels of the space that the filter runs in, with
+/// premultiplied colors in 8 bits.
 priv struct SvgFilter {
   region : Box
   steps : Array[Primitive]
@@ -12,7 +12,7 @@ priv struct SvgFilter {
 ///|
 priv struct Primitive {
   kind : Kind
-  /// The part of the picture that keeps its result.
+  /// The part of the picture that keeps its result, inside of the region.
   area : Box
   /// Whether it computes with linear light.
   linear : Bool
@@ -37,8 +37,10 @@ priv enum Kind {
   Blend(Input, Input, Blend)
   Composite(Input, Input, Operator)
   Merge(Array[Input])
-  Shadow(Input, Double, Double, Int32, Int32, Pixel)
-  Spread(Input, Double, Double, Bool)
+  /// One color with the alpha of the image.
+  Tint(Input, Pixel)
+  /// The largest or smallest values within these many pixels.
+  Spread(Input, Int32, Int32, Bool)
 }
 
 ///|
@@ -51,7 +53,7 @@ fn Kind::inputs(k : Kind) -> Array[Input] {
     | Offset(a, _, _)
     | Matrix(a, _)
     | Transfer(a, _)
-    | Shadow(a, _, _, _, _, _)
+    | Tint(a, _)
     | Spread(a, _, _, _) => [a]
   }
 }
@@ -81,11 +83,26 @@ fn Box::of(m : Affine, r : VectorRect) -> Box {
   let d = m.map_box(r)
   let small = 1.0e-3
   {
-    x: (d.x + small).floor().to_int(),
-    y: (d.y + small).floor().to_int(),
-    r: (d.x + d.w - small).ceil().to_int(),
-    b: (d.y + d.h - small).ceil().to_int(),
+    x: safe((d.x + small).floor()).to_int(),
+    y: safe((d.y + small).floor()).to_int(),
+    r: safe((d.x + d.w - small).ceil()).to_int(),
+    b: safe((d.y + d.h - small).ceil()).to_int(),
   }
+}
+
+///|
+/// No sum of two coordinates is too large for an `Int32`.
+const Far : Int32 = 1000000000
+
+///|
+let everywhere : Box = { x: -Far, y: -Far, r: Far, b: Far, }
+
+///|
+let nowhere : Box = { x: 0, y: 0, r: 0, b: 0, }
+
+///|
+fn Box::is_empty(a : Box) -> Bool {
+  a.x >= a.r || a.y >= a.b
 }
 
 ///|
@@ -95,7 +112,34 @@ fn Box::cut(a : Box, b : Box) -> Box {
 
 ///|
 fn Box::moved(a : Box, x : Int32, y : Int32) -> Box {
-  { x: a.x + x, y: a.y + y, r: a.r + x, b: a.b + y, }
+  let far = (v : Int32) => v.clamp(min=-Far, max=Far)
+  { x: far(a.x + x), y: far(a.y + y), r: far(a.r + x), b: far(a.b + y), }
+}
+
+///|
+fn Box::grown(a : Box, x : Int32, y : Int32) -> Box {
+  if a.is_empty() {
+    return a
+  }
+  let far = (v : Int32) => v.clamp(min=-Far, max=Far)
+  { x: far(a.x - x), y: far(a.y - y), r: far(a.r + x), b: far(a.b + y), }
+}
+
+///|
+/// The smallest box around both.
+fn Box::with_box(a : Box, b : Box) -> Box {
+  if a.is_empty() {
+    b
+  } else if b.is_empty() {
+    a
+  } else {
+    { x: a.x.min(b.x), y: a.y.min(b.y), r: a.r.max(b.r), b: a.b.max(b.b), }
+  }
+}
+
+///|
+fn Box::same(a : Box, b : Box) -> Bool {
+  a.x == b.x && a.y == b.y && a.r == b.r && a.b == b.b
 }
 
 ///|
@@ -110,8 +154,7 @@ fn SvgJob::filters(j : SvgJob, n : Node, m : Affine) -> Array[SvgFilter]? {
       // Without one of them there is no filter at all.
       return Some([])
     }
-    if j.svg.filled(target) is Some(source) &&
-      source.children.any(k => is_left_out(k.tag)) {
+    if j.svg.filled(target) is Some({ faulty: true, .. }) {
       return Some([])
     }
     match j.filter(target, m, j => j.object_box(n)) {
@@ -141,16 +184,34 @@ fn filter_ids(value : String) -> Array[String]? {
 }
 
 ///|
-/// The primitives that a filter with one of them can not be drawn without.
-fn is_left_out(tag : String) -> Bool {
-  tag
-  is ("feConvolveMatrix"
-  | "feDiffuseLighting"
-  | "feDisplacementMap"
-  | "feImage"
-  | "feSpecularLighting"
-  | "feTile"
-  | "feTurbulence")
+/// What a filter asks for that is not here. One such thing leaves out the filter as a whole: a
+/// part of it would look like a mistake.
+fn filter_faults(n : Node) -> Array[String] {
+  let found : Array[String] = []
+  let inputs = (n : Node) => {
+    for key in ["in", "in2"] {
+      let name = attr(n.attrs, key)
+      if name
+        is ("BackgroundImage" | "BackgroundAlpha" | "FillPaint" | "StrokePaint") {
+        found.push("in: \{name}")
+      }
+    }
+  }
+  for child in n.children {
+    if !child.tag.has_prefix("fe") {
+      continue
+    }
+    if !is_known(child.tag) {
+      found.push(child.tag)
+    }
+    inputs(child)
+    child.children.each(inputs)
+    if child.tag == "feGaussianBlur" &&
+      !(attr(child.attrs, "edgeMode") is ("" | "none")) {
+      found.push("edgeMode: \{attr(child.attrs, "edgeMode")}")
+    }
+  }
+  found
 }
 
 ///|
@@ -181,6 +242,7 @@ fn SvgJob::filter(
     return None
   }
   let region = if user { region } else { box.map_box(region) }
+  let limits = Box::of(m, region)
   guard svg.filled(n) is Some(source) else { return None }
   let kx = m.a * (if relative { box.a } else { 1 })
   let ky = m.d * (if relative { box.d } else { 1 })
@@ -204,7 +266,6 @@ fn SvgJob::filter(
       let name = attr(n.attrs, key)
       let from = match name {
         "SourceGraphic" | "SourceAlpha" => 0
-        "BackgroundImage" | "BackgroundAlpha" | "FillPaint" | "StrokePaint" => 0
         _ => {
           let mut k = steps.length()
           while k > 0 && names[k - 1] != name {
@@ -239,7 +300,26 @@ fn SvgJob::filter(
       w: part("width").unwrap_or(whole.w).max(0),
       h: part("height").unwrap_or(whole.h).max(0),
     }
-    steps.push({ kind, area: Box::of(m, area), linear: style.linear_filters, })
+    let linear = style.linear_filters
+    let push = (kind, area : Box) => steps.push({ kind, area, linear, })
+    if child.tag == "feDropShadow" && kind is Tint(input, _) {
+      // The steps that it stands for. Only the last one has a name and an area.
+      let before = () => { image: steps.length(), alpha: false, }
+      push(kind, everywhere)
+      let (x, y) = child.deviation(2, kx, ky)
+      if x > 0 || y > 0 {
+        push(Blur(before(), x, y), everywhere)
+      }
+      let (dx, dy) = child.shift(2, kx, ky)
+      push(Offset(before(), dx, dy), everywhere)
+      push(Merge([before(), input]), Box::of(m, area).cut(limits))
+      while names.length() < steps.length() - 1 {
+        names.push("")
+        areas.push(area)
+      }
+    } else {
+      push(kind, Box::of(m, area).cut(limits))
+    }
     names.push(attr(child.attrs, "result"))
     areas.push(area)
   }
@@ -255,7 +335,7 @@ fn SvgJob::filter(
       }
     }
   }
-  Some({ region: Box::of(m, region), steps, uses, })
+  Some({ region: limits, steps, uses, })
 }
 
 ///|
@@ -268,7 +348,48 @@ fn Node::number(n : Node, key : String, fallback : Double) -> Double {
 }
 
 ///|
-/// A primitive with its lengths in pixels.
+/// One number for both axes, or two. Any other count gives none.
+fn Node::two(n : Node, key : String) -> (Double, Double)? {
+  match numbers(attr(n.attrs, key)) {
+    [x] => Some((x, x))
+    [x, y] => Some((x, y))
+    _ => None
+  }
+}
+
+///|
+/// The deviations of a blur in pixels.
+fn Node::deviation(
+  n : Node,
+  fallback : Double,
+  kx : Double,
+  ky : Double,
+) -> (Double, Double) {
+  let (x, y) = if n.attrs.contains("stdDeviation") {
+    n.two("stdDeviation").unwrap_or((0.0, 0.0))
+  } else {
+    (fallback, fallback)
+  }
+  let small = (v : Double) => if v < 0.05 { 0.0 } else { safe(v) }
+  (small(x * kx), small(y * ky))
+}
+
+///|
+fn Node::shift(
+  n : Node,
+  fallback : Double,
+  kx : Double,
+  ky : Double,
+) -> (Int32, Int32) {
+  (
+    safe(n.number("dx", fallback) * kx).round().to_int(),
+    safe(n.number("dy", fallback) * ky).round().to_int(),
+  )
+}
+
+///|
+/// A primitive with its lengths in pixels. One that changes nothing is an `Offset` by nothing,
+/// which passes the image on without another round of rounding.
 fn primitive(
   n : Node,
   style : Style,
@@ -277,6 +398,7 @@ fn primitive(
   input : (Node, String) -> Input,
 ) -> Kind? {
   let a = n.attrs
+  let same = () => Offset(input(n, "in"), 0, 0)
   let flood = () => {
     let c = match ink(attr(a, "flood-color", fallback="black")) {
       Some(Color(c)) => c
@@ -285,60 +407,42 @@ fn primitive(
     }
     pixel(c.with_opacity(Float::from_double(unit_of(a, "flood-opacity"))))
   }
-  // One number for both axes, or two. Any other count gives none.
-  let pair = (key : String) => {
-    match numbers(attr(a, key)) {
-      [x] => Some((x, x))
-      [x, y] => Some((x, y))
-      _ => None
-    }
-  }
-  let sigma = (fallback : Double) => {
-    let (x, y) = if a.contains("stdDeviation") {
-      pair("stdDeviation").unwrap_or((0.0, 0.0))
-    } else {
-      (fallback, fallback)
-    }
-    let small = (v : Double) => if v < 0.05 { 0.0 } else { safe(v) }
-    (small(x * kx), small(y * ky))
-  }
-  let shift = (fallback : Double) => {
-    (
-      safe(n.number("dx", fallback) * kx).round().to_int(),
-      safe(n.number("dy", fallback) * ky).round().to_int(),
-    )
-  }
   match n.tag {
     "feGaussianBlur" => {
-      let (x, y) = sigma(0)
-      Some(Blur(input(n, "in"), x, y))
+      let (x, y) = n.deviation(0, kx, ky)
+      Some(if x > 0 || y > 0 { Blur(input(n, "in"), x, y) } else { same() })
     }
     "feOffset" => {
-      let (x, y) = shift(0)
+      let (x, y) = n.shift(0, kx, ky)
       Some(Offset(input(n, "in"), x, y))
     }
     "feFlood" => Some(Flood(flood()))
-    "feDropShadow" => {
-      let (x, y) = sigma(2)
-      let (dx, dy) = shift(2)
-      Some(Shadow(input(n, "in"), x, y, dx, dy, flood()))
+    "feDropShadow" => Some(Tint(input(n, "in"), flood()))
+    "feColorMatrix" => {
+      let m = color_matrix(a)
+      let mut changes = false
+      for i, v in m {
+        let one = if i % 6 == 0 { 1.0 } else { 0.0 }
+        changes = changes || (v - one).abs() > 1.0e-9
+      }
+      Some(if changes { Matrix(input(n, "in"), m) } else { same() })
     }
-    "feColorMatrix" => Some(Matrix(input(n, "in"), color_matrix(a)))
-    "feComponentTransfer" =>
-      Some(
-        Transfer(
-          input(n, "in"),
-          ["feFuncR", "feFuncG", "feFuncB", "feFuncA"].map(tag => {
-            let mut table = FixedArray::makei(256, i => i.to_byte())
-            for child in n.children {
-              if child.tag == tag && child.transfer() is Some(t) {
-                table = t
-              }
-            }
-            table
-          }),
-        ),
-      )
+    "feComponentTransfer" => {
+      let mut changes = false
+      let tables = ["feFuncR", "feFuncG", "feFuncB", "feFuncA"].map(tag => {
+        let mut table = FixedArray::makei(256, i => i.to_byte())
+        for child in n.children {
+          if child.tag == tag && child.transfer() is Some(t) {
+            table = t
+          }
+        }
+        for i, v in table {
+          changes = changes || v.to_int() != i
+        }
+        table
+      })
+      Some(if changes { Transfer(input(n, "in"), tables) } else { same() })
+    }
     "feBlend" => {
       let mode = match blend_mode(attr(a, "mode")) {
         // Only the property has it.
@@ -360,33 +464,28 @@ fn primitive(
       }
       Some(Composite(input(n, "in"), input(n, "in2"), op))
     }
-    "feMerge" =>
+    "feMerge" => {
+      let nodes = n.children.filter(k => k.tag == "feMergeNode")
       Some(
-        Merge(
-          n.children
-          .filter(k => k.tag == "feMergeNode")
-          .map(k => input(k, "in")),
-        ),
+        match nodes {
+          [only] => Offset(input(only, "in"), 0, 0)
+          _ => Merge(nodes.map(k => input(k, "in")))
+        },
       )
+    }
     "feMorphology" => {
-      let (x, y) = pair("radius").unwrap_or((0.0, 0.0))
+      let (x, y) = n.two("radius").unwrap_or((0.0, 0.0))
+      let (w, h) = (
+        safe(x * kx).round().to_int(),
+        safe(y * ky).round().to_int(),
+      )
       // Without a radius on both axes it changes nothing.
-      let on = x > 0 && y > 0
       Some(
-        Spread(
-          input(n, "in"),
-          if on {
-            safe(x * kx)
-          } else {
-            0
-          },
-          if on {
-            safe(y * ky)
-          } else {
-            0
-          },
-          attr(a, "operator") == "dilate",
-        ),
+        if x > 0 && y > 0 && (w > 0 || h > 0) {
+          Spread(input(n, "in"), w, h, attr(a, "operator") == "dilate")
+        } else {
+          same()
+        },
       )
     }
     _ => None
@@ -471,25 +570,89 @@ fn Node::transfer(n : Node) -> FixedArray[Byte]? {
 }
 
 ///|
-/// How far a pixel can get, so that what lies outside of the canvas is still drawn when it
-/// matters, and how far a blur looks over the edge of the region.
-fn SvgFilter::reach(f : SvgFilter) -> (Int32, Int32) {
-  let mut sum = 0.0
-  let mut edge = 0.0
-  for step in f.steps {
-    let (blur, way) = match step.kind {
-      Blur(_, x, y) => (x.max(y), 0.0)
-      Offset(_, x, y) => (0, x.abs().max(y.abs()).to_double())
-      Shadow(_, sx, sy, x, y, _) =>
-        (sx.max(sy), x.abs().max(y.abs()).to_double())
-      Spread(_, x, y, _) => (0, x.max(y) + 1)
-      _ => (0, 0)
-    }
-    let blur = if blur > 0 { 4.0 * blur + 2 } else { 0.0 }
-    sum += blur + way
-    edge = edge.max(blur)
+/// How far a blur looks. One wider than the canvas is close to flat: more would not show.
+fn blur_reach(sigma : Double, most : Int32) -> Int32 {
+  if sigma > 0 {
+    (4.0 * sigma + 2).min(most.to_double()).to_int()
+  } else {
+    0
   }
-  (sum.min(1.0e6).to_int(), edge.min(1.0e6).to_int())
+}
+
+///|
+/// A filter with the boxes of its images, worked out before a pixel is drawn.
+priv struct Plan {
+  filter : SvgFilter
+  /// Outside of these there is nothing.
+  contents : Array[Box]
+  /// What the rest of the filter reads of each image, by the real reach of every step.
+  needs : Array[Box]
+  /// The box that each step works in, which holds what it needs and what it makes.
+  rooms : Array[Box]
+}
+
+///|
+/// `source` holds everything that the element paints.
+fn Plan::new(filter : SvgFilter, source : Box, most : Int32) -> Plan {
+  let contents = [source.cut(filter.region)]
+  for step in filter.steps {
+    let inputs = step.kind
+      .inputs()
+      .fold(init=nowhere, (b, input) => b.with_box(contents[input.image]))
+    let made = match step.kind {
+      Blur(_, x, y) => inputs.grown(blur_reach(x, most), blur_reach(y, most))
+      Offset(_, x, y) => inputs.moved(x, y)
+      Spread(_, x, y, true) => inputs.grown(x, y)
+      // These can make something of nothing.
+      Flood(_)
+      | Matrix(_, _)
+      | Transfer(_, _)
+      | Composite(_, _, Arithmetic(_, _, _, _)) => everywhere
+      _ => inputs
+    }
+    contents.push(made.cut(step.area))
+  }
+  let needs = contents.map(_ => nowhere)
+  { filter, contents, needs, rooms: filter.steps.map(_ => nowhere), }
+}
+
+///|
+/// Go backwards from what is seen of the result to what is needed of the source.
+fn Plan::need(p : Plan, seen : Box, most : Int32) -> Box {
+  let { filter: { steps, uses, .. }, contents, needs, rooms, } = p
+  needs[steps.length()] = seen.cut(contents[steps.length()])
+  for i = steps.length() - 1; i >= 0; i = i - 1 {
+    if uses[i + 1] == 0 {
+      continue
+    }
+    let out = needs[i + 1]
+    let read = (input : Input, box : Box) => {
+      let box = box.cut(contents[input.image])
+      needs[input.image] = needs[input.image].with_box(box)
+      box
+    }
+    let kind = steps[i].kind
+    rooms[i] = match kind {
+      Blur(input, x, y) => {
+        // The boxes of a blur follow each other: what one puts over the edge the next one needs.
+        let (x, y) = (blur_reach(x, most), blur_reach(y, most))
+        ignore(read(input, out.grown(x, y)))
+        out.grown(x, y).cut(contents[input.image].grown(x, y))
+      }
+      Offset(input, x, y) => {
+        ignore(read(input, out.moved(-x, -y)))
+        out.moved(-x, -y)
+      }
+      Spread(input, x, y, _) => out.with_box(read(input, out.grown(x, y)))
+      _ => {
+        for input in kind.inputs() {
+          ignore(read(input, out))
+        }
+        out
+      }
+    }
+  }
+  needs[0]
 }
 
 ///|
@@ -506,10 +669,11 @@ fn filter_space(m : Affine) -> Affine {
 }
 
 ///|
-/// Draw with `content` and put the result through `filters`. `done` gets the view with it, or is
-/// not called when nothing can be seen.
+/// Draw `n` with `content` and put the result through `filters`. `done` gets the view with it, or
+/// is not called when nothing can be seen.
 fn SvgJob::filtered(
   j : SvgJob,
+  n : Node,
   v : View,
   space : Affine,
   filters : Array[SvgFilter],
@@ -529,66 +693,81 @@ fn SvgJob::filtered(
   if top >= bottom {
     return
   }
-  let seen = Box::of(back, {
+  let most = b.width_px.max(b.height_px)
+  let plans : Array[Plan] = []
+  let mut painted = match j.painted_box(n, { ..v, matrix: space, }) {
+    Some(r) => Box::of(Affine::identity(), r)
+    None => nowhere
+  }
+  for f in filters {
+    let plan = Plan::new(f, painted, most)
+    painted = plan.contents[f.steps.length()]
+    plans.push(plan)
+  }
+  let mut seen = Box::of(back, {
     x: 0,
     y: top.to_double(),
     w: b.width_px.to_double(),
     h: (bottom - top).to_double(),
   })
-  // A blur wider than the canvas is close to flat: more around it would not show.
-  let most = b.width_px.max(b.height_px)
-  let far = filters.fold(init=0, (n, f) => n + f.reach().0).min(most)
-  let mut box : Box = {
-    x: seen.x - far,
-    y: seen.y - far,
-    r: seen.r + far,
-    b: seen.b + far,
+  for i = plans.length() - 1; i >= 0; i = i - 1 {
+    j.spend(64 * filters[i].steps.length())
+    seen = plans[i].need(seen, most)
   }
-  if filters is [only] {
-    // The boxes of a blur follow each other: what one puts over the edge the next one needs.
-    let edge = only.reach().1.min(most)
-    box = box.cut({
-      x: only.region.x - edge,
-      y: only.region.y - edge,
-      r: only.region.r + edge,
-      b: only.region.b + edge,
-    })
-  }
-  if box.x >= box.r || box.y >= box.b {
+  let last = plans[plans.length() - 1]
+  if last.needs[last.needs.length() - 1].is_empty() {
     return
   }
-  let (w, h) = (box.r - box.x, box.b - box.y)
-  let slide = Affine::translate(-box.x.to_double(), -box.y.to_double())
-  let inner = {
-    ..v,
-    canvas: j.surface(v.canvas, w, h),
-    base: slide.multiply(back).multiply(v.base),
-    matrix: slide.multiply(space),
-    clip: None,
+  let above = back.multiply(v.base)
+  // The view of an image with the corner `x`, `y`.
+  let view = (canvas : Canvas, x : Int32, y : Int32) => {
+    let slide = Affine::translate(-x.to_double(), -y.to_double())
+    {
+      ..v,
+      canvas,
+      base: slide.multiply(above),
+      matrix: slide.multiply(space),
+      clip: None,
+    }
   }
-  let last = Ref(inner.canvas)
-  let steps : Array[Step] = [j => content(j, inner)]
-  for f in filters {
-    steps.push(j => j.filter_all(f, last, box))
+  let result : Ref[Image?] = Ref(None)
+  let steps : Array[Step] = []
+  if plans[0].filter.uses[0] > 0 {
+    steps.push(j => {
+      let image = j.new_image(v.canvas, seen, false)
+      result.val = Some(image)
+      content(j, view(image.canvas, image.x, image.y))
+    })
+  }
+  for plan in plans {
+    steps.push(j => j.filter_all(plan, v.canvas, result))
   }
   steps.push(j => {
+    guard result.val is Some({ canvas, x, y, .. }) else { return }
+    result.val = None
     if !turned {
-      done(j, { ..inner, canvas: last.val, })
+      done(j, view(canvas, x, y))
       return
     }
-    let area : VectorRect = { x: 0, y: 0, w: w.to_double(), h: h.to_double(), }
-    let m = place.multiply(
-      Affine::translate(box.x.to_double(), box.y.to_double()),
-    )
-    guard j.layer(v, m.map_box(area)) is Some(outer) else { return }
+    let area : VectorRect = {
+      x: 0,
+      y: 0,
+      w: canvas.bitmap.width_px.to_double(),
+      h: canvas.bitmap.height_px.to_double(),
+    }
+    let m = place.multiply(Affine::translate(x.to_double(), y.to_double()))
+    guard j.layer(v, m.map_box(area)) is Some(outer) else {
+      j.release(canvas)
+      return
+    }
     j.run([
       j => {
         let m = outer.base
           .multiply(v.base.invert().unwrap_or(v.base))
           .multiply(m)
-        j.bitmap(outer, last.val.bitmap, area, m, Linear, 1)
+        j.bitmap(outer, canvas.bitmap, area, m, Linear, 1)
       },
-      j => j.release(last.val),
+      j => j.release(canvas),
       j => done(j, outer),
     ])
   })
@@ -596,60 +775,85 @@ fn SvgJob::filtered(
 }
 
 ///|
-/// The images of a filter while it runs, whether each is in linear light, and how many readers
-/// it still has.
+/// Pixels with the place of their corner, and whether they are in linear light.
+priv struct Image {
+  canvas : Canvas
+  x : Int32
+  y : Int32
+  linear : Bool
+}
+
+///|
+fn Image::box(i : Image) -> Box {
+  let b = i.canvas.bitmap
+  { x: i.x, y: i.y, r: i.x + b.width_px, b: i.y + b.height_px, }
+}
+
+///|
+/// An empty image over `box`, or one pixel when that is empty, which then holds nothing.
+fn SvgJob::new_image(
+  j : SvgJob,
+  c : Canvas,
+  box : Box,
+  linear : Bool,
+) -> Image raise SvgError {
+  let box = if box.is_empty() { { x: 0, y: 0, r: 1, b: 1, } } else { box }
+  let side = (n : Int32) => n.min(BitmapSide + 1)
+  let canvas = j.surface(c, side(box.r - box.x), side(box.b - box.y))
+  { canvas, x: box.x, y: box.y, linear, }
+}
+
+///|
+/// The images of a filter while it runs. Each leaves its place with its last reader.
 priv struct FilterRun {
-  images : Array[Canvas]
-  linear : Array[Bool]
+  /// Where new images get their caches from.
+  like : Canvas
+  images : Array[Image?]
   uses : Array[Int32]
 }
 
 ///|
-/// Replace `last` by what the filter makes of it.
+/// Replace `result` by what the filter makes of it.
 fn SvgJob::filter_all(
   j : SvgJob,
-  f : SvgFilter,
-  last : Ref[Canvas],
-  box : Box,
+  p : Plan,
+  like : Canvas,
+  result : Ref[Image?],
 ) -> Unit {
   let run : FilterRun = {
-    images: [last.val],
-    linear: [false],
-    uses: f.uses.copy(),
+    like,
+    images: [result.val],
+    uses: p.filter.uses.copy(),
   }
-  let place = (b : Box) => b.moved(-box.x, -box.y)
-  let steps : Array[Step] = [j => j.crop(run.images[0], place(f.region))]
-  if run.uses[0] == 0 {
-    steps.push(j => j.release(run.images[0]))
+  result.val = None
+  let steps : Array[Step] = []
+  if run.images[0] is Some({ canvas, .. } as source) {
+    if run.uses[0] == 0 {
+      run.images[0] = None
+      steps.push(j => j.release(canvas))
+    } else {
+      steps.push(j => j.crop(source, p.filter.region))
+    }
   }
-  for i, primitive in f.steps {
+  for i, primitive in p.filter.steps {
     if run.uses[i + 1] == 0 {
       // Nothing reads it, and the inputs do not count it as a reader.
-      steps.push(_ => {
-        run.images.push(run.images[0])
-        run.linear.push(false)
-      })
+      steps.push(_ => run.images.push(None))
       continue
     }
     steps.push(j => {
       let steps : Array[Step] = []
-      let (out, linear) = j.primitive(run, primitive, steps)
-      run.images.push(out)
-      run.linear.push(linear)
-      steps.push(j => j.crop(out, place(primitive.area)))
+      let out = j.primitive(run, primitive, p.rooms[i], steps)
+      run.images.push(Some(out))
+      steps.push(j => j.crop(out, primitive.area))
       j.run(steps)
     })
   }
   steps.push(j => {
     let steps : Array[Step] = []
-    let out = j.take(
-      run,
-      { image: f.steps.length(), alpha: false, },
-      false,
-      steps,
-    )
-    last.val = out
-    steps.push(j => j.crop(out, place(f.region)))
+    let i = p.filter.steps.length()
+    let out = j.take(run, { image: i, alpha: false, }, p.needs[i], false, steps)
+    result.val = Some(out)
     j.run(steps)
   })
   j.run(steps)
@@ -657,10 +861,10 @@ fn SvgJob::filter_all(
 
 ///|
 /// Clear what is outside of `box`.
-fn SvgJob::crop(j : SvgJob, c : Canvas, box : Box) -> Unit raise SvgError {
+fn SvgJob::crop(j : SvgJob, image : Image, box : Box) -> Unit raise SvgError {
+  let c = image.canvas
   let b = c.bitmap
-  let whole : Box = { x: 0, y: 0, r: b.width_px, b: b.height_px, }
-  let box = box.cut(whole)
+  let box = box.cut(image.box()).moved(-image.x, -image.y)
   c.mark(0, 0, b.width_px, b.height_px)
   if box.x == 0 && box.y == 0 && box.r == b.width_px && box.b == b.height_px {
     return
@@ -684,65 +888,81 @@ fn SvgJob::crop(j : SvgJob, c : Canvas, box : Box) -> Unit raise SvgError {
 }
 
 ///|
-/// An image to write on, in the wanted light, once `steps` have run. Its last reader gets the
-/// image itself. Who takes an image releases it or passes it on.
+/// An image over `box` to write on, in the wanted light, once `steps` have run. Its last reader
+/// gets the image itself when that fits. Who takes an image releases it or passes it on.
 fn SvgJob::take(
   j : SvgJob,
   run : FilterRun,
   input : Input,
+  box : Box,
   linear : Bool,
   steps : Array[Step],
-) -> Canvas raise SvgError {
+) -> Image raise SvgError {
   let i = input.image
-  let from = run.images[i]
-  let b = from.bitmap
+  guard run.images[i] is Some(from) else {
+    return j.new_image(run.like, box, linear)
+  }
   run.uses[i] -= 1
   let last = run.uses[i] == 0
-  let same = run.linear[i] == linear && !input.alpha
-  if last && same {
+  if last {
+    run.images[i] = None
+  }
+  let same = from.linear == linear && !input.alpha
+  let fits = from.box().same(box)
+  if last && same && fits {
     return from
   }
-  let out = if last && !input.alpha {
-    from
+  let out = if last && fits && !input.alpha {
+    { ..from, linear, }
   } else {
-    j.surface(from, b.width_px, b.height_px)
+    j.new_image(run.like, box, linear)
   }
-  let (src, dst) = (b.bytes, out.bitmap.bytes)
-  let table = if same || input.alpha {
+  let table = if from.linear == linear || input.alpha {
     None
   } else {
     Some(j.light_table(linear))
   }
+  let (a, b) = (from.canvas.bitmap, out.canvas.bitmap)
+  let (src, dst) = (a.bytes, b.bytes)
+  let both = from.box().cut(out.box())
+  let release = last && !physical_equal(from.canvas, out.canvas)
+  let width = (both.r - both.x) * 4
   steps.push(j => {
-    j.rows(0, b.height_px, b.width_px, (top, bottom) => {
-      let start = top * b.stride
-      let end = bottom * b.stride
-      if same {
-        src.blit_to(dst, len=end - start, src_offset=start, dst_offset=start)
-        return
-      }
-      for i = start; i < end; i = i + 4 {
-        let a = src[i + 3]
-        dst[i + 3] = a
-        if table is Some(t) {
-          let a = a.to_int()
-          for k in i..<(i + 3) {
-            let v = src[k].to_int()
-            dst[k] = if a == 255 {
-              t[v]
-            } else if a == 0 {
-              b'\x00'
-            } else {
-              let v = t[((v * 255 + a / 2) / a).min(255)].to_int()
-              ((v * a + 127) / 255).to_byte()
+    if both.is_empty() {
+      return
+    }
+    out.canvas.mark(0, 0, b.width_px, b.height_px)
+    j.rows(both.y, both.b, both.r - both.x, (top, bottom) => {
+      for y in top..<bottom {
+        let start = (y - from.y) * a.stride + (both.x - from.x) * 4
+        let to = (y - out.y) * b.stride + (both.x - out.x) * 4
+        if same {
+          src.blit_to(dst, len=width, src_offset=start, dst_offset=to)
+          continue
+        }
+        for k = 0; k < width; k = k + 4 {
+          let a = src[start + k + 3]
+          dst[to + k + 3] = a
+          if table is Some(t) {
+            let a = a.to_int()
+            for i in k..<(k + 3) {
+              let v = src[start + i].to_int()
+              dst[to + i] = if a == 255 {
+                t[v]
+              } else if a == 0 {
+                b'\x00'
+              } else {
+                let v = t[((v * 255 + a / 2) / a).min(255)].to_int()
+                ((v * a + 127) / 255).to_byte()
+              }
             }
           }
         }
       }
     })
   })
-  if last && input.alpha {
-    steps.push(j => j.release(from))
+  if release {
+    steps.push(j => j.release(from.canvas))
   }
   out
 }
@@ -784,44 +1004,45 @@ fn SvgJob::light_table(j : SvgJob, linear : Bool) -> FixedArray[Byte] {
 }
 
 ///|
-/// The result of one primitive once `steps` have run, and whether it is in linear light.
+/// The result of one primitive once `steps` have run. It works in `room`.
 fn SvgJob::primitive(
   j : SvgJob,
   run : FilterRun,
   primitive : Primitive,
+  room : Box,
   steps : Array[Step],
-) -> (Canvas, Bool) raise SvgError {
+) -> Image raise SvgError {
   let linear = primitive.linear
-  let take = (j : SvgJob, input) => j.take(run, input, linear, steps)
-  let first = run.images[0]
-  let w = first.bitmap.width_px
-  let h = first.bitmap.height_px
-  let out = match primitive.kind {
+  let take = (j : SvgJob, input) => j.take(run, input, room, linear, steps)
+  match primitive.kind {
     Blur(input, x, y) => {
       let out = take(j, input)
-      steps.push(j => j.blur(out, x, y))
+      steps.push(j => j.blur(out.canvas, x, y))
       out
     }
     Offset(input, dx, dy) => {
-      let linear = run.linear[input.image]
-      let from = j.take(run, input, linear, steps)
-      if dx == 0 && dy == 0 {
-        return (from, linear)
+      let linear = match run.images[input.image] {
+        Some(from) => from.linear
+        None => linear
       }
-      let out = j.surface(first, w, h)
-      steps.push(j => j.move_to(from, out, dx, dy))
-      steps.push(j => j.release(from))
-      return (out, linear)
+      let out = j.take(run, input, room, linear, steps)
+      { ..out, x: out.x + dx, y: out.y + dy, }
     }
     Flood(p) => {
-      let out = j.surface(first, w, h)
-      steps.push(j => j.each_pixel(out, (_, _) => p))
-      return (out, false)
+      let out = j.new_image(run.like, room, false)
+      steps.push(j => j.each_pixel(out.canvas, (_, _) => p))
+      out
+    }
+    Tint(input, color) => {
+      let out = take(j, input)
+      let color = if linear { color.mapped(j.light_table(true)) } else { color }
+      steps.push(j => j.each_pixel(out.canvas, (p, _) => color.times(p.a / 255)))
+      out
     }
     Matrix(input, m) => {
       let out = take(j, input)
       steps.push(j => {
-        j.each_pixel(out, (p, _) => {
+        j.each_pixel(out.canvas, (p, _) => {
           let a = p.a / 255
           let k = if a > 0 { 1.0 / p.a } else { 0.0 }
           let (r, g, b) = (p.r * k, p.g * k, p.b * k)
@@ -839,7 +1060,7 @@ fn SvgJob::primitive(
     Transfer(input, t) => {
       let out = take(j, input)
       steps.push(j => {
-        j.each_pixel(out, (p, _) => {
+        j.each_pixel(out.canvas, (p, _) => {
           let a = t[3][p.a.to_int()].to_int().to_double()
           let k = if p.a > 0 { 255.0 / p.a } else { 0.0 }
           let one = (t : FixedArray[Byte], v : Double) => {
@@ -853,59 +1074,42 @@ fn SvgJob::primitive(
     Blend(top, under, mode) => {
       let top = take(j, top)
       let out = take(j, under)
-      steps.push(j => j.combine(top, out, (p, q) => mode.mix(q, p, 1)))
+      steps.push(j => {
+        j.combine(top.canvas, out.canvas, (p, q) => mode.mix(q, p, 1))
+      })
       out
     }
     Composite(top, under, op) => {
       let top = take(j, top)
       let out = take(j, under)
-      steps.push(j => j.combine(top, out, (p, q) => op.mix(p, q)))
+      steps.push(j => j.combine(top.canvas, out.canvas, (p, q) => op.mix(p, q)))
       out
     }
     Merge(list) => {
       guard list is [bottom, .. rest] else {
-        return (j.surface(first, w, h), linear)
+        return j.new_image(run.like, room, linear)
       }
       let out = take(j, bottom)
       for input in rest {
-        let top = take(j, input)
-        steps.push(j => j.combine(top, out, (p, q) => Operator::Over.mix(p, q)))
+        // One at a time, so that there are never more than two.
+        steps.push(j => {
+          let steps : Array[Step] = []
+          let top = j.take(run, input, room, linear, steps)
+          steps.push(j => {
+            j.combine(top.canvas, out.canvas, (p, q) => Operator::Over.mix(p, q))
+          })
+          j.run(steps)
+        })
       }
-      out
-    }
-    Shadow(input, x, y, dx, dy, color) => {
-      let out = take(j, input)
-      let shadow = j.surface(first, w, h)
-      let color = if linear { color.mapped(j.light_table(true)) } else { color }
-      steps.push(j => {
-        j.each_pixel(shadow, (_, i) => {
-          color.times(out.bitmap.bytes[i + 3].to_int().to_double() / 255)
-        })
-      })
-      steps.push(j => j.blur(shadow, x, y))
-      steps.push(j => {
-        let s = shadow.bitmap
-        j.each_pixel(out, (p, i) => {
-          let x = i / 4 % w - dx
-          let y = i / 4 / w - dy
-          if x < 0 || y < 0 || x >= w || y >= h {
-            p
-          } else {
-            Operator::Over.mix(p, s.read(x, y, false))
-          }
-        })
-      })
-      steps.push(j => j.release(shadow))
       out
     }
     Spread(input, x, y, wide) => {
       let out = take(j, input)
-      steps.push(j => j.spread(out, x, wide, false))
-      steps.push(j => j.spread(out, y, wide, true))
+      steps.push(j => j.spread(out.canvas, x, wide, false))
+      steps.push(j => j.spread(out.canvas, y, wide, true))
       out
     }
   }
-  (out, linear)
 }
 
 ///|
@@ -989,33 +1193,6 @@ fn SvgJob::combine(
     },
     j => j.release(top),
   ])
-}
-
-///|
-fn SvgJob::move_to(
-  j : SvgJob,
-  from : Canvas,
-  to : Canvas,
-  dx : Int32,
-  dy : Int32,
-) -> Unit raise SvgError {
-  let b = from.bitmap
-  let width = b.width_px - dx.abs()
-  if width <= 0 {
-    return
-  }
-  let top = dy.max(0)
-  let bottom = b.height_px + dy.min(0)
-  j.rows(top, bottom, b.width_px / 4 + 1, (top, bottom) => {
-    for y in top..<bottom {
-      b.bytes.blit_to(
-        to.bitmap.bytes,
-        len=width * 4,
-        src_offset=(y - dy) * b.stride + (-dx).max(0) * 4,
-        dst_offset=y * b.stride + dx.max(0) * 4,
-      )
-    }
-  })
 }
 
 ///|
@@ -1204,7 +1381,7 @@ fn SvgJob::blur_pass(
 fn SvgJob::spread(
   j : SvgJob,
   c : Canvas,
-  radius : Double,
+  radius : Int32,
   largest : Bool,
   down : Bool,
 ) -> Unit raise SvgError {
@@ -1214,7 +1391,7 @@ fn SvgJob::spread(
   } else {
     (b.width_px, b.height_px, 4, b.stride)
   }
-  let before = radius.min(count.to_double()).round().to_int()
+  let before = radius.min(count)
   if before == 0 {
     return
   }

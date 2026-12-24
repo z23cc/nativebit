@@ -189,3 +189,24 @@ test "long selectors over a deep tree cost what they are charged" {
   )
   assert_true(work.left > 0L)
 }
+
+///|
+test "a layer that turns out to lie outside of the picture is given back" {
+  for
+    body in [
+      "<filter id='f'><feOffset/></filter><rect x='320' y='-180' width='30' height='30' transform='rotate(45)' filter='url(#f)'/>",
+      "<filter id='f'><feOffset dx='900'/></filter><rect width='30' height='30' filter='url(#f)'/>",
+      "<filter id='f'><feGaussianBlur stdDeviation='3'/><feFlood/></filter><rect width='30' height='30' transform='rotate(45)' filter='url(#f)' opacity='.5'/>",
+      "<mask id='m' width='0'/><rect width='30' height='30' mask='url(#m)'/>", "<g opacity='.5'><rect x='900' width='30' height='30' opacity='.5'/></g>",
+    ] {
+    let doc = parse_svg("<svg viewBox='0 0 300 300'>\{body}</svg>")
+    let c = Canvas::new(try! Bitmap::new(300, 300))
+    let job = doc.start(
+      c,
+      { x: 0, y: 0, w: 300, h: 300, },
+      @nb.Color::rgb(0, 0, 0),
+    )
+    assert_true(job.step(() => false))
+    assert_eq(job.layer_bytes, held(job), msg=body)
+  }
+}

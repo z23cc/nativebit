@@ -335,7 +335,9 @@ class PackageAppTests(unittest.TestCase):
                     (web / name).read_bytes(),
                 )
                 staged = {path.name for path in (output / "js").iterdir()}
-                self.assertEqual(staged & adapters, {name})
+                # Files and stored values share the folder name of an app in the browser's file system.
+                with_it = {"store.mjs"} if name == "files.mjs" else set()
+                self.assertEqual(staged & adapters, {name} | with_it)
         entry.write_text('import "./js/not_there.mjs";', encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "missing Web asset"):
             nativebit.stage_web(self.root / "site missing", self.project, wasm)

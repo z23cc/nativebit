@@ -718,6 +718,7 @@ test "only application text remains in Latin script across the catalog" {
       #|de-DE
       #|zh-TW
       #|Accent
+      #|Cancel
       #|Hidden
       #|Notify
       #|Online
@@ -732,6 +733,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Voice memo
       #|Page insets
       #|Screen color
+      #|Check updates
       #|Device status
       #|Notifications
       #|Keyboard opens
@@ -739,6 +741,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Keyboard closes
       #|System services
       #|Choose an action
+      #|No pending update
       #|Window preferences
       #|0 / 12 s · Sound on
       #|No recent documents

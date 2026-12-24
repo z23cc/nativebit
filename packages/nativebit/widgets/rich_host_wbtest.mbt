@@ -1140,12 +1140,13 @@ fn play_window(
 
 ///|
 test "a window whose edits come late, twice or from an old session" {
-  let counts = play_window(1UL, 150, 120)
+  let (runs, least) = host_sessions
+  let counts = play_window(1UL, runs, 120)
   for
     what in [
       "typed", "ranged", "placed", "deleted", "same", "written", "dropped", "at rest",
     ] {
-    assert_true(counts.get(what).unwrap_or(0) > 30, msg="too few \{what}")
+    assert_true(counts.get(what).unwrap_or(0) > least, msg="too few \{what}")
   }
   assert_true(counts["loose"] < counts["ranged"])
   let unsure = counts.get("unsure").unwrap_or(0)

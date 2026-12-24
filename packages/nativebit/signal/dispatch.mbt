@@ -1032,12 +1032,18 @@ fn SceneDriver::apply_edit(
 ) -> Bool {
   let before = field_value_rev(field)
   let composing = field_composing(field)
+  let told = self.outbox.length()
   let handled = f(field)
   let key = match field {
     Plain(_, k) | Secret(_, k) | Doc(_, k) => k
   }
   let changed = field_value_rev(field) != before
-  if handled && changed {
+  // `composition_ended` may have said it.
+  if handled &&
+    changed &&
+    !(self.outbox.length() > told &&
+    self.outbox.last() is Some(TextEdited(k)) &&
+    k == key) {
     self.outbox.push(TextEdited(key))
   }
   // An edit that changed the value or started or ended a composition settles what it woke
@@ -1388,6 +1394,10 @@ fn SceneDriver::apply_key_inner(
       self.log.edits = self.log.edits + 1
       self.log.record(L1)
       return L1
+    }
+    if f is Doc(t, _) && self.edit_field(f, _ => (t.chord)(ev)) {
+      self.log.record(L3)
+      return L3
     }
     if ev.selector != 0U {
       let before = field_value_rev(f)

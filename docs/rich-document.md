@@ -38,7 +38,7 @@ let opened = Editor::new(@richdoc.read_json(saved))
 
 ## 命令与更新
 
-`editor.run(command, at_ms~)` 对当前选区执行一个命令。`editor.can(command)` 判断命令现在是否有效，可用来禁用工具栏按钮，`editor.style()` 返回工具栏应显示的样式。没有可做的事时 `run` 返回 `None`，文档保持不变。
+`editor.run(command, at_ms~)` 对当前选区执行一个命令。`editor.can(command)` 判断命令现在是否有效，可用来禁用工具栏按钮，`editor.style()` 返回工具栏应显示的样式。没有可做的事时 `run` 返回 `None`，文档保持不变。`editor.lock(true)` 之后，本地的修改都会被拒绝，选择、复制和协作者的改动不受影响。
 
 有变化时返回 `Update`，视图按以下顺序更新：
 

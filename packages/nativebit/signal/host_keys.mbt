@@ -198,10 +198,9 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
       ime_session: stamp,
     }
     self.apply_key(ev, origin={ batch: k.batch, paste: k.paste, types, })
-    |> ignore
   }
   if k.interps.is_empty() {
-    key(k.chars, 0U, k.ime, k.mods, types)
+    key(k.chars, 0U, k.ime, k.mods, types) |> ignore
   }
   if counted {
     keys.running = (stamp, k.seq)
@@ -234,9 +233,14 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
         } else {
           // The platform already decided this is text, e.g. AltGr arrives as
           // Ctrl+Alt. Chords without text never carry InsertText.
-          key(text, 0U, false, k.mods & text_mods_mask, true)
+          key(text, 0U, false, k.mods & text_mods_mask, true) |> ignore
         }
-      Selector(sel) => key(k.chars, sel, k.ime, k.mods, types)
+      Selector(sel) =>
+        // A key that the field took as a chord is done, whatever else the platform has for it.
+        if key(k.chars, sel, k.ime, k.mods, types) is L3 &&
+          self.focused_field() is Some(Doc(_, _)) {
+          break
+        }
       SetMarkedText(start, len, sel_start, sel_len, text, clauses) =>
         self.apply_ime_marked(
           text, sel_start, sel_len, clauses, stamp, start, len,

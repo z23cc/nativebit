@@ -269,7 +269,11 @@ fn random_command(dice : Dice, editor : Editor) -> Command {
     15 => SetKind(dice.pick([Paragraph, Heading(H1), Heading(H3), Code("x")]))
     16 | 17 => ToggleList(dice.pick([Bullet, Ordered, Task]))
     18 => ToggleQuote
-    19 => SetChecked(dice.pick(editor.blocks.list).id, dice.below(2) == 0)
+    19 => {
+      let { id, levels, .. } = dice.pick(editor.blocks.list)
+      let item = dice.pick([0UL, ..levels.iter().map(level => level.id())])
+      SetChecked(id, item, dice.below(2) == 0)
+    }
     20 | 21 => Indent
     22 => Outdent
     23 => MoveUp
@@ -319,6 +323,67 @@ fn state_of(
       editor.undos.last().map_or(0, entry => entry.steps.length()),
     ],
   )
+}
+
+///|
+test "no random step makes an edit under the lock" {
+  let mut composed = 0
+  let mut selected = 0
+  for seed in 0..<12 {
+    let dice = Dice(seed.to_uint64() + 300UL)
+    let editor = Editor::new(dice.document(1 + dice.below(5)), site=3U)
+    for _ in 0..<100 {
+      // The document goes on between the locks, so that there is something to undo and to redo.
+      random_select(dice, editor)
+      match dice.below(4) {
+        0 => ignore(editor.undo())
+        1 => ignore(editor.compose(dice.word(), caret=(0, 1), at_ms=0UL))
+        2 => ignore(editor.insert("# ", at_ms=0UL))
+        _ => ignore(editor.run(random_command(dice, editor), at_ms=0UL))
+      }
+      let was = editor.blocks.list.copy()
+      let undos = editor.can_undo()
+      let composing = editor.is_composing()
+      editor.lock(true)
+      let range = (dice.pos(editor.blocks), dice.pos(editor.blocks))
+      let command = if dice.below(8) == 0 {
+        SelectAll
+      } else {
+        random_command(dice, editor)
+      }
+      let can = editor.can(command)
+      let update = match dice.below(10) {
+        0 => editor.undo()
+        1 => editor.redo()
+        2 => editor.commit(dice.pick([None, Some("# "), Some("")]), at_ms=0UL)
+        3 => editor.cancel()
+        4 => editor.compose(dice.word(), caret=(0, 0), at_ms=0UL)
+        5 => editor.insert(dice.word(), range~, at_ms=0UL)
+        6 => editor.replace([range], dice.word(), at_ms=0UL)
+        7 => editor.run(command, range~, at_ms=0UL)
+        _ => {
+          let update = editor.run(command, at_ms=0UL)
+          assert_eq((command, can), (command, update is Some(_)))
+          assert_true(!can || command is SelectAll)
+          update
+        }
+      }
+      assert_eq(editor.blocks.list, was)
+      if update is Some(update) {
+        assert_eq(update.edits.length(), 0)
+        selected += 1
+        if composing && !editor.is_composing() {
+          composed += 1
+        }
+      }
+      check_selection(editor)
+      assert_true(!editor.can_undo() && !editor.can_redo())
+      editor.lock(false)
+      assert_true(editor.can_undo() || !undos)
+    }
+  }
+  assert_true(composed > 20)
+  assert_true(selected > 100)
 }
 
 ///|

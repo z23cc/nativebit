@@ -13,6 +13,8 @@ priv struct RichRows {
   cells : Map[UInt64, @signal.Signal[RichRow]]
   /// The node with the text of each, or all of an atom.
   leaves : Map[UInt64, @engine.StableId]
+  /// What `image` said for each `url`.
+  sources : Map[String, @signal.ImageSource?]
 }
 
 ///|
@@ -250,7 +252,7 @@ fn RichRows::row(
     () => (cell.get().levels, (self.read_only)()),
     (sc, box, value) => {
       let (levels, is_read_only) = value
-      for level in levels {
+      for k, level in levels {
         ui.text_level(
           sc,
           box,
@@ -261,8 +263,13 @@ fn RichRows::row(
             .inlines()
             .map_or("", text => text.plain_text())
           },
-          on_task?=if level.marker is Some(Task(done)) && !is_read_only {
-            Some(() => self.editor.run(SetChecked(id, !done)) |> ignore)
+          on_task?=if level.marker is Some(Task(_)) && !is_read_only {
+            Some(() => {
+              // Other levels with the same look do not build the box anew.
+              if cell.peek().block.levels.get(k) is Some(Item(item, Task(done))) {
+                self.editor.run(SetChecked(id, item, !done)) |> ignore
+              }
+            })
           } else {
             None
           },
@@ -598,14 +605,36 @@ fn RichRows::divider(
 }
 
 ///|
+/// What the app has for a picture. It is not asked again when a row comes back into sight.
+fn RichRows::source(
+  self : RichRows,
+  picture : @richdoc.Picture,
+) -> @signal.ImageSource? {
+  let { sources, image, editor, .. } = self
+  guard image is Some(ask) else { return None }
+  if sources.get(picture.url) is Some(source) {
+    return source
+  }
+  let kept : Map[String, Unit] = Map([])
+  for i in 0..<editor.doc.count() {
+    if editor.doc.block(i) is Some({ body: Picture(picture), .. }) {
+      kept[picture.url] = ()
+    }
+  }
+  sources.retain((url, _) => kept.contains(url))
+  let source = ask(picture)
+  sources[picture.url] = source
+  source
+}
+
+///|
 fn RichRows::picture(
   self : RichRows,
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
   picture : @richdoc.Picture,
 ) -> @signal.NodeHandle {
-  let source = self.image.bind(ask => ask(picture))
-  guard source is Some(source) else {
+  guard self.source(picture) is Some(source) else {
     let text = if picture.alt == "" { picture.url } else { "" }
     return self.stand_in(sc, parent, picture.alt, text)
   }

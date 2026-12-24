@@ -20,3 +20,10 @@ import {
 import {
   "moonbitlang/core/random",
 } for "wbtest"
+
+options(
+  targets: {
+    "rich_host_sessions_long_wbtest.mbt": [ "and", "native", "release" ],
+    "rich_host_sessions_wbtest.mbt": [ "or", [ "not", "native" ], "debug" ],
+  },
+)

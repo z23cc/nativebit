@@ -6,6 +6,7 @@
 struct Editor {
   blocks : Blocks
   input_rules : Bool
+  mut locked : Bool
   undos : Array[Entry]
   redos : Array[Entry]
   mut state : State
@@ -191,6 +192,7 @@ pub fn Editor::new(
   {
     blocks,
     input_rules,
+    locked: false,
     undos: [],
     redos: [],
     state: {
@@ -203,6 +205,14 @@ pub fn Editor::new(
     },
     work: Work(),
   }
+}
+
+///|
+/// While it is locked, whatever would make an edit here is refused, or would set the style of the
+/// next text. Text can be selected, and the edits of peers come in. A composition can only end, and
+/// it keeps its text as it is.
+pub fn Editor::lock(self : Editor, locked : Bool) -> Unit {
+  self.locked = locked
 }
 
 ///|
@@ -273,12 +283,12 @@ pub fn Editor::selected_in(self : Editor, id : UInt64) -> (Int32, Int32)? {
 
 ///|
 pub fn Editor::can_undo(self : Editor) -> Bool {
-  self.is_composing() || !self.undos.is_empty()
+  !self.locked && (self.is_composing() || !self.undos.is_empty())
 }
 
 ///|
 pub fn Editor::can_redo(self : Editor) -> Bool {
-  !self.is_composing() && !self.redos.is_empty()
+  !self.locked && !self.is_composing() && !self.redos.is_empty()
 }
 
 ///|
@@ -301,11 +311,20 @@ fn Editor::set_caret(self : Editor, text : UInt64, offset : Int32) -> Unit {
 }
 
 ///|
-/// Says that the step does something although it may make no edit.
-fn Editor::touch(self : Editor) -> Unit raise Stop {
+/// Every step comes by here before it changes something. Under the lock it can only be the selection.
+fn Editor::pass(self : Editor, selects~ : Bool) -> Unit raise Stop {
+  if self.locked && !selects {
+    raise Refused
+  }
   if self.work.probe {
     raise Probed
   }
+}
+
+///|
+/// Says that the step does something although it may make no edit.
+fn Editor::touch(self : Editor, selects~ : Bool = false) -> Unit raise Stop {
+  self.pass(selects~)
   self.work.touched = true
 }
 
@@ -321,9 +340,7 @@ fn Editor::edit(
   if edit.removed == edit.inserted {
     return
   }
-  if self.work.probe {
-    raise Probed
-  }
+  self.pass(selects=false)
   self.make(Step(edit))
 }
 
@@ -480,6 +497,7 @@ fn Editor::finish(self : Editor, done : Bool) -> Update? {
 ///|
 /// Takes back the last step. While composing that is the composition.
 pub fn Editor::undo(self : Editor) -> Update? {
+  guard !self.locked else { return None }
   if self.state.compose is Some(_) {
     self.cancel()
   } else {
@@ -490,7 +508,7 @@ pub fn Editor::undo(self : Editor) -> Update? {
 ///|
 /// Makes the step again that was taken back last. While composing there is none.
 pub fn Editor::redo(self : Editor) -> Update? {
-  if self.is_composing() {
+  if self.locked || self.is_composing() {
     return None
   }
   self.replay(self.redos, self.undos, false)
@@ -833,12 +851,12 @@ pub fn Editor::commit(
   }
   self.begin()
   let done = match text {
-    Some(text) => {
+    Some(text) if !self.locked => {
       let text = clean(text)
       let end = text.length()
       self.compose_text(text, (end, end), None, at_ms)
     }
-    None => {
+    _ => {
       self.set_caret(composing.to.text, composing.to.offset)
       true
     }
@@ -854,6 +872,9 @@ pub fn Editor::commit(
 /// Takes the composition back, with what it replaced. The history does not know of it.
 pub fn Editor::cancel(self : Editor) -> Update? {
   guard self.state.compose is Some({ entry, pending, .. }) else { return None }
+  if self.locked {
+    return self.commit(None, at_ms=entry.at_ms)
+  }
   self.begin()
   self.replay_steps(entry.steps)
   self.land(entry.before.selection, pending)
@@ -887,7 +908,7 @@ pub fn Editor::composition(self : Editor) -> (Pos, Pos)? {
 pub fn Editor::apply_remote(self : Editor, edits : Array[Edit]) -> Update? {
   self.begin()
   guard self.attempt(() => {
-    self.touch()
+    self.touch(selects=true)
     for edit in edits {
       guard self.blocks.fit(edit.from, edit.to, edit.inserted) is Some(fit) &&
         edit.is_like(fit) else {

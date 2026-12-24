@@ -29,6 +29,8 @@ priv struct HostView {
   mut atom : Bool
   mut text : String
   mut selection : (Int32, Int32)
+  /// Whether the end of the selection that moves is the first one. A host is not told of that.
+  mut backward : Bool
   mut marked : (Int32, Int32)?
   /// Where its characters are in the document as it is now. Every edit of that carries them along,
   /// so nothing has to be looked up in what happened since. There is always one.
@@ -77,6 +79,15 @@ fn HostText::mirror(self : HostText, session : UInt32) -> @signal.TextMirror {
 fn HostView::mirror(self : HostView) -> @signal.TextMirror {
   let { generation, text, selection, marked, .. } = self
   { text, selection, marked, number: generation << @signal.host_edit_bits, }
+}
+
+///|
+fn HostView::caret(self : HostView) -> Int32 {
+  if self.backward {
+    self.selection.0
+  } else {
+    self.selection.1
+  }
 }
 
 ///|
@@ -247,7 +258,9 @@ fn HostText::settle(self : HostText, renew~ : Bool = false) -> Unit {
   let has = HostView::look(self.editor, had.generation + 1UL)
   if !renew && had.is_same(has) {
     self.views[last] = { ..has, generation: had.generation, }
-  } else if !had.composes_same(has) {
+  } else if had.composes_same(has) {
+    had.backward = has.backward
+  } else {
     self.views.push(has)
   }
   if self.views.length() > max_host_views {
@@ -383,6 +396,7 @@ fn HostView::look(editor : @richdoc.Editor, generation : UInt64) -> HostView {
     blocks : (UInt64, UInt64),
     atom,
     selection : (Int32, Int32),
+    backward,
     marked : (Int32, Int32)?,
   ) => {
     if runs.is_empty() {
@@ -395,6 +409,7 @@ fn HostView::look(editor : @richdoc.Editor, generation : UInt64) -> HostView {
       atom,
       text: out.to_string(),
       selection,
+      backward,
       marked,
       runs,
     }
@@ -402,7 +417,7 @@ fn HostView::look(editor : @richdoc.Editor, generation : UInt64) -> HostView {
   match editor.selection() {
     Atom(id) => {
       show_part(editor, id, (0, 1), out, runs)
-      done((id, id), true, (0, 1), None)
+      done((id, id), true, (0, 1), false, None)
     }
     Range(anchor, focus) if anchor.text == focus.text => {
       let id = anchor.text
@@ -413,15 +428,12 @@ fn HostView::look(editor : @richdoc.Editor, generation : UInt64) -> HostView {
       }
       let (a, b) = (at(anchor), at(focus))
       let marked = editor.composition().map(range => (at(range.0), at(range.1)))
-      done((id, id), false, (a.min(b), a.max(b)), marked)
+      done((id, id), false, (a.min(b), a.max(b)), b < a, marked)
     }
     Range(anchor, focus) => {
       let place = (pos : @richdoc.Pos) => editor.index_of(pos.text).unwrap_or(0)
-      let (from, to) = if place(anchor) < place(focus) {
-        (anchor, focus)
-      } else {
-        (focus, anchor)
-      }
+      let backward = place(focus) < place(anchor)
+      let (from, to) = if backward { (focus, anchor) } else { (anchor, focus) }
       show_part(editor, from.text, (0, from.offset), out, runs)
       let at = runs.fold(init=0, (sum, run) => sum + run.length)
       out.write_string(selected_blocks)
@@ -450,7 +462,7 @@ fn HostView::look(editor : @richdoc.Editor, generation : UInt64) -> HostView {
         })
       }
       show_part(editor, to.text, (to.offset, 0x7FFF_FFFF), out, runs)
-      done((from.text, to.text), false, (at, at + 1), None)
+      done((from.text, to.text), false, (at, at + 1), backward, None)
     }
   }
 }

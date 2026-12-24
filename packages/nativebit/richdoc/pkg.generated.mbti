@@ -84,7 +84,7 @@ pub(all) enum Command {
   SetKind(TextKind)
   ToggleList(ListKind)
   ToggleQuote
-  SetChecked(UInt64, Bool)
+  SetChecked(UInt64, UInt64, Bool)
   Indent
   Outdent
   MoveUp
@@ -137,6 +137,7 @@ pub fn Editor::document(Self) -> Document
 pub fn Editor::index_of(Self, UInt64) -> Int32?
 pub fn Editor::insert(Self, String, range? : (Pos, Pos), at_ms~ : UInt64) -> Update?
 pub fn Editor::is_composing(Self) -> Bool
+pub fn Editor::lock(Self, Bool) -> Unit
 pub fn Editor::new(Document, site? : UInt32, input_rules? : Bool) -> Self
 pub fn Editor::outline(Self, Int32, Int32) -> Array[Array[OutlineLevel]]
 pub fn Editor::redo(Self) -> Update?

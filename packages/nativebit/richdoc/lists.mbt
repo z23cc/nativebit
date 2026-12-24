@@ -423,19 +423,17 @@ fn Editor::toggle_quote(self : Editor) -> Unit raise Stop {
 fn Editor::set_checked(
   self : Editor,
   id : UInt64,
+  item : UInt64,
   done : Bool,
 ) -> Unit raise Stop {
   let blocks = self.blocks
-  guard blocks.find(id) is Some(i) else { raise Refused }
-  let mut depth = blocks.list[i].levels.length() - 1
-  while depth >= 0 && !(blocks.level_of(i, depth) is Item(_, Task(_))) {
-    depth -= 1
-  }
-  if depth < 0 {
+  guard blocks.find(id) is Some(i) &&
+    blocks.list[i].levels.search_by(level => level.id() == item) is Some(depth) &&
+    blocks.level_of(i, depth) is Item(_, Task(_)) else {
     raise Refused
   }
-  let item = Level::Item(blocks.list[i].levels[depth].id(), Task(done))
-  self.change_levels(i, depth, levels => with_level(levels, depth, item))
+  let level = Level::Item(item, Task(done))
+  self.change_levels(i, depth, levels => with_level(levels, depth, level))
 }
 
 ///|

@@ -165,6 +165,7 @@ pub fn DispatchLog::stale_ime(Self) -> Int32
 
 type DocView
 pub fn DocView::caret(Self, (Int32, Int32)?) -> (@engine.StableId, @engine.TextEditState)?
+pub fn DocView::changed(Self) -> Unit
 pub fn DocView::line(Self, Bool, extends~ : Bool) -> Unit
 pub fn DocView::line_edge(Self, Bool) -> TextPoint?
 pub fn DocView::line_end(Self, Bool, extends~ : Bool) -> Unit
@@ -525,7 +526,7 @@ pub fn SceneDriver::capture_keys(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::claim_drag(Self) -> Bool
 pub fn SceneDriver::close_window(Self) -> Bool
 pub fn SceneDriver::committed_source(Self, TextBuffer) -> String
-pub fn SceneDriver::composition_ended(Self, @engine.StableId) -> Unit
+pub fn SceneDriver::composition_ended(Self, @engine.StableId, kept~ : Bool) -> Unit
 pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
 pub fn SceneDriver::cursor(Self) -> @host.CursorKind?
 pub fn SceneDriver::dark_appearance(Self) -> Bool
@@ -534,7 +535,7 @@ pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, Node
 pub fn SceneDriver::discard_pending_input(Self) -> Int32
 pub fn SceneDriver::dismiss_popups(Self) -> Bool
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
-pub fn SceneDriver::doc_view(Self, NodeHandle, NodeHandle, items~ : () -> TextItems, selection~ : () -> (TextPoint, TextPoint), select~ : (TextPoint, TextPoint) -> Unit) -> DocView
+pub fn SceneDriver::doc_view(Self, NodeHandle, NodeHandle, VarListHandle, items~ : () -> TextItems, selection~ : () -> (TextPoint, TextPoint), select~ : (TextPoint, TextPoint) -> Unit, hold~ : (TextPoint, TextPoint) -> Unit, held~ : () -> (TextPoint, TextPoint)) -> DocView
 pub fn SceneDriver::dragging(Self) -> Bool
 pub fn SceneDriver::draws_window_controls(Self) -> Bool
 pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
@@ -860,6 +861,7 @@ pub fn TextRegion::takes_press(Self, Float, Float) -> Bool
 pub(all) struct TextTarget {
   mirror : (UInt32) -> TextMirror
   edit : (HostEdit) -> Unit
+  chord : (KeyInput) -> Bool
   key : (KeyInput) -> Bool
   select_all : () -> Unit
   copy : (Bool) -> String?

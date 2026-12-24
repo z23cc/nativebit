@@ -41,8 +41,9 @@ pub(all) enum Command {
   /// Makes each block an item, or takes them out when all are items of this kind.
   ToggleList(ListKind)
   ToggleQuote
-  /// Ticks the task that the block with this id is in, whatever is selected.
-  SetChecked(UInt64, Bool)
+  /// Ticks a task, whatever is selected: a block of it, and the id of its item in the `levels` of
+  /// that. A block can be in several tasks.
+  SetChecked(UInt64, UInt64, Bool)
   /// Puts the items into the one before them.
   Indent
   Outdent
@@ -101,7 +102,7 @@ pub fn Editor::run(
 /// would do.
 pub fn Editor::can(self : Editor, command : Command) -> Bool {
   if command is Backspace && self.state.rule {
-    return true
+    return !self.locked
   }
   self.work = Work(probe=true)
   let done = self.step(Other, 0UL, () => self.perform(command))
@@ -139,7 +140,7 @@ fn Editor::perform(self : Editor, command : Command) -> Unit raise Stop {
         }),
       )
       if all != self.state.selection {
-        self.touch()
+        self.touch(selects=true)
         self.state = { ..self.state, selection: all, pending: None, }
       }
     }
@@ -153,7 +154,7 @@ fn Editor::perform(self : Editor, command : Command) -> Unit raise Stop {
     SetKind(kind) => self.set_kind(kind)
     ToggleList(kind) => self.toggle_list(kind)
     ToggleQuote => self.toggle_quote()
-    SetChecked(id, done) => self.set_checked(id, done)
+    SetChecked(id, item, done) => self.set_checked(id, item, done)
     Indent => self.indent()
     Outdent => self.outdent()
     MoveUp => self.move_blocks(true)

@@ -62,19 +62,33 @@ pub fn Scene::text_range_at(
   pos : Int32,
   line~ : Bool = false,
 ) -> (Int32, Int32)? {
-  guard self.laid_out_text(id) is Some((slot, sp, _, _)) else { return None }
-  let text = self.texts[slot]
-  if !line {
-    return Some(word_range_at(text, pos))
+  if line {
+    return self
+      .text_line_at(id, pos, Downstream)
+      .map(line => {
+        let (start, end, _) = line
+        (start, end)
+      })
   }
-  let lines = editable_visual_lines(
-    text,
-    sp,
-    self.text_styles[slot].font_size_pt,
-  )
-  let (li, _) = resolve_caret_visual_line(lines, pos, Downstream)
-  let ln = lines[li]
-  Some((ln.utf16_start, ln.utf16_start + ln.utf16_len))
+  guard self.laid_out_text(id) is Some((slot, _, _, _)) else { return None }
+  Some(word_range_at(self.texts[slot], pos))
+}
+
+///|
+/// The start and the end of the visual line of a caret, and the side of `pos` that the caret is on:
+/// `Upstream` only at the end of a line that goes on in the next one.
+pub fn Scene::text_line_at(
+  self : Scene,
+  id : StableId,
+  pos : Int32,
+  affinity : CaretAffinity,
+) -> (Int32, Int32, CaretAffinity)? {
+  guard self.laid_out_text(id) is Some((slot, sp, _, _)) else { return None }
+  let size = self.text_styles[slot].font_size_pt
+  let lines = editable_visual_lines(self.texts[slot], sp, size)
+  let (li, side) = resolve_caret_visual_line(lines, pos, affinity)
+  let { utf16_start: start, utf16_len: length, .. } = lines[li]
+  Some((start, start + length, side))
 }
 
 ///|

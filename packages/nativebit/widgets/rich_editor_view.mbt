@@ -64,17 +64,19 @@ pub fn rich_keys(primary : UInt32) -> Array[(UInt32, RichAction)] {
 /// pictures do. An `editor` has one view at a time.
 ///
 /// `label` names it for assistive technology. `placeholder` shows while the document is empty.
-/// `image` gives the picture for one in the document. It is asked once for each and should only
-/// name the source: `ImageSource` does the loading. Where it gives none, the alternative text
-/// stands for it. `highlight` colors code: ranges in order, over the text of the block. `keys` says
-/// what else the keyboard does.
+/// `image` gives the picture for one in the document. It is asked once for each `url` that the
+/// document has and should only name the source: `ImageSource` does the loading. Where it gives none,
+/// the alternative text stands for it. `highlight` colors code: ranges in order, over the text of the
+/// block. `keys` says what else the keyboard does, before the platform makes anything of a key.
 ///
 /// While `read_only` holds, the document can be selected and copied, but nothing done here changes
-/// it: `can` and `run` of the `editor` refuse too. The edits of peers still come in.
+/// it: `can` and `run` of the `editor` refuse too. What was being composed stays as it was typed. The
+/// edits of peers still come in.
 ///
 /// Returns the node that has the focus. `RichEditor::on_edits` has every change that is made here.
 /// `TextEdited(key)` comes for what is typed, pasted or done by a key, as in any field, and not for
-/// a call of `run` or a task that is ticked.
+/// a call of `run` or a task that is ticked. For text of an input method it comes when that is
+/// settled, whatever settles it.
 pub fn Ui::rich_editor(
   self : Ui,
   sc : @signal.Scope,
@@ -138,6 +140,7 @@ pub fn Ui::rich_editor(
     read_only,
     cells: Map([]),
     leaves: Map([]),
+    sources: Map([]),
   }
   // The border stays in sight.
   let inside = () => (height() - 2.0).max(0.0)
@@ -176,6 +179,7 @@ pub fn Ui::rich_editor(
   let places = driver.doc_view(
     group,
     field,
+    list,
     items=() => items,
     selection=() => {
       let (anchor, focus) = editor.ends()
@@ -184,6 +188,13 @@ pub fn Ui::rich_editor(
     select=(anchor, focus) => {
       editor.select(editor.source_pos(anchor), editor.source_pos(focus))
       |> ignore
+    },
+    hold=(from, to) => {
+      editor.held = (editor.source_pos(from), editor.source_pos(to))
+    },
+    held=() => {
+      let (from, to) = editor.held
+      (editor.shown_point(from), editor.shown_point(to))
     },
   )
   let table = Map([])
@@ -202,12 +213,10 @@ pub fn Ui::rich_editor(
     editor.wake()
     sc.effect(() => {
       if read_only() && editor.doc.is_composing() {
+        let at_ms = driver.frame_ms()
         sc
         .graph()
-        .untrack(() => {
-          editor.finish(true)
-          editor.lose_composition()
-        })
+        .untrack(() => editor.change(doc => doc.commit(None, at_ms~)) |> ignore)
       }
     })
     sc.on_cleanup(() => {
@@ -279,27 +288,18 @@ fn RichView::caret(self : RichView) -> @signal.TextCaret? {
   .caret(marked)
   .map(caret => {
     let (text, edit) = caret
-    let (anchor, focus) = editor.ends()
-    {
-      text,
-      edit,
-      offset: if anchor.text == focus.text {
-        edit.focus
-      } else {
-        editor.host.current().selection.1
-      },
-      revision: editor.rev.peek(),
-    }
+    let offset = editor.host.current().caret()
+    { text, edit, offset, revision: editor.rev.peek(), }
   })
 }
 
 ///|
-/// Whether it took a selector or a chord.
+/// Whether it took a selector, or a key without one.
 fn RichView::key(self : RichView, ev : @signal.KeyInput) -> Bool {
   let shift = (ev.mods & @engine.mod_shift) != 0U
   let places = self.places
   match ev.selector {
-    0U => return self.chord(ev)
+    0U => if !self.arrow(ev) { return false }
     s if s == @engine.sel_move_left => self.step(false, extends=false)
     s if s == @engine.sel_move_right => self.step(true, extends=false)
     s if s == @engine.sel_move_left_and_modify_selection =>
@@ -365,6 +365,40 @@ fn RichView::tab(self : RichView, back : Bool) -> Bool {
 }
 
 ///|
+/// An arrow without a selector. macOS has one only where text can be typed.
+fn RichView::arrow(self : RichView, ev : @signal.KeyInput) -> Bool {
+  let extends = (ev.mods & @engine.mod_shift) != 0U
+  let mods = plain_mods(ev)
+  let primary = self.editor.driver.primary_mod()
+  let is_word = mods == @engine.mod_alt ||
+    (mods == primary && primary == @engine.mod_ctrl)
+  let forward = ev.key_code == @engine.vk_right ||
+    ev.key_code == @engine.vk_down
+  match ev.key_code {
+    k if k == @engine.vk_left || k == @engine.vk_right =>
+      if mods == @engine.mod_meta {
+        self.places.line_end(forward, extends~)
+      } else if mods == 0U || is_word {
+        self.step(forward, extends~, word=is_word)
+      } else {
+        return false
+      }
+    k if (k == @engine.vk_up || k == @engine.vk_down) &&
+      (mods == 0U || mods == @engine.mod_ctrl) =>
+      self.places.line(forward, extends~)
+    _ => return false
+  }
+  true
+}
+
+///|
+fn plain_mods(ev : @signal.KeyInput) -> UInt32 {
+  ev.mods & 0xFU & (@engine.mod_shift ^ 0xFFFFFFFFU)
+}
+
+///|
+/// Whether it took a key for which the app or the editor has a meaning of its own, whatever the
+/// platform makes of it.
 fn RichView::chord(self : RichView, ev : @signal.KeyInput) -> Bool {
   let editor = self.editor
   let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
@@ -378,41 +412,24 @@ fn RichView::chord(self : RichView, ev : @signal.KeyInput) -> Bool {
     return true
   }
   let extends = (ev.mods & @engine.mod_shift) != 0U
-  let mods = ev.mods & 0xFU & (@engine.mod_shift ^ 0xFFFFFFFFU)
+  let mods = plain_mods(ev)
   let primary = mods == editor.driver.primary_mod()
+  let is_mac = editor.driver.primary_mod() == @engine.mod_meta
   // On macOS Home and End are for the whole document, and elsewhere for the line.
-  let whole = primary || editor.driver.primary_mod() == @engine.mod_meta
+  let whole = primary || is_mac
   match ev.key_code {
     k if k == @engine.vk_page_up && mods == 0U =>
       self.places.page(false, extends~)
     k if k == @engine.vk_page_down && mods == 0U =>
       self.places.page(true, extends~)
-    k if (k == @engine.vk_up && primary) || (k == @engine.vk_home && whole) =>
-      self.go(self.edge(false), extends~)
-    k if (k == @engine.vk_down && primary) || (k == @engine.vk_end && whole) =>
-      self.go(self.edge(true), extends~)
-    // macOS has selectors for these only where text can be typed.
-    k if k == @engine.vk_left || k == @engine.vk_right => {
-      let forward = k == @engine.vk_right
-      if mods == @engine.mod_meta {
-        self.places.line_end(forward, extends~)
-      } else if mods == 0U || is_word_mod(mods) {
-        self.step(forward, extends~, word=mods != 0U)
-      } else {
-        return false
-      }
-    }
-    k if (k == @engine.vk_up || k == @engine.vk_down) && mods == 0U =>
-      self.places.line(k == @engine.vk_down, extends~)
+    k if (k == @engine.vk_up && primary && is_mac) ||
+      (k == @engine.vk_home && whole) => self.go(self.edge(false), extends~)
+    k if (k == @engine.vk_down && primary && is_mac) ||
+      (k == @engine.vk_end && whole) => self.go(self.edge(true), extends~)
     _ => return false
   }
   editor.reveal()
   true
-}
-
-///|
-fn is_word_mod(mods : UInt32) -> Bool {
-  mods == @engine.mod_alt || mods == @engine.mod_ctrl
 }
 
 ///|

@@ -9,19 +9,21 @@ struct DocView {
   driver : SceneDriver
   group : NodeHandle
   field : NodeHandle
+  list : VarListHandle
   items : () -> TextItems
   /// The anchor and the focus.
   selection : () -> (TextPoint, TextPoint)
   select : (TextPoint, TextPoint) -> Unit
+  hold : (TextPoint, TextPoint) -> Unit
+  held : () -> (TextPoint, TextPoint)
   timer : Timer
   mut press : DocPress?
   /// The last press, to count clicks.
   mut clicks : Int32
   mut click : DragEvent?
-  /// The line of the focus when that is at a soft wrap.
-  mut side : (TextPoint, @engine.CaretAffinity)?
-  /// The x that Up and Down keep to, from the left edge of `group`, for as long as the focus stays.
-  mut goal : (TextPoint, Float)?
+  /// What `put` knows of the focus for as long as that stays: the side of a soft wrap that it is on,
+  /// and the x that Up and Down keep to, from the left edge of `group`.
+  mut kept : (TextPoint, @engine.CaretAffinity, Float?)?
   /// How many more frames may scroll for the caret. A row that comes into sight is measured only
   /// then, so one may not be enough.
   mut reveal : Int32
@@ -29,9 +31,6 @@ struct DocView {
 
 ///|
 priv struct DocPress {
-  /// What the press itself selected, from its first place to its last.
-  from : TextPoint
-  to : TextPoint
   /// 0 selects by character, 1 by word, 2 by paragraph.
   unit : Int32
   x : Float
@@ -46,15 +45,21 @@ type Place = (Int32, Int32)
 
 ///|
 /// Makes the pointer select in the texts under `group` for `field`, a node with a `TextTarget` in it.
-/// `group` takes the press of whatever in it has no action, and `field` gets the focus. Create the
-/// list that the texts are in first: the view scrolls after it was laid out.
+/// `group` takes the press of whatever in it has no action, and `field` gets the focus. `list` has
+/// the texts in its rows.
+///
+/// `hold` is given the two places that a press selected, for `held` to say where they are now. As
+/// the ends of the selection, the owner takes them along with every edit.
 pub fn SceneDriver::doc_view(
   self : SceneDriver,
   group : NodeHandle,
   field : NodeHandle,
+  list : VarListHandle,
   items~ : () -> TextItems,
   selection~ : () -> (TextPoint, TextPoint),
   select~ : (TextPoint, TextPoint) -> Unit,
+  hold~ : (TextPoint, TextPoint) -> Unit,
+  held~ : () -> (TextPoint, TextPoint),
 ) -> DocView {
   let sc = group.scope()
   let tick : Ref[() -> Unit] = Ref(() => ())
@@ -62,15 +67,17 @@ pub fn SceneDriver::doc_view(
     driver: self,
     group,
     field,
+    list,
     items,
     selection,
     select,
+    hold,
+    held,
     timer: self.timer(sc, () => (tick.val)()),
     press: None,
     clicks: 0,
     click: None,
-    side: None,
-    goal: None,
+    kept: None,
     reveal: 0,
   }
   tick.val = () => view.autoscroll()
@@ -110,10 +117,14 @@ fn DocView::ends(self : DocView, items : TextItems) -> (Place, Place)? {
 
 ///|
 fn DocView::affinity(self : DocView) -> @engine.CaretAffinity {
-  if self.side is Some((at, side)) && at == (self.selection)().1 {
-    side
-  } else {
-    Downstream
+  self.kept.map_or(Downstream, kept => kept.1)
+}
+
+///|
+/// Tells the view that the texts or the selection changed.
+pub fn DocView::changed(self : DocView) -> Unit {
+  if self.kept is Some((at, _, _)) && at != (self.selection)().1 {
+    self.kept = None
   }
 }
 
@@ -138,12 +149,7 @@ fn DocView::put(
   (self.select)(anchor, focus)
   // The owner may have settled on a place beside it.
   let now = (self.selection)().1
-  self.side = if side is Upstream && now == focus {
-    Some((now, side))
-  } else {
-    None
-  }
-  self.goal = goal.map(x => (now, x))
+  self.kept = Some((now, if now == focus { side } else { Downstream }, goal))
   self.driver.scene.mark_dirty(@engine.dirty_paint)
 }
 
@@ -235,9 +241,8 @@ fn DocView::press_down(self : DocView, ev : DragEvent) -> Unit {
   } else {
     (items.point(a), items.point(b))
   }
+  (self.hold)(from, to)
   let p : DocPress = {
-    from,
-    to,
     unit,
     x,
     y,
@@ -246,7 +251,7 @@ fn DocView::press_down(self : DocView, ev : DragEvent) -> Unit {
   }
   self.press = Some(p)
   if extends {
-    self.stretch(items, p, a, b, side)
+    self.stretch(items, a, b, side)
   } else {
     self.put(from, to, side~)
   }
@@ -257,18 +262,11 @@ fn DocView::press_down(self : DocView, ev : DragEvent) -> Unit {
 fn DocView::stretch(
   self : DocView,
   items : TextItems,
-  p : DocPress,
   a : Place,
   b : Place,
   side : @engine.CaretAffinity,
 ) -> Unit {
-  // A caret moves with the edits of others.
-  let (from, to) = if p.from == p.to {
-    let anchor = (self.selection)().0
-    (anchor, anchor)
-  } else {
-    (p.from, p.to)
-  }
+  let (from, to) = (self.held)()
   guard (items.index)(from.key) is Some(i) && (items.index)(to.key) is Some(j) else {
     self.end_press()
     return
@@ -289,7 +287,7 @@ fn DocView::drag_to(self : DocView, p : DocPress) -> Unit {
   }
   let items = self.texts()
   if self.under(items, x, y, p.unit) is Some((a, b, side)) {
-    self.stretch(items, p, a, b, side)
+    self.stretch(items, a, b, side)
   }
 }
 
@@ -304,9 +302,80 @@ fn DocView::autoscroll(self : DocView) -> Unit {
 }
 
 ///|
+/// The node of an item, with its text laid out as it is now. What was edited since the last frame is
+/// laid out here, and an item without a node is scrolled to: whoever asks for a line shows it then.
+/// `None` when that does not come to it.
+fn DocView::node(self : DocView, key : UInt64) -> @engine.StableId? {
+  let { driver, list, .. } = self
+  let { scene, graph, .. } = driver
+  guard driver.text_shaper is Some(shaper) else { return None }
+  for _ in 0..<8 {
+    if graph.pending_effects() > 0 {
+      graph.flush() |> ignore
+    }
+    let items = self.texts()
+    guard (items.index)(key) is Some(i) else { return None }
+    let node = items.node(i)
+    if !scene.needs_layout() && node is Some(id) {
+      let text = (items.text)(i)
+      if scene.text_of(id) is None ||
+        scene.laid_out_text_shape(id, text, shaper.font_epoch()) is Some(_) {
+        return node
+      }
+    }
+    graph.untrack(() => list.before_layout())
+    if node is None {
+      (items.reveal)(i)
+    }
+    scene.mark_dirty(@engine.dirty_layout | @engine.dirty_paint)
+    guard driver.layout_for_input(shaper) else { return None }
+    graph.untrack(() => list.after_layout()) |> ignore
+  }
+  None
+}
+
+///|
+/// A line as it is drawn, for a place in it.
+priv struct DocLine {
+  node : @engine.StableId
+  start : Int32
+  end : Int32
+  side : @engine.CaretAffinity
+  /// Where layout has the caret. Of an atom it is the corner.
+  caret : @nb.Rect
+}
+
+///|
+/// The one answer to which line a place is in, wherever its row is and whatever changed since the
+/// last frame. `None` when it cannot be known.
+fn DocView::line_at(
+  self : DocView,
+  at : TextPoint,
+  side : @engine.CaretAffinity,
+) -> DocLine? {
+  let scene = self.driver.scene
+  guard self.node(at.key) is Some(node) &&
+    self.driver.text_shaper is Some(shaper) else {
+    return None
+  }
+  guard scene.text_of(node) is Some(_) else {
+    return scene
+      .layout_rect(node)
+      .map(box => {
+        let caret : @nb.Rect = { x: box.x, y: box.y, w: 0.0, h: 0.0, }
+        { node, start: 0, end: 1, side: Downstream, caret, }
+      })
+  }
+  guard scene.text_line_at(node, at.offset, side) is Some((start, end, side)) &&
+    scene.text_caret_rect(shaper, node, at.offset, affinity=side) is Some(caret) else {
+    return None
+  }
+  Some({ node, start, end, side, caret, })
+}
+
+///|
 /// Moves the focus one line on or back, and the anchor with it unless it `extends` the selection.
-/// It keeps to the x that the first of several steps started from. In a row without a node the lines
-/// are those that the text itself has.
+/// It keeps to the x that the first of several steps started from.
 pub fn DocView::line(self : DocView, forward : Bool, extends~ : Bool) -> Unit {
   self.lines(forward, extends, 1)
 }
@@ -314,16 +383,10 @@ pub fn DocView::line(self : DocView, forward : Bool, extends~ : Bool) -> Unit {
 ///|
 /// Moves the focus as `line` does, by as many lines as `group` is high.
 pub fn DocView::page(self : DocView, forward : Bool, extends~ : Bool) -> Unit {
-  let items = self.texts()
-  let driver = self.driver
-  let mut line : Float = 20.0
-  if driver.text_shaper is Some(shaper) &&
-    self.ends(items) is Some((_, (i, offset))) &&
-    items.node(i) is Some(id) &&
-    driver.scene.text_caret_rect(shaper, id, offset) is Some(caret) {
-    line = line.max(caret.h)
-  }
-  let height = driver.scene
+  let line = self
+    .line_at((self.selection)().1, self.affinity())
+    .map_or((20.0 : Float), line => line.caret.h.max(20.0))
+  let height = self.driver.scene
     .layout_rect(self.group.id())
     .map_or((0.0 : Float), r => r.h)
   self.lines(forward, extends, ((height / line).to_int() - 1).max(1))
@@ -336,149 +399,92 @@ fn DocView::lines(
   extends : Bool,
   count : Int32,
 ) -> Unit {
-  let items = self.texts()
-  guard self.ends(items) is Some((anchor, focus)) else { return }
-  let start = if extends || (focus > anchor) == forward {
-    focus
-  } else {
-    anchor
-  }
-  let mut at = start
-  let mut side = if start == focus {
+  guard self.ends(self.texts()) is Some((from, to)) else { return }
+  let (anchor, focus) = (self.selection)()
+  let mut at = if extends || (to > from) == forward { focus } else { anchor }
+  let mut side = if at == focus {
     self.affinity()
   } else {
     @engine.CaretAffinity::Downstream
   }
-  let mut goal = match self.goal {
-    Some((at, x)) if at == (self.selection)().1 => Some(x)
-    _ => None
-  }
+  let mut goal = self.kept.bind(kept => kept.2)
+  let mut moved = false
   for _ in 0..<count {
-    let (next, on, x) = self.step(items, at, side, goal, forward)
-    if next == at {
+    guard self.step(at, side, goal, forward) is Some((next, on, x)) &&
+      next != at else {
       break
     }
     at = next
     side = on
-    goal = x
+    goal = Some(x)
+    moved = true
   }
-  let focus = items.point(at)
-  self.put(
-    if extends {
-      (self.selection)().0
-    } else {
-      focus
-    },
-    focus,
-    side~,
-    goal?,
-  )
+  if moved || anchor != focus {
+    self.put(if extends { anchor } else { at }, at, side~, goal?)
+  }
 }
 
 ///|
+/// The place one line on or back from another one, and the x that was kept to. `None` when one of the
+/// two lines is not known.
 fn DocView::step(
   self : DocView,
-  items : TextItems,
-  at : Place,
+  at : TextPoint,
   side : @engine.CaretAffinity,
   goal : Float?,
   forward : Bool,
-) -> (Place, @engine.CaretAffinity, Float?) {
+) -> (TextPoint, @engine.CaretAffinity, Float)? {
   let driver = self.driver
   let scene = driver.scene
-  let (i, offset) = at
-  let text = (items.text)(i)
+  guard self.line_at(at, side) is Some({ node, caret, .. }) &&
+    driver.text_shaper is Some(shaper) &&
+    driver.settled_node(node) is Some({ map, .. }) else {
+    return None
+  }
   let left = driver
     .settled_node(self.group.id())
-    .map_or((0.0 : Float), node => node.window_rect.x)
-  let mut goal = goal
-  match (items.node(i), driver.text_shaper) {
-    (Some(id), Some(shaper)) =>
-      if driver.settled_node(id) is Some({ map, window_rect, .. }) {
-        let caret = if scene.text_of(id) is Some(_) {
-          scene.text_caret_rect(shaper, id, offset, affinity=side)
-        } else {
-          None
-        }
-        let x = goal.unwrap_or(
-          caret.map_or(window_rect.x, caret => map.map_rect(caret).x) - left,
-        )
-        goal = Some(x)
-        if caret is Some(caret) {
-          let (x, _) = map.unmap_point(left + x, 0.0)
-          if driver.next_line(shaper, id, caret, x, forward) is Some((pos, on)) {
-            return ((i, character_start(text, pos)), on, goal)
-          }
-        }
-      }
-    _ => {
-      let rest = if forward { text[offset:] } else { text[:offset] }
-      if rest.contains_char('\n') {
-        let state = {
-          ..@engine.TextEditState::new(text~),
-          anchor: offset,
-          focus: offset,
-        }
-        let selector = if forward {
-          @engine.sel_move_down
-        } else {
-          @engine.sel_move_up
-        }
-        return (
-          (i, state.apply_unshaped_selector(selector).0.focus),
-          Downstream,
-          goal,
-        )
-      }
+    .map_or((0.0 : Float), group => group.window_rect.x)
+  let goal = goal.unwrap_or(map.map_rect(caret).x - left)
+  if scene.text_of(node) is Some((text, _)) {
+    let (x, _) = map.unmap_point(left + goal, 0.0)
+    if driver.next_line(shaper, node, caret, x, forward) is Some((pos, on)) {
+      return Some(({ ..at, offset: character_start(text, pos), }, on, goal))
     }
   }
+  let items = self.texts()
+  guard (items.index)(at.key) is Some(i) else { return None }
   let j = if forward { i + 1 } else { i - 1 }
   if j < 0 || j >= (items.count)() {
-    return ((i, if forward { text.length() } else { 0 }), Downstream, goal)
+    let end = if forward { (items.text)(i).length() } else { 0 }
+    return Some(({ ..at, offset: end, }, Downstream, goal))
   }
-  let text = (items.text)(j)
-  if items.node(j) is Some(id) &&
-    driver.settled_node(id) is Some({ map, layout_rect: box, .. }) &&
-    scene.text_of(id) is Some(_) &&
-    driver.text_shaper is Some(shaper) &&
-    goal is Some(x) {
-    let (x, _) = map.unmap_point(left + x, 0.0)
-    let y = if forward { box.y + 1.0 } else { box.y + box.h - 1.0 }
-    if scene.text_caret_at(shaper, id, x, y) is Some((pos, on)) {
-      return ((j, character_start(text, pos)), on, goal)
-    }
+  let key = (items.key)(j)
+  guard self.node(key) is Some(node) &&
+    driver.settled_node(node) is Some({ map, layout_rect: box, .. }) else {
+    return None
   }
-  // From here the near end, but all of a picture.
-  let is_whole = items.node(j) is Some(id) && scene.text_of(id) is None
-  let offset = if forward == is_whole { text.length() } else { 0 }
-  ((j, offset), Downstream, goal)
+  guard scene.text_of(node) is Some((text, _)) else {
+    // All of a picture.
+    let offset = if forward { 1 } else { 0 }
+    return Some(({ key, offset, }, Downstream, goal))
+  }
+  let (x, _) = map.unmap_point(left + goal, 0.0)
+  let y = if forward { box.y + 1.0 } else { box.y + box.h - 1.0 }
+  scene
+  .text_caret_at(shaper, node, x, y)
+  .map(to => ({ key, offset: character_start(text, to.0), }, to.1, goal))
 }
 
 ///|
-/// The start or the end of the line that the focus is in.
+/// The start or the end of the line that the focus is in. `None` when that line is not known.
 pub fn DocView::line_edge(self : DocView, forward : Bool) -> TextPoint? {
-  let items = self.texts()
-  guard self.ends(items) is Some((_, (i, offset))) else { return None }
-  let text = (items.text)(i)
-  let side = self.affinity()
-  let line = match items.node(i) {
-    Some(id) => {
-      let on = if side is Upstream { (offset - 1).max(0) } else { offset }
-      self.driver.scene.text_range_at(id, on, line=true)
-    }
-    None => None
-  }
-  let (start, end) = match line {
-    Some(line) => line
-    None => {
-      let start = text[:offset].rev_find("\n").map_or(0, at => at + 1)
-      let end = text[offset:]
-        .find("\n")
-        .map_or(text.length(), at => offset + at)
-      (start, end)
-    }
-  }
-  Some(items.point((i, if forward { end } else { start })))
+  let focus = (self.selection)().1
+  self
+  .line_at(focus, self.affinity())
+  .map(line => {
+    let offset = if forward { line.end } else { line.start }
+    { ..focus, offset, }
+  })
 }
 
 ///|
@@ -489,16 +495,11 @@ pub fn DocView::line_end(
   extends~ : Bool,
 ) -> Unit {
   guard self.line_edge(forward) is Some(focus) else { return }
-  self.put(
-    if extends {
-      (self.selection)().0
-    } else {
-      focus
-    },
-    focus,
-    // At a soft wrap this is the end of the line and not the start of the next one.
-    side=if forward { Upstream } else { Downstream },
-  )
+  // At a soft wrap the end of the line is not the start of the next one.
+  let side : @engine.CaretAffinity = if forward { Upstream } else { Downstream }
+  guard self.line_at(focus, side) is Some({ side, .. }) else { return }
+  let anchor = if extends { (self.selection)().0 } else { focus }
+  self.put(anchor, focus, side~)
 }
 
 ///|

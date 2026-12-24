@@ -67,7 +67,10 @@ pub(all) struct TextTarget {
   /// What the host is shown in this session.
   mirror : (UInt32) -> TextMirror
   edit : (HostEdit) -> Unit
-  /// A selector or a chord. Whether the field took it.
+  /// A key that means something to this field in particular, asked for before `key`. Whether it took
+  /// it: then nobody else acts on it, a browser neither.
+  chord : (KeyInput) -> Bool
+  /// A selector of the platform, or a key that it has none for. Whether the field took it.
   key : (KeyInput) -> Bool
   select_all : () -> Unit
   /// The selected text, for the clipboard, and with `true` it goes. `None` when there is none.
@@ -132,13 +135,17 @@ pub fn SceneDriver::adopt_text_target(
 /// The text under the composition of this field changed by something else than the input method: a
 /// peer, undo, a command. The field has ended the composition already. The host drops its marked
 /// text, and what it still sends for it is of an old session, so nothing of it lands in the new
-/// text. Every such change ends here.
+/// text. Every such change ends here. With `kept` the text that was composed stays, and the app
+/// hears of it as of what was typed.
 pub fn SceneDriver::composition_ended(
   self : SceneDriver,
   field : @engine.StableId,
+  kept~ : Bool,
 ) -> Unit {
-  if field.is_present() && pack_id(field) == self.ime_owner {
-    self.discard_session()
+  guard field.is_present() && pack_id(field) == self.ime_owner else { return }
+  self.discard_session()
+  if kept && self.fields.get(self.ime_owner) is Some(Doc(_, key)) {
+    self.outbox.push(TextEdited(key))
   }
 }
 

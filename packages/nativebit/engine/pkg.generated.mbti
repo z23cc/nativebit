@@ -1553,6 +1553,7 @@ pub fn Scene::take_scroll_settled(Self) -> Array[(StableId, Int32, Int32, Float,
 pub fn[T : TextLayoutPort] Scene::text_caret_at(Self, T, StableId, Float, Float) -> (Int32, CaretAffinity)?
 pub fn[T : TextLayoutPort] Scene::text_caret_rect(Self, T, StableId, Int32, affinity? : CaretAffinity) -> @nativebit.Rect?
 pub fn[T : TextLayoutPort] Scene::text_glyph_at(Self, T, StableId, Float, Float) -> Int32?
+pub fn Scene::text_line_at(Self, StableId, Int32, CaretAffinity) -> (Int32, Int32, CaretAffinity)?
 pub fn Scene::text_of(Self, StableId) -> (String, TextStyle)?
 pub fn[T : TextLayoutPort] Scene::text_position_at(Self, T, StableId, Float, Float) -> Int32?
 pub fn Scene::text_range_at(Self, StableId, Int32, line? : Bool) -> (Int32, Int32)?

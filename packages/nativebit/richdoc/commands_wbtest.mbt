@@ -252,14 +252,17 @@ test "a tick writes one marker into all blocks of the item" {
   )
   assert_eq(editor.draw(), "[x] |a\n  b\n  - c")
   clock.val += 1000UL
-  let update = editor.run(SetChecked(2UL, false), at_ms=clock.val)
+  let update = editor.run(SetChecked(2UL, 20UL, false), at_ms=clock.val)
   assert_true(update is Some({ changed: [1UL, 3UL], .. }))
   assert_eq(editor.draw(), "[ ] |a\n  b\n  - c")
   for block in editor.blocks.list {
     assert_eq(block.levels[0], Item(20UL, Task(false)))
   }
-  assert_true(!editor.can(SetChecked(2UL, false)))
-  assert_true(!editor.can(SetChecked(9UL, true)))
+  assert_true(!editor.can(SetChecked(2UL, 20UL, false)))
+  assert_true(!editor.can(SetChecked(9UL, 20UL, true)))
+  // An item that is no task, and one that the block is not in.
+  assert_true(!editor.can(SetChecked(3UL, 21UL, true)))
+  assert_true(!editor.can(SetChecked(2UL, 21UL, true)))
 }
 
 ///|
@@ -464,7 +467,7 @@ test "a pasted item is not the item it was copied from" {
   // Nor when the two come together.
   editor.pick((1, 0), (1, 1))
   assert_true(editor.now(Backspace))
-  assert_true(editor.now(SetChecked(0UL, true)) is false)
+  assert_true(editor.now(SetChecked(0UL, ids[0], true)) is false)
   assert_eq(editor.draw(), "- a\n- |\n- a\n- b")
 }
 

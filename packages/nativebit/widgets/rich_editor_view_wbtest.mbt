@@ -6,12 +6,16 @@ priv struct RichPage {
   field : @signal.NodeHandle
   shaper : @engine.DeterministicMetricsShaper
   mut now_ns : UInt64
+  /// Whether the editor can only be read.
+  locked : @signal.Signal[Bool]
 }
 
 ///|
 fn RichPage::RichPage(
   markdown : String,
   height~ : Float = 400.0,
+  image? : (@richdoc.Picture) -> @signal.ImageSource?,
+  keys? : Array[(UInt32, RichAction)],
 ) -> RichPage raise {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let root = driver
@@ -45,6 +49,7 @@ fn RichPage::RichPage(
     scope,
     @richdoc.read_markdown(markdown).document,
   )
+  let locked = scope.signal(false)
   let field = ui.rich_editor(
     scope,
     around,
@@ -53,6 +58,9 @@ fn RichPage::RichPage(
     height=() => height,
     label="Notes",
     placeholder="Write",
+    read_only=() => locked.get(),
+    image?,
+    keys?,
   )
   let page : RichPage = {
     editor,
@@ -60,6 +68,7 @@ fn RichPage::RichPage(
     field,
     shaper: @engine.DeterministicMetricsShaper::new(),
     now_ns: 1000000000UL,
+    locked,
   }
   page.frame()
   page

@@ -524,6 +524,70 @@ test "styles of whole words come back from Markdown" {
 }
 
 ///|
+/// Bold, italic and struck text in letters: "b", "i" and "s" before each part.
+fn styled(parts : ArrayView[(String, String)]) -> Inlines {
+  Inlines::concat(
+    parts
+    .iter()
+    .map(part => {
+      Inlines::new(part.1, style={
+        ..plain_style,
+        bold: part.0.contains_char('b'),
+        italic: part.0.contains_char('i'),
+        strike: part.0.contains_char('s'),
+      })
+    })
+    .collect(),
+  )
+}
+
+///|
+test "styles that overlap within a word leave the text as it is" {
+  for
+    one in (
+      [
+        ([("b", "ab"), ("bi", "cd"), ("i", "ef")], "**ab*cd***_ef_"),
+        ([("i", "ab"), ("bi", "cd"), ("b", "ef")], "*ab**cd***__ef__"),
+        ([("b", "ab"), ("i", "cd"), ("b", "ef")], "**ab***cd***ef**"),
+      ] : Array[(Array[(String, String)], String)]) {
+    let text = styled(one.0)
+    assert_eq(markdown_inlines(text, one_line=false), one.1)
+    check_markdown(Document::new([Block::new(Paragraph(text))]))
+  }
+  // Markdown cannot say these, so a word has what all of it has.
+  for
+    one in (
+      [
+        ([("b", "ab"), ("bi", "cd"), ("i", "ef"), ("", "gh i")], "abcdefgh i"),
+        ([("b", "a b"), ("bis", "c"), ("b", "d")], "**a bcd**"),
+        ([("", "x"), ("b", "*"), ("", "y")], "x\\*y"),
+      ] : Array[(Array[(String, String)], String)]) {
+    assert_eq(markdown_inlines(styled(one.0), one_line=false), one.1)
+  }
+  let dice = Dice(80UL)
+  for _ in 0..<20000 {
+    let parts = Array::makei(1 + dice.below(7), _ => {
+      let style = StringBuilder()
+      for mark in ["b", "i", "s"] {
+        if dice.below(2) == 0 {
+          style.write_string(mark)
+        }
+      }
+      (
+        style.to_string(),
+        dice.pick(["a", "bc", "d e", "中", "*", "(f", "_g."]),
+      )
+    })
+    let text = styled(parts)
+    let markdown = markdown_inlines(text, one_line=false)
+    let read = read_markdown(markdown).document.blocks[0].body
+    guard read is Paragraph(again) && again.text == text.text else {
+      fail("\{markdown} of \{@debug.to_string(parts)}")
+    }
+  }
+}
+
+///|
 test "blocks come back from Markdown" {
   let dice = Dice(79UL)
   for _ in 0..<3000 {
@@ -609,4 +673,16 @@ test "a Markdown table comes back as it was" {
   assert_eq(document.blocks[3].body, Custom(custom))
   let again = read_markdown(markdown_of(document)).document
   assert_eq(seen(again), seen(document))
+  // A bar in what a cell leads to does not end it.
+  for
+    cell in [
+      "[a](b\\|c)", "[a](b \"c\\|d\")", "![a](b\\|c)", "![a\\|b](c \"d\\|e\")",
+    ] {
+    let document = read_markdown("| h | j |\n|---|---|\n| \{cell} | 2 |\n").document
+    guard document.blocks[0].body is Custom({ data, .. }) else {
+      fail("no table")
+    }
+    assert_true(data.contains(cell))
+    assert_eq(seen(read_markdown(data).document), seen(document))
+  }
 }

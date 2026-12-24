@@ -2,8 +2,8 @@
 /// The slice as Markdown. `read_markdown` gives the same document but for what Markdown has not:
 /// underlines, colors and the size of pictures. Mentions and custom blocks are text then, empty
 /// paragraphs go, and a line break in a heading below the second level or in code within a text is
-/// a space. A style that ends at a space takes it out, and one that starts or ends beside a
-/// punctuation mark within a word may be read as text.
+/// a space. A style that ends at a space takes it out, and where Markdown has no way to change the
+/// style within a word, the text around has only the styles that go through whole words.
 pub fn write_markdown(slice : Slice) -> String {
   let blocks = slice.to_blocks()
   blocks.drop_empty()
@@ -218,7 +218,8 @@ fn markdown_target(url : String, title : String) -> String {
     out.write_char('<')
   }
   for c in url {
-    if c is ('\\' | '<' | '>' | '(' | ')' | '&') {
+    // A bar would end the cell of a table.
+    if c is ('\\' | '<' | '>' | '(' | ')' | '&' | '|') {
       out.write_char('\\')
     }
     out.write_char(c)
@@ -229,7 +230,7 @@ fn markdown_target(url : String, title : String) -> String {
   if !title.is_empty() {
     out.write_string(" \"")
     for c in title {
-      if c is ('\\' | '"' | '&') {
+      if c is ('\\' | '"' | '&' | '|') {
         out.write_char('\\')
       }
       out.write_char(c)
@@ -240,7 +241,7 @@ fn markdown_target(url : String, title : String) -> String {
 }
 
 ///|
-/// A piece of a text on its way to Markdown.
+/// A part of a text on its way to Markdown.
 priv struct Chunk {
   text : String
   style : Style
@@ -277,17 +278,76 @@ fn markdown_inlines(
   cell~ : Bool = false,
 ) -> String {
   let pieces = markdown_pieces(text, one_line)
-  let out = StringBuilder()
-  let open : Array[Wrap] = []
-  let close = () => {
-    match open.pop() {
-      Some(Link(link)) =>
-        out.write_string("](\{markdown_target(link.url, link.title)})")
-      Some(Mark(mark)) => out.write_string(delimiter(mark))
-      None => ()
+  let out = marked(pieces, cell)
+  // Within a word Markdown reads some marks as text. A word has one style then.
+  if changes_in_word(pieces) && !reads_as(out, pieces) {
+    marked(markdown_pieces(text, one_line, by_word=true), cell)
+  } else {
+    out
+  }
+}
+
+///|
+fn changes_in_word(pieces : Array[Chunk]) -> Bool {
+  for i in 1..<pieces.length() {
+    let a = pieces[i - 1]
+    let b = pieces[i]
+    if !a.is_gap() && !b.is_gap() && a.style.emphasis() != b.style.emphasis() {
+      return true
     }
   }
+  false
+}
+
+///|
+/// Whether the parser finds the text of the pieces in it.
+fn reads_as(markdown : String, pieces : Array[Chunk]) -> Bool {
+  guard @markdown.parse(markdown).blocks is [Paragraph(inlines)] else {
+    return false
+  }
+  let found = inlines
+    .iter()
+    .map(one => {
+      match one {
+        Text(span) => span.text
+        Image(_) => "\u{FFFC}"
+      }
+    })
+    .join("")
+  found.trim() == pieces.iter().map(piece => piece.text).join("").trim()
+}
+
+///|
+/// The styles that asterisks and tildes stand for.
+fn Style::emphasis(self : Style) -> (Bool, Bool, Bool) {
+  (self.bold, self.italic, self.strike)
+}
+
+///|
+fn marked(pieces : Array[Chunk], cell : Bool) -> String {
+  let out = StringBuilder()
+  let open : Array[Wrap] = []
+  // The ones of them with underscores.
+  let underscored : Array[Wrap] = []
+  // How many asterisks were just written that end something.
+  let mut ended = 0
+  let close = () => {
+    let mark = match open.pop() {
+      Some(Link(link)) => "](\{markdown_target(link.url, link.title)})"
+      Some(Mark(mark) as wrap) =>
+        if underscored.last() == Some(wrap) {
+          ignore(underscored.pop())
+          "_".repeat(delimiter(mark).length())
+        } else {
+          delimiter(mark)
+        }
+      None => ""
+    }
+    out.write_string(mark)
+    ended = if mark is ['*', ..] { ended + mark.length() } else { 0 }
+  }
   for i, piece in pieces {
+    ended = 0
     let mut wanted = piece.style.wraps()
     if piece.is_gap() {
       // A delimiter beside a space is text, so a space ends what has to end behind it, and starts
@@ -315,12 +375,17 @@ fn markdown_inlines(
     let missing = wanted.filter(wrap => !open.contains(wrap))
     missing.sort_by((a, b) => length(b) - length(a))
     for wrap in missing {
-      out.write_string(
-        match wrap {
-          Link(_) => "["
-          Mark(mark) => delimiter(mark)
-        },
-      )
+      let mut mark = match wrap {
+        Link(_) => "["
+        Mark(mark) => delimiter(mark)
+      }
+      if ended > 0 && mark is ['*', ..] && ended + mark.length() > 3 {
+        // More than three asterisks beside each other are read as something else.
+        mark = "_".repeat(mark.length())
+        underscored.push(wrap)
+      }
+      ended = 0
+      out.write_string(mark)
       open.push(wrap)
     }
     match piece.atom {
@@ -381,8 +446,13 @@ fn code_span(text : String) -> String {
 
 ///|
 /// The runs with each line break and each space at an end of a style on its own. Such a space has
-/// only the styles of both sides, for a delimiter beside a space is text.
-fn markdown_pieces(text : Inlines, one_line : Bool) -> Array[Chunk] {
+/// only the styles of both sides, for a delimiter beside a space is text. `by_word` leaves a word
+/// the styles that all of it has.
+fn markdown_pieces(
+  text : Inlines,
+  one_line : Bool,
+  by_word~ : Bool = false,
+) -> Array[Chunk] {
   // What Markdown has not is gone first, so that a run is as long as it can be.
   let flat = InlinesBuilder()
   for run in text.runs {
@@ -445,17 +515,36 @@ fn markdown_pieces(text : Inlines, one_line : Bool) -> Array[Chunk] {
   while pieces.last() is Some({ text: "\n", style: { code: false, .. }, .. }) {
     ignore(pieces.pop())
   }
+  let within = (style : Style, other : Style) => {
+    ..style,
+    bold: style.bold && other.bold,
+    italic: style.italic && other.italic,
+    strike: style.strike && other.strike,
+  }
+  if by_word {
+    let mut start = 0
+    while start < pieces.length() {
+      let mut end = start + 1
+      if !pieces[start].is_gap() {
+        let mut all = pieces[start].style
+        while pieces.get(end) is Some(piece) && !piece.is_gap() {
+          all = within(all, piece.style)
+          end += 1
+        }
+        for i in start..<end {
+          pieces[i] = { ..pieces[i], style: within(pieces[i].style, all), }
+        }
+      }
+      start = end
+    }
+  }
   let narrow = (from : Int32, to : Int32, step : Int32) => {
     let mut beside = plain_style
     let mut i = from
     while i != to {
       let piece = pieces[i]
       if piece.is_gap() {
-        let mut style = piece.style
-        for mark in ([Bold, Italic, Strike] : Array[Mark]) {
-          style = style.with_mark(mark, style.has(mark) && beside.has(mark))
-        }
-        pieces[i] = { ..piece, style, }
+        pieces[i] = { ..piece, style: within(piece.style, beside), }
       } else {
         beside = piece.style
       }

@@ -13,7 +13,7 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       let summary = ui.surface(sc, body, layout={
         ..@engine.LayoutStyle::default()
         .with_w(Pct(100))
-        .with_repeat(137, Fit)
+        .with_repeat(96, Fit)
         .with_dense(),
         gap: 8,
       })
@@ -36,12 +36,89 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
             radius: @nb.Corners::all(6),
           },
         )
-        let count = ["5,000", "3,000", "2,000"][i]
+        let count = ["5,000", "4,000", "1,000"][i]
         ui.text(sc, card, () => label, size=12, color=p => p.text_primary)
         |> ignore
-        ui.text(sc, card, () => count, size=20, color=p => p.text_primary)
+        ui.text(sc, card, () => count, size=17, color=p => p.text_primary)
         |> ignore
       }
+      let build = sc.signal(1)
+      let history = sc.signal(-1)
+      let chosen = sc.signal(2)
+      let number = i => (5000 - i).to_string()
+      ui.lazy_grid(
+        sc,
+        body,
+        1494UL,
+        () => 5000,
+        item_pt=36,
+        viewport_h=108,
+        min_cell_width=80,
+        item_label=number,
+        active=sc.signal(-1),
+        selected=build,
+        label="Builds",
+        (s, cell, i, state) => {
+          let tile = ui.surface(
+            s,
+            cell,
+            layout={
+              ..@engine.LayoutStyle::default().with_h(Pt(32)),
+              direction: Row,
+              align_items: Center,
+              justify_content: Center,
+              gap: 6,
+              border_width: 1,
+              margin_l: 2,
+              margin_r: 2,
+              margin_t: 2,
+            },
+            paint=p => {
+              ..@engine.PaintStyle::default(),
+              bg: if (state.selected)() {
+                p.tone_soft(Accent)
+              } else {
+                p.bg_input
+              },
+              border_color: if (state.active)() {
+                p.tone(Accent)
+              } else {
+                p.bg_input
+              },
+              radius: @nb.Corners::all(6),
+            },
+          )
+          ui.surface(
+            s,
+            tile,
+            layout=@engine.LayoutStyle::default().with_w(Pt(7)).with_h(Pt(7)),
+            paint=p => {
+              ..@engine.PaintStyle::default(),
+              bg: if i % 5 == 2 {
+                p.text_muted
+              } else {
+                p.success
+              },
+              radius: @nb.Corners::all(4),
+            },
+          )
+          |> ignore
+          ui.text(s, tile, () => number(i), size=13, color=p => {
+            if (state.selected)() {
+              p.tone_text(Accent)
+            } else {
+              p.text_primary
+            }
+          })
+          |> ignore
+        },
+        on_activate=i => {
+          let row = i + i / 5 + 1
+          history.set(row)
+          chosen.set(row)
+        },
+      )
+      |> ignore
       let area = ui.scroll_area(
         sc,
         body,
@@ -63,8 +140,9 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         item_pt=32,
         page=area.scroll,
         headers=() => headers,
-        active=sc.signal(-1),
-        selected=sc.signal(2),
+        active=history,
+        selected=chosen,
+        on_activate=i => if i % 6 != 0 { build.set(i - i / 6 - 1) },
         label="Builds",
         (s, row, i, state) => {
           let group = i / 6

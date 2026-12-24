@@ -290,6 +290,7 @@ fn LazyListHandle::layout(
 }
 
 ///|
+/// Pass row_items=false when the renderer supplies individual accessible cells.
 pub fn mount_lazy_list(
   owner : Scope,
   parent : NodeHandle,
@@ -300,6 +301,7 @@ pub fn mount_lazy_list(
   vertical~ : Bool = true,
   measured~ : Bool = false,
   headers~ : () -> Array[Int32] = () => [],
+  row_items~ : Bool = true,
   render_row : (Scope, NodeHandle, Int32) -> Unit,
 ) -> LazyListHandle {
   let driver = scroll.driver
@@ -360,13 +362,15 @@ pub fn mount_lazy_list(
       h.rows.remove(i)
       hook.insets.remove(engine_pack(row.id()))
     })
-    sc.effect(() => {
-      driver.set_ax_role(
-        row,
-        AxPosition::new(i + 1, total()).map(p => AxRole::ListItem(p)),
-      )
-      |> ignore
-    })
+    if row_items {
+      sc.effect(() => {
+        driver.set_ax_role(
+          row,
+          AxPosition::new(i + 1, total()).map(p => AxRole::ListItem(p)),
+        )
+        |> ignore
+      })
+    }
     render_row(sc, row, i)
     box
   })

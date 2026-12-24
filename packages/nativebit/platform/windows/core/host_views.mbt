@@ -29,11 +29,22 @@ extern "C" fn nb_views_create(
   packed : UInt64,
   name : Bytes,
   len : Int32,
+  style : UInt32,
 ) -> Int32 = "nb_views_create"
 
 ///|
 #borrow(key)
-extern "C" fn nb_views_reserve(window : Int64, key : Bytes, len : Int32) = "nb_views_reserve"
+extern "C" fn nb_views_reserve(
+  window : Int64,
+  key : Bytes,
+  len : Int32,
+) -> Int32 = "nb_views_reserve"
+
+///|
+extern "C" fn nb_views_disable(window : Int64) = "nb_views_disable"
+
+///|
+extern "C" fn nb_views_failed(window : Int64) -> UInt64 = "nb_views_failed"
 
 ///|
 #borrow(xy)
@@ -52,6 +63,7 @@ extern "C" fn nb_views_action(
 ///|
 priv struct ViewBindings {
   session : UInt64
+  ids : Map[UInt64, @signal.HostViewId]
   stage : () -> Bool
   close : () -> Unit
 }
@@ -103,7 +115,9 @@ fn NativeWindow::stage_views(
       buf.length(),
     )
     guard stop != 0 else { return false }
-    views.tab_stop(row.id, stop == 2)
+    if stop != 3 {
+      views.tab_stop(row.id, stop == 2)
+    }
   }
   true
 }
@@ -124,6 +138,13 @@ pub fn NativeWindow::install_host_views(
     nb_views_enable(self.handle) != 0 else {
     return None
   }
+  for command in commands {
+    let key = @utf8.encode(command)
+    if nb_views_reserve(self.handle, key, key.length()) == 0 {
+      nb_views_disable(self.handle)
+      return None
+    }
+  }
   let ext = @signal.WorkbenchExt::new(
     driver,
     host_caps=app.caps(),
@@ -132,12 +153,10 @@ pub fn NativeWindow::install_host_views(
   )
   guard ext.install_host_views(session~, window=self.id.to_uint64())
     is Some(views) else {
+    nb_views_disable(self.handle)
     return None
   }
-  for command in commands {
-    let key = @utf8.encode(command)
-    nb_views_reserve(self.handle, key, key.length())
-  }
+  let ids : Map[UInt64, @signal.HostViewId] = Map([])
   let windows = match app.view_focus {
     Some(m) => m
     None => {
@@ -148,6 +167,16 @@ pub fn NativeWindow::install_host_views(
   }
   let xy : FixedArray[Float] = [0, 0]
   windows[self.id] = () => {
+    guard self.handle != 0L else { return }
+    while self.handle != 0L {
+      let failed = nb_views_failed(self.handle)
+      if failed == 0UL {
+        break
+      }
+      if ids.get(failed) is Some(id) {
+        views.report(id, Failed(Unavailable("Win32 control lost"))) |> ignore
+      }
+    }
     guard self.handle != 0L else { return }
     let instance = nb_views_focused(self.handle)
     while self.handle != 0L && nb_views_press(self.handle, xy) != 0 {
@@ -173,6 +202,7 @@ pub fn NativeWindow::install_host_views(
   }
   self.views = Some({
     session,
+    ids,
     stage: () => self.stage_views(views),
     close: () => windows.remove(self.id),
   })
@@ -186,6 +216,7 @@ pub fn NativeWindow::view_factory(
   self : NativeWindow,
   sc : @signal.Scope,
   class_name : String,
+  style~ : UInt32 = 0U,
 ) -> @signal.HostViewFactory {
   let name = @utf8.encode(class_name)
   let command = (id : @signal.HostViewId, action : Int32) => {
@@ -208,9 +239,24 @@ pub fn NativeWindow::view_factory(
         id.ax_id(),
         name,
         name.length(),
+        style,
       )
-      guard status >= 0 else { return Failed(Unsupported) }
-      sc.on_cleanup(() => command(id, 1))
+      guard status >= 0 else {
+        return Failed(
+          Unavailable(
+            match status {
+              -2 => "CreateWindowExW failed"
+              -3 => "Could not cloak layered window"
+              _ => "Invalid Win32 class"
+            },
+          ),
+        )
+      }
+      v.ids[id.instance] = id
+      sc.on_cleanup(() => {
+        v.ids.remove(id.instance)
+        command(id, 1)
+      })
       Ready(status != 0)
     },
     destroy: id => command(id, 0),

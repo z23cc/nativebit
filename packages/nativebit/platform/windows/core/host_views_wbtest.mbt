@@ -3,10 +3,16 @@
 test "the real window stages a Win32 field and its covering frame through Signal" {
   let ctx = AppContext::new_warp()
   defer ctx.destroy()
-  let win = NativeWindow::new(ctx, b"Views", 180, 120)
+  let win = NativeWindow::new(ctx, b"Views", 360, 120)
   defer win.destroy()
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
-  let views = win.install_host_views(ctx, driver, session=87UL).unwrap()
+  assert_true(
+    win.install_host_views(ctx, driver, session=87UL, commands=["unknown"])
+    is None,
+  )
+  let views = win
+    .install_host_views(ctx, driver, session=87UL, commands=["p"])
+    .unwrap()
   let root = driver.mount_root(1UL).unwrap()
   defer root.scope().dispose()
   let sc = root.scope().child()
@@ -15,8 +21,8 @@ test "the real window stages a Win32 field and its covering frame through Signal
     root,
     2UL,
     win.view_factory(sc, "EDIT"),
-    label="Search",
-    layout=@engine.LayoutStyle::default().with_w(Pt(80)).with_h(Pt(30)),
+    label="城市",
+    layout=@engine.LayoutStyle::default().with_w(Pt(220)).with_h(Pt(32)),
     radius=8,
   )
   let (w, h, s) = win.metrics()

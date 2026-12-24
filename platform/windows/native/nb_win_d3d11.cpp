@@ -2322,6 +2322,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     auto gpu = nb_win_surface_device(reinterpret_cast<int64_t>(app));
     if (!gpu) return NB_SUBMIT_RETRY;
     const HRESULT hr = views->prepare(gpu.Get(), p.header, p.commands, p.quads);
+    if (hr == E_INVALIDARG) return NB_SUBMIT_NEED_FULL;
     if (FAILED(hr)) {
       NbWinSrwWriteGuard lock(&app->render_lock);
       mark_device_result(app, hr);
@@ -2365,6 +2366,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
   if (win->views) {
     if (metrics != win->metrics_gen.load() || !win->alive) return NB_SUBMIT_RETRY;
     const HRESULT hr = win->views->present(state.target.texture.Get());
+    if (hr == E_INVALIDARG) return NB_SUBMIT_NEED_FULL;
     if (FAILED(hr)) {
       NbWinSrwWriteGuard lock(&app->render_lock);
       mark_device_result(app, hr);

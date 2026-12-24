@@ -100,7 +100,6 @@ struct NbAxShared {
   HWND hwnd = nullptr;
   uint32_t epoch = 1U;
   NbSnapPtr committed;
-  bool view_host = false;
   std::vector<NbWinAxChild> children;
   const NbWinAxChild *child(HWND child_hwnd, uint64_t id) const {
     for (const auto &c : children) if (c.hwnd == child_hwnd && c.instance == id) return &c;
@@ -488,8 +487,6 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     } else if (is_root() && IsEqualIID(riid, __uuidof(IRawElementProviderFragmentRoot))) {
       *ppv = static_cast<IRawElementProviderFragmentRoot *>(this);
     } else if (is_root() && IsEqualIID(riid, __uuidof(IRawElementProviderHwndOverride))) {
-      NbWinSrwReadGuard g(&sh_->lock);
-      if (!sh_->view_host) return E_NOINTERFACE;
       *ppv = static_cast<IRawElementProviderHwndOverride *>(this);
     } else if (child_) {
       return E_NOINTERFACE;
@@ -585,16 +582,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n);
     if (FAILED(hr)) return hr;
-    if (child_) {
-      NbWinSrwReadGuard g(&sh_->lock);
-      auto c = sh_->child(child_, instance_);
-      if (!c) return kElementNotAvailable;
-      if (propertyId == UIA_ControlTypePropertyId && c->type) {
-        pRetVal->vt = VT_I4;
-        pRetVal->lVal = c->type;
-      }
-      return S_OK; // Other properties and patterns belong to the system control.
-    }
+    // VT_EMPTY delegates type, name and state to the HWND's system provider.
+    if (child_) return S_OK;
     if (is_root()) {
       if (propertyId == UIA_FrameworkIdPropertyId) SetBstr(pRetVal, L"NativeBit", 9U);
       return S_OK;
@@ -870,17 +859,24 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     if (FAILED(hr)) return hr;
     if (!snap) return S_OK;
     uint64_t hit = 0ULL;
+    HWND host = nullptr;
+    POINT pt{};
     {
       NbWinSrwReadGuard g(&sh_->lock);
-      POINT pt{LONG(std::floor(x)) - sh_->accepted_origin_x, LONG(std::floor(y)) - sh_->accepted_origin_y};
-      const NbWinAxChild *native = nullptr;
+      if (!sh_->children.empty()) host = sh_->hwnd;
+      pt = {LONG(std::floor(x)) - sh_->accepted_origin_x, LONG(std::floor(y)) - sh_->accepted_origin_y};
+    }
+    // Never send to the window thread under the snapshot lock.
+    DWORD_PTR recipient = 0;
+    if (host) SendMessageTimeoutW(host, NB_AX_HIT, WPARAM(pt.x), LPARAM(pt.y),
+                                  SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &recipient);
+    {
+      NbWinSrwReadGuard g(&sh_->lock);
       for (const auto &c : sh_->children) {
-        if ((!native || native->hwnd == c.parent) && snap->index.count(c.packed) &&
-            PtInRect(&c.rect, pt) && (*c.contains)(float(pt.x), float(pt.y))) native = &c;
-      }
-      if (native) {
-        *pRetVal = new NbUiaProvider(sh_, epoch, native->packed, native->hwnd, native->instance);
-        return S_OK;
+        if (c.hwnd == reinterpret_cast<HWND>(recipient) && snap->index.count(c.packed)) {
+          *pRetVal = new NbUiaProvider(sh_, epoch, c.packed, c.hwnd, c.instance);
+          return S_OK;
+        }
       }
       // Later records paint above earlier ones: the last containing node wins.
       for (const NbAxNode &c : snap->nodes) {
@@ -1884,6 +1880,28 @@ void nb_win_uia_shutdown_window(NbWinWindowContext *win) {
   delete st;
 }
 
+static bool nb_ax_refresh_children(NbAxShared *sh, std::vector<NbWinAxChild> children) {
+  bool changed = children.size() != sh->children.size();
+  for (size_t i = 0; !changed && i < children.size(); ++i) {
+    const auto &a = children[i], &b = sh->children[i];
+    changed = a.hwnd != b.hwnd || a.parent != b.parent || a.instance != b.instance;
+  }
+  sh->children = std::move(children);
+  return changed;
+}
+
+void nb_win_uia_refresh_views(NbWinWindowContext *win) {
+  if (!win->uia || !win->views) return;
+  auto children = win->views->ax_children();
+  auto sh = win->uia->shared;
+  NbNotify n;
+  {
+    NbWinSrwWriteGuard g(&sh->lock);
+    n.structure = nb_ax_refresh_children(sh.get(), std::move(children));
+  }
+  nb_raise(sh, win->uia->root, n);
+}
+
 void nb_win_uia_on_frame_accepted(NbWinWindowContext *win) {
   if (win == nullptr || win->uia == nullptr) return;
   auto children = win->views ? win->views->ax_children() : std::vector<NbWinAxChild>{};
@@ -1891,8 +1909,6 @@ void nb_win_uia_on_frame_accepted(NbWinWindowContext *win) {
   {
     NbAxShared *sh = win->uia->shared.get();
     NbWinSrwWriteGuard g(&sh->lock);
-    sh->view_host = win->views != nullptr;
-    sh->children = std::move(children);
     sh->last_submit_accepted = true;
     sh->accepted_valid = true;
     sh->accepted_origin_x = win->client_origin_x_px;
@@ -1900,6 +1916,7 @@ void nb_win_uia_on_frame_accepted(NbWinWindowContext *win) {
     sh->accepted_scale = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
     sh->in_live_sizing = win->in_live_sizing;
     nb_commit_locked(sh, &n);
+    if (win->views && nb_ax_refresh_children(sh, std::move(children))) n.structure = true;
   }
   nb_raise(win->uia->shared, win->uia->root, n);
 }

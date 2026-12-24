@@ -18,6 +18,29 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 int failures;
+volatile LONG waited;
+HRESULT WINAPI noDisplay() {
+  InterlockedIncrement(&waited);
+  return E_FAIL;
+}
+HRESULT WINAPI slowDisplay() {
+  Sleep(500);
+  return S_OK;
+}
+void waitTest(NbWinViews& views) {
+  LARGE_INTEGER hz{}, start{}, end{};
+  QueryPerformanceFrequency(&hz);
+  for (auto wait : {noDisplay, slowDisplay}) {
+    views.flush = wait;
+    QueryPerformanceCounter(&start);
+    views.pace();
+    QueryPerformanceCounter(&end);
+    double ms = 1000. * double(end.QuadPart - start.QuadPart) / double(hz.QuadPart);
+    std::printf("pacing %s %.2fms\n", wait == noDisplay ? "immediate failure" : "timeout", ms);
+    CHECK(ms >= 10 && ms < 350 && waited == 1);
+  }
+  views.flush = nullptr;
+}
 #define EXPECT(expr)                                              \
   do {                                                            \
     if (!(expr)) {                                                \
@@ -211,13 +234,18 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     auto style = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
     editField =
         CreateWindowExW(0, L"EDIT", L"abcdef", style, 12, 6, 90, 22, w, nullptr, nullptr, nullptr);
-    button = CreateWindowExW(0, L"BUTTON", L"OK", style, 10, 35, 52, 22, w, nullptr, nullptr, nullptr);
+    button = CreateWindowExW(0, L"BUTTON", L"OK", style | BS_AUTOCHECKBOX, 10, 35, 52, 22, w, nullptr,
+                             nullptr, nullptr);
     original = reinterpret_cast<WNDPROC>(
         SetWindowLongPtrW(editField, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(fieldProc)));
   }
   return DefWindowProcW(w, msg, wp, lp);
 }
 // An external UIA client asks the window under the point, not the cloaked HWND.
+struct Probe {
+  POINT point;
+  CONTROLTYPEID want;
+};
 DWORD WINAPI query_edit(void* data) {
   CHECK(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)));
   {
@@ -225,7 +253,8 @@ DWORD WINAPI query_edit(void* data) {
     ComPtr<IUIAutomation> client;
     CHECK(SUCCEEDED(CoCreateInstance(automation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&client))));
     ComPtr<IUIAutomationElement> target;
-    HRESULT hr = client->ElementFromPoint(*static_cast<POINT*>(data), &target);
+    auto& probe = *static_cast<Probe*>(data);
+    HRESULT hr = client->ElementFromPoint(probe.point, &target);
     CONTROLTYPEID type = 0;
     RECT box{};
     if (target) {
@@ -233,8 +262,8 @@ DWORD WINAPI query_edit(void* data) {
       target->get_CurrentBoundingRectangle(&box);
     }
     std::printf("UIA at_point=%08lx type=%d expected=%d bounds=(%ld,%ld,%ld,%ld)\n", hr, type,
-                UIA_EditControlTypeId, box.left, box.top, box.right, box.bottom);
-    CHECK(SUCCEEDED(hr) && type == UIA_EditControlTypeId);
+                probe.want, box.left, box.top, box.right, box.bottom);
+    EXPECT(SUCCEEDED(hr) && type == probe.want);
   }
   CoUninitialize();
   return 0;
@@ -283,6 +312,7 @@ ComPtr<IRawElementProviderFragment> test_ax(int64_t handle) {
     CHECK(SUCCEEDED(root->ElementProviderFromPoint(pt.x + x, pt.y + y, &hit)) && hit);
     ComPtr<IRawElementProviderSimple> simple;
     CHECK(SUCCEEDED(hit.As(&simple)));
+    if (!want) return hit;
     VARIANT type;
     CHECK(SUCCEEDED(simple->GetPropertyValue(UIA_ControlTypePropertyId, &type)) && type.vt == VT_I4 &&
           type.lVal == want);
@@ -290,26 +320,30 @@ ComPtr<IRawElementProviderFragment> test_ax(int64_t handle) {
   };
   at(220, 115, UIA_GroupControlTypeId);
   at(129, 33, UIA_GroupControlTypeId);
-  at(160, 120, UIA_ButtonControlTypeId);
-  auto hit = at(156, 54, UIA_EditControlTypeId);
+  at(160, 120, 0);
+  auto hit = at(156, 54, 0);
   UiaRect r{};
   CHECK(SUCCEEDED(hit->get_BoundingRectangle(&r)));
   CHECK(r.left == pt.x + 152 && r.top == pt.y + 44 && r.width == 180 && r.height == 44);
   ComPtr<IRawElementProviderSimple> simple, native;
   CHECK(SUCCEEDED(hit.As(&simple)) && SUCCEEDED(simple->get_HostRawElementProvider(&native)) && native);
-  POINT query{pt.x + 156, pt.y + 54};
-  HANDLE worker = CreateThread(nullptr, 0, query_edit, &query, 0, nullptr);
-  CHECK(worker);
-  auto deadline = GetTickCount64() + 30000;
-  while (WaitForSingleObject(worker, 1) == WAIT_TIMEOUT) {
-    CHECK(GetTickCount64() < deadline);
-    MSG msg{};
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-      TranslateMessage(&msg);
-      DispatchMessageW(&msg);
+  auto queryAt = [&](int x, int y, CONTROLTYPEID expected) {
+    Probe query{{pt.x + x, pt.y + y}, expected};
+    HANDLE worker = CreateThread(nullptr, 0, query_edit, &query, 0, nullptr);
+    CHECK(worker);
+    auto deadline = GetTickCount64() + 30000;
+    while (WaitForSingleObject(worker, 1) == WAIT_TIMEOUT) {
+      CHECK(GetTickCount64() < deadline);
+      MSG msg{};
+      while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+      }
     }
-  }
-  CloseHandle(worker);
+    CloseHandle(worker);
+  };
+  queryAt(156, 54, UIA_EditControlTypeId);
+  queryAt(160, 120, UIA_CheckBoxControlTypeId);
   HWND wpanel = GetParent(editField);
   HWND extra = CreateWindowExW(0, L"BUTTON", L"Extra", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 73, 28,
                                36, 22, wpanel, nullptr, nullptr, nullptr);
@@ -342,12 +376,12 @@ void input(int64_t handle) {
   wc.lpszClassName = L"TestPanel";
   CHECK(RegisterClassW(&wc));
   const uint8_t name[] = "TestPanel";
-  CHECK(nb_views_create(handle, 2, 98, name, 9) > 0 && editField && button);
+  CHECK(nb_views_create(handle, 2, 98, name, 9, 0) > 0 && editField && button);
   auto stage = [&](int inert) {
     float values[]{128, 32,  240, 132, 128, 32, 240, 132, 1,  2,   128, 32,  240, 132,
                    1,   128, 32,  240, 132, 24, 24,  24,  24, 200, 84,  136, 66,  0};
     nb_views_begin(handle, 8, win->metrics_gen.load(), win->scale_factor);
-    CHECK(nb_views_place(handle, 2, 98, 1, inert, values, 28) == 2);
+    CHECK(nb_views_place(handle, 2, 98, 1, inert, values, 28) > 0);
     CHECK(submit(handle, 128, false, 8) == NB_SUBMIT_ACCEPTED);
   };
   // A slot resumes after submit returns. The very first accepted frame must expose its children.
@@ -495,7 +529,7 @@ void input(int64_t handle) {
   EXPECT(downs == 1);
   EnableWindow(panel, TRUE);
   if (GetCapture()) ReleaseCapture();
-  downs = 1;
+
   SetFocus(parent);
   stage(1);
   real(157, 54, true);
@@ -560,9 +594,11 @@ int main() {
   nb_host_window_destroy(handle);
   handle = nb_host_window_create(app, nullptr, 0, 440, 240);
   win = reinterpret_cast<NbWinWindowContext*>(handle);
+  SetEnvironmentVariableW(L"NB_WIN_PRESENT_STATS", L"1");
   CHECK(win && nb_views_enable(handle) && !nb_views_enable(handle));
+  CHECK(!nb_views_reserve(handle, reinterpret_cast<const uint8_t*>("unknown"), 7));
   const uint8_t name[] = "EDIT";
-  CHECK(nb_views_create(handle, 1, 99, name, 4) >= 0);
+  CHECK(nb_views_create(handle, 1, 99, name, 4, 0) >= 0);
   auto edit = FindWindowExW(win->hwnd, nullptr, L"EDIT", nullptr);
   CHECK(edit);
   SetWindowTextW(edit, L"         NativeBit    Windows");
@@ -577,7 +613,7 @@ int main() {
   win->force_next_submit_retry = true;
   CHECK(submit(handle, 72, true, 2) == NB_SUBMIT_RETRY);
   check(132);
-  CHECK(submit(handle, 72, false, 3) == NB_SUBMIT_RETRY);
+  CHECK(submit(handle, 72, false, 3) == NB_SUBMIT_NEED_FULL);
   check(132);
   CHECK(submit(handle, 72, false, 2) == NB_SUBMIT_ACCEPTED);
   check(72);
@@ -616,12 +652,16 @@ int main() {
   CHECK(nb_host_app_recover_device(app));
   CHECK(submit(handle, 90, true, 6) == NB_SUBMIT_ACCEPTED);
   check(90);
-  if (hosted) measure(handle);
+  if (hosted) {
+    measure(handle);
+    waitTest(*win->views);
+  }
   win->force_next_submit_retry = true;
   CHECK(submit(handle, 90, true, 12) == NB_SUBMIT_RETRY);
   ++win->metrics_gen;
   EXPECT(submit(handle, 90, false, 12) == NB_SUBMIT_NEED_FULL);
   CHECK(DestroyWindow(edit));
+  CHECK(nb_views_failed(handle) == 1 && !nb_views_failed(handle));
   EXPECT(submit(handle, 90, true, 13) == NB_SUBMIT_ACCEPTED);
   EXPECT(win->views->holes.size() == 1);
   CHECK(nb_host_app_simulate_device_lost(app));

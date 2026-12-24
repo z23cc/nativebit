@@ -1229,7 +1229,7 @@ void nb_win_window_pump(NbWinAppContext *app, int32_t wait_ms) {
           if (plane && plane->translate(msg)) continue;
         }
       }
-      if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) TranslateMessage(&msg);
+      if (msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) TranslateMessage(&msg);
       DispatchMessageW(&msg);
       // Apply click/Tab ownership before taking another key from the OS queue.
       if (app->view_windows && (msg.message == WM_LBUTTONDOWN ||

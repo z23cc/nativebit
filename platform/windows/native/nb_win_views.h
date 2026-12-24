@@ -1,7 +1,9 @@
 #ifndef NATIVEBIT_WIN_VIEWS_H
 #define NATIVEBIT_WIN_VIEWS_H
 #include "nb_win_render_internal.h"
-#include <functional>
+constexpr UINT NB_AX_HIT = WM_APP + 314;
+constexpr UINT NB_AX_REFRESH = WM_APP + 315;
+void nb_win_uia_refresh_views(NbWinWindowContext*);
 #include <memory>
 
 // Built on the UI thread. UIA workers never walk the live window hierarchy.
@@ -9,9 +11,7 @@ struct NbWinAxChild {
   uint64_t packed, instance;
   HWND hwnd, parent;
   RECT rect;
-  int type;
   bool focused;
-  std::shared_ptr<const std::function<bool(float, float)>> contains;
 };
 
 struct NbWinHole {
@@ -21,6 +21,8 @@ struct NbWinHole {
 // The implementation and its DComp import live in a separate archive member.
 // The renderer can use these hooks without linking the optional host.
 struct NbWinViews {
+  HRESULT(WINAPI* flush)() = nullptr;
+  virtual HRESULT pace() = 0;
   bool fail_before_commit = false;  // Deterministic retry in the WARP suite.
   std::vector<NbWinHole> holes;
   Microsoft::WRL::ComPtr<ID3D11BlendState> erase;
@@ -34,11 +36,13 @@ struct NbWinViews {
 
 extern "C" {
 int32_t nb_views_enable(int64_t);
-int32_t nb_views_create(int64_t, uint64_t, uint64_t, const uint8_t*, int32_t);
+int32_t nb_views_create(int64_t, uint64_t, uint64_t, const uint8_t*, int32_t, uint32_t);
+void nb_views_disable(int64_t);
+uint64_t nb_views_failed(int64_t);
 void nb_views_action(int64_t, uint64_t, int32_t);
 uint64_t nb_views_focused(int64_t);
 int32_t nb_views_press(int64_t, float*);
-void nb_views_reserve(int64_t, const uint8_t*, int32_t);
+int32_t nb_views_reserve(int64_t, const uint8_t*, int32_t);
 void nb_views_begin(int64_t, uint32_t, uint32_t, float);
 int32_t nb_views_place(int64_t, uint64_t, uint64_t, uint32_t, int32_t, const float*, int32_t);
 }

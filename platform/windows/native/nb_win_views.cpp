@@ -5,8 +5,7 @@
 #include <versionhelpers.h>
 #include <windowsx.h>
 #include <imm.h>
-#include <ole2.h>
-#include <uiautomation.h>
+
 #include <deque>
 #include <cmath>
 #include <algorithm>
@@ -46,6 +45,8 @@ struct Slot {
   bool retired = false;
   ComPtr<IDCompositionVisual> visual;
   HWND last = nullptr;
+  HFONT font = nullptr;
+  UINT dpi = 0;
 };
 
 bool isEdit(HWND w) {
@@ -54,19 +55,15 @@ bool isEdit(HWND w) {
   return lstrcmpiW(name, L"EDIT") == 0;
 }
 
+bool usable(HWND w) { return (GetWindowLongPtrW(w, GWL_STYLE) & WS_VISIBLE) && IsWindowEnabled(w); }
 std::vector<HWND> tabStops(HWND root) {
   std::vector<HWND> result;
-  if (!IsWindowEnabled(root)) return result;
-  EnumChildWindows(
-      root,
-      [](HWND w, LPARAM arg) -> BOOL {
-        if ((GetWindowLongPtrW(w, GWL_STYLE) & (WS_VISIBLE | WS_TABSTOP)) == (WS_VISIBLE | WS_TABSTOP) &&
-            IsWindowEnabled(w))
-          reinterpret_cast<std::vector<HWND>*>(arg)->push_back(w);
-        return TRUE;
-      },
-      reinterpret_cast<LPARAM>(&result));
-  if (result.empty() && (GetWindowLongPtrW(root, GWL_STYLE) & WS_TABSTOP)) result.push_back(root);
+  auto walk = [&](auto& self, HWND w) -> void {
+    if (!usable(w)) return;
+    if (GetWindowLongPtrW(w, GWL_STYLE) & WS_TABSTOP) result.push_back(w);
+    for (HWND c = GetWindow(w, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) self(self, c);
+  };
+  walk(walk, root);
   return result;
 }
 
@@ -119,6 +116,28 @@ float4 ps(V v):SV_Target {
 }
 )";
 
+// The wait can outlive its window. Never capture a device or a window in the worker.
+struct Fence {
+  HANDLE done = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+  HRESULT(WINAPI* wait)() = nullptr;
+  HRESULT hr = S_OK;
+  ~Fence() {
+    if (done) CloseHandle(done);
+  }
+  static void CALLBACK run(PTP_CALLBACK_INSTANCE, void* data) {
+    std::unique_ptr<std::shared_ptr<Fence>> job(static_cast<std::shared_ptr<Fence>*>(data));
+    auto& f = **job;
+    f.hr = f.wait();
+    SetEvent(f.done);
+  }
+};
+thread_local std::unordered_map<HWINEVENTHOOK, HWND> observers;
+void CALLBACK changed(HWINEVENTHOOK hook, DWORD event, HWND w, LONG object, LONG, DWORD, DWORD) {
+  auto it = observers.find(hook);
+  if (it != observers.end() && w && (object == OBJID_WINDOW || event == EVENT_OBJECT_FOCUS) &&
+      (event == EVENT_OBJECT_DESTROY || IsChild(it->second, w)))
+    PostMessageW(it->second, NB_AX_REFRESH, 0, 0);
+}
 struct Plane final : NbWinViews {
   NbWinWindowContext* win;
   std::unordered_map<uint64_t, Slot> slots;
@@ -141,7 +160,51 @@ struct Plane final : NbWinViews {
   bool installed = false, internalTab = false;
   uint64_t wanted = 0;
 
+  HWINEVENTHOOK hook = nullptr;
+  bool trace = false;
+  std::deque<uint64_t> failed;
+  std::shared_ptr<Fence> fence = std::make_shared<Fence>();
+  HRESULT pace() override {
+    auto& f = *fence;
+    LARGE_INTEGER start{}, now{}, hz{};
+    QueryPerformanceFrequency(&hz);
+    QueryPerformanceCounter(&start);
+    HRESULT hr = E_FAIL;
+    if (f.done && WaitForSingleObject(f.done, 0) == WAIT_OBJECT_0) {
+      ResetEvent(f.done);
+      f.wait = flush ? flush : DwmFlush;
+      auto* job = new std::shared_ptr<Fence>(fence);
+      if (!TrySubmitThreadpoolCallback(Fence::run, job, nullptr)) {
+        delete job;
+        SetEvent(f.done);
+      } else {
+        hr = WaitForSingleObject(f.done, 50) == WAIT_OBJECT_0 ? f.hr : HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+      }
+    }
+    if (FAILED(hr)) {
+      QueryPerformanceCounter(&now);
+      auto elapsed = (now.QuadPart - start.QuadPart) * 1000 / hz.QuadPart;
+      if (elapsed < 16) Sleep(DWORD(16 - elapsed));
+    }
+    return hr;
+  }
+  void fail(uint64_t id) {
+    Slot* s = live(id);
+    if (!s) return;
+    s->retired = true;
+    failed.push_back(id);
+    nb_win_window_notify_surface_changed(win->app);
+  }
   ~Plane() override {
+    if (hook) {
+      observers.erase(hook);
+      UnhookWinEvent(hook);
+    }
+    for (auto& pair : slots) {
+      auto& s = pair.second;
+      if (s.hwnd) DestroyWindow(s.hwnd);
+      if (s.font) DeleteObject(s.font);
+    }
     if (installed) --win->app->view_windows;
   }
   Slot* live(uint64_t id) {
@@ -180,34 +243,51 @@ struct Plane final : NbWinViews {
     s.last = next;
   }
 
-  // Keep the raw child untouched. Only the forwarded point is inverse-scaled.
-  POINT local(const Placement& p, POINT pt, HWND child) {
-    auto rootWindow = slots.at(p.id).hwnd;
+  POINT screen(const Placement& p, POINT pt) {
     RECT r{};
-    GetClientRect(rootWindow, &r);
-    POINT q{LONG(std::floor((float(pt.x) - p.x) * float(r.right) / p.w)),
-            LONG(std::floor((float(pt.y) - p.y) * float(r.bottom) / p.h))};
-    MapWindowPoints(rootWindow, child, &q, 1);
-    return q;
+    GetWindowRect(slots.at(p.id).hwnd, &r);
+    return {r.left + LONG(std::floor((float(pt.x) - p.x) * float(r.right - r.left) / p.w)),
+            r.top + LONG(std::floor((float(pt.y) - p.y) * float(r.bottom - r.top) / p.h))};
   }
-  HWND hit(POINT& pt) {
+  HWND hit(POINT& pt, LRESULT& code) {
+    auto walk = [&](auto& self, HWND w) -> HWND {
+      RECT r{};
+      if (!usable(w) || !GetWindowRect(w, &r) || !PtInRect(&r, pt)) return nullptr;
+      LRESULT area = SendMessageW(w, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y));
+      if (area <= HTNOWHERE) return nullptr;
+      if (area == HTCLIENT)
+        for (HWND c = GetWindow(w, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+          if (auto targetWindow = self(self, c)) return targetWindow;
+        }
+      code = area;
+      return w;
+    };
     for (auto& p : accepted.rows) {
       Slot* s = live(p.id);
       if (!s || !contains(p, float(pt.x), float(pt.y))) continue;
-      HWND w = s->hwnd;
-      pt = local(p, pt, w);
-      for (;;) {
-        HWND child =
-            ChildWindowFromPointEx(w, pt, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT);
-        if (!child || child == w) return w;
-        MapWindowPoints(w, child, &pt, 1);
-        w = child;
-      }
+      pt = screen(p, pt);
+      return walk(walk, s->hwnd);
     }
     return nullptr;
   }
-
   bool pointer(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) override {
+    if (msg == NB_AX_HIT) {
+      POINT pt{LONG(wp), LONG(lp)};
+      LRESULT code = 0;
+      result = reinterpret_cast<LRESULT>(hit(pt, code));
+      return true;
+    }
+    if (msg == NB_AX_REFRESH) {
+      nb_win_uia_refresh_views(win);
+      return true;
+    }
+    if (msg == WM_PARENTNOTIFY && LOWORD(wp) == WM_DESTROY) {
+      for (auto& pair : slots)
+        if (pair.second.hwnd == reinterpret_cast<HWND>(lp)) {
+          fail(pair.first);
+          pair.second.hwnd = nullptr;
+        }
+    }
     bool cursor = msg == WM_SETCURSOR, wheel = msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL;
     if (forwarding) return cursor;
     if (msg == WM_MOUSELEAVE) {
@@ -222,7 +302,8 @@ struct Plane final : NbWinViews {
     if (cursor) GetCursorPos(&point);
     if (cursor || wheel) ScreenToClient(parent, &point);
     POINT pt = point;
-    HWND w = hit(pt);
+    LRESULT code = HTCLIENT;
+    HWND w = hit(pt, code);
     if (msg == WM_MOUSEMOVE && w != hover) {
       if (hover) SendMessageW(hover, WM_MOUSELEAVE, 0, 0);
       hover = w;
@@ -240,7 +321,8 @@ struct Plane final : NbWinViews {
       }
       // The parent class deliberately has no CS_DBLCLKS.
       DWORD now = GetTickCount();
-      if (w == lastClick && button == msg && now - time <= GetDoubleClickTime() &&
+      if ((GetClassLongPtrW(w, GCL_STYLE) & CS_DBLCLKS) && w == lastClick && button == msg &&
+          now - time <= GetDoubleClickTime() &&
           2 * std::abs(point.x - at.x) <= GetSystemMetrics(SM_CXDOUBLECLK) &&
           2 * std::abs(point.y - at.y) <= GetSystemMetrics(SM_CYDOUBLECLK)) {
         msg += 2;
@@ -254,9 +336,17 @@ struct Plane final : NbWinViews {
     }
     forwarding = true;
     if (cursor)
-      result = SendMessageW(w, msg, reinterpret_cast<WPARAM>(w), lp);
-    else
-      result = SendMessageW(w, msg, wp, wheel ? lp : MAKELPARAM(pt.x, pt.y));
+      result = SendMessageW(w, msg, reinterpret_cast<WPARAM>(w), MAKELPARAM(code, HIWORD(lp)));
+    else if (wheel)
+      result = SendMessageW(w, msg, wp, lp);
+    else if (code != HTCLIENT) {
+      UINT nc = msg >= WM_XBUTTONDOWN ? WM_NCXBUTTONDOWN + (msg - WM_XBUTTONDOWN)
+                                      : WM_NCMOUSEMOVE + (msg - WM_MOUSEMOVE);
+      result = SendMessageW(w, nc, MAKEWPARAM(code, HIWORD(wp)), MAKELPARAM(pt.x, pt.y));
+    } else {
+      ScreenToClient(w, &pt);
+      result = SendMessageW(w, msg, wp, MAKELPARAM(pt.x, pt.y));
+    }
     forwarding = false;
     return true;
   }
@@ -265,6 +355,23 @@ struct Plane final : NbWinViews {
   bool translate(MSG& m) override {
     auto id = owner(m.hwnd);
     auto* p = interactive(id);
+    if (m.message == WM_MOUSELEAVE && id && hover == m.hwnd) {
+      POINT pt{};
+      GetCursorPos(&pt);
+      ScreenToClient(win->hwnd, &pt);
+      LRESULT code = 0;
+      if (hit(pt, code) == m.hwnd) return true;
+    }
+    if (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST && id &&
+        (!p || GetCapture() != m.hwnd)) {
+      m.hwnd = win->hwnd;
+      if (m.message != WM_MOUSEWHEEL && m.message != WM_MOUSEHWHEEL) {
+        POINT pt = m.pt;
+        ScreenToClient(m.hwnd, &pt);
+        m.lParam = MAKELPARAM(pt.x, pt.y);
+      }
+      return false;
+    }
     if (!p) return false;
     if (m.message == WM_MOUSEWHEEL || m.message == WM_MOUSEHWHEEL) {
       m.hwnd = win->hwnd;
@@ -273,9 +380,18 @@ struct Plane final : NbWinViews {
     if (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST && m.hwnd == GetCapture()) {
       POINT pt = m.pt;
       ScreenToClient(win->hwnd, &pt);
-      pt = local(*p, pt, m.hwnd);
+      pt = screen(*p, pt);
+      ScreenToClient(m.hwnd, &pt);
       m.lParam = MAKELPARAM(pt.x, pt.y);
       return false;
+    }
+    if ((m.message == WM_SYSKEYDOWN || m.message == WM_SYSKEYUP || m.message == WM_KEYDOWN ||
+         m.message == WM_KEYUP) &&
+        (m.wParam == VK_MENU || m.wParam == VK_F10)) {
+      // Alt+numpad emits WM_CHAR to the original EDIT on key-up.
+      TranslateMessage(&m);
+      SendMessageW(win->hwnd, m.message, m.wParam, m.lParam);
+      return true;
     }
     if (m.message != WM_KEYDOWN && m.message != WM_KEYUP) return false;
     const auto vk = m.wParam;
@@ -319,28 +435,20 @@ struct Plane final : NbWinViews {
       Slot* s = live(p.id);
       if (p.inert || !s) continue;
       RECT bounds{};
-      GetClientRect(s->hwnd, &bounds);
-      if (bounds.right <= 0 || bounds.bottom <= 0) continue;
-      float sx = p.w / float(bounds.right), sy = p.h / float(bounds.bottom);
+      if (!GetWindowRect(s->hwnd, &bounds) || IsRectEmpty(&bounds)) continue;
+      float sx = p.w / float(bounds.right - bounds.left), sy = p.h / float(bounds.bottom - bounds.top);
       RECT visible{LONG(std::floor(p.left)), LONG(std::floor(p.top)), LONG(std::ceil(p.left + p.width)),
                    LONG(std::ceil(p.top + p.height))};
-      auto admits = std::make_shared<const std::function<bool(float, float)>>(
-          [p](float x, float y) { return contains(p, x, y); });
       auto visit = [&](auto& self, HWND child, HWND parent, RECT clip) -> void {
         RECT r{};
         // Signal shows a resumed slot after submit. Only descendants own their WS_VISIBLE state.
         if (parent && !(GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE)) return;
         if (!GetWindowRect(child, &r)) return;
-        MapWindowPoints(nullptr, s->hwnd, reinterpret_cast<POINT*>(&r), 2);
+        OffsetRect(&r, -bounds.left, -bounds.top);
         RECT scaled{std::lround(p.x + float(r.left) * sx), std::lround(p.y + float(r.top) * sy),
                     std::lround(p.x + float(r.right) * sx), std::lround(p.y + float(r.bottom) * sy)};
         if (!IntersectRect(&r, &scaled, &clip)) return;
-        wchar_t cls[24]{};
-        GetClassNameW(child, cls, 24);
-        int type = isEdit(child)                    ? UIA_EditControlTypeId
-                   : lstrcmpiW(cls, L"BUTTON") == 0 ? UIA_ButtonControlTypeId
-                                                    : 0;
-        out.push_back({s->packed, p.id, child, parent, r, type, GetFocus() == child, admits});
+        out.push_back({s->packed, p.id, child, parent, r, GetFocus() == child});
         for (HWND next = GetWindow(child, GW_CHILD); next; next = GetWindow(next, GW_HWNDNEXT))
           self(self, next, child, r);
       };
@@ -386,12 +494,24 @@ struct Plane final : NbWinViews {
     return S_OK;
   }
 
+  HRESULT attach(Slot& s) {
+    if (!IsWindow(s.hwnd)) return E_HANDLE;
+    if (s.visual) return S_OK;
+    ComPtr<IUnknown> content;
+    ComPtr<IDCompositionVisual> v;
+    TRY(device->CreateSurfaceFromHwnd(s.hwnd, &content));
+    TRY(device->CreateVisual(&v));
+    TRY(v->SetContent(content.Get()));
+    s.visual = v;
+    return S_OK;
+  }
   HRESULT prepare(ID3D11Device* dev, const NbFrameHeader& h, const uint8_t* cmds,
                   const uint8_t* quads) override {
     holes.clear();
     if (staged.metrics && (staged.id != h.frame_id || staged.metrics != win->metrics_gen.load() ||
                            std::fabs(staged.scale - h.scale_factor) > 1e-4f))
       return E_INVALIDARG;
+    if (dev != gpu.Get()) TRY(reset(dev));
     for (auto& p : staged.rows) {
       auto it = slots.find(p.id);
       if (it == slots.end() || it->second.retired) continue;
@@ -404,10 +524,15 @@ struct Plane final : NbWinViews {
       NbQuad q;
       std::memcpy(&q, quads + cmd.w1 * sizeof(q), sizeof(q));
       if (p.x != q.x || p.y != q.y || p.w != q.w || p.h != q.h) return E_INVALIDARG;
+      if (FAILED(attach(it->second))) {
+        if (FAILED(dev->GetDeviceRemovedReason())) return dev->GetDeviceRemovedReason();
+        fail(p.id);
+        continue;
+      }
       holes.push_back({p.command, static_cast<uint32_t>(std::lround(p.opacity * 255))});
     }
     holes.push_back({UINT32_MAX, 0});
-    if (dev != gpu.Get()) TRY(reset(dev));
+
     if (!surface || width != h.viewport_w_px || height != h.viewport_h_px) {
       ComPtr<IDCompositionSurface> next;
       TRY(device->CreateSurface(h.viewport_w_px, h.viewport_h_px, DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -460,14 +585,6 @@ struct Plane final : NbWinViews {
       auto it = slots.find(p.id);
       if (it == slots.end() || it->second.retired) continue;
       auto& s = it->second;
-      if (!s.visual) {
-        ComPtr<IUnknown> content;
-        ComPtr<IDCompositionVisual> v;
-        TRY(device->CreateSurfaceFromHwnd(s.hwnd, &content));
-        TRY(device->CreateVisual(&v));
-        TRY(v->SetContent(content.Get()));
-        s.visual = v;
-      }
       auto& v = s.visual;
       auto w = std::max(1L, std::lround(p.w / p.zoom)), h = std::max(1L, std::lround(p.h / p.zoom));
       const float sx = p.w / float(w), sy = p.h / float(h);
@@ -499,33 +616,77 @@ struct Plane final : NbWinViews {
       fail_before_commit = false;
       return E_FAIL;
     }
-    TRY(device->Commit());
+    // The visual samples the HWND independently of Commit. Paint it before exposing
+    // a hole, and restore the previous input geometry if publication fails.
+    struct Saved {
+      HWND hwnd;
+      RECT rect;
+      bool shown;
+    };
+    std::vector<Saved> saved;
+    for (auto& p : staged.rows) {
+      auto* s = live(p.id);
+      if (!s) continue;
+      HWND child = s->hwnd;
+      RECT r{};
+      if (!GetWindowRect(child, &r)) {
+        fail(p.id);
+        hr = E_INVALIDARG;
+        break;
+      }
+      MapWindowPoints(nullptr, win->hwnd, reinterpret_cast<POINT*>(&r), 2);
+      LONG w = std::max(1L, std::lround(p.w / p.zoom)), h = std::max(1L, std::lround(p.h / p.zoom));
+      LONG x = std::lround(p.x), y = std::lround(p.y);
+      bool shown = (GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE) != 0;
+      UINT dpi = GetDpiForWindow(win->hwnd);
+      if (shown && r.left == x && r.top == y && r.right == x + w && r.bottom == y + h && s->dpi == dpi)
+        continue;
+      saved.push_back({child, r, shown});
+      if (!SetWindowPos(child, nullptr, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW)) {
+        fail(p.id);
+        hr = E_INVALIDARG;
+        break;
+      }
+      if (s->dpi != dpi) {
+        NONCLIENTMETRICSW m{};
+        m.cbSize = sizeof(m);
+        if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(m), &m, 0, dpi)) {
+          if (auto font = CreateFontIndirectW(&m.lfMessageFont)) {
+            SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+            if (s->font) DeleteObject(s->font);
+            s->font = font;
+          }
+        }
+        s->dpi = dpi;
+      }
+      if (!RedrawWindow(child, nullptr, nullptr,
+                        RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW) ||
+          !live(p.id)) {
+        fail(p.id);
+        hr = E_INVALIDARG;
+        break;
+      }
+    }
+    if (SUCCEEDED(hr)) hr = device->Commit();
+    if (FAILED(hr)) {
+      for (auto& undo : saved) {
+        RECT r = undo.rect;
+        SetWindowPos(undo.hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                     SWP_NOACTIVATE | SWP_NOZORDER | (undo.shown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+      }
+      return hr;
+    }
     auto focusId = owner(GetFocus());
     if (focusId) slots.at(focusId).last = GetFocus();
     accepted = std::move(staged);
     if (focusId && !interactive(focusId)) SetFocus(win->hwnd);
     if (interactive(wanted)) reconcile(wanted);
     staged = {};
-    // A cloaked HWND supplies pixels, caret and accessibility geometry. Its
-    // screen position never moves ahead of the accepted visual on retry.
-    for (auto& p : accepted.rows) {
-      auto it = slots.find(p.id);
-      if (it == slots.end() || it->second.retired) continue;
-      HWND hwnd = it->second.hwnd;
-      RECT r{};
-      GetWindowRect(hwnd, &r);
-      MapWindowPoints(nullptr, win->hwnd, reinterpret_cast<POINT*>(&r), 2);
-      LONG x = std::lround(p.x), y = std::lround(p.y);
-      LONG w = std::max(1L, std::lround(p.w / p.zoom)), h = std::max(1L, std::lround(p.h / p.zoom));
-      if (r.left != x || r.top != y || r.right != x + w || r.bottom != y + h)
-        SetWindowPos(hwnd, nullptr, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
-    }
     if (IsWindowVisible(win->hwnd) && !IsIconic(win->hwnd)) {
       // Signal paces retries only. Commit is asynchronous and DWM can merge it.
       // A failed pacing wait cannot turn an already committed frame into Retry.
-      HRESULT flushed = DwmFlush();
-      wchar_t flag[2]{};
-      if (GetEnvironmentVariableW(L"NB_WIN_PRESENT_STATS", flag, 2) == 1 && flag[0] == L'1') {
+      HRESULT flushed = pace();
+      if (trace) {
         DCOMPOSITION_FRAME_STATISTICS stats{};
         HRESULT stat = device->GetFrameStatistics(&stats);
         std::printf(
@@ -554,6 +715,12 @@ int32_t nb_views_enable(int64_t handle) {
   auto next = std::make_unique<Plane>(win);
   auto dev = nb_win_surface_device(reinterpret_cast<int64_t>(win->app));
   if (!dev || FAILED(next->reset(dev.Get()))) return 0;
+  next->hook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, changed,
+                               GetCurrentProcessId(), GetCurrentThreadId(), WINEVENT_OUTOFCONTEXT);
+  if (!next->hook) return 0;
+  observers[next->hook] = win->hwnd;
+  wchar_t flag[2]{};
+  next->trace = GetEnvironmentVariableW(L"NB_WIN_PRESENT_STATS", flag, 2) == 1 && flag[0] == L'1';
   next->installed = true;
   ++win->app->view_windows;
   nb_win_d3d11_window_detach(win);
@@ -561,21 +728,32 @@ int32_t nb_views_enable(int64_t handle) {
   return 1;
 }
 
-int32_t nb_views_create(int64_t handle, uint64_t id, uint64_t packed, const uint8_t* name, int32_t len) {
+void nb_views_disable(int64_t handle) { nb_win_d3d11_window_detach(plane(handle)->win); }
+uint64_t nb_views_failed(int64_t handle) {
+  auto& q = plane(handle)->failed;
+  if (q.empty()) return 0;
+  auto id = q.front();
+  q.pop_front();
+  return id;
+}
+int32_t nb_views_create(int64_t handle, uint64_t id, uint64_t packed, const uint8_t* name, int32_t len,
+                        uint32_t style) {
   auto* v = plane(handle);
   if (!v || !id || v->slots.count(id) || !name || len < 1 || len > 255) return -1;
   wchar_t cls[256]{};
   if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, reinterpret_cast<const char*>(name), len, cls,
                            255))
     return -1;
-  HWND child = CreateWindowExW(WS_EX_LAYERED, cls, L"", WS_CHILD | WS_TABSTOP, 0, 0, 1, 1, v->win->hwnd,
-                               nullptr, GetModuleHandleW(nullptr), nullptr);
-  if (!child) return -1;
+  style &= ~DWORD(WS_VISIBLE | WS_POPUP);
+  if (!lstrcmpiW(cls, L"EDIT") && !(style & ES_MULTILINE)) style |= ES_AUTOHSCROLL;
+  HWND child = CreateWindowExW(WS_EX_LAYERED, cls, L"", WS_CHILD | WS_TABSTOP | style, 0, 0, 1, 1,
+                               v->win->hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+  if (!child) return -2;
   BOOL cloak = TRUE;
   if (!SetLayeredWindowAttributes(child, 0, 255, LWA_ALPHA) ||
       FAILED(DwmSetWindowAttribute(child, DWMWA_CLOAK, &cloak, sizeof(cloak)))) {
     DestroyWindow(child);
-    return -1;
+    return -3;
   }
   if (GetWindow(child, GW_CHILD) || lstrcmpiW(cls, L"STATIC") == 0)
     SetWindowLongPtrW(child, GWL_STYLE, GetWindowLongPtrW(child, GWL_STYLE) & ~LONG_PTR(WS_TABSTOP));
@@ -597,14 +775,17 @@ int32_t nb_views_place(int64_t handle, uint64_t id, uint64_t packed, uint32_t co
     return 0;
   v->staged.rows.push_back({id, command, inert != 0, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
                             a[8], a[9], std::vector<float>(a + 10, a + n)});
+  // Suspension is lifted only on acceptance. Preserve the previous tab-stop report until then.
+  if (it->second.retired || !(GetWindowLongPtrW(it->second.hwnd, GWL_STYLE) & WS_VISIBLE)) return 3;
   return tabStops(it->second.hwnd).empty() ? 1 : 2;
 }
 
-void nb_views_reserve(int64_t handle, const uint8_t* name, int32_t len) {
-  if (len == 1) {
-    auto key = name[0];
-    plane(handle)->reserved[key >= 'a' && key <= 'z' ? key - 32 : key] = true;
-  }
+int32_t nb_views_reserve(int64_t handle, const uint8_t* name, int32_t len) {
+  if (len != 1 || name[0] < 32 || name[0] > 126) return 0;
+  SHORT vk = VkKeyScanExW(wchar_t(name[0]), GetKeyboardLayout(0));
+  if (vk == -1) return 0;
+  plane(handle)->reserved[LOBYTE(vk)] = true;
+  return 1;
 }
 
 uint64_t nb_views_focused(int64_t handle) {
@@ -643,8 +824,10 @@ void nb_views_action(int64_t handle, uint64_t id, int32_t action) {
     if (v->owner(v->hover) == id) v->hover = nullptr;
     if (v->owner(v->lastClick) == id) v->lastClick = nullptr;
     HWND w = s.hwnd;
+    auto font = s.font;
     v->slots.erase(it);
-    DestroyWindow(w);
+    if (w) DestroyWindow(w);
+    if (font) DeleteObject(font);
   } else if (action == 1)
     s.retired = true;
   else if (action == 2 || action == 3)

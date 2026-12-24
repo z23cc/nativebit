@@ -86,7 +86,7 @@ test "protocol handshake and Web capability masks" {
     assert_eq(protocol_version(i), 1)
   }
   assert_eq(protocol_version(6), 0)
-  assert_eq(web_host_caps, 287U)
+  assert_eq(web_host_caps, 319U)
   assert_eq(@host.shell_cap_sync_clipboard, 1U << 9)
   assert_eq(@host.shell_cap_reliable_ax_detection, 1U << 10)
 }

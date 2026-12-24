@@ -12,6 +12,8 @@ pub fn device_scale() -> Float
 
 pub fn dpr_or_one(Float) -> Float
 
+pub fn frame_cost_ms() -> Double
+
 pub fn frame_time(Double) -> UInt64
 
 pub fn host_clipboard_write(String) -> Unit

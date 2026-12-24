@@ -25,7 +25,7 @@ const texts = [
 
 // One or two characters of every class of UAX 14, and all of CJK punctuation, kana marks, dashes and quotes.
 const characters = [..."l#&—‐‒–⁖|´\ufffc}⸥)]\u0301!?\u00a0\u202f\u2007가각ᄀא-中⌚…‥,.:;\u1161\u11a8‼々01([{¡¿%°‰′″℃$€¥£+\\±№" +
-  "\"'«»กข\u0020/\u2060\u200b\u00ad\u0009‧=<>*@_~^`·•→®©×÷éبдΩየ٣،؟।✅⚡★🟢😀、。〃〄〆〇〈〉《》「」『』【】〒〓〔〕〖〗〘〙〚〛〜〝〞〟〰〻〼〽" +
+  "\"'«»กข\u0020/\u2060\u200b\u3000\u00ad\u0009‧=<>*@_~^`·•→®©×÷éبдΩየ٣،؟।✅⚡★🟢😀、。〃〄〆〇〈〉《》「」『』【】〒〓〔〕〖〗〘〙〚〛〜〝〞〟〰〻〼〽" +
   "ぁあぃっゃんアァッャーヵ゛゜ゝゞヽヾ゠・ｱｧｯｰ･！＂＃＄％＆＇（）＊＋，－．／０Ａ：；＜＝＞？＠［＼］＾＿｀ａ｛｜｝～｟｠｡｢｣､￠￡￥" +
   "‘’“”‚„‛‟‹›―⸺", "👍🏽", "❤️", "👩‍💻", "🇨🇳"];
 
@@ -43,8 +43,9 @@ async function wrongPairs(characters) {
   };
   // Left as they are: the dictionary of the browser decides between two Thai letters. A slash before a Hebrew
   // letter, an Arabic comma without a blank, a mark without a letter and a raw U+FFFC are too rare for a rule.
+  // Nobody sees on which line a U+200B behind another blank is.
   const left = (x, y) => (/[กข]/.test(x) && /[กข]/.test(y)) || (x === "/" && y === "א") || y === "\u0301" ||
-    x === "،" || x === "\ufffc";
+    x === "،" || x === "\ufffc" || (/[ \t]/.test(x) && y === "\u200b");
   const wrong = [];
   let compared = 0;
   for (const around of ["l", "中"]) for (const x of characters) {
@@ -53,8 +54,7 @@ async function wrongPairs(characters) {
       { textContent: around + x + y + around })));
     characters.forEach((y, i) => {
       const [node] = host.childNodes[i].childNodes, text = node.data;
-      // The page never starts a line with a blank, the shaper does.
-      if (/[ \t\u200b]/.test(y) || left(x, y) || graphemes.segment(text).containing(at).index !== at) return;
+      if (left(x, y) || graphemes.segment(text).containing(at).index !== at) return;
       const page = middle(node, at, at + y.length) - middle(node, around.length, at) > 10;
       compared += 1;
       if (page !== mayBreak(text, at)) wrong.push(`${text.slice(0, at)}${page ? "|" : ""}${text.slice(at)}`);
@@ -92,7 +92,7 @@ async function wrongBreaks(texts) {
     for (let width = 8; width < 420; width += 3) {
       let from = 0;
       for (const line of lines(text, width)) {
-        const at = line.start + text.slice(line.start).search(/\S|$/);
+        const at = line.start;
         // A word that fits on no line is cut between two characters.
         const cut = ![...page].some(place => place > from && place <= at);
         if (at < text.length && !page.has(at) && !cut) wrong.add(`${text.slice(0, at)}|${text.slice(at)}`);

@@ -80,13 +80,22 @@ const lastCharacter = /([^\p{M}\u200d])[\p{M}\u200d]*$/u;
 const wide = /(?!\p{RI})[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uffe6\p{Emoji_Presentation}]/u;
 // Scripts without blanks between their words.
 const unspaced = /[\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
+// The blanks that hang past the end of their line, as on the desktops. Those without a break do not.
+const blanks = new Set(" \t\v\f\r\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u200b\u2028\u2029\u205f\u3000");
+
+// Where the blanks at the end of `text` start.
+function solidEnd(text) {
+  let end = text.length;
+  while (end > 0 && blanks.has(text[end - 1])) --end;
+  return end;
+}
 
 // Asked at the edges of the characters a reader sees.
 export function mayBreak(text, at) {
   const [last = "", before = ""] = lastCharacter.exec(text.slice(Math.max(0, at - 16), at)) ?? [];
   const next = String.fromCodePoint(text.codePointAt(at));
-  // A blank that does not fit starts the next line.
-  if (/[ \t\u200b]/.test(before) || /[^\S\u00a0\u2007\u202f]|\u200b/.test(next)) return true;
+  if (blanks.has(next)) return false;
+  if (/[ \t\u200b]/.test(before)) return true;
   if (unspaced.test(before) && unspaced.test(next)) return true;
   const previous = () => lastCharacter.exec(text.slice(Math.max(0, at - 32), at - last.length))?.[1] ?? "";
   let from = breakClass(before), to = breakClass(next);
@@ -439,7 +448,7 @@ export function createShaper() {
       const m = metricsOf(face, level, content);
       const width = face.box ? face.gap : content && face.gap ? Math.max(0, m.width + face.gap) : m.width;
       const shift = level & 1 ? width - m.width : 0;
-      return { shift, box: face.box, size: face.size, style: face.style, family: face.family,
+      return { face, shift, box: face.box, size: face.size, style: face.style, family: face.family,
         text: content, start: at, length, direction: level & 1 ? "rtl" : "ltr", level, x: 0,
         width, ascent: m.fontBoundingBoxAscent ?? face.size * 0.8,
         descent: m.fontBoundingBoxDescent ?? face.size * 0.2,
@@ -457,7 +466,9 @@ export function createShaper() {
     let width = 0;
     let font = 0;
     const add = (from, length, cut, pieces) => {
-      const line = placed(pieces, height, from, length, cut);
+      // A field that does not wrap scrolls to a caret behind its blanks, by the width of its text.
+      const line = wraps ? placed(pieces, height, from, length, cut, hanging(pieces, metricsOf), maxWidth)
+        : placed(pieces, height, from, length, cut, 0, Infinity);
       lines.push(line);
       width = Math.max(width, line.width);
       height += line.ascent + line.descent + line.leading;
@@ -505,7 +516,7 @@ export function createShaper() {
       const piecesOf = (from, to, dots) => {
         const pieces = [];
         // Blanks at the end of a line stay at its reading end.
-        const solid = runs.length > 1 ? from + hardLine.slice(from, to).trimEnd().length : to;
+        const solid = runs.length > 1 ? from + solidEnd(hardLine.slice(from, to)) : to;
         let { face } = runs[firstRun];
         for (let i = firstRun; i < runs.length && runs[i].start < to; ++i) {
           const run = runs[i];
@@ -547,12 +558,16 @@ export function createShaper() {
         return length;
       };
       const softEnd = from => {
-        const end = fit(from);
+        const most = fit(from);
+        if (most === length) return most;
+        let last = edgeIndex(edges, most);
+        while (edges[last] < length && blanks.has(hardLine[edges[last + 1] - 1])) ++last;
+        const end = edges[last];
         if (end === length) return end;
         wordEnds ??= new Set(Array.from(words.segment(hardLine),
           ({ index, segment }) => index + segment.length));
         let split;
-        for (let i = edgeIndex(edges, end); edges[i] > from; --i) {
+        for (let i = last; edges[i] > from; --i) {
           if (!mayBreak(hardLine, edges[i])) continue;
           if (wordEnds.has(edges[i])) return edges[i];
           // Within a word that fits on no line, but not before the comma after it.
@@ -608,12 +623,26 @@ export function createShaper() {
     return { lines, metrics: packMetrics(width, height, lines) };
   }
 
-  // Puts the pieces of a line in visual order on one baseline.
-  function placed(pieces, y, start, length, cut) {
-    if (pieces.length === 1) {
+  // How wide the blanks at the end of a line are.
+  function hanging(pieces, metricsOf) {
+    let hang = 0;
+    for (let i = pieces.length - 1; i >= 0; --i) {
+      const { face, level, text, width } = pieces[i], solid = solidEnd(text);
+      if (solid === text.length && solid) break;
+      if (solid) return hang + width - metricsOf(face, level, text.slice(0, solid)).width;
+      hang += width;
+    }
+    return hang;
+  }
+
+  // Puts the pieces of a line in visual order on one baseline. The blanks at its end lie `hang` beyond
+  // its width, or before 0 when it reads from the right. Its carets stay within `room`.
+  function placed(pieces, y, start, length, cut, hang, room) {
+    const before = hang && pieces.at(-1).level ? hang : 0;
+    if (pieces.length === 1 && !before) {
       const [{ width, ascent, descent, left, top, right, bottom }] = pieces;
-      return { start, length, cut, width, ascent, descent, leading: 0, baseline: y + ascent,
-        left, top, right, bottom, pieces };
+      return { start, length, cut, width: width - hang, ascent, descent, leading: 0, baseline: y + ascent,
+        left, top, right, bottom, pieces, room: Math.max(width - hang, room) };
     }
     const order = [...pieces];
     for (let level = 2; level > 0; --level) {
@@ -623,16 +652,18 @@ export function createShaper() {
         for (let a = from, b = i - 1; a < b; ++a, --b) [order[a], order[b]] = [order[b], order[a]];
       }
     }
-    let width = 0;
+    let end = 0 - before;
     for (const piece of order) {
-      piece.x = width;
-      width += piece.width;
+      piece.x = end;
+      end += piece.width;
     }
+    const width = end + before - hang;
     const most = pick => pieces.reduce((max, piece) => Math.max(max, pick(piece)), -Infinity);
     const ascent = most(p => p.ascent);
     return { start, length, cut, width, ascent, descent: most(p => p.descent), leading: 0,
       baseline: y + ascent, left: -most(p => -p.x - p.left), top: -most(p => -p.top),
-      right: most(p => p.x + p.right), bottom: most(p => p.bottom), pieces };
+      right: most(p => p.x + p.right), bottom: most(p => p.bottom), pieces,
+      room: Math.max(width, room) };
   }
 
   function get(id) {
@@ -664,12 +695,14 @@ export function createShaper() {
     return out;
   }
 
-  // The caret before a cluster is at the edge that cluster starts from.
+  // The caret before a cluster is at the edge that cluster starts from. It stays inside the box when
+  // that cluster is a blank that hangs out of it.
   function shape_caret_x(id, index, utf16) {
     const line = get(id)?.lines[index];
     if (!line) return NaN;
     const all = cellsOf(line);
-    return all.find(cell => utf16 < cell.end)?.from ?? all.at(-1)?.to ?? 0;
+    const x = all.find(cell => utf16 < cell.end)?.from ?? all.at(-1)?.to ?? 0;
+    return Math.max(0, Math.min(x, line.room));
   }
 
   // The offset whose caret is nearest to `x`.

@@ -400,7 +400,7 @@ function testStyledPieces() {
     // A line break looks at the width of every piece.
     const wrapped = shape_styled("ab cd ef", 10, 45, 1, packedStyle(0, 0, [[3, 5, faceBold]]), 0);
     assert.deepEqual(shaper.get(wrapped).lines.map(({ start, length }) => [start, length]),
-      [[0, 5], [5, 3]]);
+      [[0, 6], [6, 2]]);
 
     const same = shape_styled("ab cd", 10, 20, 1, packedStyle(0), 0);
     assert.equal(shape_read_metrics_u16(same),
@@ -530,6 +530,32 @@ function testDirections() {
     const wrapped = shape_styled("ab אב גד", 10, 60, 1, packedStyle(faceMono), 0);
     assert.deepEqual(shaper.get(wrapped).lines[0].pieces.map(({ text, x }) => [text, x]),
       [["ab ", 0], ["אב", 30], [" ", 50]]);
+  });
+}
+
+// bench/web/render.mjs has all the cases, with the fonts of the browsers.
+function testBlanksAtTheEnd() {
+  withTextCanvas((shaper, submit, measuredUnits) => {
+    const { shape_styled, shape_caret_x } = shaper.imports;
+    const shape = (text, width) => shape_styled(text, 10, width, 1, packedStyle(faceMono), 0);
+    const lines = (text, width) => shaper.get(shape(text, width)).lines.map(({ start, length, width, pieces }) =>
+      [start, length, width, pieces[0].x]);
+    assert.deepEqual(lines("ab   cd", 25), [[0, 5, 20, 0], [5, 2, 20, 0]]);
+    assert.deepEqual(lines("ab   \ncd ", 100), [[0, 5, 20, 0], [6, 3, 20, 0]]);
+    assert.deepEqual(lines("אב   גד", 25), [[0, 5, 20, -30], [5, 2, 20, 0]]);
+    assert.deepEqual(lines("     ", 25), [[0, 5, 0, 0]]);
+    assert.deepEqual(lines("ab   ", -1), [[0, 5, 50, 0]]);
+    // A mark on a blank is ink.
+    assert.deepEqual(lines("ab \u0301cd", 25), [[0, 2, 20, 0], [2, 2, 10, 0], [4, 2, 20, 0]]);
+    const id = shape("ab   cd", 25);
+    assert.deepEqual([2, 3, 5].map(at => shape_caret_x(id, 0, at)), [20, 25, 25]);
+    // Only a line that ends in a blank is measured once more, without it.
+    const units = () => {
+      const before = measuredUnits();
+      shape("ab cd ", 100);
+      return measuredUnits() - before;
+    };
+    assert.equal(units(), 6 + 5);
   });
 }
 
@@ -3126,6 +3152,7 @@ testStyledPieces();
 testEllipsis();
 testCutLines();
 testDirections();
+testBlanksAtTheEnd();
 testClusterSplits();
 testShapeCost();
 testExtensions();

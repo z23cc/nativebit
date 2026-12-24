@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { devices } from "playwright";
 import { engines } from "./engines.mjs";
 import { countClipboardWrites, pasteDuringFocusChange } from "./paste.mjs";
-import { checkRender } from "./render.mjs";
+import { checkRender, wrongBlanks } from "./render.mjs";
 
 const url = process.argv[2];
 const editor = '#mirror [role="textbox"][aria-multiline="true"]';
@@ -170,6 +170,27 @@ async function check(page, engine) {
   }
 }
 
+// More blanks than a line has room for leave the caret in the field, whether it wraps or scrolls.
+async function checkTypedBlanks(page) {
+  for (const selector of [editor, search]) {
+    const at = await center(page, selector);
+    await page.mouse.click(at.x, at.y);
+    await page.keyboard.press("ControlOrMeta+a");
+    const caret = async text => {
+      await page.keyboard.insertText(text);
+      await page.waitForFunction(([selector, text]) => !__nbWebHost.pendingFrame &&
+        document.querySelector(selector).textContent.endsWith(text), [selector, text]);
+      return page.locator("textarea[data-nb-ime]")
+        .evaluate(({ style }) => ({ x: parseFloat(style.left), y: parseFloat(style.top) }));
+    };
+    const word = await caret("word");
+    const field = await page.locator(selector).boundingBox();
+    const blanks = await caret(" ".repeat(400));
+    assert(blanks.x > word.x && blanks.x < field.x + field.width && blanks.y === word.y,
+      `caret behind blanks in ${selector}: ${JSON.stringify({ word, blanks, field })}`);
+  }
+}
+
 async function checkMotionAfterDispose(page) {
   const probe = await page.evaluateHandle(() => {
     const host = __nbWebHost;
@@ -268,6 +289,8 @@ for (const engine of engines) {
     page.on("pageerror", error => errors.push(error.message));
     try {
       await check(page, engine);
+      await checkTypedBlanks(page);
+      assert.deepEqual(await page.evaluate(wrongBlanks), []);
       for (const scale of [1, 2]) await page.evaluate(checkRender, scale);
       await checkMotionAfterDispose(page);
       console.log("WEB_RENDER_PASS", engine.name());

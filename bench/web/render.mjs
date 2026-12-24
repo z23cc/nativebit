@@ -1,3 +1,107 @@
+// Runs in the browser. The blanks at the end of a line hang past it, as on the desktops, and no width has
+// them. Gives every case that is wrong.
+export async function wrongBlanks() {
+  const { createShaper } = await import("/platform/web/js/nb_text_shaper.mjs");
+  const { packBytesU16, unpackU16Bytes } = await import("/platform/web/js/nb_wire.mjs");
+  const shaper = createShaper();
+  const { shape_styled, shape_read_metrics_u16, shape_caret_x, shape_utf16_for_x, shape_line_spans_u16 } =
+    shaper.imports;
+  const noWrap = 16, ellipsis = 32, spaced = 64, bold = 3, box = 32;
+  // A run is [start, end, face, spacing].
+  const shape = (text, width, { flags = 0, limit = 0, runs = [], spacing = 0 } = {}) => {
+    const words = [flags, limit];
+    const bits = value => new Uint32Array(Float32Array.of(value).buffer)[0];
+    if (flags & spaced) words.push(bits(spacing));
+    for (const [start, end, face, gap = spacing] of runs) {
+      words.push(start, end, face, bits(1), 0, ...(flags & spaced ? [bits(gap)] : []));
+    }
+    return shape_styled(text, 16, width, 1, packBytesU16(new Uint8Array(Uint32Array.from(words).buffer)), 0);
+  };
+  const widthOf = (text, options) => shaper.get(shape(text, -1, options)).lines[0].width;
+  const floats = packed => [...new Float32Array(unpackU16Bytes(packed, packed.length * 2).buffer)];
+  const wrong = [];
+  const same = (a, b) => typeof a === "number" && typeof b === "number" ? Math.abs(a - b) < 0.1
+    : Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((item, i) => same(item, b[i]))
+      : a === b;
+  const equal = (name, got, expected) => {
+    if (!same(got, expected)) wrong.push(`${name}: ${JSON.stringify(got)}, not ${JSON.stringify(expected)}`);
+  };
+  // Every line as [text, width], and the width of the layout is that of the widest one.
+  const lines = (name, text, width, expected, options) => {
+    const id = shape(text, width, options);
+    const got = shaper.get(id).lines;
+    equal(name, got.map(line => [text.slice(line.start, line.start + line.length), line.width]), expected);
+    equal(`${name}, layout`, floats(shape_read_metrics_u16(id))[0], Math.max(...expected.map(([, w]) => w)));
+    return id;
+  };
+  const spans = (id, start, end) => floats(shape_line_spans_u16(id, 0, start, end));
+
+  const a = widthOf("aaa"), b = widthOf("bbb"), narrow = Math.max(a, b) + 1;
+  for (const blanks of [" ", "   ", "          ", "\t", "\u3000", "\u3000\u3000", "\u200b", "\u2003", "\u2009",
+    " \t\u3000"]) {
+    lines(`blanks ${escape(blanks)}`, `aaa${blanks}bbb`, narrow, [[`aaa${blanks}`, a], ["bbb", b]]);
+  }
+  // A blank without a break is part of its word, which is cut where it no longer fits.
+  for (const blank of ["\u00a0", "\u202f"]) {
+    const rest = widthOf(blank + "i");
+    lines(`no break ${escape(blank)}`, `aaa${blank}i`, a + 1, [["aaa", a], [blank + "i", rest]]);
+    lines(`no break ${escape(blank)} at the end`, `aaa${blank}`, 200, [["aaa" + blank, widthOf("aaa" + blank)]]);
+  }
+  lines("room for one blank", "aaa   bbb", Math.max(widthOf("aaa "), b) + 1, [["aaa   ", a], ["bbb", b]]);
+  lines("hard break", "aaa   \nbbb", narrow, [["aaa   ", a], ["bbb", b]]);
+  lines("hard break with room", "aaa   \nbbb", 200, [["aaa   ", a], ["bbb", b]]);
+  lines("end of the text", "bbb aaa   ", narrow, [["bbb ", b], ["aaa   ", a]]);
+  lines("only blanks", " ".repeat(20), 20, [[" ".repeat(20), 0]]);
+  lines("only blanks, then a word", " ".repeat(20) + "aaa", narrow, [[" ".repeat(20), 0], ["aaa", a]]);
+  lines("long word", "aaaaaa   bbb", narrow, [["aaa", a], ["aaa   ", a], ["bbb", b]]);
+  lines("wide characters", "中文 中文", widthOf("中文") + 1, [["中文 ", widthOf("中文")], ["中文", widthOf("中文")]]);
+  lines("bold blanks", "aaa   bbb", narrow, [["aaa   ", a], ["bbb", b]], { runs: [[3, 6, bold]] });
+  const heavy = widthOf("aaa", { runs: [[0, 3, bold]] });
+  lines("bold word", "aaa   bbb", Math.max(heavy, b) + 1, [["aaa   ", heavy], ["bbb", b]],
+    { runs: [[0, 4, bold]] });
+  const loose = { flags: spaced, spacing: 3 };
+  lines("letter spacing", "aaa   bbb", narrow + 9, [["aaa   ", a + 9], ["bbb", b + 9]], loose);
+  lines("inline box", "a\ufffc   bbb", widthOf("a") + 31, [["a\ufffc   ", widthOf("a") + 30], ["bbb", b]],
+    { flags: spaced, runs: [[1, 2, box, 30]] });
+
+  // The caret and the selection go on over the blanks, and a caret does not leave the box.
+  const roomy = narrow + 2 * widthOf(" ");
+  const id = lines("caret", "aaa          bbb", roomy, [["aaa          ", a], ["bbb", b]]);
+  equal("caret behind the word", shape_caret_x(id, 0, 3), a);
+  equal("caret in the blanks", shape_caret_x(id, 0, 4), widthOf("aaa "));
+  equal("caret at the end", shape_caret_x(id, 0, 13), roomy);
+  equal("click past the end", [shape_utf16_for_x(id, 0, 1000), shape_utf16_for_x(id, 0, -1000)], [13, 0]);
+  equal("selected blanks", spans(id, 3, 13), [a, widthOf("aaa          ")]);
+
+  const alef = widthOf("אבג"), dalet = widthOf("דהו");
+  const rtl = lines("right to left", "אבג   דהו", Math.max(alef, dalet) + 1, [["אבג   ", alef], ["דהו", dalet]]);
+  equal("right to left, carets", [0, 3, 4, 6].map(at => shape_caret_x(rtl, 0, at)), [alef, 0, 0, 0]);
+  equal("right to left, clicks", [-1000, 1000].map(x => shape_utf16_for_x(rtl, 0, x)), [6, 0]);
+  equal("right to left, selected word", spans(rtl, 0, 3), [0, alef]);
+  equal("right to left, selected blanks", spans(rtl, 3, 6), [-widthOf("   "), 0]);
+  const mixed = widthOf("אבג abc");
+  const ends = lines("right to left, Latin at the end", "אבג abc   דהו", mixed + 1,
+    [["אבג abc   ", mixed], ["דהו", dalet]]);
+  equal("right to left, selected blanks after Latin", spans(ends, 7, 10), [-widthOf("   "), 0]);
+  const latin = widthOf("abc אבג");
+  const starts = lines("Hebrew at the end", "abc אבג   xyz", latin + 1, [["abc אבג   ", latin], ["xyz", widthOf("xyz")]]);
+  equal("selected blanks after Hebrew", spans(starts, 7, 10), [latin, latin + widthOf("   ")]);
+
+  // Blanks alone hide nothing and take no "…".
+  const cuts = (...input) => shaper.get(shape(...input)).lines.map(({ length, cut }) => [length, cut]);
+  equal("one line of two", cuts("aaa   bbb", narrow, { limit: 1 }), [[6, 1]]);
+  equal("one line of one", cuts("aaa   ", narrow, { limit: 1, flags: ellipsis }), [[6, 0]]);
+  equal("dots", cuts("aaa   bbb", widthOf("aaa…") + 1, { limit: 1, flags: ellipsis }), [[3, 2]]);
+  equal("dots on the second line", cuts("aaa   bbb ccc", Math.max(a, widthOf("bbb…")) + 1,
+    { limit: 2, flags: ellipsis }), [[6, 0], [3, 2]]);
+  equal("one long line", cuts("aaa   ", narrow, { flags: noWrap | ellipsis }), [[6, 0]]);
+  // A field that does not wrap scrolls to the caret behind its blanks.
+  const open = shape("aaa   ", -1);
+  equal("without wrapping", [shaper.get(open).lines[0].width, shape_caret_x(open, 0, 6)],
+    [a + widthOf("   "), a + widthOf("   ")]);
+  return wrong;
+}
+
 // Runs in the browser against the same packed submit interface as the Wasm host.
 export async function checkRender(scale) {
   const { createRenderer, inspectFrames } = await import("/platform/web/js/nb_canvas_renderer.mjs");

@@ -132,6 +132,45 @@ test "an undo opens what it changed, and what a peer writes leaves them closed" 
 }
 
 ///|
+test "an undo in closed details far away brings the caret into sight" {
+  let cells = Array::makei(8, k => "<td>cell \{k}</td>").join("")
+  let lines = Array::makei(40, i => "<p>line \{i}</p>").join("")
+  let page = RichPage(
+    "<details><summary>sum</summary>\{lines}<table><tr>\{cells}</tr></table></details>\n\n" +
+    "after\n\n".repeat(60),
+    height=200.0,
+  )
+  let { editor, driver, .. } = page
+  page.click((0, 1))
+  guard editor.doc.block(0).unwrap().levels[0] is Fold(id) else {
+    fail("no details")
+  }
+  for column in [7, 0] {
+    let at = editor.in_table(0, column, 2)
+    assert_true(editor.select(at, at))
+    page.type_text("x")
+    editor.turn(id)
+    page.host_key(@engine.vk_end, driver.primary_mod())
+    assert_eq(editor.spot(), "#101|5")
+    assert_true(editor.layer.is_closed(id))
+    // As the key does.
+    assert_true(editor.undo())
+    editor.reveal()
+    page.frame()
+    assert_eq(editor.spot(), "0,\{column}|2")
+    let caret = editor.view.unwrap().caret().unwrap()
+    let { x, y, .. } = driver
+      .scene()
+      .text_caret_rect(page.shaper, caret.text, caret.edit.focus)
+      .unwrap()
+    assert_true(
+      x >= 16.0 && x <= 464.0 && y >= 40.0 && y <= 240.0,
+      msg="column \{column}: \{x}, \{y}",
+    )
+  }
+}
+
+///|
 test "details in details, and at the end of the document" {
   let page = RichPage(
     "<details><summary>a</summary><details><summary>b</summary><p>c</p></details><p>d</p></details>",
@@ -161,6 +200,13 @@ test "a document that is read starts with closed details, which open" {
   let page = RichPage(details_text, read_only=true)
   assert_eq(page.seen(), "ab ▸sum cd")
   page.arrow(1)
+  assert_eq(page.seen(), "ab ▾sum  in  ner cd")
+  // By the key, too.
+  page.click((1, 1))
+  let primary = page.driver.primary_mod()
+  page.host_key(@engine.vk_return, primary)
+  assert_eq(page.seen(), "ab ▸sum cd")
+  page.host_key(@engine.vk_return, primary)
   assert_eq(page.seen(), "ab ▾sum  in  ner cd")
   // It is a rule for the start: they stay as they are when the lock changes.
   page.locked.set(false)

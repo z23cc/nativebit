@@ -69,6 +69,7 @@ priv struct ImageFile {
   /// Given with `ImageCache::put`: it stays without a node.
   mut pinned : Bool
   mut load : (((Result[Bytes, String]) -> Unit) -> Unit)?
+  mut cancel : () -> Unit
   mut asking : Bool
   /// Counts the requests. Only the answer to the last one counts, and none once
   /// the file is dropped.
@@ -231,6 +232,32 @@ pub fn ImageCache::remove(self : ImageCache, key : String) -> Unit {
 }
 
 ///|
+/// A cancellable Load for this cache. The visibility query stays live while queued.
+pub fn ImageCache::loader(
+  self : ImageCache,
+  key : String,
+  start : (() -> Bool, (Result[Bytes, String]) -> Unit) -> () -> Unit,
+) -> ImageSource {
+  Load(key, done => {
+    guard self.keys.get(key) is Some(file) && file.asking else {
+      return done(Err("Wrong image cache"))
+    }
+    let cancel = start(() => file.seen(), done)
+    if file.asking {
+      file.cancel = cancel
+    }
+  })
+}
+
+///|
+fn ImageFile::stop_load(self : ImageFile) -> Unit {
+  self.asking = false
+  let cancel = self.cancel
+  self.cancel = () => ()
+  cancel()
+}
+
+///|
 /// Gets the picture again: from its loader if it has one, else from its bytes.
 /// This is the way back from a failed load.
 pub fn ImageCache::reload(self : ImageCache, key : String) -> Unit {
@@ -336,6 +363,7 @@ fn ImageCache::file(self : ImageCache, key : String) -> ImageFile {
     pinned: false,
     load: None,
     asking: false,
+    cancel: () => (),
     ask: 0,
     bytes: None,
     header: None,
@@ -411,7 +439,7 @@ fn ImageFile::is_svg(self : ImageFile) -> Bool {
 /// Ends everything that was started for the bytes so far. The nodes of the old entries take a new
 /// one with their next layout.
 fn ImageCache::restart(self : ImageCache, file : ImageFile) -> Unit {
-  file.asking = false
+  file.stop_load()
   file.refused = None
   file.outdated = () => false
   file.drop_kept()
@@ -658,6 +686,7 @@ fn ImageCache::loaded(
   answer : Result[Bytes, String],
 ) -> Unit {
   guard file.asking && file.ask == ask else { return }
+  file.cancel = () => ()
   match answer {
     Ok(bytes) => self.give(file, bytes)
     Err(message) => {
@@ -1026,7 +1055,7 @@ fn ImageCache::drop_file(self : ImageCache, file : ImageFile) -> Unit {
   guard file.entries.is_empty() else { return }
   file.drop_kept()
   file.load = None
-  file.asking = false
+  file.stop_load()
   guard !file.pinned else { return }
   self.files.remove(file.serial)
   if self.keys.get(file.key) is Some(f) && physical_equal(f, file) {

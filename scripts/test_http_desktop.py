@@ -1,6 +1,7 @@
 """Run the actual desktop MoonBit port against disposable loopback servers."""
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 import socket
 import sys
 import ssl
@@ -170,6 +171,19 @@ def main():
         exe.unlink()
     subprocess.run(["moon", "build", "--release", "--target", "native", "--deny-warn", f"tests/http_desktop/{name}"],
                    cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) if WINDOWS else Path(tmp) / "Library/Caches"
+        root.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ, LOCALAPPDATA=tmp, HOME=tmp)
+        subprocess.run([exe, "--cache", "write"], check=True, env=env, timeout=10)
+        folder = root / "nb-nativebit.picture.test.pictures"
+        file, = folder.iterdir()
+        assert len(file.stem) == 32 and file.suffix == ".nbp"
+        assert len(bytes.fromhex(file.stem)) == 16
+        assert b"private" not in file.read_bytes()
+        file.write_bytes(file.read_bytes()[:-1] + b"?")
+        subprocess.run([exe, "--cache", "damage"], check=True, env=env, timeout=10)
+        assert not list(folder.iterdir())
     with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Handler) as server, \
             Server(("127.0.0.1", 0), Handler) as tls:
         key, cert = Path(tmp) / "key.pem", Path(tmp) / "cert.pem"

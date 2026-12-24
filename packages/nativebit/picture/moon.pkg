@@ -1,0 +1,12 @@
+import {
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/string",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/signal",
+}
+
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/signal_work",
+} for "test"

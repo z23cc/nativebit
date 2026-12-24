@@ -225,6 +225,9 @@ fn Suite::run(
 
 ///|
 pub fn run(windows~ : Bool) -> Unit {
+  if @env.args() is [_, "--cache", phase] {
+    return check_disk(phase)
+  }
   guard @env.args() is [_, addr, tls] &&
     [addr, tls]
     .iter()

@@ -1,0 +1,34 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/picture"
+
+import {
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/streams",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub(all) struct Disk {
+  read : (String, Int32, (Entry?, Int32) -> Unit) -> Unit
+  write : (String, Entry?) -> Unit
+}
+
+pub(all) struct Entry {
+  data : Bytes
+  tag : String
+  modified : String
+  control : String
+}
+
+type Pictures
+pub fn Pictures::new(@signal.SceneDriver, @signal.Scope, (@signal.Scope, @http.Call, (@streams.Update[@http.Part, @http.Progress, @http.Failure]) -> Unit) -> Result[() -> Unit, @http.Failure], disk? : Disk, limit? : Int32, loopback? : Bool, capacity? : Int32) -> Self
+pub fn Pictures::retry(Self, String) -> Unit
+pub fn Pictures::source(Self, String) -> @signal.ImageSource
+
+// Type aliases
+
+// Traits

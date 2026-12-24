@@ -1,0 +1,12 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/picture",
+  "z23cc/nativebit/platform/services" @desktop,
+  "z23cc/nativebit/services/launch",
+}
+
+supported_targets = "-all+native"
+
+options(
+  "native-stub": [ "cache.c" ],
+)

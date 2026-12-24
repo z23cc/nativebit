@@ -394,6 +394,7 @@ pub fn HostViews::with_live(Self, HostViewId, () -> Unit) -> Bool
 
 type ImageCache
 pub fn ImageCache::length(Self) -> Int32
+pub fn ImageCache::loader(Self, String, (() -> Bool, (Result[Bytes, String]) -> Unit) -> () -> Unit) -> ImageSource
 pub fn ImageCache::new(budget_bytes? : Int64, max_pixels? : Int64) -> Self
 pub fn ImageCache::put(Self, String, Bytes) -> Unit
 pub fn ImageCache::reload(Self, String) -> Unit

@@ -10,6 +10,7 @@ fn start(
   idle : Int32,
   total : Int32,
   redirects : Int32,
+  browser_cache : Bool,
 ) -> Int32 = "host" "http_start"
 
 ///|
@@ -104,6 +105,7 @@ pub fn port(capacity~ : Int32 = 6) -> @http.Port {
           call.idle_ms,
           call.total_ms.unwrap_or(0),
           call.redirects,
+          call.browser_cache,
         )
         guard handle != 0 else { return Err(Closed) }
         active[id] = { handle, offer, seq: 0UL, received: 0L, reported: 0L, }

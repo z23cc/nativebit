@@ -98,8 +98,8 @@ async function exercise({ origin, source, engine }) {
     if (got !== expected) throw Error("got " + got + ", expected " + expected);
   };
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-  function start(id, path, { limit = 50000, idle = 1000, total = 4000, hops = 5 } = {}) {
-    want(port.begin(id, origin + path, path === "/echo", limit, idle, total, hops), 1);
+  function start(id, path, { limit = 50000, idle = 1000, total = 4000, hops = 5, cache = false } = {}) {
+    want(port.begin(id, origin + path, path === "/echo", limit, idle, total, hops, cache), 1);
   }
   async function next() {
     for (;;) {
@@ -202,7 +202,9 @@ async function exercise({ origin, source, engine }) {
     // browser and kernel receive buffers.
     const original = globalThis.fetch;
     let received = 0, last = 0;
+    const policies = [];
     const observe = async (...args) => {
+      policies.push(args[1].cache);
       const r = await original(...args);
       const pipe = r.body.getReader();
       const read = pipe.read.bind(pipe);
@@ -239,7 +241,7 @@ async function exercise({ origin, source, engine }) {
     if (!cut) throw Error("browser delivered no cut prefix");
     received = last = 0;
     globalThis.fetch = observe;
-    start(15, "/held", { limit: big, idle: 150 });
+    start(15, "/held", { limit: big, idle: 150, cache: true });
     want(await next(), "15:200/false");
     globalThis.fetch = original;
     await pause(500);
@@ -256,6 +258,7 @@ async function exercise({ origin, source, engine }) {
       port.ack(15);
     }
     want(resumed, big);
+    want(policies.join(","), "no-store,default");
     // One browser read can straddle the window. Its tail precedes Total too.
     globalThis.fetch = async () => new Response(new Uint8Array(windowSize + 7));
     start(16, "/held", { limit: big, total: 100 });

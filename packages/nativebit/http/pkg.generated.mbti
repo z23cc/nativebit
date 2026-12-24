@@ -34,9 +34,10 @@ pub struct Call {
   idle_ms : Int32
   total_ms : Int32?
   redirects : Int32
+  browser_cache : Bool
   event_stream : Bool
 }
-pub fn Call::new(Method, String, headers? : Array[(String, String)], body? : Bytes, max_upload? : Int32, max_download? : Int32, max_headers? : Int32, idle_ms? : Int32, total_ms? : Int32, redirects? : Int32) -> Self
+pub fn Call::new(Method, String, headers? : Array[(String, String)], body? : Bytes, max_upload? : Int32, max_download? : Int32, max_headers? : Int32, idle_ms? : Int32, total_ms? : Int32, redirects? : Int32, browser_cache? : Bool) -> Self
 
 pub(all) struct Capabilities {
   upload_progress : Bool

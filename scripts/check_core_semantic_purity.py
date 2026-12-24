@@ -51,6 +51,7 @@ PURE_PACKAGES = (
     f"{SDK}/signal_replay",
     f"{SDK}/runtime_abi",
     f"{SDK}/http",
+    f"{SDK}/picture",
     f"{SDK}/workspace",
     f"{SDK}/extensions",
     f"{SDK}/filetree",

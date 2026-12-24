@@ -52,6 +52,23 @@ ui.image(
 | `Shown(info)` | 已经解码。滚出视口后仍保持这个状态 |
 | `Failed(error)` | 无法显示，原因见下一节 |
 
+## 按网址显示图片
+
+导入 `z23cc/nativebit/picture`。每窗口创建一个加载器，复用[已绑定的 HTTP 端口](phase7.md#71-http)返回的 `send`。在桌面端再导入 `z23cc/nativebit/platform/desktop_picture`，用服务总线和应用标识建立磁盘缓存。
+
+```moonbit
+let disk = @desktop_picture.disk(bus, "org.example.reader")
+let pictures = @picture.Pictures::new(driver, scope, send, disk~)
+let avatar = pictures.source(url)
+```
+
+把 `() => avatar` 传给 `ui.image`。给 `ui.text_view` 或 `ui.rich_editor` 传 `image=p => Some(pictures.source(p.url))`，两者共用窗口的图片缓存。只给可信内容接入自动下载。Web 省去 `disk`，使用浏览器缓存。
+
+- 默认只读 HTTPS，不跟随重定向。开发时传 `loopback=true` 可读 `http://127.0.0.1`。单张默认限 8 MiB（`limit`），解码仍受像素上限约束。HTML 响应显示失败占位。
+- 同一网址只请求一次，最后一个节点移除时取消。默认同时处理 4 张（`capacity`），先处理可见图片。网络错误、超时和 5xx 最多再试两次，分别等待 250 和 500 毫秒。4xx 不自动重试。手动重试用 `pictures.retry(url)`。
+- 内存缓存未命中时才读磁盘。缓存位于 macOS 的 `~/Library/Caches` 或 Windows 的 `%LOCALAPPDATA%` 下，子目录名为 `nb-应用标识.pictures`。默认 64 MiB（`budget`），按写入时间先淘汰最旧的文件。读写在后台排队，用地址哈希命名，临时文件写完再替换。校验失败会重新下载。
+- `max-age` 内可复用，`no-cache` 或过期后用 ETag 和 Last-Modified 请求验证，304 复用原图。`no-store` 或带 Vary 的响应不写入磁盘。
+
 ## 什么时候加载和解码
 
 窗口显示到节点的任何一部分时，才会调用加载函数并解码。长列表中看不见的图片不加载，也不占表面。可见的图片最先解码，其次是动图的下一帧，最后是只为布局取尺寸的图片。所有解码共用四个名额。

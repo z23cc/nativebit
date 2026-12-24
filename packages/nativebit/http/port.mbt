@@ -35,6 +35,7 @@ pub struct Call {
   idle_ms : Int32
   total_ms : Int32?
   redirects : Int32
+  browser_cache : Bool
   event_stream : Bool
 }
 
@@ -50,6 +51,7 @@ pub fn Call::new(
   idle_ms~ : Int32 = 60000,
   total_ms? : Int32,
   redirects~ : Int32 = 5,
+  browser_cache~ : Bool = false,
 ) -> Call {
   {
     verb,
@@ -62,6 +64,7 @@ pub fn Call::new(
     idle_ms,
     total_ms,
     redirects,
+    browser_cache,
     event_stream: false,
   }
 }

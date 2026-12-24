@@ -11,6 +11,7 @@ pub fn begin(
   idle : Int32,
   total : Int32,
   hops : Int32,
+  cache : Bool,
 ) -> Bool {
   let q = @http.Call::new(
     if post {
@@ -25,6 +26,7 @@ pub fn begin(
     idle_ms=idle,
     total_ms=total,
     redirects=hops,
+    browser_cache=cache,
   )
   port.start(id, q) is Ok(_)
 }

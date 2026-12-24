@@ -16,7 +16,7 @@ export function connectHttp({ wake }) {
     }
   }
 
-  function start(method, url, fields, packed, size, limit, headerLimit, idle, total, hops) {
+  function start(method, url, fields, packed, size, limit, headerLimit, idle, total, hops, browserCache) {
     if (closed || serial === 0x7fffffff) return 0;
     if (limit === -1) limit = Infinity; // SSE caps individual lines and events.
     const id = ++serial, controller = new AbortController();
@@ -72,7 +72,7 @@ export function connectHttp({ wake }) {
       for (let i = 0; i < size; ++i) body[i] = packed.charCodeAt(i >> 1) >> (8 * (i & 1));
       const response = await fetch(url, {
         method, headers, body, signal: controller.signal, credentials: "omit",
-        cache: "no-store", referrerPolicy: "no-referrer", redirect: hops ? "follow" : "manual",
+        cache: browserCache ? "default" : "no-store", referrerPolicy: "no-referrer", redirect: hops ? "follow" : "manual",
       });
       if (expired()) return;
       if (response.type === "opaqueredirect" || (!hops && [301,302,303,307,308].includes(response.status))) {

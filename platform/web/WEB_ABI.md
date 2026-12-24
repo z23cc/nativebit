@@ -341,6 +341,7 @@ an explicit byte count. Each download chunk uses one code unit per byte.
 Each request reads ahead up to 1 MiB plus one pending browser read. Ack releases
 up to 256 KiB and immediately exposes the next buffered chunk. Drain until empty
 on each wake. Idle applies during reads. Errors follow all accepted bytes.
+The last argument of `http_start` opts into the browser cache for pictures. Otherwise Fetch uses `no-store`.
 Fetch handles positive redirect limits itself. Set zero to reject redirects.
 A nonempty upload has no observable progress or idle timer until headers arrive.
 Use a total timeout to bound that interval. Dispose aborts all handles.

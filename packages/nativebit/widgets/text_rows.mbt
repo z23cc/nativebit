@@ -13,6 +13,8 @@ priv struct TextRow {
   levels : Array[TextLevel]
   /// What the task is called that each level marks, "" where it marks none.
   tasks : Array[String]
+  /// How many levels are around each of the details that it is in or the summary of.
+  folds : Array[Int32]
   /// The room above it, 0 for the first row.
   top : Float
   body : TextBody
@@ -120,6 +122,7 @@ fn TextRow::is_same(self : TextRow, other : TextRow) -> Bool {
   self.top == other.top &&
   self.positions == other.positions &&
   self.tasks == other.tasks &&
+  self.folds == other.folds &&
   self.has_content_of(other)
 }
 
@@ -350,6 +353,7 @@ priv struct TextPlace {
   /// The levels around it. Those of an item have their marker only for the first row.
   levels : Array[TextLevel]
   tasks : Array[String]
+  folds : Array[Int32]
   soft : Bool
   struck : Bool
   /// How many lists it is in.
@@ -403,6 +407,7 @@ fn TextPlace::row(self : TextPlace, top : Float, body : TextBody) -> TextRow {
     positions: [],
     levels: self.levels,
     tasks: self.tasks,
+    folds: self.folds,
     top,
     body,
   }
@@ -600,9 +605,10 @@ fn add_rows(
         None => starts_open
       }
       place.shown[key] = open
-      add(Disclosure(summary, open, key))
+      let place = { ..place, folds: [..place.folds, place.levels.length()], }
+      out.push(place.row(top, Disclosure(summary, open, key)))
       if open {
-        add_blocks(out, children, place, block_gap, false, apart)
+        add_blocks(out, children, place.later(), block_gap, false, apart)
       }
     }
     Quote(blocks) => {
@@ -804,6 +810,7 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
   let place = {
     levels: [],
     tasks: [],
+    folds: [],
     soft: false,
     struck: false,
     lists: 0,

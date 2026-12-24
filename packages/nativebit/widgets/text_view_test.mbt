@@ -789,6 +789,89 @@ test "TextView exports backwards selections with clipped links, list numbers and
 }
 
 ///|
+test "export keeps the details whose summary is selected" {
+  let md = "Before\n\n- item\n\n  <details open>\n  <summary>Outer</summary>\n\n  Body\n\n  <details open>\n  <summary>Inner</summary>\n\n  > Deep\n\n  </details>\n\n  Behind\n\n  </details>\n\n<details>\n<summary>Closed</summary>\n\nHidden\n\n</details>\n\nAfter"
+  let r = reader(Markdown(md), false)
+  let region = r.view.region.unwrap()
+  // Each paragraph behind its levels, from the outside: `-` an item, `>` a quote, and a number for
+  // each of the details.
+  let shape_of = (document : @richdoc.Document) => {
+    let seen : Array[UInt64] = []
+    document.blocks
+    .map(b => {
+      let levels = b.levels
+        .iter()
+        .map(level => {
+          match level {
+            Item(_, _) => "-"
+            Quote(_) => ">"
+            Fold(id) => {
+              if !seen.contains(id) {
+                seen.push(id)
+              }
+              seen.search(id).unwrap().to_string()
+            }
+          }
+        })
+        .join("")
+      let text = if b.body is Paragraph(text) { text.text() } else { "?" }
+      "\{levels}:\{text}"
+    })
+    .join(" ")
+  }
+  let shape = () => {
+    let shape = shape_of(
+      @richdoc.read_markdown(r.view.selected_markdown()).document,
+    )
+    assert_eq(
+      shape_of(@richdoc.read_html(r.view.selected_html()).document),
+      shape,
+    )
+    shape
+  }
+  // 0 Before, 1 item, 2 Outer, 3 Body, 4 Inner, 5 Deep, 6 Behind, 7 Closed, 8 After
+  let select = (i, a, j, b) => {
+    let key = region.text_items().key
+    assert_true(
+      region.select({ key: key(i), offset: a, }, { key: key(j), offset: b, }),
+    )
+  }
+  let whole = ":Before -:item -0:Outer -0:Body -01:Inner -01>:Deep -0:Behind 2:Closed :After"
+  select(0, 0, 8, 5)
+  assert_eq(shape(), whole)
+  // Backwards, and from the summary on.
+  select(6, 6, 2, 0)
+  assert_eq(shape(), "-0:Outer -0:Body -01:Inner -01>:Deep -0:Behind")
+  // The outer summary is not selected, or not from its start.
+  select(3, 0, 6, 6)
+  assert_eq(shape(), "-:Body -0:Inner -0>:Deep -:Behind")
+  select(2, 1, 5, 4)
+  assert_eq(shape(), "-:uter -:Body -0:Inner -0>:Deep")
+  // It ends in a summary.
+  select(3, 0, 4, 2)
+  assert_eq(shape(), "-:Body -0:In")
+  // A summary alone is text.
+  select(4, 0, 4, 5)
+  assert_eq(shape(), "-:Inner")
+  select(5, 0, 6, 6)
+  assert_eq(shape(), "->:Deep -:Behind")
+  // Another block before them moves the state of the details, not what is copied.
+  r.source.set(Markdown("New\n\n" + md))
+  r.frame()
+  select(1, 0, 9, 5)
+  assert_eq(shape(), whole)
+  // Details that an item and a quote begin with. The marker is only at the summary.
+  r.source.set(
+    Markdown(
+      "- <details open>\n  <summary>S</summary>\n\n  A\n\n  B\n\n  </details>\n- next\n\n> <details open>\n> <summary>T</summary>\n>\n> C\n>\n> </details>",
+    ),
+  )
+  r.frame()
+  select(0, 0, 5, 1)
+  assert_eq(shape(), "-0:S -0:A -0:B -:next >1:T >1:C")
+}
+
+///|
 test "export clips a link on both sides and escapes markup" {
   let r = reader(Markdown("[hello <& world](https://example.org)"), false)
   let region = r.view.region.unwrap()

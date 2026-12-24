@@ -94,11 +94,25 @@ fn TextView::fragment(self : TextView) -> @richdoc.Slice? {
   }
   let blocks = []
   let empty = @richdoc.Inlines::new("")
-  let mut levels = []
+  let mut around = []
+  // The level of each of the details around. As in the editor, there is none without the start of its
+  // summary, and none for a summary alone.
+  let folds : Map[Int32, @richdoc.Level] = Map([])
   for r in rows.locate(first).0..<=rows.locate(last).0 {
     let row = rows.rows[r]
-    levels = rows.levels_for(r, levels)
+    around = rows.levels_for(r, around)
     let start = rows.starts[r]
+    let depth = row.folds.length()
+    if row.body is Disclosure(_, _, _) &&
+      (start > first || (a == 0 && start < last)) {
+      folds[depth - 1] = Fold(row.key)
+    }
+    let levels = around.copy()
+    for i = depth - 1; i >= 0; i = i - 1 {
+      if folds.get(i) is Some(level) {
+        levels.insert(row.folds[i], level)
+      }
+    }
     let cut = (index : Int32, parts : Array[@markdown.Inline]) => {
       let n = start + index
       if n < first || n > last {

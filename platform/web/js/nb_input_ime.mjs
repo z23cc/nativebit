@@ -147,16 +147,20 @@ export function createInput(canvas, send, {
     const old = field, focused = document.activeElement;
     if (next !== old) {
       for (const remove of fieldListeners.splice(0)) remove();
-      if (old && textarea) {
+      if (old && !editContext) {
         old.style.cssText = fieldStyle;
         old.readOnly = old.getAttribute("aria-readonly") === "true";
       }
       field = next;
       placed = fieldStyle = field?.style.cssText ?? "";
-      if (editContext) hostContext();
+      // Native form inputs cannot host an EditContext. Other fields keep it.
+      if (field?.nodeName === "INPUT") {
+        if (editContext) detachEditContext();
+      } else if (editContext) hostContext();
+      else if (!textarea) attachEditContext();
       if (field) listenText(field, fieldListeners);
     }
-    if (field && textarea) field.readOnly = !active && !secret();
+    if (field && !editContext) field.readOnly = !active && !secret();
     if (field) left = null;
     else if (reading && old && focused === old) left = old;
     if (left) return;
@@ -548,13 +552,14 @@ export function createInput(canvas, send, {
   // An element for text that the mirror shows. Where the browser edits an element of its own, the
   // text has no size, so that the caret is where `positionIme` puts it. A phone zooms in on small
   // text, so there each character has a line without height, and the caret is off by one at most.
-  const fieldCss = !forceTextarea && !mobile && typeof EditContext === "function" ? "white-space:pre-wrap" :
+  const useContext = !forceTextarea && !mobile && typeof EditContext === "function";
+  const fieldCss = useContext ? "white-space:pre-wrap" :
     "box-sizing:border-box;margin:0;border:0;padding:0;outline:0;resize:none;overflow:hidden;" +
     (mobile ? "font-size:16px;line-height:0;white-space:pre-wrap;word-break:break-all" : "font-size:0;white-space:pre");
   function createField(password = false) {
-    const el = document.createElement(editContext ? "div" : password ? "input" : "textarea");
-    if (!editContext) Object.assign(el, { autocomplete: "off", spellcheck: false });
-    if (!editContext && password) el.type = "password";
+    const el = document.createElement(useContext ? "div" : password ? "input" : "textarea");
+    if (!useContext) Object.assign(el, { autocomplete: "off", spellcheck: false });
+    if (!useContext && password) el.type = "password";
     return el;
   }
 
@@ -626,7 +631,7 @@ export function createInput(canvas, send, {
       after.endsWith(tail) ? after.slice(start, after.length - tail.length) : null;
   }
 
-  if (!forceTextarea && !mobile && typeof EditContext === "function") attachEditContext();
+  if (useContext) attachEditContext();
   else attachTextarea();
   if (canvas.tabIndex < 0) canvas.tabIndex = 0;
   canvas.style.touchAction = "none";
@@ -793,6 +798,7 @@ export function createInput(canvas, send, {
     /** `find(lo, hi)` is the element of a mirrored text, `owns(el)` tells a node of the mirror and
      *  `setValue(lo, hi, text)` sends a text that nobody typed. */
     bindMirror(port) { mirrored = port; },
+    replace(lo, hi, text) { mirrored.setValue(lo, hi, text); },
     /** Whether `el` is the field with the focus, whose text, selection and keys are handled here. */
     holds: el => field !== null && el === field,
     leaveBackward() { canvas.focus({preventScroll: true}); },

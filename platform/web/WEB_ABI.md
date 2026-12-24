@@ -240,6 +240,15 @@ There is one way to type. The mirrored node of the field with the runtime's focu
 - Before the first frame, and for a field that the last snapshot does not have, the canvas takes the text, or one hidden `textarea[data-nb-ime]` where there is no `EditContext`.
 - A frame never moves the node that has the DOM focus, because that would end a composition. The others move around it.
 
+### 表单、链接和粘贴按钮
+
+在页面入口从 `platform/web/page_input.mjs` 导入 `connectPage`，传入 `setup: connectPage`。已有适配器可用 `setup: ctx => connectPage(ctx, {setup: other})`。以下接口来自 `platform/web_signal`。
+
+- 在第一次发布镜像前，给单行输入框返回的节点调用 `field_purpose(node, "login", username_field)`。同一画布共用一个禁止提交的表单。标注过的字段使用真实的 `input`，即使浏览器支持 EditContext。字段类型同时决定自动填充用途和键盘，例如 `email_field`、`tel_field`、`url_field`、`postal_code_field`、`address_level2_field`。数字验证码用 `one_time_code_field`，含字母的用 `alphanumeric_code_field`。
+- 给安全输入框用 `current_password_field` 或 `new_password_field`。密码管理器写入的值通过 SetValue 送给应用，随即清掉，镜像只显示掩码。macOS 画布是自绘的 NSTextInputClient，没有系统表单字段。嵌入原生 NSTextField 的应用可直接设置其 contentType。
+- 挂载链接时调用 `link_address(node, "/docs")`。普通点击触发应用回调。浏览器处理组合键点击、中键、右键菜单和拖出地址。相对地址按页面解析，只允许 HTTP、HTTPS、mailto 和 tel。拒绝时返回 false，链接仍可由应用处理。
+- 在用户点击时调用 `read_paste(scope, done)`。结果是文本，或 Empty（没有文本）、Denied（读取失败或拒绝）、Unsupported（没有读取接口）。销毁作用域后不再回调。
+
 ### Modal dialogs, tooltips and status messages
 
 Roles `21..23` allow only the `ENABLED` flag. They carry their text in the label and have no actions.

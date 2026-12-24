@@ -498,7 +498,9 @@ jobs:
           python3 -B scripts/test_explorer.py ExplorerTests.test_web_explorer -v
 
       - name: Check streamed OPFS files in WebKit
-        run: node bench/web/test_files.mjs
+        run: |
+          node bench/web/test_files.mjs
+          node bench/web/test_page_input.mjs
 
       - name: Test the Signal counter, gallery and log viewer in WebKit
         env:
@@ -772,7 +774,9 @@ jobs:
           python3 -B scripts/test_first_frame.py -v
 
       - name: Check streamed OPFS files in Chromium
-        run: node bench/web/test_files.mjs
+        run: |
+          node bench/web/test_files.mjs
+          node bench/web/test_page_input.mjs
 
       - name: Check byte HTTP streams in Chromium
         run: |

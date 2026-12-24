@@ -289,7 +289,7 @@ export function createMirror(container, input) {
         old.el.remove();
         old = undefined;
       }
-      const el = old?.el ?? (text ? input.createField(text === "secret") : document.createElement("div"));
+      const el = old?.el ?? input.element?.(n,text) ?? (text ? input.createField(text === "secret") : document.createElement("div"));
       if (!old && !isArea(el)) el.appendChild(document.createTextNode(""));
       const parent = parents[n.parent];
       const root = parent?.el ?? container;
@@ -317,6 +317,7 @@ export function createMirror(container, input) {
       if (!old || old.left !== left || old.top !== top || old.w !== n.w || old.h !== n.h) {
         el.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${n.w}px;height:${n.h}px;${text ? input.fieldCss : ""}`;
       }
+      input.decorate?.(el,n);
       if (!old || old.label !== n.label) {
         if (n.label) el.setAttribute("aria-label", n.label);
         else el.removeAttribute("aria-label");

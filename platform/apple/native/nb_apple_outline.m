@@ -113,7 +113,7 @@ CTFontRef nb_named_font(const uint16_t *family, int32_t len, double size, int32_
       [list addObject:CFBridgingRelease(CTFontCopyFontDescriptor(f))];
       CFRelease(f);
     }
-    if (!base) return CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, NULL);
+    if (!base) return NULL;
     if (!list.count) return base;
     NSArray *tail = CFBridgingRelease(CTFontCopyDefaultCascadeListForLanguages(base, NULL));
     if (tail) [list addObjectsFromArray:tail];

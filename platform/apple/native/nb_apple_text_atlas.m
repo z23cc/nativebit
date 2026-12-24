@@ -956,6 +956,10 @@ static CTFontRef nb_app_font(NbAppContext *app, uint32_t slot, double size, int 
   NSData *data = pick[@"name"];
   CTFontRef base = data ? nb_named_font(data.bytes, (int32_t)data.length / 2, size, weight, italic)
                         : CTFontCreateWithFontDescriptor((__bridge CTFontDescriptorRef)pick[@"descriptor"], size, NULL);
+  if (!base && data.length >= 2 && ((const uint16_t *)data.bytes)[0] == 31) {
+    uint32_t traits = (uint32_t)MIN(3, MAX(0, (weight - 400 + 50) / 100));
+    return nb_create_face_font(nil, traits | (italic ? NB_FACE_ITALIC : 0), size);
+  }
   if (!base || (!pick[@"features"] && [pick[@"lo"] isEqual:pick[@"hi"]])) return base;
   NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
   NSMutableDictionary *axes = [pick[@"axes"] mutableCopy] ?: [NSMutableDictionary dictionary];

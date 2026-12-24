@@ -273,6 +273,27 @@ test "ordered family selects first available name, shares slots and invalidates 
     d.publish_fonts()
     f
   }
+  let styled = family => {
+    @engine.TextLayoutPort::shape_styled(
+      shaper,
+      @engine.StyledText::new(
+        "WWiiiiii",
+        @engine.TextStyle::default().with_format(
+          weight=Bold,
+          italic=true,
+          family~,
+        ),
+        -1,
+      ),
+    ).width_pt
+  }
+  let bold = styled(Ui)
+  assert_true(bold != base)
+  let missing = register(["NoSuchNativeBitFamily"])
+  assert_eq(styled(missing), bold)
+  assert_true(d.set_default_font(missing))
+  assert_eq(styled(Ui), bold)
+  assert_true(d.set_default_font(Ui))
   let mono = register(["NoSuchNativeBitFamily", "Menlo", "Helvetica"])
   let sans = register(["Helvetica", "Menlo"])
   assert_true(width(mono) != width(sans))

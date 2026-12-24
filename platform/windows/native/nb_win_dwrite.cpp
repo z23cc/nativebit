@@ -958,7 +958,18 @@ struct PrivateFace {
   }
 
   bool prepare(IDWriteFactory *base) {
-    if (!cascade.empty()) return true;
+    if (!cascade.empty()) {
+      ComPtr<IDWriteFontCollection> system;
+      if (FAILED(base->GetSystemFontCollection(&system))) return false;
+      for (const auto &name : cascade) {
+        UINT32 index = 0;
+        BOOL exists = FALSE;
+        if (SUCCEEDED(system->FindFamilyName(name.c_str(), &index, &exists)) && exists) return true;
+      }
+      cascade.clear();
+      family = family_of(0);
+      return true;
+    }
     if (!family.empty()) {
       ComPtr<IDWriteFontCollection> system;
       UINT32 index = 0;

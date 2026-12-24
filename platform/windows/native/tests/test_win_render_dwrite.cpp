@@ -1798,6 +1798,9 @@ void test_private_fonts(int64_t app) {
   stage(1, bold, 700, 700, true);
   stage(2, load(L"apps/catalog/fonts/Variable.ttf"), 400, 700, true);
   CHECK(wait(1) == 1 && wait(2) == 1);
+  constexpr wchar_t absent[] = L"\037NotNativeBit";
+  CHECK(nb_win_stage_font(app, 14, nullptr, 0, 400, 400, 0, reinterpret_cast<const uint16_t *>(absent),
+                          int(sizeof(absent)/2 - 1), nullptr, 0, 1) == 1 && wait(14) == 1);
   constexpr wchar_t chain[] = L"\037NotNativeBit\037Consolas\037Arial";
   CHECK(nb_win_stage_font(app, 15, nullptr, 0, 400, 400, 0, reinterpret_cast<const uint16_t *>(chain),
                           int(sizeof(chain)/2 - 1), nullptr, 0, 1) == 1 && wait(15) == 1);
@@ -1812,6 +1815,11 @@ void test_private_fonts(int64_t app) {
   CHECK(nb_win_pick_font(app, 1, 700, false, pick) && pick.collection != normal);
   CHECK(nb_win_pick_font(app, 2, 500, false, pick) && pick.axis == 500);
   constexpr uint16_t text[]{'i', 'M', 'i', 'M'};
+  const auto boldUi = shape_styled(app, text, 20, -1, {7U, 0});
+  const auto boldList = shape_styled(app, text, 20, -1, {(14U << 16) | 7U, 0});
+  CHECK(boldList.width == boldUi.width);
+  release(app, boldList.id);
+  release(app, boldUi.id);
   const auto ordered = shape_styled(app, text, 20, -1, {15U << 16, 0});
   CHECK(std::abs(2 * caret(app, ordered.id, 0, 1) - caret(app, ordered.id, 0, 2)) < 0.05f);
   release(app, ordered.id);

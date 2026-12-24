@@ -366,18 +366,22 @@ static void fonts(int64_t app) {
   const char16_t chain[] = u"\037NotNativeBit\037DejaVu Sans Mono";
   assert(nb_linux_stage_font(app,10,nullptr,0,400,400,0,reinterpret_cast<const uint16_t *>(chain),
                             sizeof(chain)/2 - 1,nullptr,0));
+  const char16_t absent[] = u"\037NotNativeBit";
+  assert(nb_linux_stage_font(app,11,nullptr,0,400,400,0,reinterpret_cast<const uint16_t *>(absent),
+                            sizeof(absent)/2 - 1,nullptr,0));
   assert(nb_host_app_font_epoch(app) == epoch);
   nb_linux_publish_fonts(app);
   assert(nb_host_app_font_epoch(app) == epoch+1);
-  auto width = [&](uint32_t slot) {
+  auto width = [&](uint32_t slot, uint32_t traits = 0) {
     uint16_t text[] = {'F','l','e','x',' ','f','i',' ','1','2'};
-    uint32_t words[] = {slot<<16,0}, meta[4];
+    uint32_t words[] = {slot<<16 | traits,0}, meta[4];
     float bounds[2];
     auto id = nb_host_shape_styled(app,text,10,24,-1,words,2,0,meta,bounds);
     assert(id);
     nb_host_release_shape(app,id);
     return bounds[0];
   };
+  assert(width(11,7) == width(0,7));
   float chosen = width(10);
   nb_default_font(app,10);
   assert(width(0) == chosen);

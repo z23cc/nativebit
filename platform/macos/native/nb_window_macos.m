@@ -5777,9 +5777,12 @@ int32_t nb_mac_stage_font(int64_t handle, uint32_t slot, const uint8_t *bytes, i
       NSMutableArray *faces = app.pendingFonts[@(slot)] ?: [NSMutableArray array];
       NSMutableDictionary *item = [@{@"lo": @(lo), @"hi": @(hi), @"italic": @(italic)} mutableCopy];
       if (len > 0) {
-        CTFontRef installed = nb_named_font(name, len, 16, 400, false);
-        if (!installed) return 0;
-        CFRelease(installed);
+        // An ordered list may resolve entirely to the UI face at shaping time.
+        if (name[0] != 31) {
+          CTFontRef installed = nb_named_font(name, len, 16, 400, false);
+          if (!installed) return 0;
+          CFRelease(installed);
+        }
         item[@"name"] = [NSData dataWithBytes:name length:2 * (NSUInteger)len];
       } else {
         NSData *data = [NSData dataWithBytes:bytes length:(NSUInteger)count];

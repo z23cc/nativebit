@@ -124,6 +124,53 @@ test "Escape dismisses only the toast with keyboard focus" {
 }
 
 ///|
+test "a dismissed toast leaves with motion, then the gap closes" {
+  let f = layered_fx()
+  let ext = @signal.WorkbenchExt::new(f.driver)
+  let toasts = @widgets.Toasts::new(f.scope)
+  assert_true(f.ui.toast_stack(f.scope, 70UL, toasts, motion=ext))
+  assert_true(ext.install())
+  let runs = Ref(0)
+  let id = toasts.push(
+    @widgets.ToastSpec::new(
+      "Saved",
+      duration_ms=0,
+      action=("Undo", () => runs.val += 1),
+    ),
+  )
+  let other = toasts.push(@widgets.ToastSpec::new("More", duration_ms=0))
+  f.at_ms(1000UL)
+  f.at_ms(1600UL)
+  f.at_ms(2200UL)
+  // Close the first toast: it stays while it leaves, and its action is dead.
+  f.click_key(@widgets.part_key(toast_card_key(id), 0x434C4F53UL))
+  f.at_ms(2300UL)
+  assert_eq(toasts.visible(), [id, other])
+  f.click_key(toast_action_key(id))
+  f.at_ms(2400UL)
+  assert_eq(runs.val, 0)
+  assert_eq(toasts.visible(), [id, other])
+  f.at_ms(2800UL)
+  assert_eq(toasts.visible(), [other])
+}
+
+///|
+test "reduced motion removes a dismissed toast at once" {
+  let f = layered_fx()
+  let ext = @signal.WorkbenchExt::new(f.driver)
+  ext.set_reduced_motion(true)
+  let toasts = @widgets.Toasts::new(f.scope)
+  assert_true(f.ui.toast_stack(f.scope, 70UL, toasts, motion=ext))
+  assert_true(ext.install())
+  let id = toasts.push(@widgets.ToastSpec::new("Saved", duration_ms=0))
+  f.at_ms(1000UL)
+  f.at_ms(1010UL)
+  f.click_key(@widgets.part_key(toast_card_key(id), 0x434C4F53UL))
+  f.at_ms(1020UL)
+  assert_true(toasts.visible().is_empty())
+}
+
+///|
 test "late toast calls are harmless after disposal" {
   let f = layered_fx()
   let owner = f.scope.child()

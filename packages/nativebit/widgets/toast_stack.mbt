@@ -161,8 +161,11 @@ pub(all) enum ToastPlace {
 /// says something else by the time of the release. The toasts live no longer than the scope of
 /// `toasts` or than the stack: when either goes, all of them do.
 ///
-/// Pass the installed extension as `motion` to bring a toast in from the edge; reduced motion makes
-/// it jump. A toast that goes is gone at once.
+/// Pass the installed extension as `motion` to bring a toast in from the edge and to slide and
+/// fade it out when it is dismissed or expires; the rest then close the gap.
+/// Reduced motion, or no extension, removes it at once. While a toast leaves, its buttons
+/// no longer answer, and the screen reader hears nothing extra. A programmatic
+/// `Toasts::dismiss` is immediate.
 pub fn Ui::toast_stack(
   self : Ui,
   sc : @signal.Scope,
@@ -302,6 +305,20 @@ fn Ui::toast_card(
   }
   let spec = () => entry().spec
   let dismiss = () => toasts.dismiss(id)
+  let leaving = sc.signal(false)
+  let exit_timer = self.driver.timer(sc, dismiss)
+  // With motion, a dismissal first plays the exit, then removes the toast; an action
+  // cannot run twice because every press checks `leaving` first.
+  let exit = () => {
+    guard !leaving.peek() else { return }
+    match motion {
+      Some(ext) if !ext.reduced_motion() => {
+        leaving.set(true)
+        exit_timer.start(280)
+      }
+      _ => dismiss()
+    }
+  }
   let card = self.new_box(sc, key)
   card.bind_layout(() => {
     let n = depth()
@@ -330,7 +347,10 @@ fn Ui::toast_card(
       pad_b: m.space(Sm),
     }
   })
-  card.bind_paint(() => Some(self.overlay_paint(72, 12.0, 4.0)))
+  card.bind_paint(() => {
+    let paint = self.overlay_paint(72, 12.0, 4.0)
+    Some({ ..paint, opacity: if leaving.get() { 0.0 } else { 1.0 }, })
+  })
   if motion is Some(ext) {
     self.transition(card, ext, [
       @engine.SpringSpec::new(
@@ -345,12 +365,20 @@ fn Ui::toast_card(
       ),
     ])
     |> ignore
-    ext.bind_transform(card, () => @engine.TransformStyle::default())
+    ext.bind_transform(card, () => {
+      ..@engine.TransformStyle::default(),
+      translate_y_pt: if leaving.get() {
+        from * 24.0
+      } else {
+        0.0
+      },
+    })
   }
   self.driver.on_keys(card, () => {
-    [(@engine.chord_key(0U, @engine.vk_escape), dismiss)]
+    [(@engine.chord_key(0U, @engine.vk_escape), exit)]
   })
   |> ignore
+
   let head = self.add_box(sc, card, part_key(key, 0x48454144UL))
   head.bind_layout(() => {
     ..@engine.LayoutStyle::default(),
@@ -437,6 +465,7 @@ fn Ui::toast_card(
       part_key(key, 0x4143544EUL),
       () => spec().action.map(action => action.0).unwrap_or(""),
       () => {
+        guard !leaving.peek() else { return }
         let pressed = held
         held = None
         guard spec().action is Some((name, now)) else { return }
@@ -448,7 +477,7 @@ fn Ui::toast_card(
         let round = entry().round
         run()
         if entry().round == round {
-          dismiss()
+          exit()
         }
       },
       variant=Soft,
@@ -492,7 +521,7 @@ fn Ui::toast_card(
         let name = spec().text
         self.word(Dismiss(name), "Dismiss \{name}")
       },
-      dismiss,
+      exit,
       size=small,
     )
     |> ignore
@@ -519,7 +548,7 @@ fn Ui::toast_card(
     self.bind_ax_label(child, bar, () => spec().text)
     host
   })
-  let timer = self.driver.timer(sc, dismiss)
+  let timer = self.driver.timer(sc, exit)
   let time = sc.memo(() => (entry().round, spec().duration_ms))
   sc.effect(() => {
     let (_, ms) = time.get()

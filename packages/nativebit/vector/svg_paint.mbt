@@ -14,9 +14,7 @@ fn SvgJob::with_paint(
     Current => draw(j, Solid(v.style.color))
     ContextFill | ContextStroke => {
       guard v.context is Some(x) else { return }
-      let matrix = Affine::translate(-v.origin.x, -v.origin.y).multiply(
-        x.matrix,
-      )
+      let matrix = v.base.multiply(x.matrix)
       guard v.matrix.invert() is Some(inv) else { return }
       let style = Style::new(x.color)
       j.with_paint(
@@ -111,7 +109,7 @@ fn is_length(key : String) -> Bool {
 ///|
 /// The first element with children of the wanted kind among `n` and those it refers to.
 fn Svg::filled(svg : Svg, n : Node) -> Node? {
-  let gradient = n.tag != "pattern"
+  let gradient = n.tag.has_suffix("Gradient")
   let mut k = n
   for _ in 0..<32 {
     if k.children.any(c => !gradient || c.tag == "stop") {
@@ -122,7 +120,7 @@ fn Svg::filled(svg : Svg, n : Node) -> Node? {
       (if gradient {
         next.tag.has_suffix("Gradient")
       } else {
-        next.tag == "pattern"
+        next.tag == n.tag
       }) else {
       break
     }
@@ -388,7 +386,7 @@ fn SvgJob::pattern(
   let canvas = j.surface(v.canvas, w, h)
   let inner : View = {
     canvas,
-    origin: pt(0, 0),
+    base: Affine::identity(),
     matrix,
     clip: None,
     style: Style::new(j.color).with_props(source.outer),

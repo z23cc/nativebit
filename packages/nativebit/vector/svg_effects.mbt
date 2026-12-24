@@ -163,27 +163,36 @@ fn SvgJob::painted(
   if mask is Some(target) && target.tag != "mask" {
     return
   }
+  let space = filter_space(v.matrix)
+  guard j.filters(n, space) is Some(filters) else { return }
   let isolate = attr(n.attrs, "isolation") == "isolate"
   if mask is None &&
     mode is Normal &&
     !isolate &&
+    filters.is_empty() &&
     (alpha == 1 || n.paints_once(v.style)) {
     j.content(n, v, alpha)
+    return
+  }
+  let content : Draw = (j, inner) => j.content(n, inner, 1)
+  let finish : Draw = (j, inner) => {
+    let steps : Array[Step] = []
+    if mask is Some(target) {
+      let alpha = masks_by_alpha(n, target)
+      steps.push(j => j.masked(target, inner, () => j.object_box(n), alpha))
+    }
+    steps.push(j => j.composite(inner, v, alpha, mode))
+    steps.push(j => j.release(inner.canvas))
+    j.run(steps)
+  }
+  if !filters.is_empty() {
+    j.filtered(v, space, filters, content, finish)
     return
   }
   guard j.painted_box(n, v) is Some(box) && j.layer(v, box) is Some(inner) else {
     return
   }
-  let steps : Array[(SvgJob) -> Unit raise SvgError] = [
-    j => j.content(n, inner, 1),
-  ]
-  if mask is Some(target) {
-    let alpha = masks_by_alpha(n, target)
-    steps.push(j => j.masked(target, inner, () => j.object_box(n), alpha))
-  }
-  steps.push(j => j.composite(inner, v, alpha, mode))
-  steps.push(j => j.release(inner.canvas))
-  j.run(steps)
+  j.run([j => content(j, inner), j => finish(j, inner)])
 }
 
 ///|
@@ -217,12 +226,12 @@ fn SvgJob::layer_at(
   w : Int32,
   h : Int32,
 ) -> View raise SvgError {
-  let o = pt(x.to_double(), y.to_double())
+  let shift = Affine::translate(-x.to_double(), -y.to_double())
   {
     ..v,
     canvas: j.surface(v.canvas, w, h),
-    origin: v.origin.add(o),
-    matrix: Affine::translate(-o.x, -o.y).multiply(v.matrix),
+    base: shift.multiply(v.base),
+    matrix: shift.multiply(v.matrix),
     clip: None,
   }
 }
@@ -239,12 +248,16 @@ fn SvgJob::composite(
   let src = inner.canvas
   guard src.dirty is Some(d) else { return }
   let dst = v.canvas.bitmap
-  let ox = (inner.origin.x - v.origin.x).to_int()
-  let oy = (inner.origin.y - v.origin.y).to_int()
-  let x0 = d.x.to_int()
-  let x1 = (d.x + d.w).to_int()
-  let y0 = d.y.to_int()
-  let y1 = (d.y + d.h).to_int()
+  // A layer is moved by whole pixels.
+  let ox = (v.base.e - inner.base.e).round().to_int()
+  let oy = (v.base.f - inner.base.f).round().to_int()
+  let x0 = d.x.to_int().max(-ox)
+  let x1 = (d.x + d.w).to_int().min(dst.width_px - ox)
+  let y0 = d.y.to_int().max(-oy)
+  let y1 = (d.y + d.h).to_int().min(dst.height_px - oy)
+  if x0 >= x1 || y0 >= y1 {
+    return
+  }
   v.canvas.mark(ox + x0, oy + y0, ox + x1, oy + y1)
   let bytes = src.bitmap.bytes
   j.rows(y0, y1, x1 - x0, (top, bottom) => {
@@ -325,7 +338,7 @@ fn SvgJob::masked(
     context: None,
   }
   let area = if user { area } else { box.map_box(area) }
-  let steps : Array[(SvgJob) -> Unit raise SvgError] = [
+  let steps : Array[Step] = [
     j => {
       j.clipped(inner, Some(area), (j, v) => {
         let matrix = if relative { v.matrix.multiply(box) } else { v.matrix }

@@ -148,19 +148,32 @@ fn SvgJob::image(
       })
     Some(Pixels({ bitmap: Some(b), .. })) =>
       j.clipped(v, clip, (j, v) => {
-        let c = v.canvas
-        let matrix = v.matrix.multiply(place)
-        guard matrix.invert() is Some(inv) else { return }
-        c.state = { matrix, opacity: alpha, clip: v.clip, }
-        let p = Path::new()
-        p.rect(size)
-        for contour in c.flat(p) {
-          c.add_edges(contour.points)
-        }
         let filter : Filter = if v.style.smooth { Linear } else { Nearest }
-        let s = c.shape(NonZero, bitmap_shader(b, size, size, filter, inv))
-        j.shape_rows(c, s, s.top)
+        j.bitmap(v, b, size, v.matrix.multiply(place), filter, alpha)
       })
     _ => ()
   }
+}
+
+///|
+/// Draw all of `b`, which is `size` large, with `matrix` on the canvas of `v`.
+fn SvgJob::bitmap(
+  j : SvgJob,
+  v : View,
+  b : Bitmap,
+  size : VectorRect,
+  matrix : Affine,
+  filter : Filter,
+  opacity : Double,
+) -> Unit {
+  guard matrix.invert() is Some(inv) else { return }
+  let c = v.canvas
+  c.state = { matrix, opacity, clip: v.clip, }
+  let p = Path::new()
+  p.rect(size)
+  for contour in c.flat(p) {
+    c.add_edges(contour.points)
+  }
+  let s = c.shape(NonZero, bitmap_shader(b, size, size, filter, inv))
+  j.shape_rows(c, s, s.top)
 }

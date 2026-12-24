@@ -87,7 +87,7 @@ fn Svg::measure(
     if !k.shown {
       return
     }
-    if style is Some(_) && k.effects && k.attrs.contains("filter") {
+    if style is Some(_) && k.effects && k.attrs.get("filter") is Some(_) {
       e.open = true
     }
     svg.measure(

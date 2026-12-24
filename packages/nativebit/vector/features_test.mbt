@@ -162,7 +162,7 @@ test "SVG reports unsupported CSS effects even without effect elements" {
     #|  style="filter:blur(2px);clip-path:circle(3px);background-color:red"/>
     #|<text>a</text><image href="a.png"/></svg>
   assert_eq(@vector.parse_svg(source).unsupported, [
-    "background-color", "clip-path: circle(3px)", "text", "image: not in the file",
+    "background-color", "clip-path: circle(3px)", "filter: blur(2px)", "text", "image: not in the file",
   ])
 }
 

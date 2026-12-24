@@ -19,7 +19,7 @@ fn SvgJob::markers(
     matrix: v.matrix_in_picture(),
     outer: v.context,
   }
-  let steps : Array[(SvgJob) -> Unit raise SvgError] = []
+  let steps : Array[Step] = []
   let add = (id : String, i : Int32, start : Bool) => {
     guard id != "" &&
       j.svg.ids.get(id) is Some({ tag: "marker", .. } as m) &&

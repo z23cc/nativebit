@@ -8,6 +8,9 @@ let everything : String =
   #|<marker id="k" markerWidth="4" markerHeight="4"><path d="M0 0L4 2L0 4"/></marker>
   #|<g clip-path="url(#c)" opacity=".8"><rect width="48" height="48" fill="url(#p)"/>
   #|<path d="M4 4L40 9L20 40" fill="none" stroke="url(#g)" stroke-width="3" marker-mid="url(#k)" stroke-dasharray="4 1"/></g>
+  #|<filter id="f"><feGaussianBlur in="SourceAlpha" stdDeviation="2" result="b"/><feOffset dx="1" dy="2" result="o"/><feFlood flood-color="navy"/><feComposite in2="o" operator="in"/><feMorphology radius=".5" result="s"/><feFlood result="unused"/><feMerge><feMergeNode in="s"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  #|<filter id="d"><feDropShadow stdDeviation="1"/></filter>
+  #|<g filter="url(#f)"><path d="M10 30L40 26L30 44Z" fill="orange" transform="rotate(5)" filter="url(#d)"/></g>
   #|<circle cx="20" cy="20" r="14" fill="lime" mask="url(#m)" style="mix-blend-mode:multiply"/>
   #|</svg>
 

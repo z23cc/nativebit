@@ -361,6 +361,9 @@ fn Builder::build(
       report(b.unsupported, "\{key}: \{v}")
     }
   }
+  if a.get("filter") is Some(v) && filter_ids(v) is None {
+    report(b.unsupported, "filter: \{v}")
+  }
   if n.path is None && !is_known(n.tag) {
     report(b.unsupported, n.tag)
   }
@@ -387,6 +390,7 @@ fn Builder::build(
     | "mask"
     | "pattern"
     | "marker"
+    | "filter"
     | "linearGradient"
     | "radialGradient") {
     n.outer = outer
@@ -421,6 +425,22 @@ fn is_known(tag : String) -> Bool {
     | "linearGradient"
     | "radialGradient"
     | "stop"
+    | "filter"
+    | "feBlend"
+    | "feColorMatrix"
+    | "feComponentTransfer"
+    | "feComposite"
+    | "feDropShadow"
+    | "feFlood"
+    | "feFuncA"
+    | "feFuncB"
+    | "feFuncG"
+    | "feFuncR"
+    | "feGaussianBlur"
+    | "feMerge"
+    | "feMergeNode"
+    | "feMorphology"
+    | "feOffset"
     | "image"
     | "rect"
     | "circle"

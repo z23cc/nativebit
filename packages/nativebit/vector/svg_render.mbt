@@ -24,8 +24,8 @@ fn Chain::has(c : Chain, n : Node) -> Bool {
 /// Where and how to draw.
 priv struct View {
   canvas : Canvas
-  /// The pixel of the whole picture at the top left of `canvas`.
-  origin : Point
+  /// Pixels of the whole picture to pixels of `canvas`.
+  base : Affine
   /// User space to pixels of `canvas`.
   matrix : Affine
   clip : Mask?
@@ -78,15 +78,16 @@ pub fn Svg::start(
     work,
     tasks: [],
     color: current_color,
+    lights: None,
     tiles: [],
     pos: 0,
     layer_bytes: 0,
-    max_layer_bytes: (output * 4).max(67108864),
+    max_layer_bytes: (output * 6).max(67108864),
   }
   if dst.w > 0 && dst.h > 0 {
     let v : View = {
       canvas,
-      origin: pt(0, 0),
+      base: Affine::identity(),
       matrix: c.state.matrix,
       clip: c.state.clip,
       style: Style::new(current_color),
@@ -240,7 +241,7 @@ fn SvgJob::content(
 
 ///|
 fn View::matrix_in_picture(v : View) -> Affine {
-  Affine::translate(v.origin.x, v.origin.y).multiply(v.matrix)
+  v.base.invert().unwrap_or(v.base).multiply(v.matrix)
 }
 
 ///|
@@ -452,9 +453,7 @@ fn SvgJob::stroke(
   }
   let s = if n.attrs.get("vector-effect") is Some("non-scaling-stroke") {
     // The width counts in the space around the picture: move the path there instead.
-    let host = Affine::translate(-v.origin.x, -v.origin.y).multiply(
-      j.target.state.matrix,
-    )
+    let host = v.base.multiply(j.target.state.matrix)
     guard host.invert() is Some(inv) else { return }
     let m = inv.multiply(v.matrix)
     c.state = { matrix: host, opacity, clip: v.clip, }

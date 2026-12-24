@@ -21,6 +21,12 @@ fn Canvas::spend(c : Canvas, n : Int32) -> Bool {
 }
 
 ///|
+type Step = (SvgJob) -> Unit raise SvgError
+
+///|
+type Draw = (SvgJob, View) -> Unit raise SvgError
+
+///|
 /// The drawing of an SVG in steps.
 ///
 /// What is left to do is a stack of closures, the next one last. A closure gets the job as an
@@ -32,8 +38,10 @@ struct SvgJob {
   canvas : Canvas
   target : Canvas
   work : Work
-  tasks : Array[(SvgJob) -> Unit raise SvgError]
+  tasks : Array[Step]
   mut color : @nb.Color
+  /// The tables of `light_table`.
+  mut lights : (FixedArray[Byte], FixedArray[Byte])?
   tiles : Array[Tile]
   /// The element that is being drawn.
   mut pos : Int32
@@ -42,16 +50,13 @@ struct SvgJob {
 }
 
 ///|
-fn SvgJob::push(j : SvgJob, task : (SvgJob) -> Unit raise SvgError) -> Unit {
+fn SvgJob::push(j : SvgJob, task : Step) -> Unit {
   j.tasks.push(task)
 }
 
 ///|
 /// Run `steps` in this order before everything that already waits.
-fn SvgJob::run(
-  j : SvgJob,
-  steps : Array[(SvgJob) -> Unit raise SvgError],
-) -> Unit {
+fn SvgJob::run(j : SvgJob, steps : Array[Step]) -> Unit {
   for i in 0..<steps.length() {
     j.tasks.push(steps[steps.length() - 1 - i])
   }

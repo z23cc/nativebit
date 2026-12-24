@@ -125,7 +125,7 @@ function packedColors(...ranges) {
 
 function withTextCanvas(test) {
   const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  const paints = [];
+  const paints = [], tints = [];
   let measuredUnits = 0;
   class TextCanvas {
     constructor(width, height) {
@@ -165,7 +165,9 @@ function withTextCanvas(test) {
       blitAlphas: [],
       clearRect() {},
       clip() {},
-      fillRect() {},
+      fillRect() {
+        if (this.globalCompositeOperation === "source-in") tints.push(this.fillStyle);
+      },
       save() {},
       restore() {},
     };
@@ -201,7 +203,7 @@ function withTextCanvas(test) {
       const status = renderer.imports.submit_frame_ext(packBytesU16(bytes), bytes.length, "", 0);
       return { status, paints: paints.slice(), alphas: staging?.context.blitAlphas.slice() };
     }
-    test(shaper, submit, () => measuredUnits);
+    test(shaper, submit, () => measuredUnits, tints);
   } finally {
     for (const [name, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -397,6 +399,26 @@ function testStyledPieces() {
     const same = shape_styled("ab cd", 10, 20, 1, packedStyle(0), 0);
     assert.equal(shape_read_metrics_u16(same),
       shape_read_metrics_u16(shape_paragraph("ab cd", 10, 20, 1)));
+  });
+
+  withTextCanvas((shaper, submit, _, tints) => {
+    const { shape_styled, shape_caret_x, shape_utf16_for_x, shape_glyph_utf16_for_x } = shaper.imports;
+    const box = 32, gap = 64, tint = 0xff665544;
+    const inline = [1, 2, box, 1, undefined, 30];
+    const row = shape_styled("pIq", 10, -1, 1, packedStyle(gap, 0, [inline]));
+    assert.equal(shaper.get(row).lines[0].width, 46);
+    assert.deepEqual([1, 2].map(i => shape_caret_x(row, 0, i)), [8, 38]);
+    assert.deepEqual([22, 24].map(x => shape_utf16_for_x(row, 0, x)), [1, 2]);
+    for (let x = 8.5; x < 38; x++) assert.equal(shape_glyph_utf16_for_x(row, 0, x), 1);
+    assert.deepEqual(submit(row, 1, tint).paints.map(p => p.text), ["p", "q"]);
+    const alone = shape_styled("I", 10, -1, 1, packedStyle(gap, 0, [[0, 1, box, 1, undefined, 30]]));
+    const [only] = shaper.get(alone).lines;
+    assert.equal(only.ascent + only.descent + only.leading, 10);
+    const dots = shape_styled("aIbc", 10, 48, 1, packedStyle(gap | faceMono | noWrap | ellipsis,
+      0, [[0, 1, 0, 1, 0xff332211], inline]));
+    tints.length = 0;
+    const last = submit(dots, 1, tint).paints.at(-1);
+    assert.deepEqual([last.text, last.font, ...tints], ["…", "10px monospace", "rgba(68, 85, 102, 1)"]);
   });
 }
 

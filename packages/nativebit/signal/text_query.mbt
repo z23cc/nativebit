@@ -101,14 +101,14 @@ pub fn SceneDriver::text_range_rects(
 
 ///|
 /// A box that lies on the inline box at offset `at` of `text` and follows it. What it holds shows in
-/// the line of text. `parent` is the parent of `text` and has no `gap`: the box takes no room there.
+/// the line of text. Append it to the parent of `text`. It takes no room there, as long as that
+/// parent has no `gap`.
 ///
 /// Its content starts at the top left corner of the inline box and has a size of its own. While there
 /// is no inline box at `at`, or the text hides it, the content does not show and gets no input.
 pub fn SceneDriver::inline_box_place(
   self : SceneDriver,
   sc : Scope,
-  parent : NodeHandle,
   text : NodeHandle,
   at : () -> Int32,
 ) -> NodeHandle {
@@ -121,7 +121,6 @@ pub fn SceneDriver::inline_box_place(
     overflow: Clip,
   }
   let node = NodeHandle::box(sc, scene, 0UL, layout=closed)
-  parent.append(node) |> ignore
   self.set_hidden(node, true) |> ignore
   let mut shown = false
   let mut placed = -1

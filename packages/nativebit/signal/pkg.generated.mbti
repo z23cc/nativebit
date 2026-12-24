@@ -529,7 +529,7 @@ pub fn SceneDriver::ime_caret_rect(Self) -> (Int32, @nativebit.Rect)?
 pub fn SceneDriver::ime_model(Self) -> ImeModel?
 pub fn SceneDriver::ime_owner_id(Self) -> @engine.StableId?
 pub fn SceneDriver::ime_session(Self) -> UInt32
-pub fn SceneDriver::inline_box_place(Self, Scope, NodeHandle, NodeHandle, () -> Int32) -> NodeHandle
+pub fn SceneDriver::inline_box_place(Self, Scope, NodeHandle, () -> Int32) -> NodeHandle
 pub fn SceneDriver::input_record(Self) -> UInt64?
 pub fn SceneDriver::install_frame_work(Self, &FrameWorkPort) -> Bool
 pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit

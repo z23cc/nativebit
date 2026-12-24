@@ -38,10 +38,11 @@ test "the real window stages a Win32 field and its covering frame through Signal
       )
       is Staged(_),
     )
-    let p = driver.staged_ext_packet().unwrap()
-    let result = match p.sidecar {
-      Some(extra) => win.submit_packet_ext(p.base, extra)
-      None => win.submit_packet(p.base)
+    let result = match driver.staged_ext_packet() {
+      Some({ base, sidecar: Some(extra), .. }) =>
+        win.submit_packet_ext(base, extra)
+      Some({ base, .. }) => win.submit_packet(base)
+      None => win.submit_packet(driver.staged_packet().unwrap())
     }
     driver.on_submit_result_ext(result)
     assert_true(result is Accepted)
@@ -55,9 +56,11 @@ test "the real window stages a Win32 field and its covering frame through Signal
   submit()
   assert_true(views.state(id.unwrap()) is Some(Failed(Unavailable(_))))
   assert_true(views.accepted().unwrap().placements.is_empty())
+  // The failure frame has already covered the hole. Unmount now needs only NBFP.
   sc.dispose()
   submit()
-  assert_true(views.accepted().unwrap().placements.is_empty())
+  assert_true(driver.staged_ext_packet() is None)
+  assert_true(views.accepted() is None)
   driver.set_frame_ext(None) |> ignore
 }
 

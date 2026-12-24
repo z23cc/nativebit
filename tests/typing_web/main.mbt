@@ -94,6 +94,59 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
   guard driver.root() is Some(root) else { return -1 }
   let sc = root.scope().child()
   let ui = @widgets.Ui::new(driver, sc)
+  if fingers.val {
+    let port = @web_signal.page_input(driver)
+    let model = sc.signal(@widgets.MenuModel::closed())
+    let items = (_ : UInt64) => {
+      [
+        @widgets.menu_action(1UL, "Above", 1U),
+        @widgets.menu_action(2UL, "Below", 2U),
+      ]
+    }
+    ui.menu_button(sc, root, 809UL, () => "Menu", 1UL, model, items, _ => {
+      picked.val += "menu"
+    })
+    |> ignore
+    toggle_menu.val = () => {
+      model.set(
+        if model.peek().is_open() {
+          @widgets.MenuModel::closed()
+        } else {
+          @widgets.menu_update(model.peek(), Open(1UL), items).0
+        },
+      )
+    }
+    let page = ui.scroll_area(sc, root, 810UL, height=200.0)
+    let read = ui.link(sc, page.viewport, 813UL, () => "Help link", () => {
+      picked.val += "routed"
+    })
+    port.link_address(read, "/help") |> ignore
+    let hot = driver.watch_hover(read)
+    ui.surface(sc, page.viewport, layout={
+      ..@engine.LayoutStyle::default().with_h(Pt(500.0)),
+      flex_shrink: 0,
+    })
+    |> ignore
+    let login = @signal.TextBuffer::new(sc)
+    let name = ui.text_input(sc, root, 812UL, login, label="Login")
+    port.field_purpose(name, "login", @signal_page.username_field) |> ignore
+    ui.button(sc, root, 814UL, () => "Paste", () => {
+      port.read_paste(sc, result => if result is Ok(v) { picked.val = v })
+    })
+    |> ignore
+    touch_state.val = () => {
+      (
+        if hot() {
+          1.0
+        } else {
+          0.0
+        },
+        driver.scene().scroll_offset_d(page.viewport.id()).unwrap().1,
+        login.text(),
+      )
+    }
+    return 0
+  }
   let rows = sc.signal([1UL, 2UL, name_key, 3UL])
   order.val = Some(rows)
   let message = sc.signal("Row 1")
@@ -346,7 +399,9 @@ pub fn nb_wb_init(
   primary_mod : Int32,
   shell_caps : Int32,
   rich : Bool,
+  touch : Bool,
 ) -> Int32 {
+  fingers.val = touch
   rich_spelling.val = rich
   driver.init(vw, vh, dpr, primary_mod, shell_caps, load_app)
 }
@@ -586,3 +641,31 @@ pub fn nb_wb_wait_ms(now : Double) -> Int32 {
 
 ///|
 let rich_spelling : Ref[Bool] = Ref(false)
+
+///|
+let fingers : Ref[Bool] = Ref(false)
+
+///|
+let scale : Ref[Double] = Ref(1.0)
+
+///|
+let angle : Ref[Float] = Ref(0.0)
+
+///|
+let touch_state : Ref[() -> (Double, Double, String)] = Ref(() => (0.0, 0.0, ""))
+
+///|
+#export_name("page_status")
+pub fn page_status() -> String {
+  let (gain, offset, text) = (touch_state.val)()
+  "\{gain},\{offset},\{scale.val},\{angle.val},\{text}"
+}
+
+///|
+let toggle_menu : Ref[() -> Unit] = Ref(() => ())
+
+///|
+#export_name("toggle_menu")
+pub fn toggle() -> Unit {
+  (toggle_menu.val)()
+}

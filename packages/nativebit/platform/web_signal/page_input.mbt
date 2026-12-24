@@ -1,138 +1,4 @@
 ///|
-/// A browser field's purpose and preferred keyboard. Use password purposes
-/// only on secure fields. Requires connectPage in the browser entry point.
-struct FieldPurpose {
-  token : String
-  keyboard : String
-}
-
-///|
-pub let username_field : FieldPurpose = { token: "username", keyboard: "text", }
-
-///|
-pub let current_password_field : FieldPurpose = {
-  token: "current-password",
-  keyboard: "text",
-}
-
-///|
-pub let new_password_field : FieldPurpose = {
-  token: "new-password",
-  keyboard: "text",
-}
-
-///|
-pub let one_time_code_field : FieldPurpose = {
-  token: "one-time-code",
-  keyboard: "numeric",
-}
-
-///|
-pub let email_field : FieldPurpose = { token: "email", keyboard: "email", }
-
-///|
-pub let tel_field : FieldPurpose = { token: "tel", keyboard: "tel", }
-
-///|
-pub let url_field : FieldPurpose = { token: "url", keyboard: "url", }
-
-///|
-pub let name_field : FieldPurpose = { token: "name", keyboard: "text", }
-
-///|
-pub let given_name_field : FieldPurpose = {
-  token: "given-name",
-  keyboard: "text",
-}
-
-///|
-pub let additional_name_field : FieldPurpose = {
-  token: "additional-name",
-  keyboard: "text",
-}
-
-///|
-pub let family_name_field : FieldPurpose = {
-  token: "family-name",
-  keyboard: "text",
-}
-
-///|
-pub let organization_field : FieldPurpose = {
-  token: "organization",
-  keyboard: "text",
-}
-
-///|
-pub let street_address_field : FieldPurpose = {
-  token: "street-address",
-  keyboard: "text",
-}
-
-///|
-pub let address_line1_field : FieldPurpose = {
-  token: "address-line1",
-  keyboard: "text",
-}
-
-///|
-pub let address_line2_field : FieldPurpose = {
-  token: "address-line2",
-  keyboard: "text",
-}
-
-///|
-pub let address_line3_field : FieldPurpose = {
-  token: "address-line3",
-  keyboard: "text",
-}
-
-///|
-pub let address_level1_field : FieldPurpose = {
-  token: "address-level1",
-  keyboard: "text",
-}
-
-///|
-pub let address_level2_field : FieldPurpose = {
-  token: "address-level2",
-  keyboard: "text",
-}
-
-///|
-pub let address_level3_field : FieldPurpose = {
-  token: "address-level3",
-  keyboard: "text",
-}
-
-///|
-pub let address_level4_field : FieldPurpose = {
-  token: "address-level4",
-  keyboard: "text",
-}
-
-///|
-pub let postal_code_field : FieldPurpose = {
-  token: "postal-code",
-  keyboard: "text",
-}
-
-///|
-pub let country_field : FieldPurpose = { token: "country", keyboard: "text", }
-
-///|
-pub let country_name_field : FieldPurpose = {
-  token: "country-name",
-  keyboard: "text",
-}
-
-///|
-pub let alphanumeric_code_field : FieldPurpose = {
-  token: "one-time-code",
-  keyboard: "text",
-}
-
-///|
 fn page_field(
   lo : Int32,
   hi : UInt32,
@@ -142,40 +8,41 @@ fn page_field(
 ) -> Unit = "host" "page_field"
 
 ///|
-/// Call at mount on the node returned by text_input, mount_secret_field or otp_input.
-pub fn field_purpose(
-  node : @signal.NodeHandle,
-  name : String,
-  purpose : FieldPurpose,
-) -> Bool {
-  let scope = node.scope()
-  guard !scope.is_disposed() && !name.is_empty() && name.length() <= 128 else {
-    return false
-  }
-  let id = node.id()
-  page_field(id.idx, id.gen, name, purpose.token, purpose.keyboard)
-  scope.on_cleanup(() => page_field(id.idx, id.gen, "", "", ""))
-  true
-}
-
-///|
 fn page_link(lo : Int32, hi : UInt32, url : String) -> Int32 = "host" "page_link"
 
 ///|
-/// Give a link an address at mount. Ordinary activation still calls the app.
-pub fn link_address(node : @signal.NodeHandle, url : String) -> Bool {
-  guard !node.scope().is_disposed() else { return false }
-  let id = node.id()
-  let ok = page_link(id.idx, id.gen, url)
-  node.scope().on_cleanup(() => page_link(id.idx, id.gen, "") |> ignore)
-  ok != 0
-}
+fn page_hover(lo : Int32, hi : UInt32, active : Bool) -> Unit = "host" "page_hover"
 
 ///|
-pub enum PasteError {
-  Empty
-  Denied
-  Unsupported
+/// Install once per driver and pass the port to the view.
+pub fn page_input(driver : @signal.SceneDriver) -> @signal_page.Port {
+  let watching : Map[Int32, UInt32] = Map([])
+  @signal_page.Port::new(
+    field=(node, name, token, keyboard) => {
+      guard driver.owns_scope(node.scope()) else { return false }
+      let id = node.id()
+      page_field(id.idx, id.gen, name, token, keyboard)
+      node.scope().on_cleanup(() => page_field(id.idx, id.gen, "", "", ""))
+      true
+    },
+    link=(node, url) => {
+      let sc = node.scope()
+      guard driver.owns_scope(sc) else { return false }
+      let id = node.id()
+      if watching.get(id.idx) != Some(id.gen) {
+        watching[id.idx] = id.gen
+        let hover = driver.watch_hover(node)
+        sc.effect(() => page_hover(id.idx, id.gen, hover()))
+        sc.on_cleanup(() => {
+          watching.remove(id.idx)
+          page_hover(id.idx, id.gen, false)
+          page_link(id.idx, id.gen, "") |> ignore
+        })
+      }
+      page_link(id.idx, id.gen, url) != 0
+    },
+    read=read_paste,
+  )
 }
 
 ///|
@@ -192,9 +59,9 @@ let paste_serial : Ref[Int32] = Ref(0)
 
 ///|
 /// Read only from a user action. Disposing the scope suppresses its result.
-pub fn read_paste(
+fn read_paste(
   scope : @signal.Scope,
-  done : (Result[String, PasteError]) -> Unit,
+  done : (@signal.ClipboardResult, String) -> Unit,
 ) -> Unit {
   guard !scope.is_disposed() else { return }
   let job = scope.child()
@@ -204,11 +71,11 @@ pub fn read_paste(
     job.dispose()
     done(
       match code {
-        0 => Ok(text)
-        1 => Err(Empty)
-        2 => Err(Denied)
-        _ => Err(Unsupported)
+        0 | 1 => Done
+        2 => Denied
+        _ => Unavailable
       },
+      text,
     )
   }
   job.on_cleanup(() => paste_jobs.remove(id))

@@ -37,7 +37,7 @@
 | 组件 | 状态 | 说明 |
 |---|---|---|
 | Checkbox、Switch、Radio、Segmented | 有 | `checkbox`、`toggle_switch`、`radio_group`、`segmented_control`。复选框 `mixed~` 优先于勾选，切换由应用决定。signal 和 host 的 AxRole 新增 MixedCheckBox，穷举匹配需补分支 |
-| Web 表单、链接与粘贴 | 有 | [connectPage](../platform/web/WEB_ABI.md#表单链接和粘贴按钮) 配合 `field_purpose`、`link_address` 和 `read_paste`，支持密码管理器、键盘类型、浏览器链接操作和点击读取文本 |
+| Web 表单、链接与粘贴 | 有 | [connectPage](../platform/web/WEB_ABI.md#表单链接和粘贴按钮) 与共享 `signal_page.Port` 的 `field_purpose`、`link_address` 和 `read_paste`，支持密码管理器、键盘类型、浏览器链接操作和点击读取文本 |
 | 输入框（Input、Textarea） | 有 | `text_input` 默认支持撤销和重做。对返回的节点调用 `placeholder` 设置占位文字和颜色，`field_colors` 设置光标和选区颜色，`grow_lines` 限制多行输入框的最小和最大行数。到达上限后滚动显示光标，拖选越过边缘会继续滚动。桌面和 Web 可选[拼写检查](#拼写检查) |
 | Select、Combobox | 有 | `select` 展开后输入连续字符按前缀定位，跳过禁用项，确认才提交。关闭时保留快捷键。与 `combo_box`、`multi_select` 共用 `SelectParts`，支持分组、固定上下栏、前置节点和清空按钮（触发器上按主修饰键 + Backspace）。上下栏可用 Tab 到达，Esc 关闭 |
 | 键位和键义 | 有 | [键位与字符](images.md#键位和键义)，保留左右修饰键、小键盘和长按信息 |

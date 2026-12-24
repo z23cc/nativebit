@@ -693,7 +693,8 @@ export function createInput(canvas, send, {
 
   function pointerDown(event) {
     if (pointer || event.isPrimary === false) return;
-    event.preventDefault();
+    const nativeLink = event.target?.href && event.pointerType !== "touch";
+    if (!nativeLink) event.preventDefault();
     reading = false;
     const [x, y] = point(event);
     const touch = event.pointerType === "touch";
@@ -705,7 +706,7 @@ export function createInput(canvas, send, {
       initialX: x, initialY: y, x, y, scrolling: false };
     if (!touch) { hovered = true; outside = false; if (!nativeFocused?.()) focus(); }
     const target = plane ?? canvas;
-    if (!target.hasPointerCapture?.(pointer.id)) {
+    if (!nativeLink && !target.hasPointerCapture?.(pointer.id)) {
       try { target.setPointerCapture?.(pointer.id); } catch {}
     }
     if (!pointer.deferDown) push(POINTER, x, y, 0, button, modifiers(event), pointer.seq);
@@ -794,11 +795,10 @@ export function createInput(canvas, send, {
   }
 
   return {
-    imports, push, keyDown, wheel, createField, fieldCss, beforeInput,
+    imports, push, keyDown, wheel, bindPointers, createField, fieldCss, beforeInput,
     /** `find(lo, hi)` is the element of a mirrored text, `owns(el)` tells a node of the mirror and
      *  `setValue(lo, hi, text)` sends a text that nobody typed. */
-    bindMirror(port) { mirrored = port; },
-    replace(lo, hi, text) { mirrored.setValue(lo, hi, text); },
+    bindMirror(port) { mirrored = port; this.replace = port.setValue; },
     /** Whether `el` is the field with the focus, whose text, selection and keys are handled here. */
     holds: el => field !== null && el === field,
     leaveBackward() { canvas.focus({preventScroll: true}); },

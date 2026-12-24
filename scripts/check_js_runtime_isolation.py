@@ -45,6 +45,7 @@ ROOTS = (
     f"{SDK}/signal",
     f"{SDK}/signal_work",
     f"{SDK}/signal_desktop",
+    f"{SDK}/signal_page",
     f"{SDK}/signal_persist",
     f"{SDK}/signal_inspector",
     f"{SDK}/runtime_abi",

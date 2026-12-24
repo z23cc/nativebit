@@ -879,6 +879,7 @@ pub fn SceneDriver::cancel_pointer_capture(Self) -> Bool
 pub fn SceneDriver::canvas(Self, Scope, UInt64, (CanvasSize) -> @engine.PixelBuffer, layout? : @engine.LayoutStyle) -> NodeHandle
 pub fn SceneDriver::capture_keys(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::claim_drag(Self) -> Bool
+pub fn SceneDriver::clipboard_text(Self) -> String?
 pub fn SceneDriver::close_window(Self) -> Bool
 pub fn SceneDriver::committed_source(Self, TextBuffer) -> String
 pub fn SceneDriver::composition_ended(Self, @engine.StableId, kept~ : Bool) -> Unit

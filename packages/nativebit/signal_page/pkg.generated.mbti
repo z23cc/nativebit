@@ -1,0 +1,80 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/signal_page"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub let additional_name_field : FieldPurpose
+
+pub let address_level1_field : FieldPurpose
+
+pub let address_level2_field : FieldPurpose
+
+pub let address_level3_field : FieldPurpose
+
+pub let address_level4_field : FieldPurpose
+
+pub let address_line1_field : FieldPurpose
+
+pub let address_line2_field : FieldPurpose
+
+pub let address_line3_field : FieldPurpose
+
+pub let alphanumeric_code_field : FieldPurpose
+
+pub let country_field : FieldPurpose
+
+pub let country_name_field : FieldPurpose
+
+pub let current_password_field : FieldPurpose
+
+pub fn desktop(@signal.SceneDriver) -> Port
+
+pub let email_field : FieldPurpose
+
+pub let family_name_field : FieldPurpose
+
+pub let given_name_field : FieldPurpose
+
+pub let name_field : FieldPurpose
+
+pub let new_password_field : FieldPurpose
+
+pub let one_time_code_field : FieldPurpose
+
+pub let organization_field : FieldPurpose
+
+pub let postal_code_field : FieldPurpose
+
+pub let street_address_field : FieldPurpose
+
+pub let tel_field : FieldPurpose
+
+pub let url_field : FieldPurpose
+
+pub let username_field : FieldPurpose
+
+// Errors
+
+// Types and methods
+type FieldPurpose
+
+#derive(Eq, @debug.Debug)
+pub enum PasteError {
+  Empty
+  Denied
+  Unsupported
+}
+
+type Port
+pub fn Port::field_purpose(Self, @signal.NodeHandle, String, FieldPurpose) -> Bool
+pub fn Port::link_address(Self, @signal.NodeHandle, String) -> Bool
+pub fn Port::new(field? : (@signal.NodeHandle, String, String, String) -> Bool, link? : (@signal.NodeHandle, String) -> Bool, read? : (@signal.Scope, (@signal.ClipboardResult, String) -> Unit) -> Unit) -> Self
+pub fn Port::read_paste(Self, @signal.Scope, (Result[String, PasteError]) -> Unit) -> Unit
+
+// Type aliases
+
+// Traits

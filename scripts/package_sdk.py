@@ -121,6 +121,7 @@ REQUIRED = {
     ) for n in ("moon.pkg", f"{src}.mbt")),
     "platform/web/spelling.mjs", "platform/web/page_input.mjs",
     "packages/nativebit/platform/web_signal/page_input.mbt",
+    "packages/nativebit/signal_page/moon.pkg", "packages/nativebit/signal_page/page.mbt",
     "packages/nativebit/platform/web_services/spelling/moon.pkg", "packages/nativebit/platform/web_services/spelling/spelling.mbt",
     "platform/linux/native/nb_linux_pdf.cpp", "platform/common/tests/test_pdf.cpp",
     "platform/common/nb_pdf.h", "platform/common/nb_pdf_worker.h",

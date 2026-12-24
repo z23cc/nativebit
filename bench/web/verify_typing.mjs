@@ -20,7 +20,7 @@ const html = `<!doctype html><body style="margin:0">${["a", "b"].map((id, i) => 
   <div id="${id}-mirror" style="${style}left:${i * 500}px;opacity:0;pointer-events:none;overflow:hidden"></div>`).join("")}
   <input id="page" style="position:absolute;top:710px">`;
 const server = createServer(async (req, res) => {
-  if (req.url === "/fonts.mjs" || req.url === "/spelling.mjs") return res.writeHead(200, { "Content-Type": "text/javascript" })
+  if (req.url === "/page_input.mjs" || req.url === "/fonts.mjs" || req.url === "/spelling.mjs") return res.writeHead(200, { "Content-Type": "text/javascript" })
     .end(await readFile(new URL("platform/web" + req.url, root)));
   if (req.url === "/typing.wasm") return res.writeHead(200, { "Content-Type": "application/wasm" }).end(wasm);
   if (/^\/nb_[a-z_]+\.mjs$/.test(req.url)) {
@@ -52,6 +52,7 @@ async function open(browser, mode, rich) {
   await page.goto("http://127.0.0.1:" + server.address().port);
   await page.evaluate(async ({forceTextarea,rich}) => {
     const { startApp, pastePng } = await import("/nb_web_host.mjs");
+    const { connectPage } = await import("/page_input.mjs");
     const { connectFonts } = await import("/fonts.mjs");
     const { connectSpelling } = await import("/spelling.mjs");
     window.apps = {};
@@ -62,7 +63,7 @@ async function open(browser, mode, rich) {
         "/typing.wasm", { pastePng, forceTextarea, initArgs: [rich && id === "a"], setup: context => {
           ({ wake, shaper } = context);
           return connectSpelling(context, {
-            setup: connectFonts,
+            setup: c => connectPage(c, {setup:connectFonts}),
             check: async (text, lang, signal) => {
               words.push([id, text, lang]);
               if (text === "Ada") return new Promise(resolve => {

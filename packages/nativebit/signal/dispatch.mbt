@@ -2002,3 +2002,13 @@ pub fn SceneDriver::ime_caret_rect(self : SceneDriver) -> (Int32, @nb.Rect)? {
 fn unpack_id(packed : UInt64) -> @engine.StableId {
   { idx: (packed >> 32).to_uint().reinterpret_as_int(), gen: packed.to_uint(), }
 }
+
+///|
+/// Read through the attached window on a user action. None means no reader.
+/// The window interface returns an empty string when no text was obtained.
+pub fn SceneDriver::clipboard_text(self : SceneDriver) -> String? {
+  guard !self.root_scope.is_disposed() && self.clipboard_reader is Some(read) else {
+    return None
+  }
+  Some(read())
+}

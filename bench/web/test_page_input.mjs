@@ -1,6 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { strict as assert } from "node:assert";
 import { engines } from "./engines.mjs";
+
+const root = new URL("../../", import.meta.url);
+execFileSync("moon", ["build","--target","wasm-gc","--release","--strip","tests/typing_web"],{cwd:root,stdio:"inherit"});
+const wasm = await readFile(new URL("_build/wasm-gc/release/build/z23cc/nativebit_tests/typing_web/typing_web.wasm",root));
 
 for (const engine of engines) {
   const browser = await engine.launch({headless:true});
@@ -10,6 +15,7 @@ for (const engine of engines) {
       const path = new URL(route.request().url()).pathname;
       if (path === "/") return route.fulfill({ contentType:"text/html", body:
         '<style>body{margin:0}#mirror{position:absolute;inset:0;opacity:0;pointer-events:none}</style><canvas></canvas><div id="mirror"></div>' });
+      if (path === "/test.wasm") return route.fulfill({contentType:"application/wasm",body:wasm});
       const file = new URL("../../platform/web" + path, import.meta.url);
       await route.fulfill({contentType:"text/javascript",body:await readFile(file)});
     });
@@ -27,7 +33,7 @@ for (const engine of engines) {
       Object.defineProperty(navigator,"clipboard",{value:clipboard});
       const hooks = connectPage({canvas,mirror,input,mirrorHost:bridge,wake(){}});
       const api = hooks.imports;
-      const snapshot = () => {
+      const snapshot = (early=false) => {
         const bytes = new Uint8Array(32+72*5);
         const view = new DataView(bytes.buffer);
         const u = (at,x)=>view.setUint32(at,x,true);
@@ -35,17 +41,22 @@ for (const engine of engines) {
         u(12,-1);u(16,5);u(20,bytes.length);u(24,bytes.length);u(28,1);
         for(let i=1;i<=5;i++){
           const at = 32+72*(i-1);
-          u(at,i);u(at+8,-1);u(at+12,i===4?25:3);
+          u(at,early && i!==5 ? i+10:i);u(at+8,-1);u(at+12,i===4?25:3);
           for(const [n,x] of [10,i*30,120,25].entries()) view.setFloat32(at+16+4*n,x,true);
           u(at+56,i===4?5:i===2?0x40009:9);
           u(at+60,-1);
         }
         bridge.publish_ax_snapshot(packBytesU16(bytes),bytes.length);
       };
+      snapshot(true);
+      input.imports.sync_ime_model(1,10,0,"text",2,0,5,0);
+      input.focus();
+      const active = document.activeElement, context = input.editContext;
       api.page_field?.(1,0,"login","username","text");
       api.page_field?.(2,0,"pass","current-password","text");
       api.page_field?.(3,0,"otp","one-time-code","numeric");
-      api.page_link?.(4,0,"/item");
+      api.page_link(4,0,"/item");
+      api.page_hover(4,0,1);
       snapshot();
       const element = i=>mirror.querySelector('[data-nb-id="0:'+i+'"]');
       const a = element(4), login = element(1), pass = element(2), otp = element(3);
@@ -58,6 +69,7 @@ for (const engine of engines) {
       };
       window.fixture = {input,bridge,api,hooks,events,login,pass,otp,a,clipboard,paste,element,snapshot};
       return {
+        kept:active.dataset.nbId==="0:5" && active===document.activeElement && context===input.editContext,
         n1:login.autocomplete==="username" && login.name==="login" && pass.type==="password" &&
           pass.autocomplete==="current-password" && !!login.form && login.form===pass.form,
         n14:otp.inputMode==="numeric" && otp.autocomplete==="one-time-code",
@@ -65,7 +77,7 @@ for (const engine of engines) {
         g1:(await paste())?.[1]==="sample",
       };
     });
-    assert.deepEqual(probes,{n1:true,n14:true,n2:true,g1:true});
+    assert.deepEqual(probes,{kept:true,n1:true,n14:true,n2:true,g1:true});
     await page.evaluate(() => {
       const button = document.createElement("button");
       button.textContent = "Paste";
@@ -126,6 +138,113 @@ for (const engine of engines) {
     assert.deepEqual(states,{edits:[[1,"alice"],[2,"fixture-only"],[2,"second"]],stray:"",held:"",masked:true,
       restored:true,mode:"text",open:true,plain:true,native:true,allowed:true,blocked:true,
       empty:[1,""],denied:[2,""],missing:[3,""]});
+    await checkDriver(page);
     console.log("PAGE_INPUT_PASS",engine.name());
   } finally {await browser.close();}
+}
+
+async function checkDriver(page) {
+  await page.goto("https://forms.invalid/");
+  const errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.evaluate(async()=>{
+    const {startApp,pastePng} = await import("/js/nb_web_host.mjs");
+    const {connectPage} = await import("/page_input.mjs");
+    const {connectFonts} = await import("/fonts.mjs");
+    const {connectSpelling} = await import("/spelling.mjs");
+    const canvas = document.querySelector("canvas");
+    canvas.style.cssText = "width:480px;height:640px;";
+    Object.defineProperty(navigator,"clipboard",{value:{readText:async()=>"fake paste"}});
+    let wake;
+    const app = await startApp(canvas,document.querySelector("#mirror"),"/test.wasm",{
+      pastePng, initArgs:[0,1],
+      setup:ctx=>{ wake = ctx.wake; return connectPage(ctx,{setup:c=>connectSpelling(c,{setup:connectFonts})}); },
+    });
+    const send = (type,id,x,y)=>{
+      if (type==="down") document.elementFromPoint(x,y).dispatchEvent(new PointerEvent("pointerover",{
+        pointerType:"touch",pointerId:id,isPrimary:id===1,clientX:x,clientY:y,bubbles:true,
+      }));
+      const target=type==="down" ? document.elementFromPoint(x,y) : canvas;
+      if (target!==canvas) throw Error("link took the touch");
+      target.dispatchEvent(new PointerEvent("pointer"+type,{
+      pointerType:"touch",pointerId:id,isPrimary:id===1,clientX:x,clientY:y,bubbles:true,cancelable:true,
+    }));
+    };
+    window.mobile = {app,send,wake};
+  });
+  const settle = ()=>page.waitForFunction(()=>new Promise(done=>requestAnimationFrame(()=>
+    requestAnimationFrame(()=>done(!mobile.app.pendingFrame)))));
+  await settle();
+  const read = async()=>page.evaluate(()=>mobile.app.exports.page_status().split(",").slice(0,4).map(Number));
+  const move = async (...events)=>{
+    await page.evaluate(events=>events.forEach(e=>mobile.send(...e)),events);
+    await settle();
+    return read();
+  };
+  const help = page.locator("a[href]").first();
+  const box = await help.boundingBox({timeout:3000});
+  const x=Math.floor(box.x+box.width/2), y=Math.floor(box.y+box.height/2);
+  const under = (dy=0)=>page.evaluate(([x,y])=>!!document.elementFromPoint(x,y)?.closest("a"),[x,y+dy]);
+  assert.equal(await under(),false,"no pointer before hover");
+  await page.mouse.move(x,y);
+  await settle();
+  assert.equal((await read())[0],1);
+  assert.equal(await under(),true);
+  await page.mouse.move(320,320);
+  await settle();
+  assert.equal(await under(),false);
+  await page.mouse.move(x,y);
+  await settle();
+  await page.evaluate(()=>{mobile.app.exports.toggle_menu();mobile.wake();});
+  await settle();
+  assert.equal(await under(),false,"menu covers link");
+  await page.mouse.click(x,y);
+  await settle();
+  assert.equal(await page.evaluate(()=>mobile.app.exports.picked()),"menu");
+  await page.evaluate(()=>mobile.app.exports.pick(0));
+  await settle();
+  await page.mouse.move(x,y);
+  await settle();
+  await page.locator('input[name=login]').evaluate(el=>{
+    el.value="Alice";
+    el.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertReplacementText"}));
+  },null,{timeout:3000});
+  await settle();
+  assert.equal(await page.evaluate(()=>mobile.app.exports.page_status().split(",")[4]),"Alice");
+  await help.evaluate(a=>{
+    window.opened = [];
+    for(const type of ["click","auxclick"]) a.addEventListener(type,e=>{
+      if (e.button || e.ctrlKey || e.metaKey) {
+        if (!e.defaultPrevented) opened.push(e.type);
+        e.preventDefault(); // Observe browser ownership without navigating.
+      }
+    });
+  });
+  await page.mouse.click(x,y,{button:"middle"});
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.down(mod);
+  await page.mouse.click(x,y);
+  await page.keyboard.up(mod);
+  await settle();
+  assert.deepEqual(await page.evaluate(()=>[opened,mobile.app.exports.picked()]),[["auxclick","click"],""]);
+  await page.mouse.click(x,y);
+  await settle();
+  assert.equal(await page.evaluate(()=>mobile.app.exports.picked()),"routed");
+  const paste = await page.locator('[aria-label="Paste"]').first().boundingBox({timeout:3000});
+  await page.mouse.click(paste.x+paste.width/2,paste.y+paste.height/2);
+  await page.waitForFunction(()=>mobile.app.exports.picked()==="fake paste",null,{timeout:3000});
+  await page.mouse.move(x,y);
+  await settle();
+  const [,scrolled] = await move(["down",1,x,y],["move",1,x,y-9],["up",1,x,y-9]);
+  assert.ok(scrolled>0);
+  const clipped = await help.boundingBox();
+  assert.ok(clipped.y < box.y && clipped.y+clipped.height>box.y);
+  await page.mouse.move(320,320);
+  await page.mouse.move(x,box.y+2);
+  await settle();
+  assert.equal(await under(box.y+2-y),true,"visible half");
+  await page.mouse.move(x,box.y-2);
+  await settle();
+  assert.equal(await under(box.y-2-y),false,"clipped half");
+  assert.deepEqual(errors,[]);
 }

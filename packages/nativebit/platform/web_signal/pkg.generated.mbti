@@ -9,70 +9,19 @@ import {
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/signal_desktop",
+  "z23cc/nativebit/signal_page",
 }
 
 // Values
 pub const EXT_STEP_RENDER_ABORTED : Int32 = -7
 
-pub let additional_name_field : FieldPurpose
-
-pub let address_level1_field : FieldPurpose
-
-pub let address_level2_field : FieldPurpose
-
-pub let address_level3_field : FieldPurpose
-
-pub let address_level4_field : FieldPurpose
-
-pub let address_line1_field : FieldPurpose
-
-pub let address_line2_field : FieldPurpose
-
-pub let address_line3_field : FieldPurpose
-
-pub let alphanumeric_code_field : FieldPurpose
-
 pub fn[A] arm_dev_state(SignalWebEntry[A]) -> Unit
-
-pub let country_field : FieldPurpose
-
-pub let country_name_field : FieldPurpose
-
-pub let current_password_field : FieldPurpose
-
-pub let email_field : FieldPurpose
 
 pub fn enable_pointer_lock(@signal.SceneDriver) -> Unit
 
-pub let family_name_field : FieldPurpose
-
-pub fn field_purpose(@signal.NodeHandle, String, FieldPurpose) -> Bool
-
-pub let given_name_field : FieldPurpose
-
-pub fn link_address(@signal.NodeHandle, String) -> Bool
-
-pub let name_field : FieldPurpose
-
-pub let new_password_field : FieldPurpose
-
-pub let one_time_code_field : FieldPurpose
-
-pub let organization_field : FieldPurpose
-
-pub let postal_code_field : FieldPurpose
-
-pub fn read_paste(@signal.Scope, (Result[String, PasteError]) -> Unit) -> Unit
+pub fn page_input(@signal.SceneDriver) -> @signal_page.Port
 
 pub fn stage_host_views(@signal.HostViews) -> Unit
-
-pub let street_address_field : FieldPurpose
-
-pub let tel_field : FieldPurpose
-
-pub let url_field : FieldPurpose
-
-pub let username_field : FieldPurpose
 
 pub fn web_camera() -> @signal.CameraPort
 
@@ -91,14 +40,6 @@ pub fn web_view_factory(@signal.Scope, String) -> @signal.HostViewFactory
 // Errors
 
 // Types and methods
-type FieldPurpose
-
-pub enum PasteError {
-  Empty
-  Denied
-  Unsupported
-}
-
 type SignalWebDriver
 pub fn SignalWebDriver::copy_text(Self, String, (Bool) -> Unit) -> Unit
 pub fn SignalWebDriver::dispatch_activation(Self, String) -> Int32

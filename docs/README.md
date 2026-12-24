@@ -149,7 +149,7 @@ macOS 普通窗口可在打开时传 `TabGroup(Some("docs"))`，将相同标识�
 
 ### 窗口材质
 
-用 `bind_material` 把窗口背景绑定到主题和布局。返回的函数报告材质是否启用。为真时将侧栏背景留空，为假时用主题的实色背景。作用域销毁或回调返回 `None` 时恢复普通窗口。目前仅 macOS 启用材质，其他平台始终返回假。
+用 `bind_material` 把窗口背景绑定到主题和布局。返回的函数报告材质是否启用。为真时将侧栏背景留空，为假时用主题的实色背景。作用域销毁或回调返回 `None` 时恢复普通窗口。Linux 不提供窗口材质。
 
 ```mbt
 let active = manager.bind_material(id, scope, () => {
@@ -163,7 +163,9 @@ let active = manager.bind_material(id, scope, () => {
 })
 ```
 
-每个窗口有一个矩形，从内容区左上角按逻辑点量取，`region: None` 覆盖全窗。区域外保留清屏色。应用提供不透明的 `surface`，开启“减少透明度”后直接使用该颜色，切换设置时无需重开窗口。窗口材质不能与透明处穿透或原生子视图同时使用。穷举 `WindowSetting` 需补上 `Material`。
+此调用为每个窗口设置一个矩形，从内容区左上角按逻辑点量取，`region: None` 覆盖全窗。区域外保留清屏色。应用提供不透明的 `surface`，开启“减少透明度”后直接使用该颜色，切换设置时无需重开窗口。窗口材质不能与透明处穿透或原生子视图同时使用。穷举 `WindowSetting` 需补上 `Material`。
+
+macOS 可以改用 `manager.bind_material_region(id, node, read, radius=12)`。每个窗口最多八个绑定，第九个返回 `Limit`。节点的外接矩形代替 `region`，圆角半径用逻辑点表示。区域跟随布局、滚动和动画，按可见矩形裁剪。编号较大的槽在上层，节点作用域销毁时释放槽。返回的函数在启用时报告 `Active`，不可见或读到 `None` 时报告 `Hidden`。参数无效或与单矩形模式冲突时报告 `Unavailable`。Windows 和 Linux 报告 `Unsupported`。除 `Active` 外都应画实色背景。
 
 macOS 支持 `Sidebar`、`Header`、`Menu`、`Popover`、`HUD`、`UnderWindow` 和 `Glass`。没有玻璃效果时用 `UnderWindow`。
 

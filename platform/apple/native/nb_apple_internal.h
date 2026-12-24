@@ -377,7 +377,8 @@ id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device);
 @end
 
 id<MTLRenderPipelineState> nb_metal_cover_pipeline(id<MTLDevice> device, BOOL alpha);
-typedef struct { float bounds[4]; uint32_t surface, clear; float tint, pad; } NbMaterial;
+typedef struct { float bounds[4], clip[4]; uint32_t surface; float tint, radius, pad; } NbRegion;
+typedef struct { NbRegion slots[8]; uint32_t clear, count, pad[2]; } NbMaterial;
 @interface NbPresentTracker : NSObject {
 @public
   os_unfair_lock _lock;

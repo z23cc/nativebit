@@ -429,7 +429,7 @@ static void test_alpha_output(void) {
   // A solid surface must cover the region exactly and leave the surrounding clear unchanged.
   uint32_t empty[] = {0,0,0,0};
   [src replaceRegion:row mipmapLevel:0 withBytes:empty bytesPerRow:16];
-  m = (NbMaterial){.bounds={1,0,3,1},.surface=0xff2a170f,.clear=0xfffcfaf8,.tint=1};
+  m = (NbMaterial){.slots={[7]={.bounds={0,0,4,1},.clip={1,0,3,1},.surface=0xff2a170f,.tint=1}},.clear=0xfffcfaf8,.count=8};
   cb = [[dev newCommandQueue] commandBuffer];
   enc = [cb renderCommandEncoderWithDescriptor:pass];
   [enc setRenderPipelineState:pso];

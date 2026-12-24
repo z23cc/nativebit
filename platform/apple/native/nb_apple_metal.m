@@ -1401,16 +1401,26 @@ fragment float4 nb_clear_fragment(constant float4 &color [[buffer(0)]]) {
 }
 
 // Blend in linear light. Core Animation expects premultiplication after sRGB encoding.
-struct Material { float4 bounds; uint surface, clear; float tint, pad; };
+struct Region { float4 bounds, clip; uint surface; float tint, radius, pad; };
+struct Material { Region slots[8]; uint clear, count; uint2 pad; };
 fragment float4 nb_alpha_fragment(float4 p [[position]], texture2d<float, access::read> image [[texture(0)]],
                                   constant Material &m [[buffer(0)]]) {
   float4 c = image.read(uint2(p.xy));
-  if (m.surface && c.a < 1) {
-    bool inside = all(p.xy >= m.bounds.xy) && all(p.xy < m.bounds.zw);
-    uint q = inside ? m.surface : m.clear;
+  if (m.count && c.a < 1) {
+    uint q = m.clear;
+    float tint = 1;
+    for (int i = int(m.count) - 1; i >= 0; --i) {
+      constant Region &r = m.slots[i];
+      if (!r.surface || any(p.xy < r.clip.xy) || any(p.xy >= r.clip.zw)) continue;
+      float2 d = max(max(r.bounds.xy - p.xy, p.xy - r.bounds.zw) + r.radius, 0.f);
+      if (dot(d,d) > r.radius * r.radius) continue;
+      q = r.surface;
+      tint = r.tint;
+      break;
+    }
     float3 rgb = float3(q & 255, (q >> 8) & 255, (q >> 16) & 255) / 255.f;
     float3 linear = select(pow((rgb + 0.055f) / 1.055f, float3(2.4f)), rgb / 12.92f, rgb <= 0.04045f);
-    c += float4(linear, 1) * ((inside ? m.tint : 1.f) * (1.f - c.a));
+    c += float4(linear, 1) * (tint * (1.f - c.a));
   }
   if (c.a == 0 || c.a == 1) return c;
   float3 x = saturate(c.rgb / c.a);

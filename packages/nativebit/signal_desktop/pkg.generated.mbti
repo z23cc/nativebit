@@ -85,6 +85,15 @@ pub(all) enum MacMaterial {
   Glass
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum MaterialStatus {
+  Active
+  Hidden
+  Unsupported
+  Unavailable
+  Limit
+}
+
 pub(all) struct NativeWindowOps {
   window_id : UInt32
   port : &@signal_host.SignalWindowPort
@@ -126,6 +135,7 @@ pub fn SignalWindowGroup::wait_ms(Self) -> Int32
 
 type SignalWindowManager
 pub fn SignalWindowManager::bind_material(Self, UInt32, @signal.Scope, () -> WindowMaterial?) -> () -> Bool
+pub fn SignalWindowManager::bind_material_region(Self, UInt32, @signal.NodeHandle, () -> WindowMaterial?, radius? : Float) -> () -> MaterialStatus
 pub fn SignalWindowManager::caps_lock(Self) -> Bool?
 pub fn SignalWindowManager::close(Self, UInt32) -> Bool
 pub fn SignalWindowManager::configure(Self, UInt32, WindowSetting) -> Unit raise WindowError

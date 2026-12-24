@@ -11,6 +11,7 @@ priv struct Entry {
   after_step : ((@signal_host.SignalHost) -> Unit)?
   on_closing : (() -> Unit)?
   on_close_done : (() -> Unit)?
+  regions : Array[RegionBinding?]
   /// This window's items behind a menu command that waits for the input ahead of it, in
   /// arrival order (rule H: `SignalHost` takes no menu commands itself). An application menu
   /// command held here is `MenuCommand(0, ..)`.
@@ -1136,6 +1137,7 @@ pub fn SignalWindowManager::open(
     after_step,
     on_closing,
     on_close_done,
+    regions: [],
     held: [],
     closing: false,
     torn_down: false,

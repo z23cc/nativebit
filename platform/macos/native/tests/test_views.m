@@ -465,8 +465,8 @@ static void materials(int64_t app) {
   double v[14] = {1,2,0,0xfffcfaf8,10,10,210,180};
   uint32_t wid = nb_host_window_id(win);
   assert(nb_host_window_op(app,wid,22,v,NULL,0));
-  assert(ctx.effect.superview == ctx.metalView.superview && !ctx.nsWindow.opaque);
-  assert(NSEqualRects([ctx.metalView convertRect:ctx.effect.frame fromView:ctx.effect.superview],NSMakeRect(10,10,210,180)));
+  assert(ctx.effects[@0].superview == ctx.metalView.superview && !ctx.nsWindow.opaque);
+  assert(NSEqualRects([ctx.metalView convertRect:ctx.effects[@0].frame fromView:ctx.effects[@0].superview],NSMakeRect(10,10,210,180)));
   assert(!nb_host_window_op(app,wid,13,v,NULL,0) && !nb_views_enable(win));
   Frame f = packet(win);
   show(win,&f);
@@ -497,16 +497,16 @@ static void materials(int64_t app) {
     for (int i=1;i<=7;++i) for (int dark=0;dark<=1;++dark) {
       v[0] = i; v[2] = dark; v[3] = dark ? 0xff2a170f : 0xfffcfaf8;
       assert(nb_host_window_op(app,wid,22,v,NULL,0));
-      assert(ctx.effect && ctx.effectKind == i);
+      assert(ctx.effects[@0] && ctx.effects[@0].kind == i);
       for (int white=0;white<=1 && capture;++white) {
         bg.backgroundColor = white ? NSColor.whiteColor : NSColor.blackColor;
         for (int raw=1;raw>=0;--raw) {
-          float tint = ctx.tint;
-          if (raw) ctx.tint = 0;
+          float tint = ctx.effects[@0].tint;
+          if (raw) ctx.effects[@0].tint = 0;
           [ctx.metalView syncDrawableMetricsAndEmit:NO];
           f.header.frame_id++;
           show(win,&f);
-          ctx.tint = tint;
+          ctx.effects[@0].tint = tint;
           [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.35]];
           NSColor *p = sample_center(ctx.nsWindow);
           if (!p) { capture = NO; break; }
@@ -519,7 +519,23 @@ static void materials(int64_t app) {
   }
   v[0] = v[3] = 0;
   assert(nb_host_window_op(app,wid,22,v,NULL,0));
-  assert(!ctx.effect && ctx.nsWindow.opaque && !ctx.presentTracker.alphaPSO);
+  assert(!ctx.effects[@0] && ctx.nsWindow.opaque && !ctx.presentTracker.alphaPSO);
+  double region[14] = {1,2,0,0xfffcfaf8,-10,0,120,60,0,0,110,60,40,0};
+  for (int i=0; i<=8; ++i) {
+    region[13] = i;
+    assert(nb_host_window_op(app,wid,25,region,NULL,0) == (i<8));
+  }
+  assert(ctx.effects.count == 8 && ctx.presentTracker.material.count == 8);
+  assert(ctx.effects[@0].effect.layer.cornerRadius == 30);
+  assert(NSWidth(ctx.effects[@0].frame)==110 && NSMinX(ctx.effects[@0].effect.frame)==-10);
+  f.header.frame_id++;
+  show(win,&f);
+  region[0] = 0;
+  for (int i=0; i<8; ++i) {
+    region[13] = i;
+    assert(nb_host_window_op(app,wid,25,region,NULL,0));
+    assert(ctx.nsWindow.opaque == (i==7));
+  }
   nb_host_window_destroy(win);
 }
 

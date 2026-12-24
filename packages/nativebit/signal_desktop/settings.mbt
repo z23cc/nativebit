@@ -275,37 +275,7 @@ fn SignalWindowManager::apply(
     TabGroup(None) => 19
     Material(None) => 22
     Material(Some(m)) => {
-      guard m.surface.a() == 255 else { raise InvalidSetting }
-      v[0] = match m.mac {
-        Sidebar => 1
-        Header => 2
-        Menu => 3
-        Popover => 4
-        HUD => 5
-        UnderWindow => 6
-        Glass => 7
-      }
-      v[1] = match m.windows {
-        Mica => 2
-        MicaAlt => 4
-        Acrylic => 3
-      }
-      v[2] = if m.dark { 1 } else { 0 }
-      v[3] = m.surface.to_uint().to_double()
-      if m.region is Some(r) {
-        guard r.x.abs() <= 1000000 &&
-          r.y.abs() <= 1000000 &&
-          r.w > 0 &&
-          r.h > 0 &&
-          r.w <= 1000000 &&
-          r.h <= 1000000 else {
-          raise InvalidSetting
-        }
-        v[4] = r.x.to_double()
-        v[5] = r.y.to_double()
-        v[6] = r.w.to_double()
-        v[7] = r.h.to_double()
-      }
+      encode_material(m, v)
       22
     }
     PassThrough(b) => flag(13, b)
@@ -459,4 +429,42 @@ pub fn SignalWindowManager::caps_lock(self : SignalWindowManager) -> Bool? {
     return None
   }
   Some(v[0] != 0)
+}
+
+///|
+fn encode_material(
+  m : WindowMaterial,
+  v : FixedArray[Double],
+) -> Unit raise WindowError {
+  guard m.surface.a() == 255 else { raise InvalidSetting }
+  v[0] = match m.mac {
+    Sidebar => 1
+    Header => 2
+    Menu => 3
+    Popover => 4
+    HUD => 5
+    UnderWindow => 6
+    Glass => 7
+  }
+  v[1] = match m.windows {
+    Mica => 2
+    MicaAlt => 4
+    Acrylic => 3
+  }
+  v[2] = if m.dark { 1 } else { 0 }
+  v[3] = m.surface.to_uint().to_double()
+  if m.region is Some(r) {
+    guard r.x.abs() <= 1000000 &&
+      r.y.abs() <= 1000000 &&
+      r.w > 0 &&
+      r.h > 0 &&
+      r.w <= 1000000 &&
+      r.h <= 1000000 else {
+      raise InvalidSetting
+    }
+    v[4] = r.x.to_double()
+    v[5] = r.y.to_double()
+    v[6] = r.w.to_double()
+    v[7] = r.h.to_double()
+  }
 }

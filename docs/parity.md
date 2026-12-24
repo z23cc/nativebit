@@ -256,7 +256,7 @@ moon run --target native apps/catalog_mac
 | 剪贴板图片与文件 | 有 | [`copy_data` 和 `on_paste_data`](rich-editor.md#复制与粘贴) 读写 PNG 和桌面文件路径，可附文字，上限 64 MiB。Web 文件只读，`ClipData` 穷举匹配需补 `WebFiles` |
 | 窗口与显示器 | 有 | 桌面可改标题、选屏、恢复位置、限制尺寸和宽高比、订阅显示器和窗口状态、置顶和透明处穿透。macOS 可在所有桌面显示。网页支持标题和全屏，见[窗口设置](README.md#窗口设置) |
 | 窗口标签 | 部分 | macOS 普通窗口可按标识[编入原生标签组](README.md#窗口设置)、合并、拆分和切换，Windows 和 Web 没有 |
-| 窗口材质 | 有 | [跟随主题的全窗或局部背景](README.md#窗口材质)支持 macOS 视觉效果与玻璃、Windows 11 云母与亚克力。减少透明度时显示应用底色 |
+| 窗口材质 | 有 | [跟随主题的全窗或局部背景](README.md#窗口材质)支持 macOS 最多八个跟随节点的圆角区域、视觉效果与玻璃、Windows 11 云母与亚克力。减少透明度时显示应用底色 |
 | 浮动面板 | 有 | [桌面窗口](README.md#窗口设置)支持不抢焦点的浮动面板和透明边缘。Windows 分层窗口每个变化帧有一次复制 |
 | 网页标题与安全区 | 有 | 运行时标题用 SignalWindow；打包的链接预览文字由 `nativebit.json` 的 `page` 写入 index.html；安全区与键盘边距见 `services/insets`（桌面为 0） |
 | Web 按需拆包 | 暂不支持 | 打包仍是单个 wasm，工具链暂不支持拆分。 |

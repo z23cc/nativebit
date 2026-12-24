@@ -1818,6 +1818,7 @@ pub fn Scene::stable_ids_in_arena_order(Self, FrameArena) -> Array[StableId]
 pub fn Scene::stroke_at(Self, StableId, Float, Float, reach~ : Double) -> Int32?
 pub fn Scene::stroke_node_count(Self) -> Int32
 pub fn Scene::style_table_live_count(Self) -> Int32
+pub fn Scene::submission_node(Self, StableId, Float, Float) -> ShownNode?
 pub fn Scene::sync_cold_after_reconcile(Self, FrameArena, StableId) -> Unit
 pub fn Scene::sync_hover_latch_after_pointer(Self, PointerPhase, Float, Float, StableId) -> Unit
 pub fn Scene::sync_layer_stack(Self, StableId, Array[LayerDecl], Array[UInt32], opener? : StableId) -> Bool

@@ -550,3 +550,15 @@ pub fn Scene::visible_fraction(
   guard visible.intersect(win) is Some(v) else { return 0 }
   (v.w / r.w * (v.h / r.h)).clamp(min=0, max=1)
 }
+
+///|
+/// Geometry paired with the encoded packet, before the host accepts it.
+pub fn Scene::submission_node(
+  self : Scene,
+  id : StableId,
+  w : Float,
+  h : Float,
+) -> ShownNode? {
+  guard self.is_valid(id) else { return None }
+  Some(self.shown_in(id.idx, self.next_xforms(), @nb.Rect::new(0, 0, w, h)))
+}

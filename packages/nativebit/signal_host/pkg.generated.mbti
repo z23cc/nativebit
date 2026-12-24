@@ -52,6 +52,7 @@ pub fn SignalHost::process(Self, @host.DispatchBatch) -> UInt64
 pub fn SignalHost::quit_ready(Self) -> Bool
 pub fn SignalHost::quit_token(Self) -> UInt64
 pub fn SignalHost::request_exit(Self) -> Unit
+pub fn SignalHost::set_backdrop_sync(Self, ((Float, Float, Bool) -> Unit)?) -> Unit
 pub fn SignalHost::set_cursor(Self, @host.CursorKind) -> Unit
 pub fn SignalHost::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
 pub fn SignalHost::set_menu(Self, FixedArray[Byte], UInt64) -> Bool

@@ -287,6 +287,7 @@ struct SignalHost {
   pending : Array[Pending]
   /// `shutdown` ran.
   mut shut_down : Bool
+  mut backdrop : ((Float, Float, Bool) -> Unit)?
   /// Staged extended packets go to `submit_ext` (`enable_extended_packets`).
   mut ext_packets : Bool
 }
@@ -443,6 +444,7 @@ pub fn SignalHost::new(
     staged_metrics_gen: None,
     pending: [],
     shut_down: false,
+    backdrop: None,
     // Before the first step, which may already show a picture.
     ext_packets: window.supports_ext() &&
     host.driver().surface_host() is Some(_),
@@ -556,13 +558,25 @@ pub fn SignalHost::enable_extended_packets(self : SignalHost) -> Bool {
 }
 
 ///|
+/// Synchronize native backdrops with a submitted frame, undoing placement on refusal.
+pub fn SignalHost::set_backdrop_sync(
+  self : SignalHost,
+  sync : ((Float, Float, Bool) -> Unit)?,
+) -> Unit {
+  self.backdrop = sync
+}
+
+///|
 /// Submits the staged packet. A `Retry` resend sends the same frozen packet: the driver keeps it
 /// until the frame settles.
 fn SignalHost::submit(
   self : SignalHost,
   bytes : FixedArray[Byte],
 ) -> @engine.SubmitResult {
-  match self.host.driver().staged_ext_packet() {
+  if self.backdrop is Some(sync) {
+    sync(self.vw, self.vh, false)
+  }
+  let result = match self.host.driver().staged_ext_packet() {
     Some({ sidecar: Some(sidecar), base, required_caps, metrics_gen, }) =>
       // A sidecar is never dropped to send the base alone: without extended
       // packets the frame is refused as the window would refuse it.
@@ -573,6 +587,10 @@ fn SignalHost::submit(
       }
     _ => self.window.submit(bytes)
   }
+  if !(result is Accepted) && self.backdrop is Some(sync) {
+    sync(self.vw, self.vh, true)
+  }
+  result
 }
 
 ///|

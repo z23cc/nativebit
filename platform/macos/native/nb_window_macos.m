@@ -656,6 +656,17 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 
 @class NbToolbar;
 @class NbPopupPanel;
+@interface NbBackdrop : NSView
+@property(nonatomic, strong) NSView *effect;
+@property(nonatomic) NSRect rect, clip;
+@property(nonatomic) CGFloat radius, tint;
+@property(nonatomic) int kind;
+@end
+@implementation NbBackdrop
+- (BOOL)isFlipped { return YES; }
+- (NSView *)hitTest:(NSPoint)p { return nil; }
+@end
+
 @interface NbWindowContext : NSObject
 @property(nonatomic,strong) NSMutableArray<NbPopupPanel *> *popupPanels;
 @property(nonatomic) int32_t popupShown;
@@ -678,10 +689,8 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) uint32_t windowId;
 @property(nonatomic, strong) NSWindow *nsWindow;
 @property(nonatomic) BOOL passThrough;
-@property(nonatomic, strong) NSView *effect;
-@property(nonatomic) NSRect effectRect;
-@property(nonatomic) float tint;
-@property(nonatomic) int effectKind;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbBackdrop *> *effects;
+@property(nonatomic) BOOL singleMaterial;
 @property(nonatomic, strong) NbMetalView *metalView;
 @property(nonatomic, strong) NSView<NbHostPlane> *plane;
 @property(nonatomic) BOOL replayingViews;
@@ -1398,15 +1407,23 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
                       ? self.window.backingScaleFactor
                       : 1.0;
   NSRect bounds = self.bounds;
-  if (ctx.effect) {
-    NSRect r = NSIsEmptyRect(ctx.effectRect) ? bounds : NSIntersectionRect(bounds, ctx.effectRect);
-    ctx.effect.frame = [self convertRect:r toView:self.superview];
-    NbMaterial m = ctx.presentTracker.material;
-    m.bounds[0] = NSMinX(r) * scale;
-    m.bounds[1] = NSMinY(r) * scale;
-    m.bounds[2] = NSMaxX(r) * scale;
-    m.bounds[3] = NSMaxY(r) * scale;
-    m.tint = nb_host_prefers_reduced_transparency() ? 1 : ctx.tint;
+  if (ctx.effects.count) {
+    NbMaterial m = { .clear = ctx.presentTracker.material.clear };
+    BOOL solid = nb_host_prefers_reduced_transparency();
+    for (NSNumber *key in ctx.effects) {
+      NbBackdrop *b = ctx.effects[key];
+      NSRect r = NSIsEmptyRect(b.rect) ? bounds : b.rect;
+      NSRect c = NSIntersectionRect(bounds, ctx.singleMaterial ? r : b.clip);
+      CGFloat radius = MIN(b.radius, MIN(NSWidth(r), NSHeight(r)) / 2);
+      b.frame = [self convertRect:c toView:self.superview];
+      b.effect.frame = NSOffsetRect(r, -NSMinX(c), -NSMinY(c));
+      b.effect.layer.cornerRadius = radius;
+      m.count = MAX(m.count, key.unsignedIntValue + 1);
+      m.slots[key.intValue] = (NbRegion){
+        {NSMinX(r)*scale, NSMinY(r)*scale, NSMaxX(r)*scale, NSMaxY(r)*scale},
+        {NSMinX(c)*scale, NSMinY(c)*scale, NSMaxX(c)*scale, NSMaxY(c)*scale},
+        ctx.presentTracker.material.slots[key.intValue].surface, solid ? 1 : b.tint, radius*scale, 0};
+    }
     ctx.presentTracker.material = m;
   }
   int32_t w_px = (int32_t)llround(bounds.size.width * scale);
@@ -3281,7 +3298,7 @@ NSView<NbHostPlane> *nb_window_plane(int64_t handle) {
 
 BOOL nb_window_install_plane(int64_t handle, NSView<NbHostPlane> *plane) {
   NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)handle;
-  if (!ctx.metalView || ctx.plane || ctx.passThrough || ctx.effect || !plane || ctx.nsWindow.visible) return NO;
+  if (!ctx.metalView || ctx.plane || ctx.passThrough || ctx.effects.count || !plane || ctx.nsWindow.visible) return NO;
   NbMetalView *top = ctx.metalView;
   ctx.plane = plane;
   // The damage cache keys only the packet. Native readiness can change a
@@ -3345,12 +3362,12 @@ int32_t nb_host_window_submit_ext(
     }
     // The window server sees alpha only for drawables actually presented.
     __attribute__((objc_precise_lifetime)) NSMutableData *transparent = nil;
-    if (ctx.effect) {
+    if (ctx.effects.count) {
       NbMaterial m = ctx.presentTracker.material;
       memcpy(&m.clear, base_bytes + offsetof(NbFrameHeader, clear_rgba), sizeof(m.clear));
       ctx.presentTracker.material = m;
     }
-    if (ctx.passThrough || ctx.effect) {
+    if (ctx.passThrough || ctx.effects.count) {
       transparent = [NSMutableData dataWithBytes:base_bytes length:base_len];
       ((NbFrameHeader *)transparent.mutableBytes)->clear_rgba = 0;
       base_bytes = transparent.bytes;
@@ -5780,7 +5797,7 @@ static void nb_watch_accessibility(void) {
                     for (NSWindow *window in NSApp.windows) {
                       if ([window.delegate isKindOfClass:[NbWindowDelegate class]]) {
                         NbWindowContext *win = ((NbWindowDelegate *)window.delegate).winCtx;
-                        if (win.effect) {
+                        if (win.effects.count) {
                           win.lastNotifiedMetricsGen = 0;
                           [win.metalView syncDrawableMetricsAndEmit:YES];
                         }
@@ -6137,33 +6154,69 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
         break;
       case 13:
       case 22:
-        if (ctx.plane || (op == 13 ? ctx.effect != nil : ctx.passThrough)) return 0;
-        if (op == 13 ? ctx.passThrough == on : (!on && !ctx.effect)) return 1;
-        if (op == 22 && on && !(v[0] >= 1 && v[0] <= 7)) return 0;
-        ctx.presentTracker.alphaPSO = on ? ctx.presentTracker.alphaPSO ?:
-            nb_metal_cover_pipeline(ctx.metalView.metalLayer.device, YES) : nil;
-        if (on && !ctx.presentTracker.alphaPSO) return 0;
-        if (!on) ctx.presentTracker.alphaBacking = nil;
-        ctx.passThrough = op == 13 && on;
-        if (op == 22) {
-          if (ctx.effectKind != (int)v[0]) {
-            [ctx.effect removeFromSuperview];
-            ctx.effectKind = (int)v[0];
-            ctx.effect = on ? nb_material_view(ctx.effectKind) : nil;
-            if (on) [ctx.metalView.superview addSubview:ctx.effect positioned:NSWindowBelow relativeTo:ctx.metalView];
+      case 25: {
+        if (op == 25 && v[13] == -1) return 1;
+        if (ctx.plane || (op == 13 ? ctx.effects.count != 0 : ctx.passThrough)) return 0;
+        if (op == 13 && ctx.passThrough == on) return 1;
+        if (op != 13) {
+          if (ctx.effects.count && ctx.singleMaterial != (op == 22)) return !on;
+          if (op == 25 && !(v[13] >= 0 && v[13] < 8 && v[13] == floor(v[13]))) return 0;
+          if (on && !(v[0] >= 1 && v[0] <= 7)) return 0;
+        }
+        if (on && !ctx.presentTracker.alphaPSO) {
+          ctx.presentTracker.alphaPSO = nb_metal_cover_pipeline(ctx.metalView.metalLayer.device, YES);
+          if (!ctx.presentTracker.alphaPSO) return 0;
+        }
+        if (op == 13) ctx.passThrough = on;
+        else {
+          int slot = op == 22 ? 0 : (int)v[13];
+          NbBackdrop *b = ctx.effects[@(slot)];
+          if (!on && !b) return 1;
+          if (!on) {
+            [b removeFromSuperview];
+            [ctx.effects removeObjectForKey:@(slot)];
+          } else {
+            ctx.singleMaterial = op == 22;
+            if (!b) {
+              if (!ctx.effects) ctx.effects = [NSMutableDictionary new];
+              ctx.effects[@(slot)] = b = [NbBackdrop new];
+              b.wantsLayer = YES;
+              b.layer.masksToBounds = YES;
+              NSView *above = ctx.metalView;
+              for (int j=7; j>slot; --j) if (ctx.effects[@(j)]) above = ctx.effects[@(j)];
+              [ctx.metalView.superview addSubview:b positioned:NSWindowBelow relativeTo:above];
+            }
+            if (b.kind != (int)v[0]) {
+              [b.effect removeFromSuperview];
+              b.kind = (int)v[0];
+              b.effect = nb_material_view(b.kind);
+              b.effect.wantsLayer = YES;
+              b.effect.layer.masksToBounds = YES;
+              [b addSubview:b.effect];
+            }
+            b.effect.appearance = [NSAppearance appearanceNamed:v[2] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+            b.rect = NSMakeRect(v[4],v[5],v[6],v[7]);
+            b.clip = op == 25 ? NSMakeRect(v[8],v[9],v[10],v[11]) : NSZeroRect;
+            b.radius = op == 25 ? v[12] : 0;
+            b.tint = v[2] ? 0.88f : 0.62f;
           }
-          ctx.effect.appearance = [NSAppearance appearanceNamed:v[2] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-          ctx.effectRect = NSMakeRect(v[4],v[5],v[6],v[7]);
-          ctx.tint = v[2] ? 0.88f : 0.62f;
-          ctx.presentTracker.material = (NbMaterial){.surface = (uint32_t)v[3]};
+          NbMaterial m = ctx.presentTracker.material;
+          m.slots[slot].surface = (uint32_t)v[3];
+          ctx.presentTracker.material = ctx.effects.count ? m : (NbMaterial){0};
+          on = ctx.effects.count != 0;
+        }
+        if (!on) {
+          ctx.presentTracker.alphaPSO = nil;
+          ctx.presentTracker.alphaBacking = nil;
         }
         ctx.metalView.metalLayer.opaque = !on;
         w.opaque = !on;
         w.backgroundColor = on ? NSColor.clearColor : NSColor.windowBackgroundColor;
-        // A static scene needs one new frame even when the viewport hasn't moved.
-        ctx.lastNotifiedMetricsGen = 0;
-        [ctx.metalView syncDrawableMetricsAndEmit:YES];
+        // Node placements already accompany a submission. Never request another for motion.
+        if (op != 25 || !v[0]) ctx.lastNotifiedMetricsGen = 0;
+        [ctx.metalView syncDrawableMetricsAndEmit:op != 25 || !v[0]];
         break;
+      }
       case 14: {
         SEL action = nb_standard_action((int)v[0]);
         return action && w.isKeyWindow && [NSApp sendAction:action to:nil from:w];

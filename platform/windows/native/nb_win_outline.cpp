@@ -220,6 +220,19 @@ private:
   std::vector<Run> &runs_;
 };
 
+HRESULT system_fonts(ComPtr<IDWriteFactory> &factory, ComPtr<IDWriteFontCollection> &fonts) {
+  ComPtr<IUnknown> unknown;
+  HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &unknown);
+  if (SUCCEEDED(hr)) {
+    hr = unknown.As(&factory);
+  }
+  if (SUCCEEDED(hr)) {
+    hr = factory->GetSystemFontCollection(&fonts, FALSE);
+  }
+  return hr;
+}
+
+// The first family of the list that is installed, or an empty name.
 std::wstring installed_family(IDWriteFontCollection *fonts, const std::wstring &families) {
   static const wchar_t *const generic[][2] = {
       {L"serif", L"Times New Roman"}, {L"sans-serif", L"Arial"},     {L"monospace", L"Consolas"},
@@ -243,7 +256,7 @@ std::wstring installed_family(IDWriteFontCollection *fonts, const std::wstring &
       return name;
     }
   }
-  return L"Times New Roman";
+  return {};
 }
 
 HRESULT put_metrics(Numbers &out, IDWriteFontCollection *fonts, const std::wstring &family,
@@ -302,18 +315,11 @@ HRESULT split_ligatures(IDWriteFactory *factory, IDWriteTextLayout *layout,
 
 HRESULT outline(Numbers &out, const std::wstring &text, const std::wstring &families,
                 const double *spans, int32_t spans_len, bool rtl) {
-  ComPtr<IUnknown> unknown;
   ComPtr<IDWriteFactory> factory;
   ComPtr<IDWriteFontCollection> fonts;
   ComPtr<IDWriteTextFormat> format;
   ComPtr<IDWriteTextLayout> layout;
-  HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &unknown);
-  if (SUCCEEDED(hr)) {
-    hr = unknown.As(&factory);
-  }
-  if (SUCCEEDED(hr)) {
-    hr = factory->GetSystemFontCollection(&fonts, FALSE);
-  }
+  HRESULT hr = system_fonts(factory, fonts);
   if (FAILED(hr)) {
     return hr;
   }
@@ -341,8 +347,11 @@ HRESULT outline(Numbers &out, const std::wstring &text, const std::wstring &fami
     const auto flags = static_cast<int32_t>(spans[i + 4]);
     const auto style =
         (flags & NB_OUTLINE_ITALIC) != 0 ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
-    const auto family =
+    std::wstring family =
         installed_family(fonts.Get(), families.substr(names_start, names_end - names_start));
+    if (family.empty()) {
+      family = L"Times New Roman";
+    }
     const DWRITE_TEXT_RANGE range{start, end - start};
     hr = layout->SetFontFamilyName(family.c_str(), range);
     if (SUCCEEDED(hr)) {
@@ -410,10 +419,18 @@ std::wstring wide(const uint16_t *text, int32_t len) {
 int32_t nb_host_text_outline(
     const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
     const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity) {
-  if (!text || len <= 0 || !nb_outline_spans_fit(spans, spans_len, len, families_len)) {
+  const bool asks = len == 0 && families && families_len > 0;
+  if (!asks &&
+      (!text || len <= 0 || !nb_outline_spans_fit(spans, spans_len, len, families_len))) {
     return 0;
   }
   try {
+    if (asks) {
+      ComPtr<IDWriteFactory> factory;
+      ComPtr<IDWriteFontCollection> fonts;
+      return SUCCEEDED(system_fonts(factory, fonts)) &&
+             !installed_family(fonts.Get(), wide(families, families_len)).empty();
+    }
     Numbers numbers;
     if (FAILED(outline(numbers, wide(text, len), wide(families, families_len), spans, spans_len,
                        rtl != 0)) ||

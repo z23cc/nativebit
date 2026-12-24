@@ -102,14 +102,11 @@ fn Builder::picture(b : Builder, n : Node) -> Picture? raise SvgError {
     b.pictures.push(picture)
     return Some(Pixels(picture))
   }
-  if b.depth >= 4 {
-    raise Limit(n.pos, "images nested deeper than 4")
-  }
   let svg = parse_within(
     @utf8.decode_lossy(bytes),
     b.work,
-    b.depth + 1,
-    b.glyphs,
+    b.depth + b.path.length(),
+    b.fonts,
   ) catch {
     // A broken image leaves the rest of the document alone.
     Invalid(_) => return None

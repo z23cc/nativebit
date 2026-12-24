@@ -243,7 +243,7 @@ fn SvgJob::marker(
     Some(area)
   }
   // Only the context paint comes from the path.
-  let style = Style::new(j.color).with_props(m.outer)
+  let style = m.outer.style(j.color)
   let at = v.at.within(m, view~)
   j.clipped({ ..v, matrix, style, at, }, clip, true, (j, v) => {
     j.each(m.children, 0, { ..v, matrix: v.matrix.multiply(inside), })

@@ -1,5 +1,7 @@
 ///|
 /// One line of text, for the function that `parse_svg` takes. The spans cover all of it.
+///
+/// One without text asks whether the family in its only span is installed. Any numbers mean yes.
 pub(all) struct FontQuery {
   text : String
   spans : Array[FontSpan]
@@ -176,7 +178,14 @@ fn TextStyle::new() -> TextStyle {
     baseline: "",
     keep_space: false,
     lines: [],
-    props: [],
+    // Letters have holes and no markers, whatever is set around them.
+    props: [
+      FillRule(NonZero),
+      ClipRule(NonZero),
+      MarkerStart(""),
+      MarkerMid(""),
+      MarkerEnd(""),
+    ],
     groups: [],
   }
 }
@@ -199,7 +208,19 @@ fn TextStyle::enter(s : TextStyle, n : Node, inside : Bool) -> TextStyle {
       None => old
     }
   }
-  let props = if inside { s.props + n.props } else { s.props }
+  let props = if inside && !n.props.is_empty() {
+    s.props +
+    n.props.filter(p => {
+      !(p
+      is (FillRule(_)
+      | ClipRule(_)
+      | MarkerStart(_)
+      | MarkerMid(_)
+      | MarkerEnd(_)))
+    })
+  } else {
+    s.props
+  }
   {
     families: match get("font-family") {
       Some(v) => families(v)
@@ -299,7 +320,7 @@ fn TextStyle::same_font(s : TextStyle, t : TextStyle) -> Bool {
   s.weight == t.weight &&
   s.italic == t.italic &&
   (s.letter == 0) == (t.letter == 0) &&
-  s.families == t.families
+  (physical_equal(s.families, t.families) || s.families == t.families)
 }
 
 ///|
@@ -397,9 +418,49 @@ fn Builder::check_text(b : Builder, n : Node) -> Unit {
 }
 
 ///|
+/// The fonts of the host, for one file and the files in it.
+priv struct Fonts {
+  glyphs : (FontQuery) -> FixedArray[Double]
+  /// Whether a family is installed, for each that was asked for.
+  installed : Map[String, Bool]
+}
+
+///|
+fn Fonts::new(glyphs : (FontQuery) -> FixedArray[Double]) -> Fonts {
+  { glyphs, installed: Map([]), }
+}
+
+///|
+/// The first of `names` that is installed. A file asks the host only once for each name.
+fn Fonts::first(f : Fonts, names : Array[String], work : Work) -> Array[String] {
+  for name in names {
+    if !work.spend(8) {
+      break
+    }
+    let found = f.installed.get_or_init(name, () => {
+      // CoreText takes most of a millisecond to find that there is none.
+      ignore(work.spend(80000))
+      let span : FontSpan = {
+        length: 0,
+        families: [name],
+        size: 16,
+        weight: 400,
+        italic: false,
+        ligatures: true,
+      }
+      !(f.glyphs)({ text: "", spans: [span], rtl: false, }).is_empty()
+    })
+    if found {
+      return [name]
+    }
+  }
+  []
+}
+
+///|
 /// What laying out a `text` takes.
 priv struct Typesetter {
-  glyphs : (FontQuery) -> FixedArray[Double]
+  fonts : Fonts
   work : Work
   unsupported : Array[String]
 }
@@ -477,6 +538,7 @@ fn Typesetter::place(
     let style = letters[start].style
     let anchor = if style.rtl { 1.0 - style.anchor } else { style.anchor }
     let place : Placer = {
+      work: t.work,
       out: [],
       frame: Extent::new(),
       letters,
@@ -647,11 +709,11 @@ fn Typesetter::line(
     }
     if style.size > 0 {
       // Every span costs the host a lookup of its font.
-      t.spend(pos, 20000)
+      t.spend(pos, 5000)
       heads.push(start)
       spans.push({
         length: owners.length() - before,
-        families: style.families,
+        families: t.fonts.first(style.families, t.work),
         size: style.size,
         weight: style.weight,
         italic: style.italic,
@@ -664,7 +726,7 @@ fn Typesetter::line(
     return None
   }
   let data : GlyphRun = {
-    data: (t.glyphs)({ text: text.to_string(), spans, rtl, }),
+    data: (t.fonts.glyphs)({ text: text.to_string(), spans, rtl, }),
     i: 0,
   }
   if data.data.is_empty() {
@@ -685,6 +747,7 @@ fn Typesetter::line(
 ///|
 /// Where the next letter of a line goes.
 priv struct Placer {
+  work : Work
   /// The shapes, with the groups that each is in.
   out : Array[(Node, Array[Node])]
   frame : Extent
@@ -834,19 +897,14 @@ fn Placer::add(
   props : Array[Prop],
   style : TextStyle,
 ) -> Unit {
-  if path.commands.is_empty() {
+  p.work.keep(2000 + path.commands.length() * 80)
+  if path.commands.is_empty() || !p.work.spend(64) {
     return
   }
   let n = Node::new("", "", Map([]), 0)
   n.path = Some(path)
-  n.props = props +
-    [
-      FillRule(NonZero),
-      ClipRule(NonZero),
-      MarkerStart(""),
-      MarkerMid(""),
-      MarkerEnd(""),
-    ]
+  n.props = props
+  n.cost = props.length() * 2
   p.out.push((n, style.groups))
 }
 

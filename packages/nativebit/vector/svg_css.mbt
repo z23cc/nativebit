@@ -30,6 +30,46 @@ priv struct Rule {
 }
 
 ///|
+/// What an element needs for the last part of a rule to match: an id, a class or a tag.
+fn Rule::key(r : Rule) -> String {
+  let last = r.parts[r.parts.length() - 1]
+  let mut key = if last.tag == "" { "*" } else { last.tag }
+  for test_ in last.tests {
+    match test_ {
+      Id(id) => return "#" + id
+      Class(name) => key = "." + name
+      _ => ()
+    }
+  }
+  key
+}
+
+///|
+/// The rules by their keys, each with its place among all of them.
+type RuleIndex = Map[String, Array[(Int32, Rule)]]
+
+///|
+/// The rules that `n` may match, from the weakest to the strongest.
+fn rules_for(index : RuleIndex, n : Node, work : Work) -> Array[Rule] {
+  let found : Array[(Int32, Rule)] = []
+  let take = (key : String) => {
+    if index.get(key) is Some(rules) && work.spend(rules.length()) {
+      found.append(rules)
+    }
+  }
+  take("*")
+  take(n.tag)
+  if n.attrs.get("id") is Some(id) {
+    take("#" + id)
+  }
+  if n.attrs.get("class") is Some(v) && work.spend(v.length() * 4) {
+    v.split(" ").each(name => take("." + name.to_owned()))
+  }
+  found.sort_by_key(r => r.0)
+  found.map(r => r.1)
+}
+
+///|
 fn without_comments(s : String) -> String {
   if !s.contains("/*") {
     return s
@@ -114,22 +154,29 @@ fn declarations(s : String, unsupported : Array[String]) -> Array[Declaration] {
 }
 
 ///|
-/// The rules of all sheets from the weakest to the strongest.
+/// The rules of all sheets.
 fn style_rules(
   sheets : Array[(Node, StringBuilder)],
   unsupported : Array[String],
-) -> Array[Rule] {
+  work : Work,
+) -> RuleIndex {
   let rules : Array[Rule] = []
   for sheet in sheets {
     let (n, text) = sheet
-    if for_screen(attr(n.attrs, "media"), unsupported) {
+    let size = text.to_string().length()
+    work.keep(size * 40)
+    if work.spend(size * 16) && for_screen(attr(n.attrs, "media"), unsupported) {
       let t = scan(without_comments(text.to_string()))
       t.rules_into(rules, unsupported, 0)
     }
   }
   // The sort is stable, so equal weights keep the order of the sheets.
   rules.sort_by_key(r => r.weight)
-  rules
+  let index : RuleIndex = Map([])
+  for i, r in rules {
+    index.get_or_init(r.key(), () => []).push((i, r))
+  }
+  index
 }
 
 ///|
@@ -381,6 +428,9 @@ fn Compound::matches(
 /// Whether the selector matches the last element of `path`, in time that is no more than the
 /// length of the path times the length of the selector.
 fn Rule::matches(r : Rule, path : Array[Node], work : Work) -> Bool {
+  if !work.spend(r.parts.fold(init=6, (n, p) => n + p.tests.length() * 4)) {
+    return false
+  }
   let last = r.parts.length() - 1
   let top = path.length() - 1
   if !r.parts[last].matches(path[top], path.get(top - 1), work) {
@@ -408,7 +458,7 @@ fn Rule::matches(r : Rule, path : Array[Node], work : Work) -> Bool {
 ///|
 /// Write the declarations for the last element of `path` over its attributes.
 fn cascade(
-  rules : Array[Rule],
+  rules : RuleIndex,
   path : Array[Node],
   work : Work,
   unsupported : Array[String],
@@ -425,13 +475,18 @@ fn cascade(
   if rules.is_empty() && own is None {
     return
   }
-  let found = rules.filter(r => r.matches(path, work)).map(r => r.sets)
+  let found = rules_for(rules, n, work)
+    .filter(r => r.matches(path, work))
+    .map(r => r.sets)
   if own is Some(s) {
+    ignore(work.spend(s.length() * 8))
     found.push(declarations(s, unsupported))
   }
   for important in [false, true] {
     for sets in found {
-      ignore(work.spend(2 * sets.length()))
+      if !work.spend(12 + 8 * sets.length()) {
+        return
+      }
       for d in sets {
         if d.important != important {
           continue

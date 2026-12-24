@@ -184,22 +184,29 @@ test "text without outlines is reported, and too much of it is refused" {
 ///|
 test "the font shorthand and the font properties reach the host" {
   let seen : Array[@vector.FontQuery] = []
-  let body = "<g font-family='Serif, &quot;A B&quot;' font-weight='bold'><text>x<tspan font-weight='bolder' font-style='italic'>y</tspan></text>" +
+  let names : Array[String] = []
+  let body = "<g font-family='Serif,&quot;A B&quot;' font-weight='bold'><text>x<tspan font-weight='bolder' font-style='italic'>y</tspan></text>" +
     "<text style='font: 20px/1.5 Menlo, monospace' direction='rtl' letter-spacing='1'>z</text></g>"
   ignore(
     @vector.parse_svg("<svg xmlns='http://www.w3.org/2000/svg'>\{body}</svg>", glyphs=q => {
+      if q.text == "" {
+        names.push(q.spans[0].families[0])
+        return if names.last() is Some("Serif") { [] } else { [1] }
+      }
       seen.push(q)
       squares(q)
     }),
   )
+  // One question for each name until one is installed.
+  assert_eq(names, ["Serif", "A B", "Menlo"])
   // One question for one line, whatever fonts it has.
   assert_eq(seen.map(q => (q.text, q.rtl, q.packed().0)), [
-    ("xy", false, "Serif\nA BSerif\nA B"),
-    ("z", true, "Menlo\nmonospace"),
+    ("xy", false, "A BA B"),
+    ("z", true, "Menlo"),
   ])
   assert_eq(seen.map(q => q.packed().1), [
-    [1, 9, 16, 700, 0, 2, 18, 16, 900, 1],
-    [1, 15, 20, 400, 2],
+    [1, 3, 16, 700, 0, 2, 6, 16, 900, 1],
+    [1, 5, 20, 400, 2],
   ])
 }
 

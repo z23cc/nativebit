@@ -77,6 +77,28 @@ fn Style::new(color : @nb.Color) -> Style {
 }
 
 ///|
+/// What the elements around one set, the innermost first. Siblings share it.
+priv enum Outer {
+  Root
+  Within(Array[Prop], Outer)
+}
+
+///|
+fn Outer::style(o : Outer, color : @nb.Color) -> Style {
+  let sets = []
+  for rest = o {
+    match rest {
+      Root => break
+      Within(props, next) => {
+        sets.push(props)
+        continue next
+      }
+    }
+  }
+  sets.rev_fold(init=Style::new(color), (s, props) => s.with_props(props))
+}
+
+///|
 fn Style::with_props(s : Style, props : Array[Prop]) -> Style {
   if props.is_empty() {
     return s

@@ -244,6 +244,8 @@ priv struct Shape {
   shade : (Double, Double) -> Pixel
   mask : Mask?
   gradient : Gradient?
+  /// The units of work for a pixel.
+  price : Int32
   finished : Bool
   top : Int32
   bottom : Int32
@@ -273,7 +275,13 @@ fn Canvas::shape(
   } else {
     None
   }
-  { rule, shade, mask, gradient, finished, top, bottom, residual: 0, }
+  let price = match paint {
+    _ if mask is Some(_) || gradient is Some(_) => 1
+    Some(Solid(_)) => 1
+    Some(Pattern(_, _, _) | Transformed(Pattern(_, _, _), _)) => 5
+    _ => ExactUnits
+  }
+  { rule, shade, mask, gradient, price, finished, top, bottom, residual: 0, }
 }
 
 ///|
@@ -293,7 +301,7 @@ fn Canvas::draw_rows(
   let { lo: los, hi: his, coverage, .. } = c.raster
   if c.work is Some(_) {
     for y in top..<bottom {
-      if !c.spend((his[y] - los[y] + 1).max(0)) {
+      if !c.spend((his[y] - los[y] + 1).max(0) * s.price) {
         return bottom
       }
     }

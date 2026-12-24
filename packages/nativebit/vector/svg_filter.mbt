@@ -262,7 +262,7 @@ fn SvgJob::filter(
   let steps : Array[Primitive] = []
   let names : Array[String] = []
   let areas : Array[VectorRect] = []
-  let base = Style::new(j.color).with_props(source.outer)
+  let base = source.outer.style(j.color)
   for child in source.children {
     let part = (key : String) => {
       let one : VectorRect = { x: 0, y: 0, w: 1, h: 1, }

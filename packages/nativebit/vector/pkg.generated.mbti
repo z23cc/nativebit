@@ -164,6 +164,7 @@ pub struct Svg {
   view_box : VectorRect
   unsupported : Array[String]
   pictures : Array[SvgPicture]
+  bytes : Int64
   // private fields
 }
 pub fn Svg::render(Self, Canvas, VectorRect, @nativebit.Color) -> Unit raise SvgError

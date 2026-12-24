@@ -162,7 +162,7 @@ fn SvgJob::gradient(
   let svg = j.svg
   guard svg.filled(n) is Some(source) else { return None }
   j.spend(128 * source.children.length() + n.cost + source.cost)
-  let base = Style::new(j.color).with_props(source.outer)
+  let base = source.outer.style(j.color)
   let stops : Array[Stop] = []
   let mut last = 0.0
   for child in source.children {
@@ -481,7 +481,7 @@ fn SvgJob::pattern(
     base: Affine::identity(),
     matrix,
     clip: None,
-    style: Style::new(j.color).with_props(source.outer),
+    style: source.outer.style(j.color),
     context: None,
     at: { ..v.at.within(source, view~), chain: Link(n, v.at.chain), },
   }

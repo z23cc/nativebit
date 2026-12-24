@@ -53,7 +53,7 @@ priv struct Node {
   /// What it costs to read the attributes again.
   mut cost : Int32
   mut props : Array[Prop]
-  mut outer : Array[Prop]
+  mut outer : Outer
   mut matrix : Affine
   mut shown : Bool
   mut effects : Bool
@@ -92,7 +92,7 @@ fn Node::new(
     lettered: false,
     cost: 0,
     props: [],
-    outer: [],
+    outer: Root,
     matrix: Affine::identity(),
     shown: true,
     effects: false,
@@ -119,9 +119,11 @@ pub struct Svg {
   priv ids : Map[String, Node]
   /// Whether anything in it blends with what lies below.
   priv blends : Bool
-  /// Work that is left for drawing.
+  /// About the memory that it takes, without the pixels of `pictures`.
+  bytes : Int64
+  /// The work that each drawing of it may cost.
   priv work : Int64
-  priv glyphs : ((FontQuery) -> FixedArray[Double])?
+  priv fonts : Fonts?
 }
 
 ///|
@@ -397,8 +399,9 @@ priv struct At {
 }
 
 ///|
-/// How deep elements may be nested when every `use` is followed.
-const MaxDepth = 512
+/// How deep elements may be nested, in the file, with the files in it and when every `use` is
+/// followed. A page in a browser has the smallest stack: it ends at about 700.
+const MaxDepth = 128
 
 ///|
 /// The place of the children of a definition that is used at `at`. Its lengths refer to the
@@ -469,8 +472,8 @@ fn Svg::inside(svg : Svg, n : Node, at : At) -> Inside? {
 
 ///|
 fn Svg::place(svg : Svg, work : Work, n : Node, at : At) -> Unit raise SvgError {
-  if n.tag == "text" && svg.glyphs is Some(glyphs) {
-    { glyphs, work, unsupported: svg.unsupported, }.place(n, at.space)
+  if n.tag == "text" && svg.fonts is Some(fonts) {
+    { fonts, work, unsupported: svg.unsupported, }.place(n, at.space)
   }
 }
 
@@ -478,9 +481,13 @@ fn Svg::place(svg : Svg, work : Work, n : Node, at : At) -> Unit raise SvgError 
 const SourceLimit = 4194304
 
 ///|
-/// Units of work for one file, from its first character to its last pixel. A unit is a pixel, a
-/// filter sample or about that much, near 10 ns.
+/// Units of work for one drawing. A unit is a pixel, a filter sample or about that much, near
+/// 10 ns.
 const WorkUnits : Int64 = 134217728
+
+///|
+/// Units of work for reading a file, which is done in one piece.
+const ReadUnits : Int64 = 67108864
 
 ///|
 /// Read a document. Scripts are not run and nothing outside the text is loaded.
@@ -492,15 +499,17 @@ pub fn parse_svg(
   s : String,
   glyphs? : (FontQuery) -> FixedArray[Double],
 ) -> Svg raise SvgError {
-  parse_within(s, { left: WorkUnits, }, 0, glyphs)
+  let svg = parse_within(s, Work::new(ReadUnits), 0, glyphs.map(Fonts::new))
+  { ..svg, work: WorkUnits, }
 }
 
 ///|
+/// `depth` counts the elements around the file.
 fn parse_within(
   s : String,
   work : Work,
   depth : Int32,
-  glyphs : ((FontQuery) -> FixedArray[Double])?,
+  fonts : Fonts?,
 ) -> Svg raise SvgError {
   if s.length() > SourceLimit {
     raise Limit(0, "more than \{SourceLimit} characters")
@@ -508,15 +517,11 @@ fn parse_within(
   if !work.spend(s.length()) {
     raise Limit(0, WorkLimit)
   }
-  let (root, sheets) = read_xml(s, work)
+  let (root, sheets) = read_xml(s, work, depth)
   let unsupported : Array[String] = []
-  let rules = style_rules(sheets, unsupported)
+  let rules = style_rules(sheets, unsupported, work)
   let b : Builder = {
     rules,
-    // One element may be compared with every part of every selector.
-    rule_cost: rules.fold(init=0, (n, r) => {
-      n + r.parts.fold(init=4, (n, p) => n + p.tests.length() / 2)
-    }),
     ids: Map([]),
     path: [],
     work,
@@ -524,7 +529,7 @@ fn parse_within(
     pictures: [],
     depth,
     blends: false,
-    glyphs,
+    fonts,
   }
   b.style(root)
   let vb = box_of(root.attrs)
@@ -547,7 +552,10 @@ fn parse_within(
     (w, h, None) => (w.unwrap_or(300), h.unwrap_or(150))
   }
   let view_box = basis.unwrap_or({ x: 0, y: 0, w: width, h: height, })
-  b.build(root, Space::new(view_box), [])
+  b.build(root, Space::new(view_box), Root)
+  if !work.spend(0) {
+    raise Limit(0, WorkLimit)
+  }
   if width <= 0 || height <= 0 || (vb is Some(_) && !full) {
     root.shown = false
   }
@@ -560,16 +568,16 @@ fn parse_within(
     root,
     ids: b.ids,
     blends: b.blends,
+    bytes: work.bytes,
     work: work.left,
-    glyphs,
+    fonts,
   }
   svg
 }
 
 ///|
 priv struct Builder {
-  rules : Array[Rule]
-  rule_cost : Int32
+  rules : RuleIndex
   ids : Map[String, Node]
   path : Array[Node]
   work : Work
@@ -577,7 +585,7 @@ priv struct Builder {
   pictures : Array[SvgPicture]
   depth : Int32
   mut blends : Bool
-  glyphs : ((FontQuery) -> FixedArray[Double])?
+  fonts : Fonts?
 }
 
 ///|
@@ -589,7 +597,7 @@ fn Builder::style(b : Builder, n : Node) -> Unit raise SvgError {
     size += key.length() + v.length()
   }
   n.cost = size / 8
-  if !b.work.spend(64 + b.rule_cost + b.path.length() + size / 2) {
+  if !b.work.spend(64 + b.path.length() + size / 2) {
     raise Limit(n.pos, WorkLimit)
   }
   let parent = b.path.last()
@@ -623,7 +631,9 @@ fn Builder::style(b : Builder, n : Node) -> Unit raise SvgError {
   if n.tag == "symbol" {
     a.remove("transform")
   }
+  b.work.keep(600 + a.length() * 150)
   for key, v in a {
+    b.work.keep(v.length() * 2)
     n.relative = n.relative || is_relative(key, v)
     if text_keys.contains(key) {
       // It is read again wherever the element is shown.
@@ -666,7 +676,7 @@ fn Builder::build(
   b : Builder,
   n : Node,
   space : Space,
-  outer : Array[Prop],
+  outer : Outer,
 ) -> Unit raise SvgError {
   let a = n.attrs
   let parent = b.path.last()
@@ -679,6 +689,9 @@ fn Builder::build(
     b.ids[id] = n
   }
   n.resolve(space)
+  if n.path is Some(p) {
+    b.work.keep(p.commands.length() * 80)
+  }
   n.shown = attr(a, "display") != "none" &&
     n.matrix.invert() is Some(_) &&
     !is_never_drawn(n.tag) &&
@@ -737,7 +750,7 @@ fn Builder::build(
     "marker" | "pattern" => box_of(a).unwrap_or(space.view)
     _ => space.view
   }
-  let outer = if n.props.is_empty() { outer } else { outer + n.props }
+  let outer = if n.props.is_empty() { outer } else { Within(n.props, outer) }
   if n.tag
     is ("clipPath"
     | "mask"
@@ -774,12 +787,12 @@ fn Builder::build(
   if n.tag == "text" {
     n.parts = n.children
     n.children = []
-    if b.glyphs is Some(glyphs) {
+    if b.fonts is Some(fonts) {
       if !b.work.spend(b.path.length() * 64) {
         raise Limit(n.pos, WorkLimit)
       }
       b.path.each(k => b.check_text(k))
-      let t = { glyphs, work: b.work, unsupported: b.unsupported, }
+      let t = { fonts, work: b.work, unsupported: b.unsupported, }
       t.place(n, space)
     } else {
       report(b.unsupported, "text")

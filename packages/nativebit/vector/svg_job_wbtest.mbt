@@ -176,8 +176,8 @@ test "references in a circle end, whatever they go through" {
 
 ///|
 test "long selectors over a deep tree cost what they are charged" {
-  let deep = "<g>".repeat(250) + "</g>".repeat(250)
-  let work : Work = { left: WorkUnits, }
+  let deep = "<g>".repeat(120) + "</g>".repeat(120)
+  let work = Work::new(ReadUnits)
   ignore(
     parse_within(
       "<svg><style>" +

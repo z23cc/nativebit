@@ -67,7 +67,7 @@ pub fn Svg::start(
   dst : VectorRect,
   current_color : @nb.Color,
 ) -> SvgJob {
-  let work : Work = { left: svg.work, }
+  let work = Work::new(svg.work)
   let canvas = { ..c, work: Some(work), raster: no_rows, dirty: None, }
   let output = c.bitmap.bytes.length().to_int64()
   let j : SvgJob = {

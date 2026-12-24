@@ -8,10 +8,14 @@ const LinkSpace = "http://www.w3.org/1999/xlink"
 /// Reads the document into nodes. Elements of other namespaces are checked and dropped.
 priv struct Reader {
   work : Work
+  /// The elements around the file.
+  depth : Int32
   entities : Map[String, String]
   open : Array[Node]
-  /// The prefixes in force for each open element. The empty prefix is the default namespace.
-  spaces : Array[Map[String, String]]
+  /// What each prefix means, the innermost last. The empty prefix is the default namespace.
+  spaces : Map[String, Array[String]]
+  /// The prefixes that each open element declares.
+  declared : Array[Array[String]]
   /// The `style` elements and the text in each.
   sheets : Array[(Node, StringBuilder)]
   mut root : Node?
@@ -23,12 +27,15 @@ priv struct Reader {
 fn read_xml(
   s : String,
   work : Work,
+  depth : Int32,
 ) -> (Node, Array[(Node, StringBuilder)]) raise SvgError {
   let r : Reader = {
     work,
+    depth,
     entities: Map([]),
     open: [],
-    spaces: [],
+    spaces: Map([]),
+    declared: [],
     sheets: [],
     root: None,
     count: 0,
@@ -72,7 +79,7 @@ fn Reader::content(
         t.take('>') else {
         raise Invalid(t.i)
       }
-      ignore(r.spaces.pop())
+      r.forget(r.declared.pop().unwrap_or([]))
     } else {
       r.element(t, depth)
     }
@@ -265,13 +272,13 @@ fn Reader::element(
   if r.count > 200000 {
     raise Limit(pos, "more than 200000 elements")
   }
-  if r.open.length() >= 256 {
-    raise Limit(pos, "elements nested deeper than 256")
+  if r.depth + r.open.length() >= MaxDepth {
+    raise Limit(pos, "elements nested deeper than \{MaxDepth}")
   }
   if !r.work.spend(64) {
     raise Limit(pos, WorkLimit)
   }
-  let mut spaces = r.spaces.last().unwrap_or(Map([]))
+  let declared : Array[String] = []
   let raw : Array[(String, String)] = []
   let mut prefixed = name.contains(":")
   t.space()
@@ -310,10 +317,9 @@ fn Reader::element(
     }
     t.i += 1
     if key == "xmlns" || key.has_prefix("xmlns:") {
-      if r.spaces.last() is Some(outer) && physical_equal(spaces, outer) {
-        spaces = spaces.copy()
-      }
-      spaces[key[5:].trim(chars=":").to_owned()] = value
+      let prefix = key[5:].trim(chars=":").to_owned()
+      r.spaces.get_or_init(prefix, () => []).push(value)
+      declared.push(prefix)
     } else {
       prefixed = prefixed || key.contains(":")
       raw.push((key, value))
@@ -330,7 +336,7 @@ fn Reader::element(
   let attrs : Map[String, String] = Map([], capacity=raw.length() * 2)
   for item in raw {
     let (key, value) = item
-    let key = if prefixed { local_attribute(key, spaces) } else { key }
+    let key = if prefixed { r.local_attribute(key) } else { key }
     if key == "" {
       continue
     }
@@ -349,13 +355,13 @@ fn Reader::element(
   } else {
     match name.split_once(":") {
       Some((prefix, name)) =>
-        if spaces.get(prefix.to_owned()) is Some(SvgSpace) {
+        if r.space(prefix.to_owned()) is Some(SvgSpace) {
           name.to_owned()
         } else {
           ""
         }
       None =>
-        if spaces.get("") is (None | Some("") | Some(SvgSpace)) {
+        if r.space("") is (None | Some("") | Some(SvgSpace)) {
           name
         } else {
           ""
@@ -372,20 +378,35 @@ fn Reader::element(
       r.root = Some(node)
     }
   }
-  if !empty {
+  if empty {
+    r.forget(declared)
+  } else {
     r.open.push(node)
-    r.spaces.push(spaces)
+    r.declared.push(declared)
+  }
+}
+
+///|
+fn Reader::space(r : Reader, prefix : String) -> String? {
+  r.spaces.get(prefix).bind(names => names.last())
+}
+
+///|
+/// The end of an element that declares these prefixes.
+fn Reader::forget(r : Reader, declared : Array[String]) -> Unit {
+  for prefix in declared {
+    ignore(r.spaces.get(prefix).bind(names => names.pop()))
   }
 }
 
 ///|
 /// The key of an attribute without its prefix, or "" for one of another namespace.
-fn local_attribute(key : String, spaces : Map[String, String]) -> String {
+fn Reader::local_attribute(r : Reader, key : String) -> String {
   guard key.split_once(":") is Some((prefix, name)) else { return key }
   if prefix == "xml" {
     return key
   }
-  match spaces.get(prefix.to_owned()) {
+  match r.space(prefix.to_owned()) {
     Some(LinkSpace) => "xlink:" + name.to_owned()
     Some(SvgSpace) => name.to_owned()
     None if prefix == "xlink" => key

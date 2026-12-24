@@ -2,6 +2,10 @@
 const Bins = 4096
 
 ///|
+/// The units of work for a color that no table has.
+const ExactUnits = 8
+
+///|
 priv struct RampTable {
   stops : Array[Stop]
   colors : FixedArray[Int32]
@@ -323,7 +327,11 @@ fn Gradient::draw(
 ) -> Unit {
   let b = c.bitmap
   let w = b.width_px
-  let exact = s.shade
+  let mut samples = 0
+  let exact = (x, y) => {
+    samples += 1
+    (s.shade)(x, y)
+  }
   let { lo, hi, coverage, .. } = c.raster
   let mut residual = s.residual
   for y in top..<bottom {
@@ -373,5 +381,6 @@ fn Gradient::draw(
     lo[y] = NoRow
     hi[y] = -1
   }
+  ignore(c.spend(samples * ExactUnits))
   s.residual = residual
 }

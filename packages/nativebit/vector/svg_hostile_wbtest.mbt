@@ -18,7 +18,7 @@ fn survives(
   let clock = @bench.monotonic_clock_start()
   let view = if size == "" { "viewBox='0 0 64 64'" } else { size }
   let source = "<svg \{view}>\{body}</svg>"
-  let doc = parse_within(source, { left: budget, }, 0, None) catch {
+  let doc = parse_within(source, Work::new(budget), 0, None) catch {
     Limit(_, _) => return false
     e => raise e
   }
@@ -180,8 +180,8 @@ test "references that follow each other stop at the limit of depth" {
         "<use href='#a3000'/>",
       ),
       ("elements", "<g>".repeat(3000) + "</g>".repeat(3000)),
-      ("svg", "<svg>".repeat(250) + "</svg>".repeat(250)),
-      ("opacity", "<g opacity='.9'>".repeat(250) + r + "</g>".repeat(250)),
+      ("svg", "<svg>".repeat(120) + "</svg>".repeat(120)),
+      ("opacity", "<g opacity='.9'>".repeat(120) + r + "</g>".repeat(120)),
       (
         "css nesting",
         "<style>" +
@@ -441,10 +441,17 @@ test "a picture of a picture has one budget and a limit of depth" {
 }
 
 ///|
+/// Any text is one glyph.
+fn triangle(q : FontQuery) -> FixedArray[Double] {
+  let size = q.spans[0].size
+  [size, size, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 3, 0, 0, 0, 1, 9, 0, 4]
+}
+
+///|
 test "what texts inherit is not read again for free" {
   let long = "ab, ".repeat(20000)
-  let around = "<g>".repeat(250)
-  let ends = "</g>".repeat(250)
+  let around = "<g>".repeat(120)
+  let ends = "</g>".repeat(120)
   for
     item in [
       (
@@ -461,37 +468,7 @@ test "what texts inherit is not read again for free" {
     let (name, before, text, n, after) = item
     let clock = @bench.monotonic_clock_start()
     let svg = "<svg viewBox='0 0 64 64'>\{before}\{text.repeat(n)}\{after}</svg>"
-    (parse_within(
-      svg,
-      { left: SmallBudget, },
-      0,
-      Some(q => {
-        [
-          q.spans[0].size,
-          q.spans[0].size,
-          0,
-          0,
-          0,
-          0,
-          1,
-          0,
-          0,
-          1,
-          0,
-          0,
-          0,
-          0,
-          3,
-          0,
-          0,
-          0,
-          1,
-          9,
-          0,
-          4,
-        ]
-      }),
-    )
+    (parse_within(svg, Work::new(SmallBudget), 0, Some(Fonts::new(triangle)))
     |> ignore) catch {
       e => assert_true(e is Limit(_, _), msg=name)
     }

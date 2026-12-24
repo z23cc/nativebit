@@ -4,6 +4,13 @@ const WorkLimit = "more work than one file may cost"
 ///|
 priv struct Work {
   mut left : Int64
+  /// About the memory that the document takes.
+  mut bytes : Int64
+}
+
+///|
+fn Work::new(left : Int64) -> Work {
+  { left, bytes: 0, }
 }
 
 ///|
@@ -11,6 +18,18 @@ fn Work::spend(w : Work, n : Int32) -> Bool {
   w.left -= n.to_int64()
   w.left >= 0
 }
+
+///|
+/// Count memory that a document keeps. One that keeps too much has no work left.
+fn Work::keep(w : Work, bytes : Int32) -> Unit {
+  w.bytes += bytes.to_int64()
+  if w.bytes > MaxBytes {
+    w.left = -1
+  }
+}
+
+///|
+const MaxBytes : Int64 = 134217728
 
 ///|
 fn Canvas::spend(c : Canvas, n : Int32) -> Bool {

@@ -185,9 +185,13 @@ static void nb_put_run(NbNumbers *n, CTRunRef run) {
   }
 }
 
-static CTFontRef nb_first_font(CFStringRef families, double size, int32_t weight, bool italic) {
+// The first font of the list that is installed, or NULL.
+static CTFontRef nb_first_font(const uint16_t *families, int32_t len, double size, int32_t weight,
+                               bool italic) {
   CTFontRef font = NULL;
-  CFArrayRef names = CFStringCreateArrayBySeparatingStrings(NULL, families, CFSTR("\n"));
+  CFStringRef list = CFStringCreateWithCharacters(NULL, families, len);
+  CFArrayRef names = CFStringCreateArrayBySeparatingStrings(NULL, list, CFSTR("\n"));
+  CFRelease(list);
   if (names) {
     for (CFIndex i = 0; !font && i < CFArrayGetCount(names); i++) {
       CFStringRef name = CFArrayGetValueAtIndex(names, i);
@@ -197,7 +201,7 @@ static CTFontRef nb_first_font(CFStringRef families, double size, int32_t weight
     }
     CFRelease(names);
   }
-  return font ? font : nb_family_font(CFSTR("Times"), size, weight, italic);
+  return font;
 }
 
 static void nb_style_span(CFMutableAttributedStringRef line, CFRange range, CTFontRef font,
@@ -211,6 +215,13 @@ static void nb_style_span(CFMutableAttributedStringRef line, CFRange range, CTFo
 int32_t nb_host_text_outline(
     const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
     const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity) {
+  if (len == 0 && families && families_len > 0) {
+    CTFontRef font = nb_first_font(families, families_len, 16.0, 400, false);
+    if (font) {
+      CFRelease(font);
+    }
+    return font != NULL;
+  }
   if (!text || len <= 0 || !nb_outline_spans_fit(spans, spans_len, len, families_len)) {
     return 0;
   }
@@ -232,11 +243,13 @@ int32_t nb_host_text_outline(
     int32_t end = (int32_t)spans[i], names_end = (int32_t)spans[i + 1];
     double size = spans[i + 2];
     int32_t flags = (int32_t)spans[i + 4];
-    CFStringRef names =
-        CFStringCreateWithCharacters(NULL, families + names_start, names_end - names_start);
+    int32_t weight = (int32_t)spans[i + 3];
+    bool italic = (flags & NB_OUTLINE_ITALIC) != 0;
     CTFontRef font =
-        nb_first_font(names, size, (int32_t)spans[i + 3], (flags & NB_OUTLINE_ITALIC) != 0);
-    CFRelease(names);
+        nb_first_font(families + names_start, names_end - names_start, size, weight, italic);
+    if (!font) {
+      font = nb_family_font(CFSTR("Times"), size, weight, italic);
+    }
     found = font != NULL;
     if (found) {
       nb_put_metrics(&n, font, size);

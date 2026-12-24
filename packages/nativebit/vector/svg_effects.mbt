@@ -77,7 +77,7 @@ fn SvgJob::clip(
   let inner = {
     ..v,
     matrix: m,
-    style: Style::new(j.color).with_props(target.outer),
+    style: target.outer.style(j.color),
     at: v.at.within(target),
   }
   let shapes = (j : SvgJob, base : Mask?) => {
@@ -269,7 +269,8 @@ fn SvgJob::composite(
   }
   v.canvas.mark(ox + x0, oy + y0, ox + x1, oy + y1)
   let bytes = src.bitmap.bytes
-  j.rows(y0, y1, x1 - x0, (top, bottom) => {
+  let price = if mode is Normal { 1 } else { 3 }
+  j.rows(y0, y1, (x1 - x0) * price, (top, bottom) => {
     for y in top..<bottom {
       for x in x0..<x1 {
         let from = y * src.bitmap.stride + x * 4
@@ -352,7 +353,7 @@ fn SvgJob::masked(
   let bitmap = v.canvas.bitmap
   let inner = {
     ..j.layer_at(v, 0, 0, bitmap.width_px, bitmap.height_px),
-    style: Style::new(j.color).with_props(target.outer),
+    style: target.outer.style(j.color),
     context: None,
     at,
   }

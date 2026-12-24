@@ -34,6 +34,9 @@ extern "C" {
 //   UTF-16 offset of its cluster, x and y of its origin, 1 for a glyph with colors in place of an
 //   outline, the count of path commands, and each command with its points from the origin:
 //   0 move x y, 1 line x y, 2 quadratic x1 y1 x y, 3 cubic x1 y1 x2 y2 x y, 4 close.
+//
+// Without text it takes one span that ends at 0, and answers 1 when a font of its families is
+// installed and 0 when none is.
 int32_t nb_host_text_outline(
     const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
     const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity);

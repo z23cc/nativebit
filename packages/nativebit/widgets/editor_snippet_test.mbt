@@ -141,3 +141,82 @@ test "IME commits at both mirrors and walking stops ends on leaving the placehol
   ignore(d.push_key(@signal.KeyInput::key(@engine.vk_tab)))
   assert_eq(ed.text(), "\tabc你好 你好 b")
 }
+
+///|
+test "linked snippet stops preserve the unselected syntax and plain colors in light and dark" {
+  for palette in [@widgets.Palette::light(), @widgets.Palette::dark()] {
+    let f = layered_fx(w=600, h=400)
+    f.ui.set_palette(palette)
+    let sample = "[cache]\npath = /var/cache"
+    let ed = @widgets.CodeEditor::new(f.driver, f.scope, sample)
+    let heading = @nb.Color::rgb(170, 95, 215)
+    ed.set_syntax(
+      (line, _) => {
+        let color = if line.has_prefix("[") {
+          heading
+        } else {
+          @nb.Color::rgb(60, 130, 225)
+        }
+        (
+          [
+            @engine.TextRun::colored(
+              0,
+              line.find("=").unwrap_or(line.length()),
+              color,
+            ),
+          ],
+          0,
+        )
+      },
+      comment=";",
+      pairs="[]",
+    )
+    let assist = @widgets.EditorAssist::new(f.scope, ed)
+    let field = f.ui.code_editor(
+      f.scope,
+      f.root,
+      105UL,
+      ed,
+      width=600,
+      height=400,
+      assist~,
+    )
+    f.frame()
+    ignore(f.driver.focus_id(field.id()))
+    f.frame()
+    let colors = (start : Int32) => {
+      let scene = f.scene()
+      let base = scene.text_of(field.id()).unwrap().1.color
+      let runs = scene.text_runs(field.id())
+      Array::makei(sample.length(), i => {
+        let at = i + start
+        match runs.search_by(r => r.start <= at && at < r.end) {
+          Some(j) => runs[j].color().unwrap_or(base)
+          None => base
+        }
+      })
+    }
+    let before = colors(0)
+    let n = sample.length()
+    assert_true(before[1] == heading && before[n - 1] == palette.text_primary)
+    assert_true(
+      assist.insert_completion(
+        "\n[${1:cache}]\npath = /var/$1",
+        range=(n, n),
+        snippet=true,
+      ),
+    )
+    f.frame()
+    assert_eq(ed.text(), sample + "\n" + sample)
+    assert_eq(ed.selections(), [(n + 2, n + 7), (2 * n - 4, 2 * n + 1)])
+    let selected = colors(n + 1)
+    assert_true(
+      selected[n - 1] == before[n - 1],
+      msg="linked value lost its plain text color",
+    )
+    assert_true(selected == before)
+    assert_true(ed.clear_secondary_selections())
+    f.frame()
+    assert_true(colors(n + 1) == before)
+  }
+}

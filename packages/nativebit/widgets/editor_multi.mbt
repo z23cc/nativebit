@@ -396,32 +396,6 @@ fn CodeEditor::restore_ranges(
 }
 
 ///|
-/// Colours the scalar beside a secondary caret, or the preceding scalar at the
-/// end of the document.
-fn CodeEditor::secondary_spans(self : CodeEditor) -> Array[@engine.TextRun] {
-  guard !self.multi.get().is_empty() else { return [] }
-  let ranges = self.selections()
-  let text = self.doc.text()
-  let spans : Array[@engine.TextRun] = []
-  let color = @nb.Color::rgb(203, 166, 247)
-  for i in 1..<ranges.length() {
-    let (a, b) = ranges[i]
-    let (start, end) = if a != b {
-      (a, b)
-    } else if a == text.length() {
-      (@engine.prev_code_point(text, a), b)
-    } else {
-      (a, @engine.next_code_point(text, b))
-    }
-    if start < end &&
-      (spans.is_empty() || spans[spans.length() - 1].end <= start) {
-      spans.push(@engine.TextRun::colored(start, end, color))
-    }
-  }
-  spans
-}
-
-///|
 fn CodeEditor::copy_ranges(self : CodeEditor) -> String? {
   let ranges = self.selections()
   guard ranges.length() > 1 else { return None }

@@ -121,13 +121,17 @@ test "IME preedit stays at the primary and only the commit is mirrored" {
 }
 
 ///|
-test "display spans mark secondary ranges in UTF-16 until cleared" {
+test "neither secondary ranges nor primary selection recolor matches or adjacent scalars" {
   let (_, ed) = editor_fx("😀 aa bb cc")
-  assert_true(ed.set_selections([(6, 8), (9, 11), (3, 5)]))
+  assert_true(ed.set_query("bb"))
   let spans = ed.display_spans()
-  assert_eq(spans.map(s => (s.start, s.end)), [(3, 5), (9, 11)])
+  assert_eq(spans.map(s => (s.start, s.end)), [(6, 8)])
+  assert_true(ed.set_selections([(6, 8), (9, 11), (3, 5)]))
+  assert_true(ed.display_spans() == spans)
+  assert_true(ed.set_selections([(6, 6), (3, 3), (11, 11)]))
+  assert_true(ed.display_spans() == spans)
   assert_true(ed.clear_secondary_selections())
-  assert_true(ed.display_spans().is_empty())
+  assert_true(ed.display_spans() == spans)
 }
 
 ///|

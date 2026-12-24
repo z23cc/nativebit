@@ -590,7 +590,7 @@ pub fn CodeEditor::reveal_range(
 
 ///|
 /// The document's colour spans as shown now: the syntax, with every match of the query on top
-/// and secondary selections above the matches. None while the document composes. Reactive.
+/// of it. Selection backgrounds and carets are separate decorations. None while composing.
 pub fn CodeEditor::display_spans(self : CodeEditor) -> Array[@engine.TextRun] {
   self.doc.display() |> ignore
   if self.doc.is_composing() {
@@ -599,18 +599,11 @@ pub fn CodeEditor::display_spans(self : CodeEditor) -> Array[@engine.TextRun] {
   let syntax = self.highlight().spans
   let matches = self.results().get().0
   let highlights : Array[@engine.TextRun] = []
-  let (start, finish) = self.doc.selection()
+  let color = @nb.Color::rgb(128, 217, 232)
   for hit in matches {
-    let at = hit.start
-    let end = hit.end
-    let color = if at == start && end == finish {
-      @nb.Color::rgb(255, 220, 123)
-    } else {
-      @nb.Color::rgb(128, 217, 232)
-    }
-    highlights.push(@engine.TextRun::colored(at, end, color))
+    highlights.push(@engine.TextRun::colored(hit.start, hit.end, color))
   }
-  overlay_spans(overlay_spans(syntax, highlights), self.secondary_spans())
+  overlay_spans(syntax, highlights)
 }
 
 ///|

@@ -187,6 +187,8 @@ struct SceneDriver {
   hidden : Map[UInt64, Bool]
   /// AX annotations by engine-packed id, and their revision (`ax.mbt`).
   ax_notes : Map[UInt64, AxNote]
+  /// Test names by engine-packed id (`test_name.mbt`); created on first use.
+  mut test_names : Map[UInt64, String]?
   mut ax_revision : Int32
   /// What the last AX packet encoded offered, and what the one the window took did: an AX request
   /// is held against the second (`ax_actions.mbt`).
@@ -336,6 +338,7 @@ pub fn SceneDriver::new(
     accepted_caret: None,
     hidden: Map([]),
     ax_notes: Map([]),
+    test_names: None,
     ax_revision: 0,
     ax_staged: AxOffers::none(),
     ax_acked: AxOffers::none(),

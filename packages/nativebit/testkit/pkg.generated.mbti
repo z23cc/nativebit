@@ -1,0 +1,149 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/testkit"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/services/links",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn fake_http(Array[(String, String, Int32, String)]) -> FakeHttp
+
+pub fn fake_links() -> FakeLinks
+
+pub fn open((@widgets.Ui, @signal.Scope, @signal.NodeHandle) -> Unit, width? : Float, height? : Float, scale? : Float, dark? : Bool, reduced_motion? : Bool) -> App raise
+
+// Errors
+
+// Types and methods
+pub struct App {
+  driver : @signal.SceneDriver
+  ui : @widgets.Ui
+  root : @signal.NodeHandle
+  scope : @signal.Scope
+  ext : @signal.WorkbenchExt
+  dialogs : DialogFake
+  mut now_ms : UInt64
+  mut width : Float
+  mut height : Float
+  scale : Float
+  mut clip : String
+  mut closed : Bool
+  owned : Bool
+}
+pub fn App::answer_dialog(Self, Array[String]) -> Unit raise
+pub fn App::bounds(Self, Selector) -> @nativebit.Rect raise
+pub fn App::checked(Self, Selector) -> Bool raise
+pub fn App::clear(Self, Selector) -> Unit raise
+pub fn App::clipboard(Self) -> String
+pub fn App::close(Self) -> Unit
+pub fn App::count(Self, Selector) -> Int32 raise
+pub fn App::dialog_requests(Self) -> Array[String]
+pub fn App::drag(Self, Selector, Selector) -> Unit raise
+pub fn App::driver(Self) -> @signal.SceneDriver
+pub fn App::drop_files(Self, Array[String]) -> Unit raise
+pub fn App::enabled(Self, Selector) -> Bool raise
+pub fn App::expanded(Self, Selector) -> Bool raise
+pub fn App::focus(Self, Selector) -> Unit raise
+pub fn App::focused(Self, Selector) -> Bool raise
+pub fn App::from_driver(@signal.SceneDriver, width? : Float, height? : Float) -> Self raise
+pub fn App::hover(Self, Selector) -> Unit raise
+pub fn App::key(Self, String, shift? : Bool, meta? : Bool, ctrl? : Bool, alt? : Bool) -> Unit raise
+pub fn App::press(Self, Selector) -> Unit raise
+pub fn App::press_right(Self, Selector) -> Unit raise
+pub fn App::resize(Self, Float, Float) -> Unit raise
+pub fn App::run_for(Self, Int32) -> Unit raise
+pub fn App::selected(Self, Selector) -> Bool raise
+pub fn App::set_dark(Self, Bool) -> Unit raise
+pub fn App::skip(Self, Int32) -> Unit raise
+pub fn App::status_messages(Self) -> Array[String] raise
+pub fn App::tab(Self, shift? : Bool) -> Unit raise
+pub fn App::text_of(Self, Selector) -> String raise
+pub fn App::texts(Self) -> Array[String] raise
+pub fn App::type_into(Self, Selector, String) -> Unit raise
+pub fn App::type_text(Self, String) -> Unit raise
+pub fn App::value_of(Self, Selector) -> String raise
+pub fn App::wait_for(Self, Selector, limit_ms? : Int32) -> Unit raise
+pub fn App::wait_gone(Self, Selector, limit_ms? : Int32) -> Unit raise
+pub fn App::wheel(Self, Selector, dy? : Float) -> Unit raise
+pub fn App::work(Self) -> Work
+
+type DialogFake
+
+pub struct FakeHttp {
+  port : @http.Port
+  seen : Array[String]
+  unmatched : Array[String]
+}
+pub fn FakeHttp::assert_matched(Self) -> Unit raise
+pub fn FakeHttp::port(Self) -> @http.Port
+pub fn FakeHttp::requests(Self) -> Array[String]
+
+pub struct FakeLinks {
+  links : @links.Links
+  seen : Array[String]
+}
+pub fn FakeLinks::links(Self) -> @links.Links
+pub fn FakeLinks::opened(Self) -> Array[String]
+
+#derive(@debug.Debug)
+pub(all) enum Role {
+  Button
+  TextField
+  TextArea
+  CheckBox
+  Switch
+  RadioButton
+  Link
+  List
+  Row
+  Cell
+  TreeItem
+  StaticText
+  Dialog
+  ModalDialog
+  Tab
+  TabList
+  TabPanel
+  Menu
+  MenuItem
+  Slider
+  ComboBox
+  ListBox
+  ListOption
+  Heading
+  Image
+  Status
+  Toolbar
+  ToggleButton
+  Disclosure
+  ProgressBar
+  SpinButton
+  Separator
+}
+
+#derive(@debug.Debug)
+pub(all) enum Selector {
+  Name(String)
+  Text(String)
+  Role(Role, String)
+  Within(Selector, Selector)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Work {
+  frames : Int32
+  layout_computed : UInt64
+  layout_reused : UInt64
+  nodes : Int32
+  packets : Int32
+}
+pub fn Work::diff(Self, Self) -> Self
+
+// Type aliases
+
+// Traits

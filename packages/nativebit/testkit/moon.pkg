@@ -1,0 +1,16 @@
+// Public test kit for app authors: open an app in memory, drive it through
+// the accessibility tree and read back what a user would get.
+import {
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/widgets",
+  "z23cc/nativebit/services/links",
+}
+
+import {
+  "z23cc/nativebit/signal_work",
+} for "test"

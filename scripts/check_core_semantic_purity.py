@@ -67,6 +67,7 @@ PURE_PACKAGES = (
     f"{SDK}/dock/signal",
     f"{SDK}/widgets",
     f"{SDK}/words",
+    f"{SDK}/testkit",
     f"{SDK}/graphics",
     f"{SDK}/charts",
     f"{SDK}/timeline",

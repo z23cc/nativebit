@@ -7,4 +7,5 @@ import {
 
 import {
   "z23cc/nativebit/host",
+  "z23cc/nativebit/testkit" @testkit,
 } for "wbtest"

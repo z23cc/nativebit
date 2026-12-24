@@ -154,6 +154,35 @@ test "plural families and explicit fallback" {
         output.write_text("stale", encoding="utf-8")
         self.invoke("texts", "--check", moon=True, error="stale")
         self.assertEqual(output.read_text(encoding="utf-8"), "stale")
+    def test_generated_counter_kit_test_runs(self):
+        kit_test = self.project / "app/counter_kit_wbtest.mbt"
+        self.assertTrue(kit_test.is_file(), "generated counter has no kit test")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "moon.work").write_text("members = []\n", encoding="utf-8")
+            linked = subprocess.run(
+                ["moon", "work", "use", str(self.project), str(self.sdk)],
+                cwd=work,
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+            )
+            self.assertEqual(linked.returncode, 0, linked.stdout + linked.stderr)
+            result = subprocess.run(
+                ["moon", "test", "--frozen", "--target", "all", str(self.project / "app")],
+                cwd=work,
+                check=False,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+            )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("failed: 0", output)
+
     def test_doctor_and_explicit_pin_of_selected_sdk(self):
         update_sdk_file(self.sdk, CLI.as_posix(), b'raise SystemExit("SDK CLI was executed")\n')
         manifest = update_sdk_file(self.sdk, "notes 示例.txt", b"SDK snapshot\n")

@@ -7,3 +7,8 @@ import {
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/widgets",
 }
+
+import {
+  "z23cc/nativebit/testkit",
+  "z23cc/nativebit_examples/image_demo",
+} for "test"

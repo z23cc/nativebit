@@ -1,0 +1,15 @@
+///|
+test "counter adds one from the test kit" {
+  let counter = Counter::load(platform="testkit")
+  let host = counter.host()
+  assert_eq(host.mount(), 0)
+  let app = @testkit.App::from_driver(host.driver())
+  app.press(@testkit.Role(@testkit.Button, "Add one. Clicks: 0"))
+  assert_eq(
+    app.text_of(@testkit.Role(@testkit.Button, "")),
+    "Add one. Clicks: 1",
+  )
+  assert_eq(counter.count(), 1)
+  app.close()
+  assert_eq(host.close(), 0)
+}

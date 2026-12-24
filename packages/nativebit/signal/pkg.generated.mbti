@@ -746,6 +746,7 @@ pub fn SceneDriver::set_list_cursor(Self, VirtualListHandle, Int32) -> Unit
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SceneDriver::set_surface_host(Self, SurfaceHost?) -> Unit
+pub fn SceneDriver::set_test_name(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_titlebar_insets(Self, TitlebarInsets) -> Unit
 pub fn SceneDriver::set_viewport(Self, Float, Float) -> Unit
 pub fn SceneDriver::set_window_action(Self, ((WindowControl) -> Bool)?) -> Unit
@@ -764,6 +765,7 @@ pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
 pub fn SceneDriver::take_clipboard_writes(Self) -> Array[Clip]
 pub fn SceneDriver::take_context_menu_request(Self) -> ContextMenuRequest?
 pub fn SceneDriver::takes_html(Self) -> Bool
+pub fn SceneDriver::test_name(Self, UInt64) -> String?
 pub fn SceneDriver::text_position_at(Self, NodeHandle, Float, Float) -> Int32?
 pub fn SceneDriver::text_range_rects(Self, NodeHandle, Int32, Int32) -> Array[@nativebit.Rect]
 pub fn SceneDriver::text_region(Self, NodeHandle, color~ : () -> @nativebit.Color, items? : () -> TextItems, focus? : NodeHandle, on_copy? : (ClipboardResult) -> Unit) -> TextRegion

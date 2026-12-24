@@ -63,6 +63,7 @@
 | 组织多个标签页、快捷键与命令面板 | [快捷键、命令面板与多标签应用](actions.md) |
 | 定位一次输入、布局偏移或裁剪问题 | [工作台 Inspector](ui-testing.md#工作台-inspector) 支持回看已接受帧和选取组件 |
 | 复现一次交互，查看语义树与截图差异 | [UI 检查和回放](ui-testing.md) 覆盖 Web 脚本、视觉基线和 macOS 离屏首帧 |
+| 用 moon test 测自己的应用 | [应用测试](testing.md) 在内存里按无障碍树按键、输入和读回界面 |
 | 编辑 JSON、标记错误位置或搜索长响应 | [代码排版与 JSON](phase7.md#73-代码排版与-json) 介绍文本着色与查找 |
 | 统一配色、布局间距和键盘选择行为 | [主题与控件](phase7.md#72-主题与控件) 介绍配色和控件样式 |
 | 测试十万行虚拟列表、流式追加和复制回执 | [Logviewer](examples.md#standalone-log-viewer) 使用生成的日志，适合可重复的测量 |

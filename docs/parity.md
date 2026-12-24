@@ -37,7 +37,7 @@
 | 组件 | 状态 | 说明 |
 |---|---|---|
 | Checkbox、Switch、Radio、Segmented | 有 | `checkbox`、`toggle_switch`、`radio_group`、`segmented_control`。复选框 `mixed~` 优先于勾选，切换由应用决定。signal 和 host 的 AxRole 新增 MixedCheckBox，穷举匹配需补分支 |
-| Input、Textarea | 部分 | `text_input`，高度固定，不能随文字长高后滚动。占位、光标和选区颜色跟随主题 |
+| 输入框（Input、Textarea） | 有 | `text_input` 默认支持撤销和重做。对返回的节点调用 `placeholder` 设置占位文字和颜色，`field_colors` 设置光标和选区颜色，`grow_lines` 限制多行输入框的最小和最大行数。到达上限后滚动显示光标，拖选越过边缘会继续滚动 |
 | Select、Combobox | 有 | `select` 展开后按英文或数字首字符循环定位，跳过禁用项，确认才提交。关闭时保留快捷键。与 `combo_box`、`multi_select` 共用 `SelectParts`，支持分组、固定上下栏、前置节点和清空按钮（触发器上按主修饰键 + Backspace）。上下栏可用 Tab 到达，Esc 关闭 |
 | Slider | 有 | `slider` 和 `range_slider` 支持 `vertical=true`（从下往上，`width_pt` 为轨道长度）、`logarithmic=true`（需 0 < min < max，非法范围禁用）。对数模式 step 是轨道比例，如 1–100 设 0.5 得 1、10、100。回调、读屏文本和最小间距均为实际值 |
 | Date picker | 有 | `date_picker`、`date_range_picker`、`date_time_picker` 均可清空。单日和区间支持应用提供的预设，日期时间按本地钟面值比较，不带时区 |
@@ -53,6 +53,10 @@
 | Emoji picker | 有 | `Ui::emoji_picker`，分组、按名称和关键词检索、肤色、最近使用（由调用方保存）。数据在单独的 `emoji` 包，由 `scripts/generate_emoji.py` 生成，不引用就不会链接；默认只列到 Emoji 16，更新的要用 `newest` 打开 |
 | Wheel picker | 有 | `Ui::wheel_picker`，一列或多列，停下时对齐到行，可首尾相接，可禁用某些行 |
 | Number pad | 有 | `Ui::number_pad`，数字、小数点、退格（按住清空），可加自定义键，也接收实体键盘输入；`secret` 让输入记录不写下按了哪个键 |
+
+直接使用 `TextBuffer` 时调用 `keep_history()` 开启历史。连续输入合为一步，停顿超过 750 毫秒、移动光标、粘贴或删除会分步，输入法一次提交算一步。最多保留 100 步、256 KiB，应用调用 `set_text` 会清空历史。用 Cmd/Ctrl+Z 撤销，Shift+Cmd/Ctrl+Z 或 Ctrl+Y 重做。`select_all_on_focus()` 只在 Tab 或 `focus_id` 切入时全选，点击仍定位光标。密码框允许 Cmd/Ctrl+A 全选替换，禁止复制和剪切，不留历史。
+
+占位文字在输入或组字时隐藏，不能替代标签，也不计入值。读屏分别使用 Web 的 `aria-placeholder`、macOS 的 `AXPlaceholderValue` 和 Windows 的 `HelpText`（工具提示优先）。NBAX v7 的输入框可附带占位文字的字符串池范围，直接构造 `DecodedNbaxNode` 时需补 `placeholder`，无占位文字填空串。
 
 ## 导航与弹层
 

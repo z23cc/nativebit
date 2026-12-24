@@ -20,6 +20,30 @@ fn inputs_page(
   demo.section(
     sc,
     page,
+    "Message",
+    "Write up to four lines before scrolling. Tab back to select all.",
+    body => {
+      let draft = @signal.TextBuffer::new(sc, multiline=true)
+      draft.select_all_on_focus()
+      let field = ui.text_input(
+        sc,
+        body,
+        105930UL,
+        draft,
+        label="Message",
+        show_label=false,
+        layout=l => l.with_w(Pct(100.0)),
+      )
+      ui.placeholder(sc, field, () => "Write a message…")
+      ui.grow_lines(sc, field, min=2, max=4)
+      ui.field_colors(sc, field, caret=() => ui.palette.get().accent, selection=() => {
+        ui.palette.get().selection()
+      })
+    },
+  )
+  demo.section(
+    sc,
+    page,
     "Checkbox",
     "Partial selection. Press to select all.",
     body => {

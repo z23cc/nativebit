@@ -96,6 +96,12 @@ match @startup.start(schemes=["web+notes"], single_instance="org.example.notes")
 
 Web 入口导入 `z23cc/nativebit/platform/web_services/launch` 并调用 `events(schemes=["web+notes"])`。在 app.mjs 从 `./js/launch.mjs` 导入 connectLaunch，传 `setup: connectLaunch`。支持相应能力的浏览器安装应用后读取 app.webmanifest，仅为 web+ 后接小写字母的协议生成处理程序。普通页面仅解析 `./index.html?nb-url=%s` 模板。Files 中的键通过 startApp 返回对象的 takeLaunchFile(key) 一次性取出 FileSystemFileHandle，最多保留 4096 个未取句柄，关闭时释放。需在安全上下文中按浏览器要求提供安装图标并获得用户同意。
 
+## 安全区与键盘边距
+
+共享层导入 `z23cc/nativebit/services/insets`：`Source::watch` 给每个窗口一组信号，值是手机盖住页面的部分，单位为点：上、右、下、左的安全区和盖住画布的软件键盘高度。值只在变化时发布，应用按键盘高度给页面留出底部空间即可。测试可以直接向 `Source` 发布快照，目录 313 演示了模拟键盘。
+
+Web 入口在 app.mjs 的 setup 里加入 `./js/insets.mjs` 的 `connectInsets`，MoonBit 侧用 `z23cc/nativebit/platform/web_services/insets` 的 `source()` 取共享源。安全区通过隐藏元素的计算样式读 `env(safe-area-inset-*)`，只有与画布重叠的部分算数；键盘高度由 `visualViewport` 与布局视口的差得到，缩放比例偏离 1 时按捏合缩放处理而不报键盘。没有 `visualViewport` 时键盘为 0。页面要报出非零安全区，viewport 元标签必须带 `viewport-fit=cover`，例如 `width=device-width, initial-scale=1, viewport-fit=cover`；不写时浏览器不把刘海区域交给页面，读到的恒为 0。事件只唤醒宿主，每帧最多读一次，不轮询。桌面宿主不提供这组值，纯包给出的恒为 0，快照里的桌面应用直接用 `Snapshot::zero()` 建源。
+
 ## 系统通知和应用图标
 
 共享层分别导入 `z23cc/nativebit/services/notify` 和 `services/indicators`。目录 313 用 `@notify.fake` 和 `@indicators.fake` 演示，不接触系统。

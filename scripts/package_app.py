@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import bundle
+import html as html_lib
 import io
 import json
 import plistlib
@@ -79,12 +80,54 @@ def strip_and_sign(binary: Path, bundle: Path | None = None) -> None:
     target = bundle or binary
     subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", target], check=True)
     subprocess.run(["codesign", "--verify", "--strict", target], check=True)
+def stage_page(output: Path, project: Path, name: str, page: dict) -> None:
+    if not page:
+        return
+    path = output / "index.html"
+    text = path.read_text(encoding="utf-8")
+
+    def esc(value: str) -> str:
+        return html_lib.escape(value, quote=True)
+
+    if page.get("language"):
+        language = esc(page["language"])
+        if re.search(r"(?i)<html[^>]*\blang=\"[^\"]*\"", text):
+            text = re.sub(r"(?i)(<html[^>]*\blang=\")[^\"]*\"", rf"\g<1>{language}" + '"', text, count=1)
+        else:
+            text = re.sub(r"(?i)<html", f'<html lang="{language}"', text, count=1)
+    found = re.search(r"(?is)<title[^>]*>(.*?)</title>", text)
+    title = html_lib.unescape(found.group(1).strip()) if found else name
+    tags = []
+    if page.get("description"):
+        tags.append(f'<meta name="description" content="{esc(page["description"])}">')
+        tags.append(f'<meta property="og:description" content="{esc(page["description"])}">')
+    tags.append(f'<meta property="og:title" content="{esc(title)}">')
+    if page.get("image"):
+        image = page["image"]
+        if image.startswith("https://"):
+            source = image
+        else:
+            shutil.copyfile(project / "web" / image, output / image)
+            source = page["url"].rstrip("/") + "/" + image
+        tags.append(f'<meta property="og:image" content="{esc(source)}">')
+    if page.get("url"):
+        tags.append(f'<meta property="og:url" content="{esc(page["url"])}">')
+    card = "summary_large_image" if page.get("image") else "summary"
+    tags.append(f'<meta name="twitter:card" content="{card}">')
+    block = "".join(tags)
+    if re.search(r"(?i)</head>|<title\b|<body\b|<main\b", text):
+        text = re.sub(r"(?i)(?=</head>|<title\b|<body\b|<main\b)", lambda _m: block, text, count=1)
+    else:
+        text = block + text
+    path.write_text(text, encoding="utf-8")
+
 
 
 def stage_macos(output: Path, binary: Path, name: str, app: dict, *, accessory=False) -> None:
     symbols = output / "symbols"
     symbols.mkdir()
     shutil.copy2(binary, symbols / name)
+
     contents = output / f"{name}.app" / "Contents"
     executables = contents / "MacOS"
     executables.mkdir(parents=True)
@@ -170,6 +213,8 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
             if target == "macos":
                 app_bundle = output / f"{name}.app"
                 strip_and_sign(app_bundle / "Contents" / "MacOS" / name, app_bundle)
+            if target not in DESKTOP_HOSTS:
+                stage_page(output, project, name, nativebit.page_config(project))
         except BaseException:
             shutil.rmtree(output)
             raise

@@ -29,6 +29,7 @@ import {
   "z23cc/nativebit/services/settings",
   "z23cc/nativebit/services/store",
   "z23cc/nativebit/services/panels",
+  "z23cc/nativebit/services/insets",
   "z23cc/nativebit/vector",
   "z23cc/nativebit/terminal",
   "z23cc/nativebit/widgets",

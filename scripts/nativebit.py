@@ -372,6 +372,7 @@ def web_assets(project: Path, sdk: Path) -> list[Path]:
     # An adapter is a file in platform/web that the entry imports from ./js. The nb_ modules always ship.
     for name in sorted(set(re.findall(r"\./js/((?!nb_)[\w-]+\.mjs)", entry))):
         sources.append(sdk / "platform/web" / name)
+
     if "./js/notify.mjs" in entry:
         sources.extend(sdk / "platform/web" / name for name in ("notify-worker.mjs", "launch.mjs"))
     host_files = {sdk / name for name in WEB_HOST_FILES}
@@ -496,8 +497,33 @@ def launch_config(project: Path) -> dict:
     marker = project / "nativebit.json"
     data = sdk_snapshot.read_json(marker)
     if (not isinstance(data, dict) or type(data.get("format")) is not int or
-            data["format"] != 1 or data.keys() - {"format", "launch", "app", "updates", "assets"}):
+            data["format"] != 1 or data.keys() - {"format", "launch", "app", "updates", "assets", "page"}):
         raise ValueError(f"expected a format 1 nativebit.json: {marker}")
+    page = data.get("page", {})
+    if not isinstance(page, dict) or page.keys() - {"description", "image", "language", "url"}:
+        raise ValueError("expected page.description, page.image, page.language and page.url")
+    description, image = page.get("description"), page.get("image")
+    language, url = page.get("language"), page.get("url")
+    if description is not None and (
+            not isinstance(description, str) or not description.isprintable()
+            or not description.strip() or len(description) > 320):
+        raise ValueError("invalid page.description")
+    if image is not None and (
+            not isinstance(image, str) or len(image) > 2048 or not (
+                re.fullmatch(r"https://[^\s\"'<>\\]+", image)
+                or (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", image)
+                    and (project / "web" / image).is_file()))):
+        raise ValueError("invalid page.image: use an absolute HTTPS URL or a file in web/")
+    if image is not None and not image.startswith("https://") and not page.get("url"):
+        raise ValueError("page.image in web/ needs page.url")
+    if language is not None and (
+            not isinstance(language, str)
+            or not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*", language)):
+        raise ValueError("invalid page.language")
+    if url is not None and (
+            not isinstance(url, str) or len(url) > 2048
+            or not re.fullmatch(r"https?://[^\s\"'<>\\]+", url)):
+        raise ValueError("invalid page.url")
     config = data.get("launch", {})
     if not isinstance(config, dict) or config.keys() - {"schemes", "types"}:
         raise ValueError("expected launch.schemes and launch.types")
@@ -552,6 +578,14 @@ def launch_config(project: Path) -> dict:
 
 def write_info(directory: Path, info: dict) -> None:
     (directory / "nativebit.info").write_bytes("\0".join(info.values()).encode("utf-16-le"))
+
+
+def page_config(project: Path) -> dict:
+    import sdk_snapshot
+
+    launch_config(project)
+    data = sdk_snapshot.read_json(project / "nativebit.json")
+    return dict(data.get("page", {}))
 
 
 def preflight(

@@ -216,6 +216,33 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     })
   })
   system_color(d, sc, page)
+  let insets = @insets.Source::new(@insets.Snapshot::zero())
+  let page_insets = insets.watch(sc)
+  d.section(
+    sc,
+    page,
+    "Page insets",
+    "Simulated here; a phone reports the real safe area and keyboard.",
+    body => {
+      let row = d.line(sc, body)
+      d.ui.button(sc, row, 31320UL, () => "Keyboard opens", () => {
+        insets.publish({
+          ..@insets.Snapshot::zero(),
+          top: 47.0,
+          bottom: 34.0,
+          keyboard: 300.0,
+        })
+      })
+      |> ignore
+      d.ui.button(sc, row, 31321UL, () => "Keyboard closes", () => {
+        insets.publish(@insets.Snapshot::zero())
+      })
+      |> ignore
+      d.note(sc, body, () => {
+        "Top \{page_insets.top.get()} · bottom \{page_insets.bottom.get()} · keyboard \{page_insets.keyboard.get()}"
+      })
+    },
+  )
 }
 
 ///|

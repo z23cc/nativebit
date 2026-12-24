@@ -730,10 +730,13 @@ test "only application text remains in Latin script across the catalog" {
       #|Add recent
       #|Update app
       #|Voice memo
+      #|Page insets
       #|Screen color
       #|Device status
       #|Notifications
+      #|Keyboard opens
       #|Start at login
+      #|Keyboard closes
       #|System services
       #|Choose an action
       #|Window preferences
@@ -742,6 +745,7 @@ test "only application text remains in Latin script across the catalog" {
       #|TW · Sun · 12h · 100%
       #|Permission not requested
       #|Full motion · Normal contrast
+      #|Top 0 · bottom 0 · keyboard 0
       #|Silent simulation · 12 seconds
       #|Simulated sleep, network and startup.
       #|Simulation only. Files stay untouched.
@@ -749,6 +753,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Simulated permission and app indicators.
       #|Simulated tray. Show it, then pause sync.
       #|Switch profiles here without changing the system.
+      #|Simulated here; a phone reports the real safe area and keyboard.
       #|== fonts ==
       #|Lilex
       #|Default

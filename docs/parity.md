@@ -96,7 +96,7 @@
 | Swipe row | 有 | `Ui::swipe_row`，两侧操作，`full_swipe` 打开后滑到底直接执行，每个列表只开一行；行尾“…”菜单给键盘和 AX 同样的操作。用鼠标按住拖动，触控板横向轻扫还不支持 |
 | 换行排列、单项对齐 | 有 | 布局字段 `flex_wrap`（仅横向）和 `align_self` |
 | Grid layout | 有 | `Ui::grid` 等宽分列，`LayoutStyle::with_grid` 支持固定、比例和内容轨道，`with_span` 跨行跨列 |
-| Safe area | 宿主 | 只对移动端有意义 |
+| Safe area | 部分 | Web 通过 `services/insets` 实时读到安全区，桌面为 0 |
 
 ## 文本与内容
 
@@ -187,7 +187,7 @@ moon run --target native apps/catalog_mac
 | 测试替身 | 有 | [`@http.fake`](phase7.md#71-http) 记录请求，由测试给出头、正文和结束 |
 | 剪贴板图片与文件 | 有 | [`copy_data` 和 `on_paste_data`](rich-editor.md#复制与粘贴) 读写 PNG 和桌面文件路径，可附文字，上限 64 MiB。Web 文件只读，`ClipData` 穷举匹配需补 `WebFiles` |
 | 窗口与显示器 | 有 | 桌面可改标题、选屏、恢复位置、限制尺寸和宽高比、订阅显示器和窗口状态、置顶和透明处穿透。macOS 可在所有桌面显示。网页支持标题和全屏，见[窗口设置](README.md#窗口设置) |
-| 网页标题与安全区 | 未排期 | 网页不能设标题和预览文字，也读不到安全区和键盘边距 |
+| 网页标题与安全区 | 有 | 运行时标题用 SignalWindow；打包的链接预览文字由 `nativebit.json` 的 `page` 写入 index.html；安全区与键盘边距见 `services/insets`（桌面为 0） |
 | 系统文字大小 | 有 | [`prefs.text_scale`](system.md#窗口偏好) 给出相对默认大小的倍数，应用自己决定哪些字号跟随 |
 | 键盘布局 | 有 | [桌面与 Web](system.md#设备状态)的无修饰键位和布局变化，Web 取决于浏览器支持 |
 | 应用级快捷键表 | 有 | [CommandRegistry](actions.md#应用级快捷键表) 按作用域列出命令，支持搜索、录制、冲突查询、用户改绑与导入导出、两键序列及后续键提示。浏览器保留的组合键除外 |

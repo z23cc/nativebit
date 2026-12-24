@@ -6,7 +6,11 @@ fn terminal_mods(mods : UInt32) -> Int32 {
 }
 
 ///|
-fn terminal_key(m : @terminal.Modes, k : @signal.KeyInput) -> String? {
+fn terminal_key(
+  m : @terminal.Modes,
+  k : @signal.KeyInput,
+  meta : Bool,
+) -> String? {
   let vk = k.key_code
   let n = terminal_mods(k.mods)
   let esc = "\u001b"
@@ -80,7 +84,7 @@ fn terminal_key(m : @terminal.Modes, k : @signal.KeyInput) -> String? {
         return Some(prefix + @utf8.decode_lossy(bytes))
       }
     }
-  } else if (n & 2) != 0 && !k.chars.is_empty() && k.selector == 0U {
+  } else if meta && (n & 2) != 0 && !k.chars.is_empty() && k.selector == 0U {
     return Some(prefix + k.chars)
   }
   None
@@ -122,6 +126,7 @@ pub fn Ui::terminal_input(
   on_input~ : (Bytes) -> Unit,
   on_resize~ : (Int32, Int32) -> Unit,
   shortcut~ : (@signal.KeyInput) -> (() -> Unit)? = _ => None,
+  option_as_meta~ : () -> Bool = () => false,
   palette~ : AnsiPalette = AnsiPalette::new(),
   motion? : @signal.WorkbenchExt,
 ) -> LogView {
@@ -188,7 +193,8 @@ pub fn Ui::terminal_input(
         return None
       }
     }
-    terminal_key(t.modes(), k).map(s => () => send(s))
+    let meta = primary != @engine.mod_meta || option_as_meta()
+    terminal_key(t.modes(), k, meta).map(s => () => send(s))
   }
   let overlay = self.terminal_overlay(
     sc,
@@ -398,6 +404,7 @@ fn Ui::terminal_overlay(
     }
   })
   let mut down = false
+  let mut last = (0, 0, 0)
   let send = (x : Float, y : Float, button : Int32, mods : UInt32, up : Bool) => {
     let (rows, cols) = t.size()
     let col = ((x - 6) / advance()).floor().to_int().clamp(min=0, max=cols - 1) +
@@ -407,6 +414,10 @@ fn Ui::terminal_overlay(
       1
     if row >= 1 && row <= rows {
       let b = button + terminal_mods(mods) * 4
+      if (button == 32 || button == 35) && last == (col, row, b) {
+        return
+      }
+      last = (col, row, b)
       let end = if up { "m" } else { "M" }
       write(@utf8.encode("\u001b[<\{b};\{col};\{row}\{end}"))
     }
@@ -453,7 +464,21 @@ fn Ui::terminal_overlay(
     }
   })
   d.on_wheel(pane.list.node(), e => {
-    guard reports(e.mods) && e.dy != 0 else { return false }
+    guard e.dy != 0 else { return false }
+    if t.alternate() &&
+      t.modes().alternate_scroll &&
+      t.modes().mouse == 0 &&
+      (e.mods & @engine.mod_shift) == 0U {
+      let prefix = if t.modes().application_cursor {
+        b"\x1bO"
+      } else {
+        b"\x1b["
+      }
+      let arrow = if e.dy > 0 { b"B" } else { b"A" }
+      write((prefix + arrow).repeat(3))
+      return true
+    }
+    guard reports(e.mods) else { return false }
     send(e.x, e.y, if e.dy > 0 { 65 } else { 64 }, e.mods, false)
     true
   })

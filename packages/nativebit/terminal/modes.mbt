@@ -8,6 +8,7 @@ pub(all) enum CursorShape {
 
 ///|
 pub struct Modes {
+  alternate_scroll : Bool
   application_cursor : Bool
   bracketed_paste : Bool
   focus : Bool
@@ -19,6 +20,7 @@ pub struct Modes {
 
 ///|
 let initial_modes : Modes = {
+  alternate_scroll: true,
   application_cursor: false,
   bracketed_paste: false,
   focus: false,
@@ -72,6 +74,7 @@ fn Terminal::mode(self : Terminal, param : Int32, on : Bool) -> Unit {
       self.modes = { ..m, mouse: if on { param } else { 0 }, }
     1004 => self.modes = { ..m, focus: on, }
     1006 => self.modes = { ..m, sgr_mouse: on, }
+    1007 => self.modes = { ..m, alternate_scroll: on, }
     1049 =>
       if !on && !self.alternate() {
         self.restore_cursor()

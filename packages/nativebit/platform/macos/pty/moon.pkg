@@ -1,9 +1,5 @@
 import {
-  "z23cc/nativebit/terminal",
+  "z23cc/nativebit/platform/pty" @desktop,
 }
 
 supported_targets = "-all+native"
-
-options(
-  "native-stub": [ "pty.c" ],
-)

@@ -10,6 +10,7 @@ test "terminal captures only its keys, keeps preedit local, and filters paste" {
     f.root,
     33UL,
     t,
+    option_as_meta=() => true,
     viewport_h=88,
     on_input=b => out.push(@utf8.decode_lossy(b)),
     on_resize=(r, c) => sizes.push((r, c)),
@@ -37,6 +38,16 @@ test "terminal captures only its keys, keeps preedit local, and filters paste" {
   f.press(@engine.vk_f5, mods=@engine.mod_ctrl) |> ignore
   f.driver.push_key(@signal.KeyInput::chord(@engine.mod_alt, 'b')) |> ignore
   assert_eq(out, ["\t", "\u001b[A", "\u001bOA", "\u001b[15;5~", "\u001bb"])
+  out.clear()
+  f.driver.push_host_key(
+    Window,
+    0x100U,
+    @engine.mod_alt,
+    chars="l",
+    session=f.driver.ime_model().unwrap().session,
+    interps=[InsertText(-1, 0, "@")],
+  )
+  assert_eq(out, ["\u001bl"])
   out.clear()
   let session = f.driver.ime_model().unwrap().session
   assert_true(f.driver.push_ime_marked("ben", session~))
@@ -164,4 +175,111 @@ test "terminal coalesces writes and retains untouched row identities, including 
     interps=[InsertText(-1, 0, "€")],
   )
   assert_eq(sent, ["€"])
+  f.driver.set_primary_mod(@engine.mod_ctrl)
+  f.driver.push_key(@signal.KeyInput::chord(@engine.mod_alt, 'l')) |> ignore
+  assert_eq(sent, ["€", "\u001bl"])
+}
+
+///|
+test "German Option-L and a dead key stay with the Mac input method" {
+  let f = fx()
+  let out = []
+  let t = @terminal.Terminal::new(4, 12)
+  let v = f.ui.terminal_input(
+    f.scope,
+    f.root,
+    5UL,
+    t,
+    viewport_h=88,
+    on_input=b => out.push(b),
+    on_resize=(_, _) => (),
+  )
+  f.frame()
+  f.frame()
+  v.pane.region.take_focus()
+  f.frame()
+  let alt = @engine.mod_alt
+  let session = f.driver.ime_model().unwrap().session
+  let l = @signal.KeyInput::chord(alt, 'l')
+  assert_false(f.driver.has_key_meaning(l))
+  f.driver.push_host_key(Window, l.key_code, alt, chars="l", session~, interps=[
+    InsertText(-1, 0, "@"),
+  ])
+  f.driver.push_host_key(Window, 0x100U, alt, chars="e", session~, interps=[
+    SetMarkedText(-1, 0, 1, 0, "´", []),
+  ])
+  assert_eq(out, [b"@"])
+  f.driver.push_host_key(Window, 0x100U, 0U, chars="e", session~, interps=[
+    InsertText(-1, 0, "é"),
+  ])
+  f.press(@engine.vk_backspace, mods=alt) |> ignore
+  f.press(@engine.vk_left, mods=alt) |> ignore
+  assert_eq(out, [b"@", b"\xc3\xa9", b"\x1b\x7f", b"\x1b[1;3D"])
+}
+
+///|
+test "terminal reports motion only once in each cell" {
+  let f = fx()
+  let out = []
+  let t = @terminal.Terminal::new(4, 12)
+  let v = f.ui.terminal_input(
+    f.scope,
+    f.root,
+    5UL,
+    t,
+    viewport_h=88,
+    on_input=b => out.push(b),
+    on_resize=(_, _) => (),
+  )
+  f.frame()
+  f.frame()
+  t.feed(b"\x1b[?1002;1006h")
+  let rect = f.scene().abs_rect(v.pane.region.node.id()).unwrap()
+  let (x, y) = (rect.x + 7, rect.y + 5)
+  f.driver.push_pointer(x, y, Down)
+  for i in 0..<20 {
+    f.driver.push_pointer(x, y + Float::from_int(i) / 2, Move)
+  }
+  f.driver.push_pointer(x, y, Up)
+  assert_eq(out, [b"\x1b[<0;1;1M", b"\x1b[<32;1;1M", b"\x1b[<0;1;1m"])
+  out.clear()
+  t.feed(b"\x1b[?1003h")
+  for i in 0..<20 {
+    f.driver.push_pointer(x, y + Float::from_int(i) / 2, Move)
+    f.frame()
+  }
+  assert_eq(out, [b"\x1b[<35;1;1M"])
+}
+
+///|
+test "alternate screen wheel follows application cursor mode until DEC 1007 is cleared" {
+  let f = fx()
+  let out = []
+  let t = @terminal.Terminal::new(4, 12)
+  let v = f.ui.terminal_input(
+    f.scope,
+    f.root,
+    5UL,
+    t,
+    viewport_h=88,
+    on_input=b => out.push(b),
+    on_resize=(_, _) => (),
+  )
+  f.frame()
+  f.frame()
+  let rect = f.scene().abs_rect(v.pane.region.node.id()).unwrap()
+  let wheel = dy => {
+    f.frame()
+    f.driver.push_scroll(rect.x + 15, rect.y + 15, 0, dy) |> ignore
+    f.frame()
+  }
+  wheel(-1)
+  assert_true(out.is_empty())
+  t.feed(b"\x1b[?1049h")
+  wheel(-1)
+  t.feed(b"\x1b[?1h")
+  wheel(1)
+  t.feed(b"\x1b[?1007l")
+  wheel(1)
+  assert_eq(out, [b"\x1b[A\x1b[A\x1b[A", b"\x1bOB\x1bOB\x1bOB"])
 }

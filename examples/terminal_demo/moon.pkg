@@ -5,7 +5,7 @@ import {
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host" @nbhost,
   "z23cc/nativebit/platform/macos" @host,
-  "z23cc/nativebit/platform/macos/pty",
+  "z23cc/nativebit/platform/pty",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/terminal",

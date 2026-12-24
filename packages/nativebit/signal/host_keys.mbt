@@ -221,7 +221,16 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
   if counted {
     keys.running = (stamp, k.seq)
   }
-  let interps = if self.focused_field() is Some(Doc(_, _)) {
+  // AppKit supplies both a base key and its layout translation. A terminal
+  // opting into Meta needs the former even when Option produced text.
+  let interps = if !k.ime &&
+    self.primary_mod == @engine.mod_meta &&
+    (k.mods & @engine.mod_alt) != 0U &&
+    k.interps is [InsertText(_, _, _) | SetMarkedText(_, _, _, _, _, _)] &&
+    self.has_key_meaning(KeyInput::key(k.code, mods=k.mods, chars=k.chars)) {
+    key(k.chars, 0U, false, k.mods, false) |> ignore
+    []
+  } else if self.focused_field() is Some(Doc(_, _)) {
     settled_apart(k.interps)
   } else {
     k.interps

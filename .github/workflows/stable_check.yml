@@ -541,6 +541,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           moon test --target native --deny-warn packages/nativebit/platform/updates
 
+      - name: Exercise ConPTY startup, resize, exit and teardown under load
+        timeout-minutes: 3
+        run: |
+          $env:MOON_CC = "cl"
+          moon test --target native --deny-warn packages/nativebit/platform/windows/pty
+
       - name: Check desktop benchmark and acceptance kit invariants
         run: python scripts/test_windows_acceptance.py
 

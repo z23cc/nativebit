@@ -1,3 +1,4 @@
+#ifndef _WIN32
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -172,7 +173,7 @@ MOONBIT_FFI_EXPORT int32_t nb_pty_resize(Session *session, int32_t rows, int32_t
   return result == 0 ? 0 : errno;
 }
 
-MOONBIT_FFI_EXPORT int32_t nb_pty_status(Session *session) {
+MOONBIT_FFI_EXPORT int64_t nb_pty_status(Session *session) {
   if (session->closed) return -3;
   reap(session, WNOHANG);
   if (session->child > 0 && session->master >= 0) return -1;
@@ -183,3 +184,4 @@ MOONBIT_FFI_EXPORT int32_t nb_pty_status(Session *session) {
 MOONBIT_FFI_EXPORT void nb_pty_close(Session *session) {
   close_session(session);
 }
+#endif

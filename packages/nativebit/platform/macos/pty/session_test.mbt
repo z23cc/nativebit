@@ -52,7 +52,7 @@ fn expect_shell_output(
 test "local PTY runs commands and reports initial and resized dimensions" {
   let session = @pty.Session::start(13, 37)
   defer session.close()
-  assert_true(session.status() is @pty.Running)
+  assert_true(session.status() is @pty.Status::Running)
   let output = StringBuilder()
   // Split each marker in the command so terminal echo cannot satisfy the check.
   // The shell can print a job-control warning before the size, so match each line.
@@ -83,30 +83,30 @@ test "local PTY drains unread output before reporting the child's exit code" {
   let output = StringBuilder()
   expect_shell_output(session, output, "NB_BEFORE_EXIT\r\n")
   for _ in 0..<500 {
-    if session.status() is @pty.Draining {
+    if session.status() is @pty.Status::Draining {
       break
     }
     ignore(pause_for_child(10_000U))
   }
-  assert_true(session.status() is @pty.Draining)
+  assert_true(session.status() is @pty.Status::Draining)
 
   for _ in 0..<500 {
     read_shell_output(session, output)
-    if session.status() is @pty.Exited(_) {
+    if session.status() is @pty.Status::Exited(_) {
       break
     }
     ignore(pause_for_child(10_000U))
   }
-  assert_true(session.status() is @pty.Exited(23))
+  assert_true(session.status() is @pty.Status::Exited(23))
 }
 
 ///|
 test "local PTY closes a live session repeatedly without creating a window" {
   let session = @pty.Session::start(12, 40)
   defer session.close()
-  assert_true(session.status() is @pty.Running)
+  assert_true(session.status() is @pty.Status::Running)
   session.close()
-  assert_true(session.status() is @pty.Closed)
+  assert_true(session.status() is @pty.Status::Closed)
   session.close()
-  assert_true(session.status() is @pty.Closed)
+  assert_true(session.status() is @pty.Status::Closed)
 }

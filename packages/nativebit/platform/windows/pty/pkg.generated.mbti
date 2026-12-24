@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/windows/pty"
+
+// Values
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+pub using @z23cc/nativebit/platform/pty {type PtyError}
+
+pub using @z23cc/nativebit/platform/pty {type Session}
+
+pub using @z23cc/nativebit/platform/pty {type Status}
+
+// Traits

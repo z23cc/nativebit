@@ -81,6 +81,7 @@ pub struct LogSpan {
 }
 
 pub struct Modes {
+  alternate_scroll : Bool
   application_cursor : Bool
   bracketed_paste : Bool
   focus : Bool

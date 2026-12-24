@@ -81,3 +81,32 @@ test "invalid source and visible lines leave the folded document unchanged" {
   assert_true(folds.is_folded(0))
   assert_eq(folds.visible_text(), "{\n}")
 }
+
+///|
+test "app folds use inclusive last lines alongside brace folds and follow edits" {
+  let (_, ed, a) = assist_fx("two\nthree\n  x\n  y\n{\nz\n}")
+  a.set_folds([(1, 3), (-1, 4), (1, 9), (4, 3)])
+  let map = a.fold_map()
+  assert_true(map.toggle(1))
+  assert_true(map.toggle(4))
+  assert_eq(map.visible_text(), "two\nthree\n{\n}")
+  assert_true(ed.buffer().set_text("three\n  x\n  y\n{\nz\n}"))
+  let moved = a.fold_map()
+  assert_true(moved.toggle(0))
+  assert_eq(moved.visible_text(), "three\n{\nz\n}")
+  assert_true(ed.set_selections([(0, 0)]))
+  assert_true(ed.replace_selections("begin\n"))
+  let shifted = a.fold_map()
+  assert_true(shifted.toggle(1))
+  assert_eq(shifted.visible_text(), "begin\nthree\n{\nz\n}")
+  assert_true(ed.undo())
+  assert_true(a.fold_map().toggle(0))
+  a.set_folds([(0, 5)])
+  let all = a.fold_map()
+  assert_true(all.toggle(0))
+  assert_eq(all.visible_text(), "three")
+  all.reveal(5)
+  assert_eq(all.visible_text(), ed.text())
+  a.set_folds([])
+  assert_false(a.fold_map().toggle(0))
+}

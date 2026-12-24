@@ -38,14 +38,16 @@ fn EditorAssist::sync(
         x + end - hi
       }
     }
+    self.folds = self.folds.filter_map(pair => {
+      let (a, b) = pair
+      guard left(a) < right(b) else { return None }
+      Some((left(a), right(b)))
+    })
     self.marks = self.marks.filter_map(d => {
       let start = left(d.start)
       let end = right(d.end)
-      if start < end {
-        Some({ ..d, start, end, })
-      } else {
-        None
-      }
+      guard start < end else { return None }
+      Some({ ..d, start, end, })
     })
     for b in self.blocks.peek() {
       if b.start >= 0 {

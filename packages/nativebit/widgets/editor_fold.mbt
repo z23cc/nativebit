@@ -1,6 +1,6 @@
 ///|
 /// A projection of one immutable source snapshot. Both coordinate spaces use
-/// zero-based lines. Only complete lines between paired braces can be hidden.
+/// zero-based lines. A fold keeps the header and hides whole following lines.
 struct FoldMap {
   source : String
   starts : Array[Int32]
@@ -135,4 +135,39 @@ pub fn FoldMap::visible_text(self : FoldMap) -> String {
     out.write_view(self.line_text(line))
   }
   out.to_string()
+}
+
+///|
+/// Replace app folds with zero-based (header, last hidden line) pairs.
+/// Invalid pairs are ignored. App ranges override braces at the same header.
+pub fn EditorAssist::set_folds(
+  self : EditorAssist,
+  ranges : Array[(Int32, Int32)],
+) -> Unit {
+  self.sync()
+  let lines = self.source.split("\n").to_array()
+  self.folds = ranges.filter_map(pair => {
+    let (a, b) = pair
+    guard a >= 0 && a < b && b < lines.length() else { return None }
+    Some((lines[a].start_offset(), lines[b].start_offset() + lines[b].length()))
+  })
+}
+
+///|
+/// Fresh navigator snapshot including app ranges tracked through edits.
+pub fn EditorAssist::fold_map(self : EditorAssist) -> FoldMap {
+  self.sync()
+  let map = FoldMap::new(self.source)
+  fn line(at : Int32) -> Int32 {
+    match map.starts.binary_search(at) {
+      Ok(i) => i
+      Err(i) => i - 1
+    }
+  }
+  for (a, b) in self.folds {
+    if line(a) < line(b) {
+      map.ends[line(a)] = line(b) + 1
+    }
+  }
+  map
 }

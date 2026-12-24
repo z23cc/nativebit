@@ -42,7 +42,7 @@ fn EditorTools::decorations(
 fn EditorTools::fold(self : EditorTools) -> Unit {
   let editor = self.assist.editor
   guard !editor.is_composing() else { return }
-  let map = FoldMap::new(editor.text())
+  let map = self.assist.fold_map()
   let caret = editor.doc.state().focus
   let mut line = 0
   while line + 1 < map.starts.length() && map.starts[line + 1] <= caret {

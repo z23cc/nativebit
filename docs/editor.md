@@ -71,3 +71,7 @@ Call `editor.reveal_range(hit.start, query)` after checking document identity. C
 ## 行间视图
 
 `let remove = assist.block(line, height, build)` 在从 0 开始的源码行下方放入固定高度的交互视图，随文本滚动。调用 `remove()` 移除，变更高度时移除再添加。删除整行会移除视图；撤销只恢复文本，应用可再次调用 `block`。编辑器命令、批量替换和撤销沿用原操作范围。应用直接设置文本时，标记和视图共用一次差异计算，相邻重复行优先按最左侧可对齐的整行处理。
+
+## 应用提供折叠范围
+
+`assist.set_folds([(0, 3)])` 保留第 0 行标题，折叠第 1 到第 3 行（含）。范围随编辑移动，传空数组清除。无效行号忽略，同一标题优先使用应用范围。折叠导航器和 `assist.fold_map()` 都合并这些范围与自动识别的花括号范围。折叠只改变只读导航器，原文及其行间视图保持不变。

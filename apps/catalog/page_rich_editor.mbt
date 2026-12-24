@@ -85,6 +85,7 @@ fn rich_editor_page(
           actions=_ => [@widgets.menu_action(1UL, "Toggle comment", 1U)],
           on_action=_ => ini.toggle_comment() |> ignore,
         )
+        assist.set_folds([(0, 2)])
         assist.set_marks([
           {
             start: 33,

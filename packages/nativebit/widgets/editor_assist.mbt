@@ -26,6 +26,7 @@ struct EditorAssist {
   mut serial : UInt64
   mut source : String
   mut marks : Array[EditorDiagnostic]
+  mut folds : Array[(Int32, Int32)]
   revision : @signal.Memo[Int32]
   completion : @signal.Signal[CompletionState]
   provider : ((CompletionRequest) -> Bool)?
@@ -73,6 +74,7 @@ pub fn EditorAssist::new(
     editor,
     source: editor.text(),
     marks: [],
+    folds: [],
     revision: observed,
     blocks: scope.signal([]),
     serial: 0UL,

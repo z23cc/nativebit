@@ -83,6 +83,7 @@ jobs:
         run: |
           ${{ env.CORE_PYTHON }} -B scripts/nativebit.py texts apps/catalog --check
           ${{ env.CORE_PYTHON }} -B scripts/generate_words.py --check
+          ${{ env.CORE_PYTHON }} -B scripts/generate_locale.py --check
 
       - name: Check that the math font is what its generator wrote
         run: ${{ env.CORE_PYTHON }} -B scripts/generate_math_font.py --check

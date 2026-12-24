@@ -25,6 +25,8 @@ pub fn bar_side_width(Float, Float, Float, Float) -> Float?
 
 pub fn breadcrumb_hidden(Array[Float], Float, Float, Int32) -> Int32
 
+pub fn cardinal(String, Int32) -> String
+
 pub fn carousel_step(Int32, Int32, Int32, Bool) -> Int32
 
 pub fn chord_label(UInt32, UInt32) -> String

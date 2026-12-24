@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/format/es"
+
+import {
+  "z23cc/nativebit/format",
+}
+
+// Values
+pub let locale : @format.Formatter
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

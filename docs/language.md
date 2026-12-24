@@ -128,6 +128,25 @@ fields.date_input(sc, body, 2UL, "日期", () => date.get(), d => date.set(d)) |
 
 `date` 和 `range` 可选 Short、Medium、Long。公历年份限 1 到 9999，不换时区。键入日期时用 Short 的顺序和分隔符，`parse_date` 与 `parse_number` 失败返回 None。数字可省略分组符，写出时每组三位。接受全角数字和多种负号。数字或日期草稿在切换地区时保留原解析规则，回车或失焦后用新地区显示提交值。
 
+## 按需导入的地区格式
+
+需要其他语言时，在应用的 `moon.pkg` 中导入 `z23cc/nativebit/format` 和所需的子包，例如 `z23cc/nativebit/format/es`、`z23cc/nativebit/format/ru`。它们提供只读的显示格式，不改变 `Locale::new`、输入框的解析规则或语言包的既有行为。
+
+```moonbit
+let f = @format.select("es-ES", [@es.locale, @ru.locale])
+let day = @widgets.CalendarDate::new(2026, 12, 24).unwrap()
+assert_eq(f.date(day, style=Long), "24 de diciembre de 2026")
+assert_eq(f.currency(1234.5, "EUR"), "1234,50 €")
+assert_eq(f.span(-1, Days), "ayer")
+assert_eq(@format.span(@format.en_us, 2, Weeks), "in 2 weeks")
+```
+
+子包名为语言代码，默认地区分别为 es-ES、fr-FR、pt-BR、it-IT、nl-NL、ru-RU、ko-KR、ar-EG、he-IL、tr-TR、pl-PL、hi-IN。可直接用 `@es.locale`。`select` 忽略大小写并接受下划线。单独的语言代码选该包的默认地区。带地区时要求完整匹配，未导入、未知或不支持的标签（包括 es-MX）**整体回退为 en-US**，日期顺序、数字、币种和文字一起切换。
+
+`month(1)` 返回独立月份名称，长日期使用句中的月份形式。`span` 接受有符号整数和 Seconds、Minutes、Hours、Days、Weeks、Months、Years。默认对 −1、0、1 使用语言提供的特殊词，传 `numeric=true` 改用数量表达。原来的 `RelativeUnit` 不变。币种范围、精度和舍入沿用上文，分组、数字字符、符号及位置由地区决定。旧的法语翻译包保留轻量数字规则，以免仅使用组件的应用引入格式包。
+
+数据来自 [Unicode CLDR JSON 48.0.0](https://github.com/unicode-org/cldr-json/releases/tag/48.0.0)，许可见 `packages/nativebit/format/LICENSE-UNICODE`。用 `python3 -B scripts/generate_locale.py --check` 离线核对 `scripts/locale48.json` 和生成的包。更新时按脚本说明使用指定版本的三个 npm 数据包。
+
 ## 阅读方向
 
 默认从左到右。系统语言、地区格式和文案表都不会自行改变布局。应用在创建窗口时用实际选中的译文语言绑定方向，切换语言时复用原来的控件和焦点。

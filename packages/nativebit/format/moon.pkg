@@ -6,3 +6,18 @@ import {
 import {
   "z23cc/nativebit/signal",
 } for "wbtest"
+
+import {
+  "z23cc/nativebit/format/es",
+  "z23cc/nativebit/format/fr",
+  "z23cc/nativebit/format/pt",
+  "z23cc/nativebit/format/it",
+  "z23cc/nativebit/format/nl",
+  "z23cc/nativebit/format/ru",
+  "z23cc/nativebit/format/ko",
+  "z23cc/nativebit/format/ar",
+  "z23cc/nativebit/format/he",
+  "z23cc/nativebit/format/tr",
+  "z23cc/nativebit/format/pl",
+  "z23cc/nativebit/format/hi",
+} for "test"

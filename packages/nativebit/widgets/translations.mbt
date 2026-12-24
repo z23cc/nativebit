@@ -202,3 +202,13 @@ pub fn Ui::with_translations(self : Ui, packs : Translations) -> Ui {
     }
   })
 }
+
+///|
+/// CLDR integer cardinal category used by translated messages.
+pub fn cardinal(tag : String, count : Int32) -> String {
+  let (forms, i) = pack_rule(pack_tag(tag), count)
+  if forms == "" {
+    return "other"
+  }
+  forms.split(" ").to_array()[i].to_owned()
+}

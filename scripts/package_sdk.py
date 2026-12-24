@@ -76,6 +76,7 @@ REQUIRED = {
     "packages/nativebit/platform/updates/client.mbt", "packages/nativebit/updates/client.mbt",
     "scripts/generate_texts.py",
     "docs/language.md",
+    "packages/nativebit/format/LICENSE-UNICODE",
     "scripts/moon_manifest.py",
     "scripts/repo_layout.py",
     "packages/nativebit/moon.pkg",

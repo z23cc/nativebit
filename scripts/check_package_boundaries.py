@@ -149,6 +149,10 @@ for pure in ("markdown", "graphemes"):
     for imp in extract_imports(pure_path):
         if package_source(imp) is not None:
             sys.exit(f"{pure_path} imports unexpected layer {imp}")
+richdoc_path = f"{SDK}/richdoc/moon.pkg"
+for imp in extract_imports(richdoc_path):
+    if package_source(imp) is not None and imp not in {f"{MODULE}/markdown", f"{MODULE}/graphemes"}:
+        sys.exit(f"{richdoc_path} imports unexpected layer {imp}")
 
 widget_path = f"{SDK}/widgets/moon.pkg"
 widget_models = {f"{MODULE}/diff", f"{MODULE}/terminal"}
@@ -161,6 +165,7 @@ widget_deps = {
     f"{MODULE}/graphemes",
     f"{MODULE}/signal",
     f"{MODULE}/markdown",
+    f"{MODULE}/richdoc",
 } | widget_models
 for imp in extract_imports(widget_path):
     if package_source(imp) is not None and imp not in widget_deps:

@@ -2849,4 +2849,17 @@ await testWebHostCommandCopiesOutOfOrder();
 await testWebHostStartupFailureCleanup();
 await testWebHostDisposeDuringStep();
 await testWebHostDebugGlobalCollisionCleanup();
+// The focused timeline list owns the active clip even without a combo box.
+await withWebHostFixture(async ({ start, mirror }) => {
+  await start();
+  const all = [];
+  const walk = el => { for (const child of el.children) { all.push(child); walk(child); } };
+  walk(mirror);
+  assert.equal(all[1].getAttribute("aria-activedescendant"), all[2].id);
+  assert.ok(all[2].id);
+}, { initialAx: axSnapshot({ nodes: [
+  { role: 1, flags: 1 },
+  { role: 19, flags: 19, parent: 0, label: "Timeline" },
+  { role: 20, flags: 0x485, parent: 1, label: "Scene, Picture, selected" },
+] }) });
 console.log("WEB_JS_UNIT_PASS");

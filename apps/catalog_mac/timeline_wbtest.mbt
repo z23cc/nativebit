@@ -11,13 +11,18 @@ test "timeline drag changes the accepted catalog frame" {
     page="timeline",
   )
   let host = app.host()
+  host
+  .driver()
+  .set_surface_host(
+    Some(@signal.SurfaceHost::new(@mac.MacosSurfacePort::new(ctx))),
+  )
   assert_eq(host.mount(), 0)
   defer host.close() |> ignore
   let driver = host.driver()
   let shaper = @mac.MacosTextShaper::new(ctx)
   let flush = () => {
     host.dispatch_pending() |> ignore
-    host.flush(
+    host.flush_ext(
       shaper,
       submit=b => target.submit_packet(b),
       viewport_w=1100,

@@ -5,6 +5,8 @@ fn timeline_page(
   page : @signal.NodeHandle,
 ) -> Unit {
   let ui = demo.ui
+  let dense = demo.open == "dense"
+  let mut next = 1000UL
   let doc = sc.signal(
     @timeline.Document::new(
       [
@@ -30,42 +32,58 @@ fn timeline_page(
           muted=true,
         ),
       ],
-      [
-        @timeline.Clip::new(1UL, 1UL, "Arrival", 0L, 50L),
-        @timeline.Clip::new(
-          2UL,
-          1UL,
-          "The bridge",
-          54L,
-          62L,
-          source_in=15L,
-          source_length=150L,
-        ),
-        @timeline.Clip::new(
-          3UL,
-          1UL,
-          "Harbor",
-          135L,
-          50L,
-          color=Custom(@nb.Color::rgb(12, 161, 192)),
-        ),
-        @timeline.Clip::new(4UL, 1UL, "Departure", 185L, 70L),
-        @timeline.Clip::new(5UL, 2UL, "Prologue", 9L, 44L),
-        @timeline.Clip::new(6UL, 2UL, "Lower third", 88L, 61L),
-        @timeline.Clip::new(7UL, 2UL, "Credits", 204L, 46L),
-        @timeline.Clip::new(8UL, 3UL, "Interview", 0L, 71L),
-        @timeline.Clip::new(9UL, 3UL, "Voiceover", 80L, 83L),
-        @timeline.Clip::new(10UL, 3UL, "Ambience", 172L, 83L),
-        @timeline.Clip::new(11UL, 4UL, "Opening", 0L, 59L),
-        @timeline.Clip::new(12UL, 4UL, "Piano", 63L, 100L),
-        @timeline.Clip::new(13UL, 4UL, "Finale", 180L, 75L),
-      ],
+      if dense {
+        Array::makei(200, i => {
+          @timeline.Clip::new(
+            i.to_uint64() + 1UL,
+            (i / 50 + 1).to_uint64(),
+            "Shot",
+            (i % 50).to_int64() * 300L,
+            270L,
+          )
+        })
+      } else {
+        [
+          @timeline.Clip::new(1UL, 1UL, "Arrival", 0L, 50L),
+          @timeline.Clip::new(
+            2UL,
+            1UL,
+            "The bridge",
+            54L,
+            62L,
+            source_in=15L,
+            source_length=150L,
+          ),
+          @timeline.Clip::new(
+            3UL,
+            1UL,
+            "Harbor",
+            135L,
+            50L,
+            color=Custom(@nb.Color::rgb(12, 161, 192)),
+          ),
+          @timeline.Clip::new(4UL, 1UL, "Departure", 185L, 70L),
+          @timeline.Clip::new(5UL, 2UL, "Prologue", 9L, 44L),
+          @timeline.Clip::new(6UL, 2UL, "Lower third", 88L, 61L),
+          @timeline.Clip::new(7UL, 2UL, "Credits", 204L, 46L),
+          @timeline.Clip::new(8UL, 3UL, "Interview", 0L, 71L),
+          @timeline.Clip::new(9UL, 3UL, "Voiceover", 80L, 83L),
+          @timeline.Clip::new(10UL, 3UL, "Ambience", 172L, 83L),
+          @timeline.Clip::new(11UL, 4UL, "Opening", 0L, 59L),
+          @timeline.Clip::new(12UL, 4UL, "Piano", 63L, 100L),
+          @timeline.Clip::new(13UL, 4UL, "Finale", 180L, 75L),
+        ]
+      },
       length=320L,
-      markers=[
-        { key: 1UL, name: "Intro", frame: 9L, },
-        { key: 2UL, name: "Bridge", frame: 135L, },
-        { key: 3UL, name: "Outro", frame: 204L, },
-      ],
+      markers=if dense {
+        []
+      } else {
+        [
+          { key: 1UL, name: "Intro", frame: 9L, },
+          { key: 2UL, name: "Bridge", frame: 135L, },
+          { key: 3UL, name: "Outro", frame: 204L, },
+        ]
+      },
     ) catch {
       _ => abort("invalid demo")
     },
@@ -108,7 +126,9 @@ fn timeline_page(
       )
       |> ignore
       let picks = sc.signal(
-        if demo.open == "selection" {
+        if dense {
+          Array::makei(200, i => i.to_uint64() + 1UL)
+        } else if demo.open == "selection" {
           [2UL, 6UL]
         } else {
           []
@@ -136,7 +156,11 @@ fn timeline_page(
         snapping=() => snap.get(),
         ripple=() => ripple.get(),
         height=308,
-        scale=2.5,
+        scale=if dense { 0.038 } else { 2.5 },
+        new_key=() => {
+          next += 1UL
+          next
+        },
       )
       |> ignore
       demo.note(sc, body, () => {

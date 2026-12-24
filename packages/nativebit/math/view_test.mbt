@@ -434,12 +434,21 @@ test "a selection keeps to what is written, whatever shows of it" {
     assert_eq(r.selected_text(), all)
   }
   // Within the source, and all of the formula while that shows.
-  p.resize(60)
-  assert_eq(select(5, 8), "abc")
-  p.resize(480)
-  assert_eq(r.selected_text(), wide)
-  p.resize(60)
-  assert_eq(r.selected_text(), "abc")
+  for
+    (from, to, part, all) in [
+      (5, 8, "abc", wide),
+      (8, 5, "abc", wide),
+      (20, 25, "p$ tw", "\{wide} tw"),
+      (25, 20, "p$ tw", "\{wide} tw"),
+      (8, 2, "e $abc", "e \{wide}"),
+    ] {
+    p.resize(60)
+    assert_eq(select(from, to), part)
+    p.resize(480)
+    assert_eq(r.selected_text(), all)
+    p.resize(60)
+    assert_eq(r.selected_text(), part)
+  }
   p.resize(480)
   for (md, at) in [("abc $x$ xyz", 4), ("$x$|b\n-|-\nc|d", 0)] {
     p.source.set(Markdown(md))

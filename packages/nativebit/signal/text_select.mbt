@@ -553,14 +553,12 @@ fn SceneDriver::live_selection(
     guard s.anchor.place(items) is Some(a) && s.focus.place(items) is Some(f) else {
       return None
     }
-    if a == f && s.anchor.before != s.focus.before {
-      // Both were in the source of one formula, which is one character now.
-      Some((s, items, (a.0, a.1 - 1), f))
-    } else if a <= f {
-      Some((s, items, a, f))
-    } else {
-      Some((s, items, f, a))
-    }
+    let a = (a, s.anchor.before.length())
+    let f = (f, s.focus.before.length())
+    let ((from, written), (to, _)) = if a <= f { (a, f) } else { (f, a) }
+    // One that began in the source of a formula has all of it while that is one character.
+    let within = items.part(from.0, 0, from.1).length() > written
+    Some((s, items, if within { (from.0, from.1 - 1) } else { from }, to))
   })
 }
 

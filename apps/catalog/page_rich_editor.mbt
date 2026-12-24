@@ -95,7 +95,7 @@ fn rich_editor_page(
         ui.select(
           sc,
           body,
-          4057UL,
+          4059UL,
           "Language",
           options,
           () => selected.get(),

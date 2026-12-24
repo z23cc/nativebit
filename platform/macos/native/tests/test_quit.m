@@ -82,8 +82,15 @@ int main(void) {
     assert([delegate applicationShouldTerminate:NSApp] == NSTerminateCancel);
     assert(nb_host_app_cancel_quit(h, app.pendingQuitToken) && resumes == 0);
     for (int i = 0; i < 4; ++i) {
+      uint64_t direct = 0;
+      if (i == 1 || i == 2) {
+        assert([delegate applicationShouldTerminate:NSApp] == NSTerminateCancel);
+        direct = app.pendingQuitToken;
+        assert(direct != 0);
+      }
       assert(dispatchEvent(kAEQuitApplication, i != 1) == 0);
       assert(app.pendingQuitToken != 0);
+      assert(!direct || app.pendingQuitToken == direct);
       assert(resumes == i);
       uint64_t token = app.pendingQuitToken;
       if (i == 0) {

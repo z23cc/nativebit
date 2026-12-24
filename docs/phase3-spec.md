@@ -64,7 +64,7 @@
    - P3.1 在主 `AppContext` 引导时安装最小默认 `NSApplication.mainMenu`（仅含 App `Quit` 项，快捷键 `Cmd+Q` 绑定 `terminate:`），同时移除 `nb_window_macos.m:1086-1102` 的窗口局部 `Cmd+Q → CloseRequested` 兜底，并**在 P3.1 同步更新 `platform/macos/native/tests/test_f3_key_norm.m:210-235` 与 `platform/macos/metal_tests`**（验证 `keyDown:` 不再对 `Cmd+Q` 产出 `CloseRequested`，且 `applicationShouldTerminate:` 入队 `AppQuitRequested(token)`）。
    - **零模态死锁退出协议**：
      - 首次收到 `applicationShouldTerminate:`（无论来自 `Cmd+Q`、菜单或 Dock Quit）时，分配非零 `pendingQuitToken`，入队 `AppQuitRequested(token)`，并**立即返回 `NSTerminateCancel`**（绝不使用 `NSTerminateLater` 进入 `NSModalPanelRunLoopMode`）；
-     - 注销、重启、关机或脚本发来的退出 Apple 事件随令牌挂起。重复事件立即收到取消答复。Signal 自行关闭窗口，用 `accept_quit` 回复成功并返回；需要 AppKit 终止进程的调用方用 `confirm_quit` 回复成功后重发 `terminate:`。拒绝、退回令牌或销毁仍有待决请求的上下文时，回复 `userCanceledErr`。没有 Apple 事件的 Cmd+Q 只处理令牌。
+     - 注销、重启、关机或脚本发来的首个退出 Apple 事件随令牌挂起。若 Cmd+Q 已在等待决定，首个事件沿用该令牌，后续重复事件立即收到取消答复。Signal 自行关闭窗口，用 `accept_quit` 回复成功并返回；需要 AppKit 终止进程的调用方用 `confirm_quit` 回复成功后重发 `terminate:`。拒绝、退回令牌或销毁仍有待决请求的上下文时，回复 `userCanceledErr`。没有 Apple 事件的 Cmd+Q 只处理令牌。
    - 窗口关闭（红叉/`Cmd+W`）仅发该窗 `CloseRequested`；最后活跃 `Peer` 关闭时协调器自动关闭全部 `AuxiliaryNonactivating` 面板并退出。
 4. **共享资源域的原子释放（`Scene::release_all_shapes` + `Runtime::dispose`）**：
    - 在 `packages/nativebit/engine/layout.mbt` 新增 Runtime 独占冷方法 `pub fn[T : TextLayoutPort] Scene::release_all_shapes(self : Scene, shaper : T) -> Unit`（`web_preview.wasm` 不可达，**0 B / 0 函数**）：仅当 `shaper.font_epoch() == self.font_epoch` 时释放 `self.stale_shape_ids`（防止未布局即关窗泄漏）及全部存活 `self.shaped[*]`（释放同时清空槽位避免重复释放），随后无条件清空 `stale_shape_ids`/`shaped`/`shaped_text`/`measure_cache`。

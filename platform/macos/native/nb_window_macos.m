@@ -1985,12 +1985,14 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
         app, NB_HOST_CMD_APP_QUIT_REQUESTED, 0U, tok, 0U, 0.0f, 0.0f, 0U, nil, YES);
     if (h != 0ULL) {
       app.pendingQuitToken = tok;
-      // Only the event that owns this token waits. A duplicate gets AppKit's cancellation.
-      NSAppleEventManager *manager = NSAppleEventManager.sharedAppleEventManager;
-      NSAppleEventDescriptor *event = manager.currentAppleEvent;
-      if (event.eventClass == kCoreEventClass && event.eventID == kAEQuitApplication) {
-        self.quitReply = [manager suspendCurrentAppleEvent];
-      }
+    }
+  }
+  // The first event can join a pending Cmd+Q. AppKit cancels any further events.
+  if (app.pendingQuitToken && !self.quitReply) {
+    NSAppleEventManager *manager = NSAppleEventManager.sharedAppleEventManager;
+    NSAppleEventDescriptor *event = manager.currentAppleEvent;
+    if (event.eventClass == kCoreEventClass && event.eventID == kAEQuitApplication) {
+      self.quitReply = [manager suspendCurrentAppleEvent];
     }
   }
   // Never return NSTerminateLater (enters NSModalPanelRunLoopMode inside sendEvent: -> deadlock).

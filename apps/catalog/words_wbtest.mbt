@@ -141,7 +141,6 @@ test "only app text stays in Latin script on Feedback" {
       #|Show an estimate to try the actions below.
       #|A question that must be answered. Escape cancels.
       #|Try adding a member when all three seats are taken.
-
     ),
   )
 }

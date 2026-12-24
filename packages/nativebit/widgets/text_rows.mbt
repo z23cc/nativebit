@@ -297,6 +297,17 @@ fn task_name(blocks : Array[@markdown.Block]) -> String {
 }
 
 ///|
+/// The inlines between two bodies, without the blanks that kept them apart in the source.
+fn trim_run(run : Array[@markdown.Inline]) -> Array[@markdown.Inline] {
+  run.mapi((i, inline) => {
+    guard inline is Text(span) else { return inline }
+    let text = if i == 0 { span.text.trim_start() } else { span.text[:] }
+    let text = if i == run.length() - 1 { text.trim_end() } else { text }
+    Text({ ..span, text: text.to_owned(), })
+  })
+}
+
+///|
 /// Which images and formulas of a paragraph have rows of their own.
 priv struct TextApart {
   picture : (@markdown.Image) -> @signal.ImageSource?
@@ -351,7 +362,7 @@ fn add_rows(
       let bodies : Array[TextBody] = []
       let flush = () => {
         if !@markdown.plain_text(run).is_blank() {
-          bodies.push(words(run))
+          bodies.push(words(trim_run(run)))
         }
         run = []
       }

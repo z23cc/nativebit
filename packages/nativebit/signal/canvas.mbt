@@ -180,7 +180,7 @@ fn Canvas::paint(
   scale : Float,
 ) -> Unit {
   guard size is Some(px) else {
-    if !self.keep && self.surface is Some(_) {
+    if !self.keep && (self.surface is Some(_) || self.buffer is Some(_)) {
       self.drop(host)
       driver.show_surface(self.node.id(), host, None)
     }

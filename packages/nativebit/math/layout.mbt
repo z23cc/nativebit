@@ -763,8 +763,10 @@ pub fn typeset(
   measure~ : (Word) -> Double? = _ => None,
 ) -> Formula raise MathError {
   let box = row_box(parse(tex), { display, level: 0, cramped: false, measure, })
-  // One canvas holds all of it, whatever is in it. Not a number is refused as well.
-  guard box.w > 0 && box.h + box.d > 0 && box.w * (box.h + box.d) < 3000 else {
+  // One canvas holds all of it, and a side of a browser's ends at 8,192 pixels. Not a number is
+  // refused as well.
+  let (w, h) = (box.w, box.h + box.d)
+  guard w > 0 && w < 150 && h > 0 && h < 150 && w * h < 3000 else {
     raise Unsupported("a formula of this size")
   }
   let words = []

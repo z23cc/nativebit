@@ -79,7 +79,7 @@ export function createInput(canvas, send, {
   let composition = null;
   let textareaCommit = null;
   let textareaBaseline = "";
-  let pointer = null;
+  let pointer = null, plane;
   let nextSeq = 0;
   let syncInput, pendingFocus = false;
 
@@ -282,6 +282,7 @@ export function createInput(canvas, send, {
     },
     set_cursor(kind) {
       canvas.style.cursor = CURSORS[kind] ?? "default";
+      if (plane) plane.style.cursor = canvas.style.cursor;
     },
     clipboard_write(text) {
       nav?.clipboard?.writeText?.(text)?.catch(() => {});
@@ -500,8 +501,7 @@ export function createInput(canvas, send, {
     });
   }
 
-  on(canvas, "pointerenter", () => { outside = false; });
-  on(canvas, "pointerdown", event => {
+  function pointerDown(event) {
     if (pointer || event.isPrimary === false) return;
     event.preventDefault();
     const [x, y] = point(event);
@@ -513,13 +513,13 @@ export function createInput(canvas, send, {
     pointer = { id: event.pointerId, seq: nextSeq, button, touch, deferDown: touch && active,
       initialX: x, initialY: y, x, y, scrolling: false };
     if (!touch) { hovered = true; outside = false; focus(); }
-    if (canvas.hasPointerCapture?.(event.pointerId) !== true) {
-      try { canvas.setPointerCapture?.(event.pointerId); } catch {}
+    if ((plane ?? canvas).hasPointerCapture?.(event.pointerId) !== true) {
+      try { (plane ?? canvas).setPointerCapture?.(event.pointerId); } catch {}
     }
     if (!pointer.deferDown) push(POINTER, x, y, 0, button, modifiers(event), pointer.seq);
-  });
+  }
 
-  on(canvas, "pointermove", event => {
+  function pointerMove(event) {
     const [x, y] = point(event);
     const mods = modifiers(event);
     if (event.pointerType !== "touch") hovered = true;
@@ -541,7 +541,7 @@ export function createInput(canvas, send, {
     }
     pointer.x = x;
     pointer.y = y;
-  });
+  }
 
   function finishPointer(event, cancelled) {
     if (pointer?.id !== event.pointerId) return;
@@ -563,13 +563,21 @@ export function createInput(canvas, send, {
     }
   }
 
-  on(canvas, "pointerup", event => finishPointer(event, false));
-  on(canvas, "pointercancel", event => finishPointer(event, true));
-  on(canvas, "lostpointercapture", event => finishPointer(event, true));
-  on(canvas, "pointerleave", event => {
-    if (event.pointerType !== "touch") leave();
-  });
-  on(canvas, "wheel", event => {
+  function bindPointers(target) {
+    on(target, "pointerenter", () => { outside = false; });
+    on(target, "pointerdown", pointerDown);
+    on(target, "pointermove", pointerMove);
+    on(target, "pointerup", event => finishPointer(event, false));
+    on(target, "pointercancel", event => finishPointer(event, true));
+    on(target, "lostpointercapture", event => finishPointer(event, true));
+    on(target, "pointerleave", event => {
+      if (event.pointerType !== "touch") leave();
+    });
+    on(target, "wheel", wheel, { passive: false });
+  }
+  bindPointers(canvas);
+
+  function wheel(event) {
     if (event.ctrlKey && !zoomWheel) return;
     event.preventDefault();
     const rect = canvas.getBoundingClientRect();
@@ -579,10 +587,11 @@ export function createInput(canvas, send, {
     const scaleY = mode === 1 ? 32 : mode === 2 ? rect.height : 1;
     push(SCROLL, x, y, event.deltaX * scaleX, event.deltaY * scaleY, mode === 0 ? 1 : 0,
       0, 0, modifiers(event));
-  }, { passive: false });
+  }
 
   return {
-    imports, push, keyDown,
+    imports, push, keyDown, wheel,
+    bindPlane(target) { plane = target; bindPointers(target); },
     setFocusSync(fn) { syncInput = fn; },
     frameSettled() { pendingFocus = false; },
     // Ctrl+wheel, which is also how a trackpad pinch arrives, goes to the app and not to page zoom.

@@ -153,7 +153,7 @@ function linkRelations(list) {
 export function createMirror(container, push, keyDown) {
   if (typeof keyDown !== "function") throw new TypeError("createMirror needs the keyDown of createInput");
   let records = new Map(), rev = 0, version = AX_VERSION, live = null, lastSerial = 0, pending = Promise.resolve();
-  let syncingFocus = false, hasPopover = false;
+  let syncingFocus = false, hasPopover = false, views;
   const composing = new WeakSet();
   const staged = new Map(), idPrefix = "nb-ax" + ++mirrorCount + "-";
   const readTree = () => treeFromRecords(rev, records);
@@ -352,6 +352,7 @@ export function createMirror(container, push, keyDown) {
     records = next;
     rev = snapshot.rev;
     staged.clear();
+    views?.link(records);
     announce(snapshot.nodes);
     // Follow a runtime focus that moved, as an arrow key moves it between tabs, and let the
     // runtime handle dialog focus and restoration. Only role 23 traps Tab.
@@ -407,6 +408,11 @@ export function createMirror(container, push, keyDown) {
       live ??= createLiveRegion();
     },
     publish_ax_snapshot: publish,
+    setHostViews(port) { views = port; },
+    focusView(key) {
+      const node = records.get(key);
+      if (node && !syncingFocus) push("nb_wb_push_ax_action", 2, rev, node.lo, node.hi, "");
+    },
     ax_stage_value(revision, lo, hi, value) {
       staged.set((revision >>> 0) + "/" + identity(lo, hi), value);
     },

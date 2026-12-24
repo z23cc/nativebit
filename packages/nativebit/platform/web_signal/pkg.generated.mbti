@@ -12,7 +12,11 @@ import {
 // Values
 pub const EXT_STEP_RENDER_ABORTED : Int32 = -7
 
+pub fn stage_host_views(@signal.HostViews) -> Unit
+
 pub fn web_video() -> @signal.VideoPort
+
+pub fn web_view_factory(@signal.Scope, String) -> @signal.HostViewFactory
 
 // Errors
 
@@ -94,6 +98,7 @@ pub fn[A] SignalWebEntry::sync_input(Self[A], Double) -> Int32
 pub fn[A] SignalWebEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, images? : &@engine.ImagePort) -> Self[A]
 
 type SignalWebExtEntry[A]
+pub fn[A] SignalWebExtEntry::bind_host_views(Self[A], (A) -> @signal.HostViews) -> Unit
 pub fn[A] SignalWebExtEntry::dispose(Self[A]) -> Int32
 pub fn[A] SignalWebExtEntry::entry(Self[A]) -> SignalWebEntry[A]
 pub fn[A] SignalWebExtEntry::init(Self[A], Float, Float, Float, Int32, Int32, () -> A raise) -> Int32

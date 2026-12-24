@@ -364,7 +364,7 @@ export function inspectFrames(canvas) {
 export function createRenderer(canvas, shaper, wake = () => {}) {
   const output = canvas.getContext("2d");
   const owner = {};
-  let previousPaint = null;
+  let previousPaint = null, views;
   const staging = makeCanvas(1, 1);
   const ctx = staging.getContext("2d");
   let maskAtlas, colorAtlas, tintScratch, tintCtx, surfaceScratch, surfaceCtx;
@@ -763,7 +763,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     return accepted;
   }
 
-  function render(frame, entries, rect, partialItems) {
+  function render(frame, entries, rect, partialItems, holes) {
     const { width, height, scale, quads, commands } = frame;
     if (staging.width !== width) staging.width = width;
     if (staging.height !== height) staging.height = height;
@@ -780,6 +780,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     const visible = () => !partialItems || overlaps(partialItems[item++].box, rect);
     let surfaceRect = null;
     const clips = [];
+    const paths = holes?.size ? [] : null;
     shown = rect;
     let entryIndex = 0;
     for (let i = 0; i < commands.length; ++i) {
@@ -788,23 +789,39 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       const entry = entries[entryIndex]?.ordinal === i ? entries[entryIndex++] : null;
       if (tag === pushClip) {
         ctx.save();
+        let round;
         if (entry?.kind === roundedClip) {
           // Canvas Path2D rounds and antialiases the edge differently from the native SDF.
           const [x, y, w, h, ...radii] = entry.f.slice(0, 8);
-          ctx.clip(pathFor(x, y, w, h, radii));
+          round = pathFor(x, y, w, h, radii);
+          ctx.clip(round);
         }
         const clip = { x: words[1] | 0, y: words[2] | 0, w: words[3] | 0, h: words[4] | 0 };
-        ctx.clip(pathFor(clip.x, clip.y, clip.w, clip.h, []));
+        const box = pathFor(clip.x, clip.y, clip.w, clip.h, []);
+        ctx.clip(box);
+        paths?.push({ round, box });
         clips.push(shown);
         shown = intersect(shown, clip);
       } else if (tag === popClip) {
         ctx.restore();
+        paths?.pop();
         shown = clips.pop();
       } else if (tag === drawShape) {
         if (visible()) paintShape(command, entry?.fill);
       } else if (tag === drawQuadRange) {
         const q = quads[words[1]];
-        if (entry?.kind === iconQuad) {
+        const hole = holes?.get(i);
+        if (hole) {
+          // Chromium can quantize a curved clip to a binary mask. Paint the
+          // accepted coverage once, then restore the original stack for siblings.
+          for (let n = 0; n < paths.length; n++) ctx.restore();
+          views.paint(ctx, hole);
+          for (const { round, box } of paths) {
+            ctx.save();
+            if (round) ctx.clip(round);
+            ctx.clip(box);
+          }
+        } else if (entry?.kind === iconQuad) {
           const [id, color, alpha] = entry.p;
           if (visible()) paintIcon(id, color, alpha / 65535, q);
         } else if (entry?.kind === surfaceQuad) {
@@ -848,7 +865,10 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     const items = paintList(frame, entries, shaper, surfaceFor);
     const next = { width, height, scale, clear, epoch: shaper.epoch, items };
     const intact = canvasOwners.get(canvas) === owner && canvas.width === width && canvas.height === height;
-    const plan = planDamage(intact ? previousPaint : null, next);
+    // A ready view can replace a placeholder without changing any packet bytes.
+    const holes = views?.prepare(frame);
+    if (views && !holes) return needFull;
+    const plan = planDamage(intact && !views ? previousPaint : null, next);
     let nextSurfaceRect = null;
     // A failed draw must never become the basis of a subsequent partial frame.
     previousPaint = null;
@@ -858,7 +878,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       if (plan.rect) {
         const partial = plan.kind === "partial";
         const { x, y, w, h } = plan.rect;
-        nextSurfaceRect = render(frame, entries, plan.rect, partial ? items : null);
+        nextSurfaceRect = render(frame, entries, plan.rect, partial ? items : null, holes);
         if (isLost(ctx) || isLost(output) || scratchIsLost()) return retry;
         if (canvas.width !== width) canvas.width = width;
         if (canvas.height !== height) canvas.height = height;
@@ -877,6 +897,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       if (!(error instanceof DOMException)) throw error;
       return retry;
     }
+    views?.publish(holes, scale);
     canvasOwners.set(canvas, owner);
     if (items) previousPaint = next;
     const inspector = inspections.get(canvas);
@@ -937,6 +958,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       frame_cost: () => frameCost,
       submit_frame_ext,
     },
+    setHostViews(port) { views = port; previousPaint = null; },
     registerSurface,
     writeSurface,
     p95() {

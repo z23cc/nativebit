@@ -256,6 +256,9 @@ jobs:
           python3 -B scripts/test_web_workbench.py
           python3 scripts/build_web_workbench.py --package
 
+      - name: Check DOM views beneath the canvas in Chromium and WebKit
+        run: node bench/web/verify_views.mjs
+
       - name: Decode the catalog video in Chromium and WebKit
         run: node bench/web/verify_video.mjs
 

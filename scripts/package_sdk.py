@@ -187,6 +187,8 @@ REQUIRED = {
     "packages/nativebit/platform/video/player.mbt",
     "packages/nativebit/platform/web_signal/video.mbt",
     "platform/web/video.mjs",
+    "platform/web/host_views.mjs",
+    "packages/nativebit/platform/web_signal/host_views.mbt",
     "platform/macos/native/nb_video_macos.m",
     "platform/windows/native/nb_win_video.cpp",
     "platform/web/image_decoder.mjs",

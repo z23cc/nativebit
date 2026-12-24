@@ -9,6 +9,7 @@ struct SignalWebExtEntry[A] {
   ext_of : (A) -> @signal.WorkbenchExt
   icons : @web.WebIconPort
   surfaces : @web.WebSurfacePort
+  mut stage_views : ((A) -> Unit)?
   mut base_bytes : Int32
   mut ext_bytes : Int32
   mut shell_caps : Int32
@@ -26,6 +27,7 @@ pub fn[A] SignalWebExtEntry::new(
     ext_of: ext,
     icons: @web.WebIconPort::new(),
     surfaces: @web.WebSurfacePort::new(),
+    stage_views: None,
     base_bytes: 0,
     ext_bytes: 0,
     shell_caps: 0,
@@ -66,6 +68,9 @@ fn[A] SignalWebExtEntry::submit(
   let (base, sidecar) = match web.driver().staged_ext_packet() {
     Some({ sidecar: Some(sidecar), base, .. }) => (base, sidecar)
     _ => (bytes, [])
+  }
+  if self.stage_views is Some(stage) && self.entry.app() is Some(app) {
+    stage(app)
   }
   let res = @web.submit_frame(base, sidecar)
   match res {

@@ -557,3 +557,13 @@ clip. It is transparent and not drawn.
 - A host checks every rule before it draws and reads nothing beyond
   `total_bytes`. It answers `UnsupportedFeature` to an entry that breaks one, as
   for a fill. The window then sends boxes.
+
+## 15. Optional DOM views
+
+Use [connectHostViews](host_views.mjs) in `startApp` setup with a map of synchronous element factories. Only an entry that uses [the Web adapter](../../packages/nativebit/platform/web_signal/host_views.mbt) imports these functions. Each identity is the triple of session, window and instance (Wasm i64). Keep those values as BigInt.
+
+- `view_create(name, session, window, instance, packed)` returns −1 for unsupported, 0 for a passive element or 1 for an element with a native tab stop. The last argument is the NBAX v7 identity of its Group.
+- `view_action(session, window, instance, action)` destroys (0), retires (1), suspends (2), resumes (3), enters forward (4) or backward (5), or yields focus (6). Retirement blocks events immediately. Destruction waits for the covering frame or teardown.
+- `view_begin(frame, scale)` replaces only the staged table. Scale zero clears it. For each `view_place(session, window, instance, command, inert, x, y, w, h, opacity, zoom)`, send a `view_clip(x, y, w, h)` with zero or more `view_round(x, y, w, h, tl, tr, br, bl)` shapes. Geometry uses device pixels. The first region is visible. Later regions subtract from input only.
+
+The renderer checks the frame id, scale and isolated quad before painting. It applies the accepted coverage with destination-out in command order. Only a successful canvas commit publishes placement and hit regions. The real element stays in the mirror and the named Group owns it via `aria-owns`. Without this adapter the existing damage planner remains active.

@@ -124,7 +124,7 @@ pub fn SceneDriver::adopt_text_target(
   }
   scene.set_control_flags(
     node.id(),
-    scene.control_flags_of(node.id()) |
+    scene.declared_control_flags(node.id()) |
     @engine.ctrl_focusable |
     @engine.ctrl_text_input,
   )

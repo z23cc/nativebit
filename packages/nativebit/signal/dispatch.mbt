@@ -810,28 +810,11 @@ fn SceneDriver::accepted_entry(
 }
 
 ///|
-/// Whether `id` refuses input as disabled: its own bit, or for a list row its list's bit.
 fn SceneDriver::control_disabled(
   self : SceneDriver,
   id : @engine.StableId,
 ) -> Bool {
-  if (self.scene.control_flags_of(id) & @engine.ctrl_disabled) != 0U {
-    return true
-  }
-  let mut list_off = false
-  // The walk visits `id` first, then stops at its parent.
-  self.scene.ax_live_is_hidden(id, p => {
-    let at = engine_unpack(p)
-    if at == id {
-      return false
-    }
-    let f = self.scene.control_flags_of(at)
-    list_off = (f & @engine.ctrl_virtual_list) != 0U &&
-      (f & @engine.ctrl_disabled) != 0U
-    true
-  })
-  |> ignore
-  list_off
+  (self.scene.control_flags_of(id) & @engine.ctrl_disabled) != 0U
 }
 
 ///|

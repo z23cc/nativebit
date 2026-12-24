@@ -219,3 +219,20 @@ test "removing either a code decoration or a selection keeps the other painter" 
     assert_eq(painted(), (!remove_code, remove_code))
   }
 }
+
+///|
+test "making a region focusable under a disabled box preserves its own enabled state" {
+  let (d, root) = watch_fx()
+  let child = @signal.NodeHandle::box(
+    root.scope(),
+    d.scene(),
+    5UL,
+    layout=ax_row(),
+  )
+  assert_true(d.scene().set_control_flags(root.id(), @engine.ctrl_disabled))
+  assert_true(root.append(child))
+  d.text_region(child, color=selection_color) |> ignore
+  assert_false(d.focus_id(child.id()))
+  assert_true(d.scene().set_control_flags(root.id(), 0U))
+  assert_true(d.focus_id(child.id()))
+}

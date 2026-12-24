@@ -378,6 +378,7 @@ pub fn Scene::append_child(
     self.next_sibling[last] = c
   }
   self.parents[c] = p
+  self.inherit_disabled(c)
   self.next_sibling[c] = -1
   self.mark_structural_change(p)
   true
@@ -410,6 +411,7 @@ pub fn Scene::insert_child_before(
     self.next_sibling[prev] = c
   }
   self.parents[c] = p
+  self.inherit_disabled(c)
   self.mark_structural_change(p)
   true
 }
@@ -494,6 +496,7 @@ pub fn Scene::replace_children(
     let c = new_children[i].idx
     marks[c] = 0
     self.parents[c] = p
+    self.inherit_disabled(c)
     self.next_sibling[c] = next
     next = c
   }
@@ -709,7 +712,7 @@ pub fn Scene::set_control_flags(
 ) -> Bool {
   guard self.is_valid(id) else { return false }
   let slot = id.idx
-  let old = self.control_flags[slot]
+  let old = self.declared_flags(slot)
   if old == flags {
     return false
   }
@@ -718,11 +721,12 @@ pub fn Scene::set_control_flags(
     (flags & ctrl_editable_text) ||
     (old & ctrl_virtual_list) != (flags & ctrl_virtual_list)
   self.apply_slot_control_flags(slot, flags)
+  let _ = self.sync_slot_state_and_resolve(slot)
   if (old & ctrl_disabled) != (flags & ctrl_disabled) {
     // `publish_keymap_dfs` drops the bindings and `scope_dismissible` of a disabled node.
     self.keymap_dirty = true
+    self.inherit_children(slot)
   }
-  let _ = self.sync_slot_state_and_resolve(slot)
   if layout_changed {
     self.invalidate_measure_chain(slot)
     self.dirty = self.dirty | dirty_layout
@@ -1044,6 +1048,7 @@ pub fn Scene::detach_only_child(
   }
   self.first_child[parent.idx] = -1
   self.parents[child.idx] = -1
+  self.inherit_disabled(child.idx)
   self.mark_structural_change(parent.idx)
   true
 }

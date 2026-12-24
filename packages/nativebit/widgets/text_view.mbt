@@ -888,11 +888,7 @@ fn TextViewBuild::picture(
     }
     return
   }
-  let press = () => {
-    if !driver.is_disabled_within(parent) {
-      (self.on_link)(link)
-    }
-  }
+  let press = () => (self.on_link)(link)
   if shown.aside {
     driver.on_action(picture, press) |> ignore
     driver.mark_link(picture) |> ignore
@@ -908,22 +904,9 @@ fn TextViewBuild::picture(
   if self.options.link_menu {
     self.link_menu(sc, picture, link)
   }
-  // As for the links in a text: they follow what is disabled around them.
-  driver.on_layout(picture, _ => {
-    ui
-    .scene()
-    .set_control_flags(
-      picture.id(),
-      control_flags(
-        !driver.is_disabled_within(parent),
-        @engine.ctrl_clip_rounded,
-        focusable=!shown.aside,
-      ),
-    )
-    |> ignore
-    false
+  picture.bind_control_flags(() => {
+    control_flags(true, @engine.ctrl_clip_rounded, focusable=!shown.aside)
   })
-  |> ignore
 }
 
 ///|

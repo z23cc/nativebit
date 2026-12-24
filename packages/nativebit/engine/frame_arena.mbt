@@ -409,6 +409,7 @@ struct Scene {
   action_slot : Array[Int32]
   // M1.2 interaction state columns & refcounted structural StyleTable
   control_flags : Array[UInt32]
+  disabled_here : Array[Bool]
   style_ids : Array[Int32]
   state_masks : Array[UInt32]
   resolved_paints : Array[PaintProps]
@@ -563,6 +564,7 @@ pub fn Scene::new() -> Scene {
     action_scope: [],
     action_slot: [],
     control_flags: [],
+    disabled_here: [],
     style_ids: [],
     state_masks: [],
     resolved_paints: [],
@@ -1165,10 +1167,8 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.rects[idx] = LayoutRect::zero()
       self.scroll_x[idx] = 0.0
       self.scroll_y[idx] = 0.0
-      self.control_flags[idx] = 0U
+      // free_subtree already clears effective flags and state.
       self.style_ids[idx] = -1
-      self.state_masks[idx] = 0U
-      self.resolved_paints[idx] = PaintProps::default()
       self.scroll_pending_settle[idx] = false
       self.scroll_pending_scope[idx] = -1
       self.scroll_pending_slot[idx] = -1
@@ -1199,6 +1199,7 @@ fn Scene::alloc_slot(self : Scene) -> StableId {
       self.action_scope.push(-1)
       self.action_slot.push(-1)
       self.control_flags.push(0U)
+      self.disabled_here.push(false)
       self.style_ids.push(-1)
       self.state_masks.push(0U)
       self.resolved_paints.push(PaintProps::default())
@@ -1280,6 +1281,7 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
   self.style_table.release(self.style_ids[slot])
   self.style_ids[slot] = -1
   self.control_flags[slot] = 0U
+  self.disabled_here[slot] = false
   self.state_masks[slot] = 0U
   self.resolved_paints[slot] = PaintProps::default()
   self.scroll_pending_settle[slot] = false
@@ -1436,7 +1438,6 @@ fn Scene::write_node_fields(
     arena.action_scope[arena_idx],
     arena.action_slot[arena_idx],
   )
-  self.control_flags[slot] = new_flags
   let didx = arena.delta_idx[arena_idx]
   self.apply_slot_style_deltas(
     slot,

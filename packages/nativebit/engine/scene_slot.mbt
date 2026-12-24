@@ -119,6 +119,8 @@ fn Scene::apply_slot_control_flags(
   slot : Int32,
   flags : UInt32,
 ) -> Unit {
+  self.disabled_here[slot] = (flags & ctrl_disabled) != 0U
+  let flags = self.effective_flags(slot, flags)
   self.control_flags[slot] = flags
   let cur_id : StableId = { idx: slot, gen: self.slot_gen[slot], }
   if (flags & ctrl_disabled) != 0U {
@@ -157,4 +159,61 @@ fn Scene::apply_slot_vl(
   self.vl_rendered_bucket[slot] = rendered_bucket
   self.vl_origin_d[slot] = first_row.to_double() * row_h
   self.vl_total_h_d[slot] = total_rows.to_double() * row_h
+}
+
+///|
+/// Keep the declaration separate so re-enabling a parent does not re-enable
+/// a child the app disabled. All consumers read the effective control flags.
+fn Scene::effective_flags(self : Scene, slot : Int32, flags : UInt32) -> UInt32 {
+  let parent = self.parents[slot]
+  if parent >= 0 {
+    flags | (self.control_flags[parent] & ctrl_disabled)
+  } else {
+    flags
+  }
+}
+
+///|
+fn Scene::declared_flags(self : Scene, slot : Int32) -> UInt32 {
+  let flags = self.control_flags[slot]
+  if self.disabled_here[slot] {
+    flags
+  } else {
+    flags & ctrl_disabled.lnot()
+  }
+}
+
+///|
+/// For read-modify-write updates. Writing back `control_flags_of` would
+/// make a disabled ancestor's state permanent on the child.
+pub fn Scene::declared_control_flags(self : Scene, id : StableId) -> UInt32 {
+  if self.is_valid(id) {
+    self.declared_flags(id.idx)
+  } else {
+    0U
+  }
+}
+
+///|
+/// Reconciliation already visits every child in parent-first order. Incremental
+/// edits only visit branches whose effective state changed.
+fn Scene::inherit_disabled(self : Scene, slot : Int32) -> Unit {
+  let flags = self.declared_flags(slot)
+  if self.effective_flags(slot, flags) == self.control_flags[slot] {
+    return
+  }
+  self.apply_slot_control_flags(slot, flags)
+  self.sync_slot_state_and_resolve(slot) |> ignore
+  self.mark_slot_paint_dirty(slot)
+  self.mark_slot_hit_dirty(slot)
+  self.inherit_children(slot)
+}
+
+///|
+fn Scene::inherit_children(self : Scene, slot : Int32) -> Unit {
+  let mut child = self.first_child[slot]
+  while child >= 0 {
+    self.inherit_disabled(child)
+    child = self.next_sibling[child]
+  }
 }

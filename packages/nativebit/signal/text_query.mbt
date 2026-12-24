@@ -56,17 +56,12 @@ pub fn SceneDriver::on_layout(
 }
 
 ///|
-/// Whether `node` or a box around it is disabled. The engine asks each node for its own flag only,
-/// so parts that a box places inside itself follow that box with this.
+/// Whether `node` or a box around it is disabled.
 pub fn SceneDriver::is_disabled_within(
   self : SceneDriver,
   node : NodeHandle,
 ) -> Bool {
-  physical_equal(node.scene(), self.scene) &&
-  self.scene.ax_live_is_hidden(node.id(), p => {
-    (self.scene.control_flags_of(engine_unpack(p)) & @engine.ctrl_disabled) !=
-    0U
-  })
+  physical_equal(node.scene(), self.scene) && self.control_disabled(node.id())
 }
 
 ///|

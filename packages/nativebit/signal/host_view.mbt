@@ -390,7 +390,7 @@ fn HostViews::set_focusable(
   guard self.lookup(r.id) is Some(e) else { return }
   e.focusable = r.state is Ready && e.reported is Ready(true)
   let scene = self.ext.driver.scene
-  let old = scene.control_flags_of(r.id.node)
+  let old = scene.declared_control_flags(r.id.node)
   let mut flags = old & (@engine.ctrl_focusable | @engine.ctrl_skip_tab).lnot()
   if e.focusable {
     flags = flags | @engine.ctrl_focusable

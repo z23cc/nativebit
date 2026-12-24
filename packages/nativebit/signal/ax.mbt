@@ -791,9 +791,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       export_of[i] = parent_export
       continue
     }
-    // A row is disabled with its list.
-    let enabled = (nd.control_flags & @engine.ctrl_disabled) == 0U &&
-      !(is_row && (raw[p].control_flags & @engine.ctrl_disabled) != 0U)
+    let enabled = (nd.control_flags & @engine.ctrl_disabled) == 0U
     let is_focused = focused_pk != 0UL && pk == focused_pk
     let raw_label = if !label_note.is_empty() {
       label_note

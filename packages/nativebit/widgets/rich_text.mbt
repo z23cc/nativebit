@@ -240,7 +240,7 @@ fn Ui::rich_paragraph(
     id,
   ) => {
     let read = () => content.get().links.iter().find_first(l => l.id == id)
-    let link = self.rich_link(lsc, node, text, read)
+    let link = self.rich_link(lsc, text, read)
     if menu is Some(install) && read() is Some({ key: Some(key), .. }) {
       install(lsc, link, key)
     }
@@ -282,7 +282,6 @@ fn Ui::make_link(
 fn Ui::rich_link(
   self : Ui,
   sc : @signal.Scope,
-  paragraph : @signal.NodeHandle,
   text : @signal.NodeHandle,
   link : () -> RichLink?,
 ) -> @signal.NodeHandle {
@@ -290,9 +289,7 @@ fn Ui::rich_link(
   let driver = self.driver
   let graph = sc.graph()
   let press = () => {
-    if graph.untrack(link) is Some(l) &&
-      l.enabled &&
-      !driver.is_disabled_within(paragraph) {
+    if graph.untrack(link) is Some(l) && l.enabled {
       (l.press)()
     }
   }
@@ -357,7 +354,7 @@ fn Ui::rich_link(
     }
     let grew = (laid_out || placed != Some((l.start, l.end))) &&
       place_all(l, at.x - own.x, at.y - own.y)
-    let on = shown && l.enabled && !driver.is_disabled_within(paragraph)
+    let on = shown && l.enabled
     scene.set_control_flags(first.id(), control_flags(on, 0U)) |> ignore
     for box in more {
       scene.set_control_flags(box.id(), control_flags(on, 0U, focusable=false))

@@ -279,7 +279,7 @@ pub fn SceneDriver::text_region(
     let id = node.id()
     self.scene.set_control_flags(
       id,
-      self.scene.control_flags_of(id) | @engine.ctrl_focusable,
+      self.scene.declared_control_flags(id) | @engine.ctrl_focusable,
     )
     |> ignore
   }

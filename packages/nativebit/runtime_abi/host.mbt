@@ -834,7 +834,7 @@ fn make_focusable(node : @signal.NodeHandle) -> Unit {
   let scene = node.scene()
   scene.set_control_flags(
     node.id(),
-    scene.control_flags_of(node.id()) | @engine.ctrl_focusable,
+    scene.declared_control_flags(node.id()) | @engine.ctrl_focusable,
   )
   |> ignore
 }

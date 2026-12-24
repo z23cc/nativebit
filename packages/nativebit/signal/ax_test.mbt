@@ -431,3 +431,45 @@ test "randomly nested table declarations cannot invalidate the tree" {
     assert_true(@host.decode_nbax_v7(packet) is Ok(_))
   }
 }
+
+///|
+test "disabled ancestors block press, Tab, Space and accessibility" {
+  let (_, d) = sig_driver()
+  let root = d.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scene = d.scene()
+  let box = @signal.NodeHandle::box(root.scope(), scene, 2UL, layout=ax_row())
+  let button = @signal.NodeHandle::box(
+    root.scope(),
+    scene,
+    3UL,
+    layout=ax_row(),
+  )
+  assert_true(root.append(box))
+  assert_true(box.append(button))
+  button.bind_control_flags(() => @engine.ctrl_focusable)
+  let mut presses = 0
+  assert_true(d.on_action(button, () => presses += 1))
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(d.frame(shaper) is Staged(_))
+  assert_true(d.focus_id(button.id()))
+  assert_true(scene.set_control_flags(root.id(), @engine.ctrl_disabled))
+  assert_true(d.frame(shaper) is Staged(_))
+  d.push_pointer(4, 4, Down)
+  d.push_pointer(4, 4, Up)
+  d.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+  d.push_key(@signal.KeyInput::key(@engine.vk_space)) |> ignore
+  assert_eq(presses, 0)
+  assert_false(d.focus_id(button.id()))
+  let (rows, _) = ax_view(d.encode_ax_packet_v7(1U).unwrap())
+  let row = rows[ax_find(rows, button.id())]
+  assert_eq(row.flags & 1U, 0U)
+  assert_false(d.push_ax_action_packed(1, row.packed))
+  assert_true(scene.set_control_flags(box.id(), @engine.ctrl_disabled))
+  assert_true(scene.set_control_flags(root.id(), 0U))
+  assert_false(d.focus_id(button.id()))
+  assert_true(scene.set_control_flags(box.id(), 0U))
+  assert_true(d.frame(shaper) is Staged(_))
+  assert_true(d.focus_id(button.id()))
+  d.push_key(@signal.KeyInput::key(@engine.vk_space)) |> ignore
+  assert_eq(presses, 1)
+}

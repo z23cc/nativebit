@@ -306,6 +306,16 @@ pub fn TransformStyle::is_identity(self : TransformStyle) -> Bool {
 }
 
 ///|
+/// Whether a node with this transform and these `deltas` is as one without. A zoom never is, not
+/// even at 1: springs start from it, and what it holds can be moved into view.
+fn TransformStyle::is_absent(
+  self : TransformStyle,
+  deltas : Array[TransformDelta],
+) -> Bool {
+  self.is_identity() && !self.zooms_text && deltas.is_empty()
+}
+
+///|
 let xform_patch_tx : UInt32 = 1U
 
 ///|
@@ -815,7 +825,7 @@ pub fn FrameArena::set_transform(
     return
   }
   let clean_style = style.sanitize()
-  if clean_style.is_identity() && deltas.is_empty() {
+  if clean_style.is_absent(deltas) {
     return
   }
   let sd = self.ensure_cold().ensure_spring_data()

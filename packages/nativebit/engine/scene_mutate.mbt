@@ -777,8 +777,7 @@ pub fn Scene::set_text_target(
 
 ///|
 /// Sets the presentation transform of `id` and its state deltas, or clears both
-/// when the style is identity and there are no deltas. A zoom (`zooms_text`) stays one at any scale:
-/// what it holds can be moved into view.
+/// when they make no difference (`TransformStyle::is_absent`). Whether anything changed.
 pub fn Scene::set_node_transform(
   self : Scene,
   id : StableId,
@@ -788,7 +787,7 @@ pub fn Scene::set_node_transform(
   guard self.is_valid(id) else { return false }
   let clean = style.sanitize()
   let pk = pack_stable_id(id)
-  if clean.is_identity() && deltas.is_empty() && !clean.zooms_text {
+  if clean.is_absent(deltas) {
     guard self.cold is Some({ springs: Some(st), .. }) &&
       (st.base_xforms.contains(pk) || st.xform_deltas.contains(pk)) else {
       return false
@@ -797,6 +796,10 @@ pub fn Scene::set_node_transform(
     st.xform_deltas.remove(pk)
   } else {
     let st = self.ensure_cold().ensure_springs()
+    if st.base_xforms.get(pk) == Some(clean) &&
+      st.xform_deltas.get(pk).unwrap_or([]) == deltas {
+      return false
+    }
     st.base_xforms[pk] = clean
     if deltas.is_empty() {
       st.xform_deltas.remove(pk)

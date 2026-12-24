@@ -65,23 +65,20 @@ pub fn Scene::set_node_zoom(
   x : Double,
   y : Double,
 ) -> Bool {
-  guard self.is_valid(id) else { return false }
   let s = Float::from_double(sanitize_local_scale_d(scale))
-  let style : TransformStyle = {
-    translate_x_pt: Float::from_double(sanitize_double(x)),
-    translate_y_pt: Float::from_double(sanitize_double(y)),
-    scale_x: s,
-    scale_y: s,
-    pivot_x: 0.0,
-    pivot_y: 0.0,
-    zooms_text: true,
-  }
-  if self.cold is Some({ springs: Some(st), .. }) &&
-    st.base_xforms.get(pack_stable_id(id)) is Some(old) &&
-    old == style.sanitize() {
-    return false
-  }
-  self.set_node_transform(id, style, [])
+  self.set_node_transform(
+    id,
+    {
+      translate_x_pt: Float::from_double(sanitize_double(x)),
+      translate_y_pt: Float::from_double(sanitize_double(y)),
+      scale_x: s,
+      scale_y: s,
+      pivot_x: 0.0,
+      pivot_y: 0.0,
+      zooms_text: true,
+    },
+    [],
+  )
 }
 
 ///|

@@ -165,6 +165,9 @@ pub fn timeline(
     submit: on_edit,
     selection: () => selected.get(),
     select: keys => {
+      if selected.get() == keys {
+        return
+      }
       if selection is None {
         owned.set(keys)
       }

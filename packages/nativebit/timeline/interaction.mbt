@@ -35,7 +35,7 @@ priv enum Operation {
 ///|
 priv struct Gesture {
   op : Operation
-  anchor : UInt64?
+  collapse_to : UInt64?
   mut group : Group?
   down : (Double, Double)
   exact : Double
@@ -163,6 +163,22 @@ fn Editor::accepted(self : Editor) -> Unit {
 }
 
 ///|
+fn Mapping::show_clip(
+  self : Mapping,
+  d : Document,
+  c : Clip,
+  action : Action,
+) -> Mapping {
+  let frame = match action {
+    Right => c.end()
+    Move(_) if c.end() > self.origin && self.x(c.start) < self.width =>
+      self.origin
+    _ => c.start
+  }
+  self.reveal(d, frame, Some(d.rows[c.track]))
+}
+
+///|
 fn Editor::go(self : Editor, c : Clip, grow : Bool) -> Unit {
   let d = (self.source)()
   let keys = match self.active() {
@@ -177,13 +193,9 @@ fn Editor::go(self : Editor, c : Clip, grow : Bool) -> Unit {
     _ => [c.key]
   }
   self.cursor.set(Some((c.key, Move(0))))
-  self.body()
-  self.message.set("")
   (self.select)(keys)
-  self.view.set_if_changed(
-    self.view.peek().reveal(d, c.start, Some(d.rows[c.track])),
-  )
-  |> ignore
+  self.message.set("")
+  self.view.set_if_changed(self.view.peek().show_clip(d, c, Move(0))) |> ignore
 }
 
 ///|
@@ -267,7 +279,7 @@ fn Editor::evaluate(self : Editor, g : Gesture) -> (Plan, Int64?) raise Problem 
 fn Editor::begin(self : Editor, x : Double, y : Double, mods : UInt32) -> Unit {
   self.accepted()
   guard self.shown is Some((d, m, _)) && y < m.height else { return }
-  let mut anchor = None
+  let mut collapse_to = None
   let mut group = None
   let add = (mods & (@engine.mod_shift | self.ui.driver.primary_mod())) != 0U
   self.body()
@@ -277,15 +289,17 @@ fn Editor::begin(self : Editor, x : Double, y : Double, mods : UInt32) -> Unit {
     Scrub
   } else if d.hit(m, x, y) is Some(c) {
     guard (self.source)().current([c]) else { return }
-    anchor = Some(c.key)
+    self.ui.driver.claim_drag() |> ignore
     self.cursor.set(Some((c.key, Move(0))))
     if add {
-      self.ui.driver.claim_drag() |> ignore
       self.toggle(c.key)
       return
     }
     let keys = (self.selection)()
     let selected = if keys.contains(c.key) {
+      if keys.length() > 1 {
+        collapse_to = Some(c.key)
+      }
       keys
     } else {
       (self.select)([c.key])
@@ -308,7 +322,7 @@ fn Editor::begin(self : Editor, x : Double, y : Double, mods : UInt32) -> Unit {
   self.drag.set(
     Some({
       op,
-      anchor,
+      collapse_to,
       group,
       doc: d,
       exact: m.origin.to_double() + x / m.scale,
@@ -368,9 +382,11 @@ fn Editor::update(
     }
     Grab(cs, _) =>
       if !old.moved {
-        if old.anchor is Some(k) && d.clip(k) is Some(_) {
+        if old.collapse_to is Some(k) && d.clip(k) is Some(_) {
           (self.select)([k])
         }
+      } else if self.shown is (None | Some((_, _, None))) {
+        return
       } else if self.shown is Some((live, _, Some(result))) &&
         physical_equal(live.lanes, d.lanes) &&
         d.current(cs) {

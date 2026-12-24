@@ -21,17 +21,7 @@ fn Editor::step(
         let now = (self.source)()
         if now.clip(c.key) is Some(clip) {
           self.view.set_if_changed(
-            self.view
-            .peek()
-            .reveal(
-              now,
-              if action == Right {
-                clip.end()
-              } else {
-                clip.start
-              },
-              Some(now.rows[clip.track]),
-            ),
+            self.view.peek().show_clip(now, clip, action),
           )
           |> ignore
         }

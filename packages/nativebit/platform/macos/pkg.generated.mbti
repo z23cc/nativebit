@@ -65,6 +65,7 @@ pub suberror HostError {
 
 // Types and methods
 type AppContext
+pub fn AppContext::accept_quit(Self, UInt64) -> Bool
 pub fn AppContext::ack_barrier(Self, UInt64) -> Unit
 pub fn AppContext::active_display_links(Self) -> Int32
 pub fn AppContext::atlas_evictions(Self) -> UInt32

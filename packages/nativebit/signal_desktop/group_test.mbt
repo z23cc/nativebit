@@ -134,8 +134,23 @@ test "a quit waits for a guarded window's frame in flight, then all allow" {
   assert_eq(group.quit_state(), Accepted(7UL))
   assert_eq(group.ids(), [])
   group.finish()
+  group.finish()
   assert_eq(confirmed, [7UL])
   assert_eq(cancelled, [8UL])
+}
+
+///|
+test "accepting a quit never invokes the refusal callback" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let cancelled = []
+  let group = @signal_desktop.SignalWindowGroup::new(
+    create=req => backend.create(req),
+    cancel_quit=t => cancelled.push(t),
+  )
+  group.turn(m => m.open(one_text) |> ignore)
+  group.dispatch(batch([Command(AppQuitRequested(9UL))]), _ => ())
+  group.finish()
+  assert_eq(cancelled, [])
 }
 
 ///|
@@ -145,6 +160,7 @@ test "one refusal hands the token back and replays the queued tail" {
   let group = @signal_desktop.SignalWindowGroup::new(
     create=req => backend.create(req),
     cancel_quit=t => cancelled.push(t),
+    confirm_quit=_ => abort("refused quit was accepted"),
   )
   let mut closes = 0
   group.turn(m => {

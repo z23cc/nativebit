@@ -1946,9 +1946,26 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
 
 @interface NbAppDelegate : NSObject <NSApplicationDelegate>
 @property(nonatomic, weak) NbAppContext *app;
+@property(nonatomic) NSAppleEventManagerSuspensionID quitReply;
+- (void)answerQuit:(BOOL)accepted;
 @end
 
 @implementation NbAppDelegate
+- (void)answerQuit:(BOOL)accepted {
+  NSAppleEventManagerSuspensionID sid = self.quitReply;
+  if (!sid) return;
+  self.quitReply = 0;
+  NSAppleEventManager *manager = NSAppleEventManager.sharedAppleEventManager;
+  NSAppleEventDescriptor *reply = [manager replyAppleEventForSuspensionID:sid];
+  if (reply.descriptorType != typeNull) {
+    // AppKit may already have written the error for NSTerminateCancel.
+    if (accepted) [reply removeParamDescriptorWithKeyword:keyErrorNumber];
+    else [reply setParamDescriptor:[NSAppleEventDescriptor descriptorWithInt32:userCanceledErr]
+                        forKeyword:keyErrorNumber];
+  }
+  [manager resumeWithSuspensionID:sid];
+}
+
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
   (void)sender;
   NbAppContext *app = self.app;
@@ -1968,6 +1985,12 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
         app, NB_HOST_CMD_APP_QUIT_REQUESTED, 0U, tok, 0U, 0.0f, 0.0f, 0U, nil, YES);
     if (h != 0ULL) {
       app.pendingQuitToken = tok;
+      // Only the event that owns this token waits. A duplicate gets AppKit's cancellation.
+      NSAppleEventManager *manager = NSAppleEventManager.sharedAppleEventManager;
+      NSAppleEventDescriptor *event = manager.currentAppleEvent;
+      if (event.eventClass == kCoreEventClass && event.eventID == kAEQuitApplication) {
+        self.quitReply = [manager suspendCurrentAppleEvent];
+      }
     }
   }
   // Never return NSTerminateLater (enters NSModalPanelRunLoopMode inside sendEvent: -> deadlock).
@@ -2501,6 +2524,7 @@ static BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
 
 void nb_apple_cleanup_app_on_destroy(NbAppContext *app) {
   if (app == nil) return;
+  [app.appDelegate answerQuit:NO];
   nb_invalidate_all_display_links(app);
   nb_dialog_cleanup_all_on_app_destroy(app);
   NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
@@ -3595,6 +3619,7 @@ int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token) {
       return 0;
     }
     app.authorizedQuitToken = quit_token;
+    [app.appDelegate answerQuit:YES];
     if (!app.testSuppressTerminateCall && app.appBootstrapped) {
       [NSApp terminate:nil];
     }
@@ -3602,7 +3627,7 @@ int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token) {
   }
 }
 
-int32_t nb_host_app_cancel_quit(int64_t app_handle, uint64_t quit_token) {
+static int32_t nb_finish_quit(int64_t app_handle, uint64_t quit_token, BOOL accepted) {
   if (app_handle == 0 || quit_token == 0ULL) return 0;
   @autoreleasepool {
     NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)app_handle;
@@ -3611,8 +3636,17 @@ int32_t nb_host_app_cancel_quit(int64_t app_handle, uint64_t quit_token) {
     }
     app.pendingQuitToken = 0ULL;
     app.authorizedQuitToken = 0ULL;
+    [app.appDelegate answerQuit:accepted];
     return 1;
   }
+}
+
+int32_t nb_host_app_accept_quit(int64_t app_handle, uint64_t quit_token) {
+  return nb_finish_quit(app_handle, quit_token, YES);
+}
+
+int32_t nb_host_app_cancel_quit(int64_t app_handle, uint64_t quit_token) {
+  return nb_finish_quit(app_handle, quit_token, NO);
 }
 
 void nb_host_window_set_frame_demand(int64_t window_handle, int32_t active) {

@@ -23,7 +23,7 @@ pub fn drive(
   tracking_poll? : () -> @host.DispatchBatch raise,
   ack~ : (UInt64) -> Unit,
   cancel_quit~ : (UInt64) -> Unit,
-  confirm_quit~ : (UInt64) -> Unit = cancel_quit,
+  confirm_quit~ : (UInt64) -> Unit = _ => (),
   pace_in_loop~ : Bool = false,
   on_app_menu? : (UInt64, UInt32) -> Unit,
   on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,

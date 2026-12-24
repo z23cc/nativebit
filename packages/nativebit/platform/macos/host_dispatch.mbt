@@ -50,6 +50,12 @@ extern "C" fn nb_host_app_confirm_quit(
 ) -> Int32 = "nb_host_app_confirm_quit"
 
 ///|
+extern "C" fn nb_host_app_accept_quit(
+  app_handle : Int64,
+  quit_token : UInt64,
+) -> Int32 = "nb_host_app_accept_quit"
+
+///|
 extern "C" fn nb_host_app_cancel_quit(
   app_handle : Int64,
   quit_token : UInt64,
@@ -604,6 +610,14 @@ pub fn AppContext::confirm_quit(self : AppContext, quit_token : UInt64) -> Bool 
   self.handle != 0L &&
   quit_token != 0UL &&
   nb_host_app_confirm_quit(self.handle, quit_token) != 0
+}
+
+///|
+/// Accept a quit when the caller owns teardown and will return from its run loop.
+pub fn AppContext::accept_quit(self : AppContext, quit_token : UInt64) -> Bool {
+  self.handle != 0L &&
+  quit_token != 0UL &&
+  nb_host_app_accept_quit(self.handle, quit_token) != 0
 }
 
 ///|

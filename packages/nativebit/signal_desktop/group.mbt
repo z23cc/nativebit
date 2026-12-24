@@ -76,7 +76,7 @@ struct SignalWindowManager {
 pub fn SignalWindowGroup::new(
   create~ : (WindowRequest) -> NativeWindowOps raise,
   cancel_quit~ : (UInt64) -> Unit,
-  confirm_quit~ : (UInt64) -> Unit = cancel_quit,
+  confirm_quit~ : (UInt64) -> Unit = _ => (),
   on_app_menu? : (UInt64, UInt32) -> Unit,
   on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
 ) -> SignalWindowGroup {

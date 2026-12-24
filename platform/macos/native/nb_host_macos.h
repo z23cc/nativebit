@@ -43,6 +43,7 @@ void nb_host_clear_live_resize_callback(int64_t app_handle);
 
 // Non-modal one-shot quit-token handshake & ProMotion CADisplayLink introspection
 int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token);
+int32_t nb_host_app_accept_quit(int64_t app_handle, uint64_t quit_token);
 int32_t nb_host_app_cancel_quit(int64_t app_handle, uint64_t quit_token);
 int32_t nb_host_window_max_fps(int64_t window_handle);
 uint64_t nb_host_window_display_tick_serial(int64_t window_handle);

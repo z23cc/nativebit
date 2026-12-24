@@ -39,6 +39,7 @@ pub fn run_signal_windows(
     ack=serial => ctx.ack_barrier(serial),
     // The windows close themselves; `confirm_quit` would end the process here.
     cancel_quit=token => ctx.cancel_quit(token) |> ignore,
+    confirm_quit=token => ctx.accept_quit(token) |> ignore,
     on_app_menu?,
     on_window_error?,
   )

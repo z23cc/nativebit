@@ -1,0 +1,109 @@
+#import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
+#include <assert.h>
+#include <unistd.h>
+#include "platform/macos/native/nb_host.h"
+#include "platform/macos/native/nb_window_macos.m"
+
+static AppleEvent events[8], replies[8];
+static int count;
+static int dispatchEvent(AEEventID eventID, BOOL reason) {
+  NSAppleEventDescriptor *event = [NSAppleEventDescriptor
+      appleEventWithEventClass:kCoreEventClass eventID:eventID
+      targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:getpid()]
+      returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+  if (reason) [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithEnumCode:'logo']
+                              forKeyword:'why?'];
+  NSAppleEventDescriptor *reply = [NSAppleEventDescriptor
+      appleEventWithEventClass:kCoreEventClass eventID:kAEAnswer
+      targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:getpid()]
+      returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+  int n = count++;
+  assert(AEDuplicateDesc(reply.aeDesc, &replies[n]) == noErr);
+  assert(AEDuplicateDesc(event.aeDesc, &events[n]) == noErr);
+  OSErr err = [NSAppleEventManager.sharedAppleEventManager dispatchRawAppleEvent:&events[n]
+      withRawReply:&replies[n] handlerRefCon:(SRefCon)&replies[n]];
+  AppleEvent copy = {0};
+  assert(AEDuplicateDesc(&replies[n], &copy) == noErr);
+  reply = [[NSAppleEventDescriptor alloc] initWithAEDescNoCopy:&copy];
+  return err ?: [reply paramDescriptorForKeyword:keyErrorNumber].int32Value;
+}
+
+// AppKit invalidates the reply descriptor when it resumes the event.
+static int resumes, result;
+@implementation NSAppleEventManager (TestQuit)
+- (void)testResume:(NSAppleEventManagerSuspensionID)sid {
+  NSAppleEventDescriptor *reply = [self replyAppleEventForSuspensionID:sid];
+  assert(reply && reply.descriptorType != typeNull);
+  result = [reply paramDescriptorForKeyword:keyErrorNumber].int32Value;
+  ++resumes;
+  [self testResume:sid];
+}
+@end
+
+@interface ProbeWindow : NSWindow
+@property(nonatomic) BOOL minimized;
+@end
+@implementation ProbeWindow
+- (BOOL)isMiniaturized { return self.minimized; }
+- (void)deminiaturize:(id)sender { (void)sender; self.minimized = NO; }
+- (void)orderWindow:(NSWindowOrderingMode)mode relativeTo:(NSInteger)other {
+  if (mode == NSWindowOut) [super orderWindow:mode relativeTo:other];
+}
+@end
+
+static void testReopen(void) {
+  ProbeWindow *w = [[ProbeWindow alloc] initWithContentRect:NSMakeRect(-30000,-30000,100,100)
+      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskMiniaturizable
+      backing:NSBackingStoreBuffered defer:NO];
+  w.animationBehavior = NSWindowAnimationBehaviorNone;
+  w.minimized = YES;
+  assert(w.isMiniaturized && !w.isVisible);
+  assert(dispatchEvent(kAEReopenApplication, NO) == 0);
+  assert(!w.isMiniaturized && !w.isVisible);
+}
+
+int main(void) {
+  @autoreleasepool {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    int64_t h = nb_host_app_create();
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)h;
+    NbAppDelegate *delegate = [NbAppDelegate new];
+    delegate.app = app;
+    app.appDelegate = delegate;
+    NSApp.delegate = delegate;
+    [NSApp finishLaunching];
+    testReopen();
+    app.testSuppressTerminateCall = YES;
+    Class cls = NSAppleEventManager.class;
+    method_exchangeImplementations(class_getInstanceMethod(cls, @selector(testResume:)),
+        class_getInstanceMethod(cls, @selector(resumeWithSuspensionID:)));
+    assert([delegate applicationShouldTerminate:NSApp] == NSTerminateCancel);
+    assert(nb_host_app_cancel_quit(h, app.pendingQuitToken) && resumes == 0);
+    for (int i = 0; i < 4; ++i) {
+      assert(dispatchEvent(kAEQuitApplication, i != 1) == 0);
+      assert(app.pendingQuitToken != 0);
+      assert(resumes == i);
+      uint64_t token = app.pendingQuitToken;
+      if (i == 0) {
+        assert(dispatchEvent(kAEQuitApplication, NO) == userCanceledErr);
+        assert(!nb_host_app_cancel_quit(h, token + 1));
+        assert(nb_host_app_confirm_quit(h, token));
+        assert([delegate applicationShouldTerminate:NSApp] == NSTerminateNow);
+      } else if (i == 1) {
+        assert(nb_host_app_accept_quit(h, token));
+      } else if (i == 2) {
+        assert(nb_host_app_cancel_quit(h, token));
+      } else {
+        nb_host_app_destroy(h);
+      }
+      assert(resumes == i + 1 && result == (i < 2 ? 0 : userCanceledErr));
+    }
+    for (int i = 0; i < count; ++i) {
+      AEDisposeDesc(&events[i]);
+      AEDisposeDesc(&replies[i]);
+    }
+  }
+  return 0;
+}

@@ -333,7 +333,7 @@ pub fn run_signal(
     let token = mac.quit_token()
     if token != 0UL {
       // The window closes itself; `confirm_quit` would end the process here.
-      ctx.cancel_quit(token) |> ignore
+      ctx.accept_quit(token) |> ignore
     }
   }
   defer win.set_frame_demand(false)

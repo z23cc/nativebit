@@ -313,6 +313,7 @@ fn Ui::output_view(
     flex_shrink: 0.0,
     gap: 4.0,
   })
+  let sc = self.driver.physical_scope(sc, root)
   let band = self.surface(sc, root, layout={
     ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(viewport_h))),
     direction: Row,

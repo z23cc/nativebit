@@ -1417,6 +1417,21 @@ void test_right_to_left_cut(int64_t app) {
 }
 
 void test_line_spans(int64_t app) {
+  // "File 42" followed by shalom or marhaba. DirectWrite's range edges are the caret oracle.
+  constexpr uint16_t hebrew[]{'F', 'i', 'l', 'e', ' ', '4', '2', ' ', 0x05E9, 0x05DC, 0x05D5, 0x05DD};
+  constexpr uint16_t arabic[]{'F', 'i', 'l', 'e', ' ', '4', '2', ' ', 0x0645, 0x0631, 0x062D, 0x0628, 0x0627};
+  for (uint32_t flag : {128U, 256U}) {
+    for (auto mixed : {shape_styled(app, hebrew, 20, -1, {flag, 0U}),
+                       shape_styled(app, arabic, 20, -1, {flag, 0U})}) {
+      float latin[4]{}, other[4]{};
+      CHECK(nb_host_shape_line_spans(app, mixed.id, 0, 0, 1, latin, 2) == 1);
+      CHECK(nb_host_shape_line_spans(app, mixed.id, 0, 8, 9, other, 2) == 1);
+      CHECK((latin[0] > other[0]) == (flag == 256U));
+      CHECK(std::abs(caret(app, mixed.id, 0, 1) - latin[1]) < 0.1f);
+      CHECK(std::abs(caret(app, mixed.id, 0, 9) - other[0]) < 0.1f);
+      release(app, mixed.id);
+    }
+  }
   constexpr uint16_t text[]{'a', 'b', 0x05D0, 0x05D1, 'c'};
   uint32_t lines = 0;
   const auto id = shape(app, text, 20.0f, lines);

@@ -821,6 +821,7 @@ pub fn SceneDriver::on_window_closing(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::owns_scope(Self, Scope) -> Bool
 pub fn SceneDriver::pending_input(Self) -> Int32
 pub fn SceneDriver::phase(Self) -> FramePhase
+pub fn SceneDriver::physical_scope(Self, Scope, NodeHandle) -> Scope
 pub fn SceneDriver::picture_wait_ms(Self, Int32) -> Int32
 pub fn SceneDriver::pictures_pending(Self) -> Bool
 pub fn SceneDriver::primary_mod(Self) -> UInt32

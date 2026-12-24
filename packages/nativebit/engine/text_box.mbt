@@ -86,10 +86,20 @@ fn StyledText::with_boxes(req : StyledText) -> StyledText {
       None
     }
   })
-  guard !boxes.is_empty() else { return { ..req, runs, } }
+  { ..req, runs, }.place_boxes(boxes)
+}
+
+///|
+/// Re-evaluate neutral placeholders when a window supplies the paragraph base.
+fn StyledText::place_boxes(
+  req : StyledText,
+  boxes : Array[Int32],
+) -> StyledText {
+  guard !boxes.is_empty() else { return req }
+  let text = req.text
   let out = StringBuilder()
   let mut from = 0
-  for i, rtl in box_directions(text, boxes) {
+  for i, rtl in box_directions(text, boxes, req.direction) {
     out.write_view(text[from:boxes[i]])
     out.write_char(if rtl { '\u{5D0}' } else { 'I' })
     from = boxes[i] + 1
@@ -101,21 +111,26 @@ fn StyledText::with_boxes(req : StyledText) -> StyledText {
     }
   }
   out.write_view(text[from:])
-  { ..req, text: out.to_string(), runs, }
+  { ..req, text: out.to_string(), }
 }
 
 ///|
 /// Which of the `boxes` stand in right-to-left text, as U+FFFC would: with the letters around it
 /// when they agree, and otherwise with the first letter of its line.
-fn box_directions(text : String, boxes : Array[Int32]) -> Array[Bool] {
+fn box_directions(
+  text : String,
+  boxes : Array[Int32],
+  dir : WritingDirection?,
+) -> Array[Bool] {
   let out = Array::make(boxes.length(), false)
-  let mut first : Bool? = None
+  let base = dir.map(d => d is Rtl)
+  let mut first = base
   let mut before : Bool? = None
   // The boxes that no letter follows yet.
   let mut open = 0
   let mut seen = 0
   let close = (after : Bool?) => {
-    let own = if before == after { before } else { first }
+    let own = if before is Some(_) && before == after { before } else { first }
     for i in open..<seen {
       out[i] = own == Some(true)
     }
@@ -127,7 +142,7 @@ fn box_directions(text : String, boxes : Array[Int32]) -> Array[Bool] {
       seen += 1
     } else if c == 0x0A {
       close(None)
-      first = None
+      first = base
       before = None
     } else if !extends_cluster(c) {
       // Letters alone say a direction. Marks, digits and signs take the one around them.

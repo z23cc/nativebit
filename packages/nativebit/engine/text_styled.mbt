@@ -69,6 +69,7 @@ pub struct StyledText {
   format : TextFormat
   runs : Array[TextRun]
   reuse : UInt32
+  direction : WritingDirection?
 }
 
 ///|
@@ -79,6 +80,7 @@ pub fn StyledText::new(
   max_w_pt : Float,
   runs? : Array[TextRun],
   reuse~ : UInt32 = 0U,
+  direction? : WritingDirection,
 ) -> StyledText {
   let runs = match (runs, style.format.runs) {
     (Some(runs), _) | (None, Some({ raw: runs, .. })) => runs
@@ -91,6 +93,7 @@ pub fn StyledText::new(
     wrap: style.wrap,
     format: style.format,
     runs: checked_runs(text, runs),
+    direction,
     reuse,
   }
   req.with_boxes()
@@ -194,6 +197,7 @@ fn StyledText::spacing_runs(self : StyledText) -> Array[TextRun] {
 ///   color, the bits of its size scale as a float, and the color.
 ///
 /// Bits 16-23 of both face words identify the app family. Zero keeps Ui or Mono.
+/// Bits 7 and 8 force LTR and RTL respectively. Neither keeps host auto-detection.
 /// Bit 6 adds a float word to the header and each run for spacing in logical points.
 ///
 /// Bit 5 of a run's face makes it an inline box: one letter that the host does not draw, and makes as
@@ -205,6 +209,11 @@ pub fn StyledText::packed(self : StyledText) -> Array[UInt32] {
   let out = [
     (base & (15U | EllipsisBit)) |
     (base >> 24 << 16) |
+    (match self.direction {
+      None => 0U
+      Some(Ltr) => 128U
+      Some(Rtl) => 256U
+    }) |
     (if self.wrap { 0U } else { 0x10U }),
     self.format.max_lines().reinterpret_as_uint(),
   ]
@@ -262,6 +271,13 @@ pub fn SpanQuery::new(
 let styled_metrics : StyledMetrics = {
   shape: shape_deterministic,
   spans: (shaper, q) => {
+    if shaper.shapes.get(q.shape_id) is Some(entry) &&
+      entry.font_epoch == shaper.font_epoch &&
+      entry.visual is Some(v) &&
+      q.line >= 0 &&
+      q.line < entry.lines.length() {
+      return mock_spans(v, entry.lines[q.line], q)
+    }
     guard shaper.caret_x_for_utf16(q.shape_id, q.line, q.start) is Some(a) &&
       shaper.caret_x_for_utf16(q.shape_id, q.line, q.end) is Some(b) else {
       return []
@@ -325,6 +341,7 @@ fn styled_request(
     wrap: style.wrap,
     format,
     runs: shown_runs(format.runs),
+    direction: None,
     reuse,
   }
 }
@@ -769,11 +786,7 @@ fn shape_deterministic(
     font_epoch,
     text,
     font_size_pt: base,
-    advances: Some(adv),
-    rtl: spaced &&
-    len > 0 &&
-    text.code_unit_at(0).to_int()
-    is (0x590..<=0x8FF | 0xFB1D..<=0xFDFF | 0xFE70..<=0xFEFC),
+    visual: Some(mock_stops(req, lines, adv, spaced)),
     lines,
   }
   { shape_id, font_epoch, width_pt: widest, height_pt: y, lines, }

@@ -436,6 +436,7 @@ fn[T : TextLayoutPort] Scene::measure_node(
   shaper : T,
   forced_w~ : Float = -1.0,
 ) -> (Float, Float) {
+  shaper.flow_box(self, slot, false)
   let wq = quantize_pt(avail_w)
   let hq = quantize_pt(avail_h)
   let pwq = quantize_pt(pct_w)

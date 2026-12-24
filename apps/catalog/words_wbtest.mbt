@@ -159,6 +159,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Description list
       #|Names and values.
       #|Reading direction
+      #|Inbox 42 · שלום · مرحبا
       #|A short status or count.
       #|NativeBit   RELEASE   01
       #|Shortcuts next to what they do.

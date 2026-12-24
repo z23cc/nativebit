@@ -609,6 +609,7 @@ pub fn Ui::zoom_pan(
     pad_r: 0.0,
     pad_b: 0.0,
   })
+  let sc = driver.physical_scope(sc, root)
   root.bind_control_flags(() => control_flags(true, 0U, focusable=enabled()))
   self.bind_focus_ring(root)
   // As large as the viewport, so that the viewport has nothing to scroll by itself.

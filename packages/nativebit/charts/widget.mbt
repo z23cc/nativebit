@@ -450,6 +450,7 @@ pub fn chart(
       direction: Column,
     },
   )
+  let sc = ui.driver.physical_scope(sc, node)
   let mut metrics : &@engine.TextLayoutPort? = None
   ui.driver
   .surface_ext()

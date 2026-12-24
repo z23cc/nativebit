@@ -115,6 +115,7 @@ pub fn timeline(
     },
     paint=p => { ..@engine.PaintStyle::default(), bg: p.bg_surface, },
   )
+  let sc = driver.physical_scope(sc, root)
   let view = sc.signal(Mapping::new(1, 1, scale~))
   let owned = sc.signal([])
   let pointer = driver.watch_pointer(root)

@@ -18,6 +18,10 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
         mirrored.update(on => !on)
       })
       |> ignore
+      ui.text(sc, body, () => "Inbox 42 · שלום · مرحبا", size=17, color=p => {
+        p.text_primary
+      })
+      |> ignore
     },
   )
   d.section(

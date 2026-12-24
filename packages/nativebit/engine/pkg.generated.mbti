@@ -1974,8 +1974,9 @@ pub struct StyledText {
   format : TextFormat
   runs : Array[TextRun]
   reuse : UInt32
+  direction : WritingDirection?
 }
-pub fn StyledText::new(String, TextStyle, Float, runs? : Array[TextRun], reuse? : UInt32) -> Self
+pub fn StyledText::new(String, TextStyle, Float, runs? : Array[TextRun], reuse? : UInt32, direction? : WritingDirection) -> Self
 pub fn StyledText::packed(Self) -> Array[UInt32]
 
 #derive(Eq, @debug.Debug)

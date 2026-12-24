@@ -110,9 +110,9 @@ priv struct DeterministicShapeEntry {
   font_epoch : UInt32
   text : String
   font_size_pt : Float
-  /// Advance of each code unit of styled text.
-  advances : Array[Float]?
-  rtl : Bool
+  /// Per UTF-16 unit, the leading and trailing visual edges of its cluster.
+  /// Only a styled paragraph needs these. Continuations have no stop of their own.
+  visual : Array[Float]?
   lines : Array[ShapedLine]
 }
 
@@ -213,24 +213,6 @@ fn unit_advance(text : String, i : Int32, size : Float) -> (Float, Int32) {
 }
 
 ///|
-fn DeterministicShapeEntry::advance(
-  self : DeterministicShapeEntry,
-  i : Int32,
-) -> (Float, Int32) {
-  let (adv, step) = unit_advance(self.text, i, self.font_size_pt)
-  match self.advances {
-    Some(advances) => {
-      let mut end = i + step
-      while end < advances.length() && advances[end] < 0 {
-        end += 1
-      }
-      (advances[i], end - i)
-    }
-    None => (adv, step)
-  }
-}
-
-///|
 pub fn DeterministicMetricsShaper::shape_paragraph(
   self : DeterministicMetricsShaper,
   text : String,
@@ -305,8 +287,7 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
     font_epoch: self.font_epoch,
     text,
     font_size_pt: size,
-    advances: None,
-    rtl: false,
+    visual: None,
     lines,
   }
   {
@@ -345,26 +326,21 @@ pub fn DeterministicMetricsShaper::caret_x_for_utf16(
   if abs_utf16 < lo || abs_utf16 > hi {
     return None
   }
-  let text = entry.text
-  let mut target = abs_utf16
-  if target > lo && target < hi {
-    if is_low_surrogate(text.code_unit_at(target).to_int()) &&
-      is_high_surrogate(text.code_unit_at(target - 1).to_int()) {
-      target = target - 1
-    }
+  // A target inside a surrogate pair is before its indivisible step.
+  if entry.visual is Some(v) {
+    return Some(mock_caret(v, ln, abs_utf16))
   }
-
   let mut i = lo
   let mut x : Float = 0.0
-  while i < target {
-    let (adv, step) = entry.advance(i)
-    if i + step > target {
+  while i < abs_utf16 {
+    let (adv, step) = unit_advance(entry.text, i, entry.font_size_pt)
+    if i + step > abs_utf16 {
       break
     }
     x = x + adv
     i = i + step
   }
-  Some(if entry.rtl { ln.width_pt - x } else { x })
+  Some(x)
 }
 
 ///|
@@ -374,34 +350,7 @@ pub fn DeterministicMetricsShaper::utf16_for_x(
   line_idx : Int32,
   x_pt : Float,
 ) -> Int32? {
-  guard self.shapes.get(shape_id) is Some(entry) else { return None }
-  if entry.font_epoch != self.font_epoch ||
-    line_idx < 0 ||
-    line_idx >= entry.lines.length() {
-    return None
-  }
-  let ln = entry.lines[line_idx]
-  let lo = ln.utf16_start
-  let hi = lo + ln.utf16_len
-  let x_pt = if entry.rtl { ln.width_pt - x_pt } else { x_pt }
-  if x_pt.is_nan() || (x_pt.is_inf() && x_pt < 0.0) || x_pt <= 0.0 {
-    return Some(lo)
-  }
-  if x_pt.is_inf() && x_pt > 0.0 {
-    return Some(hi)
-  }
-  let mut i = lo
-  let mut cur_x : Float = 0.0
-  while i < hi {
-    let (adv, step) = entry.advance(i)
-    let mid = cur_x + adv * (0.5 : Float)
-    if x_pt <= mid {
-      return Some(i)
-    }
-    cur_x = cur_x + adv
-    i = i + step
-  }
-  Some(hi)
+  self.mock_hit(shape_id, line_idx, x_pt, false)
 }
 
 ///|
@@ -413,6 +362,17 @@ pub fn DeterministicMetricsShaper::glyph_utf16_for_x(
   line_idx : Int32,
   x_pt : Float,
 ) -> Int32? {
+  self.mock_hit(shape_id, line_idx, x_pt, true)
+}
+
+///|
+fn DeterministicMetricsShaper::mock_hit(
+  self : DeterministicMetricsShaper,
+  shape_id : UInt32,
+  line_idx : Int32,
+  x_pt : Float,
+  glyph : Bool,
+) -> Int32? {
   guard self.shapes.get(shape_id) is Some(entry) else { return None }
   if entry.font_epoch != self.font_epoch ||
     line_idx < 0 ||
@@ -422,8 +382,10 @@ pub fn DeterministicMetricsShaper::glyph_utf16_for_x(
   let ln = entry.lines[line_idx]
   let lo = ln.utf16_start
   let hi = lo + ln.utf16_len
-  let x_pt = if entry.rtl { ln.width_pt - x_pt } else { x_pt }
-  if lo >= hi || x_pt.is_nan() || (x_pt.is_inf() && x_pt < 0.0) || x_pt <= 0.0 {
+  if entry.visual is Some(v) {
+    return Some(mock_hit(v, ln, x_pt, glyph))
+  }
+  if lo >= hi || x_pt.is_nan() || x_pt <= 0.0 {
     return Some(lo)
   }
   let mut i = lo
@@ -431,14 +393,14 @@ pub fn DeterministicMetricsShaper::glyph_utf16_for_x(
   let mut cur_x : Float = 0.0
   while i < hi {
     last_i = i
-    let (adv, step) = entry.advance(i)
-    cur_x = cur_x + adv
-    if x_pt < cur_x {
+    let (adv, step) = unit_advance(entry.text, i, entry.font_size_pt)
+    if (if glyph { x_pt < cur_x + adv } else { x_pt <= cur_x + adv * 0.5 }) {
       return Some(i)
     }
+    cur_x += adv
     i = i + step
   }
-  Some(last_i)
+  Some(if glyph { last_i } else { hi })
 }
 
 ///|

@@ -919,6 +919,8 @@ enum {
   NB_FACE_MASK = 0xFF000FU,
   NB_STYLE_NOWRAP = 0x10U,
   NB_STYLE_ELLIPSIS = 0x20U,
+  NB_STYLE_LTR = 0x80U,
+  NB_STYLE_RTL = 0x100U,
   NB_RUN_COLORED = 0x10U,
   NB_RUN_BOX = 0x20U,
   NB_RUN_WORDS = 5,
@@ -1238,6 +1240,7 @@ static BOOL nb_reads_right_to_left(NSString *str, CFIndex start, CFIndex end) {
 static CTLineRef nb_create_cut_line(
     NSAttributedString *attr_str,
     CTTypesetterRef ts,
+    uint32_t style,
     CFIndex para_start,
     CFIndex start,
     CFIndex end,
@@ -1254,7 +1257,8 @@ static CTLineRef nb_create_cut_line(
     most = MIN(end, MAX(most, (CFIndex)NSMaxRange(first)));
   }
   // Without a letter before the cut, a mark keeps the direction the whole line has.
-  BOOL rtl = nb_reads_right_to_left(str, para_start, end);
+  BOOL rtl = (style & NB_STYLE_RTL) ||
+             (!(style & NB_STYLE_LTR) && nb_reads_right_to_left(str, para_start, end));
   NSDictionary *dots_attrs = nil;
   double dots_w = 0.0;
   *out_cut = NB_LINE_WHOLE;
@@ -1507,6 +1511,16 @@ static uint32_t nb_shape_paragraph_impl(
         spacedText = str;
       }
       nb_apply_run_fonts(domain.app, attr_str, size_pt, face, words, word_count);
+      if (style & (NB_STYLE_LTR | NB_STYLE_RTL)) {
+        CTWritingDirection direction = (style & NB_STYLE_RTL) ? kCTWritingDirectionRightToLeft
+                                                             : kCTWritingDirectionLeftToRight;
+        CTParagraphStyleSetting setting = {
+            kCTParagraphStyleSpecifierBaseWritingDirection, sizeof(direction), &direction};
+        CTParagraphStyleRef paragraph = CTParagraphStyleCreate(&setting, 1);
+        [attr_str addAttribute:(__bridge NSString *)kCTParagraphStyleAttributeName
+                         value:(__bridge id)paragraph range:NSMakeRange(0, attr_str.length)];
+        CFRelease(paragraph);
+      }
       CTTypesetterRef ts = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attr_str);
       if (ts == NULL) {
         nb_free_shaped_lines(lines, count);
@@ -1582,7 +1596,7 @@ static uint32_t nb_shape_paragraph_impl(
                 take > 0 && nb_is_line_break(utf16[next_pos - 1]) ? next_pos - 1 : hard_end;
             CFIndex cut_at = seg_pos;
             ct_line = nb_create_cut_line(
-                attr_str, ts, start, seg_pos, line_end, bounded, (double)max_w_pt, &cut_at, &cut);
+                attr_str, ts, style, start, seg_pos, line_end, bounded, (double)max_w_pt, &cut_at, &cut);
             if (cut == NB_LINE_WHOLE) {
               ok = NO;
               break;

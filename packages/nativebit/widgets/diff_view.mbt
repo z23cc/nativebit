@@ -874,6 +874,7 @@ pub fn Ui::diff_view(
     gap: 0.0,
     overflow: Clip,
   })
+  let sc = self.driver.physical_scope(sc, root)
   let size = self.driver.watch_layout(root)
   let strip : Float = if overview { 14 } else { 0 }
   let width = () => (size().w - strip).max(0)

@@ -280,7 +280,7 @@ pub fn Ui::sortable(
           let dx = speed(x - v.x, v.w)
           let dy = speed(y - v.y, v.h)
           if dx != 0.0 || dy != 0.0 {
-            s.scroll_by(dx, dy)
+            s.scroll_by(if s.direction() is Rtl { -dx } else { dx }, dy)
             timer.start(32)
           }
         }

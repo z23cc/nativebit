@@ -90,7 +90,7 @@ pub fn LayoutStyle::with_inline(
 priv struct WritingSlot {
   gen : UInt32
   mut binding : WritingDirection?
-  mut direction : WritingDirection
+  mut direction : WritingDirection?
   mut previous : WritingDirection
   mut limit : Double
 }
@@ -100,12 +100,12 @@ priv struct WritingSlot {
 struct WritingFlow {
   scene : Scene
   slots : Map[Int32, WritingSlot]
-  mut base : WritingDirection
+  mut base : WritingDirection?
 }
 
 ///|
 pub fn WritingFlow::new(scene : Scene) -> WritingFlow {
-  { scene, slots: {}, base: Ltr, }
+  { scene, slots: {}, base: None, }
 }
 
 ///|
@@ -117,7 +117,7 @@ fn WritingFlow::slot(self : WritingFlow, i : Int32) -> WritingSlot {
   let entry : WritingSlot = {
     gen,
     binding: None,
-    direction: Ltr,
+    direction: None,
     previous: Ltr,
     limit: 0,
   }
@@ -142,7 +142,7 @@ pub fn WritingFlow::set(
       id
     }
     None => {
-      let next = direction.unwrap_or(Ltr)
+      let next = direction
       guard self.base != next else { return }
       self.base = next
       scene.root
@@ -158,6 +158,7 @@ pub fn WritingFlow::set(
 priv struct WritingPort {
   flow : WritingFlow
   host : &TextLayoutPort
+  mut paragraph : WritingDirection?
 }
 
 ///|
@@ -165,7 +166,7 @@ pub fn WritingFlow::port(
   self : WritingFlow,
   host : &TextLayoutPort,
 ) -> &TextLayoutPort {
-  let port : WritingPort = { flow: self, host, }
+  let port : WritingPort = { flow: self, host, paragraph: None, }
   port
 }
 
@@ -185,7 +186,7 @@ impl TextLayoutPort for WritingPort with fn flow_placement(
   slot,
   placement,
 ) {
-  guard self.flow.slots.get(slot) is Some(entry) && entry.direction is Rtl else {
+  guard self.flow.slots.get(slot) is Some(entry) && entry.direction is Some(Rtl) else {
     return placement
   }
   match placement {
@@ -211,7 +212,7 @@ impl TextLayoutPort for WritingPort with fn flow_box(self, s, slot, placed) {
   if !placed {
     // Parent placement precedes its children. A layer stack skips its synthetic root.
     let next = match entry.binding {
-      Some(dir) => dir
+      Some(dir) => Some(dir)
       None => {
         let parent = s.parents[slot]
         if parent < 0 || (parent == s.root.idx && s.has_layer_stack()) {
@@ -223,11 +224,17 @@ impl TextLayoutPort for WritingPort with fn flow_box(self, s, slot, placed) {
     }
     if entry.direction != next {
       entry.direction = next
-      s.measure_cache[slot].placed_nodes = 0UL
+      // A change of paragraph direction can affect wrapping. Retire the old shape
+      // before either measurement or final placement can reuse it.
+      s.measure_cache[slot] = MeasureCache2::empty()
+      if s.kinds[slot] is Text {
+        s.retire_shape(slot)
+      }
     }
+    self.paragraph = next
     return
   }
-  let dir = entry.direction
+  let dir = entry.direction.unwrap_or(Ltr)
   let old = entry.previous
   entry.previous = dir
   if dir is Ltr && old is Ltr {
@@ -288,12 +295,31 @@ impl TextLayoutPort for WritingPort with fn shape_paragraph(
   size,
   width,
 ) {
-  self.host.shape_paragraph(text, size, width)
+  guard self.paragraph is Some(dir) else {
+    return self.host.shape_paragraph(text, size, width)
+  }
+  let style = { ..TextStyle::default(), font_size_pt: size, wrap: width >= 0, }
+  self.host.shape_styled(StyledText::new(text, style, width, direction=dir))
 }
 
 ///|
 impl TextLayoutPort for WritingPort with fn shape_styled(self, req) {
-  self.host.shape_styled(req)
+  guard self.paragraph is Some(direction) else {
+    return self.host.shape_styled(req)
+  }
+  let directed = { ..req, direction: Some(direction), }
+  if req.runs.any(r => (r.attrs & RunBoxBit) != 0U) {
+    let boxes = req.runs.filter_map(r => {
+      if (r.attrs & RunBoxBit) != 0U {
+        Some(r.start)
+      } else {
+        None
+      }
+    })
+    self.host.shape_styled(directed.place_boxes(boxes))
+  } else {
+    self.host.shape_styled(directed)
+  }
 }
 
 ///|

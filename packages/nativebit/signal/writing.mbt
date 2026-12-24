@@ -8,6 +8,7 @@ priv struct Writing {
   mut window : () -> WritingDirection
   wrap : (&@engine.TextLayoutPort) -> &@engine.TextLayoutPort
   layer : (Scope, NodeHandle) -> Unit
+  physical : (Scope, NodeHandle) -> Scope
 }
 
 ///|
@@ -33,6 +34,13 @@ fn SceneDriver::writing_state(self : SceneDriver) -> Writing {
     context,
     window: () => Ltr,
     wrap: port => flow.port(port),
+    physical: (scope, root) => {
+      let child = scope.child()
+      child.provide(context, Some(() => Ltr))
+      flow.set(Some(root.id()), Some(Ltr))
+      child.on_cleanup(() => flow.set(Some(root.id()), None))
+      child
+    },
     layer: (scope, wrapper) => {
       if context.get(scope) is Some(read) {
         scope.effect(() => flow.set(Some(wrapper.id()), Some(read())))
@@ -79,4 +87,20 @@ pub fn SceneDriver::direction(
 ) -> WritingDirection {
   guard self.writing is Some(state) else { return Ltr }
   state.context.get(scope).unwrap_or(state.window)()
+}
+
+///|
+/// A coordinate surface such as a time axis keeps its internal x increasing to the right.
+/// Construct the children in the returned scope so layers and scroll readers agree.
+pub fn SceneDriver::physical_scope(
+  self : SceneDriver,
+  scope : Scope,
+  root : NodeHandle,
+) -> Scope {
+  guard self.writing is Some(w) &&
+    root.is_alive() &&
+    physical_equal(root.scene(), self.scene) else {
+    return scope
+  }
+  (w.physical)(scope, root)
 }

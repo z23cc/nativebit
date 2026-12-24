@@ -21,6 +21,8 @@ constexpr uint32_t kFaceMono = 0x8U;
 constexpr uint32_t kFaceMask = 0xFF000FU;
 constexpr uint32_t kStyleNoWrap = 0x10U;
 constexpr uint32_t kStyleEllipsis = 0x20U;
+constexpr uint32_t kStyleLtr = 0x80U;
+constexpr uint32_t kStyleRtl = 0x100U;
 constexpr uint32_t kRunColored = 0x10U;
 constexpr uint32_t kRunBox = 0x20U;
 constexpr int32_t kStyleWords = 2;
@@ -323,7 +325,10 @@ bool range_spans(IDWriteTextLayout *layout, uint32_t start, uint32_t length,
 }
 
 // Is the first letter of `[start, end)` a right-to-left one? It gives the text its base direction.
-bool reads_right_to_left(const std::wstring &text, size_t start, size_t end) {
+bool reads_right_to_left(const std::wstring &text, size_t start, size_t end, uint32_t style) {
+  if ((style & (kStyleLtr | kStyleRtl)) != 0U) {
+    return (style & kStyleRtl) != 0U;
+  }
   for (size_t i = start; i < end; ++i) {
     const wchar_t c = text[i];
     if (c < 0x80) {
@@ -621,7 +626,7 @@ bool capture_glyphs(Shape &shape, IDWriteFactory4 *factory) {
 // text up to the end of its hard line.
 bool cut_line(IDWriteFactory *factory, IDWriteFactory4 *factory4, const std::wstring &text,
               const Fonts &fonts, const std::vector<DWRITE_CLUSTER_METRICS> &clusters, float max_w,
-              bool hang, Line &line) {
+              bool hang, uint32_t style, Line &line) {
   const int32_t start = line.start;
   // The hard line around `start`.
   int32_t para_start = 0;
@@ -647,7 +652,7 @@ bool cut_line(IDWriteFactory *factory, IDWriteFactory4 *factory4, const std::wst
     }
   }
   const bool rtl =
-      reads_right_to_left(text, static_cast<size_t>(para_start), static_cast<size_t>(para_end));
+      reads_right_to_left(text, static_cast<size_t>(para_start), static_cast<size_t>(para_end), style);
   Shape shown;
   int32_t hides = NB_LINE_HIDDEN;
   int32_t stop = end;
@@ -720,7 +725,7 @@ bool limit_lines(IDWriteFactory *factory, IDWriteFactory4 *factory4, const std::
     if ((ellipsis && hides) || (may_overflow && line.metrics[0] - line.blanks > max_w)) {
       const float height = line.height;
       if ((clusters.empty() && !read_clusters(shape, clusters)) ||
-          !cut_line(factory, factory4, text, fonts, clusters, max_w, hang, line)) {
+          !cut_line(factory, factory4, text, fonts, clusters, max_w, hang, style, line)) {
         return false;
       }
       shift += line.height - height;
@@ -1406,7 +1411,7 @@ uint32_t shape_text(int64_t handle, const uint16_t *utf16, int32_t len, float si
   Shape shape;
   const float wrap_w = (style & kStyleNoWrap) != 0U ? -1.0f : max_w;
   if (!lay_out(d.factory.Get(), text, fonts, 0, length, wrap_w,
-               reads_right_to_left(text, 0, text.size()), wrap_w >= 0.0f, shape) ||
+               reads_right_to_left(text, 0, text.size(), style), wrap_w >= 0.0f, shape) ||
       !capture_clusters(shape, text.size()) || !capture_glyphs(shape, d.factory4.Get()) ||
       (styled && !limit_lines(d.factory.Get(), d.factory4.Get(), text, fonts, style, words[1],
                               max_w, wrap_w >= 0.0f, shape))) {

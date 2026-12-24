@@ -87,6 +87,7 @@ pub fn Ui::code_editor(
       folds: sc.signal(None),
     })
   let root = self.add_box(sc, parent, key)
+  let sc = self.driver.physical_scope(sc, root)
   root.bind_layout(() => {
     let (w, h) = match size {
       Some(size) => size()

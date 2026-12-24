@@ -504,6 +504,18 @@ function testDirections() {
     const order = text => [...shaper.get(mono(text)).lines[0].pieces]
       .sort((a, b) => a.x - b.x).map(piece => piece.text);
 
+    for (const text of ["File 42 שלום", "File 42 مرحبا"]) {
+      for (const flag of [128, 256]) {
+        const id = shape_styled(text, 14, -1, 1, packedStyle(flag), 0);
+        const latin = spansOf(imports, id, 0, 1), other = spansOf(imports, id, 8, 9);
+        assert.equal(latin[0] > other[0], flag === 256);
+        assert.equal(Math.fround(shape_caret_x(id, 0, 1)), latin[1]);
+        assert.equal(Math.fround(shape_caret_x(id, 0, 9)), other[0]);
+      }
+    }
+    const digits = shape_styled("42", 14, -1, 1, packedStyle(256), 0);
+    assert.ok(shape_caret_x(digits, 0, 0) < shape_caret_x(digits, 0, 1));
+
     // A click puts the caret where it is drawn nearest to the pointer.
     for (const text of ["aאבג", "אבגa", "ab אבג cd", "אב 12 גד", "a مرحبا١٢٣ b"]) {
       const id = mono(text);

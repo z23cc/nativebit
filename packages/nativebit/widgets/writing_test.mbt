@@ -46,3 +46,49 @@ test "RTL scrollbar uses the same start for keys, dragging and AX" {
   f.step_key(@engine.vk_end)
   assert_true(s.at_edge().0)
 }
+
+///|
+test "split code and its overview keep physical x inside an RTL page" {
+  let f = fx(w=480, h=400)
+  let rtl = f.scope.signal(true)
+  f.driver.bind_direction(f.scope, () => if rtl.get() { Rtl } else { Ltr })
+  let line = "one two three ".repeat(40)
+  let view = f.ui.diff_view(
+    f.scope,
+    f.root,
+    4UL,
+    () => Texts(line + "1", line + "2"),
+    viewport_h=100,
+    overview=true,
+  )
+  let left = view.left.horizontal
+  let right = view.right.unwrap().horizontal
+  let editor = @widgets.CodeEditor::new(
+    f.driver,
+    f.scope,
+    line,
+    language=MoonBit,
+  )
+  let field = f.ui.code_editor(
+    f.scope,
+    f.root,
+    81UL,
+    editor,
+    width=380,
+    height=160,
+  )
+  f.frame()
+  assert_eq(f.driver.direction(field.scope()), Ltr)
+  assert_eq(left.direction(), Ltr)
+  assert_eq(right.direction(), Ltr)
+  assert_true(
+    f.scene().abs_rect(left.node.id()).unwrap().x <
+    f.scene().abs_rect(right.node.id()).unwrap().x,
+  )
+  left.set_offset(76, 0)
+  f.frame()
+  assert_eq(right.offset().0, 76.0)
+  rtl.set(false)
+  f.frame()
+  assert_eq(f.scene().scroll_offset_d(right.node.id()).unwrap().0, 76.0)
+}

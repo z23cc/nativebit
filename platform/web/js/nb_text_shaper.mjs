@@ -204,7 +204,7 @@ function clusterEnds(text) {
 // Returns [end, level] stretches: odd levels run right to left. This is UAX #9 without explicit
 // embeddings, which are left to the canvas, and without its rule for paired brackets.
 function directionLevels(text, base) {
-  if (!mayReadRtl.test(text) || /\p{Bidi_Control}/u.test(text)) return [[text.length, base]];
+  if ((!base && !mayReadRtl.test(text)) || /\p{Bidi_Control}/u.test(text)) return [[text.length, base]];
   const levels = [];
   let from = 0;
   const push = (to, level) => {
@@ -496,7 +496,7 @@ export function createShaper() {
       const levels = directionLevels(hardLine, base);
       while (fonts[font]?.end <= start) ++font;
       if (!spacing && levels.length === 1 && !(fonts[font]?.start < start + Math.max(length, 1))) {
-        return [{ start: 0, end: length, face: baseFace, level: base }];
+        return [{ start: 0, end: length, face: baseFace, level: levels[0][1] }];
       }
       const clusterEnd = clusterEnds(hardLine);
       const runs = [];
@@ -620,7 +620,7 @@ export function createShaper() {
 
     for (const hardLine of text.split("\n")) {
       const { length } = hardLine;
-      const base = Number(readsRtl(hardLine));
+      const base = flags & 256 ? 1 : flags & 128 ? 0 : Number(readsRtl(hardLine));
       const runs = runsOf(hardLine, base);
       const more = lines.length + 1 === limit && start + length + 1 < text.length;
       const [run] = runs;

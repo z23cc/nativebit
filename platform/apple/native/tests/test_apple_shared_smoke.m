@@ -300,6 +300,23 @@ static void test_ellipsis_and_queries(int64_t appH) {
 
 // Latin, Arabic, Latin: the range over both direction changes has a gap.
 static void test_line_spans_bidi(int64_t appH) {
+  for (NSString *mixed in @[@"File 42 שלום", @"File 42 مرحبا"]) {
+    uint16_t buf[32];
+    [mixed getCharacters:buf range:NSMakeRange(0, mixed.length)];
+    for (uint32_t flag = 128; flag <= 256; flag *= 2) {
+      const uint32_t words[] = {flag, 0};
+      uint32_t meta[4];
+      float size[2], latin[4], other[4], caret;
+      uint32_t id = nb_host_shape_styled(appH, buf, (int32_t)mixed.length, 20, -1, words, 2,
+                                          0, meta, size);
+      CHECK(id && nb_host_shape_line_spans(appH, id, 0, 0, 1, latin, 2) == 1);
+      CHECK(nb_host_shape_line_spans(appH, id, 0, 8, 9, other, 2) == 1);
+      CHECK((latin[0] > other[0]) == (flag == 256U));
+      CHECK(nb_host_shape_caret_x(appH, id, 0, 1, &caret) && fabsf(caret - latin[1]) < 0.1f);
+      CHECK(nb_host_shape_caret_x(appH, id, 0, 9, &caret) && fabsf(caret - other[0]) < 0.1f);
+      nb_host_release_shape(appH, id);
+    }
+  }
   const uint16_t text[] = {'a', 'b', ' ', 0x0633U, 0x0644U, 0x0627U, 0x0645U, ' ', 'c', 'd'};
   uint32_t meta[4] = {0};
   float size2[2] = {0.0f};

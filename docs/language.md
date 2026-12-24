@@ -120,4 +120,13 @@ driver.bind_direction(scope, () => @signal.WritingDirection::for_language(langua
 
 行和换行中的每一行从起侧排起，网格列、列内横向对齐、文字 Start 和 End、弹层的起止对齐和左右弹出侧随方向切换。纵轴、声明顺序、读屏顺序和绝对坐标保留。物理边距 `pad_l`、`margin_r` 等始终指同一侧。在布局绑定里用 `style.with_inline(driver.direction(child), pad_start=12, margin_end=8)` 指定逻辑边距。对自绘浮层，`dir.offset(distance, available_width)` 把距起侧的距离换成左侧偏移，可用宽度为容器宽减去浮层宽。
 
-横向滚动从起侧算起。`Scroll::offset`、`set_offset`、`scroll_by` 的横向正值在从右到左时朝左，`at_edge` 仍按左、上、右、下返回，底层 Scene 保留物理坐标。方向改变或内容增减时，尽可能保留原来距起侧的距离。目录 Labels 页提供独立的方向开关。当前只切换布局和对齐，宿主继续自行判断混排段落方向。
+横向滚动从起侧算起。`Scroll::offset`、`set_offset`、`scroll_by` 的横向正值在从右到左时朝左，`at_edge` 仍按左、上、右、下返回，底层 Scene 保留物理坐标。方向改变或内容增减时，尽可能保留原来距起侧的距离。目录 Labels 页提供独立的方向开关。显式绑定的方向也是段落的基础方向。换行、截断及字体切换都保留它。未绑定时沿用各宿主的自然段向。
+
+
+### 混排与自绘区域
+
+例如 `Inbox 42 · שלום · مرحبا` 在两种段向下，英文、数字和从右书写的文字各自保持读序，只有片段相对位置和对齐随段向变动。绘制、光标、命中和选区共用同一个塑形结果，UTF-16 原文不加控制字符。单独调用塑形器时可向 `StyledText::new` 传 `direction=Rtl` 或 `direction=Ltr`。更换方向后不可复用旧方向的形状。
+
+CoreText 和 DirectWrite 使用系统段落排版。Canvas 按文字、数字和中性字符分段，显式嵌入控制符和成对括号的特殊规则未完整实现。测试塑形器只近似拉丁文、阿拉伯文、希伯来文与数字的常见组合，不能替代宿主校验。左右方向键按视觉字素移动另行实现。
+
+代码编辑器、差异视图、终端和日志、时间轴、图表及缩放画布（含节点图）保留物理横坐标。自定义坐标区可在建立根节点后调用 `let content = driver.physical_scope(scope, root)`，用返回的作用域创建内部控件、滚动观察者和弹层。外层布局仍可镜像。

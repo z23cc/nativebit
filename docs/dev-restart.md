@@ -20,7 +20,7 @@ origin.
 
 ## Watch a pinned project
 
-For a project with a [verified lock](../README.mbt.md#local-source-sdk), run these commands from the matching extracted SDK.
+For a project with a [verified lock](sdk.md), run these commands from the matching extracted SDK.
 
 ```sh
 python3 -B scripts/nativebit.py doctor "../Counter Example" --target web --locked

@@ -1,6 +1,6 @@
 # NativeBit 文档
 
-[项目首页](../README.mbt.md) · [工作区与目录迁移](architecture/workspace.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](../README.mbt.md#commands)
+[项目首页](../README.mbt.md) · [工作区与目录迁移](architecture/workspace.md) · [快速开始](../README.mbt.md#quick-start) · [架构图](architecture.md) · [构建与测试](development.md#commands)
 
 **应用界面统一采用 Signal**。[Studio 9.3](phase9.md) 支持项目搜索。独立项目可用 `doctor` 检查环境，用 `pin` 记录已验证的 SDK，交付时加 `--locked` 复建。当前[源码 SDK 候选版](preview.md)为 `0.2.0-rc.1`。`0.2.0` 的[开发者预览条件](phase5-spec.md#55-开发者预览准备)仍有待验项。另有一条并行的 [TSX 界面线](#tsx-界面)，B1 编译器和 B2 的 macOS、Web 运行时已合入 main。
 
@@ -36,7 +36,7 @@
 | 保存本地源码、切换文档、关闭确认和恢复草稿 | [9.2 · 桌面文档](phase9.md) |
 | 在同一个桌面窗口验证文件、编辑器、终端和工作区恢复 | [8.3 · NativeBit Studio](studio.md) |
 | 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是四套模板中唯一支持 `probe` 的模板 |
-| 试用受控组件、键盘导航和无障碍 | [Gallery](../README.mbt.md#component-gallery) 展示分段选择、下拉列表、标签页、模态框和通知 |
+| 试用受控组件、键盘导航和无障碍 | [Gallery](examples.md#component-gallery) 展示分段选择、下拉列表、标签页、模态框和通知 |
 | 管理标签页与后台任务 | [模块订阅与生命周期](actions.md#模块订阅与生命周期)介绍文档身份、任务回执和资源释放 |
 | 并发任务、进度、持续事件和取消 | [任务组](phase7.md#79-并发任务组)按编号管理窗口内的任务 |
 | 发送 GET 或 JSON POST | [HTTP 接入](phase7.md#71-http)介绍 macOS 和 Web 适配器。独立示例 [RequestLab](../examples/README.md) 使用旧版 Elm 界面，复建需使用它锁定的 0.1.0 SDK |
@@ -52,7 +52,7 @@
 | 复现一次交互，查看语义树与截图差异 | [UI 检查和回放](ui-testing.md) 覆盖 Web 脚本、视觉基线和 macOS 离屏首帧 |
 | 编辑 JSON、标记错误位置或搜索长响应 | [代码排版与 JSON](phase7.md#73-代码排版与-json) 介绍文本着色与查找 |
 | 统一配色、布局间距和键盘选择行为 | [主题与控件](phase7.md#72-主题与控件) 介绍配色和控件样式 |
-| 测试十万行虚拟列表、流式追加和复制回执 | [Logviewer](../README.mbt.md#standalone-log-viewer) 使用生成的日志，适合可重复的测量 |
+| 测试十万行虚拟列表、流式追加和复制回执 | [Logviewer](examples.md#standalone-log-viewer) 使用生成的日志，适合可重复的测量 |
 | 打开自己的文本文件，跨文件搜索、排序和复制 | [Explorer](phase6.md#运行-explorer) 支持桌面与 Web 选择、拖放，以及桌面 `--open`、最近文件和偏好 |
 | 管理多个桌面窗口 | [窗口生命周期](phase7.md#716-macos-多窗口)与[双计数器示例](../apps/peers_app/app.mbt) |
 | 调试多窗口、编辑器、绘制或宿主集成 | [工作台](architecture.md#4-跨平台后端接入点) 直接从仓库构建，macOS 版本支持多窗口 |
@@ -71,7 +71,7 @@ python3 -B scripts/nativebit.py run "../MyApp" --target web
 ## 开发与交付
 
 - **修改应用** · 从生成项目的 `app/` 开始。参阅[组件表](phase6.md#60-组件)、[分帧任务](phase6.md#接入自己的应用)、[桌面文件事件](phase6.md#接入其他桌面工程)和 [Web ABI](../platform/web/WEB_ABI.md)。
-- **调试与打包** · [保存后重启](dev-restart.md)监视外部项目。[应用打包](package-app.md)输出本机应用或静态网站。[源码 SDK 打包](../README.mbt.md#local-source-sdk)输出供开发者复建的 ZIP。
+- **调试与打包** · [保存后重启](dev-restart.md)监视外部项目。[应用打包](package-app.md)输出本机应用或静态网站。[源码 SDK 打包](sdk.md)输出供开发者复建的 ZIP。
 - **严格复建** · 用 [`pin`](phase7.md#74-开发命令与-sdk-快照) 记录已验证的解压包，构建时加 `--locked`。维护者在源码仓库运行 `python3 -B scripts/nativebit.py release-check` 检查 Web 预览。
 - **升级现有项目** · 请按[升级到 Signal](#升级到-signal)迁移应用和平台入口。
 
@@ -95,8 +95,8 @@ QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。
 
 | 范围 | 复现和判断依据 |
 |---|---|
-| 共享包、原生宿主、浏览器 | [测试命令](../README.mbt.md#commands)、[平台覆盖范围](../README.mbt.md#implementation-status)、[四模板与 RequestLab 构建记录](phase7.md#74-本地验证记录) |
-| Web | [预览器与工作台体积](../README.mbt.md#web-size-budgets)、[浏览器回放和日志基准](../bench/web/README.md)、[Safari 验收包](web-acceptance.md)、[早期桥接探针](probes/p40c-web-probe-report.md) |
+| 共享包、原生宿主、浏览器 | [测试命令](development.md#commands)、[平台覆盖范围](platforms.md)、[四模板与 RequestLab 构建记录](phase7.md#74-本地验证记录) |
+| Web | [预览器与工作台体积](benchmarks.md#web-size-budgets)、[浏览器回放和日志基准](../bench/web/README.md)、[Safari 验收包](web-acceptance.md)、[早期桥接探针](probes/p40c-web-probe-report.md) |
 | 桌面 | [Windows x64 验收](windows-acceptance.md)、[Electron 对照](../bench/electron-baseline/README.md)、[历史样本](phase3-benchmark-report.md)与[优化决策](phase3-gate-decisions.md) |
 | 移动端 | [iOS 签名设备](probes/p40c-ios-probe-report.md#74-真机复测入口)、[Android 窗口](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)、[Android 文本](probes/p45-android-text-route-report.md)、[离线证据汇总及 Safari 检查](device-evidence.md) |
 

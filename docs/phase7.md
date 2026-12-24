@@ -193,10 +193,10 @@ ZIP 文件的摘要用于核对收到的压缩包。锁文件的摘要用于核�
 | Explorer | 49 | 1,682,312 B | 11 | 590,723 B | 214,115 B |
 | RequestLab（独立项目） | 13 | 1,675,224 B | 10 | 618,306 B | 233,315 B |
 
-- **共享包**。Debug 和 Release 各自在 Wasm、Wasm-GC 和 JS 通过 466 项。Native 各通过 449 项，运行器不支持另 17 项 panic 测试。命令见[共享包检查](../README.mbt.md#pure-moonbit-packages)。
+- **共享包**。Debug 和 Release 各自在 Wasm、Wasm-GC 和 JS 通过 466 项。Native 各通过 449 项，运行器不支持另 17 项 panic 测试。命令见[共享包检查](development.md#pure-moonbit-packages)。
 - **快照与复建**。固定 7.3 修复版后，`doctor --locked` 能区分同为 `0.1.0` 的 7.2、7.3 首版与修复版。普通模式提示差异且保留锁文件。`dev --locked` 在锁文件删除后停止本次构建，恢复记录后重新启动。重复打包到原目录被拒绝，原有 Wasm 摘要不变。
 - **独立应用**。RequestLab 通过 macOS 启动探针和 4 项本机网络测试。Node.js 从打包站点加载 Fetch 适配器，覆盖 GET、JSON POST、非成功状态、空响应、容量限制、超时、取消与释放。此项不覆盖浏览器界面或真实剪贴板。
-- **Web 预算**。7.3 首次合入时预览器有 485 个已定义函数，超过 484 的上限。[修复提交的 CI](https://github.com/z23cc/nativebit/actions/runs/49211229873)通过。7.4 本地复测为 95,605 B、477 个已定义函数、零导入。另计的工作台及其下载上限见[体积表](../README.mbt.md#web-size-budgets)。
+- **Web 预算**。7.3 首次合入时预览器有 485 个已定义函数，超过 484 的上限。[修复提交的 CI](https://github.com/z23cc/nativebit/actions/runs/49211229873)通过。7.4 本地复测为 95,605 B、477 个已定义函数、零导入。另计的工作台及其下载上限见[体积表](benchmarks.md#web-size-budgets)。
 
 ## 7.5 UI 检查和回放
 
@@ -269,7 +269,7 @@ Signal 控件在挂载时建立节点，读取信号的绑定会在值变化时�
 - 引擎比较容器实际宽高和父级提供的百分比基准。子节点坐标相对父容器，整组平移时只需更新容器原点。布局属性、文本、子节点顺序和字体代次变化会沿用测量缓存的失效规则。重新测量可能替换文本形状，因此也会清除该容器的摆放记录。
 - 每个槽位最多保留最近一次容器摆放的两个百分比基准和子树节点数。显式写入矩形时会让该节点和祖先重新布局。浮层的定位和必要的第二次约束计算仍然执行。
 - `Scene::layout_work()` 返回累计的两个 `UInt64`，依次为实际计算位置的节点数和复用位置的节点数。命中时统计整棵子树一次。叠层的固定外框不参与 Flex 计算，浮层被多次摆放会分别计数。用两次读数的差值分析一段交互。测量缓存命中、布局调用次数以及帧提交次数各自独立。
-- Web 可运行 `python3 -B scripts/nativebit.py inspect Counter --layout --out frame.json`。传入 `--script` 后会先执行回放。通过 `--updates` 可以同时观察应用层的构建次数。详见[回放指南](ui-testing.md)和[原生基准](../README.mbt.md#engine-cpu-cost)。
+- Web 可运行 `python3 -B scripts/nativebit.py inspect Counter --layout --out frame.json`。传入 `--script` 后会先执行回放。通过 `--updates` 可以同时观察应用层的构建次数。详见[回放指南](ui-testing.md)和[原生基准](benchmarks.md#engine-cpu-cost)。
 
 布局复用只减少位置计算，仍需协调声明树、更新交互与无障碍信息，并按宿主协议绘制。节点数不能直接换算成帧率。
 

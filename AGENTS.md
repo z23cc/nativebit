@@ -22,13 +22,13 @@ You can browse and install extra skills here:
   templates, workbench and platform probes. `README.mbt.md` is the module
   readme and `README.md` links to it in the checkout.
 
-- The [test commands](README.mbt.md#commands) separate shared packages from
+- The [test commands](docs/development.md#commands) separate shared packages from
   host-specific suites. Both desktop hosts target `native` and require their
   own platform libraries when linking.
 
 - The [SDK snapshot guide](docs/phase7.md#74-开发命令与-sdk-快照) describes
   `doctor`, `pin` and `--locked`. Packaged documentation is part of the SDK
-  manifest. The [Web preview check](README.mbt.md#browser-preview) runs from
+  manifest. The [Web preview check](docs/development.md#browser-preview) runs from
   a source checkout.
 
 ## Coding convention

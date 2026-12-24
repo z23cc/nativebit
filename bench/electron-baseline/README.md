@@ -24,7 +24,7 @@ python3 bench/run_bench.py --mode live --out-json _build/bench/phase3_live_resul
 - **W1** measures idle CPU and memory over 10 seconds by default. The runner includes descendant processes such as the renderer and GPU process.
 - **W2–W7** cover list scrolling, streaming while typing, animation, 5K typing, scrolling during composition and concurrent windows. Browser frame intervals include display pacing. Compare total CPU and memory separately from rendering time.
 
-The [preview check](../../README.mbt.md#browser-preview) rebuilds the stripped Wasm-GC module and runs the Node interaction checks. The subsequent `ci` run also checks the native workbench and deterministic scripts before live measurement. Archive the JSON before repeating the live command with the same
+The [preview check](../../docs/development.md#browser-preview) rebuilds the stripped Wasm-GC module and runs the Node interaction checks. The subsequent `ci` run also checks the native workbench and deterministic scripts before live measurement. Archive the JSON before repeating the live command with the same
 output path. Record the refresh rate and power source with the results. The
 [Phase 3 report](../../docs/phase3-benchmark-report.md) describes the original
 60 Hz and 120 Hz display setup.

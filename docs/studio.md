@@ -20,6 +20,13 @@ moon run --target native --deny-warn apps/studio
 
 Select a source file, edit it, open another file, then return to the first. Each document keeps its own undo history. Drag the divider or move the Activity tab to another group. Close the window and run the last command again from the same shell. The split, tab order, selected panels and window size should return. Studio asks about modified buffers before closing. The layout file contains no source, shell history or terminal output.
 
+To try search and saving in the copied project:
+
+1. Open `demo.mbt` and add `// unique draft` on a new line. Leave it unsaved and switch to `view.mbt`.
+2. Press **⇧⌘F**, search for `unique draft` and press **Return**. Studio selects the text in the original draft. Press **⇧⌘F** again and replace the query with `Studio` to see [matches across files](studio-search.png).
+3. Press **⌘S** in the editor to save. If another program changed the file, Studio keeps your draft and [reports a conflict](#save-and-resolve-a-conflict).
+4. Drag the **Activity** tab to another group, then switch to the editor. Press **⇧⌘P**, type `Show Activity` and press **Return** in the [command palette](studio-commands.png). Studio selects the tab in its new group.
+
 - **Files** uses the [file tree](files.md) and a virtual list. Refresh retries failed directory reads. A folder marked **Manual refresh** has no live watch. Collapse a folder if the open-folder limit is reached. A watch updates listings, leaving open buffers untouched. The example reads regular UTF-8 files up to 128 KiB synchronously on first activation. It skips symlinks inside the root and keeps up to 16 project buffers plus the welcome buffer. Use a local directory because slow file reads can block input.
 - **Editor** uses [controlled text editing](editor.md). Files ending in `.mbt` use MoonBit lexical colors. Messages carry a document path so a delayed undo still reaches its owner after a switch.
 - **Terminal** runs a real interactive local shell with your permissions. Type `pwd` in the input and press Enter. The shell inherits the launch directory. Setting the file browser root leaves the shell directory unchanged. Commands can modify files. This panel displays plain text with line submission. For key sequences, colors and scrollback use the [terminal demo](terminal.md).

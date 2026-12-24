@@ -2,7 +2,7 @@
 
 NativeBit 把视图、布局、交互和绘制指令保留在 MoonBit 中。宿主负责窗口、系统事件、字体、图形资源和无障碍接口。三套工作台共用[同一个应用](../apps/workbench_app/app.mbt)，从 [view.mbt](../apps/workbench_app/view.mbt) 可以查看控件树和绑定方式。
 
-[文档索引](README.md) · [工作区与目录迁移](architecture/workspace.md) · [运行工作台](../README.mbt.md#run-the-shared-workbench) · [独立应用](phase6.md#运行-explorer) · [SDK 快照](phase7.md#74-开发命令与-sdk-快照) · [平台验收记录](phase4-spec.md#验证记录) · [设备验收](device-evidence.md)
+[文档索引](README.md) · [工作区与目录迁移](architecture/workspace.md) · [运行工作台](examples.md#shared-workbench) · [独立应用](phase6.md#运行-explorer) · [SDK 快照](phase7.md#74-开发命令与-sdk-快照) · [平台验收记录](phase4-spec.md#验证记录) · [设备验收](device-evidence.md)
 
 ## 1. 核心设计原则
 
@@ -57,7 +57,7 @@ flowchart TD
 | 编码 | [编码器](../packages/nativebit/engine/packet.mbt) 用同一组相交边界生成裁剪指令和子树裁剪范围。矩形计算透明度后再判定可见性，按画序合批。 |
 | 提交 | [运行时](../packages/nativebit/signal/driver.mbt) 按需提交完整的可见帧指令。`Accepted` 后发布对应几何。`Retry` 保留重试需求。扩展能力不支持或图标失效时可降级或刷新后有限重试。 |
 
-这里的增量优化发生在调度、场景复用、布局和可见性处理。NBFP 包仍描述本帧可见内容。默认渲染不依赖上一帧的像素，也没有按脏矩形向宿主发送差量包。[128 行微基准](../packages/nativebit/engine/frame_bench_test.mbt) 分别测量场景匹配与编码，计时范围见 [README](../README.mbt.md#engine-cpu-cost)。
+这里的增量优化发生在调度、场景复用、布局和可见性处理。NBFP 包仍描述本帧可见内容。默认渲染不依赖上一帧的像素，也没有按脏矩形向宿主发送差量包。[128 行微基准](../packages/nativebit/engine/frame_bench_test.mbt) 分别测量场景匹配与编码，计时范围见[基准记录](benchmarks.md#engine-cpu-cost)。
 
 ### 2.3 宿主边界
 
@@ -127,7 +127,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 
 ## 5. 构建与持续验证
 
-[`moon.mod`](../moon.mod) 默认目标是 `native`。该目标同时包含不同操作系统的宿主包。按 [README 命令](../README.mbt.md#commands)选择纯包和本机宿主，避免链接其他平台的 SDK。macOS 的 Objective-C 代码由 [构建脚本](../scripts/build_macos_host.sh) 使用 `-fobjc-arc` 编译为静态库，在可执行包链接。
+[`moon.mod`](../moon.mod) 默认目标是 `native`。该目标同时包含不同操作系统的宿主包。按[测试命令](development.md#commands)选择纯包和本机宿主，避免链接其他平台的 SDK。macOS 的 Objective-C 代码由 [构建脚本](../scripts/build_macos_host.sh) 使用 `-fobjc-arc` 编译为静态库，在可执行包链接。
 
 [独立应用 CLI](../scripts/nativebit.py)在项目自己的 `_build` 中创建临时 Moon 工作区。`doctor` 只读检查入口和工具路径。使用解压包时，[快照校验器](../scripts/sdk_snapshot.py)复核实际文件和清单。`--locked` 还要求项目的 `nativebit.lock` 匹配，校验失败时不启动编译。`pin` 只显式记录快照。`dev` 把严格模式传递给每次重启，`package` 要求全新的输出目录。详见[开发与交付流程](phase7.md#74-开发命令与-sdk-快照)。
 
@@ -137,7 +137,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 | [phase4-probes](https://github.com/z23cc/nativebit/blob/main/.github/workflows/phase4_probes.yml) | 手动或 main 上匹配指定路径的变更 | Web 桥接与字体、iOS 准入判定测试、双目标构建与 Simulator |
 | [android-spike](https://github.com/z23cc/nativebit/blob/main/.github/workflows/android_spike.yml) | 手动 | 生命周期与混排校验器测试、锁定 NDK 下的两个双 ABI APK |
 
-无头测试从语义树、场景审计、NBFP 回放和 SVG 导出检查逻辑。宿主测试再检查绘制结果和系统桥接。浏览器预览的零导入预算与工作台的下载预算分别计算，见 [Web 体积表](../README.mbt.md#web-size-budgets)。
+无头测试从语义树、场景审计、NBFP 回放和 SVG 导出检查逻辑。宿主测试再检查绘制结果和系统桥接。浏览器预览的零导入预算与工作台的下载预算分别计算，见 [Web 体积表](benchmarks.md#web-size-budgets)。
 
 ## 6. Phase 0 历史测量
 

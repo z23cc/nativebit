@@ -1,6 +1,6 @@
 # 设备证据汇总与人工验收
 
-[平台状态](../README.mbt.md#implementation-status) · [移动端准入决定](phase5-spec.md#54-移动端准入决定) · [Windows 操作手册](windows-acceptance.md)
+[平台状态](platforms.md) · [移动端准入决定](phase5-spec.md#54-移动端准入决定) · [Windows 操作手册](windows-acceptance.md)
 
 [常规 CI](architecture.md#5-构建与持续验证)覆盖桌面、Web 和共享包。[7.4 的本地验收](phase7.md#74-本地验证记录)覆盖工具链和应用复建，实体设备仍须单独验证。实体 Adreno、Mali 和签名 iOS 设备各有独立的采集要求。本页沿用 5.5 的[离线汇总脚本](../scripts/check_device_evidence.py)。可先运行 `python3 scripts/test_device_evidence.py` 核对判定逻辑，测试使用夹具。
 

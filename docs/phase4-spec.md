@@ -168,7 +168,7 @@
 
 Canvas2D 宿主已合入 `main`，`web-workbench` 已在 Linux Chrome + Node 24 上通过。Playwright WebKit 和 Chromium 的桌面输入回退检查已在本机与 `macos-host` 通过。前台人工验收仍待完成，见 §6。
 
-- W0 在 Chromium 上验证了 Wasm-GC UTF-16 批量桥与字体/几何同代夹具。`web-workbench` 对 E2E 服务提供的 Wasm、生产 JS 和入口 HTML 统一计量，当时上限为 `600,000 B` 原始体积和 `225,000 B` gzip。当前预算见 [Web 体积表](../README.mbt.md#web-size-budgets)。后续新增部署资产应纳入总预算。`examples/web_preview.wasm` 继续由 `bench/run_bench.py --mode ci` 检查，本轮实测 `96,602 B / 484 funcs / 0 imports`。[构建脚本](../scripts/build_web_workbench.py) · [批量桥契约](../platform/web/WEB_ABI.md)
+- W0 在 Chromium 上验证了 Wasm-GC UTF-16 批量桥与字体/几何同代夹具。`web-workbench` 对 E2E 服务提供的 Wasm、生产 JS 和入口 HTML 统一计量，当时上限为 `600,000 B` 原始体积和 `225,000 B` gzip。当前预算见 [Web 体积表](benchmarks.md#web-size-budgets)。后续新增部署资产应纳入总预算。`examples/web_preview.wasm` 继续由 `bench/run_bench.py --mode ci` 检查，本轮实测 `96,602 B / 484 funcs / 0 imports`。[构建脚本](../scripts/build_web_workbench.py) · [批量桥契约](../platform/web/WEB_ABI.md)
 - **渲染**：**Canvas2D 双图集先行**（`OffscreenCanvas` R8/BGRA8 页、`NBEX` kind 1 用 `Path2D` 圆角近似并备案锯齿差异、kind 2 复用 R8 图集、kind 3 `SurfaceQuad` 降级为 `surface_id+gen+rev` 外部 canvas 查表且绝不伪造三槽强租约）。**WebGPU 严格按条件触发**：仅当工作台实测 Canvas2D 在 Chromium 上帧耗时超 120Hz 预算一半（`> 4.16 ms`）或高 DPI 下 `drawImage` 成为瓶颈时，才移植三条 WGSL 管线并保留 Canvas2D 作永久回退。
 - **文本（统一同步 `TextLayoutPort` 合同）**：废除任何异步原地替换 `shape_id` 方案。冷载期仅允许使用已就绪系统回退字体完成同步排版（确定性桩永不发布可编辑几何）；收到 `FontFaceSet.loading` 后等待本批 `fonts.ready`，对新加载成功的字体去重并触发单次 `font_epoch` bump 走标准 `NeedReshape` 产生新 `shape_id`，并在首个 `Accepted` 原子切换几何/命中/ARIA/IME bounds；若当前处于活跃组字期，则推迟 `font_epoch` 生效至 `UnmarkText` 后的首个非重入 `step()`。
 - **输入、IME、剪贴板与无障碍**：

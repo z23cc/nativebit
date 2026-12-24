@@ -4,7 +4,7 @@
 
 ## 从 Counter 开始
 
-以下命令在 SDK 或源码仓库的父目录执行，假设目录名为 `SDK`。沿用[源码 SDK 的工具要求](../README.mbt.md#local-source-sdk)。Web 检查另用 Node 24、npm 和 Playwright。新建独立依赖目录可以保持已锁定的 SDK 只读。首次安装需要下载依赖与浏览器。
+以下命令在 SDK 或源码仓库的父目录执行，假设目录名为 `SDK`。沿用[源码 SDK 的工具要求](sdk.md)。Web 检查另用 Node 24、npm 和 Playwright。新建独立依赖目录可以保持已锁定的 SDK 只读。首次安装需要下载依赖与浏览器。
 
 ```sh
 mkdir tools
@@ -103,7 +103,7 @@ Web 运行器在全新浏览器上下文加载打包使用的站点文件，拦�
 在 macOS 源码仓库中运行 `moon run --target native apps/workbench`，按 Option+Command+I 打开独立检查窗口。再按一次关闭并释放采集记录。也可以运行 `moon run --target native apps/workbench_gates -- --script inspector-ext` 检查快照和窗口隔离。
 
 1. 在工作台点击一个控件，进入 **Trace**。最新输入排在上方。选择一条记录即可暂停到事件分派时最近一次被宿主接受的帧。排队输入记录的是实际分派时的帧。目标存在时会打开 **Box & Props**。
-2. 在 **Tree** 选择组件，或点击 **Box & Props** 中的缩略图查看布局、呈现和裁剪矩形。缩略图按快照几何选取节点。它不保存屏幕像素。
+2. 在 **Tree** 选择组件，或点击 **Box & Props** 中的缩略图查看布局、呈现和裁剪矩形（[示例截图](inspector-geometry.png)）。缩略图按快照几何选取节点。它不保存屏幕像素。
 3. 用 **Previous** 和 **Next** 比较相邻帧，查看 **Perf & Audit** 中的节点数、活动弹簧和审计明细。带节点的检查项可以跳到对应组件。按 **Live** 恢复跟随。暂停只固定检查窗口中的快照，工作台继续运行。
 4. 若事件对应的帧已淘汰，检查窗口会提示该帧不可用。重新触发操作即可。不要把其他帧中相同下标的节点当作原目标。
 

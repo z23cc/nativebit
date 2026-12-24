@@ -10,9 +10,9 @@ PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chro
 
 ## Choose the build
 
-- For the minimal Web preview, run `python3 -B scripts/nativebit.py release-check` from a source checkout. The [budget and Node checks](../../README.mbt.md#browser-preview) require no browser installation.
-- For the shared workbench, follow the [Chrome and cross-browser commands](../../README.mbt.md#web-workbench). Its budget includes production JavaScript and HTML.
-- For an external application, keep the matching [SDK snapshot](../../README.mbt.md#local-source-sdk) with the results. Start a fixed build with `run` or serve a packaged site. A `dev` restart can change the URL and interrupt sampling.
+- For the minimal Web preview, run `python3 -B scripts/nativebit.py release-check` from a source checkout. The [budget and Node checks](../../docs/development.md#browser-preview) require no browser installation.
+- For the shared workbench, follow the [Chrome and cross-browser commands](../../docs/development.md#web-workbench). Its budget includes production JavaScript and HTML.
+- For an external application, keep the matching [SDK snapshot](../../docs/sdk.md) with the results. Start a fixed build with `run` or serve a packaged site. A `dev` restart can change the URL and interrupt sampling.
 
 ## Explorer replay
 
@@ -41,7 +41,7 @@ fallback, a failed batch and copy during replacement. It uses a synthetic
 drop and a clipboard substitute. [Safari and assistive technology](../../docs/device-evidence.md#safari)
 have a separate manual procedure.
 
-For the other templates and the shared workbench, see the [browser commands](../../README.mbt.md#web-workbench).
+For the other templates and the shared workbench, see the [browser commands](../../docs/development.md#web-workbench).
 
 ## Logviewer benchmark
 

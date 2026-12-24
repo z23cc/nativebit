@@ -1,6 +1,6 @@
 # Package a standalone NativeBit app
 
-From the root of a checkout or [extracted source SDK](../README.mbt.md#local-source-sdk),
+From the root of a checkout or [extracted source SDK](sdk.md),
 use `scripts/nativebit.py package` to build an external
 project created with `scripts/nativebit.py new`. The project needs the format 1
 `nativebit.json`, the matching SDK version in `moon.mod`, and the entry point
@@ -44,7 +44,7 @@ from the last component of the module name in `moon.mod`.
 
 ## Rebuild against a pinned SDK
 
-After validating an application with an extracted SDK, [record the snapshot](../README.mbt.md#local-source-sdk) once. To reproduce it, use the SDK that matches the project's `nativebit.lock`. Keep the original ZIP and the lock with the source distribution.
+After validating an application with an extracted SDK, [record the snapshot](sdk.md) once. To reproduce it, use the SDK that matches the project's `nativebit.lock`. Keep the original ZIP and the lock with the source distribution.
 
 ```sh
 python3 -B scripts/nativebit.py doctor ../counter --target web --locked

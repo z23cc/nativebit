@@ -2,7 +2,7 @@
 
 本文展开[第二批规范](phase2-batch2-spec.md) §3.2，保留 `41d83a2` 基线上的 v3 设计和 macOS 验证记录。现行 [NBEX 帧编码器](../packages/nativebit/engine/packet_ext_encode.mbt)还支持 [Phase 3](phase3-spec.md) 增加的 `SurfaceQuad`。应用可通过 [Image](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/image.mbt) 显示自己管理的表面。只读检查器属于 macOS 工作台。后续的[代码文本着色](phase7.md#73-代码排版与-json)由平台排版与普通 `DrawShape` 路径完成，无须新增 NBEX 能力位。
 
-在仓库根目录运行 `moon test --target all packages/nativebit/signal/ext_parity_test.mbt packages/nativebit/signal/surface_inflight_test.mbt` 可以复核运行时的协商与表面提交。宿主绘制另按 [macOS 命令](../README.mbt.md#macos)验证。
+在仓库根目录运行 `moon test --target all packages/nativebit/signal/ext_parity_test.mbt packages/nativebit/signal/surface_inflight_test.mbt` 可以复核运行时的协商与表面提交。宿主绘制另按 [macOS 命令](development.md#macos)验证。
 
 > **实施状态**：**已完成并合入 `main`（`d198b23`）** — Phase A（`engine/`）、Phase B（`platform/macos/`）、Phase C（`element/`、`base/inspector_panel.mbt`、`apps/workbench/` 与 CI 门禁）全部落盘并通过跨模型代码评审（Codex & Claude 均 **PASS**）。实测：四后端 Debug/Release `104/104`（native `101 + 3 unsupported`）、`MTL_DEBUG_LAYER=1` 原生 `23/23`、`test_f3_key_norm` `9/9`、workbench 全部 9 条 `--script`（含 `inspector-ext`）、`examples/web_preview.wasm` 实测 **`97,212 B`**（`484` 定义函数、`0` imports、余量 `5,188 B`）。未实测项：物理鼠标/键盘人工交互会话中的前台 `NSPanel` 实操体验与远端 Linux/Windows CI runner。
 

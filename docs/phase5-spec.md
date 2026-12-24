@@ -279,7 +279,7 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 
 每批先通过对应包的检查和定向测试，再推进依赖项。5.0A 起在三系统四后端 CI 物化外部模板。[共享包清单](../scripts/check_core_semantic_purity.py)统一驱动核心检查、测试与语义纯度验证。共享包禁止导入平台包、指定原生桩或硬编码编辑修饰键。macOS CI 对 SDK 自身执行 `moon info` 和接口差异检查。默认后端 native 会跳过纯 Web 包，Linux CI 另执行 `moon info --target wasm-gc platform/web apps/web_workbench`，比对 `_build/wasm-gc/debug/check/` 下的两份实际产物与仓库接口。无头验证状态更新与包结构，真实宿主验证加载与输入。发布时保存提交号、编译器、设备、命令、原始结果、跳过项和人工说明。
 
-- 核心验证沿用 [README 命令](../README.mbt.md#commands)，仅在 SDK 自身开发工作区执行 `moon info && moon fmt` 并审查 `.mbti`。基线 native 有三项 panic 测试不支持，不得增加无说明跳过。
+- 核心验证沿用[测试命令](development.md#commands)，仅在 SDK 自身开发工作区执行 `moon info && moon fmt` 并审查 `.mbti`。基线 native 有三项 panic 测试不支持，不得增加无说明跳过。
 - 平台验证保留 [check](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) 的全部原有任务，移动探针按需单独运行。不因新增测试放宽旧预算。
 - 每批独立落地。新入口可单独撤回，旧示例和现有工作台可继续启动。失败时停止下游晋级，保留诊断，不改写调用者项目。预览发布须附命令、支持矩阵和限制清单，未完成的验收不得标记通过。
 
@@ -306,7 +306,7 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 
 ## 11. 本地验收记录
 
-以下各小节按实施顺序保留当时的包大小、用例数和待验项。当前四模板体积见 [7.4 本地验证记录](phase7.md#74-本地验证记录)，桌面文件功能见 [Explorer](phase6.md#66-桌面文件选择与偏好)，共享包测试数见[构建与测试](../README.mbt.md#pure-moonbit-packages)。
+以下各小节按实施顺序保留当时的包大小、用例数和待验项。当前四模板体积见 [7.4 本地验证记录](phase7.md#74-本地验证记录)，桌面文件功能见 [Explorer](phase6.md#66-桌面文件选择与偏好)，共享包测试数见[构建与测试](development.md#pure-moonbit-packages)。
 
 2026-12-12，基于 `bb7c656` 的开发工作区，macOS arm64，moon 0.1.20261207。三路独立架构评审均同意启动 5.0A。§10 已记录据此修改的设计与下游门槛。
 
@@ -361,7 +361,7 @@ python3 -B scripts/test_package_sdk.py -v
 
 基于 `8c0822b` 的本地工作区，macOS arm64，moon 0.1.20261207。[布局和按钮](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/controls.mbt)新增 `row`、`column`、`spacer`、`divider` 和 `button`，元素增加 `padding_xy`。分隔线默认横向，纵向依靠行的 Stretch 对齐撑满高度。按钮按下颜色优先于悬停颜色，键盘聚焦时显示焦点环。Enter 绑定在按钮自身的 keymap 上，重新调用 `.keymap(...)` 会替换该绑定。NBAX 版本与宿主协议保持不变。
 
-[Gallery](../apps/gallery_app/gallery.mbt) 共用 [SDK 入口](../scripts/nativebit.py)。按 [README](../README.mbt.md#component-gallery) 新建 `outside/gallery`，在外部编辑应用和测试。Gallery 使用 `check` 和 `run`，仅计数器支持 `probe`。列表显示 24 个色样，方向键移动活动行，Enter 确认颜色。排序保留选色，菜单可禁用并重新启用列表。宽度低于 760 个逻辑点时上下排列面板，列表按剩余高度显示完整行。
+[Gallery](../apps/gallery_app/gallery.mbt) 共用 [SDK 入口](../scripts/nativebit.py)。按[示例说明](examples.md#component-gallery)新建 `outside/gallery`，在外部编辑应用和测试。Gallery 使用 `check` 和 `run`，仅计数器支持 `probe`。列表显示 24 个色样，方向键移动活动行，Enter 确认颜色。排序保留选色，菜单可禁用并重新启用列表。宽度低于 760 个逻辑点时上下排列面板，列表按剩余高度显示完整行。
 
 - [组件回放](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51a_controls_test.mbt)、[输入与菜单](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51a_existing_controls_test.mbt)、[布局和颜色](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51a_layout_test.mbt)与 [Gallery 回放](../apps/gallery_app/gallery_wbtest.mbt)合计新增 10 项，四后端均通过。覆盖点击、Tab、Space、Enter、祖先默认操作、组字保护、禁用态、焦点环及 NBAX 动作。原有三项 native 不支持的 panic 测试仍单列。
 - macOS 在临时 SDK 副本上使用进程内 AppKit 合成事件。960×720 逻辑点初帧、Tab 和 Space 切换主题、再 Tab 和 Return 计数至 1、缩放至 600×700 后均收到 Metal Accepted，随后正常关窗、清理并返回 0。
@@ -389,12 +389,12 @@ Web 使用 Release strip 的 Wasm-GC、入口 HTML 和 JS、6 个宿主模块，
 
 ### 5.1B2 选择组件与 Gallery 验收
 
-基于 `7a91ed4` 的本地工作区，macOS arm64，moon 0.1.20261207。通过 [Gallery 模板](../README.mbt.md#component-gallery)生成独立项目，打开 **Choices** 查看通知开关、复选框和单选组。关闭总开关时保留选择并禁用从属控件，重新开启后恢复。
+基于 `7a91ed4` 的本地工作区，macOS arm64，moon 0.1.20261207。通过 [Gallery 模板](examples.md#component-gallery)生成独立项目，打开 **Choices** 查看通知开关、复选框和单选组。关闭总开关时保留选择并禁用从属控件，重新开启后恢复。
 
 - [14 项组件测试](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/base/p51b2_checkable_test.mbt)覆盖整行点击、焦点环、组字保护、键盘、禁用、消息映射与 NBAX v2。七个共享包的 Debug 和 Release 均在 Wasm、Wasm-GC、JS 各通过 207 项，native 通过 204 项，3 项既有 panic 测试不支持。纯度和 ABI 检查通过。
 - [Gallery 回放](../apps/gallery_app/gallery_wbtest.mbt)复现并验证了三项修复。切页返回后按 Enter 操作首个可见色样，同批 Enter → Tab → Space 与分帧输入得到相同的开关状态，刚禁用的复选框不会因上一帧的命中结果取得焦点。
 - macOS 独立项目在真实 Metal 窗口中通过进程内 AppKit 事件与 NSAccessibility Press 驱动。逐次核对 11 次 Accepted 与对应的 v2 快照，验证了切换主题、切页、Email 勾选变化、从 Daily 跳过禁用的 Hourly 到 Instant，以及关窗、清理和正常返回。
-- WebKit 和 Chromium 均通过 [Gallery 回放](../bench/web/verify_gallery.mjs)的明暗主题、390×600 窄屏、960×720 宽屏、辅助动作与键盘选择。Counter、v2 接入及缺少显式启用时的拒绝路径也通过。复现命令见 [README](../README.mbt.md#web-workbench)。源码包四项测试通过，含只读目录断网复建。
+- WebKit 和 Chromium 均通过 [Gallery 回放](../bench/web/verify_gallery.mjs)的明暗主题、390×600 窄屏、960×720 宽屏、辅助动作与键盘选择。Counter、v2 接入及缺少显式启用时的拒绝路径也通过。复现命令见 [Web 工作台](development.md#web-workbench)。源码包四项测试通过，含只读目录断网复建。
 - 原生示例测试 34 项、工作台 13 条脚本、Chrome 端到端及双引擎工作台回放通过。预览器 96,978 B、484 个定义函数、零导入。Web 工作台 538,438 B、gzip 191,664 B。体积和函数数预算保持不变。
 
 | 独立模板 | macOS Release strip | Web 原始 | Web gzip |

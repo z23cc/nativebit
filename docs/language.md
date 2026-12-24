@@ -87,9 +87,9 @@ fields.number_input(sc, body, 1UL, "金额", () => amount.get(), n => amount.set
 fields.date_input(sc, body, 2UL, "日期", () => date.get(), d => date.set(d)) |> ignore
 ```
 
-`with_locale` 同时设置组件词条、日历、日期选择器、时间框和数字框。需自定义文案时在它后面调用 `with_words`。显式 `week_start` 和 `hour12` 优先。切换时制或上下午位置会重建时间段，未完成的单个数字会丢弃。未调用时现有组件仍使用原来的显示方式。
+`with_locale` 同时设置组件词条、日历、日期选择器、时间框和数字框。需自定义文案时在它后面调用 `with_words`。显式 `week_start` 和 `hour12` 优先。切换时制或上下午位置会重建时间段，未完成的单个数字会丢弃。12 小时制的标签不补小时的前导零，时间框的可编辑段仍保留两位。
 
-这是一份手写的小表，四端运行相同的 MoonBit 代码，不读取宿主格式器。支持英语、德语、简体中文、繁体中文和日语，其他语言回退到美式英语。地区独立设置，默认取标签中的地区。英语短日期在美国用月/日/年，加拿大用年-月-日，英国及其他地区用日/月/年。德语用日.月.年，瑞士用撇号分组、小数点分隔，其余德语地区用点分组、小数逗号分隔。中文和日语用年/月/日。简繁优先使用语言标签中的文字标记或地区，只有标签为 zh 时才根据窗口地区推断。
+这是一份手写的小表，四端运行相同的 MoonBit 代码，不读取宿主格式器。支持英语、德语、简体中文、繁体中文和日语，其他语言用英语，保留窗口或标签给出的地区。未提供地区或标为未知（ZZ）时才使用语言的默认地区。例如 fr-FR 和 pt-BR 都按日/月/年显示，使用 24 小时制。英语短日期在美国用月/日/年，加拿大用年-月-日，英国及其他地区用日/月/年。德语用日.月.年，瑞士用撇号分组、小数点分隔，其余德语地区用点分组、小数逗号分隔。中文和日语用年/月/日。简繁优先使用语言标签中的文字标记或地区，只有标签为 zh 时才根据窗口地区推断。
 
 | 方法 | 示例 |
 |---|---|
@@ -98,7 +98,7 @@ fields.date_input(sc, body, 2UL, "日期", () => date.get(), d => date.set(d)) |
 | `en_us.compact(1200)`、`zh_hans.compact(12000)` | 1.2K、1.2万 |
 | `de_de.bytes(1536)` | 1,5 KiB |
 | `en_gb.date(d, style=Long)`、`en_gb.weekday(d)` | 10 January 2024、Wednesday |
-| `zh_hant.time(t, seconds=true)` | 下午01:15:00 |
+| `zh_hant.time(t, seconds=true)` | 下午1:15:00 |
 | `en_us.relative(-3, Minutes)`、`en_us.relative(-1, Days)` | 3 minutes ago、yesterday |
 | `de_de.list(["A", "B", "C"])` | A, B und C |
 

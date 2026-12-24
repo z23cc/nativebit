@@ -185,7 +185,7 @@ pub fn Ui::date_time_picker(
       let hour12 = hour12.unwrap_or(false)
       let spec : TimeSpec = { hour12, min: min.time, max: max.time, }
       let part = segment => spec.segment_text(self, v.time, segment)
-      let clock = part(Hour) + ":" + part(Minute)
+      let clock = v.time.label_hour(hour12) + ":" + part(Minute)
       let suffix = if seconds { ":" + part(Second) } else { "" }
       let period = if hour12 { " " + part(Period) } else { "" }
       v.date.iso() + " " + clock + suffix + period

@@ -314,7 +314,7 @@ test "date-time display uses the same clock options as the segments" {
     (hour, text) in [
       (0, "12:09:07 AM"),
       (12, "12:09:07 PM"),
-      (18, "06:09:07 PM"),
+      (18, "6:09:07 PM"),
     ] {
     let f = layered_fx()
     let value : @widgets.CalendarDateTime = {

@@ -99,14 +99,22 @@ pub fn Locale::range(
 }
 
 ///|
+fn TimeOfDay::label_hour(self : TimeOfDay, hour12 : Bool) -> String {
+  if hour12 {
+    ((self.hour + 11) % 12 + 1).to_string()
+  } else {
+    date_digits(self.hour, 2)
+  }
+}
+
+///|
 pub fn Locale::time(
   self : Locale,
   t : TimeOfDay,
   seconds~ : Bool = false,
   hour12~ : Bool = !self.hour24,
 ) -> String {
-  let h = if hour12 { (t.hour + 11) % 12 + 1 } else { t.hour }
-  let clock = date_digits(h, 2) +
+  let clock = t.label_hour(hour12) +
     ":" +
     date_digits(t.minute, 2) +
     (if seconds { ":" + date_digits(t.second, 2) } else { "" })

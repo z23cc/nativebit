@@ -29,16 +29,12 @@ pub fn Locale::new(
     ["zh", ..] => ("zh-Hans", "cn")
     ["ja", ..] => ("ja", "jp")
     ["de", ..] => ("de", "de")
-    ["en", ..] => ("en", "us")
-    _ => {
-      area = "us"
-      ("en", "us")
-    }
+    _ => ("en", "us")
   }
-  if area == "" {
+  if area is ("" | "zz") {
     area = default_area
   }
-  let sunday = area is ("us" | "ca" | "tw" | "jp" | "hk" | "mo")
+  let sunday = area is ("us" | "ca" | "br" | "tw" | "jp" | "hk" | "mo")
   let first_day = match first_day {
     Some(n) if n >= 1 && n <= 7 => n
     _ => if sunday { 7 } else { 1 }

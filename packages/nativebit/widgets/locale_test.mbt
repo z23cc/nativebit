@@ -220,13 +220,43 @@ test "mounted picker follows the live date, range and time pattern" {
   f.frame()
   assert_eq(f.ax_of(single).value, "01/10/2024")
   assert_eq(f.ax_of(range).value, "01/10/2024 – 01/12/2024")
-  assert_eq(f.ax_of(both).value, "01/10/2024 01:15 PM")
+  assert_eq(f.ax_of(both).value, "01/10/2024 1:15 PM")
   tag.set("zh-TW")
   f.frame()
-  assert_eq(f.ax_of(both).value, "2024/01/10 下午01:15")
+  assert_eq(f.ax_of(both).value, "2024/01/10 下午1:15")
   tag.set("de-DE")
   f.frame()
   assert_eq(f.ax_of(single).value, "10.01.2024")
   assert_eq(f.ax_of(range).value, "10.01.2024 – 12.01.2024")
   assert_eq(f.ax_of(both).value, "10.01.2024 13:15")
+}
+
+///|
+test "language fallback retains the supplied region and local week" {
+  let date = @widgets.CalendarDate::new(2026, 12, 24).unwrap()
+  for (tag, area, start) in [("fr-FR", "FR", 1), ("pt-BR", "BR", 7)] {
+    let l = @widgets.Locale::new(tag)
+    assert_eq(l.region, area)
+    assert_eq(l.language, "en")
+    assert_eq(l.first_day, start)
+    assert_eq(l.date(date), "24/12/2026")
+    assert_eq(l.time(clock_time(14, 5)), "14:05")
+  }
+  assert_eq(@widgets.Locale::new("fr", region="BR").region, "BR")
+  assert_eq(@widgets.Locale::new("de-ZZ").region, "DE")
+}
+
+///|
+test "only twelve hour labels drop the leading zero" {
+  let time = clock_time(14, 5)
+  for
+    (tag, text) in [
+      ("en", "2:05 PM"),
+      ("zh-TW", "下午2:05"),
+      ("ja", "午後2:05"),
+    ] {
+    let l = @widgets.Locale::new(tag)
+    assert_eq(l.time(time, hour12=true), text)
+    assert_eq(l.time(clock_time(2, 5), hour12=false), "02:05")
+  }
 }

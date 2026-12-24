@@ -1,0 +1,45 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/updates"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn unsupported(Bytes, Bytes, Bytes) -> Result[Unit, Failure]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Failure {
+  Unsupported
+  BadPackage
+  BadSignature
+  BadManifest
+  WrongApp
+  Expired
+}
+
+pub struct Offer {
+  version : String
+  archive : String
+  size : Int32
+  sha256 : Bytes
+  expires : Int64?
+}
+
+pub struct Package {
+  identifier : String
+  target : String
+  version : String
+  feed : String
+  public_key : Bytes
+}
+pub fn Package::check(Self, Bytes, Bytes, verify~ : (Bytes, Bytes, Bytes) -> Result[Unit, Failure], now~ : Int64, rolled_back? : String) -> Result[Offer?, Failure]
+pub fn Package::read(Bytes) -> Result[Self, Failure]
+
+// Type aliases
+pub type Verify = (Bytes, Bytes, Bytes) -> Result[Unit, Failure]
+
+// Traits

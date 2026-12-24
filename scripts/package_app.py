@@ -147,9 +147,13 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
                 stage_macos(output, binary, name, config["app"], accessory=config["accessory"])
             elif target == "windows":
                 shutil.copy2(binary, output / f"{name}.exe")
-                nativebit.write_info(output, config["app"])
+                if "updates" not in config:
+                    nativebit.write_info(output, config["app"])
             else:
                 nativebit.stage_web(output, project, binary)
+            if target in DESKTOP_HOSTS and "updates" in config:
+                import updates
+                updates.embed(output, name, target, config)
             stage_launch(output, target, name, config)
             if target == "macos":
                 bundle = output / f"{name}.app"

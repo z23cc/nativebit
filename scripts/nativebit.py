@@ -482,7 +482,7 @@ def launch_config(project: Path) -> dict:
     marker = project / "nativebit.json"
     data = sdk_snapshot.read_json(marker)
     if (not isinstance(data, dict) or type(data.get("format")) is not int or
-            data["format"] != 1 or data.keys() - {"format", "launch", "app"}):
+            data["format"] != 1 or data.keys() - {"format", "launch", "app", "updates"}):
         raise ValueError(f"expected a format 1 nativebit.json: {marker}")
     config = data.get("launch", {})
     if not isinstance(config, dict) or config.keys() - {"schemes", "types"}:
@@ -524,7 +524,11 @@ def launch_config(project: Path) -> dict:
         raise ValueError("invalid app metadata")
     if not isinstance(app.get("accessory", False), bool):
         raise ValueError("expected app.accessory to be a boolean")
-    return dict(config, app=info, accessory=app.get("accessory", False))
+    result = dict(config, app=info, accessory=app.get("accessory", False))
+    if "updates" in data:
+        import updates
+        result["updates"] = updates.config(data["updates"], info["version"])
+    return result
 
 
 def write_info(directory: Path, info: dict) -> None:
@@ -647,8 +651,16 @@ def main() -> int:
     texts = commands.add_parser("texts", help="generate typed MoonBit messages from locales/*.json")
     texts.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     texts.add_argument("--check", action="store_true", help="fail on stale output without writing")
+    import updates
+    updates.commands(commands)
     ui_cli.add_commands(commands)
     args = parser.parse_args(command_first(sys.argv[1:]))
+    if args.command == "update-archive":
+        updates.archive(args.app, args.out)
+        return 0
+    if args.command in ("update-keygen", "update-manifest"):
+        updates.key_command(args)
+        return 0
     if args.command == "texts":
         import generate_texts
         generate_texts.run(args.project, args.check)

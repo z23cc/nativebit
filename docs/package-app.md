@@ -114,3 +114,24 @@ are separate steps.
 ### Notification prerequisites
 
 A macOS app needs a bundle identifier. Windows desktop toasts require a separately installed current-user Programs shortcut named `<AppUserModelID>.lnk` targeting the executable, with that AppUserModelID and a stub ToastActivatorCLSID, plus the registered launch scheme. Neither the build nor the runtime creates shortcuts or imports the registry file. Web staging copies the notification worker to the site root when the entry imports `./js/notify.mjs`. The app registers it explicitly. See [系统通知和应用图标](system.md#系统通知和应用图标).
+
+## 桌面应用的签名更新
+
+此阶段可以发布和验证更新清单，下载和安装尚未接入。没有配置更新的应用仍按原方式打包。使用 OpenSSL 生成密钥，路径必须在 Git 工作树和项目以外。用交互提示输入口令，或在 CI 中通过秘密变量 `NATIVEBIT_UPDATE_PASSPHRASE` 提供。备份加密的 PKCS#8 私钥和口令，分开保管。
+
+```sh
+python3 -B scripts/nativebit.py update-keygen "$HOME/update.pem"
+```
+
+把输出的公钥填入项目 `nativebit.json` 的 `updates.publicKey`。同级 `updates.feed` 是对应平台与架构的 HTTPS 清单直链，例如 `https://example.org/mac/arm64/latest.json`。保持 `app.identifier` 不变。在 `moon.mod` 中递增三段数字版本。重新打包初始版和新版。Windows 将应用信息和更新配置嵌入 EXE，macOS 采用包内资源。应用的代码签名独立于清单签名。macOS 发行前须用 Developer ID 签名并公证，临时签名无法发布更新。
+
+在各自的系统上打包整个应用。下例在 macOS 上运行，Windows 改用对应的 EXE。生成清单可在单独的签名机上进行，输出路径须为空。
+
+```sh
+python3 -B scripts/nativebit.py update-archive dist/counter.app counter-1.2.3.zip
+python3 -B scripts/nativebit.py update-manifest counter-1.2.3.zip --key "$HOME/update.pem" --out latest.json
+```
+
+先上传 ZIP（仅存储，最大 256 MiB），再上传同一目录的清单和 `latest.json.sig`。不要改写清单或换行。可加 `--expires` 指定 UTC Unix 秒，默认不过期。旧服务器响应可能掩盖新版本。换密钥时，用旧密钥签发包含新公钥及新地址的过渡版，保留旧地址供落后版本升级。
+
+`platform/updates` 的 `current()` 从本应用读取配置。`updates.Package::check` 接收原始清单字节、分离签名、验证函数 `platform/updates.verify` 和当前 UTC 秒。先用 P-256 和 SHA-256 验证原始字节，再检查应用、平台、版本和期限。没有新版本或已回退的版本返回 `Ok(None)`，不支持的平台使用 `updates.unsupported`。

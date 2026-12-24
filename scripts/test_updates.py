@@ -1,0 +1,136 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+CLI = Path(__file__).with_name("nativebit.py").resolve()
+
+
+class UpdateAuthorTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        self.secret = "private credentials example"
+        self.env = dict(os.environ, NATIVEBIT_UPDATE_PASSPHRASE=self.secret)
+
+    def run_cli(self, *args, ok=True):
+        result = subprocess.run([sys.executable, "-B", CLI, *args], env=self.env,
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertNotIn(self.secret, result.stdout + result.stderr)
+        self.assertNotIn("PRIVATE KEY", result.stdout + result.stderr)
+        self.assertEqual(result.returncode == 0, ok, result.stderr)
+        return result.stdout.strip() if ok else result.stderr
+
+    def test_private_key_boundary(self):
+        project = self.root / "project"
+        project.mkdir()
+        (project / ".git").write_text("gitdir: elsewhere")
+        self.run_cli("update-keygen", project / "secret", ok=False)
+        self.assertFalse((project / "secret").exists())
+        public = self.run_cli("update-keygen", "sign.pem")
+        self.assertRegex(public, r"^04[0-9a-f]{128}$")
+        key = self.root / "sign.pem"
+        self.assertTrue(key.read_bytes().startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----"))
+        self.run_cli("update-keygen", key, ok=False)
+        if os.name != "nt":
+            self.assertEqual(key.stat().st_mode & 0o077, 0)
+
+    def test_sign_exact_manifest_bytes(self):
+        self.run_cli("update-keygen", "key")
+        archive = self.root / "app.zip"
+        with zipfile.ZipFile(archive, "x") as z:
+            z.writestr("nativebit.update", json.dumps(dict(
+                identifier="example.test", version="1.2.3", target="windows-x64")))
+            z.writestr("example.exe", b"fixture")
+        self.run_cli("update-manifest", archive, "--key", "key", "--out", "latest.json")
+        manifest = (self.root / "latest.json").read_bytes()
+        signature = (self.root / "latest.json.sig").read_bytes()
+        self.assertEqual(len(signature), 64)
+        data = json.loads(manifest)
+        self.assertEqual(data["sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
+        self.assertEqual(data["size"], archive.stat().st_size)
+        self.assertNotIn("expires", data)
+        self.run_cli("update-manifest", archive, "--key", "key", "--out", "key", ok=False)
+        def integer(raw):
+            value = raw.lstrip(b"\0")
+            if value[0] >= 128:
+                value = b"\0" + value
+            return bytes([2, len(value)]) + value
+        der = integer(signature[:32]) + integer(signature[32:])
+        (self.root / "sig.der").write_bytes(bytes([48, len(der)]) + der)
+        subprocess.run(["openssl", "pkey", "-in", "key", "-passin",
+                        "env:NATIVEBIT_UPDATE_PASSPHRASE", "-pubout", "-out", "key.pub"],
+                       cwd=self.root, env=self.env, check=True)
+        for payload, valid in [(manifest, True), (manifest + b"\n", False)]:
+            r = subprocess.run(["openssl", "dgst", "-sha256", "-verify", "key.pub",
+                                "-signature", "sig.der"], input=payload, cwd=self.root, capture_output=True)
+            self.assertEqual(r.returncode == 0, valid)
+
+    @unittest.skipUnless(sys.platform in ("win32", "darwin"), "desktop resource test")
+    def test_packaged_settings_at_runtime(self):
+        import package_app
+        import updates
+        from unittest.mock import patch
+        settings = dict(feed="https://example.org/test/latest.json",
+                        publicKey=self.run_cli("update-keygen", "private.pem"))
+        app = dict(name="Sample", version="1.0.0", build="1", identifier="org.sample")
+        probe = self.root / "reader.c"
+        probe.write_text("""
+#include <stdio.h>
+#include <stdint.h>
+int32_t nb_update_read(uint8_t *);
+int main(void) {
+    uint8_t buf[16384];
+    int32_t len = nb_update_read(buf);
+    if (len <= 0) return 1;
+    fwrite(buf, 1, len, stdout);
+    return 0;
+}
+""")
+        stub = CLI.parents[1] / "packages/nativebit/platform/updates/verify.c"
+        if sys.platform == "win32":
+            exe = self.root / "Sample.exe"
+            subprocess.run(["cl", "/nologo", "/FeSample.exe", probe, stub], cwd=self.root, check=True)
+            updates.embed(self.root, "Sample", "windows", dict(app=app, updates=settings))
+            self.assertFalse((self.root / "nativebit.info").exists())
+            self.run_cli("update-archive", exe, "app.zip")
+        else:
+            raw = self.root / "raw"
+            subprocess.run(["clang", "-Wall", "-Werror", probe, stub, "-o", raw], check=True)
+            package_app.stage_macos(self.root, raw, "Sample", app)
+            updates.embed(self.root, "Sample", "macos", dict(app=app, updates=settings))
+            bundle = self.root / "Sample.app"
+            exe = bundle / "Contents/MacOS/Sample"
+            subprocess.run(["codesign", "-s", "-", "--force", bundle], check=True)
+            self.run_cli("update-archive", bundle, "app.zip", ok=False)
+            with patch("updates.subprocess.run") as verify:
+                updates.archive(bundle, self.root / "app.zip")
+                self.assertIn("--verify", verify.call_args.args[0])
+        metadata = json.loads(subprocess.check_output([exe]))
+        self.assertEqual(metadata["identifier"], app["identifier"])
+        self.assertEqual(metadata["feed"], settings["feed"])
+        self.assertEqual(metadata["publicKey"], settings["publicKey"])
+        self.run_cli("update-manifest", "app.zip", "--key", "private.pem", "--out", "latest.json",
+                     "--expires", "2000000000")
+        with zipfile.ZipFile(self.root / "app.zip") as z:
+            self.assertTrue(all(i.compress_type == 0 for i in z.infolist()))
+        manifest = json.loads((self.root / "latest.json").read_bytes())
+        self.assertEqual(manifest["target"], metadata["target"])
+        self.assertEqual(manifest["expires"], 2000000000)
+
+    def test_feed_restrictions(self):
+        import updates
+        for feed in ["http://example.org", "https://example.org/../app", "https://user@example.org/app",
+                     "https://example.org/app?token", "https://example.org//app", "https://example.org/%2e"]:
+            with self.assertRaises(ValueError):
+                updates.config(dict(feed=feed, publicKey="04" + "aa"*64), "1.2.3")
+
+
+if __name__ == "__main__":
+    unittest.main()

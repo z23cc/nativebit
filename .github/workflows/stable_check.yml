@@ -256,6 +256,8 @@ jobs:
           python3 -B scripts/test_collect_preview.py -v
           python3 -B scripts/test_dev_nativebit.py -v
           python3 -B scripts/test_package_app.py -v
+          python3 -B scripts/test_updates.py -v
+          moon test --target native --deny-warn packages/nativebit/platform/updates
           python3 -B scripts/test_android_lifecycle.py -v
           python3 -B scripts/test_check_ios_admission.py -v
           python3 -B scripts/test_device_evidence.py -v
@@ -414,6 +416,13 @@ jobs:
 
       - name: moon update
         run: moon update
+
+      - name: Check update resources and the shared P-256 fixture
+        run: |
+          $env:MOON_CC = "cl"
+          python -B scripts/test_updates.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          moon test --target native --deny-warn packages/nativebit/platform/updates
 
       - name: Check desktop benchmark and acceptance kit invariants
         run: python scripts/test_windows_acceptance.py

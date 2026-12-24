@@ -1,0 +1,15 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/updates"
+
+// Values
+pub fn current() -> Result[@z23cc/nativebit/updates.Package, @z23cc/nativebit/updates.Failure]
+
+pub fn verify(Bytes, Bytes, Bytes) -> Result[Unit, @z23cc/nativebit/updates.Failure]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

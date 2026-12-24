@@ -1,0 +1,9 @@
+import {
+  "z23cc/nativebit/updates" @policy,
+}
+
+supported_targets = "-all+native"
+
+options(
+  "native-stub": [ "verify.c" ],
+)

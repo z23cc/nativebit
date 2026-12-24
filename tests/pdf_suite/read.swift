@@ -14,3 +14,9 @@ ctx.drawPDFPage(page.pageRef!)
 try Data(bytes: ctx.data!, count: 320*160*4).write(to: URL(fileURLWithPath: "_build/pdfkit.bgra"))
 print("PDFKit text, link and pages OK")
 precondition(PDFDocument(url: URL(fileURLWithPath:"_build/numbers.pdf"))!.page(at:0)!.string!.contains("Alive"))
+let report = PDFDocument(url: URL(fileURLWithPath:"_build/report.pdf"))!
+precondition(report.page(at:0)!.string!.contains("Invoice"))
+for n in 1..<report.pageCount {
+    let text = report.page(at:n)!.string!
+    precondition(text.contains("Product") && text.contains("\(n)/\(report.pageCount-1)"),text)
+}

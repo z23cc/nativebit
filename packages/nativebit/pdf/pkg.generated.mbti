@@ -12,7 +12,7 @@ import {
 
 // Errors
 #derive(@debug.Debug)
-pub suberror PdfError {
+pub(all) suberror PdfError {
   InvalidPage
   Limit
   MissingResource
@@ -21,6 +21,7 @@ pub suberror PdfError {
 
 // Types and methods
 type Page
+pub fn Page::box(Self, @nativebit.Rect, @nativebit.Color, radii? : (Float, Float, Float, Float), clip? : Bool, border? : (Float, @nativebit.Color)) -> Unit
 pub fn Page::clip(Self, @nativebit.Rect) -> Unit
 pub fn Page::image(Self, @nativebit.Rect, @engine.PixelBuffer) -> Unit
 pub fn Page::link(Self, @nativebit.Rect, String) -> Unit raise PdfError

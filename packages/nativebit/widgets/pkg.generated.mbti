@@ -10,6 +10,7 @@ import {
   "z23cc/nativebit/grammars",
   "z23cc/nativebit/host",
   "z23cc/nativebit/markdown",
+  "z23cc/nativebit/pdf",
   "z23cc/nativebit/richdoc",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/terminal",
@@ -98,11 +99,15 @@ pub fn nav_replace(Array[UInt64], UInt64) -> Array[UInt64]
 
 pub fn overflow_count(Array[Float], Float, Float) -> Int32
 
+pub fn[T : @engine.TextLayoutPort] paginate(@pdf.PdfDocument, TextSource, T, width? : Float, height? : Float, margin? : Float, header? : (@pdf.Page, Int32, Int32) -> Unit raise @pdf.PdfError, footer? : (@pdf.Page, Int32, Int32) -> Unit raise @pdf.PdfError) -> Unit raise @pdf.PdfError
+
 pub fn pagination_items(Int32, Int32, siblings? : Int32) -> Array[PageItem]
 
 pub fn parse_color(String) -> @nativebit.Color?
 
 pub fn part_key(UInt64, UInt64) -> UInt64
+
+pub fn[T : @engine.TextLayoutPort] pdf_page(@pdf.PdfDocument, Float, Float, T, (Ui, @signal.Scope, @signal.NodeHandle) -> Unit, palette? : Palette) -> Unit raise @pdf.PdfError
 
 pub fn required(String) -> (String) -> String
 
@@ -1800,6 +1805,8 @@ pub fn ZoomPan::zoom_to(Self, Double, center? : (Double, Double)) -> Unit
 pub using @nativebit {type ColorChannels}
 
 pub using @nativebit {type ColorSpace}
+
+pub type PageBand = (@pdf.Page, Int32, Int32) -> Unit raise @pdf.PdfError
 
 pub type ShowFence = (Ui, @signal.Scope, @signal.NodeHandle, () -> Float) -> Unit
 

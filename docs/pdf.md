@@ -5,3 +5,11 @@
 `doc.page(w,h)` 的尺寸和坐标单位都是点（1/72 英寸），左上角为原点。`page.text` 接收一行文字、左端和基线坐标、字号与颜色，返回宽度。`path` 填充矢量路径，`image` 复制 BGRA 像素，`clip` 和 `restore` 成对使用。`link` 仅接受 HTTP(S)。`doc.finish()` 生成 `PreparedPdf`，`bytes` 可直接保存。相同命令、像素和字形轮廓给出相同字节。系统字体回退可能随设备而变。
 
 每个 Type 3 字体子集只嵌入用过的文字簇，ToUnicode 保留对应的 UTF-16 序列。文档写入标题、语言及显示标题偏好，不带标记结构。缺少轮廓或遇到彩色字形时返回 `MissingResource`。文档最多 256 页、每边 14,400 点、8,160 个不同的文字簇及度量组合、64 层裁剪、64 MiB 输出。
+
+## 打印视图与分页
+
+调用 `@widgets.pdf_page(doc, 宽, 高, shaper, (ui, scope, root) => { ... })`，按指定纸张大小构造一次离屏视图。默认浅色，可传 `palette~`。传与字形提供器相同宿主的排版器。视图支持文字及字体样式、圆角框、边框、裁剪和已就绪的像素表面。绘图表面按自身分辨率嵌入，普通文字和边框保持矢量。动画、异步加载和背景模糊等屏幕效果不在离屏视图中重放。应用也可用 `Page::box` 直接绘制圆角边框。坐标保留三位小数，跳过非有限坐标的绘图命令，非法纸张尺寸返回 `InvalidPage`。
+
+长文用 `@widgets.paginate(doc, Markdown(source), shaper, width~, height~, margin~, header~, footer~)`。页眉和页脚回调接收页面、从 1 开始的页码和本次排版的总页数，请在页边距内绘制。段落和代码按行分页，等宽列的表格按整行分页并重复表头。表头和单行合计超过可用高度会报 `Limit`。链接沿用 HTTP(S) 约束，图片使用替代文字。
+
+Web 仅对 PDF 提高轮廓采样密度（640 像素/em）。在装有测试字体的 Mac 上运行 `node tests/pdf_suite/trace.mjs`，可比较 Chromium 轮廓与 CoreText 原始曲线，检查拉丁字母、汉字和极细字形的双向距离。

@@ -54,6 +54,24 @@ async fn main {
     assert_true(bytes.find(token) is None)
   }
   @fs.write_binary("_build/numbers.pdf", bytes)
+  let pages = @pdf.PdfDocument::new(@outline.system_outlines)
+  let shape = @engine.DeterministicMetricsShaper::new()
+  @widgets.pdf_page(pages, 320, 160, shape, (ui, sc, parent) => {
+    ui.text(sc, parent, () => "Invoice", size=20, color=_ => black) |> ignore
+  })
+  let rows = Array::makei(18, i => "| Item\{i} | Paid |").join("\n")
+  @widgets.paginate(
+    pages,
+    Markdown("| Product | State |\n| --- | --- |\n" + rows),
+    shape,
+    width=320,
+    height=160,
+    margin=24,
+    footer=(page, n, m) => page.text("\{n}/\{m}", 8, 152, 10, black) |> ignore,
+  )
+  let report = pages.finish()
+  assert_true(report.count() > 3)
+  @fs.write_binary("_build/report.pdf", report.bytes)
   let start = @env.now()
   let book = @pdf.PdfDocument::new(@outline.system_outlines)
   for _ in 0..<100 {

@@ -166,6 +166,7 @@ for model in widget_models:
     if extract_imports(f"{SDK}/{model.rsplit('/', 1)[1]}/moon.pkg") - {"moonbitlang/core/encoding/utf8"}:
         sys.exit(f"{model} must remain a standalone pure model")
 widget_deps = {
+    f"{MODULE}/pdf",
     MODULE,
     f"{MODULE}/effect",
     f"{MODULE}/engine",

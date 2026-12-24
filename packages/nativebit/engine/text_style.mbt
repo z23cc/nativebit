@@ -615,3 +615,11 @@ fn restyle_slot(scene : Scene, slot : Int32, style : TextStyle) -> Unit {
   }
   scene.text_styles[slot] = { ..style, format: { ..style.format, runs, }, }
 }
+
+///|
+/// Resolve the face overrides on a span before asking a host for its outlines.
+pub fn TextRun::face(self : TextRun, base : TextFormat) -> TextFormat {
+  let mask = ((self.attrs & 0x70U) >> 4) |
+    (if (self.attrs & 0x80U) != 0U { 0xff000008U } else { 0U })
+  { ..base, bits: (base.bits & mask.lnot()) | (self.attrs & mask), }
+}

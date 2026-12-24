@@ -1,6 +1,6 @@
 ///|
 #derive(Debug)
-pub suberror PdfError {
+pub(all) suberror PdfError {
   InvalidPage
   Limit
   MissingResource
@@ -38,7 +38,7 @@ pub fn PdfDocument::new(
 
 ///|
 priv enum Mark {
-  Shape(String, @nb.Color)
+  Shape(String, @nb.Color, Bool)
   Line(Array[Int32], Double, Double, Double, @nb.Color)
   Image(@nb.Rect, @engine.PixelBuffer)
   Clip(String)
@@ -99,7 +99,7 @@ fn path_data(p : @vector.Path) -> String {
 pub fn Page::path(p : Page, shape : @vector.Path, color : @nb.Color) -> Unit {
   let data = path_data(shape)
   if color.a() > 0 && !data.contains("!") {
-    p.marks.push(Shape(data, color))
+    p.marks.push(Shape(data, color, false))
   }
 }
 
@@ -165,7 +165,7 @@ pub fn Page::text(
     Semibold => 600
     Bold => 700
   }
-  let flags = if format.italic() { 1.0 } else { 0.0 }
+  let flags = if format.italic() { 5.0 } else { 4.0 }
   let name = format.family().outline_name()
   guard size > 0 && size <= 14400 && text.length() <= 65536 else { raise Limit }
   let key = "\{name}/\{weight}/\{flags}/\{size}/\{rtl}/\{text}"
@@ -218,4 +218,53 @@ pub fn Page::text(
   }
   p.marks.push(Line(line, x, baseline, size, color))
   data[0]
+}
+
+///|
+pub fn Page::box(
+  p : Page,
+  r : @nb.Rect,
+  color : @nb.Color,
+  radii~ : (Float, Float, Float, Float) = (0, 0, 0, 0),
+  clip~ : Bool = false,
+  border? : (Float, @nb.Color),
+) -> Unit {
+  fn rounded(inset : Double) -> String {
+    let path = @vector.Path::new()
+    let (a, b, c, d) = radii
+    let radius = (n : Float) => (n.to_double() - inset).max(0)
+    path.round_rect(
+      {
+        x: r.x.to_double() + inset,
+        y: r.y.to_double() + inset,
+        w: r.w.to_double() - 2 * inset,
+        h: r.h.to_double() - 2 * inset,
+      },
+      radius(a),
+      radius(b),
+      radius(c),
+      radius(d),
+    )
+    path_data(path)
+  }
+  let outer = rounded(0)
+  if clip {
+    p.marks.push(Clip(outer))
+    return
+  }
+  if outer.contains("!") {
+    return
+  }
+  let mut fill = outer
+  if border is Some((width, ink)) && width > 0 {
+    fill = if width * 2 >= r.w.min(r.h) {
+      ""
+    } else {
+      rounded(width.to_double())
+    }
+    p.marks.push(Shape(outer + fill, ink, true))
+  }
+  if color.a() > 0 && fill != "" {
+    p.marks.push(Shape(fill, color, false))
+  }
 }

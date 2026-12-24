@@ -360,3 +360,13 @@ pub impl PixelPort for MockPixelPort with fn device_scale(self) {
 pub impl PixelPort for MockPixelPort with fn device_gen(self) {
   self.gen
 }
+
+///|
+/// Borrow the pixels while an offscreen frame is being copied.
+pub fn MockPixelPort::buffer(
+  self : MockPixelPort,
+  surface : SurfaceRef,
+) -> PixelBuffer? {
+  guard self.live.get(surface.pack()) is Some(s) else { return None }
+  PixelBuffer::from_pixels(s.width, s.height, s.width * 4, s.pixels)
+}

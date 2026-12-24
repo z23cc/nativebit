@@ -217,7 +217,7 @@ export function connectOutlines({ shaper } = {}) {
     return { width: width / grow, all: all.sort((a, b) => a.x - b.x) };
   }
 
-  const key = ({ span, rtl, text }) => `${span.font}\n${rtl ? "\u200f" : ""}${text}`;
+  const key = ({ span, rtl, text }) => `${span.flags & 4}/${span.font}\n${rtl ? "\u200f" : ""}${text}`;
 
   // Trace the letters that are new.
   function draw(all) {
@@ -246,8 +246,10 @@ export function connectOutlines({ shaper } = {}) {
       // WebKit measures upright letters where it slants them itself.
       const lean = flags & 1 ? 0.3 * Math.max(up, down) : 0, left = box.actualBoundingBoxLeft + lean;
       const wide = left + box.actualBoundingBoxRight + lean, tall = up + down;
-      const scale = Math.min(em / size, (side - 3 * gap) / Math.max(wide, tall),
-        Math.sqrt(area * letter.text.length / wide / tall));
+      // Printed text is examined at printer resolution. Screen glyphs keep their own cache.
+      const density = flags & 4 ? 5 : 1;
+      const scale = Math.min(em * density / size, (side - 3 * gap) / Math.max(wide, tall),
+        density * Math.sqrt(area * letter.text.length / wide / tall));
       if (!(wide > 0 && tall > 0 && scale > 0 && scale < Infinity)) continue;
       const w = Math.ceil(wide * scale) + 2 * gap, h = Math.ceil(tall * scale) + 2 * gap;
       if (x + w > side) {

@@ -26,3 +26,11 @@ for reader, result in (("PDFium", bytes(bitmap.buffer)), ("PDFKit", Path("_build
     print(reader, "mean channel error", mean, "fraction over 40", large)
     assert mean < 2 and large < .015
 assert "Alive" in pdf.PdfDocument("_build/numbers.pdf")[0].get_textpage().get_text_bounded()
+report = pdf.PdfDocument("_build/report.pdf")
+assert "Invoice" in report[0].get_textpage().get_text_bounded()
+lines = []
+for n in range(1, len(report)):
+    text = report[n].get_textpage().get_text_bounded()
+    assert text.count("Product") == 1 and f"{n}/{len(report)-1}" in text, text
+    lines.extend(text.split())
+assert [word for word in lines if word.startswith("Item")] == [f"Item{i}" for i in range(18)], lines

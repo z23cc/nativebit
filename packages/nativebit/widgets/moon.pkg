@@ -4,6 +4,7 @@ import {
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/effect",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/pdf",
   "z23cc/nativebit/graphemes",
   "z23cc/nativebit/markdown",
   "z23cc/nativebit/richdoc",

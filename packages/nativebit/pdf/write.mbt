@@ -136,7 +136,10 @@ pub fn PdfDocument::finish(doc : PdfDocument) -> PreparedPdf raise PdfError {
     content.write_utf8("1 0 0 -1 0 \{num((page.h).to_double())} cm\n")
     for m in page.marks {
       match m {
-        Shape(path, c) => content.write_utf8(paint(c) + path + "f\n")
+        Shape(path, c, even) =>
+          content.write_utf8(
+            paint(c) + path + (if even { "f*\n" } else { "f\n" }),
+          )
         Clip(path) => {
           depth += 1
           content.write_utf8("q\n")

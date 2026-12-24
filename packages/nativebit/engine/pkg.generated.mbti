@@ -947,7 +947,7 @@ pub fn Glides::leave(Self, StableId) -> Unit
 pub fn Glides::new(Scene) -> Self
 pub fn Glides::on_exit(Self, StableId, Curve) -> Bool
 pub fn Glides::stage(Self, UInt64, (Float, Float), Bool) -> Bool
-pub fn Glides::watch(Self, StableId, Curve) -> Bool
+pub fn Glides::watch(Self, StableId, Curve, shared? : UInt64) -> Bool
 
 type GridStyle
 pub impl Eq for GridStyle

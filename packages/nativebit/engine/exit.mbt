@@ -127,7 +127,9 @@ fn Glides::stage_exits(self : Glides, now : UInt64, still : Bool) -> Bool {
   self.exits.retain((k, _) => s.is_valid(unpack_stable_id(k)))
   for g in self.ghosts {
     g.next = 0
-    guard !still && s.is_valid(g.parent) else { continue }
+    guard !still && !self.claimed.contains(g.slots[0]) && s.is_valid(g.parent) else {
+      continue
+    }
     let p = g.parent.idx
     let i = g.slots[0]
     let r = s.rects[i]
@@ -135,27 +137,29 @@ fn Glides::stage_exits(self : Glides, now : UInt64, still : Bool) -> Bool {
     if g.key != 0 &&
       s.is_valid(id) &&
       s.parents[id.idx] == p &&
-      s.glide_box(id.idx) is Some(target) {
-      let from = @nb.Rect::new(
-        target.x + (r.x - s.rects[id.idx].x),
-        target.y + (r.y - s.rects[id.idx].y),
-        r.w,
-        r.h,
-      )
-      let a : GlideSample = {
-        target,
-        from,
-        shown: from,
-        start: now,
-        alpha: g.alpha,
-        initial: g.alpha,
-        active: true,
+      s.glide_box(id.idx) is Some(_) {
+      if self.sources.contains(id.idx) {
+        continue
       }
+      let end = s.rects[id.idx]
+      self.sources[id.idx] = (
+        @nb.Rect::new(r.x - end.x, r.y - end.y, r.w, r.h),
+        g.alpha,
+      )
       let item = match self.items.get(id.idx) {
         Some(item) if item.id == id => item
-        _ => { id, track: g.track, enter: false, accepted: None, staged: None, }
+        _ =>
+          {
+            id,
+            track: g.track,
+            shared: 0,
+            visible: true,
+            returning: true,
+            enter: false,
+            accepted: None,
+            staged: None,
+          }
       }
-      item.accepted = Some(a)
       self.items[id.idx] = item
       continue
     }

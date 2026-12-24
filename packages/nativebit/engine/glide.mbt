@@ -13,6 +13,9 @@ priv struct GlideSample {
 priv struct GlideItem {
   id : StableId
   track : MotionTrack
+  shared : UInt64
+  returning : Bool
+  mut visible : Bool
   mut enter : Bool
   mut accepted : GlideSample?
   mut staged : GlideSample?
@@ -29,6 +32,10 @@ priv struct Projection {
 struct Glides {
   scene : Scene
   items : Map[Int32, GlideItem]
+  mut previous : Map[(UInt64, UInt64), SharedBox?]
+  mut destinations : Map[(UInt64, UInt64), SharedBox?]
+  sources : Map[Int32, (@nb.Rect, Float)]
+  claimed : Map[Int32, Bool]
   ghosts : Array[Ghost]
   exits : Map[UInt64, (MotionTrack, Projection)]
   mut used : Int32
@@ -43,6 +50,10 @@ pub fn Glides::new(scene : Scene) -> Glides {
   {
     scene,
     items: Map([]),
+    previous: Map([]),
+    destinations: Map([]),
+    sources: Map([]),
+    claimed: Map([]),
     ghosts: [],
     used: 0,
     exits: Map([]),
@@ -54,7 +65,12 @@ pub fn Glides::new(scene : Scene) -> Glides {
 }
 
 ///|
-pub fn Glides::watch(self : Glides, id : StableId, curve : Curve) -> Bool {
+pub fn Glides::watch(
+  self : Glides,
+  id : StableId,
+  curve : Curve,
+  shared~ : UInt64 = 0UL,
+) -> Bool {
   let scene = self.scene
   guard scene.is_valid(id) && MotionTrack::to(0, 0, 1, curve) is Some(track) else {
     return false
@@ -64,7 +80,16 @@ pub fn Glides::watch(self : Glides, id : StableId, curve : Curve) -> Bool {
   }
   let enter = scene.accepted_frame_id() != 0U &&
     scene.presented_rect(id) is None
-  self.items[id.idx] = { id, track, enter, accepted: None, staged: None, }
+  self.items[id.idx] = {
+    id,
+    track,
+    shared,
+    visible: true,
+    returning: false,
+    enter,
+    accepted: None,
+    staged: None,
+  }
   true
 }
 
@@ -102,12 +127,18 @@ fn GlideItem::sample(
   target : @nb.Rect,
   now : UInt64,
   still : Bool,
+  origin : (@nb.Rect, Float)?,
 ) -> GlideSample {
-  let (from, initial, start) = match self.accepted {
-    Some(a) if a.target != target => (a.shown, a.alpha, now)
-    Some(a) if a.active => (a.from, a.initial, a.start)
-    None if self.enter => (target, 0.0F, now)
-    _ => (target, 1.0F, now)
+  let (from, initial, start) = match origin {
+    Some((r, alpha)) =>
+      (@nb.Rect::new(target.x + r.x, target.y + r.y, r.w, r.h), alpha, now)
+    None =>
+      match self.accepted {
+        Some(a) if a.target != target => (a.shown, a.alpha, now)
+        Some(a) if a.active => (a.from, a.initial, a.start)
+        None if self.enter => (target, 0.0F, now)
+        _ => (target, 1.0F, now)
+      }
   }
   if !still && (from != target || initial != 1) {
     let (p, _, done) = self.track.sample(
@@ -152,12 +183,13 @@ pub fn Glides::stage(
   let still = still || (self.viewport is Some(old) && old != viewport)
   self.draw.clear()
   let dead = []
+  self.pair(still)
   let mut moving = self.stage_exits(now, still)
   for slot, item in self.items {
     if !scene.is_valid(item.id) {
       dead.push(slot)
-    } else if scene.glide_box(slot) is Some(target) {
-      let s = item.sample(target, now, still)
+    } else if item.visible && scene.glide_box(slot) is Some(target) {
+      let s = item.sample(target, now, still, self.sources.get(slot))
       item.staged = Some(s)
       moving = moving || s.active
     } else {
@@ -198,7 +230,12 @@ pub fn Glides::stage(
 ///|
 pub fn Glides::accept(self : Glides) -> Unit {
   self.viewport = Some(self.next)
+  self.accept_shared()
   self.finish_exits(false)
+  // A key can return without opting into later layout motion.
+  self.items.retain((_, item) => {
+    !item.returning || item.staged is Some({ active: true, .. })
+  })
   for pk, entry in self.exits {
     let i = unpack_stable_id(pk).idx
     let frame = self.draw

@@ -67,6 +67,73 @@ fn disclosure_page(
     })
     motion.glide(total, curve) |> ignore
   })
+  section("Delivery", "Follow a shipment from the list to its tracking page.", body => {
+    let pages = sc.signal([1UL])
+    let pane = d.pane(sc, body, height=152)
+    ui.nav_stack(
+      sc,
+      pane,
+      1240UL,
+      () => pages.get(),
+      next => pages.set(next),
+      id => if id == 1 { "Orders" } else { "Tracking" },
+      (s, content, id) => {
+        let list = id == 1
+        let panel = ui.surface(s, content, layout={
+          ..@engine.LayoutStyle::default(),
+          pad_l: 10,
+          pad_r: 10,
+          pad_t: 6,
+          gap: 8,
+        })
+        let waybill = ui.surface(
+          s,
+          panel,
+          layout={
+            ..@engine.LayoutStyle::default().with_w(
+              if list {
+                Pt(114)
+              } else {
+                Auto
+              },
+            ),
+            align_self: if list {
+              End
+            } else {
+              Stretch
+            },
+            pad_t: 7,
+            pad_b: 7,
+            pad_l: 10,
+          },
+          paint=p => {
+            ..@engine.PaintStyle::default(),
+            bg: p.tone_soft(Info),
+            radius: @nb.Corners::all(8),
+          },
+        )
+        motion.glide(waybill, curve, shared=1241UL) |> ignore
+        ui.text(s, waybill, () => "NB 482 016", size=14, color=p => {
+          p.text_primary
+        })
+        |> ignore
+        if list {
+          ui.button(
+            s,
+            panel,
+            1242UL,
+            () => "Track package",
+            () => pages.set([1UL, 2UL]),
+            variant=Soft,
+          )
+          |> ignore
+        } else {
+          d.note(s, panel, () => "Out for delivery · Due by 6 pm")
+        }
+      },
+    )
+    |> ignore
+  })
   let answer = (text : String) => {
     (s : @signal.Scope, body : @signal.NodeHandle) => {
       d.note(s, body, () => text)

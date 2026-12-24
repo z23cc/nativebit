@@ -365,12 +365,14 @@ fn MotionValue::add_binding(
 }
 
 ///|
-/// Glide a surviving layout box or fade in an insertion. False for a dead or
+/// Glide a layout box or fade in an insertion. Matching nonzero shared keys
+/// pass the last visible box to the new node in the same layer. False for a dead or
 /// foreign node, an uninstalled extension, a second registration or a bad curve.
 pub fn WorkbenchExt::glide(
   self : WorkbenchExt,
   node : NodeHandle,
   curve : @engine.Curve,
+  shared~ : UInt64 = 0UL,
 ) -> Bool {
   guard node.is_alive() &&
     physical_equal(node.scene(), self.driver.scene) &&
@@ -384,7 +386,7 @@ pub fn WorkbenchExt::glide(
     Some(g) => g
     None => @engine.Glides::new(self.driver.scene)
   }
-  guard glides.watch(node.id(), curve) else { return false }
+  guard glides.watch(node.id(), curve, shared~) else { return false }
   book.glides = Some(glides)
   book.wake = true
   true

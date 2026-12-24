@@ -1,0 +1,181 @@
+// Run only from the hosted CI job. Never accepts a path from the command line.
+#include "../../platform/common/nb_services.h"
+#include "../../platform/common/nb_host_core.h"
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <cerrno>
+#include <optional>
+#include <string>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#include <shellapi.h>
+#include <sherrors.h>
+#include "../../platform/windows/native/nb_host_win.h"
+#endif
+extern "C" void nb_links_send(int64_t, int32_t, int, const char16_t *, int);
+
+using namespace std::chrono;
+namespace fs = std::filesystem;
+
+static void poll(int64_t app, int wait) {
+  NbDispatchEntry events[64];
+  int n = nb_host_peek_dispatch(app, wait, events, 64);
+  assert(n >= 0);
+  for (int i = 0; i < n; ++i) {
+    nb_host_consume_dispatch_entry(app, events[i].channel, events[i].payload_handle);
+    if (events[i].barrier_serial) nb_host_ack_barrier(app, events[i].barrier_serial);
+  }
+}
+
+static int expect(const char *step, int64_t app, int64_t q, int id, std::optional<int> expected, bool sleeping = false) {
+  char want[16] = "failure";
+  if (expected) std::snprintf(want, sizeof(want), "0x%08X", unsigned(*expected));
+  std::fprintf(stderr, "[services] %s waiting for ticket=%d expected=%s\n", step, id, want);
+  int32_t code = -100;
+  auto begin = steady_clock::now();
+  // A missed wake cannot pass by waiting for a polling timeout.
+  int ticket = 0;
+  milliseconds longest(0);
+  while (!ticket) {
+    auto before = steady_clock::now();
+    poll(app, 10000);
+    auto after = steady_clock::now();
+    longest = std::max(longest, duration_cast<milliseconds>(after - before));
+    ticket = nb_services_take(q, &code);
+    if (after - begin >= seconds(8)) break;
+  }
+  std::fprintf(stderr, "[services] %s ticket=%d expected_ticket=%d code=0x%08X expected=%s longest_poll_ms=%lld\n",
+               step, ticket, id, unsigned(code), want, static_cast<long long>(longest.count()));
+  std::fflush(stderr);
+  assert(steady_clock::now() - begin < seconds(8));
+  assert(ticket == id && (!expected || code == *expected));
+  if (sleeping) assert(longest >= milliseconds(30));
+  poll(app, 0);
+  int32_t extra;
+  assert(nb_services_take(q, &extra) == 0);
+  return code;
+}
+
+static void wake(int64_t app, int64_t q, int id) {
+  poll(app, 0);
+  nb_services_hold(q);
+  std::thread worker([=] {
+    std::this_thread::sleep_for(milliseconds(200));
+    nb_services_done(q, id, 42);
+  });
+  expect(id == 1 ? "wake/no-window" : "wake/window", app, q, id, 42, true);
+  worker.join();
+}
+
+#ifdef _WIN32
+static long long bin_items() {
+  SHQUERYRBINFO info{};
+  info.cbSize = sizeof(info);
+  assert(SUCCEEDED(SHQueryRecycleBinW(fs::current_path().root_path().c_str(), &info)));
+  return info.i64NumItems;
+}
+
+static void oversize(int64_t app, int64_t q) {
+  auto folder = fs::current_path() / "oversize-folder";
+  fs::create_directory(folder);
+  auto path = folder / "oversize.bin";
+  std::ofstream out(path, std::ios::binary);
+  std::string block(1 << 20, 'x');
+  for (int i = 0; i < 20; ++i) out << block;
+  out.close();
+  assert(fs::file_size(path) == 20 * block.size());
+  auto check = [&](const fs::path &target, int ticket, const char *step) {
+    auto before = bin_items();
+    auto s = target.u16string();
+    nb_links_send(q, ticket, 4, s.data(), static_cast<int>(s.size()));
+    int code = expect(step, app, q, ticket, std::nullopt);
+    auto delta = bin_items() - before;
+    bool left = fs::exists(path);
+    std::fprintf(stderr, "[services] %s code=0x%08X still_there=%d bin_delta=%+lld\n",
+                 step, unsigned(code), left, delta);
+    assert(left && fs::file_size(path) == 20 * block.size() && delta == 0);
+    assert(code == COPYENGINE_E_RECYCLE_SIZE_TOO_BIG);
+    std::ifstream in(path, std::ios::binary);
+    std::string data(block.size(), '\0');
+    for (int i = 0; i < 20; ++i) {
+      in.read(data.data(), data.size());
+      assert(in && data == block);
+    }
+  };
+  check(path, 9, "trash/oversize");
+  check(folder, 10, "trash/oversize-folder");
+}
+#endif
+
+int main(int argc, char **argv) {
+  const char *runner = std::getenv("RUNNER_ENVIRONMENT");
+  if (!runner || std::string(runner) != "github-hosted") return 77;
+  if (!std::getenv("GITHUB_ACTIONS") || !std::getenv("RUNNER_TEMP")) return 77;
+#ifdef _WIN32
+  auto app = nb_host_app_create_warp();
+#else
+  auto app = nb_host_app_create();
+#endif
+  assert(app);
+  auto q = nb_services_new(app);
+  assert(q);
+#ifdef _WIN32
+  if (argc == 2 && std::string(argv[1]) == "oversize") {
+    oversize(app, q);
+    nb_services_close(q);
+    nb_host_app_destroy(app);
+    return 0;
+  }
+#else
+  (void)argc;
+  (void)argv;
+#endif
+  wake(app, q, 1);
+  auto win = nb_host_window_create(app, nullptr, 0, 240, 200);
+  assert(win);
+  wake(app, q, 2);
+#ifdef _WIN32
+  const auto root = fs::current_path().root_path();
+  SHQUERYRBINFO bin{};
+  bin.cbSize = sizeof(bin);
+  HRESULT query = SHQueryRecycleBinW(root.c_str(), &bin);
+  std::fprintf(stderr, "[services] shell_window=%d drive_type=%u recycle_query=0x%08X\n",
+               GetShellWindow() != nullptr, GetDriveTypeW(root.c_str()), unsigned(query));
+  int missing_code = HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+#else
+  int missing_code = ENOENT;
+#endif
+  auto missing = (fs::current_path() / "missing.txt").u16string();
+  nb_links_send(q, 7, 3, missing.data(), static_cast<int>(missing.size()));
+  expect("reveal/missing", app, q, 7, missing_code);
+  const char16_t broken[] = {u'/', 0xd800};
+  nb_links_send(q, 8, 1, broken, 2);
+  expect("open/invalid-utf16", app, q, 8, INT32_MIN);
+  auto folder = fs::current_path() / "folder";
+  fs::create_directory(folder);
+  auto file = folder.u16string();
+  nb_links_send(q, 6, 1, file.data(), static_cast<int>(file.size()));
+  expect("open/folder", app, q, 6, 0);
+  auto path = fs::current_path() / "test file.txt";
+  std::ofstream(path) << "throwaway";
+  auto s = path.u16string();
+  nb_links_send(q, 3, 3, s.data(), static_cast<int>(s.size()));
+  expect("reveal", app, q, 3, 0);
+  assert(fs::exists(path));
+  nb_links_send(q, 4, 4, s.data(), static_cast<int>(s.size()));
+  expect("trash", app, q, 4, 0);
+  assert(!fs::exists(path));
+  nb_services_hold(q);
+  nb_services_close(q);
+  nb_host_window_destroy(win);
+  nb_host_app_destroy(app);
+  std::thread late([=] { nb_services_done(q, 5, 1); });
+  late.join();
+}

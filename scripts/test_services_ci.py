@@ -1,0 +1,75 @@
+"""Test the foreground pump and shell only on disposable GitHub runners."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from build_windows_host import LIB, SYSTEM_LIBS
+
+
+def oversize(exe, cwd):
+    import ctypes
+    import winreg
+
+    volume = ctypes.create_unicode_buffer(64)
+    if not ctypes.windll.kernel32.GetVolumeNameForVolumeMountPointW(Path(cwd).anchor, volume, len(volume)):
+        raise ctypes.WinError()
+    start = volume.value.index("{")
+    path = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume" + "\\" + volume.value[start:start+38]
+    user = winreg.HKEY_CURRENT_USER
+    access = winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE
+    try:
+        key = winreg.OpenKey(user, path, 0, access)
+        created = False
+    except FileNotFoundError:
+        key = winreg.CreateKeyEx(user, path, 0, access)
+        created = True
+    with key:
+        old = {}
+        try:
+            for name, value in [("MaxCapacity", 1), ("NukeOnDelete", 0)]:
+                try:
+                    previous = winreg.QueryValueEx(key, name)
+                except FileNotFoundError:
+                    previous = None
+                winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, value)
+                old[name] = previous
+                assert winreg.QueryValueEx(key, name) == (value, winreg.REG_DWORD)
+            print("[services] MaxCapacity=1 MiB NukeOnDelete=0 file=20 MiB", flush=True)
+            # Start a fresh process after changing the volume settings.
+            subprocess.run([exe, "oversize"], check=True, cwd=cwd, timeout=60)
+        finally:
+            for name, previous in old.items():
+                if previous is None:
+                    winreg.DeleteValue(key, name)
+                else:
+                    winreg.SetValueEx(key, name, 0, previous[1], previous[0])
+            if created and winreg.QueryInfoKey(key)[:2] == (0, 0):
+                winreg.DeleteKey(user, path)
+
+
+def main():
+    root = Path(__file__).resolve().parents[1]
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise SystemExit("requires a hosted GitHub runner")
+    with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as cwd:
+        source = root / "tests/services/system.cpp"
+        exe = Path(cwd) / "services.exe"
+        if sys.platform == "win32":
+            build = ["cl", "/std:c++17", "/EHsc", "/MT", "/D_CRT_SECURE_NO_WARNINGS",
+                     source, root / LIB, *SYSTEM_LIBS, "/Fe:" + str(exe)]
+        else:
+            build = ["clang++", "-std=c++17", source, root / "_build/macos/libnb_host_macos.a", "-o", exe]
+            for name in "Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers".split():
+                build.extend(["-framework", name])
+        subprocess.run(build, check=True, cwd=cwd)
+        try:
+            subprocess.run([exe], check=True, cwd=cwd, timeout=60)
+        finally:
+            if sys.platform == "win32":
+                oversize(exe, cwd)
+
+
+if __name__ == "__main__":
+    main()

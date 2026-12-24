@@ -32,6 +32,13 @@ REQUIRED = {
     "packages/nativebit/platform/macos/snapshot.mbt",
     "bench/web/package.json",
     "bench/web/package-lock.json",
+    "docs/system.md", "platform/common/nb_services.h", "platform/web/links.mjs",
+    *(f"platform/macos/native/nb_{n}.m" for n in ("services", "links")),
+    *(f"platform/windows/native/nb_win_{n}.cpp" for n in ("services", "links")),
+    *(f"packages/nativebit/{p}/{n}" for p, src in (
+        ("services", "port"), ("services/links", "links"), ("platform/services", "desktop"),
+        ("platform/services/links", "links"), ("platform/web_services/links", "links"),
+    ) for n in ("moon.pkg", f"{src}.mbt")),
     "docs/dock.md",
     "packages/nativebit/dock/layout/codec.mbt",
     "packages/nativebit/dock/layout/model.mbt",

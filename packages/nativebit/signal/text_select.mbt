@@ -26,7 +26,8 @@ pub(all) struct TextItems {
   /// The whole text of item `i`: what its node shows.
   text : (Int32) -> String
   /// What a copy takes for item `i` from one offset to another, when it is not that part of its
-  /// text. A character that stands for a formula or a picture then copies as something to read.
+  /// text. A character that stands for a formula or a picture then copies as something to read, and an
+  /// end of the selection holds its place by what a copy takes up to it, however that shows.
   copied : ((Int32, Int32, Int32) -> String)?
   /// The items with a text node now, in order.
   shown : () -> Array[(Int32, @engine.StableId)]
@@ -37,11 +38,11 @@ pub(all) struct TextItems {
 }
 
 ///|
-/// An end of the selection, with the text its item had when the end was last known to be right.
+/// An end of the selection, with what a copy took of its item up to it.
 priv struct SelectEnd {
   key : UInt64
-  offset : Int32
-  mut text : String
+  mut offset : Int32
+  before : String
 }
 
 ///|
@@ -114,7 +115,7 @@ priv struct SelectHook {
 ///   where it is when its row scrolls out and its node goes. The anchor is where it began and the
 ///   focus is the end that moves. Which of them comes first is asked of the items each time.
 /// - It survives a change of the texts when both ends still mean the same place: the item is there
-///   and its text up to the offset is what it was. Text that grows at its end keeps the selection,
+///   and what a copy takes up to the offset is what it was. Text that grows at its end keeps the selection,
 ///   and what is between the ends may change freely. Otherwise it ends, in the turn that changed
 ///   the texts and for good: putting the text back does not bring it back. It never moves to a place
 ///   that the user did not pick.
@@ -480,20 +481,43 @@ fn character_end(text : String, offset : Int32) -> Int32 {
 /// Where the end is now, `None` when it lost its place.
 fn SelectEnd::place(self : SelectEnd, items : TextItems) -> (Int32, Int32)? {
   guard (items.index)(self.key) is Some(i) else { return None }
-  let text = (items.text)(i)
-  if text != self.text {
-    guard text.length() >= self.offset &&
-      text[:self.offset] == self.text[:self.offset] else {
-      return None
+  let length = (items.text)(i).length()
+  if self.offset > length || items.part(i, 0, self.offset) != self.before {
+    // A formula that shows its source now, or no longer, moves what is behind it.
+    let mut low = 0
+    let mut high = length
+    while low < high {
+      let mid = (low + high) / 2
+      if items.part(i, 0, mid).length() < self.before.length() {
+        low = mid + 1
+      } else {
+        high = mid
+      }
     }
-    self.text = text
+    // In the source of a formula that shows again, this is behind it.
+    guard items.part(i, 0, low).has_prefix(self.before) else { return None }
+    self.offset = low
   }
   Some((i, self.offset))
 }
 
 ///|
 fn TextItems::end_at(self : TextItems, i : Int32, offset : Int32) -> SelectEnd {
-  { key: (self.key)(i), offset, text: (self.text)(i), }
+  { key: (self.key)(i), offset, before: self.part(i, 0, offset), }
+}
+
+///|
+/// What a copy takes of item `i`.
+fn TextItems::part(
+  self : TextItems,
+  i : Int32,
+  start : Int32,
+  end : Int32,
+) -> String {
+  match self.copied {
+    Some(copied) => copied(i, start, end)
+    None => (self.text)(i)[start:end].to_owned()
+  }
 }
 
 ///|
@@ -508,13 +532,9 @@ fn TextItems::slice(
     if i > from.0 {
       out.write_string((self.joint)(i))
     }
-    let text = (self.text)(i)
     let start = if i == from.0 { from.1 } else { 0 }
-    let end = if i == to.0 { to.1 } else { text.length() }
-    match self.copied {
-      Some(copied) => out.write_string(copied(i, start, end))
-      None => out.write_view(text[start:end])
-    }
+    let end = if i == to.0 { to.1 } else { (self.text)(i).length() }
+    out.write_string(self.part(i, start, end))
   }
   out.to_string()
 }
@@ -533,7 +553,10 @@ fn SceneDriver::live_selection(
     guard s.anchor.place(items) is Some(a) && s.focus.place(items) is Some(f) else {
       return None
     }
-    if a <= f {
+    if a == f && s.anchor.before != s.focus.before {
+      // Both were in the source of one formula, which is one character now.
+      Some((s, items, (a.0, a.1 - 1), f))
+    } else if a <= f {
       Some((s, items, a, f))
     } else {
       Some((s, items, f, a))

@@ -12,6 +12,8 @@
 #include <cstring>
 #include <initializer_list>
 #include <memory>
+#include <ole2.h>
+#include <thread>
 
 extern int32_t nb_win_test_tsf_accepts;
 extern int32_t nb_win_test_uia_accepts;
@@ -1625,6 +1627,15 @@ void test_outlines() {
 }
 
 int main() {
+  // Exercise thread-local destruction after the last app has released its text domain.
+  std::thread([] {
+    CHECK(SUCCEEDED(OleInitialize(nullptr)));
+    const int64_t local = nb_host_app_create_warp();
+    CHECK(local != 0);
+    test_styled_fonts(local);
+    nb_host_app_destroy(local);
+    OleUninitialize();
+  }).join();
   const int64_t app = nb_host_app_create_warp();
   CHECK(app != 0 && nb_host_app_is_warp(app) == 1 && nb_host_app_d3d11_available(app) == 1);
   CHECK(nb_host_app_caps(app) == kWarpCaps);

@@ -384,6 +384,13 @@ void test_retry_geometry(int64_t app) {
   CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
   CHECK(nb_win_test_query_tsf_caret_screen_rect(w, r, &sess, &seq) == 1);
   CHECK(r[0] == -1860 && r[1] == -225 && r[2] == -1857 && r[3] == -201);
+  // The next press moves the caret inside the same session and accepted frame.
+  nb_host_window_sync_ime_geometry(w, 7, 0, 4.0f, 6.0f, 2.0f, 16.0f, 1);
+  CHECK(nb_win_test_query_tsf_caret_screen_rect(w, r, &sess, &seq) == 1);
+  CHECK(sess == 7 && r[0] == -1914 && r[1] == -291);
+  nb_host_window_sync_ime_geometry(w, 6, 0, 40.0f, 50.0f, 2.0f, 16.0f, 1);
+  CHECK(nb_win_test_query_tsf_caret_screen_rect(w, r, &sess, &seq) == 1);
+  CHECK(sess == 7 && r[0] == -1914 && r[1] == -291);
   CHECK(nb_win_test_query_uia_node_screen_rect(w, 0x1001, r, &rev) == 1);
   CHECK(r[0] == -1860 && r[1] == -225 && r[2] == -1785 && r[3] == -180 && rev == 2);
   drain(app);
@@ -1966,6 +1973,13 @@ void test_uia_v6(int64_t app) {
   nodes[leaf].flags |= active | selected;
   CHECK(commit(tree) == 3);  // focus and two IsSelected changes
   check_focus(nodes[leaf].pk);
+  CHECK(commit(tree) == 0);
+  check_focus(nodes[leaf].pk);
+  nodes[tree].flags &= ~NB_AX_NODE_FLAG_FOCUSED;
+  (void)commit(-1);
+  nodes[tree].flags |= NB_AX_NODE_FLAG_FOCUSED;
+  CHECK(commit(tree) == 1);
+  check_focus(nodes[leaf].pk);
   CHECK(leaf_item->get_IsSelected(&is_selected) == S_OK && is_selected == TRUE);
   nodes[leaf].flags &= ~active;
   CHECK(commit(tree) == 1);
@@ -2414,6 +2428,19 @@ void test_session_quit(int64_t app, HWND first, HWND second) {
   CHECK(poll_all(app).empty());
 }
 
+WNDPROC previous_proc = nullptr;
+bool saw_destroy = false;
+
+LRESULT CALLBACK probe_destroy(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_DESTROY) {
+    CHECK(GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 0);
+    SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(10, 10));
+    SendMessageW(hwnd, WM_MOUSELEAVE, 0, 0);
+    saw_destroy = true;
+  }
+  return CallWindowProcW(previous_proc, hwnd, msg, wp, lp);
+}
+
 void test_physical_peer_windows(int64_t app) {
   CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_MULTI_WINDOW) != 0);
   const auto create_peer = [app](std::string_view title) {
@@ -2480,7 +2507,18 @@ void test_physical_peer_windows(int64_t app) {
   CHECK(win_id(third) > second_id && ctx(third)->hwnd != second_hwnd);
   drain(app);
   test_session_quit(app, second_hwnd, ctx(third)->hwnd);
+  drain(app);
+  // Media Foundation wakes the shared pump without submitting input to peer windows.
+  nb_win_window_notify_surface_changed(ctx(third)->app);
+  CHECK(poll_all(app).empty());
+  const HWND closing = ctx(third)->hwnd;
+  SendMessageW(closing, WM_MOUSEMOVE, 0, MAKELPARAM(12, 12));
+  drain(app);
+  previous_proc = reinterpret_cast<WNDPROC>(
+      SetWindowLongPtrW(closing, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(probe_destroy)));
+  CHECK(previous_proc != nullptr);
   nb_host_window_destroy(third);
+  CHECK(saw_destroy && poll_all(app).empty());
   nb_host_window_destroy(second);
 }
 

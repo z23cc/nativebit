@@ -13,9 +13,9 @@ filters/filter/on-a-thin-rect.svg	pixels	a filter region that ends inside of a p
 filters/filter/on-group-with-child-outside-of-canvas.svg	missing	feImage
 filters/filter/with-transform-outside-of-canvas.svg	missing	feImage
 masking/clipPath/clip-path-with-transform-on-text.svg	missing	text
-masking/clipPath/clipping-with-complex-text-1.svg	missing	text|tspan
-masking/clipPath/clipping-with-complex-text-2.svg	missing	text|tspan
-masking/clipPath/clipping-with-complex-text-and-clip-rule.svg	missing	text|tspan
+masking/clipPath/clipping-with-complex-text-1.svg	missing	text
+masking/clipPath/clipping-with-complex-text-2.svg	missing	text
+masking/clipPath/clipping-with-complex-text-and-clip-rule.svg	missing	text
 masking/clipPath/clipping-with-text.svg	missing	text
 masking/mask/color-interpolation=linearRGB.svg	missing	color-interpolation
 masking/mask/recursive-on-child.svg	pixels	a reference that closes a circle is left out at another place
@@ -27,12 +27,12 @@ paint-servers/linearGradient/color-interpolation=linearRGB.svg	missing	color-int
 paint-servers/linearGradient/href-with-invalid-prefix.svg	error	a prefix without a namespace is an error in the reference too
 paint-servers/pattern/text-child.svg	missing	text
 paint-servers/pattern/transform-and-patternTransform.svg	pixels	whole-pixel tiles are not smoothed
-painting/context/with-gradient-on-text-decoration-in-use.svg	missing	text|tspan
+painting/context/with-gradient-on-text-decoration-in-use.svg	missing	text
 painting/context/with-pattern-in-use.svg	pixels	antialiasing at a few edges
 painting/context/with-text.svg	missing	text
 painting/display/none-on-tref.svg	missing	text|tref
-painting/display/none-on-tspan-1.svg	missing	text|tspan
-painting/display/none-on-tspan-2.svg	missing	text|tspan
+painting/display/none-on-tspan-1.svg	missing	text
+painting/display/none-on-tspan-2.svg	missing	text
 painting/fill-opacity/on-text.svg	missing	text
 painting/fill/linear-gradient-on-text.svg	missing	text
 painting/fill/pattern-on-text.svg	missing	text
@@ -50,7 +50,7 @@ painting/marker/recursive-via-pattern.svg	pixels	a reference that closes a circl
 painting/marker/with-a-text-child.svg	missing	text
 painting/marker/with-an-image-child.svg	missing	image: not in the file
 painting/paint-order/on-text.svg	missing	text
-painting/paint-order/on-tspan.svg	missing	text|tspan
+painting/paint-order/on-tspan.svg	missing	text
 painting/shape-rendering/crispEdges-on-circle.svg	missing	shape-rendering
 painting/shape-rendering/inheritance.svg	missing	shape-rendering
 painting/shape-rendering/on-horizontal-line.svg	missing	shape-rendering
@@ -79,12 +79,12 @@ painting/stroke/linear-gradient-on-text.svg	missing	text
 painting/stroke/pattern-on-text.svg	missing	text
 painting/stroke/radial-gradient-on-text.svg	missing	text
 painting/visibility/bbox-impact-3.svg	missing	text
-painting/visibility/collapse-on-tspan.svg	missing	text|tspan
-painting/visibility/hidden-on-tspan.svg	missing	text|tspan
+painting/visibility/collapse-on-tspan.svg	missing	text
+painting/visibility/hidden-on-tspan.svg	missing	text
 structure/a/inside-text.svg	missing	text
-structure/a/inside-tspan.svg	missing	text|tspan
+structure/a/inside-tspan.svg	missing	text
 structure/a/on-text.svg	missing	text
-structure/a/on-tspan.svg	missing	text|tspan
+structure/a/on-tspan.svg	missing	text
 structure/defs/style-inheritance-on-text.svg	missing	text
 structure/image/embedded-gif.svg	pixels	the script decodes only PNG
 structure/image/embedded-jpeg-as-image-jpeg.svg	pixels	the script decodes only PNG
@@ -122,6 +122,6 @@ structure/svg/no-size.svg	pixels	300 by 150 like in browsers, not the size of th
 structure/svg/not-UTF-8-encoding.svg	missing	text
 structure/svg/zero-size.svg	pixels	300 by 150 like in browsers, not the size of the content
 structure/switch/non-SVG-child.svg	missing	random
-structure/systemLanguage/on-tspan.svg	missing	text|tspan
-structure/transform-origin/on-text-path.svg	missing	text|textPath
+structure/systemLanguage/on-tspan.svg	missing	text
+structure/transform-origin/on-text-path.svg	missing	textPath|text
 structure/transform-origin/on-text.svg	missing	text

@@ -420,4 +420,89 @@ fn turns_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       }
     },
   )
+  d.section(sc, page, "Two sides", "Flip the pass to see where to board.", body => {
+    let stage = ui.surface(sc, body, layout={
+      ..@engine.LayoutStyle::default().with_h(Pt(180)),
+      align_items: Center,
+      justify_content: Center,
+      flex_shrink: 0,
+    })
+    let holder = ui.surface(sc, stage, layout=sized(248, 138))
+    let scene = ui.driver.scene()
+    scene.set_perspective(holder.id(), 550) |> ignore
+    let mut angle = if d.open == "reverse" {
+      180.0
+    } else if d.open == "mid" {
+      38.0
+    } else {
+      0.0
+    }
+    guard ui.driver.surface_ext().motion_value(sc, angle) is Some(v) else {
+      return
+    }
+    for i in 0..<2 {
+      let face = ui.surface(
+        sc,
+        holder,
+        layout={
+          ..sized(248, 138).with_absolute(left=Pt(0), top=Pt(0)),
+          pad_t: 17,
+          pad_l: 20,
+          gap: 6,
+        },
+        paint=_ => {
+          ..@engine.PaintStyle::default(),
+          bg: if i == 0 {
+            @nb.Color::rgb(32, 71, 151)
+          } else {
+            @nb.Color::rgb(6, 96, 88)
+          },
+          radius: @nb.Corners::all(16),
+        },
+      )
+      let on_card = (text : String, size : Float) => {
+        ui.text(sc, face, () => text, size~, color=_ => {
+          @nb.Color::rgb(245, 250, 255)
+        })
+        |> ignore
+      }
+      on_card(
+        if i == 0 {
+          "HARBOR   /   DAY PASS"
+        } else {
+          "NORTHBOUND   /   08:45"
+        },
+        12,
+      )
+      on_card(if i == 0 { "Blue line" } else { "Pier 3" }, 30)
+      on_card(
+        if i == 0 {
+          "Market   →   Summit"
+        } else {
+          "Board at the east gate"
+        },
+        14,
+      )
+      v.bind_pose(face, a => {
+        x: 0,
+        y: a - i.to_double() * 180,
+        z: 0,
+        depth: 0,
+        show_back: false,
+      })
+      |> ignore
+    }
+    ui.button(
+      sc,
+      d.line(sc, body),
+      31260UL,
+      () => "Flip pass",
+      () => {
+        angle = if angle == 180 { 0.0 } else { 180.0 }
+        v.to(angle, Timed(580, Linear)) |> ignore
+      },
+      primary=true,
+    )
+    |> ignore
+  })
 }

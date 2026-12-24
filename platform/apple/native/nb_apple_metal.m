@@ -740,7 +740,8 @@ static inline float4 sample_surface_premul_linear(
 
 #define FXPARAM ,constant float4 *fx
 #define FXARG ,fx
-#define FXTEX ,texture2d<float> src,texture2d<float> other
+#define FXTEX ,texture2d<float> src,texture2d<float> other,texture2d<float> path
+#define FXPATH(q) path.read(uint2(q)).a
 #define FXREAD(q) fxSrgb(src.read(uint2(q)))
 #define FXOTHER(q) fxSrgb(other.read(uint2(q)))
 )" NB_FILTER_SHADER R"(
@@ -758,8 +759,8 @@ fragment float4 nb_surface_fragment(
     float4 mask = saturate(float4(d, su.rect.zw - d) / max(su.radii, 0.00001f));
     mask=select(float4(1),mask,su.radii>0);
     float cover=eval_clip_mask(in.position.xy,in.px_pos,clipUniform,turns)*su.opacity*min(mask.x,mask.z)*min(mask.y,mask.w);
-    if (fx[18].x<0) cover*=path.read(uint2(in.position.xy)).a;
-    return fxLinear(fxPass(in.position.xy,cover,fx,surfaceTex,other));
+    if (fx[18].x<0 && fx[28].w==0) cover*=path.read(uint2(in.position.xy)).a;
+    return fxLinear(fxPass(in.position.xy,cover,fx,surfaceTex,other,path));
   }
   float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   if (clip_mask <= 0.0f) {
@@ -2800,7 +2801,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         if (y0 < region.origin.y) y0 = region.origin.y;
         if (x1 > CGRectGetMaxX(region)) x1 = CGRectGetMaxX(region);
         if (y1 > CGRectGetMaxY(region)) y1 = CGRectGetMaxY(region);
-        if (clipDepth > 0) {
+        if (clipDepth > 0 && !(clipEntry && ent.kind==NB_EXT_GROUP && nb_projected(nb_effects(sidecar_bytes,sc_hdr),ci))) {
           NbClipRect top = clipStack[clipDepth - 1];
           int64_t tx0 = top.x;
           int64_t ty0 = top.y;
@@ -2883,7 +2884,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             }
             BOOL masked=dst<0 && program->path.n;
             if (masked) {
-              NbFxRect a=nb_fx_rect(program);
+              NbFxRect a=nb_local_rect(program);
               if (a.r<=a.x || a.b<=a.y) {abort_result=NB_SUBMIT_RETRY; break;}
               NSUInteger stride=nb_mask_row_bytes(a);
               id<MTLBuffer> buf=[app.device newBufferWithLength:stride*(a.b-a.y) options:MTLResourceStorageModeShared];

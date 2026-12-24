@@ -84,6 +84,40 @@ static int check_filter_pixels(int64_t target, NbBlurShot *shot) {
   return nb_bt_submit(&t,target)!=NB_SUBMIT_ACCEPTED;
 }
 
+static int check_depth_pixels(int64_t target, NbBlurShot *shot) {
+  NbBlurTest t;
+  memset(&t,0,sizeof(t));
+  const float box[]={20,20,100,100,0,0,0,0,1};
+  memcpy(nb_bt_entry(&t,NB_EXT_GROUP,NB_CAP_GROUP|NB_CAP_VISUAL)->p,box,sizeof(box));
+  nb_bt_clip(&t,20,20,100,100,0);
+  nb_bt_quad(&t,20,20,50,100,0xffc08040U);
+  nb_bt_quad(&t,70,20,50,100,0xff4060c0U);
+  nb_bt_cmd(&t,NB_CMD_POP_CLIP);
+  // x=(160u+40)/(1+u/2), y=(100v+20)/(1+u/2). The join is x=96.
+  const float h[]={160,0,40,0,100,20,0.5f,0,1};
+  t.visual_count=2; t.visual[0].op=5; t.visual[1].op=6;
+  memcpy(&t.visual[0].start,h,24); memcpy(&t.visual[1].start,h+6,12);
+  if (!nb_bt_draw(&t,target,shot)) return 0;
+  const int samples[][5]={{50,92,64,128,192},{94,40,64,128,192},{125,35,192,96,64}};
+  for (int j=0;j<3;++j) {
+    const int *p=samples[j];
+    const uint8_t *rgb=shot->px+4*(p[1]*nb_bt_w+p[0]);
+    for (int k=0;k<3;++k) if (abs(rgb[k]-p[k+2])>2) {
+      fprintf(stderr,"depth sample %d channel %d got %d\n",j,k,rgb[k]); return 0;
+    }
+  }
+  if (shot->px[4*(100*nb_bt_w+120)+3]) return 0;
+  const NbVisual triangle[]={{0,4,1,0,0,0,0,0},{0,4,0,0,0,0,1,0},{0,4,0,0,0,0,0,1}};
+  memmove(t.visual+3,t.visual,64); memcpy(t.visual,triangle,sizeof(triangle)); t.visual_count=5;
+  if (!nb_bt_draw(&t,target,shot) || !shot->px[4*(52*nb_bt_w+94)+3] ||
+      shot->px[4*(35*nb_bt_w+125)+3]) {fprintf(stderr,"projected path failed\n");return 0;}
+  memmove(t.visual,t.visual+3,64); t.visual_count=2;
+  t.visual[1].start=nb_bt_bits(-2);
+  if (nb_bt_submit(&t,target)==NB_SUBMIT_ACCEPTED) return 0;
+  t.visual[1].op=98;
+  return nb_bt_submit(&t,target)!=NB_SUBMIT_ACCEPTED;
+}
+
 static int check_group_pixels(int64_t app) {
   static NbBlurShot shot;
   NbBlurTest t;
@@ -127,6 +161,7 @@ static int check_group_pixels(int64_t app) {
   ok &= shot.px[(25 * nb_bt_w + 145) * 4] == 255;
   t.entries[0].p[8] = nb_bt_bits(1.5f);
   ok &= nb_bt_submit(&t, target) == NB_SUBMIT_UNSUPPORTED_FEATURE;
+  if (ok) ok=check_depth_pixels(target,&shot);
   if (ok) ok=check_filter_pixels(target,&shot);
   nb_host_offscreen_destroy(target);
   return ok;

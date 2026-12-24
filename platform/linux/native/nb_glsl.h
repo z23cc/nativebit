@@ -125,7 +125,7 @@ out vec4 pixel;
 
 float sat(float f) { return clamp(f, 0.0, 1.0); }
 )glsl" NB_CURVE_SHADER R"glsl(
-uniform vec4 fx[26];
+uniform vec4 fx[29];
 uniform highp sampler2D other, pathMask;
 #define float2 vec2
 #define float3 vec3
@@ -133,6 +133,7 @@ uniform highp sampler2D other, pathMask;
 #define FXPARAM
 #define FXARG
 #define FXTEX
+#define FXPATH(q) texelFetch(pathMask,ivec2(q),0).a
 #define FXREAD(q) fxSrgb(texelFetch(image,ivec2(q),0))
 #define FXOTHER(q) fxSrgb(texelFetch(other,ivec2(q),0))
 )glsl" NB_FILTER_SHADER R"glsl(
@@ -282,7 +283,7 @@ void main() {
     vec2 d = p - rect.xy;
     vec4 fade = clamp(vec4(d,rect.zw-d)/max(radii,0.00001),0.0,1.0);
     fade=mix(vec4(1),fade,greaterThan(radii,vec4(0)));
-    if (fx[18].x<0.0) mask*=texelFetch(pathMask,ivec2(gl_FragCoord.xy),0).a;
+    if (fx[18].x<0.0 && fx[28].w==0.0) mask*=texelFetch(pathMask,ivec2(gl_FragCoord.xy),0).a;
     vec4 c=fxPass(gl_FragCoord.xy,mask*lineWidth*min(fade.x,fade.z)*min(fade.y,fade.w));
     pixel=premul(vec4(c.rgb/max(c.a,0.000001),c.a),1.0);
     return;

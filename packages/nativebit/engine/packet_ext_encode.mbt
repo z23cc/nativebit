@@ -390,9 +390,10 @@ fn[H : HostPass] Scene::encode_node_ext(
 
   let pk = pack_stable_id({ idx: slot, gen: self.slot_gen[slot], })
   if ext.groups is Some(g) &&
-    g.nodes.get(pk) is Some(open) &&
-    open(
+    (g.nodes.contains(pk) || g.poses.contains(pk)) &&
+    g.nodes.get(pk).unwrap_or(g.open)(
       self,
+      pk,
       enc,
       sidecar,
       pass.capture(),
@@ -404,11 +405,15 @@ fn[H : HostPass] Scene::encode_node_ext(
       } else {
         0U
       },
+      active_rclips,
+      scale_d,
     )
     is Some(inner) {
     if inner.is_empty() {
       return
     }
+    let projected = self.ensure_cold().turns.depth is Some(d) &&
+      d.planes.contains(slot)
     self.encode_node_ext(
       slot,
       parent_layout_x,
@@ -420,7 +425,11 @@ fn[H : HostPass] Scene::encode_node_ext(
       effective_caps & host_cap_backdrop_blur.lnot(),
       scale,
       inner,
-      active_rclips,
+      if projected {
+        []
+      } else {
+        active_rclips
+      },
       turn,
       enc,
       pass,
@@ -1000,13 +1009,26 @@ fn[H : HostPass] Scene::encode_node_ext(
   // ADR-3: same stop rule as the plain path, additionally retired while any spring holds a
   // candidate transform, because a transformed descendant is not bound by the top
   // `layout_box` placed it at.
-  let can_stop = projections is None &&
+  if turn is None &&
+    (effective_caps & (host_cap_visual | host_cap_group)) ==
+    (host_cap_visual | host_cap_group) &&
+    ext.groups is Some(g) &&
+    g.lenses.get(pk) is Some(prepare) {
+    prepare(self, slot, px0_pt + pw_pt / 2, py0_pt + ph_pt / 2, g)
+  }
+  let depth = self.ensure_cold().turns.depth
+  let can_stop = depth is None &&
+    projections is None &&
     self.cull_layout_ordered &&
     self.children_y_sorted[slot] &&
     self.cull_xforms_idle(st_opt) &&
     !ext.strokes_rise
   let stop_below = child_clip.y1.to_double() + reach + 3.0
-  let order = self.measure_cache[slot].order
+  let order = if depth is Some(d) && d.order.get(slot) is Some(o) {
+    Some(o)
+  } else {
+    self.measure_cache[slot].order
+  }
   let mut pos = 0
   let mut c = if order is Some(ids) { ids[0] } else { self.first_child[slot] }
   while c >= 0 {

@@ -791,3 +791,8 @@ of magnitude at most 16. The first vertex starts a contour. Each move closes
 the last one. At most 512 vertices per group share one winding rule.
 The group dimensions cannot exceed 8192 pixels. Without the optional hook
 the whole masked subtree is hidden.
+
+Perspective groups end the opening command's visual records with ops 5 and 6.
+The twelve floats are a row-major homography from normalized local UV to
+physical window pixels followed by three zeroes. All four corner denominators
+must be positive. Capture in the flat box and apply ancestor clips on resolve.

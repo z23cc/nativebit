@@ -153,6 +153,7 @@
 | Edge fade、Group opacity | 有 | `bind_group` 将图片或滚动视口先合成再[淡化四边或整体](box-fill.md#边缘渐隐与组透明度)。Web 需启用 `boxEffects`，不嵌套 |
 | Backdrop blur | 有 | `PaintStyle.backdrop_blur_pt` 模糊面板身后的内容，见[背景模糊](box-fill.md#背景模糊)和目录第 306 页。只模糊本窗口的内容，压在宿主视图上时显示纯色。需要系统背景时用[窗口材质](README.md#窗口材质) |
 | Path stroke | 有 | `Ui::strokes` 由宿主直接画直线、三次曲线、虚线和渐细线，自带命中判断，见[线条](strokes.md)和目录第 302 页。端点是平头或圆头，没有填充路径 |
+| 透视 | 有 | [翻转卡片](turn.md#翻转卡片)随动画或滚动绕三轴转动，按中心深度排序，相交的面不切开。目录第 312 页 |
 | Rotation | 有 | `Ui::turn` [旋转或倾斜](turn.md)节点和里面的内容，可带弹簧动画，见目录第 312 页。宿主视图不能转 |
 | Pointer lock | 有 | 桌面和 Web 可[锁定指针](images.md#锁定指针)，按 Esc 释放。Web 需用户手势和宿主授权 |
 | Zoom pan、Media viewer | 有 | `Ui::zoom_pan`、`Ui::zoom_controls`、`Ui::media_viewer`，见[图片与画布](images.md#缩放与平移)。任意节点用 `on_pinch` 接收捏合，macOS 另有双指轻点两次、`on_rotate` 旋转和 `on_pressure` 压力 |

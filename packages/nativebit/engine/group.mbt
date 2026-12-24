@@ -101,52 +101,75 @@ pub fn Group::new(
 }
 
 ///|
+type OpenGroup = (
+  Scene,
+  UInt64,
+  PacketEncoder,
+  SidecarEncoder,
+  HostCapture?,
+  PixelClip,
+  Float,
+  Float,
+  UInt32,
+  Array[Float],
+  Double,
+) -> PixelClip? raise PacketError
+
+///|
+fn Group::opener(self : Group) -> OpenGroup {
+  (s, pk, e, side, hosts, box, sx, sy, fx, rounds, scale) => {
+    s.open_group(self, pk, e, side, hosts, box, sx, sy, fx, rounds, scale)
+  }
+}
+
+///|
 /// Keep the effect machinery out of apps which never bind a group.
 priv struct Groups {
-  nodes : Map[
-    UInt64,
-    (
-      Scene,
-      PacketEncoder,
-      SidecarEncoder,
-      HostCapture?,
-      PixelClip,
-      Float,
-      Float,
-      UInt32,
-    ) -> PixelClip? raise PacketError,
-  ]
+  nodes : Map[UInt64, OpenGroup]
+  poses : Map[UInt64, Pose]
+  lenses : Map[UInt64, (Scene, Int32, Double, Double, Groups) -> Unit]
+  open : OpenGroup
   prune : (Scene) -> Bool
 }
 
 ///|
 pub fn Scene::set_group(self : Scene, id : StableId, group : Group) -> Bool {
   guard self.is_valid(id) else { return false }
-  let ext = self.ensure_cold().ensure_ext()
-  let groups = match ext.groups {
-    Some(g) => g
-    None => {
-      let nodes = Map([])
-      {
-        nodes,
-        prune: scene => {
-          nodes.retain((pk, _) => scene.is_valid(unpack_stable_id(pk)))
-          nodes.is_empty()
-        },
-      }
-    }
-  }
+  let groups = self.ensure_groups()
   let pk = pack_stable_id(id)
   if group == Group::new() {
     groups.nodes.remove(pk)
   } else {
-    groups.nodes[pk] = (s, e, side, hosts, box, sx, sy, fx) => {
-      s.open_group(group, pk, e, side, hosts, box, sx, sy, fx)
-    }
+    groups.nodes[pk] = group.opener()
   }
-  ext.groups = if groups.nodes.is_empty() { None } else { Some(groups) }
   self.mark_slot_paint_dirty(id.idx)
   true
+}
+
+///|
+fn Scene::ensure_groups(self : Scene) -> Groups {
+  let ext = self.ensure_cold().ensure_ext()
+  if ext.groups is Some(g) {
+    return g
+  }
+  let nodes = Map([])
+  let poses = Map([])
+  let lenses = Map([])
+  let g : Groups = {
+    nodes,
+    poses,
+    lenses,
+    open: Group::new().opener(),
+    prune: scene => {
+      let live = (pk : UInt64) => scene.is_valid(unpack_stable_id(pk))
+      nodes.retain((pk, _) => live(pk))
+      poses.retain((pk, _) => live(pk))
+      lenses.retain((pk, _) => live(pk))
+      nodes.is_empty() && poses.is_empty() && lenses.is_empty()
+    },
+  }
+  ext.groups = Some(g)
+  g
 }
 
 ///|
@@ -161,6 +184,8 @@ fn Scene::open_group(
   sx : Float,
   sy : Float,
   caps : UInt32,
+  outer : Array[Float],
+  scale : Double,
 ) -> PixelClip? raise PacketError {
   guard !side.open_layers.contains(pk) else { return None }
   let fx = (caps & host_cap_visual) != 0U
@@ -270,6 +295,27 @@ fn Scene::open_group(
       ])
     }
   }
+  let slot = unpack_stable_id(pk).idx
+  let plane = if fx &&
+    self.cold
+    is Some(
+      {
+        turns: { depth: Some(frame), .. },
+        ext: Some({ groups: Some(groups), .. }),
+        ..
+      },
+    ) &&
+    groups.poses.get(pk) is Some(pose) &&
+    frame.cameras.get(self.parents[slot]) is Some(cam) {
+    guard pose.plane(cam, box.points(scale)) is Some(p) else {
+      frame.planes[slot] = None
+      return Some({ x0: 0L, y0: 0L, x1: 0L, y1: 0L, })
+    }
+    p.append(program, scale)
+    Some((frame, p))
+  } else {
+    None
+  }
   if program.is_empty() &&
     g.opacity == 1 &&
     g.left + g.right + g.top + g.bottom == 0 {
@@ -279,6 +325,7 @@ fn Scene::open_group(
     return fail()
   }
   if g.mask is None &&
+    plane is None &&
     !spatial &&
     mode == 0 &&
     g.opacity == 1 &&
@@ -299,10 +346,15 @@ fn Scene::open_group(
   } else {
     { x0: 0L, y0: 0L, x1: vw, y1: vh, }
   }
-  let w_visible = clamp_i64(box.x1, clip.x0, clip.x1) -
-    clamp_i64(box.x0, clip.x0, clip.x1)
-  let h_visible = clamp_i64(box.y1, clip.y0, clip.y1) -
-    clamp_i64(box.y0, clip.y0, clip.y1)
+  let limit = if plane is Some(_) {
+    PixelClip::{ x0: 0L, y0: 0L, x1: vw, y1: vh, }
+  } else {
+    clip
+  }
+  let w_visible = clamp_i64(box.x1, limit.x0, limit.x1) -
+    clamp_i64(box.x0, limit.x0, limit.x1)
+  let h_visible = clamp_i64(box.y1, limit.y0, limit.y1) -
+    clamp_i64(box.y0, limit.y0, limit.y1)
   guard w_visible > 0 && h_visible > 0 else { return fail() }
   let margin = 2L * pad.to_int64()
   let area = (w_visible + margin) * (h_visible + margin)
@@ -324,7 +376,6 @@ fn Scene::open_group(
     side.group_area + area <= 2L * vw * vh else {
     return fail()
   }
-  let slot = unpack_stable_id(pk).idx
   if hosts is Some(h) {
     for _, id in h.nodes {
       if self.slot_has_ancestor(id.idx, slot) {
@@ -368,7 +419,25 @@ fn Scene::open_group(
       path.contains((px * scale - x) / w, (py * scale - y) / h)
     })
   }
-  let inner = enc.push_clip_edges(x0, y0, x1, y1)
+  let inner = if plane is Some((frame, p)) {
+    frame.planes[slot] = Some({
+      plane: Some(p),
+      slot,
+      xx: 1,
+      yy: 1,
+      xy: 0,
+      yx: 0,
+      tx: 0,
+      ty: 0,
+      outer: None,
+      around: clip.points(scale),
+      rounds: outer.copy(),
+    })
+    enc.push_flat_clip(box, box)
+    box
+  } else {
+    enc.push_clip_edges(x0, y0, x1, y1)
+  }
   side.open_layers.push(pk)
   side.program(enc.current_cmd_count() - 1, program)
   side.groups += 1

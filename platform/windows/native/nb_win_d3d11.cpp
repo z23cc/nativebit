@@ -603,12 +603,13 @@ float4 sample_surface(float2 uv, Instance q) {
   }
   return result;
 }
-cbuffer FxUniform : register(b6) {float4 fx[26];};
+cbuffer FxUniform : register(b6) {float4 fx[29];};
 Texture2D<float4> fxOther : register(t3);
 Texture2D<float4> pathMask : register(t4);
 #define FXPARAM
 #define FXTEX
 #define FXARG
+#define FXPATH(q) pathMask.Load(int3(q,0)).a
 #define FXREAD(q) fxSrgb(image.Load(int3(q,0)))
 #define FXOTHER(q) fxSrgb(fxOther.Load(int3(q,0)))
 )hlsl" NB_FILTER_SHADER R"hlsl(
@@ -621,7 +622,7 @@ float4 ps_surface(Varying input) : SV_Target {
     float4 mask = saturate(float4(d, q.rect.zw - d) / max(q.radii, 0.00001));
     mask=q.radii>0?mask:1.0;
     float cover=clip_mask(input.pos.xy)*q.opacity*min(mask.x,mask.z)*min(mask.y,mask.w);
-    if (fx[18].x<0) cover*=pathMask.Load(int3(input.pos.xy,0)).a;
+    if (fx[18].x<0 && fx[28].w==0) cover*=pathMask.Load(int3(input.pos.xy,0)).a;
     result = fxLinear(fxPass(input.pos.xy,cover));
   } else {
   float2 p = to_flat(input.pos.xy, turn_count);
@@ -1312,6 +1313,8 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
       scissors[depth + 1] = clip.turns != 0 && e.kind != NB_EXT_TURN
                                 ? scissors[depth]
                                 : intersect_scissor(scissors[depth], cmd);
+      if (e.kind==NB_EXT_GROUP && nb_projected(nb_effects(p.extra,p.sidecar),i))
+        scissors[depth+1]=intersect_scissor(scissors[0],cmd);
       const auto &box = scissors[depth + 1];
       if (e.kind == NB_EXT_GROUP && box.right > box.left && box.bottom > box.top) {
         group_depth[level]=depth+1;
@@ -1822,6 +1825,7 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
             if (r.left>=r.right || r.top>=r.bottom) break;
             ctx->RSSetScissorRects(1,&r);
             if (dst<0 && fx.path.n) {
+              a=nb_local_rect(&fx);
               if (!ensure(6)) return NB_SUBMIT_RETRY;
               UINT stride=nb_mask_row_bytes(a);
               std::vector<uint8_t> coverage(stride*(a.b-a.y));

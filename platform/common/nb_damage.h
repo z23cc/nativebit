@@ -93,7 +93,7 @@ static inline int nb_damage_eligible(NbDamageView f) {
       const NbEffects t=nb_effects_at(f.effects,f.entries[i].cmd_ordinal);
       for (uint32_t j=0;j<t.n;++j) {
         const NbVisual v=nb_effect(t,j);
-        if (v.op==3 && v.start>=9) return 0;
+        if (v.op==5 || (v.op==3 && v.start>=9)) return 0;
       }
       break;
     }

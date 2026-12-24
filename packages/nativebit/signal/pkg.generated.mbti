@@ -749,6 +749,7 @@ pub(all) enum MotionEnd {
 type MotionValue
 pub fn MotionValue::bind(Self, NodeHandle, @engine.SpringProp, gain? : Double, bias? : Double) -> Bool
 pub fn MotionValue::bind_color(Self, NodeHandle, @engine.SpringProp, Array[(Double, @nativebit.Color, @engine.Ease)]) -> Bool
+pub fn MotionValue::bind_pose(Self, NodeHandle, (Double) -> @engine.Pose) -> Bool
 pub fn MotionValue::coast(Self, min~ : Double, max~ : Double, speed? : Double, max_fps? : Int32, done? : (MotionEnd) -> Unit) -> Bool
 pub fn MotionValue::frames(Self, Array[(Int32, Double, @engine.Ease)], delay_ms? : Int32, plays? : Int32, alternate? : Bool, max_fps? : Int32, done? : (MotionEnd) -> Unit) -> Bool
 pub fn MotionValue::jump(Self, Double) -> Bool
@@ -1170,6 +1171,7 @@ pub(all) enum ScrollSource {
 
 type ScrollValue
 pub fn ScrollValue::bind(Self, NodeHandle, @engine.SpringProp) -> Bool
+pub fn ScrollValue::bind_pose(Self, NodeHandle, (Double) -> @engine.Pose) -> Bool
 pub fn ScrollValue::bind_size(Self, NodeHandle, vertical? : Bool) -> Result[Unit, ScrollLinkError]
 pub fn ScrollValue::error(Self) -> ScrollLinkError?
 pub fn ScrollValue::get(Self) -> Double

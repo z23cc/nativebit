@@ -129,7 +129,7 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
       else layer.width = width;
       return ctx;
     },
-    end(output, ctx, [x, y, w, h, left, top, right, bottom, opacity], {ops,blend,mask:points,odd}) {
+    end(output, ctx, [x, y, w, h, left, top, right, bottom, opacity], {ops,blend,mask:points,odd,plane}) {
       ctx.globalCompositeOperation = "destination-in";
       function mask(ax, ay, bx, by, size, start, end) {
         if (!start && !end) return;
@@ -147,7 +147,10 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
       output.save();
       if (points) {
         const path=new Path2D();
-        for (const [move,u,v] of points) path[move?"moveTo":"lineTo"](x+u*w,y+v*h);
+        for (const [move,u,v] of points) {
+          const p=plane, d=p && p[6]*u+p[7]*v+p[8];
+          path[move?"moveTo":"lineTo"](p?(p[0]*u+p[1]*v+p[2])/d:x+u*w,p?(p[3]*u+p[4]*v+p[5])/d:y+v*h);
+        }
         output.clip(path,odd?"evenodd":"nonzero");
       }
       output.globalAlpha = opacity;
@@ -155,7 +158,7 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
       const layer=ctx.canvas;
       // WebKit's native soft-light differs from W3C by 8/255 on #4080c0 under #c06040.
       const backdrop=blend===9 ? output.canvas : null;
-      const filtered=backdrop||ops?.some(op=>op[0]) ? this.picture({canvas:layer,backdrop,box:[x,y,w,h]},{},ops) : layer;
+      const filtered=plane||backdrop||ops?.some(op=>op[0]) ? this.picture({canvas:layer,backdrop,plane,box:[x,y,w,h]},{},ops) : layer;
       if (backdrop && filtered!==layer) output.globalCompositeOperation="source-over";
       output.drawImage(filtered,0,0);
       output.restore();
@@ -182,15 +185,16 @@ function pictureFilter(target,kernel) {
   attach(gl.FRAGMENT_SHADER, `
     precision highp float;
     uniform highp sampler2D picture, other;
-    uniform vec4 fx[26];
+    uniform vec4 fx[29];
     out vec4 result;
     #define FXPARAM
     #define FXARG
     #define FXTEX
+    #define FXPATH(q) 1.0
     #define FXREAD(q) texelFetch(picture,ivec2(q),0)
     #define FXOTHER(q) texelFetch(other,ivec2(q),0)
     // Generated from platform/common/nb_filters.h by test_web_js_unit.mjs --shader.
-    float fxChannel(float b,float s,int k) {  float h=2.0*b*s, l=b+s-b*s, r=2.0*l-1.0;  float value=k==10?abs(b-s):b+s-h;  if (k==1) value=b*s;  if (k==2) value=l;  if (k==3) value=b<=0.5?h:r;  if (k==4) value=min(b,s);  if (k==5) value=max(b,s);  if (k==6) value=b<=0.0?0.0:s>=1.0?1.0:min(1.0,b/(1.0-s));  if (k==7) value=b>=1.0?1.0:s<=0.0?0.0:1.0-min(1.0,(1.0-b)/s);  if (k==8) value=s<=0.5?h:r;  if (k==9) value=b+(2.0*s-1.0)*(s<=0.5?b*(1.0-b):(b<=0.25?((16.0*b-12.0)*b+4.0)*b:sqrt(b))-b);  return value;  }  float fxSat(vec3 x) {return max(x.r,max(x.g,x.b))-min(x.r,min(x.g,x.b));}  vec3 fxBlend(vec3 b,vec3 s,int k) {  vec3 c=k==12||k==14?s:b, weights=vec3(0.3,0.59,0.11);  if (k<=13) c*=fxSat(k==12?b:s)/max(0.000001,fxSat(c));  float y=dot(weights,k==15?s:b);  c+=y-dot(weights,c);  float lo=min(c.r,min(c.g,c.b)), hi=max(c.r,max(c.g,c.b));  if (lo<0.0) c=y+(c-y)*y/(y-lo);  if (hi>1.0) c=y+(c-y)*(1.0-y)/(hi-y);  if (k<12) c=vec3(fxChannel(b.r,s.r,k),fxChannel(b.g,s.g,k),fxChannel(b.b,s.b,k));  return c;  }  vec4 fxColors(vec4 c FXPARAM) {  vec3 x=c.rgb/max(c.a,0.000001);  for (int i=int(fx[16].x);i<int(fx[16].y);++i) {  int k=int(fx[i].x); float t=fx[i].y,y=dot(x,vec3(0.213,0.715,0.072));  if (k==1) c.a*=t;  if (k==2) x*=t;  if (k==3) x=(x-0.5)*t+0.5;  if (k==4) x=y+(x-y)*t;  if (k==5) x=x*(1.0-t)+dot(x,vec3(0.2126,0.7152,0.0722))*t;  if (k==6) x=y+cos(t*0.01745329252)*(x-y)+sin(t*0.01745329252)*vec3(x.b-y,dot(x,vec3(0.143,0.140,-0.283)),y-x.r);  if (k==7) x=x*(1.0-t)+(1.0-x)*t;  if (k==8) x=x*(1.0-t)+t*vec3(dot(x,vec3(0.393,0.769,0.189)),dot(x,vec3(0.349,0.686,0.168)),dot(x,vec3(0.272,0.534,0.131)));  x=clamp(x,0.0,1.0);  }  return vec4(x*c.a,c.a);  }  vec4 fxPass(vec2 pos,float coverage FXPARAM FXTEX) {  int stage=int(fx[16].w),modeId=int(fx[16].z);  float stride=fx[18].x;  vec2 p=floor(pos);  vec4 c=vec4(0.0,0.0,0.0,0.0);  if (stage<=1) {  c=fxColors(FXREAD(p) FXARG);  if (stage==0 && coverage>=0.0) c*=coverage;  if (modeId>0) {  vec4 b=FXOTHER(p);  if (b.a>0.0 && c.a>0.0) c.rgb=c.rgb*(1.0-b.a)+fxBlend(b.rgb/b.a,c.rgb/c.a,modeId)*(b.a*c.a);  if (coverage>=0.0) c+=b*(1.0-c.a);  }  } else if (stage==2) {  for (int y=0;y<int(stride);++y) for (int x=0;x<int(stride);++x) {  vec2 uv=p*stride+vec2(float(x),float(y));  if (uv.x<fx[18].z && uv.y<fx[18].w) c+=FXREAD(uv);  }  c/=stride*stride;  } else if (stage<5) {  int r=int(fx[18].y);  for (int x=-r;x<=r;++x) {  vec2 uv=p+(stage==3?vec2(float(x),0.0):vec2(0.0,float(x)));  int i=abs(x);  if (min(uv.x,uv.y)>=0.0 && uv.x*stride<fx[18].z && uv.y*stride<fx[18].w) c+=FXREAD(uv)*fx[19+(i>>2)][i&3];  }  } else {  int i=int(fx[16].y);  vec2 q=(pos-fx[i].zw)/stride-0.5;  for(int j=0;j<4;++j) {  vec2 uv=floor(q)+vec2(float(j&1),float(j>>1)),f=1.0-abs(q-uv);  if (min(uv.x,uv.y)>=0.0 && uv.x*stride<fx[18].z && uv.y*stride<fx[18].w) c+=FXREAD(uv)*f.x*f.y;  }  if (fx[i].x==10.0) {  vec4 top=FXOTHER(p), tint=fx[i+8];  c=top+vec4(tint.rgb,1.0)*(tint.a*c.a*(1.0-top.a));  }  }  return c;  } \
+    float fxChannel(float b,float s,int k) {  float h=2.0*b*s, l=b+s-b*s, r=2.0*l-1.0;  float value=k==10?abs(b-s):b+s-h;  if (k==1) value=b*s;  if (k==2) value=l;  if (k==3) value=b<=0.5?h:r;  if (k==4) value=min(b,s);  if (k==5) value=max(b,s);  if (k==6) value=b<=0.0?0.0:s>=1.0?1.0:min(1.0,b/(1.0-s));  if (k==7) value=b>=1.0?1.0:s<=0.0?0.0:1.0-min(1.0,(1.0-b)/s);  if (k==8) value=s<=0.5?h:r;  if (k==9) value=b+(2.0*s-1.0)*(s<=0.5?b*(1.0-b):(b<=0.25?((16.0*b-12.0)*b+4.0)*b:sqrt(b))-b);  return value;  }  float fxSat(vec3 x) {return max(x.r,max(x.g,x.b))-min(x.r,min(x.g,x.b));}  vec3 fxBlend(vec3 b,vec3 s,int k) {  vec3 c=k==12||k==14?s:b, weights=vec3(0.3,0.59,0.11);  if (k<=13) c*=fxSat(k==12?b:s)/max(0.000001,fxSat(c));  float y=dot(weights,k==15?s:b);  c+=y-dot(weights,c);  float lo=min(c.r,min(c.g,c.b)), hi=max(c.r,max(c.g,c.b));  if (lo<0.0) c=y+(c-y)*y/(y-lo);  if (hi>1.0) c=y+(c-y)*(1.0-y)/(hi-y);  if (k<12) c=vec3(fxChannel(b.r,s.r,k),fxChannel(b.g,s.g,k),fxChannel(b.b,s.b,k));  return c;  }  vec4 fxColors(vec4 c FXPARAM) {  vec3 x=c.rgb/max(c.a,0.000001);  for (int i=int(fx[16].x);i<int(fx[16].y);++i) {  int k=int(fx[i].x); float t=fx[i].y,y=dot(x,vec3(0.213,0.715,0.072));  if (k==1) c.a*=t;  if (k==2) x*=t;  if (k==3) x=(x-0.5)*t+0.5;  if (k==4) x=y+(x-y)*t;  if (k==5) x=x*(1.0-t)+dot(x,vec3(0.2126,0.7152,0.0722))*t;  if (k==6) x=y+cos(t*0.01745329252)*(x-y)+sin(t*0.01745329252)*vec3(x.b-y,dot(x,vec3(0.143,0.140,-0.283)),y-x.r);  if (k==7) x=x*(1.0-t)+(1.0-x)*t;  if (k==8) x=x*(1.0-t)+t*vec3(dot(x,vec3(0.393,0.769,0.189)),dot(x,vec3(0.349,0.686,0.168)),dot(x,vec3(0.272,0.534,0.131)));  x=clamp(x,0.0,1.0);  }  return vec4(x*c.a,c.a);  }  vec4 fxPass(vec2 pos,float coverage FXPARAM FXTEX) {  int stage=int(fx[16].w),modeId=int(fx[16].z);  float stride=fx[18].x;  vec2 p=floor(pos);  vec4 c=vec4(0.0,0.0,0.0,0.0);  if (stage<=1) {  if (stage==0 && fx[28].w!=0.0) {  vec2 q=pos;  if (fx[28].w<0.0) q.y=fx[18].w-q.y;  vec3 a=fx[26].xyz-q.x*fx[28].xyz,b=fx[27].xyz-q.y*fx[28].xyz;  vec3 h=cross(a,b);  if (abs(h.z)>0.0000001) {  vec2 uv=h.xy/h.z;  if (min(uv.x,uv.y)>=0.0 && max(uv.x,uv.y)<1.0) {  q=fx[17].xy+uv*fx[17].zw;  if (fx[28].w<0.0) q.y=fx[18].w-q.y;  if (stride<0.0) coverage*=FXPATH(floor(q));  q-=0.5;  for (int j=0;j<4;++j) {  vec2 at=floor(q)+vec2(float(j&1),float(j>>1)),wt=1.0-abs(q-at);  if (min(at.x,at.y)>=0.0 && at.x<fx[18].z && at.y<fx[18].w) c+=FXREAD(at)*wt.x*wt.y;  }  }  }  } else c=FXREAD(p);  c=fxColors(c FXARG);  if (stage==0 && coverage>=0.0) c*=coverage;  if (modeId>0) {  vec4 b=FXOTHER(p);  if (b.a>0.0 && c.a>0.0) c.rgb=c.rgb*(1.0-b.a)+fxBlend(b.rgb/b.a,c.rgb/c.a,modeId)*(b.a*c.a);  if (coverage>=0.0) c+=b*(1.0-c.a);  }  } else if (stage==2) {  for (int y=0;y<int(stride);++y) for (int x=0;x<int(stride);++x) {  vec2 uv=p*stride+vec2(float(x),float(y));  if (uv.x<fx[18].z && uv.y<fx[18].w) c+=FXREAD(uv);  }  c/=stride*stride;  } else if (stage<5) {  int r=int(fx[18].y);  for (int x=-r;x<=r;++x) {  vec2 uv=p+(stage==3?vec2(float(x),0.0):vec2(0.0,float(x)));  int i=abs(x);  if (min(uv.x,uv.y)>=0.0 && uv.x*stride<fx[18].z && uv.y*stride<fx[18].w) c+=FXREAD(uv)*fx[19+(i>>2)][i&3];  }  } else {  int i=int(fx[16].y);  vec2 q=(pos-fx[i].zw)/stride-0.5;  for(int j=0;j<4;++j) {  vec2 uv=floor(q)+vec2(float(j&1),float(j>>1)),f=1.0-abs(q-uv);  if (min(uv.x,uv.y)>=0.0 && uv.x*stride<fx[18].z && uv.y*stride<fx[18].w) c+=FXREAD(uv)*f.x*f.y;  }  if (fx[i].x==10.0) {  vec4 top=FXOTHER(p), tint=fx[i+8];  c=top+vec4(tint.rgb,1.0)*(tint.a*c.a*(1.0-top.a));  }  }  return c;  } \
     void main() {result=fxPass(gl_FragCoord.xy,-1.0);}`);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
@@ -200,7 +204,7 @@ function pictureFilter(target,kernel) {
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
   let key;
-  return ({canvas,rev,owned,backdrop,box},fields,words,ops=[])=>{
+  return ({canvas,rev,owned,backdrop,plane,box},fields,words,ops=[])=>{
     if (gl.isContextLost()) return null;
     const next=owned && [rev,...words,...ops.flat()].join();
     if (next && key===next) return target;
@@ -232,7 +236,12 @@ function pictureFilter(target,kernel) {
     let src=slot(0), saved;
     gl.bindTexture(gl.TEXTURE_2D,src.image);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
-    const fx=new Float32Array(104);
+    const fx=new Float32Array(116);
+    if (plane) {
+      fx.set(box,68);
+      for(let i=0;i<3;++i) fx.set(plane.slice(i*3,i*3+3),104+4*i);
+      fx[115]=-1;
+    }
     fx.set([w,h],74);
     function pass(stage,begin,end) {
       let dst=null;
@@ -248,7 +257,8 @@ function pictureFilter(target,kernel) {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.enable(gl.SCISSOR_TEST);
       const x=Math.floor((left-pad)/d), y=Math.floor((h-top-height-pad)/d);
-      gl.scissor(x,y,Math.ceil((left+width+pad)/d)-x,Math.ceil((h-top+pad)/d)-y);
+      if(stage || !plane) gl.scissor(x,y,Math.ceil((left+width+pad)/d)-x,Math.ceil((h-top+pad)/d)-y);
+      else gl.scissor(0,0,w,h);
       gl.uniform4fv(data,fx);
       gl.drawArrays(gl.TRIANGLES,0,3);
       src=dst;
@@ -279,7 +289,7 @@ function pictureFilter(target,kernel) {
       gl.bindTexture(gl.TEXTURE_2D,saved.image);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,backdrop);
     }
-    if (ops.length) pass(0,begin,ops.length);
+    if (plane || ops.length) pass(0,begin,ops.length);
     if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) return null;
     if (owned) key = next;
     return target;

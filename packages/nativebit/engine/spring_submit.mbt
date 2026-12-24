@@ -108,8 +108,22 @@ fn Scene::publish_node_snapshot_presented(
       }
       ({ flat, turn, }, clip, rounds)
     }
+    None if turns.depth is Some(d) && d.planes.contains(slot) => {
+      let (turn, c) = self.enter_turn(
+        turns,
+        around.turn,
+        slot,
+        None,
+        around.flat,
+        abs_x_d,
+        abs_y_d,
+        clip,
+      )
+      ({ ..around, turn, }, c, if rounds is None { no_rounds } else { rounds })
+    }
     None => (around, clip, rounds)
   }
+  guard !clip.is_empty() else { return }
   let m = map.flat
   let (px, py, pw, ph) = m.map_rect_d(abs_x_d, abs_y_d, w_d, h_d)
   let node_rect = @nb.Rect::new(
@@ -131,7 +145,14 @@ fn Scene::publish_node_snapshot_presented(
       Some({
         ..f,
         inside: Some((x, y) => {
-          inside(x, y) && f.inside.map_or(true, check => check(x, y))
+          let (u, v) = match map.turn {
+            None => (x, y)
+            Some(t) => {
+              let (a, b) = t.flat_point(x.to_double(), y.to_double())
+              (Float::from_double(a), Float::from_double(b))
+            }
+          }
+          inside(u, v) && f.inside.map_or(true, check => check(x, y))
         }),
       })
     } else {
@@ -173,11 +194,26 @@ fn Scene::publish_node_snapshot_presented(
   }
   let (child_ox, child_oy) = self.child_origin_d(slot, abs_x_d, abs_y_d)
   let id : StableId = { idx: slot, gen: self.slot_gen[slot], }
+  let text = if (flags & ctrl_text_input) != 0U {
+    let ts = self.text_slot[slot]
+    let ts = if ts >= 0 && ts < self.alive.length() && self.alive[ts] {
+      ts
+    } else {
+      slot
+    }
+    Some(self.text_in(ts, self.accepted_xforms(), @nb.Rect::zero()).0)
+  } else {
+    None
+  }
   self.accepted_hits.push({
     id,
     rect: node_rect,
     clip,
-    finer: rounds,
+    finer: if rounds is None && text is Some({ turn: Some(_), .. }) {
+      no_rounds
+    } else {
+      rounds
+    },
     layout_rect: if m.is_identity() {
       node_rect
     } else {
@@ -191,22 +227,16 @@ fn Scene::publish_node_snapshot_presented(
     control_flags: flags,
     has_style_deltas: self.style_ids[slot] >= 0 ||
     self.has_xform_deltas_for(st_opt, slot),
-    text: if (flags & ctrl_text_input) != 0U {
-      let ts = self.text_slot[slot]
-      let ts = if ts >= 0 && ts < self.alive.length() && self.alive[ts] {
-        ts
-      } else {
-        slot
-      }
-      Some(self.text_in(ts, self.accepted_xforms(), @nb.Rect::zero()).0)
-    } else {
-      None
-    },
+    text,
   })
   if child_clip.is_empty() {
     return
   }
-  let order = self.measure_cache[slot].order
+  let order = if turns.depth is Some(d) && d.order.get(slot) is Some(o) {
+    Some(o)
+  } else {
+    self.measure_cache[slot].order
+  }
   let mut pos = 0
   let mut c = if order is Some(ids) { ids[0] } else { self.first_child[slot] }
   while c >= 0 {

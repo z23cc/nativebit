@@ -838,7 +838,7 @@ fn Scene::capture_hit(
   let _ = self.sync_id_and_mark_paint(e.id)
   match e.text {
     Some(text) => {
-      let (x, y) = text.unmap_point(x, y)
+      let (x, y) = e.text_point(text, x, y)
       TextInputDown(e.id, x, y)
     }
     None if e.action_slot >= 0 => Captured(e.id, e.action_scope, e.action_slot)
@@ -857,7 +857,7 @@ fn Scene::move_captured(self : Scene, x : Float, y : Float) -> PointerOutcome {
     let _ = self.sync_id_and_mark_paint(e.id)
   }
   guard e.text is Some(text) else { return NoOp }
-  let (x, y) = text.unmap_point(x, y)
+  let (x, y) = e.text_point(text, x, y)
   TextInputDrag(e.id, x, y)
 }
 
@@ -1689,4 +1689,21 @@ fn max_d(a : Double, b : Double) -> Double {
   } else {
     b
   }
+}
+
+///|
+/// Plain frames have only a text origin. Presented frames carry the inverse of the group.
+fn AcceptedHitEntry::text_point(
+  self : AcceptedHitEntry,
+  text : NodeMap,
+  x : Float,
+  y : Float,
+) -> (Float, Float) {
+  if self.finer is Some(f) {
+    return (f.unmap)(text, x, y)
+  }
+  (
+    Float::from_double((x.to_double() - text.flat.tx) / text.flat.sx),
+    Float::from_double((y.to_double() - text.flat.ty) / text.flat.sy),
+  )
 }

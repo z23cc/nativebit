@@ -1586,6 +1586,15 @@ pub(all) struct PopupScreen {
   scale : Float
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct Pose {
+  x : Double
+  y : Double
+  z : Double
+  depth : Double
+  show_back : Bool
+}
+
 type Scene
 pub fn Scene::abs_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::accepted_frame_id(Self) -> UInt32
@@ -1766,10 +1775,12 @@ pub fn Scene::set_node_surface(Self, StableId, SurfaceSpec?) -> Bool
 pub fn Scene::set_node_transform(Self, StableId, TransformStyle, Array[TransformDelta]) -> Bool
 pub fn Scene::set_node_zoom(Self, StableId, Double, Double, Double) -> Bool
 pub fn Scene::set_paint(Self, StableId, PaintStyle?) -> Bool
+pub fn Scene::set_perspective(Self, StableId, Double) -> Bool
 pub fn Scene::set_picture_fault(Self, StableId, String?) -> Unit
 pub fn Scene::set_picture_matrix(Self, StableId, PictureMatrix) -> Bool
 pub fn Scene::set_popup_host(Self, PopupHost?, screen_points? : Bool) -> Unit
 pub fn Scene::set_popups_enabled(Self, Bool) -> Unit
+pub fn Scene::set_pose(Self, StableId, Pose?) -> Bool
 pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit
 pub fn Scene::set_root_node(Self, StableId) -> Bool
 pub fn Scene::set_scroll_offset(Self, StableId, Float, Float) -> Unit

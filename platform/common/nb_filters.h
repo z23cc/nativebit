@@ -4,7 +4,7 @@
 // Entries 0..7 are (operation, value, dx, dy), 8..15 are shadow colors.
 // In 16: first op, exclusive end, blend mode, pass. 17 holds input bounds,
 // 18 the two sample steps and radius, 19..25 the weights.
-typedef struct { float p[26][4]; } NbFilter;
+typedef struct { float p[29][4]; } NbFilter;
 typedef struct { NbFilter data; NbEffects path; int pad, begin, count, blend, source, saved, stage, step; } NbProgram;
 
 static inline NbProgram nb_program(NbEffects all, uint32_t cmd, const void *box, int source, int w, int h) {
@@ -15,7 +15,14 @@ static inline NbProgram nb_program(NbEffects all, uint32_t cmd, const void *box,
   if (box) memcpy(p.data.p[17],box,16);
   for (uint32_t i=0;i<t.n;++i) {
     NbVisual v=nb_effect(t,i);
-    if (v.op==4) {p.path.data=t.data+i*sizeof(v); p.path.n=t.n-i; break;}
+    if (v.op==4) {if (!p.path.n) p.path.data=t.data+i*sizeof(v); ++p.path.n;}
+    if (v.op==5) {
+      float h3[9];
+      if (nb_plane(t,i,h3)) {
+        for (int j=0;j<3;j++) memcpy(p.data.p[j+26],h3+3*j,12);
+        p.data.p[28][3]=1;
+      }
+    }
     if (v.op!=3) continue;
     float *q=p.data.p[p.count];
     q[0]=(float)v.start; q[1]=v.sigma; q[2]=v.x; q[3]=v.y;
@@ -60,13 +67,18 @@ static inline int nb_pass(NbProgram *p, int *read, int *other) {
   return dst;
 }
 typedef struct { int x,y,r,b; } NbFxRect;
-static inline NbFxRect nb_fx_rect(const NbProgram *p) {
+static inline NbFxRect nb_local_rect(const NbProgram *p) {
   const float *q=p->data.p[17], *s=p->data.p[18];
   int k=(int)p->data.p[16][3], step=k>=2 && k<=4?p->step:1;
   float d=(float)p->pad;
   NbFxRect a={(int)fmaxf(0,q[0]-d)/step,(int)fmaxf(0,q[1]-d)/step,
     ((int)fminf(s[2],q[0]+q[2]+d)+step-1)/step,((int)fminf(s[3],q[1]+q[3]+d)+step-1)/step};
   return a;
+}
+static inline NbFxRect nb_fx_rect(const NbProgram *p) {
+  if (p->data.p[16][3] || !p->data.p[28][3]) return nb_local_rect(p);
+  NbFxRect all={0,0,(int)p->data.p[18][2],(int)p->data.p[18][3]};
+  return all;
 }
 // Supersample vertically, split edge pixels horizontally, then integrate
 // the accumulated span differences once per scanline. The final pass
@@ -190,7 +202,26 @@ float4 fxPass(float2 pos,float coverage FXPARAM FXTEX) { \
   float2 p=floor(pos); \
   float4 c=float4(0.0,0.0,0.0,0.0); \
   if (stage<=1) { \
-    c=fxColors(FXREAD(p) FXARG); \
+    if (stage==0 && fx[28].w!=0.0) { \
+      float2 q=pos; \
+      if (fx[28].w<0.0) q.y=fx[18].w-q.y; \
+      float3 a=fx[26].xyz-q.x*fx[28].xyz,b=fx[27].xyz-q.y*fx[28].xyz; \
+      float3 h=cross(a,b); \
+      if (abs(h.z)>0.0000001) { \
+        float2 uv=h.xy/h.z; \
+        if (min(uv.x,uv.y)>=0.0 && max(uv.x,uv.y)<1.0) { \
+          q=fx[17].xy+uv*fx[17].zw; \
+          if (fx[28].w<0.0) q.y=fx[18].w-q.y; \
+          if (stride<0.0) coverage*=FXPATH(floor(q)); \
+          q-=0.5; \
+          for (int j=0;j<4;++j) { \
+            float2 at=floor(q)+float2(float(j&1),float(j>>1)),wt=1.0-abs(q-at); \
+            if (min(at.x,at.y)>=0.0 && at.x<fx[18].z && at.y<fx[18].w) c+=FXREAD(at)*wt.x*wt.y; \
+          } \
+        } \
+      } \
+    } else c=FXREAD(p); \
+    c=fxColors(c FXARG); \
     if (stage==0 && coverage>=0.0) c*=coverage; \
     if (modeId>0) { \
       float4 b=FXOTHER(p); \

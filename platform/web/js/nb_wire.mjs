@@ -113,6 +113,17 @@ export function decodeExt(bytes, effects, frame) {
     for (let at = bytes.length - n*32; at < bytes.length; at += 32) {
       const i = u(at), c = frame?.commands[i], start = u(at+8), end = u(at+12);
       const op=u(at+4),color=u(at+16),s = f(at+20), dx = f(at+24), dy = f(at+28);
+      if (op===5) {
+        while (entry<table && u(entry)<i) entry+=48;
+        check(at+64<=bytes.length,"invalid visual record");
+        const h=[...words(f,at+8,6),...words(f,at+40,3)];
+        check(c && i>=prev && entry<table && u(entry)===i && u(entry+4)===10 &&
+          u(at+32)===i && u(at+36)===6 && words(f,at+52,3).every(v=>v===0) &&
+          (at+64===bytes.length || u(at+64)!==i) && h.every(v=>Math.abs(v)<=1e12) &&
+          h[8]+Math.min(0,h[6])+Math.min(0,h[7])>0,"invalid visual record");
+        c.plane=h;
+        at+=32; prev=i; continue;
+      }
       check(c && i>=prev && Math.abs(dx)<=16384 && Math.abs(dy)<=16384, "invalid visual record");
       if (op===3 || op===4) {
         while (entry<table && u(entry)<i) entry+=48;

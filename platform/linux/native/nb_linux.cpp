@@ -502,7 +502,7 @@ int Target::submit(const Packet &p, bool spill) {
     return layer[slot].allocate(w,h);
   };
   auto apply=[&](NbProgram &fx) {
-    glUniform4fv(glGetUniformLocation(gpu.shader,"fx"),26,fx.data.p[0]);
+    glUniform4fv(glGetUniformLocation(gpu.shader,"fx"),29,fx.data.p[0]);
   };
   bool changed = true;
   size_t groupDepth[2]{};
@@ -525,6 +525,7 @@ int Target::submit(const Packet &p, bool spill) {
       marks[depth] = nb_clip_mark(&clip);
       bool visible = nb_clip_push(&clip, &c, &e);
       stack[depth+1] = !visible ? Rect{} : clip.turns ? stack[depth] : intersect(stack[depth],c);
+      if (e.kind==NB_EXT_GROUP && nb_projected(effects,i)) stack[depth+1]=intersect(region,c);
       scissor(stack[++depth]);
       if (e.kind == NB_EXT_GROUP) {
         groupDepth[level]=depth;
@@ -564,6 +565,7 @@ int Target::submit(const Packet &p, bool spill) {
           glBindTexture(GL_TEXTURE_2D,layer[src].texture);
           auto r=nb_fx_rect(&fx);
           if (dst<0 && fx.path.n) {
+            auto r=nb_local_rect(&fx);
             if (r.r<=r.x || r.b<=r.y || !ensure(6)) return NB_SUBMIT_RETRY;
             int stride=nb_mask_row_bytes(r);
             std::vector<uint8_t> pixels(stride*(r.b-r.y));

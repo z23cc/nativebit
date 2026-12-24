@@ -337,6 +337,23 @@ export async function checkRender(scale) {
       result.set(ops.flat(),base.length);
       return result;
     }
+    const card=encodeFrame([clip,[2,0,2],[1]],
+      [quad(20,20,50,100,0xffc08040),quad(70,20,50,100,0xff4060c0)]);
+    const plane=program([[0,10,...box]],[[0,5,...[160,0,40,0,100,20].map(bits)],[0,6,bits(.5/scale),0,bits(1/scale),0,0,0]]);
+    check(submit(draw,card,plane)===0,"projected group");
+    const shot=read(target);
+    for (const [x,y,...rgb] of [[50,92,64,128,192],[94,40,64,128,192],[125,35,192,96,64]]) {
+      const at=4*scale*(y*target.width+x);
+      check(rgb.every((v,i)=>Math.abs(v-shot[at+i])<=2),"projected sample "+[x,y,...shot.slice(at,at+4)]);
+    }
+    check(!shot[4*scale*(100*target.width+120)+3],"outside projected card");
+    const maskRows=i=>[[i,4,1,0,0,0,0,0],[i,4,0,0,0,0,bits(1/scale),0],[i,4,0,0,0,0,0,bits(1/scale)]];
+    const clipped=program([[0,10,...box]],[...maskRows(0),...plane.slice(-16)]);
+    check(submit(draw,card,clipped)===0,"projected path");
+    const result=read(target);
+    check(result[4*scale*(52*target.width+94)+3] && !result[4*scale*(35*target.width+125)+3],"projected mask coordinates");
+    plane[plane.length-6]=bits(-2/scale);
+    check(submit(draw,card,plane)!==0,"eye crossing accepted");
     const nested=encodeFrame([clip,[2,0,1],clip,[2,1,1],[1],[1]],
       [quad(20,20,100,100,0xffc08040),quad(20,20,100,100,0xff4060c0)]);
     const expected=[[192,96,64],[48,48,48],[208,176,208],[96,97,161],[64,96,64],[192,128,192],[255,205,255],[1,0,4],[161,96,96],[96,112,168],[128,32,128],[160,128,160],[187,91,59],[64,128,192],[187,91,59],[69,133,197]];

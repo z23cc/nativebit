@@ -691,14 +691,19 @@ pub fn decode_sidecar_ext(
     let mut start = 0U
     let mut end = 0U
     let mut count = 0
+    let mut second = false
     for i in 0..<flags.reinterpret_as_int() {
+      if second {
+        second = false
+        continue
+      }
       let off = slen - (flags.reinterpret_as_int() - i) * 32
       let word = j => pkt_read_u32_le(sidecar_bytes, off + j * 4)
       let ord = word(0).reinterpret_as_int()
       guard ord >= 0 && ord >= prev && ord < base.cmds.length() else {
         raise InvalidEntryPayload(i)
       }
-      if word(1) == 3U || word(1) == 4U {
+      if word(1) == 3U || word(1) == 4U || word(1) == 5U {
         if ord != prev {
           vertices = 0
         }
@@ -711,6 +716,25 @@ pub fn decode_sidecar_ext(
         }
         while owner < entry_count_i && field(0) < word(0) {
           owner += 1
+        }
+        if word(1) == 5U {
+          guard owner < entry_count_i &&
+            field(0) == word(0) &&
+            field(4) == ext_kind_group &&
+            off + 64 <= slen &&
+            word(8) == word(0) &&
+            word(9) == 6U &&
+            f(13) == 0 &&
+            f(14) == 0 &&
+            f(15) == 0 &&
+            (off + 64 == slen || word(16) != word(0)) &&
+            [2, 3, 4, 5, 6, 7, 10, 11, 12].all(k => f(k).abs() <= 1.0e12) &&
+            f(12) + min_f(0, f(10)) + min_f(0, f(11)) > 0 else {
+            raise InvalidEntryPayload(i)
+          }
+          second = true
+          prev = ord
+          continue
         }
         if word(1) == 4U {
           if vertices == 0 {

@@ -1048,6 +1048,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Stations
       #|Turn -8°
       #|Spin both
+      #|Two sides
       #|Straighten
       #|On a spring
       #|Station Café
@@ -1074,6 +1075,7 @@ test "only application text remains in Latin script across the catalog" {
       #|A card that says Scalable
       #|Blue line   /   Northbound
       #|2 flat whites  ·  1 croissant
+      #|Flip the pass to see where to board.
       #|What is on the card works where it shows.
       #|A new angle turns the arrow from where it is.
       #|Compare the original receipt with the corrected copy.

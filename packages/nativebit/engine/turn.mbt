@@ -30,6 +30,7 @@ let turn_edge_px : Double = 0.001
 /// and the frame the host accepts keeps the one it was encoded with.
 priv struct FrameTurns {
   /// The frame encoded with it, 0 before that.
+  mut depth : DepthFrame?
   frame : UInt32
   /// The pixels per point where nodes turn, and 0 where they stay upright.
   scale : Double
@@ -40,7 +41,7 @@ priv struct FrameTurns {
 
 ///|
 fn FrameTurns::new(frame : UInt32, scale : Double) -> FrameTurns {
-  { frame, scale, rounds: Map([]), }
+  { frame, scale, rounds: Map([]), depth: None, }
 }
 
 ///|
@@ -50,6 +51,7 @@ let no_turns : FrameTurns = FrameTurns::new(0, 0.0)
 #derive(Eq, Debug)
 priv struct Turn {
   /// The node that opened the group.
+  plane : Plane?
   slot : Int32
   /// Window points from flat ones: `x * xx + y * yx + tx` and `x * xy + y * yy + ty`.
   xx : Double
@@ -129,7 +131,10 @@ fn Turn::open(
   let ty = py - px * xy - py * yy
   let (xx, xy, yx, yy, tx, ty) = match outer {
     Some(o) => {
-      let (tx, ty) = o.window_point(tx, ty)
+      let (tx, ty) = (
+        tx * o.xx + ty * o.yx + o.tx,
+        tx * o.xy + ty * o.yy + o.ty,
+      )
       (
         o.xx * xx + o.yx * xy,
         o.xy * xx + o.yy * xy,
@@ -153,7 +158,19 @@ fn Turn::open(
     (ty * scale).abs() <= max_turn_shift_px else {
     return None
   }
-  Some({ slot, xx, xy, yx, yy, tx, ty, outer, around, rounds, })
+  Some({
+    plane: outer.bind(o => o.plane),
+    slot,
+    xx,
+    xy,
+    yx,
+    yy,
+    tx,
+    ty,
+    outer,
+    around,
+    rounds,
+  })
 }
 
 ///|
@@ -166,12 +183,28 @@ fn turn_depth(turn : Turn?) -> Int32 {
 
 ///|
 fn Turn::window_point(self : Turn, x : Double, y : Double) -> (Double, Double) {
-  (x * self.xx + y * self.yx + self.tx, x * self.xy + y * self.yy + self.ty)
+  let v = (
+    x * self.xx + y * self.yx + self.tx,
+    x * self.xy + y * self.yy + self.ty,
+  )
+  guard self.plane is Some(p) else { return v }
+  let q = p.project(v.0, v.1)
+  if p.outer is Some(o) {
+    o.window_point(q.0, q.1)
+  } else {
+    q
+  }
 }
 
 ///|
 /// The way back. Rotating and skewing leave areas as they are, so the determinant is 1.
 fn Turn::flat_point(self : Turn, x : Double, y : Double) -> (Double, Double) {
+  let (x, y) = if self.plane is Some(p) {
+    let q = if p.outer is Some(o) { o.flat_point(x, y) } else { (x, y) }
+    p.unproject(q.0, q.1)
+  } else {
+    (x, y)
+  }
   let x = x - self.tx
   let y = y - self.ty
   (x * self.yy - y * self.yx, y * self.xx - x * self.xy)
@@ -598,6 +631,15 @@ fn Scene::enter_turn(
   y : Double,
   clip : @nb.Rect,
 ) -> (Turn?, @nb.Rect) {
+  if turns.depth is Some(d) && d.planes.get(slot) is Some(t) {
+    guard t is Some(t) && t.plane is Some(p) else {
+      return (None, @nb.Rect::zero())
+    }
+    return (
+      Some({ ..t, outer: turn, plane: Some({ ..p, outer: turn, }), }),
+      p.box,
+    )
+  }
   guard turns.scale > 0.0 && xf is Some(xf) && xf.turns() else {
     return (turn, clip)
   }

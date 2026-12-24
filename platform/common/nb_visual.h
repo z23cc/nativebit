@@ -58,6 +58,20 @@ float nbCurve(float x, float y, float r, float h, float s) { \
   } \
   return d; \
 })
+// A projective map from normalized group coordinates to window pixels.
+// Two consecutive records, reserved words zero. No horizon inside the unit square.
+static inline int nb_plane(NbEffects t, uint32_t i, float h[9]) {
+  if (i+1>=t.n) return 0;
+  NbVisual a=nb_effect(t,i),b=nb_effect(t,i+1);
+  if (a.op!=5 || b.op!=6 || a.cmd!=b.cmd || b.sigma!=0 || b.x!=0 || b.y!=0) return 0;
+  memcpy(h,&a.start,24); memcpy(h+6,&b.start,12);
+  for (int k=0;k<9;k++) if (!(fabsf(h[k])<=1e12f)) return 0;
+  return h[8]+fminf(0,h[6])+fminf(0,h[7])>0;
+}
+static inline int nb_projected(NbEffects t,uint32_t cmd) {
+  t=nb_effects_at(t,cmd);
+  return t.n>=2 && nb_effect(t,t.n-1).op==6;
+}
 static inline int nb_validate_effects(NbEffects t, const uint8_t *cmd, uint32_t count, const uint8_t *entries, uint32_t n) {
   if (t.n > 4096) return 0;
   uint32_t pos=0, program=0, mode=0, vertices=0, rule=0;
@@ -68,13 +82,19 @@ static inline int nb_validate_effects(NbEffects t, const uint8_t *cmd, uint32_t 
     NbCmdWire c;
     memcpy(&c, cmd + e.cmd * sizeof(c), sizeof(c));
     if (e.cmd!=prev) vertices=0;
-    if (e.op==3 || e.op==4) {
+    if (e.op==3 || e.op==4 || e.op==5) {
       NbSidecarEntry entry;
       do {
         if (pos>=n) return 0;
         memcpy(&entry,entries+pos*sizeof(entry),sizeof(entry));
         if (entry.cmd_ordinal<e.cmd) ++pos;
       } while (entry.cmd_ordinal<e.cmd);
+      if (e.op==5) {
+        float h[9];
+        if (entry.cmd_ordinal!=e.cmd || entry.kind!=NB_EXT_GROUP || !nb_plane(t,i,h) ||
+            (i+2<t.n && nb_effect(t,i+2).cmd==e.cmd)) return 0;
+        prev=e.cmd; ++i; continue;
+      }
       if (e.op==4) {
         float box[4];
         memcpy(box,entry.p,sizeof(box));

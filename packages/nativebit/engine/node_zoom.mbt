@@ -115,6 +115,7 @@ priv struct FrameRounds {
   hit : (FrameRounds, AcceptedHitEntry, Float, Float) -> Bool
   /// `AcceptedHitEntry::is_shown`.
   shows : (AcceptedHitEntry) -> Bool
+  unmap : (NodeMap, Float, Float) -> (Float, Float)
 }
 
 ///|
@@ -122,6 +123,7 @@ fn FrameRounds::new() -> FrameRounds {
   {
     paths: None,
     inside: None,
+    unmap: NodeMap::unmap_point,
     shapes: [],
     of: Map([]),
     inner: Map([]),

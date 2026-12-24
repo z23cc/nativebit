@@ -115,24 +115,19 @@ fn PopupSession::submit(
   if packets.is_empty() && self.shown.is_empty() {
     return draw()
   }
-  let mut ready = true
   for i, p in packets {
     if !(self.stage)(i, p) {
-      ready = false
-      break
+      (self.finish)(0)
+      self.shown = []
+      self.failed = packets.map(p => p.id)
+      scene.set_popup_host(None)
+      return NeedFull
     }
   }
-  let result = if ready { draw() } else { NeedFull }
+  let result = draw()
   if result is Accepted {
     (self.finish)(packets.length())
     self.shown = packets
-  } else if !packets.is_empty() {
-    // Retry would replay the same split frame. Restage this opening in the owner.
-    (self.finish)(0)
-    self.shown = []
-    self.failed = packets.map(p => p.id)
-    scene.set_popup_host(None)
-    return NeedFull
   }
   result
 }

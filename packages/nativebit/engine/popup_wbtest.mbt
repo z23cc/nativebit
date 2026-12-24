@@ -125,6 +125,8 @@ test "popup paints once in screen pixels and publishes hits only with the accept
   assert_eq(frame.header.frame_id, decode_packet(packet.0).header.frame_id)
   assert_eq(frame.header.clear_color.a(), 0)
   assert_eq(frame.quads.length(), 1)
+  // No popup texture read is needed, even when the owner supports blur.
+  decode_sidecar_ext(menu.base, menu.sidecar, 0U) |> ignore
   assert_true(frame.quads[0].fill == @nb.Color::rgb(34, 56, 78))
   assert_eq(frame.quads[0].w, 360.0)
   assert_eq(menu.map.point(10.0, 5.0), (-490.0F, -255.0F))

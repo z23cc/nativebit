@@ -107,6 +107,37 @@ static Sample firstFrame(NSWindow *window, NbPresentTracker *tracker, double sta
   return (Sample){hardware, 0};
 }
 
+// Run inside the hosted desktop only. The owner must receive both moves
+// through WindowServer while the non-key panel owns the tracking rectangle.
+static void checkHover(int64_t win, NbWindowContext *ctx, NbPopupPanel *panel, float x) {
+  NSPoint pt = NSMakePoint(NSMidX(panel.frame), NSMidY(panel.frame));
+  assert(!NSPointInRect(pt,ctx.nsWindow.frame));
+  assert(CGPreflightPostEventAccess());
+  for (int offset = -15; offset <= 15; offset += 30) {
+    CGPoint loc = CGPointMake(pt.x + offset, NSMaxY(NSScreen.screens.firstObject.frame) - pt.y);
+    CGEventRef move = CGEventCreateMouseEvent(NULL,kCGEventMouseMoved,loc,kCGMouseButtonLeft);
+    CGEventPost(kCGHIDEventTap,move);
+    CFRelease(move);
+    BOOL found = NO;
+    for (int i = 0; i < 100 && !found; ++i) {
+      tick();
+      for (NbEventGroup *group in ctx.app.eventGroups.allValues) {
+        NSData *data = group.wireBytes;
+        const uint8_t *p = data.bytes;
+        if (data.length != 32 || p[0] != 1 || p[20] != 1) continue;
+        float xy[2];
+        memcpy(xy,p+24,sizeof(xy));
+        if (fabs(xy[0]-x-40-offset) <= 1 && fabs(xy[1]-27) <= 1) found = YES;
+      }
+    }
+    assert(found && ctx.pointerInside && !panel.keyWindow);
+    nb_host_window_set_cursor(win,1);
+    tick();
+    assert(NSCursor.currentCursor == NSCursor.IBeamCursor);
+  }
+  puts("POPUP_HOVER outside owner -> text cursor");
+}
+
 static void checkHit(int64_t win, NbWindowContext *ctx, NbPopupPanel *panel, float x) {
   struct { NbAxHeader h; NbAxNodeRecord r; } snapshot = {
     .h = {.magic = NB_AX_MAGIC, .version = NB_AX_VERSION_V7, .hdr_bytes = NB_AX_HEADER_BYTES,
@@ -182,6 +213,12 @@ int main(void) {
       first = panel;
       sample[i+1] = firstFrame(panel,panel.tracker,start,i ? 2 : 0,nil);
       if (!i) checkHit(win,ctx,panel,x);
+      else {
+        nb_popup_owner_down(ctx.nsWindow,NSMakePoint(120,70));
+        assert(panel.visible);
+        nb_popup_owner_down(ctx.nsWindow,NSMakePoint(120, NSMaxY(ctx.nsWindow.contentLayoutRect)+1));
+        assert(!panel.visible && nb_popup_take_close(win));
+      }
       nb_popup_finish(win,0);
       assert(!panel.visible);
     }
@@ -193,6 +230,8 @@ int main(void) {
       elapsed[i] = hardware ? sample[i].hardware : sample[i].server;
       printf("POPUP_TIME %s %.3f ms source=%s\n", kind[i],elapsed[i],source);
     }
+    NbSidecarHeader blur = {.required_caps = NB_CAP_BACKDROP_BLUR};
+    assert(!nb_popup_stage(win,0,x,12,0,(const void *)&popup,sizeof(popup),(const void *)&blur,sizeof(blur)));
     for (failAt=1; failAt<=3; ++failAt) {
       assert(!nb_popup_stage(win,0,x,12,0,(const void *)&popup,sizeof(popup),NULL,0));
       nb_popup_finish(win,0);
@@ -219,6 +258,13 @@ int main(void) {
     }
     assert(nb_popup_stage(win,0,x,12,0,(const void *)&popup,sizeof(popup),NULL,0));
     nb_popup_finish(win,1);
+    // Moving the global pointer belongs only on the hosted test desktop.
+    if (getenv("GITHUB_ACTIONS")) {
+      for (int i=0;i<10;i++) tick();
+      checkHover(win,ctx,first,x);
+    } else {
+      puts("POPUP_HOVER requires a hosted desktop");
+    }
     nb_host_window_destroy(win);
     assert(!first.visible && !first.parentWindow);
     nb_host_app_destroy(app);

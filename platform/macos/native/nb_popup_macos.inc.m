@@ -69,6 +69,10 @@ int32_t nb_popup_take_close(int64_t handle) {
        name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
 }
 
+- (void)mouseEntered:(NSEvent *)e { [self.owner.metalView mouseEntered:e]; }
+- (void)mouseExited:(NSEvent *)e { [self.owner.metalView mouseExited:e]; }
+- (void)cursorUpdate:(NSEvent *)e { [self.owner.metalView cursorUpdate:e]; }
+
 - (void)sendEvent:(NSEvent *)e {
   NbMetalView *v = self.owner.metalView;
   uint8_t phase;
@@ -87,6 +91,13 @@ int32_t nb_popup_take_close(int64_t handle) {
     [v enqueuePointerFromEvent:e phase:phase buttonNumber:e.buttonNumber useActiveSeq:e.type != NSEventTypeMouseMoved];
 }
 @end
+
+static void nb_popup_owner_down(NSWindow *window, NSPoint point) {
+  if (![window.delegate isKindOfClass:NbWindowDelegate.class]) return;
+  NbWindowContext *ctx = ((NbWindowDelegate *)window.delegate).winCtx;
+  if (ctx.popupShown && point.y >= NSMaxY(window.contentLayoutRect))
+    [ctx.popupPanels.firstObject ownerChanged:nil];
+}
 
 // AppKit expresses the entire desktop in points, even across Retina boundaries.
 void nb_popup_screen(int64_t handle, float x, float y, float *out) {
@@ -116,6 +127,12 @@ int32_t nb_popup_stage(int64_t handle, int32_t idx, float x, float y, int32_t pa
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)handle;
     if (!ctx.nsWindow || ctx.popupClose || NB_POPUP_FAIL(1) || n < (int32_t)sizeof(NbFrameHeader)) return 0;
+    // A popup has no backdrop. Reject unexpected readback packets before nextDrawable.
+    if (m >= (int32_t)sizeof(NbSidecarHeader)) {
+      NbSidecarHeader sc;
+      memcpy(&sc, extra, sizeof(sc));
+      if (sc.required_caps & NB_CAP_BACKDROP_BLUR) return 0;
+    }
     NbFrameHeader h;
     memcpy(&h, bytes, sizeof(h));
     if (h.viewport_w_px <= 0 || h.viewport_h_px <= 0 || !(h.scale_factor > 0)) return 0;
@@ -134,6 +151,10 @@ int32_t nb_popup_stage(int64_t handle, int32_t idx, float x, float y, int32_t pa
       p.floatingPanel = NO;
       p.hidesOnDeactivate = NO;
       p.acceptsMouseMovedEvents = YES;
+      [p.contentView addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingActiveInActiveApp | NSTrackingInVisibleRect | NSTrackingMouseMoved |
+                NSTrackingMouseEnteredAndExited | NSTrackingCursorUpdate
+        owner:p userInfo:nil]];
       p.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorTransient;
       CAMetalLayer *layer = [CAMetalLayer layer];
       layer.device = ctx.app.device;

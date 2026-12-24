@@ -1496,7 +1496,9 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
   nb_event_append_pointer(
       ctx.app, ctx.windowId, nb_host_now_ns(), seq_id, phase, wire_btn, mods,
       (float)pt.x, (float)pt.y);
-  if ((phase == 2U || phase == 3U) && (ctx.pendingLeave || !NSPointInRect(pt, self.bounds))) {
+  BOOL inside = event.window && event.window != self.window
+      ? NSPointInRect(event.locationInWindow, event.window.contentView.bounds) : NSPointInRect(pt, self.bounds);
+  if ((phase == 2U || phase == 3U) && (ctx.pendingLeave || !inside)) {
     ctx.pendingLeave = YES;
     [self leavePointer];
   } else if (phase != 2U && !ctx.pendingLeave) {
@@ -3346,6 +3348,7 @@ static void nb_dispatch_single_nsevent(NbAppContext *app, NSEvent *ev) {
   if (ev.type == NSEventTypeApplicationDefined && ev.subtype == NB_WAKE_EVENT_SUBTYPE) {
     return;
   }
+  if (ev.type == NSEventTypeLeftMouseDown) nb_popup_owner_down(ev.window, ev.locationInWindow);
   BOOL preBarrier = nb_event_is_focus_barrier(ev);
   NSUInteger countBefore = app.dispatchLedger.length / sizeof(NbDispatchEntry);
   [NSApp sendEvent:ev];

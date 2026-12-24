@@ -1,6 +1,6 @@
 ///|
-test "failed popup staging or owner submit restages the same open menu inside the owner" {
-  for failure in ["panel", "drawable", "submit", "owner"] {
+test "only a failed popup stage moves the menu back inside the owner" {
+  for staging_ok in [false, true] {
     let d = @signal.SceneDriver::new(@signal.Graph::new())
     let scene = d.scene()
     let main = d.mount_layered_root(1UL).unwrap()
@@ -36,14 +36,14 @@ test "failed popup staging or owner submit restages the same open menu inside th
       },
     }
     scene.set_popup_host(Some(host), screen_points=true)
-    let visible = Ref(-1)
+    let finishes : Array[Int32] = []
     let session : PopupSession = {
       driver: d,
       host,
       shown: [],
       failed: [],
-      stage: (_, _) => failure == "owner",
-      finish: n => visible.val = n,
+      stage: (_, _) => staging_ok,
+      finish: n => finishes.push(n),
     }
     let shaper = @engine.DeterministicMetricsShaper::new()
     fn stage() -> @engine.DecodedPacket raise {
@@ -58,9 +58,23 @@ test "failed popup staging or owner submit restages the same open menu inside th
     assert_eq(@engine.decode_packet(packet.base).header.scale_factor, 2.0)
     assert_eq(packet.map.point(200.0, 40.0), (200.0F, 40.0F))
     let result = session.submit(() => Retry)
+    if staging_ok {
+      assert_true(result is Retry)
+      d.on_submit_result(result)
+      assert_true(finishes.is_empty())
+      assert_true(session.submit(() => Accepted) is Accepted)
+      d.on_submit_result(Accepted)
+      assert_true(finishes == [1])
+      assert_true(session.shown[0].id == packet.id)
+      assert_true(session.shown[0].bounds == packet.bounds)
+      assert_true(session.submit(() => NeedReshape) is NeedReshape)
+      assert_true(finishes == [1])
+      assert_true(session.failed.is_empty())
+      continue
+    }
     assert_true(result is NeedFull)
     d.on_submit_result(result)
-    assert_eq(visible.val, 0)
+    assert_true(finishes == [0])
     let inline = stage()
     assert_true(scene.popup_packets().is_empty())
     assert_eq(inline.quads.length(), 1)
@@ -68,6 +82,7 @@ test "failed popup staging or owner submit restages the same open menu inside th
     assert_true(q.x >= 0.0 && q.x + q.w <= 140.0)
     assert_true(session.submit(() => Accepted) is Accepted)
     d.on_submit_result(Accepted)
+    assert_true(finishes == [0])
     assert_true(scene.is_valid(packet.id))
   }
 }

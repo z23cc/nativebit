@@ -34,8 +34,8 @@ static void replace(const Path &p, const std::string &data) {
   if (!exists) check(errno == ENOENT);
   auto target = exists ? fs::canonical(p) : p;
   if (exists) check(!stat(target.c_str(), &s) && S_ISREG(s.st_mode));
-  auto tmp = (target.parent_path() / ".nb-XXXXXX").string();
-  int fd = mkstemp(tmp.data());
+  auto tmp = target.parent_path() / NSUUID.UUID.UUIDString.UTF8String;
+  int fd = open(tmp.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, exists ? 0600 : 0666);
   check(fd >= 0);
   bool ok = write(fd, data.data(), data.size()) == ssize_t(data.size()) &&
             (!exists || !fchmod(fd, s.st_mode & 07777)) && !fsync(fd);

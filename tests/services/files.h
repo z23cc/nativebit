@@ -65,7 +65,15 @@ static void verify(const P &root) {
   Request watch(u"watch",root);
   assert(watch.pull(bus)==1);
   const std::string data("a\0b\xff",4);
+#ifndef _WIN32
+  mode_t old_mask = umask(0027);
+#endif
   assert(Request(u"write",p,{},data).pull(bus)==0);
+#ifndef _WIN32
+  umask(old_mask);
+  struct stat fresh;
+  assert(!stat(p.c_str(),&fresh) && (fresh.st_mode & 0777)==0640);
+#endif
   assert(watch.pull(bus)==1);
   assert(Request(u"read",p,{},{},3).pull(bus)==-7);
   Request range(u"range",p,{},{},2,1,1);

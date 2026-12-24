@@ -1,0 +1,252 @@
+#import <AVFAudio/AVFAudio.h>
+#import <CoreAudio/CoreAudio.h>
+#import <AppKit/AppKit.h>
+#include <dlfcn.h>
+#include <sched.h>
+#include <stdatomic.h>
+
+typedef struct {
+    atomic_uint ticket;
+    atomic_bool busy;
+    unsigned scheduled;
+    int clip, frames, channels;
+    double position, step;
+    const float *data;
+    float gain;
+} Slot;
+
+// Only the control queue can wait. The render thread never touches an object.
+static void render(Slot *v, unsigned count, float *left, float *right) {
+    memset(left, 0, count * sizeof(float));
+    memset(right, 0, count * sizeof(float));
+    if (atomic_exchange(&v->busy, true)) return;
+    unsigned key = v->scheduled;
+    if (key && key == v->ticket) {
+        int c = v->channels;
+        for (unsigned i = 0; i < count && v->position < v->frames; i++, v->position += v->step) {
+            int j = (int)v->position;
+            float t = v->position - j;
+            const float *p = v->data + c * j, *q = j + 1 == v->frames ? p : p + c;
+            left[i] = v->gain * (p[0] + t * (q[0] - p[0]));
+            right[i] = v->gain * (p[c-1] + t * (q[c-1] - p[c-1]));
+        }
+        if (v->position >= v->frames) atomic_compare_exchange_strong(&v->ticket, &key, 0);
+    }
+    v->busy = false;
+}
+
+@interface NBClipEngine : NSObject {
+@public
+    dispatch_queue_t queue;
+    NSMutableDictionary<NSNumber *, NSData *> *bank;
+    AVAudioEngine *graph;
+    id change, wake;
+    AudioObjectPropertyListenerBlock listener;
+    AudioDeviceID device;
+    BOOL headphones, loaded, track, closed, ticking;
+    int idle;
+    atomic_int state;
+    atomic_bool unplug, uploading;
+    unsigned serial;
+    Slot voices[16];
+}
+@end
+
+static AudioObjectPropertyAddress route = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0};
+static AudioObjectPropertyAddress source = {kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeOutput, 0};
+
+static UInt32 property(UInt32 object, AudioObjectPropertyAddress addr) {
+    typeof(&AudioObjectGetPropertyData) read = dlsym(RTLD_DEFAULT, "AudioObjectGetPropertyData");
+    UInt32 value = 0, n = sizeof(value);
+    if (read) read(object, &addr, 0, NULL, &n, &value);
+    return value;
+}
+
+@implementation NBClipEngine
+- (void)listen:(BOOL)add device:(UInt32)d key:(AudioObjectPropertyAddress)addr {
+    typeof(&AudioObjectAddPropertyListenerBlock) fn = dlsym(RTLD_DEFAULT,
+        add ? "AudioObjectAddPropertyListenerBlock" : "AudioObjectRemovePropertyListenerBlock");
+    if (d && fn) fn(d, &addr, queue, listener);
+}
+
+- (void)routeChanged {
+    if (closed) return;
+    [self listen:NO device:device key:source];
+    device = property(kAudioObjectSystemObject, route);
+    [self listen:YES device:device key:source];
+    UInt32 transport = property(device, (AudioObjectPropertyAddress){kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, 0});
+    BOOL personal = property(device, source) == 'hdpn' || transport == kAudioDeviceTransportTypeBluetooth ||
+                    transport == kAudioDeviceTransportTypeBluetoothLE;
+    if (track && headphones && !personal) unplug = true;
+    headphones = personal;
+}
+
+- (void)reset {
+    if (closed) return;
+    [self routeChanged];
+    if (!state || state == 3) return;
+    for (int i = 0; i < 16; i++) voices[i].ticket = 0;
+    if (change) [NSNotificationCenter.defaultCenter removeObserver:change];
+    change = nil;
+    [graph stop];
+    graph = nil;
+    [self start];
+}
+
+- (void)watch {
+    if (listener || closed) return;
+    dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio", RTLD_LAZY | RTLD_GLOBAL);
+    __weak NBClipEngine *weak = self;
+    listener = ^(UInt32 n, const AudioObjectPropertyAddress *a) { (void)n; (void)a; [weak reset]; };
+    [self listen:YES device:kAudioObjectSystemObject key:route];
+    [self routeChanged];
+    dispatch_queue_t q = queue;
+    wake = [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification
+        object:nil queue:nil usingBlock:^(NSNotification *note) { (void)note; dispatch_async(q, ^{ [weak reset]; }); }];
+}
+
+- (void)tick {
+    if (ticking || !loaded || state != 2 || closed) return;
+    ticking = YES;
+    __weak NBClipEngine *weak = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), queue, ^{
+        NBClipEngine *e = weak;
+        if (!e || e->closed) return;
+        e->ticking = NO;
+        BOOL playing = e->track;
+        for (int i = 0; i < 16; i++) playing |= e->voices[i].ticket != 0;
+        if (playing) e->idle = 0;
+        if (++e->idle > 30 && e->state == 2) {
+            e->state = 3;
+            [e->graph stop];
+        } else [e tick];
+    });
+}
+
+- (void)start {
+    if (closed) return;
+    [self watch];
+    idle = 0;
+    @try {
+        if (!graph) {
+            dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
+            graph = [NSClassFromString(@"AVAudioEngine") new];
+            AVAudioFormat *fmt = [[NSClassFromString(@"AVAudioFormat") alloc] initStandardFormatWithSampleRate:48000 channels:2];
+            for (int i = 0; i < 16; i++) {
+                Slot *v = voices + i;
+                AVAudioSourceNode *src = [[NSClassFromString(@"AVAudioSourceNode") alloc] initWithFormat:fmt
+                    renderBlock:^OSStatus(BOOL *silent, const AudioTimeStamp *ts, AVAudioFrameCount n, AudioBufferList *buf) {
+                        (void)ts; (void)silent;
+                        render(v, n, buf->mBuffers[0].mData, buf->mBuffers[1].mData);
+                        return 0;
+                    }];
+                [graph attachNode:src];
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+                if (@available(macOS 27, *)) {
+                    if (![graph connect:src to:graph.mainMixerNode format:fmt error:NULL]) { state = 4; graph = nil; return; }
+                } else
+#endif
+#if __MAC_OS_X_VERSION_MIN_REQUIRED < 270000
+                [graph connect:src to:graph.mainMixerNode format:fmt];
+#else
+                return;
+#endif
+            }
+            __weak NBClipEngine *weak = self;
+            dispatch_queue_t q = queue;
+            change = [NSNotificationCenter.defaultCenter addObserverForName:@"AVAudioEngineConfigurationChangeNotification"
+                object:graph queue:nil usingBlock:^(NSNotification *note) {
+                    dispatch_async(q, ^{ NBClipEngine *e = weak; if (e && e->graph == note.object) [e reset]; });
+                }];
+        }
+        state = graph.running || [graph startAndReturnError:NULL] ? 2 : 4;
+    } @catch (NSException *exception) { state = 4; }
+    [self tick];
+}
+@end
+
+int64_t nb_sound_new(void) {
+    NBClipEngine *e = [NBClipEngine new];
+    e->bank = [NSMutableDictionary new];
+    e->queue = dispatch_queue_create("nativebit.clips", DISPATCH_QUEUE_SERIAL);
+    return (int64_t)CFBridgingRetain(e);
+}
+
+typedef struct { int frames, channels, hz; float samples[]; } PCM;
+
+int nb_sound_upload(int64_t h, int key, const uint8_t *bytes, int start, int n, int c, int hz) {
+    NBClipEngine *e = (__bridge id)(void *)h;
+    if (atomic_exchange(&e->uploading, true)) return 0;
+    NSData *input = [NSData dataWithBytes:bytes + start length:2 * n * c];
+    dispatch_async(e->queue, ^{
+        NSMutableData *data = [NSMutableData dataWithLength:sizeof(PCM) + n * c * sizeof(float)];
+        PCM *p = data.mutableBytes;
+        p->frames = n; p->channels = c; p->hz = hz;
+        for (int i = 0; i < n*c; i++) p->samples[i] = ((const int16_t *)input.bytes)[i] / 32768.f;
+        e->bank[@(key)] = data;
+        e->loaded = YES;
+        e->uploading = false;
+        [e tick];
+    });
+    return 1;
+}
+
+int nb_sound_play(int64_t h, int slot, int key, double gain, double rate) {
+    NBClipEngine *e = (__bridge id)(void *)h;
+    Slot *v = e->voices + slot;
+    unsigned ticket = ++e->serial ?: ++e->serial;
+    v->ticket = ticket;
+    dispatch_async(e->queue, ^{
+        if (v->ticket != ticket) return;
+        const PCM *p = e->bank[@(key)].bytes;
+        if (!p) { unsigned t = ticket; atomic_compare_exchange_strong(&v->ticket, &t, 0); return; }
+        while (atomic_exchange(&v->busy, true)) sched_yield();
+        v->clip = key; v->frames = p->frames; v->channels = p->channels;
+        v->position = 0; v->step = rate * p->hz / 48000; v->data = p->samples;
+        v->scheduled = ticket; v->gain = gain;
+        v->busy = false;
+        e->idle = 0;
+        if (e->state == 3) [e start];
+        if (e->state == 4) { unsigned t = ticket; atomic_compare_exchange_strong(&v->ticket, &t, 0); }
+    });
+    return 1;
+}
+
+int nb_sound_cmd(int64_t h, int op, int arg) {
+    NBClipEngine *e = (__bridge id)(void *)h;
+    switch (op) {
+    case 0: return e->uploading ? 1 : e->state;
+    case 1: {
+        if (e->state != 2) e->state = 1;
+        dispatch_async(e->queue, ^{ [e start]; });
+        break; }
+    case 2: return e->voices[arg].ticket != 0;
+    case 3: e->voices[arg].ticket = 0; break;
+    case 4: { dispatch_async(e->queue, ^{
+        for (int i = 0; i < 16; i++) {
+            Slot *v = e->voices + i;
+            if (v->clip != arg) continue;
+            while (atomic_exchange(&v->busy, true)) sched_yield();
+            v->scheduled = 0;
+            v->busy = false;
+        }
+        [e->bank removeObjectForKey:@(arg)];
+    }); break; }
+    case 5: { dispatch_async(e->queue, ^{ if (arg) [e watch]; e->track = arg; e->idle = 0; }); break; }
+    case 6: {
+        dispatch_async(e->queue, ^{
+            e->closed = YES;
+            if (e->listener) {
+                [e listen:NO device:e->device key:source];
+                [e listen:NO device:kAudioObjectSystemObject key:route];
+                [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:e->wake];
+            }
+            if (e->change) [NSNotificationCenter.defaultCenter removeObserver:e->change];
+            [e->graph stop];
+        });
+        CFBridgingRelease((void *)h);
+        break; }
+    case 7: return atomic_exchange(&e->unplug, false);
+    }
+    return 0;
+}

@@ -5,11 +5,20 @@ pub(all) enum Failure {
   Muted
   Closed
   ReplayMismatch
+  UnsupportedFormat
+  Invalid
+  Limit
+  Busy
+  NotReady
+  Locked
+  NoDevice
 }
 
 ///|
 #derive(Eq, Debug)
 pub(all) enum Command {
+  Play(Int32, Double, Double, Int32)
+  Stop(Int32)
   Mute(Bool)
   Alert
   Track(Int32, Bool, Bool, Double, Double, Bool)
@@ -27,18 +36,22 @@ pub(all) struct Entry {
 
 ///|
 struct Port {
+  clips : (() -> ClipPort)?
   alert : (() -> Result[Unit, Failure])?
 }
 
 ///|
-pub fn Port::new(alert : () -> Result[Unit, Failure]) -> Port {
-  { alert: Some(alert), }
+pub fn Port::new(
+  alert : () -> Result[Unit, Failure],
+  clips? : () -> ClipPort,
+) -> Port {
+  { clips, alert: Some(alert), }
 }
 
 ///|
 /// Simulation accepts requests without calling the host.
 pub fn Port::silent() -> Port {
-  { alert: None, }
+  { clips: None, alert: None, }
 }
 
 ///|
@@ -50,6 +63,8 @@ priv struct Gain {
 
 ///|
 struct Audio {
+  output_state : @signal.Signal[Output]
+  bank : Bank
   scope : @signal.Scope
   media : @signal.Media
   mut wish : @signal.MediaWish
@@ -75,6 +90,8 @@ pub fn Audio::new(
   record? : (Entry) -> Unit,
 ) -> Audio {
   let a : Audio = {
+    output_state: scope.signal(Cold),
+    bank: Bank::new(port),
     scope,
     media: @signal.Media::new(scope),
     wish: @signal.MediaWish::new(""),
@@ -95,6 +112,11 @@ pub fn Audio::new(
       g.close()
     }
     a.gains.clear()
+    a.bank.pending = None
+    a.stop_all()
+    if a.bank.host is Some(h) {
+      (h.close)()
+    }
     a.expected = None
     a.step = () => ()
   })
@@ -177,6 +199,9 @@ pub fn Audio::mute(self : Audio, value : Bool) -> Unit {
     return
   }
   if self.muted.peek() != value {
+    if value {
+      self.stop_all()
+    }
     for g in self.gains.copy() {
       g.apply(value)
     }

@@ -35,3 +35,11 @@ audio.set_track({ ..wish, paused: true })
 页面通过 [connectVideo](../platform/web/video.mjs) 安装媒体宿主。在实时入口传 `port=@sound.Port::new(() => Err(Unsupported))`，把 `@web.web_track()`、`0L`、应用的纳秒时钟和空保活函数传给 `attach_track`。每次宿主唤醒后执行返回的处理函数，退出时调用清理函数。
 
 传相对路径、HTTPS 或 blob 地址。首次手势前，`track().state().error` 为 `Some(AutoplayBlocked)`，保留最近一次请求。真实按键或点击在事件内尝试播放；若浏览器拒绝则保持阻止状态。暂停或更换来源会取消旧请求。隐藏画布不会主动暂停音轨；浏览器仍可能限制后台任务。
+
+## 短音效
+
+传入 PCM16 小端 WAV，单声道或立体声、8–48 kHz。每段最多 5 秒、输入 1 MiB，最多 64 段且解码后总计不超过 8 MiB。其他格式返回 `UnsupportedFormat`，损坏的数据返回 `Invalid`，超限返回 `Limit`。压缩文件和长音频走音轨。
+
+`audio.load(bytes, done)` 预热输出并返回取消函数。一次加载一段，参数错误同步返回，成功在应用轮次回调。未接入音轨时每轮调用 `audio.step()`，加载期间持续推进到回调。用 `audio.output()` 观察状态，`audio.enable()` 可提前预热。短音效和静默回放共用应用时钟，模拟时传 `now_ns`。
+
+`clip.play(volume=0.8, rate=1.0)` 返回 `Ok(voice)` 或错误。音量为 0–1，速率为 0.5–2，同时最多 16 个声部，第 17 个返回 `Busy`。用 `voice.stop()` 停一个，`audio.stop_all()` 停全部短音效，`clip.dispose()` 释放该段。无声部且音轨停止 30 秒后休眠，下一次播放自动唤醒。设备切换时丢弃正在播放的声部，设备恢复后可直接再播。检测到耳机断开时音轨暂停，需显式播放。

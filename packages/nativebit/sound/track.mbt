@@ -62,10 +62,24 @@ fn Audio::bind(
     app,
     () => self.wish,
     now_ns~,
-    hold~,
+    hold=() => {
+      let end = hold()
+      if self.bank.host is Some(h) {
+        (h.track)(true)
+      }
+      () => {
+        if !self.scope.is_disposed() && self.bank.host is Some(h) {
+          (h.track)(false)
+        }
+        end()
+      }
+    },
   )
   (
-    drain,
+    () => {
+      drain()
+      self.pump_clips()
+    },
     () => {
       if !sc.is_disposed() {
         sc.dispose()
@@ -166,6 +180,7 @@ pub fn Audio::simulate_track(self : Audio, duration : Double) -> Unit {
 
 ///|
 pub fn Audio::step(self : Audio) -> Unit {
+  self.pump_clips()
   if self.expected is Some(t) {
     if self.cursor >= t.length() ||
       t[self.cursor].time_ns != (self.clock)() ||

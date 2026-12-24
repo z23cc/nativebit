@@ -14,19 +14,42 @@ import {
 type Audio
 pub fn Audio::alert(Self) -> Result[Unit, Failure]
 pub fn Audio::attach_track(Self, @signal.MediaPort, Int64, now_ns~ : () -> UInt64, hold~ : () -> () -> Unit) -> (() -> Unit, () -> Unit)
+pub fn Audio::enable(Self) -> Unit
+pub fn Audio::load(Self, Bytes, (Result[Clip, Failure]) -> Unit) -> () -> Unit
 pub fn Audio::mute(Self, Bool) -> Unit
 pub fn Audio::muted(Self) -> Bool
 pub fn Audio::new(@signal.Scope, port? : Port, now_ns? : () -> UInt64, record? : (Entry) -> Unit) -> Self
+pub fn Audio::output(Self) -> Output
 pub fn Audio::replay(@signal.Scope, Array[Entry], now_ns~ : () -> UInt64) -> Self
 pub fn Audio::replayed(Self) -> Bool
 pub fn Audio::set_track(Self, @signal.MediaWish) -> Unit
 pub fn Audio::simulate_track(Self, Double) -> Unit
 pub fn Audio::step(Self) -> Unit
+pub fn Audio::stop_all(Self) -> Unit
 pub fn Audio::track(Self) -> @signal.Media
 pub fn Audio::video_port(Self, @signal.MediaPort) -> @signal.MediaPort
 
+type Clip
+pub fn Clip::dispose(Self) -> Unit
+pub fn Clip::play(Self, volume? : Double, rate? : Double) -> Result[Voice, Failure]
+
+pub(all) struct ClipPort {
+  output : () -> Output
+  enable : () -> Unit
+  load : (Int32, Bytes, Int32, Int32, Int32, Int32) -> Bool
+  play : (Int32, Int32, Double, Double) -> Bool
+  active : (Int32) -> Bool
+  stop : (Int32) -> Unit
+  drop : (Int32) -> Unit
+  unplug : () -> Bool
+  track : (Bool) -> Unit
+  close : () -> Unit
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Command {
+  Play(Int32, Double, Double, Int32)
+  Stop(Int32)
   Mute(Bool)
   Alert
   Track(Int32, Bool, Bool, Double, Double, Bool)
@@ -47,11 +70,32 @@ pub(all) enum Failure {
   Muted
   Closed
   ReplayMismatch
+  UnsupportedFormat
+  Invalid
+  Limit
+  Busy
+  NotReady
+  Locked
+  NoDevice
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Output {
+  Cold
+  Locked
+  Warming
+  Ready
+  Resting
+  NoDevice
+  Closed
 }
 
 type Port
-pub fn Port::new(() -> Result[Unit, Failure]) -> Self
+pub fn Port::new(() -> Result[Unit, Failure], clips? : () -> ClipPort) -> Self
 pub fn Port::silent() -> Self
+
+type Voice
+pub fn Voice::stop(Self) -> Unit
 
 // Type aliases
 

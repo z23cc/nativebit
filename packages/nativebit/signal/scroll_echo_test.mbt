@@ -117,6 +117,24 @@ test "a chain of lists gets to its end" {
 }
 
 ///|
+test "a list moved back to where it was last read is read again" {
+  let fx = lists_fx(2)
+  fx.follow(0, 1)
+  fx.scrolls[0].set_offset(0.0, 300.0)
+  fx.busy() |> ignore
+  fx.follow(1, 0)
+  fx.busy() |> ignore
+  // The second follows in this frame, and is moved back before that is read.
+  fx.scrolls[0].set_offset(0.0, 0.0)
+  fx.step()
+  assert_eq(fx.scrolls[1].offset().1, 300.0)
+  fx.scrolls[1].set_offset(0.0, 300.0)
+  fx.busy() |> ignore
+  fx.check_read()
+  assert_eq(fx.scrolls.map(s => s.offset().1), [300.0, 300.0])
+}
+
+///|
 test "a list that follows one a person keeps scrolling is never stopped" {
   let fx = lists_fx(2)
   fx.follow(0, 1)

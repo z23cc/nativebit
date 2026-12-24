@@ -139,7 +139,13 @@ fn Scroll::sync(self : Scroll) -> Bool {
   let (a, b) = scene.scroll_limits(id)
   let w = rect.w.to_double()
   let h = rect.h.to_double()
-  let p = self.pos.set_if_changed((x, y))
+  // An effect moved it after the last read and then something else moved it back: that is a move.
+  let p = if self.left is Some(left) && left != (x, y) {
+    self.pos.set((x, y))
+    true
+  } else {
+    self.pos.set_if_changed((x, y))
+  }
   let v = self.size.set_if_changed((w, h))
   let c = self.extent.set_if_changed(scene.scroll_content(id))
   let e = self.edges.set_if_changed((x <= 0.0, y <= 0.0, x >= a, y >= b))

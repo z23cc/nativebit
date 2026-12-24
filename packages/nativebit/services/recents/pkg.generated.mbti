@@ -1,0 +1,22 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/recents"
+
+import {
+  "z23cc/nativebit/host/menu_codec",
+  "z23cc/nativebit/services",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+type Recents
+pub fn Recents::add(Self, String) -> Result[Unit, @services.Failure]
+pub fn Recents::clear(Self) -> Result[Unit, @services.Failure]
+pub fn Recents::new(record~ : (String) -> Bool, menu~ : (FixedArray[Byte]) -> Bool) -> Self
+pub fn Recents::tasks(Self, Array[@menu_codec.MenuRow]) -> Result[Unit, @services.Failure]
+
+// Type aliases
+
+// Traits

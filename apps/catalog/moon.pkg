@@ -22,6 +22,7 @@ import {
   "z23cc/nativebit/services/notify",
   "z23cc/nativebit/services/machine",
   "z23cc/nativebit/services/tray",
+  "z23cc/nativebit/services/recents",
   "z23cc/nativebit/host/menu_codec",
   "z23cc/nativebit/services/indicators",
   "z23cc/nativebit/services/settings",

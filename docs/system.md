@@ -183,3 +183,9 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/settings` 为 `@web_sett
 `Click(rect)` 和 `Secondary(rect)` 与 `Restore` 同坐标，macOS 用点，Windows 用像素。找到 bounds 与图标相交的显示器，靠上时用图标底边作窗口顶边，靠下时用顶边减窗口高度，再用 Restore 将窗口限制在工作区。Windows 的 WindowSetting 新增 `Taskbar(false)` 隐藏任务栏按钮。带系统标题栏的窗口会改用较小的工具窗口标题栏，建议配合无边框窗口使用。
 
 菜单栏应用把 nativebit.json 的 `app.accessory` 设为 true，macOS 包写入 LSUIElement。开发运行时在 services 中显式调用 `accessory(h)`。这类应用不显示 Dock 图标，也不进入 Cmd+Tab 列表。
+
+## 启动菜单与最近文档
+
+先接入 launch，在桌面 services 钩子内由 `platform/services/recents` 的 `recents(h)` 取得端口。`tasks(rows)` 接收 MenuRow 数组，空数组清除菜单。macOS 用作 Dock 菜单，Windows 跳转列表只接受可用的一级普通动作，标题只作显示。应用需有稳定安装路径。`Arrival` 新增 `Task(UInt32)`，Windows 启动参数保留 `--nb-task 正整数`，冷启动与单实例转发均按同一规则解析。应用仅处理已知且当前可用的任务编号。
+
+`add(path)` 报告已打开文档的绝对路径，`clear()` 清除当前应用的最近记录，Windows 同时清除该应用的常用记录。是否显示由系统隐私设置决定。按前文注册文档关联，打开时仍接收 Files。目录页只用替身。

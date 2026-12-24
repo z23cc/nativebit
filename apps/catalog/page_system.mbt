@@ -264,6 +264,14 @@ fn tray_section(
   sc : @signal.Scope,
   page : @signal.NodeHandle,
 ) -> Unit {
+  let recent = sc.signal("")
+  let files = @recents.Recents::new(
+    record=path => {
+      recent.set(path)
+      true
+    },
+    menu=_ => true,
+  )
   let tray = @tray.Source::new()
   let label = sc.signal("Hidden")
   tray.connect(
@@ -334,6 +342,28 @@ fn tray_section(
         enabled=() => label.get() != "Hidden",
       )
       |> ignore
+      let empty = () => recent.get() == ""
+      d.ui.button(
+        sc,
+        row,
+        31392UL,
+        () => if empty() { "Add recent" } else { "Clear" },
+        () => {
+          if empty() {
+            files.add("/demo/notes.txt") |> ignore
+          } else {
+            files.clear() |> ignore
+          }
+        },
+      )
+      |> ignore
+      d.note(sc, body, () => {
+        if empty() {
+          "No recent documents"
+        } else {
+          recent.get()
+        }
+      })
     },
   )
 }

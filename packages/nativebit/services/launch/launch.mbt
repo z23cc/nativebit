@@ -7,6 +7,7 @@ pub(all) enum Arrival {
   Reopen(Bool)
   Overflow
   Notification(Activation)
+  Task(UInt32)
 }
 
 ///|
@@ -52,9 +53,26 @@ fn Source::url(self : Source, s : String) -> Arrival? {
 }
 
 ///|
+/// Only the canonical decimal spelling emitted by the desktop adapters.
+fn task(s : String) -> Arrival? {
+  guard !s.is_empty() && s.length() <= 10 && s[0] != 48 else { return None }
+  let mut id = 0L
+  for unit in s {
+    guard unit.is_ascii_digit() else { return None }
+    id = id * 10L + (unit.to_int() - 48).to_int64()
+  }
+  if id > 4294967295L {
+    None
+  } else {
+    Some(Task(id.to_uint()))
+  }
+}
+
+///|
 fn Source::decode(self : Source, wire : String) -> Arrival? {
   let body = wire[1:].to_owned()
   match wire[0] {
+    116 => task(body)
     110 => activation(body.split("\u0000").map(x => x.to_owned()).collect())
     117 => self.url(body)
     102 => Some(Files(body.split("\u0000").map(s => s.to_owned()).collect()))
@@ -65,7 +83,8 @@ fn Source::decode(self : Source, wire : String) -> Arrival? {
       match args {
         ["--nb-url", url] => self.url(url)
         ["--nb-file", path] => Some(Files([path]))
-        ["--nb-url", ..] | ["--nb-file", ..] => None
+        ["--nb-task", id] => task(id)
+        ["--nb-url", ..] | ["--nb-file", ..] | ["--nb-task", ..] => None
         _ => Some(Args(args, cwd.to_owned()))
       }
     }

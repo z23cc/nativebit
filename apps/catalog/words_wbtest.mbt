@@ -712,6 +712,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Open URL
       #|Open file
       #|Tray icon
+      #|Add recent
       #|Update app
       #|Voice memo
       #|Device status
@@ -721,6 +722,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Choose an action
       #|Window preferences
       #|0 / 12 s · Sound on
+      #|No recent documents
       #|TW · Sun · 12h · 100%
       #|Permission not requested
       #|Full motion · Normal contrast

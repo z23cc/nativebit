@@ -102,8 +102,13 @@ def probe(exe):
         else:
             idle.close()
         forward("--nb-file", "some file.txt")
+        forward("--nb-task", "42")
         assert take(owner) == cwd + "\0--nb-url\0web+notes://warm"
         assert take(owner) == cwd + "\0--nb-file\0some file.txt"
+        assert take(owner) == cwd + "\0--nb-task\0" + "42"
+        cold = primary(launch("--nb-task", "42", single=False))
+        assert take(cold) == cwd + "\0--nb-task\0" + "42"
+        close(cold)
         assert not take(owner)
         print("[launch] silent client timed out, warm FIFO passed", flush=True)
         owner.kill()
@@ -120,12 +125,16 @@ def probe(exe):
         assert take(owner) == "!" and not take(owner)
         close(owner)
         print("[launch] crash recovery, overflow and unacknowledged local start passed", flush=True)
+        (exe.parent / "notes.txt").write_text("CI")
+        app = primary(launch(single=False, NB_APPKIT="1", NB_TASKS="1"))
+        assert line(app) == "RECENTS_PASS"
         if sys.platform == "darwin":
-            app = primary(launch(single=False, NB_APPKIT="1"))
             assert [take(app) for _ in range(4)] == ["uweb+notes://one", "f/a b\0/second", "r", "v"]
-            close(app)
+            assert take(app) == "t42"
             (directory / ("l-" + key)).unlink()
             print("[launch] AppKit delegate cold URL, paths and reopen passed", flush=True)
+        close(app)
+        print("[launch] recents and tasks passed", flush=True)
     finally:
         for p in peers:
             if p.poll() is None:

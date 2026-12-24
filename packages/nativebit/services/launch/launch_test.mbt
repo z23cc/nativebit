@@ -101,3 +101,25 @@ test "notification activations share the cold and warm queue and untrusted repli
     ],
   )
 }
+
+///|
+test "Dock and jump list tasks share one canonical id on cold and warm starts" {
+  let q = ["a/tmp\u0000--nb-task\u000042", "t4294967295"]
+  let source = @launch.Source::new(
+    () => if q.is_empty() { "" } else { q.remove(0) },
+    [],
+  )
+  let seen = []
+  let cancel = (source.events().listen)(e => seen.push(e))
+  for
+    bad in [
+      "", "0", "00", "01", "-1", "1;open", "+1", "4294967296", "2\u0000extra",
+    ] {
+    q.push("a/tmp\u0000--nb-task\u0000" + bad)
+  }
+  q.push("a/tmp\u0000--nb-task\u00007")
+  source.drain()
+  assert_true(seen == [Task(42U), Task(4294967295U), Task(7U)])
+  cancel()
+  source.close()
+}

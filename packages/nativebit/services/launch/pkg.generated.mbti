@@ -37,6 +37,7 @@ pub(all) enum Arrival {
   Reopen(Bool)
   Overflow
   Notification(Activation)
+  Task(UInt32)
 }
 
 type Source

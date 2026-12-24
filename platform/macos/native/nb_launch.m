@@ -177,6 +177,10 @@ int nb_launch_start(const uint16_t *key, int length) {
 }
 
 // Activation shares the pre-window launch FIFO. Called on the main queue only.
+void nb_launch_task(uint32_t item) {
+  if (inbox.active) push_text('t', [@(item) stringValue]);
+}
+
 void nb_launch_notification(NSArray<NSString *> *fields) {
   if (inbox.active) push_text('n', [fields componentsJoinedByString:@"\0"]);
 }

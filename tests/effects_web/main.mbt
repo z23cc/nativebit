@@ -71,23 +71,63 @@ let root : @signal.NodeHandle = driver.mount_root(1UL).unwrap()
 let level : @signal.Signal[Double] = root.scope().signal(1.0)
 
 ///|
+let wide : @signal.Signal[Float] = root.scope().signal(70.0)
+
+///|
+let box : Ref[@signal.NodeHandle?] = Ref(None)
+
+///|
+/// A box at (12, 12), 50 high, with a red border, a shadow and a magenta fill on blue, in place of
+/// the one there was. `blue` is part of its effect.
 #export_name("mount")
-pub fn mount() -> Unit {
-  driver.set_surface_host(
-    Some(@signal.SurfaceHost::new(@web_core.WebPixelPort::new(), effects=port)),
-  )
+pub fn mount(blue : Double) -> Unit {
+  if box.val is Some(old) {
+    old.scope().dispose()
+  } else {
+    driver.set_surface_host(
+      Some(
+        @signal.SurfaceHost::new(@web_core.WebPixelPort::new(), effects=port),
+      ),
+    )
+  }
+  let magenta = @nb.Color::rgb(255, 0, 255)
   let node = @signal.NodeHandle::box(
-    root.scope(),
+    root.scope().child(),
     driver.scene(),
     2UL,
-    layout=@engine.LayoutStyle::default().with_w(Pt(100.0)).with_h(Pt(80.0)),
+    paint={
+      ..@engine.PaintStyle::default(),
+      bg: @nb.Color::rgb(0, 0, 255),
+      fill: @engine.BoxFill::gradient(
+        Linear(90.0, [
+          { offset: 0.0, color: magenta, },
+          { offset: 1.0, color: magenta, },
+        ]),
+      ),
+      border_color: @nb.Color::rgb(255, 0, 0),
+      shadow_color: @nb.Color::rgb(0, 0, 0),
+      shadow_blur_pt: 4.0,
+    },
   )
+  node.bind_layout(() => {
+    ..@engine.LayoutStyle::default().with_w(Pt(wide.get())).with_h(Pt(50.0)),
+    border_width: 6.0,
+    margin_t: 12.0,
+    margin_l: 12.0,
+  })
   root.append(node) |> ignore
+  box.val = Some(node)
   driver.bind_effect(
     node,
-    @effect.Effect::new(p => @effect.V4::rgb(p.number(), p.uv().x, 0.0)),
+    @effect.Effect::new(p => @effect.V4::rgb(p.number(), p.uv().x, blue)),
     inputs=() => [Number(level.get())],
   )
+}
+
+///|
+#export_name("set_wide")
+pub fn set_wide(value : Float) -> Unit {
+  wide.set(value)
 }
 
 ///|
@@ -103,7 +143,7 @@ pub fn needs_frame() -> Bool {
 }
 
 ///|
-/// Draws a frame and answers what the audit has against it.
+/// Draws a frame on the page and answers what the audit has against it.
 #export_name("step")
 pub fn step(ms : Int32) -> String {
   driver.set_frame_time(ms.to_uint64())
@@ -112,11 +152,17 @@ pub fn step(ms : Int32) -> String {
       100.0,
       80.0,
       1.0,
-      @nb.Color::rgb(0, 0, 0),
+      @nb.Color::rgb(255, 255, 255),
       @engine.DeterministicMetricsShaper::new(),
     )
     is Staged(_) {
-    driver.on_submit_result_ext(Accepted)
+    let result = match driver.staged_ext_packet() {
+      Some({ base, sidecar, .. }) =>
+        @web_core.submit_frame(base, sidecar.unwrap_or([]))
+      None => @web_core.submit_frame(driver.staged_packet().unwrap(), [])
+    }
+    driver.on_submit_result_ext(result)
+    guard result is Accepted else { return "not accepted" }
   }
   guard driver.surface_ext().last_accepted() is Some((packet, side, _)) else {
     return "no frame"

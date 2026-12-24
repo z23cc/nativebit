@@ -40,8 +40,8 @@ fn EffectProgram::in_compiler(self : EffectProgram) -> Bool {
 /// the boxes that hold one. The program left last comes last.
 priv struct EffectTable {
   mut port : &@engine.EffectPort?
-  /// The device generation the programs were opened for.
-  mut device : UInt32
+  /// The device the programs were opened for, as `device_of` has it.
+  mut device : (UInt32, UInt32)
   programs : Map[String, EffectProgram]
   boxes : Array[EffectView]
 }
@@ -54,7 +54,7 @@ fn SceneDriver::effect_table(self : SceneDriver) -> EffectTable {
   }
   let table : EffectTable = {
     port: None,
-    device: 0U,
+    device: (0U, 0U),
     programs: Map([]),
     boxes: [],
   }
@@ -92,11 +92,21 @@ fn EffectTable::close(self : EffectTable) -> Unit {
 }
 
 ///|
-/// Opens the programs again when the window has another device.
+/// The generations of what holds the surfaces and of what draws into them.
+fn device_of(
+  host : SurfaceHost,
+  port : &@engine.EffectPort,
+) -> (UInt32, UInt32) {
+  (host.pixels.device_gen(), port.device_gen())
+}
+
+///|
+/// Opens the programs again and has every box drawn when the window has another device, or lost
+/// the one it had.
 fn EffectTable::follow(
   self : EffectTable,
   port : &@engine.EffectPort,
-  device : UInt32,
+  device : (UInt32, UInt32),
 ) -> Unit {
   if self.port is None || self.device != device {
     self.close()
@@ -104,6 +114,7 @@ fn EffectTable::follow(
     self.device = device
     for v in self.boxes {
       v.stale = true
+      v.refused = None
     }
     self.start()
   }
@@ -214,15 +225,17 @@ priv struct EffectView {
   /// Held while the window shows the box, and with it a place in `EffectTable::boxes`.
   mut program : EffectProgram?
   mut surface : @engine.SurfaceRef?
+  /// The surface holds a picture of this effect. The window shows it only then.
+  mut drawn : Bool
   /// What it was last drawn at: the pixels, how many make a point, and whether it moved.
   mut size : (Int32, Int32)
   mut scale : Float
   mut moved : Bool
   /// The surface is behind the inputs, or there is none.
   mut stale : Bool
-  /// The size and device generation there was no surface for.
-  mut refused : (Int32, Int32, UInt32)?
-  /// Why it shows its background, as the audit has it.
+  /// The size there was no surface for.
+  mut refused : (Int32, Int32)?
+  /// Why it cannot be drawn, as the audit has it.
   mut fault : String?
   /// The clock when it was last drawn, 0 out of view, and how long it has been in view by then.
   mut last_ns : UInt64
@@ -239,8 +252,9 @@ priv struct EffectView {
 /// soft one looks the same at 0.5 and costs a quarter.
 ///
 /// The box shows its own paint until the program is compiled. When the effect cannot be drawn, it
-/// stays so and `@engine.audit_scene_ext` says why. An effect takes the place of the paint but for
-/// `bg`, which shows through where it is transparent.
+/// stays so and `@engine.audit_scene_ext` says why; while the graphics device is gone, a picture
+/// that is still there stays. An effect takes the place of the fill but for `bg`, which shows
+/// through where it is transparent. The border lies on it and the shadow around it.
 pub fn SceneDriver::bind_effect(
   self : SceneDriver,
   node : NodeHandle,
@@ -276,6 +290,7 @@ pub fn SceneDriver::bind_effect(
     },
     program: None,
     surface: None,
+    drawn: false,
     size: (0, 0),
     scale: 0.0,
     moved: false,
@@ -301,7 +316,7 @@ pub fn SceneDriver::bind_effect(
         return None
       }
       let now = d.motion_ns()
-      let due = view.last_ns + view.pace_ns(host)
+      let due = view.due_ns(host)
       Some(if due > now { due - now } else { 0UL })
     },
   )
@@ -325,6 +340,15 @@ fn EffectView::runs(
 /// From one draw to the next.
 fn EffectView::pace_ns(self : EffectView, host : SurfaceHost) -> UInt64 {
   self.step_ns + host.steps_to_skip() * canvas_step_ns
+}
+
+///|
+/// When a frame may draw it again. The clock of a frame is rounded and early at times: without
+/// room for that, an effect as fast as the display would miss every other frame. `last_ns` keeps
+/// to its grid, so there are no more draws for it.
+fn EffectView::due_ns(self : EffectView, host : SurfaceHost) -> UInt64 {
+  let pace = self.pace_ns(host)
+  self.last_ns + pace - pace / 4UL
 }
 
 ///|
@@ -359,12 +383,11 @@ fn EffectView::wants(
   size : (Int32, Int32)?,
 ) -> Bool {
   guard size is Some(px) else { return false }
-  guard host.effects is Some(_) else { return self.fault is None }
+  guard host.effects is Some(port) else { return self.fault is None }
   guard self.program is Some(program) else {
     return self.fault is None || table.boxes.length() < max_effect_boxes
   }
-  let device = host.pixels.device_gen()
-  if table.device != device || self.read.is_stale() {
+  if table.device != device_of(host, port) || self.read.is_stale() {
     return true
   }
   match program.state {
@@ -374,13 +397,13 @@ fn EffectView::wants(
     Ready => {
       let (w, h, _) = self.pixels(host, px)
       let runs = self.runs(d, host)
-      self.refused != Some((w, h, device)) &&
+      self.refused != Some((w, h)) &&
       (
         self.stale ||
         self.lost(host) ||
         (w, h) != self.size ||
         runs != self.moved ||
-        (runs && d.motion_ns() >= self.last_ns + self.pace_ns(host))
+        (runs && d.motion_ns() >= self.due_ns(host))
       )
     }
   }
@@ -395,68 +418,74 @@ fn EffectView::paint(
   size : (Int32, Int32)?,
   scale : Float,
 ) -> @engine.SurfaceRef? {
-  let shown = match size {
-    Some(px) => self.show(d, table, host, px, scale)
+  let why = match size {
+    Some(px) => self.draw(d, table, host, px, scale)
     None => {
       self.drop(table, host)
-      Ok(None)
+      None
     }
   }
-  let (surface, fault) = match shown {
-    Ok(surface) => (surface, None)
-    Err(why) => (None, Some(effect_fault(why)))
-  }
+  let fault = why.map(effect_fault)
   if fault != self.fault && !self.read.disposed {
     self.fault = fault
     d.scene.set_picture_fault(self.id, fault)
   }
-  surface
+  if self.drawn && !self.lost(host) {
+    self.surface
+  } else {
+    None
+  }
 }
 
 ///|
-/// Brings the surface up to date and answers it, or why there is none. `Ok(None)` is one that is
-/// still to come.
-fn EffectView::show(
+/// Brings the surface up to date, or answers why it cannot be. It is not touched before there is a
+/// program and a device to draw it with.
+fn EffectView::draw(
   self : EffectView,
   d : SceneDriver,
   table : EffectTable,
   host : SurfaceHost,
   px : (Int32, Int32),
   scale : Float,
-) -> Result[@engine.SurfaceRef?, String] {
+) -> String? {
   guard host.effects is Some(port) else {
-    return Err("this window has no effects")
+    return Some("this window has no effects")
   }
-  table.follow(port, host.pixels.device_gen())
+  table.follow(port, device_of(host, port))
   let program = match self.program {
     Some(p) => p
     None if table.boxes.length() < max_effect_boxes => table.enter(self)
-    None => return Err("\{max_effect_boxes} others are in view")
+    None => return Some("\{max_effect_boxes} others are in view")
   }
   if self.read.is_stale() {
     self.read.settle() |> ignore
     // `inputs` is app code: it may have unmounted the node.
-    guard !self.read.disposed else { return Ok(self.surface) }
+    guard !self.read.disposed else { return None }
     self.stale = true
   }
   if self.effect.misfit(self.inputs) is Some(why) {
-    return Err(why)
+    self.drawn = false
+    return Some(why)
   }
   match program.state {
-    Refused(why) => return Err(why)
-    Compiling => return Ok(self.surface)
+    Refused(why) => {
+      // Without a device, which is no id, the last picture may stay.
+      self.drawn = self.drawn && program.id == 0U
+      return Some(why)
+    }
+    Compiling => return None
     Ready => ()
   }
   let (w, h, share) = self.pixels(host, px)
   let runs = self.runs(d, host)
   let now = d.motion_ns()
   let pace = self.pace_ns(host)
-  let due = runs && now >= self.last_ns + pace
+  let due = runs && now >= self.due_ns(host)
   // On its own grid, or a frame that comes a little late would delay all after it.
   let now = if due && now < self.last_ns + 2UL * pace {
     self.last_ns + pace
   } else {
-    now
+    now.max(self.last_ns)
   }
   if self.lost(host) {
     self.stale = true
@@ -466,7 +495,7 @@ fn EffectView::show(
     (w, h) != self.size ||
     scale != self.scale ||
     runs != self.moved) {
-    return Ok(self.surface)
+    return None
   }
   self.stale = true
   self.size = (w, h)
@@ -477,17 +506,17 @@ fn EffectView::show(
     self.seen_ns += (now - self.last_ns).min(4UL * pace)
   }
   self.last_ns = now
-  self.surface = match self.surface {
-    Some(s) if @engine.SurfacePort::size_px(host.pixels, s) == Some((w, h)) ||
-      host.pixels.resize(s, w, h) => Some(s)
-    _ => {
+  if !(self.surface is Some(s) &&
+    @engine.SurfacePort::size_px(host.pixels, s) == Some((w, h))) {
+    self.drawn = false
+    if !(self.surface is Some(s) && host.pixels.resize(s, w, h)) {
       self.drop_surface(host)
-      port.surface(w, h)
+      self.surface = port.surface(w, h)
     }
   }
   guard self.surface is Some(s) else {
-    self.refused = Some((w, h, table.device))
-    return Err("no surface of \{w} by \{h} pixels")
+    self.refused = Some((w, h))
+    return Some("no surface of \{w} by \{h} pixels")
   }
   self.refused = None
   let block = self.effect.block(
@@ -502,14 +531,12 @@ fn EffectView::show(
     scale.to_double() * share,
     self.inputs,
   )
+  // Otherwise the next frame tries again: every buffer of the surface is in use, or the device went.
   if port.draw(program.id, s, block) {
     self.stale = false
-  } else {
-    // Every buffer of the surface is in use and the next frame tries again, or the device went and
-    // compiles the program anew.
-    program.state = port.state(program.id)
+    self.drawn = true
   }
-  Ok(self.surface)
+  None
 }
 
 ///|
@@ -517,6 +544,7 @@ fn EffectView::drop_surface(self : EffectView, host : SurfaceHost) -> Unit {
   if self.surface is Some(s) {
     @engine.SurfacePort::release(host.pixels, s)
     self.surface = None
+    self.drawn = false
   }
 }
 

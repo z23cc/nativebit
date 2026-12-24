@@ -28,6 +28,7 @@ const server = createServer((req, res) => {
 // Runs in the page. `connect` starts the probe with an adapter of its own.
 async function setUp() {
   const { createRenderer } = await import("/js/nb_canvas_renderer.mjs");
+  const { createShaper } = await import("/js/nb_text_shaper.mjs");
   const { connectEffects } = await import("/effects.mjs");
   const mod = await WebAssembly.compile(await (await fetch("/probe.wasm")).arrayBuffer(),
     { builtins: ["js-string"], importedStringConstants: "_" });
@@ -47,11 +48,11 @@ async function setUp() {
     }
   };
   globalThis.connect = async () => {
-    const canvas = document.querySelector("canvas"), renderer = createRenderer(canvas, {});
+    const canvas = document.querySelector("canvas"), renderer = createRenderer(canvas, createShaper());
     const page = { canvas, surface: null, writes: 0, beforeDraw() {}, contexts, wakes: 0 };
     const write = renderer.writeSurface;
     renderer.writeSurface = (id, gen, draw) => write(id, gen, ctx => {
-      draw(ctx);
+      if (draw(ctx) === false) return false;
       page.surface = ctx;
       page.writes++;
     });
@@ -62,7 +63,7 @@ async function setUp() {
       return effect_draw(...args);
     } };
     page.app = (await WebAssembly.instantiate(mod, { host })).exports;
-    page.pixel = () => [...page.surface.getImageData(50, 40, 1, 1).data];
+    page.pixel = (x, y) => [...canvas.getContext("2d").getImageData(x, y, 1, 1).data];
     return page;
   };
 }
@@ -94,66 +95,73 @@ async function samples() {
   return ids.length;
 }
 
-async function losses() {
+// What the window shows of one box while WebGL is gone and when it is back.
+async function losses(what) {
   const page = await connect(), { app } = page;
-  const near = (red, what) => {
-    const [r, g, , a] = page.pixel();
-    check(Math.abs(r - red) <= 1 && Math.abs(g - 129) <= 1 && a === 255, `${what}: ${page.pixel()}`);
+  const shows = (when, red, blue) => {
+    const [r, , b] = page.pixel(45, 37);
+    check(Math.abs(r - red) <= 1 && Math.abs(b - blue) <= 1, `${what}, ${when}: ${page.pixel(45, 37)}`);
+    // The border lies on the picture and the shadow around it.
+    check(page.pixel(14, 37).join() === "255,0,0,255", `${what}, border ${when}: ${page.pixel(14, 37)}`);
+    check(page.pixel(9, 37)[0] < 200, `${what}, shadow ${when}: ${page.pixel(9, 37)}`);
   };
+  // Frames until the window rests: what the audit says, after `done`.
   let ms = 1000;
-  const frame = what => {
-    const fault = app.step(ms += 16);
-    check(fault === "", `${what}: ${fault}`);
+  const rest = async (when, done = () => true) => {
+    let fault = app.step(ms += 16);
+    await until(`${what}, ${when}`, () => {
+      if (app.needs_frame()) fault = app.step(ms += 16);
+      return !app.needs_frame() && done(fault);
+    });
+    return fault;
   };
-  const settled = async what => {
-    await until(what, () => app.needs_frame());
-    frame(what);
-  };
-  app.mount();
-  frame("mount");
-  await settled("first picture");
-  near(255, "first picture");
+  app.mount(0);
+  app.step(ms);
+  shows("compiling", 255, 255);
+  check(await rest("first picture", () => page.writes === 1) === "", "the first picture has a fault");
+  shows("first picture", 255, 0);
+
   const gl = page.contexts.at(-1), loss = gl.getExtension("WEBGL_lose_context");
   // A context may be restored once every listener has heard of its loss.
-  const lost = () => new Promise(resolve =>
+  const gone = new Promise(resolve =>
     gl.canvas.addEventListener("webglcontextlost", () => setTimeout(resolve), { once: true }));
-
-  // WebGL goes while the box is still: its picture stays, and the next one comes with WebGL.
-  let gone = lost();
-  loss.loseContext();
-  await gone;
-  app.set_level(0.5);
-  frame("without WebGL");
-  check(page.writes === 1 && !app.needs_frame(), "the window does not rest without WebGL");
-  near(255, "last picture");
-  loss.restoreContext();
-  await settled("WebGL back");
-  near(128, "WebGL back");
-
-  // The canvases and WebGL both go in the frame that draws.
-  gone = lost();
-  page.beforeDraw = () => {
-    page.beforeDraw = () => {};
+  const inDraw = /^lost (in|after) (\w+)/.exec(what);
+  if (inDraw) {
+    const real = gl[inDraw[2]];
+    gl[inDraw[2]] = (...args) => {
+      delete gl[inDraw[2]];
+      real.apply(gl, args);
+      loss.loseContext();
+      if (what.endsWith("with the canvases")) page.canvas.dispatchEvent(new Event("contextrestored"));
+    };
+  } else {
     loss.loseContext();
-    page.canvas.dispatchEvent(new Event("contextrestored"));
-  };
-  app.set_level(0.25);
-  frame("all gone");
-  check(page.writes === 2, "drew without WebGL");
+    if (what !== "seen before the event") await gone;
+  }
+  app.set_level(0.5);
+  if (what.includes("resize")) app.set_wide(60);
+  if (what === "remount") app.mount(0);
+  if (what === "new box") app.mount(1);
+  const fault = await rest("loss");
+  check(fault === "effect not drawn: no graphics device", `${what}: the audit says "${fault}"`);
   await gone;
-  frame("a frame without WebGL");
+  await rest("after the event");
+  check(page.writes === 1, `${what}: drew without WebGL`);
+  const keeps = !/remount|new box|canvases|viewport, resize/.test(what);
+  shows("during the loss", 255, keeps ? 0 : 255);
+
   loss.restoreContext();
-  await settled("all back");
-  near(64, "all back");
-  check(page.writes === 3, "drawn too often");
+  check(await rest("WebGL back", () => page.writes === 2) === "", `${what}: a fault stays`);
+  shows("WebGL back", 128, what === "new box" ? 255 : 0);
   app.dispose();
   page.adapter.dispose();
+  await new Promise(resolve => setTimeout(resolve, 20));
 }
 
 async function without() {
   globalThis.noWebGL = true;
   const page = await connect(), { app } = page;
-  app.mount();
+  app.mount(0);
   app.step(1000);
   const fault = app.step(1016);
   check(fault === "effect not drawn: no graphics device", "said " + fault);
@@ -170,7 +178,10 @@ async function run(type) {
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.evaluate(setUp);
     const count = await page.evaluate(samples);
-    await page.evaluate(losses);
+    for (const what of ["still", "seen before the event", "resize", "remount", "new box", "lost after drawArrays",
+      "lost after viewport", "lost after viewport, resize", "lost after viewport with the canvases"]) {
+      await page.evaluate(losses, what);
+    }
     await page.evaluate(without);
     assert.deepEqual(errors, []);
     console.log(type.name(), `effects PASS, ${count} samples`);

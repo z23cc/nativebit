@@ -451,12 +451,12 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     return surface?.gen === (gen >>> 0) ? surface : null;
   }
 
-  // Runs `draw` on a surface made with surface_create; the app cannot write the page's own.
+  // Runs `draw` on a surface made with surface_create; the app cannot write the page's own. It
+  // answers `false` when it left the surface as it was.
   function writeSurface(id, gen, draw) {
     const surface = surfaceFor(id, gen);
     const target = surface?.owned && surface.canvas.getContext("2d");
-    if (!target) return 0;
-    draw(target);
+    if (!target || draw(target) === false) return 0;
     surface.rev = surface.rev + 1 >>> 0;
     return 1;
   }

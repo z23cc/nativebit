@@ -636,8 +636,9 @@ behind it: kind `6` and capability bit `7` (`128`) stay free for that.
 
 | Import | Contract |
 |---|---|
-| `effect_open(source: String) -> UInt32` | Start to compile what [`Effect::source`](../../packages/nativebit/effect/effect.mbt) answers and return an id above zero. `0` without WebGL 2. |
-| `effect_state(id: UInt32) -> Int32` | `0` compiling, or waiting for a lost context to come back, `1` ready, `2` refused. A change requests a frame. |
+| `effect_device() -> UInt32` | Another number once WebGL is lost and once it is back; both request a frame. The app then closes its programs, opens them again and shows a surface only if it still holds a picture. |
+| `effect_open(source: String) -> UInt32` | Start to compile what [`Effect::source`](../../packages/nativebit/effect/effect.mbt) answers and return an id above zero. `0` without WebGL 2 and while it is lost. |
+| `effect_state(id: UInt32) -> Int32` | `0` compiling, `1` ready, `2` refused. A change requests a frame. |
 | `effect_reason(id: UInt32) -> String` | What the compiler said about a refused program, at most 500 code units. |
-| `effect_draw(id: UInt32, surface_id: UInt32, surface_gen: UInt32, block_u16: String) -> Int32` | Fill the surface. `block_u16` packs the `f32` values of `Effect::block`, at most 64. Return `0` when nothing was drawn. |
+| `effect_draw(id: UInt32, surface_id: UInt32, surface_gen: UInt32, block_u16: String) -> Int32` | Fill the surface. `block_u16` packs the `f32` values of `Effect::block`, at most 64. Return `0` when nothing was drawn: the surface keeps what it had. |
 | `effect_close(id: UInt32) -> Unit` | Free the program, also while it compiles. |

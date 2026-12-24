@@ -10,8 +10,8 @@ priv struct FakeEffects {
   /// What the compiler has against a source.
   mut refuses : (String) -> String?
   mut there : Bool
-  /// It draws. A browser that lost WebGL does not, and has what it is given wait.
-  mut works : Bool
+  /// How often it came back. A browser loses WebGL but not the surfaces.
+  mut returns : UInt32
   /// It has room for surfaces.
   mut room : Bool
   /// What happens to it right before it draws.
@@ -23,6 +23,17 @@ fn FakeEffects::done(self : FakeEffects) -> Unit {
   for id, program in self.open.copy() {
     self.open[id] = (program.0, true)
   }
+}
+
+///|
+fn FakeEffects::come_back(self : FakeEffects) -> Unit {
+  self.there = true
+  self.returns += 1U
+}
+
+///|
+impl @engine.EffectPort for FakeEffects with fn device_gen(self) {
+  2U * self.returns + (if self.there { 0U } else { 1U })
 }
 
 ///|
@@ -61,7 +72,7 @@ impl @engine.EffectPort for FakeEffects with fn surface(self, w, h) {
 ///|
 impl @engine.EffectPort for FakeEffects with fn draw(self, id, surface, block) {
   (self.before_draw)()
-  guard self.works else { return false }
+  guard self.there else { return false }
   guard self.open[id].1 && @engine.SurfacePort::is_alive(self.pixels, surface) else {
     abort("nothing to draw with")
   }
@@ -89,7 +100,7 @@ fn effect_window(
     draws: [],
     refuses: _ => None,
     there: true,
-    works: true,
+    returns: 0U,
     room: true,
     before_draw: () => (),
   }
@@ -297,12 +308,14 @@ test "an effect made anew in every frame compiles once, and new ones do not pile
 }
 
 ///|
+fn sleeps(driver : @signal.SceneDriver) -> Unit raise {
+  assert_eq(loop_at(driver, 5000UL), -1)
+  assert_eq(loop_at(driver, 5100UL), -1)
+  assert_false(driver.pictures_pending())
+}
+
+///|
 test "an effect that cannot be drawn says why and lets the window sleep" {
-  let sleeps = (driver : @signal.SceneDriver) => {
-    assert_eq(loop_at(driver, 5000UL), -1)
-    assert_eq(loop_at(driver, 5100UL), -1)
-    assert_false(driver.pictures_pending())
-  }
   let (driver, root, gpu) = effect_window()
   gpu.refuses = source => {
     if source.contains("* (7.0)") {
@@ -430,35 +443,159 @@ test "a lost device gets the programs again" {
   loop_at(driver, 1400UL) |> ignore
   assert_false(driver.pictures_pending())
   assert_eq((gpu.opened, gpu.draws.length()), (3, 2))
-  // A browser loses WebGL by itself: the port compiles the same programs again.
-  gpu.works = false
-  gpu.open[3U] = (gpu.open[3U].0, false)
-  level.set(2.0)
-  assert_eq(loop_at(driver, 1500UL), -1)
-  assert_false(driver.ext_needs_frame())
-  gpu.works = true
-  gpu.done()
-  assert_true(driver.ext_needs_frame())
-  loop_at(driver, 1600UL) |> ignore
-  assert_eq((gpu.opened, gpu.draws.length()), (3, 3))
   // The canvases and WebGL go in the frame that was about to draw, WebGL back a while after.
   gpu.before_draw = () => {
     gpu.before_draw = () => ()
     gpu.pixels.lose_device()
-    gpu.works = false
-    gpu.open[3U] = (gpu.open[3U].0, false)
+    gpu.there = false
   }
   level.set(3.0)
   loop_at(driver, 1700UL) |> ignore
-  assert_eq(gpu.draws.length(), 3)
-  gpu.works = true
+  assert_eq(gpu.draws.length(), 2)
+  gpu.come_back()
   assert_eq(effect_faults(driver, 1800UL), [])
   gpu.done()
   loop_at(driver, 1900UL) |> ignore
-  assert_eq((gpu.opened, gpu.open.length(), gpu.draws.length()), (4, 1, 4))
-  assert_eq(gpu.draws[3][4], 3.0)
+  assert_eq((gpu.opened, gpu.open.length(), gpu.draws.length()), (4, 1, 3))
+  assert_eq(gpu.draws[2][4], 3.0)
   driver.set_surface_host(None)
   assert_eq(gpu.open.length(), 0)
+}
+
+///|
+/// What happens to a window while WebGL is gone.
+#derive(Debug)
+priv enum DuringLoss {
+  Nothing
+  Resize
+  Remount
+  NewBox
+  InDraw
+  InDrawAfterResize
+}
+
+///|
+test "without WebGL a box shows its last picture or its paint, and says why" {
+  let effect = @effect.Effect::new(p => @effect.V4::rgb(p.number(), 0.0, 0.0))
+  for what in [Nothing, Resize, Remount, NewBox, InDraw, InDrawAfterResize] {
+    let (driver, root, gpu) = effect_window()
+    let level = root.scope().signal(1.0)
+    let wide : @signal.Signal[Float] = root.scope().signal(40.0)
+    let mount = (effect : @effect.Effect) => {
+      let node = effect_box(root, driver)
+      node.bind_layout(() => {
+        ..canvas_box(wide.get(), 20.0),
+        flex_shrink: 0.0,
+      })
+      driver.bind_effect(node, effect, inputs=() => [Number(level.get())])
+      node
+    }
+    let mut node = mount(effect)
+    loop_at(driver, 1000UL) |> ignore
+    gpu.done()
+    loop_at(driver, 1100UL) |> ignore
+    assert_eq(gpu.draws.length(), 1)
+    let first = driver.scene().node_surface(node.id()).unwrap().surface
+    let in_draw = what is (InDraw | InDrawAfterResize)
+    if in_draw {
+      gpu.before_draw = () => {
+        gpu.before_draw = () => ()
+        gpu.there = false
+      }
+    } else {
+      gpu.there = false
+      loop_at(driver, 1200UL) |> ignore
+    }
+    level.set(0.5)
+    if what is (Resize | InDrawAfterResize) {
+      wide.set(30.0)
+    }
+    if what is (Remount | NewBox) {
+      node.scope().dispose()
+      node = mount(
+        if what is NewBox {
+          @effect.Effect::new(p => @effect.V4::rgb(p.number(), p.uv().x, 1.0))
+        } else {
+          effect
+        },
+      )
+    }
+    // If it never comes back the window rests, and the audit says why.
+    assert_eq(
+      effect_faults(driver, 1300UL),
+      ["effect not drawn: no graphics device"],
+      msg="\{repr(what)}",
+    )
+    sleeps(driver)
+    assert_eq(gpu.draws.length(), 1)
+    let shown = driver.scene().node_surface(node.id())
+    if what is (Nothing | Resize | InDraw) {
+      assert_eq(shown.unwrap().surface, first)
+      assert_eq(@engine.SurfacePort::size_px(gpu.pixels, first), Some((40, 20)))
+    } else {
+      assert_true(shown is None, msg="\{repr(what)}")
+    }
+    gpu.come_back()
+    assert_true(driver.ext_needs_frame())
+    loop_at(driver, 1400UL) |> ignore
+    gpu.done()
+    assert_eq(effect_faults(driver, 1500UL), [])
+    assert_true(driver.scene().node_surface(node.id()) is Some(_))
+    assert_eq(gpu.draws.length(), 2)
+    assert_eq((gpu.draws[1][0], gpu.draws[1][4]), (wide.get(), 0.5))
+    sleeps(driver)
+  }
+}
+
+///|
+test "WebGL that comes back compiles eight programs at a time" {
+  let (driver, root, gpu) = effect_window()
+  for i in 0..<20 {
+    driver.bind_effect(effect_box(root, driver, w=4.0, h=2.0), plain_effect(i))
+  }
+  let all_drawn = (ms : UInt64) => {
+    for _ in 0..<4 {
+      loop_at(driver, ms) |> ignore
+      gpu.done()
+    }
+    assert_eq(effect_faults(driver, ms), [])
+    assert_eq(gpu.open.length(), 20)
+  }
+  all_drawn(1000UL)
+  gpu.there = false
+  loop_at(driver, 1100UL) |> ignore
+  assert_eq(gpu.open.length(), 0)
+  gpu.come_back()
+  all_drawn(1200UL)
+  assert_eq((gpu.opened, gpu.draws.length(), gpu.most_compiling), (40, 40, 8))
+}
+
+///|
+test "an effect as fast as the display misses no frame for a rounded clock" {
+  for rate in [(60UL, 60UL), (120UL, 120UL), (30UL, 60UL), (50UL, 60UL)] {
+    let (fps, hz) = rate
+    let (driver, root, gpu) = effect_window()
+    driver.bind_effect(
+      effect_box(root, driver),
+      moving_effect(),
+      fps=fps.to_double(),
+    )
+    loop_at(driver, 500UL) |> ignore
+    gpu.done()
+    // Whole milliseconds, as WebKit gives them, and every third frame one late or early. The first
+    // is late, and the others are measured by it.
+    for i in 0UL..<(4UL * hz) {
+      let off = if i % 3UL == 0UL { 2UL - i % 2UL * 2UL } else { 1UL }
+      loop_at(driver, 999UL + off + i * 1000UL / hz) |> ignore
+    }
+    let count = gpu.draws.length()
+    assert_true(
+      (count - 4 * fps.to_int()).abs() <= 1,
+      msg="\{count} draws for \{fps} at \{hz}",
+    )
+    let time = gpu.draws[gpu.draws.length() - 1][2]
+    assert_true((time - 4.0).abs() < 0.1, msg="\{time}")
+  }
 }
 
 ///|

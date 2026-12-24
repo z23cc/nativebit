@@ -22,25 +22,22 @@ const compiling = 0, ready = 1, refused = 2;
 
 export function connectEffects({ renderer, wake }) {
   const effects = new Map();
-  let last = 0, canvas = null, gl = null, parallel = null, timer = 0;
+  let last = 0, losses = 0, canvas = null, gl = null, parallel = null, timer = 0;
 
   function start() {
     canvas = document.createElement("canvas");
     // Surfaces take straight alpha, and the picture is copied within the task that draws it.
     gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: false, antialias: false, depth: false });
-    parallel = gl?.getExtension("KHR_parallel_shader_compile");
     canvas.addEventListener("webglcontextlost", event => {
       event.preventDefault();
-      for (const effect of effects.values()) effect.state = compiling;
+      losses++;
+      if (gl) wake();
     });
-    canvas.addEventListener("webglcontextrestored", () => {
-      parallel = gl.getExtension("KHR_parallel_shader_compile");
-      for (const effect of effects.values()) compile(effect);
-    });
+    canvas.addEventListener("webglcontextrestored", () => { if (gl) wake(); });
   }
 
   function compile(effect) {
-    if (gl.isContextLost()) return;
+    parallel = gl.getExtension("KHR_parallel_shader_compile");
     const program = effect.program = gl.createProgram();
     for (const [type, text] of [[gl.VERTEX_SHADER, corners], [gl.FRAGMENT_SHADER, head + effect.source + tail]]) {
       const shader = gl.createShader(type);
@@ -78,9 +75,11 @@ export function connectEffects({ renderer, wake }) {
 
   return {
     imports: {
+      // Asks the context too: the browser may have yet to say that it is lost.
+      effect_device: () => 2 * losses + (gl?.isContextLost() ? 1 : 0),
       effect_open(source) {
         if (!canvas) start();
-        if (!gl) return 0;
+        if (!gl || gl.isContextLost()) return 0;
         const effect = { source, state: compiling, reason: "", program: null, block: null };
         effects.set(++last, effect);
         compile(effect);
@@ -95,7 +94,7 @@ export function connectEffects({ renderer, wake }) {
       // `packed` holds the floats of the block, two code units each.
       effect_draw(id, surface, gen, packed) {
         const effect = effects.get(id);
-        if (effect?.state !== ready || gl.isContextLost()) return 0;
+        if (effect?.state !== ready) return 0;
         const units = Uint16Array.from(packed, c => c.charCodeAt(0));
         const block = new Float32Array(units.buffer);
         return renderer.writeSurface(surface, gen, target => {
@@ -107,6 +106,7 @@ export function connectEffects({ renderer, wake }) {
           gl.useProgram(effect.program);
           gl.uniform4fv(effect.block, block);
           gl.drawArrays(gl.TRIANGLES, 0, 3);
+          if (gl.isContextLost()) return false;
           target.globalCompositeOperation = "copy";
           target.drawImage(canvas, 0, canvas.height - height, width, height, 0, 0, width, height);
           target.globalCompositeOperation = "source-over";
@@ -116,7 +116,9 @@ export function connectEffects({ renderer, wake }) {
     dispose() {
       clearTimeout(timer);
       effects.clear();
-      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+      const loss = gl?.getExtension("WEBGL_lose_context");
+      gl = null;
+      loss?.loseContext();
     },
   };
 }

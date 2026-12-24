@@ -2122,6 +2122,7 @@ pub(all) struct VirtualListWindowSpec {
 
 // Traits
 pub(open) trait EffectPort {
+  fn device_gen(Self) -> UInt32 = _
   fn open(Self, String) -> UInt32
   fn state(Self, UInt32) -> EffectState
   fn surface(Self, Int32, Int32) -> SurfaceRef?

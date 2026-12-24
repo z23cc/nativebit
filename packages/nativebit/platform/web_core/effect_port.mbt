@@ -1,4 +1,7 @@
 ///|
+fn host_effect_device() -> UInt32 = "host" "effect_device"
+
+///|
 fn host_effect_open(source : String) -> UInt32 = "host" "effect_open"
 
 ///|
@@ -28,6 +31,11 @@ struct WebEffectPort {
 ///|
 pub fn WebEffectPort::new() -> WebEffectPort {
   { pixels: WebPixelPort::new(), }
+}
+
+///|
+pub impl @engine.EffectPort for WebEffectPort with fn device_gen(_) {
+  host_effect_device()
 }
 
 ///|

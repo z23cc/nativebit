@@ -203,6 +203,29 @@ class PackageAppTests(unittest.TestCase):
         ).assert_called_once()
         self.assert_no_output()
 
+    @unittest.skipUnless(sys.platform == "darwin", "Apple signing tools")
+    def test_linked_camera_needs_reason_and_entitlement(self):
+        marker = self.project / "nativebit.json"
+        for value in ("", " ", "a\0b", False, None, "a" * 321):
+            marker.write_text(json.dumps({"format": 1, "app": {"camera": value}}))
+            with self.assertRaises(ValueError):
+                nativebit.launch_config(self.project)
+        marker.write_text(json.dumps({"format": 1, "app": {"camera": "Video chat"}}))
+        fixture = self.root / "camera"
+        subprocess.run(["/usr/bin/clang", "-x", "c", "-", "-o", fixture], check=True,
+                       input=b'__attribute__((used,section("__DATA,__nbcamera"))) const char c=1; int main(void){return 0;}')
+        config = nativebit.launch_config(self.project)
+        self.output.mkdir()
+        package_app.stage_macos(self.output, fixture, "counter", config["app"])
+        with self.assertRaisesRegex(ValueError, "app.camera"):
+            package_app.stage_launch(self.output, "macos", "counter", {})
+        package_app.stage_launch(self.output, "macos", "counter", config)
+        bundle = self.output / "counter.app"
+        self.assertEqual(plistlib.loads((bundle/"Contents/Info.plist").read_bytes())["NSCameraUsageDescription"], "Video chat")
+        package_app.strip_and_sign(bundle/"Contents/MacOS/counter", bundle)
+        grants = subprocess.check_output(["codesign", "-d", "--entitlements", "-", "--xml", bundle])
+        self.assertTrue(plistlib.loads(grants)["com.apple.security.device.camera"])
+
     def test_recording_requires_a_reason(self):
         marker = self.project / "nativebit.json"
         for value in ("", " ", "a\0b", False, None, "a" * 321):

@@ -792,6 +792,9 @@ jobs:
       - name: Check sandboxed pages on loopback
         run: python3 -B scripts/test_web_page.py
 
+      - name: Check the camera with Chromium's fake device and permission UI
+        run: node bench/web/verify_camera.mjs
+
       - name: Decode the catalog video
         run: node bench/web/verify_video.mjs
 

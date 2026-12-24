@@ -46,6 +46,7 @@ LANE_A_SOURCES = (
 LANE_B_SOURCES = ("nb_win_ledger.cpp", "nb_win_window.cpp", "nb_win_tsf.cpp", "nb_win_uia.cpp")
 HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + (
     "nb_win_video.cpp",
+    "nb_win_camera.cpp",
     "nb_win_views.cpp",
     "nb_win_spell.cpp",
     "nb_win_services.cpp", "nb_win_gamepad.cpp",

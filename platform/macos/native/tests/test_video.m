@@ -1,6 +1,7 @@
 #import "../nb_internal.h"
 #include "../../../common/tests/video_pixels.h"
 #include "../../../common/nb_frames.h"
+#import "../nb_camera.m"
 #import <AVFoundation/AVFoundation.h>
 #include <stdio.h>
 
@@ -79,6 +80,16 @@ static void fixture(int64_t app, NSString *path, double t, int w, int height, co
   nb_video_close(h);
 }
 
+@interface CameraWindow : NSObject
+@property BOOL visible, miniaturized;
+@property(nonatomic, weak) id selectedWindow;
+@end
+@implementation CameraWindow
+- (id)tabGroup { return self; }
+- (BOOL)isVisible { return _visible; }
+- (BOOL)isMiniaturized { return _miniaturized; }
+@end
+
 typedef struct {
   dispatch_semaphore_t sem;
   int status;
@@ -90,6 +101,15 @@ static void returned(void *ctx, int status) {
 }
 
 static void external_frames(int64_t app) {
+  CHECK(camera_error([NSError errorWithDomain:AVFoundationErrorDomain
+      code:AVErrorDeviceInUseByAnotherApplication userInfo:nil]) == 8);
+  CHECK(camera_error([NSError errorWithDomain:AVFoundationErrorDomain
+      code:AVErrorDeviceWasDisconnected userInfo:nil]) == 7);
+  CHECK(camera_error([NSError errorWithDomain:AVFoundationErrorDomain
+      code:AVErrorUnknown userInfo:nil]) == 12);
+  CHECK(camera_error([NSError errorWithDomain:NSCocoaErrorDomain
+      code:AVErrorDeviceWasDisconnected userInfo:nil]) == 12);
+  CHECK(camera_error(nil) == 12);
   CVPixelBufferRef px = NULL;
   NSDictionary *opts = @{(id)kCVPixelBufferIOSurfacePropertiesKey:@{},
                          (id)kCVPixelBufferMetalCompatibilityKey:@YES};
@@ -118,11 +138,47 @@ static void external_frames(int64_t app) {
   nb_frames_close(f);
   CHECK(nb_frames_offer(f, 3, NB_FRAME_CV, px, returned, &c) == NB_FRAME_CLOSED);
   nb_frames_release(f);
-  CFRelease(px);
   CHECK(!dispatch_semaphore_wait(c.sem,dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC)));
   CHECK(c.status == NB_FRAME_OK && dispatch_semaphore_wait(c.sem,DISPATCH_TIME_NOW));
   const int samples[][5] = {{10,10,255,0,0},{300,150,0,0,255}};
   CHECK(check_video_pixels(app,s,samples,2));
+  // Feed the delegate a real sample without creating a capture session or enumerating devices.
+  NbCamera *cam = [NbCamera new];
+  CameraWindow *win = [CameraWindow new];
+  cam.window = (id)win;
+  cam.hide = YES;
+  CHECK(cam.isHidden);
+  win.visible = YES;
+  CHECK(!cam.isHidden);
+  win.selectedWindow = cam;
+  CHECK(cam.isHidden);
+  win.selectedWindow = win;
+  CHECK(!cam.isHidden);
+  win.miniaturized = YES;
+  CHECK(cam.isHidden);
+  cam.hide = NO;
+  CHECK(!cam.isHidden);
+  cam.app = (__bridge NbAppContext *)(void *)(uintptr_t)app;
+  cam.output = [AVCaptureVideoDataOutput new];
+  CMVideoFormatDescriptionRef fmt = NULL;
+  CHECK(!CMVideoFormatDescriptionCreateForImageBuffer(NULL,px,&fmt));
+  CMSampleBufferRef sample = NULL;
+  CMSampleTimingInfo t = {CMTimeMake(1,30),kCMTimeZero,kCMTimeInvalid};
+  CHECK(!CMSampleBufferCreateReadyWithImageBuffer(NULL,px,fmt,&t,&sample));
+  [cam captureOutput:cam.output didOutputSampleBuffer:sample fromConnection:(id)cam];
+  CHECK(cam.width == 320 && cam.height == 180 && cam.status == 3);
+  int64_t ch = (int64_t)(uintptr_t)(__bridge void *)cam;
+  f = nb_frames_new(app,320,180);
+  nb_camera_attach(ch,f);
+  [cam captureOutput:cam.output didOutputSampleBuffer:sample fromConnection:(id)cam];
+  CFRelease(fmt);
+  CFRelease(sample);
+  CFRelease(px);
+  nb_camera_stop(ch);
+  CHECK(!cam.writer && nb_frames_place(f,s[0],s[1]));
+  nb_frames_close(f);
+  CHECK(check_video_pixels(app,s,samples,2));
+  puts("MAC_FAKE_CAMERA_PASS");
   nb_host_surface_destroy(app,s[0],s[1]);
   puts("METAL_FRAMES_OK");
 }

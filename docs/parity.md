@@ -160,6 +160,7 @@
 | Shader | 有 | `Ui::effect` 由显卡逐像素执行用 MoonBit 写的效果，见[自写效果](effects.md)和目录第 311 页。macOS、Windows 和网页可用。效果读不到身后的画面和盒子自己的内容 |
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
 | 外部 GPU 帧 | 有 | [`Ui::frames`](video.md#外部帧) 复用视频表面。macOS 接 IOSurface 或 CVPixelBuffer，Windows 接共享 D3D11 纹理，Web 接 VideoFrame 或 ImageBitmap，Linux 只接同上下文的 GLES 3.1 纹理 |
+| 摄像头 | 有 | [`watch_camera`](video.md#摄像头) 列举和监听设备，显式请求权限，视频帧交给 Ui::frames。支持 macOS、Windows 和 Web，Linux 返回 Unsupported |
 | Host view | 有 | [HostViews::host_view](host-views.md) 可嵌入 macOS 的 NSView、Windows 10 及以上的分层子窗口和 Web 的 DOM 元素。菜单和弹层绘制在上方。视图重叠时下层显示占位 |
 | Web view | 部分 | [WebPage](web-page.md) 支持 macOS WKWebView 和浏览器沙箱 iframe，见目录第 310 页。浏览器只能批准首地址，不提供消息通道。Windows 待接入 |
 

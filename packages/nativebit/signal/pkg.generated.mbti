@@ -140,6 +140,51 @@ pub(all) struct AxTreeItem {
   expanded : Bool?
 }
 
+type Camera
+pub fn Camera::devices(Self) -> Array[CameraDevice]
+pub fn Camera::frames(Self) -> FrameSource?
+pub fn Camera::open(Self, id? : String, width? : Int32, height? : Int32, fps? : Int32, stop_when_hidden? : Bool) -> Unit
+pub fn Camera::state(Self) -> CameraState
+pub fn Camera::stop(Self) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CameraDevice {
+  id : String
+  label : String
+}
+
+pub(all) struct CameraPort {
+  watch : (Int64, UInt32) -> CameraSession?
+}
+
+pub(all) struct CameraSession {
+  open : (String, Int32, Int32, Int32, Bool) -> Unit
+  stop : () -> Unit
+  changed : () -> Bool
+  read : (Int32) -> Int32
+  text : (Int32) -> String
+  source : (Int32, Int32) -> FrameSource
+  close : () -> Unit
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CameraState {
+  Idle
+  Requesting
+  Starting
+  Live(Int32, Int32, Int32)
+  Stopped
+  Hidden
+  Denied
+  NotFound
+  Busy
+  Unsupported
+  DeviceLost
+  Timeout
+  Failed
+  MissingUsage
+}
+
 type CanvasSize
 pub fn CanvasSize::buffer(Self) -> @engine.PixelBuffer
 pub fn CanvasSize::height_px(Self) -> Int32
@@ -1045,6 +1090,7 @@ pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
 pub fn SceneDriver::unlock_pointer(Self) -> Unit
 pub fn SceneDriver::viewport(Self) -> (Float, Float)
+pub fn SceneDriver::watch_camera(Self, Scope, CameraPort) -> Camera
 pub fn SceneDriver::watch_focus(Self, NodeHandle) -> () -> Bool
 pub fn SceneDriver::watch_hover(Self, NodeHandle) -> () -> Bool
 pub fn SceneDriver::watch_layout(Self, NodeHandle) -> () -> @engine.LayoutRect

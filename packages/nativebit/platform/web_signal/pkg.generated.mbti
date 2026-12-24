@@ -20,6 +20,8 @@ pub fn enable_pointer_lock(@signal.SceneDriver) -> Unit
 
 pub fn stage_host_views(@signal.HostViews) -> Unit
 
+pub fn web_camera() -> @signal.CameraPort
+
 pub fn web_fonts(@web_core.WebTextShaper) -> WebFonts
 
 pub fn web_frames(Int32, Int32, (Int32) -> Unit) -> @signal.FrameSource

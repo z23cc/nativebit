@@ -22,6 +22,7 @@ static void record_event(DWORD event) {
 static int ticks;
 #define NB_VIDEO_TICK() (++ticks)
 #include "../nb_win_video.cpp"
+#include "../nb_win_camera.cpp"
 
 static void diagnose(int64_t player) {
   auto *p = video(player);
@@ -254,6 +255,17 @@ static void external_frames(int64_t app) {
   nb_frames_close(writer);
   CHECK(status == NB_FRAME_DROPPED && mutex->AcquireSync(0, 1000) == S_OK);
   CHECK(mutex->ReleaseSync(0) == S_OK);
+  std::reverse(pixels.begin(),pixels.end());
+  std::vector<BYTE> bgra;
+  CHECK(!unpack(reinterpret_cast<BYTE *>(pixels.data()), 8, 320, 180, -1280, bgra));
+  CHECK(unpack(reinterpret_cast<BYTE *>(pixels.data()), 320*180*4, 320, 180, -1280, bgra));
+  writer = nb_frames_new(app,320,180);
+  CHECK(nb_win_camera_frame(writer, 1, bgra.data(), 320, 180));
+  std::fill(bgra.begin(), bgra.end(), BYTE{0});
+  CHECK(nb_frames_place(writer,s[0],s[1]));
+  nb_frames_close(writer);
+  CHECK(check_video_pixels(app,s,samples,2));
+  puts("WIN_FAKE_CAMERA_PASS");
   nb_host_surface_destroy(app, s[0], s[1]);
 }
 

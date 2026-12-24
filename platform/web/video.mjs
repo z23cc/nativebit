@@ -132,7 +132,7 @@ export function connectVideo(context) {
 
   const writers = new Map();
   function frames_close(id) {
-    writers.get(id)?.image?.close();
+    writers.get(id)?.image?.close?.();
     writers.delete(id);
   }
   function offer(id, seq, image) {
@@ -144,7 +144,7 @@ export function connectVideo(context) {
         !(globalThis.ImageBitmap && image instanceof ImageBitmap)) return "Format";
     if ((image.displayWidth ?? image.width) !== f.width ||
         (image.displayHeight ?? image.height) !== f.height) return "Size";
-    f.image?.close();
+    f.image?.close?.();
     f.image = image;
     f.seq = seq;
     context.wake();
@@ -152,6 +152,13 @@ export function connectVideo(context) {
   }
   return {
     offer,
+    capture(id, element) {
+      const f = writers.get(id);
+      if (f && !element) { f.image = null; return; }
+      if (!f || element.videoWidth !== f.width || element.videoHeight !== f.height) return;
+      if (!f.image) context.wake();
+      f.image = element;
+    },
     imports: {
       frames_new(width, height) {
         if (width <= 0 || height <= 0 || width * height > 0x1fffffff) return 0;
@@ -163,7 +170,7 @@ export function connectVideo(context) {
       frames_place(id, sid, gen) {
         const f = writers.get(id);
         if (!f?.image || !blit(sid, gen, f.image)) return 0;
-        f.image.close();
+        f.image.close?.();
         f.image = null;
         return 1;
       },

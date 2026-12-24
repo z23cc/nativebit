@@ -318,13 +318,37 @@ static void wake_frames(NbFrames *f) {
   nb_win_window_notify_surface_changed(reinterpret_cast<NbWinAppContext *>(f->app));
 }
 
+// SourceReader supplies CPU RGB32. Upload once into an immutable local texture.
+struct CameraPixels { const BYTE *data; int w, h; };
+static constexpr int camera_bgra = -1;
+bool nb_win_camera_frame(int64_t writer, uint64_t seq, const BYTE *data, int w, int h) {
+  CameraPixels pixels{data,w,h};
+  int result = nb_frames_offer(writer,seq,camera_bgra,&pixels,[](void *, int32_t){},nullptr);
+  return result == NB_FRAME_OK || result == NB_FRAME_CLOSED;
+}
+
 static int import_frame(NbFrames *f, int kind, void *object, void **out) {
-  if (kind != NB_FRAME_D3D) return NB_FRAME_FORMAT;
+  if (kind != NB_FRAME_D3D && kind != camera_bgra) return NB_FRAME_FORMAT;
   auto *gpu = f->gpu;
   ComPtr<ID3D11Device1> device;
   ComPtr<ID3D11Texture2D> src;
   ComPtr<IDXGIKeyedMutex> mutex;
   if (FAILED(gpu->QueryInterface(IID_PPV_ARGS(&device)))) return NB_FRAME_LOST;
+  if (kind == camera_bgra) {
+    auto &p = *static_cast<const CameraPixels *>(object);
+    if (p.w != f->w || p.h != f->h) return NB_FRAME_SIZE;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = UINT(p.w);
+    desc.Height = UINT(p.h);
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{p.data, UINT(p.w*4), 0};
+    if (FAILED(gpu->CreateTexture2D(&desc,&init,&src))) return NB_FRAME_LOST;
+    *out = src.Detach();
+    return NB_FRAME_OK;
+  }
   if (FAILED(device->OpenSharedResource1(object, IID_PPV_ARGS(&src))) ||
       FAILED(src.As(&mutex))) return NB_FRAME_FORMAT;
   D3D11_TEXTURE2D_DESC d{};
@@ -342,7 +366,8 @@ static void finish_frame(NbLease lease, int status) {
   ComPtr<ID3D11Texture2D> src;
   src.Attach(static_cast<ID3D11Texture2D *>(lease.object));
   ComPtr<IDXGIKeyedMutex> mutex;
-  if (FAILED(src.As(&mutex)) || FAILED(mutex->ReleaseSync(0))) status = NB_FRAME_LOST;
+  if (lease.kind == NB_FRAME_D3D && (FAILED(src.As(&mutex)) || FAILED(mutex->ReleaseSync(0))))
+    status = NB_FRAME_LOST;
   lease.done(lease.ctx, status);
 }
 

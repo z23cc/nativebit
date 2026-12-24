@@ -602,8 +602,8 @@ def launch_config(project: Path) -> dict:
     manifest = (project / "moon.mod").read_text(encoding="utf-8")
     module = field(manifest, "name")
     app = data.get("app", {})
-    if not isinstance(app, dict) or app.keys() - {"name", "build", "identifier", "accessory", "icon", "microphone"}:
-        raise ValueError("expected app.name, app.build, app.identifier, app.accessory, app.icon and app.microphone")
+    if not isinstance(app, dict) or app.keys() - {"name", "build", "identifier", "accessory", "icon", "microphone", "camera"}:
+        raise ValueError("expected app.name, app.build, app.identifier, app.accessory, app.icon, app.microphone or app.camera")
     info = dict(name=app.get("name", module.rsplit("/", 1)[-1]),
                 version=field(manifest, "version", default="0.0.0"),
                 build=app.get("build", "1"),
@@ -615,11 +615,13 @@ def launch_config(project: Path) -> dict:
     if not isinstance(app.get("accessory", False), bool):
         raise ValueError("expected app.accessory to be a boolean")
     result = dict(config, app=info, accessory=app.get("accessory", False))
-    if "microphone" in app:
-        reason = app["microphone"]
+    for key in ("microphone", "camera"):
+        if key not in app:
+            continue
+        reason = app[key]
         if not isinstance(reason, str) or not reason.strip() or not reason.isprintable() or len(reason) > 320:
-            raise ValueError("expected app.microphone to explain why the app records audio")
-        result["microphone"] = reason
+            raise ValueError(f"expected app.{key} to explain why the app uses the {key}")
+        result[key] = reason
     if "assets" in data:
         result["assets"] = bundle.source(project, data["assets"])
         bundle.files(result["assets"])

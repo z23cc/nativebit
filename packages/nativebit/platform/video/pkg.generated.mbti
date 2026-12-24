@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn native_camera() -> @signal.CameraPort
+
 pub fn native_frames(Int32, Int32, (Int64) -> Unit) -> @signal.FrameSource
 
 pub fn native_track() -> @signal.MediaPort

@@ -58,6 +58,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_sf_symbol_macos.m
   platform/macos/native/nb_window_macos.m
   platform/macos/native/nb_video_macos.m
+  platform/macos/native/nb_camera.m
   platform/macos/native/nb_sound.m
   platform/macos/native/nb_playing.m
   platform/macos/native/nb_speech.m
@@ -136,7 +137,7 @@ if [[ "${BUILD_TESTS}" -eq 1 ]]; then
     "${OUT}/libnb_apple_shared_macos.a" \
     "${SHARED_FRAMEWORKS[@]}" \
     -o "${OUT}/test_apple_shared_smoke"
-  /usr/bin/clang "${FLAGS[@]}" -I. platform/macos/native/tests/test_video.m \
+  /usr/bin/clang "${FLAGS[@]}" -fmodules "-fmodules-cache-path=$OUT/modules" -I. platform/macos/native/tests/test_video.m \
     "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -framework CoreVideo -o "${OUT}/test_video"
   FLAGS+=(-fmodules "-fmodules-cache-path=$OUT/modules")
   /usr/bin/clang "${FLAGS[@]}" -I. platform/macos/native/tests/test_views.m \

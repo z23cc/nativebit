@@ -60,13 +60,20 @@ def linux_entries(folder: Path, name: str, config: dict) -> None:
 def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
     schemes, types = config.get("schemes", []), config.get("types", [])
     reason = config.get("microphone") if target == "macos" else None
-    if not schemes and not types and not reason:
+    camera = config.get("camera") if target == "macos" else None
+    if target == "macos" and not camera:
+        binary = output / f"{name}.app/Contents/MacOS/{name}"
+        if b"__nbcamera" + bytes(6) + b"__DATA" in binary.read_bytes():
+            raise ValueError("camera capture requires app.camera in nativebit.json")
+    if not schemes and not types and not reason and not camera:
         return
     if target == "macos":
         path = output / f"{name}.app/Contents/Info.plist"
         info = plistlib.loads(path.read_bytes())
         if reason:
             info["NSMicrophoneUsageDescription"] = reason
+        if camera:
+            info["NSCameraUsageDescription"] = camera
         if schemes:
             info["CFBundleURLTypes"] = [{"CFBundleURLName": info["CFBundleIdentifier"],
                                          "CFBundleURLSchemes": schemes}]
@@ -117,10 +124,13 @@ def strip_and_sign(binary: Path, bundle: Path | None = None) -> None:
     subprocess.run(["/usr/bin/strip", "-S", "-x", binary], check=True)
     target = bundle or binary
     sign = ["codesign", "--force", "--sign", "-", "--timestamp=none"]
-    if bundle and "NSMicrophoneUsageDescription" in plistlib.loads((bundle / "Contents/Info.plist").read_bytes()):
+    info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes()) if bundle else {}
+    devices = {"NSMicrophoneUsageDescription": "audio-input", "NSCameraUsageDescription": "camera"}
+    grants = {"com.apple.security.device." + device: True for key, device in devices.items() if key in info}
+    if grants:
         with tempfile.TemporaryDirectory() as temp:
             entitlements = Path(temp) / "audio.plist"
-            entitlements.write_bytes(plistlib.dumps({"com.apple.security.device.audio-input": True}))
+            entitlements.write_bytes(plistlib.dumps(grants))
             subprocess.run([*sign, "--options", "runtime", "--entitlements", entitlements, target], check=True)
     else:
         subprocess.run([*sign, target], check=True)

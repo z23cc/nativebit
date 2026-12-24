@@ -1,5 +1,15 @@
 # 视频
 
+## 摄像头
+
+桌面端用 `let cam = driver.watch_camera(sc, @video.native_camera())`。Web 端把 `connectCamera(context, video)` 的 imports 和 dispose 与 `video = connectVideo(context)` 一起接入，传 `@web.web_camera()`。Linux 暂时返回 `Unsupported`。
+
+读取 `cam.devices()` 获取当前设备的标识和名称，插拔自动刷新。授权前名称可能为空。挂载、列举设备和快照都不会请求权限。只在用户点击后调用 `cam.open(id=device.id, width=1280, height=720, fps=30)`，省略 id 选默认设备。用 `ui.frames(sc, parent, () => cam.frames(), alt="摄像头预览", layout~)` 显示。尺寸和帧率是期望值，`Live(w,h,fps)` 报告实际值，帧率未知时为 0。摄像头和视频都由系统按源色彩信息将视频范围的 Rec.709 转成显示 RGB，不再二次扩展亮度。Windows 对系统内存中的 RGB32 校正行方向和透明度后上传一次。
+
+`cam.state()` 区分 `Denied`、`NotFound`、`Busy`、`Unsupported`、`MissingUsage`、`DeviceLost`、`Timeout` 与其他 `Failed`。Web 需要安全上下文。macOS 打包的 nativebit.json 要写 `{"format":1,"app":{"camera":"在通话中显示你的画面"}}`。链接了摄像头模块却缺少用途说明时拒绝打包。打包器写入 NSCameraUsageDescription 和相机签名权限。
+
+调用 `cam.stop()` 或卸载作用域即停止。默认隐藏也停止，恢复后要重新调用 open。macOS 检查窗口不可见、最小化、应用隐藏或切到同组别的标签页，Windows 检查 IsWindowVisible 为假或 IsIconic，Web 检查 document.hidden。遮挡和失焦本身不会停止通话。传 `stop_when_hidden=false` 可在隐藏时继续采集。当前 TransformStyle 将负缩放钳到 0.001，不支持镜像。
+
 ## 外部帧
 
 `ui.frames(sc, parent, () => Some(source), alt="预览", layout~, fit=Contain)` 返回节点和状态读取函数。把固定像素尺寸的来源放在作用域里，换尺寸或设备后重建来源。首帧前为 `Empty`，成功后为 `Showing`。尺寸越界、宿主不支持或设备丢失分别为 `InvalidSize`、`Unsupported`、`DeviceLost`。没有新帧时保留上一帧，不轮询。提交只更新绘制。外部帧应为正向、不透明的 sRGB 图像。与播放器共用 GPU 表面，允许 GPU 内复制，NativeBit 不读回像素。

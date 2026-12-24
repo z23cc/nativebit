@@ -463,25 +463,48 @@ fn Ui::terminal_overlay(
       send(x, y, 35, 0U, false)
     }
   })
+  let rest = Ref(0.0F)
   d.on_wheel(pane.list.node(), e => {
-    guard e.dy != 0 else { return false }
-    if t.alternate() &&
+    let arrows = t.alternate() &&
       t.modes().alternate_scroll &&
       t.modes().mouse == 0 &&
-      (e.mods & @engine.mod_shift) == 0U {
-      let prefix = if t.modes().application_cursor {
-        b"\x1bO"
-      } else {
-        b"\x1b["
-      }
+      (e.mods & @engine.mod_shift) == 0U
+    guard arrows || reports(e.mods) else {
+      rest.val = 0
+      return false
+    }
+    if !e.precise || e.phase is (Began | Cancelled) {
+      rest.val = 0
+    }
+    guard e.dy.is_finite() && !(e.phase is Cancelled) else { return false }
+    let n = if e.precise { wheel_rows(rest, e.dy, h) } else { 1 }
+    if e.phase is Ended || e.momentum is Ended {
+      rest.val = 0
+    }
+    guard n > 0 && e.dy != 0 else { return e.dy != 0 }
+    if arrows {
+      let app = t.modes().application_cursor
+      let prefix = if app { b"\x1bO" } else { b"\x1b[" }
       let arrow = if e.dy > 0 { b"B" } else { b"A" }
-      write((prefix + arrow).repeat(3))
+      write((prefix + arrow).repeat(if e.precise { n } else { 3 }))
       return true
     }
-    guard reports(e.mods) else { return false }
-    send(e.x, e.y, if e.dy > 0 { 65 } else { 64 }, e.mods, false)
+    for _ in 0..<n {
+      send(e.x, e.y, if e.dy > 0 { 65 } else { 64 }, e.mods, false)
+    }
     true
   })
   |> ignore
   preedit
+}
+
+///|
+fn wheel_rows(rest : Ref[Float], delta : Float, h : Float) -> Int32 {
+  if rest.val * delta < 0 {
+    rest.val = 0
+  }
+  let dy = (rest.val + delta).clamp(min=-300 * h, max=300 * h)
+  let rows = (dy / h).to_int()
+  rest.val = dy - Float::from_int(rows) * h
+  rows.abs()
 }

@@ -270,7 +270,8 @@ test "alternate screen wheel follows application cursor mode until DEC 1007 is c
   let rect = f.scene().abs_rect(v.pane.region.node.id()).unwrap()
   let wheel = dy => {
     f.frame()
-    f.driver.push_scroll(rect.x + 15, rect.y + 15, 0, dy) |> ignore
+    f.driver.push_scroll(rect.x + 15, rect.y + 15, 0, dy, precise=false)
+    |> ignore
     f.frame()
   }
   wheel(-1)
@@ -282,4 +283,50 @@ test "alternate screen wheel follows application cursor mode until DEC 1007 is c
   t.feed(b"\x1b[?1007l")
   wheel(1)
   assert_eq(out, [b"\x1b[A\x1b[A\x1b[A", b"\x1bOB\x1bOB\x1bOB"])
+}
+
+///|
+test "precise terminal wheel consumes only whole rows and drops remainder on reversal" {
+  let f = fx()
+  let out = []
+  let t = @terminal.Terminal::new(4, 12)
+  let v = f.ui.terminal_input(
+    f.scope,
+    f.root,
+    5UL,
+    t,
+    viewport_h=88,
+    on_input=b => out.push(b),
+    on_resize=(_, _) => (),
+  )
+  f.frame()
+  f.frame()
+  t.feed(b"\x1b[?1049h")
+  let rect = f.scene().abs_rect(v.pane.region.node.id()).unwrap()
+  let step = (dy, phase) => {
+    f.driver.push_scroll(rect.x + 15, rect.y + 15, 0, dy, precise=true, phase~)
+    |> ignore
+    f.frame()
+  }
+  for _ in 0..<20 {
+    step(2.5, None)
+  }
+  assert_eq(out, [b"\x1b[B", b"\x1b[B"])
+  out.clear()
+  for _ in 0..<20 {
+    step(-2.5, None)
+  }
+  assert_eq(out, [b"\x1b[A", b"\x1b[A"])
+  out.clear()
+  step(-15, None)
+  step(22, None)
+  assert_eq(out, [b"\x1b[B"])
+  t.feed(b"\x1b[?1002;1006h")
+  out.clear()
+  step(20, Began)
+  step(0, Ended)
+  step(4, None)
+  assert_true(out.is_empty())
+  step(40, None)
+  assert_eq(out.length(), 2)
 }

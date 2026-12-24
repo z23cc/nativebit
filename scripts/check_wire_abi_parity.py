@@ -168,7 +168,7 @@ static int check_nbax_v7(void) {
       return 0;
     }
   }
-  static const uint32_t masks[] = {0x237,0x237,0x2b7,0x237,0x237,0x2b7,0x20277,0x277,0x2a3b};
+  static const uint32_t masks[] = {0x237,0x237,0x6b7,0x237,0x237,0x2b7,0x20277,0x277,0x2a3b};
   for (uint32_t role=37; role<=45; ++role) {
     for (uint32_t flags=0; flags<=0x3ffff; ++flags) {
       int valid = !(flags & ~masks[role-37]) && ((flags & 1) || !(flags & 0x2608)) &&

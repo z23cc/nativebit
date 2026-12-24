@@ -61,6 +61,8 @@ pub(all) enum AxRole {
   Link
   ToggleButton(Bool)
   Disclosure(Bool)
+  RequiredDisclosure
+  GridRow(Int32, Bool, Bool)
   Slider(Float)
   ProgressBar(Float?)
   Separator
@@ -424,7 +426,7 @@ pub fn SceneDriver::draws_window_controls(Self) -> Bool
 pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::encode_ax_packet_v7(Self, UInt32) -> FixedArray[Byte]?
-pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32) -> @host.AxEncodedPacket?
+pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32, baseline? : Bool) -> @host.AxEncodedPacket?
 pub fn SceneDriver::ext_needs_frame(Self) -> Bool
 pub fn SceneDriver::flush_commands(Self) -> Bool
 pub fn SceneDriver::focus_id(Self, @engine.StableId) -> Bool

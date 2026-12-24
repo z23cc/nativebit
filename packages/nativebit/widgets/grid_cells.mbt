@@ -124,7 +124,7 @@ fn GridView::band(
               cell,
               Some(
                 Cell(
-                  @signal.AxCell::new((self.total)() + 2, i + 1).unwrap(),
+                  @signal.AxCell::new((self.total)().max(0) + 2, i + 1).unwrap(),
                   false,
                 ),
               ),
@@ -169,8 +169,8 @@ fn GridView::band(
               col.title
             }
           }
-          ui.bind_ax_label(cs, cell, label)
-          ui.add_text(
+          ui.driver.set_ax_label(cell, col.title) |> ignore
+          let caption = ui.add_text(
             cs,
             cell,
             0UL,
@@ -183,7 +183,7 @@ fn GridView::band(
               overflow: Clip,
             },
           )
-          |> ignore
+          ui.driver.set_ax_hidden(caption, true) |> ignore
           cell.bind_control_flags(() => control_flags((f.enabled)(), 0U))
 
           let sort = () => {

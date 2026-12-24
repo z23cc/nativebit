@@ -176,13 +176,13 @@ static void nb_test_expect_rejected_snapshot(int64_t winH, NbWindowContext *ctx,
   uint32_t rev = ctx.axSnapshotRev;
   NSArray *roots = ctx.axRootElements;
   NSDictionary *values = ctx.axCommittedValues;
-  NSDictionary *announced = ctx.axAnnouncements;
+  uint32_t announced = ctx.axLastAnnouncement;
 
   int32_t posted = g_nb_test_ax_notifications_posted;
   NSDictionary *lastAnnouncement = g_nb_test_last_ax_announcement;
   assert(nb_host_window_publish_ax_snapshot(winH, (const uint8_t *)pkt.bytes, (int32_t)pkt.length) == 0);
   assert(ctx.axSnapshotRev == rev && ctx.axRootElements == roots && ctx.axCommittedValues == values);
-  assert(ctx.axAnnouncements == announced);
+  assert(ctx.axLastAnnouncement == announced);
   assert(g_nb_test_ax_notifications_posted == posted && g_nb_test_last_ax_announcement == lastAnnouncement);
   assert(ctx.axPendingNotifications.count == 0U);
 }
@@ -1202,8 +1202,8 @@ int main(void) {
       assert(![dialog isAccessibilityModal]);
       assert(![dialog isAccessibilitySelectorAllowed:@selector(isAccessibilityModal)]);
 
-      nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, overlays, OVERLAY_NODE_COUNT, overlayPool, 2);
-      assert([g_nb_test_last_ax_announcement isEqualToDictionary:nb_test_announcement_info(@"Ready")]);
+      nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, overlays, OVERLAY_NODE_COUNT, overlayPool, 1);
+      assert(ctx.axLastAnnouncement == 0U); // A baseline snapshot has no live announcement.
       NbAxElement *tip = ctx.axElementsById[@(overlays[TAB_TIP].packed_id)];
       NbAxElement *comboTip = ctx.axElementsById[@(overlays[COMBO_TIP].packed_id)];
       NbAxElement *unownedTip = ctx.axElementsById[@(overlays[UNOWNED_TIP].packed_id)];
@@ -1264,25 +1264,28 @@ int main(void) {
     valueField->value_off = nb_test_pool_append_str(statusPool, @"Saved draft", &valueField->value_cu);
     valueField->value_total_cu = valueField->value_cu;
     statusRecord->label_off = nb_test_pool_append_str(statusPool, @"Saving", &statusRecord->label_cu);
+    statusRecord->row_count = 1;
     nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 2);
     NSDictionary *savingAnnouncement = g_nb_test_last_ax_announcement;
     assert([savingAnnouncement isEqualToDictionary:nb_test_announcement_info(@"Saving")]);
-    assert([ctx.axAnnouncements[@(statusRecord->packed_id)] isEqualToString:@"Saving"]);
+      assert(ctx.axLastAnnouncement == 1U);
 
     nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 0);
     assert(g_nb_test_last_ax_announcement == savingAnnouncement);
 
     statusRecord->packed_id = 1103ULL;
+    statusRecord->row_count = 2;
     nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 2);
     assert(g_nb_test_last_ax_announcement != savingAnnouncement);
     assert([g_nb_test_last_ax_announcement isEqualToDictionary:savingAnnouncement]);
-    assert([ctx.axAnnouncements[@(statusRecord->packed_id)] isEqualToString:@"Saving"]);
+      assert(ctx.axLastAnnouncement == 2U);
 
     statusRecord->label_off = nb_test_pool_append_str(statusPool, @"Saved", &statusRecord->label_cu);
+    statusRecord->row_count = 3;
     nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 2);
     NSDictionary *savedAnnouncement = g_nb_test_last_ax_announcement;
     assert([savedAnnouncement isEqualToDictionary:nb_test_announcement_info(@"Saved")]);
-    assert([ctx.axAnnouncements[@(statusRecord->packed_id)] isEqualToString:@"Saved"]);
+      assert(ctx.axLastAnnouncement == 3U);
     assert([ctx.axCommittedValues[@(valueField->packed_id)] isEqualToString:@"Saved draft"]);
 
     // 31. Older versions and forbidden overlay flags leave the published snapshot untouched.
@@ -1350,21 +1353,21 @@ int main(void) {
     // 33. Hiding a status or resetting an inactive window preserves announcement history.
     nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, 1U, statusPool, 1);
     assert(ctx.axElementsById[@(statusRecord->packed_id)] == nil);
-    assert(ctx.axAnnouncements.count == 0);
+      assert(ctx.axLastAnnouncement == 3U);
     assert(g_nb_test_last_ax_announcement == savedAnnouncement);
-    nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 2);
+    nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 1);
     savedAnnouncement = g_nb_test_last_ax_announcement;
 
     NbAxNodeRecord savedStatus = *statusRecord;
     statusRecord->label_off = statusRecord->label_cu = 0U;
     nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 1);
     // An empty label keeps the last real announcement, so restoring the same id and text is silent.
-    assert(ctx.axAnnouncements.count == 0);
+      assert(ctx.axLastAnnouncement == 3U);
 
     assert(g_nb_test_last_ax_announcement == savedAnnouncement);
 
     *statusRecord = savedStatus;
-    nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 2);
+    nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 1);
     savedAnnouncement = g_nb_test_last_ax_announcement;
 
     assert([view accessibilityChildren].count == STATUS_RECORD_COUNT);
@@ -1372,9 +1375,9 @@ int main(void) {
     assert(nb_host_window_ax_check_inactivity(winH, ctx.axLastQueryNs + 30000000000ULL) == 1);
     assert(g_nb_test_ax_notifications_posted == posted && g_nb_test_last_ax_announcement == savedAnnouncement);
     assert(ctx.axSnapshotRev == 0U && nb_host_window_ax_is_active(winH) == 0);
-    assert(ctx.axAnnouncements.count == 0);
+      assert(ctx.axLastAnnouncement == 3U);
     assert([view accessibilityChildren].count == 0U);
-    nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 2);
+    nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 1);
     savedAnnouncement = g_nb_test_last_ax_announcement;
 
     // 34. Live resize queues no announcement; the flush compares the latest committed status with
@@ -1384,19 +1387,21 @@ int main(void) {
       NSArray *titlePair = @[status, NSAccessibilityTitleChangedNotification];
       posted = g_nb_test_ax_notifications_posted;
       ctx.inLiveResize = YES;
+    statusRecord->row_count = 4;
       statusRecord->label_off = nb_test_pool_append_str(statusPool, @"Syncing", &statusRecord->label_cu);
       nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 0);
       assert([ctx.axPendingNotifications isEqualToArray:(@[titlePair])]);
+    statusRecord->row_count = 5;
       statusRecord->label_off = nb_test_pool_append_str(statusPool, @"Synced", &statusRecord->label_cu);
       nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 0);
       assert([ctx.axPendingNotifications isEqualToArray:(@[titlePair])]);
       assert(g_nb_test_last_ax_announcement == savedAnnouncement);
-      assert([ctx.axAnnouncements[@(statusRecord->packed_id)] isEqualToString:@"Saved"]);
+      assert(ctx.axLastAnnouncement == 3U);
       ctx.inLiveResize = NO;
       nb_ax_flush_deferred_notifications(ctx);
       assert(g_nb_test_ax_notifications_posted == posted + 2 && ctx.axPendingNotifications.count == 0U);
       assert([g_nb_test_last_ax_announcement isEqualToDictionary:nb_test_announcement_info(@"Synced")]);
-      assert([ctx.axAnnouncements[@(statusRecord->packed_id)] isEqualToString:@"Synced"]);
+      assert(ctx.axLastAnnouncement == 5U);
       NSDictionary *syncedAnnouncement = g_nb_test_last_ax_announcement;
       nb_ax_flush_deferred_notifications(ctx);
       assert(g_nb_test_ax_notifications_posted == posted + 2);
@@ -1405,6 +1410,7 @@ int main(void) {
       // A -> [B, A]: back to the announced status before the flush, so nothing is replayed.
       posted = g_nb_test_ax_notifications_posted;
       ctx.inLiveResize = YES;
+    statusRecord->row_count = 6;
       statusRecord->label_off = nb_test_pool_append_str(statusPool, @"Offline", &statusRecord->label_cu);
       nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 0);
       *statusRecord = synced;
@@ -1417,6 +1423,7 @@ int main(void) {
       // Saving -> empty tree: the hidden status cancels the pending toast and keeps the record.
       posted = g_nb_test_ax_notifications_posted;
       ctx.inLiveResize = YES;
+    statusRecord->row_count = 7;
       statusRecord->label_off = nb_test_pool_append_str(statusPool, @"Saving", &statusRecord->label_cu);
       nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 0);
       nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, NULL, 0U, nil, 0);
@@ -1424,10 +1431,10 @@ int main(void) {
       nb_ax_flush_deferred_notifications(ctx);
       assert(g_nb_test_ax_notifications_posted == posted + 1); // LayoutChanged only
       assert(g_nb_test_last_ax_announcement == syncedAnnouncement);
-    assert(ctx.axAnnouncements.count == 0);
+      assert(ctx.axLastAnnouncement == 5U);
 
       *statusRecord = synced;
-      nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 2);
+      nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, statusRecords, STATUS_RECORD_COUNT, statusPool, 1);
       syncedAnnouncement = g_nb_test_last_ax_announcement;
 
       // Empty label during the resize, then the same id and text again: still silent.
@@ -1443,7 +1450,7 @@ int main(void) {
       nb_ax_flush_deferred_notifications(ctx);
       assert(g_nb_test_ax_notifications_posted == posted + 1);
       assert(g_nb_test_last_ax_announcement == syncedAnnouncement);
-      assert([ctx.axAnnouncements[@(synced.packed_id)] isEqualToString:@"Synced"]);
+      assert(ctx.axLastAnnouncement == 5U);
     }
 
     // 35. Duplicate tooltips and statuses are accepted; the first in packet order wins.
@@ -1462,6 +1469,7 @@ int main(void) {
       dup[3].label_off = nb_test_pool_append_str(dupPool, @"Alpha", &dup[3].label_cu);
       dup[4] = nb_test_make_rec(1305ULL, -1, NB_AX_ROLE_STATUS, 0, 80, 20, 20, enabled);
       dup[4].label_off = nb_test_pool_append_str(dupPool, @"Beta", &dup[4].label_cu);
+      dup[3].row_count = 6; dup[4].row_count = 7;
 
       // Layout change followed by both announcements in tree order.
       nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, dup, 5U, dupPool, 3);
@@ -1473,24 +1481,27 @@ int main(void) {
       assert([dupOwner isAccessibilitySelectorAllowed:@selector(accessibilityHelp)]);
       assert([secondTipEl accessibilityIndex] == NSNotFound);
       assert([g_nb_test_last_ax_announcement isEqualToDictionary:nb_test_announcement_info(@"Beta")]);
-      assert([ctx.axAnnouncements[@(1304ULL)] isEqualToString:@"Alpha"]);
+      assert(ctx.axLastAnnouncement == 7U);
 
       // Dropping the first tooltip hands AXHelp to the remaining one; the first status is unchanged.
       NbAxNodeRecord withoutFirstTip[] = {dup[0], dup[2], dup[3], dup[4]};
       nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, withoutFirstTip, 4U, dupPool, 1);
       assert([[dupOwner accessibilityHelp] isEqualToString:@"Second tip"]);
-      assert([ctx.axAnnouncements[@(1304ULL)] isEqualToString:@"Alpha"]);
+      assert(ctx.axLastAnnouncement == 7U);
 
       // Reordering alone does not announce either status.
       NbAxNodeRecord reordered[] = {dup[0], dup[2], dup[4], dup[3]};
       nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, reordered, 4U, dupPool, 1);
       assert([g_nb_test_last_ax_announcement isEqualToDictionary:nb_test_announcement_info(@"Beta")]);
-      assert([ctx.axAnnouncements[@(1305ULL)] isEqualToString:@"Beta"]);
+      assert(ctx.axLastAnnouncement == 7U);
       reordered[3].label_off = nb_test_pool_append_str(dupPool, @"Second", &reordered[3].label_cu);
+      reordered[3].row_count = 8;
       nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, reordered, 4U, dupPool, 2);
       assert([g_nb_test_last_ax_announcement isEqualToDictionary:nb_test_announcement_info(@"Second")]);
       reordered[2].label_off = nb_test_pool_append_str(dupPool, @"New first", &reordered[2].label_cu);
+      reordered[2].row_count = 9;
       reordered[3].label_off = nb_test_pool_append_str(dupPool, @"New second", &reordered[3].label_cu);
+      reordered[3].row_count = 10;
       nb_test_publish_and_expect_notifications(winH, NB_AX_VERSION_V7, axSerial++, reordered, 4U, dupPool, 4);
       assert([g_nb_test_last_ax_announcement isEqualToDictionary:nb_test_announcement_info(@"New second")]);
       for (int frame = 0; frame < 30; ++frame)
@@ -1887,7 +1898,10 @@ int main(void) {
         nb_test_expect_ax_action_text(appH, NB_AX_ACTION_SET_RANGE, records[SLIDER].packed_id,
                                       ctx.axSnapshotRev, settable[i].target);
       }
-      for (id refused in @[@(-0.01), @100.01, @(NAN), @(INFINITY), @"40"]) {
+      [els[SLIDER] setAccessibilityValue:@"40"];
+      nb_test_expect_ax_action_text(appH, NB_AX_ACTION_SET_RANGE, records[SLIDER].packed_id,
+                                    ctx.axSnapshotRev, @"4000");
+      for (id refused in @[@(-0.01), @100.01, @(NAN), @(INFINITY), @"40x"]) {
         [els[SLIDER] setAccessibilityValue:refused];
       }
       assert(app.axActions.count == 0U);
@@ -2024,6 +2038,13 @@ int main(void) {
       NbAxElement *cell = ctx.axElementsById[@9003];
       assert(NSEqualRanges(cell.accessibilityColumnIndexRange,NSMakeRange(1,2)));
       NbAxElement *spin = ctx.axElementsById[@9004];
+      assert([spin isAccessibilitySelectorAllowed:@selector(setAccessibilityValue:)]);
+      for (id value in @[@7, @"7"]) {
+        [spin setAccessibilityValue:value];
+        nb_test_expect_ax_action_text(appH, NB_AX_ACTION_SET_VALUE, 9004ULL, ctx.axSnapshotRev, @"7");
+      }
+      assert([cell isAccessibilitySelected] && [cell isAccessibilitySelectorAllowed:@selector(isAccessibilitySelected)]);
+      assert([[grid accessibilitySelectedRows] isEqualToArray:@[ctx.axElementsById[@9001]]]);
       assert([spin.accessibilityValue isEqual:@4.5] && [spin.accessibilityMinValue isEqual:@(-5)]);
       NbAxElement *item = ctx.axElementsById[@9005];
 #pragma clang diagnostic push

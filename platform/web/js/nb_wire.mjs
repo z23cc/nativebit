@@ -157,7 +157,7 @@ const relationTarget = { 17: [16, 0x80], 19: [18, 0x100], 21: [0, 0], 24: [0, 0x
 // v6 roles 25..36: allowed flags, then the least (-1) and greatest (the least) row_index.
 const axRules = [[AX_NODE_CURRENT | 0x237], [0x277], [0x337], [0x223b, 0, 10000], [0x31, -1, 10000],
   [1], [1], [1], [1], [1, 1, Infinity], [0x233], [0x17b7, 1, Infinity],
-  [0x237,0,Infinity], [0x237,0,Infinity], [0x2b7,1,Infinity], [0x237,1,Infinity],
+  [0x237,0,Infinity], [0x237,0,Infinity], [0x6b7,1,Infinity], [0x237,1,Infinity],
   [0x237,1,Infinity], [0x2b7,1,Infinity], [AX_NODE_MIXED | 0x277,0,Infinity], [0x277,0,Infinity], [0x2a3b]];
 /** The NBAX version this module's host speaks: what an entry must report and a mirror negotiate. */
 export const AX_VERSION = 7;
@@ -241,8 +241,10 @@ export function decodeAx(bytes, version = AX_VERSION) {
     if (role === AX_ROLE_SPIN_BUTTON) {
       const range = [0,8,16,24].map(k => view.getFloat64(ext+k,true));
       const [now,min,max,step] = range;
-      check(range.every(Number.isFinite) && min <= now && now <= max && step > 0, "invalid NBAX range");
-      Object.assign(state,{now,min,max,step});
+      check(rowCount >= 0 && rowCount <= 3 && range.every(Number.isFinite) && min <= now && now <= max && step > 0, "invalid NBAX range");
+      Object.assign(state,{now,step});
+      if (!(rowCount & 1)) state.min = min;
+      if (!(rowCount & 2)) state.max = max;
     }
     ext += axSizes[role] ?? 0;
     nodes.push({ ...state,lo,hi,parent,role,x,y,w,h,label:string(u(at+32), labelCU),

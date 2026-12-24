@@ -158,8 +158,7 @@ fn TimeSpec::step(
 /// - `min` and `max` hold: a time past a limit becomes the limit. A `min` after `max` is ignored
 ///   with it; a range over midnight is not supported.
 /// - `error` marks the field and is shown below it.
-/// - AX: no spin button role exists in NBAX, so the segments are focusable `Group`s named
-///   "label hour, 09" inside a `Group` named `label`.
+/// - Each time segment is a spin button with a separate name and formatted value.
 ///
 /// Returns the field's box.
 pub fn Ui::time_field(
@@ -400,7 +399,7 @@ pub fn Ui::time_field(
       self.driver.set_ax_role(node, Some(SpinButton(range))) |> ignore
       self.driver.set_ax_value(node, text()) |> ignore
     })
-    self.bind_ax_label(sc, node, () => "\{label} \{segment.name()}, \{text()}")
+    self.bind_ax_label(sc, node, () => "\{label} \{segment.name()}")
     self.on_leave(sc, node, enabled, () => settle(i))
     let step = (delta : Int32) => {
       () => {

@@ -199,3 +199,31 @@ test "range calendar abandons an unavailable anchor or one superseded by the cal
     assert_eq(picks, [(next, next + 1)])
   }
 }
+
+///|
+test "calendar positions belong to the displayed month of each list box" {
+  let f = fx()
+  for month in [1, 2] {
+    let date = @widgets.CalendarDate::new(2024, month, 1).unwrap()
+    f.ui.calendar(f.scope, f.root, month.to_uint64(), "Day", () => Some(date), _ => {
+      ()
+    })
+    |> ignore
+  }
+  let nodes = f.ax()
+  let boxes = []
+  for idx, n in nodes {
+    if n.role == 19U {
+      boxes.push(idx)
+    }
+  }
+  assert_eq(boxes.length(), 2)
+  for i, box in boxes {
+    let days = nodes.filter(n => n.role == 20U && n.parent_idx == box)
+    let count = if i == 0 { 31 } else { 29 }
+    assert_eq(days.length(), count)
+    for j, d in days {
+      assert_eq((d.row_index, d.row_count), (j + 1, count))
+    }
+  }
+}

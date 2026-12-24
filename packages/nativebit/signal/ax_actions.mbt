@@ -29,6 +29,8 @@ priv struct AxOffer {
 ///|
 /// The offers of one AX packet, by engine-packed id.
 priv struct AxOffers {
+  serial : Int32
+  statuses : Array[(AxNote, String, Int32)]
   rev : UInt32
   /// The role the packet's version carries for a declared one.
   nodes : Map[UInt64, AxOffer]
@@ -36,7 +38,7 @@ priv struct AxOffers {
 
 ///|
 fn AxOffers::none() -> AxOffers {
-  { rev: 0U, nodes: Map([]), }
+  { rev: 0U, nodes: Map([]), serial: 0, statuses: [], }
 }
 
 ///|
@@ -86,6 +88,12 @@ fn ax_can(abilities : UInt32, kind : Int32) -> Bool {
 /// previous offers in force, because the client still holds the previous tree.
 pub fn SceneDriver::ax_published(self : SceneDriver) -> Unit {
   self.ax_acked = self.ax_staged
+  for change in self.ax_acked.statuses {
+    let (note, text, serial) = change
+    note.announced = text
+    note.serial = serial
+  }
+  self.ax_acked.statuses.clear()
 }
 
 ///|
@@ -145,7 +153,8 @@ fn SceneDriver::ax_abilities(
   }
   let mut can = 0U
   // Either handler of a disclosure answers for both.
-  let opens = role is Some(Disclosure(_)) && (expand || click)
+  let opens = role is Some(Disclosure(_) | RequiredDisclosure) &&
+    (expand || click)
   if (click && !(wire is Some(Slider(_) | SpinButton(_) | Tree))) || opens {
     can = can | (1U << AX_PRESS)
   }
@@ -175,9 +184,33 @@ fn SceneDriver::stage_ax_offers(
   self : SceneDriver,
   rev : UInt32,
   nodes : Array[AxRec],
+  baseline : Bool,
 ) -> Unit {
   let offers : Map[UInt64, AxOffer] = Map([])
-  for node in nodes {
+  // Commit text and the serial only on acknowledgement. Hidden notes retain their history.
+  let mut serial = self.ax_acked.serial
+  let statuses = []
+  if baseline {
+    // A new client must not hear old serials when a modal later uncovers a status.
+    for _, note in self.ax_notes {
+      if note.serial != 0 {
+        statuses.push((note, note.announced, 0))
+      }
+    }
+  }
+  for i, node in nodes {
+    if node.role is Status && self.ax_notes.get(node.packed_id) is Some(note) {
+      let mut stamp = note.serial
+      if baseline || note.announced != node.label {
+        stamp = 0
+        if !baseline && !node.label.is_empty() {
+          serial = if serial == 2147483647 { 1 } else { serial + 1 }
+          stamp = serial
+        }
+        statuses.push((note, node.label, stamp))
+      }
+      nodes[i] = { ..node, row_count: stamp, }
+    }
     let binding = self.ax_binding(engine_unpack(node.packed_id))
     let since = match self.ax_acked.nodes.get(node.packed_id) {
       Some(old) if old.binding == binding => old.since
@@ -185,7 +218,7 @@ fn SceneDriver::stage_ax_offers(
     }
     offers[node.packed_id] = { binding, can: node.can, since, }
   }
-  self.ax_staged = { rev, nodes: offers, }
+  self.ax_staged = { rev, nodes: offers, serial, statuses, }
 }
 
 ///|

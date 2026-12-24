@@ -246,7 +246,7 @@ test "P33 grid header sort priorities, keyboard reorder and pointer reorder pres
     { column: 10UL, dir: Ascending, },
     { column: 20UL, dir: Ascending, },
   ])
-  assert_eq(f.ax_by_key(b).label, "C20 ↑2")
+  assert_eq(f.ax_by_key(b).label, "C20")
   assert_true(f.driver.focus_id(f.scene().find_unique_by_key(b)))
   f.step_key(@engine.vk_return)
   assert_eq(g.features.sorts.get()[1].dir, Descending)

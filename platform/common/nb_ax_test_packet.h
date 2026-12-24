@@ -32,6 +32,9 @@ static inline void nb_test_ax_packet(uint8_t *out, uint32_t rev, int fault) {
     nodes[i].row_count = count[i];
     nodes[i].w = nodes[i].h = 20;
   }
+  nodes[1].flags |= NB_AX_NODE_FLAG_SELECTED;
+  nodes[3].flags |= NB_AX_NODE_FLAG_SELECTED;
+  nodes[4].flags |= NB_AX_NODE_FLAG_SETTABLE;
   nodes[6].flags |= NB_AX_NODE_MIXED;
   nodes[7].flags |= 0x4000;
   int32_t cells[] = {1,1,1,1,2};

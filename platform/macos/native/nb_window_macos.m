@@ -736,7 +736,7 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *axStagedValues;
 @property(nonatomic, assign) uint64_t axStagedTotalBytes;
 @property(nonatomic, strong) NSMutableArray *axPendingNotifications;
-@property(nonatomic, copy) NSDictionary<NSNumber *, NSString *> *axAnnouncements;
+@property(nonatomic, assign) uint32_t axLastAnnouncement;
 @property(nonatomic, copy) NSArray *axStatuses;
 // Phase 3 P3.6: Per-window hardware presentation timestamp ring (independent of shared domain).
 @property(nonatomic, strong) NbPresentTracker *presentTracker;

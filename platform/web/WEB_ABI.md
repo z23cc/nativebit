@@ -163,11 +163,11 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 | 编号与角色 | 偏移 60、64 | 扩展 | ARIA |
 |---|---|---|---|
 | 37 Grid、38 Table | 总行数、总列数 | 无 | grid、table，aria-rowcount、aria-colcount |
-| 39 TableRow | 行号、0 | 无 | row，aria-rowindex |
+| 39 TableRow | 行号、0 | 无 | row，aria-rowindex，活动行由 grid 的 aria-activedescendant 引用 |
 | 40 ColumnHeader | 行号、列号 | 12 字节，行跨度、列跨度、排序（0 无、1 升、2 降） | columnheader，aria-sort |
 | 41 RowHeader、42 Cell | 行号、列号 | 8 字节，行跨度、列跨度 | rowheader、cell 或 gridcell |
 | 43 MenuCheck、44 MenuRadio | 序号、总数 | 无 | menuitemcheckbox、menuitemradio，aria-checked。仅复选允许 0x20000 表示 mixed |
-| 45 SpinButton | 保留 | 32 字节，小端双精度当前值、下限、上限、步长 | spinbutton，aria-valuenow、aria-valuemin、aria-valuemax、aria-valuetext |
+| 45 SpinButton | -1、缺省掩码（位 0 无下限，位 1 无上限，缺省处用当前值占位） | 32 字节，小端双精度当前值、下限、上限、步长 | spinbutton，aria-valuenow、aria-valuemin、aria-valuemax、aria-valuetext |
 
 标题和单元格均报告 `aria-rowindex`、`aria-colindex`、`aria-rowspan`、`aria-colspan`。坐标从 1 开始，跨度须大于零且不得越界。数值必须有限，当前值在上下限内，步长为正。
 
@@ -224,7 +224,7 @@ A Tooltip's `row_index` points to an earlier node with role `1..20`, or is `-1` 
 
 When DOM focus is inside a mirrored modal, the mirror forwards Tab, Shift+Tab and Escape to the runtime. It also forwards Enter and Space on pressable controls. During composition it leaves these keys to the IME. For users already focused in the mirror, DOM focus follows the accepted focus through modal entry, traversal and restoration. Canvas users keep their input path.
 
-每个 Status 节点独立维护一个隐藏的 `role="status"`、`aria-live="polite"` 区域。首次出现或文本变化时按树顺序更新，销毁时移除。
+Status 在偏移 64 存放窗口内递增的 31 位播报序号。首次同步为 0，重试沿用原序号。宿主只记最后一个序号，按模 2³¹ 的前半圈判断新消息。协商时创建一个隐藏的 `role="status"`、`aria-live="polite"` 区域。每批先清空，在下一任务中按树顺序用换行符连接并写入。
 
 ### Invalid controls and error messages
 

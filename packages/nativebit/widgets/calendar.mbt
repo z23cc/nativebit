@@ -569,7 +569,14 @@ fn Ui::calendar_month(
             border_width: 1.0,
           })
           if day >= 1 && day <= last {
-            self.calendar_day(s, cell, { ..month, day, }, spec, pick)
+            self.calendar_day(
+              s,
+              cell,
+              { ..month, day, },
+              @signal.AxPosition::new(day, last).unwrap(),
+              spec,
+              pick,
+            )
           }
         }
       }
@@ -589,6 +596,7 @@ fn Ui::calendar_day(
   sc : @signal.Scope,
   cell : @signal.NodeHandle,
   date : CalendarDate,
+  position : @signal.AxPosition,
   spec : CalendarSpec,
   pick : (CalendarDate) -> Unit,
 ) -> Unit {
@@ -666,7 +674,7 @@ fn Ui::calendar_day(
         CalendarDay(
           !((spec.mark)(date) is Plain),
           cursor.get() == date,
-          @signal.AxPosition::new(date.day, month_days(date.year, date.month)).unwrap(),
+          position,
           is_today(),
         ),
       ),

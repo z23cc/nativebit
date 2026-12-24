@@ -76,6 +76,8 @@ pub(all) enum AxRole {
   ToggleButton(Bool)
   /// Open. A button that shows or hides content; answers `on_ax_expand`, `on_action` or both.
   Disclosure(Bool)
+  RequiredDisclosure
+  GridRow(Int32, Bool, Bool)
   /// Position, `0.0` to `1.0`; the value annotation says it in words. Answers
   /// `on_ax_step` and `on_ax_set_range`.
   Slider(Float)
@@ -138,7 +140,7 @@ fn AxRole::code(self : AxRole) -> UInt32 {
     ModalDialog => 23U
     Link => 25U
     ToggleButton(_) => 26U
-    Disclosure(_) => 27U
+    Disclosure(_) | RequiredDisclosure => 27U
     Slider(_) => 28U
     ProgressBar(_) => 29U
     Separator => 30U
@@ -157,7 +159,7 @@ fn AxRole::code(self : AxRole) -> UInt32 {
     CurrentText(_) => 5U
     Grid(_, _) => @host.AX_ROLE_GRID
     Table(_, _) => @host.AX_ROLE_TABLE
-    TableRow(_, _) => @host.AX_ROLE_TABLE_ROW
+    GridRow(_, _, _) | TableRow(_, _) => @host.AX_ROLE_TABLE_ROW
     ColumnHeader(_, _) => @host.AX_ROLE_COLUMN_HEADER
     RowHeader(_) => @host.AX_ROLE_ROW_HEADER
     Cell(_, _) => @host.AX_ROLE_CELL
@@ -227,7 +229,8 @@ fn AxRole::state_flags(self : AxRole, enabled : Bool) -> UInt32 {
       ListOption(selected, active).state_flags(enabled)
     Tab(true) | TabItem(true, _) | TableRow(_, true) | Cell(_, true) =>
       FLAG_SELECTED
-    ComboBox(true) | Disclosure(true) => FLAG_EXPANDED
+    GridRow(_, sel, active) => ListOption(sel, active).state_flags(enabled)
+    ComboBox(true) | Disclosure(true) | RequiredDisclosure => FLAG_EXPANDED
     ListOption(selected, active) =>
       (if selected { FLAG_SELECTED } else { 0U }) |
       (if active && enabled { FLAG_ACTIVE } else { 0U })
@@ -255,6 +258,7 @@ fn AxRole::publishes_focusable(self : AxRole) -> Bool {
   | TabItem(_, _)
   | CurrentLink(_)
   | Grid(_, _)
+  | GridRow(_, _, _)
   | TableRow(_, _)
   | ColumnHeader(_, _)
   | Cell(_, _)
@@ -279,6 +283,8 @@ fn AxRole::links_owner(self : AxRole) -> Bool {
 ///|
 /// What the host declared about one node.
 priv struct AxNote {
+  mut announced : String
+  mut serial : Int32
   mut role : AxRole?
   mut label : String
   /// The value of a node that is not a field, a combo box's choice say.
@@ -380,6 +386,8 @@ fn SceneDriver::ax_note(self : SceneDriver, node : NodeHandle) -> AxNote? {
     Some(n) => Some(n)
     None => {
       let n : AxNote = {
+        announced: "",
+        serial: 0,
         role: None,
         label: "",
         value: "",
@@ -410,6 +418,8 @@ pub fn SceneDriver::set_ax_role(
 ) -> Bool {
   guard self.ax_note(node) is Some(n) else { return false }
   if n.role != role {
+    n.announced = ""
+    n.serial = 0
     n.role = role
     self.ax_revision = self.ax_revision + 1
   }
@@ -481,6 +491,43 @@ pub fn SceneDriver::set_ax_error_message(
 /// tree whose scene did not change.
 pub fn SceneDriver::ax_revision(self : SceneDriver) -> Int32 {
   self.ax_revision
+}
+
+///|
+/// A malformed table declaration must not invalidate the window.
+fn settle_table_role(
+  out : Array[AxRec],
+  parent : Int32,
+  role : AxRole,
+  text : Bool,
+) -> AxRole {
+  let fallback : AxRole = if text { StaticText } else { Group }
+  match role {
+    TableRow(index, _) | GridRow(index, _, _) => {
+      guard parent >= 0 &&
+        out[parent].role is (Table(_, _) | Grid(_, _)) &&
+        index > 0 &&
+        index <= out[parent].row_index else {
+        return fallback
+      }
+      role
+    }
+    ColumnHeader(c, _) | RowHeader(c) | Cell(c, _) => {
+      guard parent >= 0 &&
+        out[parent].role is (TableRow(_, _) | GridRow(_, _, _)) &&
+        out[parent].row_index == c.row else {
+        return fallback
+      }
+      let table = out[out[parent].parent_idx]
+      if c.rows - 1 <= table.row_index - c.row &&
+        c.columns - 1 <= table.row_count - c.column {
+        role
+      } else {
+        fallback
+      }
+    }
+    _ => role
+  }
 }
 
 ///|
@@ -643,8 +690,27 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       Some(n) => n.label
       None => ""
     }
-    // A list that only scrolls the options of the list box around it is nothing of its own.
+    let carries_input = has_click || focusable || pk == focused_pk
+    // The grid and its scrolling body share one keyboard stop. Route actions to its owner.
     if is_vl && parent_export >= 0 && out[parent_export].role is Grid(_, _) {
+      let grid = out[parent_export]
+      let enabled = (nd.control_flags & @engine.ctrl_disabled) == 0U
+      let can = self.ax_abilities(nd.id, source, enabled, has_click)
+      let mut flags = if enabled { FLAG_ENABLED } else { 0U }
+      if enabled && focusable {
+        flags = flags | FLAG_FOCUSABLE
+      }
+      if ax_can(can, AX_PRESS) {
+        flags = flags | FLAG_PRESS
+      }
+      if pk == focused_pk {
+        flags = flags | FLAG_FOCUSED
+        focused_idx = parent_export
+      }
+      if (grid.flags & FLAG_FOCUSED) == 0U {
+        out[parent_export] = { ..grid, packed_id: pk, flags, can, }
+      }
+      exported[pk] = parent_export
       export_of[i] = parent_export
       continue
     }
@@ -654,10 +720,10 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       None =>
         if field is Some(_) {
           Some(TextField)
-        } else if is_vl && in_box {
+        } else if is_vl && in_box && !carries_input {
           in_list_box[i] = true
           None
-        } else if is_row && in_list_box[p] {
+        } else if is_row && in_list_box[p] && !carries_input {
           None
         } else if is_vl {
           Some(List)
@@ -691,7 +757,12 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       n.owner != 0UL {
       parent_export = exported.get(n.owner).unwrap_or(parent_export)
     }
+    let role = settle_table_role(out, parent_export, role, nd.kind is Text)
     let mut r = nd.presented_rect
+    if role is TableRow(_, _) && out[parent_export].role is Table(_, _) {
+      let table = out[parent_export].rect
+      r = { ..r, x: table.x, w: table.w, }
+    }
     // A scrollable code field's editable text grows to its full content height
     // inside a clipped scroll box; export the visible box, not the overflowing text.
     if p >= 0 && p < i && self.code is Some(h) {
@@ -743,6 +814,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
         | Status
         | Link
         | ToggleButton(_)
+        | RequiredDisclosure
         | Disclosure(_)
         | Heading(_)
         | TreeItem(_) => if nd.kind is Text { nd.text } else { desc_text[i] }
@@ -796,6 +868,9 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       if role.allows_invalid() && note is Some({ invalid: true, .. }) {
         flags = flags | FLAG_INVALID
       }
+    }
+    if role is RequiredDisclosure {
+      flags = flags & (FLAG_FOCUSED | FLAG_EXPANDED)
     }
     let (row_index, row_count) = match role {
       ErrorMessage => {
@@ -857,8 +932,9 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       | OptionItem(_, _, pos)
       | MenuCheck(_, pos)
       | MenuRadio(_, pos) => (pos.index, pos.size)
+      SpinButton(range) => (-1, range.missing_bounds)
       Grid(rows, cols) | Table(rows, cols) => (rows.max(0), cols.max(1))
-      TableRow(row, _) => (row, 0)
+      GridRow(row, _, _) | TableRow(row, _) => (row, 0)
       ColumnHeader(c, _) | RowHeader(c) | Cell(c, _) => (c.row, c.column)
       _ => (-1, 0)
     }
@@ -1013,8 +1089,9 @@ fn SceneDriver::ax_read_packet(
 pub fn SceneDriver::encode_ax_publish_packet_v7(
   self : SceneDriver,
   rev : UInt32,
+  baseline~ : Bool = false,
 ) -> @host.AxEncodedPacket? {
-  ax_publish_packet(self.encode_ax(rev))
+  ax_publish_packet(self.encode_ax(rev, baseline~))
 }
 
 ///|
@@ -1036,6 +1113,7 @@ fn ax_publish_packet(
 fn SceneDriver::encode_ax(
   self : SceneDriver,
   rev : UInt32,
+  baseline~ : Bool = false,
 ) -> (FixedArray[Byte], UInt32)? {
   guard self.ax_records() is Some((nodes, focused_idx, tree_truncated)) else {
     return None
@@ -1043,7 +1121,7 @@ fn SceneDriver::encode_ax(
   let n = nodes.length()
   let masked = rev & NBAX_REV_MASK
   let stamp = if masked == 0U { 1U } else { masked }
-  self.stage_ax_offers(stamp, nodes)
+  self.stage_ax_offers(stamp, nodes, baseline)
   let mut str_truncated = false
   let pool : Array[Byte] = []
   let label_offs = FixedArray::make(n, 0U)

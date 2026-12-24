@@ -421,7 +421,7 @@ pub fn Ui::data_grid(
       rsc.effect(() => {
         self.driver.set_ax_role(
           row,
-          Some(TableRow(index + 2, (state.selected)())),
+          Some(GridRow(index + 2, (state.selected)(), (state.active)())),
         )
         |> ignore
       })
@@ -768,6 +768,9 @@ pub fn Ui::data_grid_header(
       }
       self.driver.set_ax_hidden(text, true) |> ignore
       self.bind_ax_label(sc, cell, () => {
+        if in_grid {
+          return col.title
+        }
         match dir() {
           Some(Ascending) => col.title + ", " + col.ascending_label
           Some(Descending) => col.title + ", " + col.descending_label

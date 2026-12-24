@@ -261,7 +261,7 @@ test "data grid AX reports grid, rows and column headers" {
   let list = recs.filter(r => r.role == 37U)
   assert_eq(list.length(), 1)
   assert_true(recs.any(r => r.role == 39U && r.label == "Record 10"))
-  assert_true(recs.any(r => r.role == 40U && r.label == "ID, sorted ascending"))
+  assert_true(recs.any(r => r.role == 40U && r.label == "ID"))
   assert_true(recs.any(r => r.role == 40U && r.label == "Status"))
   assert_false(recs.any(r => r.role == 2U && r.label.contains("Status")))
 }

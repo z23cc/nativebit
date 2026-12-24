@@ -194,8 +194,7 @@ fn Ui::hold_button(
 ///   text dimmed and commits nothing. A caller that ignores a commit gets its own value shown
 ///   again, and an unmounted field loses what was typed.
 /// - A `value` that is NaN or infinite shows an empty field.
-/// - AX: no stepper role exists in NBAX, so it is a text field named `label` whose text is the
-///   value, beside two buttons.
+/// - AX exposes the editable spin button, its step and any supplied bounds.
 ///
 /// Returns the field node.
 pub fn Ui::number_input(
@@ -317,16 +316,12 @@ pub fn Ui::number_input(
   )
   self.driver.on_ax_step(field, move_by) |> ignore
   sc.effect(() => {
-    let lo = spec.min
-      .bind(d => d.to_double())
-      .unwrap_or(-1.7976931348623157e308)
-    let hi = spec.max
-      .bind(d => d.to_double())
-      .unwrap_or(1.7976931348623157e308)
-      .max(lo)
+    let lo = spec.min.bind(d => d.to_double())
+    let hi = spec.max.bind(d => d.to_double()).map(h => h.max(lo.unwrap_or(h)))
     let v = current().bind(d => spec.settle(d)).unwrap_or(value())
-    let range = @signal.AxRange::new(
-      v.clamp(min=lo, max=hi),
+    let bounded = v.max(lo.unwrap_or(v))
+    let range = @signal.AxRange::optional(
+      bounded.min(hi.unwrap_or(bounded)),
       lo,
       hi,
       spec.step.to_double().unwrap_or(1.0),

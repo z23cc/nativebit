@@ -580,7 +580,7 @@ async function verifyLayers(page, viewport, shot) {
   await assertTabPanel(mirror, "Layers");
   await checkFits([layers, review, show, dismiss]);
   assert.equal(await dismiss.getAttribute("aria-disabled"), "true");
-  assert.equal(await live.count(), 0);
+  assert.equal(await live.count(), 1);
   await checkTip(false);
 
   const point = await canvasPoint(page, review);
@@ -639,7 +639,7 @@ async function verifyLayers(page, viewport, shot) {
   await press("Enter");
   assert.notEqual(await preview.getAttribute("data-nb-id"), firstId);
   const repeatedText = await live.textContent();
-  assert.equal(await firstRegion.evaluate(el => el.isConnected), false, "Repeat replaces the live region");
+  assert.equal(await firstRegion.evaluate(el => el.isConnected), true, "Repeat retains the live region");
   await firstRegion.dispose();
   assert.equal(await liveText(), "Preview ready");
   await checkTip(false);

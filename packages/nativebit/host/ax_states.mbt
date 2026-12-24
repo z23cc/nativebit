@@ -69,6 +69,7 @@ pub struct AxRange {
   min : Double
   max : Double
   step : Double
+  missing_bounds : Int32
 }
 
 ///|
@@ -84,7 +85,7 @@ pub fn AxRange::new(
     !min.is_inf() &&
     !max.is_inf() &&
     !step.is_inf() {
-    Some({ value, min, max, step, })
+    Some({ value, min, max, step, missing_bounds: 0, })
   } else {
     None
   }
@@ -238,7 +239,8 @@ fn ax_read_extension(
       guard AxRange::new(read(0), read(8), read(16), read(24)) is Some(r) else {
         return None
       }
-      Some(Range(r))
+      guard col >= 0 && col <= 3 else { return None }
+      Some(Range({ ..r, missing_bounds: col, }))
     }
     _ => Some(Empty)
   }
@@ -252,4 +254,19 @@ pub fn AxCurrent::flags(self : AxCurrent) -> UInt32 {
     Date => 0xC000U
     True => 0x10000U
   }
+}
+
+///|
+pub fn AxRange::optional(
+  value : Double,
+  min : Double?,
+  max : Double?,
+  step : Double,
+) -> AxRange? {
+  let missing_bounds = (if min is None { 1 } else { 0 }) +
+    (if max is None { 2 } else { 0 })
+  AxRange::new(value, min.unwrap_or(value), max.unwrap_or(value), step).map(r => {
+    ..r,
+    missing_bounds,
+  })
 }

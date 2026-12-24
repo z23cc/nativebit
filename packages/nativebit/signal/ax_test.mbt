@@ -384,3 +384,49 @@ test "AX actions by NBAX packed id press, wait out a Retry, and refuse stale ids
   assert_true(driver.take_actions() == [Invoke(7, "", 3UL)])
   assert_false(driver.push_ax_action_packed(1, packed + (1UL << 32)))
 }
+
+///|
+test "randomly nested table declarations cannot invalidate the tree" {
+  let (_, driver) = sig_driver()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let nodes = [root]
+  let mut seed = 7321U
+  let pick = fn(n : Int32) {
+    seed = seed * 1664525U + 1013904223U
+    ((seed >> 8) % n.reinterpret_as_uint()).reinterpret_as_int()
+  }
+  for i in 0..<300 {
+    let node = @signal.NodeHandle::box(
+      driver.root_scope(),
+      driver.scene(),
+      (i + 2).to_uint64(),
+      layout=ax_row(),
+    )
+    assert_true(nodes[pick(nodes.length())].append(node))
+    nodes.push(node)
+  }
+  for rev in 1..<20 {
+    for node in nodes {
+      let c = @signal.AxCell::new(
+        1 + pick(5),
+        1 + pick(4),
+        rows=pick(3) + 1,
+        columns=pick(3) + 1,
+      ).unwrap()
+      let role : @signal.AxRole = match pick(8) {
+        0 => Grid(pick(4), pick(4))
+        1 => Table(pick(4), pick(4))
+        2 => TableRow(pick(6) - 1, true)
+        3 => ColumnHeader(c, Ascending)
+        4 => RowHeader(c)
+        5 => GridRow(pick(5), false, true)
+        6 => Cell(c, true)
+        _ => Group
+      }
+      driver.set_ax_role(node, Some(role)) |> ignore
+    }
+    driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+    let packet = driver.encode_ax_packet_v7(rev.reinterpret_as_uint()).unwrap()
+    assert_true(@host.decode_nbax_v7(packet) is Ok(_))
+  }
+}

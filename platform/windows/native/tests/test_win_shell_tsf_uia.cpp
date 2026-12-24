@@ -1415,6 +1415,7 @@ void test_uia_v4(int64_t app) {
   check_text(tooltip_provider, UIA_NamePropertyId, L"Hint");
 
   nodes.push_back(status);
+  nodes.back().row_count = 1;
   commit(nodes, 1, 1);
   commit(nodes, 0);
   auto *status_fragment = uia_navigate(tooltip_fragment, NavigateDirection_NextSibling);
@@ -1461,29 +1462,36 @@ void test_uia_v4(int64_t app) {
   nodes.pop_back();
   commit(nodes, 1);
   nodes.push_back(hidden_status);
-  commit(nodes, 1, 1);
+  commit(nodes, 1);
   nodes.back().label = u"Updated";
+  nodes.back().row_count = 2;
   commit(nodes, 0, 1);
   nodes.back().pk++;
+  nodes.back().row_count = 3;
   commit(nodes, 1, 1);
   nodes.back().label.clear();
   commit(nodes, 0);
+  nodes.back().row_count = 4;
   nodes.back().label = u"Updated";
   commit(nodes, 0, 1);
 
   AxNodeSpec duplicate_status = status;
   duplicate_status.pk += 2;
   duplicate_status.label = u"Second status";
+  duplicate_status.row_count = 5;
   nodes.push_back(duplicate_status);
   commit(nodes, 1, 1);
   std::vector<uint64_t> spoken;
   nb_win_uia_test_status_log(ctx(w), &spoken);
+  nodes.back().row_count = 6;
   nodes.back().label = u"Changed second status";
   commit(nodes, 0, 1);
   CHECK(spoken == std::vector<uint64_t>{duplicate_status.pk});
   spoken.clear();
   nodes[nodes.size()-2].label = u"First";
   nodes.back().label = u"Second";
+  nodes[nodes.size()-2].row_count = 7;
+  nodes.back().row_count = 8;
   commit(nodes, 0, 2);
   for (int i = 0; i < 30; ++i) commit(nodes, 0);
   CHECK((spoken == std::vector<uint64_t>{nodes[nodes.size()-2].pk, duplicate_status.pk}));
@@ -1494,8 +1502,10 @@ void test_uia_v4(int64_t app) {
   ctx(w)->in_live_sizing = true;
   CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
   nodes.back().label = u"Resizing";
+  nodes.back().row_count = 10;
   commit(nodes, 0);
   nodes.back().label = u"Resized";
+  nodes.back().row_count = 11;
   commit(nodes, 0);
   const int32_t before_sizing_end = notifications();
   ctx(w)->in_live_sizing = false;
@@ -1507,7 +1517,7 @@ void test_uia_v4(int64_t app) {
   CHECK(nb_host_window_ax_check_inactivity(w, nb_host_now_ns() + 31000000000ULL) == 1);
   CHECK(nb_host_window_ax_is_active(w) == 0);
   CHECK(uia_navigate(root_fragment, NavigateDirection_FirstChild) == nullptr);
-  commit(nodes, 1, 1);
+  commit(nodes, 1);
 
   status_provider->Release();
   status_fragment->Release();
@@ -2041,6 +2051,15 @@ void test_uia_v6(int64_t app) {
   IRawElementProviderSimple *cell = nullptr;
   CHECK(grid->GetItem(4999,2,&cell)==S_OK && cell);
   auto *cell_item = uia_interface<IGridItemProvider>(cell);
+  auto *selected_cell = uia_interface<ISelectionItemProvider>(cell);
+  BOOL selected_now = FALSE;
+  CHECK(selected_cell->get_IsSelected(&selected_now)==S_OK && selected_now);
+  selected_cell->Release();
+  auto *selection_grid = uia_interface<ISelectionProvider>(grid_fragment);
+  SAFEARRAY *chosen = nullptr;
+  CHECK(selection_grid->GetSelection(&chosen)==S_OK && chosen && chosen->rgsabound[0].cElements==2);
+  SafeArrayDestroy(chosen);
+  selection_grid->Release();
   CHECK(cell_item->get_ColumnSpan(&count)==S_OK && count==2);
   cell_item->Release();
   cell->Release();

@@ -205,7 +205,6 @@ static void nb_ax_invalidate_window(NbWindowContext *ctx) {
   ctx.axFocusedIndex = -1;
   ctx.axSnapshotRev = 0U;
   ctx.axStatuses = nil;
-  ctx.axAnnouncements = nil;
   ctx.axStagedRev = 0U;
   if (ctx.axStagedValues != nil) {
     [ctx.axStagedValues removeAllObjects];
@@ -266,25 +265,24 @@ static void nb_ax_announce_current_status(NbWindowContext *ctx) {
   if (ctx.inLiveResize) return;
   id target = (ctx.nsWindow != nil) ? (id)ctx.nsWindow : (id)ctx.metalView;
   if (!target) return;
-  NSMutableDictionary *next = [NSMutableDictionary dictionary];
   for (NbAxElement *status in ctx.axStatuses) {
     NSString *text = status.axLabel;
-    if (!text.length) continue;
-    NSNumber *key = @(status.packedId);
-    next[key] = text;
-    if ([ctx.axAnnouncements[key] isEqualToString:text]) continue;
-  NSDictionary *info = @{
-    NSAccessibilityAnnouncementKey : text,
-    NSAccessibilityPriorityKey : @(NSAccessibilityPriorityMedium),
-  };
-  g_nb_test_ax_notifications_posted += 1;
-  g_nb_test_last_ax_announcement = info;
-  if (!g_nb_test_suppress_ax_notifications) {
-    NSAccessibilityPostNotificationWithUserInfo(
-        target, NSAccessibilityAnnouncementRequestedNotification, info);
+    uint32_t serial = status.rowCount;
+    uint32_t delta = (serial - ctx.axLastAnnouncement) & 0x7fffffffU;
+    if (!text.length || status.rowCount <= 0 ||
+        (ctx.axLastAnnouncement && (!delta || delta >= 0x40000000U))) continue;
+    ctx.axLastAnnouncement = serial;
+    NSDictionary *info = @{
+      NSAccessibilityAnnouncementKey : text,
+      NSAccessibilityPriorityKey : @(NSAccessibilityPriorityMedium),
+    };
+    g_nb_test_ax_notifications_posted += 1;
+    g_nb_test_last_ax_announcement = info;
+    if (!g_nb_test_suppress_ax_notifications) {
+      NSAccessibilityPostNotificationWithUserInfo(
+          target, NSAccessibilityAnnouncementRequestedNotification, info);
+    }
   }
-  }
-  ctx.axAnnouncements = next;
 }
 
 static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx) {
@@ -384,7 +382,7 @@ static BOOL nb_ax_role_has_expanded(uint32_t role) {
 
 // Containers that report their current items (nbReportedItems).
 static BOOL nb_ax_role_reports_items(uint32_t role) {
-  return role == NB_AX_ROLE_TAB_LIST || role == NB_AX_ROLE_LIST_BOX || role == NB_AX_ROLE_TREE;
+  return role == NB_AX_ROLE_TAB_LIST || role == NB_AX_ROLE_LIST_BOX || role == NB_AX_ROLE_TREE || role == NB_AX_ROLE_GRID;
 }
 
 static BOOL nb_ax_role_has_relation(uint32_t role) {
@@ -525,6 +523,9 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 
 // The element that holds the runtime's focus on behalf of this one: the Tree of an active row.
 - (NbAxElement *)nbFocusOwner {
+  if (self.axRole == NB_AX_ROLE_TABLE_ROW && (self.axFlags & NB_AX_NODE_FLAG_ACTIVE) &&
+      [self.axParent isKindOfClass:[NbAxElement class]] &&
+      (((NbAxElement *)self.axParent).axFlags & NB_AX_NODE_FLAG_FOCUSED)) return self.axParent;
   if ((self.axFlags & NB_AX_NODE_FLAG_ACTIVE) != 0U && self.axRole == NB_AX_ROLE_TREE_ITEM) {
     NbAxElement *tree = [self nbOutline];
     if ((tree.axFlags & NB_AX_NODE_FLAG_FOCUSED) != 0U) {
@@ -537,6 +538,8 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 // What AppKit is told has the focus when this element holds it: a Tree hands it to its active row,
 // which may differ from the selected ones.
 - (NbAxElement *)nbFocusTarget {
+  if (self.axRole == NB_AX_ROLE_GRID)
+    return [self nbChildrenWithRole:NB_AX_ROLE_TABLE_ROW flag:NB_AX_NODE_FLAG_ACTIVE].firstObject ?: self;
   if (self.axRole == NB_AX_ROLE_TREE) {
     for (NbAxElement *row in [self nbOutlineRows]) {
       if ((row.axFlags & NB_AX_NODE_FLAG_ACTIVE) != 0U) {
@@ -690,6 +693,9 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 // Tree's active row is the focused element instead (nbFocusTarget).
 // Publishing compares this before and after commit, so accessors and notifications cannot disagree.
 - (NSArray<NbAxElement *> *)nbReportedItems {
+  if (self.axRole == NB_AX_ROLE_GRID) {
+    return [self nbChildrenWithRole:NB_AX_ROLE_TABLE_ROW flag:NB_AX_NODE_FLAG_SELECTED];
+  }
   if (self.axRole == NB_AX_ROLE_TAB_LIST) {
     NbAxElement *tab = [self nbChildrenWithRole:NB_AX_ROLE_TAB flag:NB_AX_NODE_FLAG_SELECTED].firstObject;
     return (tab != nil) ? @[tab] : @[];
@@ -723,6 +729,7 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 - (id)accessibilityValue {
+  if (self.axRole == NB_AX_ROLE_COLUMN_HEADER) return nil;
   if (!self.invalidated && nb_ax_role_is_checkable(self.axRole)) {
     [self nbTouchQueried];
     return @((self.axFlags & NB_AX_NODE_FLAG_CHECKED) != 0U ? 1 : 0);
@@ -751,12 +758,14 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 - (id)accessibilityMinValue {
+  if (self.axRole == NB_AX_ROLE_SPIN_BUTTON && (self.rowCount & 1)) return nil;
   if (self.invalidated || !nb_ax_role_is_range(self.axRole)) return nil;
   [self nbTouchQueried];
   return @(self.axRole == NB_AX_ROLE_SPIN_BUTTON ? self.state.min : 0.0);
 }
 
 - (id)accessibilityMaxValue {
+  if (self.axRole == NB_AX_ROLE_SPIN_BUTTON && (self.rowCount & 2)) return nil;
   if (self.invalidated || !nb_ax_role_is_range(self.axRole)) return nil;
   [self nbTouchQueried];
   return @(self.axRole == NB_AX_ROLE_SPIN_BUTTON ? self.state.max : 100.0);
@@ -788,8 +797,10 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
     return role == NB_AX_ROLE_COMBO_BOX && [self nbCanRequestExpanded];
   }
   if (selector == @selector(isAccessibilitySelected)) {
-    return role == NB_AX_ROLE_LIST_OPTION || role == NB_AX_ROLE_TREE_ITEM;
+    return role == NB_AX_ROLE_LIST_OPTION || role == NB_AX_ROLE_TREE_ITEM || role == NB_AX_ROLE_TABLE_ROW || role == NB_AX_ROLE_CELL;
   }
+  if (role == NB_AX_ROLE_SPIN_BUTTON && selector == @selector(accessibilityMinValue)) return !(self.rowCount & 1);
+  if (role == NB_AX_ROLE_SPIN_BUTTON && selector == @selector(accessibilityMaxValue)) return !(self.rowCount & 2);
   if (selector == @selector(accessibilityMinValue) ||
       selector == @selector(accessibilityMaxValue) ||
       selector == @selector(accessibilityValueDescription)) {
@@ -813,8 +824,8 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (selector == @selector(setAccessibilityDisclosed:)) {
     return role == NB_AX_ROLE_TREE_ITEM && [self nbCanRequestExpanded];
   }
-  if (selector == @selector(setAccessibilityValue:) && role >= NB_AX_ROLE_LINK) {
-    return [self nbCanSetRange];
+  if (selector == @selector(setAccessibilityValue:)) {
+    return (self.axFlags & NB_AX_NODE_FLAG_ENABLED) && (self.axFlags & NB_AX_NODE_FLAG_SETTABLE);
   }
   if (selector == @selector(accessibilitySelectedChildren)) {
     return role == NB_AX_ROLE_LIST_BOX;
@@ -903,7 +914,7 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 
 - (BOOL)isAccessibilitySelected {
   if (self.invalidated ||
-      (self.axRole != NB_AX_ROLE_LIST_OPTION && self.axRole != NB_AX_ROLE_TREE_ITEM)) {
+      (self.axRole != NB_AX_ROLE_LIST_OPTION && self.axRole != NB_AX_ROLE_TREE_ITEM && self.axRole != NB_AX_ROLE_CELL && self.axRole != NB_AX_ROLE_TABLE_ROW)) {
     return NO;
   }
   [self nbTouchQueried];
@@ -926,6 +937,8 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 - (NSArray *)accessibilitySelectedRows {
+  if (!self.invalidated && self.axRole == NB_AX_ROLE_GRID)
+    return [self nbChildrenWithRole:NB_AX_ROLE_TABLE_ROW flag:NB_AX_NODE_FLAG_SELECTED];
   if (self.invalidated || self.axRole != NB_AX_ROLE_TREE) return @[];
   [self nbTouchQueried];
   return [self nbReportedItems];
@@ -1166,7 +1179,15 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 - (void)setAccessibilityValue:(id)value {
+  if (!(self.axFlags & NB_AX_NODE_FLAG_SETTABLE)) return;
+  if ([value isKindOfClass:[NSNumber class]] && self.axRole != NB_AX_ROLE_SLIDER) value = [value stringValue];
   if (self.axRole == NB_AX_ROLE_SLIDER) {
+    if ([value isKindOfClass:[NSString class]]) {
+      NSScanner *scanner = [NSScanner scannerWithString:value];
+      double percent;
+      if (![scanner scanDouble:&percent] || !scanner.isAtEnd) return;
+      value = @(percent);
+    }
     [self nbSetRangeValue:value];
     return;
   }
@@ -1891,7 +1912,7 @@ int32_t nb_host_window_publish_ax_snapshot(
     }
     for (NbAxElement *el in selectedChildrenChangedEls) {
       nb_ax_post_or_defer_notification(
-          ctx, el, el.axRole == NB_AX_ROLE_TREE
+          ctx, el, (el.axRole == NB_AX_ROLE_TREE || el.axRole == NB_AX_ROLE_GRID)
                        ? NSAccessibilitySelectedRowsChangedNotification
                        : NSAccessibilitySelectedChildrenChangedNotification);
     }

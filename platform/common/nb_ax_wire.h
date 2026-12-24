@@ -30,7 +30,8 @@ static inline uint32_t nb_ax_role_mask(uint32_t role) {
     case NB_AX_ROLE_COLUMN_HEADER:
     case NB_AX_ROLE_ROW_HEADER: return control | NB_AX_NODE_FLAG_PRESS;
     case NB_AX_ROLE_CELL:
-    case NB_AX_ROLE_TABLE_ROW: return control | NB_AX_NODE_FLAG_PRESS | NB_AX_NODE_FLAG_SELECTED;
+      return control | NB_AX_NODE_FLAG_PRESS | NB_AX_NODE_FLAG_SELECTED;
+    case NB_AX_ROLE_TABLE_ROW: return control | NB_AX_NODE_FLAG_PRESS | NB_AX_NODE_FLAG_SELECTED | NB_AX_NODE_FLAG_ACTIVE;
     case NB_AX_ROLE_MENU_CHECK:
     case NB_AX_ROLE_MENU_RADIO: return control | NB_AX_NODE_FLAG_PRESS | NB_AX_NODE_FLAG_CHECKED |
         (role == NB_AX_ROLE_MENU_CHECK ? NB_AX_NODE_MIXED : 0U);
@@ -213,7 +214,7 @@ static inline int nb_ax_read_state(const uint8_t *records, const uint8_t **curso
       memcpy(&s->min, p + 8, 8);
       memcpy(&s->max, p + 16, 8);
       memcpy(&s->step, p + 24, 8);
-      return -DBL_MAX <= s->min && s->min <= s->value && s->value <= s->max &&
+      return n.row_count >= 0 && n.row_count <= 3 && -DBL_MAX <= s->min && s->min <= s->value && s->value <= s->max &&
              s->max <= DBL_MAX && s->step > 0 && s->step <= DBL_MAX;
     default: return 1;
   }

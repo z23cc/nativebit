@@ -19,6 +19,7 @@ fn Ui::disclosure_header(
   open : () -> Bool,
   on_toggle : (Bool) -> Unit,
   enabled : () -> Bool,
+  locked~ : () -> Bool = () => false,
   embedded~ : Bool = false,
   keys~ : () -> Array[(UInt32, () -> Unit)] = no_keys,
 ) -> @signal.NodeHandle {
@@ -76,7 +77,11 @@ fn Ui::disclosure_header(
   self.driver.on_ax_expand(row, want => if want != open() { on_toggle(want) })
   |> ignore
   sc.effect(() => {
-    self.driver.set_ax_role(row, Some(Disclosure(open()))) |> ignore
+    self.driver.set_ax_role(
+      row,
+      Some(if locked() { RequiredDisclosure } else { Disclosure(open()) }),
+    )
+    |> ignore
   })
   self.bind_ax_label(sc, row, label)
   row
@@ -248,11 +253,7 @@ pub fn Ui::accordion(
   self.driver.set_ax_role(root, Some(Group)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
   let headers : Array[@signal.NodeHandle] = []
-  let usable = (i : Int32) => {
-    enabled() &&
-    !items[i].disabled &&
-    (collapsible || open().length() != 1 || !open().contains(items[i].key))
-  }
+  let usable = (i : Int32) => enabled() && !items[i].disabled
   // Wraps at the ends, as a roving group does.
   let move_to = (from : Int32, step : Int32) => {
     let n = headers.length()
@@ -285,6 +286,7 @@ pub fn Ui::accordion(
       () => shown.get(),
       toggle,
       () => usable(i),
+      locked=() => !collapsible && shown.get() && open().length() == 1,
       keys=() => {
         [
           (@engine.chord_key(0U, @engine.vk_up), () => move_to(i - 1, -1)),

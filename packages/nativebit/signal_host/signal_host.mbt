@@ -977,7 +977,11 @@ fn SignalHost::sync_ax(self : SignalHost, code : Int32) -> Unit {
   }
   guard self.ax_wait_ns(now) == Some(0UL) else { return }
   let d = self.host.driver()
-  guard d.encode_ax_publish_packet_v7(self.ax_rev + 1U) is Some({ bytes, .. }) else {
+  guard d.encode_ax_publish_packet_v7(
+      self.ax_rev + 1U,
+      baseline=!self.ax_synced,
+    )
+    is Some({ bytes, .. }) else {
     self.ax_not_before_ns = now + AX_THROTTLE_NS
     return
   }

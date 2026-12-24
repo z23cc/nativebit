@@ -746,7 +746,9 @@ fn ax_role_mask(role : UInt32) -> UInt32 {
   } else if role >= AX_ROLE_GRID && role <= AX_ROLE_CELL {
     control |
     ax_node_flag_press |
-    (if role == AX_ROLE_TABLE_ROW || role == AX_ROLE_CELL {
+    (if role == AX_ROLE_TABLE_ROW {
+      ax_node_flag_active | ax_node_flag_selected
+    } else if role == AX_ROLE_CELL {
       ax_node_flag_selected
     } else {
       0U
@@ -1602,7 +1604,15 @@ fn encode_nbax(
     } else {
       0
     }
-    nbax_write_i32_le(out, base + 64, row_count)
+    nbax_write_i32_le(
+      out,
+      base + 64,
+      if extension_value is Range(r) {
+        r.missing_bounds
+      } else {
+        row_count
+      },
+    )
     nbax_write_u32_le(out, base + 68, val_totals[i])
   }
 

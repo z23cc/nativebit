@@ -287,8 +287,10 @@ pub struct AxRange {
   min : Double
   max : Double
   step : Double
+  missing_bounds : Int32
 }
 pub fn AxRange::new(Double, Double, Double, Double) -> Self?
+pub fn AxRange::optional(Double, Double?, Double?, Double) -> Self?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AxRole {

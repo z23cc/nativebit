@@ -117,7 +117,7 @@ struct NbAxShared {
   // Committed snapshot before the first commit deferred by live sizing; diffed when sizing ends.
   bool pending_state_armed = false;
   NbSnapPtr pending_state_base;
-  std::unordered_map<uint64_t, std::vector<uint16_t>> statuses;
+  uint32_t last_announcement = 0;
   std::vector<uint64_t> *test_status_log = nullptr;
   int32_t notifications_raised = 0;
 };
@@ -290,11 +290,13 @@ bool nb_is_toggle_role(uint32_t role) {
 }
 
 bool nb_is_selection_item_role(uint32_t role) {
+  if (role == NB_AX_ROLE_TABLE_ROW || role == NB_AX_ROLE_CELL) return true;
   return role == NB_AX_ROLE_MENU_RADIO || role == NB_AX_ROLE_RADIO_BUTTON || role == NB_AX_ROLE_TAB || role == NB_AX_ROLE_LIST_OPTION ||
          role == NB_AX_ROLE_TREE_ITEM;
 }
 
 bool nb_is_selection_role(uint32_t role) {
+  if (role == NB_AX_ROLE_GRID) return true;
   return role == NB_AX_ROLE_RADIO_GROUP || role == NB_AX_ROLE_TAB_LIST || role == NB_AX_ROLE_LIST_BOX ||
          role == NB_AX_ROLE_TREE;
 }
@@ -331,13 +333,13 @@ bool nb_has_pattern(const NbAxNode &n, PATTERNID pattern) {
     case UIA_InvokePatternId: return !nb_is_choice_role(n.role) && (n.flags & NB_AX_NODE_FLAG_PRESS) != 0U;
     case UIA_ValuePatternId:
       return n.role == NB_AX_ROLE_SPIN_BUTTON || nb_is_settable(n) || n.role == NB_AX_ROLE_TEXT_FIELD || n.role == NB_AX_ROLE_TEXT_AREA ||
-             n.role == NB_AX_ROLE_COMBO_BOX || (n.value && !n.value->empty());
+             n.role == NB_AX_ROLE_COMBO_BOX || (n.role != NB_AX_ROLE_COLUMN_HEADER && n.value && !n.value->empty());
     case UIA_TogglePatternId: return nb_is_toggle_role(n.role);
     case UIA_SelectionPatternId: return nb_is_selection_role(n.role);
     case UIA_SelectionItemPatternId: return nb_is_selection_item_role(n.role);
     case UIA_ExpandCollapsePatternId: return nb_is_expand_role(n.role);
     // An indeterminate progress bar has no value to report.
-    case UIA_RangeValuePatternId: return n.role == NB_AX_ROLE_SPIN_BUTTON || (nb_is_range_role(n.role) && n.row_index >= 0);
+    case UIA_RangeValuePatternId: return n.role == NB_AX_ROLE_SPIN_BUTTON ? n.row_count == 0 : (nb_is_range_role(n.role) && n.row_index >= 0);
     default: return false;
   }
 }
@@ -379,6 +381,10 @@ int32_t nb_selection_container_of(const NbAxSnapshot &snap, int32_t idx) {
   const int32_t p = item.parent;
   if (p < 0) return -1;
   const uint32_t parent_role = snap.nodes[static_cast<size_t>(p)].role;
+  if (item.role == NB_AX_ROLE_TABLE_ROW || item.role == NB_AX_ROLE_CELL) {
+    const int32_t grid = item.role == NB_AX_ROLE_CELL ? snap.nodes[p].parent : p;
+    return grid >= 0 && snap.nodes[grid].role == NB_AX_ROLE_GRID ? grid : -1;
+  }
   if (item.role == NB_AX_ROLE_MENU_RADIO) return parent_role == 8U ? p : -1;
   if (item.role == NB_AX_ROLE_TAB) return parent_role == NB_AX_ROLE_TAB_LIST ? p : -1;
   if (item.role == NB_AX_ROLE_LIST_OPTION) return parent_role == NB_AX_ROLE_LIST_BOX ? p : -1;
@@ -997,7 +1003,9 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     *pRetVal = FALSE;
     NbAxNode n;
     NbSnapPtr snap;
-    return Resolve(&snap, &n, UIA_SelectionPatternId);
+    const HRESULT hr = Resolve(&snap, &n, UIA_SelectionPatternId);
+    if (SUCCEEDED(hr)) *pRetVal = n.role == NB_AX_ROLE_GRID;
+    return hr;
   }
   STDMETHODIMP get_IsSelectionRequired(BOOL *pRetVal) override {
     if (pRetVal == nullptr) return E_INVALIDARG;
@@ -1233,16 +1241,15 @@ struct NbNotify {
 };
 
 void nb_take_status_locked(NbAxShared *sh, NbNotify *out) {
-  decltype(sh->statuses) next;
-  if (sh->committed) {
-    for (const auto &s : sh->committed->nodes) {
-      if (s.role != NB_AX_ROLE_STATUS || s.label.empty()) continue;
-      auto old = sh->statuses.find(s.packed_id);
-      if (old == sh->statuses.end() || old->second != s.label) out->statuses.push_back(s.packed_id);
-      next.emplace(s.packed_id, s.label);
-    }
+  if (!sh->committed) return;
+  for (const auto &s : sh->committed->nodes) {
+    if (s.role != NB_AX_ROLE_STATUS || s.label.empty() || s.row_count <= 0) continue;
+    const uint32_t serial = static_cast<uint32_t>(s.row_count);
+    const uint32_t delta = (serial - sh->last_announcement) & 0x7fffffffU;
+    if (sh->last_announcement && (!delta || delta >= 0x40000000U)) continue;
+    sh->last_announcement = serial;
+    out->statuses.push_back(s.packed_id);
   }
-  sh->statuses.swap(next);
 }
 
 bool nb_same_value(const std::shared_ptr<const std::vector<uint16_t>> &a,
@@ -1507,9 +1514,10 @@ int32_t nb_effective_focus(const NbAxSnapshot &snap) {
   const int32_t focused = snap.focused_idx;
   if (focused < 0) return focused;
   const NbAxNode &trigger = snap.nodes[static_cast<size_t>(focused)];
-  const bool tree = trigger.role == NB_AX_ROLE_TREE;
+  const bool grid = trigger.role == NB_AX_ROLE_GRID;
+  const bool tree = grid || trigger.role == NB_AX_ROLE_TREE;
   if (!tree && (trigger.role != NB_AX_ROLE_COMBO_BOX || !nb_is_expanded(trigger))) return focused;
-  const uint32_t item_role = tree ? NB_AX_ROLE_TREE_ITEM : NB_AX_ROLE_LIST_OPTION;
+  const uint32_t item_role = grid ? NB_AX_ROLE_TABLE_ROW : tree ? NB_AX_ROLE_TREE_ITEM : NB_AX_ROLE_LIST_OPTION;
   for (size_t i = 0; i < snap.nodes.size(); i++) {
     const NbAxNode &item = snap.nodes[i];
     if (item.role != item_role || (item.flags & NB_AX_NODE_FLAG_ACTIVE) == 0U) continue;
@@ -1658,7 +1666,6 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
 
 void nb_invalidate_locked(NbAxShared *sh) {
   sh->committed.reset();
-  sh->statuses.clear();
   sh->candidate.reset();
   sh->staged.clear();
   sh->staged_rev = 0U;

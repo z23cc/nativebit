@@ -1720,7 +1720,7 @@ async function testWebHostCheckableRoles() {
     ]);
     assert.equal(toggle.getAttribute("aria-disabled"), "true");
 
-    assert.equal(live, undefined);
+    assert.equal(live.getAttribute("role"),"status");
     clickAx(mirror, toggle);
     clickAx(mirror, readOnly);
     assert.deepEqual(calls, [], "disabled nodes and nodes without PRESS cannot invoke");
@@ -1742,7 +1742,7 @@ async function testWebHostCheckableRoles() {
       [["checkbox", "false"], ["radio", "true"], ["button", null]]);
 
     publishAx(host, axSnapshot({ revision: 3, nodes: [] }));
-    assert.deepEqual(mirror.children, []);
+    assert.deepEqual(mirror.children, [live]);
   }, { initialAx });
 }
 
@@ -2299,36 +2299,47 @@ async function testWebHostTooltipsAndDialogs() {
 }
 
 async function testAccessibilityV4LiveRegion() {
-  await withWebHostFixture(({ mirror }) => {
+  await withWebHostFixture(async ({mirror}) => {
     assert.throws(() => createMirror(mirror, () => {}, undefined), /needs the keyDown of createInput/);
-    const bridge = createMirror(mirror, assert.fail, assert.fail);
+    const keys = [];
+    const bridge = createMirror(mirror, assert.fail, (event,node) => keys.push([event.key,node.role]));
+    bridge.negotiate(7);
+    const regions = () => mirror.children.filter(el => el.getAttribute("role") === "status");
+    const [live] = regions();
+    assert.equal(live.getAttribute("aria-live"),"polite");
     let revision = 0;
     const publish = nodes => publishAx(bridge, axSnapshot({revision:++revision,nodes}));
-    const status = (lo,label) => ({lo,label,role:22,flags:1});
-    try {
-      bridge.negotiate(7);
-      publish([status(1,"Log"),status(2,"Saved")]);
-      const regions = () => mirror.children.filter(el => el.getAttribute("role") === "status");
-      const [a,b] = regions();
-      assert.equal(a.getAttribute("aria-live"),"polite");
-      assert.deepEqual(regions().map(el => el.textContent),["Log","Saved"]);
-      const before = a.textNode.writes;
-      publish([status(1,"Log"),status(2,"Changed")]);
-      assert.equal(a.textNode.writes,before);
-      assert.equal(b.textContent,"Changed");
-      const both = [status(1,"First"),status(2,"Second")];
-      publish(both);
-      assert.deepEqual(regions().map(el => el.textContent),["First","Second"]);
-      const counts = regions().map(el => el.textNode.writes);
-      for (let i=0;i<30;i++) publish(both);
-      assert.deepEqual(regions().map(el => el.textNode.writes),counts);
-      publish([]);
-      assert.equal(regions().length,0);
-      publish(both);
-      assert.notEqual(regions()[0],a);
-    } finally {
-      bridge.dispose();
-    }
+    const status = (lo,label,rowCount) => ({lo,label,rowCount,role:22,flags:1});
+    const flush = async () => { await Promise.resolve(); await new Promise(resolve=>setTimeout(resolve,5)); };
+    publish([status(1,"Log",1),status(2,"Saved",2)]);
+    assert.equal(live.textContent,"");
+    await flush();
+    assert.equal(live.textContent,"Log\nSaved");
+    publish([status(1,"Log",1),status(2,"Changed",3)]);
+    await flush();
+    assert.equal(live.textContent,"Changed");
+    const both = [status(1,"First",4),status(2,"Second",5)];
+    publish(both);
+    await flush();
+    assert.equal(live.textContent,"First\nSecond");
+    const count = live.textNode.writes;
+    for (let i=0;i<30;i++) publish(both);
+    await flush();
+    assert.equal(live.textNode.writes,count);
+    publish([{role:23,lo:10,flags:1}]);
+    publish(both);
+    await flush();
+    assert.equal(live.textContent,"");
+    assert.deepEqual(regions(),[live]);
+    publish([{role:37,lo:11,flags:0x203,rowIndex:2,rowCount:1},
+      {role:39,lo:12,flags:0x405,parent:0,rowIndex:2},
+      {role:42,lo:13,flags:1,parent:1,rowIndex:2,rowCount:1,label:"90",extra:new Uint8Array([1,0,0,0,1,0,0,0])}]);
+    const grid = mirror.children[0], row = grid.children[0];
+    assert.equal(row.children[0].textContent,"90");
+    assert.equal(grid.getAttribute("aria-activedescendant"),row.id);
+    for (const key of ["ArrowDown","PageDown","Home"]) dispatchAx(mirror,row,"keydown",{key});
+    assert.deepEqual(keys,[["ArrowDown",37],["PageDown",37],["Home",37]]);
+    bridge.dispose();
   });
 }
 
@@ -2813,6 +2824,12 @@ async function testAccessibilityStates() {
     assert.equal(link.getAttribute("aria-current"),"page");
     assert.equal(row.getAttribute("aria-posinset"),"5000");
     assert.equal(row.getAttribute("aria-setsize"),"10000");
+    const next = nodes.with(4,{...nodes[4],rowCount:3,extra:range(4.5,4.5,4.5,0.5)});
+    next[3] = {...nodes[2],rowCount:2,extra:ints(1,1,2)};
+    publishAx(bridge,axSnapshot({revision:2,nodes:next}));
+    assert.equal(mirror.children[1].getAttribute("aria-valuemin"),null);
+    assert.equal(mirror.children[1].getAttribute("aria-valuemax"),null);
+    assert.equal(mirror.children[0].children[0].children.filter(el => el.getAttribute("aria-sort")).length,1);
     bridge.dispose();
   });
 }

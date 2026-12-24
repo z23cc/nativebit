@@ -68,7 +68,7 @@ function treeFromRecords(revision, records) {
       node.editable = Boolean(flags & 8);
       node.multiline = role === 4;
     }
-    if (role === 20 || role === 36) node.active =Boolean(flags & 0x400);
+    if (role === 20 || role === 36 || role === AX_ROLE_TABLE_ROW) node.active =Boolean(flags & 0x400);
     return node;
   });
   return { revision, focused, nodes };
@@ -92,13 +92,13 @@ function stateAttributes(n, value) {
     aria["aria-colindex"] = String(rowCount);
     aria["aria-rowspan"] = String(n.rows);
     aria["aria-colspan"] = String(n.columns);
-    if (n.sort) aria["aria-sort"] = n.sort;
+    if (n.sort && n.sort !== "none") aria["aria-sort"] = n.sort;
   }
   if (role === AX_ROLE_MENU_CHECK || role === AX_ROLE_MENU_RADIO) aria["aria-checked"] = flags & AX_NODE_MIXED ? "mixed" : flagState(flags,64);
   if (role === AX_ROLE_SPIN_BUTTON) {
     aria["aria-valuenow"] = String(n.now);
-    aria["aria-valuemin"] = String(n.min);
-    aria["aria-valuemax"] = String(n.max);
+    if (n.min !== undefined) aria["aria-valuemin"] = String(n.min);
+    if (n.max !== undefined) aria["aria-valuemax"] = String(n.max);
     if (value) aria["aria-valuetext"] = value;
   }
   if (role === 11 || role === 13 || role === 14) aria["aria-checked"] = flagState(flags, 0x40);
@@ -139,6 +139,7 @@ function linkRelations(list) {
       // A ComboBox keeps the focus for its popup. A ListBox of its own holds it itself.
       (list[popup.relation] ?? popup).aria["aria-activedescendant"] = record.el.id;
     }
+    if (record.role === AX_ROLE_TABLE_ROW && record.grid && (record.flags & 0x400)) popup.aria["aria-activedescendant"] = record.el.id;
     if (record.role === 36 && (record.flags & 0x400)) {
       let tree = popup;
       while (tree && tree.role !== 35) tree = list[tree.parent];
@@ -151,7 +152,7 @@ function linkRelations(list) {
  *  `createInput`: it handles a keydown event as the canvas would, for `node` alone when given. */
 export function createMirror(container, push, keyDown) {
   if (typeof keyDown !== "function") throw new TypeError("createMirror needs the keyDown of createInput");
-  let records = new Map(), rev = 0, version = AX_VERSION, live = new Map();
+  let records = new Map(), rev = 0, version = AX_VERSION, live = null, lastSerial = 0, pending = Promise.resolve();
   let syncingFocus = false, hasPopover = false;
   const composing = new WeakSet();
   const staged = new Map(), idPrefix = "nb-ax" + ++mirrorCount + "-";
@@ -314,7 +315,7 @@ export function createMirror(container, push, keyDown) {
         }
       }
       // A slider or progress bar says its value in aria-valuetext.
-      const content = n.role === 28 || n.role === 29 ? "" : value || (n.role === 5 || n.role === 21 || n.role === 22 || n.role === 24 ? n.label : "");
+      const content = n.sort || n.role === 28 || n.role === 29 ? "" : value || (n.role === AX_ROLE_CELL || n.role === 5 || n.role === 21 || n.role === 22 || n.role === 24 ? n.label : "");
       if (old?.dialog?.picker && old.role === 3) {
         if (!composing.has(el) && el.textContent !== content) {
           el.replaceChildren(text);
@@ -327,6 +328,13 @@ export function createMirror(container, push, keyDown) {
       parents.push(record);
     }
     hasPopover = parents.some(n => n.role === 10);
+    const sortedTables = new Set();
+    for (const record of parents) {
+      if (!record.aria["aria-sort"]) continue;
+      const table = parents[record.parent].parent;
+      if (sortedTables.has(table)) delete record.aria["aria-sort"];
+      sortedTables.add(table);
+    }
     linkRelations(parents);
     for (const record of parents) {
       const { el, aria, old } = record;
@@ -356,16 +364,30 @@ export function createMirror(container, push, keyDown) {
   }
 
   function announce(nodes) {
-    const next = new Map();
+    const lines = [];
     for (const n of nodes) {
-      if (n.role !== 22) continue;
-      const key = identity(n.lo,n.hi);
-      const region = live.get(key) ?? createLiveRegion();
-      if (region.text.data !== n.label) region.text.data = n.label;
-      next.set(key,region);
+      if (n.role !== 22 || !n.label || n.rowCount <= 0) continue;
+      const delta = (n.rowCount - lastSerial) & 0x7fffffff;
+      if (lastSerial && (!delta || delta >= 0x40000000)) continue;
+      lastSerial = n.rowCount;
+      lines.push(n.label);
     }
-    for (const [key,region] of live) if (!next.has(key)) region.el.remove();
-    live = next;
+    if (!live) return;
+    if (!lines.length) {
+      if (!nodes.some(n => n.role === 22 && n.label)) {
+        const region = live;
+        pending = pending.then(() => { if (live === region && region.text.data) region.text.data = ""; });
+      }
+      return;
+    }
+    const region = live;
+    // A single atomic utterance preserves tree order. Separate clearing and filling by a task.
+    pending = pending.then(async () => {
+      if (live !== region) return;
+      region.text.data = "";
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (live === region) region.text.data = lines.join("\n");
+    });
   }
   function createLiveRegion() {
     const el = document.createElement("div");
@@ -382,6 +404,7 @@ export function createMirror(container, push, keyDown) {
     negotiate(next) {
       if (next !== AX_VERSION) throw new Error("unsupported NBAX version " + next);
       version = next;
+      live ??= createLiveRegion();
     },
     publish_ax_snapshot: publish,
     ax_stage_value(revision, lo, hi, value) {
@@ -393,8 +416,9 @@ export function createMirror(container, push, keyDown) {
       for (const record of records.values()) record.el.remove();
       records.clear();
       staged.clear();
-      for (const region of live.values()) region.el.remove();
-      live.clear();
+      live?.el.remove();
+      live = null;
+      lastSerial = 0;
       rev = 0;
     },
   };

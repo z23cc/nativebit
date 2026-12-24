@@ -562,6 +562,7 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
     sheet_demo(d, sc, page)
   }
   board_demo(d, sc, page)
+  wide_sheet_demo(d, sc, page)
 }
 
 ///|
@@ -688,4 +689,79 @@ fn board_demo(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
     )
     |> ignore
   })
+}
+
+///|
+fn wide_sheet_demo(
+  d : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let ui = d.ui
+  let wsub = "10,000 columns and 100,000 rows. Drag a quarter or double-click a divider."
+  d.section(sc, page, "Wide sheet", wsub, body => {
+    let mos = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]
+    let svcs = ["Gateway", "Billing", "Search", "Storage"]
+    let cols = Array::makei(10000, i => {
+      let t = if i == 0 { "Service" } else { "\{mos[(i - 1) % 6]} \{i}" }
+      @widgets.DataGridColumn::new(
+        (i + 1).to_uint64(),
+        t,
+        sortable=true,
+        width_pt=96.0,
+      )
+    })
+    let filters = sc.signal((Map([]) : Map[UInt64, String]))
+    let step = sc.memo(() => if filters.get().is_empty() { 1 } else { 4 })
+    let val = (i : Int32, id : UInt64) => {
+      let r = i * step.get()
+      guard id != 1UL else { return "\{svcs[r % 4]} \{r / 4 + 1}" }
+      "\{(r * 13 + id.to_int() * 7) % 900 + 100}"
+    }
+    let groups = (id : UInt64) => {
+      guard id > 1UL && id < 10000UL else { return [] }
+      let m = id.to_int() - 2
+      ["\{2026 + m / 6}", "Q\{m % 6 / 3 + 1}"]
+    }
+    let gf = @widgets.GridFeatures::new(
+      sc,
+      cols,
+      val,
+      filters~,
+      header_groups=groups,
+    )
+    gf.pin(1UL, Left)
+    let sync_r = () => {
+      gf.pin(10000UL, if ui.is_compact(520.0) { Free } else { Right })
+    }
+    sc.effect(sync_r)
+    let (wrap, sizes) = (ui.column(sc, body), sc.signal(Map([])))
+    let bounds = ui.driver.watch_layout(wrap)
+    let idx_of = (k : UInt64) => {
+      let (r, s) = (k.to_int() - 1, step.get())
+      Some(r / s).filter(_ => r >= 0 && r < 100000 && r % s == 0)
+    }
+    let grid = ui.data_grid(
+      sc,
+      wrap,
+      1460UL,
+      cols,
+      () => 100000 / step.get(),
+      viewport_h=224.0,
+      i => (i * step.get() + 1).to_uint64(),
+      idx_of,
+      (s, c, i, j, st) => {
+        ignore(ui.data_grid_text(s, c, () => val(i, cols[j].id), st))
+      },
+      () => None,
+      width=() => bounds().w.max(1.0),
+      column_sizes=sizes,
+      features=gf,
+    )
+    let sb = ui.driver.watch_scroll(grid.root)
+    let _ = ui.scrollbar(sc, wrap, sb, horizontal=true, auto_hide=false)
+  })
+  if d.open == "wide" {
+    ui.driver.scene().set_scroll_offset_d(page.id(), 0, 3400)
+  }
 }

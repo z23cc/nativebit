@@ -39,6 +39,8 @@ pub fn contrast_ratio(@nativebit.Color, @nativebit.Color) -> Double
 
 pub fn data_grid_column_widths(Array[DataGridColumn], Float) -> Array[Float]
 
+pub fn data_grid_group_key(UInt64, Int32, UInt64) -> UInt64
+
 pub fn data_grid_header_key(UInt64, UInt64) -> UInt64
 
 pub fn data_grid_list_key(UInt64) -> UInt64
@@ -490,7 +492,7 @@ pub struct DataGridLayout {
   widths : @signal.Memo[Array[Float]]
   // private fields
 }
-pub fn DataGridLayout::new(@signal.Scope, Array[DataGridColumn], () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], resize_limit? : (UInt64) -> Float) -> Self
+pub fn DataGridLayout::new(@signal.Scope, Array[DataGridColumn], () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], min_column_width? : (UInt64) -> Float, resize_limit? : (UInt64) -> Float, fit_width? : (UInt64) -> Float?) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct DataGridModel {
@@ -725,8 +727,9 @@ pub struct GridFeatures {
   // private fields
 }
 pub fn GridFeatures::hide(Self, UInt64, Bool) -> Unit
-pub fn GridFeatures::new(@signal.Scope, Array[DataGridColumn], (Int32, UInt64) -> String, commit? : (UInt64, UInt64, String, (String?) -> Unit) -> Unit, on_edit_dropped? : (UInt64, UInt64, String) -> Unit, group? : (Int32) -> (String, Bool)?, toggle? : (Int32) -> Unit, footer? : (UInt64) -> String, enabled? : () -> Bool) -> Self
+pub fn GridFeatures::new(@signal.Scope, Array[DataGridColumn], (Int32, UInt64) -> String, commit? : (UInt64, UInt64, String, (String?) -> Unit) -> Unit, on_edit_dropped? : (UInt64, UInt64, String) -> Unit, group? : (Int32) -> (String, Bool)?, toggle? : (Int32) -> Unit, footer? : (UInt64) -> String, header_groups? : (UInt64) -> Array[String], filters? : @signal.Signal[Map[UInt64, String]], enabled? : () -> Bool) -> Self
 pub fn GridFeatures::pin(Self, UInt64, GridPin) -> Unit
+pub fn GridFeatures::pin_group(Self, UInt64, Int32, GridPin) -> Unit
 pub fn GridFeatures::reorder(Self, UInt64, UInt64) -> Unit
 pub fn GridFeatures::tsv(Self, Int32) -> String
 
@@ -1554,7 +1557,7 @@ pub fn Ui::combo_box(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ()
 pub fn Ui::command_palette(Self, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], () -> Array[CommandItem], (UInt32) -> Unit, title? : () -> String, placeholder? : String, empty_text? : () -> String, options? : CommandOptions, width? : Float, visible_rows? : Int32) -> Bool
 pub fn Ui::context_menu(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, width? : Float, on_close? : () -> Unit, on_open? : () -> Unit, accepts? : (Float, Float) -> Bool) -> Bool
 pub fn Ui::copy_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, label? : String, done? : String, failed? : String, enabled? : () -> Bool, on_result? : (@signal.ClipboardResult) -> Unit) -> @signal.NodeHandle
-pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, width? : () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], height? : () -> Double, selection? : @signal.Signal[UInt64?], cursor? : @signal.Signal[UInt64?], overscan? : Int32, stride? : Int32, features? : GridFeatures) -> DataGrid
+pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, width? : () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], min_column_width? : (UInt64) -> Float, resize_limit? : (UInt64) -> Float, fit_width? : (UInt64) -> Float?, height? : () -> Double, selection? : @signal.Signal[UInt64?], cursor? : @signal.Signal[UInt64?], overscan? : Int32, stride? : Int32, features? : GridFeatures) -> DataGrid
 pub fn Ui::data_grid_header(Self, @signal.Scope, @signal.NodeHandle, UInt64, DataGridLayout, () -> DataGridSort?, (UInt64) -> Unit, in_grid? : Bool, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, RowState, muted? : Bool) -> @signal.NodeHandle
 pub fn Ui::date_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
@@ -1694,16 +1697,16 @@ pub fn Ui::with_words(Self, (WidgetText, String) -> String) -> Self
 pub fn Ui::zoom_controls(Self, @signal.Scope, @signal.NodeHandle, UInt64, ZoomPan, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::zoom_pan(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, ZoomPan, (@signal.Scope, @signal.NodeHandle) -> Unit, size? : () -> (Float, Float), extent? : () -> @nativebit.Rect, moved_by? : (() -> ZoomPan) -> Unit, navigation_keys? : Bool, enabled? : () -> Bool, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 
-pub(all) enum WebImages {
-  Address((String) -> @signal.ImageSource)
-  Browser(@signal.HostViews, (@signal.Scope, String, String, String, String, Bool, (Int32, Int32) -> Unit) -> @signal.HostViewFactory)
-}
-
 #derive(Eq, @debug.Debug)
 pub(all) enum VisibleBlanks {
   Hidden
   Selection
   All
+}
+
+pub(all) enum WebImages {
+  Address((String) -> @signal.ImageSource)
+  Browser(@signal.HostViews, (@signal.Scope, String, String, String, String, Bool, (Int32, Int32) -> Unit) -> @signal.HostViewFactory)
 }
 
 #derive(Eq, @debug.Debug)

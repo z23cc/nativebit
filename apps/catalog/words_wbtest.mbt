@@ -601,6 +601,8 @@ test "only application text remains in Latin script across the catalog" {
       #|A covered page keeps its state. Alt+Left goes back, and focus with it.
       #|Drag a tab, or press Alt+Shift with an arrow, to move it. Delete closes it.
       #|== data ==
+      #|Q1
+      #|Q2
       #|Rae
       #|x64
       #|Alex
@@ -617,12 +619,21 @@ test "only application text remains in Latin script across the catalog" {
       #|18 MB
       #|48 MB
       #|ARM64
+      #|Apr 4
       #|Atlas
       #|Board
       #|Build
       #|Cedar
+      #|Feb 2
+      #|Feb 8
+      #|Jan 1
+      #|Jan 7
+      #|Jun 6
       #|Linux
       #|Lumen
+      #|Mar 3
+      #|Mar 9
+      #|May 5
       #|North
       #|Orbit
       #|Owner
@@ -634,6 +645,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Total
       #|macOS
       #|Active
+      #|Apr 10
       #|Builds
       #|NB–101
       #|NB–102
@@ -650,19 +662,41 @@ test "only application text remains in Latin script across the catalog" {
       #|History
       #|Invoice
       #|Project
+      #|Service
       #|Skipped
       #|Windows
       #|B · Rate
       #|Done · 1
+      #|Mar 9999
       #|Platform
+      #|Search 1
+      #|Search 2
+      #|Search 3
+      #|Search 4
+      #|Search 5
       #|Timeline
       #|A · Units
       #|Add tests
+      #|Billing 1
+      #|Billing 2
+      #|Billing 3
+      #|Billing 4
+      #|Billing 5
       #|C · Total
       #|Data grid
       #|Edit copy
       #|Fix links
+      #|Gateway 1
+      #|Gateway 2
+      #|Gateway 3
+      #|Gateway 4
+      #|Gateway 5
       #|Run tests
+      #|Storage 1
+      #|Storage 2
+      #|Storage 3
+      #|Storage 4
+      #|Storage 5
       #|To do · 3
       #|Universal
       #|6 projects
@@ -670,6 +704,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Copy range
       #|Hide owner
       #|Test touch
+      #|Wide sheet
       #|Async value
       #|Build #4993
       #|Build #4994
@@ -701,6 +736,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Drag a step, or press Space and use the arrow keys. Escape cancels.
       #|Double-click a cell or press F2 to edit its formula. Enter saves it.
       #|Refresh the build report in one second. The last result stays visible.
+      #|10,000 columns and 100,000 rows. Drag a quarter or double-click a divider.
       #|Sort by multiple headers. Use F2 to edit and Shift with arrows to select a range.
       #|== color ==
       #|CSS

@@ -216,7 +216,6 @@ fn check_card_controls(
   let scene = driver.scene()
   let frame = scene.find_unique_by_key(key_frame)
   let page = scene.children_ids(frame)[1]
-  let board = scene.find_unique_by_key(92001UL)
   let mut checked = 0
   // Walk the live tree so controls clipped out of the viewport are still checked.
   fn visit(parent : @engine.StableId, right : Float) -> Unit raise {
@@ -226,22 +225,28 @@ fn check_card_controls(
         continue
       }
       let flags = scene.control_flags_of(id)
+      // Page overlays are laid out in PDF points and zoomed into the card.
+      let rect = scene.window_rect(id).unwrap()
       if (flags & (@engine.ctrl_focusable | @engine.ctrl_disabled)) != 0U {
-        // Page overlays are laid out in PDF points and zoomed into the card.
-        let rect = scene.window_rect(id).unwrap()
         assert_true(
           rect.x + rect.w <= right,
           msg="\{slug} control ends at \{rect.x + rect.w}, card ends at \{right}",
         )
         checked = checked + 1
       }
-      // On a phone, the board's viewport fits the card. Every column
-      // beyond that viewport must be reachable by horizontal scrolling.
-      if id == board && scene.is_scroll_container(id) {
-        visit(id, right + Float::from_double(scene.scroll_limits(id).0))
+      // On a phone, a horizontal scroller's viewport fits the card and its
+      // content beyond that viewport is reachable by horizontal scrolling.
+      let max_sx = scene.scroll_limits(id).0
+      let inner = if scene.overflow_of(id) is Some(Clip) && max_sx > 0.0 {
+        assert_true(
+          rect.x + rect.w <= right,
+          msg="\{slug} scroller ends at \{rect.x + rect.w}, card ends at \{right}",
+        )
+        rect.x + rect.w + Float::from_double(max_sx) + 1.0
       } else {
-        visit(id, right)
+        right
       }
+      visit(id, inner)
     }
   }
   for card in scene.children_ids(page) {

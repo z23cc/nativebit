@@ -39,6 +39,8 @@ pub struct GridFeatures {
   priv group : ((Int32) -> (String, Bool)?)?
   priv toggle : (Int32) -> Unit
   priv footer : ((UInt64) -> String)?
+  priv header_groups : ((UInt64) -> Array[String])?
+  priv filters : @signal.Signal[Map[UInt64, String]]?
   priv enabled : () -> Bool
 }
 
@@ -52,6 +54,8 @@ pub fn GridFeatures::new(
   group? : (Int32) -> (String, Bool)?,
   toggle~ : (Int32) -> Unit = _ => (),
   footer? : (UInt64) -> String,
+  header_groups? : (UInt64) -> Array[String],
+  filters? : @signal.Signal[Map[UInt64, String]],
   enabled~ : () -> Bool = always,
 ) -> GridFeatures {
   {
@@ -66,6 +70,8 @@ pub fn GridFeatures::new(
     group,
     toggle,
     footer,
+    header_groups,
+    filters,
     enabled,
   }
 }
@@ -78,6 +84,39 @@ pub fn GridFeatures::pin(
 ) -> Unit {
   self.columns.set(
     self.columns.peek().map(c => if c.id == id { { ..c, pin, } } else { c }),
+  )
+}
+
+///|
+pub fn GridFeatures::pin_group(
+  self : GridFeatures,
+  id : UInt64,
+  level : Int32,
+  pin : GridPin,
+) -> Unit {
+  guard level >= 0 && self.header_groups is Some(groups) else {
+    return self.pin(id, pin)
+  }
+  let all = self.columns.peek()
+  guard all.search_by(c => c.id == id && !c.hidden) is Some(at) else { return }
+  let vis = all.filter(c => !c.hidden && c.pin == all[at].pin)
+  let path = groups(id)
+  guard vis.search_by(c => c.id == id) is Some(vi) &&
+    path.length() > level &&
+    !path[level].is_empty() else {
+    return self.pin(id, pin)
+  }
+  let mut lo = vi
+  let mut hi = vi + 1
+  while lo > 0 && same_group_prefix(path, groups(vis[lo - 1].id), level) {
+    lo -= 1
+  }
+  while hi < vis.length() && same_group_prefix(path, groups(vis[hi].id), level) {
+    hi += 1
+  }
+  let ids = Array::makei(hi - lo, k => vis[lo + k].id)
+  self.columns.set(
+    all.map(c => if ids.contains(c.id) { { ..c, pin, } } else { c }),
   )
 }
 
@@ -111,31 +150,83 @@ pub fn GridFeatures::reorder(
 }
 
 ///|
-fn GridFeatures::visible(self : GridFeatures) -> Array[GridColumnState] {
-  let cols = self.columns.get()
-  let result = []
-  for pin in [GridPin::Left, Free, Right] {
-    for c in cols {
-      if !c.hidden && c.pin == pin {
-        result.push(c)
+fn GridFeatures::move_span(
+  self : GridFeatures,
+  ord : ColumnOrder,
+  a : Int32,
+  b : Int32,
+  target : Int32,
+  level : Int32,
+) -> Unit {
+  let n = ord.cols.length()
+  guard a >= 0 && a < b && b <= n else { return }
+  let z = match ord.cols[a].pin {
+    Left => (0, ord.left_end)
+    Free => (ord.left_end, ord.right_start)
+    Right => (ord.right_start, n)
+  }
+  let mut lo = z.0
+  let mut hi = z.1
+  let pl = level - 1
+  if pl >= 0 && ord.paths[a].length() > pl && !ord.paths[a][pl].is_empty() {
+    for r in ord.runs[pl] {
+      if r.start <= a && b <= r.end {
+        lo = r.start
+        hi = r.end
       }
     }
   }
-  result
+  let mut t = target.clamp(min=lo, max=hi - 1)
+  if level >= 0 && level < ord.levels {
+    for r in ord.runs[level] {
+      if t >= r.start && t < r.end {
+        t = if t >= b { r.end - 1 } else { r.start }
+      }
+    }
+  }
+  guard t < a || t >= b else { return }
+  let (pin, anchor, after) = (ord.cols[t].pin, ord.cols[t].id, t >= b)
+  let block = Array::makei(b - a, k => { ..ord.cols[a + k], pin, })
+  let next = []
+  for c in self.columns.peek() {
+    if block.search_by(m => m.id == c.id) is None {
+      if !after && c.id == anchor {
+        block.each(m => next.push(m))
+      }
+      next.push(c)
+      if after && c.id == anchor {
+        block.each(m => next.push(m))
+      }
+    }
+  }
+  self.columns.set(next)
+}
+
+///|
+fn GridFeatures::visible(self : GridFeatures) -> Array[GridColumnState] {
+  let (l, f, r) = ([], [], [])
+  for c in self.columns.get() {
+    if !c.hidden {
+      (if c.pin is Left { l } else if c.pin is Free { f } else { r }).push(c)
+    }
+  }
+  l + f + r
 }
 
 ///|
 pub fn GridFeatures::tsv(self : GridFeatures, total : Int32) -> String {
-  guard self.range.get() is Some(r) else { return "" }
+  guard self.range.get() is Some(r) && total > 0 else { return "" }
   let cols = self.visible()
+  guard !cols.is_empty() else { return "" }
   let out = StringBuilder()
-  let start = r.row.min(r.end_row).max(0)
-  let left = r.col.min(r.end_col).max(0)
-  for i = start; i <= r.row.max(r.end_row).min(total - 1); i = i + 1 {
+  let (start, left) = (r.row.min(r.end_row).max(0), r.col.min(r.end_col).max(0))
+  let end_r = r.row.max(r.end_row).min(total - 1)
+  let end_c = r.col.max(r.end_col).min(cols.length() - 1)
+  for i = start; i <= end_r; i = i + 1 {
     if i > start {
       out.write_char('\n')
     }
-    for j = left; j <= r.col.max(r.end_col).min(cols.length() - 1); j = j + 1 {
+    for j = left; j <= end_c; j = j + 1 {
       if j > left {
         out.write_char('\t')
       }
@@ -166,13 +257,17 @@ priv struct GridView {
   features : GridFeatures
   layout : DataGridLayout
   scroll : @signal.Scroll
-  order : @signal.Memo[Array[GridColumnState]]
-  widths : @signal.Memo[Array[Float]]
-  width : @signal.Memo[Float]
+  plan : ColumnPlan
+  inline_sx : () -> Double
+  kicked : @signal.Signal[Int32]
+  win : @signal.Memo[(Int32, Int32)]
+  zone_ids : FixedArray[@signal.Memo[Array[UInt64]]]
   edit : @signal.Signal[GridEdit?]
+  filter_focus : @signal.Signal[UInt64?]
   scope : @signal.Scope
   index_of : (UInt64) -> Int32?
   activate : (Int32) -> Unit
+  on_toggle : ((UInt64) -> Unit)?
   anchors : Ref[(UInt64, UInt64, UInt64, UInt64)?]
   last : Ref[GridRange?]
   body : Ref[@signal.VirtualListHandle?]
@@ -183,6 +278,7 @@ priv struct GridView {
 ///|
 fn GridView::new(
   sc : @signal.Scope,
+  ui : Ui,
   features : GridFeatures,
   layout : DataGridLayout,
   scroll : @signal.Scroll,
@@ -190,30 +286,50 @@ fn GridView::new(
   total : () -> Int32,
   index_of : (UInt64) -> Int32?,
   activate : (Int32) -> Unit,
+  on_toggle~ : ((UInt64) -> Unit)? = None,
 ) -> GridView {
   let order = sc.memo(() => {
-    features.visible().filter(c => layout.columns.any(col => col.id == c.id))
+    build_column_order(
+      layout.source_by_id,
+      features.columns.get(),
+      features.header_groups,
+    )
   })
-  let widths = sc.memo(() => {
-    let cols = order
-      .get()
-      .map(c => {
-        let i = layout.columns.search_by(col => col.id == c.id).unwrap()
-        let col = layout.columns[i]
-        if col.width_pt > 0.0 {
-          { ..col, width_pt: layout.widths.get()[i], }
-        } else {
-          col
-        }
-      })
-    data_grid_column_widths(cols, layout.width.get())
+  let geom = sc.memo(() => {
+    build_column_geom(
+      layout.columns,
+      order.get(),
+      layout.width.get(),
+      layout.column_width,
+      layout.resize,
+    )
   })
-  let width = sc.memo(() => {
-    widths
-    .get()
-    .fold(init=(0.0 : Float), (a, b) => a + b)
-    .max(layout.width.get())
+  let plan : ColumnPlan = { source_by_id: layout.source_by_id, order, geom, }
+  let kicked = sc.signal(0)
+  let inline_sx = () => {
+    let _ = kicked.get()
+    let s0 = scroll.offset().0
+    guard ui.scene().scroll_offset_d(scroll.node.id()) is Some((px, _)) else {
+      return s0
+    }
+    let mx = (geom.get().sheet_w - layout.width.get().to_double()).max(0.0)
+    ui.driver.direction(sc).offset(px, mx).clamp(min=0.0, max=mx)
+  }
+  let win = sc.memo(() => {
+    plan.window(inline_sx(), layout.width.get().to_double())
   })
+  let slice_ids = (get_span : (ColumnOrder) -> (Int32, Int32)) => {
+    sc.memo(() => {
+      let ord = plan.order.get()
+      let (a, b) = get_span(ord)
+      Array::makei((b - a).max(0), k => ord.cols[a + k].id)
+    })
+  }
+  let zone_ids : FixedArray[@signal.Memo[Array[UInt64]]] = [
+    slice_ids(ord => (0, ord.left_end)),
+    slice_ids(_ => win.get()),
+    slice_ids(ord => (ord.right_start, ord.cols.length())),
+  ]
   let count = sc.memo(total)
   let body = Ref(None)
   sc.on_cleanup(() => body.val = None)
@@ -221,18 +337,38 @@ fn GridView::new(
     features,
     layout,
     scroll,
-    order,
-    widths,
-    width,
+    plan,
+    inline_sx,
+    kicked,
+    win,
+    zone_ids,
     edit: sc.signal(None),
+    filter_focus: sc.signal(None),
     scope: sc,
     index_of,
     activate,
+    on_toggle,
     anchors: Ref(None),
     last: Ref(None),
     body,
     row_key,
     total: () => count.get(),
+  }
+}
+
+///|
+fn GridView::head_rows(self : GridView) -> Int32 {
+  let frow = if self.features.filters is Some(_) { 1 } else { 0 }
+  self.plan.order.get().levels + 1 + frow
+}
+
+///|
+fn GridView::reveal_col(self : GridView, col : Int32) -> Unit {
+  let (sx, vw) = ((self.inline_sx)(), self.layout.width.get().to_double())
+  let dx = self.plan.reveal_delta(col, sx, vw)
+  if dx != 0.0 {
+    self.scroll.scroll_by(dx, 0.0)
+    self.kicked.set(self.kicked.peek() + 1)
   }
 }
 
@@ -244,49 +380,23 @@ fn GridView::choose(
   col : Int32,
   expand_range : Bool,
 ) -> Unit {
-  let n = (self.total)()
-  let cols = self.order.get()
+  let (n, cols) = ((self.total)(), self.plan.order.get().cols)
   guard n > 0 && !cols.is_empty() && self.body.val is Some(body) else { return }
-  let row = row.clamp(min=0, max=n - 1)
-  let col = col.clamp(min=0, max=cols.length() - 1)
+  let (row, col) = (
+    row.clamp(min=0, max=n - 1),
+    col.clamp(min=0, max=cols.length() - 1),
+  )
   let range = if expand_range && self.features.range.peek() is Some(old) {
     { ..old, end_row: row, end_col: col, }
   } else if expand_range {
-    {
-      row: ui.driver.list_cursor(body).max(0),
-      col: 0,
-      end_row: row,
-      end_col: col,
-    }
+    let cur_r = ui.driver.list_cursor(body).max(0)
+    { row: cur_r, col: 0, end_row: row, end_col: col, }
   } else {
     { row, col, end_row: row, end_col: col, }
   }
   self.features.range.set(Some(range))
   ui.driver.set_list_cursor(body, row)
-  if cols[col].pin == Free {
-    let mut left : Float = 0.0
-    let mut right = self.layout.width.get()
-    let mut x : Float = 0.0
-    for i, c in cols {
-      let w = self.widths.get()[i]
-      if c.pin == Left {
-        left += w
-      }
-      if c.pin == Right {
-        right -= w
-      }
-      if i < col {
-        x += w
-      }
-    }
-    let offset = Float::from_double(self.scroll.offset().0)
-    let dx = if x - offset < left {
-      x - offset - left
-    } else {
-      (x - offset + self.widths.get()[col] - right).max(0.0)
-    }
-    self.scroll.scroll_by(dx.to_double(), 0.0)
-  }
+  self.reveal_col(col)
 }
 
 ///|
@@ -298,19 +408,18 @@ fn GridView::start(self : GridView, ui : Ui, row : Int32, col : Int32) -> Unit {
     (self.features.toggle)(row)
     return
   }
-  let cols = self.order.get()
+  let cols = self.plan.order.get().cols
   guard self.features.commit is Some(_) && col >= 0 && col < cols.length() else {
     return
   }
-  if self.edit.peek() is Some(_) {
-    return
-  }
+  guard self.edit.peek() is None else { return }
   self.choose(ui, row, col, false)
   let owner = self.scope.child()
   let id = cols[col].id
+  let init = (self.features.value)(row, id)
   let buf = @signal.TextBuffer::new(
     owner,
-    initial=(self.features.value)(row, id),
+    initial=init,
     submit_composition=true,
   )
   buf.select_all() |> ignore
@@ -357,26 +466,30 @@ fn GridView::locate(
     i >= 0 &&
     i < n &&
     (self.row_key)(i) == key &&
-    self.order.get().search_by(c => c.id == id) is Some(j) else {
+    self.plan.order.get().by_id.get(id) is Some(j) else {
     return None
   }
   Some((i, j))
 }
 
 ///|
-fn GridView::close(self : GridView, ui : Ui, e : GridEdit) -> Unit {
-  self.edit.set(None)
-  e.input = None
+fn GridView::focus_body(self : GridView, ui : Ui) -> Unit {
   if self.body.val is Some(body) {
     ui.driver.focus_id(body.id()) |> ignore
   }
+}
+
+///|
+fn GridView::close(self : GridView, ui : Ui, e : GridEdit) -> Unit {
+  self.edit.set(None)
+  e.input = None
+  self.focus_body(ui)
   e.owner.dispose()
 }
 
 ///|
 fn GridView::lost(self : GridView, ui : Ui, e : GridEdit) -> Bool {
-  let pos = self.locate(e.key, e.id)
-  if (self.features.enabled)() && pos is Some(_) {
+  if (self.features.enabled)() && self.locate(e.key, e.id) is Some(_) {
     return false
   }
   e.buf.unmark() |> ignore
@@ -395,29 +508,29 @@ fn GridView::track(self : GridView, ui : Ui) -> Unit {
   })
   self.scope.effect(() => {
     let current = self.features.range.get()
-    let cols = self.order.get()
-    let n = (self.total)()
+    let (cols, n) = (self.plan.order.get().cols, (self.total)())
     if current != self.last.val {
-      self.anchors.val = if current is Some(r) &&
+      let m = cols.length()
+      let ok = (r : GridRange) => {
         r.row >= 0 &&
         r.end_row >= 0 &&
         r.row < n &&
         r.end_row < n &&
         r.col >= 0 &&
         r.end_col >= 0 &&
-        r.col < cols.length() &&
-        r.end_col < cols.length() {
-        Some(
+        r.col < m &&
+        r.end_col < m
+      }
+      self.anchors.val = current
+        .filter(ok)
+        .map(r => {
           (
             (self.row_key)(r.row),
             cols[r.col].id,
             (self.row_key)(r.end_row),
             cols[r.end_col].id,
-          ),
-        )
-      } else {
-        None
-      }
+          )
+        })
       self.last.val = current
     }
     if self.anchors.val is Some((a, b, c, d)) {
@@ -446,12 +559,11 @@ fn GridView::visit(
   col : Int32,
   open : Bool,
 ) -> Unit {
-  let cols = self.order.get()
-  guard col >= 0 && col < cols.length() && self.body.val is Some(body) else {
+  let cols = self.plan.order.get().cols
+  guard col >= 0 && col < cols.length() && self.body.val is Some(_) else {
     return
   }
-  let key = (self.row_key)(row)
-  let id = cols[col].id
+  let (key, id) = ((self.row_key)(row), cols[col].id)
   if self.edit.peek() is Some(e) {
     if e.key == key && e.id == id {
       if open && e.input is Some(input) {
@@ -462,7 +574,7 @@ fn GridView::visit(
     }
     return
   }
-  ui.driver.focus_id(body.id()) |> ignore
+  self.focus_body(ui)
   self.choose(ui, row, col, false)
   (self.activate)(row)
   if open && self.locate(key, id) is Some((i, j)) {
@@ -491,9 +603,7 @@ fn GridView::save(
       return
     }
     e.pending = false
-    if e.buf.text() != draft {
-      return
-    }
+    guard e.buf.text() == draft else { return }
     if result is Some(msg) {
       e.error.set(msg)
       if e.input is Some(input) {
@@ -509,10 +619,10 @@ fn GridView::save(
         }
       Step(delta) =>
         if delta != 0 && self.locate(e.key, e.id) is Some((i, j)) {
-          let n = self.order.get().length()
-          let next = i * n + j + delta
-          if next >= 0 && next < n * (self.total)() {
-            self.start(ui, next / n, next % n)
+          let n = self.plan.order.get().cols.length().to_int64()
+          let next = i.to_int64() * n + j.to_int64() + delta.to_int64()
+          if n > 0L && next >= 0L && next < n * (self.total)().to_int64() {
+            self.start(ui, (next / n).to_int(), (next % n).to_int())
           }
         }
     }
@@ -528,11 +638,12 @@ fn GridView::editor(
   title : String,
 ) -> Unit {
   guard self.edit.peek() is Some(e) else { return }
+  let ilay = {
+    ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pt(0.0)),
+    flex_grow: 1.0,
+  }
   let input = ui.driver
-    .mount_text_field(sc, cell, ui.next_key(), e.buf, layout={
-      ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pt(0.0)),
-      flex_grow: 1.0,
-    })
+    .mount_text_field(sc, cell, ui.next_key(), e.buf, layout=ilay)
     .unwrap()
   let bounds = ui.driver.watch_layout(input)
   e.input = Some(input)
@@ -546,10 +657,11 @@ fn GridView::editor(
     p.text_error
   })
   message.bind_layout(() => {
-    ..@engine.LayoutStyle::default()
-    .with_w(Pct(100.0))
-    .with_h(Pt(if e.error.get().is_empty() { 0.0 } else { 12.0 })),
-    overflow: Clip,
+    let h : Float = if e.error.get().is_empty() { 0.0 } else { 12.0 }
+    {
+      ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pt(h)),
+      overflow: Clip,
+    }
   })
   ui.driver.set_ax_error_message(message, Some(input)) |> ignore
   sc.effect(() => {
@@ -558,13 +670,13 @@ fn GridView::editor(
     ui.driver.set_ax_label(message, msg) |> ignore
     if e.focus {
       // A nested grid can still be detached during this effect. Retry at layout.
-      e.focus = !ui.driver.focus_id(input.id())
-      if e.focus {
-        ignore(bounds())
+      let _ = bounds()
+      if ui.driver.focus_id(input.id()) {
+        e.focus = false
       }
     }
   })
-  ui.driver.on_keys(input, () => {
+  let _ = ui.driver.on_keys(input, () => {
     [
       (return_chord(), () => self.save(ui, e, Step(0))),
       (@engine.chord_key(0U, @engine.vk_escape), () => self.close(ui, e)),
@@ -578,7 +690,6 @@ fn GridView::editor(
       ),
     ]
   })
-  |> ignore
 }
 
 ///|
@@ -591,32 +702,42 @@ fn GridView::keys(
   guard (f.enabled)() && self.edit.peek() is None else { return [] }
   let col = () => if f.range.peek() is Some(r) { r.end_col } else { 0 }
   let row = () => ui.driver.list_cursor(body).max(0)
+  let last_c = () => (self.plan.order.peek().cols.length() - 1).max(0)
+  let last_r = () => ((self.total)() - 1).max(0)
+  let pmod = ui.driver.primary_mod()
   let copy = () => ui.driver.request_copy(f.tsv((self.total)()), _ => ())
   let out = [
-    (@engine.chord_char(ui.driver.primary_mod(), 'c'), copy),
+    (@engine.chord_char(pmod, 'c'), copy),
     (@engine.chord_key(0U, @engine.vk_f2), () => self.start(ui, row(), col())),
   ]
-  for
-    (key, dx, dy) in [
-      (ui.inline_arrow(self.scope, false, false), -1, 0),
-      (ui.inline_arrow(self.scope, true, false), 1, 0),
-      (@engine.vk_up, 0, -1),
-      (@engine.vk_down, 0, 1),
-    ] {
-    for expand_range in [false, true] {
-      out.push(
-        (
-          @engine.chord_key(
-            if expand_range {
-              @engine.mod_shift
-            } else {
-              0U
-            },
-            key,
-          ),
-          () => self.choose(ui, row() + dy, col() + dx, expand_range),
-        ),
-      )
+  let back = ui.inline_arrow(self.scope, false, false)
+  let ahead = ui.inline_arrow(self.scope, true, false)
+  let moves : Array[(UInt32, UInt32, () -> (Int32, Int32))] = [
+    (0U, back, () => (row(), col() - 1)),
+    (0U, ahead, () => (row(), col() + 1)),
+    (0U, @engine.vk_up, () => (row() - 1, col())),
+    (0U, @engine.vk_down, () => (row() + 1, col())),
+    (0U, @engine.vk_home, () => (row(), 0)),
+    (0U, @engine.vk_end, () => (row(), last_c())),
+  ]
+  let jumps : Array[(UInt32, () -> (Int32, Int32))] = [
+    (back, () => (row(), 0)),
+    (ahead, () => (row(), last_c())),
+    (@engine.vk_up, () => (0, col())),
+    (@engine.vk_down, () => (last_r(), col())),
+    (@engine.vk_home, () => (0, 0)),
+    (@engine.vk_end, () => (last_r(), last_c())),
+  ]
+  jumps.each(j => moves.push((pmod, j.0, j.1)))
+  if pmod != @engine.mod_ctrl {
+    jumps.each(j => moves.push((@engine.mod_ctrl, j.0, j.1)))
+  }
+  for item in moves {
+    let (bm, vk, dest) = item
+    for expand in [false, true] {
+      let mods = if expand { bm | @engine.mod_shift } else { bm }
+      let go = () => self.choose(ui, dest().0, dest().1, expand)
+      out.push((@engine.chord_key(mods, vk), go))
     }
   }
   out

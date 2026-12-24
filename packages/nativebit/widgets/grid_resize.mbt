@@ -8,28 +8,18 @@ pub fn data_grid_resize_key(grid_key : UInt64, column_id : UInt64) -> UInt64 {
 priv struct GridResize {
   sizes : @signal.Signal[Map[UInt64, Float]]
   preview : @signal.Signal[(UInt64, Float)?]
+  min_limit : (UInt64) -> Float
   limit : (UInt64) -> Float
+  fit : Ref[(DataGridColumn) -> Float?]
 }
 
 ///|
 fn GridResize::bounded(self : GridResize, id : UInt64, width : Float) -> Float {
-  let hi = (self.limit)(id)
-  let hi = if hi.is_finite() { hi.max(48.0) } else { 4096.0 }
-  width.clamp(min=48.0, max=hi)
-}
-
-///|
-fn GridResize::resolve(
-  self : GridResize,
-  col : DataGridColumn,
-) -> DataGridColumn {
-  if self.preview.get() is Some((id, w)) && id == col.id {
-    return { ..col, width_pt: self.bounded(id, w), }
-  }
-  if self.sizes.get().get(col.id) is Some(w) && w.is_finite() && w > 0.0 {
-    return { ..col, width_pt: self.bounded(col.id, w), }
-  }
-  col
+  let rlo = (self.min_limit)(id)
+  let lo = if rlo.is_finite() { rlo.clamp(min=16.0, max=4096.0) } else { 48.0 }
+  let rhi = (self.limit)(id)
+  let hi = if rhi.is_finite() { rhi.max(lo) } else { 4096.0F.max(lo) }
+  (if width.is_finite() { width } else { lo }).clamp(min=lo, max=hi)
 }
 
 ///|
@@ -47,6 +37,7 @@ fn Ui::grid_resize_handle(
 ) -> Unit {
   let handle = self.add_box(sc, parent, data_grid_resize_key(key, col.id))
   let origin : Ref[Float?] = Ref(None)
+  let mut last_click : (@signal.DragPress, Float, Float)? = None
   let commit = (w : Float?) => {
     let sizes = resize.sizes.peek().copy()
     match w {
@@ -55,6 +46,7 @@ fn Ui::grid_resize_handle(
     }
     resize.sizes.set(sizes)
   }
+  let auto_fit = () => if (resize.fit.val)(col) is Some(w) { commit(Some(w)) }
   handle.bind_layout(() => {
     ..@engine.LayoutStyle::default().with_w(Pt(10.0)).with_h(Pct(100.0)),
     direction: Row,
@@ -97,38 +89,61 @@ fn Ui::grid_resize_handle(
       if !enabled() || origin.val is Some(_) {
         return []
       }
+      let ka = @engine.chord_key(0U, self.inline_arrow(sc, false, false))
+      let kb = @engine.chord_key(0U, self.inline_arrow(sc, true, false))
       [
-        (
-          @engine.chord_key(0U, self.inline_arrow(sc, false, false)),
-          () => commit(Some(width() - 8.0)),
-        ),
-        (
-          @engine.chord_key(0U, self.inline_arrow(sc, true, false)),
-          () => commit(Some(width() + 8.0)),
-        ),
+        (ka, () => commit(Some(width() - 8.0))),
+        (kb, () => commit(Some(width() + 8.0))),
         (@engine.chord_key(0U, @engine.vk_home), () => commit(None)),
+        (return_chord(), auto_fit),
       ]
     },
-    repeat=_ => true,
+    repeat=ch => ch != return_chord(),
   )
   |> ignore
   self.driver.bind_cursor(handle, _ => Some(ResizeColumn)) |> ignore
-  self.driver.on_drag(handle, touch_x=true, event => {
-    match event.phase {
-      Down => if enabled() { origin.val = Some(width()) }
-      Move | Up | Cancel => {
-        guard origin.val is Some(start) else { return }
-        let dx = self.inline_delta(sc, event.x - event.start_x)
-        if event.phase is Move {
-          resize.preview.set(Some((col.id, start + dx)))
-        } else {
-          origin.val = None
-          resize.preview.set(None)
-          if event.phase is Up && enabled() && dx != 0.0 {
-            commit(Some(start + dx))
-          }
-        }
+  self.driver.on_drag(handle, touch_x=true, e => {
+    if e.phase is Down {
+      if enabled() {
+        origin.val = Some(width())
       }
+      return
+    }
+    guard origin.val is Some(start) else {
+      last_click = None
+      return
+    }
+    let dx = self.inline_delta(sc, e.x - e.start_x)
+    if e.phase is Move {
+      if dx.abs() > 2.0 {
+        last_click = None
+      }
+      return resize.preview.set(Some((col.id, start + dx)))
+    }
+    origin.val = None
+    resize.preview.set(None)
+    guard e.phase is Up && enabled() else {
+      last_click = None
+      return
+    }
+    if (e.x - e.start_x).abs() > 2.0 || (e.y - e.start_y).abs() > 2.0 {
+      last_click = None
+      if dx != 0.0 {
+        commit(Some(start + dx))
+      }
+      return
+    }
+    if last_click is Some((p, lx, ly)) &&
+      e.press.number == p.number + 1U &&
+      p.time_ns > 0UL &&
+      e.press.time_ns >= p.time_ns &&
+      e.press.time_ns - p.time_ns <= 500_000_000UL &&
+      (e.window_x - lx).abs() <= 4.0 &&
+      (e.window_y - ly).abs() <= 4.0 {
+      last_click = None
+      auto_fit()
+    } else {
+      last_click = Some((e.press, e.window_x, e.window_y))
     }
   })
   |> ignore

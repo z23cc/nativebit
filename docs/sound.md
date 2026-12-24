@@ -29,3 +29,9 @@ audio.set_track({ ..wish, paused: true })
 应用只持有一条音轨，切换来源关闭旧播放器，空字符串清空。支持文件路径和 HTTPS，编码取决于系统。Windows 用 Media Foundation 的纯音频模式，不依赖图形设备。缺少媒体组件时返回 MissingDecoder，Windows 没有声音输出设备时返回 NoAudioDevice，接上设备后调用 `media.retry()`。页面关闭不打断播放。`state()` 的进度、时长、定位编号、循环次数和错误与[视频](video.md)相同。原有的 Video、VideoWish、VideoPort、VideoPlayer、VideoBase、VideoSample、VideoState、VideoError 已统一换用 Media 前缀，画面类型保留 VideoPicture。
 
 目录 313 页用静默端口，`audio.simulate_track(12.0)` 设置时长，每次推进模拟时钟后调用 `audio.step()`。回放沿用记录中的进度样本，在原轮次调用 `step()` 即可。
+
+## Web 音轨
+
+页面通过 [connectVideo](../platform/web/video.mjs) 安装媒体宿主。在实时入口传 `port=@sound.Port::new(() => Err(Unsupported))`，把 `@web.web_track()`、`0L`、应用的纳秒时钟和空保活函数传给 `attach_track`。每次宿主唤醒后执行返回的处理函数，退出时调用清理函数。
+
+传相对路径、HTTPS 或 blob 地址。首次手势前，`track().state().error` 为 `Some(AutoplayBlocked)`，保留最近一次请求。真实按键或点击在事件内尝试播放；若浏览器拒绝则保持阻止状态。暂停或更换来源会取消旧请求。隐藏画布不会主动暂停音轨；浏览器仍可能限制后台任务。

@@ -22,10 +22,24 @@ fn video_close(h : Int32) = "host" "video_close"
 ///|
 /// Requires `connectVideo` in the page setup and an entry with surfaces.
 pub fn web_video() -> @signal.MediaPort {
+  web_media(open_video)
+}
+
+///|
+fn open_track(src : String) -> Int32 = "host" "track_open"
+
+///|
+/// Uses connectVideo's document, independent of a canvas or visibility changes.
+pub fn web_track() -> @signal.MediaPort {
+  web_media(open_track)
+}
+
+///|
+fn web_media(open : (String) -> Int32) -> @signal.MediaPort {
   {
     base: Page,
     open: (_, src, generation) => {
-      let h = open_video(src)
+      let h = open(src)
       guard h != 0 else { return None }
       Some({
         control: (playing, v, r) => {

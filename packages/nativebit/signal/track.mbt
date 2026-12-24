@@ -24,21 +24,26 @@ pub fn Media::bind_track(
       return
     }
     let state = self.report.peek()
-    if state.error is Some(_) || v.wish.src.is_empty() {
+    let blocked = state.error is Some(AutoplayBlocked)
+    if (!blocked && state.error is Some(_)) || v.wish.src.is_empty() {
       release()
       return
     }
     let starting = !v.wish.paused && (!state.ended || v.pending is Some(_))
-    if starting && token.val is None {
+    if starting && !blocked && token.val is None {
       token.val = Some(hold())
     }
     let now = now_ns()
     if v.last is None ||
-      now >= v.progress ||
+      (!blocked && now >= v.progress) ||
       (v.player is Some(p) && (p.changed)(0)) {
       v.advance(now, app, None, None, false) |> ignore
     }
     if sc.is_disposed() {
+      return
+    }
+    if self.report.peek().error is Some(AutoplayBlocked) {
+      release()
       return
     }
     if !v.active || v.wish.paused {

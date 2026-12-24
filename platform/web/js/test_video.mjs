@@ -118,3 +118,77 @@ test("seeked before HAVE_CURRENT_DATA does not settle or publish", () => {
   assert.equal(api.video_place(id, 1, 1), 1);
   dispose();
 });
+
+function trackHarness() {
+  const listeners = new Map();
+  const elements = [];
+  const doc = {
+    baseURI: "https://app.test/",
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type) { listeners.delete(type); },
+    createElement(tag) {
+      assert.equal(tag, "audio");
+      const el = {
+        calls: 0, paused: false, currentTime: 0, duration: 5, readyState: 4,
+        play() { this.calls++; return Promise.resolve(); },
+        pause() { this.paused = true; },
+        canPlayType: () => "maybe", load() {}, removeAttribute() {},
+      };
+      elements.push(el);
+      return el;
+    },
+  };
+  const adapter = connectVideo({ canvas: { ownerDocument: doc }, wake() {} });
+  return { api: adapter.imports, doc, elements, listeners, dispose: adapter.dispose };
+}
+
+test("track awaits a trusted gesture, keeps only the latest intent and ignores canvas visibility", () => {
+  const { api, doc, elements, listeners, dispose } = trackHarness();
+  const old = api.track_open("a.wav");
+  api.video_control(old, 1, 1, 1);
+  api.video_close(old);
+  assert.equal(api.track_open("data:video/mp4,abc"), 0);
+  const id = api.track_open("b.ogg");
+  const [before, el] = elements;
+  api.video_control(id, 1, 0.25, 1.5);
+  assert.equal(api.video_read(id, 8), 3);
+  listeners.get("click")({ isTrusted: false });
+  assert.equal(el.calls, 0);
+  listeners.get("keydown")({ isTrusted: true, key: "Enter" });
+  assert.equal(el.calls, 1);
+  assert.equal(before.calls, 0);
+  assert.equal(el.volume, 0.25);
+  assert.equal(el.playbackRate, 1.5);
+  assert.equal(api.video_read(id, 8), 0);
+  doc.hidden = true;
+  listeners.get("visibilitychange")();
+  assert.equal(el.paused, false);
+  assert.equal(api.video_place(id, 1, 1), 0);
+  api.video_seek(id, 12, 2);
+  el.onseeked();
+  assert.equal(api.video_read(id, 4), 12);
+  dispose();
+  assert.equal(listeners.size, 0);
+  assert.equal(el.paused, true);
+});
+
+test("a denied track remains blocked until another gesture and a pause cancels pending play", async () => {
+  const { api, elements, listeners, dispose } = trackHarness();
+  const id = api.track_open("test.mp3");
+  const el = elements[0];
+  const gesture = () => listeners.get("click")({ isTrusted: true });
+  api.video_control(id, 1, 1, 1);
+  api.video_control(id, 0, 1, 1);
+  gesture();
+  assert.equal(el.calls, 0);
+  const play = el.play;
+  el.play = () => Promise.reject({ name: "NotAllowedError" });
+  api.video_control(id, 1, 1, 1);
+  await Promise.resolve();
+  assert.equal(api.video_read(id, 8), 3);
+  el.play = play;
+  gesture();
+  assert.equal(el.calls, 1);
+  assert.equal(api.video_read(id, 8), 0);
+  dispose();
+});

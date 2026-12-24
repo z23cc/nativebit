@@ -173,3 +173,23 @@ test "track starts synchronously, simulated progress and seek replay without med
   assert_true(run(replay) == (1.5, true))
   assert_true(replay.replayed())
 }
+
+///|
+test "locked track keeps its element and current wish through the gesture without a timeout" {
+  let p = probe()
+  let w = @signal.MediaWish::new("memo.wav", paused=false)
+  p.audio.set_track(w)
+  p.sample.val = { ..p.sample.val, error: Some(AutoplayBlocked), }
+  for _ in 0..<55 {
+    (p.tick)()
+  }
+  assert_true(p.audio.track().state().error is Some(AutoplayBlocked))
+  assert_eq(p.holds.val, 0)
+  assert_eq(p.closes.val, 0)
+  p.sample.val = { ..p.sample.val, error: None, time: 0.1, }
+  (p.tick)()
+  assert_true(p.audio.track().state().error is None)
+  assert_eq(p.audio.track().state().time, 0.1)
+  p.root.dispose()
+  assert_eq(p.closes.val, 1)
+}

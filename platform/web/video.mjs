@@ -4,11 +4,24 @@ export function connectVideo(context) {
   const doc = context.canvas.ownerDocument;
   const players = new Map();
   let serial = 0;
+  let activated = false;
+  let listening = false;
+  const gestures = ["pointerup", "keydown", "click"];
+  function unlock(event) {
+    if (!event.isTrusted || event.repeat || event.key === "Escape") return;
+    activated = true;
+    for (const p of players.values()) {
+      if (!p.track || p.error !== 3 || !p.playing) continue;
+      p.error = 0;
+      control(p);
+      notify(p);
+    }
+  }
 
   function notify(p) {
     if (!players.has(p.id) || p.changed) return;
     p.changed = true;
-    if (p.timer) context.wake();
+    if (p.timer || p.track) context.wake();
   }
 
   function requestFrame(p) {
@@ -24,22 +37,28 @@ export function connectVideo(context) {
   function control(p) {
     const el = p.el;
     const turn = ++p.turn;
-    if (!p.playing || doc.hidden) {
+    if (!p.playing || (!p.track && doc.hidden)) {
+      if (p.track && p.error === 3) p.error = 0;
       if (p.callback) el.cancelVideoFrameCallback(p.callback);
       p.callback = 0;
       el.pause();
       return;
     }
-    requestFrame(p);
+    if (p.track && !activated) {
+      p.error = 3;
+      return;
+    }
+    if (!p.track) requestFrame(p);
     el.play().catch(error => {
       if (!players.has(p.id) || turn !== p.turn) return;
       p.error = error.name === "NotAllowedError" ? 3 : (p.error || 5);
+      if (p.track && p.error === 3) activated = false;
       notify(p);
     });
   }
 
   function visibility() {
-    for (const p of players.values()) control(p);
+    for (const p of players.values()) if (!p.track) control(p);
     if (!doc.hidden && players.size) context.wake();
   }
   doc.addEventListener("visibilitychange", visibility);
@@ -64,37 +83,45 @@ export function connectVideo(context) {
     el.load();
   }
 
+  function open(src, track) {
+    if (!src) return 0;
+    let url;
+    try { url = new URL(src, doc.baseURI); } catch { return 0; }
+    if (url.protocol !== "https:" && url.protocol !== "blob:" &&
+        (track || !url.href.startsWith("data:video/")) &&
+        !(url.protocol === "http:" && url.origin === doc.location.origin)) return 0;
+    if (track && !listening) {
+      listening = true;
+      activated = !!doc.defaultView?.navigator?.userActivation?.hasBeenActive;
+      for (const type of gestures) doc.addEventListener(type, unlock, true);
+    }
+    const el = doc.createElement(track ? "audio" : "video");
+    if (!el.play || !el.canPlayType) return 0;
+    const id = ++serial;
+    const p = { id, el, track, request: 0, completed: 0, turn: 0, frame: false, error: 0 };
+    players.set(id, p);
+    if (!track) el.crossOrigin = "anonymous";
+    el.playsInline = true;
+    el.onloadedmetadata = () => { seek(p); notify(p); };
+    el.onloadeddata = el.oncanplay = el.onended = () => {
+      p.frame = true;
+      notify(p);
+    };
+    el.onseeked = () => {
+      if (el.seeking) return;
+      p.positioned = p.request;
+      notify(p);
+      p.frame = true;
+    };
+    el.onerror = () => { p.error = el.error?.code === 2 ? 2 : el.error?.code === 3 ? 1 : 5; notify(p); };
+    el.src = url.href;
+    return id;
+  }
+
   return {
     imports: {
-      video_open(src) {
-        if (!src) return 0;
-        let url;
-        try { url = new URL(src, doc.baseURI); } catch { return 0; }
-        if (url.protocol !== "https:" && url.protocol !== "blob:" &&
-            !url.href.startsWith("data:video/") &&
-            !(url.protocol === "http:" && url.origin === doc.location.origin)) return 0;
-        const el = doc.createElement("video");
-        if (!el.play || !el.canPlayType) return 0;
-        const id = ++serial;
-        const p = { id, el, request: 0, completed: 0, turn: 0, frame: false, error: 0 };
-        players.set(id, p);
-        el.crossOrigin = "anonymous";
-        el.playsInline = true;
-        el.onloadedmetadata = () => { seek(p); notify(p); };
-        el.onloadeddata = el.oncanplay = el.onended = () => {
-          p.frame = true;
-          notify(p);
-        };
-        el.onseeked = () => {
-          if (el.seeking) return;
-          p.positioned = p.request;
-          notify(p);
-          p.frame = true;
-        };
-        el.onerror = () => { p.error = el.error?.code === 2 ? 2 : el.error?.code === 3 ? 1 : 5; notify(p); };
-        el.src = url.href;
-        return id;
-      },
+      video_open: src => open(src, false),
+      track_open: src => open(src, true),
       video_control(id, playing, volume, rate) {
         const p = players.get(id);
         if (!p) return;
@@ -122,7 +149,7 @@ export function connectVideo(context) {
         if (delay < 0) {
           clearTimeout(p.timer);
           p.timer = 0;
-        } else if (!p.timer && !p.changed) {
+        } else if (!p.timer && !p.changed && (!p.track || delay > 0)) {
           p.timer = setTimeout(() => {
             p.timer = 0;
             if (players.has(id)) context.wake();
@@ -135,8 +162,8 @@ export function connectVideo(context) {
         if (!p) return field === 8 ? 4 : 0;
         const el = p.el;
         switch (field) {
-          case 0: return el.videoWidth;
-          case 1: return el.videoHeight;
+          case 0: return el.videoWidth || 0;
+          case 1: return el.videoHeight || 0;
           case 2: return el.currentTime;
           case 3: return Number.isFinite(el.duration) ? el.duration : 0;
           case 4:
@@ -161,7 +188,7 @@ export function connectVideo(context) {
       },
       video_place(id, sid, gen) {
         const p = players.get(id);
-        if (!p || doc.hidden || p.request !== p.completed || p.el.seeking) return 0;
+        if (!p || p.track || doc.hidden || p.request !== p.completed || p.el.seeking) return 0;
         const ok = context.renderer.writeSurface(sid, gen, target => {
           target.save();
           try {
@@ -180,6 +207,7 @@ export function connectVideo(context) {
       video_close: close,
     },
     dispose() {
+      if (listening) for (const type of gestures) doc.removeEventListener(type, unlock, true);
       doc.removeEventListener("visibilitychange", visibility);
       for (const id of players.keys()) close(id);
     },

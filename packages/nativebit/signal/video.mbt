@@ -387,6 +387,15 @@ fn MediaSession::advance(
   }
   let tick = (p.sample)()
   guard tick.generation == v.generation else { return false }
+  if view is None && tick.error is Some(AutoplayBlocked) {
+    // The browser must keep the element to resume inside the gesture itself.
+    v.waiting = None
+    return v.api.report.set_if_changed({
+      ..state,
+      error: Some(AutoplayBlocked),
+      buffering: false,
+    })
+  }
   if tick.error is Some(e) {
     return v.fail(host, e)
   }

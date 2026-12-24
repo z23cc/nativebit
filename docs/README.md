@@ -134,3 +134,13 @@ QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。
 `displays()` 列出显示器，`watch_displays(scope)` 和 `watch_window(id, scope)` 返回随宿主事件更新的读取函数。外框坐标从主屏左上角向右、向下，macOS 用点，Windows 用像素。`Restore(bounds)` 把外框限制在交叠最多的工作区，屏幕移除后若完全不可见则在主屏居中。`Limits(min=None, max=None, aspect=Some(16.0 / 9))` 限制拖动时的内容比例，最小、最大内容尺寸用逻辑点。用 `Resizable`、`FullScreen`、`Minimized`、`Zoomed` 调整状态。
 
 网页在入口从 `./js/window.mjs` 导入并接入 `connectWindow`，用 `SignalWebEntry::configure` 设置标题或在用户操作时请求全屏。浏览器异步决定，唤醒后用 `full_screen()` 读取结果。拒绝请求和不支持的选项返回 `Unsupported`。
+
+桌面用 `Topmost(true)` 置顶，macOS 用 `AllDesktops(true)` 加入所有空间。`PassThrough(true)` 将清屏色改为透明，点击穿过已接受帧中透明的空白处。不要给根节点铺满底色。Windows 每帧读回像素，只有透明度为零的区域被挖空，其余像素不与桌面混合。嵌入原生视图时不支持穿透。穷举 `WindowSetting` 的代码需补上这三项。
+
+默认关闭最后一个窗口后退出。服务可用 `let release = manager.hold()` 保持运行，在界面线程调用 `release()` 或交给服务作用域的 `on_cleanup`。重复释放无效，最后一个持有者释放后若没有窗口就退出，确认退出时忽略持有数。需要从 Dock 重开时，在窗口作用域之外订阅[启动事件](system.md)，收到 `Reopen(false)` 后在 `on_turn` 里调用 `manager.open`。
+
+### 系统菜单
+
+从 `host/menu_codec` 用 `standard_menu(Standard(Edit), 8U, 0U, words=s => ui.menu_word(s), app=name)` 生成菜单行。编辑、窗口分别占用连续的 7、4 个编号，其他项各占一个。在应用子菜单下添加 `Standard(About)`、`Standard(Services)`、`AppHide`、`Standard(HideOthers)`、`Standard(ShowAll)` 和 `AppQuit`。穷举 `MenuRole` 时补上 `Standard`，通过 `WidgetText::StandardMenu` 提供译文。
+
+macOS 用 `manager.set_menu(id, snapshot)` 安装到系统菜单栏，更新时递增版本号。编辑快捷键和 Cmd+M 仍由应用处理。Windows 用 `Ui::menu_bar` 展示行，在回调中调用 `manager.perform_menu_role(id, row.role)`，支持撤销、重做、剪切、复制、粘贴、全选、最小化、最大化切换和退出。没有对应系统动作或原生菜单栏时返回 `Unsupported`。

@@ -699,6 +699,26 @@ int main() {
   auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
   CHECK(win && !win->views);
   CHECK(submit(handle, 132, false) == NB_SUBMIT_ACCEPTED && !win->views);
+  double option[14] = {1};
+  CHECK(nb_host_window_op(app, win->window_id, 13, option, nullptr, 0));
+  CHECK(submit(handle, 132, false, 2) == NB_SUBMIT_ACCEPTED);
+  auto painted = [&](int x) {
+    HRGN region = CreateRectRgn(0, 0, 0, 0);
+    CHECK(GetWindowRgn(win->hwnd, region) != ERROR);
+    RECT frame{};
+    POINT origin{};
+    CHECK(GetWindowRect(win->hwnd, &frame) && ClientToScreen(win->hwnd, &origin));
+    const BOOL hit = PtInRegion(region, origin.x - frame.left + x, origin.y - frame.top + 50);
+    DeleteObject(region);
+    return hit;
+  };
+  CHECK(!painted(30) && painted(160));
+  win->force_next_submit_retry = true;
+  CHECK(submit(handle, 230, false, 3) == NB_SUBMIT_RETRY && painted(160));
+  CHECK(submit(handle, 230, false, 3) == NB_SUBMIT_ACCEPTED && !painted(160));
+  option[0] = 0;
+  CHECK(nb_host_window_op(app, win->window_id, 13, option, nullptr, 0));
+  CHECK(submit(handle, 132, false, 4) == NB_SUBMIT_ACCEPTED && !win->has_region);
   if (hosted) measure(handle);
   nb_host_window_destroy(handle);
   handle = nb_host_window_create(app, nullptr, 0, 440, 240);

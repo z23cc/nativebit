@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import html
 import http.server
 import io
 import json
@@ -338,7 +339,10 @@ def build_app(
             with Path(report).open("x", encoding="utf-8") as stream:
                 stream.write("\n".join(summaries))
         raise ValueError(f"moon build failed for {target} (exit {build.returncode})")
-    return artifact(build.stdout, f"{module}/{target}", backend, work)
+    binary = artifact(build.stdout, f"{module}/{target}", backend, work)
+    if target != "web" and not release:
+        write_info(binary.parent, launch_config(project)["app"])
+    return binary
 
 
 def web_assets(project: Path, sdk: Path) -> list[Path]:
@@ -381,6 +385,14 @@ def stage_web(site: Path, project: Path, wasm: Path) -> None:
         folder = site if source.parent == project / "web" or source.name == "notify-worker.mjs" else site / "js"
         shutil.copyfile(source, folder / source.name)
     shutil.copyfile(wasm, site / "web.wasm")
+    if (site / "js/launch.mjs").exists():
+        info = html.escape(json.dumps(list(launch_config(project)["app"].values())))
+        page = site / "index.html"
+        tag = f'<meta name="nativebit-app" content="{info}">'
+        text = page.read_text(encoding="utf-8")
+        anchor = re.search(r"(?i)</head>|<title\b|<body\b|<main\b", text)
+        at = anchor.start() if anchor else len(text)
+        page.write_text(text[:at] + tag + text[at:], encoding="utf-8")
 
 
 def serve_web(work: Path, project: Path, wasm: Path) -> None:
@@ -470,7 +482,7 @@ def launch_config(project: Path) -> dict:
     marker = project / "nativebit.json"
     data = sdk_snapshot.read_json(marker)
     if (not isinstance(data, dict) or type(data.get("format")) is not int or
-            data["format"] != 1 or data.keys() - {"format", "launch"}):
+            data["format"] != 1 or data.keys() - {"format", "launch", "app"}):
         raise ValueError(f"expected a format 1 nativebit.json: {marker}")
     config = data.get("launch", {})
     if not isinstance(config, dict) or config.keys() - {"schemes", "types"}:
@@ -497,7 +509,24 @@ def launch_config(project: Path) -> dict:
             if not isinstance(ext, str) or not re.fullmatch("[a-z0-9]{1,32}", ext) or ext in used:
                 raise ValueError("invalid or repeated launch extension")
             used.add(ext)
-    return config
+    manifest = (project / "moon.mod").read_text(encoding="utf-8")
+    module = field(manifest, "name")
+    app = data.get("app", {})
+    if not isinstance(app, dict) or app.keys() - {"name", "build", "identifier"}:
+        raise ValueError("expected app.name, app.build and app.identifier")
+    info = dict(name=app.get("name", module.rsplit("/", 1)[-1]),
+                version=field(manifest, "version", default="0.0.0"),
+                build=app.get("build", "1"),
+                identifier=app.get("identifier", re.sub(r"[^A-Za-z0-9.-]", "-", module.replace("/", "."))))
+    if (not all(isinstance(v, str) and v.strip() and v.isprintable() and len(v) <= 255 for v in info.values())
+            or not re.fullmatch(r"[A-Za-z0-9-]+(?:[.][A-Za-z0-9-]+)*", info["identifier"])
+            or not re.fullmatch(r"[0-9]+(?:[.][0-9]+){0,2}", info["build"])):
+        raise ValueError("invalid app metadata")
+    return dict(config, app=info)
+
+
+def write_info(directory: Path, info: dict) -> None:
+    (directory / "nativebit.info").write_bytes("\0".join(info.values()).encode("utf-16-le"))
 
 
 def preflight(

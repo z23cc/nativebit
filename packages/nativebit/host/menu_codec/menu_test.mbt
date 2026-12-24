@@ -844,3 +844,45 @@ test "truncating any prefix of a valid wire is rejected, never accepted" {
   longer.push(0)
   assert_eq(dec_err(longer), "TrailingBytes(1)")
 }
+
+///|
+test "native menu groups round trip with translated words and stable parent ids" {
+  let items = [@menu_codec.MenuRow::submenu(1U, 0U, "Notes")]
+  let words = s => "test " + s
+  for
+    role in [
+      @menu_codec.MenuRole::Standard(About),
+      Standard(Services),
+      AppHide,
+      Standard(HideOthers),
+      Standard(ShowAll),
+      AppQuit,
+    ] {
+    items.append(
+      @menu_codec.standard_menu(
+        role,
+        items.length().reinterpret_as_uint() + 1U,
+        1U,
+        app="Notes",
+        words~,
+      ),
+    )
+  }
+  items.append(
+    @menu_codec.standard_menu(Standard(Edit), 8U, 0U, app="Notes", words~),
+  )
+  items.append(
+    @menu_codec.standard_menu(Standard(Window), 15U, 0U, app="Notes", words~),
+  )
+  let bytes = @menu_codec.encode_menu_snapshot({ revision: 1UL, items, })
+  let snap = @menu_codec.decode_menu_snapshot(bytes)
+  assert_eq(snap.items, items)
+  assert_eq(items[1].title, "test About Notes")
+  assert_true(items[2].kind is Submenu)
+  assert_true(items[6].role is AppQuit)
+  assert_eq(items[6].shortcut.unwrap().key, "q")
+  assert_true(items[8].role is Standard(Undo))
+  assert_eq(items[8].parent_id, 8U)
+  assert_true(items[14].role is Standard(Window))
+  assert_eq(items[17].parent_id, 15U)
+}

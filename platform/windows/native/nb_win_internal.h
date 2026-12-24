@@ -152,6 +152,7 @@ struct NbWinWindowContext {
   bool in_live_sizing = false;
   bool frame_demand = false;
   bool unified_titlebar = true;
+  bool pass_through = false, has_region = false;
   bool force_next_submit_retry = false;
   float titlebar_height_pt = 36.0f;
   uint32_t drag_rects_metrics_gen = 0;

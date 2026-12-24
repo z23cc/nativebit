@@ -20,6 +20,8 @@ pub let menu_wire_magic : UInt32
 
 pub let menu_wire_version : UInt32
 
+pub fn standard_menu(MenuRole, UInt32, UInt32, words~ : (String) -> String, app~ : String) -> Array[MenuRow]
+
 // Errors
 #derive(Eq, @debug.Debug)
 pub suberror MenuCodecError {
@@ -60,7 +62,9 @@ pub(all) enum MenuRole {
   Normal
   AppQuit
   AppHide
+  Standard(StandardItem)
 }
+pub fn MenuRole::system_code(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) struct MenuRow {
@@ -92,6 +96,25 @@ pub(all) struct MenuSnapshot {
   items : Array[MenuRow]
 }
 pub fn MenuSnapshot::empty() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StandardItem {
+  Services
+  Edit
+  Window
+  About
+  HideOthers
+  ShowAll
+  Undo
+  Redo
+  Cut
+  Copy
+  Paste
+  SelectAll
+  Minimize
+  Zoom
+  BringAllToFront
+}
 
 // Type aliases
 

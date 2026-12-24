@@ -13,6 +13,15 @@ pub fn identifier(String) -> Bool
 // Errors
 
 // Types and methods
+pub struct AppInfo {
+  name : String
+  version : String
+  build : String
+  identifier : String
+  resources : String
+}
+pub fn AppInfo::decode(String) -> Result[Self, @services.Failure]
+
 #derive(Eq)
 pub(all) enum Activation {
   Click(String)

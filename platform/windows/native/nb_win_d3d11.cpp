@@ -2728,6 +2728,64 @@ void nb_win_d3d11_window_on_resize(NbWinWindowContext *win, int32_t w, int32_t h
   }
 }
 
+// Build client holes from the exact BGRA image destined for Present, never
+// from drawing bounds. Neither HWND calls nor Present run under render_lock.
+static bool nb_empty_runs(NbWinAppContext *app, Target &target, std::vector<RECT> &runs) {
+  auto &d = *app->d3d;
+  auto desc = texture_desc(target.width, target.height);
+  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  desc.Usage = D3D11_USAGE_STAGING;
+  desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  ComPtr<ID3D11Texture2D> staging;
+  if (!mark_device_result(app, d.device->CreateTexture2D(&desc, nullptr, &staging))) return false;
+  d.context->CopyResource(staging.Get(), target.texture.Get());
+  D3D11_MAPPED_SUBRESOURCE map{};
+  if (!mark_device_result(app, d.context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
+  for (LONG y = 0; y < static_cast<LONG>(target.height); ++y) {
+    const BYTE *row = static_cast<const BYTE *>(map.pData) + static_cast<size_t>(y) * map.RowPitch;
+    LONG start = -1;
+    for (LONG x = 0; x <= static_cast<LONG>(target.width); ++x) {
+      if (x < static_cast<LONG>(target.width) && !row[4 * x + 3]) {
+        if (start < 0) start = x;
+      } else if (start >= 0) {
+        runs.push_back({start, y, x, y + 1});
+        start = -1;
+      }
+    }
+  }
+  d.context->Unmap(staging.Get(), 0);
+  return true;
+}
+
+static bool nb_apply_holes(NbWinWindowContext *win, const std::vector<RECT> &runs) {
+  const HWND h = win->hwnd;
+  if (runs.empty()) {
+    if (win->has_region && !SetWindowRgn(h, nullptr, TRUE)) return false;
+    win->has_region = false;
+    return true;
+  }
+  RECT frame{};
+  POINT origin{};
+  if (!GetWindowRect(h, &frame) || !ClientToScreen(h, &origin)) return false;
+  const DWORD bytes = static_cast<DWORD>(runs.size() * sizeof(RECT));
+  std::vector<BYTE> data(sizeof(RGNDATAHEADER) + bytes);
+  auto *rd = reinterpret_cast<RGNDATA *>(data.data());
+  rd->rdh = {sizeof(RGNDATAHEADER), RDH_RECTANGLES, static_cast<DWORD>(runs.size()), bytes,
+             {0, 0, win->width_px, win->height_px}};
+  memcpy(rd->Buffer, runs.data(), bytes);
+  HRGN holes = ExtCreateRegion(nullptr, static_cast<DWORD>(data.size()), rd);
+  if (!holes) return false;
+  OffsetRgn(holes, origin.x - frame.left, origin.y - frame.top);
+  HRGN region = CreateRectRgn(0, 0, frame.right - frame.left, frame.bottom - frame.top);
+  bool ok = region && CombineRgn(region, region, holes, RGN_DIFF) != ERROR;
+  const bool same = ok && win->has_region && GetWindowRgn(h, holes) != ERROR && EqualRgn(region, holes);
+  DeleteObject(holes);
+  if (same) { DeleteObject(region); return true; }
+  if (!ok || !SetWindowRgn(h, region, TRUE)) { DeleteObject(region); return false; }
+  win->has_region = true;
+  return true;
+}
+
 int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *base,
                                        int32_t base_len, const uint8_t *extra, int32_t extra_len) {
   if (!win || !win->alive || !win->app) {
@@ -2803,6 +2861,8 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     }
   }
   uint64_t painted = 0;
+  std::vector<RECT> empty;
+  if (win->pass_through) p.header.clear_rgba = 0;
   ComPtr<IDXGISwapChain1> present;
   bool warp = false;
   {
@@ -2833,6 +2893,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     if (result != NB_SUBMIT_ACCEPTED) {
       return result;
     }
+    if (win->pass_through && !nb_empty_runs(app, state.target, empty)) return NB_SUBMIT_RETRY;
     present = state.swap;
     warp = app->d3d->warp;
   }
@@ -2858,6 +2919,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
       return NB_SUBMIT_RETRY;
     }
   }
+  if ((win->pass_through || win->has_region) && !nb_apply_holes(win, empty)) return NB_SUBMIT_RETRY;
   if (state.damage) state.damage->accept(painted, uint64_t{w} * h);
   ++app->submits_accepted;
   nb_win_tsf_on_frame_accepted(win);

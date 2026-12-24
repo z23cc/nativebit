@@ -1,5 +1,5 @@
 ///|
-/// Runs Signal windows on one AppKit ledger until the last one closes or the app quits
+/// Runs Signal windows on one AppKit ledger until the last window and hold are gone or the app quits
 /// (`@signal_desktop.drive`). `start` opens the first windows and `on_turn` runs after each
 /// turn's input and steps; only they may open and close windows. Each window gets its own
 /// `AppContext`-shared native window, shaper and dialog sheets; an `AuxPanel` is a

@@ -185,3 +185,21 @@ ENTRY int nb_launch_start(const wchar_t *key, int length) {
     enqueue('!', nullptr, 0);
   return length ? election_result(elect(std::wstring(key, length), args)) : 0;
 }
+
+ENTRY int32_t nb_app_info(void *out) {
+  wchar_t path[32768];
+  DWORD n = GetModuleFileNameW(nullptr, path, 32768);
+  if (!n || n >= 32768) return 0;
+  auto *slash = wcsrchr(path, L'\\');
+  if (!slash) return 0;
+  *slash = 0;
+  HANDLE file = CreateFileW((std::wstring(path) + L"\\nativebit.info").c_str(),
+      GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return 0;
+  const DWORD prefix = static_cast<DWORD>((slash + 1 - path) * sizeof(wchar_t));
+  memcpy(out, path, prefix);
+  DWORD bytes = 0;
+  BOOL ok = ReadFile(file, static_cast<BYTE *>(out) + prefix, 8192, &bytes, nullptr);
+  CloseHandle(file);
+  return ok ? static_cast<int32_t>(prefix + bytes) : 0;
+}

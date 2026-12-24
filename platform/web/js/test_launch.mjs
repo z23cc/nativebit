@@ -5,9 +5,11 @@ const url = "https://example.test/app/index.html?nb-url=web%2Bnotes%3A%2F%2Fa";
 let consume, wakes = 0;
 function mock(href = url) {
   const view = { location: new URL(href), launchQueue: { setConsumer(f) { consume = f; } } };
-  return connectLaunch({ canvas: { ownerDocument: { defaultView: view } }, wake() { wakes++; } });
+  return connectLaunch({ canvas: { ownerDocument: { defaultView: view,
+    querySelector: () => ({ content: JSON.stringify(["Notes","0.1.0","9","com.notes"]) }) } }, wake() { wakes++; } });
 }
 const api = mock();
+assert.deepEqual(api.imports.app_info().split("\0"), ["https://example.test/app/", "Notes","0.1.0","9","com.notes"]);
 const { launch_take: take, launch_register: register } = api.imports;
 consume({ targetURL: url });
 assert.equal(take(), "uweb+notes://a");

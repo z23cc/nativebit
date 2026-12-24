@@ -38,6 +38,10 @@ export function connectLaunch({ canvas, wake }) {
   return {
     notice,
     imports: {
+      app_info() {
+        const meta = canvas.ownerDocument.querySelector('meta[name="nativebit-app"]');
+        return meta ? [new URL(".", view.location.href).href, ...JSON.parse(meta.content)].join("\0") : "";
+      },
       launch_register(f) { drain = f; },
       launch_take() {
         if (queue.length) { const s = queue.shift(); size -= s.length; return s; }

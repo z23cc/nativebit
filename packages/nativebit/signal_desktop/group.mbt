@@ -34,6 +34,7 @@ priv struct Entry {
 struct SignalWindowGroup {
   window_port : WindowPort?
   watchers : Array[() -> Bool]
+  mut holds : Int32
   create : (WindowRequest) -> NativeWindowOps raise
   cancel_quit : (UInt64) -> Unit
   confirm_quit : (UInt64) -> Unit
@@ -86,6 +87,7 @@ pub fn SignalWindowGroup::new(
   {
     window_port,
     watchers: [],
+    holds: 0,
     create,
     cancel_quit,
     confirm_quit,
@@ -814,9 +816,11 @@ pub fn SignalWindowGroup::step_all(
 
 ///|
 /// How long the loop may sleep: the shortest wait of the windows that step now, 8 ms while a
-/// vote or a menu command waits for frames, `0` with no window left.
+/// vote or a menu command waits for frames, -1 while held without a window.
 pub fn SignalWindowGroup::wait_ms(self : SignalWindowGroup) -> Int32 {
-  guard self.live_count() > 0 else { return 0 }
+  guard self.live_count() > 0 else {
+    return if self.running() { -1 } else { 0 }
+  }
   let pending = self.quit is Pending(_)
   let mut wait = if pending { 8 } else { -1 }
   for e in self.entries {

@@ -1,5 +1,5 @@
 ///|
-/// Runs Signal windows on one Win32 ledger until the last one closes or the app is asked to
+/// Runs Signal windows on one Win32 ledger until the last window and hold are gone or the app is asked to
 /// quit (`@signal_desktop.drive`). `start` opens the first windows and `on_turn` runs after each
 /// turn's input and steps; only they may open and close windows. Every window is a standard
 /// window in the shared resource domain: an `AuxPanel` is closed with its owner by the group, and

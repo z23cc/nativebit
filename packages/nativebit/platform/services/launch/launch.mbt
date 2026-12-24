@@ -72,3 +72,14 @@ pub fn Session::attach(self : Session, app : Int64) -> (() -> Unit, () -> Unit) 
   self.source.drain()
   (() => self.source.drain(), () => self.close())
 }
+
+///|
+#borrow(buf)
+extern "C" fn info(buf : Bytes) -> Int32 = "nb_app_info"
+
+///|
+pub fn app_info() -> Result[@api.AppInfo, @services.Failure] {
+  let buf = Bytes::make(73728, 0)
+  let n = info(buf)
+  @api.AppInfo::decode(@utf16.decode_lossy(buf[:n], endianness=Little))
+}

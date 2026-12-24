@@ -155,3 +155,21 @@ fn activation(parts : Array[String]) -> Arrival? {
     _ => None
   }
 }
+
+///|
+pub struct AppInfo {
+  name : String
+  version : String
+  build : String
+  identifier : String
+  resources : String
+}
+
+///|
+pub fn AppInfo::decode(text : String) -> Result[AppInfo, @services.Failure] {
+  match text.split("\u0000").map(s => s.to_owned()).collect() {
+    [resources, name, version, build, identifier] =>
+      Ok({ name, version, build, identifier, resources, })
+    _ => Err(Absent(NeedsPackage))
+  }
+}

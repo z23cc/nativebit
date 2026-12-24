@@ -44,6 +44,7 @@ test "settings before show, display removal, signal title and native readback" {
             state[i + 4] = v[i]
           }
         7..<=10 => state[op + 2] = v[0]
+        14 => return v[0] == 25
         _ => return false
       }
       true
@@ -57,6 +58,15 @@ test "settings before show, display removal, signal title and native readback" {
       Resizable(true),
       Zoomed(true),
     ])
+    m.perform_menu_role(id, Standard(Copy))
+    let unsupported = try {
+      m.perform_menu_role(id, Standard(Services))
+      false
+    } catch {
+      Unsupported => true
+      e => raise e
+    }
+    assert_true(unsupported)
     let graph = @signal.Graph::new()
     let scope = @signal.Scope::root(graph)
     let displays = m.watch_displays(scope)
@@ -142,4 +152,90 @@ test "opening with an unsupported option releases the hidden native window" {
     let w = backend.window(1U).unwrap()
     assert_true(!w.shown() && w.destroyed())
   })
+}
+
+///|
+test "a service hold survives the last close, allows reopening and releases exactly once" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let arrivals = []
+  let launch = @launch.Source::new(() => arrivals.pop().unwrap_or(""), [])
+  let reopen = Ref(false)
+  let stop = (launch.events().listen)(event => {
+    if event is Reopen(false) {
+      reopen.val = true
+    }
+  })
+  defer stop()
+  let waits = []
+  let release = Ref(() => ())
+  let polls = Ref(0)
+  @signal_desktop.drive(
+    m => {
+      let audio = m.hold()
+      release.val = m.hold()
+      audio()
+      audio()
+      let id = m.open(one_text, primary=true)
+      assert_true(m.close(id))
+    },
+    create=req => backend.create(req),
+    cancel_quit=_ => (),
+    ack=_ => (),
+    poll=(ms, _) => {
+      waits.push(ms)
+      polls.val += 1
+      assert_true(polls.val <= 3)
+      if polls.val == 1 {
+        arrivals.push("r")
+      }
+      batch([])
+    },
+    on_turn=m => {
+      launch.drain()
+      match polls.val {
+        1 => {
+          assert_true(reopen.val && m.ids().is_empty())
+          m.open(one_text) |> ignore
+        }
+        2 => {
+          assert_eq(m.ids(), [2U])
+          assert_true(m.close(2U))
+        }
+        _ => (release.val)()
+      }
+    },
+  )
+  assert_eq(waits.length(), 3)
+  assert_eq(waits[0], -1)
+  assert_eq(waits[2], -1)
+}
+
+///|
+test "explicit quit and native quit both win over outstanding holds" {
+  for native in [false, true] {
+    let backend = @signal_desktop.HeadlessWindows::new()
+    let confirmed = []
+    let polls = Ref(0)
+    @signal_desktop.drive(
+      m => m.hold() |> ignore,
+      create=req => backend.create(req),
+      cancel_quit=_ => (),
+      ack=_ => (),
+      confirm_quit=t => confirmed.push(t),
+      poll=(_, _) => {
+        polls.val += 1
+        assert_eq(polls.val, 1)
+        if native {
+          batch([Command(AppQuitRequested(1UL))])
+        } else {
+          batch([])
+        }
+      },
+      on_turn=m => {
+        assert_false(native)
+        assert_true(m.request_quit())
+      },
+    )
+    assert_eq(confirmed, if native { [1UL] } else { [] })
+  }
 }

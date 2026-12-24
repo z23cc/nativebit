@@ -42,6 +42,129 @@ pub(all) enum MenuRole {
   Normal
   AppQuit
   AppHide
+  Standard(StandardItem)
+}
+
+///|
+/// Order in the menu wire is fixed by standard_items below.
+#derive(Eq, Debug)
+pub(all) enum StandardItem {
+  Services
+  Edit
+  Window
+  About
+  HideOthers
+  ShowAll
+  Undo
+  Redo
+  Cut
+  Copy
+  Paste
+  SelectAll
+  Minimize
+  Zoom
+  BringAllToFront
+}
+
+///|
+let standard_items : Array[(StandardItem, String)] = [
+  (Services, "Services"),
+  (Edit, "Edit"),
+  (Window, "Window"),
+  (About, "About"),
+  (HideOthers, "Hide Others"),
+  (ShowAll, "Show All"),
+  (Undo, "Undo"),
+  (Redo, "Redo"),
+  (Cut, "Cut"),
+  (Copy, "Copy"),
+  (Paste, "Paste"),
+  (SelectAll, "Select All"),
+  (Minimize, "Minimize"),
+  (Zoom, "Zoom"),
+  (BringAllToFront, "Bring All to Front"),
+]
+
+///|
+fn StandardItem::index(self : StandardItem) -> Int32 {
+  // Keep the label table out of clients that only encode custom menus.
+  match self {
+    Services => 0
+    Edit => 1
+    Window => 2
+    About => 3
+    HideOthers => 4
+    ShowAll => 5
+    Undo => 6
+    Redo => 7
+    Cut => 8
+    Copy => 9
+    Paste => 10
+    SelectAll => 11
+    Minimize => 12
+    Zoom => 13
+    BringAllToFront => 14
+  }
+}
+
+///|
+/// Stable host code used by both the menu wire and in-window commands.
+pub fn MenuRole::system_code(self : MenuRole) -> Int32 {
+  match self {
+    Normal => 0
+    AppQuit => 1
+    AppHide => 2
+    Standard(item) => 16 + item.index()
+  }
+}
+
+///|
+/// Pass ui.menu_word as words. Edit and Window consume seven and four
+/// consecutive ids respectively. All other entries consume one.
+pub fn standard_menu(
+  role : MenuRole,
+  id : UInt32,
+  parent : UInt32,
+  words~ : (String) -> String,
+  app~ : String,
+) -> Array[MenuRow] {
+  fn row(item : StandardItem, i : UInt32, p : UInt32) -> MenuRow {
+    let label = words(standard_items[item.index()].1)
+    let title = if item is About { label + " " + app } else { label }
+    let kind : MenuItemKind = if item.index() < 3 { Submenu } else { Action }
+    { ..MenuRow::action(i, p, title, role=Standard(item)), kind, }
+  }
+  match role {
+    Normal => []
+    AppQuit | AppHide => {
+      let (key, label) = if role is AppQuit {
+        ("q", "Quit")
+      } else {
+        ("h", "Hide")
+      }
+      [
+        MenuRow::action(
+          id,
+          parent,
+          words(label) + " " + app,
+          role~,
+          shortcut=MenuShortcut::system(key, @engine.mod_meta),
+        ),
+      ]
+    }
+    Standard(item) => {
+      let rows = [row(item, id, parent)]
+      let children : Array[StandardItem] = match item {
+        Edit => [Undo, Redo, Cut, Copy, Paste, SelectAll]
+        Window => [Minimize, Zoom, BringAllToFront]
+        _ => []
+      }
+      for child in children {
+        rows.push(row(child, id + rows.length().reinterpret_as_uint(), id))
+      }
+      rows
+    }
+  }
 }
 
 ///|
@@ -312,7 +435,7 @@ pub fn encode_menu_snapshot(
       }
       seen_ids[row.id] = true
     }
-    let kind_u8 : UInt32 = match row.kind {
+    let mut kind_u8 : UInt32 = match row.kind {
       Action => 0U
       Submenu => 1U
       Separator => 2U
@@ -321,6 +444,16 @@ pub fn encode_menu_snapshot(
       Normal => 0U
       AppQuit => 1U
       AppHide => 2U
+      Standard(_) => {
+        let code = row.role.system_code()
+        if kind_u8 != (if code < 19 { 1U } else { 0U }) ||
+          row.checked ||
+          row.shortcut is Some(_) {
+          raise InvalidItemFlags(i, kind_u8)
+        }
+        kind_u8 = code.reinterpret_as_uint()
+        0U
+      }
     }
     if !(row.kind is Action) && role_bits != 0U {
       raise InvalidItemFlags(i, role_bits << 4)
@@ -464,10 +597,16 @@ pub fn decode_menu_snapshot(
       0U => Action
       1U => Submenu
       2U => Separator
+      16U..<=18U => Submenu
+      19U..<=30U => Action
       _ => raise InvalidItemKind(i, kind_u8)
     }
     let role_bits = (flags_u8 >> 4) & 3U
     let role : MenuRole = match role_bits {
+      _ if kind_u8 >= 16U => {
+        guard flags_u8 <= 1U else { raise InvalidItemFlags(i, flags_u8) }
+        Standard(standard_items[kind_u8.reinterpret_as_int() - 16].0)
+      }
       0U => Normal
       1U => AppQuit
       2U => AppHide

@@ -710,7 +710,7 @@ Plane* plane(int64_t handle) {
 
 int32_t nb_views_enable(int64_t handle) {
   auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
-  if (!win || !win->hwnd || win->views || IsWindowVisible(win->hwnd) || !IsWindows10OrGreater())
+  if (!win || !win->hwnd || win->views || win->pass_through || IsWindowVisible(win->hwnd) || !IsWindows10OrGreater())
     return 0;
   auto next = std::make_unique<Plane>(win);
   auto dev = nb_win_surface_device(reinterpret_cast<int64_t>(win->app));

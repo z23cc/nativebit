@@ -180,3 +180,18 @@ int nb_launch_start(const uint16_t *key, int length) {
 void nb_launch_notification(NSArray<NSString *> *fields) {
   if (inbox.active) push_text('n', [fields componentsJoinedByString:@"\0"]);
 }
+
+int32_t nb_app_info(void *out) {
+  @autoreleasepool {
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSString *dir = [bundle.bundlePath.pathExtension isEqual:@"app"] ?
+        bundle.resourcePath : bundle.executablePath.stringByDeletingLastPathComponent;
+    NSData *info = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"nativebit.info"]];
+    if (!info || info.length > 8192 || dir.length > 32767) return 0;
+    NSMutableData *data = [[dir dataUsingEncoding:NSUTF16LittleEndianStringEncoding] mutableCopy];
+    [data increaseLengthBy:2];
+    [data appendData:info];
+    memcpy(out, data.bytes, data.length);
+    return (int32_t)data.length;
+  }
+}

@@ -198,6 +198,26 @@ class PackageAppTests(unittest.TestCase):
         ).assert_called_once()
         self.assert_no_output()
 
+    def test_app_metadata_for_package_and_development(self):
+        default = nativebit.launch_config(self.project)["app"]
+        self.assertEqual(default["name"], "counter")
+        self.assertEqual(default["version"], "0.1.0")
+        app = {"name": "笔记 & Notes", "identifier": "org.notes", "build": "42"}
+        marker = self.project / "nativebit.json"
+        marker.write_text(json.dumps({"format": 1, "app": app}), encoding="utf-8")
+        self.invoke_mocked(*self.args("macos"), build=self.desktop_build("macos"))
+        base = self.output / "counter.app/Contents"
+        plist = plistlib.loads((base / "Info.plist").read_bytes())
+        self.assertEqual(plist["CFBundleVersion"], "42")
+        self.assertEqual(plist["CFBundleIdentifier"], "org.notes")
+        self.assertEqual(plist["CFBundleName"], "笔记 & Notes")
+        self.assertEqual((base / "Resources/nativebit.info").read_bytes().decode("utf-16-le").split("\0"),
+                         ["笔记 & Notes", "0.1.0", "42", "org.notes"])
+        for key, bad in (("identifier", "bad id"), ("name", "a\0b"), ("build", "1/2")):
+            marker.write_text(json.dumps({"format": 1, "app": {key: bad}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                nativebit.launch_config(self.project)
+
     def test_launch_metadata_and_no_registration(self):
         marker = self.project / "nativebit.json"
         config = {"schemes": ["web+notes", "notes"], "types": [
@@ -205,6 +225,7 @@ class PackageAppTests(unittest.TestCase):
         marker.write_text(json.dumps({"format": 1, "launch": config}), encoding="utf-8")
         binary = self.root / "binary"
         binary.write_bytes(b"not executable")
+        (self.project / "web/app.mjs").write_text('import "./js/launch.mjs"', encoding="utf-8")
         def build(*args, **kwargs):
             return binary
         for target, host in [("windows", "win32"), ("web", "darwin"), ("macos", "darwin")]:
@@ -223,7 +244,9 @@ class PackageAppTests(unittest.TestCase):
         manifest = json.loads((site / "app.webmanifest").read_text(encoding="utf-8"))
         self.assertEqual(manifest["protocol_handlers"], [{"protocol":"web+notes","url":"./index.html?nb-url=%s"}])
         self.assertEqual(manifest["file_handlers"][0]["accept"], {"application/x-note":[".note", ".nt"]})
-        self.assertIn("app.webmanifest", (site / "index.html").read_text(encoding="utf-8"))
+        page = (site / "index.html").read_text(encoding="utf-8")
+        self.assertIn("app.webmanifest", page)
+        self.assertIn('<meta name="nativebit-app" content="[&quot;counter&quot;, &quot;0.1.0&quot;', page)
 
     def test_launch_rejects_injection_and_duplicate_declarations(self):
         for config in [{"schemes":["file"]}, {"schemes":["a]\n[bad"]}, {"schemes":["a1","a1"]},
@@ -350,7 +373,7 @@ class PackageAppTests(unittest.TestCase):
         ).assert_called_once()
         executable = "counter.app/Contents/MacOS/counter"
         info = "counter.app/Contents/Info.plist"
-        self.assert_layout(executable, info)
+        self.assert_layout(executable, info, "counter.app/Contents/Resources/nativebit.info")
         self.assertEqual((self.output / executable).read_bytes(), DESKTOP_BINARY)
         if os.name != "nt":
             self.assertTrue(os.access(self.output / executable, os.X_OK))
@@ -358,7 +381,7 @@ class PackageAppTests(unittest.TestCase):
         self.assertEqual(plist["CFBundleExecutable"], "counter")
         self.assertEqual(plist["CFBundlePackageType"], "APPL")
 
-    def test_windows_packages_only_the_executable_for_a_build_without_runtime_files(
+    def test_windows_packages_executable_and_app_info(
         self,
     ):
         self.invoke_mocked(
@@ -366,7 +389,7 @@ class PackageAppTests(unittest.TestCase):
             host="win32",
             build=self.desktop_build("windows"),
         ).assert_called_once()
-        self.assert_layout("counter.exe")
+        self.assert_layout("counter.exe", "nativebit.info")
         self.assertEqual((self.output / "counter.exe").read_bytes(), DESKTOP_BINARY)
 
     @unittest.skipUnless(sys.platform == "win32", "WARP smoke test requires Windows")

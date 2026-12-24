@@ -51,11 +51,12 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/links` 为 `@web_links`�
 
 ## 启动、文件关联与再次打开
 
-在项目根目录的 `nativebit.json` 中给格式 1 增加可选的 `launch`。省略它时打包输出不变。构建不会安装或注册任何处理程序。
+在项目根目录的 `nativebit.json` 中给格式 1 增加可选的 `launch` 和 `app`。构建不会安装或注册任何处理程序。
 
 ```json
 {
   "format": 1,
+  "app": {"name": "笔记", "identifier": "org.example.notes", "build": "42"},
   "launch": {
     "schemes": ["web+notes"],
     "types": [
@@ -64,6 +65,8 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/links` 为 `@web_links`�
   }
 }
 ```
+
+桌面和 Web 的启动适配器都提供 `app_info()`，读取名称、版本、构建号、标识符和资源目录。默认用 `moon.mod` 的模块末段、版本、构建号 `"1"` 和由模块名转换的标识符。`nativebit run` 和打包使用同一份配置。macOS 包的 `Contents/Resources` 下有 `nativebit.info`，Windows 和未打包运行时它在可执行文件旁。Web 接入 `connectLaunch` 后从页面读取信息，资源目录是页面所在目录的 URL。直接用 `moon run` 等方式绕过准备步骤时，缺少信息会返回 `Absent(NeedsPackage)`。
 
 | 到达事件 | macOS | Windows | Web |
 |---|---|---|---|

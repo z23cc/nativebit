@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn app_info() -> Result[@z23cc/nativebit/services/launch.AppInfo, @services.Failure]
+
 pub fn start(schemes? : Array[String], single_instance? : String) -> Result[Session?, @services.Failure]
 
 // Errors

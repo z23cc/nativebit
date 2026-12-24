@@ -523,6 +523,12 @@ pub enum WidgetText {
   ToneDark
   UnexpectedClosingDelimiter
   UnclosedDelimiter
+  StandardMenu(String)
+}
+
+///|
+pub fn Ui::menu_word(self : Ui, label : String) -> String {
+  self.word(StandardMenu(label), label)
 }
 
 ///|

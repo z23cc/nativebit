@@ -3,7 +3,7 @@
 const LIVE_RESIZE_MAX_BATCHES : Int32 = 8
 
 ///|
-/// Runs a group on one native ledger until its last window closes or the app quits. Each turn
+/// Runs a group on one native ledger until its last window and hold are gone or the app quits. Each turn
 /// delivers input, steps every window, then runs `on_turn`; teardown follows each phase outside
 /// dispatch. `start` opens the first windows.
 ///
@@ -77,7 +77,7 @@ pub fn drive(
     }
     in_resize.val = false
   }
-  while group.live_count() > 0 {
+  while group.running() {
     if pace_in_loop {
       group.pace_frame_demand() |> ignore
     }
@@ -100,18 +100,40 @@ pub fn drive(
     group.dispatch(batch, ack)
     group.advance()
     group.flush()
-    if group.live_count() == 0 {
+    if !group.running() {
       break
     }
     group.step_all()
     group.advance()
     group.flush()
-    if group.live_count() == 0 {
+    if !group.running() {
       break
     }
     if on_turn is Some(f) {
       group.turn(f)
     }
     group.flush()
+  }
+}
+
+///|
+fn SignalWindowGroup::running(self : SignalWindowGroup) -> Bool {
+  !self.stopped && (self.holds > 0 || self.live_count() > 0)
+}
+
+///|
+/// Keep the app alive without windows. Call the returned release on the UI
+/// thread, or give it to scope.on_cleanup. Releasing twice is harmless.
+/// An accepted quit ends the run even with holds outstanding.
+pub fn SignalWindowManager::hold(self : SignalWindowManager) -> () -> Unit {
+  let g = self.group
+  guard !g.stopped else { return () => () }
+  g.holds += 1
+  let active = Ref(true)
+  () => {
+    if active.val {
+      active.val = false
+      g.holds -= 1
+    }
   }
 }

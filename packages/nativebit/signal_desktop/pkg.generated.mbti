@@ -6,6 +6,7 @@ import {
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
+  "z23cc/nativebit/host/menu_codec",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/signal_host",
@@ -114,12 +115,15 @@ pub fn SignalWindowManager::close(Self, UInt32) -> Bool
 pub fn SignalWindowManager::configure(Self, UInt32, WindowSetting) -> Unit raise WindowError
 pub fn SignalWindowManager::displays(Self) -> Array[Display] raise WindowError
 pub fn SignalWindowManager::domain(Self, UInt32) -> WindowDomain?
+pub fn SignalWindowManager::hold(Self) -> () -> Unit
 pub fn SignalWindowManager::host(Self, UInt32) -> @signal_host.SignalHost?
 pub fn SignalWindowManager::ids(Self) -> Array[UInt32]
 pub fn SignalWindowManager::open(Self, () -> @runtime_abi.RuntimeHost raise, title? : String, settings? : Array[WindowSetting], width? : Int32, height? : Int32, unified_titlebar? : Bool, role? : WindowRole, domain? : WindowDomain, primary? : Bool, toolbar? : ToolbarSpec, on_close? : () -> Bool, on_menu_command? : (UInt64, UInt32) -> Unit, after_step? : (@signal_host.SignalHost) -> Unit, on_closing? : () -> Unit, on_close_done? : () -> Unit, extended_packets? : Bool) -> UInt32 raise
+pub fn SignalWindowManager::perform_menu_role(Self, UInt32, @menu_codec.MenuRole) -> Unit raise WindowError
 pub fn SignalWindowManager::quit_state(Self) -> QuitState
 pub fn SignalWindowManager::request_quit(Self) -> Bool
 pub fn SignalWindowManager::role(Self, UInt32) -> WindowRole?
+pub fn SignalWindowManager::set_menu(Self, UInt32, @menu_codec.MenuSnapshot) -> Unit raise WindowError
 pub fn SignalWindowManager::watch_displays(Self, @signal.Scope) -> (() -> Array[Display]) raise WindowError
 pub fn SignalWindowManager::watch_window(Self, UInt32, @signal.Scope) -> (() -> WindowState) raise WindowError
 
@@ -170,6 +174,9 @@ pub(all) enum WindowSetting {
   FullScreen(Bool)
   Minimized(Bool)
   Zoomed(Bool)
+  Topmost(Bool)
+  AllDesktops(Bool)
+  PassThrough(Bool)
 }
 
 #derive(Eq)

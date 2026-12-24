@@ -57,7 +57,7 @@ def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
                 lines.extend([fr"[{root}\.{ext}\OpenWithProgids]", f'"{progid}"=hex(0):', ""])
         (output / "associations.reg").write_bytes("\r\n".join(lines).encode("utf-16"))
     else:
-        manifest = {"name": name, "start_url": "./index.html", "display": "standalone",
+        manifest = {"name": config["app"]["name"], "start_url": "./index.html", "display": "standalone",
                     "launch_handler": {"client_mode": "focus-existing"},
                     "protocol_handlers": [{"protocol": s, "url": "./index.html?nb-url=%s"}
                                           for s in schemes if re.fullmatch("web[+][a-z]+", s)],
@@ -72,20 +72,23 @@ def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
                         encoding="utf-8")
 
 
-def stage_macos(output: Path, binary: Path, name: str, module: str) -> None:
+def stage_macos(output: Path, binary: Path, name: str, app: dict) -> None:
     contents = output / f"{name}.app" / "Contents"
     executables = contents / "MacOS"
     executables.mkdir(parents=True)
     shutil.copy2(binary, executables / name)
+    resources = contents / "Resources"
+    resources.mkdir()
+    nativebit.write_info(resources, app)
     with (contents / "Info.plist").open("wb") as plist:
         plistlib.dump(
             {
                 "CFBundleExecutable": name,
-                "CFBundleIdentifier": re.sub(
-                    r"[^A-Za-z0-9.-]", "-", module.replace("/", ".")
-                ),
+                "CFBundleIdentifier": app["identifier"],
+                "CFBundleShortVersionString": app["version"],
+                "CFBundleVersion": app["build"],
                 "CFBundleInfoDictionaryVersion": "6.0",
-                "CFBundleName": name,
+                "CFBundleName": app["name"],
                 "CFBundlePackageType": "APPL",
                 "NSHighResolutionCapable": True,
             },
@@ -129,9 +132,10 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
         output.mkdir()
         try:
             if target == "macos":
-                stage_macos(output, binary, name, module)
+                stage_macos(output, binary, name, config["app"])
             elif target == "windows":
                 shutil.copy2(binary, output / f"{name}.exe")
+                nativebit.write_info(output, config["app"])
             else:
                 nativebit.stage_web(output, project, binary)
             stage_launch(output, target, name, config)

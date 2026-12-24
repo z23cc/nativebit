@@ -1328,6 +1328,7 @@ pub fn Ui::media_viewer(Self, @signal.Scope, UInt64, () -> Bool, () -> Array[Med
 pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, anchor_key? : UInt64, placement? : @engine.Placement, width? : Float, topmost? : Bool, on_close? : () -> Unit) -> Unit
 pub fn Ui::menu_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[Choice], @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, label? : String, width? : Float) -> MenuBar
 pub fn Ui::menu_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, enabled? : () -> Bool, variant? : ControlVariant, placement? : @engine.Placement, width? : Float, on_close? : () -> Unit) -> @signal.NodeHandle
+pub fn Ui::menu_word(Self, String) -> String
 pub fn Ui::multi_select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> Array[UInt64], (Array[UInt64]) -> Unit, @signal.Signal[SelectModel], parts? : SelectParts, placeholder? : String, search_label? : String, empty_label? : String, max_tags? : Int32, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::nav_list(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::nav_stack(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[UInt64], (Array[UInt64]) -> Unit, (UInt64) -> String, (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit, header? : Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
@@ -1649,6 +1650,7 @@ pub enum WidgetText {
   ToneDark
   UnexpectedClosingDelimiter
   UnclosedDelimiter
+  StandardMenu(String)
 }
 
 type ZoomPan

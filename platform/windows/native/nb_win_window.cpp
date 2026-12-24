@@ -2105,6 +2105,26 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
     }
     case 9: if (!!IsIconic(h) != on) ShowWindow(h, on ? SW_MINIMIZE : SW_RESTORE); return 1;
     case 10: if (!!IsZoomed(h) != on) ShowWindow(h, on ? SW_MAXIMIZE : SW_RESTORE); return 1;
+    case 11: return SetWindowPos(h, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    case 13:
+      if (win->views) return 0;
+      if (win->pass_through == on) return 1;
+      win->pass_through = on;
+      nb_emit_viewport(win);
+      return 1;
+    case 14: {
+      const int code = static_cast<int>(v[0]);
+      if (code == 1) return nb_win_ledger_request_quit(win->app) != 0;
+      if (code == 28) { ShowWindow(h, SW_MINIMIZE); return 1; }
+      if (code == 29) { ShowWindow(h, IsZoomed(h) ? SW_RESTORE : SW_MAXIMIZE); return 1; }
+      if (code < 22 || code > 27) return 0;
+      const uint32_t vk = "ZZXCVA"[code - 22];
+      const uint32_t mods = NB_MOD_CTRL | (code == 23 ? NB_MOD_SHIFT : 0);
+      for (int phase : {0, 1})
+        if (!nb_win_window_inject_key(win->app, id, vk, 0, mods, phase, nullptr, 0)) return 0;
+      return 1;
+    }
     default: return 0;
   }
 }

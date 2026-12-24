@@ -18,6 +18,9 @@ pub(all) enum WindowSetting {
   FullScreen(Bool)
   Minimized(Bool)
   Zoomed(Bool)
+  Topmost(Bool)
+  AllDesktops(Bool)
+  PassThrough(Bool)
 }
 
 ///|
@@ -260,10 +263,41 @@ fn SignalWindowManager::apply(
     FullScreen(b) => flag(8, b)
     Minimized(b) => flag(9, b)
     Zoomed(b) => flag(10, b)
+    Topmost(b) => flag(11, b)
+    AllDesktops(b) => flag(12, b)
+    PassThrough(b) => flag(13, b)
   }
   let text = match option {
     Title(s) | RepresentedFile(Some(s)) => s
     _ => ""
   }
   guard call(id, op, v, text) else { raise Unsupported }
+}
+
+///|
+pub fn SignalWindowManager::set_menu(
+  self : SignalWindowManager,
+  id : UInt32,
+  menu : @menu_codec.MenuSnapshot,
+) -> Unit raise WindowError {
+  guard self.host(id) is Some(host) else { raise WindowClosed }
+  let bytes = @menu_codec.encode_menu_snapshot(menu) catch {
+    _ => raise InvalidSetting
+  }
+  guard host.set_menu(bytes, menu.revision) else { raise Unsupported }
+}
+
+///|
+/// Dispatch a standard action from an in-window menu on the active window.
+/// Quit uses the native quit request so close guards get a vote.
+pub fn SignalWindowManager::perform_menu_role(
+  self : SignalWindowManager,
+  id : UInt32,
+  role : @menu_codec.MenuRole,
+) -> Unit raise WindowError {
+  guard self.group.live(id) is Some(_) else { raise WindowClosed }
+  guard self.group.window_port is Some(call) else { raise Unsupported }
+  let v = FixedArray::make(14, 0.0)
+  v[0] = role.system_code().to_double()
+  guard call(id, 14, v, "") else { raise Unsupported }
 }

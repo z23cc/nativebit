@@ -666,6 +666,7 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) BOOL isInspectorPanel;
 @property(nonatomic, assign) uint32_t windowId;
 @property(nonatomic, strong) NSWindow *nsWindow;
+@property(nonatomic) BOOL passThrough;
 @property(nonatomic, strong) NbMetalView *metalView;
 @property(nonatomic, strong) NSView<NbHostPlane> *plane;
 @property(nonatomic) BOOL replayingViews;
@@ -1674,6 +1675,21 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
       1U, [self hasMarkedText] ? 1U : 0U, wire_chars);
 }
 
+// Route the responder chain's Edit commands to the same Signal actions as their keys.
+- (void)nbEdit:(NSString *)key code:(uint32_t)code redo:(BOOL)redo {
+  NbWindowContext *ctx = self.winCtx;
+  if (!ctx.app || [self hasMarkedText]) return;
+  uint16_t mods = nb_modifiers_from_ns(NSEventModifierFlagCommand | (redo ? NSEventModifierFlagShift : 0));
+  for (uint8_t phase = 0; phase <= 1; ++phase)
+    nb_event_append_key(ctx.app, ctx.windowId, nb_host_now_ns(), code, mods, phase, 0, key);
+}
+- (void)undo:(id)sender { (void)sender; [self nbEdit:@"z" code:6 redo:NO]; }
+- (void)redo:(id)sender { (void)sender; [self nbEdit:@"z" code:6 redo:YES]; }
+- (void)cut:(id)sender { (void)sender; [self nbEdit:@"x" code:7 redo:NO]; }
+- (void)copy:(id)sender { (void)sender; [self nbEdit:@"c" code:8 redo:NO]; }
+- (void)paste:(id)sender { (void)sender; [self nbEdit:@"v" code:9 redo:NO]; }
+- (void)selectAll:(id)sender { (void)sender; [self nbEdit:@"a" code:0 redo:NO]; }
+
 // --- H1: NSTextInputClient with synchronous UTF-16 mirror & zero re-entrancy ---
 
 - (void)nb_emit_or_capture_interp:(NSData *)subRec
@@ -1930,6 +1946,8 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
 // --- P3.1: IME-safe MainMenu, Non-modal Quit Delegate, and Per-Screen ProMotion CADisplayLink ---
 
 @interface NbMainMenu : NSMenu
+@property(nonatomic, weak) NSMenu *services;
+@property(nonatomic, weak) NSMenu *windows;
 @end
 
 @implementation NbMainMenu
@@ -1945,6 +1963,14 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
   return [super performKeyEquivalent:event];
 }
 @end
+
+// Register these only when the validated, possibly deferred menu becomes live.
+static void nb_set_main_menu(NSMenu *menu) {
+  NbMainMenu *main = (NbMainMenu *)menu;
+  NSApp.mainMenu = menu;
+  NSApp.servicesMenu = main.services;
+  NSApp.windowsMenu = main.windows;
+}
 
 @interface NbAppDelegate : NSObject <NSApplicationDelegate>
 @property(nonatomic, weak) NbAppContext *app;
@@ -2571,7 +2597,7 @@ void nb_apple_cleanup_app_on_destroy(NbAppContext *app) {
       }
     }
     if (ownsMainMenu) {
-      nsapp.mainMenu = nil;
+      nb_set_main_menu(nil);
     }
     app.ownsForegroundPump = NO;
   }
@@ -2936,7 +2962,7 @@ void nb_host_window_destroy(int64_t window_handle) {
       }
       if (ctx.cachedMainMenu != nil &&
           [NSApplication sharedApplication].mainMenu == ctx.cachedMainMenu) {
-        [NSApplication sharedApplication].mainMenu = (NSMenu *)ctx.app.defaultMainMenu;
+        nb_set_main_menu((NSMenu *)ctx.app.defaultMainMenu);
       }
       ctx.cachedMainMenu = nil;
       ctx.pendingMainMenu = nil;
@@ -3069,7 +3095,7 @@ NSView<NbHostPlane> *nb_window_plane(int64_t handle) {
 
 BOOL nb_window_install_plane(int64_t handle, NSView<NbHostPlane> *plane) {
   NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)handle;
-  if (!ctx.metalView || ctx.plane || !plane || ctx.nsWindow.visible) return NO;
+  if (!ctx.metalView || ctx.plane || ctx.passThrough || !plane || ctx.nsWindow.visible) return NO;
   NbMetalView *top = ctx.metalView;
   ctx.plane = plane;
   // The damage cache keys only the packet. Native readiness can change a
@@ -3130,6 +3156,13 @@ int32_t nb_host_window_submit_ext(
     if (precheck != NB_SUBMIT_ACCEPTED) {
       ctx.liveResizeLastSubmit = precheck;
       return precheck;
+    }
+    // The window server sees alpha only for drawables actually presented.
+    __attribute__((objc_precise_lifetime)) NSMutableData *transparent = nil;
+    if (ctx.passThrough) {
+      transparent = [NSMutableData dataWithBytes:base_bytes length:base_len];
+      ((NbFrameHeader *)transparent.mutableBytes)->clear_rgba = 0;
+      base_bytes = transparent.bytes;
     }
     // A blur reads the window back. The layer then stays readable: changing it costs new drawables.
     if (layer.framebufferOnly && sidecar_len >= (int32_t)sizeof(NbSidecarHeader)) {
@@ -4557,6 +4590,16 @@ static NSEventModifierFlags nb_ns_mods_from_wire(uint16_t m) {
   return f;
 }
 
+static SEL nb_standard_action(int code) {
+  if (code == 1) return @selector(terminate:);
+  if (code == 2) return @selector(hide:);
+  if (code < 19 || code > 30) return NULL;
+  NSArray *actions = @[@"orderFrontStandardAboutPanel:", @"hideOtherApplications:", @"unhideAllApplications:",
+      @"undo:", @"redo:", @"cut:", @"copy:", @"paste:", @"selectAll:",
+      @"performMiniaturize:", @"performZoom:", @"arrangeInFront:"];
+  return NSSelectorFromString(actions[code - 19]);
+}
+
 static NSMenu *nb_validate_and_build_menu(
     NbAppContext *app,
     uint32_t win_id,
@@ -4601,6 +4644,12 @@ static NSMenu *nb_validate_and_build_menu(
     off += 16U;
     if (off + (NSUInteger)title_len + (NSUInteger)key_len > totalLen) {
       return nil;
+    }
+    uint8_t standard = 0;
+    if (kind >= 16 && kind <= 30) {
+      if (!is_main_menu || flags > 1) return nil;
+      standard = kind;
+      kind = standard <= 18;
     }
     if (kind > 2U || (flags & 0xC0U) != 0U) {
       return nil;
@@ -4709,7 +4758,9 @@ static NSMenu *nb_validate_and_build_menu(
       NSMenuItem *subItem = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
       subItem.enabled = enabled;
       NSMenu *subMenu = [[NSMenu alloc] initWithTitle:title];
-      subMenu.autoenablesItems = NO;
+      subMenu.autoenablesItems = standard != 0;
+      if (standard == 16) ((NbMainMenu *)root).services = subMenu;
+      if (standard == 18) ((NbMainMenu *)root).windows = subMenu;
       [subItem setSubmenu:subMenu];
       [parentMenu addItem:subItem];
       submenus[@(item_id)] = subMenu;
@@ -4733,7 +4784,11 @@ static NSMenu *nb_validate_and_build_menu(
       } else {
         mi.keyEquivalentModifierMask = 0;
       }
-      if (role == 0U) {
+      if (standard) {
+        // H2: the runtime owns editing chords and Cmd+M. Only clicks use these selectors.
+        mi.action = nb_standard_action(standard);
+        mi.target = standard <= 21 || standard == 30 ? NSApp : nil;
+      } else if (role == 0U) {
         NbMenuItemMeta *meta = [[NbMenuItemMeta alloc] init];
         meta.windowId = win_id;
         meta.menuRevision = revision;
@@ -4761,7 +4816,7 @@ static void nb_install_main_menu_for_window(NbWindowContext *ctx) {
   NSMenu *targetMenu = (ctx.cachedMainMenu != nil) ? ctx.cachedMainMenu
                                                    : (NSMenu *)ctx.app.defaultMainMenu;
   if (targetMenu != nil && [NSApplication sharedApplication].mainMenu != targetMenu) {
-    [NSApplication sharedApplication].mainMenu = targetMenu;
+    nb_set_main_menu(targetMenu);
   }
 }
 
@@ -4845,7 +4900,7 @@ int32_t nb_host_menu_set(
       }
     }
     if (shouldInstall && app.ownsForegroundPump) {
-      [NSApplication sharedApplication].mainMenu = built;
+      nb_set_main_menu(built);
     }
     return 1;
   }
@@ -5451,7 +5506,8 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
       v[8] = nb_screen_display_id(d); v[9] = d.backingScaleFactor; v[10] = id == 0;
       return 1;
     }
-    NSWindow *w = ((__bridge NbAppContext *)(void *)(uintptr_t)handle).windows[@(id)].nsWindow;
+    NbWindowContext *ctx = ((__bridge NbAppContext *)(void *)(uintptr_t)handle).windows[@(id)];
+    NSWindow *w = ctx.nsWindow;
     if (!w) return 0;
     BOOL on = v[0] != 0;
     switch (op) {
@@ -5488,6 +5544,27 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
       case 8: if (!!(w.styleMask & NSWindowStyleMaskFullScreen) != on) [w toggleFullScreen:nil]; break;
       case 9: if (w.miniaturized != on) { if (on) [w miniaturize:nil]; else [w deminiaturize:nil]; } break;
       case 10: if (w.zoomed != on) [w zoom:nil]; break;
+      case 11: w.level = on ? NSFloatingWindowLevel : NSNormalWindowLevel; break;
+      case 12:
+        if (on && (w.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace)) return 0;
+        w.collectionBehavior = on ? w.collectionBehavior | NSWindowCollectionBehaviorCanJoinAllSpaces
+                                  : w.collectionBehavior & ~NSWindowCollectionBehaviorCanJoinAllSpaces;
+        break;
+      case 13:
+        if (ctx.plane) return 0;
+        if (ctx.passThrough == on) return 1;
+        ctx.passThrough = on;
+        ctx.metalView.metalLayer.opaque = !on;
+        w.opaque = !on;
+        w.backgroundColor = on ? NSColor.clearColor : NSColor.windowBackgroundColor;
+        // A static scene needs one new frame even when the viewport hasn't moved.
+        ctx.lastNotifiedMetricsGen = 0;
+        [ctx.metalView syncDrawableMetricsAndEmit:YES];
+        break;
+      case 14: {
+        SEL action = nb_standard_action((int)v[0]);
+        return action && w.isKeyWindow && [NSApp sendAction:action to:nil from:w];
+      }
       default: return 0;
     }
     return 1;

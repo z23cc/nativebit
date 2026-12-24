@@ -24,3 +24,11 @@ pub fn events(schemes~ : Array[String] = []) -> @services.Events[@api.Arrival] {
   register(fn() { drain() })
   s.events()
 }
+
+///|
+fn info() -> String = "host" "app_info"
+
+///|
+pub fn app_info() -> Result[@api.AppInfo, @services.Failure] {
+  @api.AppInfo::decode(info())
+}

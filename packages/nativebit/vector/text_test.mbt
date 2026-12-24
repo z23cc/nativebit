@@ -90,7 +90,10 @@ test "labels distinguish empty text, missing or truncated outlines, color and in
 test "PNG stores unpremultiplied RGBA and leaves the source untouched" {
   let b = @vector.Bitmap::from_bytes(2, 1, [32, 64, 128, 128, 1, 2, 3, 0])
   let bytes = b.png()
-  assert_eq(bytes[48:57].to_owned(), b"\x00\xff\x80\x40\x80\x00\x00\x00\x00")
+  let row = @compress.Zlib
+    .decompress(bytes[41:bytes.length() - 16], max_output=9)
+    .unwrap()
+  assert_eq(row, b"\x00\xff\x80\x40\x80\x00\x00\x00\x00")
   assert_eq(b.bytes[2], b'\x80')
   assert_eq(@vector.Bitmap::new(0, 4).png(), b"")
 }

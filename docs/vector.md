@@ -21,7 +21,7 @@ canvas.fill(path, Solid(@nb.Color::rgb(32, 96, 224)))
 - `save` 和 `restore` 成对保护变换、裁剪和透明度。画布复用覆盖率、裁剪缓冲，最多缓存 8 个小型 SVG 描边的覆盖率数据，SVG 的图层按内容包围盒临时分配并在合成后释放。`clear` 清空整张位图并重置脏区。`dirty_rect()` 返回随后绘制涉及的设备像素包围盒，空时返回 None。
 - `bitmap.bytes` 为从上到下、逐行排列的预乘 BGRA8，可与 `width_px`、`height_px`、`stride` 一起传入桌面宿主的 `upload_bgra8`。每行字节数是宽度的四倍。`Bitmap::new(width, height)` 与 `Bitmap::from_bytes(width, height, bytes)` 拒绝负尺寸、单边超过 16384 像素或总计超过 16777216 像素的请求，抛出 `BitmapError::InvalidSize`。后者共享传入的数组，长度必须恰为 `width * height * 4`，否则抛出 `InvalidBuffer`。
 - `path.contains_stroke(x, y, style)` 在路径坐标中按倍率 1 判断点是否落在描边内，与绘制共用端帽、连接和虚线轮廓。画布有变换时，先把点逆变换到路径坐标。
-- `bitmap.png()` 返回 PNG 字节，按行把预乘 BGRA 转成非预乘 RGBA，原位图不变。宽或高为零返回空字节串。使用未压缩的 DEFLATE 块，1000 × 1000 像素占 4,001,373 字节。
+- `bitmap.png()` 返回 PNG 字节，按行把预乘 BGRA 转成非预乘 RGBA，原位图不变。宽或高为零返回空字节串。逐行比较五种滤波器的残差，再用 zlib 压缩。
 
 ## 画布文字
 
@@ -122,3 +122,9 @@ while !job.step(() => out_of_time()) {
 ## 测试
 
 在仓库根目录执行 `moon test --target all --deny-warn packages/nativebit/vector`。用 `moon test --release --target native tests/microbench/vector_test.mbt` 测量折线、矩形与圆角矩形的渐变和已解析图标的绘制时间。
+
+## 压缩流
+
+导入 `z23cc/nativebit/compress`。单次用 `@compress.Gzip.compress(bytes, max_output=limit)` 和 `@compress.Gzip.decompress(bytes, max_output=limit)`，也可选 `Zlib` 或裸 `Deflate`。PNG 和 PDF 的可信输入可直接用 `@compress.zlib(bytes)`。
+
+分块用 `let s = @compress.Gzip.decoder(max_output=limit)` 或 `encoder`，逐块检查 `s.push(chunk, emit)` 的结果，末次传 `finish=true`（可传空块）。上限按全部输出字节累计，超限返回 `Limit`。只接受单个完整流，拒绝多余字节和拼接成员。末次成功才可提交已收到的数据。错误或结束后重新建流。底层使用 MoonBit rc3 的纯 MoonBit 压缩包，回溯窗口上限 32 KiB，不支持预置字典。

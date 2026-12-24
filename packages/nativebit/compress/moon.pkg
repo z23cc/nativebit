@@ -1,0 +1,15 @@
+import {
+  "moonbitlang/core/compress/flate",
+  "moonbitlang/core/compress/zlib" @zl,
+  "moonbitlang/core/compress/gzip" @gz,
+  "moonbitlang/core/debug",
+  "moonbitlang/core/buffer",
+}
+
+options(
+  "allow-experimental-packages": true,
+)
+
+import {
+  "moonbitlang/core/buffer",
+} for "test"

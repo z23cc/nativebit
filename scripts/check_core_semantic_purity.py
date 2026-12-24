@@ -25,6 +25,7 @@ PURE_PACKAGES = (
     f"{SDK}/graphemes",
     f"{SDK}/diff",
     f"{SDK}/grammars",
+    f"{SDK}/compress",
     f"{SDK}/richdoc",
     f"{SDK}/cmd/main",
     f"{SDK}/engine",

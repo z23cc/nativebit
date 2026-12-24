@@ -268,6 +268,8 @@ REQUIRED = {
     "platform/web/http_client.mjs",
     "docs/images.md",
     "docs/effects.md",
+    "packages/nativebit/compress/decode.mbt",
+    "packages/nativebit/compress/encode.mbt",
     "docs/sound.md",
     "platform/windows/native/nb_win_speech.cpp", "platform/macos/native/nb_speech.m",
     *(f"packages/nativebit/{p}/speech.mbt" for p in ("sound", "platform/sound", "platform/web_sound")),

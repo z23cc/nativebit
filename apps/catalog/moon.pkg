@@ -1,6 +1,7 @@
 // Every `widgets` component on its own page, for trying it by hand and for screenshots.
 // Pure on all targets; `apps/catalog_mac` opens it in a macOS window.
 import {
+  "z23cc/nativebit/compress",
   "z23cc/nativebit/updates",
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit" @nb,

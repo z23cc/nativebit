@@ -348,6 +348,20 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     })
     |> ignore
   })
+  d.section(sc, page, "Export notes", "Check the archive before sharing it.", body => {
+    let feedback = sc.signal("Ready to compress")
+    d.ui.button(sc, body, 31394UL, () => "Pack notes", () => {
+      let src = @utf8.encode("Order paid, ready for dispatch.\n".repeat(60))
+      let packed = @compress.Gzip.compress(src, max_output=4096).unwrap()
+      if @compress.Gzip.decompress(packed, max_output=src.length()) == Ok(src) {
+        feedback.set(
+          "\{src.length()} bytes → \{packed.length()} bytes · verified",
+        )
+      }
+    })
+    |> ignore
+    d.note(sc, body, () => feedback.get())
+  })
 }
 
 ///|

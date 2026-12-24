@@ -8,13 +8,86 @@ let png_crc : FixedArray[UInt32] = FixedArray::makei(256, i => {
 })
 
 ///|
-/// Straight RGBA8, one IDAT with stored DEFLATE blocks. PNG has no empty image.
+fn paeth(a : Int32, b : Int32, c : Int32) -> Int32 {
+  let x = (b - c).abs()
+  let y = (a - c).abs()
+  let z = (a + b - 2 * c).abs()
+  if x <= y && x <= z {
+    a
+  } else if y <= z {
+    b
+  } else {
+    c
+  }
+}
+
+///|
+/// Unpremultiply before prediction. Predictors use the preceding unfiltered row.
+fn scanlines(b : Bitmap) -> Bytes {
+  let n = b.stride
+  let rows : FixedArray[Byte] = FixedArray::make((n + 1) * b.height_px, 0)
+  let mut prev : FixedArray[Byte] = FixedArray::make(n + 4, 0)
+  let mut row = prev.copy()
+  let scratch : FixedArray[Byte] = FixedArray::make(n, 0)
+  for y in 0..<b.height_px {
+    let start = y * (n + 1)
+    for x in 0..<b.width_px {
+      let i = y * n + x * 4
+      let alpha = b.bytes[i + 3].to_int()
+      for k in 0..<3 {
+        let v = b.bytes[i + 2 - k].to_int()
+        row[4 + x * 4 + k] = if alpha == 0 {
+          0
+        } else {
+          ((v * 255 + alpha / 2) / alpha).min(255).to_byte()
+        }
+      }
+      row[7 + x * 4] = alpha.to_byte()
+    }
+    let mut best = n * 128 + 1
+    for filter in 0..<5 {
+      let mut cost = 0
+      for i in 0..<n {
+        let a = row[i].to_int()
+        let u = prev[i + 4].to_int()
+        let predict = match filter {
+          0 => 0
+          1 => a
+          2 => u
+          3 => (a + u) / 2
+          _ => paeth(a, u, prev[i].to_int())
+        }
+        let v = (row[i + 4].to_int() - predict) & 255
+        scratch[i] = v.to_byte()
+        cost += v.min(256 - v)
+        if cost >= best {
+          break
+        }
+      }
+      if cost < best {
+        rows[start] = filter.to_byte()
+        for i in 0..<n {
+          rows[start + 1 + i] = scratch[i]
+        }
+        best = cost
+        if cost == 0 {
+          break
+        }
+      }
+    }
+    let swap = row
+    row = prev
+    prev = swap
+  }
+  Bytes::from_array(rows[:])
+}
+
+///|
+/// Straight RGBA8 with adaptive row filters and a single zlib stream.
 pub fn Bitmap::png(b : Bitmap) -> Bytes {
   guard b.width_px > 0 && b.height_px > 0 else { return b"" }
-  let row = b.stride + 1
-  let size = row * b.height_px
-  let blocks = (size + 65534) / 65535
-  let out : FixedArray[Byte] = FixedArray::make(63 + size + 5 * blocks, 0)
+  let data = @compress.zlib(scanlines(b))
+  let out : FixedArray[Byte] = FixedArray::make(57 + data.length(), 0)
   let mut at = 0
   let put = (bytes : Bytes) => {
     out.blit_from_bytes(at, bytes, 0, bytes.length())
@@ -43,43 +116,7 @@ pub fn Bitmap::png(b : Bitmap) -> Bytes {
     u32(b.height_px.reinterpret_as_uint())
     put(b"\x08\x06\x00\x00\x00")
   })
-  chunk(b"IDAT", size + 5 * blocks + 6, () => {
-    put(b"\x78\x01")
-    let mut a = 1
-    let mut sum = 0
-    let mut col = 0
-    let mut src = 0
-    for k in 0..<blocks {
-      let len = (size - k * 65535).min(65535)
-      out[at] = if k + 1 == blocks { 1 } else { 0 }
-      out[at + 1] = len.to_byte()
-      out[at + 2] = (len >> 8).to_byte()
-      out[at + 3] = (65535 - len).to_byte()
-      out[at + 4] = ((65535 - len) >> 8).to_byte()
-      at += 5
-      for _ in 0..<len {
-        if col > 0 {
-          let channel = (col - 1) % 4
-          let alpha = b.bytes[src + 3].to_int()
-          if channel == 3 {
-            out[at] = alpha.to_byte()
-            src += 4
-          } else if alpha > 0 {
-            let v = b.bytes[src + 2 - channel].to_int()
-            out[at] = ((v * 255 + alpha / 2) / alpha).min(255).to_byte()
-          }
-        }
-        a = (a + out[at].to_int()) % 65521
-        sum = (sum + a) % 65521
-        at += 1
-        col += 1
-        if col == row {
-          col = 0
-        }
-      }
-    }
-    u32((sum.reinterpret_as_uint() << 16) | a.reinterpret_as_uint())
-  })
+  chunk(b"IDAT", data.length(), () => put(data))
   chunk(b"IEND", 0, () => ())
   Bytes::from_array(out[:])
 }

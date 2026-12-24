@@ -222,7 +222,8 @@ moon run --target native apps/catalog_mac
 | 网络进度与取消 | 有 | [macOS](phase7.md#macos)、[Windows](phase7.md#windows) 和 [Web](phase7.md#web) 共用字节流、下载进度、限时、取消和 [SSE](phase7.md#服务器发送事件sse)。三端支持[文件、切片和表单上传](phase7.md#文件上传)，桌面还报告已上传字节和总量 |
 | 容器宽度响应 | 有 | `driver.watch_layout(panel)` 读取自身宽度并调整内部布局，见[分栏布局](headless.md#分栏布局) |
 | 独立动画值 | 有 | [MotionValue](animation.md) 可绑定多个数值和颜色属性，支持弹簧、定时缓动、延迟、有界滑行和结束回调 |
-| 离屏导出 PNG | 有 | [`Bitmap::png()`](vector.md#从路径画到位图) 返回非预乘 RGBA 的 PNG 字节，使用未压缩的 DEFLATE 块 |
+| 离屏导出 PNG | 有 | [`Bitmap::png()`](vector.md#从路径画到位图) 返回非预乘 RGBA 的 PNG 字节，逐行选滤波器并压缩 |
+| 压缩 | 部分 | [DEFLATE、zlib、gzip](vector.md#压缩流) 支持分块输入和输出上限。未提供 Brotli 和 Zstd |
 | 测试标识与帧预算 | 有 | `@testkit` 按测试名、文字或角色在无障碍树里找控件并操作，手动时钟推进帧，`work()` 给出各机器相同的帧与布局计数供断言 |
 | 保存时重启 | 部分 | 保存后从头重启进程，不保留状态换入新代码 |
 

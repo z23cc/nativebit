@@ -757,10 +757,12 @@ test "only application text remains in Latin script across the catalog" {
       #|Open file
       #|Tray icon
       #|Add recent
+      #|Pack notes
       #|Update app
       #|Voice memo
       #|Now playing
       #|Page insets
+      #|Export notes
       #|Screen color
       #|Check updates
       #|Device status
@@ -771,6 +773,7 @@ test "only application text remains in Latin script across the catalog" {
       #|System services
       #|Choose an action
       #|No pending update
+      #|Ready to compress
       #|Window preferences
       #|[Blue] moon rising
       #|0 / 12 s · Sound on
@@ -781,6 +784,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Full motion · Normal contrast
       #|Top 0 · bottom 0 · keyboard 0
       #|Silent simulation · 12 seconds
+      #|Check the archive before sharing it.
       #|Simulated sleep, network and startup.
       #|Simulation only. Files stay untouched.
       #|Try the media keys in a silent preview.

@@ -1,0 +1,39 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/compress"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn zlib(Bytes) -> Bytes
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Failure {
+  Corrupt
+  Extra
+  Limit
+  Closed
+  Truncated
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Format {
+  Deflate
+  Zlib
+  Gzip
+}
+pub fn Format::compress(Self, BytesView, max_output~ : Int32) -> Result[Bytes, Failure]
+pub fn Format::decoder(Self, max_output~ : Int32) -> Stream
+pub fn Format::decompress(Self, BytesView, max_output~ : Int32) -> Result[Bytes, Failure]
+pub fn Format::encoder(Self, max_output~ : Int32) -> Stream
+
+type Stream
+pub fn Stream::push(Self, BytesView, (Bytes) -> Unit, finish? : Bool) -> Result[Unit, Failure]
+
+// Type aliases
+
+// Traits

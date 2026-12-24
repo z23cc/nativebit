@@ -14,6 +14,20 @@ fn catalog_frame(app : Catalog, width : Float) -> Unit raise {
 }
 
 ///|
+test "no two catalog pages share an id or a slug" {
+  let ids : Map[UInt64, String] = Map([])
+  let slugs : Map[String, UInt64] = Map([])
+  for page in pages() {
+    assert_true(
+      !ids.contains(page.id) && !slugs.contains(page.slug),
+      msg="page \{page.id}, \{page.slug}",
+    )
+    ids[page.id] = page.slug
+    slugs[page.slug] = page.id
+  }
+}
+
+///|
 test "all catalog pages render with unique nonzero keys in both layouts and themes" {
   for slug in page_slugs() {
     for width in ([960.0, 340.0] : Array[Float]) {
@@ -42,7 +56,7 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "data" => 1401UL
           "color" => 30301UL
           "backgrounds" => 30601UL
-          "effects" => 30701UL
+          "effects" => 31101UL
           "charts" => 3021UL
           "video" => 30901UL
           "media" => 304010UL

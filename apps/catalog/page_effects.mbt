@@ -137,7 +137,7 @@ fn effects_page(
             blend(p.bg_surface, violet, 0.08),
           )
         },
-        key=30701UL,
+        key=31101UL,
         layout=tall(210.0, 28.0),
       )
       ui.text(
@@ -198,7 +198,7 @@ fn effects_page(
           )
         },
         alt="Light on the ground of a pool",
-        key=30702UL,
+        key=31102UL,
         layout=tall(240.0, 0.0),
       )
       |> ignore
@@ -232,7 +232,7 @@ fn effects_page(
           let sheet = sheet(p)
           still(p, 180.0, sheet, blend(sheet, @nb.Color::rgb(0, 0, 0), 0.05))
         },
-        key=30703UL,
+        key=31103UL,
         layout=tall(180.0, 24.0),
       )
       let ink = (p : @widgets.Palette) => {
@@ -263,7 +263,7 @@ fn effects_page(
       ui.slider(
         sc,
         body,
-        30704UL,
+        31104UL,
         "Depth",
         () => depth.get(),
         v => depth.set(v),

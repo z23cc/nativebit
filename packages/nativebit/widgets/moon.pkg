@@ -13,6 +13,7 @@ import {
   "z23cc/nativebit/grammars",
   "z23cc/nativebit/terminal",
   "moonbitlang/core/math",
+  "moonbitlang/core/json",
   "moonbitlang/core/string",
 }
 

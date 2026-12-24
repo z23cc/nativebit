@@ -1,6 +1,6 @@
 # 窗口语言和组件文案
 
-在组件目录的 Labels 页切换英语、德语、简体中文和阿拉伯语。每个窗口保留自己的语言信号，切换语言会更新已挂载的文字，文件计数不变。这里的阿拉伯语示例只切换文字。
+在组件目录的 Labels 页切换英语、德语、简体中文和阿拉伯语。每个窗口保留自己的语言信号，切换语言会更新已挂载的文字，文件计数不变。这里的阿拉伯语示例只切换文字。点 Load French 可装入法语包，同时更新问候、文件计数、复制按钮和日期金额。
 
 ## 为应用生成 Texts
 
@@ -50,6 +50,28 @@ language.set("zh-Hans")
 | ar | zero、one、two、few、many、other |
 
 接入[窗口偏好](system.md#窗口偏好)后，可用 `let language = sc.memo(() => Texts::preferred(prefs.languages.get()))` 跟随系统首选语言。地区与语言独立。
+
+## 运行时装入语言包
+
+在包内创建空文件 `locales/runtime`，导入 `@widgets` 和 `@signal`，再运行 `texts`。生成的 `LiveTexts` 与 `Texts` 的消息方法同名同参。只用静态译文的应用不需要标记文件，也不链接运行时解析器。
+
+```moonbit
+let language = sc.signal("en")
+let texts = LiveTexts::new(sc, () => language.get())
+let localized = ui.with_translations(texts.packs)
+let json =
+  #|{"greeting":"Bonjour, {name}", "Copy":"Copier",
+  #| "files":{"one":"{count} fichier","many":"{count} de fichiers","other":"{count} fichiers"}}
+match texts.packs.add_translations("fr", json) {
+  Ok(_) => language.set("fr-FR")
+  Err(reason) => println(reason)
+}
+localized.copy_button(sc, body, 1118UL, () => texts.files(count=3)) |> ignore
+```
+
+应用键和组件键（如 `Copy`、`Results`）可放在同一对象里。只需组件时用 `@widgets.Translations::new(sc, () => language.get())`。同一语言可分批添加，`null` 撤销该键的覆盖。依次查询当前语言包、父语言包和原有内置译文。JSON 错误、重复键、未知键、缺少复数分支或占位符不符会返回错误，整批不生效。复数分支按上表校验。
+
+在绑定里调用 `texts.packs.date(day)` 和 `texts.packs.number(value, precision=2)` 显示短日期与数字。两者和 `with_translations` 共用语言信号。日期和组件字段沿用下文的地区格式，法语包默认取法国地区，`packs.number` 还支持法语的窄不换行空格分组与小数逗号。未覆盖的语言仍回退到英语格式，语言包不定义新的格式规则。
 
 ## 组件的默认文案
 

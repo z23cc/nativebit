@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-from generate_texts import expression, finish, language_test, unique
+from generate_texts import FAMILIES, RULES, expression, finish, language_test, unique
 
 ROOT = Path(__file__).resolve().parents[1] / "packages/nativebit"
 WORDS = ROOT / "words"
@@ -24,6 +24,11 @@ def generate():
              "pub fn words_for_language(language : () -> String) -> (WidgetText, String) -> String {",
              "(key, english) => {",
              'let tag = language().to_lower().replace_all(old="_",new="-")']
+    # Bare captions share one ordered key table with runtime validation.
+    captions = [k for k, types in cases.items() if not types]
+    tables = ["///|", "fn caption(key:WidgetText)->Int { match key {"]
+    tables.extend(f"{key} => {i}" for i, key in enumerate(captions))
+    tables.extend(['_ => abort("not a caption")', '}}'])
     for locale in ["zh-Hans", "zh-Hant", "ja", "de", "ar", "he"]:
         path = WORDS / "locales" / (locale + ".json")
         data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
@@ -32,6 +37,8 @@ def generate():
             raise ValueError(f"{locale}: missing or unknown keys {sorted(diff)}")
         code = locale.lower()
         lines.append(f'if {language_test("tag", code)} {{ return match key {{ SpellingLanguage => language()')
+        literals = []
+        table = "captions_" + code.replace("-", "_")
         for key, types in cases.items():
             args = ARGS[types].split()
             pattern = key + ("(" + ", ".join(args) + ")" if args else "")
@@ -39,9 +46,46 @@ def generate():
                 value = expression(data[key], code, key in PLURAL, set(args), used)
             except ValueError as error:
                 raise ValueError(f"{locale}.{key}: {error}") from error
-            lines.append(f"{pattern} => {value}")
+            if types:
+                lines.append(f"{pattern} => {value}")
+            else:
+                literals.append(data[key])
+        lines.append(f"_ => {table}[caption(key)]")
+        # literal() rejects the unit separator. Pack bare labels to avoid a
+        # Wasm constant and an array initializer per key in static-only apps.
+        chunks = [json.dumps("\x1f".join(literals[i:i+6]), ensure_ascii=False)
+                  for i in range(0, len(literals), 6)]
+        tables.extend(["///|", f'let {table} : Array[String] = [' + ",".join(chunks) +
+                       '].join("\\u001f").split("\\u001f").map(s=>s.to_owned()).to_array()'])
         lines.extend(["}", "}"])
-    return finish(lines + ["if key is SpellingLanguage { return language() }", "english", "}", "}"], used)
+    lines.extend(["if key is SpellingLanguage { return language() }", "english", "}", "}"])
+    lines.extend(tables)
+    lines.extend(["///|", "let caption_keys : FixedArray[String] = [" +
+                  ",".join(map(json.dumps, captions)) + "]"])
+    lines.extend(["///|", "fn Translations::widget(self:Translations,key:WidgetText)->String? {",
+                  "match key { SpellingLanguage => None"])
+    groups = {}
+    for key, types in cases.items():
+        if not types:
+            continue
+        groups.setdefault((ARGS[types], key in PLURAL), []).append(key)
+        names = ARGS[types].split()
+        pattern = key + ("(" + ", ".join(names) + ")" if names else "")
+        values = [n if n in {"name", "value"} else n + ".to_string()" for n in names]
+        lines.append(f'{pattern} => self.lookup("{key}",[{",".join(values)}])')
+    lines.append("_ => self.lookup(caption_keys[caption(key)],[]) }}")
+    lines.extend(["///|", "fn widget_messages() -> Array[(String,String,Bool)] {[",
+                  '(caption_keys.iter().to_array().join(" "),"",false),'])
+    for (args, plural), names in groups.items():
+        lines.append(f'("{" ".join(names)}","{args}",{str(plural).lower()}),')
+    lines.extend(["]}", "///|", "fn pack_rule(tag:String,count:Int) -> (String,Int) {",
+                  'match tag.split("-").to_array() {'])
+    for tag, family in sorted(FAMILIES.items(), key=lambda item: -len(item[0])):
+        pattern = json.dumps(tag.split("-"))[:-1] + ", ..]"
+        select = "0" if family == "single" else f"texts_{family}(count)"
+        lines.append(f'{pattern} => ("{" ".join(RULES[family])}",{select})')
+    lines.extend(['_ => ("",0)', '}}'])
+    return finish(lines, set(FAMILIES.values()) - {"single"})
 
 
 if __name__ == "__main__":

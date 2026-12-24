@@ -157,6 +157,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Paragraphs
       #|Text marks
       #|Alan Turing
+      #|Load French
       #|Ada Lovelace
       #|Ctrl+Shift+P
       #|Grace Hopper

@@ -96,6 +96,39 @@ pub fn Texts::greeting(self : Texts, name~ : String) -> String {
 }
 
 ///|
+pub struct LiveTexts {
+  packs : @widgets.Translations
+  priv built : Texts
+}
+
+///|
+pub fn LiveTexts::new(sc : @signal.Scope, language : () -> String) -> LiveTexts {
+  {
+    built: Texts::new(language),
+    packs: @widgets.Translations::new(sc, language, messages=[
+      ("files", "count", true),
+      ("greeting", "name", false),
+    ]),
+  }
+}
+
+///|
+pub fn LiveTexts::files(self : LiveTexts, count~ : Int32) -> String {
+  match self.packs.lookup("files", [count.to_string()]) {
+    Some(value) => value
+    None => self.built.files(count~)
+  }
+}
+
+///|
+pub fn LiveTexts::greeting(self : LiveTexts, name~ : String) -> String {
+  match self.packs.lookup("greeting", [name]) {
+    Some(value) => value
+    None => self.built.greeting(name~)
+  }
+}
+
+///|
 fn texts_arabic(count : Int32) -> Int32 {
   let n = count.to_int64().abs()
   if n == 0 {

@@ -21,6 +21,14 @@ pub fn Catalog::host(Self) -> @runtime_abi.RuntimeHost
 pub fn Catalog::load(spelling? : (@signal.SceneDriver) -> @widgets.SpellPort, uuid? : () -> String?, video? : @signal.MediaPort, platform~ : String, width? : Float, height? : Float, page? : String, dark? : Bool, open? : String) -> Self raise
 pub fn Catalog::open(Self, @signal_desktop.SignalWindowManager) -> Unit raise
 
+pub struct LiveTexts {
+  packs : @widgets.Translations
+  // private fields
+}
+pub fn LiveTexts::files(Self, count~ : Int32) -> String
+pub fn LiveTexts::greeting(Self, name~ : String) -> String
+pub fn LiveTexts::new(@signal.Scope, () -> String) -> Self
+
 type Texts
 pub fn Texts::files(Self, count~ : Int32) -> String
 pub fn Texts::greeting(Self, name~ : String) -> String

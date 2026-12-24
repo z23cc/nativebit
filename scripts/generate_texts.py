@@ -127,7 +127,7 @@ def language_test(var, tag):
     return " || ".join(tests)
 
 
-def generate(catalogs):
+def generate(catalogs, runtime=False):
     lines = [HEADER, "///|", "struct Texts(() -> String)", "///|",
              "pub fn Texts::new(language : () -> String) -> Texts { Texts(language) }",
              "///|", "pub fn Texts::preferred(tags : Array[String]) -> String {",
@@ -135,7 +135,7 @@ def generate(catalogs):
     for tag in sorted(catalogs, key=specificity, reverse=True):
         lines.append(f'if {language_test("code", tag)} {{ return "{tag}" }}')
     lines.extend(["}", '"en"', "}"])
-    used = set()
+    used, schema, live = set(), [], []
     for key, en in sorted(catalogs["en"].items()):
         identifier(key)
         plural = isinstance(en, dict)
@@ -151,6 +151,13 @@ def generate(catalogs):
             kind = "Int32" if plural and arg == "count" else "String"
             params.append(f"{arg}~ : {kind}")
         lines.extend(["///|", f"pub fn Texts::{key}({', '.join(params)}) -> String {{"])
+        if runtime:
+            schema.append(f'("{key}","{" ".join(sorted(args))}",{str(plural).lower()})')
+            passed = ",".join(a+"~" for a in sorted(args))
+            strings = ["count.to_string()" if plural and a == "count" else a for a in sorted(args)]
+            live.extend(["///|", f"pub fn LiveTexts::{key}(self:LiveTexts,{','.join(params[1:])}) -> String {{",
+                         f'match self.packs.lookup("{key}",[{",".join(strings)}]) {{',
+                         f'Some(value) => value; None => self.built.{key}({passed}) }} }}'])
         values = {}
         for tag, catalog in catalogs.items():
             if catalog[key] is None and tag != "en":
@@ -167,6 +174,11 @@ def generate(catalogs):
         else:
             lines.append("(self.0)() |> ignore")
         lines.extend([fallback, "}"])
+    if runtime:
+        lines.extend(["///|", "pub struct LiveTexts { packs : @widgets.Translations; priv built : Texts }",
+                      "///|", "pub fn LiveTexts::new(sc:@signal.Scope,language:()->String)->LiveTexts {",
+                      "{built:Texts::new(language),packs:@widgets.Translations::new(sc,language,",
+                      "messages=[" + ",".join(schema) + "])}}", *live])
     return finish(lines, used)
 
 
@@ -187,7 +199,7 @@ def finish(lines, used):
 def run(project: Path, check: bool):
     package = project if (project / "locales").is_dir() else project / "app"
     output = package / "texts.mbt"
-    expected = generate(read(package / "locales"))
+    expected = generate(read(package / "locales"), (package / "locales/runtime").is_file())
     if output.is_symlink():
         raise ValueError(f"refusing symlink {output}")
     old = output.read_text(encoding="utf-8") if output.exists() else None

@@ -69,10 +69,16 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     "Language",
     "Switch languages without resetting the file count.",
     body => {
-      let tags = ["en", "de", "zh-Hans", "ar"]
+      let tags = ["en", "de", "zh-Hans", "ar", "fr"]
       let lang = sc.signal(tags.search_by(tag => tag == d.open).unwrap_or(0))
       let count = sc.signal(3)
-      let texts = Texts::new(() => tags[lang.get()])
+      let texts = LiveTexts::new(sc, () => tags[lang.get()])
+      let pack =
+        #|{"greeting":"Bonjour, {name}","Copy":"Copier",
+        #| "files":{"one":"{count} fichier prêt","many":"{count} de fichiers prêts","other":"{count} fichiers prêts"}}
+      if d.open == "fr" {
+        texts.packs.add_translations("fr", pack) |> ignore
+      }
       let choices = d.line(sc, body)
       for i, name in ["English", "Deutsch", "中文", "العربية"] {
         ui.button(
@@ -104,10 +110,21 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       |> ignore
       ui.button(sc, row, 1117UL, () => "+", () => count.update(n => n + 1))
       |> ignore
-      let locale = () => @widgets.Locale::new(tags[lang.get()])
-      let localized = ui.with_locale(locale)
+      let localized = ui.with_translations(texts.packs)
+      ui.button(sc, body, 1109UL, () => "Load French", () => {
+        if texts.packs.add_translations("fr", pack) is Ok(_) {
+          lang.set(4)
+        }
+      })
+      |> ignore
       d.note(sc, body, () => {
-        let l = locale()
+        let l = @widgets.Locale::new(tags[lang.get()])
+        if tags[lang.get()] == "fr" {
+          return texts.packs.date(demo_day(16)) +
+            " · " +
+            texts.packs.number(1234.5, precision=2) +
+            " €"
+        }
         l.date(demo_day(16), style=Long) +
         " · " +
         l.currency(1234.5, "EUR") +

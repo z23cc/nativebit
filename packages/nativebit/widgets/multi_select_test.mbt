@@ -524,7 +524,7 @@ test "wrapped chip count respects lines, room and hostile sizes" {
   )
   assert_eq(
     @widgets.wrapped_chip_count([50.0, 50.0, 50.0], 110.0, 4.0, 1, 40.0),
-    2,
+    1,
   )
   assert_eq(
     @widgets.wrapped_chip_count([50.0, 50.0, 50.0], 110.0, 4.0, 2, 40.0),

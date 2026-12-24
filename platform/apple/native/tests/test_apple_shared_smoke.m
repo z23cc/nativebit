@@ -18,6 +18,12 @@
 #include "platform/common/tests/shadow_pixels.h"
 #include "platform/common/tests/group_pixels.h"
 #include "platform/common/tests/matrix_pixels.h"
+#include "platform/common/tests/damage_pixels.h"
+
+static uint64_t nb_dt_area(int64_t target) {
+  return ((__bridge NbOffscreenTarget *)(void *)(uintptr_t)target).damage.paintedPixels;
+}
+
 
 extern int32_t g_nb_test_stub_surface_notifications;
 extern int32_t g_nb_test_stub_cleanup_calls;
@@ -599,13 +605,20 @@ static void test_box_fill(int64_t target, NbMetalDamage *damage) {
   NSData *base = frame_encode(&frame, 110U, 0xFFFFFFFFU);
   uint64_t full = damage.full, unchanged = damage.unchanged;
   for (int i = 0; i < 3; ++i) {
-    if (i == 2) side.stops[1].rgba = 0xFF00FF00U;
+    if (i == 2) {
+      side.stops[1].rgba = 0xFF00FF00U;
+      side.entry.p[7] = NB_FILL_ON_BORDER;
+      CHECK(submit(target, base, [NSData dataWithBytes:bytes length:sizeof(side)]) ==
+            NB_SUBMIT_UNSUPPORTED_FEATURE);
+      side.entry.p[7] = 0U;
+    }
     CHECK(submit(target, base, [NSData dataWithBytes:bytes length:sizeof(side)]) == NB_SUBMIT_ACCEPTED);
     uint8_t rgba[VIEW_W * VIEW_H * 4U];
     const int32_t cap = (int32_t)sizeof(rgba);
     CHECK(nb_host_offscreen_read_rgba(target, rgba, cap) == cap);
     CHECK(px_at(rgba, 30, 16)[i == 2 ? 1 : 2] > 240U);
-    CHECK(damage.full == full + (i == 2 ? 2U : 1U));
+    CHECK(damage.full == full + 1U);
+    CHECK(damage.partial == (i == 2));
     CHECK(damage.unchanged == unchanged + (i != 0));
   }
   side.entry.p[7] = NB_FILL_ON_BORDER;
@@ -682,6 +695,14 @@ static void test_metal_damage(int64_t appH) {
 
   retained.damage = [NbMetalDamage new];
   test_box_fill(targets.retained, retained.damage);
+  CHECK(nb_dt_bench());
+  int64_t direct = nb_host_offscreen_create(appH, nb_bt_w, nb_bt_h);
+  int64_t partial = nb_host_offscreen_create(appH, nb_bt_w, nb_bt_h);
+  ((__bridge NbOffscreenTarget *)(void *)(uintptr_t)direct).damage = nil;
+  ((__bridge NbOffscreenTarget *)(void *)(uintptr_t)partial).damage = [NbMetalDamage new];
+  CHECK(nb_dt_pixels(appH, direct, partial));
+  nb_host_offscreen_destroy(direct);
+  nb_host_offscreen_destroy(partial);
   nb_host_offscreen_destroy(targets.retained);
   nb_host_offscreen_destroy(targets.reference);
 }

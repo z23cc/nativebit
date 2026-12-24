@@ -78,19 +78,41 @@ int main() {
   next.header.scale_factor = 1.25f;
   expect_rect("scale factor", plan(base, next), full);
   next = base;
-  ++next.font_epoch;
+  ++next.epochs.font;
   expect_rect("font epoch", plan(base, next), full);
   next = base;
   --next.commands[0].w3;
   expect_rect("clip change", plan(base, next), full);
 
+  next = base;
+  ++next.epochs.icon;
+  expect_rect("icon epoch", plan(base, next), full);
+  next = base;
+  ++next.epochs.atlas;
+  expect_rect("atlas rebuilt", plan(base, next), full);
+  next = base;
+  ++next.epochs.device;
+  expect_rect("device replaced", plan(base, next), full);
+  next = base;
+  ++next.epochs.color;
+  expect_rect("color space", plan(base, next), full);
+  next = base;
+  next.commands[1].w2 = 0;
+  check(!eligible(next), "empty range in a legacy packet");
+
   Frame icon = base;
   icon.entries = {{1, NB_EXT_ICON_QUAD, {1, 0xffffffff, 65535}}};
   next = icon;
   next.entries[0].p[1] = 0xff00ff00;
-  expect_rect("sidecar entry change", plan(icon, next), full);
+  expect_rect("sidecar entry change", plan(icon, next), {10, 61, 22, 73});
   next.entries[0] = {1, NB_EXT_SURFACE_QUAD, {1, 1, 65535, 0}};
-  check(!eligible(next), "surface entry");
+  check(!eligible(next), "unknown publication");
+  next.revision.resize(3);
+  check(eligible(next), "pinned publication");
+  Frame picture = next;
+  ++next.revision[1];
+  expect_rect("picture published", plan(picture, next), {10, 61, 22, 73});
+  check(plan(next,next).area() == 0, "picture unchanged");
 
   Frame fill = base;
   fill.entries = {{1, NB_EXT_FILL_QUAD, {NB_FILL_LINEAR | (2U << 8U), 0, 0, 0x3f800000U}}};
@@ -99,10 +121,10 @@ int main() {
   ++next.header.frame_id;
   check(eligible(fill) && plan(fill, next).area() == 0, "equal fill stops");
   next.stops[1].rgba = 0xff00ff00U;
-  expect_rect("fill stop color", plan(fill, next), full);
+  expect_rect("fill stop color", plan(fill, next), {10, 61, 22, 73});
   next = fill;
   next.stops[1].offset = 0.75f;
-  expect_rect("fill stop offset", plan(fill, next), full);
+  expect_rect("fill stop offset", plan(fill, next), {10, 61, 22, 73});
 
   // A stroke is in the same table, so a control point that moves is a stop that differs.
   Frame stroke = base;
@@ -111,7 +133,7 @@ int main() {
   next = stroke;
   check(eligible(stroke) && plan(stroke, next).area() == 0, "equal strokes");
   next.stops[2].offset = 1.5f;
-  expect_rect("stroke control point", plan(stroke, next), full);
+  expect_rect("stroke control point", plan(stroke, next), {0, 0, 22, 73});
 
   Frame text = base;
   text.commands.push_back({NB_CMD_DRAW_SHAPE, 1, 0, 1, 0, 0, 0xffffffff, 65535});
@@ -120,5 +142,11 @@ int main() {
   next = text;
   next.commands.back().w6 = 0xff00ff00;
   expect_rect("glyph tint", plan(text, next), {40, 25, 60, 43});
+  text.entries = fill.entries;
+  text.entries[0].cmd_ordinal = 3;
+  text.stops = fill.stops;
+  next = text;
+  ++next.stops[0].rgba;
+  expect_rect("text fill", plan(text, next), {40, 25, 60, 43});
   std::puts("WIN_DAMAGE_TEST_PASS");
 }

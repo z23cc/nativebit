@@ -11,6 +11,8 @@
 #include "../../../common/tests/shadow_pixels.h"
 #include "../../../common/tests/group_pixels.h"
 #include "../../../common/tests/matrix_pixels.h"
+#include "../../../common/tests/damage_pixels.h"
+
 #include "image_fixtures.h"
 
 #include <algorithm>
@@ -28,6 +30,11 @@
 extern int32_t nb_win_test_tsf_accepts;
 extern int32_t nb_win_test_uia_accepts;
 extern std::atomic<int32_t> nb_win_test_surface_changes;
+
+static uint64_t nb_dt_area(int64_t target) {
+  uint64_t counts[5]{};
+  return nb_win_test_damage(target, counts) ? counts[3] : 0;
+}
 
 namespace {
 
@@ -1462,8 +1469,14 @@ void test_damage(int64_t app) {
   }
   CHECK(SetEnvironmentVariableW(setting, L"0") != 0);
   const auto reference = nb_host_offscreen_create(app, kWidth, kHeight);
+  const auto full_target = nb_host_offscreen_create(app, nb_bt_w, nb_bt_h);
   CHECK(SetEnvironmentVariableW(setting, L"1") != 0);
   const auto retained = nb_host_offscreen_create(app, kWidth, kHeight);
+  const auto partial_target = nb_host_offscreen_create(app, nb_bt_w, nb_bt_h);
+  CHECK(nb_dt_bench());
+  CHECK(nb_dt_pixels(app, full_target, partial_target));
+  nb_host_offscreen_destroy(full_target);
+  nb_host_offscreen_destroy(partial_target);
   CHECK(SetEnvironmentVariableW(setting, saved_value.empty() ? nullptr : saved_value.data()) != 0);
   CHECK(reference != 0 && retained != 0);
   uint64_t reference_counts[5]{};

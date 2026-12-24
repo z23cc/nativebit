@@ -1344,6 +1344,7 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
     if (e.kind == NB_EXT_SURFACE_QUAD) {
       auto *ring = find_surface(app, e.p[0], e.p[1]);
       if (ring && ring->published >= 0) {
+        if (snapshot) snapshot->revision[i] = ring->revision;
         auto &slot = ring->slots[static_cast<size_t>(ring->published)];
         DrawInstance draw{};
         draw.quad = record<NbQuad>(p.quads, cmd.w1);
@@ -1550,11 +1551,12 @@ bool capture(NbWinAppContext *app, const Packet &p, nb_damage::Frame &next) {
   // A blur reads the pixels around its panel, which a partial repaint does not have. What changed in a
   // turned group is not where its boxes say.
   if (!nb_damage::bounded(p.header) ||
-      (p.sidecar.required_caps & (NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BACKDROP_BLUR | NB_CAP_TURN | NB_CAP_GROUP)))
+      (p.sidecar.required_caps & (NB_CAP_BACKDROP_BLUR | NB_CAP_TURN | NB_CAP_GROUP)))
     return false;
   next.header = p.header;
-  next.font_epoch = nb_win_dwrite_font_epoch_locked(app);
-  next.icon_epoch = p.sidecar.icon_epoch;
+  next.epochs.device = app->device_gen.load();
+  next.epochs.color = kColor;
+  if (p.sidecar.required_caps & NB_CAP_OFFSCREEN_SURFACE) next.revision.resize(p.header.cmd_count);
   next.commands.resize(p.header.cmd_count);
   next.ink.resize(p.header.cmd_count);
   next.quads.resize(p.header.quad_count);
@@ -1573,7 +1575,8 @@ bool capture(NbWinAppContext *app, const Packet &p, nb_damage::Frame &next) {
 }
 
 int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
-               Damage *damage, bool window, uint64_t &painted, NbWinViews *plane = nullptr) {
+               Damage *damage, bool window, uint64_t &painted, NbWinViews *plane = nullptr,
+               nb_damage::Frame *pending = nullptr) {
   auto &d = *app->d3d;
   const int32_t status = preflight(app, p);
   if (status != NB_SUBMIT_ACCEPTED) {
@@ -1587,6 +1590,7 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
     return NB_SUBMIT_RETRY;
   }
   const nb_damage::Rect full{0, 0, static_cast<int>(target.width), static_cast<int>(target.height)};
+  if (retain) nb_win_dwrite_epochs_locked(app, next.epochs.font, next.epochs.icon, next.epochs.atlas);
   auto region = retain ? nb_damage::plan(damage->previous, next) : full;
   // A broad repaint goes straight to the swap chain. Keep its geometry so
   // continuous scrolling need not alternate between a full copy and a direct draw.
@@ -1621,6 +1625,8 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
     if (retain) rtv = backing.rtv.Get();
   }
   const D3D11_RECT dirty{region.left, region.top, region.right, region.bottom};
+  // An immediate-context error after the first write leaves no known base.
+  if (damage) damage->previous = {};
   painted = region.area();
   if (painted) clear_color(ctx, rtv, p.header.clear_rgba, partial, &dirty);
   if (painted && !frame.batches.empty()) {
@@ -1751,7 +1757,10 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
     ctx->CopyResource(target.texture.Get(), damage->backing.texture.Get());
   if (!mark_device_result(app, S_OK)) return NB_SUBMIT_RETRY;
   target.blurs = std::move(frame.blurs);
-  if (damage) damage->previous = retain ? std::move(next) : nb_damage::Frame{};
+  if (retain) {
+    if (pending) *pending = std::move(next);
+    else damage->previous = std::move(next);
+  }
   return NB_SUBMIT_ACCEPTED;
 }
 
@@ -2677,6 +2686,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     }
   }
   uint64_t painted = 0;
+  nb_damage::Frame pending;
   std::vector<RECT> empty;
   if (win->pass_through) p.header.clear_rgba = 0;
   ComPtr<IDXGISwapChain1> present;
@@ -2705,7 +2715,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
       return NB_SUBMIT_RETRY;
     }
     const int32_t result = render(app, state.target, p, views ? nullptr : state.damage.get(),
-                                  true, painted, views);
+                                  true, painted, views, &pending);
     if (result != NB_SUBMIT_ACCEPTED) {
       return result;
     }
@@ -2736,7 +2746,10 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     }
   }
   if ((win->pass_through || win->has_region) && !nb_apply_holes(win, empty)) return NB_SUBMIT_RETRY;
-  if (state.damage) state.damage->accept(painted, uint64_t{w} * h);
+  if (state.damage) {
+    state.damage->previous = std::move(pending);
+    state.damage->accept(painted, uint64_t{w} * h);
+  }
   ++app->submits_accepted;
   if ((present || win->views) && nb_update_frame) nb_update_frame();
   nb_win_tsf_on_frame_accepted(win);

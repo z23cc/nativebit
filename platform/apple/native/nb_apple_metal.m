@@ -2,6 +2,7 @@
 #include "../../common/nb_backdrop_blur.h"
 #include "../../common/nb_box_fill.h"
 #include "../../common/nb_clips.h"
+#include "../../common/nb_damage.h"
 #include "../../common/nb_pixels.h"
 #include "../../common/nb_strokes.h"
 #import <ImageIO/ImageIO.h>
@@ -890,6 +891,7 @@ _Static_assert(sizeof(NbSurfaceUniform) == 80, "NbSurfaceUniform must be 80 byte
 @end
 
 @interface NbPinnedSurfaceSlot : NSObject
+@property(nonatomic, assign) uint64_t revision;
 @property(nonatomic, strong) NbOffscreenSurface *surface;
 @property(nonatomic, strong) NbSurfaceBacking *backing;
 @property(nonatomic, assign) int32_t slotIndex;
@@ -1316,7 +1318,8 @@ static BOOL nb_metal_draw_blur(NbAppContext *app, id<MTLCommandBuffer> cb, NbMet
 @property(nonatomic, strong) NSData *packet;
 @property(nonatomic, strong) NSData *extensions;
 @property(nonatomic, strong) NSMutableData *ink;
-@property(nonatomic, assign) uint32_t fontEpoch;
+@property(nonatomic, strong) NSMutableData *revisions;
+@property(nonatomic, assign) NbDamageView view;
 @property(atomic, assign) BOOL ready;
 @end
 @implementation NbDamageFrame
@@ -1369,16 +1372,12 @@ fragment float4 nb_clear_fragment(constant float4 &color [[buffer(0)]]) {
 }
 @end
 
-static CGRect nb_damage_box(float x, float y, float w, float h) {
-  return CGRectMake(floor(x) - 2, floor(y) - 2, ceil(w) + 5, ceil(h) + 5);
-}
-
 static NbDamageFrame *nb_prepare_damage(
-    NbMetalDamage *damage, id<MTLTexture> output, uint32_t fontEpoch,
-    NbFrameHeader hdr, const uint8_t *base, const uint8_t *sidecar, int32_t sidecarLen,
+    NbMetalDamage *damage, id<MTLTexture> output, NbResourceDomain *domain,
+    NbFrameHeader hdr, const uint8_t *base, const uint8_t *sidecar, NbSidecarHeader sc,
+    NSDictionary<NSNumber *, NbPinnedSurfaceSlot *> *surfaces,
     const NbCmdSpan *spans, const NbGlyphInstance *glyphs, CGRect *region) {
-  if (!(hdr.flags & 1U) || output.framebufferOnly ||
-      hdr.cmd_count + hdr.quad_count > 16384) return nil;
+  if (!nb_damage_bounded(hdr) || output.framebufferOnly) return nil;
 
   if (!damage.attempted) {
     damage.attempted = YES;
@@ -1388,80 +1387,52 @@ static NbDamageFrame *nb_prepare_damage(
 
   NbDamageFrame *old = damage.previous;
   NbDamageFrame *next = [NbDamageFrame new];
-  next.fontEpoch = fontEpoch;
   next.packet = [NSData dataWithBytes:base length:hdr.total_bytes];
-  next.ink = [NSMutableData dataWithLength:sizeof(CGRect) * hdr.cmd_count];
-  if (sidecarLen > 0) {
-    // Ignore the frame ID, but compare all capabilities, epochs and entries.
-    next.extensions = [NSData dataWithBytes:sidecar + 12 length:sidecarLen - 12];
-  }
-  NbFrameHeader prior = {0};
-  if (old) memcpy(&prior, old.packet.bytes, sizeof(prior));
-  BOOL compare = old.ready && old.fontEpoch == fontEpoch &&
-      prior.viewport_w_px == hdr.viewport_w_px && prior.viewport_h_px == hdr.viewport_h_px &&
-      prior.clear_rgba == hdr.clear_rgba && prior.scale_factor == hdr.scale_factor &&
-      prior.cmd_count == hdr.cmd_count && prior.quad_count == hdr.quad_count &&
-      (old.extensions == next.extensions || [old.extensions isEqualToData:next.extensions]);
-
-  const uint8_t *last = old.packet.bytes;
-  CGRect changed = CGRectNull;
-  CGRect *ink = next.ink.mutableBytes;
+  next.ink = [NSMutableData dataWithLength:sizeof(NbDamageRect) * hdr.cmd_count];
+  if (sc.entry_count)
+    next.extensions = [NSData dataWithBytes:sidecar + sizeof(sc) length:sc.total_bytes - sizeof(sc)];
+  if (sc.required_caps & NB_CAP_OFFSCREEN_SURFACE)
+    next.revisions = [NSMutableData dataWithLength:sizeof(uint64_t) * hdr.cmd_count];
+  const uint8_t *bytes = next.packet.bytes;
+  const NbSidecarEntry *entries = next.extensions.bytes;
+  NbDamageRect *ink = next.ink.mutableBytes;
+  uint64_t *revisions = next.revisions.mutableBytes;
+  const NbDamageView f = {
+      hdr, {(uintptr_t)(__bridge void *)output.device, output.pixelFormat, domain.fontEpoch,
+            domain.iconEpoch, domain.atlasEvictions},
+      (const NbCmdWire *)(bytes + hdr.cmd_offset), (const NbQuad *)(bytes + hdr.quad_offset),
+      entries, sc.entry_count, entries ? (const NbSidecarStop *)(entries + sc.entry_count) : NULL,
+      ink, revisions};
+  if (!nb_damage_eligible(f)) return nil;
+  next.view = f;
+  for (NSNumber *key in surfaces) revisions[key.unsignedIntValue] = surfaces[key].revision;
+  NbDamageRect view = {0, 0, (int)hdr.viewport_w_px, (int)hdr.viewport_h_px};
   for (uint32_t i = 0; i < hdr.cmd_count; i++) {
-    NbCmdWire cmd;
-    size_t offset = hdr.cmd_offset + i * sizeof(cmd);
-    memcpy(&cmd, base + offset, sizeof(cmd));
-    if (compare && !memcmp(last + offset, &cmd, sizeof(cmd))) {
-      if (cmd.tag == NB_CMD_DRAW_SHAPE) ink[i] = ((const CGRect *)old.ink.bytes)[i];
-      continue;
-    }
-    if (cmd.tag == NB_CMD_DRAW_SHAPE) {
-      ink[i] = CGRectNull;
-      for (int32_t j = 0; j < spans[i].glyph_count; j++) {
-        NbGlyphInstance g = glyphs[spans[i].glyph_start + j];
-        ink[i] = CGRectUnion(ink[i], nb_damage_box(g.x, g.y, g.w, g.h));
-      }
-    }
-    if (!compare) continue;
-    NbCmdWire before;
-    memcpy(&before, last + offset, sizeof(before));
-    if (before.tag != NB_CMD_DRAW_SHAPE || cmd.tag != NB_CMD_DRAW_SHAPE) {
-      compare = NO;
-    } else {
-      const CGRect *oldInk = old.ink.bytes;
-      changed = CGRectUnion(changed, CGRectUnion(oldInk[i], ink[i]));
+    if (f.cmd[i].tag != NB_CMD_DRAW_SHAPE) continue;
+    for (int32_t j = 0; j < spans[i].glyph_count; j++) {
+      NbGlyphInstance g = glyphs[spans[i].glyph_start + j];
+      nb_damage_add(ink + i, nb_damage_bounds(view, g.x, g.y, g.w, g.h));
     }
   }
-  for (uint32_t i = 0; i < hdr.quad_count; i++) {
-    NbQuad q, before;
-    size_t offset = hdr.quad_offset + i * sizeof(q);
-    memcpy(&q, base + offset, sizeof(q));
-    if (q.shadow_rgba >> 24 || !isfinite(q.x) || !isfinite(q.y) ||
-        !isfinite(q.w) || !isfinite(q.h)) return nil;
-    if (!compare || !memcmp(last + offset, &q, sizeof(q))) continue;
-    memcpy(&before, last + offset, sizeof(before));
-    if (before.w > 0 && before.h > 0)
-      changed = CGRectUnion(changed, nb_damage_box(before.x, before.y, before.w, before.h));
-    if (q.w > 0 && q.h > 0)
-      changed = CGRectUnion(changed, nb_damage_box(q.x, q.y, q.w, q.h));
+  // A completed direct draw can predict another broad change, but only a
+  // completed backing can supply pixels outside the scissor.
+  if (old) {
+    if (!old.ready) return next;
+    const NbDamageRect r = nb_damage_plan(old.view, f);
+    if (nb_damage_area(r) == nb_damage_area(view)) return next;
+    if (old.backing) {
+      *region = CGRectMake(r.left, r.top, r.right - r.left, r.bottom - r.top);
+      next.backing = old.backing;
+      return next;
+    }
   }
-
-  // Broad changes go directly to the output. Keep the comparison data so
-  // sustained scrolling doesn't pay for a second texture and a full copy.
-  if (old && !compare) return next;
-  changed = CGRectIntersection(changed, *region);
-  if (changed.size.width * changed.size.height > 0.6 * output.width * output.height) return next;
-  if (old.backing) {
-    *region = CGRectIsEmpty(changed) ? CGRectZero : changed;
-    next.backing = old.backing;
-  } else {
-    MTLTextureDescriptor *desc = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:output.pixelFormat width:output.width
-                                   height:output.height mipmapped:NO];
-    desc.storageMode = MTLStorageModePrivate;
-    desc.usage = MTLTextureUsageRenderTarget;
-    next.backing = [output.device newTextureWithDescriptor:desc];
-    if (!next.backing) return nil;
-  }
+  MTLTextureDescriptor *desc = [MTLTextureDescriptor
+      texture2DDescriptorWithPixelFormat:output.pixelFormat width:output.width
+                                 height:output.height mipmapped:NO];
+  desc.storageMode = MTLStorageModePrivate;
+  desc.usage = MTLTextureUsageRenderTarget;
+  next.backing = [output.device newTextureWithDescriptor:desc];
+  if (!next.backing) return nil;
   return next;
 }
 
@@ -2498,6 +2469,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           if (tex != nil) {
             b->inFlight[pslot] += 1;
             NbPinnedSurfaceSlot *ps = [[NbPinnedSurfaceSlot alloc] init];
+            ps.revision = surf.revision;
             ps.surface = surf;
             ps.backing = b;
             ps.slotIndex = pslot;
@@ -2599,13 +2571,9 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     CGRect viewportRect = CGRectMake(0, 0, width_px, height_px);
     CGRect region = viewportRect;
     NbDamageFrame *candidate = nil;
-    // A blur reads the pixels around its panel, which a partial repaint does not have. What changed
-    // in a turned group is not where its boxes say.
-    if (damage &&
-        !(has_sidecar &&
-          (sc_hdr.required_caps & (NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BACKDROP_BLUR | NB_CAP_TURN | NB_CAP_GROUP)))) {
-      candidate = nb_prepare_damage(damage, colorTexture, domain.fontEpoch, hdr, base_bytes,
-                                    sidecar_bytes, has_sidecar ? sidecar_len : 0,
+    if (damage && !present_tracker.holes) {
+      candidate = nb_prepare_damage(damage, colorTexture, domain, hdr, base_bytes,
+                                    sidecar_bytes, sc_hdr, surfaceDraws,
                                     cmdSpans, glyphs, &region);
     }
     BOOL partial = !CGRectEqualToRect(region, viewportRect);

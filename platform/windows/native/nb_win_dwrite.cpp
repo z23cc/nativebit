@@ -1871,8 +1871,10 @@ void nb_host_release_icon(int64_t handle, uint32_t id, uint32_t epoch) {
   }
 }
 
-uint32_t nb_win_dwrite_font_epoch_locked(const NbWinAppContext *app) {
-  return app->dwrite->font_epoch;
+void nb_win_dwrite_epochs_locked(const NbWinAppContext *app, uint32_t &font, uint32_t &icon, uint32_t &atlas) {
+  font = app->dwrite->font_epoch;
+  icon = app->dwrite->icon_epoch;
+  atlas = app->dwrite->evictions;
 }
 
 int32_t nb_win_dwrite_check_shape(const NbWinAppContext *app, const NbCmdWire &cmd) {

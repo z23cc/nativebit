@@ -287,8 +287,21 @@ HRESULT put_metrics(Numbers &out, IDWriteFontCollection *fonts, const std::wstri
   return S_OK;
 }
 
-HRESULT outline(Numbers &out, const std::wstring &text, const std::wstring &families, double size,
-                DWRITE_FONT_WEIGHT weight, int32_t flags) {
+HRESULT split_ligatures(IDWriteFactory *factory, IDWriteTextLayout *layout,
+                        DWRITE_TEXT_RANGE range) {
+  ComPtr<IDWriteTypography> typography;
+  HRESULT hr = factory->CreateTypography(&typography);
+  for (const auto tag : {DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES,
+                         DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES}) {
+    if (SUCCEEDED(hr)) {
+      hr = typography->AddFontFeature({tag, 0});
+    }
+  }
+  return SUCCEEDED(hr) ? layout->SetTypography(typography.Get(), range) : hr;
+}
+
+HRESULT outline(Numbers &out, const std::wstring &text, const std::wstring &families,
+                const double *spans, int32_t spans_len, bool rtl) {
   ComPtr<IUnknown> unknown;
   ComPtr<IDWriteFactory> factory;
   ComPtr<IDWriteFontCollection> fonts;
@@ -304,34 +317,51 @@ HRESULT outline(Numbers &out, const std::wstring &text, const std::wstring &fami
   if (FAILED(hr)) {
     return hr;
   }
-  const auto family = installed_family(fonts.Get(), families);
-  const auto style =
-      (flags & NB_OUTLINE_ITALIC) != 0 ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
-  const auto length = static_cast<UINT32>(text.size());
-  hr = factory->CreateTextFormat(family.c_str(), fonts.Get(), weight, style,
-                                 DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(size), L"",
+  hr = factory->CreateTextFormat(L"Times New Roman", fonts.Get(), DWRITE_FONT_WEIGHT_NORMAL,
+                                 DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 16.0f, L"",
                                  &format);
   if (SUCCEEDED(hr)) {
     hr = format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
   }
-  if (SUCCEEDED(hr) && (flags & NB_OUTLINE_RTL) != 0) {
+  if (SUCCEEDED(hr) && rtl) {
     hr = format->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
   }
   if (SUCCEEDED(hr)) {
-    hr = factory->CreateTextLayout(text.c_str(), length, format.Get(), 0.0f, 0.0f, &layout);
+    hr = factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format.Get(),
+                                   0.0f, 0.0f, &layout);
   }
-  if (SUCCEEDED(hr) && (flags & NB_OUTLINE_NO_LIGATURES) != 0) {
-    ComPtr<IDWriteTypography> typography;
-    hr = factory->CreateTypography(&typography);
-    for (const auto tag : {DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES,
-                           DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES}) {
-      if (SUCCEEDED(hr)) {
-        hr = typography->AddFontFeature({tag, 0});
-      }
+  out.push_back(0.0);
+  UINT32 start = 0;
+  size_t names_start = 0;
+  for (int32_t i = 0; SUCCEEDED(hr) && i < spans_len; i += NB_OUTLINE_SPAN) {
+    const auto end = static_cast<UINT32>(spans[i]);
+    const auto names_end = static_cast<size_t>(spans[i + 1]);
+    const double size = spans[i + 2];
+    const auto weight = static_cast<DWRITE_FONT_WEIGHT>(std::clamp(spans[i + 3], 1.0, 999.0));
+    const auto flags = static_cast<int32_t>(spans[i + 4]);
+    const auto style =
+        (flags & NB_OUTLINE_ITALIC) != 0 ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
+    const auto family =
+        installed_family(fonts.Get(), families.substr(names_start, names_end - names_start));
+    const DWRITE_TEXT_RANGE range{start, end - start};
+    hr = layout->SetFontFamilyName(family.c_str(), range);
+    if (SUCCEEDED(hr)) {
+      hr = layout->SetFontSize(static_cast<float>(size), range);
     }
     if (SUCCEEDED(hr)) {
-      hr = layout->SetTypography(typography.Get(), {0, length});
+      hr = layout->SetFontWeight(weight, range);
     }
+    if (SUCCEEDED(hr)) {
+      hr = layout->SetFontStyle(style, range);
+    }
+    if (SUCCEEDED(hr) && (flags & NB_OUTLINE_NO_LIGATURES) != 0) {
+      hr = split_ligatures(factory.Get(), layout.Get(), range);
+    }
+    if (SUCCEEDED(hr)) {
+      hr = put_metrics(out, fonts.Get(), family, size, weight, style);
+    }
+    start = end;
+    names_start = names_end;
   }
   DWRITE_TEXT_METRICS metrics{};
   if (SUCCEEDED(hr)) {
@@ -350,11 +380,7 @@ HRESULT outline(Numbers &out, const std::wstring &text, const std::wstring &fami
                    [](const Run &a, const Run &b) { return a.left < b.left; });
   // A line that reads from the right ends at 0, not begins there.
   const double left = metrics.left;
-  out.push_back(metrics.widthIncludingTrailingWhitespace);
-  hr = put_metrics(out, fonts.Get(), family, size, weight, style);
-  if (FAILED(hr)) {
-    return hr;
-  }
+  out[0] = metrics.widthIncludingTrailingWhitespace;
   out.push_back(reader->glyphs);
   for (auto &run : runs) {
     for (size_t i = 0; i < run.numbers.size();) {
@@ -383,15 +409,14 @@ std::wstring wide(const uint16_t *text, int32_t len) {
 
 int32_t nb_host_text_outline(
     const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
-    double size, int32_t weight, int32_t flags, double *out, int32_t capacity) {
-  if (!text || len <= 0 || families_len < 0 || !(size > 0.0 && size < 1.0e6)) {
+    const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity) {
+  if (!text || len <= 0 || !nb_outline_spans_fit(spans, spans_len, len, families_len)) {
     return 0;
   }
   try {
     Numbers numbers;
-    const auto css_weight = static_cast<DWRITE_FONT_WEIGHT>(std::clamp(weight, 1, 999));
-    if (FAILED(outline(numbers, wide(text, len), wide(families, families_len), size, css_weight,
-                       flags)) ||
+    if (FAILED(outline(numbers, wide(text, len), wide(families, families_len), spans, spans_len,
+                       rtl != 0)) ||
         numbers.size() > INT32_MAX) {
       return 0;
     }

@@ -53,7 +53,9 @@ svg.render(canvas, { x: 0, y: 0, w: 24, h: 24 }, ink)
 
 ### 文字
 
-文字用字体的轮廓画出，要由宿主提供轮廓。macOS 用 CoreText，Windows 用 DirectWrite。在窗口里用 `@graphics.read_svg(ui.driver, source)` 解析即可。直接调用时给 `parse_svg` 传 `glyphs`，它收到一段文字、字体列表、字号、字重和方向，返回[约定的轮廓数据](../platform/common/nb_outline.h)。没有提供时文字不画，`text` 列在 `unsupported`。
+文字用字体的轮廓画出，要由宿主提供轮廓。macOS 用 CoreText，Windows 用 DirectWrite。在窗口里用 `@graphics.read_svg(ui.driver, source)` 解析即可。直接调用时给 `parse_svg` 传 `glyphs`，它每次收到完整的一行，包括文字、方向和各段的字体列表、字号与字重，返回[约定的轮廓数据](../platform/common/nb_outline.h)。各段字体不同时也由宿主统一排列左右顺序。没有提供时文字不画，`text` 列在 `unsupported`。
+
+`use` 每次引用文字，都按引用处的字体样式和视口重新排版，并计入工作量。`tspan` 的 `opacity`、`clip-path`、`mask`、`filter` 和 `mix-blend-mode` 作用于其中全部文字的整体，与 Chromium 和 WebKit 相同。
 
 不附带任何字体，找不到指定字体时用系统的替代字体，因此不同机器上的文字宽度可能不同。彩色表情没有轮廓，不画。Windows 上只检查过基本字母，代理对字符、缺失的字体和从右到左的文字尚未检查。
 

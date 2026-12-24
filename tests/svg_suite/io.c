@@ -25,8 +25,8 @@ MOONBIT_FFI_EXPORT int32_t suite_write(moonbit_bytes_t path, uint8_t *data, int3
 }
 
 /* Outlines come from a host library that only --text builds, so that nothing else has to link one. */
-typedef int32_t (*outline_fn)(const uint16_t *, int32_t, const uint16_t *, int32_t, double, int32_t,
-                              int32_t, double *, int32_t);
+typedef int32_t (*outline_fn)(const uint16_t *, int32_t, const uint16_t *, int32_t, const double *,
+                              int32_t, int32_t, double *, int32_t);
 static outline_fn outline;
 
 MOONBIT_FFI_EXPORT int32_t suite_load(moonbit_bytes_t library, moonbit_bytes_t fonts) {
@@ -39,8 +39,8 @@ MOONBIT_FFI_EXPORT int32_t suite_load(moonbit_bytes_t library, moonbit_bytes_t f
   return outline != 0;
 }
 
-MOONBIT_FFI_EXPORT int32_t suite_outline(moonbit_string_t text, moonbit_string_t families, double size,
-                                         int32_t weight, int32_t flags, double *out) {
-  return outline(text, Moonbit_array_length(text), families, Moonbit_array_length(families), size,
-                 weight, flags, out, Moonbit_array_length(out));
+MOONBIT_FFI_EXPORT int32_t suite_outline(moonbit_string_t text, moonbit_string_t families, double *spans,
+                                         int32_t rtl, double *out) {
+  return outline(text, Moonbit_array_length(text), families, Moonbit_array_length(families), spans,
+                 Moonbit_array_length(spans), rtl, out, Moonbit_array_length(out));
 }

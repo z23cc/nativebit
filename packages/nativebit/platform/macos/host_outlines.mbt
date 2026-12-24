@@ -1,13 +1,13 @@
 ///|
-#borrow(text, families, out)
+#borrow(text, families, spans, out)
 extern "C" fn nb_host_text_outline(
   text : String,
   len : Int32,
   families : String,
   families_len : Int32,
-  size : Double,
-  weight : Int32,
-  flags : Int32,
+  spans : FixedArray[Double],
+  spans_len : Int32,
+  rtl : Bool,
   out : FixedArray[Double],
   capacity : Int32,
 ) -> Int32 = "nb_host_text_outline"
@@ -21,9 +21,8 @@ pub impl @engine.OutlinePort for MacosOutlinePort with fn outline(
   _,
   text,
   families~,
-  size~,
-  weight~,
-  flags~,
+  spans~,
+  rtl~,
 ) {
   @engine.read_outline(out => {
     nb_host_text_outline(
@@ -31,9 +30,9 @@ pub impl @engine.OutlinePort for MacosOutlinePort with fn outline(
       text.length(),
       families,
       families.length(),
-      size,
-      weight,
-      flags,
+      spans,
+      spans.length(),
+      rtl,
       out,
       out.length(),
     )

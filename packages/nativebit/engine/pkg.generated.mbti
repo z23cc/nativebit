@@ -2135,7 +2135,7 @@ pub(open) trait ImagePort {
 }
 
 pub(open) trait OutlinePort {
-  fn outline(Self, String, families~ : String, size~ : Double, weight~ : Int32, flags~ : Int32) -> FixedArray[Double]
+  fn outline(Self, String, families~ : String, spans~ : FixedArray[Double], rtl~ : Bool) -> FixedArray[Double]
 }
 
 pub(open) trait PixelPort : SurfacePort {

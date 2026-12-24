@@ -5,14 +5,20 @@ fn outline_of(
   families : String,
   weight~ : Int32 = 400,
   flags~ : Int32 = 0,
+  rtl~ : Bool = false,
 ) -> (Int32, Double, FixedArray[Double]) {
   let n = @engine.OutlinePort::outline(
     @macos_host.MacosOutlinePort::{ },
     text,
     families~,
-    size=100,
-    weight~,
-    flags~,
+    spans=[
+      text.length().to_double(),
+      families.length().to_double(),
+      100,
+      weight.to_double(),
+      flags.to_double(),
+    ],
+    rtl~,
   )
   (n[9].to_int(), n[0], n)
 }
@@ -47,6 +53,25 @@ test "weight, ligatures and direction change what CoreText answers" {
   let (split, _, _) = outline_of("fi", "Times", flags=2)
   assert_eq((joined, split), (1, 2))
   // The last letter in memory is the first from the left.
-  let (_, _, n) = outline_of("\u{5d0}\u{5d1}", "Arial Hebrew", flags=4)
+  let (_, _, n) = outline_of("\u{5d0}\u{5d1}", "Arial Hebrew", rtl=true)
   assert_eq(n[10], 1)
+}
+
+///|
+test "CoreText lays out one line in several fonts" {
+  let ask = spans => {
+    @engine.OutlinePort::outline(
+      @macos_host.MacosOutlinePort::{ },
+      "\u{5d0}\u{5d1}",
+      families="ArialArial",
+      spans~,
+      rtl=true,
+    )
+  }
+  let n = ask([1, 5, 100, 400, 0, 2, 10, 50, 400, 0])
+  // The metrics of both fonts, two glyphs, and the second letter on the left.
+  assert_true((n[1] - 2 * n[9]).abs() < 0.01)
+  assert_eq((n[17], n[18], n[19]), (2, 1, 0))
+  // Spans that do not cover the text have no answer.
+  assert_eq(ask([1, 5, 100, 400, 0]), [])
 }

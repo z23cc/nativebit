@@ -28,14 +28,8 @@ fn glyphs_of(
   port : &@engine.OutlinePort,
 ) -> (@vector.FontQuery) -> FixedArray[Double] {
   q => {
-    let flag = (on : Bool, bit : Int32) => if on { bit } else { 0 }
-    port.outline(
-      q.text,
-      families=q.families.join("\n"),
-      size=q.size,
-      weight=q.weight,
-      flags=flag(q.italic, 1) | flag(!q.ligatures, 2) | flag(q.rtl, 4),
-    )
+    let (families, spans) = q.packed()
+    port.outline(q.text, families~, spans~, rtl=q.rtl)
   }
 }
 

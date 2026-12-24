@@ -7,12 +7,12 @@ impl @engine.OutlinePort for Squares with fn outline(
   _,
   text,
   families~,
-  size~,
-  weight~,
-  flags~,
+  spans~,
+  rtl~,
 ) {
-  ignore((families, weight, flags))
+  ignore((families, rtl))
   let n = text.length()
+  let size = spans[2]
   let h = size / 2
   let out = [n.to_double() * size, size, 0, 0, 0, 0, 0, 0, 0, n.to_double()]
   for i in 0..<n {

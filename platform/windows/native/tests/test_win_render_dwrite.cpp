@@ -1601,14 +1601,24 @@ void test_outlines() {
   const uint16_t families[]{'?', '\n', 'A', 'r', 'i', 'a', 'l'};
   std::vector<double> n(4096);
   const auto capacity = static_cast<int32_t>(n.size());
-  const int32_t count =
-      nb_host_text_outline(text, 1, families, 7, 100.0, 400, 0, n.data(), capacity);
+  double span[]{1.0, 7.0, 100.0, 400.0, 0.0};
+  const int32_t count = nb_host_text_outline(text, 1, families, 7, span, 5, 0, n.data(), capacity);
   CHECK(count > 20 && count <= capacity);
   CHECK(n[0] > 20.0 && n[0] < 35.0);
   CHECK(n[1] > 60.0 && n[2] > 10.0 && n[3] > 40.0 && n[4] > 0.0);
   CHECK(n[9] == 1.0 && n[10] == 0.0 && std::abs(n[11]) < 0.01 && n[14] >= 5.0 && n[15] == 0.0);
-  CHECK(nb_host_text_outline(text, 1, families, 7, 100.0, 400, 0, n.data(), 4) == count);
-  CHECK(nb_host_text_outline(text, 1, families, 7, 0.0, 400, 0, n.data(), capacity) == 0);
+  CHECK(nb_host_text_outline(text, 1, families, 7, span, 5, 0, n.data(), 4) == count);
+  span[2] = 0.0;
+  CHECK(nb_host_text_outline(text, 1, families, 7, span, 5, 0, n.data(), capacity) == 0);
+
+  // Two letters from the right, the second in another font: it stands on the left.
+  const uint16_t hebrew[]{0x5d0, 0x5d1};
+  const uint16_t twice[]{'A', 'r', 'i', 'a', 'l', 'A', 'r', 'i', 'a', 'l'};
+  const double spans[]{1.0, 5.0, 100.0, 400.0, 0.0, 2.0, 10.0, 50.0, 400.0, 0.0};
+  CHECK(nb_host_text_outline(hebrew, 2, twice, 10, spans, 10, 1, n.data(), capacity) > 0);
+  CHECK(std::abs(n[1] - 2.0 * n[9]) < 0.01);
+  CHECK(n[17] == 2.0 && n[18] == 1.0);
+  CHECK(nb_host_text_outline(hebrew, 2, twice, 10, spans, 5, 1, n.data(), capacity) == 0);
 }
 
 int main() {

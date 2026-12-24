@@ -2,15 +2,14 @@
 /// The outlines of text in the fonts of the system, for pictures that contain text. A host that
 /// has none lends no port.
 pub(open) trait OutlinePort {
-  /// The numbers that `platform/common/nb_outline.h` describes, or none when the text cannot be
-  /// laid out. `families` are names split by a line break, and `flags` are those of that file.
+  /// The outlines of one line in the numbers that `platform/common/nb_outline.h` describes, or none
+  /// when it cannot be laid out. `families` and `spans` are those of that file.
   fn outline(
     Self,
     String,
     families~ : String,
-    size~ : Double,
-    weight~ : Int32,
-    flags~ : Int32,
+    spans~ : FixedArray[Double],
+    rtl~ : Bool,
   ) -> FixedArray[Double]
 }
 

@@ -179,7 +179,7 @@ fn SvgJob::draw(j : SvgJob, n : Node, v : View) -> Unit raise SvgError {
   j.pos = n.pos
   v.at.check(n)
   j.spend(128 + n.cost + v.at.depth)
-  ignore(n.lay_out(v.at.space))
+  n.lay_out(v.at.space)
   if n.path is None && is_shape(n.tag) {
     return
   }
@@ -212,7 +212,8 @@ fn SvgJob::content(
   alpha : Double,
 ) -> Unit raise SvgError {
   // A clip or a mask in between may have shown the same element somewhere else.
-  ignore(n.lay_out(v.at.space))
+  n.lay_out(v.at.space)
+  j.svg.place(j.work, n, v.at)
   if n.path is Some(p) {
     j.shape(n, p, v, alpha)
     return
@@ -462,7 +463,7 @@ fn SvgJob::stroke(
   opacity : Double,
 ) -> Unit raise SvgError {
   // The paint may have shown this element in another space.
-  ignore(n.lay_out(v.at.space))
+  n.lay_out(v.at.space)
   let c = v.canvas
   let line = v.style.line
   if line.width <= 0 {

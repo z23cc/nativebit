@@ -20,25 +20,19 @@ extern "C" fn suite_write(
 extern "C" fn suite_load(library : Bytes, fonts : Bytes) -> Int32 = "suite_load"
 
 ///|
-#borrow(text, families, out)
+#borrow(text, families, spans, out)
 extern "C" fn suite_outline(
   text : String,
   families : String,
-  size : Double,
-  weight : Int32,
-  flags : Int32,
+  spans : FixedArray[Double],
+  rtl : Bool,
   out : FixedArray[Double],
 ) -> Int32 = "suite_outline"
 
 ///|
 fn outline(q : @vector.FontQuery) -> FixedArray[Double] {
-  let flags = (if q.italic { 1 } else { 0 }) |
-    (if q.ligatures { 0 } else { 2 }) |
-    (if q.rtl { 4 } else { 0 })
-  let families = q.families.join("\n")
-  @engine.read_outline(out => {
-    suite_outline(q.text, families, q.size, q.weight, flags, out)
-  })
+  let (families, spans) = q.packed()
+  @engine.read_outline(out => suite_outline(q.text, families, spans, q.rtl, out))
 }
 
 ///|

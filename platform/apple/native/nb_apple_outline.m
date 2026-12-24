@@ -200,42 +200,58 @@ static CTFontRef nb_first_font(CFStringRef families, double size, int32_t weight
   return font ? font : nb_family_font(CFSTR("Times"), size, weight, italic);
 }
 
-static CTLineRef nb_outline_line(CFStringRef text, CTFontRef font, int32_t flags) {
-  int32_t ligatures = flags & NB_OUTLINE_NO_LIGATURES ? 0 : 1;
-  CTWritingDirection direction =
-      flags & NB_OUTLINE_RTL ? kCTWritingDirectionRightToLeft : kCTWritingDirectionLeftToRight;
-  CTParagraphStyleSetting setting = {
-      kCTParagraphStyleSpecifierBaseWritingDirection, sizeof(direction), &direction};
-  CTParagraphStyleRef paragraph = CTParagraphStyleCreate(&setting, 1);
+static void nb_style_span(CFMutableAttributedStringRef line, CFRange range, CTFontRef font,
+                          int32_t ligatures) {
   CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt32Type, &ligatures);
-  const void *keys[] = {
-      kCTFontAttributeName, kCTLigatureAttributeName, kCTParagraphStyleAttributeName};
-  const void *values[] = {font, number, paragraph};
-  CFDictionaryRef attrs = CFDictionaryCreate(
-      NULL, keys, values, 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-  CFAttributedStringRef styled = CFAttributedStringCreate(NULL, text, attrs);
-  CTLineRef line = CTLineCreateWithAttributedString(styled);
-  CFRelease(styled);
-  CFRelease(attrs);
+  CFAttributedStringSetAttribute(line, range, kCTFontAttributeName, font);
+  CFAttributedStringSetAttribute(line, range, kCTLigatureAttributeName, number);
   CFRelease(number);
-  CFRelease(paragraph);
-  return line;
 }
 
 int32_t nb_host_text_outline(
     const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
-    double size, int32_t weight, int32_t flags, double *out, int32_t capacity) {
-  if (!text || len <= 0 || families_len < 0 || !(size > 0.0 && size < 1.0e6)) {
+    const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity) {
+  if (!text || len <= 0 || !nb_outline_spans_fit(spans, spans_len, len, families_len)) {
     return 0;
   }
   CFStringRef string = CFStringCreateWithCharacters(NULL, text, len);
-  CFStringRef names = CFStringCreateWithCharacters(NULL, families, families_len);
-  CTFontRef font = nb_first_font(names, size, weight, (flags & NB_OUTLINE_ITALIC) != 0);
-  CTLineRef line = font ? nb_outline_line(string, font, flags) : NULL;
+  CFMutableAttributedStringRef styled = CFAttributedStringCreateMutable(NULL, len);
+  CFAttributedStringReplaceString(styled, CFRangeMake(0, 0), string);
+  CTWritingDirection direction =
+      rtl ? kCTWritingDirectionRightToLeft : kCTWritingDirectionLeftToRight;
+  CTParagraphStyleSetting setting = {
+      kCTParagraphStyleSpecifierBaseWritingDirection, sizeof(direction), &direction};
+  CTParagraphStyleRef paragraph = CTParagraphStyleCreate(&setting, 1);
+  CFAttributedStringSetAttribute(
+      styled, CFRangeMake(0, len), kCTParagraphStyleAttributeName, paragraph);
   NbNumbers n = {out, capacity, 0, 0};
+  nb_put(&n, 0.0);
+  int32_t start = 0, names_start = 0;
+  bool found = true;
+  for (int32_t i = 0; found && i < spans_len; i += NB_OUTLINE_SPAN) {
+    int32_t end = (int32_t)spans[i], names_end = (int32_t)spans[i + 1];
+    double size = spans[i + 2];
+    int32_t flags = (int32_t)spans[i + 4];
+    CFStringRef names =
+        CFStringCreateWithCharacters(NULL, families + names_start, names_end - names_start);
+    CTFontRef font =
+        nb_first_font(names, size, (int32_t)spans[i + 3], (flags & NB_OUTLINE_ITALIC) != 0);
+    CFRelease(names);
+    found = font != NULL;
+    if (found) {
+      nb_put_metrics(&n, font, size);
+      nb_style_span(styled, CFRangeMake(start, end - start), font,
+                    flags & NB_OUTLINE_NO_LIGATURES ? 0 : 1);
+      CFRelease(font);
+    }
+    start = end;
+    names_start = names_end;
+  }
+  CTLineRef line = found ? CTLineCreateWithAttributedString(styled) : NULL;
   if (line) {
-    nb_put(&n, CTLineGetTypographicBounds(line, NULL, NULL, NULL));
-    nb_put_metrics(&n, font, size);
+    if (capacity > 0) {
+      out[0] = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    }
     nb_put(&n, CTLineGetGlyphCount(line));
     CFArrayRef runs = CTLineGetGlyphRuns(line);
     for (CFIndex i = 0; i < CFArrayGetCount(runs); i++) {
@@ -243,10 +259,8 @@ int32_t nb_host_text_outline(
     }
     CFRelease(line);
   }
-  if (font) {
-    CFRelease(font);
-  }
-  CFRelease(names);
+  CFRelease(paragraph);
+  CFRelease(styled);
   CFRelease(string);
-  return n.count;
+  return line ? n.count : 0;
 }

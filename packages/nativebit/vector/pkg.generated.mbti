@@ -86,12 +86,18 @@ pub(all) enum Filter {
 
 pub(all) struct FontQuery {
   text : String
+  spans : Array[FontSpan]
+  rtl : Bool
+}
+pub fn FontQuery::packed(Self) -> (String, FixedArray[Double])
+
+pub(all) struct FontSpan {
+  length : Int32
   families : Array[String]
   size : Double
   weight : Int32
   italic : Bool
   ligatures : Bool
-  rtl : Bool
 }
 
 pub(all) enum Join {

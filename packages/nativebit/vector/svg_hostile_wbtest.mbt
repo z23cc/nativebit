@@ -452,8 +452,8 @@ test "what texts inherit is not read again for free" {
     let svg = "<svg viewBox='0 0 64 64'>\{before}\{text.repeat(n)}\{after}</svg>"
     (parse_svg(svg, glyphs=q => {
       [
-        q.size,
-        q.size,
+        q.spans[0].size,
+        q.spans[0].size,
         0,
         0,
         0,

@@ -113,14 +113,15 @@ fn SvgJob::clip_node(
     return
   }
   j.spend(128 + n.cost)
-  ignore(n.lay_out(v.at.space))
+  n.lay_out(v.at.space)
   let v = {
     ..v,
     matrix: v.matrix.multiply(n.matrix),
     style: v.style.with_props(n.props),
   }
   let add : (SvgJob, Mask?) -> Unit raise SvgError = (j, base) => {
-    ignore(n.lay_out(v.at.space))
+    n.lay_out(v.at.space)
+    j.svg.place(j.work, n, v.at)
     if n.path is Some(p) {
       if v.style.visible {
         j.clip_shape(v.canvas, p, v.style.clip_rule, v.matrix, base, mask)
@@ -130,7 +131,7 @@ fn SvgJob::clip_node(
       j.svg.inside(n, v.at) is Some({ nodes, matrix, at, .. }) {
       let v = { ..v, matrix: v.matrix.multiply(matrix), at, }
       j.clip_node(nodes[0], v, base, mask, true)
-    } else if n.tag == "text" {
+    } else if n.tag is ("text" | "tspan") {
       j.run(n.children.map(k => j => j.clip_node(k, v, base, mask, true)))
     }
   }

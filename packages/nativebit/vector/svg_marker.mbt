@@ -127,7 +127,7 @@ fn SvgJob::markers(
   p : Path,
   v : View,
 ) -> Unit raise SvgError {
-  ignore(n.lay_out(v.at.space))
+  n.lay_out(v.at.space)
   let s = v.style
   if p.commands.length() < 2 {
     return

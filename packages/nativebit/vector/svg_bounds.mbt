@@ -106,7 +106,8 @@ fn Svg::measure(
   if e.open || !work.spend(32 + n.cost + at.depth) {
     return
   }
-  ignore(n.lay_out(at.space))
+  n.lay_out(at.space)
+  svg.place(work, n, at)
   if style is None && n.box is Some(r) {
     e.add(m, r)
     return
@@ -156,7 +157,7 @@ fn Svg::measure(
     if style is Some(_) && k.effects && k.attrs.get("filter") is Some(_) {
       e.open = true
     }
-    ignore(k.lay_out(at.space))
+    k.lay_out(at.space)
     svg.measure(
       work,
       e,

@@ -1,11 +1,20 @@
 ///|
-/// What relative lengths refer to.
+/// What an element gets from the elements around it: what relative lengths refer to, and the style
+/// of text.
 priv struct Space {
   view : VectorRect
   font : Double
+  text : TextStyle
 }
 
 ///|
+/// Around the root of a document.
+fn Space::new(view : VectorRect) -> Space {
+  { view, font: 16, text: plain_text, }
+}
+
+///|
+/// Whether lengths are the same in both.
 fn Space::same(a : Space, b : Space) -> Bool {
   a.font == b.font &&
   a.view.x == b.view.x &&
@@ -27,13 +36,20 @@ priv struct Node {
   /// style writes something.
   attrs : Map[String, String]
   mut authored : Map[String, String]
-  children : Array[Node]
+  /// In a `text` they are the shapes of its letters in the space of `placed`. Laying it out again
+  /// makes a new array, for something may still draw from the old one.
+  mut children : Array[Node]
+  /// What is in a `text`.
+  mut parts : Array[Node]
+  mut placed : Space?
   pos : Int32
   /// The space that `lay_out` was last done for, and the font size of the element in it.
   mut given : Space
   mut font : Double
   /// Whether anything depends on that space.
   mut relative : Bool
+  /// Whether it says anything about the style of text but its size.
+  mut lettered : Bool
   /// What it costs to read the attributes again.
   mut cost : Int32
   mut props : Array[Prop]
@@ -67,10 +83,13 @@ fn Node::new(
     attrs,
     authored: attrs,
     children: [],
+    parts: [],
+    placed: None,
     pos,
-    given: { view: { x: 0, y: 0, w: 0, h: 0, }, font: 16, },
+    given: Space::new({ x: 0, y: 0, w: 0, h: 0, }),
     font: 16,
     relative: false,
+    lettered: false,
     cost: 0,
     props: [],
     outer: [],
@@ -102,6 +121,7 @@ pub struct Svg {
   priv blends : Bool
   /// Work that is left for drawing.
   priv work : Int64
+  priv glyphs : ((FontQuery) -> FixedArray[Double])?
 }
 
 ///|
@@ -161,12 +181,19 @@ fn is_shape(tag : String) -> Bool {
 ///|
 /// Work out everything that depends on the space around an element, unless that was done for the
 /// same one. A `use` can show an element in another space than its own, so whoever looks at one
-/// comes through here first. The answer is the space for its children.
-fn Node::lay_out(n : Node, s : Space) -> Space {
+/// comes through here first.
+fn Node::lay_out(n : Node, s : Space) -> Unit {
   if n.relative && !n.given.same(s) {
     n.resolve(s)
   }
-  { view: s.view, font: if n.relative || n.sized() { n.font } else { s.font }, }
+}
+
+///|
+/// The space for the children of `n`, which was laid out in `s`.
+fn Node::space(n : Node, s : Space) -> Space {
+  let font = if n.relative || n.sized() { n.font } else { s.font }
+  let text = if n.lettered { s.text.enter(n, false) } else { s.text }
+  { view: s.view, font, text, }
 }
 
 ///|
@@ -375,7 +402,7 @@ const MaxDepth = 512
 
 ///|
 /// The place of the children of a definition that is used at `at`. Its lengths refer to the
-/// viewport there, and its text to the font at the definition.
+/// viewport there, and its text to the style at the definition.
 fn At::within(
   at : At,
   n : Node,
@@ -383,7 +410,7 @@ fn At::within(
 ) -> At raise SvgError {
   at.check(n)
   {
-    space: { view, font: n.font, },
+    space: { ..n.space(n.given), view, font: n.font, },
     size: (None, None),
     chain: Link(n, at.chain),
     depth: at.depth + 1,
@@ -408,14 +435,15 @@ priv struct Inside {
 
 ///|
 fn Svg::inside(svg : Svg, n : Node, at : At) -> Inside? {
-  let space = n.lay_out(at.space)
+  n.lay_out(at.space)
+  let space = n.space(at.space)
   let chain = if n.attrs.contains("id") { Link(n, at.chain) } else { at.chain }
   let inner : At = { space, size: (None, None), chain, depth: at.depth + 1, }
   let none = Affine::identity()
   match n.tag {
     "svg" if physical_equal(n, svg.root) =>
       Some({ nodes: n.children, matrix: none, clip: None, at: inner, })
-    "g" | "a" | "switch" | "text" =>
+    "g" | "a" | "switch" | "text" | "tspan" =>
       Some({ nodes: n.children, matrix: none, clip: None, at: inner, })
     "svg" | "symbol" => {
       guard n.frame(space.view, at.size) is Some({ matrix, clip, view, }) else {
@@ -436,6 +464,13 @@ fn Svg::inside(svg : Svg, n : Node, at : At) -> Inside? {
       Some({ nodes: [target], matrix, clip: None, at, })
     }
     _ => None
+  }
+}
+
+///|
+fn Svg::place(svg : Svg, work : Work, n : Node, at : At) -> Unit raise SvgError {
+  if n.tag == "text" && svg.glyphs is Some(glyphs) {
+    { glyphs, work, unsupported: svg.unsupported, }.place(n, at.space)
   }
 }
 
@@ -511,7 +546,7 @@ fn parse_within(
     (w, h, None) => (w.unwrap_or(300), h.unwrap_or(150))
   }
   let view_box = basis.unwrap_or({ x: 0, y: 0, w: width, h: height, })
-  b.build(root, { view: view_box, font: 16, }, [])
+  b.build(root, Space::new(view_box), [])
   if width <= 0 || height <= 0 || (vb is Some(_) && !full) {
     root.shown = false
   }
@@ -525,6 +560,7 @@ fn parse_within(
     ids: b.ids,
     blends: b.blends,
     work: work.left,
+    glyphs,
   }
   svg
 }
@@ -588,6 +624,11 @@ fn Builder::style(b : Builder, n : Node) -> Unit raise SvgError {
   }
   for key, v in a {
     n.relative = n.relative || is_relative(key, v)
+    if text_keys.contains(key) {
+      // It is read again wherever the element is shown.
+      n.lettered = true
+      n.cost += 16 + v.length()
+    }
   }
   // Every use of it in another space reads all of it again but its points.
   if n.relative {
@@ -706,11 +747,12 @@ fn Builder::build(
     | "radialGradient") {
     n.outer = outer
   }
+  let inner = { ..n.space(space), view, }
   for child in n.children {
     if child.tag == "#text" {
       continue
     }
-    b.build(child, { view, font: n.font, }, outer)
+    b.build(child, inner, outer)
     if n.tag == "filter" ||
       n.tag.has_prefix("fe") ||
       n.tag.has_suffix("Gradient") {
@@ -725,8 +767,22 @@ fn Builder::build(
       report(b.unsupported, name)
     }
   }
+  if n.tag is ("tspan" | "a") {
+    b.check_text(n)
+  }
   if n.tag == "text" {
-    b.text(n)
+    n.parts = n.children
+    n.children = []
+    if b.glyphs is Some(glyphs) {
+      if !b.work.spend(b.path.length() * 64) {
+        raise Limit(n.pos, WorkLimit)
+      }
+      b.path.each(k => b.check_text(k))
+      let t = { glyphs, work: b.work, unsupported: b.unsupported, }
+      t.place(n, space)
+    } else {
+      report(b.unsupported, "text")
+    }
   }
   if n.tag == "switch" {
     let first = n.children.iter().find_first(k => allowed(k.attrs))

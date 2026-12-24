@@ -1,7 +1,17 @@
 ///|
-/// A piece of text in one font, for the function that `parse_svg` takes.
+/// One line of text, for the function that `parse_svg` takes. The spans cover all of it.
 pub(all) struct FontQuery {
   text : String
+  spans : Array[FontSpan]
+  /// Whether the line reads from the right.
+  rtl : Bool
+}
+
+///|
+/// A stretch of a line in one font.
+pub(all) struct FontSpan {
+  /// In UTF-16 code units.
+  length : Int32
   /// Wanted font families, the first choice first. They may be generic ones like `sans-serif`.
   families : Array[String]
   size : Double
@@ -10,7 +20,31 @@ pub(all) struct FontQuery {
   italic : Bool
   /// False for spaced text, where joined letters would stay together.
   ligatures : Bool
-  rtl : Bool
+}
+
+///|
+/// `families` and `spans` as `platform/common/nb_outline.h` describes them.
+pub fn FontQuery::packed(q : FontQuery) -> (String, FixedArray[Double]) {
+  let families = StringBuilder()
+  let spans : Array[Double] = []
+  let mut end = 0
+  let mut names = 0
+  for s in q.spans {
+    let name = s.families.join("\n")
+    families.write_string(name)
+    end += s.length
+    names += name.length()
+    let flags = (if s.italic { 1 } else { 0 }) |
+      (if s.ligatures { 0 } else { 2 })
+    spans.append([
+      end.to_double(),
+      names.to_double(),
+      s.size,
+      s.weight.to_double(),
+      flags.to_double(),
+    ])
+  }
+  (families.to_string(), FixedArray::from_array(spans))
 }
 
 ///|
@@ -33,7 +67,6 @@ fn GlyphRun::next(g : GlyphRun) -> Double {
 
 ///|
 priv struct Metrics {
-  width : Double
   ascent : Double
   descent : Double
   x_height : Double
@@ -42,13 +75,11 @@ priv struct Metrics {
   thickness : Double
   sub : Double
   super_ : Double
-  glyphs : Int32
 }
 
 ///|
 fn GlyphRun::metrics(g : GlyphRun) -> Metrics {
   {
-    width: g.next(),
     ascent: g.next(),
     descent: g.next(),
     x_height: g.next(),
@@ -57,7 +88,6 @@ fn GlyphRun::metrics(g : GlyphRun) -> Metrics {
     thickness: g.next(),
     sub: g.next(),
     super_: g.next(),
-    glyphs: g.next().to_int(),
   }
 }
 
@@ -117,7 +147,19 @@ priv struct TextStyle {
   lines : Array[(String, Array[Prop])]
   /// What the elements inside of `text` set.
   props : Array[Prop]
+  /// Those of them that are clipped, masked, filtered or blended as one, from the outside.
+  groups : Array[Node]
 }
+
+///|
+let plain_text : TextStyle = TextStyle::new()
+
+///|
+/// The properties that change `TextStyle` for the text inside of an element.
+let text_keys : Array[String] = [
+  "font-family", "font-weight", "font-style", "letter-spacing", "word-spacing", "text-anchor",
+  "direction", "dominant-baseline", "text-decoration", "xml:space",
+]
 
 ///|
 fn TextStyle::new() -> TextStyle {
@@ -135,12 +177,13 @@ fn TextStyle::new() -> TextStyle {
     keep_space: false,
     lines: [],
     props: [],
+    groups: [],
   }
 }
 
 ///|
-/// The style in `n`. `inside` is false for the elements around the `text`. Every text reads
-/// all of them again, so a long value counts as none.
+/// The style in `n`. `inside` is false for a `text`, which hands on its own paint by itself, and
+/// for the elements around it. It is read wherever `n` is shown, so a long value counts as none.
 fn TextStyle::enter(s : TextStyle, n : Node, inside : Bool) -> TextStyle {
   let get = (key : String) => {
     match n.attrs.get(key) {
@@ -206,13 +249,11 @@ fn TextStyle::enter(s : TextStyle, n : Node, inside : Bool) -> TextStyle {
       None => s.rtl
     },
     shifts: match get("baseline-shift") {
-      Some(v) if inside && n.tag != "text" && v != "baseline" =>
-        s.shifts + [(v, s.size)]
+      Some(v) if inside && v != "baseline" => s.shifts + [(v, s.size)]
       _ => s.shifts
     },
     baseline: match get("alignment-baseline") {
-      Some(v) if inside && n.tag != "text" && v != "auto" && v != "baseline" =>
-        v
+      Some(v) if inside && v != "auto" && v != "baseline" => v
       _ =>
         match get("dominant-baseline") {
           None | Some("no-change") => s.baseline
@@ -228,6 +269,17 @@ fn TextStyle::enter(s : TextStyle, n : Node, inside : Bool) -> TextStyle {
       Some(v) => s.lines + [(v, props)]
     },
     props,
+    groups: if inside && n.effects {
+      let group = Node::new("", "tspan", n.attrs, n.pos)
+      group.effects = true
+      group.props = n.props
+      group.cost = n.cost
+      // It joins the shapes with the first of its own.
+      group.shown = false
+      s.groups + [group]
+    } else {
+      s.groups
+    },
   }
 }
 
@@ -246,9 +298,24 @@ fn TextStyle::same_font(s : TextStyle, t : TextStyle) -> Bool {
   s.size == t.size &&
   s.weight == t.weight &&
   s.italic == t.italic &&
-  s.rtl == t.rtl &&
   (s.letter == 0) == (t.letter == 0) &&
   s.families == t.families
+}
+
+///|
+/// Whether a `text` looks the same inside of both.
+fn TextStyle::same(s : TextStyle, t : TextStyle) -> Bool {
+  physical_equal(s, t) ||
+  (
+    s.same_font(t) &&
+    s.letter == t.letter &&
+    s.word == t.word &&
+    s.anchor == t.anchor &&
+    s.rtl == t.rtl &&
+    s.baseline == t.baseline &&
+    s.keep_space == t.keep_space &&
+    s.lines.map(line => line.0) == t.lines.map(line => line.0)
+  )
 }
 
 ///|
@@ -288,15 +355,17 @@ priv struct Letter {
   mut dx : Double?
   mut dy : Double?
   mut turn : Double?
+  /// The metrics of its font, once the line is laid out.
+  mut metrics : Metrics?
 }
 
 ///|
-/// Pieces of text with one font and without a jump in between.
-priv struct TextRun {
-  from : Int32
-  end : Int32
+/// Letters between two jumps, laid out by the host.
+priv struct TextLine {
   data : GlyphRun
-  metrics : Metrics
+  width : Double
+  /// The letter that each code unit belongs to.
+  owners : Array[Int32]
 }
 
 ///|
@@ -328,36 +397,49 @@ fn Builder::check_text(b : Builder, n : Node) -> Unit {
 }
 
 ///|
-/// Put the shapes of its letters in the place of what is in `n`, a `text`. They are ordinary
-/// paths from here on.
-fn Builder::text(b : Builder, n : Node) -> Unit raise SvgError {
-  let parts = n.children.copy()
-  n.children.clear()
-  guard b.glyphs is Some(glyphs) else {
-    report(b.unsupported, "text")
+/// What laying out a `text` takes.
+priv struct Typesetter {
+  glyphs : (FontQuery) -> FixedArray[Double]
+  work : Work
+  unsupported : Array[String]
+}
+
+///|
+fn Typesetter::spend(
+  t : Typesetter,
+  pos : Int32,
+  n : Int32,
+) -> Unit raise SvgError {
+  if !t.work.spend(n) {
+    raise Limit(pos, WorkLimit)
+  }
+}
+
+///|
+/// Make the letters of `n`, a `text`, into ordinary paths for the place where it is shown, unless
+/// that was done for the same surroundings.
+fn Typesetter::place(
+  t : Typesetter,
+  n : Node,
+  around : Space,
+) -> Unit raise SvgError {
+  if !n.given.same(around) {
+    n.resolve(around)
+  }
+  let space = n.space(around)
+  if n.placed is Some(old) && old.same(space) && old.text.same(space.text) {
     return
   }
-  if !b.work.spend(b.path.length() * 64) {
-    raise Limit(n.pos, WorkLimit)
-  }
-  let mut style = TextStyle::new()
-  for k in b.path {
-    style = style.enter(k, physical_equal(k, n))
-    b.check_text(k)
-  }
-  // The `text` hands on its own paint by itself.
-  let style = {
-    ..style,
-    props: [],
-    lines: style.lines.map(line => (line.0, [])),
-  }
+  n.placed = Some(space)
+  t.spend(n.pos, 64 + n.cost)
+  let base = { ..space.text, size: space.font, }
   let letters : Array[Letter] = []
-  b.letters(n, parts, style, letters)
+  t.letters(n, n.parts, space, base, letters)
   if letters.last() is Some({ code: ' ', style: { keep_space: false, .. }, .. }) {
     ignore(letters.pop())
   }
   let frame = Extent::new()
-  let out = n.children
+  let out : Array[Node] = []
   let mut from = 0
   let mut x = 0.0
   let mut y = 0.0
@@ -370,12 +452,13 @@ fn Builder::text(b : Builder, n : Node) -> Unit raise SvgError {
     }
     x = letters[from].x.unwrap_or(x)
     y = letters[from].y.unwrap_or(y)
-    let runs = b.runs(glyphs, letters, from, end, n.pos)
-    let mut width = 0.0
-    for run in runs {
-      width += run.metrics.width
+    let start = from
+    from = end
+    guard t.line(letters, start, end, base.rtl, n.pos) is Some(line) else {
+      continue
     }
-    for i in from..<end {
+    let mut width = line.width
+    for i in start..<end {
       width += letters[i].dx.unwrap_or(0) + letters[i].spacing()
     }
     // Spacing goes between letters only.
@@ -383,15 +466,15 @@ fn Builder::text(b : Builder, n : Node) -> Unit raise SvgError {
     let mut stretch = 1.0
     let mut gap = 0.0
     if n.length("textLength") is Some(want) && want >= 0 && width > 0 {
-      if from > 0 || end < letters.length() {
-        report(b.unsupported, "textLength")
+      if start > 0 || end < letters.length() {
+        report(t.unsupported, "textLength")
       } else if attr(n.attrs, "lengthAdjust") == "spacingAndGlyphs" {
         stretch = want / width
-      } else if end - from > 1 {
-        gap = (want - width) / (end - from - 1).to_double()
+      } else if end - start > 1 {
+        gap = (want - width) / (end - start - 1).to_double()
       }
     }
-    let style = letters[from].style
+    let style = letters[start].style
     let anchor = if style.rtl { 1.0 - style.anchor } else { style.anchor }
     let place : Placer = {
       out: [],
@@ -404,44 +487,52 @@ fn Builder::text(b : Builder, n : Node) -> Unit raise SvgError {
       x,
       y,
     }
-    for run in runs {
-      if !b.work.spend(run.data.data.length() * 4) {
-        raise Limit(n.pos, WorkLimit)
-      }
-      if place.run(run) {
-        report(b.unsupported, "text: color glyphs")
-      }
+    if place.line(line, start, end) {
+      report(t.unsupported, "text: color glyphs")
     }
     // The letters may go back over each other, so where they start is not always the lowest place.
     let shift = x +
-      letters[from].dx.unwrap_or(0) * stretch -
+      letters[start].dx.unwrap_or(0) * stretch -
       place.lo -
       anchor * (place.hi - place.lo)
     if place.frame.rect() is Some(r) {
       frame.add(Affine::translate(shift, 0), r)
     }
-    for k in place.out {
+    for item in place.out {
+      let (k, groups) = item
       if k.path is Some(p) && shift.abs() > 1.0e-9 {
         k.path = Some(p.transform(Affine::translate(shift, 0)))
       }
-      out.push(k)
+      let mut to = out
+      for group in groups {
+        if !group.shown {
+          group.shown = true
+          to.push(group)
+        }
+        to = group.children
+      }
+      to.push(k)
     }
-    x = place.x + (if place.out.is_empty() { 0 } else { shift })
+    x = place.x + shift
     y = place.y
-    from = end
   }
+  n.children = out
   n.box = frame.rect()
-  for k in out {
+  // Paint and effects refer to the whole text.
+  let rest = out.copy()
+  while rest.pop() is Some(k) {
     k.box = n.box
+    rest.append(k.children)
   }
 }
 
 ///|
 /// The letters in `parts`, which are in `n`, with the places that `n` gives them.
-fn Builder::letters(
-  b : Builder,
+fn Typesetter::letters(
+  t : Typesetter,
   n : Node,
   parts : Array[Node],
+  space : Space,
   style : TextStyle,
   letters : Array[Letter],
 ) -> Unit raise SvgError {
@@ -450,9 +541,7 @@ fn Builder::letters(
     match k.tag {
       "#text" => {
         let text = attr(k.attrs, "")
-        if !b.work.spend(text.length() * 256) {
-          raise Limit(k.pos, WorkLimit)
-        }
+        t.spend(k.pos, text.length() * 256)
         for code in text {
           let code = if code is ('\n' | '\t' | '\r') { ' ' } else { code }
           if code == ' ' && !style.keep_space {
@@ -469,13 +558,18 @@ fn Builder::letters(
             dx: None,
             dy: None,
             turn: None,
+            metrics: None,
           })
         }
       }
       "tspan" | "a" =>
         if k.shown {
-          b.check_text(k)
-          b.letters(k, k.children, style.enter(k, true), letters)
+          t.spend(k.pos, 64 + k.cost)
+          if !k.given.same(space) {
+            k.resolve(space)
+          }
+          let inner = { ..space, font: k.font, }
+          t.letters(k, k.children, inner, style.enter(k, true), letters)
         }
       _ => ()
     }
@@ -522,57 +616,77 @@ fn Letter::spacing(l : Letter) -> Double {
 }
 
 ///|
-/// Ask for the outlines of the letters from `from` to `end`, which are in one line.
-fn Builder::runs(
-  b : Builder,
-  glyphs : (FontQuery) -> FixedArray[Double],
+/// Ask for the outlines of the letters from `from` to `end` as one line, so that the host orders
+/// and joins them across all their fonts.
+fn Typesetter::line(
+  t : Typesetter,
   letters : Array[Letter],
   from : Int32,
   end : Int32,
+  rtl : Bool,
   pos : Int32,
-) -> Array[TextRun] raise SvgError {
-  let runs : Array[TextRun] = []
+) -> TextLine? raise SvgError {
+  let text = StringBuilder()
+  let owners : Array[Int32] = []
+  let spans : Array[FontSpan] = []
+  // The first letter of each span.
+  let heads : Array[Int32] = []
   let mut start = from
   while start < end {
     let style = letters[start].style
-    let text = StringBuilder()
+    let before = owners.length()
     let mut i = start
     while i < end && letters[i].style.same_font(style) {
-      text.write_char(letters[i].code)
+      if style.size > 0 {
+        text.write_char(letters[i].code)
+        for _ in 0..<letters[i].code.utf16_len() {
+          owners.push(i)
+        }
+      }
       i += 1
     }
-    // A new run costs the host a lookup of its font.
-    if !b.work.spend(20000) {
-      raise Limit(pos, WorkLimit)
-    }
     if style.size > 0 {
-      let data : GlyphRun = {
-        data: glyphs({
-          text: text.to_string(),
-          families: style.families,
-          size: style.size,
-          weight: style.weight,
-          italic: style.italic,
-          ligatures: style.letter == 0,
-          rtl: style.rtl,
-        }),
-        i: 0,
-      }
-      if data.data.is_empty() {
-        report(b.unsupported, "text")
-      } else {
-        runs.push({ from: start, end: i, metrics: data.metrics(), data, })
-      }
+      // Every span costs the host a lookup of its font.
+      t.spend(pos, 20000)
+      heads.push(start)
+      spans.push({
+        length: owners.length() - before,
+        families: style.families,
+        size: style.size,
+        weight: style.weight,
+        italic: style.italic,
+        ligatures: style.letter == 0,
+      })
     }
     start = i
   }
-  runs
+  if spans.is_empty() {
+    return None
+  }
+  let data : GlyphRun = {
+    data: (t.glyphs)({ text: text.to_string(), spans, rtl, }),
+    i: 0,
+  }
+  if data.data.is_empty() {
+    report(t.unsupported, "text")
+    return None
+  }
+  t.spend(pos, data.data.length() * 4)
+  let width = data.next()
+  for k, head in heads {
+    let metrics = data.metrics()
+    for i in head..<(if k + 1 < heads.length() { heads[k + 1] } else { end }) {
+      letters[i].metrics = Some(metrics)
+    }
+  }
+  Some({ data, width, owners, })
 }
 
 ///|
 /// Where the next letter of a line goes.
 priv struct Placer {
-  out : Array[Node]
+  /// The shapes, with the groups that each is in.
+  out : Array[(Node, Array[Node])]
   frame : Extent
   letters : Array[Letter]
   gap : Double
@@ -585,114 +699,100 @@ priv struct Placer {
 }
 
 ///|
-fn Placer::reach(p : Placer, x : Double) -> Unit {
-  p.lo = p.lo.min(x)
-  p.hi = p.hi.max(x)
-}
-
-///|
-/// Add the shapes of a run. True when a glyph has colors in the place of an outline.
-fn Placer::run(p : Placer, run : TextRun) -> Bool {
-  let { from, end, data, metrics: m, } = run
-  // The letter that each code unit belongs to.
-  let owner : Array[Int32] = []
+/// Add the shapes of a line. True when a glyph has colors in the place of an outline.
+fn Placer::line(p : Placer, line : TextLine, from : Int32, end : Int32) -> Bool {
+  let { data, width, owners, } = line
+  // A letter moves with all that come before it in the text, on whichever side they stand.
+  let moves : Array[(Double, Double)] = []
+  let mut dx = 0.0
+  let mut dy = 0.0
   for i in from..<end {
-    for _ in 0..<p.letters[i].code.utf16_len() {
-      owner.push(i)
-    }
+    dx += p.letters[i].dx.unwrap_or(0)
+    dy += p.letters[i].dy.unwrap_or(0)
+    moves.push((dx, dy))
   }
+  // The space added between the letters so far, from left to right.
+  let mut space = 0.0
+  let place = (i : Int32, x : Double) => {
+    p.x + (x + space + moves[i - from].0) * p.stretch
+  }
+  let mut part : TextPart? = None
   let mut colored = false
   let mut cluster = -1
-  // The letters before this one had their move.
-  let mut seen = from
-  // Where the letters of the run would start without the space added so far.
-  let mut left = p.x
+  // The letter of the cluster, and where the host put that.
+  let mut now = from
   let mut origin = 0.0
-  let part : TextPart = {
-    metrics: m,
-    style: p.letters[from].style,
-    shape: Path::new(),
-    bars: [],
-    x: p.x,
-  }
-  let here = () => left + origin * p.stretch
-  let step = (i : Int32) => {
-    let l = p.letters[i]
-    if !physical_equal(l.style, part.style) {
-      part.bar(here(), p.y)
-      p.finish(part)
-      part.style = l.style
-    }
-    left += l.dx.unwrap_or(0) * p.stretch
-    if l.dy is Some(dy) && dy != 0 {
-      part.bar(here(), p.y)
-      p.y += dy
+  let close = (x : Double) => {
+    if part is Some(t) {
+      let (left, right) = (place(now, origin), place(now, x))
+      t.bar(left, right, p.y + moves[now - from].1)
+      p.lo = p.lo.min(left)
+      p.hi = p.hi.max(right)
+      space += p.letters[now].spacing() + p.gap
     }
   }
-  for _ in 0..<m.glyphs {
+  for _ in 0..<data.next().to_int() {
+    if data.i >= data.data.length() {
+      break
+    }
     let at = data.next().to_int()
     let x = data.next()
     let y = data.next()
     colored = data.next() != 0 || colored
     if at != cluster {
-      if cluster >= 0 {
-        let last = p.letters[owner.get(cluster).unwrap_or(from)]
-        p.reach(left + x * p.stretch)
-        left += (last.spacing() + p.gap) * p.stretch
-      }
+      close(x)
       cluster = at
       origin = x
-      let i = owner.get(at).unwrap_or(from)
-      if i < seen {
-        step(i)
+      now = owners.get(at).unwrap_or(from)
+      let l = p.letters[now]
+      if !(part is Some(t) && physical_equal(l.style, t.style)) {
+        if part is Some(t) {
+          p.finish(t)
+        }
+        part = l.metrics.map(metrics => TextPart::{
+          metrics,
+          style: l.style,
+          shape: Path::new(),
+          bars: [],
+        })
       }
-      while seen <= i {
-        step(seen)
-        seen += 1
-      }
-      p.reach(here())
     }
-    let l = p.letters[owner.get(cluster).unwrap_or(from)]
-    let place = Affine::translate(here(), p.y + part.style.drop(m))
+    guard part is Some(t) else { continue }
+    let turn = p.letters[now].turn.unwrap_or(0) * @math.PI / 180
+    let base = p.y + moves[now - from].1 + t.style.drop(t.metrics)
+    let matrix = Affine::translate(place(now, origin), base)
       .multiply(Affine::scale(p.stretch, 1))
-      .multiply(Affine::rotate(l.turn.unwrap_or(0) * @math.PI / 180))
+      .multiply(Affine::rotate(turn))
       .multiply(Affine::translate(x - origin, y))
-    data.outline(part.shape, place)
+    data.outline(t.shape, matrix)
   }
-  while seen < end {
-    step(seen)
-    seen += 1
+  close(width)
+  if part is Some(t) {
+    p.finish(t)
   }
-  origin = m.width
-  let last = p.letters[end - 1]
-  part.bar(here(), p.y)
-  p.finish(part)
-  p.x = here()
-  p.reach(p.x)
-  if end < p.letters.length() {
-    p.x += (last.spacing() + p.gap) * p.stretch
-  }
+  p.x += (width + space + dx) * p.stretch
+  p.y += dy
   colored
 }
 
 ///|
-/// Letters of a run that are painted alike.
+/// Letters side by side that are painted alike.
 priv struct TextPart {
   metrics : Metrics
-  mut style : TextStyle
-  mut shape : Path
+  style : TextStyle
+  shape : Path
   /// The left, the right and the baseline of each stretch at one height.
   bars : Array[(Double, Double, Double)]
-  mut x : Double
 }
 
 ///|
-/// A stretch from the end of the last one to `x`.
-fn TextPart::bar(t : TextPart, x : Double, y : Double) -> Unit {
-  if x > t.x {
-    t.bars.push((t.x, x, y))
+/// A letter from `l` to `r`. It makes the last stretch longer, over a gap too.
+fn TextPart::bar(t : TextPart, l : Double, r : Double, y : Double) -> Unit {
+  match t.bars.last() {
+    Some((from, to, base)) if base == y && l >= from =>
+      t.bars[t.bars.length() - 1] = (from, to.max(r), y)
+    _ => if r > l { t.bars.push((l, r, y)) }
   }
-  t.x = x
 }
 
 ///|
@@ -717,20 +817,23 @@ fn Placer::finish(p : Placer, t : TextPart) -> Unit {
           let y = base + drop + y - m.thickness / 2
           path.rect({ x, y, w: r - x, h: m.thickness, })
         }
-        p.add(path, item.1)
+        p.add(path, item.1, t.style)
       }
     }
   }
   line("underline", m.underline)
   line("overline", -m.ascent)
-  p.add(t.shape, t.style.props)
+  p.add(t.shape, t.style.props, t.style)
   line("line-through", -m.strike)
-  t.shape = Path::new()
-  t.bars.clear()
 }
 
 ///|
-fn Placer::add(p : Placer, path : Path, props : Array[Prop]) -> Unit {
+fn Placer::add(
+  p : Placer,
+  path : Path,
+  props : Array[Prop],
+  style : TextStyle,
+) -> Unit {
   if path.commands.is_empty() {
     return
   }
@@ -744,7 +847,7 @@ fn Placer::add(p : Placer, path : Path, props : Array[Prop]) -> Unit {
       MarkerMid(""),
       MarkerEnd(""),
     ]
-  p.out.push(n)
+  p.out.push((n, style.groups))
 }
 
 ///|

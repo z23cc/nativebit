@@ -26,6 +26,114 @@ fn parked(i : Int32, first : Int32, end : Int32, count : Int32) -> Int32 {
 }
 
 ///|
+priv struct RowHook {
+  tab : (Bool) -> Bool
+  reveal : () -> Unit
+  after : () -> Bool
+}
+
+///|
+priv struct RowRoute {
+  hooks : Map[UInt64, RowHook]
+  tab : (Bool) -> Bool
+}
+
+///|
+/// Follow the focus path inside out, independent of mount order. A list off
+/// the path has no frame callback, except once to release its retained row.
+fn SceneDriver::row_route(self : SceneDriver) -> RowRoute {
+  let focus = self.focus_hook()
+  if focus.rows is Some(r) {
+    return r
+  }
+  let hooks : Map[UInt64, RowHook] = Map([])
+  let active : Array[UInt64] = []
+  let leaving : Array[UInt64] = []
+  let mut last = @engine.StableId::invalid()
+  let sync = () => {
+    let id = self.scene.focused_id()
+    if id != last {
+      last = id
+      for key in active {
+        if !leaving.contains(key) {
+          leaving.push(key)
+        }
+      }
+      active.clear()
+      self.scene.ax_live_is_hidden(id, key => {
+        if key != engine_pack(id) && hooks.contains(key) {
+          active.push(key)
+        }
+        false
+      })
+      |> ignore
+    }
+  }
+  let ctl = self.watch_ctl()
+  let mut editor = @engine.StableId::invalid()
+  let mut rev = 0
+  ctl.focuses.push(() => {
+    sync()
+    if !active.is_empty() {
+      let version = self.focused_overlay_edit().map_or(0, c => c.revision)
+      if last == editor && rev != version {
+        for key in active {
+          if hooks.get(key) is Some(h) {
+            (h.reveal)()
+          }
+        }
+      }
+      rev = version
+    }
+    editor = last
+    false
+  })
+  ctl.layouts.push(() => {
+    sync()
+    let mut changed = false
+    for key in leaving {
+      if !active.contains(key) && hooks.get(key) is Some(h) {
+        changed = (h.after)() || changed
+      }
+    }
+    leaving.clear()
+    for key in active {
+      if hooks.get(key) is Some(h) {
+        changed = (h.after)() || changed
+      }
+    }
+    changed
+  })
+  let tab = back => {
+    sync()
+    // Ordinary visible buttons use the scene's immediate, viewport-only Tab order.
+    if active.is_empty() ||
+      (
+        (self.scene.declared_control_flags(last) & @engine.ctrl_text_input) ==
+        0U &&
+        self.scene.visible_fraction(
+          last,
+          @nb.Rect::new(0, 0, self.vw, self.vh),
+          None,
+          0,
+        ) >
+        0
+      ) {
+      return false
+    }
+    for key in active {
+      if hooks.get(key) is Some(h) && (h.tab)(back) {
+        return true
+      }
+    }
+    false
+  }
+  let route : RowRoute = { hooks, tab, }
+  focus.rows = Some(route)
+  route
+}
+
+///|
 fn SceneDriver::follow_row(
   self : SceneDriver,
   list : NodeHandle,
@@ -61,31 +169,11 @@ fn SceneDriver::follow_row(
     scene.mark_dirty(@engine.dirty_view)
     true
   }
-  let tabs = self.focus_hook().tabs
-  tabs.push(tab)
-  let ctl = self.watch_ctl()
-  let mut last = @engine.StableId::invalid()
-  let mut rev = 0
-  let typing = () => {
-    let focus = scene.focused_id()
-    if focus != last && current() < 0 {
-      last = @engine.StableId::invalid()
-      return false
+  let reveal = () => {
+    let i = current()
+    if i >= 0 {
+      show(i)
     }
-    if !focus.is_present() {
-      return false
-    }
-    let version = self.focused_overlay_edit().map_or(0, c => c.revision)
-    let changed = focus == last && rev != version
-    last = focus
-    rev = version
-    if changed {
-      let i = current()
-      if i >= 0 {
-        show(i)
-      }
-    }
-    false
   }
   let after = () => {
     if self.publish is Some(h) &&
@@ -109,13 +197,10 @@ fn SceneDriver::follow_row(
     }
     changed
   }
-  ctl.focuses.push(typing)
-  ctl.layouts.push(after)
-  owner.on_cleanup(() => {
-    forget(ctl.layouts, after)
-    forget(ctl.focuses, typing)
-    forget(tabs, tab)
-  })
+  let hooks = self.row_route().hooks
+  let id = engine_pack(list.id())
+  hooks[id] = { tab, reveal, after, }
+  owner.on_cleanup(() => hooks.remove(id))
 }
 
 ///|

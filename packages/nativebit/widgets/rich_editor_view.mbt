@@ -201,6 +201,7 @@ pub fn Ui::rich_editor(
     overscan_pt=400.0,
     row_key=i => editor.doc.block(i).map_or(0UL, block => block.id),
   )
+  list.keep_focus(driver)
   // The field is the one stop of Tab.
   self.scene().set_control_flags(list.node().id(), @engine.ctrl_virtual_list)
   |> ignore

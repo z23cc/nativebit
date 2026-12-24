@@ -616,6 +616,7 @@ fn Ui::code_pane(
     },
     overscan=4,
   )
+  list.keep_focus(self.driver)
   self.driver.track_virtual_list(list)
   let scroll = self.driver.watch_scroll(list.node())
   let region = self.driver.text_region(

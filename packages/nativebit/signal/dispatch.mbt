@@ -1646,7 +1646,7 @@ fn SceneDriver::apply_key_inner(
       s.click = @engine.StableId::invalid()
     }
     let from = scene.focused_id()
-    if self.focus_hook is Some(h) && h.tabs.iter().any(f => f(backwards)) {
+    if self.focus_hook is Some({ rows: Some(r), .. }) && (r.tab)(backwards) {
       self.log.record(L4)
       return L4
     }

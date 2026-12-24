@@ -599,6 +599,7 @@ pub fn Ui::emoji_picker(
     overscan=2,
     stride=1,
   )
+  rows.keep_focus(self.driver)
   self.driver.track_virtual_list(rows)
   rows
   .node()

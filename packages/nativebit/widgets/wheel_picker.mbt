@@ -179,6 +179,7 @@ fn Ui::wheel_column(
     overscan=2,
     stride=1,
   )
+  list.keep_focus(self.driver)
   self.driver.track_virtual_list(list)
   let on = () => enabled() && count.get() > 0
   list

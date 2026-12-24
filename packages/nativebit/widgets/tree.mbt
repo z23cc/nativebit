@@ -724,6 +724,7 @@ pub fn Ui::tree_view(
   )
   holder.val = Some(list)
   sc.on_cleanup(() => holder.val = None)
+  list.keep_focus(self.driver)
   self.driver.track_virtual_list(list, cursor=cursor_pos)
   self.driver.on_row(list, row => dispatch(Activate(row))) |> ignore
   self.driver.on_keys(

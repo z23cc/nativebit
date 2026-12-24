@@ -14,7 +14,7 @@
 
 ## 行内输入
 
-`Ui::lazy_list` 和可编辑数据表自动保留含焦点的行。固定行高的 `Ui::list`、`mount_virtual_list` 和变高的 `mount_var_list` 在行内有输入框时，挂载后调用一次 `list.keep_focus(driver)`。滚出窗口时最多多留一行，`window()` 不计它。继续输入会把行带回视口，Tab 和 Shift+Tab 走到相邻记录的控件。切换焦点、删除记录后释放屏幕外的旧行。可筛选的列表请绑定记录键，避免编辑落到同一行号的新记录。
+`Ui::list`、`Ui::lazy_list` 和数据表等控件自动保留含焦点的行。直接使用 `mount_virtual_list` 或 `mount_var_list` 在行内有输入框时，挂载后调用一次 `list.keep_focus(driver)`。滚出窗口时最多多留一行，`window()` 不计它。继续输入会把行带回视口，Tab 和 Shift+Tab 走到相邻记录的控件。切换焦点、删除记录后释放屏幕外的旧行。可筛选的列表请绑定记录键，避免编辑落到同一行号的新记录。
 
 ## 多列等宽单元格
 

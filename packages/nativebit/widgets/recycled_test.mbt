@@ -30,6 +30,19 @@ fn recycle(kind : Int32) -> Unit raise {
         selected=f.scope.signal(-1),
         (s, p, i, _) => row(s, p, i),
       ).scroll.node
+    3 =>
+      f.ui
+      .list(
+        f.scope,
+        f.root,
+        30UL,
+        total,
+        viewport_h=120,
+        active=f.scope.signal(-1),
+        selected=f.scope.signal(-1),
+        (s, p, i, _) => row(s, p, i),
+      )
+      .node()
     1 => {
       let l = @signal.mount_virtual_list(
         f.scope,
@@ -82,7 +95,7 @@ fn recycle(kind : Int32) -> Unit raise {
   let scroll = d.watch_scroll(node)
   scroll.set_offset(0, 24000)
   step()
-  assert_true(scroll.offset().1 > 19000)
+  assert_true(scroll.offset().1 > (if kind == 3 { 8000.0 } else { 19000.0 }))
   assert_true(a.is_alive() && f.is_focused(a))
   assert_eq(d.push_key(@signal.KeyInput::text("Z")), L1)
   step()
@@ -222,4 +235,65 @@ test "Tab stays inside an offscreen record until the last field" {
   f.press(@engine.vk_tab, mods=@engine.mod_shift) |> ignore
   f.frame()
   assert_true(f.is_focused(fields[1]))
+}
+
+///|
+test "widget list retains a focused editor by default" {
+  recycle(3)
+}
+
+///|
+test "Tab crosses the inner window before leaving for the outer row" {
+  let f = fx()
+  let fields : Map[Int32, @signal.NodeHandle] = Map([])
+  let field = (s, p, i) => {
+    fields[i] = f.driver
+      .mount_text_field(
+        s,
+        p,
+        900UL + i.to_uint64(),
+        @signal.TextBuffer::new(s),
+        layout=@engine.LayoutStyle::default().with_h(Pt(32)),
+      )
+      .unwrap()
+  }
+  f.ui.lazy_list(
+    f.scope,
+    f.root,
+    90UL,
+    () => 1,
+    item_pt=180,
+    viewport_h=180,
+    active=f.scope.signal(-1),
+    selected=f.scope.signal(-1),
+    (sc, p, _, _) => {
+      f.ui.lazy_list(
+        sc,
+        p,
+        91UL,
+        () => 100,
+        item_pt=36,
+        viewport_h=108,
+        active=sc.signal(-1),
+        selected=sc.signal(-1),
+        (s, r, i, _) => field(s, r, i),
+      )
+      |> ignore
+      field(sc, p, 100)
+    },
+  )
+  |> ignore
+  f.frame()
+  let last = fields.length() - 2
+  assert_true(last >= 0 && last < 99)
+  assert_true(f.driver.focus_id(fields[last].id()))
+  f.frame()
+  f.press(@engine.vk_tab) |> ignore
+  f.frame()
+  assert_true(fields.contains(last + 1) && f.is_focused(fields[last + 1]))
+  for i in (last + 2)..<=100 {
+    f.press(@engine.vk_tab) |> ignore
+    f.frame()
+    assert_true(fields.contains(i) && f.is_focused(fields[i]))
+  }
 }

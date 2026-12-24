@@ -3,7 +3,7 @@
 /// `SceneDriver::on_press_outside`: an app that never registers one links none of this, and the
 /// input paths only see a `None` hook.
 priv struct FocusHook {
-  tabs : Array[(Bool) -> Bool]
+  mut rows : RowRoute?
   blur : Map[UInt64, () -> Unit]
   outside : Map[UInt64, () -> Bool]
   press_outside : (Float, Float) -> Bool
@@ -59,7 +59,7 @@ fn SceneDriver::make_focus_hook(self : SceneDriver) -> FocusHook {
     }
   }
   {
-    tabs: [],
+    rows: None,
     blur,
     outside,
     press_outside,

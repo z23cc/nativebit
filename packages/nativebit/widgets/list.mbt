@@ -6,7 +6,7 @@ pub struct RowState {
 }
 
 ///|
-/// A fixed-height list over the driver's virtual list. Only the visible window of rows is ever
+/// A fixed-height list over the driver's virtual list. The window also keeps a focused row
 /// mounted; `render_row` fills one row box whose pitch the list has already pinned to
 /// `metrics.row_h_pt` at mount.
 ///
@@ -78,6 +78,7 @@ pub fn Ui::list(
   // The list retains the row renderer, which captures pick and its holder.
   holder.val = Some(list)
   sc.on_cleanup(() => holder.val = None)
+  list.keep_focus(self.driver)
   self.driver.track_virtual_list(list, cursor=active)
   self.driver.on_row(list, pick) |> ignore
   list

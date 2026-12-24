@@ -166,6 +166,7 @@ pub fn Ui::text_view(
         anchor_mode=if follow_end { BottomAnchor } else { TopAnchor },
         row_key=i => rows.rows.get(i).map_or(0UL, row => row.key),
       )
+      list.keep_focus(driver)
       driver.set_ax_role(list.node(), Some(Group)) |> ignore
       if follow_end {
         list.scroll_to(1.0e12)

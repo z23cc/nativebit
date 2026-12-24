@@ -2,7 +2,7 @@
 
 [文档目录](README.md) · [组件目录示例](../apps/catalog/page_backgrounds.mbt) · [公开接口](../packages/nativebit/engine/pkg.generated.mbti) · [协议格式](../platform/web/WEB_ABI.md)
 
-任何方块都可以在底色上再画一层渐变或斜线，由 Metal、D3D11 和 Canvas 2D 直接绘制，不占用位图。把它写进 `PaintStyle.fill`：
+任何方块都可以在底色上再画一层渐变或斜线，[文字和边框](#文字和边框)也可以，由 Metal、D3D11 和 Canvas 2D 直接绘制，不占用位图。把它写进 `PaintStyle.fill`：
 
 ```moonbit
 ui.surface(sc, parent, paint=p => {
@@ -43,9 +43,33 @@ ui.surface(sc, parent, paint=p => {
 
 `ui.stripes(width_pt, gap_pt, color)` 画向右上倾斜 45 度的线。宽度和间隔沿垂直于线的方向测量，间隔处露出 `bg`。
 
+## 文字和边框
+
+`.on_text()` 把填充画在文字上，`.on_border()` 画在 `border_width` 留出的边框里：
+
+```moonbit
+let title = ui.text(sc, parent, () => "NativeBit", size=34.0, color=p => p.accent)
+title.bind_paint(() => {
+  let p = ui.palette.get()
+  let ends = [{ offset: 0.0, color: p.accent }, { offset: 1.0, color: p.success }]
+  Some({
+    ..@engine.PaintStyle::default(),
+    fill: ui.gradient(Linear(90.0, ends)).on_text(),
+  })
+})
+```
+
+- 填充盖在文字颜色或 `border_color` 上，透明处露出原来的颜色。宿主不支持时只显示那个颜色，也不报错。
+- 渐变按整个节点的方块铺开，不按字母铺开，所以折行后各行连成一片，滚动和缩放时也跟着节点走。文字节点比字宽时只看得到渐变的一段，让节点贴合文字即可，例如放进横向的行里。
+- 文字里自带 `color` 的片段保留自己的颜色，不受填充影响。彩色表情也保留原色，并且不随色标的透明度变淡。
+- 下划线、删除线、片段底色、选区和光标都不变。下划线用文字原来的颜色。
+- 省略号算文字的一部分，同样有渐变。
+- `.on_text()` 只对文字节点有效，写在方块上什么也不画。`Ui::rich_text` 返回的是外层方块，要渐变就用 `Ui::text` 加 `bind_text_runs`。
+- 一个节点只有一个填充。背景和边框都要渐变时，把两个方块套在一起。
+
 ## 移动光带
 
-一个数就能移动渐变，不触发布局，也不重建节点。`1` 表示线性渐变的全长、径向渐变的半径、锥形渐变的一周，或斜线的一个线宽加间隔。
+下面的方法对背景、文字和边框都一样。一个数就能移动渐变，不触发布局，也不重建节点。`1` 表示线性渐变的全长、径向渐变的半径、锥形渐变的一周，或斜线的一个线宽加间隔。
 
 ```moonbit
 let motion = ui.driver.surface_ext()
@@ -62,4 +86,6 @@ motion.loop_fill_phase(node, from=0.0, to=1.0, period_ms=1800UL) |> ignore
 
 几何由引擎算好，三个宿主只按同一组公式求每个像素的颜色。结果不透明时，每通道与参考值的差以 2 为限，WebKit 的锥形渐变偶有单个像素到 3，正好压在硬边上的像素可能取两侧之间的颜色。半透明的填充叠在页面上时，桌面在线性空间混合，网页在 sRGB 空间混合，这一差别与纯色方块相同。
 
-没有填充的方块不增加数据，绘制路径也不变。每个填充在扩展数据里占 48 字节，每个色标 8 字节。
+渐变文字的字形边缘和同色的纯色文字一致。桌面按每个像素的渐变颜色调整笔画粗细，网页不调整。
+
+没有填充的节点不增加数据，绘制路径也不变。每个填充在扩展数据里占 48 字节，每个色标 8 字节，渐变文字的每一行各占一份。

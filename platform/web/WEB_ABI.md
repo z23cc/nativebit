@@ -411,6 +411,11 @@ stops. All three hosts read this format. It needs capability bit `8`
 (`host_cap_box_fill`, `NB_CAP_BOX_FILL`), so a host without it is sent the flat
 `bg` alone. A sidecar without a fill keeps the bytes it had before kind `4`.
 
+A fill on a border or on text is the same entry and needs bit `16` too
+(`host_cap_ink_fill`, `NB_CAP_INK_FILL`). A host that knows only bit `8` refuses
+such a packet: the bit is unknown to it, and so are `p7 = 1` and an entry that
+points at a `DRAW_SHAPE`. It never draws the fill over the wrong thing.
+
 | Part | Bytes | Content |
 |---|---|---|
 | Header | 32 | `u32` at 28 is `stop_count`. It is `0` unless `required_caps` has bit `8`. |
@@ -418,17 +423,21 @@ stops. All three hosts read this format. It needs capability bit `8`
 | Stops | 8 each | `f32` offset, `u32` colour as RGBA8 with red in the low byte. |
 
 `total_bytes` is `32 + 48 * entry_count + 8 * stop_count`. The entry points at a
-`DRAW_QUAD_RANGE` of one quad with a width and a height above zero.
+`DRAW_QUAD_RANGE` of one quad with a width and a height above zero, or at a
+`DRAW_SHAPE`. `required_caps` has bit `16` exactly when an entry lies on a border
+or on text.
 
 | Word | Content |
 |---|---|
 | `p0` | Shape in the low byte (`0` linear, `1` radial, `2` conic, `3` stripes), number of stops above it. |
 | `p1` | First stop. Entries use the table in order and use all of it. |
 | `p2`..`p6` | `f0`..`f4`, `f32`. A number the shape does not use is `0`. |
-| `p7`..`p9` | `0`. |
+| `p7` | What of a quad it colours: `0` the inside, `1` the border. `0` on a `DRAW_SHAPE`. |
+| `p8`, `p9` | `0`. |
 
-With `p` the distance in physical pixels from the centre of the quad to the centre
-of a pixel, its place `t` along the stops is:
+With `p` the distance in physical pixels from the centre of the quad, or from the
+origin of the `DRAW_SHAPE`, to the centre of a pixel, its place `t` along the
+stops is:
 
 | Shape | `t` | Limits |
 |---|---|---|
@@ -442,6 +451,15 @@ of a pixel, its place `t` along the stops is:
   Before the first and after the last stop, that stop's colour holds.
 - That colour replaces the fill colour of the quad. The stops already include
   `bg` and the opacity of the node. Corners, border and shadow stay as they are.
+  With `p7 = 1` it replaces the border colour instead, and the inside stays flat.
+- On a `DRAW_SHAPE` it replaces the tint of the glyphs. The stops include that
+  tint but not the opacity, which stays in the command. A range with a colour of
+  its own keeps that colour, and a colour glyph keeps its own and only takes the
+  opacity. The engine sends one entry for each command, and so for each line,
+  with its numbers counted from that command's origin.
+- Canvas cannot fill a run and leave its emoji alone, because WebKit pours a
+  gradient into those too. The renderer draws such a run once in black and once
+  in white, takes what does not change as the emoji, and caches both parts.
 - An entry has two to eight stops. Offsets are finite and never fall. Two stops
   at one offset are a jump, also when they are the first or the last two.
 - Stripes have exactly two stops, at `0` and `1`: the colour between the lines

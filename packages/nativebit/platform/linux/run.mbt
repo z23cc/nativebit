@@ -37,7 +37,8 @@ pub fn run_signal_windows(
     },
     create=req => open(app, req, live),
     poll=(ms, _) => {
-      let idle = ms == 250 &&
+      let idle = on_turn is None &&
+        ms == @signal_desktop.IDLE_WAIT_MS &&
         !live.is_empty() &&
         !live.values().any(h => h.has_deadline())
       app.poll_dispatch(wait_ms=if idle { -1 } else { ms })

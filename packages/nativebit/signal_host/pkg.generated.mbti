@@ -11,6 +11,8 @@ import {
 }
 
 // Values
+pub const IDLE_WAIT_MS : Int32 = 250
+
 pub fn validate_window_size(Int32, Int32) -> Unit raise WindowSizeError
 
 // Errors

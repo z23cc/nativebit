@@ -234,6 +234,7 @@ struct Device : Textures {
 
 #include "nb_dispatch.h"
 #include "nb_snapshot.h"
+#include "nb_ime.h"
 struct Window;
 struct App {
   Ledger ledger;
@@ -635,6 +636,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 #include "nb_text.inc"
 #include "nb_outline.inc"
 #include "nb_binding.inc"
+#include "nb_ime.inc"
 
 #ifdef NB_LINUX_TEST
 extern "C" uint64_t nb_test_group_allocations(int64_t target) {

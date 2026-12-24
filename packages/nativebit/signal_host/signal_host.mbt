@@ -976,6 +976,9 @@ fn SignalHost::needs_frame_at(self : SignalHost, now : UInt64) -> Bool {
 }
 
 ///|
+pub const IDLE_WAIT_MS : Int32 = 250
+
+///|
 /// How long the run loop may sleep: briefly with work pending, until the
 /// next AX publish is due, else a bounded idle wake so the bundle can drain
 /// asynchronous work.
@@ -985,8 +988,8 @@ pub fn SignalHost::wait_ms(self : SignalHost) -> Int32 {
     8
   } else {
     match self.ax_wait_ns(now) {
-      Some(ns) => (ns / 1_000_000UL).to_int().clamp(min=1, max=250)
-      None => 250
+      Some(ns) => (ns / 1_000_000UL).to_int().clamp(min=1, max=IDLE_WAIT_MS)
+      None => IDLE_WAIT_MS
     }
   }
   if self.refused || self.exit_requested {

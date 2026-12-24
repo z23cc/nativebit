@@ -57,12 +57,6 @@ int nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int
                               const int *,int,const int *,int,int) { return 0; }
 int nb_host_take_ax_action(int64_t,uint64_t,uint32_t *,uint64_t *,uint8_t *,int,int *) { return 0; }
 
-void nb_host_window_sync_ime_model(int64_t,int,uint32_t,uint64_t,const uint16_t *,int,int,int,int,int) {}
-void nb_host_window_sync_ime_geometry(int64_t,uint32_t,int,float,float,float,float,int) {}
-void nb_host_window_discard_ime(int64_t,uint32_t) {}
-int nb_host_ime_spill_info(int64_t,uint64_t,int *) { return 0; }
-int nb_host_ime_spill_take(int64_t,uint64_t,uint16_t *,int,uint32_t *,int) { return 0; }
-
 int nb_host_clipboard_get_data(uint8_t *,int,int) { return 0; }
 int nb_host_clipboard_get_rich(uint8_t *,int,int) { return -1; }
 int nb_host_clipboard_set_rich(const uint16_t *,int,const uint8_t *,int) { return 0; }
@@ -80,14 +74,10 @@ int nb_host_dialog_read(int64_t,uint64_t,uint32_t *,uint32_t *,uint8_t *,int,int
 void nb_host_dialog_release(int64_t,uint64_t) {}
 
 #ifdef NB_LINUX_TEST
-static gint64 lastTurn;
 static gboolean slept;
-int nb_test_turn() {
-  lastTurn = g_get_monotonic_time();
-  return slept;
-}
+int nb_test_turn() { return slept; }
 
-static gboolean pressCounter(void *) {
+static gboolean pressCounter(void *close) {
   slept = g_get_monotonic_time()-lastTurn>=2000000;
   auto top = GTK_WINDOW(g_list_model_get_item(gtk_window_get_toplevels(),0));
   auto controls = gtk_widget_observe_controllers(gtk_window_get_child(top));
@@ -100,9 +90,14 @@ static gboolean pressCounter(void *) {
     g_object_unref(c);
   }
   g_object_unref(controls);
+  if (close) g_timeout_add(100,[](void *shell) {
+    gtk_window_close(GTK_WINDOW(shell));
+    g_object_unref(shell);
+    return G_SOURCE_REMOVE;
+  },g_object_ref(top));
   g_object_unref(top);
   return G_SOURCE_REMOVE;
 }
-void nb_test_click() { g_timeout_add(3000,pressCounter,nullptr); }
+void nb_test_click(int close) { g_timeout_add(3000,pressCounter,GINT_TO_POINTER(close)); }
 #endif
 }

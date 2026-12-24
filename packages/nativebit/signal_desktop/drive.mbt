@@ -1,4 +1,8 @@
 ///|
+/// Default poll bound for desktop hosts that also drain application work on each turn.
+pub const IDLE_WAIT_MS : Int32 = @signal_host.IDLE_WAIT_MS
+
+///|
 /// Batches a live-resize tick drains at most before it paints.
 const LIVE_RESIZE_MAX_BATCHES : Int32 = 8
 

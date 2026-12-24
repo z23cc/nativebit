@@ -22,6 +22,7 @@ void main() {
 
 struct Window {
   Snapshot ax;
+  Ime ime{};
   std::vector<float> drag;
   App *app;
   uint32_t id, generation = 1;
@@ -61,6 +62,7 @@ struct Window {
 
   ~Window() {
     if (!shell) return;
+    ime.detach();
     app->windows.erase(id);
     if (app->device.current()) {
       wait();
@@ -141,6 +143,7 @@ struct Window {
     g_signal_connect(area,"resize",G_CALLBACK(+[](GtkGLArea *,int,int,Window *win) {
       win->resize();
     }),this);
+    ime.attach(GTK_WIDGET(area),app->ledger,id);
     listen();
     gtk_widget_realize(GTK_WIDGET(shell));
     auto surface = gtk_native_get_surface(GTK_NATIVE(shell));

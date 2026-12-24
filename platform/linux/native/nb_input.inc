@@ -14,10 +14,7 @@ int32_t nb_host_prefers_reduced_transparency() { return 0; }
 
 namespace {
 void Window::process(const Key &key) {
-  unsigned n = key.plain ? (key.plain > 65535 ? 2 : 1) : 0;
-  Words data{key.code,key.mods | (key.phase<<16),n,0,0,0};
-  if (n) data.push_back(key.plain);
-  app->ledger.emit(id,3,std::move(data),key.code==NB_VK_TAB && !key.phase);
+  ime.key(key);
 }
 
 void Window::key(GtkEventControllerKey *c, guint symbol, guint hardware, GdkModifierType state, bool down) {
@@ -65,6 +62,7 @@ void Window::listen() {
       w->pressed.clear();
       for (unsigned i=0;i<3;++i) w->pointer(nullptr,3,i,w->mouseX,w->mouseY);
     }
+    if (w->ime.context) w->ime.focus(w->ime.enabled && focus);
     w->app->ledger.signal(w->id,5,focus);
   }),this);
   auto widget = GTK_WIDGET(area);
@@ -159,12 +157,19 @@ void nb_host_window_set_frame_demand(int64_t handle,int active) {
   }
 }
 
+#ifdef NB_LINUX_TEST
+static gint64 lastTurn;
+#endif
+
 int32_t nb_host_peek_dispatch(int64_t handle,int ms,NbDispatchEntry *out,int cap) {
   if (!handle || !out || cap<=0) return NB_POLL_ERROR;
   auto app = application(handle);
   flushKeys(app);
   auto &l = app->ledger;
   l.pump(ms);
+#ifdef NB_LINUX_TEST
+  lastTurn = g_get_monotonic_time();
+#endif
   int n=0;
   for (auto &[_,p] : l.entries) {
     if (!p.consumed) out[n++]=p.item;

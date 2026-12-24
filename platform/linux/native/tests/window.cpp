@@ -3,6 +3,8 @@
 #include <gtk/gtk.h>
 #include <cassert>
 #include <cstring>
+#include <vector>
+#include <string>
 #include <cstdio>
 
 uint32_t nb_test_presented(int64_t,int);
@@ -18,6 +20,64 @@ template<class F> void until(F condition) {
 
 unsigned nb_test_mismatches(int64_t);
 unsigned nb_test_iterations(int64_t);
+
+GtkIMContext *nb_test_ime(int64_t);
+void nb_test_mark(int64_t,const char *,int);
+
+static void ime(int64_t app,int64_t handle) {
+  auto context=nb_test_ime(handle);
+  uint32_t data[64]{};
+  auto take=[&]() {
+    NbDispatchEntry e{};
+    assert(nb_host_peek_dispatch(app,0,&e,1)==1);
+    int n=nb_host_take_event_group(app,e.payload_handle,reinterpret_cast<uint8_t *>(data),sizeof(data),nullptr);
+    assert(n>=40 && (data[0]&65535)==3 && data[7]==12);
+  };
+  uint16_t base[]={'a',0xd83d,0xde00};
+  nb_host_window_sync_ime_model(handle,1,12,0,base,3,3,0,-1,0);
+  nb_host_window_sync_ime_geometry(handle,12,3,15,20,1,18,1);
+  for (auto text : {"你好","かな","한글"}) {
+    nb_test_mark(handle,text,1);
+    take();
+    assert((data[10]&65535)==2 && data[13]==1 && data[15]==0x10002);
+    g_signal_emit_by_name(context,"commit",text);
+    take();
+    assert((data[10]&65535)==0 && data[13]==2 && (data[5]>>24)==3);
+  }
+  assert(nb_host_window_ime_edit_seq(handle)==6);
+  nb_host_window_sync_ime_model(handle,1,12,0,base,3,3,0,-1,0);
+  char *surrounding=nullptr;
+  int cursor=0,anchor=0;
+  assert(gtk_im_context_get_surrounding_with_selection(context,&surrounding,&cursor,&anchor));
+  assert(std::strcmp(surrounding,"a😀你好かな한글")==0 && cursor==23 && cursor==anchor);
+  g_free(surrounding);
+  assert(gtk_im_context_delete_surrounding(context,-7,1));
+  take();
+  assert(data[11]==1 && data[12]==2);
+  nb_test_mark(handle,"😀x",1);
+  take();
+  assert(data[13]==2);
+  nb_test_mark(handle,"",0);
+  take();
+  assert((data[10]&65535)==0 && data[13]==0);
+  std::string large(30001,'x');
+  g_signal_emit_by_name(context,"commit",large.c_str());
+  take();
+  assert((data[10]&65535)==4);
+  uint64_t token=uint64_t(data[12])<<32 | data[11];
+  int meta[7];
+  assert(nb_host_ime_spill_info(app,token,meta) && meta[5]==30001);
+  std::vector<uint16_t> copy(30001);
+  assert(!nb_host_ime_spill_take(app,token,copy.data(),30000,nullptr,0));
+  assert(nb_host_ime_spill_take(app,token,copy.data(),30001,nullptr,0) && copy.back()=='x');
+  assert(!nb_host_ime_spill_info(app,token,meta));
+  nb_test_mark(handle,"新",1);
+  nb_host_window_sync_ime_model(handle,0,13,0,nullptr,0,0,0,-1,0);
+  nb_host_window_sync_ime_model(handle,1,12,99,base,3,3,0,-1,0);
+  g_signal_emit_by_name(context,"commit","旧");
+  NbDispatchEntry e{};
+  assert(!nb_host_peek_dispatch(app,0,&e,1) && !nb_host_window_ime_edit_seq(handle));
+}
 
 static void input(int64_t app, int64_t win, GtkWindow *top) {
   NbDispatchEntry events[64]{};
@@ -97,6 +157,7 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
   take(1);
   assert(words[5]==(NB_MOD_CTRL | (1u<<16)));
   g_object_unref(controllers);
+  ime(app,win);
   auto other=nb_host_window_create_ex(app,0,0,nb_host_window_id(win),nullptr,0,320,200);
   assert(other && nb_host_window_id(other)>nb_host_window_id(win));
   gtk_window_close(top);

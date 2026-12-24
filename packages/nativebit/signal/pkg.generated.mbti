@@ -764,6 +764,7 @@ pub fn SceneDriver::dark_appearance(Self) -> Bool
 pub fn SceneDriver::detach_window(Self, UInt64) -> Bool
 pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, NodeHandle) -> Unit, (Scope, NodeHandle) -> Unit, (DismissReason) -> Unit, dismiss_on_outside? : Bool, panel_layout? : @engine.LayoutStyle, panel_paint? : @engine.PaintStyle) -> Bool
 pub fn SceneDriver::direction(Self, Scope) -> @engine.WritingDirection
+pub fn SceneDriver::direction_at(Self, @engine.StableId) -> @engine.WritingDirection
 pub fn SceneDriver::discard_pending_input(Self) -> Int32
 pub fn SceneDriver::dismiss_popups(Self) -> Bool
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog

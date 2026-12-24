@@ -99,11 +99,11 @@ fn Ui::grid_resize_handle(
       }
       [
         (
-          @engine.chord_key(0U, @engine.vk_left),
+          @engine.chord_key(0U, self.inline_arrow(sc, false, false)),
           () => commit(Some(width() - 8.0)),
         ),
         (
-          @engine.chord_key(0U, @engine.vk_right),
+          @engine.chord_key(0U, self.inline_arrow(sc, true, false)),
           () => commit(Some(width() + 8.0)),
         ),
         (@engine.chord_key(0U, @engine.vk_home), () => commit(None)),
@@ -118,7 +118,7 @@ fn Ui::grid_resize_handle(
       Down => if enabled() { origin.val = Some(width()) }
       Move | Up | Cancel => {
         guard origin.val is Some(start) else { return }
-        let dx = event.x - event.start_x
+        let dx = self.inline_delta(sc, event.x - event.start_x)
         if event.phase is Move {
           resize.preview.set(Some((col.id, start + dx)))
         } else {

@@ -782,6 +782,8 @@ pub fn Ui::command_palette(
                 Some(it) =>
                   if it.shortcut_label.is_empty() {
                     it.subtitle
+                  } else if self.driver.direction(row_scope) is Rtl {
+                    ltr_literal(it.shortcut_label)
                   } else {
                     it.shortcut_label
                   }

@@ -595,47 +595,52 @@ test "a shared list waits for a cursor change or explicit reveal before scrollin
 
 ///|
 test "a horizontal list hands wheel ticks back to the page at both ends" {
-  let f = fx(w=300)
-  let area = f.ui.scroll_area(f.scope, f.root, 602UL, height=150)
-  let l = f.ui.lazy_list(
-    f.scope,
-    area.viewport,
-    603UL,
-    () => 4,
-    item_pt=100,
-    viewport_h=120,
-    vertical=false,
-    active=f.scope.signal(-1),
-    selected=f.scope.signal(-1),
-    (_, _, _, _) => (),
-  )
-  f.ui.surface(f.scope, area.viewport, layout={
-    ..@engine.LayoutStyle::default().with_h(Pt(500)),
-    flex_shrink: 0,
-  })
-  |> ignore
-  f.frame()
-  let wheel = (dy : Float) => {
-    f.driver.push_scroll(10, 10, 0, dy, precise=false) |> ignore
-  }
-  for x in [60.0, 100.0] {
+  for rtl in [false, true] {
+    let f = fx(w=300)
+    if rtl {
+      f.driver.bind_direction(f.scope, () => Rtl)
+    }
+    let area = f.ui.scroll_area(f.scope, f.root, 602UL, height=150)
+    let l = f.ui.lazy_list(
+      f.scope,
+      area.viewport,
+      603UL,
+      () => 4,
+      item_pt=100,
+      viewport_h=120,
+      vertical=false,
+      active=f.scope.signal(-1),
+      selected=f.scope.signal(-1),
+      (_, _, _, _) => (),
+    )
+    f.ui.surface(f.scope, area.viewport, layout={
+      ..@engine.LayoutStyle::default().with_h(Pt(500)),
+      flex_shrink: 0,
+    })
+    |> ignore
+    f.frame()
+    let wheel = (dy : Float) => {
+      f.driver.push_scroll(10, 10, 0, dy, precise=false) |> ignore
+    }
+    for x in [60.0, 100.0] {
+      wheel(60)
+      f.frame()
+      assert_eq(l.scroll.offset().0, x)
+      assert_eq(area.scroll.offset().1, 0.0)
+    }
     wheel(60)
     f.frame()
-    assert_eq(l.scroll.offset().0, x)
+    assert_true(area.scroll.offset().1 > 0.0)
+    assert_eq(l.scroll.user_scrolls(), 2)
+    area.scroll.set_offset(0, 60)
+    wheel(-60)
+    wheel(-60)
+    wheel(-60)
+    f.frame()
+    assert_eq(l.scroll.offset().0, 0.0)
     assert_eq(area.scroll.offset().1, 0.0)
+    assert_eq(l.scroll.user_scrolls(), 4)
   }
-  wheel(60)
-  f.frame()
-  assert_true(area.scroll.offset().1 > 0.0)
-  assert_eq(l.scroll.user_scrolls(), 2)
-  area.scroll.set_offset(0, 60)
-  wheel(-60)
-  wheel(-60)
-  wheel(-60)
-  f.frame()
-  assert_eq(l.scroll.offset().0, 0.0)
-  assert_eq(area.scroll.offset().1, 0.0)
-  assert_eq(l.scroll.user_scrolls(), 4)
 }
 
 ///|

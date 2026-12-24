@@ -78,9 +78,14 @@ fn GridView::band(
         }
         let w = widths[i]
         {
-          ..@engine.LayoutStyle::default().with_h(Pct(100.0)).with_w(Pt(w)),
-          margin_l: x,
-          margin_r: -x - w,
+          ..@engine.LayoutStyle::default()
+          .with_h(Pct(100.0))
+          .with_w(Pt(w))
+          .with_inline(
+            ui.driver.direction(sc),
+            margin_start=x,
+            margin_end=-x - w,
+          ),
           overflow: Clip,
           flex_shrink: 0.0,
           pad_l: 6.0,
@@ -210,11 +215,17 @@ fn GridView::band(
             [
               (return_chord(), sort),
               (
-                @engine.chord_key(@engine.mod_alt, @engine.vk_left),
+                @engine.chord_key(
+                  @engine.mod_alt,
+                  ui.inline_arrow(sc, false, false),
+                ),
                 () => shift(-1),
               ),
               (
-                @engine.chord_key(@engine.mod_alt, @engine.vk_right),
+                @engine.chord_key(
+                  @engine.mod_alt,
+                  ui.inline_arrow(sc, true, false),
+                ),
                 () => shift(1),
               ),
             ]

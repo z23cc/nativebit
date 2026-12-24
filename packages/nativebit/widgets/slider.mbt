@@ -450,9 +450,15 @@ pub fn Ui::slider(
   self.driver.on_keys(node, () => {
     if enabled() {
       [
-        (@engine.chord_key(0U, @engine.vk_left), () => apply(Step(-1))),
+        (
+          @engine.chord_key(0U, self.inline_arrow(sc, false, vertical)),
+          () => apply(Step(-1)),
+        ),
         (@engine.chord_key(0U, @engine.vk_down), () => apply(Step(-1))),
-        (@engine.chord_key(0U, @engine.vk_right), () => apply(Step(1))),
+        (
+          @engine.chord_key(0U, self.inline_arrow(sc, true, vertical)),
+          () => apply(Step(1)),
+        ),
         (@engine.chord_key(0U, @engine.vk_up), () => apply(Step(1))),
         (@engine.chord_key(0U, @engine.vk_page_down), () => apply(Page(-1))),
         (@engine.chord_key(0U, @engine.vk_page_up), () => apply(Page(1))),
@@ -465,10 +471,18 @@ pub fn Ui::slider(
   })
   |> ignore
   self.driver.on_drag(node, ev => {
+    let fraction = () => {
+      let f = slider_fraction(ev, vertical)
+      if !vertical && self.driver.direction(sc) is Rtl {
+        1.0 - f
+      } else {
+        f
+      }
+    }
     match ev.phase {
-      Down => apply(DragStart(slider_fraction(ev, vertical)))
-      Move => apply(DragMove(slider_fraction(ev, vertical)))
-      Up => apply(DragEnd(slider_fraction(ev, vertical)))
+      Down => apply(DragStart(fraction()))
+      Move => apply(DragMove(fraction()))
+      Up => apply(DragEnd(fraction()))
       Cancel => apply(DragCancel)
     }
   })

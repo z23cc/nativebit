@@ -173,7 +173,11 @@ fn LazyListHandle::place(
     if !self.vertical {
       scene.set_layout_rect(box.id(), {
         ..b,
-        x: Float::from_double(p),
+        x: Float::from_double(
+          self.scroll
+          .direction()
+          .offset(p, index.total_h_pt() - b.w.to_double()),
+        ),
         content_w: b.w,
         content_h: b.h,
       })
@@ -210,8 +214,19 @@ fn LazyListHandle::layout(
   let index = self.index
   let n = index.len()
   let size = if self.vertical { view.h.to_double() } else { view.w.to_double() }
-  let pos = if self.vertical { y } else { x }
-  let origin = pos + (if self.vertical { at.y } else { at.x }).to_double()
+  // Layout hooks run before Scroll observes this frame. Convert the live scene coordinates.
+  let inline = (v : Double) => {
+    self.scroll.direction().offset(v, scene.scroll_limits(port).0)
+  }
+  let pos = if self.vertical { y } else { inline(x) }
+  let origin = pos +
+    (if self.vertical {
+      at.y.to_double()
+    } else {
+      self.scroll
+      .direction()
+      .offset(at.x.to_double(), (view.w - at.w).to_double())
+    })
   let delta = if self.owns_top { origin - self.origin } else { 0.0 }
   self.origin = origin
   let mut start = pos - origin + delta + self.correction
@@ -251,10 +266,10 @@ fn LazyListHandle::layout(
     if self.vertical {
       scene.set_scroll_offset_d(port, x, start + origin)
     } else {
-      scene.set_scroll_offset_d(port, start + origin, y)
+      scene.set_scroll_offset_d(port, inline(start + origin), y)
     }
     let actual = scene.scroll_offset_d(port).unwrap()
-    start = (if self.vertical { actual.1 } else { actual.0 }) - origin
+    start = (if self.vertical { actual.1 } else { inline(actual.0) }) - origin
   }
   self.owns_top = start >= 0.0 && start < index.total_h_pt()
   let a = start.max(0.0)
@@ -388,9 +403,13 @@ pub fn mount_lazy_list(
         return false
       }
       let id = scroll.node.id()
-      guard scene.scroll_offset_d(id) is Some((x, _)) else { return false }
-      if (ev.dy < 0.0 && x <= 0.0) ||
-        (ev.dy > 0.0 && x >= scene.scroll_limits(id).0) {
+      // Consecutive ticks can arrive before the next Scroll snapshot.
+      guard scene.scroll_offset_d(id) is Some((physical, _)) else {
+        return false
+      }
+      let limit = scene.scroll_limits(id).0
+      let x = scroll.direction().offset(physical, limit)
+      if (ev.dy < 0.0 && x <= 0.0) || (ev.dy > 0.0 && x >= limit) {
         return false
       }
       scroll.scroll_by(ev.dy.to_double(), 0.0)

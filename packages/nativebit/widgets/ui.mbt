@@ -303,7 +303,7 @@ pub fn Ui::surface(
 
 ///|
 /// Default widget copy, with the arguments needed to translate complete phrases.
-/// Add each new case to all four words/locales/*.json files and run scripts/generate_words.py before CI --check.
+/// Add each new case to all words/locales/*.json files and run scripts/generate_words.py before CI --check.
 pub enum WidgetText {
   DiffChanges(Int32)
   DiffOverview

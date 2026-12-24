@@ -84,7 +84,7 @@ pub fn Ui::progress(
       bg: p.bg_input,
       fill: if ratio() is None {
         self.gradient(
-          Linear(90, [
+          Linear(if self.driver.direction(sc) is Rtl { 270 } else { 90 }, [
             { offset: -0.85, color: p.bg_hover, },
             { offset: -0.55, color: p.accent, },
             { offset: -0.4, color: p.accent, },

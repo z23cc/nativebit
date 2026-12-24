@@ -85,7 +85,7 @@ fn Ui::heading_block(
 }
 
 ///|
-/// Names on the left, values on the right, one pair per row: `rows` are label and value.
+/// Names at the inline start, values after them, one pair per row: `rows` are label and value.
 /// A value wraps under itself.
 pub fn Ui::description_list(
   self : Ui,
@@ -129,7 +129,7 @@ pub fn Ui::description_list(
       sc,
       row,
       0UL,
-      value,
+      self.display_literals(sc, value),
       size=m => m.font_size_pt,
       color=p => p.text_primary,
       wrap=true,
@@ -139,6 +139,7 @@ pub fn Ui::description_list(
         flex_shrink: 1.0,
       },
     )
+    self.bind_ax_label(sc, content, value)
     self.driver.set_ax_role(
       content,
       Some(Cell(@signal.AxCell::new(i + 1, 2).unwrap(), false)),

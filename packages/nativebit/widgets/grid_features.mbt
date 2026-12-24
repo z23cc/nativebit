@@ -594,8 +594,8 @@ fn GridView::keys(
   ]
   for
     (key, dx, dy) in [
-      (@engine.vk_left, -1, 0),
-      (@engine.vk_right, 1, 0),
+      (ui.inline_arrow(self.scope, false, false), -1, 0),
+      (ui.inline_arrow(self.scope, true, false), 1, 0),
       (@engine.vk_up, 0, -1),
       (@engine.vk_down, 0, 1),
     ] {

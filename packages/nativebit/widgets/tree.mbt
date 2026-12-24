@@ -497,8 +497,14 @@ pub fn Ui::tree(
           ),
           (@engine.chord_key(0U, @engine.vk_home), () => dispatch(Edge(false))),
           (@engine.chord_key(0U, @engine.vk_end), () => dispatch(Edge(true))),
-          (@engine.chord_key(0U, @engine.vk_left), () => dispatch(Left)),
-          (@engine.chord_key(0U, @engine.vk_right), () => dispatch(Right)),
+          (
+            @engine.chord_key(0U, self.inline_arrow(sc, false, false)),
+            () => dispatch(Left),
+          ),
+          (
+            @engine.chord_key(0U, self.inline_arrow(sc, true, false)),
+            () => dispatch(Right),
+          ),
           (@engine.chord_key(0U, @engine.vk_space), () => dispatch(Confirm)),
         ]
       } else {
@@ -727,8 +733,14 @@ pub fn Ui::tree_view(
         [
           (@engine.chord_key(0U, @engine.vk_home), () => dispatch(Edge(false))),
           (@engine.chord_key(0U, @engine.vk_end), () => dispatch(Edge(true))),
-          (@engine.chord_key(0U, @engine.vk_left), () => dispatch(Left)),
-          (@engine.chord_key(0U, @engine.vk_right), () => dispatch(Right)),
+          (
+            @engine.chord_key(0U, self.inline_arrow(sc, false, false)),
+            () => dispatch(Left),
+          ),
+          (
+            @engine.chord_key(0U, self.inline_arrow(sc, true, false)),
+            () => dispatch(Right),
+          ),
         ]
       } else {
         []
@@ -965,7 +977,12 @@ fn Ui::bind_tree_row(
     0UL,
     () => {
       match row_item() {
-        Some((_, _, { branch: Collapsed, .. })) => "▸"
+        Some((_, _, { branch: Collapsed, .. })) =>
+          if self.driver.direction(row_scope) is Rtl {
+            "◂"
+          } else {
+            "▸"
+          }
         Some((_, _, { branch: Expanded, .. })) => "▾"
         _ => ""
       }

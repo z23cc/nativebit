@@ -1544,7 +1544,15 @@ fn SceneDriver::apply_key_inner(
     scene.is_valid(focus) &&
     scene.is_node_interactive_in_stack(focus) &&
     (scene.control_flags_of(focus) & @engine.ctrl_disabled) == 0U &&
-    scene.apply_roving_arrow(ev.key_code, self.vw, self.vh) {
+    scene.apply_roving_arrow(
+      if self.writing is Some(w) {
+        (w.roving)(focus, ev.key_code)
+      } else {
+        ev.key_code
+      },
+      self.vw,
+      self.vh,
+    ) {
     self.sync_ime_owner() |> ignore
     let target = scene.focused_id()
     if target != focus &&

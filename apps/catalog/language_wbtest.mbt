@@ -82,7 +82,8 @@ test "ready words follow each window, regional tags and German result counts" {
       ("zh_Hant_TW", "標題 2"),
       ("ZH-HANS", "标题 2"),
       ("ja-JP", "見出し 2"),
-      ("ar", "Heading 2"),
+      ("ar", "عنوان 2"),
+      ("he-IL", "כותרת 2"),
       ("debug", "Heading 2"),
     ] {
     language.set(tag)
@@ -138,7 +139,7 @@ test "every entry of the standard menus has a translation" {
   let english = titles("en")
   assert_eq(english.length(), 17)
   assert_true(english.contains("About Paint") && english.contains("Quit Paint"))
-  for tag in ["de", "ja", "zh-Hans", "zh-Hant"] {
+  for tag in ["de", "ja", "zh-Hans", "zh-Hant", "ar", "he"] {
     let own = titles(tag)
     for i, title in own {
       // German calls the command Zoom too.

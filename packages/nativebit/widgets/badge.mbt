@@ -72,6 +72,7 @@ pub fn Ui::kbd(
       radius: @nb.Corners::all(self.metrics.get().radius(Sm)),
     })
   })
+  let sc = self.driver.physical_scope(sc, node)
   self.add_text(sc, node, 0UL, keys, size=m => m.label_size_pt, color=p => {
     p.text_muted
   })

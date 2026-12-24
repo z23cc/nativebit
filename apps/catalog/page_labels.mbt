@@ -195,7 +195,7 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
   d.section(sc, page, "File paths", "Start, middle and end truncation", body => {
     let path = () => "Documents/Research/Archives/2026/Report.pdf"
     for side in ([Start, Middle, End] : Array[@signal.EllipsisSide]) {
-      ui.ellipsized_text(
+      let name = ui.ellipsized_text(
         sc,
         body,
         path,
@@ -204,7 +204,7 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
         color=p => p.text_primary,
         layout=@engine.LayoutStyle::default().with_w(Pt(230)),
       )
-      |> ignore
+      ui.driver.physical_scope(sc, name) |> ignore
     }
   })
   d.section(
@@ -244,7 +244,16 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
         sc,
         body,
         () => "Press \u{FFFC} to count: " + count.get().to_string(),
-        runs=() => [@engine.TextRun::inline_box(6, 74, 22, 10)],
+        runs=() => {
+          [
+            @engine.TextRun::inline_box(
+              6,
+              74,
+              ui.metrics.get().control_h() - 10,
+              10,
+            ),
+          ]
+        },
         size=16,
         color=p => p.text_primary,
       )

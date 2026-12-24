@@ -356,3 +356,16 @@ impl TextLayoutPort for WritingPort with fn glyph_utf16_for_x(self, id, line, x)
 impl TextLayoutPort for WritingPort with fn line_spans(self, q) {
   self.host.line_spans(q)
 }
+
+///|
+/// Direction of the most recent layout, including overrides on ancestors.
+pub fn WritingFlow::direction_at(
+  self : WritingFlow,
+  id : StableId,
+) -> WritingDirection {
+  if self.scene.is_valid(id) {
+    self.slot(id.idx).direction.unwrap_or(Ltr)
+  } else {
+    Ltr
+  }
+}

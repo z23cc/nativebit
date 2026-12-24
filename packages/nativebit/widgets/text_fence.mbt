@@ -26,6 +26,7 @@ fn TextViewBuild::fence(
 ) -> Unit {
   let scene = self.ui.scene()
   let (view, line) = self.wide_line(sc, parent)
+  let sc = self.ui.driver.physical_scope(sc, view)
   let box = self.ui.add_box(sc, line, 0UL, layout={
     ..@engine.LayoutStyle::default(),
     flex_shrink: 0.0,

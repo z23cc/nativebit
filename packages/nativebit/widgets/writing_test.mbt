@@ -92,3 +92,59 @@ test "split code and its overview keep physical x inside an RTL page" {
   f.frame()
   assert_eq(f.scene().scroll_offset_d(right.node.id()).unwrap().0, 76.0)
 }
+
+///|
+test "a key cap stays LTR and a displayed link isolates tokens without changing the accessible name" {
+  let f = fx(w=800)
+  let rtl = f.scope.signal(true)
+  f.driver.bind_direction(f.scope, () => if rtl.get() { Rtl } else { Ltr })
+  let cap = f.ui.kbd(f.scope, f.root, () => "⌘K")
+  let label = "افتح ⌘K https://host/a /tmp/b v1.2.3 `a + b`"
+  let link = f.ui.link(f.scope, f.root, 2UL, () => label, () => ())
+  f.frame()
+  let key = f.scene().children_ids(cap.id())[0]
+  assert_true(f.driver.direction_at(key) is Ltr)
+  assert_true(f.scene().text_of(key) is Some(("⌘K", _)))
+  let id = f.scene().children_ids(link.id())[0]
+  let text = () => f.scene().text_of(id).unwrap().0
+  assert_eq(
+    text(),
+    "افتح \u{2066}⌘K\u{2069} \u{2066}https://host/a\u{2069} \u{2066}/tmp/b\u{2069} \u{2066}v1.2.3\u{2069} \u{2066}`a + b`\u{2069}",
+  )
+  assert_true(f.ax().any(n => n.label == label))
+  rtl.set(false)
+  f.frame()
+  assert_eq(text(), label)
+}
+
+///|
+test "horizontal virtual rows start on the right and reveal the same source index when mirrored" {
+  let f = fx(w=240)
+  let rtl = f.scope.signal(true)
+  f.driver.bind_direction(f.scope, () => if rtl.get() { Rtl } else { Ltr })
+  let active = f.scope.signal(0)
+  let h = f.ui.lazy_list(
+    f.scope,
+    f.root,
+    60UL,
+    () => 100,
+    item_pt=80,
+    viewport_h=48,
+    vertical=false,
+    active~,
+    selected=f.scope.signal(0),
+    (_, _, _, _) => (),
+  )
+  f.frame()
+  let x = i => f.scene().abs_rect(h.row(i).unwrap().id()).unwrap().x
+  assert_true(x(0) > x(1))
+  h.into_view(7)
+  f.frame()
+  assert_eq(h.window().0, 5)
+  assert_eq(h.scroll.offset().0, 400.0)
+  assert_true(x(6) > x(7))
+  rtl.set(false)
+  f.frame()
+  assert_eq(h.window().0, 5)
+  assert_true(x(6) < x(7))
+}

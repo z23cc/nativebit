@@ -172,7 +172,7 @@ pub fn Ui::rich_bubble(
     (sc, panel) => {
       let link = () => self.word(Link, "Link")
       self.bind_ax_label(sc, panel, link)
-      self.text_input_with(
+      let address = self.text_input_with(
         sc,
         panel,
         part_key(key, 0x52424649UL),
@@ -195,7 +195,7 @@ pub fn Ui::rich_bubble(
         _ => (),
         caption=link,
       )
-      |> ignore
+      self.driver.physical_scope(sc, address) |> ignore
       let row = self.row(sc, panel, gap=8.0)
       self.button(
         sc,

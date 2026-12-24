@@ -291,7 +291,7 @@ pub fn Ui::tooltip(
         ls,
         bubble,
         part_key(k, 0x5449505F54585400UL),
-        text,
+        self.display_literals(ls, text),
         size=m => m.label_size_pt,
         color=p => p.bg_surface,
         wrap=true,

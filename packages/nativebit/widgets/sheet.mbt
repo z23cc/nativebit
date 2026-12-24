@@ -161,7 +161,18 @@ pub fn Ui::sheet(
       panel.bind_paint(() => {
         Some({
           ..self.overlay_paint(72, 16.0, 0.0),
-          radius: sheet_corners(side, self.metrics.get().radius(Lg)),
+          radius: sheet_corners(
+            if horizontal && self.driver.direction(s) is Rtl {
+              if along {
+                Right
+              } else {
+                Left
+              }
+            } else {
+              side
+            },
+            self.metrics.get().radius(Lg),
+          ),
         })
       })
       driver.set_ax_role(panel, Some(ModalDialog)) |> ignore
@@ -281,7 +292,7 @@ pub fn Ui::sheet(
         driver.bind_cursor(grip, grab_cursor) |> ignore
         driver.on_drag(grip, event => {
           let moved = if horizontal {
-            event.x - event.start_x
+            self.inline_delta(s, event.x - event.start_x)
           } else {
             event.y - event.start_y
           }
@@ -374,7 +385,7 @@ pub fn Ui::sheet(
           let offset = if along { -out } else { out }
           let base = @engine.TransformStyle::default()
           if horizontal {
-            { ..base, translate_x_pt: offset, }
+            { ..base, translate_x_pt: self.inline_delta(s, offset), }
           } else {
             { ..base, translate_y_pt: offset, }
           }

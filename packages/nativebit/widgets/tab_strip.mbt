@@ -242,8 +242,8 @@ pub fn Ui::tab_strip(
             @engine.chord_key(@engine.mod_alt | @engine.mod_shift, code)
           }
           let out : Array[(UInt32, () -> Unit)] = [
-            (plain(@engine.vk_left), () => step(at - 1, -1)),
-            (plain(@engine.vk_right), () => step(at + 1, 1)),
+            (plain(self.inline_arrow(sc, false, false)), () => step(at - 1, -1)),
+            (plain(self.inline_arrow(sc, true, false)), () => step(at + 1, 1)),
             (plain(@engine.vk_home), () => step(0, 1)),
             (plain(@engine.vk_end), () => step(list.peek().length() - 1, -1)),
           ]
@@ -252,8 +252,18 @@ pub fn Ui::tab_strip(
             out.push((plain(@engine.vk_forward_delete), () => close(tab_key)))
           }
           if on_move is Some(_) {
-            out.push((moving(@engine.vk_left), () => move_to(tab_key, at - 1)))
-            out.push((moving(@engine.vk_right), () => move_to(tab_key, at + 1)))
+            out.push(
+              (
+                moving(self.inline_arrow(sc, false, false)),
+                () => move_to(tab_key, at - 1),
+              ),
+            )
+            out.push(
+              (
+                moving(self.inline_arrow(sc, true, false)),
+                () => move_to(tab_key, at + 1),
+              ),
+            )
           }
           out
         },
@@ -313,7 +323,15 @@ pub fn Ui::tab_strip(
                     }
                   })
                 if index_of(tab_key) is Some(from) {
-                  let to = tab_drop_index(spans, from, event.x)
+                  let to = if self.driver.direction(sc) is Rtl {
+                    tab_drop_index(
+                      spans.map(r => (-r.0 - r.1, r.1)),
+                      from,
+                      -event.x,
+                    )
+                  } else {
+                    tab_drop_index(spans, from, event.x)
+                  }
                   asked = asked || to != from
                   move_to(tab_key, to)
                 }
@@ -578,10 +596,15 @@ fn Ui::strip_tab(
     align_items: Center,
     justify_content: Center,
     flex_shrink: 0.0,
-    margin_r: strip_mark_gap_pt,
   }
   @signal.show_in(sc, face, () => closes() || tab().dirty, ms => {
     let mark = self.new_box(ms, part_key(key, 0x434C4F53UL), layout=mark_box)
+    mark.bind_layout(() => {
+      mark_box.with_inline(
+        self.driver.direction(sc),
+        margin_end=strip_mark_gap_pt,
+      )
+    })
     mark.bind_paint(() => {
       Some({ ..@engine.PaintStyle::default(), radius: @nb.Corners::all(4.0), })
     })

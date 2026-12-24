@@ -1,10 +1,11 @@
 ///|
 fn inline_fixture(
   f~ : Fx = layered_fx(w=640, h=460),
+  source~ : String = "ab\nend",
   hints~ : () -> Array[(Int32, String)] = () => [(1, ":Int")],
   suggest~ : (@widgets.InlineRequest) -> Unit = _ => (),
 ) -> EditorFixture raise {
-  let ed = @widgets.CodeEditor::new(f.driver, f.scope, "ab\nend")
+  let ed = @widgets.CodeEditor::new(f.driver, f.scope, source)
   assist_caret(f, ed, 1)
   let assist = @widgets.EditorAssist::new(f.scope, ed)
   assist.inline_help(hints~, suggest~)
@@ -171,4 +172,31 @@ test "IME hides inline help until cancel or commit at a source caret" {
       },
     )
   }
+}
+
+///|
+impl @engine.TextLayoutPort for EditorShaper with fn line_spans(self, q) {
+  @engine.TextLayoutPort::line_spans(self.inner, q)
+}
+
+///|
+test "visual arrows cross an inline hint in a Hebrew line using only source offsets" {
+  let f = layered_fx(w=640, h=460)
+  f.driver.bind_direction(f.scope, () => Rtl)
+  let v = inline_fixture(f~, source="אבג", hints=() => [(1, ":סוג")])
+  assert_eq(v.projected(), "א:סוגבג")
+  assist_caret(f, v.ed, 0)
+  v.frame()
+  let stops = []
+  for
+    key in [
+      @engine.sel_move_left, @engine.sel_move_left, @engine.sel_move_left, @engine.sel_move_right,
+      @engine.sel_move_right, @engine.sel_move_right,
+    ] {
+    ignore(f.driver.push_key(@signal.KeyInput::selector(key)))
+    v.frame()
+    stops.push(v.ed.selection_range())
+    assert_eq(v.ed.text(), "אבג")
+  }
+  assert_eq(stops, [(1, 1), (2, 2), (3, 3), (2, 2), (1, 1), (0, 0)])
 }

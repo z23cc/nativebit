@@ -373,7 +373,28 @@ fn Ui::menu_panel(
     chord(@engine.vk_page_up),
     chord(@engine.vk_page_down),
   ]
-  self.driver.on_keys(panel, () => keys, repeat=c => repeats.contains(c))
+  self.driver.on_keys(
+    panel,
+    () => {
+      guard self.driver.direction(sc) is Rtl else { return keys }
+      let left = chord(@engine.vk_left)
+      let right = chord(@engine.vk_right)
+      keys.map(pair => {
+        let (key, act) = pair
+        (
+          if key == left {
+            right
+          } else if key == right {
+            left
+          } else {
+            key
+          },
+          act,
+        )
+      })
+    },
+    repeat=c => repeats.contains(c),
+  )
   |> ignore
   let find = TypeAhead::new()
   self.driver.on_typed(panel, text => {
@@ -585,12 +606,19 @@ fn Ui::menu_row(
       lsc,
       body,
       0UL,
-      () => item().shortcut_label,
+      () => {
+        if self.driver.direction(lsc) is Rtl && item().kind is Submenu(_) {
+          "◂"
+        } else {
+          item().shortcut_label
+        }
+      },
       size=m => m.label_size_pt,
       color=p => if disabled() || active() { ink(p) } else { p.text_muted },
       layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
     )
     self.driver.set_ax_hidden(label, true) |> ignore
+    self.driver.physical_scope(lsc, shortcut) |> ignore
     self.driver.set_ax_hidden(shortcut, true) |> ignore
     body
   })

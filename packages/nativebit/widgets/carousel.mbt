@@ -79,8 +79,8 @@ pub fn Ui::carousel(
   self.driver.on_keys(root, () => {
     let chord = (code : UInt32) => @engine.chord_key(0U, code)
     [
-      (chord(@engine.vk_left), () => step(-1)),
-      (chord(@engine.vk_right), () => step(1)),
+      (chord(self.inline_arrow(sc, false, false)), () => step(-1)),
+      (chord(self.inline_arrow(sc, true, false)), () => step(1)),
       (chord(@engine.vk_home), () => go(0, -1)),
       (chord(@engine.vk_end), () => go(total.peek() - 1, 1)),
     ]
@@ -128,7 +128,7 @@ pub fn Ui::carousel(
           @engine.SpringSpec::new(
             TranslateX,
             @engine.SpringConfig::snappy(),
-            initial=Scalar(from.to_double()),
+            initial=Scalar(self.inline_delta(sc, from).to_double()),
           ),
         ])
         |> ignore

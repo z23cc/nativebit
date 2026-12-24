@@ -716,14 +716,15 @@ pub fn Ui::data_grid_header(
       cell.bind_layout(() => {
         let m = self.metrics.get()
         {
-          ..@engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pct(100.0)),
+          ..@engine.LayoutStyle::default()
+          .with_w(Pt(0.0))
+          .with_h(Pct(100.0))
+          .with_inline(self.driver.direction(sc), pad_start=m.padding_pt),
           flex_grow: 1.0,
           direction: Row,
           align_items: Center,
           flex_shrink: 0.0,
           overflow: Clip,
-          pad_l: m.padding_pt,
-          pad_r: 0.0,
         }
       })
     }

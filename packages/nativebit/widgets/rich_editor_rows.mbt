@@ -496,6 +496,7 @@ fn RichRows::code(
 ) -> Unit {
   let ui = self.ui
   let frame = ui.text_frame(sc, parent)
+  let sc = ui.driver.physical_scope(sc, frame)
   let language = sc.memo(() => {
     match cell.get().block.body {
       Code(language, _) => language

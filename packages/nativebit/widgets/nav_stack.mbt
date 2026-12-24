@@ -295,7 +295,7 @@ fn Ui::nav_pages(
           @engine.SpringSpec::new(
             TranslateX,
             @engine.SpringConfig::snappy(),
-            initial=Scalar(off * nav_slide_pt.to_double()),
+            initial=Scalar(off * self.inline_delta(s, nav_slide_pt).to_double()),
           ),
           @engine.SpringSpec::new(
             Opacity,
@@ -310,7 +310,7 @@ fn Ui::nav_pages(
           translate_x_pt: if shown.get() {
             0.0
           } else {
-            -nav_slide_pt
+            self.inline_delta(s, -nav_slide_pt)
           },
         })
         sheet.bind_paint(() => {

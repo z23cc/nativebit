@@ -292,8 +292,14 @@ pub fn Ui::split_pane(
   self.driver.on_keys(divider, () => {
     if enabled() {
       [
-        (@engine.chord_key(0U, @engine.vk_left), () => apply(Step(-1))),
-        (@engine.chord_key(0U, @engine.vk_right), () => apply(Step(1))),
+        (
+          @engine.chord_key(0U, self.inline_arrow(sc, false, false)),
+          () => apply(Step(-1)),
+        ),
+        (
+          @engine.chord_key(0U, self.inline_arrow(sc, true, false)),
+          () => apply(Step(1)),
+        ),
         (@engine.chord_key(0U, @engine.vk_page_down), () => apply(Page(-1))),
         (@engine.chord_key(0U, @engine.vk_page_up), () => apply(Page(1))),
         (@engine.chord_key(0U, @engine.vk_home), () => apply(Edge(false))),
@@ -306,7 +312,7 @@ pub fn Ui::split_pane(
   |> ignore
   self.driver.bind_cursor(divider, _ => Some(ResizeColumn)) |> ignore
   self.driver.on_drag(divider, ev => {
-    let dx = ev.x - ev.start_x
+    let dx = self.inline_delta(sc, ev.x - ev.start_x)
     match ev.phase {
       Down => apply(DragStart)
       Move => apply(DragMove(dx))

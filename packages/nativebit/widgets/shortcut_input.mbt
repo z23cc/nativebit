@@ -271,7 +271,11 @@ pub fn Ui::shortcut_input(
       })
     } else if !enabled() {
       // A key cap has no disabled look, so the chord is plain text in the disabled colour.
-      caption()
+      if self.driver.direction(sc) is Rtl {
+        ltr_literal(caption())
+      } else {
+        caption()
+      }
     } else {
       ""
     }

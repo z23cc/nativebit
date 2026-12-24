@@ -24,7 +24,7 @@ def generate():
              "pub fn words_for_language(language : () -> String) -> (WidgetText, String) -> String {",
              "(key, english) => {",
              'let tag = language().to_lower().replace_all(old="_",new="-")']
-    for locale in ["zh-Hans", "zh-Hant", "ja", "de"]:
+    for locale in ["zh-Hans", "zh-Hant", "ja", "de", "ar", "he"]:
         path = WORDS / "locales" / (locale + ".json")
         data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
         diff = cases.keys() ^ data.keys()

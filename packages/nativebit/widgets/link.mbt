@@ -45,7 +45,7 @@ pub fn Ui::link(
     sc,
     node,
     part_key(key, 0x4C41424CUL),
-    label,
+    self.display_literals(sc, label),
     size=m => if embedded { m.label_size_pt } else { m.font_size_pt },
     color~,
   )

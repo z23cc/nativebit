@@ -197,6 +197,7 @@ pub fn Ui::otp_input(
     flex_shrink: 0.0,
     gap: 6.0,
   })
+  let sc = self.driver.physical_scope(sc, row)
   // The field lies under the cells: its own text is clear and tiny, and its margin takes back the
   // width it adds to the row.
   let clear : @engine.TextStyle = {

@@ -2288,6 +2288,7 @@ pub fn WritingDirection::for_language(String) -> Self
 pub fn WritingDirection::offset(Self, Double, Double) -> Double
 
 type WritingFlow
+pub fn WritingFlow::direction_at(Self, StableId) -> WritingDirection
 pub fn WritingFlow::enable_carets(Self, (String, Int32) -> Int32) -> Unit
 pub fn WritingFlow::new(Scene) -> Self
 pub fn WritingFlow::port(Self, &TextLayoutPort) -> &TextLayoutPort

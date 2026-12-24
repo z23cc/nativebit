@@ -96,8 +96,16 @@ pub fn Ui::lazy_list(
     node,
     () => {
       guard enabled() else { return [] }
-      let back = if vertical { @engine.vk_up } else { @engine.vk_left }
-      let next = if vertical { @engine.vk_down } else { @engine.vk_right }
+      let back = if vertical {
+        @engine.vk_up
+      } else {
+        self.inline_arrow(sc, false, false)
+      }
+      let next = if vertical {
+        @engine.vk_down
+      } else {
+        self.inline_arrow(sc, true, false)
+      }
       [
         (@engine.chord_key(0U, back), () => go(cursor() - 1)),
         (@engine.chord_key(0U, next), () => go(cursor() + 1)),

@@ -7,6 +7,7 @@ priv struct Writing {
   context : ContextKey[(() -> WritingDirection)?]
   mut window : () -> WritingDirection
   wrap : (&@engine.TextLayoutPort) -> &@engine.TextLayoutPort
+  roving : (@engine.StableId, UInt32) -> UInt32
   layer : (Scope, NodeHandle) -> Unit
   navigate : (
     &@engine.TextLayoutPort,
@@ -46,11 +47,21 @@ fn SceneDriver::writing_state(self : SceneDriver) -> Writing {
       flow.visual_move(port, id, state, sel, shift)
     },
     physical: (scope, root) => {
+      guard root.is_alive() && physical_equal(root.scene(), self.scene) else {
+        return scope
+      }
       let child = scope.child()
       child.provide(context, Some(() => Ltr))
       flow.set(Some(root.id()), Some(Ltr))
       child.on_cleanup(() => flow.set(Some(root.id()), None))
       child
+    },
+    roving: (id, key) => {
+      if flow.direction_at(id) is Rtl {
+        flip_arrow(key)
+      } else {
+        key
+      }
     },
     layer: (scope, wrapper) => {
       if context.get(scope) is Some(read) {
@@ -108,10 +119,27 @@ pub fn SceneDriver::physical_scope(
   scope : Scope,
   root : NodeHandle,
 ) -> Scope {
-  guard self.writing is Some(w) &&
-    root.is_alive() &&
-    physical_equal(root.scene(), self.scene) else {
-    return scope
-  }
+  guard self.writing is Some(w) else { return scope }
   (w.physical)(scope, root)
+}
+
+///|
+fn flip_arrow(key : UInt32) -> UInt32 {
+  if key == @engine.vk_left {
+    @engine.vk_right
+  } else if key == @engine.vk_right {
+    @engine.vk_left
+  } else {
+    key
+  }
+}
+
+///|
+/// Direction resolved by the last layout, including internal physical surfaces.
+pub fn SceneDriver::direction_at(
+  self : SceneDriver,
+  id : @engine.StableId,
+) -> WritingDirection {
+  guard self.writing is Some(w) else { return Ltr }
+  w.flow.direction_at(id)
 }

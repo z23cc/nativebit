@@ -24,6 +24,9 @@ pub suberror DockError {
 
 // Types and methods
 type DockLayout
+pub fn DockLayout::close(Self, String) -> Self raise DockError
+pub fn DockLayout::drop_tab(Self, String, Placement) -> Self raise DockError
+pub fn DockLayout::edge(Self, Edge) -> EdgeDock?
 pub fn DockLayout::from_json(@json.Json) -> Self raise DockError
 pub fn DockLayout::move_tab(Self, String, String, Int32) -> Self raise DockError
 pub fn DockLayout::new(DockNode) -> Self raise DockError
@@ -31,12 +34,34 @@ pub fn DockLayout::reconcile_panels(Self, Array[String]) -> Self raise DockError
 pub fn DockLayout::resize(Self, String, Double) -> Self raise DockError
 pub fn DockLayout::root(Self) -> DockNode
 pub fn DockLayout::select(Self, String) -> Self raise DockError
+pub fn DockLayout::set_edge(Self, Edge, open? : Bool, size? : Double) -> Self raise DockError
 pub fn DockLayout::to_json(Self) -> @json.Json
 
 #derive(Eq, @debug.Debug)
 pub(all) enum DockNode {
   Split(String, SplitAxis, Double, DockNode, DockNode)
   Tabs(String, Array[String], String?)
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum Edge {
+  Left
+  Right
+  Bottom
+}
+
+#derive(Eq, @debug.Debug)
+pub struct EdgeDock {
+  root : DockNode
+  size : Double
+  open : Bool
+}
+
+pub(all) enum Placement {
+  At(String, Int32)
+  Join(String)
+  Beside(String, SplitAxis, Bool)
+  ToEdge(Edge)
 }
 
 #derive(Eq, @debug.Debug)

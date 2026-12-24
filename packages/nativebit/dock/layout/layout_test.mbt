@@ -178,13 +178,7 @@ test "moving tabs preserves order and chooses successor then predecessor when th
   let emptied = moved_again.move_tab("one", "right", 1)
   assert_true(
     emptied.root()
-    is Split(
-      _,
-      _,
-      _,
-      Tabs("left", [], None),
-      Split(_, _, _, _, Tabs("right", ["three", "one"], Some("one"))),
-    ),
+    is Split(_, _, _, _, Tabs("right", ["three", "one"], Some("one"))),
   )
   assert_true(
     original.root()
@@ -293,8 +287,8 @@ test "dock v1 JSON restores a nested layout and saves its full state" {
   }
   let layout = @layout.DockLayout::from_json(persisted)
   let updated = layout.move_tab("two", "right", 0).resize("inner", 0.3)
-  assert_eq(layout.to_json(), persisted)
-  assert_eq(dock_test_layout().to_json(), persisted)
+  assert_eq(layout.root(), dock_test_layout().root())
+  assert_true(layout.to_json() is { "version": Number(2.0, ..), .. })
   let restored = @layout.DockLayout::from_json(updated.to_json())
   guard restored.root()
     is Split(
@@ -324,7 +318,8 @@ test "dock JSON rejects unsupported versions, malformed fields, and invalid tree
     "active": "one",
   }
   let invalid : Array[(String, Json)] = [
-    ("unsupported version", { "version": 2, "root": valid_root }),
+    ("unsupported version", { "version": 3, "root": valid_root }),
+    ("v2 missing edges", { "version": 2, "root": valid_root }),
     ("missing version", { "root": valid_root }),
     ("wrong version type", { "version": "1", "root": valid_root }),
     ("missing root", { "version": 1 }),

@@ -56,6 +56,10 @@ pub fn DockLayout::reconcile_panels(
   }
   let retained : Set[String] = Set([])
   let filtered = keep_registered(self.root(), registered, retained)
+  let edges = Map([])
+  for k, v in self.edges {
+    edges[k] = { ..v, root: keep_registered(v.root, registered, retained), }
+  }
   let extra = ids.filter(tab => !retained.contains(tab))
-  DockLayout::new(append_to_first_group(filtered, extra))
+  validate(append_to_first_group(filtered, extra), edges)
 }

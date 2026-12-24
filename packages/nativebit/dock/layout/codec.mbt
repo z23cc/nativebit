@@ -30,7 +30,25 @@ fn DockNode::encode(self : DockNode) -> Json {
 
 ///|
 pub fn DockLayout::to_json(self : DockLayout) -> Json {
-  { "version": 1, "root": self.tree.encode() }
+  let edge = (k : Edge) => {
+    match self.edges.get(k) {
+      Some(v) =>
+        (
+          {
+            "root": v.root.encode(),
+            "size": Json::number(v.size),
+            "open": Json::boolean(v.open),
+          } : Json)
+      None => Json::null()
+    }
+  }
+  {
+    "version": 2,
+    "root": self.tree.encode(),
+    "left": edge(Left),
+    "right": edge(Right),
+    "bottom": edge(Bottom),
+  }
 }
 
 ///|
@@ -89,8 +107,32 @@ fn DockNode::decode(json : Json, depth : Int32) -> DockNode raise DockError {
 
 ///|
 pub fn DockLayout::from_json(json : Json) -> DockLayout raise DockError {
-  guard json is { "version": Number(1.0, ..), "root": root, .. } else {
-    raise InvalidLayout("expected dock snapshot version 1")
+  match json {
+    { "version": Number(1.0, ..), "root": root, .. } =>
+      DockLayout::new(DockNode::decode(root, 1))
+    {
+      "version": Number(2.0, ..),
+      "root": root,
+      "left": left,
+      "right": right,
+      "bottom": bottom,
+      ..
+    } => {
+      let edges : Map[Edge, EdgeDock] = Map([])
+      for (k, item) in [(Left, left), (Right, right), (Bottom, bottom)] {
+        match item {
+          Null => ()
+          { "root": node, "size": Number(size, ..), "open": True | False, .. } =>
+            edges[k] = {
+              root: DockNode::decode(node, 1),
+              size,
+              open: item is { "open": true, .. },
+            }
+          _ => raise InvalidLayout("invalid edge")
+        }
+      }
+      validate(DockNode::decode(root, 1), edges)
+    }
+    _ => raise InvalidLayout("invalid dock snapshot")
   }
-  DockLayout::new(DockNode::decode(root, 1))
 }

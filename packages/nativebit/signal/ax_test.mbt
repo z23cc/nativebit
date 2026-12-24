@@ -94,6 +94,49 @@ fn ax_row() -> @engine.LayoutStyle {
 }
 
 ///|
+test "a row of a list that is only a box is left out, unless it takes input" {
+  let (_, d) = sig_driver()
+  let root = d.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let list = @signal.NodeHandle::box(
+    root.scope(),
+    d.scene(),
+    2UL,
+    layout=ax_row(),
+  )
+  assert_true(root.append(list))
+  list.bind_control_flags(() => @engine.ctrl_virtual_list)
+  let rows = Array::makei(3, i => {
+    let row = @signal.NodeHandle::box(
+      root.scope(),
+      d.scene(),
+      3UL + i.to_uint64(),
+      layout=ax_row(),
+    )
+    ignore(list.append(row))
+    ignore(d.set_ax_role(row, Some(Group)))
+    ignore(
+      row.append(
+        @signal.NodeHandle::text(root.scope(), d.scene(), 10UL, "Row \{i}"),
+      ),
+    )
+    row
+  })
+  rows[1].bind_control_flags(() => @engine.ctrl_focusable)
+  assert_true(d.on_action(rows[2], () => ()))
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(d.frame(shaper) is Staged(_))
+  assert_true(d.focus_id(rows[1].id()))
+  ignore(d.frame(shaper))
+  let (nodes, focus) = ax_view(d.encode_ax_packet_v7(1U).unwrap())
+  let at = rows.map(row => ax_find(nodes, row.id()))
+  assert_eq(at[0], -1)
+  assert_true(at[1] >= 0 && at[2] >= 0)
+  assert_eq(focus, at[1])
+  // The text of the box that is left out is still there.
+  assert_eq(nodes.filter(n => n.label == "Row 0").length(), 1)
+}
+
+///|
 test "NBAX v5 describes only an accepted tree, and never a secret's plaintext" {
   let (_, driver) = sig_driver()
   assert_true(driver.encode_ax_packet_v7(1U) is None)

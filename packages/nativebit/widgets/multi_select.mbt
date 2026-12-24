@@ -127,20 +127,16 @@ pub fn wrapped_chip_count(
   let mut line = 1
   let mut used : Float = 0.0
   let mut count = 0
-  for w in widths {
-    let need = if count == 0 || used <= 0.0 { w } else { used + gap + w }
-    if need <= room || count == 0 {
+  for i, w in widths {
+    // On the last line, chips that are not the final one leave room for the badge.
+    let reserve = if line >= max_lines && i < n - 1 { gap + badge } else { 0.0 }
+    let need = if used <= 0.0 { w } else { used + gap + w }
+    if need + reserve <= room || count == 0 || used <= 0.0 {
       used = need
       count += 1
       continue
     }
     if line >= max_lines {
-      break
-    }
-    // One more line, unless the badge for the rest no longer fits beside this chip.
-    if widths.length() - count > 1 &&
-      w + gap + badge > room &&
-      line + 1 >= max_lines {
       break
     }
     line += 1
@@ -309,15 +305,18 @@ pub fn Ui::tag_group(
         )
         nodes[k] = node
         let rect = self.driver.watch_layout(node)
-        widths[k] = () => rect().w
-        slots.update(n => n + 1)
-        child.on_cleanup(() => {
-          nodes.remove(k)
-          widths.remove(k)
-          if !sc.is_disposed() {
-            slots.update(n => n + 1)
+        let mut last_w : Float = 0.0
+        widths[k] = () => {
+          let w = rect().w
+          if w > 0.0 {
+            last_w = w
           }
-        })
+          last_w
+        }
+        slots.update(n => n + 1)
+        // The last measured width stays: a folded chip has no layout to measure,
+        // and forgetting it would unfold the group again on the next frame.
+        child.on_cleanup(() => nodes.remove(k))
         node
       }
     },
@@ -578,14 +577,15 @@ pub fn Ui::multi_select(
       false,
     )
     let rect = self.driver.watch_layout(node)
-    chip_widths[k] = () => rect().w
-    chip_slots.update(n => n + 1)
-    child.on_cleanup(() => {
-      chip_widths.remove(k)
-      if !sc.is_disposed() {
-        chip_slots.update(n => n + 1)
+    let mut last_w : Float = 0.0
+    chip_widths[k] = () => {
+      let w = rect().w
+      if w > 0.0 {
+        last_w = w
       }
-    })
+      last_w
+    }
+    chip_slots.update(n => n + 1)
     node
   })
   let more = () => named.get().length() - shown_chips.get().length()

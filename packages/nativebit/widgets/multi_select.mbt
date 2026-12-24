@@ -110,13 +110,55 @@ pub fn Ui::tag(
 }
 
 ///|
-/// Removable tags in one row, which scrolls sideways when they do not fit. `tags` is a reactive
+/// How many leading chips fit in `max_lines` wrapped lines of width `room`, reserving
+/// `badge` points on the last line when more chips remain. `max_lines <= 0` or an unknown
+/// room (`room <= 0`) keeps every chip. A chip wider than the room takes a line of its own.
+pub fn wrapped_chip_count(
+  widths : Array[Float],
+  room : Float,
+  gap : Float,
+  max_lines : Int32,
+  badge : Float,
+) -> Int32 {
+  let n = widths.length()
+  if max_lines <= 0 || room <= 0.0 || n == 0 {
+    return n
+  }
+  let mut line = 1
+  let mut used : Float = 0.0
+  let mut count = 0
+  for w in widths {
+    let need = if count == 0 || used <= 0.0 { w } else { used + gap + w }
+    if need <= room || count == 0 {
+      used = need
+      count += 1
+      continue
+    }
+    if line >= max_lines {
+      break
+    }
+    // One more line, unless the badge for the rest no longer fits beside this chip.
+    if widths.length() - count > 1 &&
+      w + gap + badge > room &&
+      line + 1 >= max_lines {
+      break
+    }
+    line += 1
+    used = w
+    count += 1
+  }
+  count
+}
+
+///|
+/// Removable tags that wrap onto successive lines by the width they have. `tags` is a reactive
 /// read whose keys are non-zero and unique; a `disabled` tag stays but cannot be removed.
-/// `on_remove` gets the key of a tag to drop.
+/// `on_remove` gets the key of a tag to drop. With `max_lines` above zero, chips past that
+/// many lines are replaced by a "+N" count and are not Tab stops.
 ///
-/// The row is one Tab stop: Left and Right move between tags, Backspace and Delete remove the
-/// focused one and focus goes to the next, or to the one before when it was the last. AX: a
-/// `Group` named `label`.
+/// The group is one Tab stop: Left and Right walk the chips in reading order (mirrored in
+/// RTL), Backspace and Delete remove the focused one and focus goes to the next, or to the
+/// one before when it was the last. AX: a `Group` named `label`.
 pub fn Ui::tag_group(
   self : Ui,
   sc : @signal.Scope,
@@ -127,112 +169,159 @@ pub fn Ui::tag_group(
   on_remove : (UInt64) -> Unit,
   tone~ : Tone = Neutral,
   enabled~ : () -> Bool = always,
+  max_lines~ : Int32 = 0,
 ) -> @signal.NodeHandle {
   let source = sc.memo(() => tags().copy())
   let row = self.add_box(sc, parent, key)
   row.bind_layout(() => {
-    ..@engine.LayoutStyle::default(),
-    direction: Row,
-    align_items: Center,
-    flex_shrink: 1.0,
-    gap: self.metrics.get().space(Xs),
-    // Keeps the focus outline of a tag inside the clip.
-    pad_l: 2.0,
-    pad_r: 2.0,
-    pad_t: 2.0,
-    pad_b: 2.0,
-    overflow: Clip,
+    let m = self.metrics.get()
+    let base = {
+      ..@engine.LayoutStyle::default(),
+      direction: Row,
+      align_items: Start,
+      flex_wrap: true,
+      flex_shrink: 1.0,
+      gap: m.space(Xs),
+      // Keeps the focus outline of a tag inside the clip.
+      pad_l: 2.0,
+      pad_r: 2.0,
+      pad_t: 2.0,
+      pad_b: 2.0,
+      overflow: Clip,
+    }
+    if max_lines > 0 {
+      let line_h = m.label_size_pt + 12.0 + m.space(Xs)
+      base.with_max_h(Pt(line_h * Float::from_int(max_lines) + 4.0))
+    } else {
+      base
+    }
   })
   self.driver.set_ax_role(row, Some(Group)) |> ignore
   self.driver.set_ax_label(row, label) |> ignore
   let nodes : Map[UInt64, @signal.NodeHandle] = Map([])
+  let widths : Map[UInt64, () -> Float] = Map([])
+  let slots = sc.signal(0)
   let scene = self.scene()
-  // Scrolls the row until the whole tag shows. A clipped node cannot take focus.
-  let reveal = (tag : @signal.NodeHandle) => {
-    if scene.abs_rect(row.id()) is Some(box) &&
-      scene.abs_rect(tag.id()) is Some(r) &&
-      scene.scroll_offset(row.id()) is Some((x, y)) {
-      let left = r.x - box.x - 2.0
-      let right = r.x + r.w - box.x - box.w + 2.0
-      let by : Float = if left < 0.0 {
-        left
-      } else if right > 0.0 {
-        right
-      } else {
-        0.0
-      }
-      if by != 0.0 {
-        scene.set_scroll_offset(row.id(), x + by, y)
-      }
+  let room = self.driver.watch_layout(row)
+  let visible = sc.memo(() => {
+    slots.get() |> ignore
+    let all = source.get()
+    if max_lines <= 0 {
+      return all.map(t => t.key)
     }
-  }
+    let ws = all.map(t => {
+      match widths.get(t.key) {
+        Some(w) => w()
+        None => 0.0
+      }
+    })
+    let n = wrapped_chip_count(
+      ws,
+      room().w - 4.0,
+      self.metrics.peek().space(Xs),
+      max_lines,
+      40.0,
+    )
+    all.iter().take(n).map(t => t.key).to_array()
+  })
+  let hidden = () => source.get().length() - visible.get().length()
+  let badge_key = part_key(key, 0x54474244UL)
   let focus_tag = (k : UInt64) => {
     if nodes.get(k) is Some(tag) {
-      reveal(tag)
       self.driver.focus_id(tag.id()) |> ignore
     }
   }
   let move_by = (delta : Int32) => {
     () => {
-      let all = source.peek()
+      let all = visible.peek()
       let focused = scene.focused_id()
-      let at = all.search_by(t => {
-        nodes.get(t.key) is Some(n) && n.id() == focused
-      })
-      if at is Some(i) {
-        focus_tag(all[(i + delta + all.length()) % all.length()].key)
+      let at = all.search_by(k => nodes.get(k) is Some(n) && n.id() == focused)
+      if at is Some(i) && !all.is_empty() {
+        focus_tag(all[(i + delta + all.length()) % all.length()])
       }
     }
   }
   self.driver.on_keys(
     row,
     () => {
+      let rtl = self.driver.direction(sc) is Rtl
+      let fwd : Int32 = if rtl { -1 } else { 1 }
       [
-        (@engine.chord_key(0U, @engine.vk_left), move_by(-1)),
-        (@engine.chord_key(0U, @engine.vk_right), move_by(1)),
+        (@engine.chord_key(0U, @engine.vk_right), move_by(fwd)),
+        (@engine.chord_key(0U, @engine.vk_left), move_by(0 - fwd)),
       ]
     },
     repeat=arrow_repeats,
   )
   |> ignore
-  @signal.for_each_in(sc, row, () => source.get().map(t => t.key), (child, k) => {
-    let mut last = ""
-    let find = () => source.get().iter().find_first(t => t.key == k)
-    let node = self.tag_box(
-      child,
-      part_key_at(key, 0x54414700UL, k),
-      () => {
-        // A tag on its way out keeps its text.
-        if find() is Some(t) {
-          last = t.label
-        }
-        last
-      },
-      tone,
-      Some(() => {
-        let all = source.peek()
-        if all.search_by(t => t.key == k) is Some(i) {
-          let near = match all.get(i + 1) {
-            Some(t) => Some(t)
-            None => all.get(i - 1)
+  @signal.for_each_in(
+    sc,
+    row,
+    () => {
+      let keys = visible.get().copy()
+      if hidden() > 0 {
+        keys.push(badge_key)
+      }
+      keys
+    },
+    (child, k) => {
+      if k == badge_key {
+        let text = self.new_text(
+          child,
+          0UL,
+          () => "+\{hidden()}",
+          size=m => m.label_size_pt,
+          color=p => p.text_muted,
+          layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
+        )
+        self.driver.set_ax_hidden(text, true) |> ignore
+        text
+      } else {
+        let mut last = ""
+        let find = () => source.get().iter().find_first(t => t.key == k)
+        let node = self.tag_box(
+          child,
+          part_key_at(key, 0x54414700UL, k),
+          () => {
+            // A tag on its way out keeps its text.
+            if find() is Some(t) {
+              last = t.label
+            }
+            last
+          },
+          tone,
+          Some(() => {
+            let all = source.peek()
+            if all.search_by(t => t.key == k) is Some(i) {
+              let near = match all.get(i + 1) {
+                Some(t) => Some(t)
+                None => all.get(i - 1)
+              }
+              if near is Some(t) {
+                focus_tag(t.key)
+              }
+            }
+            on_remove(k)
+          }),
+          () => find() is Some({ disabled: false, .. }),
+          enabled,
+          true,
+        )
+        nodes[k] = node
+        let rect = self.driver.watch_layout(node)
+        widths[k] = () => rect().w
+        slots.update(n => n + 1)
+        child.on_cleanup(() => {
+          nodes.remove(k)
+          widths.remove(k)
+          if !sc.is_disposed() {
+            slots.update(n => n + 1)
           }
-          if near is Some(t) {
-            focus_tag(t.key)
-          }
-        }
-        on_remove(k)
-      }),
-      () => find() is Some({ disabled: false, .. }),
-      enabled,
-      true,
-    )
-    nodes[k] = node
-    child.on_cleanup(() => nodes.remove(k))
-    // Tab can land on a tag that is only partly in view.
-    let focused = self.driver.watch_focus(node)
-    child.effect(() => if focused() { reveal(node) })
-    node
-  })
+        })
+        node
+      }
+    },
+  )
   // For the single Tab stop. A horizontal group would take Left and Right before the row's keys and
   // skip the tags that are scrolled out of view.
   roving_vertical(row) |> ignore
@@ -245,7 +334,8 @@ pub fn Ui::tag_group(
 /// and stable. `on_change` gets the next keys.
 ///
 /// - The trigger shows the selected options as tags, each with a ×: the first `max_tags`, then
-///   "+N". They stay in one row, which scrolls sideways.
+///   "+N". The tags wrap by the trigger width and the field grows; with `max_lines` above
+///   zero, tags past that many lines join the "+N" count.
 /// - It opens as `combo_box` does and closes with Escape, Tab or a press outside. Return or a
 ///   click on an option adds or removes it and the popup stays open, keeping its query.
 /// - "Select all" adds every enabled option that matches the query, "Clear" empties the selection.
@@ -274,6 +364,7 @@ pub fn Ui::multi_select(
   enabled~ : () -> Bool = always,
   visible_rows~ : Int32 = 8,
   width~ : Float = 280.0,
+  max_lines~ : Int32 = 0,
 ) -> @signal.NodeHandle {
   let rows = visible_rows.max(1)
   let max_tags = max_tags.max(1)
@@ -410,7 +501,7 @@ pub fn Ui::multi_select(
       ..@engine.LayoutStyle::default()
       .with_w(Pt(width))
       .with_max_w(Pct(100.0))
-      .with_h(Pt(m.control_h())),
+      .with_min_h(Pt(m.control_h())),
       direction: Row,
       align_items: Center,
       flex_shrink: 0.0,
@@ -433,9 +524,29 @@ pub fn Ui::multi_select(
     ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
     direction: Row,
     align_items: Center,
+    flex_wrap: true,
     flex_grow: 1.0,
     gap: 4.0,
     overflow: Clip,
+  })
+  let chip_widths : Map[UInt64, () -> Float] = Map([])
+  let chip_slots = sc.signal(0)
+  let strip_room = self.driver.watch_layout(strip)
+  let capped = sc.memo(() => named.get().iter().take(max_tags).to_array())
+  let shown_chips = sc.memo(() => {
+    chip_slots.get() |> ignore
+    let all = capped.get()
+    if max_lines <= 0 {
+      return all
+    }
+    let ws = all.map(k => {
+      match chip_widths.get(k) {
+        Some(w) => w()
+        None => 0.0
+      }
+    })
+    let n = wrapped_chip_count(ws, strip_room().w, 4.0, max_lines, 40.0)
+    all.iter().take(n).to_array()
   })
   @signal.show_in(sc, strip, () => named.get().is_empty(), child => {
     let text = self.new_text(
@@ -449,30 +560,35 @@ pub fn Ui::multi_select(
     self.driver.set_ax_hidden(text, true) |> ignore
     text
   })
-  @signal.for_each_in(
-    sc,
-    strip,
-    () => named.get().iter().take(max_tags).to_array(),
-    (child, k) => {
-      let mut last = ""
-      self.tag_box(
-        child,
-        part_key_at(key, 0x54414700UL, k),
-        () => {
-          if option(k) is Some(o) {
-            last = o.label
-          }
-          last
-        },
-        Neutral,
-        Some(() => drop_key(k)),
-        () => removable(k),
-        enabled,
-        false,
-      )
-    },
-  )
-  let more = () => named.get().length() - max_tags
+  @signal.for_each_in(sc, strip, () => shown_chips.get(), (child, k) => {
+    let mut last = ""
+    let node = self.tag_box(
+      child,
+      part_key_at(key, 0x54414700UL, k),
+      () => {
+        if option(k) is Some(o) {
+          last = o.label
+        }
+        last
+      },
+      Neutral,
+      Some(() => drop_key(k)),
+      () => removable(k),
+      enabled,
+      false,
+    )
+    let rect = self.driver.watch_layout(node)
+    chip_widths[k] = () => rect().w
+    chip_slots.update(n => n + 1)
+    child.on_cleanup(() => {
+      chip_widths.remove(k)
+      if !sc.is_disposed() {
+        chip_slots.update(n => n + 1)
+      }
+    })
+    node
+  })
+  let more = () => named.get().length() - shown_chips.get().length()
   @signal.show_in(sc, strip, () => more() > 0, child => {
     let text = self.new_text(
       child,

@@ -136,6 +136,8 @@ pub fn tree_update(TreeModel, TreeEvent, Array[TreeItem], UInt64) -> (TreeModel,
 
 pub fn words_for_language(() -> String) -> (WidgetText, String) -> String
 
+pub fn wrapped_chip_count(Array[Float], Float, Float, Int32, Float) -> Int32
+
 // Errors
 
 // Types and methods
@@ -1433,7 +1435,7 @@ pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Arra
 pub fn Ui::menu_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[Choice], @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, label? : String, width? : Float) -> MenuBar
 pub fn Ui::menu_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, enabled? : () -> Bool, variant? : ControlVariant, placement? : @engine.Placement, width? : Float, on_close? : () -> Unit) -> @signal.NodeHandle
 pub fn Ui::menu_word(Self, String) -> String
-pub fn Ui::multi_select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> Array[UInt64], (Array[UInt64]) -> Unit, @signal.Signal[SelectModel], parts? : SelectParts, placeholder? : String, search_label? : String, empty_label? : String, max_tags? : Int32, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
+pub fn Ui::multi_select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> Array[UInt64], (Array[UInt64]) -> Unit, @signal.Signal[SelectModel], parts? : SelectParts, placeholder? : String, search_label? : String, empty_label? : String, max_tags? : Int32, enabled? : () -> Bool, visible_rows? : Int32, width? : Float, max_lines? : Int32) -> @signal.NodeHandle
 pub fn Ui::nav_list(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::nav_stack(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[UInt64], (Array[UInt64]) -> Unit, (UInt64) -> String, (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit, header? : Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::new(@signal.SceneDriver, @signal.Scope, palette? : Palette, metrics? : Metrics) -> Self
@@ -1490,7 +1492,7 @@ pub fn Ui::tab_strip(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ()
 pub fn Ui::table(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[TableColumn], Int32, (Int32, Int32) -> String, footer? : (Int32) -> String, action? : (Int32) -> Unit, action_label? : String, striped? : Bool, enabled? : () -> Bool, label? : String) -> @signal.NodeHandle
 pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, vertical? : Bool, gap? : Float, focusable? : Bool) -> @signal.NodeHandle
 pub fn Ui::tag(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, on_remove? : () -> Unit, tone? : Tone, enabled? : () -> Bool) -> @signal.NodeHandle
-pub fn Ui::tag_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[Choice], (UInt64) -> Unit, tone? : Tone, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::tag_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[Choice], (UInt64) -> Unit, tone? : Tone, enabled? : () -> Bool, max_lines? : Int32) -> @signal.NodeHandle
 pub fn Ui::terminal_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, @terminal.Terminal, viewport_h~ : Double, row_h_pt? : Double, palette? : AnsiPalette) -> LogView
 pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::text_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.TextBuffer, label? : String, show_label? : Bool, error? : () -> String, enabled? : () -> Bool, on_submit? : (String) -> Unit, show_clear? : Bool, width? : Float, input_h? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle

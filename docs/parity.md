@@ -129,7 +129,7 @@
 | Node graph | 部分 | [节点图](node-graph.md)可以浏览、缩放、检查规则并用代码编辑，见目录第 308 页。用鼠标和键盘编辑还没有 |
 | Shader | P36 | 各平台着色语言不同，先做预置效果 |
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
-| Host view | 部分 | [HostViews::host_view](host-views.md) 可嵌入 macOS 的 NSView 和 Web 的 DOM 元素，菜单和弹层绘制在上方。Windows 待接入 |
+| Host view | 有 | [HostViews::host_view](host-views.md) 可嵌入 macOS 的 NSView、Windows 10 及以上的分层子窗口和 Web 的 DOM 元素。菜单和弹层绘制在上方。视图重叠时下层显示占位 |
 | Web view | 宿主 | 使用系统网页控件 |
 
 ## 查看组件

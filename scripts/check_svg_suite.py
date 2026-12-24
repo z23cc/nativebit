@@ -5,9 +5,12 @@
     python3 -B scripts/check_svg_suite.py --all    the whole suite, fetched into _build once
 
 A file passes when at most 0.2% of its pixels are off by more than 35 of 255 in a channel, which
-is what two ways to count coverage can give at an edge, and its mean error is at most 1. Files
-that may differ are in tests/svg_suite/known.tsv with the reason. One that is not there fails the
-check. Needs only the standard library, git for --all, and the native toolchain.
+is what two ways to count coverage can give at an edge, its mean error is at most 1, and no more
+than BLOB of the pixels that are off touch each other: a small wrong shape is not an edge.
+
+Files that may differ are in tests/svg_suite/known.tsv with how they fail and why. One that is not
+there, that passes, or that fails in another way fails the check. Needs only the standard library,
+git for --all, and the native toolchain.
 """
 
 from __future__ import annotations
@@ -43,6 +46,7 @@ LEFT_OUT = {
 EDGE = 35
 EDGE_PART = 0.002
 MEAN = 1.0
+BLOB = 60
 
 
 def read_png(data: bytes) -> tuple[int, int, bytearray]:
@@ -70,6 +74,10 @@ def read_png(data: bytes) -> tuple[int, int, bytearray]:
     raw = zlib.decompress(packed)
     above = bytearray(stride)
     out = bytearray()
+    # One clear color in 16 bits per channel, for a picture without a palette and 8 bits.
+    if clear and color in (0, 2) and depth != 8:
+        raise ValueError("a clear color with other than 8 bits")
+    key = clear[1::2] if color in (0, 2) else b""
     for y in range(height):
         start = y * (stride + 1)
         mode = raw[start]
@@ -108,9 +116,9 @@ def read_png(data: bytes) -> tuple[int, int, bytearray]:
                 out += palette[n * 3 : n * 3 + 3]
                 out.append(clear[n] if n < len(clear) else 255)
             elif channels < 3:
-                out += bytes((v[0], v[0], v[0], v[1] if channels == 2 else 255))
+                out += bytes((v[0], v[0], v[0], v[1] if channels == 2 else 0 if bytes(v) == key else 255))
             else:
-                out += bytes(v) if channels == 4 else bytes(v) + b"\xff"
+                out += bytes(v) if channels == 4 else bytes((*v, 0 if bytes(v) == key else 255))
     return width, height, out
 
 
@@ -142,6 +150,23 @@ def pictures(text: str) -> list[bytes]:
     return found
 
 
+def largest_blob(bad: set[int], width: int) -> int:
+    """How many of the pixels in the largest group touch each other at a side."""
+    most = 0
+    while bad:
+        todo = [bad.pop()]
+        size = 0
+        while todo:
+            at = todo.pop()
+            size += 1
+            for near in (at - width, at + width, at - 1, at + 1):
+                if near in bad and (abs(near - at) != 1 or near // width == at // width):
+                    bad.remove(near)
+                    todo.append(near)
+        most = max(most, size)
+    return most
+
+
 def compare(job: tuple[str, str]) -> tuple[bool, str]:
     raw, png = job
     pixels = Path(raw).read_bytes()
@@ -151,15 +176,19 @@ def compare(job: tuple[str, str]) -> tuple[bool, str]:
     want = premultiplied_bgra(want)
     if want == pixels:
         return True, ""
-    total = bad = 0
+    total = 0
+    bad = set()
     for i in range(0, len(pixels), 4):
         if pixels[i : i + 4] != want[i : i + 4]:
             off = [abs(pixels[i + k] - want[i + k]) for k in range(4)]
             total += sum(off)
-            bad += max(off) > EDGE
+            if max(off) > EDGE:
+                bad.add(i // 4)
     mean = total / len(pixels)
-    good = bad <= width * height * EDGE_PART and mean <= MEAN
-    return good, f"{bad} pixels off, mean {mean:.2f}"
+    count = len(bad)
+    blob = largest_blob(bad, width)
+    good = count <= width * height * EDGE_PART and mean <= MEAN and blob <= BLOB
+    return good, f"{count} pixels off, {blob} of them together, mean {mean:.2f}"
 
 
 def fetch() -> Path:
@@ -182,13 +211,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--all", action="store_true", help="fetch and run the whole suite")
     parser.add_argument("-v", "--verbose", action="store_true", help="list every file that differs")
+    parser.add_argument("--sizes", action="store_true", help="list how far off the passing files are")
     args = parser.parse_args()
     files = fetch() if args.all else HOME / "files"
     known = {}
     for line in (HOME / "known.tsv").read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
-            name, _, reason = line.partition("\t")
-            known[name] = reason
+            name, kind, reason = line.split("\t")
+            if kind not in ("pixels", "missing", "error"):
+                sys.exit(f"known.tsv: {name} fails by {kind}?")
+            known[name] = (kind, reason)
     names = [
         name
         for name in sorted(p.relative_to(files).as_posix() for p in files.rglob("*.svg"))
@@ -225,30 +257,33 @@ def main() -> int:
             results = dict(zip([j[0] for j in jobs], pool.map(compare, jobs, chunksize=8)))
     groups: Counter[str] = Counter()
     passed: Counter[str] = Counter()
-    fresh, silent, fixed = [], [], []
+    wrong, silent = [], []
     for i, name in enumerate(names):
         group = name.rsplit("/", 1)[0]
         groups[group] += 1
+        drawn = str(out / f"{i}.raw") in results
         good, detail = results.get(str(out / f"{i}.raw"), (False, "not drawn"))
         missing = lines[i][3]
         passed[group] += good
-        if good:
-            if name in known:
-                fixed.append(name)
-            continue
-        if not missing:
+        # An error names itself in place of what is missing.
+        found = "passes" if good else "error" if not drawn else "missing" if missing else "pixels"
+        kind, reason = known.get(name, ("passes", ""))
+        if found == "pixels":
             silent.append(name)
-        if name not in known:
-            fresh.append(name)
-        if args.verbose or name not in known:
-            print(f"{name}: {detail}; missing: {missing or 'nothing'}; {known.get(name, 'not known')}")
+        said = f"{detail}; missing: {missing or 'nothing'}"
+        if found != kind or (kind == "missing" and reason != missing):
+            wrong.append(f"{name}: {said}; expected: {kind} {reason}".rstrip())
+        elif args.verbose and not good:
+            print(f"{name}: {said}; {reason}")
+        elif args.sizes and detail:
+            print(f"{name}: {detail}")
     if args.verbose:
         for group, count in sorted(groups.items()):
             print(f"{passed[group]:4} of {count:4}  {group}")
     print(f"{sum(passed.values())} of {len(names)} files pass, {len(silent)} differ and report nothing missing")
-    for name in fixed:
-        print(f"now passes, remove it from known.tsv: {name}")
-    return 1 if fresh or fixed else 0
+    for line in wrong:
+        print(f"UNEXPECTED {line}")
+    return 1 if wrong else 0
 
 
 if __name__ == "__main__":

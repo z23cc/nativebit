@@ -247,6 +247,10 @@ ui.driver.register_font([
 
 传单个 `FontFace::installed("Helvetica")` 可使用已安装的字体。用 `italic=true` 标记斜体，`weight=100, max_weight=900` 声明可变字体支持的字重范围。相同斜体设置下的范围不能重叠。优先选择相同斜体设置，其次选最近字重，距离相同时选较轻的。注册值可传给段落或片段，画布和 SVG 用同一宿主的 `family.get().outline_name()`。穷举匹配 `FontFamily` 的代码要加上 `App(_)`。
 
+先用 `face.with_settings(features=[("liga", 0U), ("tnum", 1U)], axes=[("wdth", 85), ("GRAD", 50)])` 建立变体，再注册该变体。把返回的字体族传给段落的 `TextStyle::with_family` 或片段的 `RichRun::new`。不同设置有各自的缓存和注册额度，适合复用，不适合逐帧注册。标签是四个可打印的 ASCII 字符，区分大小写，同一组内不能重复。两组合计超过 64 项、标签无效或轴值非有限数时返回 `None`。超出范围的轴值由排版器按字体范围限制，显式 `wght` 优先于自动字重。字体不支持的标签不生效。字距非零时宿主可以关闭连字。
+
+Web 通过私有 `FontFace` 的 `featureSettings` 和 `variationSettings` 描述符设置，没有通用可变轴描述符的 WebKit 只转交 `wdth`、`wght`、`slnt`，忽略 `GRAD`、`opsz` 等其余轴。Canvas 不能给任意系统字体字符串附加这两组设置，须先注册字体。
+
 仅接受 TTF、OTF，每个文件最多 32 MiB，每个应用最多 32 个字面、64 MiB。文件由应用提供，随包分发时附上字体许可。损坏、格式不支持、描述错误、超过上限、宿主或已安装字体不可用分别返回 `InvalidFont`、`UnsupportedFormat`、`InvalidFace`、`FontLimit`、`Unavailable`。同一应用的窗口共享字体，在输入法组字结束后的帧边界一次发布就绪的字体族。重复请求复用原值。字体只在当前应用有效，关闭应用时释放。确定性回放用界面字体的度量。
 
 Windows 在工作线程上用 DirectWrite 检查文件，通过 `AppContext::poll_dispatch` 接收结果。内存字体需要 Windows 10 1703，可变字重需要 1709 或更新版本。

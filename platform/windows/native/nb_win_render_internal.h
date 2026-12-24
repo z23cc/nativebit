@@ -6,17 +6,20 @@
 #include <d3d11.h>
 #include <dwrite_3.h>
 #include <wrl/client.h>
+#include <vector>
 
 struct NbWinPick {
   const wchar_t *name = nullptr;
   IDWriteFontCollection *collection = nullptr;
   int axis = 0;
+  IDWriteTypography *features = nullptr;
+  const std::vector<DWRITE_FONT_AXIS_VALUE> *axes = nullptr;
 };
 
 bool nb_win_pick_font(int64_t, uint32_t, int, bool, NbWinPick &);
 bool nb_win_apply_font(IDWriteTextLayout *, DWRITE_TEXT_RANGE, const NbWinPick &);
 extern "C" int32_t nb_win_stage_font(int64_t, uint32_t, const uint8_t *, int32_t, int32_t,
-                                     int32_t, int32_t, const uint16_t *, int32_t, int32_t);
+                                     int32_t, int32_t, const uint16_t *, int32_t, const uint32_t *, int32_t, int32_t);
 extern "C" int32_t nb_win_app_outline(int64_t, const uint16_t *, int32_t, const uint16_t *, int32_t,
                                        const double *, int32_t, int32_t, double *, int32_t);
 extern "C" int32_t nb_win_font_state(int64_t, uint32_t);

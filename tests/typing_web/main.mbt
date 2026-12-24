@@ -435,3 +435,29 @@ pub fn register(regular : String, bold : String, high : Int32) -> Unit {
     },
   )
 }
+
+///|
+#export_name("variant")
+pub fn variant(data : String, index : Int32) -> Unit {
+  let face = @engine.FontFace::new(
+    Bytes::from_array(
+      FixedArray::makei(data.length(), i => data.code_unit_at(i).to_byte())[:],
+    ),
+  )
+  let settings = match index {
+    0 => Some(face)
+    1 => face.with_settings(axes=[("wdth", 25)])
+    2 =>
+      face.with_settings(axes=[("wdth", 151), ("GRAD", 150)], features=[
+        ("liga", 0U),
+      ])
+    3 => face.with_settings(axes=[("wdth", -500)])
+    _ => face.with_settings(features=[("pnum", 1U)])
+  }
+  font_status.val = "pending"
+  driver.app().unwrap().host
+  .driver()
+  .register_font([settings.unwrap()], done=r => {
+    font_status.val = if r is Ok(f) { f.outline_name() } else { "invalid" }
+  })
+}

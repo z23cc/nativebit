@@ -481,6 +481,8 @@ const wchar_t *family_of(uint32_t face) {
 // Next to an inline box it has the font and spacing of the paragraph.
 bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts &fonts,
                  int32_t start, int32_t end, bool cut) {
+  bool base_features = false;
+  ComPtr<IDWriteTypography> empty;
   const auto app_face = [&](uint32_t face, DWRITE_TEXT_RANGE range) {
     NbWinPick pick;
     if (!nb_win_pick_font(fonts.handle, face >> 16, weight_of(face), (face & kFaceItalic) != 0, pick))
@@ -490,6 +492,11 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
     if (!pick.collection) {
       if (FAILED(factory->GetSystemFontCollection(&system))) return false;
       pick.collection = system.Get();
+    }
+    if (face == fonts.face) base_features = pick.features != nullptr;
+    if (base_features && !pick.features) {
+      if (!empty && FAILED(factory->CreateTypography(&empty))) return false;
+      pick.features = empty.Get();
     }
     return nb_win_apply_font(layout, range, pick);
   };
@@ -509,7 +516,19 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
       return true;
     }
     const DWRITE_TEXT_RANGE range{static_cast<UINT32>(from - start), static_cast<UINT32>(to - from)};
-    return SUCCEEDED(layout->SetTypography(typography.Get(), range)) &&
+    ComPtr<IDWriteTypography> current, merged;
+    if (FAILED(layout->GetTypography(range.startPosition, &current))) return false;
+    if (current) {
+      if (FAILED(factory->CreateTypography(&merged))) return false;
+      for (UINT32 i = 0; i < current->GetFontFeatureCount(); ++i) {
+        DWRITE_FONT_FEATURE feature{};
+        if (FAILED(current->GetFontFeature(i, &feature))) return false;
+        if (feature.nameTag != DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES &&
+            FAILED(merged->AddFontFeature(feature))) return false;
+      }
+      if (FAILED(merged->AddFontFeature({DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, 0}))) return false;
+    }
+    return SUCCEEDED(layout->SetTypography(merged ? merged.Get() : typography.Get(), range)) &&
            SUCCEEDED(tracked->SetCharacterSpacing(0.0f, gap, 0.0f, range));
   };
   struct Box {
@@ -533,12 +552,10 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
     }
     const DWRITE_TEXT_RANGE range{static_cast<UINT32>(from - start),
                                   static_cast<UINT32>(to - from)};
+    float gap = 0;
     if (tracked) {
-      float gap;
       std::memcpy(&gap, run + kRunWords, sizeof(gap));
-      if (!space(cursor, from, fonts.spacing) || (!box && !space(from, to, gap))) {
-        return false;
-      }
+      if (!space(cursor, from, fonts.spacing)) return false;
       cursor = to;
       if (box) {
         // Typography of its own keeps the letter out of ligatures.
@@ -556,6 +573,7 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
     if (((changed & kFaceWeight) != 0U && FAILED(layout->SetFontWeight(weight_of(face), range))) ||
         ((changed & kFaceItalic) != 0U && FAILED(layout->SetFontStyle(style_of(face), range))) ||
         (changed && ((face | fonts.face) >> 16) && !app_face(face, range)) ||
+        (tracked && !space(from, to, gap)) ||
         (!((face | fonts.face) >> 16) && (changed & kFaceMono) != 0U &&
          FAILED(layout->SetFontFamilyName(family_of(face), range))) ||
         (scale != 1.0f && std::isfinite(scale) && scale > 0.0f &&
@@ -914,6 +932,8 @@ HRESULT translate_color(IDWriteFactory4 *factory, const DWRITE_GLYPH_RUN &run,
 // The collection holds exactly one source. DirectWrite never substitutes a different
 // file merely because two fonts have the same family name.
 struct PrivateFace {
+  ComPtr<IDWriteTypography> features;
+  std::vector<DWRITE_FONT_AXIS_VALUE> axisValues;
   ComPtr<IDWriteFactory5> factory;
   ComPtr<IDWriteInMemoryFontFileLoader> loader;
   ComPtr<IDWriteFontCollection1> collection;
@@ -1426,7 +1446,7 @@ uint32_t shape_text(int64_t handle, const uint16_t *utf16, int32_t len, float si
 
 extern "C" int32_t nb_win_stage_font(int64_t handle, uint32_t slot, const uint8_t *data,
     int32_t count, int32_t lo, int32_t hi, int32_t italic, const uint16_t *name, int32_t len,
-    int32_t last) {
+    const uint32_t *settings, int32_t words, int32_t last) {
   auto *app = app_from(handle);
   if (!app || !slot || slot > 255) return 0;
   auto &d = *app->dwrite;
@@ -1438,6 +1458,18 @@ extern "C" int32_t nb_win_stage_font(int64_t handle, uint32_t slot, const uint8_
     face->lo = lo;
     face->hi = hi;
     face->italic = italic != 0;
+    for (int i = 0; i + 1 < words; i += 2) {
+      const uint32_t tag = _byteswap_ulong(settings[i] & 0x7fffffff);
+      if (settings[i] >> 31) {
+        float value;
+        std::memcpy(&value, settings + i + 1, sizeof(value));
+        face->axisValues.push_back({static_cast<DWRITE_FONT_AXIS_TAG>(tag), value});
+      } else {
+        if (!face->features && FAILED(d.factory->CreateTypography(&face->features))) return 0;
+        if (FAILED(face->features->AddFontFeature(
+            {static_cast<DWRITE_FONT_FEATURE_TAG>(tag), settings[i + 1]}))) return 0;
+      }
+    }
     if (len > 0) face->family.assign(reinterpret_cast<const wchar_t *>(name), static_cast<size_t>(len));
     else if (count > 0) face->bytes.assign(data, data + count);
     batch->faces.push_back(std::move(face));
@@ -1495,7 +1527,7 @@ bool nb_win_pick_font(int64_t handle, uint32_t slot, int weight, bool italic, Nb
     if (score < best || (score == best && w < picked)) {
       best = score;
       picked = w;
-      pick = {f->family.c_str(), f->collection.Get(), f->lo == f->hi ? 0 : w};
+      pick = {f->family.c_str(), f->collection.Get(), f->lo == f->hi ? 0 : w, f->features.Get(), &f->axisValues};
     }
   }
   return pick.name != nullptr;
@@ -1504,10 +1536,15 @@ bool nb_win_pick_font(int64_t handle, uint32_t slot, int weight, bool italic, Nb
 bool nb_win_apply_font(IDWriteTextLayout *layout, DWRITE_TEXT_RANGE range, const NbWinPick &pick) {
   if (FAILED(layout->SetFontCollection(pick.collection, range)) ||
       FAILED(layout->SetFontFamilyName(pick.name, range))) return false;
+  if (pick.features && FAILED(layout->SetTypography(pick.features, range))) return false;
+  std::vector<DWRITE_FONT_AXIS_VALUE> values;
+  if (pick.axes) values = *pick.axes;
+  if (pick.axis && std::none_of(values.begin(), values.end(),
+      [](const auto &v) { return v.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT; }))
+    values.push_back({DWRITE_FONT_AXIS_TAG_WEIGHT, static_cast<float>(pick.axis)});
   ComPtr<IDWriteTextLayout4> axes;
-  if (FAILED(layout->QueryInterface(IID_PPV_ARGS(&axes)))) return pick.axis == 0;
-  DWRITE_FONT_AXIS_VALUE value{DWRITE_FONT_AXIS_TAG_WEIGHT, static_cast<float>(pick.axis)};
-  return SUCCEEDED(axes->SetFontAxisValues(&value, pick.axis ? 1U : 0U, range));
+  if (FAILED(layout->QueryInterface(IID_PPV_ARGS(&axes)))) return values.empty();
+  return SUCCEEDED(axes->SetFontAxisValues(values.data(), static_cast<UINT32>(values.size()), range));
 }
 
 bool nb_win_dwrite_init(NbWinAppContext *app) {

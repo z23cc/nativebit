@@ -79,3 +79,32 @@ test "rejected fonts never publish or spend a slot, pending requests share the f
   assert_eq(calls, 40)
   assert_eq((book.bytes, book.count), (0, 0))
 }
+
+///|
+test "OpenType variants freeze their tags and have distinct slots for features and axes" {
+  let face = fixture_face()
+  for tag in ["", "ab", "abcd!", "abc\n", "漢abc"] {
+    assert_true(face.with_settings(features=[(tag, 1U)]) is None)
+  }
+  for x in [0.0F / 0.0F, 1.0F / 0.0F, -1.0F / 0.0F] {
+    assert_true(face.with_settings(axes=[("wdth", x)]) is None)
+  }
+  assert_true(face.with_settings(axes=[("wdth", 25), ("wdth", 50)]) is None)
+  let axes : Array[(String, Float)] = [("wdth", 25)]
+  let narrow = face.with_settings(axes~).unwrap()
+  let split = face.with_settings(features=[("liga", 0U)], axes~).unwrap()
+  axes.clear()
+  let words = split.setting_words()
+  assert_eq(words.length(), 4)
+  assert_eq(words[0], 0x6c696761U)
+  assert_eq(words[1], 0U)
+  assert_eq(words[2], 0xf7647468U)
+  assert_eq(words[3], 25.0F.reinterpret_as_uint())
+  let book = FontBook::deterministic(DeterministicMetricsShaper::new())
+  let seen = []
+  for f in [face, narrow, split, split] {
+    book.register([f], done=r => seen.push(r))
+  }
+  assert_true(book.flush())
+  assert_true(seen[0] != seen[1] && seen[1] != seen[2] && seen[2] == seen[3])
+}

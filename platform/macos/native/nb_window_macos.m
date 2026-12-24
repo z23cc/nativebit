@@ -5593,18 +5593,20 @@ int32_t nb_host_bench_request_close(int64_t window_handle) {
 
 // Called on the owner thread. Only complete batches are ever exposed to a shaper.
 int32_t nb_mac_stage_font(int64_t handle, uint32_t slot, const uint8_t *bytes, int32_t count,
-                          int32_t lo, int32_t hi, int32_t italic, const uint16_t *name, int32_t len) {
+                          int32_t lo, int32_t hi, int32_t italic, const uint16_t *name, int32_t len,
+                          const uint32_t *settings, int32_t words) {
   @autoreleasepool {
     NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)handle;
     if (!app || !slot || slot > 255) return 0;
     @try {
       if (!app.pendingFonts) app.pendingFonts = [NSMutableDictionary dictionary];
       NSMutableArray *faces = app.pendingFonts[@(slot)] ?: [NSMutableArray array];
+      NSMutableDictionary *item = [@{@"lo": @(lo), @"hi": @(hi), @"italic": @(italic)} mutableCopy];
       if (len > 0) {
         CTFontRef installed = nb_named_font(name, len, 16, 400, false);
         if (!installed) return 0;
         CFRelease(installed);
-        [faces addObject:@{@"name": [NSData dataWithBytes:name length:2 * (NSUInteger)len]}];
+        item[@"name"] = [NSData dataWithBytes:name length:2 * (NSUInteger)len];
       } else {
         NSData *data = [NSData dataWithBytes:bytes length:(NSUInteger)count];
         // Collections were rejected before this call. Do not enumerate every named variable instance.
@@ -5627,9 +5629,27 @@ int32_t nb_mac_stage_font(int64_t handle, uint32_t slot, const uint8_t *bytes, i
           [app.pendingFonts removeObjectForKey:@(slot)];
           return 0;
         }
-        [faces addObject:@{@"descriptor": descriptor, @"lo": @(lo), @"hi": @(hi),
-                           @"italic": @(italic)}];
+        item[@"descriptor"] = descriptor;
       }
+      if (words) {
+        NSMutableArray *features = [NSMutableArray array];
+        NSMutableDictionary *axes = [NSMutableDictionary dictionary];
+        for (int i = 0; i + 1 < words; i += 2) {
+          uint32_t tag = settings[i], bits = settings[i + 1];
+          if (tag >> 31) {
+            float value; memcpy(&value, &bits, sizeof(value));
+            axes[@(tag & 0x7fffffff)] = @(value);
+          } else {
+            uint32_t be = CFSwapInt32HostToBig(tag);
+            NSString *name4 = [[NSString alloc] initWithBytes:&be length:4 encoding:NSASCIIStringEncoding];
+            [features addObject:@{(__bridge NSString *)kCTFontOpenTypeFeatureTag: name4,
+                                  (__bridge NSString *)kCTFontOpenTypeFeatureValue: @(bits)}];
+          }
+        }
+        item[@"features"] = features;
+        item[@"axes"] = axes;
+      }
+      [faces addObject:item];
       app.pendingFonts[@(slot)] = faces;
       return 1;
     } @catch (NSException *error) {

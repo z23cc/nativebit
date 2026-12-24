@@ -22,6 +22,38 @@ fn fonts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       }
     }
   })
+  d.section(sc, page, "Roboto Flex", "Width, grade and ligatures", body => {
+    let face = @fonts.roboto_flex()
+    for
+      (label, variant) in [
+        ("Default", face),
+        ("wdth 25", face.with_settings(axes=[("wdth", 25)]).unwrap()),
+        (
+          "wdth 151 · GRAD 150 · liga off",
+          face
+          .with_settings(axes=[("wdth", 151), ("GRAD", 150)], features=[
+            ("liga", 0U),
+          ])
+          .unwrap(),
+        ),
+      ] {
+      let font = sc.signal(@engine.FontFamily::Ui)
+      ui.driver.register_font([variant], done=r => {
+        if !sc.is_disposed() && r is Ok(f) {
+          font.set(f)
+        }
+      })
+      d.note(sc, body, () => label)
+      ui.rich_text(
+        sc,
+        body,
+        () => [@widgets.RichRun::new("Flex fi 12", family=font.get())],
+        size=24,
+        color=p => p.text_primary,
+      )
+      |> ignore
+    }
+  })
   d.section(
     sc,
     page,

@@ -741,13 +741,19 @@ test "only application text remains in Latin script across the catalog" {
       #|Switch profiles here without changing the system.
       #|== fonts ==
       #|Lilex
+      #|Default
+      #|wdth 25
       #|Bold · 700
+      #|Flex fi 12
       #|Failed → Ui
+      #|Roboto Flex
       #|Hello, 世界 🌏
       #|Mixed scripts
       #|Regular · 400
       #|Aa Bb 0123 {} =>
       #|Unavailable → Ui
+      #|Width, grade and ligatures
+      #|wdth 151 · GRAD 150 · liga off
       #|Compare with the interface font
       #|The system supplies missing glyphs.
       #|A monospaced family bundled with the catalog.

@@ -461,7 +461,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-host-views
-          path: _build/windows/views.bmp
+          path: |
+            _build/windows/views.bmp
+            _build/windows/type.bmp
           if-no-files-found: error
 
       - name: Exchange messages, close and reopen Win32 peers on WARP

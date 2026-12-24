@@ -1,5 +1,5 @@
 ///|
-#borrow(bytes, name)
+#borrow(bytes, name, settings)
 extern "C" fn stage_font(
   handle : Int64,
   slot : UInt32,
@@ -10,6 +10,8 @@ extern "C" fn stage_font(
   italic : Bool,
   name : String,
   len : Int32,
+  settings : FixedArray[UInt32],
+  words : Int32,
 ) -> Int32 = "nb_mac_stage_font"
 
 ///|
@@ -65,6 +67,7 @@ pub fn AppContext::fonts(self : AppContext) -> @signal.FontHost {
       }
       for f in faces {
         let name = f.installed.unwrap_or("")
+        let settings = f.setting_words()
         if stage_font(
             self.handle,
             slot,
@@ -75,6 +78,8 @@ pub fn AppContext::fonts(self : AppContext) -> @signal.FontHost {
             f.italic,
             name,
             name.length(),
+            settings,
+            settings.length(),
           ) ==
           0 {
           return finish(

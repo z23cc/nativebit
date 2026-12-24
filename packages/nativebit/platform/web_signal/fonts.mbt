@@ -9,6 +9,7 @@ fn font_stage(
   high : Int32,
   italic : Bool,
   last : Bool,
+  settings : String,
 ) -> Unit = "host" "font_stage"
 
 ///|
@@ -72,6 +73,7 @@ pub fn web_fonts(shaper : @web.WebTextShaper) -> WebFonts {
         if end == total {
           load.face += 1
           load.offset = 0
+          let words = f.setting_words()
           font_stage(
             load.slot,
             f.installed.unwrap_or(""),
@@ -79,6 +81,7 @@ pub fn web_fonts(shaper : @web.WebTextShaper) -> WebFonts {
             f.max_weight,
             f.italic,
             load.face == load.faces.length(),
+            words.iter().to_array().map(w => w.to_string()).join(","),
           )
         }
       }

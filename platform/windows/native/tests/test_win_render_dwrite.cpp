@@ -1661,7 +1661,7 @@ void test_private_fonts(int64_t app) {
   };
   const auto stage = [&](uint32_t slot, const std::vector<uint8_t> &data, int lo, int hi, bool last) {
     CHECK(nb_win_stage_font(app, slot, data.data(), static_cast<int32_t>(data.size()), lo, hi,
-                            0, nullptr, 0, last) == 1);
+                            0, nullptr, 0, nullptr, 0, last) == 1);
   };
   const auto wait = [&](uint32_t slot) {
     const auto end = Clock::now() + std::chrono::seconds(20);
@@ -1708,6 +1708,58 @@ void test_private_fonts(int64_t app) {
     return result;
   };
   CHECK(path(400) != path(700));
+
+  const auto flex = load(L"apps/catalog/fonts/Flex.ttf");
+  const auto variant = [&](uint32_t slot, std::initializer_list<uint32_t> options) {
+    CHECK(nb_win_stage_font(app, slot, flex.data(), length(flex), 400, 400, 0, nullptr, 0,
+                            options.begin(), static_cast<int32_t>(options.size()), 1) == 1);
+    CHECK(wait(slot) == 1);
+  };
+  constexpr uint32_t wdth = 0xf7647468, grad = 0xc7524144, liga = 0x6c696761;
+  variant(5, {});
+  variant(6, {wdth, bits(25)});
+  variant(7, {wdth, bits(151), grad, bits(150), liga, 0});
+  variant(8, {wdth, bits(-500)});
+  variant(9, {0x706e756d, 1});  // pnum
+  nb_win_publish_fonts(app);
+  constexpr uint16_t phrase[]{'F', 'l', 'e', 'x', ' ', 'f', 'i', ' ', '1', '2'};
+  const auto sample = [&](uint32_t slot) {
+    return shape_styled(app, phrase, 24, -1, {slot << 16, 0});
+  };
+  const auto plain = sample(5), narrow = sample(6), wide = sample(7);
+  const auto limit = sample(8), split = sample(9);
+  std::printf("VARIANTS %.3f %.3f %.3f clamp=%.3f pnum=%.3f\n", plain.width, narrow.width,
+              wide.width, limit.width, split.width);
+  CHECK(narrow.width < plain.width && plain.width < wide.width);
+  CHECK(std::abs(narrow.width - limit.width) < 0.01f);
+  CHECK(std::abs(plain.width - split.width) > 0.01f);
+  const auto mixed_width = shape_styled(app, phrase, 24, -1,
+      {5U << 16, 0, 0, 4, 6U << 16, bits(1.0f), 0});
+  CHECK(narrow.width < mixed_width.width && mixed_width.width < plain.width);
+  const auto target = nb_host_offscreen_create(app, kWidth, kHeight);
+  CHECK(submit(target, base_packet(rgba(24, 32, 48), {
+      draw_shape(plain.id, 1, 8, 5), draw_shape(narrow.id, 1, 8, 45),
+      draw_shape(wide.id, 1, 8, 85)}, {})) == NB_SUBMIT_ACCEPTED);
+  std::vector<uint8_t> pixels(kWidth * kHeight * 4);
+  CHECK(nb_host_offscreen_read_rgba(target, pixels.data(), length(pixels)) == length(pixels));
+  for (size_t i = 0; i < pixels.size(); i += 4) std::swap(pixels[i], pixels[i + 2]);
+  BITMAPFILEHEADER bmp{};
+  BITMAPINFOHEADER info{};
+  info.biSize = sizeof(info);
+  info.biWidth = kWidth;
+  info.biHeight = -kHeight;
+  info.biPlanes = 1;
+  info.biBitCount = 32;
+  bmp.bfType = 0x4d42;
+  bmp.bfOffBits = sizeof(bmp) + sizeof(info);
+  bmp.bfSize = bmp.bfOffBits + static_cast<DWORD>(pixels.size());
+  std::ofstream out("_build/windows/type.bmp", std::ios::binary);
+  out.write(reinterpret_cast<const char *>(&bmp), sizeof(bmp));
+  out.write(reinterpret_cast<const char *>(&info), sizeof(info));
+  out.write(reinterpret_cast<const char *>(pixels.data()), length(pixels));
+  CHECK(out.good());
+  nb_host_offscreen_destroy(target);
+  for (auto s : {plain, narrow, wide, limit, split, mixed_width}) release(app, s.id);
 
   wchar_t filename[MAX_PATH]{};
   const DWORD len = GetEnvironmentVariableW(L"NB_HAN_FONT", filename, MAX_PATH);

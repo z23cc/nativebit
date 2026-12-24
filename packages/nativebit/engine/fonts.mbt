@@ -12,6 +12,8 @@ pub(all) enum FontError {
 /// One TTF or OTF face. Set max_weight above weight for a variable weight range.
 #derive(Eq)
 pub struct FontFace {
+  priv features : Array[(String, UInt32)]
+  priv axes : Array[(String, Float)]
   installed : String?
   bytes : Bytes
   weight : Int32
@@ -28,6 +30,8 @@ pub fn FontFace::new(
 ) -> FontFace {
   {
     bytes,
+    features: [],
+    axes: [],
     installed: None,
     weight,
     max_weight: max_weight.unwrap_or(weight),
@@ -38,6 +42,56 @@ pub fn FontFace::new(
 ///|
 pub fn FontFace::installed(name : String) -> FontFace {
   { ..FontFace::new(b""), installed: Some(name), }
+}
+
+///|
+/// Register a variant once and use its family on the paragraph or on individual runs.
+/// Tags are four printable ASCII bytes. Each tag occurs at most once per list.
+pub fn FontFace::with_settings(
+  self : FontFace,
+  features~ : Array[(String, UInt32)] = [],
+  axes~ : Array[(String, Float)] = [],
+) -> FontFace? {
+  let unique = (tags : Array[String]) => {
+    let seen = Map([])
+    for tag in tags {
+      guard tag.length() == 4 &&
+        tag.iter().all(c => c is (' '..<='~')) &&
+        !seen.contains(tag) else {
+        return false
+      }
+      seen[tag] = ()
+    }
+    true
+  }
+  guard features.length() + axes.length() <= 64 &&
+    axes.all(a => a.1.is_finite()) &&
+    unique(features.map(f => f.0)) &&
+    unique(axes.map(a => a.0)) else {
+    return None
+  }
+  Some({ ..self, features: features.copy(), axes: axes.copy(), })
+}
+
+///|
+/// Registration only. Pairs of tag (big endian, top bit for axes) and value.
+pub fn FontFace::setting_words(self : FontFace) -> FixedArray[UInt32] {
+  let out = []
+  let add = (tag : String, kind : UInt32, value : UInt32) => {
+    let mut key = 0U
+    for c in tag {
+      key = (key << 8) | c.to_int().reinterpret_as_uint()
+    }
+    out.push(key | kind)
+    out.push(value)
+  }
+  for (tag, n) in self.features {
+    add(tag, 0U, n)
+  }
+  for (tag, x) in self.axes {
+    add(tag, 0x80000000U, x.reinterpret_as_uint())
+  }
+  FixedArray::from_array(out[:])
 }
 
 ///|

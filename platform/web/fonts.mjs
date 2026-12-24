@@ -62,13 +62,33 @@ export function connectFonts({ shaper, wake, canvas }) {
       pending.set(id, blob => blob ? resolve(blob) : reject());
     });
   }
-  async function load(bytes, name, weight, high, italic) {
+  async function load(bytes, name, weight, high, italic, settings) {
     const alias = "nb-app-face-" + ++serial;
     const url = name ? null : URL.createObjectURL(await check(bytes, weight, high));
     try {
       const src = name ? 'local("' + name.replace(/["\\\p{Cc}]/gu, "\\$&") + '")' : "url(" + url + ")";
-      const face = new FontFace(alias, src, { weight: weight === high ? String(weight) : weight + " " + high,
-        style: italic ? "italic" : "normal" });
+      const features = [], axes = [], descriptors = {
+        weight: weight === high ? String(weight) : weight + " " + high,
+        style: italic ? "italic" : "normal",
+      };
+      const words = new Uint32Array(settings ? settings.split(",").map(Number) : []);
+      const values = new Float32Array(words.buffer);
+      for (let i = 0; i < words.length; i += 2) {
+        const k = words[i], axis = k >>> 31;
+        const tag = String.fromCharCode(k >>> 24 & 127, k >>> 16 & 255, k >>> 8 & 255, k & 255);
+        // WebKit exposes the three CSS axes but no general variationSettings descriptor.
+        if (axis && !("variationSettings" in FontFace.prototype)) {
+          const value = values[i + 1];
+          if (tag === "wdth") descriptors.stretch = Math.max(0.01, value) + "%";
+          if (tag === "wght") descriptors.weight = String(Math.max(1, Math.min(1000, value)));
+          if (tag === "slnt") descriptors.style = "oblique " + Math.max(-90, Math.min(90, -value)) + "deg";
+        }
+        (axis ? axes : features).push(JSON.stringify(tag) + " " + (axis ? values[i + 1] : words[i + 1]));
+      }
+      const face = new FontFace(alias, src, {
+        featureSettings: features.join(",") || "normal", variationSettings: axes.join(",") || "normal",
+        ...descriptors,
+      });
       await face.load();
       return { face, weight, high, italic };
     } finally { if (url) URL.revokeObjectURL(url); }
@@ -89,11 +109,11 @@ export function connectFonts({ shaper, wake, canvas }) {
         bytes[at + i + 1] = code >> 8;
       }
     },
-    font_stage(slot, name, weight, high, italic, last) {
+    font_stage(slot, name, weight, high, italic, last, settings) {
       const batch = batches.get(slot) ?? { faces: [], remaining: 0, state: 0 };
       batches.set(slot, batch);
       batch.remaining++;
-      const request = load(bytes, name, weight, high, italic);
+      const request = load(bytes, name, weight, high, italic, settings);
       bytes = null;
       batch.last = last;
       request.then(face => batch.faces.push(face), () => batch.error = name ? -2 : -1).then(() => {

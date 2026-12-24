@@ -172,3 +172,41 @@ test "the atlas keeps the two rasterizations of one variable glyph" {
   }
   assert_true(ink(0) > 0 && ink(100) > ink(0) * 11 / 10)
 }
+
+///|
+test "OpenType settings shape distinct instances and respect the font's width limits" {
+  let ctx = @mac.AppContext::new()
+  defer ctx.destroy()
+  let d = font_driver(ctx)
+  defer d.set_surface_host(None)
+  let shaper = @mac.MacosTextShaper::new(ctx)
+  let sample = (
+    axes : Array[(String, Float)],
+    features : Array[(String, UInt32)],
+  ) => {
+    let mut family : @engine.FontFamily = Ui
+    d.register_font(
+      [@fonts.roboto_flex().with_settings(axes~, features~).unwrap()],
+      done=r => if r is Ok(f) { family = f },
+    )
+    d.publish_fonts()
+    guard family is App(_) else { abort("no family") }
+    let style = {
+      ..@engine.TextStyle::default().with_family(family),
+      font_size_pt: 36.0,
+    }
+    let p = @engine.TextLayoutPort::shape_styled(
+      shaper,
+      @engine.StyledText::new("Flex fi 12", style, -1),
+    )
+    @engine.TextLayoutPort::release_shape(shaper, p.shape_id)
+    p.width_pt
+  }
+  let plain = sample([], [])
+  let narrow = sample([("wdth", 25)], [])
+  let wide = sample([("wdth", 151), ("GRAD", 150)], [("liga", 0U)])
+  assert_true(narrow < plain && wide > plain)
+  assert_eq(narrow, sample([("wdth", -500)], []))
+  assert_eq(plain, sample([("FAKE", 42)], []))
+  assert_true(plain > sample([], [("pnum", 1U)]))
+}

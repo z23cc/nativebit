@@ -942,17 +942,20 @@ static CTFontRef nb_app_font(NbAppContext *app, uint32_t slot, double size, int 
     }
   }
   if (!pick) return NULL;
-  if (pick[@"name"]) {
-    NSData *data = pick[@"name"];
-    return nb_named_font(data.bytes, (int32_t)data.length / 2, size, weight, italic);
-  }
-  CTFontDescriptorRef base = (__bridge CTFontDescriptorRef)pick[@"descriptor"];
-  if ([pick[@"lo"] isEqual:pick[@"hi"]]) return CTFontCreateWithFontDescriptor(base, size, NULL);
-  NSDictionary *attrs = @{(__bridge NSString *)kCTFontVariationAttribute: @{@(0x77676874): @(picked)}};
-  CTFontDescriptorRef d = CTFontDescriptorCreateCopyWithAttributes(base, (__bridge CFDictionaryRef)attrs);
-  if (!d) return NULL;
-  CTFontRef font = CTFontCreateWithFontDescriptor(d, size, NULL);
-  CFRelease(d);
+  NSData *data = pick[@"name"];
+  CTFontRef base = data ? nb_named_font(data.bytes, (int32_t)data.length / 2, size, weight, italic)
+                        : CTFontCreateWithFontDescriptor((__bridge CTFontDescriptorRef)pick[@"descriptor"], size, NULL);
+  if (!base || (!pick[@"features"] && [pick[@"lo"] isEqual:pick[@"hi"]])) return base;
+  NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+  NSMutableDictionary *axes = [pick[@"axes"] mutableCopy] ?: [NSMutableDictionary dictionary];
+  if (![pick[@"lo"] isEqual:pick[@"hi"]] && !axes[@(0x77676874)]) axes[@(0x77676874)] = @(picked);
+  if (axes.count) attrs[(__bridge NSString *)kCTFontVariationAttribute] = axes;
+  if ([pick[@"features"] count]) attrs[(__bridge NSString *)kCTFontFeatureSettingsAttribute] = pick[@"features"];
+  // Reopening a modified descriptor can lose a private font's backing data.
+  CTFontDescriptorRef d = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
+  CTFontRef font = d ? CTFontCreateCopyWithAttributes(base, size, NULL, d) : NULL;
+  CFRelease(base);
+  if (d) CFRelease(d);
   return font;
 }
 

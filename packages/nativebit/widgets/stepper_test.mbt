@@ -1,4 +1,12 @@
 ///|
+fn step_body(step : UInt64) -> UInt64 {
+  @widgets.part_key(
+    @widgets.part_key(@widgets.part_key(90UL, 0x53545053UL), step),
+    0x53544244UL,
+  )
+}
+
+///|
 fn wizard_steps() -> Array[@widgets.Step] {
   [
     @widgets.Step::new(1UL, "Cart", description="Items"),
@@ -32,9 +40,9 @@ test "stepper says the current step in words and opens enabled steps only" {
   )
   f.frame()
   assert_eq(f.ax_by_key(90UL).role, 6U)
-  let body2 = @widgets.part_key(2UL, 0x53544244UL)
+  let body2 = step_body(2UL)
   assert_eq(f.ax_by_key(body2).label, "Payment, current step")
-  let body1 = @widgets.part_key(1UL, 0x53544244UL)
+  let body1 = step_body(1UL)
   assert_eq(f.ax_by_key(body1).label, "Cart, completed")
   // One Tab stop, arrows walk the steps, Return opens, disabled never opens.
   f.step_key(@engine.vk_tab)
@@ -43,7 +51,7 @@ test "stepper says the current step in words and opens enabled steps only" {
   assert_true(f.on(body1))
   f.step_key(@engine.vk_return)
   assert_eq(opened, [1UL])
-  f.click_key(@widgets.part_key(3UL, 0x53544244UL))
+  f.click_key(step_body(3UL))
   f.frame()
   assert_eq(opened, [1UL])
   assert_true(root.is_alive())
@@ -61,10 +69,5 @@ test "stepper without on_open takes no input and folds when there is no room" {
     texts.iter().any(t => t.has_prefix("Step 2 of 3")),
     msg="folded stepper",
   )
-  assert_false(
-    f
-    .scene()
-    .find_unique_by_key(@widgets.part_key(1UL, 0x53544244UL))
-    .is_present(),
-  )
+  assert_false(f.scene().find_unique_by_key(step_body(1UL)).is_present())
 }

@@ -13,3 +13,4 @@ for app in "$out/window" "$out/signal/_build/native/debug/build/linux/counter/ma
   GDK_BACKEND=x11 GDK_SCALE=2 dbus-run-session -- xvfb-run -a timeout 30 "$app"
   GDK_BACKEND=wayland WAYLAND_DISPLAY=wayland-nb dbus-run-session -- timeout 30 "$app"
 done
+sh scripts/test_linux_access.sh "$out"

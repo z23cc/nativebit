@@ -93,7 +93,7 @@ void Window::listen() {
                                                      GdkModifierType state,Window *w) {
     w->key(c,sym,code,state,false);
   }),this);
-  gtk_widget_add_controller(widget,keys);
+  gtk_widget_add_controller(access ? GTK_WIDGET(shell) : widget,keys);
   auto click = gtk_gesture_click_new();
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click),0);
   auto button = +[](GtkGestureClick *g,int,double x,double y,Window *w) {

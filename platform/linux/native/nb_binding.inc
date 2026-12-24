@@ -48,14 +48,15 @@ int nb_host_window_ax_stage_value_chunk(int64_t handle,uint32_t rev,uint64_t id,
   catch (const std::bad_alloc &) { return 0; }
 }
 int nb_host_window_publish_ax_snapshot(int64_t handle,const uint8_t *data,int length) {
-  try { return handle && window(handle)->ax.publish(data,length); }
+  try {
+    if (!handle || !window(handle)->ax.publish(data,length)) return 0;
+    if (nb_host_window_ax_is_active(handle)) window(handle)->syncPeers();
+    return 1;
+  }
   catch (const std::bad_alloc &) { return 0; }
 }
-int nb_host_window_ax_is_active(int64_t) { return 0; }
-int nb_host_window_ax_check_inactivity(int64_t,uint64_t) { return 0; }
 int nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int,int,const uint8_t *,
                               const int *,int,const int *,int,int) { return 0; }
-int nb_host_take_ax_action(int64_t,uint64_t,uint32_t *,uint64_t *,uint8_t *,int,int *) { return 0; }
 
 int nb_host_dialog_read(int64_t,uint64_t,uint32_t *,uint32_t *,uint8_t *,int,int *) { return 0; }
 void nb_host_dialog_release(int64_t,uint64_t) {}

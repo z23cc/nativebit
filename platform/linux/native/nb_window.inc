@@ -29,6 +29,13 @@ struct Window {
   GdkDrag *dragging=nullptr;
   int dragResult=-1;
   Snapshot ax;
+  GtkWidget *access=nullptr;
+  std::vector<GtkWidget *> peers;
+  bool syncing=false, axActive=false, axExpired=false;
+  GDBusProxy *status=nullptr;
+  void watchAccess();
+  void syncPeers();
+  void queueAction(GtkWidget *,uint32_t,const std::string &value={});
   Ime ime{};
   std::vector<float> drag;
   App *app;
@@ -69,6 +76,10 @@ struct Window {
 
   ~Window() {
     if (!shell) return;
+    syncing=true;
+    for (auto peer:peers) g_signal_handlers_disconnect_by_data(peer,this);
+    g_object_set_data(G_OBJECT(shell),"nb-window",nullptr);
+    g_clear_object(&status);
     cancelPaste();
     if (dragging) {
       g_signal_handlers_disconnect_by_data(dragging,this);
@@ -150,7 +161,15 @@ struct Window {
     gtk_widget_set_focusable(GTK_WIDGET(area),TRUE);
     // The request is for the content. A GTK client title bar consumes part of a window default size.
     gtk_widget_set_size_request(GTK_WIDGET(area),w,h);
-    gtk_window_set_child(shell,GTK_WIDGET(area));
+    if (g_strcmp0(g_getenv("GTK_A11Y"),"none")) {
+      auto overlay=gtk_overlay_new();
+      gtk_overlay_set_child(GTK_OVERLAY(overlay),GTK_WIDGET(area));
+      access=gtk_fixed_new();
+      gtk_widget_set_can_target(access,FALSE);
+      gtk_widget_set_opacity(access,0);
+      gtk_overlay_add_overlay(GTK_OVERLAY(overlay),access);
+      gtk_window_set_child(shell,overlay);
+    } else gtk_window_set_child(shell,GTK_WIDGET(area));
     g_signal_connect(area,"render",G_CALLBACK(render),this);
     g_signal_connect(area,"resize",G_CALLBACK(+[](GtkGLArea *,int,int,Window *win) {
       win->resize();
@@ -166,6 +185,7 @@ struct Window {
     gtk_widget_realize(GTK_WIDGET(area));
     if (gtk_gl_area_get_error(area)) return false;
     if (!gdk_gl_context_is_shared(gtk_gl_area_get_context(area),app->device.desktop)) return false;
+    if (access) watchAccess();
     app->windows.emplace(id,this);
     return true;
   }

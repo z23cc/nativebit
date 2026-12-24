@@ -145,7 +145,8 @@ struct Plane final : NbWinViews {
   ComPtr<ID3D11Device> gpu;
   ComPtr<IDCompositionDevice> device;
   ComPtr<IDCompositionTarget> target;
-  ComPtr<IDCompositionVisual> root, top;
+  ComPtr<IDCompositionVisual> root, top, backing;
+  uint32_t clear = 0;
   ComPtr<IDCompositionSurface> surface;
   ComPtr<ID3D11VertexShader> vertex;
   ComPtr<ID3D11PixelShader> pixel;
@@ -464,6 +465,7 @@ struct Plane final : NbWinViews {
     surface.Reset();
     root.Reset();
     top.Reset();
+    backing.Reset();
     target.Reset();
     device.Reset();
     ComPtr<IDXGIDevice> dxgi;
@@ -512,6 +514,41 @@ struct Plane final : NbWinViews {
                            std::fabs(staged.scale - h.scale_factor) > 1e-4f))
       return E_INVALIDARG;
     if (dev != gpu.Get()) TRY(reset(dev));
+    // Cloaked controls can temporarily have no image. Keep the window clear
+    // color below the holes even when the HWND has no redirection bitmap.
+    if (!backing || clear != h.clear_rgba || width != h.viewport_w_px || height != h.viewport_h_px) {
+      ComPtr<IDCompositionVisual> base;
+      ComPtr<IDCompositionSurface> fill;
+      TRY(device->CreateVisual(&base));
+      TRY(device->CreateSurface(1,1,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_PREMULTIPLIED,&fill));
+      ComPtr<IDXGISurface> image;
+      POINT off{};
+      TRY(fill->BeginDraw(nullptr,IID_PPV_ARGS(&image),&off));
+      ComPtr<ID3D11Texture2D> tex;
+      HRESULT hr = image.As(&tex);
+      if (SUCCEEDED(hr)) {
+        uint32_t c = h.clear_rgba;
+        uint32_t bgra = 0xff000000u | ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255);
+        UINT x = UINT(off.x), y = UINT(off.y);
+        D3D11_BOX box{x,y,0,x+1,y+1,1};
+        ComPtr<ID3D11DeviceContext> ctx;
+        gpu->GetImmediateContext(&ctx);
+        NbWinSrwWriteGuard guard(&win->app->render_lock);
+        ctx->UpdateSubresource(tex.Get(),0,&box,&bgra,4,0);
+      }
+      tex.Reset();
+      image.Reset();
+      TRY(fill->EndDraw());
+      TRY(hr);
+      TRY(base->SetContent(fill.Get()));
+      TRY(base->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR));
+      D2D_MATRIX_3X2_F scale{};
+      scale._11 = float(h.viewport_w_px);
+      scale._22 = float(h.viewport_h_px);
+      TRY(base->SetTransform(scale));
+      backing = base;
+      clear = h.clear_rgba;
+    }
     for (auto& p : staged.rows) {
       auto it = slots.find(p.id);
       if (it == slots.end() || it->second.retired) continue;
@@ -581,6 +618,7 @@ struct Plane final : NbWinViews {
 
   HRESULT present(ID3D11Texture2D* scene) override {
     TRY(root->RemoveAllVisuals());
+    TRY(root->AddVisual(backing.Get(), FALSE, nullptr));
     for (auto& p : staged.rows) {
       auto it = slots.find(p.id);
       if (it == slots.end() || it->second.retired) continue;
@@ -637,6 +675,12 @@ struct Plane final : NbWinViews {
       MapWindowPoints(nullptr, win->hwnd, reinterpret_cast<POINT*>(&r), 2);
       LONG w = std::max(1L, std::lround(p.w / p.zoom)), h = std::max(1L, std::lround(p.h / p.zoom));
       LONG x = std::lround(p.x), y = std::lround(p.y);
+      // DWM drops a fully clipped source even if the zoomed visual overlaps
+      // the client. Keep its HWND inside and apply the scroll in the visual.
+      if (p.zoom > 1) {
+        x = std::max(x, std::min(0L, LONG(width) - w));
+        y = std::max(y, std::min(0L, LONG(height) - h));
+      }
       bool shown = (GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE) != 0;
       UINT dpi = GetDpiForWindow(win->hwnd);
       if (shown && r.left == x && r.top == y && r.right == x + w && r.bottom == y + h && s->dpi == dpi)
@@ -710,7 +754,8 @@ Plane* plane(int64_t handle) {
 
 int32_t nb_views_enable(int64_t handle) {
   auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
-  if (!win || !win->hwnd || win->views || win->pass_through || IsWindowVisible(win->hwnd) || !IsWindows10OrGreater())
+  if (!win || !win->hwnd || win->views || win->pass_through || win->material.surface ||
+      IsWindowVisible(win->hwnd) || !IsWindows10OrGreater())
     return 0;
   auto next = std::make_unique<Plane>(win);
   auto dev = nb_win_surface_device(reinterpret_cast<int64_t>(win->app));

@@ -1,8 +1,8 @@
 ///|
 /// Runs Signal windows on one Win32 ledger until the last window and hold are gone or the app is asked to
 /// quit (`@signal_desktop.drive`). `start` opens the first windows and `on_turn` runs after each
-/// turn's input and steps; only they may open and close windows. Every window is a standard
-/// window in the shared resource domain: an `AuxPanel` is closed with its owner by the group, and
+/// turn's input and steps; only they may open and close windows. Windows share the resource
+/// domain. An `AuxPanel` does not activate and is closed with its owner by the group, and
 /// a requested toolbar is not drawn. `warp` renders through WARP, for machines without a GPU.
 ///
 /// `on_app_menu` gets application menu commands (`MenuCommand(0, rev, item)`); without it they
@@ -77,6 +77,14 @@ fn signal_window_ops(
 ) -> @signal_desktop.NativeWindowOps raise {
   let win = @win.NativeWindow::standard(ctx, req.title, req.width, req.height)
   errdefer win.destroy()
+  if req.role is AuxPanel(owner) {
+    let v = FixedArray::make(14, 0.0)
+    v[0] = owner.to_double()
+    let call = ctx.window_port()
+    guard call(win.window_id(), 21, v, "") else {
+      raise @signal_desktop.WindowError::Unsupported
+    }
+  }
   let shaper = @win.WinTextShaper::for_window(ctx, win)
   req.host.driver().set_primary_mod(ctx.primary_mod())
   @signal_desktop.install_pointer_lock(

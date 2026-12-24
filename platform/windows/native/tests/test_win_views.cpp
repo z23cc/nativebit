@@ -10,6 +10,7 @@ using Microsoft::WRL::ComPtr;
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <process.h>
 #include <string>
 
 #define CHECK(c)                                                         \
@@ -110,7 +111,7 @@ int submit(int64_t handle, float x, bool stage, uint32_t id = 1, bool caret = fa
   h.cmd_offset = offsetof(Picture, commands);
   h.quad_offset = offsetof(Picture, quads);
   h.total_bytes = sizeof(p);
-  p.quads[0] = box(x, 32, 240, 132, 24, 0xff0077ee);
+  p.quads[0] = box(x, 32, 240, 132, 24, win->pass_through ? 0x80ffffff : 0xff0077ee);
   if (x == -300) {
     p.commands[0].w1 = 0;
     p.quads[0].w = 400;
@@ -981,7 +982,9 @@ static void popup_windows(int64_t app) {
   CHECK(ScreenToClient(win->hwnd,&up));
   SendMessageW(win->hwnd,WM_LBUTTONUP,0,MAKELPARAM(up.x,up.y));
   CHECK(GetCapture() != win->hwnd && GetFocus() == win->hwnd);
-  CHECK(!win->panels.front()->has_region);
+  HRGN shape = CreateRectRgn(0,0,0,0);
+  CHECK(shape && GetWindowRgn(panel,shape) == ERROR);
+  DeleteObject(shape);
   bool painted = false;
   for (int i = 0; i < 40 && !painted; ++i) {
     DwmFlush();
@@ -1047,39 +1050,354 @@ static void popup_windows(int64_t app) {
   puts("WIN_POPUP_PASS nonactivating WARP, mouse, wheel, TSF and UIA id=77");
 }
 
-int main() {
-  popup_coordinates();
+// SS_BLACKRECT and SS_WHITERECT use theme colors, not RGB endpoints.
+static LRESULT CALLBACK backdropProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg != WM_PAINT) return DefWindowProcW(h,msg,wp,lp);
+  PAINTSTRUCT paint{};
+  HDC dc = BeginPaint(h,&paint);
+  RECT black{0,0,300,390}, white{300,0,650,390};
+  FillRect(dc,&black,reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+  FillRect(dc,&white,reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+  EndPaint(h,&paint);
+  return 0;
+}
+
+static HWND backdrop(HWND owner = nullptr) {
+  WNDCLASSW cls{};
+  cls.hInstance = GetModuleHandleW(nullptr);
+  cls.lpfnWndProc = backdropProc;
+  cls.lpszClassName = L"NativeBitAlphaFixture";
+  CHECK(RegisterClassW(&cls));
+  HWND back = CreateWindowExW(owner ? WS_EX_LAYERED : 0,cls.lpszClassName,L"NativeBit alpha fixture",
+                              (owner ? WS_CHILD : WS_POPUP)|WS_VISIBLE,
+                              0,0,650,390,owner,nullptr,cls.hInstance,nullptr);
+  CHECK(back);
+  if (owner) CHECK(SetLayeredWindowAttributes(back,0,255,LWA_ALPHA));
+  UpdateWindow(back);
+  return back;
+}
+
+// A window in a different input queue catches HTTRANSPARENT-only implementations.
+static int background() {
+  auto back = backdrop();
+  for (auto end = GetTickCount64() + 30000; IsWindow(back) && GetTickCount64() < end;) pump(nullptr, 15);
+  return 0;
+}
+
+static COLORREF desktopPixel(HWND hwnd, int x, int y) {
+  POINT p{x,y};
+  CHECK(ClientToScreen(hwnd,&p));
+  HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+  auto image = CreateCompatibleBitmap(screen,1,1);
+  auto old = SelectObject(dc,image);
+  CHECK(BitBlt(dc,0,0,1,1,screen,p.x,p.y,SRCCOPY | CAPTUREBLT));
+  COLORREF c = GetPixel(dc,0,0);
+  SelectObject(dc,old);
+  DeleteObject(image);
+  DeleteDC(dc);
+  ReleaseDC(nullptr,screen);
+  return c;
+}
+
+static void materials(int64_t app, int64_t handle) {
+  auto *win = reinterpret_cast<NbWinWindowContext*>(handle);
+  auto back = backdrop();
+  pump(nullptr);
+  CHECK(desktopPixel(back,160,210) == RGB(0,0,0) && desktopPixel(back,390,210) == RGB(255,255,255));
+  CHECK(SetWindowPos(win->hwnd,HWND_TOPMOST,40,40,0,0,SWP_SHOWWINDOW|SWP_NOSIZE));
+  pump(nullptr);
+  EXPECT(desktopPixel(win->hwnd,160,50) == RGB(238,119,0));
+  double v[14] = {1,2,0,0xfffcfaf8};
+  auto apply = [&] { return nb_host_window_op(app,win->window_id,22,v,nullptr,0); };
+  int prior = 0;
+  if (FAILED(DwmGetWindowAttribute(win->hwnd,38,&prior,sizeof(prior)))) {
+    if (!apply()) { puts("WIN_MATERIAL_UNSUPPORTED"); return; }
+  } else {
+    CHECK(apply());
+  }
+  std::printf("WIN_MATERIAL_REDUCED %d\n",int(win->material.reduced));
+  CHECK(!nb_host_window_op(app,win->window_id,13,v,nullptr,0));
+  CHECK(GetWindowLongPtrW(win->hwnd,GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP);
+  uint32_t frame = 6;
+  auto sample = [&](int x) {
+    const auto px = desktopPixel(win->hwnd,x,184);
+    CHECK(px != CLR_INVALID);
+    return px;
+  };
+  auto draw = [&] {
+    CHECK(submit(handle,132,false,frame++) == NB_SUBMIT_ACCEPTED);
+    DwmFlush();
+    pump(nullptr,250);
+  };
+  for (int kind : {2,4,3}) for (int dark : {0,1}) {
+    v[1] = kind; v[2] = dark; v[3] = dark ? 0xff2a170f : 0xfffcfaf8;
+    CHECK(apply());
+    float tint = win->material.tint;
+    for (int raw : {1,0}) {
+      win->material.tint = raw ? 0.f : tint;
+      win->material.reduced = false;
+      draw();
+      for (int white : {0,1}) {
+        auto p = sample(white ? 350 : 100);
+        std::printf("WIN_MATERIAL %d %d %d %d %d %d %d\n",kind,dark,white,raw,
+                    int(GetRValue(p)),int(GetGValue(p)),int(GetBValue(p)));
+        if (!raw && !nb_host_prefers_reduced_transparency()) {
+          auto linear = [](int value) {
+            double x = value / 255.0;
+            return x <= .04045 ? x / 12.92 : std::pow((x+.055)/1.055,2.4);
+          };
+          auto luminance = [&](COLORREF c) {
+            return .2126*linear(GetRValue(c))+.7152*linear(GetGValue(c))+.0722*linear(GetBValue(c));
+          };
+          double text = .05 + luminance(dark ? RGB(241,245,249) : RGB(15,23,42));
+          double bg = .05 + luminance(p);
+          EXPECT((dark ? text/bg : bg/text) >= 4.5);
+        }
+      }
+    }
+  }
+  v[6] = 210 / win->scale_factor; v[7] = 300;
+  CHECK(apply());
+  win->material.reduced = true;
+  draw();
+  EXPECT(sample(100) == RGB(15,23,42) && sample(350) == RGB(38,51,72));
+  SendMessageW(win->hwnd,WM_SETTINGCHANGE,0,0);
+  CHECK(win->material.reduced == !!nb_host_prefers_reduced_transparency());
+  v[0] = 0;
+  CHECK(apply() && !win->material.surface);
+  CHECK(GetWindowLongPtrW(win->hwnd,GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP);
+  draw();
+  std::printf("WIN_MATERIAL_OFF %08lx\n",sample(100));
+  EXPECT(sample(100) == RGB(38,51,72));
+  v[0] = 1;
+  CHECK(apply());
+  win->material.reduced = true;
+  draw();
+  EXPECT(sample(100) == RGB(15,23,42) && sample(350) == RGB(38,51,72));
+  std::printf("WIN_MATERIAL_REOPEN %08lx %08lx\n",sample(100),sample(350));
+  DestroyWindow(back);
+}
+
+static void overlay(int64_t app, int64_t handle, bool hosted) {
+  auto *win = reinterpret_cast<NbWinWindowContext*>(handle);
+  PROCESS_INFORMATION child{};
+  HWND back = nullptr;
+  if (hosted) {
+    wchar_t exe[MAX_PATH]{}, line[] = L"test_win_views --background";
+    CHECK(GetModuleFileNameW(nullptr,exe,MAX_PATH));
+    STARTUPINFOW info{};
+    info.cb = sizeof(info);
+    CHECK(CreateProcessW(exe,line,nullptr,nullptr,FALSE,0,nullptr,nullptr,&info,&child));
+    for (int i = 0; i < 100 && !back; ++i) {
+      pump(nullptr,20);
+      back = FindWindowW(L"NativeBitAlphaFixture",L"NativeBit alpha fixture");
+    }
+    DWORD pid = 0;
+    CHECK(back && GetWindowThreadProcessId(back,&pid) && pid == child.dwProcessId);
+    pump(nullptr);
+    DwmFlush();
+    CHECK(desktopPixel(back,200,90) == RGB(0,0,0) && desktopPixel(back,390,224) == RGB(255,255,255));
+  }
+  double option[14] = {1};
+  CHECK(!nb_host_window_op(app,win->window_id,19,option,nullptr,0));
+  CHECK(!nb_host_window_op(app,win->window_id,20,option,nullptr,0));
+  SetEnvironmentVariableW(L"NATIVEBIT_D3D11_DAMAGE",L"1");
+  CHECK(nb_host_window_op(app,win->window_id,13,option,nullptr,0));
+  CHECK(GetWindowLongPtrW(win->hwnd,GWL_EXSTYLE) & WS_EX_LAYERED);
+  double conflict[14] = {1,2,0,0xfffcfaf8};
+  CHECK(!nb_host_window_op(app,win->window_id,22,conflict,nullptr,0));
+  if (hosted) {
+    CHECK(SetWindowPos(win->hwnd,HWND_TOPMOST,40,40,440,240,SWP_SHOWWINDOW));
+    pump(nullptr);
+  }
+  CHECK(submit(handle,132,false,2) == NB_SUBMIT_ACCEPTED);
+  SetEnvironmentVariableW(L"NATIVEBIT_D3D11_DAMAGE",nullptr);
+  auto check = [&](bool covered) {
+    if (!hosted) return;
+    pump(nullptr);
+    DwmFlush();
+    CHECK(WindowFromPoint(POINT{70,90}) == back);
+    CHECK(WindowFromPoint(POINT{200,90}) == (covered ? win->hwnd : back));
+    COLORREF px = desktopPixel(win->hwnd,160,50);
+    std::printf("OVERLAY_PIXEL rgb=%08lx covered=%d\n",px,int(covered));
+    EXPECT(std::abs(int(GetRValue(px)) - (covered ? 128 : 0)) <= 3);
+    EXPECT(std::abs(int(GetGValue(px)) - (covered ? 128 : 0)) <= 3);
+    EXPECT(std::abs(int(GetBValue(px)) - (covered ? 128 : 0)) <= 3);
+  };
+  check(true);
+  win->force_next_submit_retry = true;
+  CHECK(submit(handle,230,false,3) == NB_SUBMIT_RETRY);
+  check(true);
+  CHECK(submit(handle,230,false,3) == NB_SUBMIT_ACCEPTED);
+  check(false);
+  CHECK(submit(handle,230,false,4) == NB_SUBMIT_ACCEPTED);
+  option[0] = 0;
+  CHECK(nb_host_window_op(app,win->window_id,13,option,nullptr,0));
+  CHECK(!(GetWindowLongPtrW(win->hwnd,GWL_EXSTYLE) & WS_EX_LAYERED));
+  CHECK(submit(handle,132,false,5) == NB_SUBMIT_ACCEPTED);
+  if (!hosted) return;
+  pump(nullptr);
+  EXPECT(desktopPixel(win->hwnd,160,50) == RGB(238,119,0));
+  std::printf("OVERLAY_RESTORED %08lx\n",desktopPixel(win->hwnd,160,50));
+  PostMessageW(back,WM_CLOSE,0,0);
+  CloseHandle(child.hThread);
+  CloseHandle(child.hProcess);
+  SetForegroundWindow(win->hwnd);
+  pump(nullptr);
+  auto panel = nb_host_window_create(app,nullptr,0,200,160);
+  CHECK(panel);
+  auto ph = reinterpret_cast<NbWinWindowContext*>(panel)->hwnd;
+  option[0] = win->window_id;
+  CHECK(nb_host_window_op(app,nb_host_window_id(panel),21,option,nullptr,0));
+  auto before = GetForegroundWindow();
+  nb_host_window_show(panel);
+  pump(nullptr);
+  CHECK(GetWindow(ph,GW_OWNER) == win->hwnd && GetForegroundWindow() == before);
+  CHECK(SendMessageW(ph,WM_MOUSEACTIVATE,reinterpret_cast<WPARAM>(ph),MAKELPARAM(HTCLIENT,WM_LBUTTONDOWN)) == MA_NOACTIVATE);
+  SetWindowLongPtrW(ph,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+  CHECK(SetWindowPos(ph,HWND_TOPMOST,50,50,320,230,SWP_NOACTIVATE|SWP_FRAMECHANGED));
+  CHECK(submit(panel,132,false) == NB_SUBMIT_ACCEPTED);
+  pump(nullptr);
+  EXPECT(GetForegroundWindow() == before && desktopPixel(ph,160,50) == RGB(238,119,0));
+  nb_host_window_destroy(panel);
+}
+
+static void ordinary(int64_t app, int64_t handle) {
+  auto *win = reinterpret_cast<NbWinWindowContext*>(handle);
+  HWND h = win->hwnd;
+  CHECK(win->app->composition);
+  CHECK(SetWindowPos(h,HWND_TOPMOST,40,40,0,0,SWP_SHOWWINDOW|SWP_NOSIZE));
+  auto child = backdrop(h);
+  pump(nullptr);
+  auto left = desktopPixel(h,160,50), right = desktopPixel(h,350,50);
+  std::printf("WARP_CHILD %08lx %08lx\n",left,right);
+  EXPECT(left == RGB(0,0,0) && right == RGB(255,255,255));
+  CHECK(DestroyWindow(child));
+  pump(nullptr);
+  EXPECT(desktopPixel(h,160,50) == RGB(238,119,0));
+  SendMessageW(h,WM_ENTERSIZEMOVE,0,0);
+  CHECK(SetWindowPos(h,HWND_TOPMOST,40,40,640,400,SWP_NOACTIVATE));
+  CHECK(submit(handle,132,false,50) == NB_SUBMIT_RETRY);
+  pump(nullptr);
+  EXPECT(desktopPixel(h,540,320) == RGB(38,51,72));
+  SendMessageW(h,WM_EXITSIZEMOVE,0,0);
+  CHECK(submit(handle,132,false,51) == NB_SUBMIT_ACCEPTED);
+  ShowWindow(h,SW_MINIMIZE);
+  CHECK(IsIconic(h));
+  ShowWindow(h,SW_RESTORE);
+  pump(nullptr);
+  CHECK(nb_host_app_simulate_device_lost(app));
+  CHECK(submit(handle,132,false,52) == NB_SUBMIT_RETRY);
+  CHECK(nb_host_app_recover_device(app));
+  SetEnvironmentVariableW(L"NB_WIN_PRESENT_STATS",L"1");
+  CHECK(submit(handle,132,false,52) == NB_SUBMIT_ACCEPTED && win->app->composition);
+  SetEnvironmentVariableW(L"NB_WIN_PRESENT_STATS",nullptr);
+  pump(nullptr);
+  EXPECT(desktopPixel(h,160,50) == RGB(238,119,0));
+}
+
+static void timing(int64_t app) {
+  auto *ctx = reinterpret_cast<NbWinAppContext*>(app);
+  CHECK(ctx->composition);
+  for (int direct : {1,0}) {
+    ctx->composition = direct == 0;
+    auto handle = nb_host_window_create(app,nullptr,0,440,240);
+    auto *win = reinterpret_cast<NbWinWindowContext*>(handle);
+    CHECK(win);
+    auto h = win->hwnd;
+    CHECK(!!(GetWindowLongPtrW(h,GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) == ctx->composition);
+    std::printf("WARP_CHAIN %s\n",direct ? "HWND" : "composition");
+    CHECK(SetWindowPos(h,HWND_TOPMOST,40,40,0,0,SWP_SHOWWINDOW|SWP_NOSIZE));
+    pump(nullptr);
+    measure(handle);
+    // Keep the latency sample wholly on the virtual screen, with no queued
+    // presents left from the 1440x900 throughput measurement.
+    CHECK(SetWindowPos(h,HWND_TOPMOST,40,40,640,400,SWP_SHOWWINDOW));
+    pump(nullptr);
+    CHECK(submit(handle,132,false,119) == NB_SUBMIT_ACCEPTED);
+    pump(nullptr,150);
+    std::printf("WARP_START %08lx\n",desktopPixel(h,160,50));
+    LARGE_INTEGER hz{}, begin{}, end{};
+    QueryPerformanceFrequency(&hz);
+    double total = 0, flushed = 0;
+    int samples = 0;
+    for (int i=0;i<12;++i) {
+      auto want = i%2 ? RGB(238,119,0) : RGB(38,51,72);
+      QueryPerformanceCounter(&begin);
+      CHECK(submit(handle,i%2 ? 132.f : 230.f,false,120U+i) == NB_SUBMIT_ACCEPTED);
+      DwmFlush();
+      QueryPerformanceCounter(&end);
+      flushed += 1000.0 * double(end.QuadPart-begin.QuadPart) / double(hz.QuadPart);
+      auto until = GetTickCount64()+3000;
+      auto seen = desktopPixel(h,160,50);
+      while (seen != want && GetTickCount64() < until) {
+        pump(nullptr,1);
+        seen = desktopPixel(h,160,50);
+      }
+      if (seen != want) {
+        std::printf("WARP_TIMEOUT direct=%d frame=%d want=%08lx seen=%08lx\n",direct,i,want,seen);
+        break;
+      }
+      QueryPerformanceCounter(&end);
+      ++samples;
+      total += 1000.0 * double(end.QuadPart-begin.QuadPart) / double(hz.QuadPart);
+    }
+    EXPECT(samples == 12);
+    if (samples == 12)
+      std::printf("WARP_SUBMIT_TO_PIXEL direct=%d mean_ms=%.3f flush_ms=%.3f\n",direct,total/12,flushed/12);
+    if (direct) {
+      double option[14] = {1};
+      CHECK(!nb_host_window_op(app,win->window_id,13,option,nullptr,0));
+      option[1] = 2; option[3] = 0xfffcfaf8;
+      CHECK(!nb_host_window_op(app,win->window_id,22,option,nullptr,0));
+    }
+    nb_host_window_destroy(handle);
+  }
+}
+
+int main(int argc, char **argv) {
+  if (argc == 2 && std::string(argv[1]) == "--background") return background();
+  if (argc == 1) popup_coordinates();
   wchar_t runner[64]{};
   bool hosted = GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT", runner, 64) &&
                 wcscmp(runner, L"github-hosted") == 0;
+  // One failed transition must not hide measurements of the other presenters.
+  if (hosted && argc == 1) {
+    wchar_t path[MAX_PATH]{};
+    CHECK(GetModuleFileNameW(nullptr,path,MAX_PATH));
+    for (auto mode : {L"--timing",L"--ordinary",L"--materials",L"--overlay"}) {
+      std::printf("VIEWS_CASE %ls\n",mode);
+      std::fflush(stdout);
+      EXPECT(_wspawnl(_P_WAIT,path,L"test_win_views",mode,static_cast<const wchar_t*>(nullptr)) == 0);
+    }
+  }
   auto app = nb_host_app_create_warp();
   CHECK(app);
-  if (hosted) popup_windows(app);
+  if (hosted && argc == 1) popup_windows(app);
+  if (hosted && argc == 2 && std::string(argv[1]) == "--timing") {
+    timing(app);
+    nb_host_app_destroy(app);
+    return failures != 0;
+  }
   auto handle = nb_host_window_create(app, nullptr, 0, 440, 240);
   auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
   CHECK(win && !win->views);
   CHECK(submit(handle, 132, false) == NB_SUBMIT_ACCEPTED && !win->views);
-  double option[14] = {1};
-  CHECK(nb_host_window_op(app, win->window_id, 13, option, nullptr, 0));
-  CHECK(submit(handle, 132, false, 2) == NB_SUBMIT_ACCEPTED);
-  auto painted = [&](int x) {
-    HRGN region = CreateRectRgn(0, 0, 0, 0);
-    CHECK(GetWindowRgn(win->hwnd, region) != ERROR);
-    RECT frame{};
-    POINT origin{};
-    CHECK(GetWindowRect(win->hwnd, &frame) && ClientToScreen(win->hwnd, &origin));
-    const BOOL hit = PtInRegion(region, origin.x - frame.left + x, origin.y - frame.top + 50);
-    DeleteObject(region);
-    return hit;
-  };
-  CHECK(!painted(30) && painted(160));
-  win->force_next_submit_retry = true;
-  CHECK(submit(handle, 230, false, 3) == NB_SUBMIT_RETRY && painted(160));
-  CHECK(submit(handle, 230, false, 3) == NB_SUBMIT_ACCEPTED && !painted(160));
-  option[0] = 0;
-  CHECK(nb_host_window_op(app, win->window_id, 13, option, nullptr, 0));
-  CHECK(submit(handle, 132, false, 4) == NB_SUBMIT_ACCEPTED && !win->has_region);
-  if (hosted) measure(handle);
+  if (hosted && argc == 2) {
+    CHECK(win->app->composition && (GetWindowLongPtrW(win->hwnd,GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP));
+    if (std::string(argv[1]) == "--ordinary") ordinary(app,handle);
+    else if (std::string(argv[1]) == "--materials") materials(app,handle);
+    else overlay(app,handle,true);
+    nb_host_window_destroy(handle);
+    nb_host_app_destroy(app);
+    return failures != 0;
+  }
+  if (!win->app->composition) {
+    double option[14] = {1};
+    CHECK(!nb_host_window_op(app,win->window_id,13,option,nullptr,0));
+  } else if (!hosted) {
+    overlay(app,handle,false);
+  }
   nb_host_window_destroy(handle);
   handle = nb_host_window_create(app, nullptr, 0, 440, 240);
   win = reinterpret_cast<NbWinWindowContext*>(handle);
@@ -1122,11 +1440,32 @@ int main() {
     for (int i = 0; i < 100; ++i) SendMessageW(edit, WM_CHAR, 'W', 1);
     EXPECT(GetWindowTextLengthW(edit) == 100);
     EXPECT(SendMessageW(edit, WM_GETFONT, 0, 0) != 0);
-    SetWindowTextW(edit, L"");
+    // At 2x zoom the last 50 of 200 source pixels remain visible. A white
+    // parent or an empty control cannot pass the glyph check.
+    CHECK(SetWindowTextW(edit, L"WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"));
     nb_views_action(handle, 1, 2);
     CHECK(submit(handle, -300, false, 10) == NB_SUBMIT_ACCEPTED);
     EXPECT(IsWindowVisible(edit));
-    EXPECT(pixelNow(win->hwnd, 50, 72) == 0xffffff);
+    const auto restored = pixelNow(win->hwnd, 50, 72);
+    EXPECT(restored == 0xffffff);
+    POINT origin{0,32};
+    CHECK(ClientToScreen(win->hwnd,&origin));
+    HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+    auto bitmap = CreateCompatibleBitmap(screen,100,32);
+    auto old = SelectObject(dc,bitmap);
+    CHECK(BitBlt(dc,0,0,100,32,screen,origin.x,origin.y,SRCCOPY|CAPTUREBLT));
+    int ink = 0;
+    for (int y=0;y<32;++y) for (int x=0;x<100;++x) {
+      auto c = GetPixel(dc,x,y);
+      if (GetRValue(c)<128 && GetGValue(c)<128 && GetBValue(c)<128) ++ink;
+    }
+    SelectObject(dc,old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    ReleaseDC(nullptr,screen);
+    std::printf("WARP_RETURNED_EDIT ink=%d\n",ink);
+    EXPECT(ink > 0 && ink < 1600);
+    SetWindowTextW(edit, L"");
     nb_views_action(handle, 1, 3);
     CHECK(submit(handle, 132, true, 11) == NB_SUBMIT_ACCEPTED);
     EXPECT(pixelNow(win->hwnd, 350, 72) == 0xffffff);

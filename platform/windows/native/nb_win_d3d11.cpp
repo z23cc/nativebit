@@ -932,6 +932,14 @@ struct NbWinD3D11State {
 struct NbWinSwapchainState {
   ComPtr<IDCompositionDevice> composition;
   ComPtr<IDCompositionTarget> root;
+  ComPtr<IDCompositionVisual> visual;
+  bool scaled = false;
+  ComPtr<ID3D11Buffer> material;
+  ComPtr<ID3D11VertexShader> cover;
+  ComPtr<ID3D11PixelShader> resolve;
+  ComPtr<ID3D11ShaderResourceView> scene;
+  ComPtr<ID3D11RenderTargetView> output;
+  ComPtr<IDXGISurface1> surface;
   std::unique_ptr<Damage> damage = Damage::from_environment();
   ComPtr<IDXGISwapChain1> swap;
   Target target;
@@ -1580,7 +1588,7 @@ bool capture(NbWinAppContext *app, const Packet &p, nb_damage::Frame &next) {
 
 int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
                Damage *damage, bool window, uint64_t &painted, NbWinViews *plane = nullptr,
-               nb_damage::Frame *pending = nullptr) {
+               nb_damage::Frame *pending = nullptr, RECT *changed = nullptr) {
   auto &d = *app->d3d;
   const int32_t status = preflight(app, p);
   if (status != NB_SUBMIT_ACCEPTED) {
@@ -1631,6 +1639,7 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
   const D3D11_RECT dirty{region.left, region.top, region.right, region.bottom};
   // An immediate-context error after the first write leaves no known base.
   if (damage) damage->previous = {};
+  if (changed) *changed = dirty;
   painted = region.area();
   if (painted) clear_color(ctx, rtv, p.header.clear_rgba, partial, &dirty);
   if (painted && !frame.batches.empty()) {
@@ -1768,6 +1777,8 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
   return NB_SUBMIT_ACCEPTED;
 }
 
+HRESULT make_swapchain(ID3D11Device *, NbWinWindowContext *, uint32_t, uint32_t, ComPtr<IDXGISwapChain1> &);
+
 int64_t create_app(bool warp) {
   auto app = std::make_unique<NbWinAppContext>();
   app->ui_thread_id = GetCurrentThreadId();
@@ -1779,6 +1790,9 @@ int64_t create_app(bool warp) {
     nb_win_d3d11_shutdown(app.get());
     return 0;
   }
+  // WS_EX_NOREDIRECTIONBITMAP is a creation-time choice, shared by all peers.
+  ComPtr<IDXGISwapChain1> probe;
+  app->composition = SUCCEEDED(make_swapchain(app->d3d->device.Get(), nullptr, 1, 1, probe));
   nb_win_ledger_init(app.get());
   return static_cast<int64_t>(reinterpret_cast<intptr_t>(app.release()));
 }
@@ -1839,8 +1853,9 @@ HRESULT swap_target(ID3D11Device *device, NbWinSwapchainState &state, uint32_t w
   return S_OK;
 }
 
-HRESULT make_swapchain(ID3D11Device *device, HWND hwnd, uint32_t w, uint32_t h,
-                       ComPtr<IDXGISwapChain1> &swap, NbWinSwapchainState *backdrop) {
+HRESULT make_swapchain(ID3D11Device *device, NbWinWindowContext *win, uint32_t w, uint32_t h,
+                       ComPtr<IDXGISwapChain1> &swap) {
+  const HWND hwnd = win ? win->hwnd : nullptr;
   ComPtr<IDXGIDevice> dxgi;
   HRESULT hr = device->QueryInterface(IID_PPV_ARGS(dxgi.GetAddressOf()));
   ComPtr<IDXGIAdapter> adapter;
@@ -1862,18 +1877,30 @@ HRESULT make_swapchain(ID3D11Device *device, HWND hwnd, uint32_t w, uint32_t h,
   desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
   desc.BufferCount = 2;
   desc.Scaling = DXGI_SCALING_STRETCH;
-  if (backdrop) {
+  // A flip chain presented directly to an HWND disables GDI on it permanently,
+  // even after release. Keep the HWND available for UpdateLayeredWindowIndirect.
+  const bool popup = win && win->popup_owner;
+  if (!win || popup || win->app->composition) {
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    desc.AlphaMode = popup || (win && win->material.surface) ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
     hr = factory->CreateSwapChainForComposition(device, &desc, nullptr, &swap);
-    auto &d = backdrop->composition;
-    ComPtr<IDCompositionVisual> scene;
+    ComPtr<IDCompositionDevice> d;
     if (SUCCEEDED(hr)) hr = DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&d));
-    if (SUCCEEDED(hr)) hr = d->CreateTargetForHwnd(hwnd, TRUE, &backdrop->root);
-    if (SUCCEEDED(hr)) hr = d->CreateVisual(&scene);
-    if (SUCCEEDED(hr)) hr = scene->SetContent(swap.Get());
-    if (SUCCEEDED(hr)) hr = backdrop->root->SetRoot(scene.Get());
-    return SUCCEEDED(hr) ? d->Commit() : hr;
+    if (!win || FAILED(hr)) return hr;
+    auto &s = *win->swapchain;
+    s.composition = d;
+    hr = d->CreateTargetForHwnd(hwnd, popup, &s.root);
+    if (SUCCEEDED(hr)) hr = d->CreateVisual(&s.visual);
+    if (SUCCEEDED(hr)) hr = s.visual->SetContent(swap.Get());
+    if (SUCCEEDED(hr)) hr = s.root->SetRoot(s.visual.Get());
+    if (SUCCEEDED(hr)) hr = d->Commit();
+    if (SUCCEEDED(hr)) return factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+    s.visual.Reset();
+    s.root.Reset();
+    d.Reset();
+    swap.Reset();
+    s.composition.Reset();
+    return hr;
   }
   desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
   desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
@@ -1929,7 +1956,7 @@ bool ensure_swapchain(NbWinWindowContext *win, uint32_t w, uint32_t h) {
         stale_context->Flush();
       }
     }
-    if (win->is_logical_test || win->views || state.swap) {
+    if (win->is_logical_test || win->views || win->pass_through || state.swap) {
       return true;
     }
     device = app->d3d->device;
@@ -1938,8 +1965,7 @@ bool ensure_swapchain(NbWinWindowContext *win, uint32_t w, uint32_t h) {
     return false;
   }
   ComPtr<IDXGISwapChain1> swap;
-  const HRESULT hr = make_swapchain(device.Get(), win->hwnd, w, h, swap,
-                                    win->popup_owner ? &state : nullptr);
+  const HRESULT hr = make_swapchain(device.Get(), win, w, h, swap);
   NbWinSrwWriteGuard lock(&app->render_lock);
   if (gen != app->device_gen.load() || !mark_device_result(app, hr)) {
     return false;
@@ -2566,67 +2592,119 @@ void nb_win_d3d11_window_detach(NbWinWindowContext *win) {
 }
 
 void nb_win_d3d11_window_on_resize(NbWinWindowContext *win, int32_t w, int32_t h) {
-  if (win && win->swapchain && w > 0 && h > 0 && !win->in_live_sizing) {
-    win->swapchain->resize = true;
+  if (!win || !win->swapchain || w <= 0 || h <= 0) return;
+  auto &s = *win->swapchain;
+  s.resize = true;
+  if (s.visual && s.target.width && s.target.height) {
+    D2D_MATRIX_3X2_F scale{};
+    scale._11 = float(w) / float(s.target.width);
+    scale._22 = float(h) / float(s.target.height);
+    s.visual->SetTransform(scale);
+    s.scaled = true;
+    s.composition->Commit();
   }
 }
 
-// Build client holes from the exact BGRA image destined for Present, never
-// from drawing bounds. Neither HWND calls nor Present run under render_lock.
-static bool nb_empty_runs(NbWinAppContext *app, Target &target, std::vector<RECT> &runs) {
-  auto &d = *app->d3d;
+// Keep the retained texture linear-premultiplied. User32 blends premultiplied sRGB bytes.
+static HRESULT nb_layer_target(ID3D11Device *device, Target &target, NbWinSwapchainState &s) {
+  if (!s.resolve) {
+    static constexpr char src[] = R"(
+      Texture2D<float4> scene : register(t0);
+      cbuffer Material : register(b0) { float4 bounds; float4 tint; float4 outside; };
+      float4 cover(uint id : SV_VertexID) : SV_Position {
+        return float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, 0, 1);
+      }
+      float4 resolve(float4 p : SV_Position) : SV_Target {
+        float4 c = scene.Load(int3(int2(p.xy), 0));
+        bool inside = all(p.xy >= bounds.xy) && all(p.xy < bounds.zw);
+        c += (inside ? tint : outside) * (1 - c.a);
+        float3 x = saturate(c.rgb / max(c.a, 1.0 / 255.0));
+        float3 encoded = x <= .0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - .055;
+        return float4(encoded * c.a, c.a);
+      }
+    )";
+    ComPtr<ID3DBlob> vs, ps;
+    if (!compile("cover", "vs_5_0", vs, src) || !compile("resolve", "ps_5_0", ps, src) ||
+        FAILED(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &s.cover)) ||
+        FAILED(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &s.resolve)))
+      return E_FAIL;
+  }
+  D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+  view.Format = kColor;
+  view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+  view.Texture2D.MipLevels = 1;
+  auto hr = device->CreateShaderResourceView(target.texture.Get(), &view, &s.scene);
+  if (FAILED(hr)) return hr;
+  if (s.composition) {
+    D3D11_BUFFER_DESC b{};
+    b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    b.ByteWidth = 48;
+    if (!s.material) hr = device->CreateBuffer(&b, nullptr, &s.material);
+    ComPtr<ID3D11Texture2D> back;
+    if (SUCCEEDED(hr)) hr = s.swap->GetBuffer(0, IID_PPV_ARGS(&back));
+    return FAILED(hr) ? hr : device->CreateRenderTargetView(back.Get(), nullptr, &s.output);
+  }
   auto desc = texture_desc(target.width, target.height);
   desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-  desc.Usage = D3D11_USAGE_STAGING;
-  desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-  ComPtr<ID3D11Texture2D> staging;
-  if (!mark_device_result(app, d.device->CreateTexture2D(&desc, nullptr, &staging))) return false;
-  d.context->CopyResource(staging.Get(), target.texture.Get());
-  D3D11_MAPPED_SUBRESOURCE map{};
-  if (!mark_device_result(app, d.context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
-  for (LONG y = 0; y < static_cast<LONG>(target.height); ++y) {
-    const BYTE *row = static_cast<const BYTE *>(map.pData) + static_cast<size_t>(y) * map.RowPitch;
-    LONG start = -1;
-    for (LONG x = 0; x <= static_cast<LONG>(target.width); ++x) {
-      if (x < static_cast<LONG>(target.width) && !row[4 * x + 3]) {
-        if (start < 0) start = x;
-      } else if (start >= 0) {
-        runs.push_back({start, y, x, y + 1});
-        start = -1;
-      }
-    }
-  }
-  d.context->Unmap(staging.Get(), 0);
-  return true;
+  desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+  desc.MiscFlags = D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
+  ComPtr<ID3D11Texture2D> image;
+  hr = device->CreateTexture2D(&desc, nullptr, &image);
+  if (SUCCEEDED(hr)) hr = device->CreateRenderTargetView(image.Get(), nullptr, &s.output);
+  if (SUCCEEDED(hr)) hr = image.As(&s.surface);
+  return hr;
 }
 
-static bool nb_apply_holes(NbWinWindowContext *win, const std::vector<RECT> &runs) {
-  const HWND h = win->hwnd;
-  if (runs.empty()) {
-    if (win->has_region && !SetWindowRgn(h, nullptr, TRUE)) return false;
-    win->has_region = false;
-    return true;
+static void nb_layer_resolve(NbWinWindowContext *win, NbWinSwapchainState &s, RECT dirty, uint32_t clear) {
+  auto *d = win->app->d3d;
+  auto *ctx = d->context.Get();
+  if (s.material) {
+    const auto &m = win->material;
+    const float scale = win->scale_factor, a = m.reduced ? 1.f : m.tint;
+    dirty = {0, 0, LONG(s.target.width), LONG(s.target.height)};
+    float v[12] = {m.x * scale, m.y * scale, m.w ? (m.x + m.w) * scale : float(dirty.right),
+                   m.h ? (m.y + m.h) * scale : float(dirty.bottom), 0,0,0,a, 0,0,0,1};
+    for (unsigned i = 0; i < 3; ++i) {
+      v[i+4] = linear(channel(m.surface, i*8)) * a;
+      v[i+8] = linear(channel(clear, i*8));
+    }
+    ctx->UpdateSubresource(s.material.Get(), 0, nullptr, v, 0, 0);
   }
-  RECT frame{};
+  ctx->PSSetConstantBuffers(0, 1, s.material.GetAddressOf());
+  const D3D11_VIEWPORT viewport{0, 0, float(s.target.width), float(s.target.height), 0, 1};
+  ctx->OMSetRenderTargets(1, s.output.GetAddressOf(), nullptr);
+  ctx->OMSetBlendState(nullptr, nullptr, UINT_MAX);
+  ctx->RSSetViewports(1, &viewport);
+  ctx->RSSetState(d->rasterizer.Get());
+  ctx->RSSetScissorRects(1, &dirty);
+  ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  ctx->VSSetShader(s.cover.Get(), nullptr, 0);
+  ctx->PSSetShader(s.resolve.Get(), nullptr, 0);
+  ctx->PSSetShaderResources(0, 1, s.scene.GetAddressOf());
+  ctx->Draw(3, 0);
+  ID3D11ShaderResourceView *none = nullptr;
+  ctx->PSSetShaderResources(0, 1, &none);
+  ctx->OMSetRenderTargets(0, nullptr, nullptr);
+}
+
+static bool nb_layer_present(NbWinWindowContext *win, NbWinSwapchainState &s, RECT dirty) {
   POINT origin{};
-  if (!GetWindowRect(h, &frame) || !ClientToScreen(h, &origin)) return false;
-  const DWORD bytes = static_cast<DWORD>(runs.size() * sizeof(RECT));
-  std::vector<BYTE> data(sizeof(RGNDATAHEADER) + bytes);
-  auto *rd = reinterpret_cast<RGNDATA *>(data.data());
-  rd->rdh = {sizeof(RGNDATAHEADER), RDH_RECTANGLES, static_cast<DWORD>(runs.size()), bytes,
-             {0, 0, win->width_px, win->height_px}};
-  memcpy(rd->Buffer, runs.data(), bytes);
-  HRGN holes = ExtCreateRegion(nullptr, static_cast<DWORD>(data.size()), rd);
-  if (!holes) return false;
-  OffsetRgn(holes, origin.x - frame.left, origin.y - frame.top);
-  HRGN region = CreateRectRgn(0, 0, frame.right - frame.left, frame.bottom - frame.top);
-  bool ok = region && CombineRgn(region, region, holes, RGN_DIFF) != ERROR;
-  const bool same = ok && win->has_region && GetWindowRgn(h, holes) != ERROR && EqualRgn(region, holes);
-  DeleteObject(holes);
-  if (same) { DeleteObject(region); return true; }
-  if (!ok || !SetWindowRgn(h, region, TRUE)) { DeleteObject(region); return false; }
-  win->has_region = true;
-  return true;
+  SIZE size{win->width_px, win->height_px};
+  BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+  UPDATELAYEREDWINDOWINFO info{};
+  info.cbSize = sizeof(info);
+  info.psize = &size;
+  info.pptSrc = &origin;
+  info.pblend = &blend;
+  info.dwFlags = ULW_ALPHA | ULW_EX_NORESIZE;
+  info.prcDirty = &dirty;
+  auto surface = s.surface;
+  HDC dc = nullptr;
+  if (FAILED(surface->GetDC(FALSE, &dc))) return false;
+  info.hdcSrc = dc;
+  const bool ok = UpdateLayeredWindowIndirect(win->hwnd, &info) != FALSE;
+  RECT unchanged{};
+  return SUCCEEDED(surface->ReleaseDC(&unchanged)) && ok;
 }
 
 int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *base,
@@ -2679,6 +2757,8 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
   }
   if (state.swap && state.resize) {
     state.target = {};
+    state.output.Reset();
+    state.scene.Reset();
     // DXGI may synchronously enter the window procedure.
     const HRESULT hr = state.swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
     NbWinSrwWriteGuard lock(&app->render_lock);
@@ -2705,8 +2785,10 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
   }
   uint64_t painted = 0;
   nb_damage::Frame pending;
-  std::vector<RECT> empty;
-  if (win->pass_through) p.header.clear_rgba = 0;
+  RECT dirty{};
+  const bool alpha = win->pass_through || win->material.surface != 0;
+  const auto clear = p.header.clear_rgba;
+  if (alpha) p.header.clear_rgba = 0;
   ComPtr<IDXGISwapChain1> present;
   bool warp = false;
   {
@@ -2716,11 +2798,15 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     }
     auto *device = app->d3d->device.Get();
     HRESULT hr = S_OK;
-    if (win->is_logical_test || win->views) {
+    if (win->is_logical_test || win->views || alpha) {
       if (state.resize || !state.target.rtv || state.target.width != w ||
           state.target.height != h) {
         Target next{};
-        hr = make_target(device, w, h, win->views ? D3D11_BIND_SHADER_RESOURCE : 0, next);
+        hr = make_target(device, w, h, (win->views || alpha) ? D3D11_BIND_SHADER_RESOURCE : 0, next);
+        if (SUCCEEDED(hr) && alpha) {
+          hr = nb_layer_target(device, next, state);
+          if (state.damage) state.damage->previous = {};
+        }
         if (SUCCEEDED(hr)) {
           state.target = std::move(next);
           state.resize = false;
@@ -2733,11 +2819,11 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
       return NB_SUBMIT_RETRY;
     }
     const int32_t result = render(app, state.target, p, views ? nullptr : state.damage.get(),
-                                  true, painted, views, &pending);
+                                  !alpha, painted, views, &pending, alpha ? &dirty : nullptr);
     if (result != NB_SUBMIT_ACCEPTED) {
       return result;
     }
-    if (win->pass_through && !nb_empty_runs(app, state.target, empty)) return NB_SUBMIT_RETRY;
+    if (alpha && (painted || state.composition)) nb_layer_resolve(win, state, dirty, clear);
     present = state.swap;
     warp = app->d3d->warp;
   }
@@ -2753,6 +2839,13 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
   } else if (present) {
     const bool trace = state.trace_present;
     const HRESULT hr = present->Present(1, 0);
+    if (state.scaled && hr == S_OK) {
+      D2D_MATRIX_3X2_F identity{};
+      identity._11 = identity._22 = 1;
+      state.visual->SetTransform(identity);
+      state.composition->Commit();
+      state.scaled = false;
+    }
     if (trace) {
       trace_present(present.Get(), p.header, gen, metrics, warp, hr);
     }
@@ -2763,13 +2856,14 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
       return NB_SUBMIT_RETRY;
     }
   }
-  if ((win->pass_through || win->has_region) && !nb_apply_holes(win, empty)) return NB_SUBMIT_RETRY;
+  if (win->pass_through && painted && (!nb_layer_present(win, state, dirty) ||
+      gen != app->device_gen.load() || metrics != win->metrics_gen.load())) return NB_SUBMIT_RETRY;
   if (state.damage) {
     state.damage->previous = std::move(pending);
     state.damage->accept(painted, uint64_t{w} * h);
   }
   ++app->submits_accepted;
-  if ((present || win->views) && nb_update_frame) nb_update_frame();
+  if ((present || win->views || win->pass_through) && nb_update_frame) nb_update_frame();
   nb_win_tsf_on_frame_accepted(win);
   nb_win_uia_on_frame_accepted(win);
   return NB_SUBMIT_ACCEPTED;

@@ -128,6 +128,8 @@ struct NbWindowExtra {
   bool in_dpi_change = false;
   bool placing = false;
   bool accepts_file_drops = false;
+  bool panel = false;
+  LONG_PTR overlay_style = 0;
   bool registered = false;
   NbFileHover hover = nullptr;
   bool edited = false;
@@ -407,6 +409,7 @@ bool nb_is_maximized(HWND hwnd) {
 void nb_apply_frame_margins(NbWinWindowContext *win) {
   if (win->hwnd == nullptr) return;
   MARGINS m{0, 0, win->unified_titlebar ? 1 : 0, 0};
+  if (win->material.surface) m = {-1, -1, -1, -1};
   (void)DwmExtendFrameIntoClientArea(win->hwnd, &m);
 }
 
@@ -790,6 +793,7 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         msg == WM_ENTERMENULOOP || (msg == WM_ACTIVATEAPP && !wp))
       nb_unlock(win, msg != WM_KILLFOCUS || IsChild(hwnd, reinterpret_cast<HWND>(wp)));
   }
+  if (msg == WM_MOUSEACTIVATE && nb_extra(win).panel) return MA_NOACTIVATE;
   if (win->app->watch_settings && (msg == WM_SETTINGCHANGE ||
       msg == WM_THEMECHANGED || (msg == WM_ACTIVATEAPP && wp))) {
     win->app->settings_dirty = true;
@@ -967,7 +971,7 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       NbWindowExtra &ex = nb_extra(win);
       if (ex.in_dpi_change) return 0;  // WM_DPICHANGED emits the single coalesced metrics_gen.
       const bool changed = nb_sync_metrics(win, true);
-      if (changed && !win->in_live_sizing) {
+      if (changed) {
         nb_win_d3d11_window_on_resize(win, win->width_px, win->height_px);
       }
       if (wp == SIZE_RESTORED || wp == SIZE_MAXIMIZED) {
@@ -996,6 +1000,10 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (win->app->machine) SendMessageW(win->app->machine, msg, wp, lp);
       break;
     case WM_SETTINGCHANGE:
+      if (win->material.surface) {
+        win->material.reduced = nb_host_prefers_reduced_transparency() != 0;
+        nb_emit_viewport(win);
+      }
       if (lp != 0 && std::wcscmp(reinterpret_cast<const wchar_t *>(lp), L"ImmersiveColorSet") == 0) {
         DWORD light = 1U;
         DWORD sz = sizeof(light);
@@ -1860,7 +1868,8 @@ static int64_t nb_create_peer_window(
   const std::wstring title = nb_utf8_to_wide(title_utf8, title_len);
   const DWORD style = WS_OVERLAPPEDWINDOW;
   HWND hwnd = CreateWindowExW(
-      WS_EX_APPWINDOW, kWindowClassName, title.c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, 800,
+      WS_EX_APPWINDOW | (app->composition ? WS_EX_NOREDIRECTIONBITMAP : 0),
+      kWindowClassName, title.c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, 800,
       600, nullptr, nullptr, GetModuleHandleW(nullptr), win);
   if (hwnd == nullptr) {
     delete win;
@@ -1970,8 +1979,9 @@ void nb_host_window_show(int64_t window_handle) {
   NbWinWindowContext *win = nb_win_from_handle(window_handle);
   if (win == nullptr) return;
   if (win->hwnd != nullptr) {
-    ShowWindow(win->hwnd, SW_SHOW);
-    SetForegroundWindow(win->hwnd);
+    const bool panel = nb_extra(win).panel;
+    ShowWindow(win->hwnd, panel ? SW_SHOWNOACTIVATE : SW_SHOW);
+    if (!panel) SetForegroundWindow(win->hwnd);
     (void)nb_sync_metrics(win, false);
   }
   nb_emit_viewport(win);
@@ -2593,13 +2603,52 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
   const LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE);
   constexpr UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
   switch (op) {
+    case 22: {
+      auto &m = win->material;
+      const bool enabled = m.surface != 0;
+      if (win->views || win->pass_through || !win->app->composition || (on && !(v[1] >= 2 && v[1] <= 4))) return 0;
+      if (!on && !enabled) return 1;
+      constexpr DWORD backdrop = 38, immersive = 20;
+      const int kind = on ? static_cast<int>(v[1]) : 1;
+      if (FAILED(DwmSetWindowAttribute(h, backdrop, &kind, sizeof(kind)))) return 0;
+      if (!enabled) DwmGetWindowAttribute(h, immersive, &m.was_dark, sizeof(m.was_dark));
+      const BOOL dark = on ? (v[2] != 0) : m.was_dark;
+      DwmSetWindowAttribute(h, immersive, &dark, sizeof(dark));
+      m.surface = on ? static_cast<uint32_t>(v[3]) : 0;
+      m.x = float(v[4]); m.y = float(v[5]); m.w = float(v[6]); m.h = float(v[7]);
+      m.tint = 0.12f;
+      m.reduced = nb_host_prefers_reduced_transparency() != 0;
+      if (enabled != on) {
+        nb_win_d3d11_window_detach(win);
+        nb_apply_frame_margins(win);
+        SetWindowPos(h, nullptr, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+        if (on && !nb_win_d3d11_window_attach(win)) {
+          double reset[14]{};
+          nb_host_window_op(handle, id, 22, reset, nullptr, 0);
+          return 0;
+        }
+      }
+      nb_emit_viewport(win);
+      return 1;
+    }
+    case 21: {
+      if (!(v[0] >= 1 && v[0] <= UINT32_MAX) || IsWindowVisible(h)) return 0;
+      auto *owner = nb_find_window(win->app, static_cast<uint32_t>(v[0]));
+      if (!owner || !owner->hwnd || owner == win) return 0;
+      SetLastError(0);
+      if (!SetWindowLongPtrW(h, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner->hwnd)) && GetLastError()) return 0;
+      const auto bits = (GetWindowLongPtrW(h, GWL_EXSTYLE) & ~LONG_PTR(WS_EX_APPWINDOW)) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+      if (!SetWindowLongPtrW(h, GWL_EXSTYLE, bits) && GetLastError()) return 0;
+      ex.panel = true;
+      return 1;
+    }
     case 1: {
       RECT r{};
       if (!GetWindowRect(h, &r)) return 0;
       nb_outer(r, v);
       v[13] = nb_scale_for_hwnd(h);
       std::copy_n(ex.limits, 5, v + 4);
-      v[9] = !!((ex.saved_style ? ex.saved_style : style) & WS_THICKFRAME);
+      v[9] = !!((win->pass_through ? ex.overlay_style : ex.saved_style ? ex.saved_style : style) & WS_THICKFRAME);
       v[10] = ex.saved_style != 0; v[11] = !!IsIconic(h); v[12] = !!IsZoomed(h);
       return 1;
     }
@@ -2631,7 +2680,8 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
     case 6: std::copy_n(v, 5, ex.limits); return 1;
     case 7: {
       constexpr LONG_PTR bits = WS_THICKFRAME | WS_MAXIMIZEBOX;
-      if (ex.saved_style) ex.saved_style = on ? ex.saved_style | bits : ex.saved_style & ~bits;
+      if (win->pass_through) ex.overlay_style = on ? ex.overlay_style | bits : ex.overlay_style & ~bits;
+      else if (ex.saved_style) ex.saved_style = on ? ex.saved_style | bits : ex.saved_style & ~bits;
       else {
         SetWindowLongPtrW(h, GWL_STYLE, on ? style | bits : style & ~bits);
         return SetWindowPos(h, nullptr, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
@@ -2640,6 +2690,7 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
     }
     case 8: {
       if (on == (ex.saved_style != 0)) return 1;
+      if (win->pass_through) return 0;
       if (on) {
         MONITORINFO m{};
         m.cbSize = sizeof(m);
@@ -2661,12 +2712,39 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
     case 10: if (!!IsZoomed(h) != on) ShowWindow(h, on ? SW_MAXIMIZE : SW_RESTORE); return 1;
     case 11: return SetWindowPos(h, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    case 13:
-      if (win->views) return 0;
+    case 13: {
+      if (win->views || ex.saved_style || win->material.surface || !win->app->composition) return 0;
       if (win->pass_through == on) return 1;
+      RECT bounds{};
+      POINT origin{};
+      if (!GetClientRect(h, &bounds) || !ClientToScreen(h, &origin)) return 0;
+      OffsetRect(&bounds, origin.x, origin.y);
+      const auto bits = GetWindowLongPtrW(h, GWL_EXSTYLE);
+      const auto next = on ? bits | WS_EX_LAYERED : bits & ~LONG_PTR(WS_EX_LAYERED);
+      if (!on && !AdjustWindowRectExForDpi(&bounds, static_cast<DWORD>(ex.overlay_style), FALSE,
+                                           static_cast<DWORD>(next), GetDpiForWindow(h))) return 0;
+      nb_win_d3d11_window_detach(win);
+      SetLastError(0);
+      if (!SetWindowLongPtrW(h, GWL_EXSTYLE, next) && GetLastError()) return 0;
+      if (on) ex.overlay_style = style;
+      auto frame = on ? LONG_PTR(WS_POPUP) : ex.overlay_style;
+      frame = (frame & ~LONG_PTR(WS_VISIBLE)) | (style & WS_VISIBLE);
+      if (!SetWindowLongPtrW(h, GWL_STYLE, frame) && GetLastError()) {
+        SetWindowLongPtrW(h, GWL_EXSTYLE, bits);
+        return 0;
+      }
       win->pass_through = on;
+      if (!SetWindowPos(h, nullptr, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
+                        flags | SWP_FRAMECHANGED)) {
+        win->pass_through = !on;
+        SetWindowLongPtrW(h, GWL_STYLE, style);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, bits);
+        return 0;
+      }
+      nb_sync_metrics(win, false);
       nb_emit_viewport(win);
       return 1;
+    }
     case 15: {
       bool visible = IsWindowVisible(h) != FALSE;
       LONG_PTR bits = GetWindowLongPtrW(h, GWL_EXSTYLE) & ~(WS_EX_APPWINDOW | WS_EX_TOOLWINDOW);

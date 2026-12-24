@@ -102,6 +102,7 @@ struct NbWinAppContext {
 
   unsigned view_windows = 0; // UI thread
   bool force_warp = false;
+  bool composition = false;
   std::atomic<uint32_t> device_gen{1};
   std::atomic<uint32_t> next_window_id{1};
   std::atomic<uint32_t> next_window_gen{1};
@@ -206,7 +207,13 @@ struct NbWinWindowContext {
   bool in_live_sizing = false;
   bool frame_demand = false;
   bool unified_titlebar = true;
-  bool pass_through = false, has_region = false;
+  bool pass_through = false;
+  struct {
+    uint32_t surface = 0;
+    float x = 0, y = 0, w = 0, h = 0, tint = 0;
+    bool reduced = false;
+    BOOL was_dark = FALSE;
+  } material;
   bool force_next_submit_retry = false;
   float titlebar_height_pt = 36.0f;
   uint32_t drag_rects_metrics_gen = 0;

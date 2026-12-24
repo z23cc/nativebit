@@ -135,7 +135,9 @@ QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。
 
 网页在入口从 `./js/window.mjs` 导入并接入 `connectWindow`，用 `SignalWebEntry::configure` 设置标题或在用户操作时请求全屏。浏览器异步决定，唤醒后用 `full_screen()` 读取结果。拒绝请求和不支持的选项返回 `Unsupported`。
 
-桌面用 `Topmost(true)` 置顶，macOS 用 `AllDesktops(true)` 加入所有空间。`PassThrough(true)` 将清屏色改为透明，点击穿过已接受帧中透明的空白处。不要给根节点铺满底色。Windows 每帧读回像素，只有透明度为零的区域被挖空，其余像素不与桌面混合。嵌入原生视图时不支持穿透。穷举 `WindowSetting` 的代码需补上这三项。
+桌面用 `Topmost(true)` 置顶，macOS 用 `AllDesktops(true)` 加入所有空间。`PassThrough(true)` 将清屏色改为透明，点击穿过已提交画面中完全透明的像素。不要给根节点铺满底色。Windows 切换为无边框分层窗口，半透明边缘与桌面混合，局部重绘只提交变化区域。每个变化帧仍有一次复制，适合小型浮层。嵌入原生视图时不支持穿透。Windows 如果无法建立 DirectComposition 而退回直接向窗口呈现，穿透和材质都返回 `Unsupported`。
+
+用 `open(..., role=AuxPanel(owner), settings=[Topmost(true)])` 打开不抢焦点的浮动面板。面板跟随所属窗口关闭。
 
 macOS 普通窗口可在打开时传 `TabGroup(Some("docs"))`，将相同标识的窗口编入原生标签组；传 `TabGroup(None)` 禁止编组。用 `manager.tab(id, MergeAll)` 合并，也可用 `MoveToNewWindow` 拆出当前标签、`Next` 或 `Previous` 切换。其他平台返回 `Unsupported`。穷举 `WindowSetting` 时需补上 `TabGroup`。
 
@@ -161,6 +163,8 @@ let active = manager.bind_material(id, scope, () => {
 
 macOS 支持 `Sidebar`、`Header`、`Menu`、`Popover`、`HUD`、`UnderWindow` 和 `Glass`。没有玻璃效果时用 `UnderWindow`。
 
+Windows 11 从内部版本 22621 起支持 `Mica`、`MicaAlt` 和 `Acrylic`，更早版本不启用材质。系统铺满整个窗口，渲染器只在指定区域露出材质。
+
 材质上叠加应用的 `surface`。下表使用默认主题，浅色为 `#0F172A` 文字配 `#F8FAFC` 底色，深色为 `#F1F5F9` 文字配 `#0F172A` 底色。自定义主题也应检查正文至少达到 4.5∶1。
 
 | macOS 七种材质 | 主题 | 底色不透明度 | 最低对比度 |
@@ -171,6 +175,17 @@ macOS 支持 `Sidebar`、`Header`、`Menu`、`Popover`、`HUD`、`UnderWindow` �
 | 半透明，按纯黑到纯白的背景估算 | 深 | 88% | 5.39∶1 |
 
 [macOS 测试机](https://github.com/z23cc/nativebit/actions/runs/51639539647)开启了“减少透明度”，七种材质的截图都只测到实色。半透明时暂用保守值，按 sRGB 和线性光两种混合方式估算后取较低值。
+
+[Windows 测试机](https://github.com/z23cc/nativebit/actions/runs/51642219155)分别在纯黑和纯白窗口上方取样，两种背景下的 sRGB 读数相同。叠加 12% 应用底色后，深色亚克力的对比度最低，仍有 7.72∶1。其他桌面上的读数可能不同。
+
+| Windows 材质 | 主题 | 原始取样 | 叠加底色后 | 文字对比度 |
+| --- | --- | --- | --- | --- |
+| Mica | 浅 | `#F3F3F3` | `#F3F3F3` | 16.09∶1 |
+| Mica | 深 | `#202020` | `#1E1F21` | 15.06∶1 |
+| Mica Alt | 浅 | `#E8E8E8` | `#EAEAEA` | 14.84∶1 |
+| Mica Alt | 深 | `#202020` | `#1E1F21` | 15.06∶1 |
+| Acrylic | 浅 | `#D3D3D3` | `#D7D7D7` | 12.40∶1 |
+| Acrylic | 深 | `#545454` | `#4C4D4F` | 7.72∶1 |
 
 ### 系统菜单
 

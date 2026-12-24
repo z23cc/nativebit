@@ -27,36 +27,42 @@ const clearInk = "transparent";
 // Draws the glyphs of a piece of text from the origin (x, y): in the CSS color `base`, and in
 // colors of their own the parts that have them, unless `own` is false.
 function drawPiece(target, piece, colored, scale, x, y, base, own = true) {
-  configureText(target, piece.size * scale, piece, piece.direction);
-  x += (piece.shift ?? 0) * scale;
+  const { shift = 0 } = piece;
+  // The canvas scales the text, not the font: system fonts space their glyphs differently at
+  // another size, and text has to be as wide as it was measured.
+  const draw = (text, at, style) => {
+    target.fillStyle = style;
+    target.setTransform(scale, 0, 0, scale, x, y);
+    target.fillText(text, at, 0);
+    target.setTransform(1, 0, 0, 1, 0, 0);
+  };
+  // WebKit goes on drawing an emoji with the pixels it first had in a font, at whatever scale that
+  // was. A name that no font has makes it another font.
+  const family = scale !== 1 && mayHaveColorEmoji.test(piece.text) ? `${piece.family}, "x${scale}"` : piece.family;
+  configureText(target, { ...piece, family }, piece.direction);
   if (!colored) {
-    target.fillStyle = base;
-    target.fillText(piece.text, x, y);
+    draw(piece.text, shift, base);
     return;
   }
-  if (colored.scale !== scale) {
-    colored.placed = placeParts(target, piece, colored.parts);
-    colored.scale = scale;
-  }
+  colored.placed ??= placeParts(target, piece, colored.parts);
   const css = color => color === null ? base : own ? cssColor(color) : clearInk;
   for (const [text, at, width, stretches] of colored.placed) {
-    const left = x + at;
+    const left = x + (shift + at) * scale, extent = width * scale;
     for (const [from, to, color] of stretches) {
       const style = css(color);
       if (style === clearInk) continue;
-      target.fillStyle = style;
       if (stretches.length === 1) {
-        target.fillText(text, left, y);
+        draw(text, shift + at, style);
         continue;
       }
       // Joined letters keep their shapes only when they are drawn together, so each color shows
       // between its advances. WebKit drops marks from text that is filled with a gradient.
-      const reach = target.canvas.width + width;
-      const start = from > 0 ? Math.round(left + from * width) : left - reach;
-      const end = to < 1 ? Math.round(left + to * width) : left + reach;
+      const reach = target.canvas.width + extent;
+      const start = from > 0 ? Math.round(left + from * extent) : left - reach;
+      const end = to < 1 ? Math.round(left + to * extent) : left + reach;
       target.save();
       target.clip(pathFor(start, 0, end - start, target.canvas.height, []));
-      target.fillText(text, left, y);
+      draw(text, shift + at, style);
       target.restore();
     }
   }
@@ -65,8 +71,7 @@ function drawPiece(target, piece, colored, scale, x, y, base, own = true) {
 // What the pixels of a piece's raster depend on besides its colors, for the key of every cache.
 function rasterKey(epoch, scale, { piece, left, top, w, h }) {
   const { style, family, size, direction, text, shift = 0 } = piece;
-  return JSON.stringify([epoch, style, family, size * scale, direction, text, shift * scale, scale,
-    left, top, w, h]);
+  return JSON.stringify([epoch, style, family, size, direction, text, shift, scale, left, top, w, h]);
 }
 
 function intersect(a, b) {

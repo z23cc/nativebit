@@ -85,7 +85,7 @@ Entries made with `SignalWebEntry::with_surfaces` or `SignalWebExtEntry::with_su
 - `host.monotonic_ms() -> Double` timestamps scroll events in Signal entries and lets Explorer budget work within a frame. The host reads `performance.now()` on every call. Ship the JavaScript host with its matching Wasm.
 - `host.submit_frame_ext(nbfp_u16: String, nbfp_len: Int32, nbex_u16: String, nbex_len: Int32) -> Int32`
   Returns `NB_SUBMIT_*` (`0=Accepted`, `1=Retry`, `2=NeedFull`, `3=NeedReshape`, `4=UnsupportedFeature`, `5=NeedIconRefresh`).
-  JS renders NBFP v1 + NBEX v1 on Canvas2D (if `Retry` is returned, JS MUST NOT commit candidate geometry/ARIA/IME bounds). A DrawShape's zoom multiplies the frame's scale for its text.
+  JS renders NBFP v1 + NBEX v1 on Canvas2D (if `Retry` is returned, JS MUST NOT commit candidate geometry/ARIA/IME bounds). A DrawShape's zoom multiplies the frame's scale for its text. The font keeps its size in points and the canvas scales the glyphs, so text is as wide at every scale as the shaper measured it.
 - `host.sync_ime_model(active: Int32, session_id: UInt32, confirmed_seq: Int32, text: String, sel_start: Int32, sel_len: Int32, marked_start: Int32, marked_len: Int32) -> Unit`
 - `host.sync_ime_geometry(session_id: UInt32, caret_utf16: Int32, x_pt: Float, y_pt: Float, w_pt: Float, h_pt: Float, visible: Int32) -> Unit`
 - `host.discard_ime(session_id: UInt32) -> Unit`

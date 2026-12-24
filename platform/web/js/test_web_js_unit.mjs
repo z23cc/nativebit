@@ -136,7 +136,7 @@ function withTextCanvas(test) {
       measureText(text) {
         measuredUnits += text.length;
         const size = Number.parseFloat(this.font.match(/[\d.]+(?=px)/)[0]);
-        const advance = size * (this.font.endsWith(" monospace") ? 1 : 0.8) *
+        const advance = size * (this.font.includes("px monospace") ? 1 : 0.8) *
           (/\b700 /.test(this.font) ? 1.25 : 1);
         const width = [...graphemes.segment(text)].length * advance;
         return {
@@ -150,8 +150,12 @@ function withTextCanvas(test) {
         const stops = [];
         return { x0, y0, x1, y1, stops, addColorStop: (offset, color) => stops.push({ offset, color }) };
       },
+      matrix: [1, 0, 0, 1, 0, 0],
+      setTransform(...matrix) { this.matrix = matrix; },
       fillText(text, x) {
-        paints.push({ text, x, font: this.font, direction: this.direction, style: this.fillStyle });
+        const [scale, , , , left] = this.matrix;
+        paints.push({ text, x: left + x * scale, scale, font: this.font, direction: this.direction,
+          style: this.fillStyle });
       },
       drawImage(...args) {
         if (args.length === 9) this.blitAlphas.push(this.globalAlpha);
@@ -282,7 +286,9 @@ function testCodeShapeColors() {
     assert.deepEqual(lines(movedSpan.paints)[0], [["ab", 0, defaultColor], ["👩‍💻", 20, spanColor]]);
     const scaled = submit(shape(span), 2, tint, 65535, 2);
     assert.equal(scaled.status, 0);
-    assert.deepEqual(scaled.paints.map(({ font }) => font), Array(4).fill("20px monospace"));
+    // The font has the size the text was measured at, and the canvas scales it.
+    const fonts = paints => paints.map(({ font, scale }) => [font.split(",")[0], scale]);
+    assert.deepEqual(fonts(scaled.paints), Array(4).fill(["10px monospace", 2]));
     assert.deepEqual(lines(scaled.paints)[0], [["a", 0, defaultColor], ["b👩‍💻", 20, spanColor]]);
 
     // Zoom 2 at scale 1 is the text of scale 2: its rasters are already there, and the opacity
@@ -292,7 +298,7 @@ function testCodeShapeColors() {
     assert.deepEqual(zoomed.paints, []);
     assert.deepEqual(zoomed.alphas, [opacity / 65535, opacity / 65535]);
     const larger = submit(shape(span), 2, tint, 0x42000000 + 65535, 2);
-    assert.deepEqual(larger.paints.map(({ font }) => font), Array(4).fill("60px monospace"));
+    assert.deepEqual(fonts(larger.paints), Array(4).fill(["10px monospace", 6]));
     assert.deepEqual(lines(larger.paints)[0], [["a", 0, defaultColor], ["b👩‍💻", 60, spanColor]]);
     const hidden = submit(shape(span), 2, tint, 0x44000000);
     assert.equal(hidden.status, 0);

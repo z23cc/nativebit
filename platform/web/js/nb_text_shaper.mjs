@@ -42,7 +42,7 @@ export function makeCanvas(width, height) {
   return canvas;
 }
 
-export function configureText(ctx, size, { style, family }, direction) {
+export function configureText(ctx, { style, size, family }, direction) {
   ctx.font = `${style}${size}px ${family}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
@@ -200,9 +200,8 @@ function pieceParts({ text, start, width, direction }, colors, first) {
   return { parts, key: spans.join() };
 }
 
-// Where the parts of a piece lie, in units of the font `ctx` is set to: `[text, x, width, stretches]`
-// with `[from, to, color]` for each color, as shares of the width. A font may space its glyphs
-// differently at another size, so this is asked for at the one that is drawn.
+// Where the parts of a piece lie, in points, when `ctx` has its font: `[text, x, width, stretches]`
+// with `[from, to, color]` for each color, as shares of the width.
 export function placeParts(ctx, piece, parts) {
   const { text, direction } = piece;
   const [[, color]] = parts[0];
@@ -354,7 +353,7 @@ export function createShaper() {
     let currentFace, currentLevel;
     const metricsOf = (face, level, content) => {
       if (face !== currentFace || level !== currentLevel) {
-        configureText(ctx, face.size, face, level & 1 ? "rtl" : "ltr");
+        configureText(ctx, face, level & 1 ? "rtl" : "ltr");
         currentFace = face;
         currentLevel = level;
       }
@@ -565,7 +564,7 @@ export function createShaper() {
     for (const piece of line.pieces) {
       if (!piece.length) continue;
       const { text, start, width, direction, x } = piece;
-      configureText(ctx, piece.size, piece, direction);
+      configureText(ctx, piece, direction);
       const advance = piece.family === "monospace" ? codeAdvance(ctx, piece, clusterEnds(text))
         : offset => ctx.measureText(text.slice(0, offset)).width;
       const place = at => x + (direction === "rtl" ? width - at : at);
@@ -614,7 +613,7 @@ export function createShaper() {
     const all = cellsOf(line);
     if (all.length && !all[0].ink) {
       for (const cell of all) {
-        configureText(ctx, cell.piece.size, cell.piece, cell.piece.direction);
+        configureText(ctx, cell.piece, cell.piece.direction);
         const metric = ctx.measureText(cell.segment);
         const origin = Math.min(cell.from, cell.to) + cell.piece.shift;
         cell.ink = { origin, left: origin - metric.actualBoundingBoxLeft,

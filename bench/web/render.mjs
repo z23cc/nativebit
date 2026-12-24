@@ -92,6 +92,15 @@ export async function checkRender(scale) {
   check(submit(renderer, base, ext) === 0, "submit failed");
   const read = target => target.getContext("2d").getImageData(0, 0, target.width, target.height).data;
   const samePixels = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+  // The largest difference in what shows, since a faint pixel keeps few bits of its colour.
+  const levelsApart = (a, b) => {
+    let worst = 0;
+    for (let i = 0; i < a.length; i += 4) for (let c = 0; c < 4; ++c) {
+      const shown = data => c === 3 ? data[i + 3] : data[i + c] * data[i + 3] / 255;
+      worst = Math.max(worst, Math.abs(shown(a) - shown(b)));
+    }
+    return worst;
+  };
   const data = read(canvas);
   const pixels = new Uint32Array(data.buffer);
   const pixel = (x, y) => pixels[y * scale * canvas.width + x * scale];
@@ -300,6 +309,96 @@ export async function checkRender(scale) {
   }
   painter.dispose();
   checkInkFills();
+  if (scale === 1) checkTextWidth();
+
+  // Text is as wide on every screen and at every zoom as the shaper measured it. Each range ends in
+  // an "H", whose stem gives a sharp edge, and has a colour to be told apart by.
+  function checkTextWidth() {
+    // The right end of the ink of one colour, in pixels.
+    const inkEnd = (data, width, channel) => {
+      let end = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const alpha = data[i + 3], x = i / 4 % width;
+        if (alpha > 8 && data[i + channel] > 128) end = Math.max(end, x + alpha / 255);
+      }
+      return end;
+    };
+    // Text that the browser draws by itself, at a scale, from a place in pixels.
+    const plain = ({ style, size, family }, text, ratio, x, y, width, height, color) => {
+      const ctx = new OffscreenCanvas(width, height).getContext("2d");
+      ctx.font = `${style}${size}px ${family}`;
+      ctx.fillStyle = color;
+      ctx.setTransform(ratio, 0, 0, ratio, x, y);
+      ctx.fillText(text, 0, 0);
+      return ctx.getImageData(0, 0, width, height).data;
+    };
+    // `zoom` is a power of two, which is written as a half float.
+    const drawn = (renderer, id, dpr, zoom, width, height) => {
+      const base = encodeFrame([[3, id, 0, 1, bits(10), bits(4), 0xff000000,
+        (15 + Math.log2(zoom) << 10) * 65536 + 65535]], [], { width, height });
+      base[6] = float(dpr);
+      check(submit(renderer, base) === 0, "text submit");
+    };
+    const line = "The chance that a visitor buys is a curve AVATAR ToH";
+    const chinese = "中文也可以写在公式里，访问人数与下单人数的比例H";
+    const bold = 2, mono = 8;
+    const cases = {
+      system: [[line, 0]],
+      semibold: [[line, bold]],
+      monospace: [[line, mono]],
+      chinese: [[chinese, 0]],
+      "a font of the app": [[line, 0]],
+      // Ranges of one face are one piece, which is cut where the colour changes.
+      colours: [["The chanceH", 0], [" that a visitorH", 0], [" buysH", 0]],
+      runs: [["What it cannot setH", 0], [" stays as it wasH", bold], [" writtenH", mono]],
+      "chinese runs": [["中文也可以H", 0], [" 写在公式里H", bold], [" 访问人数H", 0]],
+    };
+    const failures = [];
+    for (const [name, parts] of Object.entries(cases)) for (const size of [13, 15, 22]) {
+      const canvas = document.createElement("canvas"), shaper = createShaper();
+      if (name === "a font of the app") shaper.setFontFamily(1, "Georgia");
+      const renderer = createRenderer(canvas, shaper);
+      const text = parts.map(([part]) => part).join("");
+      const words = new Uint32Array(2 + 5 * parts.length), ends = [];
+      parts.forEach(([part, face], i) => {
+        const from = ends.at(-1) ?? 0, end = from + part.length;
+        words.set([from, end, 16 | face, float(1), 0xff000000 | 255 << 8 * i], 2 + 5 * i);
+        ends.push(end);
+      });
+      const id = shaper.imports.shape_styled(text, size, -1, 1, packBytesU16(new Uint8Array(words.buffer)));
+      const { lines: [shaped] } = shaper.get(id);
+      for (const dpr of [1, 1.5, 2]) for (const zoom of [0.5, 1, 4]) {
+        const ratio = dpr * zoom, height = Math.ceil(size * ratio * 2) + 8;
+        drawn(renderer, id, dpr, zoom, Math.ceil(shaped.width * ratio) + 40, height);
+        const data = read(canvas);
+        ends.forEach((end, i) => {
+          // The edges of a selection of the "H".
+          const spans = shaper.imports.shape_line_spans_u16(id, 0, end - 1, end);
+          const [left] = new Float32Array(Uint16Array.from(spans, c => c.charCodeAt(0)).buffer);
+          const piece = shaped.pieces.find(({ start, length }) => end <= start + length);
+          // A piece starts at a whole pixel, and the glyphs in it anywhere.
+          const from = 10 + Math.round(piece.x * ratio) + (left - piece.x) * ratio;
+          const alone = plain(piece, "H", ratio, from, size * ratio * 1.5, canvas.width, height, "#f00");
+          const off = inkEnd(data, canvas.width, i) - inkEnd(alone, canvas.width, 0);
+          if (Math.abs(off) > 0.5) failures.push(`${name} ${size} at ${dpr} x ${zoom}, range ${i}: ${off.toFixed(2)}`);
+        });
+      }
+      renderer.dispose();
+    }
+
+    // An emoji that was drawn small does not stay as coarse as it was when it is drawn large.
+    const canvas = document.createElement("canvas"), shaper = createShaper();
+    const renderer = createRenderer(canvas, shaper);
+    const id = shaper.imports.shape_paragraph("😀", 15, -1, 1);
+    const { lines: [{ baseline, pieces: [piece] }] } = shaper.get(id);
+    for (const zoom of [1, 8]) drawn(renderer, id, 1, zoom, 180, 180);
+    const other = { ...piece, family: `"drawn only here", ${piece.family}` };
+    const want = plain(other, "😀", 8, 10, Math.round(4 + baseline * 8), 180, 180, "#000");
+    const worst = levelsApart(want, read(canvas));
+    if (!want.some(Boolean) || worst > 3) failures.push(`an emoji first drawn small is ${worst} levels off`);
+    renderer.dispose();
+    check(!failures.length, `${failures.length} failures of scaled text: ${failures.join("; ")}`);
+  }
 
   // Fills on borders and on text, which need capability 16.
   function checkInkFills() {
@@ -338,16 +437,6 @@ export async function checkRender(scale) {
     const clear = encodeFrame([[2, 0, 1]], [box], { width: 192, height: 160 });
     check(submit(renderer, clear, packet(0, 1, 32, 0.5, ramp)) === 0 &&
       samePixels(colors(), image), "a clear border hid its fill");
-
-    // The largest difference in what shows, since a faint pixel keeps few bits of its colour.
-    const levelsApart = (a, b) => {
-      let worst = 0;
-      for (let i = 0; i < a.length; i += 4) for (let c = 0; c < 4; ++c) {
-        const shown = data => c === 3 ? data[i + 3] : data[i + c] * data[i + 3] / 255;
-        worst = Math.max(worst, Math.abs(shown(a) - shown(b)));
-      }
-      return worst;
-    };
 
     // Shape a paragraph, with `[start, end, color]` ranges and at most `limit` lines.
     const shape = (text, size, width, ranges = [], limit = 0, target = shaper, face = 0) => {

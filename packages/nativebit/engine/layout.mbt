@@ -453,19 +453,20 @@ fn[T : TextLayoutPort] Scene::measure_node(
     None
   }
   let requested = resolve_dim(st.w(), pct_w)
-  let explicit_w = match forced_w_opt {
-    Some(fw) => Some(fw)
-    None => requested
+  let clamped_eh = if resolve_dim(st.h(), pct_h) is Some(h) {
+    Some(clamp_min_max(h, st.min_h(), st.max_h(), pct_h))
+  } else {
+    None
   }
-  let explicit_h = resolve_dim(st.h(), pct_h)
-
-  let clamped_ew : Float? = match forced_w_opt {
-    Some(fw) => Some(fw)
-    None =>
-      match explicit_w {
-        Some(ew) => Some(clamp_min_max(ew, st.min_w(), st.max_w(), pct_w))
-        None => None
-      }
+  let ratio = st.grid.aspect
+  let clamped_ew = if forced_w_opt is Some(_) {
+    forced_w_opt
+  } else if requested is Some(w) {
+    Some(clamp_min_max(w, st.min_w(), st.max_w(), pct_w))
+  } else if ratio > 0 && clamped_eh is Some(h) {
+    Some(clamp_min_max(h * ratio, st.min_w(), st.max_w(), pct_w))
+  } else {
+    None
   }
   let inner_avail_w = if clamped_ew is Some(w) {
     max_f(0, w - pad_h)
@@ -476,7 +477,7 @@ fn[T : TextLayoutPort] Scene::measure_node(
   } else {
     -1
   }
-  let (raw_w, raw_h) = match self.kinds[slot] {
+  let (cw, ch) = match self.kinds[slot] {
     Text => {
       let sp = self.ensure_text_shaped(slot, inner_avail_w, shaper)
       let is_editable = (self.control_flags[slot] & ctrl_editable_text) != 0U
@@ -490,100 +491,91 @@ fn[T : TextLayoutPort] Scene::measure_node(
       } else {
         0.0
       }
-      let w = match explicit_w {
-        Some(ew) => ew
-        None => sp.width_pt + caret_reserve + pad_h
-      }
-      let h = match explicit_h {
-        Some(eh) => eh
-        None => sp.height_pt + extra_h + pad_v
-      }
-      (w, h)
+      (sp.width_pt + caret_reserve, sp.height_pt + extra_h)
     }
     Box =>
-      match (explicit_w, explicit_h) {
-        (Some(ew), Some(eh)) => (ew, eh)
-        _ => {
-          let clamped_eh : Float? = match explicit_h {
-            Some(eh) => Some(clamp_min_max(eh, st.min_h(), st.max_h(), pct_h))
-            None => None
-          }
-          let inner_avail_h = if clamped_eh is Some(h) {
-            max_f(0, h - pad_v)
-          } else if avail_h >= 0 {
-            max_f(0, clamp_min_max(avail_h, Auto, st.max_h(), pct_h) - pad_v)
-          } else if resolve_dim(st.max_h(), pct_h) is Some(mx) {
-            max_f(0, mx - pad_v)
-          } else {
-            -1
-          }
-          // A grid assigns its items a definite width. A flex remeasurement alone does not.
-          let parent = self.parents[slot]
-          let child_pct_w : Float = if requested is None &&
-            !(forced_w >= 0 &&
-            parent >= 0 &&
-            self.layouts[parent].grid.tracks is Some(_)) {
-            -1
-          } else {
-            inner_avail_w
-          }
-          let child_pct_h : Float = if explicit_h is None {
-            -1
-          } else {
-            inner_avail_h
-          }
-          // Zero-allocation fast path for leaf Box containers and deterministic-height VirtualLists.
-          // VirtualList containers ignore mounted children during measure (M2) so bucket swaps never
-          // oscillate container size.
-          let first = self.first_child[slot]
-          let (cw, ch) = if first < 0 ||
-            (self.control_flags[slot] & ctrl_virtual_list) != 0U {
-            (0.0F, 0.0F)
-          } else if st.grid.tracks is Some(grid) {
-            (grid.solve)(
-              self,
-              slot,
-              inner_avail_w,
-              child_pct_h,
-              inner_avail_h,
-              (i, aw, ah, pw, ph, fw) => {
-                self.measure_node(i, aw, ah, pw, ph, shaper, forced_w=fw)
-              },
-              None,
-            )
-          } else {
-            self.flex_layout(
-              slot,
-              inner_avail_w,
-              inner_avail_h,
-              child_pct_w,
-              child_pct_h,
-              false,
-              clamped_eh is None,
-              shaper,
-            )
-          }
-          (
-            if clamped_ew is Some(w) {
-              w
-            } else {
-              cw + pad_h
+      if clamped_ew is Some(_) && clamped_eh is Some(_) {
+        (0.0F, 0.0F)
+      } else {
+        let inner_avail_h = if clamped_eh is Some(h) {
+          max_f(0, h - pad_v)
+        } else if avail_h >= 0 {
+          max_f(0, clamp_min_max(avail_h, Auto, st.max_h(), pct_h) - pad_v)
+        } else if resolve_dim(st.max_h(), pct_h) is Some(mx) {
+          max_f(0, mx - pad_v)
+        } else {
+          -1
+        }
+        // A grid assigns its items a definite width. A flex remeasurement alone does not.
+        let parent = self.parents[slot]
+        let child_pct_w : Float = if requested is None &&
+          !(ratio > 0 && clamped_eh is Some(_)) &&
+          !(forced_w >= 0 &&
+          parent >= 0 &&
+          self.layouts[parent].grid.tracks is Some(_)) {
+          -1
+        } else {
+          inner_avail_w
+        }
+        let child_pct_h : Float = if clamped_eh is None {
+          -1
+        } else {
+          inner_avail_h
+        }
+        // Zero-allocation fast path for leaf Box containers and deterministic-height VirtualLists.
+        // VirtualList containers ignore mounted children during measure (M2) so bucket swaps never
+        // oscillate container size.
+        let first = self.first_child[slot]
+        if first < 0 && st.grid.leaf is Some(measure) {
+          measure(clamped_ew, clamped_eh, inner_avail_w, inner_avail_h)
+        } else if first < 0 ||
+          (self.control_flags[slot] & ctrl_virtual_list) != 0U {
+          (0.0F, 0.0F)
+        } else if st.grid.tracks is Some(grid) {
+          (grid.solve)(
+            self,
+            slot,
+            inner_avail_w,
+            child_pct_h,
+            inner_avail_h,
+            (i, aw, ah, pw, ph, fw) => {
+              self.measure_node(i, aw, ah, pw, ph, shaper, forced_w=fw)
             },
-            if clamped_eh is Some(h) {
-              h
-            } else {
-              ch + pad_v
-            },
+            None,
+          )
+        } else {
+          self.flex_layout(
+            slot,
+            inner_avail_w,
+            inner_avail_h,
+            child_pct_w,
+            child_pct_h,
+            false,
+            clamped_eh is None,
+            shaper,
           )
         }
       }
   }
-
-  let final_w = match forced_w_opt {
-    Some(fw) => fw
-    None => clamp_min_max(raw_w, st.min_w(), st.max_w(), pct_w)
+  let final_w = if clamped_ew is Some(w) {
+    w
+  } else {
+    clamp_min_max(cw + pad_h, st.min_w(), st.max_w(), pct_w)
   }
-  let final_h = clamp_min_max(raw_h, st.min_h(), st.max_h(), pct_h)
+  let final_h = if clamped_eh is Some(h) {
+    h
+  } else {
+    clamp_min_max(
+      if ratio > 0 {
+        final_w / ratio
+      } else {
+        ch + pad_v
+      },
+      st.min_h(),
+      st.max_h(),
+      pct_h,
+    )
+  }
   self.measure_cache_put(slot, wq, hq, pwq, phq, fwq, final_w, final_h)
   (final_w, final_h)
 }
@@ -596,26 +588,7 @@ fn[T : TextLayoutPort] Scene::layout_sized_root(
   vh : Float,
   shaper : T,
 ) -> Unit {
-  let st = self.layouts[slot]
-  let (mw, mh) = self.measure_node(slot, vw, vh, vw, vh, shaper)
-  let rw = clamp_min_max(
-    match resolve_dim(st.w(), vw) {
-      Some(v) => v
-      None => mw
-    },
-    st.min_w(),
-    st.max_w(),
-    vw,
-  )
-  let rh = clamp_min_max(
-    match resolve_dim(st.h(), vh) {
-      Some(v) => v
-      None => mh
-    },
-    st.min_h(),
-    st.max_h(),
-    vh,
-  )
+  let (rw, rh) = self.measure_node(slot, vw, vh, vw, vh, shaper)
   self.layout_box(slot, 0.0, 0.0, rw, rh, vw, vh, shaper)
 }
 
@@ -739,6 +712,7 @@ fn[T : TextLayoutPort] Scene::layout_box(
     // Match the definite grid item width used during measurement.
     let parent = self.parents[slot]
     let child_pct_w : Float = if resolve_dim(st.w(), pct_w) is None &&
+      !(st.grid.aspect > 0 && resolve_dim(st.h(), pct_h) is Some(_)) &&
       !(parent >= 0 && self.layouts[parent].grid.tracks is Some(_)) {
       -1.0
     } else {
@@ -899,7 +873,35 @@ fn[T : TextLayoutPort] Scene::flex_layout(
       child_pct_h,
       shaper,
     )
-    final_main[i] = if is_row { cw } else { ct }
+    let ratio = cst.grid.aspect
+    final_main[i] = if ratio > 0 &&
+      !wrap &&
+      inner_cross >= 0 &&
+      cst.w() is Auto &&
+      cst.h() is Auto &&
+      cst.alignment(st) is Stretch {
+      if is_row {
+        clamp_min_max(
+          max_f(0, inner_h - mv),
+          cst.min_h(),
+          cst.max_h(),
+          child_pct_h,
+        ) *
+        ratio
+      } else {
+        clamp_min_max(
+          max_f(0, inner_w - mh),
+          cst.min_w(),
+          cst.max_w(),
+          child_pct_w,
+        ) /
+        ratio
+      }
+    } else if is_row {
+      cw
+    } else {
+      ct
+    }
     final_cross[i] = if is_row { ct } else { cw }
     main_margin[i] = if is_row { mh } else { mv }
     cross_margin[i] = if is_row { mv } else { mh }
@@ -979,6 +981,14 @@ fn[T : TextLayoutPort] Scene::flex_layout(
               shaper,
               forced_w=m,
             ).1
+        }
+        if !is_row && cst.grid.aspect > 0 && cst.w() is Auto {
+          final_cross[i] = clamp_min_max(
+            m * cst.grid.aspect,
+            cst.min_w(),
+            cst.max_w(),
+            child_pct_w,
+          )
         }
         final_main[i] = m
         resolved_main_sum = resolved_main_sum + m + main_margin[i]

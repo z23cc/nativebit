@@ -15,6 +15,8 @@ struct GridStyle {
   tracks : GridSpec?
   absolute : Absolute?
   reverse : ((Array[Int32]) -> Unit)?
+  aspect : Float
+  leaf : ((Float?, Float?, Float, Float) -> (Float, Float))?
   column_wrap : Bool
   col : Int32
   row : Int32
@@ -26,6 +28,8 @@ let plain_grid : GridStyle = {
   tracks: None,
   absolute: None,
   reverse: None,
+  aspect: 0,
+  leaf: None,
   column_wrap: false,
   col: -1,
   row: -1,
@@ -52,7 +56,7 @@ priv struct GridSpec {
 ///|
 pub impl Eq for GridStyle with fn equal(a, b) {
   if physical_equal(a, b) {
-    return true
+    return a.leaf is None
   }
   if a.equal is Some(eq) {
     eq(a, b)
@@ -67,6 +71,9 @@ fn layout_options_equal(a : GridStyle, b : GridStyle) -> Bool {
   guard b.equal is Some(_) else { return false }
   if (a.reverse is Some(_)) != (b.reverse is Some(_)) ||
     a.column_wrap != b.column_wrap ||
+    a.aspect != b.aspect ||
+    a.leaf is Some(_) ||
+    b.leaf is Some(_) ||
     a.col != b.col ||
     a.row != b.row {
     return false
@@ -572,4 +579,48 @@ fn solve_grid(
     track_extent(widths, 0, widths.length(), gap),
     track_extent(heights, 0, height, gap),
   )
+}
+
+///|
+pub fn LayoutStyle::with_aspect(
+  self : LayoutStyle,
+  ratio : Float,
+) -> LayoutStyle {
+  {
+    ..self,
+    grid: {
+      ..self.grid,
+      aspect: @nb.sanitize_float(ratio).max(0),
+      equal: Some(layout_options_equal),
+    },
+  }
+}
+
+///|
+/// A pure leaf callback. Rebuild this style in bind_layout to invalidate its cached measurement.
+/// Only childless boxes call it, with definite outer dimensions and available inner space (-1 if unbounded).
+pub fn LayoutStyle::with_measure(
+  self : LayoutStyle,
+  measure : (Float?, Float?, Float, Float) -> (Float, Float),
+) -> LayoutStyle {
+  // A changed percentage basis can miss the scene cache without changing any leaf input.
+  let mut last : ((Float?, Float?, Float, Float), (Float, Float))? = None
+  let checked = (w, h, aw, ah) => {
+    let key = (w, h, aw, ah)
+    if last is Some((previous, size)) && key == previous {
+      return size
+    }
+    let (cw, ch) = measure(w, h, aw, ah)
+    let size = (@nb.sanitize_float(cw).max(0), @nb.sanitize_float(ch).max(0))
+    last = Some((key, size))
+    size
+  }
+  {
+    ..self,
+    grid: {
+      ..self.grid,
+      leaf: Some(checked),
+      equal: Some(layout_options_equal),
+    },
+  }
 }

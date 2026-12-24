@@ -140,6 +140,7 @@ pub fn Ui::stepper(
   let body_widths : Map[UInt64, () -> Float] = Map([])
   let body_slots = sc.signal(0)
   let need = () => {
+    body_slots.get() |> ignore
     let mut w : Float = 0.0
     let all = source.get()
     for i, s in all {
@@ -156,11 +157,15 @@ pub fn Ui::stepper(
     w
   }
   fold.ask(() => need())
+  let short = sc.memo(() => !vertical && room() is Some(w) && w + 0.5 < need())
   sc.effect(() => {
     source.get() |> ignore
-    body_widths.clear()
+    // Folded steps have no layout, so new ones are shown once to be measured.
+    if short.peek() {
+      body_widths.clear()
+      body_slots.update(n => n + 1)
+    }
   })
-  let short = sc.memo(() => !vertical && room() is Some(w) && w + 0.5 < need())
   let mark_key = part_key(key, 0x5354454DUL)
   @signal.for_each_in(
     sc,

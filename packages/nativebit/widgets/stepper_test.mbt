@@ -132,3 +132,33 @@ test "stepper without on_open takes no input and folds when there is no room" {
   )
   assert_false(f.scene().find_unique_by_key(step_body(1UL)).is_present())
 }
+
+///|
+test "stepper folds when a step it already shows gets a longer name" {
+  let f = fx(w=360.0)
+  let names = f.scope.signal([
+    @widgets.Step::new(1UL, "A"),
+    @widgets.Step::new(2UL, "B"),
+    @widgets.Step::new(3UL, "C"),
+  ])
+  f.ui.stepper(f.scope, f.root, 90UL, "Checkout", () => names.get(), () => 1)
+  |> ignore
+  let folded = () => {
+    input_scene_text(f.scene(), f.scene().root_id())
+    .iter()
+    .any(t => t.has_prefix("Step 2 of 3"))
+  }
+  for _ in 0..<3 {
+    f.frame()
+  }
+  assert_false(folded())
+  names.set([
+    @widgets.Step::new(1UL, "A"),
+    @widgets.Step::new(2UL, "Payment and billing address"),
+    @widgets.Step::new(3UL, "Confirm the whole order"),
+  ])
+  for _ in 0..<3 {
+    f.frame()
+  }
+  assert_true(folded())
+}

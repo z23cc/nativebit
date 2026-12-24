@@ -147,16 +147,6 @@ pub fn wrapped_chip_count(
 }
 
 ///|
-/// Removable tags that wrap onto successive lines by the width they have. `tags` is a reactive
-/// read whose keys are non-zero and unique; a `disabled` tag stays but cannot be removed.
-/// `on_remove` gets the key of a tag to drop. With `max_lines` above zero, chips past that
-/// many lines are replaced by a "+N" count and are not Tab stops.
-///
-/// The group is one Tab stop: Left and Right walk the chips in reading order (mirrored in
-/// RTL), Backspace and Delete remove the focused one and focus goes to the next, or to the
-/// one before when it was the last. AX: a `Group` named `label`.
-
-///|
 fn drop_stale_widths(
   widths : Map[UInt64, () -> Float],
   live : Array[UInt64],
@@ -170,8 +160,6 @@ fn drop_stale_widths(
     widths.remove(k)
   }
 }
-
-///|
 
 ///|
 fn Ui::track_width(
@@ -194,6 +182,14 @@ fn Ui::track_width(
 }
 
 ///|
+/// Removable tags that wrap onto successive lines by the width they have. `tags` is a reactive
+/// read whose keys are non-zero and unique; a `disabled` tag stays but cannot be removed.
+/// `on_remove` gets the key of a tag to drop. With `max_lines` above zero, chips past that
+/// many lines are replaced by a "+N" count and are not Tab stops.
+///
+/// The group is one Tab stop: Left and Right walk the chips in reading order (mirrored in
+/// RTL), Backspace and Delete remove the focused one and focus goes to the next, or to the
+/// one before when it was the last. AX: a `Group` named `label`.
 pub fn Ui::tag_group(
   self : Ui,
   sc : @signal.Scope,
@@ -329,7 +325,7 @@ pub fn Ui::tag_group(
           },
           tone,
           Some(() => {
-            let shown = visible.get()
+            let shown = visible.peek()
             if shown.search_by(v => v == k) is Some(i) {
               let near = match shown.get(i + 1) {
                 Some(t) => Some(t)

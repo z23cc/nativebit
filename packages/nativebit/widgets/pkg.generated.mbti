@@ -1397,19 +1397,19 @@ pub struct ToolbarItem {
 }
 pub fn ToolbarItem::new(UInt64, String, () -> Unit, glyph? : String, enabled? : () -> Bool, separator_before? : Bool, checked? : () -> Bool) -> Self
 
-type Translations
-pub fn Translations::add_translations(Self, String, String) -> Result[Unit, String]
-pub fn Translations::date(Self, CalendarDate) -> String
-pub fn Translations::lookup(Self, String, Array[String]) -> String?
-pub fn Translations::new(@signal.Scope, () -> String, messages? : Array[(String, String, Bool)]) -> Self
-pub fn Translations::number(Self, Double, precision? : Int32) -> String
-
 pub struct TourStep {
   target : @signal.NodeHandle
   title : String
   text : String
 }
 pub fn TourStep::new(@signal.NodeHandle, String, String) -> Self
+
+type Translations
+pub fn Translations::add_translations(Self, String, String) -> Result[Unit, String]
+pub fn Translations::date(Self, CalendarDate) -> String
+pub fn Translations::lookup(Self, String, Array[String]) -> String?
+pub fn Translations::new(@signal.Scope, () -> String, messages? : Array[(String, String, Bool)]) -> Self
+pub fn Translations::number(Self, Double, precision? : Int32) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TreeBranch {
@@ -1527,9 +1527,8 @@ pub fn Ui::link(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, (
 pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, focusable? : Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::log_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, @terminal.LogBuffer, viewport_h~ : Double, row_h_pt? : Double, line_numbers? : Bool, timestamp? : (UInt64) -> String, include_line? : (@terminal.LogLine) -> Bool, palette? : AnsiPalette, filter? : () -> String, soft_wrap? : () -> Bool, live? : Bool) -> LogView
 pub fn Ui::master_detail(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> UInt64, () -> Unit, (UInt64) -> String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit, master_title? : () -> String, empty? : (@signal.Scope, @signal.NodeHandle) -> Unit, split_at? : Float, master_width? : Float, header? : Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
-pub fn Ui::media_viewer(Self, @signal.Scope, UInt64, () -> Bool, () -> Array[MediaItem], () -> Int32, (Int32) -> Unit, (@signal.DismissReason) -> Unit, dismiss_on_outside? : Bool, cache? : @signal.ImageCache, max_side? : Int32, pixelated? : Bool) -> Bool
 pub fn Ui::max_length(Self, Int32) -> (String) -> String
-pub fn Ui::media_viewer(Self, @signal.Scope, UInt64, () -> Bool, () -> Array[MediaItem], () -> Int32, (Int32) -> Unit, (@signal.DismissReason) -> Unit, dismiss_on_outside? : Bool, cache? : @signal.ImageCache, max_side? : Int32) -> Bool
+pub fn Ui::media_viewer(Self, @signal.Scope, UInt64, () -> Bool, () -> Array[MediaItem], () -> Int32, (Int32) -> Unit, (@signal.DismissReason) -> Unit, dismiss_on_outside? : Bool, cache? : @signal.ImageCache, max_side? : Int32, pixelated? : Bool) -> Bool
 pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, anchor_key? : UInt64, placement? : @engine.Placement, width? : Float, topmost? : Bool, on_close? : () -> Unit) -> Unit
 pub fn Ui::menu_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[Choice], @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, label? : String, width? : Float) -> MenuBar
 pub fn Ui::menu_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, enabled? : () -> Bool, variant? : ControlVariant, placement? : @engine.Placement, width? : Float, on_close? : () -> Unit) -> @signal.NodeHandle
@@ -1546,8 +1545,8 @@ pub fn Ui::number_pad(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, (
 pub fn Ui::otp_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> String, (String) -> Unit, on_complete? : (String) -> Unit, length? : Int32, kind? : OtpKind, masked? : Bool, groups? : Array[Int32], enabled? : () -> Bool, error? : () -> String, show_label? : Bool, cell_pt? : Float) -> @signal.NodeHandle
 pub fn Ui::pagination(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Int32, () -> Int32, (Int32) -> Unit, siblings? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::panels(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[Panel], (Array[Panel]) -> Unit, (@signal.Scope, @signal.NodeHandle, Int32) -> Unit, on_commit? : (Array[Panel]) -> Unit, vertical? : Bool, enabled? : () -> Bool, label? : String, handle_pt? : Float, step_pt? : Float, page_pt? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
-pub fn Ui::pdf_viewer(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> PdfBook, @signal.Signal[PdfPosition], height? : Float, open_url? : (String) -> Unit, print? : (@pdf.PreparedPdf) -> Unit) -> @signal.NodeHandle
 pub fn Ui::pattern(Self, String) -> (String) -> String
+pub fn Ui::pdf_viewer(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> PdfBook, @signal.Signal[PdfPosition], height? : Float, open_url? : (String) -> Unit, print? : (@pdf.PreparedPdf) -> Unit) -> @signal.NodeHandle
 pub fn Ui::placeholder(Self, @signal.Scope, @signal.NodeHandle, () -> String, color? : () -> @nativebit.Color) -> Unit
 pub fn Ui::popover(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, placement? : @engine.Placement, width? : () -> Float, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, topmost? : Bool, gap_pt? : Float, margin_pt? : Float, label? : String, fade_out? : @signal.WorkbenchExt, on_exit_done? : () -> Unit) -> Bool
 pub fn Ui::positioned_text(Self, @signal.Scope, @signal.NodeHandle, UInt64, PositionedPage, on_reveal? : (@nativebit.Rect) -> Unit) -> PositionedText

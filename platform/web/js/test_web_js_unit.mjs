@@ -646,6 +646,7 @@ function testAccessibility() {
   const value = "a\u0000好𝄞";
   const stringPool = 32 + 4 * 72;
   const { bytes, u16, u32, f32 } = packet(stringPool + 2 * (label.length + value.length), "NBAX");
+  u16(4,7);
   u16(6, 32);
   u32(8, 42);
   u32(12, 1);
@@ -677,7 +678,7 @@ function testAccessibility() {
   u32(field + 44, value.length);
   u32(field + 48, 3);
   u32(field + 52, 2);
-  node(2, { role: 7, flags: 0x21, rowIndex: 790, total: value.length });
+  node(2, { role: 7, flags: 0x21, rowIndex: 790, rowCount: 100000, total: value.length });
   node(3, { role: 4, flags: 0x39, total: 40_000 });
   const { rev, nodes } = decodeAx(bytes);
   assert.equal(rev, 11, "truncation flags are outside the revision");
@@ -696,75 +697,22 @@ function testAccessibility() {
 }
 
 function testAccessibilityVersions() {
-  const v1 = axSnapshot({ version: 1 });
-  const v2 = axSnapshot({ version: 2 });
-  const v5 = axSnapshot({ version: 5 });
-  const unsupported = { name: "RangeError", submitResult: 4 };
-  assert.equal(decodeAx(v1).version, 1);
-  assert.equal(decodeAx(v2, 2).version, 2);
-  assert.throws(() => decodeAx(v2), unsupported);
-  assert.throws(() => decodeAx(v2, 1), unsupported);
-  assert.throws(() => decodeAx(v1, 2), unsupported);
-  assert.throws(() => decodeAx(v5, 2), unsupported);
-  assert.equal(decodeAx(v5, 5).version, 5);
-  assert.throws(() => decodeAx(v5, 6), unsupported);
-  const v6 = axSnapshot({ version: 6 });
-  assert.equal(decodeAx(v6, 6).version, 6);
-  assert.throws(() => decodeAx(v6, 5), unsupported);
-  assert.throws(() => decodeAx(axSnapshot({ version: 7 }), 7), unsupported);
-
-  const decodeNode = (version, role, flags) =>
-    decodeAx(axSnapshot({ version, nodes: [{ role, flags }] }), version).nodes[0];
-  for (let role = 1; role <= 14; role++) {
-    assert.equal(decodeNode(2, role, 0x3f).role, role);
-    if (role <= 10) {
-      assert.equal(decodeNode(1, role, 0x3f).flags, 0x3f);
-    } else {
-      assert.throws(() => decodeNode(1, role, 0), /invalid NBAX node/);
-    }
+  for (const version of [0,1,2,3,4,5,6,8]) {
+    assert.throws(() => decodeAx(axSnapshot({version})), RangeError);
+    assert.throws(() => decodeAx(axSnapshot(),version), RangeError);
   }
-  assert.throws(() => decodeNode(1, 0, 0), /invalid NBAX node/);
-  assert.throws(() => decodeNode(2, 0, 0), /invalid NBAX node/);
-  assert.throws(() => decodeNode(2, 15, 0), /invalid NBAX node/);
-  assert.throws(() => decodeNode(1, 10, 0x40), /invalid NBAX geometry or flags/);
-  assert.throws(() => decodeNode(2, 11, 0x80), /invalid NBAX geometry or flags/);
-  for (const role of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12]) {
-    assert.throws(() => decodeNode(2, role, 0x40), /invalid NBAX geometry or flags/);
-  }
-  for (const role of [11, 13, 14]) {
-    assert.equal(decodeNode(2, role, 0x7f).flags, 0x7f);
-  }
-  assert.deepEqual(decodeAx(axSnapshot({ version: 2, nodes: [] }), 2).nodes, []);
-}
-
-function testAccessibilityV3Versions() {
-  const empty = axSnapshot({ version: 3, nodes: [] });
-  const unsupported = { name: "RangeError", submitResult: 4 };
-  const decoded = decodeAx(empty, 3);
-  assert.equal(decoded.version, 3);
-  assert.deepEqual(decoded.nodes, []);
-  assert.throws(() => decodeAx(empty), unsupported);
-  for (const version of [1, 2]) {
-    assert.throws(() => decodeAx(empty, version), unsupported);
-    assert.throws(() => decodeAx(axSnapshot({ version, nodes: [] }), 3), unsupported);
-  }
+  assert.deepEqual(decodeAx(axSnapshot({nodes:[]})).nodes,[]);
 }
 
 function testAccessibilityV3RoleFlags() {
-  const decodeNode = (role, flags, version = 3) =>
+  const decodeNode = (role, flags, version = 7) =>
     decodeAx(axSnapshot({ version, nodes: [{ role, flags }] }), version).nodes[0];
   const invalidNode = /invalid NBAX node/;
   const invalidFlags = /invalid NBAX geometry or flags/;
   assert.throws(() => decodeNode(0, 0), invalidNode);
-  assert.throws(() => decodeNode(21, 0), invalidNode);
-  for (let role = 15; role <= 20; role++) {
-    assert.throws(() => decodeNode(role, 0, 2), invalidNode, `v2 role ${role}`);
-  }
-  for (const bit of [0x80, 0x100, 0x400]) {
-    assert.throws(() => decodeNode(11, bit | 1, 2), invalidFlags, `v2 flag ${bit}`);
-  }
-
+  assert.throws(() => decodeNode(46,0),invalidNode);
   const flagsByRole = [
+    [0x800, [3,4,11,13,14,18]],
     [0x40, [11, 13, 14]],
     [0x80, [16, 20]],
     [0x100, [18]],
@@ -773,7 +721,7 @@ function testAccessibilityV3RoleFlags() {
   ];
   for (let role = 1; role <= 20; role++) {
     assert.equal(decodeNode(role, 0x3f).role, role);
-    assert.throws(() => decodeNode(role, 0x801), invalidFlags, `v3 reserved bit on role ${role}`);
+
     for (const [bit, allowed] of flagsByRole) {
       for (const enabled of [0, 1]) {
         const flags = bit | enabled;
@@ -794,7 +742,7 @@ function testAccessibilityTabAndComboRelations(version) {
     [17, 16, 0x80, 18, 0x100],
     [19, 18, 0x100, 16, 0x80],
   ]) {
-    const owner = { role: ownerRole, flags: 1 | ownerFlag, rowIndex: 3 };
+    const owner = { role: ownerRole, flags: 1 | ownerFlag, rowIndex: 3, rowCount: 5 };
     const child = { role, flags: 1 };
     const coords = ({ rowIndex, relation }) => [rowIndex, relation];
     assert.deepEqual(decodeNodes([owner, { ...child, rowIndex: 0 }]).map(coords),
@@ -814,26 +762,14 @@ function testAccessibilityTabAndComboRelations(version) {
 }
 
 function testAccessibilityV4VersionsAndFlags() {
-  const v4 = axSnapshot({ version: 4, nodes: [] });
-  const unsupported = { name: "RangeError", submitResult: 4 };
-  assert.equal(decodeAx(v4, 4).version, 4);
-  assert.throws(() => decodeAx(v4), unsupported);
-  for (const version of [1, 2, 3, 5]) {
-    assert.throws(() => decodeAx(v4, version), unsupported);
-    assert.throws(() => decodeAx(axSnapshot({ version }), 4), unsupported);
-  }
-
-  const decodeNode = (role, flags, { version = 4, focused } = {}) =>
+  const decodeNode = (role, flags, { version = 7, focused } = {}) =>
     decodeAx(axSnapshot({ version, focused, nodes: [{ role, flags }] }), version).nodes[0];
   const invalidNode = /invalid NBAX node/;
   const invalidFlags = /invalid NBAX geometry or flags/;
-  for (const role of [0, 24]) assert.throws(() => decodeNode(role, 0), invalidNode);
+  for (const role of [0, 46]) assert.throws(() => decodeNode(role, 0), invalidNode);
   assert.equal(decodeNode(20, 0x485).flags, 0x485);
   assert.throws(() => decodeNode(20, 0x801), invalidFlags);
   for (const role of [21, 22, 23]) {
-    for (const version of [1, 2, 3]) {
-      assert.throws(() => decodeNode(role, 0, { version }), invalidNode);
-    }
     for (const enabled of [0, 1]) {
       assert.equal(decodeNode(role, enabled).flags, enabled);
       for (const bits of [2, 4, 8, 0x10, 0x20, 0x30, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800]) {
@@ -846,7 +782,7 @@ function testAccessibilityV4VersionsAndFlags() {
 }
 
 function testAccessibilityV4TooltipRelations() {
-  const decodeNodes = nodes => decodeAx(axSnapshot({ version: 4, nodes }), 4).nodes;
+  const decodeNodes = nodes => decodeAx(axSnapshot({ version: 7, nodes }), 7).nodes;
   const tooltip = { role: 21, flags: 1, label: "詳細 🛈" };
   const status = { role: 22, flags: 1, label: "Ready" };
   const coords = ({ rowIndex, relation }) => [rowIndex, relation];
@@ -876,13 +812,13 @@ function testAccessibilityV4TooltipRelations() {
 // Role, allowed flags, least and greatest row_index: the table scripts/check_wire_abi_parity.py
 // holds against the C and MoonBit validators.
 const v6Rules = [
-  [25, 0x237, -1, -1], [26, 0x277, -1, -1], [27, 0x337, -1, -1], [28, 0x223b, 0, 10000],
+  [25, 0x1c237, -1, -1], [26, 0x277, -1, -1], [27, 0x337, -1, -1], [28, 0x223b, 0, 10000],
   [29, 0x031, -1, 10000], [30, 0x001, -1, -1], [31, 0x001, -1, -1], [32, 0x001, -1, -1],
   [33, 0x001, -1, -1], [34, 0x001, 1, 0x7fffffff], [35, 0x233, -1, -1], [36, 0x17b7, 1, 0x7fffffff],
 ];
 
 function testAccessibilityV6Rules() {
-  const accepts = (node, version = 6) => {
+  const accepts = (node, version = 7) => {
     try {
       decodeAx(axSnapshot({ version, nodes: [{ value: node.flags & 0x10 && !(node.flags & 0x20) ? "v" : "", ...node }] }), version);
       return true;
@@ -901,7 +837,7 @@ function testAccessibilityV6Rules() {
       assert.equal(accepts({ role, flags: 1, rowIndex }), rowIndex >= least && rowIndex <= greatest,
         `role ${role}, row_index ${rowIndex}`);
     }
-    assert.equal(accepts({ role, flags: 1, rowIndex: greatest }, 5), false, `v5 role ${role}`);
+
     // Only a slider reads row_count as its small step and its large one.
     for (const [rowCount, valid] of [[0, true], [10000 | 10000 << 16, true], [10001, false], [10001 << 16, false], [-1, false]]) {
       assert.equal(accepts({ role, flags: 1, rowIndex: greatest, rowCount }), valid || role !== 28,
@@ -912,16 +848,16 @@ function testAccessibilityV6Rules() {
   for (let role = 1; role <= 24; role++) {
     for (const bit of [0, 2, 8, 0x40, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000]) {
       const node = { role, flags: 1 | bit };
-      assert.equal(accepts(node), accepts(node, 5), `role ${role}, flag 0x${bit.toString(16)}`);
+
       if (bit >= 0x1000) assert.equal(accepts(node), false);
     }
   }
   const tooltip = { role: 21, flags: 1, rowIndex: 0 };
   for (const [role, , , rowIndex] of v6Rules) {
-    const { nodes } = decodeAx(axSnapshot({ version: 6, nodes: [{ role, flags: 1, rowIndex }, tooltip] }), 6);
+    const { nodes } = decodeAx(axSnapshot({ version: 7, nodes: [{ role, flags: 1, rowIndex }, tooltip] }), 7);
     assert.equal(nodes[1].relation, 0);
   }
-  assert.throws(() => decodeAx(axSnapshot({ version: 6, nodes: [{ role: 24, flags: 1 }, tooltip] }), 6),
+  assert.throws(() => decodeAx(axSnapshot({ version: 7, nodes: [{ role: 24, flags: 1 }, tooltip] }), 7),
     { message: "invalid NBAX relation" });
 }
 
@@ -1354,9 +1290,10 @@ class AxTarget extends HostTarget {
 }
 
 function axSnapshot({
-  version = 6, revision = 1, nodes = [{ role: 2, flags: 5 }], focused = nodes.findIndex(({ flags }) => flags & 2),
+  version = 7, revision = 1, nodes = [{ role: 2, flags: 5 }], focused = nodes.findIndex(({ flags }) => flags & 2),
 } = {}) {
-  const pool = 32 + nodes.length * 72;
+  let ext = 32 + nodes.length * 72;
+  const pool = ext + nodes.reduce((n,r) => n + (r.extra?.length ?? (r.role === 36 ? 8 : 0)), 0);
   const stringBytes = nodes.reduce((length, { label = "", value = "" }) => length + (label + value).length * 2, 0);
   const { bytes, u16, u32 } = packet(pool + stringBytes, "NBAX");
   u16(4, version);
@@ -1371,7 +1308,10 @@ function axSnapshot({
     for (let i = 0; i < text.length; i++, stringOffset += 2) u16(stringOffset, text.charCodeAt(i));
   };
   // `value` is an inline value; its node sets the mode bit 0x10 itself.
-  nodes.forEach(({ role, flags, parent = -1, lo, hi = 0, rowIndex = version >= 3 ? -1 : 0, rowCount = 0, label = "", value = "" }, index) => {
+  nodes.forEach(({ role, flags, parent = -1, lo, hi = 0, rowIndex = [7,9,16,20,43,44].includes(role) ? 0 : -1, rowCount = 0, label = "", value = "" }, index) => {
+    const extra = nodes[index].extra ?? new Uint8Array(role === 36 ? 8 : 0);
+    bytes.set(extra,ext);
+    ext += extra.length;
     const offset = 32 + index * 72;
     u32(offset, lo ?? index + 1);
     u32(offset + 4, hi);
@@ -1395,8 +1335,8 @@ function publishAx(host, bytes) {
   host.publish_ax_snapshot(packBytesU16(bytes), bytes.length);
 }
 
-const webProtocols = [1, 1, 1, 1, 6, 1];
-const nbaxCaps = 2048 | 4096 | 8192 | 16384 | 32768;
+const webProtocols = [1, 1, 1, 1, 7, 1];
+const nbaxCaps = 65536;
 
 async function withWebHostFixture(test, {
   initResult = 0, protocolVersions = webProtocols, initialAx = axSnapshot(), debugStats = {},
@@ -1586,7 +1526,7 @@ async function testMirrorKeyboardActivation() {
 
 async function testMirrorKeysMatchCanvas() {
   const nodes = [
-    ...[16, 11, 13, 14, 25, 26, 27, 36].map(role => ({ role, flags: 0x205, rowIndex: role === 36 ? 1 : -1 })),
+    ...[16, 11, 13, 14, 25, 26, 27, 36].map(role => ({ role, flags: 0x205, rowIndex: role === 36 ? 1 : role === 16 ? 0 : -1 })),
     { role: 16, flags: 0x285 },
     ...[12, 28, 35].map(role => ({ role, flags: 0x201, rowIndex: role === 28 ? 0 : -1 })),
   ];
@@ -1780,7 +1720,7 @@ async function testWebHostCheckableRoles() {
     ]);
     assert.equal(toggle.getAttribute("aria-disabled"), "true");
 
-    assert.equal(live.getAttribute("role"), "status");
+    assert.equal(live, undefined);
     clickAx(mirror, toggle);
     clickAx(mirror, readOnly);
     assert.deepEqual(calls, [], "disabled nodes and nodes without PRESS cannot invoke");
@@ -1802,7 +1742,7 @@ async function testWebHostCheckableRoles() {
       [["checkbox", "false"], ["radio", "true"], ["button", null]]);
 
     publishAx(host, axSnapshot({ revision: 3, nodes: [] }));
-    assert.deepEqual(mirror.children, [live]);
+    assert.deepEqual(mirror.children, []);
   }, { initialAx });
 }
 
@@ -2363,69 +2303,29 @@ async function testAccessibilityV4LiveRegion() {
     assert.throws(() => createMirror(mirror, () => {}, undefined), /needs the keyDown of createInput/);
     const bridge = createMirror(mirror, assert.fail, assert.fail);
     let revision = 0;
-    const publish = nodes => publishAx(bridge, axSnapshot({ version: 4, revision: ++revision, nodes }));
-    const first = { role: 22, flags: 1, lo: 1, label: "Saved" };
-    const second = { ...first, lo: 2, label: "Ignored" };
+    const publish = nodes => publishAx(bridge, axSnapshot({revision:++revision,nodes}));
+    const status = (lo,label) => ({lo,label,role:22,flags:1});
     try {
-      for (const version of [1, 2, 3]) {
-        bridge.negotiate(version);
-        publishAx(bridge, axSnapshot({ version, nodes: [] }));
-        assert.deepEqual(mirror.children, []);
-      }
-      bridge.negotiate(4);
-      const [live] = mirror.children;
-      assert.deepEqual(mirror.children, [live]);
-      assert.equal(live.getAttribute("role"), "status");
-      assert.equal(live.getAttribute("aria-live"), "polite");
-      assert.equal(live.getAttribute("aria-atomic"), "true");
-      assert.equal(Object.hasOwn(live.dataset, "nbId"), false);
-      assert.equal(live.getAttribute("data-nb-id"), null);
-      assert.equal(live.textContent, "");
-
-      publish([first, second]);
-      assert.equal(mirror.children[2], live);
-      assert.equal(live.textContent, "Saved");
-      const writes = live.textNode.writes;
-      publish([first, { ...second, label: "Still ignored" }]);
-      assert.equal(live.textContent, "Saved");
-      assert.equal(live.textNode.writes, writes);
-      assert.throws(() => publish([{ ...first, flags: 5, label: "Rejected" }]), /invalid NBAX geometry or flags/);
-      assert.equal(live.textContent, "Saved");
-      assert.equal(live.textNode.writes, writes);
-
-      const newHighWord = { ...first, hi: 1 };
-      publish([newHighWord]);
-      assert.equal(live.textContent, "Saved\u00a0");
-      const newLowWord = { ...newHighWord, lo: 3 };
-      publish([newLowWord]);
-      assert.equal(live.textContent, "Saved");
-
+      bridge.negotiate(7);
+      publish([status(1,"Log"),status(2,"Saved")]);
+      const regions = () => mirror.children.filter(el => el.getAttribute("role") === "status");
+      const [a,b] = regions();
+      assert.equal(a.getAttribute("aria-live"),"polite");
+      assert.deepEqual(regions().map(el => el.textContent),["Log","Saved"]);
+      const before = a.textNode.writes;
+      publish([status(1,"Log"),status(2,"Changed")]);
+      assert.equal(a.textNode.writes,before);
+      assert.equal(b.textContent,"Changed");
+      const both = [status(1,"First"),status(2,"Second")];
+      publish(both);
+      assert.deepEqual(regions().map(el => el.textContent),["First","Second"]);
+      const counts = regions().map(el => el.textNode.writes);
+      for (let i=0;i<30;i++) publish(both);
+      assert.deepEqual(regions().map(el => el.textNode.writes),counts);
       publish([]);
-      assert.deepEqual(mirror.children, [live]);
-      assert.equal(live.textContent, "");
-      publish([newLowWord]);
-      assert.equal(live.textContent, "");
-      const changed = { ...newLowWord, label: "Updated" };
-      publish([changed]);
-      assert.equal(live.textContent, "Updated\u00a0");
-
-      publish([{ ...changed, label: "" }, second]);
-      assert.equal(live.textContent, "");
-      publish([changed]);
-      assert.equal(live.textContent, "");
-      const newStatus = { ...changed, lo: 4 };
-      publish([newStatus]);
-      assert.equal(live.textContent, "Updated");
-      assert.equal(mirror.children[1], live);
-
-      bridge.dispose();
-      assertMirrorDisposed(mirror);
-      bridge.negotiate(4);
-      const [nextLive] = mirror.children;
-      assert.notEqual(nextLive, live);
-      publish([newStatus]);
-      assert.equal(nextLive.textContent, "Updated");
-      assert.equal(mirror.children[1], nextLive);
+      assert.equal(regions().length,0);
+      publish(both);
+      assert.notEqual(regions()[0],a);
     } finally {
       bridge.dispose();
     }
@@ -2848,10 +2748,9 @@ testExtensions();
 testBoxFill();
 testAccessibility();
 testAccessibilityVersions();
-testAccessibilityV3Versions();
+
 testAccessibilityV3RoleFlags();
-testAccessibilityTabAndComboRelations(3);
-testAccessibilityTabAndComboRelations(4);
+testAccessibilityTabAndComboRelations(7);
 testAccessibilityV4VersionsAndFlags();
 testAccessibilityV4TooltipRelations();
 testAccessibilityV6Rules();
@@ -2877,6 +2776,48 @@ await testPopoverEscapeFromOpener();
 await testWebHostTooltipsAndDialogs();
 await testWebHostFocusMovedInsideWasm();
 await testWebHostSignalInput();
+async function testAccessibilityStates() {
+  const ints = (...values) => new Uint8Array(new Int32Array(values).buffer);
+  const range = (...values) => new Uint8Array(new Float64Array(values).buffer);
+  const nodes = [
+    {role:37,flags:1,rowIndex:10000,rowCount:3},
+    {role:39,flags:1,parent:0,rowIndex:5000},
+    {role:40,flags:1,parent:1,rowIndex:5000,rowCount:1,extra:ints(1,1,1)},
+    {role:42,flags:1,parent:1,rowIndex:5000,rowCount:2,extra:ints(1,2)},
+    {role:45,flags:17,value:"4.5 kg",extra:range(4.5,-5,10,0.5)},
+    {role:36,flags:1,rowIndex:2,extra:ints(5000,10000)},
+    {role:43,flags:0x20001,rowIndex:1,rowCount:2},
+    {role:25,flags:0x4001},
+    {role:7,flags:1,rowIndex:5000,rowCount:10000},
+  ];
+  for (const [i,patch] of [[7,{flags:0x20001}], [5,{extra:ints(1)}], [5,{extra:ints(1,2,3)}],
+      [5,{extra:ints(10001,10000)}], [3,{extra:ints(0,2)}], [0,{rowIndex:4999}], [3,{rowCount:4}],
+      [4,{extra:range(NaN,-5,10,0.5)}],[4,{extra:range(4.5,-5,10,Infinity)}],[4,{extra:range(4.5,11,10,0.5)}]]) {
+    assert.throws(() => decodeAx(axSnapshot({nodes:nodes.with(i,{...nodes[i],...patch})})),RangeError);
+  }
+  await withWebHostFixture(({mirror}) => {
+    const bridge = createMirror(mirror,assert.fail,assert.fail);
+    bridge.negotiate(7);
+    publishAx(bridge,axSnapshot({nodes}));
+    const [grid,spin,tree,check,link,row] = mirror.children;
+    const [header,cell] = grid.children[0].children;
+    assert.equal(grid.getAttribute("aria-rowcount"),"10000");
+    assert.equal(header.getAttribute("aria-sort"),"ascending");
+    assert.equal(cell.getAttribute("role"),"gridcell");
+    assert.equal(cell.getAttribute("aria-colspan"),"2");
+    assert.equal(spin.getAttribute("aria-valuenow"),"4.5");
+    assert.equal(spin.getAttribute("aria-valuetext"),"4.5 kg");
+    assert.equal(tree.getAttribute("aria-posinset"),"5000");
+    assert.equal(tree.getAttribute("aria-setsize"),"10000");
+    assert.equal(check.getAttribute("aria-checked"),"mixed");
+    assert.equal(link.getAttribute("aria-current"),"page");
+    assert.equal(row.getAttribute("aria-posinset"),"5000");
+    assert.equal(row.getAttribute("aria-setsize"),"10000");
+    bridge.dispose();
+  });
+}
+
+await testAccessibilityStates();
 await testAccessibilityV4LiveRegion();
 await testWebHostButtonAndCheckboxFocus();
 await testWebHostSignalStepRefusal();

@@ -14,7 +14,7 @@ function snapshot(revision, nodes) {
   const view = new DataView(bytes.buffer);
   const word = (offset, value) => view.setUint32(offset, value, true);
   bytes.set([0x4e, 0x42, 0x41, 0x58]);
-  view.setUint16(4, 4, true);
+  view.setUint16(4, 7, true);
   view.setUint16(6, 32, true);
   word(12, nodes.findIndex(({ flags }) => flags & 2));
   word(16, nodes.length);
@@ -90,7 +90,7 @@ try {
       const { createMirror, readMirrorTree } = await import("/js/nb_aria_mirror.mjs");
       const container = document.querySelector("#mirror");
       const bridge = createMirror(container, () => {}, () => {});
-      bridge.negotiate(4);
+      bridge.negotiate(7);
       globalThis.fixture = { bridge, container, read: () => readMirrorTree(container) };
       return fixture.read();
     }), null);
@@ -107,7 +107,7 @@ try {
     const checkbox = { lo: 2, parent: 0, role: 11, flags: 0x45, label: "Pin" };
     const combo = { lo: 3, parent: 0, role: 18, flags: 0x101, label: "Mode" };
     const popup = { lo: 4, parent: 0, role: 19, flags: 1, label: "Modes", relation: 3 };
-    const option = { lo: 5, parent: 4, role: 20, flags: 0x481, label: "Compact" };
+    const option = { lo: 5, parent: 4, role: 20, relation: 0, flags: 0x481, label: "Compact" };
     const status = { lo: 6, role: 22, flags: 1, label: "Ready" };
     const nodes = [root, editor, checkbox, combo, popup, option, status];
     const editorId = "2147483650:4294967280";

@@ -786,9 +786,7 @@ int32_t nb_host_protocol_versions(uint32_t *out6) {
 uint32_t nb_host_shell_caps(int64_t app_handle) {
   (void)app_handle;
   return NB_SHELLCAP_MULTI_WINDOW | NB_SHELLCAP_SYSTEM_FILE_DIALOG | NB_SHELLCAP_HOVER_POINTER |
-         NB_SHELLCAP_SYNC_CLIPBOARD | NB_SHELLCAP_RELIABLE_AX_DETECTION | NB_SHELLCAP_NBAX_V2 |
-         NB_SHELLCAP_NBAX_V3 | NB_SHELLCAP_NBAX_V4 | NB_SHELLCAP_NBAX_V5 |
-         NB_SHELLCAP_NBAX_V6;
+         NB_SHELLCAP_SYNC_CLIPBOARD | NB_SHELLCAP_RELIABLE_AX_DETECTION | NB_SHELLCAP_NBAX_V7;
 }
 
 uint32_t nb_host_primary_mod(int64_t app_handle) {

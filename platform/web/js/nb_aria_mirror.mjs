@@ -7,11 +7,14 @@ const roles = [null, "group", "button", "textbox", "textbox", null,
   // Status (22) has no role here: its text is announced through the mirror's own live region.
   "tooltip", null, "dialog", null,
   "link", "button", "button", "slider", "progressbar", "separator",
-  "toolbar", "menubar", "img", "heading", "tree", "treeitem"];
+  "toolbar", "menubar", "img", "heading", "tree", "treeitem",
+  "grid","table","row","columnheader","rowheader","cell","menuitemcheckbox","menuitemradio","spinbutton"];
+const roleName = n => n.role === 42 && n.grid ? "gridcell" : roles[n.role];
 const identity = (lo, hi) => (hi >>> 0) + ":" + (lo >>> 0);
 const flagState = (flags, bit) => String(Boolean(flags & bit));
 // Every attribute the mirror derives from role, state flags and relations.
-const ariaNames = ["aria-checked", "aria-selected", "aria-expanded", "aria-modal",
+const ariaNames = ["aria-current","aria-posinset","aria-setsize","aria-sort","aria-rowcount","aria-colcount",
+  "aria-rowindex","aria-colindex","aria-rowspan","aria-colspan","aria-checked", "aria-selected", "aria-expanded", "aria-modal",
   "aria-controls", "aria-labelledby", "aria-activedescendant", "aria-describedby",
   "aria-invalid", "aria-errormessage", "aria-pressed", "aria-level",
   "aria-valuemin", "aria-valuemax", "aria-valuenow", "aria-valuetext"];
@@ -29,12 +32,12 @@ function treeFromRecords(revision, records) {
   let focused = null;
   const nodes = Array.from(records, ([id, record]) => {
     const { parent, role, label, value, flags, x, y, w, h, selStart, selLen, aria } = record;
-    const textbox = role === 3 || role === 4;
+    const textbox = role === 3 || role === 4 || role === 45 && Boolean(flags & 8);
     const hasFocus = Boolean(flags & 2);
     if (hasFocus) focused = id;
     const node = {
       id, parent: ids[parent] ?? null,
-      role: role === 22 ? "status" : roles[role] ?? "generic",
+      role: role === 22 ? "status" : roleName(record) ?? "generic",
       label, value, focused: hasFocus, disabled: !(flags & 1),
       bounds: { x, y, width: w, height: h },
       selection: textbox ? [selStart, selStart + selLen] : null,
@@ -50,8 +53,11 @@ function treeFromRecords(revision, records) {
     }
     for (const state of ["checked", "selected", "expanded", "modal", "invalid", "pressed"]) {
       const value = aria["aria-" + state];
-      if (value !== undefined) node[state] = value === "true";
+      if (value !== undefined) node[state] = value === "mixed" ? value : value === "true";
     }
+    for (const k of ["current","pos","size","sort","rows","columns","now","min","max","step"])
+      if (record[k] !== undefined) node[k] = record[k];
+    if (role >= 37 && role <= 42) Object.assign(node,{rowIndex:record.rowIndex,rowCount:record.rowCount});
     if (role === 34 || role === 36) node.level = record.rowIndex;
     // Percent, or null while a progress bar has no position.
     if (role === 28 || role === 29) node.position = record.rowIndex < 0 ? null : record.rowIndex / 100;
@@ -65,8 +71,33 @@ function treeFromRecords(revision, records) {
   return { revision, focused, nodes };
 }
 
-function stateAttributes({ role, flags, rowIndex }, value) {
+function stateAttributes(n, value) {
+  const {role, flags, rowIndex, rowCount} = n;
   const aria = {};
+  if (n.current) aria["aria-current"] = n.current;
+  if (n.pos) {
+    aria["aria-posinset"] = String(n.pos);
+    aria["aria-setsize"] = String(n.size);
+  }
+  if (role === 37 || role === 38) {
+    aria["aria-rowcount"] = String(rowIndex);
+    aria["aria-colcount"] = String(rowCount);
+  }
+  if (role >= 39 && role <= 42) aria["aria-rowindex"] = String(rowIndex);
+  if (n.grid && (role === 39 || role === 42)) aria["aria-selected"] = flagState(flags, 128);
+  if (n.rows) {
+    aria["aria-colindex"] = String(rowCount);
+    aria["aria-rowspan"] = String(n.rows);
+    aria["aria-colspan"] = String(n.columns);
+    if (n.sort) aria["aria-sort"] = n.sort;
+  }
+  if (role === 43 || role === 44) aria["aria-checked"] = flags & 0x20000 ? "mixed" : flagState(flags,64);
+  if (role === 45) {
+    aria["aria-valuenow"] = String(n.now);
+    aria["aria-valuemin"] = String(n.min);
+    aria["aria-valuemax"] = String(n.max);
+    if (value) aria["aria-valuetext"] = value;
+  }
   if (role === 11 || role === 13 || role === 14) aria["aria-checked"] = flagState(flags, 0x40);
   if (role === 26) aria["aria-pressed"] = flagState(flags, 0x40);
   if (role === 16 || role === 20 || role === 36) aria["aria-selected"] = flagState(flags, 0x80);
@@ -117,7 +148,7 @@ function linkRelations(list) {
  *  `createInput`: it handles a keydown event as the canvas would, for `node` alone when given. */
 export function createMirror(container, push, keyDown) {
   if (typeof keyDown !== "function") throw new TypeError("createMirror needs the keyDown of createInput");
-  let records = new Map(), rev = 0, version = 1, live = null, announced = null;
+  let records = new Map(), rev = 0, version = AX_VERSION, live = new Map();
   let syncingFocus = false, hasPopover = false;
   const composing = new WeakSet();
   const staged = new Map(), idPrefix = "nb-ax" + ++mirrorCount + "-";
@@ -177,8 +208,8 @@ export function createMirror(container, push, keyDown) {
     }
     if (!(flags & 1)) return;
     // The browser edits the mirrored text. A field gets only the keys that edit nothing.
-    if (role === 3 || role === 4) {
-      if (!mods && (key === "Escape" || role === 3 &&
+    if (role === 3 || role === 4 || role === 45 && flags & 8) {
+      if (!mods && (key === "Escape" || (role === 3 || role === 45) &&
           ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"].includes(key))) {
         keyDown(event, record);
         // One line has no line break to insert, whether or not Enter meant something.
@@ -254,8 +285,8 @@ export function createMirror(container, push, keyDown) {
         el.id = idPrefix + key.replace(":", "-");
         el.tabIndex = -1;
       }
-      if (!old || old.role !== n.role) {
-        if (roles[n.role]) el.setAttribute("role", roles[n.role]);
+      if (!old || roleName(old) !== roleName(n)) {
+        if (roleName(n)) el.setAttribute("role", roleName(n));
         else el.removeAttribute("role");
       }
       const left = n.x - (parent?.x ?? 0), top = n.y - (parent?.y ?? 0);
@@ -269,7 +300,7 @@ export function createMirror(container, push, keyDown) {
       if (!old || (old.flags & 1) !== (n.flags & 1)) {
         el.setAttribute("aria-disabled", String(!(n.flags & 1)));
       }
-      const editable = n.role === 3 || n.role === 4;
+      const editable = n.role === 3 || n.role === 4 || n.role === 45 && Boolean(n.flags & 8);
       if (!old || old.role !== n.role || (old.flags & 8) !== (n.flags & 8)) {
         if (editable) {
           el.contentEditable = n.flags & 8 ? "plaintext-only" : "false";
@@ -278,14 +309,6 @@ export function createMirror(container, push, keyDown) {
           el.removeAttribute("contenteditable");
           el.removeAttribute("aria-multiline");
         }
-      }
-      const listed = n.role === 7 && n.rowIndex >= 0 && n.rowCount > 0;
-      if (listed) {
-        if (!old?.listed || old.rowIndex !== n.rowIndex) el.setAttribute("aria-posinset", n.rowIndex + 1);
-        if (!old?.listed || old.rowCount !== n.rowCount) el.setAttribute("aria-setsize", n.rowCount);
-      } else if (old?.listed) {
-        el.removeAttribute("aria-posinset");
-        el.removeAttribute("aria-setsize");
       }
       // A slider or progress bar says its value in aria-valuetext.
       const content = n.role === 28 || n.role === 29 ? "" : value || (n.role === 5 || n.role === 21 || n.role === 22 || n.role === 24 ? n.label : "");
@@ -296,7 +319,7 @@ export function createMirror(container, push, keyDown) {
         }
       } else if (!composing.has(el) && text.data !== content) text.data = content;
       const dialog = n.role === 10 || n.role === 23 ? { picker: false } : parent?.dialog;
-      const record = { ...n, el, text, value, left, top, listed, dialog, aria: stateAttributes(n, value), old };
+      const record = { ...n, el, text, value, left, top, dialog, aria: stateAttributes(n, value), old };
       next.set(key, record);
       parents.push(record);
     }
@@ -318,7 +341,7 @@ export function createMirror(container, push, keyDown) {
     records = next;
     rev = snapshot.rev;
     staged.clear();
-    if (live) announce(snapshot.nodes.find(n => n.role === 22));
+    announce(snapshot.nodes);
     // Follow a runtime focus that moved, as an arrow key moves it between tabs, and let the
     // runtime handle dialog focus and restoration. Only role 23 traps Tab.
     if (previousFocus && previousFocus.el === active && focused &&
@@ -329,20 +352,17 @@ export function createMirror(container, push, keyDown) {
     }
   }
 
-  // v4 Status: one resident polite region per mirror speaks each new status once. The last
-  // announced ID and text survive while the status is hidden, so its return stays silent.
-  // Only the first Status counts; one whose label the encoder budget emptied says nothing.
-  function announce(status) {
-    if (!status?.label) {
-      live.text.data = "";
-      return;
+  function announce(nodes) {
+    const next = new Map();
+    for (const n of nodes) {
+      if (n.role !== 22) continue;
+      const key = identity(n.lo,n.hi);
+      const region = live.get(key) ?? createLiveRegion();
+      if (region.text.data !== n.label) region.text.data = n.label;
+      next.set(key,region);
     }
-    const key = identity(status.lo, status.hi);
-    if (announced?.key === key && announced.text === status.label) return;
-    announced = { key, text: status.label };
-    // Alternate a trailing no-break space so a repeated label under a new ID still mutates.
-    live.parity = !live.parity;
-    live.text.data = status.label + (live.parity ? "" : "\u00a0");
+    for (const [key,region] of live) if (!next.has(key)) region.el.remove();
+    live = next;
   }
   function createLiveRegion() {
     const el = document.createElement("div");
@@ -352,14 +372,13 @@ export function createMirror(container, push, keyDown) {
     el.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap";
     const text = el.appendChild(document.createTextNode(""));
     container.insertBefore(el, null);
-    return { el, text, parity: false };
+    return { el, text };
   }
   return {
     /** Sets the NBAX version negotiated with the Wasm entry; packets must match it. */
     negotiate(next) {
-      if (!Number.isInteger(next) || next < 1 || next > AX_VERSION) throw new Error("unsupported NBAX version " + next);
+      if (next !== AX_VERSION) throw new Error("unsupported NBAX version " + next);
       version = next;
-      if (version >= 4) live ??= createLiveRegion();
     },
     publish_ax_snapshot: publish,
     ax_stage_value(revision, lo, hi, value) {
@@ -371,8 +390,8 @@ export function createMirror(container, push, keyDown) {
       for (const record of records.values()) record.el.remove();
       records.clear();
       staged.clear();
-      live?.el.remove();
-      live = announced = null;
+      for (const region of live.values()) region.el.remove();
+      live.clear();
       rev = 0;
     },
   };

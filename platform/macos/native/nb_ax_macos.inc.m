@@ -52,6 +52,7 @@ static const NSUInteger NB_AX_MAX_SET_VALUE_UTF8 = 4194304U; // 4 MiB max incomi
 @property(nonatomic, assign) int32_t selStart;
 @property(nonatomic, assign) int32_t selLen;
 @property(nonatomic, assign) uint32_t axFlags;
+@property(nonatomic, assign) NbAxState state;
 @property(nonatomic, assign) int32_t rowIndex;
 @property(nonatomic, assign) int32_t rowCount;
 @property(nonatomic, assign) uint32_t valueTotalCu;
@@ -203,8 +204,8 @@ static void nb_ax_invalidate_window(NbWindowContext *ctx) {
   ctx.axCommittedValues = @{};
   ctx.axFocusedIndex = -1;
   ctx.axSnapshotRev = 0U;
-  ctx.axStatusCurrentId = 0ULL;
-  ctx.axStatusCurrentText = nil;
+  ctx.axStatuses = nil;
+  ctx.axAnnouncements = nil;
   ctx.axStagedRev = 0U;
   if (ctx.axStagedValues != nil) {
     [ctx.axStagedValues removeAllObjects];
@@ -260,24 +261,18 @@ static void nb_ax_post_or_defer_notification(
   }
 }
 
-// Announces the latest committed Status unless it is the one last actually announced. Nothing is
-// queued during a live resize: the flush decides again, so a status replaced, emptied or hidden
-// in the meantime is never announced stale.
+// During live resize only the last committed tree is announced at flush.
 static void nb_ax_announce_current_status(NbWindowContext *ctx) {
-  NSString *text = ctx.axStatusCurrentText;
-  if (ctx.inLiveResize || ctx.axStatusCurrentId == 0ULL || text.length == 0U) {
-    return;
-  }
-  NSString *lastText = (ctx.axStatusAnnouncedText != nil) ? ctx.axStatusAnnouncedText : @"";
-  if (ctx.axStatusCurrentId == ctx.axStatusAnnouncedId && [text isEqualToString:lastText]) {
-    return;
-  }
+  if (ctx.inLiveResize) return;
   id target = (ctx.nsWindow != nil) ? (id)ctx.nsWindow : (id)ctx.metalView;
-  if (target == nil) {
-    return;
-  }
-  ctx.axStatusAnnouncedId = ctx.axStatusCurrentId;
-  ctx.axStatusAnnouncedText = text;
+  if (!target) return;
+  NSMutableDictionary *next = [NSMutableDictionary dictionary];
+  for (NbAxElement *status in ctx.axStatuses) {
+    NSString *text = status.axLabel;
+    if (!text.length) continue;
+    NSNumber *key = @(status.packedId);
+    next[key] = text;
+    if ([ctx.axAnnouncements[key] isEqualToString:text]) continue;
   NSDictionary *info = @{
     NSAccessibilityAnnouncementKey : text,
     NSAccessibilityPriorityKey : @(NSAccessibilityPriorityMedium),
@@ -288,6 +283,8 @@ static void nb_ax_announce_current_status(NbWindowContext *ctx) {
     NSAccessibilityPostNotificationWithUserInfo(
         target, NSAccessibilityAnnouncementRequestedNotification, info);
   }
+  }
+  ctx.axAnnouncements = next;
 }
 
 static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx) {
@@ -323,6 +320,15 @@ static NSAccessibilityRole nb_ax_role_from_wire(uint32_t role) {
     case 6U: return NSAccessibilityListRole;
     case 7U: return NSAccessibilityRowRole;
     case 8U: return NSAccessibilityMenuRole;
+    case NB_AX_ROLE_GRID:
+    case NB_AX_ROLE_TABLE: return NSAccessibilityTableRole;
+    case NB_AX_ROLE_TABLE_ROW: return NSAccessibilityRowRole;
+    case NB_AX_ROLE_COLUMN_HEADER:
+    case NB_AX_ROLE_ROW_HEADER:
+    case NB_AX_ROLE_CELL: return NSAccessibilityCellRole;
+    case NB_AX_ROLE_SPIN_BUTTON: return NSAccessibilityIncrementorRole;
+    case NB_AX_ROLE_MENU_CHECK:
+    case NB_AX_ROLE_MENU_RADIO:
     case 9U: return NSAccessibilityMenuItemRole;
     case 10U: return NSAccessibilityGroupRole; // Dialog uses Group + AXDialog subrole + "dialog" desc
     case NB_AX_ROLE_CHECK_BOX: return NSAccessibilityCheckBoxRole;
@@ -368,7 +374,7 @@ static BOOL nb_ax_role_is_checkable(uint32_t role) {
 
 // Roles whose row_index is a position in basis points, reported as 0..100.
 static BOOL nb_ax_role_is_range(uint32_t role) {
-  return role == NB_AX_ROLE_SLIDER || role == NB_AX_ROLE_PROGRESS_BAR;
+  return role == NB_AX_ROLE_SLIDER || role == NB_AX_ROLE_PROGRESS_BAR || role == NB_AX_ROLE_SPIN_BUTTON;
 }
 
 // Roles with AXExpanded. A TreeItem discloses rows instead.
@@ -541,12 +547,73 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   return self;
 }
 
+- (NSInteger)accessibilityRowCount { return self.invalidated ? 0 : self.rowIndex; }
+- (NSInteger)accessibilityColumnCount { return self.invalidated ? 0 : self.rowCount; }
+- (NSRange)accessibilityRowIndexRange {
+  return self.invalidated ? NSMakeRange(NSNotFound, 0) : NSMakeRange(self.rowIndex - 1, self.state.rows);
+}
+- (NSRange)accessibilityColumnIndexRange {
+  return self.invalidated ? NSMakeRange(NSNotFound, 0) : NSMakeRange(self.rowCount - 1, self.state.columns);
+}
+- (NSAccessibilitySortDirection)accessibilitySortDirection {
+  return self.state.sort == 1 ? NSAccessibilitySortDirectionAscending :
+         self.state.sort == 2 ? NSAccessibilitySortDirectionDescending : NSAccessibilitySortDirectionUnknown;
+}
+
+- (NSArray *)nbHeaders:(BOOL)column {
+  if (self.invalidated) return @[];
+  BOOL cell = self.state.rows > 0;
+  NbAxElement *table = cell ? [(NbAxElement *)self.axParent axParent] : self;
+  NSMutableArray *headers = [NSMutableArray array];
+  for (NbAxElement *row in table.axChildren) {
+    if (row.axRole != NB_AX_ROLE_TABLE_ROW) continue;
+    for (NbAxElement *h in row.axChildren) {
+      if (h.axRole != (column ? NB_AX_ROLE_COLUMN_HEADER : NB_AX_ROLE_ROW_HEADER)) continue;
+      if (!cell || (h != self && NSIntersectionRange(
+          column ? self.accessibilityColumnIndexRange : self.accessibilityRowIndexRange,
+          column ? h.accessibilityColumnIndexRange : h.accessibilityRowIndexRange).length)) [headers addObject:h];
+    }
+  }
+  return headers;
+}
+- (NSArray *)accessibilityRowHeaderUIElements { return [self nbHeaders:NO]; }
+- (NSArray *)accessibilityColumnHeaderUIElements { return [self nbHeaders:YES]; }
+
+// AppKit has no public sibling count or current-item selector. Export the
+// corresponding attributes through the same dictionary used by AX clients.
+- (NSDictionary *)nbAdditionalAttributes {
+  if (self.invalidated) return @{};
+  NSMutableDictionary *a = [NSMutableDictionary dictionary];
+  if (self.state.position) {
+    a[@"AXARIAPosInSet"] = @(self.state.position);
+    a[@"AXARIASetSize"] = @(self.state.size);
+  }
+  NSUInteger current = (self.axFlags & NB_AX_NODE_CURRENT) >> 14;
+  if (current) a[@"AXARIACurrent"] = @[@"", @"page", @"step", @"date", @"true"][current];
+  if (self.axRole == NB_AX_ROLE_MENU_CHECK || self.axRole == NB_AX_ROLE_MENU_RADIO) {
+    a[@"AXMenuItemMarkChar"] = (self.axFlags & NB_AX_NODE_MIXED) ? @"–" :
+        (self.axFlags & NB_AX_NODE_FLAG_CHECKED) ? (self.axRole == NB_AX_ROLE_MENU_RADIO ? @"●" : @"✓") : @"";
+  }
+  return a;
+}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+- (NSArray *)accessibilityAttributeNames {
+  return [[super accessibilityAttributeNames] arrayByAddingObjectsFromArray:self.nbAdditionalAttributes.allKeys];
+}
+- (id)accessibilityAttributeValue:(NSString *)name {
+  return self.nbAdditionalAttributes[name] ?: [super accessibilityAttributeValue:name];
+}
+#pragma clang diagnostic pop
+
 - (NSInteger)accessibilityIndex {
   if (!self.invalidated && self.axRole == NB_AX_ROLE_TREE_ITEM) {
     [self nbTouchQueried];
     NSArray<NbAxElement *> *rows = [[self nbOutline] nbOutlineRows];
     return (rows != nil) ? (NSInteger)[rows indexOfObjectIdenticalTo:self] : NSNotFound;
   }
+  if (!self.invalidated && self.state.position) return self.state.position - 1;
+  if (!self.invalidated && self.axRole == NB_AX_ROLE_TABLE_ROW) return self.rowIndex - 1;
   if (self.invalidated || self.rowIndex < 0 || !nb_ax_role_row_is_position(self.axRole)) {
     return NSNotFound;
   }
@@ -672,6 +739,7 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (!self.invalidated && nb_ax_role_is_range(self.axRole)) {
     // The packet's value string is AXValueDescription here.
     [self nbTouchQueried];
+    if (self.axRole == NB_AX_ROLE_SPIN_BUTTON) return @(self.state.value);
     return (self.rowIndex >= 0) ? @((double)self.rowIndex / 100.0) : nil;
   }
   if (!self.invalidated && self.axRole == NB_AX_ROLE_HEADING) {
@@ -685,13 +753,13 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 - (id)accessibilityMinValue {
   if (self.invalidated || !nb_ax_role_is_range(self.axRole)) return nil;
   [self nbTouchQueried];
-  return @(0.0);
+  return @(self.axRole == NB_AX_ROLE_SPIN_BUTTON ? self.state.min : 0.0);
 }
 
 - (id)accessibilityMaxValue {
   if (self.invalidated || !nb_ax_role_is_range(self.axRole)) return nil;
   [self nbTouchQueried];
-  return @(100.0);
+  return @(self.axRole == NB_AX_ROLE_SPIN_BUTTON ? self.state.max : 100.0);
 }
 
 - (NSString *)accessibilityValueDescription {
@@ -703,6 +771,13 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 // stays hidden on roles that do not carry it (v1/v2 elements keep their previous surface).
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
   uint32_t role = self.axRole;
+  BOOL table = role == NB_AX_ROLE_TABLE || role == NB_AX_ROLE_GRID;
+  if (selector == @selector(accessibilityRowCount) || selector == @selector(accessibilityColumnCount)) return table;
+  if (selector == @selector(accessibilitySortDirection)) return role == NB_AX_ROLE_COLUMN_HEADER;
+  if (selector == @selector(accessibilityRowIndexRange) || selector == @selector(accessibilityColumnIndexRange))
+    return self.state.rows > 0;
+  if (selector == @selector(accessibilityRowHeaderUIElements) || selector == @selector(accessibilityColumnHeaderUIElements))
+    return table || self.state.rows > 0;
   if (selector == @selector(isAccessibilityExpanded)) {
     return nb_ax_role_has_expanded(role);
   }
@@ -727,7 +802,7 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (selector == @selector(accessibilityRows) ||
       selector == @selector(accessibilityVisibleRows) ||
       selector == @selector(accessibilitySelectedRows)) {
-    return role == NB_AX_ROLE_TREE;
+    return table || role == NB_AX_ROLE_TREE;
   }
   if (selector == @selector(isAccessibilityDisclosed) ||
       selector == @selector(accessibilityDisclosureLevel) ||
@@ -836,6 +911,11 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 - (NSArray *)accessibilityRows {
+  if (!self.invalidated && (self.axRole == NB_AX_ROLE_GRID || self.axRole == NB_AX_ROLE_TABLE)) {
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NbAxElement *row in self.axChildren) if (row.axRole == NB_AX_ROLE_TABLE_ROW) [rows addObject:row];
+    return rows;
+  }
   if (self.invalidated || self.axRole != NB_AX_ROLE_TREE) return @[];
   [self nbTouchQueried];
   return [self nbOutlineRows];
@@ -1374,7 +1454,7 @@ int32_t nb_host_window_publish_ax_snapshot(
     }
     uint64_t expected_pool_off =
         (uint64_t)NB_AX_HEADER_BYTES + (uint64_t)hdr.node_count * (uint64_t)NB_AX_RECORD_BYTES;
-    if ((uint64_t)hdr.str_pool_off != expected_pool_off || (hdr.str_pool_off & 7U) != 0U) {
+    if (!nb_ax_extensions(bytes, (uint32_t)byte_len, hdr)) {
       return 0;
     }
     if ((uint64_t)hdr.total_bytes != (uint64_t)(uint32_t)byte_len ||
@@ -1394,6 +1474,9 @@ int32_t nb_host_window_publish_ax_snapshot(
     }
 
     const uint8_t *rec_base = bytes + NB_AX_HEADER_BYTES;
+    const uint8_t *ext = bytes + expected_pool_off;
+    NSMutableData *stateData = [NSMutableData dataWithLength:sizeof(NbAxState) * hdr.node_count];
+    NbAxState *states = stateData.mutableBytes;
     const uint8_t *pool_base = bytes + hdr.str_pool_off;
     NSDictionary<NSNumber *, NSString *> *oldValues =
         (ctx.axCommittedValues != nil) ? ctx.axCommittedValues : @{};
@@ -1402,7 +1485,7 @@ int32_t nb_host_window_publish_ax_snapshot(
     NSMutableArray<NSString *> *decodedLabels = [NSMutableArray arrayWithCapacity:hdr.node_count];
     int32_t focusedFlagCount = 0;
     int32_t focusedFlagIdx = -1;
-    int32_t statusIdx = -1;
+    NSMutableArray *statuses = [NSMutableArray array];
 
     // Pass 1: strict full-packet validation before mutating ANY live window AX state.
     for (uint32_t i = 0U; i < hdr.node_count; i++) {
@@ -1420,7 +1503,7 @@ int32_t nb_host_window_publish_ax_snapshot(
       if (rec.parent_idx < -1 || rec.parent_idx >= (int32_t)i) {
         return 0; // Violates strict parent_idx < own_idx DAG order
       }
-      if (!nb_ax_valid_role_flags(hdr.version, rec.role, rec.flags)) {
+      if (!nb_ax_read_state(rec_base, &ext, rec, &states[i]) || !nb_ax_valid_role_flags(hdr.version, rec.role, rec.flags)) {
         return 0;
       }
       uint32_t relRole = 0U;
@@ -1435,10 +1518,6 @@ int32_t nb_host_window_publish_ax_snapshot(
       if (!nb_ax_valid_relation(rec.role, rec.row_index, i, relRole, relFlags) ||
           !nb_ax_valid_steps(rec.role, rec.row_count)) {
         return 0;
-      }
-      // Like the other decoders, extra statuses are accepted; only the first one is announced.
-      if (rec.role == NB_AX_ROLE_STATUS && statusIdx < 0) {
-        statusIdx = (int32_t)i;
       }
       if (!isfinite(rec.x) || !isfinite(rec.y) || !isfinite(rec.w) || !isfinite(rec.h) ||
           rec.w < 0.0f || rec.h < 0.0f) {
@@ -1593,6 +1672,10 @@ int32_t nb_host_window_publish_ax_snapshot(
             ((flipped & NB_AX_NODE_FLAG_CHECKED) != 0U && nb_ax_role_is_checkable(rec.role)) ||
             ((flipped & NB_AX_NODE_FLAG_SELECTED) != 0U && rec.role == NB_AX_ROLE_TAB);
         BOOL rowChanged = el.rowIndex != rec.row_index;
+        NbAxState previous = el.state;
+        BOOL stateChanged = memcmp(&previous, &states[i], sizeof(previous)) != 0 ||
+            (flipped & (NB_AX_NODE_CURRENT | NB_AX_NODE_MIXED)) ||
+            ((rec.role == NB_AX_ROLE_MENU_CHECK || rec.role == NB_AX_ROLE_MENU_RADIO) && (flipped & NB_AX_NODE_FLAG_CHECKED));
         BOOL numberChanged =
             rowChanged && (nb_ax_role_is_range(rec.role) || rec.role == NB_AX_ROLE_HEADING);
         // A progress bar changes role when its position becomes known or unknown, and a tree its
@@ -1602,7 +1685,7 @@ int32_t nb_host_window_publish_ax_snapshot(
              (rowChanged || (flipped & NB_AX_NODE_FLAG_EXPANDABLE) != 0U))) {
           structureChanged = YES;
         }
-        if (checkedChanged || numberChanged || (oldV == nil && newV != nil) || (oldV != nil && newV == nil) ||
+        if (stateChanged || checkedChanged || numberChanged || (oldV == nil && newV != nil) || (oldV != nil && newV == nil) ||
             (oldV != nil && newV != nil && ![oldV isEqualToString:newV])) {
           [valueChangedEls addObject:el];
         }
@@ -1626,6 +1709,8 @@ int32_t nb_host_window_publish_ax_snapshot(
       el.selStart = rec.sel_start;
       el.selLen = rec.sel_len;
       el.axFlags = rec.flags;
+      if (rec.role == NB_AX_ROLE_STATUS) [statuses addObject:el];
+      el.state = states[i];
       el.rowIndex = rec.row_index;
       el.rowCount = rec.row_count;
       el.valueTotalCu = rec.value_total_cu;
@@ -1815,12 +1900,7 @@ int32_t nb_host_window_publish_ax_snapshot(
       nb_ax_post_or_defer_notification(
           ctx, el, (__bridge NSAccessibilityNotificationName)kAXInvalidStatusChangedNotification);
     }
-    // A polite toast that never moves focus. A hidden or empty status leaves nothing to announce
-    // and keeps the last announcement, so it stays silent if it comes back unchanged.
-    NSString *statusText = (statusIdx >= 0) ? decodedLabels[(NSUInteger)statusIdx] : @"";
-    BOOL hasStatus = statusText.length > 0U;
-    ctx.axStatusCurrentId = hasStatus ? flatEls[(NSUInteger)statusIdx].packedId : 0ULL;
-    ctx.axStatusCurrentText = hasStatus ? statusText : nil;
+    ctx.axStatuses = statuses;
     nb_ax_announce_current_status(ctx);
     if (structureChanged) {
       nb_ax_post_or_defer_notification(

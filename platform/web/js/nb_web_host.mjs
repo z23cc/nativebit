@@ -272,8 +272,7 @@ export async function startApp(canvas, mirror, wasmURL, {
     const apple = /Mac|iPhone|iPad|iPod/i.test(platform);
     const touch = view.navigator.maxTouchPoints > 0;
     const mobile = /Android|iPhone|iPad|iPod/.test(view.navigator.userAgent) || (apple && touch);
-    // NBAX v6 requires the full v2–v6 capability chain.
-    const axCaps = 31 << 11;
+    const axCaps = 1 << 16;
     const caps = axCaps | (view.matchMedia("(any-hover:hover)").matches ? 16 : 0) |
       (touch ? 32 : 0) | (mobile ? 64 : 0);
     const result = enter(() => wasm.nb_wb_init(...lastSize, apple ? 8 : 2, caps, ...initArgs));

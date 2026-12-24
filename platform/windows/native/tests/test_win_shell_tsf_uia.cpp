@@ -1,3 +1,4 @@
+#include "../../../common/nb_ax_test_packet.h"
 // Headless Lane B test: 64-bit focus barriers over dual logical windows, VK mapping, Retry
 // geometry proof (TSF + UIA, negative origin, 150% DPI), UIA provider / NBAX validation /
 // stale wrappers / action enqueue / 30 s hysteresis, the silent 0-tick pump, file drops, and
@@ -26,6 +27,7 @@
 #include <vector>
 
 IRawElementProviderFragmentRoot *nb_win_uia_test_root(NbWinWindowContext *win);
+void nb_win_uia_test_status_log(NbWinWindowContext *, std::vector<uint64_t> *);
 int32_t nb_win_uia_test_notification_count(NbWinWindowContext *win);
 void nb_win_uia_on_live_sizing_end(NbWinWindowContext *win);
 
@@ -177,7 +179,7 @@ struct AxNodeSpec {
 };
 
 std::vector<uint8_t> build_ax(
-    uint32_t rev, int32_t focused_idx, const std::vector<AxNodeSpec> &nodes, uint16_t version = NB_AX_VERSION) {
+    uint32_t rev, int32_t focused_idx, const std::vector<AxNodeSpec> &nodes, uint16_t version = NB_AX_VERSION_V7) {
   std::vector<uint8_t> pool;
   std::vector<NbAxNodeRecord> recs;
   for (const AxNodeSpec &n : nodes) {
@@ -211,7 +213,8 @@ std::vector<uint8_t> build_ax(
     }
     recs.push_back(r);
   }
-  const uint32_t pool_off = 32U + 72U * static_cast<uint32_t>(recs.size());
+  uint32_t pool_off = 32U + 72U * static_cast<uint32_t>(recs.size());
+  for (const auto &r : recs) pool_off += nb_ax_extension_size(r.role);
   NbAxHeader h{};
   h.magic = NB_AX_MAGIC;
   h.version = version;
@@ -388,7 +391,7 @@ void test_uia(int64_t app) {
   parent[1].parent = 1;
   CHECK(publish(w, build_ax(1, 2, parent)) == 0);
   std::vector<AxNodeSpec> role = good;
-  role[1].role = 11;
+  role[1].role = NB_AX_ROLE_MAX_V7 + 1;
   CHECK(publish(w, build_ax(1, 2, role)) == 0);
   CHECK(publish(w, build_ax(1, -1, good)) == 0);  // focused flag without focused_idx
   CHECK(publish(w, build_ax(1, 1, good)) == 0);   // focused_idx parity mismatch
@@ -561,7 +564,7 @@ void test_uia_v2(int64_t app) {
   const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
   CHECK(w != 0);
   CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
-  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_NBAX_V2) != 0U);
+  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_NBAX_V7) != 0U);
   uint32_t versions[NB_PROTO_VERSION_COUNT] = {};
   CHECK(nb_host_protocol_versions(versions) == 1 && versions[4] == 1U);
 
@@ -569,29 +572,29 @@ void test_uia_v2(int64_t app) {
   AxNodeSpec bad = button;
   for (uint32_t role = NB_AX_ROLE_CHECK_BOX; role <= NB_AX_ROLE_SWITCH; ++role) {
     bad.role = role;
-    CHECK(publish(w, build_ax(1, -1, {bad})) == 0);
+    CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION)) == 0);
   }
   bad = button;
   bad.flags |= checked;
   CHECK(publish(w, build_ax(1, -1, {bad})) == 0);
-  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V7)) == 0);
   bad.role = NB_AX_ROLE_RADIO_GROUP;
-  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V7)) == 0);
   bad = button;
   bad.role = 0U;
-  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
-  bad.role = 15U;
-  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V7)) == 0);
+  bad.role = NB_AX_ROLE_MAX_V7 + 1;
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V7)) == 0);
   bad = button;
   bad.flags |= 0x80U;
-  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V7)) == 0);
   bad = button;
   bad.flags |= focusable;
   CHECK(publish(w, build_ax(1, -1, {bad})) == 0);
-  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V7)) == 0);
   bad.role = NB_AX_ROLE_CHECK_BOX;
   bad.flags = press | focusable;
-  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V2)) == 0);
+  CHECK(publish(w, build_ax(1, -1, {bad}, NB_AX_VERSION_V7)) == 0);
   CHECK(publish(w, build_ax(1, -1, {button}, 0)) == 0);
   CHECK(publish(w, build_ax(1, -1, {button}, UINT16_MAX)) == 0);
 
@@ -619,7 +622,7 @@ void test_uia_v2(int64_t app) {
       {0x2a, 3, NB_AX_ROLE_RADIO_BUTTON, 0, 168, 80, 24, enabled | press | checked, u"Outer radio", u"", 0, 0},
   };
   constexpr uint32_t checkable_rev = 3U;
-  CHECK(publish(w, build_ax(checkable_rev, -1, nodes, NB_AX_VERSION_V2)) == 1);
+  CHECK(publish(w, build_ax(checkable_rev, -1, nodes, NB_AX_VERSION_V7)) == 1);
 
   auto *checkbox = uia_navigate(root_fragment, NavigateDirection_FirstChild);
   CHECK(checkbox != nullptr);
@@ -743,7 +746,7 @@ void test_uia_v2(int64_t app) {
   CHECK(submit(w) == NB_SUBMIT_RETRY);
   const int32_t before = nb_win_uia_test_notification_count(ctx(w));
   nodes[0].flags &= ~checked;
-  CHECK(publish(w, build_ax(4, -1, nodes, NB_AX_VERSION_V2)) == 1);
+  CHECK(publish(w, build_ax(4, -1, nodes, NB_AX_VERSION_V7)) == 1);
   CHECK(nb_win_uia_test_notification_count(ctx(w)) == before);
   ToggleState state = ToggleState_Indeterminate;
   CHECK(check_toggle->get_ToggleState(&state) == S_OK && state == ToggleState_On);
@@ -768,10 +771,10 @@ void test_uia_v2(int64_t app) {
   nodes[4].flags = enabled;
   nodes[6].role = 2U;
   nodes[6].flags &= ~checked;
-  CHECK(publish(w, build_ax(5, -1, nodes, NB_AX_VERSION_V2)) == 1);
+  CHECK(publish(w, build_ax(5, -1, nodes, NB_AX_VERSION_V7)) == 1);
   check_old_pattern_getters(not_supported);
 
-  CHECK(publish(w, build_ax(6, -1, {}, NB_AX_VERSION_V2)) == 1);
+  CHECK(publish(w, build_ax(6, -1, {}, NB_AX_VERSION_V7)) == 1);
   CHECK(uia_navigate(root_fragment, NavigateDirection_FirstChild) == nullptr);
   check_old_pattern_getters(kElementNotAvailable);
   CHECK(check_toggle->Toggle() == kElementNotAvailable);
@@ -819,7 +822,7 @@ void check_uia_v3_validation(int64_t w) {
   }
 
   const auto rejects_v3 = [&](const std::vector<AxNodeSpec> &nodes) {
-    CHECK(publish(w, build_ax(1, -1, nodes, NB_AX_VERSION_V3)) == 0);
+    CHECK(publish(w, build_ax(1, -1, nodes, NB_AX_VERSION_V7)) == 0);
   };
   for (uint32_t role = 1; role <= NB_AX_ROLE_MAX_V3; ++role) {
     node.role = role;
@@ -848,7 +851,7 @@ void check_uia_v3_validation(int64_t w) {
     node.flags = enabled | NB_AX_NODE_FLAG_FOCUSABLE;
     rejects_v3({node});
   }
-  node.role = 21U;
+  node.role = NB_AX_ROLE_MAX_V7 + 1;
   node.flags = enabled;
   rejects_v3({node});
   node.role = 2U;
@@ -908,7 +911,7 @@ void test_uia_v3(int64_t app) {
   constexpr uint32_t expanded = NB_AX_NODE_FLAG_EXPANDED;
   constexpr uint32_t active = NB_AX_NODE_FLAG_ACTIVE;
   constexpr uint32_t settable = NB_AX_NODE_FLAG_SETTABLE;
-  constexpr uint32_t caps = NB_SHELLCAP_NBAX_V2 | NB_SHELLCAP_NBAX_V3;
+  constexpr uint32_t caps = NB_SHELLCAP_NBAX_V7;
   CHECK((nb_host_shell_caps(app) & caps) == caps);
   uint32_t versions[NB_PROTO_VERSION_COUNT] = {};
   CHECK(nb_host_protocol_versions(versions) == 1 && versions[4] == 1U);
@@ -924,7 +927,7 @@ void test_uia_v3(int64_t app) {
   // Selected descendants and selected children of the wrong role exercise both filters.
   std::vector<AxNodeSpec> nodes = {
       {0x40, -1, NB_AX_ROLE_TAB_LIST, 0, 0, 80, 24, enabled, u"Tabs", u"", 0, 0, 999},
-      {0x100000041ULL, tab_list, NB_AX_ROLE_TAB, 0, 0, 40, 24, enabled | press | selected, u"First", u"", 0, 0, -2},
+      {0x100000041ULL, tab_list, NB_AX_ROLE_TAB, 0, 0, 40, 24, enabled | press | selected, u"First", u"", 0, 0, 1, 2},
       {0x42, tab_list, NB_AX_ROLE_TAB, 40, 0, 40, 24, enabled | press, u"Second", u"", 0, 0},
       {0x43, tab_list, 1U, 0, 24, 80, 24, enabled, u"Group", u"", 0, 0, -2},
       {0x44, tab_group, NB_AX_ROLE_TAB, 0, 24, 40, 24, enabled | selected, u"Nested tab", u"", 0, 0},
@@ -934,7 +937,7 @@ void test_uia_v3(int64_t app) {
        u"Color", u"", 0, 0, -200},
       {0x48, -1, NB_AX_ROLE_LIST_BOX, 0, 96, 80, 96, enabled, u"Colors", u"", 0, 0, combo},
       {0x100000049ULL, list, NB_AX_ROLE_LIST_OPTION, 0, 96, 80, 24, enabled | press | selected | active,
-       u"Blue", u"", 0, 0, 999},
+       u"Blue", u"", 0, 0, 1, 2},
       {0x4a, list, NB_AX_ROLE_LIST_OPTION, 0, 120, 80, 24, enabled | press, u"Red", u"", 0, 0},
       {0x4b, list, 1U, 0, 144, 80, 24, enabled, u"Group", u"", 0, 0},
       {0x4c, list_group, NB_AX_ROLE_LIST_OPTION, 0, 144, 80, 24, enabled | selected, u"Nested option", u"", 0, 0},
@@ -942,7 +945,7 @@ void test_uia_v3(int64_t app) {
   };
   uint32_t rev = 0;
   const auto publish_nodes = [&](int32_t focused_idx) {
-    CHECK(publish(w, build_ax(++rev, focused_idx, nodes, NB_AX_VERSION_V3)) == 1);
+    CHECK(publish(w, build_ax(++rev, focused_idx, nodes, NB_AX_VERSION_V7)) == 1);
   };
   publish_nodes(combo);
   auto *root = nb_win_uia_test_root(ctx(w));
@@ -1232,7 +1235,7 @@ void test_uia_v3(int64_t app) {
   }
   publish_nodes(-1);
   check_stale_patterns(not_supported);
-  CHECK(publish(w, build_ax(++rev, -1, {}, NB_AX_VERSION_V3)) == 1);
+  CHECK(publish(w, build_ax(++rev, -1, {}, NB_AX_VERSION_V7)) == 1);
   check_stale_patterns(kElementNotAvailable);
 
   expand->Release();
@@ -1254,7 +1257,7 @@ void check_uia_v4_validation(int64_t w, uint32_t rev, const AxNodeSpec &owner) {
       NB_AX_NODE_FLAG_CHECKED, NB_AX_NODE_FLAG_SELECTED, NB_AX_NODE_FLAG_EXPANDED, NB_AX_NODE_FLAG_ACTIVE,
   };
   const auto rejects_v4 = [&](const std::vector<AxNodeSpec> &nodes, int32_t focused_idx = -1) {
-    CHECK(publish(w, build_ax(rev, focused_idx, nodes, NB_AX_VERSION_V4)) == 0);
+    CHECK(publish(w, build_ax(rev, focused_idx, nodes, NB_AX_VERSION_V7)) == 0);
   };
 
   // The committed owner has a one-unit value, so all three nonempty value modes
@@ -1281,7 +1284,7 @@ void check_uia_v4_validation(int64_t w, uint32_t rev, const AxNodeSpec &owner) {
     }
   }
   AxNodeSpec unknown = owner;
-  unknown.role = NB_AX_ROLE_ERROR_MESSAGE;
+  unknown.role = NB_AX_ROLE_MAX_V7 + 1;
   unknown.vmode = NB_AX_VALUE_MODE_EMPTY;
   rejects_v4({unknown});
 
@@ -1300,7 +1303,7 @@ void check_uia_v4_validation(int64_t w, uint32_t rev, const AxNodeSpec &owner) {
 
 // --- (7) NBAX v4 overlay providers and live region notifications -------------------------------
 void test_uia_v4(int64_t app) {
-  constexpr uint32_t caps = NB_SHELLCAP_NBAX_V2 | NB_SHELLCAP_NBAX_V3 | NB_SHELLCAP_NBAX_V4;
+  constexpr uint32_t caps = NB_SHELLCAP_NBAX_V7;
   CHECK((nb_host_shell_caps(app) & caps) == caps);
   uint32_t versions[NB_PROTO_VERSION_COUNT] = {};
   CHECK(nb_host_protocol_versions(versions) == 1 && versions[4] == 1U);
@@ -1322,7 +1325,7 @@ void test_uia_v4(int64_t app) {
   // The counter includes structure, state and focus events as well as live region events.
   const auto commit = [&](const std::vector<AxNodeSpec> &nodes, int32_t structure_events, int32_t live_events = 0) {
     const int32_t before = notifications();
-    CHECK(publish(w, build_ax(++rev, -1, nodes, NB_AX_VERSION_V4)) == 1);
+    CHECK(publish(w, build_ax(++rev, -1, nodes, NB_AX_VERSION_V7)) == 1);
     CHECK(notifications() - before == structure_events + live_events);
     IRawElementProviderFragment *focus = nullptr;
     CHECK(root->GetFocus(&focus) == S_OK && focus == nullptr);
@@ -1349,7 +1352,7 @@ void test_uia_v4(int64_t app) {
   owner_value->Release();
 
   std::vector<AxNodeSpec> nodes = {owner, legacy_dialog, modal, tooltip};
-  commit(nodes, 1);
+  commit(nodes, 3);
   auto *modal_fragment = uia_navigate(legacy_fragment, NavigateDirection_NextSibling);
   CHECK(modal_fragment != nullptr);
   auto *tooltip_fragment = uia_navigate(modal_fragment, NavigateDirection_NextSibling);
@@ -1401,13 +1404,13 @@ void test_uia_v4(int64_t app) {
   commit(nodes, 1);
   check_description(true);
   nodes.pop_back();
-  commit(nodes, 1);
+  commit(nodes, 3);
   check_description(false);
   nodes.push_back(tooltip);
-  commit(nodes, 1);
+  commit(nodes, 3);
   check_description(true);
   nodes.back().row_index = -1;
-  commit(nodes, 0);
+  commit(nodes, 2);
   check_description(false);
   check_text(tooltip_provider, UIA_NamePropertyId, L"Hint");
 
@@ -1458,7 +1461,7 @@ void test_uia_v4(int64_t app) {
   nodes.pop_back();
   commit(nodes, 1);
   nodes.push_back(hidden_status);
-  commit(nodes, 1);
+  commit(nodes, 1, 1);
   nodes.back().label = u"Updated";
   commit(nodes, 0, 1);
   nodes.back().pk++;
@@ -1466,15 +1469,25 @@ void test_uia_v4(int64_t app) {
   nodes.back().label.clear();
   commit(nodes, 0);
   nodes.back().label = u"Updated";
-  commit(nodes, 0);
+  commit(nodes, 0, 1);
 
   AxNodeSpec duplicate_status = status;
   duplicate_status.pk += 2;
   duplicate_status.label = u"Second status";
   nodes.push_back(duplicate_status);
-  commit(nodes, 1);
+  commit(nodes, 1, 1);
+  std::vector<uint64_t> spoken;
+  nb_win_uia_test_status_log(ctx(w), &spoken);
   nodes.back().label = u"Changed second status";
-  commit(nodes, 0);
+  commit(nodes, 0, 1);
+  CHECK(spoken == std::vector<uint64_t>{duplicate_status.pk});
+  spoken.clear();
+  nodes[nodes.size()-2].label = u"First";
+  nodes.back().label = u"Second";
+  commit(nodes, 0, 2);
+  for (int i = 0; i < 30; ++i) commit(nodes, 0);
+  CHECK((spoken == std::vector<uint64_t>{nodes[nodes.size()-2].pk, duplicate_status.pk}));
+  nb_win_uia_test_status_log(ctx(w), nullptr);
   nodes.pop_back();
   commit(nodes, 1);
 
@@ -1494,7 +1507,7 @@ void test_uia_v4(int64_t app) {
   CHECK(nb_host_window_ax_check_inactivity(w, nb_host_now_ns() + 31000000000ULL) == 1);
   CHECK(nb_host_window_ax_is_active(w) == 0);
   CHECK(uia_navigate(root_fragment, NavigateDirection_FirstChild) == nullptr);
-  commit(nodes, 1);
+  commit(nodes, 1, 1);
 
   status_provider->Release();
   status_fragment->Release();
@@ -1517,7 +1530,7 @@ void test_uia_v4(int64_t app) {
 // ErrorMessage is Text, an invalid control reports IsDataValidForForm false, is described by its
 // first ErrorMessage, and reads "Invalid value" when it has none.
 void test_uia_v5(int64_t app) {
-  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_NBAX_V5) != 0U);
+  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_NBAX_V7) != 0U);
   const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
   CHECK(w != 0);
   CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
@@ -1538,7 +1551,7 @@ void test_uia_v5(int64_t app) {
   uint32_t rev = 0;
   const auto notifications = [&] { return nb_win_uia_test_notification_count(ctx(w)); };
   const auto commit = [&](const std::vector<AxNodeSpec> &nodes) {
-    CHECK(publish(w, build_ax(++rev, -1, nodes, NB_AX_VERSION_V5)) == 1);
+    CHECK(publish(w, build_ax(++rev, -1, nodes, NB_AX_VERSION_V7)) == 1);
   };
   const auto check_text = [](IRawElementProviderSimple *provider, PROPERTYID id, const wchar_t *expected) {
     VARIANT value{};
@@ -1549,12 +1562,6 @@ void test_uia_v5(int64_t app) {
     } else {
       CHECK(value.vt == VT_EMPTY);
     }
-    CHECK(VariantClear(&value) == S_OK);
-  };
-  const auto check_no_validity = [](IRawElementProviderSimple *provider) {
-    VARIANT value{};
-    CHECK(provider->GetPropertyValue(UIA_IsDataValidForFormPropertyId, &value) == S_OK);
-    CHECK(value.vt == VT_EMPTY);
     CHECK(VariantClear(&value) == S_OK);
   };
   const auto check_valid = [](IRawElementProviderSimple *provider, bool expected) {
@@ -1586,30 +1593,28 @@ void test_uia_v5(int64_t app) {
     CHECK(VariantClear(&value) == S_OK);
   };
 
-  // Before v5 a packet cannot say whether a value is valid, so the property stays unsupported
-  // and no v5 event fires, exactly as before this host spoke v5.
   AxNodeSpec legacy_field = field;
   legacy_field.flags = enabled;
   const AxNodeSpec legacy_hint = {
       0x85, -1, NB_AX_ROLE_TOOLTIP, 0, 48, 80, 24, enabled, u"Old hint", u"", NB_AX_VALUE_MODE_EMPTY, 0, 0};
-  CHECK(publish(w, build_ax(++rev, -1, {legacy_field}, NB_AX_VERSION_V4)) == 1);
+  CHECK(publish(w, build_ax(++rev, -1, {legacy_field}, NB_AX_VERSION_V7)) == 1);
   auto *field_fragment = uia_navigate(root_fragment, NavigateDirection_FirstChild);
   CHECK(field_fragment != nullptr);
   check_uia_packed_id(field_fragment, field.pk);
   auto *field_provider = uia_interface<IRawElementProviderSimple>(field_fragment);
-  check_no_validity(field_provider);
-  CHECK(publish(w, build_ax(++rev, -1, {legacy_field, legacy_hint}, NB_AX_VERSION_V4)) == 1);
+  check_valid(field_provider, true);
+  CHECK(publish(w, build_ax(++rev, -1, {legacy_field, legacy_hint}, NB_AX_VERSION_V7)) == 1);
   const int32_t before_legacy_reword = notifications();
   AxNodeSpec reworded_hint = legacy_hint;
   reworded_hint.label = u"New hint";
-  CHECK(publish(w, build_ax(++rev, -1, {legacy_field, reworded_hint}, NB_AX_VERSION_V4)) == 1);
-  CHECK(notifications() == before_legacy_reword);
-  check_no_validity(field_provider);
+  CHECK(publish(w, build_ax(++rev, -1, {legacy_field, reworded_hint}, NB_AX_VERSION_V7)) == 1);
+  CHECK(notifications() == before_legacy_reword + 1);
+  check_valid(field_provider, true);
   check_text(field_provider, UIA_HelpTextPropertyId, L"New hint");
   // A Tooltip with an empty label still supplies HelpText, as an empty string.
   AxNodeSpec empty_hint = legacy_hint;
   empty_hint.label = u"";
-  CHECK(publish(w, build_ax(++rev, -1, {legacy_field, empty_hint}, NB_AX_VERSION_V4)) == 1);
+  CHECK(publish(w, build_ax(++rev, -1, {legacy_field, empty_hint}, NB_AX_VERSION_V7)) == 1);
   check_text(field_provider, UIA_HelpTextPropertyId, L"");
 
   commit({field, error, duplicate});
@@ -1682,9 +1687,9 @@ void check_uia_v6_validation(int64_t w) {
     node.role = role;
     node.flags = flags;
     node.row_index = index;
-    CHECK(publish(w, build_ax(1, -1, {node}, NB_AX_VERSION_V6)) == 0);
+    CHECK(publish(w, build_ax(1, -1, {node}, NB_AX_VERSION_V7)) == 0);
   };
-  for (uint32_t role = NB_AX_ROLE_LINK; role <= NB_AX_ROLE_MAX_V6; ++role) {
+  for (uint32_t role = NB_AX_ROLE_LINK; role <= NB_AX_ROLE_TREE_ITEM; ++role) {
     node.role = role;
     node.flags = enabled;
     node.row_index = role == NB_AX_ROLE_HEADING || role == NB_AX_ROLE_TREE_ITEM ? 1
@@ -1693,7 +1698,7 @@ void check_uia_v6_validation(int64_t w) {
     CHECK(publish(w, build_ax(1, -1, {node}, NB_AX_VERSION_V5)) == 0);
     rejects(role, enabled | NB_AX_NODE_FLAG_INVALID, node.row_index);
   }
-  rejects(NB_AX_ROLE_MAX_V6 + 1U, enabled, -1);
+  rejects(NB_AX_ROLE_MAX_V7 + 1U, enabled, -1);
   rejects(NB_AX_ROLE_SEPARATOR, enabled | NB_AX_NODE_FLAG_PRESS, -1);
   rejects(NB_AX_ROLE_SLIDER, enabled, -1);
   rejects(NB_AX_ROLE_SLIDER, enabled, 10001);
@@ -1726,7 +1731,7 @@ void test_uia_v6(int64_t app) {
   constexpr uint32_t settable = NB_AX_NODE_FLAG_SETTABLE;
   constexpr uint32_t steppable = NB_AX_NODE_FLAG_STEPPABLE;
   constexpr uint32_t text = NB_AX_VALUE_MODE_INLINE;
-  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_NBAX_V6) != 0U);
+  CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_NBAX_V7) != 0U);
   const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
   CHECK(w != 0);
   CHECK(submit(w) == NB_SUBMIT_ACCEPTED);
@@ -1762,7 +1767,7 @@ void test_uia_v6(int64_t app) {
   const auto notifications = [&] { return nb_win_uia_test_notification_count(ctx(w)); };
   const auto commit = [&](int32_t focused_idx) {
     const int32_t before = notifications();
-    CHECK(publish(w, build_ax(++rev, focused_idx, nodes, NB_AX_VERSION_V6)) == 1);
+    CHECK(publish(w, build_ax(++rev, focused_idx, nodes, NB_AX_VERSION_V7)) == 1);
     return notifications() - before;
   };
   (void)commit(-1);
@@ -2020,6 +2025,40 @@ void test_uia_v6(int64_t app) {
   toggle_provider->Release();
   for (auto *provider : providers) provider->Release();
   for (auto *fragment : fragments) fragment->Release();
+  for (int fault = 1; fault <= NB_TEST_AX_BAD; ++fault) {
+    std::vector<uint8_t> packet(NB_TEST_AX_SIZE + (fault == 3 ? 2 : 0));
+    nb_test_ax_packet(packet.data(),rev+1,fault);
+    CHECK(publish(w,packet)==0);
+  }
+  std::vector<uint8_t> packet(NB_TEST_AX_SIZE);
+  nb_test_ax_packet(packet.data(),++rev,0);
+  CHECK(publish(w,packet)==1);
+  auto *grid_fragment = uia_navigate(root_fragment,NavigateDirection_FirstChild);
+  auto *grid = uia_interface<IGridProvider>(grid_fragment);
+  int count = 0;
+  CHECK(grid->get_RowCount(&count)==S_OK && count==10000);
+  CHECK(grid->get_ColumnCount(&count)==S_OK && count==3);
+  IRawElementProviderSimple *cell = nullptr;
+  CHECK(grid->GetItem(4999,2,&cell)==S_OK && cell);
+  auto *cell_item = uia_interface<IGridItemProvider>(cell);
+  CHECK(cell_item->get_ColumnSpan(&count)==S_OK && count==2);
+  cell_item->Release();
+  cell->Release();
+  grid->Release();
+  auto *spin = uia_navigate(grid_fragment,NavigateDirection_NextSibling);
+  auto *numbers = uia_interface<IRangeValueProvider>(spin);
+  double number = 0;
+  CHECK(numbers->get_Value(&number)==S_OK && number==4.5);
+  CHECK(numbers->get_SmallChange(&number)==S_OK && number==0.5);
+  numbers->Release();
+  auto *item = uia_navigate(spin,NavigateDirection_NextSibling);
+  auto *simple = uia_interface<IRawElementProviderSimple>(item);
+  VARIANT prop{};
+  CHECK(simple->GetPropertyValue(UIA_PositionInSetPropertyId,&prop)==S_OK && prop.lVal==5000);
+  simple->Release();
+  item->Release();
+  spin->Release();
+  grid_fragment->Release();
   root_fragment->Release();
   root->Release();
   nb_host_window_destroy(w);

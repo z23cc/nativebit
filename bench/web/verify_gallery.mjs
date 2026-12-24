@@ -538,7 +538,7 @@ async function verifyLayers(page, viewport, shot) {
   const save = dialog.getByRole("button", { name: "Save", exact: true });
   const live = mirror.locator(':scope > [role="status"][aria-live="polite"]:not([data-nb-id])');
   const toast = label => mirror.locator(`[data-nb-id][aria-label="${label}"]`);
-  const liveText = async () => (await live.textContent()).trim();
+  const liveText = async () => (await live.allTextContents()).join("").trim();
   const press = async (...keys) => {
     for (const key of keys) {
       await page.keyboard.press(key);
@@ -580,7 +580,7 @@ async function verifyLayers(page, viewport, shot) {
   await assertTabPanel(mirror, "Layers");
   await checkFits([layers, review, show, dismiss]);
   assert.equal(await dismiss.getAttribute("aria-disabled"), "true");
-  assert.equal(await live.getAttribute("aria-atomic"), "true");
+  assert.equal(await live.count(), 0);
   await checkTip(false);
 
   const point = await canvasPoint(page, review);
@@ -634,11 +634,13 @@ async function verifyLayers(page, viewport, shot) {
   assert.equal(await liveText(), "Preview ready");
   const preview = toast("Preview ready");
   const firstId = await preview.getAttribute("data-nb-id");
-  const firstText = await live.textContent();
+  assert.equal(await live.getAttribute("aria-atomic"), "true");
+  const firstRegion = await live.elementHandle();
   await press("Enter");
   assert.notEqual(await preview.getAttribute("data-nb-id"), firstId);
   const repeatedText = await live.textContent();
-  assert.notEqual(repeatedText, firstText, "Repeat should update the live region");
+  assert.equal(await firstRegion.evaluate(el => el.isConnected), false, "Repeat replaces the live region");
+  await firstRegion.dispose();
   assert.equal(await liveText(), "Preview ready");
   await checkTip(false);
   await checkFits([preview]);
@@ -747,8 +749,8 @@ async function verify(page, engine) {
   await button("Dark theme").waitFor({ state: "attached" });
   const versions = await page.evaluate(() => Array.from({ length: 6 }, (_, index) =>
     window.__nbWebHost.exports.nb_wb_protocol_version(index)));
-  // Index 4 is the NBAX version: Signal entries publish v6.
-  assert.deepEqual(versions, [1, 1, 1, 1, 6, 1]);
+  // Index 4 is the NBAX version: Signal entries publish v7.
+  assert.deepEqual(versions, [1, 1, 1, 1, 7, 1]);
   await assertTabPanel(mirror, "Basics");
   await count(0);
   await current("Iris");

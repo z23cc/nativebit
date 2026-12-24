@@ -1681,14 +1681,30 @@ int main(void) {
       ]);
 
       // A text field links to the list of its completions while there is one.
-      NbAxNodeRecord completed[ERROR_RECORD_COUNT + 1];
+      enum { LIST = ERROR_RECORD_COUNT, FIRST, SECOND, COMPLETED_COUNT };
+      NbAxNodeRecord completed[COMPLETED_COUNT];
       memcpy(completed, cleared, sizeof(cleared));
-      completed[ERROR_RECORD_COUNT] =
+      const uint32_t option = NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_PRESS;
+      completed[LIST] =
           nb_test_make_rec(1099ULL, -1, NB_AX_ROLE_LIST_BOX, 0, 0, 20, 20, NB_AX_NODE_FLAG_ENABLED);
-      completed[ERROR_RECORD_COUNT].row_index = FIELD;
-      assert(nb_test_publish_nbax_v3(winH, axSerial++, completed, ERROR_RECORD_COUNT + 1, errorPool) == 1);
+      completed[LIST].row_index = FIELD;
+      completed[FIRST] = nb_test_make_rec(1100ULL, LIST, NB_AX_ROLE_LIST_OPTION, 0, 0, 20, 10,
+                                          option | NB_AX_NODE_FLAG_ACTIVE);
+      completed[SECOND] = nb_test_make_rec(1101ULL, LIST, NB_AX_ROLE_LIST_OPTION, 0, 10, 20, 10, option);
+      assert(nb_test_publish_nbax_v3(winH, axSerial++, completed, COMPLETED_COUNT, errorPool) == 1);
+      NbAxElement *completions = ctx.axElementsById[@1099ULL];
       assert([field isAccessibilitySelectorAllowed:linkedSelector]);
-      assert([[field accessibilityLinkedUIElements] isEqualToArray:@[ctx.axElementsById[@1099ULL]]]);
+      assert([[field accessibilityLinkedUIElements] isEqualToArray:@[completions]]);
+      // VoiceOver hears of another active option from the list, with the focus left in the field.
+      completed[FIRST].flags = option;
+      completed[SECOND].flags = option | NB_AX_NODE_FLAG_ACTIVE;
+      posted = g_nb_test_ax_notifications_posted;
+      ctx.inLiveResize = YES;
+      nb_test_publish_and_expect_notifications(
+          winH, NB_AX_VERSION_V7, axSerial++, completed, COMPLETED_COUNT, errorPool, 0);
+      assert([[completions accessibilitySelectedChildren] isEqualToArray:@[ctx.axElementsById[@1101ULL]]]);
+      nb_test_expect_ax_notifications(
+          ctx, posted, @[@[completions, NSAccessibilitySelectedChildrenChangedNotification]]);
       assert(nb_test_publish_nbax_v3(winH, axSerial++, cleared, ERROR_RECORD_COUNT, errorPool) == 1);
       assert(![field isAccessibilitySelectorAllowed:linkedSelector]);
 

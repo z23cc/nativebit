@@ -255,8 +255,8 @@ size_t nb_selectors_for_key(uint32_t vk, uint16_t mods, uint32_t *out) {
   if (meta) return 0U;
   uint32_t code = 0U;
   switch (vk) {
-    case VK_LEFT: code = shift ? 13U : (ctrl ? 20U : 1U); break;
-    case VK_RIGHT: code = shift ? 14U : (ctrl ? 21U : 2U); break;
+    case VK_LEFT: code = ctrl ? 20U : (shift ? 13U : 1U); break;
+    case VK_RIGHT: code = ctrl ? 21U : (shift ? 14U : 2U); break;
     case VK_UP: code = shift ? 15U : 3U; break;
     case VK_DOWN: code = shift ? 16U : 4U; break;
     case VK_HOME: code = shift ? 22U : 11U; break;

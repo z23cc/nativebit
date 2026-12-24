@@ -1205,12 +1205,13 @@ fn SceneDriver::apply_field_selector(
   ev : KeyInput,
 ) -> Bool {
   let sel = ev.selector
+  let shift = (ev.mods & @engine.mod_shift) != 0U
   guard (
       @engine.is_visual_line_selector(sel) ||
       (self.writing is Some(_) && is_navigation_selector(sel))
     ) &&
     self.input_shaper is Some(shaper) else {
-    return buffer.apply_unshaped_selector(sel)
+    return buffer.apply_unshaped_selector(sel, shift~)
   }
   let id = self.input_focus()
   if self.graph.pending_effects() > 0 {
@@ -1237,20 +1238,13 @@ fn SceneDriver::apply_field_selector(
   match laid_out {
     Some((shape, size)) =>
       if self.writing is Some(w) &&
-        (w.navigate)(
-          shaper,
-          id,
-          buffer.state,
-          sel,
-          (ev.mods & @engine.mod_shift) != 0U,
-        )
-        is Some(next) {
+        (w.navigate)(shaper, id, buffer.state, sel, shift) is Some(next) {
         buffer.install(next) |> ignore
         true
       } else if @engine.is_visual_line_selector(sel) {
         buffer.apply_shaped_selector(sel, shaper, Some(shape), size)
       } else {
-        buffer.apply_unshaped_selector(sel)
+        buffer.apply_unshaped_selector(sel, shift~)
       }
     // An invalidated font epoch must not turn a display-line deletion into
     // a hard-line deletion while a font table is being rebuilt.

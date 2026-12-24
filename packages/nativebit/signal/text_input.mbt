@@ -839,7 +839,11 @@ pub fn TextBuffer::apply_selector(self : TextBuffer, sel : UInt32) -> Bool {
 ///|
 /// `apply_selector` without a layout: a visual-line selector treats the whole
 /// text as one line.
-fn TextBuffer::apply_unshaped_selector(self : TextBuffer, sel : UInt32) -> Bool {
+fn TextBuffer::apply_unshaped_selector(
+  self : TextBuffer,
+  sel : UInt32,
+  shift~ : Bool = false,
+) -> Bool {
   if !is_field_selector(sel, self.multiline) {
     return false
   }
@@ -867,6 +871,12 @@ fn TextBuffer::apply_unshaped_selector(self : TextBuffer, sel : UInt32) -> Bool 
     st = { ..st, anchor: lo, focus: hi, }
   }
   let (next, _) = st.apply_unshaped_selector(sel, multiline=self.multiline)
+  let next = if shift &&
+    (sel == @engine.sel_move_word_left || sel == @engine.sel_move_word_right) {
+    { ..next, anchor: st.anchor, }
+  } else {
+    next
+  }
   self.install_step(next, @engine.is_visual_line_selector(sel))
   true
 }

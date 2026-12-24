@@ -135,3 +135,45 @@ test "arrows, words, Home/End and pointer keep both sides of a mixed field" {
     assert_eq(b.state().focus, 11)
   }
 }
+
+///|
+test "Ctrl Shift arrows select and shrink words with and without visual navigation" {
+  for visual in [false, true] {
+    let d = @signal.SceneDriver::new(@signal.Graph::new())
+    let root = d.mount_root(1UL).unwrap()
+    let sc = root.scope()
+    defer sc.dispose()
+    if visual {
+      d.bind_direction(sc, () => Ltr)
+    }
+    let b = @signal.TextBuffer::new(sc, initial="one two")
+    let f = d
+      .mount_text_field(
+        sc,
+        root,
+        2UL,
+        b,
+        layout=@engine.LayoutStyle::default().with_w(Pt(320)).with_h(Pt(60)),
+      )
+      .unwrap()
+    let port = @engine.DeterministicMetricsShaper::new()
+    d.frame(port) |> ignore
+    assert_true(d.focus_id(f.id()))
+    let key = (sel : UInt32) => {
+      d.push_key(
+        @signal.KeyInput::selector(
+          sel,
+          mods=@engine.mod_shift | @engine.mod_ctrl,
+        ),
+      )
+      |> ignore
+      d.frame(port) |> ignore
+    }
+    key(@engine.sel_move_word_left)
+    assert_eq(b.state().anchor, 7)
+    assert_eq(b.state().focus, 4)
+    key(@engine.sel_move_word_right)
+    assert_eq(b.state().anchor, 7)
+    assert_eq(b.state().focus, 7)
+  }
+}

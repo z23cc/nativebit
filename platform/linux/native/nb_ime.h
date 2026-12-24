@@ -16,8 +16,8 @@ static uint32_t selector(const Key &key) {
   bool shift = key.mods&NB_MOD_SHIFT, ctrl = key.mods&NB_MOD_CTRL;
   if (key.mods&NB_MOD_META) return 0;
   switch (key.code) {
-    case NB_VK_LEFT: return shift ? 13 : ctrl ? 20 : 1;
-    case NB_VK_RIGHT: return shift ? 14 : ctrl ? 21 : 2;
+    case NB_VK_LEFT: return ctrl ? 20 : shift ? 13 : 1;
+    case NB_VK_RIGHT: return ctrl ? 21 : shift ? 14 : 2;
     case NB_VK_UP: return shift ? 15 : 3;
     case NB_VK_DOWN: return shift ? 16 : 4;
     case NB_VK_BACKSPACE: return ctrl ? 17 : 5;

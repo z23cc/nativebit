@@ -24,7 +24,7 @@ unsigned nb_test_iterations(int64_t);
 GtkIMContext *nb_test_ime(int64_t);
 void nb_test_mark(int64_t,const char *,int);
 
-static void ime(int64_t app,int64_t handle) {
+static void ime(int64_t app,int64_t handle,GObject *keys) {
   auto context=nb_test_ime(handle);
   uint32_t data[64]{};
   auto take=[&]() {
@@ -36,6 +36,12 @@ static void ime(int64_t app,int64_t handle) {
   uint16_t base[]={'a',0xd83d,0xde00};
   nb_host_window_sync_ime_model(handle,1,12,0,base,3,3,0,-1,0);
   nb_host_window_sync_ime_geometry(handle,12,3,15,20,1,18,1);
+  for (auto key : {GDK_KEY_Left,GDK_KEY_Right}) {
+    gboolean handled=FALSE;
+    g_signal_emit_by_name(keys,"key-pressed",key,key,GDK_CONTROL_MASK|GDK_SHIFT_MASK,&handled);
+    take();
+    assert(data[5]==(NB_MOD_CTRL|NB_MOD_SHIFT) && data[11]==(key==GDK_KEY_Left ? 20u : 21u));
+  }
   for (auto text : {"你好","かな","한글"}) {
     nb_test_mark(handle,text,1);
     take();
@@ -157,7 +163,7 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
   take(1);
   assert(words[5]==(NB_MOD_CTRL | (1u<<16)));
   g_object_unref(controllers);
-  ime(app,win);
+  ime(app,win,keys);
   auto other=nb_host_window_create_ex(app,0,0,nb_host_window_id(win),nullptr,0,320,200);
   assert(other && nb_host_window_id(other)>nb_host_window_id(win));
   gtk_window_close(top);

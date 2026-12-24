@@ -70,6 +70,7 @@ struct Rec {
   uint16_t interp_count = 0;
   uint32_t session = 0;
   uint64_t edit_seq = 0;
+  uint32_t selector = 0;
   std::vector<uint16_t> interp_tags;
   std::u16string insert_text;
   // signal
@@ -101,6 +102,7 @@ std::vector<Rec> decode(const std::vector<uint8_t> &b) {
         const uint16_t tag = rd16(p + q);
         const uint16_t sub = rd16(p + q + 2);
         r.interp_tags.push_back(tag);
+        if (tag == 1) r.selector = rd32(p + q + 4);
         if (tag == 0) {
           const uint16_t n = rd16(p + q + 12);
           for (uint16_t k = 0; k < n; k++) r.insert_text.push_back(static_cast<char16_t>(rd16(p + q + 16 + 2 * k)));
@@ -330,6 +332,12 @@ void test_vk_mapping(int64_t app) {
   CHECK(v[0].recs[0].interp_tags[0] == 0 && v[0].recs[0].insert_text == u"x");
   CHECK(v[1].recs[0].interp_count == 0);
   CHECK(v[2].recs[0].interp_count == 1 && v[2].recs[0].interp_tags[0] == 1);
+  CHECK(v[2].recs[0].selector == 13);
+  for (int vk : {VK_LEFT, VK_RIGHT}) {
+    CHECK(nb_win_test_enqueue_key(app, win_id(w), vk, 0, NB_MOD_CTRL | NB_MOD_SHIFT, 0, nullptr, 0));
+    v = poll_all(app);
+    CHECK(v.size() == 1 && v[0].recs[0].selector == (vk == VK_LEFT ? 20U : 21U));
+  }
   CHECK(nb_host_window_ime_edit_seq(w) == 1);
   nb_host_window_destroy(w);
 }

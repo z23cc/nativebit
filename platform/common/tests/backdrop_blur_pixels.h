@@ -25,7 +25,8 @@ typedef struct {
   NbCmdWire cmds[32];
   NbQuad quads[256];
   NbSidecarEntry entries[16];
-  uint32_t cmd_count, quad_count, entry_count, caps, frame_id, clear;
+  NbSidecarStop stops[32];
+  uint32_t cmd_count, quad_count, entry_count, stop_count, caps, icon_epoch, frame_id, clear;
 } NbBlurTest;
 
 typedef struct {
@@ -143,7 +144,9 @@ static void nb_bt_clip(NbBlurTest *t, int x, int y, int w, int h, float radius) 
 
 static int32_t nb_bt_submit(NbBlurTest *t, int64_t target) {
   static uint8_t base[64 + sizeof(t->cmds) + sizeof(t->quads)];
-  static uint8_t side[sizeof(NbSidecarHeader) + sizeof(t->entries)];
+  static uint8_t side[sizeof(NbSidecarHeader) + sizeof(t->entries) + sizeof(t->stops)];
+  const size_t entry_bytes = t->entry_count * sizeof(NbSidecarEntry);
+  const size_t stop_bytes = t->stop_count * sizeof(NbSidecarStop);
   NbFrameHeader h;
   NbSidecarHeader s;
   memset(&h, 0, sizeof(h));
@@ -168,10 +171,13 @@ static int32_t nb_bt_submit(NbBlurTest *t, int64_t target) {
   s.version = NB_SIDECAR_VERSION;
   s.frame_id = h.frame_id;
   s.required_caps = t->caps;
+  s.icon_epoch = t->icon_epoch;
   s.entry_count = t->entry_count;
-  s.total_bytes = (uint32_t)(sizeof(s) + t->entry_count * sizeof(NbSidecarEntry));
+  s.stop_count = t->stop_count;
+  s.total_bytes = (uint32_t)(sizeof(s) + entry_bytes + stop_bytes);
   memcpy(side, &s, sizeof(s));
-  memcpy(side + sizeof(s), t->entries, t->entry_count * sizeof(NbSidecarEntry));
+  memcpy(side + sizeof(s), t->entries, entry_bytes);
+  memcpy(side + sizeof(s) + entry_bytes, t->stops, stop_bytes);
   return nb_host_offscreen_submit_ext(target, base, (int32_t)h.total_bytes,
                                       t->entry_count != 0U ? side : NULL,
                                       t->entry_count != 0U ? (int32_t)s.total_bytes : 0);

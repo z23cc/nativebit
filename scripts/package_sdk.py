@@ -214,6 +214,7 @@ REQUIRED = {
     "platform/common/nb_pixels.h",
     "platform/common/nb_backdrop_blur.h",
     "platform/common/nb_box_fill.h",
+    "platform/common/nb_clips.h",
     "platform/common/nb_strokes.h",
     *(f"packages/nativebit/engine/{name}.mbt" for name in ("backdrop_blur", "box_fill","box_fill_wire", "stroke", "stroke_wire", "stroke_scene")),
     *(f"packages/nativebit/engine/{name}.mbt" for name in ("pixel_port", "pixel_view", "image_port", "effect_port")),

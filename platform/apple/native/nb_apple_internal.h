@@ -42,18 +42,6 @@ typedef struct {
 
 _Static_assert(sizeof(NbGlyphInstance) == 48, "NbGlyphInstance must be 48 bytes");
 
-// Unified 272-byte fragment uniform for active rounded-clip SDF stack ([[buffer(2)]])
-typedef struct {
-  uint32_t count;
-  uint32_t pad0;
-  uint32_t pad1;
-  uint32_t pad2;
-  float rects[NB_MAX_ROUNDED_CLIP_DEPTH][4];
-  float radii[NB_MAX_ROUNDED_CLIP_DEPTH][4];
-} NbClipUniform;
-
-_Static_assert(sizeof(NbClipUniform) == 272, "NbClipUniform must be 272 bytes");
-
 typedef struct {
   int32_t utf16_start;
   int32_t utf16_len;

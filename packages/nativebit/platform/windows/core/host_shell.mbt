@@ -209,6 +209,14 @@ extern "C" fn nb_host_window_set_file_drop(
 ) -> Int32 = "nb_host_window_set_file_drop"
 
 ///|
+pub fn NativeWindow::set_file_hover(
+  self : NativeWindow,
+  cb : ((Float, Float, String) -> Bool)?,
+) -> Unit {
+  @effects.file_hover(self.handle, cb)
+}
+
+///|
 /// Accept or refuse Explorer file drops; drops arrive as `HostCommand::FilesDropped`.
 pub fn NativeWindow::set_file_drop(self : NativeWindow, enabled : Bool) -> Unit {
   let _ = nb_host_window_set_file_drop(self.handle, if enabled { 1 } else { 0 })

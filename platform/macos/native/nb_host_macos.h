@@ -79,6 +79,9 @@ int32_t nb_host_dialog_read(
 void nb_host_dialog_release(int64_t app_handle, uint64_t req_id);
 // Opt-in file URL drops, delivered as NB_HOST_CMD_FILES_DROPPED for this window only.
 int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled);
+typedef int32_t (*NbFileHover)(int64_t, float, float, int64_t, int32_t);
+void nb_host_file_hover(int64_t window, NbFileHover cb);
+void nb_host_hover_bytes(int64_t ptr, uint8_t *out, int32_t count);
 
 // Window present-timing instrumentation (Opt-3)
 int32_t nb_host_window_present_timestamps(

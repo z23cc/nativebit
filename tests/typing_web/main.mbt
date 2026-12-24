@@ -117,6 +117,17 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
   let list = ui.surface(sc, root)
   @signal.for_each_in(sc, list, () => rows.get(), (sc, key) => {
     let body = ui.new_box(sc, 0UL)
+    if key == 1UL {
+      driver.on_file_drag(body, accept=["text/*"], ev => {
+        match ev {
+          Enter => picked.val += "enter "
+          Over(_, _) => picked.val += "over "
+          Leave => picked.val += "leave "
+          Drop(_, _, files) => picked.val += "drop " + files[0]
+        }
+      })
+      |> ignore
+    }
     if key == name_key {
       ui.text_input(
         sc,
@@ -258,6 +269,17 @@ pub fn nb_wb_finish_copy(
   generation : Int32,
 ) -> Unit {
   driver.finish_copy(lo, hi, code, generation)
+}
+
+///|
+#export_name("nb_wb_file_drag")
+pub fn nb_wb_file_drag(
+  x : Float,
+  y : Float,
+  types : String,
+  keys : String,
+) -> Bool {
+  driver.file_drag(x, y, types, keys)
 }
 
 ///|

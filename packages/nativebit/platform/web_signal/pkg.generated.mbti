@@ -84,6 +84,7 @@ pub fn[A] SignalWebEntry::app(Self[A]) -> A?
 pub fn[A] SignalWebEntry::configure(Self[A], @signal_desktop.WindowSetting) -> Unit raise @signal_desktop.WindowError
 pub fn[A] SignalWebEntry::dispose(Self[A]) -> Int32
 pub fn[A] SignalWebEntry::enable_data_copy(Self[A]) -> Unit
+pub fn[A] SignalWebEntry::file_drag(Self[A], Float, Float, String, String) -> Bool
 pub fn[A] SignalWebEntry::file_result(Self[A], Int32, Int32, Int32, String) -> Bool
 pub fn[A] SignalWebEntry::finish_copy(Self[A], Int32, Int32, Int32, Int32) -> Unit
 pub fn[A] SignalWebEntry::font_ready(Self[A]) -> Unit

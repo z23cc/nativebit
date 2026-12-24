@@ -722,6 +722,42 @@ struct DropProbe final : Microsoft::WRL::RuntimeClass<
   }
 };
 
+int fileVisits = 0;
+int32_t hoverFile(int64_t w, float x, float y, int64_t ptr, int32_t n) {
+  if (!n) return 0;
+  CHECK(w && x > 0 && y > 0);
+  std::string hints(reinterpret_cast<const char*>(ptr), static_cast<size_t>(n));
+  CHECK(hints.substr(0, 8) == std::string("row.txt\0", 8));
+  ++fileVisits;
+  return 1;
+}
+
+void checkFileDrop(int64_t app, int64_t receiver) {
+  for (int i = 0; i < 64; ++i) {
+    NbDispatchEntry batch[32]{};
+    const int n = nb_host_poll_dispatch(app, 0, batch, 32);
+    CHECK(n > 0);
+    for (int j = 0; j < n; ++j) {
+      const auto &entry = batch[j];
+      if (entry.barrier_serial) nb_host_ack_barrier(app, entry.barrier_serial);
+      if (entry.channel != NB_DISPATCH_CHAN_HOST_CMD ||
+          entry.window_id != nb_host_window_id(receiver)) continue;
+      uint32_t meta[4]{};
+      uint64_t req = 0;
+      float xy[2]{};
+      uint8_t buf[256]{};
+      int32_t bytes = 0;
+      CHECK(nb_host_take_host_command(app, entry.payload_handle, meta, &req, xy, buf, 256, &bytes) == 1);
+      CHECK(meta[0] == NB_HOST_CMD_FILES_DROPPED && meta[3] == 1 && xy[0] > 0 && xy[1] > 0);
+      CHECK(bytes > 4 && std::string(reinterpret_cast<char*>(buf+4), static_cast<size_t>(bytes-4)) ==
+                          "C:\\NativeBit\\row.txt");
+      std::printf("FILE_DROP_OK visits=%d\n", fileVisits);
+      return;
+    }
+  }
+  CHECK(false);
+}
+
 void realDrag(int64_t app, int mode) {
   CHECK(SUCCEEDED(OleInitialize(nullptr)));
   auto h = nb_host_window_create(app, nullptr, 0, 320, 200);
@@ -729,10 +765,22 @@ void realDrag(int64_t app, int mode) {
   CHECK(win && submit(h, 20, false) == NB_SUBMIT_ACCEPTED);
   CHECK(SetWindowPos(win->hwnd, HWND_TOPMOST, 15, 30, 320, 230, 0));
   nb_host_window_show(h);
-  HWND target = CreateWindowExW(WS_EX_TOPMOST, L"BUTTON", L"Drop", WS_POPUP | WS_VISIBLE,
-                                410, 30, 220, 220, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+  int64_t receiver = 0;
+  HWND target;
   auto probe = Microsoft::WRL::Make<DropProbe>();
-  CHECK(target && probe && SUCCEEDED(RegisterDragDrop(target, probe.Get())));
+  if (mode == 3) {
+    receiver = nb_host_window_create(app, nullptr, 0, 220, 220);
+    CHECK(receiver);
+    target = reinterpret_cast<NbWinWindowContext*>(receiver)->hwnd;
+    CHECK(SetWindowPos(target, HWND_TOPMOST, 410, 30, 220, 220, 0));
+    nb_host_file_hover(receiver, hoverFile);
+    CHECK(nb_host_window_set_file_drop(receiver, 1));
+    nb_host_window_show(receiver);
+  } else {
+    target = CreateWindowExW(WS_EX_TOPMOST, L"BUTTON", L"Drop", WS_POPUP | WS_VISIBLE,
+                             410, 30, 220, 220, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CHECK(target && probe && SUCCEEDED(RegisterDragDrop(target, probe.Get())));
+  }
   SetForegroundWindow(win->hwnd);
   auto sendButton = [](DWORD flags) {
     INPUT input{};
@@ -751,7 +799,13 @@ void realDrag(int64_t app, int mode) {
   CHECK(WindowFromPoint(POINT{460, 140}) == target);
   const uint16_t empty = 0;
   const uint8_t byte = 0;
-  CHECK(nb_host_transfer(h, 1, &byte, 0, &empty, 0, reinterpret_cast<const uint16_t*>(L"NativeBit"), 9) == 1);
+  if (receiver) {
+    const wchar_t path[] = L"C:\\NativeBit\\row.txt";
+    CHECK(nb_host_transfer(h, 1, &byte, 0, reinterpret_cast<const uint16_t*>(path),
+                           static_cast<int32_t>(wcslen(path)), &empty, 0) == 1);
+  } else {
+    CHECK(nb_host_transfer(h, 1, &byte, 0, &empty, 0, reinterpret_cast<const uint16_t*>(L"NativeBit"), 9) == 1);
+  }
   auto state = nb_win_test_drag_state(h);
   auto poll = [&] { return nb_host_transfer(h, -1, nullptr, 0, nullptr, 0, nullptr, 0); };
   bool frame = false;
@@ -760,10 +814,11 @@ void realDrag(int64_t app, int mode) {
     CHECK(SetCursorPos(x, 140));
     x = 940 - x;
     pump(nullptr, 25);
-    if (probe->enters && !frame) frame = submit(h, 70, false, 2) == NB_SUBMIT_ACCEPTED && !poll();
-    if (frame && probe->overs) break;
+    if ((receiver ? fileVisits : probe->enters) && !frame)
+      frame = submit(h, 70, false, 2) == NB_SUBMIT_ACCEPTED && !poll();
+    if (frame && (receiver ? fileVisits > 1 : probe->overs > 0)) break;
   }
-  if (mode == 0) sendButton(MOUSEEVENTF_LEFTUP);
+  if (mode == 0 || receiver) sendButton(MOUSEEVENTF_LEFTUP);
   if (mode == 1) {
     INPUT esc[2]{};
     esc[0].type = esc[1].type = INPUT_KEYBOARD;
@@ -776,6 +831,14 @@ void realDrag(int64_t app, int mode) {
   for (auto until = GetTickCount64() + 3000; !result() && GetTickCount64() < until; ) pump(nullptr, 10);
   std::printf("OLE_DRAG mode=%d enter=%d over=%d drop=%d leave=%d offered=%lu frame=%d result=%d\n",
               mode, probe->enters, probe->overs, probe->drops, probe->leaves, probe->offered, int(frame), result());
+  if (receiver) {
+    CHECK(frame && fileVisits > 1 && result() == 1);
+    checkFileDrop(app, receiver);
+    nb_host_window_destroy(receiver);
+    nb_host_window_destroy(h);
+    OleUninitialize();
+    return;
+  }
   EXPECT(probe->enters && probe->overs && frame);
   EXPECT(probe->offered == DROPEFFECT_COPY);
   EXPECT(result() == (mode == 0 ? 1 : -1));
@@ -911,7 +974,7 @@ int main() {
   CHECK(nb_host_app_recover_device(app));
   EXPECT(submit(handle, 90, true, 14) == NB_SUBMIT_ACCEPTED);
   nb_host_window_destroy(handle);
-  if (hosted) for (int mode = 0; mode < 3; ++mode) realDrag(app, mode);
+  if (hosted) for (int mode = 0; mode < 4; ++mode) realDrag(app, mode);
   nb_host_app_destroy(app);
   CHECK(failures == 0);
   std::puts("WIN_VIEWS_TEST_PASS");

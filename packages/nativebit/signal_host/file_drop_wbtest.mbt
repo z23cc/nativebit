@@ -1,4 +1,32 @@
 ///|
+test "host decides the cursor synchronously but defers callbacks through Retry and keeps MIME for Drop" {
+  let (host, win, runtime) = ext_list_host()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(host.step(shaper), 0)
+  let d = runtime.driver()
+  let log = []
+  assert_true(
+    d.on_file_drag(d.root().unwrap(), accept=["text/plain"], e => log.push(e)),
+  )
+  host.process(ax_batch([])) |> ignore
+  let hover = win.hover.unwrap()
+  win.base.answer = Retry
+  d.scene().mark_dirty(@engine.dirty_paint)
+  assert_eq(host.step(shaper), 1)
+  assert_false(hover(10, 10, "p.png\u{0}image/png"))
+  assert_true(hover(10, 10, "a.txt\u{0}text/plain"))
+  assert_true(log.is_empty())
+  host.process(ax_batch([Command(FilesDropped(1U, 10, 10, ["/a.txt"]))]))
+  |> ignore
+  assert_true(log.is_empty())
+  win.base.answer = Accepted
+  assert_eq(host.step(shaper), 0)
+  assert_eq(log, [Enter, Over(10, 10), Drop(10, 10, ["/a.txt"])])
+  assert_eq(host.shutdown(), 0)
+  assert_true(win.hover is None)
+}
+
+///|
 test "only drops stamped with this window's nonzero id reach the app" {
   for id in [7U, 0U] {
     let (desktop, win, host) = list_host(id~)

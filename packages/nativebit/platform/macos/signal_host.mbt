@@ -214,6 +214,11 @@ pub impl SignalWindowPort for NativeWindow with fn window_id(self) {
 }
 
 ///|
+pub impl SignalWindowPort for NativeWindow with fn set_file_hover(self, cb) {
+  @effects.file_hover(self.handle, cb)
+}
+
+///|
 pub impl SignalWindowPort for NativeWindow with fn set_file_drop(self, enabled) {
   let _ = nb_host_window_set_file_drop(self.handle, if enabled { 1 } else { 0 })
 }

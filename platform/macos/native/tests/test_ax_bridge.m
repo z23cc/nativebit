@@ -363,6 +363,23 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
 }
 @end
 
+@interface NbIncoming : NSObject
+@property(nonatomic, strong) NSPasteboard *draggingPasteboard;
+@property(nonatomic) NSDragOperation draggingSourceOperationMask;
+@property(nonatomic) NSPoint draggingLocation;
+@end
+@implementation NbIncoming
+@end
+
+static int leaves;
+static int32_t test_hover(int64_t win,float x,float y,int64_t ptr,int32_t n) {
+  assert(win);
+  if (!n) { ++leaves; return 0; }
+  const char expected[] = "row.txt\0text/plain";
+  assert(n == (int32_t)sizeof(expected)-1 && !memcmp((void *)ptr,expected,n));
+  return x > 10 && y > 0;
+}
+
 static void test_drag_data(void) {
   NbAppContext *app = [NbAppContext new];
   NbWindowContext *ctx = [NbWindowContext new];
@@ -372,6 +389,27 @@ static void test_drag_data(void) {
   NbTestSource *view = [[NbTestSource alloc] initWithFrame:NSMakeRect(0,0,100,100)];
   ctx.metalView = view;
   view.winCtx = ctx;
+  NbIncoming *incoming = [NbIncoming new];
+  incoming.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
+  incoming.draggingSourceOperationMask = NSDragOperationCopy;
+  assert([incoming.draggingPasteboard writeObjects:@[[NSURL fileURLWithPath:@"/tmp/row.txt" isDirectory:NO]]]);
+  id<NSDraggingInfo> drag = (id)incoming;
+  app.hostCommands = [NSMutableDictionary dictionary];
+  app.dispatchLedger = [NSMutableData data];
+  app.outstandingBarriers = [NSMutableDictionary dictionary];
+  app.nextHostCmdHandle = 1;
+  nb_host_file_hover(h, test_hover);
+  assert(nb_host_window_set_file_drop(h,1));
+  incoming.draggingLocation = NSMakePoint(2,50);
+  assert([view draggingEntered:drag] == NSDragOperationNone);
+  incoming.draggingLocation = NSMakePoint(30,50);
+  assert([view draggingUpdated:drag] == NSDragOperationCopy);
+  [view draggingExited:drag];
+  assert(leaves == 1 && [view draggingEntered:drag] == NSDragOperationCopy);
+  assert([view performDragOperation:drag]);
+  assert([app.hostCommands[@1].strings isEqual:@[@"/tmp/row.txt"]]);
+  assert(nb_host_window_set_file_drop(h,0));
+  [incoming.draggingPasteboard releaseGlobally];
   NSString *url = @"https://example.org";
   uint16_t chars[32] = {};
   [url getCharacters:chars range:NSMakeRange(0,url.length)];

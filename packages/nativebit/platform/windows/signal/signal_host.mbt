@@ -203,6 +203,14 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn window_id(
 }
 
 ///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_file_hover(
+  self,
+  cb,
+) {
+  self.win.set_file_hover(cb)
+}
+
+///|
 pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_file_drop(
   self,
   enabled,

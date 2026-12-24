@@ -5,7 +5,7 @@ import { createMirror } from "./nb_aria_mirror.mjs";
 import { AX_VERSION, packBytesU16, unpackU16Bytes } from "./nb_wire.mjs";
 
 // Optional so an app with only text fields can leave the reader out of its bundle.
-export function pastePng(get, push, view, handle) {
+export function pastePng(get, push, view, handle, canvas) {
   const nav = view.navigator, held = new Map();
   let serial = 0;
   const remember = file => {
@@ -51,7 +51,26 @@ export function pastePng(get, push, view, handle) {
   };
   let active;
   const cancel = () => { active?.stop?.(); active = null; };
-  paste.dispose = () => { cancel(); held.clear(); };
+  const events = ["dragenter", "dragover", "dragleave", "drop"];
+  const drag = e => {
+    const dt = e.dataTransfer;
+    if (!get()?.nb_wb_file_drag || !dt?.types.includes("Files")) return;
+    e.preventDefault();
+    const drop = e.type === "drop";
+    const files = drop ? Array.from(dt.files) : Array.from(dt.items).filter(i => i.kind === "file");
+    const exit = e.type === "dragleave" || files.length + held.size > 4096;
+    const keys = drop && !exit ? files.map(remember) : [];
+    const types = exit ? "" : files.flatMap(f => [drop ? f.name : "", f.type]).join("\0") || (drop ? "" : "\0");
+    const r = canvas.getBoundingClientRect();
+    const ok = push("nb_wb_file_drag", e.clientX-r.left, e.clientY-r.top, types, keys.join("\0"));
+    dt.dropEffect = ok ? "copy" : "none";
+    if (!ok) keys.forEach(k => held.delete(k));
+  };
+  events.forEach(name => canvas?.addEventListener(name, drag));
+  paste.dispose = () => {
+    events.forEach(name => canvas?.removeEventListener(name, drag));
+    cancel(); held.clear();
+  };
   function inputFiles(req, ext) {
     return new Promise((resolve, reject) => {
       const input = view.document.createElement("input");
@@ -410,7 +429,7 @@ export async function startApp(canvas, mirror, wasmURL, {
   };
 
   try {
-    clipboard = pastePng?.(() => wasm, push, view, handle);
+    clipboard = pastePng?.(() => wasm, push, view, handle, canvas);
     input = createInput(canvas, push, {
       mirror, forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true,
       takesClip: () => Boolean(wasm?.nb_wb_takes_html?.()),

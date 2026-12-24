@@ -4,6 +4,12 @@ let driver : @host.SignalWebEntry[@@NB_APP_TYPE@@] = @host.SignalWebEntry::new((
 }).with_files()
 
 ///|
+#export_name("nb_wb_file_drag")
+pub fn nb_wb_file_drag(x : Float, y : Float, types : String, keys : String) -> Bool {
+  driver.file_drag(x, y, types, keys)
+}
+
+///|
 #export_name("nb_wb_file_result")
 pub fn nb_wb_file_result(session : Int32, id : Int32, status : Int32, data : String) -> Bool {
   driver.file_result(session, id, status, data)

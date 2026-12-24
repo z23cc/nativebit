@@ -42,6 +42,9 @@ priv struct FileSession {
   mut info : ((String) -> PasteFile?)?
   mut save : ((String, Bytes, (ClipboardResult) -> Unit) -> Unit)?
   drops : Array[DropTarget]
+  zones : Array[FileZone]
+  mut over : FileZone?
+  mut types : String
   mut closing : (Scope, () -> Unit)?
 }
 
@@ -57,6 +60,9 @@ fn FileSession::new(serial : UInt64) -> FileSession {
     info: None,
     save: None,
     drops: [],
+    zones: [],
+    over: None,
+    types: "",
     closing: None,
   }
 }
@@ -175,6 +181,8 @@ pub fn SceneDriver::detach_window(self : SceneDriver, serial : UInt64) -> Bool {
   s.info = None
   s.save = None
   s.drops.clear()
+  s.zones.clear()
+  s.over = None
   if s.closing is Some((owner, snapshot)) {
     s.closing = None
     if !owner.is_disposed() {
@@ -345,7 +353,7 @@ pub fn SceneDriver::on_files_dropped(
 ///|
 /// Whether any live registration takes drops: the host accepts drops on the window only then.
 pub fn SceneDriver::accepts_file_drops(self : SceneDriver) -> Bool {
-  self.drop_target(self.files) is Some(_)
+  !self.files.zones.is_empty() || self.drop_target(self.files) is Some(_)
 }
 
 ///|

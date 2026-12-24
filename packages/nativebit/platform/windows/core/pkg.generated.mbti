@@ -115,6 +115,7 @@ pub fn NativeWindow::resource_domain_handle(Self) -> Int64
 pub fn NativeWindow::set_cursor(Self, @host.CursorKind) -> Unit
 pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
 pub fn NativeWindow::set_file_drop(Self, Bool) -> Unit
+pub fn NativeWindow::set_file_hover(Self, ((Float, Float, String) -> Bool)?) -> Unit
 pub fn NativeWindow::set_frame_demand(Self, Bool) -> Unit
 pub fn NativeWindow::set_unified_titlebar(Self, Bool) -> Unit
 pub fn NativeWindow::set_window_controls(Self, UInt32, Array[(Float, @nativebit.Rect)]) -> Unit

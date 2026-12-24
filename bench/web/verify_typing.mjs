@@ -99,6 +99,34 @@ async function open(browser, mode) {
 }
 
 const cases = {
+  async "file drop on row"({page, node}, how, {phone}) {
+    if (how !== "pointer" || phone) return;
+    const box = await node("Row 1").boundingBox();
+    assert.deepEqual(await page.evaluate(async box => {
+      const {app,handle} = apps.a;
+      const send = (type, mime = "text/plain") => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File(["row"], "row.txt", {type: mime}));
+        const e = new DragEvent(type, {dataTransfer, cancelable:true,
+          clientX: box.x + box.width / 2, clientY: box.y + box.height / 2});
+        // Synthetic transfers ignore dropEffect outside a system drag. Record the request.
+        let effect;
+        Object.defineProperty(e.dataTransfer, "dropEffect", {set: v => { effect = v; }});
+        document.querySelector("#a").dispatchEvent(e);
+        return effect;
+      };
+      const refused = send("dragenter", "image/png");
+      const accepted = send("dragenter");
+      send("dragover");
+      send("dragleave");
+      send("dragenter");
+      send("drop");
+      const result = app.picked();
+      const key = result.split(" ").at(-1);
+      const file = handle.takePasteFile(key);
+      return [refused,accepted,result.slice(0,-key.length),file?.name,await file?.text(),!!handle.takePasteFile(key)];
+    },box), ["none","copy","enter over over leave enter over drop ","row.txt","row",false]);
+  },
   async "file picker gesture and one-use files"({ page, enter, press, read }, how, {phone}) {
     if (how !== "pointer" || phone) return;
     const mode = value => page.evaluate(v => apps.a.app.pick(v), value);

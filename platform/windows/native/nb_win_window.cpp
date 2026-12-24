@@ -15,6 +15,7 @@
 #include <objbase.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <shellscalingapi.h>
 #pragma comment(lib, "Shcore.lib")
 #include <shobjidl.h>
@@ -126,6 +127,8 @@ struct NbWindowExtra {
   bool in_dpi_change = false;
   bool placing = false;
   bool accepts_file_drops = false;
+  bool registered = false;
+  NbFileHover hover = nullptr;
   bool edited = false;
   double limits[5]{};
   LONG_PTR saved_style = 0;
@@ -644,10 +647,9 @@ void nb_push_dropped_paths(
       static_cast<float>(pt_px.y) / s, packed.data(), packed.size());
 }
 
-void nb_push_files_dropped(NbWinWindowContext *win, HDROP drop) {
+bool nb_drop_paths(HDROP drop, std::vector<std::wstring> &paths) {
   const UINT count = DragQueryFileW(drop, 0xFFFFFFFFU, nullptr, 0U);
-  if (count == 0U) return;
-  std::vector<std::wstring> paths;
+  if (count == 0U) return false;
   bool ok = count <= kMaxDroppedFiles;
   for (UINT i = 0; ok && i < count; i++) {
     const UINT len = DragQueryFileW(drop, i, nullptr, 0U);
@@ -656,10 +658,73 @@ void nb_push_files_dropped(NbWinWindowContext *win, HDROP drop) {
     w.resize(len);
     paths.push_back(std::move(w));
   }
+  return ok;
+}
+
+void nb_push_files_dropped(NbWinWindowContext *win, HDROP drop) {
+  std::vector<std::wstring> paths;
+  const bool ok = nb_drop_paths(drop, paths);
   POINT pt{};
   (void)DragQueryPoint(drop, &pt);
   nb_push_dropped_paths(win, ok, paths, pt);
 }
+
+struct NbFileTarget final : Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDropTarget> {
+  NbWinWindowContext *win = nullptr;
+  std::vector<std::wstring> paths;
+  std::string types;
+  HRESULT STDMETHODCALLTYPE DragEnter(IDataObject *data, DWORD, POINTL pt, DWORD *effect) override {
+    paths.clear();
+    types.clear();
+    FORMATETC fmt{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM medium{};
+    if (SUCCEEDED(data->GetData(&fmt, &medium))) {
+      const bool ok = nb_drop_paths(reinterpret_cast<HDROP>(medium.hGlobal), paths);
+      ReleaseStgMedium(&medium);
+      if (ok) for (const auto &path : paths) {
+        const auto name = PathFindFileNameW(path.c_str());
+        std::string file, mime;
+        if (!nb_path_to_utf8(name, &file)) { types.clear(); break; }
+        wchar_t buf[256]{};
+        DWORD n = 256;
+        if (AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_CONTENTTYPE, PathFindExtensionW(name),
+                              nullptr, buf, &n) == S_OK) nb_path_to_utf8(buf, &mime);
+        if (!types.empty()) types += '\0';
+        types += file + '\0' + mime;
+      }
+    }
+    return DragOver(0, pt, effect);
+  }
+  HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD *effect) override {
+    POINT p{pt.x,pt.y};
+    auto cb = nb_extra(win).hover;
+    if (cb) nb_win_ledger_wake_ui(win->app);
+    const float s = win->scale_factor;
+    *effect &= DROPEFFECT_COPY;
+    if (types.empty() || !ScreenToClient(win->hwnd, &p) ||
+        (cb && !cb(reinterpret_cast<int64_t>(win), static_cast<float>(p.x)/s, static_cast<float>(p.y)/s,
+                   reinterpret_cast<int64_t>(types.data()), static_cast<int32_t>(types.size())))) *effect = 0;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE DragLeave() override {
+    if (auto cb = nb_extra(win).hover) cb(reinterpret_cast<int64_t>(win),0,0,0,0);
+    nb_win_ledger_wake_ui(win->app);
+    paths.clear();
+    types.clear();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE Drop(IDataObject *, DWORD, POINTL pt, DWORD *effect) override {
+    DragOver(0, pt, effect);
+    if (!*effect) return DragLeave();
+    POINT p{pt.x,pt.y};
+    ScreenToClient(win->hwnd, &p);
+    nb_push_dropped_paths(win, true, paths, p);
+    paths.clear();
+    types.clear();
+    return S_OK;
+  }
+};
 
 // Fit the client size along the dragged axis, respecting limits on BOTH axes.
 std::pair<long, long> nb_aspect(const double *v, double scale, long w, long h, bool vertical) {
@@ -1376,6 +1441,7 @@ bool nb_open_clipboard() {
 
 void nb_destroy_window_internal(NbWinWindowContext *win, bool unregister) {
   if (win == nullptr) return;
+  if (nb_extra(win).registered) nb_host_window_set_file_drop(reinterpret_cast<int64_t>(win), 0);
   if (auto drag = nb_extra(win).drag) drag->cancel();
   NbWinAppContext *app = win->app;
   {
@@ -1697,11 +1763,30 @@ void nb_host_window_destroy(int64_t window_handle) {
   nb_destroy_window_internal(win, true);
 }
 
+void nb_host_file_hover(int64_t window, NbFileHover cb) {
+  if (auto win = nb_win_from_handle(window)) nb_extra(win).hover = cb;
+}
+void nb_host_hover_bytes(int64_t ptr, uint8_t *out, int32_t count) {
+  std::memcpy(out, reinterpret_cast<const void *>(ptr), static_cast<size_t>(count));
+}
 int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled) {
   NbWinWindowContext *win = nb_win_from_handle(window_handle);
   if (win == nullptr || !win->alive) return 0;
-  nb_extra(win).accepts_file_drops = (enabled != 0);
-  if (win->hwnd != nullptr) DragAcceptFiles(win->hwnd, enabled != 0 ? TRUE : FALSE);
+  auto &ex = nb_extra(win);
+  ex.accepts_file_drops = enabled != 0;
+  if (!enabled) ex.hover = nullptr;
+  if (!win->hwnd) return 1;
+  if (enabled && !ex.registered && SUCCEEDED(OleInitialize(nullptr))) {
+    auto target = Microsoft::WRL::Make<NbFileTarget>();
+    if (target) target->win = win;
+    ex.registered = target && SUCCEEDED(RegisterDragDrop(win->hwnd, target.Get()));
+    if (!ex.registered) OleUninitialize();
+  } else if (!enabled && ex.registered) {
+    RevokeDragDrop(win->hwnd);
+    ex.registered = false;
+    OleUninitialize();
+  }
+  if (!ex.registered) DragAcceptFiles(win->hwnd, enabled ? TRUE : FALSE);
   return 1;
 }
 

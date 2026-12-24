@@ -727,6 +727,7 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) uint64_t activeDialogReqId;
 // Phase 6.6: opt-in file URL drop target; off unless the window is bound to a file inbox.
 @property(nonatomic, assign) BOOL acceptsFileDrops;
+@property(nonatomic, assign) NbFileHover fileHover;
 // Phase 3 P3.5: Per-window on-demand NSAccessibility cache & immutable value store.
 @property(nonatomic, assign) BOOL axActive;
 @property(nonatomic, assign) uint64_t axLastQueryNs;
@@ -1229,6 +1230,13 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   self.dragResult = op == NSDragOperationCopy ? 1 : -1;
 }
 
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+  (void)sender;
+  NbWindowContext *ctx = self.winCtx;
+  if (ctx.fileHover) ctx.fileHover((int64_t)(__bridge void *)ctx,0,0,0,0);
+  nb_post_wake_if_blocking(ctx.app);
+}
+
 - (NSDragOperation)nbFileDropOperation:(id<NSDraggingInfo>)sender {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || !ctx.acceptsFileDrops || sender == nil ||
@@ -1236,8 +1244,20 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
     return NSDragOperationNone;
   }
   NSDictionary *opts = @{NSPasteboardURLReadingFileURLsOnlyKey : @YES};
-  if (![sender.draggingPasteboard canReadObjectForClasses:@[ [NSURL class] ] options:opts]) {
-    return NSDragOperationNone;
+  NSArray *urls = [sender.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:opts];
+  if (!urls.count) return NSDragOperationNone;
+  if (ctx.fileHover) {
+    NSMutableArray *types = [NSMutableArray array];
+    for (NSURL *url in urls) {
+      if (types.count >= 2 * NB_FILE_DROP_MAX_PATHS) break;
+      [types addObject:url.lastPathComponent];
+      [types addObject:[UTType typeWithFilenameExtension:url.pathExtension].preferredMIMEType ?: @""];
+    }
+    NSData *bytes = [[types componentsJoinedByString:@"\0"] dataUsingEncoding:NSUTF8StringEncoding];
+    nb_post_wake_if_blocking(ctx.app);
+    NSPoint pt = [self convertPoint:sender.draggingLocation fromView:nil];
+    if (!ctx.fileHover((int64_t)(__bridge void *)ctx, (float)pt.x, (float)pt.y,
+                       (int64_t)bytes.bytes, (int32_t)bytes.length)) return NSDragOperationNone;
   }
   return NSDragOperationCopy;
 }
@@ -4140,6 +4160,14 @@ void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind) {
   }
 }
 
+void nb_host_file_hover(int64_t window, NbFileHover cb) {
+  ((__bridge NbWindowContext *)(void *)window).fileHover = cb;
+}
+
+void nb_host_hover_bytes(int64_t ptr, uint8_t *out, int32_t count) {
+  memcpy(out, (const void *)ptr, (size_t)count);
+}
+
 int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled) {
   if (window_handle == 0) return 0;
   @autoreleasepool {
@@ -4152,6 +4180,7 @@ int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled) {
       return 1;
     }
     ctx.acceptsFileDrops = on;
+    if (!on) ctx.fileHover = NULL;
     if (on) {
       [ctx.metalView registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
     } else {

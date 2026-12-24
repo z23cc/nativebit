@@ -38,6 +38,12 @@ scope.on_cleanup(cancel)
 
 `Save` 使用 `default_name`，在 `Selected([key])` 后调用 `driver.write_web_file(key, bytes, done)`。Web 在写入完成后才关闭写入流，写入失败就中止，保留原文件。没有系统选择器时用文件输入框（目录用 `webkitdirectory`）和下载，下载的 `Done` 只表示已发起下载。浏览器决定标题、按钮和起始目录，不能指定本机路径。
 
+## 拖入文件
+
+用 `driver.on_file_drag(node, handler, accept=[".txt", "image/*"])` 给节点接收文件。不写 `accept` 就接收所有类型。每个文件都要匹配其中一项，整批交给指针下最近的匹配节点。子节点不收时逐层询问父节点，最后交给窗口的 `on_files_dropped`。光标显示复制或拒绝。浏览器在放下前可能隐藏文件名或类型，未知条件等放下时再核对。
+
+进入时收到 `Enter` 和 `Over(x, y)`，移动时继续收到 `Over`。坐标以窗口左上角为原点，单位为点。离开或取消时收到 `Leave`，放下时收到 `Drop(x, y, files)`，两者都结束这次访问。节点随作用域销毁后不再收到回调。桌面返回路径，Web 返回与文件选择器相同的一次性键。自建 Web 入口还要按模板导出 `nb_wb_file_drag`。
+
 ## 连接宿主
 
 桌面入口另导入 `z23cc/nativebit/platform/services` 为 `@desktop` 和 `z23cc/nativebit/platform/services/links` 为 `@native`。每个应用上下文新建一条队列。下面的 `driver` 是窗口的 SceneDriver。

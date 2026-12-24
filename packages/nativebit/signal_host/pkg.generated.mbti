@@ -89,6 +89,7 @@ pub(open) trait SignalWindowPort {
   fn now_ns(Self) -> UInt64
   fn window_id(Self) -> UInt32 = _
   fn set_file_drop(Self, Bool) -> Unit = _
+  fn set_file_hover(Self, ((Float, Float, String) -> Bool)?) -> Unit = _
   fn supports_ext(Self) -> Bool = _
   fn submit_ext(Self, FixedArray[Byte], FixedArray[Byte], UInt32, UInt32) -> @engine.SubmitResult = _
   fn metrics_gen(Self) -> UInt32 = _

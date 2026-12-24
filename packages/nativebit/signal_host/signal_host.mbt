@@ -49,6 +49,7 @@ pub(open) trait SignalWindowPort {
   fn window_id(Self) -> UInt32 = _
   /// Accept or refuse files dropped on the window.
   fn set_file_drop(Self, Bool) -> Unit = _
+  fn set_file_hover(Self, ((Float, Float, String) -> Bool)?) -> Unit = _
   /// Whether the window takes extended packets (`submit_ext`).
   fn supports_ext(Self) -> Bool = _
   /// Submits an extended packet: the base NBFP bytes, the sidecar, the capabilities it needs
@@ -191,6 +192,11 @@ impl SignalWindowPort with fn set_file_drop(_, _) {
 }
 
 ///|
+impl SignalWindowPort with fn set_file_hover(_, _) {
+  ()
+}
+
+///|
 struct SignalHost {
   host : @runtime_abi.RuntimeHost
   window : &SignalWindowPort
@@ -277,6 +283,7 @@ struct SignalHost {
 ///|
 /// One entry of `SignalHost::pending`.
 priv enum Pending {
+  Hover(Float, Float, String)
   Item(@host.DispatchItem)
   /// The rest of an `Events` item, from the close request that stopped it: no new input batch.
   Rest(Array[@engine.HostEvent])
@@ -721,6 +728,14 @@ fn SignalHost::allow_close(self : SignalHost) -> Bool {
 fn SignalHost::drain_pending(self : SignalHost) -> Unit {
   while !self.pending.is_empty() {
     let waits = match self.pending[0] {
+      Hover(x, y, types) => {
+        self.pending.remove(0) |> ignore
+        if !self.exit_requested && self.files_open() {
+          self.refused = false
+          self.host.driver().push_file_drag(x, y, types) |> ignore
+        }
+        false
+      }
       Item(Events(_, events)) =>
         match self.feed_events(events, true) {
           None => {
@@ -817,11 +832,11 @@ fn SignalHost::apply_item(self : SignalHost, item : @host.DispatchItem) -> Unit 
       self.refused = false
       d.push_dialog_completed(id, result) |> ignore
     }
-    Command(FilesDropped(wid, _, _, paths)) if wid != 0U &&
+    Command(FilesDropped(wid, x, y, paths)) if wid != 0U &&
       wid == self.window.window_id() &&
       self.files_open() => {
       self.refused = false
-      d.push_files_dropped(paths) |> ignore
+      d.push_file_drag(x, y, "", paths~) |> ignore
     }
     Command(ToolbarAction(wid, index)) if wid != 0U &&
       wid == self.window.window_id() &&
@@ -1091,13 +1106,24 @@ pub fn SignalHost::process(
 }
 
 ///|
-/// The window takes drops exactly while the app has a live `on_files_dropped`.
+/// The window takes drops exactly while the app has a live file target.
 fn SignalHost::sync_file_drop(self : SignalHost) -> Unit {
   let want = !self.exit_requested &&
     self.files_open() &&
     self.host.driver().accepts_file_drops()
   if want != self.file_drop {
     self.file_drop = want
+    // Answer the cursor query against the accepted scene. User code waits for drain_pending.
+    self.window.set_file_hover(
+      if want {
+        Some((x, y, types) => {
+          self.pending.push(Hover(x, y, types))
+          self.host.driver().can_drop_files(x, y, types)
+        })
+      } else {
+        None
+      },
+    )
     self.window.set_file_drop(want)
   }
 }

@@ -6,6 +6,7 @@ import {
 }
 
 // Values
+pub fn file_hover(Int64, ((Float, Float, String) -> Bool)?) -> Unit
 
 // Errors
 

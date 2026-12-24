@@ -5,6 +5,27 @@ priv struct WebDialogs {
 }
 
 ///|
+pub fn[A] SignalWebEntry::file_drag(
+  self : SignalWebEntry[A],
+  x : Float,
+  y : Float,
+  types : String,
+  keys : String,
+) -> Bool {
+  guard self.web is Some(web) else { return false }
+  let d = web.driver()
+  if keys == "" {
+    return d.push_file_drag(x, y, types)
+  }
+  d.push_file_drag(
+    x,
+    y,
+    types,
+    paths=keys.split("\u{0}").map(s => s.to_owned()).to_array(),
+  )
+}
+
+///|
 fn pick(
   session : Int32,
   id : Int32,

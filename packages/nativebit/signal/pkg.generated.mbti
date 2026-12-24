@@ -282,6 +282,14 @@ pub(all) enum EllipsisSide {
 type ExtPart
 pub fn ExtPart::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, finish_layout? : (&@engine.TextLayoutPort) -> Unit, needs_frame? : () -> Bool, on_submit? : (@engine.SubmitResult) -> Unit, teardown? : () -> Unit) -> Self
 
+#derive(Eq, @debug.Debug)
+pub(all) enum FileDrag {
+  Enter
+  Over(Float, Float)
+  Leave
+  Drop(Float, Float, Array[String])
+}
+
 type FontHost
 pub fn FontHost::new(@engine.FontBook) -> Self
 
@@ -748,6 +756,7 @@ pub fn SceneDriver::bind_text_marks(Self, Scope, () -> Array[(@engine.StableId, 
 pub fn SceneDriver::bind_video(Self, NodeHandle, NodeHandle, MediaPort, () -> MediaWish) -> Media
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
 pub fn SceneDriver::blur_cost(Self) -> @engine.BlurCost
+pub fn SceneDriver::can_drop_files(Self, Float, Float, String) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool
 pub fn SceneDriver::cancel_pointer_capture(Self) -> Bool
 pub fn SceneDriver::canvas(Self, Scope, UInt64, (CanvasSize) -> @engine.PixelBuffer, layout? : @engine.LayoutStyle) -> NodeHandle
@@ -832,6 +841,7 @@ pub fn SceneDriver::on_blur(Self, NodeHandle, () -> Unit) -> Bool
 pub fn SceneDriver::on_context_menu(Self, NodeHandle, (Float, Float) -> Unit, owner? : Scope, accepts? : (Float, Float) -> Bool) -> Bool
 pub fn SceneDriver::on_context_menu_with_seq(Self, NodeHandle, (Float, Float, UInt32) -> Unit, owner? : Scope, accepts? : (Float, Float) -> Bool) -> Bool
 pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit) -> Bool
+pub fn SceneDriver::on_file_drag(Self, NodeHandle, (FileDrag) -> Unit, accept? : Array[String]) -> Bool
 pub fn SceneDriver::on_files_dropped(Self, Scope, (Array[String]) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_layout(Self, NodeHandle, (Bool) -> Bool) -> Bool
@@ -861,6 +871,7 @@ pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String, positio
 pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String, position? : Float, span? : (Int32, Int32), rev? : UInt32) -> Bool
 pub fn SceneDriver::push_clip_data(Self, UInt32, ClipData) -> Unit
 pub fn SceneDriver::push_dialog_completed(Self, UInt64, @host.DialogResult) -> Bool
+pub fn SceneDriver::push_file_drag(Self, Float, Float, String, paths? : Array[String]) -> Bool
 pub fn SceneDriver::push_files_dropped(Self, Array[String]) -> Bool
 pub fn SceneDriver::push_host_key(Self, KeySource, UInt32, UInt32, repeat? : Bool, ime? : Bool, session? : UInt32, seq? : UInt64, chars? : String, interps? : Array[@engine.KeyInterp], batch? : UInt64) -> Unit
 pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32, replace_start? : Int32, replace_len? : Int32) -> Bool

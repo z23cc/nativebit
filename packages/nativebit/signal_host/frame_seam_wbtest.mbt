@@ -1,5 +1,6 @@
 ///|
 priv struct ExtRecordingWindow {
+  mut hover : ((Float, Float, String) -> Bool)?
   base : RecordingWindow
   can_ext : Bool
   gen : UInt32
@@ -12,6 +13,7 @@ fn ExtRecordingWindow::new(
   gen~ : UInt32 = 5U,
 ) -> ExtRecordingWindow {
   {
+    hover: None,
     base: {
       id: 1U,
       drop_changes: [],
@@ -32,6 +34,11 @@ fn ExtRecordingWindow::new(
     gen,
     ext_submits: [],
   }
+}
+
+///|
+impl SignalWindowPort for ExtRecordingWindow with fn set_file_hover(self, cb) {
+  self.hover = cb
 }
 
 ///|

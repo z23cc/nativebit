@@ -1,4 +1,11 @@
 import {
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_work",
+  "z23cc/nativebit/streams",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
 }
+
+import {
+  "z23cc/nativebit/engine",
+} for "test"

@@ -113,13 +113,7 @@ fn normalize_headers(raw : String, verb : Method) -> Result[String, String] {
     if keys.contains(key) {
       return Err("Duplicate header name.")
     }
-    if key.has_prefix("proxy-") ||
-      key.has_prefix("sec-") ||
-      [
-        "host", "content-length", "transfer-encoding", "connection", "cookie", "keep-alive",
-        "upgrade", "te", "trailer", "expect", "origin", "referer", "accept-encoding",
-        "access-control-request-method", "access-control-request-headers",
-      ].contains(key) {
+    if managed(key) {
       return Err("This header is managed by the transport.")
     }
     let text = value.trim(chars=" \t")
@@ -255,6 +249,26 @@ pub fn Request::prepare(
   body~ : String = "",
 ) -> Result[Request, RequestIssue] {
   let url = address.trim().to_owned()
+  if check_url(url) is Err(e) {
+    return Err(e)
+  }
+  if !body.is_empty() {
+    guard verb.allows_body() else {
+      return Err(InvalidInput("\{verb.as_str()} cannot have a body."))
+    }
+    if parse_json_body(body) is Err(issue) {
+      return Err(InvalidBody(issue))
+    }
+  }
+  match normalize_headers(headers, verb) {
+    Err(reason) => Err(InvalidInput(reason))
+    Ok(headers) => Ok({ verb, url, headers, body, })
+  }
+}
+
+///|
+fn check_url(url : String) -> Result[Unit, RequestIssue] {
+  guard url.length() <= 8192 else { return Err(InvalidInput("URL too long.")) }
   let lower = url.to_lower()
   let offset = if lower.has_prefix("https://") {
     8
@@ -265,7 +279,6 @@ pub fn Request::prepare(
   }
   guard offset > 0 &&
     offset < url.length() &&
-    url.length() <= 8192 &&
     !url.iter().any(c => c <= ' ' || c == '\\' || c == '\u007f') else {
     return Err(InvalidInput("Enter a full HTTP or HTTPS URL."))
   }
@@ -280,16 +293,16 @@ pub fn Request::prepare(
       return Err(InvalidInput("Remove credentials from the URL."))
     }
   }
-  if !body.is_empty() {
-    guard verb.allows_body() else {
-      return Err(InvalidInput("\{verb.as_str()} cannot have a body."))
-    }
-    if parse_json_body(body) is Err(issue) {
-      return Err(InvalidBody(issue))
-    }
-  }
-  match normalize_headers(headers, verb) {
-    Err(reason) => Err(InvalidInput(reason))
-    Ok(headers) => Ok({ verb, url, headers, body, })
-  }
+  Ok(())
+}
+
+///|
+fn managed(key : String) -> Bool {
+  key.has_prefix("proxy-") ||
+  key.has_prefix("sec-") ||
+  [
+    "host", "content-length", "transfer-encoding", "connection", "cookie", "keep-alive",
+    "upgrade", "te", "trailer", "expect", "origin", "referer", "accept-encoding",
+    "access-control-request-method", "access-control-request-headers",
+  ].contains(key)
 }

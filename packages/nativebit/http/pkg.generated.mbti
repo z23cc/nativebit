@@ -4,9 +4,14 @@ package "z23cc/nativebit/http"
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_work",
+  "z23cc/nativebit/streams",
 }
 
 // Values
+pub fn fake((Int32, Call, (@streams.Update[Part, Progress, Failure]) -> @streams.PostResult) -> Unit, capacity? : Int32, ack? : (Int32) -> Unit, cancel? : (Int32) -> Unit) -> Port
+
 pub fn format_json(String) -> Result[String, String]
 
 pub fn format_json_detailed(String) -> Result[String, JsonIssue]
@@ -16,6 +21,45 @@ pub fn parse_json_body(String) -> Result[@json.Json, JsonIssue]
 // Errors
 
 // Types and methods
+pub struct Call {
+  verb : Method
+  url : String
+  headers : Array[(String, String)]
+  body : Bytes
+  max_upload : Int32
+  max_download : Int32
+  max_headers : Int32
+  idle_ms : Int32
+  total_ms : Int32?
+  redirects : Int32
+}
+pub fn Call::new(Method, String, headers? : Array[(String, String)], body? : Bytes, max_upload? : Int32, max_download? : Int32, max_headers? : Int32, idle_ms? : Int32, total_ms? : Int32, redirects? : Int32) -> Self
+
+pub(all) struct Capabilities {
+  upload_progress : Bool
+  controlled_redirects : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Clock {
+  Idle
+  Total
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Failure {
+  Invalid
+  Unsupported
+  Busy
+  Closed
+  Timeout(Clock)
+  Limit
+  Redirect
+  Tls
+  Network
+  Protocol
+}
+
 pub struct JsonIssue {
   message : String
   offset : Int32?
@@ -30,6 +74,30 @@ pub fn Method::get() -> Self
 pub fn Method::patch() -> Self
 pub fn Method::post() -> Self
 pub fn Method::put() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Part {
+  Head(Int32, Array[(String, String)])
+  Chunk(Bytes)
+}
+
+type Port
+pub fn Port::ack(Self, Int32) -> Unit
+pub fn Port::bind(Self, @signal_work.FrameWork, @signal.Scope) -> ((@signal.Scope, Call, (@streams.Update[Part, Progress, Failure]) -> Unit) -> Result[() -> Unit, Failure])?
+pub fn Port::cancel(Self, Int32) -> Unit
+pub fn Port::capabilities(Self) -> Capabilities
+pub fn Port::close(Self) -> Unit
+pub fn Port::new(Transport, capacity? : Int32, drain? : () -> Unit) -> Self
+pub fn Port::poll(Self) -> (Int32, @streams.Update[Part, Progress, Failure])?
+pub fn Port::start(Self, Int32, Call) -> Result[Unit, Failure]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Progress {
+  uploaded : Int64?
+  upload_total : Int64?
+  downloaded : Int64
+  download_total : Int64?
+}
 
 #derive(Eq, @debug.Debug)
 pub struct Request {
@@ -53,6 +121,21 @@ pub fn Response::elapsed_ms(Self) -> Int32
 pub fn Response::new(status~ : Int32, elapsed_ms~ : Int32, body~ : String) -> Self
 pub fn Response::status(Self) -> Int32
 
+pub(all) struct Transport {
+  capabilities : Capabilities
+  start : (Int32, Call, (@streams.Update[Part, Progress, Failure]) -> @streams.PostResult) -> Result[Unit, Failure]
+  ack : (Int32) -> Unit
+  cancel : (Int32) -> Unit
+  close : () -> Unit
+}
+
 // Type aliases
+pub type Headers = Array[(String, String)]
+
+pub type Offer = (@streams.Update[Part, Progress, Failure]) -> @streams.PostResult
+
+pub type Send = (@signal.Scope, Call, (@streams.Update[Part, Progress, Failure]) -> Unit) -> Result[() -> Unit, Failure]
+
+pub type Update = @streams.Update[Part, Progress, Failure]
 
 // Traits

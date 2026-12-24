@@ -326,31 +326,20 @@ to check worker use, fallback and input ordering.
 
 ## 6. Optional HTTP transport
 
-The [HTTP adapter](http_client.mjs) offers `connectHttp` for one request and `connectHttpGroup` for concurrent requests. This adapter is optional and adds no imports to the minimal Web preview. In `web/app.mjs` import it from `./js/http_client.mjs` so [`run` and `package`](../../docs/package-app.md#deployment-contents) include the file. Deploy it with the matching Wasm and host modules.
+Import `connectHttp` from `./js/http_client.mjs` and pass `setup: connectHttp` to startApp.
+Only sites referencing this path ship the [module](http_client.mjs). Use
+`@web_http.port()` in the Wasm entry and bind it to the window's FrameWork.
+The [shared port](../../docs/phase7.md#71-http) owns tickets, admission and cancellation.
+Remove the former request exports and snapshot hooks.
 
-Pass the `startApp` setup context to `connectHttp(context)`. Call the returned object's `beforeStep()` on every step. It queues a microtask to read the request after synchronous input processing, including steps that go idle. Return a `dispose()` hook from `setup` to cancel timers and dispose the transport. The host calls it once after releasing the session, including when startup fails after setup.
-
-| Application export | Contract |
-|---|---|
-| `request_ticket()` | Return zero for idle or a new positive ID for a request. A change cancels the previous fetch. |
-| `request_url()`, `request_headers()`, `request_body()` | Return the fields of the [validated request](../../docs/phase7.md#71-http). |
-| `request_method()` | Return the request method as `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. When a single-request app omits this export, `connectHttp` warns on its first use of the fallback. An empty body selects GET and a nonempty body selects POST. |
-| `receive(id, status, ms, text)` | Queue the result with `SignalWebEntry::post`. Return 1 to wake the host on successful enqueue. HTTP errors retain their status. Status zero signals a transport failure. |
-
-The adapter omits credentials, rejects redirects and limits responses to 256 KiB with a 15-second timeout. Browser CORS rules still apply. Replacement and disposal suppress late completions. Application state must also reject stale messages already in the queue.
-
-### Concurrent requests
-
-RequestLab calls `connectHttpGroup(context, 4)` with the same lifecycle hooks and
-`receive` export. Pass a positive integer capacity. Export `request_count()` and
-the five request getters above with a zero-based Int32 index. Connection throws
-`TypeError` unless `request_method` is a function. The snapshot
-includes all outstanding requests in ascending ticket order. Allocate positive
-tickets strictly increasing across the entire window. Never reuse one after
-cancellation. The adapter captures the fields synchronously at admission and
-tracks each Fetch by ticket, so removing an earlier row cannot redirect its reply.
-When capacity is full, keep waiting requests in the snapshot. Removing a ticket
-cancels only its transfer. Disposing the adapter cancels all remaining transfers.
+The optional host imports are `http_start` (returns a session-local handle), `http_take`
+(consumes one status, chunk tag or terminal code), `http_value`, `http_length`,
+`http_ack` and `http_cancel`. Uploads use packed little-endian UTF-16 words with
+an explicit byte count. Each download chunk uses one code unit per byte.
+The adapter wakes the host and waits for acknowledgement before reading again.
+Fetch handles positive redirect limits itself. Set zero to reject redirects.
+A nonempty upload has no observable progress or idle timer until headers arrive.
+Use a total timeout to bound that interval. Dispose aborts all handles.
 
 ## 7. Optional action inspection
 

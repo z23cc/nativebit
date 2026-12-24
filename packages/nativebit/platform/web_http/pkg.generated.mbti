@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/web_http"
+
+import {
+  "z23cc/nativebit/http",
+}
+
+// Values
+pub fn port(capacity? : Int32) -> @http.Port
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

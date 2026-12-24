@@ -30,38 +30,42 @@ python3 -B scripts/nativebit.py check ../Explorer7
 
 ## 7.1 HTTP
 
-应用在共享包的 `moon.pkg` 导入 `"z23cc/nativebit/http"`。使用 [Request::new](../packages/nativebit/http/request.mbt) 校验草稿，成功后才为请求分配编号。GET 和 DELETE 禁止非空正文。POST、PUT 和 PATCH 可发送空正文或原始 JSON，缺少 Content-Type 时自动填充 `application/json`。手动调用 `@http.format_json` 可生成两空格缩进的文本并保留数字字面量。
+在共享包导入 `z23cc/nativebit/http`。入口提供一个 [Port](../packages/nativebit/http/port.mbt)。Signal 应用在窗口挂载时用已有的 FrameWork 和根作用域绑定一次。每次发送由绑定分配票号，返回取消函数。请求作用域销毁也会取消，窗口关闭释放整个端口。
 
 ```mbt
-let request = @http.Request::new(
-  @http.Method::post(),
-  "http://127.0.0.1:36491/status",
-  headers="X-Test: nativebit",
-  body="{\"message\":\"hello\"}",
+let send = port.bind(work, root).unwrap()
+let request = @http.Call::new(
+  @http.Method::post(), "https://example.org/upload",
+  headers=[("Content-Type", "application/octet-stream")],
+  body=bytes, max_download=1024 * 1024,
 )
+let cancel = send(scope, request, receive).unwrap()
 ```
 
-地址须以 HTTP 或 HTTPS 开头，不接受 URL 内嵌凭据。请求头每行一个 `Name: value`，支持 LF 或 CRLF，输入最多 16 KiB。值为非空可打印 ASCII，名称不区分大小写，禁用重复字段以及 Host、Content-Length 等传输控制字段。JSON 不接受重复键。请求正文与响应内容各限 256 KiB，超时 15 秒。HTTP 4xx 和 5xx 仍交付状态码、毫秒耗时和 UTF-8 解码的正文，传输错误返回 `Err`。取消时服务端可能已经处理请求。
+`receive` 依次接收 `Data(1UL, Head(status, headers))`、零或多个 `Data(seq, Chunk(bytes))` 和一次 `End(result)`。传输可在头前失败。4xx/5xx 仍有正文。进度 `Progress` 可合并，未知数量为 None。回调返回即确认消费。手写循环用正递增编号 `port.start(id, request)`，每次唤醒在 UI 线程反复 `poll()` 到 None。只在处理完每条 Data 后调用 `ack(id)`，延后确认即可暂停读取。取消丢弃未交付事件，服务端可能已经处理请求。
+
+GET 和 DELETE 不能带正文。文本用 `@utf8.encode` 和 [跨块解码](streams.md#resume-and-utf-8)，JSON 校验用 `@http.parse_json_body`。只接受无内嵌凭据的 HTTP(S) URL、合法头名和可打印 ASCII 值。禁止手填 Cookie、Host、Content-Length 等受控字段。默认上传 8 MiB、下载 16 MiB、每侧头 32 KiB，可用 `max_upload`、`max_download`、`max_headers` 按字节调整。默认静默 60 秒，背压期间停计，`total_ms` 默认无限。只记录状态、计数和耗时。
 
 ### macOS
 
-在入口包导入 `"z23cc/nativebit/platform/macos/http_client"`，将 `-lcurl` 加入可执行文件链接参数。每个窗口用 `@http_client.Client::new()` 创建客户端，退出时 `defer client.dispose()`。在 WindowSource 的 poll 中调用 `client.poll(pending)`，active 回调返回 `client.active()`。
+macOS 目前仍用旧的 JSON Request 和字符串 Response，限 256 KiB、15 秒。在入口包导入 `"z23cc/nativebit/platform/macos/http_client"`，将 `-lcurl` 加入可执行文件链接参数。每个窗口用 `@http_client.Client::new()` 创建客户端，退出时 `defer client.dispose()`。在 WindowSource 的 poll 中调用 `client.poll(pending)`，active 回调返回 `client.active()`。
 
 - `pending` 为 `Some((id, request))` 时开始或继续请求，`None` 取消当前任务。新编号会替换旧任务。
 - 返回 `None` 表示本轮没有消息，返回 `Some((id, result))` 时将结果转成应用消息。同一编号只交付一次。底层使用系统 libcurl，不跟随重定向。
 
 ### Web
 
-在入口 `web/app.mjs` 使用 `import { connectHttp } from "./js/http_client.mjs"`。运行与打包脚本按这个固定路径复制[网络模块](../platform/web/http_client.mjs)，其他项目不增加站点文件。把 `startApp` 的 setup 上下文传给 `connectHttp(context)`，每帧调用返回对象的 `beforeStep()`，卸载时调用 `dispose()`。接口和消息顺序见 [Web HTTP 约定](../platform/web/WEB_ABI.md#6-optional-http-transport)。
+入口导入 `z23cc/nativebit/platform/web_http` 并创建 `@web_http.port()`。在 `web/app.mjs` 用 `import { connectHttp } from "./js/http_client.mjs"`，给 startApp 传 `setup: connectHttp`，按需打包。移除原先按名导出的请求快照和 receive，见 [Web ABI](../platform/web/WEB_ABI.md#6-optional-http-transport)。
 
-Wasm 入口导出 `request_ticket()`（空闲时 0）、`request_url()`、`request_headers()`、`request_body()` 和 `request_method()`，分别返回编号和校验后的字符串。方法字符串由 `request.verb.as_str()` 提供。导出 `receive(id, status, ms, text)` 将结果送入 `WebDriver::post_message`，成功入队返回 1 以请求唤醒。状态码 0 表示传输错误。Fetch 不附带浏览器凭据，拒绝重定向，跨域请求仍需服务端允许。
+Fetch 不存取 Cookie 或缓存，只暴露浏览器可见头。不提供上传进度，带正文时收到响应头前不计静默，可设总时限。默认 `redirects=5`，Web 正数均由浏览器跟随，无法逐跳限制数量、转发头或降级。敏感自定义头建议设 `redirects=0`，遇跳转返回 Redirect。不同源仍受 CORS 限制。
 
 ### 独立验证
 
 [RequestLab](https://github.com/z23cc/RequestLab) 是独立于 SDK 模板的 HTTP 客户端示例。它通过公开接口实现请求编辑、发送、取消和历史复用。历史只保留最近五条方法、去掉查询参数与片段的 URL 和 HTTP 状态码，不保存请求头、请求正文或响应内容。Windows 还没有 HTTP 传输适配器。
 
 ```sh
-moon test --target all http
+moon test --target all packages/nativebit/http
+node --test scripts/test_http_group.mjs
 python3 -B scripts/test_package_app.py
 ```
 
@@ -250,9 +254,7 @@ test "task group" {
 
 RequestLab 的[工作区](https://github.com/z23cc/RequestLab/blob/main/app/workspace.mbt)每个标签允许一个在途请求。窗口统一分配编号，每次提供按编号升序排列的完整在途集合，包含等待空位的请求。删掉编号只取消对应任务，切换标签不会取消。请求完成后用原编号查找仍在等待的草稿，关闭或重新发送后不会接收原来的回复。
 
-macOS 创建 `@http_client.ClientGroup::new(4)`，用 `client.poll(requests)` 处理 `Array[(Int, @http.Request)]`。返回值、唤醒与清理方式同 [单请求客户端](#macos)。Web 使用 [connectHttpGroup](../platform/web/WEB_ABI.md#concurrent-requests)，通过 `request_count()` 和五个按索引读取的函数提供同一快照。每个请求沿用 15 秒传输超时和 256 KiB 响应上限，等待空位的时间不计入传输超时。取消不会撤回服务端已处理的操作。
-
-[共享测试](../packages/nativebit/task/task_group_test.mbt)覆盖轮询、截止时间、容量与资源释放。`node --test scripts/test_http_group.mjs` 验证 Fetch 乱序、补位、取消与旧接口。独立应用的 [`tests/concurrent.json`](https://github.com/z23cc/RequestLab/blob/main/tests/concurrent.json) 使用 [延迟响应](ui-testing.md) 在两个浏览器复现并发和独立取消。
+Port 默认同时运行 6 个请求，构造时可传 `capacity`。其余按先后等待，最多 256 个，再提交返回 Busy。排队不计时，取消会移出队列。长连接（含 SSE）一直占用运行名额。可用 `@http.fake` 留下每次启动的票、请求和 offer，启动返回后按测试的顺序发事件，见[四后端测试](../packages/nativebit/http/port_test.mbt)。
 
 ## 7.10 模块订阅与任务归属
 

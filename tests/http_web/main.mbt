@@ -1,0 +1,79 @@
+///|
+let port : @http.Port = @web_http.port(capacity=2)
+
+///|
+#export_name("begin")
+pub fn begin(
+  id : Int32,
+  url : String,
+  post : Bool,
+  limit : Int32,
+  idle : Int32,
+  total : Int32,
+  hops : Int32,
+) -> Bool {
+  let q = @http.Call::new(
+    if post {
+      @http.Method::post()
+    } else {
+      @http.Method::get()
+    },
+    url,
+    body=if post { b"\x00\xD8\xFF\x00\x7F" } else { b"" },
+    headers=[("X-Test", "bytes:yes")],
+    max_download=limit,
+    idle_ms=idle,
+    total_ms=total,
+    redirects=hops,
+  )
+  port.start(id, q) is Ok(_)
+}
+
+///|
+#export_name("poll")
+pub fn poll() -> String {
+  match port.poll() {
+    None => ""
+    Some((id, u)) => {
+      let message = match u {
+        Data(_, Head(status, headers)) => {
+          let echoed = headers.contains(("x-echo", "bytes:yes"))
+          "\{status}/\{echoed}"
+        }
+        Data(_, Chunk(bytes)) =>
+          if bytes == b"\x00\xD8\xFF\x00\x7F" {
+            "binary"
+          } else {
+            "chunk/\{bytes.length()}"
+          }
+        Progress(p) => "progress/\{p.downloaded}"
+        End(Ok(_)) => "end"
+        End(Err(Timeout(Idle))) => "idle"
+        End(Err(Timeout(Total))) => "total"
+        End(Err(Limit)) => "limit"
+        End(Err(Redirect)) => "redirect"
+        End(Err(Network)) => "network"
+        End(Err(_)) => "error"
+      }
+      "\{id}:\{message}"
+    }
+  }
+}
+
+///|
+#export_name("ack")
+pub fn ack(id : Int32) -> Unit {
+  port.ack(id)
+}
+
+///|
+#export_name("cancel")
+pub fn cancel(id : Int32) -> Unit {
+  port.cancel(id)
+}
+
+///|
+#export_name("close")
+pub fn close() -> Unit {
+  port.close()
+}

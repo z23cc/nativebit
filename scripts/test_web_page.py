@@ -20,7 +20,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def handle(self):
         try:
             super().handle()
-        except ConnectionResetError:
+        except (ConnectionResetError, ssl.SSLError):
             # WebKit closes speculative sockets when the page changes.
             self.close_connection = True
 
@@ -176,7 +176,9 @@ def main():
         )
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(cert, key)
-        remote.socket = tls.wrap_socket(remote.socket, server_side=True)
+        # Shake hands in the thread of the connection. A socket WebKit opens and
+        # does not use would hold up all others for five seconds.
+        remote.socket = tls.wrap_socket(remote.socket, server_side=True, do_handshake_on_connect=False)
         for server in [remote, local]:
             threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"https://127.0.0.1:{remote.server_port}"

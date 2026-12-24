@@ -225,7 +225,8 @@ fn check_card_controls(
       }
       let flags = scene.control_flags_of(id)
       if (flags & (@engine.ctrl_focusable | @engine.ctrl_disabled)) != 0U {
-        let rect = scene.abs_rect(id).unwrap()
+        // Page overlays are laid out in PDF points and zoomed into the card.
+        let rect = scene.window_rect(id).unwrap()
         assert_true(
           rect.x + rect.w <= right,
           msg="\{slug} control ends at \{rect.x + rect.w}, card ends at \{right}",
@@ -236,7 +237,7 @@ fn check_card_controls(
     }
   }
   for card in scene.children_ids(page) {
-    let rect = scene.abs_rect(card).unwrap()
+    let rect = scene.window_rect(card).unwrap()
     visit(card, rect.x + rect.w)
   }
   assert_true(checked > 0, msg=slug)

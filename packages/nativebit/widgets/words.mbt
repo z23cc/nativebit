@@ -682,6 +682,10 @@ fn caption(key : WidgetText) -> Int32 {
     RecordKey => 190
     ResetKey => 191
     ReservedKey => 192
+    PdfPages => 193
+    PdfOutline => 194
+    PdfPrepare => 195
+    PdfPrint => 196
     _ => abort("not a caption")
   }
 }
@@ -717,7 +721,7 @@ let captions_zh_hans : Array[String] = [
     "浅色\u001f中等偏浅\u001f中等\u001f中等偏深\u001f深色\u001f多余的右括号",
     "括号未闭合\u001f服务\u001f编辑\u001f窗口\u001f隐藏其他\u001f全部显示",
     "剪切\u001f粘贴\u001f全部置于顶层\u001f键盘快捷键\u001f录制\u001f重置",
-    "系统保留的快捷键",
+    "系统保留的快捷键\u001f页面\u001f目录\u001f准备打印本页\u001f打印本页",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -755,7 +759,7 @@ let captions_zh_hant : Array[String] = [
     "淺色\u001f中等偏淺\u001f中等\u001f中等偏深\u001f深色\u001f多餘的右括號",
     "括號未閉合\u001f服務\u001f編輯\u001f視窗\u001f隱藏其他\u001f顯示全部",
     "剪下\u001f貼上\u001f將此程式所有視窗移至最前\u001f鍵盤快速鍵\u001f錄製\u001f重設",
-    "系統保留的快速鍵",
+    "系統保留的快速鍵\u001f頁面\u001f目錄\u001f準備列印本頁\u001f列印本頁",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -794,7 +798,7 @@ let captions_ja : Array[String] = [
     "明るい肌色\u001fやや明るい肌色\u001f中間の肌色\u001fやや濃い肌色\u001f濃い肌色\u001f予期しない閉じ括弧",
     "閉じ括弧がありません\u001fサービス\u001f編集\u001fウインドウ\u001fほかを非表示\u001fすべてを表示",
     "カット\u001fペースト\u001fすべてを手前に移動\u001fキーボードショートカット\u001f記録\u001fリセット",
-    "予約済みのキー",
+    "予約済みのキー\u001fページ\u001f目次\u001fページの印刷を準備\u001fページを印刷",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -834,7 +838,7 @@ let captions_de : Array[String] = [
     "hell\u001fmittelhell\u001fmittel\u001fmitteldunkel\u001fdunkel\u001fUnerwartete schließende Klammer",
     "Nicht geschlossene Klammer\u001fDienste\u001fBearbeiten\u001fFenster\u001fAndere ausblenden\u001fAlle einblenden",
     "Ausschneiden\u001fEinsetzen\u001fAlle nach vorne bringen\u001fTastenkürzel\u001fAufnehmen\u001fZurücksetzen",
-    "Reserviertes Kürzel",
+    "Reserviertes Kürzel\u001fSeiten\u001fInhalt\u001fDruck vorbereiten\u001fSeite drucken",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -875,7 +879,7 @@ let captions_ar : Array[String] = [
     "فاتح\u001fمتوسط فاتح\u001fمتوسط\u001fمتوسط داكن\u001fداكن\u001fعلامة إغلاق غير متوقعة",
     "علامة فتح غير مغلقة\u001fالخدمات\u001fتحرير\u001fنافذة\u001fإخفاء البقية\u001fإظهار الكل",
     "قص\u001fلصق\u001fإحضار الكل إلى المقدمة\u001fاختصارات لوحة المفاتيح\u001fتسجيل\u001fإعادة تعيين",
-    "اختصار محجوز",
+    "اختصار محجوز\u001fالصفحات\u001fالفهرس\u001fتجهيز الصفحة للطباعة\u001fطباعة الصفحة",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -915,7 +919,7 @@ let captions_he : Array[String] = [
     "בהיר\u001fבהיר בינוני\u001fבינוני\u001fכהה בינוני\u001fכהה\u001fתו סגירה בלתי צפוי",
     "תו פתיחה ללא סגירה\u001fשירותים\u001fעריכה\u001fחלון\u001fהסתרת האחרים\u001fהצגת הכול",
     "גזירה\u001fהדבקה\u001fהעברת הכול לחזית\u001fקיצורי מקשים\u001fהקלטה\u001fאיפוס",
-    "קיצור שמור",
+    "קיצור שמור\u001fעמודים\u001fתוכן עניינים\u001fהכנה להדפסת העמוד\u001fהדפסת העמוד",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -952,7 +956,8 @@ let caption_keys : FixedArray[String] = [
   "ToneDefault", "ToneLight", "ToneMediumLight", "ToneMedium", "ToneMediumDark",
   "ToneDark", "UnexpectedClosingDelimiter", "UnclosedDelimiter", "MenuServices",
   "MenuEdit", "MenuWindow", "HideOthers", "ShowAll", "Cut", "Paste", "BringAllToFront",
-  "Shortcuts", "RecordKey", "ResetKey", "ReservedKey",
+  "Shortcuts", "RecordKey", "ResetKey", "ReservedKey", "PdfPages", "PdfOutline",
+  "PdfPrepare", "PdfPrint",
 ]
 
 ///|

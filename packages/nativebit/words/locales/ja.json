@@ -253,5 +253,9 @@
   "RecordKey": "記録",
   "ResetKey": "リセット",
   "ReservedKey": "予約済みのキー",
-  "KeyTaken": "{name} が使用中"
+  "KeyTaken": "{name} が使用中",
+  "PdfPages": "ページ",
+  "PdfOutline": "目次",
+  "PdfPrepare": "ページの印刷を準備",
+  "PdfPrint": "ページを印刷"
 }

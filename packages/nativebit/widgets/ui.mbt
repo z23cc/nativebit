@@ -546,6 +546,10 @@ pub enum WidgetText {
   ResetKey
   ReservedKey
   KeyTaken(String)
+  PdfPages
+  PdfOutline
+  PdfPrepare
+  PdfPrint
 }
 
 ///|

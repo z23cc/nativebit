@@ -27,3 +27,19 @@ macOS 入口用 [系统面板](system.md)的 `panels.printer()`，通过 PDFKit 
 Web 打印时，离屏框架在发起下一次打印、两分钟超时或会话结束时释放，避免浏览器提前发送 `afterprint` 导致内容丢失。
 
 Windows 入口同样用 `panels.printer()`。在单独的 STA 线程显示 PrintDlgEx，沿用设备设置生成打印票据。Direct2D 根据同一份 `PreparedPdf` 冻结的图元列表绘制每页，文字复用原始字形轮廓。显示列表上限 64 MiB，超出时返回 Invalid。此端口不接收外部 PDF，不会从文件重新解析图元。
+
+## 阅读 PDF
+
+把本地文件或已下载的字节交给 `PdfPort::load`，每份文件使用独立作用域。关闭文件时释放作用域。遇到加密文件时，`password` 回调最多询问三次，传 `None` 取消。加载失败区分密码、损坏、超限和服务不可用。Web 应用可用 pdf.js 等实现自己的 `PdfPort`，SDK 不内置 PDF 解析器。
+
+```moonbit
+let position = sc.signal(@widgets.PdfPosition::{ page: 1, x: 0, y: 0, zoom: 0 })
+ui.pdf_viewer(sc, body, 81UL, () => book.get(), position,
+  open_url=on_link,
+  print=pdf => sc.on_cleanup((printer.call)(pdf, done)),
+) |> ignore
+```
+
+页码从 1 开始。应用可保存或设置 `position`，横向坐标相对整列，纵向坐标相对页面顶部，单位为点。初始缩放 0 适应宽度，随后写回实际倍率。直接换书保留位置，超界时收回到页内。滚动、捏合、Ctrl 加滚轮、Page Up / Down、Home / End、输入页码后回车、缩略图和目录均可导航。Ctrl 或 Cmd 加 F 定位搜索框，回车从当前页起循环寻找下一处。选择、复制和读屏使用单页的定位文字。仅在用户点击或键盘确认后把 HTTP(S) 链接交给应用。
+
+服务端在 UI 线程交付页面尺寸、目录、文字、链接和预乘 BGRA 图像，取消时释放请求作用域，已启动的系统绘制可能继续，过期结果丢弃。只挂载可见页和后面一页，缓存上限 32 MiB。页面渲染前显示页码，重新缩放时保留旧图。上限为 64 MiB 输入、10,000 页、单边 14,400 点、总高 1,600 万点、单张图 4096 像素每边及 419 万像素。打印按钮先准备当前页的位图，再由用户确认交给打印端口。无打印端口或文档不允许打印时隐藏。组件目录 Media 页用模拟服务展示三页图表。

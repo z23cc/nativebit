@@ -253,5 +253,9 @@
   "RecordKey": "录制",
   "ResetKey": "重置",
   "ReservedKey": "系统保留的快捷键",
-  "KeyTaken": "{name} 已使用"
+  "KeyTaken": "{name} 已使用",
+  "PdfPages": "页面",
+  "PdfOutline": "目录",
+  "PdfPrepare": "准备打印本页",
+  "PdfPrint": "打印本页"
 }

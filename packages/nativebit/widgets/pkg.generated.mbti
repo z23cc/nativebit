@@ -923,6 +923,45 @@ pub struct Panel {
 pub fn Panel::new(size? : Float, min? : Float, max? : Float, fixed? : Bool, hidden? : Bool) -> Self
 pub fn Panel::with_hidden(Self, Bool) -> Self
 
+pub struct PdfBook {
+  text : Bool
+  printable : Bool
+  outline : Array[(String, Int32)]
+  // private fields
+}
+pub fn PdfBook::count(Self) -> Int32
+pub fn PdfBook::new(Array[(Float, Float)], (@signal.Scope, Int32, Int32, Int32, (Result[@engine.PixelBuffer, String]) -> Unit) -> Unit, layer? : (@signal.Scope, Int32, (PdfLayer) -> Unit) -> Unit, text? : Bool, printable? : Bool, outline? : Array[(String, Int32)]) -> Result[Self, PdfOpenError]
+
+pub(all) struct PdfLayer {
+  boxes : Array[PositionedBox]
+  links : Array[(@nativebit.Rect, PdfTarget)]
+}
+
+pub(all) enum PdfOpenError {
+  Password
+  Damaged
+  TooLarge
+  Unavailable
+}
+
+pub(all) struct PdfPort {
+  open : (@signal.Scope, Bytes, String, (Result[PdfBook, PdfOpenError]) -> Unit) -> Unit
+}
+pub fn PdfPort::load(Self, @signal.Scope, Bytes, (Result[PdfBook, PdfOpenError]) -> Unit, password? : ((String?) -> Unit) -> Unit) -> Unit
+
+#derive(Eq)
+pub(all) struct PdfPosition {
+  page : Int32
+  x : Double
+  y : Double
+  zoom : Double
+}
+
+pub(all) enum PdfTarget {
+  Page(Int32)
+  Url(String)
+}
+
 type PositionedBox
 pub fn PositionedBox::new(String, @nativebit.Rect, before? : String, angle? : Float, stops? : Array[Float]) -> Self
 
@@ -1468,6 +1507,7 @@ pub fn Ui::number_pad(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, (
 pub fn Ui::otp_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> String, (String) -> Unit, on_complete? : (String) -> Unit, length? : Int32, kind? : OtpKind, masked? : Bool, groups? : Array[Int32], enabled? : () -> Bool, error? : () -> String, show_label? : Bool, cell_pt? : Float) -> @signal.NodeHandle
 pub fn Ui::pagination(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Int32, () -> Int32, (Int32) -> Unit, siblings? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::panels(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[Panel], (Array[Panel]) -> Unit, (@signal.Scope, @signal.NodeHandle, Int32) -> Unit, on_commit? : (Array[Panel]) -> Unit, vertical? : Bool, enabled? : () -> Bool, label? : String, handle_pt? : Float, step_pt? : Float, page_pt? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::pdf_viewer(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> PdfBook, @signal.Signal[PdfPosition], height? : Float, open_url? : (String) -> Unit, print? : (@pdf.PreparedPdf) -> Unit) -> @signal.NodeHandle
 pub fn Ui::placeholder(Self, @signal.Scope, @signal.NodeHandle, () -> String, color? : () -> @nativebit.Color) -> Unit
 pub fn Ui::popover(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, placement? : @engine.Placement, width? : () -> Float, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, topmost? : Bool, gap_pt? : Float, margin_pt? : Float, label? : String, fade_out? : @signal.WorkbenchExt, on_exit_done? : () -> Unit) -> Bool
 pub fn Ui::positioned_text(Self, @signal.Scope, @signal.NodeHandle, UInt64, PositionedPage, on_reveal? : (@nativebit.Rect) -> Unit) -> PositionedText
@@ -1812,6 +1852,10 @@ pub enum WidgetText {
   ResetKey
   ReservedKey
   KeyTaken(String)
+  PdfPages
+  PdfOutline
+  PdfPrepare
+  PdfPrint
 }
 
 type ZoomPan

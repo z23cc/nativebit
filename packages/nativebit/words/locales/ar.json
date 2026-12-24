@@ -293,5 +293,9 @@
   "RecordKey": "تسجيل",
   "ResetKey": "إعادة تعيين",
   "ReservedKey": "اختصار محجوز",
-  "KeyTaken": "مستخدم بواسطة {name}"
+  "KeyTaken": "مستخدم بواسطة {name}",
+  "PdfPages": "الصفحات",
+  "PdfOutline": "الفهرس",
+  "PdfPrepare": "تجهيز الصفحة للطباعة",
+  "PdfPrint": "طباعة الصفحة"
 }

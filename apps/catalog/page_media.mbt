@@ -169,6 +169,7 @@ fn media_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   avatar_pictures_section(d, sc, page)
   media_viewer_section(d, sc, page)
   zoom_section(d, sc, page)
+  pdf_example(d, sc, page)
 }
 
 ///|

@@ -897,6 +897,7 @@ test "only application text remains in Latin script across the catalog" {
       #|DK
       #|GH
       #|TH
+      #|PDF
       #|Note
       #|Dunes
       #|AVIF …
@@ -923,6 +924,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Avatar with a picture
       #|In view: 640 × 480 pt from 0, 0
       #|The third picture cannot be loaded.
+      #|Find a year or open the chart index.
       #|Text is drawn at the size it is shown at.
       #|Arrows change the picture, + and - zoom, Escape closes.
       #|Initials show while it loads and when it cannot be shown.

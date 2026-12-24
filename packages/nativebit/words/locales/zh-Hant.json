@@ -253,5 +253,9 @@
   "RecordKey": "錄製",
   "ResetKey": "重設",
   "ReservedKey": "系統保留的快速鍵",
-  "KeyTaken": "{name} 已使用"
+  "KeyTaken": "{name} 已使用",
+  "PdfPages": "頁面",
+  "PdfOutline": "目錄",
+  "PdfPrepare": "準備列印本頁",
+  "PdfPrint": "列印本頁"
 }

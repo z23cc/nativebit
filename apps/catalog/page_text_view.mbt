@@ -640,4 +640,23 @@ fn text_view_page(
       |> ignore
     },
   )
+  d.section(
+    sc,
+    page,
+    "Footnotes and details",
+    "Notes are numbered in the order they are read, and details open where they stand.",
+    body => {
+      let text = "Press <kbd>Ctrl</kbd> and <mark>this</mark> stayed visible[^one], and the water is H<sub>2</sub>O[^two].\n\n<details>\n<summary>More about the second note</summary>\n\nThe folded text, with x<sup>2</sup> inside.\n\n</details>\n\n[^one]: The first note.\n\n[^two]: The second note.\n"
+      ui.text_view(
+        sc,
+        body,
+        4017UL,
+        () => Markdown(text),
+        height=() => 220.0,
+        padding=12.0,
+        label="Footnotes and details",
+      )
+      |> ignore
+    },
+  )
 }

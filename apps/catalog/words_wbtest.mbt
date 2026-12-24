@@ -1375,6 +1375,7 @@ test "only application text remains in Latin script across the catalog" {
       #|South : 986 (34.01%)
       #|Being fulfilled → end
       #|Ends after 30 minutes
+      #|Footnotes and details
       #|North : 1204 (41.53%)
       #|Pack the order → Ship
       #|Requested → Collected
@@ -1466,6 +1467,7 @@ test "only application text remains in Latin script across the catalog" {
       #|stores
       #|Text that grows at its end. Finished blocks and the selection in them stay.
       #|中文里的公式，例如 \sigma^2，与正文对齐；设样本量为n，均值为\bar{x}。\text{转化率} = \frac{a}{b} 里的中文用界面字体。
+      #|Notes are numbered in the order they are read, and details open where they stand.
       #|\bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i, \qquad \mathrm{SE} = \frac{s}{\sqrt{n}}
       #|p(\mathbf{x}) = \frac{1}{1 + e^{-(\beta_0 + \boldsymbol{\beta}^{\top} \mathbf{x})}}
       #|Wallets, which now ask for the name of the account holder only when the bank needs it

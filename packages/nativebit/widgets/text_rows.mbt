@@ -49,6 +49,8 @@ priv enum TextMarker {
 priv enum TextBody {
   /// A paragraph at level 0, else a heading. `soft` text is quoted, or a task that is done.
   Words(level~ : Int32, soft~ : Bool, struck~ : Bool, Array[@markdown.Inline])
+  /// The summary of a details block, whether it is open, and the key of its state.
+  Disclosure(Array[@markdown.Inline], Bool, String)
   Code(@markdown.CodeBlock)
   Grid(@markdown.Table)
   Picture(TextPicture)
@@ -96,7 +98,11 @@ fn TextRow::is_like(self : TextRow, other : TextRow) -> Bool {
     // Another formula gets nodes of its own, so nothing measured for one is ever used for another.
     (Formula(soft=a, b), Formula(soft=x, y)) => a == x && b == y
     (Fence(a), Fence(b)) => a == b
-    (Code(_), Code(_)) | (Grid(_), Grid(_)) | (Rule, Rule) | (End, End) => true
+    (Code(_), Code(_))
+    | (Grid(_), Grid(_))
+    | (Rule, Rule)
+    | (End, End)
+    | (Disclosure(_, _, _), Disclosure(_, _, _)) => true
     _ => false
   })
 }
@@ -121,7 +127,9 @@ fn TextRow::is_same(self : TextRow, other : TextRow) -> Bool {
 fn TextBody::goes_on_as(self : TextBody, now : TextBody) -> Bool {
   let begins = (a : String, b : String) => a.has_prefix(b) || b.has_prefix(a)
   match (self, now) {
-    (Words(_, ..), Words(_, ..)) | (Code(_), Code(_)) => {
+    (Words(_, ..), Words(_, ..))
+    | (Disclosure(_, _, _), Disclosure(_, _, _))
+    | (Code(_), Code(_)) => {
       let (a, b) = (self.written(0), now.written(0))
       a != "" && b != "" && begins(a, b)
     }
@@ -145,7 +153,8 @@ fn TextBody::goes_on_as(self : TextBody, now : TextBody) -> Bool {
 /// How many texts of the row can be selected: one, or one per cell of a table.
 fn TextBody::items(self : TextBody) -> Int32 {
   match self {
-    Words(_, ..) | Code(_) | Formula(_, ..) | Fence(_) => 1
+    Words(_, ..) | Disclosure(_, _, _) | Code(_) | Formula(_, ..) | Fence(_) =>
+      1
     Grid(table) => table.align.length() * (table.rows.length() + 1)
     Picture(_) | Rule | End => 0
   }
@@ -222,6 +231,7 @@ fn TextBody::item_inlines(
 ) -> Array[@markdown.Inline]? {
   match self {
     Words(inlines, ..) => Some(inlines)
+    Disclosure(inlines, _, _) => Some(inlines)
     Grid(table) => {
       let columns = table.align.length()
       Some(table_cell(table, i / columns, i % columns))
@@ -342,6 +352,12 @@ priv struct TextPlace {
   struck : Bool
   /// How many lists it is in.
   lists : Int32
+  /// The block's path: its index, then the child indexes down.
+  path : Array[Int32]
+  /// Whether each details block is open because it was pressed, and
+  /// whether it was last shown open, both by its key.
+  details : Map[String, Bool]
+  shown : Map[String, Bool]
 }
 
 ///|
@@ -414,6 +430,10 @@ fn TextApart::task_name(
             }
           }
         List(_) | Rule => ()
+        Details(_, summary, blocks) => {
+          parts.push(say(summary))
+          read(blocks)
+        }
       }
     }
   }
@@ -569,6 +589,20 @@ fn add_rows(
       )
     }
     Rule => add(Rule)
+    Details(starts_open, summary, children) => {
+      // The summary is in the key, so another text begins with its own details.
+      let path = place.path.map(i => i.to_string()).join(".")
+      let key = "\{path}:\{@markdown.plain_text(summary)}"
+      let open = match place.details.get(key) {
+        Some(want) => want
+        None => starts_open
+      }
+      place.shown[key] = open
+      add(Disclosure(summary, open, key))
+      if open {
+        add_blocks(out, children, place, block_gap, false, apart)
+      }
+    }
     Quote(blocks) => {
       let level : TextLevel = { width: quote_width, bar: Below, marker: None, }
       add_blocks(
@@ -650,10 +684,14 @@ fn add_blocks(
   let rest = place.later()
   let mut before = None
   for i, block in blocks {
+    let here = {
+      ..(if i == 0 { place } else { rest }),
+      path: [..place.path, i],
+    }
     if i == 0 {
-      add_rows(out, block, place, top, apart)
+      add_rows(out, block, here, top, apart)
     } else {
-      add_rows(out, block, rest, gap_between(before, block, tight), apart)
+      add_rows(out, block, here, gap_between(before, block, tight), apart)
     }
     before = Some(block)
   }
@@ -685,6 +723,10 @@ priv struct TextRows {
   cells : Map[UInt64, @signal.Signal[TextRow]]
   /// Moves whenever an item may have changed, built or not.
   texts : @signal.Signal[Int32]
+  /// Whether each details block is open because it was pressed, by its key.
+  details_open : Map[String, Bool]
+  /// Whether each details block was last shown open, by its key.
+  details_shown : Map[String, Bool]
   /// The text node of an item, by the `item_key` with the `key` of its row.
   leaves : Map[UInt64, @engine.StableId]
   log : @signal.Signal[@engine.VarListEditLog]
@@ -702,6 +744,8 @@ fn TextRows::new(
     math,
     fence,
     asked: Map([]),
+    details_open: Map([]),
+    details_shown: Map([]),
     rooms: math.map(m => (m.rooms)()),
     stream: @markdown.Stream::new(math?=math.map(m => m.syntax)),
     streamed: false,
@@ -755,7 +799,16 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
   // The rows of the last block kept are made again, for the room between it and the next.
   self.blocks.truncate((kept - 1).max(0))
   let now : Array[TextRow] = []
-  let place = { levels: [], tasks: [], soft: false, struck: false, lists: 0, }
+  let place = {
+    levels: [],
+    tasks: [],
+    soft: false,
+    struck: false,
+    lists: 0,
+    path: [],
+    details: self.details_open,
+    shown: self.details_shown,
+  }
   // The answers for a text that is replaced go with it, but for what is in both.
   let old = self.asked
   if !grew {
@@ -812,7 +865,13 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     } else {
       gap_between(before, block, false)
     }
-    add_rows(now, block, place, top, apart)
+    add_rows(
+      now,
+      block,
+      { ..place, path: [(kept - 1).max(0) + i], },
+      top,
+      apart,
+    )
     before = Some(block)
   }
   now.push(place.row(0.0, End))
@@ -1047,4 +1106,21 @@ fn TextRows::items(
     },
     reveal: i => reveal(self.locate(i).0),
   }
+}
+
+///|
+/// Flips one details block. The view reads the source again in its own
+/// effect, never inside the press.
+fn TextRows::toggle_details(self : TextRows, key : String) -> Unit {
+  let was = match self.details_open.get(key) {
+    Some(open) => open
+    None =>
+      match self.details_shown.get(key) {
+        Some(open) => open
+        None => false
+      }
+  }
+  self.details_open[key] = !was
+  // The rows from that block on are read again, settled or not.
+  self.streamed = false
 }

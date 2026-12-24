@@ -17,6 +17,9 @@ pub(all) enum Block {
   Code(CodeBlock)
   Table(Table)
   Rule
+  /// A `<details>` element: whether it starts open, its summary, and
+  /// the blocks it folds away.
+  Details(Bool, Array[Inline], Array[Block])
 }
 
 ///|
@@ -101,6 +104,22 @@ pub fn Formula::new(
 }
 
 ///|
+/// What one of the short list of inline tags (`kbd`, `sub`, `sup`,
+/// `mark`, `u`) asks of a piece of text. Any other tag stays text.
+#derive(Eq, Debug)
+pub(all) enum InlineTag {
+  Plain
+  Keyboard
+  Subscript
+  Superscript
+  Marked
+  Underlined
+  /// A footnote reference. The parser alone makes these, so a text
+  /// cannot write one; it is numbered when the document is read whole.
+  Footnote
+}
+
+///|
 /// Text in one style. A line break in it is one the author asked for.
 #derive(Eq, Debug)
 pub(all) struct Span {
@@ -110,6 +129,7 @@ pub(all) struct Span {
   strikethrough : Bool
   code : Bool
   link : Link?
+  tag : InlineTag
 }
 
 ///|
@@ -151,8 +171,9 @@ pub fn Span::new(
   strikethrough~ : Bool = false,
   code~ : Bool = false,
   link? : Link,
+  tag~ : InlineTag = Plain,
 ) -> Span {
-  { text, strong, emphasis, strikethrough, code, link, }
+  { text, strong, emphasis, strikethrough, code, link, tag, }
 }
 
 ///|

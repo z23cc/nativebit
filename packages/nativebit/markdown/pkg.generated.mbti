@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn idn_hover(String) -> String?
+
 pub fn parse(String, math? : MathSyntax) -> Document
 
 pub fn plain_text(Array[Inline]) -> String
@@ -30,6 +32,7 @@ pub(all) enum Block {
   Code(CodeBlock)
   Table(Table)
   Rule
+  Details(Bool, Array[Inline], Array[Block])
 }
 
 #derive(Eq, @debug.Debug)
@@ -69,6 +72,17 @@ pub(all) enum Inline {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum InlineTag {
+  Plain
+  Keyboard
+  Subscript
+  Superscript
+  Marked
+  Underlined
+  Footnote
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Link {
   url : String
   title : String
@@ -100,8 +114,9 @@ pub(all) struct Span {
   strikethrough : Bool
   code : Bool
   link : Link?
+  tag : InlineTag
 }
-pub fn Span::new(String, strong? : Bool, emphasis? : Bool, strikethrough? : Bool, code? : Bool, link? : Link) -> Self
+pub fn Span::new(String, strong? : Bool, emphasis? : Bool, strikethrough? : Bool, code? : Bool, link? : Link, tag? : InlineTag) -> Self
 
 type Stream
 pub fn Stream::blocks(Self, start? : Int32) -> Array[Block]

@@ -33,6 +33,8 @@ priv enum Kind {
   Heading(Int32)
   /// The fence's character and length, the columns before it, and the text after it.
   Fenced(Int32, Int32, Int32, String)
+  /// A `<details>` element, and whether it starts open.
+  Details(Bool)
   Indented
   Table(Array[Align], Range)
   Rule
@@ -41,6 +43,8 @@ priv enum Kind {
 ///|
 priv struct Node {
   mut kind : Kind
+  /// The summary line of a details block, without its tags.
+  mut summary : String
   /// Where the line begins that the block began on.
   start : Int32
   children : Array[Node]
@@ -57,6 +61,7 @@ priv struct Node {
 fn Node::new(kind : Kind, start : Int32) -> Node {
   {
     kind,
+    summary: "",
     start,
     children: [],
     lines: [],
@@ -75,6 +80,8 @@ priv struct Blocks {
   /// From the root to the innermost open block.
   open : Array[Node]
   definitions : Map[String, Link]
+  /// Footnote definitions by id, as raw inline text.
+  footnotes : Map[String, String]
   // The line, and where in it reading stands.
   mut line : Int32
   mut end : Int32
@@ -99,6 +106,7 @@ fn Blocks::new(src : String, math : MathSyntax?) -> Blocks {
     src,
     open: [Node::new(Root, 0)],
     definitions: Map([]),
+    footnotes: Map([]),
     line: 0,
     end: 0,
     pos: 0,
@@ -260,7 +268,7 @@ fn is_loose(list : Node) -> Bool {
 fn Blocks::add(self : Blocks, kind : Kind, start : Int32) -> Node {
   while true {
     match self.tip().kind {
-      Root | Quote | Item(_) => break
+      Root | Quote | Item(_) | Details(_) => break
       List(_) if kind is Item(_) => break
       _ => self.close()
     }
@@ -283,7 +291,7 @@ fn Blocks::close_to(self : Blocks, length : Int32) -> Unit {
 fn Blocks::depth(self : Blocks, matched : Int32) -> Int32 {
   let mut n = 0
   for i in 0..<matched {
-    if self.open[i].kind is (Quote | Item(_)) {
+    if self.open[i].kind is (Quote | Item(_) | Details(_)) {
       n += 1
     }
   }
@@ -343,6 +351,14 @@ fn Blocks::goes_on(self : Blocks, i : Int32) -> Bool? {
         Some(true)
       } else {
         Some(false)
+      }
+    Details(_) =>
+      if self.indent() <= 3 &&
+        i == self.open.length() - 1 &&
+        slice(self.src, self.next, self.next + 10) == "</details>" {
+        None
+      } else {
+        Some(true)
       }
     Heading(_) | Rule => Some(false)
   }
@@ -537,6 +553,15 @@ priv enum Begun {
 }
 
 ///|
+/// Where `needle` first occurs in `s`, or -1.
+fn find_in(s : String, needle : String) -> Int32 {
+  match s.find(needle) {
+    Some(i) => i
+    None => -1
+  }
+}
+
+///|
 /// Starts the block that the line begins with, if it begins one. `matched` open blocks go on.
 fn Blocks::start_block(self : Blocks, matched : Int32) -> Begun {
   let container = self.open[matched - 1]
@@ -615,6 +640,45 @@ fn Blocks::start_block(self : Blocks, matched : Int32) -> Begun {
     self.add(Rule, self.line) |> ignore
     self.close()
     return Line
+  }
+  if container.kind is Details(_) && container.summary == "" {
+    let text = slice(self.src, self.next, self.end)
+    if text.has_prefix("<summary>") {
+      let rest = slice(text, 9, text.length())
+      let found = find_in(rest, "</summary>")
+      let end = if found >= 0 { found } else { rest.length() }
+      container.summary = slice(rest, 0, end).trim().to_owned()
+      // What follows the closing tag stands on its own line.
+      let after = self.next + 9 + end + 10
+      if found >= 0 && !self.only_blanks(after) {
+        self.pos = after
+        self.col = self.next_col + (after - self.next)
+        return Block
+      }
+      return Line
+    }
+  }
+  if !in_paragraph && self.depth(matched) < max_depth && self.indent() <= 3 {
+    let text = slice(self.src, self.next, self.end)
+    if text.has_prefix("<details") {
+      let after = slice(text, 8, text.length())
+      if after.has_prefix(">") || after.has_prefix(" ") {
+        let found_gt = find_in(after, ">")
+        let gt = if found_gt >= 0 { found_gt } else { after.length() }
+        let tag = slice(after, 0, gt)
+        self.close_to(matched)
+        self.add(Details(tag.contains(" open")), self.line) |> ignore
+        // What follows the tag stands on its own line.
+        let after_tag = self.next + 8 + gt + 1
+        if self.only_blanks(after_tag) {
+          self.next = self.end
+          return Line
+        }
+        self.pos = after_tag
+        self.col = self.next_col + (after_tag - self.next)
+        return Block
+      }
+    }
   }
   if self.depth(matched) < max_depth {
     let (pos, col, tab) = (self.pos, self.col, self.tab)
@@ -744,6 +808,29 @@ fn Blocks::read_line(self : Blocks, growing : Bool) -> Unit {
       }
     }
   }
+  // A line that is only a closing tag ends the nearest details that
+  // the containers before it allow, with everything inside it; inside
+  // a fence it is code and stays.
+  if self.indent() <= 3 &&
+    slice(self.src, self.next, self.next + 10) == "</details>" &&
+    self.only_blanks(self.next + 10) {
+    let mut i = matched - 1
+    let mut close_at = -1
+    while i >= 1 {
+      match self.open[i].kind {
+        Details(_) => {
+          close_at = i
+          break
+        }
+        Fenced(_, _, _, _) | Indented => break
+        _ => i -= 1
+      }
+    }
+    if close_at >= 1 {
+      self.close_to(close_at)
+      return
+    }
+  }
   let unmatched = matched < self.open.length()
   let mut started = false
   while !(self.open[matched - 1].kind is (Fenced(_, _, _, _) | Indented)) &&
@@ -854,8 +941,66 @@ fn Blocks::undecided(self : Blocks) -> Bool {
 }
 
 ///|
-/// Takes the link definitions off the start of a paragraph.
+/// Takes footnote definitions off the head of a paragraph: lines that
+/// open `[^id]:`, with any following lines up to the next definition,
+/// into `footnotes` (the first definition of an id wins).
+fn Blocks::take_footnotes(self : Blocks, node : Node) -> Unit {
+  let mut i = 0
+  while i < node.lines.length() {
+    let raw = slice(self.src, node.lines[i].start, node.lines[i].end)
+    let line = raw.trim().to_owned()
+    let found = footnote_def_at(line)
+    guard found is Some((id, rest_at)) else { break }
+    let text = StringBuilder()
+    text.write_string(slice(line, rest_at, line.length()).trim().to_owned())
+    i += 1
+    while i < node.lines.length() {
+      let next = slice(self.src, node.lines[i].start, node.lines[i].end)
+        .trim()
+        .to_owned()
+      if footnote_def_at(next) is Some(_) {
+        break
+      }
+      text.write_char('\n')
+      text.write_string(next)
+      i += 1
+    }
+    if !self.footnotes.contains(id) {
+      self.footnotes[id] = text.to_string()
+    }
+  }
+  if i > 0 {
+    let rest = node.lines[i:].to_owned()
+    node.lines.clear()
+    node.lines.append(rest)
+  }
+}
+
+///|
+/// The id and text offset of a footnote definition opening, if `line`
+/// (already trimmed) is one: `[^id]: rest`.
+fn footnote_def_at(line : String) -> (String, Int32)? {
+  guard line.has_prefix("[^") else { return None }
+  let mut p = 2
+  while p < line.length() {
+    let c = at(line, p)
+    if is_alnum(c) || c == '-' || c == '_' {
+      p += 1
+    } else {
+      break
+    }
+  }
+  guard p > 2 && at(line, p) == ']' && at(line, p + 1) == ':' else {
+    return None
+  }
+  Some((slice(line, 2, p), p + 2))
+}
+
+///|
+/// Takes the link definitions off the start of a paragraph, after any
+/// footnote definitions there.
 fn Blocks::take_definitions(self : Blocks, node : Node) -> Unit {
+  self.take_footnotes(node)
   guard node.lines is [first, ..] && at(self.src, first.start) == '[' else {
     return
   }

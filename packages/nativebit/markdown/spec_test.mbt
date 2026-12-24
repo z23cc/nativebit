@@ -250,6 +250,11 @@ fn dump(blocks : Array[@markdown.Block], tight~ : Bool = false) -> String {
         out.write_char(']')
       }
       Quote(children) => out.write_string("q[" + dump(children) + "]")
+      Details(open, summary, children) => {
+        out.write_string("details\{open}[")
+        dump_runs(out, summary)
+        out.write_string("]" + dump(children))
+      }
       Rule => out.write_string("hr")
       Code(c) => out.write_string("pre[[" + c.language + "]" + c.code + "]")
       List(list) => {

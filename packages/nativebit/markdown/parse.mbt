@@ -63,14 +63,15 @@ pub fn Stream::update(
   let tail = slice(text, self.from, text.length())
   let mut blocks = Blocks::new(tail, self.math)
   let mut settled = blocks.read(growing~)
-  if !blocks.definitions.is_empty() && self.from > 0 {
+  if (!blocks.definitions.is_empty() || !blocks.footnotes.is_empty()) &&
+    self.from > 0 {
     self.settled.clear()
     self.kept = 0
     self.from = 0
     blocks = Blocks::new(text, self.math)
     settled = blocks.read(growing~)
   }
-  let whole = !blocks.definitions.is_empty()
+  let whole = !blocks.definitions.is_empty() || !blocks.footnotes.is_empty()
   self.tail = []
   for node in blocks.open[0].children {
     let block = blocks.build(node)
@@ -80,9 +81,121 @@ pub fn Stream::update(
       self.tail.push(block)
     }
   }
+  if !blocks.footnotes.is_empty() {
+    self.tail = blocks.finish_footnotes(self.tail)
+  }
   if !whole {
     self.from += settled
   }
+}
+
+///|
+/// Footnote numbers in first-use order.
+priv struct Notes {
+  numbers : Map[String, Int32]
+  order : Array[String]
+}
+
+///|
+fn Notes::number(self : Notes, id : String) -> Int32 {
+  match self.numbers.get(id) {
+    Some(n) => n
+    None => {
+      self.order.push(id)
+      self.numbers[id] = self.order.length()
+      self.order.length()
+    }
+  }
+}
+
+///|
+fn fix_note_inlines(notes : Notes, inlines : Array[Inline]) -> Array[Inline] {
+  inlines.map(inline => {
+    match inline {
+      Text(span) =>
+        if span.tag is Footnote &&
+          span.link is Some(link) &&
+          link.url.has_prefix("#fn-") {
+          let id = slice(link.url, 4, link.url.length())
+          Text({ ..span, text: notes.number(id).to_string(), })
+        } else {
+          Text(span)
+        }
+      other => other
+    }
+  })
+}
+
+///|
+fn fix_note_blocks(notes : Notes, blocks : Array[Block]) -> Array[Block] {
+  blocks.map(block => {
+    match block {
+      Paragraph(a) => Paragraph(fix_note_inlines(notes, a))
+      Heading(n, a) => Heading(n, fix_note_inlines(notes, a))
+      Quote(children) => Quote(fix_note_blocks(notes, children))
+      List(data) =>
+        List({
+          ..data,
+          items: data.items.map(item => {
+            ..item,
+            blocks: fix_note_blocks(notes, item.blocks),
+          }),
+        })
+      Table(data) =>
+        Table({
+          ..data,
+          header: data.header.map(cell => fix_note_inlines(notes, cell)),
+          rows: data.rows.map(row => {
+            row.map(cell => fix_note_inlines(notes, cell))
+          }),
+        })
+      Details(open, summary, children) =>
+        Details(
+          open,
+          fix_note_inlines(notes, summary),
+          fix_note_blocks(notes, children),
+        )
+      other => other
+    }
+  })
+}
+
+///|
+/// Numbers the footnote references of `blocks` in first-use order and
+/// appends the definitions that are used, each opening with its number
+/// linked back to the reference. A definition that refers to itself
+/// numbers like any other; nothing is expanded twice.
+fn Blocks::finish_footnotes(
+  self : Blocks,
+  blocks : Array[Block],
+) -> Array[Block] {
+  let notes : Notes = { numbers: Map([]), order: [], }
+  let out = fix_note_blocks(notes, blocks)
+  let mut i = 0
+  while i < notes.order.length() {
+    let id = notes.order[i]
+    let raw = match self.footnotes.get(id) {
+      Some(text) => text
+      None => ""
+    }
+    let spans = fix_note_inlines(
+      notes,
+      read_inlines(
+        raw,
+        self.definitions,
+        self.math,
+        growing=false,
+        footnotes=self.footnotes,
+      ),
+    )
+    let para : Array[Inline] = [
+      Text(Span::new("\{notes.numbers[id]}. ", link=Link::new("#fnref-" + id))),
+      ..spans,
+    ]
+    out.push(Paragraph(para))
+    i += 1
+  }
+  out
 }
 
 ///|
@@ -119,7 +232,13 @@ fn Blocks::build(self : Blocks, node : Node) -> Block {
     } else {
       text
     }
-    read_inlines(text, self.definitions, self.math, growing~)
+    read_inlines(
+      text,
+      self.definitions,
+      self.math,
+      growing~,
+      footnotes=self.footnotes,
+    )
   }
   match node.kind {
     Root | Quote => Quote(node.children.map(child => self.build(child)))
@@ -164,6 +283,22 @@ fn Blocks::build(self : Blocks, node : Node) -> Block {
         tight: !node.loose,
         items: node.children.map(item => self.build_item(item)),
       })
+    Details(open) =>
+      Details(
+        open,
+        if node.summary == "" {
+          []
+        } else {
+          read_inlines(
+            node.summary,
+            self.definitions,
+            self.math,
+            growing=false,
+            footnotes=self.footnotes,
+          )
+        },
+        node.children.map(child => self.build(child)),
+      )
     Item(_) => Quote([])
   }
 }
@@ -202,6 +337,7 @@ fn Blocks::text_of(self : Blocks, node : Node) -> Array[Inline] {
     self.definitions,
     self.math,
     growing=node.growing,
+    footnotes=self.footnotes,
   )
 }
 

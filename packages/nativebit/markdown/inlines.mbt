@@ -29,6 +29,11 @@ priv struct Token {
   mut image : Link?
   mut image_end : Bool
   math : Formula?
+  /// An inline tag from the short list opens (1 to 5) or closes here.
+  tag_open : Int32
+  tag_close : Int32
+  /// A footnote id this token stands for, or "".
+  note : String
 }
 
 ///|
@@ -58,6 +63,7 @@ priv struct Bracket {
 priv struct Inlines {
   s : String
   definitions : Map[String, Link]
+  footnotes : Map[String, String]
   /// The text goes on: what is open at its end shows as if it were closed.
   growing : Bool
   tokens : Array[Token]
@@ -101,6 +107,9 @@ fn token(
     image: None,
     image_end: false,
     math,
+    tag_open: 0,
+    tag_close: 0,
+    note: "",
   }
 }
 
@@ -110,10 +119,12 @@ fn read_inlines(
   definitions : Map[String, Link],
   math : MathSyntax?,
   growing~ : Bool,
+  footnotes~ : Map[String, String] = Map([]),
 ) -> Array[Inline] {
   let r : Inlines = {
     s,
     definitions,
+    footnotes,
     growing,
     tokens: [],
     delimiters: [],
@@ -136,7 +147,24 @@ fn read_inlines(
     r.match_delimiters(-1)
   }
   r.tokens.push(end)
-  r.collect()
+  let out = r.collect()
+  // A link without a title of its own is hovered by its address; an
+  // internationalized host of mixed scripts says its punycode too.
+  out.map(inline => {
+    match inline {
+      Text(span) =>
+        match span.link {
+          Some(link) if link.title == "" =>
+            match idn_hover(link.url) {
+              Some(hover) =>
+                Text({ ..span, link: Some({ ..link, title: hover, }), })
+              None => inline
+            }
+          _ => inline
+        }
+      _ => inline
+    }
+  })
 }
 
 ///|
@@ -224,7 +252,12 @@ fn Inlines::step(self : Inlines) -> Unit {
     }
     '`' => self.read_code(p)
     '*' | '_' | '~' => self.read_delimiter(p, c)
-    '[' => self.open_bracket(p, p + 1, false)
+    '[' =>
+      if at(s, p + 1) == '^' && self.read_footnote(p) {
+        return
+      } else {
+        self.open_bracket(p, p + 1, false)
+      }
     '!' =>
       if at(s, p + 1) == '[' {
         self.open_bracket(p, p + 2, true)
@@ -617,9 +650,40 @@ fn Inlines::forget_delimiters(self : Inlines, below : Int32) -> Unit {
 }
 
 ///|
-/// An address or an HTML tag between `<` and `>`. A tag is text as it is written.
+/// The inline tags that are read as styles, with their number.
+let inline_tags : Array[(String, Int32)] = [
+  ("<kbd>", 1),
+  ("<sub>", 2),
+  ("<sup>", 3),
+  ("<mark>", 4),
+  ("<u>", 5),
+]
+
+///|
+/// An address or an HTML tag between `<` and `>`. Tags outside `inline_tags` stay text.
 fn Inlines::read_angle(self : Inlines, start : Int32) -> Unit {
   let s = self.s
+  let at_text = (name : String) => {
+    slice(s, start, start + name.length()) == name
+  }
+  for (name, id) in inline_tags {
+    if at_text(name) {
+      self.tokens.push({ ..token(""), tag_open: id, })
+      self.pos = start + name.length()
+      return
+    }
+    let close = "</" + slice(name, 1, name.length())
+    if at_text(close) {
+      self.tokens.push({ ..token(""), tag_close: id, })
+      self.pos = start + close.length()
+      return
+    }
+  }
+  if at_text("<br>") || at_text("<br/>") {
+    self.tokens.push(token("\n"))
+    self.pos = start + (if at(s, start + 4) == '/' { 5 } else { 4 })
+    return
+  }
   let mut p = start + 1
   if is_letter(at(s, p)) {
     // An address: a scheme, a colon, and no blank.
@@ -646,6 +710,29 @@ fn Inlines::read_angle(self : Inlines, start : Int32) -> Unit {
   let end = read_tag(s, start).unwrap_or(start + 1)
   self.push(start, end)
   self.pos = end
+}
+
+///|
+/// A footnote reference `[^id]` whose definition exists. The token
+/// carries the id; the number is filled in when the document is read
+/// whole. Returns false (the text stands) for anything else.
+fn Inlines::read_footnote(self : Inlines, start : Int32) -> Bool {
+  let s = self.s
+  let mut p = start + 2
+  while p < s.length() {
+    let c = at(s, p)
+    if is_alnum(c) || c == '-' || c == '_' {
+      p += 1
+    } else {
+      break
+    }
+  }
+  guard p > start + 2 && at(s, p) == ']' else { return false }
+  let id = slice(s, start + 2, p)
+  guard self.footnotes.contains(id) else { return false }
+  self.tokens.push({ ..token(""), note: id, })
+  self.pos = p + 1
+  true
 }
 
 ///|
@@ -1025,6 +1112,7 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
   let mut strong = 0
   let mut emphasis = 0
   let mut strike = 0
+  let tags : Array[Int32] = []
   let mut link : Link? = None
   // How many links have begun, which tells two links with one target apart.
   let mut links = 0
@@ -1040,6 +1128,25 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
     }
   }
   for t in self.tokens {
+    if t.note != "" && images == 0 {
+      flush()
+      out.push(
+        Text(Span::new(t.note, tag=Footnote, link=Link::new("#fn-" + t.note))),
+      )
+    }
+    if t.tag_open > 0 {
+      tags.push(t.tag_open)
+    }
+    if t.tag_close > 0 {
+      // A close ends the nearest open of its kind, and any inside it.
+      let mut i = tags.length() - 1
+      while i >= 0 && tags[i] != t.tag_close {
+        i -= 1
+      }
+      while tags.length() > i && i >= 0 {
+        tags.pop() |> ignore
+      }
+    }
     if images > 0 {
       if t.image_end {
         images -= 1
@@ -1077,10 +1184,19 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
           _ => link
         }
         let here_no = here.map_or(0, link => link.number)
+        let tag = match tags.last() {
+          Some(1) => Keyboard
+          Some(2) => Subscript
+          Some(3) => Superscript
+          Some(4) => Marked
+          Some(5) => Underlined
+          _ => Plain
+        }
         if held.strong != (strong > 0) ||
           held.emphasis != (emphasis > 0) ||
           held.strikethrough != (strike > 0) ||
           held.code != t.code ||
+          held.tag != tag ||
           held_no != here_no {
           flush()
           held = {
@@ -1090,6 +1206,7 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
             strikethrough: strike > 0,
             code: t.code,
             link: here,
+            tag,
           }
           held_no = here_no
         }

@@ -127,6 +127,7 @@ fn TextView::fragment(self : TextView) -> @richdoc.Slice? {
           Paragraph(text)
         }
       }
+      Disclosure(parts, _, _) => Paragraph(cut(0, parts))
       Grid(t) => {
         let w = t.align.length()
         let header = Array::makei(w, k => {

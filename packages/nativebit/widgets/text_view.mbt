@@ -26,6 +26,7 @@ priv struct TextViewBuild {
   options : TextViewOptions
   ui : Ui
   rows : TextRows
+  toggle_details : (String) -> Unit
   padding : Float
   on_link : (@markdown.Link) -> Unit
   highlight : ((@markdown.CodeBlock, Palette) -> Array[@engine.TextRun])?
@@ -89,7 +90,9 @@ pub fn Ui::text_view(
     math~,
     fence~,
   )
+  let details_tick = sc.signal(0)
   sc.effect(() => {
+    details_tick.get() |> ignore
     let now = source()
     sc.graph().untrack(() => sc.graph().batch(() => rows.update(now)))
   })
@@ -97,6 +100,10 @@ pub fn Ui::text_view(
     options,
     ui: self,
     rows,
+    toggle_details: key => {
+      rows.toggle_details(key)
+      details_tick.update(x => x + 1)
+    },
     padding,
     on_link,
     highlight,
@@ -368,6 +375,52 @@ fn TextViewBuild::row(
           _ => table
         }
       })
+    Disclosure(_, _, _) => {
+      let state = () => {
+        match cell.get().body {
+          Disclosure(inlines, open, key) => (inlines, open, key)
+          _ => ([], false, "")
+        }
+      }
+      let row = ui.add_box(sc, content, 0UL, layout={
+        ..column_layout(),
+        direction: Row,
+      })
+      let mark = ui.text(
+        sc,
+        row,
+        () => if state().1 { "▾ " } else { "▸ " },
+        size=text_size,
+        color=p => p.text_muted,
+      )
+      ui.driver.set_ax_hidden(mark, true) |> ignore
+      let toggle = () => (self.toggle_details)(state().2)
+      let node = self.words(
+        sc,
+        row,
+        () => state().0,
+        key=item_key(key, 0, 0),
+        press=toggle,
+      )
+      ui.driver.set_ax_hidden(node, true) |> ignore
+      // The text takes the pointer for selection; the press is the
+      // row's, so it is registered on the text as well.
+      row.bind_control_flags(() => @engine.ctrl_focusable)
+      ui.driver.on_action(row, toggle, keys=() => {
+        [
+          (return_chord(), toggle),
+          (@engine.chord_key(0U, @engine.vk_space), toggle),
+        ]
+      })
+      |> ignore
+      ui.driver.on_ax_expand(row, want => if want != state().1 { toggle() })
+      |> ignore
+      sc.effect(() => {
+        let (_, open, _) = state()
+        ui.driver.set_ax_role(row, Some(Disclosure(open))) |> ignore
+      })
+      ui.bind_ax_label(sc, row, () => @markdown.plain_text(state().0))
+    }
     Picture(image) => self.picture(sc, content, image)
     Formula(formula, soft~) =>
       self.formula(sc, content, item_key(key, 0, 0), formula, soft)
@@ -512,6 +565,7 @@ fn TextViewBuild::words(
   header~ : Bool = false,
   cell~ : Bool = false,
   align~ : @engine.TextAlign = Start,
+  press? : () -> Unit,
 ) -> @signal.NodeHandle {
   let ui = self.ui
   let (size, line_height) = if level > 0 {
@@ -535,7 +589,9 @@ fn TextViewBuild::words(
   let (node, text) = ui.rich_paragraph(
     sc,
     parent,
-    () => self.runs(inlines(), links, formulas, ui.palette.get(), struck),
+    () => {
+      self.runs(inlines(), links, formulas, ui.palette.get(), struck, press?)
+    },
     size~,
     color~,
     wrap=true,
@@ -669,6 +725,7 @@ fn TextViewBuild::runs(
   formulas : TextFormulas?,
   palette : Palette,
   struck : Bool,
+  press? : () -> Unit,
 ) -> Array[RichRun] {
   links.update(inlines)
   let boxes = formulas.map_or([], f => (f.update)(inlines))
@@ -693,20 +750,46 @@ fn TextViewBuild::runs(
         span.text,
         color?=if picture && span.link is None {
           Some(palette.text_muted)
+        } else if press is Some(_) && span.link is None {
+          Some(palette.text_primary)
         } else {
           None
         },
-        background=if span.code {
+        background=if span.code || span.tag is @markdown.Keyboard {
           mix_color(palette.bg_hover, palette.bg_input, 128)
+        } else if span.tag is @markdown.Marked {
+          mix_color(palette.warning, palette.bg_surface, 96)
         } else {
           @nb.Color::transparent()
         },
         weight?=if span.strong { Some(Semibold) } else { None },
         italic?=if span.emphasis || picture { Some(true) } else { None },
-        family?=if span.code { Some(Mono) } else { None },
-        scale=if span.code { 0.88 } else { 1.0 },
+        family?=if span.code || span.tag is @markdown.Keyboard {
+          Some(Mono)
+        } else {
+          None
+        },
+        scale=if span.code {
+          0.88
+        } else if span.tag is @markdown.Subscript ||
+          span.tag is @markdown.Superscript ||
+          span.tag is @markdown.Footnote {
+          0.78
+        } else {
+          1.0
+        },
+        underline?=if span.tag is @markdown.Underlined {
+          Some(true)
+        } else if press is Some(_) && span.link is None {
+          Some(false)
+        } else {
+          None
+        },
         strikethrough=span.strikethrough || struck,
-        on_press?=span.link.map(link => () => (self.on_link)(link)),
+        on_press?=match span.link {
+          Some(link) => Some(() => (self.on_link)(link))
+          None => press
+        },
         key?=if span.link is Some(_) { Some(links.known[at].key) } else { None },
         joined~,
       ),

@@ -809,3 +809,156 @@ test "wide Markdown tables retain the last selected cell beyond one rich table" 
   assert_true(r.view.selected_html().contains("Last"))
   assert_true(r.view.selected_markdown().contains("Last"))
 }
+
+///|
+test "a details summary opens and closes its body" {
+  let md = "<details>\n<summary>More</summary>\n\nHidden body text.\n\n</details>\n\nAfter."
+  let r = reader(Markdown(md), false)
+  let labels = () => r.ax().map(a => a.label)
+  assert_true(labels().any(l => l.contains("More")))
+  assert_true(!labels().any(l => l.contains("Hidden body text.")))
+  let row = r.ax().filter(a => a.role == 27U)
+  assert_eq(row.map(a => (a.label, has(a.flags, ax_expanded))), [
+    ("More", false),
+  ])
+  let at = r.point("▸ ", 0)
+  r.f.click_at(at.0, at.1)
+  r.frame()
+  assert_true(labels().any(l => l.contains("Hidden body text.")))
+  assert_eq(
+    r.ax().filter(a => a.role == 27U).map(a => has(a.flags, ax_expanded)),
+    [true],
+  )
+  let at = r.point("▾ ", 0)
+  r.f.click_at(at.0, at.1)
+  r.frame()
+  assert_true(!labels().any(l => l.contains("Hidden body text.")))
+}
+
+///|
+test "details that start open show their body" {
+  let md = "<details open>\n<summary>Shown</summary>\n\nVisible body.\n\n</details>"
+  let r = reader(Markdown(md), false)
+  assert_true(r.ax().any(a => a.label.contains("Visible body.")))
+  assert_eq(
+    r.ax().filter(a => a.role == 27U).map(a => has(a.flags, ax_expanded)),
+    [true],
+  )
+}
+
+///|
+test "streamed details show the same rows as a fresh view at every prefix" {
+  let full = "First.\n\n<details open>\n<summary>One</summary>\n\nBody one.\n\n</details>\n\nMiddle.\n\n<details>\n<summary>Two</summary>\n\nBody two.\n\n</details>\n\nLast.\n\nEnd.\n\nReally."
+  let texts = (r : Reader) => {
+    r.ax().map(a => a.label).filter(l => l != "" && l != "Article")
+  }
+  let r = reader(Growing(""), false)
+  let mut bad = 0
+  for n in 1..<=full.length() {
+    let part = full[:n].to_owned()
+    r.source.set(Growing(part))
+    r.frame()
+    let fresh = reader(Growing(part), false)
+    if texts(r) != texts(fresh) {
+      bad += 1
+    }
+  }
+  assert_eq(bad, 0)
+}
+
+///|
+test "a summary still opens after streaming" {
+  let full = "<details>\n<summary>One</summary>\n\nBody one.\n\n</details>\n\nMiddle.\n\nLast.\n\nEnd."
+  let r = reader(Growing(""), false)
+  for n in [10, 40, 60, full.length()] {
+    r.source.set(Growing(full[:n].to_owned()))
+    r.frame()
+  }
+  let at = r.point("▸ ", 0)
+  r.f.click_at(at.0, at.1)
+  r.frame()
+  assert_true(r.ax().any(a => a.label.contains("Body one.")))
+}
+
+///|
+test "opening one details does not move another's state" {
+  let md = "<details>\n<summary>A</summary>\n\n<details>\n<summary>N</summary>\n\nBody N.\n\n</details>\n\n</details>\n\n<details>\n<summary>B</summary>\n\nBody B.\n\n</details>\n\nEnd."
+  let r = reader(Markdown(md), false)
+  let labels = () => r.ax().map(a => a.label)
+  let at = r.point("▸ ", 0)
+  // The first summary on the page is A; open B by its own mark instead:
+  // marks are identical, so press by summary position via labels order.
+  ignore(at)
+  let b = r.ax().filter(a => a.role == 27U)
+  assert_eq(b.map(a => a.label), ["A", "B"])
+  // Open B through its row's text point.
+  let at_b = r.point("B", 0)
+  r.f.click_at(at_b.0, at_b.1)
+  r.frame()
+  assert_true(labels().any(l => l.contains("Body B.")))
+  assert_true(!labels().any(l => l.contains("Body N.")))
+}
+
+///|
+test "an author's own hash link reaches the app" {
+  let heard : Array[String] = []
+  let r = reader(Markdown("[Go](#details) now"), false, on_link=l => {
+    heard.push(l.url)
+  })
+  let at = r.point("Go now", 0)
+  r.f.click_at(at.0, at.1)
+  r.frame()
+  assert_eq(heard, ["#details"])
+}
+
+///|
+test "footnote references and their notes keep unique keys" {
+  let r = reader(
+    Markdown("Notes[^one] here.\n\n[^one]: The first note.\n"),
+    true,
+  )
+  r.frame()
+  assert_eq(r.f.driver.scene().duplicate_key_count(), 0)
+}
+
+///|
+test "details keep the focus when a key turns them" {
+  let r = reader(
+    Markdown("<details>\n<summary>A</summary>\n\nBody.\n\n</details>\n\nEnd."),
+    false,
+  )
+  let shown = () => {
+    r
+    .ax()
+    .filter(a => a.role == 27U)
+    .map(a => {
+      (has(a.flags, ax_expanded), r.f.focused().idx == a.packed.to_int())
+    })
+  }
+  // The first Tab goes to the text, which can be selected.
+  for _ in 0..<2 {
+    r.f.press(@engine.vk_tab) |> ignore
+    r.frame()
+  }
+  assert_eq(shown(), [(false, true)])
+  for open in [true, false, true] {
+    r.f.press(@engine.vk_space) |> ignore
+    r.frame()
+    assert_eq(shown(), [(open, true)])
+  }
+}
+
+///|
+test "another text begins with its own details closed" {
+  let details = (name : String) => {
+    "<details>\n<summary>\{name}</summary>\n\nBody of \{name}.\n\n</details>\n\nEnd."
+  }
+  let r = reader(Markdown(details("A")), false)
+  let at = r.point("A", 0)
+  r.f.click_at(at.0, at.1)
+  r.frame()
+  assert_true(r.ax().any(a => a.label.contains("Body of A.")))
+  r.source.set(Markdown(details("B")))
+  r.frame()
+  assert_true(!r.ax().any(a => a.label.contains("Body of B.")))
+}

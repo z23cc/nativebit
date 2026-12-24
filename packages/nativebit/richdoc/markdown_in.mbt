@@ -186,6 +186,10 @@ fn Collector::markdown_blocks(
         self.add_table(levels[:], columns, rows, header=true)
       }
       Rule => self.add(levels[:], Divider)
+      Details(_, summary, blocks) => {
+        self.add(levels[:], Paragraph(self.from_markdown(summary)))
+        self.markdown_blocks(blocks, levels)
+      }
     }
   }
 }
@@ -209,7 +213,7 @@ fn Collector::from_markdown(
           bold: span.strong,
           italic: span.emphasis,
           strike: span.strikethrough,
-          code: span.code,
+          code: span.code || span.tag is @markdown.Keyboard,
           link: link_of(span.link),
         })
       Image(image) => {

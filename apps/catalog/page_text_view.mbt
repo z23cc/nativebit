@@ -53,6 +53,32 @@ let reading_text : String =
   #|HTML stays text: <b>bold</b>.
 
 ///|
+let formula_text : String =
+  #|The mean moves with the sample, and its error shrinks with the root of $n$:
+  #|
+  #|$$\bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i, \qquad \mathrm{SE} = \frac{s}{\sqrt{n}}$$
+  #|
+  #|The chance that a visitor buys is a curve between 0 and 1:
+  #|
+  #|\[
+  #|p(\mathbf{x}) = \frac{1}{1 + e^{-(\beta_0 + \boldsymbol{\beta}^{\top} \mathbf{x})}}
+  #|\]
+  #|
+  #|中文也可以写在公式里：
+  #|
+  #|$$\text{转化率} = \frac{\text{下单人数}}{\text{访问人数}} \times 100\%, \qquad f(x) = \begin{cases} 1 & \text{如果 } x > 0 \\ 0 & \text{否则} \end{cases}$$
+  #|
+  #|> A formula in a quote takes its softer color:
+  #|>
+  #|> $$\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}$$
+  #|
+  #|- In a list, one that is wider than the view scrolls sideways:
+  #|
+  #|  $$\begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix} \begin{pmatrix} x \\ y \end{pmatrix} = \begin{pmatrix} x\cos\theta - y\sin\theta \\ x\sin\theta + y\cos\theta \end{pmatrix}, \qquad \left| \frac{\partial (u, v)}{\partial (x, y)} \right| = \left| \begin{matrix} u_x & u_y \\ v_x & v_y \end{matrix} \right| = u_x v_y - u_y v_x$$
+  #|
+  #|What it cannot set stays as it was written: $$\unknown{x}$$
+
+///|
 /// Colors the comments, strings and keywords of a small sample. An app would use a real one.
 fn highlight(
   code : String,
@@ -138,6 +164,23 @@ fn text_view_page(
       }
     })
   })
+  d.section(
+    sc,
+    page,
+    "Formulas",
+    "TeX between dollar signs. A formula is one character to the selection, and copies as its TeX.",
+    body => {
+      ui.text_view(
+        sc,
+        body,
+        4015UL,
+        () => Markdown(formula_text),
+        math=@tex.markdown(),
+        label="Formulas",
+      )
+      |> ignore
+    },
+  )
   d.section(
     sc,
     page,

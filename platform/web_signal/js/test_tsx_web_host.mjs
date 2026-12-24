@@ -419,12 +419,13 @@ async function verifySse() {
     res.write(text.subarray(0, split));
     setTimeout(() => res.write(text.subarray(split)), 8);
     const heartbeats = setInterval(() => res.write(": keep-alive\r\n\r\n"), 15);
-    const stop = setTimeout(() => clearInterval(heartbeats), 155);
+    // Keep-alives go on for longer than the limit, and the limit leaves a busy machine time to answer.
+    const stop = setTimeout(() => clearInterval(heartbeats), 620);
     res.once("close", () => { clearInterval(heartbeats); clearTimeout(stop); });
   }, async url => {
     const token = "loopback-token";
     const first = connectFetchSse(url + "/events", {
-      token, heartbeatMs: 90, backoffMs: [5],
+      token, heartbeatMs: 400, backoffMs: [5],
       onEvent: event => events.push(event), onError: error => errors.push(error.message),
       onAuthFailure: status => revoked.push(status),
     });

@@ -70,7 +70,6 @@ ROOTS = (
     f"{SDK}/graphics",
     f"{SDK}/charts",
     f"{SDK}/timeline",
-||||||| parent of 9d9cd2a0 (Document the math package and check its font in CI)
     f"{SDK}/math",
     f"{SDK}/extensions",
     "apps/catalog",

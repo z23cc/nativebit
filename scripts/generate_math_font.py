@@ -292,8 +292,9 @@ def check() -> list[str]:
     # The whole file is compared, so nothing else can hide in it.
     if text.encode() != generated(bytes.fromhex("".join(pieces).replace("\\x", ""))):
         wrong.append("pack.mbt")
-    license_file = PACKAGE / "LICENSE-OFL"
-    if hashlib.sha256(license_file.read_bytes()).hexdigest() != SOURCES[LICENSE][1]:
+    # A checkout on Windows may have other line ends.
+    license_text = (PACKAGE / "LICENSE-OFL").read_bytes().replace(b"\r\n", b"\n")
+    if hashlib.sha256(license_text).hexdigest() != SOURCES[LICENSE][1]:
         wrong.append("LICENSE-OFL")
     return wrong
 

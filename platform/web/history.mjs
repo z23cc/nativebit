@@ -1,9 +1,10 @@
 // Optional startApp hook. Compose with connectLaunch when the app has a protocol.
-export function connectHistory(context, { base, setup } = {}) {
+export function connectHistory(context, { base, setup, registration } = {}) {
   const { canvas, wake } = context;
   const doc = canvas.ownerDocument, view = doc.defaultView;
   const { location, history } = view;
   const heads = pageHeads(doc);
+  const updates = siteUpdates(view, registration, wake);
   let root;
   try { root = new URL(base ?? doc.querySelector("base[href]")?.href ?? ".", location.href); }
   catch { root = new URL("about:blank"); }
@@ -53,6 +54,7 @@ export function connectHistory(context, { base, setup } = {}) {
     imports: {
       ...hooks?.imports,
       ...heads,
+      ...updates,
       history_read: read, history_write: write, history_dirty: dirty, history_stop: stop,
       history_watch(f) {
         notify = f;
@@ -71,7 +73,7 @@ export function connectHistory(context, { base, setup } = {}) {
       hooks?.beforeStep?.();
       if (pending) { pending = false; notify?.(read()); }
     },
-    dispose() { heads.page_drop(0); stop(); hooks?.dispose?.(); },
+    dispose() { updates.update_stop(); heads.page_drop(0); stop(); hooks?.dispose?.(); },
   };
 }
 
@@ -132,5 +134,53 @@ function pageHeads(doc) {
       return serial;
     },
     page_drop(id) { if (!id) live.clear(); else if (!live.delete(id)) return; refresh(); },
+  };
+}
+
+// The registration is shared. Consent belongs only to this tab and worker.
+function siteUpdates(view, reg, wake) {
+  let callback, installing, offered, requested;
+  const sw = reg && view.navigator.serviceWorker;
+  function check() {
+    if (installing !== reg.installing) {
+      installing?.removeEventListener("statechange", check);
+      installing = reg.installing;
+      installing?.addEventListener("statechange", check);
+    }
+    const next = reg.waiting;
+    if (next && reg.active && next !== offered && callback) {
+      offered = next;
+      callback();
+      wake();
+    }
+  }
+  function changed() {
+    if (requested && sw.controller === requested) {
+      stop();
+      view.location.reload();
+    }
+  }
+  function stop() {
+    reg?.removeEventListener("updatefound", check);
+    installing?.removeEventListener("statechange", check);
+    sw?.removeEventListener("controllerchange", changed);
+    callback = installing = offered = requested = null;
+  }
+  return {
+    update_watch(fn) {
+      if (!sw || callback) return 0;
+      callback = fn;
+      reg.addEventListener("updatefound", check);
+      sw.addEventListener("controllerchange", changed);
+      check();
+      return 1;
+    },
+    update_take() {
+      if (requested || !offered || offered !== reg.waiting) return 0;
+      requested = offered;
+      try { requested.postMessage("nb:activate"); return 1; }
+      catch { requested = null; return 0; }
+    },
+    update_stop: stop,
   };
 }

@@ -67,3 +67,32 @@ pub fn page_head(
   scope.on_cleanup(() => drop_head(id))
   true
 }
+
+///|
+fn watch_update(callback : FuncRef[() -> Unit]) -> Bool = "host" "update_watch"
+
+///|
+fn stop_update() -> Unit = "host" "update_stop"
+
+///|
+let offer : Ref[(() -> Unit)?] = Ref(None)
+
+///|
+/// One listener per app. False if unsupported or already listening.
+pub fn on_update(scope : @signal.Scope, waiting : () -> Unit) -> Bool {
+  guard !scope.is_disposed() && offer.val is None else { return false }
+  offer.val = Some(waiting)
+  guard watch_update(fn() { if offer.val is Some(f) { f() } }) else {
+    offer.val = None
+    return false
+  }
+  scope.on_cleanup(() => {
+    offer.val = None
+    stop_update()
+  })
+  true
+}
+
+///|
+/// Request activation of the offered version. Only this tab will reload.
+pub fn take_update() -> Bool = "host" "update_take"

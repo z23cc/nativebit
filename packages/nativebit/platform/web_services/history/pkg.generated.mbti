@@ -8,7 +8,11 @@ import {
 // Values
 pub fn history(@signal.Scope, leave? : @z23cc/nativebit/services/history.Leave) -> @z23cc/nativebit/services/history.History
 
+pub fn on_update(@signal.Scope, () -> Unit) -> Bool
+
 pub fn page_head(@signal.Scope, String, canonical? : String, description? : String, keywords? : String, robots? : String, language? : String) -> Bool
+
+pub fn take_update() -> Bool
 
 // Errors
 

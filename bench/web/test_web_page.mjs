@@ -4,7 +4,15 @@ import { readFile } from "node:fs/promises";
 import { engines } from "./engines.mjs";
 
 const source = await readFile(new URL("../../platform/web/history.mjs", import.meta.url));
+let version = 1;
 const server = createServer((req, res) => {
+  if (req.url === "/worker.js") {
+    res.setHeader("Content-Type", "text/javascript");
+    res.setHeader("Cache-Control", "no-store");
+    return res.end(`// version ${version}
+      onmessage = e => { if (e.data === "nb:activate") e.waitUntil(self.skipWaiting()); };
+      onactivate = e => e.waitUntil(clients.claim());`);
+  }
   if (req.url === "/history.mjs") {
     res.setHeader("Content-Type", "text/javascript");
     return res.end(source);
@@ -46,6 +54,42 @@ try {
         ["Inbox", "Mail", url+"/inbox", "en"], ["Third","Original","",""], ["Site","Original","",""],
       ]);
       console.log("PAGE_HEAD_PASS",engine.name());
+      await updates(await browser.newContext());
+      console.log("PAGE_UPDATE_PASS",engine.name());
     } finally { await browser.close(); }
   }
 } finally { server.close(); }
+
+async function updates(context) {
+  const open = async () => {
+    const p = await context.newPage();
+    await p.addInitScript(() => sessionStorage.loads = Number(sessionStorage.loads || 0) + 1);
+    await p.goto(url);
+    await p.evaluate(async () => {
+      const {connectHistory} = await import("/history.mjs");
+      const sw = navigator.serviceWorker;
+      window.registration = await sw.register("/worker.js");
+      await sw.ready;
+      if (!sw.controller) await new Promise(resolve => sw.addEventListener("controllerchange", resolve, {once:true}));
+      window.seen = 0;
+      window.hooks = connectHistory({canvas:document.querySelector("canvas"), wake(){}}, {registration});
+      if (!hooks.imports.update_watch(() => seen++)) throw Error("watch failed");
+    });
+    return p;
+  };
+  const a = await open();
+  version++;
+  await a.evaluate(() => registration.update());
+  await a.waitForFunction(() => seen === 1);
+  const b = await open(); // Already waiting on mount.
+  await b.waitForFunction(() => seen === 1);
+  await b.evaluate(() => navigator.serviceWorker.oncontrollerchange = () => window.changed = true);
+  const loaded = a.waitForEvent("load");
+  assert.deepEqual(await a.evaluate(() => [hooks.imports.update_take(),hooks.imports.update_take()]), [1,0]);
+  await loaded;
+  await b.waitForFunction(() => window.changed);
+  assert.equal(await a.evaluate(() => sessionStorage.loads), "2");
+  assert.equal(await b.evaluate(() => sessionStorage.loads), "1");
+  assert.equal(await b.evaluate(() => hooks.imports.update_take()), 0);
+  await context.close();
+}

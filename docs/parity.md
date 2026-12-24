@@ -175,7 +175,7 @@ moon run --target native apps/catalog_mac
 |---|---|---|
 | 异步派生值与失败占位 | 有 | [async_value 和 async_view](actions.md#派生值与异步加载) 支持进度、取消、重试，刷新保留已有视图 |
 | 可写派生值 | 有 | [writable_memo](actions.md#派生值与异步加载) 允许手动赋值，来源变化后重新计算 |
-| 关键帧与布局动画 | 部分 | [关键帧](animation.md#关键帧与颜色)支持分段缓动、重复、往返和颜色插值。[布局动画](animation.md#布局动画)支持位置与尺寸过渡、新增淡入。普通节点退出和共享元素待补 |
+| 关键帧与布局动画 | 部分 | [关键帧](animation.md#关键帧与颜色)支持分段缓动、重复、往返和颜色插值。[布局动画](animation.md#布局动画)支持位置与尺寸过渡、新增淡入。[普通节点退出](animation.md#退出)支持淡出与同键返回，共享元素待补 |
 | 共享元素动画 | 未排期 | 同一元素不能从一页飞到另一页 |
 | 应用字体 | 部分 | macOS、Windows、Web 支持[注册 TTF、OTF 和已安装字体](text.md#应用字体)，含多个字重和可变字重。枚举 `FontFamily` 新增 `App(_)`。字体特性和其他可变轴待补 |
 | 画布文字 | 有 | [`text_cache` 和 `Canvas::text`](vector.md#画布文字) 量字、写字和描边文字，可随画布旋转。彩色表情不支持 |

@@ -16,6 +16,7 @@ struct Scope {
   nodes : Array[Node]
   mut parent : Scope?
   mut context_parent : Scope?
+  mut departure : (() -> Unit)?
   mut disposed : Bool
   mut shown : (() -> Bool)?
   mut providers : Map[UInt64, () -> Unit]?
@@ -31,6 +32,7 @@ pub fn Scope::root(graph : Graph) -> Scope {
     nodes: [],
     parent: None,
     context_parent: None,
+    departure: None,
     disposed: false,
     shown: None,
     providers: None,
@@ -54,6 +56,7 @@ pub fn Scope::child(self : Scope) -> Scope {
       nodes: [],
       parent: None,
       context_parent: None,
+      departure: None,
       disposed: true,
       shown: None,
       providers: None,
@@ -66,6 +69,7 @@ pub fn Scope::child(self : Scope) -> Scope {
     nodes: [],
     parent: Some(self),
     context_parent: Some(self),
+    departure: None,
     disposed: false,
     shown: None,
     providers: None,
@@ -143,6 +147,7 @@ pub fn Scope::dispose(self : Scope) -> Unit {
     return
   }
   self.disposed = true
+  self.depart()
   self.graph.live_scopes = self.graph.live_scopes - 1
   // Unlink from the parent before anything else, so a parent that outlives many
   // mount/unmount cycles does not grow one dead child entry per cycle.

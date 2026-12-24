@@ -807,6 +807,14 @@ fn[H : HostPass] Scene::encode_node_ext(
     c = self.next_sibling[c]
   }
 
+  if pass.trailing(slot) is Some(roots) {
+    for child in roots {
+      self.encode_node_ext(
+        child, child_ox, child_oy, m, eff_opacity, st_opt, ext, effective_caps, scale,
+        child_clip, active_rclips, turn, enc, pass,
+      )
+    }
+  }
   if pushed_rclip {
     for _i = 0; _i < 8; _i = _i + 1 {
       let _ = active_rclips.pop()

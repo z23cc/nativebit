@@ -941,7 +941,11 @@ pub fn FrameArena::set_virtual_list(Self, Int32, Double, Int32, Int32, Double, I
 type Glides
 pub fn Glides::accept(Self) -> Unit
 pub fn Glides::encode(Self, Float, Float, Float, @nativebit.Color, UInt32, Map[UInt64, UInt64]) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError
+pub fn Glides::finish_exits(Self, Bool) -> Unit
+pub fn Glides::hold(Self, StableId, () -> Unit) -> Bool
+pub fn Glides::leave(Self, StableId) -> Unit
 pub fn Glides::new(Scene) -> Self
+pub fn Glides::on_exit(Self, StableId, Curve) -> Bool
 pub fn Glides::stage(Self, UInt64, (Float, Float), Bool) -> Bool
 pub fn Glides::watch(Self, StableId, Curve) -> Bool
 

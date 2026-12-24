@@ -418,20 +418,7 @@ pub fn Scene::remove_subtree(self : Scene, id : StableId) -> Bool {
   let slot = id.idx
   let parent = self.parents[slot]
   if parent >= 0 {
-    if self.first_child[parent] == slot {
-      self.first_child[parent] = self.next_sibling[slot]
-    } else {
-      let mut prev = self.first_child[parent]
-      while prev >= 0 && self.next_sibling[prev] != slot {
-        prev = self.next_sibling[prev]
-      }
-      if prev >= 0 {
-        self.next_sibling[prev] = self.next_sibling[slot]
-      }
-    }
-    if self.text_slot[parent] == slot {
-      self.text_slot[parent] = -1
-    }
+    self.unlink_child(slot, parent)
   } else if self.root.idx == slot {
     self.root = StableId::invalid()
   }
@@ -1043,4 +1030,24 @@ pub fn Scene::detach_only_child(
   self.parents[child.idx] = -1
   self.mark_structural_change(parent.idx)
   true
+}
+
+///|
+fn Scene::unlink_child(self : Scene, slot : Int32, parent : Int32) -> Unit {
+  if self.first_child[parent] == slot {
+    self.first_child[parent] = self.next_sibling[slot]
+  } else {
+    let mut prev = self.first_child[parent]
+    while prev >= 0 && self.next_sibling[prev] != slot {
+      prev = self.next_sibling[prev]
+    }
+    if prev >= 0 {
+      self.next_sibling[prev] = self.next_sibling[slot]
+    }
+  }
+  if self.text_slot[parent] == slot {
+    self.text_slot[parent] = -1
+  }
+  self.parents[slot] = -1
+  self.next_sibling[slot] = -1
 }

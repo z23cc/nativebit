@@ -511,10 +511,17 @@ fn SceneDriver::add_picture(
       }
     }
     self.graph.run_or_defer(() => {
-      if board.host is Some(host) {
-        (picture.drop)(host)
+      let release = () => {
+        if board.host is Some(host) {
+          (picture.drop)(host)
+        }
+        self.forget_surface(picture)
       }
-      self.forget_surface(picture)
+      if self.workbench is Some({ motion: Some({ glides: Some(g), .. }), .. }) &&
+        g.hold(id, release) {
+        return
+      }
+      release()
     })
   })
   self.surface_ext() |> ignore

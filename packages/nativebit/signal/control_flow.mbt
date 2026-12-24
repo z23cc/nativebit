@@ -45,6 +45,9 @@ pub fn show_in(
       // Detach before disposing: `replace_children` frees the branch subtree in
       // one pass, and the handle cleanups are guarded, so disposing afterwards
       // only releases subscriptions and scopes.
+      for sc in branch {
+        sc.depart()
+      }
       parent.write_slot(slot, []) |> ignore
       for sc in branch {
         sc.dispose()
@@ -109,6 +112,9 @@ pub fn for_each_in(
     }
     for k in dropped {
       mounted.remove(k)
+    }
+    for sc in leaving {
+      sc.depart()
     }
     parent.write_slot(slot, ordered) |> ignore
     for sc in leaving {

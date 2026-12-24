@@ -130,6 +130,9 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
         }
       },
       on_submit=res => {
+        if res is Retry {
+          return
+        }
         guard res is Accepted else {
           book.wake = true
           return
@@ -144,6 +147,9 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
         }
       },
       teardown=() => {
+        if book.glides is Some(g) {
+          g.finish_exits(true)
+        }
         lifetime.dispose()
         for v in values {
           v.live = false

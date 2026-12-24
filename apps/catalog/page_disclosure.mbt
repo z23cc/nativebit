@@ -46,6 +46,7 @@ fn disclosure_page(
       next => expanded.set(next),
       (s, region) => {
         motion.glide(region, curve) |> ignore
+        motion.exit(region, curve) |> ignore
         let line = (label : String, amount : String) => {
           let row = ui.surface(s, region, layout={
             ..@engine.LayoutStyle::default(),

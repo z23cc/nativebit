@@ -29,14 +29,28 @@ priv struct Projection {
 struct Glides {
   scene : Scene
   items : Map[Int32, GlideItem]
+  ghosts : Array[Ghost]
+  exits : Map[UInt64, (MotionTrack, Projection)]
+  mut used : Int32
   draw : Map[Int32, Projection]
+  trailing : Map[Int32, Array[Int32]]
   mut viewport : (Float, Float)?
   mut next : (Float, Float)
 }
 
 ///|
 pub fn Glides::new(scene : Scene) -> Glides {
-  { scene, items: Map([]), draw: Map([]), viewport: None, next: (0, 0), }
+  {
+    scene,
+    items: Map([]),
+    ghosts: [],
+    used: 0,
+    exits: Map([]),
+    trailing: Map([]),
+    draw: Map([]),
+    viewport: None,
+    next: (0, 0),
+  }
 }
 
 ///|
@@ -138,7 +152,7 @@ pub fn Glides::stage(
   let still = still || (self.viewport is Some(old) && old != viewport)
   self.draw.clear()
   let dead = []
-  let mut moving = false
+  let mut moving = self.stage_exits(now, still)
   for slot, item in self.items {
     if !scene.is_valid(item.id) {
       dead.push(slot)
@@ -184,6 +198,14 @@ pub fn Glides::stage(
 ///|
 pub fn Glides::accept(self : Glides) -> Unit {
   self.viewport = Some(self.next)
+  self.finish_exits(false)
+  for pk, entry in self.exits {
+    let i = unpack_stable_id(pk).idx
+    let frame = self.draw
+      .get(i)
+      .unwrap_or({ rect: self.scene.rects[i], alpha: 1, clip: false, })
+    self.exits[pk] = (entry.0, frame)
+  }
   for _, item in self.items {
     item.accepted = item.staged
     if item.enter && self.scene.presented_rect(item.id) is Some(_) {
@@ -196,6 +218,7 @@ pub fn Glides::accept(self : Glides) -> Unit {
 priv struct GlidePass {
   sidecar : SidecarEncoder
   draw : Map[Int32, Projection]
+  trailing : Map[Int32, Array[Int32]]
 }
 
 ///|
@@ -256,7 +279,7 @@ pub fn Glides::encode(
     clear,
     caps,
     revs,
-    sidecar => GlidePass::{ sidecar, draw: self.draw, },
+    sidecar => GlidePass::{ sidecar, draw: self.draw, trailing: self.trailing, },
     reuse_frame=capture,
   )
   if capture {

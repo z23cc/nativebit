@@ -268,5 +268,9 @@
   "PdfPages": "Seiten",
   "PdfOutline": "Inhalt",
   "PdfPrepare": "Druck vorbereiten",
-  "PdfPrint": "Seite drucken"
+  "PdfPrint": "Seite drucken",
+  "StepPosition": "Schritt {index} von {count}",
+  "CurrentStep": "{name}, aktueller Schritt",
+  "DoneStep": "{name}, abgeschlossen",
+  "ErrorStep": "{name}, Fehler"
 }

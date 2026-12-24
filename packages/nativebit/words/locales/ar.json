@@ -300,5 +300,9 @@
   "PdfPages": "الصفحات",
   "PdfOutline": "الفهرس",
   "PdfPrepare": "تجهيز الصفحة للطباعة",
-  "PdfPrint": "طباعة الصفحة"
+  "PdfPrint": "طباعة الصفحة",
+  "StepPosition": "الخطوة {index} من {count}",
+  "CurrentStep": "{name}، الخطوة الحالية",
+  "DoneStep": "{name}، مكتملة",
+  "ErrorStep": "{name}، خطأ"
 }

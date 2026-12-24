@@ -260,5 +260,9 @@
   "PdfPages": "页面",
   "PdfOutline": "目录",
   "PdfPrepare": "准备打印本页",
-  "PdfPrint": "打印本页"
+  "PdfPrint": "打印本页",
+  "StepPosition": "第 {index} 步，共 {count} 步",
+  "CurrentStep": "{name}，当前步骤",
+  "DoneStep": "{name}，已完成",
+  "ErrorStep": "{name}，有错误"
 }

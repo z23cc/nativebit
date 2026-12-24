@@ -276,5 +276,9 @@
   "PdfPages": "עמודים",
   "PdfOutline": "תוכן עניינים",
   "PdfPrepare": "הכנה להדפסת העמוד",
-  "PdfPrint": "הדפסת העמוד"
+  "PdfPrint": "הדפסת העמוד",
+  "StepPosition": "שלב {index} מתוך {count}",
+  "CurrentStep": "{name}، השלב הנוכחי",
+  "DoneStep": "{name}، הושלם",
+  "ErrorStep": "{name}، שגיאה"
 }

@@ -135,6 +135,8 @@ pub fn slider_update(SliderModel, SliderEvent, min? : Double, max? : Double, ste
 
 pub fn split_pane_update(SplitPaneModel, SplitPaneEvent, min_pt? : Float, max_pt~ : Float, step_pt? : Float, page_pt? : Float) -> (SplitPaneModel, SplitPaneOutcome)
 
+pub fn step_state(Int32, Int32, Bool, Bool) -> StepState
+
 pub fn tab_drop_index(Array[(Float, Float)], Int32, Float) -> Int32
 
 pub fn tree_update(TreeModel, TreeEvent, Array[TreeItem], UInt64) -> (TreeModel, TreeOutcome)
@@ -1216,6 +1218,25 @@ pub(all) enum SplitPaneOutcome {
 }
 
 #derive(Eq, @debug.Debug)
+pub struct Step {
+  key : UInt64
+  label : String
+  description : String
+  disabled : Bool
+  error : Bool
+}
+pub fn Step::new(UInt64, String, description? : String, disabled? : Bool, error? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StepState {
+  Done
+  Current
+  Open
+  Error
+  Disabled
+}
+
+#derive(Eq, @debug.Debug)
 pub struct StripTab {
   key : UInt64
   label : String
@@ -1545,6 +1566,7 @@ pub fn Ui::spellcheck_rich(Self, @signal.Scope, RichEditor, SpellPort) -> Bool
 pub fn Ui::spinner(Self, @signal.Scope, @signal.NodeHandle, key? : UInt64, size_pt? : Float, label? : String, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::split_pane(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Float, (Float) -> Unit, on_commit? : (Float) -> Unit, min_pt? : Float, max_pt~ : Float, step_pt? : Float, page_pt? : Float, label? : String, haptics? : Bool, enabled? : () -> Bool, handle_pt? : Float) -> SplitPane
 pub fn Ui::status_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, (BarSlots) -> Unit, label? : String) -> @signal.NodeHandle
+pub fn Ui::stepper(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[Step], () -> Int32, on_open? : (UInt64) -> Unit, vertical? : Bool, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::stripes(Self, Float, Float, @nativebit.Color) -> @engine.BoxFill
 pub fn Ui::strokes(Self, @signal.Scope, @signal.NodeHandle, () -> Array[@engine.Stroke], alt? : String, key? : UInt64, layout? : @engine.LayoutStyle) -> StrokeLayer
 pub fn Ui::styled_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, runs~ : () -> Array[@engine.TextRun], size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
@@ -1697,6 +1719,10 @@ pub enum WidgetText {
   Page(Int32)
   CurrentPageNumber(Int32)
   PagePosition(Int32, Int32)
+  StepPosition(Int32, Int32)
+  CurrentStep(String)
+  DoneStep(String)
+  ErrorStep(String)
   Slide(Int32)
   SlidePosition(String, Int32, Int32)
   CurrentSlide(String)

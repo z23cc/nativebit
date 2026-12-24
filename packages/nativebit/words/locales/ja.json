@@ -260,5 +260,9 @@
   "PdfPages": "ページ",
   "PdfOutline": "目次",
   "PdfPrepare": "ページの印刷を準備",
-  "PdfPrint": "ページを印刷"
+  "PdfPrint": "ページを印刷",
+  "StepPosition": "ステップ {index} / {count}",
+  "CurrentStep": "{name}、現在のステップ",
+  "DoneStep": "{name}、完了",
+  "ErrorStep": "{name}、エラー"
 }

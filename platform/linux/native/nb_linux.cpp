@@ -240,7 +240,10 @@ struct Device : Textures {
 #include "nb_ime.h"
 struct Window;
 struct Dialog;
+struct Picture;
 struct App {
+  int nextImage = 0;
+  std::map<int,std::shared_ptr<Picture>> images;
   std::map<uint64_t,Dialog *> dialogs;
   void cancelDialogs(uint32_t window);
   Ledger ledger;
@@ -586,6 +589,7 @@ int64_t nb_host_app_create() {
 
 void nb_host_app_destroy(int64_t handle) {
   std::unique_ptr<App> app(reinterpret_cast<App *>(handle));
+  if (app) app->images.clear();
   if (app) app->cancelDialogs(0);
   while (app && !app->windows.empty())
     nb_host_window_destroy(reinterpret_cast<int64_t>(app->windows.begin()->second));
@@ -643,6 +647,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 #include "nb_drop.inc"
 #include "nb_access.inc"
 #include "nb_surfaces.inc"
+#include "nb_images.inc"
 #include "nb_text.inc"
 #include "nb_outline.inc"
 #include "nb_services.inc"

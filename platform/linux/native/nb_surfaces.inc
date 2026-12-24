@@ -126,3 +126,31 @@ uint32_t nb_host_app_bump_icon_epoch(int64_t app) {
   return ++d->epoch;
 }
 int32_t nb_host_app_icon_count(int64_t app) { return app ? int(device(app)->icons.size()) : 0; }
+
+uint32_t nb_linux_icon(int64_t app,const char *name,float px,uint32_t *epoch) {
+  auto display=gdk_display_get_default();
+  if (!display || !name || !(px>0 && px<=512) || strchr(name,'/')) return 0;
+  auto theme=gtk_icon_theme_get_for_display(display);
+  for (auto pair : {std::pair{"magnifyingglass","system-search-symbolic"},{"xmark","window-close-symbolic"},
+                    {"plus","list-add-symbolic"},{"minus","list-remove-symbolic"},{"trash","user-trash-symbolic"},
+                    {"folder","folder-symbolic"},{"star.fill","starred-symbolic"}})
+    if (!strcmp(name,pair.first)) name=pair.second;
+  if (!gtk_icon_theme_has_icon(theme,name)) return 0;
+  int n=std::max(1,int(std::lround(px)));
+  g_autoptr(GtkIconPaintable) icon=gtk_icon_theme_lookup_icon(theme,name,nullptr,n,1,
+      gtk_widget_get_default_direction(),GTK_ICON_LOOKUP_FORCE_SYMBOLIC);
+  g_autoptr(GFile) file=gtk_icon_paintable_get_file(icon);
+  if (!file || !gtk_icon_paintable_is_symbolic(icon)) return 0;
+  g_autoptr(GFileInputStream) stream=g_file_read(file,nullptr,nullptr);
+  if (!stream) return 0;
+  g_autoptr(GdkPixbuf) image=gdk_pixbuf_new_from_stream_at_scale(G_INPUT_STREAM(stream),n,n,true,nullptr,nullptr);
+  if (!image || !gdk_pixbuf_get_has_alpha(image)) return 0;
+  int w=gdk_pixbuf_get_width(image),h=gdk_pixbuf_get_height(image);
+  g_autofree uint8_t *mask=static_cast<uint8_t *>(g_try_malloc0(n*n));
+  if (!mask || w>n || h>n) return 0;
+  for (int y=0;y<h;y++) {
+    auto row=gdk_pixbuf_read_pixels(image)+gdk_pixbuf_get_rowstride(image)*y;
+    for (int x=0;x<w;x++) mask[(y+(n-h)/2)*n+x+(n-w)/2]=row[x*4+3];
+  }
+  return nb_host_register_r8_icon(app,n,n,mask,n*n,epoch);
+}

@@ -101,7 +101,8 @@ fn open(
       @signal.SurfaceHost::new(
         @native.WinSurfacePort::new(app, scale=() => metrics().2),
         caps=app.caps(),
-        icons=@native.WinIconPort::for_window(app, win),
+        icons=Icons::{ win, raw: @native.WinIconPort::for_window(app, win), },
+        images=@native.WinImagePort::new(app),
         fonts=app.fonts(),
         outlines=app.outlines(),
         reduced_motion=@native.prefers_reduced_motion,

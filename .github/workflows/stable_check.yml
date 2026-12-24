@@ -109,9 +109,10 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri ffmpeg libgtk-4-dev libsecret-1-dev libsoup-3.0-dev glib-networking ccache libdbusmenu-glib-dev gnome-keyring libxtst-dev libatspi2.0-dev at-spi2-core xvfb xauth weston dbus-daemon fonts-dejavu-core fonts-noto-color-emoji
+          sudo apt-get install -y --no-install-recommends libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri ffmpeg libgtk-4-dev adwaita-icon-theme librsvg2-common webp-pixbuf-loader libsecret-1-dev libsoup-3.0-dev glib-networking ccache libdbusmenu-glib-dev gnome-keyring libxtst-dev libatspi2.0-dev at-spi2-core xvfb xauth weston dbus-daemon fonts-dejavu-core fonts-noto-color-emoji
           LC_CTYPE=C.UTF-8 CXX=/usr/lib/ccache/g++ sh scripts/test_linux_host.sh
           python3 -B scripts/test_http_desktop.py
+          sh scripts/test_linux_images.sh _build/linux
           # Reuse the test object for each external project in the CLI suite.
           printf '%s\n' '#!/bin/sh' 'export LC_CTYPE=C.UTF-8' 'exec ccache g++ -Wall -Wextra -Werror -DNB_LINUX_TEST "$@"' > "$RUNNER_TEMP/nb-cxx"
           chmod +x "$RUNNER_TEMP/nb-cxx"

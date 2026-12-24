@@ -199,6 +199,12 @@ int main(int argc,char **argv) {
     while (true) g_main_context_iteration(nullptr,TRUE);
   }
   auto app = nb_host_app_create();
+  uint32_t iconEpoch=0;
+  auto themed=nb_linux_icon(app,"xmark",24,&iconEpoch);
+  assert(themed && nb_host_app_icon_count(app)==1);
+  nb_host_release_icon(app,themed,iconEpoch);
+  assert(!nb_host_app_icon_count(app) && !nb_linux_icon(app,"nb-missing-symbolic",24,&iconEpoch));
+  puts("LINUX_ICON_PASS");
   assert(app);
   assert(!nb_host_window_create_ex(app,NB_WINDOW_ROLE_AUXILIARY_NONACTIVATING,0,0,nullptr,0,320,200));
   auto window = nb_host_window_create(app,nullptr,0,320,200);

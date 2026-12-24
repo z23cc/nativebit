@@ -1,5 +1,6 @@
 #pragma once
 #include "../../common/nb_host_core.h"
+#include "../../common/nb_image.h"
 
 #ifdef NB_LINUX_TEST
 void nb_test_lose_device(int64_t app);
@@ -26,3 +27,4 @@ extern "C" void nb_linux_publish_fonts(int64_t);
 #include "../../common/nb_outline.h"
 extern "C" int nb_linux_app_outline(int64_t, const uint16_t *, int, const uint16_t *, int,
                                      const double *, int, int, double *, int);
+extern "C" uint32_t nb_linux_icon(int64_t,const char *,float,uint32_t *);

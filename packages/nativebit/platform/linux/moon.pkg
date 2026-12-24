@@ -1,6 +1,7 @@
 // The two existing binding packages describe the native host ABI. Linux links only its own C++ host.
 import {
   "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
   "z23cc/nativebit/host/dialog_codec",
   "z23cc/nativebit/runtime_abi",

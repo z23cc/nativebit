@@ -114,7 +114,11 @@ pub let plain : Language = language("||", strings=[], constants="")
 priv enum Mode {
   Block(String)
   Quote(String, Bool, Bool, String)
-  Here(String)
+  Here(String, String)
+  Percent(UInt16, String, String)
+  Document
+  Splice
+  Paren(Int32)
   Expr(Int32)
   Element(Bool, String)
   Body
@@ -183,6 +187,7 @@ priv struct Cursor {
   mut value : Bool
   mut expect : Kind?
   mut path : Bool
+  mut pending : Mode?
 }
 
 ///|
@@ -319,24 +324,56 @@ fn Cursor::quoted(
   let s = x.s
   let mut j = x.i
   while j < s.length() {
-    if s[j:].has_prefix(end[:]) {
+    if end != "" && s[j:].has_prefix(end[:]) {
+      if raw && end == "\"" && at(s, j + 1) == 34 {
+        j += 2
+        continue
+      }
       j += end.length()
+      if raw && end == "\"\"\"" {
+        while at(s, j) == 34 {
+          j += 1
+        }
+      }
       x.pop()
       x.value = true
       break
     }
-    if hole != "" && s[j:].has_prefix(hole[:]) {
+    if x.stack.last() is Some(Percent(open, _, _)) && open == s[j] {
+      x.stack.push(Percent(open, end, hole))
+      j += 1
+      break
+    }
+    if (hole == "$" || hole == "{$") && s[j] == 36 && word(at(s, j + 1)) {
+      x.take(j, Some(Literal)) |> ignore
+      j += 2
+      while word(at(s, j)) || digit(at(s, j)) {
+        j += 1
+      }
+      x.i = j
+      return
+    }
+    let marker = if hole == "$" { "${" } else { hole }
+    if marker != "" && s[j:].has_prefix(marker[:]) {
       if hole == "{" && s[j:].has_prefix("{{") {
         j += 2
         continue
       }
       x.take(j, Some(Literal)) |> ignore
-      x.stack.push(Expr(0))
-      x.i += hole.length()
+      x.stack.push(if hole.has_suffix("(") { Paren(0) } else { Expr(0) })
+      x.i += marker.length()
       x.value = false
       return
     }
-    j += if !raw && s[j] == 92 && j + 1 < s.length() { 2 } else { 1 }
+    if !raw && s[j] == 92 {
+      if j + 1 == s.length() && !multi {
+        x.take(j + 1, Some(Literal)) |> ignore
+        return
+      }
+      j += if j + 1 < s.length() { 2 } else { 1 }
+    } else {
+      j += 1
+    }
   }
   if !multi && j == s.length() && x.stack.last() is Some(Quote(_, false, _, _)) {
     x.pop()
@@ -375,16 +412,31 @@ fn Cursor::step(x : Cursor, l : Language) -> Unit {
       x.take(j, Some(Comment)) |> ignore
       return
     }
+    Some(Percent(_, end, hole)) => {
+      x.quoted(end, true, false, hole)
+      return
+    }
     Some(Quote(end, multi, raw, hole)) => {
       x.quoted(end, multi, raw, hole)
       return
     }
-    Some(Expr(depth)) if c == 125 || c == 123 => {
+    Some(Expr(depth)) | Some(Paren(depth)) if (if stack.last() is Some(Paren(_)) {
+        c is (40 | 41 | 91 | 93)
+      } else {
+        c is (123 | 125)
+      }) => {
+      let paren = c is (40 | 41 | 91 | 93)
       x.pop()
-      if c == 123 || depth > 0 {
-        stack.push(Expr(if c == 123 { depth + 1 } else { depth - 1 }))
+      let d = depth + (if c is (40 | 91 | 123) { 1 } else { -1 })
+      if d >= 0 {
+        stack.push(if paren { Paren(d) } else { Expr(d) })
       }
-      x.value = c == 125
+      if d < 0 &&
+        stack.last() is Some(Quote(_, _, _, "{{")) &&
+        at(s, i + 1) == 125 {
+        x.i += 1
+      }
+      x.value = c == 125 || c == 41
       x.i += 1
       return
     }
@@ -444,6 +496,12 @@ pub fn Scanner::line(
     return (tokens, initial)
   }
   let stack = self.states[initial].copy()
+  if space(s, 0) == s.length() {
+    match stack.last() {
+      Some(Quote(_, false, _, _)) | Some(Splice) => stack.pop() |> ignore
+      _ => ()
+    }
+  }
   let x : Cursor = {
     s,
     i: 0,
@@ -453,6 +511,7 @@ pub fn Scanner::line(
     value: false,
     expect: None,
     path: false,
+    pending: None,
   }
   while x.i < s.length() {
     let l = match stack.get(0) {
@@ -461,6 +520,12 @@ pub fn Scanner::line(
     }
     x.step(l)
     guard x.i >= 0 && stack.length() <= 16 else { return (tokens, -1) }
+  }
+  if x.pending is Some(m) {
+    if stack.length() >= 16 {
+      return (tokens, -1)
+    }
+    stack.push(m)
   }
   guard !stack.is_empty() else { return (tokens, 0) }
   let id = self.ids.get_or_init(stack, () => {

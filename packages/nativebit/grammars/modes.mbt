@@ -20,6 +20,12 @@ fn rust_extra(x : Cursor, _ : Language) -> Bool {
 fn pattern(x : Cursor, _ : Language) -> Bool {
   let s = x.s
   let i = x.i
+  if i == 0 && x.has("#!") {
+    return x.take(s.length(), Some(Comment))
+  }
+  if x.value && (x.has("++") || x.has("--")) {
+    return x.take(i + 2, None)
+  }
   guard !x.value && !x.failed && s[i] == 47 && !x.has("//") && !x.has("/*") else {
     return false
   }
@@ -51,13 +57,42 @@ fn pattern(x : Cursor, _ : Language) -> Bool {
 fn here(x : Cursor, l : Language, ruby : Bool) -> Bool {
   let s = x.s
   let i = x.i
-  if x.stack.last() is Some(Here(end)) {
-    if s[i:].trim_end(chars=";\r \t") == end[:] {
+  if x.stack.last() is Some(Here(end, hole)) {
+    if x.tokens.is_empty() &&
+      s[i:].has_prefix(end[:]) &&
+      i == space(s, 0) &&
+      s[i:].trim_end(chars=if ruby { ";\r \t" } else { ";,\r \t" }) == end[:] {
       x.pop()
+      return x.take(s.length(), Some(Literal))
     }
-    return x.take(s.length(), Some(Literal))
+    x.quoted("", true, hole == "", hole)
+    return true
+  }
+  if !ruby && x.has("#[") {
+    return x.take(i + 1, None)
+  }
+  if !ruby && (x.has("//") || x.has("#")) {
+    return x.take(i + s[i:].find("?>").unwrap_or(s.length() - i), Some(Comment))
   }
   if ruby {
+    if x.stack.last() is Some(Document) ||
+      (i == 0 && x.has("=begin") && at(s, 6) <= 32) {
+      if x.stack.last() is Some(Document) {
+        if i == 0 && x.has("=end") && at(s, 4) <= 32 {
+          x.pop()
+        }
+      } else {
+        x.stack.push(Document)
+      }
+      return x.take(s.length(), Some(Comment))
+    }
+    if s[i] == 96 && (x.expect is Some(Function) || at(s, i - 1) == 46) {
+      x.expect = None
+      return x.take(i + 1, Some(Function))
+    }
+    if s[i] == 37 && percent(x) {
+      return true
+    }
     if pattern(x, l) {
       return true
     }
@@ -70,29 +105,104 @@ fn here(x : Cursor, l : Language, ruby : Bool) -> Bool {
     }
   }
   guard (if ruby { x.has("<<") } else { x.has("<<<") }) else { return false }
+  if ruby && x.value && at(s, i - 1) > 32 {
+    return false
+  }
   let mut a = i + (if ruby { 2 } else { 3 })
   if at(s, a) is (45 | 126) {
     a += 1
   }
-  if at(s, a) is (34 | 39) {
+  let quote = at(s, a)
+  if quote is (34 | 39) {
     a += 1
   }
+  guard word(at(s, a)) else { return false }
   let mut j = a
   while word(at(s, j)) || digit(at(s, j)) {
     j += 1
   }
-  guard j > a else { return false }
+
   guard j - a <= 64 else { return x.take(-1, None) }
-  x.stack.push(Here(s[a:j].to_owned()))
-  x.take(s.length(), Some(Literal))
+  let hole = if quote == 39 { "" } else if ruby { "#{" } else { "{$" }
+  x.pending = Some(Here(s[a:j].to_owned(), hole))
+  x.take(
+    j + (if quote is (34 | 39) && at(s, j) == quote { 1 } else { 0 }),
+    Some(Literal),
+  )
+}
+
+///|
+fn percent(x : Cursor) -> Bool {
+  let s = x.s
+  let i = x.i
+  let k = at(s, i + 1)
+  let marked = k is (113 | 81 | 119 | 87 | 105 | 73 | 120 | 114 | 115)
+  if !marked && x.value {
+    return false
+  }
+  let a = i + (if marked { 2 } else { 1 })
+  let c = at(s, a)
+  guard c != 0 && !word(c) && !digit(c) && (marked || c > 32) else {
+    return false
+  }
+  let end = match c {
+    40 => ")"
+    91 => "]"
+    123 => "}"
+    60 => ">"
+    _ => s[a:a + 1].to_owned()
+  }
+  let hole = if k is (113 | 119 | 105 | 115) { "" } else { "#{" }
+  x.stack.push(Percent(c, end, hole))
+  x.take(a + 1, Some(Literal))
 }
 
 ///|
 fn include_file(x : Cursor, _ : Language) -> Bool {
-  guard x.has("#include") else { return false }
-  let a = space(x.s, x.i + 8)
+  let s = x.s
+  if x.stack.last() is Some(Splice) || x.has("//") {
+    if x.stack.last() is Some(Splice) {
+      x.pop()
+    }
+    if s.has_suffix("\\") {
+      x.stack.push(Splice)
+    }
+    return x.take(s.length(), Some(Comment))
+  }
+  if x.has("R\"") ||
+    x.has("u8R\"") ||
+    x.has("LR\"") ||
+    x.has("uR\"") ||
+    x.has("UR\"") {
+    let start = x.i + (if x.has("R") { 2 } else if x.has("u8") { 4 } else { 3 })
+    let mut j = start
+    while j < s.length() && j - start <= 16 && s[j] != 40 && s[j] > 32 {
+      j += 1
+    }
+    if j - start <= 16 && at(s, j) == 40 {
+      x.stack.push(Quote(")" + s[start:j].to_owned() + "\"", true, true, ""))
+      return x.take(j + 1, Some(Literal))
+    }
+  }
+  if x.has("L\"") ||
+    x.has("u\"") ||
+    x.has("U\"") ||
+    x.has("@\"") ||
+    x.has("u8\"") {
+    return x.take(x.i + (if x.has("u8") { 2 } else { 1 }), Some(Literal))
+  }
+  guard s[x.i] == 35 else { return false }
+  let k = space(s, x.i + 1)
+  let next = if s[k:].has_prefix("include") {
+    k + 7
+  } else if s[k:].has_prefix("import") {
+    k + 6
+  } else {
+    return false
+  }
+  let a = space(s, next)
   guard at(x.s, a) == 60 else { return false }
-  x.take(x.i + 8, Some(Keyword)) |> ignore
+  x.take(next, Some(Keyword)) |> ignore
   x.i = a
   let end = x.s[a:].find(">").unwrap_or(x.s.length() - a - 1)
   x.take(a + end + 1, Some(Literal))
@@ -164,7 +274,8 @@ fn markup(x : Cursor, l : Language, jsx : Bool) -> Bool {
       }
       if c == 61 && !jsx {
         let a = space(s, i + 1)
-        if at(s, a) is (34 | 39) {
+        let quote = at(s, a)
+        if quote is (34 | 39) {
           return x.take(a, None)
         }
         x.i = a
@@ -258,9 +369,37 @@ fn sheet(x : Cursor, l : Language) -> Bool {
 fn interpolated(x : Cursor, l : Language, letters : String) -> Bool {
   let s = x.s
   let i = x.i
+  if s[i] is (40 | 58 | 91) &&
+    letters != "@$" &&
+    x.stack.last() is Some(Expr(0)) &&
+    x.stack.length() > 1 &&
+    x.stack[x.stack.length() - 2] is Quote(_, _, _, "{") {
+    if s[i] != 58 {
+      x.stack.push(Paren(0))
+      return x.take(i + 1, None)
+    }
+    x.pop()
+    x.stack.push(Quote("}", false, false, "{"))
+    return x.take(i + 1, Some(Literal))
+  }
   let mut j = i
   while j < s.length() && j - i < 2 && letters[:].find(s[j:j + 1]) is Some(_) {
     j += 1
+  }
+  if letters == "@$" &&
+    at(s, j) == 34 &&
+    at(s, i) != 64 &&
+    at(s, j - 1) != 64 &&
+    s[j:].has_prefix("\"\"\"") {
+    let mut k = j + 3
+    while at(s, k) == 34 {
+      k += 1
+    }
+    if k - j > 64 {
+      return x.take(-1, None)
+    }
+    x.stack.push(Quote(s[j:k].to_owned(), true, true, "{".repeat(j - i)))
+    return x.take(k, Some(Literal))
   }
   guard i != j && at(s, j) is (34 | 39) else { return false }
   let prefix = s[i:j].to_owned().to_lower()
@@ -277,4 +416,24 @@ fn interpolated(x : Cursor, l : Language, letters : String) -> Bool {
     }
   }
   false
+}
+
+///|
+fn swift_string(x : Cursor, _ : Language) -> Bool {
+  let i = x.i
+  let s = x.s
+  guard s[i] == 35 && at(s, i - 1) != 35 else { return false }
+  let mut j = i + 1
+  while at(s, j) == 35 {
+    j += 1
+  }
+  guard at(s, j) == 34 else { return false }
+  if j - i > 61 {
+    return x.take(-1, None)
+  }
+  let hashes = s[i:j].to_owned()
+  let multi = s[j:].has_prefix("\"\"\"")
+  let q = if multi { "\"\"\"" } else { "\"" }
+  x.stack.push(Quote(q + hashes, multi, true, "\\" + hashes + "("))
+  x.take(j + q.length(), Some(Literal))
 }

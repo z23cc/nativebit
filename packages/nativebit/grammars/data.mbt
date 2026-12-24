@@ -111,7 +111,7 @@ pub let csharp : Language = language(
   types="bool byte char decimal double float int long object sbyte short string uint ulong ushort void",
   modules="using namespace",
   suffix="U u L l F f D d M m UL ul",
-  strings=[Quote("\"\"\"", true, false, ""), double, single],
+  strings=[double, single],
 )
 
 ///|
@@ -126,8 +126,8 @@ pub let java : Language = language(
 
 ///|
 let templates : Array[Mode] = [
-  Quote("\"\"\"", true, true, "${"),
-  Quote("\"", false, false, "${"),
+  Quote("\"\"\"", true, true, "$"),
+  Quote("\"", false, false, "$"),
   single,
 ]
 
@@ -137,6 +137,10 @@ pub let kotlin : Language = language(
   nested=true,
   types="Long Int Char Boolean String Float Double Byte Unit",
   strings=templates,
+  extras=(x, _) => {
+    x.s[x.i] == 96 &&
+    x.take(x.i + 1 + x.s[x.i + 1:].find("`").map(n => n + 1).unwrap_or(0), None)
+  },
   prefixes="@",
   suffix="L uL UL u U f F",
   modules="package import",
@@ -150,7 +154,11 @@ pub let swift : Language = language(
   constants="true false nil",
   labels=true,
   prefixes="@",
-  strings=[Quote("\"\"\"", true, false, ""), double],
+  extras=swift_string,
+  strings=[
+    Quote("\"\"\"", true, false, "\\("),
+    Quote("\"", false, false, "\\("),
+  ],
 )
 
 ///|
@@ -170,7 +178,7 @@ pub let ruby : Language = language(
   strings=[
     Quote("\"", true, false, "#{"),
     Quote("'", true, false, ""),
-    Quote("`", true, false, ""),
+    Quote("`", true, false, "#{"),
   ],
   extras=(x, l) => here(x, l, true),
   suffix="r i ri",
@@ -182,9 +190,9 @@ pub let php : Language = language(
   prefixes="$",
   extras=(x, l) => here(x, l, false),
   strings=[
-    Quote("\"", true, false, ""),
+    Quote("\"", true, false, "{$"),
     Quote("'", true, false, ""),
-    Quote("`", true, false, ""),
+    Quote("`", true, false, "{$"),
   ],
 )
 
@@ -196,8 +204,8 @@ pub let dart : Language = language(
   strings=[
     Quote("\"\"\"", true, false, ""),
     Quote("'''", true, false, ""),
-    Quote("\"", false, false, "${"),
-    Quote("'", false, false, "${"),
+    Quote("\"", false, false, "$"),
+    Quote("'", false, false, "$"),
   ],
   member_kind=None,
   modules="import export library part",
@@ -209,6 +217,18 @@ pub let scala : Language = language(
   "scala|//|abstract case catch class def do else extends false final finally for forSome if implicit import lazy match new null object override package private protected return sealed super this throw trait try true type val var while with yield given then export extension opaque using transparent inline open infix derives",
   nested=true,
   strings=templates,
+  extras=(x, _) => {
+    let i = x.i
+    if x.s[i] == 34 && !word(at(x.s, i - 1)) {
+      let multi = x.has("\"\"\"")
+      x.stack.push(if multi { Quote("\"\"\"", true, true, "") } else { double })
+      return x.take(i + (if multi { 3 } else { 1 }), Some(Literal))
+    }
+    x.s[i] == 39 &&
+    at(x.s, i + 1) != 92 &&
+    at(x.s, i + 2) != 39 &&
+    x.take(i + 1, None)
+  },
   suffix="L l d D f F",
   modules="package import",
 )
@@ -247,8 +267,10 @@ pub let moonbit : Language = language(
   constants="true false",
   block=None,
   extras=(x, _) => {
-    (x.has("#|") || x.has("$|")) && x.take(x.s.length(), Some(Literal))
+    (x.has("b\"") && x.take(x.i + 1, Some(Literal))) ||
+    ((x.has("#|") || x.has("$|")) && x.take(x.s.length(), Some(Literal)))
   },
+  strings=[Quote("\"", false, false, "\\{"), single],
   suffix="UL L U N F",
 )
 

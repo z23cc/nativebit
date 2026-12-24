@@ -89,12 +89,20 @@ async function run(browser, forceTextarea) {
     await page.waitForTimeout(200);
     return page.evaluate(() => [state.pastes, state.clips]);
   };
-  const [none, [clip, ...rest]] = await pasteClip("ControlOrMeta+v");
-  assert.deepEqual([none, rest], [[], []], "one paste");
-  assert.deepEqual([clip[0], clip[1], clip[3]], ["b", words, 0]);
-  assert.ok(clip[2].includes(html), clip[2]);
+  const isChromium = browser.browserType().name() === "chromium";
+  await page.evaluate(() => {
+    document.addEventListener("paste", event => { state.hasHtml = event.clipboardData.types.includes("text/html"); }, true);
+  });
+  const [plain, clips] = await pasteClip("ControlOrMeta+v");
+  assert.equal(plain.length + clips.length, 1, "one paste");
+  assert.deepEqual([...plain, ...clips][0].slice(0, 2), ["b", words]);
+  // The clipboard of a WebKit without a window may have text alone.
+  if (isChromium || await page.evaluate(() => state.hasHtml)) {
+    assert.ok(clips[0]?.[2].includes(html), "the HTML is as it was written");
+    assert.equal(clips[0][3], 0);
+  }
   // WebKit has no event for this one and lets no test read the clipboard.
-  if (browser.browserType().name() === "chromium") {
+  if (isChromium) {
     assert.deepEqual(await pasteClip("ControlOrMeta+Shift+v"), [[], [["b", words, "", 1]]], "without formatting");
   }
   assert.deepEqual(errors, []);

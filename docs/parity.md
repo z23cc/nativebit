@@ -236,6 +236,7 @@ moon run --target native apps/catalog_mac
 
 | 服务 | 状态 | 说明 |
 |---|---|---|
+| Linux 桌面 | 有 | [Linux x64](linux.md) 应用可打包为 `tar.gz`，支持 X11、Wayland 和 libsoup 3 HTTP |
 | 打开链接 | 有 | `Links.open_url`，Web 需要用户手势 |
 | PDF | 有 | [多页矢量文档、文字子集和链接](pdf.md) |
 | 打印 | 有 | [系统打印面板](pdf.md#系统打印)，macOS、Windows 和支持内置 PDF 查看器的 Web 浏览器 |

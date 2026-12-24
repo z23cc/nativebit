@@ -15,7 +15,22 @@ void loopback_sleep(int32_t us) { Sleep((us + 999) / 1000); }
 static atomic_int ready;
 static void nb_services_wake(int64_t app) { (void)app; atomic_store(&ready, 1); }
 int32_t loopback_woke(void) { return atomic_exchange(&ready, 0); }
+#ifdef __linux__
+#include <glib.h>
+// Keep the UI context running while the next frame waits for its deadline.
+static gboolean elapsed(gpointer data) { (void)data; return G_SOURCE_REMOVE; }
+void loopback_sleep(int32_t us) {
+  int64_t until = g_get_monotonic_time() + us;
+  GSource *timer = g_timeout_source_new((us+999)/1000);
+  g_source_set_callback(timer, elapsed, NULL, NULL);
+  g_source_attach(timer,NULL);
+  while (g_get_monotonic_time() < until) g_main_context_iteration(NULL,TRUE);
+  g_source_destroy(timer);
+  g_source_unref(timer);
+}
+#else
 void loopback_sleep(int32_t us) { usleep(us); }
+#endif
 #endif
 
 #define NB_SERVICES_IMPLEMENTATION
@@ -40,7 +55,12 @@ int64_t loopback_peak(void) {
 #include <sys/resource.h>
 int64_t loopback_peak(void) {
   struct rusage usage;
-  return getrusage(RUSAGE_SELF, &usage) ? 0 : usage.ru_maxrss;
+  if (getrusage(RUSAGE_SELF, &usage)) return 0;
+#ifdef __linux__
+  return usage.ru_maxrss * 1024LL;
+#else
+  return usage.ru_maxrss;
+#endif
 }
 #endif
 

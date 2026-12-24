@@ -15,6 +15,7 @@ import time
 import zlib
 
 WINDOWS = sys.platform == "win32"
+LINUX = sys.platform == "linux"
 ROOT = Path(__file__).resolve().parents[1]
 BIG = bytes(8 << 20)
 cancel_seen = threading.Event()
@@ -33,7 +34,7 @@ def check_closes():
 def make_burst():
     # Feed more than the entire decoded window in a single socket write.
     stream = zlib.compressobj(wbits=31)
-    return b"".join(stream.compress(bytes([i]) * (1 << 20)) for i in range(70)) + stream.flush(zlib.Z_FINISH if WINDOWS else zlib.Z_SYNC_FLUSH)
+    return b"".join(stream.compress(bytes([i]) * (1 << 20)) for i in range(70)) + stream.flush(zlib.Z_FINISH if WINDOWS or LINUX else zlib.Z_SYNC_FLUSH)
 
 
 BURST = make_burst()
@@ -274,8 +275,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/overflow":
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n"
                              b"Content-Type: application/octet-stream\r\nConnection: close\r\n\r\n" + BURST)
-            # WinHTTP stops reading at 1 MiB, then drains the entire burst.
-            if WINDOWS:
+            # WinHTTP and libsoup stop reading at 1 MiB, then drains the entire burst.
+            if WINDOWS or LINUX:
                 return
             # No gzip trailer or EOF on macOS. The client must close the stream.
             self.connection.settimeout(5)
@@ -366,10 +367,20 @@ def main():
             subprocess.run(["node", "scripts/test_socket.mjs", Handler.other], cwd=ROOT, check=True, timeout=90)
             check_closes()
         return
-    if not WINDOWS:
+    if LINUX and "--socket-only" in sys.argv:
+        raise SystemExit("Linux WebSockets are not available")
+    if not WINDOWS and not LINUX:
         check_link_table()
     name = "win" if WINDOWS else "mac"
     lib = "_build/windows/obj/nb_win_http.obj" if WINDOWS else "_build/macos/libnb_host_macos.a"
+    if LINUX:
+        from nativebit import build_linux_http
+        name, lib = "linux", build_linux_http(ROOT)
+        includes = subprocess.check_output(["pkg-config", "--cflags-only-I", "glib-2.0"], text=True)
+        paths = [i[2:] for i in includes.split()]
+        if os.getenv("C_INCLUDE_PATH"):
+            paths.append(os.environ["C_INCLUDE_PATH"])
+        os.environ["C_INCLUDE_PATH"] = os.pathsep.join(paths)
     exe = ROOT / f"_build/native/release/build/z23cc/nativebit_tests/http_desktop/{name}/{name}.exe"
     # Moon cannot see native inputs named only in cc-link-flags.
     if exe.exists() and exe.stat().st_mtime < (ROOT / lib).stat().st_mtime:
@@ -377,9 +388,9 @@ def main():
     subprocess.run(["moon", "build", "--release", "--target", "native", "--deny-warn", f"tests/http_desktop/{name}"],
                    cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp) if WINDOWS else Path(tmp) / "Library/Caches"
+        root = Path(tmp) if WINDOWS else Path(tmp) / (".cache" if LINUX else "Library/Caches")
         root.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, LOCALAPPDATA=tmp, HOME=tmp)
+        env = dict(os.environ, LOCALAPPDATA=tmp, HOME=tmp, XDG_CACHE_HOME=str(root))
         subprocess.run([exe, "--cache", "write"], check=True, env=env, timeout=10)
         folder = root / "nb-nativebit.picture.test.pictures"
         file, = folder.iterdir()
@@ -413,13 +424,14 @@ def main():
                 assert Handler.manual_count == 1
                 if "--upload-only" in sys.argv:
                     return
-            subprocess.run([exe, "--socket", str(server.server_port), str(tls.server_port)], check=True, timeout=45)
-            check_closes()
+            if not LINUX:
+                subprocess.run([exe, "--socket", str(server.server_port), str(tls.server_port)], check=True, timeout=45)
+                check_closes()
             if "--socket-only" in sys.argv:
                 return
-            (Path(tmp) / "Library/Caches").mkdir(parents=True)
+            (Path(tmp) / (".cache" if LINUX else "Library/Caches")).mkdir(parents=True)
             subprocess.run([exe, "--cache", str(server.server_port)], check=True, timeout=10,
-                           env=dict(os.environ, LOCALAPPDATA=tmp, HOME=tmp))
+                           env=dict(os.environ, LOCALAPPDATA=tmp, HOME=tmp, XDG_CACHE_HOME=""))
             subprocess.run([exe, str(server.server_port), str(tls.server_port)], check=True, timeout=45)
             assert paused.is_set(), "server saw no backpressure"
             assert cancel_seen.wait(2), "server did not observe cancellation"

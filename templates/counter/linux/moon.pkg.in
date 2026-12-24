@@ -12,7 +12,7 @@ pkgtype(kind: "executable")
 options(
   link: {
     "native": {
-      "cc-link-flags": "_build/linux/host.o -lstdc++ -lgtk-4 -lpangocairo-1.0 -lpangoft2-1.0 -lpango-1.0 -lharfbuzz -lfontconfig -lfreetype -lcairo -lsecret-1 -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lEGL -lGLESv2",
+      "cc-link-flags": "_build/linux/host.o _build/linux/libnb_http.a -lsoup-3.0 -lstdc++ -lgtk-4 -lpangocairo-1.0 -lpangoft2-1.0 -lpango-1.0 -lharfbuzz -lfontconfig -lfreetype -lcairo -lsecret-1 -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lEGL -lGLESv2",
     },
   },
 )

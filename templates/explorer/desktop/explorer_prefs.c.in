@@ -82,11 +82,17 @@ static int prefs_paths(char dir[PATH_MAX], char file[PATH_MAX], int create) {
     if (!*override) return 0;
     length = snprintf(dir, PATH_MAX, "%s", override);
   } else {
+#ifdef __linux__
+    const char *config = getenv("XDG_CONFIG_HOME");
+    const char *root = config && *config == '/' ? config : getenv("HOME");
+    if (!root || *root != '/') return 0;
+    length = snprintf(dir, PATH_MAX, "%s%s", root, root == config ? "" : "/.config");
+    if (length < 0 || length >= PATH_MAX) return 0;
+    if (create && mkdir(dir, 0700) != 0 && errno != EEXIST) return 0;
+    length = snprintf(dir, PATH_MAX, "%s%s/nativebit-explorer", root, root == config ? "" : "/.config");
+#else
     const char *home = getenv("HOME");
     if (!home || home[0] != '/') return 0;
-#ifdef __linux__
-    length = snprintf(dir, PATH_MAX, "%s/.nativebit-explorer", home);
-#else
     length = snprintf(dir, PATH_MAX, "%s/Library/Application Support/NativeBit Explorer", home);
 #endif
   }

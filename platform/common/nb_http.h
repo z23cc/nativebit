@@ -70,6 +70,12 @@ typedef SRWLOCK NbHttpLock;
 #define HTTP_LOCK(p) AcquireSRWLockExclusive(&(p)->lock)
 #define HTTP_UNLOCK(p) ReleaseSRWLockExclusive(&(p)->lock)
 static int64_t http_now(void) { return (int64_t)GetTickCount64(); }
+#elif defined(__linux__)
+// Linux delivers all slot events on the UI's GLib main context.
+typedef char NbHttpLock;
+#define HTTP_LOCK(p) ((void)0)
+#define HTTP_UNLOCK(p) ((void)0)
+static int64_t http_now(void) { return g_get_monotonic_time() / 1000; }
 #else
 #include <os/lock.h>
 #include <time.h>

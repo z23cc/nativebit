@@ -25,7 +25,18 @@ static SRWLOCK writer;
 #include <sys/stat.h>
 #include <pthread.h>
 typedef char Ch;
+#ifdef __linux__
+static int join(char out[1024], const char *dir, const char *name) {
+    size_t n = strlen(dir), m = strlen(name);
+    if (n + m + 2 > 1024) { out[0] = 0; return 1024; }
+    memcpy(out,dir,n);
+    out[n] = '/';
+    memcpy(out+n+1,name,m+1);
+    return (int)(n+m+1);
+}
+#else
 #define join(out,dir,name) snprintf(out,1024,"%s/%s",dir,name)
+#endif
 #define open_file fopen
 #define erase remove
 #define install rename
@@ -84,6 +95,8 @@ static void trim(Ch *dir, int budget) {
             int64_t size = st.st_size, stamp = st.st_mtime * 1000000000LL;
 #ifdef __APPLE__
             stamp += st.st_mtimespec.tv_nsec;
+#elif defined(__linux__)
+            stamp += st.st_mtim.tv_nsec;
 #endif
 #endif
             total += size;
@@ -104,6 +117,14 @@ static int access_cache(Job *j) {
 #ifdef _WIN32
     Ch *root = _wgetenv(L"LOCALAPPDATA");
     if (!root || !*root || join(directory,root,j->app) < 0 || wcslen(directory)>946) return -1;
+#elif defined(__linux__)
+    Ch *cache = getenv("XDG_CACHE_HOME");
+    Ch *root = cache && *cache == '/' ? cache : getenv("HOME");
+    if (!root || *root != '/') return -1;
+    Ch parent[1024];
+    if (snprintf(parent,1024,"%s%s",root,root == cache ? "" : "/.cache")>940) return -1;
+    if (j->limit < 0) make_dir(parent);
+    if (join(directory,parent,j->app)>946) return -1;
 #else
     Ch *root = getenv("HOME");
     if (!root || !*root || snprintf(directory,1024,"%s/Library/Caches/%s",root,j->app)>946) return -1;

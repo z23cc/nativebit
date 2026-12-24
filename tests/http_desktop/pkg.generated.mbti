@@ -4,6 +4,8 @@ package "z23cc/nativebit_tests/http_desktop"
 // Values
 pub fn run(windows~ : Bool) -> Unit
 
+pub fn run_http(windowed~ : Bool) -> Unit
+
 // Errors
 
 // Types and methods

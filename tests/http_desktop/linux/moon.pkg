@@ -1,0 +1,15 @@
+import {
+  "z23cc/nativebit_tests/http_desktop",
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")
+
+options(
+  link: {
+    "native": {
+      "cc-link-flags": "_build/linux/libnb_http.a -lsoup-3.0 -lgio-2.0 -lgobject-2.0 -lglib-2.0",
+    },
+  },
+)

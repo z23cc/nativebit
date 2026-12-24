@@ -65,7 +65,7 @@ priv struct Suite {
   base : String
   tls : String
   binary : Bytes
-  windows : Bool
+  windowed : Bool
   mut id : Int32
 }
 
@@ -223,8 +223,8 @@ fn Suite::run(
         Data(_, OpaqueRedirect) => abort("desktop must expose the target")
         Data(_, Head(_, _)) => abort("duplicate head")
         Progress(progress) => {
-          if self.windows && path == "/overflow" && downloaded == 0L {
-            require(progress.downloaded == 1048576L, "WinHTTP read-ahead")
+          if self.windowed && path == "/overflow" && downloaded == 0L {
+            require(progress.downloaded == 1048576L, "read-ahead window")
           }
           require(progress.downloaded >= downloaded, "progress regressed")
           downloaded = progress.downloaded
@@ -284,6 +284,45 @@ fn Suite::run(
 
 ///|
 pub fn run(windows~ : Bool) -> Unit {
+  if @env.args() is [_, "--socket", addr, tls] {
+    let bus = @desktop.Desktop::new(f => f())
+    let (drain, stop) = bus.attach(1L)
+    defer stop()
+    for mode in 0..<(if windows { 20 } else { 28 }) {
+      if mode == 12 {
+        continue
+      }
+      println("socket \{mode}")
+      let base = if mode == 14 {
+        "wss://127.0.0.1:" + tls
+      } else {
+        "ws://127.0.0.1:" + addr
+      }
+      let frame = @socket.scenario(
+        @desktop_http.sockets(bus),
+        base,
+        mode,
+        web=false,
+        mac=!windows,
+      )
+      for i in 1..<800 {
+        sleep(10000)
+        drain()
+        if frame(i * 10) {
+          break
+        }
+      } nobreak {
+        abort("socket timeout")
+      }
+    }
+    println("SOCKET_DESKTOP_PASS")
+    return
+  }
+  run_http(windowed=windows)
+}
+
+///|
+pub fn run_http(windowed~ : Bool) -> Unit {
   require(redirect_rules() == 1, "redirect policy")
   if @env.args() is [_, "--upload", addr] {
     require(boundary() == 1, "boundary spanning blocks")
@@ -294,7 +333,7 @@ pub fn run(windows~ : Bool) -> Unit {
     let port = @desktop_http.port(bus)
     defer port.close()
     let suite = {
-      windows,
+      windowed,
       bus,
       port,
       drain,
@@ -347,40 +386,6 @@ pub fn run(windows~ : Bool) -> Unit {
     )
     return
   }
-  if @env.args() is [_, "--socket", addr, tls] {
-    let bus = @desktop.Desktop::new(f => f())
-    let (drain, stop) = bus.attach(1L)
-    defer stop()
-    for mode in 0..<(if windows { 20 } else { 28 }) {
-      if mode == 12 {
-        continue
-      }
-      println("socket \{mode}")
-      let base = if mode == 14 {
-        "wss://127.0.0.1:" + tls
-      } else {
-        "ws://127.0.0.1:" + addr
-      }
-      let frame = @socket.scenario(
-        @desktop_http.sockets(bus),
-        base,
-        mode,
-        web=false,
-        mac=!windows,
-      )
-      for i in 1..<800 {
-        sleep(10000)
-        drain()
-        if frame(i * 10) {
-          break
-        }
-      } nobreak {
-        abort("socket timeout")
-      }
-    }
-    println("SOCKET_DESKTOP_PASS")
-    return
-  }
   if @env.args() is [_, "--cache", phase] {
     return check_disk(phase)
   }
@@ -397,19 +402,19 @@ pub fn run(windows~ : Bool) -> Unit {
   let port = @desktop_http.port(bus)
   let binary = Bytes::makei(256 * 1024, i => i.to_byte())
   let big = 8 * 1024 * 1024
-  let suite = { windows, bus, port, drain, base, tls, binary, id: 0, }
+  let suite = { windowed, bus, port, drain, base, tls, binary, id: 0, }
   suite.run("/unchanged", Ok(()), 0)
   suite.run("/echo", Ok(()), binary.length())
   suite.run("/big", Ok(()), big)
   suite.run("/big", Ok(()), big, idle=150, hold=500)
   suite.run(
     "/overflow",
-    if windows {
+    if windowed {
       Ok(())
     } else {
       Err(Limit)
     },
-    (if windows { 70 } else { 64 }) * 1048576,
+    (if windowed { 70 } else { 64 }) * 1048576,
     limit=256 * 1048576,
     hold=700,
   )

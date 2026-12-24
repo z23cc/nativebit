@@ -48,7 +48,7 @@ REQUIRED = {
     "scripts/nativebit.py",
     "docs/linux.md",
     "packages/nativebit/platform/linux/moon.pkg", "packages/nativebit/platform/linux/run.mbt",
-    "platform/linux/native/nb_linux.cpp", "platform/linux/native/nb_tray.inc",
+    "platform/linux/native/nb_http.c", "platform/linux/native/nb_linux.cpp", "platform/linux/native/nb_tray.inc",
     "templates/counter/linux/moon.pkg.in", "templates/counter/linux/main.mbt.in",
     "scripts/updates.py",
     "scripts/bundle.py",

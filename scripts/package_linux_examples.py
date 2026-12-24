@@ -26,6 +26,7 @@ def examples(output: Path, *, test_host: Path | None = None) -> None:
         else:
             (work / "_build/linux").mkdir(parents=True, exist_ok=True)
             shutil.copyfile(test_host, work / "_build/linux/host.o")
+            nativebit.build_linux_http(work)
         flags = ["--release", "--strip"] if test_host is None else []
         result = subprocess.run(["moon", "build", "--frozen", "--deny-warn", "--output-json",
                                  "--target", "native", *flags, apps / "linux", counter / "linux"],

@@ -444,7 +444,19 @@ def serve_web(work: Path, project: Path, wasm: Path) -> None:
 LINUX_LIBS = ("gtk4 >= 4.14", "pangofc", "libsecret-1", "egl", "glesv2")
 
 
+def build_linux_http(work: Path) -> Path:
+    archive = work / "_build/linux/libnb_http.a"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    obj = archive.with_suffix(".o")
+    flags = subprocess.check_output(["pkg-config", "--cflags", "libsoup-3.0"], text=True)
+    subprocess.run([os.getenv("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror",
+                    *shlex.split(flags), "-c", SDK / "platform/linux/native/nb_http.c", "-o", obj], check=True)
+    subprocess.run(["ar", "rcs", archive, obj], check=True)
+    return archive
+
+
 def build_linux_host(work: Path) -> Path:
+    build_linux_http(work)
     host = work / "_build/linux/host.o"
     host.parent.mkdir(parents=True, exist_ok=True)
     flags = subprocess.check_output(["pkg-config", "--cflags", *LINUX_LIBS], text=True)
@@ -464,7 +476,7 @@ def doctor_tools(target: str) -> None:
     elif target == "windows":
         tools.append("cl.exe")
     elif target == "linux":
-        tools.extend(["pkg-config", os.getenv("CXX", "g++"), os.getenv("MOON_CC") or "cc"])
+        tools.extend(["ar", "pkg-config", os.getenv("CC", "cc"), os.getenv("CXX", "g++"), os.getenv("MOON_CC") or "cc"])
     elif not target:
         compiler = "cl.exe" if sys.platform == "win32" else "cc"
         tools.extend(["node", os.getenv("MOON_CC") or compiler])
@@ -474,7 +486,7 @@ def doctor_tools(target: str) -> None:
             raise ValueError(f"missing tool: {tool}. Install it or check PATH.")
         print(f"{tool}: {location}")
     if target == "linux":
-        subprocess.run(["pkg-config", "--print-errors", "--exists", *LINUX_LIBS], check=True)
+        subprocess.run(["pkg-config", "--print-errors", "--exists", *LINUX_LIBS, "libsoup-3.0"], check=True)
 
 
 def require_entry(project: Path, name: str) -> None:

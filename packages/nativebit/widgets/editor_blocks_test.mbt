@@ -28,11 +28,12 @@ test "line block moves following glyphs and hit targets and retires with its lin
   }
   let remove = add()
   frame()
-  assert_eq(lines()[2].baseline_y_pt, y + 40)
+  assert_eq(lines()[2].baseline_y_pt, y + 44)
   let rect = f.key_rect(91UL)
   let origin = scene.abs_rect(field.id()).unwrap()
+  assert_eq(rect.x, origin.x + 26)
   assert_true(
-    rect.y > origin.y + lines()[1].baseline_y_pt &&
+    rect.y >= origin.y + lines()[1].baseline_y_pt + lines()[1].descent_pt + 3 &&
     rect.y + rect.h <= origin.y + lines()[2].baseline_y_pt,
   )
   f.click_key(91UL)
@@ -44,6 +45,12 @@ test "line block moves following glyphs and hit targets and retires with its lin
   f.driver.push_pointer(origin.x + 27, py, Up)
   frame()
   assert_eq(ed.selection_range(), (8, 8))
+  ed.buffer().set_text("one\ntwo\nthree" + "\nmore".repeat(7)) |> ignore
+  frame()
+  assert_eq(f.key_rect(91UL).x, origin.x + 40)
+  ed.buffer().set_text("one\ntwo\nthree") |> ignore
+  frame()
+  assert_eq(f.key_rect(91UL).x, rect.x)
   remove()
   frame()
   assert_eq(lines()[2].baseline_y_pt, y)

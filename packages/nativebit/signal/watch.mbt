@@ -42,6 +42,7 @@ struct Timer {
 
 ///|
 priv struct WatchCtl {
+  mut visibility : Visibility?
   driver : SceneDriver
   timers : Array[Timer]
   hovers : Array[() -> Bool]
@@ -63,6 +64,7 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
     Some(ctl) => ctl
     None => {
       let ctl : WatchCtl = {
+        visibility: None,
         driver: self,
         timers: [],
         hovers: [],
@@ -402,6 +404,9 @@ impl WatchHooks for WatchCtl with fn run_timers(self) {
 
 ///|
 impl WatchHooks for WatchCtl with fn suspend(self) {
+  if self.visibility is Some(v) {
+    v.epoch += 1
+  }
   let now = self.driver.frame_ms()
   for t in self.timers {
     if t.state is Due(at) {

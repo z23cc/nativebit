@@ -1112,6 +1112,7 @@ pub fn SceneDriver::watch_node_size(Self, NodeHandle) -> () -> (Float, Float)
 pub fn SceneDriver::watch_pointer(Self, NodeHandle) -> () -> (Float, Float)?
 pub fn SceneDriver::watch_scroll(Self, NodeHandle, reduced_motion? : () -> Bool) -> Scroll
 pub fn SceneDriver::watch_viewport(Self) -> (Float, Float)
+pub fn SceneDriver::watch_visibility(Self, NodeHandle, ancestor? : NodeHandle, margin? : Float, threshold? : Float, dwell_ms? : Int32) -> () -> (Float, Bool)
 pub fn SceneDriver::watch_window_rect(Self, NodeHandle) -> () -> @nativebit.Rect
 pub fn SceneDriver::web_file(Self, String) -> PasteFile?
 pub fn SceneDriver::window_active(Self) -> Bool

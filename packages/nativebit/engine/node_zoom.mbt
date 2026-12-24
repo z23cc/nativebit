@@ -507,3 +507,46 @@ pub fn Scene::settled_node(
   let vp = @nb.Rect::new(0.0, 0.0, viewport_w_pt, viewport_h_pt)
   Some(self.settled(id.idx, vp))
 }
+
+///|
+/// Fraction of the settled window rectangle inside its ancestor clips.
+/// The margin changes only the selected boundary, never a clip below it.
+pub fn Scene::visible_fraction(
+  self : Scene,
+  id : StableId,
+  viewport : @nb.Rect,
+  ancestor : StableId?,
+  margin : Float,
+) -> Float {
+  guard self.is_valid(id) &&
+    margin.is_finite() &&
+    self.window_rect(id) is Some(r) &&
+    !r.is_empty() else {
+    return 0
+  }
+  let mut visible = r
+  let mut found = false
+  let mut slot = self.parents[id.idx]
+  while slot >= 0 {
+    let parent : StableId = { idx: slot, gen: self.slot_gen[slot], }
+    let clip = self.layouts[slot].overflow is Clip
+    let selected = match ancestor {
+      Some(a) => a == parent
+      None => !found && clip && self.scroll_limits(parent) != (0.0, 0.0)
+    }
+    if clip || selected {
+      let b = self.window_rect(parent).unwrap()
+      let m = if selected { margin } else { 0 }
+      let bounds = @nb.Rect::new(b.x - m, b.y - m, b.w + 2 * m, b.h + 2 * m)
+      guard visible.intersect(bounds) is Some(v) else { return 0 }
+      visible = v
+      found = found || selected
+    }
+    slot = self.parents[slot]
+  }
+  guard found || ancestor is None else { return 0 }
+  let m = if found { 0.0F } else { margin }
+  let win = @nb.Rect::new(-m, -m, viewport.w + 2 * m, viewport.h + 2 * m)
+  guard visible.intersect(win) is Some(v) else { return 0 }
+  (v.w / r.w * (v.h / r.h)).clamp(min=0, max=1)
+}

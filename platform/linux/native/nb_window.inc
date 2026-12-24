@@ -52,6 +52,8 @@ struct Window {
   GLuint present = 0;
   GLsync fence = nullptr;
   unsigned tick = 0, active[3]{};
+  double zoom=1;
+  void releasePointer();
   float mouseX = 0, mouseY = 0;
   std::set<guint> pressed;
   void listen();
@@ -78,6 +80,7 @@ struct Window {
 
   ~Window() {
     if (!shell) return;
+    releasePointer();
     app->cancelDialogs(id);
     syncing=true;
     for (auto peer:peers) g_signal_handlers_disconnect_by_data(peer,this);
@@ -202,6 +205,9 @@ struct Window {
 Window *window(int64_t handle) { return reinterpret_cast<Window *>(handle); }
 } // namespace
 
+#include "nb_pointer.inc"
+void Window::releasePointer() { if (capture.area==GTK_WIDGET(area)) capture.release(); }
+
 int64_t nb_host_window_create_ex(int64_t handle, uint32_t role, uint32_t policy, uint32_t owner,
                                  const uint8_t *name, int n, int w, int h) {
   auto app = reinterpret_cast<App *>(handle);
@@ -258,6 +264,7 @@ int32_t nb_host_window_submit(int64_t handle, const uint8_t *base, int n) {
 void nb_host_window_set_cursor(int64_t handle, int kind) {
   static const char *names[] = {"default","text","pointer","crosshair","grab","grabbing","ew-resize",
     "ns-resize","nwse-resize","nesw-resize","col-resize","row-resize","not-allowed","copy","alias","context-menu"};
+  if (capture.granted && capture.area==GTK_WIDGET(window(handle)->area)) return;
   gtk_widget_set_cursor_from_name(GTK_WIDGET(window(handle)->area), names[kind >= 0 && kind < 16 ? kind : 0]);
 }
 
@@ -307,6 +314,7 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const 
     case 7: gtk_window_set_resizable(shell,v[0]!=0); break;
     case 8: (v[0] ? gtk_window_fullscreen : gtk_window_unfullscreen)(shell); break;
     case 9: (v[0] ? gtk_window_minimize : gtk_window_unminimize)(shell); break;
+    case 23: return capture.change(win,uint32_t(v[0]),v[1]!=0);
     case 10: (v[0] ? gtk_window_maximize : gtk_window_unmaximize)(shell); break;
     default: return 0;
   }

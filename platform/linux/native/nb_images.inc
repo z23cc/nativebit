@@ -1,5 +1,8 @@
 #include <mutex>
 namespace {
+namespace chunks {
+#include "../../common/nb_animation.h"
+}
 using FileBytes = std::vector<uint8_t>;
 // GTK's animation iterator still takes a GTimeVal, including on GTK 4.
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS
@@ -13,8 +16,15 @@ struct Sequence {
   GdkPixbufAnimationIter *iter=nullptr;
   GTimeVal clock{};
   int side=0,frame=0,w=0,h=0;
+  bool indexed=false;
+  chunks::Animation index;
+  GdkPixbuf *canvas=nullptr,*undo=nullptr;
+  unsigned drawn=0;
   ~Sequence() { reset(); }
   void reset() {
+    g_clear_object(&canvas);
+    g_clear_object(&undo);
+    drawn=0;
     g_clear_object(&iter);
     g_clear_object(&animation);
   }
@@ -77,10 +87,82 @@ struct Decode {
     return NB_IMAGE_READY;
   }
 
+  int compose(Sequence &seq) {
+    auto &a=seq.index;
+    if (size_t(frame)>=a.frames.size()) return NB_IMAGE_CORRUPT;
+    unsigned first=frame;
+    while (first && first!=seq.drawn) {
+      auto &p=a.frames[first];
+      if (p.w==a.w && p.h==a.h && !p.over && p.disposal!=3) break;
+      --first;
+    }
+    if (!seq.canvas || unsigned(frame)+1<seq.drawn || first>seq.drawn) {
+      seq.reset();
+      seq.canvas=gdk_pixbuf_new(GDK_COLORSPACE_RGB,true,8,a.w,a.h);
+      if (!seq.canvas) return NB_IMAGE_OUT_OF_MEMORY;
+      gdk_pixbuf_fill(seq.canvas,0);
+      seq.drawn=first;
+    }
+    auto canvas=seq.canvas;
+    for (;seq.drawn<=unsigned(frame);++seq.drawn) {
+      if (revision!=seq.requested) return NB_IMAGE_CORRUPT;
+      auto &p=a.frames[seq.drawn];
+      auto part=chunks::patch(*result.file,a,p);
+      if (part.empty()) return NB_IMAGE_CORRUPT;
+      g_autoptr(GdkPixbufLoader) loader=gdk_pixbuf_loader_new_with_type(a.png ? "png" : "webp",nullptr);
+      if (!loader) return NB_IMAGE_UNSUPPORTED;
+      g_signal_connect(loader,"size-prepared",G_CALLBACK(+[](GdkPixbufLoader *l,int w,int h,void *data) {
+        auto &patch=*static_cast<chunks::Part *>(data);
+        if (w!=int(patch.w) || h!=int(patch.h)) {
+          g_object_set_data(G_OBJECT(l),"bad-size",l);
+          gdk_pixbuf_loader_set_size(l,1,1);
+        }
+      }),&p);
+      bool ok=gdk_pixbuf_loader_write(loader,part.data(),part.size(),nullptr);
+      if (!gdk_pixbuf_loader_close(loader,nullptr) || !ok || g_object_get_data(G_OBJECT(loader),"bad-size"))
+        return NB_IMAGE_CORRUPT;
+      auto decoded=gdk_pixbuf_loader_get_pixbuf(loader);
+      if (!decoded || gdk_pixbuf_get_width(decoded)!=int(p.w) || gdk_pixbuf_get_height(decoded)!=int(p.h))
+        return NB_IMAGE_CORRUPT;
+      if (seq.drawn) {
+        auto &prev=a.frames[seq.drawn-1];
+        if (prev.disposal==2) {
+          g_autoptr(GdkPixbuf) patch=gdk_pixbuf_new_subpixbuf(canvas,prev.x,prev.y,prev.w,prev.h);
+          gdk_pixbuf_fill(patch,0);
+        } else if (prev.disposal==3 && seq.undo)
+          gdk_pixbuf_copy_area(seq.undo,0,0,prev.w,prev.h,canvas,prev.x,prev.y);
+      }
+      g_clear_object(&seq.undo);
+      if (p.disposal==3) {
+        g_autoptr(GdkPixbuf) patch=gdk_pixbuf_new_subpixbuf(canvas,p.x,p.y,p.w,p.h);
+        seq.undo=gdk_pixbuf_copy(patch);
+        if (!seq.undo) { seq.reset(); return NB_IMAGE_OUT_OF_MEMORY; }
+      }
+      if (p.over) gdk_pixbuf_composite(decoded,canvas,p.x,p.y,p.w,p.h,p.x,p.y,1,1,GDK_INTERP_NEAREST,255);
+      else gdk_pixbuf_copy_area(decoded,0,0,p.w,p.h,canvas,p.x,p.y);
+    }
+    result.kept=gdk_pixbuf_get_byte_length(canvas)+(seq.undo ? gdk_pixbuf_get_byte_length(seq.undo) : 0)
+      +a.shared.capacity()+a.frames.capacity()*sizeof(chunks::Part);
+    result.wh[2]=a.w;
+    result.wh[3]=a.h;
+    int longest=std::max(a.w,a.h);
+    if (longest<=side) return convert(canvas);
+    auto fit=[&](int x) { return std::max(1,int((int64_t(x)*side+longest/2)/longest)); };
+    g_autoptr(GdkPixbuf) small=gdk_pixbuf_scale_simple(canvas,fit(a.w),fit(a.h),GDK_INTERP_BILINEAR);
+    return convert(small);
+  }
+
   int load() {
     auto &seq=*result.sequence;
     std::lock_guard<std::mutex> hold(seq.lock);
     if (revision!=seq.requested) return NB_IMAGE_CORRUPT;
+    if (!seq.indexed) {
+      chunks::Animation index;
+      if (chunks::index_frames(*result.file,index)) seq.index=std::move(index);
+      else if (!index.png) return NB_IMAGE_CORRUPT; // GdkPixbuf can still decode the default PNG.
+      seq.indexed=true;
+    }
+    if (!seq.index.frames.empty()) return compose(seq);
     if (!seq.animation || side!=seq.side) {
       seq.reset();
       int status=parse(seq);
@@ -112,6 +194,10 @@ struct Decode {
     if (gdk_pixbuf_animation_is_static_image(seq.animation)) seq.reset();
     // GdkPixbuf hides its allocations. Charge compressed patches plus canvas and undo.
     else result.kept=int64_t(seq.w)*seq.h*8+int64_t(result.file->size());
+    return convert(upright);
+  }
+
+  int convert(GdkPixbuf *upright) {
     if (!upright) return NB_IMAGE_OUT_OF_MEMORY;
     int w=result.wh[0]=gdk_pixbuf_get_width(upright), h=result.wh[1]=gdk_pixbuf_get_height(upright);
     if (std::max(w,h)>side || int64_t(w)*h>67108864) return NB_IMAGE_CORRUPT;

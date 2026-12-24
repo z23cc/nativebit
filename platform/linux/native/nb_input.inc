@@ -73,6 +73,7 @@ void Window::listen() {
   }),this);
   g_signal_connect(shell,"notify::is-active",G_CALLBACK(+[](GtkWindow *s,GParamSpec *,Window *w) {
     bool focus = gtk_window_is_active(s);
+    if (!focus) w->releasePointer();
     if (focus) w->readClipboard();
     else {
       w->cancelPaste();
@@ -128,12 +129,14 @@ void Window::listen() {
   gtk_widget_add_controller(widget,GTK_EVENT_CONTROLLER(click));
   auto motion = gtk_event_controller_motion_new();
   g_signal_connect(motion,"motion",G_CALLBACK(+[](GtkEventController *c,double x,double y,Window *w) {
+    if (capture.granted && capture.area==GTK_WIDGET(w->area)) return capture.motion(x,y);
     w->pointer(c,1,w->active[0] ? 0 : w->active[1] ? 1 : w->active[2] ? 2 : 0,x,y);
   }),this);
   g_signal_connect(motion,"leave",G_CALLBACK(+[](GtkEventController *c,Window *w) {
     if (!w->active[0] && !w->active[1] && !w->active[2]) w->pointer(c,1,0,-1,-1);
   }),this);
   gtk_widget_add_controller(widget,motion);
+  pinch(widget,this);
   auto wheel = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
   g_signal_connect(wheel,"scroll",G_CALLBACK(+[](GtkEventControllerScroll *c,double dx,double dy,Window *w) {
     bool precise = gtk_event_controller_scroll_get_unit(c)==GDK_SCROLL_UNIT_SURFACE;

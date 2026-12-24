@@ -86,6 +86,7 @@ static void ime(int64_t app,int64_t handle,GObject *keys) {
 }
 
 #include "transfer.h"
+#include "capture.h"
 static void input(int64_t app, int64_t win, GtkWindow *top) {
   NbDispatchEntry events[64]{};
   uint32_t words[64];
@@ -119,16 +120,30 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
   assert(nb_test_mismatches(win)==0);
   auto area = gtk_window_get_child(top);
   auto controllers = gtk_widget_observe_controllers(area);
-  GObject *click=nullptr,*motion=nullptr,*keys=nullptr,*wheel=nullptr;
+  GObject *zoom=nullptr,*click=nullptr,*motion=nullptr,*keys=nullptr,*wheel=nullptr;
   for (unsigned i=0; i<g_list_model_get_n_items(controllers); ++i) {
     auto c = G_OBJECT(g_list_model_get_item(controllers,i));
+    if (GTK_IS_GESTURE_ZOOM(c)) zoom=c;
     if (GTK_IS_GESTURE_CLICK(c)) click=c;
     if (GTK_IS_EVENT_CONTROLLER_MOTION(c)) motion=c;
     if (GTK_IS_EVENT_CONTROLLER_KEY(c)) keys=c;
     if (GTK_IS_EVENT_CONTROLLER_SCROLL(c)) wheel=c;
     g_object_unref(c);
   }
-  assert(click && motion && keys && wheel);
+  assert(click && motion && keys && wheel && zoom);
+  g_signal_emit_by_name(zoom,"begin",nullptr);
+  g_signal_emit_by_name(zoom,"scale-changed",1.5);
+  g_signal_emit_by_name(zoom,"scale-changed",3.);
+  g_signal_emit_by_name(zoom,"end",nullptr);
+  assert(peek()==4);
+  for (int i=0;i<4;++i) {
+    take(i);
+    assert((words[0]&65535)==2 && words[5]==0x8000 && words[4]==(65536u|(i==0?1u:i==3?3u:2u)));
+    float factor;
+    memcpy(&factor,&words[9],4);
+    assert(factor==(i==1 ? 1.5f : i==2 ? 2.f : 1.f));
+  }
+  puts("LINUX_PINCH_PASS");
   gboolean handled = FALSE;
   g_signal_emit_by_name(click,"pressed",1,12.,13.);
   g_signal_emit_by_name(motion,"motion",15.,17.);
@@ -166,6 +181,52 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
   g_object_unref(controllers);
   ime(app,win,keys);
   transfers(app,win,keys);
+  auto display=gdk_display_get_default();
+  if (GDK_IS_X11_DISPLAY(display)) {
+    auto x=gdk_x11_display_get_xdisplay(display);
+    auto xid=gdk_x11_surface_get_xid(gtk_native_get_surface(GTK_NATIVE(top)));
+    XSetInputFocus(x,xid,RevertToParent,CurrentTime);
+    XFlush(x);
+    until([&] { return gtk_window_is_active(top); });
+    drain();
+    double args[14]={13,1};
+    auto lock=[&] { return nb_host_window_op(app,nb_host_window_id(win),23,args,nullptr,0); };
+    assert(lock() && !lock());
+    assert(peek()>=1);
+    take(0);
+    assert(words[4]==13 && words[5]==0x80000000);
+    drain();
+    args[0]=14;
+    args[1]=0;
+    assert(lock());
+    XTestFakeRelativeMotionEvent(x,16,8,0);
+    XFlush(x);
+    bool moved=false;
+    until([&] {
+      if (moved) return true;
+      for (int n=peek(),i=0;i<n;i++) {
+        take(i);
+        if (words[4]==13 && words[5]==0x80000001 && words[6]) { moved=true; return true; }
+      }
+      return false;
+    });
+    args[0]=13;
+    assert(lock());
+    args[1]=1;
+    assert(lock());
+    XSetInputFocus(x,PointerRoot,RevertToParent,CurrentTime);
+    XFlush(x);
+    until([&]{return !gtk_window_is_active(top);});
+    assert(!lock());
+    XSetInputFocus(x,xid,RevertToParent,CurrentTime);
+    XFlush(x);
+    until([&]{return gtk_window_is_active(top);});
+    assert(lock());
+    args[1]=0;
+    assert(lock());
+    drain();
+    puts("LINUX_X11_CAPTURE_PASS");
+  }
   auto other=nb_host_window_create_ex(app,0,0,nb_host_window_id(win),nullptr,0,320,200);
   assert(other && nb_host_window_id(other)>nb_host_window_id(win));
   gtk_window_close(top);
@@ -263,6 +324,12 @@ int main(int argc,char **argv) {
   until([&]{ return nb_test_presented(window,0)!=0; });
   std::printf("top %08x bottom %08x\n",nb_test_presented(window,0),nb_test_presented(window,1));
   assert(nb_test_presented(window,0)==frame.q.fill_rgba && nb_test_presented(window,1)==h.clear_rgba);
+  const char code[]="float4 shade(SHADE_INPUTS float x,float y) { return float4(x,y,0.,1.); }";
+  auto fx=nb_host_effect_open(app,reinterpret_cast<const uint8_t *>(code),sizeof(code)-1);
+  assert(fx);
+  until([&] { return nb_host_effect_state(app,fx,nullptr,0)!=0; });
+  assert(nb_host_effect_state(app,fx,nullptr,0)==1);
+  nb_host_effect_close(app,fx);
   auto gen = nb_host_window_metrics_gen(window);
   gtk_window_set_default_size(top,420,280);
   until([&]{ return nb_host_window_metrics_gen(window)>gen; });
@@ -273,6 +340,12 @@ int main(int argc,char **argv) {
   frame.q.fill_rgba=0xff00ff00;
   assert(submit()==NB_SUBMIT_ACCEPTED);
   until([&]{ return nb_test_presented(window,0)==frame.q.fill_rgba; });
+  if (g_getenv("NB_WAYLAND_CAPTURE")) {
+    waylandCapture(app,window,top);
+    nb_host_app_destroy(app);
+    g_object_unref(top);
+    return 0;
+  }
   input(app,window,top);
   dragFiles(app,window,top);
   g_object_unref(top);

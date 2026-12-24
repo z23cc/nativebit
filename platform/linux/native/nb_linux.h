@@ -1,4 +1,11 @@
 #pragma once
+// The minimum versions in Ubuntu 24.04 keep the X11 and animated GIF APIs.
+#ifndef GDK_VERSION_MIN_REQUIRED
+#define GDK_VERSION_MIN_REQUIRED GDK_VERSION_4_14
+#endif
+#ifndef GDK_PIXBUF_VERSION_MIN_REQUIRED
+#define GDK_PIXBUF_VERSION_MIN_REQUIRED GDK_PIXBUF_VERSION_2_40
+#endif
 #include "../../common/nb_host_core.h"
 #include "../../common/nb_image.h"
 

@@ -13,6 +13,14 @@ for app in "$out/window" "$out/signal/_build/native/debug/build/linux/counter/ma
   NB_CLIP_OWNER="$out/window" GDK_BACKEND=x11 GDK_SCALE=2 dbus-run-session -- xvfb-run -a timeout 30 "$app"
   GDK_BACKEND=wayland WAYLAND_DISPLAY=wayland-nb dbus-run-session -- timeout 30 "$app"
 done
+# A nested Weston seat receives the lock-approval click from XTest.
+dbus-run-session -- xvfb-run -a timeout 30 sh -ec '
+  weston -B x11-backend.so --socket=nested --idle-time=0 --width=800 --height=600 > "$1/nested.log" 2>&1 &
+  nested=$!
+  trap "kill $nested 2>/dev/null || :" EXIT
+  while [ ! -S "$XDG_RUNTIME_DIR/nested" ]; do kill -0 "$nested"; sleep .1; done
+  GDK_BACKEND=wayland WAYLAND_DISPLAY=nested NB_WAYLAND_CAPTURE=1 "$1/window"
+' sh "$out"
 WAYLAND_DISPLAY=wayland-nb python3 -B scripts/test_linux_examples.py "$out/host.o"
 sh scripts/test_linux_access.sh "$out"
 sh scripts/test_linux_services.sh "$out"

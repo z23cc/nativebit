@@ -95,6 +95,30 @@ int main() {
   int webp=open(kGreenWebp),state=decode(webp);
   assert(state==NB_IMAGE_UNSUPPORTED || (state==NB_IMAGE_READY && wh[0]==8 && wh[1]==4));
   if (state==NB_IMAGE_READY) pixel(webp,3,2,0,255,0,255,8);
+  for (auto bytes:{&kApng,&kAnimatedWebp}) {
+    auto padded=*bytes;
+    padded.insert(padded.end(),10,255);
+    int anim=open(padded);
+    assert(decode(anim,2)==NB_IMAGE_READY && wh[0]==6 && wh[1]==2);
+    assert(nb_win_image_kept(app,anim)>=48);
+    pixel(anim,0,0,0,0,255);
+    pixel(anim,2,0,0,0,0,0);
+    pixel(anim,5,0,255,0,0);
+    assert(decode(anim,0)==NB_IMAGE_READY);
+    pixel(anim,0,0,255,0,0);
+    assert(decode(anim,1,3)==NB_IMAGE_READY && wh[0]==3 && wh[1]==1 && wh[2]==6);
+    nb_host_image_close(app,anim);
+  }
+  auto damaged=kApng;
+  damaged[44]=9;
+  int still=open(damaged);
+  assert(decode(still)==NB_IMAGE_READY);
+  pixel(still,0,0,255,0,0);
+  nb_host_image_close(app,still);
+  int avif=open(kTinyAvif);
+  assert(decode(avif,0,1)==NB_IMAGE_READY && wh[0]==1 && wh[1]==1);
+  nb_host_image_close(app,avif);
+  puts("LINUX_APNG_WEBP_AVIF_PASS");
   int broken=open({kAlphaPng.begin(),kAlphaPng.begin()+30});
   assert(decode(broken)==NB_IMAGE_CORRUPT);
   assert(nb_host_image_open_count(app)==5);

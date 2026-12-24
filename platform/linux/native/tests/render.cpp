@@ -20,6 +20,8 @@ int nb_test_fail_blur(int);
 #include <cmath>
 #include <GLES3/gl3.h>
 
+#include "effect.h"
+
 static void basic(int64_t app) {
   struct {
     NbFrameHeader h;
@@ -411,6 +413,7 @@ int main() {
   assert(check_curve_pixels(app));
   assert(check_ink_pixels(app));
   assert(check_matrix_pixels(app));
+  effects(app);
   textures(app);
   boxes(app);
   assert(check_shadow_pixels(app));

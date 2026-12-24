@@ -44,7 +44,9 @@ tar -xzf ../examples.tar.gz -C ..
 ## 桌面能力与验证范围
 
 - 窗口使用 GTK 装饰。Wayland 无法自由定位顶层窗口，不提供不激活的辅助面板或系统菜单栏。暂不支持音视频播放、嵌入原生视图、自动更新，不需要 GStreamer。
-- GdkPixbuf 在线程池中解码 PNG、JPEG、GIF 和系统支持的 WebP，按 JPEG 的 EXIF 方向旋转。Ubuntu 的 WebP 加载器是 `webp-pixbuf-loader`。GIF 的局部帧由系统合成，未验证 APNG、动态 WebP 或 AVIF。符号图标从当前 GTK 主题读取，缺失时沿用矢量回退。可安装 Adwaita 主题和 SVG 加载器。
+- GdkPixbuf 在线程池中解码 PNG、JPEG、GIF 和系统支持的 WebP，按 JPEG 的 EXIF 方向旋转。Ubuntu 的 WebP 加载器是 `webp-pixbuf-loader`。GIF 由系统合成。APNG、动态 WebP 共用 Windows 的分帧代码，在工作线程合成并缓存局部帧。AVIF 只解第一帧，需要可选的 `libavif-gdk-pixbuf` 加载器。符号图标从当前 GTK 主题读取，缺失时沿用矢量回退。可安装 Adwaita 主题和 SVG 加载器。
+- `Ui::effect` 在共享的 EGL 上下文中后台编译，失败时保留填充。像素图支持最近邻放大。
+- 触控板捏合通过 GTK 传递，Ctrl 加滚轮使用共享的缩放逻辑。X11 指针锁用鼠标抓取和重新居中，位移受桌面加速设置影响。Wayland 要求合成器同时支持 pointer constraints 和 relative pointer，可能需要点击授权，1.5 秒未授权会报告拒绝。CI 用嵌套 Weston 验证锁定，未在实体触控板验证。
 - 文件读写、复制和分页枚举在同一后台队列执行。数据、缓存和临时目录分别用 GLib 的用户数据目录、缓存目录和运行目录，后接应用标识。递归监听用 inotify，每个子目录占一个系统监听名额，不跟进符号链接。目录改名、增删或事件溢出后重新登记并请求扫描。系统名额不足时监听会失败。
 - 子进程使用独立进程组，主动脱离组的后代无法一并终止。交互终端用系统的 `/bin/sh` 和 POSIX PTY。WebSocket 使用 GIO 和系统 TLS，按条读取，不协商压缩，不跟随跳转。握手响应头上限为 64 KiB。
 - TCP 与 WebSocket 共用 GIO。TCP 支持明文、连接时 TLS 和显式 StartTLS，按系统信任库校验证书和主机名。读写分别超时，升级时留在流中的字节进入 TLS 握手。
@@ -52,5 +54,5 @@ tar -xzf ../examples.tar.gz -C ..
 - 网络状态来自 GNetworkMonitor，键盘布局按下一次按键的组号刷新，不提供本地化名称。电量依赖 UPower，会话与睡眠依赖 login1。屏保激活状态不能代表物理显示器断电。系统和显示器抑制分别需要 login1 和 ScreenSaver 授权。
 - HTTP 和 SSE 使用 libsoup 3，在 GTK 主循环中异步收发。程序没有使用 HTTP 时不会链接这个适配器。图片缓存遵循 `XDG_CACHE_HOME`（默认 `~/.cache`），Explorer 偏好保存在 `XDG_CONFIG_HOME`（默认 `~/.config`）下的 `nativebit-explorer`。
 - 对话框使用 GTK 和可用的桌面门户。通知、托盘、无障碍和密钥需要会话 D-Bus 及对应服务。托盘要求 StatusNotifierWatcher，GNOME 可使用 AppIndicator 扩展。密钥使用 libsecret 和 Secret Service（如 GNOME Keyring），同步调用可能等待解锁。没有对应服务时需处理不可用的结果。
-- GTK 通过 AT-SPI 暴露文本、范围、焦点和动作。GTK 4.14 的文本坐标及设置选区能力有限。已在私有会话验证 Orca 生成的朗读文本，未验证语音输出。
+- GTK 通过 AT-SPI 暴露文本、范围、焦点和动作。GTK 4.14 可以读取选区。使用 GTK 4.16 以上头文件构建时接入可见文字边界与按坐标定位，4.22 以上支持写入光标与选区。已在私有会话验证 Orca 生成的朗读文本，未验证语音输出。
 - CI 使用 Xvfb（2 倍）和无屏 Weston（1 倍）。Weston 13 无屏后端只接受整数缩放，未验证分数缩放。尚未在真实 GNOME/KDE 会话验证 IBus 候选窗、Wayland 跨应用粘贴和拖放、桌面门户及面板。

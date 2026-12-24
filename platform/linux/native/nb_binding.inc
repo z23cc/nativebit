@@ -56,15 +56,21 @@ int nb_host_window_publish_ax_snapshot(int64_t handle,const uint8_t *data,int le
   catch (const std::bad_alloc &) { return 0; }
 }
 int nb_host_window_ax_text_v1(int64_t h,uint32_t rev,uint64_t id,const uint16_t *s,int n,int focus,
-                              int,const uint8_t *marks,const int *lines,int count,const int *,int words,int changed) {
+                              int,const uint8_t *marks,const int *lines,int count,const int *boxes,int words,int changed) {
   if (!h || !id || n<0 || n>8388608 || focus>n || focus < -1 || count<0 || count>n+1 ||
-      words<0 || words%7 || (focus>=0 && (!marks || (n && !s) || (count && !lines)))) return 0;
+      words<0 || words%7 || (words && !boxes) || (focus>=0 && (!marks || (n && !s) || (count && !lines)))) return 0;
   auto &ax=window(h)->ax;
   if (!ax.newer(rev)) return 0;
   try {
     auto doc=std::make_shared<AxDocument>();
     doc->focus=focus;
     if (focus>=0) {
+      doc->boxes.resize(words/7);
+      if (words) memcpy(doc->boxes.data(),boxes,words*sizeof(int));
+      for (auto &b:doc->boxes) {
+        if (b.start<0 || b.end<b.start || b.end>n || !(b.w>=0 && b.h>=0) ||
+            !std::isfinite(b.x+b.w) || !std::isfinite(b.y+b.h) || !std::isfinite(b.caret)) return 0;
+      }
       doc->marks.assign(marks,marks+n+1);
       if (count) {
         if (*lines!=0 || lines[count-1]>n || !std::is_sorted(lines,lines+count)) return 0;

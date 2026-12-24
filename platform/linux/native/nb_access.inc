@@ -210,3 +210,16 @@ int nb_host_take_ax_action(int64_t h,uint64_t token,uint32_t *meta,uint64_t *id,
   entries.erase(it);
   return 1;
 }
+
+#ifdef NB_LINUX_TEST
+int nb_test_text_extent(int64_t h,uint64_t id) {
+  auto w=window(h);
+  auto widget=w->peers.at(w->ax.index.at(id));
+  auto &t=*peer(widget)->text;
+  graphene_rect_t rect{};
+  graphene_point_t point{10,3};
+  unsigned pos=0;
+  return t.extents(1,2,&rect) && rect.origin.x==10 && rect.origin.y==2 && rect.size.width==20 &&
+         t.offset(&point,&pos) && pos==1 && !t.select(widget,3,1) && t.select(widget,1,1);
+}
+#endif

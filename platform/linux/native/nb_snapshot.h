@@ -1,5 +1,7 @@
 #pragma once
+#include "../../common/nb_text_ranges.h"
 struct AxDocument {
+  std::vector<NbTextBox> boxes;
   int focus=0;
   std::vector<uint8_t> marks;
   std::vector<int> lines;

@@ -1,4 +1,6 @@
 #include "../nb_linux.h"
+#include "../../../common/nb_text_ranges.h"
+int nb_test_text_extent(int64_t,uint64_t);
 #include <gtk/gtk.h>
 #include <atspi/atspi.h>
 #include <gdk/x11/gdkx.h>
@@ -55,6 +57,16 @@ static void client() {
   assert(atspi_text_get_caret_offset(text,nullptr)==2);
   auto selection=atspi_text_get_selection(text,0,nullptr);
   assert(selection && selection->start_offset==1 && selection->end_offset==2);
+#if GTK_CHECK_VERSION(4,16,0)
+  auto box=atspi_text_get_character_extents(text,1,ATSPI_COORD_TYPE_WINDOW,nullptr);
+  assert(box && box->width==20 && box->height==16);
+  assert(atspi_text_get_offset_at_point(text,box->x,box->y+3,ATSPI_COORD_TYPE_WINDOW,nullptr)==1);
+  g_free(box);
+#endif
+#if GTK_CHECK_VERSION(4,22,0)
+  assert(atspi_text_set_selection(text,0,1,2,nullptr));
+  assert(atspi_text_set_caret_offset(text,2,nullptr));
+#endif
   auto secret=atspi_accessible_get_text_iface(find(parent,"Secret"));
   assert(secret && atspi_text_get_character_count(secret,nullptr)==0);
   auto slider=atspi_accessible_get_value_iface(find(parent,"Volume"));
@@ -155,7 +167,9 @@ int main(int argc,char **) {
     uint8_t marks[]={7,1,0,1,7};
     bool changed=p.h.rev_flags==1;
     if (!changed) p.nodes[2].flags=NB_AX_NODE_FLAG_ENABLED|(NB_AX_VALUE_MODE_UNCHANGED<<4);
-    assert(nb_host_window_ax_text_v1(win,p.h.rev_flags,99,s,4,3,0,marks,nullptr,0,nullptr,0,changed));
+    NbTextBox boxes[]={{0,1,0,34,10,16,0},{1,3,10,34,20,16,10},{3,4,30,34,10,16,30}};
+    auto words=reinterpret_cast<const int *>(boxes);
+    assert(nb_host_window_ax_text_v1(win,p.h.rev_flags,99,s,4,3,0,marks,nullptr,0,words,21,changed));
     assert(nb_host_window_ax_text_v1(win,p.h.rev_flags,100,nullptr,0,-1,0,nullptr,nullptr,0,nullptr,0,0));
     assert(nb_host_window_publish_ax_snapshot(win,reinterpret_cast<uint8_t *>(&p),p.h.total_bytes));
   };
@@ -164,6 +178,7 @@ int main(int argc,char **) {
   auto save=gtk_window_get_focus(top);
   assert(save && GTK_IS_BUTTON(save));
   bool set=false;
+  int selectionCount=0;
   auto take=[&](uint32_t version,int ms) {
     NbDispatchEntry entries[64];
     int n=nb_host_peek_dispatch(app,ms,entries,64);
@@ -177,8 +192,13 @@ int main(int argc,char **) {
       uint32_t meta[3]{};
       int got=nb_host_take_ax_action(app,e.payload_handle,meta,&id,nullptr,0,nullptr);
       if (got==NB_POLL_BUFFER_TOO_SMALL) {
-        uint8_t bytes[4];
-        assert(nb_host_take_ax_action(app,e.payload_handle,meta,&id,bytes,4,nullptr)==1);
+        uint8_t bytes[14];
+        assert(nb_host_take_ax_action(app,e.payload_handle,meta,&id,bytes,14,nullptr)==1);
+        if (id==99) {
+          assert(meta[0]==9 && (!memcmp(bytes,"00000010000003",14) || !memcmp(bytes,"00000030000003",14)));
+          ++selectionCount;
+          continue;
+        }
         assert(id==101 && meta[0]==NB_AX_ACTION_SET_RANGE && !std::memcmp(bytes,"7125",4));
         set=true;
         continue;
@@ -196,11 +216,13 @@ int main(int argc,char **) {
   ++packet.h.rev_flags;
   publish(packet);
   assert(take(0,0));
+  assert(nb_test_text_extent(win,99) && !nb_test_text_extent(win,100));
   auto child=g_subprocess_new(G_SUBPROCESS_FLAGS_NONE,nullptr,"/proc/self/exe","--client",nullptr);
   assert(child);
   auto end=g_get_monotonic_time()+10000000;
   while (!take(2,100)) assert(g_get_monotonic_time()<end);
-  assert(set);
+  assert(set && selectionCount==(GTK_CHECK_VERSION(4,22,0) ? 3 : 1));
+  puts("LINUX_TEXT_GEOMETRY_PASS");
   assert(g_subprocess_wait_check(child,nullptr,nullptr));
   g_object_unref(child);
   enable(false);

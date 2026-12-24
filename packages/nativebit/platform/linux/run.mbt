@@ -92,6 +92,11 @@ fn open(
   let shaper = @native.WinTextShaper::for_window(app, win)
   let driver = req.host.driver()
   driver.set_primary_mod(app.primary_mod())
+  @signal_desktop.install_pointer_lock(
+    driver,
+    win.window_id(),
+    app.window_port(),
+  )
   let metrics = () => {
     let (w, h, s) = win.metrics()
     (Float::from_int(w) / s, Float::from_int(h) / s, s)
@@ -104,6 +109,7 @@ fn open(
         caps=app.caps(),
         icons=Icons::{ win, raw: @native.WinIconPort::for_window(app, win), },
         images=@native.WinImagePort::new(app),
+        effects=app.effect_port(),
         fonts=app.fonts(),
         outlines=app.outlines(),
         reduced_motion=@native.prefers_reduced_motion,

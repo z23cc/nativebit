@@ -5,6 +5,7 @@ struct Readable {
   std::shared_ptr<Units> value;
   std::shared_ptr<AxDocument> doc;
   Words offsets{0};
+  float x=0,y=0;
   bool editable=false;
   unsigned caret=0,lo=0,hi=0;
 
@@ -35,9 +36,56 @@ struct Readable {
     return (*value)[u-1]=='\n';
   }
 
+  bool extents(unsigned start,unsigned end,graphene_rect_t *out) const {
+    if (!doc || !out || start>size() || start>end) return false;
+    // GTK passes equal offsets for AT-SPI GetCharacterExtents.
+    if (end==start && start<size()) ++end;
+    int a=offsets[start],z=offsets[std::min(size(),end)];
+    bool found=false;
+    for (auto &b:doc->boxes) {
+      bool caret=a==z;
+      if (caret ? b.start!=a : b.end<=a || b.start>=z || b.start==b.end) continue;
+      float left=(caret ? b.caret : b.x)-x,top=b.y-y,w=caret ? 1.f : b.w;
+      if (!found) *out={{left,top},{w,b.h}};
+      else {
+        float right=std::max(left+w,out->origin.x+out->size.width);
+        float bottom=std::max(top+b.h,out->origin.y+out->size.height);
+        out->origin.x=std::min(out->origin.x,left);
+        out->origin.y=std::min(out->origin.y,top);
+        out->size={right-out->origin.x,bottom-out->origin.y};
+      }
+      found=true;
+    }
+    return found;
+  }
+  bool offset(const graphene_point_t *p,unsigned *out) const {
+    if (!doc || !p || !out || doc->boxes.empty()) return false;
+    double best=HUGE_VAL;
+    for (auto &b:doc->boxes) {
+      float py=p->y+y;
+      auto d=std::hypot(p->x+x-b.caret,py-std::clamp(py,b.y,b.y+b.h));
+      if (d<best) { best=d; *out=at(b.start); }
+    }
+    return best<HUGE_VAL;
+  }
+  bool select(GtkWidget *widget,unsigned start,unsigned length) const {
+    auto root=gtk_widget_get_root(widget);
+    if (!root || !doc || start>size() || length>size()-start) return false;
+    auto w=static_cast<Window *>(g_object_get_data(G_OBJECT(root),"nb-window"));
+    if (!w || w->syncing) return false;
+    auto it=w->ax.index.find(peer(widget)->id);
+    if (it==w->ax.index.end() || w->peers[it->second]!=widget ||
+        !(w->ax.nodes[it->second].record.flags&NB_AX_NODE_FLAG_ENABLED)) return false;
+    char payload[24];
+    std::snprintf(payload,sizeof payload,"%07u%07u",offsets[start],offsets[start+length]);
+    w->queueAction(widget,9,payload);
+    return true;
+  }
+
   void update(GtkWidget *widget,const AxNode &node) {
     auto &r=node.record;
     auto a=GTK_ACCESSIBLE_TEXT(widget);
+    x=r.x; y=r.y;
     bool secure=r.flags&NB_AX_NODE_SECURE || (node.doc && node.doc->focus<0);
     editable=!secure && (r.flags&NB_AX_NODE_FLAG_SETTABLE);
     auto next=secure ? nullptr : node.value;
@@ -79,6 +127,23 @@ struct Readable {
 struct NbReadable { GtkFixed base; };
 using NbReadableClass=GtkFixedClass;
 static void textInterface(GtkAccessibleTextInterface *iface) {
+#if GTK_CHECK_VERSION(4,16,0)
+  iface->get_extents=[](GtkAccessibleText *a,unsigned start,unsigned end,graphene_rect_t *out)->gboolean {
+    return peer(GTK_WIDGET(a))->text->extents(start,end,out);
+  };
+  iface->get_offset=[](GtkAccessibleText *a,const graphene_point_t *p,unsigned *out)->gboolean {
+    return peer(GTK_WIDGET(a))->text->offset(p,out);
+  };
+#endif
+#if GTK_CHECK_VERSION(4,22,0)
+  iface->set_caret_position=[](GtkAccessibleText *a,unsigned start)->gboolean {
+    return peer(GTK_WIDGET(a))->text->select(GTK_WIDGET(a),start,0);
+  };
+  iface->set_selection=[](GtkAccessibleText *a,gsize i,GtkAccessibleTextRange *r)->gboolean {
+    auto &t=*peer(GTK_WIDGET(a))->text;
+    return !i && t.select(GTK_WIDGET(a),r ? r->start : t.caret,r ? r->length : 0);
+  };
+#endif
   // GTK 4.14 calls both attribute methods when Orca requests a run with defaults.
   iface->get_default_attributes=[](GtkAccessibleText *,char ***names,char ***values) {
     if (names) *names=g_new0(char *,1);

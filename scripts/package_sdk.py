@@ -52,6 +52,8 @@ REQUIRED = {
     "docs/linux.md",
     "packages/nativebit/platform/linux/icons.mbt", "packages/nativebit/platform/linux/moon.pkg", "packages/nativebit/platform/linux/run.mbt",
     "platform/common/nb_posix_files.h", "platform/common/nb_posix_process.h",
+    "platform/linux/native/nb_pointer.inc",
+    "platform/common/nb_animation.h", "platform/linux/native/nb_effect.inc", "platform/linux/native/nb_effect_draw.inc",
     "platform/linux/native/nb_launch.inc", "platform/linux/native/nb_launcher.inc",
     "platform/linux/native/nb_machine.inc", "platform/linux/native/nb_tcp.cpp",
     "platform/linux/native/nb_files.inc", "platform/linux/native/nb_socket.cpp", "platform/linux/native/nb_connection.h",

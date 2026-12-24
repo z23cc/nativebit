@@ -1,8 +1,29 @@
+#include "nb_linux.h"
 #include <gtk/gtk.h>
+#define Window XWindow
+#include <gdk/x11/gdkx.h>
+#undef Window
+#include <gdk/wayland/gdkwayland.h>
+#include <wayland-client.h>
+#pragma weak XGrabPointer
+#pragma weak XUngrabPointer
+#pragma weak XQueryPointer
+#pragma weak XWarpPointer
+#pragma weak XFlush
+#pragma weak wl_proxy_marshal_flags
+#pragma weak wl_proxy_get_version
+#pragma weak wl_proxy_add_listener
+#pragma weak wl_proxy_destroy
+#pragma weak wl_registry_interface
+#pragma weak wl_callback_interface
+#pragma weak wl_surface_interface
+#pragma weak wl_pointer_interface
+#pragma weak wl_region_interface
 #include <langinfo.h>
 #include <libsecret/secret.h>
 #include <deque>
 #include <atomic>
+#include <mutex>
 #include <set>
 #include <unistd.h>
 #include <hb-ot.h>
@@ -14,7 +35,6 @@
 #include FT_MULTIPLE_MASTERS_H
 #include <string>
 #include <map>
-#include "nb_linux.h"
 #include "../../common/nb_ax_wire.h"
 #include "../../common/nb_pixels.h"
 #include <unordered_map>
@@ -35,7 +55,7 @@ using nb_damage::Rect;
 
 constexpr uint32_t caps = NB_CAP_ALL;
 
-GLuint program(const char *vs, const char *fs) {
+GLuint program(const char *vs, const char *fs,std::string *error=nullptr) {
   GLuint id = glCreateProgram();
   for (GLenum stage : {GL_VERTEX_SHADER, GL_FRAGMENT_SHADER}) {
     GLuint shader = glCreateShader(stage);
@@ -46,7 +66,7 @@ GLuint program(const char *vs, const char *fs) {
     if (!ok) {
       char message[2048]{};
       glGetShaderInfoLog(shader, sizeof(message), nullptr, message);
-      std::fprintf(stderr, "NativeBit shader: %s\n", message);
+      if (error) *error=message; else std::fprintf(stderr, "NativeBit shader: %s\n", message);
       glDeleteShader(shader);
       glDeleteProgram(id);
       return 0;
@@ -60,7 +80,7 @@ GLuint program(const char *vs, const char *fs) {
   if (ok) return id;
   char message[2048]{};
   glGetProgramInfoLog(id, sizeof(message), nullptr, message);
-  std::fprintf(stderr, "NativeBit link: %s\n", message);
+  if (error) *error=message; else std::fprintf(stderr, "NativeBit link: %s\n", message);
   glDeleteProgram(id);
   return 0;
 }
@@ -111,7 +131,10 @@ struct Buffer {
 
 #include "nb_blur.h"
 
+#include "nb_effect.inc"
+
 struct Device : Textures {
+  Effects effects;
   BlurProgram blur{};
   GlyphCache glyphs;
   GdkGLContext *desktop = nullptr;
@@ -129,6 +152,7 @@ struct Device : Textures {
   void drop() {
     if (desktop) {
       gdk_gl_context_make_current(desktop);
+      effects.reset(gdk_gl_context_get_current()==desktop);
       if (gdk_gl_context_get_current() == desktop) {
         glDeleteProgram(shader);
         glDeleteProgram(blur.id);
@@ -141,6 +165,7 @@ struct Device : Textures {
       }
       g_clear_object(&desktop);
     } else if (context) {
+      effects.reset(false);
       if (eglGetCurrentContext() == context)
         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
       eglDestroyContext(display, context);
@@ -697,6 +722,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 #include "nb_drop.inc"
 #include "nb_access.inc"
 #include "nb_surfaces.inc"
+#include "nb_effect_draw.inc"
 #include "nb_images.inc"
 #include "nb_text.inc"
 #include "nb_outline.inc"

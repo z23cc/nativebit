@@ -37,6 +37,8 @@ ui.text(
 - 可编辑的文本忽略 `max_lines` 和 `ellipsis`，否则光标可能停在看不见的位置。
 - 被隐藏的文字不参与点击和光标定位。无障碍树仍提供完整文本。
 
+单行文件名或路径可用 `ui.ellipsized_text(sc, parent, path, Middle, size=14, color=p => p.text_primary)`。布局给出行宽，`Start` 保留末尾，`End` 保留开头，`Middle` 两端都保留，奇数个字素时末尾多一个。三端和测试排版器都按完整字素试排，实际能容纳的数量取决于字体度量。如果连省略号也放不下就显示空串。无障碍名称仍为原文，文本查询对应屏幕上的短串，`is_text_truncated` 只报告排版器另外裁去的文字。需要多行时仍用段落的 `ellipsis`。
+
 直接使用引擎节点时，用 `TextStyle::with_format` 修改已有样式，没有传入的选项保持不变。
 
 ### 字间距
@@ -113,9 +115,21 @@ RichRun::new("已选 \{count.get()} 项", key=1UL, on_press=() => open_selection
 
 背景、下划线和删除线由引擎绘制并对齐到像素，三个宿主的位置规则相同。换行处的空格不画背景和线条。没有设置颜色的区间，线条跟随段落颜色。颜色设为透明时，文字和线条都不显示。
 
+`TextRun::new(0, 5).with_underline(Wavy, thickness=1.5, color=p.text_error)` 设置下划线，`with_strikethrough` 设置删除线。两者可独立选 `Solid`、`Dotted`、`Dashed`、`Wavy` 或 `Double`。粗细按逻辑点计，未传、非正或非有限时用字号决定。单段最多绘制 4096 个非连续线段。
+
 设置区间时会复制数组，之后修改原数组不影响段落。
 
 ### 行内方框
+
+控件层用 `Ui::styled_text` 的 `runs` 提供区间。下面这个按钮与文字一起换行，仍能接收键盘焦点，隐藏后不能点击。
+
+```moonbit
+let text = ui.styled_text(sc, parent, () => "按 \u{FFFC} 确认",
+  runs=() => [@engine.TextRun::inline_box(2, 80, 24, 12)],
+  size=16, color=p => p.text_primary)
+let holder = ui.inline_control(sc, text, () => 2)
+ui.button(sc, holder, 11UL, () => "确定", confirm) |> ignore
+```
 
 `TextRun::inline_box(at, width, ascent, descent)` 在一行文字里留出位置，给图片、提及或公式这样的节点用。文字在 `at` 处放一个 `U+FFFC`，`ascent` 和 `descent` 从基线算起，单位是点：
 

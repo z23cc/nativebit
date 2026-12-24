@@ -170,6 +170,8 @@ fn StyledText::spacing_runs(self : StyledText) -> Array[TextRun] {
       add({
         start,
         end,
+        under: None,
+        through: None,
         attrs: 0U,
         scale: 1,
         spacing: 0,
@@ -530,6 +532,7 @@ fn measure_run_quads(
 ) -> Unit {
   let below = []
   let above = []
+  let mut budget = 4096
   let text = scene.texts[slot]
   let mut reach : Float = 0.0
   for run in runs.items {
@@ -564,17 +567,33 @@ fn measure_run_quads(
           below.push({ rect, color: run.background, })
           reach = max_f(reach, overlay_rect_reach_pt(rect))
         }
+        let first = above.length()
         if underline {
-          let y = ln.baseline_y_pt + size * (0.1 : Float)
-          let rect = @nb.Rect::new(left, y, w, thick)
-          above.push({ rect, color: ink, })
-          reach = max_f(reach, overlay_rect_reach_pt(rect))
+          budget = push_line(
+            above,
+            left,
+            right,
+            ln.baseline_y_pt + size * (0.1 : Float),
+            thick,
+            ink,
+            run.under,
+            budget,
+          )
         }
         if strike {
-          let y = ln.baseline_y_pt - size * (0.3 : Float)
-          let rect = @nb.Rect::new(left, y, w, thick)
-          above.push({ rect, color: ink, })
-          reach = max_f(reach, overlay_rect_reach_pt(rect))
+          budget = push_line(
+            above,
+            left,
+            right,
+            ln.baseline_y_pt - size * (0.3 : Float),
+            thick,
+            ink,
+            run.through,
+            budget,
+          )
+        }
+        for i in first..<above.length() {
+          reach = max_f(reach, overlay_rect_reach_pt(above[i].rect))
         }
       }
     }

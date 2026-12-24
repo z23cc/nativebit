@@ -150,6 +150,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Published
       #|Reviewers
       #|0.2.0-rc.1
+      #|File paths
+      #|Text marks
       #|Alan Turing
       #|Ada Lovelace
       #|Ctrl+Shift+P
@@ -160,13 +162,21 @@ test "only application text remains in Latin script across the catalog" {
       #|Description list
       #|Names and values.
       #|Reading direction
+      #|Press ￼ to count: 0
       #|Inbox 42 · שלום · مرحبا
       #|A short status or count.
       #|NativeBit   RELEASE   01
+      #|Documents/Research/Archi…
+      #|Documents/Re…6/Report.pdf
+      #|…Archives/2026/Report.pdf
       #|Shortcuts next to what they do.
+      #|Start, middle and end truncation
+      #|Solid  Dotted  Dashed  Wavy  Double
       #|A paragraph setting and a wider run.
       #|Initials on a colour picked by the name.
       #|One label spans two columns and two rows.
+      #|Documents/Research/Archives/2026/Report.pdf
+      #|Underlines, strikethrough and an inline button
       #|Mirror this page without changing its language.
       #|Switch languages without resetting the file count.
       #|Signals, retained layout and GPU painting for desktop and web apps written in MoonBit. A long value wraps under itself.

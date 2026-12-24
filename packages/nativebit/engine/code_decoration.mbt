@@ -142,7 +142,7 @@ pub fn Scene::apply_code_decorations(
               color: style.selection_bg,
             })
           Some(color) => {
-            let mut x = max_f(left, s.0)
+            let x = max_f(left, s.0)
             let right = min_f(left + clip.w, s.1)
             let base = ln.baseline_y_pt +
               (if gutter {
@@ -150,16 +150,16 @@ pub fn Scene::apply_code_decorations(
               } else {
                 min_f(ln.descent_pt, size * (0.23 : Float))
               })
-            let mut dy : Float = 0.0
-            while x < right && waves > 0 {
-              ov.marked_underlines.push({
-                rect: @nb.Rect::new(x, base + dy, min_f(2.0, right - x), 1.0),
-                color,
-              })
-              dy = 1.0 - dy
-              x += 2.0
-              waves -= 1
-            }
+            waves = push_line(
+              ov.marked_underlines,
+              x,
+              right,
+              base,
+              1,
+              color,
+              Some({ kind: Wavy, width: 1, color: None, }),
+              waves,
+            )
           }
         }
       }

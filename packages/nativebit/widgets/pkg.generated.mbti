@@ -1371,6 +1371,7 @@ pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) ->
 pub fn[T] Ui::draggable(Self, @signal.NodeHandle, DragGroup[T], () -> T, enabled? : () -> Bool, external? : (T) -> @signal.DragPayload, on_end? : (@signal.DragResult) -> Unit) -> Bool
 pub fn[T] Ui::drop_target(Self, @signal.NodeHandle, DragGroup[T], (T) -> Bool, (T) -> Unit) -> () -> Bool
 pub fn Ui::effect(Self, @signal.Scope, @signal.NodeHandle, @effect.Effect, inputs? : () -> Array[@effect.EffectInput], fps? : Double, detail? : Double, paint? : (Palette) -> @engine.PaintStyle, alt? : String, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::ellipsized_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, @signal.EllipsisSide, size~ : Float, color~ : (Palette) -> @nativebit.Color, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::emoji_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, EmojiSet, (String) -> Unit, spec? : EmojiPickerSpec, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::empty_state(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? : () -> String, build? : (@signal.NodeHandle) -> Unit, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::field_colors(Self, @signal.Scope, @signal.NodeHandle, caret~ : () -> @nativebit.Color, selection~ : () -> @nativebit.Color) -> Unit
@@ -1379,6 +1380,7 @@ pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32
 pub fn Ui::grow_lines(Self, @signal.Scope, @signal.NodeHandle, min~ : Int32, max~ : Int32) -> Unit
 pub fn Ui::hover_card(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, (Bool) -> Unit, (@signal.Scope, @signal.NodeHandle) -> Unit, label? : String, placement? : @engine.Placement, width? : () -> Float, open_delay_ms? : Int32, close_delay_ms? : Int32, enabled? : () -> Bool, fade_out? : @signal.WorkbenchExt) -> Bool
 pub fn Ui::image(Self, @signal.Scope, @signal.NodeHandle, () -> @signal.ImageSource, alt~ : String, fit? : ImageFit, radius? : Float, placeholder? : (@signal.Scope, @signal.ImageStatus) -> @signal.NodeHandle, cache? : @signal.ImageCache, max_side? : Int32, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::inline_control(Self, @signal.Scope, @signal.NodeHandle, () -> Int32) -> @signal.NodeHandle
 pub fn Ui::inspector_geometry(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32]) -> @signal.NodeHandle
 pub fn Ui::inspector_panel(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32], height? : () -> Double, focusable? : Bool, pinned? : () -> Bool, issues? : () -> Array[@engine.AuditIssue], trace? : () -> Array[@signal.TraceEvent], on_trace? : (@signal.TraceEvent) -> Bool) -> @signal.NodeHandle
 pub fn Ui::is_compact(Self, Float) -> Bool
@@ -1442,6 +1444,7 @@ pub fn Ui::split_pane(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Flo
 pub fn Ui::status_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, (BarSlots) -> Unit, label? : String) -> @signal.NodeHandle
 pub fn Ui::stripes(Self, Float, Float, @nativebit.Color) -> @engine.BoxFill
 pub fn Ui::strokes(Self, @signal.Scope, @signal.NodeHandle, () -> Array[@engine.Stroke], alt? : String, key? : UInt64, layout? : @engine.LayoutStyle) -> StrokeLayer
+pub fn Ui::styled_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, runs~ : () -> Array[@engine.TextRun], size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::surface(Self, @signal.Scope, @signal.NodeHandle, layout? : @engine.LayoutStyle, paint? : (Palette) -> @engine.PaintStyle, deltas? : (Palette) -> Array[@engine.StateDelta], key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::swipe_row(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> UInt64, () -> String, @signal.Signal[(UInt64, SwipeSide)?], (@signal.Scope, @signal.NodeHandle) -> Unit, leading? : Array[SwipeAction], trailing? : Array[SwipeAction], on_press? : (UInt64) -> Unit, full_swipe? : Bool, enabled? : () -> Bool, menu_label? : String, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::tab_strip(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[StripTab], () -> UInt64, (UInt64) -> Unit, on_close? : (UInt64) -> Unit, on_move? : (UInt64, Int32) -> Unit, enabled? : () -> Bool, more_label? : String) -> @signal.NodeHandle

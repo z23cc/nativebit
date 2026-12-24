@@ -192,4 +192,66 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     ])
     |> ignore
   })
+  d.section(sc, page, "File paths", "Start, middle and end truncation", body => {
+    let path = () => "Documents/Research/Archives/2026/Report.pdf"
+    for side in ([Start, Middle, End] : Array[@signal.EllipsisSide]) {
+      ui.ellipsized_text(
+        sc,
+        body,
+        path,
+        side,
+        size=15,
+        color=p => p.text_primary,
+        layout=@engine.LayoutStyle::default().with_w(Pt(230)),
+      )
+      |> ignore
+    }
+  })
+  d.section(
+    sc,
+    page,
+    "Text marks",
+    "Underlines, strikethrough and an inline button",
+    body => {
+      let samples : Array[@engine.TextLineStyle] = [
+        Solid,
+        Dotted,
+        Dashed,
+        Wavy,
+        Double,
+      ]
+      let labels = ["Solid", "Dotted", "Dashed", "Wavy", "Double"]
+      let marks = () => {
+        let p = ui.palette.get()
+        let mut at = 0
+        samples.mapi((i, kind) => {
+          let end = at + labels[i].length()
+          let run = @engine.TextRun::new(at, end)
+          at = end + 2
+          if i == 2 {
+            run.with_strikethrough(kind, thickness=1.5, color=p.text_error)
+          } else {
+            run.with_underline(kind, thickness=1.5, color=p.accent)
+          }
+        })
+      }
+      ui.styled_text(sc, body, () => labels.join("  "), runs=marks, size=16, color=p => {
+        p.text_primary
+      })
+      |> ignore
+      let count = sc.signal(0)
+      let text = ui.styled_text(
+        sc,
+        body,
+        () => "Press \u{FFFC} to count: " + count.get().to_string(),
+        runs=() => [@engine.TextRun::inline_box(6, 74, 22, 10)],
+        size=16,
+        color=p => p.text_primary,
+      )
+      ui.button(sc, ui.inline_control(sc, text, () => 6), 1199UL, () => "Add", () => {
+        count.update(v => v + 1)
+      })
+      |> ignore
+    },
+  )
 }

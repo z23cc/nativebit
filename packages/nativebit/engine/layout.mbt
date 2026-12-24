@@ -260,18 +260,18 @@ fn[T : TextLayoutPort] Scene::ensure_text_shaped(
   shaper : T,
 ) -> ShapedParagraph {
   let text = self.texts[slot]
-  let ops = self.text_styles[slot].format.ops
+  let source = self.text_styles[slot]
+  let ops = source.format.ops
   let style = match ops {
     Some(ops) => (ops.effective)(self, slot)
-    None => self.text_styles[slot]
+    None => source
   }
   // C1: Non-wrapping text (single-line TextInput) always shapes unconstrained (-1.0), unless an
   // ellipsis has to know the width it must fit.
   // Negative or non-finite max_w_pt also means unconstrained (-1.0);
   // >= 0.0 means constrained wrapping (0.0 = narrowest wrap, distinct from unconstrained).
   let unconstrained = (!style.wrap && !style.format.ellipsis()) ||
-    max_w_pt.is_nan() ||
-    max_w_pt.is_inf() ||
+    !max_w_pt.is_finite() ||
     max_w_pt < 0.0
   let wrap_w : Float = if unconstrained { -1.0 } else { max_w_pt }
   let max_wq = quantize_pt(wrap_w)

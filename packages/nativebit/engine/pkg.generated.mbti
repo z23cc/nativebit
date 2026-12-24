@@ -2077,6 +2077,15 @@ pub impl Eq for TextFormat
 pub impl @debug.Debug for TextFormat
 
 #derive(Eq, @debug.Debug)
+pub(all) enum TextLineStyle {
+  Solid
+  Dotted
+  Dashed
+  Wavy
+  Double
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct TextOverlay {
   shape_id : UInt32
   font_epoch : UInt32
@@ -2112,6 +2121,8 @@ pub fn TextRun::new(Int32, Int32, color? : @nativebit.Color, background? : @nati
 pub fn TextRun::strikethrough(Self) -> Bool
 pub fn TextRun::underline(Self) -> Bool
 pub fn TextRun::with_range(Self, Int32, Int32) -> Self
+pub fn TextRun::with_strikethrough(Self, TextLineStyle, thickness? : Float, color? : @nativebit.Color) -> Self
+pub fn TextRun::with_underline(Self, TextLineStyle, thickness? : Float, color? : @nativebit.Color) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TextStyle {

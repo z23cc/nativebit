@@ -12,6 +12,10 @@ import {
   "z23cc/nativebit/platform/windows/signal" @win_signal,
 }
 
+import {
+  "z23cc/nativebit_apps/catalog",
+} for "wbtest"
+
 supported_targets = "-all+native"
 
 pkgtype(kind: "executable")

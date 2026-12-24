@@ -304,6 +304,8 @@ pub struct TextRun {
   background : @nb.Color
   /// Font size as a multiple of the paragraph's.
   scale : Float
+  priv under : RunLine?
+  priv through : RunLine?
   priv spacing : Float
 }
 
@@ -382,6 +384,8 @@ pub fn TextRun::new(
     start,
     end,
     attrs,
+    under: None,
+    through: None,
     ink,
     background,
     scale,
@@ -400,6 +404,8 @@ pub fn TextRun::colored(
   {
     start,
     end,
+    under: None,
+    through: None,
     attrs: RunColorBit,
     ink: color,
     background: @nb.Color::transparent(),

@@ -22,6 +22,8 @@ pub fn TextRun::inline_box(
   {
     start: at,
     end: at + 1,
+    under: None,
+    through: None,
     attrs: RunBoxBit | RunSpacingBit,
     // A box paints nothing, so this holds its height.
     ink: @nb.Color((box_side(ascent) << 16) | box_side(descent)),

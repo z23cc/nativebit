@@ -69,6 +69,7 @@ pub fn AppContext::caps(Self) -> UInt32
 pub fn AppContext::configure_atlas(Self, Int32, Int32) -> Bool
 pub fn AppContext::confirm_quit(Self, UInt64) -> Bool
 pub fn AppContext::destroy(Self) -> Unit
+pub fn AppContext::effect_port(Self) -> &@engine.EffectPort
 pub fn AppContext::font_epoch(Self) -> UInt32
 pub fn AppContext::gpu_is_uma(Self) -> Bool
 pub fn AppContext::gpu_stats(Self) -> DomainGpuStats
@@ -112,10 +113,6 @@ pub(all) struct DomainShapeStats {
   glyph_cache_hits : UInt64
   glyph_cache_misses : UInt64
 }
-
-type MacosEffectPort
-pub fn MacosEffectPort::new(AppContext) -> Self
-pub impl @engine.EffectPort for MacosEffectPort
 
 type MacosIconPort
 pub fn MacosIconPort::bump_icon_epoch(Self) -> UInt32

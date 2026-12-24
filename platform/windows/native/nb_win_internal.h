@@ -3,7 +3,7 @@
 
 // Internal C++17 contract shared across the Windows host translation units:
 //   Lane A (Rendering & Text): `nb_win_d3d11.cpp`, `nb_win_dwrite.cpp`, `nb_win_image.cpp`,
-//     `nb_win_outline.cpp`
+//                              `nb_win_outline.cpp`, `nb_win_effect.cpp`
 //   Lane B (Win32 STA, Ledger, TSF, UIA): `nb_win_ledger.cpp`, `nb_win_window.cpp`,
 //                                         `nb_win_tsf.cpp`, `nb_win_uia.cpp`
 //
@@ -38,6 +38,7 @@
 //                                 shape_count/icon_count; shape_*; register_r8_icon/release_icon;
 //                                 nb_win_dwrite_*.
 //   - nb_win_image.cpp  (Lane A): image_*; nb_win_image_*.
+//   - nb_win_effect.cpp (Lane A): effect_*; nb_win_effect_*.
 //   - nb_win_ledger.cpp (Lane B): protocol_versions/shell_caps/primary_mod/now_ns/
 //                                 double_click_interval_ns/thread_cpu_ns/flush_stdout/
 //                                 confirm_quit/cancel_quit; poll_events/peek_dispatch/
@@ -62,6 +63,7 @@
 struct NbWinD3D11State;
 struct NbWinDWriteState;
 struct NbWinImageState;
+struct NbWinEffectState;
 struct NbWinSwapchainState;
 struct NbWinLedgerState;
 struct NbWinTsfState;
@@ -109,6 +111,7 @@ struct NbWinAppContext {
   NbWinD3D11State *d3d = nullptr;
   NbWinDWriteState *dwrite = nullptr;
   NbWinImageState *images = nullptr; // UI thread only
+  NbWinEffectState *effects = nullptr; // UI thread only
   NbWinLedgerState *ledger = nullptr;
 
   std::unordered_map<uint32_t, NbWinWindowContext *> windows;
@@ -178,6 +181,10 @@ void nb_win_dwrite_atlas_counts(NbWinAppContext *app, uint32_t out3[3]);
 // Implemented in `nb_win_image.cpp` (Lane A)
 // Runs before the windows go: decodes still running no longer wake the app.
 void nb_win_image_shutdown(NbWinAppContext *app);
+
+// Implemented in `nb_win_effect.cpp` (Lane A)
+// Runs before the windows go: programs still compiling no longer wake the app.
+void nb_win_effect_shutdown(NbWinAppContext *app);
 
 // Implemented in `nb_win_ledger.cpp` (Lane B)
 void nb_win_ledger_init(NbWinAppContext *app);

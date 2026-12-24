@@ -1943,6 +1943,7 @@ void nb_host_app_destroy(int64_t app_handle) {
   auto *app = app_from(app_handle);
   if (app) {
     nb_win_image_shutdown(app);
+    nb_win_effect_shutdown(app);
     nb_win_window_cleanup_all_on_app_destroy(app);
     nb_win_ledger_shutdown(app);
     nb_win_dwrite_shutdown(app);
@@ -2349,11 +2350,11 @@ ComPtr<ID3D11Device> nb_win_surface_device(int64_t app_handle) {
   return app->d3d->device;
 }
 
-int32_t nb_win_write_gpu(int64_t app_handle, uint32_t id, uint32_t gen, void *owner,
-                         bool (*write)(void *, ID3D11Texture2D *)) {
-  return write_surface(app_from(app_handle), id, gen, NB_SURFACE_STORAGE_SHARED,
+int32_t nb_win_write_gpu(int64_t app_handle, uint32_t id, uint32_t gen, uint32_t storage, void *owner,
+                         bool (*write)(void *, ID3D11Texture2D *, ID3D11RenderTargetView *)) {
+  return write_surface(app_from(app_handle), id, gen, storage,
                        [owner, write](ID3D11DeviceContext *, const Target &target, const Target *) {
-                         return write(owner, target.texture.Get());
+                         return write(owner, target.texture.Get(), target.rtv.Get());
                        });
 }
 

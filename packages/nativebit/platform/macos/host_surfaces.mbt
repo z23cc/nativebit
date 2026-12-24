@@ -378,3 +378,12 @@ pub impl @engine.PixelPort for MacosSurfacePort with fn device_scale(self) {
 pub impl @engine.PixelPort for MacosSurfacePort with fn device_gen(_) {
   1U
 }
+
+///|
+/// Draws `@effect.Effect` programs into surfaces of this context.
+pub fn AppContext::effect_port(self : AppContext) -> &@engine.EffectPort {
+  let surfaces = MacosSurfacePort::new(self)
+  @effects.DesktopEffectPort::new(() => self.handle, (w, h) => {
+    surfaces.create(w, h, storage=Private)
+  })
+}

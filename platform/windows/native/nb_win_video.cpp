@@ -96,7 +96,7 @@ struct Player {
 
 Player *video(int64_t handle) { return reinterpret_cast<Player *>(handle); }
 
-bool transfer(void *owner, ID3D11Texture2D *texture) {
+bool transfer(void *owner, ID3D11Texture2D *texture, ID3D11RenderTargetView *) {
   auto *v = static_cast<Player *>(owner);
   D3D11_TEXTURE2D_DESC desc{};
   texture->GetDesc(&desc);
@@ -254,7 +254,8 @@ extern "C" int32_t nb_video_sample(int64_t h, double *out) {
 
 extern "C" int32_t nb_video_place(int64_t h, uint32_t sid, uint32_t gen) {
   auto *v = video(h);
-  if (!v->frame || v->request != v->completed || !nb_win_write_gpu(v->app, sid, gen, v, transfer)) return 0;
+  if (!v->frame || v->request != v->completed ||
+      !nb_win_write_gpu(v->app, sid, gen, NB_SURFACE_STORAGE_SHARED, v, transfer)) return 0;
   v->shown = v->pts;
   v->frame = false;
   return 1;

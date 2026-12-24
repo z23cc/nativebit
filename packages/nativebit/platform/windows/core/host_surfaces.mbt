@@ -379,6 +379,15 @@ pub impl @engine.PixelPort for WinSurfacePort with fn device_gen(self) {
 }
 
 ///|
+/// Draws `@effect.Effect` programs into surfaces of this context.
+pub fn AppContext::effect_port(self : AppContext) -> &@engine.EffectPort {
+  let surfaces = WinSurfacePort::new(self)
+  @effects.DesktopEffectPort::new(() => self.handle, (w, h) => {
+    surfaces.create(w, h, storage=Private)
+  })
+}
+
+///|
 /// Borrowed only for the lifetime of the window's surfaces.
 pub fn AppContext::surface_context(self : AppContext) -> Int64 {
   self.handle

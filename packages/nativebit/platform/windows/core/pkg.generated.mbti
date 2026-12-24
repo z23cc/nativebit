@@ -60,6 +60,7 @@ pub fn AppContext::confirm_quit(Self, UInt64) -> Bool
 pub fn AppContext::d3d11_available(Self) -> Bool
 pub fn AppContext::destroy(Self) -> Unit
 pub fn AppContext::device_gen(Self) -> UInt32
+pub fn AppContext::effect_port(Self) -> &@engine.EffectPort
 pub fn AppContext::font_epoch(Self) -> UInt32
 pub fn AppContext::icon_count(Self) -> Int32
 pub fn AppContext::icon_epoch(Self) -> UInt32

@@ -26,7 +26,8 @@ bool nb_win_dwrite_icon_quad(NbWinAppContext *app, ID3D11Device *device,
                              ID3D11DeviceContext *context, uint32_t id, NbWinAtlasQuad &out);
 
 Microsoft::WRL::ComPtr<ID3D11Device> nb_win_surface_device(int64_t app_handle);
-int32_t nb_win_write_gpu(int64_t app_handle, uint32_t id, uint32_t gen, void *owner,
-                         bool (*write)(void *, ID3D11Texture2D *));
+// `write` runs under render_lock.
+int32_t nb_win_write_gpu(int64_t app_handle, uint32_t id, uint32_t gen, uint32_t storage, void *owner,
+                         bool (*write)(void *, ID3D11Texture2D *, ID3D11RenderTargetView *));
 
 #endif

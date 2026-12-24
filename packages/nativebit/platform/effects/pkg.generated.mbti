@@ -1,0 +1,19 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/effects"
+
+import {
+  "z23cc/nativebit/engine",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+type DesktopEffectPort
+pub fn DesktopEffectPort::new(() -> Int64, (Int32, Int32) -> @engine.SurfaceRef) -> Self
+pub impl @engine.EffectPort for DesktopEffectPort
+
+// Type aliases
+
+// Traits

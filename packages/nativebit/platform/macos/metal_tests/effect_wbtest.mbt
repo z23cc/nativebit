@@ -16,7 +16,7 @@ fn effect_wait(
 ///|
 test "every sample draws with Metal what the CPU version draws" {
   let app = @macos_host.AppContext::new()
-  let port : &@engine.EffectPort = @macos_host.MacosEffectPort::new(app)
+  let port = app.effect_port()
   let side = @samples.side
   let target = @macos_host.OffscreenTarget::new(app, side, side)
   let samples = @samples.samples()
@@ -35,7 +35,7 @@ test "every sample draws with Metal what the CPU version draws" {
 ///|
 test "a program Metal does not take says why" {
   let app = @macos_host.AppContext::new()
-  let port : &@engine.EffectPort = @macos_host.MacosEffectPort::new(app)
+  let port = app.effect_port()
   let id = port.open(
     "float4 shade(SHADE_INPUTS float x, float y) { return nothing; }",
   )
@@ -55,7 +55,7 @@ test "a program closes while it compiles, and so does its window" {
     effect.source()
   }
   let app = @macos_host.AppContext::new()
-  let port : &@engine.EffectPort = @macos_host.MacosEffectPort::new(app)
+  let port = app.effect_port()
   for i in 0..<8 {
     let id = port.open(source(i))
     if i % 2 == 0 {
@@ -65,6 +65,6 @@ test "a program closes while it compiles, and so does its window" {
   app.destroy()
   p34_usleep(300_000U) |> ignore
   let after = @macos_host.AppContext::new()
-  let port : &@engine.EffectPort = @macos_host.MacosEffectPort::new(after)
+  let port = after.effect_port()
   assert_eq(effect_wait(port, port.open(source(0))), Ready)
 }

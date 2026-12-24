@@ -918,6 +918,7 @@ test "only application text remains in Latin script across the catalog" {
       #|No connection under the pointer
       #|Weekly visits, highest Saturday
       #|Search contributes 65% of visits
+      #|拖选时段放大，拖动平移。按住 Shift 再拖选，按 0 复位。
       #|Stacked bars · online and in store
       #|Canvas · weekday labels rotated 45°
       #|Donut and radar · visits by weekday

@@ -39,6 +39,7 @@ priv struct Shape {
 
 ///|
 pub struct Frame {
+  priv mut view : View?
   hits : Array[Hit]
   priv shapes : Array[Shape]
   priv labels : Array[Caption]
@@ -292,6 +293,7 @@ pub fn Plot::frame(
   scale~ : Double = 1,
   measure~ : (String, Float) -> Double = (s, _) => name_width(s),
   compact~ : Bool = false,
+  domain? : (Double, Double),
 ) -> Frame {
   let across = self.y.kind is Band && !(self.x.kind is Band)
   let bottom = if compact {
@@ -304,7 +306,10 @@ pub fn Plot::frame(
   let top_pad = if compact { 0.0 } else { 8.0 }
   let height = (h - top_pad - bottom).max(0)
   let (data, groups, ext) = if finite(w) && finite(h) && w > 0 && height > 0 {
-    collect(self)
+    match self.cache {
+      Some(data) => data
+      None => collect(self)
+    }
   } else {
     (
       [],
@@ -347,13 +352,15 @@ pub fn Plot::frame(
     h: height,
   }
   let f : Frame = {
+    view: None,
     box: b,
     drawing: 0,
     measure,
     shapes: [],
     hits: [],
     labels: [],
-    clip: self.x.domain is Some(_) ||
+    clip: domain is Some(_) ||
+    self.x.domain is Some(_) ||
     self.y.domain is Some(_) ||
     self.y2.domain is Some(_),
   }
@@ -364,6 +371,11 @@ pub fn Plot::frame(
     b.w,
     extent=ext[if across { 1 } else { 0 }].pair(),
   )
+  let ax = if self.cache is Some(_) || domain is Some(_) {
+    ax.window(domain, f)
+  } else {
+    ax
+  }
   f.axis(ax, ax.names(self.format_x), 0, b.w)
   f.axis(ay, lhs, -1, left - 4)
   f.axis(other, rhs, 1, right - 4)
@@ -419,7 +431,12 @@ pub fn Plot::frame(
     let top : Array[@vector.Point] = []
     let lower : Array[@vector.Point] = []
     let mut stroke = ink
-    for v in s.values {
+    let values = if !across && f.view is Some(_) {
+      s.thin(ax, scale)
+    } else {
+      s.values
+    }
+    for v in values {
       let color = match m.color {
         Some(c) => c(v.row)
         None if m.themed is Some(c) => c(v.row, dark)

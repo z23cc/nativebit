@@ -302,4 +302,53 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     |> ignore
   })
   strokes_section(d, sc, page)
+  d.section(
+    sc,
+    page,
+    "联动图表",
+    "拖选时段放大，拖动平移。按住 Shift 再拖选，按 0 复位。",
+    body => {
+      let range : @signal.Signal[(Double, Double)?] = sc.signal(None)
+      for channel in 0..<2 {
+        let value = (i : Int32) => {
+          let t = i.to_double() / 6
+          45.0 +
+          24.0 * @math.sin(t + channel.to_double()) +
+          9.0 * @math.sin(t * 4)
+        }
+        let title = if channel == 0 { "进站人数" } else { "出站人数" }
+        ui.text(sc, body, () => title, size=13, color=p => p.text_primary)
+        |> ignore
+        @charts.chart(
+          ui,
+          sc,
+          body,
+          () => {
+            let color = @charts.categorical(channel * 2, dark=dark())
+            let read : @charts.Value = i => Some(value(i))
+            @charts.plot(
+              61,
+              [
+                @charts.grid(),
+                @charts.area(read, color=_ => color),
+                @charts.line(read, color=_ => color, width=2),
+              ],
+              format_x=i => integer(i) + "分",
+              format_y=integer,
+              tooltip=s => title + " " + integer(value(s.row)),
+            )
+          },
+          alt=title,
+          domain=() => range.get(),
+          on_domain=r => range.set(r),
+          height=112,
+        )
+        |> ignore
+      }
+      ui.button(sc, body, 30291UL, () => "显示完整时段", () => {
+        range.set(None)
+      })
+      |> ignore
+    },
+  )
 }

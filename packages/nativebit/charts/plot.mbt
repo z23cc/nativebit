@@ -80,6 +80,7 @@ pub fn grid() -> Mark {
 
 ///|
 pub struct Plot {
+  priv cache : (Array[Series], Int32, Array[Extent])?
   rows : Int32
   marks : Array[Mark]
   x : Scale
@@ -108,6 +109,7 @@ pub fn plot(
   label? : (Int32) -> String,
 ) -> Plot {
   {
+    cache: None,
     rows: rows.max(0),
     marks,
     x: if x.kind is Point && !(y.kind is Band) && marks.any(m => m.kind is Bar) {
@@ -177,6 +179,7 @@ priv struct Sample {
 
 ///|
 priv struct Series {
+  mut ordered : Bool
   index : Int32
   mark : Mark
   values : Array[Sample]
@@ -234,7 +237,7 @@ fn collect(p : Plot) -> (Array[Series], Int32, Array[Extent]) {
       }
     }
     let values = []
-    series.push(Series::{ index, mark: m, values, group, })
+    series.push(Series::{ ordered: true, index, mark: m, values, group, })
     if m.kind
       is (Grid
       | Pie(_)
@@ -278,6 +281,9 @@ fn collect(p : Plot) -> (Array[Series], Int32, Array[Extent]) {
       extents[axis].add(y)
       if m.kind is (Area | Bar | Rule) {
         extents[axis].add(base)
+      }
+      if values.last() is Some(prev) && prev.x > x {
+        series[series.length() - 1].ordered = false
       }
       values.push(Sample::{
         row: i,

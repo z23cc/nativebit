@@ -15,3 +15,17 @@ test "chart layout, hit targets, clear and raster at 800 x 300 points @2x" {
     vector_sample("chart hit \{n}", () => f.nearest(300, 120) |> ignore)
   }
 }
+
+///|
+test "chart window 100k" {
+  let p = @charts.line_chart(100000, i => {
+    Some(@math.sin(i.to_double() * 0.0003))
+  }).indexed()
+  let c = @vector.Canvas::new(try! @vector.Bitmap::new(800, 300))
+  let mut offset = 0.0
+  vector_sample("100000 samples, pan, clear and draw 800x300", () => {
+    offset += 1
+    c.clear()
+    p.frame(800, 300, domain=(offset, offset + 85000)).draw(c)
+  })
+}

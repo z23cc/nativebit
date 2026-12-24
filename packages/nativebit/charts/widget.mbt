@@ -207,10 +207,12 @@ fn interaction(
   model : @signal.Signal[(Plot, Frame)?],
   enabled : () -> Bool,
   on_hover : (Selection?) -> Unit,
+  on_domain : (((Double, Double)?) -> Unit)?,
 ) -> Unit {
   let d = ui.driver
   node.bind_control_flags(() => {
-    if !(model.get() is Some((_, f)) && !f.hits.is_empty()) {
+    if !(model.get() is Some((_, f)) &&
+      (!f.hits.is_empty() || (on_domain is Some(_) && f.view is Some(_)))) {
       0U
     } else if enabled() {
       @engine.ctrl_focusable
@@ -268,6 +270,10 @@ fn interaction(
     }
   }
   let edge = (last : Bool) => range(if last { 1.0F } else { 0.0F })
+  let extra = match on_domain {
+    Some(change) => zoom_controls(ui, sc, node, model, enabled, change)
+    None => []
+  }
   d.on_keys(node, () => {
     if !enabled() {
       return []
@@ -280,6 +286,7 @@ fn interaction(
       (@engine.chord_key(0U, @engine.vk_home), () => edge(false)),
       (@engine.chord_key(0U, @engine.vk_end), () => edge(true)),
     ]
+    keys.append(extra)
     if cursor.current is Some(_) {
       keys.push((@engine.chord_key(0U, @engine.vk_escape), () => select(None)))
     }
@@ -370,6 +377,21 @@ fn interaction(
     slots.set(boxes)
     position.set(layout)
     content.set_if_changed(shown) |> ignore
+    if state is Some((p, f)) && f.view is Some(v) && on_domain is Some(_) {
+      let fmt = p.format_x.unwrap_or(x => x.to_string())
+      let text = (x : Double) => {
+        if p.x.kind is Linear {
+          fmt(x)
+        } else {
+          let i = x.round().to_int().clamp(min=0, max=(p.rows - 1).max(0))
+          p.x.categories.get(i).unwrap_or_else(() => fmt(i.to_double()))
+        }
+      }
+      value = text(v.lo) +
+        " – " +
+        text(v.hi) +
+        (if value == "" { "" } else { " · " + value })
+    }
     d.set_ax_value(node, value) |> ignore
     if cursor.current != next {
       cursor.current = next
@@ -432,6 +454,8 @@ pub fn chart(
   interactive~ : Bool = true,
   on_hover~ : (Selection?) -> Unit = _ => (),
   motion? : @signal.WorkbenchExt,
+  domain? : () -> (Double, Double)?,
+  on_domain? : ((Double, Double)?) -> Unit,
 ) -> @signal.NodeHandle {
   let model : @signal.Signal[(Plot, Frame)?] = sc.signal(None)
   let node = @graphics.drawing(
@@ -505,6 +529,10 @@ pub fn chart(
       entry.set(items.get(i))
     }
   }
+  let data : @signal.Signal[Plot?] = sc.signal(None)
+  if domain is Some(_) || on_domain is Some(_) {
+    sc.effect(() => data.set(Some(source().indexed())))
+  }
   sc.effect(() => {
     let (w, h) = size.get()
 
@@ -513,10 +541,12 @@ pub fn chart(
       model.set(None)
       return
     }
-    let p = source()
+    let p = data.get().unwrap_or_else(source)
+    let domain = domain.bind(read => read())
     let f = p.frame(
       w.to_double(),
       h.to_double(),
+      domain?,
       measure~,
       compact=!interactive &&
         p.format_x is None &&
@@ -532,7 +562,7 @@ pub fn chart(
     sync_labels(f.labels)
   })
   if interactive {
-    interaction(ui, sc, node, model, enabled, on_hover)
+    interaction(ui, sc, node, model, enabled, on_hover, on_domain)
   }
   if motion is Some(ext) {
     appear(ui, sc, node, ext)

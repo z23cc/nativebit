@@ -29,7 +29,7 @@ pub fn categorical(Int32, dark? : Bool) -> @nativebit.Color
 
 pub fn cell((Int32) -> Double?, x? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, radius? : (Int32) -> Double?) -> Mark
 
-pub fn chart(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> Plot, alt~ : String, key? : UInt64, height? : Float, layout? : @engine.LayoutStyle, enabled? : () -> Bool, interactive? : Bool, on_hover? : (Selection?) -> Unit, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
+pub fn chart(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> Plot, alt~ : String, key? : UInt64, height? : Float, layout? : @engine.LayoutStyle, enabled? : () -> Bool, interactive? : Bool, on_hover? : (Selection?) -> Unit, motion? : @signal.WorkbenchExt, domain? : () -> (Double, Double)?, on_domain? : ((Double, Double)?) -> Unit) -> @signal.NodeHandle
 
 pub fn dot((Int32) -> Double?, x? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, radius? : (Int32) -> Double?, secondary? : Bool) -> Mark
 
@@ -144,9 +144,11 @@ pub struct Plot {
   format_y2 : ((Double) -> String)?
   tooltip : (Selection) -> String
   label : ((Int32) -> String)?
+  // private fields
 }
 pub fn Plot::describe(Self, (Selection) -> String, label? : (Int32) -> String) -> Self
-pub fn Plot::frame(Self, Double, Double, dark? : Bool, scale? : Double, measure? : (String, Float) -> Double, compact? : Bool) -> Frame
+pub fn Plot::frame(Self, Double, Double, dark? : Bool, scale? : Double, measure? : (String, Float) -> Double, compact? : Bool, domain? : (Double, Double)) -> Frame
+pub fn Plot::indexed(Self) -> Self
 
 pub struct Scale {
   domain : (Double, Double)?

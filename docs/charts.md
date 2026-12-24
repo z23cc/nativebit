@@ -77,3 +77,11 @@ Tab 聚焦后用方向键移动，Home 和 End 选首末有效行，Escape 清�
 - 折线和面积在数据密集时保留每个连续像素列的首尾和极值，命中仍使用原始有效行。运行 `moon test --release --target native tests/microbench/charts_test.mbt` 测量 800 × 300 点、2 倍倍率下的清屏、布局、栅格化和单次命中。测量不包含宿主上传或显示时间。
 
 [目录示例](../apps/catalog/page_charts.mbt) 可通过 `NATIVEBIT_CATALOG_PAGE=charts` 或 `302` 打开。
+
+## 框选、缩放与联动
+
+多张图传入同一对参数 `domain=() => range.get(), on_domain=v => range.set(v)`，其中 `range` 是 `sc.signal(None)`，类型为 `@signal.Signal[(Double, Double)?]`。横轴使用数据坐标，分类用从零开始的序号。写入 `None` 恢复全图。回调只提出新区间，应用决定是否接受。
+
+在全图拖选范围，放大后拖动平移，按住 Shift 拖选新区间。纵向滚轮或双指捏合以指针为中心缩放，横向滚轮平移。键盘用 + 和 − 缩放，Shift 加左右键平移，0 复位。读屏值包含当前范围和所选行。
+
+交互时缓存数据。按横坐标升序的折线和面积图每个物理像素列保留首尾和纵向极值，提示仍用原行号。离屏连续绘图可先用 `p.indexed()`，再多次调用 `frame(w, h, domain=(lo, hi))`。数据变化后重新建索引。

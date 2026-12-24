@@ -272,6 +272,13 @@ pub(all) struct PaintStyle {
   opacity : Float
   /// A gradient or lines over `bg`, `BoxFill::none()` by default.
   fill : BoxFill
+  /// Above 0, the box shows what lies behind it blurred, with `backdrop_tint` over it, instead of
+  /// `bg`. It is the standard deviation, the number CSS gives `blur()`. Give the box an opaque
+  /// `bg` that reads the same: it shows wherever there is no blur, which is a host without
+  /// `host_cap_backdrop_blur`, a system set to less transparency, a box with a `fill`, a surface or
+  /// a picture, and one past the limits `BlurCost` counts.
+  backdrop_blur_pt : Float
+  backdrop_tint : @nb.Color
 }
 
 ///|
@@ -286,6 +293,8 @@ pub fn PaintStyle::default() -> PaintStyle {
     shadow_offset_y_pt: 0.0,
     opacity: 1.0,
     fill: BoxFill::none(),
+    backdrop_blur_pt: 0.0,
+    backdrop_tint: @nb.Color::transparent(),
   }
 }
 

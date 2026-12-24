@@ -130,6 +130,35 @@ test "a picture in a window with a host view is painted in the frame that places
 }
 
 ///|
+/// The window has a hole where the view is, and would blur nothing but black.
+test "a box that would blur a host view is flat" {
+  let f = fake_views()
+  f.ext.set_host_caps(383U)
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  let panel = @signal.NodeHandle::box(
+    f.root.scope(),
+    f.d.scene(),
+    3UL,
+    layout=canvas_box(40, 20),
+  )
+  assert_true(f.root.append(panel))
+  panel.bind_paint(() => {
+    Some({ ..@engine.PaintStyle::default(), backdrop_blur_pt: 1, })
+  })
+  let down = f.root.scope().signal(0.0)
+  f.ext.bind_zoom(panel, () => (1.0, 0.0, down.get()))
+  // It reads three pixels beyond its box.
+  for case in [(0.0, 0, 1), (2.0, 0, 1), (3.0, 1, 0), (-20.0, 0, 1)] {
+    let (y, drawn, refused) = case
+    down.set(y)
+    canvas_frame(f.d) |> ignore
+    let cost = f.d.blur_cost()
+    assert_eq((cost.drawn, cost.refused), (drawn, refused))
+    assert_eq(f.views.accepted().unwrap().placements.length(), 1)
+  }
+}
+
+///|
 test "scroll and rounded ancestor clips use the same device pixels as drawing" {
   let f = fake_views()
   let clip = picture_scroller(f.d, f.root)

@@ -493,6 +493,7 @@ pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_strokes(Self, NodeHandle, () -> Array[@engine.Stroke]) -> Bool
 pub fn SceneDriver::bind_video(Self, NodeHandle, NodeHandle, VideoPort, () -> VideoWish) -> Video
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
+pub fn SceneDriver::blur_cost(Self) -> @engine.BlurCost
 pub fn SceneDriver::cancel_drag(Self) -> Bool
 pub fn SceneDriver::cancel_pointer_capture(Self) -> Bool
 pub fn SceneDriver::canvas(Self, Scope, UInt64, (CanvasSize) -> @engine.PixelBuffer, layout? : @engine.LayoutStyle) -> NodeHandle
@@ -753,7 +754,7 @@ pub fn[T : Eq] StyleRegistry::set(Self[T], Int32, T) -> Unit
 type SurfaceHost
 pub fn SurfaceHost::device_scale(Self) -> Float
 pub fn SurfaceHost::images(Self) -> &@engine.ImagePort?
-pub fn SurfaceHost::new(&@engine.PixelPort, video_context? : Int64, snapshot? : Bool, caps? : UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, reduced_motion? : () -> Bool, frame_cost_ms? : () -> Double) -> Self
+pub fn SurfaceHost::new(&@engine.PixelPort, video_context? : Int64, snapshot? : Bool, caps? : UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, reduced_motion? : () -> Bool, reduced_transparency? : () -> Bool, frame_cost_ms? : () -> Double) -> Self
 pub fn SurfaceHost::pixels(Self) -> &@engine.PixelPort
 
 type TextBuffer

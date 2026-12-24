@@ -109,6 +109,8 @@ pub fn encode_vl_anchor_var(Double, VarHeightIndex) -> (Int32, Double)
 
 pub let event_header_bytes : Int32
 
+pub let ext_kind_backdrop_blur : UInt32
+
 pub let ext_kind_fill_quad : UInt32
 
 pub let ext_kind_icon_quad : UInt32
@@ -148,6 +150,8 @@ pub fn[T : TextLayoutPort] hit_test_glyph_visual_text(T, String, ShapedParagraph
 pub fn[T : TextLayoutPort] hit_test_visual_text(T, String, ShapedParagraph, Float, Float, Float) -> (Int32, CaretAffinity)?
 
 pub let host_cap_all : UInt32
+
+pub let host_cap_backdrop_blur : UInt32
 
 pub let host_cap_box_fill : UInt32
 
@@ -196,6 +200,8 @@ pub let layer_flag_passive : UInt32
 pub let layer_flag_stack_root : UInt32
 
 pub let layer_flag_topmost : UInt32
+
+pub let max_backdrop_blurs : Int32
 
 pub let max_clip_depth : Int32
 
@@ -499,6 +505,7 @@ pub suberror SidecarDecodeError {
   InvalidEntryPayload(Int32)
   InvalidFill(Int32)
   InvalidStrokes(Int32)
+  InvalidBlur(Int32)
   RoundedClipDepthExceeded(Int32)
   RequiredCapsMismatch(UInt32, UInt32)
   InvalidIconEpoch(UInt32, UInt32)
@@ -643,6 +650,27 @@ pub(all) struct AxSceneNode {
   text : String
   vl_first_row : Int32
   vl_total_rows : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BackdropBlur {
+  sigma_px : Float
+  x : Int32
+  y : Int32
+  w : Int32
+  h : Int32
+  step : Int32
+  opacity_u16 : UInt32
+  tint : @nativebit.Color
+  key : UInt64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BlurCost {
+  drawn : Int32
+  reused : Int32
+  refused : Int32
+  source_px : Int64
 }
 
 #derive(Eq, @debug.Debug)
@@ -1250,6 +1278,8 @@ pub(all) struct PaintStyle {
   shadow_offset_y_pt : Float
   opacity : Float
   fill : BoxFill
+  backdrop_blur_pt : Float
+  backdrop_tint : @nativebit.Color
 }
 pub fn PaintStyle::default() -> Self
 
@@ -1349,6 +1379,7 @@ pub fn Scene::ax_live_is_hidden(Self, StableId, (UInt64) -> Bool) -> Bool
 pub fn Scene::ax_live_node_check(Self, StableId) -> (Bool, UInt32, Int32, Int32)
 pub fn Scene::ax_set_focused(Self, StableId) -> Bool
 pub fn Scene::begin_layer_handoff(Self) -> Unit
+pub fn Scene::blur_cost(Self) -> BlurCost
 pub fn Scene::cancel_active_pointer_and_hover(Self) -> UInt32
 pub fn Scene::capture_inspector_report(Self, FixedArray[Byte], FixedArray[Byte], UInt32, stale? : Bool) -> (InspectorSnapshot, Array[AuditIssue])
 pub fn Scene::capture_inspector_snapshot(Self, FixedArray[Byte], FixedArray[Byte], UInt32, stale? : Bool) -> InspectorSnapshot
@@ -1374,8 +1405,8 @@ pub fn Scene::draws(Self, DrawnWatch) -> Bool
 pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
 pub fn Scene::encode(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
-pub fn Scene::encode_ext(Self, Float, Float, Float, @nativebit.Color, UInt32) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError
-pub fn Scene::encode_host_views(Self, Float, Float, Float, @nativebit.Color, UInt32, Array[StableId], (StableId) -> Bool) -> (FixedArray[Byte], FixedArray[Byte], UInt32, Array[HostBox]) raise PacketError
+pub fn Scene::encode_ext(Self, Float, Float, Float, @nativebit.Color, UInt32, surface_revs? : Map[UInt64, UInt64]) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError
+pub fn Scene::encode_host_views(Self, Float, Float, Float, @nativebit.Color, UInt32, Array[StableId], (StableId) -> Bool, surface_revs? : Map[UInt64, UInt64]) -> (FixedArray[Byte], FixedArray[Byte], UInt32, Array[HostBox]) raise PacketError
 pub fn Scene::encode_presented(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
 pub fn Scene::evaluate_springs_and_xforms(Self, UInt64) -> Bool
 pub fn Scene::exit_done_dispatched_count(Self) -> Int32
@@ -1390,6 +1421,7 @@ pub fn Scene::frame_id(Self) -> UInt32
 pub fn Scene::has_accepted_popup_for(Self, StableId) -> Bool
 pub fn Scene::has_active_scroll_inertia(Self) -> Bool
 pub fn Scene::has_active_springs(Self) -> Bool
+pub fn Scene::has_backdrop_blur(Self) -> Bool
 pub fn Scene::has_fill_loops(Self) -> Bool
 pub fn Scene::has_layer_stack(Self) -> Bool
 pub fn Scene::has_moving_fill(Self) -> Bool
@@ -1651,6 +1683,7 @@ pub(all) enum SidecarEntry {
   FillBorder(UInt32, FillShape, Array[(Float, @nativebit.Color)])
   FillText(UInt32, FillShape, Array[(Float, @nativebit.Color)])
   Strokes(UInt32, StrokePlace, StrokeRun)
+  BackdropBlur(UInt32, BackdropBlur)
 }
 
 pub struct SpanQuery {

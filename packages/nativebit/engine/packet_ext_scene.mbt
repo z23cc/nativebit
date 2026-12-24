@@ -28,6 +28,11 @@ priv struct SceneExtState {
   /// What the last frame encoded shows of them, and the frame accepted before it.
   mut strokes_next : StrokeFrame?
   mut strokes_shown : StrokeFrame?
+  candidate_blurs : Array[BackdropBlur]
+  mut candidate_blur_px : Int64
+  mut candidate_blur_cost : BlurCost
+  accepted_blurs : Array[BackdropBlur]
+  mut accepted_blur_cost : BlurCost
 }
 
 ///|
@@ -58,6 +63,11 @@ fn SceneExtState::new() -> SceneExtState {
     strokes_rise: false,
     strokes_next: None,
     strokes_shown: None,
+    candidate_blurs: [],
+    candidate_blur_px: 0L,
+    candidate_blur_cost: BlurCost::none(),
+    accepted_blurs: [],
+    accepted_blur_cost: BlurCost::none(),
   }
 }
 
@@ -384,6 +394,7 @@ fn Scene::discard_ext_candidates(self : Scene) -> Unit {
           ext.candidate_rclip_child_scissor.clear()
           ext.candidate_rclip_floats.clear()
           ext.candidate_rclip_of.clear()
+          ext.reset_candidate_blurs()
         }
         None => ()
       }
@@ -421,7 +432,9 @@ fn Scene::commit_ext_accepted(self : Scene) -> Unit {
             ext.accepted_rclip_child_scissor.clear()
             ext.accepted_rclip_floats.clear()
             ext.accepted_rclip_of.clear()
+            ext.reset_candidate_blurs()
           }
+          ext.commit_blurs()
           ext.candidate_frame_id = 0U
           ext.candidate_caps_used = 0U
           ext.candidate_rclip_child_scissor.clear()

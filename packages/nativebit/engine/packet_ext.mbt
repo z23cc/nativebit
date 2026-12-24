@@ -86,6 +86,8 @@ pub(all) enum SidecarEntry {
     StrokePlace,
     StrokeRun,
   )
+  /// The body of a quad shows what lies behind it, see `backdrop_blur.mbt`.
+  BackdropBlur(UInt32, BackdropBlur)
 }
 
 ///|
@@ -127,6 +129,8 @@ pub suberror SidecarDecodeError {
   InvalidFill(Int32)
   /// The entry of strokes that breaks a rule of `stroke_wire.mbt`.
   InvalidStrokes(Int32)
+  /// The entry of a blur that breaks a rule of `backdrop_blur.mbt`, or goes over a limit there.
+  InvalidBlur(Int32)
   RoundedClipDepthExceeded(Int32)
   RequiredCapsMismatch(UInt32, UInt32)
   InvalidIconEpoch(UInt32, UInt32)
@@ -145,6 +149,7 @@ pub fn SidecarDecodeError::to_submit_result(
     | UnknownEntryKind(_, _)
     | InvalidFill(_)
     | InvalidStrokes(_)
+    | InvalidBlur(_)
     | RoundedClipDepthExceeded(_) => UnsupportedFeature
     _ => Retry
   }
@@ -168,6 +173,7 @@ pub fn SidecarDecodeError::describe(self : SidecarDecodeError) -> String {
     InvalidEntryPayload(ei) => "sidecar_invalid_payload(\{ei})"
     InvalidFill(ei) => "sidecar_invalid_fill(\{ei})"
     InvalidStrokes(ei) => "sidecar_invalid_strokes(\{ei})"
+    InvalidBlur(ei) => "sidecar_invalid_blur(\{ei})"
     RoundedClipDepthExceeded(ei) => "sidecar_rounded_depth_exceeded(\{ei})"
     RequiredCapsMismatch(req, seen) =>
       "sidecar_required_caps_mismatch(\{req},\{seen})"
@@ -362,6 +368,11 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
         buf.unsafe_write_uint32_le(off + 4, ext_kind_strokes)
         write_strokes_entry(buf, off, stops_off, next_stop, place, run)
         next_stop += run.count * stroke_slots
+      }
+      BackdropBlur(ord, blur) => {
+        buf.unsafe_write_uint32_le(off + 0, ord)
+        buf.unsafe_write_uint32_le(off + 4, ext_kind_backdrop_blur)
+        write_blur_entry(buf, off, blur)
       }
     }
   }
@@ -581,6 +592,8 @@ pub fn decode_sidecar_ext(
   let mut prev_ordinal = 0U
   let mut next_stop = 0U
   let mut stroke_room = max_frame_strokes
+  let mut blurs = 0
+  let mut blur_px = 0L
   let mut ci = 0
   let cmd_count = base.cmds.length()
 
@@ -775,6 +788,25 @@ pub fn decode_sidecar_ext(
       stroke_room -= run.count
       ci = ord_i + 1
       entries.push(Strokes(ord, place, run))
+    } else if kind == ext_kind_backdrop_blur {
+      seen_caps = seen_caps | host_cap_backdrop_blur
+      let vw = base.header.viewport_w_px
+      let vh = base.header.viewport_h_px
+      blurs = blurs + 1
+      guard blurs <= max_backdrop_blurs &&
+        base.cmds[ord_i] is DrawQuadRange(first, 1U) &&
+        base.quads[first.reinterpret_as_int()] is q &&
+        q.w > 0.0 &&
+        q.h > 0.0 &&
+        read_blur_entry(sidecar_bytes, off, vw, vh) is Some(blur) else {
+        raise InvalidBlur(ei)
+      }
+      blur_px = blur_px + blur.area()
+      guard blur_px <= 2L * vw.to_int64() * vh.to_int64() else {
+        raise InvalidBlur(ei)
+      }
+      ci = ord_i + 1
+      entries.push(BackdropBlur(ord, blur))
     } else {
       raise UnknownEntryKind(ei, kind)
     }

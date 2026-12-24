@@ -28,6 +28,8 @@ struct WorkbenchExt {
   mut icon_port : &@engine.IconPort?
   icons : IconCache
   surface_revs : Map[UInt64, UInt64]
+  /// Pictures were written since the packet was encoded.
+  mut revs_moved : Bool
   /// Springs declared per node, by `StableId` index and generation. The scene
   /// holds them only while motion is not reduced.
   springs : Map[(Int32, UInt32), Array[@engine.SpringSpec]]
@@ -101,6 +103,7 @@ pub fn WorkbenchExt::new(
     icon_port,
     icons: IconCache::new(),
     surface_revs: Map([]),
+    revs_moved: false,
     springs: Map([]),
     reduced_motion: false,
     parts: [],
@@ -462,8 +465,9 @@ fn WorkbenchExt::encode(
     self.staged_caps = 0U
     return None
   }
-  let (base, sidecar, caps) = self.driver.encode_pictures(scale, () => {
-    scene.encode_ext(w, h, scale, clear, self.effective_caps)
+  let surface_revs = self.surface_revs
+  let (base, sidecar, caps) = self.encode_pictures(scale, caps => {
+    scene.encode_ext(w, h, scale, clear, caps, surface_revs~)
   })
   self.staged_caps = caps
   // A sidecar that needs no capability carries nothing the base does not
@@ -477,6 +481,19 @@ fn WorkbenchExt::encode(
       metrics_gen=(self.metrics_gen)(),
     ),
   )
+}
+
+///|
+/// What the host can draw and this frame does without: blurs, while the system asks for less
+/// transparency. It is asked only while a box wants one, and the setting can go back.
+fn WorkbenchExt::held_back_caps(self : WorkbenchExt) -> UInt32 {
+  if self.driver.scene.has_backdrop_blur() &&
+    self.driver.surface_host() is Some(host) &&
+    (host.reduced_transparency)() {
+    @engine.host_cap_backdrop_blur
+  } else {
+    0U
+  }
 }
 
 ///|
@@ -535,16 +552,24 @@ fn WorkbenchExt::recover_unsupported(self : WorkbenchExt) -> Bool {
 }
 
 ///|
-/// Encodes a frame and paints the pictures it draws, then encodes again when
-/// they changed what the nodes show. Every encoder of a window goes through it.
-fn[T] SceneDriver::encode_pictures(
-  self : SceneDriver,
+/// Encodes a frame with the capabilities it may use and paints the pictures it
+/// draws, then encodes again when they changed what the nodes show, or what
+/// lies behind a blur, whose key counts their revisions. Every encoder of a
+/// window goes through it.
+fn[T] WorkbenchExt::encode_pictures(
+  self : WorkbenchExt,
   scale : Float,
-  encode : () -> T raise @engine.PacketError,
+  encode : (UInt32) -> T raise @engine.PacketError,
 ) -> T raise @engine.PacketError {
-  let packet = encode()
-  if self.pictures is Some(b) && (b.paint)(self, scale) {
-    encode()
+  let caps = self.effective_caps & self.held_back_caps().lnot()
+  let packet = encode(caps)
+  self.revs_moved = false
+  if self.driver.pictures is Some(b) &&
+    (
+      (b.paint)(self.driver, scale) ||
+      (self.revs_moved && self.driver.scene.has_backdrop_blur())
+    ) {
+    encode(caps)
   } else {
     packet
   }

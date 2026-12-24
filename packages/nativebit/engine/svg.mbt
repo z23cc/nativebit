@@ -531,9 +531,11 @@ pub fn nbfp_to_svg_ext(
         entry_by_ord[ord.reinterpret_as_int()] = e
       IconQuad(ord, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
       SurfaceQuad(ord, _, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
-      FillQuad(ord, _, _) | FillBorder(ord, _, _) | FillText(ord, _, _) =>
-        entry_by_ord[ord.reinterpret_as_int()] = e
       Strokes(ord, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
+      FillQuad(ord, _, _)
+      | FillBorder(ord, _, _)
+      | FillText(ord, _, _)
+      | BackdropBlur(ord, _) => entry_by_ord[ord.reinterpret_as_int()] = e
     }
   }
 
@@ -645,6 +647,12 @@ pub fn nbfp_to_svg_ext(
             buf.write_string("</g>")
           }
           Some(Strokes(_, place, run)) => write_strokes_svg(place, run, buf)
+          Some(BackdropBlur(_, blur)) => {
+            let qi = first.reinterpret_as_int()
+            write_blur_svg_group(blur, buf)
+            write_quad_svg(decoded.quads[qi], qi, buf)
+            buf.write_string("</g>")
+          }
           _ => {
             let start_i = first.reinterpret_as_int()
             let count_i = count.reinterpret_as_int()

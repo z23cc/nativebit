@@ -18,13 +18,15 @@ struct SurfaceHost {
   icons : &@engine.IconPort?
   images : &@engine.ImagePort?
   reduced_motion : () -> Bool
+  reduced_transparency : () -> Bool
   frame_cost_ms : () -> Double
 }
 
 ///|
 /// `caps` are the extended packet capabilities the window takes, `icons`
 /// resolves icons and `images` decodes files; a window without one of them
-/// draws the placeholder instead. `reduced_motion` answers the system setting.
+/// draws the placeholder instead. `reduced_motion` and `reduced_transparency`
+/// answer the system settings, asked while a frame that depends on one is encoded.
 /// `frame_cost_ms` is for a host that draws on the app's own thread: how long a
 /// frame lately took. `bind_canvas` loops slow down by it.
 pub fn SurfaceHost::new(
@@ -35,6 +37,7 @@ pub fn SurfaceHost::new(
   icons? : &@engine.IconPort,
   images? : &@engine.ImagePort,
   reduced_motion? : () -> Bool,
+  reduced_transparency? : () -> Bool,
   frame_cost_ms? : () -> Double,
 ) -> SurfaceHost {
   {
@@ -45,6 +48,7 @@ pub fn SurfaceHost::new(
     icons,
     images,
     reduced_motion: reduced_motion.unwrap_or(() => false),
+    reduced_transparency: reduced_transparency.unwrap_or(() => false),
     frame_cost_ms: frame_cost_ms.unwrap_or(() => 0.0),
   }
 }
@@ -490,7 +494,11 @@ fn SceneDriver::show_surface(
     self.scene.set_node_surface(p.id, spec) |> ignore
   }
   if surface is Some(s) && self.workbench is Some(ext) {
-    ext.surface_revs[s.pack()] = @engine.SurfacePort::revision(host.pixels, s)
+    let rev = @engine.SurfacePort::revision(host.pixels, s)
+    if ext.surface_revs.get(s.pack()) != Some(rev) {
+      ext.surface_revs[s.pack()] = rev
+      ext.revs_moved = true
+    }
   }
 }
 

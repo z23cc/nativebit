@@ -5,6 +5,9 @@
 /// Freezes both intersected child hardware scissors (`candidate_rclip_child_scissor`) and
 /// unsnapped rounded clip chains (`candidate_rclip_of` / `candidate_rclip_floats`) to be
 /// atomically promoted strictly on `SubmitResult::Accepted`.
+///
+/// `surface_revs` are the revisions of the surfaces shown, by `SurfaceRef::pack`: a box that blurs
+/// one behind it blurs again when its revision moves.
 pub fn Scene::encode_ext(
   self : Scene,
   viewport_w_pt : Float,
@@ -12,6 +15,7 @@ pub fn Scene::encode_ext(
   scale_factor : Float,
   clear_color : @nb.Color,
   effective_caps : UInt32,
+  surface_revs~ : Map[UInt64, UInt64] = Map([]),
 ) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError {
   self.encode_pass(
     viewport_w_pt,
@@ -19,6 +23,7 @@ pub fn Scene::encode_ext(
     scale_factor,
     clear_color,
     effective_caps,
+    surface_revs,
     sidecar => sidecar,
   )
 }
@@ -32,6 +37,7 @@ fn[H : HostPass] Scene::encode_pass(
   scale_factor : Float,
   clear_color : @nb.Color,
   effective_caps : UInt32,
+  surface_revs : Map[UInt64, UInt64],
   wrap : (SidecarEncoder) -> H,
 ) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError {
   let clean_scale = @nb.sanitize_float(scale_factor)
@@ -54,6 +60,7 @@ fn[H : HostPass] Scene::encode_pass(
   ext.strokes_rise = self.prune_strokes()
   ext.strokes_shown = self.accepted_strokes()
   ext.strokes_next = None
+  ext.reset_candidate_blurs()
 
   let sidecar = SidecarEncoder::new(fid, ext.resolved_icon_epoch)
   let active_rclips : Array[Float] = []
@@ -78,6 +85,15 @@ fn[H : HostPass] Scene::encode_pass(
 
   let base_bytes = enc.finish()
   let sidecar_bytes = sidecar.finish()
+  if !ext.candidate_blurs.is_empty() {
+    ext.seal_blurs(
+      base_bytes,
+      sidecar_bytes,
+      sidecar.entries,
+      self.font_epoch,
+      surface_revs,
+    )
+  }
   // Stamp candidate_frame_id strictly after both base and sidecar finish without raising.
   ext.candidate_frame_id = fid
   (base_bytes, sidecar_bytes, sidecar.required_caps())
@@ -296,7 +312,18 @@ fn[H : HostPass] Scene::encode_node_ext(
       hosts.emit(self, pk, quad, clip, eff_opacity, m, scale, ext, enc, st_opt) {
       return
     }
-    if !self.push_filled_quad(
+    if !self.push_blurred_quad(
+        slot,
+        quad,
+        min_ms_f * scale,
+        eff_opacity,
+        clip,
+        ext,
+        effective_caps,
+        enc,
+        pass,
+      ) &&
+      !self.push_filled_quad(
         slot,
         pk,
         quad,

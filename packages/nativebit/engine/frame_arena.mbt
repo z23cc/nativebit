@@ -481,7 +481,8 @@ struct Scene {
   //      chain whenever a rect is written behind `layout_box`'s back.
   // Reach is orthogonal: `stop_below` already carries `cull_reach_pt`.
   mut cull_layout_ordered : Bool
-  // Whether a paint ever had a `BoxFill`: without one, counting extended nodes reads no paint.
+  // Whether a paint ever had a `BoxFill` or a blur: without one, counting extended nodes reads
+  // no paint.
   mut had_fill : Bool
   // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
   accepted_hits : Array[AcceptedHitEntry]

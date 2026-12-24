@@ -56,6 +56,14 @@ pub fn WorkbenchExt::loop_fill_phase(
 }
 
 ///|
+/// What the boxes with a `PaintStyle::backdrop_blur_pt` cost in the last accepted frame. A blur is
+/// drawn again only when something behind it changed, so this tells whether a page keeps changing
+/// there, and whether the limits left a box without its blur.
+pub fn SceneDriver::blur_cost(self : SceneDriver) -> @engine.BlurCost {
+  self.scene.blur_cost()
+}
+
+///|
 /// Whether the loops rest in the frame being encoded. The system is asked only while there is one.
 fn WorkbenchExt::fills_rest(self : WorkbenchExt) -> Bool {
   self.reduced_motion ||

@@ -77,6 +77,8 @@ pub fn HostBox::contains(self : HostBox, x : Float, y : Float) -> Bool {
 priv trait HostPass {
   fn sidecar(Self) -> SidecarEncoder
   fn capture(Self) -> HostCapture?
+  /// Whether a view encoded so far shows in what `blur` reads.
+  fn has_view_in(Self, blur : BackdropBlur) -> Bool
 }
 
 ///|
@@ -89,6 +91,12 @@ impl HostPass for SidecarEncoder with fn sidecar(self) {
 #inline
 impl HostPass for SidecarEncoder with fn capture(_) {
   None
+}
+
+///|
+#inline
+impl HostPass for SidecarEncoder with fn has_view_in(_, _) {
+  false
 }
 
 ///|
@@ -105,6 +113,17 @@ impl HostPass for HostEncoder with fn sidecar(self) {
 ///|
 impl HostPass for HostEncoder with fn capture(self) {
   Some(self.capture)
+}
+
+///|
+impl HostPass for HostEncoder with fn has_view_in(self, blur) {
+  let source = @nb.Rect::new(
+    Float::from_int(blur.x),
+    Float::from_int(blur.y),
+    Float::from_int(blur.w),
+    Float::from_int(blur.h),
+  )
+  self.capture.boxes.any(pair => pair.0.scissor.intersect(source) is Some(_))
 }
 
 ///|
@@ -281,6 +300,7 @@ pub fn Scene::encode_host_views(
   caps : UInt32,
   nodes : Array[StableId],
   takes_pointer : (StableId) -> Bool,
+  surface_revs~ : Map[UInt64, UInt64] = Map([]),
 ) -> (FixedArray[Byte], FixedArray[Byte], UInt32, Array[HostBox]) raise PacketError {
   let capture : HostCapture = {
     nodes: Map([]),
@@ -291,10 +311,15 @@ pub fn Scene::encode_host_views(
   for node in nodes {
     capture.nodes[pack_stable_id(node)] = node
   }
-  let (base, sidecar, required) = self.encode_pass(w, h, scale, clear, caps, sidecar => HostEncoder::{
-    sidecar,
-    capture,
-  })
+  let (base, sidecar, required) = self.encode_pass(
+    w,
+    h,
+    scale,
+    clear,
+    caps,
+    surface_revs,
+    sidecar => HostEncoder::{ sidecar, capture, },
+  )
   let boxes = []
   for pair in capture.boxes {
     let (box, start) = pair

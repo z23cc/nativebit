@@ -301,8 +301,14 @@ fn Scene::slot_is_ext(self : Scene, slot : Int32) -> Bool {
   self.alive[slot] &&
   (
     (self.control_flags[slot] & ctrl_clip_rounded) != 0U ||
-    (self.had_fill && self.paints[slot] is Some(p) && !p.fill.is_none())
+    (self.had_fill && self.paints[slot] is Some(p) && p.needs_ext())
   )
+}
+
+///|
+/// Whether the paint has a part only the extended encoder draws.
+fn PaintStyle::needs_ext(self : PaintStyle) -> Bool {
+  !self.fill.is_none() || self.backdrop_blur_pt > 0.0
 }
 
 ///|

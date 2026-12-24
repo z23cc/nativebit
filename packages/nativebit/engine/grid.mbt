@@ -34,6 +34,7 @@ let plain_grid : GridStyle = {
 ///|
 priv struct GridSpec {
   repeat : GridRepeat?
+  column_first : Bool
   dense : Bool
   columns : Array[GridTrack]
   rows : Array[GridTrack]
@@ -83,7 +84,8 @@ fn layout_options_equal(a : GridStyle, b : GridStyle) -> Bool {
         a.columns == b.columns &&
         a.rows == b.rows &&
         a.repeat == b.repeat &&
-        a.dense == b.dense
+        a.dense == b.dense &&
+        a.column_first == b.column_first
       )
     _ => false
   }
@@ -98,11 +100,13 @@ pub impl Debug for GridStyle with fn to_repr(g) {
 }
 
 ///|
+/// Column-first fills the declared rows (one if empty) and adds content columns.
 /// Extra rows size to their content. Content tracks never shrink.
 /// Cells fill their tracks regardless of margin, align_self, width, height or maximums.
 pub fn LayoutStyle::with_grid(
   self : LayoutStyle,
   columns : Array[GridTrack],
+  column_first~ : Bool = false,
   rows~ : Array[GridTrack] = [],
 ) -> LayoutStyle {
   {
@@ -112,6 +116,7 @@ pub fn LayoutStyle::with_grid(
       equal: Some(layout_options_equal),
       tracks: Some({
         repeat: None,
+        column_first,
         dense: false,
         columns: if columns.is_empty() {
           [Content]
@@ -371,13 +376,37 @@ fn solve_grid(
       .to_int()
     columns = Array::make(count, columns[0])
   }
-  let n = columns.length()
+  let n = if grid.column_first {
+    grid.rows.length().max(1)
+  } else {
+    columns.length()
+  }
+  // Search in flow order, then transpose each placed cell back for physical track sizing.
+  if grid.column_first {
+    columns = columns.copy()
+  }
+  let axis = (st : LayoutStyle) => {
+    if grid.column_first {
+      {
+        ..st,
+        grid: { ..st.grid, row: st.grid.col.min(65535), col: st.grid.row, },
+        column_span: st.row_span,
+        row_span: st.column_span,
+      }
+    } else {
+      st
+    }
+  }
   // The sparse cursor only needs each column’s first free row. Fit also tracks which columns are occupied.
   let until = Array::make(n, 0)
   let cells : Array[GridCell] = []
   let mut row = 0
   let mut col = 0
-  let mut height = grid.rows.length()
+  let mut height = if grid.column_first {
+    columns.length()
+  } else {
+    grid.rows.length()
+  }
   let mut child = scene.first_child[slot]
   let mut count = 0
   let mut positioned = false
@@ -394,10 +423,10 @@ fn solve_grid(
   // before searching for auto placements, regardless of source order.
   let occupied : Array[GridCell] = []
   let complex = positioned || grid.dense
-  let max_span = count.max(grid.rows.length()).max(2)
+  let max_span = count.max(height).max(2)
   if positioned {
     for i = scene.first_child[slot]; i >= 0; i = scene.next_sibling[i] {
-      let st = scene.layouts[i]
+      let st = axis(scene.layouts[i])
       if st.grid.absolute is None && st.grid.row >= 0 {
         let col = st.grid.col.min(n - 1)
         occupied.push({
@@ -413,7 +442,7 @@ fn solve_grid(
   }
   child = scene.first_child[slot]
   while child >= 0 {
-    let st = scene.layouts[child]
+    let st = axis(scene.layouts[child])
     if st.grid.absolute is Some(a) {
       if place is Some(_) {
         scene.measure_cache[slot].floating = Some(a)
@@ -474,12 +503,20 @@ fn solve_grid(
     if complex && !fixed {
       occupied.push(cell)
     }
+    let cell = if grid.column_first {
+      { ..cell, col: line, row: at, cols: rows, rows: cols, }
+    } else {
+      cell
+    }
     cells.push(cell)
     if !fixed {
       col += cols
     }
     height = height.max(line + rows)
-    for i in at..<(at + cols) {
+    while columns.length() < cell.col + cell.cols {
+      columns.push(Content)
+    }
+    for i in cell.col..<(cell.col + cell.cols) {
       if columns[i] is Content ||
         (w < 0 && columns[i] is (Fraction(_) | MinMax(_, _))) {
         cell.need = measure(child, -1, avail_h, -1, -1, -1).0
@@ -505,6 +542,9 @@ fn solve_grid(
     }
     columns = kept
   }
+  if grid.column_first {
+    height = n
+  }
   let widths = grid_axis(columns, cells, true, w, gap)
   let tracks = grid.rows.copy()
   while tracks.length() < height {
@@ -516,7 +556,7 @@ fn solve_grid(
   }
   let heights = grid_axis(tracks, cells, false, h, gap)
   if place is Some(put) {
-    if complex {
+    if complex || grid.column_first {
       scene.children_y_sorted[slot] = false
     }
     let xs = grid_offsets(widths, gap)

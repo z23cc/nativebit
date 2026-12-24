@@ -1267,7 +1267,7 @@ pub fn LayoutStyle::with_absolute(Self, top? : Dim, right? : Dim, bottom? : Dim,
 pub fn LayoutStyle::with_cell(Self, column~ : Int32, row~ : Int32) -> Self
 pub fn LayoutStyle::with_dense(Self) -> Self
 pub fn LayoutStyle::with_flow(Self, reverse? : Bool, wrap? : Bool) -> Self
-pub fn LayoutStyle::with_grid(Self, Array[GridTrack], rows? : Array[GridTrack]) -> Self
+pub fn LayoutStyle::with_grid(Self, Array[GridTrack], column_first? : Bool, rows? : Array[GridTrack]) -> Self
 pub fn LayoutStyle::with_h(Self, Dim) -> Self
 pub fn LayoutStyle::with_inline(Self, WritingDirection, pad_start? : Float, pad_end? : Float, margin_start? : Float, margin_end? : Float) -> Self
 pub fn LayoutStyle::with_max_h(Self, Dim) -> Self

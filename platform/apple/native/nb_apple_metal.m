@@ -1,4 +1,5 @@
 #import "nb_apple_internal.h"
+#include "../../common/nb_backdrop_blur.h"
 #include "../../common/nb_box_fill.h"
 #include "../../common/nb_pixels.h"
 #include "../../common/nb_strokes.h"
@@ -640,6 +641,73 @@ fragment float4 nb_surface_fragment(
 }
 )";
 
+// Compiled with the shaders above by the first packet that blurs, so other apps start without it.
+static NSString *const kNbBlurShaders = @R"(
+// NbBlurPass of nb_backdrop_blur.h.
+struct NbBlurPassUniform {
+  int2 origin;
+  int2 size;
+  int2 along;
+  int radius;
+  int pad;
+  float4 weights[7];
+};
+
+vertex float4 nb_blur_vertex(uint id [[vertex_id]]) {
+  return float4(id == 1 ? 3.0f : -1.0f, id == 2 ? -3.0f : 1.0f, 0.0f, 1.0f);
+}
+
+// Every texture here is a UNORM one, so what is averaged are sRGB values.
+fragment float4 nb_blur_fragment(
+    float4 position [[position]],
+    texture2d<float> from [[texture(0)]],
+    constant NbBlurPassUniform &u [[buffer(0)]]) {
+  int2 p = int2(position.xy);
+  int2 last = u.size - 1;
+  if (all(u.along == 0)) {
+    int2 a = min(p * 2, last);
+    int2 b = min(p * 2 + 1, last);
+    float3 sum = from.read(uint2(u.origin + a)).rgb +
+                 from.read(uint2(u.origin + int2(b.x, a.y))).rgb +
+                 from.read(uint2(u.origin + int2(a.x, b.y))).rgb +
+                 from.read(uint2(u.origin + b)).rgb;
+    return float4(sum * 0.25f, 1.0f);
+  }
+  float3 sum = from.read(uint2(u.origin + p)).rgb * u.weights[0].x;
+  for (int i = 1; i <= u.radius; i++) {
+    float weight = u.weights[i >> 2][i & 3];
+    sum += (from.read(uint2(u.origin + clamp(p - u.along * i, int2(0), last))).rgb +
+            from.read(uint2(u.origin + clamp(p + u.along * i, int2(0), last))).rgb) * weight;
+  }
+  return float4(sum, 1.0f);
+}
+
+// NbBlurPanel of nb_backdrop_blur.h.
+struct NbBlurPanelUniform {
+  float4 source;
+  float4 tint;
+  float opacity;
+};
+
+fragment float4 nb_blur_panel_fragment(
+    QuadVarying in [[stage_in]],
+    device const NbQuad *quads [[buffer(0)]],
+    constant NbBlurPanelUniform &u [[buffer(1)]],
+    constant NbClipUniform &clipUniform [[buffer(2)]],
+    texture2d<float> blurred [[texture(0)]],
+    sampler blurSampler [[sampler(0)]]) {
+  float clip_mask = eval_rounded_clip_mask(in.px_pos, clipUniform);
+  if (clip_mask <= 0.0f) {
+    discard_fragment();
+  }
+  NbQuad q = quads[in.instance_id];
+  float3 behind = blurred.sample(blurSampler, (in.px_pos - u.source.xy) * u.source.zw).rgb;
+  float3 color = mix(behind, u.tint.rgb, u.tint.a);
+  return shade_quad(q, in.px_pos, float4(srgb_to_linear(color), u.opacity),
+                    unpack_linear(q.border_rgba), clip_mask);
+}
+)";
+
 typedef struct {
   float rect[4];
   float radii[4];
@@ -888,6 +956,8 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     if (app.surfacePSO != nil) {
       caps |= NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE;
     }
+    // Its pipelines wait for the first blur. Should they fail then, the panels stay flat.
+    caps |= NB_CAP_BACKDROP_BLUR;
   }
 
   app.supportedCaps = caps;
@@ -906,6 +976,173 @@ typedef struct {
   int32_t w;
   int32_t h;
 } NbClipRect;
+
+@implementation NbMetalBlurs
+@end
+
+// The blur behind one panel. `half[i]` are the halvings, `row` is blurred along the rows only.
+@interface NbMetalBlur : NSObject {
+@public
+  NbBackdropBlur blur;
+  id<MTLTexture> half[4];
+  id<MTLTexture> row;
+  id<MTLTexture> result;
+}
+@property(nonatomic, assign) BOOL ready;
+@property(atomic, assign) BOOL failed; // on the GPU, so its textures hold nothing
+@end
+@implementation NbMetalBlur
+@end
+
+static BOOL nb_metal_blur_pipelines(NbAppContext *app) {
+  if (!app.blurAttempted) {
+    app.blurAttempted = YES;
+    NSError *err = nil;
+    NSString *source = [kNbMetalShaders stringByAppendingString:kNbBlurShaders];
+    id<MTLLibrary> lib = [app.device newLibraryWithSource:source options:nil error:&err];
+    if (lib != nil) {
+      MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
+      desc.vertexFunction = [lib newFunctionWithName:@"nb_blur_vertex"];
+      desc.fragmentFunction = [lib newFunctionWithName:@"nb_blur_fragment"];
+      desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGB10A2Unorm;
+      app.blurPassPSO = [app.device newRenderPipelineStateWithDescriptor:desc error:&err];
+      desc.vertexFunction = [lib newFunctionWithName:@"nb_quad_vertex"];
+      desc.fragmentFunction = [lib newFunctionWithName:@"nb_blur_panel_fragment"];
+      desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+      desc.colorAttachments[0].blendingEnabled = YES;
+      desc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
+      desc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+      desc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+      desc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+      app.blurPanelPSO = [app.device newRenderPipelineStateWithDescriptor:desc error:&err];
+    }
+  }
+  return app.blurPassPSO != nil && app.blurPanelPSO != nil && app.iconSampler != nil;
+}
+
+static id<MTLTexture> nb_metal_blur_texture(id<MTLDevice> device, int32_t w, int32_t h) {
+  // Two bits more than the window for each colour: what the passes round off would show as steps.
+  MTLTextureDescriptor *desc = [MTLTextureDescriptor
+      texture2DDescriptorWithPixelFormat:MTLPixelFormatRGB10A2Unorm
+                                   width:(NSUInteger)w
+                                  height:(NSUInteger)h
+                               mipmapped:NO];
+  desc.storageMode = MTLStorageModePrivate;
+  desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  return [device newTextureWithDescriptor:desc];
+}
+
+// One for each blur of the packet, in order. Those `known` from the last packet are ready; the
+// others take over the textures of one that is gone, where it has the size. `nil` when the packet
+// has no blur or the device cannot draw one: the panels then show their flat colour.
+static NSArray<NbMetalBlur *> *nb_metal_plan_blurs(
+    NbAppContext *app, id<MTLTexture> output, const NbSidecarHeader *header,
+    const uint8_t *entries, NSArray<NbMetalBlur *> *known) {
+  if ((header->required_caps & NB_CAP_BACKDROP_BLUR) == 0U || output.framebufferOnly ||
+      !nb_metal_blur_pipelines(app)) {
+    return nil;
+  }
+  NSMutableArray<NbMetalBlur *> *plan = [NSMutableArray array];
+  NSMutableArray<NbMetalBlur *> *spare = [NSMutableArray arrayWithArray:known ?: @[]];
+  for (uint32_t ei = 0; ei < header->entry_count; ei++) {
+    NbSidecarEntry ent;
+    memcpy(&ent, entries + (size_t)ei * sizeof(ent), sizeof(ent));
+    NbBackdropBlur blur;
+    if (ent.kind != NB_EXT_BACKDROP_BLUR ||
+        !nb_read_backdrop_blur(&ent, (uint32_t)output.width, (uint32_t)output.height, &blur)) {
+      continue;
+    }
+    NbMetalBlur *item = [[NbMetalBlur alloc] init];
+    item->blur = blur;
+    for (NbMetalBlur *old in spare) {
+      if (!old.failed && nb_same_blur(&old->blur, &blur)) {
+        item->result = old->result;
+        item->row = old->row;
+        for (int i = 0; i < 4; i++) item->half[i] = old->half[i];
+        item.ready = YES;
+        [spare removeObjectIdenticalTo:old];
+        break;
+      }
+    }
+    [plan addObject:item];
+  }
+  for (NbMetalBlur *item in plan) {
+    if (item.ready) {
+      continue;
+    }
+    const NbBackdropBlur *b = &item->blur;
+    const int32_t w = nb_blur_texels(b->w, b->halvings), h = nb_blur_texels(b->h, b->halvings);
+    for (NbMetalBlur *old in spare) {
+      if (old->blur.w == b->w && old->blur.h == b->h && old->blur.step == b->step) {
+        item->result = old->result;
+        item->row = old->row;
+        for (int i = 0; i < 4; i++) item->half[i] = old->half[i];
+        [spare removeObjectIdenticalTo:old];
+        break;
+      }
+    }
+    if (item->result != nil) {
+      continue;
+    }
+    item->result = nb_metal_blur_texture(app.device, w, h);
+    item->row = nb_metal_blur_texture(app.device, w, h);
+    for (uint32_t i = 0; i < b->halvings; i++) {
+      item->half[i] = nb_metal_blur_texture(app.device, nb_blur_texels(b->w, i + 1U),
+                                            nb_blur_texels(b->h, i + 1U));
+      if (item->half[i] == nil) return nil;
+    }
+    if (item->result == nil || item->row == nil) return nil;
+  }
+  return plan;
+}
+
+static BOOL nb_metal_blur_pass(NbAppContext *app, id<MTLCommandBuffer> cb, id<MTLTexture> from,
+                               id<MTLTexture> to, const NbBlurPass *pass) {
+  MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+  rp.colorAttachments[0].texture = to;
+  rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+  rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+  id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+  if (enc == nil) {
+    return NO;
+  }
+  [enc setRenderPipelineState:app.blurPassPSO];
+  [enc setFragmentTexture:from atIndex:0];
+  [enc setFragmentBytes:pass length:sizeof(*pass) atIndex:0];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc endEncoding];
+  return YES;
+}
+
+// Blurs what `output` holds by now. No encoder may be open on `cb`.
+static BOOL nb_metal_draw_blur(NbAppContext *app, id<MTLCommandBuffer> cb, id<MTLTexture> output,
+                               NbMetalBlur *item) {
+  const NbBackdropBlur *b = &item->blur;
+  id<MTLTexture> from = [output newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm];
+  if (from == nil) {
+    return NO;
+  }
+  NbBlurPass pass;
+  memset(&pass, 0, sizeof(pass));
+  pass.origin[0] = b->x;
+  pass.origin[1] = b->y;
+  pass.size[0] = b->w;
+  pass.size[1] = b->h;
+  for (uint32_t i = 0; i < b->halvings; i++) {
+    if (!nb_metal_blur_pass(app, cb, from, item->half[i], &pass)) return NO;
+    from = item->half[i];
+    pass.origin[0] = pass.origin[1] = 0;
+    pass.size[0] = nb_blur_texels(b->w, i + 1U);
+    pass.size[1] = nb_blur_texels(b->h, i + 1U);
+  }
+  nb_blur_weights(b, &pass);
+  pass.along[0] = 1;
+  if (!nb_metal_blur_pass(app, cb, from, item->row, &pass)) return NO;
+  pass.origin[0] = pass.origin[1] = 0;
+  pass.along[0] = 0;
+  pass.along[1] = 1;
+  return nb_metal_blur_pass(app, cb, item->row, item->result, &pass);
+}
 
 // The drawable is not persistent. Only a completed private backing can supply
 // pixels outside the scissor, and only for this target and resource domain.
@@ -1252,6 +1489,7 @@ static int32_t nb_validate_ext_packet(
   uint32_t prev_ordinal = 0U;
   uint32_t next_stop = 0U;
   uint32_t frame_strokes = 0U;
+  NbBlurBudget blur_budget = {0};
   uint32_t ci = 0U;
 
   for (uint32_t ei = 0; ei < sh.entry_count; ei++) {
@@ -1380,6 +1618,18 @@ static int32_t nb_validate_ext_packet(
       }
       next_stop += slots;
       ci = ent.cmd_ordinal + 1U;
+    } else if (ent.kind == NB_EXT_BACKDROP_BLUR) {
+      seen_caps |= NB_CAP_BACKDROP_BLUR;
+      NbQuad bq = {0};
+      if (target.tag == NB_CMD_DRAW_QUAD_RANGE && target.w2 == 1U) {
+        memcpy(&bq, quad_base + (size_t)target.w1 * sizeof(NbQuad), sizeof(NbQuad));
+      }
+      if (!(bq.w > 0.0f && bq.h > 0.0f) ||
+          !nb_check_backdrop_blur(&ent, out_base_hdr->viewport_w_px, out_base_hdr->viewport_h_px,
+                                  &blur_budget)) {
+        return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      }
+      ci = ent.cmd_ordinal + 1U;
     } else {
       return NB_SUBMIT_UNSUPPORTED_FEATURE;
     }
@@ -1458,6 +1708,7 @@ int64_t nb_host_offscreen_create(int64_t app_handle, int32_t width_px, int32_t h
     target.domain = domain;
     target.colorTexture = tex;
     target.damage = [NbMetalDamage fromEnvironment];
+    target.blurs = [[NbMetalBlurs alloc] init];
     target.readbackBuffer = rb;
     target.widthPx = width_px;
     target.heightPx = height_px;
@@ -2154,8 +2405,10 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     CGRect viewportRect = CGRectMake(0, 0, width_px, height_px);
     CGRect region = viewportRect;
     NbDamageFrame *candidate = nil;
+    // A blur reads the pixels around its panel, which a partial repaint does not have.
     if (damage &&
-        !(has_sidecar && (sc_hdr.required_caps & NB_CAP_OFFSCREEN_SURFACE))) {
+        !(has_sidecar &&
+          (sc_hdr.required_caps & (NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BACKDROP_BLUR)))) {
       candidate = nb_prepare_damage(damage, colorTexture, domain.fontEpoch, hdr, base_bytes,
                                     sidecar_bytes, has_sidecar ? sidecar_len : 0,
                                     cmdSpans, glyphs, &region);
@@ -2184,6 +2437,13 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     memset(&clipUniform, 0, sizeof(clipUniform));
     // Bind zeroed NbClipUniform at [[buffer(2)]] BEFORE ANY draw (even when sidecar_len == 0).
     [enc setFragmentBytes:&clipUniform length:sizeof(clipUniform) atIndex:2];
+
+    NbMetalBlurs *blurs = offscreen_target ? offscreen_target.blurs : present_tracker.blurs;
+    NSArray<NbMetalBlur *> *blurPlan =
+        has_sidecar ? nb_metal_plan_blurs(app, colorTexture, &sc_hdr, entry_base, blurs.shown) : nil;
+    NSMutableArray<NbMetalBlur *> *blursShown = [NSMutableArray array];
+    uint32_t blurIdx = 0U;
+    uint64_t blursDrawn = 0U;
 
     NbClipRect clipStack[NB_MAX_CLIP_DEPTH];
     uint8_t clipIsRounded[NB_MAX_CLIP_DEPTH];
@@ -2284,6 +2544,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         }
       } else if (cmd.tag == NB_CMD_DRAW_QUAD_RANGE) {
         uint32_t matched_kind = 0U;
+        NbMetalBlur *behind = nil;
         NbBoxFill fill;
         NbSidecarEntry ent;
         if (has_sidecar && sidecarIdx < sc_hdr.entry_count) {
@@ -2291,10 +2552,14 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           if (ent.cmd_ordinal == ci &&
               (ent.kind == NB_EXT_ICON_QUAD || ent.kind == NB_EXT_SURFACE_QUAD ||
                ent.kind == NB_EXT_STROKES ||
+               ent.kind == NB_EXT_BACKDROP_BLUR ||
                (ent.kind == NB_EXT_FILL_QUAD &&
                 nb_read_box_fill(sidecar_bytes, &sc_hdr, &ent, cmd.tag, ent.p[1], &fill)))) {
             sidecarIdx++;
             matched_kind = ent.kind;
+            if (matched_kind == NB_EXT_BACKDROP_BLUR && blurIdx < blurPlan.count) {
+              behind = blurPlan[blurIdx++];
+            }
           }
         }
         if (hole && hole->command == ci) {
@@ -2313,7 +2578,35 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
           }
           ++hole;
-        } else if (emptyClipDepth == 0 && cmd.w2 > 0) {
+          continue;
+        }
+        if (behind != nil && emptyClipDepth == 0) {
+          if (!behind.ready) {
+            [enc endEncoding];
+            enc = nil;
+            if (nb_metal_draw_blur(app, cb, colorTexture, behind)) {
+              rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
+              enc = [cb renderCommandEncoderWithDescriptor:rp];
+            }
+            if (enc == nil) {
+              abort_result = NB_SUBMIT_RETRY;
+              break;
+            }
+            // All that outlives a draw in this loop: the clips.
+            [enc setFragmentBytes:&clipUniform length:sizeof(clipUniform) atIndex:2];
+            MTLScissorRect sc = fullScissor;
+            if (clipDepth > 0) {
+              NbClipRect top = clipStack[clipDepth - 1];
+              sc = (MTLScissorRect){(NSUInteger)top.x, (NSUInteger)top.y, (NSUInteger)top.w,
+                                    (NSUInteger)top.h};
+            }
+            [enc setScissorRect:sc];
+            behind.ready = YES;
+            blursDrawn++;
+          }
+          [blursShown addObject:behind];
+        }
+        if (emptyClipDepth == 0 && cmd.w2 > 0) {
           if (matched_kind == NB_EXT_ICON_QUAD && cmdSpans != NULL && cmdSpans[ci].is_icon != 0U &&
               cmdSpans[ci].glyph_count == 1) {
             int32_t g_idx = cmdSpans[ci].glyph_start;
@@ -2380,7 +2673,16 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                   instanceCount:ent.p[0]];
           } else {
             BOOL filled = matched_kind == NB_EXT_FILL_QUAD && app.fillPSO != nil;
-            [enc setRenderPipelineState:filled ? app.fillPSO : app.quadPSO];
+            if (behind != nil) {
+              NbBlurPanel panel;
+              nb_blur_panel(&behind->blur, &panel);
+              [enc setRenderPipelineState:app.blurPanelPSO];
+              [enc setFragmentBytes:&panel length:sizeof(panel) atIndex:1];
+              [enc setFragmentTexture:behind->result atIndex:0];
+              [enc setFragmentSamplerState:app.iconSampler atIndex:0];
+            } else {
+              [enc setRenderPipelineState:filled ? app.fillPSO : app.quadPSO];
+            }
             if (filled) {
               [enc setFragmentBytes:&fill length:sizeof(fill) atIndex:1];
             }
@@ -2450,6 +2752,9 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       }
     }
 
+    if (abort_result != NB_SUBMIT_ACCEPTED) {
+      break;
+    }
     if (holes && !unchanged) nb_metal_correct_holes(enc, holes, region);
     [enc endEncoding];
     if (candidate.backing) {
@@ -2486,6 +2791,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       cmdTiming.commitCompleteNs = commitNs;
       cmdTiming.ok = isOk;
       candidate.ready = isOk;
+      for (NbMetalBlur *item in blursShown) item.failed = !isOk;
       dispatch_semaphore_signal(cmdTiming->_doneSem);
 
       os_unfair_lock_lock(&domain->_lock);
@@ -2520,6 +2826,9 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       nb_apple_gpu_submit_end(gpuGate);
     }];
 
+    // Command buffers run in the order they are committed, so the next packet can read these.
+    blurs.shown = blursShown;
+    blurs.drawn += blursDrawn;
     if (damage) {
       damage.previous = candidate;
       if (unchanged) damage.unchanged++;

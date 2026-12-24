@@ -3096,6 +3096,14 @@ int32_t nb_host_window_submit_ext(
       ctx.liveResizeLastSubmit = precheck;
       return precheck;
     }
+    // A blur reads the window back. The layer then stays readable: changing it costs new drawables.
+    if (layer.framebufferOnly && sidecar_len >= (int32_t)sizeof(NbSidecarHeader)) {
+      NbSidecarHeader sc;
+      memcpy(&sc, sidecar_bytes, sizeof(sc));
+      if ((sc.required_caps & NB_CAP_BACKDROP_BLUR) != 0U) {
+        layer.framebufferOnly = NO;
+      }
+    }
     id<CAMetalDrawable> drawable = [layer nextDrawable];
     if (drawable == nil || drawable.texture == nil) {
       ctx.liveResizeLastSubmit = NB_SUBMIT_RETRY;

@@ -59,6 +59,7 @@
     _lock = OS_UNFAIR_LOCK_INIT;
     _firstPresentNs = 0ULL;
     _presentCount = 0ULL;
+    _blurs = [[NbMetalBlurs alloc] init];
     _skippedCount = 0ULL;
   }
   return self;

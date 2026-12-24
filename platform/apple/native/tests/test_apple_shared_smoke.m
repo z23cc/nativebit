@@ -7,6 +7,7 @@
 #import <ImageIO/ImageIO.h>
 #include <stdio.h>
 #include "platform/common/nb_box_fill.h"
+#include "platform/common/tests/backdrop_blur_pixels.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -852,6 +853,7 @@ int main(void) {
     test_run_color_and_gap(appH, target, rgba, rgba_cap);
     test_mono_emoji_color(appH, target, rgba, rgba_cap);
     test_metal_damage(appH);
+    CHECK(check_backdrop_blur_pixels(appH));
 
     nb_host_surface_destroy(appH, sref[0], sref[1]);
     nb_host_offscreen_destroy(target);

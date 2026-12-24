@@ -260,6 +260,9 @@ typedef struct {
 @property(nonatomic, strong) id<MTLRenderPipelineState> glyphFillPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> iconPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> surfacePSO;
+@property(nonatomic, strong) id<MTLRenderPipelineState> blurPassPSO;
+@property(nonatomic, strong) id<MTLRenderPipelineState> blurPanelPSO;
+@property(nonatomic, assign) BOOL blurAttempted;
 @property(nonatomic, strong) id<MTLSamplerState> glyphSampler;
 @property(nonatomic, strong) id<MTLSamplerState> iconSampler;
 @property(nonatomic, assign) BOOL pipelinesAttempted;
@@ -353,6 +356,14 @@ void nb_metal_correct_holes(id<MTLRenderCommandEncoder> enc, const NbMetalHoles 
 id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device);
 
 // Per-window hardware presentation ring populated strictly from MTLDrawable.presentedTime > 0.0.
+@class NbMetalBlur;
+
+// The blurs behind the panels of one window or target.
+@interface NbMetalBlurs : NSObject
+@property(nonatomic, copy) NSArray<NbMetalBlur *> *shown; // by the last packet submitted
+@property(nonatomic, assign) uint64_t drawn;              // since the start
+@end
+
 @interface NbPresentTracker : NSObject {
 @public
   os_unfair_lock _lock;
@@ -362,6 +373,7 @@ id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device);
 @property(nonatomic, assign) uint64_t firstPresentNs;
 @property(nonatomic, assign) uint64_t presentCount;
 @property(nonatomic, strong) NbMetalDamage *damage;
+@property(nonatomic, strong, readonly) NbMetalBlurs *blurs;
 @property(nonatomic, assign) uint64_t skippedCount;
 - (void)recordPresentedTime:(CFTimeInterval)presentedTime;
 - (void)reset;
@@ -369,6 +381,7 @@ id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device);
 
 @interface NbOffscreenTarget : NSObject
 @property(nonatomic, strong) NbMetalDamage *damage;
+@property(nonatomic, strong) NbMetalBlurs *blurs;
 @property(nonatomic, strong) NbAppContext *app;
 @property(nonatomic, strong) NbResourceDomain *domain;
 @property(nonatomic, strong) id<MTLTexture> colorTexture;

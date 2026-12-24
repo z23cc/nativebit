@@ -439,16 +439,14 @@ fn Editor::set_checked(
 }
 
 ///|
-/// What moves when the blocks of a span do, as `unit` gives it: the head of an item takes it along.
+/// What moves when the blocks of a span do, as `unit` gives it: the first block of an item takes it
+/// along, the outermost one that it starts, with the quotes in that.
 fn Blocks::moving(self : Blocks, span : Span) -> (Int32, Int32, Int32) {
   let (depth, from, to) = self.unit(span)
-  let mut depth = depth
-  let mut to = to
-  while depth > 0 &&
-        self.list[from].levels[depth - 1] is Item(_, _) &&
-        self.head_of(from, depth - 1) == from {
-    depth -= 1
-    to = to.max(self.end_of(from, depth))
+  for d in 0..<depth {
+    if self.list[from].levels[d] is Item(_, _) && self.head_of(from, d) == from {
+      return (d, from, to.max(self.end_of(from, d)))
+    }
   }
   (depth, from, to)
 }

@@ -307,6 +307,30 @@ test "moves" {
 }
 
 ///|
+test "the first block of an item takes it along, also from a quote in it" {
+  let cases : Array[(String, Command, String)] = [
+    ("- > a\n  >\n  > b\n- c", MoveTo(0UL, End), "- c\n- > |a\n  > b"),
+    ("- > a\n  >\n  > b\n- c", MoveDown, "- c\n- > |a\n  > b"),
+    ("> - a\n>\n>   b\n\nc", MoveTo(0UL, End), "c\n- |a\n  b"),
+    ("- > - a\n  >\n  >   b\n- c", MoveTo(0UL, End), "- c\n- > - |a\n  >   b"),
+  ]
+  for case in cases {
+    let (text, command, after) = case
+    let document = read_markdown(text).document
+    let editor = Editor::new(document)
+    let command = if command is MoveTo(_, gap) {
+      Command::MoveTo(document.blocks[0].id, gap)
+    } else {
+      command
+    }
+    assert_true(editor.now(command))
+    assert_eq((text, editor.draw()), (text, after))
+    ignore(editor.undo())
+    assert_eq(editor.document(), document)
+  }
+}
+
+///|
 test "a block goes between two others" {
   // Lists and quotes that go over the gap take it in, and its own item comes along.
   let cases : Array[(String, Int32, Int32, String)] = [

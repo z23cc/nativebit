@@ -253,11 +253,11 @@ void test_fill_jumps(int64_t target) {
           t = std::atan2(dx, -dy) / (2 * std::acos(-1.0));
           t -= std::floor(t);
         }
-        const auto byte = [](double v) {
+        const auto level = [](double v) {
           return static_cast<uint32_t>(std::round(255 * std::clamp(v, 0.0, 1.0)));
         };
-        const uint32_t after = n == 1 ? rgba(0, byte(2 * t - 1), byte(2 - 2 * t)) : blue;
-        const uint32_t before = n == 2 ? rgba(byte(2 * t), byte(1 - 2 * t), 0) : red;
+        const uint32_t after = n == 1 ? rgba(0, level(2 * t - 1), level(2 - 2 * t)) : blue;
+        const uint32_t before = n == 2 ? rgba(level(2 * t), level(1 - 2 * t), 0) : red;
         pixel(target, 8 + point[0], 8 + point[1], t >= 0.5 ? after : before);
       }
     }

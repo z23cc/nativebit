@@ -438,10 +438,11 @@ of a pixel, its place `t` along the stops is:
   and the colour of the lines.
 - A host checks every rule before it draws and reads nothing beyond
   `total_bytes`. It answers `UnsupportedFeature` to a kind `4` entry that breaks
-  one, and to stops that no entry uses. The window then sends the flat box. The
-  answer is not `Retry` or `NeedFull`, because those would bring the same fill
-  again every frame. A wrong header or entry order is answered as for the other
-  kinds.
+  one, and to stops that no entry uses. The window then sends the flat box, and
+  from then on does without every capability that packet used, icons and rounded
+  clips too. The answer is not `Retry` or `NeedFull`, because those would bring
+  the same fill again every frame. A wrong header or entry order is answered as
+  for the other kinds.
 - The pixel exactly at the centre of a conic has no angle. Any colour of the
   gradient is right there.
 - A changed stop or number is a changed picture for damage tracking. Canvas

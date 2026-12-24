@@ -365,7 +365,7 @@ pub fn VarListHandle::scroll_to(self : VarListHandle, offset : Double) -> Unit {
 }
 
 ///|
-/// Re-pins the viewport height.
+/// Sets the viewport height. A list that is pinned to its bottom stays there.
 pub fn VarListHandle::set_viewport_h(
   self : VarListHandle,
   viewport_h : Double,
@@ -374,6 +374,16 @@ pub fn VarListHandle::set_viewport_h(
     return false
   }
   guard viewport_h > 0.0 && not_nan_inf(viewport_h) else { return false }
+  // Asked before the bottom moves away from the offset, which would read as the user's scroll.
+  let at_bottom = self.anchor_mode is BottomAnchor &&
+    (if self.unconverged {
+      self.pinned_bottom
+    } else {
+      self.scroll_y() >= self.max_sy() - 4.0
+    })
+  if at_bottom && viewport_h != self.viewport_h && self.pending_scroll is None {
+    self.scroll_to(1.0e12)
+  }
   self.viewport_h = viewport_h
   self.scene.set_layout(self.list.id(), var_list_layout(viewport_h)) |> ignore
   true

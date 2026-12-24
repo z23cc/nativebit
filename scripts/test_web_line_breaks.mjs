@@ -110,8 +110,9 @@ async function wrongBreaks(texts) {
 
 const chrome = process.argv[2] ?? process.env.CHROME_PATH;
 assert(chrome, "Pass the Chrome executable or set CHROME_PATH");
-// A box without a width breaks wherever it may.
-const page = `<!doctype html><div style="width: 0; font: 16px system-ui, sans-serif; white-space: pre-wrap"></div>`;
+// A box without a width breaks wherever it may. Without a language Chrome takes that of the system, and breaks
+// before “, 〜 and ゠ by it. The shaper has the rules for Chinese.
+const page = `<!doctype html><html lang="zh"><div style="width: 0; font: 16px system-ui, sans-serif; white-space: pre-wrap"></div>`;
 const server = createServer(async (request, response) => {
   const module = /^\/js\/\w+\.mjs$/.test(request.url) &&
     await readFile(new URL("../platform/web" + request.url, import.meta.url));

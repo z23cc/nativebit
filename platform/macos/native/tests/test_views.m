@@ -52,6 +52,14 @@ static void stage(int64_t win, Frame f, float opacity, BOOL inert) {
   assert(nb_views_place(win, 1, 77, 0, inert, data, sizeof(data) / sizeof(float)));
 }
 
+// The host asks for a frame again while the window server still holds all of its drawables.
+static void show(int64_t win, const Frame *f) {
+  int32_t result = NB_SUBMIT_RETRY;
+  for (int i = 0; i < 10 && result == NB_SUBMIT_RETRY; i++)
+    result = nb_host_window_submit(win, (const void *)f, sizeof(*f));
+  assert(result == NB_SUBMIT_ACCEPTED);
+}
+
 static void check_pixels(int64_t app, int64_t win, Frame f, BOOL replay, int alpha) {
   NbNativePlane *plane = planeFor(win);
   int w = f.header.viewport_w_px, h = f.header.viewport_h_px;
@@ -183,7 +191,7 @@ static void check_keys(int64_t win, NbAppContext *a, Frame f) {
   assert(nb_views_add(win, 1, 77, box));
   f.header.frame_id++;
   stage(win, f, 1, NO);
-  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  show(win, &f);
   nb_views_action(win, 1, 4);
   assert(plane.nativeFocus == first);
   NSTextView *editor = (id)w.firstResponder;
@@ -205,11 +213,11 @@ static void check_keys(int64_t win, NbAppContext *a, Frame f) {
   assert(!plane.metal.acceptsFirstResponder);
   f.header.frame_id++;
   stage(win, f, 1, YES);
-  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  show(win, &f);
   assert(w.firstResponder == plane.metal);
   f.header.frame_id++;
   stage(win, f, 1, NO);
-  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  show(win, &f);
   nb_views_action(win, 1, 7);
   assert(plane.nativeFocus == last);
   assert(NSEqualRanges([(NSTextView *)w.firstResponder selectedRange], NSMakeRange(3, 0)));
@@ -217,7 +225,7 @@ static void check_keys(int64_t win, NbAppContext *a, Frame f) {
   assert(sendKey(a, key(w, @"\031", 48, NSEventModifierFlagShift)) == 1);
   f.header.frame_id++;
   nb_views_begin(win, f.header.frame_id, nb_host_window_metrics_gen(win), f.header.scale_factor);
-  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  show(win, &f);
   assert(w.firstResponder == plane.metal);
   assert(sendKey(a, key(w, @"\t", 48, 0)) == 1);
   nb_views_action(win, 1, 0);
@@ -226,7 +234,7 @@ static void check_keys(int64_t win, NbAppContext *a, Frame f) {
   assert(nb_views_add(win, 1, 77, scroll));
   f.header.frame_id++;
   stage(win, f, 1, NO);
-  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  show(win, &f);
   [w makeFirstResponder:scroll.documentView];
   assert(sendKey(a, key(w, @"\031", 48, NSEventModifierFlagShift)) == 1);
   nb_views_action(win, 1, 1);
@@ -236,7 +244,7 @@ static void check_keys(int64_t win, NbAppContext *a, Frame f) {
   assert(nb_views_add(win, 1, 77, sink));
   f.header.frame_id++;
   stage(win, f, 1, NO);
-  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  show(win, &f);
   nb_views_action(win, 1, 4);
   assert(w.firstResponder == sink);
   assert([plane routeKey:key(w, @"c", 8, NSEventModifierFlagCommand)] &&
@@ -389,7 +397,7 @@ static void check_lifetime(int64_t app) {
       assert(invalidated == 1);
       Frame f = packet(win);
       stage(win, f, 1, NO);
-      assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+      show(win, &f);
       if (reentrant) gWin = win;
       nb_views_action(win, 1, 4);
       if (!reentrant) nb_host_window_destroy(win);
@@ -417,7 +425,7 @@ int main(void) {
     Frame f = packet(win);
     stage(win, f, 1, NO);
     check_pixels(app, win, f, NO, 0);
-    assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+    show(win, &f);
     NbViewSlot *slot = plane.slots[@1];
     NSView *editor = slot.subviews.firstObject;
     assert(!slot.hidden && plane.subviews.lastObject == top && slot.window == top.window);
@@ -458,7 +466,7 @@ int main(void) {
     assert(!ctx.firstExposurePending && ctx.liveResizeLastSubmit == NB_SUBMIT_ACCEPTED);
     assert(plane.shown.frame == 1 && plane.pending.frame == 2);
     check_pixels(app, win, f, NO, 92);
-    assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+    show(win, &f);
     assert(![plane nativeHit:NSMakePoint(24, 24)] && ![plane accessibleView:77 parent:nil]);
     nb_views_action(win, 1, 1);
     check_pixels(app, win, f, YES, 255);

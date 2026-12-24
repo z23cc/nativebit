@@ -89,7 +89,7 @@ fn MediaFx::key(self : MediaFx, code : UInt32) -> Unit raise {
 
 ///|
 fn MediaFx::ax(self : MediaFx) -> Array[AxView] {
-  ax_view(self.f.driver.encode_ax_packet_v6(1U).unwrap())
+  ax_view(self.f.driver.encode_ax_packet_v7(1U).unwrap())
 }
 
 ///|
@@ -108,7 +108,7 @@ test "the viewer loads the picture and its neighbours, keys move it, and Escape 
   m.asked.sort()
   assert_eq(m.asked, ["p3", "p4", "p5"])
   let ax = m.ax()
-  // NBAX v6 modal dialog and status.
+  // NBAX v7 modal dialog and status.
   assert_true(ax.any(r => r.role == 23U && r.label == "Photo 5"))
   assert_true(ax.any(r => r.role == 22U && r.label == "5 of 12"))
   m.key(@engine.vk_right)

@@ -452,7 +452,7 @@ test "the optional selection menu uses custom labels, preserves Copy and selects
       f.driver.push_pointer(a.x + 6.0, a.y + 4.0, Down, button=Secondary)
       f.frame_with(shaper)
       f.frame_with(shaper)
-      let rows = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap()).filter(r => {
+      let rows = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap()).filter(r => {
         r.role == 9U
       })
       if !menu {

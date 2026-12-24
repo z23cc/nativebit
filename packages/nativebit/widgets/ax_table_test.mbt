@@ -162,3 +162,31 @@ test "announcement serials survive retries and a modal, including hidden changes
   f.frame()
   assert_eq(send(9U), [0])
 }
+
+///|
+test "a second passive virtual list keeps the grid's first keyboard owner" {
+  let f = fx()
+  let grid = f.ui.surface(f.scope, f.root, key=12UL)
+  assert_true(f.driver.set_ax_role(grid, Some(Grid(4, 1))))
+  for key in [13UL, 14UL] {
+    let list = @signal.mount_virtual_list(
+      f.scope,
+      grid,
+      key,
+      row_h=20.0,
+      viewport_h=80.0,
+      () => 4,
+      (_, _, _) => (),
+    )
+    if key == 14UL {
+      list.node().bind_control_flags(() => @engine.ctrl_virtual_list)
+    }
+    f.driver.track_virtual_list(list)
+  }
+  f.settle_layout()
+  let grid = f.ax().filter(n => n.role == 37U)[0]
+  assert_true(has(grid.flags, 0x200U))
+  assert_true(f.driver.push_ax_action_packed(2, grid.packed))
+  f.frame()
+  assert_true(f.on(13UL))
+}

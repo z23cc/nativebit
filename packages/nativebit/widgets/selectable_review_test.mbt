@@ -28,7 +28,7 @@ test "only the plain text opens the region menu, leaving controls to their own m
     let took = f.is_focused(area.node)
     f.frame_with(shaper)
     f.frame_with(shaper)
-    let rows = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+    let rows = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
       .filter(a => a.role == 9U && a.label.has_prefix("Region "))
       .map(a => a.label)
     results.push(
@@ -308,7 +308,7 @@ test "a region takes context presses on padding and skipped markers but passes a
     f.driver.push_pointer(x, y, Down, button=Secondary)
     f.frame_with(shaper)
     f.frame_with(shaper)
-    let rows = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+    let rows = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
       .filter(a => a.role == 9U)
       .map(a => a.label)
     assert_eq(

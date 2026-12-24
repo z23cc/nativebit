@@ -45,7 +45,7 @@ fn Fx::drag(
 fn Fx::zoom_ax(self : Fx, node : @signal.NodeHandle) -> AxView raise {
   let id = node.id()
   let packed = (id.gen.to_uint64() << 32) | id.idx.to_uint64()
-  for r in ax_view(self.driver.encode_ax_packet_v6(1U).unwrap()) {
+  for r in ax_view(self.driver.encode_ax_packet_v7(1U).unwrap()) {
     if r.packed == packed {
       return r
     }

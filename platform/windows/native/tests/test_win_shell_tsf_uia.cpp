@@ -2056,6 +2056,8 @@ void test_uia_v6(int64_t app) {
   CHECK(selected_cell->get_IsSelected(&selected_now)==S_OK && selected_now);
   selected_cell->Release();
   auto *selection_grid = uia_interface<ISelectionProvider>(grid_fragment);
+  BOOL multiple_grid = TRUE;
+  CHECK(selection_grid->get_CanSelectMultiple(&multiple_grid) == S_OK && !multiple_grid);
   SAFEARRAY *chosen = nullptr;
   CHECK(selection_grid->GetSelection(&chosen)==S_OK && chosen && chosen->rgsabound[0].cElements==2);
   SafeArrayDestroy(chosen);

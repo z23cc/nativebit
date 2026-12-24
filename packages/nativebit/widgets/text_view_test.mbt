@@ -97,7 +97,7 @@ fn Reader::text_id(self : Reader, text : String) -> @engine.StableId raise {
 
 ///|
 fn Reader::ax(self : Reader) -> Array[AxView] {
-  ax_view(self.f.driver.encode_ax_packet_v6(1U).unwrap())
+  ax_view(self.f.driver.encode_ax_packet_v7(1U).unwrap())
 }
 
 ///|

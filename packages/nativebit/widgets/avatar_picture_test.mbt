@@ -49,7 +49,7 @@ test "an avatar group keeps its names and size through portrait, square and miss
         assert_eq(children.length(), 1)
       }
     }
-    let ax = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+    let ax = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
     assert_eq(ax.filter(r => r.label == "Ada Lovelace").length(), 1)
     assert_false(
       ax.any(r => r.role == 33U || r.label == "AL" || r.value == "AL"),

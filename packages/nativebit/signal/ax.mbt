@@ -707,7 +707,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
         flags = flags | FLAG_FOCUSED
         focused_idx = parent_export
       }
-      if (grid.flags & FLAG_FOCUSED) == 0U {
+      if carries_input && (grid.flags & FLAG_FOCUSED) == 0U {
         out[parent_export] = { ..grid, packed_id: pk, flags, can, }
       }
       exported[pk] = parent_export

@@ -1003,9 +1003,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     *pRetVal = FALSE;
     NbAxNode n;
     NbSnapPtr snap;
-    const HRESULT hr = Resolve(&snap, &n, UIA_SelectionPatternId);
-    if (SUCCEEDED(hr)) *pRetVal = n.role == NB_AX_ROLE_GRID;
-    return hr;
+    // NBAX does not carry the grid's selection mode.
+    return Resolve(&snap, &n, UIA_SelectionPatternId);
   }
   STDMETHODIMP get_IsSelectionRequired(BOOL *pRetVal) override {
     if (pRetVal == nullptr) return E_INVALIDARG;
@@ -1528,7 +1527,7 @@ int32_t nb_effective_focus(const NbAxSnapshot &snap) {
   return focused;
 }
 
-// Full NBAX v1..v6 validation before any live state mutation. Returns nullptr on reject.
+// Full NBAX v7 validation before any live state mutation. Returns nullptr on reject.
 NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
   if (bytes == nullptr || byte_len < static_cast<int32_t>(NB_AX_HEADER_BYTES) ||
       byte_len > static_cast<int32_t>(NB_AX_MAX_TOTAL_BYTES)) {

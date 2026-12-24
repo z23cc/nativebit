@@ -205,7 +205,7 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 | Windows UIA | 同上 | 不提供 |
 | Web ARIA 镜像 | 同上 | 不提供 |
 
-NBAX v6 只为文本框传递选区，所以辅助技术能读到完整文字，但读不到只读文字的选区。全选和复制的快捷键不受影响。
+NBAX v7 只为文本框传递选区，所以辅助技术能读到完整文字，但读不到只读文字的选区。全选和复制的快捷键不受影响。
 
 ## 宿主差异
 

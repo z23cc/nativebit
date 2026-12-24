@@ -1,9 +1,9 @@
 ///|
 fn Fx::picture_bounds(self : Fx, label : String) -> @nb.Rect raise {
-  let packet = self.driver.encode_ax_packet_v6(1U).unwrap()
+  let packet = self.driver.encode_ax_packet_v7(1U).unwrap()
   for i, r in ax_view(packet) {
     if r.label == label {
-      // NBAX v6 stores four floats after the id, parent and role.
+      // NBAX v7 stores four floats after the id, parent and role.
       let read = (n : Int32) => {
         Float::reinterpret_from_uint(ax_u32(packet, 32 + 72 * i + 16 + 4 * n))
       }

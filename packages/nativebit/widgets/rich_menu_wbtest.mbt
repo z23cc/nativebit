@@ -442,3 +442,31 @@ test "nothing is picked while an input method composes" {
     assert_eq((editor.draw(), editor.is_composing()), (was, true))
   }
 }
+
+///|
+test "a list that is not shown takes no key" {
+  // Its scope is hidden, or the window has no layers.
+  for hidden in [true, false] {
+    let page = RichPage("", layers=hidden)
+    let { editor, driver, .. } = page
+    let scope = driver.root_scope().child()
+    let shown = scope.signal(true)
+    scope.show_while(() => shown.get())
+    let entries = rich_entries()
+    assert_eq(
+      Ui::new(driver, scope).rich_menu(scope, 20UL, editor, '/', "Insert", query => {
+        match_entries(entries, query)
+      }),
+      hidden,
+    )
+    page.frame()
+    page.click((0, 0))
+    page.type_each("/he")
+    assert_eq(page.listed() != "", hidden)
+    shown.set(false)
+    page.frame()
+    assert_eq(page.listed(), "")
+    page.press(@engine.vk_return, @engine.sel_insert_newline, false)
+    assert_eq(editor.draw(), "/he⏎|")
+  }
+}

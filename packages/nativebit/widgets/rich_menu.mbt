@@ -262,7 +262,8 @@ fn menu_event(ev : @signal.KeyInput) -> SelectEvent? {
 ///
 /// AX: the field owns the list, which is named `label`.
 ///
-/// `false` when the editor is not shown.
+/// `false` when the editor is not shown or `Ui::popover` refuses the list. The mark is a character
+/// like any other then.
 pub fn Ui::rich_menu(
   self : Ui,
   sc : @signal.Scope,
@@ -361,27 +362,22 @@ pub fn Ui::rich_menu(
     in_sight()
   }
   sc.effect(() => if !(view.rows.focused)() { close() })
-  view.marks.push(mark)
-  sc.on_cleanup(() => {
-    if view.marks.search(mark) is Some(i) {
-      view.marks.remove(i) |> ignore
-    }
-  })
-  view.add_hook(sc, ev => {
-    // The input method has the keys while it composes.
-    guard !editor.doc.is_composing() &&
-      menu_event(ev) is Some(event) &&
-      sc.graph().untrack(is_open) else {
-      return None
-    }
-    Some(() => dispatch(event))
-  })
-  self.popover(
+  let declared = self.popover(
     sc,
     key,
     spot,
     is_open,
     (sc, panel) => {
+      view.add_hook(sc, ev => {
+        // The input method has the keys while it composes. What changed since the last frame may
+        // have closed the list.
+        guard !editor.doc.is_composing() &&
+          menu_event(ev) is Some(event) &&
+          sc.graph().untrack(is_open) else {
+          return None
+        }
+        Some(() => dispatch(event))
+      })
       self.driver.on_press_outside(panel, () => {
         close()
         false
@@ -415,4 +411,13 @@ pub fn Ui::rich_menu(
     topmost=true,
     label~,
   )
+  if declared {
+    view.marks.push(mark)
+    sc.on_cleanup(() => {
+      if view.marks.search(mark) is Some(i) {
+        view.marks.remove(i) |> ignore
+      }
+    })
+  }
+  declared
 }

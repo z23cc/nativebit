@@ -158,3 +158,94 @@ pub fn Ui::required(self : Ui) -> (String) -> String {
 fn required_with(message : () -> String) -> (String) -> String {
   text => if text.iter().all(ch => ch.is_whitespace()) { message() } else { "" }
 }
+
+///|
+/// A validator that rejects text shorter than `min` UTF-16 units. Empty text passes:
+/// combine with `required` when a value must be present. A negative `min` behaves as `0`.
+pub fn min_length(min : Int32, message : String) -> (String) -> String {
+  min_length_with(min, () => {
+    if message.is_empty() {
+      "Too short"
+    } else {
+      message
+    }
+  })
+}
+
+///|
+/// A minimum-length validator that follows the widget language.
+pub fn Ui::min_length(self : Ui, min : Int32) -> (String) -> String {
+  min_length_with(min, () => self.word(TooShort(min.max(0)), "Too short"))
+}
+
+///|
+fn min_length_with(min : Int32, message : () -> String) -> (String) -> String {
+  let min = min.max(0)
+  text => if text.is_empty() || text.length() >= min { "" } else { message() }
+}
+
+///|
+/// A validator that rejects text longer than `max` UTF-16 units. A negative `max`
+/// behaves as `0`, so any non-empty text fails.
+pub fn max_length(max : Int32, message : String) -> (String) -> String {
+  max_length_with(max, () => {
+    if message.is_empty() {
+      "Too long"
+    } else {
+      message
+    }
+  })
+}
+
+///|
+/// A maximum-length validator that follows the widget language.
+pub fn Ui::max_length(self : Ui, max : Int32) -> (String) -> String {
+  max_length_with(max, () => self.word(TooLong(max.max(0)), "Too long"))
+}
+
+///|
+fn max_length_with(max : Int32, message : () -> String) -> (String) -> String {
+  let max = max.max(0)
+  text => if text.length() <= max { "" } else { message() }
+}
+
+///|
+/// A validator that rejects non-empty text that does not fully match `pattern`, a regular
+/// expression in the syntax of the find bar. The engine has no backtracking; a pattern
+/// that does not compile, or text past the find bar's size limit, fails with `message`.
+/// Empty text passes: combine with `required` when a value must be present.
+pub fn pattern(pattern : String, message : String) -> (String) -> String {
+  pattern_with(pattern, () => {
+    if message.is_empty() {
+      "Does not match the required pattern"
+    } else {
+      message
+    }
+  })
+}
+
+///|
+/// A pattern validator that follows the widget language.
+pub fn Ui::pattern(self : Ui, pattern : String) -> (String) -> String {
+  pattern_with(pattern, () => {
+    self.word(PatternMismatch, "Does not match the required pattern")
+  })
+}
+
+///|
+fn pattern_with(pattern : String, message : () -> String) -> (String) -> String {
+  let compiled : @string.Regex? = Some(@string.Regex("^(?:\{pattern})$"[:])) catch {
+    _ => None
+  }
+  text => {
+    guard !text.is_empty() else { return "" }
+    guard text.length() <= find_max_units && compiled is Some(re) else {
+      return message()
+    }
+    if re.execute(text[:]) is Some(_) {
+      ""
+    } else {
+      message()
+    }
+  }
+}

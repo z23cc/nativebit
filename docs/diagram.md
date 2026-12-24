@@ -88,7 +88,7 @@ fence=@diagram.markdown(say=said => {
 
 ## 体积
 
-没有引用 `diagram` 包的应用不链接它。它给 Web 应用增加约 80 KB，压缩后约 30 KB。
+没有引用 `diagram` 包的应用不链接它。它给 Web 应用增加约 86 KB，压缩后约 32 KB。
 
 ## 显示其他代码块
 

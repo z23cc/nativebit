@@ -17,7 +17,7 @@ pub struct LogLine {
 /// the same limit. Index zero always means the oldest retained line. A key never
 /// changes or gets reused. Observers invalidate a frame once per chunk, never per byte.
 struct LogBuffer {
-  decoder : Decoder
+  mut decoder : Decoder
   limit : Int32
   max_columns : Int32
   ring : Array[LogLine]
@@ -156,6 +156,22 @@ pub fn LogBuffer::subscribe(
   self.token += 1
   self.listeners[id] = changed
   () => self.listeners.remove(id)
+}
+
+///|
+pub fn LogBuffer::clear(self : LogBuffer) -> Unit {
+  self.decoder = Decoder::new()
+  self.ring.clear()
+  self.head = 0
+  self.cells.clear()
+  self.col = 0
+  self.style = default_style
+  self.cached = None
+  // Even a partial line erased by CSI K may already have been published.
+  self.next += 1UL
+  for f in self.listeners.values().to_array() {
+    f()
+  }
 }
 
 ///|

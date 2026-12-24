@@ -19,14 +19,32 @@ pub fn LogView::jump_to_latest(self : LogView) -> Unit {
 }
 
 ///|
+struct AnsiPalette {
+  indexed : Array[@nb.Color]
+  foreground : @nb.Color?
+  background : @nb.Color?
+}
+
+///|
+pub fn AnsiPalette::new(
+  indexed~ : Array[@nb.Color] = [],
+  foreground? : @nb.Color,
+  background? : @nb.Color,
+) -> AnsiPalette {
+  { indexed: indexed.copy(), foreground, background, }
+}
+
+///|
 fn ansi_rgb(
   c : @terminal.Color,
   fallback : @nb.Color,
   p : Palette,
+  palette : AnsiPalette,
 ) -> @nb.Color {
   match c {
     Default => fallback
     Rgb(r, g, b) => @nb.Color::rgb(r, g, b)
+    Indexed(i) if palette.indexed.get(i) is Some(color) => color
     Indexed(i) if i < 16 => {
       let base = match i % 8 {
         0 => @nb.Color::rgb(24, 27, 35)
@@ -61,6 +79,7 @@ fn log_runs(
   line : @terminal.LogLine,
   query : String,
   p : Palette,
+  palette~ : AnsiPalette = AnsiPalette::new(),
 ) -> Array[@engine.TextRun] {
   let marks = []
   if !query.is_empty() {
@@ -74,8 +93,18 @@ fn log_runs(
   let result = []
   for span in line.spans {
     let s = span.style
-    let f = ansi_rgb(s.foreground, p.text_primary, p)
-    let b = ansi_rgb(s.background, p.bg_surface, p)
+    let f = ansi_rgb(
+      s.foreground,
+      palette.foreground.unwrap_or(p.text_primary),
+      p,
+      palette,
+    )
+    let b = ansi_rgb(
+      s.background,
+      palette.background.unwrap_or(p.bg_surface),
+      p,
+      palette,
+    )
     let (fg, bg) = if s.inverse { (b, f) } else { (f, b) }
     intersections(span.start, span.end, marks, (a, z, hit) => {
       let back = if hit { mix_code(bg, p.warning, 50) } else { bg }
@@ -110,6 +139,8 @@ fn log_rows(
   timestamp : ((UInt64) -> String)?,
   width : Int32,
   cache : CutCache,
+  include_line : ((@terminal.LogLine) -> Bool)?,
+  palette : AnsiPalette,
 ) -> CodeRows {
   let data = CodeRows::new(line_bits=44)
   let first = buffer.first_key()
@@ -129,7 +160,7 @@ fn log_rows(
       tint: 0,
       runs: p => {
         match line {
-          Some(l) => log_runs(l, query, p)
+          Some(l) => log_runs(l, query, p, palette~)
           None => []
         }
       },
@@ -138,13 +169,16 @@ fn log_rows(
   if columns == 0 {
     data.width = width
   }
-  if query.is_empty() && columns == 0 {
+  if include_line is None && query.is_empty() && columns == 0 {
     data.add(first, buffer.length(), i => read(first + i.to_uint64()))
     return data
   }
   for i in 0..<buffer.length() {
     guard buffer.line(i) is Some(line) &&
       (query.is_empty() || line.text.contains(query)) else {
+      continue
+    }
+    if include_line is Some(accept) && !accept(line) {
       continue
     }
     let key = line.key
@@ -169,6 +203,8 @@ pub fn Ui::log_view(
   row_h_pt~ : Double = default_code_row_h_pt,
   line_numbers~ : Bool = false,
   timestamp? : (UInt64) -> String,
+  include_line? : (@terminal.LogLine) -> Bool,
+  palette~ : AnsiPalette = AnsiPalette::new(),
   filter~ : () -> String = () => "",
   soft_wrap~ : () -> Bool = () => false,
   live~ : Bool = false,
@@ -264,6 +300,9 @@ pub fn Ui::log_view(
     }
     oldest = first
     if !wrap {
+      if scanned < first {
+        widest = 0
+      }
       let start = if scanned > first { (scanned - first).to_int() } else { 0 }
       for i in start..<buffer.length() {
         if buffer.line(i) is Some(line) {
@@ -281,6 +320,8 @@ pub fn Ui::log_view(
       timestamp,
       widest * 8 + gutter.to_double().to_int() + 24,
       cache,
+      include_line,
+      palette,
     )
     let row = (y / pane.row_h_pt).to_int()
     if !following.peek() && old.anchor(row) is Some((line, offset)) {

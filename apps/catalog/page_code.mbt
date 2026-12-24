@@ -375,6 +375,7 @@ fn log_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   let ui = d.ui
   let buffer = @terminal.LogBuffer::new(line_limit=500)
   let search = @signal.TextBuffer::new(sc)
+  let only_warnings = sc.signal(false)
   let samples = [
     "\u001b[1;36mBUILD\u001b[0m  Compiling core", "\u001b[32mPASS \u001b[0m  Model tests",
     "\u001b[32mPASS \u001b[0m  Layout tests", "\u001b[33mWARN \u001b[0m  Retry in 2s",
@@ -407,13 +408,28 @@ fn log_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
     body => {
       ui.text_input(sc, body, 4030UL, search, label="Filter", width=192.0)
       |> ignore
+      let tools = ui.row(sc, body, gap=12.0)
+      ui.checkbox(
+        sc,
+        tools,
+        4032UL,
+        "Warnings only",
+        () => only_warnings.get(),
+        () => only_warnings.set(!only_warnings.peek()),
+      )
+      |> ignore
+      ui.button(sc, tools, 4033UL, () => "Clear", () => buffer.clear())
+      |> ignore
       ui.log_view(
         sc,
         body,
         4031UL,
         buffer,
-        viewport_h=420.0,
+        viewport_h=222.0,
         line_numbers=true,
+        include_line=line => {
+          !only_warnings.get() || line.text.has_prefix("WARN")
+        },
         filter=() => search.display(),
         soft_wrap=() => true,
       )

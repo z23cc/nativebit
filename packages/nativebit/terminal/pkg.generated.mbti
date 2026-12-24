@@ -50,6 +50,7 @@ pub(all) enum Key {
 type LogBuffer
 pub fn LogBuffer::append(Self, Bytes) -> Unit
 pub fn LogBuffer::append_text(Self, String) -> Unit
+pub fn LogBuffer::clear(Self) -> Unit
 pub fn LogBuffer::finish(Self) -> Unit
 pub fn LogBuffer::first_key(Self) -> UInt64
 pub fn LogBuffer::length(Self) -> Int32

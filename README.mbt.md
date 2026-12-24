@@ -46,7 +46,7 @@ The [Counter template](templates/counter/app/counter.mbt.in) shows a complete ap
 | Navigation and overlays | Tabs, toolbar, menus, command palette, dialog, sheet, popover, toast, carousel |
 | Data and layout | Virtual list, tree, [data grid](docs/headless.md#虚拟表格), split view, [dock](docs/dock.md), drag and drop, CSS-style grid |
 | Text | [Rich text](docs/text.md), selection, [Markdown](docs/text-view.md), [code editor](docs/editor.md), [diff and ANSI log](docs/diff-log.md), [terminal](docs/terminal.md) |
-| Graphics and media | [Charts](docs/charts.md), [images and canvas](docs/images.md), [gradients](docs/box-fill.md), [vector paths](docs/vector.md), [timeline editor](docs/timeline.md) |
+| Graphics and media | [Charts](docs/charts.md), [images and canvas](docs/images.md), [gradients](docs/box-fill.md), [vector paths](docs/vector.md), [timeline editor](docs/timeline.md), [video](docs/video.md) |
 
 The [component table](docs/parity.md) lists each one with its limits and what is still missing. To see them all on macOS, build the host and run the catalog:
 

@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn allow_scheme(String) -> Bool
+
 pub fn leaves_out(String, Int32) -> Bool
 
 pub let markdown_table : String
@@ -210,6 +212,7 @@ pub struct Link {
 }
 pub fn Link::is_absolute(Self) -> Bool
 pub fn Link::new(String, title? : String) -> Self?
+pub fn Link::of_address(String) -> Self?
 pub impl Eq for Link
 
 #derive(Eq, @debug.Debug)

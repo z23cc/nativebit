@@ -93,8 +93,18 @@ pub fn Editor::run(
     _ => Other
   }
   self.begin()
+  // An address is typed to its end with the line.
+  let linked = command is (Enter | HardBreak) &&
+    self.input_rules &&
+    self.step(Rule, at_ms, () => {
+      guard self.caret() is Some((i, at)) &&
+        self.blocks.list[i].body is (Paragraph(text) | Heading(_, text)) else {
+        raise Refused
+      }
+      self.address_rule(i, text, at)
+    })
   let done = self.step(kind, at_ms, () => self.perform(command))
-  self.finish(done)
+  self.finish(done || linked)
 }
 
 ///|

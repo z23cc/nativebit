@@ -1,59 +1,4 @@
 ///|
-/// Where a link leads. `Link::new` is the only way to make one, so every link of a document, of a
-/// pasted text or of a file has a target that is safe to hand to a browser.
-#derive(Debug)
-pub struct Link {
-  url : String
-  title : String
-}
-
-///|
-/// Many runs share one link, whose address can be long.
-pub impl Eq for Link with fn equal(self, other) {
-  physical_equal(self, other) ||
-  (self.url == other.url && self.title == other.title)
-}
-
-///|
-/// A link to an http, https or mailto address, or to a relative one, which has no scheme. `None`
-/// for any other scheme, and for a target with a space or a control character in it.
-pub fn Link::new(url : String, title~ : String = "") -> Link? {
-  let url = clean_line(url.trim().to_owned())
-  guard !url.is_empty() else { return None }
-  // The end of the scheme, once it is known whether there is one.
-  let mut scheme : Int32? = None
-  for i in 0..<url.length() {
-    let unit = url.code_unit_at(i).to_int()
-    // Browsers read `\` as `/`.
-    if unit <= 0x20 || unit is (0x7F..<=0xA0) || unit == '\\' {
-      return None
-    }
-    if scheme is None {
-      if unit == ':' {
-        scheme = Some(i)
-      } else if unit is ('/' | '?' | '#') {
-        scheme = Some(0)
-      }
-    }
-  }
-  if scheme is Some(end) &&
-    end > 0 &&
-    !(url[:end].to_lower() is ("http" | "https" | "mailto")) {
-    return None
-  }
-  Some({ url, title: clean_line(title), })
-}
-
-///|
-/// Whether the target has a scheme.
-pub fn Link::is_absolute(self : Link) -> Bool {
-  let head = self.url[:8].to_lower()
-  head.has_prefix("http:") ||
-  head.has_prefix("https:") ||
-  head.has_prefix("mailto:")
-}
-
-///|
 /// A named color, which the view takes from the theme.
 #derive(Eq, Debug)
 pub(all) enum Tone {
@@ -198,7 +143,7 @@ fn picture_size(n : Int32) -> Int32? {
 /// The address when a picture may have it.
 fn picture_url(url : String) -> String? {
   Link::new(url)
-  .filter(link => !link.url[:7].to_lower().has_prefix("mailto:"))
+  .filter(link => scheme_of(link.url) is (None | Some("http" | "https")))
   .map(link => link.url)
 }
 

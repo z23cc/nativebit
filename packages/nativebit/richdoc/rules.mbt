@@ -7,7 +7,11 @@ fn Editor::apply_rules(self : Editor, at_ms : UInt64) -> Unit {
       guard self.caret() is Some((i, at)) && at > 0 else { raise Refused }
       match self.blocks.list[i].body {
         Paragraph(text) | Heading(_, text) =>
-          if !self.block_rule(i, text, at) {
+          if self.block_rule(i, text, at) {
+            ()
+          } else if text.text.code_unit_at(at - 1) == ' ' {
+            self.address_rule(i, text, at - 1)
+          } else {
             self.inline_rule(i, text, at)
           }
         _ => raise Refused
@@ -156,6 +160,25 @@ fn Editor::inline_rule(
     }
   }
   self.state = { ..self.state, pending: Some(style), }
+}
+
+///|
+/// Makes a link of the address that ends at `end`. The caret stays.
+fn Editor::address_rule(
+  self : Editor,
+  i : Int32,
+  text : Inlines,
+  end : Int32,
+) -> Unit raise Stop {
+  let selection = self.state.selection
+  guard address_before(text.text, end) is Some((link, from, to)) &&
+    text.slice(from, to).runs
+    .iter()
+    .all(run => run.style is { link: None, code: false, .. }) else {
+    raise Refused
+  }
+  self.restyle_part(i, text, from, to, style => { ..style, link: Some(link), })
+  self.set_selection(selection)
 }
 
 ///|

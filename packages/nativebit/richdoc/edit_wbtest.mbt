@@ -131,6 +131,7 @@ test "an edit does to the line what it says, and its inverse takes it back" {
     list.append(old[splice.at + splice.gone.length():].iter().collect())
     assert_eq(list, blocks.list)
     check_mapping(dice, edit, old, blocks, start, end, come.length())
+    check_kept(edit, old, blocks.list)
     let back = edit.inverse()
     let fit = must_fit(blocks, back.from, back.to, back.inserted)
     assert_eq({ ..fit, near: back.near, }, back)
@@ -199,6 +200,124 @@ fn check_mapping(
       }
       assert_eq(align_down(new.body.raw_text(), now.offset), now.offset) catch {
         e => if new.body.is_text() { raise e }
+      }
+    }
+  }
+}
+
+///|
+/// What an edit says is kept is the same text there, in one place, and all that is outside of the
+/// edit is kept.
+fn check_kept(
+  edit : Edit,
+  old : Array[Block],
+  now : Array[Block],
+) -> Unit raise {
+  let kept = edit.kept()
+  let taken : Map[(UInt64, Int32), Unit] = Map([])
+  let mut lost = 0
+  for block in old {
+    let mut at = 0
+    for part in kept.find(block.id, 0, block.extent()) {
+      let (from, to, pos) = part
+      assert_true(from >= at && to > from && to <= block.extent())
+      lost += from - at
+      at = to
+      let there = now[index_of(now, pos.text)]
+      assert_true(there.body.is_text() == block.body.is_text())
+      assert_true(pos.offset + to - from <= there.extent())
+      for i in 0..<(to - from) {
+        let unit = (pos.text, pos.offset + i)
+        assert_true(!taken.contains(unit))
+        taken[unit] = ()
+        if block.body.is_text() {
+          assert_eq(
+            block.body.raw_text().code_unit_at(from + i),
+            there.body.raw_text().code_unit_at(pos.offset + i),
+          )
+        }
+      }
+    }
+    lost += block.extent() - at
+  }
+  let removed = edit.removed.blocks
+    .iter()
+    .fold(init=edit.removed.head.length(), (n, block) => n + block.extent())
+  assert_true(lost <= removed)
+}
+
+///|
+/// All texts of so many letters, or fewer.
+fn short_texts(length : Int32) -> Array[String] {
+  let out = [""]
+  let mut from = 0
+  for _ in 0..<length {
+    let to = out.length()
+    for i in from..<to {
+      out.push("\{out[i]}a")
+      out.push("\{out[i]}b")
+    }
+    from = to
+  }
+  out
+}
+
+///|
+test "places keep their order in an edit" {
+  let in_order = (was : (String, String?), now : (String, String?)) => {
+    let list = [paragraph(1UL, was.0)]
+    if was.1 is Some(text) {
+      list.push(paragraph(2UL, text))
+    }
+    let blocks = Blocks(Document::new(list))
+    let last = list[list.length() - 1]
+    let edit = must_fit(
+      blocks,
+      At({ text: 1UL, offset: 0, }),
+      At({ text: last.id, offset: last.extent(), }),
+      {
+        head: Inlines::new(now.0),
+        blocks: match now.1 {
+          Some(text) => [paragraph(3UL, text)]
+          None => []
+        },
+      },
+    )
+    let places : Array[Pos] = []
+    for block in list {
+      for offset in 0..<=block.extent() {
+        places.push({ text: block.id, offset, })
+      }
+    }
+    ignore(blocks.apply(edit))
+    let mut before = (0, 0)
+    let mut before_after = (0, 0)
+    for pos in places {
+      let at = (after : Bool) => {
+        let now = edit.map(pos, after~)
+        (index_of(blocks.list, now.text), now.offset)
+      }
+      let (a, b) = (at(false), at(true))
+      let what = "\{was.0}/\{was.1.unwrap_or("-")} -> \{now.0}/\{now.1.unwrap_or("-")} at \{pos.text}:\{pos.offset}"
+      assert_true(before <= a && before_after <= b && a <= b, msg=what)
+      before = a
+      before_after = b
+    }
+  }
+  let texts = short_texts(5)
+  for was in texts {
+    for now in texts {
+      in_order((was, None), (now, None))
+    }
+  }
+  let texts = short_texts(2)
+  let ends = [None, ..texts.map(text => Some(text))]
+  for a in texts {
+    for b in ends {
+      for c in texts {
+        for d in ends {
+          in_order((a, b), (c, d))
+        }
       }
     }
   }

@@ -105,8 +105,8 @@ fn Slice::start(self : Slice, from : Gap, near : Pos) -> Pos {
 ///   does not touch it.
 /// - In the text where the edit ends it stays with what is the same at the end, also when that is in
 ///   another block now, as when code is joined to a paragraph.
-/// - Otherwise it goes to the start of what was inserted or, with `after`, to its end, before the
-///   text that is the same there.
+/// - Otherwise it goes to the start of what was inserted or, with `after`, to its end, both without
+///   the text that is the same there. So two places of a text never change their order.
 /// - The start of what was removed goes to the start and its end to the end. When nothing was
 ///   removed the two are one place, and `after` decides.
 pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
@@ -124,7 +124,9 @@ pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
     let was = self.removed.head
     let now = self.inserted.head
     let offset = pos.offset - from.offset
-    return if was.text == now.text || offset <= shared_ends(was, now).0 {
+    return if self.removed.blocks.is_empty() && self.inserted.blocks.is_empty() {
+      { ..pos, offset: from.offset + moved_in_text(was, now, offset, after), }
+    } else if offset <= self.head_start() {
       pos
     } else {
       self.from_end(pos).unwrap_or(self.collapse(after))
@@ -139,7 +141,9 @@ pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
       if new.body.raw_text() == old.body.raw_text() {
         pos
       } else {
-        { ..pos, offset: moved_in_text(old, new, pos.offset, after), }
+        let was = old.body.inlines().unwrap_or(no_inlines)
+        let now = new.body.inlines().unwrap_or(no_inlines)
+        { ..pos, offset: moved_in_text(was, now, pos.offset, after), }
       }
     _ => self.from_end(pos).unwrap_or(self.collapse(after))
   }
@@ -157,12 +161,19 @@ fn Edit::from_end(self : Edit, pos : Pos) -> Pos? {
 }
 
 ///|
-/// How much text at the end of what was removed came back at the end of what was inserted.
+/// How much text at the start of what was removed is there again.
+fn Edit::head_start(self : Edit) -> Int32 {
+  shared_ends(self.removed.head, self.inserted.head).0
+}
+
+///|
+/// How much text at the end of what was removed came back at the end of what was inserted. The text
+/// at the start, which is there again, is not counted twice.
 fn Edit::tail(self : Edit) -> Int32 {
   let last = (slice : Slice) => {
     match slice.blocks.last() {
       Some(block) => block.body.inlines()
-      None => Some(slice.head)
+      None => Some(slice.head.slice(self.head_start(), slice.head.length()))
     }
   }
   guard self.to is At(_) &&
@@ -176,17 +187,13 @@ fn Edit::tail(self : Edit) -> Int32 {
 ///|
 /// Where an offset in the text of a block is when the block has another text.
 fn moved_in_text(
-  old : Block,
-  new : Block,
+  old : Inlines,
+  new : Inlines,
   offset : Int32,
   after : Bool,
 ) -> Int32 {
   let ops = []
-  text_ops(
-    ops,
-    old.body.inlines().unwrap_or(no_inlines),
-    new.body.inlines().unwrap_or(no_inlines),
-  )
+  text_ops(ops, old, new)
   let mut was = 0
   let mut now = 0
   for i, op in ops {
@@ -221,8 +228,94 @@ fn Edit::collapse(self : Edit, after : Bool) -> Pos {
     let end = self.inserted.end(self.from, self.near)
     { ..end, offset: end.offset - self.tail(), }
   } else {
-    self.inserted.start(self.from, self.near)
+    let start = self.inserted.start(self.from, self.near)
+    { ..start, offset: start.offset + self.head_start(), }
   }
+}
+
+///|
+/// Which text is the same text after an edit, and where it is then.
+struct Kept {
+  /// For each block that the edit has text of: from where to where, in order, and the place now.
+  texts : Map[UInt64, Array[(Int32, Int32, Pos)]]
+}
+
+///|
+pub fn Edit::kept(self : Edit) -> Kept {
+  let texts : Map[UInt64, Array[(Int32, Int32, Pos)]] = Map([])
+  let of_block = (id : UInt64) => texts.get_or_init(id, () => [])
+  let start = if self.from is At(pos) {
+    of_block(pos.text).push((0, pos.offset, { ..pos, offset: 0, }))
+    pos
+  } else {
+    self.near
+  }
+  let mut was = start
+  let mut now = start
+  for op in self.delta().ops {
+    let (before, after) = (op.before(), op.after())
+    if before is Some(Mark(block)) {
+      ignore(of_block(block.id))
+      was = { text: block.id, offset: 0, }
+    }
+    if after is Some(Mark(block)) {
+      now = { text: block.id, offset: 0, }
+    }
+    if before is Some(Mark(a)) &&
+      after is Some(Mark(b)) &&
+      !a.body.is_text() &&
+      !b.body.is_text() {
+      of_block(a.id).push((0, 1, now))
+    }
+    let from = was
+    if before is Some(Text(text)) {
+      was = { ..was, offset: was.offset + text.length(), }
+      if after is Some(_) {
+        of_block(was.text).push((from.offset, was.offset, now))
+      }
+    }
+    if after is Some(Text(text)) {
+      now = { ..now, offset: now.offset + text.length(), }
+    }
+  }
+  if self.to is At(to) {
+    of_block(to.text).push(
+      (to.offset, 0x7FFF_FFFF, self.inserted.end(self.from, self.near)),
+    )
+  }
+  { texts, }
+}
+
+///|
+/// What of the text between two offsets of a block is still there: from where to where it was, and
+/// where it starts now. Each unit has at most one place, so no two of these overlap.
+pub fn Kept::find(
+  self : Kept,
+  text : UInt64,
+  from : Int32,
+  to : Int32,
+) -> Array[(Int32, Int32, Pos)] {
+  guard from < to else { return [] }
+  guard self.texts.get(text) is Some(kept) else {
+    return [(from, to, { text, offset: from, })]
+  }
+  let out : Array[(Int32, Int32, Pos)] = []
+  for part in kept {
+    let (start, end, pos) = part
+    let a = start.max(from)
+    let b = end.min(to)
+    guard a < b else { continue }
+    let pos = { ..pos, offset: pos.offset + a - start, }
+    if out.last() is Some((first, last, before)) &&
+      last == a &&
+      before.text == pos.text &&
+      before.offset + a - first == pos.offset {
+      out[out.length() - 1] = (first, b, before)
+    } else {
+      out.push((a, b, pos))
+    }
+  }
+  out
 }
 
 ///|

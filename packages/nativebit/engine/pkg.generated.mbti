@@ -1433,6 +1433,8 @@ pub fn PaintStyle::default() -> Self
 pub(all) enum ParagraphFlow {
   Justify
   Balance
+  Pretty
+  PrettyJustify
 }
 
 #derive(Eq, @debug.Debug)

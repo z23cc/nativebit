@@ -3,10 +3,14 @@
 pub(all) enum ParagraphFlow {
   Justify
   Balance
+  Pretty
+  PrettyJustify
 }
 
 ///|
 /// For plain paragraphs separated by LF, with words separated by spaces.
+/// For unspaced Han text, Pretty and PrettyJustify use virtual_text_port
+/// (installed by SceneDriver::paragraph_format) to keep source offsets.
 /// Leave mixed styles, truncation and emergency breaks to the port.
 pub fn TextFormat::with_flow(
   self : TextFormat,
@@ -44,7 +48,11 @@ fn plan_words(
     req.runs.is_empty() &&
     !req.format.ellipsis() &&
     req.format.max_lines() == 0 &&
-    text.contains(" ") &&
+    (if flow is (Pretty | PrettyJustify) {
+      text.length() <= 2000
+    } else {
+      text.contains(" ")
+    }) &&
     !text.contains("\r") else {
     return req
   }
@@ -63,6 +71,9 @@ fn plan_words(
     direction = Some(dir)
   }
   let req = { ..req, direction, }
+  if flow is (Pretty | PrettyJustify) {
+    return pretty_lines(req, flow == PrettyJustify, measure)
+  }
   let sample = text.replace_all(old=" ", new="\n") + "\nx x\nx"
   let metrics = measure({
     ..req,

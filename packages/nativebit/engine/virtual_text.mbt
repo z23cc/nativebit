@@ -163,10 +163,11 @@ impl TextLayoutPort for Projector with fn font_epoch(self) {
 
 ///|
 impl TextLayoutPort for Projector with fn shape_styled(self, req) {
-  guard req.format.ops is Some({ spacing: Some(Inline(pieces, _)), .. }) else {
-    return self.base.shape_styled(req)
+  let (request, offsets) = match req.format.ops {
+    Some({ spacing: Some(Inline(pieces, _)), .. }) => project_text(req, pieces)
+    Some({ spacing: Some(Prepared(plan, breaks)), .. }) => (plan, breaks)
+    _ => return self.base.shape_styled(req)
   }
-  let (request, offsets) = project_text(req, pieces)
   let sp = self.base.shape_styled(request)
   let map = { offsets, lines: sp.lines, }
   self.shapes[sp.shape_id] = map

@@ -86,3 +86,86 @@ test "word measurements and final runs agree on the original base, distinct hard
     assert_eq(plan.direction, None)
   }
 }
+
+///|
+test "pretty chooses the global minimum including the last line" {
+  let p = StylePort::new()
+  for width in 120..<220 {
+    let w = Float::from_int(width) / 2
+    let words = [
+      "one", "two", "a", "three", "seven", "and", "four", "five", "six",
+    ]
+    let text = words.join(" ")
+    fn best(a : Int32) -> Int32 {
+      if a == words.length() {
+        return 0
+      }
+      let mut result = 1000000
+      let mut used = -7
+      for i in a..<words.length() {
+        used += words[i].length() * 12 + 7
+        if used > width {
+          break
+        }
+        let left = width - used
+        result = result.min(width * width + left * left + best(i + 1))
+      }
+      result
+    }
+    let req = StyledText::new(text, { ..ten_pt(), wrap: true, }, w)
+    let out = plan_words(req, Pretty, r => {
+      TextLayoutPort::shape_styled(p, r).lines
+    })
+    let mut score = 0
+    for line in out.text.split("\n") {
+      let left = width -
+        line.iter().fold(init=0, (a, c) => a + (if c == ' ' { 7 } else { 12 }))
+      assert_true(left >= 0)
+      score += width * width + left * left
+    }
+    assert_eq(score, best(0))
+  }
+}
+
+///|
+test "pretty Han line boundaries preserve source stops and punctuation, both edges justify" {
+  let p = virtual_text_port()(DeterministicMetricsShaper::new())
+  let text = "夜深了，月亮（又）出来了。\naaa aaa aaa aaa"
+  let req = StyledText::new(text, { ..ten_pt(), wrap: true, }, 53)
+  for flow in [ParagraphFlow::Pretty, PrettyJustify] {
+    let req = plan_words(req, flow, r => p.shape_styled(r).lines)
+    assert_eq(req.text, text)
+    let s = p.shape_styled(req)
+    defer p.release_shape(s.shape_id)
+    assert_true(s.lines.length() > 3)
+    for j, l in s.lines {
+      let start = l.utf16_start
+      let end = start + l.utf16_len
+      assert_false(text[start] is ('，' | '。' | '）'))
+      assert_true(text[end - 1] != '（')
+      if flow == PrettyJustify && end < text.length() && text[end] != '\n' {
+        assert_true((l.width_pt - 53).abs() < 0.01)
+      }
+      for k in start..<=end {
+        let x = p.caret_x_for_utf16(s.shape_id, j, k).unwrap()
+        assert_eq(p.utf16_for_x(s.shape_id, j, x), Some(k))
+        if k < end {
+          assert_false(
+            p.line_spans(SpanQuery::new(s.shape_id, j, k, k + 1)).is_empty(),
+          )
+        }
+      }
+    }
+  }
+}
+
+///|
+test "pretty skips measurement over 2000 units and on unsupported input" {
+  let text = "a ".repeat(1000) + "x"
+  for t in [text, "a  b", "a\tb", "", " x", "x\n\ny"] {
+    let req = StyledText::new(t, { ..ten_pt(), wrap: true, }, 60)
+    assert_true(
+      plan_words(req, Pretty, _ => abort("unexpected measurement")).wrap,
+    )
+  }
+}

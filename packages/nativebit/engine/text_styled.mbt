@@ -861,6 +861,7 @@ fn mock_cluster_end(text : String, start : Int32) -> Int32 {
 ///|
 priv enum CodeSpacing {
   Flow(ParagraphFlow)
+  Prepared(StyledText, Array[Insertion])
   Blocks(Array[(Int32, Float)])
   Inline(Array[VirtualText], TextOps?)
 }

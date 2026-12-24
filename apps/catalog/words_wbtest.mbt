@@ -159,6 +159,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Grace Hopper
       #|Right to left
       #|Letter spacing
+      #|Greedy / Pretty
       #|z23cc/nativebit
       #|Description list
       #|Names and values.
@@ -185,6 +186,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Switch languages without resetting the file count.
       #|After sunset, let your eyes adjust to the dark. Look for the brightest stars first, then trace the lines between them.
       #|Signals, retained layout and GPU painting for desktop and web apps written in MoonBit. A long value wraps under itself.
+      #|At the edge of the forest the last train slows down. For a moment, every window fills with the evening sky. Then it is dark.
+      #|Am Waldrand wird der letzte Zug langsamer. Für einen Augenblick spiegelt sich der Abendhimmel in jedem Fenster. Die Fahrt geht weiter.
       #|== disclosure ==
       #|Orders
       #|Delivery

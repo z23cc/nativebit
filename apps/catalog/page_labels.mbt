@@ -1,6 +1,42 @@
 ///|
 fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   let ui = d.ui
+  let paragraphs = () => {
+    for
+      i, text in [
+        "At the edge of the forest the last train slows down. For a moment, every window fills with the evening sky. Then it is dark.",
+        "Am Waldrand wird der letzte Zug langsamer. Für einen Augenblick spiegelt sich der Abendhimmel in jedem Fenster. Die Fahrt geht weiter.",
+        "列车驶到森林边缘，渐渐慢了下来。短短的一瞬间，每扇车窗都映出了傍晚的天空。远处，第一盏灯亮了。",
+      ] {
+      d.section(
+        sc,
+        page,
+        ["English", "Deutsch", "中文"][i],
+        "Greedy / Pretty",
+        body => {
+          for
+            format in [
+              @engine.TextFormat::plain(),
+              ui.driver.paragraph_format(Pretty),
+            ] {
+            ui.text(
+              sc,
+              body,
+              () => text,
+              size=17,
+              color=p => p.text_primary,
+              wrap=true,
+              format~,
+            )
+            |> ignore
+          }
+        },
+      )
+    }
+  }
+  if d.open == "pretty" {
+    return paragraphs()
+  }
   let mirrored = sc.signal(d.open == "rtl")
   ui.driver.bind_direction(
     sc,
@@ -296,4 +332,5 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       |> ignore
     },
   )
+  paragraphs()
 }

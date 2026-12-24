@@ -212,6 +212,15 @@ test "disk fresh, stale validators, 304 reuse, no-store removes old bytes" {
   f.respond(304, headers=[("cache-control", "no-store")])
   assert_true(state() is Shown(_))
   assert_true(saved is None)
+  age = 0
+  let h = [("Vary", "Accept-Encoding"), ("Cache-Control", "max-age=60")]
+  f.pictures.retry(address)
+  f.tick(count=3)
+  f.respond(200, bytes=png, headers=h)
+  f.pictures.retry(address)
+  f.tick(count=5)
+  assert_eq(f.calls.length(), 2)
+  assert_true(state() is Shown(_))
 }
 
 ///|

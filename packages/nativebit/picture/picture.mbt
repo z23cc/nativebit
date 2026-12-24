@@ -175,6 +175,7 @@ fn Pictures::fetch(
     browser_cache=true,
   )
   let mut status = 0
+  let mut wildcard = false
   let fields : Map[String, String] = Map([])
   let data = @buffer.Buffer()
   let offer = fn(update : @http.Update) {
@@ -183,6 +184,9 @@ fn Pictures::fetch(
         status = n
         for (key, value) in h {
           let name = key.to_lower()
+          if name == "vary" && value.split(",").any(v => v.trim() == "*") {
+            wildcard = true
+          }
           fields[name] = if name == "cache-control" && fields.contains(name) {
             fields[name] + "," + value
           } else {
@@ -229,7 +233,7 @@ fn Pictures::fetch(
           let tag = fields.get("etag").unwrap_or(old.tag)
           let modified = fields.get("last-modified").unwrap_or(old.modified)
           let keep = !control.contains("no-store") &&
-            !fields.contains("vary") &&
+            !wildcard &&
             (max_age(control) > 0 || tag != "" || modified != "")
           (d.write)(
             url,

@@ -396,3 +396,63 @@ test "nothing around the threads scrolls, however far they reach over the edge" 
     assert_eq(f.scene().scroll_limits(root), (0.0, 0.0))
   }
 }
+
+///|
+test "a thread grows with the lines typed into it, on both sides and with its focus" {
+  let f = fx(w=800.0)
+  let draft = @signal.TextBuffer::new(f.scope, multiline=true)
+  let (old, new) = long_pair()
+  let view = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts(old, new),
+    viewport_h=330.0,
+    context_lines=2,
+    name="f",
+    comments=() => [at_line(1UL, After, 2)],
+    comment=(sc, box, _) => {
+      f.driver.mount_text_field(sc, box, 501UL, draft) |> ignore
+    },
+  )
+  for _ in 0..<4 {
+    f.frame()
+  }
+  let field = f.scene().find_unique_by_key(501UL)
+  f.driver.focus_id(field) |> ignore
+  let right = view.right.unwrap()
+  let mut y = f.line_y(right, "3 ")
+  let start = y
+  let height = () => f.scene().abs_rect(field).unwrap().h
+  let h = height()
+  let step = () => {
+    f.frame()
+    f.frame()
+    let now = f.line_y(right, "3 ")
+    // Whole rows, the same on both sides, and never less than the field needs.
+    assert_eq(now, f.line_y(view.left, "3 "))
+    assert_eq(now % 22.0, 0.0)
+    assert_true(now - start + 22.0 > height() - h)
+    assert_eq(f.focused(), field)
+    y = now
+  }
+  for _ in 0..<4 {
+    assert_true(draft.insert_text("line\n"))
+    step()
+  }
+  assert_true(height() > h * 3.0)
+  assert_true(y >= start + 44.0)
+  // A composition in the grown field is kept while the thread is laid out again.
+  let high = y
+  assert_true(draft.set_marked("ni"))
+  step()
+  assert_true(draft.is_composing())
+  assert_true(draft.commit("你"))
+  step()
+  assert_eq(draft.text(), "line\nline\nline\nline\n你")
+  assert_eq(y, high)
+  assert_true(draft.select_all())
+  assert_true(draft.delete_selection())
+  step()
+  assert_eq(y, start)
+}

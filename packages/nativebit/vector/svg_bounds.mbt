@@ -78,6 +78,20 @@ fn SvgJob::painted_box(
 }
 
 ///|
+/// The bounds of the path of `n`, worked out once.
+fn Node::outline(n : Node, p : Path, work : Work) -> VectorRect {
+  match n.bounds {
+    Some(b) => b
+    None => {
+      ignore(work.spend(p.commands.length() * 32))
+      let b = p.tight_bounds()
+      n.bounds = Some(b)
+      b
+    }
+  }
+}
+
+///|
 /// Add what `n` covers to `e`: its geometry, or with a style everything it paints.
 fn Svg::measure(
   svg : Svg,
@@ -94,15 +108,7 @@ fn Svg::measure(
   }
   ignore(n.lay_out(at.space))
   if n.path is Some(p) {
-    let box = match n.bounds {
-      Some(b) => b
-      None => {
-        ignore(work.spend(p.commands.length() * 32))
-        let b = p.tight_bounds()
-        n.bounds = Some(b)
-        b
-      }
-    }
+    let box = n.outline(p, work)
     let pad = match style {
       Some(s) => {
         if s.marker_start != "" || s.marker_mid != "" || s.marker_end != "" {

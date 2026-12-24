@@ -477,10 +477,13 @@ fn SvgJob::stroke(
     return
   }
   c.state = { matrix: v.matrix, opacity, clip: v.clip, }
-  let box = v.matrix.map_box(p.tight_bounds())
-  if p.commands.length() <= 64 &&
+  let small = p.commands.length() <= 64 &&
     line.dash.is_empty() &&
-    box.w.max(box.h) < 8192 {
+    ({
+      let box = v.matrix.map_box(n.outline(p, j.work))
+      box.w.max(box.h) < 8192
+    })
+  if small {
     // Small enough for one step and for the cache of outlines.
     let s = c.stroke_shape(
       p,

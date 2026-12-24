@@ -183,6 +183,18 @@ void nb_emit_viewport(NbWinWindowContext *win) {
       static_cast<float>(win->height_px), win->scale_factor, false);
 }
 
+// HostSignal 6 (WindowMoved): the client origin in screen logical points, so a
+// dock tab dropped outside can be placed where the pointer is. Physical pixels
+// are divided by the window display's scale, which differs per monitor.
+void nb_emit_origin(NbWinWindowContext *win) {
+  const float s = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
+  const float x = static_cast<float>(win->client_origin_x_px) / s;
+  const float y = static_cast<float>(win->client_origin_y_px) / s;
+  uint32_t bits = 0;
+  std::memcpy(&bits, &x, sizeof(bits));
+  nb_win_ledger_push_signal(win->app, win->window_id, 6U, bits, y, 0.0f, false);
+}
+
 std::wstring nb_utf8_to_wide(const uint8_t *s, int32_t len) {
   if (s == nullptr || len <= 0) return std::wstring();
   const int n = MultiByteToWideChar(CP_UTF8, 0, reinterpret_cast<const char *>(s), len, nullptr, 0);
@@ -393,6 +405,7 @@ bool nb_sync_metrics(NbWinWindowContext *win, bool emit) {
   win->scale_factor = s;
   if (changed) nb_bump_metrics_gen(win);
   if (changed && emit) nb_emit_viewport(win);
+  if ((changed || moved) && emit) nb_emit_origin(win);
   if (moved && !changed) {
     nb_win_tsf_on_window_moved(win);
     nb_win_uia_on_window_moved(win);

@@ -599,6 +599,11 @@ pub fn decode_event_ring(
               },
             )
           5U => WindowFocusChanged(arg0 != 0U)
+          6U =>
+            WindowMoved(
+              @nb.sanitize_float(Float::reinterpret_from_uint(arg0)),
+              @nb.sanitize_float(arg1),
+            )
           _ => raise UnknownEnumTag("HostSignal", skind)
         }
         events.push(Signal(window_id, now_ns, sig))
@@ -890,6 +895,7 @@ pub fn encode_event_ring(
             )
           WindowFocusChanged(focused) =>
             (5U, if focused { 1U } else { 0U }, (0.0 : Float), (0.0 : Float))
+          WindowMoved(x, y) => (6U, x.reinterpret_as_uint(), y, (0.0 : Float))
         }
         ev_push_u32_le(out, sk)
         ev_push_u32_le(out, u1)

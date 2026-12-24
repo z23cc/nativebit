@@ -30,6 +30,10 @@ pub fn normalize_list_cursor(Int32, Int32) -> Int32
 
 pub let proposal_node_budget : Int32
 
+pub fn screen_origin_from_px(Float, Float, Float) -> (Float, Float)
+
+pub fn screen_point((Float, Float), Float, Float) -> (Float, Float)
+
 pub let secret_mask_char : Char
 
 pub fn show_in(Scope, NodeHandle, () -> Bool, (Scope) -> NodeHandle) -> Unit
@@ -904,6 +908,7 @@ pub fn SceneDriver::revoke_proposal(Self) -> Bool
 pub fn SceneDriver::root(Self) -> NodeHandle?
 pub fn SceneDriver::root_scope(Self) -> Scope
 pub fn SceneDriver::scene(Self) -> @engine.Scene
+pub fn SceneDriver::screen_origin(Self) -> (Float, Float)?
 pub fn SceneDriver::scroll_converges(Self) -> Int32
 pub fn SceneDriver::set_ax_error_message(Self, NodeHandle, NodeHandle?) -> Bool
 pub fn SceneDriver::set_ax_hidden(Self, NodeHandle, Bool) -> Bool
@@ -928,6 +933,7 @@ pub fn SceneDriver::set_list_cursor(Self, VirtualListHandle, Int32) -> Unit
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
 pub fn SceneDriver::set_popups_enabled(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
+pub fn SceneDriver::set_screen_origin(Self, (Float, Float)?) -> Unit
 pub fn SceneDriver::set_surface_host(Self, SurfaceHost?) -> Unit
 pub fn SceneDriver::set_test_name(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_titlebar_insets(Self, TitlebarInsets) -> Unit

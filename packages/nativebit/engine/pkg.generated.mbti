@@ -1031,6 +1031,7 @@ pub(all) enum HostSignal {
   WindowExposed
   ViewportChanged(Int32, Int32, Float)
   WindowFocusChanged(Bool)
+  WindowMoved(Float, Float)
 }
 
 #derive(Eq, @debug.Debug)

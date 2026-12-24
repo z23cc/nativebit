@@ -600,6 +600,9 @@ static void nb_event_append_signal(
   nb_event_append_signal_ex(app, win_id, now_ns, skind, arg0, arg1, arg2, NO);
 }
 
+@class NbWindowContext;
+static void nb_window_emit_origin(NbWindowContext *ctx);
+
 static uint16_t nb_modifiers_from_ns(NSEventModifierFlags flags) {
   uint16_t m = 0;
   if (flags & NSEventModifierFlagShift) m |= 1U;
@@ -684,6 +687,9 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) float safeRight;
 @property(nonatomic, assign) uint32_t metricsGen;
 @property(nonatomic, assign) uint32_t lastNotifiedMetricsGen;
+@property(nonatomic, assign) float originXPt;
+@property(nonatomic, assign) float originYPt;
+@property(nonatomic, assign) BOOL originValid;
 @property(nonatomic, assign) BOOL windowInitialized;
 @property(nonatomic, assign) BOOL titlebarKvoRegistered;
 @property(nonatomic, strong) NSMutableArray<NSButton *> *observedTitlebarButtons;
@@ -1416,6 +1422,7 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
     // packages/nativebit/engine/events.mbt ViewportChanged decodes arg0=u32 width_px, arg1=f32 height_px, arg2=f32 scale
     nb_event_append_signal(
         ctx.app, ctx.windowId, nb_host_now_ns(), 4U, (uint32_t)w_px, (float)h_px, (float)scale);
+    nb_window_emit_origin(ctx);
   }
 }
 
@@ -2351,8 +2358,33 @@ static BOOL nb_window_has_presented(NbWindowContext *ctx) {
   return presented;
 }
 
+// Reports the window's content origin in screen points (top-left, y down) as
+// HostSignal 6 (WindowMoved) whenever it changes, for dock tear-off coordinates.
+static void nb_window_emit_origin(NbWindowContext *ctx) {
+  if (ctx == nil || ctx.app == nil || ctx.nsWindow == nil) return;
+  NSRect content = [ctx.nsWindow contentRectForFrameRect:[ctx.nsWindow frame]];
+  NSRect screenRect = [ctx.nsWindow convertRectToScreen:content];
+  NSArray<NSScreen *> *screens = [NSScreen screens];
+  CGFloat primaryH = screens.count > 0 ? NSMaxY(screens[0].frame) : 0.0;
+  float x = (float)screenRect.origin.x;
+  float y = (float)(primaryH - NSMaxY(screenRect));
+  if (ctx.originValid && fabsf(ctx.originXPt - x) < 0.01f && fabsf(ctx.originYPt - y) < 0.01f) {
+    return;
+  }
+  ctx.originXPt = x;
+  ctx.originYPt = y;
+  ctx.originValid = YES;
+  uint32_t bits = 0;
+  memcpy(&bits, &x, sizeof(bits));
+  nb_event_append_signal(ctx.app, ctx.windowId, nb_host_now_ns(), 6U, bits, y, 0.0f);
+}
+
 @implementation NbWindowDelegate
-- (void)windowDidMove:(NSNotification *)n { (void)n; nb_post_wake_if_blocking(self.winCtx.app); }
+- (void)windowDidMove:(NSNotification *)n {
+  (void)n;
+  nb_window_emit_origin(self.winCtx);
+  nb_post_wake_if_blocking(self.winCtx.app);
+}
 - (void)windowDidMiniaturize:(NSNotification *)n { (void)n; nb_post_wake_if_blocking(self.winCtx.app); }
 - (void)windowDidDeminiaturize:(NSNotification *)n { (void)n; nb_post_wake_if_blocking(self.winCtx.app); }
 

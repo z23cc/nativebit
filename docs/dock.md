@@ -16,7 +16,7 @@
 - `zoom(Some(group))` 放大整组，换标签仍保持放大，`zoom(None)` 还原。用 `with_layout(layout)` 替换布局，放大组被移除或清空时自动还原。`locked` 阻止拖动、移动和关闭面板，仍可选标签、调尺寸和开合边栏。
 - `policy(id)` 返回 `PanelPolicy`，默认可放大、可见、不可关闭。允许关闭时，× 和中键都先询问 `on_close(id)`，返回 false 保留面板。整组或整条边栏因 `hidden` 隐藏时不占空间，恢复后沿用原位置和尺寸。中心始终保留一个落点。`actions(scope, bar, id)` 在标签栏尾部为当前项创建操作。
 - 宽度小于 `narrow_at` 时中心共用一条标签栏，边栏通过 `Ui::sheet` 一次打开一个。可传 `sheet` 信号指定或观察当前抽屉。宽屏的开合状态不变。`content_bounds` 按宽屏布局和组放大计算，使用隐藏策略或抽屉时请观察实际容器尺寸。
-- `preview_drop` 只显示拖动预览。宿主能取得窗口内容区左上角的屏幕逻辑坐标时，应用可传 `screen_origin` 和 `on_tear_out(id, x, y)`。窗口外松开时报告屏幕点，应用自行建窗。没有原点就不报告。当前内置输入事件仅提供窗口坐标。
+- `preview_drop` 只显示拖动预览。传 `on_tear_out(id, x, y)` 后，窗口外松开时报告屏幕逻辑坐标，应用在该点自行建窗。坐标由宿主随 `WindowMoved` 给出（macOS、Windows；Web 无），应用不再自行换算；应用仍可传 `screen_origin` 覆盖宿主值。宿主未报告原点时不报告。
 
 ## 保存和恢复
 

@@ -565,12 +565,18 @@ pub fn dock_view(
         key,
         release: (tab, x, y) => {
           let (w, h) = ui.driver.viewport()
+          // The host's origin wins over nothing: an app override still comes first.
+          let origin = match screen_origin() {
+            Some(o) => Some(o)
+            None => ui.driver.screen_origin()
+          }
           if on_tear_out is Some(send) &&
             (x < 0 || y < 0 || x >= w || y >= h) &&
-            screen_origin() is Some((a, b)) &&
-            (a + x).is_finite() &&
-            (b + y).is_finite() {
-            send(tab, a + x, b + y)
+            origin is Some((a, b)) {
+            let (sx, sy) = @sg.screen_point((a, b), x, y)
+            if sx.is_finite() && sy.is_finite() {
+              send(tab, sx, sy)
+            }
           }
         },
       }

@@ -443,6 +443,9 @@ pub(all) enum HostSignal {
   WindowExposed
   ViewportChanged(Int32, Int32, Float)
   WindowFocusChanged(Bool)
+  /// The window's content origin in screen logical points, from the host.
+  /// Not sent on the Web, where windows have no screen place.
+  WindowMoved(Float, Float)
 }
 
 ///|

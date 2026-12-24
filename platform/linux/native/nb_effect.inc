@@ -9,7 +9,7 @@ struct Effects {
     GLuint shader=0;
     GLint uniform=-1;
     std::mutex lock;
-    bool closed=false,ready=false;
+    bool closed=false,ready=false,picture=false;
   };
   using Ref=std::shared_ptr<Program>;
   unsigned next=0;
@@ -38,6 +38,11 @@ void main() { gl_Position=vec4(gl_VertexID==1 ? 3.0 : -1.0, gl_VertexID==2 ? 3.0
 )",p->source.c_str(),&p->reason);
       if (shader) {
         p->uniform=glGetUniformLocation(shader,"i");
+        if (p->picture) {
+          glUseProgram(shader);
+          for (int j=0;j<4;j++) glUniform1i(glGetUniformLocation(shader,("tex"+std::to_string(j)).c_str()),j);
+          glUseProgram(0);
+        }
         glFinish();
       }
     } else p->reason="EGL compiler context unavailable";

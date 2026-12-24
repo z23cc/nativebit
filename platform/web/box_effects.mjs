@@ -9,6 +9,45 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
     return slots[used++] = old?.canvas.width === w && old.canvas.height === h ? old : makeCanvas(w,h).getContext("2d");
   }
   return {
+    epoch: 0,
+    compile(id,source,wake) {
+      if (!target) {
+        target=makeCanvas(1,1);
+        target.addEventListener("webglcontextlost",event=>event.preventDefault());
+        target.addEventListener("webglcontextrestored",()=>{transform=null;});
+      }
+      if (!target.pictureWake) {
+        target.pictureWake=wake;
+        for (const name of ["webglcontextlost","webglcontextrestored"])
+          target.addEventListener(name,()=>{this.epoch+=2;wake();});
+      }
+      transform??=pictureFilter(target,kernel);
+      transform.compile(id,source);
+    },
+    forget(id) {transform?.forget?.(id);},
+    readPicture(c,i,at,u,f,len) {
+      const owner=u(at+12)+"/"+u(at+16);
+      const id=u(at+8),flags=u(at+20),progress=f(at+24),n=u(at+28);
+      const prev=flags>>8&15, from=flags>>12&15, dst=flags>>>16;
+      const valid=k=>!k || k>=6 && k<12 && k!==dst && Math.floor(k/3)===Math.floor(dst/3);
+      const fail=()=>{throw new RangeError("invalid picture record");};
+      if (!id || !(u(at+12)|u(at+16)) || !(flags&255) || (flags&255)>31 ||
+          !valid(prev) || !valid(from) || !(dst===2 || dst>=6 && dst<12) ||
+          !(progress>=0 && progress<=1) || n<4 || n>64 || n%4) fail();
+      const data=new Float32Array(72);
+      for(let j=0;j<n;j+=6) {
+        at+=32;
+        if(at+32>len || u(at)!==i || u(at+4)!==8) fail();
+        for(let k=0;k<6;k++) {
+          const v=f(at+8+4*k);
+          if(!(Math.abs(v)<=1e6) || (j+k>=n && v!==0)) fail();
+          data[j+k]=v;
+        }
+      }
+      if(at+32<len && u(at+32)===i && u(at+36)!==5) fail();
+      c.picture={owner,id,flags,progress,data,prev,from,dst};
+      return at;
+    },
     reset() { ink = false; used = 0; room = 4194304; },
     accepted(caps) { slots.length = (caps & 8192) && ink ? used || slots.length : 0; ink = false; },
     bend(frame,c,s) {
@@ -129,7 +168,7 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
       else layer.width = width;
       return ctx;
     },
-    end(output, ctx, [x, y, w, h, left, top, right, bottom, opacity], {ops,blend,mask:points,odd,plane}) {
+    end(output, ctx, [x, y, w, h, left, top, right, bottom, opacity], {ops,blend,mask:points,odd,plane,picture}) {
       ctx.globalCompositeOperation = "destination-in";
       function mask(ax, ay, bx, by, size, start, end) {
         if (!start && !end) return;
@@ -158,7 +197,7 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
       const layer=ctx.canvas;
       // WebKit's native soft-light differs from W3C by 8/255 on #4080c0 under #c06040.
       const backdrop=blend===9 ? output.canvas : null;
-      const filtered=plane||backdrop||ops?.some(op=>op[0]) ? this.picture({canvas:layer,backdrop,plane,box:[x,y,w,h]},{},ops) : layer;
+      const filtered=plane||backdrop||picture||ops?.some(op=>op[0]) ? this.picture({canvas:layer,backdrop,plane,picture,behind:output.canvas,box:[x,y,w,h]},{},ops) : layer;
       if (backdrop && filtered!==layer) output.globalCompositeOperation="source-over";
       output.drawImage(filtered,0,0);
       output.restore();
@@ -171,11 +210,11 @@ function pictureFilter(target,kernel) {
   const gl = target.getContext("webgl2", { preserveDrawingBuffer: true, antialias: false });
   if (!gl) return false;
   const program = gl.createProgram();
-  function attach(kind, source) {
+  function attach(kind, source,owner=program) {
     const shader = gl.createShader(kind);
     gl.shaderSource(shader, "#version 300 es\n" + source);
     gl.compileShader(shader);
-    gl.attachShader(program, shader);
+    gl.attachShader(owner, shader);
     gl.deleteShader(shader);
   }
   attach(gl.VERTEX_SHADER, `
@@ -204,7 +243,8 @@ function pictureFilter(target,kernel) {
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
   let key;
-  return ({canvas,rev,owned,backdrop,plane,box},fields,words,ops=[])=>{
+  const programs=new Map();
+  function render({canvas,rev,owned,backdrop,plane,box,picture,behind},fields,words,ops=[]) {
     if (gl.isContextLost()) return null;
     const next=owned && [rev,...words,...ops.flat()].join();
     if (next && key===next) return target;
@@ -236,6 +276,33 @@ function pictureFilter(target,kernel) {
     let src=slot(0), saved;
     gl.bindTexture(gl.TEXTURE_2D,src.image);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
+    if (picture) {
+      const {owner,id,flags,progress,data,dst}=picture;
+      const valid=k=>k && slots[k]?.owner===owner && slots[k].w===w && slots[k].h===h ? k : 0;
+      const prev=valid(picture.prev),from=valid(picture.from);
+      const shader=programs.get(id);
+      if(!shader) return null;
+      gl.useProgram(shader);
+      data.set([...box,w,h,progress,+!!prev],64);
+      gl.uniform4fv(gl.getUniformLocation(shader,"i[0]"),data);
+      const out=slot(dst);
+      out.owner=owner;
+      if(flags&2) {
+        gl.bindTexture(gl.TEXTURE_2D,slot(5).image);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,behind);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER,out.fbo);
+      gl.disable(gl.SCISSOR_TEST);gl.clear(gl.COLOR_BUFFER_BIT);gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(left,h-top-height,width,height);
+      for(const k of [0,1,2,3]) {
+        gl.activeTexture(gl.TEXTURE0+k);
+        gl.bindTexture(gl.TEXTURE_2D,slot([0,flags&2?5:0,prev,from][k]).image);
+      }
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.useProgram(program);
+      src=out;
+    }
     const fx=new Float32Array(116);
     if (plane) {
       fx.set(box,68);
@@ -289,9 +356,45 @@ function pictureFilter(target,kernel) {
       gl.bindTexture(gl.TEXTURE_2D,saved.image);
       gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,backdrop);
     }
-    if (plane || ops.length) pass(0,begin,ops.length);
+    if (picture || plane || ops.length) pass(0,begin,ops.length);
     if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) return null;
     if (owned) key = next;
     return target;
+  }
+  render.forget=id=>{gl.deleteProgram(programs.get(id)??null);programs.delete(id);};
+  render.compile=(id,source)=>{
+    const shader=gl.createProgram();
+    attach(gl.VERTEX_SHADER,"void main(){gl_Position=vec4(gl_VertexID==1?3:-1,gl_VertexID==2?3:-1,0,1);}",shader);
+    attach(gl.FRAGMENT_SHADER,`
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+#define float2 vec2
+#define float4 vec4
+#define atan2(y,x) atan(y,x)
+#define SHADE_INPUTS
+#define PICTURE_INPUTS sampler2D image,
+#define IMAGE_ARG(t) t,
+#define READ_IMAGE(p) texelFetch(image,ivec2(p.x,i[17].y-1.0-p.y),0)
+uniform vec4 i[18];
+uniform sampler2D tex0,tex1,tex2,tex3;
+out vec4 color;
+${source}
+void main(){
+  vec2 uv=(vec2(gl_FragCoord.x,i[17].y-gl_FragCoord.y)-i[16].xy)/i[16].zw;
+  vec4 c=clamp(shade(uv.x,uv.y),0.0,1.0);
+  color=vec4(c.rgb*c.a,c.a);
+}`,shader);
+    gl.linkProgram(shader);
+    if (!gl.getProgramParameter(shader,gl.LINK_STATUS)) {
+      const error=gl.getAttachedShaders(shader).map(s=>gl.getShaderInfoLog(s)).join()+gl.getProgramInfoLog(shader);
+      gl.deleteProgram(shader);
+      throw Error(error);
+    }
+    gl.useProgram(shader);
+    for (let j=0;j<4;j++) gl.uniform1i(gl.getUniformLocation(shader,"tex"+j),j);
+    programs.set(id,shader);
+    gl.useProgram(program);
   };
+  return render;
 }

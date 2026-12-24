@@ -2731,6 +2731,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         desc.storageMode = MTLStorageModePrivate;
         scratch = [app.device newTextureWithDescriptor:desc];
         blurs->layers[slot]=scratch;
+        blurs->pictureOwners[slot]=0;
         if (scratch) blurs.groupAllocations++;
       }
       return scratch;
@@ -2864,6 +2865,39 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           NbProgram *program=&programs[level];
           MTLRenderPassDescriptor *parent=level?passes[level-1]:rp;
           parent.colorAttachments[0].loadAction=MTLLoadActionLoad;
+          NbPicturePass *pic=&program->picture;
+          if (pic->id) {
+            extern id<MTLRenderPipelineState> nb_picture_pipeline(NbAppContext *,uint32_t,MTLPixelFormat);
+            id<MTLRenderPipelineState> pipe=nb_picture_pipeline(app,pic->id,colorTexture.pixelFormat);
+            if (!pipe) {abort_result=NB_SUBMIT_UNSUPPORTED_FEATURE; break;}
+            [enc endEncoding];
+            if (pic->mask&2) {
+              id<MTLBlitCommandEncoder> copy=[cb blitCommandEncoder];
+              if (!copy || !layer(5) || parent.colorAttachments[0].texture.framebufferOnly) {abort_result=NB_SUBMIT_RETRY; break;}
+              [copy copyFromTexture:parent.colorAttachments[0].texture toTexture:layer(5)];
+              [copy endEncoding];
+            }
+            MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+            pass.colorAttachments[0].texture=layer(pic->dst);
+            pass.colorAttachments[0].loadAction=MTLLoadActionClear;
+            pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+            if (!pass.colorAttachments[0].texture) {abort_result=NB_SUBMIT_RETRY; break;}
+            enc=[cb renderCommandEncoderWithDescriptor:pass];
+            if (!enc) {abort_result=NB_SUBMIT_RETRY; break;}
+            if (pic->prev) layer((int)pic->prev);
+            if (pic->from) layer((int)pic->from);
+            nb_picture_slots(pic,blurs->pictureOwners);
+            [enc setRenderPipelineState:pipe];
+            [enc setFragmentBytes:pic->data length:sizeof(pic->data) atIndex:0];
+            [enc setFragmentTexture:layer(level) atIndex:0];
+            [enc setFragmentTexture:layer((pic->mask&2)?5:level) atIndex:1];
+            [enc setFragmentTexture:layer(pic->prev?(int)pic->prev:level) atIndex:2];
+            [enc setFragmentTexture:layer(pic->from?(int)pic->from:level) atIndex:3];
+            NbFxRect r=nb_fx_rect(program);
+            [enc setScissorRect:(MTLScissorRect){r.x,r.y,r.r-r.x,r.b-r.y}];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            program->source=(int)pic->dst;
+          }
           for (;;) {
             [enc endEncoding];
             int src,other;
@@ -2889,10 +2923,10 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
               NSUInteger stride=nb_mask_row_bytes(a);
               id<MTLBuffer> buf=[app.device newBufferWithLength:stride*(a.b-a.y) options:MTLResourceStorageModeShared];
               id<MTLBlitCommandEncoder> copy=[cb blitCommandEncoder];
-              if (!copy || !buf || !layer(6)) {abort_result=NB_SUBMIT_RETRY; break;}
+              if (!copy || !buf || !layer(12)) {abort_result=NB_SUBMIT_RETRY; break;}
               nb_raster_path(program,a,buf.contents);
               [copy copyFromBuffer:buf sourceOffset:0 sourceBytesPerRow:stride sourceBytesPerImage:0
-                sourceSize:MTLSizeMake(a.r-a.x,a.b-a.y,1) toTexture:layer(6) destinationSlice:0
+                sourceSize:MTLSizeMake(a.r-a.x,a.b-a.y,1) toTexture:layer(12) destinationSlice:0
                 destinationLevel:0 destinationOrigin:MTLOriginMake(a.x,a.y,0)];
               [copy endEncoding];
             }
@@ -2911,7 +2945,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             [enc setFragmentBytes:&groups[level] length:sizeof(NbSurfaceUniform) atIndex:0];
             [enc setFragmentBytes:&program->data length:sizeof(NbFilter) atIndex:1];
             [enc setFragmentTexture:layer(src) atIndex:0];
-            [enc setFragmentTexture:layer(masked?6:src) atIndex:2];
+            [enc setFragmentTexture:layer(masked?12:src) atIndex:2];
             [enc setFragmentTexture:layer(other<0?src:other) atIndex:1];
             [enc setFragmentSamplerState:app.iconSampler atIndex:0];
             [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];

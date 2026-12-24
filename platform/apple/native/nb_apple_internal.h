@@ -363,7 +363,8 @@ id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device);
 
 // The blurs behind the panels of one window or target.
 @interface NbMetalBlurs : NSObject {
-@public id<MTLTexture> layers[7];
+@public id<MTLTexture> layers[13];
+@public uint64_t pictureOwners[13];
 }
 @property(nonatomic, assign) uint64_t groupAllocations;
 @property(nonatomic, copy) NSArray<NbMetalBlur *> *shown; // by the last packet submitted

@@ -273,4 +273,131 @@ fn effects_page(
       |> ignore
     },
   )
+  d.section(
+    sc,
+    page,
+    "Ripple",
+    "Change pages again while the wave is moving.",
+    body => {
+      let next = sc.signal(false)
+      let progress = sc.signal(1.0)
+      let ext = ui.driver.surface_ext()
+      guard ext.motion_value(sc, 1.0) is Some(t) else { return }
+      ext.attach(
+        @signal.ExtPart::new(before_layout=_ => progress.set(t.read().0)),
+        owner=sc,
+      )
+      let leaf = ui.surface(sc, body, layout=tall(155, 22), paint=p => {
+        let lake = next.get()
+        still(
+          p,
+          115,
+          if lake {
+            @nb.Color::rgb(6, 75, 87)
+          } else {
+            @nb.Color::rgb(69, 43, 131)
+          },
+          if lake {
+            @nb.Color::rgb(14, 123, 124)
+          } else {
+            @nb.Color::rgb(136, 59, 116)
+          },
+        )
+      })
+      let line = (a : String, b : String, size : Float) => {
+        ui.text(sc, leaf, () => if next.get() { b } else { a }, size~, color=_ => {
+          @nb.Color::rgb(248, 249, 255)
+        })
+        |> ignore
+      }
+      line("01   /   DUSK", "02   /   DAWN", 12)
+      line("Night ferry", "The blue lake", 27)
+      line("Harbor   →   Isle", "Isle   →   North shore", 15)
+      let ripple = @effect.Effect::new(p => {
+        let t = p.progress()
+        let uv = p.uv()
+        let delta = uv - @effect.V2::new(0.75, 0.5)
+        let r = delta.length()
+        let edge = (r - t * 1.3 + 0.2).smoothstep(0.0, 0.2)
+        let wave = (r * 42.0 - t * 22.0).sin() *
+          edge *
+          (@effect.F(1.0) - edge) *
+          0.09
+        let old = p.sample(From, uv + delta.scale(wave))
+        let new_page = p.sample(To, uv - delta.scale(wave))
+        let mixed = new_page.mix(old, edge)
+        { ..mixed, a: p.sample(To, uv).a, }
+      })
+      ui.driver.bind_effect(
+        leaf,
+        ripple,
+        page=() => if next.get() { 2UL } else { 1UL },
+        progress=() => progress.get(),
+      )
+      ui.button(
+        sc,
+        d.line(sc, body),
+        31105UL,
+        () => "Next page",
+        () => {
+          next.set(!next.peek())
+          t.jump(0) |> ignore
+          progress.set(0)
+          t.to(1, Timed(1050, Linear)) |> ignore
+        },
+        primary=true,
+      )
+      |> ignore
+    },
+  )
+  d.section(sc, page, "Afterglow", "The last frame fades as the light moves.", body => {
+    let moving = sc.signal(true)
+    let field = ui.surface(
+      sc,
+      body,
+      layout={ ..tall(176, 0), align_items: Center, justify_content: Center, },
+      paint=_ => {
+        ..@engine.PaintStyle::default(),
+        bg: @nb.Color::rgb(10, 21, 46),
+        radius: @nb.Corners::all(14),
+      },
+    )
+    ui.surface(
+      sc,
+      field,
+      layout=@engine.LayoutStyle::default().with_w(Pt(22)).with_h(Pt(22)),
+      paint=_ => {
+        ..@engine.PaintStyle::default(),
+        bg: @nb.Color::rgb(92, 236, 223),
+        radius: @nb.Corners::all(11),
+      },
+    )
+    |> ignore
+    let light = @effect.Effect::new(p => {
+      let uv = p.uv()
+      let t = p.time() * 1.6
+      let at = (t : @effect.F) => {
+        @effect.V2::new(t.cos() * 0.35, (t * 2.0).sin() * 0.31)
+      }
+      let old = p.sample(Previous, uv)
+      let ground = p.sample(Content, { x: 0.2, y: 0.25, })
+      let trail = old.mix(ground, 0.075)
+      let cut = p.sample(Content, uv)
+      let mut c = ground.mix(trail, old.a)
+      for j in 0..<4 {
+        let spot = p.sample(Content, uv - at(t - (3 - j).to_double() * 0.012))
+        c = c.mix(spot, spot.g.smoothstep(0.09, 0.9))
+      }
+      { ..c, a: cut.a, }
+    })
+    ui.driver.bind_effect(field, light, running=() => moving.get(), fps=45)
+    ui.button(
+      sc,
+      d.line(sc, body),
+      31106UL,
+      () => if moving.get() { "Pause" } else { "Resume" },
+      () => moving.set(!moving.peek()),
+    )
+    |> ignore
+  })
 }

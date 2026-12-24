@@ -160,10 +160,28 @@ await startApp(canvas, mirror, url, { setup: connectEffects });
 
 `effect.pixels(effect.block(width, height, time, scale, inputs))` 不用显卡，返回直通 RGBA8 像素，适合快照测试。每个像素要几微秒，用 32×32 这样的小图。
 
+## 读取画面
+
+目录第 311 页的波纹和拖尾用的是 `SceneDriver::bind_effect`。只要程序调用了 `sample` 或 `progress`，盒子、文字和子节点就先绘到同一张纹理，再由程序处理。Metal、D3D11、Linux GLES 3 和网页 WebGL 2 支持这条路径。网页要把 `boxEffects` 和 `setup: connectEffects` 一起传给 `startApp`，缺少支持或正在编译时显示原内容。
+
+```moonbit nocheck
+let dissolve = @effect.Effect::new(p => {
+  p.sample(From, p.uv()).mix(p.sample(To, p.uv()), p.progress())
+})
+driver.bind_effect(card, dissolve,
+  page=() => index.get().to_uint64(),
+  progress=() => fraction.get(),
+)
+```
+
+- `Content` 是盒子内的画面，`Backdrop` 是画它之前父层同一位置的内容。只包括本窗口，系统控件和桌面不能采样。
+- `Previous` 是本程序上一帧被接收的输出，第一次为透明黑。改变盒子位置、像素尺寸或比例，换设备或卸载时清空。重试不替换已接收的帧。
+- `page` 换值时，保留上一帧为 `From`，当前内容是 `To`。中途换页时，从当时看见的画面接着过渡。没有旧页时两端都取当前内容。`progress` 由应用给出，范围 0 到 1，减少动态效果时取 1。
+- 坐标从左上角 (0,0) 到右下角 (1,1)，越界取最近的边。先在预乘 sRGB 上做双线性插值，再返回直通 RGBA。CPU 对照用 `effect.pixels(block, images~, progress~)`，`images` 按输入名给出与盒子等大的直通 RGBA8。
+- 保留上一帧不自动请求下一帧。读时间的程序默认运行，其他程序须设 `running=() => enabled.get()`。运行时按 `fps` 请求帧，离开可见区域和减少动态效果时停。关闭请求后，窗口因别的内容重绘时仍会执行程序。
+- 每点最多 16 次采样、2,048 次运算，最多 15 个输入。按设备倍率绘制，忽略 `detail`。每个窗口最多两个同时用历史的组，各预留三个槽，计入组的 128 MiB 上限。超过预算时显示原内容。程序先于组滤镜和透视执行，命中和读屏沿用原内容的几何。为覆盖父层变化和任意位置的采样，含画面程序的帧整窗重绘。
+
 ## 还没有的
 
-- 读取身后的画面，例如玻璃和折射。背景模糊用 [`backdrop_blur_pt`](box-fill.md#背景模糊)。
-- 处理盒子自己的内容或子节点，以及读取图片。
-- 上一帧的结果。拖尾和流体这类需要记忆的效果做不了。
 - 直接写 MSL、HLSL 或 GLSL 文本。
 - Firefox 没有测过。

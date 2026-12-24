@@ -75,3 +75,118 @@ test "path hit follows the projected group" {
   assert_true(shown.contains(70, 20))
   assert_false(shown.contains(10, 20))
 }
+
+///|
+test "picture history follows accepted frames across retries, interruption, scale and device changes" {
+  let (s, _, id) = direct_ext_scene()
+  let frame = (
+    page : UInt64,
+    program : UInt32,
+    scale : Float,
+    result : @engine.SubmitResult,
+  ) => {
+    assert_true(
+      s.set_picture_program(id, program, 31, page, 0.5, [80, 40, 0, scale]),
+    )
+    let (base, side, caps) = fill_frame(s, scale~)
+    ignore(@engine.decode_sidecar_ext(base, side, caps))
+    let at = side.length() - 64
+    assert_eq(side[at + 4], b'\x07')
+    let flags = side[at + 21].to_int()
+    let dst = side[at + 22].to_int()
+    s.on_submit_result_presented(result, 300, 200)
+    (flags & 15, flags >> 4, dst)
+  }
+  assert_eq(frame(1, 1, 1, Accepted), (0, 0, 6))
+  assert_eq(frame(2, 1, 1, Retry), (6, 6, 7))
+  assert_eq(frame(3, 1, 1, Accepted), (6, 6, 7))
+  assert_eq(frame(3, 1, 1, Accepted), (7, 6, 8))
+  assert_eq(frame(4, 1, 1, Accepted), (8, 8, 6))
+  assert_eq(frame(4, 1, 2, Accepted), (0, 0, 6))
+  assert_eq(frame(4, 2, 2, Accepted), (0, 0, 6))
+  assert_true(s.set_picture_program(id, 0, 0, 0, 0, []))
+  assert_eq(frame(4, 2, 2, Accepted), (0, 0, 6))
+}
+
+///|
+test "picture uniforms occupy at most eleven rows, before projection, and reject malformed packets" {
+  let (s, p, id) = direct_ext_scene()
+  assert_true(s.set_perspective(p, 500))
+  assert_true(s.set_pose(id, Some(card_pose(10))))
+  assert_false(s.set_picture_program(id, 4, 8, 0, 0, FixedArray::make(68, 0)))
+  assert_false(s.set_picture_program(id, 4, 32, 0, 0, [80, 40, 0, 1]))
+  assert_true(s.set_picture_program(id, 4, 31, 0, 0.5, FixedArray::make(64, 1)))
+  let (base, side, caps) = fill_frame(s)
+  ignore(@engine.decode_sidecar_ext(base, side, caps))
+  let at = side.length() - 14 * 32
+  assert_eq(side[at + 4].to_int(), 7)
+  for
+    (off, value) in [
+      (8, 0U),
+      (20, 0x6061fU),
+      (24, 0x7fc00000U),
+      (28, 68U),
+      (28, 8U),
+      (36, 9U),
+      (40, 0x7f800000U),
+      (380, 1U),
+    ] {
+    let bad = side.copy()
+    bad.unsafe_write_uint32_le(at + off, value)
+    let mut refused = false
+    ignore(@engine.decode_sidecar_ext(base, bad, caps)) catch {
+      _ => refused = true
+    }
+    assert_true(refused, msg="accepted change at \{off}")
+  }
+}
+
+///|
+test "retiring another history group keeps this group's last accepted picture" {
+  let (s, other, id) = direct_ext_scene()
+  assert_true(s.set_picture_program(other, 1, 4, 0, 1, [80, 40, 0, 1]))
+  let frame = () => {
+    assert_true(s.set_picture_program(id, 2, 4, 0, 1, [80, 40, 0, 1]))
+    let (_, side, _) = fill_frame(s)
+    s.on_submit_result_presented(Accepted, 300, 200)
+    let at = side.length() - 64
+    (side[at + 21].to_int() & 15, side[at + 22].to_int())
+  }
+  assert_eq(frame(), (0, 9))
+  assert_true(s.set_picture_program(other, 0, 0, 0, 0, []))
+  assert_eq(frame(), (9, 10))
+}
+
+///|
+test "filter, path, picture and projection have one order" {
+  let (s, p, id) = direct_ext_scene()
+  let mask = @engine.PathClip::new([[(0, 0), (1, 0), (0, 1)]])
+  assert_true(s.set_group(id, @engine.Group::new(mask~, filters=[Invert(0.2)])))
+  assert_true(s.set_perspective(p, 500))
+  assert_true(s.set_pose(id, Some(card_pose(30))))
+  assert_true(s.set_picture_program(id, 1, 1, 0, 1, [80, 40, 0, 1]))
+  let (base, side, caps) = fill_frame(s)
+  ignore(@engine.decode_sidecar_ext(base, side, caps))
+  let off = side.length() - 256
+  assert_eq(Array::makei(8, i => side[off + 32 * i + 4].to_int()), [
+    3, 4, 4, 4, 7, 8, 5, 6,
+  ])
+  for
+    order in [
+      [1, 2, 3, 0, 4, 5, 6, 7],
+      [0, 4, 5, 1, 2, 3, 6, 7],
+      [0, 1, 2, 3, 6, 7, 4, 5],
+    ] {
+    let bad = side.copy()
+    for i, j in order {
+      for k in 0..<32 {
+        bad[off + i * 32 + k] = side[off + j * 32 + k]
+      }
+    }
+    let mut refused = false
+    ignore(@engine.decode_sidecar_ext(base, bad, caps)) catch {
+      _ => refused = true
+    }
+    assert_true(refused)
+  }
+}

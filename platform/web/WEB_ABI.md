@@ -653,8 +653,18 @@ An entry that links [`WebEffectPort`](../../packages/nativebit/platform/web_core
 needs the [effect adapter](effects.mjs): `connectEffects` from `./js/effects.mjs`,
 passed to `startApp` as the decoder of section 11 is. It draws with one WebGL 2
 context into canvases the app created, so a packet shows an effect as any other
-surface. An entry kind of its own would come with an effect that reads what lies
-behind it: kind `6` and capability bit `7` (`128`) stay free for that.
+surface. Programs that sample pictures use the group context instead. Install
+`boxEffects` as well as `connectEffects` for these.
+
+A group may have one op 7 between its filters and its optional perspective pair.
+The six payload words hold a device program id, node id low and high words,
+flags, f32 progress and a uniform count (4 to 64, multiple of four). Flags bits
+0–4 request content, backdrop, previous, outgoing page and progress. Nibbles
+at bits 8, 12 and 16 select previous, outgoing and destination slots. Zero
+means no history, 2 is temporary, 6–8 and 9–11 are separate history sets.
+Read slots must belong to the destination set and differ from the destination.
+The following op 8 rows on the same command hold six f32 values each, with
+zero padding. Programs are compiled by the port. Packets contain no code.
 
 | Import | Contract |
 |---|---|
@@ -784,6 +794,8 @@ in [0,8], hue in [-360,360] and blur or shadow sigma in [0,100] px.
 Only drop shadow uses color and offsets in [-16384,16384] px. Other
 filters require these three words to be zero. A surface accepts only
 ids 0–8 and normal blending. The host validates even without boxEffects.
+
+For one group the order is an optional curve (2), filters (3), path (4), picture (7 and its 8 rows), then projection (5 and 6). The path cuts the resolved picture in local coordinates and follows the projection.
 
 Opcode 4 follows the filters on a group. Each vertex is
 `[ordinal, 4, move, evenOdd, 0, 0, x, y]`, with finite normalized coordinates

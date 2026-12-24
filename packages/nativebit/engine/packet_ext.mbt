@@ -691,10 +691,10 @@ pub fn decode_sidecar_ext(
     let mut start = 0U
     let mut end = 0U
     let mut count = 0
-    let mut second = false
+    let mut skip = 0
     for i in 0..<flags.reinterpret_as_int() {
-      if second {
-        second = false
+      if skip > 0 {
+        skip -= 1
         continue
       }
       let off = slen - (flags.reinterpret_as_int() - i) * 32
@@ -703,7 +703,7 @@ pub fn decode_sidecar_ext(
       guard ord >= 0 && ord >= prev && ord < base.cmds.length() else {
         raise InvalidEntryPayload(i)
       }
-      if word(1) == 3U || word(1) == 4U || word(1) == 5U {
+      if word(1) == 3U || word(1) == 4U || word(1) == 5U || word(1) == 7U {
         if ord != prev {
           vertices = 0
         }
@@ -716,6 +716,23 @@ pub fn decode_sidecar_ext(
         }
         while owner < entry_count_i && field(0) < word(0) {
           owner += 1
+        }
+        if word(1) == 7U {
+          skip = valid_picture(word, (slen - off) / 32)
+          let next = 8 * (skip + 1)
+          guard owner < entry_count_i &&
+            field(0) == word(0) &&
+            field(4) == ext_kind_group &&
+            skip > 0 &&
+            (
+              off + next * 4 == slen ||
+              word(next) != word(0) ||
+              word(next + 1) == 5U
+            ) else {
+            raise InvalidEntryPayload(i)
+          }
+          prev = ord
+          continue
         }
         if word(1) == 5U {
           guard owner < entry_count_i &&
@@ -732,7 +749,7 @@ pub fn decode_sidecar_ext(
             f(12) + min_f(0, f(10)) + min_f(0, f(11)) > 0 else {
             raise InvalidEntryPayload(i)
           }
-          second = true
+          skip = 1
           prev = ord
           continue
         }

@@ -1081,7 +1081,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
     },
     setHostViews(port) { views = port; previousPaint = null; },
     registerSurface,
-    writeSurface,
+    writeSurface, boxEffects: effects,
     p95() {
       if (timingCount === 0) return 0;
       return timings.slice(0, timingCount).sort()[Math.ceil(timingCount * 0.95) - 1];

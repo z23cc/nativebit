@@ -5,7 +5,7 @@
 // In 16: first op, exclusive end, blend mode, pass. 17 holds input bounds,
 // 18 the two sample steps and radius, 19..25 the weights.
 typedef struct { float p[29][4]; } NbFilter;
-typedef struct { NbFilter data; NbEffects path; int pad, begin, count, blend, source, saved, stage, step; } NbProgram;
+typedef struct { NbFilter data; NbEffects path; NbPicturePass picture; int pad, begin, count, blend, source, saved, stage, step; } NbProgram;
 
 static inline NbProgram nb_program(NbEffects all, uint32_t cmd, const void *box, int source, int w, int h) {
   NbProgram p;
@@ -16,6 +16,10 @@ static inline NbProgram nb_program(NbEffects all, uint32_t cmd, const void *box,
   for (uint32_t i=0;i<t.n;++i) {
     NbVisual v=nb_effect(t,i);
     if (v.op==4) {if (!p.path.n) p.path.data=t.data+i*sizeof(v); ++p.path.n;}
+    if (v.op==7 && box && nb_picture(t,i,&p.picture)) {
+      memcpy(p.picture.data+64,box,16);
+      p.picture.data[68]=(float)w; p.picture.data[69]=(float)h;
+    }
     if (v.op==5) {
       float h3[9];
       if (nb_plane(t,i,h3)) {

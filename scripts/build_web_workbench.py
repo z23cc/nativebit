@@ -144,7 +144,9 @@ def main():
         runner = "bench/web/verify.mjs"
         # render.mjs drives the host modules directly. The page itself loads only the bundle.
         site.update((path, path) for path in modules if path.parent == JS)
-        site[Path("platform/web/box_effects.mjs")] = Path("platform/web/box_effects.mjs")
+        for adapter in ("box_effects.mjs", "effects.mjs"):
+            path = JS.parent / adapter
+            site[path] = path
     browser_test(site, runner, package=args.package)
     print("WEB_WORKBENCH_GATE_PASS")
 

@@ -159,7 +159,7 @@
 | Zoom pan、Media viewer | 有 | `Ui::zoom_pan`、`Ui::zoom_controls`、`Ui::media_viewer`，见[图片与画布](images.md#缩放与平移)。任意节点用 `on_pinch` 接收捏合，macOS 另有双指轻点两次、`on_rotate` 旋转和 `on_pressure` 压力 |
 | Timeline | 有 | [时间线编辑器](timeline.md)，见目录第 305 页。Shift 扩选不能反向收缩，触控板轻微横移可能拦截页面滚动，Windows 读屏尚不能跟随活动片段 |
 | Node graph | 有 | [节点图](node-graph.md)可以浏览、缩放、检查规则，`node_editor` 用鼠标、键盘和读屏软件选择、移动和连线，见目录第 308 页。触摸还不能拖动节点 |
-| Shader | 有 | `Ui::effect` 由显卡逐像素执行用 MoonBit 写的效果，见[自写效果](effects.md)和目录第 311 页。macOS、Windows 和网页可用。效果读不到身后的画面和盒子自己的内容 |
+| Shader | 有 | `Ui::effect` 由显卡逐像素执行用 MoonBit 写的效果，见[自写效果](effects.md)和目录第 311 页。[画面采样](effects.md#读取画面)可读子树、父层、上一帧和转场两端。支持 Metal、D3D11、WebGL 2 和 GLES 3 |
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
 | 外部 GPU 帧 | 有 | [`Ui::frames`](video.md#外部帧) 复用视频表面。macOS 接 IOSurface 或 CVPixelBuffer，Windows 接共享 D3D11 纹理，Web 接 VideoFrame 或 ImageBitmap，Linux 只接同上下文的 GLES 3.1 纹理 |
 | 摄像头 | 有 | [`watch_camera`](video.md#摄像头) 列举和监听设备，显式请求权限，视频帧交给 Ui::frames。支持 macOS、Windows、Linux 和 Web |

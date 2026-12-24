@@ -10,6 +10,8 @@
 #include <memory>
 #include "../../common/nb_visual.h"
 
+bool nb_win_picture_draw(NbWinAppContext *, ID3D11DeviceContext *,const NbPicturePass &,
+                         ID3D11ShaderResourceView *const *);
 struct NbWinPick {
   const wchar_t *name = nullptr;
   IDWriteFontCollection *collection = nullptr;

@@ -1778,6 +1778,7 @@ pub fn Scene::set_paint(Self, StableId, PaintStyle?) -> Bool
 pub fn Scene::set_perspective(Self, StableId, Double) -> Bool
 pub fn Scene::set_picture_fault(Self, StableId, String?) -> Unit
 pub fn Scene::set_picture_matrix(Self, StableId, PictureMatrix) -> Bool
+pub fn Scene::set_picture_program(Self, StableId, UInt32, Int32, UInt64, Float, FixedArray[Float]) -> Bool
 pub fn Scene::set_popup_host(Self, PopupHost?, screen_points? : Bool) -> Unit
 pub fn Scene::set_popups_enabled(Self, Bool) -> Unit
 pub fn Scene::set_pose(Self, StableId, Pose?) -> Bool

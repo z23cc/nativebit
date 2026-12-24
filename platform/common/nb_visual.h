@@ -72,6 +72,44 @@ static inline int nb_projected(NbEffects t,uint32_t cmd) {
   t=nb_effects_at(t,cmd);
   return t.n>=2 && nb_effect(t,t.n-1).op==6;
 }
+typedef struct {
+  uint32_t id, mask, prev, from, dst;
+  uint64_t owner;
+  float data[72];
+} NbPicturePass;
+static inline int nb_picture(NbEffects t,uint32_t i,NbPicturePass *out) {
+  NbVisual v=nb_effect(t,i);
+  uint32_t k,n;
+  memcpy(&k,&v.sigma,4); memcpy(&n,&v.y,4);
+  const uint32_t a=(k>>8)&15,b=(k>>12)&15,c=k>>16;
+  if (!v.start || !(v.end|v.color) || !(k&255) || (k&255)>31 ||
+      (a && (a<6 || a>=12 || a==c || a/3!=c/3)) || (b && (b<6 || b>=12 || b==c || b/3!=c/3)) ||
+      (c!=2 && (c<6 || c>=12)) || !(v.x>=0 && v.x<=1) || n<4 || n>64 || n%4) return 0;
+  uint32_t rows=(n+5)/6;
+  if (i+rows>=t.n) return 0;
+  for (uint32_t j=0;j<rows;++j) {
+    NbVisual row=nb_effect(t,i+j+1);
+    if (row.cmd!=v.cmd || row.op!=8) return 0;
+    float values[6]; memcpy(values,&row.start,24);
+    for (uint32_t l=0;l<6;++l) {
+      if (!(fabsf(values[l])<=1e6f) || (6*j+l>=n && values[l]!=0)) return 0;
+      if (out && 6*j+l<n) out->data[6*j+l]=values[l];
+    }
+  }
+  if (out) {
+    out->owner=((uint64_t)v.color<<32)|v.end;
+    out->id=v.start; out->mask=k&255; out->prev=a; out->from=b; out->dst=c;
+    out->data[70]=v.x; out->data[71]=a?1.f:0.f;
+  }
+  return (int)rows;
+}
+// The owner includes the node generation. A new window or a restored device
+// has no old textures even when the packet is retried with the same slot ids.
+static inline void nb_picture_slots(NbPicturePass *p, uint64_t owners[12]) {
+  if (p->prev && owners[p->prev]!=p->owner) {p->prev=0; p->data[71]=0;}
+  if (p->from && owners[p->from]!=p->owner) p->from=0;
+  owners[p->dst]=p->owner;
+}
 static inline int nb_validate_effects(NbEffects t, const uint8_t *cmd, uint32_t count, const uint8_t *entries, uint32_t n) {
   if (t.n > 4096) return 0;
   uint32_t pos=0, program=0, mode=0, vertices=0, rule=0;
@@ -82,13 +120,20 @@ static inline int nb_validate_effects(NbEffects t, const uint8_t *cmd, uint32_t 
     NbCmdWire c;
     memcpy(&c, cmd + e.cmd * sizeof(c), sizeof(c));
     if (e.cmd!=prev) vertices=0;
-    if (e.op==3 || e.op==4 || e.op==5) {
+    if (e.op==3 || e.op==4 || e.op==5 || e.op==7) {
       NbSidecarEntry entry;
       do {
         if (pos>=n) return 0;
         memcpy(&entry,entries+pos*sizeof(entry),sizeof(entry));
         if (entry.cmd_ordinal<e.cmd) ++pos;
       } while (entry.cmd_ordinal<e.cmd);
+      if (e.op==7) {
+        int rows=nb_picture(t,i,NULL);
+        if (!rows || entry.cmd_ordinal!=e.cmd || entry.kind!=NB_EXT_GROUP) return 0;
+        i+=(uint32_t)rows;
+        if (i+1<t.n && nb_effect(t,i+1).cmd==e.cmd && nb_effect(t,i+1).op!=5) return 0;
+        prev=e.cmd; continue;
+      }
       if (e.op==5) {
         float h[9];
         if (entry.cmd_ordinal!=e.cmd || entry.kind!=NB_EXT_GROUP || !nb_plane(t,i,h) ||

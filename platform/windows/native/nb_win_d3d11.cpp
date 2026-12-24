@@ -744,7 +744,8 @@ struct Target {
     ComPtr<ID3D11Texture2D> texture;
     ComPtr<ID3D11ShaderResourceView> srv;
     ComPtr<ID3D11RenderTargetView> rtv;
-  } layers[7];
+  } layers[13];
+  uint64_t pictureOwners[13]{};
   ComPtr<ID3D11Buffer> program;
   uint64_t group_allocations = 0;
 };
@@ -1807,6 +1808,29 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
         if (end) --level;
         auto fx=nb_program(nb_effects(p.extra,p.sidecar),end?batch.fill:batch.fill-1,
           &frame.instances[batch.first].quad.x,level,int(w),int(h));
+        auto &pic=fx.picture;
+        if (pic.id) {
+          auto *parent=level?layer[0].texture.Get():rtv==target.rtv.Get()?target.texture.Get():damage->backing.texture.Get();
+          if (!ensure(pic.dst)) return NB_SUBMIT_RETRY;
+          aimLayer(layer[pic.dst].rtv.Get(),true);
+          if (pic.mask&2) {
+            if (!ensure(5)) return NB_SUBMIT_RETRY;
+            ctx->CopyResource(layer[5].texture.Get(),parent);
+          }
+          auto a=nb_fx_rect(&fx);
+          D3D11_RECT r{a.x,a.y,a.r,a.b};
+          ctx->RSSetScissorRects(1,&r);
+          nb_picture_slots(&pic,target.pictureOwners);
+          auto *content=layer[level].srv.Get();
+          ID3D11ShaderResourceView *inputs[]{content,(pic.mask&2)?layer[5].srv.Get():content,
+            pic.prev?layer[pic.prev].srv.Get():content,pic.from?layer[pic.from].srv.Get():content};
+          if (!nb_win_picture_draw(app,ctx,pic,inputs)) return NB_SUBMIT_UNSUPPORTED_FEATURE;
+          ctx->OMSetBlendState(d.blend.Get(),nullptr,UINT_MAX);
+          ctx->PSSetConstantBuffers(0,3,buffers);
+          ctx->VSSetShader(shaders.vertex.Get(),nullptr,0);
+          ctx->PSSetShader(pixels,nullptr,0);
+          fx.source=int(pic.dst);
+        }
         for (;;) {
           int src,other;
           int dst=nb_pass(&fx,&src,&other);
@@ -1826,12 +1850,12 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
             ctx->RSSetScissorRects(1,&r);
             if (dst<0 && fx.path.n) {
               a=nb_local_rect(&fx);
-              if (!ensure(6)) return NB_SUBMIT_RETRY;
+              if (a.r<=a.x || a.b<=a.y || !ensure(12)) return NB_SUBMIT_RETRY;
               UINT stride=nb_mask_row_bytes(a);
               std::vector<uint8_t> coverage(stride*(a.b-a.y));
               nb_raster_path(&fx,a,coverage.data());
               D3D11_BOX box{UINT(a.x),UINT(a.y),0,UINT(a.r),UINT(a.b),1};
-              ctx->UpdateSubresource(layer[6].texture.Get(),0,&box,coverage.data(),stride,0);
+              ctx->UpdateSubresource(layer[12].texture.Get(),0,&box,coverage.data(),stride,0);
             }
             image=layer[src].srv.Get();
           }
@@ -1839,7 +1863,7 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
           ctx->UpdateSubresource(buffer,0,nullptr,&fx.data,0,0);
           ctx->PSSetConstantBuffers(6,1,&buffer);
           ID3D11ShaderResourceView *const views[]{instance_view,image,nullptr,other<0?nullptr:layer[other].srv.Get(),
-            dst<0 && fx.path.n ? layer[6].srv.Get() : nullptr};
+            dst<0 && fx.path.n ? layer[12].srv.Get() : nullptr};
           ctx->PSSetShaderResources(0,5,views);
           if (other==5) ctx->OMSetBlendState(nullptr,nullptr,UINT_MAX);
           ctx->DrawInstanced(vertices,batch.count,0,0);

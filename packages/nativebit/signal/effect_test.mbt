@@ -618,3 +618,53 @@ test "a large box is drawn coarser, and a coarse one says how fine it is" {
   loop_at(driver, 1100UL) |> ignore
   assert_eq(gpu.draws[0], [20.0, 10.0, 0.0, 0.5])
 }
+
+///|
+test "a group effect wakes only while running and visible, without allocating a surface" {
+  let still = Ref(false)
+  let (driver, root, gpu) = effect_window(reduced_motion=() => still.val)
+  let node = effect_box(root, driver)
+  let running = root.scope().signal(false)
+  let page = root.scope().signal(1UL)
+  let e = @effect.Effect::new(p => {
+    p.sample(Previous, p.uv()).mix(p.sample(Content, p.uv()), p.progress())
+  })
+  driver.bind_effect(
+    node,
+    e,
+    running=() => running.get(),
+    page=() => page.get(),
+    fps=25,
+  )
+  loop_at(driver, 100UL) |> ignore
+  assert_true(driver.pictures_pending())
+  assert_true(driver.surface_ext().last_accepted().unwrap().1 is None)
+  gpu.done()
+  loop_at(driver, 200UL) |> ignore
+  assert_false(driver.pictures_pending())
+  assert_eq(gpu.pixels.live_count(), 0)
+  assert_eq(driver.picture_wait_ms(-1), -1)
+  let (_, side, _) = driver.surface_ext().last_accepted().unwrap()
+  assert_true(
+    side is Some(bytes) &&
+    bytes.length() >= 64 &&
+    bytes[bytes.length() - 60] == 7,
+  )
+  page.set(2)
+  running.set(true)
+  loop_at(driver, 300UL) |> ignore
+  assert_true(driver.picture_wait_ms(-1) > 0)
+  assert_eq(gpu.opened, 1)
+  still.val = true
+  loop_at(driver, 400UL) |> ignore
+  assert_eq(driver.picture_wait_ms(-1), -1)
+  gpu.come_back()
+  loop_at(driver, 500UL) |> ignore
+  assert_eq(gpu.opened, 2)
+  gpu.done()
+  loop_at(driver, 600UL) |> ignore
+  node.scope().dispose()
+  loop_at(driver, 700UL) |> ignore
+  assert_eq(driver.picture_wait_ms(-1), -1)
+  assert_eq(gpu.draws.length(), 0)
+}

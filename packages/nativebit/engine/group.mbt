@@ -126,6 +126,7 @@ fn Group::opener(self : Group) -> OpenGroup {
 /// Keep the effect machinery out of apps which never bind a group.
 priv struct Groups {
   nodes : Map[UInt64, OpenGroup]
+  pictures : Map[UInt64, PictureProgram]
   poses : Map[UInt64, Pose]
   lenses : Map[UInt64, (Scene, Int32, Double, Double, Groups) -> Unit]
   open : OpenGroup
@@ -153,10 +154,12 @@ fn Scene::ensure_groups(self : Scene) -> Groups {
     return g
   }
   let nodes = Map([])
+  let pictures = Map([])
   let poses = Map([])
   let lenses = Map([])
   let g : Groups = {
     nodes,
+    pictures,
     poses,
     lenses,
     open: Group::new().opener(),
@@ -165,7 +168,11 @@ fn Scene::ensure_groups(self : Scene) -> Groups {
       nodes.retain((pk, _) => live(pk))
       poses.retain((pk, _) => live(pk))
       lenses.retain((pk, _) => live(pk))
-      nodes.is_empty() && poses.is_empty() && lenses.is_empty()
+      pictures.retain((pk, _) => live(pk))
+      pictures.is_empty() &&
+      nodes.is_empty() &&
+      poses.is_empty() &&
+      lenses.is_empty()
     },
   }
   ext.groups = Some(g)
@@ -296,6 +303,15 @@ fn Scene::open_group(
     }
   }
   let slot = unpack_stable_id(pk).idx
+  let vw = enc.viewport_w_px.to_int64()
+  let vh = enc.viewport_h_px.to_int64()
+  let picture = self.ensure_groups().pictures.get(pk)
+  let extra = if picture is Some(pic) {
+    guard fx else { return fail() }
+    pic.slot_mask()
+  } else {
+    0
+  }
   let plane = if fx &&
     self.cold
     is Some(
@@ -311,20 +327,24 @@ fn Scene::open_group(
       frame.planes[slot] = None
       return Some({ x0: 0L, y0: 0L, x1: 0L, y1: 0L, })
     }
-    p.append(program, scale)
     Some((frame, p))
   } else {
     None
   }
   if program.is_empty() &&
+    plane is None &&
+    picture is None &&
     g.opacity == 1 &&
     g.left + g.right + g.top + g.bottom == 0 {
     return None
   }
-  if side.visual.length() + program.length() + 80 > 32768 {
+  let more = picture.map_or(0, p => 8 * (1 + (p.block.length() + 5) / 6)) +
+    (if plane is Some(_) { 16 } else { 0 })
+  if side.visual.length() + program.length() + more + 80 > 32768 {
     return fail()
   }
-  if g.mask is None &&
+  if extra == 0 &&
+    g.mask is None &&
     plane is None &&
     !spatial &&
     mode == 0 &&
@@ -339,8 +359,6 @@ fn Scene::open_group(
   if side.groups >= 64 || depth >= 2 {
     return fail()
   }
-  let vw = enc.viewport_w_px.to_int64()
-  let vh = enc.viewport_h_px.to_int64()
   let clip : PixelClip = if enc.clip_depth > 0 {
     enc.clip_stack[enc.clip_depth - 1]
   } else {
@@ -361,7 +379,8 @@ fn Scene::open_group(
   // Reuse across siblings. Count the union of slots touched by this frame,
   // including the output and upload used by the WebGL color pass.
   let slots = side.group_slots |
-    (if g.mask is Some(_) { 64 } else { 0 }) |
+    (if g.mask is Some(_) { 4096 } else { 0 }) |
+    extra |
     (1 << depth) |
     (if spatial {
       60
@@ -419,7 +438,11 @@ fn Scene::open_group(
       path.contains((px * scale - x) / w, (py * scale - y) / h)
     })
   }
+  if picture is Some(pic) {
+    pic.append(self, pk, box, vw, vh, program)
+  }
   let inner = if plane is Some((frame, p)) {
+    p.append(program, scale)
     frame.planes[slot] = Some({
       plane: Some(p),
       slot,

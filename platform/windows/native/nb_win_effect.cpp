@@ -19,7 +19,7 @@ using Microsoft::WRL::ComPtr;
 
 // `Effect::source` goes between these two, and its `i` is the block of `Effect::block`.
 constexpr char kHead[] = R"hlsl(
-cbuffer Effect : register(b0) { float4 i[16]; };
+cbuffer Effect : register(b0) { float4 i[18]; };
 #define SHADE_INPUTS
 float4 vs_effect(uint id : SV_VertexID) : SV_Position {
   return float4(id == 1 ? 3.0 : -1.0, id == 2 ? -3.0 : 1.0, 0.0, 1.0);
@@ -31,6 +31,22 @@ constexpr char kTail[] = R"hlsl(
 float4 ps_effect(float4 at : SV_Position) : SV_Target {
   float4 c = saturate(shade(at.x / i[0].x, at.y / i[0].y));
   return float4(c.rgb <= 0.04045 ? c.rgb / 12.92 : pow((c.rgb + 0.055) / 1.055, 2.4), c.a);
+}
+)hlsl";
+
+constexpr char kPictureInputs[] = R"hlsl(
+Texture2D<float4> tex0:register(t0);
+Texture2D<float4> tex1:register(t1);
+Texture2D<float4> tex2:register(t2);
+Texture2D<float4> tex3:register(t3);
+#define PICTURE_INPUTS Texture2D<float4> image,
+#define IMAGE_ARG(t) t,
+#define READ_IMAGE(p) encoded(image.Load(int3(int2(p),0)))
+)hlsl";
+constexpr char kPictureTail[] = R"hlsl(
+float4 ps_effect(float4 at:SV_Position):SV_Target {
+  float2 uv=(at.xy-i[16].xy)/i[16].zw;
+  return linearColor(shade(uv.x,uv.y));
 }
 )hlsl";
 
@@ -47,7 +63,8 @@ struct Program {
   ComPtr<ID3D11VertexShader> vertex;
   ComPtr<ID3D11PixelShader> pixels;
   ComPtr<ID3D11Buffer> uniform;
-  float block[64]{};
+  float block[72]{};
+  bool picture=false;
   std::string reason;
   std::atomic<int32_t> state{0}; // 0 compiling, 1 ready, -1 refused. The compiler writes it last.
 };
@@ -173,7 +190,9 @@ uint32_t nb_host_effect_open(int64_t app_handle, const uint8_t *source, int32_t 
     p->waker = app->effects->waker;
     p->device = device;
     p->device_gen = app->device_gen.load();
-    p->source = kHead + std::string(source, source + len) + kTail;
+    std::string text(source,source+len);
+    p->picture=text.rfind("//nb-picture",0)==0;
+    p->source=kHead+(p->picture?kPictureInputs+text+kPictureTail:text+kTail);
     auto task = std::make_unique<std::shared_ptr<Program>>(p);
     app->effects->programs.emplace(++app->effects->last_id, p);
     if (TrySubmitThreadpoolCallback(run_task, task.get(), nullptr)) {
@@ -207,10 +226,27 @@ int32_t nb_host_effect_draw(int64_t app_handle, uint32_t id, uint32_t surface_id
                             uint32_t surface_gen, const float *block, int32_t floats) {
   auto *p = program_from(app_handle, id);
   // A surface is of the device there is now. The shaders of a lost one must not meet it.
-  if (p == nullptr || p->state != 1 || p->device_gen != surface_gen || block == nullptr ||
+  if (p == nullptr || p->state != 1 || p->picture || p->device_gen != surface_gen || block == nullptr ||
       floats < 4 || floats > 64) {
     return 0;
   }
   std::copy_n(block, floats, p->block);
   return nb_win_write_gpu(app_handle, surface_id, surface_gen, NB_SURFACE_STORAGE_PRIVATE, p, draw);
+}
+
+bool nb_win_picture_draw(NbWinAppContext *app,ID3D11DeviceContext *ctx,
+                         const NbPicturePass &pic,ID3D11ShaderResourceView *const *inputs) {
+  auto *p=program_from(reinterpret_cast<int64_t>(app),pic.id);
+  if (!p || !p->picture || p->state!=1 || p->device_gen!=app->device_gen.load()) return false;
+  auto *uniform=p->uniform.Get();
+  ctx->UpdateSubresource(uniform,0,nullptr,pic.data,0,0);
+  ctx->PSSetConstantBuffers(0,1,&uniform);
+  ctx->VSSetShader(p->vertex.Get(),nullptr,0);
+  ctx->PSSetShader(p->pixels.Get(),nullptr,0);
+  ctx->PSSetShaderResources(0,4,inputs);
+  ctx->OMSetBlendState(nullptr,nullptr,UINT_MAX);
+  ctx->Draw(3,0);
+  ID3D11ShaderResourceView *none[4]{};
+  ctx->PSSetShaderResources(0,4,none);
+  return true;
 }

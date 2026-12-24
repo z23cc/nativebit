@@ -113,6 +113,9 @@ fn EffectTable::follow(
     self.port = Some(port)
     self.device = device
     for v in self.boxes {
+      if v.effect.picture_mask() != 0 {
+        v.drawn = false
+      }
       v.stale = true
       v.refused = None
     }
@@ -217,6 +220,9 @@ fn EffectTable::trim(self : EffectTable) -> Unit {
 priv struct EffectView {
   id : @engine.StableId
   effect : @effect.Effect
+  mut running : Bool
+  mut page : UInt64
+  mut progress : Float
   /// `inputs` as a computation, run only from `paint`.
   read : Node
   mut inputs : Array[@effect.EffectInput]
@@ -262,6 +268,9 @@ pub fn SceneDriver::bind_effect(
   inputs~ : () -> Array[@effect.EffectInput] = () => [],
   fps~ : Double = 30.0,
   detail~ : Double = 1.0,
+  running~ : () -> Bool = () => effect.moves(),
+  page~ : () -> UInt64 = () => 0UL,
+  progress~ : () -> Double = () => 1.0,
 ) -> Unit {
   let scope = node.scope()
   guard !scope.is_disposed() && self.owns_node(node) else { return }
@@ -276,6 +285,9 @@ pub fn SceneDriver::bind_effect(
   let view : EffectView = {
     id,
     effect,
+    running: false,
+    page: 0,
+    progress: 1,
     read,
     inputs: [],
     detail: if detail.is_nan() {
@@ -300,14 +312,22 @@ pub fn SceneDriver::bind_effect(
     last_ns: 0UL,
     seen_ns: 0UL,
   }
-  read.run = () => view.inputs = inputs()
+  read.run = () => {
+    view.inputs = inputs()
+    view.running = running()
+    view.page = page()
+    view.progress = Float::from_double(progress().clamp(min=0, max=1))
+  }
   let table = self.effect_table()
   self.add_picture(
     scope,
     id,
     wants=(d, host, size) => view.wants(d, table, host, size),
     paint=(d, host, size, scale) => view.paint(d, table, host, size, scale),
-    drop=host => view.drop(table, host),
+    drop=host => {
+      view.drop(table, host)
+      view.clear_picture(self.scene)
+    },
     left_ns=(d, host, size) => {
       guard size is Some(_) &&
         view.fault is None &&
@@ -333,7 +353,7 @@ fn EffectView::runs(
   d : SceneDriver,
   host : SurfaceHost,
 ) -> Bool {
-  self.effect.moves() && !d.is_still(host)
+  self.running && !d.is_still(host)
 }
 
 ///|
@@ -360,7 +380,7 @@ fn EffectView::pixels(
 ) -> (Int32, Int32, Double) {
   let longest = host.pixels.max_size()
   let (w, h) = (size.0.to_double(), size.1.to_double())
-  let share = self.detail
+  let share = (if self.effect.picture_mask() != 0 { 1.0 } else { self.detail })
     .min((max_effect_pixels / (w * h)).sqrt())
     .min(longest.to_double() / w.max(h))
   let side = (v : Double) => {
@@ -371,6 +391,7 @@ fn EffectView::pixels(
 
 ///|
 fn EffectView::lost(self : EffectView, host : SurfaceHost) -> Bool {
+  self.effect.picture_mask() == 0 &&
   !(self.surface is Some(s) && @engine.SurfacePort::is_alive(host.pixels, s))
 }
 
@@ -424,6 +445,9 @@ fn EffectView::paint(
       self.drop(table, host)
       None
     }
+  }
+  if why is Some(_) || size is None || !self.drawn {
+    self.clear_picture(d.scene)
   }
   let fault = why.map(effect_fault)
   if fault != self.fault && !self.read.disposed {
@@ -506,6 +530,34 @@ fn EffectView::draw(
     self.seen_ns += (now - self.last_ns).min(4UL * pace)
   }
   self.last_ns = now
+  if self.effect.picture_mask() != 0 {
+    self.stale = false
+    guard w == px.0 &&
+      h == px.1 &&
+      d.scene.set_picture_program(
+        self.id,
+        program.id,
+        self.effect.picture_mask(),
+        self.page,
+        if d.is_still(host) {
+          1
+        } else {
+          self.progress
+        },
+        self.effect.block(
+          w,
+          h,
+          (self.seen_ns % day_ns).to_double() / 1.0e9,
+          scale.to_double(),
+          self.inputs,
+        ),
+      ) else {
+      self.refused = Some((w, h))
+      return Some("picture group budget exceeded")
+    }
+    self.drawn = true
+    return None
+  }
   if !(self.surface is Some(s) &&
     @engine.SurfacePort::size_px(host.pixels, s) == Some((w, h))) {
     self.drawn = false
@@ -560,4 +612,11 @@ fn EffectView::drop(
   self.refused = None
   self.stale = true
   self.last_ns = 0UL
+}
+
+///|
+fn EffectView::clear_picture(self : EffectView, scene : @engine.Scene) -> Unit {
+  if self.effect.picture_mask() != 0 {
+    scene.set_picture_program(self.id, 0, 0, 0, 0, []) |> ignore
+  }
 }

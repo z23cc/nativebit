@@ -6,6 +6,7 @@ fn Effect::name(self : Effect, v : F) -> String {
       return match a.0.to_int() {
         -1 => "x"
         -2 => "y"
+        -3 => "i[17].z"
         i => "i[\{i / 4}][\{i % 4}]"
       }
     }
@@ -38,6 +39,9 @@ let source_head =
 ///|
 fn Effect::print(self : Effect) -> String {
   let out = StringBuilder()
+  if self.pictures != 0 {
+    out.write_string(picture_head)
+  }
   out.write_string(source_head)
   for at, op in self.ops {
     let a = self.name(op.a)
@@ -62,6 +66,17 @@ fn Effect::print(self : Effect) -> String {
       Below => "\{a} < \{b} ? 1.0 : 0.0"
       Pick => "\{a} != 0.0 ? \{b} : \{self.name(op.c)}"
       Hash => "hash(\{a}, \{b})"
+      Sample(s, k) => {
+        let unit = s.unit()
+        let n = at - k
+        if k == 0 {
+          let valid = if unit == 2 { " * i[17].w" } else { "" }
+          out.write_string(
+            "float4 c\{n}=tap(IMAGE_ARG(tex\{unit}) \{a}, \{b})\{valid};\n",
+          )
+        }
+        "c\{n}[\{k}]"
+      }
       Input => continue
     }
     out.write_string("float v\{at} = \{value};\n")

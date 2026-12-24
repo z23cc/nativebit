@@ -24,11 +24,33 @@ fragment float4 nb_effect_fragment(float4 at [[position]], constant float4 *i [[
 }
 )";
 
+static NSString *const kPictureHead = @R"(
+#include <metal_stdlib>
+using namespace metal;
+#define SHADE_INPUTS constant float4 *i,texture2d<float,access::read> tex0,texture2d<float,access::read> tex1,texture2d<float,access::read> tex2,texture2d<float,access::read> tex3,
+#define PICTURE_INPUTS constant float4 *i,texture2d<float,access::read> image,
+#define IMAGE_ARG(t) i,t,
+#define READ_IMAGE(p) encoded(image.read(uint2(p)))
+)";
+static NSString *const kPictureTail = @R"(
+vertex float4 nb_effect_vertex(uint id [[vertex_id]]) {
+  return float4(id==1?3.0f:-1.0f,id==2?-3.0f:1.0f,0.0f,1.0f);
+}
+fragment float4 nb_effect_fragment(float4 at [[position]],constant float4 *i [[buffer(0)]],
+  texture2d<float,access::read> a [[texture(0)]],texture2d<float,access::read> b [[texture(1)]],
+  texture2d<float,access::read> c [[texture(2)]],texture2d<float,access::read> d [[texture(3)]]) {
+  float2 uv=(at.xy-i[16].xy)/i[16].zw;
+  return linearColor(shade(i,a,b,c,d,uv.x,uv.y));
+}
+)";
+
 @interface NbEffect : NSObject
 // Atomic: `settle` writes them from a compiler thread, `state` last.
 @property(atomic, assign) int32_t state;  // 0 compiling, 1 ready, -1 refused
 @property(atomic, strong) id<MTLRenderPipelineState> pipeline;
 @property(atomic, copy) NSString *reason;
+@property(atomic, strong) MTLRenderPipelineDescriptor *picture;
+@property(nonatomic, strong) id<MTLRenderPipelineState> wide;
 @end
 
 @implementation NbEffect
@@ -68,7 +90,8 @@ uint32_t nb_host_effect_open(int64_t app_handle, const uint8_t *source, int32_t 
     options.fastMathEnabled = NO;
 #pragma clang diagnostic pop
     __weak NbAppContext *weakApp = app;
-    [device newLibraryWithSource:[NSString stringWithFormat:@"%@%@%@", kNbEffectHead, text, kNbEffectTail]
+    BOOL picture=[text hasPrefix:@"//nb-picture"];
+    [device newLibraryWithSource:[NSString stringWithFormat:@"%@%@%@", picture?kPictureHead:kNbEffectHead, text, picture?kPictureTail:kNbEffectTail]
                          options:options
                completionHandler:^(id<MTLLibrary> library, NSError *error) {
                  if (library == nil) {
@@ -79,6 +102,7 @@ uint32_t nb_host_effect_open(int64_t app_handle, const uint8_t *source, int32_t 
                  desc.vertexFunction = [library newFunctionWithName:@"nb_effect_vertex"];
                  desc.fragmentFunction = [library newFunctionWithName:@"nb_effect_fragment"];
                  desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+                 if (picture) effect.picture=desc;
                  [device newRenderPipelineStateWithDescriptor:desc
                                             completionHandler:^(id<MTLRenderPipelineState> pipeline,
                                                                 NSError *failure) {
@@ -119,7 +143,7 @@ int32_t nb_host_effect_draw(int64_t app_handle, uint32_t number, uint32_t surfac
   @autoreleasepool {
     NbEffect *effect = nb_effect_app(app_handle).effects[@(number)];
     id<MTLRenderPipelineState> pipeline = effect.pipeline;
-    if (pipeline == nil || block == NULL || floats < 4 || floats > 64) {
+    if (effect.picture || pipeline == nil || block == NULL || floats < 4 || floats > 64) {
       return 0;
     }
     return nb_apple_write_gpu(
@@ -140,4 +164,17 @@ int32_t nb_host_effect_draw(int64_t app_handle, uint32_t number, uint32_t surfac
           return YES;
         });
   }
+}
+
+id<MTLRenderPipelineState> nb_picture_pipeline(NbAppContext *app,uint32_t number,MTLPixelFormat fmt) {
+  NbEffect *effect=app.effects[@(number)];
+  if (!effect.picture || effect.state!=1) return nil;
+  if (effect.picture.colorAttachments[0].pixelFormat==fmt) return effect.pipeline;
+  if (fmt!=MTLPixelFormatRGBA16Float) return nil;
+  if (!effect.wide) {
+    MTLRenderPipelineDescriptor *d=[effect.picture copy];
+    d.colorAttachments[0].pixelFormat=fmt;
+    effect.wide=[app.device newRenderPipelineStateWithDescriptor:d error:nil];
+  }
+  return effect.wide;
 }

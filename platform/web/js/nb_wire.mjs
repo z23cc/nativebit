@@ -113,6 +113,11 @@ export function decodeExt(bytes, effects, frame) {
     for (let at = bytes.length - n*32; at < bytes.length; at += 32) {
       const i = u(at), c = frame?.commands[i], start = u(at+8), end = u(at+12);
       const op=u(at+4),color=u(at+16),s = f(at+20), dx = f(at+24), dy = f(at+28);
+      if (op===7) {
+        while (entry<table && u(entry)<i) entry+=48;
+        check(c && i>=prev && entry<table && u(entry)===i && u(entry+4)===10 && effects?.readPicture,"invalid visual record");
+        at=effects.readPicture(c,i,at,u,f,bytes.length); prev=i; continue;
+      }
       if (op===5) {
         while (entry<table && u(entry)<i) entry+=48;
         check(at+64<=bytes.length,"invalid visual record");

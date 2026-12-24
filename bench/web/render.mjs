@@ -348,12 +348,101 @@ export async function checkRender(scale) {
     }
     check(!shot[4*scale*(100*target.width+120)+3],"outside projected card");
     const maskRows=i=>[[i,4,1,0,0,0,0,0],[i,4,0,0,0,0,bits(1/scale),0],[i,4,0,0,0,0,0,bits(1/scale)]];
-    const clipped=program([[0,10,...box]],[...maskRows(0),...plane.slice(-16)]);
+    const clipped=program([[0,10,...box]],[...maskRows(0),[...plane.slice(-16,-8)],[...plane.slice(-8)]]);
     check(submit(draw,card,clipped)===0,"projected path");
     const result=read(target);
     check(result[4*scale*(52*target.width+94)+3] && !result[4*scale*(35*target.width+125)+3],"projected mask coordinates");
     plane[plane.length-6]=bits(-2/scale);
     check(submit(draw,card,plane)!==0,"eye crossing accepted");
+    const {connectEffects}=await import("/platform/web/effects.mjs");
+    const effects=connectEffects({renderer:draw,wake(){}});
+    const port=effects.imports;
+    const id=port.effect_open(`//nb-picture
+float pEncode(float x) {return x>0.0031308?1.055*pow(x,1.0/2.4)-0.055:x*12.92;}
+float4 encoded(float4 c) {
+  float4 v=clamp(c/max(c.a,0.000001),0.0,1.0);
+  return float4(pEncode(v.r),pEncode(v.g),pEncode(v.b),1.0)*c.a;
+}
+float pDecode(float x) {return x>0.04045?pow((x+0.055)/1.055,2.4):x/12.92;}
+float4 linearColor(float4 c) {
+  c=clamp(c,0.0,1.0);
+  return float4(pDecode(c.r),pDecode(c.g),pDecode(c.b),1.0)*c.a;
+}
+float4 tap(PICTURE_INPUTS float u, float v) {
+float2 q=clamp(float2(u,v),0.0,1.0)*i[16].zw-0.5;
+float4 c=float4(0.0,0.0,0.0,0.0);
+for (int j=0;j<4;++j) {
+  float2 a=floor(q)+float2(float(j&1),float(j>>1)), w=1.0-abs(q-a);
+  a=clamp(i[16].xy+clamp(a,float2(0.0,0.0),i[16].zw-1.0),float2(0.0,0.0),i[17].xy-1.0);
+  float4 t=READ_IMAGE(a);
+  c+=t*w.x*w.y;
+}
+return float4(clamp(c.rgb/max(c.a,0.000001),0.0,1.0),c.a);
+}
+float hash(float a, float b) {
+uint h = (uint(int(floor(clamp(a, -1.0e9, 1.0e9)))) * 0x9E3779B1u) ^ (uint(int(floor(clamp(b, -1.0e9, 1.0e9)))) * 0x85EBCA77u);
+h = (h ^ (h >> 15)) * 0x2C1B3C6Du;
+h = (h ^ (h >> 12)) * 0x297A2D39u;
+h = h ^ (h >> 15);
+return float(h >> 8) / 16777216.0;
+}
+float quot(float a, float b) {
+return abs(b) < 1.0e-12 ? 0.0 : clamp(a / b, -1.0e12, 1.0e12);
+}
+float angle(float a, float b) {
+return a == 0.0 ? (b < 0.0 ? 3.1415927 : 0.0) : atan2(a, b);
+}
+float4 shade(SHADE_INPUTS float x, float y) {
+float4 c2=tap(IMAGE_ARG(tex0) x, y);
+float v2 = c2[0];
+float v3 = c2[1];
+float v4 = c2[2];
+float v5 = c2[3];
+float4 c6=tap(IMAGE_ARG(tex1) x, y);
+float v6 = c6[0];
+float v7 = c6[1];
+float v8 = c6[2];
+float v9 = c6[3];
+float4 c10=tap(IMAGE_ARG(tex2) x, y) * i[17].w;
+float v10 = c10[0];
+float v11 = c10[1];
+float v12 = c10[2];
+float v13 = c10[3];
+float4 c14=tap(IMAGE_ARG(tex3) x, y);
+float v14 = c14[0];
+float v15 = c14[1];
+float v16 = c14[2];
+float v17 = c14[3];
+float v19 = v14 - v2;
+float v20 = v19 * i[17].z;
+float v21 = v2 + v20;
+return float4(v21, v7, v10, (1.0));
+}
+`);
+    check(id && port.effect_state(id)===1,"picture compile "+port.effect_reason(id));
+    for(const dark of [false,true]) {
+      for(const pass of [0,1]){
+        const back=dark?0xff102030:0xffe0d0c0;
+        const base=encodeFrame([[2,0,1],clip,[2,1,1],[1]],
+          [quad(0,0,150,150,back),quad(20,20,100,100,pass?0xff4060c0:0xff806040)]);
+        const flags=pass?31|(7<<16)|(6<<8)|(6<<12):31|(6<<16);
+        const ext=program([[1,10,...box]],[[1,7,id,42,0,flags,bits((pass ? .5 : 1)/scale),4],[1,8,bits(100),bits(100),0,bits(1),0,0]]);
+        check(submit(draw,base,ext)===0,"picture refused");
+        const rgb=read(target).slice(4*scale*(target.width*50+50),4*scale*(target.width*50+50)+3);
+        check([pass?128:64,dark?32:208,pass?64:0].every((v,k)=>Math.abs(v-rgb[k])<=2),"picture "+[pass,dark,...rgb]);
+        const pair=[[...ext.slice(-16,-8)],[...ext.slice(-8)]], rows=maskRows(1);
+        const packet=ops=>program([[1,10,...box]],ops);
+        check(submit(draw,base,packet([...pair,...rows]))!==0,"path after picture");
+        check(submit(draw,base,packet([...rows,...pair]))===0,"picture mask");
+        const masked=read(target);
+        check(Math.abs(masked[4*scale*(target.width*50+50)]-rgb[0])<=2 &&
+          Math.abs(masked[4*scale*(target.width*90+90)]-(back&255))<=2,"clipped picture result");
+        ext[ext.length-7]=9;
+        check(submit(draw,base,ext)!==0,"invalid uniform accepted");
+      }
+    }
+    port.effect_close(id);
+    effects.dispose();
     const nested=encodeFrame([clip,[2,0,1],clip,[2,1,1],[1],[1]],
       [quad(20,20,100,100,0xffc08040),quad(20,20,100,100,0xff4060c0)]);
     const expected=[[192,96,64],[48,48,48],[208,176,208],[96,97,161],[64,96,64],[192,128,192],[255,205,255],[1,0,4],[161,96,96],[96,112,168],[128,32,128],[160,128,160],[187,91,59],[64,128,192],[187,91,59],[69,133,197]];

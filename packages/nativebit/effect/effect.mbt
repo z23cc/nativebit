@@ -128,6 +128,7 @@ struct Effect {
   ops : Array[Op]
   base : Double
   out : V4
+  pictures : Int32
   moves : Bool
   inputs : Array[InputKind]
   error : String?
@@ -142,6 +143,8 @@ pub fn Effect::new(color : (Point) -> V4) -> Effect {
     base: next_serial.val,
     ops: [],
     inputs: [],
+    samples: 0,
+    pictures: 0,
     moves: false,
     wrong: None,
   }
@@ -163,6 +166,7 @@ pub fn Effect::new(color : (Point) -> V4) -> Effect {
     ops: trace.ops,
     base: trace.base,
     out,
+    pictures: trace.pictures,
     moves: trace.moves,
     inputs: trace.inputs,
     error: trace.wrong,

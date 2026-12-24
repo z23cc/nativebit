@@ -390,7 +390,7 @@ fn[H : HostPass] Scene::encode_node_ext(
 
   let pk = pack_stable_id({ idx: slot, gen: self.slot_gen[slot], })
   if ext.groups is Some(g) &&
-    (g.nodes.contains(pk) || g.poses.contains(pk)) &&
+    (g.nodes.contains(pk) || g.poses.contains(pk) || g.pictures.contains(pk)) &&
     g.nodes.get(pk).unwrap_or(g.open)(
       self,
       pk,

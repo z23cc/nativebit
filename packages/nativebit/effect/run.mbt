@@ -34,7 +34,7 @@ fn Code::run(self : Code, a : Float, b : Float, c : Float) -> Float {
     Below => if a < b { 1.0 } else { 0.0 }
     Pick => if a != 0.0 { b } else { c }
     Hash => hash(a, b)
-    Input => a
+    Input | Sample(_, _) => a
   }
   // A GPU takes a subnormal number for 0.
   if v.abs() < 1.1754944e-38 {
@@ -103,6 +103,8 @@ pub fn Effect::pixels(
   self : Effect,
   block : FixedArray[Float],
   nudge~ : Int32 = 0,
+  progress~ : Float = 1,
+  images~ : Map[PictureInput, FixedArray[Byte]] = Map([]),
 ) -> FixedArray[Byte] {
   guard self.error is None else { return [] }
   let count = block[0].to_int() * block[1].to_int()
@@ -110,7 +112,7 @@ pub fn Effect::pixels(
   for i in 0..<count {
     let nudge = if nudge == 0 { 0 } else { nudge + i }
     self
-    .color(self.values(block, i, nudge))
+    .color(self.values(block, i, nudge, progress~, images~))
     .blit_to(pixels, len=4, dst_offset=4 * i)
   }
   pixels
@@ -163,6 +165,8 @@ fn Effect::values(
   block : FixedArray[Float],
   i : Int32,
   nudge : Int32,
+  progress~ : Float = 1,
+  images~ : Map[PictureInput, FixedArray[Byte]] = Map([]),
 ) -> FixedArray[Float] {
   let width = block[0].to_int()
   let x = (Float::from_int(i % width) + 0.5) / block[0]
@@ -174,11 +178,30 @@ fn Effect::values(
       values[at] = match op.a.0.to_int() {
         -1 => x
         -2 => y
+        -3 => progress
         k => block[k]
       }
       continue
     }
     let (a, b) = (of(op.a), of(op.b))
+    if op.code is Sample(s, k) {
+      if k == 0 {
+        let image = match s {
+          To | Content | From if !images.contains(s) =>
+            if images.contains(To) {
+              images.get(To)
+            } else {
+              images.get(Content)
+            }
+          _ => images.get(s)
+        }
+        let rgba = sample_rgba(image, width, block[1].to_int(), a, b)
+        for j in 0..<4 {
+          values[at + j] = rgba[j]
+        }
+      }
+      continue
+    }
     let v = op.code.run(a, b, of(op.c))
     values[at] = if nudge == 0 {
       v

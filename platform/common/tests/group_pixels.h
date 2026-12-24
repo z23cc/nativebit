@@ -118,6 +118,135 @@ static int check_depth_pixels(int64_t target, NbBlurShot *shot) {
   return nb_bt_submit(&t,target)!=NB_SUBMIT_ACCEPTED;
 }
 
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+static int check_picture_pixels(int64_t app,int64_t target,NbBlurShot *shot) {
+  // Effect::source from effect/sample_test.mbt, with all four inputs.
+  const char *source=
+    "//nb-picture\n"
+    "float pEncode(float x) {return x>0.0031308?1.055*pow(x,1.0/2.4)-0.055:x*12.92;}\n"
+    "float4 encoded(float4 c) {\n"
+    "  float4 v=clamp(c/max(c.a,0.000001),0.0,1.0);\n"
+    "  return float4(pEncode(v.r),pEncode(v.g),pEncode(v.b),1.0)*c.a;\n"
+    "}\n"
+    "float pDecode(float x) {return x>0.04045?pow((x+0.055)/1.055,2.4):x/12.92;}\n"
+    "float4 linearColor(float4 c) {\n"
+    "  c=clamp(c,0.0,1.0);\n"
+    "  return float4(pDecode(c.r),pDecode(c.g),pDecode(c.b),1.0)*c.a;\n"
+    "}\n"
+    "float4 tap(PICTURE_INPUTS float u, float v) {\n"
+    "float2 q=clamp(float2(u,v),0.0,1.0)*i[16].zw-0.5;\n"
+    "float4 c=float4(0.0,0.0,0.0,0.0);\n"
+    "for (int j=0;j<4;++j) {\n"
+    "  float2 a=floor(q)+float2(float(j&1),float(j>>1)), w=1.0-abs(q-a);\n"
+    "  a=clamp(i[16].xy+clamp(a,float2(0.0,0.0),i[16].zw-1.0),float2(0.0,0.0),i[17].xy-1.0);\n"
+    "  float4 t=READ_IMAGE(a);\n"
+    "  c+=t*w.x*w.y;\n"
+    "}\n"
+    "return float4(clamp(c.rgb/max(c.a,0.000001),0.0,1.0),c.a);\n"
+    "}\n"
+    "float hash(float a, float b) {\n"
+    "uint h = (uint(int(floor(clamp(a, -1.0e9, 1.0e9)))) * 0x9E3779B1u) ^ (uint(int(floor(clamp(b, -1.0e9, 1.0e9)))) * 0x85EBCA77u);\n"
+    "h = (h ^ (h >> 15)) * 0x2C1B3C6Du;\n"
+    "h = (h ^ (h >> 12)) * 0x297A2D39u;\n"
+    "h = h ^ (h >> 15);\n"
+    "return float(h >> 8) / 16777216.0;\n"
+    "}\n"
+    "float quot(float a, float b) {\n"
+    "return abs(b) < 1.0e-12 ? 0.0 : clamp(a / b, -1.0e12, 1.0e12);\n"
+    "}\n"
+    "float angle(float a, float b) {\n"
+    "return a == 0.0 ? (b < 0.0 ? 3.1415927 : 0.0) : atan2(a, b);\n"
+    "}\n"
+    "float4 shade(SHADE_INPUTS float x, float y) {\n"
+    "float4 c2=tap(IMAGE_ARG(tex0) x, y);\n"
+    "float v2 = c2[0];\n"
+    "float v3 = c2[1];\n"
+    "float v4 = c2[2];\n"
+    "float v5 = c2[3];\n"
+    "float4 c6=tap(IMAGE_ARG(tex1) x, y);\n"
+    "float v6 = c6[0];\n"
+    "float v7 = c6[1];\n"
+    "float v8 = c6[2];\n"
+    "float v9 = c6[3];\n"
+    "float4 c10=tap(IMAGE_ARG(tex2) x, y) * i[17].w;\n"
+    "float v10 = c10[0];\n"
+    "float v11 = c10[1];\n"
+    "float v12 = c10[2];\n"
+    "float v13 = c10[3];\n"
+    "float4 c14=tap(IMAGE_ARG(tex3) x, y);\n"
+    "float v14 = c14[0];\n"
+    "float v15 = c14[1];\n"
+    "float v16 = c14[2];\n"
+    "float v17 = c14[3];\n"
+    "float v19 = v14 - v2;\n"
+    "float v20 = v19 * i[17].z;\n"
+    "float v21 = v2 + v20;\n"
+    "return float4(v21, v7, v10, (1.0));\n"
+    "}\n";
+  uint32_t id=nb_host_effect_open(app,(const uint8_t *)source,(int32_t)strlen(source));
+  if (!id) {fprintf(stderr,"no picture device\n");return 0;}
+  uint8_t reason[512]={0};
+  for(int wait=0;wait<10000;++wait) {
+    int state=nb_host_effect_state(app,id,reason,511);
+    if (state==1) break;
+    if (state<0 || wait==9999) {fprintf(stderr,"picture shader: %s\n",(char *)reason);return 0;}
+#ifdef _WIN32
+    Sleep(1);
+#else
+    usleep(1000);
+#endif
+  }
+  for(int theme=0;theme<2;++theme) {
+    NbBlurTest t;
+    memset(&t,0,sizeof(t));
+    const float box[]={20,20,100,100,0,0,0,0,1};
+    nb_bt_quad(&t,0,0,150,150,theme?0xff102030u:0xffe0d0c0u);
+    memcpy(nb_bt_entry(&t,NB_EXT_GROUP,NB_CAP_GROUP|NB_CAP_VISUAL)->p,box,sizeof(box));
+    nb_bt_clip(&t,20,20,100,100,0);
+    nb_bt_quad(&t,20,20,100,100,0xff806040U);
+    nb_bt_cmd(&t,NB_CMD_POP_CLIP);
+    t.visual_count=2;
+    t.visual[0].op=7; t.visual[0].cmd=t.visual[1].cmd=1;
+    t.visual[0].start=id; t.visual[0].end=42;
+    t.visual[1].op=8; t.visual[1].start=t.visual[1].end=nb_bt_bits(100);
+    t.visual[1].sigma=1;
+    uint32_t words[]={31|(6<<16),nb_bt_bits(1),4};
+    memcpy(&t.visual[0].sigma,words,12);
+    if (!nb_bt_draw(&t,target,shot)) {fprintf(stderr,"picture start refused\n");return 0;}
+    const uint8_t *pixel=shot->px+4*(50*nb_bt_w+50);
+    if (abs(pixel[0]-64)>2 || abs(pixel[1]-(theme?32:208))>2 || pixel[2]>2) {
+      fprintf(stderr,"picture start %d %d %d\n",pixel[0],pixel[1],pixel[2]);return 0;
+    }
+    t.quads[1].fill_rgba=0xff4060c0U;
+    words[0]=31|(7<<16)|(6<<8)|(6<<12); words[1]=nb_bt_bits(.5f);
+    memcpy(&t.visual[0].sigma,words,12);
+    if (!nb_bt_draw(&t,target,shot)) {fprintf(stderr,"picture history refused\n");return 0;}
+    if (abs(pixel[0]-128)>2 || abs(pixel[1]-(theme?32:208))>2 || abs(pixel[2]-64)>2) {
+      fprintf(stderr,"picture history %d %d %d\n",pixel[0],pixel[1],pixel[2]);return 0;
+    }
+    const NbVisual path[]={{1,4,1,0,0,0,0,0},{1,4,0,0,0,0,1,0},{1,4,0,0,0,0,0,1}};
+    memcpy(t.visual+2,path,sizeof(path)); t.visual_count=5;
+    if (nb_bt_submit(&t,target)==NB_SUBMIT_ACCEPTED) return 0;
+    memmove(t.visual+3,t.visual,64); memcpy(t.visual,path,sizeof(path));
+    if (!nb_bt_draw(&t,target,shot) || abs(pixel[0]-128)>2 ||
+        abs(shot->px[4*(90*nb_bt_w+90)]-(theme?48:192))>2) {
+      fprintf(stderr,"picture mask failed\n"); return 0;
+    }
+    memmove(t.visual,t.visual+3,64); t.visual_count=2;
+    t.visual[1].op=9;
+    if (nb_bt_submit(&t,target)==NB_SUBMIT_ACCEPTED) return 0;
+    t.visual[1].op=8;
+    words[0]=31|(6<<16)|(6<<8);
+    memcpy(&t.visual[0].sigma,words,12);
+    if (nb_bt_submit(&t,target)==NB_SUBMIT_ACCEPTED) return 0;
+  }
+  nb_host_effect_close(app,id);
+  fprintf(stderr,"PICTURE_PASS content backdrop previous from to light dark\n");
+  return 1;
+}
+
 static int check_group_pixels(int64_t app) {
   static NbBlurShot shot;
   NbBlurTest t;
@@ -162,6 +291,7 @@ static int check_group_pixels(int64_t app) {
   t.entries[0].p[8] = nb_bt_bits(1.5f);
   ok &= nb_bt_submit(&t, target) == NB_SUBMIT_UNSUPPORTED_FEATURE;
   if (ok) ok=check_depth_pixels(target,&shot);
+  if (ok) ok=check_picture_pixels(app,target,&shot);
   if (ok) ok=check_filter_pixels(target,&shot);
   nb_host_offscreen_destroy(target);
   return ok;

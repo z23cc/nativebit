@@ -55,6 +55,7 @@ priv enum Code {
   Below
   Pick
   Hash
+  Sample(PictureInput, Int32)
   Input
 }
 
@@ -84,6 +85,8 @@ priv struct Trace {
   base : Double
   ops : Array[Op]
   inputs : Array[InputKind]
+  mut samples : Int32
+  mut pictures : Int32
   mut moves : Bool
   mut wrong : String?
 }
@@ -200,14 +203,14 @@ fn node(code : Code, a : F, b~ : F = 0.0, c~ : F = 0.0) -> F {
     Exp => (0.0, if ah <= 0.0 { 1.00001 } else { hold })
     Log => (-70.0, 42.0)
     Atan2 => (-3.2, 3.2)
-    Fract | Below | Hash => (0.0, 1.0)
+    Fract | Below | Hash | Sample(_, _) => (0.0, 1.0)
     Pick => {
       let (cl, ch) = t.range(c)
       (bl.min(cl), bh.max(ch))
     }
     Input =>
       match a.0.to_int() {
-        -1 | -2 => (0.0, 1.0)
+        -1 | -2 | -3 => (0.0, 1.0)
         0 | 1 => (1.0, max_side)
         2 => (0.0, max_seconds)
         3 => (min_scale, max_scale)

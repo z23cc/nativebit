@@ -798,11 +798,16 @@ test "only application text remains in Latin script across the catalog" {
       #|== effects ==
       #|Depth
       #|Paper
+      #|Pause
       #|Water
+      #|Ripple
       #|Shopping
+      #|Afterglow
       #|Behind a header
       #|Everything in one place
       #|Light on the ground of a pool
+      #|The last frame fades as the light moves.
+      #|Change pages again while the wave is moving.
       #|Projects, notes and files, on every device you own.
       #|Bread, olives, two lemons, coffee, and something for Sunday.
       #|Move the pointer over it. Its place is an input, so to follow it compiles nothing.

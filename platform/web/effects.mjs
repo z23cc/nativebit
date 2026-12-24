@@ -54,6 +54,7 @@ export function connectEffects({ renderer, wake }) {
   function settle() {
     timer = 0;
     for (const effect of effects.values()) {
+      if (effect.picture) continue;
       const { program } = effect;
       if (gl.isContextLost()) return;
       if (effect.state !== compiling || !program) continue;
@@ -76,8 +77,16 @@ export function connectEffects({ renderer, wake }) {
   return {
     imports: {
       // Asks the context too: the browser may have yet to say that it is lost.
-      effect_device: () => 2 * losses + (gl?.isContextLost() ? 1 : 0),
+      effect_device: () => (renderer.boxEffects?.epoch??0) + 2 * losses + (gl?.isContextLost() ? 1 : 0),
       effect_open(source) {
+        if (source.startsWith("//nb-picture")) {
+          if (!renderer.boxEffects?.compile) return 0;
+          const effect={picture:true,state:ready,reason:""};
+          effects.set(++last,effect);
+          try {renderer.boxEffects.compile(last,source,wake);}
+          catch (e) {effect.state=refused; effect.reason=String(e).slice(0,500);}
+          return last;
+        }
         if (!canvas) start();
         if (!gl || gl.isContextLost()) return 0;
         const effect = { source, state: compiling, reason: "", program: null, block: null };
@@ -88,13 +97,14 @@ export function connectEffects({ renderer, wake }) {
       effect_state: id => effects.get(id)?.state ?? refused,
       effect_reason: id => effects.get(id)?.reason ?? "",
       effect_close(id) {
-        gl?.deleteProgram(effects.get(id)?.program ?? null);
+        if (effects.get(id)?.picture) renderer.boxEffects.forget(id);
+        else gl?.deleteProgram(effects.get(id)?.program ?? null);
         effects.delete(id);
       },
       // `packed` holds the floats of the block, two code units each.
       effect_draw(id, surface, gen, packed) {
         const effect = effects.get(id);
-        if (effect?.state !== ready) return 0;
+        if (effect?.state !== ready || effect.picture) return 0;
         const units = Uint16Array.from(packed, c => c.charCodeAt(0));
         const block = new Float32Array(units.buffer);
         return renderer.writeSurface(surface, gen, target => {

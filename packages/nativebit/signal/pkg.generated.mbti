@@ -861,7 +861,7 @@ pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.
 pub fn SceneDriver::bind_corner_smoothing(Self, NodeHandle, () -> Float) -> Bool
 pub fn SceneDriver::bind_cursor(Self, NodeHandle, (CursorPoint) -> @host.CursorKind?) -> Bool
 pub fn SceneDriver::bind_direction(Self, Scope, () -> @engine.WritingDirection, root? : NodeHandle) -> Unit
-pub fn SceneDriver::bind_effect(Self, NodeHandle, @effect.Effect, inputs? : () -> Array[@effect.EffectInput], fps? : Double, detail? : Double) -> Unit
+pub fn SceneDriver::bind_effect(Self, NodeHandle, @effect.Effect, inputs? : () -> Array[@effect.EffectInput], fps? : Double, detail? : Double, running? : () -> Bool, page? : () -> UInt64, progress? : () -> Double) -> Unit
 pub fn SceneDriver::bind_ellipsis(Self, NodeHandle, () -> String, EllipsisSide, inset? : Float) -> Unit
 pub fn SceneDriver::bind_frames(Self, NodeHandle, () -> FrameSource?) -> () -> FrameState
 pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool, pixelated? : Bool, size? : () -> (Float, Float)) -> () -> ImageStatus

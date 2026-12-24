@@ -288,7 +288,8 @@ struct Target {
   Book &book;
   int w, h;
   unsigned generation = 0;
-  Buffer image{}, layer[7]{};
+  Buffer image{}, layer[13]{};
+  uint64_t pictureOwners[13]{};
   Blur blurs[NB_BLUR_MAX_COUNT]{};
   uint64_t groupAllocations = 0;
   bool accepted = false;
@@ -307,6 +308,7 @@ struct Target {
   bool ready() {
     if (!gpu.current()) return false;
     if (generation != gpu.generation) {
+      memset(pictureOwners,0,sizeof(pictureOwners));
       image = {}; for (auto &b:layer) b={};
       for (auto &blur : blurs) blur = {};
       accepted = false;
@@ -544,6 +546,33 @@ int Target::submit(const Packet &p, bool spill) {
         auto &fx=programs[--level];
         auto &parent=level?layer[0]:image;
         clip=outer[level];
+        auto &pic=fx.picture;
+        if (pic.id) {
+          auto found=gpu.effects.items.find(pic.id);
+          if (found==gpu.effects.items.end() || !found->second->picture) return NB_SUBMIT_UNSUPPORTED_FEATURE;
+          auto &program=*found->second;
+          std::lock_guard<std::mutex> guard(program.lock);
+          if (!program.ready || !ensure(pic.dst)) return NB_SUBMIT_RETRY;
+          if (!program.shader) return NB_SUBMIT_UNSUPPORTED_FEATURE;
+          GLuint id=program.shader;
+          glUseProgram(id);
+          glBindFramebuffer(GL_FRAMEBUFFER,layer[pic.dst].fbo);
+          scissor(region); clear(0);
+          auto r=nb_fx_rect(&fx);
+          scissor({r.x,r.y,r.r,r.b});
+          nb_picture_slots(&pic,pictureOwners);
+          GLuint content=layer[level].texture;
+          GLuint sources[]={content,parent.texture,pic.prev?layer[pic.prev].texture:content,pic.from?layer[pic.from].texture:content};
+          for (int j=3;j>=0;--j) {
+            glActiveTexture(GL_TEXTURE0+j);
+            glBindTexture(GL_TEXTURE_2D,sources[j]);
+          }
+          glUniform4fv(program.uniform,18,pic.data);
+          glDisable(GL_BLEND); glDrawArrays(GL_TRIANGLES,0,3); glEnable(GL_BLEND);
+          for (int j=3;j>=0;--j) {glActiveTexture(GL_TEXTURE0+j);glBindTexture(GL_TEXTURE_2D,0);}
+          glUseProgram(gpu.shader);
+          fx.source=pic.dst;
+        }
         setClip(gpu,clip);
         glUniform1i(gpu.u.mode,3);
         glUniform1i(glGetUniformLocation(gpu.shader,"other"),1);
@@ -566,13 +595,13 @@ int Target::submit(const Packet &p, bool spill) {
           auto r=nb_fx_rect(&fx);
           if (dst<0 && fx.path.n) {
             auto r=nb_local_rect(&fx);
-            if (r.r<=r.x || r.b<=r.y || !ensure(6)) return NB_SUBMIT_RETRY;
+            if (r.r<=r.x || r.b<=r.y || !ensure(12)) return NB_SUBMIT_RETRY;
             int stride=nb_mask_row_bytes(r);
             std::vector<uint8_t> pixels(stride*(r.b-r.y));
             nb_raster_path(&fx,r,pixels.data());
             glUniform1i(glGetUniformLocation(gpu.shader,"pathMask"),2);
             glActiveTexture(GL_TEXTURE2);
-            glBindTexture(GL_TEXTURE_2D,layer[6].texture);
+            glBindTexture(GL_TEXTURE_2D,layer[12].texture);
             glPixelStorei(GL_UNPACK_ROW_LENGTH,stride/4);
             glTexSubImage2D(GL_TEXTURE_2D,0,r.x,r.y,r.r-r.x,r.b-r.y,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
             glPixelStorei(GL_UNPACK_ROW_LENGTH,0);

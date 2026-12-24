@@ -22,7 +22,8 @@ pub fn Effect::misfit(Self, Array[EffectInput]) -> String?
 pub fn Effect::moves(Self) -> Bool
 pub fn Effect::new((Point) -> V4) -> Self
 pub fn Effect::ops(Self) -> Int32
-pub fn Effect::pixels(Self, FixedArray[Float], nudge? : Int32) -> FixedArray[Byte]
+pub fn Effect::picture_mask(Self) -> Int32
+pub fn Effect::pixels(Self, FixedArray[Float], nudge? : Int32, progress? : Float, images? : Map[PictureInput, FixedArray[Byte]]) -> FixedArray[Byte]
 pub fn Effect::source(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -57,10 +58,21 @@ pub impl Mul for F
 pub impl Neg for F
 pub impl Sub for F
 
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum PictureInput {
+  Content
+  Backdrop
+  Previous
+  From
+  To
+}
+
 type Point
 pub fn Point::color(Self) -> V4
 pub fn Point::number(Self) -> F
 pub fn Point::place(Self) -> V2
+pub fn Point::progress(Self) -> F
+pub fn Point::sample(Self, PictureInput, V2) -> V4
 pub fn Point::scale(Self) -> F
 pub fn Point::size(Self) -> V2
 pub fn Point::time(Self) -> F

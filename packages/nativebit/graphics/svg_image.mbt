@@ -18,10 +18,7 @@ pub fn read_svg(
   driver : @signal.SceneDriver,
   source : String,
 ) -> @vector.Svg raise @vector.SvgError {
-  let outlines = match driver.surface_host() {
-    Some(host) => host.outlines()
-    None => None
-  }
+  let outlines = driver.surface_host().bind(host => host.outlines())
   @vector.parse_svg(source, glyphs?=outlines.map(glyphs_of))
 }
 
@@ -318,8 +315,7 @@ fn SvgImagePort::document(
   ) catch {
     e => raise failure(e)
   }
-  let files : Map[Bytes, (@engine.ImageFormat, Array[@vector.SvgPicture])] = Map([],
-  )
+  let files : Map[Bytes, (_, Array[_])] = Map([])
   let mut pixels = 0L
   for picture in svg.pictures {
     if files.get(picture.bytes) is Some((_, same)) {
@@ -330,7 +326,8 @@ fn SvgImagePort::document(
       TooLarge(_) => (@engine.ImageFormat::Png, PicturePixels + 1)
       _ => continue
     } noraise {
-      { format: Svg, .. } => continue
+      // The first frame of a GIF may be larger than its header says.
+      { format: Svg | Gif, .. } => continue
       h => (h.format, h.width_px.to_int64() * h.height_px.to_int64())
     }
     pixels += size

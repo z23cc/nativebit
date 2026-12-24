@@ -96,7 +96,50 @@ const cases = {
     svg: `<svg ${ns}>${Array.from({ length: 12 }, (_, i) => `<pattern id="p${i + 1}" width="9" height="9"><g fill="url(#p${i})">${
       `<rect width="9" height="9"/>`.repeat(10)}</g></pattern>`).join("")}<rect width="9" height="9" fill="url(#p12)"/></svg>`, side: 9, state: 4,
   },
-  "a loop": { svg: `<svg ${ns}><g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g></svg>`, side: 9, state: 4 },
+  "a billion uses in a picture of a filter": {
+    svg: `<svg ${ns}><filter id="f"><feImage xlink:href="data:image/svg+xml;base64,${
+      btoa(`<svg ${ns}>${laughs(id => `<use href="#${id}"/>`)}</svg>`)}"/></filter><rect width="9" height="9" filter="url(#f)"/></svg>`, side: 9, state: 4,
+  },
+  ...Object.fromEntries(["mask", "marker", "fill"].flatMap(name => [
+    [`${name} by a variable with a second choice`, { drawn: masks(id => `style="${name}:var(--x,url(#a${id}))"`) }],
+    [`${name} by a variable with a second choice in a sheet`, { drawn: `<style>${Array.from({ length: 13 }, (_, i) =>
+      `.m${i}{${name}:var(--x,url(#a${i}))}`).join("")}</style>${masks(id => `class="m${id}"`)}` }],
+  ])),
+  "a billion patterns by inheritance from outside": {
+    svg: `<svg ${ns}>${Array.from({ length: 12 }, (_, i) => `<g fill="url(#p${i})"><pattern id="p${i + 1}" width="9" height="9">${
+      `<rect width="9" height="9"/>`.repeat(10)}</pattern></g>`).join("")}<rect width="9" height="9" fill="url(#p12)"/></svg>`, side: 9, state: 4,
+  },
+  "markers at every point of a short path": {
+    svg: `<svg ${ns}>${Array.from({ length: 3 }, (_, i) => `<marker id="m${i + 1}"><path ${i ? `marker-mid="url(#m${i})"` : ""} d="M0 0${
+      "h1".repeat(100)}"/></marker>`).join("")}<path marker-mid="url(#m3)" d="M0 0${"h1".repeat(100)}"/></svg>`, side: 9, state: 4,
+  },
+  "one long path many times": {
+    svg: `<svg ${ns}><path id="a0" d="M0 0${"L9 9L0 5".repeat(1e5)}" stroke="red"/>${Array.from({ length: 4 }, (_, i) =>
+      `<g id="a${i + 1}">${`<use href="#a${i}"/>`.repeat(10)}</g>`).join("")}</svg>`, side: 9, state: 4,
+  },
+  // As browsers draw it: an arrow has no arrow of its own.
+  "a sheet that gives every path an arrow, also the one in the arrow": {
+    svg: `<svg ${ns} viewBox="0 0 4 4"><style>path{marker-end:url(#m)}</style><marker id="m" markerUnits="userSpaceOnUse" markerWidth="4" markerHeight="4" refX="1" refY="1"><path d="M0 0h2v2h-2z" fill="red"/></marker><path d="M0 2h2" stroke="blue"/></svg>`,
+    side: 40, points: [[25, 25]], want: [1, 40, 40, 4, 4, ["255,0,0,255"]],
+  },
+  "a line of 10,000 points with markers": {
+    svg: `<svg ${ns} viewBox="0 0 9 9"><marker id="m"><circle r="1"/></marker><path marker-mid="url(#m)" fill="none" stroke="red" d="M0 0${
+      Array.from({ length: 1e4 }, (_, i) => `L${i % 9}.25 ${i % 7}.75`).join("")}"/></svg>`, side: 9, state: 1,
+  },
+  "patterns in patterns": {
+    svg: `<svg ${ns} viewBox="0 0 9 9" fill="url(#g)"><linearGradient id="g"><stop stop-color="red"/></linearGradient>${
+      `<pattern width="9" height="9">`.repeat(60)}${"</pattern>".repeat(60)}<rect width="9" height="9"/></svg>`,
+    side: 9, states: [1, 4],
+  },
+  "a pattern that inherits itself": {
+    svg: `<svg ${ns} viewBox="0 0 9 9" fill="url(#p)"><pattern id="p" width="1" height="1"><rect width="9" height="9"/><rect width="9" height="9" fill="red"/></pattern><rect width="9" height="9"/></svg>`,
+    side: 9, points: [[5, 5]], want: [1, 9, 9, 9, 9, ["255,0,0,255"]],
+  },
+  "loops that hide a billion uses": {
+    states: [1, 4], side: 9, svg: `<svg ${ns}>${Array.from({ length: 12 }, (_, i) => `<g id="a${i + 1}">${`<use href="#a${i}"/>`.repeat(10)}<g id="b${i + 1}">${
+      `<use href="#a${i + 1}"/>`.repeat(10)}</g></g>`).reverse().join("")}<rect id="a0" width="9" height="9"/><use href="#b12"/></svg>`,
+  },
+  "a loop": { drawn: `<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/><rect width="9" height="9"/></g>` },
   "a sheet that fits only the size it is drawn at": {
     svg: `<svg ${ns} viewBox="0 0 9 9"><style>${Array.from({ length: 13 }, (_, i) => `svg[width="9"] .m${i}{mask:url(#a${i})}`).join("")}</style>${
       masks(id => `class="m${id}"`)}</svg>`, side: 9, state: 4,

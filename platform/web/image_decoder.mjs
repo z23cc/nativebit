@@ -26,7 +26,10 @@ function plainStyle(style, left) {
     left.add(name);
     style.removeProperty(name);
   }
-  return plain(style.cssText);
+  // A shorthand with a variable reads as nothing, but is in the text.
+  if (isPlain(plain(style.cssText))) return plain(style.cssText);
+  left.add("style: var()");
+  return "";
 }
 
 function plainSheet(text, left, rules) {
@@ -74,7 +77,7 @@ function clean(root, files) {
     if (link === null) continue;
     node.removeAttribute("href");
     node.removeAttributeNS(linkSpace, "href");
-    if (file) inner.set(node, file.count);
+    inner.set(node, file?.count ?? 0);
     if (file || plainLink.test(link)) node.setAttribute("href", file?.href ?? link);
     else left.add("href");
   }
@@ -114,7 +117,7 @@ function readFile(link, files) {
     if (size) {
       files.pixels += size[1] * size[2];
       let text = "";
-      for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      for (const byte of bytes) text += String.fromCharCode(byte);
       file = { href: `data:${size[0]};base64,${btoa(text)}`, count: 0 };
     } else if (files.depth < 8) {
       files.depth++;
@@ -139,20 +142,30 @@ function parse(text) {
 function readSvg(source, files, resize = () => {}) {
   const root = parse(source);
   if (!root) return null;
-  const { left } = clean(root, files);
+  const { left, ...links } = clean(root, files);
+  // The reference that closes a loop draws nothing in a browser.
+  countDrawn(root, links, (node, name) => {
+    if (name === "href") node.removeAttribute(name);
+    else if (name) node.style.setProperty(name, "none", "important");
+  });
   resize(root);
   const text = new XMLSerializer().serializeToString(root), given = parse(text);
   const again = clean(given, files);
   return { text, left, count: again.left.size ? Infinity : countDrawn(given, again) };
 }
 
-// How many elements are drawn when every reference is followed. Infinite with a loop.
-function countDrawn(root, { rules, inner }) {
+// How many elements are drawn when every reference is followed. `cut` gets those that close a loop.
+// Without it a loop has no end.
+function countDrawn(root, { rules, inner }, cut) {
   const ids = new Map(), links = new Map(), counts = new Map(), all = root.querySelectorAll("*").length;
   for (const node of [root, ...root.querySelectorAll("[id]")]) if (!ids.has(node.id)) ids.set(node.id, node);
+  const link = (node, name, target) => {
+    const cut = name !== "href" && node.style.getPropertyPriority(name) && node.style.getPropertyValue(name) === "none";
+    if (target && !cut) links.get(node).push([name, target]);
+  };
   const add = (node, name, value) => {
     if (!links.has(node)) links.set(node, []);
-    for (const [, id] of value.matchAll(plainUrl)) if (ids.has(id)) links.get(node).push([name, ids.get(id)]);
+    for (const [, id] of value.matchAll(plainUrl)) link(node, name, ids.get(id));
   };
   const addStyle = (nodes, style) => {
     for (const name of style) {
@@ -174,28 +187,32 @@ function countDrawn(root, { rules, inner }) {
       else add(node, name, value);
     }
   }
+  // What is in these gets its paint from the elements around them, not from those that use them.
+  const users = "pattern,marker,mask";
+  for (const node of root.querySelectorAll(users)) {
+    for (let up = node.parentElement; up; up = up.matches(users) ? null : up.parentElement) {
+      for (const [name, target] of links.get(up) ?? []) if (/^(fill|stroke|marker)/.test(name)) link(node, name, target);
+    }
+  }
   const count = node => {
     if (counts.has(node)) return counts.get(node);
-    counts.set(node, { drawn: Infinity, points: 0 });
-    let drawn = node.localName.startsWith("fe") ? filterStep : 1 + (inner.get(node) ?? 0);
-    let points = 1 + (node.getAttribute("d") ?? node.getAttribute("points") ?? "").length / 4;
-    // Everything inside inherits a paint and markers, and a marker is drawn at every point.
-    let paints = 1, markers = 0;
-    for (const child of node.children) {
-      const part = count(child);
-      drawn += part.drawn;
-      points += part.points;
-    }
-    for (const [name, target] of links.get(node) ?? []) {
+    counts.set(node, null);
+    const path = node.getAttribute("d") ?? node.getAttribute("points") ?? "";
+    const length = path.length + (node.children.length ? 0 : node.textContent.length);
+    // Everything inside inherits paint and markers. A marker in the middle is drawn at every point.
+    let drawn = (node.localName.startsWith("fe") ? filterStep : 1) + (inner.get(node) ?? 0) + length / 64;
+    let paints = 1, markers = 0, points = 1 + (path.match(/[a-z]|\d*\.?\d+/gi)?.length ?? 0);
+    for (const [name, target] of [...[...node.children].map(child => ["", child]), ...links.get(node) ?? []]) {
       const part = count(target);
-      if (name.startsWith("marker")) markers += part.drawn;
-      else if (/^(fill|stroke)$/.test(name)) paints += part.drawn;
+      if (!part && !cut) drawn = Infinity;
+      else if (!part) cut(node, name);
+      else if (name === "marker-mid") markers += part.drawn;
+      else if (/^(fill|stroke|marker-start|marker-end)$/.test(name)) paints += part.drawn;
       else drawn += part.drawn;
-      if (name === "href") points += part.points;
+      if (!name || name === "href") points += part?.points ?? 0;
     }
-    const sum = { drawn: drawn * paints + (markers && markers * points), points };
-    counts.set(node, sum);
-    return sum;
+    counts.set(node, { drawn: (drawn + markers * points) * paints, points });
+    return counts.get(node);
   };
   return count(root).drawn;
 }

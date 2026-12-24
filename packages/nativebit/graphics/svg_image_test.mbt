@@ -336,3 +336,16 @@ test "pictures inside of an SVG are decoded one at a time, each once, within a b
   assert_true(end(image(4000, 2000) + image(2000, 4000)).0 is Shown(_))
   assert_true(end(image(60000, 60000)).0 is Failed(TooComplex(_)))
 }
+
+///|
+test "an arrow that a sheet gives every path is drawn, but not in itself" {
+  let w = svg_window()
+  let svg = "<svg viewBox='0 0 4 4'><style>path{marker-end:url(#m)}</style><marker id='m' markerUnits='userSpaceOnUse' markerWidth='4' markerHeight='4' refX='1' refY='1'><path d='M0 0h2v2h-2z' fill='red'/></marker><path d='M0 2h2' stroke='blue'/></svg>"
+  let (node, status) = w.show(2, () => data("a", svg), () => (40, 40))
+  ignore(w.settle())
+  assert_true(status() is Shown(_))
+  assert_eq(
+    w.pixels.pixel(w.surface(node).unwrap(), 25, 25),
+    Some((b'\x00', b'\x00', b'\xff', b'\xff')),
+  )
+}

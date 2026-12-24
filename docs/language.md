@@ -175,3 +175,19 @@ CoreText 和 DirectWrite 使用系统段落排版。Canvas 按文字、数字和
 横向列表、标签页、树、菜单、轮播和表格的左右键按屏幕方向移动。横向滑块、分栏、抽屉和列宽拖动也随方向翻转。冻结列的 Left 指起侧，Right 指末侧。上下键和竖向滑块不变。
 
 键帽、菜单热键和代码块保持从左到右。提示、链接和描述列表值中的 ⌘K、Ctrl+K、网址、常见路径、版本号和反引号标明的代码，在从右到左的段落里只对显示文字加方向隔离，读屏名称保留原文。应用自行绘制的图片不会自动翻转。返回、前进等有方向的图标需按当前方向选择，文字中的成对尖括号由排版器处理。
+
+### 指定时区
+
+桌面用 `platform/zone` 的 `load("America/New_York")`。浏览器把
+`platform/web/zones.mjs` 的 `zoneImports` 展开到 host imports，再调
+`platform/web_services/settings` 的 `zone(name)`。传 IANA 名，不能传文件路径。
+`zone.at(Unix 秒)` 返回公历日期时间和相对 UTC 的秒数，再用应用的语言显示。
+反向调用 `zone.resolve(日期时间)`，结果是 `Unique(秒)`、跳过的 `Gap`
+或按先后排列的 `Fold(早, 晚)`，由应用决定如何处理。年份范围 1–9999。
+
+macOS、Linux 读系统 zoneinfo，限制 1 MiB，解析 TZif 2–4 的 64 位区段和
+POSIX 固定偏移、M 规则，不支持闰秒表或 J、年内日数规则。应用也可在任意平台
+给 `format/zone.parse` 同一份字节来固定版本。Windows 动态加载系统 ICU，
+浏览器用 Intl longOffset，两者反查时取钟面值及前后两天的偏移再逐一验证，
+可能遗漏两天内连续切换产生的短暂偏移。系统数据库版本可能不同。名称不合法、
+未知时区、平台或规则不支持、文件损坏、时间越界均为 `ZoneError`。

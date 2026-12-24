@@ -1,8 +1,14 @@
 // Generated file, DON'T EDIT IT
 package "z23cc/nativebit/platform/web_services/settings"
 
+import {
+  "z23cc/nativebit/format/zone",
+}
+
 // Values
 pub fn source() -> @z23cc/nativebit/services/settings.Source?
+
+pub fn zone(String) -> @zone.Zone raise @zone.ZoneError
 
 // Errors
 

@@ -1,0 +1,13 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/zone"
+
+// Values
+pub fn load(String) -> @z23cc/nativebit/format/zone.Zone raise @z23cc/nativebit/format/zone.ZoneError
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

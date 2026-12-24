@@ -1,0 +1,9 @@
+import {
+  "z23cc/nativebit/format/zone" @api,
+}
+
+supported_targets = "-all+native"
+
+options(
+  "native-stub": [ "zone.c" ],
+)

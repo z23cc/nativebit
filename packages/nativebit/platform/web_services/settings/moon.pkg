@@ -1,4 +1,5 @@
 import {
+  "z23cc/nativebit/format/zone",
   "z23cc/nativebit/services/settings" @api,
 }
 

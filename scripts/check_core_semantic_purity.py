@@ -91,6 +91,7 @@ PURE_PACKAGES = (
     f"{SDK}/words",
     f"{SDK}/testkit",
     f"{SDK}/format",
+    f"{SDK}/format/zone",
     *(f"{SDK}/format/{lang}" for lang in "es fr pt it nl ru ko ar he tr pl hi".split()),
     f"{SDK}/graphics",
     f"{SDK}/charts",

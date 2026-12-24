@@ -51,6 +51,7 @@
 | Number input | 有 | `number_input`，支持步进、范围、精度与按住连发 |
 | OTP input | 有 | `otp_input`，分格输入、整段粘贴、可遮盖 |
 | Time field | 有 | `time_field`，时、分、秒与上下午分段编辑 |
+| IANA 时区 | 有 | [系统时区和固定 TZif 数据](language.md#指定时区)，反查区分不存在和重复的钟面时间 |
 | Multi-select、Tags | 有 | `multi_select`、`tag`、`tag_group`。标签按宽度多行排布，字段随之长高；`max_lines` 限制行数，超出的合入“+N”。方向键按阅读顺序走标签，RTL 镜像 |
 | Shortcut input | 有 | `shortcut_input`、`chord_label` |
 | Range slider | 有 | `range_slider`，双滑块不交叉，可设最小间距 |

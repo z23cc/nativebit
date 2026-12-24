@@ -1,0 +1,44 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/format/zone"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn parse(Bytes) -> Zone raise ZoneError
+
+pub fn provider(String, (String, Double) -> Int32) -> Zone raise ZoneError
+
+pub fn valid_name(String) -> Bool
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror ZoneError {
+  InvalidName
+  UnknownZone
+  Unsupported
+  BadFile
+  OutOfRange
+}
+
+// Types and methods
+pub enum Resolution {
+  Gap
+  Unique(Int64)
+  Fold(Int64, Int64)
+}
+
+type Zone
+pub fn Zone::at(Self, Int64) -> Zoned raise ZoneError
+pub fn Zone::resolve(Self, @widgets.CalendarDateTime) -> Resolution raise ZoneError
+
+pub struct Zoned {
+  civil : @widgets.CalendarDateTime
+  offset_seconds : Int32
+}
+
+// Type aliases
+
+// Traits

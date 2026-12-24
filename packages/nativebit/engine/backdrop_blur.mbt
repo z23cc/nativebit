@@ -365,7 +365,8 @@ fn SceneExtState::seal_blurs(
       }
       RoundedClip(_, _, _, _, _, _, _, _, _)
       | IconQuad(_, _, _, _)
-      | BackdropBlur(_, _) => 0
+      | BackdropBlur(_, _)
+      | Turn(_, _) => 0
     }
     hash.words(
       side,

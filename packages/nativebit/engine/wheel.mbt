@@ -18,7 +18,7 @@ fn Scene::layer_root_at(self : Scene, x : Float, y : Float) -> Int32 {
       if (layer.flags & (layer_flag_exiting | layer_flag_passive)) == 0U &&
         layer.layer_idx >= cold.accepted_inert_floor &&
         self.is_valid(layer.id) &&
-        self.layer_clipped_union_contains(layer, x, y) {
+        layer.contains(x, y) {
         return layer.id.idx
       }
     }
@@ -34,7 +34,6 @@ fn Scene::offer_wheel(
   self : Scene,
   x_pt : Float,
   y_pt : Float,
-  admits : (AcceptedHitEntry, Float, Float) -> Bool,
   take : (Int32) -> Bool,
 ) -> Unit {
   let x = @nb.sanitize_float(x_pt)
@@ -49,7 +48,7 @@ fn Scene::offer_wheel(
     let e = self.accepted_hits[i]
     if (at < 0 || e.scrollable) &&
       self.is_valid(e.id) &&
-      admits(e, x, y) &&
+      e.at.contains(x, y) &&
       self.slot_has_ancestor(e.id.idx, root) {
       if at < 0 {
         at = e.id.idx
@@ -79,7 +78,7 @@ pub fn Scene::offer_wheel_ext(
   y_pt : Float,
   take : (StableId) -> Bool,
 ) -> Unit {
-  self.offer_wheel(x_pt, y_pt, (e, x, y) => self.hit_admits_ext(e, x, y), slot => {
+  self.offer_wheel(x_pt, y_pt, slot => {
     take({ idx: slot, gen: self.slot_gen[slot], })
   })
 }
@@ -93,10 +92,9 @@ fn Scene::wheel_target(
   y_pt : Float,
   dx_pt : Float,
   dy_pt : Float,
-  admits : (AcceptedHitEntry, Float, Float) -> Bool,
 ) -> Int32 {
   let mut target = -1
-  self.offer_wheel(x_pt, y_pt, admits, slot => {
+  self.offer_wheel(x_pt, y_pt, slot => {
     let (x, y) = self.max_scroll_d(slot)
     let has_room = (if dx_pt.abs() > dy_pt.abs() { x } else { y }) > 0.0
     if has_room || (target < 0 && x + y > 0.0) {

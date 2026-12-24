@@ -114,12 +114,13 @@ fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
       self.pointer_ok(id) &&
       scene.accepted_node(id) is Some(at) {
       let (x, y) = at.local_point(ev.x, ev.y)
+      let (sx, sy) = at.map.scale()
       let ev = {
         ..ev,
         x,
         y,
-        dx: ev.dx / Float::from_double(at.map.sx),
-        dy: ev.dy / Float::from_double(at.map.sy),
+        dx: ev.dx / Float::from_double(sx),
+        dy: ev.dy / Float::from_double(sy),
       }
       self.invoke_app(() => took.val = handler(ev))
     }

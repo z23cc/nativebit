@@ -99,10 +99,10 @@ fn geom_scene_viewport(snap : @engine.InspectorSnapshot) -> @nb.Rect? {
   if geom_clean_rect(root.layout_rect) is Some(r) {
     return Some(r)
   }
-  if geom_clean_rect(root.presented_rect) is Some(r) {
+  if geom_clean_rect(root.cover) is Some(r) {
     return Some(r)
   }
-  if geom_clean_rect(root.clip_rect) is Some(r) {
+  if geom_clean_rect(root.clip_cover) is Some(r) {
     return Some(r)
   }
   let mut found = false
@@ -138,7 +138,7 @@ fn geom_scene_viewport(snap : @engine.InspectorSnapshot) -> @nb.Rect? {
   }
   for n in snap.nodes {
     include_rect(n.layout_rect)
-    include_rect(n.presented_rect)
+    include_rect(n.cover)
   }
   if found && max_x > min_x && max_y > min_y {
     Some(@nb.Rect::new(min_x, min_y, max_x - min_x, max_y - min_y))
@@ -212,8 +212,8 @@ pub fn inspector_geometry_layout(
     viewport_h,
     scale,
     layout_rect: geom_project_rect(node.layout_rect, sv, scale),
-    presented_rect: geom_project_rect(node.presented_rect, sv, scale),
-    clip_rect: geom_project_rect(node.clip_rect, sv, scale),
+    presented_rect: geom_project_rect(node.cover, sv, scale),
+    clip_rect: geom_project_rect(node.clip_cover, sv, scale),
   }
 }
 

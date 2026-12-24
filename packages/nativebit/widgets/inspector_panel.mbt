@@ -115,8 +115,8 @@ pub fn inspector_props(n : @engine.InspectorNode) -> Array[(String, String)] {
       "d=\{n.depth} layer=\{n.layer_idx} exit=\{n.exiting} inert=\{n.inert}",
     ),
     ("Layout Rect", inspector_rect(n.layout_rect)),
-    ("Presented Rect", inspector_rect(n.presented_rect)),
-    ("Clip Rect", inspector_rect(n.clip_rect)),
+    ("Presented Rect", inspector_rect(n.cover)),
+    ("Clip Rect", inspector_rect(n.clip_cover)),
     ("Rounded Clip", "own=\{n.rounded_clip} chain_len=\{n.rclip_len}"),
     (
       "Flags / State",
@@ -367,7 +367,7 @@ pub fn Ui::inspector_panel(
       () => {
         match picked() {
           Some(n) =>
-            "Selected #\{n.id.idx} (\{inspector_kind(n)}) pres=\{inspector_rect(n.presented_rect)}"
+            "Selected #\{n.id.idx} (\{inspector_kind(n)}) pres=\{inspector_rect(n.cover)}"
           None => "No nodes in snapshot"
         }
       },

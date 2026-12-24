@@ -24,7 +24,7 @@ priv struct SpringState {
   last_seen_gen : Array[UInt32]
   exit_done_dispatched : Map[UInt64, Bool]
   mut hover_latched_owner : StableId
-  mut hover_latched_region : @nb.Rect?
+  mut hover_latched_region : ShownNode?
   mut hover_latched_logical_rect : @nb.Rect?
   base_xforms : Map[UInt64, TransformStyle]
   xform_deltas : Map[UInt64, Array[TransformDelta]]
@@ -211,7 +211,7 @@ fn Scene::sweep_spring_reconcile_invariants(
       !self.is_node_interactive_in_stack(st.hover_latched_owner) ||
       (self.control_flags[st.hover_latched_owner.idx] & ctrl_disabled) != 0U
     ) {
-    self.clear_hover_latch_state(st)
+    st.clear_hover_latch()
   }
 }
 

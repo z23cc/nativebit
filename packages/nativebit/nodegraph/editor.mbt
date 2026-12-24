@@ -323,15 +323,8 @@ fn Editor::hit(
   guard scene.accepted_node(self.graph.root.id()) is Some(root) else {
     return None
   }
-  let at = (corner : Float, v : Double, k : Double) => {
-    Float::from_double(corner.to_double() + v * k)
-  }
-  self.graph.spot(
-    at(root.window_rect.x, x, root.map.sx),
-    at(root.window_rect.y, y, root.map.sy),
-    6,
-    grips,
-  )
+  let (x, y) = root.window_point(Float::from_double(x), Float::from_double(y))
+  self.graph.spot(x, y, 6, grips)
 }
 
 ///|

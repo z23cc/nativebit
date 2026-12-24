@@ -357,22 +357,12 @@ fn Scroll::reveal(
     scene.is_valid(id) &&
     scene.ax_live_is_hidden(id, p => engine_unpack(p) == parent) &&
     scene.abs_rect(parent) is Some(r) &&
-    scene.abs_rect(id) is Some(c) else {
+    scene.rect_within(id, parent) is Some(c) else {
     return
   }
   self.scroll_by(
-    scroll_delta(
-      (c.x - r.x).to_double(),
-      c.w.to_double(),
-      r.w.to_double(),
-      align,
-    ),
-    scroll_delta(
-      (c.y - r.y).to_double(),
-      c.h.to_double(),
-      r.h.to_double(),
-      align,
-    ),
+    scroll_delta(c.x.to_double(), c.w.to_double(), r.w.to_double(), align),
+    scroll_delta(c.y.to_double(), c.h.to_double(), r.h.to_double(), align),
     smooth~,
   )
 }

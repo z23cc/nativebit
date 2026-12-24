@@ -22,11 +22,8 @@ pub fn StrokeLayer::hit(
   guard self.driver.scene().accepted_node(self.node.id()) is Some(at) else {
     return None
   }
-  self.hit_window(
-    at.window_rect.x + Float::from_double(x * at.map.sx),
-    at.window_rect.y + Float::from_double(y * at.map.sy),
-    reach~,
-  )
+  let (x, y) = at.window_point(Float::from_double(x), Float::from_double(y))
+  self.hit_window(x, y, reach~)
 }
 
 ///|

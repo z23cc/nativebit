@@ -16,8 +16,11 @@ pub(all) struct InspectorNode {
   has_surface : Bool
   rounded_clip : Bool
   layout_rect : @nb.Rect
-  presented_rect : @nb.Rect
-  clip_rect : @nb.Rect
+  /// Upright boxes in the window around the node and around its clip. Only where `turned` is `None`
+  /// are they the shapes themselves.
+  cover : @nb.Rect
+  clip_cover : @nb.Rect
+  turned : ShownNode?
   rclip_start : Int32
   rclip_len : Int32
   state_mask : UInt32
@@ -87,7 +90,7 @@ pub fn InspectorSnapshot::with_stale(
 
 ///|
 /// Pick the topmost visible non-`Exiting`, non-inert node at `(x_pt, y_pt)` strictly from the
-/// frozen `InspectorSnapshot` (honoring `presented_rect ∩ clip_rect` and frozen rounded clip chains).
+/// frozen `InspectorSnapshot` (honoring turns, clips and frozen rounded clip chains).
 pub fn InspectorSnapshot::pick_node_at(
   self : InspectorSnapshot,
   x_pt : Float,
@@ -100,9 +103,12 @@ pub fn InspectorSnapshot::pick_node_at(
     if n.exiting || n.inert {
       continue
     }
-    if point_in_rect(x, y, n.clip_rect) &&
-      point_in_rect(x, y, n.presented_rect) &&
-      point_in_rclip_floats(self.rclip_floats, n.rclip_start, n.rclip_len, x, y) {
+    let round_at = ((n.rclip_start << 4) | n.rclip_len).reinterpret_as_uint()
+    let at = n.turned.unwrap_or({
+      ..ShownNode::upright(n.cover, n.clip_cover),
+      finer: FinerHit::of(Some((self.rclip_floats, round_at)), None),
+    })
+    if at.contains(x, y) {
       return n.id
     }
   }
@@ -135,13 +141,14 @@ fn Scene::collect_inspector_nodes_walk(
     Some(ar) => ar
     None => @nb.Rect::zero()
   }
-  let (presented_rect, clip_rect) = match hit_by_pk.get(pk) {
-    Some(e) => (e.rect, e.clip)
+  let hit = hit_by_pk.get(pk).map(e => e.at)
+  let (cover, clip_cover) = match hit {
+    Some(at) => (at.window_rect(), window_clip(at.map.turn, at.clip))
     None => {
       let pr = match extra_pres_opt {
         Some(m) =>
           match m.get(pk) {
-            Some(r) => r.window_rect
+            Some(r) => r.window_rect()
             None => layout_rect
           }
         None => layout_rect
@@ -186,8 +193,9 @@ fn Scene::collect_inspector_nodes_walk(
     has_surface: self.slot_has_surface(slot),
     rounded_clip: (flags & ctrl_clip_rounded) != 0U,
     layout_rect,
-    presented_rect,
-    clip_rect,
+    cover,
+    clip_cover,
+    turned: hit.filter(at => at.map.turn is Some(_)),
     rclip_start,
     rclip_len,
     state_mask: self.state_masks[slot],
@@ -415,12 +423,12 @@ fn Scene::collect_ax_scene_nodes_walk(
     None => @nb.Rect::zero()
   }
   let presented_rect = match hit_by_pk.get(pk) {
-    Some(e) => e.rect
+    Some(e) => e.at.window_rect()
     None =>
       match extra_pres_opt {
         Some(m) =>
           match m.get(pk) {
-            Some(r) => r.window_rect
+            Some(r) => r.window_rect()
             None => layout_rect
           }
         None => layout_rect

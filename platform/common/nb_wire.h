@@ -40,12 +40,15 @@
 #define NB_CAP_ALL                                                                        \
   (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BOX_FILL | \
    NB_CAP_INK_FILL | NB_CAP_SURFACE_TILE | NB_CAP_BACKDROP_BLUR | NB_CAP_STROKES)
+#define NB_CAP_TURN (1U << 9) // not in NB_CAP_ALL: a host adds it once it draws turned groups
 #define NB_EXT_ROUNDED_CLIP 1U
 #define NB_EXT_ICON_QUAD 2U
 #define NB_EXT_SURFACE_QUAD 3U
 #define NB_EXT_FILL_QUAD 4U
 #define NB_EXT_BACKDROP_BLUR 5U
 #define NB_EXT_STROKES 7U
+#define NB_EXT_TURN 8U
+#define NB_MAX_TURN_DEPTH 4
 #define NB_FILL_LINEAR 0U
 #define NB_FILL_RADIAL 1U
 #define NB_FILL_CONIC 2U
@@ -269,6 +272,31 @@ typedef struct {
   uint32_t p[10];
 } NbSidecarEntry;
 
+// `p` of an NB_EXT_TURN on a PUSH_CLIP: what is drawn up to its POP_CLIP is in flat pixels, and
+// x * xx + y * yx + tx and x * xy + y * yy + ty make window pixels of them. The clip the group begins
+// with is flat too. engine/turn_wire.mbt has the same rules.
+typedef struct {
+  float xx, xy, yx, yy, tx, ty;
+  float clip_x, clip_y, clip_w, clip_h;
+} NbTurnWire;
+
+// Returns 0 for a turn that breaks a rule.
+static inline int nb_wire_turn(const uint32_t p[10], NbTurnWire *turn) {
+  static const float most[10] = {64.0f,  64.0f,       64.0f,       64.0f,       1e9f,
+                                 1e9f,   16777216.0f, 16777216.0f, 33554432.0f, 33554432.0f};
+  float v[10];
+  double area;
+  memcpy(v, p, sizeof(v));
+  for (int i = 0; i < 10; ++i) {
+    if (!(v[i] >= (i < 8 ? -most[i] : 0.0f) && v[i] <= most[i])) {
+      return 0;
+    }
+  }
+  area = (double)v[0] * v[3] - (double)v[1] * v[2];
+  memcpy(turn, v, sizeof(v));
+  return area > 0.99 && area < 1.01;
+}
+
 // Fixed 8-byte NBEX v1 colour stop of an NB_EXT_FILL_QUAD (Little-Endian)
 typedef struct {
   float offset;
@@ -427,6 +455,7 @@ NB_STATIC_ASSERT(sizeof(NbEventHeader) == 16, "NbEventHeader must be 16 bytes");
 NB_STATIC_ASSERT(sizeof(NbSidecarHeader) == 32, "NbSidecarHeader must be 32 bytes");
 NB_STATIC_ASSERT(sizeof(NbSidecarEntry) == 48, "NbSidecarEntry must be 48 bytes");
 NB_STATIC_ASSERT(sizeof(NbSidecarStop) == 8, "NbSidecarStop must be 8 bytes");
+NB_STATIC_ASSERT(sizeof(NbTurnWire) == 40, "NbTurnWire must be the ten words of an entry");
 NB_STATIC_ASSERT(sizeof(NbDispatchEntry) == 24, "NbDispatchEntry must be 24 bytes");
 NB_STATIC_ASSERT(sizeof(NbAxHeader) == 32, "NbAxHeader must be 32 bytes");
 NB_STATIC_ASSERT(sizeof(NbAxNodeRecord) == 72, "NbAxNodeRecord must be 72 bytes");

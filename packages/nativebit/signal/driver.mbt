@@ -119,6 +119,8 @@ struct SceneDriver {
   /// Encode inputs with no dirty bit of their own, so an unchanged-frame
   /// short circuit has to compare them itself.
   mut last_scale : Float
+  /// The scale of the frame being prepared.
+  mut scale : Float
   mut last_clear : @nb.Color
   mut proposal_parent : NodeHandle?
   mut proposal_scope : Scope?
@@ -288,6 +290,7 @@ pub fn SceneDriver::new(
     packet_digest: 0UL,
     packet_digest_valid: false,
     last_scale: 0.0,
+    scale: 0.0,
     last_clear: @nb.Color::rgb(0, 0, 0),
     proposal_parent: None,
     proposal_scope: None,
@@ -743,6 +746,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
   }
 
   self.set_viewport(viewport_w, viewport_h)
+  self.scale = scale
   guard self.run_frame_work() else { return Unchanged }
   // A hidden window is drawn nothing (I2): commands and streams ran above, and
   // the view settles so it is current when the window is shown.

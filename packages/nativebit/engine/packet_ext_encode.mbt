@@ -54,13 +54,12 @@ fn[H : HostPass] Scene::encode_pass(
   let ext = scold.ensure_ext()
   ext.candidate_frame_id = 0U
   ext.candidate_caps_used = effective_caps
-  ext.candidate_rclip_child_scissor.clear()
-  ext.candidate_rclip_floats.clear()
-  ext.candidate_rclip_of.clear()
+  ext.reset_candidate_rounds()
   ext.strokes_rise = self.prune_strokes()
   ext.strokes_shown = self.accepted_strokes()
   ext.strokes_next = None
   ext.reset_candidate_blurs()
+  scold.begin_turns(fid, turn_scale(effective_caps, scale))
 
   let sidecar = SidecarEncoder::new(fid, ext.resolved_icon_epoch)
   let active_rclips : Array[Float] = []
@@ -78,6 +77,7 @@ fn[H : HostPass] Scene::encode_pass(
       scale,
       { x0: 0L, y0: 0L, x1: vw_i64, y1: vh_i64, },
       active_rclips,
+      None,
       enc,
       wrap(sidecar),
     )
@@ -145,6 +145,7 @@ fn[H : HostPass] Scene::encode_node_ext(
   scale : Float,
   clip : PixelClip,
   active_rclips : Array[Float],
+  turn : Turn?,
   enc : PacketEncoder,
   pass : H,
 ) -> Unit raise PacketError {
@@ -158,7 +159,8 @@ fn[H : HostPass] Scene::encode_node_ext(
     Some(st) => Some(st.candidate_local_xforms)
     None => None
   }
-  let m = match self.local_xform_from(xforms_opt, slot) {
+  let local_xf = self.local_xform_from(xforms_opt, slot)
+  let m = match local_xf {
     Some(lxf) => compose_node_affine(parent_m, abs_x, abs_y, w_d, h_d, lxf)
     None => parent_m
   }
@@ -167,6 +169,41 @@ fn[H : HostPass] Scene::encode_node_ext(
   let own_op = @nb.sanitize_float(rp.opacity).clamp(min=0.0, max=1.0)
   let eff_opacity : Float = (parent_opacity * own_op).clamp(min=0.0, max=1.0)
   if eff_opacity <= 0.0 {
+    return
+  }
+
+  if local_xf is Some(xf) &&
+    self.open_turn(
+      turn,
+      slot,
+      xf,
+      parent_m,
+      abs_x,
+      abs_y,
+      clip.points(scale.to_double()),
+      active_rclips,
+      max_clip_depth - enc.clip_depth,
+    )
+    is Some(opened) {
+    // The node again, now in its own group.
+    let inner = opened.push(scale.to_double(), enc, sidecar)
+    self.encode_node_ext(
+      slot,
+      parent_layout_x,
+      parent_layout_y,
+      parent_m,
+      parent_opacity,
+      st_opt,
+      ext,
+      effective_caps,
+      scale,
+      inner,
+      [],
+      Some(opened),
+      enc,
+      pass,
+    )
+    enc.pop_clip()
     return
   }
 
@@ -196,6 +233,7 @@ fn[H : HostPass] Scene::encode_node_ext(
   let ph = if py1 > py0 { py1 - py0 } else { 0L }
   // ADR-3 on the transformed box: `Affine2D` carries only translation and scale, so
   // `map_rect_d` is the exact axis-aligned box and the reach scales with the larger axis.
+  // In a turned group box and clip are both flat.
   let own_visible = node_touches_clip(
     clip,
     px0_pt,
@@ -279,7 +317,7 @@ fn[H : HostPass] Scene::encode_node_ext(
 
   let capture = pass.capture()
   if capture is Some(hosts) {
-    hosts.block(self, slot, pk, clip, px0, py0, pw, ph, scale, ext)
+    hosts.block(self, slot, pk, turn, clip, px0, py0, pw, ph, scale, ext)
   }
   let surface_opt : SurfaceSpec? = if ext.surface_specs.is_empty() {
     None
@@ -309,10 +347,14 @@ fn[H : HostPass] Scene::encode_node_ext(
       shadow_offset_x: rp.shadow_offset_x_pt * msx_f * scale,
     }
     if capture is Some(hosts) &&
-      hosts.emit(self, pk, quad, clip, eff_opacity, m, scale, ext, enc, st_opt) {
+      hosts.emit(
+        self, pk, quad, turn, clip, eff_opacity, m, scale, ext, enc, st_opt,
+      ) {
       return
     }
-    if !self.push_blurred_quad(
+    // A blur has an upright source: in a group the box shows its `bg`.
+    if !(turn is None &&
+      self.push_blurred_quad(
         slot,
         quad,
         min_ms_f * scale,
@@ -322,7 +364,7 @@ fn[H : HostPass] Scene::encode_node_ext(
         effective_caps,
         enc,
         pass,
-      ) &&
+      )) &&
       !self.push_filled_quad(
         slot,
         pk,
@@ -369,7 +411,16 @@ fn[H : HostPass] Scene::encode_node_ext(
       .to_int()
       .clamp(min=0, max=65535)
       .reinterpret_as_uint()
-    if op_u16 > 0U && clip.shows_through(squad, active_rclips, scale_d) {
+    if op_u16 > 0U &&
+      clip.shows_through(squad, active_rclips, scale_d) &&
+      (match turn {
+        Some(t) => {
+          let own : PixelClip = { x0: px0, y0: py0, x1: px1, y1: py1, }
+          own.points(scale_d).intersect(clip.points(scale_d)) is Some(seen) &&
+          t.shows(seen)
+        }
+        None => true
+      }) {
       if watch is Some(w) && (effective_caps & w.need) == w.need {
         w.encoded = self.frame_id
       }
@@ -571,23 +622,16 @@ fn[H : HostPass] Scene::encode_node_ext(
         scale_d,
         (iy + ih).ceil().to_int64(),
       )
-      child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
+      child_clip = enc.push_clip_in(
+        turn, clip, raw_cx0, raw_cy0, raw_cx1, raw_cy1,
+      )
       if child_clip.is_empty() {
         ext.candidate_rclip_child_scissor[pk] = @nb.Rect::zero()
         enc.pop_clip()
         return
       }
       // Freeze the actual intersected hardware scissor for descendants (preserving self e.clip = inherited_clip).
-      ext.candidate_rclip_child_scissor[pk] = @nb.Rect::new(
-        Float::from_double(child_clip.x0.to_double() / scale_d),
-        Float::from_double(child_clip.y0.to_double() / scale_d),
-        Float::from_double(
-          (child_clip.x1 - child_clip.x0).to_double() / scale_d,
-        ),
-        Float::from_double(
-          (child_clip.y1 - child_clip.y0).to_double() / scale_d,
-        ),
-      )
+      ext.candidate_rclip_child_scissor[pk] = child_clip.points(scale_d)
       let half_min_px = (if iw < ih { iw } else { ih }) * 0.5
       let ir_tl = clamp_d_ext(
         max_d(0.0, rp.radius.tl.to_double() * min_ms_d * scale_d - bw_px),
@@ -609,7 +653,7 @@ fn[H : HostPass] Scene::encode_node_ext(
         0.0,
         half_min_px,
       )
-      let cur_rdepth = active_rclips.length() / 8
+      let cur_rdepth = round_depth(turn, active_rclips)
       if cap_rclip_on &&
         (ir_tl > 0.0 || ir_tr > 0.0 || ir_br > 0.0 || ir_bl > 0.0) &&
         cur_rdepth < max_rounded_clip_depth {
@@ -654,7 +698,9 @@ fn[H : HostPass] Scene::encode_node_ext(
         scale_d,
         snap_edge_px_i64_d(icy_pt + ich_pt, scale_d),
       )
-      child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
+      child_clip = enc.push_clip_in(
+        turn, clip, raw_cx0, raw_cy0, raw_cx1, raw_cy1,
+      )
       if child_clip.is_empty() {
         enc.pop_clip()
         return
@@ -664,8 +710,8 @@ fn[H : HostPass] Scene::encode_node_ext(
 
   if ext.strokes is Some(sets) && sets.get(pk) is Some(set) {
     set.encode(
-      pk, abs_x, abs_y, m, eff_opacity, scale_d, child_clip, active_rclips, effective_caps,
-      ext, enc, sidecar,
+      pk, abs_x, abs_y, m, eff_opacity, scale_d, turn, child_clip, active_rclips,
+      effective_caps, ext, enc, sidecar,
     )
   }
 
@@ -740,7 +786,7 @@ fn[H : HostPass] Scene::encode_node_ext(
     }
     self.encode_node_ext(
       c, child_ox, child_oy, m, eff_opacity, st_opt, ext, effective_caps, scale,
-      child_clip, active_rclips, enc, pass,
+      child_clip, active_rclips, turn, enc, pass,
     )
     c = self.next_sibling[c]
   }

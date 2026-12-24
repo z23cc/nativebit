@@ -10,14 +10,13 @@ priv struct SceneExtState {
   mut candidate_frame_id : UInt32
   mut candidate_caps_used : UInt32
   mut negotiated_caps : UInt32
-  candidate_rclip_child_scissor : Map[UInt64, @nb.Rect]
-  accepted_rclip_child_scissor : Map[UInt64, @nb.Rect]
-  candidate_rclip_floats : Array[Float]
-  candidate_rclip_of : Map[UInt64, UInt32]
-  accepted_rclip_floats : Array[Float]
-  accepted_rclip_of : Map[UInt64, UInt32]
-  captured_rclip_floats : Array[Float]
-  hover_latched_rclip_floats : Array[Float]
+  /// The round clips of a frame. Each frame has tables of its own, and a `ShownNode` can keep them.
+  mut candidate_rclip_child_scissor : Map[UInt64, @nb.Rect]
+  mut accepted_rclip_child_scissor : Map[UInt64, @nb.Rect]
+  mut candidate_rclip_floats : Array[Float]
+  mut candidate_rclip_of : Map[UInt64, UInt32]
+  mut accepted_rclip_floats : Array[Float]
+  mut accepted_rclip_of : Map[UInt64, UInt32]
   fill_motions : Map[UInt64, FillMotion]
   mut fill_now_ns : UInt64
   mut fill_still : Bool
@@ -52,8 +51,6 @@ fn SceneExtState::new() -> SceneExtState {
     candidate_rclip_of: Map([]),
     accepted_rclip_floats: [],
     accepted_rclip_of: Map([]),
-    captured_rclip_floats: [],
-    hover_latched_rclip_floats: [],
     fill_motions: Map([]),
     fill_now_ns: 0UL,
     fill_still: false,
@@ -384,6 +381,13 @@ pub fn[P : IconPort] Scene::resolve_icons_with_port(
 }
 
 ///|
+fn SceneExtState::reset_candidate_rounds(self : SceneExtState) -> Unit {
+  self.candidate_rclip_child_scissor = Map([])
+  self.candidate_rclip_floats = []
+  self.candidate_rclip_of = Map([])
+}
+
+///|
 fn Scene::discard_ext_candidates(self : Scene) -> Unit {
   match self.cold {
     Some(scold) =>
@@ -391,9 +395,7 @@ fn Scene::discard_ext_candidates(self : Scene) -> Unit {
         Some(ext) => {
           ext.candidate_frame_id = 0U
           ext.candidate_caps_used = 0U
-          ext.candidate_rclip_child_scissor.clear()
-          ext.candidate_rclip_floats.clear()
-          ext.candidate_rclip_of.clear()
+          ext.reset_candidate_rounds()
           ext.reset_candidate_blurs()
         }
         None => ()
@@ -413,38 +415,40 @@ fn Scene::commit_ext_accepted(self : Scene) -> Unit {
           }
           if ext.candidate_frame_id == self.frame_id && self.frame_id != 0U {
             ext.negotiated_caps = ext.candidate_caps_used
-            ext.accepted_rclip_child_scissor.clear()
-            for pk, r in ext.candidate_rclip_child_scissor {
-              ext.accepted_rclip_child_scissor[pk] = r
-            }
-            ext.accepted_rclip_floats.clear()
-            for f in ext.candidate_rclip_floats {
-              ext.accepted_rclip_floats.push(f)
-            }
-            ext.accepted_rclip_of.clear()
-            for pk, packed in ext.candidate_rclip_of {
-              ext.accepted_rclip_of[pk] = packed
-            }
           } else {
             // This Accepted frame was encoded by plain Scene::encode (or had no valid ext encode
             // for self.frame_id): clear accepted ext geometry so visible square geometry matches hits.
             ext.negotiated_caps = host_cap_none
-            ext.accepted_rclip_child_scissor.clear()
-            ext.accepted_rclip_floats.clear()
-            ext.accepted_rclip_of.clear()
+            ext.reset_candidate_rounds()
             ext.reset_candidate_blurs()
           }
+          ext.accepted_rclip_child_scissor = ext.candidate_rclip_child_scissor
+          ext.accepted_rclip_floats = ext.candidate_rclip_floats
+          ext.accepted_rclip_of = ext.candidate_rclip_of
           ext.commit_blurs()
           ext.candidate_frame_id = 0U
           ext.candidate_caps_used = 0U
-          ext.candidate_rclip_child_scissor.clear()
-          ext.candidate_rclip_floats.clear()
-          ext.candidate_rclip_of.clear()
+          ext.reset_candidate_rounds()
         }
         None => ()
       }
     None => ()
   }
+}
+
+///|
+/// The round clips of the last accepted frame, and which of them cut the node in its group, for a
+/// `FinerHit`.
+fn Scene::accepted_rounds(
+  self : Scene,
+  id : StableId,
+) -> (Array[Float], UInt32)? {
+  guard self.cold is Some({ ext: Some(ext), .. }) &&
+    !ext.accepted_rclip_of.is_empty() &&
+    ext.accepted_rclip_of.get(pack_stable_id(id)) is Some(at) else {
+    return None
+  }
+  Some((ext.accepted_rclip_floats, at))
 }
 
 ///|

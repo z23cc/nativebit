@@ -459,7 +459,8 @@ fn Ui::comment_layer(
           } else if one.h > port.h &&
             self.driver.ime_caret_rect() is Some((_, caret)) &&
             scene.accepted_node(id) is Some(shown) {
-            { ..caret, y: one.y + caret.y - shown.window_rect.y, }
+            let caret = shown.map.unmap_rect(caret)
+            { ..caret, y: one.y + caret.y - shown.layout_rect.y, }
           } else {
             one
           }

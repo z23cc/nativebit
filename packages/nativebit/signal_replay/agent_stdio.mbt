@@ -213,7 +213,7 @@ fn query_inspector(replay : SignalReplay, pick : (Float, Float)?) -> String {
   if id.is_present() {
     for node in snap.nodes {
       if node.id == id {
-        let r = node.presented_rect
+        let r = node.cover
         return prefix +
           " pick=\{id.idx}:\{id.gen} key=\{node.key} rect=\{r.x},\{r.y},\{r.w},\{r.h}"
       }

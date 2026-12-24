@@ -153,8 +153,10 @@ fn upgrade_status(cur : AuditStatus, sev : AuditSeverity) -> AuditStatus {
 
 ///|
 /// Check #1 (`ClipStack`): independent decoder-side clip stack guardrail over `DecodedPacket`.
+/// `turned` holds the clip that each turned group begins with, under the ordinal of its command.
 fn audit_packet_clips(
   decoded : DecodedPacket,
+  turned : Map[Int32, @nb.Rect],
   issues : Array[AuditIssue],
 ) -> AuditStatus {
   let vw = decoded.header.viewport_w_px.to_int64()
@@ -182,6 +184,17 @@ fn audit_packet_clips(
             node: None,
             detail: "cmd=\{ci} negative clip dimensions (\{w},\{h})",
           })
+        }
+        if turned.get(ci) is Some(r) {
+          stack.push(
+            (
+              r.x.to_int64(),
+              r.y.to_int64(),
+              (r.x + r.w).to_int64(),
+              (r.y + r.h).to_int64(),
+            ),
+          )
+          continue
         }
         let (px0, py0, px1, py1) = if stack.is_empty() {
           (0L, 0L, vw, vh)
@@ -270,6 +283,7 @@ fn Scene::is_ancestor_slot(
 ///|
 priv struct ClippedHitBox {
   id : StableId
+  map : NodeMap
   x0 : Float
   y0 : Float
   x1 : Float
@@ -337,11 +351,12 @@ fn Scene::audit_interactive_geometry(
     if !is_interactive {
       continue
     }
-    match e.rect.intersect(e.clip) {
+    match e.at.rect.intersect(e.at.clip) {
       Some(cr) =>
         if cr.w > 0.0 && cr.h > 0.0 {
           boxes.push({
             id: e.id,
+            map: e.at.map,
             x0: cr.x,
             y0: cr.y,
             x1: cr.x + cr.w,
@@ -373,7 +388,9 @@ fn Scene::audit_interactive_geometry(
         break
       }
       if a.y0 < b.y1 && b.y0 < a.y1 {
-        if !self.is_ancestor_slot(a.id.idx, b.id.idx) &&
+        // The boxes of nodes that turn apart are not in the same points.
+        if a.map.same_group(b.map) &&
+          !self.is_ancestor_slot(a.id.idx, b.id.idx) &&
           !self.is_ancestor_slot(b.id.idx, a.id.idx) &&
           !self.is_slot_or_ancestor_animating_xform(a.id.idx) &&
           !self.is_slot_or_ancestor_animating_xform(b.id.idx) {
@@ -658,6 +675,15 @@ pub fn PacketDecodeError::describe(self : PacketDecodeError) -> String {
 /// Checks #2–#5 require strict same-frame `Accepted` freshness (`header.frame_id == scene.accepted_frame_id`
 /// and no post-accept reconcile/layout/scroll mutation), returning `NotApplicable("stale: ...")` otherwise.
 pub fn audit_scene(scene : Scene, packet : FixedArray[Byte]) -> AuditReport {
+  audit_scene_in(scene, packet, Map([]))
+}
+
+///|
+fn audit_scene_in(
+  scene : Scene,
+  packet : FixedArray[Byte],
+  turned : Map[Int32, @nb.Rect],
+) -> AuditReport {
   let issues : Array[AuditIssue] = []
   let decoded = decode_packet(packet) catch {
     err => {
@@ -682,7 +708,7 @@ pub fn audit_scene(scene : Scene, packet : FixedArray[Byte]) -> AuditReport {
     }
   }
   let fid = decoded.header.frame_id
-  let clip_status = audit_packet_clips(decoded, issues)
+  let clip_status = audit_packet_clips(decoded, turned, issues)
   if scene.accepted_frame_id == 0U ||
     fid != scene.accepted_frame_id ||
     scene.mutated_since_accept {
@@ -741,7 +767,7 @@ pub fn audit_scene_ext(
   sidecar_bytes : FixedArray[Byte],
   host_caps : UInt32,
 ) -> AuditReport {
-  let _ = decode_sidecar_ext(base_packet, sidecar_bytes, host_caps) catch {
+  let (_, sidecar) = decode_sidecar_ext(base_packet, sidecar_bytes, host_caps) catch {
     err => {
       let issues : Array[AuditIssue] = [
         {
@@ -765,7 +791,15 @@ pub fn audit_scene_ext(
       }
     }
   }
-  let base_rep = audit_scene(scene, base_packet)
+  let turned : Map[Int32, @nb.Rect] = Map([])
+  if sidecar is Some({ entries, .. }) {
+    for entry in entries {
+      if entry is Turn(ord, turn) {
+        turned[ord.reinterpret_as_int()] = turn.clip
+      }
+    }
+  }
+  let base_rep = audit_scene_in(scene, base_packet, turned)
   // P3.3b: Check mounted variable-height VirtualList row heights against indexed heights (> 0.5 pt -> Warn).
   let issues = base_rep.issues.copy()
   let mut clip_status = base_rep.clip_status
@@ -792,6 +826,17 @@ pub fn audit_scene_ext(
           detail,
         })
       }
+    }
+  }
+  if !base_rep.stale {
+    for id in scene.unmade_turns() {
+      packet_status = upgrade_status(packet_status, Warn)
+      issues.push({
+        check: PacketIntegrity,
+        severity: Warn,
+        node: Some(id),
+        detail: "not turned: past \{max_turn_depth} turned nodes or \{max_clip_depth} clips in each other, or stretched too far",
+      })
     }
   }
   match scene.cold {

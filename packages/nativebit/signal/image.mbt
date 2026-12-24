@@ -1407,7 +1407,10 @@ fn ImageView::wanted_side(self : ImageView, d : SceneDriver) -> Int32 {
   }
   let scale = if d.last_scale > 0.0 { d.last_scale } else { 1.0 }
   let zoom = match d.scene.settled_node(self.node.id(), d.vw, d.vh) {
-    Some(n) => n.map.sx.abs().max(n.map.sy.abs())
+    Some(n) => {
+      let (sx, sy) = n.map.scale()
+      sx.abs().max(sy.abs())
+    }
     None => 1.0
   }
   let long = (w.max(h) * scale).to_double() * zoom

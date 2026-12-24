@@ -1,17 +1,16 @@
 ///|
+/// Takes over the transforms of the frame, and how they turn nodes: all of them, or none where the plain
+/// encoder drew the frame, which knows of no transforms.
 fn Scene::commit_springs_accepted(self : Scene) -> Unit {
-  let st = match self.cold {
-    Some(scold) =>
-      match scold.springs {
-        Some(s) => s
-        None => return
-      }
-    None => return
-  }
-  // Unconditionally promote candidate_local_xforms -> accepted_local_xforms (clears stale on empty).
+  guard self.cold is Some(cold) else { return }
+  let presented = cold.turns.frame == self.frame_id
+  cold.accepted_turns = if presented { cold.turns } else { no_turns }
+  guard cold.springs is Some(st) else { return }
   st.accepted_local_xforms.clear()
-  for pk, xf in st.candidate_local_xforms {
-    st.accepted_local_xforms[pk] = xf
+  if presented {
+    for pk, xf in st.candidate_local_xforms {
+      st.accepted_local_xforms[pk] = xf
+    }
   }
   // Retire ONLY channels that were TerminalAwaitingAccept in this accepted candidate submission.
   for key in st.submitted_terminal_keys {
@@ -69,9 +68,10 @@ fn Scene::publish_node_snapshot_presented(
   slot : Int32,
   parent_layout_x : Double,
   parent_layout_y : Double,
-  parent_m : Affine2D,
+  around : NodeMap,
   clip : @nb.Rect,
   st_opt : SpringState?,
+  turns : FrameTurns,
 ) -> Unit {
   if clip.is_empty() {
     return
@@ -85,10 +85,26 @@ fn Scene::publish_node_snapshot_presented(
     Some(st) => Some(st.accepted_local_xforms)
     None => None
   }
-  let m = match self.local_xform_from(xforms_opt, slot) {
-    Some(lxf) => compose_node_affine(parent_m, abs_x_d, abs_y_d, w_d, h_d, lxf)
-    None => parent_m
+  // What nothing transforms shares the map of what is around it.
+  let (map, clip) = match self.local_xform_from(xforms_opt, slot) {
+    Some(xf) => {
+      let { flat, turn, } = around
+      let (turn, clip) = self.enter_turn(
+        turns,
+        turn,
+        slot,
+        Some(xf),
+        flat,
+        abs_x_d,
+        abs_y_d,
+        clip,
+      )
+      let flat = compose_node_affine(flat, abs_x_d, abs_y_d, w_d, h_d, xf)
+      ({ flat, turn, }, clip)
+    }
+    None => (around, clip)
   }
+  let m = map.flat
   let (px, py, pw, ph) = m.map_rect_d(abs_x_d, abs_y_d, w_d, h_d)
   let node_rect = @nb.Rect::new(
     Float::from_double(px),
@@ -140,49 +156,20 @@ fn Scene::publish_node_snapshot_presented(
     clip
   }
   let (child_ox, child_oy) = self.child_origin_d(slot, abs_x_d, abs_y_d)
-  let mut text_ox = node_rect.x
-  let mut text_oy = node_rect.y
-  if (flags & ctrl_text_input) != 0U {
-    let ts = self.text_slot[slot]
-    if ts >= 0 && ts < self.alive.length() && self.alive[ts] {
-      let tr = self.rects[ts]
-      let tst = self.layouts[ts]
-      let t_abs_x = child_ox + tr.x.to_double()
-      let t_abs_y = child_oy + tr.y.to_double()
-      let tm = match self.local_xform_from(xforms_opt, ts) {
-        Some(tlxf) =>
-          compose_node_affine(
-            m,
-            t_abs_x,
-            t_abs_y,
-            tr.w.to_double(),
-            tr.h.to_double(),
-            tlxf,
-          )
-        None => m
-      }
-      let tbw = max_f(0.0, @nb.sanitize_float(tst.border_width)).to_double()
-      let tpad_l = max_f(0.0, @nb.sanitize_float(tst.pad_l)).to_double() + tbw
-      let tpad_t = max_f(0.0, @nb.sanitize_float(tst.pad_t)).to_double() + tbw
-      let (tsx, tsy) = self.effective_scroll(ts)
-      let (ax, ay) = tm.map_point(
-        t_abs_x + tpad_l - tsx,
-        t_abs_y + tpad_t - tsy,
-      )
-      text_ox = Float::from_double(ax)
-      text_oy = Float::from_double(ay)
-    } else {
-      let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() + bw_d
-      let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() + bw_d
-      let (ax, ay) = m.map_point(child_ox + pad_l, child_oy + pad_t)
-      text_ox = Float::from_double(ax)
-      text_oy = Float::from_double(ay)
-    }
-  }
+  let id : StableId = { idx: slot, gen: self.slot_gen[slot], }
   self.accepted_hits.push({
-    id: { idx: slot, gen: self.slot_gen[slot], },
-    rect: node_rect,
-    clip,
+    id,
+    at: {
+      rect: node_rect,
+      clip,
+      finer: FinerHit::of(self.accepted_rounds(id), map.turn),
+      layout_rect: if m.is_identity() {
+        node_rect
+      } else {
+        laid_out_rect(abs_x_d, abs_y_d, r)
+      },
+      map,
+    },
     has_action,
     action_scope: self.action_scope[slot],
     action_slot: self.action_slot[slot],
@@ -190,15 +177,17 @@ fn Scene::publish_node_snapshot_presented(
     control_flags: flags,
     has_style_deltas: self.style_ids[slot] >= 0 ||
     self.has_xform_deltas_for(st_opt, slot),
-    text_origin_x: text_ox,
-    text_origin_y: text_oy,
-    inner_clip: child_clip,
-    layout_rect: if m.is_identity() {
-      node_rect
+    text: if (flags & ctrl_text_input) != 0U {
+      let ts = self.text_slot[slot]
+      let ts = if ts >= 0 && ts < self.alive.length() && self.alive[ts] {
+        ts
+      } else {
+        slot
+      }
+      Some(self.text_in(ts, self.accepted_xforms(), @nb.Rect::zero()).0)
     } else {
-      laid_out_rect(abs_x_d, abs_y_d, r)
+      None
     },
-    map: m,
   })
   if child_clip.is_empty() {
     return
@@ -206,7 +195,7 @@ fn Scene::publish_node_snapshot_presented(
   let mut c = self.first_child[slot]
   while c >= 0 {
     self.publish_node_snapshot_presented(
-      c, child_ox, child_oy, m, child_clip, st_opt,
+      c, child_ox, child_oy, map, child_clip, st_opt, turns,
     )
     c = self.next_sibling[c]
   }
@@ -216,13 +205,13 @@ fn Scene::publish_node_snapshot_presented(
 /// `id` as the frame accepted just now shows it, kept for later when no hit entry does.
 fn Scene::freeze_shown(self : Scene, id : StableId, vp : @nb.Rect) -> ShownNode {
   guard self.cold is Some({ springs: Some(st), .. }) else {
-    return self.shown_in(id.idx, Laid, vp)
+    return self.shown_accepted(id, vp)
   }
   let pk = pack_stable_id(id)
   match st.accepted_extra.get(pk) {
     Some(n) => n
     None => {
-      let n = self.shown_in(id.idx, Frame(st.accepted_local_xforms), vp)
+      let n = self.shown_accepted(id, vp)
       st.accepted_extra[pk] = n
       n
     }
@@ -249,11 +238,18 @@ pub fn Scene::on_submit_result_presented(
     return
   }
   self.clear_dirty(dirty_paint | dirty_scroll)
+  self.accept_presented(
+    max_f(0.0, @nb.sanitize_float(viewport_w_pt)),
+    max_f(0.0, @nb.sanitize_float(viewport_h_pt)),
+  )
+  let _ = self.refresh_hover_presented()
+}
+
+///|
+/// Takes over all that the frame said of where things are, and drops all that the one before did.
+fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
   self.commit_springs_accepted()
   self.commit_ext_accepted()
-
-  let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
-  let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   let vp = @nb.Rect::new(0.0, 0.0, vw, vh)
   let scold = self.ensure_cold()
   let st_opt = scold.springs
@@ -289,10 +285,10 @@ pub fn Scene::on_submit_result_presented(
     }
   }
 
-  match st_opt {
-    Some(st) => st.accepted_extra.clear()
-    None => ()
+  if st_opt is Some(st) {
+    st.accepted_extra.clear()
   }
+  let turns = scold.accepted_turns
   if scold.has_layer_stack && self.is_valid(self.root) {
     scold.accepted_layers.clear()
     scold.accepted_inert_floor = scold.inert_floor
@@ -303,50 +299,34 @@ pub fn Scene::on_submit_result_presented(
         continue
       }
       let exiting = (layer.flags & layer_flag_exiting) != 0U
-      let r = self.rects[layer.id.idx]
-      let lrect = @nb.Rect::new(r.x, r.y, r.w, r.h)
       let hit_start = self.accepted_hits.length()
       if li >= scold.inert_floor && !exiting {
         self.publish_node_snapshot_presented(
           layer.id.idx,
           0.0,
           0.0,
-          Affine2D::identity(),
+          upright,
           vp,
           st_opt,
+          turns,
         )
       }
       let hit_end = self.accepted_hits.length()
-      let (clipped_regions, clipped_region_ids) = self.collect_layer_clipped_regions(
-        layer.id.idx,
-        hit_start,
-        hit_end,
-      )
+      let regions = self.collect_layer_regions(layer.id.idx, hit_start, hit_end)
       let anchor_id = if layer.has_anchor_rect && layer.anchor.anchor_key != 0UL {
         self.find_unique_by_key(layer.anchor.anchor_key)
       } else {
         StableId::invalid()
-      }
-      // Also freeze ancestor-clipped presented rect of layer wrapper itself (for empty-hit fallback)
-      let layer_pres_raw = match st_opt {
-        Some(st) =>
-          self.shown_in(layer.id.idx, Frame(st.accepted_local_xforms), vp).window_rect
-        None => lrect
-      }
-      let layer_pres = match layer_pres_raw.intersect(vp) {
-        Some(cr) => cr
-        None => @nb.Rect::zero()
       }
       scold.accepted_layers.push({
         id: layer.id,
         layer_idx: li,
         flags: layer.flags,
         logical_parent_layer: layer.logical_parent_layer,
-        rect: layer_pres,
+        at: self.shown_accepted(layer.id, vp),
         anchor_id,
         anchor_region: self.anchor_region(layer, vp),
-        clipped_regions,
-        clipped_region_ids,
+        regions,
         action_scope: layer.action_scope,
         action_slot: layer.action_slot,
       })
@@ -356,9 +336,10 @@ pub fn Scene::on_submit_result_presented(
       self.root.idx,
       0.0,
       0.0,
-      Affine2D::identity(),
+      upright,
       vp,
       st_opt,
+      turns,
     )
   }
 
@@ -366,6 +347,4 @@ pub fn Scene::on_submit_result_presented(
   if st_opt is Some(_) && self.is_valid(self.focused_node) {
     self.freeze_shown(self.focused_node, vp) |> ignore
   }
-
-  let _ = self.refresh_hover_presented()
 }

@@ -20,8 +20,8 @@ fn Scene::refresh_hover_ext(self : Scene) -> Bool {
 }
 
 ///|
-/// Runtime-only pointer dispatcher honoring rounded clip admission and value-copied captured
-/// rounded-clip shapes across `Down` -> `Move` -> `Up` (even across intervening `Accepted` frames).
+/// Runtime-only pointer dispatcher. What a press captured stays as the frame of the press showed it
+/// from `Down` to `Up`, even across `Accepted` frames.
 /// Unreachable from `examples/web_preview.wasm`.
 pub fn Scene::apply_pointer_ext(
   self : Scene,
@@ -53,39 +53,13 @@ pub fn Scene::apply_pointer_ext(
       match self.hit_test_click_accepted_ext(x, y) {
         BlockedDisabled => {
           self.clear_pointer_capture()
-          self.clear_captured_rclip()
           let _ = self.set_hovered(StableId::invalid())
           NoOp
         }
         Hit(e) => {
-          let prev_cap = self.captured_pointer
-          self.captured_pointer = e.id
-          self.captured_seq_id = seq_id
-          self.captured_rect = e.rect
-          self.captured_clip = e.clip
-          self.captured_action_scope = e.action_scope
-          self.captured_action_slot = e.action_slot
-          self.captured_control_flags = e.control_flags
-          self.captured_text_origin_x = e.text_origin_x
-          self.captured_text_origin_y = e.text_origin_y
-          self.captured_inner_clip = e.inner_clip
-          self.pointer_in_captured = true
-          self.snapshot_captured_rclip(e.id)
-          let _ = self.sync_id_and_mark_paint(prev_cap)
-          let _ = self.sync_id_and_mark_paint(e.id)
+          let outcome = self.capture_hit(e, seq_id, x, y)
           let _ = self.refresh_hover_ext()
-          if (e.control_flags & ctrl_text_input) != 0U {
-            TextInputDown(
-              e.id,
-              x,
-              y,
-              e.text_origin_x,
-              e.text_origin_y,
-              e.inner_clip,
-            )
-          } else {
-            Captured(e.id, e.action_scope, e.action_slot)
-          }
+          outcome
         }
         Miss =>
           match self.hit_test_interactive_accepted_ext(x, y) {
@@ -94,38 +68,17 @@ pub fn Scene::apply_pointer_ext(
                 (se.control_flags & ctrl_text_input) != 0U ||
                 se.has_style_deltas
               ) => {
-              let prev_cap = self.captured_pointer
-              self.captured_pointer = se.id
-              self.captured_seq_id = seq_id
-              self.captured_rect = se.rect
-              self.captured_clip = se.clip
-              self.captured_action_scope = -1
-              self.captured_action_slot = -1
-              self.captured_control_flags = se.control_flags
-              self.captured_text_origin_x = se.text_origin_x
-              self.captured_text_origin_y = se.text_origin_y
-              self.captured_inner_clip = se.inner_clip
-              self.pointer_in_captured = true
-              self.snapshot_captured_rclip(se.id)
-              let _ = self.sync_id_and_mark_paint(prev_cap)
-              let _ = self.sync_id_and_mark_paint(se.id)
+              let outcome = self.capture_hit(
+                { ..se, action_scope: -1, action_slot: -1, },
+                seq_id,
+                x,
+                y,
+              )
               let _ = self.refresh_hover_ext()
-              if (se.control_flags & ctrl_text_input) != 0U {
-                TextInputDown(
-                  se.id,
-                  x,
-                  y,
-                  se.text_origin_x,
-                  se.text_origin_y,
-                  se.inner_clip,
-                )
-              } else {
-                NoOp
-              }
+              outcome
             }
             _ => {
               self.clear_pointer_capture()
-              self.clear_captured_rclip()
               self.captured_seq_id = seq_id
               let _ = self.refresh_hover_ext()
               NoOp
@@ -137,28 +90,9 @@ pub fn Scene::apply_pointer_ext(
       self.last_pointer_x = x
       self.last_pointer_y = y
       self.has_pointer_pos = true
-      if self.captured_pointer.is_present() {
-        let inside = point_in_rect(x, y, self.captured_rect) &&
-          point_in_rect(x, y, self.captured_clip) &&
-          self.point_in_captured_rclip(x, y)
-        if inside != self.pointer_in_captured {
-          self.pointer_in_captured = inside
-          let _ = self.sync_id_and_mark_paint(self.captured_pointer)
-        }
-        if (self.captured_control_flags & ctrl_text_input) != 0U {
-          let _ = self.refresh_hover_ext()
-          return TextInputDrag(
-            self.captured_pointer,
-            x,
-            y,
-            self.captured_text_origin_x,
-            self.captured_text_origin_y,
-            self.captured_inner_clip,
-          )
-        }
-      }
+      let outcome = self.move_captured(x, y)
       let _ = self.refresh_hover_ext()
-      NoOp
+      outcome
     }
     Up => {
       self.last_pointer_x = x
@@ -168,36 +102,13 @@ pub fn Scene::apply_pointer_ext(
         let _ = self.refresh_hover_ext()
         return NoOp
       }
-      let cap = self.captured_pointer
-      let cap_rect = self.captured_rect
-      let cap_clip = self.captured_clip
-      let cap_scope = self.captured_action_scope
-      let cap_slot = self.captured_action_slot
-      let cap_flags = self.captured_control_flags
-      let cap_rclip_ok = self.point_in_captured_rclip(x, y)
-      self.clear_pointer_capture()
-      self.clear_captured_rclip()
+      let outcome = self.release_captured(x, y)
       let _ = self.refresh_hover_ext()
-      if (cap_flags & ctrl_text_input) != 0U {
-        return NoOp
-      }
-      guard cap.is_present() && cap_slot >= 0 else { return NoOp }
-      if self.is_valid(cap) &&
-        (self.control_flags[cap.idx] & ctrl_disabled) != 0U {
-        return NoOp
-      }
-      if point_in_rect(x, y, cap_rect) &&
-        point_in_rect(x, y, cap_clip) &&
-        cap_rclip_ok {
-        ClickCompleted(cap, cap_scope, cap_slot)
-      } else {
-        NoOp
-      }
+      outcome
     }
     Cancel =>
       if seq_id != 0U && seq_id == self.captured_seq_id {
         self.clear_pointer_capture()
-        self.clear_captured_rclip()
         Cancelled
       } else {
         NoOp
@@ -239,10 +150,7 @@ pub fn Scene::apply_scroll_ext(
 
   let slot = match target {
     Some(id) => if self.is_valid(id) { id.idx } else { -1 }
-    None =>
-      self.wheel_target(x_pt, y_pt, dx_pt, dy_pt, (e, x, y) => {
-        self.hit_admits_ext(e, x, y)
-      })
+    None => self.wheel_target(x_pt, y_pt, dx_pt, dy_pt)
   }
   let shown = if slot >= 0 {
     self.accepted_node({ idx: slot, gen: self.slot_gen[slot], })
@@ -250,8 +158,10 @@ pub fn Scene::apply_scroll_ext(
     None
   }
   let (dx_pt, dy_pt) = match shown {
-    Some({ map: { sx, sy, .. }, .. }) =>
+    Some({ map, .. }) => {
+      let (sx, sy) = map.scale()
       (dx_pt / Float::from_double(sx), dy_pt / Float::from_double(sy))
+    }
     None => (dx_pt, dy_pt)
   }
   let moved = self.scroll_by_wheel(slot, dx_pt, dy_pt)
@@ -334,14 +244,12 @@ pub fn Scene::apply_scroll_ext(
 }
 
 ///|
-/// Atomically cancel any active pointer capture (including captured rounded-clip snapshot)
-/// and clear hover / hover-latch state before presenting a synchronous native context menu
+/// Atomically cancel any active pointer capture and clear hover / hover-latch state before presenting a synchronous native context menu
 /// (`docs/phase3-spec.md` §2.2.1). Returns the previously captured `seq_id` (or `0U`).
 /// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).
 pub fn Scene::cancel_active_pointer_and_hover(self : Scene) -> UInt32 {
   let prev_seq = self.captured_seq_id
   self.clear_pointer_capture()
-  self.clear_captured_rclip()
   self.has_pointer_pos = false
   let _ = self.set_hovered(StableId::invalid())
   self.clear_hover_latch()
@@ -349,12 +257,12 @@ pub fn Scene::cancel_active_pointer_and_hover(self : Scene) -> UInt32 {
 }
 
 ///|
-/// Absolute rect of the current pointer capture as hit-tested against the accepted frame
-/// (zero when nothing is captured).
+/// The upright box in the window around what the press in progress captured, as the frame of the press
+/// showed it (zero when nothing is captured).
 /// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).
 pub fn Scene::captured_rect(self : Scene) -> @nb.Rect {
-  if self.is_valid(self.captured_pointer) {
-    self.captured_rect
+  if self.is_valid(self.captured_pointer) && self.captured_hit is Some(e) {
+    e.at.window_rect()
   } else {
     @nb.Rect::zero()
   }

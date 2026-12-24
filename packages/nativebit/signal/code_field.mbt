@@ -557,7 +557,7 @@ fn SceneDriver::code_page(
 fn SceneDriver::code_glyph_offset(
   self : SceneDriver,
   id : @engine.StableId,
-  at : @engine.ShownText,
+  at : @engine.NodeMap,
   x : Float,
   y : Float,
 ) -> Int32? {
@@ -569,7 +569,7 @@ fn SceneDriver::code_glyph_offset(
     self.input_shaper is Some(shaper) else {
     return Some(off)
   }
-  let (x, y) = at.local_point(x, y)
+  let (x, y) = at.unmap_point(x, y)
   match
     @engine.hit_test_glyph_visual_text(
       shaper,

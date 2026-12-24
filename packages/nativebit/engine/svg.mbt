@@ -531,7 +531,8 @@ pub fn nbfp_to_svg_ext(
         entry_by_ord[ord.reinterpret_as_int()] = e
       IconQuad(ord, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
       SurfaceQuad(ord, _, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
-      Strokes(ord, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
+      Strokes(ord, _, _) | Turn(ord, _) =>
+        entry_by_ord[ord.reinterpret_as_int()] = e
       FillQuad(ord, _, _)
       | FillBorder(ord, _, _)
       | FillText(ord, _, _)
@@ -580,13 +581,26 @@ pub fn nbfp_to_svg_ext(
   }
 
   let mut next_clip_id = 0
+  // For each open clip the turn that is on in it.
+  let turns : Array[PacketTurn?] = []
   for ci = 0; ci < decoded.cmds.length(); ci = ci + 1 {
     match decoded.cmds[ci] {
       PushClip(_, _, _, _, _) => {
-        buf.write_string("<g clip-path=\"url(#c\{next_clip_id})\">")
+        let around = turns.last().unwrap_or(None)
+        if entry_by_ord.get(ci) is Some(Turn(_, turn)) {
+          // What cuts the group is open around it already.
+          write_turn_svg(around, turn, buf)
+          turns.push(Some(turn))
+        } else {
+          buf.write_string("<g clip-path=\"url(#c\{next_clip_id})\">")
+          turns.push(around)
+        }
         next_clip_id = next_clip_id + 1
       }
-      PopClip => buf.write_string("</g>")
+      PopClip => {
+        ignore(turns.pop())
+        buf.write_string("</g>")
+      }
       DrawQuadRange(first, count) =>
         match entry_by_ord.get(ci) {
           Some(IconQuad(_, icon_id, tint, op_u16)) => {

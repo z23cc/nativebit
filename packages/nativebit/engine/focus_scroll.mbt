@@ -68,9 +68,9 @@ fn Scene::reveal_focus(
       self.layouts[i].overflow is Clip &&
       self.text_slot[i] != id.idx {
       let parent : StableId = { idx: i, gen: self.slot_gen[i], }
-      if self.abs_rect(id) is Some(r) && self.abs_rect(parent) is Some(p) {
-        let dx = focus_shift(r.x - p.x, r.w, p.w)
-        let dy = focus_shift(r.y - p.y, r.h, p.h)
+      if self.rect_within(id, parent) is Some(r) {
+        let dx = focus_shift(r.x, r.w, self.rects[i].w)
+        let dy = focus_shift(r.y, r.h, self.rects[i].h)
         if dx != 0.0 || dy != 0.0 {
           self.apply_scroll_request(
             parent,

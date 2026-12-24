@@ -334,21 +334,15 @@ fn MeasureCache2::empty() -> MeasureCache2 {
 #derive(Eq, Debug)
 pub(all) struct AcceptedHitEntry {
   id : StableId
-  rect : @nb.Rect
-  clip : @nb.Rect
+  at : ShownNode
   has_action : Bool
   action_scope : Int32
   action_slot : Int32
   scrollable : Bool
   control_flags : UInt32
   has_style_deltas : Bool
-  // Frozen text-origin & content clip for `ctrl_text_input` drag-selection (C4)
-  text_origin_x : Float
-  text_origin_y : Float
-  inner_clip : @nb.Rect
-  /// The node as it was laid out, and what put it at `rect`.
-  layout_rect : @nb.Rect
-  map : Affine2D
+  /// `Scene::accepted_text`, for `ctrl_text_input`.
+  text : NodeMap?
 }
 
 ///|
@@ -523,14 +517,8 @@ struct Scene {
   mut pointer_in_captured : Bool
   mut captured_pointer : StableId
   mut captured_seq_id : UInt32
-  mut captured_rect : @nb.Rect
-  mut captured_clip : @nb.Rect
-  mut captured_action_scope : Int32
-  mut captured_action_slot : Int32
-  mut captured_control_flags : UInt32
-  mut captured_text_origin_x : Float
-  mut captured_text_origin_y : Float
-  mut captured_inner_clip : @nb.Rect
+  /// `captured_pointer` in the frame the press was in, with no action when it has only a look for one.
+  mut captured_hit : AcceptedHitEntry?
   mut inertia_target : StableId
   mut inertia_vx : Float
   mut inertia_vy : Float
@@ -625,14 +613,7 @@ pub fn Scene::new() -> Scene {
     pointer_in_captured: false,
     captured_pointer: StableId::invalid(),
     captured_seq_id: 0U,
-    captured_rect: @nb.Rect::zero(),
-    captured_clip: @nb.Rect::zero(),
-    captured_action_scope: -1,
-    captured_action_slot: -1,
-    captured_control_flags: 0U,
-    captured_text_origin_x: 0.0,
-    captured_text_origin_y: 0.0,
-    captured_inner_clip: @nb.Rect::zero(),
+    captured_hit: None,
     inertia_target: StableId::invalid(),
     inertia_vx: 0.0,
     inertia_vy: 0.0,

@@ -9,8 +9,9 @@ pub(all) enum PointerOutcome {
   NoOp
   Captured(StableId, Int32, Int32)
   ClickCompleted(StableId, Int32, Int32)
-  TextInputDown(StableId, Float, Float, Float, Float, @nb.Rect)
-  TextInputDrag(StableId, Float, Float, Float, Float, @nb.Rect)
+  /// The field, and where the pointer is in the points of its text (`Scene::accepted_text`).
+  TextInputDown(StableId, Float, Float)
+  TextInputDrag(StableId, Float, Float)
   Cancelled
 }
 
@@ -394,7 +395,7 @@ pub fn Scene::apply_key(
         (e.control_flags & ctrl_disabled) == 0U &&
         (live_flags & ctrl_focusable) != 0U &&
         (live_flags & ctrl_disabled) == 0U &&
-        e.rect.intersect(e.clip) is Some(_) {
+        e.at.is_shown() {
         order.push(e.id.idx)
       }
     }
@@ -461,6 +462,10 @@ pub fn Scene::publish_accepted_snapshot(
 ) -> Unit {
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
+  if self.cold is Some({ accept_presented: Some(accept), .. }) {
+    accept(self, vw, vh)
+    return
+  }
   // ADR-1: nothing frozen inside `AcceptedHitEntry` can have moved unless `dirty_hit` was
   // set or the viewport resized, so the existing snapshot is still exact. The accepted
   // generation, viewport and pending scroll-action table are promoted either way; only the
@@ -542,43 +547,32 @@ fn Scene::publish_node_snapshot(
   }
   let (child_ox, child_oy) = self.child_origin_d(slot, abs_x_d, abs_y_d)
   // C4: Freeze exact text origin (abs + border + pad - scroll) for ctrl_text_input drag-selection.
-  let mut text_ox = abs_x
-  let mut text_oy = abs_y
-  if (flags & ctrl_text_input) != 0U {
+  let text : NodeMap? = if (flags & ctrl_text_input) != 0U {
     let ts = self.text_slot[slot]
-    if ts >= 0 && ts < self.alive.length() && self.alive[ts] {
+    let (tx, ty) = if ts >= 0 && ts < self.alive.length() && self.alive[ts] {
       let tr = self.rects[ts]
-      let tst = self.layouts[ts]
-      let tbw = max_f(0.0, @nb.sanitize_float(tst.border_width)).to_double()
-      let tpad_l = max_f(0.0, @nb.sanitize_float(tst.pad_l)).to_double() + tbw
-      let tpad_t = max_f(0.0, @nb.sanitize_float(tst.pad_t)).to_double() + tbw
-      let (tsx, tsy) = self.effective_scroll(ts)
-      text_ox = Float::from_double(child_ox + tr.x.to_double() + tpad_l - tsx)
-      text_oy = Float::from_double(child_oy + tr.y.to_double() + tpad_t - tsy)
+      self.text_start_d(
+        ts,
+        child_ox + tr.x.to_double(),
+        child_oy + tr.y.to_double(),
+      )
     } else {
-      let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
-        bw.to_double()
-      let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() +
-        bw.to_double()
-      text_ox = Float::from_double(child_ox + pad_l)
-      text_oy = Float::from_double(child_oy + pad_t)
+      self.text_start_d(slot, abs_x_d, abs_y_d)
     }
+    Some({ ..upright, flat: { ..laid_out, tx, ty, }, })
+  } else {
+    None
   }
   self.accepted_hits.push({
     id: { idx: slot, gen: self.slot_gen[slot], },
-    rect: node_rect,
-    clip,
+    at: ShownNode::upright(node_rect, clip),
     has_action,
     action_scope: self.action_scope[slot],
     action_slot: self.action_slot[slot],
     scrollable,
     control_flags: flags,
     has_style_deltas: self.style_ids[slot] >= 0,
-    text_origin_x: text_ox,
-    text_origin_y: text_oy,
-    inner_clip: child_clip,
-    layout_rect: node_rect,
-    map: laid_out,
+    text,
   })
   if child_clip.is_empty() {
     return
@@ -591,19 +585,21 @@ fn Scene::publish_node_snapshot(
 }
 
 ///|
-/// The displayed text origin includes border, padding and scroll. A selection
-/// can extend outside the field, so look up the captured id, not the pointer.
-pub fn Scene::accepted_text_origin(
+/// Where the first line of the text of `slot` begins, laid out at `(x, y)`: inside its border and
+/// padding, and scrolled.
+fn Scene::text_start_d(
   self : Scene,
-  id : StableId,
-) -> (Float, Float)? {
-  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
-    let e = self.accepted_hits[i]
-    if e.id == id && (e.control_flags & ctrl_text_input) != 0U {
-      return Some((e.text_origin_x, e.text_origin_y))
-    }
-  }
-  None
+  slot : Int32,
+  x : Double,
+  y : Double,
+) -> (Double, Double) {
+  let st = self.layouts[slot]
+  let (x, y) = self.child_origin_d(slot, x, y)
+  let edge = max_f(0.0, @nb.sanitize_float(st.border_width)).to_double()
+  (
+    x + max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() + edge,
+    y + max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() + edge,
+  )
 }
 
 ///|
@@ -621,7 +617,7 @@ fn Scene::hit_test_entry_accepted(
     if require_action && !e.has_action {
       continue
     }
-    if point_in_rect(x, y, e.clip) && point_in_rect(x, y, e.rect) {
+    if e.at.contains(x, y) {
       return Some(e)
     }
   }
@@ -652,7 +648,7 @@ fn Scene::hit_test_click_accepted(
   let y = @nb.sanitize_float(y_pt)
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if !point_in_rect(x, y, e.clip) || !point_in_rect(x, y, e.rect) {
+    if !e.at.contains(x, y) {
       continue
     }
     if (e.control_flags & ctrl_disabled) != 0U {
@@ -675,7 +671,7 @@ fn Scene::hit_test_focus_accepted(
   let y = @nb.sanitize_float(y_pt)
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if !point_in_rect(x, y, e.clip) || !point_in_rect(x, y, e.rect) {
+    if !e.at.contains(x, y) {
       continue
     }
     if (e.control_flags & ctrl_disabled) != 0U {
@@ -704,7 +700,7 @@ fn Scene::hit_test_interactive_accepted(
     if !interactive {
       continue
     }
-    if point_in_rect(x, y, e.clip) && point_in_rect(x, y, e.rect) {
+    if e.at.contains(x, y) {
       return Some(e)
     }
   }
@@ -749,33 +745,9 @@ pub fn Scene::apply_pointer(
           NoOp
         }
         Hit(e) => {
-          let prev_cap = self.captured_pointer
-          self.captured_pointer = e.id
-          self.captured_seq_id = seq_id
-          self.captured_rect = e.rect
-          self.captured_clip = e.clip
-          self.captured_action_scope = e.action_scope
-          self.captured_action_slot = e.action_slot
-          self.captured_control_flags = e.control_flags
-          self.captured_text_origin_x = e.text_origin_x
-          self.captured_text_origin_y = e.text_origin_y
-          self.captured_inner_clip = e.inner_clip
-          self.pointer_in_captured = true
-          let _ = self.sync_id_and_mark_paint(prev_cap)
-          let _ = self.sync_id_and_mark_paint(e.id)
+          let outcome = self.capture_hit(e, seq_id, x, y)
           let _ = self.refresh_hover()
-          if (e.control_flags & ctrl_text_input) != 0U {
-            TextInputDown(
-              e.id,
-              x,
-              y,
-              e.text_origin_x,
-              e.text_origin_y,
-              e.inner_clip,
-            )
-          } else {
-            Captured(e.id, e.action_scope, e.action_slot)
-          }
+          outcome
         }
         Miss =>
           // No clickable ancestor; allow ctrl_text_input or pure style-delta target to capture
@@ -785,33 +757,14 @@ pub fn Scene::apply_pointer(
                 (se.control_flags & ctrl_text_input) != 0U ||
                 se.has_style_deltas
               ) => {
-              let prev_cap = self.captured_pointer
-              self.captured_pointer = se.id
-              self.captured_seq_id = seq_id
-              self.captured_rect = se.rect
-              self.captured_clip = se.clip
-              self.captured_action_scope = -1
-              self.captured_action_slot = -1
-              self.captured_control_flags = se.control_flags
-              self.captured_text_origin_x = se.text_origin_x
-              self.captured_text_origin_y = se.text_origin_y
-              self.captured_inner_clip = se.inner_clip
-              self.pointer_in_captured = true
-              let _ = self.sync_id_and_mark_paint(prev_cap)
-              let _ = self.sync_id_and_mark_paint(se.id)
+              let outcome = self.capture_hit(
+                { ..se, action_scope: -1, action_slot: -1, },
+                seq_id,
+                x,
+                y,
+              )
               let _ = self.refresh_hover()
-              if (se.control_flags & ctrl_text_input) != 0U {
-                TextInputDown(
-                  se.id,
-                  x,
-                  y,
-                  se.text_origin_x,
-                  se.text_origin_y,
-                  se.inner_clip,
-                )
-              } else {
-                NoOp
-              }
+              outcome
             }
             _ => {
               self.clear_pointer_capture()
@@ -826,27 +779,9 @@ pub fn Scene::apply_pointer(
       self.last_pointer_x = x
       self.last_pointer_y = y
       self.has_pointer_pos = true
-      if self.captured_pointer.is_present() {
-        let inside = point_in_rect(x, y, self.captured_rect) &&
-          point_in_rect(x, y, self.captured_clip)
-        if inside != self.pointer_in_captured {
-          self.pointer_in_captured = inside
-          let _ = self.sync_id_and_mark_paint(self.captured_pointer)
-        }
-        if (self.captured_control_flags & ctrl_text_input) != 0U {
-          let _ = self.refresh_hover()
-          return TextInputDrag(
-            self.captured_pointer,
-            x,
-            y,
-            self.captured_text_origin_x,
-            self.captured_text_origin_y,
-            self.captured_inner_clip,
-          )
-        }
-      }
+      let outcome = self.move_captured(x, y)
       let _ = self.refresh_hover()
-      NoOp
+      outcome
     }
     Up => {
       self.last_pointer_x = x
@@ -856,27 +791,9 @@ pub fn Scene::apply_pointer(
         let _ = self.refresh_hover()
         return NoOp
       }
-      let cap = self.captured_pointer
-      let cap_rect = self.captured_rect
-      let cap_clip = self.captured_clip
-      let cap_scope = self.captured_action_scope
-      let cap_slot = self.captured_action_slot
-      let cap_flags = self.captured_control_flags
-      self.clear_pointer_capture()
+      let outcome = self.release_captured(x, y)
       let _ = self.refresh_hover()
-      if (cap_flags & ctrl_text_input) != 0U {
-        return NoOp
-      }
-      guard cap.is_present() && cap_slot >= 0 else { return NoOp }
-      if self.is_valid(cap) &&
-        (self.control_flags[cap.idx] & ctrl_disabled) != 0U {
-        return NoOp
-      }
-      if point_in_rect(x, y, cap_rect) && point_in_rect(x, y, cap_clip) {
-        ClickCompleted(cap, cap_scope, cap_slot)
-      } else {
-        NoOp
-      }
+      outcome
     }
     Cancel =>
       if seq_id != 0U && seq_id == self.captured_seq_id {
@@ -889,18 +806,74 @@ pub fn Scene::apply_pointer(
 }
 
 ///|
+/// Gives the press `seq_id` at a window point to `e`, until its end.
+fn Scene::capture_hit(
+  self : Scene,
+  e : AcceptedHitEntry,
+  seq_id : UInt32,
+  x : Float,
+  y : Float,
+) -> PointerOutcome {
+  let prev = self.captured_pointer
+  self.captured_pointer = e.id
+  self.captured_seq_id = seq_id
+  self.captured_hit = Some(e)
+  self.pointer_in_captured = true
+  let _ = self.sync_id_and_mark_paint(prev)
+  let _ = self.sync_id_and_mark_paint(e.id)
+  match e.text {
+    Some(text) => {
+      let (x, y) = text.unmap_point(x, y)
+      TextInputDown(e.id, x, y)
+    }
+    None if e.action_slot >= 0 => Captured(e.id, e.action_scope, e.action_slot)
+    None => NoOp
+  }
+}
+
+///|
+fn Scene::move_captured(self : Scene, x : Float, y : Float) -> PointerOutcome {
+  guard self.captured_pointer.is_present() && self.captured_hit is Some(e) else {
+    return NoOp
+  }
+  let inside = e.at.contains(x, y)
+  if inside != self.pointer_in_captured {
+    self.pointer_in_captured = inside
+    let _ = self.sync_id_and_mark_paint(e.id)
+  }
+  guard e.text is Some(text) else { return NoOp }
+  let (x, y) = text.unmap_point(x, y)
+  TextInputDrag(e.id, x, y)
+}
+
+///|
+fn Scene::release_captured(
+  self : Scene,
+  x : Float,
+  y : Float,
+) -> PointerOutcome {
+  let captured = self.captured_pointer
+  let hit = self.captured_hit
+  self.clear_pointer_capture()
+  if captured.is_present() &&
+    hit is Some(e) &&
+    e.text is None &&
+    e.action_slot >= 0 &&
+    !(self.is_valid(e.id) &&
+    (self.control_flags[e.id.idx] & ctrl_disabled) != 0U) &&
+    e.at.contains(x, y) {
+    ClickCompleted(e.id, e.action_scope, e.action_slot)
+  } else {
+    NoOp
+  }
+}
+
+///|
 fn Scene::clear_pointer_capture(self : Scene) -> Unit {
   let prev = self.captured_pointer
   self.captured_pointer = StableId::invalid()
   self.captured_seq_id = 0U
-  self.captured_rect = @nb.Rect::zero()
-  self.captured_clip = @nb.Rect::zero()
-  self.captured_action_scope = -1
-  self.captured_action_slot = -1
-  self.captured_control_flags = 0U
-  self.captured_text_origin_x = 0.0
-  self.captured_text_origin_y = 0.0
-  self.captured_inner_clip = @nb.Rect::zero()
+  self.captured_hit = None
   self.pointer_in_captured = false
   let _ = self.sync_id_and_mark_paint(prev)
 }
@@ -1009,9 +982,7 @@ pub fn Scene::apply_scroll(
     return false
   }
 
-  let slot = self.wheel_target(x_pt, y_pt, dx_pt, dy_pt, (e, x, y) => {
-    point_in_rect(x, y, e.clip) && point_in_rect(x, y, e.rect)
-  })
+  let slot = self.wheel_target(x_pt, y_pt, dx_pt, dy_pt)
   let moved = self.scroll_by_wheel(slot, dx_pt, dy_pt)
 
   // Determine the single active owner (if any) responsible for settling after this event.

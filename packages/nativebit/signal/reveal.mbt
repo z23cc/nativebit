@@ -92,8 +92,8 @@ fn SceneDriver::reveal_watch(
     caret = typed
     if focus_at is Some(n) && self.accepted >= n {
       focus_at = None
-      if self.scene.accepted_node(now) is Some(n) &&
-        self.reveal_in(hook, now, n.window_rect) &&
+      if self.scene.accepted_node(now) is Some({ map, layout_rect, }) &&
+        self.reveal_in(hook, now, { map, rect: layout_rect, }) &&
         caret_at is Some(_) {
         // The caret went along: where it is now is only in the next frame.
         caret_at = Some(self.accepted + 1)
@@ -101,8 +101,10 @@ fn SceneDriver::reveal_watch(
     }
     if caret_at is Some(n) && self.accepted >= n {
       caret_at = None
-      if self.accepted_caret is Some((_, shown)) {
-        self.reveal_in(hook, now, shown.rect_pt) |> ignore
+      if self.accepted_caret is Some(_) &&
+        self.scene.drawn_caret(now) is Some((text, rect)) &&
+        self.scene.accepted_node(text) is Some({ map, .. }) {
+        self.reveal_in(hook, now, { map, rect, }) |> ignore
       }
     }
     false
@@ -110,13 +112,20 @@ fn SceneDriver::reveal_watch(
 }
 
 ///|
-/// Hands the window rectangle `r`, on or in `id`, to the handlers around `id`. Whether one moved
-/// it.
+/// A rectangle where a node laid it out, and how that node is shown. It goes from node to node in
+/// place of the window's, which of a turned one is larger each time it is turned back.
+priv struct LaidRect {
+  map : @engine.NodeMap
+  rect : @nb.Rect
+}
+
+///|
+/// Hands `r`, on or in `id`, to the handlers around `id`. Whether one moved it.
 fn SceneDriver::reveal_in(
   self : SceneDriver,
   hook : RevealHook,
   id : @engine.StableId,
-  from : @nb.Rect,
+  from : LaidRect,
 ) -> Bool {
   let around = []
   self.scene.ax_live_is_hidden(id, p => {
@@ -128,36 +137,36 @@ fn SceneDriver::reveal_in(
   })
   |> ignore
   let mut r = from
+  let mut moved = false
   for at in around {
-    guard self.reveal_at(hook, at, r) is Some(moved) else { break }
-    r = moved
+    guard self.reveal_at(hook, at, r) is Some((to, by)) else { break }
+    r = to
+    moved = moved || by
   }
-  (r.x - from.x).abs() > 0.01 || (r.y - from.y).abs() > 0.01
+  moved
 }
 
 ///|
-/// Hands the window rectangle `r` to the handler of `at`, `None` without one. The answer is where
-/// `r` will be in the window.
+/// Hands `r` to the handler of `at`, `None` without one. The answer is where it will be, and whether
+/// that is somewhere else.
 fn SceneDriver::reveal_at(
   self : SceneDriver,
   hook : RevealHook,
   at : @engine.StableId,
-  r : @nb.Rect,
-) -> @nb.Rect? {
+  r : LaidRect,
+) -> (LaidRect, Bool)? {
   guard hook.nodes.get(pack_id(at)) is Some(handler) &&
     self.scene.accepted_node(at) is Some(view) else {
     return None
   }
-  let sx = Float::from_double(view.map.sx)
-  let sy = Float::from_double(view.map.sy)
-  let (x, y) = view.local_point(r.x, r.y)
-  let to = handler(@nb.Rect::new(x, y, r.w / sx, r.h / sy))
+  let { map, layout_rect: box, } = view
+  let was = map.unmap_from(r.map, r.rect)
+  let to = handler(@nb.Rect::new(was.x - box.x, was.y - box.y, was.w, was.h))
+  let rect = @nb.Rect::new(to.x + box.x, to.y + box.y, to.w, to.h)
   Some(
-    @nb.Rect::new(
-      view.window_rect.x + to.x * sx,
-      view.window_rect.y + to.y * sy,
-      to.w * sx,
-      to.h * sy,
+    (
+      { map, rect, },
+      (rect.x - was.x).abs() > 0.01 || (rect.y - was.y).abs() > 0.01,
     ),
   )
 }

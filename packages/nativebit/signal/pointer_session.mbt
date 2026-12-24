@@ -6,7 +6,7 @@
 /// points of every pointer position as it comes in.
 priv struct DragSession {
   id : @engine.StableId
-  map : @engine.Affine2D
+  map : @engine.NodeMap
   start_x : Float
   start_y : Float
   rect : @nb.Rect
@@ -45,7 +45,8 @@ fn DragSession::move_to(self : DragSession, x : Float, y : Float) -> Unit {
 priv struct TextDragSession {
   id : @engine.StableId
   text : String
-  mut at : @engine.ShownText
+  /// `Scene::accepted_text` of that frame.
+  mut at : @engine.NodeMap
   /// The frame `at` is from, by `accepted`.
   mut seen : Int32
 }
@@ -65,7 +66,7 @@ fn SceneDriver::text_drag(
 fn SceneDriver::text_drag_at(
   self : SceneDriver,
   ts : TextDragSession,
-) -> @engine.ShownText {
+) -> @engine.NodeMap {
   if self.wheeled >= ts.seen &&
     self.accepted > self.wheeled &&
     self.scene.accepted_text(ts.id) is Some(at) {
@@ -152,7 +153,7 @@ fn SceneDriver::check_pointer(self : SceneDriver) -> Bool {
 fn SceneDriver::text_pointer_offset(
   self : SceneDriver,
   id : @engine.StableId,
-  at : @engine.ShownText,
+  at : @engine.NodeMap,
   x : Float,
   y : Float,
 ) -> (Int32, @engine.CaretAffinity)? {
@@ -164,7 +165,7 @@ fn SceneDriver::text_pointer_offset(
     return None
   }
   guard self.input_shaper is Some(shaper) else { return None }
-  let (x, y) = at.local_point(x, y)
+  let (x, y) = at.unmap_point(x, y)
   @engine.hit_test_visual_text(shaper, g.text, g.shape, g.font_size, x, y)
 }
 

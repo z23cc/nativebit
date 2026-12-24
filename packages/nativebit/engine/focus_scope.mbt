@@ -164,6 +164,11 @@ priv struct SceneColdState {
   anchor_lost_notified : Map[UInt64, Bool]
   // P2.10 closed-form springs, presentation transforms, hover latch & exact-once exit tracking.
   mut springs : SpringState?
+  /// How the frame encoded last or next turns nodes, and how the accepted one did.
+  mut turns : FrameTurns
+  mut accepted_turns : FrameTurns
+  /// `Scene::accept_presented`, once an encoder with transforms ran.
+  mut accept_presented : ((Scene, Float, Float) -> Unit)?
   // P2.11 negotiated ext state: icons, single-producer rounded clip scissors/chains, value-copied capture/latch.
   mut ext : SceneExtState?
   // P3.3b variable-height VirtualList mounted-row indexed heights (keyed by packed StableId) for audit_scene_ext.
@@ -198,6 +203,9 @@ fn SceneColdState::new() -> SceneColdState {
     wheel_root: None,
     anchor_lost_notified: Map([]),
     springs: None,
+    turns: no_turns,
+    accepted_turns: no_turns,
+    accept_presented: None,
     ext: None,
     var_vl_indexed_heights: Map([]),
   }

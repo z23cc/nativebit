@@ -113,12 +113,11 @@ priv struct AcceptedLayerEntry {
   layer_idx : Int32
   flags : UInt32
   logical_parent_layer : Int32
-  rect : @nb.Rect
+  /// The layer, its anchor and the nodes in the layer, as that frame showed them.
+  at : ShownNode
   anchor_id : StableId
-  /// Where that frame showed the anchor, as far as the clips around it let it.
-  anchor_region : @nb.Rect
-  clipped_regions : Array[@nb.Rect]
-  clipped_region_ids : Array[StableId]
+  anchor_region : ShownNode?
+  regions : Array[ShownNode]
   action_scope : Int32
   action_slot : Int32
 }
@@ -808,7 +807,10 @@ pub fn Scene::republish_layer_hits(
   viewport_h_pt : Float,
 ) -> Unit {
   let scold = match self.cold {
-    Some(c) if c.has_layer_stack && self.is_valid(self.root) => c
+    Some(c) if c.has_layer_stack &&
+      self.is_valid(self.root) &&
+      // It published the layers already.
+      c.accept_presented is None => c
     _ => return
   }
   self.accepted_hits.clear()
@@ -834,30 +836,21 @@ pub fn Scene::republish_layer_hits(
       self.publish_node_snapshot(layer.id.idx, 0.0, 0.0, vp)
     }
     let hit_end = self.accepted_hits.length()
-    let (clipped_regions, clipped_region_ids) = self.collect_layer_clipped_regions(
-      layer.id.idx,
-      hit_start,
-      hit_end,
-    )
+    let regions = self.collect_layer_regions(layer.id.idx, hit_start, hit_end)
     let anchor_id = if layer.has_anchor_rect && layer.anchor.anchor_key != 0UL {
       self.find_unique_by_key(layer.anchor.anchor_key)
     } else {
       StableId::invalid()
-    }
-    let layer_clipped = match lrect.intersect(vp) {
-      Some(cr) => cr
-      None => @nb.Rect::zero()
     }
     scold.accepted_layers.push({
       id: layer.id,
       layer_idx: li,
       flags: layer.flags,
       logical_parent_layer: layer.logical_parent_layer,
-      rect: layer_clipped,
+      at: ShownNode::upright(lrect, vp),
       anchor_id,
       anchor_region: self.anchor_region(layer, vp),
-      clipped_regions,
-      clipped_region_ids,
+      regions,
       action_scope: layer.action_scope,
       action_slot: layer.action_slot,
     })
@@ -886,24 +879,13 @@ fn is_logical_descendant(
 }
 
 ///|
-fn rect_contains_pt(r : @nb.Rect, x : Float, y : Float) -> Bool {
-  r.w > 0.0 &&
-  r.h > 0.0 &&
-  x >= r.x &&
-  x < r.x + r.w &&
-  y >= r.y &&
-  y < r.y + r.h
-}
-
-///|
-fn Scene::collect_layer_clipped_regions(
+fn Scene::collect_layer_regions(
   self : Scene,
   layer_slot : Int32,
   hit_start : Int32,
   hit_end : Int32,
-) -> (Array[@nb.Rect], Array[StableId]) {
-  let out_rects : Array[@nb.Rect] = []
-  let out_ids : Array[StableId] = []
+) -> Array[ShownNode] {
+  let out : Array[ShownNode] = []
   let mut hi = hit_start
   let limit = if hit_end < self.accepted_hits.length() {
     hit_end
@@ -920,61 +902,47 @@ fn Scene::collect_layer_clipped_regions(
       hi = hi + 1
       continue
     }
-    let e = self.accepted_hits[hi]
-    match e.rect.intersect(e.clip) {
-      Some(cr) if cr.w > 0.0 && cr.h > 0.0 => {
-        out_rects.push(cr)
-        out_ids.push(e.id)
-      }
-      _ => ()
+    let at = self.accepted_hits[hi].at
+    if at.is_shown() {
+      out.push(at)
     }
     hi = hi + 1
   }
-  (out_rects, out_ids)
+  out
 }
 
 ///|
-/// The part of an overlay's anchor that the frame accepted just now shows, empty when none of it:
-/// a press there is not one outside the overlay. An overlay is placed by where its anchor settles
-/// (`window_rect`), which is not where a pointer finds it meanwhile.
+/// An overlay's anchor as the frame accepted just now shows it: a press there is not one outside the
+/// overlay. An overlay is placed by where its anchor settles (`window_rect`), which is not where a
+/// pointer finds it meanwhile.
 fn Scene::anchor_region(
   self : Scene,
   layer : LiveLayerEntry,
   vp : @nb.Rect,
-) -> @nb.Rect {
-  guard layer.has_anchor_rect else { return @nb.Rect::zero() }
-  let (r, clip) = if layer.anchor.anchor_key != 0UL &&
+) -> ShownNode? {
+  guard layer.has_anchor_rect else { return None }
+  if layer.anchor.anchor_key != 0UL &&
     self.find_unique_by_key(layer.anchor.anchor_key) is id &&
     self.is_valid(id) {
-    let n = self.freeze_shown(id, vp)
-    (n.window_rect, n.window_clip)
+    Some(self.freeze_shown(id, vp))
   } else {
-    (layer.anchor_rect, vp)
+    Some(ShownNode::upright(layer.anchor_rect, vp))
   }
-  r.intersect(clip).unwrap_or(@nb.Rect::zero())
 }
 
 ///|
-/// Exact clipped-region union check for an accepted layer (`docs/phase2-p210-spring-spec.md` §4.2):
-/// tests the self-contained frozen clipped regions (`e.rect ∩ e.clip`) captured on `Accepted`,
-/// completely immune to `accepted_hits` compaction when an earlier layer transitions to `Exiting`.
-fn Scene::layer_clipped_union_contains(
-  self : Scene,
-  al : AcceptedLayerEntry,
+/// Exact union check for an accepted layer (`docs/phase2-p210-spring-spec.md` §4.2) with the nodes
+/// frozen on `Accepted`, completely immune to `accepted_hits` compaction when an earlier layer
+/// transitions to `Exiting`.
+fn AcceptedLayerEntry::contains(
+  self : AcceptedLayerEntry,
   x_pt : Float,
   y_pt : Float,
 ) -> Bool {
-  if !al.clipped_regions.is_empty() {
-    for i = 0; i < al.clipped_regions.length(); i = i + 1 {
-      if rect_contains_pt(al.clipped_regions[i], x_pt, y_pt) &&
-        self.point_in_rclip_for_id(al.clipped_region_ids[i], x_pt, y_pt) {
-        return true
-      }
-    }
-    false
+  if self.regions.is_empty() {
+    self.at.contains(x_pt, y_pt)
   } else {
-    rect_contains_pt(al.rect, x_pt, y_pt) &&
-    self.point_in_rclip_for_id(al.id, x_pt, y_pt)
+    self.regions.any(at => at.contains(x_pt, y_pt))
   }
 }
 
@@ -1029,7 +997,7 @@ pub fn Scene::check_outside_click_accepted(
       continue
     }
     // Hit inside self's exact accepted clipped region union?
-    if self.layer_clipped_union_contains(al, x_pt, y_pt) {
+    if al.contains(x_pt, y_pt) {
       return InsideOverlay
     }
     // Hit inside any open live-interactive logical descendant layer (e.g. submenu)?
@@ -1039,16 +1007,12 @@ pub fn Scene::check_outside_click_accepted(
         self.is_valid(desc.id) &&
         self.is_node_interactive_in_stack(desc.id) &&
         is_logical_descendant(layers, j, al.layer_idx) &&
-        self.layer_clipped_union_contains(desc, x_pt, y_pt) {
+        desc.contains(x_pt, y_pt) {
         return InsideOverlay
       }
     }
     // Hit inside this layer's anchor (honoring frozen rounded clips)?
-    if rect_contains_pt(al.anchor_region, x_pt, y_pt) &&
-      (
-        !al.anchor_id.is_present() ||
-        self.point_in_rclip_for_id(al.anchor_id, x_pt, y_pt)
-      ) {
+    if al.anchor_region is Some(at) && at.contains(x_pt, y_pt) {
       return InsideOverlay
     }
     // Outside! Check dismiss_outside first, then modal block.

@@ -220,8 +220,13 @@ pub fn SpringSpec::new(
 }
 
 ///|
-/// Pure presentation-layer 2D axis-aligned transform (translation + scale around pivot, no rotation).
+/// Pure presentation-layer 2D transform. About the pivot it scales, then skews and rotates, and moves
+/// last: the order of CSS. The node keeps its place in the layout.
 /// Stored strictly in cold metadata (`ArenaColdData` / `SceneColdState`), never in hot `PaintStyle`.
+///
+/// `rotate` is in degrees clockwise. `skew` leans the top to the left by up to 80 degrees, as `skewX`
+/// does. Both need a host with `host_cap_turn` and are left out for any other, in the picture
+/// and for the pointer. `max_turn_depth` nodes inside each other can have them.
 ///
 /// Glyphs keep their own size, which suits a button that dips when pressed. With `zooms_text` they
 /// are drawn as much larger as the rest: a zoomed page. Text is still laid out once, at its own size.
@@ -233,6 +238,8 @@ pub(all) struct TransformStyle {
   scale_y : Float
   pivot_x : Float
   pivot_y : Float
+  rotate : Float
+  skew : Float
   zooms_text : Bool
 }
 
@@ -245,6 +252,8 @@ pub fn TransformStyle::default() -> TransformStyle {
     scale_y: 1.0,
     pivot_x: 0.5,
     pivot_y: 0.5,
+    rotate: 0.0,
+    skew: 0.0,
     zooms_text: false,
   }
 }
@@ -293,6 +302,8 @@ pub fn TransformStyle::sanitize(self : TransformStyle) -> TransformStyle {
     scale_y: sanitize_local_scale_f(self.scale_y),
     pivot_x: sanitize_pivot_f(self.pivot_x),
     pivot_y: sanitize_pivot_f(self.pivot_y),
+    rotate: canonical_float(self.rotate),
+    skew: canonical_float(self.skew).clamp(min=-80.0, max=80.0),
     zooms_text: self.zooms_text,
   }
 }
@@ -302,7 +313,9 @@ pub fn TransformStyle::is_identity(self : TransformStyle) -> Bool {
   self.translate_x_pt == 0.0 &&
   self.translate_y_pt == 0.0 &&
   self.scale_x == 1.0 &&
-  self.scale_y == 1.0
+  self.scale_y == 1.0 &&
+  self.rotate == 0.0 &&
+  self.skew == 0.0
 }
 
 ///|
@@ -426,18 +439,17 @@ fn resolve_transform_style(
     }
   }
   {
+    ..clean_base,
     translate_x_pt: tx,
     translate_y_pt: ty,
     scale_x: sx,
     scale_y: sy,
-    pivot_x: clean_base.pivot_x,
-    pivot_y: clean_base.pivot_y,
-    zooms_text: clean_base.zooms_text,
   }
 }
 
 ///|
-/// Axis-aligned 2D affine transform mapping layout `pt` coordinates into presented `pt` coordinates.
+/// Axis-aligned 2D affine transform mapping layout `pt` coordinates into presented `pt` coordinates,
+/// or into those of the turned group it is in (`turn.mbt`).
 /// `sx` and `sy` are strictly positive and finite (local floor `>= 0.001` applies per node;
 /// nested compositions remain strictly positive finite). `text` is how much larger than laid out
 /// glyphs are drawn: the product of the scales around them that zoom text.
@@ -475,19 +487,6 @@ pub fn Affine2D::map_point(
   y : Double,
 ) -> (Double, Double) {
   (self.tx + self.sx * x, self.ty + self.sy * y)
-}
-
-///|
-/// The layout point shown at `(x, y)`.
-pub fn Affine2D::unmap_point(
-  self : Affine2D,
-  x : Float,
-  y : Float,
-) -> (Float, Float) {
-  (
-    Float::from_double((x.to_double() - self.tx) / self.sx),
-    Float::from_double((y.to_double() - self.ty) / self.sy),
-  )
 }
 
 ///|

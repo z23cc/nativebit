@@ -28,17 +28,20 @@ pub fn Scene::in_view(
   guard at == self.root.idx else { return false }
   let vp = @nb.Rect::new(0.0, 0.0, viewport_w, viewport_h)
   let shows = (n : ShownNode) => {
-    let r = n.window_rect
-    r.w > 0.0 &&
-    r.h > 0.0 &&
-    r.intersect(n.window_clip) is Some(c) &&
-    !c.is_empty()
+    n.rect.w > 0.0 &&
+    n.rect.h > 0.0 &&
+    n.rect.intersect(n.clip) is Some(c) &&
+    !c.is_empty() &&
+    (match n.map.turn {
+      Some(t) => t.shows(c)
+      None => true
+    })
   }
   shows(self.settled(id.idx, vp)) ||
   (
     self.cold is Some({ springs: Some(st), .. }) &&
     !st.channels.is_empty() &&
-    shows(self.shown_in(id.idx, Frame(st.candidate_local_xforms), vp))
+    shows(self.shown_in(id.idx, self.next_xforms(), vp))
   )
 }
 

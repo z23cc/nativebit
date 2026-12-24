@@ -266,7 +266,10 @@ pub fn Ui::sortable(
         group.target.set(Some(id))
         if z.scroll is Some(s) &&
           self.scene().accepted_node(s.node.id()) is Some(at) {
-          let v = at.window_rect
+          let (x, y) = at.local_point(x, y)
+          let (sx, sy) = at.map.scale()
+          let (sx, sy) = (Float::from_double(sx), Float::from_double(sy))
+          let v = at.layout_rect
           let speed = (n : Float, len : Float) => {
             if n < 18.0 {
               -9.0
@@ -276,8 +279,8 @@ pub fn Ui::sortable(
               0.0
             }
           }
-          let dx = speed(x - v.x, v.w)
-          let dy = speed(y - v.y, v.h)
+          let dx = speed(x * sx, v.w * sx)
+          let dy = speed(y * sy, v.h * sy)
           if dx != 0.0 || dy != 0.0 {
             s.scroll_by(dx, dy)
             timer.start(32)

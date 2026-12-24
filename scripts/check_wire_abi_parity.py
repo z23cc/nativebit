@@ -48,6 +48,7 @@ NB_STATIC_ASSERT(offsetof(NbStroke, rgba) == 52, "NbStroke.rgba");
 NB_STATIC_ASSERT(offsetof(NbStrokeUniform, opacity) == 24, "NbStrokeUniform.opacity");
 NB_STATIC_ASSERT(offsetof(NbBlurPass, weights) == 32, "NbBlurPass.weights");
 NB_STATIC_ASSERT(offsetof(NbBlurPanel, opacity) == 32, "NbBlurPanel.opacity");
+NB_STATIC_ASSERT(offsetof(NbTurnWire, clip_x) == 24, "NbTurnWire.clip_x");
 NB_STATIC_ASSERT(offsetof(NbDispatchEntry, channel) == 8, "NbDispatchEntry.channel");
 NB_STATIC_ASSERT(offsetof(NbDispatchEntry, payload_handle) == 16, "NbDispatchEntry.payload_handle");
 NB_STATIC_ASSERT(offsetof(NbAxHeader, rev_flags) == 28, "NbAxHeader.rev_flags");
@@ -371,8 +372,42 @@ static int check_nbax_validators(void) {
   return 1;
 }
 
+// The rows of `turn_words` in engine/turn_test.mbt. One to refuse has a name that starts with "not ".
+static const struct {
+  const char *name;
+  float words[10];
+} turn_rows[] = {
+@TURN_WORDS@
+};
+
+static int check_turns(void) {
+  NbTurnWire turn;
+  uint32_t p[10];
+  for (size_t i = 0; i < sizeof(turn_rows) / sizeof(turn_rows[0]); ++i) {
+    int valid = strncmp(turn_rows[i].name, "not ", 4) != 0;
+    memcpy(p, turn_rows[i].words, sizeof(p));
+    if (nb_wire_turn(p, &turn) != valid ||
+        (valid && memcmp(&turn, turn_rows[i].words, sizeof(turn)) != 0)) {
+      fprintf(stderr, "turn: %s\n", turn_rows[i].name);
+      return 0;
+    }
+  }
+  for (int i = 0; i < 10; ++i) {
+    static const uint32_t bad[] = {0x7FC00000U, 0x7F800000U, 0xFF800000U};
+    for (int at = 0; at < 3; ++at) {
+      memcpy(p, turn_rows[0].words, sizeof(p));
+      p[i] = bad[at];
+      if (nb_wire_turn(p, &turn)) {
+        fprintf(stderr, "turn: word %d is 0x%X\n", i, (unsigned)bad[at]);
+        return 0;
+      }
+    }
+  }
+  return 1;
+}
+
 int main(void) {
-  if (!check_nbax_validators() || !check_nbax_v7()) {
+  if (!check_nbax_validators() || !check_nbax_v7() || !check_turns()) {
     return 1;
   }
   printf("NB_WIRE_ABI_OK\n");
@@ -416,12 +451,22 @@ def parse_mbt_uint_lets(paths: list[pathlib.Path]) -> dict[str, int]:
     return out
 
 
+def table_rows(path: str, name: str) -> list[tuple[str, list[float]]]:
+    """The rows of numbers between `<name> begin` and `<name> end`, each with a string before it."""
+    text = (REPO_ROOT / path).read_text(encoding="utf-8")
+    part = re.search(rf"{name} begin(.*?){name} end", text, re.DOTALL)
+    rows = re.findall(r'"([^"]+)",\s*[\[{]([^\]}]*)[\]}]', part[1] if part else "")
+    return [(row, [float(v) for v in values.split(",") if v.strip()]) for row, values in rows]
+
+
 def compile_and_run_c_probe() -> str:
     with tempfile.TemporaryDirectory() as td:
         td_path = pathlib.Path(td)
         src = td_path / "wire_probe.c"
         exe = td_path / ("wire_probe.exe" if os.name == "nt" else "wire_probe")
-        src.write_text(C_PROBE_SOURCE, encoding="utf-8")
+        turns = table_rows("packages/nativebit/engine/turn_test.mbt", "turn words")
+        rows = [f'  {{"{name}", {{{", ".join(f"{v!r}f" for v in words)}}}}},' for name, words in turns]
+        src.write_text(C_PROBE_SOURCE.replace("@TURN_WORDS@", "\n".join(rows)), encoding="utf-8")
 
         if os.name == "nt":
             cl = shutil.which("cl")
@@ -485,12 +530,7 @@ def stroke_shape_mismatches() -> list[str]:
         "platform/windows/native/tests/test_win_render_dwrite.cpp",
         "bench/web/render.mjs",
     )
-    lists = []
-    for name in files:
-        text = (REPO_ROOT / name).read_text(encoding="utf-8")
-        part = re.search(r"stroke shapes begin(.*?)stroke shapes end", text, re.DOTALL)
-        rows = re.findall(r'"([^"]+)",\s*[\[{]([^\]}]*)[\]}]', part[1] if part else "")
-        lists.append([(row, [float(v) for v in values.split(",") if v.strip()]) for row, values in rows])
+    lists = [table_rows(name, "stroke shapes") for name in files]
     if not lists[0]:
         return [f"no stroke shapes in {files[0]}"]
     return [f"stroke shapes of {name} differ from {files[0]}" for name, rows in zip(files, lists) if rows != lists[0]]
@@ -549,6 +589,8 @@ def main() -> int:
             SDK_ROOT / "engine" / "box_fill.mbt",
             SDK_ROOT / "engine" / "box_fill_wire.mbt",
             SDK_ROOT / "engine" / "stroke_wire.mbt",
+            SDK_ROOT / "engine" / "turn.mbt",
+            SDK_ROOT / "engine" / "turn_wire.mbt",
             SDK_ROOT / "host" / "shell_caps.mbt",
             SDK_ROOT / "host" / "ax_packet.mbt",
         ]
@@ -678,6 +720,7 @@ def main() -> int:
         ("NB_CAP_SURFACE_TILE", "host_cap_surface_tile"),
         ("NB_CAP_BACKDROP_BLUR", "host_cap_backdrop_blur"),
         ("NB_CAP_STROKES", "host_cap_strokes"),
+        ("NB_CAP_TURN", "host_cap_turn"),
         # NBEX entry kinds and box fills
         ("NB_EXT_ROUNDED_CLIP", "ext_kind_rounded_clip"),
         ("NB_EXT_ICON_QUAD", "ext_kind_icon_quad"),
@@ -699,6 +742,8 @@ def main() -> int:
         ("NB_STROKE_JOINS_START", "stroke_joins_start"),
         ("NB_STROKE_JOINS_END", "stroke_joins_end"),
         ("NB_STROKE_ROUND_ENDS", "stroke_round_ends"),
+        ("NB_EXT_TURN", "ext_kind_turn"),
+        ("NB_MAX_TURN_DEPTH", "max_turn_depth"),
         # Group 2 Shell caps
         ("NB_SHELLCAP_NONE", "shell_cap_none"),
         ("NB_SHELLCAP_MULTI_WINDOW", "shell_cap_multi_window"),

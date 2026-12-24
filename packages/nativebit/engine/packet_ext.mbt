@@ -88,6 +88,7 @@ pub(all) enum SidecarEntry {
   )
   /// The body of a quad shows what lies behind it, see `backdrop_blur.mbt`.
   BackdropBlur(UInt32, BackdropBlur)
+  Turn(UInt32, PacketTurn) // cmd_ordinal -> NB_CMD_PUSH_CLIP
 }
 
 ///|
@@ -131,6 +132,8 @@ pub suberror SidecarDecodeError {
   InvalidStrokes(Int32)
   /// The entry of a blur that breaks a rule of `backdrop_blur.mbt`, or goes over a limit there.
   InvalidBlur(Int32)
+  /// The entry of a turn that breaks a rule of `turn_wire.mbt`.
+  InvalidTurn(Int32)
   RoundedClipDepthExceeded(Int32)
   RequiredCapsMismatch(UInt32, UInt32)
   InvalidIconEpoch(UInt32, UInt32)
@@ -150,6 +153,7 @@ pub fn SidecarDecodeError::to_submit_result(
     | InvalidFill(_)
     | InvalidStrokes(_)
     | InvalidBlur(_)
+    | InvalidTurn(_)
     | RoundedClipDepthExceeded(_) => UnsupportedFeature
     _ => Retry
   }
@@ -174,6 +178,7 @@ pub fn SidecarDecodeError::describe(self : SidecarDecodeError) -> String {
     InvalidFill(ei) => "sidecar_invalid_fill(\{ei})"
     InvalidStrokes(ei) => "sidecar_invalid_strokes(\{ei})"
     InvalidBlur(ei) => "sidecar_invalid_blur(\{ei})"
+    InvalidTurn(ei) => "sidecar_invalid_turn(\{ei})"
     RoundedClipDepthExceeded(ei) => "sidecar_rounded_depth_exceeded(\{ei})"
     RequiredCapsMismatch(req, seen) =>
       "sidecar_required_caps_mismatch(\{req},\{seen})"
@@ -373,6 +378,16 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
         buf.unsafe_write_uint32_le(off + 0, ord)
         buf.unsafe_write_uint32_le(off + 4, ext_kind_backdrop_blur)
         write_blur_entry(buf, off, blur)
+      }
+      Turn(ord, turn) => {
+        buf.unsafe_write_uint32_le(off + 0, ord)
+        buf.unsafe_write_uint32_le(off + 4, ext_kind_turn)
+        for i, word in turn.words() {
+          buf.unsafe_write_uint32_le(
+            off + 8 + i * 4,
+            word.reinterpret_as_uint(),
+          )
+        }
       }
     }
   }
@@ -586,8 +601,7 @@ pub fn decode_sidecar_ext(
   // Stage P2: Synchronized base-cmd + sidecar-entry scan
   let entry_count_i = entry_count.reinterpret_as_int()
   let entries : Array[SidecarEntry] = Array(capacity=entry_count_i)
-  let clip_is_rounded : Array[Bool] = []
-  let mut rounded_depth = 0
+  let clips : OpenClips = { kinds: [], rounded: 0, turned: 0, }
   let mut seen_caps = 0U
   let mut prev_ordinal = 0U
   let mut next_stop = 0U
@@ -595,7 +609,6 @@ pub fn decode_sidecar_ext(
   let mut blurs = 0
   let mut blur_px = 0L
   let mut ci = 0
-  let cmd_count = base.cmds.length()
 
   for ei = 0; ei < entry_count_i; ei = ei + 1 {
     let off = sidecar_header_bytes + ei * sidecar_entry_bytes
@@ -606,15 +619,7 @@ pub fn decode_sidecar_ext(
     }
     let ord_i = ord.reinterpret_as_int()
     while ci < ord_i {
-      match base.cmds[ci] {
-        PushClip(_, _, _, _, _) => clip_is_rounded.push(false)
-        PopClip =>
-          match clip_is_rounded.pop() {
-            Some(true) => rounded_depth = rounded_depth - 1
-            _ => ()
-          }
-        _ => ()
-      }
+      clips.pass(base.cmds[ci])
       ci = ci + 1
     }
 
@@ -670,11 +675,10 @@ pub fn decode_sidecar_ext(
       if !all_finite || !valid_dims || !valid_radii {
         raise InvalidEntryPayload(ei)
       }
-      if rounded_depth >= max_rounded_clip_depth {
+      if clips.rounded >= max_rounded_clip_depth {
         raise RoundedClipDepthExceeded(ei)
       }
-      clip_is_rounded.push(true)
-      rounded_depth = rounded_depth + 1
+      clips.push(kind)
       ci = ord_i + 1
       entries.push(RoundedClip(ord, x, y, w, h, rtl, rtr, rbr, rbl))
     } else if kind == ext_kind_icon_quad {
@@ -794,6 +798,7 @@ pub fn decode_sidecar_ext(
       let vh = base.header.viewport_h_px
       blurs = blurs + 1
       guard blurs <= max_backdrop_blurs &&
+        clips.turned == 0 &&
         base.header.clear_color.a() == 255 &&
         base.cmds[ord_i] is DrawQuadRange(first, 1U) &&
         base.quads[first.reinterpret_as_int()] is q &&
@@ -808,23 +813,20 @@ pub fn decode_sidecar_ext(
       }
       ci = ord_i + 1
       entries.push(BackdropBlur(ord, blur))
+    } else if kind == ext_kind_turn {
+      seen_caps = seen_caps | host_cap_turn
+      guard base.cmds[ord_i] is PushClip(_, _, _, _, _) &&
+        clips.turned < max_turn_depth &&
+        read_turn_entry(sidecar_bytes, off) is Some(turn) else {
+        raise InvalidTurn(ei)
+      }
+      clips.push(kind)
+      ci = ord_i + 1
+      entries.push(Turn(ord, turn))
     } else {
       raise UnknownEntryKind(ei, kind)
     }
     prev_ordinal = ord
-  }
-
-  while ci < cmd_count {
-    match base.cmds[ci] {
-      PushClip(_, _, _, _, _) => clip_is_rounded.push(false)
-      PopClip =>
-        match clip_is_rounded.pop() {
-          Some(true) => rounded_depth = rounded_depth - 1
-          _ => ()
-        }
-      _ => ()
-    }
-    ci = ci + 1
   }
 
   if next_stop != stop_count {

@@ -2,17 +2,49 @@
 fn Scene::find_accepted_hit_clipped(
   self : Scene,
   id : StableId,
-) -> (Int32, @nb.Rect)? {
+) -> (Int32, ShownNode)? {
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
     if e.id == id {
-      match e.rect.intersect(e.clip) {
-        Some(cr) if cr.w > 0.0 && cr.h > 0.0 => return Some((i, cr))
-        _ => return None
-      }
+      return if e.at.is_shown() { Some((i, e.at)) } else { None }
     }
   }
   None
+}
+
+///|
+/// Whether the hovered `id` is still at the window point, where it is now or where it was when the
+/// pointer came, and nothing above it is.
+fn Scene::hover_holds(
+  self : Scene,
+  st : SpringState,
+  id : StableId,
+  x : Float,
+  y : Float,
+) -> Bool {
+  st.hover_latched_owner == id &&
+  self.is_valid(id) &&
+  self.is_node_interactive_in_stack(id) &&
+  (self.control_flags[id.idx] & ctrl_disabled) == 0U &&
+  self.is_slot_or_ancestor_hover_xform_driven(st, id.idx) &&
+  st.hover_latched_logical_rect == self.abs_rect(id) &&
+  (
+    (st.hover_latched_region is Some(at) && at.contains(x, y)) ||
+    (self.find_accepted_hit_clipped(id) is Some((_, at)) && at.contains(x, y))
+  ) &&
+  !self.any_higher_interactive_hit_at(id, x, y)
+}
+
+///|
+fn Scene::latch_hover(self : Scene, st : SpringState, id : StableId) -> Unit {
+  match self.find_accepted_hit_clipped(id) {
+    Some((_, at)) => {
+      st.hover_latched_owner = id
+      st.hover_latched_region = Some(at)
+      st.hover_latched_logical_rect = self.abs_rect(id)
+    }
+    None => st.clear_hover_latch()
+  }
 }
 
 ///|
@@ -26,7 +58,7 @@ fn Scene::higher_hit_occludes(
   let mut i = self.accepted_hits.length() - 1
   while i > owner_hit_idx {
     let e = self.accepted_hits[i]
-    if e.id != owner && self.hit_admits_ext(e, x_pt, y_pt) {
+    if e.id != owner && e.at.contains(x_pt, y_pt) {
       let flags = e.control_flags
       let is_scroll_only = (flags & ctrl_scroll_only) != 0U
       let is_interactive = !is_scroll_only &&
@@ -159,7 +191,7 @@ fn Scene::any_higher_interactive_hit_at(
       let mut i = self.accepted_hits.length() - 1
       while i >= 0 {
         let e = self.accepted_hits[i]
-        if e.id != owner && self.hit_admits_ext(e, x_pt, y_pt) {
+        if e.id != owner && e.at.contains(x_pt, y_pt) {
           let flags = e.control_flags
           let is_scroll_only = (flags & ctrl_scroll_only) != 0U
           let is_interactive = !is_scroll_only &&
@@ -182,23 +214,17 @@ fn Scene::any_higher_interactive_hit_at(
 }
 
 ///|
-fn Scene::clear_hover_latch_state(self : Scene, st : SpringState) -> Unit {
-  st.hover_latched_owner = StableId::invalid()
-  st.hover_latched_region = None
-  st.hover_latched_logical_rect = None
-  self.clear_hover_latched_rclip()
+fn SpringState::clear_hover_latch(self : SpringState) -> Unit {
+  self.hover_latched_owner = StableId::invalid()
+  self.hover_latched_region = None
+  self.hover_latched_logical_rect = None
 }
 
 ///|
 /// Clear the latched hover admission region (called on scroll, cancel, or inerting).
 pub fn Scene::clear_hover_latch(self : Scene) -> Unit {
-  match self.cold {
-    Some(scold) =>
-      match scold.springs {
-        Some(st) => self.clear_hover_latch_state(st)
-        None => self.clear_hover_latched_rclip()
-      }
-    None => ()
+  if self.cold is Some({ springs: Some(st), .. }) {
+    st.clear_hover_latch()
   }
 }
 
@@ -222,53 +248,24 @@ pub fn Scene::sync_hover_latch_after_pointer(
     None => return
   }
   if phase is Cancel {
-    self.clear_hover_latch_state(st)
+    st.clear_hover_latch()
     return
   }
   let cur_hovered = self.hovered_node
-  if st.hover_latched_owner.is_present() &&
-    st.hover_latched_owner == prev_hovered &&
-    cur_hovered != prev_hovered &&
+  if cur_hovered != prev_hovered &&
     !self.is_in_hovered_chain(prev_hovered) &&
-    self.is_valid(prev_hovered) &&
-    self.is_node_interactive_in_stack(prev_hovered) &&
-    (self.control_flags[prev_hovered.idx] & ctrl_disabled) == 0U &&
-    self.is_slot_or_ancestor_hover_xform_driven(st, prev_hovered.idx) &&
-    st.hover_latched_logical_rect == self.abs_rect(prev_hovered) {
-    let in_latched = match st.hover_latched_region {
-      Some(latched_r) =>
-        rect_contains_pt(latched_r, x_pt, y_pt) &&
-        self.point_in_hover_latched_rclip(x_pt, y_pt)
-      None => false
-    }
-    let in_current = match self.find_accepted_hit_clipped(prev_hovered) {
-      Some((_, cur_r)) =>
-        rect_contains_pt(cur_r, x_pt, y_pt) &&
-        self.point_in_rclip_for_id(prev_hovered, x_pt, y_pt)
-      None => false
-    }
-    if (in_latched || in_current) &&
-      !self.any_higher_interactive_hit_at(prev_hovered, x_pt, y_pt) {
-      let _ = self.set_hovered(prev_hovered)
-      return
-    }
+    self.hover_holds(st, prev_hovered, x_pt, y_pt) {
+    let _ = self.set_hovered(prev_hovered)
+    return
   }
   if cur_hovered.is_present() &&
     self.is_valid(cur_hovered) &&
     self.is_slot_or_ancestor_hover_xform_driven(st, cur_hovered.idx) {
     if cur_hovered != st.hover_latched_owner {
-      match self.find_accepted_hit_clipped(cur_hovered) {
-        Some((_, cr)) => {
-          st.hover_latched_owner = cur_hovered
-          st.hover_latched_region = Some(cr)
-          st.hover_latched_logical_rect = self.abs_rect(cur_hovered)
-          self.snapshot_hover_latched_rclip(cur_hovered)
-        }
-        None => self.clear_hover_latch_state(st)
-      }
+      self.latch_hover(st, cur_hovered)
     }
   } else {
-    self.clear_hover_latch_state(st)
+    st.clear_hover_latch()
   }
 }
 
@@ -281,50 +278,20 @@ pub fn Scene::refresh_hover_presented(self : Scene) -> Bool {
     None => None
   }
   if self.is_hover_suppressed() || !self.has_pointer_pos {
-    match st_opt {
-      Some(st) => self.clear_hover_latch_state(st)
-      None => self.clear_hover_latched_rclip()
-    }
+    self.clear_hover_latch()
     return self.set_hovered(StableId::invalid())
   }
   let st = match st_opt {
     Some(s) => s
     None => return self.refresh_hover_ext()
   }
-  if st.hover_latched_owner.is_present() &&
-    st.hover_latched_owner == self.hovered_node &&
-    self.is_valid(self.hovered_node) &&
-    self.is_node_interactive_in_stack(self.hovered_node) &&
-    (self.control_flags[self.hovered_node.idx] & ctrl_disabled) == 0U &&
-    self.is_slot_or_ancestor_hover_xform_driven(st, self.hovered_node.idx) &&
-    st.hover_latched_logical_rect == self.abs_rect(self.hovered_node) {
-    let in_latched = match st.hover_latched_region {
-      Some(latched_r) =>
-        rect_contains_pt(latched_r, self.last_pointer_x, self.last_pointer_y) &&
-        self.point_in_hover_latched_rclip(
-          self.last_pointer_x,
-          self.last_pointer_y,
-        )
-      None => false
-    }
-    let in_current = match self.find_accepted_hit_clipped(self.hovered_node) {
-      Some((_, cur_r)) =>
-        rect_contains_pt(cur_r, self.last_pointer_x, self.last_pointer_y) &&
-        self.point_in_rclip_for_id(
-          self.hovered_node,
-          self.last_pointer_x,
-          self.last_pointer_y,
-        )
-      None => false
-    }
-    if (in_latched || in_current) &&
-      !self.any_higher_interactive_hit_at(
-        self.hovered_node,
-        self.last_pointer_x,
-        self.last_pointer_y,
-      ) {
-      return false
-    }
+  if self.hover_holds(
+      st,
+      self.hovered_node,
+      self.last_pointer_x,
+      self.last_pointer_y,
+    ) {
+    return false
   }
   let changed = self.refresh_hover_ext()
   if self.hovered_node.is_present() &&
@@ -332,18 +299,10 @@ pub fn Scene::refresh_hover_presented(self : Scene) -> Bool {
     self.is_slot_or_ancestor_hover_xform_driven(st, self.hovered_node.idx) {
     if self.hovered_node != st.hover_latched_owner ||
       st.hover_latched_logical_rect != self.abs_rect(self.hovered_node) {
-      match self.find_accepted_hit_clipped(self.hovered_node) {
-        Some((_, cr)) => {
-          st.hover_latched_owner = self.hovered_node
-          st.hover_latched_region = Some(cr)
-          st.hover_latched_logical_rect = self.abs_rect(self.hovered_node)
-          self.snapshot_hover_latched_rclip(self.hovered_node)
-        }
-        None => self.clear_hover_latch_state(st)
-      }
+      self.latch_hover(st, self.hovered_node)
     }
   } else {
-    self.clear_hover_latch_state(st)
+    st.clear_hover_latch()
   }
   changed
 }
@@ -358,14 +317,14 @@ pub fn Scene::presented_rect(self : Scene, id : StableId) -> @nb.Rect? {
   }
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     if self.accepted_hits[i].id == id {
-      return Some(self.accepted_hits[i].rect)
+      return Some(self.accepted_hits[i].at.window_rect())
     }
   }
   match self.cold {
     Some(scold) =>
       match scold.springs {
         Some(st) =>
-          st.accepted_extra.get(pack_stable_id(id)).map(n => n.window_rect)
+          st.accepted_extra.get(pack_stable_id(id)).map(n => n.window_rect())
         None => None
       }
     None => None

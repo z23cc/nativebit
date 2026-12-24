@@ -2,18 +2,119 @@
 /// Zoomed subtrees and where transforms put a node in the window.
 ///
 /// There are two frames to ask, and each answers for a node as a whole. `accepted_node` is what the
-/// person sees and points at, and so what a pointer is compared with. `window_rect` is where a node
-/// will be once its springs have settled, for what is about to be placed or loaded.
+/// person sees and points at, and so what a pointer is compared with. `Scene::window_rect` is where a
+/// node will be once its springs have settled, for what is about to be placed or loaded.
 
 ///|
 /// A node as one frame shows it.
+#derive(Eq, Debug)
 pub struct ShownNode {
-  /// Its box in the window, and what the clips around it leave of the window.
-  window_rect : @nb.Rect
-  window_clip : @nb.Rect
+  /// Its box, and what the clips in its group leave, before the group is turned: in no group both are
+  /// the window's.
+  priv rect : @nb.Rect
+  priv clip : @nb.Rect
+  /// `None` when nothing but these two cuts it.
+  priv finer : FinerHit?
   /// Its box in the coordinates it was laid out in, and how those became the window's.
   layout_rect : @nb.Rect
-  map : Affine2D
+  map : NodeMap
+}
+
+///|
+/// A box of the window where it was laid out.
+fn ShownNode::upright(rect : @nb.Rect, clip : @nb.Rect) -> ShownNode {
+  { rect, clip, finer: None, layout_rect: rect, map: upright, }
+}
+
+///|
+/// Its box in the window, the upright one around it when it is turned.
+pub fn ShownNode::window_rect(self : ShownNode) -> @nb.Rect {
+  match self.map.turn {
+    Some(t) => t.window_box(self.rect)
+    None => self.rect
+  }
+}
+
+///|
+/// Whether the clips in its group leave any of the node.
+fn ShownNode::is_shown(self : ShownNode) -> Bool {
+  self.rect.intersect(self.clip) is Some(r) && r.w > 0.0 && r.h > 0.0
+}
+
+///|
+/// Whether the node is at the window point. Every hit, pick and capture asks here. An edge belongs to
+/// one of two nodes beside each other only where neither is turned yet, so nothing may ask the boxes
+/// that `window_rect` and `visible_rect` put around a turned node.
+pub fn ShownNode::contains(self : ShownNode, x : Float, y : Float) -> Bool {
+  if self.finer is Some(finer) {
+    return (finer.hit)(self, finer, x, y)
+  }
+  point_in_rect(x, y, self.clip) && point_in_rect(x, y, self.rect)
+}
+
+///|
+/// What is asked of a node that round clips cut or that is turned. It brings the function along, so
+/// that a Web module without the two need not carry it.
+priv struct FinerHit {
+  /// The round clips of the frame, eight numbers each, and which of them cut the node in its group:
+  /// the first one times 16, plus how many.
+  rounds : Array[Float]
+  round_at : UInt32
+  hit : (ShownNode, FinerHit, Float, Float) -> Bool
+}
+
+///|
+impl Eq for FinerHit with fn equal(a, b) {
+  a.round_at == b.round_at && a.rounds == b.rounds
+}
+
+///|
+impl Debug for FinerHit with fn to_repr(self) {
+  Debug::to_repr((self.rounds, self.round_at))
+}
+
+///|
+fn FinerHit::of(rounds : (Array[Float], UInt32)?, turn : Turn?) -> FinerHit? {
+  match (rounds, turn) {
+    (None, None) => None
+    (None, _) => Some({ rounds: [], round_at: 0, hit: finer_hit, })
+    (Some((rounds, round_at)), _) => Some({ rounds, round_at, hit: finer_hit, })
+  }
+}
+
+///|
+let finer_hit : (ShownNode, FinerHit, Float, Float) -> Bool = (n, finer, x, y) => {
+  let (x, y) = match n.map.turn {
+    Some(t) => {
+      let (x, y) = (x.to_double(), y.to_double())
+      guard t.is_open_at(x, y) else { return false }
+      let (x, y) = t.flat_point(x, y)
+      (Float::from_double(x), Float::from_double(y))
+    }
+    None => (x, y)
+  }
+  point_in_rect(x, y, n.clip) &&
+  point_in_rect(x, y, n.rect) &&
+  point_in_rclip_floats(
+    finer.rounds,
+    (finer.round_at >> 4).reinterpret_as_int(),
+    (finer.round_at & 15U).reinterpret_as_int(),
+    x,
+    y,
+  )
+}
+
+///|
+/// Its box where the group that `level` is of starts from. That group has to be around the node.
+pub fn ShownNode::rect_in(self : ShownNode, level : NodeMap) -> @nb.Rect {
+  self.map.within(level).map_rect(self.layout_rect)
+}
+
+///|
+/// What the clips around the node leave, where `group` starts from. What `group` is of has to be
+/// around the node.
+pub fn ShownNode::clip_in(self : ShownNode, group : NodeMap) -> @nb.Rect {
+  self.map.group().within(group).map_rect(self.clip)
 }
 
 ///|
@@ -23,17 +124,29 @@ pub fn ShownNode::local_point(
   x : Float,
   y : Float,
 ) -> (Float, Float) {
-  (
-    (x - self.window_rect.x) / Float::from_double(self.map.sx),
-    (y - self.window_rect.y) / Float::from_double(self.map.sy),
-  )
+  let (x, y) = self.map.unmap_point(x, y)
+  (x - self.layout_rect.x, y - self.layout_rect.y)
+}
+
+///|
+/// The window point where the node shows `(x, y)`, counted from its top left corner.
+pub fn ShownNode::window_point(
+  self : ShownNode,
+  x : Float,
+  y : Float,
+) -> (Float, Float) {
+  self.map.map_point(self.layout_rect.x + x, self.layout_rect.y + y)
 }
 
 ///|
 /// The part of its box that no box around it and no edge of the window cuts away, `None` when
-/// nothing of it is left.
+/// nothing of it is left. Of a turned node it is the upright box around that part.
 pub fn ShownNode::visible_rect(self : ShownNode) -> @nb.Rect? {
-  self.window_rect.intersect(self.window_clip)
+  guard self.rect.intersect(self.clip) is Some(r) else { return None }
+  match self.map.turn {
+    Some(t) => t.window_box(r).intersect(window_clip(t.outer, t.around))
+    None => Some(r)
+  }
 }
 
 ///|
@@ -42,9 +155,29 @@ priv enum FrameXforms {
   /// None: as laid out.
   Laid
   /// Those a frame was, or is about to be, drawn with.
-  Frame(Map[UInt64, TransformStyle])
+  Frame(Map[UInt64, TransformStyle], FrameTurns)
   /// Those the springs are going to, state deltas included.
-  Settled(SpringState)
+  Settled(SpringState, FrameTurns)
+}
+
+///|
+/// Those of the last accepted frame.
+fn Scene::accepted_xforms(self : Scene) -> FrameXforms {
+  match self.cold {
+    Some({ springs: Some(st), accepted_turns, .. }) =>
+      Frame(st.accepted_local_xforms, accepted_turns)
+    _ => Laid
+  }
+}
+
+///|
+/// Those of the frame encoded last or next.
+fn Scene::next_xforms(self : Scene) -> FrameXforms {
+  match self.cold {
+    Some({ springs: Some(st), turns, .. }) =>
+      Frame(st.candidate_local_xforms, turns)
+    _ => Laid
+  }
 }
 
 ///|
@@ -55,8 +188,8 @@ fn Scene::xform_in(
 ) -> TransformStyle? {
   match frame {
     Laid => None
-    Frame(xforms) => xforms.get(self.slot_pack(slot))
-    Settled(st) =>
+    Frame(xforms, _) => xforms.get(self.slot_pack(slot))
+    Settled(st, _) =>
       Some(self.effective_logical_xform(st, slot, self.slot_pack(slot)))
   }
 }
@@ -76,6 +209,7 @@ pub fn Scene::set_node_zoom(
   self.set_node_transform(
     id,
     {
+      ..TransformStyle::default(),
       translate_x_pt: Float::from_double(sanitize_double(x)),
       translate_y_pt: Float::from_double(sanitize_double(y)),
       scale_x: s,
@@ -104,13 +238,12 @@ pub fn Scene::accepted_node(self : Scene, id : StableId) -> ShownNode? {
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
     if e.id == id {
-      return Some({
-        window_rect: e.rect,
-        window_clip: e.clip,
-        layout_rect: e.layout_rect,
-        map: e.map,
-      })
+      return Some(e.at)
     }
+  }
+  if self.cold is Some({ springs: Some(st), .. }) &&
+    st.accepted_extra.get(pack_stable_id(id)) is Some(n) {
+    return Some(n)
   }
   let vp = @nb.Rect::new(
     0.0,
@@ -118,45 +251,47 @@ pub fn Scene::accepted_node(self : Scene, id : StableId) -> ShownNode? {
     self.accepted_viewport_w_pt,
     self.accepted_viewport_h_pt,
   )
-  Some(
-    match self.cold {
-      Some({ springs: Some(st), .. }) =>
-        match st.accepted_extra.get(pack_stable_id(id)) {
-          Some(n) => n
-          None => self.shown_in(id.idx, Frame(st.accepted_local_xforms), vp)
-        }
-      _ => self.shown_in(id.idx, Laid, vp)
-    },
-  )
+  Some(self.shown_accepted(id, vp))
 }
 
 ///|
-/// Where one accepted frame drew the text of a field: its origin in the window and how much larger
-/// than laid out.
-pub struct ShownText {
-  window_x : Float
-  window_y : Float
-  zoom : Float
+/// `id` in the last accepted frame, worked out from what that frame kept.
+fn Scene::shown_accepted(
+  self : Scene,
+  id : StableId,
+  vp : @nb.Rect,
+) -> ShownNode {
+  let shown = self.shown_in(id.idx, self.accepted_xforms(), vp)
+  { ..shown, finer: FinerHit::of(self.accepted_rounds(id), shown.map.turn), }
 }
 
 ///|
-/// The window point `(x, y)` from the text's origin, in the points it was laid out in.
-pub fn ShownText::local_point(
-  self : ShownText,
-  x : Float,
-  y : Float,
-) -> (Float, Float) {
-  ((x - self.window_x) / self.zoom, (y - self.window_y) / self.zoom)
-}
-
-///|
-pub fn Scene::accepted_text(self : Scene, id : StableId) -> ShownText? {
-  guard self.accepted_text_origin(id) is Some((window_x, window_y)) &&
-    self.accepted_node(id) is Some(n) else {
-    return None
+/// Where the last accepted frame drew the text of a field: a map from the points of the text, which
+/// begin where its first line does. A selection can leave the field, so ask for the id it began in.
+pub fn Scene::accepted_text(self : Scene, id : StableId) -> NodeMap? {
+  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
+    let e = self.accepted_hits[i]
+    if e.id == id && e.text is Some(_) {
+      return e.text
+    }
   }
-  let zoom = Float::from_double(shape_zoom(n.map.text))
-  Some({ window_x, window_y, zoom, })
+  None
+}
+
+///|
+/// How `frame` shows the text of `slot`: a map from the points of the text, and the clip around the
+/// node, both in the group it is in.
+fn Scene::text_in(
+  self : Scene,
+  slot : Int32,
+  frame : FrameXforms,
+  vp : @nb.Rect,
+) -> (NodeMap, @nb.Rect) {
+  let (x, y, m, clip, turn) = self.compose_chain_for_slot(slot, frame, vp)
+  let (x, y) = self.text_start_d(slot, x, y)
+  let (tx, ty) = m.map_point(x, y)
+  let zoom = shape_zoom(m.text)
+  ({ flat: { tx, ty, sx: zoom, sy: zoom, text: m.text, }, turn, }, clip)
 }
 
 ///|
@@ -171,19 +306,21 @@ fn Scene::shown_in(
   frame : FrameXforms,
   vp : @nb.Rect,
 ) -> ShownNode {
-  let (x, y, map, window_clip) = self.compose_chain_for_slot(slot, frame, vp)
+  let (x, y, flat, clip, turn) = self.compose_chain_for_slot(slot, frame, vp)
   let r = self.rects[slot]
-  let (wx, wy, ww, wh) = map.map_rect_d(x, y, r.w.to_double(), r.h.to_double())
+  let (fx, fy, fw, fh) = flat.map_rect_d(x, y, r.w.to_double(), r.h.to_double())
+  let rect = @nb.Rect::new(
+    Float::from_double(fx),
+    Float::from_double(fy),
+    Float::from_double(fw),
+    Float::from_double(fh),
+  )
   {
-    window_rect: @nb.Rect::new(
-      Float::from_double(wx),
-      Float::from_double(wy),
-      Float::from_double(ww),
-      Float::from_double(wh),
-    ),
-    window_clip,
+    rect,
+    clip,
+    finer: FinerHit::of(None, turn),
     layout_rect: laid_out_rect(x, y, r),
-    map,
+    map: { flat, turn, },
   }
 }
 
@@ -191,10 +328,26 @@ fn Scene::shown_in(
 /// `slot` once every spring has settled.
 fn Scene::settled(self : Scene, slot : Int32, vp : @nb.Rect) -> ShownNode {
   let frame : FrameXforms = match self.cold {
-    Some({ springs: Some(st), .. }) => Settled(st)
+    Some({ springs: Some(st), turns, .. }) => Settled(st, turns)
     _ => Laid
   }
   self.shown_in(slot, frame, vp)
+}
+
+///|
+/// The box of `id` from the top left corner of `around`, a node around it, in the points of `around`,
+/// once every spring has settled. Turns between the two make it larger, and those further out do not
+/// count: this is what a scroller has to move by.
+pub fn Scene::rect_within(
+  self : Scene,
+  id : StableId,
+  around : StableId,
+) -> @nb.Rect? {
+  guard self.is_valid(id) && self.is_valid(around) else { return None }
+  let n = self.settled(id.idx, @nb.Rect::zero())
+  let at = self.settled(around.idx, @nb.Rect::zero())
+  let r = at.map.unmap_from(n.map, n.layout_rect)
+  Some({ ..r, x: r.x - at.layout_rect.x, y: r.y - at.layout_rect.y, })
 }
 
 ///|
@@ -202,7 +355,7 @@ fn Scene::settled(self : Scene, slot : Int32, vp : @nb.Rect) -> ShownNode {
 /// transforms around it.
 pub fn Scene::window_rect(self : Scene, id : StableId) -> @nb.Rect? {
   guard self.is_valid(id) else { return None }
-  Some(self.settled(id.idx, @nb.Rect::zero()).window_rect)
+  Some(self.settled(id.idx, @nb.Rect::zero()).window_rect())
 }
 
 ///|

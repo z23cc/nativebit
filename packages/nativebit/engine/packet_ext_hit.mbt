@@ -94,167 +94,6 @@ fn point_in_rclip_floats(
 }
 
 ///|
-fn Scene::point_in_rclip_for_id(
-  self : Scene,
-  id : StableId,
-  x : Float,
-  y : Float,
-) -> Bool {
-  match self.cold {
-    Some(scold) =>
-      match scold.ext {
-        Some(ext) =>
-          match ext.accepted_rclip_of.get(pack_stable_id(id)) {
-            Some(packed) => {
-              let start_shape = (packed >> 4).reinterpret_as_int()
-              let count = (packed & 0xFU).reinterpret_as_int()
-              point_in_rclip_floats(
-                ext.accepted_rclip_floats,
-                start_shape,
-                count,
-                x,
-                y,
-              )
-            }
-            None => true
-          }
-        None => true
-      }
-    None => true
-  }
-}
-
-///|
-fn Scene::copy_rclip_shapes_for_id(
-  self : Scene,
-  id : StableId,
-  dst : Array[Float],
-) -> Unit {
-  dst.clear()
-  match self.cold {
-    Some(scold) =>
-      match scold.ext {
-        Some(ext) =>
-          match ext.accepted_rclip_of.get(pack_stable_id(id)) {
-            Some(packed) => {
-              let start_shape = (packed >> 4).reinterpret_as_int()
-              let count = (packed & 0xFU).reinterpret_as_int()
-              let base = start_shape * 8
-              let n_floats = count * 8
-              if base >= 0 &&
-                base + n_floats <= ext.accepted_rclip_floats.length() {
-                for i = 0; i < n_floats; i = i + 1 {
-                  dst.push(ext.accepted_rclip_floats[base + i])
-                }
-              }
-            }
-            None => ()
-          }
-        None => ()
-      }
-    None => ()
-  }
-}
-
-///|
-fn Scene::snapshot_captured_rclip(self : Scene, id : StableId) -> Unit {
-  match self.cold {
-    Some(scold) =>
-      match scold.ext {
-        Some(ext) =>
-          self.copy_rclip_shapes_for_id(id, ext.captured_rclip_floats)
-        None => ()
-      }
-    None => ()
-  }
-}
-
-///|
-fn Scene::clear_captured_rclip(self : Scene) -> Unit {
-  match self.cold {
-    Some(scold) =>
-      match scold.ext {
-        Some(ext) => ext.captured_rclip_floats.clear()
-        None => ()
-      }
-    None => ()
-  }
-}
-
-///|
-fn Scene::point_in_captured_rclip(self : Scene, x : Float, y : Float) -> Bool {
-  match self.cold {
-    Some(scold) =>
-      match scold.ext {
-        Some(ext) => {
-          let count = ext.captured_rclip_floats.length() / 8
-          point_in_rclip_floats(ext.captured_rclip_floats, 0, count, x, y)
-        }
-        None => true
-      }
-    None => true
-  }
-}
-
-///|
-fn Scene::snapshot_hover_latched_rclip(self : Scene, id : StableId) -> Unit {
-  match self.cold {
-    Some(scold) =>
-      match scold.ext {
-        Some(ext) =>
-          self.copy_rclip_shapes_for_id(id, ext.hover_latched_rclip_floats)
-        None => ()
-      }
-    None => ()
-  }
-}
-
-///|
-fn Scene::clear_hover_latched_rclip(self : Scene) -> Unit {
-  match self.cold {
-    Some(scold) =>
-      match scold.ext {
-        Some(ext) => ext.hover_latched_rclip_floats.clear()
-        None => ()
-      }
-    None => ()
-  }
-}
-
-///|
-fn Scene::point_in_hover_latched_rclip(
-  self : Scene,
-  x : Float,
-  y : Float,
-) -> Bool {
-  match self.cold {
-    Some(scold) =>
-      match scold.ext {
-        Some(ext) => {
-          let count = ext.hover_latched_rclip_floats.length() / 8
-          point_in_rclip_floats(ext.hover_latched_rclip_floats, 0, count, x, y)
-        }
-        None => true
-      }
-    None => true
-  }
-}
-
-///|
-/// Single unified Runtime-only hit admission predicate honoring both rectangular scissor/bounds
-/// and identity-keyed frozen rounded clip chains (`docs/phase2-p211-inspector-spec.md` §3.3).
-pub fn Scene::hit_admits_ext(
-  self : Scene,
-  e : AcceptedHitEntry,
-  x_pt : Float,
-  y_pt : Float,
-) -> Bool {
-  point_in_rect(x_pt, y_pt, e.clip) &&
-  point_in_rect(x_pt, y_pt, e.rect) &&
-  self.point_in_rclip_for_id(e.id, x_pt, y_pt)
-}
-
-///|
 fn Scene::hit_test_entry_accepted_ext(
   self : Scene,
   x_pt : Float,
@@ -269,7 +108,7 @@ fn Scene::hit_test_entry_accepted_ext(
     if require_action && !e.has_action && !barrier {
       continue
     }
-    if self.hit_admits_ext(e, x, y) {
+    if e.at.contains(x, y) {
       return if require_action && !e.has_action { None } else { Some(e) }
     }
   }
@@ -300,7 +139,7 @@ fn Scene::hit_test_click_accepted_ext(
   let y = @nb.sanitize_float(y_pt)
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if !self.hit_admits_ext(e, x, y) {
+    if !e.at.contains(x, y) {
       continue
     }
     if (e.control_flags & (ctrl_disabled | ctrl_pointer_barrier)) != 0U {
@@ -323,7 +162,7 @@ fn Scene::hit_test_focus_accepted_ext(
   let y = @nb.sanitize_float(y_pt)
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if !self.hit_admits_ext(e, x, y) {
+    if !e.at.contains(x, y) {
       continue
     }
     if (e.control_flags & (ctrl_disabled | ctrl_pointer_barrier)) != 0U {
@@ -356,7 +195,7 @@ fn Scene::hit_test_interactive_accepted_ext(
     if !interactive {
       continue
     }
-    if self.hit_admits_ext(e, x, y) {
+    if e.at.contains(x, y) {
       return Some(e)
     }
   }
@@ -365,7 +204,7 @@ fn Scene::hit_test_interactive_accepted_ext(
 
 ///|
 /// Select the single topmost visual `accepted_hits` target at `(x_pt, y_pt)` (respecting
-/// rounded-clip SDF `hit_admits_ext` and overlay interactivity) and bubble strictly along its
+/// `ShownNode::contains` and overlay interactivity) and bubble strictly along its
 /// ancestor chain within the same layer — never leaking through covered siblings or across
 /// non-modal overlays.
 /// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).
@@ -381,7 +220,7 @@ pub fn Scene::hit_test_context_menu_candidates_ext(
   let mut top_entry : AcceptedHitEntry? = None
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if !self.hit_admits_ext(e, x, y) {
+    if !e.at.contains(x, y) {
       continue
     }
     if has_stack && !self.is_node_interactive_in_stack(e.id) {

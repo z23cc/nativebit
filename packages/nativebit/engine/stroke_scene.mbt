@@ -106,7 +106,9 @@ priv struct ShownStrokes {
   /// How many of them it shows.
   count : Int32
   place : StrokePlace
-  /// What the clips of the node and around it leave, in px, and the round ones among them, in points.
+  /// The group it is in, and there what the clips of the node and around it leave, in px, and the
+  /// round ones among them, in points.
+  turn : Turn?
   clip : PixelClip
   round_clips : Array[Float]
   /// Px per point of the window.
@@ -190,6 +192,7 @@ fn StrokeSet::encode(
   m : Affine2D,
   opacity : Float,
   scale : Double,
+  turn : Turn?,
   clip : PixelClip,
   round_clips : Array[Float],
   caps : UInt32,
@@ -245,6 +248,7 @@ fn StrokeSet::encode(
     set: self,
     count: shown,
     place,
+    turn,
     clip,
     round_clips: round_clips.copy(),
     scale,
@@ -270,7 +274,7 @@ fn StrokeSet::encode(
 /// points away, and of equal ones the one on top. It answers for the last accepted frame, which is
 /// what the user sees: its strokes and their place in the list then, their size on the screen under
 /// every transform, and the clips of the node and around it. A stroke that frame did not paint is not
-/// hit.
+/// hit. In a skewed node `reach` is measured before the skew.
 pub fn Scene::stroke_at(
   self : Scene,
   id : StableId,
@@ -283,9 +287,17 @@ pub fn Scene::stroke_at(
     frame.nodes.get(pack_stable_id(id)) is Some(shown) else {
     return None
   }
-  let { set, count, place, clip, round_clips, scale, } = shown
-  let px = x.to_double() * scale
-  let py = y.to_double() * scale
+  let { set, count, place, turn, clip, round_clips, scale, } = shown
+  let (fx, fy) = match turn {
+    Some(t) => {
+      guard t.is_open_at(x.to_double(), y.to_double()) else { return None }
+      t.flat_point(x.to_double(), y.to_double())
+    }
+    None => (x.to_double(), y.to_double())
+  }
+  let (x, y) = (Float::from_double(fx), Float::from_double(fy))
+  let px = fx * scale
+  let py = fy * scale
   guard px >= clip.x0.to_double() &&
     px < clip.x1.to_double() &&
     py >= clip.y0.to_double() &&

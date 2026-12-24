@@ -79,10 +79,9 @@ pub fn Scene::encode_presented(
   let vh_i64 = vh_px.to_int64()
   let fid = self.next_frame_id()
   let enc = PacketEncoder::new(fid, vw_px, vh_px, scale, clear_color)
-  let st_opt = match self.cold {
-    Some(scold) => scold.springs
-    None => None
-  }
+  let scold = self.ensure_cold()
+  scold.begin_turns(fid, 0.0)
+  let st_opt = scold.springs
   if self.is_valid(self.root) {
     self.encode_node_presented(
       self.root.idx,
@@ -340,13 +339,14 @@ fn Scene::encode_node_presented(
 
 ///|
 /// Compute composed `Affine2D`, layout origin `(abs_x, abs_y)`, and presented ancestor clip
-/// for `slot` by walking its ancestor chain top-down using `xforms`.
+/// for `slot` by walking its ancestor chain top-down using `xforms`. In a turned group, which comes
+/// last, map and clip are its own.
 fn Scene::compose_chain_for_slot(
   self : Scene,
   slot : Int32,
   frame : FrameXforms,
   vp : @nb.Rect,
-) -> (Double, Double, Affine2D, @nb.Rect) {
+) -> (Double, Double, Affine2D, @nb.Rect, Turn?) {
   let chain : Array[Int32] = []
   let mut cur = slot
   let mut steps = 0
@@ -360,6 +360,11 @@ fn Scene::compose_chain_for_slot(
   let mut parent_oy = 0.0
   let mut m = Affine2D::identity()
   let mut clip = vp
+  let mut turn : Turn? = None
+  let turns = match frame {
+    Laid => no_turns
+    Frame(_, turns) | Settled(_, turns) => turns
+  }
   let mut idx = chain.length() - 1
   while idx >= 0 {
     let s = chain[idx]
@@ -368,12 +373,18 @@ fn Scene::compose_chain_for_slot(
     let oy = parent_oy + r.y.to_double()
     let w_d = r.w.to_double()
     let h_d = r.h.to_double()
-    m = match self.xform_in(frame, s) {
+    let local_xf = self.xform_in(frame, s)
+    let (own_turn, own_clip) = self.enter_turn(
+      turns, turn, s, local_xf, m, ox, oy, clip,
+    )
+    turn = own_turn
+    clip = own_clip
+    m = match local_xf {
       Some(lxf) => compose_node_affine(m, ox, oy, w_d, h_d, lxf)
       None => m
     }
     if idx == 0 {
-      return (ox, oy, m, clip)
+      return (ox, oy, m, clip, turn)
     }
     let st = self.layouts[s]
     if st.overflow is Clip {
@@ -400,7 +411,7 @@ fn Scene::compose_chain_for_slot(
     parent_oy = next_oy
     idx = idx - 1
   }
-  (0.0, 0.0, Affine2D::identity(), @nb.Rect::zero())
+  (0.0, 0.0, Affine2D::identity(), @nb.Rect::zero(), None)
 }
 
 ///|
@@ -438,23 +449,21 @@ pub fn Scene::materialize_presented_caret(
     Some(lc) => lc
     None => return None
   }
-  let frame : FrameXforms = match self.cold {
-    Some({ springs: Some(st), .. }) => Frame(st.candidate_local_xforms)
-    _ => Laid
-  }
   let vp = @nb.Rect::new(
     0.0,
     0.0,
     max_f(0.0, @nb.sanitize_float(viewport_w_pt)),
     max_f(0.0, @nb.sanitize_float(viewport_h_pt)),
   )
-  let (ox, oy, m, anc_clip) = self.compose_chain_for_slot(text_slot, frame, vp)
+  let (ox, oy, m, anc_clip, turn) = self.compose_chain_for_slot(
+    text_slot,
+    self.next_xforms(),
+    vp,
+  )
   let tst = self.layouts[text_slot]
   let tbw = max_f(0.0, @nb.sanitize_float(tst.border_width)).to_double()
-  let tpad_l = max_f(0.0, @nb.sanitize_float(tst.pad_l)).to_double() + tbw
-  let tpad_t = max_f(0.0, @nb.sanitize_float(tst.pad_t)).to_double() + tbw
-  let (tsx, tsy) = self.effective_scroll(text_slot)
-  let (anchor_x, anchor_y) = m.map_point(ox + tpad_l - tsx, oy + tpad_t - tsy)
+  let (text_x, text_y) = self.text_start_d(text_slot, ox, oy)
+  let (anchor_x, anchor_y) = m.map_point(text_x, text_y)
   let zoom = shape_zoom(m.text)
   // Intersect with text slot's own Clip if present
   let clip = if tst.overflow is Clip {
@@ -487,5 +496,14 @@ pub fn Scene::materialize_presented_caret(
     local_caret.h * Float::from_double(zoom),
   )
   let visible = vp_caret.intersect(clip) is Some(_)
-  Some({ caret_utf16: base_cg.caret_utf16, rect_pt: vp_caret, visible, })
+  guard turn is Some(t) else {
+    return Some({
+      caret_utf16: base_cg.caret_utf16,
+      rect_pt: vp_caret,
+      visible,
+    })
+  }
+  let rect_pt = t.window_box(vp_caret)
+  let visible = visible && rect_pt.intersect(window_clip(turn, clip)) is Some(_)
+  Some({ caret_utf16: base_cg.caret_utf16, rect_pt, visible, })
 }

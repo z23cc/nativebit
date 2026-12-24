@@ -489,15 +489,15 @@ fn DocView::step(
   let scene = driver.scene
   guard self.line_at(at, side) is Some({ node, caret, .. }) &&
     driver.text_shaper is Some(shaper) &&
-    driver.settled_node(node) is Some({ map, .. }) else {
+    driver.settled_node(node) is Some({ map, .. }) &&
+    driver.settled_node(self.group.id()) is Some(group) else {
     return None
   }
-  let left = driver
-    .settled_node(self.group.id())
-    .map_or((0.0 : Float), group => group.window_rect.x)
-  let goal = goal.unwrap_or(map.map_rect(caret).x - left)
+  let level = group.map.group()
+  let left = group.rect_in(level).x
+  let goal = goal.unwrap_or(map.within(level).map_rect(caret).x - left)
   if scene.text_of(node) is Some((text, _)) {
-    let (x, _) = map.unmap_point(left + goal, 0.0)
+    let (x, _) = map.within(level).unmap_point(left + goal, 0.0)
     if driver.next_line(shaper, node, caret, x, forward) is Some((pos, on)) {
       return Some(({ ..at, offset: character_start(text, pos), }, on, goal))
     }
@@ -511,7 +511,7 @@ fn DocView::step(
   }
   let key = (items.key)(j)
   guard self.node(key) is Some(node) &&
-    driver.settled_node(node) is Some({ map, layout_rect: box, .. }) else {
+    driver.settled_node(node) is Some({ map, layout_rect: box, }) else {
     return None
   }
   guard scene.text_of(node) is Some((text, _)) else {
@@ -519,7 +519,7 @@ fn DocView::step(
     let offset = if forward { 1 } else { 0 }
     return Some(({ key, offset, }, Downstream, goal))
   }
-  let (x, _) = map.unmap_point(left + goal, 0.0)
+  let (x, _) = map.within(level).unmap_point(left + goal, 0.0)
   let y = if forward { box.y + 1.0 } else { box.y + box.h - 1.0 }
   scene
   .text_caret_at(shaper, node, x, y)
@@ -579,19 +579,17 @@ fn DocView::show_caret(
     return true
   }
   let scene = self.driver.scene
-  guard self.driver.settled_node(id) is Some({ map, window_rect, .. }) else {
+  guard self.driver.settled_node(id) is Some({ map, layout_rect, }) else {
     return false
   }
   let rect = if scene.text_of(id) is Some(_) {
     let side = self.driver.graph.untrack(() => self.affinity())
-    scene
-    .text_caret_rect(shaper, id, offset, affinity=side)
-    .map(caret => map.map_rect(caret))
+    scene.text_caret_rect(shaper, id, offset, affinity=side)
   } else {
-    Some(window_rect)
+    Some(layout_rect)
   }
   let scrolled = rect is Some(rect) &&
-    self.driver.scroll_to_rect(id, rect, None)
+    self.driver.scroll_to_rect(id, { map, rect, }, None)
   if !scrolled {
     self.reveal = 0
   }

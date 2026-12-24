@@ -295,8 +295,8 @@ pub fn SceneDriver::track_drag_bounds(
 
 ///|
 /// Track a drop zone without making it a drag source. The reader returns how the accepted frame
-/// shows it while eligible: `window_rect` is what a drag's `window_x` and `window_y` are compared
-/// with, and `local_point` makes them the zone's own points.
+/// shows it while eligible: `contains` says whether a drag's `window_x` and `window_y` are on it, and
+/// `local_point` makes them the zone's own points.
 pub fn SceneDriver::track_window_bounds(
   self : SceneDriver,
   node : NodeHandle,

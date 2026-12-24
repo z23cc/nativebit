@@ -155,6 +155,21 @@ pub fn[T : TextLayoutPort] Scene::text_glyph_at(
 }
 
 ///|
+/// The caret that `id` is drawn with, and the node of its text, whose layout the caret is in.
+pub fn Scene::drawn_caret(self : Scene, id : StableId) -> (StableId, @nb.Rect)? {
+  guard self.laid_out_text(id) is Some((slot, _, x, y)) &&
+    self.text_overlays.get(slot) is Some({ caret_rect: Some(r), .. }) else {
+    return None
+  }
+  Some(
+    (
+      { idx: slot, gen: self.slot_gen[slot], },
+      @nb.Rect::new(x + r.x, y + r.y, r.w, r.h),
+    ),
+  )
+}
+
+///|
 /// Where a caret at offset `pos` stands: a rect without a width, as tall as its line. In hidden
 /// text it stands where the line that hides it ends.
 pub fn[T : TextLayoutPort] Scene::text_caret_rect(
@@ -203,16 +218,15 @@ pub fn[T : TextLayoutPort] Scene::paint_text_selection(
   guard start < end && self.laid_out_text(id) is Some((slot, sp, _, ty)) else {
     return
   }
-  let { map, window_clip: clip, .. } = self.settled(
+  let { map, clip, .. } = self.settled(
     slot,
     @nb.Rect::new(0.0, 0.0, viewport_w_pt, viewport_h_pt),
   )
   guard clip.w > 0.0 && clip.h > 0.0 else { return }
   // The lines are where layout put them, and the clip is where the window shows them.
-  let (_, clip_top) = map.unmap_point(clip.x, clip.y)
-  let (_, clip_bottom) = map.unmap_point(clip.x, clip.y + clip.h)
-  let top = clip_top - ty
-  let floor = clip_bottom - ty
+  let shown = map.within(map.group()).unmap_rect(clip)
+  let top = shown.y - ty
+  let floor = shown.y + shown.h - ty
   let text = self.texts[slot]
   let lo = align_utf16_down(text, start)
   let hi = align_utf16_up(text, end)

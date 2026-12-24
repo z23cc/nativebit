@@ -385,6 +385,7 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
   let d = self.driver
   FrameExtHook::new(
     before_layout=shaper => {
+      d.scene.set_turn_host(self.effective_caps, d.scale)
       self.compact_parts()
       for p in self.parts {
         if p.live {

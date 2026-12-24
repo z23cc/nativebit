@@ -121,6 +121,8 @@ pub let ext_kind_strokes : UInt32
 
 pub let ext_kind_surface_quad : UInt32
 
+pub let ext_kind_turn : UInt32
+
 pub fn fit_image_size(Int32, Int32, Int32) -> (Int32, Int32)
 
 pub let flag_full_clear : UInt32
@@ -169,6 +171,8 @@ pub let host_cap_strokes : UInt32
 
 pub let host_cap_surface_tile : UInt32
 
+pub let host_cap_turn : UInt32
+
 pub fn host_transform(Double, Double, Double, Double) -> HostTransform
 
 pub fn icon_source_key(IconSource) -> String
@@ -212,6 +216,8 @@ pub let max_fill_stops : Int32
 pub let max_frame_strokes : Int32
 
 pub let max_rounded_clip_depth : Int32
+
+pub let max_turn_depth : Int32
 
 pub let min_node_scale : Double
 
@@ -509,6 +515,7 @@ pub suberror SidecarDecodeError {
   InvalidFill(Int32)
   InvalidStrokes(Int32)
   InvalidBlur(Int32)
+  InvalidTurn(Int32)
   RoundedClipDepthExceeded(Int32)
   RequiredCapsMismatch(UInt32, UInt32)
   InvalidIconEpoch(UInt32, UInt32)
@@ -521,19 +528,14 @@ pub fn SidecarDecodeError::to_submit_result(Self) -> SubmitResult
 #derive(Eq, @debug.Debug)
 pub(all) struct AcceptedHitEntry {
   id : StableId
-  rect : @nativebit.Rect
-  clip : @nativebit.Rect
+  at : ShownNode
   has_action : Bool
   action_scope : Int32
   action_slot : Int32
   scrollable : Bool
   control_flags : UInt32
   has_style_deltas : Bool
-  text_origin_x : Float
-  text_origin_y : Float
-  inner_clip : @nativebit.Rect
-  layout_rect : @nativebit.Rect
-  map : Affine2D
+  text : NodeMap?
 }
 
 #derive(Eq, @debug.Debug)
@@ -560,7 +562,6 @@ pub fn Affine2D::is_identity(Self) -> Bool
 pub fn Affine2D::map_point(Self, Double, Double) -> (Double, Double)
 pub fn Affine2D::map_rect(Self, @nativebit.Rect) -> @nativebit.Rect
 pub fn Affine2D::map_rect_d(Self, Double, Double, Double, Double) -> (Double, Double, Double, Double)
-pub fn Affine2D::unmap_point(Self, Float, Float) -> (Float, Float)
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AlignItems {
@@ -999,8 +1000,9 @@ pub(all) struct InspectorNode {
   has_surface : Bool
   rounded_clip : Bool
   layout_rect : @nativebit.Rect
-  presented_rect : @nativebit.Rect
-  clip_rect : @nativebit.Rect
+  cover : @nativebit.Rect
+  clip_cover : @nativebit.Rect
+  turned : ShownNode?
   rclip_start : Int32
   rclip_len : Int32
   state_mask : UInt32
@@ -1206,6 +1208,18 @@ pub(all) enum NodeKindTag {
 }
 
 #derive(Eq, @debug.Debug)
+type NodeMap
+pub fn NodeMap::group(Self) -> Self
+pub fn NodeMap::map_point(Self, Float, Float) -> (Float, Float)
+pub fn NodeMap::map_rect(Self, @nativebit.Rect) -> @nativebit.Rect
+pub fn NodeMap::same_group(Self, Self) -> Bool
+pub fn NodeMap::scale(Self) -> (Double, Double)
+pub fn NodeMap::unmap_from(Self, Self, @nativebit.Rect) -> @nativebit.Rect
+pub fn NodeMap::unmap_point(Self, Float, Float) -> (Float, Float)
+pub fn NodeMap::unmap_rect(Self, @nativebit.Rect) -> @nativebit.Rect
+pub fn NodeMap::within(Self, Self) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) enum OutsideClickResult {
   PassThrough
   InsideOverlay
@@ -1235,6 +1249,17 @@ pub fn PacketEncoder::push_icon_quad(Self, NbQuad, Float) -> Int32
 pub fn PacketEncoder::push_quad(Self, NbQuad, Float) -> Unit
 pub fn PacketEncoder::push_shape(Self, UInt32, UInt32, UInt32, Float, Float, @nativebit.Color, Float, zoom? : Double) -> Unit
 pub fn PacketEncoder::push_surface_quad(Self, NbQuad, Float) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PacketTurn {
+  xx : Float
+  xy : Float
+  yx : Float
+  yy : Float
+  tx : Float
+  ty : Float
+  clip : @nativebit.Rect
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct PaintPatch {
@@ -1347,8 +1372,8 @@ pub(all) enum PointerOutcome {
   NoOp
   Captured(StableId, Int32, Int32)
   ClickCompleted(StableId, Int32, Int32)
-  TextInputDown(StableId, Float, Float, Float, Float, @nativebit.Rect)
-  TextInputDrag(StableId, Float, Float, Float, Float, @nativebit.Rect)
+  TextInputDown(StableId, Float, Float)
+  TextInputDrag(StableId, Float, Float)
   Cancelled
 }
 
@@ -1368,8 +1393,7 @@ pub fn Scene::accepted_keymap_node_count(Self) -> Int32
 pub fn Scene::accepted_keymap_rebuilds(Self) -> UInt32
 pub fn Scene::accepted_layer_view(Self) -> (Array[(StableId, Int32, UInt32, Int32, Int32)], Int32)
 pub fn Scene::accepted_node(Self, StableId) -> ShownNode?
-pub fn Scene::accepted_text(Self, StableId) -> ShownText?
-pub fn Scene::accepted_text_origin(Self, StableId) -> (Float, Float)?
+pub fn Scene::accepted_text(Self, StableId) -> NodeMap?
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
 pub fn Scene::active_focus_trap(Self) -> StableId
 pub fn Scene::active_icon_sources(Self) -> Array[(StableId, IconSource)]
@@ -1412,6 +1436,7 @@ pub fn Scene::create_text(Self, UInt64, LayoutStyle, String, TextStyle, paint? :
 pub fn Scene::dirty_flags(Self) -> UInt32
 pub fn[T : TextLayoutPort] Scene::discard_if_font_epoch_moved(Self, T, UInt32, Float, Float) -> Bool
 pub fn Scene::discard_presented_on_refusal(Self, SubmitResult) -> Unit
+pub fn Scene::drawn_caret(Self, StableId) -> (StableId, @nativebit.Rect)?
 pub fn Scene::draws(Self, DrawnWatch) -> Bool
 pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
@@ -1437,7 +1462,6 @@ pub fn Scene::has_fill_loops(Self) -> Bool
 pub fn Scene::has_layer_stack(Self) -> Bool
 pub fn Scene::has_moving_fill(Self) -> Bool
 pub fn Scene::has_pending_scroll_settle(Self) -> Bool
-pub fn Scene::hit_admits_ext(Self, AcceptedHitEntry, Float, Float) -> Bool
 pub fn Scene::hit_test_accepted(Self, Float, Float, require_action? : Bool) -> StableId
 pub fn Scene::hit_test_accepted_ext(Self, Float, Float, require_action? : Bool) -> StableId
 pub fn Scene::hit_test_context_menu_candidates_ext(Self, Float, Float) -> Array[(StableId, Int32, Int32)]
@@ -1497,6 +1521,7 @@ pub fn Scene::publish_accepted_snapshot(Self, Float, Float) -> Unit
 pub fn Scene::reconcile(Self, FrameArena) -> Unit
 pub fn Scene::reconcile_with_springs(Self, FrameArena) -> Unit
 pub fn Scene::record_roving_focus(Self) -> Unit
+pub fn Scene::rect_within(Self, StableId, StableId) -> @nativebit.Rect?
 pub fn Scene::refresh_hover(Self) -> Bool
 pub fn Scene::refresh_hover_presented(Self) -> Bool
 pub fn[T : TextLayoutPort] Scene::release_all_shapes(Self, T) -> Unit
@@ -1542,6 +1567,7 @@ pub fn Scene::set_text(Self, StableId, String) -> Bool
 pub fn Scene::set_text_runs(Self, StableId, Array[TextRun]?) -> Bool
 pub fn Scene::set_text_style(Self, StableId, TextStyle) -> Bool
 pub fn Scene::set_text_target(Self, StableId, StableId) -> Bool
+pub fn Scene::set_turn_host(Self, UInt32, Float) -> Unit
 pub fn Scene::set_var_vl_indexed_heights(Self, StableId, Array[Float]) -> Unit
 pub fn Scene::set_var_vl_metrics(Self, StableId, Int32, Int32, Double, Double) -> Unit
 pub fn Scene::set_virtual_list_window(Self, StableId, VirtualListWindowSpec, Array[StableId]) -> Result[Unit, VirtualListDefect]
@@ -1662,21 +1688,19 @@ pub(all) struct ShapedParagraph {
   lines : Array[ShapedLine]
 }
 
+#derive(Eq, @debug.Debug)
 pub struct ShownNode {
-  window_rect : @nativebit.Rect
-  window_clip : @nativebit.Rect
   layout_rect : @nativebit.Rect
-  map : Affine2D
+  map : NodeMap
+  // private fields
 }
+pub fn ShownNode::clip_in(Self, NodeMap) -> @nativebit.Rect
+pub fn ShownNode::contains(Self, Float, Float) -> Bool
 pub fn ShownNode::local_point(Self, Float, Float) -> (Float, Float)
+pub fn ShownNode::rect_in(Self, NodeMap) -> @nativebit.Rect
 pub fn ShownNode::visible_rect(Self) -> @nativebit.Rect?
-
-pub struct ShownText {
-  window_x : Float
-  window_y : Float
-  zoom : Float
-}
-pub fn ShownText::local_point(Self, Float, Float) -> (Float, Float)
+pub fn ShownNode::window_point(Self, Float, Float) -> (Float, Float)
+pub fn ShownNode::window_rect(Self) -> @nativebit.Rect
 
 type SidecarEncoder
 pub fn SidecarEncoder::finish(Self) -> FixedArray[Byte]
@@ -1697,6 +1721,7 @@ pub(all) enum SidecarEntry {
   FillText(UInt32, FillShape, Array[(Float, @nativebit.Color)])
   Strokes(UInt32, StrokePlace, StrokeRun)
   BackdropBlur(UInt32, BackdropBlur)
+  Turn(UInt32, PacketTurn)
 }
 
 pub struct SpanQuery {
@@ -2042,6 +2067,8 @@ pub(all) struct TransformStyle {
   scale_y : Float
   pivot_x : Float
   pivot_y : Float
+  rotate : Float
+  skew : Float
   zooms_text : Bool
 }
 pub fn TransformStyle::default() -> Self

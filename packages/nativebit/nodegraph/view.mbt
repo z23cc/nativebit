@@ -124,22 +124,12 @@ fn NodeGraph::point(
 ) -> (Double, Double, Double)? {
   let scene = self.driver.scene()
   guard scene.accepted_node(self.root.id()) is Some(root) &&
-    root.visible_rect() is Some(seen) &&
-    x >= seen.x &&
-    y >= seen.y &&
-    x < seen.x + seen.w &&
-    y < seen.y + seen.h &&
+    root.contains(x, y) &&
     scene.accepted_node(self.content.id()) is Some(at) else {
     return None
   }
-  let k = at.map.sx
-  Some(
-    (
-      (x - at.window_rect.x).to_double() / k,
-      (y - at.window_rect.y).to_double() / k,
-      k,
-    ),
-  )
+  let (x, y) = at.local_point(x, y)
+  Some((x.to_double(), y.to_double(), at.map.scale().0))
 }
 
 ///|

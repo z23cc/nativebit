@@ -743,7 +743,7 @@ pub fn Scene::set_control_flags(
 
 ///|
 /// Link an outer `ctrl_text_input` box to the inner `Text` child whose origin
-/// `AcceptedHitEntry::text_origin_*` freezes.
+/// `AcceptedHitEntry::text` freezes.
 pub fn Scene::set_text_target(
   self : Scene,
   owner : StableId,

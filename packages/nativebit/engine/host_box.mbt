@@ -7,7 +7,7 @@ pub(all) enum HostTransform {
 }
 
 ///|
-/// Linear part of a transform. The current scene has no off-diagonal terms.
+/// Linear part of a transform.
 pub fn host_transform(
   sx : Double,
   sy : Double,
@@ -135,22 +135,37 @@ priv struct HostCapture {
 }
 
 ///|
+/// A host view cannot turn, nor have a hole that is: in a group both are upright boxes around.
+fn host_bounds(turn : Turn?, box : @nb.Rect, scale : Float) -> @nb.Rect {
+  guard turn is Some(t) else { return box }
+  let s = scale.to_double()
+  turned_box(box, (x, y) => {
+    let (x, y) = t.window_point(x / s, y / s)
+    (x * s, y * s)
+  })
+}
+
+///|
 fn host_region(
   pk : UInt64,
+  turn : Turn?,
   clip : PixelClip,
   bounds : @nb.Rect,
   scale : Float,
   ext : SceneExtState,
 ) -> HostRegion? {
-  let rect = @nb.Rect::new(
-    Float::from_double(clip.x0.to_double()),
-    Float::from_double(clip.y0.to_double()),
-    Float::from_double((clip.x1 - clip.x0).to_double()),
-    Float::from_double((clip.y1 - clip.y0).to_double()),
-  )
-  guard bounds.intersect(rect) is Some(scissor) else { return None }
+  let clip = if turn is None {
+    clip
+  } else {
+    let s = scale.to_double()
+    pixels_around(window_clip(turn, clip.points(s)), s)
+  }
+  guard host_bounds(turn, bounds, scale).intersect(clip.points(1.0))
+    is Some(scissor) else {
+    return None
+  }
   let rounds = []
-  if ext.candidate_rclip_of.get(pk) is Some(bits) {
+  if turn is None && ext.candidate_rclip_of.get(pk) is Some(bits) {
     let a = ext.candidate_rclip_floats
     for j in 0..<(bits & 15U).reinterpret_as_int() {
       let i = ((bits >> 4).reinterpret_as_int() + j) * 8
@@ -181,6 +196,7 @@ fn HostCapture::block(
   scene : Scene,
   slot : Int32,
   pk : UInt64,
+  turn : Turn?,
   clip : PixelClip,
   x : Int64,
   y : Int64,
@@ -209,7 +225,7 @@ fn HostCapture::block(
     Float::from_double(w.to_double()),
     Float::from_double(h.to_double()),
   )
-  if host_region(pk, clip, rect, scale, ext) is Some(r) {
+  if host_region(pk, turn, clip, rect, scale, ext) is Some(r) {
     self.blockers.push(r)
   }
 }
@@ -257,6 +273,7 @@ fn HostCapture::emit(
   scene : Scene,
   pk : UInt64,
   quad : NbQuad,
+  turn : Turn?,
   clip : PixelClip,
   opacity : Float,
   m : Affine2D,
@@ -268,17 +285,22 @@ fn HostCapture::emit(
   guard self.nodes.get(pk) is Some(node) else { return false }
   let command = enc.push_surface_quad(quad, opacity)
   let bounds = @nb.Rect::new(quad.x, quad.y, quad.w, quad.h)
-  guard command >= 0 && host_region(pk, clip, bounds, scale, ext) is Some(r) else {
+  guard command >= 0 &&
+    host_region(pk, turn, clip, bounds, scale, ext) is Some(r) else {
     return true
   }
   let box : HostBox = {
     node,
     command,
-    bounds,
+    bounds: host_bounds(turn, bounds, scale),
     scissor: r.scissor,
     opacity,
     zoom: Float::from_double(m.sx),
-    transform: host_transform(m.sx, m.sy, 0.0, 0.0),
+    transform: if turn is None {
+      host_transform(m.sx, m.sy, 0.0, 0.0)
+    } else {
+      NonAxisAligned
+    },
     rounds: r.rounds,
     subtract: ReadOnlyArray::from_array([]),
     inert: scene.host_inert(node),

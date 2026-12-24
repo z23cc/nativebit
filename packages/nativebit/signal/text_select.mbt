@@ -157,16 +157,22 @@ fn SceneDriver::settled_node(
 
 ///|
 /// The part of `id` that can be seen, for a point of the pointer: where layout has it now, by the
-/// transforms of the frame the user sees.
+/// transforms of the frame the user sees. It is upright in the group the node is in, which comes
+/// with it and has the edges, rows and columns that count for the node.
 fn SceneDriver::seen_rect(
   self : SceneDriver,
   id : @engine.StableId,
-) -> @nb.Rect? {
-  guard self.scene.accepted_node(id) is Some({ map, window_clip, .. }) &&
+) -> (@engine.NodeMap, @nb.Rect)? {
+  guard self.scene.accepted_node(id) is Some(shown) &&
     self.scene.abs_rect(id) is Some(box) else {
     return None
   }
-  map.map_rect(box).intersect(window_clip)
+  let level = shown.map.group()
+  shown.map
+  .within(level)
+  .map_rect(box)
+  .intersect(shown.clip_in(level))
+  .map(r => (level, r))
 }
 
 ///|
@@ -1012,36 +1018,45 @@ fn SceneDriver::scroll_towards(self : SceneDriver, p : DragReach) -> Unit {
 
 ///|
 /// The pointer of `p` brought back to the edge of what still scrolls towards it, and how far past
-/// that edge it is.
+/// that edge it is along the side of each scroller.
 fn SceneDriver::clamp_to_scrollers(
   self : SceneDriver,
   p : DragReach,
 ) -> (Float, Float, (Float, Float)) {
   let scene = self.scene
   let none : Float = 0.0
-  let edges = (id : @engine.StableId, across : Bool, at : Float, other : Float) => {
+  let clamp = (id : @engine.StableId, across : Bool, x : Float, y : Float) => {
     guard scene.scroll_offset_d(id) is Some(offset) &&
-      self.seen_rect(id) is Some(r) else {
-      return (at, none)
+      self.seen_rect(id) is Some((level, r)) else {
+      return (x, y, none)
     }
+    let (px, py) = level.unmap_point(x, y)
+    let (at, other) = if across { (px, py) } else { (py, px) }
     let limits = scene.scroll_limits(id)
     let (lo, hi, side_lo, side_hi, now, max) = if across {
       (r.x, r.x + r.w, r.y, r.y + r.h, offset.0, limits.0)
     } else {
       (r.y, r.y + r.h, r.x, r.x + r.w, offset.1, limits.1)
     }
-    if across && (other < side_lo || other > side_hi) {
-      (at, none)
+    let edge = if across && (other < side_lo || other > side_hi) {
+      at
     } else if at < lo && now > 0.0 {
-      (lo, at - lo)
+      lo
     } else if at > hi && now < max {
-      (hi, at - hi)
+      hi
     } else {
-      (at, none)
+      at
     }
+    guard edge != at else { return (x, y, none) }
+    let (x, y) = if across {
+      level.map_point(edge, py)
+    } else {
+      level.map_point(px, edge)
+    }
+    (x, y, at - edge)
   }
-  let (x, dx) = edges(p.across, true, p.x, p.y)
-  let (y, dy) = edges(p.down, false, p.y, p.x)
+  let (x, y, dx) = clamp(p.across, true, p.x, p.y)
+  let (x, y, dy) = clamp(p.down, false, x, y)
   (x, y, (dx, dy))
 }
 
@@ -1070,15 +1085,19 @@ fn SceneDriver::scroller_around(
 ///|
 /// The item whose text a point is for. A point in no text takes the nearest text on its row. When
 /// a text that ends above the point in another column is nearer, the point stays in that column.
-/// On no row it takes the vertically nearest text.
+/// On no row it takes the vertically nearest text. Of a turned text the rows and columns are turned.
 fn SceneDriver::nearest_text(
   self : SceneDriver,
   items : TextItems,
   x : Float,
   y : Float,
 ) -> (Int32, @engine.StableId)? {
-  let mut row : (Float, (Int32, @engine.StableId), @nb.Rect)? = None
-  let mut above : (Float, (Int32, @engine.StableId), @nb.Rect)? = None
+  let mut row : (Float, (Int32, @engine.StableId), (@engine.NodeMap, @nb.Rect))? = None
+  let mut above : (
+    Float,
+    (Int32, @engine.StableId),
+    (@engine.NodeMap, @nb.Rect),
+  )? = None
   let mut any : (Float, Float, (Int32, @engine.StableId))? = None
   let shown = (items.shown)()
   let top = self.hit_accepted(x, y, false)
@@ -1086,24 +1105,28 @@ fn SceneDriver::nearest_text(
     return Some(item)
   }
   for item in shown {
-    guard self.seen_rect(item.1) is Some(r) && r.h > 0.0 else { continue }
+    guard self.seen_rect(item.1) is Some((level, r) as seen) && r.h > 0.0 else {
+      continue
+    }
+    let (x, y) = level.unmap_point(x, y)
     let dx = (r.x - x).max(x - r.x - r.w).max(0.0)
     let dy = (r.y - y).max(y - r.y - r.h).max(0.0)
     if dx == 0.0 && dy == 0.0 {
       return Some(item)
     }
     if dy == 0.0 && !(row is Some((d, _, _)) && d <= dx) {
-      row = Some((dx, item, r))
+      row = Some((dx, item, seen))
     }
     if dx == 0.0 && y > r.y && !(above is Some((d, _, _)) && d <= dy) {
-      above = Some((dy, item, r))
+      above = Some((dy, item, seen))
     }
     if !(any is Some((dx0, dy0, _)) && (dy0, dx0) <= (dy, dx)) {
       any = Some((dx, dy, item))
     }
   }
   match (row, above) {
-    (Some((dx, _, r)), Some((dy, item, c))) if dy < dx &&
+    (Some((dx, _, (level, r))), Some((dy, item, (other, c)))) if dy < dx &&
+      level.same_group(other) &&
       (c.x + c.w <= r.x || r.x + r.w <= c.x) => Some(item)
     (Some((_, item, _)), _) => Some(item)
     _ => any.map(a => a.2)
@@ -1274,25 +1297,26 @@ fn SceneDriver::line_step(
   let here = shown.iter().find_first(item => item.0 == i)
   if self.text_shaper is Some(shaper) &&
     here is Some((_, id)) &&
-    self.settled_node(id) is Some({ map, layout_rect: box, .. }) &&
+    self.settled_node(id) is Some({ map, layout_rect: box, }) &&
     scene.text_caret_rect(shaper, id, o, affinity~) is Some(at) {
     let x = goal.unwrap_or(at.x - box.x)
     if self.next_line(shaper, id, at, box.x + x, forward) is Some((pos, side)) {
       let pos = character_start((items.text)(i), pos)
       return ((i, pos, side), Some(x))
     }
-    // From here on in the window, which is what the texts have in common.
-    let line = map.map_rect(@nb.Rect::new(box.x + x, at.y, 0.0, at.h))
-    if self.next_text(shown, id, line, forward) is Some(((j, id), r)) &&
-      self.settled_node(id) is Some({ map, layout_rect: box, .. }) {
-      let (x, y) = map.unmap_point(
-        line.x,
-        if forward {
-          r.y - 1.0
-        } else {
-          r.y + r.h + 1.0
-        },
-      )
+    // From here on in the group, which is what the texts in it have in common.
+    let level = map.group()
+    let line = map
+      .within(level)
+      .map_rect(@nb.Rect::new(box.x + x, at.y, 0.0, at.h))
+    if self.next_text(shown, (i, id), level, line, forward) is Some((j, id)) &&
+      self.settled_node(id) is Some({ map, layout_rect: box, }) {
+      let x = if map.same_group(level) {
+        map.within(level).unmap_point(line.x, 0.0).0
+      } else {
+        box.x + x
+      }
+      let y = if forward { box.y - 1.0 } else { box.y + box.h + 1.0 }
       if scene.text_caret_at(shaper, id, x, y) is Some((pos, side)) {
         let pos = character_start((items.text)(j), pos)
         return ((j, pos, side), Some(x - box.x))
@@ -1342,23 +1366,41 @@ fn SceneDriver::next_line(
 ///|
 /// The text that the line after (or before) `line` of the text `id` is in: in the nearest row past
 /// it the one closest to the x of `line`. What stands beside the text, as the next cell or the next
-/// column does, is never it. With the text its rectangle in the window.
+/// column does, is never it.
+///
+/// Rows are those of `level`, the group of the text and of `line`. Between groups that are not turned
+/// together the order of the texts decides, by which a group is entered at its first text and left
+/// after its last one.
 fn SceneDriver::next_text(
   self : SceneDriver,
   shown : Array[(Int32, @engine.StableId)],
-  id : @engine.StableId,
+  from : (Int32, @engine.StableId),
+  level : @engine.NodeMap,
   line : @nb.Rect,
   forward : Bool,
-) -> ((Int32, @engine.StableId), @nb.Rect)? {
-  let scene = self.scene
+) -> (Int32, @engine.StableId)? {
   let centre = line.y + line.h * 0.5
   let past : Array[((Int32, @engine.StableId), @nb.Rect)] = []
   let mut nearest : @nb.Rect? = None
+  let mut other : (Int32, @engine.StableId)? = None
   for item in shown {
-    guard scene.window_rect(item.1) is Some(r) &&
+    guard self.settled_node(item.1) is Some(n) &&
+      n.rect_in(level) is r &&
       r.h > 0.0 &&
-      (if forward { r.y > centre } else { r.y + r.h < centre }) &&
-      !self.is_beside(id, item.1) else {
+      !self.is_beside(from.1, item.1) else {
+      continue
+    }
+    if !n.map.same_group(level) {
+      if (if forward {
+          item.0 > from.0 && other is None
+        } else {
+          item.0 < from.0
+        }) {
+        other = Some(item)
+      }
+      continue
+    }
+    guard (if forward { r.y > centre } else { r.y + r.h < centre }) else {
       continue
     }
     past.push((item, r))
@@ -1367,20 +1409,24 @@ fn SceneDriver::next_text(
       nearest = Some(r)
     }
   }
-  guard nearest is Some(row) else { return None }
-  let mut best : (Float, ((Int32, @engine.StableId), @nb.Rect))? = None
+  guard nearest is Some(row) else { return other }
+  let mut best : (Float, (Int32, @engine.StableId))? = None
   for it in past {
-    let r = it.1
+    let (item, r) = it
     let dx = (r.x - line.x).max(line.x - r.x - r.w).max(0.0)
     if share_height(r, row) && !(best is Some((d, _)) && d <= dx) {
-      best = Some((dx, it))
+      best = Some((dx, item))
     }
   }
-  best.map(b => b.1)
+  guard best is Some((_, item)) &&
+    !(other is Some(o) && (if forward { o.0 < item.0 } else { o.0 > item.0 })) else {
+    return other
+  }
+  Some(item)
 }
 
 ///|
-/// Whether two texts are in boxes that stand side by side, looked at where their ancestors part.
+/// Whether two texts are in boxes laid out side by side, looked at where their ancestors part.
 fn SceneDriver::is_beside(
   self : SceneDriver,
   a : @engine.StableId,
@@ -1402,8 +1448,8 @@ fn SceneDriver::is_beside(
       below = engine_unpack(p)
       return false
     }
-    beside = scene.window_rect(other) is Some(r) &&
-      scene.window_rect(below) is Some(s) &&
+    beside = scene.abs_rect(other) is Some(r) &&
+      scene.abs_rect(below) is Some(s) &&
       share_height(r, s) &&
       (r.x + r.w <= s.x + 0.5 || s.x + s.w <= r.x + 0.5)
     true
@@ -1444,26 +1490,26 @@ fn SceneDriver::reveal_text(
     }
     _ => None
   }
-  self.scroll_to_rect(id, map.map_rect(caret), hook) |> ignore
+  self.scroll_to_rect(id, { map, rect: caret, }, hook) |> ignore
 }
 
 ///|
-/// Scrolls the boxes around `id` until the rectangle `rect` of the window, which is in it, is in
-/// sight. Whether one moved.
+/// Scrolls the boxes around `id` until `from`, which is in it, is in sight. Whether one moved.
 fn SceneDriver::scroll_to_rect(
   self : SceneDriver,
   id : @engine.StableId,
-  rect : @nb.Rect,
+  from : LaidRect,
   hook : RevealHook?,
 ) -> Bool {
   let scene = self.scene
-  let mut at = rect
+  let mut at = from
   let mut scrolled = false
   scene.ax_live_is_hidden(id, p => {
     let around = engine_unpack(p)
     if scene.scroll_limits(around) != (0.0, 0.0) &&
       scene.scroll_offset_d(around) is Some((sx, sy)) &&
-      self.settled_node(around) is Some({ map, window_rect: box, .. }) {
+      self.settled_node(around) is Some({ map, layout_rect: box, }) {
+      let seen = map.unmap_from(at.map, at.rect)
       let by = (start : Float, length : Float, view : Float) => {
         scroll_delta(
           start.to_double(),
@@ -1474,22 +1520,23 @@ fn SceneDriver::scroll_to_rect(
       }
       scene.apply_scroll_request(
         around,
-        sx + by(at.x - box.x, at.w, box.w) / map.sx,
-        sy + by(at.y - box.y, at.h, box.h) / map.sy,
+        sx + by(seen.x - box.x, seen.w, box.w),
+        sy + by(seen.y - box.y, seen.h, box.h),
       )
       |> ignore
       if scene.scroll_offset_d(around) is Some((nx, ny)) {
         scrolled = scrolled || nx != sx || ny != sy
-        at = @nb.Rect::new(
-          at.x - Float::from_double((nx - sx) * map.sx),
-          at.y - Float::from_double((ny - sy) * map.sy),
-          at.w,
-          at.h,
+        let rect = @nb.Rect::new(
+          seen.x - Float::from_double(nx - sx),
+          seen.y - Float::from_double(ny - sy),
+          seen.w,
+          seen.h,
         )
+        at = { map, rect, }
       }
     }
-    if hook is Some(h) && self.reveal_at(h, around, at) is Some(moved) {
-      at = moved
+    if hook is Some(h) && self.reveal_at(h, around, at) is Some((to, _)) {
+      at = to
     }
     false
   })

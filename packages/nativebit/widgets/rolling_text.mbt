@@ -66,6 +66,19 @@ fn roll_way(old : String, new : String) -> Int32 {
 }
 
 ///|
+/// The characters of `text` as a reader counts them.
+fn graphemes(text : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut start = 0
+  while start < text.length() {
+    let end = @graphemes.next_boundary(text, start)
+    out.push(text.unsafe_substring(start~, end~))
+    start = end
+  }
+  out
+}
+
+///|
 /// One line of text whose characters roll to a new value: up when the number in it grows, down when
 /// it falls. Places are matched from the right, so in "99" turning into "100" the units stay the
 /// units, and a character that stays the same stands still. An accented letter or an emoji built from

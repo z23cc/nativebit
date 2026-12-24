@@ -31,7 +31,12 @@ if not wp_imports or (wp_imports - wp_allowed):
 
 # The fine-grained frontend uses the retained kernel and shared host protocol.
 signal_imports = extract_imports("packages/nativebit/signal/moon.pkg")
-signal_allowed = {"z23cc/nativebit", "z23cc/nativebit/engine", "z23cc/nativebit/host"}
+signal_allowed = {
+    "z23cc/nativebit",
+    "z23cc/nativebit/engine",
+    "z23cc/nativebit/graphemes",
+    "z23cc/nativebit/host",
+}
 if not signal_imports or (signal_imports - signal_allowed):
     sys.exit(f"packages/nativebit/signal/moon.pkg imports {sorted(signal_imports)} violate whitelist {sorted(signal_allowed)}")
 
@@ -131,14 +136,21 @@ web_core_allowed = {MODULE, f"{MODULE}/engine", f"{MODULE}/host"}
 if web_core_imports - web_core_allowed:
     sys.exit(f"packages/nativebit/platform/web_core/moon.pkg has unexpected imports: {sorted(web_core_imports - web_core_allowed)}")
 
-# The document model is plain data: the text view shows it, and it knows nothing of the UI.
-markdown_path = f"{SDK}/markdown/moon.pkg"
-for imp in extract_imports(markdown_path):
-    if package_source(imp) is not None:
-        sys.exit(f"{markdown_path} imports unexpected layer {imp}")
+# The document model and the character boundaries are about text alone and know nothing of the UI.
+for pure in ("markdown", "graphemes"):
+    pure_path = f"{SDK}/{pure}/moon.pkg"
+    for imp in extract_imports(pure_path):
+        if package_source(imp) is not None:
+            sys.exit(f"{pure_path} imports unexpected layer {imp}")
 
 widget_path = f"{SDK}/widgets/moon.pkg"
-widget_deps = {MODULE, f"{MODULE}/engine", f"{MODULE}/signal", f"{MODULE}/markdown"}
+widget_deps = {
+    MODULE,
+    f"{MODULE}/engine",
+    f"{MODULE}/graphemes",
+    f"{MODULE}/signal",
+    f"{MODULE}/markdown",
+}
 for imp in extract_imports(widget_path):
     if package_source(imp) is not None and imp not in widget_deps:
         sys.exit(f"{widget_path} imports unexpected layer {imp}")

@@ -112,11 +112,11 @@ pub fn Audio::load(
   if bank.count >= 64 || size > 8388608 - bank.bytes {
     return reject(Limit)
   }
-  bank.serial += 1
-  let id = bank.serial
+  let id = bank.serial + 1
   if bank.host is Some(h) {
     if !(h.load)(id, bytes, w.start, w.frames, w.channels, w.hz) {
-      return reject(NoDevice)
+      // A cancelled load can still be on its way in the host.
+      return reject(if (h.output)() is NoDevice { NoDevice } else { Busy })
     }
     self.enable()
   } else if self.port.alert is Some(_) {
@@ -129,6 +129,7 @@ pub fn Audio::load(
     seconds: w.frames.to_double() / w.hz.to_double(),
     dead: false,
   }
+  bank.serial = id
   bank.bytes += size
   bank.count += 1
   let live = Ref(true)

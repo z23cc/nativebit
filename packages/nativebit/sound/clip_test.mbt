@@ -150,7 +150,7 @@ test "locked host and automatic recovery, first play after rest, route loss and 
   let host : @sound.ClipPort = {
     output: () => state.val,
     enable: () => (),
-    load: (_, _, _, _, _, _) => true,
+    load: (_, _, _, _, _, _) => !(state.val is Warming),
     play: (i, _, _, _) => {
       playing[i] = true
       state.val = Ready
@@ -173,6 +173,11 @@ test "locked host and automatic recovery, first play after rest, route loss and 
     port=@sound.Port::new(() => Err(Unsupported), clips=() => host),
     record=e => saved.push(e),
   )
+  state.val = Warming
+  let refused = Ref(false)
+  let _ = a.load(wav(1), r => refused.val = r is Err(Busy))
+  assert_true(refused.val)
+  state.val = Locked
   let c = load_clip(a, wav(1))
   assert_true(c.play() is Err(Locked))
   state.val = NoDevice

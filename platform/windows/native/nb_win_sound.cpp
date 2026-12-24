@@ -165,7 +165,11 @@ struct Device final : IXAudio2EngineCallback {
 
   void enable() {
     observe();
-    if (state == Ready) return;
+    // The UI thread can set Warming again just after this thread set Ready.
+    if (engine) {
+      state = Ready;
+      return;
+    }
     if (open()) {
       events->online = true;
       state = Ready;

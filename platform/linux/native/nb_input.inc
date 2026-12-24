@@ -14,7 +14,16 @@ int32_t nb_host_prefers_reduced_transparency() { return 0; }
 
 namespace {
 void Window::process(const Key &key) {
+  auto &l=app->ledger;
+  auto token=l.next;
   ime.key(key);
+  // Keep the key and all subsequent entries behind the asynchronous clipboard read.
+  if (key.phase!=1 && (key.mods & ~NB_MOD_SHIFT)==NB_MOD_CTRL && key.plain=='v' &&
+      l.next>token && !gdk_clipboard_is_local(clipboard())) {
+    l.blocked=token;
+    paste=new Paste(this);
+    paste->next();
+  }
 }
 
 void Window::key(GtkEventControllerKey *c, guint symbol, guint hardware, GdkModifierType state, bool down) {
@@ -31,7 +40,7 @@ void Window::key(GtkEventControllerKey *c, guint symbol, guint hardware, GdkModi
   Key k{id,virtualKey(unmodified),modifiers(state),phase,symbol,printable(unmodified),{}};
   if (event) k.event.reset(gdk_event_ref(event),gdk_event_unref);
   auto &l = app->ledger;
-  if (l.barriers.empty() && l.deferred.empty()) process(k);
+  if (!l.blocked && l.barriers.empty() && l.deferred.empty()) process(k);
   else l.deferred.push_back(std::move(k));
 }
 
@@ -59,6 +68,7 @@ void Window::listen() {
   g_signal_connect(shell,"notify::is-active",G_CALLBACK(+[](GtkWindow *s,GParamSpec *,Window *w) {
     bool focus = gtk_window_is_active(s);
     if (!focus) {
+      w->cancelPaste();
       w->pressed.clear();
       for (unsigned i=0;i<3;++i) w->pointer(nullptr,3,i,w->mouseX,w->mouseY);
     }
@@ -133,7 +143,7 @@ static App *application(int64_t a) { return reinterpret_cast<App *>(a); }
 
 static void flushKeys(App *app) {
   auto &l = app->ledger;
-  while (l.barriers.empty() && !l.deferred.empty()) {
+  while (!l.blocked && l.barriers.empty() && !l.deferred.empty()) {
     auto k = std::move(l.deferred.front());
     l.deferred.pop_front();
     auto it = app->windows.find(k.window);
@@ -171,7 +181,8 @@ int32_t nb_host_peek_dispatch(int64_t handle,int ms,NbDispatchEntry *out,int cap
   lastTurn = g_get_monotonic_time();
 #endif
   int n=0;
-  for (auto &[_,p] : l.entries) {
+  for (auto &[token,p] : l.entries) {
+    if (l.blocked && token>=l.blocked) break;
     if (!p.consumed) out[n++]=p.item;
     if (n==cap) break;
   }

@@ -57,19 +57,6 @@ int nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int
                               const int *,int,const int *,int,int) { return 0; }
 int nb_host_take_ax_action(int64_t,uint64_t,uint32_t *,uint64_t *,uint8_t *,int,int *) { return 0; }
 
-int nb_host_clipboard_get_data(uint8_t *,int,int) { return 0; }
-int nb_host_clipboard_get_rich(uint8_t *,int,int) { return -1; }
-int nb_host_clipboard_set_rich(const uint16_t *,int,const uint8_t *,int) { return 0; }
-int nb_host_clipboard_get_utf16(uint16_t *,int) { return 0; }
-int nb_host_clipboard_set_utf16(const uint16_t *,int) { return 0; }
-int nb_host_transfer(int64_t,int,const uint8_t *,int,const uint16_t *,int,const uint16_t *,int) { return -1; }
-int nb_host_window_set_file_drop(int64_t,int) { return 0; }
-using Hover = int (*)(int64_t,float,float,int64_t,int);
-void nb_host_file_hover(int64_t,Hover) {}
-void nb_host_hover_bytes(int64_t ptr,uint8_t *out,int count) {
-  if (ptr && out && count>0) std::memcpy(out,reinterpret_cast<void *>(ptr),count);
-}
-int nb_host_take_host_command(int64_t,uint64_t,uint32_t *,uint64_t *,float *,uint8_t *,int,int *) { return 0; }
 int nb_host_dialog_read(int64_t,uint64_t,uint32_t *,uint32_t *,uint8_t *,int,int *) { return 0; }
 void nb_host_dialog_release(int64_t,uint64_t) {}
 

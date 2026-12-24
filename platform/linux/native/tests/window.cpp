@@ -85,6 +85,7 @@ static void ime(int64_t app,int64_t handle,GObject *keys) {
   assert(!nb_host_peek_dispatch(app,0,&e,1) && !nb_host_window_ime_edit_seq(handle));
 }
 
+#include "transfer.h"
 static void input(int64_t app, int64_t win, GtkWindow *top) {
   NbDispatchEntry events[64]{};
   uint32_t words[64];
@@ -164,6 +165,7 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
   assert(words[5]==(NB_MOD_CTRL | (1u<<16)));
   g_object_unref(controllers);
   ime(app,win,keys);
+  transfers(app,win,keys);
   auto other=nb_host_window_create_ex(app,0,0,nb_host_window_id(win),nullptr,0,320,200);
   assert(other && nb_host_window_id(other)>nb_host_window_id(win));
   gtk_window_close(top);
@@ -173,7 +175,15 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
   nb_host_window_destroy(other);
 }
 
-int main() {
+int main(int argc,char **) {
+  if (argc==2) {
+    gtk_init();
+    rich();
+    gdk_display_sync(gdk_display_get_default());
+    puts("ready");
+    std::fflush(stdout);
+    while (true) g_main_context_iteration(nullptr,TRUE);
+  }
   auto app = nb_host_app_create();
   assert(app);
   assert(!nb_host_window_create_ex(app,NB_WINDOW_ROLE_AUXILIARY_NONACTIVATING,0,0,nullptr,0,320,200));
@@ -244,6 +254,7 @@ int main() {
   assert(submit()==NB_SUBMIT_ACCEPTED);
   until([&]{ return nb_test_presented(window,0)==frame.q.fill_rgba; });
   input(app,window,top);
+  dragFiles(app,window,top);
   g_object_unref(top);
   nb_host_window_destroy(window);
   nb_host_app_destroy(app);

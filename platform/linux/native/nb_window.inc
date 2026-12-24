@@ -20,7 +20,14 @@ void main() {
 }
 )glsl";
 
+struct Paste;
 struct Window {
+  Paste *paste=nullptr;
+  void cancelPaste();
+  GtkDropTarget *drop=nullptr;
+  int (*hover)(int64_t,float,float,int64_t,int)=nullptr;
+  GdkDrag *dragging=nullptr;
+  int dragResult=-1;
   Snapshot ax;
   Ime ime{};
   std::vector<float> drag;
@@ -62,6 +69,11 @@ struct Window {
 
   ~Window() {
     if (!shell) return;
+    cancelPaste();
+    if (dragging) {
+      g_signal_handlers_disconnect_by_data(dragging,this);
+      g_clear_object(&dragging);
+    }
     ime.detach();
     app->windows.erase(id);
     if (app->device.current()) {

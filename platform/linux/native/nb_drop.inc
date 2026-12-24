@@ -1,0 +1,102 @@
+namespace {
+struct FileDrop {
+  uint32_t count=0;
+  std::string paths,types;
+
+  bool read(const GValue *v) {
+    if (!v || !G_VALUE_HOLDS(v,GDK_TYPE_FILE_LIST)) return false;
+    auto list=static_cast<GdkFileList *>(g_value_get_boxed(v));
+    for (auto p=gdk_file_list_get_files(list);p;p=p->next) {
+      CString path(g_file_get_path(G_FILE(p->data)),g_free);
+      if (!path || ++count>8 || !g_utf8_validate(path.get(),-1,nullptr)) return false;
+      uint32_t n=std::strlen(path.get());
+      if (!n || n>32767) return false;
+      paths.append(reinterpret_cast<const char *>(&n),4);
+      paths+=path.get();
+      CString name(g_path_get_basename(path.get()),g_free);
+      CString type(g_content_type_guess(name.get(),nullptr,0,nullptr),g_free);
+      CString mime(g_content_type_get_mime_type(type.get()),g_free);
+      if (!types.empty()) types+='\0';
+      types+=name.get();
+      types+='\0';
+      if (mime) types+=mime.get();
+    }
+    return count!=0;
+  }
+
+  bool accept(Window *w,double x,double y) {
+    if (!w->hover) return true;
+    w->app->ledger.frame=true;
+    return w->hover(reinterpret_cast<int64_t>(w),x,y,reinterpret_cast<int64_t>(types.data()),types.size());
+  }
+};
+} // namespace
+
+extern "C" {
+int nb_host_window_set_file_drop(int64_t handle,int enable) {
+  if (!handle) return 0;
+  auto w=window(handle);
+  if (!enable) {
+    w->hover=nullptr;
+    if (w->drop) gtk_widget_remove_controller(GTK_WIDGET(w->area),GTK_EVENT_CONTROLLER(w->drop));
+    w->drop=nullptr;
+    return 1;
+  }
+  if (w->drop) return 1;
+  auto target=w->drop=gtk_drop_target_new(GDK_TYPE_FILE_LIST,GDK_ACTION_COPY);
+  gtk_drop_target_set_preload(target,TRUE);
+  auto motion=+[](GtkDropTarget *t,double x,double y,Window *win) {
+    FileDrop f;
+    auto v=gtk_drop_target_get_value(t);
+    return !v || (f.read(v) && f.accept(win,x,y)) ? GDK_ACTION_COPY : GdkDragAction(0);
+  };
+  g_signal_connect(target,"enter",G_CALLBACK(motion),w);
+  g_signal_connect(target,"motion",G_CALLBACK(motion),w);
+  g_signal_connect(target,"leave",G_CALLBACK(+[](GtkDropTarget *,Window *win) {
+    if (win->hover) win->hover(reinterpret_cast<int64_t>(win),0,0,0,0);
+    win->app->ledger.frame=true;
+  }),w);
+  auto drop=+[](GtkDropTarget *,const GValue *v,double x,double y,Window *win) -> gboolean {
+    FileDrop f;
+    if (!f.read(v) || !f.accept(win,x,y)) return FALSE;
+    auto &l=win->app->ledger;
+    auto token=l.next++;
+    Payload p{{0,NB_DISPATCH_CHAN_HOST_CMD,win->id,token},{NB_HOST_CMD_FILES_DROPPED,win->id,0,f.count}};
+    p.bytes=std::move(f.paths);
+    p.x=x;
+    p.y=y;
+    l.entries.emplace(token,std::move(p));
+    return TRUE;
+  };
+  g_signal_connect(target,"drop",G_CALLBACK(drop),w);
+  gtk_widget_add_controller(GTK_WIDGET(w->area),GTK_EVENT_CONTROLLER(target));
+  return 1;
+}
+
+void nb_host_file_hover(int64_t handle,int (*cb)(int64_t,float,float,int64_t,int)) {
+  if (handle) window(handle)->hover=cb;
+}
+void nb_host_hover_bytes(int64_t ptr,uint8_t *out,int count) {
+  if (ptr && out && count>0) std::memcpy(out,reinterpret_cast<void *>(ptr),count);
+}
+}
+
+int nb_host_take_host_command(int64_t handle,uint64_t token,uint32_t *meta,uint64_t *number,float *xy,
+                              uint8_t *out,int cap,int *required) {
+  if (required) *required=0;
+  if (!handle || !meta || !number || !xy || cap<0) return NB_POLL_ERROR;
+  auto &entries=application(handle)->ledger.entries;
+  auto it=entries.find(token);
+  if (it==entries.end() || it->second.item.channel!=NB_DISPATCH_CHAN_HOST_CMD) return 0;
+  auto &p=it->second;
+  int n=p.bytes.size();
+  if (required) *required=n;
+  if (n>cap) return NB_POLL_BUFFER_TOO_SMALL;
+  if (n && out) std::memcpy(out,p.bytes.data(),n);
+  std::copy_n(p.words.data(),4,meta);
+  *number=p.number;
+  xy[0]=p.x;
+  xy[1]=p.y;
+  entries.erase(it);
+  return 1;
+}

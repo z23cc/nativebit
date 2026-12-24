@@ -6,6 +6,9 @@ struct Payload {
   NbDispatchEntry item{};
   Words words;
   bool consumed = false;
+  std::string bytes{};
+  uint64_t number=0;
+  float x=0,y=0;
 };
 
 struct Key {
@@ -14,7 +17,7 @@ struct Key {
 };
 
 struct Ledger {
-  uint64_t next = 1;
+  uint64_t next = 1, blocked = 0;
   uint32_t sequence = 0;
   std::map<uint64_t,Payload> entries;
   std::map<uint64_t,uint32_t> barriers;
@@ -48,7 +51,10 @@ struct Ledger {
   }
 
   bool ready() const {
-    for (auto &[_,p] : entries) if (!p.consumed) return true;
+    for (auto &[token,p] : entries) {
+      if (blocked && token>=blocked) break;
+      if (!p.consumed) return true;
+    }
     return frame;
   }
 

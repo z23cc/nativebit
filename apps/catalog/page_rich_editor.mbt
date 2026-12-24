@@ -65,7 +65,7 @@ fn rich_editor_page(
     sc,
     page,
     "Document",
-    "Type, select across blocks, undo. Tab changes the level in a list.",
+    "Select text to style or link it. Tab changes the level in a list.",
     body => {
       let editor = editor(editor_text)
       ui.rich_editor(
@@ -79,6 +79,7 @@ fn rich_editor_page(
         highlight=color,
       )
       |> ignore
+      ui.rich_bubble(sc, 4045UL, editor) |> ignore
       if d.open == "selection" {
         let blocks = editor.document().blocks
         editor.select({ text: blocks[1].id, offset: 24, }, {

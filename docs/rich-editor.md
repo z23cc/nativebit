@@ -53,6 +53,31 @@ ui.button(
 
 全部命令见 `@richdoc.Command`。输入 `# `、`- ` 或 `**粗体**` 等 [Markdown 写法](rich-document.md#命令与更新)会立即转换，向 `RichEditor::new` 传入 `input_rules=false` 可关闭。
 
+## 选中文字时的工具条
+
+`Ui::rich_bubble` 在选中的文字上方显示粗体、斜体、下划线、删除线、行内代码和链接按钮。在 `rich_editor` 之后调用：
+
+```moonbit
+ui.rich_bubble(sc, 64UL, editor) |> ignore
+```
+
+松开鼠标后才显示。选中的是代码块里的文字或图片，以及只读时，都不显示。焦点留在编辑器里。按 Escape 隐藏，选区改变后再显示。
+
+单击链接按钮，或按主键 + K，会打开填写地址的面板。没有选中文字而光标在链接里时，主键 + K 修改这个链接。`example.com` 会补上 `https://`，不允许的地址会提示错误。清空地址再确认，或单击 Remove，会去掉链接。`keys` 里已有主键 + K 时，以 `keys` 为准。
+
+界面文字默认是英文，用 `word` 翻译：
+
+```moonbit
+ui.rich_bubble(sc, 64UL, editor, word=text => {
+  match text {
+    "Bold" => "粗体"
+    "Link" => "链接"
+    _ => text
+  }
+})
+|> ignore
+```
+
 ## 输入时弹出列表
 
 `Ui::rich_menu` 在用户输入指定字符时弹出列表，例如输入 `/` 选择块，输入 `@` 选择人。先调用 `rich_editor`，再为每个字符调用一次 `rich_menu`：
@@ -158,6 +183,7 @@ ui.rich_editor(
 | Enter，Shift + Enter | 新的一段，段内换行 |
 | 主键 + Shift + V | 粘贴时不带格式 |
 | Alt + Enter | 打开光标所在的链接，需要 `on_link` |
+| 主键 + K | 添加或修改链接，需要 `rich_bubble` |
 
 光标左右移动时先走到图片和分割线上，选中整块。这时按退格或 Delete 会删除它。
 

@@ -114,6 +114,7 @@
 | 字间距 | 有 | [段落和片段](text.md#字间距) 都可以按点设置，三个宿主支持 |
 | Text selection | 有 | `Ui::selectable` 跨段落选择与复制，虚拟列表用 `SceneDriver::text_region`，见[选择与复制](text.md#选择与复制)。触摸屏没有长按选择 |
 | Text view、Markdown | 有 | `Ui::text_view` 支持任务勾选、图片操作、链接菜单、代码和表格操作，显示 Markdown、流式文本和虚拟化的长文档，解析在独立的 `markdown` 包，见[文本视图](text-view.md)。标题、列表和表格有对应的[无障碍角色](text-view.md#无障碍)，HTML 标签显示为文字 |
+| 代码着色 | 部分 | [25 种语言](editor.md#代码着色)共用编辑器、Markdown 围栏和差异行着色。词法近似，未达到 Shiki 全部分类的精确率与召回率目标 |
 | Diff view | 有 | [差异视图](diff-log.md) 支持分栏、统一布局、逐行背景、词级高亮、补丁、按行定位、改动概览、独立行数统计、按行选择、行间评审和按行接受或撤销。修改文本用代码编辑器，或在行间放小输入框 |
 | ANSI log | 有 | [日志视图](diff-log.md) 复用终端解析器，支持调色板、有界滚动记录、清空、跟随、逐行过滤和复制 |
 | Rolling text | 有 | `Ui::rolling_text`，按字素逐位滚动到新值，AX 只读最终值；动画需要传入 `WorkbenchExt` |

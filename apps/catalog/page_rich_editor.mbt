@@ -48,6 +48,91 @@ fn rich_editor_page(
     d.section(
       sc,
       page,
+      "Code languages",
+      "Choose a sample, then edit it. Each language keeps your changes.",
+      body => {
+        let samples = [
+          (
+            "Rust", "fn price(count: u32) -> u32 {\n  // Two for the price of one\n  let pairs = count / 2;\n  (pairs + count % 2) * 12\n}",
+          ),
+          (
+            "Python", "def total(items):\n    # Prices include tax\n    return sum(items)",
+          ),
+          (
+            "TypeScript", "function total(items: number[]) {\n  return items.reduce(\n    (a, b) => a + b, 0);\n}",
+          ),
+          ("JavaScript", "const price = 12;\nconst label = `Total: ${price}`;"),
+          ("JSX", "const Label = ({sum}) =>\n  <strong>{sum}</strong>;"),
+          ("TSX", "const Price = (sum: number) =>\n  <strong>{sum}</strong>;"),
+          ("JSON", "{\n  \"price\": 12,\n  \"unit\": \"USD\"\n}"),
+          ("JSONC", "{\n  // Includes tax\n  \"price\": 12\n}"),
+          ("Go", "func total(n int) int {\n  return n * 12\n}"),
+          ("C", "int total(int n) {\n  return n * 12;\n}"),
+          ("C++", "constexpr int price = 12;"),
+          ("C#", "int Price(int n) => n * 12;"),
+          ("Java", "public int total(int n) {\n  return n * 12;\n}"),
+          ("Kotlin", "fun total(n: Int) = n * 12"),
+          ("Swift", "func total(_ n: Int) -> Int {\n  return n * 12\n}"),
+          (
+            "Objective-C", "@interface Order : NSObject\n@property int total;\n@end",
+          ),
+          ("Ruby", "def total(n)\n  n * 12\nend"),
+          ("PHP", "<?php\nfunction total($n) {\n  return $n * 12;\n}"),
+          ("Dart", "int total(int n) => n * 12;"),
+          ("Scala", "def total(n: Int): Int = n * 12"),
+          (
+            "HTML", "<style>p { color: navy; }</style>\n<p>Receipt</p>\n<script>const price = 12;</script>",
+          ),
+          ("CSS", ".price {\n  font-size: 16px;\n}"),
+          ("SCSS", "$size: 16px;\n.price { font-size: $size; }"),
+          ("XML", "<order>\n  <price unit=\"USD\">12</price>\n</order>"),
+          ("MoonBit", "fn total(n : Int) -> Int {\n  n * 12\n}"),
+        ]
+        let selected = sc.signal(1UL)
+        let options = samples.mapi((i, item) => {
+          @widgets.SelectOption::new(i.to_uint64() + 1UL, item.0)
+        })
+        ui.select(
+          sc,
+          body,
+          4057UL,
+          "Language",
+          options,
+          () => selected.get(),
+          k => selected.set(k),
+          sc.signal(@widgets.SelectModel::closed()),
+        )
+        |> ignore
+        let slot = ui.column(sc, body)
+        @signal.for_each_in(sc, slot, () => [selected.get()], (sub, k) => {
+          let i = k.to_int() - 1
+          let (name, text) = samples[i]
+          let editor = @widgets.CodeEditor::new(ui.driver, sub, text)
+          ui.syntax(@grammars.find(name)).install(editor)
+          sub.on_cleanup(() => samples[i] = (name, editor.text()))
+          let node = ui.new_box(sub, 0UL, layout={
+            ..@engine.LayoutStyle::default(),
+            direction: Column,
+          })
+          let box = ui.driver.watch_layout(node)
+          ui.code_editor(
+            sub,
+            node,
+            4058UL,
+            editor,
+            width=300,
+            height=160,
+            find_open=() => false,
+            size=() => (box().w, 160.0),
+          )
+          |> ignore
+          node
+        })
+      },
+    )
+    d.section(
+      sc,
+      page,
       "INI editor",
       "Alt + drag selects columns. Ctrl or Cmd + / toggles comments.",
       body => {

@@ -9,6 +9,7 @@ import {
   "z23cc/nativebit/richdoc",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/diff",
+  "z23cc/nativebit/grammars",
   "z23cc/nativebit/terminal",
   "moonbitlang/core/math",
   "moonbitlang/core/string",

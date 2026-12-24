@@ -111,7 +111,7 @@ struct Catalog {
 /// open, for a snapshot: `menubar`, `menu`, `sheet`, `sheet-bottom`, `hover` or `toasts` on the
 /// overlays page, `detail` on the navigation page, `emoji`, `swipe` or `swipe-leading` on the
 /// pickers page, `viewer` or `zoom` on the media page, `large` on the nodes page, and `selection` on
-/// the rich editor page.
+/// the rich editor page, and `tour` on the navigation page.
 pub fn Catalog::load(
   spelling? : (@signal.SceneDriver) -> @widgets.SpellPort,
   uuid~ : () -> String? = () => None,

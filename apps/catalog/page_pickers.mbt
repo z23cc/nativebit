@@ -166,6 +166,63 @@ fn pickers_page(
   wheel_section(d, sc, page)
   pad_section(d, sc, page)
   swipe_section(d, sc, page)
+  wrap_section(d, sc, page)
+}
+
+///|
+fn wrap_section(
+  d : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let ui = d.ui
+  d.section(
+    sc,
+    page,
+    "Wrapped tags",
+    "Chips wrap by width; past two lines they fold into a count.",
+    body => {
+      let tags = sc.signal(
+        Array::makei(9, i => {
+          @widgets.Choice::new((i + 1).to_uint64(), "Keyword \{i + 1}")
+        }),
+      )
+      ui.tag_group(
+        sc,
+        body,
+        5500UL,
+        "Keywords",
+        () => tags.get(),
+        k => tags.update(all => all.filter(t => t.key != k)),
+        max_lines=2,
+      )
+      |> ignore
+      let many = sc.signal([1UL, 2UL, 3UL, 4UL, 5UL])
+      let model = sc.signal(@widgets.SelectModel::closed())
+      ui.multi_select(
+        sc,
+        body,
+        5510UL,
+        "Cities",
+        () => {
+          [
+            @widgets.SelectOption::new(1UL, "Lisbon"),
+            @widgets.SelectOption::new(2UL, "Porto"),
+            @widgets.SelectOption::new(3UL, "Coimbra"),
+            @widgets.SelectOption::new(4UL, "Braga"),
+            @widgets.SelectOption::new(5UL, "Aveiro"),
+          ]
+        },
+        () => many.get(),
+        v => many.set(v),
+        model,
+        max_tags=5,
+        max_lines=2,
+        width=230.0,
+      )
+      |> ignore
+    },
+  )
 }
 
 ///|

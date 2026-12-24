@@ -96,8 +96,14 @@ fn navigation_page(
         narrow_at=440,
         sheet~,
         policy=id => { close: id != "Files", zoom: true, hidden: false, },
+        on_tear_out=(id, x, y) => {
+          println("catalog dock: torn out \{id} at \{x}, \{y}")
+        },
       )
       |> ignore
+      // In the catalog the driver has no host window; a real host reports the
+      // origin with WindowMoved, and the drop point arrives in screen points.
+      ui.driver.set_screen_origin(Some((120.0, 80.0)))
     },
   )
   d.section(
@@ -185,6 +191,90 @@ fn navigation_page(
   strip_section(d, sc, page)
   carousel_section(d, sc, page)
   bars_section(d, sc, page)
+  stepper_section(d, sc, page)
+  tour_section(d, sc, page)
+}
+
+///|
+fn stepper_section(
+  d : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let ui = d.ui
+  d.section(
+    sc,
+    page,
+    "Stepper",
+    "Wizard steps, across and down; narrow room folds to the current step.",
+    body => {
+      let steps = () => {
+        [
+          @widgets.Step::new(1UL, "Cart", description="2 items"),
+          @widgets.Step::new(2UL, "Payment", description="Card"),
+          @widgets.Step::new(3UL, "Confirm", description="Review"),
+          @widgets.Step::new(4UL, "Done", disabled=true),
+        ]
+      }
+      let at = sc.signal(1)
+      ui.stepper(sc, body, 5600UL, "Checkout", steps, () => at.get(), on_open=k => {
+        let i = steps().search_by(s => s.key == k).unwrap_or(1)
+        at.set(i)
+      })
+      |> ignore
+      ui.stepper(
+        sc,
+        body,
+        5610UL,
+        "Checkout",
+        steps,
+        () => at.get(),
+        vertical=true,
+      )
+      |> ignore
+    },
+  )
+}
+
+///|
+fn tour_section(
+  d : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let ui = d.ui
+  d.section(
+    sc,
+    page,
+    "Tour",
+    "A spotlight over real controls, with a card beside the target.",
+    body => {
+      let step = sc.signal(None)
+      if d.open == "tour" {
+        step.set(Some(1))
+      }
+      let start = ui.button(sc, body, 5620UL, () => "Start tour", () => {
+        step.set(Some(0))
+      })
+      let other = ui.button(sc, body, 5621UL, () => "Second stop", () => ())
+      ui.tour(
+        sc,
+        5630UL,
+        () => {
+          [
+            @widgets.TourStep::new(
+              start, "Start here", "This button opens the tour.",
+            ),
+            @widgets.TourStep::new(
+              other, "Second stop", "The card follows its target.",
+            ),
+          ]
+        },
+        step,
+      )
+      |> ignore
+    },
+  )
 }
 
 ///|

@@ -480,6 +480,28 @@ fn inputs_page(
       |> ignore
     },
   )
+  demo.section(
+    sc,
+    page,
+    "Form rules",
+    "A four digit code: pattern, length and required rules report on blur.",
+    body => {
+      let form = @widgets.Form::new(sc, ui.driver)
+      let draft = @signal.TextBuffer::new(sc, initial="12")
+      let code = form.field(draft, ui.pattern("[0-9]{4}"))
+      let field = ui.text_input(sc, body, 1580UL, draft, label="Code", error=() => {
+        code.error()
+      })
+      code.bind(field) |> ignore
+      demo.note(sc, body, () => {
+        if form.can_submit() {
+          "Ready"
+        } else {
+          "Not ready"
+        }
+      })
+    },
+  )
 }
 
 ///|

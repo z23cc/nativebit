@@ -67,6 +67,25 @@ priv struct DiffFile {
   sections : Array[Section]
   added : Int32
   deleted : Int32
+  // Of the longest line. Making the rows again must not read the texts again.
+  mut columns : Int32?
+}
+
+///|
+fn DiffFile::width(self : DiffFile) -> Int32 {
+  if self.columns is Some(n) {
+    return n
+  }
+  let mut n = 0
+  for s in self.sections {
+    for side in [DiffSide::Before, After] {
+      for text in s.text(side) {
+        n = n.max(code_columns(text))
+      }
+    }
+  }
+  self.columns = Some(n)
+  n
 }
 
 ///|
@@ -82,6 +101,8 @@ priv struct DiffState {
   files : @signal.Signal[Array[DiffFile]]
   pick : @signal.Signal[LinePick?]
   mut map : LineMap
+  comments : DiffComments
+  context : Int32
   collapsed : Map[String, Bool]
   gaps : Map[Int32, (Int32, Int32)]
   revision : @signal.Signal[Int32]
@@ -139,6 +160,14 @@ pub fn DiffView::expand(
   direction : Expand,
 ) -> Unit {
   self.state.expand(gap, direction)
+}
+
+///|
+fn DiffView::move_to(self : DiffView, y : Double) -> Unit {
+  self.left.move_to(y)
+  if self.right is Some(p) {
+    p.move_to(y)
+  }
 }
 
 ///|
@@ -237,6 +266,7 @@ fn diff_files(
           ],
           added: model.stats.added,
           deleted: model.stats.deleted,
+          columns: None,
         },
       ]
     }
@@ -289,7 +319,7 @@ fn diff_files(
             Modified => tr("Modified") + "  " + path
           }
         }
-        DiffFile::{ path, title, sections, added, deleted, }
+        DiffFile::{ path, title, sections, added, deleted, columns: None, }
       })
     }
   }
@@ -300,6 +330,8 @@ priv struct DiffRows {
   ui : Ui
   state : DiffState
   map : LineMap
+  notes : Map[UInt64, Array[DiffComment]]
+  spots : Array[CommentSpot]
   left : CodeRows
   right : CodeRows?
   columns : Int32
@@ -492,13 +524,30 @@ fn DiffRows::chunk(
       },
     })
   }
-  if self.columns == 0 {
-    emit(0, n)
-  } else {
-    for i in 0..<n {
-      emit(i, 1)
+  let run = (start : Int32, end : Int32) => {
+    if self.columns == 0 && end > start {
+      emit(start, end - start)
+    } else {
+      for i in start..<end {
+        emit(i, 1)
+      }
     }
   }
+  let comments = self.comments_in(s, a, b, n)
+  let mut from = 0
+  while comments.get(0) is Some((i, _)) {
+    run(from, i)
+    let row = left.height
+    run(i, i + 1)
+    let here = []
+    while comments.get(0) is Some((j, c)) && j == i {
+      here.push(c)
+      comments.remove(0) |> ignore
+    }
+    self.place_comments(here, row)
+    from = i + 1
+  }
+  run(from, n)
 }
 
 ///|
@@ -580,10 +629,14 @@ fn DiffRows::gap(
   }
   self.chunk(s, a, b, first, false)
   let tr = self.tr
+  let comments = self
+    .comments_in(s, a + first, b + first, hidden)
+    .map(at => at.1)
+  let hides = self.hide_comments(comments)
   self.control(
     {
       key: "gap:\{i}",
-      title: "\{hidden} " + tr("unchanged lines"),
+      title: "\{hidden} " + tr("unchanged lines") + hides,
       open: false,
       press: _ => state.expand(i, All),
       build: (sc, row, get) => {
@@ -702,22 +755,19 @@ fn DiffRows::section(self : DiffRows, s : Section, context : Int32) -> Unit {
 }
 
 ///|
+/// Keeps two panes at one offset: the one that moved is followed. The answer does the same at
+/// once and says whether it had to.
 fn mirror(
   sc : @signal.Scope,
   left : CodePane,
   right : CodePane,
   horizontal~ : Bool,
   active~ : () -> Bool,
-) -> Unit {
+) -> () -> Bool {
   let a = if horizontal { left.horizontal } else { left.scroll }
   let b = if horizontal { right.horizontal } else { right.scroll }
   let mut last = (0.0, 0.0)
-  sc.effect(() => {
-    if !active() {
-      return
-    }
-    a.offset() |> ignore
-    b.offset() |> ignore
+  let meet = () => {
     let l = a.node.scene().scroll_offset_d(a.node.id()).unwrap_or((0.0, 0.0))
     let r = b.node.scene().scroll_offset_d(b.node.id()).unwrap_or((0.0, 0.0))
     if l != r {
@@ -734,10 +784,20 @@ fn mirror(
         }
         last = r
       }
+      true
     } else {
       last = l
+      false
+    }
+  }
+  sc.effect(() => {
+    if active() {
+      a.offset() |> ignore
+      b.offset() |> ignore
+      meet() |> ignore
     }
   })
+  () => sc.graph().untrack(active) && meet()
 }
 
 ///|
@@ -759,12 +819,15 @@ pub fn Ui::diff_view(
   on_change? : (String, String) -> Unit,
   actions? : (@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit,
   open_lines? : (DiffRange) -> Unit,
+  comments? : () -> Array[DiffComment],
+  comment? : (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit,
 ) -> DiffView {
   let root = self.surface(sc, parent, key~, layout={
     ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(viewport_h))),
     direction: Row,
     flex_shrink: 0.0,
     gap: 0.0,
+    overflow: Clip,
   })
   let size = self.driver.watch_layout(root)
   let cache = CutCache::new()
@@ -773,6 +836,15 @@ pub fn Ui::diff_view(
     files: sc.signal([]),
     pick: sc.signal(None),
     map: LineMap::new(),
+    comments: {
+      list: comments.unwrap_or(() => []),
+      spots: sc.signal([]),
+      rows: Map([]),
+      current: None,
+      goal: None,
+      focus: None,
+    },
+    context: context_lines.clamp(min=0, max=1000000),
     collapsed: Map([]),
     gaps: Map([]),
     revision: sc.signal(0),
@@ -829,21 +901,21 @@ pub fn Ui::diff_view(
     }
   })
   self.line_strip(sc, r, view, h, keys, () => Some(After))
-  mirror(sc, pane, r, horizontal=false, active=split)
-  mirror(sc, pane, r, horizontal=true, active=split)
+  let down = mirror(sc, pane, r, horizontal=false, active=split)
+  let across = mirror(sc, pane, r, horizontal=true, active=split)
   let mut restore : (Int32, Int32)? = None
   let mut desired : Double? = None
   self.driver.on_layout(root, _ => {
+    // The panes meet in the frame that shows one of them moved, not in the next.
+    let moved = down()
+    let moved = across() || moved
     if desired is Some(y) {
       desired = None
-      pane.move_to(y)
-      if view.right is Some(p) {
-        p.move_to(y)
-      }
+      view.move_to(y)
     }
     if restore is Some((row, ordinal)) {
       guard pane.list.row_id(row) is Some(id) else {
-        return pane.list.reveal_row(row)
+        return pane.list.reveal_row(row) || moved
       }
       let nodes = focusable_in(root.scene(), id)
       if nodes.get(ordinal) is Some(node) {
@@ -851,7 +923,7 @@ pub fn Ui::diff_view(
         self.driver.focus_id(node) |> ignore
       }
     }
-    false
+    moved
   })
   |> ignore
   sc.effect(() => {
@@ -913,6 +985,7 @@ pub fn Ui::diff_view(
     }
     state.files.set(files)
   })
+  let threads = sc.memo(state.comments.list)
   sc.effect(() => {
     let files = state.files.get()
     state.revision.get() |> ignore
@@ -931,6 +1004,8 @@ pub fn Ui::diff_view(
       ui: self,
       state,
       map: LineMap::new(),
+      notes: Map([]),
+      spots: [],
       left: CodeRows::new(),
       right: if layout == Split {
         Some(CodeRows::new())
@@ -943,11 +1018,39 @@ pub fn Ui::diff_view(
       highlight,
       actions,
     }
+    let lost = []
+    for c in threads.get() {
+      match state.section_of(c.path, c.side, c.line) {
+        Some(s) => {
+          let list = rows.notes.get_or_default(s.base, [])
+          list.push(c)
+          rows.notes[s.base] = list
+        }
+        None => lost.push({ comment: c, row: -1, line_row: -1, })
+      }
+    }
+    for file in files {
+      for s in file.sections {
+        if rows.notes.get(s.base) is Some(list) {
+          list.sort_by_key(c => s.order(c))
+        }
+      }
+    }
     let mut width = 0
     for i, file in files {
       state.headers.push(rows.left.height)
       let open = !state.collapsed.get_or_default(file.path, false)
-      let title = file.title + "   +\{file.added}  −\{file.deleted}"
+      let hides = if open {
+        ""
+      } else {
+        rows.hide_comments(
+          file.sections
+          .iter()
+          .flat_map(s => rows.notes.get_or_default(s.base, []).iter())
+          .collect(),
+        )
+      }
+      let title = file.title + "   +\{file.added}  −\{file.deleted}" + hides
       let index = i
       rows.control(
         {
@@ -961,15 +1064,10 @@ pub fn Ui::diff_view(
       )
       if open {
         for section in file.sections {
-          rows.section(section, context_lines.clamp(min=0, max=1000000))
-          if !soft_wrap {
-            for text in section.model.old {
-              width = width.max(code_columns(text))
-            }
-            for text in section.model.new {
-              width = width.max(code_columns(text))
-            }
-          }
+          rows.section(section, state.context)
+        }
+        if !soft_wrap {
+          width = width.max(file.width())
         }
       }
     }
@@ -980,7 +1078,14 @@ pub fn Ui::diff_view(
     rows.left.width = if soft_wrap { 0 } else { width.min(1000000) * 8 + 80 }
     let old = left.peek()
     let y = pane.y()
-    let row = (y / pane.row_h_pt).to_int()
+    let mut row = (y / pane.row_h_pt).to_int()
+    // Rows of a thread hold on to the line above them.
+    while row > 0 &&
+          old.anchor(row) is None &&
+          right.peek().anchor(row) is None &&
+          !old.controls.contains(row) {
+      row -= 1
+    }
     let position = match old.anchor(row) {
       Some(x) => Some(x)
       None => right.peek().anchor(row)
@@ -1028,7 +1133,22 @@ pub fn Ui::diff_view(
         break
       }
     }
+    if state.comments.goal is Some(key) {
+      state.comments.goal = None
+      for s in rows.spots {
+        let end = s.row +
+          state.comments.rows.get_or_default(key, unseen_comment_rows)
+        if s.comment.key == key &&
+          (
+            s.line_row.to_double() * pane.row_h_pt < pane.y() ||
+            end.to_double() * pane.row_h_pt > pane.y() + viewport_h
+          ) {
+          desired = Some(s.line_row.to_double() * pane.row_h_pt)
+        }
+      }
+    }
     state.map = rows.map
+    state.comments.spots.set([..rows.spots, ..lost])
     left.set(rows.left)
     if rows.right is Some(after) {
       after.width = rows.left.width
@@ -1042,6 +1162,23 @@ pub fn Ui::diff_view(
       right.set(CodeRows::new())
     }
   })
+  if comment is Some(build) {
+    self.comment_layer(
+      sc,
+      root,
+      view,
+      viewport_h,
+      side => {
+        let w = size().w
+        if split() {
+          (if side is Before { 0.0 } else { w / 2.0 }, w / 2.0)
+        } else {
+          (0.0, w)
+        }
+      },
+      build,
+    )
+  }
   view
 }
 

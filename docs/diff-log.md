@@ -28,9 +28,45 @@ let view = ui.diff_view(sc, parent, 402UL,
 - 每处改动前后默认保留三行。第 `i` 处改动前的空隙编号为 `i`，最后一处之后的编号等于改动总数。`expand(i, Down)` 从上往下展开 20 行，`Up` 从下往上展开 20 行，`All` 全展开。修改输入会重置已展开的上下文。
 - `accept_hunk(i)` 把第 `i` 处新内容写到旧文本，`revert_hunk(i)` 把原内容写回新文本。两者都通过 `on_change` 报告结果，应用更新信号后画面才变化。若应用在同一事件中已经修改任一文本，旧操作失效。全部接受或撤销用 `accept_all()` 或 `revert_all()`，只写回一次。自定义操作行在同时传入 `actions` 和 `on_change` 时显示。
 
+### 按行选择
+
+在行号上按下选中一行，拖动选中同一侧的一段，拖出边缘时自动滚动。按住 Shift 再按会移动这段的一端，可以伸长也可以缩短。Esc 取消正在进行的拖动，恢复原来的选择。选择代码文字的操作不受影响。
+
+行号有自己的键盘焦点，在代码之后。上下键、Page Up、Page Down、Home、End 移动，加 Shift 则伸缩选择，左右键换到另一侧，Esc 清除，Enter 把选中的行交给 `open_lines`。每次变化都以 `Status` 报给辅助技术，例如 `After 4–8`。
+
+```mbt
+match view.selected_lines() {
+  Some({ path, side, first, last }) => ...
+  None => ...
+}
+```
+
+- `selected_lines()` 可响应式读取。`first` 和 `last` 从 1 起算，都包含在内，是文件里的行号，不是屏幕上的第几行。折叠、换行、布局和滚动都不改变它，折叠起来的行照样算在内。`select_lines(Some(range))` 由应用设置选择，视图没有这些行时返回 `false`，`select_lines(None)` 清除。
+- 文本变化后，如果选中的每一行都还在而且仍然相邻，选择跟着这些行移动。有一行被改掉、删掉，或者中间插进了别的行，就取消选择，因为已经说不清指的是哪几行。补丁只有片段，所以要求同样的行号上仍是同样的内容。
+- 在补丁里，一次选择不超出一个改动块。统一布局里两侧都有的行算作新文本的行，按左键换到旧文本。
+- `accept_lines()` 和 `revert_lines()` 只处理选中的行里有改动的那些，另一侧不动，结果同样通过 `on_change` 报告。补丁没有完整文本，两者都不起作用。
+
+### 行间评审
+
+讨论归应用所有。视图只在某一侧的某一行下面空出位置，把应用的控件放进去。
+
+```mbt
+let view = ui.diff_view(sc, parent, 402UL, source, viewport_h=450.0,
+  comments=() => threads.get().map(t => { key: t.key, path: t.path, side: After, line: t.line }),
+  comment=(owner, card, key) => build_thread(owner, card, key),
+  open_lines=range => open_thread(range))
+```
+
+- 位置的高度跟着内容变，输入时也一样，按整行取整。分栏布局的另一侧空出同样多的行，两边始终对齐。同一行的多条讨论按列表顺序往下排，两侧都有时以高的一侧为准。
+- `key` 决定控件的身份。滚动、折叠、换布局、讨论换行或文本变化都不重建控件，草稿、光标和焦点都保留。控件在位置第一次接近可见范围时创建，应用把它从列表中去掉时销毁。
+- 所在行被折叠时，讨论计入折叠条，文件收起时计入文件头。`next_comment()`、`previous_comment()` 在所有讨论之间循环，`go_to_comment(key)` 去指定的一条，都会先展开它。`go_to_comment(key, focus=true)` 还把焦点放到其中第一个控件，适合刚新建的讨论。讨论获得焦点或变高时会滚动到完整可见。
+- 行号由应用维护。文本变化时用 `@diff.compare(old, new).follow(start, end)` 算出原来的行现在在哪里，参数和结果都从零开始、左闭右开，这些行不再完整时返回 `None`。文本里没有的行，讨论不显示，`lost_comments()` 列出它们的 `key`。
+
+目录示例里有新建、回复、解决和删除的完整做法。
+
 ### 纯计算和补丁
 
-单独导入 `z23cc/nativebit/diff` 即可使用 `@diff.compare(a, b)`，无需界面或 Signal。每个 LF 都归入它结束的那一行。末行是否换行参与比较，CR 也是内容。`ignore_whitespace=true` 忽略空格、制表符、换页符和 CR，保留 LF 和原始显示文字。`old`、`new`、`hunks` 对外只读。`hunks` 的左右范围均从零开始、左闭右开，`stats` 给出行数。纯函数 `accept_hunk` 和 `revert_hunk` 返回新文本，索引无效时返回 `None`。
+单独导入 `z23cc/nativebit/diff` 即可使用 `@diff.compare(a, b)`，无需界面或 Signal。每个 LF 都归入它结束的那一行。末行是否换行参与比较，CR 也是内容。`ignore_whitespace=true` 忽略空格、制表符、换页符和 CR，保留 LF 和原始显示文字。`old`、`new`、`hunks` 对外只读。`hunks` 的左右范围均从零开始、左闭右开，`stats` 给出行数。纯函数 `accept_hunk` 和 `revert_hunk` 返回新文本，索引无效时返回 `None`。`accept_lines(old, new)` 和 `revert_lines(old, new)` 只处理两个行范围内的改动：每个改动块里，留下的旧行在前，取来的新行在后。范围内没有改动时返回 `None`。最后一行没有换行符而后面又接上别的行时，补上一个换行符。把一处改动的行逐行接受，不论先后，结果与接受整处改动相同。
 
 `@diff.parse_patch(text)` 读取 git diff、git format-patch 或 diff -u，返回多个 `FilePatch`。把解析结果传给 `Patch(files)` 即可显示节选，行号来自补丁头。保留重命名、复制、新增、删除、模式、二进制标记、引号路径和末行换行信息。`file.apply(source)` 检查位置和原文，返回目标文本。支持 CRLF 补丁。补丁格式错误时捕获 `BadPatch(line, reason)`，原文不匹配时捕获 `SourceMismatch(line, reason)`，行号从 1 开始。二进制载荷只显示状态，不应用。补丁没有完整文件，视图不提供接受和撤销操作。
 
@@ -60,4 +96,7 @@ log.append_text("\u001b[32mPASS\u001b[0m\n")
 - 默认布局在打开时扫描文本并建立区间索引。连续大段只记录起点和长度。软换行需为各片段记录偏移。滚动时按区间二分查找，仅为可视行和虚拟列表预留行建节点，词级比较和着色也按需运行。
 - 日志按块解析，多个追加通知合并到同一次帧更新。默认视图只索引新行，过滤时逐行匹配，软换行时遍历保留行并按行键缓存切分位置，列数变化时重算。复制时直接从源行截取片段。大吞吐时优先使用默认布局。
 
-暂不支持行内评审批注、在差异视图中编辑，以及按行选择评审范围。
+- 讨论的控件不是列表行的子节点，而是在两个窗格上面的一层。行会随滚动和内容变化重建，草稿和焦点不能跟着丢失。这一层本身没有大小，不挡代码的点击和滚轮。
+- 没有显示过的讨论先按四行估算，第一次接近可见范围时换成实际高度，正在阅读的行保持不动。讨论比视图还高时，只保证获得焦点的控件可见。
+
+暂不支持在差异视图中编辑。

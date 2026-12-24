@@ -25,6 +25,15 @@ test "P1-5 wrap fragments borrow the original line including LF" {
   let state : DiffState = {
     pick: sc.signal(None),
     map: LineMap::new(),
+    comments: {
+      list: () => [],
+      spots: sc.signal([]),
+      rows: Map([]),
+      current: None,
+      goal: None,
+      focus: None,
+    },
+    context: 3,
     files: sc.signal([]),
     collapsed: Map([]),
     gaps: Map([]),
@@ -35,6 +44,8 @@ test "P1-5 wrap fragments borrow the original line including LF" {
     change: None,
   }
   let rows : DiffRows = {
+    notes: Map([]),
+    spots: [],
     map: LineMap::new(),
     ui: Ui::new(driver, sc),
     state,

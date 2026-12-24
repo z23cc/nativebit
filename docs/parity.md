@@ -115,7 +115,7 @@
 | Rolling text | 有 | `Ui::rolling_text`，按字素逐位滚动到新值，AX 只读最终值；动画需要传入 `WorkbenchExt` |
 | Rich editor | 有 | `Ui::rich_editor` 编辑标题、列表、任务、引用、代码和图片，支持撤销、协作、只读和长文档，复制和粘贴带格式，图片和文件交给应用处理，见[富文本编辑器](rich-editor.md) |
 | Math | 有 | `math` 包显示行内公式和单独成行的公式，自带数学字体，不用的应用不链接，见[数学公式](math.md) |
-| Mermaid | 有 | `diagram` 包在文本视图里显示流程图、时序图和状态图，不用的应用不链接，见[流程图、时序图与状态图](diagram.md)。类图、甘特图等其他类型显示源码 |
+| Mermaid | 有 | `diagram` 包在文本视图里显示流程图、时序图、状态图、类图和实体关系图，不用的应用不链接，见[Mermaid 图](diagram.md)。未支持的类型显示源码 |
 
 ## 图形与媒体
 

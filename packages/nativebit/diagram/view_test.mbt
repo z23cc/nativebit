@@ -378,3 +378,23 @@ test "the hook is asked once for each block of a text that arrives in pieces" {
   }
   assert_eq(calls, ["one\ntwo", "x", "y"])
 }
+
+///|
+test "record diagrams read totals, members, keys and relationship ends" {
+  let code = "classDiagram\nclass Box~T~ { +get() T }\nBox *-- Item : stores"
+  let a = page(Markdown("```mermaid\n\{code}\n```"))
+  assert_eq(
+    a.names().filter(s => s.contains("Box") || s.contains("relation")),
+    [
+      "Class diagram, 2 classes, 1 relation", "Box<T>, +get() T – Item: * -- stores",
+    ],
+  )
+  let er = "erDiagram\nScan {int id PK \"number\"}\nScan ||..o{ Item : lists"
+  let b = page(Markdown("```mermaid\n\{er}\n```"))
+  assert_eq(
+    b.names().filter(s => s.contains("Scan") || s.contains("relation")),
+    [
+      "ER diagram, 2 entities, 1 relation", "Scan, int id PK number – Item: 1 .. 0..* lists",
+    ],
+  )
+}

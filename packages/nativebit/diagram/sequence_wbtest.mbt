@@ -13,7 +13,7 @@ fn told(source : String) -> String raise Refused {
       Arrow => ">"
       Cross => "x"
       Open => ")"
-      Dot => "?"
+      Dot | Relation(_) => "?"
     }
   }
   let out = s.people.map(p => {

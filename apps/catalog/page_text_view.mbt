@@ -91,6 +91,38 @@ let formula_text : String =
 
 ///|
 let diagram_text : String =
+  #|### Picking a parcel
+  #|
+  #|```mermaid
+  #|classDiagram
+  #|  namespace Inventory {
+  #|    class Shelf~T~ {
+  #|      +String aisle
+  #|      +take(int count) T
+  #|    }
+  #|    class Parcel {
+  #|      +String trackingId
+  #|      +dispatch()
+  #|    }
+  #|  }
+  #|  Shelf "1" o-- "0..*" Parcel : stores
+  #|```
+  #|
+  #|### Parcel records
+  #|
+  #|```mermaid
+  #|erDiagram
+  #|  PARCEL {
+  #|    int id PK
+  #|    string code UK
+  #|  }
+  #|  PARCEL ||--o{ SCAN : tracks
+  #|  SCAN {
+  #|    int parcel_id FK
+  #|    date scanned_at
+  #|  }
+  #|```
+  #|
   #|### An order, from the page to the parcel
   #|
   #|```mermaid
@@ -403,7 +435,7 @@ fn text_view_page(
     sc,
     page,
     "Diagrams",
-    "Mermaid flowcharts, sequence and state diagrams. A diagram is one character to the selection, and copies as its source.",
+    "Mermaid diagrams. A diagram is one character to the selection, and copies as its source.",
     body => {
       ui.text_view(
         sc,

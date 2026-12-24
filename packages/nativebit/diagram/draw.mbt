@@ -185,7 +185,9 @@ fn Tip::draw(
   color : @nb.Color,
   out : Array[@engine.Stroke],
 ) -> Unit {
+  guard !path.is_empty() else { return }
   let by : Double = match self {
+    Relation(_) => 12
     Plain => return
     Arrow => 9
     Open => 8
@@ -199,6 +201,7 @@ fn Tip::draw(
     @engine.Stroke::line(a.0, a.1, b.0, b.1, width~, color~)
   }
   match self {
+    Relation(mark) => record_tip(mark, base, end, color, out)
     Arrow => out.push(line(base, end, 8).tapered(0))
     Dot => out.push(line(base, base, 7).round_ends())
     // Only level lines have it.
@@ -270,6 +273,7 @@ fn Graph::diagram(
   self : Graph,
   say : (Said) -> String,
   states~ : Bool = false,
+  kind~ : String = "",
 ) -> Diagram {
   let { nodes, edges, notes, .. } = self
   let names = nodes.map(node => {
@@ -283,6 +287,15 @@ fn Graph::diagram(
   let said : Array[Array[NodeLink]] = nodes.map(_ => [])
   for edge in shown {
     let { from, to, label, start, end, .. } = edge
+    if kind != "" {
+      let tip = fn(t : Tip) { if t is Relation(mark) { mark } else { "" } }
+      let line = if edge.pen is Dotted { ".." } else { "--" }
+      let relation = [tip(start), line, tip(end), label]
+        .filter(t => t != "")
+        .join(" ")
+      said[from].push({ node: names[to], label: relation, way: Plain, })
+      continue
+    }
     let way = edge.way()
     let add = (at : Int32, other : Int32) => {
       said[at].push({ node: names[other], label, way, })
@@ -295,7 +308,8 @@ fn Graph::diagram(
     }
   }
   let texts : Array[Label] = nodes.mapi((i, node) => {
-    let said = say(Node(names[i], said[i]))
+    let name = self.tables.get(i).map_or(names[i], t => t.describe(names[i]))
+    let said = say(Node(name, said[i]))
     if node.group {
       {
         text: node.label,
@@ -336,6 +350,7 @@ fn Graph::diagram(
     let width = label_width
     texts.push({ text, size: 12.0, muted: false, width, said, within: -1, })
   }
+  let grids = self.cells(texts)
   let layers = self.layers()
   let place = (sizes : Array[(Double, Double)]) => {
     let items : Array[Item] = nodes.mapi((i, node) => {
@@ -356,6 +371,11 @@ fn Graph::diagram(
       let bar = shape is Mark("fork" | "join")
       { parent, group, width, height, flow, pointed, waist, bar, }
     })
+    for pair in grids {
+      let (i, grid) = pair
+      let (width, height) = grid.measure(sizes, sizes[i])
+      items[i] = { ..items[i], width, height, }
+    }
     let links : Array[Link] = edges.mapi((i, e) => {
       let (width, height) = if named[i] < 0 {
         (0.0, 0.0)
@@ -391,8 +411,15 @@ fn Graph::diagram(
         middles.push(route.label)
       }
     }
+    let rules = []
+    for pair in grids {
+      let (i, grid) = pair
+      let b = boxes[i]
+      middles[i] = (b.x + b.w / 2, b.y + 7 + sizes[i].1 / 2)
+      grid.place(b, sizes, middles, rules)
+    }
     let strokes = (p : @widgets.Palette) => {
-      let out = []
+      let out = rules.map(c => c.stroke(1, p.border))
       for i, node in nodes {
         if !node.group {
           node.shape.draw(boxes[i], p, out)
@@ -437,7 +464,11 @@ fn Graph::diagram(
   for _ in notes {
     paints.push(paint_note)
   }
-  let said = if states {
+  let said = if kind == "er" {
+    say(Entities(self.tables.length(), edges.length()))
+  } else if kind == "class" {
+    say(Classes(self.tables.length(), edges.length()))
+  } else if states {
     let states = nodes.iter().filter(n => !(n.shape is Mark(_))).count()
     say(States(states~, transitions=edges.length()))
   } else {

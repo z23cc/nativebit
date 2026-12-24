@@ -954,8 +954,13 @@ test "only application text remains in Latin script across the catalog" {
       #|Blend, inputs 3, outputs 1, locked
       #|Drag nodes to move and ports to connect, or use arrows, Space, Alt with arrows, and C.
       #|== text-view ==
+      #|FK
+      #|PK
+      #|UK
+      #|id
       #|no
       #|end
+      #|int
       #|yes
       #|Cart
       #|Join
@@ -963,7 +968,10 @@ test "only application text remains in Latin script across the catalog" {
       #|Next
       #|Note
       #|Prev
+      #|SCAN
       #|Ship
+      #|code
+      #|date
       #|Check
       #|Clean
       #|Go on
@@ -975,9 +983,13 @@ test "only application text remains in Latin script across the catalog" {
       #|fails
       #|Change
       #|Orders
+      #|PARCEL
+      #|Parcel
       #|Region
       #|Steady
       #|orders
+      #|string
+      #|tracks
       #|Approve
       #|Archive
       #|Collect
@@ -993,16 +1005,21 @@ test "only application text remains in Latin script across the catalog" {
       #|Diagrams
       #|Formulas
       #|Markdown
+      #|Shelf<T>
       #|Variance
       #|Web shop
       #|accepted
       #|declined
       #|of all n
       #|of all ￼
+      #|Inventory
       #|Streaming
+      #|parcel_id
       #|sums to 1
       #|sums to ￼
       #|4. Refused
+      #|scanned_at
+      #|+dispatch()
       #|3. Accepted
       #|Start again
       #|start → 待付款
@@ -1012,6 +1029,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Order report
       #|What changed
       #|promo active
+      #|+String aisle
       #|Group → Check
       #|Long document
       #|Shipped → end
@@ -1021,9 +1039,12 @@ test "only application text remains in Latin script across the catalog" {
       #|Clearer errors
       #|Find in report
       #|Pack the order
+      #|Parcel records
       #|alt [in stock]
       #|else: sold out
       #|full dashboard
+      #|1 → 0..*
+      #|stores
       #|Being fulfilled
       #|Collect → Clean
       #|Payment methods
@@ -1031,12 +1052,15 @@ test "only application text remains in Latin script across the catalog" {
       #|else [sold out]
       #|start → Packing
       #|Collect the data
+      #|Picking a parcel
       #|Read the numbers
       #|Streaming report
       #|待付款 → choice: 付款
       #|Approve → Publish
       #|Publish → Archive
       #|Write the summary
+      #|+String trackingId
+      #|+take(int count) T
       #|Find in a document
       #|Links report here.
       #|2. Create the order
@@ -1067,11 +1091,15 @@ test "only application text remains in Latin script across the catalog" {
       #|Packing → Shipped: label printed
       #|Select across blocks, then copy.
       #|Note, Orders: Packed within a day
+      #|ER diagram, 2 entities, 1 relation
+      #|Class diagram, 2 classes, 1 relation
       #|\frac{1}{n} \sum_i (x_i - \bar{x})^2
       #|An order, from the page to the parcel
       #|State diagram, 4 states, 8 transitions
       #|Web shop → Orders: 2. Create the order
       #|\sigma(z)_i = e^{z_i} / \sum_j e^{z_j}
+      #|Parcel, +String trackingId, +dispatch()
+      #|SCAN, int parcel_id FK, date scanned_at
       #|Stock → Pack the order, → Weekly report
       #|Orders per week, highest in the last one
       #|Paid? → Stock: yes, → Send a reminder: no
@@ -1088,6 +1116,7 @@ test "only application text remains in Latin script across the catalog" {
       #|choice → 待付款: declined, → Being fulfilled: accepted
       #|10,000 blocks, of which only those on screen are built.
       #|What an order can be, and what makes it something else:
+      #|PARCEL, int id PK, string code UK – SCAN: 1 -- 0..* tracks
       #|The chance that a visitor buys is a curve between 0 and 1:
       #|Press Enter for the next match. Select a task to update it.
       #|What it cannot set stays as it was written: $$\unknown{x}$$
@@ -1095,14 +1124,16 @@ test "only application text remains in Latin script across the catalog" {
       #|The campaign started here on Monday, two days before the others
       #|The mean moves with the sample, and its error shrinks with the root of n:
       #|The mean moves with the sample, and its error shrinks with the root of ￼:
+      #|Shelf<T>, +String aisle, +take(int count) T – Parcel: o -- 1 → 0..*
+      #|stores
       #|Text that grows at its end. Finished blocks and the selection in them stay.
       #|中文里的公式，例如 \sigma^2，与正文对齐；设样本量为n，均值为\bar{x}。\text{转化率} = \frac{a}{b} 里的中文用界面字体。
       #|\bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i, \qquad \mathrm{SE} = \frac{s}{\sqrt{n}}
       #|p(\mathbf{x}) = \frac{1}{1 + e^{-(\beta_0 + \boldsymbol{\beta}^{\top} \mathbf{x})}}
       #|Wallets, which now ask for the name of the account holder only when the bank needs it
+      #|Mermaid diagrams. A diagram is one character to the selection, and copies as its source.
       #|TeX between dollar signs. A formula is one character to the selection, and copies as its TeX.
       #|In a quote or a list, too. One that is wider than the view gets smaller, down to 80 %, and scrolls sideways below that:
-      #|Mermaid flowcharts, sequence and state diagrams. A diagram is one character to the selection, and copies as its source.
       #|\text{转化率} = \frac{\text{下单人数}}{\text{访问人数}} \times 100\%, \qquad f(x) = \begin{cases} 1 & \text{如果 } x > 0 \\ 0 & \text{否则} \end{cases}
       #|Orders grew 12% over last week, mostly from the new checkout flow. See the full dashboard or ask in #sales #growth. 中文段落同样可用：涨幅：5%，详见 https://example.com/report。
       #|fn growth(now : Double, before : Double) -> Double {

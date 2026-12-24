@@ -5,6 +5,8 @@ pub(all) enum Said {
   Flowchart(nodes~ : Int32, links~ : Int32)
   /// A whole state diagram. Its states are those with a name.
   States(states~ : Int32, transitions~ : Int32)
+  Classes(Int32, Int32)
+  Entities(Int32, Int32)
   /// What a state without a name is called, by its word: `start`, `end`, `choice`, `fork` or `join`.
   Mark(String)
   /// A node or a state, and its links but for those that only lead to it.
@@ -43,10 +45,23 @@ pub(all) enum LinkWay {
 
 ///|
 fn in_english(said : Said) -> String {
+  let count = fn(n : Int32, one : String, many : String) {
+    n.to_string() + " " + (if n == 1 { one } else { many })
+  }
   match said {
     Flowchart(nodes~, links~) => "Flowchart, \{nodes} nodes, \{links} links"
     States(states~, transitions~) =>
       "State diagram, \{states} states, \{transitions} transitions"
+    Classes(n, m) =>
+      "Class diagram, " +
+      count(n, "class", "classes") +
+      ", " +
+      count(m, "relation", "relations")
+    Entities(n, m) =>
+      "ER diagram, " +
+      count(n, "entity", "entities") +
+      ", " +
+      count(m, "relation", "relations")
     Mark(word) => word
     Node(name, links) => name + links.map(NodeLink::in_english).join(",")
     Sequence(participants~, messages~) =>
@@ -84,6 +99,10 @@ pub fn markdown(
         read_sequence(reader).diagram(say)
       } else if reader.has("stateDiagram") {
         read_states(reader).diagram(say, states=true)
+      } else if reader.has("erDiagram") {
+        read_er(reader).diagram(say, kind="er")
+      } else if reader.has("classDiagram") {
+        read_classes(reader).diagram(say, kind="class")
       } else {
         read_flowchart(reader).diagram(say)
       }

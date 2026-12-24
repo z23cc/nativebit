@@ -36,6 +36,7 @@ priv enum Tip {
   Cross
   /// An arrow of two lines.
   Open
+  Relation(String)
 }
 
 ///|
@@ -59,6 +60,7 @@ priv struct Edge {
 ///|
 priv struct Graph {
   mut flow : Flow
+  tables : Map[Int32, Table]
   nodes : Array[Node]
   edges : Array[Edge]
   index : Map[String, Int32]
@@ -70,7 +72,15 @@ priv struct Graph {
 
 ///|
 fn Graph::new() -> Graph {
-  { flow: Down, nodes: [], edges: [], index: Map([]), open: [], notes: [], }
+  {
+    tables: Map([]),
+    flow: Down,
+    nodes: [],
+    edges: [],
+    index: Map([]),
+    open: [],
+    notes: [],
+  }
 }
 
 ///|

@@ -43,7 +43,7 @@ MOON_PACKAGES = (*HOST_PACKAGES, "examples/signal_min_win", EXAMPLE, GATES)
 
 LANE_A_SOURCES = ("nb_win_d3d11.cpp", "nb_win_dwrite.cpp", "nb_win_image.cpp")
 LANE_B_SOURCES = ("nb_win_ledger.cpp", "nb_win_window.cpp", "nb_win_tsf.cpp", "nb_win_uia.cpp")
-HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + ("nb_win_video.cpp",)
+HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + ("nb_win_video.cpp", "nb_win_views.cpp")
 
 # Lane A (D3D11 / DXGI / DirectWrite / D2D / WIC) + Lane B (Win32 shell / DWM / IMM / TSF / UIA).
 # Keep in sync with apps/workbench_win/moon.pkg `cc-link-flags`.
@@ -56,6 +56,7 @@ SYSTEM_LIBS = (
 
 TEST_TARGETS = (
     # (exe name, lane sources, extra test sources, pass marker)
+    ("test_win_views", HOST_SOURCES, ("test_win_views.cpp",), "WIN_VIEWS_TEST_PASS"),
     ("test_win_damage", (), ("test_win_damage.cpp",), "WIN_DAMAGE_TEST_PASS"),
     ("test_win_render_dwrite", LANE_A_SOURCES,
      ("test_stubs_lane_a.cpp", "test_win_render_dwrite.cpp"), "WIN_RENDER_DWRITE_TEST_PASS"),
@@ -164,6 +165,7 @@ def build_and_run_tests(cc: str, linker: str, objs: dict[str, Path]) -> None:
         test_objs += [compile_obj(cc, TESTS / s) for s in extra]
         exe = OUT / f"{name}.exe"
         run(linker, "/nologo", "/SUBSYSTEM:CONSOLE", f"/OUT:{exe}",
+            "/MANIFEST:EMBED", f"/MANIFESTINPUT:{NATIVE / 'views.manifest'}",
             *(str(o) for o in test_objs), *SYSTEM_LIBS)
         result = run(str(ROOT / exe), stdout=subprocess.PIPE, text=True)
         print(result.stdout, end="", flush=True)

@@ -1,4 +1,4 @@
-#include "nb_win_render_internal.h"
+#include "nb_win_views.h"
 #include "nb_win_damage.h"
 #include "../../common/nb_box_fill.h"
 #include "../../common/nb_pixels.h"
@@ -27,7 +27,7 @@ constexpr uint32_t kMaxTexture = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
 constexpr size_t kMaxClipDepth = 64;
 constexpr DXGI_FORMAT kColor = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 
-enum Pipeline : unsigned { Quad, Glyph, Icon, Surface, Fill, GlyphFill, Stroke, PipelineCount };
+enum Pipeline : unsigned { Quad, Glyph, Icon, Surface, Fill, GlyphFill, Stroke, PipelineCount, Hole };
 
 struct ClipUniform {
   uint32_t count = 0;
@@ -1164,7 +1164,7 @@ void batch_draw(FrameDraws &frame, size_t first, Pipeline pipeline,
 }
 
 bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
-                   nb_damage::Frame *snapshot) {
+                   nb_damage::Frame *snapshot, const NbWinHole *hole) {
   auto &d = *app->d3d;
   D3D11_RECT scissors[kMaxClipDepth + 1]{
       {0, 0, static_cast<LONG>(p.header.viewport_w_px), static_cast<LONG>(p.header.viewport_h_px)}};
@@ -1202,6 +1202,17 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
       continue;
     }
     const size_t first = frame.instances.size();
+    if (hole && hole->command == i) {
+      DrawInstance draw{};
+      draw.quad = record<NbQuad>(p.quads, cmd.w1);
+      draw.quad.fill_rgba = hole->alpha << 24;
+      draw.quad.border_width = 0;
+      draw.quad.shadow_rgba = 0;
+      frame.instances.push_back(draw);
+      batch_draw(frame, first, Hole, {}, scissor, clip);
+      ++hole;
+      continue;
+    }
     if (cmd.tag == NB_CMD_DRAW_SHAPE) {
       glyphs.clear();
       if (!nb_win_dwrite_shape_quads(app, d.device.Get(), d.context.Get(), cmd,
@@ -1359,7 +1370,7 @@ bool capture(NbWinAppContext *app, const Packet &p, nb_damage::Frame &next) {
 }
 
 int32_t render(NbWinAppContext *app, const Target &target, const Packet &p,
-               Damage *damage, bool window, uint64_t &painted) {
+               Damage *damage, bool window, uint64_t &painted, NbWinViews *plane = nullptr) {
   auto &d = *app->d3d;
   const int32_t status = preflight(app, p);
   if (status != NB_SUBMIT_ACCEPTED) {
@@ -1368,7 +1379,7 @@ int32_t render(NbWinAppContext *app, const Target &target, const Packet &p,
   FrameDraws frame;
   nb_damage::Frame next;
   bool retain = damage && d.supports_partial_clear() && capture(app, p, next);
-  if (!prepare_draws(app, p, frame, retain ? &next : nullptr)) {
+  if (!prepare_draws(app, p, frame, retain ? &next : nullptr, plane ? plane->holes.data() : nullptr)) {
     mark_device_result(app, E_FAIL);
     return NB_SUBMIT_RETRY;
   }
@@ -1432,7 +1443,10 @@ int32_t render(NbWinAppContext *app, const Target &target, const Packet &p,
         scissor.bottom = std::min(scissor.bottom, dirty.bottom);
         if (scissor.left >= scissor.right || scissor.top >= scissor.bottom) continue;
       }
-      const DrawUniform u{w, h, batch.first, batch.pipeline};
+      const bool hole = batch.pipeline == Hole;
+      const auto pipeline = hole ? Quad : batch.pipeline;
+      if (hole) ctx->OMSetBlendState(plane->erase.Get(), nullptr, UINT_MAX);
+      const DrawUniform u{w, h, batch.first, pipeline};
       ctx->UpdateSubresource(d.draw_uniform.Get(), 0, nullptr, &u, 0, 0);
       ctx->UpdateSubresource(d.clip_uniform.Get(), 0, nullptr, &batch.clip, 0, 0);
       if (batch.pipeline == Fill || batch.pipeline == GlyphFill) {
@@ -1446,10 +1460,11 @@ int32_t render(NbWinAppContext *app, const Target &target, const Packet &p,
       }
       ctx->VSSetShader((batch.pipeline == Stroke ? d.stroke_vertex : d.vertex).Get(), nullptr, 0);
       ctx->RSSetScissorRects(1, &scissor);
-      ctx->PSSetShader(d.pixels[batch.pipeline].Get(), nullptr, 0);
+      ctx->PSSetShader(d.pixels[pipeline].Get(), nullptr, 0);
       ID3D11ShaderResourceView *const views[]{instance_view, batch.view.Get()};
       ctx->PSSetShaderResources(0, 2, views);
       ctx->DrawInstanced(vertices, batch.count, 0, 0);
+      if (hole) ctx->OMSetBlendState(d.blend.Get(), nullptr, UINT_MAX);
     }
     ID3D11ShaderResourceView *const no_views[]{nullptr, nullptr, nullptr};
     ctx->PSSetShaderResources(0, 2, no_views);
@@ -1616,7 +1631,7 @@ bool ensure_swapchain(NbWinWindowContext *win, uint32_t w, uint32_t h) {
         stale_context->Flush();
       }
     }
-    if (win->is_logical_test || state.swap) {
+    if (win->is_logical_test || win->views || state.swap) {
       return true;
     }
     device = app->d3d->device;
@@ -2219,6 +2234,11 @@ bool nb_win_d3d11_window_attach(NbWinWindowContext *win) {
 }
 
 void nb_win_d3d11_window_detach(NbWinWindowContext *win) {
+  if (win && win->views) {
+    auto *views = win->views;
+    win->views = nullptr;
+    delete views;
+  }
   if (win && win->swapchain) {
     NbWinSrwWriteGuard lock(&win->app->render_lock);
     delete win->swapchain;
@@ -2296,6 +2316,18 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
       return NB_SUBMIT_RETRY;
     }
   }
+  // CreateTargetForHwnd on recovery must not re-enter the shell under render_lock.
+  auto *views = win->views;
+  if (views) {
+    auto gpu = nb_win_surface_device(reinterpret_cast<int64_t>(app));
+    if (!gpu) return NB_SUBMIT_RETRY;
+    const HRESULT hr = views->prepare(gpu.Get(), p.header, p.commands, p.quads);
+    if (FAILED(hr)) {
+      NbWinSrwWriteGuard lock(&app->render_lock);
+      mark_device_result(app, hr);
+      return NB_SUBMIT_RETRY;
+    }
+  }
   uint64_t painted = 0;
   ComPtr<IDXGISwapChain1> present;
   bool warp = false;
@@ -2306,11 +2338,11 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     }
     auto *device = app->d3d->device.Get();
     HRESULT hr = S_OK;
-    if (win->is_logical_test) {
+    if (win->is_logical_test || win->views) {
       if (state.resize || !state.target.rtv || state.target.width != w ||
           state.target.height != h) {
         Target next{};
-        hr = make_target(device, w, h, 0, next);
+        hr = make_target(device, w, h, win->views ? D3D11_BIND_SHADER_RESOURCE : 0, next);
         if (SUCCEEDED(hr)) {
           state.target = std::move(next);
           state.resize = false;
@@ -2322,14 +2354,23 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
     if (!mark_device_result(app, hr)) {
       return NB_SUBMIT_RETRY;
     }
-    const int32_t result = render(app, state.target, p, state.damage.get(), true, painted);
+    const int32_t result = render(app, state.target, p, views ? nullptr : state.damage.get(),
+                                  true, painted, views);
     if (result != NB_SUBMIT_ACCEPTED) {
       return result;
     }
     present = state.swap;
     warp = app->d3d->warp;
   }
-  if (present) {
+  if (win->views) {
+    if (metrics != win->metrics_gen.load() || !win->alive) return NB_SUBMIT_RETRY;
+    const HRESULT hr = win->views->present(state.target.texture.Get());
+    if (FAILED(hr)) {
+      NbWinSrwWriteGuard lock(&app->render_lock);
+      mark_device_result(app, hr);
+      return NB_SUBMIT_RETRY;
+    }
+  } else if (present) {
     const bool trace = state.trace_present;
     const HRESULT hr = present->Present(1, 0);
     if (trace) {

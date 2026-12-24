@@ -394,6 +394,13 @@ jobs:
       - name: Build Windows host, test D3D11/DirectWrite/Shell/TSF/UIA and smoke the extracted kit
         run: python scripts/build_windows_host.py --package
 
+      - name: Upload the WARP host view picture
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-host-views
+          path: _build/windows/views.bmp
+          if-no-files-found: error
+
       - name: Exchange messages, close and reopen Win32 peers on WARP
         timeout-minutes: 3
         run: |

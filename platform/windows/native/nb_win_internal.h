@@ -142,6 +142,7 @@ struct NbWinWindowContext {
   struct CaptionControl { NbWinDragRect rect; int hit; };
   std::vector<CaptionControl> controls;
 
+  struct NbWinViews *views = nullptr;
   NbWinSwapchainState *swapchain = nullptr;
   NbWinTsfState *tsf = nullptr;
   NbWinUiaState *uia = nullptr;

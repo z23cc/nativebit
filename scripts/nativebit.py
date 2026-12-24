@@ -293,6 +293,10 @@ def build_app(
         if not cc:
             raise ValueError("Windows requires an x64 Visual Studio developer shell")
         env["MOON_CC"] = cc
+        manifest = SDK / "platform/windows/native/views.manifest"
+        env["LINK"] = (env.get("LINK", "") + " " + subprocess.list2cmdline(
+            ["/MANIFEST:EMBED", f"/MANIFESTINPUT:{manifest}"]
+        )).strip()
         subprocess.run(
             [
                 sys.executable,

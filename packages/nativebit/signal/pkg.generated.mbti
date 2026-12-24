@@ -867,6 +867,7 @@ pub(all) struct TextTarget {
   read : () -> TextMirror
   replace : (String, UInt64) -> Bool
   is_composing : () -> Bool
+  is_read_only : () -> Bool
   finish : (Bool) -> Unit
   revision : () -> UInt64
   overlay : () -> TextCaret?

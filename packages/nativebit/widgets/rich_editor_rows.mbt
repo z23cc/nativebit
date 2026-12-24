@@ -8,6 +8,7 @@ priv struct RichRows {
   image : ((@richdoc.Picture) -> @signal.ImageSource?)?
   highlight : ((@markdown.CodeBlock, Palette) -> Array[@engine.TextRun])?
   focused : () -> Bool
+  read_only : () -> Bool
   /// What each of them shows.
   cells : Map[UInt64, @signal.Signal[RichRow]]
   /// The node with the text of each, or all of an atom.
@@ -88,7 +89,8 @@ fn RichRows::read(self : RichRows, from : Int32, to : Int32) -> Array[RichRow] {
         Item(_, marker) => {
           let (width, sign) = match marker {
             Bullet => (bullet_width, TextMarker::Sign(bullet_sign(lists)))
-            Ordered(_) => (number_width(level.number), Sign("\{level.number}."))
+            // One width for all of the list, whose length is not known here.
+            Ordered(_) => (number_width(1), Sign("\{level.number}."))
             Task(checked) => (bullet_width, Task(checked))
           }
           lists += 1
@@ -154,7 +156,8 @@ fn rich_gap(
   }
   match (before, body) {
     (Heading(_, _), _) => 9.0
-    (Divider, _) | (_, Divider) => 16.0
+    // As much above as below.
+    (Divider | Picture(_), _) | (_, Divider | Picture(_)) => 16.0
     (_, Heading(level, _)) => heading_metrics(level.to_int()).2
     _ => if is_tight { tight_gap } else { block_gap }
   }
@@ -244,8 +247,9 @@ fn RichRows::row(
     sc,
     line,
     { ..column_layout(), direction: Row, },
-    () => cell.get().levels,
-    (sc, box, levels) => {
+    () => (cell.get().levels, (self.read_only)()),
+    (sc, box, value) => {
+      let (levels, is_read_only) = value
       for level in levels {
         ui.text_level(
           sc,
@@ -257,7 +261,7 @@ fn RichRows::row(
             .inlines()
             .map_or("", text => text.plain_text())
           },
-          on_task?=if level.marker is Some(Task(done)) {
+          on_task?=if level.marker is Some(Task(done)) && !is_read_only {
             Some(() => self.editor.run(SetChecked(id, !done)) |> ignore)
           } else {
             None
@@ -687,7 +691,8 @@ fn rich_runs(
       Some(ink) => Some(palette.ink(ink))
       None =>
         if is_link || atom is Some(Mention(_)) {
-          Some(palette.accent)
+          // It has to be read on a selection too.
+          Some(mix_color(palette.accent, palette.text_primary, 72))
         } else if atom is Some(_) {
           Some(palette.text_muted)
         } else {

@@ -165,7 +165,8 @@ fn SceneDriver::ax_abilities(
     (expand && (!newer || role is Some(TreeItem({ expanded: Some(_), .. })))) {
     can = can | (1U << AX_EXPAND) | (1U << AX_COLLAPSE)
   }
-  if self.fields.contains(k) &&
+  if self.fields.get(k) is Some(field) &&
+    !(field is Doc(t, _) && (t.is_read_only)()) &&
     (!(wire is Some(r) && r.code() > 24U) || wire is Some(SpinButton(_))) {
     can = can | (1U << AX_SET_VALUE)
   }

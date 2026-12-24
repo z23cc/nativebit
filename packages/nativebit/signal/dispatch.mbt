@@ -1365,7 +1365,11 @@ fn SceneDriver::apply_key_inner(
     // Shift and Option both produce real text on macOS; only a command or
     // control chord is not typing.
     let plain_mods = (ev.mods & (@engine.mod_meta | @engine.mod_ctrl)) == 0U
-    if origin.types && ev.selector == 0U && !ev.chars.is_empty() && plain_mods {
+    if origin.types &&
+      ev.selector == 0U &&
+      !ev.chars.is_empty() &&
+      plain_mods &&
+      !(f is Doc(t, _) && (t.is_read_only)()) {
       if self.code is Some(h) {
         h.replacing.val = true
       }
@@ -1769,7 +1773,7 @@ pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
         None => (-1, 0)
       }
       Some({
-        active: true,
+        active: !(t.is_read_only)(),
         session: self.ime_session,
         text,
         sel_start: selection.0,

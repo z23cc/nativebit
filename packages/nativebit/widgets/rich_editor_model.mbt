@@ -12,6 +12,8 @@ struct RichEditor {
   /// The rows that came and went, for the list of the view.
   log : @signal.Signal[@engine.VarListEditLog]
   mut view : RichView?
+  /// Reactive.
+  mut is_read_only : () -> Bool
   /// How many settled values the document had, and whether the composition changed it since the last.
   mut settled : UInt64
   mut unsettled : Bool
@@ -39,6 +41,7 @@ pub fn RichEditor::new(
     rev: scope.signal(0),
     log: scope.signal(@engine.VarListEditLog::empty()),
     view: None,
+    is_read_only: () => false,
     settled: 0UL,
     unsettled: false,
     rejected: 0,
@@ -80,21 +83,21 @@ pub fn RichEditor::style(self : RichEditor) -> @richdoc.Style {
 /// Whether `run` would do something. Reactive.
 pub fn RichEditor::can(self : RichEditor, command : @richdoc.Command) -> Bool {
   self.rev.get() |> ignore
-  self.doc.can(command)
+  (command is SelectAll || !(self.is_read_only)()) && self.doc.can(command)
 }
 
 ///|
 /// Reactive.
 pub fn RichEditor::can_undo(self : RichEditor) -> Bool {
   self.rev.get() |> ignore
-  self.doc.can_undo()
+  !(self.is_read_only)() && self.doc.can_undo()
 }
 
 ///|
 /// Reactive.
 pub fn RichEditor::can_redo(self : RichEditor) -> Bool {
   self.rev.get() |> ignore
-  self.doc.can_redo()
+  !(self.is_read_only)() && self.doc.can_redo()
 }
 
 ///|
@@ -122,7 +125,9 @@ pub fn RichEditor::run(
   command : @richdoc.Command,
   range? : (@richdoc.Pos, @richdoc.Pos),
 ) -> Bool {
-  self.change(doc => doc.run(command, range?, at_ms=self.driver.frame_ms()))
+  self.change(writes=!(command is SelectAll), doc => {
+    doc.run(command, range?, at_ms=self.driver.frame_ms())
+  })
 }
 
 ///|
@@ -170,12 +175,22 @@ fn RichEditor::is_held(self : RichEditor) -> Bool {
 }
 
 ///|
+fn RichEditor::is_locked(self : RichEditor) -> Bool {
+  self.driver.graph().untrack(self.is_read_only)
+}
+
+///|
 /// The way of every change that is not an edit of the host.
 fn RichEditor::change(
   self : RichEditor,
   f : (@richdoc.Editor) -> @richdoc.Update?,
+  writes~ : Bool = true,
 ) -> Bool {
-  guard !self.is_held() && f(self.doc) is Some(update) else { return false }
+  guard !self.is_held() &&
+    !(writes && self.is_locked()) &&
+    f(self.doc) is Some(update) else {
+    return false
+  }
   self.follow(update.edits)
   self.show(update)
   self.send(update)
@@ -253,6 +268,7 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
   {
     mirror: session => self.host.mirror(session),
     edit: edit => {
+      guard !self.is_locked() else { return }
       let (update, lost) = self.host.apply(edit, now())
       if lost {
         self.lose_composition()
@@ -275,6 +291,7 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
       Some(@richdoc.write_text(slice))
     },
     paste: text => {
+      guard !self.is_locked() else { return }
       let read = @richdoc.read_text(text)
       if read.cut {
         self.rejected += 1
@@ -289,21 +306,25 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
       self.change(_ => self.host.replace(text, number, now()))
     },
     is_composing: () => doc.is_composing(),
-    finish: keep => {
-      // The driver ends the session itself.
-      let update = if keep {
-        doc.commit(None, at_ms=now())
-      } else {
-        doc.cancel()
-      }
-      if update is Some(update) {
-        self.host.follow(update.edits) |> ignore
-        self.show(update)
-        self.send(update)
-      }
-    },
+    is_read_only: () => self.is_locked(),
+    finish: keep => self.finish(keep),
     revision: () => self.settled,
     overlay: () => self.view.bind(view => view.caret()),
+  }
+}
+
+///|
+/// Ends the composition here. The host does not hear of it.
+fn RichEditor::finish(self : RichEditor, keep : Bool) -> Unit {
+  let update = if keep {
+    self.doc.commit(None, at_ms=self.driver.frame_ms())
+  } else {
+    self.doc.cancel()
+  }
+  if update is Some(update) {
+    self.host.follow(update.edits) |> ignore
+    self.show(update)
+    self.send(update)
   }
 }
 

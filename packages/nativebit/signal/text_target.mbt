@@ -79,6 +79,9 @@ pub(all) struct TextTarget {
   /// `false` when nothing was replaced.
   replace : (String, UInt64) -> Bool
   is_composing : () -> Bool
+  /// Whether it can only be read. It has the focus, the keys and the clipboard then, but no input
+  /// method, and an assistive technology hears that it takes no value.
+  is_read_only : () -> Bool
   /// Ends the composition, with the text it has or as if it had not been.
   finish : (Bool) -> Unit
   /// Another number for each settled value.

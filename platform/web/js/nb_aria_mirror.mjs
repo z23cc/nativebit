@@ -309,9 +309,11 @@ export function createMirror(container, push, keyDown) {
         if (editable) {
           el.contentEditable = n.flags & 8 ? "plaintext-only" : "false";
           el.setAttribute("aria-multiline", String(n.role === 4));
+          el.setAttribute("aria-readonly", String(!(n.flags & 8)));
         } else {
           el.removeAttribute("contenteditable");
           el.removeAttribute("aria-multiline");
+          el.removeAttribute("aria-readonly");
         }
       }
       // A slider or progress bar says its value in aria-valuetext.

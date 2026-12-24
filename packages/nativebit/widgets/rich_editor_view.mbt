@@ -69,6 +69,9 @@ pub fn rich_keys(primary : UInt32) -> Array[(UInt32, RichAction)] {
 /// stands for it. `highlight` colors code: ranges in order, over the text of the block. `keys` says
 /// what else the keyboard does.
 ///
+/// While `read_only` holds, the document can be selected and copied, but nothing done here changes
+/// it: `can` and `run` of the `editor` refuse too. The edits of peers still come in.
+///
 /// Returns the node that has the focus. A change reaches the app as `TextEdited(key)`, and
 /// `RichEditor::on_edits` has what changed.
 pub fn Ui::rich_editor(
@@ -81,6 +84,7 @@ pub fn Ui::rich_editor(
   padding~ : Float = 16.0,
   label~ : String = "",
   placeholder~ : String = "",
+  read_only~ : () -> Bool = () => false,
   image? : (@richdoc.Picture) -> @signal.ImageSource?,
   highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun],
   keys? : Array[(UInt32, RichAction)],
@@ -130,6 +134,7 @@ pub fn Ui::rich_editor(
     image,
     highlight,
     focused,
+    read_only,
     cells: Map([]),
     leaves: Map([]),
   }
@@ -191,9 +196,23 @@ pub fn Ui::rich_editor(
   })
   if editor.adopt(field, key) {
     editor.view = Some(view)
+    editor.is_read_only = read_only
+    // A toolbar may have asked before.
+    editor.wake()
+    sc.effect(() => {
+      if read_only() && editor.doc.is_composing() {
+        sc
+        .graph()
+        .untrack(() => {
+          editor.finish(true)
+          editor.lose_composition()
+        })
+      }
+    })
     sc.on_cleanup(() => {
       if editor.view is Some(now) && physical_equal(now, view) {
         editor.view = None
+        editor.is_read_only = () => false
       }
     })
   }
@@ -323,7 +342,9 @@ fn RichView::key(self : RichView, ev : @signal.KeyInput) -> Bool {
 fn RichView::tab(self : RichView, back : Bool) -> Bool {
   let { doc, .. } = self.editor
   let (anchor, focus) = self.editor.ends()
-  guard doc.index_of(anchor.text) is Some(i) && doc.block(i) is Some(block) else {
+  guard !self.editor.is_locked() &&
+    doc.index_of(anchor.text) is Some(i) &&
+    doc.block(i) is Some(block) else {
     return false
   }
   if anchor.text == focus.text && block.body is Code(_, _) {
@@ -369,10 +390,19 @@ fn RichView::chord(self : RichView, ev : @signal.KeyInput) -> Bool {
       self.go(self.edge(false), extends~)
     k if (k == @engine.vk_down && primary) || (k == @engine.vk_end && whole) =>
       self.go(self.edge(true), extends~)
-    k if k == @engine.vk_left && extends && is_word_mod(mods) =>
-      self.step(false, extends=true, word=true)
-    k if k == @engine.vk_right && extends && is_word_mod(mods) =>
-      self.step(true, extends=true, word=true)
+    // macOS has selectors for these only where text can be typed.
+    k if k == @engine.vk_left || k == @engine.vk_right => {
+      let forward = k == @engine.vk_right
+      if mods == @engine.mod_meta {
+        self.places.line_end(forward, extends~)
+      } else if mods == 0U || is_word_mod(mods) {
+        self.step(forward, extends~, word=mods != 0U)
+      } else {
+        return false
+      }
+    }
+    k if (k == @engine.vk_up || k == @engine.vk_down) && mods == 0U =>
+      self.places.line(k == @engine.vk_down, extends~)
     _ => return false
   }
   editor.reveal()

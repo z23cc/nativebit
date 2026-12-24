@@ -396,6 +396,13 @@ fn Ui::text_level(
         size=text_size,
         color=p => p.text_muted,
         format=@engine.TextFormat::new(align=End, line_height=1.7),
+        layout={
+          ..@engine.LayoutStyle::default(),
+          // A number that is too long for its place grows to the left.
+          margin_l: (level.width - 2.0 - Float::from_int(sign.length()) * 9.0).min(
+            0.0,
+          ),
+        },
       )
       ui.driver.set_ax_hidden(bullet, true) |> ignore
     }

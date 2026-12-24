@@ -1,12 +1,14 @@
 ///|
 /// Moves the fill of `node` by what `compute` reads, for as long as the node lives: see
 /// `@engine.FillMotion` for what `1` is worth. A change repaints the box and does nothing else, so
-/// a timer or a pointer may drive it. Reduced motion is left to `compute`.
+/// a timer or a pointer may drive it. Reduced motion is left to `compute`. `false` for a dead or
+/// foreign node, and `compute` never runs.
 pub fn WorkbenchExt::bind_fill_phase(
   self : WorkbenchExt,
   node : NodeHandle,
   compute : () -> Double,
-) -> Unit {
+) -> Bool {
+  guard self.can_move_fill(node) else { return false }
   let scene = self.driver.scene
   let id = node.id()
   node
@@ -16,6 +18,13 @@ pub fn WorkbenchExt::bind_fill_phase(
     scene.set_fill_motion(id, Some({ from: v, to: v, period_ns: 0UL, }))
     |> ignore
   })
+  true
+}
+
+///|
+/// Ids are only unique within a scene: a node of another window would move a node of this one.
+fn WorkbenchExt::can_move_fill(self : WorkbenchExt, node : NodeHandle) -> Bool {
+  physical_equal(node.scene(), self.driver.scene) && node.is_alive()
 }
 
 ///|
@@ -33,10 +42,8 @@ pub fn WorkbenchExt::loop_fill_phase(
   to~ : Double,
   period_ms~ : UInt64,
 ) -> Bool {
+  guard self.can_move_fill(node) else { return false }
   let scene = self.driver.scene
-  guard physical_equal(node.scene(), scene) && node.is_alive() else {
-    return false
-  }
   // Accepting a frame in flight would clear the paint dirt this leaves.
   self.driver.graph.run_or_defer(() => {
     scene.set_fill_motion(

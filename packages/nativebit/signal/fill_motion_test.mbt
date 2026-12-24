@@ -31,7 +31,7 @@ test "a bound fill phase repaints once per change without layout" {
   driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
   let node = moving_card(root)
   let value = root.scope().signal(0.0)
-  driver.surface_ext().bind_fill_phase(node, () => value.get())
+  assert_true(driver.surface_ext().bind_fill_phase(node, () => value.get()))
   assert_eq(stripe_shift(driver), 0)
   let layouts = driver.layout_runs()
   for v in [0.25, 0.5, 0.75] {
@@ -42,6 +42,52 @@ test "a bound fill phase repaints once per change without layout" {
     assert_true(canvas_frame(driver) is Unchanged)
     assert_eq(driver.layout_runs(), layouts)
   }
+}
+
+///|
+test "neither fill motion takes a node of another window or a dead one" {
+  let (a, root_a, port_a) = canvas_window()
+  let (b, root_b, port_b) = canvas_window()
+  a.set_surface_host(Some(@signal.SurfaceHost::new(port_a)))
+  b.set_surface_host(Some(@signal.SurfaceHost::new(port_b)))
+  let ext = a.surface_ext()
+  b.surface_ext() |> ignore
+  let own = moving_card(root_a)
+  let foreign = moving_card(root_b)
+  assert_eq(own.id(), foreign.id())
+  let runs = Ref(0)
+  let phase = () => {
+    runs.val += 1
+    0.25
+  }
+  assert_false(ext.bind_fill_phase(foreign, phase))
+  assert_false(ext.loop_fill_phase(foreign, from=0, to=1, period_ms=100UL))
+  assert_eq(stripe_shift(b), 0)
+  assert_eq(stripe_shift(a), 0)
+  own.scope().dispose()
+  assert_false(ext.bind_fill_phase(own, phase))
+  assert_false(ext.loop_fill_phase(own, from=0, to=1, period_ms=100UL))
+  canvas_frame(a) |> ignore
+  assert_eq(runs.val, 0)
+}
+
+///|
+test "a host that refuses a fill is sent the flat box once and nothing after" {
+  let (driver, root, port) = canvas_window()
+  driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
+  let node = moving_card(root)
+  assert_true(
+    driver.surface_ext().loop_fill_phase(node, from=0, to=1, period_ms=100UL),
+  )
+  assert_true(canvas_frame(driver, answer=UnsupportedFeature) is Staged(_))
+  assert_false(driver.phase() is InFlight)
+  assert_true(driver.needs_frame())
+  assert_true(canvas_frame(driver) is Staged(_))
+  assert_true(
+    driver.staged_ext_packet() is None ||
+    driver.staged_ext_packet() is Some({ sidecar: None, .. }),
+  )
+  assert_false(driver.needs_frame() || driver.ext_needs_frame())
 }
 
 ///|

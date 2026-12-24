@@ -205,56 +205,23 @@ fn Scene::sync_ext_after_reconcile(self : Scene, arena : FrameArena) -> Unit {
       }
     None => false
   }
-  let mut own_count = 0
-  for s = 0; s < self.alive.length(); s = s + 1 {
-    if self.slot_is_ext(s) {
-      own_count = own_count + 1
-    }
+  if self.cold is Some({ ext: Some(ext), .. }) {
+    ext.icon_sources.clear()
+    ext.surface_specs.clear()
   }
-  if !has_arena_icons && !has_arena_surfaces && own_count == 0 {
-    match self.cold {
-      Some(scold) =>
-        match scold.ext {
-          Some(ext) => {
-            ext.icon_sources.clear()
-            ext.resolved_icons.clear()
-            ext.surface_specs.clear()
-            ext.ext_node_count = 0
-          }
-          None => ()
-        }
-      None => ()
-    }
-    return
-  }
-
-  let ext = self.ensure_cold().ensure_ext()
-  ext.icon_sources.clear()
-  ext.surface_specs.clear()
   if (has_arena_icons || has_arena_surfaces) &&
     arena.root >= 0 &&
     self.is_valid(self.root) {
+    let ext = self.ensure_cold().ensure_ext()
     match arena.cold {
       Some(ac) => self.sync_ext_walk(arena, ac, ext, arena.root, self.root.idx)
       None => ()
     }
   }
-  let mut ext_total = own_count
-  for pk, _ in ext.icon_sources {
-    let id = unpack_stable_id(pk)
-    if self.is_valid(id) && !self.slot_is_ext(id.idx) {
-      ext_total = ext_total + 1
-    }
+  self.settle_ext_nodes()
+  if self.cold is Some({ ext: Some(ext), .. }) && ext.ext_node_count == 0 {
+    ext.resolved_icons.clear()
   }
-  for pk, _ in ext.surface_specs {
-    let id = unpack_stable_id(pk)
-    if self.is_valid(id) &&
-      !self.slot_is_ext(id.idx) &&
-      !ext.icon_sources.contains(pk) {
-      ext_total = ext_total + 1
-    }
-  }
-  ext.ext_node_count = ext_total
 }
 
 ///|

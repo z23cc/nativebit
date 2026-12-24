@@ -168,7 +168,7 @@ fn backgrounds_page(
           ]),
         )
       })
-      motion.bind_fill_phase(light, () => shift.get())
+      motion.bind_fill_phase(light, () => shift.get()) |> ignore
       let turning = d.swatch(sc, row, "One turn in 4 s", _ => {
         ui.gradient(Conic(center_x=0.5, center_y=0.5, from=0.0, rainbow))
       })

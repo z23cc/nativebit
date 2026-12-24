@@ -873,7 +873,7 @@ pub fn Scene::set_node_icon(
       ext.resolved_icons.remove(pk)
     }
   }
-  self.recount_ext_nodes()
+  self.settle_ext_nodes()
   self.mark_slot_paint_dirty(id.idx)
   true
 }
@@ -897,15 +897,16 @@ pub fn Scene::set_node_surface(
       ext.surface_specs.remove(pk)
     }
   }
-  self.recount_ext_nodes()
+  self.settle_ext_nodes()
   self.mark_slot_paint_dirty(id.idx)
   true
 }
 
 ///|
 /// Recounts the nodes that need the extended encoder: rounded clips, box fills,
-/// icons and surfaces, each node once.
-fn Scene::recount_ext_nodes(self : Scene) -> Unit {
+/// icons and surfaces, each node once. Drops the fill motions of freed nodes too: `reconcile`
+/// and the direct writes both end here before a frame, and no arena declares a motion.
+fn Scene::settle_ext_nodes(self : Scene) -> Unit {
   let mut total = 0
   for s = 0; s < self.alive.length(); s = s + 1 {
     if self.slot_is_ext(s) {
@@ -918,6 +919,7 @@ fn Scene::recount_ext_nodes(self : Scene) -> Unit {
     }
     return
   }
+  ext.fill_motions.retain((pk, _) => self.is_valid(unpack_stable_id(pk)))
   for pk, _ in ext.icon_sources {
     let id = unpack_stable_id(pk)
     if self.is_valid(id) && !self.slot_is_ext(id.idx) {
@@ -943,7 +945,7 @@ pub fn Scene::prune_direct_ext(self : Scene) -> Unit {
   if self.cold is Some(scold) {
     self.prune_direct_cold(scold)
   }
-  self.recount_ext_nodes()
+  self.settle_ext_nodes()
 }
 
 ///|
@@ -990,16 +992,10 @@ fn Scene::prune_direct_cold(self : Scene, scold : SceneColdState) -> Unit {
         dead.push(pk)
       }
     }
-    for pk, _ in ext.fill_motions {
-      if !self.is_valid(unpack_stable_id(pk)) {
-        dead.push(pk)
-      }
-    }
     for pk in dead {
       ext.icon_sources.remove(pk)
       ext.surface_specs.remove(pk)
       ext.resolved_icons.remove(pk)
-      ext.fill_motions.remove(pk)
     }
   }
 }

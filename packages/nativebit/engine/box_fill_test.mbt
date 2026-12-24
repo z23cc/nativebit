@@ -301,6 +301,152 @@ test "invisible or unsupported fills never ask for a frame" {
 }
 
 ///|
+test "a loop asks for frames only while a pixel inside the border can change" {
+  let solid = @nb.Color::rgb(255, 0, 0)
+  let clear = @nb.Color::transparent()
+  let faint = @nb.Color::rgba(255, 0, 0, 0)
+  let flat = @engine.BoxFill::gradient(
+    Linear(90, [
+      { offset: 0, color: solid, },
+      { offset: 0.5, color: solid, },
+      { offset: 1, color: solid, },
+    ]),
+  )
+  let unseen = @engine.BoxFill::gradient(
+    Linear(90, [{ offset: 0, color: clear, }, { offset: 1, color: faint, }]),
+  )
+  let stripes = @engine.BoxFill::stripes
+  // The card is 80 x 40 pt at the origin of a clip of 300 x 200 pt.
+  for
+    (what, fill, bg, border, shift, moving) in [
+      ("lines", stripes(3, 5, solid), fill_blue, 0, 0, true),
+      ("clear lines on a colour", stripes(3, 5, clear), fill_blue, 0, 0, false),
+      ("lines in the colour of bg", stripes(3, 5, solid), solid, 0, 0, false),
+      ("lines without a gap", stripes(3, 0, solid), fill_blue, 0, 0, false),
+      ("one colour", flat, fill_blue, 0, 0, false),
+      ("two clear colours", unseen, clear, 0, 0, false),
+      ("border over all of it", stripes(3, 5, solid), fill_blue, 20, 0, false),
+      ("border over most of it", stripes(3, 5, solid), fill_blue, 19, 0, true),
+      ("border alone in view", stripes(3, 5, solid), fill_blue, 10, 290, false),
+      ("inside in view", stripes(3, 5, solid), fill_blue, 10, 289, true),
+    ] {
+    let (scene, _, card) = direct_ext_scene()
+    scene.set_layout(card, {
+      ..@engine.LayoutStyle::default().with_w(Pt(80)).with_h(Pt(40)),
+      border_width: Float::from_int(border),
+    })
+    |> ignore
+    scene.set_paint(card, Some({ ..@engine.PaintStyle::default(), bg, fill, }))
+    |> ignore
+    if shift != 0 {
+      scene.set_node_transform(
+        card,
+        {
+          ..@engine.TransformStyle::default(),
+          translate_x_pt: Float::from_int(shift),
+        },
+        [],
+      )
+      |> ignore
+    }
+    scene.set_fill_motion(card, Some({ from: 0, to: 1, period_ns: 10UL, }))
+    |> ignore
+    scene.set_fill_clock(5UL, still=false)
+    scene.evaluate_springs_and_xforms(5UL) |> ignore
+    let (_, side, _) = fill_frame(scene)
+    assert_true(side.length() > 0, msg=what)
+    assert_eq(scene.has_moving_fill(), moving, msg=what)
+  }
+}
+
+///|
+test "a zoomed shape and a sidecar go in one packet, under the base decoder's rule" {
+  let enc = @engine.PacketEncoder::new(7U, 300, 200, 1, fill_blue)
+  let side = @engine.SidecarEncoder::new(7U, 0U)
+  enc.push_clip(0, 0, 300, 200)
+  side.push_rounded_clip(0U, 0, 0, 300, 200, 8, 8, 8, 8)
+  enc.push_shape(1U, 0U, 1U, 0, 0, fill_blue, 1, zoom=2.0)
+  enc.pop_clip()
+  let base = enc.finish()
+  let ext = side.finish()
+  guard @engine.decode_sidecar_ext(base, ext, 15U).0.cmds
+    is [_, DrawShape(_, _, _, _, _, _, _, zoom), _] else {
+    fail("missing shape")
+  }
+  let at = 64 + 32 + 28
+  for bits in [0U, 0x3ffU, 0x400U, zoom, 0x7bffU, 0x7c00U, 0x8000U, 0xffffU] {
+    let b = base.copy()
+    b.unsafe_write_uint32_le(at, 0xffffU | (bits << 16))
+    let plain = (Some(@engine.decode_packet(b)) catch { _ => None }) is Some(_)
+    let extended = (Some(@engine.decode_sidecar_ext(b, ext, 15U)) catch {
+        _ => None
+      })
+      is Some(_)
+    assert_eq(plain, bits == 0U || (bits >= 0x400U && bits < 0x7c00U))
+    assert_eq(extended, plain)
+  }
+}
+
+///|
+test "a broken fill is refused for good, so its bytes are not sent again" {
+  let (scene, _, card) = direct_ext_scene()
+  scene.set_paint(
+    card,
+    Some({
+      ..@engine.PaintStyle::default(),
+      fill: @engine.BoxFill::stripes(3, 5, fill_red),
+    }),
+  )
+  |> ignore
+  let (base, side, _) = fill_frame(scene)
+  let answer = (b : FixedArray[Byte], e : FixedArray[Byte]) => {
+    try @engine.decode_sidecar_ext(b, e, 15U) |> ignore catch {
+      e => e.to_submit_result()
+    } noraise {
+      _ => @engine.SubmitResult::Accepted
+    }
+  }
+  assert_eq(answer(base, side), Accepted)
+  let half = (0.5 : Float).reinterpret_as_uint()
+  for
+    (at, word) in [
+      (32, 0U), // the entry points at the clip
+      (40, 0x204U),
+      (40, 0x103U),
+      (44, 1U),
+      (48, 0x7fc00000U),
+      (52, 0U),
+      (60, 1U),
+      (76, 1U),
+      (80, 0x7fc00000U),
+      // Stripes have their stops at 0 and 1.
+      (80, 0x80000001U),
+      (80, half),
+      (88, half),
+      (88, 0x40000000U),
+    ] {
+    let bad = side.copy()
+    bad.unsafe_write_uint32_le(at, word)
+    assert_eq(answer(base, bad), UnsupportedFeature, msg="word at \{at}")
+  }
+  // One stop more than the entries use.
+  let extra = FixedArray::makei(side.length() + 8, i => {
+    if i < side.length() {
+      side[i]
+    } else {
+      b'\x00'
+    }
+  })
+  extra.unsafe_write_uint32_le(24, extra.length().reinterpret_as_uint())
+  extra.unsafe_write_uint32_le(28, 3U)
+  assert_eq(answer(base, extra), UnsupportedFeature)
+  let empty = base.copy()
+  let quads = 64 + 32 * @engine.decode_packet(base).cmds.length()
+  empty.unsafe_write_uint32_le(quads + 8, 0U)
+  assert_eq(answer(empty, side), UnsupportedFeature)
+}
+
+///|
 test "box fill decoder rejects malformed tables, geometry and command targets" {
   let (scene, _, card) = direct_ext_scene()
   let stops = fill_pair()

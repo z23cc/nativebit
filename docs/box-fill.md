@@ -49,12 +49,13 @@ ui.surface(sc, parent, paint=p => {
 
 ```moonbit
 let motion = ui.driver.surface_ext()
-motion.bind_fill_phase(node, () => progress.get())
+motion.bind_fill_phase(node, () => progress.get()) |> ignore
 motion.loop_fill_phase(node, from=0.0, to=1.0, period_ms=1800UL) |> ignore
 ```
 
 - `bind_fill_phase` 跟随信号，可由定时器、指针或滚动驱动。减少动态效果时由应用决定读什么值。
-- `loop_fill_phase` 按窗口时钟循环，周期相同的光带步调一致。只有画面里真的看得到时才逐帧重画，移出视口、完全透明或窗口被遮挡时窗口休眠。减少动态效果时停在 `from`。
+- `loop_fill_phase` 按窗口时钟循环，周期相同的光带步调一致。只有画面里真的看得到时才逐帧重画，移出视口、被自己的边框盖满、叠上 `bg` 后只有一种颜色或窗口被遮挡时，窗口休眠。减少动态效果时停在 `from`。
+- 两者只接受本窗口里还在的节点，否则返回 `false`，什么也不改。
 - 把 `from` 设在方块之外，光带静止时就看不见。`Ui::skeleton(…, motion~)` 就是这样做的。不传 `motion` 时骨架保持静止。
 
 ## 精度

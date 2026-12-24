@@ -242,8 +242,8 @@ pub fn Scene::set_fill_clock(
 
 ///|
 /// Whether the last packet drew a fill that will look different at another time. One that is
-/// clipped away, transparent, still or refused by the host does not count, so a window sleeps
-/// while no light shows. What can bring one into view, a scroll or a paint, stages a frame of
+/// clipped away, transparent, of one colour once laid over `bg`, under its own border, still or
+/// refused by the host does not count, so a window sleeps while no light shows. What can bring one into view, a scroll or a paint, stages a frame of
 /// its own.
 pub fn Scene::has_moving_fill(self : Scene) -> Bool {
   self.cold is Some({ ext: Some(ext), .. }) && ext.fill_moving
@@ -396,20 +396,35 @@ fn Scene::push_filled_quad(
     phase,
   )
   let stops = fill.stops_over(quad.fill, opacity)
-  // A host answers a bad entry with `Retry` and would be sent the same bytes for ever.
+  // A host refuses a packet with a bad entry, and the window then does without every capability
+  // that packet used, icons and rounded clips too.
   guard shape.is_valid() else { return false }
   let ord = enc.push_isolated_quad(scaled)
   sidecar.push_fill_quad(ord.reinterpret_as_uint(), shape, stops)
   if motion is Some(m) &&
     m.period_ns != 0UL &&
     !ext.fill_still &&
-    stops.iter().any(s => s.1.a() > 0) {
-    let x = scaled.x.to_double()
-    let y = scaled.y.to_double()
+    shape.can_change(stops) {
+    let border = scaled.border_width.to_double()
+    let x0 = scaled.x.to_double() + border
+    let y0 = scaled.y.to_double() + border
+    let x1 = scaled.x.to_double() + scaled.w.to_double() - border
+    let y1 = scaled.y.to_double() + scaled.h.to_double() - border
     // Without the margin and the shadow above: a row that ends at the clip's edge shows no light.
-    if clip.intersects(x, y, x + scaled.w.to_double(), y + scaled.h.to_double()) {
+    if x1 > x0 && y1 > y0 && clip.intersects(x0, y0, x1, y1) {
       ext.fill_moving = true
     }
   }
   true
+}
+
+///|
+/// Whether moving this fill over `stops`, `bg` and opacity already in them, changes any pixel.
+fn FillShape::can_change(
+  self : FillShape,
+  stops : Array[(Float, @nb.Color)],
+) -> Bool {
+  stops.iter().any(s => s.1.a() > 0) &&
+  stops.iter().any(s => s.1 != stops[0].1) &&
+  !(self is Stripes(_, width, period) && width == period)
 }

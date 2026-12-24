@@ -836,27 +836,42 @@ void test_ink_fill(int64_t app, int64_t target) {
     }
   }
 
-  // Where flat white text covers all of a pixel, the fill is all there is.
-  cmd.w6 = 0xffffffffU;
+  // The emoji has white of its own. Only a pixel that is white in white text and black in black
+  // text is all tint, and there the fill is all there is.
+  cmd.w6 = rgba(0, 0, 0);
   cmd.w7 = 65535;
   base = base_packet(rgba(0, 0, 0), {cmd}, {});
   CHECK(submit(target, base) == NB_SUBMIT_ACCEPTED);
-  const auto flat = read();
+  const auto black = read();
+  cmd.w6 = 0xffffffffU;
+  base = base_packet(rgba(0, 0, 0), {cmd}, {});
+  CHECK(submit(target, base) == NB_SUBMIT_ACCEPTED);
+  const auto white = read();
   entry.p[2] = 0;
   entry.p[3] = bits(1.0f / 128);
   extra = fill_sidecar(entry, {{0.0f, red}, {1.0f, blue}}, caps);
   CHECK(submit(target, base, extra) == NB_SUBMIT_ACCEPTED);
-  int covered = 0;
+  const auto filled = read();
+  int covered = 0, own = 0;
   for (int y = 0; y < kHeight; ++y) {
     for (int x = 0; x < kWidth; ++x) {
-      const auto *p = flat.data() + 4 * (y * kWidth + x);
-      if (p[0] == 255 && p[1] == 255 && p[2] == 255) {
+      const size_t at = static_cast<size_t>(4 * (y * kWidth + x));
+      const auto all = [&](const std::vector<uint8_t> &pixels, uint8_t value) {
+        return pixels[at] == value && pixels[at + 1] == value && pixels[at + 2] == value;
+      };
+      if (all(white, 255) && all(black, 0)) {
         pixel(target, x, y, ramp((x + 0.5 - 8.25) / 128));
         ++covered;
+      } else if (std::memcmp(white.data() + at, black.data() + at, 4) == 0) {
+        // Neither the background, the emoji nor the range takes any of the fill.
+        for (size_t c = at; c < at + 4; ++c) {
+          CHECK(std::abs(filled[c] - white[c]) <= 1);
+        }
+        own += all(white, 0) ? 0 : 1;
       }
     }
   }
-  CHECK(covered > 40);
+  CHECK(covered > 40 && own > 40);
   refuses(base, extra, 12, NB_CAP_BOX_FILL);
   refuses(base, extra, 68, NB_FILL_ON_BORDER);
   release(app, s.id);

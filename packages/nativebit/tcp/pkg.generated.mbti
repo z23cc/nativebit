@@ -1,0 +1,47 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/tcp"
+
+// Values
+
+// Errors
+
+// Types and methods
+type Connection
+pub fn Connection::close(Self) -> Unit
+pub fn Connection::finish_write(Self, (Result[Unit, Failure]) -> Unit) -> Unit
+pub fn Connection::open(Mode, Transport, (Result[Unit, Failure]) -> Unit) -> Self
+pub fn Connection::read(Self, (Result[Bytes, Failure]) -> Unit, max_bytes? : Int32) -> Unit
+pub fn Connection::start_tls(Self, (Result[Unit, Failure]) -> Unit) -> Unit
+pub fn Connection::write(Self, Bytes, (Result[Unit, Failure]) -> Unit) -> Unit
+
+pub(all) enum Failure {
+  Invalid
+  Closed
+  Busy
+  Network
+  Timeout
+  Handshake
+}
+
+pub(all) enum Mode {
+  Plain
+  Tls
+  StartTls
+}
+
+pub(all) enum Request {
+  Connect
+  Read(Int32)
+  Write(Bytes)
+  Upgrade
+  Finish
+}
+
+pub(all) struct Transport {
+  start : (Request, (Result[Bytes, Failure]) -> Unit) -> Unit
+  close : () -> Unit
+}
+
+// Type aliases
+
+// Traits

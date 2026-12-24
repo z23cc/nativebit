@@ -215,6 +215,7 @@ moon run --target native apps/catalog_mac
 | 应用更新 | 部分 | 可[发布、检查、下载、校验和解包更新](package-app.md)，支持进度和取消。macOS 和 Windows 支持安装、重启和失败回退 |
 | 摘要与随机数 | 有 | [SHA-256、SHA-512、HMAC、等长比较、系统随机数与 UUID](phase7.md#摘要与随机数) |
 | HTTP 手动重定向 | 有 | [`Call::manual`](phase7.md#71-http) 在第一次响应停下。桌面读取原始目标，Web 的 `Part` 新增 `OpaqueRedirect` |
+| 桌面 TCP | 有 | [读写、半关闭、保活、超时与 TLS 升级](phase7.md#桌面-tcp) |
 | 测试替身 | 有 | [`@http.fake`](phase7.md#71-http) 记录请求，由测试给出头、正文和结束 |
 | 剪贴板图片与文件 | 有 | [`copy_data` 和 `on_paste_data`](rich-editor.md#复制与粘贴) 读写 PNG 和桌面文件路径，可附文字，上限 64 MiB。Web 文件只读，`ClipData` 穷举匹配需补 `WebFiles` |
 | 窗口与显示器 | 有 | 桌面可改标题、选屏、恢复位置、限制尺寸和宽高比、订阅显示器和窗口状态、置顶和透明处穿透。macOS 可在所有桌面显示。网页支持标题和全屏，见[窗口设置](README.md#窗口设置) |

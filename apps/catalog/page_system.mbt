@@ -423,6 +423,45 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     |> ignore
     d.note(sc, body, () => "Controller 1 · \{value.get()}")
   })
+  d.section(
+    sc,
+    page,
+    "TCP half-close",
+    "Simulated receipt. Close the write side and read the reply.",
+    body => {
+      let status = sc.signal("Ready to send")
+      d.ui.button(sc, d.line(sc, body), 31379UL, () => "Request receipt", () => {
+        let mut sent = false
+        let mut finished = false
+        let connection = @tcp.Connection::open(
+          Plain,
+          {
+            start: (op, reply) => {
+              match op {
+                Write(bytes) => sent = bytes == b"order"
+                Finish => finished = sent
+                Read(_) if finished => return reply(Ok(b"OK"))
+                _ => ()
+              }
+              reply(Ok(b""))
+            },
+            close: () => (),
+          },
+          r => r.unwrap(),
+        )
+        connection.write(b"order", r => r.unwrap())
+        connection.finish_write(r => r.unwrap())
+        connection.read(r => {
+          if r is Ok(b"OK") {
+            status.set("Write closed · receipt received")
+          }
+        })
+        connection.close()
+      })
+      |> ignore
+      d.note(sc, body, () => status.get())
+    },
+  )
 }
 
 ///|

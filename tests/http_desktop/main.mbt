@@ -318,6 +318,10 @@ pub fn run(windows~ : Bool) -> Unit {
     println("SOCKET_DESKTOP_PASS")
     return
   }
+  if @env.args() is [_, "--tcp", addr] {
+    tcp_checks(addr.iter().fold(init=0, (p, c) => p * 10 + c.to_int() - 48))
+    return
+  }
   run_http(windowed=windows)
 }
 

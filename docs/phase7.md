@@ -478,3 +478,12 @@ Windows 宿主的绑定已移到不依赖 `element` 的 `platform/windows/core`�
 导入 `z23cc/nativebit/digest`。用 `@digest.Sha256.hash(data)`、`@digest.Sha256.hmac(key, data)`，也可改用 `Sha512`。用 `@digest.constant_time_equal(a, b)` 比较同长度的标签，长度公开。源码逐字节累积差异，不因内容提前返回；没有验证每个编译器及 JIT 的机器码耗时。 JS 端处理大文件耗时较长，建议把大文件摘要计算放在桌面端。
 
 导入 `z23cc/nativebit/platform/entropy`。用 `@entropy.bytes(n)` 获取 0 至 65,536 字节，或用 `uuid_v4()`、`uuid_v7(unix_ms)`。v7 接收 48 位 Unix 毫秒，同毫秒内随机排列。无效参数或熵源失败返回 `None`。macOS 用 arc4random_buf，Windows 用 BCryptGenRandom，JS 用 Web Crypto。Web 的 Wasm 入口从 `./js/entropy.mjs` 导入 `connectEntropy` 作为 setup；已有 setup 时合并返回的 imports。
+
+## 桌面 TCP
+
+纯包 `z23cc/nativebit/tcp` 定义连接状态和可替换的 `Transport`。桌面端导入 `z23cc/nativebit/platform/desktop_tcp`，在窗口挂接服务后创建一个 `@desktop_tcp.Client::new(bus)`。用 `client.connect(host, port, Tls, done, timeout_ms=30000, keep_alive=true)` 取得连接，收到成功回调再读写。主机名使用 ASCII 域名或 IP 地址。每个客户端最多持有 64 条连接。自定义循环先排空服务队列。
+
+- `Tls` 在连接时握手。macOS 用 Network.framework，Windows 用 Schannel，按主机名和系统信任链校验证书。失败会关闭连接。
+- `Plain` 只发送明文。协议要求先协商时选 `StartTls`，明文写入总量最多 64 KiB。应用读完并验证对方的肯定答复，等读写都结束后调用 `start_tls(done)`，等握手成功再发敏感数据。
+- 每次 `write(bytes, done)` 和 `read(done, max_bytes=16384)` 允许 1 至 16,384 字节。同一方向只接受一个在途操作，重复提交返回 `Busy`。每次操作单独计时，超时关闭连接。
+- `finish_write(done)` 关闭写端，仍能读取回复。读取成功但字节为空表示对方关闭了写端。用完调用 `close()`，重复调用安全。窗口结束时关闭全部连接并丢弃待派发回调。

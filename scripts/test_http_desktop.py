@@ -339,7 +339,8 @@ def check_link_table():
         expected = members(lib)
         expected.remove("nb_http.o")
         expected.remove("nb_socket.o")
-        subprocess.run(["/usr/bin/ar", "-d", stripped, "nb_http.o", "nb_socket.o"], check=True)
+        expected.remove("nb_tcp.o")
+        subprocess.run(["/usr/bin/ar", "-d", stripped, "nb_http.o", "nb_socket.o", "nb_tcp.o"], check=True)
         assert members(stripped) == expected, "failed to isolate the HTTP archive member"
 
         def links(archive):
@@ -352,6 +353,7 @@ def check_link_table():
             symbols = subprocess.check_output(["/usr/bin/nm", exe])
             assert b"nb_http_" not in symbols and b"NBHTTP" not in symbols
             assert b"nb_ws_" not in symbols and b"NBSocket" not in symbols
+            assert b"nb_tcp_" not in symbols and b"NbTcp" not in symbols
             return subprocess.check_output(["otool", "-L", exe]), subprocess.check_output(["/usr/bin/nm", "-u", exe])
         actual = links(lib)
         assert b"/Network.framework/" not in actual[0]
@@ -383,7 +385,10 @@ def main():
         os.environ["C_INCLUDE_PATH"] = os.pathsep.join(paths)
     exe = ROOT / f"_build/native/release/build/z23cc/nativebit_tests/http_desktop/{name}/{name}.exe"
     # Moon cannot see native inputs named only in cc-link-flags.
-    if exe.exists() and exe.stat().st_mtime < (ROOT / lib).stat().st_mtime:
+    inputs = [ROOT / lib]
+    if WINDOWS:
+        inputs.extend(ROOT / f"_build/windows/obj/nb_win_{name}.obj" for name in ("socket", "tcp"))
+    if exe.exists() and exe.stat().st_mtime < max(p.stat().st_mtime for p in inputs):
         exe.unlink()
     subprocess.run(["moon", "build", "--release", "--target", "native", "--deny-warn", f"tests/http_desktop/{name}"],
                    cwd=ROOT, check=True)
@@ -408,6 +413,10 @@ def main():
                         "-subj", "/CN=127.0.0.1", "-keyout", key, "-out", cert], check=True, stderr=subprocess.PIPE)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
+        from tcp_loopback import tcp_check
+        tcp_check(exe, context)
+        if "--tcp-only" in sys.argv:
+            return
         tls.socket = context.wrap_socket(tls.socket, server_side=True)
         for host in (server, tls, other):
             threading.Thread(target=host.serve_forever, daemon=True).start()

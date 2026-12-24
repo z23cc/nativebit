@@ -1,0 +1,20 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/desktop_tcp"
+
+import {
+  "z23cc/nativebit/platform/services",
+  "z23cc/nativebit/tcp",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+type Client
+pub fn Client::connect(Self, String, Int32, @tcp.Mode, (Result[Unit, @tcp.Failure]) -> Unit, timeout_ms? : Int32, keep_alive? : Bool) -> @tcp.Connection
+pub fn Client::new(@services.Desktop) -> Self
+
+// Type aliases
+
+// Traits

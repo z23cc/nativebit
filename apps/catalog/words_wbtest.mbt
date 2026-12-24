@@ -814,11 +814,14 @@ test "only application text remains in Latin script across the catalog" {
       #|Check updates
       #|Device status
       #|Notifications
+      #|Ready to send
       #|Create receipt
       #|Keyboard opens
       #|Ready to check
       #|Start at login
+      #|TCP half-close
       #|Keyboard closes
+      #|Request receipt
       #|System services
       #|Choose an action
       #|Controller 1 · 0
@@ -847,6 +850,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Step through word boundaries without sound.
       #|Switch profiles here without changing the system.
       #|Simulation only. Review the destination before continuing.
+      #|Simulated receipt. Close the write side and read the reply.
       #|Simulated here; a phone reports the real safe area and keyboard.
       #|== fonts ==
       #|Lilex

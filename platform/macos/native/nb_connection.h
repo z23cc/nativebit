@@ -5,7 +5,7 @@ static dispatch_queue_t nb_net_queue(void) {
   return dispatch_queue_create("nativebit.connection", DISPATCH_QUEUE_SERIAL);
 }
 
-static bool nb_net_drained(nw_error_t error) {
+static inline bool nb_net_drained(nw_error_t error) {
   return error && nw_error_get_error_domain(error) == nw_error_domain_posix &&
       nw_error_get_error_code(error) == ENOTCONN;
 }
@@ -22,11 +22,12 @@ static int nb_net_error(nw_error_t error) {
   return -5;
 }
 
-static nw_connection_t nb_net_connection(nw_endpoint_t endpoint, bool tls, nw_protocol_options_t layer,
-                                         dispatch_queue_t queue) {
+static nw_connection_t nb_net_tcp(nw_endpoint_t endpoint, bool tls, nw_protocol_options_t layer,
+                                   dispatch_queue_t queue, bool keep_alive) {
   nw_parameters_t params = nw_parameters_create_secure_tcp(
       tls ? NW_PARAMETERS_DEFAULT_CONFIGURATION : NW_PARAMETERS_DISABLE_PROTOCOL,
-      NW_PARAMETERS_DEFAULT_CONFIGURATION);
+      keep_alive ? ^(nw_protocol_options_t tcp) { nw_tcp_options_set_enable_keepalive(tcp, true); }
+                 : NW_PARAMETERS_DEFAULT_CONFIGURATION);
   if (layer)
     nw_protocol_stack_prepend_application_protocol(nw_parameters_copy_default_protocol_stack(params), layer);
   nw_connection_t conn = nw_connection_create(endpoint, params);
@@ -34,6 +35,15 @@ static nw_connection_t nb_net_connection(nw_endpoint_t endpoint, bool tls, nw_pr
   return conn;
 }
 
-static void nb_net_after(dispatch_queue_t queue, int ms, dispatch_block_t action) {
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC), queue, action);
+static inline nw_connection_t nb_net_connection(nw_endpoint_t ep, bool tls, nw_protocol_options_t layer,
+                                                 dispatch_queue_t queue) {
+  return nb_net_tcp(ep, tls, layer, queue, false);
+}
+
+static dispatch_time_t nb_net_deadline(int ms) {
+  return dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC);
+}
+
+static inline void nb_net_after(dispatch_queue_t queue, int ms, dispatch_block_t action) {
+  dispatch_after(nb_net_deadline(ms), queue, action);
 }

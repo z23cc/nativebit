@@ -1,5 +1,7 @@
 import {
   "z23cc/nativebit_tests/socket",
+  "z23cc/nativebit/tcp",
+  "z23cc/nativebit/platform/desktop_tcp",
   "moonbitlang/core/bench",
   "moonbitlang/core/debug",
   "moonbitlang/core/env",

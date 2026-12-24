@@ -68,6 +68,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_services.m
   platform/macos/native/nb_http.m
   platform/macos/native/nb_socket.m
+  platform/macos/native/nb_tcp.m
   platform/macos/native/nb_links.m
   platform/macos/native/nb_launch.m
   platform/macos/native/nb_indicators.m

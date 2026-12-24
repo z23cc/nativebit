@@ -1,0 +1,7 @@
+import {
+  "z23cc/nativebit/tcp",
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/platform/services" @desktop,
+}
+
+supported_targets = "-all+native"

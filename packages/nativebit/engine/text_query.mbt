@@ -2,7 +2,7 @@
 /// Questions about the text a node shows: where a point falls in it, and where a range of it is.
 ///
 /// Points and rects are the layout's: logical pt in the viewport, with scroll offsets applied and
-/// transforms left out, which `accepted_map` and `window_map` bring to the window. Answers come from the last layout, so a node whose text changed since then
+/// transforms left out, which `ShownNode::map` brings to the window. Answers come from the last layout, so a node whose text changed since then
 /// has none until it is laid out again. A `TextInput` answers for the text inside it.
 
 ///|
@@ -189,7 +189,7 @@ pub fn[T : TextLayoutPort] Scene::paint_text_selection(
   guard start < end && self.laid_out_text(id) is Some((slot, sp, _, ty)) else {
     return
   }
-  let (map, clip) = self.settled_map(
+  let { map, window_clip: clip, .. } = self.settled(
     slot,
     @nb.Rect::new(0.0, 0.0, viewport_w_pt, viewport_h_pt),
   )

@@ -135,7 +135,7 @@ fn zoom_selection(panned : Bool) -> ZoomSelection raise {
 ///|
 fn ZoomSelection::word(self : ZoomSelection) -> @nb.Rect {
   let glyphs = self.f.driver.text_range_rects(self.line, 4, 7)[0]
-  self.f.scene().accepted_map(self.line.id()).map_rect(glyphs)
+  self.f.scene().accepted_node(self.line.id()).unwrap().map.map_rect(glyphs)
 }
 
 ///|
@@ -207,7 +207,7 @@ test "keyboard selection reveals the moving end through the zoom viewport" {
   }
   assert_eq(z.region.selection().unwrap().1.offset, 21)
   let caret = z.f.scene().text_caret_rect(z.shaper, z.line.id(), 21).unwrap()
-  let shown = z.f.scene().accepted_map(z.line.id()).map_rect(caret)
+  let shown = z.f.scene().accepted_node(z.line.id()).unwrap().map.map_rect(caret)
   assert_true(
     shown.x >= 0.0 && shown.x + shown.w <= 200.0,
     msg=shown.x.to_string(),

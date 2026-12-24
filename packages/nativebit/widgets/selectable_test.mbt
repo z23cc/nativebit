@@ -488,10 +488,10 @@ test "the selection cursor follows plain text but not links, controls or outside
     f.scene().text_of(f.scene().hit_test_accepted(x, y)).map(t => t.0),
     Some("one two"),
   )
-  assert_true(f.driver.is_over_selectable())
+  assert_eq(f.driver.cursor(), Some(IBeam))
   f.driver.push_pointer(rich.x + 30.0, rich.y + 4.0, Move)
-  assert_true(f.driver.is_over_link())
-  assert_false(f.driver.is_over_selectable())
+  assert_eq(f.driver.cursor(), Some(PointingHand))
+  assert_true(f.driver.cursor() != Some(IBeam))
   for
     r in [
       f.scene().abs_rect(button.id()).unwrap(),
@@ -499,6 +499,6 @@ test "the selection cursor follows plain text but not links, controls or outside
     ] {
     let (x, y) = center(r)
     f.driver.push_pointer(x, y, Move)
-    assert_false(f.driver.is_over_link() || f.driver.is_over_selectable())
+    assert_eq(f.driver.cursor(), None)
   }
 }

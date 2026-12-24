@@ -103,6 +103,7 @@ fn NodeHandle::register_cleanup(self : NodeHandle) -> Unit {
       if scene.is_valid(id) {
         scene.remove_subtree(id) |> ignore
       }
+      graph.tell_texts()
     })
   })
 }
@@ -252,10 +253,11 @@ pub fn NodeHandle::write_layout(
 pub fn NodeHandle::bind_text(self : NodeHandle, compute : () -> String) -> Unit {
   let scene = self.scene
   let id = self.id
+  let graph = self.scope.graph()
   self.scope.effect(() => {
     let v = compute()
-    if scene.is_valid(id) {
-      scene.set_text(id, v) |> ignore
+    if scene.is_valid(id) && scene.set_text(id, v) {
+      graph.tell_texts()
     }
   })
 }

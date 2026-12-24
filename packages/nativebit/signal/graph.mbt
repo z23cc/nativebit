@@ -94,6 +94,16 @@ struct Graph {
   claims : Array[(@engine.Scene, Map[UInt64, Bool])]
   /// A `SceneDriver` owns this graph: one window, one write gate.
   mut driven : Bool
+  /// Hears that a bound text changed, or that a node went or was hidden, for whoever keeps a place
+  /// in the text on screen (`text_select.mbt`).
+  mut texts_changed : (() -> Unit)?
+}
+
+///|
+fn Graph::tell_texts(self : Graph) -> Unit {
+  if self.texts_changed is Some(f) {
+    f()
+  }
 }
 
 ///|
@@ -112,6 +122,7 @@ pub fn Graph::new() -> Graph {
     deferred: [],
     claims: [],
     driven: false,
+    texts_changed: None,
   }
 }
 

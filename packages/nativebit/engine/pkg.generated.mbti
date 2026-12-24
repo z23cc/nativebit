@@ -1443,6 +1443,7 @@ pub fn Scene::set_var_vl_indexed_heights(Self, StableId, Array[Float]) -> Unit
 pub fn Scene::set_var_vl_metrics(Self, StableId, Int32, Int32, Double, Double) -> Unit
 pub fn Scene::set_virtual_list_window(Self, StableId, VirtualListWindowSpec, Array[StableId]) -> Result[Unit, VirtualListDefect]
 pub fn Scene::settle_focus_scopes(Self, Float, Float) -> Bool
+pub fn Scene::settled_node(Self, StableId, Float, Float) -> ShownNode?
 pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
 pub fn Scene::stable_ids_in_arena_order(Self, FrameArena) -> Array[StableId]
@@ -1475,7 +1476,6 @@ pub fn Scene::var_vl_state(Self, StableId) -> (Int32, Int32, Double, Double, Int
 pub fn Scene::virtual_list_needs_bucket(Self, StableId) -> Int32?
 pub fn Scene::virtual_list_restore_ready(Self, StableId) -> Double?
 pub fn Scene::virtual_list_state(Self, StableId) -> (Double, Int32, Int32, Double, Int32, Int32)?
-pub fn Scene::visible_rect(Self, StableId, Float, Float) -> @nativebit.Rect?
 pub fn Scene::window_rect(Self, StableId) -> @nativebit.Rect?
 pub fn[T] Scene::window_regions(Self, @nativebit.Rect, @nativebit.Rect, (StableId) -> T?, (StableId) -> Bool) -> Array[(T, @nativebit.Rect)]
 
@@ -1561,6 +1561,7 @@ pub struct ShownNode {
   map : Affine2D
 }
 pub fn ShownNode::local_point(Self, Float, Float) -> (Float, Float)
+pub fn ShownNode::visible_rect(Self) -> @nativebit.Rect?
 
 pub struct ShownText {
   window_x : Float

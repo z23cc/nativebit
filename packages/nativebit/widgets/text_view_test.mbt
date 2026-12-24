@@ -239,7 +239,7 @@ test "disabling selection leaves no region or copy shortcut" {
     r.chord('a')
     r.chord('c')
     assert_eq(writes, [])
-    assert_false(r.f.driver.is_over_selectable())
+    assert_true(r.f.driver.cursor() != Some(IBeam))
   }
 }
 
@@ -507,7 +507,7 @@ test "a virtual selection repaints on return and Shift+Right reveals an unmounte
   r.frame()
   check_selection(region, 0, 0, "first\n")
   assert_true(
-    r.f.scene().visible_rect(r.text_id("second"), 480.0, 640.0) is Some(_),
+    r.f.scene().settled_node(r.text_id("second"), 480.0, 640.0).unwrap().visible_rect() is Some(_),
   )
 }
 

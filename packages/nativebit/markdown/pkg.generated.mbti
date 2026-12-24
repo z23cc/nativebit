@@ -61,7 +61,9 @@ pub(all) enum Inline {
 pub(all) struct Link {
   url : String
   title : String
+  number : Int32
 }
+pub fn Link::new(String, title? : String, number? : Int32) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct List {
@@ -89,6 +91,7 @@ pub fn Span::new(String, strong? : Bool, emphasis? : Bool, strikethrough? : Bool
 
 type Stream
 pub fn Stream::blocks(Self, start? : Int32) -> Array[Block]
+pub fn Stream::grew(Self) -> Bool
 pub fn Stream::kept(Self) -> Int32
 pub fn Stream::new() -> Self
 pub fn Stream::update(Self, String, growing? : Bool) -> Unit

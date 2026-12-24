@@ -491,6 +491,7 @@ pub fn SceneDriver::set_hidden(
   }
   self.scene.set_focus_hidden(node.id(), hidden)
   self.hidden[k] = hidden
+  self.graph.tell_texts()
   self.sync_ime_owner() |> ignore
   true
 }
@@ -624,6 +625,10 @@ fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
     self.ime_session = self.ime_session + 1U
   }
   self.ime_owner = next
+  // A field has a selection of its own.
+  if next != 0UL && self.selecting is Some(h) {
+    (h.end)()
+  }
   true
 }
 

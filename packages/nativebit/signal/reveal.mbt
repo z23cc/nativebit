@@ -120,20 +120,35 @@ fn SceneDriver::reveal_in(
   |> ignore
   let mut r = from
   for at in around {
-    guard hook.nodes.get(pack_id(at)) is Some(handler) &&
-      self.scene.accepted_node(at) is Some(view) else {
-      break
-    }
-    let sx = Float::from_double(view.map.sx)
-    let sy = Float::from_double(view.map.sy)
-    let (x, y) = view.local_point(r.x, r.y)
-    let to = handler(@nb.Rect::new(x, y, r.w / sx, r.h / sy))
-    r = @nb.Rect::new(
+    guard self.reveal_at(hook, at, r) is Some(moved) else { break }
+    r = moved
+  }
+  (r.x - from.x).abs() > 0.01 || (r.y - from.y).abs() > 0.01
+}
+
+///|
+/// Hands the window rectangle `r` to the handler of `at`, `None` without one. The answer is where
+/// `r` will be in the window.
+fn SceneDriver::reveal_at(
+  self : SceneDriver,
+  hook : RevealHook,
+  at : @engine.StableId,
+  r : @nb.Rect,
+) -> @nb.Rect? {
+  guard hook.nodes.get(pack_id(at)) is Some(handler) &&
+    self.scene.accepted_node(at) is Some(view) else {
+    return None
+  }
+  let sx = Float::from_double(view.map.sx)
+  let sy = Float::from_double(view.map.sy)
+  let (x, y) = view.local_point(r.x, r.y)
+  let to = handler(@nb.Rect::new(x, y, r.w / sx, r.h / sy))
+  Some(
+    @nb.Rect::new(
       view.window_rect.x + to.x * sx,
       view.window_rect.y + to.y * sy,
       to.w * sx,
       to.h * sy,
-    )
-  }
-  (r.x - from.x).abs() > 0.01 || (r.y - from.y).abs() > 0.01
+    ),
+  )
 }

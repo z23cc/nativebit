@@ -531,7 +531,7 @@ test "a vertical wheel handed out of a zoom moves the page in window points" {
     f.text_frames(shaper)
     zoom.zoom_to(2.0)
     f.text_frames(shaper)
-    assert_eq(f.scene().accepted_map(inner[0].id()).sy, 2.0)
+    assert_eq(f.scene().accepted_node(inner[0].id()).unwrap().map.sy, 2.0)
     let moved = if dispatch {
       f.driver.push_scroll(80.0, 40.0, 0.0, 24.0, phase=Began)
     } else {

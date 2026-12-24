@@ -14,7 +14,8 @@ pub(all) struct TextPoint {
 
 ///|
 /// The texts of a region in reading order, read when a gesture, a key, a copy or a frame needs
-/// them.
+/// them. While something is selected an effect reads them too: a signal that they read is what
+/// tells the region in the same turn that an end of the selection has lost its place.
 pub(all) struct TextItems {
   count : () -> Int32
   /// The key of item `i`. No other item of the region has it, and the item keeps it when its place
@@ -47,7 +48,8 @@ priv struct Selected {
   focus : SelectEnd
   /// The line of a focus at a soft wrap.
   affinity : @engine.CaretAffinity
-  /// The x that Up and Down keep to, set by the first of them.
+  /// The x that Up and Down keep to, set by the first of them, from the left edge of the text the
+  /// focus is in: a scroll or a zoom in between does not move it.
   goal : Float?
 }
 
@@ -55,11 +57,12 @@ priv struct Selected {
 /// A press in a region, from Down to Up.
 priv struct SelectPress {
   region : TextRegion
-  /// What the press itself selected: a place, a word or a line.
+  /// What the press itself selected: a place, a word or a paragraph.
   from : SelectEnd
   to : SelectEnd
-  /// 0 selects by character, 1 by word, 2 by line.
+  /// 0 selects by character, 1 by word, 2 by paragraph.
   unit : Int32
+  /// Points of the window, here and below.
   x : Float
   y : Float
   mut last_x : Float
@@ -76,8 +79,11 @@ priv struct SelectHook {
   /// Nodes whose text is not selectable, by packed id.
   skipped : Map[UInt64, Unit]
   mut current : Selected?
-  /// Moves with every change of `current`.
+  /// Moves with every change of `current`, and when a press begins that leaves it.
   changed : Signal[Int32]
+  /// Moves when a text node changed or went, while a region that reads its texts from the nodes has
+  /// the selection or a press.
+  texts : Signal[Int32]
   mut press : SelectPress?
   /// The last press on text, to count clicks.
   mut clicks : Int32
@@ -85,6 +91,9 @@ priv struct SelectHook {
   mut click_ns : UInt64
   mut click_x : Float
   mut click_y : Float
+  /// Ends the selection, wherever it is. Behind the hook, so that the focus code that asks links
+  /// nothing of this file.
+  end : () -> Unit
 }
 
 ///|
@@ -95,29 +104,58 @@ priv struct SelectHook {
 /// What holds for the selection:
 ///
 /// - The driver owns it, and there is at most one in a window. Starting one ends the other. A
-///   focused text field has a selection of its own, so while one has input focus there is none.
-/// - Each end is a `TextPoint`: the key of an item and a UTF-16 offset in its text, never inside a
-///   surrogate pair. It is never a node, so an end stays where it is when its row scrolls out and
-///   its node goes. The anchor is where it began and the focus is the end that moves. Which of them
-///   comes first is asked of the items each time.
+///   focused text field has a selection of its own, so none is left once one has input focus, and
+///   none begins while it has.
+/// - Each end is a `TextPoint`: the key of an item and a UTF-16 offset in its text. The user never
+///   puts one inside what a reader takes for one character. It is never a node, so an end stays
+///   where it is when its row scrolls out and its node goes. The anchor is where it began and the
+///   focus is the end that moves. Which of them comes first is asked of the items each time.
 /// - It survives a change of the texts when both ends still mean the same place: the item is there
 ///   and its text up to the offset is what it was. Text that grows at its end keeps the selection,
-///   and what is between the ends may change freely. Otherwise it ends. It never moves to a place
+///   and what is between the ends may change freely. Otherwise it ends, in the turn that changed
+///   the texts and for good: putting the text back does not bring it back. It never moves to a place
 ///   that the user did not pick.
 /// - It also ends with Escape, with a press on other text, with a press outside the region that no
 ///   control takes, and with its region. Losing focus does not end it, or its own menu would.
 /// - Both ends in the same place select nothing: that is where a click was, and where Shift+arrows
 ///   begin.
+///
+/// A region that `text_region` refused, and one that another region on its node replaced, does
+/// nothing and has no selection.
 pub struct TextRegion {
   node : NodeHandle
   priv driver : SceneDriver
   priv hook : SelectHook
   priv items : () -> TextItems
+  /// Whether `items` reads the nodes, which are no signals.
+  priv plain : Bool
   priv color : () -> @nb.Color
   /// The node that has keyboard focus for the region.
   priv focus : NodeHandle
   priv timer : Timer
   priv copied : ((ClipboardResult) -> Unit)?
+}
+
+///|
+fn SceneDriver::settled_node(
+  self : SceneDriver,
+  id : @engine.StableId,
+) -> @engine.ShownNode? {
+  self.scene.settled_node(id, self.vw, self.vh)
+}
+
+///|
+/// The part of `id` that can be seen, for a point of the pointer: where layout has it now, by the
+/// transforms of the frame the user sees.
+fn SceneDriver::seen_rect(
+  self : SceneDriver,
+  id : @engine.StableId,
+) -> @nb.Rect? {
+  guard self.scene.accepted_node(id) is Some({ map, window_clip, .. }) &&
+    self.scene.abs_rect(id) is Some(box) else {
+    return None
+  }
+  map.map_rect(box).intersect(window_clip)
 }
 
 ///|
@@ -134,18 +172,33 @@ fn SceneDriver::select_hook(self : SceneDriver) -> SelectHook {
         skipped: Map([]),
         current: None,
         changed: self.root_scope.signal(0),
+        texts: self.root_scope.signal(0),
         press: None,
         clicks: 0,
         click_no: 0U,
         click_ns: 0UL,
         click_x: 0.0,
         click_y: 0.0,
+        end: () => if self.selecting is Some(h) { self.put_selection(h, None) },
       }
       self.selecting = Some(h)
+      self.graph.texts_changed = Some(() => {
+        if self.selecting is Some(h) &&
+          (
+            h.current is Some({ region: { plain: true, .. }, .. }) ||
+            h.press is Some({ region: { plain: true, .. }, .. })
+          ) {
+          h.texts.update(n => n + 1)
+        }
+      })
       self.add_painter(self.root_scope, shaper => {
         self.paint_selection(h, shaper)
       })
-      self.root_scope.on_cleanup(() => self.selecting = None)
+      // Each of them holds the driver.
+      self.root_scope.on_cleanup(() => {
+        self.selecting = None
+        self.graph.texts_changed = None
+      })
       h
     }
   }
@@ -163,8 +216,9 @@ fn SceneDriver::select_hook(self : SceneDriver) -> SelectHook {
 /// `color` paints the selection behind the glyphs. Keyboard focus is on `focus`, or on `node`
 /// itself, which then becomes a stop in the Tab order. `on_copy` hears how every copy went.
 ///
-/// The region goes with the scope of `node`. It takes no input when it is made while a frame is in
-/// flight, or for a node that is not alive, is of another window or is bound to the host.
+/// A node has one region: another one on it takes its place. The region goes with the scope of
+/// `node`. It is refused, and does nothing, when it is made while a frame is in flight, or when
+/// `node` or `focus` is not alive or is of another window, or `node` is bound to the host.
 pub fn SceneDriver::text_region(
   self : SceneDriver,
   node : NodeHandle,
@@ -185,18 +239,26 @@ pub fn SceneDriver::text_region(
       Some(f) => f
       None => () => self.plain_items(hook, node)
     },
+    plain: items is None,
     color,
     focus: focus.unwrap_or(node),
     timer: self.timer(sc, () => (tick.val)()),
     copied: on_copy,
   }
   guard !self.graph.is_write_gate_closed() &&
+    physical_equal(region.focus.scene(), self.scene) &&
+    region.focus.is_alive() &&
     self.on_keys(node, () => region.keys(), repeat=select_repeats) else {
     return region
   }
   tick.val = () => region.autoscroll()
   if focus is None {
-    self.scene.set_control_flags(node.id(), @engine.ctrl_focusable) |> ignore
+    let id = node.id()
+    self.scene.set_control_flags(
+      id,
+      self.scene.control_flags_of(id) | @engine.ctrl_focusable,
+    )
+    |> ignore
   }
   self.on_drag(node, ev => region.pointer(ev)) |> ignore
   self.on_press_outside(node, () => {
@@ -215,23 +277,65 @@ pub fn SceneDriver::text_region(
     }
   })
   |> ignore
+  if hook.regions.get(k) is Some(before) {
+    before.end_all()
+  }
   hook.regions[k] = region
+  // The region around this one does without its texts from now on.
+  self.graph.tell_texts()
   // Its color follows the theme.
   sc.effect(() => {
     color() |> ignore
     self.scene.mark_dirty(@engine.dirty_paint)
   })
+  sc.effect(() => region.follow_texts())
   sc.on_cleanup(() => {
-    hook.regions.remove(k)
+    if region.is_live() {
+      hook.regions.remove(k)
+    }
     tick.val = () => ()
-    if hook.press is Some(p) && physical_equal(p.region, region) {
-      hook.press = None
-    }
-    if hook.current is Some(s) && physical_equal(s.region, region) {
-      self.put_selection(hook, None)
-    }
+    region.end_all()
   })
   region
+}
+
+///|
+/// Ends the selection and the press when they are in this region.
+fn TextRegion::end_all(self : TextRegion) -> Unit {
+  self.clear()
+  if self.hook.press is Some(p) && physical_equal(p.region, self) {
+    self.end_press()
+  }
+}
+
+///|
+/// An effect: ends what has lost its place in the texts, in the turn that changed them. It follows
+/// the texts only while the selection or a press is in this region.
+fn TextRegion::follow_texts(self : TextRegion) -> Unit {
+  let hook = self.hook
+  hook.changed.get() |> ignore
+  let selected = match hook.current {
+    Some(s) if physical_equal(s.region, self) => Some(s)
+    _ => None
+  }
+  let press = match hook.press {
+    Some(p) if physical_equal(p.region, self) => Some(p)
+    _ => None
+  }
+  guard selected is Some(_) || press is Some(_) else { return }
+  let items = (self.items)()
+  if selected is Some(s) &&
+    (s.anchor.place(items) is None || s.focus.place(items) is None) {
+    self.clear()
+  }
+  if press is Some(p) &&
+    (p.from.place(items) is None || p.to.place(items) is None) {
+    self.end_press()
+    // Without one the press may still be a click on what is under it.
+    if p.dragging {
+      self.driver.graph.untrack(() => self.driver.cancel_drag() |> ignore)
+    }
+  }
 }
 
 ///|
@@ -248,6 +352,7 @@ pub fn SceneDriver::skip_selection(
   let k = pack_id(node.id())
   hook.skipped[k] = ()
   node.scope().on_cleanup(() => hook.skipped.remove(k))
+  self.graph.tell_texts()
   true
 }
 
@@ -260,26 +365,32 @@ fn TextRegion::is_under_pointer(self : TextRegion) -> Bool {
   let top = driver.hit_accepted(x, y, false)
   driver.scene.text_of(top) is Some(_) &&
   driver.layer_ok(top) &&
-  driver.region_of(self.hook, top) is Some(at) &&
+  driver.region_of(self.hook, top, skips=true) is Some(at) &&
   physical_equal(at, self)
 }
 
 ///|
-/// The region a press on `top` is for, `None` on a control or on text that is left out.
+/// The region a press on `top` is for, `None` on what has its own use for it. With `skips` that
+/// goes for text that is left out as well.
 fn SceneDriver::region_of(
   self : SceneDriver,
   hook : SelectHook,
   top : @engine.StableId,
+  skips~ : Bool,
 ) -> TextRegion? {
   let found : Ref[TextRegion?] = Ref(None)
   self.scene.ax_live_is_hidden(top, p => {
     let id = engine_unpack(p)
-    match hook.regions.get(pack_id(id)) {
+    let k = pack_id(id)
+    match hook.regions.get(k) {
       Some(r) => {
         found.val = Some(r)
         true
       }
-      None => !self.is_selectable_part(hook, id)
+      None =>
+        self.is_control(id) ||
+        (self.drag_hook is Some(d) && d.handlers.contains(k)) ||
+        (skips && hook.skipped.contains(k))
     }
   })
   |> ignore
@@ -287,23 +398,18 @@ fn SceneDriver::region_of(
 }
 
 ///|
-/// Whether text in `id` belongs to the region around it.
-fn SceneDriver::is_selectable_part(
-  self : SceneDriver,
-  hook : SelectHook,
-  id : @engine.StableId,
-) -> Bool {
+/// Whether `id` is a text field or has an action, that of an inline link aside.
+fn SceneDriver::is_control(self : SceneDriver, id : @engine.StableId) -> Bool {
   let k = pack_id(id)
-  !hook.skipped.contains(k) &&
-  !self.fields.contains(k) &&
+  self.fields.contains(k) ||
   (
     self.scene.control_flags_of(id) &
     (@engine.ctrl_text_input | @engine.ctrl_text_line_numbers)
-  ) ==
-  0U &&
+  ) !=
+  0U ||
   (
-    self.scene.action_ref(id) is None ||
-    (self.cursor_hook is Some(c) && c.links.contains(k))
+    self.scene.action_ref(id) is Some(_) &&
+    !(self.cursor_hook is Some(c) && c.links.contains(k))
   )
 }
 
@@ -314,12 +420,15 @@ fn SceneDriver::plain_items(
   hook : SelectHook,
   node : NodeHandle,
 ) -> TextItems {
+  hook.texts.get() |> ignore
   let ids : Array[@engine.StableId] = []
   letrec walk = (id : @engine.StableId) => {
     for child in self.scene.children_ids(id) {
-      if !hook.regions.contains(pack_id(child)) &&
+      let k = pack_id(child)
+      if !hook.regions.contains(k) &&
+        !hook.skipped.contains(k) &&
         self.hidden.get(engine_pack(child)) != Some(true) &&
-        self.is_selectable_part(hook, child) {
+        !self.is_control(child) {
         if self.scene.text_of(child) is Some(_) {
           ids.push(child)
         }
@@ -336,6 +445,26 @@ fn SceneDriver::plain_items(
     shown: () => ids.mapi((i, id) => (i, id)),
     joint: _ => "\n",
     reveal: _ => (),
+  }
+}
+
+///|
+/// The start of the character at `offset`, as a reader counts characters: `offset` itself when it is
+/// between two.
+fn character_start(text : String, offset : Int32) -> Int32 {
+  if offset >= text.length() {
+    text.length()
+  } else {
+    @graphemes.prev_boundary(text, offset + 1)
+  }
+}
+
+///|
+fn character_end(text : String, offset : Int32) -> Int32 {
+  if character_start(text, offset) == offset {
+    offset
+  } else {
+    @graphemes.next_boundary(text, offset)
   }
 }
 
@@ -453,8 +582,28 @@ fn SceneDriver::paint_selection(
 }
 
 ///|
+/// Whether this region is the one its node has. An id says less: another window numbers its nodes the
+/// same way.
 fn TextRegion::is_live(self : TextRegion) -> Bool {
-  self.hook.regions.contains(pack_id(self.node.id()))
+  self.hook.regions.get(pack_id(self.node.id())) is Some(now) &&
+  physical_equal(now, self)
+}
+
+///|
+/// Whether a press at the point of the window is for this region: on its text or on the room
+/// around it, and not on a text field, a control or a region inside.
+pub fn TextRegion::takes_press(
+  self : TextRegion,
+  x_pt : Float,
+  y_pt : Float,
+) -> Bool {
+  self.driver.region_of(
+    self.hook,
+    self.driver.hit_accepted(x_pt, y_pt, false),
+    skips=false,
+  )
+  is Some(at) &&
+  physical_equal(at, self)
 }
 
 ///|
@@ -501,18 +650,21 @@ pub fn TextRegion::selected_text(self : TextRegion) -> String {
 }
 
 ///|
-/// Selects from `anchor` to `focus`. `false` when one of the items is not there.
+/// Selects from `anchor` to `focus`. An offset inside a character goes back to its start. `false`
+/// when one of the items is not there, or while a text field has focus.
 pub fn TextRegion::select(
   self : TextRegion,
   anchor : TextPoint,
   focus : TextPoint,
 ) -> Bool {
-  guard self.is_live() else { return false }
+  guard self.is_live() && self.driver.focused_field() is None else {
+    return false
+  }
   self.driver.graph.untrack(() => {
     let items = (self.items)()
     let end = (p : TextPoint) => {
       (items.index)(p.key).map(i => {
-        items.end_at(i, @engine.align_utf16_down((items.text)(i), p.offset))
+        items.end_at(i, character_start((items.text)(i), p.offset))
       })
     }
     guard end(anchor) is Some(anchor) && end(focus) is Some(focus) else {
@@ -584,7 +736,9 @@ pub fn TextRegion::copy(self : TextRegion) -> Unit {
 ///|
 /// Gives the region keyboard focus without scrolling to it, so that its keys work.
 pub fn TextRegion::take_focus(self : TextRegion) -> Unit {
-  self.driver.focus_node(self.focus.id(), pointer=true) |> ignore
+  if self.is_live() {
+    self.driver.focus_node(self.focus.id(), pointer=true) |> ignore
+  }
 }
 
 ///|
@@ -601,22 +755,23 @@ fn TextRegion::pressed_outside(self : TextRegion) -> Unit {
 }
 
 ///|
-/// All pointer input of a region: the drag of its node.
+/// All pointer input of a region: the drag of its node, by points of the window, since each text may
+/// have a zoom of its own around it.
 fn TextRegion::pointer(self : TextRegion, ev : DragEvent) -> Unit {
   let hook = self.hook
+  let (x, y) = (ev.window_x, ev.window_y)
   match ev.phase {
     Down => {
       hook.press = None
-      self.driver.graph.untrack(() => self.press_down(ev.x, ev.y))
+      self.driver.graph.untrack(() => self.press_down(x, y))
     }
     Move | Up => {
       guard hook.press is Some(p) && physical_equal(p.region, self) else {
         return
       }
-      p.last_x = ev.x
-      p.last_y = ev.y
-      if !p.dragging &&
-        (ev.x - p.x).abs().max((ev.y - p.y).abs()) >= select_slop_pt {
+      p.last_x = x
+      p.last_y = y
+      if !p.dragging && (x - p.x).abs().max((y - p.y).abs()) >= select_slop_pt {
         p.dragging = true
         // The press has become a selection, so its release follows no link.
         self.driver.claim_drag() |> ignore
@@ -651,7 +806,8 @@ fn TextRegion::press_down(self : TextRegion, x : Float, y : Float) -> Unit {
   let clicks = hook.clicks
   hook.clicks = 0
   let top = driver.hit_accepted(x, y, false)
-  guard driver.region_of(hook, top) is Some(at) && physical_equal(at, self) else {
+  guard driver.region_of(hook, top, skips=true) is Some(at) &&
+    physical_equal(at, self) else {
     return
   }
   let items = (self.items)()
@@ -677,6 +833,7 @@ fn TextRegion::press_down(self : TextRegion, x : Float, y : Float) -> Unit {
   // A press on a link may be about to follow it: the selection changes only once it is a drag.
   if click.is_present() {
     start(here, here, 0)
+    hook.changed.update(n => n + 1)
     return
   }
   if (mods & @engine.mod_shift) != 0U && self.live() is Some((s, _, _, _)) {
@@ -711,7 +868,7 @@ fn TextRegion::press_down(self : TextRegion, x : Float, y : Float) -> Unit {
 }
 
 ///|
-/// The word or the line under the point, and the item it is in.
+/// The word or the paragraph under the point, and the item it is in.
 fn TextRegion::unit_at(
   self : TextRegion,
   items : TextItems,
@@ -719,13 +876,17 @@ fn TextRegion::unit_at(
   y : Float,
   unit : Int32,
 ) -> (Int32, Int32, Int32)? {
+  let scene = self.driver.scene
   guard self.driver.text_shaper is Some(shaper) &&
     self.nearest(items, x, y) is Some((i, id)) &&
-    self.driver.scene.text_glyph_at(shaper, id, x, y) is Some(at) else {
+    scene.accepted_node(id) is Some({ map, .. }) else {
     return None
   }
-  let (a, b) = code_unit_range((items.text)(i), unit, at)
-  Some((i, a, b))
+  let (x, y) = map.unmap_point(x, y)
+  guard scene.text_glyph_at(shaper, id, x, y) is Some(at) else { return None }
+  let text = (items.text)(i)
+  let (a, b) = code_unit_range(text, unit, at)
+  Some((i, character_start(text, a), character_end(text, b)))
 }
 
 ///|
@@ -797,7 +958,7 @@ fn TextRegion::clamp_to_scrollers(
   let none : Float = 0.0
   let edges = (id : @engine.StableId, across : Bool, at : Float, other : Float) => {
     guard scene.scroll_offset_d(id) is Some(offset) &&
-      scene.visible_rect(id, driver.vw, driver.vh) is Some(r) else {
+      driver.seen_rect(id) is Some(r) else {
       return (at, none)
     }
     let limits = scene.scroll_limits(id)
@@ -858,8 +1019,7 @@ fn TextRegion::nearest(
   let mut above : (Float, (Int32, @engine.StableId), @nb.Rect)? = None
   let mut any : (Float, Float, (Int32, @engine.StableId))? = None
   for item in (items.shown)() {
-    guard driver.scene.visible_rect(item.1, driver.vw, driver.vh) is Some(r) &&
-      r.h > 0.0 else {
+    guard driver.seen_rect(item.1) is Some(r) && r.h > 0.0 else {
       continue
     }
     let dx = (r.x - x).max(x - r.x - r.w).max(0.0)
@@ -893,29 +1053,32 @@ fn TextRegion::point_at(
   x : Float,
   y : Float,
 ) -> (Int32, Int32, @engine.CaretAffinity)? {
+  let scene = self.driver.scene
   guard self.nearest(items, x, y) is Some((i, id)) &&
-    self.driver.scene.abs_rect(id) is Some(r) else {
+    scene.accepted_node(id) is Some({ map, .. }) &&
+    scene.abs_rect(id) is Some(r) else {
     return None
   }
-  let length = (items.text)(i).length()
+  let (x, y) = map.unmap_point(x, y)
+  let text = (items.text)(i)
   if i == 0 && y < r.y {
     return Some((i, 0, Downstream))
   }
   if i == (items.count)() - 1 && y > r.y + r.h {
-    return Some((i, length, Downstream))
+    return Some((i, text.length(), Downstream))
   }
   guard self.driver.text_shaper is Some(shaper) &&
-    self.driver.scene.text_caret_at(shaper, id, x, y)
-    is Some((offset, affinity)) else {
+    scene.text_caret_at(shaper, id, x, y) is Some((offset, affinity)) else {
     return None
   }
-  Some((i, offset.min(length), affinity))
+  Some((i, character_start(text, offset), affinity))
 }
 
 ///|
 /// The chords of a region. Those that need a selection are only there with one, so that without it
-/// the boxes around the region keep theirs.
+/// the boxes around the region keep theirs. A text field inside has the keys to itself.
 fn TextRegion::keys(self : TextRegion) -> Array[(UInt32, () -> Unit)] {
+  guard self.driver.focused_field() is None else { return [] }
   let pm = self.driver.primary_mod
   let shift = @engine.mod_shift
   let alt = @engine.mod_alt
@@ -973,7 +1136,7 @@ fn TextRegion::move_focus(self : TextRegion, step : SelectStep) -> Unit {
         let first = (items.shown)()
           .iter()
           .find_first(item => {
-            driver.scene.visible_rect(item.1, driver.vw, driver.vh) is Some(_)
+            driver.settled_node(item.1) is Some(n) && n.visible_rect() is Some(_)
           })
         guard first is Some((i, _)) else { return }
         let at = items.end_at(i, 0)
@@ -986,51 +1149,37 @@ fn TextRegion::move_focus(self : TextRegion, step : SelectStep) -> Unit {
     let mut next = (i, o, @engine.CaretAffinity::Downstream)
     let mut keep : Float? = None
     match step {
-      Character(true) | Word(true) =>
+      Character(true) =>
         if o < text.length() {
-          next = (
-            i,
-            if step is Word(_) {
-              @engine.next_word_boundary(text, o)
-            } else {
-              @engine.next_code_point(text, o)
-            },
-            Downstream,
-          )
+          next = (i, @graphemes.next_boundary(text, o), Downstream)
         } else if i < last {
-          next = (
-            i + 1,
-            if step is Word(_) {
-              @engine.next_word_boundary((items.text)(i + 1), 0)
-            } else {
-              0
-            },
-            Downstream,
-          )
+          next = (i + 1, 0, Downstream)
         }
-      Character(false) | Word(false) =>
+      Character(false) =>
         if o > 0 {
-          next = (
-            i,
-            if step is Word(_) {
-              @engine.prev_word_boundary(text, o)
-            } else {
-              @engine.prev_code_point(text, o)
-            },
-            Downstream,
-          )
+          next = (i, @graphemes.prev_boundary(text, o), Downstream)
         } else if i > 0 {
-          let text = (items.text)(i - 1)
-          next = (
-            i - 1,
-            if step is Word(_) {
-              @engine.prev_word_boundary(text, text.length())
-            } else {
-              text.length()
-            },
-            Downstream,
-          )
+          next = (i - 1, (items.text)(i - 1).length(), Downstream)
         }
+      Word(true) => {
+        let (i, text, o) = if o >= text.length() && i < last {
+          (i + 1, (items.text)(i + 1), 0)
+        } else {
+          (i, text, o)
+        }
+        let to = character_end(text, @engine.next_word_boundary(text, o))
+        next = (i, to, Downstream)
+      }
+      Word(false) => {
+        let (i, text, o) = if o <= 0 && i > 0 {
+          let text = (items.text)(i - 1)
+          (i - 1, text, text.length())
+        } else {
+          (i, text, o)
+        }
+        let to = character_start(text, @engine.prev_word_boundary(text, o))
+        next = (i, to, Downstream)
+      }
       Line(forward) => {
         let (to, x) = self.line_step(items, i, o, affinity, goal, forward)
         next = to
@@ -1043,7 +1192,8 @@ fn TextRegion::move_focus(self : TextRegion, step : SelectStep) -> Unit {
 }
 
 ///|
-/// One visual line up or down from offset `o` of item `i`, at the x it started from.
+/// One line up or down on screen from offset `o` of item `i`, at the x it started from. Below the
+/// last line that is built it is the next item, and at the very end the end of the text.
 fn TextRegion::line_step(
   self : TextRegion,
   items : TextItems,
@@ -1055,56 +1205,136 @@ fn TextRegion::line_step(
 ) -> ((Int32, Int32, @engine.CaretAffinity), Float?) {
   let scene = self.driver.scene
   let shown = (items.shown)()
-  let node = (i : Int32) => {
-    shown.iter().find_first(item => item.0 == i).map(item => item.1)
-  }
-  let mut x = goal
-  if self.driver.text_shaper is Some(shaper) && node(i) is Some(id) {
-    let caret = (pos : Int32, affinity : @engine.CaretAffinity) => {
-      scene.text_caret_rect(shaper, id, pos, affinity~)
+  let here = shown.iter().find_first(item => item.0 == i)
+  if self.driver.text_shaper is Some(shaper) &&
+    here is Some((_, id)) &&
+    self.driver.settled_node(id) is Some({ map, layout_rect: box, .. }) &&
+    scene.text_caret_rect(shaper, id, o, affinity~) is Some(at) {
+    let x = goal.unwrap_or(at.x - box.x)
+    let y = if forward { at.y + at.h + 0.5 } else { at.y - 0.5 }
+    if scene.text_caret_at(shaper, id, box.x + x, y) is Some((pos, side)) &&
+      scene.text_caret_rect(shaper, id, pos, affinity=side) is Some(to) &&
+      (to.y - at.y).abs() > 0.5 {
+      let pos = character_start((items.text)(i), pos)
+      return ((i, pos, side), Some(x))
     }
-    if caret(o, affinity) is Some(at) {
-      let gx = goal.unwrap_or(at.x)
-      x = Some(gx)
-      let y = if forward { at.y + at.h + 0.5 } else { at.y - 0.5 }
-      if scene.text_caret_at(shaper, id, gx, y) is Some((pos, side)) &&
-        caret(pos, side) is Some(to) &&
-        (to.y - at.y).abs() > 0.5 {
-        return ((i, pos, side), x)
-      }
-      let j = if forward { i + 1 } else { i - 1 }
-      if node(j) is Some(id) &&
-        scene.abs_rect(id) is Some(r) &&
-        scene.text_caret_at(
-          shaper,
-          id,
-          gx,
-          if forward {
-            r.y - 1.0
-          } else {
-            r.y + r.h + 1.0
-          },
-        )
-        is Some((pos, side)) {
-        return ((j, pos, side), x)
+    // From here on in the window, which is what the texts have in common.
+    let line = map.map_rect(@nb.Rect::new(box.x + x, at.y, 0.0, at.h))
+    if self.next_text(shown, id, line, forward) is Some(((j, id), r)) &&
+      self.driver.settled_node(id) is Some({ map, layout_rect: box, .. }) {
+      let (x, y) = map.unmap_point(line.x, if forward {
+        r.y - 1.0
+      } else {
+        r.y + r.h + 1.0
+      })
+      if scene.text_caret_at(shaper, id, x, y) is Some((pos, side)) {
+        let pos = character_start((items.text)(j), pos)
+        return ((j, pos, side), Some(x - box.x))
       }
     }
   }
-  let j = if forward { i + 1 } else { i - 1 }
-  let to = if j < 0 {
-    (0, 0)
-  } else if j >= (items.count)() {
-    (i, (items.text)(i).length())
+  let edge = if here is None {
+    i
   } else if forward {
-    (j, 0)
+    shown[shown.length() - 1].0
   } else {
-    (j, (items.text)(j).length())
+    shown[0].0
   }
-  ((to.0, to.1, Downstream), x)
+  let (j, offset) = if forward {
+    if edge + 1 < (items.count)() {
+      (edge + 1, 0)
+    } else {
+      (i, (items.text)(i).length())
+    }
+  } else if edge > 0 {
+    (edge - 1, (items.text)(edge - 1).length())
+  } else {
+    (i, 0)
+  }
+  ((j, offset, Downstream), None)
 }
 
 ///|
-/// Scrolls the boxes around the caret at offset `o` of item `i` until it is in sight.
+/// The text that the line after (or before) `line` of the text `id` is in: in the nearest row past
+/// it the one closest to the x of `line`. What stands beside the text, as the next cell or the next
+/// column does, is never it. With the text its rectangle in the window.
+fn TextRegion::next_text(
+  self : TextRegion,
+  shown : Array[(Int32, @engine.StableId)],
+  id : @engine.StableId,
+  line : @nb.Rect,
+  forward : Bool,
+) -> ((Int32, @engine.StableId), @nb.Rect)? {
+  let scene = self.driver.scene
+  let centre = line.y + line.h * 0.5
+  let past : Array[((Int32, @engine.StableId), @nb.Rect)] = []
+  let mut nearest : @nb.Rect? = None
+  for item in shown {
+    guard scene.window_rect(item.1) is Some(r) &&
+      r.h > 0.0 &&
+      (if forward { r.y > centre } else { r.y + r.h < centre }) &&
+      !self.is_beside(id, item.1) else {
+      continue
+    }
+    past.push((item, r))
+    if !(nearest is Some(n) &&
+      (if forward { n.y <= r.y } else { n.y + n.h >= r.y + r.h })) {
+      nearest = Some(r)
+    }
+  }
+  guard nearest is Some(row) else { return None }
+  let mut best : (Float, ((Int32, @engine.StableId), @nb.Rect))? = None
+  for it in past {
+    let r = it.1
+    let dx = (r.x - line.x).max(line.x - r.x - r.w).max(0.0)
+    if share_height(r, row) && !(best is Some((d, _)) && d <= dx) {
+      best = Some((dx, it))
+    }
+  }
+  best.map(b => b.1)
+}
+
+///|
+/// Whether two texts are in boxes that stand side by side, looked at where their ancestors part.
+fn TextRegion::is_beside(
+  self : TextRegion,
+  a : @engine.StableId,
+  b : @engine.StableId,
+) -> Bool {
+  let scene = self.driver.scene
+  let around : Map[UInt64, @engine.StableId] = Map([])
+  let mut below = a
+  scene.ax_live_is_hidden(a, p => {
+    around[p] = below
+    below = engine_unpack(p)
+    false
+  })
+  |> ignore
+  below = b
+  let mut beside = false
+  scene.ax_live_is_hidden(b, p => {
+    guard around.get(p) is Some(other) else {
+      below = engine_unpack(p)
+      return false
+    }
+    beside = scene.window_rect(other) is Some(r) &&
+      scene.window_rect(below) is Some(s) &&
+      share_height(r, s) &&
+      (r.x + r.w <= s.x + 0.5 || s.x + s.w <= r.x + 0.5)
+    true
+  })
+  |> ignore
+  beside
+}
+
+///|
+fn share_height(a : @nb.Rect, b : @nb.Rect) -> Bool {
+  a.y + 0.5 < b.y + b.h && b.y + 0.5 < a.y + a.h
+}
+
+///|
+/// Moves what is around the caret at offset `o` of item `i` until it is in sight, from the inside
+/// out: a scroll area by its offset, and whoever listens to `SceneDriver::on_reveal` by its handler.
 fn TextRegion::reveal(
   self : TextRegion,
   items : TextItems,
@@ -1117,31 +1347,43 @@ fn TextRegion::reveal(
     (items.reveal)(i)
     return
   }
-  guard self.driver.text_shaper is Some(shaper) else { return }
+  guard self.driver.text_shaper is Some(shaper) &&
+    self.driver.settled_node(id) is Some({ map, .. }) &&
+    scene.text_caret_rect(shaper, id, o, affinity~) is Some(caret) else {
+    return
+  }
+  let mut at = map.map_rect(caret)
   scene.ax_live_is_hidden(id, p => {
-    let box = engine_unpack(p)
-    if scene.scroll_limits(box) != (0.0, 0.0) &&
-      scene.scroll_offset_d(box) is Some((sx, sy)) &&
-      scene.abs_rect(box) is Some(r) &&
-      scene.text_caret_rect(shaper, id, o, affinity~) is Some(caret) {
+    let around = engine_unpack(p)
+    if scene.scroll_limits(around) != (0.0, 0.0) &&
+      scene.scroll_offset_d(around) is Some((sx, sy)) &&
+      self.driver.settled_node(around) is Some({ map, window_rect: box, .. }) {
+      let by = (start : Float, length : Float, view : Float) => {
+        scroll_delta(
+          start.to_double(),
+          length.to_double(),
+          view.to_double(),
+          Nearest,
+        )
+      }
       scene.apply_scroll_request(
-        box,
-        sx +
-        scroll_delta(
-          (caret.x - r.x).to_double(),
-          caret.w.to_double(),
-          r.w.to_double(),
-          Nearest,
-        ),
-        sy +
-        scroll_delta(
-          (caret.y - r.y).to_double(),
-          caret.h.to_double(),
-          r.h.to_double(),
-          Nearest,
-        ),
+        around,
+        sx + by(at.x - box.x, at.w, box.w) / map.sx,
+        sy + by(at.y - box.y, at.h, box.h) / map.sy,
       )
       |> ignore
+      if scene.scroll_offset_d(around) is Some((nx, ny)) {
+        at = @nb.Rect::new(
+          at.x - Float::from_double((nx - sx) * map.sx),
+          at.y - Float::from_double((ny - sy) * map.sy),
+          at.w,
+          at.h,
+        )
+      }
+    }
+    if self.driver.watch_ctl is Some({ reveal: Some(hook), .. }) &&
+      self.driver.reveal_at(hook, around, at) is Some(moved) {
+      at = moved
     }
     false
   })

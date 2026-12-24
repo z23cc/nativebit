@@ -26,7 +26,7 @@ test "ordinary text without a region does not request a selection cursor" {
   assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
   d.push_pointer(2.0, 4.0, Move)
   assert_eq(d.scene().hit_test_accepted(2.0, 4.0), text.id())
-  assert_false(d.is_over_selectable())
+  assert_true(d.cursor() != Some(IBeam))
 }
 
 ///|

@@ -451,8 +451,8 @@ pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
 pub fn SceneDriver::on_ax_set_range(Self, NodeHandle, (Float) -> Unit) -> Bool
 pub fn SceneDriver::on_ax_step(Self, NodeHandle, (Int32) -> Unit, small? : Float, large? : Float) -> Bool
 pub fn SceneDriver::on_blur(Self, NodeHandle, () -> Unit) -> Bool
-pub fn SceneDriver::on_context_menu(Self, NodeHandle, (Float, Float) -> Unit, owner? : Scope) -> Bool
-pub fn SceneDriver::on_context_menu_with_seq(Self, NodeHandle, (Float, Float, UInt32) -> Unit, owner? : Scope) -> Bool
+pub fn SceneDriver::on_context_menu(Self, NodeHandle, (Float, Float) -> Unit, owner? : Scope, accepts? : (Float, Float) -> Bool) -> Bool
+pub fn SceneDriver::on_context_menu_with_seq(Self, NodeHandle, (Float, Float, UInt32) -> Unit, owner? : Scope, accepts? : (Float, Float) -> Bool) -> Bool
 pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit) -> Bool
 pub fn SceneDriver::on_files_dropped(Self, Scope, (Array[String]) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
@@ -703,6 +703,7 @@ pub fn TextRegion::select_all(Self) -> Unit
 pub fn TextRegion::selected_text(Self) -> String
 pub fn TextRegion::selection(Self) -> (TextPoint, TextPoint)?
 pub fn TextRegion::take_focus(Self) -> Unit
+pub fn TextRegion::takes_press(Self, Float, Float) -> Bool
 
 type Timer
 pub fn Timer::is_pending(Self) -> Bool

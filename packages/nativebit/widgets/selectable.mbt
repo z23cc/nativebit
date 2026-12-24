@@ -12,17 +12,20 @@ let selection_menu_id : UInt64 = 0x53454C4D454E55UL
 /// A box in which the user selects read-only text, across every `Ui::text` and `Ui::rich_text` in
 /// it, in the order they were added.
 ///
-/// A drag selects, a double click takes a word and a triple click a line, and the drag goes on by
-/// them. Shift+click extends, and a drag past the edge of a scroll area scrolls it. A press on a
-/// link follows the link, and a drag that starts on one selects. With focus in the box the primary
-/// modifier with A selects everything and with C copies, Shift+arrows extend, with Alt by word,
-/// and Escape clears. In a layer that Escape closes, it takes another press to close it.
+/// A drag selects, a double click takes a word and a triple click a paragraph, up to the line breaks
+/// that are in the text, and the drag goes on by them. Shift+click extends, and a drag past the edge
+/// of a scroll area scrolls it. A press on a link follows the link, and a drag that starts on one
+/// selects. With focus in the box the primary modifier with A selects everything and with C copies,
+/// Shift+Left and Shift+Right extend by a character as a reader counts them, with Alt by word,
+/// Shift+Up and Shift+Down by a line on screen, and Escape clears. In a layer that Escape closes, it
+/// takes another press to close it.
 ///
 /// Each text is a line of the copy. Controls and text fields in the box are left out, and
 /// `SceneDriver::skip_selection` leaves out more. A window has one selection, and
 /// `@signal.TextRegion` says how long it lasts.
 ///
-/// `menu` opens a menu with Copy and Select all on a secondary press, under a layered root.
+/// `menu` opens a menu with Copy and Select all on a secondary press, under a layered root. A press
+/// on a control or a field in the box is its own.
 /// `on_copy` hears whether the host copied.
 pub fn Ui::selectable(
   self : Ui,
@@ -98,6 +101,7 @@ fn Ui::selection_menu(
     },
     command => if command == 1U { region.copy() } else { region.select_all() },
     on_open=() => region.take_focus(),
+    accepts=(x, y) => region.takes_press(x, y),
   )
   |> ignore
 }

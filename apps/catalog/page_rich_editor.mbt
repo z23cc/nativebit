@@ -90,18 +90,46 @@ fn rich_editor_page(
       }
     },
   )
-  d.section(sc, page, "Empty", "With a placeholder.", body => {
-    ui.rich_editor(
-      sc,
-      body,
-      4041UL,
-      editor(""),
-      height=() => 120.0,
-      label="Notes",
-      placeholder="Write something",
-    )
-    |> ignore
-  })
+  d.section(
+    sc,
+    page,
+    "Empty",
+    "Grows as you type. / lists blocks and @ lists people.",
+    body => {
+      let editor = editor("")
+      ui.rich_editor(
+        sc,
+        body,
+        4041UL,
+        editor,
+        height=() => 120.0,
+        max_height=() => 320.0,
+        label="Notes",
+        placeholder="Type / for blocks",
+      )
+      |> ignore
+      let blocks = @widgets.rich_entries()
+      ui.rich_menu(sc, 4043UL, editor, '/', "Blocks", query => {
+        @widgets.match_entries(blocks, query)
+      })
+      |> ignore
+      let people : Array[@widgets.RichEntry] = [
+        "Ann Lee", "Bob Stone", "Cara Diaz", "李雷", "韩梅梅",
+      ].mapi((i, name) => {
+        let key = i.to_uint64() + 1UL
+        let person : @richdoc.Atom = Mention({
+          kind: "person",
+          id: key.to_string(),
+          label: name,
+        })
+        { key, label: name, pick: Run(InsertAtom(person)), }
+      })
+      ui.rich_menu(sc, 4044UL, editor, '@', "People", query => {
+        @widgets.match_entries(people, query)
+      })
+      |> ignore
+    },
+  )
   d.section(
     sc,
     page,

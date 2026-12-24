@@ -53,6 +53,41 @@ ui.button(
 
 全部命令见 `@richdoc.Command`。输入 `# `、`- ` 或 `**粗体**` 等 [Markdown 写法](rich-document.md#命令与更新)会立即转换，向 `RichEditor::new` 传入 `input_rules=false` 可关闭。
 
+## 输入时弹出列表
+
+`Ui::rich_menu` 在用户输入指定字符时弹出列表，例如输入 `/` 选择块，输入 `@` 选择人。先调用 `rich_editor`，再为每个字符调用一次 `rich_menu`：
+
+```moonbit
+let blocks = @widgets.rich_entries()
+ui.rich_menu(sc, 62UL, editor, '/', "Blocks", query => {
+  @widgets.match_entries(blocks, query)
+})
+|> ignore
+ui.rich_menu(sc, 63UL, editor, '@', "People", query => {
+  people_like(query).map(person => {
+    key: person.id,
+    label: person.name,
+    pick: Run(InsertAtom(Mention({
+      kind: "person",
+      id: person.id.to_string(),
+      label: person.name,
+    }))),
+  })
+})
+|> ignore
+```
+
+`rich_entries()` 是一组常用的块，可以增删，也可以换成自己的列表。`match_entries` 按用户在字符后面输入的文字筛选和排序。人名等数据要从服务器读取时，在回调里读一个信号，数据到达后列表随之更新，当前选中的一项不变。回调返回空数组时不显示列表。
+
+选中一项后，触发字符和后面的文字被删除，然后执行 `pick`：
+
+- `Run(command)` 执行一条命令，和删除文字合为一步撤销。命令在当前位置不能执行时，只删除文字。
+- `Call(f)` 用于编辑器不知道的操作，例如打开对话框。
+
+触发字符在段落开头，或在空格、括号、提及、中文和日文字符后面时有效，所以 `and/or` 和邮箱地址不会弹出列表。代码里不弹出列表。输入法正在组的字不会弹出列表，确认前也不参与筛选。
+
+焦点始终留在编辑器里。上、下和 Page Up、Page Down 移动选中项，Enter、Tab 或单击选中。按 Escape、单击别处或移走光标会关闭列表，已输入的文字保留。
+
 ## 保存与协作
 
 `editor.document()` 是响应式读取，任何改动都会通知读它的 effect，包括协作者的改动。`editor.is_composing()` 为 `true` 时文档里有输入法尚未确认的文字，最好等确认后再保存：
@@ -135,6 +170,8 @@ ui.rich_editor(
 ## 无障碍
 
 编辑器是一个多行文本框，也是一个 Tab 停留点。系统输入法和辅助技术读到的是光标所在的块，不是整篇文档，光标移到另一个块时内容随之更换。
+
+`rich_menu` 的列表属于编辑器的文本框。焦点不离开文本框，辅助技术得到列表的名称、选中项和它的位置。
 
 ## 已知限制
 

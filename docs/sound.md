@@ -117,3 +117,17 @@ let result = speech.speak(text, rate=1.0, pitch=1.0, volume=0.8, on_word=word =>
 原文最长 32,767 个 UTF-16 单元。语速和音高为 0.5–2，音量为 0–1。读到词首时回调给出原文的 UTF-16 半开区间，重复区间只通知一次。浏览器只给起点时按原文分词补足终点。缺少位置或结束时为 `None`，没有边界的声音不会产生高亮。不要用朗读时长估算词的位置。
 
 朗读期间在 UI 线程定期调用 `speech.step()`，`Ok(true)` 表示仍在处理，`Ok(false)` 表示结束。用 `pause(true)` 暂停、`pause(false)` 恢复、`stop()` 取消。销毁作用域自动停止。Web 的暂停和取消作用于页面的语音队列，应用应共用一个实例。能力位 `capabilities()` 中 1 表示朗读、2 表示暂停和恢复、4 表示可接收边界事件，具体取决于声音。不支持时操作返回 `Unsupported`。测试传入假的 `SpeechPort`，不要用音量为零代替离线渲染。
+
+## Linux 运行库
+
+以下库按需加载，缺少时仍可启动应用。PulseAudio 也可由 PipeWire 的兼容服务提供。沿用各端口现有的错误类型，输出无服务为 `NoDevice`，录音不可用为 `Unavailable`，缺解码器为 `MissingDecoder`。单独解码文件不等于已有播放设备。
+
+| 用途 | 运行库 | Ubuntu 24.04 包 |
+| --- | --- | --- |
+| 短音效混音、单声道录音 | libpulse-simple.so.0 | libpulse0 |
+| 压缩短音效 | libsndfile.so.1 | libsndfile1 |
+| 文件、HTTP 和 HTTPS 音轨 | libgstreamer-1.0.so.0、playbin | libgstreamer1.0-0、gstreamer1.0-plugins-base、gstreamer1.0-plugins-good、gstreamer1.0-pulseaudio |
+| MIDI | libasound.so.2 | libasound2t64 |
+| 朗读 | libspeechd.so.2 | libspeechd2、speech-dispatcher |
+
+实体音频设备、语音服务和桌面媒体面板未实测。音频设备路由由声音服务管理。录音按 48 kHz 输出。朗读声音列表异步取得，初次可为空，没有词边界高亮。媒体键使用当前会话的 MPRIS，发布期间才持有总线名称。封面写入运行时目录下仅用户可读写的临时文件，更换来源或关闭时删除，未设置 XDG_RUNTIME_DIR 时省略。

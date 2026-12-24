@@ -109,7 +109,7 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri ffmpeg libgtk-4-dev adwaita-icon-theme librsvg2-common webp-pixbuf-loader libavif-gdk-pixbuf libenchant-2-2 hunspell-en-us libsecret-1-dev libsoup-3.0-dev glib-networking ccache python3-gi libdbusmenu-glib-dev gnome-keyring libxtst-dev libatspi2.0-dev at-spi2-core xvfb xauth weston dbus-daemon fonts-dejavu-core fonts-noto-color-emoji
+          sudo apt-get install -y --no-install-recommends libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri ffmpeg pulseaudio pulseaudio-utils libsndfile1 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio libgtk-4-dev adwaita-icon-theme librsvg2-common webp-pixbuf-loader libavif-gdk-pixbuf libenchant-2-2 hunspell-en-us libsecret-1-dev libsoup-3.0-dev glib-networking ccache python3-gi libdbusmenu-glib-dev gnome-keyring libxtst-dev libatspi2.0-dev at-spi2-core xvfb xauth weston dbus-daemon fonts-dejavu-core fonts-noto-color-emoji
           LC_CTYPE=C.UTF-8 CXX=/usr/lib/ccache/g++ sh scripts/test_linux_host.sh
           python3 -B scripts/test_http_desktop.py
           sh scripts/test_linux_images.sh _build/linux

@@ -1,0 +1,113 @@
+#include <gtk/gtk.h>
+#include <cassert>
+#include <cmath>
+#include <vector>
+#include <fstream>
+#include <algorithm>
+#include <sys/stat.h>
+#include <filesystem>
+#include <cstring>
+#include <unistd.h>
+extern "C" {
+int64_t nb_sound_new();
+int nb_sound_cmd(int64_t,int,int);
+int nb_sound_upload(int64_t,int,const uint8_t*,int,int,int,int);
+int nb_sound_play(int64_t,int,int,double,double,double,int);
+int64_t nb_mic_open(int);
+int nb_mic_cmd(int64_t,int);
+int nb_mic_pull(int64_t,uint8_t*,int);
+int64_t nb_track_open(int64_t,const uint16_t*,int);
+void nb_video_close(int64_t);
+void nb_video_seek(int64_t,int,double);
+void nb_video_control(int64_t,int,double,double);
+int nb_video_sample(int64_t,double*);
+int nb_panel_send(int64_t,int,const uint16_t*,int,const uint16_t*,int,const uint8_t*,int,int,double,double,double);
+double nb_panel_poll();
+}
+template<class F> static void wait(F check) {
+  auto until=g_get_monotonic_time()+12000000;
+  while(!check()){
+    assert(g_get_monotonic_time()<until);
+    g_main_context_iteration(nullptr,false);g_usleep(2000);
+  }
+}
+static void monitor(){
+  auto h=nb_sound_new();
+  auto m=nb_mic_open(0);
+  nb_sound_cmd(h,1,0);
+  wait([&]{return nb_sound_cmd(h,0,0)==2 && nb_mic_cmd(m,0)==2;});
+  for(bool longFile:{true,false}){
+    std::ifstream f(longFile?"tests/sound/clip.long.flac":"tests/sound/clip.flac",std::ios::binary);
+    std::vector<uint8_t> v{std::istreambuf_iterator<char>(f),{}};
+    assert(nb_sound_upload(h,1,v.data(),-1,v.size(),0,0));
+    wait([&]{return nb_sound_cmd(h,0,0)==2;});
+    assert(nb_sound_cmd(h,8,0)==(longFile?-2:4800));
+    nb_sound_cmd(h,4,1);
+  }
+  // A repeating calibration pulse, entirely within the private null monitor.
+  int16_t data[120]={16000};
+  assert(nb_sound_upload(h,2,(const uint8_t*)data,0,120,1,48000));
+  auto sample=[&](int expect,int period){
+    std::vector<int16_t> v;
+    wait([&]{
+      int n=nb_mic_pull(m,nullptr,0);
+      if(n){auto k=v.size();v.resize(k+n);nb_mic_pull(m,(uint8_t*)&v[k],n);}
+      return v.size()>=24000;
+    });
+    auto start=v.end()-4800;
+    int peak=*std::max_element(start,v.end());
+    int count=std::count_if(start,v.end(),[&](int x){return x>expect/2;});
+    fprintf(stderr,"peak=%d pulses=%d\n",peak,count);
+    assert(abs(peak-expect)<50);
+    if(period)assert(abs(count-4800/period)<=1);
+  };
+  assert(nb_sound_play(h,0,2,1,1,0,1));sample(16000,120);
+  assert(nb_sound_play(h,0,2,0.5,2,-1,1));sample(4000,60);
+  nb_sound_cmd(h,3,0);sample(0,0);
+  nb_mic_cmd(m,2);assert(nb_mic_cmd(m,0)==3);
+  nb_mic_cmd(m,3);nb_sound_cmd(h,6,0);
+}
+static void track(){
+  auto open=[](std::string s){std::vector<uint16_t> u(s.begin(),s.end());return nb_track_open(0,u.data(),u.size());};
+  double a[8]={};
+  auto h=open("ftp://localhost/file");
+  assert(nb_video_sample(h,a)==5);nb_video_close(h);
+  h=open(std::filesystem::absolute("tests/sound/clip.long.flac").string());
+  wait([&]{int e=nb_video_sample(h,a);assert(!e);return a[3]>5;});
+  nb_video_seek(h,7,4.8);
+  wait([&]{assert(!nb_video_sample(h,a));return a[4]==7;});
+  assert(fabs(a[2]-4.8)<0.1);
+  nb_video_control(h,1,0,1);
+  wait([&]{assert(!nb_video_sample(h,a));return a[7]!=0;});
+  nb_video_close(h);
+}
+static void panel(){
+  auto image=[](){
+    for(auto &f:std::filesystem::directory_iterator(getenv("XDG_RUNTIME_DIR")))
+      if(f.path().filename().string().find("nativebit-cover-")==0)return f.path().string();
+    return std::string();
+  };
+  auto publish=[](int mode){
+    uint16_t title[]={'t'};uint8_t bytes[]={1,2};
+    return nb_panel_send(0,mode,title,1,title,1,bytes,2,1,0,5,0);
+  };
+  assert(publish(2)&128);
+  auto first=image();struct stat st{};
+  assert(!stat(first.c_str(),&st)&&(st.st_mode&0777)==0600);
+  publish(2);
+  assert(!image().empty()&&image()!=first&&access(first.c_str(),F_OK));
+  auto *bus=g_bus_get_sync(G_BUS_TYPE_SESSION,nullptr,nullptr);
+  bool done=false;
+  g_dbus_connection_call(bus,g_dbus_connection_get_unique_name(bus),"/org/mpris/MediaPlayer2",
+    "org.mpris.MediaPlayer2.Player","Play",nullptr,nullptr,G_DBUS_CALL_FLAGS_NONE,3000,nullptr,
+    [](GObject *o,GAsyncResult *r,void *d){
+      auto v=g_dbus_connection_call_finish(G_DBUS_CONNECTION(o),r,nullptr);
+      assert(v);g_variant_unref(v);*static_cast<bool*>(d)=true;
+    },&done);
+  wait([&]{return done;});assert(nb_panel_poll()==-1);
+  publish(0);assert(image().empty());g_object_unref(bus);
+}
+int main(){
+  assert(getenv("NB_PRIVATE_AUDIO")&&!strcmp(getenv("PULSE_SINK"),"nb_null"));
+  monitor();track();panel();puts("LINUX_MEDIA_PASS");
+}

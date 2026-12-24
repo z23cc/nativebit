@@ -1,0 +1,230 @@
+// Optional libraries use their stable C ABI. Resolve a whole family before its first call.
+#include <dlfcn.h>
+#include <thread>
+#include <condition_variable>
+#include <algorithm>
+#include <mutex>
+namespace media {
+struct Library {
+  void *lib;
+  bool ok;
+  explicit Library(const char *name):lib(dlopen(name,RTLD_NOW|RTLD_LOCAL)),ok(lib!=nullptr){}
+  void *get(const char *name) {
+    auto p=lib?dlsym(lib,name):nullptr;
+    if(!p) ok=false;
+    return p;
+  }
+};
+#define NB_FN(name,r,...) r (*name)(__VA_ARGS__)=reinterpret_cast<decltype(name)>(get(#name))
+struct Pulse:Library {
+  Pulse():Library("libpulse-simple.so.0"){}
+  NB_FN(pa_simple_new,void*,const char*,const char*,int,const char*,const char*,const void*,const void*,const void*,int*);
+  NB_FN(pa_simple_read,int,void*,void*,size_t,int*);
+  NB_FN(pa_simple_write,int,void*,const void*,size_t,int*);
+  NB_FN(pa_simple_free,void,void*);
+  void *open(bool input) {
+    struct {int format; uint32_t rate; uint8_t channels;} spec{3,48000,uint8_t(input?1:2)};
+    uint32_t attr[]={UINT32_MAX,7680,0,1920,960};
+    return ok?pa_simple_new(nullptr,"NativeBit",input?2:1,nullptr,input?"Record":"Clips",&spec,nullptr,attr,nullptr):nullptr;
+  }
+};
+static Pulse &pulse(){static Pulse p; return p;}
+struct Source {
+  std::vector<uint8_t> b;
+  int64_t at=0;
+  static int64_t length(void *p){return static_cast<Source*>(p)->b.size();}
+  static int64_t tell(void *p){return static_cast<Source*>(p)->at;}
+  static int64_t seek(int64_t off,int whence,void *p) {
+    auto base=whence==SEEK_END?length(p):whence==SEEK_CUR?tell(p):0;
+    if(off < -base || off>length(p)-base)return -1;
+    return static_cast<Source*>(p)->at=base+off;
+  }
+  static int64_t read(void *d,int64_t n,void *p) {
+    auto &s=*static_cast<Source*>(p);
+    n=std::clamp<int64_t>(n,0,length(p)-s.at);
+    memcpy(d,s.b.data()+s.at,n); s.at+=n; return n;
+  }
+};
+struct Snd:Library {
+  Snd():Library("libsndfile.so.1"){}
+  NB_FN(sf_open_virtual,void*,const void*,int,void*,void*);
+  NB_FN(sf_close,int,void*);
+  NB_FN(sf_readf_float,int64_t,void*,float*,int64_t);
+};
+struct Clip {
+  int channels=0,hz=0,frames=0;
+  std::vector<float> data;
+  int decode(Source &src) {
+    static Snd api;
+    if(!api.ok)return -1;
+    struct {decltype(&Source::length) len; decltype(&Source::seek) seek; decltype(&Source::read) read,write; decltype(&Source::tell) tell;}
+      io{Source::length,Source::seek,Source::read,nullptr,Source::tell};
+    struct {int64_t frames; int rate,ch,format,sections,seekable;} info{};
+    auto file=api.sf_open_virtual(&io,0x10,&info,&src);
+    if(!file)return -1;
+    channels=info.ch; hz=info.rate;
+    if(hz>=8000 && hz<=48000 && (channels==1 || channels==2)){
+      data.resize((5*hz+1)*channels);
+      frames=api.sf_readf_float(file,data.data(),5*hz+1);
+      if(frames<0)frames=0;
+      data.resize(frames*channels);
+      data.shrink_to_fit();
+    } else frames=-1;
+    api.sf_close(file);
+    return frames<=0?-1:frames>5*hz?-2:frames;
+  }
+};
+struct Voice {
+  int key=0;
+  double cursor=0,gain=0,rate=1,pan=0;
+  bool loop=false;
+};
+struct Mixer {
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::map<int,Clip> bank;
+  Voice voices[16];
+  int state=0,frames=0,format=0,loading=0;
+  bool track=false,quit=false;
+  void run() {
+    void *sink=nullptr;
+    std::unique_lock<std::mutex> lock(mutex);
+    int idle=0;
+    while(!quit){
+      if(!sink){
+        cv.wait(lock,[&]{return quit||state==1;});
+        if(quit)break;
+        lock.unlock(); sink=pulse().open(false); lock.lock();
+        state=sink?2:4; idle=0; continue;
+      }
+      float mix[960]={};
+      bool busy=track;
+      for(auto &v:voices)if(v.key){
+        busy=true;
+        auto &c=bank.at(v.key);
+        for(int i=0;i<960;i+=2){
+          int j=int(v.cursor)*c.channels;
+          mix[i]+=c.data[j]*v.gain*std::min(1.,1-v.pan);
+          mix[i+1]+=c.data[j+c.channels-1]*v.gain*std::min(1.,1+v.pan);
+          v.cursor+=v.rate*c.hz/48000;
+          if(v.cursor>=c.frames){
+            if(!v.loop){v.key=0;break;}
+            v.cursor=fmod(v.cursor,c.frames);
+          }
+        }
+      }
+      idle=busy?0:idle+1;
+      if(idle>=3000){
+        state=3;lock.unlock();pulse().pa_simple_free(sink);sink=nullptr;lock.lock();continue;
+      }
+      lock.unlock();
+      int16_t pcm[960];
+      for(int i=0;i<960;++i)pcm[i]=int16_t(std::clamp(mix[i],-1.f,1.f)*32767);
+      bool failed=pulse().pa_simple_write(sink,pcm,sizeof pcm,nullptr)<0;
+      lock.lock();
+      if(failed){
+        state=4;for(auto &v:voices)v.key=0;
+        lock.unlock();pulse().pa_simple_free(sink);sink=nullptr;lock.lock();
+      }
+    }
+    lock.unlock();if(sink)pulse().pa_simple_free(sink);
+  }
+  void enable(){if(state!=2){state=1;cv.notify_one();}}
+};
+using MixHandle=std::shared_ptr<Mixer>;
+struct Capture {
+  std::mutex mutex;
+  std::deque<int16_t> queue;
+  int state=1;
+  void run(int limit){
+    auto *src=pulse().open(true);
+    std::unique_lock<std::mutex> lock(mutex);
+    if(state==1)state=src?2:6;
+    while(state==2){
+      int16_t data[480];
+      int n=limit>0?std::min(limit,480):480;
+      lock.unlock();
+      int r=pulse().pa_simple_read(src,data,n*2,nullptr);
+      lock.lock();
+      if(state!=2)break;
+      if(r<0){state=6;break;}
+      if(queue.size()+n>480000){state=5;break;}
+      queue.insert(queue.end(),data,data+n);
+      if(limit>0 && !(limit-=n))state=3;
+    }
+    lock.unlock();if(src)pulse().pa_simple_free(src);
+  }
+};
+using MicHandle=std::shared_ptr<Capture>;
+}
+extern "C" int64_t nb_sound_new(){
+  auto h=new media::MixHandle(std::make_shared<media::Mixer>());
+  std::thread([m=*h]{m->run();}).detach();return int64_t(h);
+}
+extern "C" int nb_sound_cmd(int64_t h,int op,int arg){
+  auto p=reinterpret_cast<media::MixHandle*>(h);
+  auto m=*p; std::lock_guard<std::mutex> lock(m->mutex);
+  switch(op){
+    case 0:return m->loading?1:m->state;
+    case 1:m->enable();break;
+    case 2:return m->voices[arg].key!=0;
+    case 3:m->voices[arg].key=0;break;
+    case 4:
+      for(auto &v:m->voices)if(v.key==arg)v.key=0;
+      m->bank.erase(arg);if(m->loading==arg)m->loading=0;break;
+    case 5:m->track=arg;break;
+    case 6:m->quit=true;m->cv.notify_one();delete p;break;
+    case 8:return m->frames;
+    case 9:return m->format;
+  }
+  return 0;
+}
+extern "C" int nb_sound_upload(int64_t h,int key,const uint8_t *b,int off,int n,int ch,int hz){
+  auto m=*reinterpret_cast<media::MixHandle*>(h);
+  std::lock_guard<std::mutex> l(m->mutex);
+  if(m->loading||n<=0)return 0;
+  if(off<0){
+    m->loading=key;
+    std::thread([m,key,src=media::Source{{b,b+n}}]()mutable{
+      media::Clip c; int frames=c.decode(src);
+      std::lock_guard<std::mutex> l(m->mutex);
+      if(m->loading!=key||m->quit)return;
+      m->loading=0;m->frames=frames;m->format=c.hz*2+c.channels-1;
+      if(frames>0)m->bank[key]=std::move(c);
+    }).detach();
+  }else{
+    media::Clip c{ch,hz,n,{}};
+    for(int i=0;i<n*ch;++i){int16_t x; memcpy(&x,b+off+i*2,2);c.data.push_back(x/32768.f);}
+    m->bank[key]=std::move(c);
+  }
+  return 1;
+}
+extern "C" int nb_sound_play(int64_t h,int i,int key,double gain,double rate,double pan,int loop){
+  auto m=*reinterpret_cast<media::MixHandle*>(h);
+  std::lock_guard<std::mutex> l(m->mutex);
+  if(!key){m->voices[i].gain=gain;return 1;}
+  if(!m->bank.count(key)||m->state<2||m->state>3)return 0;
+  m->voices[i]={key,0,gain,rate,pan,bool(loop)};m->enable();return 1;
+}
+extern "C" int nb_mic_permission(){return media::pulse().ok?0:3;}
+extern "C" int64_t nb_mic_open(int limit){
+  auto h=new media::MicHandle(std::make_shared<media::Capture>());
+  std::thread([m=*h,limit]{m->run(limit);}).detach();return int64_t(h);
+}
+extern "C" int nb_mic_cmd(int64_t h,int op){
+  auto p=reinterpret_cast<media::MicHandle*>(h);
+  auto m=*p;std::lock_guard<std::mutex> l(m->mutex);
+  if(!op)return m->state;
+  if(op==1)return 48000;
+  if(m->state<=2)m->state=3;
+  if(op==3)delete p;
+  return 0;
+}
+extern "C" int nb_mic_pull(int64_t h,uint8_t *out,int n){
+  auto m=*reinterpret_cast<media::MicHandle*>(h);
+  std::lock_guard<std::mutex> l(m->mutex);
+  if(!n)return std::min<size_t>(m->queue.size(),4096);
+  int i=0;
+  while(i<n&&!m->queue.empty()){memcpy(out+2*i++,&m->queue.front(),2);m->queue.pop_front();}
+  return i;
+}

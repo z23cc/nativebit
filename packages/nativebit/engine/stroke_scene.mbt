@@ -339,6 +339,9 @@ fn stroke_box(
 let max_stroke_dots : Int32 = 4096
 
 ///|
+let max_view_dashes : Double = 65536.0
+
+///|
 /// What a host without `host_cap_strokes` shows, so that a line is never missing: the same picture,
 /// coarser, in the same order. A stroke along an axis is a box, or one for each dash. Any other is a
 /// row of round dots as wide as the line, half a width apart, in each dash one at least. Of more than
@@ -434,16 +437,19 @@ fn StrokeSet::boxes(
         a.along_px + to * long
       }
       let own = (px : Double) => a.along + (px - a.along_px) * rate
-      let mut j = if dashed {
+      // Both loops below count: far from zero adding one to a number does not change it. More dashes
+      // than a view has pixels are in reach only of a line much wider than it, and are a line there.
+      let dashes = (stop - start) * rate / period
+      let dashed = dashed && dashes < max_view_dashes
+      let j = if dashed {
         ((own(start) + s.phase) / period).floor()
       } else {
         0.0
       }
-      while true {
+      for n in 0..<=(if dashed { dashes.to_int() + 2 } else { 0 }) {
         // One stretch of ink, from where to where in px along the curve.
         let (low, high) = if dashed {
-          let low = j * period - s.phase
-          j += 1.0
+          let low = (j + n.to_double()) * period - s.phase
           (
             along_to_px(cuts, max_d(0.0, low)),
             along_to_px(cuts, -max_d(-(low + s.dash), -end.along)),
@@ -472,13 +478,22 @@ fn StrokeSet::boxes(
               ((low + high) * 0.5, 0.0)
             }
             let step = if gaps > 0.0 { room / gaps } else { 0.0 }
-            let mut q = if step > 0.0 {
+            let q = if step > 0.0 {
               max_d(0.0, ((start - first) / step).ceil())
             } else {
               0.0
             }
-            while q <= gaps && first + q * step < stop {
+            let dots = if step > 0.0 {
+              ((stop - max_d(start, first)) / step).ceil().to_int()
+            } else {
+              0
+            }
+            for m in 0..<=dots {
+              let q = q + m.to_double()
               let v = first + q * step
+              if q > gaps || v >= stop {
+                break
+              }
               if v >= start {
                 let t = ((v - a.along_px) / long).clamp(min=0.0, max=1.0)
                 dot(
@@ -487,12 +502,8 @@ fn StrokeSet::boxes(
                   a.half + (b.half - a.half) * t,
                 )
               }
-              q += 1.0
             }
           }
-        }
-        if !dashed {
-          break
         }
       }
     }

@@ -359,6 +359,25 @@ struct StrokeSample {
   double x, y, half, along;
 };
 
+// The rows of `metal_tests/stroke_wbtest.mbt`, which says what they are.
+struct StrokeShape {
+  const char *name;
+  float v[20];
+};
+const StrokeShape kStrokeShapes[] = {
+  // stroke shapes begin
+  {"loop", {48, 50, 18, 14, 78, 14, 48, 50, 8, 8, 0, 0, 0, 0, 34, 18, 61, 53, 416, 630}},
+  {"tapered loop", {48, 50, 18, 14, 78, 14, 48, 50, 8, 0, 0, 0, 0, 0, 35, 20, 58, 53, 189, 359}},
+  {"narrow bend", {40, 55, 40, -245, 50, -45, 50, 55, 4, 4, 0, 0, 0, 0, 37, 0, 52, 55, 294, 546}},
+  {"flat line", {20.5, 30.5, 37, 33.5, 54, 37, 70.5, 40, 12, 12, 0, 0, 0, 0, 18, 23, 72, 46, 494, 723}},
+  {"round line", {20.5, 30.5, 37, 33.5, 54, 37, 70.5, 40, 12, 12, 0, 0, 0, 1, 13, 23, 77, 46, 589, 852}},
+  {"one long dash", {20.5, 30.5, 37, 33.5, 54, 37, 70.5, 40, 12, 12, 1000, 1, 0, 0, 18, 23, 72, 46, 494, 721}},
+  {"flat point", {40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
+  {"round point", {40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 12, 12, 0, 0, 0, 1, 33, 23, 47, 37, 87, 147}},
+  {"short head", {30, 30, 31, 30.5, 32, 31.5, 33, 32, 30, 0, 0, 0, 0, 0, 22, 15, 38, 44, 30, 100}},
+  // stroke shapes end
+};
+
 // Every pixel by its distance to the curve. The same scene is in `metal_tests/stroke_wbtest.mbt` and
 // `bench/web/render.mjs`.
 void test_strokes(int64_t target) {
@@ -489,35 +508,33 @@ void test_strokes(int64_t target) {
         NB_SUBMIT_ACCEPTED);
   pixel(target, 20, 20, rgba(225, 225, 225));
 
-  // The cases of "Metal colours what the engine says a stroke covers": a loop whose two ends are one
-  // point stays within its box, and a flat line without a length is nothing.
-  const auto dark = [&](int x, int y) {
-    uint32_t got = 0;
-    std::memcpy(&got, image.data() + static_cast<size_t>(y * kWidth + x) * 4, 4);
-    return (got & 255U) < 250U;
-  };
   const uint32_t black = rgba(0, 0, 0);
-  const NbStroke loop{{48, 50, 18, 14, 78, 14, 48, 50}, {8, 0}, 0, 0, 0, black, 0, 0};
-  CHECK(submit(target, base, stroke_sidecar({loop}, 0, 0, 1)) == NB_SUBMIT_ACCEPTED);
-  read();
-  int loop_ink = 0;
-  for (int y = 0; y < kHeight; ++y) {
-    for (int x = 0; x < kWidth; ++x) {
-      if (dark(x, y)) {
-        ++loop_ink;
-        CHECK(x > 27 && x < 69 && y > 17 && y < 56);
+  for (const auto &shape : kStrokeShapes) {
+    const float *v = shape.v;
+    const NbStroke stroke{{v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]}, {v[8], v[9]}, v[10],
+                          v[11], v[12], black, v[13] == 1 ? NB_STROKE_ROUND_ENDS : 0U, 0};
+    CHECK(submit(target, base, stroke_sidecar({stroke}, 0, 0, 1)) == NB_SUBMIT_ACCEPTED);
+    read();
+    int full = 0, ink = 0;
+    bool inside = true;
+    for (int y = 0; y < kHeight; ++y) {
+      for (int x = 0; x < kWidth; ++x) {
+        const int got = image[static_cast<size_t>(y * kWidth + x) * 4];
+        full += got == 0 ? 1 : 0;
+        if (got < 250) {
+          ++ink;
+          const auto px = static_cast<float>(x), py = static_cast<float>(y);
+          inside = inside && px >= v[14] && py >= v[15] && px <= v[16] && py <= v[17];
+        }
       }
     }
-  }
-  CHECK(loop_ink > 100);
-  const NbStroke none{{40.5f, 30.5f, 40.5f, 30.5f, 40.5f, 30.5f, 40.5f, 30.5f}, {12, 12}, 0, 0, 0,
-                      black, 0, 0};
-  CHECK(submit(target, base, stroke_sidecar({none}, 0, 0, 1)) == NB_SUBMIT_ACCEPTED);
-  read();
-  for (int y = 0; y < kHeight; ++y) {
-    for (int x = 0; x < kWidth; ++x) {
-      CHECK(!dark(x, y));
+    const bool good =
+        inside && static_cast<float>(full) >= v[18] && static_cast<float>(ink) <= v[19];
+    if (!good) {
+      std::fprintf(stderr, "stroke shape %s: %d black, %d with ink, %s its box\n", shape.name, full,
+                   ink, inside ? "within" : "outside of");
     }
+    CHECK(good);
   }
   // Dashes are lengths in units: twice as wide is twice as long, in one piece and in two.
   const auto dashed = [&](float x0, float x1, float phase, uint32_t ends) {

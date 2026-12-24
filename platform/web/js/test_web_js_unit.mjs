@@ -727,7 +727,7 @@ function testStrokes() {
 
   function calls(records, ...place) {
     const log = [], ctx = new Proxy({}, {
-      get: (_, name) => (...args) => { log.push([name, ...args]); },
+      get: (_, name) => name === "canvas" ? { width: 200, height: 200 } : (...args) => { log.push([name, ...args]); },
       set: (_, name, value) => { log.push([name, value]); return true; },
     });
     drawStrokes(ctx, decode(side(records, ...place)).entries[0].strokes, color => color);
@@ -764,6 +764,11 @@ function testStrokes() {
   const whole = ink([rule(0, 40, 0)]);
   assert.deepEqual(whole, Array.from({ length: 80 }, (_, x) => x).filter(x => x % 20 < 12));
   assert.deepEqual(ink([rule(0, 15, 0), rule(15, 40, 5)]), whole);
+  // Of a very long line only the dashes in view are gone through, and they are the same ones.
+  const seen = ink([rule(-1e7, 1e7, 0)]).filter(x => x >= 0 && x < 200);
+  assert.deepEqual(seen, Array.from({ length: 200 }, (_, x) => x).filter(x => x % 20 < 12));
+  assert(calls([rule(-1e7, 1e7, 0)], [0, 0, 2, 1])("lineTo").length < 20);
+  assert.equal(calls([rule(-1e7, 1e7, 0)], [0, 500, 2, 1])("lineTo").length, 0);
   // Dashes shorter than a pixel are a paler line.
   made = calls(records, [0, 0, 0.125, 0.125]);
   assert.deepEqual([made("setLineDash").length, made("globalAlpha")[0]], [1, [4 / 7]]);

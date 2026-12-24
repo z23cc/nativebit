@@ -475,6 +475,24 @@ def compile_and_run_c_probe() -> str:
         return compiler
 
 
+def stroke_shape_mismatches() -> list[str]:
+    """The pixel tests of all hosts go through the same shapes of strokes, with the same numbers."""
+    files = (
+        "packages/nativebit/platform/macos/metal_tests/stroke_wbtest.mbt",
+        "platform/windows/native/tests/test_win_render_dwrite.cpp",
+        "bench/web/render.mjs",
+    )
+    lists = []
+    for name in files:
+        text = (REPO_ROOT / name).read_text(encoding="utf-8")
+        part = re.search(r"stroke shapes begin(.*?)stroke shapes end", text, re.DOTALL)
+        rows = re.findall(r'"([^"]+)",\s*[\[{]([^\]}]*)[\]}]', part[1] if part else "")
+        lists.append([(row, [float(v) for v in values.split(",") if v.strip()]) for row, values in rows])
+    if not lists[0]:
+        return [f"no stroke shapes in {files[0]}"]
+    return [f"stroke shapes of {name} differ from {files[0]}" for name, rows in zip(files, lists) if rows != lists[0]]
+
+
 def web_consumer_mismatches(newest: int | None) -> list[str]:
     """Every page that mounts the mirror speaks the newest NBAX and hands it a key handler."""
     wire = REPO_ROOT / "platform/web/js/nb_wire.mjs"
@@ -683,6 +701,7 @@ def main() -> int:
             mismatches.append(f"mismatch {c_name}={cv} vs {mbt_name}={mv}")
         if mbt_name.startswith("AX_") and int(js_vals.get(mbt_name, "-1"), 0) != cv:
             mismatches.append(f"missing or mismatched JS constant {mbt_name} in nb_wire.mjs")
+    mismatches += stroke_shape_mismatches()
     mismatches += web_consumer_mismatches(c_vals.get("NB_AX_VERSION_V7"))
 
     if mismatches:

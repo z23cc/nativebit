@@ -61,26 +61,30 @@ function taper(ctx, points, w0, w1) {
 }
 
 // The dashes of a stroke one by one, for a scale that is not the same both ways: they are lengths in units, and
-// canvas measures its own in pixels.
+// canvas measures its own in pixels. Those outside the canvas are passed over at once.
 function dashes(ctx, points, width, sx, sy, dash, gap, phase) {
-  // `left` units go on until the ink begins or ends.
-  let inked = phase < dash, left = inked ? dash - phase : dash + gap - phase, last;
+  const { width: w, height: h } = ctx.canvas, period = dash + gap;
+  // The units before the piece at hand, and how far the last dash has come.
+  let gone = 0, inked = -1, last;
   cuts(points, width, (t, x, y) => {
-    if (!last) {
-      if (inked) ctx.moveTo(x, y);
-    } else {
-      const [px, py] = last, long = Math.hypot((x - px) / sx, (y - py) / sy);
-      let at = 0;
-      while (long - at > left) {
-        at += left;
-        const k = at / long;
-        if (inked) ctx.lineTo(px + (x - px) * k, py + (y - py) * k);
-        else ctx.moveTo(px + (x - px) * k, py + (y - py) * k);
-        inked = !inked;
-        left = inked ? dash : gap;
+    if (last) {
+      const [px, py] = last, dx = x - px, dy = y - py, long = Math.hypot(dx / sx, dy / sy);
+      let from = 0, to = 1;
+      for (const [p, d, size] of [[px, dx || 1e-9, w], [py, dy || 1e-9, h]]) {
+        const a = (-width - p) / d, b = (size + width - p) / d;
+        [from, to] = [Math.max(from, Math.min(a, b)), Math.min(to, Math.max(a, b))];
       }
-      left -= long - at;
-      if (inked) ctx.lineTo(x, y);
+      const first = Math.floor((gone + from * long + phase) / period);
+      const count = from < to ? Math.ceil((to - from) * long / period) + 1 : 0;
+      for (let n = 0; n < count; ++n) {
+        const start = (first + n) * period - phase - gone;
+        const a = Math.max(start, 0) / long, b = Math.min(start + dash, long) / long;
+        if (!(a < b)) continue;
+        if (a > 0 || inked !== gone) ctx.moveTo(px + dx * a, py + dy * a);
+        ctx.lineTo(px + dx * b, py + dy * b);
+        inked = gone + b * long;
+      }
+      gone += long;
     }
     last = [x, y];
   });
@@ -137,7 +141,9 @@ export function drawStrokes(ctx, { place: [ox, oy, sx, sy], opacity, words, floa
     if (own) dashes(ctx, points, wide, sx, sy, floats[at + 10], floats[at + 11], floats[at + 12]);
     else {
       if (!open || !(words[at + 14] & 1)) ctx.moveTo(x0, y0);
-      ctx.bezierCurveTo(x1, y1, x2, y2, x3, y3);
+      // WebKit draws no ends on a curve without a length: a dot is a line too short to see.
+      if (ends === "round" && points.every((v, k) => v === points[k % 2])) ctx.lineTo(x0 + 0.01, y0);
+      else ctx.bezierCurveTo(x1, y1, x2, y2, x3, y3);
     }
     open = true;
     [color, width, cap] = [ink, wide, ends];

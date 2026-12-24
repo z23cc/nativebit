@@ -278,66 +278,118 @@ test "Metal refuses broken strokes for good and repaints a moved control point" 
 }
 
 ///|
+/// The shapes a stroke can have at scale 1, black. `render.mjs` and `test_win_render_dwrite.cpp` go
+/// through the same rows, which `check_wire_abi_parity.py` compares: add one to all three.
+///
+/// Eight coordinates, the width at both ends, dash, gap, phase, and 1 for round ends. Then what is
+/// seen: the first and last column and row with ink (left, top, right, bottom), how many pixels are
+/// black at least, and how many have ink at most.
+let stroke_shapes : Array[(String, Array[Double])] = [
+  // stroke shapes begin
+  (
+    "loop",
+    [48, 50, 18, 14, 78, 14, 48, 50, 8, 8, 0, 0, 0, 0, 34, 18, 61, 53, 416, 630],
+  ),
+  (
+    "tapered loop",
+    [48, 50, 18, 14, 78, 14, 48, 50, 8, 0, 0, 0, 0, 0, 35, 20, 58, 53, 189, 359],
+  ),
+  (
+    "narrow bend",
+    [
+      40, 55, 40, -245, 50, -45, 50, 55, 4, 4, 0, 0, 0, 0, 37, 0, 52, 55, 294, 546,
+    ],
+  ),
+  (
+    "flat line",
+    [
+      20.5, 30.5, 37, 33.5, 54, 37, 70.5, 40, 12, 12, 0, 0, 0, 0, 18, 23, 72, 46,
+      494, 723,
+    ],
+  ),
+  (
+    "round line",
+    [
+      20.5, 30.5, 37, 33.5, 54, 37, 70.5, 40, 12, 12, 0, 0, 0, 1, 13, 23, 77, 46,
+      589, 852,
+    ],
+  ),
+  (
+    "one long dash",
+    [
+      20.5, 30.5, 37, 33.5, 54, 37, 70.5, 40, 12, 12, 1000, 1, 0, 0, 18, 23, 72,
+      46, 494, 721,
+    ],
+  ),
+  (
+    "flat point",
+    [
+      40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 12, 12, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0,
+    ],
+  ),
+  (
+    "round point",
+    [
+      40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 12, 12, 0, 0, 0, 1, 33, 23,
+      47, 37, 87, 147,
+    ],
+  ),
+  (
+    "short head",
+    [
+      30, 30, 31, 30.5, 32, 31.5, 33, 32, 30, 0, 0, 0, 0, 0, 22, 15, 38, 44, 30,
+      100,
+    ],
+  ),
+  // stroke shapes end
+]
+
+///|
 test "Metal colours what the engine says a stroke covers, and nothing else" {
   let app = @macos_host.AppContext::new()
   let target = @macos_host.OffscreenTarget::new(app, 96, 72)
-  let black = @nb.Color::rgb(0, 0, 0)
-  let looped = @engine.Stroke::curve(
-    48,
-    50,
-    18,
-    14,
-    78,
-    14,
-    48,
-    50,
-    width=8,
-    color=black,
-  )
-  let narrow = @engine.Stroke::curve(
-    40,
-    55,
-    40,
-    -245,
-    50,
-    -45,
-    50,
-    55,
-    width=4,
-    color=black,
-  )
-  let line = @engine.Stroke::line(20.5, 30.5, 70.5, 40, width=12, color=black)
-  let dot = @engine.Stroke::line(40.5, 30.5, 40.5, 30.5, width=12, color=black)
-  let head = @engine.Stroke::line(30, 30, 33, 32, width=30, color=black).tapered(
-    0,
-  )
-  // The strokes, and how many pixels are black at least. The ends of a loop meet in a corner, where
-  // its pieces lie over each other.
-  for
-    item in [
-      (looped, 100),
-      (looped.tapered(0), 40),
-      (narrow, 100),
-      (line, 400),
-      (line.round_ends(), 450),
-      (dot, 0),
-      (dot.round_ends(), 80),
-      (head, 0),
-      (line.dashed(1000, 1), 400),
-    ] {
-    let (s, least) = item
+  for item in stroke_shapes {
+    let (name, v) = item
+    let line = @engine.Stroke::curve(
+      v[0],
+      v[1],
+      v[2],
+      v[3],
+      v[4],
+      v[5],
+      v[6],
+      v[7],
+      width=v[8],
+      color=@nb.Color::rgb(0, 0, 0),
+    )
+    let line = if v[8] == v[9] { line } else { line.tapered(v[9]) }
+    let line = if v[10] > 0 {
+      line.dashed(v[10], v[11], phase=v[12])
+    } else {
+      line
+    }
+    let s = if v[13] == 1 { line.round_ends() } else { line }
     let (base, side) = metal_stroke_frame([s], 1, 0, 0)
     assert_eq(target.submit_packet_ext(base, side), Accepted)
-    let mut full = 0
-    let mut any = 0
+    let mut black = 0
+    let mut ink = 0
+    let mut left = 96
+    let mut top = 72
+    let mut right = -1
+    let mut bottom = -1
     for y in 0..<72 {
       for x in 0..<96 {
         let got = target.read_pixel(x, y).r()
         let away = s.distance(x.to_double() + 0.5, y.to_double() + 0.5)
         if got < 250 {
-          any += 1
+          ink += 1
+          left = left.min(x)
+          top = top.min(y)
+          right = right.max(x)
+          bottom = bottom.max(y)
           if away > 1.0 {
-            fail("(\{x}, \{y}) is \{got}, \{away} px from the stroke")
+            fail("\{name}: (\{x}, \{y}) is \{got}, \{away} px from the stroke")
           }
           assert_eq(
             @engine.hit_strokes(
@@ -350,14 +402,23 @@ test "Metal colours what the engine says a stroke covers, and nothing else" {
           )
         }
         if got == 0 {
-          full += 1
+          black += 1
           assert_true(away == 0)
         }
       }
     }
-    assert_true(full >= least)
-    if s == dot {
-      assert_eq(any, 0)
+    assert_true(
+      black.to_double() >= v[18] && ink.to_double() <= v[19],
+      msg=name,
+    )
+    if ink > 0 {
+      assert_true(
+        left.to_double() >= v[14] &&
+        top.to_double() >= v[15] &&
+        right.to_double() <= v[16] &&
+        bottom.to_double() <= v[17],
+        msg=name,
+      )
     }
   }
   target.destroy()

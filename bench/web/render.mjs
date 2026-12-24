@@ -642,6 +642,20 @@ export async function checkRender(scale) {
   // Every pixel by its distance to the curve. The same scene is in `metal_tests/stroke_wbtest.mbt`
   // and `test_win_render_dwrite.cpp`.
   function checkStrokes() {
+    // The rows of `metal_tests/stroke_wbtest.mbt`, which says what they are.
+    const strokeShapes = [
+      // stroke shapes begin
+      ["loop", [48, 50, 18, 14, 78, 14, 48, 50, 8, 8, 0, 0, 0, 0, 34, 18, 61, 53, 416, 630]],
+      ["tapered loop", [48, 50, 18, 14, 78, 14, 48, 50, 8, 0, 0, 0, 0, 0, 35, 20, 58, 53, 189, 359]],
+      ["narrow bend", [40, 55, 40, -245, 50, -45, 50, 55, 4, 4, 0, 0, 0, 0, 37, 0, 52, 55, 294, 546]],
+      ["flat line", [20.5, 30.5, 37, 33.5, 54, 37, 70.5, 40, 12, 12, 0, 0, 0, 0, 18, 23, 72, 46, 494, 723]],
+      ["round line", [20.5, 30.5, 37, 33.5, 54, 37, 70.5, 40, 12, 12, 0, 0, 0, 1, 13, 23, 77, 46, 589, 852]],
+      ["one long dash", [20.5, 30.5, 37, 33.5, 54, 37, 70.5, 40, 12, 12, 1000, 1, 0, 0, 18, 23, 72, 46, 494, 721]],
+      ["flat point", [40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 12, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+      ["round point", [40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 40.5, 30.5, 12, 12, 0, 0, 0, 1, 33, 23, 47, 37, 87, 147]],
+      ["short head", [30, 30, 31, 30.5, 32, 31.5, 33, 32, 30, 0, 0, 0, 0, 0, 22, 15, 38, 44, 30, 100]],
+      // stroke shapes end
+    ];
     const white = 0xffffffff;
     const strokes = [
       { p: [10, 14, 50, 14, 50, 58, 80, 58], w: [3, 3], color: blue },
@@ -723,17 +737,23 @@ export async function checkRender(scale) {
     const moved = strokes.map((s, i) => i ? s : { ...s, p: s.p.with(3, 30) });
     check(submit(painter, area, packet(moved, place)) === 0 && frames.damage.last.kind !== "unchanged" &&
       !samePixels(before, pixels()), "a moved control point did not repaint");
-    // A loop whose two ends are one point stays within its box. A flat line without a length is nothing.
     const alone = (stroke, at = place) => {
       check(submit(painter, area, packet([].concat(stroke), at)) === 0, "strokes submit");
       return pixels();
     };
-    const inked = image => [...image.keys()].filter(i => image[i] !== white)
-      .map(i => [i % canvas.width / scale, Math.floor(i / canvas.width) / scale]);
-    const loop = inked(alone({ p: [48, 50, 18, 14, 78, 14, 48, 50], w: [8, 0], color: blue }));
-    check(loop.length > 100 && loop.every(([x, y]) => x > 27 && x < 69 && y > 17 && y < 56),
-      "a tapered loop drew outside its box");
-    check(!inked(alone({ p: Array(8).fill(40.5), w: [12, 12], color: blue })).length, "a flat line without a length drew");
+    // At this scale: the box of a shape in points, its pixels by the square of the density.
+    for (const [name, v] of strokeShapes) {
+      const image = alone({ p: v.slice(0, 8), w: v.slice(8, 10), dash: v.slice(10, 13), round: v[13] === 1, color: 0xff000000 });
+      let full = 0, ink = 0;
+      image.forEach((color, i) => {
+        full += (color & 255) === 0;
+        if ((color & 255) >= 250) return;
+        ++ink;
+        const x = Math.floor(i % canvas.width / scale), y = Math.floor(Math.floor(i / canvas.width) / scale);
+        check(x >= v[14] && y >= v[15] && x <= v[16] && y <= v[17], `stroke shape ${name} has ink at ${x},${y}`);
+      });
+      check(full >= v[18] * scale ** 2 && ink <= v[19] * scale ** 2, `stroke shape ${name}: ${full} black, ${ink} with ink`);
+    }
     // Dashes are lengths in units: twice as wide is twice as long, in one piece and in two.
     const dashed = (x0, x1, phase) => ({
       p: [x0, 20, x0 + (x1 - x0) / 3, 20, x1 - (x1 - x0) / 3, 20, x1, 20], w: [4, 4], color: blue, dash: [6, 4, phase],

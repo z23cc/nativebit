@@ -246,6 +246,8 @@ priv struct Placed {
   /// The middle of each text.
   middles : Array[(Double, Double)]
   strokes : (@widgets.Palette) -> Array[@engine.Stroke]
+  /// Bands, grid lines and connecting lines, in this order below the boxes.
+  behind : (@widgets.Palette) -> Array[@engine.Stroke]
 }
 
 ///|
@@ -284,6 +286,68 @@ fn guess_size(label : Label) -> (Double, Double) {
 }
 
 ///|
+fn ink_lum(c : @nb.Color) -> Double {
+  let f = (v : Int32) => {
+    let s = v.to_double() / 255
+    if s <= 0.03928 {
+      s / 12.92
+    } else {
+      @math.pow((s + 0.055) / 1.055, 2.4)
+    }
+  }
+  0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+}
+
+///|
+fn ink_contrast(a : @nb.Color, b : @nb.Color) -> Double {
+  let (hi, lo) = if ink_lum(a) > ink_lum(b) {
+    (ink_lum(a), ink_lum(b))
+  } else {
+    (ink_lum(b), ink_lum(a))
+  }
+  (hi + 0.05) / (lo + 0.05)
+}
+
+///|
+/// The word colour on a filled shape: whichever of the surface and the primary ink reads
+/// better against the fill.
+fn ink_on(p : @widgets.Palette, fill : @nb.Color) -> @nb.Color {
+  if ink_contrast(p.bg_surface, fill) >= ink_contrast(p.text_primary, fill) {
+    p.bg_surface
+  } else {
+    p.text_primary
+  }
+}
+
+///|
+/// The fill under the middle of text `i`, if any.
+fn Diagram::fill_at(
+  self : Diagram,
+  all : Placed,
+  i : Int32,
+  p : @widgets.Palette,
+) -> @nb.Color? {
+  guard i < all.middles.length() else { return None }
+  let (mx0, my0) = all.middles[i]
+  let within = self.texts[i].within
+  let (mx, my) = if within >= 0 {
+    let b = all.boxes[self.groups[within].box]
+    (mx0 + b.x, my0 + b.y)
+  } else {
+    (mx0, my0)
+  }
+  for j, b in all.boxes {
+    if mx > b.x && mx < b.x + b.w && my > b.y && my < b.y + b.h {
+      let bg = self.paints[j](p, b).bg
+      if bg.a() > 0 {
+        return Some(bg)
+      }
+    }
+  }
+  None
+}
+
+///|
 /// Adds the diagram to `parent`, for a view of this width: at its own size, down to 80 % of it where
 /// that helps, and below that as wide as it is.
 fn Diagram::show(
@@ -308,6 +372,7 @@ fn Diagram::show(
   ui.driver.set_ax_label(holder, self.said) |> ignore
   // The texts are measured in a width of their own, not in the one that the diagram had before.
   let sheet = ui.surface(sc, holder, layout=fixed.with_w(Pt(1000)))
+  ui.strokes(sc, sheet, () => (placed.get().behind)(ui.palette.get())) |> ignore
   let boxes = self.paints.mapi((i, paint) => {
     let layout = { ..fixed, border_width: 1.0, }
     ui.surface(sc, sheet, layout~, paint=p => paint(p, placed.get().boxes[i]))
@@ -337,7 +402,16 @@ fn Diagram::show(
       () => label.text,
       size=label.size,
       color=p => {
-        ink.text(if label.muted { p.text_muted } else { p.text_primary })
+        ink.text(
+          if label.muted {
+            p.text_muted
+          } else {
+            match self.fill_at(placed.peek(), i, p) {
+              Some(fill) => ink_on(p, fill)
+              None => p.text_primary
+            }
+          },
+        )
       },
       wrap=true,
       format=@engine.TextFormat::new(align=Center, line_height~),

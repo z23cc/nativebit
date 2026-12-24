@@ -378,7 +378,7 @@ fn Graph::diagram(
     let (i, _, text) = note
     let said = say(Note([names[i]], text))
     let width = label_width
-    texts.push({ text, size: 12.0, muted: false, width, said, within: -1, })
+    texts.push({ ..chart_label(text, size=12.0, width~), said, })
   }
   let layers = self.layers()
   let styles = self.styles
@@ -500,7 +500,7 @@ fn Graph::diagram(
       let (x, y) = route.label
       boxes.push({ x: x - w / 2, y: y - h / 2, w, h, })
     }
-    Placed::{ width, height, boxes, middles, strokes, }
+    Placed::{ width, height, boxes, middles, strokes, behind: _ => [], }
   }
   let paints = layers.map(layer => {
     let node = nodes[layer.1]

@@ -14,13 +14,13 @@ priv struct Pie {
 ///|
 fn show_number(v : Double) -> String {
   let whole = v.round()
-  if (v - whole).abs() < 0.000000001 && whole.abs() < 1.0e15 {
-    return whole.to_int().to_string()
+  if (v - whole).abs() < 0.000000001 && whole.abs() < 9.0e18 {
+    return whole.to_int64().to_string()
   }
-  let scaled = (v * 100).round().to_int()
-  let sign = if scaled < 0 { "-" } else { "" }
-  let a = scaled.abs()
-  let frac = a % 100
+  let scaled = (v * 100).round().to_int64()
+  let sign = if scaled < 0L { "-" } else { "" }
+  let a = if scaled < 0L { -scaled } else { scaled }
+  let frac = (a % 100L).to_int()
   let tail = if frac == 0 {
     ""
   } else if frac % 10 == 0 {
@@ -30,7 +30,7 @@ fn show_number(v : Double) -> String {
   } else {
     ".\{frac}"
   }
-  "\{sign}\{a / 100}\{tail}"
+  "\{sign}\{a / 100L}\{tail}"
 }
 
 ///|
@@ -153,7 +153,10 @@ fn read_pie(r : Reader) -> Pie raise Refused {
     r.blanks()
     let value = r.number()
     guard r.is_done() else { raise Refused }
-    pie.slices.push({ label, value, })
+    // A repeated label keeps its first slice, as in Mermaid.
+    if !pie.slices.any(s => s.label == label) {
+      pie.slices.push({ label, value, })
+    }
   }
   guard !pie.slices.is_empty() else { raise Refused }
   let total = pie.slices.fold(init=0.0, (sum, s) => sum + s.value)
@@ -274,7 +277,7 @@ fn Pie::diagram(self : Pie, say : (Said) -> String) -> Diagram {
       }
       out
     }
-    Placed::{ width, height, boxes, middles, strokes, }
+    Placed::{ width, height, boxes, middles, strokes, behind: _ => [], }
   }
   let said = say(Pie(slices=self.slices.length()))
   { said, texts, groups: [], paints, place, }

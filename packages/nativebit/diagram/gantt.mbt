@@ -84,7 +84,7 @@ fn fmt_axis(format : String, days : Double) -> String {
         'd' => out.write_string(pad(d, 2))
         'H' => out.write_string(pad(mins / 60, 2))
         'M' => out.write_string(pad(mins % 60, 2))
-        's' => out.write_string((days * 86400).round().to_int().to_string())
+        's' => out.write_string((days * 86400).round().to_int64().to_string())
         'y' => out.write_string(pad(y % 100, 2))
         'b' => out.write_string(month_short[m - 1])
         'a' => out.write_string(day_short[weekday(whole)])
@@ -111,7 +111,9 @@ fn parse_date(format : String, text : StringView) -> Double raise Refused {
     let r : Reader = { text: rest.to_array(), at: 0, }
     let v = r.number()
     guard r.at >= r.text.length() && v < 9.0e15 else { raise Refused }
-    return sign * v / (if format == "X" { 86400.0 } else { 86400000.0 })
+    let days = sign * v / (if format == "X" { 86400.0 } else { 86400000.0 })
+    guard days >= -719162.0 && days <= 3652059.0 else { raise Refused }
+    return days
   }
   let f = format.to_array()
   let t = text.to_array()
@@ -185,6 +187,7 @@ priv struct GTask {
   vert : Bool
   start : Double
   end : Double
+  render : Double
 }
 
 ///|
@@ -228,11 +231,7 @@ fn duration_of(token : String) -> GSpec? {
     _ => v
   }
   guard days <= 36500 else { return None }
-  if (unit == "d" || unit == "w") || days == days.round() {
-    Some(GDur((days + 0.5).floor(), true))
-  } else {
-    Some(GDur(days, false))
-  }
+  Some(GDur(days))
 }
 
 ///|
@@ -270,8 +269,8 @@ fn read_gantt(r : Reader) -> Gantt raise Refused {
   let mut format_set = false
   let mut inclusive = false
   let mut excl_weekends = false
-  let excl_dates : Array[Double] = []
-  let excl_days : Array[Int32] = []
+  let excl_dates : Set[Int32] = Set([])
+  let excl_days : Set[Int32] = Set([])
   let mut weekend_start = 6
   let mut section = -1
   for ;; {
@@ -363,22 +362,24 @@ fn read_gantt(r : Reader) -> Gantt raise Refused {
         let (days, dates) = (excl_days, excl_dates)
         for part in r.statement().split(",") {
           for token in part.split(" ") {
-            let token = token.trim()
+            let token = token.trim().to_lower()
             if token == "" {
               continue
             } else if token == "weekends" {
               excl_weekends = true
             } else if weekday_number(token) is Some(day) {
-              days.push(day)
+              days.insert(day)
             } else {
-              let date : Double? = Some(parse_date(format, token)) catch {
+              // An ISO day is an ISO day in any dateFormat; else the format decides.
+              let mut date : Double? = Some(parse_date("YYYY-MM-DD", token)) catch {
                 _ => None
               }
-              if date is Some(d) {
-                dates.push(d)
+              if date is None {
+                date = Some(parse_date(format, token)) catch { _ => None }
               }
+              guard date is Some(d) else { raise Refused }
+              dates.insert(d.floor().to_int())
             }
-            // A word that is none of these says nothing, as in Mermaid.
           }
         }
       }
@@ -396,10 +397,9 @@ fn read_gantt(r : Reader) -> Gantt raise Refused {
         guard !name.is_empty() && name.length() <= max_label else {
           raise Refused
         }
-        let tokens = line[at + 1:]
-          .split(",")
-          .map(t => t.trim().to_owned())
-          .to_array()
+        // A %% comment ends the statement, as everywhere in Mermaid.
+        let rest = line[at + 1:].split("%%").to_array()[0]
+        let tokens = rest.split(",").map(t => t.trim().to_owned()).to_array()
         guard tokens.length() <= 12 else { raise Refused }
         raw.push({ name, section, tokens, })
       }
@@ -418,6 +418,7 @@ fn read_gantt(r : Reader) -> Gantt raise Refused {
     state: Array::make(n, 0),
     done_start: Array::make(n, 0.0),
     done_end: Array::make(n, 0.0),
+    done_render: Array::make(n, 0.0),
     excl: (excl_weekends, excl_days, excl_dates),
     weekend_start,
     inclusive,
@@ -476,6 +477,7 @@ fn read_gantt(r : Reader) -> Gantt raise Refused {
       vert: solve.verts[i],
       start,
       end,
+      render: solve.done_render[i],
     })
   }
   if !g.tasks.is_empty() {
@@ -490,7 +492,7 @@ fn read_gantt(r : Reader) -> Gantt raise Refused {
 priv enum GSpec {
   GDate(Double)
   GAfter(Array[String])
-  GDur(Double, Bool)
+  GDur(Double)
   GCal(Int32)
   GUntil(Array[String])
   GPrev
@@ -506,7 +508,8 @@ priv struct GSolve {
   state : Array[Int32]
   done_start : Array[Double]
   done_end : Array[Double]
-  excl : (Bool, Array[Int32], Array[Double])
+  done_render : Array[Double]
+  excl : (Bool, Set[Int32], Set[Int32])
   weekend_start : Int32
   inclusive : Bool
 }
@@ -524,8 +527,6 @@ fn weekday_number(name : StringView) -> Int32? {
     _ => None
   }
 }
-
-///|
 
 ///|
 fn spec_ids(token : String) -> Array[String] raise Refused {
@@ -554,12 +555,8 @@ fn spec_of(
   } else if start {
     GDate(parse_date(format, token))
   } else {
-    let date : Double? = Some(parse_date(format, token)) catch { _ => None }
-    match date {
-      Some(d) => GDate(d)
-      // A length that does not parse is read over in Mermaid, and the task takes no time.
-      None => GDur(0, true)
-    }
+    // An end that is no date and no length cannot be drawn as Mermaid draws it.
+    GDate(parse_date(format, token))
   }
 }
 
@@ -568,15 +565,9 @@ fn GSolve::excluded(self : GSolve, day : Double) -> Bool {
   let whole = day.floor().to_int()
   let wd = weekday(whole)
   let weekend = wd == self.weekend_start || wd == (self.weekend_start + 1) % 7
-  let hit = (set : (Bool, Array[Int32], Array[Double])) => {
-    (set.0 && weekend) ||
-    set.1.contains(wd) ||
-    set.2.any(d => d.floor().to_int() == whole)
-  }
-  hit(self.excl)
+  let (weekends, days, dates) = self.excl
+  (weekends && weekend) || days.contains(wd) || dates.contains(whole)
 }
-
-///|
 
 ///|
 fn GSolve::extreme(
@@ -601,6 +592,32 @@ fn GSolve::extreme(
 }
 
 ///|
+/// Mermaid's `fixTaskDates`: from the day after the start, each excluded day pushes the
+/// end one day out (at most 10,000 times). The drawn end is the end before the last push.
+fn GSolve::fix_end(
+  self : GSolve,
+  start : Double,
+  end : Double,
+) -> (Double, Double) raise Refused {
+  let mut fixed = end
+  let mut render = end
+  let mut invalid = false
+  let mut day = start + 1
+  while day <= fixed {
+    if !invalid {
+      render = fixed
+    }
+    invalid = self.excluded(day)
+    if invalid {
+      fixed += 1
+      guard fixed - end <= 10000 else { raise Refused }
+    }
+    day += 1
+  }
+  (fixed, render)
+}
+
+///|
 fn GSolve::resolve(self : GSolve, i : Int32) -> (Double, Double) raise Refused {
   if self.state[i] == 2 {
     return (self.done_start[i], self.done_end[i])
@@ -616,42 +633,21 @@ fn GSolve::resolve(self : GSolve, i : Int32) -> (Double, Double) raise Refused {
     }
     _ => raise Refused
   }
-  let end = match self.ends[i] {
-    GDate(v) => if self.inclusive { v + 1 } else { v }
+  let (end, render) = match self.ends[i] {
+    GDate(v) => {
+      let end = if self.inclusive { v + 1 } else { v }
+      (end, end)
+    }
     GCal(months) => {
       let (y, m, d) = civil_from_days(start.floor().to_int())
       let total = y * 12 + m - 1 + months
       let (ny, nm) = (total / 12, total % 12 + 1)
       let day = d.min(days_in_month(ny, nm))
-      days_from_civil(ny, nm, day).to_double() + (start - start.floor())
+      let nominal = days_from_civil(ny, nm, day).to_double() +
+        (start - start.floor())
+      self.fix_end(start, nominal)
     }
-    GDur(days, whole) =>
-      if whole {
-        // Count the days that are not left out, beginning with the first day; the task
-        // ends when the counted days are over, at the same time of day it began.
-        let mut day = start.floor()
-        let mut left = days.to_int()
-        while left > 0 {
-          day += 1
-          if !self.excluded(day - 1) {
-            left -= 1
-          }
-          guard day - start < 73000 else { raise Refused }
-        }
-        let mut end = day + (start - start.floor())
-        // Days that are left out in the span are added at its end, as in Mermaid.
-        // A milestone is a point in time and is not moved.
-        if !self.flags[i].3 {
-          let mut extra = 0
-          while self.excluded(end) && extra <= 3700 {
-            end += 1
-            extra += 1
-          }
-        }
-        end
-      } else {
-        start + days
-      }
+    GDur(days) => self.fix_end(start, start + days)
     GUntil(ids) => {
       let mut end = self.extreme(ids, first=true)
       // It ends when the other task begins, or on the next day that is not left out.
@@ -661,11 +657,12 @@ fn GSolve::resolve(self : GSolve, i : Int32) -> (Double, Double) raise Refused {
         guard_count += 1
         guard guard_count <= 370 else { raise Refused }
       }
-      end
+      (end, end)
     }
     _ => raise Refused
   }
   guard end >= start else { raise Refused }
+  self.done_render[i] = render
   self.state[i] = 2
   self.done_start[i] = start
   self.done_end[i] = end
@@ -718,6 +715,7 @@ fn Gantt::diagram(self : Gantt, say : (Said) -> String) -> Diagram {
       hits[0]
     }
   }
+  let step = step.max((span / 199.0).ceil().to_int().max(1))
   let first_tick = self.first.floor()
   let tick_count = if self.tasks.is_empty() {
     0
@@ -734,7 +732,9 @@ fn Gantt::diagram(self : Gantt, say : (Said) -> String) -> Diagram {
   })
   let paints = bg_paints(self.tasks.length(), 3, (i, p) => {
     let task = self.tasks[i]
-    if task.vert {
+    if task.milestone {
+      @nb.Color::rgba(0, 0, 0, 0)
+    } else if task.vert {
       p.warning
     } else if task.crit {
       p.border_error
@@ -783,7 +783,7 @@ fn Gantt::diagram(self : Gantt, say : (Said) -> String) -> Diagram {
         box(
           x0 + (task.start - g.first) * day_w,
           cy - 7,
-          ((task.end - task.start) * day_w).max(3),
+          ((task.render - task.start) * day_w).max(3),
           14,
         )
       }
@@ -805,22 +805,29 @@ fn Gantt::diagram(self : Gantt, say : (Said) -> String) -> Diagram {
           (first_tick + k.to_double() * step.to_double() - g.first) * day_w
         (cx.max(w / 2 + 2), axis_y + axis_h / 2)
       })
+    let behind = (p : @widgets.Palette) => {
+      Array::make(tick_count, 0).mapi((k, _) => {
+        let x = x0 +
+          (first_tick + k.to_double() * step.to_double() - g.first) * day_w
+        seg(x, top, x, height - 2, 0.7, p.border)
+      })
+    }
     let strokes = (p : @widgets.Palette) => {
+      // A milestone is a diamond: two halves, each tapering out from its middle.
       let out : Array[@engine.Stroke] = []
-      // The marks of the milestones.
       rows.mapi((k, row) => {
         if row >= 0 && g.tasks[row].milestone {
           let task = g.tasks[row]
           let cx = x0 + ((task.start + task.end) / 2 - g.first) * day_w
           let cy = row_y[k] + row_h[k] / 2
-          out.push(seg(cx - 6, cy, cx + 6, cy, 12, p.accent).tapered(0))
-          out.push(seg(cx + 6, cy, cx - 6, cy, 12, p.accent).tapered(0))
+          out.push(seg(cx, cy, cx - 7, cy, 13, p.accent).tapered(0))
+          out.push(seg(cx, cy, cx + 7, cy, 13, p.accent).tapered(0))
         }
       })
       |> ignore
       out
     }
-    Placed::{ width, height, boxes, middles, strokes, }
+    Placed::{ width, height, boxes, middles, strokes, behind, }
   }
   let said = say(
     Gantt(sections=self.sections.length(), tasks=self.tasks.length()),

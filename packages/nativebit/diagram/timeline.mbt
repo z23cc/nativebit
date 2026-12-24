@@ -1,7 +1,6 @@
 ///|
 priv struct Period {
   name : String
-  section : Int32
   events : Array[String]
 }
 
@@ -9,13 +8,15 @@ priv struct Period {
 priv struct Timeline {
   mut title : String
   sections : Array[String]
+  /// How many times had been written when each part began.
+  after : Array[Int32]
   periods : Array[Period]
 }
 
 ///|
 fn read_timeline(r : Reader) -> Timeline raise Refused {
   guard r.take("timeline") else { raise Refused }
-  let t : Timeline = { title: "", sections: [], periods: [], }
+  let t : Timeline = { title: "", sections: [], after: [], periods: [], }
   if !r.is_done() {
     // The title, or the way it goes (`TD` here, or `LR` on its side), may stand on the
     // first line, as in Mermaid.
@@ -33,7 +34,6 @@ fn read_timeline(r : Reader) -> Timeline raise Refused {
       guard t.title.length() <= max_label else { raise Refused }
     }
   }
-  let mut section = -1
   for ;; {
     r.run(c => is_blank(c) || c is ('\n' | ';')) |> ignore
     guard r.at < r.text.length() else { break }
@@ -53,7 +53,7 @@ fn read_timeline(r : Reader) -> Timeline raise Refused {
           raise Refused
         }
         t.sections.push(name)
-        section = t.sections.length() - 1
+        t.after.push(t.periods.length())
       }
       "acctitle" => {
         guard r.skip_told(brace=false) else { raise Refused }
@@ -95,7 +95,7 @@ fn read_timeline(r : Reader) -> Timeline raise Refused {
           guard !(parts.length() > 1 && events.is_empty()) else {
             raise Refused
           }
-          t.periods.push({ name: parts[0], section, events, })
+          t.periods.push({ name: parts[0], events, })
         }
       }
     }
@@ -113,12 +113,18 @@ fn Timeline::diagram(self : Timeline, say : (Said) -> String) -> Diagram {
   // Reading order: a part, then its times with their events.
   let rows : Array[Int32] = [] // a part is -2 - its index, a time its own index
   let seen : Array[Int32] = []
+  // Every written part gets its row, also one without times of its own.
+  let mut begun = 0
+  let begin = (s : Int32) => {
+    seen.push(s)
+    rows.push(-2 - s)
+    let name = self.sections[s]
+    texts.push(chart_label(name, size=12.0, muted=true, width=300, said=name))
+  }
   for i, period in self.periods {
-    if period.section >= 0 && !seen.contains(period.section) {
-      seen.push(period.section)
-      rows.push(-2 - period.section)
-      let name = self.sections[period.section]
-      texts.push(chart_label(name, size=12.0, muted=true, width=300, said=name))
+    while begun < self.sections.length() && self.after[begun] <= i {
+      begin(begun)
+      begun += 1
     }
     rows.push(i)
     let said = say(Period(period.name, period.events))
@@ -129,7 +135,12 @@ fn Timeline::diagram(self : Timeline, say : (Said) -> String) -> Diagram {
       texts.push(chart_label(event, size=12.0, width=300))
     })
   }
-  let paints = bg_paints(self.periods.length(), 5, (_, p) => p.accent)
+  while begun < self.sections.length() {
+    begin(begun)
+    begun += 1
+  }
+  let paints = bg_paints(seen.length(), 0, (_, p) => p.bg_hover)
+  paints.append(bg_paints(self.periods.length(), 5, (_, p) => p.accent))
   let tl = self
   let place : (Array[(Double, Double)]) -> Placed raise Refused = sizes => {
     let title_h = if tl.title != "" { sizes[0].1 + 10 } else { 0.0 }
@@ -141,6 +152,7 @@ fn Timeline::diagram(self : Timeline, say : (Said) -> String) -> Diagram {
       kinds.push(0)
       centers.push(sizes[0].1 / 2 + 2)
     }
+    let bands : Array[Box] = []
     let dots : Array[Box] = []
     let mut time_w = 40.0
     let mut event_w = 60.0
@@ -149,6 +161,7 @@ fn Timeline::diagram(self : Timeline, say : (Said) -> String) -> Diagram {
     for row in rows {
       if row < 0 {
         let h = sizes[ti].1 + 6
+        bands.push(box(0, y, 0, h))
         kinds.push(1)
         centers.push(y + h / 2)
         y += h + 6
@@ -156,9 +169,15 @@ fn Timeline::diagram(self : Timeline, say : (Said) -> String) -> Diagram {
       } else {
         let period = tl.periods[row]
         time_w = time_w.max(sizes[ti].0)
+        // A time without events stands on its own line, by its own size.
+        let first_h = if period.events.is_empty() {
+          sizes[ti].1.max(16)
+        } else {
+          sizes[ti + 1].1.max(16)
+        }
         kinds.push(2)
-        centers.push(y + sizes[ti + 1].1.max(16) / 2)
-        dots.push(box(0, y + sizes[ti + 1].1.max(16) / 2 - 4, 9, 9))
+        centers.push(y + first_h / 2)
+        dots.push(box(0, y + first_h / 2 - 4, 9, 9))
         for e in 0..<period.events.length() {
           let h = sizes[ti + 1 + e].1.max(16)
           event_w = event_w.max(sizes[ti + 1 + e].0)
@@ -166,12 +185,18 @@ fn Timeline::diagram(self : Timeline, say : (Said) -> String) -> Diagram {
           centers.push(y + h / 2)
           y += h + 4
         }
+        if period.events.is_empty() {
+          y += first_h + 4
+        }
         y += 6
         ti += 1 + period.events.length()
       }
     }
     let axis_x = time_w + 34
     let width = axis_x + 16 + event_w + 8
+    for i, band in bands {
+      bands[i] = { ..band, w: width, }
+    }
     for i, dot in dots {
       dots[i] = { ..dot, x: axis_x - 4, }
     }
@@ -184,16 +209,21 @@ fn Timeline::diagram(self : Timeline, say : (Said) -> String) -> Diagram {
       }
       (x, centers[i])
     })
-    let strokes = (p : @widgets.Palette) => {
-      let out = []
-      if !dots.is_empty() {
-        let first = dots[0].y + 4
-        let last = dots[dots.length() - 1].y + 4
-        out.push(seg(axis_x, first - 6, axis_x, last + 6, 1.4, p.text_muted))
-      }
-      out
+    let behind = (p : @widgets.Palette) => {
+      Array::make(if dots.is_empty() { 0 } else { 1 }, 0).map(_ => {
+        seg(
+          axis_x,
+          dots[0].y - 2,
+          axis_x,
+          dots[dots.length() - 1].y + 10,
+          1.4,
+          p.text_muted,
+        )
+      })
     }
-    Placed::{ width, height: y + 2, boxes: dots, middles, strokes, }
+    let boxes = bands
+    boxes.append(dots)
+    Placed::{ width, height: y + 2, boxes, middles, strokes: _ => [], behind, }
   }
   let said = say(Timeline(periods=self.periods.length()))
   { said, texts, groups: [], paints, place, }

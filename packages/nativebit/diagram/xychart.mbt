@@ -60,6 +60,20 @@ priv struct Xy {
 }
 
 ///|
+/// The ticks of a numeric axis: a 1, 2 or 5 step inside the asked range, never widened.
+fn x_ticks(min : Double, max : Double) -> Array[Double] {
+  guard max > min else { return [min] }
+  let (_, step, _) = nice_scale(min, max)
+  let out = []
+  let mut v = (min / step).ceil() * step
+  while v <= max + step * 0.001 {
+    out.push(v)
+    v += step
+  }
+  out
+}
+
+///|
 fn bracket_list(text : StringView) -> Array[String] raise Refused {
   let t = text.trim()
   guard t.has_prefix("[") && t.has_suffix("]") else { raise Refused }
@@ -241,16 +255,10 @@ fn Xy::diagram(self : Xy, say : (Said) -> String) -> Diagram {
   }
   let first_cat = texts.length()
   // What stands under the points: their names, numbers of a range, or their count.
-  let (lo_x, step_x, count_x) = match self.x_range {
-    Some((a, b)) => nice_scale(a, b)
-    None => (0.0, 1.0, 0)
-  }
   if !self.cats.is_empty() {
     self.cats.each(c => push(c, 11.0, 90, true, ""))
-  } else if self.x_range is Some(_) {
-    Array::make(count_x + 1, 0)
-    .mapi((k, _) => lo_x + step_x * k.to_double())
-    .each(v => push(show_number(v), 10.0, 70, true, ""))
+  } else if self.x_range is Some((a, b)) {
+    x_ticks(a, b).each(v => push(show_number(v), 10.0, 70, true, ""))
   } else {
     Array::make(n, 0)
     .mapi((i, _) => (i + 1).to_string())
@@ -259,7 +267,11 @@ fn Xy::diagram(self : Xy, say : (Said) -> String) -> Diagram {
   let cat_count = texts.length() - first_cat
   self.series.mapi((i, s) => {
     push(
-      "",
+      if self.series.length() >= 2 {
+        s.title
+      } else {
+        ""
+      },
       11.0,
       90,
       true,
@@ -294,9 +306,20 @@ fn Xy::diagram(self : Xy, say : (Said) -> String) -> Diagram {
     .mapi((i, s) => if s.bar { i } else { -1 })
     .filter(i => i >= 0)
   let bars = bar_rows.length()
-  let paints = bg_paints(n * bars, 0, (i, p) => {
-    series_color(p, bar_rows[i % bars])
-  })
+  let named = self.series
+    .mapi((i, s) => if s.title != "" { i } else { -1 })
+    .filter(i => i >= 0)
+  let paints = bg_paints(
+    n * bars + (if named.length() >= 2 { named.length() } else { 0 }),
+    0,
+    (i, p) => {
+      if i < n * bars {
+        series_color(p, bar_rows[i % bars])
+      } else {
+        series_color(p, named[i - n * bars])
+      }
+    },
+  )
   let title_at = if self.title != "" { 1 } else { 0 }
   let xy = self
   let place : (Array[(Double, Double)]) -> Placed raise Refused = sizes => {
@@ -317,7 +340,11 @@ fn Xy::diagram(self : Xy, say : (Said) -> String) -> Diagram {
       (n.to_double() * 64).max(160)
     }
     let len_v = if horiz { 340.0 } else { 220.0 }
-    let top_a = title_h + (if horiz { 20.0 } else { 22.0 })
+    let legend = xy.series.any(s => s.title != "") &&
+      xy.series.filter(s => s.title != "").length() >= 2
+    let top_a = title_h +
+      (if horiz { 20.0 } else { 22.0 }) +
+      (if legend { 16.0 } else { 0.0 })
     let at_value = (v : Double) => (v.clamp(min=lo, max=hi) - lo) / (hi - lo)
     let frac = (i : Int32) => {
       if !xy.cats.is_empty() || xy.x_range is None || n == 1 {
@@ -387,7 +414,13 @@ fn Xy::diagram(self : Xy, say : (Said) -> String) -> Diagram {
     }
     Array::make(cat_count, 0)
     .mapi((ci, _) => {
-      let (x, y) = pt(frac(ci), 0)
+      // A numeric axis places its ticks by their value in the asked range.
+      let f = if xy.x_range is Some((a, b)) && xy.cats.is_empty() && b > a {
+        (x_ticks(a, b)[ci] - a) / (b - a)
+      } else {
+        frac(ci)
+      }
+      let (x, y) = pt(f, 0)
       if horiz {
         (plot_a - 8 - sizes[first_cat + ci].0 / 2, y)
       } else {
@@ -395,7 +428,21 @@ fn Xy::diagram(self : Xy, say : (Said) -> String) -> Diagram {
       }
     })
     .each(m => middles.push(m))
-    xy.series.each(_ => middles.push(pt(0, 0)))
+    let mut lx = plot_a +
+      (if xy.y_title != "" { sizes[title_at].0 + 16 } else { 0.0 })
+    xy.series
+    .mapi((si, s) => {
+      if legend && s.title != "" {
+        let w = sizes[first_cat + cat_count + si].0
+        boxes.push(box(lx, title_h + 5, 10, 10))
+        let m = (lx + 16 + w / 2, title_h + 10)
+        lx += 16 + w + 18
+        m
+      } else {
+        pt(0, 0)
+      }
+    })
+    .each(m => middles.push(m))
     Array::make(count + 1, 0)
     .mapi((k, _) => {
       let (x, y) = pt(0, lo + step * k.to_double())
@@ -411,25 +458,48 @@ fn Xy::diagram(self : Xy, say : (Said) -> String) -> Diagram {
     } else {
       (plot_a + len_a + 14, top_a + len_v + 48)
     }
-    let strokes = (p : @widgets.Palette) => {
+    // Series are drawn in the order of the source: a line stands over the bars before
+    // it and under the bars after it; grid lines and the zero line stay behind.
+    let bar_at = xy.series
+      .mapi((i, s) => if s.bar { i } else { 999 })
+      .fold(init=999, (a, v) => a.min(v))
+    let line_of = (si : Int32, s : Series, p : @widgets.Palette) => {
+      let color = series_color(p, si)
+      let pts = s.values.mapi((ci, v) => pt(frac(ci), v))
+      pts[1:].mapi((i, q) => seg(pts[i].0, pts[i].1, q.0, q.1, 1.8, color)) +
+      pts.map(q => seg(q.0, q.1, q.0, q.1, 7, color).round_ends())
+    }
+    let behind = (p : @widgets.Palette) => {
       let out : Array[@engine.Stroke] = []
+      Array::make(count + 1, 0)
+      .mapi((k, _) => {
+        let (x0, y0) = pt(0, lo + step * k.to_double())
+        let (x1, y1) = pt(1, lo + step * k.to_double())
+        seg(x0, y0, x1, y1, 0.7, p.border)
+      })
+      .each(g => out.push(g))
       let (zx0, zy0) = pt(0, 0)
       let (zx1, zy1) = pt(1, 0)
       out.push(seg(zx0, zy0, zx1, zy1, 1.1, p.text_muted))
       xy.series.mapi((si, s) => {
-        if !s.bar {
-          let color = series_color(p, si)
-          let pts = s.values.mapi((ci, v) => pt(frac(ci), v))
-          pts[1:]
-          .mapi((i, q) => seg(pts[i].0, pts[i].1, q.0, q.1, 1.8, color))
-          .each(line => out.push(line))
-          pts.each(q => out.push(seg(q.0, q.1, q.0, q.1, 7, color).round_ends()))
+        if !s.bar && si < bar_at {
+          line_of(si, s, p).each(line => out.push(line))
         }
       })
       |> ignore
       out
     }
-    Placed::{ width, height, boxes, middles, strokes, }
+    let strokes = (p : @widgets.Palette) => {
+      let out : Array[@engine.Stroke] = []
+      xy.series.mapi((si, s) => {
+        if !s.bar && si >= bar_at {
+          line_of(si, s, p).each(line => out.push(line))
+        }
+      })
+      |> ignore
+      out
+    }
+    Placed::{ width, height, boxes, middles, strokes, behind, }
   }
   let said = say(Xy(series=self.series.length(), points=n))
   { said, texts, groups: [], paints, place, }

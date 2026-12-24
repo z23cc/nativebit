@@ -33,7 +33,7 @@ fn mind_lines(source : String) -> Array[(Int32, String)] raise Refused {
           if acc.1 && c == ' ' {
             (acc.0 + 1, true)
           } else if acc.1 && c == '\t' {
-            (acc.0 + 2, true)
+            (acc.0 + 1, true)
           } else {
             (acc.0, false)
           }
@@ -95,6 +95,17 @@ fn mind_node(text : String) -> String raise Refused {
       at + open.length() <= text.length() - close.length() {
       let inner = text[at + open.length():text.length() -
         (if text.has_suffix(close) { close.length() } else { 1 })]
+      // A quoted label may itself hold brackets; it is one token.
+      let quoted = inner.trim()
+      if quoted.has_prefix("\"") {
+        let r : Reader = { text: quoted.to_array(), at: 0, }
+        if r.take("\"") {
+          let word = r.run(c => c != '"')
+          if r.take("\"") && r.is_done() {
+            return clean(word)
+          }
+        }
+      }
       // Brackets within the label mean the outer ones are no brackets at all.
       if !inner.contains_char('(') &&
         !inner.contains_char(')') &&
@@ -162,14 +173,12 @@ fn Mindmap::diagram(self : Mindmap, say : (Said) -> String) -> Diagram {
       label: "",
       way: To,
     })
-    {
-      text: node.label,
-      size: 12.0,
-      muted: false,
-      width: 160,
-      said: say(Node(node.label, links)),
-      within: -1,
-    }
+    chart_label(
+      node.label,
+      size=12.0,
+      width=160,
+      said=say(Node(node.label, links)),
+    )
   })
   let paints = bg_paints(self.nodes.length(), 6, (i, p) => {
     series_color(p, i % 6)
@@ -218,7 +227,7 @@ fn Mindmap::diagram(self : Mindmap, say : (Said) -> String) -> Diagram {
       height = height.max(b.y + b.h + 8)
       width = width.max(b.x + b.w + 8)
     }
-    let strokes = (p : @widgets.Palette) => {
+    let behind = (p : @widgets.Palette) => {
       let out = []
       for i, node in m.nodes {
         let from = boxes[i]
@@ -239,7 +248,7 @@ fn Mindmap::diagram(self : Mindmap, say : (Said) -> String) -> Diagram {
       }
       out
     }
-    Placed::{ width, height, boxes, middles, strokes, }
+    Placed::{ width, height, boxes, middles, strokes: _ => [], behind, }
   }
   let said = say(Mindmap(nodes=self.nodes.length()))
   { said, texts, groups: [], paints, place, }

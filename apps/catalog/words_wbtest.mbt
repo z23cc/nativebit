@@ -1220,6 +1220,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Pricey
       #|Region
       #|Steady
+      #|Target
       #|orders
       #|string
       #|tracks
@@ -1259,10 +1260,10 @@ test "only application text remains in Latin script across the catalog" {
       #|parcel_id
       #|sums to 1
       #|sums to ￼
+      #|#2 on shop
+      #|#3 on main
       #|4. Refused
       #|First shop
-      #|c2 on shop
-      #|c3 on main
       #|scanned_at
       #|+dispatch()
       #|3. Accepted
@@ -1358,11 +1359,11 @@ test "only application text remains in Latin script across the catalog" {
       #|Send a reminder → Cart
       #|Shop → Goods, → People
       #|Web shop → 访客: 5. 显示结果
-      #|bar 1: 40, 70, 95, 110
       #|访客 → Web shop: 1. 提交订单
       #|Goods → Fresh, → Packed
+      #|Orders: 40, 70, 95, 110
+      #|Target: 30, 55, 80, 100
       #|Truffle oil: [0.9, 0.3]
-      #|line 2: 30, 55, 80, 100
       #|People → Staff, → Guests
       #|Pick the next experiment
       #|Quadrant chart, 2 points

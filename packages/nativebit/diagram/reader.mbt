@@ -30,6 +30,13 @@ priv struct Reader {
 }
 
 ///|
+/// Whether settings before a chart rename or move its main branch. Every other key says how a
+/// chart looks, and Mermaid reads over keys it does not know.
+fn moves_branch(settings : StringView) -> Bool {
+  settings.contains("mainBranchName") || settings.contains("mainBranchOrder")
+}
+
+///|
 /// The text without what says nothing about the diagram itself: front matter, directives and
 /// comments.
 fn Reader::new(source : String) -> Reader raise Refused {
@@ -38,6 +45,7 @@ fn Reader::new(source : String) -> Reader raise Refused {
   let parts = source.split("%%{").to_array()
   for i in 1..<parts.length() {
     guard parts[i].find("}%%") is Some(end) else { raise Refused }
+    guard !moves_branch(parts[i][:end]) else { raise Refused }
     parts[i] = parts[i][end + 3:]
   }
   let kept = []
@@ -47,12 +55,42 @@ fn Reader::new(source : String) -> Reader raise Refused {
     if line == "---" && (in_front || kept.is_empty()) {
       in_front = !in_front
     } else if in_front {
-      continue
+      guard !moves_branch(line) else { raise Refused }
     } else if !line.has_prefix("%%") && !(line.is_empty() && kept.is_empty()) {
       kept.push(line.to_owned())
     }
   }
   { text: kept.join("\n").to_array(), at: 0, }
+}
+
+///|
+/// The first stand of `mark` outside a quoted stretch, or -1 where there is none.
+fn outside_quotes(text : String, mark : Char) -> Int32 {
+  let mut quoted = false
+  for i, c in text.to_array() {
+    if c == '"' {
+      quoted = !quoted
+    } else if c == mark && !quoted {
+      return i
+    }
+  }
+  -1
+}
+
+///|
+/// The last stand of `mark` outside a quoted stretch before `end`, or -1.
+fn last_outside_quotes(text : String, mark : Char, end : Int32) -> Int32 {
+  let mut quoted = false
+  let mut found = -1
+  let chars = text.to_array()
+  for i in 0..<end.min(chars.length()) {
+    if chars[i] == '"' {
+      quoted = !quoted
+    } else if chars[i] == mark && !quoted {
+      found = i
+    }
+  }
+  found
 }
 
 ///|

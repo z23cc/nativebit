@@ -592,7 +592,14 @@ fn Rows::placed(self : Rows, xs : Array[Double]) -> Placed {
     out
   }
   let width = self.spans.fold(init=0.0, (x, s) => x.max(xs[s.last] + s.right))
-  { width: width + 2, height: self.y + 2, boxes, middles, strokes, }
+  {
+    width: width + 2,
+    height: self.y + 2,
+    boxes,
+    middles,
+    strokes,
+    behind: _ => [],
+  }
 }
 
 ///|

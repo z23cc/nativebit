@@ -77,9 +77,10 @@ fn read_quadrant(r : Reader) -> Quadrant raise Refused {
     guard q.points.length() < max_nodes else { raise Refused }
     let line = r.statement()
     // The colon that goes with the place in brackets (a class may stand before it).
-    guard line.find("[") is Some(open) else { raise Refused }
-    let colon = line[:open].rev_find(":")
-    guard colon is Some(at) else { raise Refused }
+    let open = outside_quotes(line, '[')
+    guard open >= 0 else { raise Refused }
+    let at = last_outside_quotes(line, ':', open)
+    guard at >= 0 else { raise Refused }
     let name = bare(line[:at].split(":::").to_array()[0].trim())
     let rest = line[at + 1:].trim()
     guard rest.has_prefix("[") && rest.find("]") is Some(close) else {
@@ -125,36 +126,131 @@ fn Quadrant::diagram(self : Quadrant, say : (Said) -> String) -> Diagram {
   let place : (Array[(Double, Double)]) -> Placed raise Refused = sizes => {
     let title_h = if base > 0 { sizes[0].1 + 8 } else { 0.0 }
     let side = 280.0
-    let left = 44.0
+    let left = sizes[base + 2].0.max(sizes[base + 3].0) + 12
     let top = title_h + 20
     let middles = []
     if base > 0 {
-      middles.push(((left + side) / 2 + 20, sizes[0].1 / 2 + 2))
+      middles.push((left + side / 2, sizes[0].1 / 2 + 2))
     }
     // x words below the plot, y words beside it, the quarters in their corners.
     middles.push((left + sizes[base].0 / 2, top + side + 16))
     middles.push((left + side - sizes[base + 1].0 / 2, top + side + 16))
     middles.push((sizes[base + 2].0 / 2 + 2, top + side - 6))
     middles.push((sizes[base + 3].0 / 2 + 2, top + 12))
-    let corners = [
-      (left + side * 0.75, top + side * 0.25),
-      (left + side * 0.25, top + side * 0.25),
-      (left + side * 0.25, top + side * 0.75),
-      (left + side * 0.75, top + side * 0.75),
-    ]
-    corners.each(c => middles.push(c))
+    let name_at = (k : Int32) => {
+      let (w, h) = sizes[base + 4 + k]
+      match k {
+        0 => (left + side - w / 2 - 10, top + h / 2 + 8)
+        1 => (left + w / 2 + 10, top + h / 2 + 8)
+        2 => (left + w / 2 + 10, top + side - h / 2 - 8)
+        _ => (left + side - w / 2 - 10, top + side - h / 2 - 8)
+      }
+    }
     let boxes = q.points.map(point => {
       box(left + point.x * side - 5, top + (1 - point.y) * side - 5, 10, 10)
     })
+    let hits = (r : Box) => {
+      boxes.any(b => {
+        r.x < b.x + b.w && b.x < r.x + r.w && r.y < b.y + b.h && b.y < r.y + r.h
+      })
+    }
+    let names : Array[Box] = []
+    for k in 0..<4 {
+      let (w, h) = sizes[base + 4 + k]
+      let (x, y) = name_at(k)
+      let centre = (
+        left + side * (if k == 0 || k == 3 { 0.75 } else { 0.25 }),
+        top + side * (if k < 2 { 0.25 } else { 0.75 }),
+      )
+      let alt = (
+        x,
+        if k < 2 {
+          top + side / 2 - h / 2 - 8
+        } else {
+          top + side / 2 + h / 2 + 8
+        },
+      )
+      let (x, y) = if w > 0 && hits(box(x - w / 2, y - h / 2, w, h)) {
+        if hits(box(alt.0 - w / 2, alt.1 - h / 2, w, h)) {
+          centre
+        } else {
+          alt
+        }
+      } else {
+        (x, y)
+      }
+      middles.push((x, y))
+      if w > 0 {
+        names.push(box(x - w / 2, y - h / 2, w, h))
+      }
+    }
+    let taken : Array[Box] = []
     q.points
     .mapi((i, point) => {
-      (
-        left + point.x * side + 10 + sizes[base + 8 + i].0 / 2,
-        top + (1 - point.y) * side,
-      )
+      let (w, h) = sizes[base + 8 + i]
+      let (x, y) = (left + point.x * side, top + (1 - point.y) * side)
+      let tries : Array[(Double, Double)] = []
+      [10.0, 26.0].each(dx => {
+        [0.0, 6.0, 12.0, 24.0].each(dy => {
+          tries.push((x + dx + w / 2, y + dy + h / 2))
+          tries.push((x + dx + w / 2, y - dy - h / 2))
+          tries.push((x - dx - w / 2, y + dy + h / 2))
+          tries.push((x - dx - w / 2, y - dy - h / 2))
+        })
+      })
+      let area = (m : (Double, Double)) => {
+        let r = box(m.0 - w / 2, m.1 - h / 2, w, h)
+        let over = (n : Box) => {
+          let dx = (r.x + r.w).min(n.x + n.w) - r.x.max(n.x)
+          let dy = (r.y + r.h).min(n.y + n.h) - r.y.max(n.y)
+          if dx > 0 && dy > 0 {
+            dx * dy
+          } else {
+            0.0
+          }
+        }
+        let bad = names.fold(init=0.0, (a, n) => a + over(n)) +
+          taken.fold(init=0.0, (a, n) => a + over(n)) +
+          boxes.fold(init=0.0, (a, n) => a + over(n))
+        let cross = (
+            r.x < left + side / 2 + 1 &&
+            left + side / 2 - 1 < r.x + r.w &&
+            r.y > top &&
+            r.y < top + side
+          ) ||
+          (
+            r.y < top + side / 2 + 1 &&
+            top + side / 2 - 1 < r.y + r.h &&
+            r.x > left &&
+            r.x < left + side
+          )
+        if cross ||
+          m.0 - w / 2 < left + 1 ||
+          m.0 + w / 2 > left + side - 1 ||
+          m.1 - h / 2 < top + 1 ||
+          m.1 + h / 2 > top + side - 1 {
+          bad + 1000000.0
+        } else {
+          bad
+        }
+      }
+      let clean = tries.filter(t => area(t) == 0.0)
+      let m = if !clean.is_empty() {
+        clean[0]
+      } else {
+        tries.fold(init=tries[0], (best, t) => {
+          if area(t) < area(best) {
+            t
+          } else {
+            best
+          }
+        })
+      }
+      taken.push(box(m.0 - w / 2, m.1 - h / 2, w, h))
+      m
     })
     .each(m => middles.push(m))
-    let strokes = (p : @widgets.Palette) => {
+    let behind = (p : @widgets.Palette) => {
       [
         seg(left, top, left + side, top, 1, p.text_muted),
         seg(left, top + side, left + side, top + side, 1, p.text_muted),
@@ -169,7 +265,8 @@ fn Quadrant::diagram(self : Quadrant, say : (Said) -> String) -> Diagram {
       height: top + side + 30,
       boxes,
       middles,
-      strokes,
+      strokes: _ => [],
+      behind,
     }
   }
   let said = say(Quadrant(points=self.points.length()))

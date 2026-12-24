@@ -313,8 +313,8 @@ let diagram_text : String =
   #|  title "Orders per month"
   #|  x-axis [Jan, Feb, Mar, Apr]
   #|  y-axis "Orders" 0 --> 120
-  #|  bar [40, 70, 95, 110]
-  #|  line [30, 55, 80, 100]
+  #|  bar "Orders" [40, 70, 95, 110]
+  #|  line "Target" [30, 55, 80, 100]
   #|```
   #|
   #|What it cannot draw stays as it was written:

@@ -74,8 +74,11 @@ fn Git::commit(
   let head = self.heads[self.at]
   let parents = if head < 0 { [] } else { [head] }
   let named = id != ""
-  let id = if named { id } else { "c\{self.commits.length() + 1}" }
-  guard !self.commits.any(c => c.id == id) else { raise Refused }
+  // An unnamed commit gets a name no source can write, so a later `id: "c1"` is free.
+  let id = if named { id } else { "#\{self.commits.length() + 1}" }
+  guard !named || !self.commits.any(c => c.named && c.id == id) else {
+    raise Refused
+  }
   self.commits.push({ id, named, branch: self.at, tag, kind, pick, parents, })
   self.heads[self.at] = self.commits.length() - 1
 }
@@ -174,15 +177,20 @@ fn read_git(r : Reader) -> Git raise Refused {
       "cherry-pick" => {
         let (id, tag, _, parent) = git_options(r.statement())
         guard id != "" else { raise Refused }
+        // Only a name the source wrote can be picked; a merge needs its parent named.
         let from = g.commits
-          .mapi((i, c) => if c.id == id { i } else { -1 })
+          .mapi((i, c) => if c.named && c.id == id { i } else { -1 })
           .fold(init=-1, (a, v) => a.max(v))
-        guard from >= 0 else { raise Refused }
+        guard from >= 0 &&
+          g.commits[from].branch != g.at &&
+          (parent != "" || g.commits[from].parents.length() <= 1) else {
+          raise Refused
+        }
         // With a parent, the parent commit is the one that is picked.
         let mut pick = from
         if parent != "" {
           pick = g.commits[from].parents.fold(init=-1, (a, at) => {
-            if g.commits[at].id == parent {
+            if g.commits[at].named && g.commits[at].id == parent {
               at
             } else {
               a
@@ -242,7 +250,7 @@ fn Git::diagram(self : Git, say : (Said) -> String) -> Diagram {
       say(Commit(commit.id, self.branches[commit.branch]))
     }
     texts.push(
-      chart_label(label, size=11.0, muted=commit.tag == "", width=120, said~),
+      chart_label(label, size=11.0, muted=commit.tag == "", width=400, said~),
     )
   })
   let paints = bg_paints(self.commits.length(), 8, (i, p) => {
@@ -255,8 +263,11 @@ fn Git::diagram(self : Git, say : (Said) -> String) -> Diagram {
   let g = self
   let place : (Array[(Double, Double)]) -> Placed raise Refused = sizes => {
     let lane_gap = 44.0
-    let step = 52.0
-    let head = if g.vertical { 26.0 } else { 22.0 }
+    let wide = sizes[g.branches.length():].fold(init=52.0, (a, sz) => {
+      a.max(sz.0 + 14)
+    })
+    let step = if g.vertical { 52.0 } else { wide }
+    let head = if g.vertical { 30.0 } else { 22.0 }
     let label_w = sizes[:g.branches.length()].fold(init=50.0, (a, s) => {
       a.max(s.0)
     })
@@ -304,7 +315,7 @@ fn Git::diagram(self : Git, say : (Said) -> String) -> Diagram {
     } else {
       (side + along + 20, head + across + 16)
     }
-    let strokes = (p : @widgets.Palette) => {
+    let behind = (p : @widgets.Palette) => {
       let out = []
       for i, commit in g.commits {
         let (x, y) = at(i)
@@ -322,14 +333,21 @@ fn Git::diagram(self : Git, say : (Said) -> String) -> Diagram {
             out.push(curve((px, py), b, c, (x, y), 1.6, color))
           }
         }
+      }
+      out
+    }
+    let strokes = (p : @widgets.Palette) => {
+      let out = []
+      for i, commit in g.commits {
         if commit.kind == 1 {
+          let (x, y) = at(i)
           out.push(seg(x - 4, y - 4, x + 4, y + 4, 1.6, p.bg_surface))
           out.push(seg(x - 4, y + 4, x + 4, y - 4, 1.6, p.bg_surface))
         }
       }
       out
     }
-    Placed::{ width, height, boxes, middles, strokes, }
+    Placed::{ width, height, boxes, middles, strokes, behind, }
   }
   let said = say(
     Git(commits=self.commits.length(), branches=self.branches.length()),

@@ -271,13 +271,9 @@ void nb_reconcile_locked(NbWinTsfState *st, NbEmit &out) {
   const bool is_marked = (m.marked_start >= 0);
   const int32_t old_len = nb_len(b);
   const int32_t new_len = nb_len(m);
-  int32_t p = 0;
-  while (p < old_len && p < new_len && b.text[static_cast<size_t>(p)] == m.text[static_cast<size_t>(p)]) p++;
-  int32_t s = 0;
-  while (s < old_len - p && s < new_len - p &&
-         b.text[static_cast<size_t>(old_len - 1 - s)] == m.text[static_cast<size_t>(new_len - 1 - s)]) {
-    s++;
-  }
+  const NbSharedEnds ends = nb_win_shared_ends(b.text, m.text);
+  const int32_t p = ends.head;
+  const int32_t s = ends.tail;
   const bool text_diff = (p != old_len || p != new_len);
   const int32_t delta = new_len - old_len;
   std::vector<std::vector<uint8_t>> interps;

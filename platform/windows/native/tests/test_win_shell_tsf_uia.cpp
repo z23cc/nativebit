@@ -329,6 +329,26 @@ void test_vk_mapping(int64_t app) {
   nb_host_window_destroy(w);
 }
 
+// The input method's text is sent as the part that differs, which has to be text by itself.
+void test_shared_ends() {
+  const auto shared = [](std::u16string_view from, std::u16string_view to, int32_t head, int32_t tail) {
+    const NbSharedEnds ends = nb_win_shared_ends(
+        std::vector<uint16_t>(from.begin(), from.end()), std::vector<uint16_t>(to.begin(), to.end()));
+    CHECK(ends.head == head && ends.tail == tail);
+  };
+  shared(u"", u"", 0, 0);
+  shared(u"abc", u"abc", 3, 0);
+  shared(u"abc", u"axc", 1, 1);
+  shared(u"aa", u"aaa", 2, 0);
+  // The first unit is the same in both.
+  shared(u"a\U0001F600b", u"a\U0001F601b", 1, 1);
+  // The second one is.
+  shared(u"a\U0001F600b", u"a\U00020200b", 1, 1);
+  shared(u"\U0001F600\U0001F601", u"\U0001F601", 0, 2);
+  shared(u"\U0001F600", u"\U0001F600\U0001F600", 2, 0);
+  shared(u"\U0001F600", u"\U0001F600", 2, 0);
+}
+
 // --- (3) Retry geometry proof ------------------------------------------------------------------
 void test_retry_geometry(int64_t app) {
   const int64_t w = nb_win_test_create_logical_window(app, 800, 600, 1.0f);
@@ -2383,6 +2403,7 @@ int main() {
   CHECK(app != 0);
   test_focus_barrier(app);
   test_vk_mapping(app);
+  test_shared_ends();
   test_retry_geometry(app);
   test_uia(app);
   test_uia_v2(app);

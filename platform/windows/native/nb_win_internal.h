@@ -231,6 +231,24 @@ bool nb_win_tsf_handle_imm_message(
     LPARAM lparam,
     LRESULT *out_result);
 
+// How many units two texts share at their start and, after those, at their end. A surrogate pair is
+// never cut: many emoji have the same first unit, and half a pair is not text.
+struct NbSharedEnds {
+  int32_t head;
+  int32_t tail;
+};
+inline NbSharedEnds nb_win_shared_ends(const std::vector<uint16_t> &from, const std::vector<uint16_t> &to) {
+  const size_t least = from.size() < to.size() ? from.size() : to.size();
+  size_t head = 0;
+  while (head < least && from[head] == to[head]) head++;
+  if (head == from.size() && head == to.size()) return {static_cast<int32_t>(head), 0};
+  if (head > 0 && (from[head - 1] & 0xFC00U) == 0xD800U) head--;
+  size_t tail = 0;
+  while (tail < least - head && from[from.size() - 1 - tail] == to[to.size() - 1 - tail]) tail++;
+  if (tail > 0 && (from[from.size() - tail] & 0xFC00U) == 0xDC00U) tail--;
+  return {static_cast<int32_t>(head), static_cast<int32_t>(tail)};
+}
+
 // Implemented in `nb_win_uia.cpp` (Lane B)
 void nb_win_uia_init_window(NbWinWindowContext *win);
 void nb_win_uia_shutdown_window(NbWinWindowContext *win);

@@ -77,7 +77,7 @@ fn Ui::color_track(
   // Remove moving coordinates from the canvas dependency.
   let fixed = sc.memo(() => {
     if !area && ch == Hue && (space == Hsl || space == Hsb) {
-      return {
+      return ColorChannels::{
         space,
         x: 0,
         y: 100,

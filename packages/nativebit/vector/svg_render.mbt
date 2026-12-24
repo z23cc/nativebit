@@ -374,3 +374,12 @@ pub fn Svg::render(
   original.dirty = c.dirty
   work.left >= 0
 }
+
+///|
+fn color(s : String, current : @nb.Color) -> @nb.Color {
+  if s.trim().to_lower() == "currentcolor" {
+    current
+  } else {
+    @nb.parse_color(s).unwrap_or(@nb.Color::rgb(0, 0, 0))
+  }
+}

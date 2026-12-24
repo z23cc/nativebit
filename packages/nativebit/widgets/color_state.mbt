@@ -93,7 +93,7 @@ fn ColorChannels::get(self : ColorChannels, ch : ColorChannel) -> Double {
 ///|
 fn ColorChannels::fraction(self : ColorChannels, ch : ColorChannel) -> Double {
   let (low, high) = ch.bounds()
-  color_unit((self.get(ch) - low) / (high - low))
+  ((self.get(ch) - low) / (high - low)).clamp(min=0, max=1)
 }
 
 ///|
@@ -318,7 +318,7 @@ fn ColorPicker::finish(self : ColorPicker, commit : Bool) -> Unit {
   if save &&
     s.input is Field(None, _) &&
     s.draft is Some(text) &&
-    parse_channels(text) is Some(v) {
+    ColorChannels::parse(text) is Some(v) {
     self.preview(v)
   }
   self.session = None
@@ -385,7 +385,7 @@ fn ColorPicker::draft(
   }
   guard self.session is Some(s) && s.draft != Some(text) else { return }
   s.draft = Some(text)
-  if axis is Some(ch) && color_number(text[:]) is Some(n) {
+  if axis is Some(ch) && color_text_number(text) is Some(n) {
     self.preview(self.channels(space).put(ch, n))
   }
 }
@@ -401,4 +401,15 @@ fn ColorPicker::step(self : ColorPicker, update : () -> ColorChannels) -> Unit {
 ///|
 fn ColorPicker::choose(self : ColorPicker, color : @nb.Color) -> Unit {
   self.step(() => ColorChannels::from_color(color, Rgb))
+}
+
+///|
+/// A plain finite number, as a channel's own field takes it.
+fn color_text_number(text : String) -> Double? {
+  let v = @string.parse_double(text) catch { _ => return None }
+  if v.is_finite() {
+    Some(v)
+  } else {
+    None
+  }
 }

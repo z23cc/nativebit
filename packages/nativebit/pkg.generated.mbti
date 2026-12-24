@@ -6,6 +6,10 @@ import {
 }
 
 // Values
+pub fn contrast_ratio(Color, Color) -> Double
+
+pub fn parse_color(String) -> Color?
+
 pub fn sanitize_float(Float) -> Float
 
 // Errors
@@ -22,6 +26,27 @@ pub fn Color::rgba(Int32, Int32, Int32, Int32) -> Self
 pub fn Color::to_uint(Self) -> UInt32
 pub fn Color::transparent() -> Self
 pub fn Color::with_opacity(Self, Float) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ColorChannels {
+  space : ColorSpace
+  x : Double
+  y : Double
+  z : Double
+  alpha : Double
+}
+pub fn ColorChannels::from_color(Color, ColorSpace) -> Self
+pub fn ColorChannels::parse(String) -> Self?
+pub fn ColorChannels::to_color(Self) -> Color
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ColorSpace {
+  Rgb
+  Hsl
+  Hsb
+  Oklch
+  Oklab
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Corners {

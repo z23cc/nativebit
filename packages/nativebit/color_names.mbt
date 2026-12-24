@@ -1,5 +1,5 @@
 ///|
-fn named(s : String) -> Int32 {
+fn named_color(s : String) -> Int32 {
   match s {
     "aliceblue" => 0xf0f8ff
     "antiquewhite" => 0xfaebd7
@@ -149,92 +149,6 @@ fn named(s : String) -> Int32 {
     "whitesmoke" => 0xf5f5f5
     "yellow" => 0xffff00
     "yellowgreen" => 0x9acd32
-    _ => 0
+    _ => -1
   }
-}
-
-///|
-fn color(s : String, current : @nb.Color) -> @nb.Color {
-  let name = s.trim().to_owned().to_lower()
-  if name == "currentcolor" {
-    return current
-  }
-  if name == "transparent" {
-    return @nb.Color::transparent()
-  }
-  if name.strip_prefix("#") is Some(h) {
-    let n = h.length()
-    if n == 3 || n == 4 || n == 6 || n == 8 {
-      let k = if n < 5 { 1 } else { 2 }
-      let part = fn(i : Int32) -> Int32 {
-        if i * k >= n {
-          return 255
-        }
-        let v = @string.parse_int(h[i * k:i * k + k], radix=16) catch { _ => 0 }
-        if k == 1 {
-          v * 17
-        } else {
-          v
-        }
-      }
-      return @nb.Color::rgba(part(0), part(1), part(2), part(3))
-    }
-  }
-  if name.has_prefix("hsl(") || name.has_prefix("hsla(") {
-    let t = scan(name)
-    t.i = if name.has_prefix("hsl(") { 4 } else { 5 }
-    let h = (t.num() catch { _ => 0.0 }) / 30
-    if name[t.i:].has_prefix("deg") {
-      t.i += 3
-    }
-    let sat = unit((t.num() catch { _ => 0.0 }) / 100)
-    ignore(t.take(37))
-    let l = unit((t.num() catch { _ => 0.0 }) / 100)
-    ignore(t.take(37))
-    t.space()
-    ignore(t.take(47))
-    let alpha = t.num() catch { _ => 1.0 }
-    let channel = fn(n : Double) {
-      let k = n + h - 12.0 * ((n + h) / 12).floor()
-      byte(
-        255.0 *
-        (l - sat * l.min(1 - l) * (k - 3).min(9 - k).clamp(min=-1, max=1)),
-      ).to_int()
-    }
-    return @nb.Color::rgba(
-      channel(0),
-      channel(8),
-      channel(4),
-      byte(unit(if t.take(37) { alpha / 100 } else { alpha }) * 255).to_int(),
-    )
-  }
-  if name.has_prefix("rgb(") || name.has_prefix("rgba(") {
-    let t = scan(name)
-    t.i = if name.has_prefix("rgb(") { 4 } else { 5 }
-    let v = []
-    for i in 0..<4 {
-      t.space()
-      if t.peek() == 41 {
-        break
-      }
-      ignore(t.take(47))
-      let x = t.num() catch { _ => 0.0 }
-      let f = if t.take(37) { x / 100 } else if i == 3 { x } else { x / 255 }
-      v.push(byte(unit(f) * 255).to_int())
-    }
-    if v.length() >= 3 {
-      return @nb.Color::rgba(
-        v[0],
-        v[1],
-        v[2],
-        if v.length() == 4 {
-          v[3]
-        } else {
-          255
-        },
-      )
-    }
-  }
-  let n = named(name)
-  @nb.Color::rgb(n >> 16, (n >> 8) & 255, n & 255)
 }

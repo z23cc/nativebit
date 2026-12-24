@@ -1400,3 +1400,14 @@ test "a number field rounds what it shows and leaves the color alone" {
   assert_eq(t.value.get(), @nb.Color::rgb(39, 134, 218))
   assert_eq(t.events, [])
 }
+
+///|
+test "color names and transparent are colors" {
+  assert_eq(
+    @widgets.parse_color(" RebeccaPurple "),
+    Some(@nb.Color::rgb(0x66, 0x33, 0x99)),
+  )
+  assert_eq(@widgets.parse_color("black"), Some(@nb.Color::rgb(0, 0, 0)))
+  assert_eq(@widgets.parse_color("transparent"), Some(@nb.Color::transparent()))
+  assert_eq(@widgets.parse_color("blurple"), None)
+}

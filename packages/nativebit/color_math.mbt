@@ -59,7 +59,7 @@ fn color_byte(v : Double) -> Int32 {
 }
 
 ///|
-fn luminance(c : @nb.Color) -> Double {
+fn luminance(c : Color) -> Double {
   0.2126 * color_linear(c.r().to_double() / 255) +
   0.7152 * color_linear(c.g().to_double() / 255) +
   0.0722 * color_linear(c.b().to_double() / 255)
@@ -67,7 +67,7 @@ fn luminance(c : @nb.Color) -> Double {
 
 ///|
 /// WCAG contrast between two opaque sRGB colors.
-pub fn contrast_ratio(a : @nb.Color, b : @nb.Color) -> Double {
+pub fn contrast_ratio(a : Color, b : Color) -> Double {
   let x = luminance(a) + 0.05
   let y = luminance(b) + 0.05
   if x > y {
@@ -80,7 +80,7 @@ pub fn contrast_ratio(a : @nb.Color, b : @nb.Color) -> Double {
 ///|
 /// Convert straight sRGB bytes to editable channels.
 pub fn ColorChannels::from_color(
-  c : @nb.Color,
+  c : Color,
   space : ColorSpace,
 ) -> ColorChannels {
   let r = c.r().to_double() / 255
@@ -204,7 +204,7 @@ fn mapped_rgb(
 
 ///|
 /// Round only at the sRGB boundary.
-pub fn ColorChannels::to_color(self : ColorChannels) -> @nb.Color {
+pub fn ColorChannels::to_color(self : ColorChannels) -> Color {
   let { space, x, y, z, alpha, } = self
   let (r, g, b) = match space {
     Rgb => (x / 255, y / 255, z / 255)
@@ -231,7 +231,7 @@ pub fn ColorChannels::to_color(self : ColorChannels) -> @nb.Color {
       mapped_rgb(color_unit(x / 100), y * @math.cos(rad), y * @math.sin(rad))
     }
   }
-  @nb.Color::rgba(
+  Color::rgba(
     color_byte(r),
     color_byte(g),
     color_byte(b),

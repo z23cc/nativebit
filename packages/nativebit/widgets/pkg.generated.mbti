@@ -237,17 +237,6 @@ pub(all) enum ColorChannel {
 }
 
 #derive(Eq, @debug.Debug)
-pub(all) struct ColorChannels {
-  space : ColorSpace
-  x : Double
-  y : Double
-  z : Double
-  alpha : Double
-}
-pub fn ColorChannels::from_color(@nativebit.Color, ColorSpace) -> Self
-pub fn ColorChannels::to_color(Self) -> @nativebit.Color
-
-#derive(Eq, @debug.Debug)
 pub(all) enum ColorFormat {
   Hex
   ShortHex
@@ -261,18 +250,9 @@ pub(all) enum ColorFormat {
 }
 
 type ColorPicker
-pub fn ColorPicker::channels(Self, ColorSpace) -> ColorChannels
+pub fn ColorPicker::channels(Self, @nativebit.ColorSpace) -> @nativebit.ColorChannels
 pub fn ColorPicker::new(@signal.Scope, () -> @nativebit.Color, (@nativebit.Color) -> Unit, on_commit? : (@nativebit.Color) -> Unit, enabled? : () -> Bool) -> Self
 pub fn ColorPicker::value(Self) -> @nativebit.Color
-
-#derive(Eq, @debug.Debug)
-pub(all) enum ColorSpace {
-  Rgb
-  Hsl
-  Hsb
-  Oklch
-  Oklab
-}
 
 pub struct Command[A] {
   id : UInt32
@@ -1140,11 +1120,11 @@ pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () 
 pub fn Ui::close_swipe_on_scroll(Self, @signal.Scope, @signal.NodeHandle, @signal.Signal[(UInt64, SwipeSide)?]) -> Unit
 pub fn Ui::code_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, CodeEditor, width~ : Float, height~ : Float, find_open? : () -> Bool, size? : () -> (Float, Float), assist? : EditorAssist) -> @signal.NodeHandle
 pub fn Ui::collapsible(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Bool, (Bool) -> Unit, (@signal.Scope, @signal.NodeHandle) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
-pub fn Ui::color_area(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, space? : ColorSpace, x? : ColorChannel, y? : ColorChannel, width? : Float, height? : Float) -> @signal.NodeHandle
+pub fn Ui::color_area(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, space? : @nativebit.ColorSpace, x? : ColorChannel, y? : ColorChannel, width? : Float, height? : Float) -> @signal.NodeHandle
 pub fn Ui::color_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, swatches? : () -> Array[@nativebit.Color], alpha? : Bool, pick? : ((@nativebit.Color?) -> Unit) -> Unit) -> @signal.NodeHandle
-pub fn Ui::color_field(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, channel? : ColorChannel, space? : ColorSpace, format? : ColorFormat, width? : Float, show_label? : Bool) -> @signal.NodeHandle
+pub fn Ui::color_field(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, channel? : ColorChannel, space? : @nativebit.ColorSpace, format? : ColorFormat, width? : Float, show_label? : Bool) -> @signal.NodeHandle
 pub fn Ui::color_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, swatches? : () -> Array[@nativebit.Color], alpha? : Bool, pick? : ((@nativebit.Color?) -> Unit) -> Unit, width? : Float) -> @signal.NodeHandle
-pub fn Ui::color_slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, ColorChannel, space? : ColorSpace, vertical? : Bool, length? : Float) -> @signal.NodeHandle
+pub fn Ui::color_slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, ColorChannel, space? : @nativebit.ColorSpace, vertical? : Bool, length? : Float) -> @signal.NodeHandle
 pub fn Ui::color_swatch(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @nativebit.Color, size? : Float, label? : String) -> @signal.NodeHandle
 pub fn Ui::color_swatches(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, () -> Array[@nativebit.Color], size? : Float) -> @signal.NodeHandle
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
@@ -1282,5 +1262,8 @@ pub fn ZoomPan::zoom_by(Self, Double, center? : (Double, Double)) -> Unit
 pub fn ZoomPan::zoom_to(Self, Double, center? : (Double, Double)) -> Unit
 
 // Type aliases
+pub using @nativebit {type ColorChannels}
+
+pub using @nativebit {type ColorSpace}
 
 // Traits

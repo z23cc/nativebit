@@ -50,6 +50,7 @@ static NSString *layout(void) {
 @property NSMutableArray<NSNumber *> *queue;
 @property NSArray<NSString *> *edges;
 @property nw_path_monitor_t monitor;
+@property dispatch_source_t pressure;
 @property CFRunLoopSourceRef power;
 @property NSMutableDictionary<NSNumber *, NSValue *> *hotkeys;
 @property EventHandlerRef handler;
@@ -63,6 +64,8 @@ static NSString *layout(void) {
 }
 - (void)changed:(NSNotification *)n {
   if (!NSThread.isMainThread) { [self performSelectorOnMainThread:_cmd withObject:n waitUntilDone:NO]; return; }
+  if ([n.name isEqual:NSWorkspaceActiveSpaceDidChangeNotification]) { [self push:14]; return; }
+  if ([n.name isEqual:NSSystemColorsDidChangeNotification]) { [self push:15]; return; }
   NSUInteger i = [self.edges indexOfObject:n.name];
   [self push:i != NSNotFound ? (int)i + 1 : [n.name isEqual:(__bridge NSString *)kTISNotifySelectedKeyboardInputSourceChanged] ? 9 : 7];
 }
@@ -72,7 +75,7 @@ int64_t nb_machine_start(int64_t app) {
   NbMachine *s = [NbMachine new];
   s.app = (__bridge NbAppContext *)(void *)app;
   NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
-  s.queue = [@[@7,@9] mutableCopy];
+  s.queue = [@[@7,@9,@15] mutableCopy];
   if (CGDisplayIsAsleep(CGMainDisplayID())) [s.queue addObject:@3];
   if (session && ![session[(__bridge NSString *)kCGSessionOnConsoleKey] boolValue]) [s.queue addObject:@5];
   s.edges = @[NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidSleepNotification,
@@ -82,11 +85,21 @@ int64_t nb_machine_start(int64_t app) {
       name:(__bridge NSString *)kTISNotifySelectedKeyboardInputSourceChanged object:nil];
   if (@available(macOS 12, *)) [NSNotificationCenter.defaultCenter addObserver:s selector:@selector(changed:)
       name:NSProcessInfoPowerStateDidChangeNotification object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:s selector:@selector(changed:) name:NSSystemColorsDidChangeNotification object:nil];
+  [NSWorkspace.sharedWorkspace.notificationCenter addObserver:s selector:@selector(changed:)
+      name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
   s.power = IOPSNotificationCreateRunLoopSource(power, (__bridge void *)s);
   if (s.power) CFRunLoopAddSource(CFRunLoopGetMain(), s.power, kCFRunLoopCommonModes);
   s.monitor = nw_path_monitor_create();
   nw_path_monitor_set_queue(s.monitor, dispatch_get_main_queue());
   __weak NbMachine *weak = s;
+  s.pressure = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+      DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, dispatch_get_main_queue());
+  dispatch_source_set_event_handler(s.pressure, ^{
+    NbMachine *target = weak;
+    if (target) [target push:(dispatch_source_get_data(target.pressure) & DISPATCH_MEMORYPRESSURE_CRITICAL) ? 12 : 11];
+  });
+  dispatch_resume(s.pressure);
   nw_path_monitor_set_update_handler(s.monitor, ^(nw_path_t p) {
     int flags = 24 | (nw_path_get_status(p) == nw_path_status_satisfied) | (nw_path_is_expensive(p) << 1);
     if (@available(macOS 10.15, *)) flags |= nw_path_is_constrained(p) << 2;
@@ -99,6 +112,11 @@ int32_t nb_machine_next(int64_t h, uint16_t *buf, int32_t cap) {
   NbMachine *s = (__bridge NbMachine *)(void *)h;
   int code = s.queue.firstObject.intValue;
   if (code) [s.queue removeObjectAtIndex:0];
+  if (code == 15) {
+    NSColor *c = [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    return c ? 0x1000000 | (int)lround(c.redComponent*255)<<16 | (int)lround(c.greenComponent*255)<<8 |
+        (int)lround(c.blueComponent*255) : 13;
+  }
   if (code == 7) return supply();
   if (code != 9) return code;
   NSString *text = layout();
@@ -111,6 +129,7 @@ void nb_machine_stop(int64_t h) {
   s.app = nil;
   for (NSValue *v in s.hotkeys.allValues) UnregisterEventHotKey(v.pointerValue);
   if (s.handler) RemoveEventHandler(s.handler);
+  dispatch_source_cancel(s.pressure);
   nw_path_monitor_cancel(s.monitor);
   if (s.power) { CFRunLoopSourceInvalidate(s.power); CFRelease(s.power); }
   [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:s];
@@ -131,7 +150,7 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *ctx) {
   EventHotKeyID key;
   if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL,
       sizeof(key), NULL, &key) != noErr || key.signature != 0x4e424954) return eventNotHandledErr;
-  [(__bridge NbMachine *)ctx push:1024 + (int)key.id];
+  [(__bridge NbMachine *)ctx push:(GetEventKind(event) == kEventHotKeyReleased ? 65536 : 1024) + (int)key.id];
   return noErr;
 }
 int nb_machine_bind(int64_t h, int ticket, uint32_t chord) {
@@ -154,9 +173,9 @@ int nb_machine_bind(int64_t h, int ticket, uint32_t chord) {
     if (code == 128) return paramErr;
   }
   if (!s.handler) {
-    EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
+    EventTypeSpec types[] = {{kEventClassKeyboard, kEventHotKeyPressed}, {kEventClassKeyboard, kEventHotKeyReleased}};
     EventHandlerRef handler;
-    OSStatus err = InstallApplicationEventHandler(pressed, 1, &type, (void *)h, &handler);
+    OSStatus err = InstallApplicationEventHandler(pressed, 2, types, (void *)h, &handler);
     if (err) return err;
     s.handler = handler;
     s.hotkeys = [NSMutableDictionary new];
@@ -185,4 +204,30 @@ int nb_machine_login(int op) {
     return (int)nb_login_state(service.status);
   }
   return 3;
+}
+
+int nb_machine_reason(int64_t app) {
+  return ((__bridge NbAppContext *)(void *)app).quitReason;
+}
+
+int nb_machine_shell(int op, const uint16_t *src, int n, uint16_t *buf) {
+  if (op == 3) {
+    NSTask *task = [NSTask new];
+    task.executableURL = NSBundle.mainBundle.executableURL;
+    return task.executableURL && [task launchAndReturnError:nil];
+  }
+  if (op == 2) {
+    if (!NSApp) return -2;
+    [NSApp orderFrontCharacterPalette:nil];
+    return 1;
+  }
+  NSPasteboard *board = [NSPasteboard pasteboardWithName:NSPasteboardNameFind];
+  if (op == 1) {
+    [board clearContents];
+    return [board setString:[NSString stringWithCharacters:src length:n] forType:NSPasteboardTypeString];
+  }
+  NSString *text = [board stringForType:NSPasteboardTypeString];
+  if (text.length > 65536) return -2;
+  [text getCharacters:buf range:NSMakeRange(0,text.length)];
+  return (int)text.length;
 }

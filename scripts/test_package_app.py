@@ -203,6 +203,28 @@ class PackageAppTests(unittest.TestCase):
         ).assert_called_once()
         self.assert_no_output()
 
+    def test_folder_associations(self):
+        marker = self.project / "nativebit.json"
+        def config(folders):
+            marker.write_text(json.dumps({"format": 1, "launch": {"folders": folders}}))
+            return nativebit.launch_config(self.project)
+        with self.assertRaisesRegex(ValueError, "folders"):
+            config("false")
+        launch = config(True)
+        key = launch["app"]["identifier"]
+        info = self.output / "counter.app/Contents/Info.plist"
+        (info.parent / "MacOS").mkdir(parents=True)
+        (info.parent / "MacOS/counter").touch()
+        info.write_bytes(plistlib.dumps({}))
+        package_app.stage_launch(self.output, "macos", "counter", launch)
+        self.assertEqual(plistlib.loads(info.read_bytes())["CFBundleDocumentTypes"][0]["LSItemContentTypes"], ["public.folder"])
+        package_app.stage_launch(self.output, "windows", "counter", launch)
+        reg = (self.output / "associations.reg").read_text(encoding="utf-16")
+        self.assertIn(fr"Directory\shell\{key}\command", reg)
+        self.assertIn("--nb-file", reg)
+        package_app.linux_entries(self.output, "counter", launch)
+        self.assertIn("MimeType=inode/directory;", (self.output / f"{key}-file.desktop").read_text())
+
     @unittest.skipUnless(sys.platform == "darwin", "Apple signing tools")
     def test_linked_camera_needs_reason_and_entitlement(self):
         marker = self.project / "nativebit.json"

@@ -134,6 +134,7 @@ int main(void) {
       assert(dispatchEvent(kAEQuitApplication, i != 1) == 0);
       assert(app.pendingQuitToken != 0);
       assert(!direct || app.pendingQuitToken == direct);
+      assert(app.quitReason == (i != 1));
       assert(resumes == i);
       uint64_t token = app.pendingQuitToken;
       if (i == 0) {

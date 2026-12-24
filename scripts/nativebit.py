@@ -575,8 +575,10 @@ def launch_config(project: Path) -> dict:
             or not re.fullmatch(r"https?://[^\s\"'<>\\]+", url)):
         raise ValueError("invalid page.url")
     config = data.get("launch", {})
-    if not isinstance(config, dict) or config.keys() - {"schemes", "types"}:
-        raise ValueError("expected launch.schemes and launch.types")
+    if not isinstance(config, dict) or config.keys() - {"schemes", "types", "folders"}:
+        raise ValueError("expected launch.schemes, launch.types and launch.folders")
+    if not isinstance(config.get("folders", False), bool):
+        raise ValueError("expected launch.folders to be a boolean")
     schemes, types = config.get("schemes", []), config.get("types", [])
     if not isinstance(schemes, list) or not isinstance(types, list):
         raise ValueError("launch.schemes and launch.types must be arrays")

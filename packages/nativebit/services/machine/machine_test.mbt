@@ -190,3 +190,54 @@ test "login reads do not opt in, approval, unavailable and errors stay distinct"
   assert_true(s.login(Set(true)) is Err(Closed))
   assert_eq(calls, [0, 2, 3, 1, 0])
 }
+
+///|
+test "hold gets one up, even on overflow, disposal or shutdown" {
+  let s = @machine.Source::new(desktop=true)
+  s.controls(bind=(_, _) => 0, login=_ => 3)
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  let edges = []
+  guard s.shortcut_hold(sc, 1UL, @engine.chord_key(0U, @engine.vk_f8), v => {
+      edges.push(v)
+    })
+    is Ok(_) else {
+    fail("bind")
+  }
+  for code in [1025, 1025, 65537, 65537, 1025, 10, 65537, 1025] {
+    s.accept(code, "")
+  }
+  sc.dispose()
+  s.accept(1025, "")
+  assert_eq(edges, [true, false, true, false, true, false])
+  let seen = []
+  let stop = (s.changes().listen)(value => seen.push(value))
+  for code in [0x1234567, 0x1234567, 11, 12, 14] {
+    s.accept(code, "")
+  }
+  assert_eq(s.accent(), Some(0x234567U))
+  stop()
+  s.accept(13, "")
+  assert_eq(s.accent(), None)
+  assert_true(
+    seen
+    is [
+      Accent(Some(0x234567U)),
+      MemoryPressure(critical=false),
+      MemoryPressure(critical=true),
+      SpaceChanged,
+    ],
+  )
+}
+
+///|
+test "reason is scoped to an attached machine" {
+  let source = @machine.Source::new()
+  assert_true(source.quit_reason() is None)
+  let code = Ref(0)
+  source.controls(bind=(_, _) => 0, login=_ => 3, reason=() => code.val)
+  assert_true(source.quit_reason() is Some(Interactive))
+  code.val = 3
+  assert_true(source.quit_reason() is Some(Restart))
+  source.close()
+  assert_true(source.quit_reason() is None)
+}

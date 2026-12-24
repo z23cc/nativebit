@@ -1,8 +1,21 @@
 // Generated file, DON'T EDIT IT
 package "z23cc/nativebit/platform/services/machine"
 
+import {
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/signal_desktop",
+}
+
 // Values
 pub fn attach(@z23cc/nativebit/services/machine.Source, Int64) -> (() -> Unit, () -> Unit)
+
+pub fn characters() -> Result[Unit, @services.Failure]
+
+pub fn find_text() -> Result[String, @services.Failure]
+
+pub fn restart(@signal_desktop.SignalWindowManager, failed? : (@services.Failure) -> Unit) -> Bool
+
+pub fn set_find_text(String) -> Result[Unit, @services.Failure]
 
 pub fn source() -> @z23cc/nativebit/services/machine.Source
 

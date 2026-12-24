@@ -972,6 +972,7 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       NbWinAppContext *app = win->app;
       if (app->quitting || app->shutdown_reason.empty() || (lp & ENDSESSION_CRITICAL)) return TRUE;
       if (!nb_win_ledger_request_quit(app)) return TRUE;
+      if (!app->quit_reason) app->quit_reason = lp & ENDSESSION_LOGOFF ? 1 : 4;
       if (!app->shutdown_blocker && ShutdownBlockReasonCreate(hwnd, app->shutdown_reason.c_str())) {
         app->shutdown_blocker = hwnd;
       }

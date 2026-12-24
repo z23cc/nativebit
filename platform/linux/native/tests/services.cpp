@@ -17,6 +17,8 @@ int nb_notify_init(const uint16_t *,int);
 void nb_notify_close();
 int nb_linux_notification_actions();
 void nb_host_app_set_shutdown_reason(int64_t,const char16_t *,int);
+int nb_machine_reason(int64_t);
+int nb_machine_shell(int,const char16_t *,int,void *);
 int nb_host_app_cancel_quit(int64_t,uint64_t);
 int nb_host_app_confirm_quit(int64_t,uint64_t);
 uint64_t nb_linux_interval(int64_t,uint32_t);
@@ -226,8 +228,10 @@ static void logout() {
     int n;
     assert(nb_host_take_host_command(app,e.payload_handle,meta,&token,xy,nullptr,0,&n)==1);
     assert(meta[0]==NB_HOST_CMD_APP_QUIT_REQUESTED && token);
+    assert(nb_machine_reason(app)==4);
     if (!i) assert(nb_host_app_cancel_quit(app,token));
     if (i==2) assert(nb_host_app_confirm_quit(app,token));
+    if (i!=1) assert(!nb_machine_reason(app));
     if (i!=1) assert(!nb_host_app_cancel_quit(app,token));
   }
   nb_host_app_destroy(app);
@@ -236,6 +240,14 @@ static void logout() {
 int main(int argc,char **argv) {
   if (argc>1 && !strcmp(argv[1],"proc-helper")) return proc_test::helper(argc,argv);
   if (g_getenv("NB_TEST_SECOND") || (argc>1 && !strncmp(argv[1],"--nb-file",9))) return nb_launch_start(std::u16string(80,u'x').c_str(),80)==-1 ? 0 : 1;
+  if (auto marker=g_getenv("NB_TEST_RESTART")) return !g_file_set_contents(marker,"ok",2,nullptr);
+  auto marker=std::string(g_get_home_dir())+"/restarted";
+  g_setenv("NB_TEST_RESTART",marker.c_str(),true);
+  assert(nb_machine_shell(3,u"",0,nullptr)==1);
+  g_unsetenv("NB_TEST_RESTART");
+  for (int i=0;i<200 && !g_file_test(marker.c_str(),G_FILE_TEST_EXISTS);++i) g_usleep(10000);
+  assert(g_file_test(marker.c_str(),G_FILE_TEST_EXISTS));
+  assert(nb_machine_shell(1,u"",0,nullptr)==-1);
   files(argv[0]);
   g_set_prgname("NativeBit");
   auto app=nb_host_app_create();

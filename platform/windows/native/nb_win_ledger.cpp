@@ -847,6 +847,10 @@ void nb_host_flush_stdout(void) {
   std::fflush(stdout);
 }
 
+extern "C" int nb_machine_reason(int64_t h) {
+  return nb_app_from_handle(h)->quit_reason;
+}
+
 static int32_t nb_finish_quit(int64_t app_handle, uint64_t quit_token, bool accepted) {
   NbWinAppContext *app = nb_app_from_handle(app_handle);
   NbWinLedgerState *st = nb_ledger(app);
@@ -855,6 +859,7 @@ static int32_t nb_finish_quit(int64_t app_handle, uint64_t quit_token, bool acce
     NbWinSrwWriteGuard g(&app->ledger_lock);
     if (st->pending_quit_token != quit_token) return 0;
     st->pending_quit_token = 0ULL;
+    app->quit_reason = 0;
   }
   if (accepted) {
     app->quitting = true;

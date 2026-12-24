@@ -208,7 +208,19 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/settings` 为 `@web_sett
 
 `source.keep_awake(scope, Display, "正在演示")` 或 `System` 成功时返回租约。`lease.state.get()` 读取状态，`(lease.release)()`、作用域销毁或服务关闭均能释放。Web 入口把 `./js/machine.mjs` 的 `connectMachine` 交给 `startApp` 的扩展钩子，使用 `platform/web_services/machine` 的 `source()`。Web 仅报告网络及浏览器允许读取的键位（不提供标识和名称），系统休眠事件与电源不可用。只可请求屏幕防休眠，状态从 `Pending` 到 `Held` 或 `Denied`，页面隐藏时为 `Suspended`，再次显示时重试。页面隐藏不算系统休眠。
 
+### 强调色、内存压力与退出
+
+用 `source.accent()` 读取 0xRRGGBB，没有值时用应用配色。`scope.on_cleanup((source.changes().listen)(changed))` 订阅 `Accent(rgb)`、`MemoryPressure(critical~)` 和 macOS 的 `SpaceChanged`。macOS 读取控件强调色，Windows 读取 DWM 颜色，Linux 先读 GTK 主题，桌面门户提供强调色时优先采用。内存压力来自 macOS 调度源、Windows 低内存通知和 GLib 内存监视器。Windows 只报告警告，Linux 需要桌面提供监视服务。Web 不提供这些系统状态。
+
+在退出投票中读 `source.quit_reason()`。普通退出为 `Interactive`，macOS 可以报告 `Logout`、`Shutdown` 和 `Restart`，Windows 可识别注销，其他关机或重启请求合为 `SessionEnd`。Linux 门户只报告会话结束。未接入时为 `None`。在桌面事件处理中调用 `@device.restart(manager, failed=on_error)`，返回值表示是否开始投票。所有窗口同意并正常结束后，释放单实例服务，以原可执行文件无参数启动新进程。新进程启动失败时调用 on_error，原窗口已关闭。
+
+在 nativebit.json 设置 `"launch": {"folders": true}`，打包时给 Finder 声明 public.folder，给 Windows 的 associations.reg 增加文件夹右键命令，给 Linux 的桌面入口声明 inode/directory。安装后按打开文件的路径接收文件夹。Web 没有这项关联。
+
+macOS 的 `@device.find_text()`、`@device.set_find_text(text)` 读写独立的查找剪贴板，最多 65536 个 UTF-16 单元。`@device.characters()` 打开字符检视器。其他桌面返回 `Absent(Unsupported)`。
+
 ## 全局快捷键与登录启动
+
+`source.shortcut_hold(scope, id, chord, edge)` 除原来的 Shortcut 事件外，还用 true 和 false 通知按下和松开。注销、停用会话、睡眠或事件丢失时结束按住状态。Windows 只在注册键按下后每 16 毫秒检查该键，极快的松开再按可能合并。Linux 只支持 X11。
 
 桌面服务接入后，调用 `source.shortcut(scope, id, chord)` 注册菜单和命令使用的组合键。除 F1 至 F12，必须带修饰键。占用返回 `Taken`，缺修饰键返回 `NeedsModifier`。成功返回提前释放函数，作用域销毁或服务关闭也会注销。按键通过 `source.events()` 的新增分支 `Shortcut(id)` 发送。字符按注册时的键盘布局定位，切换布局后可重新注册。
 

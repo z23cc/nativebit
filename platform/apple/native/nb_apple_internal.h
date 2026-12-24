@@ -313,6 +313,7 @@ typedef struct {
 @property(nonatomic, assign) BOOL testSuppressSheetPresentation;
 @property(nonatomic, assign) uint64_t nextQuitToken;
 @property(nonatomic, assign) uint64_t pendingQuitToken;
+@property(nonatomic, assign) int quitReason;
 @property(nonatomic, assign) uint64_t authorizedQuitToken;
 @property(nonatomic, assign) BOOL testSuppressTerminateCall;
 @property(nonatomic, assign) uint64_t pendingDisplaySerial;

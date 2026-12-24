@@ -6,6 +6,8 @@
 #include <wtsapi32.h>
 #include <wrl.h>
 #include <deque>
+#include <map>
+#include <dwmapi.h>
 #pragma comment(lib, "wtsapi32.lib")
 #pragma comment(lib, "uuid.lib")
 using namespace Microsoft::WRL;
@@ -20,7 +22,17 @@ struct Changes : RuntimeClass<RuntimeClassFlags<ClassicCom>, INetworkListManager
 };
 struct Machine {
   NbWinAppContext *app;
-  std::deque<int> queue{7, 8, 9};
+  std::deque<int> queue{7, 8, 9, 15};
+  HANDLE low = CreateMemoryResourceNotification(LowMemoryResourceNotification), watch = nullptr;
+  std::map<int, int> down;
+  static void CALLBACK pressure(void *context, BOOLEAN) {
+    PostMessageW(static_cast<HWND>(context), WM_APP+1, 0, 0);
+  }
+  void arm(HWND hwnd) {
+    if (watch) UnregisterWaitEx(watch, INVALID_HANDLE_VALUE);
+    watch = nullptr;
+    if (low) RegisterWaitForSingleObject(&watch, low, pressure, hwnd, INFINITE, WT_EXECUTEONLYONCE);
+  }
   HPOWERNOTIFY power[4]{};
   bool owns_com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
   ComPtr<INetworkListManager> network;
@@ -36,7 +48,32 @@ struct Machine {
 LRESULT CALLBACK receive(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
   auto *s = reinterpret_cast<Machine *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (!s) return DefWindowProcW(hwnd, msg, w, l);
-  if (msg == WM_HOTKEY) s->push(1024 + static_cast<int>(w));
+  if (msg == WM_HOTKEY) {
+    int ticket = static_cast<int>(w);
+    s->push(1024 + ticket);
+    // RegisterHotKey only sends down. Sample that key only while its chord is held.
+    if (SetTimer(hwnd, 1, 16, nullptr)) s->down[ticket] = HIWORD(l);
+    else s->push(65536 + ticket);
+  }
+  if (msg == WM_TIMER && w == 1) {
+    for (auto it = s->down.begin(); it != s->down.end();) {
+      if (GetAsyncKeyState(it->second) & 0x8000) ++it;
+      else { s->push(65536 + it->first); it = s->down.erase(it); }
+    }
+    if (s->down.empty()) KillTimer(hwnd, 1);
+  }
+  if (msg == WM_APP+1) {
+    s->push(11);
+    SetTimer(hwnd, 2, 1000, nullptr);
+  }
+  if (msg == WM_TIMER && w == 2) {
+    BOOL low = FALSE;
+    if (s->low && QueryMemoryResourceNotification(s->low, &low) && !low) {
+      KillTimer(hwnd, 2);
+      s->arm(hwnd);
+    }
+  }
+  if (msg == WM_DWMCOLORIZATIONCOLORCHANGED || msg == WM_SETTINGCHANGE) s->push(15);
   if (msg == WM_APP) s->push(8);
   if (msg == WM_INPUTLANGCHANGE) s->push(9);
   if (msg == WM_WTSSESSION_CHANGE) {
@@ -65,6 +102,7 @@ extern "C" int64_t nb_machine_start(int64_t h) {
   app->machine = hwnd;
   SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s));
   SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(receive));
+  s->arm(hwnd);
   WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
   const GUID *settings[] = {&GUID_ACDC_POWER_SOURCE, &GUID_BATTERY_PERCENTAGE_REMAINING, &GUID_CONSOLE_DISPLAY_STATE, &GUID_POWER_SAVING_STATUS};
   for (int i=0; i<4; ++i) s->power[i] = RegisterPowerSettingNotification(hwnd, settings[i], DEVICE_NOTIFY_WINDOW_HANDLE);
@@ -82,6 +120,12 @@ extern "C" int nb_machine_next(Machine *s, wchar_t *buf, int cap) {
   if (s->queue.empty()) return 0;
   int code = s->queue.front();
   s->queue.pop_front();
+  if (code == 15) {
+    DWORD color;
+    BOOL opaque;
+    return SUCCEEDED(DwmGetColorizationColor(&color, &opaque)) ?
+        0x1000000 | static_cast<int>(color & 0xffffff) : 13;
+  }
   if (code == 7) {
     SYSTEM_POWER_STATUS p{};
     if (!GetSystemPowerStatus(&p)) return 10;
@@ -117,6 +161,8 @@ extern "C" void nb_machine_stop(Machine *s) {
   if (s->changes) s->changes->target = nullptr;
   for (int i=0; i<2; ++i) if (s->cookie[i]) s->subscriptions[i]->Unadvise(s->cookie[i]);
   for (auto p : s->power) if (p) UnregisterPowerSettingNotification(p);
+  if (s->watch) UnregisterWaitEx(s->watch, INVALID_HANDLE_VALUE);
+  if (s->low) CloseHandle(s->low);
   WTSUnRegisterSessionNotification(s->app->machine);
   DestroyWindow(s->app->machine);
   s->app->machine = nullptr;
@@ -138,6 +184,7 @@ extern "C" void nb_machine_release(HANDLE h) { CloseHandle(h); }
 
 extern "C" int nb_machine_bind(Machine *s, int ticket, uint32_t chord) {
   HWND hwnd = s->app->machine;
+  if (!chord) s->down.erase(ticket);
   if (!chord) return UnregisterHotKey(hwnd, ticket) ? 0 : -static_cast<int>(GetLastError());
   UINT key = chord >> 8, vk = 1;
   if ((chord & 240) == 16) {
@@ -181,4 +228,20 @@ extern "C" int nb_machine_login(int op) {
   }
   if (op == 1 && on) return -RegDeleteKeyValueW(HKEY_CURRENT_USER, run, name);
   return on ? 1 : 0;
+}
+
+extern "C" int nb_machine_shell(int op, const wchar_t *, int, void *) {
+  if (op != 3) return -1;
+  std::wstring path(32768, 0);
+  DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  if (!length || length >= path.size()) return 0;
+  path.resize(length);
+  std::wstring command = L"\"" + path + L"\"";
+  STARTUPINFOW start{};
+  start.cb = sizeof(start);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &start, &process)) return 0;
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+  return 1;
 }

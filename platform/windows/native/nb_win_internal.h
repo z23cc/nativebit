@@ -117,6 +117,7 @@ struct NbWinAppContext {
   HWND tray = nullptr;
   HWND machine = nullptr; // optional status window, UI thread only
   HWND shutdown_blocker = nullptr;
+  int quit_reason = 0;
   bool quitting = false;
 
   void clear_shutdown_reason() {

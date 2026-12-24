@@ -2163,6 +2163,12 @@ static void nb_set_main_menu(NSMenu *menu) {
     NSAppleEventManager *manager = NSAppleEventManager.sharedAppleEventManager;
     NSAppleEventDescriptor *event = manager.currentAppleEvent;
     if (event.eventClass == kCoreEventClass && event.eventID == kAEQuitApplication) {
+      switch ([event paramDescriptorForKeyword:kAEQuitReason].enumCodeValue) {
+        case kAELogOut: case kAEReallyLogOut: app.quitReason = 1; break;
+        case kAEShutDown: app.quitReason = 2; break;
+        case kAERestart: app.quitReason = 3; break;
+        default: app.quitReason = 0;
+      }
       self.quitReply = [manager suspendCurrentAppleEvent];
     }
   }
@@ -3847,6 +3853,7 @@ int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token) {
     if (app.pendingQuitToken != quit_token) {
       return 0;
     }
+    app.quitReason = 0;
     app.authorizedQuitToken = quit_token;
     [app.appDelegate answerQuit:YES];
     if (!app.testSuppressTerminateCall && app.appBootstrapped) {
@@ -3865,6 +3872,7 @@ static int32_t nb_finish_quit(int64_t app_handle, uint64_t quit_token, BOOL acce
     }
     app.pendingQuitToken = 0ULL;
     app.authorizedQuitToken = 0ULL;
+    app.quitReason = 0;
     [app.appDelegate answerQuit:accepted];
     return 1;
   }

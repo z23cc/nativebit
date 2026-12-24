@@ -112,6 +112,16 @@ extern "C" void nb_linux_session(int64_t h) {
     if (auto s=owner->lock(); s && bus) s->start(g_steal_pointer(&bus));
   },new Weak(app->session));
 }
+extern "C" int nb_machine_reason(int64_t h) {
+  auto a=reinterpret_cast<App *>(h);
+  return a && a->session && a->session->token ? 4 : 0;
+}
+extern "C" int nb_machine_shell(int op,const char16_t *,int,void *) {
+  if (op!=3) return -1;
+  g_autofree char *exe=g_file_read_link("/proc/self/exe",nullptr);
+  char *args[]={exe,nullptr};
+  return exe && g_spawn_async(nullptr,args,nullptr,G_SPAWN_DEFAULT,nullptr,nullptr,nullptr,nullptr);
+}
 extern "C" void nb_host_app_set_shutdown_reason(int64_t h,const uint16_t *s,int n) {
   nb_linux_session(h);
   if (h) reinterpret_cast<App *>(h)->session->reason=utf8(s,n);

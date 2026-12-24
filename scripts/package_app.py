@@ -43,7 +43,7 @@ def linux_entries(folder: Path, name: str, config: dict) -> None:
     types = config.get("types", [])
     for flag, token, values in (
         ("url", "%u", ["x-scheme-handler/" + x for x in config.get("schemes", [])]),
-        ("file", "%U", [x["mime"] for x in types]),
+        ("file", "%U", [x["mime"] for x in types] + (["inode/directory"] if config.get("folders") else [])),
     ):
         if values:
             option = "files" if flag == "file" else flag
@@ -88,7 +88,8 @@ def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
         binary = output / f"{name}.app/Contents/MacOS/{name}"
         if b"__nbcamera" + bytes(6) + b"__DATA" in binary.read_bytes():
             raise ValueError("camera capture requires app.camera in nativebit.json")
-    if not schemes and not types and not reason and not camera:
+    folders = config.get("folders") and target in DESKTOP_HOSTS
+    if not schemes and not types and not reason and not camera and not folders:
         return
     if target == "macos":
         path = output / f"{name}.app/Contents/Info.plist"
@@ -100,6 +101,10 @@ def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
         if schemes:
             info["CFBundleURLTypes"] = [{"CFBundleURLName": info["CFBundleIdentifier"],
                                          "CFBundleURLSchemes": schemes}]
+        if folders:
+            info.setdefault("CFBundleDocumentTypes", []).append({
+                "CFBundleTypeName": "Folder", "CFBundleTypeRole": "Viewer",
+                "LSItemContentTypes": ["public.folder"], "LSHandlerRank": "Alternate"})
         for item in types:
             uti = info["CFBundleIdentifier"] + "." + item["extensions"][0]
             info.setdefault("CFBundleDocumentTypes", []).append({
@@ -117,6 +122,11 @@ def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
         def handler(key, flag):
             command = json.dumps(f'"{exe}" --nb-{flag} "%1"', ensure_ascii=False)
             lines.extend([fr"[{root}\{key}\shell\open\command]", "@" + command, ""])
+        if folders:
+            verb = fr"{root}\Directory\shell\{config['app']['identifier']}"
+            command = json.dumps(f'"{exe}" --nb-file "%1"', ensure_ascii=False)
+            lines.extend([f"[{verb}]", "@" + json.dumps("Open with " + name),
+                          "", fr"[{verb}\command]", "@" + command, ""])
         for scheme in schemes:
             lines.extend([fr"[{root}\{scheme}]", f'@="URL:{scheme}"', '"URL Protocol"=""', ""])
             handler(scheme, "url")

@@ -86,7 +86,19 @@ pub struct Lease {
 }
 
 ///|
+#derive(Eq, Debug)
+pub enum SystemChange {
+  Accent(UInt32?)
+  MemoryPressure(critical~ : Bool)
+  SpaceChanged
+}
+
+///|
 struct Source {
+  mut reason : (() -> Int32)?
+  mut accent_color : UInt32?
+  observers : Map[Int32, (SystemChange) -> Unit]
+  holds : Map[Int32, (Bool) -> Unit]
   mut current : Snapshot
   mut ticket : Int32
   shortcuts : Map[Int32, (UInt64, UInt32)]
@@ -109,7 +121,11 @@ pub fn Source::new(
   let session = if desktop { Some(awake) } else { None }
   {
     current: { session, power: None, network: None, layout: None, },
+    reason: None,
     ticket: 0,
+    accent_color: None,
+    observers: {},
+    holds: {},
     shortcuts: {},
     bind: None,
     startup: None,
@@ -232,12 +248,59 @@ pub fn Source::close(self : Source) -> Unit {
   guard !self.closed else { return }
   self.publish(End)
   self.listeners.clear()
+  self.observers.clear()
+}
+
+///|
+pub fn Source::accent(self : Source) -> UInt32? {
+  self.accent_color
+}
+
+///|
+pub fn Source::changes(self : Source) -> @services.Events[SystemChange] {
+  {
+    listen: f => {
+      self.serial += 1
+      let n = self.serial
+      if !self.closed {
+        self.observers[n] = f
+      }
+      () => self.observers.remove(n)
+    },
+  }
+}
+
+///|
+fn Source::change(self : Source, value : SystemChange) -> Unit {
+  if value is Accent(rgb) {
+    if rgb == self.accent_color {
+      return
+    }
+    self.accent_color = rgb
+  }
+  for id in self.observers.keys().to_array() {
+    if self.observers.get(id) is Some(f) {
+      f(value)
+    }
+  }
 }
 
 ///|
 /// Session edges occupy 1–6, layout 9, path flags 16–31 and supply flags 256–1023.
 pub fn Source::accept(self : Source, code : Int32, data : String) -> Unit {
+  guard !self.closed else { return }
   let event = match code {
+    11 | 12 => return self.change(MemoryPressure(critical=code == 12))
+    13 => return self.change(Accent(None))
+    14 => return self.change(SpaceChanged)
+    0x1000000..<=0x1ffffff =>
+      return self.change(Accent(Some(code.reinterpret_as_uint() & 0xffffffU)))
+    65537..<=114687 => {
+      if self.holds.get(code - 65536) is Some(f) {
+        f(false)
+      }
+      return
+    }
     -1 => DisplayLock(Held)
     -2 => DisplayLock(Suspended)
     -3 => DisplayLock(Denied)
@@ -245,6 +308,9 @@ pub fn Source::accept(self : Source, code : Int32, data : String) -> Unit {
     10 => Unavailable
     1025..<=50175 => {
       guard self.shortcuts.get(code - 1024) is Some((id, _)) else { return }
+      if self.holds.get(code - 1024) is Some(f) {
+        f(true)
+      }
       Shortcut(id)
     }
     1 => Sleep

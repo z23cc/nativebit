@@ -28,9 +28,11 @@ pub fn Source::controls(
   self : Source,
   bind~ : (Int32, UInt32) -> Int32,
   login~ : (Int32) -> Int32,
+  reason? : () -> Int32,
 ) -> Unit {
   self.bind = Some(bind)
   self.startup = Some(login)
+  self.reason = reason
 }
 
 ///|
@@ -67,6 +69,17 @@ pub fn Source::shortcut(
   sc : @signal.Scope,
   id : UInt64,
   chord : UInt32,
+) -> Result[() -> Unit, ShortcutError] {
+  self.shortcut_hold(sc, id, chord, _ => ())
+}
+
+///|
+pub fn Source::shortcut_hold(
+  self : Source,
+  sc : @signal.Scope,
+  id : UInt64,
+  chord : UInt32,
+  edge : (Bool) -> Unit,
 ) -> Result[() -> Unit, ShortcutError] {
   guard !self.closed && !sc.is_disposed() else { return Err(Failure(Closed)) }
   guard self.bind is Some(bind) else {
@@ -114,14 +127,54 @@ pub fn Source::shortcut(
   self.shortcuts[ticket] = (id, chord)
   self.serial += 1
   let listener = self.serial
+  let mut down = false
+  let send = value => {
+    if down != value {
+      down = value
+      edge(value)
+    }
+  }
+  self.holds[ticket] = send
   let release = () => {
     if self.shortcuts.contains(ticket) {
       self.shortcuts.remove(ticket)
       self.listeners.remove(listener)
+      self.holds.remove(ticket)
       bind(ticket, 0U) |> ignore
+      send(false)
     }
   }
-  self.listeners[listener] = e => if e is End { release() }
+  self.listeners[listener] = e => {
+    if e is End {
+      release()
+    } else if e is (Sleep | Unavailable | Active(false)) {
+      send(false)
+    }
+  }
   sc.on_cleanup(release)
   Ok(release)
+}
+
+///|
+pub enum QuitReason {
+  Interactive
+  Logout
+  Shutdown
+  Restart
+  SessionEnd
+}
+
+///|
+/// Read during the quit vote. Some hosts only report that the session is ending.
+pub fn Source::quit_reason(self : Source) -> QuitReason? {
+  guard !self.closed && self.reason is Some(read) else { return None }
+  Some(
+    match read() {
+      1 => Logout
+      2 => Shutdown
+      3 => Restart
+      4 => SessionEnd
+      _ => Interactive
+    },
+  )
 }

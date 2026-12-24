@@ -71,6 +71,14 @@ pub(all) struct Power {
   low_power : Bool
 }
 
+pub enum QuitReason {
+  Interactive
+  Logout
+  Shutdown
+  Restart
+  SessionEnd
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Session {
   sleeping : Bool
@@ -92,17 +100,28 @@ pub(all) struct Snapshot {
 }
 
 type Source
+pub fn Source::accent(Self) -> UInt32?
 pub fn Source::accept(Self, Int32, String) -> Unit
+pub fn Source::changes(Self) -> @services.Events[SystemChange]
 pub fn Source::close(Self) -> Unit
-pub fn Source::controls(Self, bind~ : (Int32, UInt32) -> Int32, login~ : (Int32) -> Int32) -> Unit
+pub fn Source::controls(Self, bind~ : (Int32, UInt32) -> Int32, login~ : (Int32) -> Int32, reason? : () -> Int32) -> Unit
 pub fn Source::events(Self) -> @services.Events[Event]
 pub fn Source::keep_awake(Self, @signal.Scope, Mode, String) -> Result[Lease, @services.Failure]
 pub fn Source::login(Self, LoginAction) -> Result[LoginState, @services.Failure]
 pub fn Source::new(desktop? : Bool, acquire? : (Mode, String) -> Result[() -> Unit, @services.Failure]) -> Self
 pub fn Source::publish(Self, Event) -> Unit
+pub fn Source::quit_reason(Self) -> QuitReason?
 pub fn Source::shortcut(Self, @signal.Scope, UInt64, UInt32) -> Result[() -> Unit, ShortcutError]
+pub fn Source::shortcut_hold(Self, @signal.Scope, UInt64, UInt32, (Bool) -> Unit) -> Result[() -> Unit, ShortcutError]
 pub fn Source::snapshot(Self) -> Snapshot
 pub fn Source::watch(Self, @signal.Scope) -> Window
+
+#derive(Eq, @debug.Debug)
+pub enum SystemChange {
+  Accent(UInt32?)
+  MemoryPressure(critical~ : Bool)
+  SpaceChanged
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum WakeState {

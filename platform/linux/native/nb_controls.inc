@@ -12,7 +12,7 @@ struct Shortcuts {
     if ((e->type!=KeyPress && e->type!=KeyRelease) || e->xkey.window!=DefaultRootWindow(self->x)) return false;
     for (auto &[ticket,g]:self->grabs) {
       if (g.key!=e->xkey.keycode) continue;
-      if (e->type==KeyRelease) { g.down=false; continue; }
+      if (e->type==KeyRelease) { if (g.down) machine->push(65536+ticket); g.down=false; continue; }
       if ((e->xkey.state&(ShiftMask|ControlMask|Mod1Mask|Mod4Mask))!=g.mods) continue;
       if (!g.down) machine->push(1024+ticket);
       g.down=true;

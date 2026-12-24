@@ -116,11 +116,11 @@ static void controls(int64_t h) {
   press(XK_F8);
   auto end=g_get_monotonic_time()+2000000;
   uint16_t data[2048];
-  for (int i=0;i<2;) {
+  for (int i=0;i<4;) {
     assert(g_get_monotonic_time()<end);
     g_main_context_iteration(nullptr,false);
     int code=nb_machine_next(h,data,2048);
-    if (code>=1025) { assert(code==1026); ++i; }
+    if (code>=1025) { assert(code==(i%2 ? 65538 : 1026)); ++i; }
   }
   assert(!nb_machine_bind(h,2,0));
   XGrabKey(x,key,0,root,False,GrabModeAsync,GrabModeAsync);
@@ -142,13 +142,29 @@ static void machine(int64_t app) {
   int n=-next();
   assert(n>37 && std::count(buf,buf+n,'\n')==37);
   assert((next()&16)!=0);
+  assert(next()>=0x1000000);
+  auto memory=g_memory_monitor_dup_default();
+  g_signal_emit_by_name(memory,"low-memory-warning",G_MEMORY_MONITOR_WARNING_LEVEL_CRITICAL);
+  g_object_unref(memory);
+  assert(next()==12);
   assert(!next());
-  int battery=0,active=0;
-  while (!active || !battery) {
+  int battery=0,active=0,accent=0;
+  while (!active || !battery || accent!=2) {
     int code=next();
-    if (code==6) ++active;
+    if (code==0x1ff0080 && accent==0) {
+      ++accent;
+      g_autoptr(GDBusConnection) bus=g_bus_get_sync(G_BUS_TYPE_SESSION,nullptr,nullptr);
+      g_dbus_connection_call(bus,"org.freedesktop.portal.Desktop","/org/freedesktop/portal/desktop",
+        "org.freedesktop.portal.Settings","ChangeAccent",nullptr,nullptr,G_DBUS_CALL_FLAGS_NONE,1000,nullptr,nullptr,nullptr);
+    }
+    else if (code==0x10080ff && accent==1) ++accent;
+    else if (code==6) ++active;
     else if (code==(256|128|63)) ++battery;
-    else { assert(!code); g_main_context_iteration(nullptr,true); }
+    else {
+      if (code) fprintf(stderr,"unexpected machine event %#x after %d accent changes\n",code,accent);
+      assert(!code);
+      g_main_context_iteration(nullptr,true);
+    }
   }
   assert(active==1 && battery==1);
   puts("LINUX_ASYNC_POWER_PASS");

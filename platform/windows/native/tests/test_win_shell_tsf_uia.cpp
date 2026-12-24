@@ -2683,6 +2683,7 @@ void test_caption_controls(int64_t app, int64_t window) {
   drain(app);
 }
 
+extern "C" int nb_machine_reason(int64_t);
 void test_session_quit(int64_t app, HWND first, HWND second) {
   CHECK(SendMessageW(first, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF) == TRUE);
   CHECK(poll_all(app).empty());
@@ -2712,9 +2713,11 @@ void test_session_quit(int64_t app, HWND first, HWND second) {
     return ShutdownBlockReasonQuery(hwnd, buf, &length) ? std::wstring(buf) : std::wstring();
   };
   const auto refused = query();
+  CHECK(nb_machine_reason(app) == 1);
   CHECK(!reason(first).empty() && reason(second).empty());
   CHECK(SendMessageW(first, WM_ENDSESSION, FALSE, ENDSESSION_LOGOFF) == 0);
   CHECK(nb_host_app_cancel_quit(app, refused) == 1 && reason(first) == L"Saving");
+  CHECK(nb_machine_reason(app) == 0);
   nb_host_app_set_shutdown_reason(app, text, 4);
   CHECK(reason(first) == L"Savi");
   nb_host_app_set_shutdown_reason(app, nullptr, 0);

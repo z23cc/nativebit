@@ -40,6 +40,14 @@ def call(conn, sender, path, iface, method, params, reply):
             assert options["reason"] == "Unsaved" and params.unpack()[1] == 1
             register(req, "org.freedesktop.portal.Request", {"Close": ("", "")})
         return
+    if method == "ReadOne":
+        assert params.unpack() == ("org.freedesktop.appearance", "accent-color")
+        reply.return_value(GLib.Variant("(v)", (GLib.Variant("(ddd)", (1., 0., .5)),)))
+        return
+    if method == "ChangeAccent":
+        bus.emit_signal(sender, portal, iface, "SettingChanged",
+            GLib.Variant("(ssv)", ("org.freedesktop.appearance", "accent-color", GLib.Variant("(ddd)", (0., .5, 1.)))))
+        return reply.return_value(None)
     if method == "QueryEndResponse":
         assert params.unpack()[0] == monitor
         answered += 1
@@ -117,6 +125,7 @@ def register(path, iface, methods=None, values=None):
     bus.register_object(path, info, call, read, None)
 
 
+register(portal, "org.freedesktop.portal.Settings", {"ReadOne": ("ss", "v"), "ChangeAccent": ("", "")})
 register(portal, inhibitor, {"CreateMonitor": (["s", "a{sv}"], "o"),
           "QueryEndResponse": ("o", ""), "Inhibit": (["s", "u", "a{sv}"], "o")})
 register(monitor, "org.freedesktop.portal.Session", {"Close": ("", "")})

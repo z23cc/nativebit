@@ -9,6 +9,8 @@ struct Machine {
   App *app;
   int group=0;
   std::deque<int> events;
+  GMemoryMonitor *memory=g_memory_monitor_dup_default();
+  GtkSettings *settings=gtk_settings_get_default();
   GNetworkMonitor *monitor=g_network_monitor_get_default();
   GDBusConnection *system=nullptr;
   GCancellable *loads=g_cancellable_new();
@@ -20,6 +22,9 @@ struct Machine {
   ~Machine() {
     g_cancellable_cancel(loads);
     g_object_unref(loads);
+    g_signal_handlers_disconnect_by_data(settings,this);
+    g_signal_handlers_disconnect_by_data(memory,this);
+    g_object_unref(memory);
     g_signal_handlers_disconnect_by_data(monitor,this);
     for (auto [bus,id]:listeners) g_dbus_connection_signal_unsubscribe(bus,id);
     for (auto p:{power,battery,active}) if (p) {
@@ -91,9 +96,64 @@ struct Machine {
         change(*j->slot,nullptr,nullptr,j->owner);
       },new Pending(this,slot));
   }
+  bool portalAccent=false,changedAccent=false;
+  void color(GVariant *v) {
+    if (!g_variant_is_of_type(v,G_VARIANT_TYPE("(ddd)"))) return;
+    double r,g,b;
+    g_variant_get(v,"(ddd)",&r,&g,&b);
+    portalAccent=r>=0 && r<=1 && g>=0 && g<=1 && b>=0 && b<=1;
+    if (!portalAccent) { accent(nullptr,nullptr,this); return; }
+    push(0x1000000 | (int(lround(r*255))<<16) | (int(lround(g*255))<<8) | int(lround(b*255)));
+  }
+  void readAccent() {
+    if (!session) return;
+    const char *iface="org.freedesktop.portal.Settings";
+    listen(session,desktopName,desktopPath,iface,"SettingChanged",[](auto *,auto,auto,auto,auto,GVariant *v,void *p){
+      if (!g_variant_is_of_type(v,G_VARIANT_TYPE("(ssv)"))) return;
+      const char *group,*name;
+      g_autoptr(GVariant) value=nullptr;
+      g_variant_get(v,"(&s&sv)",&group,&name,&value);
+      if (strcmp(group,"org.freedesktop.appearance") || strcmp(name,"accent-color")) return;
+      auto m=static_cast<Machine *>(p);
+      m->changedAccent=true;
+      m->color(value);
+    });
+    g_dbus_connection_call(session,desktopName,desktopPath,iface,"ReadOne",
+      g_variant_new("(ss)","org.freedesktop.appearance","accent-color"),G_VARIANT_TYPE("(v)"),
+      G_DBUS_CALL_FLAGS_NONE,1500,loads,[](GObject *o,GAsyncResult *r,void *p){
+        std::unique_ptr<Pending> j(static_cast<Pending *>(p));
+        g_autoptr(GVariant) reply=g_dbus_connection_call_finish(G_DBUS_CONNECTION(o),r,nullptr);
+        if (!reply || j->closed() || j->owner->changedAccent) return;
+        g_autoptr(GVariant) value=nullptr;
+        g_variant_get(reply,"(v)",&value);
+        j->owner->color(value);
+      },new Pending(this));
+  }
+  static void accent(GObject *,GParamSpec *,void *p) {
+    if (static_cast<Machine *>(p)->portalAccent) return;
+    GdkRGBA c{};
+    auto label=gtk_label_new(nullptr);
+    g_object_ref_sink(label);
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    auto context=gtk_widget_get_style_context(label);
+    bool found=gtk_style_context_lookup_color(context,"accent_color",&c) ||
+               gtk_style_context_lookup_color(context,"theme_selected_bg_color",&c);
+    G_GNUC_END_IGNORE_DEPRECATIONS
+    g_object_unref(label);
+    auto byte=[](float v){return int(lround(std::clamp(v,0.f,1.f)*255));};
+    static_cast<Machine *>(p)->push(found ? 0x1000000+(byte(c.red)<<16)+(byte(c.green)<<8)+byte(c.blue) : 13);
+  }
+  static void pressure(GMemoryMonitor *,GMemoryMonitorWarningLevel level,void *p) {
+    static_cast<Machine *>(p)->push(level>=G_MEMORY_MONITOR_WARNING_LEVEL_CRITICAL ? 12 : 11);
+  }
   void start() {
     push(9);
     network(nullptr,nullptr,this);
+    accent(nullptr,nullptr,this);
+    readAccent();
+    g_signal_connect_after(settings,"notify::gtk-theme-name",G_CALLBACK(accent),this);
+    g_signal_connect_after(settings,"notify::gtk-application-prefer-dark-theme",G_CALLBACK(accent),this);
+    g_signal_connect(memory,"low-memory-warning",G_CALLBACK(pressure),this);
     for (auto s:{"notify::network-available","notify::network-metered"})
       g_signal_connect(monitor,s,G_CALLBACK(network),this);
     listen(session,saverName,saverPath,saverName,"ActiveChanged",edge);

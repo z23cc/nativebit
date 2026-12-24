@@ -1,0 +1,9 @@
+{
+  "greeting": "مرحبًا، {name}",
+  "files": {
+    "zero": "لا ملفات جاهزة ({count})", "one": "ملف واحد جاهز ({count})",
+    "two": "ملفان جاهزان ({count})", "few": "{count} ملفات جاهزة",
+    "many": "{count} ملفًا جاهزًا", "other": "{count} ملف جاهز"
+  },
+  "copy": "نسخ", "copied": "تم النسخ", "failed": "تعذر النسخ"
+}

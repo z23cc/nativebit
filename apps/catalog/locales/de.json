@@ -1,0 +1,5 @@
+{
+  "greeting": "Hallo, {name}",
+  "files": {"one": "{count} Datei bereit", "other": "{count} Dateien bereit"},
+  "copy": "Kopieren", "copied": "Kopiert", "failed": "Kopieren fehlgeschlagen"
+}

@@ -18,6 +18,15 @@ type Catalog
 pub fn Catalog::host(Self) -> @runtime_abi.RuntimeHost
 pub fn Catalog::load(video? : @signal.VideoPort, platform~ : String, width? : Float, height? : Float, page? : String, dark? : Bool, open? : String) -> Self raise
 
+type Texts
+pub fn Texts::copied(Self) -> String
+pub fn Texts::copy(Self) -> String
+pub fn Texts::failed(Self) -> String
+pub fn Texts::files(Self, count~ : Int32) -> String
+pub fn Texts::greeting(Self, name~ : String) -> String
+pub fn Texts::new(() -> String) -> Self
+pub fn Texts::preferred(Array[String]) -> String
+
 // Type aliases
 
 // Traits

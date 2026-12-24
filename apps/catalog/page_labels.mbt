@@ -1,6 +1,49 @@
 ///|
 fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   let ui = d.ui
+  d.section(
+    sc,
+    page,
+    "Language",
+    "Switch languages without resetting the file count.",
+    body => {
+      let tags = ["en", "de", "zh-Hans", "ar"]
+      let lang = sc.signal(tags.search_by(tag => tag == d.open).unwrap_or(0))
+      let count = sc.signal(3)
+      let texts = Texts::new(() => tags[lang.get()])
+      let choices = d.line(sc, body)
+      for i, name in ["English", "Deutsch", "中文", "العربية"] {
+        ui.button(
+          sc,
+          choices,
+          1110UL + i.to_uint64(),
+          () => name,
+          () => lang.set(i),
+          enabled=() => lang.get() != i,
+        )
+        |> ignore
+      }
+      ui.text(
+        sc,
+        body,
+        () => texts.greeting(name="Mina"),
+        size=18,
+        color=p => p.text_primary,
+        key=1114UL,
+      )
+      |> ignore
+      let files = () => texts.files(count=count.get())
+      ui.text(sc, body, files, size=14, color=p => p.text_muted, key=1115UL)
+      |> ignore
+      let row = d.line(sc, body)
+      ui.button(sc, row, 1116UL, () => "−", () => count.update(n => n - 1), enabled=() => {
+        count.get() > 0
+      })
+      |> ignore
+      ui.button(sc, row, 1117UL, () => "+", () => count.update(n => n + 1))
+      |> ignore
+    },
+  )
   let tones : Array[(String, @widgets.Tone)] = [
     ("Neutral", Neutral),
     ("Accent", Accent),

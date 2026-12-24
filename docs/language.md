@@ -1,0 +1,50 @@
+# 窗口语言和组件文案
+
+在组件目录的 Labels 页切换英语、德语、简体中文和阿拉伯语。每个窗口保留自己的语言信号，切换语言会更新已挂载的文字，文件计数不变。这里的阿拉伯语示例只切换文字。
+
+## 为应用生成 Texts
+
+在应用的 `app/locales/` 下每种语言放一份 UTF-8 JSON。英文主表 `en.json` 定义键和具名参数。例如以下两份文件。
+
+```json
+{"greeting":"Welcome, {name}", "files":{"one":"{count} file ready","other":"{count} files ready"}}
+```
+
+`zh-Hans.json` 只需要一种整数形式。
+
+```json
+{"greeting":"你好，{name}", "files":{"other":"{count} 个文件已就绪"}}
+```
+
+在应用根目录运行 SDK 自带的命令。它只用 Python 标准库和 MoonBit 工具链中的 `moonfmt`，不联网。把 `app/texts.mbt` 连同 JSON 提交。在 CI 里用第二条命令，输入有误或生成结果过期都会失败，不写文件。
+
+```sh
+python3 "$SDK/scripts/nativebit.py" texts
+python3 "$SDK/scripts/nativebit.py" texts --check
+```
+
+也可以在 `texts` 后指定包含 `locales/` 的包目录，输出就在该包。键和参数用小写字母开头的 MoonBit 标识符，后面可接数字或下划线。键不能用 `new` 或 `preferred`。每个译文和每个复数分支都要保留全部具名参数。重复键、缺键、未知键、缺分支、错误占位符都会报错。明确要沿用上一级时，把该键的值写成 `null`。查询 `zh-Hant-TW` 时依次尝试 zh-Hant-TW、zh-Hant、zh、en，忽略大小写，接受下划线。
+
+## 在绑定中读取
+
+下面的 `sc`、`ui` 和 `body` 是页面作用域、界面和父节点。生成的方法由编译器检查键名和实参。把读取放在回调里，别在挂载时存下翻译结果。
+
+```moonbit
+let language = sc.signal(Texts::preferred(["de-AT", "en"]))
+let texts = Texts::new(() => language.get())
+ui.text(sc, body, () => texts.greeting(name="Mina"), size=18, color=p => p.text_primary) |> ignore
+ui.text(sc, body, () => texts.files(count=3), size=14, color=p => p.text_muted) |> ignore
+language.set("zh-Hans")
+```
+
+复数消息以具名 `count : Int32` 的绝对值按 CLDR 48 整数规则分类，插值保留符号。其他参数都是 String。命中父语言时使用父语言的规则。生成器按需写入每组规则一次。
+
+| 语言 | 必填分支 |
+|---|---|
+| zh-Hans、zh-Hant、ja、ko、th、vi、id | other |
+| en-US、en-GB、de、nl、tr、sv、da、nb、fi、hi | one、other |
+| fr、es、it、pt-BR、pt-PT | one、many、other |
+| pl、ru、uk | one、few、many |
+| cs | one、few、other |
+| he | one、two、other |
+| ar | zero、one、two、few、many、other |

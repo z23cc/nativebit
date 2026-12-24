@@ -577,8 +577,15 @@ def main() -> int:
             sub.add_argument("--target", choices=["web"], help="serve a Web build")
         elif command == "probe":
             sub.add_argument("--warp", action="store_true", help="probe an offscreen Windows counter")
+    texts = commands.add_parser("texts", help="generate typed MoonBit messages from locales/*.json")
+    texts.add_argument("project", type=Path, nargs="?", default=Path.cwd())
+    texts.add_argument("--check", action="store_true", help="fail on stale output without writing")
     ui_cli.add_commands(commands)
     args = parser.parse_args(command_first(sys.argv[1:]))
+    if args.command == "texts":
+        import generate_texts
+        generate_texts.run(args.project, args.check)
+        return 0
     if args.open and (args.command != "run" or args.target or len(args.open) > 8):
         parser.error("--open requires desktop run and accepts at most eight files")
     if args.command == "dev":

@@ -42,6 +42,7 @@
 | 在同一个桌面窗口验证文件、编辑器、终端和工作区恢复 | [8.3 · NativeBit Studio](studio.md) |
 | 运行一个最小窗口，验证点击和重绘 | [Counter](../README.mbt.md#quick-start) 是 `new` 的默认模板，也是四套模板中唯一支持 `probe` 的模板 |
 | 试用受控组件、键盘导航和无障碍 | [Gallery](examples.md#component-gallery) 展示分段选择、下拉列表、标签页、模态框和通知 |
+| 改变窗口语言 | [生成强类型文案和处理复数](language.md) |
 | 管理标签页与后台任务 | [模块订阅与生命周期](actions.md#模块订阅与生命周期)介绍文档身份、任务回执和资源释放 |
 | 并发任务、进度、持续事件和取消 | [任务组](phase7.md#79-并发任务组)按编号管理窗口内的任务 |
 | 发送 GET 或 JSON POST | [HTTP 接入](phase7.md#71-http)介绍 macOS 和 Web 适配器。独立示例 [RequestLab](../examples/README.md) 使用旧版 Elm 界面，复建需使用它锁定的 0.1.0 SDK |

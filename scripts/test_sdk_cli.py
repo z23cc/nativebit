@@ -99,6 +99,57 @@ class SdkCliTests(unittest.TestCase):
             self.assertIn(error, output)
         return output
 
+
+    def test_texts_from_extracted_sdk(self):
+        directory = self.project / "app/locales"
+        directory.mkdir()
+        def save(tag, obj):
+            (directory / (tag + ".json")).write_text(json.dumps(obj), encoding="utf-8")
+
+        save("en", {"hi": "Hi {name}"})
+        save("de", {"hi": "Hallo {wrong}"})
+        self.invoke("texts", moon=True, error="placeholders")
+        save("de", {"hello": "Hallo"})
+        self.invoke("texts", moon=True, error="missing or unknown")
+        (directory / "de.json").write_text('{"hi":"a","hi":"b"}', encoding="utf-8")
+        self.invoke("texts", moon=True, error="duplicate")
+        for tags, forms in (
+            ("en en-GB en-US de nl tr sv da nb fi hi", "one other"),
+            ("it es fr pt-PT pt-BR", "one many other"),
+            ("pl ru uk", "one few many"), ("cs", "one few other"),
+            ("zh zh-Hans zh-Hant ja ko th vi id", "other"), ("he", "one two other"),
+            ("ar", "zero one two few many other"),
+        ):
+            for tag in tags.split():
+                save(tag, {"hi": tag + ' "{name}"', "items": {
+                    f: f + " {count}" for f in forms.split()
+                }})
+        save("zh-Hant-TW", {"hi": None, "items": None})
+        result = python(self.sdk / CLI, "texts", cwd=self.project)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = self.project / "app/texts.mbt"
+        text = output.read_text(encoding="utf-8")
+        self.assertEqual(text.count("fn texts_one("), 1)
+        self.invoke("texts", "--check", moon=True)
+        (self.project / "app/messages_wbtest.mbt").write_text("""
+test "plural families and explicit fallback" {
+  let t = Texts::new(() => "zh-Hant-TW")
+  assert_eq(t.hi(name="A"), "zh-Hant \\"A\\"")
+  for (tag, n, expected) in [
+    ("fr", 0, "one"), ("hi", 0, "one"), ("de", 0, "other"),
+    ("pt-PT", 0, "other"), ("pt-BR", 0, "one"), ("es", 1000000, "many"),
+    ("pl", 21, "many"), ("ru", 21, "one"), ("uk", 12, "many"),
+    ("cs", 2, "few"), ("he", 2, "two"), ("ar", -11, "many"),
+    ("zh-Hans", 1, "other"), ("ar", -2147483648, "many")
+  ] {
+    assert_eq(Texts::new(() => tag).items(count=n), expected + " " + n.to_string())
+  }
+}
+""", encoding="utf-8")
+        self.invoke("check", moon=True)
+        output.write_text("stale", encoding="utf-8")
+        self.invoke("texts", "--check", moon=True, error="stale")
+        self.assertEqual(output.read_text(encoding="utf-8"), "stale")
     def test_doctor_and_explicit_pin_of_selected_sdk(self):
         update_sdk_file(self.sdk, CLI.as_posix(), b'raise SystemExit("SDK CLI was executed")\n')
         manifest = update_sdk_file(self.sdk, "notes 示例.txt", b"SDK snapshot\n")

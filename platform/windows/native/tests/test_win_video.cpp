@@ -20,6 +20,8 @@ static void record_event(DWORD event) {
 static void diagnose(int64_t player) {
   auto *p = video(player);
   auto *e = p->engine.Get();
+  fprintf(stderr, "tick=%08lx pts=%lld transfer=%08lx\n",
+          (unsigned long)p->tick, p->pts, (unsigned long)p->transfer_result);
   ComPtr<IMFMediaError> error;
   const HRESULT hr = e->GetError(&error);
   fprintf(stderr, "ready=%u network=%u GetError=%08lx code=%d hr=%08lx HasVideo=%d seeking=%d "
@@ -70,7 +72,7 @@ static void decode(int64_t app) {
     if (out[4] == 1 && out[5]) break;
     Sleep(10);
   }
-  const bool ready = out[4] == 1 && out[5] && std::abs(out[2] - 1.0) < 0.1;
+  const bool ready = out[4] == 1 && out[5] == 1 && std::abs(out[2] - 1.0) < 0.1;
   if (!ready) diagnose(player);
   CHECK(ready);
   CHECK(out[0] == 320 && out[1] == 180);
@@ -80,6 +82,15 @@ static void decode(int64_t app) {
   if (!placed) diagnose(player);
   CHECK(placed);
   CHECK(video_pixels(app, ref));
+  // A repeat seek can refer to the existing picture, but cannot spin forever.
+  nb_video_seek(player, 2, 1.0);
+  for (int i = 0; i < 1000; ++i) {
+    CHECK(!nb_video_sample(player, out));
+    if (out[4] == 2) break;
+    Sleep(10);
+  }
+  if (out[4] != 2 || !out[5]) diagnose(player);
+  CHECK(out[4] == 2 && out[5]);
   nb_video_close(player);
   nb_host_surface_destroy(app, ref[0], ref[1]);
 

@@ -51,7 +51,7 @@ pub fn native_video() -> @signal.VideoPort {
             time: out[2],
             duration: out[3],
             completed: out[4].to_int(),
-            frame: out[5] != 0.0,
+            frame: out[5] == 1.0,
             buffering: out[6] != 0.0,
             network_wait: out[6] == 2.0,
             ended: out[7] != 0.0,

@@ -67,7 +67,9 @@ struct Player {
   ComPtr<Notifications> events;
   ComPtr<IMFMediaEngine> engine;
   int32_t request = 0, in_flight = 0, completed = 0;
-  double target = 0;
+  double target = 0, seeking_to = 0;
+  LONGLONG pts = -1, shown = -1;
+  HRESULT tick = S_FALSE, transfer_result = S_FALSE;
   bool frame = false;
   bool remote = false;
   ~Player() {
@@ -88,7 +90,8 @@ bool transfer(void *owner, ID3D11Texture2D *texture) {
   const MFVideoNormalizedRect src{0, 0, 1, 1};
   const RECT dst{0,0,static_cast<LONG>(desc.Width),static_cast<LONG>(desc.Height)};
   MFARGB border{0,0,0,255};
-  if (FAILED(v->engine->TransferVideoFrame(texture, &src, &dst, &border))) {
+  v->transfer_result = v->engine->TransferVideoFrame(texture, &src, &dst, &border);
+  if (FAILED(v->transfer_result)) {
     v->events->error = 3;
     return false;
   }
@@ -164,29 +167,49 @@ extern "C" int32_t nb_video_sample(int64_t h, double *out) {
   const USHORT ready = e->GetReadyState();
   const double duration = e->GetDuration();
   out[3] = std::isfinite(duration) && duration > 0 ? duration : 0;
-  if (v->in_flight && v->events->seeked.exchange(false)) {
-    v->completed = v->in_flight;
-    v->in_flight = 0;
-    v->frame = true;
-  }
-  // SEEKED has no request number. Serialize the player, coalesce the wish.
-  if (!v->in_flight && v->request != v->completed && ready >= MF_MEDIA_ENGINE_READY_HAVE_METADATA) {
-    v->frame = false;
-    v->in_flight = v->request;
-    v->events->seeked = false;
-    const double pos = out[3] > 0 && out[3] < v->target ? out[3] : v->target;
-    if (FAILED(e->SetCurrentTime(pos))) return 1;
-  }
+  const bool video_track = e->HasVideo() != FALSE;
   DWORD w = 0, height = 0;
-  e->GetNativeVideoSize(&w, &height);
-  if (ready >= MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA && !e->HasVideo()) return 1;
-  LONGLONG pts = 0;
-  if (v->request == v->completed && !e->IsSeeking() && e->OnVideoStreamTick(&pts) == S_OK) v->frame = true;
+  if (video_track) e->GetNativeVideoSize(&w, &height);
+  // Drain the initial preroll before requesting a seek. Frame-server mode can
+  // signal FIRSTFRAMEREADY while IsSeeking() is still true. Never gate the
+  // stream tick on SEEKED, and never treat a notification as a new picture.
+  LONGLONG pts = -1;
+  if (video_track && ready >= MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA) {
+    v->tick = e->OnVideoStreamTick(&pts);
+    if (v->tick == S_OK) {
+      v->pts = pts;
+      v->frame = true;
+    }
+  }
+  if (v->in_flight) {
+    const bool settled = v->events->seeked.exchange(false) && !e->IsSeeking();
+    const bool at_target = std::abs(e->GetCurrentTime() - v->seeking_to) < 0.001;
+    const bool target_picture = v->frame && std::abs(double(v->pts) / 1e7 - v->seeking_to) < 0.001;
+    if (settled || (at_target && (target_picture || !video_track))) {
+      v->completed = v->in_flight;
+      v->in_flight = 0;
+    }
+  }
+  // Coalesce while the previous request is outstanding. A picture drained
+  // before SetCurrentTime cannot satisfy the next request.
+  if (!v->in_flight && v->request != v->completed &&
+      ready >= MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA) {
+    v->seeking_to = out[3] > 0 && out[3] < v->target ? out[3] : v->target;
+    v->events->seeked = false;
+    if (v->shown >= 0 && std::abs(e->GetCurrentTime() - v->seeking_to) < 0.000001) {
+      v->completed = v->request;
+    } else {
+      v->frame = false;
+      v->in_flight = v->request;
+      if (FAILED(e->SetCurrentTime(v->seeking_to))) return 1;
+    }
+  }
   out[0] = w;
   out[1] = height;
   out[2] = e->GetCurrentTime();
   out[4] = v->completed;
-  out[5] = v->frame && w && height && ready >= MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA;
+  out[5] = v->request == v->completed && v->frame && w && height ? 1 :
+      (v->shown >= 0 && video_track ? 2 : 0);
   out[6] = ready < MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA;
   if (out[6] && v->remote && e->GetNetworkState() == MF_MEDIA_ENGINE_NETWORK_LOADING) out[6] = 2;
   out[7] = e->IsEnded() != FALSE;
@@ -196,6 +219,7 @@ extern "C" int32_t nb_video_sample(int64_t h, double *out) {
 extern "C" int32_t nb_video_place(int64_t h, uint32_t sid, uint32_t gen) {
   auto *v = video(h);
   if (!v->frame || v->request != v->completed || !nb_win_write_gpu(v->app, sid, gen, v, transfer)) return 0;
+  v->shown = v->pts;
   v->frame = false;
   return 1;
 }

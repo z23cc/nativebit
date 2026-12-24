@@ -321,6 +321,27 @@ pub(all) enum FramePhase {
   InFlight
 }
 
+pub(all) struct FrameSource {
+  width : Int32
+  height : Int32
+  open : (Int64) -> FrameWriter?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FrameState {
+  Empty
+  Showing
+  InvalidSize
+  Unsupported
+  DeviceLost
+}
+
+pub(all) struct FrameWriter {
+  ready : () -> Bool
+  place : (@engine.SurfaceRef) -> Bool
+  close : () -> Unit
+}
+
 type Graph
 pub fn Graph::batch(Self, () -> Unit) -> Unit
 pub fn Graph::deferred_cleanups(Self) -> Int32
@@ -795,6 +816,7 @@ pub fn SceneDriver::bind_cursor(Self, NodeHandle, (CursorPoint) -> @host.CursorK
 pub fn SceneDriver::bind_direction(Self, Scope, () -> @engine.WritingDirection, root? : NodeHandle) -> Unit
 pub fn SceneDriver::bind_effect(Self, NodeHandle, @effect.Effect, inputs? : () -> Array[@effect.EffectInput], fps? : Double, detail? : Double) -> Unit
 pub fn SceneDriver::bind_ellipsis(Self, NodeHandle, () -> String, EllipsisSide, inset? : Float) -> Unit
+pub fn SceneDriver::bind_frames(Self, NodeHandle, () -> FrameSource?) -> () -> FrameState
 pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool, pixelated? : Bool, size? : () -> (Float, Float)) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_squiggles(Self, NodeHandle, () -> Array[@engine.CodeDecoration]) -> Unit

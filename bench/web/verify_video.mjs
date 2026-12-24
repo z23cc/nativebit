@@ -44,6 +44,40 @@ async function run(type) {
   try {
     const page = await browser.newPage();
     await page.goto(origin(main));
+    await page.evaluate(async () => {
+      const { connectVideo } = await import("/video.mjs");
+      const { createRenderer } = await import("/js/nb_canvas_renderer.mjs");
+      const canvas = document.querySelector("canvas"), renderer = createRenderer(canvas, {});
+      const create = renderer.imports.surface_create, gen = renderer.imports.surface_device();
+      const surface = create(320, 180);
+      let target;
+      const write = renderer.writeSurface;
+      renderer.writeSurface = (id, g, draw) => write(id, g, ctx => { target = ctx; draw(ctx); });
+      const { imports: api, offer, dispose } = connectVideo({ canvas, renderer, wake() {} });
+      const f = api.frames_new(320, 180);
+      const image = document.createElement("canvas");
+      image.width = 320;
+      image.height = 180;
+      const ctx = image.getContext("2d");
+      ctx.fillStyle = "red";
+      ctx.fillRect(0, 0, 320, 90);
+      const a = await createImageBitmap(image), b = await createImageBitmap(image);
+      const check = ok => { if (!ok) throw Error("external frame lease"); };
+      check(offer(f, 1, a) === "Accepted" && offer(f, 1, b) === "Late" && b.width);
+      check(offer(f, 2, b) === "Accepted" && !a.width);
+      check(!api.frames_place(f, surface, gen + 1) && b.width);
+      check(api.frames_place(f, surface, gen) && !b.width && !api.frames_poll(f));
+      check(target.getImageData(5, 5, 1, 1).data[0] === 255 && !target.getImageData(5, 165, 1, 1).data[3]);
+      if (globalThis.VideoFrame) {
+        const frame = new VideoFrame(image, { timestamp: 0 });
+        check(offer(f, 3, frame) === "Accepted" && api.frames_place(f, surface, gen) && !frame.codedWidth);
+      }
+      const last = await createImageBitmap(image);
+      check(offer(f, 4, last) === "Accepted");
+      dispose();
+      check(!last.width && offer(f, 5, last) === "Closed");
+    });
+    console.log(type.name(), "external frames PASS");
     const supported = await page.evaluate(() => document.createElement("video").canPlayType('video/mp4; codecs="avc1.64000c"'));
     if (!supported) {
       console.log(type.name(), "skipped, no codec (H.264)");

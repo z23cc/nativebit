@@ -134,7 +134,7 @@ if [[ "${BUILD_TESTS}" -eq 1 ]]; then
     "${SHARED_FRAMEWORKS[@]}" \
     -o "${OUT}/test_apple_shared_smoke"
   /usr/bin/clang "${FLAGS[@]}" -I. platform/macos/native/tests/test_video.m \
-    "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -o "${OUT}/test_video"
+    "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -framework CoreVideo -o "${OUT}/test_video"
   FLAGS+=(-fmodules "-fmodules-cache-path=$OUT/modules")
   /usr/bin/clang "${FLAGS[@]}" -I. platform/macos/native/tests/test_views.m \
     "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -o "${OUT}/test_views"

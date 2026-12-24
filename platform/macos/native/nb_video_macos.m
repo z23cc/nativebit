@@ -340,37 +340,83 @@ static id<MTLTexture> displayTexture(NbVideo *v, id<MTLTexture> src, id<MTLTextu
   return [v.oriented newTextureViewWithPixelFormat:dst.pixelFormat];
 }
 
-int32_t nb_video_place(int64_t h, uint32_t sid, uint32_t gen) {
+#include "../../common/nb_frames.inc"
+
+static void wake_frames(NbFrames *f) {
+  nb_apple_notify_surface_changed((__bridge NbAppContext *)(void *)(uintptr_t)f->app);
+}
+
+static void finish_frame(NbLease lease, int status) {
+  CFRelease(lease.object);
+  lease.done(lease.ctx, status);
+}
+
+static int import_frame(NbFrames *f, int kind, void *object, void **out) {
+  if (!loadVideo()) return NB_FRAME_FORMAT;
+  CFTypeID (*type)(void) = dlsym(RTLD_DEFAULT, kind == NB_FRAME_CV ?
+      "CVPixelBufferGetTypeID" : "IOSurfaceGetTypeID");
+  if (!type || CFGetTypeID(object) != type()) return NB_FRAME_FORMAT;
+  IOSurfaceRef io = kind == NB_FRAME_CV ? surfaceOf(object) : kind == NB_FRAME_IO ? object : NULL;
+  if (!io) return NB_FRAME_FORMAT;
+  size_t (*width)(IOSurfaceRef) = dlsym(RTLD_DEFAULT, "IOSurfaceGetWidth");
+  size_t (*height)(IOSurfaceRef) = dlsym(RTLD_DEFAULT, "IOSurfaceGetHeight");
+  uint32_t (*format)(IOSurfaceRef) = dlsym(RTLD_DEFAULT, "IOSurfaceGetPixelFormat");
+  if (!format || !width || !height || format(io) != kCVPixelFormatType_32BGRA) return NB_FRAME_FORMAT;
+  if (width(io) != (size_t)f->w || height(io) != (size_t)f->h) return NB_FRAME_SIZE;
+  *out = (void *)CFRetain(object);
+  return NB_FRAME_OK;
+}
+
+static int blit_frame(NbAppContext *app, NbVideo *v, id held, IOSurfaceRef io,
+                      size_t width, size_t height, uint32_t sid, uint32_t gen, NbLease *lease) {
   @autoreleasepool {
-    NbVideo *v = video(h);
-    NbAppContext *app = v.app;
-    id held = v.buffer;
-    if (!held || !app) return 0;
-    CVPixelBufferRef px = (__bridge CVPixelBufferRef)held;
-    IOSurfaceRef io = surfaceOf(px);
     MTLTextureDescriptor *desc = [MTLTextureDescriptor
         texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB
-        width:widthOf(px) height:heightOf(px) mipmapped:NO];
+        width:width height:height mipmapped:NO];
     desc.storageMode = MTLStorageModeShared;
     id<MTLTexture> src = io ? [app.device newTextureWithDescriptor:desc iosurface:io plane:0] : nil;
     if (!src) {
       v.failed = YES;
-      return 0;
+      return -1;
     }
     int32_t ok = nb_apple_write_gpu((int64_t)(uintptr_t)(__bridge void *)app,
         sid, gen, NB_SURFACE_STORAGE_SHARED, ^BOOL(id<MTLCommandBuffer> cb, id<MTLTexture> dst) {
-          id<MTLTexture> display = displayTexture(v, src, dst, cb);
+          id<MTLTexture> display = v ? displayTexture(v, src, dst, cb) : src;
           if (!display) { v.failed = YES; return NO; }
           id<MTLBlitCommandEncoder> enc = [cb blitCommandEncoder];
           if (!enc) return NO;
           [enc copyFromTexture:display toTexture:dst];
           [enc endEncoding];
-          [cb addCompletedHandler:^(__unused id<MTLCommandBuffer> done) { (void)held; }];
+          if (lease) {
+            NbLease taken = *lease;
+            lease->object = NULL;
+            [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+              finish_frame(taken, done.error ? NB_FRAME_LOST : NB_FRAME_OK);
+            }];
+          } else {
+            [cb addCompletedHandler:^(__unused id<MTLCommandBuffer> done) { (void)held; }];
+          }
           return YES;
         });
-    if (ok) { v.buffer = nil; v.shown = YES; }
     return ok;
   }
+}
+
+static int place_frame(NbFrames *f, NbLease *lease, uint32_t sid, uint32_t gen) {
+  return blit_frame((__bridge NbAppContext *)(void *)(uintptr_t)f->app, nil, nil,
+                    lease->kind == NB_FRAME_CV ? surfaceOf(lease->object) : lease->object,
+                    f->w, f->h, sid, gen, lease);
+}
+
+int32_t nb_video_place(int64_t h, uint32_t sid, uint32_t gen) {
+  NbVideo *v = video(h);
+  id held = v.buffer;
+  CVPixelBufferRef px = (__bridge CVPixelBufferRef)held;
+  if (!held || !v.app || blit_frame(v.app, v, held, surfaceOf(px), widthOf(px), heightOf(px),
+                                     sid, gen, NULL) != 1) return 0;
+  v.buffer = nil;
+  v.shown = YES;
+  return 1;
 }
 
 void nb_video_close(int64_t h) {

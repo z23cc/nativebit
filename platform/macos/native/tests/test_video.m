@@ -1,5 +1,6 @@
 #import "../nb_internal.h"
 #include "../../../common/tests/video_pixels.h"
+#include "../../../common/nb_frames.h"
 #import <AVFoundation/AVFoundation.h>
 #include <stdio.h>
 
@@ -78,10 +79,59 @@ static void fixture(int64_t app, NSString *path, double t, int w, int height, co
   nb_video_close(h);
 }
 
+typedef struct {
+  dispatch_semaphore_t sem;
+  int status;
+} Completion;
+static void returned(void *ctx, int status) {
+  Completion *c = ctx;
+  c->status = status;
+  dispatch_semaphore_signal(c->sem);
+}
+
+static void external_frames(int64_t app) {
+  CVPixelBufferRef px = NULL;
+  NSDictionary *opts = @{(id)kCVPixelBufferIOSurfacePropertiesKey:@{},
+                         (id)kCVPixelBufferMetalCompatibilityKey:@YES};
+  CHECK(!CVPixelBufferCreate(NULL, 320, 180, kCVPixelFormatType_32BGRA,
+                             (__bridge CFDictionaryRef)opts, &px));
+  CHECK(!CVPixelBufferLockBaseAddress(px,0));
+  for (int y=0;y<180;++y) {
+    uint32_t *row = (uint32_t *)((uint8_t *)CVPixelBufferGetBaseAddress(px) +
+                                 y * CVPixelBufferGetBytesPerRow(px));
+    for (int x=0;x<320;++x) row[x] = y < 90 ? 0xffff0000 : 0xff0000ff;
+  }
+  CHECK(!CVPixelBufferUnlockBaseAddress(px,0));
+  Completion c = { dispatch_semaphore_create(0), -1 };
+  int64_t f = nb_frames_new(app, 321, 180);
+  CHECK(nb_frames_offer(f, 1, NB_FRAME_CV, px, returned, &c) == NB_FRAME_SIZE);
+  nb_frames_close(f);
+  f = nb_frames_new(app, 320, 180);
+  CHECK(!nb_frames_offer(f, 1, NB_FRAME_IO, CVPixelBufferGetIOSurface(px), returned, &c));
+  CHECK(nb_frames_offer(f, 1, NB_FRAME_CV, px, returned, &c) == NB_FRAME_LATE);
+  CHECK(!nb_frames_offer(f, 2, NB_FRAME_CV, px, returned, &c));
+  CHECK(!dispatch_semaphore_wait(c.sem,DISPATCH_TIME_NOW) && c.status == NB_FRAME_DROPPED);
+  uint32_t s[2];
+  CHECK(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, s));
+  CHECK(nb_frames_poll(f) && nb_frames_place(f,s[0],s[1]) && !nb_frames_poll(f));
+  nb_frames_retain(f);
+  nb_frames_close(f);
+  CHECK(nb_frames_offer(f, 3, NB_FRAME_CV, px, returned, &c) == NB_FRAME_CLOSED);
+  nb_frames_release(f);
+  CFRelease(px);
+  CHECK(!dispatch_semaphore_wait(c.sem,dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC)));
+  CHECK(c.status == NB_FRAME_OK && dispatch_semaphore_wait(c.sem,DISPATCH_TIME_NOW));
+  const int samples[][5] = {{10,10,255,0,0},{300,150,0,0,255}};
+  CHECK(check_video_pixels(app,s,samples,2));
+  nb_host_surface_destroy(app,s[0],s[1]);
+  puts("METAL_FRAMES_OK");
+}
+
 int main(void) {
   @autoreleasepool {
     int64_t app = nb_host_app_create();
     CHECK(app);
+    external_frames(app);
     NSString *path = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"apps/catalog/sunrise.mp4"];
     unichar raw[4096];
     CHECK(path.length + 10 <= 4096);

@@ -118,8 +118,55 @@ export function connectVideo(context) {
     return id;
   }
 
+  function blit(sid, gen, image) {
+    return context.renderer.writeSurface(sid, gen, target => {
+      target.save();
+      try {
+        target.globalCompositeOperation = "copy";
+        target.drawImage(image, 0, 0);
+      } finally {
+        target.restore();
+      }
+    });
+  }
+
+  const writers = new Map();
+  function frames_close(id) {
+    writers.get(id)?.image?.close();
+    writers.delete(id);
+  }
+  function offer(id, seq, image) {
+    const f = writers.get(id);
+    if (!f) return "Closed";
+    if (image && image === f.image) return "Busy";
+    if (!Number.isSafeInteger(seq) || seq <= f.seq) return "Late";
+    if (!(globalThis.VideoFrame && image instanceof VideoFrame) &&
+        !(globalThis.ImageBitmap && image instanceof ImageBitmap)) return "Format";
+    if ((image.displayWidth ?? image.width) !== f.width ||
+        (image.displayHeight ?? image.height) !== f.height) return "Size";
+    f.image?.close();
+    f.image = image;
+    f.seq = seq;
+    context.wake();
+    return "Accepted";
+  }
   return {
+    offer,
     imports: {
+      frames_new(width, height) {
+        if (width <= 0 || height <= 0 || width * height > 0x1fffffff) return 0;
+        writers.set(++serial, { width, height, seq: 0 });
+        return serial;
+      },
+      frames_close,
+      frames_poll: id => +!!writers.get(id)?.image,
+      frames_place(id, sid, gen) {
+        const f = writers.get(id);
+        if (!f?.image || !blit(sid, gen, f.image)) return 0;
+        f.image.close();
+        f.image = null;
+        return 1;
+      },
       video_open: src => open(src, false),
       track_open: src => open(src, true),
       video_control(id, playing, volume, rate) {
@@ -189,15 +236,7 @@ export function connectVideo(context) {
       video_place(id, sid, gen) {
         const p = players.get(id);
         if (!p || p.track || doc.hidden || p.request !== p.completed || p.el.seeking) return 0;
-        const ok = context.renderer.writeSurface(sid, gen, target => {
-          target.save();
-          try {
-            target.globalCompositeOperation = "copy";
-            target.drawImage(p.el, 0, 0);
-          } finally {
-            target.restore();
-          }
-        });
+        const ok = blit(sid, gen, p.el);
         if (ok) {
           p.frame = false;
           p.shown = p.el.currentTime;
@@ -207,6 +246,7 @@ export function connectVideo(context) {
       video_close: close,
     },
     dispose() {
+      for (const id of writers.keys()) frames_close(id);
       if (listening) for (const type of gestures) doc.removeEventListener(type, unlock, true);
       doc.removeEventListener("visibilitychange", visibility);
       for (const id of players.keys()) close(id);

@@ -48,6 +48,65 @@ uint64_t nb_host_surface_revision(int64_t app, uint32_t id, uint32_t gen) {
   return s ? s->revision : 0;
 }
 
+#include "../../common/nb_frames.inc"
+
+static bool frame_context(int64_t app) {
+  auto *d = device(app);
+  if (!d || !d->current()) return false;
+  GLint minor = 0;
+  glGetIntegerv(GL_MINOR_VERSION, &minor);
+  return minor >= 1;
+}
+
+// The producer uses this context on the UI thread for both creation and reuse.
+int32_t nb_frames_current(int64_t writer) {
+  auto *f = reinterpret_cast<NbFrames *>(writer);
+  return f && frame_context(f->app);
+}
+
+static void wake_frames(NbFrames *) { g_main_context_wakeup(nullptr); }
+static void finish_frame(NbLease lease, int status) { lease.done(lease.ctx, status); }
+static int import_frame(NbFrames *f, int kind, void *object, void **out) {
+  GLuint id = GLuint(reinterpret_cast<uintptr_t>(object));
+  if (kind != NB_FRAME_GL || !frame_context(f->app) || !glIsTexture(id)) return NB_FRAME_FORMAT;
+  GLint previous = 0, w = 0, h = 0, format = 0;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+  glBindTexture(GL_TEXTURE_2D, id);
+  glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+  glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+  glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &format);
+  glBindTexture(GL_TEXTURE_2D, previous);
+  if (glGetError() != GL_NO_ERROR || format != GL_SRGB8_ALPHA8) return NB_FRAME_FORMAT;
+  if (w != f->w || h != f->h) return NB_FRAME_SIZE;
+  *out = object;
+  return NB_FRAME_OK;
+}
+
+static int place_frame(NbFrames *f, NbLease *lease, uint32_t sid, uint32_t gen) {
+  auto *s = surface(f->app, sid, gen);
+  GLuint id = GLuint(reinterpret_cast<uintptr_t>(lease->object));
+  if (!s || s->privateStorage || id == s->texture || !glIsTexture(id)) return -1;
+  GLint read = 0, draw = 0;
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+  bool clip = glIsEnabled(GL_SCISSOR_TEST);
+  GLuint fb[2];
+  glGenFramebuffers(2, fb);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, fb[0]);
+  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, id, 0);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fb[1]);
+  glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s->texture, 0);
+  glDisable(GL_SCISSOR_TEST);
+  glBlitFramebuffer(0, 0, f->w, f->h, 0, 0, f->w, f->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  if (clip) glEnable(GL_SCISSOR_TEST);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+  glDeleteFramebuffers(2, fb);
+  if (glGetError() != GL_NO_ERROR) return -1;
+  ++s->revision;
+  return 1;
+}
+
 int32_t nb_host_surface_resize(int64_t app, uint32_t id, uint32_t gen, int w, int h) {
   auto *s = surface(app, id, gen);
   return s && good_dimensions(w, h) && s->resize(w, h);

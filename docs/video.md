@@ -1,5 +1,16 @@
 # 视频
 
+## 外部帧
+
+`ui.frames(sc, parent, () => Some(source), alt="预览", layout~, fit=Contain)` 返回节点和状态读取函数。把固定像素尺寸的来源放在作用域里，换尺寸或设备后重建来源。首帧前为 `Empty`，成功后为 `Showing`。尺寸越界、宿主不支持或设备丢失分别为 `InvalidSize`、`Unsupported`、`DeviceLost`。没有新帧时保留上一帧，不轮询。提交只更新绘制。外部帧应为正向、不透明的 sRGB 图像。与播放器共用 GPU 表面，允许 GPU 内复制，NativeBit 不读回像素。
+
+桌面使用 `@video.native_frames(width, height, attach)`。在 attach 内把借用的句柄传给 C 生产者，跨调用保存时用 [nb_frames_retain / release](../platform/common/nb_frames.h)。提交 `nb_frames_offer(f, seq, kind, object, done, ctx)`，序号从 1 递增。返回非零时生产者保留所有权，无回调。返回 0 后等 done 才能复用，丢帧、关闭、失败也恰好回调一次。回调可在任意线程执行，不能进入 MoonBit。只排队最新一帧。卸载后迟到的提交返回 CLOSED。
+
+- macOS 交付已写完的单平面 BGRA8 IOSurface 或带 IOSurface 的 CVPixelBuffer。Metal 读完才归还。
+- Windows 使用同显卡的 BGRA8 UNORM 单层单采样 D3D11 共享 NT 句柄。生产者释放键 1，导入零等待，忙则返回 BUSY。成功后生产者可关句柄，复用纹理前重新取得键 0。设备丢失后重建。
+- Linux 在 UI 线程调用 `nb_frames_current(f)`，用该上下文的 GL_TEXTURE_2D 名称转成 void 指针提交，格式为 GL_SRGB8_ALPHA8，首行在 y=0。只允许同一上下文按序复用，不接外部上下文或 dma-buf。
+- Web 使用 `@web.web_frames(width, height, attach)`，把编号交给同页 `connectVideo` 返回的适配器，调用 `adapter.offer(id, seq, image)`。`Accepted` 后独占 VideoFrame 或 ImageBitmap，绘制或丢弃时自动 close。浏览器自行决定内部转换。
+
 `Ui::video` 在布局盒子里播放本地文件或 HTTPS 视频。画面和图片一样经过外部表面绘制，可随页面滚动、缩放和裁切。按钮、字幕和菜单可以画在视频上方。应用负责提供控件和可访问名称。
 
 ## 播放和定位

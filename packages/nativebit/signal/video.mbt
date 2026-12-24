@@ -449,17 +449,10 @@ fn MediaSession::advance(
       guard size.0 > 0 && size.1 > 0 && h.fits(size) else {
         return v.fail(host, UnsupportedFormat)
       }
-      if v.surface is Some(s) &&
-        @engine.SurfacePort::size_px(h.pixels, s) != Some(size) {
-        v.release(h)
-      }
-      if v.surface is None {
-        v.surface = h.pixels.create(size.0, size.1)
-      }
+      v.surface = h.frame_slot(size, v.surface)
       guard v.surface is Some(s) else { return v.fail(host, MissingDecoder) }
       // A full ring keeps the pending seek and the last pause frame alive.
-      guard (p.place)(s) else { return false }
-      d.scene.mark_dirty(@engine.dirty_paint)
+      guard d.publish_frame(s, p.place) else { return false }
     }
   }
   let sought = v.pending is Some(_)

@@ -22,6 +22,8 @@ pub fn stage_host_views(@signal.HostViews) -> Unit
 
 pub fn web_fonts(@web_core.WebTextShaper) -> WebFonts
 
+pub fn web_frames(Int32, Int32, (Int32) -> Unit) -> @signal.FrameSource
+
 pub fn web_image_factory(@signal.Scope, String, String, String, String, Bool, (Int32, Int32) -> Unit) -> @signal.HostViewFactory
 
 pub fn web_track() -> @signal.MediaPort

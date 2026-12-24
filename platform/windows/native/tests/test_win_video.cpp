@@ -8,6 +8,7 @@
 
 #include <mutex>
 #include <vector>
+#include <algorithm>
 
 // Capture worker notifications in this executable only.
 static std::mutex trace_lock;
@@ -181,10 +182,62 @@ static void audio_seek(int64_t app) {
                       : "Media Engine audio: paused seek without frame server passed");
 }
 
+static void external_frames(int64_t app) {
+  auto gpu = nb_win_surface_device(app);
+  D3D11_TEXTURE2D_DESC d{};
+  d.Width = 320;
+  d.Height = 180;
+  d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+  d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+  d.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+  ComPtr<ID3D11Texture2D> src;
+  ComPtr<IDXGIResource1> resource;
+  ComPtr<IDXGIKeyedMutex> mutex;
+  CHECK(SUCCEEDED(gpu->CreateTexture2D(&d, nullptr, &src)));
+  CHECK(SUCCEEDED(src.As(&resource)) && SUCCEEDED(src.As(&mutex)));
+  HANDLE handle = nullptr;
+  CHECK(SUCCEEDED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ |
+      DXGI_SHARED_RESOURCE_WRITE, nullptr, &handle)));
+  int status = -1;
+  auto done = [](void *ctx, int32_t result) { *static_cast<int *>(ctx) = result; };
+  auto writer = nb_frames_new(app, 320, 180);
+  CHECK(mutex->AcquireSync(0, 0) == S_OK);
+  CHECK(nb_frames_offer(writer, 1, NB_FRAME_D3D, handle, done, &status) == NB_FRAME_BUSY);
+  nb_frames_close(writer);
+  CHECK(status == -1);
+  std::vector<UINT> pixels(320 * 180, 0xff0000ffU);
+  std::fill_n(pixels.begin(), 320 * 90, 0xffff0000U);
+  ComPtr<ID3D11DeviceContext> context;
+  gpu->GetImmediateContext(&context);
+  context->UpdateSubresource(src.Get(), 0, nullptr, pixels.data(), 1280, 0);
+  CHECK(mutex->ReleaseSync(1) == S_OK);
+  writer = nb_frames_new(app, 319, 180);
+  CHECK(nb_frames_offer(writer, 1, NB_FRAME_D3D, handle, done, &status) == NB_FRAME_SIZE);
+  nb_frames_close(writer);
+  writer = nb_frames_new(app, 320, 180);
+  CHECK(nb_frames_offer(writer, 1, NB_FRAME_D3D, handle, done, &status) == NB_FRAME_OK);
+  CHECK(nb_frames_offer(writer, 1, NB_FRAME_D3D, handle, done, &status) == NB_FRAME_LATE);
+  uint32_t s[2];
+  CHECK(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, s));
+  CHECK(nb_frames_place(writer, s[0], s[1]) && status == NB_FRAME_OK);
+  const int samples[][5] = {{10,10,255,0,0},{300,150,0,0,255}};
+  CHECK(check_video_pixels(app, s, samples, 2));
+  CHECK(mutex->AcquireSync(0, 1000) == S_OK);
+  CHECK(mutex->ReleaseSync(1) == S_OK);
+  CHECK(nb_frames_offer(writer, 2, NB_FRAME_D3D, handle, done, &status) == NB_FRAME_OK);
+  CloseHandle(handle);
+  nb_frames_close(writer);
+  CHECK(status == NB_FRAME_DROPPED && mutex->AcquireSync(0, 1000) == S_OK);
+  CHECK(mutex->ReleaseSync(0) == S_OK);
+  nb_host_surface_destroy(app, s[0], s[1]);
+}
+
 int main() {
   CHECK(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)));
   const int64_t app = nb_host_app_create_warp();
   CHECK(app && nb_host_app_is_warp(app));
+  external_frames(app);
   decode(app);
   audio_seek(app);
   nb_host_app_destroy(app);

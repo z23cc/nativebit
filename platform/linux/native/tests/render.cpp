@@ -6,6 +6,7 @@
 #include "../nb_linux.h"
 #include "../../../common/tests/matrix_pixels.h"
 #include "../../../common/tests/video_pixels.h"
+#include "../../../common/nb_frames.h"
 #include "../../../common/tests/shadow_pixels.h"
 // llvmpipe rounds nested coverage one channel step apart at (56,39) after a 270 degree turn.
 #define NB_TT_STEPS 1
@@ -153,6 +154,24 @@ static void textures(int64_t app) {
   assert(std::fread(frame, 1, sizeof(frame), stdin) == sizeof(frame));
   assert(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, ref));
   assert(nb_host_surface_upload_bgra8(app, ref[0], ref[1], frame, sizeof(frame), 320, 180, 1280));
+  assert(video_pixels(app, ref));
+  auto writer = nb_frames_new(app, 320, 180);
+  assert(nb_frames_current(writer));
+  GLuint texture;
+  glGenTextures(1, &texture);
+  glBindTexture(GL_TEXTURE_2D, texture);
+  glTexStorage2D(GL_TEXTURE_2D, 1, GL_SRGB8_ALPHA8, 320, 180);
+  for (size_t i = 0; i < sizeof(frame); i += 4) std::swap(frame[i], frame[i+2]);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 320, 180, GL_RGBA, GL_UNSIGNED_BYTE, frame);
+  int finished = -1;
+  auto done = [](void *ctx, int status) { *static_cast<int *>(ctx) = status; };
+  assert(nb_frames_offer(writer, 1, NB_FRAME_GL, reinterpret_cast<void *>(uintptr_t(texture)),
+                         done, &finished) == NB_FRAME_OK);
+  auto rev = nb_host_surface_revision(app, ref[0], ref[1]);
+  assert(nb_frames_place(writer, ref[0], ref[1]));
+  assert(finished == NB_FRAME_OK && nb_host_surface_revision(app, ref[0], ref[1]) == rev + 1);
+  nb_frames_close(writer);
+  glDeleteTextures(1, &texture);
   assert(video_pixels(app, ref));
   assert(nb_host_surface_resize(app, ref[0], ref[1], 2, 1));
   const uint8_t row[] = {0, 0, 255, 255, 0, 255, 0, 255};

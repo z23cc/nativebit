@@ -1,5 +1,6 @@
 #include "nb_win_render_internal.h"
 #include <d3d10.h>
+#include <d3d11_1.h>
 #include <initguid.h>
 #include <mfapi.h>
 #include <mferror.h>
@@ -304,10 +305,65 @@ extern "C" int32_t nb_video_sample(int64_t h, double *out) {
   return 0;
 }
 
+#include "../../common/nb_frames.inc"
+
+static void wake_frames(NbFrames *f) {
+  nb_win_window_notify_surface_changed(reinterpret_cast<NbWinAppContext *>(f->app));
+}
+
+static int import_frame(NbFrames *f, int kind, void *object, void **out) {
+  if (kind != NB_FRAME_D3D) return NB_FRAME_FORMAT;
+  auto gpu = nb_win_surface_device(f->app);
+  ComPtr<ID3D11Device1> device;
+  ComPtr<ID3D11Texture2D> src;
+  ComPtr<IDXGIKeyedMutex> mutex;
+  if (!gpu || FAILED(gpu.As(&device))) return NB_FRAME_LOST;
+  if (FAILED(device->OpenSharedResource1(object, IID_PPV_ARGS(&src))) ||
+      FAILED(src.As(&mutex))) return NB_FRAME_FORMAT;
+  D3D11_TEXTURE2D_DESC d{};
+  src->GetDesc(&d);
+  if (d.Width != UINT(f->w) || d.Height != UINT(f->h)) return NB_FRAME_SIZE;
+  if (d.Format != DXGI_FORMAT_B8G8R8A8_UNORM || d.MipLevels != 1 ||
+      d.ArraySize != 1 || d.SampleDesc.Count != 1) return NB_FRAME_FORMAT;
+  HRESULT hr = mutex->AcquireSync(1, 0);
+  if (hr != S_OK) return hr == WAIT_TIMEOUT ? NB_FRAME_BUSY : NB_FRAME_LOST;
+  *out = src.Detach();
+  return NB_FRAME_OK;
+}
+
+static void finish_frame(NbLease lease, int status) {
+  ComPtr<ID3D11Texture2D> src;
+  src.Attach(static_cast<ID3D11Texture2D *>(lease.object));
+  ComPtr<IDXGIKeyedMutex> mutex;
+  if (FAILED(src.As(&mutex)) || FAILED(mutex->ReleaseSync(0))) status = NB_FRAME_LOST;
+  lease.done(lease.ctx, status);
+}
+
+static int blit_frame(int64_t app, uint32_t sid, uint32_t gen, void *owner,
+                      bool (*copy)(void *, ID3D11Texture2D *, ID3D11RenderTargetView *)) {
+  return nb_win_write_gpu(app, sid, gen, NB_SURFACE_STORAGE_SHARED, owner, copy);
+}
+
+static int place_frame(NbFrames *f, NbLease *lease, uint32_t sid, uint32_t gen) {
+  auto *src = static_cast<ID3D11Texture2D *>(lease->object);
+  ComPtr<ID3D11Device> gpu;
+  src->GetDevice(&gpu);
+  if (nb_win_surface_device(f->app).Get() != gpu.Get()) return -1;
+  return blit_frame(f->app, sid, gen, src,
+      [](void *object, ID3D11Texture2D *dst, ID3D11RenderTargetView *) {
+        ComPtr<ID3D11Device> device;
+        ComPtr<ID3D11DeviceContext> context;
+        dst->GetDevice(&device);
+        device->GetImmediateContext(&context);
+        context->CopyResource(dst, static_cast<ID3D11Texture2D *>(object));
+        return true;
+      });
+}
+
 extern "C" int32_t nb_video_place(int64_t h, uint32_t sid, uint32_t gen) {
   auto *v = video(h);
   if (!v->frame || v->request != v->completed ||
-      !nb_win_write_gpu(v->app, sid, gen, NB_SURFACE_STORAGE_SHARED, v, transfer)) return 0;
+      !blit_frame(v->app, sid, gen, v, transfer)) return 0;
   v->shown = v->pts;
   v->frame = false;
   return 1;

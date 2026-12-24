@@ -349,6 +349,7 @@ REQUIRED = {
     "packages/nativebit/platform/outline/moon.pkg",
     "packages/nativebit/platform/outline/outline.mbt",
     "platform/common/nb_pixels.h",
+    "platform/common/nb_frames.h", "platform/common/nb_frames.inc",
     "platform/common/nb_backdrop_blur.h",
     "platform/common/nb_box_fill.h",
     "platform/common/nb_clips.h",

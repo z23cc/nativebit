@@ -134,6 +134,7 @@ struct NbAxShared {
   int32_t accepted_origin_x = 0;
   int32_t accepted_origin_y = 0;
   float accepted_scale = 1.0f;
+  std::vector<NbPopupMap> planes;
   uint32_t staged_rev = 0U;
   uint32_t doc_rev = 0;
   std::unordered_map<uint64_t, std::shared_ptr<const NbDocument>> docs;
@@ -215,17 +216,6 @@ void nb_mark_queried(const std::shared_ptr<NbAxShared> &sh) {
   if (became_active && app != nullptr) nb_win_window_notify_surface_changed(app);
 }
 
-void nb_rect_px(const NbAxShared *sh, const NbAxNode &n, int32_t out[4]) {
-  const double s = (sh->accepted_scale > 0.0f) ? static_cast<double>(sh->accepted_scale) : 1.0;
-  const double l = std::floor(static_cast<double>(n.x) * s + 0.5);
-  const double t = std::floor(static_cast<double>(n.y) * s + 0.5);
-  const double r = std::floor(static_cast<double>(n.x + n.w) * s + 0.5);
-  const double b = std::floor(static_cast<double>(n.y + n.h) * s + 0.5);
-  out[0] = sh->accepted_origin_x + static_cast<int32_t>(l);
-  out[1] = sh->accepted_origin_y + static_cast<int32_t>(t);
-  out[2] = sh->accepted_origin_x + static_cast<int32_t>(r > l ? r : l);
-  out[3] = sh->accepted_origin_y + static_cast<int32_t>(b > t ? b : t);
-}
 
 long nb_control_type(uint32_t role) {
   switch (role) {
@@ -871,7 +861,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
                            double(b.right - b.left), double(b.bottom - b.top)};
         return S_OK;
       }
-      nb_rect_px(sh_.get(), n, r);
+      nb_scene_rect(sh_.get(), n, r);
     }
     *pRetVal = UiaRect{static_cast<double>(r[0]), static_cast<double>(r[1]),
                        static_cast<double>(r[2] - r[0]), static_cast<double>(r[3] - r[1])};
@@ -926,7 +916,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       // Later records paint above earlier ones: the last containing node wins.
       for (const NbAxNode &c : snap->nodes) {
         int32_t r[4];
-        nb_rect_px(sh_.get(), c, r);
+        nb_scene_rect(sh_.get(), c, r);
         if (x >= r[0] && x < r[2] && y >= r[1] && y < r[3]) hit = c.packed_id;
       }
     }
@@ -1251,12 +1241,12 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       NbWinSrwReadGuard guard(&sh_->lock);
       if (child_ || !sh_->alive || epoch_ != sh_->epoch || window_gen_ != sh_->window_gen) return false;
       v.snap = sh_->committed;
-      v.x = sh_->accepted_origin_x; v.y = sh_->accepted_origin_y; v.scale = sh_->accepted_scale;
+      if (!v.snap) return false;
+      auto it = v.snap->index.find(packed_id_);
+      if (it == v.snap->index.end()) return false;
+      v.node = &v.snap->nodes[it->second];
+      nb_scene_map(sh_.get(), *v.node, v.x, v.y, v.scale);
     }
-    if (!v.snap) return false;
-    auto it = v.snap->index.find(packed_id_);
-    if (it == v.snap->index.end()) return false;
-    v.node = &v.snap->nodes[it->second];
     nb_mark_queried(sh_);
     return nb_has_pattern(*v.node, UIA_TextPatternId);
   }
@@ -2313,6 +2303,7 @@ void nb_win_uia_on_frame_accepted(NbWinWindowContext *win) {
     sh->accepted_valid = true;
     sh->accepted_origin_x = win->client_origin_x_px;
     sh->accepted_origin_y = win->client_origin_y_px;
+    sh->planes = win->staged_planes;
     sh->accepted_scale = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
     sh->in_live_sizing = win->in_live_sizing;
     nb_commit_locked(sh, &n);
@@ -2321,12 +2312,12 @@ void nb_win_uia_on_frame_accepted(NbWinWindowContext *win) {
   nb_raise(win->uia->shared, win->uia->root, n);
 }
 
-bool nb_win_uia_handle_getobject(NbWinWindowContext *win, WPARAM wparam, LPARAM lparam, LRESULT *out_result) {
+bool nb_win_uia_handle_getobject(NbWinWindowContext *win, WPARAM wparam, LPARAM lparam, LRESULT *out_result, HWND target) {
   if (win == nullptr || win->uia == nullptr || out_result == nullptr || win->hwnd == nullptr) return false;
   if (static_cast<long>(lparam) != static_cast<long>(UiaRootObjectId)) return false;
   nb_mark_queried(win->uia->shared);
   *out_result = UiaReturnRawElementProvider(
-      win->hwnd, wparam, lparam, static_cast<IRawElementProviderSimple *>(win->uia->root));
+      target ? target : win->hwnd, wparam, lparam, static_cast<IRawElementProviderSimple *>(win->uia->root));
   return true;
 }
 
@@ -2463,7 +2454,7 @@ int32_t nb_win_test_query_uia_node_screen_rect(
   if (!sh->committed || !sh->accepted_valid) return 0;
   auto it = sh->committed->index.find(packed_id);
   if (it == sh->committed->index.end()) return 0;
-  nb_rect_px(sh, sh->committed->nodes[static_cast<size_t>(it->second)], out_ltrb4);
+  nb_scene_rect(sh, sh->committed->nodes[static_cast<size_t>(it->second)], out_ltrb4);
   if (out_rev != nullptr) *out_rev = sh->committed->rev;
   return 1;
 }

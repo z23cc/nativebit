@@ -864,12 +864,197 @@ static void test_spelling() {
   nb_spell_drop(h);
 }
 
+static void popup_coordinates() {
+  struct State {
+    int accepted_origin_x = 200, accepted_origin_y = -200;
+    float accepted_scale = 1;
+    std::vector<NbPopupMap> planes;
+  } state;
+  struct Box { float x, y, w, h; };
+  for (float owner : {1.f, 1.25f, 2.f}) for (float scale : {1.f, 1.25f, 2.f}) {
+    state.accepted_scale = owner;
+    // An anchor on a second monitor with a negative origin.
+    state.planes = {{-320.25f, 30.5f, scale, -1700, -920, 260, 160, false}};
+    auto &map = state.planes.front();
+    for (int k = 0; k < 2048; ++k) {
+      double x = map.left + (k * 19 % 250) + .375;
+      double y = map.top + (k * 37 % 150) + .625;
+      Box b{0,0,1,1};
+      map.point(x,y,b.x,b.y);
+      int32_t r[4];
+      nb_scene_rect(&state,b,r);
+      CHECK(std::abs(r[0]-x) <= .5 && std::abs(r[1]-y) <= .5);
+      nb_scene_rect(&state,Box{20,40,1,1},r);
+      CHECK(r[0] == 200 + 20 * owner && r[1] == -200 + 40 * owner);
+    }
+  }
+}
+
+static void popup_windows(int64_t app) {
+  auto handle = nb_host_window_create(app, nullptr, 0, 300, 180);
+  auto *win = reinterpret_cast<NbWinWindowContext*>(handle);
+  CHECK(win);
+  SetWindowPos(win->hwnd, HWND_TOP, 40, 40, 0, 0, SWP_NOSIZE);
+  nb_host_window_show(handle);
+  SetFocus(win->hwnd);
+  pump(nullptr);
+  CHECK(GetFocus() == win->hwnd);
+  float work[8]{};
+  nb_popup_screen(handle,100,100,work);
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  CHECK(GetMonitorInfoW(MonitorFromPoint({100,100},MONITOR_DEFAULTTONEAREST), &info));
+  CHECK(work[0] == float(info.rcWork.left) && work[1] == float(info.rcWork.top) &&
+        work[2] == float(info.rcWork.right-info.rcWork.left) &&
+        work[3] == float(info.rcWork.bottom-info.rcWork.top));
+  const float scale = work[4];
+  const float x = float(win->width_px) / scale + 24;
+  const float y = 20;
+  struct Menu {
+    NbFrameHeader h{};
+    NbCmdWire cmd{NB_CMD_DRAW_QUAD_RANGE,0,1,0,0,0,0,0};
+    NbQuad quad{};
+  } menu;
+  auto &h = menu.h;
+  h.magic = NB_FRAME_MAGIC;
+  h.version = NB_FRAME_VERSION;
+  h.flags = 1;
+  h.frame_id = 1;
+  h.viewport_w_px = uint32_t(std::lround(120*scale));
+  h.viewport_h_px = uint32_t(std::lround(60*scale));
+  h.scale_factor = scale;
+  h.cmd_count = h.quad_count = 1;
+  h.cmd_offset = offsetof(Menu,cmd);
+  h.quad_offset = offsetof(Menu,quad);
+  h.total_bytes = sizeof(menu);
+  menu.quad = box(0,0,120*scale,60*scale,12,0xff0088dd);
+  auto stage = [&](int idx, int passive = 0) {
+    return nb_popup_stage_plane(handle,idx,x+float(idx*40),y,work[5],work[6],passive,
+        reinterpret_cast<const uint8_t*>(&menu),sizeof(menu),nullptr,0);
+  };
+  uint16_t text[]{'x'};
+  nb_host_window_sync_ime_model(handle,1,7,0,text,1,1,0,-1,0);
+  CHECK(stage(0));
+  auto panel = win->panels.front()->hwnd;
+  CHECK(!IsWindowVisible(panel));
+  CHECK(submit(handle,132,false) == NB_SUBMIT_ACCEPTED);
+  nb_popup_finish(handle,1);
+  pump(nullptr);
+  CHECK(GetWindow(panel,GW_OWNER) == win->hwnd && GetFocus() == win->hwnd);
+  CHECK(IsWindowVisible(panel) && (GetWindowLongPtrW(panel,GWL_STYLE) & WS_POPUP));
+  const DWORD ex = DWORD(GetWindowLongPtrW(panel,GWL_EXSTYLE));
+  CHECK((ex & WS_EX_NOACTIVATE) && (ex & WS_EX_TOOLWINDOW) && !(ex & WS_EX_APPWINDOW));
+  CHECK(SendMessageW(panel,WM_MOUSEACTIVATE,WPARAM(win->hwnd),0) == MA_NOACTIVATE);
+  const int px = int(std::lround(40*scale)), py = int(std::lround(20*scale));
+  POINT pos{px,py};
+  CHECK(ClientToScreen(panel,&pos));
+  RECT owner{};
+  CHECK(GetWindowRect(win->hwnd,&owner) && !PtInRect(&owner,pos));
+  uint8_t data[8192]{};
+  SendMessageW(panel,WM_MOUSEMOVE,0,MAKELPARAM(px,py));
+  SendMessageW(panel,WM_MOUSEWHEEL,MAKEWPARAM(0,WHEEL_DELTA),MAKELPARAM(pos.x,pos.y));
+  bool move = false, wheel = false;
+  for (int i=0; i<4 && (!move || !wheel); ++i) {
+    int n = nb_host_poll_events(app,0,data,sizeof(data));
+    for (int j=0; j+16<=n;) {
+      auto *p = data+j;
+      uint16_t len;
+      uint32_t id;
+      std::memcpy(&len,p+2,2);
+      std::memcpy(&id,p+4,4);
+      CHECK(len >= 16 && j+len <= n);
+      if (id == win->window_id && (p[0] == 1 || p[0] == 2)) {
+        float xy[2];
+        std::memcpy(xy,p+24,sizeof(xy));
+        if (std::abs(xy[0]-x-40) < 1 && std::abs(xy[1]-y-20) < 1) {
+          if (p[0] == 1 && p[20] == 1) move = true;
+          if (p[0] == 2) wheel = true;
+        }
+      }
+      j += len;
+    }
+  }
+  CHECK(move && wheel);
+  SendMessageW(panel,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(px,py));
+  CHECK(GetCapture() == win->hwnd && GetFocus() == win->hwnd);
+  POINT up = pos;
+  CHECK(ScreenToClient(win->hwnd,&up));
+  SendMessageW(win->hwnd,WM_LBUTTONUP,0,MAKELPARAM(up.x,up.y));
+  CHECK(GetCapture() != win->hwnd && GetFocus() == win->hwnd);
+  CHECK(!win->panels.front()->has_region);
+  bool painted = false;
+  for (int i = 0; i < 40 && !painted; ++i) {
+    DwmFlush();
+    painted = pixelNow(panel,px,py) == 0x0088dd;
+    if (!painted) pump(nullptr,25);
+  }
+  CHECK(painted && pixelNow(panel,1,1) != 0x0088dd);
+
+  nb_host_window_sync_ime_geometry(handle,7,1,x+40,y+20,2,16,1);
+  int32_t caret[4];
+  CHECK(nb_win_test_query_tsf_caret_screen_rect(handle,caret,nullptr,nullptr));
+  CHECK(std::abs(caret[0]-pos.x) <= 1 && std::abs(caret[1]-pos.y) <= 1);
+  struct Ax { NbAxHeader h; NbAxNodeRecord button; } ax{};
+  ax.h.magic = NB_AX_MAGIC;
+  ax.h.version = NB_AX_VERSION_V7;
+  ax.h.hdr_bytes = NB_AX_HEADER_BYTES;
+  ax.h.node_count = 1;
+  ax.h.focused_idx = 0;
+  ax.h.str_pool_off = ax.h.total_bytes = sizeof(ax);
+  ax.h.rev_flags = 1;
+  ax.button.packed_id = 77;
+  ax.button.parent_idx = -1;
+  ax.button.row_index = -1;
+  ax.button.role = 2;
+  ax.button.flags = NB_AX_NODE_FLAG_ENABLED | NB_AX_NODE_FLAG_PRESS | NB_AX_NODE_FLAG_FOCUSED;
+  ax.button.x = x;
+  ax.button.y = y;
+  ax.button.w = 120;
+  ax.button.h = 60;
+  CHECK(nb_host_window_publish_ax_snapshot(handle,reinterpret_cast<const uint8_t*>(&ax),sizeof(ax)));
+  ComPtr<IRawElementProviderFragmentRoot> root;
+  root.Attach(nb_win_uia_test_root(win));
+  ComPtr<IRawElementProviderFragment> hit, focused;
+  CHECK(root && SUCCEEDED(root->ElementProviderFromPoint(pos.x,pos.y,&hit)) && hit);
+  CHECK(SUCCEEDED(root->GetFocus(&focused)) && focused);
+  for (auto *node : {hit.Get(), focused.Get()}) {
+    SAFEARRAY *ids = nullptr;
+    CHECK(SUCCEEDED(node->GetRuntimeId(&ids)) && ids);
+    LONG index = 2;
+    int id = 0;
+    CHECK(SUCCEEDED(SafeArrayGetElement(ids,&index,&id)) && id == 77);
+    SafeArrayDestroy(ids);
+  }
+  CHECK(stage(0) && stage(1,1));
+  nb_popup_finish(handle,2);
+  HWND child = win->panels.back()->hwnd;
+  CHECK(IsWindowVisible(child) && (GetWindowLongPtrW(child,GWL_EXSTYLE) & WS_EX_TRANSPARENT));
+  for (UINT msg : {WM_CANCELMODE, WM_NCRBUTTONDOWN, WM_ACTIVATEAPP, WM_ACTIVATE}) {
+    if (msg == WM_NCRBUTTONDOWN) PostMessageW(win->hwnd,WM_CANCELMODE,0,0);
+    SendMessageW(win->hwnd,msg,msg == WM_NCRBUTTONDOWN ? HTCAPTION : 0,0);
+    CHECK(!IsWindowVisible(panel) && !IsWindowVisible(child));
+    CHECK(nb_popup_take_close(handle) && !nb_popup_take_close(handle));
+    CHECK(stage(0));
+    nb_popup_finish(handle,1);
+    CHECK(panel == win->panels.front()->hwnd && IsWindowVisible(panel));
+  }
+  win->panels.front()->force_next_submit_retry = true;
+  CHECK(!stage(0));
+  nb_popup_finish(handle,0);
+  CHECK(!IsWindowVisible(panel) && submit(handle,132,false,2) == NB_SUBMIT_ACCEPTED);
+  nb_host_window_destroy(handle);
+  CHECK(!IsWindow(panel) && !IsWindow(child));
+  puts("WIN_POPUP_PASS nonactivating WARP, mouse, wheel, TSF and UIA id=77");
+}
+
 int main() {
+  popup_coordinates();
   wchar_t runner[64]{};
   bool hosted = GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT", runner, 64) &&
                 wcscmp(runner, L"github-hosted") == 0;
   auto app = nb_host_app_create_warp();
   CHECK(app);
+  if (hosted) popup_windows(app);
   auto handle = nb_host_window_create(app, nullptr, 0, 440, 240);
   auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
   CHECK(win && !win->views);

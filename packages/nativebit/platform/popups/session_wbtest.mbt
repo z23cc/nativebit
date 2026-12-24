@@ -37,7 +37,9 @@ test "only a failed popup stage moves the menu back inside the owner" {
     }
     scene.set_popup_host(Some(host), screen_points=true)
     let finishes : Array[Int32] = []
-    let session : PopupSession = {
+    let session : Session = {
+      handle: 0L,
+      screen_points: true,
       driver: d,
       host,
       shown: [],

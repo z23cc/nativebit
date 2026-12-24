@@ -25,6 +25,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -132,6 +133,57 @@ struct NbWinAppContext {
   std::unordered_map<uint32_t, NbWinWindowContext *> windows;
 };
 
+// A popup preserves the scene coordinates of its anchor on a different DPI monitor.
+struct NbPopupMap {
+  float x, y, scale;
+  int left, top, width, height;
+  bool passive;
+  bool contains(double px, double py) const {
+    return px >= left && px < left + width && py >= top && py < top + height;
+  }
+  void point(double px, double py, float &sx, float &sy) const {
+    sx = float(x + (px - left) / scale);
+    sy = float(y + (py - top) / scale);
+  }
+};
+
+// AX and TSF read immutable copies under their own snapshot locks.
+template<class T, class Box>
+inline void nb_scene_map(const T *state, const Box &b, double &ox, double &oy, double &scale) {
+  ox = state->accepted_origin_x;
+  oy = state->accepted_origin_y;
+  scale = state->accepted_scale > 0 ? state->accepted_scale : 1.0;
+  for (auto i = state->planes.rbegin(); i != state->planes.rend(); ++i) {
+    const double dx = (b.x + b.w * .5 - i->x) * i->scale;
+    const double dy = (b.y + b.h * .5 - i->y) * i->scale;
+    if (!i->contains(i->left + dx, i->top + dy)) continue;
+    scale = i->scale;
+    ox = i->left - i->x * scale;
+    oy = i->top - i->y * scale;
+    break;
+  }
+}
+
+template<class T, class Box>
+inline void nb_scene_rect(const T *state, const Box &b, int32_t out[4]) {
+  double ox, oy, scale;
+  nb_scene_map(state, b, ox, oy, scale);
+  out[0] = int32_t(std::floor(ox + b.x * scale + .5));
+  out[1] = int32_t(std::floor(oy + b.y * scale + .5));
+  out[2] = int32_t(std::floor(ox + (b.x + b.w) * scale + .5));
+  out[3] = int32_t(std::floor(oy + (b.y + b.h) * scale + .5));
+  if (out[2] < out[0]) out[2] = out[0];
+  if (out[3] < out[1]) out[3] = out[1];
+}
+
+extern "C" {
+void nb_popup_screen(int64_t, float, float, float *);
+int32_t nb_popup_stage_plane(int64_t, int32_t, float, float, float, float, int32_t,
+                             const uint8_t *, int32_t, const uint8_t *, int32_t);
+void nb_popup_finish(int64_t, int32_t);
+int32_t nb_popup_take_close(int64_t);
+}
+
 struct NbWinWindowContext {
   NbWinAppContext *app = nullptr;
   uint32_t window_id = 0;
@@ -164,6 +216,10 @@ struct NbWinWindowContext {
   std::vector<CaptionControl> controls;
 
   struct NbWinViews *views = nullptr;
+  NbWinWindowContext *popup_owner = nullptr;
+  std::vector<NbWinWindowContext *> panels;
+  std::vector<NbPopupMap> staged_planes, visible_planes;
+  int32_t close_popups = 0;
   NbWinSwapchainState *swapchain = nullptr;
   NbWinTsfState *tsf = nullptr;
   NbWinUiaState *uia = nullptr;
@@ -283,7 +339,7 @@ bool nb_win_uia_handle_getobject(
     NbWinWindowContext *win,
     WPARAM wparam,
     LPARAM lparam,
-    LRESULT *out_result);
+    LRESULT *out_result, HWND target = nullptr);
 
 // Helper: map window-local logical DIP rect (x, y, w, h) to signed physical screen pixels
 // using the window's latest Accepted client origin and scale factor.

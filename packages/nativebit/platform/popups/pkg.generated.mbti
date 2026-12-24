@@ -1,0 +1,22 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/popups"
+
+import {
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/runtime_abi",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+type Session
+pub fn Session::detach(Self) -> Unit
+pub fn Session::new(Int64, @runtime_abi.RuntimeHost, screen_points~ : Bool) -> Self
+pub fn Session::submit(Self, () -> @engine.SubmitResult) -> @engine.SubmitResult
+pub fn Session::sync(Self) -> Unit
+
+// Type aliases
+
+// Traits

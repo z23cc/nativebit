@@ -383,6 +383,7 @@ pub fn run_signal(
   if unified_titlebar {
     win.set_unified_titlebar(true)
   }
+  win.install_popups(host)
   win.show()
   let port = SignalWinWindow::new(win, app=ctx)
   let sig = match read_metrics(win) {
@@ -423,6 +424,7 @@ pub fn run_signal(
   // A bundle that cannot mount, or a window that keeps turning frames down, ends the run; the
   // deferred cleanup still runs.
   let step = fn() raise {
+    win.sync_popups()
     sig.step_paced(
       shaper,
       generation=win.metrics_gen(),

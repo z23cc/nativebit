@@ -4,6 +4,8 @@
 // `scripts/build_windows_host.py` into `_build/windows/libnb_host_win.lib` and linked only by
 // executable packages.
 import {
+  "z23cc/nativebit/platform/popups",
+  "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal_desktop",
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit" @nb,

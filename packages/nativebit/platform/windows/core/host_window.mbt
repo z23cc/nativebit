@@ -147,6 +147,7 @@ pub(all) struct WindowSpec {
 struct NativeWindow {
   mut handle : Int64
   mut views : ViewBindings?
+  mut popups : @popups.Session?
   id : UInt32
 }
 
@@ -180,7 +181,7 @@ pub fn NativeWindow::open(
   )
   guard handle != 0L else { raise WindowInitFailed }
   let id = nb_host_window_id(handle)
-  { handle, views: None, id, }
+  { handle, views: None, popups: None, id, }
 }
 
 ///|
@@ -250,15 +251,11 @@ pub fn NativeWindow::submit_packet(
   if self.views is Some(v) && !(v.stage)() {
     return NeedFull
   }
-  match
-    nb_host_window_submit(self.handle, packet_bytes, packet_bytes.length()) {
-    0 => Accepted
-    2 => NeedFull
-    3 => NeedReshape
-    4 => UnsupportedFeature
-    5 => NeedIconRefresh
-    _ => Retry
-  }
+  self.with_popups(() => {
+    decode_submit_code(
+      nb_host_window_submit(self.handle, packet_bytes, packet_bytes.length()),
+    )
+  })
 }
 
 ///|
@@ -267,6 +264,10 @@ pub fn NativeWindow::destroy(self : NativeWindow) -> Unit {
     if self.views is Some(v) {
       self.views = None
       (v.close)()
+    }
+    if self.popups is Some(p) {
+      p.detach()
+      self.popups = None
     }
     nb_host_window_destroy(self.handle)
     self.handle = 0L
@@ -377,15 +378,17 @@ pub fn NativeWindow::submit_packet_ext(
   if self.views is Some(v) && !(v.stage)() {
     return NeedFull
   }
-  decode_submit_code(
-    nb_host_window_submit_ext(
-      self.handle,
-      base_bytes,
-      base_bytes.length(),
-      sidecar_bytes,
-      sidecar_bytes.length(),
-    ),
-  )
+  self.with_popups(() => {
+    decode_submit_code(
+      nb_host_window_submit_ext(
+        self.handle,
+        base_bytes,
+        base_bytes.length(),
+        sidecar_bytes,
+        sidecar_bytes.length(),
+      ),
+    )
+  })
 }
 
 ///|
@@ -416,7 +419,7 @@ pub fn NativeWindow::standard(
     height_pt,
   )
   guard handle != 0L else { raise WindowInitFailed }
-  { handle, views: None, id: nb_host_window_id(handle), }
+  { handle, views: None, popups: None, id: nb_host_window_id(handle), }
 }
 
 ///|

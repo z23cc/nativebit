@@ -144,7 +144,7 @@ struct NativeWindow {
   id : UInt32
   mut last_menu_revision : UInt64
   mut views : ViewBindings?
-  mut popups : PopupSession?
+  mut popups : @popups.Session?
 }
 
 ///|
@@ -287,7 +287,7 @@ pub fn NativeWindow::destroy(self : NativeWindow) -> Unit {
       (v.close)()
     }
     if self.popups is Some(p) {
-      p.driver.scene().set_popup_host(None)
+      p.detach()
       self.popups = None
     }
     nb_host_window_destroy(self.handle)

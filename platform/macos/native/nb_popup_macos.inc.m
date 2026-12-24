@@ -225,3 +225,9 @@ int32_t nb_popup_stage(int64_t handle, int32_t idx, float x, float y, int32_t pa
         == NB_SUBMIT_ACCEPTED;
   }
 }
+
+int32_t nb_popup_stage_plane(int64_t handle, int32_t idx, float x, float y, float ox, float oy,
+    int32_t passive, const uint8_t *bytes, int32_t n, const uint8_t *extra, int32_t m) {
+  (void)ox; (void)oy;
+  return nb_popup_stage(handle,idx,x,y,passive,bytes,n,extra,m);
+}

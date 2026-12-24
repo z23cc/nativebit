@@ -445,11 +445,24 @@ void nb_pointer_leave(NbWinWindowContext *win) {
   nb_win_ledger_push_pointer(win->app, win->window_id, 0U, 1U, 0U, 0U, -1.0f, -1.0f);
 }
 
+static bool nb_pointer_xy(NbWinWindowContext *win, int cx, int cy, float &x, float &y) {
+  const int px = cx + win->client_origin_x_px, py = cy + win->client_origin_y_px;
+  const auto &planes = win->visible_planes;
+  for (auto it = planes.rbegin(); it != planes.rend(); ++it) {
+    if (it->passive || !it->contains(px, py)) continue;
+    it->point(px, py, x, y);
+    return true;
+  }
+  const float scale = win->scale_factor > 0 ? win->scale_factor : 1.f;
+  x = float(cx) / scale;
+  y = float(cy) / scale;
+  return false;
+}
+
 void nb_pointer_button(NbWinWindowContext *win, int btn, bool down, WPARAM wp, LPARAM lp) {
   NbWindowExtra &ex = nb_extra(win);
-  const float s = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
-  const float x = static_cast<float>(GET_X_LPARAM(lp)) / s;
-  const float y = static_cast<float>(GET_Y_LPARAM(lp)) / s;
+  float x, y;
+  const bool popup = nb_pointer_xy(win, GET_X_LPARAM(lp), GET_Y_LPARAM(lp), x, y);
   uint32_t seq = 0U;
   const size_t bi = static_cast<size_t>(btn);
   if (down) {
@@ -468,7 +481,7 @@ void nb_pointer_button(NbWinWindowContext *win, int btn, bool down, WPARAM wp, L
   nb_win_ledger_push_pointer(
       win->app, win->window_id, seq, down ? 0U : 2U, static_cast<uint8_t>(btn), nb_mods_from_mk(wp),
       x, y);
-  if (!down && (ex.pending_leave || GET_X_LPARAM(lp) < 0 || GET_Y_LPARAM(lp) < 0 ||
+  if (!down && !popup && (ex.pending_leave || GET_X_LPARAM(lp) < 0 || GET_Y_LPARAM(lp) < 0 ||
                 GET_X_LPARAM(lp) >= static_cast<int>(win->width_px) ||
                 GET_Y_LPARAM(lp) >= static_cast<int>(win->height_px))) {
     nb_pointer_leave(win);
@@ -477,7 +490,9 @@ void nb_pointer_button(NbWinWindowContext *win, int btn, bool down, WPARAM wp, L
 
 void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool nc = false) {
   NbWindowExtra &ex = nb_extra(win);
-  if (!ex.tracking_leave || ex.tracking_nc != nc) {
+  float x, y;
+  const bool popup = nb_pointer_xy(win, GET_X_LPARAM(lp), GET_Y_LPARAM(lp), x, y);
+  if (!popup && (!ex.tracking_leave || ex.tracking_nc != nc)) {
     ex.tracking_nc = nc;
     TRACKMOUSEEVENT tme{};
     tme.cbSize = sizeof(tme);
@@ -486,8 +501,8 @@ void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool nc = fa
     ex.tracking_leave = (TrackMouseEvent(&tme) != 0);
   }
   ex.pointer_inside = true;
-  if (GET_X_LPARAM(lp) >= 0 && GET_Y_LPARAM(lp) >= 0 &&
-      GET_X_LPARAM(lp) < win->width_px && GET_Y_LPARAM(lp) < win->height_px) {
+  if (popup || (GET_X_LPARAM(lp) >= 0 && GET_Y_LPARAM(lp) >= 0 &&
+      GET_X_LPARAM(lp) < win->width_px && GET_Y_LPARAM(lp) < win->height_px)) {
     ex.pending_leave = false;
   }
   uint32_t seq = 0U;
@@ -499,10 +514,9 @@ void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool nc = fa
       break;
     }
   }
-  const float s = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
   nb_win_ledger_push_pointer(
       win->app, win->window_id, seq, 1U, btn, nb_mods_from_mk(wp),
-      static_cast<float>(GET_X_LPARAM(lp)) / s, static_cast<float>(GET_Y_LPARAM(lp)) / s);
+      x, y);
 }
 
 void nb_pointer_cancel_all(NbWinWindowContext *win) {
@@ -520,7 +534,8 @@ void nb_pointer_cancel_all(NbWinWindowContext *win) {
 void nb_wheel(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool horizontal) {
   POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
   ScreenToClient(win->hwnd, &pt);
-  const float s = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
+  float x, y;
+  nb_pointer_xy(win, pt.x, pt.y, x, y);
   const int delta = GET_WHEEL_DELTA_WPARAM(wp);
   UINT lines = 3U;
   (void)SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
@@ -532,7 +547,7 @@ void nb_wheel(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool horizontal) {
   const float dy = horizontal ? 0.0f : -amount;
   nb_win_ledger_push_scroll(
       win->app, win->window_id, 0U, 0U, precise, nb_mods_from_mk(GET_KEYSTATE_WPARAM(wp)),
-      static_cast<float>(pt.x) / s, static_cast<float>(pt.y) / s, dx, dy);
+      x, y, dx, dy);
 }
 
 // --- Keyboard --------------------------------------------------------------------------------
@@ -745,6 +760,16 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       reinterpret_cast<NbWinWindowContext *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (win == nullptr || !win->alive || win->app == nullptr) {
     return DefWindowProcW(hwnd, msg, wp, lp);
+  }
+  if (!win->visible_planes.empty() &&
+      (msg == WM_CANCELMODE || msg == WM_NCLBUTTONDOWN || msg == WM_NCRBUTTONDOWN ||
+       msg == WM_ENTERSIZEMOVE || msg == WM_MOVE || msg == WM_DPICHANGED || msg == WM_DISPLAYCHANGE ||
+       (msg == WM_SIZE && wp == SIZE_MINIMIZED) || (msg == WM_SHOWWINDOW && !wp) ||
+       (msg == WM_KILLFOCUS && !IsChild(hwnd, reinterpret_cast<HWND>(wp))) ||
+       (msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) || (msg == WM_ACTIVATEAPP && !wp))) {
+    win->close_popups = 1;
+    nb_popup_finish(reinterpret_cast<int64_t>(win), 0);
+    nb_win_window_notify_surface_changed(win->app);
   }
   if (win->app->watch_settings && (msg == WM_SETTINGCHANGE ||
       msg == WM_THEMECHANGED || (msg == WM_ACTIVATEAPP && wp))) {
@@ -1449,6 +1474,7 @@ void nb_destroy_window_internal(NbWinWindowContext *win, bool unregister) {
     win->alive = false;
     if (unregister) app->windows.erase(win->window_id);
   }
+  nb_popup_finish(reinterpret_cast<int64_t>(win), 0);
   nb_dialog_cancel_for_window(app, win->window_id);
   nb_win_uia_shutdown_window(win);
   nb_win_tsf_shutdown_window(win);
@@ -1477,6 +1503,131 @@ void nb_destroy_window_internal(NbWinWindowContext *win, bool unregister) {
 }
 
 }  // namespace
+
+extern "C" void nb_popup_screen(int64_t handle, float x, float y, float *out) {
+  auto *win = nb_win_from_handle(handle);
+  POINT o{};
+  ClientToScreen(win->hwnd, &o);
+  out[5] = float(o.x); out[6] = float(o.y); out[7] = win->scale_factor;
+  const auto monitor = MonitorFromPoint({std::lround(x), std::lround(y)}, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(mi);
+  UINT dx = 96, dy = 96;
+  if (!GetMonitorInfoW(monitor, &mi) || FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dx, &dy))) return;
+  out[0] = float(mi.rcWork.left); out[1] = float(mi.rcWork.top);
+  out[2] = float(mi.rcWork.right - mi.rcWork.left); out[3] = float(mi.rcWork.bottom - mi.rcWork.top);
+  out[4] = float(dx) / 96.f;
+}
+
+static LRESULT CALLBACK nb_popup_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  auto *win = reinterpret_cast<NbWinWindowContext *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+  if (!win || !win->alive) return DefWindowProcW(hwnd, msg, wp, lp);
+  if (msg == WM_GETOBJECT) {
+    LRESULT result = 0;
+    if (nb_win_uia_handle_getobject(win, wp, lp, &result, hwnd)) return result;
+  }
+  if (msg == WM_SETCURSOR) {
+    SetCursor(nb_cursor_for_kind(nb_extra(win).cursor_kind));
+    return TRUE;
+  }
+  if (msg == WM_NCHITTEST && (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT))
+    return HTTRANSPARENT;
+  if (msg == WM_MOUSEMOVE) {
+    TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
+    TrackMouseEvent(&track);
+  }
+  if (msg == WM_MOUSELEAVE || msg == WM_CANCELMODE || msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL)
+    return SendMessageW(win->hwnd, msg, wp, lp);
+  if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) {
+    POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+    MapWindowPoints(hwnd, win->hwnd, &pt, 1);
+    return SendMessageW(win->hwnd, msg, wp, MAKELPARAM(pt.x, pt.y));
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+extern "C" int32_t nb_popup_stage_plane(int64_t handle, int32_t idx, float x, float y, float ox,
+    float oy, int32_t passive, const uint8_t *bytes, int32_t n, const uint8_t *extra, int32_t m) {
+  auto *win = nb_win_from_handle(handle);
+  if (!win->hwnd || win->close_popups || n < int32_t(sizeof(NbFrameHeader))) return 0;
+  if (m >= int32_t(sizeof(NbSidecarHeader))) {
+    NbSidecarHeader side{};
+    std::memcpy(&side, extra, sizeof(side));
+    if (side.required_caps & NB_CAP_BACKDROP_BLUR) return 0;
+  }
+  NbFrameHeader h{};
+  std::memcpy(&h, bytes, sizeof(h));
+  if (!h.viewport_w_px || !h.viewport_h_px || !(h.scale_factor > 0)) return 0;
+  auto &pool = win->panels;
+  auto &planes = win->staged_planes;
+  if (!idx) planes.clear();
+  if (size_t(idx) != planes.size()) return 0;
+  NbPopupMap map{x, y, h.scale_factor, int(std::lround(ox + x*h.scale_factor)),
+    int(std::lround(oy + y*h.scale_factor)), int(h.viewport_w_px), int(h.viewport_h_px), passive != 0};
+  DWORD style = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP;
+  if (passive) style |= WS_EX_TRANSPARENT;
+  if (size_t(idx) == pool.size()) {
+    WNDCLASSW cls{};
+    cls.lpfnWndProc = nb_popup_proc;
+    cls.hInstance = GetModuleHandleW(nullptr);
+    cls.lpszClassName = L"NativeBit.Popup";
+    if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return 0;
+    HWND panel = CreateWindowExW(style, cls.lpszClassName, L"", WS_POPUP,
+        map.left, map.top, map.width, map.height, win->hwnd, nullptr, cls.hInstance, nullptr);
+    if (!panel) return 0;
+    auto *p = new NbWinWindowContext();
+    p->hwnd = panel;
+    p->app = win->app;
+    p->popup_owner = win;
+    SetWindowLongPtrW(panel, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(win));
+    pool.push_back(p);
+  }
+  auto *p = pool[size_t(idx)];
+  if (DWORD(GetWindowLongPtrW(p->hwnd, GWL_EXSTYLE)) != style)
+    SetWindowLongPtrW(p->hwnd, GWL_EXSTYLE, style);
+  if (!SetWindowPos(p->hwnd, nullptr, map.left, map.top, map.width, map.height,
+                    SWP_NOACTIVATE | SWP_NOZORDER)) return 0;
+  p->width_px = map.width;
+  p->height_px = map.height;
+  p->scale_factor = map.scale;
+  if (nb_win_d3d11_window_submit_ext(p, bytes, n, extra, m) != NB_SUBMIT_ACCEPTED) return 0;
+  planes.push_back(map);
+  return 1;
+}
+
+extern "C" void nb_popup_finish(int64_t handle, int32_t count) {
+  auto *win = nb_win_from_handle(handle);
+  auto &pool = win->panels;
+  const size_t keep = win->alive ? size_t(count) + 4 : 0;
+  for (size_t i = pool.size(); i > size_t(count); --i) {
+    auto *p = pool[i - 1];
+    ShowWindow(p->hwnd, SW_HIDE);
+    if (i > keep) {
+      nb_win_d3d11_window_detach(p);
+      DestroyWindow(p->hwnd);
+      delete p;
+      pool.pop_back();
+    }
+  }
+  win->visible_planes.swap(win->staged_planes);
+  win->visible_planes.resize(size_t(count));
+  win->staged_planes.clear();
+  for (int i = 0; i < count; ++i) {
+    HWND panel = pool[size_t(i)]->hwnd;
+    if (!IsWindowVisible(panel) && !SetWindowPos(panel, HWND_TOP, 0, 0, 0, 0,
+        SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE)) {
+      win->close_popups = 2;
+      nb_popup_finish(handle, 0);
+      nb_win_window_notify_surface_changed(win->app);
+      break;
+    }
+  }
+}
+
+extern "C" int32_t nb_popup_take_close(int64_t handle) {
+  return std::exchange(nb_win_from_handle(handle)->close_popups, 0);
+}
 
 std::weak_ptr<void> nb_win_test_drag_state(int64_t h) {
   return nb_extra(nb_win_from_handle(h)).drag;
@@ -1840,11 +1991,10 @@ int32_t nb_host_window_submit_ext(
   if (win == nullptr || !win->alive) return NB_SUBMIT_RETRY;
   nb_win_tsf_on_submit_begin(win);
   nb_win_uia_on_submit_begin(win);
-  if (win->force_next_submit_retry) {
-    win->force_next_submit_retry = false;
-    return NB_SUBMIT_RETRY;
-  }
-  return nb_win_d3d11_window_submit_ext(win, base_bytes, base_len, sidecar_bytes, sidecar_len);
+  const int32_t result = std::exchange(win->force_next_submit_retry, false)
+      ? NB_SUBMIT_RETRY : nb_win_d3d11_window_submit_ext(win, base_bytes, base_len, sidecar_bytes, sidecar_len);
+  if (result != NB_SUBMIT_ACCEPTED) win->staged_planes.clear();
+  return result;
 }
 
 int32_t nb_host_window_submit(int64_t window_handle, const uint8_t *packet_bytes, int32_t packet_len) {

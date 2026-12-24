@@ -90,7 +90,10 @@ fn signal_window_ops(
     window_id: win.window_id(),
     port: SignalWinWindow::new(win, app=ctx),
     dialogs: SignalDialogPort::{ ctx, win, },
-    show: () => win.show(),
+    show: () => {
+      win.install_popups(req.host)
+      win.show()
+    },
     metrics: () => {
       match read_metrics(win) {
         Some((w_px, h_px, s)) =>
@@ -99,6 +102,7 @@ fn signal_window_ops(
       }
     },
     step: sig => {
+      win.sync_popups()
       sig.step_paced(
         shaper,
         generation=win.metrics_gen(),

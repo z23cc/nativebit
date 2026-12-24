@@ -239,8 +239,8 @@ jobs:
       - name: Test desktop HTTP, TLS, backpressure and SSE on loopback
         run: python3 -B scripts/test_http_desktop.py
 
-      - name: Test FileInbox routing and one-shot wakeup
-        run: moon test --target native --deny-warn packages/nativebit/platform/macos
+      - name: Test FileInbox routing, one-shot wakeup and desktop popup fallback
+        run: moon test --target native --deny-warn packages/nativebit/platform/macos packages/nativebit/platform/popups
 
       - name: Install Bun for the nb-tsx fixture compile
         uses: oven-sh/setup-bun@v2

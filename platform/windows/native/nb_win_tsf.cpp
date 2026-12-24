@@ -93,6 +93,7 @@ struct NbWinTsfState {
   int32_t accepted_origin_x = 0;
   int32_t accepted_origin_y = 0;
   float accepted_scale = 1.0f;
+  std::vector<NbPopupMap> planes;
 
   NbImeMode mode = NbImeMode::None;
   bool focused = false;
@@ -335,17 +336,6 @@ void nb_reconcile_locked(NbWinTsfState *st, NbEmit &out) {
   out.interps = std::move(interps);
 }
 
-void nb_rect_px(const NbWinTsfState *st, const NbCaretGeo &g, int32_t out[4]) {
-  const double s = (st->accepted_scale > 0.0f) ? static_cast<double>(st->accepted_scale) : 1.0;
-  const double l = std::floor(static_cast<double>(g.x) * s + 0.5);
-  const double t = std::floor(static_cast<double>(g.y) * s + 0.5);
-  const double r = std::floor(static_cast<double>(g.x + g.w) * s + 0.5);
-  const double b = std::floor(static_cast<double>(g.y + g.h) * s + 0.5);
-  out[0] = st->accepted_origin_x + static_cast<int32_t>(l);
-  out[1] = st->accepted_origin_y + static_cast<int32_t>(t);
-  out[2] = st->accepted_origin_x + static_cast<int32_t>(r > l ? r : l);
-  out[3] = st->accepted_origin_y + static_cast<int32_t>(b > t ? b : t);
-}
 
 // ---------------------------------------------------------------------------
 // Minimal ITextStoreACP. Every method reads/writes ONLY the mirror under st->lock; wire records
@@ -598,7 +588,7 @@ class NbTextStore final : public ITextStoreACP, public ITfContextOwnerCompositio
     NbWinSrwReadGuard g(&st_->lock);
     if (!st_->committed.valid || !st_->accepted_valid) return TS_E_NOLAYOUT;
     int32_t r[4];
-    nb_rect_px(st_, st_->committed, r);
+    nb_scene_rect(st_, st_->committed, r);
     prc->left = r[0];
     prc->top = r[1];
     prc->right = r[2];
@@ -893,7 +883,7 @@ void nb_imm_composition(NbWinTsfState *st, LPARAM lp) {
   {
     NbWinSrwReadGuard g(&st->lock);
     if (st->committed.valid && st->accepted_valid) {
-      nb_rect_px(st, st->committed, r);
+      nb_scene_rect(st, st->committed, r);
       have_rect = true;
     }
   }
@@ -1103,6 +1093,7 @@ void nb_win_tsf_on_frame_accepted(NbWinWindowContext *win) {
     st->accepted_valid = true;
     st->accepted_origin_x = win->client_origin_x_px;
     st->accepted_origin_y = win->client_origin_y_px;
+    st->planes = win->staged_planes;
     st->accepted_scale = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
     nb_promote_locked(st);
   }

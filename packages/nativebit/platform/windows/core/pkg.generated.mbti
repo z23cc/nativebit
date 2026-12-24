@@ -7,6 +7,7 @@ import {
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
+  "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
 }
 
@@ -104,6 +105,7 @@ pub fn NativeWindow::destroy(Self) -> Unit
 pub fn NativeWindow::discard_ime(Self, UInt32) -> Unit
 pub fn NativeWindow::ime_edit_seq(Self) -> UInt64
 pub fn NativeWindow::install_host_views(Self, AppContext, @signal.SceneDriver, session~ : UInt64, commands? : Array[String]) -> @signal.HostViews?
+pub fn NativeWindow::install_popups(Self, @runtime_abi.RuntimeHost) -> Unit
 pub fn NativeWindow::is_key(Self) -> Bool
 pub fn NativeWindow::metrics(Self) -> (Int32, Int32, Float)
 pub fn NativeWindow::metrics_gen(Self) -> UInt32
@@ -126,6 +128,7 @@ pub fn NativeWindow::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResu
 pub fn NativeWindow::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
 pub fn NativeWindow::sync_ime_geometry(Self, UInt32, Int32, @nativebit.Rect, invalidate_coords? : Bool) -> Unit
 pub fn NativeWindow::sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit
+pub fn NativeWindow::sync_popups(Self) -> Unit
 pub fn NativeWindow::test_detached(UInt32) -> Self
 pub fn NativeWindow::test_push_files_dropped(Self, Array[String]) -> Bool
 pub fn NativeWindow::test_query_tsf_caret_screen_rect(Self) -> (Int32, Int32, Int32, Int32, UInt32, UInt64)?

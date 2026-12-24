@@ -6,6 +6,8 @@
 
 #include <d3d11_1.h>
 
+#include <dcomp.h>
+#pragma comment(lib, "dcomp.lib")
 #include <d3dcompiler.h>
 #include <dxgi1_2.h>
 #include <wincodec.h>
@@ -928,6 +930,8 @@ struct NbWinD3D11State {
 };
 
 struct NbWinSwapchainState {
+  ComPtr<IDCompositionDevice> composition;
+  ComPtr<IDCompositionTarget> root;
   std::unique_ptr<Damage> damage = Damage::from_environment();
   ComPtr<IDXGISwapChain1> swap;
   Target target;
@@ -1836,7 +1840,7 @@ HRESULT swap_target(ID3D11Device *device, NbWinSwapchainState &state, uint32_t w
 }
 
 HRESULT make_swapchain(ID3D11Device *device, HWND hwnd, uint32_t w, uint32_t h,
-                       ComPtr<IDXGISwapChain1> &swap) {
+                       ComPtr<IDXGISwapChain1> &swap, NbWinSwapchainState *backdrop) {
   ComPtr<IDXGIDevice> dxgi;
   HRESULT hr = device->QueryInterface(IID_PPV_ARGS(dxgi.GetAddressOf()));
   ComPtr<IDXGIAdapter> adapter;
@@ -1858,6 +1862,19 @@ HRESULT make_swapchain(ID3D11Device *device, HWND hwnd, uint32_t w, uint32_t h,
   desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
   desc.BufferCount = 2;
   desc.Scaling = DXGI_SCALING_STRETCH;
+  if (backdrop) {
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    hr = factory->CreateSwapChainForComposition(device, &desc, nullptr, &swap);
+    auto &d = backdrop->composition;
+    ComPtr<IDCompositionVisual> scene;
+    if (SUCCEEDED(hr)) hr = DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&d));
+    if (SUCCEEDED(hr)) hr = d->CreateTargetForHwnd(hwnd, TRUE, &backdrop->root);
+    if (SUCCEEDED(hr)) hr = d->CreateVisual(&scene);
+    if (SUCCEEDED(hr)) hr = scene->SetContent(swap.Get());
+    if (SUCCEEDED(hr)) hr = backdrop->root->SetRoot(scene.Get());
+    return SUCCEEDED(hr) ? d->Commit() : hr;
+  }
   desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
   desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
   hr = factory->CreateSwapChainForHwnd(device, hwnd, &desc, nullptr, nullptr, swap.GetAddressOf());
@@ -1921,7 +1938,8 @@ bool ensure_swapchain(NbWinWindowContext *win, uint32_t w, uint32_t h) {
     return false;
   }
   ComPtr<IDXGISwapChain1> swap;
-  const HRESULT hr = make_swapchain(device.Get(), win->hwnd, w, h, swap);
+  const HRESULT hr = make_swapchain(device.Get(), win->hwnd, w, h, swap,
+                                    win->popup_owner ? &state : nullptr);
   NbWinSrwWriteGuard lock(&app->render_lock);
   if (gen != app->device_gen.load() || !mark_device_result(app, hr)) {
     return false;

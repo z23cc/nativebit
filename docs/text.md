@@ -157,16 +157,19 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 | 操作 | 结果 |
 |---|---|
 | 拖动 | 按字符选择。拖过滚动区域的边缘时自动滚动 |
-| 双击、三击 | 选中单词、一行，继续拖动时按单词或行扩展 |
+| 双击、三击 | 选中单词、整个自然段，继续拖动时按单词或自然段扩展。自然段到文字里的换行符为止，自动折行不算 |
 | Shift+单击 | 从原来的起点选到这里 |
 | `⌘A`、`⌘C`（Windows 和 Linux 为 `Ctrl`） | 全选、复制 |
-| Shift+方向键 | 移动终点。加 Alt 按单词移动，主修饰键是 Ctrl 时加 Ctrl 也一样 |
+| Shift+左右键 | 终点移动一个字符。带音标的字母、组合表情和国旗各算一个。加 Alt 按单词移动，主修饰键是 Ctrl 时加 Ctrl 也一样 |
+| Shift+上下键 | 终点移到屏幕上的上一行或下一行，保持横向位置。并排的单元格和分栏互不跳转 |
 | Escape | 清除选区。焦点在弹层内的区域时，先清除选区，再按一次才关闭弹层 |
 | 右键 | 打开“复制”和“全选”菜单，需要分层根节点。`menu=false` 关闭菜单 |
 
 键盘操作要求焦点在区域内，单击文字或按 Tab 都可以移入焦点。
 
-单击链接仍会打开它，从链接上开始拖动则是选择，松开时不会打开链接。按钮、输入框等控件里的文字不参与选择。列表标记之类的装饰文字用 `driver.skip_selection(node)` 排除。触摸屏上拖动是滚动，目前没有长按选择。
+单击链接仍会打开它，从链接上开始拖动则是选择，松开时不会打开链接。按钮、输入框等控件里的文字不参与选择，在控件上右键也不会打开区域的菜单，按键同样归控件自己。列表标记之类的装饰文字用 `driver.skip_selection(node)` 排除。触摸屏上拖动是滚动，目前没有长按选择。
+
+区域放进[缩放视口](images.md)后操作不变。键盘移动终点时，视口会平移到终点。
 
 ### 选区何时结束
 
@@ -176,7 +179,9 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 - 端点之前的文字被改写，或者端点所在的文字被移除时，选区结束。
 - 文本框获得焦点，或者按下区域外的空白处时，选区结束。按下区域外的按钮不影响选区，所以工具栏上的“复制”按钮可以使用它。
 
-`area.region` 提供 `selection`、`has_selection`、`selected_text`、`select`、`select_all`、`copy` 和 `clear`。前两个可以在响应式函数里读取。
+选区在改变文字或焦点的同一轮更新中结束，不等下一帧。把文字改回去，选区也不会恢复。
+
+`area.region` 提供 `selection`、`has_selection`、`selected_text`、`select`、`select_all`、`copy` 和 `clear`。前两个可以在响应式函数里读取。文本框有焦点时，`select` 返回 `false`。
 
 ### 复制的内容
 
@@ -186,7 +191,9 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 
 ### 虚拟列表与自定义排版
 
-虚拟列表只为可见的行创建节点，差异视图和日志也是如此。这类控件直接调用 `SceneDriver::text_region`，用 [TextItems](../packages/nativebit/signal/text_select.mbt) 列出全部文字的顺序、`key`、内容和连接符，再报告当前有哪些节点。全选和复制读取 `TextItems`，不需要创建节点。
+虚拟列表只为可见的行创建节点，差异视图和日志也是如此。这类控件直接调用 `SceneDriver::text_region`，用 [TextItems](../packages/nativebit/signal/text_select.mbt) 列出全部文字的顺序、`key`、内容和连接符，再报告当前有哪些节点。全选和复制读取 `TextItems`，不需要创建节点。`TextItems` 的函数应读取保存文字的信号，这样端点所在的文字改变时，选区才能在同一轮更新中结束。
+
+`text_region` 可以加在已有的控件节点上，不会改变它的禁用状态和其他标志。一个节点只有一个区域，再次调用会替换前一个。节点属于其他窗口或已经释放时，返回的区域不起任何作用。
 
 ### 无障碍
 

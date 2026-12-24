@@ -112,7 +112,7 @@ driver.bind_cursor(edge, at => {
 
 ## 弹层与菜单
 
-[菜单](../packages/nativebit/widgets/menu.mbt)通过命令编号回调应用。[浮层](../packages/nativebit/widgets/overlays.mbt)负责弹出内容。关闭弹层后应检查焦点是否返回触发控件。
+[菜单](../packages/nativebit/widgets/menu.mbt)通过命令编号回调应用。[浮层](../packages/nativebit/widgets/overlays.mbt)负责弹出内容。关闭弹层后应检查焦点是否返回触发控件。滚轮只作用于指针下最上面的一层：指针停在弹层上时，后面的页面不会滚动，弹层自己没有滚动区域也一样。
 
 [Ui::popover](../packages/nativebit/widgets/popover.mbt) 将非模态面板锚定到带唯一键的触发控件。由应用保存打开状态，在 `on_dismiss` 中将它设为 `false`。默认情况下，Escape、点击外部或锚点消失都会请求关闭。面板内容使用 `build` 提供的作用域，关闭时释放。用 `label` 为面板命名。可在宽屏 Gallery 的 Layers 页打开 Preview message，检查焦点进入、选择消息与取消。
 

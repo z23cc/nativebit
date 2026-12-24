@@ -460,6 +460,9 @@ stops is:
 - Canvas cannot fill a run and leave its emoji alone, because WebKit pours a
   gradient into those too. The renderer draws such a run once in black and once
   in white, takes what does not change as the emoji, and caches both parts.
+- A run too wide for a glyph atlas is drawn on canvases as large as the part that
+  shows, so its length cannot exceed what a browser gives a canvas. If a canvas
+  is lost all the same, the frame is answered with `Retry`.
 - An entry has two to eight stops. Offsets are finite and never fall. Two stops
   at one offset are a jump, also when they are the first or the last two.
 - Stripes have exactly two stops, at `0` and `1`: the colour between the lines

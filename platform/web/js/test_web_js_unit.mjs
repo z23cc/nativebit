@@ -145,6 +145,7 @@ function withTextCanvas(test) {
           actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2,
         };
       },
+      canvas: this,
       createLinearGradient(x0, y0, x1, y1) {
         const stops = [];
         return { x0, y0, x1, y1, stops, addColorStop: (offset, color) => stops.push({ offset, color }) };
@@ -242,14 +243,9 @@ function testCodeShapeMetrics() {
   });
 }
 
-function assertCodeColorEdge(paint, advance, before, after) {
-  assert.ok(paint?.style?.stops, "expected a text gradient");
-  const { x0, y0, x1, y1, stops } = paint.style;
-  assert.equal(y0, y1);
-  assert.ok(x1 > x0);
-  const offset = (paint.x + advance - x0) / (x1 - x0);
-  const edge = stops.filter(stop => Math.abs(stop.offset - offset) < 1e-6);
-  assert.deepEqual(edge.map(stop => stop.color), [before, after]);
+// Paints as [text, how far right of the first one, style].
+function placed(paints) {
+  return paints.map(({ text, x, style }) => [text, x - paints[0].x, style]);
 }
 
 function testCodeShapeColors() {
@@ -263,9 +259,9 @@ function testCodeShapeColors() {
     const opacity = 32768;
     const first = submit(shape(span), 2, tint, opacity);
     assert.equal(first.status, 0);
-    assert.deepEqual(first.paints.map(({ text }) => text), ["ab👩‍💻", "cd"]);
-    assertCodeColorEdge(first.paints[0], 10, defaultColor, spanColor);
-    assertCodeColorEdge(first.paints[1], 10, spanColor, defaultColor);
+    const lines = paints => [placed(paints.slice(0, 2)), placed(paints.slice(2))];
+    assert.deepEqual(lines(first.paints), [[["a", 0, defaultColor], ["b👩‍💻", 10, spanColor]],
+      [["c", 0, spanColor], ["d", 10, defaultColor]]]);
     assert.deepEqual(first.alphas, [opacity / 65535, opacity / 65535]);
 
     const cached = submit(shape(span), 2, tint);
@@ -274,20 +270,20 @@ function testCodeShapeColors() {
     assert.deepEqual(cached.alphas, [1, 1]);
     const retinted = submit(shape(span), 2, 0xff665544);
     assert.equal(retinted.status, 0);
-    assert.equal(retinted.paints.length, 2);
-    assertCodeColorEdge(retinted.paints[0], 10, "rgba(68, 85, 102, 1)", spanColor);
+    const opaque = "rgba(68, 85, 102, 1)";
+    assert.deepEqual(retinted.paints.map(({ style }) => style), [opaque, spanColor, spanColor, opaque]);
     const recolored = submit(shape(0xff332211), 2, tint);
     assert.equal(recolored.status, 0);
-    assert.equal(recolored.paints.length, 2);
-    assertCodeColorEdge(recolored.paints[1], 10, "rgba(17, 34, 51, 1)", defaultColor);
+    assert.deepEqual(recolored.paints.map(({ style }) => style),
+      [defaultColor, "rgba(17, 34, 51, 1)", "rgba(17, 34, 51, 1)", defaultColor]);
     const moved = shape_styled("ab👩‍💻cd", 10, 30, 1, packedColors([2, 8, span]), 0);
     const movedSpan = submit(moved, 2, tint);
     assert.equal(movedSpan.status, 0);
-    assertCodeColorEdge(movedSpan.paints[0], 20, defaultColor, spanColor);
+    assert.deepEqual(lines(movedSpan.paints)[0], [["ab", 0, defaultColor], ["👩‍💻", 20, spanColor]]);
     const scaled = submit(shape(span), 2, tint, 65535, 2);
     assert.equal(scaled.status, 0);
-    assert.deepEqual(scaled.paints.map(({ font }) => font), ["20px monospace", "20px monospace"]);
-    assertCodeColorEdge(scaled.paints[0], 20, defaultColor, spanColor);
+    assert.deepEqual(scaled.paints.map(({ font }) => font), Array(4).fill("20px monospace"));
+    assert.deepEqual(lines(scaled.paints)[0], [["a", 0, defaultColor], ["b👩‍💻", 20, spanColor]]);
 
     // Zoom 2 at scale 1 is the text of scale 2: its rasters are already there, and the opacity
     // beside it is still read alone.
@@ -296,8 +292,8 @@ function testCodeShapeColors() {
     assert.deepEqual(zoomed.paints, []);
     assert.deepEqual(zoomed.alphas, [opacity / 65535, opacity / 65535]);
     const larger = submit(shape(span), 2, tint, 0x42000000 + 65535, 2);
-    assert.deepEqual(larger.paints.map(({ font }) => font), ["60px monospace", "60px monospace"]);
-    assertCodeColorEdge(larger.paints[0], 60, defaultColor, spanColor);
+    assert.deepEqual(larger.paints.map(({ font }) => font), Array(4).fill("60px monospace"));
+    assert.deepEqual(lines(larger.paints)[0], [["a", 0, defaultColor], ["b👩‍💻", 60, spanColor]]);
     const hidden = submit(shape(span), 2, tint, 0x44000000);
     assert.equal(hidden.status, 0);
     assert.deepEqual([hidden.paints, hidden.alphas], [[], []]);
@@ -307,17 +303,26 @@ function testCodeShapeColors() {
       packedColors([0, 3, span], [3, 7, tint]), 0);
     const clusterPaint = submit(clusterShape, 1, tint);
     assert.equal(clusterPaint.status, 0);
-    assert.deepEqual(clusterPaint.paints.map(({ text }) => text), [cluster]);
-    assertCodeColorEdge(clusterPaint.paints[0], 20, spanColor, defaultColor);
+    assert.deepEqual(placed(clusterPaint.paints),
+      [["a👩‍💻", 0, spanColor], ["b", 20, defaultColor]]);
 
-    // A right-to-left line: the first word is on the right, and each direction is one paint.
+    // Joined letters are drawn together, once for each color, and a space ends the word.
+    const arabic = submit(shape_styled("سلام ab", 10, -1, 1, packedColors([1, 2, span]), 0), 1, tint);
+    assert.deepEqual(placed(arabic.paints).filter(([text]) => text !== "ab"),
+      [["سلام ", 0, defaultColor], ["سلام ", 0, spanColor], ["سلام ", 0, defaultColor]]);
+    // A mark of direction that turns nothing leaves the colors; one that turns the text does not.
+    const marked = mark => submit(
+      shape_styled(`ab${mark}cd`, 10, -1, 1, packedColors([0, 2, span]), 0), 1, tint).paints.length;
+    assert.deepEqual([marked("\u200e"), marked("\u202b")], [2, 1]);
+
+    // A right-to-left line: the first word is on the right, and each direction is drawn by itself.
     const mixed = shape_styled("אב cd🙂", 10, -1, 1, packedColors([0, 2, span]), 0);
     const drawn = submit(mixed, 1, tint, opacity);
     assert.equal(drawn.status, 0);
     assert.deepEqual(drawn.paints.map(({ text, direction }) => [text, direction]),
-      [["אב ", "rtl"], ["cd", "ltr"], ["🙂", "rtl"]]);
-    assertCodeColorEdge(drawn.paints[0], 10, defaultColor, spanColor);
-    assert.ok(!drawn.paints[1].style.stops, "a piece without colors takes the tint");
+      [["אב", "rtl"], [" ", "rtl"], ["cd", "ltr"], ["🙂", "rtl"]]);
+    assert.deepEqual(placed(drawn.paints.slice(0, 2)), [["אב", 0, spanColor], [" ", -10, defaultColor]]);
+    assert.equal(drawn.paints[2].style, "#000", "a piece without colors goes through a mask");
     const spans = shape_line_spans_u16(mixed, 0, 0, 4);
     const floats = new Float32Array(unpackU16Bytes(spans, spans.length * 2).buffer);
     assert.deepEqual([...floats], [10, 20, 30, 60]);
@@ -337,8 +342,8 @@ function testCodeShapeColors() {
     assert.notEqual(next, moved);
     assert.equal(shaper.get(next).lines, shaper.get(moved).lines);
     assert.equal(shape_read_metrics_u16(next), shape_read_metrics_u16(moved));
-    assertCodeColorEdge(submit(next, 2, 0xff665544).paints[0], 10,
-      "rgba(68, 85, 102, 1)", defaultColor);
+    assert.deepEqual(placed(submit(next, 2, 0xff665544).paints.slice(0, 2)),
+      [["a", 0, opaque], ["b👩‍💻", 10, defaultColor]]);
     const later = shape_styled("ab👩‍💻cd", 10, 30, 2, packedColors([1, 8, tint]), moved);
     assert.notEqual(shaper.get(later).lines, shaper.get(moved).lines);
   });
@@ -537,7 +542,8 @@ function testLongCodeShapeMeasurement() {
     const frame = submit(shape, 1, 0xff665544);
     const nearEnd = text.length - 2;
     assert.equal(frame.status, 0);
-    assertCodeColorEdge(frame.paints[0], nearEnd, "rgba(68, 85, 102, 1)", "rgba(17, 34, 51, 1)");
+    assert.deepEqual(placed(frame.paints).slice(nearEnd),
+      [["8", nearEnd, "rgba(17, 34, 51, 1)"], ["9", nearEnd + 1, "rgba(68, 85, 102, 1)"]]);
     assert.equal(shape_caret_x(shape, 0, nearEnd), nearEnd);
     assert.equal(shape_utf16_for_x(shape, 0, nearEnd), nearEnd);
     const units = measuredUnits();

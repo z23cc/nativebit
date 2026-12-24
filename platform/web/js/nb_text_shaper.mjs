@@ -6,7 +6,12 @@ const fallbackFamily = "system-ui, sans-serif";
 // What a line leaves out: nothing, some text, or some text with a "…" in its place.
 const whole = 0, hidden = 1, dotted = 2;
 const plainStyle = { flags: 0, limit: 0, fonts: [], colors: [] };
-const noRanges = new Map();
+const noParts = new Map();
+// Marks that can turn the order of text that has only left-to-right letters.
+const turnsText = /[\u061c\u200f\u202b\u202e\u2067]/;
+const joiner = "[\\p{Script=Arabic}\\p{Script=Syriac}\\p{Script=Mongolian}\\p{Script=Nko}" +
+  "\\p{Script=Mandaic}\\p{Script=Phags_Pa}\\p{Script=Adlam}\\u0640\\u200d]";
+const joinsNext = new RegExp(joiner + "$", "u"), joinsLast = new RegExp("^" + joiner, "u");
 
 // Every unit a letter of a right-to-left script can start with, and a few others.
 const mayReadRtl = /[\u0590-\u08ff\ufb1d-\ufefc\ud802\ud803\ud83a\ud83b]/;
@@ -155,49 +160,90 @@ function codeAdvance(ctx, line, clusterEnd) {
   };
 }
 
-function piecePaintRanges(ctx, piece, colors, first) {
-  const { text, start, width, direction } = piece;
-  const end = start + text.length;
-  if (colors[first].start >= end || width <= 0 || /\p{Bidi_Control}/u.test(text)) return [];
-
-  configureText(ctx, piece.size, piece, direction);
-  const clusterEnd = clusterEnds(text);
-  const advance = codeAdvance(ctx, piece, clusterEnd);
-  const fractionAt = offset => {
-    if (offset <= start) return 0;
-    if (offset >= end) return 1;
-    return advance(clusterEnd(offset - start)) / width;
-  };
-  const rtl = direction === "rtl";
-  const ranges = [];
-  let previous = 0;
-  for (let i = first; i < colors.length && colors[i].start < end; ++i) {
-    const { color } = colors[i];
-    const from = Math.max(previous, fractionAt(colors[i].start));
-    const to = fractionAt(colors[i].end);
-    if (to <= from) continue;
-    ranges.push(rtl ? [1 - to, 1 - from, color] : [from, to, color]);
-    previous = to;
-  }
-  return rtl ? ranges.reverse() : ranges;
+// Whether drawing the text on both sides of a cut on its own could change its glyphs.
+function tied(before, after) {
+  return (joinsNext.test(before) && joinsLast.test(after)) ||
+    (/\p{M}$/u.test(before) && /^[\p{L}\p{M}]/u.test(after));
 }
 
-function paintRanges(ctx, lines, colors) {
-  if (!colors.length) return noRanges;
-  const ranges = new Map();
+// The parts a piece with colors of its own is drawn in, or null when it takes none: each is a list
+// of [end, color] and starts where the one before ends. A null color is that of the whole text.
+// Text is cut where its color changes, so a glyph keeps its color wherever it leans, but joined
+// letters stay in one part.
+function pieceParts({ text, start, width, direction }, colors, first) {
+  if (colors[first].start >= start + text.length || width <= 0) return null;
+  const clusterEnd = clusterEnds(text);
+  const spans = [];
+  let at = 0;
+  const push = (end, color) => {
+    if (end <= at) return;
+    if (spans.at(-1)?.[1] === color) spans.at(-1)[0] = end;
+    else spans.push([end, color]);
+    at = end;
+  };
+  for (let i = first; i < colors.length && colors[i].start < start + text.length; ++i) {
+    push(clusterEnd(colors[i].start - start), null);
+    push(clusterEnd(Math.min(text.length, colors[i].end - start)), colors[i].color);
+  }
+  push(text.length, null);
+  // The order of glyphs that marks of direction ask for is known only when they change none.
+  if (spans.length > 1 && /\p{Bidi_Control}/u.test(text) &&
+      (direction === "rtl" || mayReadRtl.test(text) || turnsText.test(text))) return null;
+  if (spans.length === 1 && spans[0][1] === null) return null;
+  const parts = [];
+  let joined = false;
+  for (const span of spans) {
+    if (joined) parts.at(-1).push(span);
+    else parts.push([span]);
+    joined = tied(text.slice(Math.max(0, span[0] - 2), span[0]), text.slice(span[0], span[0] + 2));
+  }
+  return { parts, key: spans.join() };
+}
+
+// Where the parts of a piece lie, in units of the font `ctx` is set to: `[text, x, width, stretches]`
+// with `[from, to, color]` for each color, as shares of the width. A font may space its glyphs
+// differently at another size, so this is asked for at the one that is drawn.
+export function placeParts(ctx, piece, parts) {
+  const { text, direction } = piece;
+  const [[, color]] = parts[0];
+  if (parts.length === 1 && parts[0].length === 1) return [[text, 0, 1, [[0, 1, color]]]];
+  const rtl = direction === "rtl";
+  const { width } = ctx.measureText(text);
+  const advance = codeAdvance(ctx, { text, width }, clusterEnds(text));
+  let from = 0, low = 0;
+  return parts.map(part => {
+    const edges = [low, ...part.map(([end]) => advance(end))];
+    const to = part.at(-1)[0], high = edges.at(-1), content = text.slice(from, to);
+    // Kerning with the glyph before a cut moves what follows. There is none next to a space.
+    const kerned = !rtl && from > 0 && !/\s/.test(text.slice(from - 1, from + 1));
+    const x = rtl ? width - high : kerned ? high - ctx.measureText(content).width : low;
+    const share = edge => high > low ? (edge - low) / (high - low) : 0;
+    const stretches = part.map(([, color], i) => rtl ? [1 - share(edges[i + 1]), 1 - share(edges[i]), color]
+      : [share(edges[i]), share(edges[i + 1]), color]);
+    const placed = [content, x, high - low, rtl ? stretches.reverse() : stretches];
+    from = to;
+    low = high;
+    return placed;
+  });
+}
+
+function paintParts(lines, colors) {
+  if (!colors.length) return noParts;
+  const parts = new Map();
   let first = 0;
   for (const { pieces } of lines) {
     for (const piece of pieces) {
       // The "…" of a cut line has no text of its own and takes the last color before it.
       const at = piece.length ? piece.start : piece.start - 1;
       while (colors[first]?.end <= at) ++first;
-      if (first === colors.length) return ranges;
-      const own = piece.length ? piecePaintRanges(ctx, piece, colors, first)
-        : colors[first].start <= at ? [[0, 1, colors[first].color]] : [];
-      if (own.length) ranges.set(piece, own);
+      if (first === colors.length) return parts;
+      const { color } = colors[first];
+      const own = piece.length ? pieceParts(piece, colors, first)
+        : colors[first].start <= at ? { parts: [[[piece.text.length, color]]], key: String(color) } : null;
+      if (own) parts.set(piece, own);
     }
   }
-  return ranges;
+  return parts;
 }
 
 // `style` holds the words of `StyledText::packed`.
@@ -287,7 +333,7 @@ export function createShaper() {
     const { lines, metrics } = old?.epoch === epoch ? old
       : layout(text, size, maxWidth, epoch, unpacked);
     const id = nextId++;
-    shapes.set(id, { epoch, lines, metrics, ranges: paintRanges(ctx, lines, unpacked.colors) });
+    shapes.set(id, { epoch, lines, metrics, parts: paintParts(lines, unpacked.colors) });
     return id;
   }
 

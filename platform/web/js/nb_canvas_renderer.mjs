@@ -1,6 +1,6 @@
 import { fillPath } from "./nb_box_fill.mjs";
 import { decodeExt, decodeFrame, unpackU16Bytes } from "./nb_wire.mjs";
-import { configureText, makeCanvas } from "./nb_text_shaper.mjs";
+import { configureText, makeCanvas, placeParts } from "./nb_text_shaper.mjs";
 
 const accepted = 0;
 const retry = 1;
@@ -22,25 +22,56 @@ function cssColor(rgba, alpha = (rgba >>> 24) / 255) {
   return `rgba(${rgba & 255}, ${(rgba >>> 8) & 255}, ${(rgba >>> 16) & 255}, ${alpha})`;
 }
 
-function codeFill(target, x, width, ranges, tint) {
-  const [first] = ranges;
-  if (first[0] === 0 && first[1] === 1) return cssColor(first[2]);
-  // A single fillText keeps shaping and intrinsic emoji colors intact.
-  const gradient = target.createLinearGradient(x, 0, x + width, 0);
-  const defaultColor = cssColor(tint);
-  let end = 0;
-  for (const [from, to, color] of ranges) {
-    if (from > end) {
-      gradient.addColorStop(end, defaultColor);
-      gradient.addColorStop(from, defaultColor);
-    }
-    const fill = cssColor(color);
-    gradient.addColorStop(from, fill);
-    gradient.addColorStop(to, fill);
-    end = to;
+const clearInk = "transparent";
+
+// Draws the glyphs of a piece of text from the origin (x, y): in the CSS color `base`, and in
+// colors of their own the parts that have them, unless `own` is false.
+function drawPiece(target, piece, colored, scale, x, y, base, own = true) {
+  configureText(target, piece.size * scale, piece, piece.direction);
+  x += (piece.shift ?? 0) * scale;
+  if (!colored) {
+    target.fillStyle = base;
+    target.fillText(piece.text, x, y);
+    return;
   }
-  if (end < 1) gradient.addColorStop(end, defaultColor);
-  return gradient;
+  if (colored.scale !== scale) {
+    colored.placed = placeParts(target, piece, colored.parts);
+    colored.scale = scale;
+  }
+  const css = color => color === null ? base : own ? cssColor(color) : clearInk;
+  for (const [text, at, width, stretches] of colored.placed) {
+    const left = x + at;
+    for (const [from, to, color] of stretches) {
+      const style = css(color);
+      if (style === clearInk) continue;
+      target.fillStyle = style;
+      if (stretches.length === 1) {
+        target.fillText(text, left, y);
+        continue;
+      }
+      // Joined letters keep their shapes only when they are drawn together, so each color shows
+      // between its advances. WebKit drops marks from text that is filled with a gradient.
+      const reach = target.canvas.width + width;
+      const start = from > 0 ? Math.round(left + from * width) : left - reach;
+      const end = to < 1 ? Math.round(left + to * width) : left + reach;
+      target.save();
+      target.clip(pathFor(start, 0, end - start, target.canvas.height, []));
+      target.fillText(text, left, y);
+      target.restore();
+    }
+  }
+}
+
+// What the pixels of a piece's raster depend on besides its colors, for the key of every cache.
+function rasterKey(epoch, scale, { piece, left, top, w, h }) {
+  const { style, family, size, direction, text, shift = 0 } = piece;
+  return JSON.stringify([epoch, style, family, size * scale, direction, text, shift * scale, scale,
+    left, top, w, h]);
+}
+
+function intersect(a, b) {
+  const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+  return { x, y, w: Math.min(a.x + a.w, b.x + b.w) - x, h: Math.min(a.y + a.h, b.y + b.h) - y };
 }
 
 function createAtlas(pageLimit) {
@@ -63,7 +94,7 @@ function createAtlas(pageLimit) {
   }
 
   function insert(key, width, height, paint) {
-    if (width + 2 > pageSize || height + 2 > pageSize) return null;
+    if (!fitsAtlas({ w: width, h: height })) return null;
     let entry;
     for (const page of pages) {
       entry = reserve(page, width, height);
@@ -96,8 +127,10 @@ function createAtlas(pageLimit) {
     return entry;
   }
 
-  return { get, insert };
+  return { get, insert, contexts: () => pages.map(page => page.ctx) };
 }
+
+const fitsAtlas = ({ w, h }) => w + 2 <= pageSize && h + 2 <= pageSize;
 
 function blit(ctx, entry, x, y, w = entry.w, h = entry.h) {
   ctx.drawImage(entry.page.canvas, entry.x, entry.y, entry.w, entry.h, x, y, w, h);
@@ -208,7 +241,7 @@ function* inkPieces({ words, floats, scale }, shape) {
 function shapeBounds(command, shape) {
   let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
   for (const { x, y, left, top, w, h } of inkPieces(command, shape)) {
-    if (w + 2 > pageSize || h + 2 > pageSize) return null;
+    if (!fitsAtlas({ w, h })) return null;
     l = Math.min(l, x + left);
     t = Math.min(t, y + top);
     r = Math.max(r, x + left + w);
@@ -322,12 +355,10 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
   let previousPaint = null;
   const staging = makeCanvas(1, 1);
   const ctx = staging.getContext("2d");
-  const maskAtlas = createAtlas(2);
-  const colorAtlas = createAtlas(4);
-  const tintScratch = makeCanvas(1, 1);
-  const tintCtx = tintScratch.getContext("2d");
-  const surfaceScratch = makeCanvas(1, 1);
-  const surfaceCtx = surfaceScratch.getContext("2d");
+  let maskAtlas, colorAtlas, tintScratch, tintCtx, surfaceScratch, surfaceCtx;
+  makeScratch();
+  // Where the command being drawn can show: its clips and what is repainted, in whole pixels.
+  let shown = null;
   const icons = new Map();
   const surfaces = new Map();
   const releasedIcons = new Set();
@@ -341,6 +372,21 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
   const timings = new Float64Array(120);
   let timingIndex = 0;
   let timingCount = 0;
+
+  function makeScratch() {
+    maskAtlas = createAtlas(2);
+    colorAtlas = createAtlas(4);
+    tintScratch = makeCanvas(1, 1);
+    tintCtx = tintScratch.getContext("2d");
+    surfaceScratch = makeCanvas(1, 1);
+    surfaceCtx = surfaceScratch.getContext("2d");
+  }
+
+  // A canvas over a limit of the browser, or one that lost its context, swallows what is drawn on
+  // it, and goes on doing so at any size.
+  const isLost = target => Boolean(target.isContextLost?.());
+  const scratchIsLost = () =>
+    isLost(tintCtx) || isLost(surfaceCtx) || maskAtlas.contexts().some(isLost) || colorAtlas.contexts().some(isLost);
 
   function registerSurface(id, gen, source, rev, prepare) {
     id >>>= 0;
@@ -478,59 +524,59 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
   }
 
   // One piece of a line under a fill, whose places are counted from the origin of the command.
-  // The scratch canvas gets the colour of every pixel first, the ranges with their own colour laid
-  // over the fill, and then takes the shape of the glyphs. A moving fill keeps their mask.
-  function paintFilledPiece({ floats, scale }, { piece, x, y, left, top, w, h }, fill, run, ranges, drawText) {
-    sizeScratch(w, h);
-    const box = { x: 0, y: 0, w, h };
-    fillPath(tintCtx, pathFor(0, 0, w, h, []), box, fill,
-      { cx: floats[4] - x - left, cy: floats[5] - y - top });
-    for (const [from, to, color] of ranges ?? []) {
-      // A range at an end of the piece takes in the ink that leans out of it.
-      const start = from > 0 ? Math.round(from * piece.width * scale - left) : 0;
-      const end = to < 1 ? Math.round(to * piece.width * scale - left) : w;
-      tintCtx.clearRect(start, 0, end - start, h);
-      tintCtx.fillStyle = cssColor(color);
-      tintCtx.fillRect(start, 0, end - start, h);
-    }
-    const { mask, own } = inkMasks(run, w, h, mayHaveColorEmoji.test(piece.text),
-      (target, px, py, color) => drawText(target, px - left, py - top, color));
+  // The scratch canvas gets the colour of every pixel first and then takes the shape of the glyphs.
+  // A moving fill keeps their mask. A piece too big for the atlas is cut to what shows of it: a line
+  // of text can be wider than any canvas.
+  function paintFilledPiece({ floats }, { piece, x, y, left, top, w, h }, fill, key, hasOwn, draw) {
+    const whole = { x: x + left, y: y + top, w, h };
+    const cached = fitsAtlas(whole);
+    const box = cached ? whole : intersect(whole, shown);
+    if (box.w <= 0 || box.h <= 0) return;
+    const { mask, own } = inkMasks(cached ? key : null, box, mayHaveColorEmoji.test(piece.text), hasOwn,
+      (target, px, py, ...colors) => draw(target, px + x - box.x, py + y - box.y, ...colors));
+    sizeScratch(box.w, box.h);
+    const { w: width, h: height } = box;
+    fillPath(tintCtx, pathFor(0, 0, width, height, []), { x: 0, y: 0, w: width, h: height }, fill,
+      { cx: floats[4] - box.x, cy: floats[5] - box.y });
     tintCtx.globalCompositeOperation = "destination-in";
     blit(tintCtx, mask, 0, 0);
     tintCtx.globalCompositeOperation = "source-over";
     if (own) blit(tintCtx, own, 0, 0);
-    ctx.drawImage(tintScratch, x + left, y + top);
+    ctx.drawImage(tintScratch, box.x, box.y);
   }
 
-  // The glyphs of a run that take a colour, and those with colours of their own. WebKit fills an
-  // emoji with a gradient too, so the two are told apart by what a change of colour leaves alone.
-  function inkMasks(run, w, h, hasEmoji, draw) {
-    const ownKey = `own:${run}`;
-    let mask = maskAtlas.get(run), own = hasEmoji ? colorAtlas.get(ownKey) : null;
-    if (mask && own !== undefined) return { mask, own };
-    const paint = color => {
+  // The glyphs in a box that take a colour, and those with colours of their own. WebKit fills an
+  // emoji with a gradient too, so those are told apart by what a change of colour leaves alone.
+  // Without a key nothing is kept.
+  function inkMasks(key, { w, h }, hasEmoji, hasOwn, draw) {
+    const ownKey = `own:${key}`;
+    if (key) {
+      const mask = maskAtlas.get(key), own = hasEmoji || hasOwn ? colorAtlas.get(ownKey) : null;
+      if (mask && own !== undefined) return { mask, own };
+    }
+    const paint = (color, own) => {
       const canvas = makeCanvas(w, h), target = canvas.getContext("2d");
-      draw(target, 0, 0, color);
+      draw(target, 0, 0, color, own);
+      if (isLost(target)) throw new DOMException("No canvas for text", "InvalidStateError");
       return { canvas, target };
     };
-    // A run too big for the atlas is painted from its own canvas.
-    const keep = (atlas, key, canvas) =>
-      atlas.insert(key, w, h, (target, x, y) => target.drawImage(canvas, x, y)) ??
-        { page: { canvas }, x: 0, y: 0, w, h };
-    const black = paint("#000");
-    if (hasEmoji) {
-      const white = paint("#fff");
-      const [text, other] = [white, black].map(({ target }) => target.getImageData(0, 0, w, h));
-      for (let i = 0; i < text.data.length; i += 4) {
-        const alpha = other.data[i + 3], share = (text.data[i] - other.data[i]) / 255;
-        text.data[i + 3] = alpha * share;
-        other.data[i + 3] = alpha * (1 - share);
-      }
-      white.target.putImageData(text, 0, 0);
-      black.target.putImageData(other, 0, 0);
-      return { mask: keep(maskAtlas, run, white.canvas), own: keep(colorAtlas, ownKey, black.canvas) };
+    const keep = (atlas, name, { canvas }) => key
+      ? atlas.insert(name, w, h, (target, x, y) => target.drawImage(canvas, x, y))
+      : { page: { canvas }, x: 0, y: 0, w, h };
+    if (!hasEmoji) {
+      return { mask: keep(maskAtlas, key, paint("#000", false)),
+        own: hasOwn ? keep(colorAtlas, ownKey, paint(clearInk, true)) : null };
     }
-    return { mask: keep(maskAtlas, run, black.canvas), own };
+    const black = paint("#000", true), white = paint("#fff", true);
+    const [text, other] = [white, black].map(({ target }) => target.getImageData(0, 0, w, h));
+    for (let i = 0; i < text.data.length; i += 4) {
+      const alpha = other.data[i + 3], share = (text.data[i] - other.data[i]) / 255;
+      text.data[i + 3] = alpha * share;
+      other.data[i + 3] = alpha * (1 - share);
+    }
+    white.target.putImageData(text, 0, 0);
+    black.target.putImageData(other, 0, 0);
+    return { mask: keep(maskAtlas, key, white), own: keep(colorAtlas, ownKey, black) };
   }
 
   function paintShape(command, fill) {
@@ -541,35 +587,29 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     const tint = words[6];
     for (const ink of inkPieces(command, shape)) {
       const { piece, x, y, left, top, w, h } = ink;
-      const { text, style, family, direction, shift = 0 } = piece;
-      const size = piece.size * scale;
-      const ranges = shape.ranges.get(piece);
-      const run = JSON.stringify([shape.epoch, style, family, size, direction, text, shift]);
-      const drawText = (target, px, py, color) => {
-        configureText(target, size, piece, direction);
-        target.fillStyle = color;
-        target.fillText(text, px + shift * scale, py);
-      };
+      const colored = shape.parts.get(piece);
+      const run = rasterKey(shape.epoch, scale, ink);
+      const drawText = (target, px, py, ...colors) =>
+        drawPiece(target, piece, colored, scale, px, py, ...colors);
 
       if (fill) {
         ctx.globalAlpha = opacity;
-        paintFilledPiece(command, ink, fill, run, ranges, drawText);
+        const key = colored ? `${run}:${colored.key}` : run;
+        paintFilledPiece(command, ink, fill, key, Boolean(colored), drawText);
         continue;
       }
-      if (ranges) {
-        const key = `code:${run}:${JSON.stringify(ranges)}:${tint}`;
-        const drawCode = (target, px, py) =>
-          drawText(target, px, py, codeFill(target, px, piece.width * scale, ranges, tint));
+      if (colored) {
+        const key = `code:${run}:${colored.key}:${tint}`;
         ctx.globalAlpha = opacity;
         const raster = colorAtlas.get(key) ?? colorAtlas.insert(key, w, h,
-          (target, px, py) => drawCode(target, px - left, py - top));
+          (target, px, py) => drawText(target, px - left, py - top, cssColor(tint)));
         if (raster) blit(ctx, raster, x + left, y + top);
-        else drawCode(ctx, x, y);
+        else drawText(ctx, x, y, cssColor(tint));
         continue;
       }
 
       let raster;
-      const hasEmoji = mayHaveColorEmoji.test(text);
+      const hasEmoji = mayHaveColorEmoji.test(piece.text);
       if (hasEmoji) {
         const key = `emoji:${run}:${tint}`;
         ctx.globalAlpha = opacity;
@@ -624,16 +664,20 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       if (width < w) ctx.fillRect(x + width, y, w - width, h);
       if (height < h) ctx.fillRect(x, y + height, width, h - height);
 
-      const backingW = Math.ceil(width);
-      const backingH = Math.ceil(height);
-      if (surfaceScratch.width !== backingW) surfaceScratch.width = backingW;
-      if (surfaceScratch.height !== backingH) surfaceScratch.height = backingH;
-      surfaceCtx.clearRect(0, 0, backingW, backingH);
-      surfaceCtx.fillStyle = cssColor(fill, Math.min(1, (fill >>> 24) / 255 / opacity));
-      surfaceCtx.fillRect(0, 0, backingW, backingH);
-      surfaceCtx.drawImage(source, 0, 0, srcWidth, srcHeight, 0, 0, backingW, backingH);
-      ctx.globalAlpha = opacity;
-      ctx.drawImage(surfaceScratch, x, y, width, height);
+      // Only what shows of it is put together: a zoomed picture can be larger than any canvas.
+      const l = Math.floor(Math.max(x, shown.x)), t = Math.floor(Math.max(y, shown.y));
+      const backingW = Math.ceil(Math.min(x + width, shown.x + shown.w)) - l;
+      const backingH = Math.ceil(Math.min(y + height, shown.y + shown.h)) - t;
+      if (backingW > 0 && backingH > 0) {
+        if (surfaceScratch.width !== backingW) surfaceScratch.width = backingW;
+        if (surfaceScratch.height !== backingH) surfaceScratch.height = backingH;
+        surfaceCtx.clearRect(0, 0, backingW, backingH);
+        surfaceCtx.fillStyle = cssColor(fill, Math.min(1, (fill >>> 24) / 255 / opacity));
+        surfaceCtx.fillRect(0, 0, backingW, backingH);
+        surfaceCtx.drawImage(source, 0, 0, srcWidth, srcHeight, x - l, y - t, width, height);
+        ctx.globalAlpha = opacity;
+        ctx.drawImage(surfaceScratch, l, t);
+      }
     } else {
       ctx.globalAlpha = opacity;
       ctx.drawImage(source, 0, 0, srcWidth, srcHeight, x, y, width, height);
@@ -707,6 +751,8 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     let item = 0;
     const visible = () => !partialItems || overlaps(partialItems[item++].box, rect);
     let surfaceRect = null;
+    const clips = [];
+    shown = rect;
     let entryIndex = 0;
     for (let i = 0; i < commands.length; ++i) {
       const command = commands[i];
@@ -719,9 +765,13 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
           const [x, y, w, h, ...radii] = entry.f.slice(0, 8);
           ctx.clip(pathFor(x, y, w, h, radii));
         }
-        ctx.clip(pathFor(words[1] | 0, words[2] | 0, words[3] | 0, words[4] | 0, []));
+        const clip = { x: words[1] | 0, y: words[2] | 0, w: words[3] | 0, h: words[4] | 0 };
+        ctx.clip(pathFor(clip.x, clip.y, clip.w, clip.h, []));
+        clips.push(shown);
+        shown = intersect(shown, clip);
       } else if (tag === popClip) {
         ctx.restore();
+        shown = clips.pop();
       } else if (tag === drawShape) {
         if (visible()) paintShape(command, entry?.fill);
       } else if (tag === drawQuadRange) {
@@ -773,12 +823,13 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     // A failed draw must never become the basis of a subsequent partial frame.
     previousPaint = null;
     try {
-      if (ctx.isContextLost?.() || output.isContextLost?.()) return retry;
+      if (isLost(ctx) || isLost(output)) return retry;
+      if (scratchIsLost()) makeScratch();
       if (plan.rect) {
         const partial = plan.kind === "partial";
         const { x, y, w, h } = plan.rect;
         nextSurfaceRect = render(frame, entries, plan.rect, partial ? items : null);
-        if (ctx.isContextLost?.() || output.isContextLost?.()) return retry;
+        if (isLost(ctx) || isLost(output) || scratchIsLost()) return retry;
         if (canvas.width !== width) canvas.width = width;
         if (canvas.height !== height) canvas.height = height;
         output.save();
@@ -790,7 +841,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
         } finally {
           output.restore();
         }
-        if (output.isContextLost?.()) return retry;
+        if (isLost(output)) return retry;
       }
     } catch (error) {
       if (!(error instanceof DOMException)) throw error;

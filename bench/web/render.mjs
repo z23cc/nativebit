@@ -340,12 +340,13 @@ export async function checkRender(scale) {
       samePixels(colors(), image), "a clear border hid its fill");
 
     // Shape a paragraph, with `[start, end, color]` ranges and at most `limit` lines.
-    const shape = (text, size, width, ranges = [], limit = 0, target = shaper) => {
+    const shape = (text, size, width, ranges = [], limit = 0, target = shaper, face = 0) => {
       const words = new Uint32Array(2 + 5 * ranges.length);
       words[1] = limit;
-      ranges.forEach(([start, end, color], i) => words.set([start, end, 16, float(1), color], 2 + 5 * i));
+      ranges.forEach(([start, end, color], i) =>
+        words.set([start, end, 16 | face, float(1), color], 2 + 5 * i));
       // A cut line ends in "…".
-      if (limit) words[0] = 32;
+      words[0] = (limit ? 32 : 0) | face;
       const id = target.imports.shape_styled(text, size, width, 1, packBytesU16(new Uint8Array(words.buffer)));
       return { id, lines: target.get(id).lines };
     };
@@ -413,6 +414,127 @@ export async function checkRender(scale) {
     check(submit(createRenderer(reference, other),
       frame([draw(again.id, 0, again.lines.length, 8, 8, green)]), moved) === 0 &&
       samePixels(read(canvas), read(reference)), "a partial text repaint differs from a full one");
+
+    // What a renderer that drew nothing before makes of a frame.
+    const alone = (base, ext) => {
+      const target = document.createElement("canvas"), first = createRenderer(target, shaper);
+      check(submit(first, base, ext) === 0, "fresh submit");
+      const data = read(target);
+      first.dispose();
+      return data;
+    };
+    const failures = [];
+    const expect = (ok, reason) => ok || failures.push(reason);
+    const same = (base, ext, reason) => {
+      check(submit(renderer, base, ext) === 0, reason + ": submit");
+      expect(samePixels(read(canvas), alone(base, ext)), reason);
+    };
+    const count = (data, test) => {
+      let sum = 0;
+      for (let i = 0; i < data.length; i += 4) sum += test(data[i], data[i + 1], data[i + 2], data[i + 3]);
+      return sum;
+    };
+
+    // A line far wider than any canvas shows what a shorter one shows, and spoils nothing after it.
+    const striped = packet(0, 0, 110, 0, ramp);
+    striped[10] = 2 << 8 | 3;
+    striped.set([2 * scale, 5 * scale].map(float), 13);
+    const label = shape("Next", 24, -1), beside = [draw(label.id, 0, 1, 8, 60, green)];
+    for (const emoji of ["", "😀"]) {
+      const wide = shape(emoji + "W".repeat(3000) + emoji, 24, -1);
+      const cut = shape(emoji + "W".repeat(30), 24, -1);
+      for (const [name, ext] of Object.entries({ gradient: packet(0, 0, 110, 0, ramp), stripes: striped })) {
+        const title = `wide ${name}${emoji && " with emoji"}`;
+        const long = frame([draw(wide.id, 0, 1, 8, 8, green)]);
+        const want = alone(frame([draw(cut.id, 0, 1, 8, 8, green)]), ext);
+        check(count(want, (r, g, b, a) => a > 200) > 100, title + ": no ink to compare");
+        for (const time of ["first", "again"]) {
+          check(submit(renderer, long, ext) === 0, title);
+          // The gradient is counted from another pixel, which can round the other way.
+          expect(read(canvas).every((v, i) => Math.abs(v - want[i]) <= 1), `${title}, ${time}`);
+        }
+        same(frame(beside), null, `flat label after ${title}`);
+        same(frame(beside), ext, `filled label after ${title}`);
+      }
+      for (const [x, ink] of [[-20000, true], [300, false]]) {
+        const moved = frame([draw(wide.id, 0, 1, x, 8, green)]);
+        check(submit(renderer, moved, packet(0, 0, 110, 0, ramp)) === 0, "wide text moved");
+        expect(count(read(canvas), (r, g, b, a) => a > 0) > 0 === ink, `wide text at ${x}`);
+      }
+    }
+
+    // One size in pixels at two scales is not one raster: bounds are rounded at each.
+    const scaled = (id, dpr, tint) => {
+      const base = frame([draw(id, 0, 1, 8, 8, tint)]);
+      base[6] = float(dpr);
+      return base;
+    };
+    for (const text of ["Heading", "a😀b"]) for (const own of [[], [[0, 1, 0xff00c000]]]) {
+      const small = shape(text, 17, -1, own), large = shape(text, 34, -1, own);
+      for (const fills of [[null, null], [striped, striped], [null, striped], [striped, null]]) {
+        const name = `${text} ${own.length} ${fills.map(Boolean)}`;
+        for (const [id, dpr, ext] of [[small.id, 2, fills[0]], [large.id, 1, fills[1]], [small.id, 2, fills[0]]])
+          same(scaled(id, dpr, dpr === 2 ? blue : red), ext, `${name} at scale ${dpr}`);
+      }
+    }
+
+    // A range colours its glyphs, wherever they lean, and nothing else.
+    const own = 0xff00ff00, solidRed = packet(0, 0, 110, 0, flatStops(red));
+    const isGreen = (r, g, b, a) => a > 64 && g > 245 && r < 10 && b < 10;
+    const isInk = (r, g, b, a) => a > 64;
+    const italic = 4;
+    for (const [name, line, all] of [
+      ["f and a space", shape("f ", 64, -1, [[0, 1, own]], 0, shaper, italic), true],
+      ["a mark of direction", shape("abc\u200eb", 40, -1, [[0, 5, own]]), true],
+      ["part before a mark", shape("abc\u200eb", 40, -1, [[0, 3, own]]), false],
+    ]) for (const ext of [null, solidRed]) {
+      const base = frame([draw(line.id, 0, 1, 8, 8, red)]);
+      check(submit(renderer, base, ext) === 0, name);
+      const data = read(canvas), greens = count(data, isGreen), ink = count(data, isInk);
+      expect(greens > 100 && (all ? greens === ink : greens < ink * 0.9),
+        `${name}, ${ext ? "filled" : "flat"}: ${greens} of ${ink}`);
+    }
+    // Colours inside a word leave its glyphs where they are, kerned or joined. WebKit draws light
+    // text heavier than dark, so the two are equally dark.
+    for (const text of ["AVATAR To", "سلام عليكم"]) {
+      const flat = shape(text, 30, -1);
+      const cut = shape(text, 30, -1, [[1, 2], [3, 5], [6, 7]].map(range => [...range, 0xffff0a00]));
+      const want = alone(frame([draw(flat.id, 0, 1, 8, 8, blue)]));
+      for (const ext of [null, packet(0, 0, 110, 0, flatStops(blue))]) {
+        check(submit(renderer, frame([draw(cut.id, 0, 1, 8, 8, blue)]), ext) === 0, text);
+        const got = read(canvas);
+        let off = 0;
+        for (let i = 3; i < got.length; i += 4) off += Math.abs(got[i] - want[i]) > 64;
+        expect(off <= 2, `${text}: colours moved ${off} pixels`);
+      }
+    }
+
+    // Text scrolled by half a line: the clip cuts it and moves nothing.
+    const half = (lines[1].top + 8 - lines[0].top) / 2 || 9, top = 8 - half;
+    const scrolled = draw(id, 0, lines.length, 8, top, green);
+    const box8 = [8, 8, 100, 24].map(n => n * scale), gradient = packet(1, 0, 110, 0, ramp);
+    check(submit(renderer, frame([scrolled]), packet(0, 0, 110, 0, ramp)) === 0, "scrolled text");
+    const uncut = colors();
+    check(submit(renderer, frame([[0, ...box8], scrolled, [1]]), gradient) === 0, "clipped text");
+    colors().forEach((value, i) => {
+      const x = i % canvas.width, y = Math.floor(i / canvas.width);
+      const inside = x >= box8[0] && y >= box8[1] && x < box8[0] + box8[2] && y < box8[1] + box8[3];
+      check(value === (inside ? uncut[i] : 0), `clipped text at (${x},${y})`);
+    });
+    check(uncut.some((value, i) => value && i < box8[1] * canvas.width), "nothing was cut");
+
+    // A scratch canvas without its context draws nothing: no frame is made of that, and the next
+    // one starts with a new scratch.
+    const context = OffscreenCanvasRenderingContext2D.prototype;
+    const isLost = Object.getOwnPropertyDescriptor(context, "isContextLost");
+    const fragile = createRenderer(document.createElement("canvas"), shaper);
+    Object.defineProperty(context, "isContextLost", { configurable: true,
+      value() { return this.canvas.width !== 192 * scale; } });
+    const answer = submit(fragile, frame(beside), packet(0, 0, 110, 0, ramp));
+    if (isLost) Object.defineProperty(context, "isContextLost", isLost);
+    else delete context.isContextLost;
+    expect(answer === 1, `a lost scratch was answered with ${answer}`);
+    check(!failures.length, `${failures.length} failures: ${failures.join("; ")}`);
 
     // What needs 16 is refused for good without it, and 16 without such a fill is no packet at all.
     check(submit(renderer, frame([whole]), packet(0, 0, 110, 0, ramp, 8)) === 4, "text fill without 16");

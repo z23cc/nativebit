@@ -868,7 +868,7 @@ fn SceneDriver::apply_pointer(
     if !(phase is Down && (h.press_outside)(x, y)) {
       self.apply_pointer_inner(x, y, phase, button, now_ns, seq_id, mods)
     }
-    (h.after_input)()
+    h.sync_focus()
   } else {
     self.apply_pointer_inner(x, y, phase, button, now_ns, seq_id, mods)
   }
@@ -1173,7 +1173,13 @@ fn SceneDriver::apply_key(
 ) -> KeyTier {
   let tier = self.apply_key_inner(ev, origin)
   if self.focus_hook is Some(h) {
-    (h.after_input)()
+    h.sync_focus(
+      backwards=tier is L4 &&
+        (
+          (ev.mods & @engine.mod_shift) != 0U ||
+          ev.selector == @engine.sel_insert_backtab
+        ),
+    )
   }
   tier
 }
@@ -1668,7 +1674,7 @@ fn SceneDriver::apply_paste(self : SceneDriver, text : String) -> Bool {
 pub fn SceneDriver::focus_id(self : SceneDriver, id : @engine.StableId) -> Bool {
   let ok = self.focus_node(id)
   if self.focus_hook is Some(h) {
-    (h.after_input)()
+    h.sync_focus()
   }
   ok
 }

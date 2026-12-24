@@ -45,6 +45,7 @@ priv struct WatchCtl {
   driver : SceneDriver
   timers : Array[Timer]
   hovers : Array[() -> Bool]
+  mut pointers : Map[UInt64, Bool]?
   focuses : Array[() -> Bool]
   window_rects : Array[() -> Bool]
   layouts : Array[() -> Bool]
@@ -65,6 +66,7 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
         driver: self,
         timers: [],
         hovers: [],
+        pointers: None,
         focuses: [],
         window_rects: [],
         layouts: [],
@@ -422,6 +424,22 @@ pub fn SceneDriver::watch_pointer(
   self : SceneDriver,
   node : NodeHandle,
 ) -> () -> (Float, Float)? {
+  if physical_equal(node.scene(), self.scene) && node.is_alive() {
+    let ctl = self.watch_ctl()
+    let nodes = match ctl.pointers {
+      Some(nodes) => nodes
+      None => {
+        let nodes = Map([])
+        ctl.pointers = Some(nodes)
+        nodes
+      }
+    }
+    let key = pack_id(node.id())
+    if !nodes.contains(key) {
+      nodes[key] = true
+      node.scope().on_cleanup(() => nodes.remove(key))
+    }
+  }
   self.watch_hit(node, None, (_, inside) => {
     if inside &&
       self.pointer_at is Some((x, y)) &&

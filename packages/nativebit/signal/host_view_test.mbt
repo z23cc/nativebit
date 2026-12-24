@@ -8,17 +8,24 @@ priv struct FakeViews {
   destroyed : Array[@signal.HostViewId]
   changes : Array[Bool]
   enters : Array[@signal.HostDirection]
+  released : Array[@signal.HostViewId]
   factory : @signal.HostViewFactory
 }
 
 ///|
 fn fake_views(
+  layers~ : Bool = false,
   session~ : UInt64 = 5UL,
   initial~ : @signal.HostReadiness = Ready(true),
   opacity~ : Bool = true,
   rounds~ : Int32 = 9,
 ) -> FakeViews {
-  let (d, root, _) = canvas_window()
+  let (d, root) = if layers {
+    layered()
+  } else {
+    let (driver, main, _) = canvas_window()
+    (driver, main)
+  }
   let ext = @signal.WorkbenchExt::new(d, host_caps=@engine.host_cap_all, metrics_gen=() => {
     9U
   })
@@ -29,6 +36,7 @@ fn fake_views(
   let destroyed = []
   let changes = []
   let enters = []
+  let released = []
   let factory : @signal.HostViewFactory = {
     create: id => {
       made.push(id)
@@ -37,8 +45,9 @@ fn fake_views(
     suspend: (_, v) => changes.push(v),
     enter: (_, dir) => enters.push(dir),
     destroy: id => destroyed.push(id),
+    give_up: id => released.push(id),
   }
-  { d, root, ext, views, made, destroyed, changes, enters, factory, }
+  { d, root, ext, views, made, destroyed, changes, enters, released, factory, }
 }
 
 ///|
@@ -396,4 +405,191 @@ test "both tab directions cross a view once and skip an empty native subtree" {
   assert_true(f.views.leave(f.made[0], Backward))
   assert_eq(f.d.scene().focused_id(), before.id())
   assert_eq(f.enters, [Forward, Backward])
+}
+
+///|
+test "a scroll viewport above a host owns the wheel" {
+  let f = fake_views()
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  let clip = picture_scroller(f.d, f.root)
+  let tail = @signal.NodeHandle::box(f.root.scope(), f.d.scene(), 12UL, layout={
+    ..canvas_box(40, 20),
+    flex_shrink: 0.0,
+  })
+  clip.append(tail) |> ignore
+  f.ext.bind_zoom(clip, () => (1.0, 0.0, -20.0))
+  canvas_frame(f.d) |> ignore
+  assert_false(f.views.accepted().unwrap().placements[0].contains(8, 8))
+}
+
+///|
+test "a later drag handler or pointer observer takes its own region" {
+  for drag in [true, false] {
+    let f = fake_views()
+    f.add(f.root.scope(), f.root, 2UL) |> ignore
+    let overlay = @signal.NodeHandle::box(
+      f.root.scope(),
+      f.d.scene(),
+      3UL,
+      layout=canvas_box(14, 20),
+    )
+    f.root.append(overlay) |> ignore
+    if drag {
+      assert_true(f.d.on_drag(overlay, _ => ()))
+    } else {
+      f.d.watch_pointer(overlay) |> ignore
+    }
+    f.ext.bind_zoom(overlay, () => (1.0, 0.0, -20.0))
+    canvas_frame(f.d) |> ignore
+    let row = f.views.accepted().unwrap().placements[0]
+    assert_false(row.contains(8, 8))
+    assert_true(row.contains(20, 8))
+  }
+}
+
+///|
+test "a modal or dismissing menu takes the whole press above the main view" {
+  for modal in [true, false] {
+    let f = fake_views(layers=true)
+    let sc = f.d.root_scope()
+    f.add(sc, f.root, 2UL) |> ignore
+    let open = sc.signal(false)
+    assert_true(
+      f.d.show_layer(
+        sc,
+        () => open.get(),
+        @signal.LayerSpec::new(30UL, modal~, dismiss_on_outside=!modal),
+        (s, mount) => lbtn(f.d, s, mount, 31UL, 20) |> ignore,
+        on_dismiss=_ => open.set(false),
+      ),
+    )
+    canvas_frame(f.d) |> ignore
+    let before = f.views.accepted().unwrap().placements[0]
+    assert_true(before.contains(8, 8))
+    open.set(true)
+    canvas_frame(f.d, answer=Retry) |> ignore
+    assert_true(f.views.accepted().unwrap().placements[0].contains(8, 8))
+    assert_true(f.views.staged().unwrap().placements[0].box.inert)
+    assert_false(f.views.staged().unwrap().placements[0].contains(8, 8))
+    f.d.on_submit_result_ext(Accepted)
+    assert_false(f.views.accepted().unwrap().placements[0].contains(8, 8))
+    if !modal {
+      lclick_at(f.d, 8, 8)
+      assert_false(open.peek())
+      assert_eq(f.enters, [])
+      canvas_frame(f.d) |> ignore
+      assert_true(f.views.accepted().unwrap().placements[0].contains(8, 8))
+    }
+  }
+}
+
+///|
+test "a ready view behind its first placeholder sleeps but a failed factory never does" {
+  let f = fake_views(rounds=0)
+  let n = f.add(f.root.scope(), f.root, 2UL)
+  canvas_frame(f.d, answer=Retry) |> ignore
+  assert_eq(f.changes, [])
+  f.d.on_submit_result_ext(Accepted)
+  assert_eq(f.changes, [true])
+  n.bind_paint(() => {
+    Some({ ..@engine.PaintStyle::default(), bg: @nb.Color::rgb(1, 2, 3), })
+  })
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.changes, [true, false])
+  assert_true(f.views.report(f.made[0], Failed(Unsupported)))
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.changes, [true, false])
+}
+
+///|
+test "a visible host command is independent of background paint" {
+  let f = fake_views()
+  let (n, _) = f.views.host_view(
+    f.root.scope(),
+    f.root,
+    2UL,
+    f.factory,
+    label="Map",
+    layout=canvas_box(40, 20),
+    placeholder=@nb.Color::transparent(),
+  )
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.views.accepted().unwrap().placements.length(), 1)
+  n.bind_paint(() => None)
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.views.accepted().unwrap().placements.length(), 1)
+}
+
+///|
+test "programmatic focus enters exactly once" {
+  let f = fake_views()
+  let a = f.add(f.root.scope(), f.root, 2UL)
+  canvas_frame(f.d) |> ignore
+  assert_true(f.d.focus_id(a.id()))
+  assert_true(f.d.focus_id(a.id()))
+  assert_eq(f.enters, [Forward])
+}
+
+///|
+test "app flags and host focusability survive each other's changes" {
+  let f = fake_views()
+  let n = f.add(f.root.scope(), f.root, 2UL)
+  let extra = f.root.scope().signal(@engine.ctrl_pointer_barrier)
+  n.bind_control_flags(() => extra.get())
+  canvas_frame(f.d) |> ignore
+  let owned = @engine.ctrl_focusable | @engine.ctrl_clip_rounded
+  assert_eq(
+    f.d.scene().control_flags_of(n.id()),
+    owned | @engine.ctrl_pointer_barrier,
+  )
+  extra.set(@engine.ctrl_scroll_only)
+  canvas_frame(f.d) |> ignore
+  assert_eq(
+    f.d.scene().control_flags_of(n.id()),
+    owned | @engine.ctrl_scroll_only,
+  )
+  f.views.report(f.made[0], Ready(false)) |> ignore
+  canvas_frame(f.d) |> ignore
+  assert_eq(
+    f.d.scene().control_flags_of(n.id()),
+    @engine.ctrl_clip_rounded | @engine.ctrl_scroll_only,
+  )
+}
+
+///|
+test "a native click synchronizes focus without echo and a field press releases it" {
+  let f = fake_views()
+  let a = f.add(f.root.scope(), f.root, 2UL)
+  let field = image_box(f.d, f.root.scope(), 3UL)
+  field.bind_control_flags(() => {
+    @engine.ctrl_focusable | @engine.ctrl_text_input
+  })
+  f.root.append(field) |> ignore
+  canvas_frame(f.d) |> ignore
+  let id = f.made[0]
+  assert_true(f.views.native_focus(id))
+  assert_eq(f.d.scene().focused_id(), a.id())
+  assert_eq(f.enters, [])
+  lclick(f.d, field)
+  assert_eq(f.d.scene().focused_id(), field.id())
+  assert_eq(f.released, [id])
+  assert_eq(f.enters, [])
+  f.d.push_key(@signal.KeyInput::key(@engine.vk_tab, mods=@engine.mod_shift))
+  |> ignore
+  assert_eq(f.enters, [Backward])
+}
+
+///|
+test "a delayed ready while hidden sleeps until a placement is accepted" {
+  let f = fake_views(initial=Creating)
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  canvas_frame(f.d) |> ignore
+  f.d.set_occluded(true)
+  assert_true(f.views.report(f.made[0], Ready(true)))
+  assert_eq(f.changes, [true])
+  f.d.set_occluded(false)
+  canvas_frame(f.d, answer=Retry) |> ignore
+  assert_eq(f.changes, [true])
+  f.d.on_submit_result_ext(Accepted)
+  assert_eq(f.changes, [true, false])
 }

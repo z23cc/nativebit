@@ -276,6 +276,7 @@ pub(all) struct HostViewFactory {
   destroy : (HostViewId) -> Unit
   suspend : (HostViewId, Bool) -> Unit
   enter : (HostViewId, HostDirection) -> Unit
+  give_up : (HostViewId) -> Unit
 }
 
 #derive(Eq, @debug.Debug)
@@ -299,6 +300,7 @@ type HostViews
 pub fn HostViews::accepted(Self) -> HostFrame?
 pub fn HostViews::host_view(Self, Scope, NodeHandle, UInt64, HostViewFactory, label~ : String, layout~ : @engine.LayoutStyle, radius? : Float, placeholder? : @nativebit.Color) -> (NodeHandle, HostViewId?)
 pub fn HostViews::leave(Self, HostViewId, HostDirection) -> Bool
+pub fn HostViews::native_focus(Self, HostViewId) -> Bool
 pub fn HostViews::report(Self, HostViewId, HostReadiness) -> Bool
 pub fn HostViews::staged(Self) -> HostFrame?
 pub fn HostViews::state(Self, HostViewId) -> HostViewState?

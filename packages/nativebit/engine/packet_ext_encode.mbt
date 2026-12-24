@@ -263,14 +263,18 @@ fn[H : HostPass] Scene::encode_node_ext(
 
   let capture = pass.capture()
   if capture is Some(hosts) {
-    hosts.block(self, slot, pk, clip, px0, py0, pw, ph, scale, ext, st_opt)
+    hosts.block(self, slot, pk, clip, px0, py0, pw, ph, scale, ext)
   }
   let surface_opt : SurfaceSpec? = if ext.surface_specs.is_empty() {
     None
   } else {
     ext.surface_specs.get(pk)
   }
-  if rp.has_quad && surface_opt is None && own_visible {
+  if own_visible &&
+    (
+      (rp.has_quad && surface_opt is None) ||
+      (capture is Some(h) && h.nodes.contains(pk))
+    ) {
     let quad : NbQuad = {
       x: Float::from_double(px0.to_double()),
       y: Float::from_double(py0.to_double()),

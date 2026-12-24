@@ -1,4 +1,26 @@
 ///|
+fn takes_window_press(flags : UInt32) -> Bool {
+  (flags & (layer_flag_passive | layer_flag_exiting)) == 0U &&
+  (flags & (layer_flag_modal | layer_flag_dismiss_outside)) != 0U
+}
+
+///|
+/// Used for both accepted title-bar regions and pending host placements.
+fn takes_window_pointer(
+  id : StableId,
+  has_action : Bool,
+  scrollable : Bool,
+  flags : UInt32,
+  takes_pointer : (StableId) -> Bool,
+) -> Bool {
+  let controls = ctrl_focusable |
+    ctrl_text_input |
+    ctrl_pointer_barrier |
+    ctrl_scroll_only
+  has_action || scrollable || (flags & controls) != 0U || takes_pointer(id)
+}
+
+///|
 /// Reads the accepted snapshot that pointer dispatch uses, so that a drag region does not move
 /// ahead of what is on screen while a frame is retried.
 pub fn[T] Scene::window_regions(
@@ -10,27 +32,23 @@ pub fn[T] Scene::window_regions(
 ) -> Array[(T, @nb.Rect)] {
   if self.cold is Some(c) && c.has_layer_stack {
     for layer in c.accepted_layers {
-      if (layer.flags & (layer_flag_passive | layer_flag_exiting)) == 0U &&
-        (layer.flags & (layer_flag_modal | layer_flag_dismiss_outside)) != 0U {
+      if takes_window_press(layer.flags) {
         return []
       }
     }
   }
-  let controls = ctrl_focusable |
-    ctrl_text_input |
-    ctrl_pointer_barrier |
-    ctrl_scroll_only
   let mut rects : Array[(T, @nb.Rect)] = []
   for hit in self.accepted_hits {
     let mark = marked(hit.id)
     if mark is None &&
       (
         rects.is_empty() ||
-        (
-          !hit.has_action &&
-          !hit.scrollable &&
-          (hit.control_flags & controls) == 0U &&
-          !takes_pointer(hit.id)
+        !takes_window_pointer(
+          hit.id,
+          hit.has_action,
+          hit.scrollable,
+          hit.control_flags,
+          takes_pointer,
         )
       ) {
       continue

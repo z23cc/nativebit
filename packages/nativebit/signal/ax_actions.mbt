@@ -343,7 +343,7 @@ fn SceneDriver::apply_ax(self : SceneDriver, request : AxRequest) -> Bool {
   // Press and Expand may move focus too: the blur watch must see every move, so a later Tab
   // leaving the control is a change it reports.
   if self.focus_hook is Some(h) {
-    (h.after_input)()
+    h.sync_focus()
   }
   ok
 }

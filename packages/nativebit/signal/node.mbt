@@ -23,6 +23,13 @@ priv struct ChildSlot {
 }
 
 ///|
+priv enum ChildOwner {
+  AppChildren
+  ListChildren
+  HostLeaf
+}
+
+///|
 struct NodeHandle {
   scene : @engine.Scene
   scope : Scope
@@ -36,7 +43,8 @@ struct NodeHandle {
   /// committed atomically with the window metadata, so an outside `append` or
   /// control flow region would hand `replace_children` a child list the engine's
   /// row walk cannot explain. Its height belongs to the handle too.
-  mut vl_owned : Bool
+  /// A host is a leaf. Its factory owns the focus and clipping bits.
+  mut child_owner : ChildOwner
 }
 
 ///|
@@ -56,7 +64,7 @@ pub fn NodeHandle::box(
     key,
     slots: [],
     clip_locked: false,
-    vl_owned: false,
+    child_owner: AppChildren,
   }
   h.register_cleanup()
   h
@@ -81,7 +89,7 @@ pub fn NodeHandle::text(
     key,
     slots: [],
     clip_locked: false,
-    vl_owned: false,
+    child_owner: AppChildren,
   }
   h.register_cleanup()
   h
@@ -112,13 +120,13 @@ fn NodeHandle::register_cleanup(self : NodeHandle) -> Unit {
 /// Marks this node as a `VirtualList` container: only its handle may write its
 /// children or its height.
 fn NodeHandle::lock_virtual_list(self : NodeHandle) -> Unit {
-  self.vl_owned = true
+  self.child_owner = ListChildren
 }
 
 ///|
 /// True when this node is a `VirtualList` container owned by its handle.
 pub fn NodeHandle::is_virtual_list(self : NodeHandle) -> Bool {
-  self.vl_owned
+  self.child_owner is ListChildren
 }
 
 ///|
@@ -186,7 +194,9 @@ fn NodeHandle::write_slot(
   slot : Int32,
   ids : Array[@engine.StableId],
 ) -> Bool {
-  if self.vl_owned || slot < 0 || slot >= self.slots.length() {
+  if !(self.child_owner is AppChildren) ||
+    slot < 0 ||
+    slot >= self.slots.length() {
     return false
   }
   // An unchanged region is not a structural change. `replace_children` always
@@ -242,7 +252,7 @@ pub fn NodeHandle::write_layout(
   self : NodeHandle,
   layout : @engine.LayoutStyle,
 ) -> Bool {
-  guard !self.vl_owned else { return false }
+  guard !(self.child_owner is ListChildren) else { return false }
   guard !self.scope.graph().is_write_gate_closed() else { return false }
   guard self.scene.is_valid(self.id) else { return false }
   self.scene.set_layout(self.id, self.enforce_clip(layout))
@@ -312,16 +322,24 @@ pub fn NodeHandle::bind_style_deltas(
 }
 
 ///|
+/// On a host leaf the factory owns ctrl_focusable and ctrl_clip_rounded.
 pub fn NodeHandle::bind_control_flags(
   self : NodeHandle,
   compute : () -> UInt32,
 ) -> Unit {
   let scene = self.scene
   let id = self.id
+  let host = self.child_owner is HostLeaf
   self.scope.effect(() => {
     let v = compute()
     if scene.is_valid(id) {
-      scene.set_control_flags(id, v) |> ignore
+      let flags = if host {
+        let owned = @engine.ctrl_clip_rounded | @engine.ctrl_focusable
+        (v & owned.lnot()) | (scene.control_flags_of(id) & owned)
+      } else {
+        v
+      }
+      scene.set_control_flags(id, flags) |> ignore
     }
   })
 }

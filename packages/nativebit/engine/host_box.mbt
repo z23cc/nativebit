@@ -41,6 +41,8 @@ pub struct HostBox {
   transform : HostTransform
   rounds : ReadOnlyArray[(@nb.Rect, @nb.Corners)]
   subtract : ReadOnlyArray[HostRegion]
+  /// Disable native hover, presses and wheel while a higher layer owns input.
+  inert : Bool
   clip_missing : Bool
 }
 
@@ -65,6 +67,7 @@ fn admits_host(
 
 ///|
 pub fn HostBox::contains(self : HostBox, x : Float, y : Float) -> Bool {
+  !self.inert &&
   admits_host(self.scissor, self.rounds, x, y) &&
   !self.subtract.any(r => admits_host(r.scissor, r.rounds, x, y))
 }
@@ -109,6 +112,7 @@ priv struct HostCapture {
   nodes : Map[UInt64, StableId]
   boxes : Array[(HostBox, Int32)]
   blockers : Array[HostRegion]
+  takes_pointer : (StableId) -> Bool
 }
 
 ///|
@@ -165,14 +169,18 @@ fn HostCapture::block(
   h : Int64,
   scale : Float,
   ext : SceneExtState,
-  st : SpringState?,
 ) -> Unit {
   guard !self.boxes.is_empty() && !self.nodes.contains(pk) else { return }
-  let flags = scene.control_flags[slot]
-  guard scene.action_slot[slot] >= 0 ||
-    (flags & (ctrl_focusable | ctrl_disabled | ctrl_pointer_barrier)) != 0U ||
-    scene.style_ids[slot] >= 0 ||
-    scene.has_xform_deltas_for(st, slot) else {
+  let (dx, dy) = scene.max_scroll_d(slot)
+  let scrollable = scene.layouts[slot].overflow is Clip &&
+    (dx > 0.0 || dy > 0.0)
+  guard takes_window_pointer(
+    { idx: slot, gen: scene.slot_gen[slot], },
+    scene.action_slot[slot] >= 0,
+    scrollable,
+    scene.control_flags[slot],
+    self.takes_pointer,
+  ) else {
     return
   }
   let rect = @nb.Rect::new(
@@ -207,6 +215,23 @@ fn Scene::host_clip_missing(
 }
 
 ///|
+/// An outside press belongs to the dismissing layer even outside its painted box.
+fn Scene::host_inert(self : Scene, node : StableId) -> Bool {
+  guard self.cold is Some(c) && c.has_layer_stack else { return false }
+  let owner = self.layer_index_of(node)
+  guard owner >= 0 &&
+    (c.layers[owner].flags & (layer_flag_passive | layer_flag_exiting)) == 0U else {
+    return true
+  }
+  for i in (owner + 1)..<c.layers.length() {
+    if takes_window_press(c.layers[i].flags) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn HostCapture::emit(
   self : HostCapture,
   scene : Scene,
@@ -236,6 +261,7 @@ fn HostCapture::emit(
     transform: host_transform(m.sx, m.sy, 0.0, 0.0),
     rounds: r.rounds,
     subtract: ReadOnlyArray::from_array([]),
+    inert: scene.host_inert(node),
     clip_missing: (ext.candidate_caps_used & host_cap_rounded_clip) == 0U &&
     scene.host_clip_missing(node, st),
   }
@@ -253,8 +279,14 @@ pub fn Scene::encode_host_views(
   clear : @nb.Color,
   caps : UInt32,
   nodes : Array[StableId],
+  takes_pointer : (StableId) -> Bool,
 ) -> (FixedArray[Byte], FixedArray[Byte], UInt32, Array[HostBox]) raise PacketError {
-  let capture : HostCapture = { nodes: Map([]), boxes: [], blockers: [], }
+  let capture : HostCapture = {
+    nodes: Map([]),
+    boxes: [],
+    blockers: [],
+    takes_pointer,
+  }
   for node in nodes {
     capture.nodes[pack_stable_id(node)] = node
   }

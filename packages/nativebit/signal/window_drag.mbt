@@ -121,11 +121,7 @@ pub fn SceneDriver::window_hit_regions(
     bounds,
     caption,
     id => ids.get(pack_id(id)),
-    id => {
-      let k = pack_id(id)
-      (self.drag_hook is Some(d) && d.handlers.contains(k)) ||
-      (self.context_hook is Some(c) && c.handlers.contains(k))
-    },
+    id => self.takes_pointer(id),
   )
   let drag = []
   let buttons = []
@@ -196,4 +192,15 @@ pub fn SceneDriver::set_window_maximized(
   } else if value {
     self.maximized = Some(self.root_scope.signal(true))
   }
+}
+
+///|
+fn SceneDriver::takes_pointer(
+  self : SceneDriver,
+  id : @engine.StableId,
+) -> Bool {
+  let k = pack_id(id)
+  (self.drag_hook is Some(d) && d.handlers.contains(k)) ||
+  (self.context_hook is Some(c) && c.handlers.contains(k)) ||
+  (self.watch_ctl is Some(w) && w.pointers is Some(nodes) && nodes.contains(k))
 }

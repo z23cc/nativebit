@@ -60,6 +60,7 @@ pub(all) struct HostViewFactory {
   destroy : (HostViewId) -> Unit
   suspend : (HostViewId, Bool) -> Unit
   enter : (HostViewId, HostDirection) -> Unit
+  give_up : (HostViewId) -> Unit
 }
 
 ///|
@@ -105,7 +106,7 @@ priv struct HostEntry {
   state : Signal[HostViewState]
   mut reported : HostReadiness
   mut focusable : Bool
-  mut sleeping : Bool
+  mut awake : Bool
 }
 
 ///|
@@ -121,6 +122,8 @@ struct HostViews {
   entries : Map[(Int32, UInt32), HostEntry]
   mut pending : HostFrame?
   mut shown : HostFrame?
+  mut focused : HostViewId?
+  mut native_origin : HostViewId?
 }
 
 ///|
@@ -146,6 +149,8 @@ pub fn WorkbenchExt::install_host_views(
     entries: Map([]),
     pending: None,
     shown: None,
+    focused: None,
+    native_origin: None,
   }
   let board = self.driver.picture_board()
   let work : PictureWork = {
@@ -186,6 +191,9 @@ pub fn WorkbenchExt::install_host_views(
   }) else {
     return None
   }
+  self.driver.focus_hook().native_focus = Some(backwards => {
+    views.sync_focus(backwards)
+  })
   board.works.push(work)
   Some(views)
 }
@@ -196,6 +204,8 @@ pub fn HostViews::staged(self : HostViews) -> HostFrame? {
 }
 
 ///|
+/// During replay after showing a window, a retired placement id (state is None)
+/// must paint its placeholder. Never open a hole for a retired object.
 pub fn HostViews::accepted(self : HostViews) -> HostFrame? {
   self.shown
 }
@@ -228,6 +238,7 @@ pub fn HostViews::report(
   guard self.lookup(id) is Some(e) else { return false }
   if e.reported != readiness {
     e.reported = readiness
+    self.sync_awake(e)
     self.changed = true
     self.ext.driver.scene.mark_dirty(@engine.dirty_paint)
   }
@@ -284,7 +295,15 @@ fn HostViews::encode(
     }
   }
   let (base, extra, caps, boxes) = ext.driver.encode_pictures(scale, () => {
-    scene.encode_host_views(w, h, scale, clear, ext.effective_caps, nodes)
+    scene.encode_host_views(
+      w,
+      h,
+      scale,
+      clear,
+      ext.effective_caps,
+      nodes,
+      id => ext.driver.takes_pointer(id),
+    )
   })
   let metrics = (ext.metrics_gen)()
   let rows : Array[HostPlacement] = []
@@ -298,7 +317,7 @@ fn HostViews::encode(
     if self.fallback(box, rows) is Some(reason) {
       reports.push({ id, state: Failed(reason), focusable: false, })
     } else {
-      reports.push({ id, state: Ready, focusable, })
+      reports.push({ id, state: Ready, focusable: focusable && !box.inert, })
       rows.push({ id, box, })
     }
   }
@@ -345,6 +364,7 @@ fn HostViews::settle(self : HostViews, res : @engine.SubmitResult) -> Unit {
         self.publish(r)
       }
     }
+    self.sync_focus(false)
   }
   self.pending = None
   self.collect()
@@ -355,22 +375,37 @@ fn HostViews::set_focusable(self : HostViews, r : HostReport) -> Unit {
   guard self.lookup(r.id) is Some(e) else { return }
   if e.focusable != r.focusable {
     e.focusable = r.focusable
-    let flags = @engine.ctrl_clip_rounded |
-      (if r.focusable { @engine.ctrl_focusable } else { 0U })
-    self.ext.driver.scene.set_control_flags(r.id.node, flags) |> ignore
+    let scene = self.ext.driver.scene
+    let old = scene.control_flags_of(r.id.node)
+    let flags = if r.focusable {
+      old | @engine.ctrl_focusable
+    } else {
+      old & @engine.ctrl_focusable.lnot()
+    }
+    scene.set_control_flags(r.id.node, flags) |> ignore
   }
 }
 
 ///|
 fn HostViews::publish(self : HostViews, r : HostReport) -> Unit {
   guard self.lookup(r.id) is Some(e) else { return }
-  let old = e.state.peek()
   e.state.set_if_changed(r.state) |> ignore
-  let sleeping = !(r.state is Ready)
-  if sleeping != e.sleeping &&
-    (old is Ready || r.state is Suspended || e.sleeping) {
-    e.sleeping = sleeping
-    self.with_live(r.id, () => (e.factory.suspend)(r.id, sleeping)) |> ignore
+  self.sync_awake(e)
+}
+
+///|
+/// Readiness can arrive during a retry or while the window is hidden.
+fn HostViews::sync_awake(self : HostViews, e : HostEntry) -> Unit {
+  guard e.reported is Ready(_) else {
+    e.awake = true
+    return
+  }
+  let awake = !self.ext.driver.is_occluded() &&
+    self.shown is Some(frame) &&
+    frame.placements.any(p => p.id == e.id)
+  if e.awake != awake {
+    e.awake = awake
+    self.with_live(e.id, () => (e.factory.suspend)(e.id, !awake)) |> ignore
   }
 }
 
@@ -391,11 +426,54 @@ pub fn HostViews::tab(self : HostViews, dir : HostDirection) -> Unit {
   let d = self.ext.driver
   guard !self.closed && !d.is_occluded() else { return }
   let mods = if dir is Backward { @engine.mod_shift } else { 0U }
-  guard d.push_key(KeyInput::key(@engine.vk_tab, mods~)) is L4 else { return }
-  let id = d.scene.focused_id()
-  if self.entries.get((id.idx, id.gen)) is Some(e) && e.focusable {
-    self.with_live(e.id, () => (e.factory.enter)(e.id, dir)) |> ignore
+  d.push_key(KeyInput::key(@engine.vk_tab, mods~)) |> ignore
+}
+
+///|
+/// Reconcile from scene focus after every input path and after frame-driven focus changes.
+fn HostViews::sync_focus(self : HostViews, backwards : Bool) -> Unit {
+  guard !self.closed else { return }
+  let d = self.ext.driver
+  let node = d.scene.focused_id()
+  let next = if self.entries.get((node.idx, node.gen)) is Some(e) &&
+    e.live &&
+    e.focusable &&
+    e.awake &&
+    e.reported is Ready(true) {
+    Some(e.id)
+  } else {
+    None
   }
+  let old = self.focused
+  guard next != old else { return }
+  self.focused = next
+  if self.native_origin is Some(id) && next == Some(id) {
+    return
+  }
+  if old is Some(id) && self.lookup(id) is Some(e) {
+    self.with_live(id, () => (e.factory.give_up)(id)) |> ignore
+  }
+  if self.focused == next && next is Some(id) && self.lookup(id) is Some(e) {
+    let dir : HostDirection = if backwards { Backward } else { Forward }
+    self.with_live(id, () => (e.factory.enter)(id, dir)) |> ignore
+  }
+}
+
+///|
+/// Native content already has focus. Update the scene without echoing the transfer.
+pub fn HostViews::native_focus(self : HostViews, id : HostViewId) -> Bool {
+  guard self.lookup(id) is Some(e) &&
+    e.focusable &&
+    e.awake &&
+    e.reported is Ready(true) &&
+    !self.ext.driver.is_occluded() else {
+    return false
+  }
+  let prev = self.native_origin
+  self.native_origin = Some(id)
+  let ok = self.ext.driver.focus_id(id.node)
+  self.native_origin = prev
+  ok
 }
 
 ///|
@@ -441,7 +519,14 @@ fn HostViews::collect(self : HostViews) -> Unit {
 
 ///|
 fn HostViews::shutdown(self : HostViews) -> Unit {
+  if self.closed {
+    return
+  }
   self.closed = true
+  if self.ext.driver.focus_hook is Some(h) {
+    h.native_focus = None
+  }
+  self.focused = None
   self.shown = None
   self.pending = None
   for _, e in self.entries {
@@ -492,6 +577,7 @@ pub fn HostViews::host_view(
     parent.append(node) else {
     return (node, None)
   }
+  node.child_owner = HostLeaf
   d.set_ax_role(node, Some(Group)) |> ignore
   d.set_ax_label(node, label) |> ignore
   d.scene.set_control_flags(node.id(), @engine.ctrl_clip_rounded) |> ignore
@@ -509,7 +595,7 @@ pub fn HostViews::host_view(
     depth: 0,
     reported: Creating,
     focusable: false,
-    sleeping: false,
+    awake: true,
     state: sc.signal(Creating),
   }
   self.entries[(id.node.idx, id.node.gen)] = entry

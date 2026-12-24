@@ -867,6 +867,7 @@ pub struct HostBox {
   transform : HostTransform
   rounds : ReadOnlyArray[(@nativebit.Rect, @nativebit.Corners)]
   subtract : ReadOnlyArray[HostRegion]
+  inert : Bool
   clip_missing : Bool
 }
 pub fn HostBox::contains(Self, Float, Float) -> Bool
@@ -1370,7 +1371,7 @@ pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
 pub fn Scene::encode(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
 pub fn Scene::encode_ext(Self, Float, Float, Float, @nativebit.Color, UInt32) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError
-pub fn Scene::encode_host_views(Self, Float, Float, Float, @nativebit.Color, UInt32, Array[StableId]) -> (FixedArray[Byte], FixedArray[Byte], UInt32, Array[HostBox]) raise PacketError
+pub fn Scene::encode_host_views(Self, Float, Float, Float, @nativebit.Color, UInt32, Array[StableId], (StableId) -> Bool) -> (FixedArray[Byte], FixedArray[Byte], UInt32, Array[HostBox]) raise PacketError
 pub fn Scene::encode_presented(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
 pub fn Scene::evaluate_springs_and_xforms(Self, UInt64) -> Bool
 pub fn Scene::exit_done_dispatched_count(Self) -> Int32

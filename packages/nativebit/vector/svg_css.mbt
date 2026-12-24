@@ -419,6 +419,7 @@ fn cascade(
   }
   for important in [false, true] {
     for sets in found {
+      ignore(work.spend(2 * sets.length()))
       for d in sets {
         if d.important != important {
           continue

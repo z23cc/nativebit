@@ -45,8 +45,8 @@ priv struct Node {
   /// Commands of `path` that end inside of a segment of the author, such as an arc.
   mut inner : Array[Int32]
   mut bounds : VectorRect?
-  /// `pathLength` and the real length, when there is one.
-  mut long : (Double, Double)?
+  /// The length of the path, once dashes needed it.
+  mut long : Double?
   mut picture : Picture?
   /// A filter that is left out, because something in it is not supported.
   mut faulty : Bool
@@ -182,6 +182,10 @@ fn Node::resolve(n : Node, s : Space) -> Unit {
   if n.attrs.contains("transform") || n.attrs.contains("transform-origin") {
     n.matrix = n.transform("transform")
   }
+  // The points of these do not depend on the space.
+  if n.path is Some(_) && n.tag is ("path" | "polygon" | "polyline") {
+    return
+  }
   n.inner = []
   n.path = n.shape()
   // The bounds of a long path take too long for a slice of drawing.
@@ -189,10 +193,7 @@ fn Node::resolve(n : Node, s : Space) -> Unit {
     Some(p) if p.commands.length() > 4096 => Some(p.tight_bounds())
     _ => None
   }
-  n.long = match (n.path, n.length("pathLength")) {
-    (Some(p), Some(v)) if v >= 0 => Some((v, p.length(tolerance=0.01)))
-    _ => None
-  }
+  n.long = None
 }
 
 ///|
@@ -464,7 +465,7 @@ fn parse_within(s : String, work : Work, depth : Int32) -> Svg raise SvgError {
     rules,
     // One element may be compared with every part of every selector.
     rule_cost: rules.fold(init=0, (n, r) => {
-      n + r.parts.fold(init=2, (n, p) => n + p.tests.length() / 2)
+      n + r.parts.fold(init=4, (n, p) => n + p.tests.length() / 2)
     }),
     ids: Map([]),
     path: [],
@@ -571,9 +572,10 @@ fn Builder::style(b : Builder, n : Node) -> Unit raise SvgError {
   for key, v in a {
     n.relative = n.relative || is_relative(key, v)
   }
-  // Every use of it in another space reads all of it again.
+  // Every use of it in another space reads all of it again but its points.
   if n.relative {
-    n.cost *= 8
+    let points = attr(a, "d").length() + attr(a, "points").length()
+    n.cost += (n.cost - points / 8) * 7
   }
 }
 

@@ -526,3 +526,25 @@ test "SVG percentages in the units of a box still refer to the viewport, as in b
     ),
   ])
 }
+
+///|
+test "SVG strokes keep their own space when the fill shows the same element in another" {
+  let shape = "<rect id='r' y='10' width='50%' height='20' stroke='red' stroke-width='6' pathLength='28' stroke-dasharray='4 4'"
+  let draw = (fill : String) => {
+    let doc = @vector.parse_svg(
+      "<svg viewBox='0 0 200 100'><pattern id='p' width='1' height='1'><svg width='20' height='20'><use href='#r'/></svg></pattern>\{shape} fill='\{fill}'/></svg>",
+    )
+    let c = @vector.Canvas::new(@vector.Bitmap::new(200, 100))
+    doc.render(c, { x: 0, y: 0, w: 200, h: 100, }, @nb.Color::rgb(0, 0, 0))
+    c.bitmap.bytes
+  }
+  let plain = draw("none")
+  let filled = draw("url(#p)")
+  // Outside of the rectangle there is only the stroke.
+  for y in 7..<10 {
+    for x in 0..<104 {
+      let i = (y * 200 + x) * 4 + 3
+      assert_eq(filled[i], plain[i], msg="\{x} \{y}")
+    }
+  }
+}

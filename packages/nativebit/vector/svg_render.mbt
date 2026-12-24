@@ -422,6 +422,37 @@ fn SvgJob::fill(
 }
 
 ///|
+/// Set the length of the path of `n` and then do `after`. `sum` is what came before `points`.
+fn SvgJob::measured(
+  j : SvgJob,
+  n : Node,
+  points : Flattener,
+  sum : Double,
+  after : Step,
+) -> Unit raise SvgError {
+  let mut sum = sum
+  let stop = j.work.left - StepUnits
+  while !points.is_done() {
+    if j.work.left < stop {
+      j.push(j => j.measured(n, points, sum, after))
+      return
+    }
+    let contour = points.next()
+    j.spend(points.cost)
+    guard contour is Some(c) else { continue }
+    let last = c.points.length() - 1
+    for i in 0..<last {
+      sum += c.points[i + 1].sub(c.points[i]).norm()
+    }
+    if c.closed {
+      sum += c.points[0].sub(c.points[last]).norm()
+    }
+  }
+  n.long = Some(sum)
+  after(j)
+}
+
+///|
 fn SvgJob::stroke(
   j : SvgJob,
   n : Node,
@@ -430,11 +461,16 @@ fn SvgJob::stroke(
   paint : Cover,
   opacity : Double,
 ) -> Unit raise SvgError {
+  // The paint may have shown this element in another space.
+  ignore(n.lay_out(v.at.space))
   let c = v.canvas
   let line = v.style.line
-  let line = match n.long {
+  if line.width <= 0 {
+    return
+  }
+  let line = match n.length("pathLength") {
     _ if line.dash.is_empty() => line
-    Some((0, _)) => {
+    Some(0) => {
       // A length of zero stays zero and any other one has no end.
       let first = line.dash.search_by(d => d > 0).unwrap_or(0)
       {
@@ -447,7 +483,13 @@ fn SvgJob::stroke(
         dash_offset: 0,
       }
     }
-    Some((whole, real)) => {
+    Some(whole) if whole > 0 => {
+      guard n.long is Some(real) else {
+        let box = n.outline(p, j.work)
+        let points = p.flattener((box.w + box.h) * 1.0e-4)
+        j.measured(n, points, 0, j => j.stroke(n, v, p, paint, opacity))
+        return
+      }
       let k = real / whole
       {
         ..line,
@@ -455,10 +497,7 @@ fn SvgJob::stroke(
         dash_offset: line.dash_offset * k,
       }
     }
-    None => line
-  }
-  if line.width <= 0 {
-    return
+    _ => line
   }
   j.lend(c)
   let draw = (t : Trace, cover : Cover, matrix : Affine) => {

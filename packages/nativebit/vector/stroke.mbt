@@ -75,6 +75,8 @@ priv struct RunReader {
   mut run : Run?
   mut prev : Point
   mut generated : Int32
+  /// What the last step cost.
+  mut cost : Int32
 }
 
 ///|
@@ -87,6 +89,7 @@ fn RunReader::new(path : Path, scale : Double, place? : Affine) -> RunReader {
     run: None,
     prev: pt(0, 0),
     generated: 0,
+    cost: 0,
   }
 }
 
@@ -100,7 +103,8 @@ fn RunReader::is_done(r : RunReader) -> Bool {
 fn RunReader::next(r : RunReader) -> Run? {
   let list = r.path.commands
   let end = list.length().min(r.at + Piece)
-  let limit = r.generated + 4 * Piece
+  let (at, generated) = (r.at, r.generated)
+  let limit = generated + Piece
   let map = (p : Point) => if r.place is Some(m) { m.map(p) } else { p }
   while r.at < end && r.generated < limit {
     let cmd = list[r.at]
@@ -144,6 +148,7 @@ fn RunReader::next(r : RunReader) -> Run? {
     }
     r.at += 1
   }
+  r.cost = 32 + 32 * (r.at - at) + 48 * (r.generated - generated)
   if r.at >= list.length() || list[r.at] is Move(_) {
     let run = r.run
     r.run = None
@@ -744,10 +749,8 @@ fn Trace::next(t : Trace, c : Canvas) -> Bool {
       }
       if f.next() is Some(contour) {
         t.points = contour.points
-        c.spend(12 * t.points.length().min(4 * Piece))
-      } else {
-        c.spend(4 * Piece)
       }
+      c.spend(f.cost)
     }
     Stroke(s) => s.next(t, c)
   }
@@ -772,13 +775,13 @@ fn Stroker::next(s : Stroker, t : Trace, c : Canvas) -> Bool {
   if s.reader.is_done() {
     return false
   }
-  guard s.reader.next() is Some(run) else { return c.spend(16 * Piece) }
+  guard s.reader.next() is Some(run) else { return c.spend(s.reader.cost) }
   if run.drawn {
     s.dasher = Dasher::new(run, style, scale)
     s.runs = if s.dasher is None { [run] } else { [] }
     s.at = 0
   }
-  c.spend(32 * run.edges.length().min(4 * Piece))
+  c.spend(s.reader.cost)
 }
 
 ///|

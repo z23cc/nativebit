@@ -467,11 +467,13 @@ priv struct Flattener {
   mut at : Int32
   mut points : Array[Point]
   mut completed : Int32
+  /// What the last step cost.
+  mut cost : Int32
 }
 
 ///|
 fn Path::flattener(path : Path, tolerance : Double) -> Flattener {
-  { path, tolerance, at: 0, points: [], completed: 0, }
+  { path, tolerance, at: 0, points: [], completed: 0, cost: 0, }
 }
 
 ///|
@@ -484,7 +486,8 @@ fn Flattener::is_done(f : Flattener) -> Bool {
 fn Flattener::next(f : Flattener) -> Contour? {
   let list = f.path.commands
   let end = list.length().min(f.at + Piece)
-  let limit = f.points.length() + 4 * Piece
+  let (at, count) = (f.at, f.points.length())
+  let limit = count + Piece
   let mut closed = false
   while f.at < end && f.points.length() < limit {
     match list[f.at] {
@@ -515,6 +518,7 @@ fn Flattener::next(f : Flattener) -> Contour? {
       break
     }
   }
+  f.cost = 32 + 8 * (f.at - at) + 16 * (f.points.length() - count)
   if closed || f.at >= list.length() || list[f.at] is Move(_) {
     let points = f.points
     f.completed += points.length()

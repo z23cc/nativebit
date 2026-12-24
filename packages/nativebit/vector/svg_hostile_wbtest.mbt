@@ -2,8 +2,14 @@
 // with its work, its memory and its depth inside of the limits.
 
 ///|
-/// Draw `body` step by step. The answer is whether it was drawn to the end.
-fn survives(name : String, body : String, size~ : String = "") -> Bool raise {
+/// Draw `body` step by step, with no step more than `slice` times as long as planned. The answer
+/// is whether it was drawn to the end.
+fn survives(
+  name : String,
+  body : String,
+  size~ : String = "",
+  slice~ : Int64 = 40,
+) -> Bool raise {
   let clock = @bench.monotonic_clock_start()
   let view = if size == "" { "viewBox='0 0 64 64'" } else { size }
   let doc = parse_svg("<svg \{view}>\{body}</svg>") catch {
@@ -30,7 +36,7 @@ fn survives(name : String, body : String, size~ : String = "") -> Bool raise {
     }
     e => raise e
   }
-  assert_true(longest < 200L * StepUnits, msg="\{name}: a slice of \{longest}")
+  assert_true(longest < slice * StepUnits, msg="\{name}: a slice of \{longest}")
   assert_true(waiting < 100000, msg="\{name}: \{waiting} steps wait")
   assert_true(job.layer_bytes <= job.max_layer_bytes, msg=name)
   if done {
@@ -286,6 +292,8 @@ test "a few bytes do not order gigabytes of pixels" {
 test "long lists cost what they are charged" {
   let r = "<rect id='r' width='9' height='9'/>"
   let long = "1 ".repeat(200000)
+  let curves = (n : Int32) => "M0 0" + "C900 0 0 900 900 900S0 0 9 9".repeat(n)
+  let dashed = "stroke='red' pathLength='9' stroke-dasharray='1'"
   let zigzag = "M0 0" + "h9v9h-9v-8".repeat(100000)
   for
     k in [
@@ -322,14 +330,26 @@ test "long lists cost what they are charged" {
         "<path d='\{zigzag}' stroke='red' stroke-dasharray='.01'/>",
       ),
       (
-        "stops",
-        "<linearGradient id='g'>" +
-        "<stop offset='.5'/>".repeat(50000) +
-        "</linearGradient><rect width='64' height='64' fill='url(#g)' stroke='url(#g)'/>",
+        "points with markers",
+        "<marker id='k' orient='auto'>\{r}</marker><path d='M0 0" +
+        "h1v1h-1v-1".repeat(250000) +
+        "' stroke='red' marker-mid='url(#k)'/>",
+      ),
+      ("lengths", "<path d='\{curves(100)}' \{dashed}/>".repeat(1000)),
+      ("one length", "<path d='\{curves(100000)}' \{dashed}/>"),
+      (
+        "lengths in units of the view",
+        "<g id='g'><path d='\{curves(5000)}' \{dashed} stroke-width='1%'/></g>" +
+        "<svg width='7' height='7'><use href='#g'/></svg><svg width='8' height='8'><use href='#g'/></svg>".repeat(
+          200,
+        ),
       ),
       (
-        "points with markers",
-        "<marker id='k' orient='auto'>\{r}</marker><path d='\{zigzag}' stroke='red' marker-mid='url(#k)'/>",
+        "declarations",
+        "<style>" +
+        "rect{fill:red;stroke:blue;width:9px}".repeat(3000) +
+        "</style>" +
+        r.repeat(3000),
       ),
       (
         "subpaths",
@@ -352,6 +372,15 @@ test "long lists cost what they are charged" {
     ] {
     ignore(survives(k.0, k.1))
   }
+  // The table of a gradient is made in one go.
+  let stops = "<stop offset='.5'/>".repeat(50000)
+  ignore(
+    survives(
+      "stops",
+      "<linearGradient id='g'>\{stops}</linearGradient><rect width='64' height='64' fill='url(#g)'/>",
+      slice=200,
+    ),
+  )
 }
 
 ///|

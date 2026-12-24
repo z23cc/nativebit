@@ -139,12 +139,14 @@ fn TextStyle::new() -> TextStyle {
 }
 
 ///|
-/// The style in `n`. `inside` is false for the elements around the `text`.
+/// The style in `n`. `inside` is false for the elements around the `text`. Every text reads
+/// all of them again, so a long value counts as none.
 fn TextStyle::enter(s : TextStyle, n : Node, inside : Bool) -> TextStyle {
   let get = (key : String) => {
     match n.attrs.get(key) {
-      Some("inherit") | None => None
-      Some(v) => Some(v.trim().to_owned())
+      Some(v) if v.length() < 1000 && v != "inherit" =>
+        Some(v.trim().to_owned())
+      _ => None
     }
   }
   let space = (key : String, old : Double) => {
@@ -334,6 +336,9 @@ fn Builder::text(b : Builder, n : Node) -> Unit raise SvgError {
   guard b.glyphs is Some(glyphs) else {
     report(b.unsupported, "text")
     return
+  }
+  if !b.work.spend(b.path.length() * 64) {
+    raise Limit(n.pos, WorkLimit)
   }
   let mut style = TextStyle::new()
   for k in b.path {

@@ -84,8 +84,7 @@ function clean(root, files) {
   return { left, rules, inner };
 }
 
-// The type and the size in the header of a picture. The first frame of a GIF may be larger than its
-// header says, so it has none.
+// The type and the size in a header. None for a GIF: its first frame may be larger than that.
 function pictureSize(b) {
   const at = new DataView(b.buffer), tag = (from, text) => [...text].every((c, i) => b[from + i] === c.charCodeAt(0));
   if (tag(1, "PNG\r\n")) return ["image/png", at.getUint32(16), at.getUint32(20)];
@@ -104,8 +103,7 @@ function pictureSize(b) {
   return null;
 }
 
-// A picture inside of the file, written again from the bytes that were measured. Each one is read,
-// and decoded by the browser, once.
+// A picture inside of the file, written again from the bytes that were measured. Read once.
 function readFile(link, files) {
   if (files.has(link)) return files.get(link);
   let file = null;
@@ -116,8 +114,7 @@ function readFile(link, files) {
     const size = pictureSize(bytes);
     if (size) {
       files.pixels += size[1] * size[2];
-      let text = "";
-      for (const byte of bytes) text += String.fromCharCode(byte);
+      const text = Array.from(bytes, byte => String.fromCharCode(byte)).join("");
       file = { href: `data:${size[0]};base64,${btoa(text)}`, count: 0 };
     } else if (files.depth < 8) {
       files.depth++;
@@ -154,8 +151,7 @@ function readSvg(source, files, resize = () => {}) {
   return { text, left, count: again.left.size ? Infinity : countDrawn(given, again) };
 }
 
-// How many elements are drawn when every reference is followed. `cut` gets those that close a loop.
-// Without it a loop has no end.
+// How many elements are drawn with every reference. `cut` gets those that close a loop, else it is Infinity.
 function countDrawn(root, { rules, inner }, cut) {
   const ids = new Map(), links = new Map(), counts = new Map(), all = root.querySelectorAll("*").length;
   for (const node of [root, ...root.querySelectorAll("[id]")]) if (!ids.has(node.id)) ids.set(node.id, node);
@@ -183,8 +179,7 @@ function countDrawn(root, { rules, inner }, cut) {
   for (const node of [root, ...root.querySelectorAll("*")]) {
     for (const { name, value } of node.attributes) {
       if (name === "style") addStyle([node], node.style);
-      else if (name === "href") add(node, name, plainLink.test(value) ? `url(${value})` : "");
-      else add(node, name, value);
+      else add(node, name, name === "href" ? `url(${value})` : value);
     }
   }
   // What is in these gets its paint from the elements around them, not from those that use them.
@@ -204,8 +199,7 @@ function countDrawn(root, { rules, inner }, cut) {
     let paints = 1, markers = 0, points = 1 + (path.match(/[a-z]|\d*\.?\d+/gi)?.length ?? 0);
     for (const [name, target] of [...[...node.children].map(child => ["", child]), ...links.get(node) ?? []]) {
       const part = count(target);
-      if (!part && !cut) drawn = Infinity;
-      else if (!part) cut(node, name);
+      if (!part) drawn += cut ? cut(node, name) ?? 0 : Infinity;
       else if (name === "marker-mid") markers += part.drawn;
       else if (/^(fill|stroke|marker-start|marker-end)$/.test(name)) paints += part.drawn;
       else drawn += part.drawn;

@@ -428,3 +428,58 @@ test "a picture of a picture has one budget and a limit of depth" {
   }
   ignore(survives("pictures", doc))
 }
+
+///|
+test "what texts inherit is not read again for free" {
+  let long = "ab, ".repeat(200000)
+  let around = "<g>".repeat(250)
+  let ends = "</g>".repeat(250)
+  for
+    item in [
+      (
+        "decoration",
+        "<g text-decoration='\{long}'>",
+        "<text>a</text>",
+        4000,
+        "</g>",
+      ),
+      ("family", "<g font-family='\{long}'>", "<text>a</text>", 4000, "</g>"),
+      ("depth", around, "<text/>", 190000, ends),
+      ("depth with letters", around, "<text>a</text>", 190000, ends),
+    ] {
+    let (name, before, text, n, after) = item
+    let clock = @bench.monotonic_clock_start()
+    let svg = "<svg viewBox='0 0 64 64'>\{before}\{text.repeat(n)}\{after}</svg>"
+    (parse_svg(svg, glyphs=q => {
+      [
+        q.size,
+        q.size,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        1,
+        9,
+        0,
+        4,
+      ]
+    })
+    |> ignore) catch {
+      e => assert_true(e is Limit(_, _), msg=name)
+    }
+    let seconds = @bench.monotonic_clock_end(clock) / 1.0e6
+    assert_true(seconds < 20, msg="\{name}: \{seconds} s")
+  }
+}

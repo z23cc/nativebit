@@ -445,6 +445,15 @@ test "a pasted item is not the item it was copied from" {
 }
 
 ///|
+test "without input rules Markdown stays text" {
+  for keys in ["# a", "- a", "**a** ", "---", "```⏎a"] {
+    let editor = Editor::new(Document::new([]), input_rules=false)
+    editor.play(keys)
+    assert_eq(editor.draw(), "\{keys.replace(old="⏎", new="\n")}|")
+  }
+}
+
+///|
 test "a menu takes out what was typed for it in the same step" {
   let run = (editor : Editor, command : Command) => {
     let text = editor.block(1).unwrap().id

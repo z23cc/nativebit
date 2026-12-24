@@ -5,6 +5,7 @@
 /// here. The editor is then exactly as it was. It reads no clock: `at_ms` is a time that only grows.
 struct Editor {
   blocks : Blocks
+  input_rules : Bool
   undos : Array[Entry]
   redos : Array[Entry]
   mut state : State
@@ -171,11 +172,18 @@ priv suberror Stop {
 ///
 /// `site` goes into the ids of new blocks and containers. Give each editor of a document that peers
 /// share another one, and use a site only in one place at a time. Alone it can stay 0.
-pub fn Editor::new(document : Document, site~ : UInt32 = 0U) -> Editor {
+///
+/// Without `input_rules` Markdown that is typed stays text.
+pub fn Editor::new(
+  document : Document,
+  site~ : UInt32 = 0U,
+  input_rules~ : Bool = true,
+) -> Editor {
   let blocks = Blocks(document)
   let ids = Ids(site)
   {
     blocks,
+    input_rules,
     undos: [],
     redos: [],
     state: {

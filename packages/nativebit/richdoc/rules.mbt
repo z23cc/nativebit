@@ -1,6 +1,7 @@
 ///|
 /// Turns Markdown that was typed right before the caret into what it says, if there is any.
 fn Editor::apply_rules(self : Editor, at_ms : UInt64) -> Unit {
+  guard self.input_rules else { return }
   ignore(
     self.step(Rule, at_ms, () => {
       guard self.caret() is Some((i, at)) && at > 0 else { raise Refused }

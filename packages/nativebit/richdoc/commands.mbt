@@ -465,7 +465,8 @@ fn Editor::add_paragraph(
 /// The language when the caret is behind "```" or "```language" and nothing else is in the
 /// paragraph.
 fn Editor::fence(self : Editor) -> String? {
-  guard self.caret() is Some((i, at)) &&
+  guard self.input_rules &&
+    self.caret() is Some((i, at)) &&
     self.blocks.list[i].body is Paragraph(text) &&
     text.is_plain() &&
     at == text.length() &&

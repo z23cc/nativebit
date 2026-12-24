@@ -18,13 +18,15 @@ struct RichEditor {
 
 ///|
 /// An editor of the document that lives in `scope`. Give each peer of a document its own `site`.
+/// Without `input_rules` Markdown that is typed stays text.
 pub fn RichEditor::new(
   driver : @signal.SceneDriver,
   scope : @signal.Scope,
   document : @richdoc.Document,
   site~ : UInt32 = 0U,
+  input_rules~ : Bool = true,
 ) -> RichEditor {
-  let doc = @richdoc.Editor::new(document, site~)
+  let doc = @richdoc.Editor::new(document, site~, input_rules~)
   {
     driver,
     doc,
@@ -97,8 +99,13 @@ pub fn RichEditor::on_edits(
 }
 
 ///|
-pub fn RichEditor::run(self : RichEditor, command : @richdoc.Command) -> Bool {
-  self.change(doc => doc.run(command, at_ms=self.driver.frame_ms()))
+/// See `@richdoc.Editor::run`.
+pub fn RichEditor::run(
+  self : RichEditor,
+  command : @richdoc.Command,
+  range? : (@richdoc.Pos, @richdoc.Pos),
+) -> Bool {
+  self.change(doc => doc.run(command, range?, at_ms=self.driver.frame_ms()))
 }
 
 ///|

@@ -195,6 +195,39 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       })
       |> ignore
     }
+    let base = @engine.LayoutStyle::default()
+    let panel = ui.surface(
+      sc,
+      body,
+      layout=base
+        .with_w(Pct(100))
+        .with_grid(
+          Array::make(3, Fraction(1)),
+          rows=[Content, Content],
+          column_first=true,
+        )
+        .with_gaps(row=6, column=16),
+    )
+    let columns : Array[@widgets.Tone] = [Accent, Success, Warning]
+    for i in 0..<6 {
+      let tone = columns[i / 2]
+      let box = ui.surface(
+        sc,
+        panel,
+        layout={
+          ..base.with_aspect(3),
+          align_items: Center,
+          justify_content: Center,
+        },
+        paint=p => {
+          ..@engine.PaintStyle::default(),
+          bg: p.tone_soft(tone),
+          radius: @nb.Corners::all(6),
+        },
+      )
+      ui.text(sc, box, () => "0\{i+1}", size=14, color=p => p.tone_text(tone))
+      |> ignore
+    }
   })
   d.section(
     sc,

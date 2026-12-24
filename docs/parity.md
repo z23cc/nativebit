@@ -110,8 +110,12 @@
 | Cursor styles | 有 | `SceneDriver::bind_cursor` 按节点和位置指定 16 种光标，见[鼠标光标](headless.md#鼠标光标)。Windows 没有抓取手形 |
 | Swipe row | 有 | `Ui::swipe_row`，两侧操作，`full_swipe` 打开后滑到底直接执行，每个列表只开一行；行尾“…”菜单给键盘和 AX 同样的操作。用鼠标按住拖动，触控板横向轻扫还不支持 |
 | 绝对定位 | 有 | 子项用 `with_absolute` 脱离排版，按父框内边框定位，支持点数、百分比和局部 `z` 顺序 |
-| 换行排列、单项对齐 | 有 | `with_flow(wrap=true, reverse=true)` 支持行列换行和反向排列，`align_self` 设置单项对齐 |
-| Grid layout | 有 | `Ui::grid` 等宽分列，`LayoutStyle::with_grid` 支持固定、比例和内容轨道，`with_span` 跨行跨列，`with_repeat` 自适应列数，`with_cell` 定位，`with_dense` 回填 |
+| 宽高比 | 有 | `with_aspect(3)` 用已知边长推算另一边 |
+| 自定义测量 | 有 | 没有子节点的盒子可用 `with_measure` 提供内容尺寸 |
+| 换行排列、单项对齐 | 有 | `with_flow(reverse=true)` 反转行内顺序，`wrap_reverse()` 反转行的堆叠方向，`align_self` 设置单项对齐 |
+| 行列间距 | 有 | `with_gaps(row=6, column=16)` 适用于换行布局和网格 |
+| 扩大按压范围 | 有 | `with_press_insets` 在四边分别增加鼠标和触摸按压范围 |
+| Grid layout | 有 | `Ui::grid` 等宽分列，`LayoutStyle::with_grid` 支持固定、比例和内容轨道，`with_span` 跨行跨列，`with_repeat` 自适应列数，`with_cell` 定位，`with_dense` 回填，`column_first=true` 先排满一列 |
 | Safe area | 部分 | Web 通过 `services/insets` 实时读到安全区，桌面为 0 |
 
 ## 文本与内容
@@ -195,6 +199,16 @@ moon run --target native apps/catalog_mac
 同一窗口的每个状态节点独立播报。首次出现且文本非空、或文本更新为非空时按树顺序播报，节点销毁后清除记录。模态窗口关闭后只播报遮挡期间变化的文本。新连接首次同步时保持安静。网格报告活动行和选中项。网页只在一个列标题上报告排序方向。数字输入框只报告实际设置的上下限。
 
 ## 网格布局
+
+目录的 Labels 页展示了六个编号框。用 `with_grid(Array::make(3, Fraction(1)), rows=[Content, Content], column_first=true)` 先从上到下排满两行，再向右开一列。列优先时未指定行数就按一行排，缺少的列按内容定宽。此时固定位置、跨度的限制也随行列互换。可以叠加 `with_dense()` 回填空位。
+
+编号框的 `with_aspect(3)` 表示外框宽度是高度的三倍。宽高之一为 `Auto` 时用另一边推算它，最小和最大尺寸优先。拉伸确定的交叉轴尺寸和伸缩后的主轴尺寸都算已知，两边都已确定时不再调整。网格子项先按分配的列宽算内容行高，最终仍铺满单元格。
+
+先定排列方向，再用 `with_gaps(row=6, column=16)` 设行间距和列间距。它覆盖原来的 `gap`。之后改 `gap` 只改变主轴间距，横排改列距，纵排改行距。只写 `gap` 时两轴共用。`wrap_reverse()` 使横排从下往上叠行、纵排从右往左叠列，保留每行或每列内部的顺序。交叉轴上的剩余空间均分给各行或各列。
+
+`with_measure((w, h, aw, ah) => (width, height))` 只在无子节点的盒子需要测量时调用。前两项是已知外框宽高（未知为 `None`），后两项是可用内容宽高（无限制为 `-1`）。返回内容尺寸，不含内边距和边框，负值和非有限值按零算。回调必须是纯函数，不能读写场景。测量结果会缓存。要重新测量，在 `bind_layout` 里读信号，再用 `with_measure` 重新构造样式。
+
+小图标用 `with_press_insets(left=4, right=8, bottom=6)` 扩大按压范围，按节点自己的坐标以点为单位，负值按零算。真实按钮优先，只有扩展范围重叠时选最上层。祖先裁剪和变换仍然生效，悬停、焦点框与读屏边界保持原样。
 
 `with_absolute(top=Pt(8), end=Pct(5), z=1)` 从父框的内边框起算。百分比的基准未知时按 `Auto` 处理。同侧冲突时 `start`、`end` 优先于 `left`、`right`。两端固定时自动尺寸拉伸。绝对定位项不参与父框测量，随父框裁剪和滚动，可扩大滚动范围。先画普通项，再按 `z` 从小到大绘制，同值按声明顺序。命中取最上层，焦点和辅助功能仍按声明顺序。
 

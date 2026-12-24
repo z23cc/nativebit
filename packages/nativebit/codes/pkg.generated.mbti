@@ -1,0 +1,55 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/codes"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn code128(String) -> Bars raise CodeError
+
+pub fn ean13(String) -> Bars raise CodeError
+
+pub fn qr_encode(String, EcLevel) -> QrCode raise CodeError
+
+pub fn qr_encode_bytes(Bytes, EcLevel) -> QrCode raise CodeError
+
+pub fn upca(String) -> Bars raise CodeError
+
+// Errors
+pub suberror CodeError {
+  TooLong(String)
+  BadChar(String)
+}
+
+// Types and methods
+#derive(Eq)
+pub struct Bars {
+  modules : FixedArray[Bool]
+}
+pub fn Bars::at(Self, Int32) -> Bool
+pub fn Bars::length(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EcLevel {
+  L
+  M
+  Q
+  H
+}
+
+#derive(Eq)
+pub struct QrCode {
+  version : Int32
+  level : EcLevel
+  size : Int32
+  modules : FixedArray[Bool]
+}
+pub fn QrCode::dark(Self, Int32, Int32) -> Bool
+pub fn QrCode::level(Self) -> EcLevel
+pub fn QrCode::size(Self) -> Int32
+pub fn QrCode::version(Self) -> Int32
+
+// Type aliases
+
+// Traits

@@ -179,6 +179,7 @@ widget_deps = {
     f"{MODULE}/signal",
     f"{MODULE}/markdown",
     f"{MODULE}/richdoc",
+    f"{MODULE}/codes",
 } | widget_models
 for imp in extract_imports(widget_path):
     if package_source(imp) is not None and imp not in widget_deps:

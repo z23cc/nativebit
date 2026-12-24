@@ -220,6 +220,46 @@ fn media_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       |> ignore
     },
   )
+  codes_section(d, sc, page)
+}
+
+///|
+fn codes_section(
+  d : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let ui = d.ui
+  d.section(
+    sc,
+    page,
+    "Codes",
+    "QR and bar codes drawn from their modules; the reader says the label, not the content.",
+    body => {
+      let row = d.line(sc, body)
+      ui.qr_code(
+        sc,
+        row,
+        () => "https://example.org/nativebit",
+        label="Link to the NativeBit page",
+      )
+      |> ignore
+      let bars = @codes.ean13("590123412345") catch {
+        _ =>
+          @codes.code128("5901234123457") catch {
+            _ => abort("known-good code")
+          }
+      }
+      ui.bar_code(
+        sc,
+        row,
+        () => bars,
+        label="Article 5901234123457",
+        key=91002UL,
+      )
+      |> ignore
+    },
+  )
 }
 
 ///|

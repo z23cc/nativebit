@@ -1008,6 +1008,7 @@ test "only application text remains in Latin script across the catalog" {
       #|TH
       #|PDF
       #|Note
+      #|Codes
       #|Dunes
       #|AVIF …
       #|WebP …
@@ -1032,7 +1033,9 @@ test "only application text remains in Latin script across the catalog" {
       #|Smoothed lighthouse
       #|Edit me at any scale
       #|Pixelated lighthouse
+      #|Article 5901234123457
       #|Avatar with a picture
+      #|Link to the NativeBit page
       #|In view: 640 × 480 pt from 0, 0
       #|The third picture cannot be loaded.
       #|Find a year or open the chart index.
@@ -1042,6 +1045,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Drag or scroll to move. Ctrl or Command with the wheel zooms.
       #|The same animated PNG, enlarged with smoothing and with sharp pixels.
       #|Compare raw, Reinhard and ACES. Point at a sample to read its linear value.
+      #|QR and bar codes drawn from their modules; the reader says the label, not the content.
       #|== svg ==
       #|Zoom
       #|80 pt

@@ -4,6 +4,7 @@ package "z23cc/nativebit/widgets"
 import {
   "moonbitlang/core/debug",
   "z23cc/nativebit",
+  "z23cc/nativebit/codes",
   "z23cc/nativebit/diff",
   "z23cc/nativebit/effect",
   "z23cc/nativebit/engine",
@@ -1503,6 +1504,7 @@ pub fn[T, E] Ui::async_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, @si
 pub fn Ui::avatar(Self, @signal.Scope, @signal.NodeHandle, () -> String, size_pt? : Float, key? : UInt64, image? : () -> @signal.ImageSource) -> @signal.NodeHandle
 pub fn Ui::avatar_group(Self, @signal.Scope, @signal.NodeHandle, String, () -> Array[String], max? : Int32, size_pt? : Float, key? : UInt64, images? : () -> Array[@signal.ImageSource?]) -> @signal.NodeHandle
 pub fn Ui::badge(Self, @signal.Scope, @signal.NodeHandle, () -> String, tone? : () -> Tone, variant? : ControlVariant, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::bar_code(Self, @signal.Scope, @signal.NodeHandle, () -> @codes.Bars, label~ : String, height_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::bind_focus_ring(Self, @signal.NodeHandle) -> Unit
 pub fn Ui::board(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[String], (Int32) -> Array[UInt64], (UInt64) -> String, (@signal.Scope, @signal.NodeHandle, UInt64, Bool, Bool) -> Unit, (BoardMove) -> Unit, label? : String, viewport_h? : Double, column_w_pt? : Float, card_pt? : Double, on_column_move? : (Int32, Int32) -> Unit) -> @signal.NodeHandle
 pub fn Ui::bordered(Self, @signal.Scope, @signal.NodeHandle, (Palette) -> Border, content? : (@signal.NodeHandle) -> Unit, layout? : @engine.LayoutStyle, paint? : (Palette) -> @engine.PaintStyle, key? : UInt64) -> @signal.NodeHandle
@@ -1591,6 +1593,7 @@ pub fn Ui::popover(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, 
 pub fn Ui::positioned_text(Self, @signal.Scope, @signal.NodeHandle, UInt64, PositionedPage, on_reveal? : (@nativebit.Rect) -> Unit) -> PositionedText
 pub fn Ui::progress(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Float, indeterminate? : () -> Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::progress_circle(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Float, size_pt? : Float, text? : () -> String, indeterminate? : () -> Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
+pub fn Ui::qr_code(Self, @signal.Scope, @signal.NodeHandle, () -> String, label~ : String, level? : @codes.EcLevel, size_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::radio_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, direction? : @engine.FlexDirection, gap? : Float) -> @signal.NodeHandle
 pub fn Ui::range_calendar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> DateRange?, (DateRange) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, months? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::range_slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> (Double, Double), ((Double, Double)) -> Unit, on_commit? : ((Double, Double)) -> Unit, min? : Double, max? : Double, step? : Double, min_distance? : Double, page_steps? : Int32, haptics? : Bool, enabled? : () -> Bool, vertical? : Bool, logarithmic? : Bool, width_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle

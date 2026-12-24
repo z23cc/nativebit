@@ -8,6 +8,7 @@ import {
   "z23cc/nativebit/pdf",
   "z23cc/nativebit/graphemes",
   "z23cc/nativebit/markdown",
+  "z23cc/nativebit/codes",
   "z23cc/nativebit/richdoc",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/diff",

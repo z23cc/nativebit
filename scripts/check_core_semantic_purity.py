@@ -23,6 +23,7 @@ PURE_PACKAGES = (
     f"{SDK}/pdf",
     f"{SDK}/markdown",
     f"{SDK}/graphemes",
+    f"{SDK}/codes",
     f"{SDK}/diff",
     f"{SDK}/grammars",
     f"{SDK}/compress",

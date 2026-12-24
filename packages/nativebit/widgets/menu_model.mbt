@@ -412,3 +412,20 @@ pub fn menu_update(
     }
   }
 }
+
+///|
+fn choice_keys(
+  chords : Array[UInt32],
+  current : () -> Int32,
+  activate : (Int32) -> Unit,
+) -> Array[(UInt32, () -> Unit)] {
+  let keys : Array[(UInt32, () -> Unit)] = []
+  for chord in chords {
+    if chord != 0U && !keys.iter().any(k => k.0 == chord) {
+      keys.push(
+        (chord, () => activate(type_ahead_next(chords, current(), chord))),
+      )
+    }
+  }
+  keys
+}

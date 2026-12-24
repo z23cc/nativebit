@@ -39,6 +39,42 @@ fn inputs_page(
   demo.section(
     sc,
     page,
+    "Find by initial",
+    "Open the list or focus the tree. Press B twice.",
+    body => {
+      let cities = ["Berlin", "Bern", "London", "Paris"]
+      let options = cities.mapi((i, name) => {
+        @widgets.SelectOption::new((i + 1).to_uint64(), name)
+      })
+      let rows = options.map(o => @widgets.TreeItem::new(o.key, o.label))
+      let city = sc.signal(3UL)
+      ui.select(
+        sc,
+        body,
+        105910UL,
+        "City",
+        options,
+        () => city.get(),
+        k => city.set(k),
+        sc.signal(@widgets.SelectModel::closed()),
+      )
+      |> ignore
+      ui.tree_view(
+        sc,
+        body,
+        105911UL,
+        "Cities",
+        () => rows,
+        () => city.get(),
+        on_select=k => city.set(k),
+        viewport_h=90.0,
+      )
+      |> ignore
+    },
+  )
+  demo.section(
+    sc,
+    page,
     "Number input",
     "Hold a button to repeat. Shift steps by ten.",
     body => {

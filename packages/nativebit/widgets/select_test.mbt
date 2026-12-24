@@ -471,3 +471,22 @@ test "Select pages only while open and skips disabled rows when entering a page"
   f.step_key(@engine.vk_return)
   assert_eq(selected.peek(), 34UL)
 }
+
+///|
+test "type ahead previews only while open" {
+  let f = fx()
+  let sel = f.scope.signal(31UL)
+  let model = f.scope.signal(@widgets.SelectModel::closed())
+  make_select(f, sel, model, rows=2) |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  f.type_char('s')
+  assert_eq(sel.get(), 31UL)
+  f.step_key(@engine.vk_space)
+  f.type_char('s')
+  assert_eq((model.get().active, model.get().top), (3, 2))
+  f.type_char('p')
+  assert_eq(model.get().active, 3)
+  f.step_key(@engine.vk_return)
+  assert_eq(sel.get(), 34UL)
+}

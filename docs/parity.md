@@ -38,7 +38,7 @@
 |---|---|---|
 | Checkbox、Switch、Radio、Segmented | 有 | `checkbox`、`toggle_switch`、`radio_group`、`segmented_control`。复选框 `mixed~` 优先于勾选，切换由应用决定。signal 和 host 的 AxRole 新增 MixedCheckBox，穷举匹配需补分支 |
 | Input、Textarea | 有 | `text_input` |
-| Select、Combobox | 有 | `select`、`combo_box` |
+| Select、Combobox | 有 | `select` 展开后按英文或数字首字符循环定位，跳过禁用项，确认才提交。关闭时保留快捷键。另有 `combo_box` |
 | Slider | 有 | `slider` |
 | Date picker | 有 | `date_picker` |
 | Form | 有 | `FormField` 与校验 |
@@ -80,7 +80,7 @@
 
 | 组件 | 状态 | 说明 |
 |---|---|---|
-| List、Tree | 有 | `list`、`tree`、`tree_view`，均支持虚拟化 |
+| List、Tree | 有 | `list`、`tree`、`tree_view`，均支持虚拟化，树按首字符循环定位可见层级中的可用项，自动滚入视口 |
 | Split view、Resizable、Dock | 有 | `split_pane`、`dock/signal` |
 | Responsive | 有 | `responsive_stack`、`adaptive_columns` |
 | Data table | 有 | `Ui::data_grid` 的 `GridFeatures` 支持固定、隐藏和拖动列，Alt + 左右键调序，多列排序，分组、汇总、范围复制和行内校验。分组和排序由调用方提供显示行 |

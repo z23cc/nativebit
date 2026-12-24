@@ -158,10 +158,31 @@ pub fn Ui::select(
     trigger,
     () => dispatch(if model.peek().open { Close } else { Open }),
     keys=() => {
-      select_chords(open()).map(entry => {
+      let keys = select_chords(open()).map(entry => {
         let ev = entry.1
         (entry.0, () => dispatch(ev))
       })
+      if !open() {
+        return keys
+      }
+      let chords = options.map(o => {
+        if o.disabled {
+          0U
+        } else {
+          first_letter_chord(o.label)
+        }
+      })
+      [
+        ..keys,
+        ..choice_keys(chords, current, i => {
+          model.set_if_changed({
+            open: true,
+            active: i,
+            top: select_window_top(model.peek().top, i, n, rows),
+          })
+          |> ignore
+        }),
+      ]
     },
     // Navigation keys may repeat; Return, Space and Esc act once.
     repeat=chord => {

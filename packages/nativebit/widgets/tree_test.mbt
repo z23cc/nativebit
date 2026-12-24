@@ -653,3 +653,76 @@ test "disabled tree_view skips Tab and ignores row, disclosure and keyboard acti
   assert_eq(t.events.val.length(), 0)
   assert_eq(list.total_rows(), 5)
 }
+
+///|
+test "tree type ahead skips collapsed children and reveals virtual matches" {
+  let t = make_tree()
+  t.f.step_key(@engine.vk_tab)
+  t.f.step_key(@engine.vk_tab)
+  t.f.type_char('h')
+  t.f.type_char('n')
+  t.f.step_key(@engine.vk_return)
+  assert_eq(t.selected.get(), 6UL)
+  let data = Array::makei(50, i => {
+    @widgets.TreeItem::new(
+      (i + 1).to_uint64(),
+      if i == 49 {
+        "Zulu"
+      } else if i == 1 {
+        "Zero"
+      } else {
+        "File"
+      },
+      disabled=i == 2,
+    )
+  })
+  let (v, list, _) = make_tree_view(data)
+  for (i, name) in [(1, "Zero"), (49, "Zulu"), (1, "Zero")] {
+    v.f.type_char('z')
+    v.expect_cursor(list, i, name)
+  }
+}
+
+///|
+test "typing in a row editor leaves tree and tree_view cursors alone" {
+  for use_list in [false, true] {
+    let f = fx()
+    let rows = [
+      @widgets.TreeItem::new(1UL, "Alpha"),
+      @widgets.TreeItem::new(2UL, "Beta"),
+    ]
+    let row = if use_list {
+      let list = f.ui.tree_view(
+        f.scope,
+        f.root,
+        40UL,
+        "Files",
+        () => rows,
+        () => 1UL,
+        viewport_h=120.0,
+      )
+      f.frame()
+      list.row_id(0).unwrap()
+    } else {
+      f.ui.tree(f.scope, f.root, 40UL, "Files", () => rows, () => 1UL) |> ignore
+      f.frame()
+      f.scene().find_unique_by_key(@widgets.part_key(40UL, 1UL))
+    }
+    let editor = @signal.NodeHandle::box(f.scope, f.scene(), 45UL)
+    assert_true(f.scene().append_child(row, editor.id()))
+    let buf = @signal.TextBuffer::new(f.scope, initial="")
+    let field = f.ui.text_input(f.scope, editor, 46UL, buf)
+    f.frame()
+    assert_true(f.driver.focus_id(field.id()))
+    f.driver.push_key(@signal.KeyInput::key(1U, chars="b")) |> ignore
+    f.frame()
+    assert_eq(buf.text(), "b")
+    assert_eq(
+      f
+      .ax()
+      .filter(r => r.role == 36U && has(r.flags, ax_active))
+      .map(r => r.label),
+      ["Alpha"],
+    )
+  }
+}

@@ -495,6 +495,7 @@ pub fn Ui::tree(
             @engine.chord_key(0U, @engine.vk_return),
             () => dispatch(Activate(position())),
           ),
+          ..tree_keys(items(), layout.get(), position, dispatch),
           (@engine.chord_key(0U, @engine.vk_home), () => dispatch(Edge(false))),
           (@engine.chord_key(0U, @engine.vk_end), () => dispatch(Edge(true))),
           (@engine.chord_key(0U, @engine.vk_left), () => dispatch(Left)),
@@ -724,6 +725,7 @@ pub fn Ui::tree_view(
     () => {
       if enabled() {
         [
+          ..tree_keys(items(), layout.get(), () => active_pos.get(), dispatch),
           (@engine.chord_key(0U, @engine.vk_home), () => dispatch(Edge(false))),
           (@engine.chord_key(0U, @engine.vk_end), () => dispatch(Edge(true))),
           (@engine.chord_key(0U, @engine.vk_left), () => dispatch(Left)),
@@ -1046,4 +1048,21 @@ fn Ui::bind_tree_row(
     |> ignore
     self.driver.set_ax_label(row, it.label) |> ignore
   })
+}
+
+///|
+fn tree_keys(
+  items : Array[TreeItem],
+  layout : TreeLayout,
+  current : () -> Int32,
+  dispatch : (TreeEvent) -> Unit,
+) -> Array[(UInt32, () -> Unit)] {
+  let chords = layout.visible.map(i => {
+    if tree_enabled(items, i) {
+      first_letter_chord(items[i].label)
+    } else {
+      0U
+    }
+  })
+  choice_keys(chords, current, i => dispatch(SetActive(i)))
 }

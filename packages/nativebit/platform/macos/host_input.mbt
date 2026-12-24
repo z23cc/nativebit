@@ -296,5 +296,8 @@ pub fn clipboard_get_rich() -> (String, String) {
   let (text, html) = @clip_codec.read_rich((buf, cap, max) => {
     nb_host_clipboard_get_rich(buf, cap, max)
   })
-  (text, @clip_codec.read_public_html(html))
+  (
+    decode_utf16_le_bytes(text.to_fixedarray(), text.length() / 2),
+    @clip_codec.read_public_html(html),
+  )
 }

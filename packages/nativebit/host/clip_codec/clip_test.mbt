@@ -53,7 +53,8 @@ test "text and HTML of a clipboard that changes are of one version" {
       match versions[calls.min(versions.length()) - 1] {
         None => -1
         Some((text, html)) => {
-          let units = @utf16.encode(text)
+          // The text goes through as it is, so any bytes do, two for a unit.
+          let units = @utf8.encode(text)
           let count = [units.length() / 2, 0, 0, 0].map(n => n.to_byte())
           let all = Bytes::from_array(count) + units + @utf8.encode(html)
           if all.length() <= cap {
@@ -65,12 +66,12 @@ test "text and HTML of a clipboard that changes are of one version" {
         }
       }
     })
-    (text, @clip_codec.read_public_html(html), calls)
+    (@utf8.decode_lossy(text), @clip_codec.read_public_html(html), calls)
   }
   let rich = Some(("👍é", "<b>👍é</b>"))
   assert_eq(from([rich]), ("👍é", "<b>👍é</b>", 2))
-  assert_eq(from([rich, Some(("b", ""))]), ("b", "", 2))
-  assert_eq(from([Some(("b", "")), rich]), ("👍é", "<b>👍é</b>", 3))
+  assert_eq(from([rich, Some(("bb", ""))]), ("bb", "", 2))
+  assert_eq(from([Some(("bb", "")), rich]), ("👍é", "<b>👍é</b>", 3))
   assert_eq(from([Some(("", "<i>a</i>"))]), ("", "<i>a</i>", 2))
   assert_eq(from([Some(("", ""))]), ("", "", 2))
   assert_eq(from([None]), ("", "", 1))

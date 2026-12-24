@@ -8,13 +8,13 @@
 let max_html_bytes : Int32 = 6100000
 
 ///|
-/// The text of the clipboard and the bytes of its HTML, from one call of the host, so that they are
-/// of one version. Each call of `read(buffer, size, max_html_bytes)` says how many bytes it has for
-/// both and fills the buffer when that has room for them, see `nb_host_clipboard_get_rich`. What
-/// was read before does not count.
+/// The UTF-16 text of the clipboard and the bytes of its HTML, from one call of the host, so that
+/// they are of one version. Each call of `read(buffer, size, max_html_bytes)` says how many bytes it
+/// has for both and fills the buffer when that has room for them, see `nb_host_clipboard_get_rich`.
+/// What was read before does not count.
 pub fn read_rich(
   read : (FixedArray[Byte], Int32, Int32) -> Int32,
-) -> (String, BytesView) {
+) -> (BytesView, BytesView) {
   let mut buffer : FixedArray[Byte] = []
   for _ in 0..<4 {
     let size = read(buffer, buffer.length(), max_html_bytes)
@@ -23,10 +23,10 @@ pub fn read_rich(
       buffer = FixedArray::make(size, b'\x00')
     } else if Bytes::from_array(buffer[:size]) is [u32le(units), .. rest] {
       let text = units.reinterpret_as_int() * 2
-      return (@utf16.decode_lossy(rest[:text], ignore_bom=true), rest[text:])
+      return (rest[:text], rest[text:])
     }
   }
-  ("", b"")
+  (b"", b"")
 }
 
 ///|

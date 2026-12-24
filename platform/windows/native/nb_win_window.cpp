@@ -114,6 +114,8 @@ SRWLOCK g_clip_lock = SRWLOCK_INIT;
 std::vector<uint16_t> g_clip_fallback;
 std::vector<uint8_t> g_clip_fallback_html;
 bool g_clip_fallback_valid = false;
+// The clipboard that the fallback stands for. Any write since then is newer.
+DWORD g_clip_fallback_seq = 0U;
 
 NbShellApp *nb_shell(NbWinAppContext *app) {
   if (app == nullptr) return nullptr;
@@ -1726,6 +1728,7 @@ static int32_t nb_write_clipboard(
   if (len < 0 || (len > 0 && utf16 == nullptr)) return 0;
   if (html_len < 0 || (html_len > 0 && html == nullptr)) return 0;
   bool ok = false;
+  DWORD seq = GetClipboardSequenceNumber();
   if (nb_open_clipboard()) {
     if (EmptyClipboard()) {
       // The richest format goes first. Without it the text is still a copy.
@@ -1736,6 +1739,7 @@ static int32_t nb_write_clipboard(
           CF_UNICODETEXT, utf16, static_cast<size_t>(len) * sizeof(wchar_t), sizeof(wchar_t));
     }
     CloseClipboard();
+    seq = GetClipboardSequenceNumber();
   }
   NbWinSrwWriteGuard g(&g_clip_lock);
   if (ok) {
@@ -1749,6 +1753,7 @@ static int32_t nb_write_clipboard(
     if (len > 0) g_clip_fallback.assign(utf16, utf16 + len);
     if (html_len > 0) g_clip_fallback_html.assign(html, html + html_len);
     g_clip_fallback_valid = true;
+    g_clip_fallback_seq = seq;
   }
   return ok || allow_fallback ? 1 : 0;
 }
@@ -1766,74 +1771,71 @@ int32_t nb_host_clipboard_set_rich(
   return nb_write_clipboard(utf16, len, html, html_len, true);
 }
 
-static int32_t nb_copy_html(const void *src, size_t size, uint8_t *out_bytes, int32_t cap) {
-  if (size > static_cast<size_t>(INT32_MAX)) return -1;
-  if (out_bytes != nullptr && cap > 0) {
-    const size_t n = (size < static_cast<size_t>(cap)) ? size : static_cast<size_t>(cap);
-    if (n > 0U) std::memcpy(out_bytes, src, n);
-  }
-  return static_cast<int32_t>(size);
-}
-
-int32_t nb_host_clipboard_get_html(uint8_t *out_bytes, int32_t cap) {
+// The text and the HTML of one version of the clipboard. HTML of more than `max_html` bytes is left
+// out, and none is asked for with 0. False when the clipboard cannot be read.
+static bool nb_read_clipboard(
+    std::vector<uint16_t> *text, std::vector<uint8_t> *html, size_t max_html) {
   {
     NbWinSrwReadGuard g(&g_clip_lock);
-    if (g_clip_fallback_valid) {
-      if (g_clip_fallback_html.empty()) return -1;
-      return nb_copy_html(
-          g_clip_fallback_html.data(), g_clip_fallback_html.size(), out_bytes, cap);
+    if (g_clip_fallback_valid && g_clip_fallback_seq == GetClipboardSequenceNumber()) {
+      *text = g_clip_fallback;
+      if (g_clip_fallback_html.size() <= max_html) *html = g_clip_fallback_html;
+      return true;
     }
   }
-  if (nb_html_format() == 0U || !nb_open_clipboard()) return -1;
-  int32_t result = -1;
-  HANDLE h = GetClipboardData(nb_html_format());
-  if (h != nullptr) {
-    const void *src = GlobalLock(h);
-    if (src != nullptr) {
-      result = nb_copy_html(src, GlobalSize(h), out_bytes, cap);
-      GlobalUnlock(h);
-    }
+  if (!nb_open_clipboard()) return false;
+  const auto read = [](UINT format, const auto &take) {
+    HANDLE h = (format != 0U) ? GetClipboardData(format) : nullptr;
+    const void *src = (h != nullptr) ? GlobalLock(h) : nullptr;
+    if (src == nullptr) return;
+    take(src, static_cast<size_t>(GlobalSize(h)));
+    GlobalUnlock(h);
+  };
+  read(CF_UNICODETEXT, [text](const void *src, size_t size) {
+    const uint16_t *units = static_cast<const uint16_t *>(src);
+    size_t n = 0U;
+    while (n < size / sizeof(uint16_t) && units[n] != 0U) n++;
+    text->assign(units, units + n);
+  });
+  if (max_html > 0U) {
+    read(nb_html_format(), [html, max_html](const void *src, size_t size) {
+      const uint8_t *bytes = static_cast<const uint8_t *>(src);
+      if (size <= max_html) html->assign(bytes, bytes + size);
+    });
   }
   CloseClipboard();
-  return result;
+  return true;
+}
+
+int32_t nb_host_clipboard_get_rich(uint8_t *out_bytes, int32_t cap, int32_t max_html) {
+  std::vector<uint16_t> text;
+  std::vector<uint8_t> html;
+  if (!nb_read_clipboard(&text, &html, max_html > 0 ? static_cast<size_t>(max_html) : 0U)) return -1;
+  const uint32_t units = static_cast<uint32_t>(text.size());
+  const size_t text_bytes = text.size() * sizeof(uint16_t);
+  const size_t total = sizeof(units) + text_bytes + html.size();
+  if (total > static_cast<size_t>(INT32_MAX)) return -1;
+  if (out_bytes != nullptr && cap >= static_cast<int32_t>(total)) {
+    std::memcpy(out_bytes, &units, sizeof(units));
+    if (!text.empty()) std::memcpy(out_bytes + sizeof(units), text.data(), text_bytes);
+    if (!html.empty()) {
+      std::memcpy(out_bytes + sizeof(units) + text_bytes, html.data(), html.size());
+    }
+  }
+  return static_cast<int32_t>(total);
 }
 
 int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16) {
-  {
-    NbWinSrwReadGuard g(&g_clip_lock);
-    if (g_clip_fallback_valid) {
-      const size_t n = g_clip_fallback.size();
-      if (n > static_cast<size_t>(INT32_MAX)) return -1;
-      if (out_utf16 != nullptr && cap_u16 > 0) {
-        const size_t c = (n < static_cast<size_t>(cap_u16)) ? n : static_cast<size_t>(cap_u16);
-        if (c > 0U) std::memcpy(out_utf16, g_clip_fallback.data(), c * sizeof(uint16_t));
-      }
-      return static_cast<int32_t>(n);
-    }
+  std::vector<uint16_t> text;
+  std::vector<uint8_t> html;
+  if (!nb_read_clipboard(&text, &html, 0U)) return -1;
+  const size_t n = text.size();
+  if (n > static_cast<size_t>(INT32_MAX)) return -1;
+  if (out_utf16 != nullptr && cap_u16 > 0) {
+    const size_t c = (n < static_cast<size_t>(cap_u16)) ? n : static_cast<size_t>(cap_u16);
+    if (c > 0U) std::memcpy(out_utf16, text.data(), c * sizeof(uint16_t));
   }
-  if (!nb_open_clipboard()) return -1;
-  int32_t result = 0;
-  HANDLE h = GetClipboardData(CF_UNICODETEXT);
-  if (h != nullptr) {
-    const wchar_t *src = static_cast<const wchar_t *>(GlobalLock(h));
-    if (src != nullptr) {
-      const size_t max_chars = GlobalSize(h) / sizeof(wchar_t);
-      size_t n = 0U;
-      while (n < max_chars && src[n] != L'\0') n++;
-      if (n > static_cast<size_t>(INT32_MAX)) {
-        result = -1;
-      } else {
-        if (out_utf16 != nullptr && cap_u16 > 0) {
-          const size_t c = (n < static_cast<size_t>(cap_u16)) ? n : static_cast<size_t>(cap_u16);
-          if (c > 0U) std::memcpy(out_utf16, src, c * sizeof(uint16_t));
-        }
-        result = static_cast<int32_t>(n);
-      }
-      GlobalUnlock(h);
-    }
-  }
-  CloseClipboard();
-  return result;
+  return static_cast<int32_t>(n);
 }
 
 int64_t nb_win_test_create_logical_window(

@@ -2149,23 +2149,49 @@ void test_silent_pump(int64_t app) {
   CHECK(nb_host_clipboard_get_utf16(back, 8) == 3 && back[1] == 0x00E9);
   // Text and HTML are one write, and a write of text alone leaves no HTML of the one before.
   const uint8_t html[4] = {'<', 'b', '>', 0xC3};
-  uint8_t html_back[16] = {};
-  CHECK(nb_host_clipboard_get_html(html_back, 16) == -1);
+  // The units of `clip` with their count, and then the HTML.
+  const uint8_t packed[14] = {3, 0, 0, 0, 'n', 0, 0xE9, 0, 'b', 0, '<', 'b', '>', 0xC3};
+  uint8_t rich[64] = {};
+  CHECK(nb_host_clipboard_get_rich(rich, 64, 32) == 10 && std::memcmp(rich, packed, 10) == 0);
   CHECK(nb_host_clipboard_set_rich(clip, 3, html, 4) == 1);
   // The system may round the size up. What is behind the bytes is zero.
-  CHECK(nb_host_clipboard_get_html(nullptr, 0) >= 4);
-  CHECK(nb_host_clipboard_get_html(html_back, 16) >= 4);
-  CHECK(std::memcmp(html_back, html, 4) == 0 && html_back[4] == 0);
+  const int32_t size = nb_host_clipboard_get_rich(nullptr, 0, 32);
+  CHECK(size >= 14 && size <= 64);
+  std::memset(rich, 0xAA, sizeof(rich));
+  CHECK(nb_host_clipboard_get_rich(rich, size - 1, 32) == size && rich[0] == 0xAA);
+  CHECK(nb_host_clipboard_get_rich(rich, 64, 32) == size && std::memcmp(rich, packed, 14) == 0);
+  CHECK(size == 14 || rich[14] == 0);
+  CHECK(nb_host_clipboard_get_rich(rich, 64, 3) == 10);
   CHECK(nb_host_clipboard_get_utf16(back, 8) == 3 && back[0] == 'n');
   CHECK(nb_host_clipboard_set_utf16(clip, 3) == 1);
-  CHECK(nb_host_clipboard_get_html(html_back, 16) == -1);
-  if (OpenClipboard(nullptr)) {
+  CHECK(nb_host_clipboard_get_rich(rich, 64, 32) == 10);
+  // Without a window of its own `SetClipboardData` fails.
+  HWND holder = CreateWindowExW(
+      0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+  CHECK(holder != nullptr);
+  if (OpenClipboard(holder)) {
     int32_t written = -1;
-    std::thread writer([&] { written = nb_host_clipboard_write_system_utf16(clip, 3); });
+    int32_t kept = -1;
+    std::thread writer([&] {
+      written = nb_host_clipboard_write_system_utf16(clip, 3);
+      kept = nb_host_clipboard_set_rich(clip, 3, html, 4);
+    });
     writer.join();
+    CHECK(written == 0 && kept == 1);
+    // A copy that the system did not take is what a paste gets until another app writes.
+    CHECK(nb_host_clipboard_get_rich(rich, 64, 32) == 14 && std::memcmp(rich, packed, 14) == 0);
+    HGLOBAL other = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 2 * sizeof(wchar_t));
+    CHECK(other != nullptr);
+    wchar_t *chars = static_cast<wchar_t *>(GlobalLock(other));
+    CHECK(chars != nullptr);
+    chars[0] = L'x';
+    GlobalUnlock(other);
+    CHECK(EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, other) != nullptr);
     CHECK(CloseClipboard());
-    CHECK(written == 0);
+    CHECK(nb_host_clipboard_get_rich(rich, 64, 32) == 6 && rich[0] == 1 && rich[4] == 'x');
+    CHECK(nb_host_clipboard_get_utf16(back, 8) == 1 && back[0] == 'x');
   }
+  CHECK(DestroyWindow(holder));
   nb_host_window_destroy(w);
 }
 

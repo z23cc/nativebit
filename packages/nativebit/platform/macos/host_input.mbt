@@ -75,10 +75,11 @@ extern "C" fn nb_host_clipboard_set_rich(
 
 ///|
 #borrow(out_bytes)
-extern "C" fn nb_host_clipboard_get_html(
+extern "C" fn nb_host_clipboard_get_rich(
   out_bytes : FixedArray[Byte],
   cap : Int32,
-) -> Int32 = "nb_host_clipboard_get_html"
+  max_html : Int32,
+) -> Int32 = "nb_host_clipboard_get_rich"
 
 ///|
 /// Monotonic per-window IME edit sequence incremented synchronously on each host IME callback.
@@ -290,9 +291,10 @@ pub fn clipboard_set_rich(text : String, html : String) -> Bool {
 }
 
 ///|
-/// The HTML there. "" for none and for more than a paste takes.
-pub fn clipboard_get_html() -> String {
-  @clip_codec.read_public_html(
-    @clip_codec.read_bytes((buf, cap) => nb_host_clipboard_get_html(buf, cap)),
-  )
+/// The text there and its HTML, "" for none and for more than a paste takes.
+pub fn clipboard_get_rich() -> (String, String) {
+  let (text, html) = @clip_codec.read_rich((buf, cap, max) => {
+    nb_host_clipboard_get_rich(buf, cap, max)
+  })
+  (text, @clip_codec.read_public_html(html))
 }

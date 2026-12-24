@@ -273,11 +273,14 @@ int32_t nb_host_ime_spill_take(
 // Synchronous UTF-16 clipboard (active when NB_SHELLCAP_SYNC_CLIPBOARD is set)
 int32_t nb_host_clipboard_set_utf16(const uint16_t *utf16, int32_t len);
 int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
-// Text and its HTML as one write, and the HTML that is there: the bytes of `public.html` on macOS
-// and of `HTML Format` on Windows. Returns their count, also when `cap` is less, and -1 for none.
+// Text and its HTML as one write and as one read. The HTML is the bytes of `public.html` on macOS
+// and of `HTML Format` on Windows. A read gives both of one version of the clipboard: the count of
+// UTF-16 units as u32 LE, the units, and the HTML, which is left out when it has more than
+// `max_html` bytes or is only a part of what is there. Returns the count of all bytes and writes
+// them only when `cap` has room for all. -1 when the clipboard cannot be read.
 int32_t nb_host_clipboard_set_rich(
     const uint16_t *utf16, int32_t len, const uint8_t *html, int32_t html_len);
-int32_t nb_host_clipboard_get_html(uint8_t *out_bytes, int32_t cap);
+int32_t nb_host_clipboard_get_rich(uint8_t *out_bytes, int32_t cap, int32_t max_html);
 
 // On-demand NBAX v1 accessibility bridge
 int32_t nb_host_window_ax_is_active(int64_t window_handle);

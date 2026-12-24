@@ -74,8 +74,9 @@ pub impl SignalWindowPort for NativeWindow with fn write_clip(_, clip) {
 }
 
 ///|
-pub impl SignalWindowPort for NativeWindow with fn read_clipboard_html(_) {
-  clipboard_get_html()
+pub impl SignalWindowPort for NativeWindow with fn read_clip(_) {
+  let (text, html) = clipboard_get_rich()
+  { text, html, }
 }
 
 ///|

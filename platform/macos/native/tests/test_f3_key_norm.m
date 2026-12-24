@@ -246,6 +246,81 @@ static void test_pointer_leave(void) {
   assert(read_u16_le(buf + 64) == 4U && read_u32_le(buf + 80) == 2U);
 }
 
+// A pasteboard that another app writes to right after its text was read for the first time.
+@interface NbBusyPasteboard : NSObject
+@property(nonatomic, strong) NSPasteboard *board;
+@property(nonatomic, copy) void (^interfere)(void);
+@end
+
+@implementation NbBusyPasteboard
+- (NSInteger)changeCount {
+  return self.board.changeCount;
+}
+- (NSArray<NSPasteboardItem *> *)pasteboardItems {
+  return self.board.pasteboardItems;
+}
+- (NSString *)stringForType:(NSPasteboardType)type {
+  NSString *text = [self.board stringForType:type];
+  void (^interfere)(void) = self.interfere;
+  self.interfere = nil;
+  if (interfere != nil) interfere();
+  return text;
+}
+@end
+
+// The text and the HTML that one read gives, with " | " between them.
+static NSString *rich_of(id pb, int32_t max_html) {
+  uint8_t out[256];
+  const int32_t size = nb_pasteboard_get_rich(pb, out, (int32_t)sizeof(out), max_html);
+  assert(size >= 4 && size <= (int32_t)sizeof(out));
+  uint32_t units = 0;
+  memcpy(&units, out, 4);
+  const size_t html = 4 + units * 2;
+  return [NSString stringWithFormat:@"%@ | %@",
+      [[NSString alloc] initWithBytes:out + 4 length:units * 2
+                             encoding:NSUTF16LittleEndianStringEncoding],
+      [[NSString alloc] initWithBytes:out + html length:(size_t)size - html
+                             encoding:NSUTF8StringEncoding]];
+}
+
+static NSPasteboardItem *clip_item(NSString *text, NSString *html) {
+  NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
+  if (text != nil) [item setString:text forType:NSPasteboardTypeString];
+  if (html != nil) [item setString:html forType:NSPasteboardTypeHTML];
+  return item;
+}
+
+// One read gives the text and the HTML of one version, and HTML only when it is all of that.
+static void test_rich_pasteboard(void) {
+  NSPasteboard *pb = [NSPasteboard pasteboardWithUniqueName];
+  void (^put)(NSArray *) = ^(NSArray *items) {
+    [pb clearContents];
+    assert([pb writeObjects:items]);
+  };
+  put(@[ clip_item(@"中🚀", @"<b>中🚀</b>") ]);
+  assert([rich_of(pb, 100) isEqualToString:@"中🚀 | <b>中🚀</b>"]);
+  assert([rich_of(pb, 3) isEqualToString:@"中🚀 | "]);
+  uint8_t few[32];
+  memset(few, 0xAA, sizeof(few));
+  assert(nb_pasteboard_get_rich(pb, NULL, 0, 100) == 24);
+  assert(nb_pasteboard_get_rich(pb, few, 23, 100) == 24 && few[0] == 0xAA);
+  assert(nb_pasteboard_get_rich(pb, few, 24, 100) == 24 && few[24] == 0xAA);
+  put(@[ clip_item(@"first", nil), clip_item(@"second", @"<b>second</b>") ]);
+  assert([rich_of(pb, 100) isEqualToString:@"first\nsecond | "]);
+  put(@[ clip_item(nil, @"<b>a</b>") ]);
+  assert([rich_of(pb, 100) isEqualToString:@" | <b>a</b>"]);
+
+  put(@[ clip_item(@"old", @"<b>old</b>") ]);
+  NbBusyPasteboard *busy = [[NbBusyPasteboard alloc] init];
+  busy.board = pb;
+  busy.interfere = ^{ put(@[ clip_item(@"new", nil) ]); };
+  assert([rich_of(busy, 100) isEqualToString:@"new | "]);
+  put(@[ clip_item(@"old", nil) ]);
+  busy.interfere = ^{ put(@[ clip_item(@"new", @"<b>new</b>") ]); };
+  assert([rich_of(busy, 100) isEqualToString:@"new | <b>new</b>"]);
+  [pb releaseGlobally];
+}
+
 static void test_file_drop(void) {
   NbAppContext *app = make_test_app();
   NbWindowContext *ctx = make_test_window_ctx(app);
@@ -2291,6 +2366,7 @@ int main(void) {
       nb_host_app_destroy(app);
     }
     test_file_drop();
+    test_rich_pasteboard();
     test_native_close_request();
     test_native_toolbar();
     test_display_options_wake();

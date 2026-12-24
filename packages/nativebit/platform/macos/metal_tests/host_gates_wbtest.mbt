@@ -1632,12 +1632,12 @@ test "Phase 2 P2.1 exit gates: NSTextInputClient mirror & KeyInterp wire round-t
   )
   assert_eq(@macos_host.test_clipboard_get_text(), sample_clip)
   assert_eq(
-    @macos_host.test_clipboard_get_html(),
-    "<meta charset=\"utf-8\"><b>中文 🚀</b>",
+    @macos_host.test_clipboard_get_rich(),
+    (sample_clip, "<meta charset=\"utf-8\"><b>中文 🚀</b>"),
   )
   assert_true(@macos_host.test_clipboard_set_text(""))
   assert_eq(@macos_host.test_clipboard_get_text(), "")
-  assert_eq(@macos_host.test_clipboard_get_html(), "")
+  assert_eq(@macos_host.test_clipboard_get_rich(), ("", ""))
 
   win.destroy()
   app.destroy()

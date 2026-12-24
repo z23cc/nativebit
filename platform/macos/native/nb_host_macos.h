@@ -100,7 +100,7 @@ int32_t nb_host_test_clipboard_set_utf16(const uint16_t *utf16, int32_t len);
 int32_t nb_host_test_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
 int32_t nb_host_test_clipboard_set_rich(
     const uint16_t *utf16, int32_t len, const uint8_t *html, int32_t html_len);
-int32_t nb_host_test_clipboard_get_html(uint8_t *out_bytes, int32_t cap);
+int32_t nb_host_test_clipboard_get_rich(uint8_t *out_bytes, int32_t cap, int32_t max_html);
 int32_t nb_host_test_ime_matches(int64_t window_handle, uint32_t session_id,
                                  const uint16_t *text, int32_t len, int32_t caret);
 int32_t nb_host_test_simulate_ime_session(int64_t window_handle);

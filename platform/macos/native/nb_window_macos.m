@@ -4163,13 +4163,40 @@ static int32_t nb_pasteboard_set_utf16(NSPasteboard *pb, const uint16_t *utf16, 
   return nb_pasteboard_set_rich(pb, utf16, len, NULL, 0);
 }
 
-static int32_t nb_pasteboard_get_html(NSPasteboard *pb, uint8_t *out_bytes, int32_t cap) {
-  NSData *data = [pb dataForType:NSPasteboardTypeHTML];
-  if (data == nil || data.length > (NSUInteger)INT32_MAX) return -1;
-  if (out_bytes != NULL && cap > 0) {
-    [data getBytes:out_bytes length:MIN(data.length, (NSUInteger)cap)];
+static int32_t nb_pasteboard_get_rich(
+    NSPasteboard *pb, uint8_t *out_bytes, int32_t cap, int32_t max_html) {
+  if (pb == nil) return -1;
+  NSString *text = nil;
+  NSData *html = nil;
+  // Another app can write between two reads.
+  for (int32_t i = 0; i < 4; i++) {
+    const NSInteger version = pb.changeCount;
+    text = [pb stringForType:NSPasteboardTypeString];
+    // The text is that of all items, and the HTML of one.
+    NSPasteboardItem *only = nil;
+    NSUInteger items = 0;
+    for (NSPasteboardItem *item in pb.pasteboardItems) {
+      if ([item availableTypeFromArray:@[ NSPasteboardTypeHTML, NSPasteboardTypeString ]] != nil) {
+        only = item;
+        items++;
+      }
+    }
+    html = (items == 1) ? [only dataForType:NSPasteboardTypeHTML] : nil;
+    if (pb.changeCount == version) break;
+    html = nil;
   }
-  return (int32_t)data.length;
+  const NSUInteger html_len = (html.length <= (NSUInteger)MAX(max_html, 0)) ? html.length : 0;
+  const NSUInteger text_bytes = text.length * sizeof(unichar);
+  const NSUInteger total = sizeof(uint32_t) + text_bytes + html_len;
+  if (total > (NSUInteger)INT32_MAX) return -1;
+  if (out_bytes != NULL && cap >= (int32_t)total) {
+    const uint32_t units = (uint32_t)text.length;
+    memcpy(out_bytes, &units, sizeof(units));
+    [text getCharacters:(unichar *)(void *)(out_bytes + sizeof(units))
+                  range:NSMakeRange(0, text.length)];
+    [html getBytes:out_bytes + sizeof(units) + text_bytes length:html_len];
+  }
+  return (int32_t)total;
 }
 
 static int32_t nb_pasteboard_get_utf16(NSPasteboard *pb, uint16_t *out_utf16, int32_t cap_u16) {
@@ -4209,9 +4236,9 @@ int32_t nb_host_clipboard_set_rich(
   }
 }
 
-int32_t nb_host_clipboard_get_html(uint8_t *out_bytes, int32_t cap) {
+int32_t nb_host_clipboard_get_rich(uint8_t *out_bytes, int32_t cap, int32_t max_html) {
   @autoreleasepool {
-    return nb_pasteboard_get_html([NSPasteboard generalPasteboard], out_bytes, cap);
+    return nb_pasteboard_get_rich([NSPasteboard generalPasteboard], out_bytes, cap, max_html);
   }
 }
 
@@ -4223,10 +4250,10 @@ int32_t nb_host_test_clipboard_set_rich(
   }
 }
 
-int32_t nb_host_test_clipboard_get_html(uint8_t *out_bytes, int32_t cap) {
+int32_t nb_host_test_clipboard_get_rich(uint8_t *out_bytes, int32_t cap, int32_t max_html) {
   @autoreleasepool {
     NSPasteboard *pb = [NSPasteboard pasteboardWithName:@"z23cc.nativebit.test.pasteboard"];
-    return nb_pasteboard_get_html(pb, out_bytes, cap);
+    return nb_pasteboard_get_rich(pb, out_bytes, cap, max_html);
   }
 }
 

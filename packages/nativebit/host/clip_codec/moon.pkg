@@ -1,7 +1,9 @@
 import {
+  "moonbitlang/core/encoding/utf16",
   "moonbitlang/core/encoding/utf8",
 }
 
 import {
+  "moonbitlang/core/encoding/utf16",
   "moonbitlang/core/encoding/utf8",
 } for "test"

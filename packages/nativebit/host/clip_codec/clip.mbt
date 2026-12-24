@@ -3,19 +3,30 @@
 /// in it is taken for true.
 
 ///|
-/// The most bytes that a host copies out of the clipboard: enough for the HTML of a paste in UTF-8
-/// and what is around it.
-let max_bytes : Int32 = 6100000
+/// The most bytes of HTML that a host copies out of the clipboard: enough for that of a paste in
+/// UTF-8 and what is around it.
+let max_html_bytes : Int32 = 6100000
 
 ///|
-/// What `read` copies out of the clipboard into a buffer of the size that it is given. It says how
-/// many bytes there are, or -1. None when they are too many, or others than a moment ago.
-pub fn read_bytes(read : (FixedArray[Byte], Int32) -> Int32) -> Bytes {
-  let size = read([], 0)
-  guard size > 0 && size <= max_bytes else { return b"" }
-  let buffer = FixedArray::make(size, b'\x00')
-  guard read(buffer, size) == size else { return b"" }
-  Bytes::from_array(buffer[:])
+/// The text of the clipboard and the bytes of its HTML, from one call of the host, so that they are
+/// of one version. Each call of `read(buffer, size, max_html_bytes)` says how many bytes it has for
+/// both and fills the buffer when that has room for them, see `nb_host_clipboard_get_rich`. What
+/// was read before does not count.
+pub fn read_rich(
+  read : (FixedArray[Byte], Int32, Int32) -> Int32,
+) -> (String, BytesView) {
+  let mut buffer : FixedArray[Byte] = []
+  for _ in 0..<4 {
+    let size = read(buffer, buffer.length(), max_html_bytes)
+    guard size >= 4 else { break }
+    if size > buffer.length() {
+      buffer = FixedArray::make(size, b'\x00')
+    } else if Bytes::from_array(buffer[:size]) is [u32le(units), .. rest] {
+      let text = units.reinterpret_as_int() * 2
+      return (@utf16.decode_lossy(rest[:text], ignore_bom=true), rest[text:])
+    }
+  }
+  ("", b"")
 }
 
 ///|

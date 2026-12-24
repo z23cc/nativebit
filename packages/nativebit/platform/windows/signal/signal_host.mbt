@@ -107,10 +107,9 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn write_clip(
 }
 
 ///|
-pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn read_clipboard_html(
-  _,
-) {
-  @win.clipboard_get_html()
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn read_clip(_) {
+  let (text, html) = @win.clipboard_get_rich()
+  { text, html, }
 }
 
 ///|

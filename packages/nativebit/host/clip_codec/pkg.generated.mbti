@@ -2,11 +2,11 @@
 package "z23cc/nativebit/host/clip_codec"
 
 // Values
-pub fn read_bytes((FixedArray[Byte], Int32) -> Int32) -> Bytes
-
 pub fn read_cf_html(BytesView) -> String
 
 pub fn read_public_html(BytesView) -> String
+
+pub fn read_rich((FixedArray[Byte], Int32, Int32) -> Int32) -> (String, BytesView)
 
 pub fn write_cf_html(String) -> Bytes
 

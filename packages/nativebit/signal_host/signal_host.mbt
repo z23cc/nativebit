@@ -28,8 +28,9 @@ pub(open) trait SignalWindowPort {
   fn read_clipboard(Self) -> String
   /// Puts text and its HTML there as one. Without it only the text goes.
   fn write_clip(Self, @signal.Clip) -> Unit = _
-  /// The HTML there, up to `@signal.max_clip_html`. "" for none and for more.
-  fn read_clipboard_html(Self) -> String = _
+  /// The text there and its HTML as one read, for a field that takes both. Without it only the text
+  /// comes.
+  fn read_clip(Self) -> @signal.Clip = _
   /// Whether an assistive client is reading the window's AX tree. A query
   /// with no side effect.
   fn ax_active(Self) -> Bool
@@ -87,8 +88,8 @@ impl SignalWindowPort with fn write_clip(self, clip) {
 }
 
 ///|
-impl SignalWindowPort with fn read_clipboard_html(_) {
-  ""
+impl SignalWindowPort with fn read_clip(self) {
+  @signal.Clip::text(self.read_clipboard())
 }
 
 ///|
@@ -308,8 +309,7 @@ pub fn SignalHost::new(
   host
   .driver()
   .set_clipboard_reader(Some(() => window.read_clipboard()), rich=() => {
-    text: window.read_clipboard(),
-    html: window.read_clipboard_html(),
+    window.read_clip()
   })
   // The window's file events live in its own session (rule K). A driver drives one window at
   // a time: `bind_window` before the window shows reports a second one as an error.

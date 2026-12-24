@@ -44,19 +44,37 @@ test "a wrong header gives nothing, so that the text is pasted" {
 }
 
 ///|
-test "a host copies nothing out that is too large or changes meanwhile" {
-  let from = (sizes : Array[Int32]) => {
+test "text and HTML of a clipboard that changes are of one version" {
+  // The version that each call of the host finds. The last one stays.
+  let from = (versions : Array[(String, String)?]) => {
     let mut calls = 0
-    let bytes = @clip_codec.read_bytes((_, _) => {
+    let (text, html) = @clip_codec.read_rich((buffer, cap, _) => {
       calls += 1
-      sizes[calls - 1]
+      match versions[calls.min(versions.length()) - 1] {
+        None => -1
+        Some((text, html)) => {
+          let units = @utf16.encode(text)
+          let count = [units.length() / 2, 0, 0, 0].map(n => n.to_byte())
+          let all = Bytes::from_array(count) + units + @utf8.encode(html)
+          if all.length() <= cap {
+            for i, byte in all {
+              buffer[i] = byte
+            }
+          }
+          all.length()
+        }
+      }
     })
-    (bytes.length(), calls)
+    (text, @clip_codec.read_public_html(html), calls)
   }
-  assert_eq(from([3, 3]), (3, 2))
-  assert_eq(from([3, 4]), (0, 2))
-  assert_eq(from([-1]), (0, 1))
-  assert_eq(from([50000000]), (0, 1))
+  let rich = Some(("👍é", "<b>👍é</b>"))
+  assert_eq(from([rich]), ("👍é", "<b>👍é</b>", 2))
+  assert_eq(from([rich, Some(("b", ""))]), ("b", "", 2))
+  assert_eq(from([Some(("b", "")), rich]), ("👍é", "<b>👍é</b>", 3))
+  assert_eq(from([Some(("", "<i>a</i>"))]), ("", "<i>a</i>", 2))
+  assert_eq(from([Some(("", ""))]), ("", "", 2))
+  assert_eq(from([None]), ("", "", 1))
+  assert_eq(from([rich, None]), ("", "", 2))
 }
 
 ///|

@@ -41,6 +41,10 @@ pub let web_host_caps : UInt32
 // Errors
 
 // Types and methods
+type WebEffectPort
+pub fn WebEffectPort::new() -> Self
+pub impl @engine.EffectPort for WebEffectPort
+
 type WebHostOutbound
 pub fn WebHostOutbound::discard_ime_count(Self) -> Int32
 pub fn WebHostOutbound::has_marked(Self) -> Bool

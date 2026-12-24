@@ -305,6 +305,9 @@ jobs:
       - name: Decode the catalog video in WebKit
         run: node bench/web/verify_video.mjs
 
+      - name: Compare effects with the CPU version in WebKit
+        run: node bench/web/verify_effects.mjs
+
       - name: Upload tested Web workbench for Safari acceptance
         uses: actions/upload-artifact@v4
         with:
@@ -511,6 +514,9 @@ jobs:
 
       - name: Decode the catalog video
         run: node bench/web/verify_video.mjs
+
+      - name: Compare effects with the CPU version
+        run: node bench/web/verify_effects.mjs
 
       - name: Verify Explorer
         run: python3 -B scripts/test_explorer.py ExplorerTests.test_web_explorer -v

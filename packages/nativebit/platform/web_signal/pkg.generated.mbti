@@ -95,7 +95,7 @@ pub fn[A] SignalWebEntry::push_window_focus(Self[A], Bool) -> Unit
 pub fn[A] SignalWebEntry::stat(Self[A], Int32) -> Int32
 pub fn[A] SignalWebEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebEntry::sync_input(Self[A], Double) -> Int32
-pub fn[A] SignalWebEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, images? : &@engine.ImagePort) -> Self[A]
+pub fn[A] SignalWebEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, images? : &@engine.ImagePort, effects? : &@engine.EffectPort) -> Self[A]
 
 type SignalWebExtEntry[A]
 pub fn[A] SignalWebExtEntry::bind_host_views(Self[A], (A) -> @signal.HostViews) -> Unit
@@ -108,7 +108,7 @@ pub fn[A] SignalWebExtEntry::new((A) -> @runtime_abi.RuntimeHost, (A) -> @signal
 pub fn[A] SignalWebExtEntry::stat(Self[A], Int32) -> Int32
 pub fn[A] SignalWebExtEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebExtEntry::surface_dirty(Self[A]) -> Unit
-pub fn[A] SignalWebExtEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, (A) -> @signal.WorkbenchExt, images? : &@engine.ImagePort) -> Self[A]
+pub fn[A] SignalWebExtEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, (A) -> @signal.WorkbenchExt, images? : &@engine.ImagePort, effects? : &@engine.EffectPort) -> Self[A]
 
 type WebJsBundlePort
 pub fn WebJsBundlePort::app_js_calls(Self) -> Int32

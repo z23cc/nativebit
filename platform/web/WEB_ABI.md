@@ -624,3 +624,20 @@ above zero. The fill of that quad is `bg`, which a blur replaces.
   browser has no canvas or memory for.
 - No entry is sent for a panel whose source touches a view of section 15: the
   packet holds a hole there and not what the view shows.
+
+## 17. Optional effects
+
+An entry that links [`WebEffectPort`](../../packages/nativebit/platform/web_core/effect_port.mbt)
+needs the [effect adapter](effects.mjs): `connectEffects` from `./js/effects.mjs`,
+passed to `startApp` as the decoder of section 11 is. It draws with one WebGL 2
+context into canvases the app created, so a packet shows an effect as any other
+surface. An entry kind of its own would come with an effect that reads what lies
+behind it: kind `6` and capability bit `7` (`128`) stay free for that.
+
+| Import | Contract |
+|---|---|
+| `effect_open(source: String) -> UInt32` | Start to compile what [`Effect::source`](../../packages/nativebit/effect/effect.mbt) answers and return an id above zero. `0` without WebGL 2. |
+| `effect_state(id: UInt32) -> Int32` | `0` compiling, or waiting for a lost context to come back, `1` ready, `2` refused. A change requests a frame. |
+| `effect_reason(id: UInt32) -> String` | What the compiler said about a refused program, at most 500 code units. |
+| `effect_draw(id: UInt32, surface_id: UInt32, surface_gen: UInt32, block_u16: String) -> Int32` | Fill the surface. `block_u16` packs the `f32` values of `Effect::block`, at most 64. Return `0` when nothing was drawn. |
+| `effect_close(id: UInt32) -> Unit` | Free the program, also while it compiles. |

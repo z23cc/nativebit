@@ -85,3 +85,11 @@ values are (246, 188, 137), (255, 246, 201) and (35, 72, 92). The tolerance
 is 12 per channel for YUV conversion and browser color management (WebKit
 varied by up to 10). Alpha must be 255. A limited-range white or a second
 sRGB conversion falls outside these bounds.
+
+## Effects
+
+Run `node bench/web/verify_effects.mjs` to draw the fixed and random programs of
+`packages/nativebit/effect/samples` with WebGL in Chromium and WebKit and compare
+every pixel with the CPU version. It then takes the WebGL context and the canvases
+away from a window, and runs one without WebGL 2. A browser that has no WebGL 2
+to begin with fails the suite.

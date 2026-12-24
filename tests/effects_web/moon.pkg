@@ -1,0 +1,16 @@
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/effect",
+  "z23cc/nativebit/effect/samples",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/platform/web_core",
+}
+
+supported_targets = "wasm-gc"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "wasm-gc": { "use-js-builtin-string": true } },
+)

@@ -13,14 +13,17 @@ priv struct SurfaceLoan {
 /// `SignalWebEntry::new` for an app that shows canvases, images or icons.
 /// `images` decodes image files: `@web_core.WebImagePort::new()` in a page that
 /// calls `connectImages`. Without it `Ui::image` shows its placeholder.
+/// `effects` draws `Ui::effect`: `@web_core.WebEffectPort::new()` in a page that
+/// calls `connectEffects`. Without it an effect shows its `paint`.
 pub fn[A] SignalWebEntry::with_surfaces(
   host : (A) -> @runtime_abi.RuntimeHost,
   images? : &@engine.ImagePort,
+  effects? : &@engine.EffectPort,
 ) -> SignalWebEntry[A] {
   let self = SignalWebEntry::new(host)
   let icons = @web.WebIconPort::new()
   self.on_session = web => {
-    web.lend_surfaces(icons, images)
+    web.lend_surfaces(icons, images, effects)
     web.flush = Some((web, vw, vh, scale) => {
       web.host.flush_ext(
         web.shaper,
@@ -47,17 +50,18 @@ pub fn[A] SignalWebEntry::with_surfaces(
 
 ///|
 /// `SignalWebExtEntry::new` for an app that shows canvases or images besides
-/// what its own extension draws. `images` is that of
+/// what its own extension draws. `images` and `effects` are those of
 /// `SignalWebEntry::with_surfaces`.
 pub fn[A] SignalWebExtEntry::with_surfaces(
   host : (A) -> @runtime_abi.RuntimeHost,
   ext : (A) -> @signal.WorkbenchExt,
   images? : &@engine.ImagePort,
+  effects? : &@engine.EffectPort,
 ) -> SignalWebExtEntry[A] {
   let self = SignalWebExtEntry::new(host, ext)
   let on_session = self.entry.on_session
   self.entry.on_session = web => {
-    web.lend_surfaces(self.icons, images)
+    web.lend_surfaces(self.icons, images, effects)
     on_session(web)
   }
   self
@@ -85,6 +89,7 @@ fn SignalWebDriver::lend_surfaces(
   self : SignalWebDriver,
   icons : @web.WebIconPort,
   images : &@engine.ImagePort?,
+  effects : &@engine.EffectPort?,
 ) -> Unit {
   let d = self.driver()
   self.loan = Some({
@@ -101,6 +106,7 @@ fn SignalWebDriver::lend_surfaces(
         caps=@web.web_host_caps,
         icons~,
         images?,
+        effects?,
         reduced_motion=@web.prefers_reduced_motion,
         reduced_transparency=@web.prefers_reduced_transparency,
         frame_cost_ms=@web.frame_cost_ms,

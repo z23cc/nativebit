@@ -1,0 +1,63 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/hardware"
+
+import {
+  "z23cc/nativebit/signal",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+type Decoder
+pub fn Decoder::feed(Self, Double, Byte) -> MidiEvent?
+pub fn Decoder::new(sysex? : Bool) -> Self
+
+#derive(Eq)
+pub(all) struct Endpoint {
+  id : String
+  name : String
+  input : Bool
+}
+
+#derive(Eq)
+pub(all) enum Failure {
+  Unsupported
+  Denied
+  Disconnected
+  Invalid
+  Busy
+  Closed
+  Overflow(Int32)
+}
+
+pub(all) struct Link {
+  take : () -> (Int32, Double, Bytes)?
+  send : (Int32, Bytes, Double) -> Bool
+  close : (Int32) -> Unit
+}
+
+type Midi
+pub fn Midi::close(Self) -> Unit
+pub fn Midi::open(Self, Endpoint) -> Result[Unit, Failure]
+pub fn Midi::send(Self, Bytes, at_ms? : Double) -> Result[Unit, Failure]
+pub fn Midi::step(Self, (MidiEvent) -> Unit) -> Unit
+
+#derive(Eq)
+pub(all) enum MidiEvent {
+  Ports(Array[Endpoint])
+  Opened
+  Message(Double, Bytes)
+  Error(Failure)
+}
+
+pub(all) struct Port {
+  start : (Int32, String, Int32) -> Link?
+  now_ms : () -> Double
+}
+pub fn Port::midi(Self, @signal.Scope, sysex? : Bool) -> Result[Midi, Failure]
+
+// Type aliases
+
+// Traits

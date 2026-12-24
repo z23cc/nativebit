@@ -485,6 +485,7 @@ jobs:
           NATIVEBIT_TEST_WEB: "1"
         run: |
           node platform/web/js/test_explorer_files.mjs
+          node --test platform/web/js/test_hardware.mjs
           python3 -B scripts/test_explorer.py ExplorerTests.test_web_explorer -v
 
       - name: Check streamed OPFS files in WebKit
@@ -682,6 +683,7 @@ jobs:
             packages/nativebit/platform/web_signal
             packages/nativebit/platform/web_http
             packages/nativebit/platform/web_sound
+            packages/nativebit/platform/web_hardware
             packages/nativebit/platform/web_services/files
             packages/nativebit/platform/web_services/history
             packages/nativebit/platform/web_services/spelling

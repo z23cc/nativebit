@@ -409,6 +409,20 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       d.note(sc, body, () => preview.get())
     },
   )
+  d.section(sc, page, "MIDI", "Simulated input. No device required.", body => {
+    let parser = @hardware.Decoder::new()
+    let value = sc.signal(0)
+    d.ui.button(sc, d.line(sc, body), 31396UL, () => "Move dial", () => {
+      let pos = (value.get() + 16) % 128
+      for b in [b'\xb0', b'\x01', pos.to_byte()] {
+        if parser.feed(0, b) is Some(Message(_, msg)) {
+          value.set(msg[2].to_int())
+        }
+      }
+    })
+    |> ignore
+    d.note(sc, body, () => "Controller 1 · \{value.get()}")
+  })
 }
 
 ///|

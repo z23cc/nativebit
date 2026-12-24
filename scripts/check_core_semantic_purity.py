@@ -36,6 +36,7 @@ PURE_PACKAGES = (
     f"{SDK}/host/dialog_codec",
     f"{SDK}/task",
     f"{SDK}/sound",
+    f"{SDK}/hardware",
     f"{SDK}/services",
     f"{SDK}/services/links",
     f"{SDK}/services/launch",

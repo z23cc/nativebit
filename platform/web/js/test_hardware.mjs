@@ -1,0 +1,73 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { connectHardware } from "../hardware.mjs";
+
+function setup(navigator) {
+  const app={canvas:{ownerDocument:{defaultView:{navigator}}}};
+  let wakes=0;
+  const host=connectHardware({...app,wake(){wakes++;}});
+  const a=host.imports;
+  return {a,wakes:()=>wakes,host,read(h){
+    const str=a.hw_read(h);
+    if (!str) return null;
+    return [str.charCodeAt(0)-16,a.hw_meta(h),Uint8Array.from(str.slice(1),c=>c.charCodeAt(0))];
+  }};
+}
+const tick=()=>new Promise(r=>setImmediate(r));
+test("no implicit permission, one wake per batch, preserve releases and report discarded input",async()=>{
+  let count=0;
+  const p={id:"A",name:"Controller",type:"input",async open(){count++},async close(){count--}};
+  const access=Object.assign(new EventTarget(),{inputs:new Map([["A",p]]),outputs:new Map()});
+  const requests=[];
+  const {a,wakes,read}=setup({async requestMIDIAccess(o){requests.push(o);return access}});
+  assert.deepEqual(requests,[]);
+  const h=a.hw_start(1);
+  await tick();
+  assert.deepEqual(requests,[{sysex:false}]);
+  assert.equal(new TextDecoder().decode(read(h)[2]),"IA\tController");
+  assert.equal(count,0);
+  assert.equal(a.hw_send(h,1,"A",1),1);
+  await tick();
+  assert.equal(read(h)[0],2);
+  const now=wakes(), emit=(...bytes)=>p.onmidimessage({data:Uint8Array.from(bytes),timeStamp:performance.now()-35});
+  emit(128,0,0);
+  for(let i=0;i<260;i++) emit(176,1,i&127);
+  emit(144,0,0);
+  assert.equal(wakes(),now+1);
+  assert.deepEqual(read(h).slice(0,2),[4,6]);
+  const first=read(h);
+  assert.ok(first[1]>=34);
+  assert.equal(first[2][0],128);
+  assert.equal(read(h)[2][2],6);
+  for(let i=0;i<253;i++) read(h);
+  assert.equal(read(h)[2][0],144);
+  p.state="disconnected";
+  access.dispatchEvent(new Event("statechange"));
+  assert.equal(read(h)[0],1);
+  assert.equal(read(h)[0],-1);
+  a.hw_close(h,0);
+  assert.equal(count,0);
+  assert.equal(p.onmidimessage,null);
+});
+test("scheduled output clears before releasing used channels, denied and late grants stay closed",async()=>{
+  const turns=[];
+  const p={type:"output",id:"O",async open(){},send(b,t){turns.push([[...b],t])},clear(){turns.push("clear")},async close(){turns.push("close")}};
+  const access=Object.assign(new EventTarget(),{outputs:new Map([["O",p]]),inputs:new Map()});
+  const {a,read}=setup({async requestMIDIAccess({sysex}){if(!sysex)throw Error();return access}});
+  const denied=a.hw_start(1);
+  await tick();
+  assert.equal(read(denied)[0],-2);
+  const h=a.hw_start(2);
+  await tick();
+  a.hw_send(h,2,"O",1);
+  await tick();
+  const t=performance.now();
+  assert.equal(a.hw_send(h,0,"\xF8",1,40),1);
+  a.hw_close(h,4);
+  assert.ok(turns[0][1]>=t+40);
+  assert.deepEqual(turns.slice(1),["clear",[[178,123,0],undefined],"close"]);
+  const late=a.hw_start(2);
+  a.hw_close(late,0);
+  await tick();
+  assert.equal(setup({}).a.hw_start(1),0);
+});

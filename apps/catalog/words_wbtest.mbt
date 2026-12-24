@@ -739,6 +739,7 @@ test "only application text remains in Latin script across the catalog" {
       #|The colors come from the theme. It is drawn at half the size and 30 times a second.
       #|It does not read the time, so it is drawn when an input changes and costs nothing between.
       #|== system ==
+      #|MIDI
       #|Mute
       #|Next
       #|Play
@@ -759,6 +760,7 @@ test "only application text remains in Latin script across the catalog" {
       #|#2786da
       #|Seconds
       #|Open URL
+      #|Move dial
       #|Next word
       #|Open file
       #|Tray icon
@@ -781,6 +783,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Keyboard closes
       #|System services
       #|Choose an action
+      #|Controller 1 · 0
       #|Check destination
       #|Download redirect
       #|No pending update
@@ -796,6 +799,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Top 0 · bottom 0 · keyboard 0
       #|Silent simulation · 12 seconds
       #|Check the archive before sharing it.
+      #|Simulated input. No device required.
       #|Simulated sleep, network and startup.
       #|Simulation only. Files stay untouched.
       #|Try the media keys in a silent preview.

@@ -1,0 +1,5 @@
+import {
+  "z23cc/nativebit/hardware" @hw,
+}
+
+supported_targets = "-all+native"

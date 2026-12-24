@@ -101,7 +101,7 @@ class BuildWindowsHostTests(unittest.TestCase):
             "nb_win_tsf.cpp",
             "nb_win_uia.cpp",
             "nb_win_sound.cpp",
-            "nb_win_playing.cpp", "nb_win_speech.cpp",
+            "nb_win_playing.cpp", "nb_win_speech.cpp", "nb_win_hardware.cpp",
             "nb_win_machine.cpp",
             "nb_win_tray.cpp",
             "nb_win_recents.cpp",

@@ -6,6 +6,10 @@ static void nb_services_wake(int64_t h) {
 #define NB_SERVICES_IMPLEMENTATION
 #include "../../common/nb_services.h"
 
+extern "C" int64_t nb_hw_start(int64_t,int){return 0;}
+extern "C" int nb_hw_take(int64_t,uint8_t*,double*){return 0;}
+extern "C" int nb_hw_send(int64_t,int,const uint8_t*,int,double){return 0;}
+extern "C" int64_t nb_hw_close(int64_t,int){return 0;}
 namespace {
 struct Service {
   int64_t queue;

@@ -27,6 +27,7 @@ SERVICES = (
     "files",
 )
 HOST_FILES = (
+    "hardware",
     "services",
     "links",
     "launch",
@@ -91,6 +92,7 @@ REQUIRED = {
         ("services/history", "history"), ("platform/web_services/history", "history"),
         ("services/settings", "settings"), ("platform/services/settings", "settings"), ("platform/web_services/settings", "settings"),
         ("services/launch", "launch"), ("platform/services/launch", "launch"), ("platform/web_services/launch", "launch"),
+        ("hardware", "midi"), ("platform/hardware", "port"), ("platform/web_hardware", "port"),
         ("sound", "audio"), ("platform/sound", "desktop"),
         ("services", "port"), ("services/links", "links"), ("platform/services", "desktop"),
         ("platform/services/links", "links"), ("platform/web_services/links", "links"),
@@ -281,7 +283,8 @@ REQUIRED = {
     "packages/nativebit/platform/entropy/entropy.c",
     "platform/web/entropy.mjs",
     "packages/nativebit/compress/encode.mbt",
-    "docs/sound.md",
+    "docs/sound.md", "docs/hardware.md",
+    "platform/common/nb_hardware.h", "platform/web/hardware.mjs",
     "platform/windows/native/nb_win_speech.cpp", "platform/macos/native/nb_speech.m",
     *(f"packages/nativebit/{p}/speech.mbt" for p in ("sound", "platform/sound", "platform/web_sound")),
     "platform/windows/native/nb_win_playing.cpp",

@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/web_hardware"
+
+import {
+  "z23cc/nativebit/hardware",
+}
+
+// Values
+pub fn port(() -> Double) -> @hardware.Port
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

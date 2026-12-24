@@ -15,6 +15,7 @@ cat > "$project/main/moon.pkg" <<PKG
 import {
   "moonbitlang/core/debug",
   "linux/counter/app",
+  "z23cc/nativebit/platform/services" @desktop,
   "z23cc/nativebit/signal",
   "z23cc/nativebit/widgets",
   "z23cc/nativebit/engine",

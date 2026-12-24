@@ -2,6 +2,7 @@
 import {
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit/host",
+  "z23cc/nativebit/host/dialog_codec",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/signal_host",

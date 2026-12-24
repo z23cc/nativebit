@@ -1,5 +1,6 @@
 #include <gtk/gtk.h>
 #include <deque>
+#include <atomic>
 #include <set>
 #include <unistd.h>
 #include <hb-ot.h>
@@ -236,7 +237,10 @@ struct Device : Textures {
 #include "nb_snapshot.h"
 #include "nb_ime.h"
 struct Window;
+struct Dialog;
 struct App {
+  std::map<uint64_t,Dialog *> dialogs;
+  void cancelDialogs(uint32_t window);
   Ledger ledger;
   uint32_t nextWindow = 1;
   std::map<uint32_t,Window *> windows;
@@ -580,12 +584,13 @@ int64_t nb_host_app_create() {
 
 void nb_host_app_destroy(int64_t handle) {
   std::unique_ptr<App> app(reinterpret_cast<App *>(handle));
+  if (app) app->cancelDialogs(0);
   while (app && !app->windows.empty())
     nb_host_window_destroy(reinterpret_cast<int64_t>(app->windows.begin()->second));
 }
 uint32_t nb_host_app_caps(int64_t app) { return app ? caps : 0; }
 uint32_t nb_host_shell_caps(int64_t app) {
-  return app ? NB_SHELLCAP_MULTI_WINDOW | NB_SHELLCAP_HOVER_POINTER | NB_SHELLCAP_NBAX_V7 : 0;
+  return app ? NB_SHELLCAP_SYSTEM_FILE_DIALOG | NB_SHELLCAP_MULTI_WINDOW | NB_SHELLCAP_HOVER_POINTER | NB_SHELLCAP_NBAX_V7 : 0;
 }
 uint32_t nb_host_primary_mod(int64_t) { return NB_MOD_CTRL; }
 
@@ -638,6 +643,8 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 #include "nb_surfaces.inc"
 #include "nb_text.inc"
 #include "nb_outline.inc"
+#include "nb_services.inc"
+#include "nb_dialog.inc"
 #include "nb_binding.inc"
 #include "nb_ime.inc"
 

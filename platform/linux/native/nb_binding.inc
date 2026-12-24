@@ -78,8 +78,6 @@ int nb_host_window_ax_text_v1(int64_t h,uint32_t rev,uint64_t id,const uint16_t 
   } catch (const std::bad_alloc &) { return 0; }
 }
 
-int nb_host_dialog_read(int64_t,uint64_t,uint32_t *,uint32_t *,uint8_t *,int,int *) { return 0; }
-void nb_host_dialog_release(int64_t,uint64_t) {}
 
 #ifdef NB_LINUX_TEST
 static gboolean slept;

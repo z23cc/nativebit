@@ -1,0 +1,168 @@
+#include "../nb_linux.h"
+#include "../../../common/nb_services.h"
+#include <gtk/gtk.h>
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+#include <string>
+
+extern "C" {
+uint64_t nb_host_dialog_begin(int64_t,int64_t,uint32_t,const uint8_t *,int);
+int nb_host_dialog_cancel(int64_t,uint64_t);
+int nb_host_dialog_read(int64_t,uint64_t,uint32_t *,uint32_t *,uint8_t *,int,int *);
+void nb_host_dialog_release(int64_t,uint64_t);
+void nb_links_send(int64_t,int,int,const uint16_t *,int);
+int nb_notify_init(const uint16_t *,int);
+void nb_notify_close();
+void nb_notify_send(int64_t,int,int,const uint16_t *,int);
+}
+
+static void dialogs(int64_t app,int64_t win) {
+  uint32_t bytes[]={0x4e424447,1,0,0,0,0,0,4,0x706d742f};
+  auto data=reinterpret_cast<const uint8_t *>(bytes);
+  assert(!nb_host_dialog_begin(app,win,1,data,sizeof(bytes)-1));
+  assert(nb_host_shell_caps(app)&NB_SHELLCAP_SYSTEM_FILE_DIALOG);
+  for (int kind : {1,2,3}) {
+    bytes[2]=kind==1;
+    auto id=nb_host_dialog_begin(app,win,kind,data,sizeof(bytes));
+    assert(id && !nb_host_dialog_begin(app,win,kind,data,sizeof(bytes)));
+    if (kind!=2) {
+      while (g_list_model_get_n_items(gtk_window_get_toplevels())<2) g_main_context_iteration(nullptr,TRUE);
+    }
+    if (kind!=1) {
+      if (kind==3) {
+        auto end=g_get_monotonic_time()+300000;
+        while (g_get_monotonic_time()<end) { g_main_context_iteration(nullptr,FALSE); g_usleep(1000); }
+      }
+      assert(nb_host_dialog_cancel(app,id));
+      assert(!nb_host_dialog_cancel(app,id));
+    } else {
+      auto list=gtk_window_get_toplevels();
+      bool picked=false;
+      for (unsigned i=0;i<g_list_model_get_n_items(list);++i) {
+        auto widget=g_list_model_get_item(list,i);
+        if (gtk_window_get_transient_for(GTK_WINDOW(widget))) {
+          g_timeout_add(400,[](void *p) -> gboolean {
+            auto button=gtk_window_get_default_widget(GTK_WINDOW(p));
+            if (!button || !gtk_widget_is_sensitive(button)) return G_SOURCE_CONTINUE;
+            assert(gtk_widget_activate(button));
+            g_object_unref(p);
+            return G_SOURCE_REMOVE;
+          },g_object_ref(widget));
+          picked=true;
+        }
+        g_object_unref(widget);
+      }
+      assert(picked);
+    }
+    uint32_t status,count;
+    int needed;
+    bool completed=false;
+    while (!completed) {
+      NbDispatchEntry entries[32];
+      int n=nb_host_poll_dispatch(app,100,entries,32);
+      for (int i=0;i<n;++i) {
+        auto &e=entries[i];
+        if (e.channel!=NB_DISPATCH_CHAN_HOST_CMD) continue;
+        uint32_t meta[4];
+        uint64_t number;
+        float xy[2];
+        assert(nb_host_take_host_command(app,e.payload_handle,meta,&number,xy,nullptr,0,&needed)==1);
+        assert(meta[0]==NB_HOST_CMD_DIALOG_COMPLETED && number==id);
+        completed=true;
+      }
+    }
+    uint8_t out[128];
+    if (kind==1) assert(nb_host_dialog_read(app,id,&status,&count,out,1,&needed)==NB_POLL_BUFFER_TOO_SMALL);
+    assert(nb_host_dialog_read(app,id,&status,&count,out,sizeof(out),&needed)==1);
+    if (kind==1) assert(status==1 && count==1 && needed==8 && !std::memcmp(out+4,"/tmp",4));
+    else assert(status==0 && !count && !needed);
+    nb_host_dialog_release(app,id);
+    assert(nb_host_dialog_read(app,id,&status,&count,out,sizeof(out),&needed)<0);
+  }
+  puts("LINUX_DIALOG_PASS");
+}
+
+static unsigned shown,closed;
+static void method(GDBusConnection *,const char *,const char *,const char *,const char *name,
+                   GVariant *params,GDBusMethodInvocation *inv,void *) {
+  if (!std::strcmp(name,"Notify")) {
+    uint32_t prior;
+    const char *body;
+    g_variant_get_child(params,1,"u",&prior);
+    g_variant_get_child(params,4,"&s",&body);
+    assert(prior==(shown ? 81u : 0u) && !std::strcmp(body,"&lt;a&gt;"));
+    ++shown;
+    g_dbus_method_invocation_return_value(inv,g_variant_new("(u)",81u));
+  } else {
+    uint32_t id;
+    g_variant_get(params,"(u)",&id);
+    assert(id==81);
+    ++closed;
+    g_dbus_method_invocation_return_value(inv,nullptr);
+  }
+}
+
+static void services(int64_t app) {
+  auto q=nb_services_new(app);
+  assert(q);
+  auto wait=[&](int expected) {
+    int code;
+    while (!nb_services_take(q,&code)) {
+      NbDispatchEntry entry;
+      nb_host_poll_dispatch(app,-1,&entry,1);
+    }
+    assert(code==expected);
+  };
+  const uint16_t invalid[]={'b','a','d'};
+  nb_links_send(q,1,0,invalid,3);
+  wait(INT32_MIN);
+  nb_links_send(q,2,1,invalid,3);
+  wait(INT32_MIN);
+  auto uri=g_utf8_to_utf16("nbtest://example",-1,nullptr,nullptr,nullptr);
+  nb_links_send(q,3,0,uri,16);
+  g_free(uri);
+  wait(0);
+  auto bus=g_bus_get_sync(G_BUS_TYPE_SESSION,nullptr,nullptr);
+  auto result=g_dbus_connection_call_sync(bus,"org.freedesktop.DBus","/org/freedesktop/DBus",
+    "org.freedesktop.DBus","RequestName",g_variant_new("(su)","org.freedesktop.Notifications",0u),
+    G_VARIANT_TYPE("(u)"),G_DBUS_CALL_FLAGS_NONE,2000,nullptr,nullptr);
+  assert(result);
+  g_variant_unref(result);
+  auto info=g_dbus_node_info_new_for_xml(
+    "<node><interface name='org.freedesktop.Notifications'><method name='Notify'>"
+    "<arg type='s'/><arg type='u'/><arg type='s'/><arg type='s'/><arg type='s'/>"
+    "<arg type='as'/><arg type='a{sv}'/><arg type='i'/><arg direction='out' type='u'/></method>"
+    "<method name='CloseNotification'><arg type='u'/></method></interface></node>",nullptr);
+  GDBusInterfaceVTable table{};
+  table.method_call=method;
+  auto reg=g_dbus_connection_register_object(bus,"/org/freedesktop/Notifications",info->interfaces[0],
+                                              &table,nullptr,nullptr,nullptr);
+  assert(reg && nb_notify_init(nullptr,0)==1);
+  uint16_t notice[]={'a',0,'T',0,'<','a','>'};
+  for (int i=0;i<2;++i) {
+    nb_notify_send(q,4+i,2,notice,7);
+    wait(1);
+  }
+  nb_notify_send(q,6,3,notice,1);
+  wait(1);
+  assert(shown==2 && closed==1);
+  nb_notify_close();
+  g_dbus_connection_unregister_object(bus,reg);
+  g_dbus_node_info_unref(info);
+  g_object_unref(bus);
+  nb_services_close(q);
+  puts("LINUX_LINKS_NOTIFY_PASS");
+}
+
+int main() {
+  g_set_prgname("NativeBit");
+  auto app=nb_host_app_create();
+  auto win=nb_host_window_create(app,nullptr,0,320,200);
+  assert(win);
+  nb_host_window_show(win);
+  services(app);
+  dialogs(app,win);
+  nb_host_app_destroy(app);
+}

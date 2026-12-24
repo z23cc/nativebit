@@ -23,6 +23,7 @@ struct Ledger {
   std::map<uint64_t,uint32_t> barriers;
   std::deque<Key> deferred;
   bool frame = false;
+  std::atomic_bool services{false};
 #ifdef NB_LINUX_TEST
   unsigned iterations = 0;
 #endif
@@ -55,7 +56,7 @@ struct Ledger {
       if (blocked && token>=blocked) break;
       if (!p.consumed) return true;
     }
-    return frame;
+    return frame || services.load();
   }
 
   // The caller owns the run loop. A negative wait adds no timeout to the GLib context.
@@ -82,6 +83,7 @@ struct Ledger {
     }
     for (int i=0; i<32 && g_main_context_pending(nullptr); ++i)
       g_main_context_iteration(nullptr,FALSE);
+    services.store(false);
     frame = false;
   }
 };

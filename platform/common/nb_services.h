@@ -21,6 +21,11 @@ void nb_spell_drop(int64_t);
 #define NB_LOCK SRWLOCK
 #define LOCK(q) AcquireSRWLockExclusive(&(q)->lock)
 #define UNLOCK(q) ReleaseSRWLockExclusive(&(q)->lock)
+#elif defined(__linux__)
+#include <glib.h>
+#define NB_LOCK GMutex
+#define LOCK(q) g_mutex_lock(&(q)->lock)
+#define UNLOCK(q) g_mutex_unlock(&(q)->lock)
 #else
 #include <os/lock.h>
 #define NB_LOCK os_unfair_lock
@@ -66,7 +71,12 @@ void nb_services_done(int64_t handle, int32_t ticket, int32_t code) {
   }
   unsigned remaining = --q->refs;
   UNLOCK(q);
-  if (!remaining) free(q);
+  if (!remaining) {
+#ifdef __linux__
+    g_mutex_clear(&q->lock);
+#endif
+    free(q);
+  }
 }
 
 void nb_services_close(int64_t handle) {

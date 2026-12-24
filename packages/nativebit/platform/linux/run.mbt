@@ -1,14 +1,35 @@
 ///|
-priv struct Dialogs {}
-
-///|
-impl @host.DialogPort for Dialogs with fn begin_file_dialog(_, _, _, _) {
-  Err("unsupported")
+priv struct Dialogs {
+  app : @native.AppContext
+  win : @native.NativeWindow
 }
 
 ///|
-impl @host.DialogPort for Dialogs with fn cancel_file_dialog(_, _) {
-  false
+impl @host.DialogPort for Dialogs with fn begin_file_dialog(
+  self,
+  id,
+  kind,
+  spec,
+) {
+  guard id != 0U && id == self.win.window_id() else {
+    return Err("unknown_window")
+  }
+  try
+    self.app.begin_file_dialog_wire(
+      self.win,
+      kind.to_wire_u32(),
+      @dialog_codec.encode_file_dialog_spec(spec),
+    )
+  catch {
+    _ => Err("dialog_begin_failed")
+  } noraise {
+    req => Ok(req)
+  }
+}
+
+///|
+impl @host.DialogPort for Dialogs with fn cancel_file_dialog(self, id) {
+  self.app.cancel_file_dialog(id)
 }
 
 ///|
@@ -92,7 +113,7 @@ fn open(
   {
     window_id: id,
     port: @binding.SignalWinWindow::new(win),
-    dialogs: Dialogs::{ },
+    dialogs: Dialogs::{ app, win, },
     show: () => win.show(),
     metrics,
     step: sig => {

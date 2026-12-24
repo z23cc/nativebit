@@ -78,6 +78,7 @@ struct Window {
 
   ~Window() {
     if (!shell) return;
+    app->cancelDialogs(id);
     syncing=true;
     for (auto peer:peers) g_signal_handlers_disconnect_by_data(peer,this);
     g_object_set_data(G_OBJECT(shell),"nb-window",nullptr);

@@ -1,3 +1,4 @@
+#include <utility>
 #include "../nb_linux.h"
 #include <gtk/gtk.h>
 #include <gdk/x11/gdkx.h>
@@ -40,3 +41,21 @@ extern "C" int nb_test_offer(int which) {
   }
   return 1;
 }
+
+#include "../../../common/nb_services.h"
+
+static gint64 sent;
+extern "C" void nb_test_worker(int64_t q,int ticket) {
+  nb_services_hold(q);
+  auto payload=new std::pair<int64_t,int>(q,ticket);
+  g_thread_unref(g_thread_new("test-worker",[](void *p) -> void * {
+    auto job=static_cast<std::pair<int64_t,int> *>(p);
+    g_usleep(500000);
+    sent=g_get_monotonic_time();
+    nb_services_done(job->first,job->second,42);
+    delete job;
+    return nullptr;
+  },payload));
+}
+
+extern "C" int nb_test_elapsed() { return int(g_get_monotonic_time()-sent); }

@@ -1626,8 +1626,18 @@ test "Phase 2 P2.1 exit gates: NSTextInputClient mirror & KeyInterp wire round-t
   let sample_clip = "NativeBit 🚀 中文剪贴板"
   assert_true(@macos_host.test_clipboard_set_text(sample_clip))
   assert_eq(@macos_host.test_clipboard_get_text(), sample_clip)
+  // Text and HTML are one write, and a write of text alone leaves no HTML of the one before.
+  assert_true(
+    @macos_host.test_clipboard_set_rich(sample_clip, "<b>中文 🚀</b>"),
+  )
+  assert_eq(@macos_host.test_clipboard_get_text(), sample_clip)
+  assert_eq(
+    @macos_host.test_clipboard_get_html(),
+    "<meta charset=\"utf-8\"><b>中文 🚀</b>",
+  )
   assert_true(@macos_host.test_clipboard_set_text(""))
   assert_eq(@macos_host.test_clipboard_get_text(), "")
+  assert_eq(@macos_host.test_clipboard_get_html(), "")
 
   win.destroy()
   app.destroy()

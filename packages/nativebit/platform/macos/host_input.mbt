@@ -65,6 +65,22 @@ extern "C" fn nb_host_clipboard_get_utf16(
 ) -> Int32 = "nb_host_clipboard_get_utf16"
 
 ///|
+#borrow(text, html)
+extern "C" fn nb_host_clipboard_set_rich(
+  text : String,
+  len : Int32,
+  html : Bytes,
+  html_len : Int32,
+) -> Int32 = "nb_host_clipboard_set_rich"
+
+///|
+#borrow(out_bytes)
+extern "C" fn nb_host_clipboard_get_html(
+  out_bytes : FixedArray[Byte],
+  cap : Int32,
+) -> Int32 = "nb_host_clipboard_get_html"
+
+///|
 /// Monotonic per-window IME edit sequence incremented synchronously on each host IME callback.
 pub fn NativeWindow::ime_edit_seq(self : NativeWindow) -> UInt64 {
   if self.handle == 0L {
@@ -264,4 +280,19 @@ fn read_pasteboard_utf16(
 ///|
 pub fn clipboard_get_text() -> String {
   read_pasteboard_utf16(fn(buf, cap) { nb_host_clipboard_get_utf16(buf, cap) })
+}
+
+///|
+/// Puts text and its HTML there as one.
+pub fn clipboard_set_rich(text : String, html : String) -> Bool {
+  let bytes = @clip_codec.write_public_html(html)
+  nb_host_clipboard_set_rich(text, text.length(), bytes, bytes.length()) != 0
+}
+
+///|
+/// The HTML there. "" for none and for more than a paste takes.
+pub fn clipboard_get_html() -> String {
+  @clip_codec.read_public_html(
+    @clip_codec.read_bytes((buf, cap) => nb_host_clipboard_get_html(buf, cap)),
+  )
 }

@@ -147,6 +147,7 @@ REQUIRED = {
     *(f"packages/nativebit/host/{name}" for name in ("moon.pkg", "ax_packet.mbt", "dispatch.mbt",
                                           "host_port.mbt", "host_protocol.mbt", "shell_caps.mbt")),
     *(f"packages/nativebit/host/menu_codec/{name}" for name in ("moon.pkg", "menu.mbt")),
+    *(f"packages/nativebit/host/clip_codec/{name}" for name in ("moon.pkg", "clip.mbt")),
     *(f"packages/nativebit/signal_desktop/{name}" for name in ("moon.pkg", "window.mbt", "group.mbt", "dialogs.mbt", "drive.mbt", "headless.mbt")),
     *(f"packages/nativebit/signal_persist/{name}" for name in ("moon.pkg", "bundle.mbt", "persist.mbt")),
     *(f"packages/nativebit/signal_inspector/{name}" for name in ("moon.pkg", "inspector.mbt")),

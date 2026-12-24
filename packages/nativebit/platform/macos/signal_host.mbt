@@ -69,6 +69,16 @@ pub impl SignalWindowPort for NativeWindow with fn read_clipboard(_) {
 }
 
 ///|
+pub impl SignalWindowPort for NativeWindow with fn write_clip(_, clip) {
+  clipboard_set_rich(clip.text, clip.html) |> ignore
+}
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn read_clipboard_html(_) {
+  clipboard_get_html()
+}
+
+///|
 pub impl SignalWindowPort for NativeWindow with fn ax_active(self) {
   self.ax_is_active()
 }

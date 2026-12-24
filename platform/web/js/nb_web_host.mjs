@@ -241,7 +241,10 @@ export async function startApp(canvas, mirror, wasmURL, {
   };
 
   try {
-    input = createInput(canvas, push, { mirror, forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true });
+    input = createInput(canvas, push, {
+      mirror, forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true,
+      takesClip: () => Boolean(wasm?.nb_wb_push_clip),
+    });
     mirrorHost = createMirror(mirror, input.push, input.keyDown);
     hooks = setup?.({
       canvas, renderer, shaper, input, wake, mirror, mirrorHost,
@@ -261,9 +264,9 @@ export async function startApp(canvas, mirror, wasmURL, {
       wake_after: wakeAfter,
       publish_ax_snapshot: mirrorHost.publish_ax_snapshot,
       ax_stage_value: mirrorHost.ax_stage_value,
-      clipboard_write(text) {
+      clipboard_write(text, html) {
         copyCount++;
-        input.imports.clipboard_write(text);
+        input.imports.clipboard_write(text, html);
       },
       // Returns -1 and later calls nb_wb_finish_copy exactly once, or a final code now:
       // 2 (Unavailable) without writeText or the export, 1/2 if writeText throws.

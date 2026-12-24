@@ -16,6 +16,8 @@ pub let host_edit_bits : Int32
 
 pub let image_default_side : Int32
 
+pub let max_clip_html : Int32
+
 pub fn mount_var_list(WorkbenchExt, Scope, NodeHandle, UInt64, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, edit_log? : () -> @engine.VarListEditLog, initial_est_pt? : Double, overscan_pt? : Double, anchor_mode? : @engine.VarListAnchorMode, row_key? : (Int32) -> UInt64) -> VarListHandle
 
 pub fn mount_virtual_list(Scope, NodeHandle, UInt64, row_h~ : Double, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, stride? : Int32, overscan? : Int32) -> VirtualListHandle
@@ -121,6 +123,13 @@ pub(all) enum CharClass {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct Clip {
+  text : String
+  html : String
+}
+pub fn Clip::text(String) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) enum ClipboardResult {
   Done
   Denied
@@ -167,6 +176,7 @@ pub fn DispatchLog::stale_ime(Self) -> Int32
 type DocView
 pub fn DocView::caret(Self, (Int32, Int32)?) -> (@engine.StableId, @engine.TextEditState)?
 pub fn DocView::changed(Self) -> Unit
+pub fn DocView::hovered(Self) -> TextPoint?
 pub fn DocView::line(Self, Bool, extends~ : Bool) -> Unit
 pub fn DocView::line_edge(Self, Bool) -> TextPoint?
 pub fn DocView::line_end(Self, Bool, extends~ : Bool) -> Unit
@@ -235,6 +245,7 @@ pub(all) enum HostAction {
   Invoke(Int32, String, UInt64)
   Command(UInt32, Int32, Int32)
   ClipboardWrite(String)
+  ClipboardWriteRich(Clip)
   TextEdited(UInt64)
   DiscardIme(UInt32)
 }
@@ -537,7 +548,7 @@ pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, Node
 pub fn SceneDriver::discard_pending_input(Self) -> Int32
 pub fn SceneDriver::dismiss_popups(Self) -> Bool
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
-pub fn SceneDriver::doc_view(Self, NodeHandle, NodeHandle, VarListHandle, items~ : () -> TextItems, selection~ : () -> (TextPoint, TextPoint), select~ : (TextPoint, TextPoint) -> Unit, hold~ : (TextPoint, TextPoint) -> Unit, held~ : () -> (TextPoint, TextPoint)) -> DocView
+pub fn SceneDriver::doc_view(Self, NodeHandle, NodeHandle, VarListHandle, items~ : () -> TextItems, selection~ : () -> (TextPoint, TextPoint), select~ : (TextPoint, TextPoint) -> Unit, hold~ : (TextPoint, TextPoint) -> Unit, held~ : () -> (TextPoint, TextPoint), click_on~ : (TextPoint, UInt32) -> (() -> Unit)?) -> DocView
 pub fn SceneDriver::dragging(Self) -> Bool
 pub fn SceneDriver::draws_window_controls(Self) -> Bool
 pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
@@ -621,7 +632,7 @@ pub fn SceneDriver::push_ime_commit(Self, String, session~ : UInt32, replace_sta
 pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause], replace_start? : Int32, replace_len? : Int32) -> Bool
 pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool
 pub fn SceneDriver::push_key(Self, KeyInput, target? : @engine.StableId) -> KeyTier
-pub fn SceneDriver::push_paste(Self, String) -> Bool
+pub fn SceneDriver::push_paste(Self, String, html? : String, bare? : Bool) -> Bool
 pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton, now_ns? : UInt64, seq_id? : UInt32, mods? : UInt32) -> Unit
 pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool, mods? : UInt32) -> Bool
 pub fn SceneDriver::push_window_focus(Self, Bool) -> Unit
@@ -644,7 +655,7 @@ pub fn SceneDriver::set_ax_label(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_ax_owner(Self, NodeHandle, NodeHandle?) -> Bool
 pub fn SceneDriver::set_ax_role(Self, NodeHandle, AxRole?) -> Bool
 pub fn SceneDriver::set_ax_value(Self, NodeHandle, String) -> Bool
-pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?) -> Unit
+pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?, html? : () -> String) -> Unit
 pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
 pub fn SceneDriver::set_double_click_interval_ns(Self, UInt64) -> Unit
@@ -672,7 +683,7 @@ pub fn SceneDriver::staged_packet_len(Self) -> Int32
 pub fn SceneDriver::surface_ext(Self) -> WorkbenchExt
 pub fn SceneDriver::surface_host(Self) -> SurfaceHost?
 pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
-pub fn SceneDriver::take_clipboard_writes(Self) -> Array[String]
+pub fn SceneDriver::take_clipboard_writes(Self) -> Array[Clip]
 pub fn SceneDriver::take_context_menu_request(Self) -> ContextMenuRequest?
 pub fn SceneDriver::text_position_at(Self, NodeHandle, Float, Float) -> Int32?
 pub fn SceneDriver::text_range_rects(Self, NodeHandle, Int32, Int32) -> Array[@nativebit.Rect]
@@ -869,8 +880,8 @@ pub(all) struct TextTarget {
   chord : (KeyInput) -> (() -> Unit)?
   key : (KeyInput) -> Bool
   select_all : () -> Unit
-  copy : (Bool) -> String?
-  paste : (String) -> Unit
+  copy : (Bool) -> Clip?
+  paste : (Clip, Bool) -> Unit
   read : () -> TextMirror
   replace : (String, UInt64) -> Bool
   is_composing : () -> Bool

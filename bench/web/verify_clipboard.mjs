@@ -24,12 +24,15 @@ async function run(browser, forceTextarea) {
   await page.goto("http://127.0.0.1:" + server.address().port);
   const editContext = await page.evaluate(async forceTextarea => {
     const { createInput } = await import("/nb_input_ime.mjs");
-    const state = window.state = { pastes: [], prevented: null };
+    const state = window.state = { pastes: [], clips: [], prevented: null };
     window.inputs = {};
     for (const id of ["a", "b"]) {
-      const input = window.inputs[id] = createInput(document.getElementById(id), (name, text) => {
+      const input = window.inputs[id] = createInput(document.getElementById(id), (name, text, ...more) => {
         if (name === "nb_wb_push_paste") state.pastes.push([id, text]);
-      }, { forceTextarea });
+        if (name === "nb_wb_push_clip") state.clips.push([id, text, ...more]);
+        // The tier of a key that the field with the focus takes for the clipboard.
+        return name === "nb_wb_push_key" ? 3 : undefined;
+      }, { forceTextarea, takesClip: () => id === "b" });
       input.imports.sync_ime_model(1, 1, 0, "", 0, 0);
     }
     window.addEventListener("paste", event => { state.prevented = event.defaultPrevented; });
@@ -67,6 +70,33 @@ async function run(browser, forceTextarea) {
   assert.deepEqual(await paste(), [[], false], "a disposed canvas takes no paste");
   await page.click("#b");
   assert.deepEqual(await paste(), [[["b", text]], true], "the other canvas still does");
+
+  // Formatted text, as `write_html` has it for its own reader. It arrives once and unchanged.
+  const html = `<p data-whole="">a <strong>${forceTextarea}</strong></p><ul><li><input type="checkbox" checked disabled>b</li></ul>`;
+  const words = "a " + forceTextarea;
+  await page.evaluate(([text, html]) => {
+    const { b } = inputs;
+    document.getElementById("b").parentNode.addEventListener("keydown", event => {
+      if (event.key === "c") b.imports.clipboard_write(text, html);
+    }, { capture: true });
+  }, [words, html]);
+  await page.keyboard.press("ControlOrMeta+c");
+  const pasteClip = async keys => {
+    await page.evaluate(() => { state.pastes = []; state.clips = []; });
+    await page.keyboard.press(keys);
+    await page.waitForFunction(() => state.clips.length + state.pastes.length > 0);
+    // A second one would come from the browser's own event or from the read that stands in for it.
+    await page.waitForTimeout(200);
+    return page.evaluate(() => [state.pastes, state.clips]);
+  };
+  const [none, [clip, ...rest]] = await pasteClip("ControlOrMeta+v");
+  assert.deepEqual([none, rest], [[], []], "one paste");
+  assert.deepEqual([clip[0], clip[1], clip[3]], ["b", words, 0]);
+  assert.ok(clip[2].includes(html), clip[2]);
+  // WebKit has no event for this one and lets no test read the clipboard.
+  if (browser.browserType().name() === "chromium") {
+    assert.deepEqual(await pasteClip("ControlOrMeta+Shift+v"), [[], [["b", words, "", 1]]], "without formatting");
+  }
   assert.deepEqual(errors, []);
   await page.close();
   return editContext;

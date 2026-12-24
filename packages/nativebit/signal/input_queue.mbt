@@ -72,7 +72,7 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
     ImeCommit(text, session, rs, rl) =>
       self.apply_ime_commit(text, session, rs, rl) |> ignore
     ImeUnmark(session) => self.apply_ime_unmark(session) |> ignore
-    Paste(text) => self.apply_paste(text) |> ignore
+    Paste(clip, bare) => self.apply_paste(clip, bare) |> ignore
     Ax(request) => self.apply_ax(request) |> ignore
     Deliver(f) => f()
   }

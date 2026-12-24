@@ -28,7 +28,8 @@ fn host_discard_ime(session : UInt32) -> Unit = "host" "discard_ime"
 fn host_set_cursor(kind : Int32) -> Unit = "host" "set_cursor"
 
 ///|
-pub fn host_clipboard_write(text : String) -> Unit = "host" "clipboard_write"
+/// `html` is the same text with its formatting, "" for none.
+pub fn host_clipboard_write(text : String, html : String) -> Unit = "host" "clipboard_write"
 
 ///|
 fn host_submit_frame(

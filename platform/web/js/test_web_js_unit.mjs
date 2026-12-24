@@ -1149,7 +1149,7 @@ function inputDocument(hasEditContext) {
   return document;
 }
 
-function inputFixture({ hasEditContext = true, forceTextarea = false, tier } = {}) {
+function inputFixture({ hasEditContext = true, forceTextarea = false, tier, takesClip } = {}) {
   const events = [];
   const push = (name, ...args) => {
     events.push([name.replace(/^nb_wb_push_/, ""), ...args]);
@@ -1157,7 +1157,7 @@ function inputFixture({ hasEditContext = true, forceTextarea = false, tier } = {
   };
   const document = inputDocument(hasEditContext);
   const canvas = Object.assign(new InputTarget(), { ownerDocument: document, parentNode: document.body });
-  const input = createInput(canvas, push, { forceTextarea });
+  const input = createInput(canvas, push, { forceTextarea, takesClip });
   return { canvas, document, events, input };
 }
 
@@ -2679,6 +2679,69 @@ async function testWebHostDisposeAndRestart() {
   });
 }
 
+async function testRichClipboard() {
+  for (const [takes, apple] of [[true, false], [true, true], [false, true]]) {
+    const { canvas, document, events, input } = inputFixture({ tier: 3, takesClip: () => takes });
+    const nav = document.defaultView.navigator;
+    nav.vendor = apple ? "Apple Computer, Inc." : "Google Inc.";
+    nav.clipboard = { readText: async () => "read" };
+    input.imports.sync_ime_model(1, 1, 0, "", 0, 0);
+    canvas.focus();
+    const key = (type, fields) => dispatch(canvas, type, {
+      code: "KeyV", key: "v", metaKey: false, ctrlKey: false, shiftKey: false, ...fields,
+    });
+    const paste = data => {
+      const types = Object.keys(data);
+      dispatch(document, "paste", { clipboardData: { types, getData: type => data[type] ?? "" } });
+      return events.splice(0).filter(([name]) => name !== "key");
+    };
+    const both = { "text/plain": "a", "text/html": "<b>a</b>" };
+    const plain = [["paste", "a"]];
+    key("keydown", { metaKey: true });
+    assert.deepEqual(paste(both), takes ? [["clip", "a", "<b>a</b>", 0]] : plain);
+    assert.deepEqual(paste({ "text/plain": "a" }), plain, "text alone goes the way it did");
+    assert.deepEqual(paste({ "text/html": "<b>a</b>" }), takes ? [["clip", "", "<b>a</b>", 0]] : [], "HTML alone");
+    assert.deepEqual(paste({ ...both, "text/html": "x".repeat(2000001) }), plain, "too much HTML");
+
+    // Without the event's text the clipboard is asked, as before.
+    await nextTick();
+    assert.deepEqual(events.splice(0), takes ? [] : [["paste", "read"]]);
+
+    // Shift leaves the formatting out. WebKit has no event for it.
+    const bare = takes ? ["clip", "", "", 1] : ["paste", ""];
+    const handled = !key("keydown", { metaKey: true, shiftKey: true });
+    await nextTick();
+    assert.equal(handled, apple);
+    if (apple) {
+      bare[1] = "read";
+      assert.deepEqual(events.splice(0).filter(([name]) => name !== "key"), [bare]);
+    } else {
+      bare[1] = "a";
+      assert.deepEqual(paste({ "text/plain": "a" }), [bare]);
+    }
+    key("keydown", { shiftKey: true, key: "V" });
+    await nextTick();
+    assert.deepEqual(paste({ "text/plain": "a" }), plain, "a capital V is no paste");
+    input.dispose();
+  }
+
+  const { document, input } = inputFixture();
+  const written = [], data = {};
+  document.defaultView.navigator.clipboard = { writeText: async text => { written.push(text); } };
+  input.imports.clipboard_write("a", "<b>a</b>");
+  assert.deepEqual(written.splice(0), ["a"], "text for a browser that has no copy event");
+  document.execCommand = () => {
+    dispatch(document, "copy", { clipboardData: { setData: (type, value) => { data[type] = value; } } });
+    return false;
+  };
+  input.imports.clipboard_write("a", "<b>a</b>");
+  assert.deepEqual([written, data], [[], { "text/plain": "a", "text/html": "<b>a</b>" }]);
+  input.imports.clipboard_write("b", "");
+  assert.deepEqual(written, ["b"]);
+  assert.equal(dispatch(document, "copy"), true, "a copy of the page is its own");
+  input.dispose();
+}
+
 async function testPasteAcrossWebHostRestart() {
   await withWebHostFixture(async ({ start, sessions, canvas, document, view }) => {
     const { promise, resolve } = Promise.withResolvers();
@@ -3128,6 +3191,7 @@ await testWebHostButtonAndCheckboxFocus();
 await testWebHostSignalStepRefusal();
 await testWebHostWakesOnContextRestored();
 await testWebHostDisposeAndRestart();
+await testRichClipboard();
 await testPasteAcrossWebHostRestart();
 await testWebHostCommandCopyCompletion();
 await testWebHostCommandCopySyncFailure();

@@ -16,6 +16,7 @@ fn RichPage::RichPage(
   height~ : Float = 400.0,
   image? : (@richdoc.Picture) -> @signal.ImageSource?,
   keys? : Array[(UInt32, RichAction)],
+  on_link? : (@richdoc.Link) -> Unit,
 ) -> RichPage raise {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let root = driver
@@ -61,6 +62,7 @@ fn RichPage::RichPage(
     read_only=() => locked.get(),
     image?,
     keys?,
+    on_link?,
   )
   let page : RichPage = {
     editor,

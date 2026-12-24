@@ -271,8 +271,8 @@ test "the keys and the clipboard of a field work in an editor" {
     driver
     .take_actions()
     .filter_map(action => {
-      if action is ClipboardWrite(text) {
-        Some(text)
+      if action is ClipboardWriteRich(clip) {
+        Some(clip.text)
       } else {
         None
       }

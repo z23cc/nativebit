@@ -2147,6 +2147,18 @@ void test_silent_pump(int64_t app) {
   CHECK(nb_host_clipboard_set_utf16(clip, 3) == 1);
   uint16_t back[8] = {};
   CHECK(nb_host_clipboard_get_utf16(back, 8) == 3 && back[1] == 0x00E9);
+  // Text and HTML are one write, and a write of text alone leaves no HTML of the one before.
+  const uint8_t html[4] = {'<', 'b', '>', 0xC3};
+  uint8_t html_back[16] = {};
+  CHECK(nb_host_clipboard_get_html(html_back, 16) == -1);
+  CHECK(nb_host_clipboard_set_rich(clip, 3, html, 4) == 1);
+  // The system may round the size up. What is behind the bytes is zero.
+  CHECK(nb_host_clipboard_get_html(nullptr, 0) >= 4);
+  CHECK(nb_host_clipboard_get_html(html_back, 16) >= 4);
+  CHECK(std::memcmp(html_back, html, 4) == 0 && html_back[4] == 0);
+  CHECK(nb_host_clipboard_get_utf16(back, 8) == 3 && back[0] == 'n');
+  CHECK(nb_host_clipboard_set_utf16(clip, 3) == 1);
+  CHECK(nb_host_clipboard_get_html(html_back, 16) == -1);
   if (OpenClipboard(nullptr)) {
     int32_t written = -1;
     std::thread writer([&] { written = nb_host_clipboard_write_system_utf16(clip, 3); });

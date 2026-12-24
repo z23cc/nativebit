@@ -27,10 +27,15 @@ const MARKED = "nb_wb_push_ime_marked";
 const COMMIT = "nb_wb_push_ime_commit";
 const UNMARK = "nb_wb_push_ime_unmark";
 const PASTE = "nb_wb_push_paste";
+const CLIP = "nb_wb_push_clip";
+// `@signal.max_clip_html`: a longer one is not worth its copy into Wasm.
+const MAX_HTML = 2000000;
 const UNKNOWN_KEY = 0x100;
 // What a push that returns its key tier reports for a keymap hit, and for a
 // chord queued behind a frame in flight that the accepted keymap matches.
 const KEYMAP_TIER = 5;
+// The field with the focus took it as one of the clipboard.
+const FIELD_TIER = 3;
 const QUEUED_KEYMAP_TIER = 9;
 // Nothing took the key.
 const UNHANDLED_TIER = 7;
@@ -56,6 +61,7 @@ function buttonOf(button) {
 
 export function createInput(canvas, send, {
   mirror = null, forceTextarea = false, pasteWhileImeInactive = false, scriptKeymap = false,
+  takesClip = () => false,
 } = {}) {
   const document = canvas.ownerDocument;
   const view = document.defaultView ?? globalThis;
@@ -81,6 +87,8 @@ export function createInput(canvas, send, {
   let textareaBaseline = "";
   let pointer = null, plane, nativeFocused;
   let nextSeq = 0;
+  // Whether the last key asked for a paste without formatting.
+  let barePaste = false;
   let syncInput, pendingFocus = false;
 
   function settleFocus() {
@@ -284,10 +292,29 @@ export function createInput(canvas, send, {
       canvas.style.cursor = CURSORS[kind] ?? "default";
       if (plane) plane.style.cursor = canvas.style.cursor;
     },
-    clipboard_write(text) {
+    clipboard_write(text, html) {
+      if (html && copyRich(text, html)) return;
       nav?.clipboard?.writeText?.(text)?.catch(() => {});
     },
   };
+
+  // A `ClipboardItem` is written anew by the browser on its way, which loses what is for our own
+  // reader. The data of a copy event stays as it is. WebKit says `false` also when it took it, so
+  // what counts is whether the event came.
+  function copyRich(text, html) {
+    let done = false;
+    const fill = event => {
+      event.stopImmediatePropagation();
+      event.clipboardData.setData("text/plain", text);
+      event.clipboardData.setData("text/html", html);
+      event.preventDefault();
+      done = true;
+    };
+    document.addEventListener("copy", fill, { capture: true });
+    try { document.execCommand?.("copy"); } catch {}
+    document.removeEventListener("copy", fill, { capture: true });
+    return done;
+  }
 
   // `target` is the node ({ lo, hi }) a key is for; without one it goes to the runtime's focus.
   function sendKey(event, phase, target) {
@@ -321,6 +348,8 @@ export function createInput(canvas, send, {
     const tier = push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, phase, Number(composing),
       unmodified, inline ? event.key : "", ...(target ? [target.lo, target.hi] : []));
     if (inline && tier !== UNHANDLED_TIER) event.preventDefault();
+    barePaste = phase !== 1 && code === "KeyV" && event.shiftKey &&
+      (event.metaKey || event.ctrlKey);
 
     if (phase === 1 || composing) return;
     // The app's keymap took the key, or will once the frame in flight
@@ -331,6 +360,12 @@ export function createInput(canvas, send, {
     }
     if (code === "Tab") {
       event.preventDefault();
+      return;
+    }
+    // A field took it as a paste without formatting, for which WebKit has no event.
+    if (barePaste && tier === FIELD_TIER && nav?.vendor?.startsWith("Apple")) {
+      event.preventDefault();
+      pasteText(true);
       return;
     }
     // A key nobody took is the browser's: it reloads the page or goes back in history. In a field
@@ -356,14 +391,25 @@ export function createInput(canvas, send, {
     textareaCommit = null;
     const clipboard = event.clipboardData;
     const text = clipboard?.getData("text/plain");
-    if (text || clipboard?.types?.includes("text/plain")) {
-      if (text) push(PASTE, text);
+    let html = takesClip() && clipboard?.getData("text/html") || "";
+    if (html.length > MAX_HTML) html = "";
+    if (text || html || clipboard?.types?.includes("text/plain")) {
+      if (text || html) sendPaste(text ?? "", html, barePaste);
       return;
     }
+    pasteText(barePaste);
+  }
+
+  function pasteText(bare) {
     const pasteSession = session;
     nav?.clipboard?.readText?.()?.then(value => {
-      if (!disposed && session === pasteSession && canPaste() && value) push(PASTE, value);
+      if (!disposed && session === pasteSession && canPaste() && value) sendPaste(value, "", bare);
     }).catch(() => {});
+  }
+
+  function sendPaste(text, html, bare) {
+    if ((html || bare) && takesClip()) push(CLIP, text, html, Number(bare));
+    else push(PASTE, text);
   }
 
   function inputCommand(event) {

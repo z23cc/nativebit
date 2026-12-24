@@ -75,8 +75,9 @@ pub(all) struct TextTarget {
   key : (KeyInput) -> Bool
   select_all : () -> Unit
   /// The selected text, for the clipboard, and with `true` it goes. `None` when there is none.
-  copy : (Bool) -> String?
-  paste : (String) -> Unit
+  copy : (Bool) -> Clip?
+  /// `true` when the user asks for the text without its formatting. The HTML is "" then.
+  paste : (Clip, Bool) -> Unit
   /// What an assistive technology is told. Its `number` is for `replace`.
   read : () -> TextMirror
   /// Puts text in for all of the text that `read` gave with this number, wherever that is now.
@@ -225,16 +226,16 @@ fn SceneDriver::target_chord(
     true
   } else if cut || primary('c') {
     self.edit_field(Doc(target, key), _ => {
-      if (target.copy)(cut) is Some(text) {
-        self.write_clipboard(origin, text)
+      if (target.copy)(cut) is Some(clip) {
+        self.write_clipboard(origin, clip)
       }
       true
     })
-  } else if primary('v') {
+  } else if primary('v') || self.is_bare_paste(chord) {
     if self.clipboard_reader is Some(read) {
-      let text = self.paste_text(origin, read)
-      if !text.is_empty() {
-        self.apply_paste(text) |> ignore
+      let clip = self.pasted(origin, read)
+      if !clip.is_empty() {
+        self.apply_paste(clip, self.is_bare_paste(chord)) |> ignore
       }
     }
     true

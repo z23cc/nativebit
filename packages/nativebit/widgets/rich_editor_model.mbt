@@ -23,17 +23,23 @@ struct RichEditor {
   /// The node that has the focus and the input method for it, once it is shown.
   mut field : @engine.StableId?
   mut on_edits : ((Array[@richdoc.Edit]) -> Unit)?
+  /// See `@richdoc.read_html`.
+  allow : (@richdoc.Claim) -> Bool
 }
 
 ///|
 /// An editor of the document that lives in `scope`. Give each peer of a document its own `site`.
-/// Without `input_rules` Markdown that is typed stays text.
+/// Without `input_rules` Markdown and addresses that are typed stay text.
+///
+/// `allow` says which mentions and blocks of the app a paste may bring in. Any page can put them on
+/// the clipboard, so let in only those that the app knows. The others come as their text.
 pub fn RichEditor::new(
   driver : @signal.SceneDriver,
   scope : @signal.Scope,
   document : @richdoc.Document,
   site~ : UInt32 = 0U,
   input_rules~ : Bool = true,
+  allow~ : (@richdoc.Claim) -> Bool = _ => false,
 ) -> RichEditor {
   let doc = @richdoc.Editor::new(document, site~, input_rules~)
   let start = doc.selection().focus()
@@ -51,6 +57,7 @@ pub fn RichEditor::new(
     held: (start, start),
     field: None,
     on_edits: None,
+    allow,
   }
 }
 
@@ -293,26 +300,8 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
     chord: ev => self.view.bind(view => view.chord(ev)),
     key: ev => self.key(ev),
     select_all: () => self.run(SelectAll) |> ignore,
-    copy: cut => {
-      let slice = doc.copy()
-      guard !slice.is_empty() else { return None }
-      if cut {
-        self.run(Delete) |> ignore
-        self.reveal()
-      }
-      Some(@richdoc.write_text(slice))
-    },
-    paste: text => {
-      guard !self.is_locked() else { return }
-      let read = @richdoc.read_text(text)
-      if read.cut {
-        self.rejected += 1
-        self.wake()
-      } else {
-        self.run(Paste(read.to_slice())) |> ignore
-        self.reveal()
-      }
-    },
+    copy: cut => self.copy(cut),
+    paste: (clip, bare) => self.paste(clip, bare),
     read: () => self.host.read(),
     replace: (text, number) => {
       self.change(_ => self.host.replace(text, number, now()))

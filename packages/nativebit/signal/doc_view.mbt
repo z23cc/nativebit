@@ -16,6 +16,7 @@ struct DocView {
   select : (TextPoint, TextPoint) -> Unit
   hold : (TextPoint, TextPoint) -> Unit
   held : () -> (TextPoint, TextPoint)
+  click_on : (TextPoint, UInt32) -> (() -> Unit)?
   timer : Timer
   mut press : DocPress?
   /// The last press, to count clicks.
@@ -37,6 +38,8 @@ priv struct DocPress {
   y : Float
   mut dragging : Bool
   reach : DragReach
+  /// What the release does, unless it was a drag.
+  act : (() -> Unit)?
 }
 
 ///|
@@ -50,6 +53,9 @@ type Place = (Int32, Int32)
 ///
 /// `hold` is given the two places that a press selected, for `held` to say where they are now. As
 /// the ends of the selection, the owner takes them along with every edit.
+///
+/// `click_on` is asked about the character that a press is on, with its modifiers, and gives what
+/// the release does there.
 pub fn SceneDriver::doc_view(
   self : SceneDriver,
   group : NodeHandle,
@@ -60,6 +66,7 @@ pub fn SceneDriver::doc_view(
   select~ : (TextPoint, TextPoint) -> Unit,
   hold~ : (TextPoint, TextPoint) -> Unit,
   held~ : () -> (TextPoint, TextPoint),
+  click_on~ : (TextPoint, UInt32) -> (() -> Unit)?,
 ) -> DocView {
   let sc = group.scope()
   let tick : Ref[() -> Unit] = Ref(() => ())
@@ -73,6 +80,7 @@ pub fn SceneDriver::doc_view(
     select,
     hold,
     held,
+    click_on,
     timer: self.timer(sc, () => (tick.val)()),
     press: None,
     clicks: 0,
@@ -181,6 +189,34 @@ fn DocView::under(
 }
 
 ///|
+/// The character that is drawn at a point of the window. `None` beside the text, where a press still
+/// puts the caret at the nearest place.
+fn DocView::character_at(self : DocView, x : Float, y : Float) -> TextPoint? {
+  let { driver, .. } = self
+  let { scene, .. } = driver
+  let items = self.texts()
+  guard driver.text_shaper is Some(shaper) &&
+    driver.nearest_text(items, x, y) is Some((i, id)) &&
+    scene.accepted_node(id) is Some({ map, .. }) else {
+    return None
+  }
+  let (x, y) = map.unmap_point(x, y)
+  guard scene.text_glyph_at(shaper, id, x, y) is Some(at) &&
+    scene
+    .text_range_rects(shaper, id, at, at + 1)
+    .any(r => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) else {
+    return None
+  }
+  Some(items.point((i, character_start((items.text)(i), at))))
+}
+
+///|
+/// The character under the pointer.
+pub fn DocView::hovered(self : DocView) -> TextPoint? {
+  self.driver.pointer_at.bind(at => self.character_at(at.0, at.1))
+}
+
+///|
 fn DocView::pointer(self : DocView, ev : DragEvent) -> Unit {
   let (x, y) = (ev.window_x, ev.window_y)
   match ev.phase {
@@ -202,6 +238,9 @@ fn DocView::pointer(self : DocView, ev : DragEvent) -> Unit {
       }
       if ev.phase is Up {
         self.end_press()
+        if !p.dragging && p.act is Some(act) {
+          act()
+        }
       }
     }
     Cancel => self.end_press()
@@ -248,6 +287,11 @@ fn DocView::press_down(self : DocView, ev : DragEvent) -> Unit {
     y,
     dragging: false,
     reach: driver.drag_reach(driver.hit_accepted(x, y, false), x, y),
+    act: if unit == 0 && !extends {
+      self.character_at(x, y).bind(at => (self.click_on)(at, ev.mods))
+    } else {
+      None
+    },
   }
   self.press = Some(p)
   if extends {

@@ -4144,14 +4144,32 @@ void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled)
   }
 }
 
-static int32_t nb_pasteboard_set_utf16(NSPasteboard *pb, const uint16_t *utf16, int32_t len) {
-  if (pb == nil || len < 0) return 0;
+static int32_t nb_pasteboard_set_rich(
+    NSPasteboard *pb, const uint16_t *utf16, int32_t len, const uint8_t *html, int32_t html_len) {
+  if (pb == nil || len < 0 || html_len < 0) return 0;
   NSString *s = (utf16 != NULL && len > 0)
                     ? [[NSString alloc] initWithCharacters:utf16 length:(NSUInteger)len]
                     : @"";
   if (s == nil) return 0;
   [pb clearContents];
+  if (html != NULL && html_len > 0) {
+    NSData *data = [NSData dataWithBytes:html length:(NSUInteger)html_len];
+    [pb setData:data forType:NSPasteboardTypeHTML];
+  }
   return [pb setString:s forType:NSPasteboardTypeString] ? 1 : 0;
+}
+
+static int32_t nb_pasteboard_set_utf16(NSPasteboard *pb, const uint16_t *utf16, int32_t len) {
+  return nb_pasteboard_set_rich(pb, utf16, len, NULL, 0);
+}
+
+static int32_t nb_pasteboard_get_html(NSPasteboard *pb, uint8_t *out_bytes, int32_t cap) {
+  NSData *data = [pb dataForType:NSPasteboardTypeHTML];
+  if (data == nil || data.length > (NSUInteger)INT32_MAX) return -1;
+  if (out_bytes != NULL && cap > 0) {
+    [data getBytes:out_bytes length:MIN(data.length, (NSUInteger)cap)];
+  }
+  return (int32_t)data.length;
 }
 
 static int32_t nb_pasteboard_get_utf16(NSPasteboard *pb, uint16_t *out_utf16, int32_t cap_u16) {
@@ -4180,6 +4198,35 @@ int32_t nb_host_clipboard_set_utf16(const uint16_t *utf16, int32_t len) {
 int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16) {
   @autoreleasepool {
     return nb_pasteboard_get_utf16([NSPasteboard generalPasteboard], out_utf16, cap_u16);
+  }
+}
+
+int32_t nb_host_clipboard_set_rich(
+    const uint16_t *utf16, int32_t len, const uint8_t *html, int32_t html_len) {
+  @autoreleasepool {
+    return nb_pasteboard_set_rich(
+        [NSPasteboard generalPasteboard], utf16, len, html, html_len);
+  }
+}
+
+int32_t nb_host_clipboard_get_html(uint8_t *out_bytes, int32_t cap) {
+  @autoreleasepool {
+    return nb_pasteboard_get_html([NSPasteboard generalPasteboard], out_bytes, cap);
+  }
+}
+
+int32_t nb_host_test_clipboard_set_rich(
+    const uint16_t *utf16, int32_t len, const uint8_t *html, int32_t html_len) {
+  @autoreleasepool {
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:@"z23cc.nativebit.test.pasteboard"];
+    return nb_pasteboard_set_rich(pb, utf16, len, html, html_len);
+  }
+}
+
+int32_t nb_host_test_clipboard_get_html(uint8_t *out_bytes, int32_t cap) {
+  @autoreleasepool {
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:@"z23cc.nativebit.test.pasteboard"];
+    return nb_pasteboard_get_html(pb, out_bytes, cap);
   }
 }
 

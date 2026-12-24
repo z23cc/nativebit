@@ -28,6 +28,7 @@ PURE_PACKAGES = (
     f"{SDK}/engine",
     f"{SDK}/host",
     f"{SDK}/host/menu_codec",
+    f"{SDK}/host/clip_codec",
     f"{SDK}/host/dialog_codec",
     f"{SDK}/task",
     f"{SDK}/signal",

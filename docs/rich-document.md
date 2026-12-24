@@ -32,7 +32,7 @@ let opened = Editor::new(@richdoc.read_json(saved))
 
 文字可以加粗、斜体、下划线、删除线、行内代码、链接、文字颜色和高亮。颜色分两种：`Tone` 是主题里的颜色名，会随主题变化，`Rgb` 是固定颜色。文字里还可以放图片和提及（`Mention`），它们在文档里各占一个位置。绘制时用 `editor.shown(id)` 取得显示文字，再用 `from_source` 和 `to_source` 换算光标位置。
 
-链接只能是 `http`、`https`、`mailto` 或相对地址，`Link::new` 对其他地址返回 `None`。图片只能是 `http`、`https` 或相对地址，`Picture::new` 会清空其他地址，保留说明文字。图片的宽和高是 1 到 100000，超出范围时视为没有指定。
+链接只能是 `http`、`https`、`mailto` 或相对地址，`Link::new` 对其他地址返回 `None`。输入、粘贴、读取文件和写出 HTML 都用这条规则。应用可以在启动时用 `allow_scheme("myapp")` 增加自己的协议，对整个进程有效。`javascript`、`vbscript`、`data` 和 `blob` 始终不允许。图片只能是 `http`、`https` 或相对地址，`Picture::new` 会清空其他地址，保留说明文字。图片的宽和高是 1 到 100000，超出范围时视为没有指定。
 
 选区和光标总在完整的字符之间。传入的位置落在表情或组合字符内部时，会移到字符边界。
 
@@ -47,6 +47,8 @@ let opened = Editor::new(@richdoc.read_json(saved))
 3. 更新 `context` 范围内各行的列表标记和序号。
 
 `edits` 是发给协作者的改动，`selection` 是新的选区。
+
+输入网址或邮箱后按空格或回车，它变成链接。`Link::of_address(text)` 判断一段文字是否正好是一个地址。
 
 输入文字时，下列 Markdown 写法会立即转换。撤销一次可以恢复成原来的字符。
 
@@ -106,6 +108,7 @@ if read.cut {
 ### 大小限制
 
 - HTML、Markdown 和纯文本默认最多读入 200 万个 UTF-16 单元和 2 万个块，超出时保留开头，并把 `cut` 设为 `true`。可以用 `max_units` 和 `max_blocks` 修改。
+- HTML 的一个块里最多有 4000 处样式变化，超出时在那里截断，也把 `cut` 设为 `true`。
 - JSON 默认没有大小限制，`write_json` 和 `write_edits` 写出的内容都能读回。**读取来自陌生人的 JSON 时请自己设限**，例如 `read_json(text, max_units=2000000, max_blocks=20000)`。超出时抛出 `TooLarge`，不会只打开半个文档。
 - JSON 格式不对、版本不认识或编号重复时抛出 `Invalid`，说明里有出错的位置。
 
@@ -118,6 +121,7 @@ if read.cut {
 - 同一个超长地址被大量文字引用时，超出限额的部分只留下文字，避免文档膨胀。Markdown 也是如此。
 - `Custom` 块和提及默认只留下文字，因为网页可以伪造其中的内容。只对应用核对过、能安全使用的内容让 `allow` 返回 `true`。
 - 表格的每一行变成一个段落，单元格之间是制表符。单元格里的多个段落会连成一行，所以用表格排版的邮件粘贴后可能只有一段。
+- VS Code 复制的代码读成一个代码块，没有语言。
 - 灰色和黑白的文字颜色会忽略，这样粘贴的文字能适应深色主题。
 
 读入时最多同时打开 128 层元素，更深的元素只留下内容。Word 的列表是带符号的段落，读入后仍是段落。

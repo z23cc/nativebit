@@ -112,6 +112,7 @@ std::unordered_map<NbWinWindowContext *, NbWindowExtra> g_window_extras;
 
 SRWLOCK g_clip_lock = SRWLOCK_INIT;
 std::vector<uint16_t> g_clip_fallback;
+std::vector<uint8_t> g_clip_fallback_html;
 bool g_clip_fallback_valid = false;
 
 NbShellApp *nb_shell(NbWinAppContext *app) {
@@ -1699,45 +1700,102 @@ void nb_host_dialog_release(int64_t app_handle, uint64_t req_id) {
   if (it != sh->dialogs->recs.end() && !it->second.pending) sh->dialogs->recs.erase(it);
 }
 
-static int32_t nb_write_clipboard(const uint16_t *utf16, int32_t len, bool allow_fallback) {
+static UINT nb_html_format() {
+  static const UINT format = RegisterClipboardFormatW(L"HTML Format");
+  return format;
+}
+
+// Puts a copy of the bytes on the open clipboard, with a zero of `terminator` bytes behind them.
+static bool nb_put_clipboard(UINT format, const void *data, size_t bytes, size_t terminator) {
+  if (format == 0U) return false;
+  HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes + terminator);
+  if (mem == nullptr) return false;
+  void *dst = GlobalLock(mem);
+  bool ok = false;
+  if (dst != nullptr) {
+    if (bytes > 0U) std::memcpy(dst, data, bytes);
+    GlobalUnlock(mem);
+    ok = SetClipboardData(format, mem) != nullptr;
+  }
+  if (!ok) GlobalFree(mem);
+  return ok;
+}
+
+static int32_t nb_write_clipboard(
+    const uint16_t *utf16, int32_t len, const uint8_t *html, int32_t html_len, bool allow_fallback) {
   if (len < 0 || (len > 0 && utf16 == nullptr)) return 0;
+  if (html_len < 0 || (html_len > 0 && html == nullptr)) return 0;
   bool ok = false;
   if (nb_open_clipboard()) {
     if (EmptyClipboard()) {
-      const size_t bytes = (static_cast<size_t>(len) + 1U) * sizeof(wchar_t);
-      HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-      if (mem != nullptr) {
-        void *dst = GlobalLock(mem);
-        if (dst != nullptr) {
-          if (len > 0) std::memcpy(dst, utf16, static_cast<size_t>(len) * sizeof(wchar_t));
-          static_cast<wchar_t *>(dst)[len] = L'\0';
-          GlobalUnlock(mem);
-          ok = (SetClipboardData(CF_UNICODETEXT, mem) != nullptr);
-        }
-        if (!ok) GlobalFree(mem);
+      // The richest format goes first. Without it the text is still a copy.
+      if (html_len > 0) {
+        (void)nb_put_clipboard(nb_html_format(), html, static_cast<size_t>(html_len), 1U);
       }
+      ok = nb_put_clipboard(
+          CF_UNICODETEXT, utf16, static_cast<size_t>(len) * sizeof(wchar_t), sizeof(wchar_t));
     }
     CloseClipboard();
   }
   NbWinSrwWriteGuard g(&g_clip_lock);
   if (ok) {
     g_clip_fallback.clear();
+    g_clip_fallback_html.clear();
     g_clip_fallback_valid = false;
   } else if (allow_fallback) {
     // Headless (no interactive window station) fallback: process-local buffer.
     g_clip_fallback.clear();
+    g_clip_fallback_html.clear();
     if (len > 0) g_clip_fallback.assign(utf16, utf16 + len);
+    if (html_len > 0) g_clip_fallback_html.assign(html, html + html_len);
     g_clip_fallback_valid = true;
   }
   return ok || allow_fallback ? 1 : 0;
 }
 
 int32_t nb_host_clipboard_set_utf16(const uint16_t *utf16, int32_t len) {
-  return nb_write_clipboard(utf16, len, true);
+  return nb_write_clipboard(utf16, len, nullptr, 0, true);
 }
 
 int32_t nb_host_clipboard_write_system_utf16(const uint16_t *utf16, int32_t len) {
-  return nb_write_clipboard(utf16, len, false);
+  return nb_write_clipboard(utf16, len, nullptr, 0, false);
+}
+
+int32_t nb_host_clipboard_set_rich(
+    const uint16_t *utf16, int32_t len, const uint8_t *html, int32_t html_len) {
+  return nb_write_clipboard(utf16, len, html, html_len, true);
+}
+
+static int32_t nb_copy_html(const void *src, size_t size, uint8_t *out_bytes, int32_t cap) {
+  if (size > static_cast<size_t>(INT32_MAX)) return -1;
+  if (out_bytes != nullptr && cap > 0) {
+    const size_t n = (size < static_cast<size_t>(cap)) ? size : static_cast<size_t>(cap);
+    if (n > 0U) std::memcpy(out_bytes, src, n);
+  }
+  return static_cast<int32_t>(size);
+}
+
+int32_t nb_host_clipboard_get_html(uint8_t *out_bytes, int32_t cap) {
+  {
+    NbWinSrwReadGuard g(&g_clip_lock);
+    if (g_clip_fallback_valid) {
+      if (g_clip_fallback_html.empty()) return -1;
+      return nb_copy_html(
+          g_clip_fallback_html.data(), g_clip_fallback_html.size(), out_bytes, cap);
+    }
+  }
+  if (nb_html_format() == 0U || !nb_open_clipboard()) return -1;
+  int32_t result = -1;
+  HANDLE h = GetClipboardData(nb_html_format());
+  if (h != nullptr) {
+    const void *src = GlobalLock(h);
+    if (src != nullptr) {
+      result = nb_copy_html(src, GlobalSize(h), out_bytes, cap);
+      GlobalUnlock(h);
+    }
+  }
+  CloseClipboard();
+  return result;
 }
 
 int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16) {

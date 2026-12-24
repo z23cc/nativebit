@@ -14,7 +14,11 @@ import {
 }
 
 // Values
+pub fn clipboard_get_html() -> String
+
 pub fn clipboard_get_text() -> String
+
+pub fn clipboard_set_rich(String, String) -> Bool
 
 pub fn clipboard_set_text(String) -> Bool
 
@@ -38,7 +42,11 @@ pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, unified_titlebar? :
 
 pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, on_window? : (AppContext, NativeWindow, @signal_desktop.WindowRequest) -> Unit raise) -> Unit raise
 
+pub fn test_clipboard_get_html() -> String
+
 pub fn test_clipboard_get_text() -> String
+
+pub fn test_clipboard_set_rich(String, String) -> Bool
 
 pub fn test_clipboard_set_text(String) -> Bool
 

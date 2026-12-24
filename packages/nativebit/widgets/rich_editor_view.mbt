@@ -5,11 +5,14 @@ pub(all) enum RichAction {
   Run(@richdoc.Command)
   Undo
   Redo
+  /// Opens the link at the caret, as a click does (`on_link` of `Ui::rich_editor`).
+  OpenLink
 }
 
 ///|
 /// What shows an editor, and what its keys work on.
 priv struct RichView {
+  on_link : ((@richdoc.Link) -> Unit)?
   editor : RichEditor
   rows : RichRows
   places : @signal.DocView
@@ -55,6 +58,7 @@ pub fn rich_keys(primary : UInt32) -> Array[(UInt32, RichAction)] {
   let alt_shift = @engine.mod_alt | @engine.mod_shift
   out.push((@engine.chord_key(alt_shift, @engine.vk_up), Run(MoveUp)))
   out.push((@engine.chord_key(alt_shift, @engine.vk_down), Run(MoveDown)))
+  out.push((@engine.chord_key(@engine.mod_alt, @engine.vk_return), OpenLink))
   out
 }
 
@@ -72,6 +76,12 @@ pub fn rich_keys(primary : UInt32) -> Array[(UInt32, RichAction)] {
 /// While `read_only` holds, the document can be selected and copied, but nothing done here changes
 /// it: `can` and `run` of the `editor` refuse too. What was being composed stays as it was typed. The
 /// edits of peers still come in.
+///
+/// `on_link` hears of a link that the user wants to open: with a click on its text, which takes
+/// Command or Control as well while the document can be edited, or with `OpenLink`. The editor opens
+/// nothing. The address is one that `@richdoc.Link::new` lets in, but whoever wrote the document or
+/// the page it was pasted from chose it, and a relative one (`Link::is_absolute`) is for the app to
+/// place.
 ///
 /// Returns the node that has the focus. `RichEditor::on_edits` has every change that is made here.
 /// `TextEdited(key)` comes for what is typed, pasted or done by a key, as in any field, and not for
@@ -91,6 +101,7 @@ pub fn Ui::rich_editor(
   image? : (@richdoc.Picture) -> @signal.ImageSource?,
   highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun],
   keys? : Array[(UInt32, RichAction)],
+  on_link? : (@richdoc.Link) -> Unit,
 ) -> @signal.NodeHandle {
   let driver = self.driver
   let group = self.add_box(sc, parent, key)
@@ -141,6 +152,7 @@ pub fn Ui::rich_editor(
     cells: Map([]),
     leaves: Map([]),
     sources: Map([]),
+    over_link: () => false,
   }
   // The border stays in sight.
   let inside = () => (height() - 2.0).max(0.0)
@@ -196,12 +208,25 @@ pub fn Ui::rich_editor(
       let (from, to) = editor.held
       (editor.shown_point(from), editor.shown_point(to))
     },
+    click_on=(point, mods) => {
+      guard on_link is Some(open) &&
+        (editor.is_locked() || (mods & driver.primary_mod()) != 0U) &&
+        editor.link_at(point) is Some(link) else {
+        return None
+      }
+      Some(() => open(link))
+    },
   )
+  rows.over_link = () => {
+    on_link is Some(_) &&
+    editor.is_locked() &&
+    places.hovered().bind(point => editor.link_at(point)) is Some(_)
+  }
   let table = Map([])
   for entry in keys.unwrap_or(rich_keys(driver.primary_mod())) {
     table[entry.0] = entry.1
   }
-  let view : RichView = { editor, rows, places, keys: table, }
+  let view : RichView = { on_link, editor, rows, places, keys: table, }
   sc.effect(() => {
     editor.rev.get() |> ignore
     sc.graph().untrack(() => sc.graph().batch(() => view.rows.refresh()))
@@ -412,6 +437,12 @@ fn RichView::chord(self : RichView, ev : @signal.KeyInput) -> (() -> Unit)? {
     (Some(Run(command)), _) => () => editor.run(command) |> ignore
     (Some(Undo), _) => () => editor.undo() |> ignore
     (Some(Redo), _) => () => editor.redo() |> ignore
+    (Some(OpenLink), _) => {
+      guard self.on_link is Some(open) && editor.doc.style().link is Some(link) else {
+        return None
+      }
+      return Some(() => open(link))
+    }
     (_, k) if k == @engine.vk_page_up && mods == 0U =>
       () => self.places.page(false, extends~)
     (_, k) if k == @engine.vk_page_down && mods == 0U =>

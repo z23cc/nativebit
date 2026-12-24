@@ -26,6 +26,10 @@ pub(open) trait SignalWindowPort {
   fn request_copy(Self, String, (@signal.ClipboardResult) -> Unit) -> Unit = _
   /// The system clipboard's text, read synchronously for primary-mod `V`.
   fn read_clipboard(Self) -> String
+  /// Puts text and its HTML there as one. Without it only the text goes.
+  fn write_clip(Self, @signal.Clip) -> Unit = _
+  /// The HTML there, up to `@signal.max_clip_html`. "" for none and for more.
+  fn read_clipboard_html(Self) -> String = _
   /// Whether an assistive client is reading the window's AX tree. A query
   /// with no side effect.
   fn ax_active(Self) -> Bool
@@ -75,6 +79,16 @@ impl SignalWindowPort with fn supports_ext(_) {
 ///|
 impl SignalWindowPort with fn submit_ext(_, _, _, _, _) {
   UnsupportedFeature
+}
+
+///|
+impl SignalWindowPort with fn write_clip(self, clip) {
+  self.write_clipboard(clip.text)
+}
+
+///|
+impl SignalWindowPort with fn read_clipboard_html(_) {
+  ""
 }
 
 ///|
@@ -291,7 +305,11 @@ pub fn SignalHost::new(
   on_toolbar_action? : (UInt32) -> Unit,
   on_menu_command? : (UInt32, UInt64, UInt32) -> Unit,
 ) -> SignalHost {
-  host.driver().set_clipboard_reader(Some(() => window.read_clipboard()))
+  host
+  .driver()
+  .set_clipboard_reader(Some(() => window.read_clipboard()), html=() => {
+    window.read_clipboard_html()
+  })
   // The window's file events live in its own session (rule K). A driver drives one window at
   // a time: `bind_window` before the window shows reports a second one as an error.
   let files = match host.driver().attach_window(window.window_id()) {
@@ -1198,6 +1216,7 @@ fn SignalHost::apply_platform_actions(self : SignalHost) -> Unit {
         self.window.discard_ime(session)
       }
       ClipboardWrite(text) => self.window.write_clipboard(text)
+      ClipboardWriteRich(clip) => self.window.write_clip(clip)
       _ => ()
     }
   }
@@ -1208,8 +1227,12 @@ fn SignalHost::apply_platform_actions(self : SignalHost) -> Unit {
 /// A cut or copy reaches the system clipboard before the next batch's paste
 /// reads it, even when it ran behind a frame in flight.
 fn SignalHost::write_clipboard(self : SignalHost) -> Unit {
-  for text in self.host.driver().take_clipboard_writes() {
-    self.window.write_clipboard(text)
+  for clip in self.host.driver().take_clipboard_writes() {
+    if clip.html.is_empty() {
+      self.window.write_clipboard(clip.text)
+    } else {
+      self.window.write_clip(clip)
+    }
   }
 }
 

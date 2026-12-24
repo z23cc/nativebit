@@ -11,7 +11,11 @@ import {
 }
 
 // Values
+pub fn clipboard_get_html() -> String
+
 pub fn clipboard_get_text() -> String
+
+pub fn clipboard_set_rich(String, String) -> Bool
 
 pub fn clipboard_set_text(String) -> Bool
 

@@ -99,6 +99,21 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn read_clipboar
 }
 
 ///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn write_clip(
+  _,
+  clip,
+) {
+  @win.clipboard_set_rich(clip.text, clip.html) |> ignore
+}
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn read_clipboard_html(
+  _,
+) {
+  @win.clipboard_get_html()
+}
+
+///|
 pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn ax_active(
   self,
 ) {

@@ -218,6 +218,12 @@ pub fn nb_wb_push_paste(text : String) -> Unit {
 }
 
 ///|
+#export_name("nb_wb_push_clip")
+pub fn nb_wb_push_clip(text : String, html : String, bare : Int32) -> Unit {
+  entry.entry().push_paste(text, html~, bare=bare != 0)
+}
+
+///|
 #export_name("nb_wb_push_ax_action")
 pub fn nb_wb_push_ax_action(
   action_kind : Int32,

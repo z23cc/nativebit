@@ -394,12 +394,15 @@ pub fn[A] SignalWebEntry::push_ime_unmark(self : SignalWebEntry[A]) -> Unit {
 }
 
 ///|
+/// See `SceneDriver::push_paste`.
 pub fn[A] SignalWebEntry::push_paste(
   self : SignalWebEntry[A],
   text : String,
+  html~ : String = "",
+  bare~ : Bool = false,
 ) -> Unit {
   if self.web is Some(web) {
-    web.push_paste(text)
+    web.push_paste(text, html~, bare~)
   }
   self.input_boundary()
 }

@@ -78,7 +78,9 @@ test "an editor that is read only is selected and copied, and only peers change 
   driver.push_key(@signal.KeyInput::selector(@engine.sel_delete_backward))
   |> ignore
   driver.push_key(@signal.KeyInput::chord(driver.primary_mod(), 'x')) |> ignore
-  assert_eq(driver.take_clipboard_writes(), ["ab\n[ ] cd"])
+  assert_eq(driver.take_clipboard_writes().map(clip => clip.text), [
+    "ab\n[ ] cd",
+  ])
   driver.push_paste("p") |> ignore
   driver.push_ime_commit("y", session=model.session) |> ignore
   assert_true(!editor.run(Toggle(Bold)) && !editor.undo() && !editor.can_undo())

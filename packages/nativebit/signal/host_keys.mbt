@@ -36,8 +36,8 @@ priv struct HostKey {
   chars : String
   interps : Array[@engine.KeyInterp]
   batch : UInt64
-  /// The clipboard as it was when a primary-mod `V` arrived.
-  paste : String?
+  /// The clipboard as it was when the key of a paste arrived.
+  paste : Clip?
 }
 
 ///|
@@ -45,7 +45,7 @@ priv struct HostKey {
 /// typed, and for a host key its input batch and the clipboard it saw.
 priv struct KeyOrigin {
   batch : UInt64
-  paste : String?
+  paste : Clip?
   types : Bool
 }
 
@@ -64,10 +64,10 @@ priv struct HostKeys {
   mut running : (UInt32, UInt64)
   /// The newest input batch that read the clipboard for a paste.
   mut read_batch : UInt64
-  /// The last text a cut or copy of input batch `clip_batch` wrote: later
-  /// pastes of the same batch read it.
+  /// The last a cut or copy of input batch `clip_batch` wrote: later pastes of
+  /// the same batch read it.
   mut clip_batch : UInt64
-  mut clip_text : String
+  mut clip : Clip
 }
 
 ///|
@@ -78,7 +78,7 @@ fn HostKeys::new() -> HostKeys {
     running: (0U, 0UL),
     read_batch: 0UL,
     clip_batch: 0UL,
-    clip_text: "",
+    clip: Clip::text(""),
   }
 }
 
@@ -105,13 +105,14 @@ pub fn SceneDriver::push_host_key(
   interps~ : Array[@engine.KeyInterp] = [],
   batch~ : UInt64 = 0UL,
 ) -> Unit {
+  let chord = @engine.normalize_chord(code, mods, chars)
   let paste = match self.clipboard_reader {
-    Some(read) if @engine.normalize_chord(code, mods, chars) ==
-      @engine.chord_char(self.primary_mod, 'v') => {
+    Some(read) if chord == @engine.chord_char(self.primary_mod, 'v') ||
+      (self.is_bare_paste(chord) && self.has_doc_field()) => {
       if batch > self.keys.read_batch {
         self.keys.read_batch = batch
       }
-      Some(read())
+      Some(self.read_clip(read))
     }
     _ => None
   }
@@ -155,12 +156,13 @@ pub fn SceneDriver::confirmed_edit(self : SceneDriver) -> (UInt32, UInt64) {
 /// Takes the clipboard writes still queued, in order, leaving every other
 /// action. A host hands them to the system clipboard before it reads it for
 /// the next paste.
-pub fn SceneDriver::take_clipboard_writes(self : SceneDriver) -> Array[String] {
+pub fn SceneDriver::take_clipboard_writes(self : SceneDriver) -> Array[Clip] {
   let out = []
   let rest = []
   for a in self.outbox {
     match a {
-      ClipboardWrite(text) => out.push(text)
+      ClipboardWrite(text) => out.push(Clip::text(text))
+      ClipboardWriteRich(clip) => out.push(clip)
       _ => rest.push(a)
     }
   }
@@ -265,20 +267,19 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
 }
 
 ///|
-/// The text a primary-mod `V` pastes: what a cut or copy earlier in its own
-/// batch wrote, else the clipboard as the key found it, else the clipboard
-/// now.
-fn SceneDriver::paste_text(
+/// What a primary-mod `V` pastes: what a cut or copy earlier in its own batch
+/// wrote, else the clipboard as the key found it, else the clipboard now.
+fn SceneDriver::pasted(
   self : SceneDriver,
   origin : KeyOrigin,
   read : () -> String,
-) -> String {
+) -> Clip {
   if origin.batch != 0UL && origin.batch == self.keys.clip_batch {
-    self.keys.clip_text
+    self.keys.clip
   } else {
     match origin.paste {
-      Some(text) => text
-      None => read()
+      Some(clip) => clip
+      None => self.read_clip(read)
     }
   }
 }
@@ -290,13 +291,19 @@ fn SceneDriver::paste_text(
 fn SceneDriver::write_clipboard(
   self : SceneDriver,
   origin : KeyOrigin,
-  text : String,
+  clip : Clip,
 ) -> Unit {
   if origin.batch != 0UL {
     self.keys.clip_batch = origin.batch
-    self.keys.clip_text = text
+    self.keys.clip = clip
   }
   if origin.batch == 0UL || self.keys.read_batch <= origin.batch {
-    self.outbox.push(ClipboardWrite(text))
+    self.outbox.push(
+      if clip.html.is_empty() {
+        ClipboardWrite(clip.text)
+      } else {
+        ClipboardWriteRich(clip)
+      },
+    )
   }
 }

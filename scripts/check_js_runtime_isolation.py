@@ -40,6 +40,7 @@ ROOTS = (
     f"{SDK}/host",
     f"{SDK}/host/dialog_codec",
     f"{SDK}/host/menu_codec",
+    f"{SDK}/host/clip_codec",
     f"{SDK}/task",
     f"{SDK}/signal",
     f"{SDK}/signal_work",

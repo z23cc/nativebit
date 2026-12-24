@@ -13,7 +13,7 @@ struct SignalWebDriver {
   copy_session : Int32
   /// Frames handed to the page's submit, whatever it answered.
   mut submit_attempts : Int32
-  pending_pastes : Array[(UInt32, String)]
+  pending_pastes : Array[(UInt32, @signal.Clip, Bool)]
   mut accepting_ax : Bool
   host : @runtime_abi.RuntimeHost
   shaper : @web.WebTextShaper
@@ -421,20 +421,23 @@ pub fn SignalWebDriver::push_ime_unmark(self : SignalWebDriver) -> Unit {
 }
 
 ///|
+/// See `SceneDriver::push_paste`.
 pub fn SignalWebDriver::push_paste(
   self : SignalWebDriver,
   text : String,
+  html~ : String = "",
+  bare~ : Bool = false,
 ) -> Unit {
   let session = self.published_session()
-  guard !text.is_empty() &&
+  guard !(text.is_empty() && html.is_empty()) &&
     session != 0U &&
     session == self.driver().ime_session() else {
     return
   }
   if self.driver().phase() is InFlight {
-    self.pending_pastes.push((session, text))
+    self.pending_pastes.push((session, { text, html, }, bare))
   } else {
-    self.driver().push_paste(text) |> ignore
+    self.driver().push_paste(text, html~, bare~) |> ignore
   }
 }
 
@@ -443,9 +446,10 @@ fn SignalWebDriver::settle_pastes(self : SignalWebDriver) -> Unit {
   guard self.driver().phase() is Idle else { return }
   let session = self.driver().ime_session()
   // Retry may replay a focus change before the deferred paste can run.
-  for (owner, text) in self.pending_pastes {
+  for paste in self.pending_pastes {
+    let (owner, { text, html, }, bare) = paste
     if owner == session {
-      self.driver().push_paste(text) |> ignore
+      self.driver().push_paste(text, html~, bare~) |> ignore
     }
   }
   self.pending_pastes.clear()
@@ -471,16 +475,24 @@ pub fn SignalWebDriver::font_ready(self : SignalWebDriver) -> Unit {
 }
 
 ///|
+fn SignalWebDriver::copy(
+  self : SignalWebDriver,
+  text : String,
+  html : String,
+) -> Unit {
+  self.last_clipboard = text
+  @web.host_clipboard_write(text, html)
+}
+
+///|
 /// Carries out what the core left for the platform.
 fn SignalWebDriver::apply_platform_actions(self : SignalWebDriver) -> Unit {
   for a in self.host.take_platform_actions() {
     match a {
       DiscardIme(session) =>
         @host.HostOutboundPort::discard_ime(self.outbound, session)
-      ClipboardWrite(text) => {
-        self.last_clipboard = text
-        @web.host_clipboard_write(text)
-      }
+      ClipboardWrite(text) => self.copy(text, "")
+      ClipboardWriteRich({ text, html, }) => self.copy(text, html)
       _ => ()
     }
   }

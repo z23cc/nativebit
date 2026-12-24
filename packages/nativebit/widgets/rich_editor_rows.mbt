@@ -15,6 +15,8 @@ priv struct RichRows {
   leaves : Map[UInt64, @engine.StableId]
   /// What `image` said for each `url`.
   sources : Map[String, @signal.ImageSource?]
+  /// Whether a click where the pointer is opens a link.
+  mut over_link : () -> Bool
 }
 
 ///|
@@ -468,6 +470,14 @@ fn RichRows::add_text(
   node : @signal.NodeHandle,
 ) -> Unit {
   self.ui.scene().set_control_flags(node.id(), @engine.ctrl_editable_text)
+  |> ignore
+  self.ui.driver.bind_cursor(node, _ => {
+    if (self.over_link)() {
+      Some(PointingHand)
+    } else {
+      None
+    }
+  })
   |> ignore
   self.add_leaf(sc, id, node)
 }

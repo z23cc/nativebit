@@ -10,6 +10,7 @@ import {
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
+  "z23cc/nativebit/host/clip_codec",
   "z23cc/nativebit/host/dialog_codec",
   "z23cc/nativebit/host/menu_codec",
   "z23cc/nativebit/runtime_abi",

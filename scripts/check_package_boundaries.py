@@ -200,6 +200,11 @@ menu_codec_allowed = {"z23cc/nativebit/engine", "moonbitlang/core/encoding/utf8"
 if not menu_codec_imports or (menu_codec_imports - menu_codec_allowed):
     sys.exit(f"packages/nativebit/host/menu_codec/moon.pkg imports {sorted(menu_codec_imports)} violate whitelist {sorted(menu_codec_allowed)}")
 
+# The HTML formats of the system clipboards: UTF-8, nothing else.
+clip_codec_imports = extract_imports("packages/nativebit/host/clip_codec/moon.pkg")
+if clip_codec_imports != {"moonbitlang/core/encoding/utf8"}:
+    sys.exit(f"packages/nativebit/host/clip_codec/moon.pkg must import only UTF-8, found {sorted(clip_codec_imports)}")
+
 task_imports = extract_imports("packages/nativebit/task/moon.pkg")
 if task_imports:
     sys.exit(f"packages/nativebit/task/moon.pkg must have no imports, found {sorted(task_imports)}")
@@ -216,5 +221,6 @@ print("Package guardrails PASS:", {
     "host": sorted(host_imports),
     "host/dialog_codec": sorted(dialog_codec_imports),
     "host/menu_codec": sorted(menu_codec_imports),
+    "host/clip_codec": sorted(clip_codec_imports),
     "task": sorted(task_imports),
 })

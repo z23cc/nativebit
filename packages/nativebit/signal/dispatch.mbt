@@ -60,6 +60,8 @@ pub(all) enum HostAction {
   Command(UInt32, Int32, Int32)
   /// Text the host should place on the system clipboard.
   ClipboardWrite(String)
+  /// Text and its HTML, which the host places there as one.
+  ClipboardWriteRich(Clip)
   /// The committed text of the field with this node key changed.
   TextEdited(UInt64)
   /// The host must discard the composition of this IME session.
@@ -108,7 +110,7 @@ priv enum PendingInput {
   )
   ImeCommit(String, UInt32, Int32, Int32)
   ImeUnmark(UInt32)
-  Paste(String)
+  Paste(Clip, Bool)
   Ax(AxRequest)
   /// A driver-delivered completion (a file dialog result), queued like any input.
   Deliver(() -> Unit)
@@ -185,12 +187,14 @@ pub fn SceneDriver::primary_mod(self : SceneDriver) -> UInt32 {
 ///|
 /// Installs the synchronous clipboard read primary-mod `V` pastes from. A host
 /// without one (the Web) leaves it unset and delivers pastes through
-/// `push_paste`.
+/// `push_paste`. `html` reads what the clipboard has with formatting, "" for none.
 pub fn SceneDriver::set_clipboard_reader(
   self : SceneDriver,
   reader : (() -> String)?,
+  html? : () -> String,
 ) -> Unit {
   self.clipboard_reader = reader
+  self.clipboard_html = html
 }
 
 ///|
@@ -1107,7 +1111,7 @@ fn SceneDriver::apply_clipboard_chord(
       } else {
         b.selected_text()
       }
-      self.write_clipboard(origin, text)
+      self.write_clipboard(origin, Clip::text(text))
       if chord == @engine.chord_char(pm, 'x') {
         self.intend(Cut)
         self.edit_field(field, _ => b.delete_selection()) |> ignore
@@ -1116,9 +1120,9 @@ fn SceneDriver::apply_clipboard_chord(
     true
   } else if chord == @engine.chord_char(pm, 'v') {
     if self.clipboard_reader is Some(read) {
-      let text = self.paste_text(origin, read)
-      if !text.is_empty() {
-        self.apply_paste(text) |> ignore
+      let clip = self.pasted(origin, read)
+      if !clip.text.is_empty() {
+        self.apply_paste(clip, false) |> ignore
       }
     }
     true
@@ -1702,17 +1706,32 @@ fn SceneDriver::apply_ime_unmark(self : SceneDriver, session : UInt32) -> Bool {
 }
 
 ///|
-/// Clipboard text the host read for a paste.
-pub fn SceneDriver::push_paste(self : SceneDriver, text : String) -> Bool {
-  guard self.begin_consume(Paste(text)) else { return true }
-  let result = self.apply_paste(text)
+/// What the host read from the clipboard for a paste. `bare` when the user asked for the text
+/// without its formatting.
+pub fn SceneDriver::push_paste(
+  self : SceneDriver,
+  text : String,
+  html~ : String = "",
+  bare~ : Bool = false,
+) -> Bool {
+  let clip = Clip::{ text, html, }.within_limit()
+  guard self.begin_consume(Paste(clip, bare)) else { return true }
+  let result = self.apply_paste(clip, bare)
   self.end_consume()
   result
 }
 
 ///|
-fn SceneDriver::apply_paste(self : SceneDriver, text : String) -> Bool {
+fn SceneDriver::apply_paste(
+  self : SceneDriver,
+  clip : Clip,
+  bare : Bool,
+) -> Bool {
+  let text = clip.text
   match self.focused_field() {
+    // Only HTML is nothing for a field of plain text.
+    Some(Plain(_, _) | Secret(_, _)) if text.is_empty() && !clip.html.is_empty() =>
+      false
     Some(f) => {
       if self.trace is Some(t) {
         (t.node)(Paste, self.input_focus())
@@ -1723,7 +1742,7 @@ fn SceneDriver::apply_paste(self : SceneDriver, text : String) -> Bool {
           Plain(b, _) => b.insert_text(text)
           Secret(s, _) => s.insert_text(text)
           Doc(t, _) => {
-            (t.paste)(text)
+            (t.paste)(if bare { Clip::text(text) } else { clip }, bare)
             true
           }
         }

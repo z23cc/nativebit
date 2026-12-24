@@ -78,6 +78,8 @@ pub(open) trait SignalWindowPort {
   fn write_clipboard(Self, String) -> Unit
   fn request_copy(Self, String, (@signal.ClipboardResult) -> Unit) -> Unit = _
   fn read_clipboard(Self) -> String
+  fn write_clip(Self, @signal.Clip) -> Unit = _
+  fn read_clipboard_html(Self) -> String = _
   fn ax_active(Self) -> Bool
   fn ax_expire(Self, UInt64) -> Bool
   fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool

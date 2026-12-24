@@ -19,6 +19,22 @@ extern "C" fn nb_host_test_clipboard_get_utf16(
 ) -> Int32 = "nb_host_test_clipboard_get_utf16"
 
 ///|
+#borrow(text, html)
+extern "C" fn nb_host_test_clipboard_set_rich(
+  text : String,
+  len : Int32,
+  html : Bytes,
+  html_len : Int32,
+) -> Int32 = "nb_host_test_clipboard_set_rich"
+
+///|
+#borrow(out_bytes)
+extern "C" fn nb_host_test_clipboard_get_html(
+  out_bytes : FixedArray[Byte],
+  cap : Int32,
+) -> Int32 = "nb_host_test_clipboard_get_html"
+
+///|
 #borrow(text)
 extern "C" fn nb_host_test_ime_matches(
   window_handle : Int64,
@@ -85,4 +101,22 @@ pub fn test_clipboard_get_text() -> String {
   read_pasteboard_utf16(fn(buf, cap) {
     nb_host_test_clipboard_get_utf16(buf, cap)
   })
+}
+
+///|
+/// `clipboard_set_rich` for the private pasteboard of tests.
+pub fn test_clipboard_set_rich(text : String, html : String) -> Bool {
+  let bytes = @clip_codec.write_public_html(html)
+  nb_host_test_clipboard_set_rich(text, text.length(), bytes, bytes.length()) !=
+  0
+}
+
+///|
+/// `clipboard_get_html` for the private pasteboard of tests.
+pub fn test_clipboard_get_html() -> String {
+  @clip_codec.read_public_html(
+    @clip_codec.read_bytes((buf, cap) => {
+      nb_host_test_clipboard_get_html(buf, cap)
+    }),
+  )
 }

@@ -32,7 +32,7 @@ pub fn host_thread_cpu_ns() -> UInt64
 
 pub fn prefers_reduced_motion() -> Bool
 
-pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, unified_titlebar? : Bool, width? : Int32, height? : Int32, toolbar? : SignalToolbar, on_close? : () -> Bool, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit, on_turn? : (@signal_host.SignalHost) -> Unit) -> Unit raise
+pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, unified_titlebar? : Bool, width? : Int32, height? : Int32, toolbar? : SignalToolbar, on_window? : (AppContext, NativeWindow) -> Unit raise, on_close? : () -> Bool, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit, on_turn? : (@signal_host.SignalHost) -> Unit) -> Unit raise
 
 pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, on_window? : (AppContext, NativeWindow, @signal_desktop.WindowRequest) -> Unit raise) -> Unit raise
 
@@ -156,6 +156,7 @@ pub fn NativeWindow::display_hz(Self) -> Int32
 pub fn NativeWindow::display_tick_serial(Self) -> UInt64
 pub fn NativeWindow::gpu_stats(Self) -> DomainGpuStats
 pub fn NativeWindow::ime_edit_seq(Self) -> UInt64
+pub fn NativeWindow::install_host_views(Self, AppContext, @signal.SceneDriver, session~ : UInt64, commands? : Array[String]) -> @signal.HostViews?
 pub fn NativeWindow::is_key(Self) -> Bool
 pub fn NativeWindow::max_fps(Self) -> Int32
 pub fn NativeWindow::metrics(Self) -> (Int32, Int32, Float)
@@ -185,6 +186,7 @@ pub fn NativeWindow::sync_ime_model(Self, Bool, UInt32, UInt64, String, Int32, I
 pub fn NativeWindow::test_ime_matches(Self, UInt32, String, Int32) -> Bool
 pub fn NativeWindow::test_simulate_ime_session(Self) -> Int32
 pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
+pub fn NativeWindow::view_factory(Self, @signal.Scope, String) -> @signal.HostViewFactory
 pub fn NativeWindow::window_id(Self) -> UInt32
 pub impl @signal_host.SignalWindowPort for NativeWindow
 

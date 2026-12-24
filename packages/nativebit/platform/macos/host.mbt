@@ -104,6 +104,7 @@ struct AppContext {
   mut pending_poll_error : Bool
   /// By ticket, which belongs to the context like its format.
   image_formats : Map[Int32, @engine.ImageFormat]
+  mut view_focus : Map[UInt32, () -> Unit]?
 }
 
 ///|
@@ -126,6 +127,7 @@ pub fn AppContext::new() -> AppContext raise HostError {
     in_poll: false,
     pending_poll_error: false,
     image_formats: Map([]),
+    view_focus: None,
   }
 }
 
@@ -205,6 +207,7 @@ pub fn AppContext::destroy(self : AppContext) -> Unit {
   if self.handle != 0L {
     active_live_resize_hooks.remove(self.handle)
     nb_host_clear_live_resize_callback(self.handle)
+    self.view_focus = None
     nb_host_app_destroy(self.handle)
     self.handle = 0L
   }

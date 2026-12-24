@@ -243,6 +243,7 @@ pub fn run_signal(
   width~ : Int32 = 900,
   height~ : Int32 = 600,
   toolbar? : SignalToolbar,
+  on_window? : (AppContext, NativeWindow) -> Unit raise,
   on_close? : () -> Bool,
   on_menu_command? : (UInt32, UInt64, UInt32) -> Unit,
   on_turn? : (SignalMacHost) -> Unit,
@@ -268,6 +269,9 @@ pub fn run_signal(
   // Installed before the driver binds the window, so a refused toolbar leaves nothing bound.
   if toolbar is Some(bar) {
     bar.install(win)
+  }
+  if on_window is Some(install) {
+    install(ctx, win)
   }
   // One window per driver: an open one is refused before this one shows (rule K).
   guard host

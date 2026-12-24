@@ -129,7 +129,7 @@
 | Node graph | P36 | 线条和画布范围已经具备，组件还没有 |
 | Shader | P36 | 各平台着色语言不同，先做预置效果 |
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
-| Host view | 宿主 | 计划让系统视图按布局放置，菜单和弹层仍在它上面 |
+| Host view | 部分 | macOS 支持 [HostViews::host_view](host-views.md) 嵌入 NSView，菜单与弹层绘制在上方。Web 和 Windows 仍待接入 |
 | Web view | 宿主 | 使用系统网页控件 |
 
 ## 查看组件

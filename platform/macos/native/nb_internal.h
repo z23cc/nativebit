@@ -5,6 +5,20 @@
 #import "nb_host.h"
 #import "../../apple/native/nb_apple_internal.h"
 
+@class NSView;
+@protocol NbHostPlane <NSObject>
+- (const NbMetalHoles *)prepare:(const uint8_t *)bytes metrics:(uint32_t)metrics replay:(BOOL)replay;
+- (void)publish;
+- (void)closeViews;
+- (NSView *)accessibleView:(uint64_t)packed parent:(id)parent;
+- (NSView *)nativeHit:(NSPoint)point;
+- (NSView *)nativeFocus;
+@end
+BOOL nb_window_owns_point(NSView *top, NSPoint pt);
+NSView *nb_window_metal_view(int64_t handle);
+NSView<NbHostPlane> *nb_window_plane(int64_t handle);
+BOOL nb_window_install_plane(int64_t handle, NSView<NbHostPlane> *plane);
+
 // Optional AX whitebox test hooks (NO / 0 in production), defined in nb_ax_macos.inc.m.
 extern BOOL g_nb_test_force_voiceover_off;
 extern BOOL g_nb_test_suppress_ax_notifications;

@@ -426,6 +426,8 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 - (NSArray *)accessibilityChildren {
   if (self.invalidated) return @[];
   [self nbTouchQueried];
+  NSView *native = [self.winCtx.plane accessibleView:self.packedId parent:self];
+  if (native) return NSAccessibilityUnignoredChildren(@[native]);
   return (self.axChildren != nil) ? self.axChildren : @[];
 }
 
@@ -1249,6 +1251,8 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
     return self;
   }
   nb_ax_mark_queried(ctx);
+  NSView *native = [ctx.plane nativeFocus];
+  if (native) return [native accessibilityFocusedUIElement] ?: native;
   if (ctx.axFocusedIndex >= 0 && ctx.axElementsById != nil) {
     for (NSNumber *k in ctx.axElementsById) {
       NbAxElement *el = (NbAxElement *)ctx.axElementsById[k];
@@ -1268,6 +1272,8 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   nb_ax_mark_queried(ctx);
   NSPoint winPt = [ctx.nsWindow convertPointFromScreen:point];
   NSPoint viewPt = [self convertPoint:winPt fromView:nil];
+  NSView *native = [ctx.plane nativeHit:viewPt];
+  if (native) return [native accessibilityHitTest:point] ?: native;
   NSArray *roots = ctx.axRootElements;
   if (roots != nil) {
     for (NSInteger i = (NSInteger)roots.count - 1; i >= 0; i--) {

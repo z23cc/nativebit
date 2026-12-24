@@ -338,12 +338,22 @@ typedef struct {
 + (instancetype)fromEnvironment;
 @end
 
+// Opt-in, synchronous render inputs. The shell retains the pipeline and sorted
+// commands through encoding. A UINT32_MAX sentinel terminates the list.
+typedef struct { uint32_t command; uint8_t opacity; } NbHole;
+typedef struct {
+  const NbHole *rows;
+  __unsafe_unretained id<MTLRenderPipelineState> pipeline;
+} NbMetalHoles;
+id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device);
+
 // Per-window hardware presentation ring populated strictly from MTLDrawable.presentedTime > 0.0.
 @interface NbPresentTracker : NSObject {
 @public
   os_unfair_lock _lock;
   uint64_t _ringNs[NB_PRESENT_RING_CAP];
 }
+@property(nonatomic, assign) const NbMetalHoles *holes;
 @property(nonatomic, assign) uint64_t firstPresentNs;
 @property(nonatomic, assign) uint64_t presentCount;
 @property(nonatomic, strong) NbMetalDamage *damage;

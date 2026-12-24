@@ -1,0 +1,49 @@
+# 宿主视图
+
+[文档目录](README.md) · [组件对照表](parity.md)
+
+macOS 可以把一个真实的 AppKit 视图放进 Signal 布局。它适合需要系统输入法或原生无障碍子树的控件。普通窗口继续使用原来的 Metal 提交路径。只有显式安装的窗口使用透明绘制层和完整重绘。Web 与 Windows 还没有平台适配。
+
+## 接入一个文本框
+
+在应用的 macOS 平台包中实现 [NbHostedView](../platform/macos/native/nb_views_macos.h)，把实现文件编译并链接进可执行文件。工厂名由应用指定。只按类名引用的静态库成员要确保被链接器保留。
+
+```objc
+#import "nb_views_macos.h"
+
+@interface CityField : NSTextField <NbHostedView>
+@end
+
+@implementation CityField
++ (NSView *)newViewForWindow:(uint32_t)window
+                     packed:(uint64_t)packed
+                   instance:(uint64_t)instance {
+  CityField *field = [CityField new];
+  field.placeholderString = @"城市";
+  return field;
+}
+@end
+```
+
+在 `run_signal` 的 `on_window(ctx, win)` 回调中安装。多窗口用 `run_signal_windows` 的 `on_window(ctx, win, request)`，从 `request.host.driver()` 取得当前窗口的驱动。每个窗口只装一次，要在显示和安装其他帧扩展之前完成。宿主重启时更换 `session`。下面的 `root` 是同一驱动的布局父节点。
+
+```moonbit
+let views = win.install_host_views(ctx, driver, session=1UL, commands=["p"]).unwrap()
+let sc = root.scope().child()
+let (node, id) = views.host_view(
+  sc, root, 10UL, win.view_factory(sc, "CityField"),
+  label="城市", radius=8,
+  layout=@engine.LayoutStyle::default().with_w(Pt(220)).with_h(Pt(32)),
+)
+```
+
+工厂和节点使用同一个作用域。返回的 `node` 可以绑定布局和绘制属性，不能再挂子节点。框架管理圆角和焦点标志，其他控制标志仍可绑定。创建原生对象只在主线程执行，工厂要返回新视图。可以实现 `nbSetSuspended:` 暂停和恢复后台工作，实现 `nbInvalidate` 注销观察者。卸载会立即停止按旧身份派发回调，等覆盖原位置的帧被接受后再释放对象。窗口关闭也会清理尚存的对象。
+
+## 画面和输入
+
+- 通过 `views.state(id)` 读取已挂载视图的状态。创建中、失败或暂停时保留有名称的占位节点。找不到工厂或工厂不符合协议会得到 `Failed(Unsupported)`。自定义异步工厂可用 `report` 按实例回报就绪。macOS 的类名工厂同步返回视图。
+- 顶层 Metal 在节点的绘制位置按圆角、裁剪和透明度开孔，菜单、提示和遮罩按后续指令绘制。宿主视图随滚动、等比缩放和裁剪更新。位置和绘制内容在同一个 Core Animation 事务内提交。拒帧保留上次被接受的位置。首次显示重放时，已卸载的实例只画占位。
+- 两个原生视图的可见矩形相交时，下方视图显示占位。非等比缩放、非轴对齐变换或不支持的裁剪也会报告具体原因。窗口隐藏、完全裁掉或透明度为零时暂停。需要快照时，应用应提供占位内容，离屏快照不创建原生控件。
+- 指针命中扣除后绘制的交互区域。模态层或点击外部关闭的菜单打开时，下层视图不接收按压或滚轮。拖动分隔条时保持原来的捕获。滚轮先交给原生控件，只有沿响应链传出的未处理事件才交给外层。
+- Tab 正向进入首个控件，反向进入末个控件。没有可聚焦子项时跳过。原生编辑和组字由 AppKit 管理。示例中的 `commands=["p"]` 把 ⌘P 交给应用。组字期间保留给输入法，⌘Q 仍由系统处理。未消费的 Esc 沿响应链返回窗口。
+- 无障碍树中始终保留以 `label` 命名的 Group。真实子树只挂到对应的已显示节点下。可用 VoiceOver 检查朗读顺序、组字时的焦点交接和弹层打开时的隔离。

@@ -143,6 +143,7 @@ struct NativeWindow {
   mut handle : Int64
   id : UInt32
   mut last_menu_revision : UInt64
+  mut views : ViewBindings?
 }
 
 ///|
@@ -175,7 +176,7 @@ pub fn NativeWindow::open(
   )
   guard handle != 0L else { raise WindowInitFailed }
   let id = nb_host_window_id(handle)
-  { handle, id, last_menu_revision: 0UL, }
+  { handle, id, last_menu_revision: 0UL, views: None, }
 }
 
 ///|
@@ -263,6 +264,9 @@ pub fn NativeWindow::submit_packet(
   if self.handle == 0L {
     return Retry
   }
+  if self.views is Some(v) && !(v.stage)() {
+    return NeedFull
+  }
   match
     nb_host_window_submit(self.handle, packet_bytes, packet_bytes.length()) {
     0 => Accepted
@@ -277,6 +281,10 @@ pub fn NativeWindow::submit_packet(
 ///|
 pub fn NativeWindow::destroy(self : NativeWindow) -> Unit {
   if self.handle != 0L {
+    if self.views is Some(v) {
+      self.views = None
+      (v.close)()
+    }
     nb_host_window_destroy(self.handle)
     self.handle = 0L
   }
@@ -407,6 +415,9 @@ pub fn NativeWindow::submit_packet_ext(
 ) -> @engine.SubmitResult {
   if self.handle == 0L {
     return Retry
+  }
+  if self.views is Some(v) && !(v.stage)() {
+    return NeedFull
   }
   decode_submit_code(
     nb_host_window_submit_ext(

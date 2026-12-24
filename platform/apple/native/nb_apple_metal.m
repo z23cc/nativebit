@@ -720,6 +720,20 @@ static id<MTLBuffer> nb_ensure_shared_buffer(
   return [device newBufferWithLength:alloc_size options:MTLResourceStorageModeShared];
 }
 
+id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device) {
+  id<MTLLibrary> lib = [device newLibraryWithSource:kNbMetalShaders options:nil error:NULL];
+  MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
+  p.vertexFunction = [lib newFunctionWithName:@"nb_quad_vertex"];
+  p.fragmentFunction = [lib newFunctionWithName:@"nb_quad_fragment"];
+  if (!p.vertexFunction || !p.fragmentFunction) return nil;
+  MTLRenderPipelineColorAttachmentDescriptor *a = p.colorAttachments[0];
+  a.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+  a.blendingEnabled = YES;
+  a.sourceRGBBlendFactor = a.sourceAlphaBlendFactor = MTLBlendFactorZero;
+  a.destinationRGBBlendFactor = a.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+  return [device newRenderPipelineStateWithDescriptor:p error:NULL];
+}
+
 BOOL nb_metal_init_pipelines(NbAppContext *app) {
   app.pipelinesAttempted = YES;
   app.corePipelinesReady = NO;
@@ -2143,6 +2157,8 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
 
+    const NbMetalHoles *holes = present_tracker.holes;
+    const NbHole *hole = holes ? holes->rows : NULL;
     for (uint32_t ci = 0; !unchanged && ci < hdr.cmd_count; ci++) {
       NbCmdWire cmd;
       memcpy(&cmd, cmd_base + (size_t)ci * sizeof(NbCmdWire), sizeof(NbCmdWire));
@@ -2238,7 +2254,23 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             matched_kind = ent.kind;
           }
         }
-        if (emptyClipDepth == 0 && cmd.w2 > 0) {
+        if (hole && hole->command == ci) {
+          // Destination-out at the isolated command. Quad SDF and ancestor clips
+          // provide coverage once. All later menu and backdrop draws remain intact.
+          if (!emptyClipDepth) {
+            NbQuad q;
+            memcpy(&q, quad_base + (size_t)cmd.w1 * sizeof(q), sizeof(q));
+            q.fill_rgba = (uint32_t)hole->opacity << 24;
+            q.border_width = q.shadow_blur = 0;
+            q.shadow_rgba = q.border_rgba = 0;
+            [enc setRenderPipelineState:holes->pipeline];
+            [enc setVertexBytes:&q length:sizeof(q) atIndex:0];
+            [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
+            [enc setFragmentBytes:&q length:sizeof(q) atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+          }
+          ++hole;
+        } else if (emptyClipDepth == 0 && cmd.w2 > 0) {
           if (matched_kind == NB_EXT_ICON_QUAD && cmdSpans != NULL && cmdSpans[ci].is_icon != 0U &&
               cmdSpans[ci].glyph_count == 1) {
             int32_t g_idx = cmdSpans[ci].glyph_start;

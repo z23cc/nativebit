@@ -667,6 +667,8 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) uint32_t windowId;
 @property(nonatomic, strong) NSWindow *nsWindow;
 @property(nonatomic, strong) NbMetalView *metalView;
+@property(nonatomic, strong) NSView<NbHostPlane> *plane;
+@property(nonatomic) BOOL replayingViews;
 @property(nonatomic, strong) NbWindowDelegate *delegate;
 // Independent active capture seq_id per physical buttonNumber (0, 1, 2, 3, ...)
 // so chording any combination of mouse buttons (including Aux button 2 & 3) never clobbers seqs.
@@ -1170,6 +1172,11 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
     return NO;
   }
   return YES;
+}
+
+- (BOOL)resignFirstResponder {
+  if (self.winCtx.plane && self.hasMarkedText) nb_window_discard_ime_internal(self.winCtx);
+  return [super resignFirstResponder];
 }
 
 - (BOOL)mouseDownCanMoveWindow {
@@ -2104,8 +2111,8 @@ static void nb_live_resize_begin(NbWindowContext *ctx) {
   ctx.liveResizeTrampolineActive = allowTrampoline;
   CAMetalLayer *layer = [ctx.metalView metalLayer];
   if (layer != nil) {
-    layer.presentsWithTransaction = allowTrampoline;
-    layer.contentsGravity = allowTrampoline ? kCAGravityTopLeft : kCAGravityResize;
+    layer.presentsWithTransaction = allowTrampoline || ctx.plane != nil;
+    layer.contentsGravity = (allowTrampoline || ctx.plane) ? kCAGravityTopLeft : kCAGravityResize;
   }
   if (!allowTrampoline) {
     return;
@@ -2194,7 +2201,7 @@ static void nb_live_resize_end(NbWindowContext *ctx) {
   ctx.liveResizeLastSubmit = -1;
   CAMetalLayer *layer = [ctx.metalView metalLayer];
   if (layer != nil) {
-    layer.presentsWithTransaction = NO;
+    layer.presentsWithTransaction = ctx.plane != nil;
     layer.contentsGravity = kCAGravityTopLeft;
   }
   NbAppContext *app = ctx.app;
@@ -2873,6 +2880,8 @@ void nb_host_window_destroy(int64_t window_handle) {
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     ctx.windowInitialized = NO;
+    [ctx.plane closeViews];
+    ctx.plane = nil;
     nb_ax_invalidate_window(ctx);
     nb_live_resize_end(ctx);
     if (ctx.activeContextMenu != nil) {
@@ -3005,6 +3014,40 @@ int32_t nb_host_window_get_metrics(
   }
 }
 
+BOOL nb_window_owns_point(NSView *top, NSPoint pt) {
+  NbWindowContext *ctx = ((NbMetalView *)top).winCtx;
+  return ctx.activePointerSeqs.count || nb_point_in_valid_drag_rects(ctx, pt);
+}
+
+NSView *nb_window_metal_view(int64_t handle) {
+  return ((__bridge NbWindowContext *)(void *)(uintptr_t)handle).metalView;
+}
+
+NSView<NbHostPlane> *nb_window_plane(int64_t handle) {
+  return ((__bridge NbWindowContext *)(void *)(uintptr_t)handle).plane;
+}
+
+BOOL nb_window_install_plane(int64_t handle, NSView<NbHostPlane> *plane) {
+  NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)handle;
+  if (!ctx.metalView || ctx.plane || !plane || ctx.nsWindow.visible) return NO;
+  NbMetalView *top = ctx.metalView;
+  ctx.plane = plane;
+  // The damage cache keys only the packet. Native readiness can change a
+  // placeholder to a hole without changing any of those bytes.
+  ctx.presentTracker.damage = nil;
+  plane.frame = top.frame;
+  plane.wantsLayer = YES;
+  ctx.nsWindow.contentView = plane;
+  top.frame = plane.bounds;
+  top.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [plane addSubview:top];
+  top.metalLayer.opaque = NO;
+  top.metalLayer.presentsWithTransaction = YES;
+  if (!ctx.isInspectorPanel) [ctx.nsWindow makeFirstResponder:top];
+  [top syncDrawableMetricsAndEmit:NO];
+  return YES;
+}
+
 int32_t nb_host_window_submit_ext(
     int64_t window_handle,
     const uint8_t *base_bytes,
@@ -3055,11 +3098,24 @@ int32_t nb_host_window_submit_ext(
     }
     int32_t dw = (int32_t)drawable.texture.width;
     int32_t dh = (int32_t)drawable.texture.height;
-    BOOL present_with_tx = ctx.inLiveResize && layer.presentsWithTransaction;
+    NSView<NbHostPlane> *plane = ctx.plane;
+    if (plane) {
+      const NbMetalHoles *holes = [plane prepare:base_bytes metrics:ctx.metricsGen replay:ctx.replayingViews];
+      if (!holes) return ctx.liveResizeLastSubmit = NB_SUBMIT_NEED_FULL;
+      ctx.presentTracker.holes = holes;
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+    }
+    BOOL present_with_tx = (plane || ctx.inLiveResize) && layer.presentsWithTransaction;
     int32_t res = nb_metal_submit_ext_to_texture(
         ctx.app, ctx.domain, drawable.texture, drawable, dw, dh, expected_scale,
         present_with_tx, base_bytes, base_len, sidecar_bytes, sidecar_len, nil,
         ctx.presentTracker);
+    if (plane) {
+      ctx.presentTracker.holes = NULL;
+      if (res == NB_SUBMIT_ACCEPTED) [plane publish];
+      [CATransaction commit];
+    }
     ctx.liveResizeLastSubmit = res;
     if (res == NB_SUBMIT_ACCEPTED && ctx.firstExposurePending &&
         (ctx.presentTracker.damage != nil || nb_window_has_presented(ctx))) {
@@ -3094,9 +3150,11 @@ static void nb_window_present_first_exposure(NbWindowContext *ctx) {
   }
   // The same packet was already Accepted; a non-Accepted result here (metrics changed, shapes
   // evicted) only means the app's next frame is the first one shown.
+  ctx.replayingViews = ctx.plane != nil;
   (void)nb_host_window_submit_ext(
       (int64_t)(uintptr_t)(__bridge void *)ctx, (const uint8_t *)base.bytes, (int32_t)base.length,
       (const uint8_t *)sidecar.bytes, (int32_t)sidecar.length);
+  ctx.replayingViews = NO;
 }
 
 int32_t nb_host_window_submit(

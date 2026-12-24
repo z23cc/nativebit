@@ -248,6 +248,13 @@ pub fn AppContext::poll_dispatch(
   }
 
   guard count >= 0 else { raise EventPollFailed }
+  // Focus may have moved entirely within AppKit without a ledger entry.
+  // Finish copying the ledger before invoking a callback that can close a window.
+  defer (if self.view_focus is Some(windows) {
+    for sync in windows.values().to_array() {
+      sync()
+    }
+  })
   if count == 0 {
     return { items: [], max_barrier_serial: 0UL, }
   }

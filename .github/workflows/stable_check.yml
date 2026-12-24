@@ -299,7 +299,10 @@ jobs:
       - name: Check DOM views beneath the canvas in WebKit
         run: node bench/web/verify_views.mjs
 
-      - name: Check who gets a paste in WebKit
+      # In both browsers: the menu of Chrome sends a paste without formatting only on macOS.
+      - name: Check who gets a paste in WebKit and Chromium
+        env:
+          NATIVEBIT_BROWSER: ""
         run: node bench/web/verify_clipboard.mjs
 
       - name: Decode the catalog video in WebKit

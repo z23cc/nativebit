@@ -81,9 +81,17 @@ async function run(browser, forceTextarea) {
     }, { capture: true });
   }, [words, html]);
   await page.keyboard.press("ControlOrMeta+c");
+  const press = async keys => {
+    if (!isChromium || process.platform !== "darwin" || !keys.includes("Shift")) return page.keyboard.press(keys);
+    // On macOS the Edit menu of Chrome sends this command for the key. Playwright sends the key alone.
+    const client = await page.context().newCDPSession(page);
+    const key = { modifiers: 4 + 8, key: "v", code: "KeyV", windowsVirtualKeyCode: 86 };
+    await client.send("Input.dispatchKeyEvent", { ...key, type: "rawKeyDown", commands: ["pasteAndMatchStyle"] });
+    await client.send("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
+  };
   const pasteClip = async keys => {
     await page.evaluate(() => { state.pastes = []; state.clips = []; });
-    await page.keyboard.press(keys);
+    await press(keys);
     await page.waitForFunction(() => state.clips.length + state.pastes.length > 0);
     // A second one would come from the browser's own event or from the read that stands in for it.
     await page.waitForTimeout(200);

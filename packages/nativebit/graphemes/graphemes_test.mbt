@@ -62,6 +62,8 @@ test "GraphemeBreakTest of Unicode 18.0, forward, backward and from any offset" 
 test "offsets outside the text and lone surrogates" {
   assert_eq(@graphemes.next_boundary("", 0), 0)
   assert_eq(@graphemes.prev_boundary("", 0), 0)
+  assert_eq(@graphemes.next_boundary("", -1), 0)
+  assert_eq(@graphemes.prev_boundary("", 1), 0)
   assert_eq(@graphemes.next_boundary("ab", -5), 1)
   assert_eq(@graphemes.next_boundary("ab", 9), 2)
   assert_eq(@graphemes.prev_boundary("ab", 9), 1)

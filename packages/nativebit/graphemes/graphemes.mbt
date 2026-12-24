@@ -3,17 +3,18 @@
 /// cluster is what a reader takes for one character: UAX #29 of Unicode 18.0 without tailoring.
 ///
 /// Offsets are UTF-16 code units. One outside the text counts as the nearest end, and one inside a
-/// surrogate pair as the start of the pair. Half a pair alone is a character of its own.
+/// surrogate pair as the start of the pair. Half a pair alone is read as a letter is, so a mark
+/// behind it belongs to it.
 ///
 /// `offset` need not be a boundary: the rules see the text before it where they ask for it. That
 /// is the flags right before a flag and the marks before a joined character, so a call is linear in
 /// the cluster and in those.
 pub fn next_boundary(text : String, offset : Int32) -> Int32 {
   let end = text.length()
-  if offset >= end {
+  let mut at = if offset < 0 { 0 } else { offset }
+  if at >= end {
     return end
   }
-  let mut at = if offset < 0 { 0 } else { offset }
   if at > 0 && is_pair(text, at - 1) {
     at -= 1
   }

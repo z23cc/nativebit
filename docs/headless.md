@@ -74,6 +74,10 @@ name.bind(input) |> ignore
 
 [Ui::date_picker](../packages/nativebit/widgets/date_picker.mbt) 需要支持浮层的根节点。用 `CalendarDate::new(2026, 12, 22)` 创建公历日期，非法日期返回 `None`。日期不带时区，`iso()` 返回 `YYYY-MM-DD`。应用传入当前值的读取函数和确认回调，`min` 和 `max` 都包含端点。左右移动一天，上下移动一周，Page Up 和 Page Down 切换月份。Enter 或空格确认，Escape 或点击外部取消。
 
+`calendar` 和 `range_calendar` 的 `months` 指最多并排显示的月数（1–12），`width` 是总宽度。控件通过 `watch_layout` 测量可用宽度，放不下时减少月数。点击标题或按 Alt+↑ 进入月份页，再按一次进入年份页。方向键、Home、End、Page Up 和 Page Down 移动光标，Enter 返回日历，Escape 撤销浏览。
+
+单日选择器保留原有的非空回调。传入 `empty` 和 `on_clear` 即可清空，空值时不调用 `selected`。`date_range_picker` 用 `DateRange?`，选第二个端点时按先后排序并提交。两者均可用 `presets` 传入名称和值，由应用计算“今天”等日期。`date_time_picker` 使用 `CalendarDateTime?`，按 Apply 一次提交日期与时间。上下限按整个值比较，只有边界日限制时间。`iso()` 返回不含时区的本地钟面时间 `YYYY-MM-DDTHH:MM:SS`。后两种选择器清空时返回 `None`。三个选择器都可传入 `open` 信号控制浮层。
+
 ## 鼠标光标
 
 [SceneDriver::bind_cursor](../packages/nativebit/signal/cursor.mbt) 给一个节点及其内容指定光标。读取函数收到指针在该节点布局坐标里的位置、节点的矩形，以及拖动是否从这个节点开始，返回 `CursorKind`，返回 `None` 则交给外层节点决定。

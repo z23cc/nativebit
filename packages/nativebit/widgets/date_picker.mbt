@@ -3,6 +3,7 @@
 /// to picks. Opening starts at the selected date, clamped to the range. An inverted
 /// range or a root without layers disables the control. `selectable`, `week_start` and
 /// `today` are those of `Ui::calendar`, which the popup shows.
+/// With `empty` true the picker does not read `selected`. Supply `on_clear` for a Clear button.
 ///
 /// Arrows move by day or week, Page Up/Down by month, with Shift by year. Return or
 /// Space confirms. Escape and outside presses discard navigation. Focus returns to the
@@ -21,12 +22,272 @@ pub fn Ui::date_picker(
   week_start~ : WeekStart = Monday,
   today~ : () -> CalendarDate? = no_date,
   enabled~ : () -> Bool = always,
+  presets~ : Array[(String, CalendarDate)] = [],
+  empty~ : () -> Bool = () => false,
+  on_clear? : () -> Unit,
+  open~ : @signal.Signal[Bool] = sc.signal(false),
+  width~ : Float = 230,
+) -> @signal.NodeHandle {
+  let read = () => if empty() { None } else { Some(selected()) }
+  self.date_shell(
+    sc,
+    parent,
+    key,
+    label,
+    read,
+    v => {
+      match v {
+        Some(date) => on_pick(date)
+        None => if on_clear is Some(clear) { clear() }
+      }
+    },
+    d => d.iso(),
+    () => min <= max && enabled(),
+    open,
+    width,
+    224,
+    on_clear is Some(_),
+    presets,
+    d => d >= min && d <= max && selectable(d),
+    (s, p, k, commit) => {
+      self.calendar(
+        s,
+        p,
+        k,
+        label,
+        read,
+        d => commit(Some(d)),
+        min~,
+        max~,
+        selectable~,
+        week_start~,
+        today~,
+        enabled~,
+        width=width.max(224),
+      )
+    },
+  )
+}
+
+///|
+/// A second endpoint commits the ordered range. Escape abandons the pending start.
+/// Presets must satisfy the same bounds and selectable days as manual selection.
+pub fn Ui::date_range_picker(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  selected : () -> DateRange?,
+  on_pick : (DateRange?) -> Unit,
+  presets~ : Array[(String, DateRange)] = [],
+  min~ : CalendarDate = first_date,
+  max~ : CalendarDate = last_date,
+  selectable~ : (CalendarDate) -> Bool = every_date,
+  week_start~ : WeekStart = Monday,
+  today~ : () -> CalendarDate? = no_date,
+  enabled~ : () -> Bool = always,
+  open~ : @signal.Signal[Bool] = sc.signal(false),
+  width~ : Float = 260,
+) -> @signal.NodeHandle {
+  let valid = (r : DateRange) => {
+    r.start >= min &&
+    r.end <= max &&
+    range_pick(Some(r.start), r.end, selectable).1 is Some(_)
+  }
+  self.date_shell(
+    sc,
+    parent,
+    key,
+    label,
+    selected,
+    on_pick,
+    r => r.start.iso() + " – " + r.end.iso(),
+    () => min <= max && enabled(),
+    open,
+    width,
+    520,
+    true,
+    presets,
+    valid,
+    (s, p, k, commit) => {
+      self.range_view(
+        s,
+        p,
+        k,
+        label,
+        selected,
+        r => commit(Some(r)),
+        min~,
+        max~,
+        selectable~,
+        week_start~,
+        today~,
+        enabled~,
+        months=2,
+        popup=true,
+      )
+    },
+  )
+}
+
+///|
+/// Local civil time, without an offset or a time zone.
+#derive(Eq, Compare)
+pub(all) struct CalendarDateTime {
+  date : CalendarDate
+  time : TimeOfDay
+}
+
+///|
+pub fn CalendarDateTime::iso(self : CalendarDateTime) -> String {
+  self.date.iso() + "T" + self.time.iso()
+}
+
+///|
+/// Apply commits the local date and time together. Only boundary days constrain the clock.
+pub fn Ui::date_time_picker(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  selected : () -> CalendarDateTime?,
+  on_pick : (CalendarDateTime?) -> Unit,
+  min~ : CalendarDateTime = {
+    date: first_date,
+    time: { hour: 0, minute: 0, second: 0, },
+  },
+  max~ : CalendarDateTime = {
+    date: last_date,
+    time: { hour: 23, minute: 59, second: 59, },
+  },
+  seconds~ : Bool = false,
+  hour12~ : Bool = false,
+  selectable~ : (CalendarDate) -> Bool = every_date,
+  week_start~ : WeekStart = Monday,
+  today~ : () -> CalendarDate? = no_date,
+  enabled~ : () -> Bool = always,
+  open~ : @signal.Signal[Bool] = sc.signal(false),
   width~ : Float = 230.0,
 ) -> @signal.NodeHandle {
+  self.date_shell(
+    sc,
+    parent,
+    key,
+    label,
+    selected,
+    on_pick,
+    v => {
+      let spec : TimeSpec = { hour12, min: min.time, max: max.time, }
+      let part = segment => spec.segment_text(v.time, segment)
+      let clock = part(Hour) + ":" + part(Minute)
+      let suffix = if seconds { ":" + part(Second) } else { "" }
+      let period = if hour12 { " " + part(Period) } else { "" }
+      v.date.iso() + " " + clock + suffix + period
+    },
+    () => min <= max && enabled(),
+    open,
+    width,
+    270,
+    true,
+    [],
+    _ => true,
+    (s, p, k, commit) => {
+      let initial = selected().unwrap_or({
+        date: today().unwrap_or(min.date),
+        time: min.time,
+      })
+      let draft = s.signal(initial.clamp(min~, max~))
+      let grid = self.calendar(
+        s,
+        p,
+        k,
+        label,
+        () => Some(draft.get().date),
+        date => {
+          draft.set(
+            ({ ..draft.peek(), date, } : CalendarDateTime).clamp(min~, max~),
+          )
+        },
+        min=min.date,
+        max=max.date,
+        selectable~,
+        today~,
+        week_start~,
+        enabled~,
+        width=270,
+      )
+      @signal.for_each_in(
+        s,
+        p,
+        () => {
+          [
+            (draft.get().date.month_index() * 32 + draft.get().date.day).to_uint64(),
+          ]
+        },
+        (child, _) => {
+          let row = self.new_box(child, 0UL, layout={
+            ..@engine.LayoutStyle::default(),
+            direction: Row,
+          })
+          let day = draft.peek().date
+          self.time_field(
+            child,
+            row,
+            part_key(k, 0x54494D45UL),
+            "Time",
+            () => draft.get().time,
+            time => draft.set({ ..draft.peek(), time, }),
+            seconds~,
+            hour12~,
+            enabled~,
+            show_label=false,
+            min?=if day == min.date { Some(min.time) } else { None },
+            max?=if day == max.date { Some(max.time) } else { None },
+          )
+          |> ignore
+          row
+        },
+      )
+      self.button(
+        s,
+        p,
+        self.next_key(),
+        () => "Apply",
+        () => commit(Some(draft.peek())),
+        enabled=() => selectable(draft.get().date),
+        primary=true,
+      )
+      |> ignore
+      grid
+    },
+  )
+}
+
+///|
+fn[T : Eq] Ui::date_shell(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  selected : () -> T?,
+  on_pick : (T?) -> Unit,
+  format : (T) -> String,
+  enabled : () -> Bool,
+  open : @signal.Signal[Bool],
+  width : Float,
+  minimum : Float,
+  clearable : Bool,
+  presets : Array[(String, T)],
+  valid : (T) -> Bool,
+  build : (@signal.Scope, @signal.NodeHandle, UInt64, (T?) -> Unit) -> @signal.NodeHandle,
+) -> @signal.NodeHandle {
+  let width = if width.is_finite() && width > 0 { width } else { 230 }
   let trigger = self.add_box(sc, parent, key)
-  let open = sc.signal(false)
   let close = () => open.set(false)
-  let pick = (date : CalendarDate) => {
+  let pick = (date : T?) => {
     guard open.peek() && enabled() else { return }
     close()
     self.driver.push_app_input(sc, () => {
@@ -48,24 +309,44 @@ pub fn Ui::date_picker(
       placement=BottomStart,
     ),
     (s, mount) => {
-      let spec : CalendarSpec = {
-        label,
-        cursor: s.signal(selected()),
-        mark: date => if selected() == date { Picked } else { Plain },
-        pick,
-        min,
-        max,
-        selectable,
-        week_start,
-        today,
-        enabled,
+      let panel = self.date_popup(s, mount, label, width.max(minimum), close)
+      if !presets.is_empty() {
+        let actions = self.add_box(s, panel, 0UL, layout={
+          ..@engine.LayoutStyle::default(),
+          direction: Row,
+          flex_wrap: true,
+          gap: 4,
+        })
+        for (name, v) in presets {
+          self.toggle(
+            s,
+            actions,
+            self.next_key(),
+            name,
+            () => selected() == Some(v),
+            () => if valid(v) { pick(Some(v)) },
+            enabled=() => valid(v),
+          )
+          |> ignore
+        }
       }
-      spec.cursor.set(spec.clamp(spec.cursor.peek()))
-      self.date_popup(s, mount, trigger, spec, width, close)
+      let grid = build(s, panel, part_key(key, 0x444154454C495354UL), pick)
+      self.driver.set_ax_owner(grid, Some(trigger)) |> ignore
+      if clearable {
+        self.button(
+          s,
+          panel,
+          self.next_key(),
+          () => "Clear",
+          () => pick(None),
+          enabled=() => selected() is Some(_),
+        )
+        |> ignore
+      }
     },
     on_dismiss=_ => close(),
   )
-  let available = () => layered && min <= max && enabled()
+  let available = () => layered && enabled()
   let expand = (want : Bool) => open.set(want && available())
   sc.effect(() => if !available() && open.get() { close() })
   trigger.bind_layout(() => {
@@ -86,7 +367,7 @@ pub fn Ui::date_picker(
   trigger.bind_paint(() => Some(style().paint(self.metrics.get().radius(Md))))
   trigger.bind_style_deltas(() => style().deltas(2.0))
   trigger.bind_control_flags(() => control_flags(available(), 0U))
-  let value = sc.memo(() => selected().iso())
+  let value = sc.memo(() => selected().map(format).unwrap_or("Select date"))
   let text = self.add_text(
     sc,
     trigger,
@@ -132,19 +413,21 @@ fn Ui::date_popup(
   self : Ui,
   sc : @signal.Scope,
   mount : @signal.NodeHandle,
-  trigger : @signal.NodeHandle,
-  spec : CalendarSpec,
+  label : String,
   width : Float,
   close : () -> Unit,
-) -> Unit {
+) -> @signal.NodeHandle {
   mount.write_layout({ ..@engine.LayoutStyle::default(), direction: Row, })
   |> ignore
   let panel = self.add_box(sc, mount, 0UL)
   panel.bind_layout(() => {
     let pad = self.metrics.get().padding_pt
     {
-      ..@engine.LayoutStyle::default().with_w(Pt(width.max(224.0))),
+      ..@engine.LayoutStyle::default().with_w(
+        Pt(width.min((self.driver.watch_viewport().0 - 16).max(1))),
+      ),
       direction: Column,
+      gap: 4,
       border_width: 1.0,
       flex_shrink: 1.0,
       pad_l: pad,
@@ -161,12 +444,21 @@ fn Ui::date_popup(
   })
   |> ignore
   self.driver.set_ax_role(panel, Some(Dialog)) |> ignore
-  self.driver.set_ax_label(panel, spec.label) |> ignore
-  let grid = self.calendar_month(
-    sc,
-    panel,
-    part_key(trigger.key(), 0x444154454C495354UL),
-    spec,
-  )
-  self.driver.set_ax_owner(grid, Some(trigger)) |> ignore
+  self.driver.set_ax_label(panel, label) |> ignore
+  panel
+}
+
+///|
+fn CalendarDateTime::clamp(
+  self : CalendarDateTime,
+  min~ : CalendarDateTime,
+  max~ : CalendarDateTime,
+) -> CalendarDateTime {
+  if self < min {
+    min
+  } else if self > max {
+    max
+  } else {
+    self
+  }
 }

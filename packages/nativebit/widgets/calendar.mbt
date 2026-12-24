@@ -172,6 +172,8 @@ priv enum DayMark {
 /// What a calendar shows and which days it takes.
 priv struct CalendarSpec {
   label : String
+  months : Int32
+  preview : @signal.Signal[CalendarDate?]?
   cursor : @signal.Signal[CalendarDate]
   mark : (CalendarDate) -> DayMark
   pick : (CalendarDate) -> Unit
@@ -208,7 +210,9 @@ fn CalendarSpec::allows(self : CalendarSpec, date : CalendarDate) -> Bool {
 /// can be picked: the cursor stops at the bounds and passes over the others. `today` draws a mark, and
 /// `week_start` names the first column. An inverted range disables the calendar.
 ///
-/// The month is one Tab stop. Arrows move by day and week, Home and End to the ends of the week,
+/// The grid is one Tab stop. Alt+Up opens months, then years. Escape cancels browsing.
+/// `months` (1–12) is an upper bound. The measured grid fits whole columns into `width`.
+/// Arrows move by day and week, Home and End to the ends of the week,
 /// Page Up and Page Down by month, and with Shift by year. It opens on the selected date, else on
 /// today, else at `min`, so give one of them; when `selected` changes, it turns to that.
 ///
@@ -228,11 +232,14 @@ pub fn Ui::calendar(
   week_start~ : WeekStart = Monday,
   today~ : () -> CalendarDate? = no_date,
   enabled~ : () -> Bool = always,
-  width~ : Float = 260.0,
+  months~ : Int32 = 1,
+  width~ : Float = 260 * Float::from_int(months.clamp(min=1, max=12)),
 ) -> @signal.NodeHandle {
   let start = selected().unwrap_or(today().unwrap_or(first_date))
   let spec : CalendarSpec = {
     label,
+    months,
+    preview: None,
     cursor: sc.signal(start),
     mark: date => if selected() == Some(date) { Picked } else { Plain },
     pick: on_pick,
@@ -303,7 +310,46 @@ pub fn Ui::range_calendar(
   week_start~ : WeekStart = Monday,
   today~ : () -> CalendarDate? = no_date,
   enabled~ : () -> Bool = always,
-  width~ : Float = 260.0,
+  months~ : Int32 = 1,
+  width~ : Float = 260 * Float::from_int(months.clamp(min=1, max=12)),
+) -> @signal.NodeHandle {
+  self.range_view(
+    sc,
+    parent,
+    key,
+    label,
+    selected,
+    on_change,
+    min~,
+    max~,
+    selectable~,
+    week_start~,
+    today~,
+    enabled~,
+    months~,
+    width~,
+    popup=false,
+  )
+}
+
+///|
+fn Ui::range_view(
+  self : Ui,
+  popup~ : Bool,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  selected : () -> DateRange?,
+  on_change : (DateRange) -> Unit,
+  min~ : CalendarDate = first_date,
+  max~ : CalendarDate = last_date,
+  selectable~ : (CalendarDate) -> Bool = every_date,
+  week_start~ : WeekStart = Monday,
+  today~ : () -> CalendarDate? = no_date,
+  enabled~ : () -> Bool = always,
+  months~ : Int32 = 1,
+  width~ : Float = 260 * Float::from_int(months.clamp(min=1, max=12)),
 ) -> @signal.NodeHandle {
   let anchor : @signal.Signal[CalendarDate?] = sc.signal(None)
   let start = match selected() {
@@ -333,6 +379,8 @@ pub fn Ui::range_calendar(
   let allows = (d : CalendarDate) => d >= min && d <= max && selectable(d)
   let spec : CalendarSpec = {
     label,
+    months,
+    preview: Some(anchor),
     cursor,
     mark,
     pick: date => {
@@ -357,7 +405,7 @@ pub fn Ui::range_calendar(
   })
   sc.effect(() => if !(spec.enabled)() { anchor.set_if_changed(None) |> ignore })
   self.calendar_box(sc, parent, key, spec, width, keys=() => {
-    if anchor.peek() is Some(_) {
+    if !popup && anchor.peek() is Some(_) {
       [(@engine.chord_key(0U, @engine.vk_escape), () => anchor.set(None))]
     } else {
       []
@@ -375,6 +423,7 @@ fn Ui::calendar_box(
   width : Float,
   keys~ : () -> Array[(UInt32, () -> Unit)] = no_keys,
 ) -> @signal.NodeHandle {
+  let width = if width.is_finite() && width > 0 { width } else { 260 }
   let outer = self.add_box(sc, parent, part_key(key, 0x43414C4F55544552UL), layout={
     ..@engine.LayoutStyle::default().with_w(Pt(width)).with_max_w(Pct(100.0)),
     direction: Column,
@@ -406,40 +455,32 @@ fn Ui::calendar_month(
     cursor.set(date)
     (spec.pick)(date)
   }
+  // Days, months and years share the same focus stop and date cursor.
+  let level = sc.signal(0)
+  let saved = Ref(cursor.peek())
+  let stride = () => if level.peek() == 2 { 12 } else { 1 }
+  let index = () => {
+    if level.peek() == 2 {
+      (cursor.peek().year - 1) % 12
+    } else {
+      cursor.peek().month - 1
+    }
+  }
+  let zoom = (date : CalendarDate) => {
+    if level.peek() == 0 {
+      saved.val = cursor.peek()
+      cursor.set(spec.clamp(date))
+      level.set(1)
+    } else {
+      level.set(2)
+    }
+  }
   let header = self.row(
     sc,
     parent,
     key=part_key(key, 0x43414C48454144UL),
-    gap=2.0,
+    gap=2,
   )
-  let pager = (delta : Int32, glyph : String, name : String) => {
-    let btn = self.button(
-      sc,
-      header,
-      part_key_at(
-        key,
-        0x43414C50414745UL,
-        delta.to_int64().reinterpret_as_uint64(),
-      ),
-      () => glyph,
-      () => page(delta),
-      enabled=() => {
-        let index = cursor.get().month_index()
-        enabled() &&
-        (if delta < 0 {
-          index > spec.min.month_index()
-        } else {
-          index < spec.max.month_index()
-        })
-      },
-      focusable=false,
-      variant=Ghost,
-      layout=l => { ..l.with_w(Pt(30.0)), pad_l: 0.0, pad_r: 0.0, },
-    )
-    self.bind_ax_label(sc, btn, () => name)
-  }
-  pager(-12, "«", "Previous year")
-  pager(-1, "‹", "Previous month")
   let center = {
     ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
     direction: Row,
@@ -447,43 +488,8 @@ fn Ui::calendar_month(
     align_items: Center,
     flex_grow: 1.0,
   }
-  let title = self.add_box(sc, header, 0UL, layout=center)
-  self.add_text(
-    sc,
-    title,
-    0UL,
-    () => {
-      let d = cursor.get()
-      date_digits(d.year, 4) + "-" + date_digits(d.month, 2)
-    },
-    size=m => m.font_size_pt,
-    color=p => if enabled() { p.text_primary } else { p.text_disabled },
-  )
-  |> ignore
-  pager(1, "›", "Next month")
-  pager(12, "»", "Next year")
-  let weekdays = self.row(sc, parent)
-  self.driver.set_ax_hidden(weekdays, true) |> ignore
-  let names = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
-  let shift = match spec.week_start {
-    Monday => 0
-    Saturday => 5
-    Sunday => 6
-  }
-  for i in 0..<7 {
-    let col = self.add_box(sc, weekdays, 0UL, layout=center.with_h(Pt(24.0)))
-    self.add_text(
-      sc,
-      col,
-      0UL,
-      () => names[(i + shift) % 7],
-      size=m => m.label_size_pt,
-      color=p => if enabled() { p.text_muted } else { p.text_disabled },
-    )
-    |> ignore
-  }
   // Keep the keyboard stop stable when a month and its day actions are replaced.
-  let grid = self.column(sc, parent, key~)
+  let grid = self.row(sc, parent, key~, gap=8)
   grid.bind_control_flags(() => control_flags(enabled(), 0U))
   grid.bind_paint(() => {
     Some({
@@ -505,6 +511,113 @@ fn Ui::calendar_month(
   })
   self.driver.set_ax_role(grid, Some(ListBox)) |> ignore
   self.driver.set_ax_label(grid, spec.label) |> ignore
+  let size = self.driver.watch_layout(grid)
+  let count = sc.memo(() => {
+    let n = ((size().w + 8) / 224)
+      .to_int()
+      .clamp(min=1, max=spec.months.clamp(min=1, max=12))
+    n.min((spec.max.month_index() - spec.min.month_index() + 1).max(1))
+  })
+  let start = sc.signal(cursor.peek().month_index())
+  sc.effect(() => {
+    let i = cursor.get().month_index()
+    let n = count.get()
+    start.set_if_changed(
+      start
+      .peek()
+      .clamp(min=i - n + 1, max=i)
+      .min(spec.max.month_index() - n + 1)
+      .max(0),
+    )
+    |> ignore
+  })
+  // Month indices end at 119987. Separate keys preserve the grid across view changes.
+  let shown = () => {
+    let i = cursor.get()
+    match level.get() {
+      1 => [120000UL + i.year.to_uint64()]
+      2 => [140000UL + ((i.year - 1) / 12).to_uint64()]
+      _ => Array::makei(count.get(), j => (start.get() + j).to_uint64())
+    }
+  }
+  let pager = (delta : Int32, glyph : String, name : String) => {
+    let btn = self.button(
+      sc,
+      header,
+      part_key_at(
+        key,
+        0x43414C50414745UL,
+        delta.to_int64().reinterpret_as_uint64(),
+      ),
+      () => glyph,
+      () => {
+        if level.peek() == 0 {
+          start.set((start.peek() + delta).max(spec.min.month_index()))
+          page(delta)
+        } else {
+          page(delta * 12)
+        }
+        self.driver.focus_id(grid.id()) |> ignore
+      },
+      enabled=() => {
+        let index = cursor.get().month_index()
+        enabled() &&
+        (if delta < 0 {
+          index > spec.min.month_index()
+        } else {
+          index < spec.max.month_index()
+        })
+      },
+      focusable=false,
+      variant=Ghost,
+      layout=l => { ..l.with_w(Pt(30.0)), pad_l: 0.0, pad_r: 0.0, },
+    )
+    self.bind_ax_label(sc, btn, () => {
+      if level.get() == 0 {
+        name
+      } else {
+        let direction = if delta < 0 { "Previous" } else { "Next" }
+        direction + (if delta.abs() == 1 { " year" } else { " 12 years" })
+      }
+    })
+  }
+  pager(-12, "«", "Previous year")
+  pager(-1, "‹", "Previous month")
+  @signal.for_each_in(sc, header, shown, (s, id) => {
+    let title = self.new_box(s, 0UL, layout=center)
+    let date = first_date.page(id.to_int())
+    let name = () => {
+      match level.get() {
+        1 => date_digits(cursor.get().year, 4)
+        2 => {
+          let y = (id.to_int() - 140000) * 12 + 1
+          "\{y}–\{(y+11).min(9999)}"
+        }
+        _ => date_digits(date.year, 4) + "-" + date_digits(date.month, 2)
+      }
+    }
+    self.button(
+      s,
+      title,
+      self.next_key(),
+      name,
+      () => {
+        zoom({
+          ..date,
+          day: cursor.peek().day.min(month_days(date.year, date.month)),
+        })
+        self.driver.focus_id(grid.id()) |> ignore
+      },
+      enabled=() => enabled() && level.get() != 2,
+      focusable=false,
+      variant=Ghost,
+      layout=l => { ..l, pad_l: 0, pad_r: 0, },
+    )
+    |> ignore
+    title
+  })
+  pager(1, "›", "Next month")
+  pager(12, "»", "Next year")
   let confirm = () => pick(cursor.peek())
   let confirms = [
     return_chord(),
@@ -516,7 +629,31 @@ fn Ui::calendar_month(
     () => {
       let key = @engine.chord_key
       let shift = @engine.mod_shift
+      if level.peek() != 0 {
+        let nav = (n : Int32) => () => page(n * stride())
+        return [
+          (key(0U, @engine.vk_left), nav(-1)),
+          (key(0U, @engine.vk_right), nav(1)),
+          (key(0U, @engine.vk_up), nav(-3)),
+          (key(0U, @engine.vk_down), nav(3)),
+          (key(0U, @engine.vk_home), nav(-index())),
+          (key(0U, @engine.vk_end), nav(11 - index())),
+          (key(0U, @engine.vk_page_up), nav(-12)),
+          (key(0U, @engine.vk_page_down), nav(12)),
+          (
+            key(0U, @engine.vk_escape),
+            () => {
+              cursor.set(saved.val)
+              level.set(0)
+            },
+          ),
+          (key(@engine.mod_alt, @engine.vk_up), () => level.set(2)),
+          (return_chord(), () => level.set(0)),
+          (key(0U, @engine.vk_space), () => level.set(0)),
+        ]
+      }
       [
+        (key(@engine.mod_alt, @engine.vk_up), () => zoom(cursor.peek())),
         (key(0U, @engine.vk_left), () => step(-1)),
         (key(0U, @engine.vk_right), () => step(1)),
         (key(0U, @engine.vk_up), () => step(-7)),
@@ -541,48 +678,134 @@ fn Ui::calendar_month(
     repeat=chord => !confirms.contains(chord),
   )
   |> ignore
-  @signal.for_each_in(
-    sc,
-    grid,
-    () => [cursor.get().month_index().to_uint64()],
-    (s, _) => {
-      let month = cursor.peek()
-      let first = spec.week_start.column({ ..month, day: 1, })
-      let last = month_days(month.year, month.month)
-      let body = self.new_box(s, 0UL, layout={
-        ..@engine.LayoutStyle::default(),
-        direction: Column,
-      })
-      for week in 0..<6 {
-        let row = self.row(s, body)
-        row.bind_layout(() => {
-          ..@engine.LayoutStyle::default().with_h(
-            Pt(Float::from_double(self.metrics.get().row_h_pt)),
-          ),
-          direction: Row,
-        })
-        for col in 0..<7 {
-          let day = week * 7 + col - first + 1
-          let cell = self.add_box(s, row, 0UL, layout={
-            ..center,
-            direction: Column,
-            border_width: 1.0,
-          })
-          if day >= 1 && day <= last {
-            self.calendar_day(
-              s,
-              cell,
-              { ..month, day, },
-              @signal.AxPosition::new(day, last).unwrap(),
-              spec,
-              pick,
-            )
+  @signal.for_each_in(sc, grid, shown, (s, id) => {
+    let body = self.new_box(s, 0UL, layout={
+      ..center,
+      direction: Column,
+      align_items: Stretch,
+      justify_content: Start,
+    })
+    if id >= 120000UL {
+      let first = cursor.peek().month_index() - index() * stride()
+      let unit = stride()
+      for row in 0..<4 {
+        let line = self.row(s, body)
+        for col in 0..<3 {
+          let target = first + (row * 3 + col) * unit
+          let date = first_date.page(target)
+          let label = if unit == 1 {
+            date_digits(date.month, 2)
+          } else {
+            date_digits(date.year, 4)
           }
+          if target > last_date.month_index() {
+            self.add_box(s, line, 0UL, layout=center) |> ignore
+            continue
+          }
+          let active = () => cursor.get().month_index() / unit == target / unit
+          let item = self.button(
+            s,
+            line,
+            self.next_key(),
+            () => label,
+            () => {
+              page((target / unit - cursor.peek().month_index() / unit) * unit)
+              level.set(0)
+              self.driver.focus_id(grid.id()) |> ignore
+            },
+            enabled=() => {
+              enabled() &&
+              target / unit >= spec.min.month_index() / unit &&
+              target / unit <= spec.max.month_index() / unit
+            },
+            focusable=false,
+            variant=Ghost,
+            layout=l => { ..center.with_h(l.h()), border_width: 1, },
+          )
+          item.bind_paint(() => {
+            Some(
+              self.palette
+              .get()
+              .control_style(if active() { Soft } else { Ghost })
+              .paint(4),
+            )
+          })
+          s.effect(() => {
+            self.driver.set_ax_role(item, Some(ListOption(active(), active())))
+            |> ignore
+          })
         }
       }
-      body
-    },
-  )
+      return body
+    }
+    let month = first_date.page(id.to_int())
+    let first = spec.week_start.column({ ..month, day: 1, })
+    let last = month_days(month.year, month.month)
+    // All visible months share one list box. Reindex retained days when the window slides.
+    let positions = s.memo(() => {
+      let mut offset = 0
+      let mut total = 0
+      for j in 0..<count.get() {
+        let m = first_date.page(start.get() + j)
+        if m.month_index() == month.month_index() {
+          offset = total
+        }
+        total += month_days(m.year, m.month)
+      }
+      (offset, total)
+    })
+    let weekdays = self.row(s, body)
+    self.driver.set_ax_hidden(weekdays, true) |> ignore
+    let names = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    let shift = match spec.week_start {
+      Monday => 0
+      Saturday => 5
+      Sunday => 6
+    }
+    for i in 0..<7 {
+      let col = self.add_box(s, weekdays, 0UL, layout=center.with_h(Pt(24.0)))
+      self.add_text(
+        s,
+        col,
+        0UL,
+        () => names[(i + shift) % 7],
+        size=m => m.label_size_pt,
+        color=p => if enabled() { p.text_muted } else { p.text_disabled },
+      )
+      |> ignore
+    }
+    for week in 0..<6 {
+      let row = self.row(s, body)
+      row.bind_layout(() => {
+        ..@engine.LayoutStyle::default().with_h(
+          Pt(Float::from_double(self.metrics.get().row_h_pt)),
+        ),
+        direction: Row,
+      })
+      for col in 0..<7 {
+        let day = week * 7 + col - first + 1
+        let cell = self.add_box(s, row, 0UL, layout={
+          ..center,
+          direction: Column,
+          border_width: 1.0,
+        })
+        if day >= 1 && day <= last {
+          self.calendar_day(
+            s,
+            cell,
+            { ..month, day, },
+            () => {
+              let (offset, total) = positions.get()
+              @signal.AxPosition::new(day + offset, total.max(day + offset)).unwrap()
+            },
+            spec,
+            pick,
+          )
+        }
+      }
+    }
+    body
+  })
   grid
 }
 
@@ -596,11 +819,19 @@ fn Ui::calendar_day(
   sc : @signal.Scope,
   cell : @signal.NodeHandle,
   date : CalendarDate,
-  position : @signal.AxPosition,
+  position : () -> @signal.AxPosition,
   spec : CalendarSpec,
   pick : (CalendarDate) -> Unit,
 ) -> Unit {
   let cursor = spec.cursor
+  if spec.preview is Some(anchor) {
+    let hovered = self.driver.watch_hover(cell)
+    sc.effect(() => {
+      if hovered() && anchor.get() is Some(_) && spec.allows(date) {
+        cursor.set_if_changed(date) |> ignore
+      }
+    })
+  }
   let allowed = sc.memo(() => spec.allows(date))
   let usable = () => allowed.get() && (spec.enabled)()
   let is_today = () => (spec.today)() == Some(date)
@@ -674,7 +905,7 @@ fn Ui::calendar_day(
         CalendarDay(
           !((spec.mark)(date) is Plain),
           cursor.get() == date,
-          position,
+          position(),
           is_today(),
         ),
       ),

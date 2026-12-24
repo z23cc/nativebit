@@ -40,9 +40,9 @@
 | Input、Textarea | 部分 | `text_input`，高度固定，不能随文字长高后滚动。占位、光标和选区颜色跟随主题 |
 | Select、Combobox | 有 | `select` 展开后按英文或数字首字符循环定位，跳过禁用项，确认才提交。关闭时保留快捷键。另有 `combo_box` |
 | Slider | 有 | `slider` 和 `range_slider` 支持 `vertical=true`（从下往上，`width_pt` 为轨道长度）、`logarithmic=true`（需 0 < min < max，非法范围禁用）。对数模式 step 是轨道比例，如 1–100 设 0.5 得 1、10、100。回调、读屏文本和最小间距均为实际值 |
-| Date picker | 有 | `date_picker` |
+| Date picker | 有 | `date_picker`、`date_range_picker`、`date_time_picker` 均可清空。单日和区间支持应用提供的预设，日期时间按本地钟面值比较，不带时区 |
 | Form | 有 | `FormField` 与校验 |
-| Calendar | 有 | `calendar`、`range_calendar`，日期选择器共用同一月历 |
+| Calendar | 有 | `calendar`、`range_calendar` 按实测宽度并排显示整月。点击标题或按 Alt+↑ 逐级选择月份和年份 |
 | Number input | 有 | `number_input`，支持步进、范围、精度与按住连发 |
 | OTP input | 有 | `otp_input`，分格输入、整段粘贴、可遮盖 |
 | Time field | 有 | `time_field`，时、分、秒与上下午分段编辑 |

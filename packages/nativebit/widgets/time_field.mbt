@@ -321,11 +321,7 @@ pub fn Ui::time_field(
       if pending[i].get() is Some(n) {
         return date_digits(n, 2)
       }
-      let n = spec.read(value(), segment)
-      match segment {
-        Period => if n == 0 { "AM" } else { "PM" }
-        _ => date_digits(n, 2)
-      }
+      spec.segment_text(value(), segment)
     }
     node.bind_layout(() => {
       let m = self.metrics.get()
@@ -484,4 +480,17 @@ pub fn Ui::time_field(
     message
   })
   field
+}
+
+///|
+fn TimeSpec::segment_text(
+  self : TimeSpec,
+  time : TimeOfDay,
+  segment : TimeSegment,
+) -> String {
+  let n = self.read(time, segment)
+  match segment {
+    Period => if n == 0 { "AM" } else { "PM" }
+    _ => date_digits(n, 2)
+  }
 }

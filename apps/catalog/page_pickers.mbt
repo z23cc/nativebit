@@ -4,6 +4,63 @@ fn pickers_page(
   sc : @signal.Scope,
   page : @signal.NodeHandle,
 ) -> Unit {
+  d.section(
+    sc,
+    page,
+    "Dates",
+    "Press a month title to browse months and years.",
+    body => {
+      let day = sc.signal(Some(demo_day(24)))
+      let week = @widgets.DateRange::new(demo_day(18), demo_day(24))
+      let span = sc.signal(Some(week))
+      let wall : @widgets.CalendarDateTime = {
+        date: demo_day(24),
+        time: demo_time(14, 30),
+      }
+      let time = sc.signal(Some(wall))
+      let today = () => Some(demo_day(24))
+      d.ui.date_picker(
+        sc,
+        body,
+        5151UL,
+        "Day",
+        () => day.get().unwrap_or(demo_day(24)),
+        v => day.set(Some(v)),
+        today~,
+        empty=() => day.get() is None,
+        on_clear=() => day.set(None),
+        presets=[("Today", demo_day(24))],
+        open=sc.signal(d.open == "date"),
+      )
+      |> ignore
+      d.ui.date_range_picker(
+        sc,
+        body,
+        5152UL,
+        "Period",
+        () => span.get(),
+        v => span.set(v),
+        today~,
+        presets=[
+          ("Last 7 days", week),
+          ("This month", @widgets.DateRange::new(demo_day(1), demo_day(31))),
+        ],
+        open=sc.signal(d.open == "range"),
+      )
+      |> ignore
+      d.ui.date_time_picker(
+        sc,
+        body,
+        5153UL,
+        "Appointment",
+        () => time.get(),
+        v => time.set(v),
+        today~,
+        open=sc.signal(d.open == "datetime"),
+      )
+      |> ignore
+    },
+  )
   emoji_section(d, sc, page)
   wheel_section(d, sc, page)
   pad_section(d, sc, page)

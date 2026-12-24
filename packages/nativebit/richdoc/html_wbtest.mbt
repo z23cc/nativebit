@@ -175,6 +175,15 @@ test "a whole block goes into a text as its text" {
   let editor = played("xy←")
   assert_true(editor.now(Paste(code)))
   assert_eq(editor.draw(), "x\n`` a↵b|y")
+  // What has no text of its own keeps its quote, so a cut comes back behind a text.
+  let html = "<p>x</p><blockquote><hr></blockquote><hr>"
+  let editor = Editor::new(read_html(html).document)
+  editor.pick((1, 0), (2, 0))
+  let cut = editor.copy()
+  assert_true(editor.now(Delete))
+  assert_eq(editor.draw(), "x|\n---")
+  assert_true(editor.now(Paste(cut)))
+  assert_eq(editor.draw(), "x\n> ---\n‹---›")
 }
 
 ///|

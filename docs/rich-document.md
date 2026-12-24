@@ -88,7 +88,7 @@ let opened = Editor::new(@richdoc.read_json(saved))
 | Markdown | `write_markdown` | `read_markdown` | 见下文 |
 | 纯文本 | `write_text` | `read_text` | 文字、列表标记和引用标记。读入时每行是一个段落 |
 
-写出 HTML、Markdown 和纯文本时传入片段：`editor.copy()` 是选中的内容，`document.to_slice()` 是整个文档。粘贴时用读取结果的 `to_slice()`：
+写出 HTML、Markdown 和纯文本时传入片段：`editor.copy()` 是选中的内容，选中整个块时带上它的标题级别、列表和引用，`document.to_slice()` 是整个文档。粘贴时用读取结果的 `to_slice()`：
 
 ```moonbit
 let read = @richdoc.read_html(html, allow=claim => {
@@ -103,7 +103,7 @@ if read.cut {
 }
 ```
 
-来自其他应用的第一段文字会接在光标所在的段落里。从本编辑器复制的内容经过 HTML 后，粘贴结果与直接粘贴 `editor.copy()` 相同。
+来自其他应用的第一段文字，以及单独一个文字块，会接在光标所在的段落里。从本编辑器复制的内容经过 HTML 后，粘贴结果与直接粘贴 `editor.copy()` 相同。
 
 ### 大小限制
 

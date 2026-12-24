@@ -962,10 +962,10 @@ pub fn Slice::replaces_code(self : Slice) -> Bool {
 }
 
 ///|
-/// For a place with text in it: a block that is alone goes in as its text, and an atom or lines of
-/// code without the quotes and items around them.
+/// For a place with text in it: a block of text that is alone goes in as its text, and lines of code
+/// without the quotes and items around them.
 fn Slice::without_block(self : Slice) -> Slice {
-  guard self.blocks is [block] else { return self }
+  guard self.blocks is [block] && block.body.is_text() else { return self }
   match block.body {
     Code(_, code) if code.contains("\n") => ()
     body =>

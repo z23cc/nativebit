@@ -2,7 +2,7 @@
 test "CoreText gives the box its full advance and splits hits at the middle" {
   let p = CutProbe::new()
   defer p.app.destroy()
-  for before in ["T", "V", "f", "ff", "中", "אב"] {
+  for before in ["T", "V", "f", "ff", "中", "」", "。", "，", "אב"] {
     let rtl = before == "אב"
     let i = before.length()
     let run = @engine.TextRun::inline_box(i, 23.25, 14, 6)

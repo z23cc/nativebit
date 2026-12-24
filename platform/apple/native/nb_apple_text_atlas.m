@@ -1017,6 +1017,43 @@ static void nb_space_range(NSMutableAttributedString *text, NSRange range, float
   [text addAttribute:(__bridge NSString *)kCTKernAttributeName value:@(spacing) range:range];
 }
 
+typedef struct {
+  CGFloat width, ascent, descent;
+} NbTextBox;
+
+static CGFloat nb_box_width(void *box) { return ((NbTextBox *)box)->width; }
+static CGFloat nb_box_ascent(void *box) { return ((NbTextBox *)box)->ascent; }
+static CGFloat nb_box_descent(void *box) { return ((NbTextBox *)box)->descent; }
+
+// `spacing` is that of the paragraph. A delegate sets the width, not kerning: CoreText moves part of
+// a kerned letter's width into the Chinese punctuation beside it. The height is that of the font.
+static void nb_make_box(
+    NSMutableAttributedString *text, NSRange range, float width, float spacing) {
+  NSMutableAttributedString *next = [[NSMutableAttributedString alloc]
+      initWithString:@"\u2026"
+          attributes:[text attributesAtIndex:range.location effectiveRange:NULL]];
+  nb_space_range(next, NSMakeRange(0, 1), spacing);
+  NSDictionary *plain = [next attributesAtIndex:0 effectiveRange:NULL];
+  CTFontRef font = (__bridge CTFontRef)plain[(__bridge NSString *)kCTFontAttributeName];
+  NbTextBox *box = (NbTextBox *)malloc(sizeof(NbTextBox));
+  if (box == NULL) {
+    return;
+  }
+  *box = (NbTextBox){width, CTFontGetAscent(font), CTFontGetDescent(font)};
+  CTRunDelegateCallbacks calls = {
+      kCTRunDelegateVersion1, free, nb_box_ascent, nb_box_descent, nb_box_width};
+  id delegate = CFBridgingRelease(CTRunDelegateCreate(&calls, box));
+  if (delegate == nil) {
+    free(box);
+    return;
+  }
+  [text addAttributes:@{
+    (__bridge NSString *)kCTRunDelegateAttributeName : delegate,
+    nb_box_attribute : plain,
+  }
+                range:range];
+}
+
 static void nb_apply_run_fonts(
     NSMutableAttributedString *attr_str,
     float size_pt,
@@ -1052,19 +1089,12 @@ static void nb_apply_run_fonts(
       nb_space_range(attr_str, NSMakeRange(cursor, start - cursor), base);
       range = NSMakeRange(start, end - start);
       float spacing = nb_letter_spacing(words + i + 5);
+      cursor = end;
       if (words[i + 2] & NB_RUN_BOX) {
-        // The letter that stands for the box counts as part of its width.
-        NSDictionary *plain = [attr_str attributesAtIndex:start effectiveRange:NULL];
-        spacing -= (float)nb_text_width([text substringWithRange:range], plain);
-        NSMutableAttributedString *next = [[NSMutableAttributedString alloc] initWithString:@"\u2026"
-                                                                                 attributes:plain];
-        nb_space_range(next, NSMakeRange(0, 1), base);
-        [attr_str addAttribute:nb_box_attribute
-                         value:[next attributesAtIndex:0 effectiveRange:NULL]
-                         range:range];
+        nb_make_box(attr_str, range, spacing, base);
+        continue;
       }
       nb_space_range(attr_str, range, spacing);
-      cursor = end;
     }
     if (face == base_face && scale == 1.0f) {
       continue;

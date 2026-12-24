@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit_tests/socket"
+
+import {
+  "z23cc/nativebit/http",
+}
+
+// Values
+pub fn scenario((String, Int32, Int32, Int32) -> Result[@http.SocketWire, @http.Failure], String, Int32, web~ : Bool) -> (Int32) -> Bool
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

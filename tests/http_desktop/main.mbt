@@ -250,6 +250,39 @@ fn Suite::run(
 ///|
 pub fn run(windows~ : Bool) -> Unit {
   require(redirect_rules() == 1, "redirect policy")
+  if @env.args() is [_, "--socket", addr, tls] {
+    let bus = @desktop.Desktop::new(f => f())
+    let (drain, stop) = bus.attach(1L)
+    defer stop()
+    for mode in 0..<17 {
+      if mode == 12 {
+        continue
+      }
+      println("socket \{mode}")
+      let base = if mode == 14 {
+        "wss://127.0.0.1:" + tls
+      } else {
+        "ws://127.0.0.1:" + addr
+      }
+      let frame = @socket.scenario(
+        @desktop_http.sockets(bus),
+        base,
+        mode,
+        web=false,
+      )
+      for i in 1..<800 {
+        sleep(10000)
+        drain()
+        if frame(i * 10) {
+          break
+        }
+      } nobreak {
+        abort("socket timeout")
+      }
+    }
+    println("SOCKET_DESKTOP_PASS")
+    return
+  }
   if @env.args() is [_, "--cache", phase] {
     return check_disk(phase)
   }

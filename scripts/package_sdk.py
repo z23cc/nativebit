@@ -251,6 +251,8 @@ REQUIRED = {
     "packages/nativebit/platform/desktop_http/transport.mbt",
     "platform/common/nb_http.h",
     "platform/macos/native/nb_http.m",
+    "platform/macos/native/nb_socket.m", "platform/windows/native/nb_win_socket.cpp", "platform/web/socket.mjs",
+    *(f"packages/nativebit/{p}/socket.mbt" for p in ("http","platform/desktop_http","platform/web_http")),
     "platform/windows/native/nb_win_http.cpp",
     "packages/nativebit/platform/web_http/moon.pkg",
     "packages/nativebit/platform/web_http/transport.mbt",

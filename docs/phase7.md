@@ -68,6 +68,16 @@ macOS 的 `suspend` 只请求暂停。未读数据达到 1 MiB 后，系统仍�
 
 Fetch 不带 Cookie，默认不使用浏览器缓存，图片请求用 `browser_cache=true` 启用缓存。Fetch 只暴露浏览器可见头。不提供上传进度，带正文时收到响应头前不计静默，可设总时限。默认 `redirects=5`，Web 正数均由浏览器跟随，无法逐跳限制数量、转发头或降级。敏感自定义头建议设 `redirects=0`，遇跳转返回 Redirect。不同源仍受 CORS 限制。
 
+### WebSocket
+
+桌面用 `@desktop_http.sockets(bus)`，每条连接占一个桌面服务名额。Web 用 `@web_http.sockets()`，从 `./js/socket.mjs` 导入 `connectSockets`，传给 startApp 的 `setup`。把得到的端口传给 `@http.connect(port, work, scope, url, receive, protocols=["chat"])`。用窗口的 FrameWork 和作用域，连接返回后再在 UI 线程交付事件。
+
+只接受 ws 和 wss，握手默认限时 30 秒（`timeout_ms`），超时为 `Timeout(Total)`。系统负责 TLS、ping 和 pong。桌面允许传 `headers`，沿用 Call 的头校验，拒绝重定向，不发送 Cookie 或系统保存的凭据。Web 自定义头返回 Unsupported，浏览器按自己的策略处理重定向并附带 Cookie。
+
+- `Open(protocol)` 给出协商的子协议。之后用 `send(Text(s))` 或 `send(Binary(b))`，成功只表示已接收待发数据。用 `pending_bytes()` 查积压字节，超过 `max_pending`（默认 8 MiB）返回 Busy。
+- `Received(message)` 按序交付完整消息。收发每条最多 `max_message`（默认 8 MiB），超限为 Limit。桌面每次只读一条，回调返回后再读。Web 不能暂停读取，收件箱另限 `max_pending` 字节和 1,024 条，溢出时关闭连接，交付已接收的消息后以 Busy 结束。可辨认的非法 UTF-8 为 Protocol。浏览器只报告 1006 时统一为 Network。
+- `close(code=1000, reason="")` 发起关闭，代码可用 1000 或 3000–4999，原因最多 123 个 UTF-8 字节。`End(Ok((code, reason)))` 给出关闭信息，无代码时为 1005。`cancel()`、销毁作用域或关窗会触发 `End(Err(Closed))`，可在回调内调用。每条连接只发一次 End，之后不再回调。重连由应用决定。
+
 ### 服务器发送事件（SSE）
 
 `let stop = @http.subscribe(send, driver, scope, url, on_event, done)` 使用上面的绑定发 GET。每个事件有 `id`、`event` 和 `data`，默认类型为 message。接受 200 和 text/event-stream，204 正常结束，其他状态或错误类型返回 Protocol。调用 `stop()` 或销毁作用域会取消请求和重试，不调用 done。

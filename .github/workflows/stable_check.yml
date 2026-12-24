@@ -423,6 +423,9 @@ jobs:
             if [ -f "$test" ]; then echo "$test"; node "$test"; fi
           done
 
+      - name: Check WebSocket delivery in WebKit
+        run: python3 -B scripts/test_http_desktop.py --socket-web
+
       - name: Verify the WebKit textarea fallback with pinned Playwright
         run: |
           python3 -B scripts/test_web_workbench.py
@@ -636,10 +639,23 @@ jobs:
 
       - name: moon check (packages/nativebit/platform/web_core, packages/nativebit/platform/web_signal & apps/web_workbench, wasm-gc)
         run: |
-          moon check --deny-warn --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound packages/nativebit/platform/web_services/files packages/nativebit/platform/web_services/history tests/history_web tests/http_web apps/web_workbench
+          # One package per line, so that two branches can each add one.
+          pkgs="
+            packages/nativebit/platform/web_core
+            packages/nativebit/platform/web_signal
+            packages/nativebit/platform/web_http
+            packages/nativebit/platform/web_sound
+            packages/nativebit/platform/web_services/files
+            packages/nativebit/platform/web_services/history
+            tests/history_web
+            tests/http_web
+            tests/http_web/socket
+            apps/web_workbench
+          "
+          moon check --deny-warn --target wasm-gc $pkgs
           # Native is the canonical backend. Compare Wasm-GC's generated interfaces explicitly.
-          moon info --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound packages/nativebit/platform/web_services/files packages/nativebit/platform/web_services/history tests/history_web tests/http_web apps/web_workbench
-          for pkg in packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound packages/nativebit/platform/web_services/files packages/nativebit/platform/web_services/history tests/history_web tests/http_web apps/web_workbench; do
+          moon info --target wasm-gc $pkgs
+          for pkg in $pkgs; do
             id=$(PYTHONPATH=scripts python3 -c 'from repo_layout import package_id; import sys; print(package_id(sys.argv[1]))' "$pkg")
             diff -u "$pkg/pkg.generated.mbti" "_build/wasm-gc/debug/check/$id/${pkg##*/}.mbti"
           done
@@ -697,7 +713,9 @@ jobs:
         run: node bench/web/test_files.mjs
 
       - name: Check byte HTTP streams in Chromium
-        run: node --test scripts/test_http_group.mjs
+        run: |
+          node --test scripts/test_http_group.mjs
+          python3 -B scripts/test_http_desktop.py --socket-web
 
       - name: Check DOM views beneath the canvas
         run: node bench/web/verify_views.mjs

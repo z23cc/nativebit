@@ -12,6 +12,7 @@ extern "C" fn take(handle : Int64, code : FixedArray[Int32]) -> Int32 = "nb_serv
 pub struct Desktop {
   pump : @svc.Pump
   mut handle : Int64
+  priv finalizers : Array[() -> Unit]
   priv watches : Map[Int32, (Int32) -> Bool]
   priv post : (() -> Unit) -> Unit
   priv code : FixedArray[Int32]
@@ -21,6 +22,7 @@ pub struct Desktop {
 pub fn Desktop::new(post : (() -> Unit) -> Unit) -> Desktop {
   {
     post,
+    finalizers: [],
     watches: {},
     pump: @svc.Pump::new(),
     handle: 0L,
@@ -29,11 +31,20 @@ pub fn Desktop::new(post : (() -> Unit) -> Unit) -> Desktop {
 }
 
 ///|
+pub fn Desktop::on_close(self : Desktop, f : () -> Unit) -> Unit {
+  self.finalizers.push(f)
+}
+
+///|
 pub fn Desktop::attach(self : Desktop, app : Int64) -> (() -> Unit, () -> Unit) {
   guard self.handle == 0L else { return (() => (), () => ()) }
   self.handle = create(app)
   let stop = () => {
     if self.handle != 0L {
+      for f in self.finalizers {
+        f()
+      }
+      self.finalizers.clear()
       self.watches.clear()
       self.pump.close()
       close(self.handle)

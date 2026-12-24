@@ -26,6 +26,7 @@
 #import <Carbon/Carbon.h>
 #import "../../platform/macos/native/nb_login.h"
 #endif
+#include "files.h"
 extern "C" void nb_links_send(int64_t, int32_t, int, const char16_t *, int);
 
 extern "C" int nb_notify_init(const char16_t *, int);
@@ -401,6 +402,7 @@ int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
 #endif
+  file_test::verify(fs::current_path() / "files");
   settings(app);
   machine(app);
   tray(app);

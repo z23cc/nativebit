@@ -60,6 +60,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_video_macos.m
   platform/macos/native/nb_sound.m
   platform/macos/native/nb_spell.m
+  platform/macos/native/nb_files.m
   platform/macos/native/nb_services.m
   platform/macos/native/nb_http.m
   platform/macos/native/nb_links.m
@@ -102,6 +103,7 @@ for src in "${SHARED_SRCS[@]}" "${MACOS_SRCS[@]}"; do
   flags=("${FLAGS[@]}")
   case "$src" in
     */nb_notify.m|*/nb_secrets.m|*/nb_machine.m|*/nb_preview.m) flags+=(-fmodules "-fmodules-cache-path=$OUT/modules") ;;
+    */nb_files.m) flags+=(-x objective-c++ -std=c++17 -fcxx-modules -fmodules "-fmodules-cache-path=$OUT/modules") ;;
   esac
   /usr/bin/clang "${flags[@]}" -c "${src}" -o "${OUT}/$(basename "${src}" .m).o"
 done

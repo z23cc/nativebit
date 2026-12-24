@@ -1,5 +1,7 @@
+export function storeKey(app) { return "nb:store:" + app; }
+
 export function connectStore({canvas, wake}, app) {
-  const view = canvas.ownerDocument.defaultView, key = "nb:store:" + app;
+  const view = canvas.ownerDocument.defaultView, key = storeKey(app);
   let dirty = false, refresh;
   function changed(e) {
     if (e.key == null || e.key === key) { dirty = true; wake(); }

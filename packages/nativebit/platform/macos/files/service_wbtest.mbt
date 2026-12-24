@@ -104,7 +104,7 @@ fn pump_until(
 }
 
 ///|
-test "macOS Files scans real entries and refreshes an expanded directory after vnode changes" {
+test "macOS Files scans real entries and refreshes an expanded directory after FSEvents notifications" {
   let root = new_fixture()
   defer ignore(fixture_rmdir(c_path(root)))
   let folder = c_path(root + "/folder")
@@ -269,4 +269,63 @@ test "macOS Files releases watch descriptors and stops pumping after disposal" {
   wait_until("scan and watch descriptors to close", () => {
     open_descriptor_bytes() == baseline
   })
+}
+
+///|
+test "queued file reads see writes in order and a closed scope suppresses an already posted result" {
+  let dir = new_fixture()
+  defer ignore(fixture_rmdir(c_path(dir)))
+  let path = dir + "/文档"
+  defer ignore(fixture_unlink(c_path(path)))
+  let pending : Array[() -> Unit] = []
+  let bus = @desktop.Desktop::new(f => pending.push(f))
+  let (drain, close) = bus.attach(0L)
+  defer close()
+  let port = @native.files(bus)
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  defer sc.dispose()
+  let first = []
+  let second = []
+  port.write(sc, path, b"\x00\xff", r => first.push(r), max_bytes=2) |> ignore
+  port.read(sc, path, r => second.push(r), max_bytes=2) |> ignore
+  let child = sc.child()
+  port.read(child, path, r => second.push(r), max_bytes=2) |> ignore
+  wait_until("posted results", () => {
+    drain()
+    pending.length() == 3
+  })
+  child.dispose()
+  for f in pending {
+    f()
+  }
+  assert_true(first is [Ok(_)])
+  assert_true(second is [Ok(b"\x00\xff")])
+  assert_eq(sc.child_count(), 0)
+}
+
+///|
+test "Studio never enters a child that became a symlink before enumeration" {
+  let root = new_fixture()
+  defer ignore(fixture_rmdir(c_path(root)))
+  let dir = root + "/child"
+  assert_eq(fixture_mkdir(c_path(dir), 0o700), 0)
+  let tree = @filetree.Tree::new()
+  let service = Service::new(root)
+  defer service.dispose()
+  pump_until(service, tree, "child", () => {
+    tree.rows().any(row => row.path == "child")
+  })
+  assert_true(tree.toggle("child"))
+  assert_eq(fixture_rmdir(c_path(dir)), 0)
+  assert_eq(fixture_symlink(c_path("."), c_path(dir)), 0)
+  defer ignore(fixture_unlink(c_path(dir)))
+  pump_until(service, tree, "link rejected", () => {
+    tree
+    .rows()
+    .any(row => {
+      row.path == "child" &&
+      (row.folder is Some(Failed(_)) || row.kind is Symlink)
+    })
+  })
+  assert_false(tree.rows().any(row => row.path == "child/child"))
 }

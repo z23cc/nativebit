@@ -163,3 +163,11 @@ extern "c" fn document_version_native(
 pub fn DocumentFile::version(self : DocumentFile) -> String {
   @utf8.decode_lossy(document_version_native(self.signature, self.original))
 }
+
+///|
+extern "c" fn error_text(code : Int32) -> Bytes = "nb_files_error"
+
+///|
+fn os_error(code : Int32) -> String {
+  @utf8.decode_lossy(error_text(code))
+}

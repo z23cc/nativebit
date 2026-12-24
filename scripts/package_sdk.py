@@ -24,6 +24,7 @@ SERVICES = (
     "secrets",
     "machine",
     "panels",
+    "files",
 )
 HOST_FILES = (
     "services",
@@ -34,6 +35,7 @@ HOST_FILES = (
     "settings",
     "secrets",
     "machine",
+    "files",
     "tray",
     "recents",
     "share",
@@ -118,7 +120,8 @@ REQUIRED = {
     "packages/nativebit/platform/macos/files/draft.c",
     "packages/nativebit/platform/macos/files/draft.mbt",
     "packages/nativebit/platform/macos/files/file_identity.h",
-    "packages/nativebit/platform/macos/files/files.c",
+    "packages/nativebit/platform/services/store/folders.h",
+    "platform/common/nb_files.h", "platform/web/files.mjs",
     "packages/nativebit/platform/macos/files/moon.pkg",
     "packages/nativebit/platform/macos/files/service.mbt",
     "docs/streams.md",

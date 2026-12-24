@@ -372,7 +372,8 @@ def web_assets(project: Path, sdk: Path) -> list[Path]:
     # An adapter is a file in platform/web that the entry imports from ./js. The nb_ modules always ship.
     for name in sorted(set(re.findall(r"\./js/((?!nb_)[\w-]+\.mjs)", entry))):
         sources.append(sdk / "platform/web" / name)
-
+    if "./js/files.mjs" in entry and "./js/store.mjs" not in entry:
+        sources.append(sdk / "platform/web/store.mjs")
     if "./js/notify.mjs" in entry:
         sources.extend(sdk / "platform/web" / name for name in ("notify-worker.mjs", "launch.mjs"))
     host_files = {sdk / name for name in WEB_HOST_FILES}

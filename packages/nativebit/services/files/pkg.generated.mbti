@@ -1,0 +1,85 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/files"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/filetree",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn connect((Request, (Result[(Bytes, String, Bool), Failure]) -> Unit) -> (() -> Unit, () -> Unit)) -> Port
+
+pub fn failure(Int32) -> Failure
+
+pub fn fake((Int32, Request, (Result[(Bytes, String, Bool), Failure]) -> Unit) -> Unit, cancel? : (Int32) -> Unit) -> Port
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Change {
+  Paths(Array[String])
+  Rescan
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Failure {
+  Invalid
+  Missing
+  Exists
+  Denied
+  NotDirectory
+  NotEmpty
+  Limit
+  Busy
+  Closed
+  Unsupported
+  Io
+}
+
+pub(all) enum Folder {
+  Data
+  Cache
+  Temporary
+}
+
+pub(all) struct Info {
+  kind : @filetree.Kind
+  size : Int64
+  modified_ms : Int64
+}
+
+pub(all) struct Page {
+  entries : Array[@filetree.Entry]
+  next : (() -> Unit)?
+}
+
+type Port
+pub fn Port::copy(Self, @signal.Scope, String, String, (Result[Unit, Failure]) -> Unit, max_bytes~ : Int32) -> () -> Unit
+pub fn Port::folder(Self, @signal.Scope, Folder, (Result[String, Failure]) -> Unit) -> () -> Unit
+pub fn Port::info(Self, @signal.Scope, String, (Result[Info, Failure]) -> Unit) -> () -> Unit
+pub fn Port::list(Self, @signal.Scope, String, (Result[Page, Failure]) -> Unit, count~ : Int32, max_bytes~ : Int32, below? : String) -> () -> Unit
+pub fn Port::mkdir(Self, @signal.Scope, String, (Result[Unit, Failure]) -> Unit) -> () -> Unit
+pub fn Port::read(Self, @signal.Scope, String, (Result[Bytes, Failure]) -> Unit, max_bytes~ : Int32, offset? : Int64, length? : Int32) -> () -> Unit
+pub fn Port::remove(Self, @signal.Scope, String, (Result[Unit, Failure]) -> Unit) -> () -> Unit
+pub fn Port::rename(Self, @signal.Scope, String, String, (Result[Unit, Failure]) -> Unit) -> () -> Unit
+pub fn Port::watch(Self, @signal.Scope, String, (Result[Change, Failure]) -> Unit) -> () -> Unit
+pub fn Port::write(Self, @signal.Scope, String, Bytes, (Result[Unit, Failure]) -> Unit, max_bytes~ : Int32, append? : Bool) -> () -> Unit
+
+pub struct Request {
+  action : String
+  path : String
+  other : String
+  data : Bytes
+  offset : Int64
+  max_bytes : Int32
+  count : Int32
+}
+
+// Type aliases
+pub type Emit = (Result[(Bytes, String, Bool), Failure]) -> Unit
+
+pub type Start = (Request, (Result[(Bytes, String, Bool), Failure]) -> Unit) -> (() -> Unit, () -> Unit)
+
+// Traits

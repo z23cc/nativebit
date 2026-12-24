@@ -49,6 +49,7 @@ HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + (
     "nb_win_views.cpp",
     "nb_win_spell.cpp",
     "nb_win_services.cpp",
+    "nb_win_files.cpp",
     "nb_win_links.cpp",
     "nb_win_launch.cpp",
     "nb_win_notify.cpp",

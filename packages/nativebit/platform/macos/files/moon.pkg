@@ -1,6 +1,9 @@
 import {
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit/filetree",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/platform/services" @desktop,
+  "z23cc/nativebit/platform/services/files" @native,
 }
 
 import {
@@ -9,6 +12,13 @@ import {
 
 supported_targets = "-all+native"
 
+pkgtype(kind: "library")
+
 options(
-  "native-stub": [ "files.c", "document.c", "draft.c", "scan.c" ],
+  link: {
+    "native": {
+      "cc-link-flags": "_build/macos/libnb_host_macos.a -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",
+    },
+  },
+  "native-stub": [ "document.c", "draft.c", "scan.c" ],
 )

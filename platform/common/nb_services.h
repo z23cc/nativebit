@@ -39,10 +39,10 @@ typedef struct {
 } NbServices;
 
 int64_t nb_services_new(int64_t app) {
-  if (!app || !nb_services_prepare(app)) return 0;
+  if (app && !nb_services_prepare(app)) return 0;
   NbServices *q = (NbServices *)calloc(1, sizeof(NbServices));
   if (!q) return 0;
-  q->app = app;
+  q->app = app ? app : -1; // No app means manual polling.
   q->refs = 1;
   return (int64_t)(uintptr_t)q;
 }
@@ -62,7 +62,7 @@ void nb_services_done(int64_t handle, int32_t ticket, int32_t code) {
     unsigned tail = (q->head + q->count++) % 64;
     q->tickets[tail] = ticket;
     q->codes[tail] = code;
-    if (q->count == 1) nb_services_wake(q->app);
+    if (q->count == 1 && q->app != -1) nb_services_wake(q->app);
   }
   unsigned remaining = --q->refs;
   UNLOCK(q);
@@ -83,7 +83,7 @@ int32_t nb_services_take(int64_t handle, int32_t *code) {
     q->head = (q->head + 1) % 64;
     --q->count;
 #ifdef _WIN32
-    if (!q->count) nb_services_drained(q->app);
+    if (!q->count && q->app != -1) nb_services_drained(q->app);
 #endif
   }
   UNLOCK(q);

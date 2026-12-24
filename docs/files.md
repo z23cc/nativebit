@@ -1,22 +1,31 @@
-# Browse a folder on macOS
+# 应用文件与目录监听
 
-## Use the packages in an app
+应用导入 `z23cc/nativebit/services/files`，由入口传入 `Port`。桌面入口导入 `platform/services/files` 为 `@native`，用 `@native.files(bus, identifier=info.identifier)` 连接[系统服务队列](system.md#连接宿主)。标识符来自 `app_info()`，仅查询应用目录时必需。Web 入口把 `./js/files.mjs` 的 `connectFiles(context, app)` 加入 setup，传入与 `connectStore` 相同的应用标识，再用 `platform/web_services/files` 的 `files()`。OPFS 需要安全上下文，仅接受应用目录内用 `/` 分隔的相对路径，拒绝绝对路径、空分量、`.`、`..` 和反斜杠。
 
-- `z23cc/nativebit/filetree` holds the backend-independent tree model. Keep one `Tree::new()` per root and cache the depth-first `Tree::rows()` snapshot for rendering. The root row has the empty relative path and stays expanded. The other rows expose their path, name, depth, kind, and optional open-folder status. Use `select(path)`, `toggle(path)`, and `refresh(path)` for user actions.
-- `z23cc/nativebit/platform/macos/files` keeps one bounded listing job and native vnode watches for a tree. Create `Service::new(root)`, call `pump(tree)` once before entering the host loop, then keep pumping it on the window thread. Send a model message to refresh the cached rows when `pump` returns true. `active()` lets a `WindowSource` sleep when the service has no job or watch. Call `dispose()` on exit, including error paths. To change the root, dispose the old service and create a new service and tree.
-- A different platform adapter can use `Tree::next_scan()` and `Tree::complete(scan, result)`. Each issued scan needs a completion, even if its folder closed before the result arrived. The model discards stale results and drops descendants whose parent disappeared or changed from a directory to another kind.
+```moonbit
+let stop = files.read(scope, path, done, offset=4096L, length=1024, max_bytes=1024)
+```
 
-Directory reads run off the window thread. A watch registers before enumeration, so changes during a scan can trigger another scan. The service closes watches as folders collapse or disappear. Disposing cancels pending work and returns immediately. A filesystem call already in progress can finish asynchronously before its worker releases the remaining descriptors.
+- 每项调用返回取消函数。一次性操作按提交顺序在后台执行，结果由主线程派发。参数错误可以当场返回。调用取消函数或释放 scope 后，已投递的回调也不执行。已开始的系统修改可能完成。所有接口拒绝空路径和 NUL。
+- `read` 默认读到结尾，`offset` 为字节偏移，给出 `length` 时至多读取这么多字节，遇到结尾返回短数据。整读、写入和 `copy` 受 `max_bytes` 限制，超出报告 `Limit`。内容为原始字节。
+- `write` 默认跟随指向已有文件的链接，在目标旁写临时文件，刷盘后原子替换。macOS 保留目标模式，Windows 用 ReplaceFileW 保留访问控制和文件属性。`append=true` 直接追加，不提供整文件替换保证。OPFS 在可写流关闭时提交。
+- `info` 返回类型、字节数和修改时间（Unix 毫秒，未知为 0）。`mkdir` 创建一层目录，`rename` 移动条目，`remove` 删除一个文件、链接本身或空目录。回收使用 `Links.trash`。浏览器没有句柄移动能力时 `rename` 返回 `Unsupported`。
+- `folder(scope, Data, done)` 创建并返回应用数据目录，桌面端可直接传给 `@store.open(directory)`。`Cache` 和 `Temporary` 分别用于可重建的数据和临时文件。Web 三者都在本应用的 OPFS 空间内。
+- `list(scope, path, done, count=100, max_bytes=65536)` 保持同一个枚举句柄。每次回调收到一页，`page.next` 为 `Some(next)` 时调用一次 `next()` 继续，`None` 表示结束。提前停止要取消以关闭句柄。每页最多 count 个条目，文件名 UTF-8 总字节数超过预算则报告 `Limit`。每页反映系统当时给出的条目，目录变化时应重新枚举。可选的 `below` 供 Studio 在 macOS 逐层拒绝子目录链接，Windows 不支持这个参数。
+- 桌面 `watch(scope, path, on_change)` 注册后先回报 `Rescan`。FSEvents 或 ReadDirectoryChangesW 把创建、修改、移动和删除合并为 `Paths` 提示。名称可能缺失或重复，不要用来重建操作历史。溢出或通知积压时 `Rescan` 要求重新检查整个目录。Web 返回 `Unsupported`。
+- `@files.fake` 把每次请求的编号、参数和回调交给测试。列表下一页和监听复用编号。见 [files_test.mbt](../packages/nativebit/services/files/files_test.mbt)。
 
-The service lists names and kinds without opening file contents or changing filesystem data. The chosen root is resolved by macOS. Symlinks inside it appear as leaf rows, and descendant scans open each directory component without following symlinks. The example uses the process's normal filesystem permissions.
+## Studio 目录树
 
-Each listing takes up to 256 entries in filesystem enumeration order and sorts the displayed subset with directories first. Larger folders and omitted filenames show **Partial listing**. The tree allows up to 16 open folders including the root, with folder nesting up to 12 levels below the root. Live watches cover open folder entries. If a folder becomes unavailable or the filesystem rejects its watch, the row displays the issue and **Refresh** retries it. Refresh also retries an inaccessible root after it returns.
+Studio 的 `platform/macos/files.Service` 用同一个文件接口监听根目录并更新 `filetree.Tree`。它每次只显示一页 256 项，按目录优先排序，余项显示 **Partial listing**。树最多展开 16 个目录，深度最多 12。根目录由系统解析，子目录逐层用 `openat` 和 `O_NOFOLLOW` 打开，链接是叶节点。替换项目或退出时调用 `dispose()`。
 
 ## Verify from the source checkout
 
 ```sh
 moon check --deny-warn --target all filetree
 moon test --deny-warn --target all filetree
+moon test --deny-warn --target all packages/nativebit/services/files
+bash scripts/build_macos_host.sh
 moon test --deny-warn --target native packages/nativebit/platform/macos/files
 ```
 

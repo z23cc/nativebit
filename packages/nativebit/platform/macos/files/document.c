@@ -358,3 +358,10 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t nb_document_version(
     }
     return output;
 }
+
+MOONBIT_FFI_EXPORT moonbit_bytes_t nb_files_error(int32_t code) {
+    const char *s = strerror(code);
+    moonbit_bytes_t out = moonbit_make_bytes_raw((int32_t)strlen(s));
+    memcpy(out, s, strlen(s));
+    return out;
+}

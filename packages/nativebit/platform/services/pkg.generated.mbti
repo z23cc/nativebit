@@ -13,6 +13,7 @@ pub struct Desktop {
 }
 pub fn Desktop::attach(Self, Int64) -> (() -> Unit, () -> Unit)
 pub fn Desktop::new((() -> Unit) -> Unit) -> Self
+pub fn Desktop::on_close(Self, () -> Unit) -> Unit
 pub fn Desktop::watch(Self, (Int32) -> Bool) -> Result[Unit, @z23cc/nativebit/services.Failure]
 
 // Type aliases

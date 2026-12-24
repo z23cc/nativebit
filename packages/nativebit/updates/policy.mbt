@@ -7,6 +7,11 @@ pub(all) enum Failure {
   BadManifest
   WrongApp
   Expired
+  Transport(@http.Failure)
+  Response
+  Storage
+  Integrity
+  BadArchive
 }
 
 ///|

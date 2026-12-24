@@ -34,6 +34,26 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       })
       |> ignore
       d.note(sc, body, () => last.get())
+      let client = @updates.fake(sc)
+      let actions = d.line(sc, body)
+      let available = () => client.state() is Available(_)
+      d.ui.button(
+        sc,
+        actions,
+        31395UL,
+        () => if available() { "Download" } else { "Check updates" },
+        () => if available() { client.download() } else { client.check() },
+      )
+      |> ignore
+      d.ui.button(sc, actions, 31397UL, () => "Cancel", () => client.cancel())
+      |> ignore
+      d.note(sc, body, () => {
+        match client.state() {
+          Available(o) => "Version " + o.version + " available"
+          Ready(o) => "Version " + o.version + " ready"
+          _ => "No pending update"
+        }
+      })
     },
   )
   let state = sc.signal("Permission not requested")

@@ -1,4 +1,6 @@
 import {
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/signal",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/encoding/hex",
   "moonbitlang/core/json",

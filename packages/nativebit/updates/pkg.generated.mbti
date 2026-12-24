@@ -3,14 +3,27 @@ package "z23cc/nativebit/updates"
 
 import {
   "moonbitlang/core/debug",
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/streams",
 }
 
 // Values
+pub fn connect(@signal.Scope, Source) -> Client
+
+pub fn fake(@signal.Scope) -> Client
+
 pub fn unsupported(Bytes, Bytes, Bytes) -> Result[Unit, Failure]
 
 // Errors
 
 // Types and methods
+type Client
+pub fn Client::cancel(Self) -> Unit
+pub fn Client::check(Self) -> Unit
+pub fn Client::download(Self) -> Unit
+pub fn Client::state(Self) -> State
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Failure {
   Unsupported
@@ -19,6 +32,11 @@ pub(all) enum Failure {
   BadManifest
   WrongApp
   Expired
+  Transport(@http.Failure)
+  Response
+  Storage
+  Integrity
+  BadArchive
 }
 
 pub struct Offer {
@@ -38,6 +56,30 @@ pub struct Package {
 }
 pub fn Package::check(Self, Bytes, verify~ : (Bytes, Bytes, Bytes) -> Result[Unit, Failure], now~ : Int64, rolled_back? : String) -> Result[Offer?, Failure]
 pub fn Package::read(Bytes) -> Result[Self, Failure]
+
+pub(all) struct Source {
+  pkg : Package
+  send : (@signal.Scope, @http.Call, (@streams.Update[@http.Part, @http.Progress, @http.Failure]) -> Unit) -> Result[() -> Unit, @http.Failure]
+  verify : (Bytes, Bytes, Bytes) -> Result[Unit, Failure]
+  now : () -> Int64
+  stage : (@signal.Scope, Offer) -> Result[Stage, Failure]
+  rollback : String?
+}
+
+pub(all) struct Stage {
+  write : (Bytes) -> Bool
+  finish : ((Result[Package, Failure]) -> Unit) -> Unit
+  discard : () -> Unit
+}
+
+pub(all) enum State {
+  Nothing
+  Checking
+  Available(Offer)
+  Downloading(Int32, Int32)
+  Ready(Offer)
+  Failed(Failure)
+}
 
 // Type aliases
 pub type Verify = (Bytes, Bytes, Bytes) -> Result[Unit, Failure]

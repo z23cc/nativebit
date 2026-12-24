@@ -1,9 +1,11 @@
 import {
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/signal",
   "z23cc/nativebit/updates" @policy,
 }
 
 supported_targets = "-all+native"
 
 options(
-  "native-stub": [ "verify.c" ],
+  "native-stub": [ "verify.c", "stage.c" ],
 )

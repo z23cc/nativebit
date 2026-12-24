@@ -1,4 +1,5 @@
 """Exercise real icon resources and asset lookup without opening a window."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -84,6 +85,31 @@ int32_t asset_probe(uint16_t *path, int32_t n) {
   return size;
 }
 '''
+
+
+READER = r"""
+#include "stage.c"
+int main(void) {
+    unsigned char buf[16384];
+    if (fread(buf,1,32,stdin)!=32) return 1;
+    int64_t h=nb_stage_new(buf);
+    if (!h) return 2;
+    size_t n;
+    while ((n=fread(buf,1,sizeof buf,stdin))) if (!nb_stage_write(h,buf,(int)n)) return 3;
+    if (!nb_stage_finish(h)) return 4;
+    int result=0;
+    while (!(result=nb_stage_poll(h,buf))) {
+#ifdef _WIN32
+        Sleep(1);
+#else
+        usleep(1000);
+#endif
+    }
+    if (result>0) fwrite(buf,1,result,stdout);
+    nb_stage_drop(h);
+    return result<0?-result+4:0;
+}
+"""
 
 
 class BundleTests(unittest.TestCase):
@@ -197,10 +223,59 @@ class BundleTests(unittest.TestCase):
                 self.assertTrue((assets / name).samefile(Path(result[2*i])))
                 self.assertEqual(int(result[2*i+1]),src.stat().st_size)
                 self.assertEqual(z.read(f"{prefix}/{name}"),src.read_bytes())
+        self.probe_staging(archive, prefix)
         if target == "windows":
             (assets / "sample sound.wav").write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "contents changed"):
                 updates.archive(exe, self.root / "other.zip")
+
+
+    def probe_staging(self, archive, prefix):
+        # Exercise the shipped native reader against a real package, then
+        # independently rehash malformed ZIPs to reach the structural checks.
+        src = nativebit.SDK / "packages/nativebit/platform/updates"
+        probe = self.root / "probe.c"
+        exe = self.root / "bin/probe.exe"
+        exe.parent.mkdir()
+        probe.write_text(READER)
+        if os.name == "nt":
+            probe.write_text(READER.replace("int main(void) {", """#include <fcntl.h>
+int main(void) {
+    _setmode(_fileno(stdin),_O_BINARY); _setmode(_fileno(stdout),_O_BINARY);"""))
+            subprocess.run(["cl", "/nologo", f"/I{src}", probe, "bcrypt.lib", f"/Fe{exe}"], cwd=self.root,check=True)
+        else:
+            subprocess.run(["clang","-Wall","-Werror","-I",src,probe,"-framework","CoreFoundation","-o",exe],check=True)
+
+        def run(data, code=6, digest=None):
+            result = subprocess.run([exe], input=(digest or hashlib.sha256(data).digest())+data,
+                                    capture_output=True,timeout=20)
+            self.assertEqual(result.returncode,code,result.stderr)
+            self.assertFalse(list(self.root.rglob(".nb-update-*")))
+            return result.stdout
+
+        data = archive.read_bytes()
+        self.assertEqual(json.loads(run(data,0))["feed"],"https://example.org/release.json")
+        run(data,5,bytes(32))
+        run(data[:-1])
+        run(data.replace(b"sample sound.wav",b"../escapedxx.wav"))
+        self.assertFalse((self.root / "escapedxx.wav").exists())
+        with zipfile.ZipFile(archive) as z:
+            files = [(i.filename,z.read(i)) for i in z.infolist()]
+        for name in ["/a", ".x", "aux.txt", "a/../b", "font/regular.ttf", "FONT/Other.ttf", "font\\\\x", "a:stream"]:
+            with zipfile.ZipFile(self.root/"test.zip","w") as z:
+                for key,value in files:
+                    z.writestr(key,value)
+                z.writestr(prefix+"/"+name,b"x")
+            run((self.root/"test.zip").read_bytes())
+        for kind in ["link","compression","extra"]:
+            with zipfile.ZipFile(self.root/"test.zip","w") as z:
+                for key,value in files:
+                    z.writestr(key,value)
+                entry=zipfile.ZipInfo("extra" if kind=="extra" else prefix+"/other")
+                if kind=="link": entry.external_attr=0o120777<<16
+                if kind=="compression": entry.compress_type=zipfile.ZIP_DEFLATED
+                z.writestr(entry,b"x")
+            run((self.root/"test.zip").read_bytes())
 
 
 if __name__ == "__main__":

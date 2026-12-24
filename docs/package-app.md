@@ -147,7 +147,7 @@ A macOS app needs a bundle identifier. Windows desktop toasts require a separate
 
 ## 桌面应用的签名更新
 
-此阶段可以发布和验证更新清单，下载和安装尚未接入。没有配置更新的应用仍按原方式打包。使用 OpenSSL 生成密钥，路径必须在 Git 工作树和项目以外。用交互提示输入口令，或在 CI 中通过秘密变量 `NATIVEBIT_UPDATE_PASSPHRASE` 提供。备份加密的 PKCS#8 私钥和口令，分开保管。
+此阶段可以发布、检查、下载和解包更新，尚未接入安装和回退。没有配置更新的应用仍按原方式打包。使用 OpenSSL 生成密钥，路径必须在 Git 工作树和项目以外。用交互提示输入口令，或在 CI 中通过秘密变量 `NATIVEBIT_UPDATE_PASSPHRASE` 提供。备份加密的 PKCS#8 私钥和口令，分开保管。
 
 ```sh
 python3 -B scripts/nativebit.py update-keygen "$HOME/update.pem"
@@ -164,4 +164,11 @@ python3 -B scripts/nativebit.py update-manifest counter-1.2.3.zip --key "$HOME/u
 
 先上传 ZIP（仅存储，最大 256 MiB），再在同一目录发布单个清单文件。前 128 个十六进制字符表示签名 r||s，紧跟一个 LF 和已签名的原始 JSON 字节。不要改写清单或换行。可加 `--expires` 指定 UTC Unix 秒，默认不过期。旧服务器响应可能掩盖新版本。换密钥必须换清单地址。回退过的最高版本及以下版本不会再次提供。换密钥时，用旧密钥签发包含新公钥及新地址的过渡版，保留旧地址供落后版本升级。
 
-`platform/updates` 的 `current()` 从本应用读取配置。`updates.Package::check` 接收原始清单字节、分离签名、验证函数 `platform/updates.verify` 和当前 UTC 秒。先用 P-256 和 SHA-256 验证原始字节，再检查应用、平台、版本和期限。没有新版本或已回退的版本返回 `Ok(None)`，不支持的平台使用 `updates.unsupported`。
+`platform/updates` 的 `current()` 从本应用读取配置。`updates.Package::check` 接收整个清单文件的字节、验证函数 `platform/updates.verify` 和当前 UTC 秒。先用 P-256 和 SHA-256 验证原始字节，再检查应用、平台、版本和期限。没有新版本或已回退的版本返回 `Ok(None)`，不支持的平台使用 `updates.unsupported`。
+
+应用可用 `platform/updates.desktop(driver, scope, send)` 创建客户端。`send` 来自桌面 HTTP 端口的 `bind`。可用 `rollback=` 传入回退过的最高三段版本号。创建后不联网。先调用 `client.check()`，界面通过 `client.state()` 读取状态。测试和目录示例可用 `updates.fake(scope)` 模拟一个可下载版本，不访问网络或磁盘。需要自定义传输、时钟和存储的测试用 `updates.connect(scope, source)`。
+
+- `Nothing` 表示空闲或没有新版。`Checking` 成功后，`Available(offer)` 提供版本和大小。只有此时调用 `client.download()` 才会开始下载。
+- 两次请求均禁止重定向，要求服务器直接返回 200 且不带 Content-Encoding。清单上限 16 KiB。压缩包从同目录获取，按块写入应用旁的随机暂存目录。`Downloading(received, total)` 按已写入的字节计数。
+- 后台线程核对 SHA-256，按打包器的路径规则解开仅存储的 ZIP，核对内置更新配置的应用标识、平台、版本和清单期限。`Ready(offer)` 仅表示下载和解包完成。安装前仍需操作系统代码签名检查。
+- `Failed(reason)` 表示失败。`client.cancel()`、重新检查或销毁作用域会停止请求并清理暂存目录。若后台校验正在进行，线程退出时完成清理。

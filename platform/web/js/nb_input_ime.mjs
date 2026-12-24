@@ -79,7 +79,7 @@ export function createInput(canvas, send, {
   let composition = null;
   let textareaCommit = null;
   let textareaBaseline = "";
-  let pointer = null, plane;
+  let pointer = null, plane, nativeFocused;
   let nextSeq = 0;
   let syncInput, pendingFocus = false;
 
@@ -93,7 +93,7 @@ export function createInput(canvas, send, {
   function push(name, ...args) {
     const result = send(name, ...args);
     if ((name === "nb_wb_push_window_focus" && args[0] === 1) ||
-        (name === POINTER && args[2] === 0) ||
+        (name === POINTER && args[2] === 0) || name === "nb_wb_view_input" ||
         (name === KEY && args[0] === keyCode("Tab") && args[2] !== 1) ||
         (name === "nb_wb_push_ax_action" && (args[0] === 1 || args[0] === 2))) {
       pendingFocus = true;
@@ -512,7 +512,7 @@ export function createInput(canvas, send, {
     // a confirmed tap may move the caret or end the current IME session.
     pointer = { id: event.pointerId, seq: nextSeq, button, touch, deferDown: touch && active,
       initialX: x, initialY: y, x, y, scrolling: false };
-    if (!touch) { hovered = true; outside = false; focus(); }
+    if (!touch) { hovered = true; outside = false; if (!nativeFocused?.()) focus(); }
     if ((plane ?? canvas).hasPointerCapture?.(event.pointerId) !== true) {
       try { (plane ?? canvas).setPointerCapture?.(event.pointerId); } catch {}
     }
@@ -552,7 +552,7 @@ export function createInput(canvas, send, {
     if (ended.scrolling) {
       push(SCROLL, ended.initialX, ended.initialY, 0, 0, 1, cancelled ? 5 : 4, 0, mods);
     } else if (!ended.deferDown || !cancelled) {
-      if (ended.touch && !cancelled) focus();
+      if (ended.touch && !cancelled && !nativeFocused?.()) focus();
       if (ended.deferDown) push(POINTER, ended.initialX, ended.initialY, 0, ended.button, mods, ended.seq);
       push(POINTER, x, y, cancelled ? 3 : 2, ended.button, mods, ended.seq);
     }
@@ -591,7 +591,7 @@ export function createInput(canvas, send, {
 
   return {
     imports, push, keyDown, wheel,
-    bindPlane(target) { plane = target; bindPointers(target); },
+    bindPlane(target, ownsFocus) { plane = target; nativeFocused = ownsFocus; bindPointers(target); },
     setFocusSync(fn) { syncInput = fn; },
     frameSettled() { pendingFocus = false; },
     // Ctrl+wheel, which is also how a trackpad pinch arrives, goes to the app and not to page zoom.

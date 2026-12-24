@@ -5,7 +5,8 @@
 #import "nb_host.h"
 #import "../../apple/native/nb_apple_internal.h"
 
-@class NSView;
+@class NSView, NSEvent;
+NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *translated);
 @protocol NbHostPlane <NSObject>
 - (const NbMetalHoles *)prepare:(const uint8_t *)bytes metrics:(uint32_t)metrics replay:(BOOL)replay;
 - (void)publish;

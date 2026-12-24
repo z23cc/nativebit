@@ -42,10 +42,10 @@ let (node, id) = views.host_view(
 ## macOS 的画面和输入
 
 - 通过 `views.state(id)` 读取已挂载视图的状态。创建中、失败或暂停时保留有名称的占位节点。找不到工厂或工厂不符合协议会得到 `Failed(Unsupported)`。自定义异步工厂可用 `report` 按实例回报就绪。macOS 的类名工厂同步返回视图。
-- 顶层 Metal 在节点的绘制位置按圆角、裁剪和透明度开孔，菜单、提示和遮罩按后续指令绘制。宿主视图随滚动、等比缩放和裁剪更新。位置和绘制内容在同一个 Core Animation 事务内提交。拒帧保留上次被接受的位置。首次显示重放时，已卸载的实例只画占位。
+- 顶层 Metal 在节点的绘制位置按圆角、裁剪和透明度开孔，菜单、提示和遮罩按后续指令绘制。宿主视图随滚动、等比缩放和裁剪更新。位置和绘制内容在同一个 Core Animation 事务内提交。仅在开孔区域修正 Core Animation 的合成亮度。黑色遮罩盖在白色控件上时与场景一致，其他颜色混合时可能仍有偏差。设备须支持 Metal 片元着色器读取当前颜色附件，否则安装返回 `None`。拒帧保留上次被接受的位置。首次显示重放时，已卸载的实例只画占位。
 - 两个原生视图的可见矩形相交时，下方视图显示占位。非等比缩放、非轴对齐变换或不支持的裁剪也会报告具体原因。窗口隐藏、完全裁掉或透明度为零时暂停。需要快照时，应用应提供占位内容，离屏快照不创建原生控件。
 - 指针命中扣除后绘制的交互区域。模态层或点击外部关闭的菜单打开时，下层视图不接收按压或滚轮。拖动分隔条时保持原来的捕获。滚轮先交给原生控件，只有沿响应链传出的未处理事件才交给外层。
-- Tab 正向进入首个控件，反向进入末个控件。没有可聚焦子项时跳过。原生编辑和组字由 AppKit 管理。示例中的 `commands=["p"]` 把 ⌘P 交给应用。组字期间保留给输入法，⌘Q 仍由系统处理。未消费的 Esc 沿响应链返回窗口。
+- Tab 正向进入首个控件，反向进入末个控件。关闭临时菜单后回到原控件和选区。原生点击会通知 `on_press_outside`，监听器无法拦下已交给原生控件的点击。没有可聚焦子项时跳过。原生编辑和组字由 AppKit 管理。示例中的 `commands=["p"]` 把 ⌘P 交给应用。组字期间保留给输入法，⌘Q 仍由系统处理。未消费的 Esc 沿响应链返回窗口。
 - 无障碍树中始终保留以 `label` 命名的 Group。真实子树只挂到对应的已显示节点下。可用 VoiceOver 检查朗读顺序、组字时的焦点交接和弹层打开时的隔离。
 
 ## 在 Web 接入一个文本框
@@ -71,6 +71,17 @@ await startApp(canvas, mirror, wasmURL, {
 ```moonbit
 let ext = @signal.WorkbenchExt::new(driver)
 let views = ext.install_host_views(session~, window~).unwrap()
+```
+
+在 Wasm 入口导出原生输入回调，通知场景有控件获得焦点或收到按压。
+
+```moonbit
+#export_name("nb_wb_view_input")
+pub fn nb_wb_view_input(instance : UInt64, kind : Int32, x : Float, y : Float) -> Unit {
+  if entry.entry().app() is Some(app) {
+    app.views.native_input(instance, kind, x, y)
+  }
+}
 ```
 
 挂载节点时使用同名工厂，作用域和节点寿命一致。

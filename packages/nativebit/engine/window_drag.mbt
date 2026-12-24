@@ -13,8 +13,7 @@ fn takes_window_pointer(
   flags : UInt32,
   takes_pointer : (StableId) -> Bool,
 ) -> Bool {
-  let controls = ctrl_disabled |
-    ctrl_focusable |
+  let controls = ctrl_focusable |
     ctrl_text_input |
     ctrl_pointer_barrier |
     ctrl_scroll_only

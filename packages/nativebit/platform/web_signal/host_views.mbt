@@ -31,7 +31,7 @@ fn view_place(
   h : Float,
   opacity : Float,
   zoom : Float,
-) = "host" "view_place"
+) -> Int32 = "host" "view_place"
 
 ///|
 fn view_clip(x : Float, y : Float, w : Float, h : Float) = "host" "view_clip"
@@ -72,7 +72,16 @@ pub fn web_view_factory(
     },
     destroy: id => send(id, 0),
     suspend: (id, sleep) => send(id, if sleep { 2 } else { 3 }),
-    enter: (id, dir) => send(id, if dir is Forward { 4 } else { 5 }),
+    enter: (id, dir) => {
+      send(
+        id,
+        match dir {
+          Some(Forward) => 4
+          Some(Backward) => 5
+          None => 7
+        },
+      )
+    },
     give_up: id => send(id, 6),
   }
 }
@@ -101,7 +110,7 @@ pub fn stage_host_views(views : @signal.HostViews) -> Unit {
     let b = row.box
     let r = b.bounds
     let id = row.id
-    view_place(
+    let enabled = view_place(
       id.session,
       id.window,
       id.instance,
@@ -114,6 +123,7 @@ pub fn stage_host_views(views : @signal.HostViews) -> Unit {
       b.opacity,
       b.zoom,
     )
+    views.tab_stop(id, enabled != 0)
     stage_region(b.scissor, b.rounds)
     for cut in b.subtract {
       stage_region(cut.scissor, cut.rounds)

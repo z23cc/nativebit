@@ -7,7 +7,7 @@ priv struct FakeViews {
   made : Array[@signal.HostViewId]
   destroyed : Array[@signal.HostViewId]
   changes : Array[Bool]
-  enters : Array[@signal.HostDirection]
+  enters : Array[@signal.HostDirection?]
   released : Array[@signal.HostViewId]
   factory : @signal.HostViewFactory
 }
@@ -404,7 +404,7 @@ test "both tab directions cross a view once and skip an empty native subtree" {
   f.views.tab(Backward)
   assert_true(f.views.leave(f.made[0], Backward))
   assert_eq(f.d.scene().focused_id(), before.id())
-  assert_eq(f.enters, [Forward, Backward])
+  assert_eq(f.enters, [Some(Forward), Some(Backward)])
 }
 
 ///|
@@ -527,7 +527,7 @@ test "programmatic focus enters exactly once" {
   canvas_frame(f.d) |> ignore
   assert_true(f.d.focus_id(a.id()))
   assert_true(f.d.focus_id(a.id()))
-  assert_eq(f.enters, [Forward])
+  assert_eq(f.enters, [None])
 }
 
 ///|
@@ -537,7 +537,10 @@ test "app flags and host focusability survive each other's changes" {
   let extra = f.root.scope().signal(@engine.ctrl_pointer_barrier)
   n.bind_control_flags(() => extra.get())
   canvas_frame(f.d) |> ignore
-  let owned = @engine.ctrl_focusable | @engine.ctrl_clip_rounded
+  let owned = @engine.ctrl_focusable |
+    @engine.ctrl_host_view |
+    @engine.ctrl_clip_rounded |
+    @engine.ctrl_pointer_barrier
   assert_eq(
     f.d.scene().control_flags_of(n.id()),
     owned | @engine.ctrl_pointer_barrier,
@@ -552,7 +555,10 @@ test "app flags and host focusability survive each other's changes" {
   canvas_frame(f.d) |> ignore
   assert_eq(
     f.d.scene().control_flags_of(n.id()),
-    @engine.ctrl_clip_rounded | @engine.ctrl_scroll_only,
+    @engine.ctrl_host_view |
+    @engine.ctrl_clip_rounded |
+    @engine.ctrl_scroll_only |
+    @engine.ctrl_pointer_barrier,
   )
 }
 
@@ -576,7 +582,7 @@ test "a native click synchronizes focus without echo and a field press releases 
   assert_eq(f.enters, [])
   f.d.push_key(@signal.KeyInput::key(@engine.vk_tab, mods=@engine.mod_shift))
   |> ignore
-  assert_eq(f.enters, [Backward])
+  assert_eq(f.enters, [Some(Backward)])
 }
 
 ///|
@@ -638,8 +644,8 @@ fn drag_over_child(disabled : Bool) -> Bool {
 }
 
 ///|
-test "a disabled button excludes its area from the title bar" {
-  assert_false(drag_over_child(true))
+test "a disabled button alone leaves title bar dragging unchanged" {
+  assert_true(drag_over_child(true))
 }
 
 ///|
@@ -656,7 +662,7 @@ test "only native tab stop reenters once in traversal direction" {
   assert_true(f.views.native_focus(id))
   assert_true(f.views.leave(id, Forward))
   assert_true(f.views.leave(id, Backward))
-  assert_eq(f.enters, [Forward, Backward])
+  assert_eq(f.enters, [Some(Forward), Some(Backward)])
   assert_eq(f.released, [])
 }
 
@@ -689,4 +695,106 @@ test "a later panel only subtracts the part inside this view" {
   let p = f.views.accepted().unwrap().placements[0]
   let cut = p.box.subtract[0].scissor
   assert_eq((cut.x, cut.y, cut.w, cut.h), (30, 10, 10, 10))
+}
+
+///|
+test "closing a menu or modal restores the focused native view" {
+  for modal in [true, false] {
+    for autofocus in [true, false] {
+      let f = fake_views(layers=true)
+      let sc = f.d.root_scope()
+      let a = f.add(sc, f.root, 2UL)
+      let open = sc.signal(false)
+      f.d.show_layer(
+        sc,
+        () => open.get(),
+        @signal.LayerSpec::new(
+          30UL,
+          modal~,
+          autofocus~,
+          restore_focus=true,
+          dismiss_on_outside=!modal,
+        ),
+        (s, mount) => lbtn(f.d, s, mount, 31UL, 20) |> ignore,
+        on_dismiss=_ => open.set(false),
+      )
+      |> ignore
+      canvas_frame(f.d) |> ignore
+      f.views.native_focus(f.made[0]) |> ignore
+      open.set(true)
+      canvas_frame(f.d) |> ignore
+      canvas_frame(f.d) |> ignore
+      assert_eq(f.released, [f.made[0]])
+      assert_false(f.views.native_focus(f.made[0]))
+      open.set(false)
+      canvas_frame(f.d) |> ignore
+      canvas_frame(f.d) |> ignore
+      assert_eq(f.d.scene().focused_id(), a.id())
+      assert_eq(f.enters, [None])
+    }
+  }
+}
+
+///|
+test "a native click proves a newly enabled tab stop" {
+  let f = fake_views(initial=Ready(false))
+  let n = f.add(f.root.scope(), f.root, 2UL)
+  canvas_frame(f.d) |> ignore
+  assert_true(f.views.native_focus(f.made[0]))
+  lclick_at(f.d, 250, 150)
+  assert_eq(f.d.scene().focused_id(), n.id())
+  assert_eq(f.enters, [])
+}
+
+///|
+test "a native leaf without a tab stop still excludes title bar drag" {
+  let f = fake_views(initial=Ready(false))
+  f.d.window_drag_region(f.root) |> ignore
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  canvas_frame(f.d) |> ignore
+  assert_false(
+    f.d
+    .window_drag_rects()
+    .unwrap()
+    .iter()
+    .any(r => r.x <= 8 && r.x + r.w > 8 && r.y <= 8 && r.y + r.h > 8),
+  )
+}
+
+///|
+test "a native press closes outside listeners without arming a scene click" {
+  let f = fake_views()
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  let other = image_box(f.d, f.root.scope(), 3UL)
+  f.root.append(other) |> ignore
+  let calls = Ref(0)
+  f.d.on_press_outside(other, () => {
+    calls.val += 1
+    true
+  })
+  |> ignore
+  canvas_frame(f.d) |> ignore
+  f.views.observe_press(8, 8)
+  assert_eq(calls.val, 1)
+  assert_eq(f.enters, [])
+}
+
+///|
+test "tab does not land on an inert child behind a dismissing menu" {
+  let f = fake_views(layers=true)
+  let sc = f.d.root_scope()
+  let node = f.add(sc, f.root, 2UL)
+  f.d.show_layer(
+    sc,
+    () => true,
+    @signal.LayerSpec::new(30UL, dismiss_on_outside=true, autofocus=false),
+    (s, mount) => lbtn(f.d, s, mount, 31UL, 20) |> ignore,
+  )
+  |> ignore
+  canvas_frame(f.d) |> ignore
+  canvas_frame(f.d) |> ignore
+  f.views.tab(Forward)
+  assert_true(f.d.scene().focused_id().is_present())
+  assert_false(f.d.scene().focused_id() == node.id())
+  assert_eq(f.enters, [])
 }

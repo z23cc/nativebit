@@ -103,6 +103,14 @@ pub let ctrl_text_line_numbers : UInt32 = 1024U
 pub let ctrl_secret_input : UInt32 = 2048U
 
 ///|
+/// Exclude a temporary obstacle from traversal without preventing focus restoration.
+pub let ctrl_skip_tab : UInt32 = 4096U
+
+///|
+/// Native focus, including any active composition, belongs to the hosted control.
+pub let ctrl_host_view : UInt32 = 8192U
+
+///|
 // Field presence bitmask constants for `PaintPatch` (pure scalar value, zero closures).
 let patch_bg : UInt32 = 1U
 

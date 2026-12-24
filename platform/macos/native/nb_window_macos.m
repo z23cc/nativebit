@@ -1171,7 +1171,7 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   if (ctx != nil && ctx.isInspectorPanel) {
     return NO;
   }
-  return YES;
+  return !ctx.plane.nativeFocus;
 }
 
 - (BOOL)resignFirstResponder {
@@ -1266,12 +1266,17 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
              (float)pt.y, 0U, paths, YES) != 0ULL;
 }
 
+static void nb_scene_cursor(NbWindowContext *ctx) {
+  if (ctx.plane && [ctx.plane nativeHit:[ctx.metalView convertPoint:ctx.nsWindow.mouseLocationOutsideOfEventStream fromView:nil]]) return;
+  [nb_nscursor_for_kind(ctx.desiredCursorKind) set];
+}
+
 - (void)cursorUpdate:(NSEvent *)event {
   (void)event;
   // H3: never call [super cursorUpdate:], which immediately resets custom cursors to arrowCursor.
   NbWindowContext *ctx = self.winCtx;
   if (ctx != nil) {
-    [nb_nscursor_for_kind(ctx.desiredCursorKind) set];
+    nb_scene_cursor(ctx);
   }
 }
 
@@ -1292,7 +1297,7 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
     ctx.pointerInside = YES;
     ctx.pendingLeave = NO;
     if (ctx.isInspectorPanel || (ctx.nsWindow != nil && ctx.nsWindow.isKeyWindow)) {
-      [nb_nscursor_for_kind(ctx.desiredCursorKind) set];
+      nb_scene_cursor(ctx);
     }
   }
 }
@@ -1572,7 +1577,7 @@ static NSString *nb_truncate_unmod_u16(NSString *s) {
 
 // P2.7 F3: call charactersByApplyingModifiers: ONCE per real key event, separating wire
 // fallback from Cmd+Q authorization (`docs/phase2-batch2-spec.md` §2.1).
-static NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCommandQ) {
+NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCommandQ) {
   if (outTranslatedCommandQ != NULL) {
     *outTranslatedCommandQ = NO;
   }
@@ -4009,7 +4014,7 @@ void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind) {
     ctx.desiredCursorKind = cursor_kind;
     // Only call [cursor set] immediately when this window is key and pointer is inside it.
     if (ctx.nsWindow != nil && ctx.nsWindow.isKeyWindow && ctx.pointerInside) {
-      [nb_nscursor_for_kind(cursor_kind) set];
+      nb_scene_cursor(ctx);
     }
   }
 }

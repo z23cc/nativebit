@@ -174,13 +174,14 @@ fn HostCapture::block(
   let (dx, dy) = scene.max_scroll_d(slot)
   let scrollable = scene.layouts[slot].overflow is Clip &&
     (dx > 0.0 || dy > 0.0)
-  guard takes_window_pointer(
-    { idx: slot, gen: scene.slot_gen[slot], },
-    scene.action_slot[slot] >= 0,
-    scrollable,
-    scene.control_flags[slot],
-    self.takes_pointer,
-  ) else {
+  guard (scene.control_flags[slot] & ctrl_disabled) != 0U ||
+    takes_window_pointer(
+      { idx: slot, gen: scene.slot_gen[slot], },
+      scene.action_slot[slot] >= 0,
+      scrollable,
+      scene.control_flags[slot],
+      self.takes_pointer,
+    ) else {
     return
   }
   let rect = @nb.Rect::new(

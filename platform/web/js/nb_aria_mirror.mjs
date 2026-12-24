@@ -409,10 +409,6 @@ export function createMirror(container, push, keyDown) {
     },
     publish_ax_snapshot: publish,
     setHostViews(port) { views = port; },
-    focusView(key) {
-      const node = records.get(key);
-      if (node && !syncingFocus) push("nb_wb_push_ax_action", 2, rev, node.lo, node.hi, "");
-    },
     ax_stage_value(revision, lo, hi, value) {
       staged.set((revision >>> 0) + "/" + identity(lo, hi), value);
     },

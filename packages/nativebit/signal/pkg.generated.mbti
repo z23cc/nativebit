@@ -275,7 +275,7 @@ pub(all) struct HostViewFactory {
   create : (HostViewId) -> HostReadiness
   destroy : (HostViewId) -> Unit
   suspend : (HostViewId, Bool) -> Unit
-  enter : (HostViewId, HostDirection) -> Unit
+  enter : (HostViewId, HostDirection?) -> Unit
   give_up : (HostViewId) -> Unit
 }
 
@@ -301,10 +301,13 @@ pub fn HostViews::accepted(Self) -> HostFrame?
 pub fn HostViews::host_view(Self, Scope, NodeHandle, UInt64, HostViewFactory, label~ : String, layout~ : @engine.LayoutStyle, radius? : Float, placeholder? : @nativebit.Color) -> (NodeHandle, HostViewId?)
 pub fn HostViews::leave(Self, HostViewId, HostDirection) -> Bool
 pub fn HostViews::native_focus(Self, HostViewId) -> Bool
+pub fn HostViews::native_input(Self, UInt64, Int32, Float, Float) -> Unit
+pub fn HostViews::observe_press(Self, Float, Float) -> Unit
 pub fn HostViews::report(Self, HostViewId, HostReadiness) -> Bool
 pub fn HostViews::staged(Self) -> HostFrame?
 pub fn HostViews::state(Self, HostViewId) -> HostViewState?
 pub fn HostViews::tab(Self, HostDirection) -> Unit
+pub fn HostViews::tab_stop(Self, HostViewId, Bool) -> Unit
 pub fn HostViews::with_live(Self, HostViewId, () -> Unit) -> Bool
 
 type ImageCache

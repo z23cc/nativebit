@@ -50,6 +50,13 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
   })
   panel.bind_control_flags(() => @engine.ctrl_pointer_barrier)
   root.append(panel) |> ignore
+  self.host
+  .driver()
+  .on_press_outside(panel, () => {
+    outside.val += 1
+    false
+  })
+  |> ignore
   self.ext.bind_zoom(panel, () => (1, 240, -48))
   self.views.host_view(
     sc,
@@ -224,4 +231,26 @@ pub fn nb_wb_font_ready() -> Unit {
 #export_name("nb_wb_debug_stat")
 pub fn nb_wb_debug_stat(kind : Int32) -> Int32 {
   entry.stat(kind)
+}
+
+///|
+let outside : Ref[Int32] = Ref(0)
+
+///|
+#export_name("observed")
+pub fn observed() -> Int32 {
+  outside.val
+}
+
+///|
+#export_name("nb_wb_view_input")
+pub fn nb_wb_view_input(
+  instance : UInt64,
+  kind : Int32,
+  x : Float,
+  y : Float,
+) -> Unit {
+  if entry.entry().app() is Some(a) {
+    a.views.native_input(instance, kind, x, y)
+  }
 }

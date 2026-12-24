@@ -122,21 +122,21 @@ async function run(browser, dpr) {
     const { app,events } = window.test;
     const button = document.querySelector("button");
     button.focus({ preventScroll: true });
-    const actions = events.filter(e => e[0] === "nb_wb_push_ax_action");
+    const actions = events.filter(e => e[0] === "nb_wb_view_input");
     document.querySelector("canvas").focus();
     app.tab(1);
     const keys = [];
     for (const [key,code,mods] of [["Tab","Tab",{}],["Tab","Tab",{shiftKey:true}],
-      ["Tab","Tab",{isComposing:true}],["Escape","Escape",{}],["p","KeyP",{ctrlKey:true}],["c","KeyC",{ctrlKey:true}]]) {
+      ["Tab","Tab",{isComposing:true}],["Escape","Escape",{}],["з","KeyP",{ctrlKey:true}],["c","KeyC",{ctrlKey:true}]]) {
       const e = new KeyboardEvent("keydown",{key,code,bubbles:true,cancelable:true,...mods});
       button.dispatchEvent(e);
       keys.push(e.defaultPrevented);
     }
     button.dispatchEvent(new WheelEvent("wheel", {bubbles:true,cancelable:true,deltaY:12}));
-    return { focus: document.activeElement === button, action:actions.at(-1)?.[1], keys,
+    return { focus: document.activeElement === button, action:actions.at(-1)?.[2], keys,
       wheel:events.filter(([name]) => name === "nb_wb_push_scroll").length };
   });
-  assert.deepEqual(focused,{ focus:true, action:2, keys:[true,true,false,true,true,false], wheel:1 });
+  assert.deepEqual(focused,{ focus:true, action:1, keys:[true,true,false,true,true,false], wheel:1 });
   const shutdown = await page.evaluate(() => {
     const { app,adapter,input,mirrorHost,renderer,life,refuse,reports,reused,same } = window.test;
     adapter.imports.view_create("peer", 42n, 1n, 2n, 99n);
@@ -192,7 +192,7 @@ async function entryTest(browser) {
     }]]);
     const canvas = document.querySelector("canvas");
     window.app = await startApp(canvas, document.querySelector("#mirror"), "/entry.wasm",
-      { setup: ctx => connectHostViews(ctx, fields) });
+      { setup: ctx => window.adapter = connectHostViews(ctx, fields) });
   });
   const group = page.getByRole("group", { name: "Stations" });
   assert.equal(await group.ariaSnapshot(), '- group "Stations":\n  - textbox "From"\n  - textbox "To"');
@@ -207,11 +207,21 @@ async function entryTest(browser) {
   assert.equal(await focus(), "to");
   await page.keyboard.type("Bay");
   assert.equal(await page.locator("#to").inputValue(), "Bay");
+  await page.mouse.click(420,200);
+  assert.equal(await focus(), "to");
+  const restored = await page.evaluate(() => {
+    const to = document.querySelector("#to");
+    to.setSelectionRange(1, 1);
+    document.querySelector("canvas").focus();
+    window.adapter.imports.view_action(1n,1n,1n,7);
+    return [document.activeElement.id, to.selectionStart, to.selectionEnd];
+  });
+  assert.deepEqual(restored, ["to",1,1]);
   await page.mouse.click(400, 76);
   await page.mouse.click(275, 76);
   await page.mouse.click(150, 76);
-  assert.deepEqual(await page.evaluate(() => [window.native, window.app.exports.downs()]),
-    [["neighbor", "fields"], 1]);
+  assert.deepEqual(await page.evaluate(() => [window.native, window.app.exports.downs(), window.app.exports.observed()]),
+    [["neighbor", "fields"], 2, 2]);
   await page.evaluate(() => window.app.dispose());
   assert.equal(await page.locator("#mirror input").count(), 0);
   console.log(browser.browserType().name(), "DOM views, focus and AX passed");

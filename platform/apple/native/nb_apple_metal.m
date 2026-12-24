@@ -720,6 +720,48 @@ static id<MTLBuffer> nb_ensure_shared_buffer(
   return [device newBufferWithLength:alloc_size options:MTLResourceStorageModeShared];
 }
 
+// Core Animation composites encoded components. Approximate linear light with
+// one alpha between the black-over-white and white-over-black exact solutions.
+// Compile framebuffer fetch only for a window that requests native views.
+id<MTLRenderPipelineState> nb_metal_plane_pipeline(id<MTLDevice> device) {
+  NSString *src = @R"(
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 cover(uint i [[vertex_id]]) {
+  return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1);
+}
+float3 encode(float3 c) {
+  return select(1.055f * pow(c,float3(1.0f/2.4f)) - 0.055f, c * 12.92f, c <= 0.0031308f);
+}
+fragment float4 correct(float4 dst [[color(0)]]) {
+  if (dst.a <= 0 || dst.a >= 1) return dst;
+  float3 rgb = encode(saturate(dst.rgb/dst.a));
+  float y = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
+  float3 ends = encode(float3(1.0f-dst.a, dst.a, 0));
+  float a = mix(1.0f-ends.x, ends.y, y);
+  float3 c = rgb*a;
+  return float4(select(pow((c+0.055f)/1.055f,float3(2.4f)), c/12.92f, c <= 0.04045f), a);
+}
+)";
+  id<MTLLibrary> lib = [device newLibraryWithSource:src options:nil error:NULL];
+  MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
+  p.vertexFunction = [lib newFunctionWithName:@"cover"];
+  p.fragmentFunction = [lib newFunctionWithName:@"correct"];
+  if (!p.vertexFunction || !p.fragmentFunction) return nil;
+  p.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+  return [device newRenderPipelineStateWithDescriptor:p error:NULL];
+}
+
+void nb_metal_correct_holes(id<MTLRenderCommandEncoder> enc, const NbMetalHoles *holes, CGRect region) {
+  [enc setRenderPipelineState:holes->correction];
+  for (const NbHole *h = holes->rows; h->command != UINT32_MAX; h++) {
+    CGRect r = CGRectIntersection(region, h->scissor);
+    if (CGRectIsEmpty(r)) continue;
+    [enc setScissorRect:(MTLScissorRect){r.origin.x,r.origin.y,r.size.width,r.size.height}];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  }
+}
+
 id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device) {
   id<MTLLibrary> lib = [device newLibraryWithSource:kNbMetalShaders options:nil error:NULL];
   MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
@@ -2407,6 +2449,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       }
     }
 
+    if (holes && !unchanged) nb_metal_correct_holes(enc, holes, region);
     [enc endEncoding];
     if (candidate.backing) {
       id<MTLBlitCommandEncoder> copy = [cb blitCommandEncoder];

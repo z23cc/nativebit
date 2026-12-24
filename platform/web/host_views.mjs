@@ -61,7 +61,7 @@ function callApp(fn) {
 function stops(root) {
   return [root, ...root.querySelectorAll("a[href],button,input,select,textarea,iframe,[tabindex],[contenteditable]")]
     .filter(e => (e.tabIndex >= 0 || e.isContentEditable) && !e.matches(":disabled") &&
-      !e.closest("[hidden],[inert]") && e.style.display !== "none");
+      !root.contains(e.closest("[hidden],[inert]")) && e.style.display !== "none");
 }
 
 function canScroll(target, mount, e) {
@@ -90,7 +90,10 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
   const backdrop = hits.appendChild(doc.createElement("div"));
   backdrop.style.cssText = "position:absolute;inset:0;pointer-events:auto;touch-action:none;z-index:0";
   canvas.before(hits);
-  input.bindPlane(hits);
+  input.bindPlane(hits, () => {
+    for (const { mount } of slots.values()) if (mount.contains(doc.activeElement)) return true;
+    return false;
+  });
   if (getComputedStyle(canvas).position === "static") style(canvas, { position: "relative" });
   style(canvas, { zIndex: "3", pointerEvents: "none", backgroundColor: "transparent" });
   style(mirror, { opacity: "1", pointerEvents: "none", zIndex: "1" });
@@ -124,19 +127,23 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
   function listen(slot) {
     const { el, mount } = slot;
     const live = () => !slot.retired && !mount.hidden && !mount.inert;
-    mount.addEventListener("focusin", () => {
-      if (!live() || movingFocus) return;
-      slot.nativeOrigin = true;
-      mirrorHost.focusView(slot.ax);
+    mount.addEventListener("pointerdown", e => {
+      if (!live() || !e.isPrimary || e.button !== 0) return;
+      const b = canvas.getBoundingClientRect();
+      input.push("nb_wb_view_input", slot.instance, 0, e.clientX - b.left, e.clientY - b.top);
+    }, true);
+    mount.addEventListener("focusin", e => {
+      if (!live()) return;
+      slot.last = e.target;
+      if (!movingFocus) input.push("nb_wb_view_input", slot.instance, 1, 0, 0);
     });
     mount.addEventListener("keydown", e => {
       if (!live() || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey) {
         const list = stops(el);
         if (e.target !== list.at(e.shiftKey ? 0 : -1)) return;
-        slot.nativeOrigin = false;
       } else if (e.key !== "Escape" && !((e.metaKey || e.ctrlKey) && !e.altKey &&
-                 commands.includes(e.key.toLowerCase()))) return;
+                 commands.includes((/^(Key[A-Z]|Digit[0-9])$/.test(e.code) ? e.code.slice(-1) : e.key).toLowerCase()))) return;
       input.keyDown(e);
     });
     mount.addEventListener("wheel", e => {
@@ -169,7 +176,7 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
       mount.appendChild(el);
       const ax = BigInt.asUintN(32, packed >> 32n) + ":" + BigInt.asUintN(32, packed);
       const shield = hits.appendChild(doc.createElement("div"));
-      const slot = { el, mount, shield, ax, control, suspended: false, asleep: false };
+      const slot = { el, mount, shield, ax, instance, control, suspended: false, asleep: false };
       slots.set(id, slot);
       listen(slot);
       mirror.appendChild(mount);
@@ -186,16 +193,14 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
         slot.suspended = action === 2;
         syncSleep(slot);
       }
-      if ((action === 4 || action === 5) && !mount.hidden && !mount.inert) {
-        // A click set focus in the DOM before the scene heard the AX request.
-        // Keep that particular child. A wrapping Tab explicitly enters again.
-        if (slot.nativeOrigin && mount.contains(doc.activeElement)) return;
+      if ((action === 4 || action === 5 || action === 7) && !mount.hidden && !mount.inert) {
+        const list = stops(el);
+        const child = action === 7 && list.includes(slot.last) ? slot.last : list.at(action === 5 ? -1 : 0);
         movingFocus = true;
-        try { callApp(() => stops(el).at(action === 4 ? 0 : -1)?.focus({ preventScroll: true })); }
+        try { callApp(() => child?.focus({ preventScroll: true })); }
         finally { movingFocus = false; }
       }
       if (action === 6) {
-        slot.nativeOrigin = false;
         if (mount.contains(doc.activeElement)) callApp(() => input.focus());
       }
     },
@@ -205,6 +210,7 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
     view_place(session, window, instance, command, inert, x, y, w, h, opacity, zoom) {
       current = { slot: slots.get(key(session, window, instance)), inert, x, y, w, h, opacity, zoom, regions: [] };
       pending.rows.set(command, current);
+      return Number(current.slot && stops(current.slot.el).length > 0);
     },
     view_clip(x, y, w, h) {
       current.regions.push({ x, y, w, h, rounds: [] });

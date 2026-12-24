@@ -160,7 +160,7 @@ pub fn SignalWebDriver::push_pointer(
 /// and focus visibility only move when the scene sees the event, so mirror
 /// it there after the driver has taken the press: a mouse press then shows
 /// no keyboard focus ring, and a press on nothing focusable moves focus
-/// away. A focused text field keeps the press it already had (rule P2.7):
+/// away. A focused text field or host view keeps the press it already had (rule P2.7):
 /// a blank press that would blur it hands focus straight back. Layered
 /// scenes drive their own pointer state and are left alone.
 fn SignalWebDriver::sync_pointer_state(
@@ -184,7 +184,11 @@ fn SignalWebDriver::sync_pointer_state(
   let focused_before = scene.focused_id()
   let keep_field = phase is Down &&
     focused_before.is_present() &&
-    (scene.control_flags_of(focused_before) & @engine.ctrl_text_input) != 0U
+    (
+      scene.control_flags_of(focused_before) &
+      (@engine.ctrl_text_input | @engine.ctrl_host_view)
+    ) !=
+    0U
   scene.apply_pointer_ext(seq, phase, x, y) |> ignore
   if keep_field && !scene.focused_id().is_present() {
     self.driver().focus_id(focused_before) |> ignore

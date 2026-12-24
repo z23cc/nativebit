@@ -1174,11 +1174,14 @@ fn SceneDriver::apply_key(
   let tier = self.apply_key_inner(ev, origin)
   if self.focus_hook is Some(h) {
     h.sync_focus(
-      backwards=tier is L4 &&
-        (
+      backwards=if tier is L4 {
+        Some(
           (ev.mods & @engine.mod_shift) != 0U ||
-          ev.selector == @engine.sel_insert_backtab
-        ),
+          ev.selector == @engine.sel_insert_backtab,
+        )
+      } else {
+        None
+      },
     )
   }
   tier
@@ -1489,7 +1492,7 @@ fn SceneDriver::apply_key_inner(
       scene.focused_id() == from {
       (h.wrapped)()
       if h.native_focus is Some(notify) && scene.focused_id() == from {
-        notify(backwards, true)
+        notify(Some(backwards), true)
       }
     }
     self.log.record(L4)

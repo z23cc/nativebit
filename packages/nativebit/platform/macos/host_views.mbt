@@ -36,6 +36,10 @@ extern "C" fn nb_views_create(
 extern "C" fn nb_views_reserve(window : Int64, key : Bytes, len : Int32) = "nb_views_reserve"
 
 ///|
+#borrow(xy)
+extern "C" fn nb_views_press(window : Int64, xy : FixedArray[Float]) -> Int32 = "nb_views_press"
+
+///|
 extern "C" fn nb_views_focused(window : Int64) -> UInt64 = "nb_views_focused"
 
 ///|
@@ -85,22 +89,21 @@ fn NativeWindow::stage_views(
       view_region(values, cut.scissor, cut.rounds)
     }
     let buf = FixedArray::makei(values.length(), i => values[i])
-    if nb_views_place(
-        self.handle,
-        row.id.instance,
-        row.id.ax_id(),
-        b.command.reinterpret_as_uint(),
-        if b.inert {
-          1
-        } else {
-          0
-        },
-        buf,
-        buf.length(),
-      ) ==
-      0 {
-      return false
-    }
+    let stop = nb_views_place(
+      self.handle,
+      row.id.instance,
+      row.id.ax_id(),
+      b.command.reinterpret_as_uint(),
+      if b.inert {
+        1
+      } else {
+        0
+      },
+      buf,
+      buf.length(),
+    )
+    guard stop != 0 else { return false }
+    views.tab_stop(row.id, stop == 2)
   }
   true
 }
@@ -143,17 +146,29 @@ pub fn NativeWindow::install_host_views(
       m
     }
   }
+  let xy : FixedArray[Float] = [0, 0]
   windows[self.id] = () => {
+    guard self.handle != 0L else { return }
     let instance = nb_views_focused(self.handle)
-    if instance != 0UL && views.accepted() is Some(frame) {
+    while self.handle != 0L && nb_views_press(self.handle, xy) != 0 {
+      views.observe_press(xy[0], xy[1])
+    }
+    let mut target = 0UL
+    if views.accepted() is Some(frame) {
       for row in frame.placements {
-        if row.id.instance == instance {
-          if driver.scene().focused_id() != row.id.node {
-            views.native_focus(row.id) |> ignore
-          }
-          break
+        if row.id.instance == instance &&
+          driver.scene().focused_id() != row.id.node {
+          views.native_focus(row.id) |> ignore
         }
       }
+      for row in frame.placements {
+        if !row.box.inert && driver.scene().focused_id() == row.id.node {
+          target = row.id.instance
+        }
+      }
+    }
+    if self.handle != 0L {
+      nb_views_action(self.handle, target, 7)
     }
   }
   self.views = Some({
@@ -200,7 +215,16 @@ pub fn NativeWindow::view_factory(
     },
     destroy: id => command(id, 0),
     suspend: (id, sleep) => command(id, if sleep { 2 } else { 3 }),
-    enter: (id, dir) => command(id, if dir is Forward { 4 } else { 5 }),
+    enter: (id, dir) => {
+      command(
+        id,
+        match dir {
+          Some(Forward) => 4
+          Some(Backward) => 5
+          None => 7
+        },
+      )
+    },
     give_up: id => command(id, 6),
   }
 }

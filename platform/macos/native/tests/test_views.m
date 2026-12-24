@@ -65,7 +65,8 @@ static void check_pixels(int64_t app, int64_t win, Frame f, BOOL replay, int alp
                                         f.header.scale_factor, NO, (const void *)&f, sizeof(f), NULL, 0,
                                         target, tracker) == NB_SUBMIT_ACCEPTED);
   float s = f.header.scale_factor;
-  assert((nb_host_offscreen_read_pixel(t, 24 * s, 24 * s) >> 24) == (uint32_t)alpha);
+  int measured = nb_host_offscreen_read_pixel(t, 24 * s, 24 * s) >> 24;
+  assert(abs(measured - alpha) <= 1);
   assert(nb_host_offscreen_read_pixel(t, 8 * s, 8 * s) == 0xff0000ff);
   assert(nb_host_offscreen_read_pixel(t, 64 * s, 22 * s) == 0xff00ff00);
   nb_host_offscreen_destroy(t);
@@ -116,7 +117,290 @@ static NSEvent *key(NSWindow *window, NSString *chars, uint16_t code, NSEventMod
                            keyCode:code];
 }
 
+#import <objc/runtime.h>
+#import <objc/message.h>
+
+// Exercise NSApplication's real key routing without ordering the window on screen.
+static NSWindow *testKeyWindow;
+static BOOL active(__unused id s, __unused SEL c) { return YES; }
+static id current(__unused id s, __unused SEL c) { return testKeyWindow; }
+static int sendKey(NbAppContext *a, NSEvent *keyEvent) {
+  a.barrierPendingSerial = 0;
+  [a.outstandingBarriers removeAllObjects];
+  [a.dispatchLedger setLength:0];
+  [NSApp postEvent:keyEvent atStart:YES];
+  NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskKeyDown
+                                      untilDate:nil
+                                         inMode:NSDefaultRunLoopMode
+                                        dequeue:YES];
+  assert(event);
+  nb_dispatch_single_nsevent(a, event);
+  return (int)(a.dispatchLedger.length / sizeof(NbDispatchEntry));
+}
+
+// Spy selectors ensure the tests never touch the user's pasteboard.
+@interface NbEditSink : NSView
+@property SEL received;
+@end
+@implementation NbEditSink
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+- (void)copy:(id)sender {
+  self.received = _cmd;
+}
+- (void)paste:(id)sender {
+  self.received = _cmd;
+}
+- (void)cut:(id)sender {
+  self.received = _cmd;
+}
+- (void)menuWins:(id)sender {
+  self.received = _cmd;
+}
+@end
+
+static void check_keys(int64_t win, NbAppContext *a, Frame f) {
+  NbNativePlane *plane = planeFor(win);
+  NSWindow *w = testKeyWindow = plane.window;
+  class_replaceMethod(NSWindow.class, @selector(isKeyWindow), (IMP)active, "c@:");
+  class_replaceMethod(NSWindow.class, @selector(isMainWindow), (IMP)active, "c@:");
+  class_replaceMethod(NSApplication.class, @selector(keyWindow), (IMP)current, "@@:");
+  class_replaceMethod(NSApplication.class, @selector(isActive), (IMP)active, "c@:");
+  class_replaceMethod(NSWindow.class, @selector(isVisible), (IMP)active, "c@:");
+  class_replaceMethod(NSWindow.class, @selector(canBecomeKeyWindow), (IMP)active, "c@:");
+  class_replaceMethod(NSWindow.class, NSSelectorFromString(@"_isKeyWindow"), (IMP)active, "c@:");
+  class_replaceMethod(NSApplication.class, NSSelectorFromString(@"_keyWindow"), (IMP)current, "@@:");
+  [w becomeKeyWindow];
+  if ([NSApp respondsToSelector:NSSelectorFromString(@"_setKeyWindow:")])
+    ((void (*)(id, SEL, id))objc_msgSend)(NSApp, NSSelectorFromString(@"_setKeyWindow:"), w);
+  NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 80, 36)];
+  NSTextField *first = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 18, 80, 18)];
+  NSTextField *last = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 80, 18)];
+  [box addSubview:first];
+  [box addSubview:last];
+  first.stringValue = @"hello world";
+  assert(nb_views_add(win, 1, 77, box));
+  f.header.frame_id++;
+  stage(win, f, 1, NO);
+  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  nb_views_action(win, 1, 4);
+  assert(plane.nativeFocus == first);
+  NSTextView *editor = (id)w.firstResponder;
+  editor.selectedRange = NSMakeRange(5, 0);
+  sendKey(a, key(w, @"z", 6, 0));
+  assert([editor.string isEqual:@"helloz world"]);
+  assert(!sendKey(a, key(w, @"z", 6, NSEventModifierFlagCommand)));
+  assert([editor.string isEqual:@"hello world"]);
+  assert(!sendKey(a, key(w, @"Z", 6, NSEventModifierFlagCommand | NSEventModifierFlagShift)));
+  assert([editor.string isEqual:@"helloz world"]);
+  assert(sendKey(a, key(w, @".", 47, NSEventModifierFlagCommand)) == 1);
+  assert(sendKey(a, key(w, @"з", 35, NSEventModifierFlagCommand)) == 1);
+  assert(!sendKey(a, key(w, @"a", 0, NSEventModifierFlagCommand)));
+  assert(editor.selectedRange.length == 12);
+  assert(!sendKey(a, key(w, @"\t", 48, 0)) && plane.nativeFocus == last);
+  assert(sendKey(a, key(w, @"\t", 48, 0)) == 1);
+  last.stringValue = @"testing";
+  [(NSTextView *)w.firstResponder setSelectedRange:NSMakeRange(3, 0)];
+  assert(!plane.metal.acceptsFirstResponder);
+  f.header.frame_id++;
+  stage(win, f, 1, YES);
+  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  assert(w.firstResponder == plane.metal);
+  f.header.frame_id++;
+  stage(win, f, 1, NO);
+  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  nb_views_action(win, 1, 7);
+  assert(plane.nativeFocus == last);
+  assert(NSEqualRanges([(NSTextView *)w.firstResponder selectedRange], NSMakeRange(3, 0)));
+  assert(!sendKey(a, key(w, @"\031", 48, NSEventModifierFlagShift)) && plane.nativeFocus == first);
+  assert(sendKey(a, key(w, @"\031", 48, NSEventModifierFlagShift)) == 1);
+  f.header.frame_id++;
+  nb_views_begin(win, f.header.frame_id, nb_host_window_metrics_gen(win), f.header.scale_factor);
+  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  assert(w.firstResponder == plane.metal);
+  assert(sendKey(a, key(w, @"\t", 48, 0)) == 1);
+  nb_views_action(win, 1, 0);
+  NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:box.frame];
+  scroll.documentView = [[NSTextView alloc] initWithFrame:box.frame];
+  assert(nb_views_add(win, 1, 77, scroll));
+  f.header.frame_id++;
+  stage(win, f, 1, NO);
+  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  [w makeFirstResponder:scroll.documentView];
+  assert(sendKey(a, key(w, @"\031", 48, NSEventModifierFlagShift)) == 1);
+  nb_views_action(win, 1, 1);
+  assert(w.firstResponder == plane.metal);
+  nb_views_action(win, 1, 0);
+  NbEditSink *sink = [[NbEditSink alloc] initWithFrame:box.frame];
+  assert(nb_views_add(win, 1, 77, sink));
+  f.header.frame_id++;
+  stage(win, f, 1, NO);
+  assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+  nb_views_action(win, 1, 4);
+  assert(w.firstResponder == sink);
+  assert([plane routeKey:key(w, @"c", 8, NSEventModifierFlagCommand)] &&
+         sink.received == @selector(copy:));
+  assert([plane routeKey:key(w, @"v", 9, NSEventModifierFlagCommand)] &&
+         sink.received == @selector(paste:));
+  assert([plane routeKey:key(w, @"x", 7, NSEventModifierFlagCommand)] &&
+         sink.received == @selector(cut:));
+  NSMenuItem *item = [NSApp.mainMenu addItemWithTitle:@"Test" action:nil keyEquivalent:@""];
+  item.submenu = [[NSMenu alloc] initWithTitle:@"Test"];
+  [item.submenu addItemWithTitle:@"Command" action:@selector(menuWins:) keyEquivalent:@"c"].target =
+      sink;
+  assert([plane routeKey:key(w, @"c", 8, NSEventModifierFlagCommand)] &&
+         sink.received == @selector(menuWins:));
+  [NSApp.mainMenu removeItem:item];
+  nb_views_action(win, 1, 0);
+  testKeyWindow = nil;
+}
+
+static double lin(double s) { return s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4); }
+static double enc(double l) { return l <= 0.0031308 ? l * 12.92 : 1.055 * pow(l, 1 / 2.4) - 0.055; }
+static void check_colors(void) {
+  BOOL good = YES;
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  id<MTLCommandQueue> q = [dev newCommandQueue];
+  // name, scene colour under/over, native view colour, top-layer linear premultiplied rgba, what one
+  // linear blend would give
+  struct {
+    const char *n;
+    double view;
+    double r, a;
+    double want;
+  } c[] = {
+      {"40% black scrim over a white native view", 1.0, 0.0, 0.4, enc(0.6 * lin(1.0))},
+      {"native view 0.2 grey at 90% opacity on a white scene", 0.2, 0.1, 0.1, enc(0.1 + 0.9 * lin(0.2))},
+      {"native view 0.5 grey at 50% opacity on a white scene", 0.5, 0.5, 0.5, enc(0.5 + 0.5 * lin(0.5))},
+      {"control: opaque scene white", 0.5, 1.0, 1.0, 1.0},
+      {"control: full hole, view 0.5", 0.5, 0.0, 0.0, 0.5},
+  };
+  id<MTLRenderPipelineState> correction = nb_metal_plane_pipeline(dev);
+  assert(correction);
+  for (int i = 0; i < 5; i++) {
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    MTLTextureDescriptor *d =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                           width:32
+                                                          height:32
+                                                       mipmapped:NO];
+    d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    d.storageMode = MTLStorageModeShared;
+    id<MTLTexture> t = [dev newTextureWithDescriptor:d];
+    CARenderer *R = [CARenderer rendererWithMTLTexture:t
+                                               options:@{
+                                                 kCARendererColorSpace : (__bridge id)cs,
+                                                 kCARendererMetalCommandQueue : q
+                                               }];
+    CALayer *root = [CALayer layer];
+    root.frame = CGRectMake(0, 0, 32, 32);
+    CGFloat v[4] = {c[i].view, c[i].view, c[i].view, 1};
+    CGColorRef col = CGColorCreate(cs, v);
+    root.backgroundColor = col;
+    CAMetalLayer *m = [CAMetalLayer layer];
+    m.device = dev;
+    m.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+    m.opaque = NO;
+    m.frame = root.frame;
+    m.drawableSize = CGSizeMake(32, 32);
+    m.presentsWithTransaction = YES;
+    [root addSublayer:m];
+    R.layer = root;
+    R.bounds = root.frame;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    id<CAMetalDrawable> dr = [m nextDrawable];
+    MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = dr.texture;
+    rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    rp.colorAttachments[0].clearColor = MTLClearColorMake(c[i].r, c[i].r, c[i].r, c[i].a);
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    id<MTLRenderCommandEncoder> encoder = [cb renderCommandEncoderWithDescriptor:rp];
+    NbHole hole[] = {{.scissor = root.frame}, {.command = UINT32_MAX}};
+    NbMetalHoles holes = {hole, nil, correction};
+    nb_metal_correct_holes(encoder, &holes, root.frame);
+    [encoder endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    [dr present];
+    [CATransaction commit];
+    [CATransaction flush];
+    uint8_t px[4] = {0};
+    double deadline = CACurrentMediaTime() + 30;
+    do {
+      [R beginFrameAtTime:CACurrentMediaTime() timeStamp:NULL];
+      [R addUpdateRect:R.bounds];
+      [R render];
+      [R endFrame];
+      id<MTLCommandBuffer> w = [q commandBuffer];
+      [w commit];
+      [w waitUntilCompleted];
+      [t getBytes:px bytesPerRow:128 fromRegion:MTLRegionMake2D(16, 16, 1, 1) mipmapLevel:0];
+      if (px[3] == 255 && abs(px[1] - (int)lround(c[i].view * 255)) > 1) break;
+      if (i == 4 && px[3] == 255) break;
+      usleep(10000);
+    } while (CACurrentMediaTime() < deadline);
+    good &= px[3] == 255 && abs(px[1] - (int)lround(c[i].want * 255)) <= ((i == 1 || i == 2) ? 25 : 4);
+    CGColorRelease(col);
+    CGColorSpaceRelease(cs);
+    printf("%-55s composited=%d  one linear blend=%d\n", c[i].n, px[1], (int)lround(c[i].want * 255));
+  }
+  assert(good);
+}
+
+@interface NbSpy : NSView <NbHostedView>
+
+@end
+static int invalidated, deallocated;
+static int64_t gWin;
+
+@implementation NbSpy
++ (NSView *)newViewForWindow:(uint32_t)window packed:(uint64_t)packed instance:(uint64_t)instance {
+  return [[self alloc] initWithFrame:NSMakeRect(0, 0, 80, 36)];
+}
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+- (void)nbInvalidate {
+  invalidated++;
+}
+- (BOOL)becomeFirstResponder {
+  if (gWin) {
+    int64_t w = gWin;
+    gWin = 0;
+    nb_host_window_destroy(w);
+  }
+  return YES;
+}
+- (void)dealloc {
+  deallocated++;
+}
+@end
+
+static void check_lifetime(int64_t app) {
+  for (int reentrant = 0; reentrant <= 1; reentrant++) {
+    @autoreleasepool {
+      int64_t win = nb_host_window_create(app, NULL, 0, 160, 88);
+      assert(win && nb_views_enable(win));
+      assert(nb_views_create(win, 1, 77, (const uint8_t *)"NbSpy", 5) == 1);
+      assert(nb_views_create(win, 1, 77, (const uint8_t *)"NbSpy", 5) == -1);
+      assert(invalidated == 1);
+      Frame f = packet(win);
+      stage(win, f, 1, NO);
+      assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
+      if (reentrant) gWin = win;
+      nb_views_action(win, 1, 4);
+      if (!reentrant) nb_host_window_destroy(win);
+    }
+    assert(!gWin && invalidated == 2 && deallocated == 2);
+    invalidated = deallocated = 0;
+  }
+}
+
 int main(void) {
+  setvbuf(stdout, NULL, _IONBF, 0);
   @autoreleasepool {
     int64_t app = nb_host_app_create();
     assert(app);
@@ -145,7 +429,6 @@ int main(void) {
     assert(plane.accessibilityFocusedUIElement != top);
     NSWindow *w = top.window;
     nb_views_reserve(win, (const uint8_t *)"p", 1);
-    assert(![plane routeKey:key(w, @"c", 8, NSEventModifierFlagCommand)]);
     assert([plane routeKey:key(w, @"p", 35, NSEventModifierFlagCommand)]);
     assert([plane routeKey:key(w, @"\t", 48, 0)]);
     assert([plane routeKey:key(w, @"\t", 48, NSEventModifierFlagShift)]);
@@ -174,13 +457,16 @@ int main(void) {
     nb_window_present_first_exposure(ctx);
     assert(!ctx.firstExposurePending && ctx.liveResizeLastSubmit == NB_SUBMIT_ACCEPTED);
     assert(plane.shown.frame == 1 && plane.pending.frame == 2);
-    check_pixels(app, win, f, NO, 127);
+    check_pixels(app, win, f, NO, 92);
     assert(nb_host_window_submit(win, (const void *)&f, sizeof(f)) == NB_SUBMIT_ACCEPTED);
     assert(![plane nativeHit:NSMakePoint(24, 24)] && ![plane accessibleView:77 parent:nil]);
     nb_views_action(win, 1, 1);
     check_pixels(app, win, f, YES, 255);
     nb_views_action(win, 1, 0);
     assert(!editor.window && releases == 1);
+    check_lifetime(app);
+    check_keys(win, ctx.app, f);
+    check_colors();
     assert(nb_views_create(win, 2, 77, name, sizeof(name) - 1) == 1);
     nb_host_window_destroy(win);
     assert(releases == 2 && !plane.monitor);

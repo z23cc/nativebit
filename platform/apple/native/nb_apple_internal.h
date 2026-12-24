@@ -340,11 +340,13 @@ typedef struct {
 
 // Opt-in, synchronous render inputs. The shell retains the pipeline and sorted
 // commands through encoding. A UINT32_MAX sentinel terminates the list.
-typedef struct { uint32_t command; uint8_t opacity; } NbHole;
+typedef struct { uint32_t command; uint8_t opacity; CGRect scissor; } NbHole;
 typedef struct {
   const NbHole *rows;
-  __unsafe_unretained id<MTLRenderPipelineState> pipeline;
+  __unsafe_unretained id<MTLRenderPipelineState> pipeline, correction;
 } NbMetalHoles;
+id<MTLRenderPipelineState> nb_metal_plane_pipeline(id<MTLDevice> device);
+void nb_metal_correct_holes(id<MTLRenderCommandEncoder> enc, const NbMetalHoles *holes, CGRect region);
 id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device);
 
 // Per-window hardware presentation ring populated strictly from MTLDrawable.presentedTime > 0.0.

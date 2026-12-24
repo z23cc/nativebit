@@ -59,7 +59,8 @@ pub(all) struct HostViewFactory {
   create : (HostViewId) -> HostReadiness
   destroy : (HostViewId) -> Unit
   suspend : (HostViewId, Bool) -> Unit
-  enter : (HostViewId, HostDirection) -> Unit
+  /// None restores the last child and selection after a temporary focus change.
+  enter : (HostViewId, HostDirection?) -> Unit
   give_up : (HostViewId) -> Unit
 }
 
@@ -180,7 +181,10 @@ pub fn WorkbenchExt::install_host_views(
       // Publish focus flags before the accepted hit and accessibility snapshots.
       if views.pending is Some(frame) {
         for r in frame.reports {
-          views.set_focusable(r)
+          views.set_focusable(
+            r,
+            inert=frame.placements.any(p => p.id == r.id && p.box.inert),
+          )
         }
       }
       if base.settle_accepted is Some(settle) {
@@ -319,7 +323,7 @@ fn HostViews::encode(
     if self.fallback(box, rows) is Some(reason) {
       reports.push({ id, state: Failed(reason), focusable: false, })
     } else {
-      reports.push({ id, state: Ready, focusable: focusable && !box.inert, })
+      reports.push({ id, state: Ready, focusable, })
       rows.push({ id, box, })
     }
   }
@@ -366,24 +370,30 @@ fn HostViews::settle(self : HostViews, res : @engine.SubmitResult) -> Unit {
         self.publish(r)
       }
     }
-    self.sync_focus(false)
+    self.sync_focus(None)
   }
   self.pending = None
   self.collect()
 }
 
 ///|
-fn HostViews::set_focusable(self : HostViews, r : HostReport) -> Unit {
+fn HostViews::set_focusable(
+  self : HostViews,
+  r : HostReport,
+  inert~ : Bool = false,
+) -> Unit {
   guard self.lookup(r.id) is Some(e) else { return }
-  if e.focusable != r.focusable {
-    e.focusable = r.focusable
-    let scene = self.ext.driver.scene
-    let old = scene.control_flags_of(r.id.node)
-    let flags = if r.focusable {
-      old | @engine.ctrl_focusable
-    } else {
-      old & @engine.ctrl_focusable.lnot()
-    }
+  e.focusable = r.state is Ready && e.reported is Ready(true)
+  let scene = self.ext.driver.scene
+  let old = scene.control_flags_of(r.id.node)
+  let mut flags = old & (@engine.ctrl_focusable | @engine.ctrl_skip_tab).lnot()
+  if e.focusable {
+    flags = flags | @engine.ctrl_focusable
+  }
+  if inert {
+    flags = flags | @engine.ctrl_skip_tab
+  }
+  if flags != old {
     scene.set_control_flags(r.id.node, flags) |> ignore
   }
 }
@@ -435,7 +445,7 @@ pub fn HostViews::tab(self : HostViews, dir : HostDirection) -> Unit {
 /// Reconcile from scene focus after every input path and after frame-driven focus changes.
 fn HostViews::sync_focus(
   self : HostViews,
-  backwards : Bool,
+  backwards : Bool?,
   wrapped~ : Bool = false,
 ) -> Unit {
   guard !self.closed else { return }
@@ -445,7 +455,8 @@ fn HostViews::sync_focus(
     e.live &&
     e.focusable &&
     e.awake &&
-    e.reported is Ready(true) {
+    e.reported is Ready(true) &&
+    self.interactive(e.id) {
     Some(e.id)
   } else {
     None
@@ -460,20 +471,60 @@ fn HostViews::sync_focus(
     self.with_live(id, () => (e.factory.give_up)(id)) |> ignore
   }
   if self.focused == next && next is Some(id) && self.lookup(id) is Some(e) {
-    let dir : HostDirection = if backwards { Backward } else { Forward }
+    let dir : HostDirection? = backwards.map(b => {
+      if b {
+        Backward
+      } else {
+        Forward
+      }
+    })
     self.with_live(id, () => (e.factory.enter)(id, dir)) |> ignore
   }
+}
+
+///|
+fn HostViews::interactive(self : HostViews, id : HostViewId) -> Bool {
+  self.shown is Some(frame) &&
+  frame.placements.any(p => p.id == id && !p.box.inert)
+}
+
+///|
+/// Refresh the native tab stop without overwriting an asynchronous failure during Retry.
+pub fn HostViews::tab_stop(
+  self : HostViews,
+  id : HostViewId,
+  enabled : Bool,
+) -> Unit {
+  if self.lookup(id) is Some(e) && e.reported is Ready(_) {
+    self.report(id, Ready(enabled)) |> ignore
+  }
+}
+
+///|
+/// A primary native press is observed, never captured or replayed by the scene.
+pub fn HostViews::observe_press(self : HostViews, x : Float, y : Float) -> Unit {
+  let d = self.ext.driver
+  d.push_app_input(d.root_scope(), () => {
+    if !self.closed && d.focus_hook is Some(h) {
+      (h.press_outside)(x, y) |> ignore
+    }
+  })
+  |> ignore
 }
 
 ///|
 /// Native content already has focus. Update the scene without echoing the transfer.
 pub fn HostViews::native_focus(self : HostViews, id : HostViewId) -> Bool {
   guard self.lookup(id) is Some(e) &&
-    e.focusable &&
     e.awake &&
-    e.reported is Ready(true) &&
+    e.reported is Ready(_) &&
+    self.interactive(id) &&
     !self.ext.driver.is_occluded() else {
     return false
+  }
+  if !e.focusable || e.reported is Ready(false) {
+    self.report(id, Ready(true)) |> ignore
+    self.set_focusable({ id, state: Ready, focusable: true, })
   }
   let prev = self.native_origin
   self.native_origin = Some(id)
@@ -586,7 +637,13 @@ pub fn HostViews::host_view(
   node.child_owner = HostLeaf
   d.set_ax_role(node, Some(Group)) |> ignore
   d.set_ax_label(node, label) |> ignore
-  d.scene.set_control_flags(node.id(), @engine.ctrl_clip_rounded) |> ignore
+  d.scene.set_control_flags(
+    node.id(),
+    @engine.ctrl_host_view |
+    @engine.ctrl_clip_rounded |
+    @engine.ctrl_pointer_barrier,
+  )
+  |> ignore
   self.serial += 1UL
   let id : HostViewId = {
     session: self.session,
@@ -617,4 +674,31 @@ pub fn HostViews::host_view(
   })
   |> ignore
   (node, if entry.live { Some(id) } else { None })
+}
+
+///|
+/// A platform click or focus notification can arrive during frame publication.
+pub fn HostViews::native_input(
+  self : HostViews,
+  instance : UInt64,
+  kind : Int32,
+  x : Float,
+  y : Float,
+) -> Unit {
+  guard self.shown is Some(frame) else { return }
+  for row in frame.placements {
+    guard row.id.instance == instance &&
+      !row.box.inert &&
+      self.lookup(row.id) is Some(_) else {
+      continue
+    }
+    if kind == 0 {
+      self.observe_press(x, y)
+    } else if kind == 1 {
+      let d = self.ext.driver
+      d.push_app_input(d.root_scope(), () => self.native_focus(row.id) |> ignore)
+      |> ignore
+    }
+    return
+  }
 }

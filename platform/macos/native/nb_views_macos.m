@@ -5,7 +5,9 @@
 @interface NbViewSlot : NSView
 @property uint64_t packed, instance;
 @property(weak) id group;
-@property BOOL retired;
+@property BOOL retired, inert;
+@property(weak) NSView *last;
+@property NSRange selection;
 @end
 @implementation NbViewSlot
 - (BOOL)isAccessibilityElement {
@@ -41,12 +43,15 @@
 @interface NbNativePlane : NSView <NbHostPlane> {
   NbMetalHoles _holes;
 }
-@property id<MTLRenderPipelineState> pipeline;
+@property id<MTLRenderPipelineState> pipeline, correction;
 @property NSMutableDictionary<NSNumber *, NbViewSlot *> *slots;
 @property NbNativeFrame *pending, *shown, *candidate;
 @property NSMutableData *commands;
 @property(weak) NSView *metal;
 @property id monitor;
+@property(weak) NbViewSlot *desired;
+@property BOOL yielding;
+@property NSMutableArray<NSValue *> *presses;
 @property NSMutableSet<NSString *> *shortcuts;
 - (void)monitorKeys;
 @end
@@ -111,6 +116,7 @@ static BOOL contains(NSData *regions, NSPoint pt) {
 }
 
 - (NSView *)nativeFocus {
+  if (self.yielding) return nil;
   id responder = self.window.firstResponder;
   if ([responder isKindOfClass:NSTextView.class] && [responder isFieldEditor]) {
     responder = [responder delegate];
@@ -120,6 +126,41 @@ static BOOL contains(NSData *regions, NSPoint pt) {
     if (!r.slot.retired && !r.inert && [responder isDescendantOf:r.slot]) return responder;
   }
   return nil;
+}
+
+- (void)yieldSlot:(NbViewSlot *)slot {
+  NSView *owner = self.nativeFocus;
+  if (self.desired == slot) self.desired = nil;
+  if (!owner || ![owner isDescendantOf:slot]) return;
+  slot.last = owner;
+  NSTextView *text = (id)self.window.firstResponder;
+  slot.selection = [text isKindOfClass:NSTextView.class] ? text.selectedRange : NSMakeRange(NSNotFound,0);
+  [text.inputContext discardMarkedText];
+  self.yielding = YES;
+  [self.window makeFirstResponder:self.metal];
+  self.yielding = NO;
+}
+
+- (void)reconcile:(NbViewSlot *)slot action:(int)action {
+  if (!slot || slot.hidden || slot.retired || slot.inert || !slot.superview) slot = nil;
+  NSView *owner = self.nativeFocus;
+  self.desired = slot;
+  if (slot && action == 7 && [owner isDescendantOf:slot]) return;
+  if (owner && ![owner isDescendantOf:slot]) {
+    while (owner && owner.superview != self) owner = owner.superview;
+    if (owner) [self yieldSlot:(NbViewSlot *)owner];
+  }
+  NSView *stop = action == 7 ? slot.last : nil;
+  if (![stop isDescendantOf:slot] || stop.hiddenOrHasHiddenAncestor || !stop.acceptsFirstResponder)
+    stop = edge(slot.subviews.firstObject, action == 5);
+  if (stop && [self.window makeFirstResponder:stop]) {
+    NSTextView *text = (id)self.window.firstResponder;
+    if (action == 7 && stop == slot.last && [text isKindOfClass:NSTextView.class] &&
+        slot.selection.location != NSNotFound && NSMaxRange(slot.selection) <= text.string.length)
+      text.selectedRange = slot.selection;
+  } else if (self.window.firstResponder != self.metal) {
+    [self.window makeFirstResponder:self.metal];
+  }
 }
 
 - (NSView *)accessibleView:(uint64_t)packed parent:(id)parent {
@@ -156,10 +197,19 @@ static BOOL contains(NSData *regions, NSPoint pt) {
       !(mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))) {
     NSView *slot = focus;
     while (slot && slot.superview != self) slot = slot.superview;
-    if (focus != edge(slot.subviews.firstObject, !(mods & NSEventModifierFlagShift))) return NO;
-  } else if (!(mods & NSEventModifierFlagCommand) ||
-             ![self.shortcuts containsObject:e.charactersIgnoringModifiers.lowercaseString]) {
-    return NO;
+    if (![focus isDescendantOf:edge(slot.subviews.firstObject, !(mods & NSEventModifierFlagShift))]) return NO;
+  } else {
+    if (!(mods & NSEventModifierFlagCommand)) return NO;
+    NSString *base = nb_key_base_chars(e, 8, NULL).lowercaseString;
+    if (![self.shortcuts containsObject:base]) {
+      if (mods & (NSEventModifierFlagControl | NSEventModifierFlagOption)) return NO;
+      BOOL shift = (mods & NSEventModifierFlagShift) != 0;
+      NSString *name = shift ? ([base isEqual:@"z"] ? @"redo:" : nil)
+          : @{@"a":@"selectAll:",@"c":@"copy:",@"v":@"paste:",@"x":@"cut:",@"z":@"undo:"}[base];
+      if (!name) return NO;
+      if ([NSApp.mainMenu performKeyEquivalent:e]) return YES;
+      return [NSApp sendAction:NSSelectorFromString(name) to:nil from:self];
+    }
   }
   [self.metal keyDown:e];
   return YES;
@@ -167,15 +217,23 @@ static BOOL contains(NSData *regions, NSPoint pt) {
 
 - (void)monitorKeys {
   __weak NbNativePlane *weak = self;
-  self.monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
-                                                       handler:^NSEvent *(NSEvent *e) {
-                                                         return [weak routeKey:e] ? nil : e;
-                                                       }];
+  self.presses = [NSMutableArray array];
+  self.monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskLeftMouseDown
+      handler:^NSEvent *(NSEvent *e) {
+        if (e.type == NSEventTypeKeyDown) return [weak routeKey:e] ? nil : e;
+        NbNativePlane *plane = weak;
+        if (e.window == plane.window) {
+          NSPoint point = [plane convertPoint:e.locationInWindow fromView:nil];
+          if ([plane nativeHit:point]) [plane.presses addObject:[NSValue valueWithPoint:point]];
+        }
+        return e;
+      }];
 }
 
 - (void)closeViews {
   if (self.monitor) [NSEvent removeMonitor:self.monitor];
   self.monitor = nil;
+  [self reconcile:nil action:7];
   NSArray *slots = self.slots.allValues;
   [self.slots removeAllObjects];
   for (NbViewSlot *slot in slots) {
@@ -196,10 +254,7 @@ static BOOL contains(NSData *regions, NSPoint pt) {
 }
 - (void)cancelOperation:(id)sender {
   NSEvent *event = NSApp.currentEvent;
-  if (event.type == NSEventTypeKeyDown && event.keyCode == 53)
-    [self.metal keyDown:event];
-  else
-    [super cancelOperation:sender];
+  if (event.type == NSEventTypeKeyDown) [self.metal keyDown:event];
 }
 
 - (const NbMetalHoles *)prepare:(const uint8_t *)bytes metrics:(uint32_t)metrics replay:(BOOL)replay {
@@ -222,10 +277,10 @@ static BOOL contains(NSData *regions, NSPoint pt) {
     NbQuad q;
     memcpy(&q, bytes + h.quad_offset + cmd.w1 * sizeof(q), sizeof(q));
     if (!NSEqualRects(p.boundsPx, NSMakeRect(q.x, q.y, q.w, q.h))) return NULL;
-    list[n++] = (NbHole){p.command, (uint8_t)lround(p.opacity * 255)};
+    list[n++] = (NbHole){p.command, (uint8_t)lround(p.opacity * 255), p.scissor};
   }
   list[n].command = UINT32_MAX;
-  _holes = (NbMetalHoles){list, self.pipeline};
+  _holes = (NbMetalHoles){list, self.pipeline, self.correction};
   return &_holes;
 }
 
@@ -237,6 +292,7 @@ static NSRect points(NSRect px, CGFloat s) {
   NbNativeFrame *frame = self.candidate;
   self.candidate = nil;
   if (frame == self.pending) self.pending = nil;
+  BOOL recalculate = NO;
   NSMutableSet *visible = [NSMutableSet set];
   for (NbPlacement *p in frame.rows) {
     NbViewSlot *slot = p.slot;
@@ -244,10 +300,15 @@ static NSRect points(NSRect px, CGFloat s) {
     NSView *view = slot.subviews.firstObject;
     NSRect full = points(p.boundsPx, frame.scale);
     NSRect clip = points(p.scissor, frame.scale);
-    if (p.inert) slot.group = nil;
+    slot.inert = p.inert;
+    if (p.inert) {
+      [self yieldSlot:slot];
+      slot.group = nil;
+    }
     slot.frame = clip;
     view.frame = NSOffsetRect(full, -clip.origin.x, -clip.origin.y);
     view.boundsSize = NSMakeSize(full.size.width / p.zoom, full.size.height / p.zoom);
+    recalculate |= !slot.superview || slot.hidden;
     if (!slot.superview)
       [self addSubview:slot positioned:NSWindowBelow relativeTo:self.subviews.lastObject];
     slot.hidden = NO;
@@ -255,11 +316,14 @@ static NSRect points(NSRect px, CGFloat s) {
   }
   for (NbPlacement *old in self.shown.rows) {
     if (![visible containsObject:old.slot]) {
+      [self yieldSlot:old.slot];
       old.slot.group = nil;
       old.slot.hidden = YES;
     }
   }
   self.shown = frame;
+  if (recalculate) [self.window recalculateKeyViewLoop];
+  [self reconcile:self.desired action:7];
 }
 @end
 
@@ -268,10 +332,11 @@ int32_t nb_views_enable(int64_t handle) {
   if (!metal || nb_window_plane(handle)) return 0;
   NbNativePlane *plane = [NbNativePlane new];
   plane.pipeline = nb_metal_hole_pipeline(((CAMetalLayer *)metal.layer).device);
+  plane.correction = nb_metal_plane_pipeline(((CAMetalLayer *)metal.layer).device);
   plane.slots = [NSMutableDictionary dictionary];
   plane.metal = metal;
   plane.shortcuts = [NSMutableSet set];
-  if (!plane.pipeline || !nb_window_install_plane(handle, plane)) return 0;
+  if (!plane.pipeline || !plane.correction || !nb_window_install_plane(handle, plane)) return 0;
   [plane monitorKeys];
   return 1;
 }
@@ -280,8 +345,10 @@ static NbNativePlane *planeFor(int64_t handle) { return (NbNativePlane *)nb_wind
 
 static BOOL nb_views_add(int64_t handle, uint64_t instance, uint64_t packed, NSView *view) {
   NbNativePlane *plane = planeFor(handle);
-  if (![view isKindOfClass:NSView.class] || view.superview || !plane || plane.slots[@(instance)])
+  if (![view isKindOfClass:NSView.class] || view.superview || !plane || plane.slots[@(instance)]) {
+    if ([view respondsToSelector:@selector(nbInvalidate)]) [(id<NbHostedView>)view nbInvalidate];
     return NO;
+  }
   NbViewSlot *slot = [NbViewSlot new];
   slot.wantsLayer = YES;
   slot.layer.masksToBounds = YES;
@@ -323,7 +390,7 @@ int32_t nb_views_place(int64_t handle, uint64_t instance, uint64_t packed, uint3
   p.inert = inert != 0;
   p.regions = [NSData dataWithBytes:v + 10 length:(len - 10) * sizeof(float)];
   [plane.pending.rows addObject:p];
-  return 1;
+  return edge(slot.subviews.firstObject,NO) ? 2 : 1;
 }
 
 int32_t nb_views_create(int64_t handle, uint64_t instance, uint64_t packed, const uint8_t *name,
@@ -351,10 +418,25 @@ uint64_t nb_views_focused(int64_t handle) {
   return ((NbViewSlot *)focus).instance;
 }
 
+int32_t nb_views_press(int64_t handle, float *xy) {
+  NSMutableArray<NSValue *> *presses = planeFor(handle).presses;
+  if (!presses.count) return 0;
+  NSPoint pt = presses.firstObject.pointValue;
+  [presses removeObjectAtIndex:0];
+  xy[0] = pt.x;
+  xy[1] = pt.y;
+  return 1;
+}
+
 void nb_views_action(int64_t handle, uint64_t instance, int32_t action) {
   NbNativePlane *plane = planeFor(handle);
   NbViewSlot *slot = plane.slots[@(instance)];
+  if (action == 7) {
+    [plane reconcile:slot action:action];
+    return;
+  }
   if (!slot) return;
+  if (action == 0 || action == 1 || action == 6) [plane yieldSlot:slot];
   NSView<NbHostedView> *view = (id)slot.subviews.firstObject;
   if (action == 0) {
     [plane.slots removeObjectForKey:@(instance)];
@@ -366,15 +448,6 @@ void nb_views_action(int64_t handle, uint64_t instance, int32_t action) {
   } else if (action == 2 || action == 3) {
     if ([view respondsToSelector:@selector(nbSetSuspended:)]) [view nbSetSuspended:action == 2];
   } else if (action == 4 || action == 5) {
-    NSView *stop = edge(view, action == 5);
-    if (stop && !slot.hidden && !slot.retired) [plane.window makeFirstResponder:stop];
-  } else if (action == 6) {
-    NSResponder *owner = plane.window.firstResponder;
-    if ([owner isKindOfClass:NSTextView.class] && [(NSTextView *)owner isFieldEditor])
-      owner = (id)[(NSTextView *)owner delegate];
-    if ([owner isKindOfClass:NSView.class] && [(NSView *)owner isDescendantOf:slot]) {
-      [[(NSView *)plane.window.firstResponder inputContext] discardMarkedText];
-      [plane.window makeFirstResponder:plane.metal];
-    }
+    [plane reconcile:slot action:action];
   }
 }

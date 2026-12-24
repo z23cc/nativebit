@@ -322,7 +322,7 @@ pub fn NodeHandle::bind_style_deltas(
 }
 
 ///|
-/// On a host leaf the factory owns ctrl_focusable and ctrl_clip_rounded.
+/// On a host leaf the factory owns focusability, rounded clipping and the pointer barrier.
 pub fn NodeHandle::bind_control_flags(
   self : NodeHandle,
   compute : () -> UInt32,
@@ -334,7 +334,11 @@ pub fn NodeHandle::bind_control_flags(
     let v = compute()
     if scene.is_valid(id) {
       let flags = if host {
-        let owned = @engine.ctrl_clip_rounded | @engine.ctrl_focusable
+        let owned = @engine.ctrl_host_view |
+          @engine.ctrl_clip_rounded |
+          @engine.ctrl_skip_tab |
+          @engine.ctrl_focusable |
+          @engine.ctrl_pointer_barrier
         (v & owned.lnot()) | (scene.control_flags_of(id) & owned)
       } else {
         v

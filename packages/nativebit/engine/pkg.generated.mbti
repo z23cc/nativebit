@@ -47,6 +47,8 @@ pub let ctrl_editable_text : UInt32
 
 pub let ctrl_focusable : UInt32
 
+pub let ctrl_host_view : UInt32
+
 pub let ctrl_none : UInt32
 
 pub let ctrl_pointer_barrier : UInt32
@@ -58,6 +60,8 @@ pub let ctrl_roving_selected : UInt32
 pub let ctrl_scroll_only : UInt32
 
 pub let ctrl_secret_input : UInt32
+
+pub let ctrl_skip_tab : UInt32
 
 pub let ctrl_text_input : UInt32
 

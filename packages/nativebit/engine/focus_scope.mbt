@@ -1202,6 +1202,9 @@ fn Scene::tab_target_slot(
     -1
   }
   for s in raw {
+    if (self.control_flags[s] & ctrl_skip_tab) != 0U {
+      continue
+    }
     let g = self.find_nearest_roving_group(s)
     if g < 0 || !self.is_slot_in_subtree(g, sub_root) {
       order.push(s)

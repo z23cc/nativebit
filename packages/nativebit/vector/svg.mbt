@@ -532,8 +532,9 @@ fn parse_within(
   // Percentages of the root refer to its view box.
   let basis = if full { vb } else { None }
   let view = basis.unwrap_or({ x: 0, y: 0, w: 300, h: 150, })
+  root.resolve(Space::new(view))
   let given = key => {
-    match root.length(key, view~) {
+    match root.length(key) {
       Some(v) if v >= 0 => Some(v)
       _ => None
     }

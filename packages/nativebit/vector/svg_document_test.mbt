@@ -241,3 +241,38 @@ test "SVG runs no script and loads nothing from outside" {
   ])
   expect_invalid("<!DOCTYPE svg [<!ENTITY f SYSTEM 'a'>]><svg><g>&f;</g></svg>")
 }
+
+///|
+test "the size of a file is worked out after its style" {
+  // The cases of bench/web/verify_svg_images.mjs, so that a browser agrees.
+  for
+    item in [
+      ("style='width:24px;height:24px'", "", 24.0, 24.0),
+      ("viewBox='0 0 30 20' style='width:60px'", "", 60, 40),
+      (
+        "viewBox='0 0 30 20' width='9' height='9' style='width:auto;height:40px!important'",
+        "svg{height:7px}", 60, 40,
+      ),
+      (
+        "viewBox='0 0 30 20' id='i' class='c'", "#i{width:30px}.c{width:40px}svg{width:50px}svg,b{height:20px}",
+        30, 20,
+      ),
+      (
+        "viewBox='0 0 30 20'", "@media print{svg{width:9px}}@media screen{svg{width:60px}}svg{width:calc(1px + 1px)}",
+        60, 40,
+      ),
+      ("viewBox='0 0 30 20' font-size='20' width='3em'", "", 60, 40),
+      (
+        "viewBox='0 0 30 20' width='60'", "svg{min-width:200px;max-height:5px;padding:9px;border:5px solid red;inline-size:9px!important}",
+        60, 40,
+      ),
+      (
+        "viewBox='0 0 30 20' width='60' style='inline-size:9px!important;max-width:9px!important;margin:9px'",
+        "", 60, 40,
+      ),
+    ] {
+    let (root, sheet, w, h) = item
+    let svg = @vector.parse_svg("<svg \{root}><style>\{sheet}</style></svg>")
+    assert_eq((svg.width, svg.height), (w, h), msg=root)
+  }
+}

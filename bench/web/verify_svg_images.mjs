@@ -46,6 +46,25 @@ const cases = {
     svg: `<svg ${ns} width="8" height="8"><rect width="4" height="8"/></svg>`,
     side: 1600, points: [[798, 800], [801, 800]], want: [1, 1600, 1600, 8, 8, ["0,0,0,255", "0,0,0,0"]],
   },
+  // The same sizes are in "the size of a file is worked out after its style" for native.
+  ...Object.fromEntries([
+    [`style="width:24px;height:24px"`, "", 24, 24],
+    [`viewBox="0 0 30 20" style="width:60px"`, "", 60, 40],
+    [`viewBox="0 0 30 20" width="9" height="9" style="width:auto;height:40px!important"`, "svg{height:7px}", 60, 40],
+    [`viewBox="0 0 30 20" id="i" class="c"`, "#i{width:30px}.c{width:40px}svg{width:50px}svg,b{height:20px}", 30, 20],
+    [`viewBox="0 0 30 20"`, "@media print{svg{width:9px}}@media screen{svg{width:60px}}svg{width:calc(1px + 1px)}", 60, 40],
+    [`viewBox="0 0 30 20" font-size="20" width="3em"`, "", 60, 40],
+    [`viewBox="0 0 30 20" width="60"`, "svg{min-width:200px;max-height:5px;padding:9px;border:5px solid red;inline-size:9px!important}", 60, 40],
+    [`viewBox="0 0 30 20" width="60" style="inline-size:9px!important;max-width:9px!important;margin:9px"`, "", 60, 40],
+  ].map(([root, sheet, w, h], i) => [`the size after the style, ${i}`, {
+    svg: `<svg ${ns} ${root}><style>${sheet}</style><rect width="1000" height="1000" fill="#f00"/></svg>`,
+    side: Math.max(w, h) * 2, points: [[1, 1], [w * 2 - 2, h * 2 - 2]], want: [1, w * 2, h * 2, w, h, ["255,0,0,255", "255,0,0,255"]],
+  }])),
+  "the size of a file in a file, after its style": {
+    svg: `<svg ${ns} viewBox="0 0 40 40"><image href="data:image/svg+xml;base64,${
+      btoa(`<svg ${ns} style="width:20px;height:20px"><rect width="99" height="99" fill="#f00"/></svg>`)}"/></svg>`,
+    side: 40, points: [[1, 1], [18, 18], [22, 22]], want: [1, 40, 40, 40, 40, ["255,0,0,255", "255,0,0,255", "0,0,0,0"]],
+  },
   "currentColor is black": {
     svg: `<svg ${ns} viewBox="0 0 4 4"><rect width="4" height="4" fill="currentColor"/></svg>`,
     side: 4, points: [[2, 2]], want: [1, 4, 4, 4, 4, ["0,0,0,255"]],

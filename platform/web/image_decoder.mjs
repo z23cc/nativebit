@@ -8,7 +8,7 @@ const svgSpace = "http://www.w3.org/2000/svg", linkSpace = "http://www.w3.org/19
 // What one SVG may ask of the browser: elements, each counted as often as it is drawn, where a step
 // of a filter works on all the pixels. Elements to compare with style sheets. Pixels of its pictures.
 const maxElements = 200_000, filterStep = 200, maxMatches = 20_000_000, maxPixels = 16_000_000;
-const pixels = { "": 1, px: 1, pt: 4 / 3, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96, em: 16, ex: 8 };
+const pixels = { "": 1, px: 1, pt: 4 / 3, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96 };
 // The browser gets references in these two forms only, so that it follows what is counted here.
 const plainLink = /^#[\w.:-]+$/, plainUrl = /url\(#([\w.:-]+)\)/g;
 const plainCall = /^(|rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|matrix|(translate|scale)[XY]?|rotate|skew[XY]|calc|min|max|clamp)$/;
@@ -32,25 +32,29 @@ function plainStyle(style, left) {
   return "";
 }
 
-function plainSheet(text, left, rules) {
+const forScreen = media => !media || media.split(",").some(one =>
+  /^(all|screen|only all|only screen|not print)$/i.test(one.trim()));
+
+function plainSheet({ textContent: text, media }, left, rules) {
   if (/\\|@import/i.test(text)) {
     left.add("style: escapes or @import");
     return "";
   }
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(text);
-  const walk = list => [...list].map(rule => {
-    if (rule.media && rule.cssRules) return `@media ${rule.media.mediaText}{${walk(rule.cssRules)}}`;
+  const walk = (list, screen) => [...list].map(rule => {
+    const at = rule.cssRules && rule.media?.mediaText;
+    if (at !== undefined) return `@media ${at}{${walk(rule.cssRules, screen && forScreen(at))}}`;
     // States and nested rules may match otherwise in the picture.
     const states = rule.selectorText?.replace(/:(root|empty|not|is|where|(first|last|only|nth|nth-last)-(child|of-type))\b/g, "");
     if (!states || states.includes(":") || rule.cssRules?.length) {
       left.add("style: " + (rule.selectorText ?? "at-rule"));
       return "";
     }
-    rules.push(rule);
+    rules.push(Object.assign(rule, { screen }));
     return `${rule.selectorText}{${plainStyle(rule.style, left)}}`;
   }).join("\n");
-  return walk(sheet.cssRules);
+  return walk(sheet.cssRules, forScreen(media));
 }
 
 // Takes out of `root` what is not in a plain form, and what the browser would load or run.
@@ -65,7 +69,7 @@ function clean(root, files) {
       node.remove();
       continue;
     }
-    if (node.localName === "style") node.textContent = plainSheet(node.textContent, left, rules);
+    if (node.localName === "style") node.textContent = plainSheet(node, left, rules);
     for (const { name, value, namespaceURI } of [...node.attributes]) {
       if (/^(id|class|href)$/.test(name) || namespaceURI) continue;
       if (name === "style" && !value.includes("\\")) node.setAttribute(name, plainStyle(node.style, left));
@@ -135,8 +139,8 @@ function parse(text) {
   return root;
 }
 
-// The text for the browser and what it draws, counted from that text.
-function readSvg(source, files, resize = () => {}) {
+// The text for the browser with the longest side `side`, and what it draws, counted from that text.
+function readSvg(source, files, side) {
   const root = parse(source);
   if (!root) return null;
   const { left, ...links } = clean(root, files);
@@ -145,10 +149,10 @@ function readSvg(source, files, resize = () => {}) {
     if (name === "href") node.removeAttribute(name);
     else if (name) node.style.setProperty(name, "none", "important");
   });
-  resize(root);
+  const full = setSize(root, links.rules, side);
   const text = new XMLSerializer().serializeToString(root), given = parse(text);
   const again = clean(given, files);
-  return { text, left, count: again.left.size ? Infinity : countDrawn(given, again) };
+  return { text, left, full, count: again.left.size ? Infinity : countDrawn(given, again) };
 }
 
 // How many elements are drawn with every reference. `cut` gets those that close a loop, else it is Infinity.
@@ -211,37 +215,69 @@ function countDrawn(root, { rules, inner }, cut) {
   return count(root).drawn;
 }
 
-// The size as `@vector.parse_svg` reads it.
-function svgSize(root) {
+// What the file says of a property of its root in the end, by the selectors and units that
+// `@vector.parse_svg` knows. Browsers know more, and not all the same.
+function rootValue(root, rules, name, isValue) {
+  const matches = part => {
+    try {
+      return root.matches(part);
+    } catch {
+      return false;
+    }
+  };
+  const found = rules.filter(rule => rule.screen).flatMap(({ selectorText, style }) => selectorText.split(",").map(part => {
+    const plain = part.replace(/"[^"]*"/g, "").replaceAll(":first-child", "."), count = form => plain.match(form)?.length ?? 0;
+    return { style, weight: plain.includes(":") || !matches(part) ? -1 : count(/#/g) * 1e6 + count(/[.[]/g) * 1e3 + count(/(^|[\s>])[a-z]/gi) };
+  })).filter(rule => rule.weight >= 0).sort((a, b) => a.weight - b.weight);
+  let value = root.getAttribute(name) ?? "";
+  for (const priority of ["", "important"]) {
+    for (const { style } of [...found, root]) {
+      const next = style.getPropertyValue(name);
+      if (style.getPropertyPriority(name) === priority && (isValue(next) || /^(auto|inherit|initial|unset|revert)$/.test(next))) value = next;
+    }
+  }
+  return value;
+}
+
+// Works out the size, as `@vector.parse_svg` does, and writes it over all that the file says. With
+// `side` that is the longest side: an `img` is drawn sharp at the size its file names.
+function setSize(root, rules, side) {
   const box = root.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number);
   const boxed = box?.length === 4 && box[2] > 0 && box[3] > 0;
   const [, , bw, bh] = boxed ? box : [0, 0, 300, 150];
-  const read = (name, whole) => {
-    const [, number, unit] = /^\s*(\+?[\d.]+(?:e[-+]?\d+)?)\s*(%|[a-z]*)\s*$/i.exec(root.getAttribute(name) ?? "") ?? [];
-    const length = number * (unit === "%" ? whole / 100 : pixels[unit?.toLowerCase()]);
+  const measure = (text, whole, font) => {
+    const [, number, unit = ""] = /^\s*(\+?[\d.]+(?:e[-+]?\d+)?)\s*(%|[a-z]*)\s*$/i.exec(text) ?? [];
+    const length = number * ({ "%": whole / 100, em: font, ex: font / 2 }[unit.toLowerCase()] ?? pixels[unit.toLowerCase()]);
     return length >= 0 ? length : null;
   };
-  const w = read("width", bw), h = read("height", bh);
-  const size = !boxed ? [w ?? 300, h ?? 150]
+  const word = text => ["xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large"].indexOf(text.replace(/er$/, ""));
+  const size = rootValue(root, rules, "font-size", text => measure(text, 1, 1) !== null || word(text) >= 0);
+  const font = measure(size, 16, 16) ?? (word(size) < 0 ? 16 : 16 * 1.2 ** (word(size) - 3));
+  const read = (name, whole) => measure(rootValue(root, rules, name, text => measure(text, 1, 1) !== null), whole, font);
+  let w = read("width", bw), h = read("height", bh);
+  [w, h] = !boxed ? [w ?? 300, h ?? 150]
     : [w ?? (h === null ? bw : bw * h / bh), h ?? (w === null ? bh : bh * w / bw)];
-  return { size, boxed };
+  if (!boxed) {
+    root.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    root.setAttribute("preserveAspectRatio", "none");
+  }
+  const scaled = [w, h].map(length => side ? Math.max(1, Math.round(length * side / (Math.max(w, h) || 1))) : length);
+  // What comes later in a style wins over names for the same side, such as `inline-size`.
+  const last = { "min-width": 0, "min-height": 0, "max-width": "none", "max-height": "none", padding: 0, border: 0, margin: 0 };
+  for (const [name, value] of Object.entries({ ...last, width: `${scaled[0]}px`, height: `${scaled[1]}px` })) {
+    root.style.removeProperty(name);
+    root.style.setProperty(name, value, "important");
+  }
+  root.setAttribute("width", scaled[0]);
+  root.setAttribute("height", scaled[1]);
+  return [w, h];
 }
 
 async function decodeSvg(job, maxSide) {
   const files = Object.assign(new Map(), { pixels: 0, depth: 0 });
-  const svg = readSvg(new TextDecoder().decode(job.bytes), files, root => {
-    const { size: [w, h], boxed } = svgSize(root);
-    job.full = [w, h].map(side => Math.min(1e9, Math.max(1, Math.round(side))));
-    if (!boxed) {
-      root.setAttribute("viewBox", `0 0 ${w} ${h}`);
-      root.setAttribute("preserveAspectRatio", "none");
-    }
-    // An `img` is drawn sharp at the size its file names, in every browser.
-    const longest = Math.max(w, h) || 1;
-    root.setAttribute("width", Math.max(1, Math.round(w * maxSide / longest)));
-    root.setAttribute("height", Math.max(1, Math.round(h * maxSide / longest)));
-  });
+  const svg = readSvg(new TextDecoder().decode(job.bytes), files, maxSide);
   if (!svg) return corrupt;
+  job.full = svg.full.map(side => Math.min(1e9, Math.max(1, Math.round(side))));
   if (!(svg.count <= maxElements) || files.pixels > maxPixels) return tooComplex;
   if (!maxSide) {
     if (svg.left.size) console.warn("SVG drawn without: " + [...svg.left].slice(0, 20).join(", "));

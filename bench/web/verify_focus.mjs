@@ -26,7 +26,7 @@ async function serve(test) {
     ["/index.html", ["text/html", await readFile(join(root, elm, "index.html"))]],
     ["/app.mjs", ["text/javascript", await readFile(join(root, elm, "app.mjs"))]],
     ["/web_workbench.wasm", ["application/wasm", await readFile(join(root,
-      "_build/wasm-gc/release/build", elm, "web_workbench.wasm"))]],
+      "_build/wasm-gc/release/build/z23cc/nativebit_apps/web_workbench/web_workbench.wasm"))]],
   ]);
   await loopback(async (req, res) => {
     const path = req.url.split("?")[0];

@@ -462,6 +462,14 @@ jobs:
           npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
           CHROME_PATH="${CHROME_BIN}" python3 scripts/build_web_workbench.py
 
+      - name: Install Bun for the nb-tsx fixture compile
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Check text input across a change of focus
+        run: node bench/web/verify_focus.mjs
+
   # The browser checks of macos-host in Chromium.
   web-chromium:
     name: web-chromium (ubuntu-latest, Playwright)

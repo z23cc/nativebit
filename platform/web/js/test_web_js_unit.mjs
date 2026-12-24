@@ -332,7 +332,12 @@ function testCodeShapeColors() {
     assert.deepEqual(drawn.paints.map(({ text, direction }) => [text, direction]),
       [["אב", "rtl"], [" ", "rtl"], ["cd", "ltr"], ["🙂", "rtl"]]);
     assert.deepEqual(placed(drawn.paints.slice(0, 2)), [["אב", 0, spanColor], [" ", -10, defaultColor]]);
-    assert.equal(drawn.paints[2].style, "#000", "a piece without colors goes through a mask");
+    assert.equal(drawn.paints[2].style, "rgb(96, 96, 96)", "a piece without colors goes through a mask");
+    // The mask is in the grey of the tint, and serves every tint of that grey.
+    const plain = shape_styled("plain", 10, -1, 1, 0, 0);
+    assert.deepEqual([0xff000000, 0xff202020, 0xffffffff, 0xfff1f5f9, 0xff101010].map(color =>
+      submit(plain, 1, color).paints.map(({ style }) => style)),
+    [["rgb(0, 0, 0)"], [], ["rgb(224, 224, 224)"], [], []]);
     const spans = shape_line_spans_u16(mixed, 0, 0, 4);
     const floats = new Float32Array(unpackU16Bytes(spans, spans.length * 2).buffer);
     assert.deepEqual([...floats], [10, 20, 30, 60]);

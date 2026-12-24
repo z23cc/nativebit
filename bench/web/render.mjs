@@ -519,17 +519,18 @@ export async function checkRender(scale) {
     // Under a fill of one colour every glyph has the pixels of flat text, whatever its own colour,
     // and a range with a colour, an ellipsis and an emoji keep theirs.
     const dark = 0xff962814, faded = 0x8c962814, light = 0x8c78e6fa;
+    const bright = 0xfff9f5f1, muted = 0xffb8a394, accent = 0xfff6823b;
     const words = "Gradient words that wrap over lines";
-    // A browser draws light text heavier than dark. Plain text goes through a black mask, flat or
-    // filled, but flat text with ranges or too wide for the atlas does not, so that one is dark.
+    // A browser draws light text heavier than dark. Flat text with ranges, with emoji or too wide for
+    // the atlas is drawn in its colour, and all other text is cut from a mask of the same weight.
     const texts = {
       wrapped: [shape(words, 18, 110), dark, light],
       ellipsis: [shape(words, 18, 110, [], 1), dark, light],
-      range: [shape(words, 18, 110, [[2, 12, 0xff00c000]]), dark, faded],
-      rtl: [shape("שלום עולם", 18, 180, [[0, 3, 0xff00c000]]), dark, faded],
-      oversize: [shape("Wide words ".repeat(60), 40, -1), dark, faded],
+      range: [shape(words, 18, 110, [[2, 12, 0xff00c000]]), dark, faded, bright],
+      rtl: [shape("שלום עולם", 18, 180, [[0, 3, 0xff00c000]]), dark, faded, muted],
+      oversize: [shape("Wide words ".repeat(60), 40, -1), dark, faded, bright, muted, accent],
       // An emoji does not fade with the stops, as it does with the colour of flat text.
-      emoji: [shape("Hi 👩‍💻 there", 18, 180), dark],
+      emoji: [shape("Hi 👩‍💻 there", 18, 180), dark, bright],
     };
     // On Linux the weight of the ink depends on its colour, also between two dark ones.
     const inkApart = navigator.userAgent.includes("Linux") ? 8 : 3;
@@ -547,7 +548,8 @@ export async function checkRender(scale) {
 
     // Each line starts the gradient at the left of the paragraph and none draws outside its glyphs.
     const whole = draw(id, 0, lines.length, 8, 8, green);
-    check(submit(renderer, frame([whole])) === 0, "flat paragraph");
+    // Text under a gradient has the weight of the average colour.
+    check(submit(renderer, frame([draw(id, 0, lines.length, 8, 8, 0xff800080)])) === 0, "flat paragraph");
     const mask = colors();
     check(submit(renderer, frame([whole]), packet(0, 0, 110, 0, ramp)) === 0, "gradient paragraph");
     image = colors();

@@ -28,6 +28,28 @@ function cssColor(rgba, alpha = (rgba >>> 24) / 255) {
 
 const clearInk = "transparent";
 
+// A browser draws text heavier the lighter its colour is, in a few steps. A mask is in the grey of a
+// step, so that text cut from it has the weight of text drawn in the colour. The steps are those of
+// CoreGraphics in WebKit and of Skia elsewhere, which takes two bits of a channel.
+const isWebKit = /^Apple/.test(globalThis.navigator?.vendor);
+const linear = value => ((value / 255 + 0.055) / 1.055) ** 2.4;
+const greySteps = isWebKit ? [0, 100, 165, 208, 241] : [0, 96, 160, 224];
+
+// The grey for the average of some colours.
+function inkGrey(...colors) {
+  const total = colors.reduce((sum, rgba) => sum + (rgba >>> 24), 0) || 1;
+  const [r, g, b] = [0, 8, 16].map(shift =>
+    colors.reduce((sum, rgba) => sum + ((rgba >>> shift) & 255) * (rgba >>> 24), 0) / total);
+  if (isWebKit) {
+    const light = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    return greySteps.findLast(grey => !grey || light >= linear(grey));
+  }
+  const [red, green, blue] = [r, g, b].map(value => ((value >>> 6) * 73) >>> 1);
+  return greySteps[(54 * red + 183 * green + 19 * blue) >>> 13];
+}
+
+const greyColor = grey => `rgb(${grey}, ${grey}, ${grey})`;
+
 // Draws the glyphs of a piece of text from the origin (x, y): in the CSS color `base`, and in
 // colors of their own the parts that have them, unless `own` is false.
 function drawPiece(target, piece, colored, scale, x, y, base, own = true) {
@@ -559,7 +581,9 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     const cached = fitsAtlas(whole);
     const box = cached ? whole : intersect(whole, shown);
     if (box.w <= 0 || box.h <= 0) return;
-    const { mask, own } = inkMasks(cached ? key : null, box, mayHaveColorEmoji.test(piece.text), hasOwn,
+    const grey = inkGrey(...fill.stops.map(stop => stop[1]));
+    const { mask, own } = inkMasks(cached ? `${key}:${grey}` : null, box, grey,
+      mayHaveColorEmoji.test(piece.text), hasOwn,
       (target, px, py, ...colors) => draw(target, px + x - box.x, py + y - box.y, ...colors));
     sizeScratch(box.w, box.h);
     const { w: width, h: height } = box;
@@ -575,7 +599,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
   // The glyphs in a box that take a colour, and those with colours of their own. WebKit fills an
   // emoji with a gradient too, so those are told apart by what a change of colour leaves alone.
   // Without a key nothing is kept.
-  function inkMasks(key, { w, h }, hasEmoji, hasOwn, draw) {
+  function inkMasks(key, { w, h }, grey, hasEmoji, hasOwn, draw) {
     const ownKey = `own:${key}`;
     if (key) {
       const mask = maskAtlas.get(key), own = hasEmoji || hasOwn ? colorAtlas.get(ownKey) : null;
@@ -591,19 +615,20 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       ? atlas.insert(name, w, h, (target, x, y) => target.drawImage(canvas, x, y))
       : { page: { canvas }, x: 0, y: 0, w, h };
     if (!hasEmoji) {
-      return { mask: keep(maskAtlas, key, paint("#000", false)),
+      return { mask: keep(maskAtlas, key, paint(greyColor(grey), false)),
         own: hasOwn ? keep(colorAtlas, ownKey, paint(clearInk, true)) : null };
     }
-    const black = paint("#000", true), white = paint("#fff", true);
-    const [text, other] = [white, black].map(({ target }) => target.getImageData(0, 0, w, h));
+    const far = grey < 128 ? 255 : 0;
+    const near = paint(greyColor(grey), true), away = paint(greyColor(far), true);
+    const [text, other] = [away, near].map(({ target }) => target.getImageData(0, 0, w, h));
     for (let i = 0; i < text.data.length; i += 4) {
-      const alpha = other.data[i + 3], share = (text.data[i] - other.data[i]) / 255;
+      const alpha = other.data[i + 3], share = (text.data[i] - other.data[i]) / (far - grey);
       text.data[i + 3] = alpha * share;
       other.data[i + 3] = alpha * (1 - share);
     }
-    white.target.putImageData(text, 0, 0);
-    black.target.putImageData(other, 0, 0);
-    return { mask: keep(maskAtlas, key, white), own: keep(colorAtlas, ownKey, black) };
+    away.target.putImageData(text, 0, 0);
+    near.target.putImageData(other, 0, 0);
+    return { mask: keep(maskAtlas, key, away), own: keep(colorAtlas, ownKey, near) };
   }
 
   function paintShape(command, fill) {
@@ -649,8 +674,9 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
         ctx.globalAlpha = opacity * alpha / 255;
         raster = colorAtlas.get(key);
         if (!raster) {
-          const mask = maskAtlas.get(run) ?? maskAtlas.insert(run, w, h,
-            (target, px, py) => drawText(target, px - left, py - top, "#000"));
+          const grey = inkGrey(tint), maskKey = `${run}:${grey}`;
+          const mask = maskAtlas.get(maskKey) ?? maskAtlas.insert(maskKey, w, h,
+            (target, px, py) => drawText(target, px - left, py - top, greyColor(grey)));
           if (mask) {
             tintMask(w, h, tint, target => blit(target, mask, 0, 0));
             raster = colorAtlas.insert(key, w, h, (target, px, py) => target.drawImage(tintScratch, px, py));

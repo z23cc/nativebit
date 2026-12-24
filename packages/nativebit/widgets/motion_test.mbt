@@ -295,6 +295,39 @@ test "a turn moves on its spring to the number and settles there" {
 }
 
 ///|
+test "a transform bound to a node of another window moves no node" {
+  let binds : Array[(MotionFixture, @signal.NodeHandle) -> Unit] = [
+    (m, node) => m.f.ui.turn(node, () => 90.0),
+    (m, node) => {
+      m.f.ui.turn(node, () => 90.0, spring=@engine.SpringConfig::snappy())
+    },
+    (m, node) => {
+      m.ext.bind_transform(node, () => {
+        ..@engine.TransformStyle::default(),
+        scale_x: 2.0,
+      })
+    },
+    (m, node) => m.ext.bind_zoom(node, () => (2.0, 5.0, 5.0)),
+  ]
+  for bind in binds {
+    let here = motion_fixture()
+    let there = motion_fixture()
+    // The same slot and generation in two scenes.
+    assert_eq(here.node.id(), there.node.id())
+    for m in [here, there] {
+      m.ext.set_host_caps(@engine.host_cap_all)
+      motion_frame(m)
+    }
+    let before = here.ext.presented_rect(here.node).unwrap()
+    bind(here, there.node)
+    for m in [here, there] {
+      assert_eq(motion_begin(m), Unchanged)
+      assert_true(m.ext.presented_rect(m.node).unwrap() == before)
+    }
+  }
+}
+
+///|
 test "a pressed node can turn and lean" {
   let m = motion_fixture()
   m.ext.set_host_caps(@engine.host_cap_all)

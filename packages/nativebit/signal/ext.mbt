@@ -244,21 +244,36 @@ pub fn WorkbenchExt::accepted_frames(self : WorkbenchExt) -> Int32 {
 
 ///|
 /// Binds the presentation transform of `node` and its state deltas. A
-/// transform moves what is drawn and hit, never the layout.
+/// transform moves what is drawn and hit, never the layout. Does nothing for a node of another window.
 pub fn WorkbenchExt::bind_transform(
   self : WorkbenchExt,
   node : NodeHandle,
   compute : () -> @engine.TransformStyle,
   deltas~ : Array[@engine.TransformDelta] = [],
 ) -> Unit {
+  self.bind_placed(node, compute, (scene, id, v) => {
+    scene.set_node_transform(id, v, deltas) |> ignore
+  })
+}
+
+///|
+/// Writes what `compute` answers for `node` to its scene, again on every change. All that place a
+/// node come through here: a node of another window has the id of an unrelated one in this scene.
+fn[T] WorkbenchExt::bind_placed(
+  self : WorkbenchExt,
+  node : NodeHandle,
+  compute : () -> T,
+  write : (@engine.Scene, @engine.StableId, T) -> Unit,
+) -> Unit {
   let scene = self.driver.scene
+  guard physical_equal(node.scene(), scene) else { return }
   let id = node.id()
   node
   .scope()
   .effect(() => {
     let v = compute()
     if scene.is_valid(id) {
-      scene.set_node_transform(id, v, deltas) |> ignore
+      write(scene, id, v)
     }
   })
 }
@@ -277,15 +292,8 @@ pub fn WorkbenchExt::bind_zoom(
   node : NodeHandle,
   compute : () -> (Double, Double, Double),
 ) -> Unit {
-  let scene = self.driver.scene
-  let id = node.id()
-  node
-  .scope()
-  .effect(() => {
-    let (scale, x, y) = compute()
-    if scene.is_valid(id) {
-      scene.set_node_zoom(id, scale, x, y) |> ignore
-    }
+  self.bind_placed(node, compute, (scene, id, v) => {
+    scene.set_node_zoom(id, v.0, v.1, v.2) |> ignore
   })
 }
 

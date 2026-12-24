@@ -3,6 +3,7 @@ package "z23cc/nativebit_apps/catalog"
 
 import {
   "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
 }
 
 // Values
@@ -15,7 +16,7 @@ pub fn page_slugs() -> Array[String]
 // Types and methods
 type Catalog
 pub fn Catalog::host(Self) -> @runtime_abi.RuntimeHost
-pub fn Catalog::load(platform~ : String, width? : Float, height? : Float, page? : String, dark? : Bool, open? : String) -> Self raise
+pub fn Catalog::load(video? : @signal.VideoPort, platform~ : String, width? : Float, height? : Float, page? : String, dark? : Bool, open? : String) -> Self raise
 
 // Type aliases
 

@@ -43,6 +43,7 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "color" => 30301UL
           "backgrounds" => 30601UL
           "charts" => 3021UL
+          "video" => 30901UL
           "media" => 304010UL
           "timeline" => 305001UL
           "text-view" => 4010UL
@@ -260,6 +261,19 @@ test "timeline fills the auto sized card at desktop and phone widths" {
       rect.w > w - (if w >= 640 { 300 } else { 100 }),
       msg="width \{w} gives \{rect.w}",
     )
+    app.host().close() |> ignore
+  }
+}
+
+///|
+test "page 309 opens with a visible video viewport in either layout" {
+  for width in ([340.0, 960.0] : Array[Float]) {
+    let app = Catalog::load(platform="test", page="309", width~)
+    assert_eq(app.host().mount(), 0)
+    catalog_frame(app, width)
+    let scene = app.host().driver().scene()
+    let rect = scene.abs_rect(scene.find_unique_by_key(30901UL)).unwrap()
+    assert_true(rect.w > 100.0 && rect.h > 100.0, msg=rect.w.to_string())
     app.host().close() |> ignore
   }
 }

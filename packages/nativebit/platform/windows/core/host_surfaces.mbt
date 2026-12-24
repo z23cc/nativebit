@@ -377,3 +377,9 @@ pub impl @engine.PixelPort for WinSurfacePort with fn device_gen(self) {
   (self.app.device_gen() << 1) |
   (if self.app.d3d11_available() { 1U } else { 0U })
 }
+
+///|
+/// Borrowed only for the lifetime of the window's surfaces.
+pub fn AppContext::surface_context(self : AppContext) -> Int64 {
+  self.handle
+}

@@ -1837,6 +1837,22 @@ int32_t write_surface(NbWinAppContext *app, uint32_t id, uint32_t gen, uint32_t 
 
 } // namespace
 
+ComPtr<ID3D11Device> nb_win_surface_device(int64_t app_handle) {
+  auto *app = app_from(app_handle);
+  if (!app) return {};
+  NbWinSrwWriteGuard lock(&app->render_lock);
+  if (!app->d3d || app->d3d->lost) return {};
+  return app->d3d->device;
+}
+
+int32_t nb_win_write_gpu(int64_t app_handle, uint32_t id, uint32_t gen, void *owner,
+                         bool (*write)(void *, ID3D11Texture2D *)) {
+  return write_surface(app_from(app_handle), id, gen, NB_SURFACE_STORAGE_SHARED,
+                       [owner, write](ID3D11DeviceContext *, const Target &target, const Target *) {
+                         return write(owner, target.texture.Get());
+                       });
+}
+
 int32_t nb_host_surface_upload_bgra8(int64_t app_handle, uint32_t id, uint32_t gen,
                                      const uint8_t *data, int32_t len, int32_t w, int32_t h,
                                      int32_t pitch) {

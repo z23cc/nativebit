@@ -15,6 +15,8 @@ fn signal_surface_host(
   @signal.SurfaceHost::new(
     MacosSurfacePort::new(ctx, scale~),
     caps=ctx.caps(),
+    video_context=ctx.handle,
+    snapshot=still,
     icons~,
     images=MacosImagePort::new(ctx),
     reduced_motion=() => still || prefers_reduced_motion(),

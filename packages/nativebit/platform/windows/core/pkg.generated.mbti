@@ -71,6 +71,7 @@ pub fn AppContext::recover_device(Self) -> Bool
 pub fn AppContext::resource_counts(Self) -> WinResourceCounts?
 pub fn AppContext::shape_count(Self) -> Int32
 pub fn AppContext::shell_caps(Self) -> UInt32
+pub fn AppContext::surface_context(Self) -> Int64
 pub fn AppContext::test_create_logical_window(Self, Int32, Int32, Float) -> NativeWindow raise HostError
 pub fn AppContext::test_enqueue_focus_barrier(Self, UInt32, UInt32) -> UInt64
 pub fn AppContext::test_enqueue_key(Self, UInt32, UInt32, Bool, UInt32, Int32, String) -> Bool

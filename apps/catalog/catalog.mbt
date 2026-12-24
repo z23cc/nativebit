@@ -23,6 +23,7 @@ let breakpoint : Float = 640.0
 ///|
 /// What a page builder works with. `open` names an overlay that starts open.
 priv struct Demo {
+  video : @signal.VideoPort
   ui : @widgets.Ui
   open : String
   /// The chords of the page that is up, bound on the window's root: they answer wherever focus is.
@@ -69,6 +70,7 @@ fn pages() -> Array[Page] {
       build: backgrounds_page,
     },
     { id: 302UL, slug: "charts", title: "Charts", build: charts_page, },
+    { id: 309UL, slug: "video", title: "Video", build: video_page, },
     { id: 304UL, slug: "media", title: "Media", build: media_page, },
     { id: 305UL, slug: "timeline", title: "Timeline", build: timeline_page, },
     { id: 401UL, slug: "text-view", title: "Text view", build: text_view_page, },
@@ -80,6 +82,7 @@ fn pages() -> Array[Page] {
 ///|
 /// The catalog on a `RuntimeHost`, the app a desktop host runs.
 struct Catalog {
+  video : @signal.VideoPort
   host : @runtime_abi.RuntimeHost
   start : UInt64
   start_dark : Bool
@@ -92,6 +95,7 @@ struct Catalog {
 /// overlays page, `detail` on the navigation page, `emoji`, `swipe` or `swipe-leading` on the
 /// pickers page, and `viewer` or `zoom` on the media page.
 pub fn Catalog::load(
+  video~ : @signal.VideoPort = { open: (_, _, _) => None, },
   platform~ : String,
   width~ : Float = 960.0,
   height~ : Float = 720.0,
@@ -118,7 +122,13 @@ pub fn Catalog::load(
     Some(p) => p.id
     None => all[0].id
   }
-  let app : Catalog = { host, start, start_dark: dark, start_open: open, }
+  let app : Catalog = {
+    video,
+    host,
+    start,
+    start_dark: dark,
+    start_open: open,
+  }
   let rc = host.load_static(app)
   guard rc == 0 else { fail("catalog: load failed with \{rc}") }
   app
@@ -184,7 +194,12 @@ fn Catalog::build(
 ) -> Unit {
   let driver = self.host.driver()
   let ui = @widgets.Ui::new(driver, owner)
-  let demo : Demo = { ui, open: self.start_open, window_keys: Ref(() => []), }
+  let demo : Demo = {
+    video: self.video,
+    ui,
+    open: self.start_open,
+    window_keys: Ref(() => []),
+  }
   driver.on_keys(root, () => (demo.window_keys.val)()) |> ignore
   let all = pages()
   let dark = owner.signal(self.start_dark)

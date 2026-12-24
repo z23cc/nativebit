@@ -1,6 +1,7 @@
 // The component catalog (`apps/catalog`) in a macOS window, run from the source checkout.
 import {
   "moonbitlang/core/env",
+  "z23cc/nativebit/platform/video",
   "z23cc/nativebit_apps/catalog",
   "z23cc/nativebit/platform/macos" @mac,
 }

@@ -14,6 +14,7 @@ fn signal_surface_host(
   @signal_core.SurfaceHost::new(
     @win.WinSurfacePort::new(ctx, scale~),
     caps=ctx.caps(),
+    video_context=ctx.surface_context(),
     icons=@win.WinIconPort::for_window(ctx, win),
     images=@win.WinImagePort::new(ctx),
     reduced_motion=@win.prefers_reduced_motion,

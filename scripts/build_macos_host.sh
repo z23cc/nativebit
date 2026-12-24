@@ -6,6 +6,7 @@
 #   libnb_host_macos.a          shared core + macOS shell (platform/macos/native/*.m); linked by moon.pkg
 #   test_apple_shared_smoke     (--tests) shared core + test stubs only
 #   test_f3_key_norm            (--tests) macOS shell regression suite
+#   test_video                  (--tests) offscreen AVPlayer and Metal publication
 #   test_ax_bridge              (--tests) macOS AX bridge regression suite
 #
 # Sources are compiled from <root> with relative paths in a fixed order and archived with
@@ -25,8 +26,8 @@ Usage: $0 [--root <dir>] [--build-root <dir>] [--min-macos <ver>] [--tests] [--r
   --root <dir>        Repository root to build in (default: this checkout)
   --build-root <dir>  Existing directory for _build/macos (default: repository root)
   --min-macos <ver>   Pass -mmacosx-version-min=<ver>
-  --tests             Also build the three ObjC test binaries
-  --run-tests         Build and run the three ObjC test binaries (implies --tests)
+  --tests             Also build the ObjC test binaries
+  --run-tests         Build and run the ObjC test binaries (implies --tests)
 EOF
 }
 
@@ -53,6 +54,7 @@ SHARED_SRCS=(
 MACOS_SRCS=(
   platform/macos/native/nb_sf_symbol_macos.m
   platform/macos/native/nb_window_macos.m
+  platform/macos/native/nb_video_macos.m
 )
 FRAMEWORKS=(
   -framework Foundation -framework AppKit -framework Metal -framework QuartzCore
@@ -98,6 +100,8 @@ if [[ "${BUILD_TESTS}" -eq 1 ]]; then
     "${OUT}/libnb_apple_shared_macos.a" \
     "${SHARED_FRAMEWORKS[@]}" \
     -o "${OUT}/test_apple_shared_smoke"
+  /usr/bin/clang "${FLAGS[@]}" -I. platform/macos/native/tests/test_video.m \
+    "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -o "${OUT}/test_video"
   # The macOS shell suites #include nb_window_macos.m directly, so link every other object.
   for t in test_f3_key_norm test_ax_bridge; do
     /usr/bin/clang "${FLAGS[@]}" -I. \
@@ -112,4 +116,5 @@ if [[ "${RUN_TESTS}" -eq 1 ]]; then
   "${OUT}/test_apple_shared_smoke"
   "${OUT}/test_f3_key_norm"
   "${OUT}/test_ax_bridge"
+  "${OUT}/test_video"
 fi

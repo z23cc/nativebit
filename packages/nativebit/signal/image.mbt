@@ -1025,13 +1025,14 @@ pub fn SceneDriver::image_cache(self : SceneDriver) -> ImageCache {
 fn SceneDriver::image_desk(self : SceneDriver, cache : ImageCache) -> ImageDesk {
   let board = self.picture_board()
   for w in board.works {
-    if physical_equal(w.desk.cache, cache) {
-      return w.desk
+    if w.desk is Some(desk) && physical_equal(desk.cache, cache) {
+      return desk
     }
   }
   let desk : ImageDesk = { cache, views: [], mark: Ref(false), }
   board.works.push({
-    desk,
+    desk: Some(desk),
+    suspend: () => (),
     ready: d => desk.ready(d),
     settle: d => desk.settle(d),
     pending: d => desk.pending(d),
@@ -1081,7 +1082,10 @@ fn ImageDesk::settle(self : ImageDesk, d : SceneDriver) -> Bool {
   if self.views.is_empty() &&
     d.pictures is Some(board) &&
     !(board.cache is Some(own) && physical_equal(own, self.cache)) {
-    if board.works.search_by(w => physical_equal(w.desk, self)) is Some(i) {
+    if board.works.search_by(w => {
+        w.desk is Some(desk) && physical_equal(desk, self)
+      })
+      is Some(i) {
       board.works.remove(i) |> ignore
     }
     self.cache.leave(self.mark)

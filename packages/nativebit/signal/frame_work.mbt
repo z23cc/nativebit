@@ -63,6 +63,11 @@ pub fn SceneDriver::set_occluded(self : SceneDriver, occluded : Bool) -> Unit {
   }
   self.occluded = occluded
   if occluded {
+    if self.pictures is Some(b) {
+      for w in b.works {
+        (w.suspend)()
+      }
+    }
     if self.watch is Some(w) {
       w.suspend()
     }

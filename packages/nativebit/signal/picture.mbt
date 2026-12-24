@@ -11,6 +11,8 @@
 ///|
 /// What a window lends its pictures, for as long as it is open.
 struct SurfaceHost {
+  video_context : Int64
+  snapshot : Bool
   caps : UInt32
   pixels : &@engine.PixelPort
   icons : &@engine.IconPort?
@@ -24,12 +26,16 @@ struct SurfaceHost {
 /// draws the placeholder instead. `reduced_motion` answers the system setting.
 pub fn SurfaceHost::new(
   pixels : &@engine.PixelPort,
+  video_context~ : Int64 = 0L,
+  snapshot~ : Bool = false,
   caps~ : UInt32 = @engine.host_cap_all,
   icons? : &@engine.IconPort,
   images? : &@engine.ImagePort,
   reduced_motion? : () -> Bool,
 ) -> SurfaceHost {
   {
+    video_context,
+    snapshot,
     caps,
     pixels,
     icons,
@@ -72,7 +78,8 @@ priv struct Picture {
 ///|
 /// Work that finishes outside the frame: decodes and loads (`ImageCache`).
 priv struct PictureWork {
-  desk : ImageDesk
+  desk : ImageDesk?
+  suspend : () -> Unit
   /// Whether `settle` would do something now.
   ready : (SceneDriver) -> Bool
   /// Takes up what finished; `true` when that wrote a signal.

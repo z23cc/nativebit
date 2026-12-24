@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/video"
+
+import {
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn native_video() -> @signal.VideoPort
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

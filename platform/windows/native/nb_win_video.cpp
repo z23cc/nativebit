@@ -1,0 +1,195 @@
+#include "nb_win_render_internal.h"
+#include <d3d10.h>
+#include <initguid.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfmediaengine.h>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <string>
+
+namespace {
+using Microsoft::WRL::ComPtr;
+
+template<typename Fn>
+Fn resolve(HMODULE library, const char *name) {
+  FARPROC address = GetProcAddress(library, name);
+  Fn result = nullptr;
+  static_assert(sizeof(result) == sizeof(address));
+  std::memcpy(&result, &address, sizeof(result));
+  return result;
+}
+
+struct Platform {
+  HMODULE mf = LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  decltype(&MFStartup) start = mf ? resolve<decltype(start)>(mf, "MFStartup") : nullptr;
+  decltype(&MFShutdown) stop = mf ? resolve<decltype(stop)>(mf, "MFShutdown") : nullptr;
+  decltype(&MFCreateAttributes) attributes = mf ? resolve<decltype(attributes)>(mf, "MFCreateAttributes") : nullptr;
+  decltype(&MFCreateDXGIDeviceManager) manager =
+      mf ? resolve<decltype(manager)>(mf, "MFCreateDXGIDeviceManager") : nullptr;
+};
+
+// The callback is independent of the player, MoonBit and the renderer.
+// An event on a Media Foundation worker can outlive the UI's last reference.
+class Notifications final : public IMFMediaEngineNotify {
+  std::atomic<ULONG> refs{1};
+ public:
+  std::atomic<int32_t> error{0};
+  std::atomic<bool> seeked{false};
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
+    if (!out) return E_POINTER;
+    *out = nullptr;
+    if (iid != __uuidof(IUnknown) && iid != __uuidof(IMFMediaEngineNotify)) return E_NOINTERFACE;
+    *out = static_cast<IMFMediaEngineNotify *>(this);
+    AddRef();
+    return S_OK;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+  ULONG STDMETHODCALLTYPE Release() override {
+    const ULONG n = --refs;
+    if (!n) delete this;
+    return n;
+  }
+  HRESULT STDMETHODCALLTYPE EventNotify(DWORD event, DWORD_PTR data, DWORD) override {
+    if (event == MF_MEDIA_ENGINE_EVENT_ERROR) error = data == MF_MEDIA_ENGINE_ERR_NETWORK ? 2 : 1;
+    if (event == MF_MEDIA_ENGINE_EVENT_SEEKED) seeked = true;
+    return S_OK;
+  }
+};
+
+struct Player {
+  Platform *platform = nullptr;
+  int64_t app = 0;
+  ComPtr<Notifications> events;
+  ComPtr<IMFMediaEngine> engine;
+  int32_t request = 0, in_flight = 0, completed = 0;
+  double target = 0;
+  bool frame = false;
+  ~Player() {
+    if (engine) {
+      engine->Shutdown();
+      engine.Reset();
+    }
+    if (platform) platform->stop();
+  }
+};
+
+Player *video(int64_t handle) { return reinterpret_cast<Player *>(handle); }
+
+bool transfer(void *owner, ID3D11Texture2D *texture) {
+  auto *v = static_cast<Player *>(owner);
+  D3D11_TEXTURE2D_DESC desc{};
+  texture->GetDesc(&desc);
+  const MFVideoNormalizedRect src{0, 0, 1, 1};
+  const RECT dst{0,0,static_cast<LONG>(desc.Width),static_cast<LONG>(desc.Height)};
+  MFARGB border{0,0,0,255};
+  if (FAILED(v->engine->TransferVideoFrame(texture, &src, &dst, &border))) {
+    v->events->error = 3;
+    return false;
+  }
+  return true;
+}
+} // namespace
+
+extern "C" int64_t nb_video_open(int64_t app, const wchar_t *src, int32_t length) {
+  static Platform api;
+  if (!app || !src || length <= 0 || !api.start || !api.stop || !api.manager || !api.attributes) return 0;
+  std::wstring url(src, static_cast<size_t>(length));
+  if (url.find(L'\0') != std::wstring::npos) return 0;
+  if (url.compare(0,8,L"https://") != 0 && url.compare(0,5,L"file:") != 0) {
+    if (url.find(L':') != std::wstring::npos && url.find(L':') != 1) return 0;
+    wchar_t path[32768];
+    const DWORD n = GetFullPathNameW(url.c_str(), 32768, path, nullptr);
+    if (!n || n >= 32768) return 0;
+    url = path;
+  }
+  auto v = std::make_unique<Player>();
+  if (FAILED(api.start(MF_VERSION, MFSTARTUP_FULL))) return 0;
+  v->platform = &api;
+  v->app = app;
+  v->events.Attach(new Notifications());
+  auto device = nb_win_surface_device(app);
+  ComPtr<ID3D10Multithread> guard;
+  if (!device || FAILED(device.As(&guard))) return 0;
+  guard->SetMultithreadProtected(TRUE);
+  UINT token = 0;
+  ComPtr<IMFDXGIDeviceManager> manager;
+  ComPtr<IMFAttributes> attrs;
+  ComPtr<IMFMediaEngineClassFactory> factory;
+  if (FAILED(api.manager(&token, &manager)) ||
+      FAILED(manager->ResetDevice(device.Get(), token)) ||
+      FAILED(api.attributes(&attrs, 3)) ||
+      FAILED(attrs->SetUnknown(MF_MEDIA_ENGINE_DXGI_MANAGER, manager.Get())) ||
+      FAILED(attrs->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, v->events.Get())) ||
+      FAILED(attrs->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM)) ||
+      FAILED(CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(&factory))) ||
+      FAILED(factory->CreateInstance(0, attrs.Get(), &v->engine))) return 0;
+  BSTR source = SysAllocString(url.c_str());
+  if (!source) return 0;
+  HRESULT hr = v->engine->SetSource(source);
+  SysFreeString(source);
+  if (FAILED(hr) || FAILED(v->engine->Load())) v->events->error = 1;
+  return reinterpret_cast<int64_t>(v.release());
+}
+
+extern "C" void nb_video_control(int64_t h, int32_t play, double volume, double rate) {
+  auto *v = video(h);
+  auto *engine = v->engine.Get();
+  engine->SetMuted(volume == 0);
+  engine->SetVolume(volume);
+  if (!play) engine->Pause();
+  else if (FAILED(engine->SetPlaybackRate(rate)) || FAILED(engine->Play())) v->events->error = 1;
+}
+
+extern "C" void nb_video_seek(int64_t h, int32_t number, double seconds) {
+  auto *v = video(h);
+  v->request = number;
+  v->target = seconds;
+  v->frame = false;
+}
+
+extern "C" int32_t nb_video_sample(int64_t h, double *out) {
+  auto *v = video(h);
+  auto *e = v->engine.Get();
+  if (v->events->error) return v->events->error.load();
+  const USHORT ready = e->GetReadyState();
+  const double duration = e->GetDuration();
+  out[3] = std::isfinite(duration) && duration > 0 ? duration : 0;
+  if (v->in_flight && v->events->seeked.exchange(false)) {
+    v->completed = v->in_flight;
+    v->in_flight = 0;
+    v->frame = true;
+  }
+  // SEEKED has no request number. Serialize the player, coalesce the wish.
+  if (!v->in_flight && v->request != v->completed && ready >= MF_MEDIA_ENGINE_READY_HAVE_METADATA) {
+    v->frame = false;
+    v->in_flight = v->request;
+    v->events->seeked = false;
+    const double pos = out[3] > 0 && out[3] < v->target ? out[3] : v->target;
+    if (FAILED(e->SetCurrentTime(pos))) return 1;
+  }
+  DWORD w = 0, height = 0;
+  e->GetNativeVideoSize(&w, &height);
+  if (ready >= MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA && !e->HasVideo()) return 1;
+  LONGLONG pts = 0;
+  if (v->request == v->completed && !e->IsSeeking() && e->OnVideoStreamTick(&pts) == S_OK) v->frame = true;
+  out[0] = w;
+  out[1] = height;
+  out[2] = e->GetCurrentTime();
+  out[4] = v->completed;
+  out[5] = v->frame && w && height && ready >= MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA;
+  out[6] = ready < MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA;
+  out[7] = e->IsEnded() != FALSE;
+  return 0;
+}
+
+extern "C" int32_t nb_video_place(int64_t h, uint32_t sid, uint32_t gen) {
+  auto *v = video(h);
+  if (!v->frame || v->request != v->completed || !nb_win_write_gpu(v->app, sid, gen, v, transfer)) return 0;
+  v->frame = false;
+  return 1;
+}
+
+extern "C" void nb_video_close(int64_t h) { delete video(h); }

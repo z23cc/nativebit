@@ -3095,6 +3095,28 @@ int32_t nb_host_surface_upload_pixels(
 
 int32_t nb_host_surface_gpu_fill_rgba(
     int64_t app_handle, uint32_t surface_id, uint32_t surface_gen, uint32_t rgba8) {
+  return nb_apple_write_gpu(app_handle, surface_id, surface_gen, NB_SURFACE_STORAGE_PRIVATE,
+      ^BOOL(id<MTLCommandBuffer> cb, id<MTLTexture> leasedTex) {
+      MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+      rp.colorAttachments[0].texture = leasedTex;
+      rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+      double a = (double)((rgba8 >> 24) & 0xFFU) / 255.0;
+      double r = nb_srgb_u8_to_linear((uint8_t)(rgba8 & 0xFFU)) * a;
+      double g = nb_srgb_u8_to_linear((uint8_t)((rgba8 >> 8) & 0xFFU)) * a;
+      double bl = nb_srgb_u8_to_linear((uint8_t)((rgba8 >> 16) & 0xFFU)) * a;
+      rp.colorAttachments[0].clearColor = MTLClearColorMake(r, g, bl, a);
+      id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+      if (enc != nil) {
+        [enc endEncoding];
+        return YES;
+      }
+      return NO;
+    });
+}
+
+int32_t nb_apple_write_gpu(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen,
+                           uint32_t storage, BOOL (^encode)(id<MTLCommandBuffer>, id<MTLTexture>)) {
   if (app_handle == 0) {
     return 0;
   }
@@ -3118,7 +3140,7 @@ int32_t nb_host_surface_gpu_fill_rgba(
 
     os_unfair_lock_lock(&surf->_lock);
     NbSurfaceBacking *b = surf.backing;
-    if (surf.alive && b != nil && b.storageMode == NB_SURFACE_STORAGE_PRIVATE) {
+    if (surf.alive && b != nil && b.storageMode == storage) {
       int32_t s = nb_backing_pick_free_slot_locked(b);
       if (s >= 0) {
         b.producerLeasedSlot = s;
@@ -3140,18 +3162,7 @@ int32_t nb_host_surface_gpu_fill_rgba(
     BOOL encoded_ok = NO;
     id<MTLCommandBuffer> cb = [app.commandQueue commandBuffer];
     if (cb != nil) {
-      MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
-      rp.colorAttachments[0].texture = leasedTex;
-      rp.colorAttachments[0].loadAction = MTLLoadActionClear;
-      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
-      double a = (double)((rgba8 >> 24) & 0xFFU) / 255.0;
-      double r = nb_srgb_u8_to_linear((uint8_t)(rgba8 & 0xFFU)) * a;
-      double g = nb_srgb_u8_to_linear((uint8_t)((rgba8 >> 8) & 0xFFU)) * a;
-      double bl = nb_srgb_u8_to_linear((uint8_t)((rgba8 >> 16) & 0xFFU)) * a;
-      rp.colorAttachments[0].clearColor = MTLClearColorMake(r, g, bl, a);
-      id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
-      if (enc != nil) {
-        [enc endEncoding];
+      if (encode(cb, leasedTex)) {
         os_unfair_lock_lock(&surf->_lock);
         leasedBacking->inFlight[leasedSlot] += 1;
         os_unfair_lock_unlock(&surf->_lock);

@@ -5,6 +5,7 @@ fn main {
   let run = () => {
     let app = @catalog.Catalog::load(
       platform="macos",
+      video=@video.native_video(),
       width=960,
       height=720,
       page=@env.get_env_var("NATIVEBIT_CATALOG_PAGE").unwrap_or(""),

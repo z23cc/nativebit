@@ -406,6 +406,7 @@ pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.
 pub fn SceneDriver::bind_cursor(Self, NodeHandle, (CursorPoint) -> @host.CursorKind?) -> Bool
 pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
+pub fn SceneDriver::bind_video(Self, NodeHandle, NodeHandle, VideoPort, () -> VideoWish) -> Video
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool
 pub fn SceneDriver::cancel_pointer_capture(Self) -> Bool
@@ -665,7 +666,7 @@ pub fn[T : Eq] StyleRegistry::set(Self[T], Int32, T) -> Unit
 type SurfaceHost
 pub fn SurfaceHost::device_scale(Self) -> Float
 pub fn SurfaceHost::images(Self) -> &@engine.ImagePort?
-pub fn SurfaceHost::new(&@engine.PixelPort, caps? : UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, reduced_motion? : () -> Bool) -> Self
+pub fn SurfaceHost::new(&@engine.PixelPort, video_context? : Int64, snapshot? : Bool, caps? : UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, reduced_motion? : () -> Bool) -> Self
 pub fn SurfaceHost::pixels(Self) -> &@engine.PixelPort
 
 type TextBuffer
@@ -788,6 +789,68 @@ pub fn VarListHandle::set_active_row(Self, Int32) -> Bool
 pub fn VarListHandle::set_viewport_h(Self, Double) -> Bool
 pub fn VarListHandle::total_rows(Self) -> Int32
 pub fn VarListHandle::window(Self) -> (Int32, Int32)
+
+type Video
+pub fn Video::seek(Self, Double) -> Int32
+pub fn Video::state(Self) -> VideoState
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VideoError {
+  UnsupportedFormat
+  Network
+  AutoplayBlocked
+  MissingDecoder
+}
+pub fn VideoError::message(Self) -> String
+
+pub(all) struct VideoPlayer {
+  control : (Bool, Double, Double) -> Unit
+  seek : (Int32, Double) -> Unit
+  sample : () -> VideoSample
+  place : (@engine.SurfaceRef) -> Bool
+  close : () -> Unit
+}
+
+pub(all) struct VideoPort {
+  open : (Int64, String, Int32) -> VideoPlayer?
+}
+
+pub(all) struct VideoSample {
+  generation : Int32
+  width : Int32
+  height : Int32
+  time : Double
+  duration : Double
+  completed : Int32
+  frame : Bool
+  buffering : Bool
+  ended : Bool
+  error : VideoError?
+}
+
+#derive(Eq, @debug.Debug)
+pub struct VideoState {
+  time : Double
+  duration : Double
+  width : Int32
+  height : Int32
+  buffering : Bool
+  completed : Int32
+  ends : Int32
+  ended : Bool
+  error : VideoError?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct VideoWish {
+  src : String
+  paused : Bool
+  muted : Bool
+  volume : Double
+  rate : Double
+  repeat : Bool
+}
+pub fn VideoWish::new(String, paused? : Bool, muted? : Bool, volume? : Double, rate? : Double, repeat? : Bool) -> Self
 
 type VirtualListHandle
 pub fn VirtualListHandle::commits(Self) -> Int32

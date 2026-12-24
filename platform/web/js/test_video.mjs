@@ -1,0 +1,67 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { connectVideo } from "../video.mjs";
+
+function fixture() {
+  const doc = new EventTarget();
+  doc.baseURI = "https://example.test/";
+  let video;
+  doc.createElement = () => video = {
+    play: () => Promise.resolve(), pause() { this.paused = true; },
+    canPlayType: () => "maybe", load() {}, removeAttribute() {},
+    readyState: 4, duration: 5, videoWidth: 4, videoHeight: 2,
+    requestVideoFrameCallback(f) { this.callback = f; return 1; },
+    cancelVideoFrameCallback() { this.callback = null; },
+  };
+  let draws = 0;
+  const { imports: api, dispose } = connectVideo({
+    canvas: { ownerDocument: doc }, wake() {},
+    renderer: { writeSurface(_id, _gen, write) { write({ drawImage() { draws++; } }); return 1; } },
+  });
+  return { api, doc, dispose, open: () => [api.video_open("clip.mp4"), video], draws: () => draws };
+}
+
+test("each ticket owns its frames and playback; pause, hide and dispose cancel the callback", () => {
+  const { api, doc, dispose, open, draws } = fixture();
+  const [id, el] = open();
+  api.video_control(id, 1, 0, 1.25);
+  assert.ok(el.muted);
+  const late = el.callback;
+  doc.hidden = true;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.ok(el.paused);
+  assert.equal(el.callback, null);
+  doc.hidden = false;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  el.callback();
+  assert.equal(api.video_place(id, 1, 1), 1);
+  api.video_control(id, 0, 0.5, 1);
+  assert.equal(el.volume, 0.5);
+  assert.equal(el.callback, null);
+  api.video_close(id);
+  const [next] = open();
+  late();
+  assert.equal(api.video_read(next, 5), 0);
+  assert.equal(api.video_place(id, 1, 1), 0);
+  assert.equal(draws(), 1);
+  dispose();
+});
+
+test("only a settled seek can publish, and blocked play is observable", async () => {
+  const { api, dispose, open } = fixture();
+  const [id, el] = open();
+  api.video_seek(id, 1, 2);
+  api.video_seek(id, 2, 12);
+  el.seeking = true;
+  el.onseeked();
+  assert.equal(api.video_place(id, 1, 1), 0);
+  el.seeking = false;
+  el.onseeked();
+  assert.equal(api.video_read(id, 4), 2);
+  assert.equal(api.video_read(id, 2), 5);
+  el.play = () => Promise.reject({ name: "NotAllowedError" });
+  api.video_control(id, 1, 1, 1);
+  await Promise.resolve();
+  assert.equal(api.video_read(id, 8), 3);
+  dispose();
+});

@@ -400,6 +400,8 @@ BOOL nb_apple_rasterize_sf_symbol_rgba(
 // already visible in nb_apple_app_in_flight_cb_count(). Returns NO (nothing reserved) when blocked.
 BOOL nb_apple_gpu_submit_begin(NbGpuSubmitGate *gate);
 // Release a reservation: from the CB completion handler, or on any path that never committed.
+int32_t nb_apple_write_gpu(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen,
+                           uint32_t storage, BOOL (^encode)(id<MTLCommandBuffer>, id<MTLTexture>));
 void nb_apple_gpu_submit_end(NbGpuSubmitGate *gate);
 
 // Internal helpers implemented in nb_apple_text_atlas.m

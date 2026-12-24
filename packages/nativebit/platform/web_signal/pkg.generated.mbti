@@ -12,6 +12,8 @@ import {
 // Values
 pub const EXT_STEP_RENDER_ABORTED : Int32 = -7
 
+pub fn web_video() -> @signal.VideoPort
+
 // Errors
 
 // Types and methods

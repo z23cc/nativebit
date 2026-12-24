@@ -71,7 +71,7 @@ class BuildWindowsHostTests(unittest.TestCase):
     def test_external_build_compiles_only_the_host_library(self):
         native = build.ROOT / "platform/windows/native"
         sources = [native / name for name in (
-            "nb_win_d3d11.cpp", "nb_win_dwrite.cpp", "nb_win_image.cpp",
+            "nb_win_d3d11.cpp", "nb_win_dwrite.cpp", "nb_win_image.cpp", "nb_win_video.cpp",
             "nb_win_ledger.cpp", "nb_win_window.cpp", "nb_win_tsf.cpp", "nb_win_uia.cpp",
         )]
         is_file = Path.is_file

@@ -110,6 +110,7 @@ static gboolean pressCounter(void *close) {
   g_object_unref(top);
   return G_SOURCE_REMOVE;
 }
-void nb_test_click(int close) { g_timeout_add(3000,pressCounter,GINT_TO_POINTER(close)); }
+// The closing click also waits out the reply of the worker, then needs two idle seconds.
+void nb_test_click(int close) { g_timeout_add(close ? 5000 : 3000,pressCounter,GINT_TO_POINTER(close)); }
 #endif
 }

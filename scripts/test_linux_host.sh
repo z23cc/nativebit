@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+out=${1:-_build/linux}
+mkdir -p "$out"
+src=platform/linux/native
+cxx=${CXX:-g++}
+flags="-std=c++17 -O2 -Wall -Wextra -Werror -DNB_LINUX_TEST"
+"$cxx" $flags -c "$src/nb_linux.cpp" -o "$out/host.o"
+"$cxx" $flags "$src/tests/render.cpp" "$out/host.o" -lEGL -lGLESv2 -o "$out/render"
+LIBGL_ALWAYS_SOFTWARE=1 "$out/render"

@@ -1,0 +1,76 @@
+#include "../nb_linux.h"
+#include <cassert>
+#include <cstdio>
+#include <cmath>
+#include <GLES3/gl3.h>
+
+static void basic(int64_t app) {
+  struct {
+    NbFrameHeader h;
+    NbCmdWire commands[4];
+    NbQuad quads[2];
+  } p{};
+  auto &h = p.h;
+  h.magic = NB_FRAME_MAGIC;
+  h.version = NB_FRAME_VERSION;
+  h.flags = 1;
+  h.scale_factor = 1;
+  h.viewport_w_px = h.viewport_h_px = 64;
+  h.cmd_count = 4;
+  h.quad_count = 2;
+  h.cmd_offset = sizeof(h);
+  h.quad_offset = h.cmd_offset + sizeof(p.commands);
+  h.total_bytes = sizeof(p);
+  auto &c = p.commands;
+  c[0].tag = c[2].tag = NB_CMD_DRAW_QUAD_RANGE;
+  c[0].w2 = c[2].w1 = c[2].w2 = 1;
+  c[1].tag = NB_CMD_PUSH_CLIP;
+  c[1].w1 = c[1].w2 = 2;
+  c[1].w3 = c[1].w4 = 6;
+  c[3].tag = NB_CMD_POP_CLIP;
+  auto &a = p.quads[0], &b = p.quads[1];
+  a.w = a.h = 64;
+  a.fill_rgba = 0xff0000ff;
+  b.w = b.h = 6;
+  b.fill_rgba = 0x80ff0000;
+  assert(!nb_host_offscreen_create(app, -1, 2));
+  int64_t t = nb_host_offscreen_create(app, 64, 64);
+  assert(t);
+  auto send = [&] { return nb_host_offscreen_submit(t, reinterpret_cast<uint8_t *>(&p), sizeof(p)); };
+  auto at = [&](int x, int y) { return nb_host_offscreen_read_pixel(t, x, y); };
+  uint32_t bytes[64*64];
+  auto read = [&](int cap) {
+    return nb_host_offscreen_read_rgba(t, reinterpret_cast<uint8_t *>(bytes), cap);
+  };
+  assert(!read(sizeof(bytes)));
+  assert(send() == NB_SUBMIT_ACCEPTED && nb_test_damage(t) == 4096);
+  uint32_t mix = at(2, 2);
+  assert(std::abs(int(mix & 255) - 187) <= 1 && std::abs(int((mix >> 16) & 255) - 188) <= 1);
+  assert(at(2, 1) == a.fill_rgba && at(1, 2) == a.fill_rgba);
+  assert(!read(sizeof(bytes) - 1) && read(sizeof(bytes)) == sizeof(bytes));
+  assert(bytes[2 * 64 + 2] == mix && bytes[62 * 64 + 2] == a.fill_rgba);
+  assert(send() == NB_SUBMIT_ACCEPTED && !nb_test_damage(t));
+  b.x = 4;
+  assert(send() == NB_SUBMIT_ACCEPTED && nb_test_damage(t) == 96);
+  assert(at(2, 2) == a.fill_rgba && at(7, 3) == mix && at(8, 3) == a.fill_rgba);
+  ++h.total_bytes;
+  assert(send() == NB_SUBMIT_RETRY && at(7, 3) == mix);
+  --h.total_bytes;
+  --h.viewport_w_px;
+  assert(send() == NB_SUBMIT_NEED_FULL && at(7, 3) == mix);
+  ++h.viewport_w_px;
+  nb_test_lose_device(app);
+  assert(!read(sizeof(bytes)));
+  assert(send() == NB_SUBMIT_ACCEPTED && nb_test_damage(t) == 4096 && at(7, 3) == mix);
+  nb_host_offscreen_destroy(t);
+}
+
+int main() {
+  int64_t app = nb_host_app_create();
+  assert(app);
+  std::printf("%s · %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+  assert(nb_host_app_caps(app) == NB_CAP_NONE);
+  basic(app);
+  nb_host_app_destroy(app);
+  puts("LINUX_RENDER_PASS");
+}

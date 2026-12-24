@@ -1,0 +1,305 @@
+#include "nb_linux.h"
+#include "../../common/nb_damage.h"
+#include "../../common/nb_packet.h"
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
+#include <cstdio>
+#include <memory>
+
+namespace {
+#include "nb_glsl.h"
+using namespace nb_packet;
+using nb_damage::Rect;
+
+constexpr uint32_t caps = NB_CAP_NONE;
+
+GLuint program(const char *vs, const char *fs) {
+  GLuint id = glCreateProgram();
+  for (GLenum stage : {GL_VERTEX_SHADER, GL_FRAGMENT_SHADER}) {
+    GLuint shader = glCreateShader(stage);
+    glShaderSource(shader, 1, stage == GL_VERTEX_SHADER ? &vs : &fs, nullptr);
+    glCompileShader(shader);
+    GLint ok = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+      char message[2048]{};
+      glGetShaderInfoLog(shader, sizeof(message), nullptr, message);
+      std::fprintf(stderr, "NativeBit shader: %s\n", message);
+      glDeleteShader(shader);
+      glDeleteProgram(id);
+      return 0;
+    }
+    glAttachShader(id, shader);
+    glDeleteShader(shader);
+  }
+  glLinkProgram(id);
+  GLint ok = 0;
+  glGetProgramiv(id, GL_LINK_STATUS, &ok);
+  if (ok) return id;
+  char message[2048]{};
+  glGetProgramInfoLog(id, sizeof(message), nullptr, message);
+  std::fprintf(stderr, "NativeBit link: %s\n", message);
+  glDeleteProgram(id);
+  return 0;
+}
+
+struct Device {
+  EGLDisplay display = EGL_NO_DISPLAY;
+  EGLContext context = EGL_NO_CONTEXT;
+  GLuint shader = 0;
+  unsigned generation = 0;
+  bool lost = false;
+
+  void drop() {
+    if (!context) return;
+    if (eglGetCurrentContext() == context)
+      eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(display, context);
+    context = EGL_NO_CONTEXT;
+    shader = 0;
+  }
+
+  ~Device() {
+    drop();
+    if (display) eglTerminate(display);
+  }
+
+  bool current() {
+    if (lost) {
+      drop();
+      lost = false;
+    }
+    if (!display) {
+      display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
+      if (!display || !eglInitialize(display, nullptr, nullptr)) return false;
+    }
+    if (!context) {
+      const EGLint config[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE,
+                               EGL_PBUFFER_BIT, EGL_NONE};
+      EGLConfig chosen;
+      EGLint count = 0;
+      const EGLint attrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+      if (!eglBindAPI(EGL_OPENGL_ES_API) ||
+          !eglChooseConfig(display, config, &chosen, 1, &count) || !count) return false;
+      context = eglCreateContext(display, chosen, EGL_NO_CONTEXT, attrs);
+      if (!context) return false;
+      ++generation;
+    }
+    if (eglGetCurrentContext() != context &&
+        !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context)) {
+      lost = true;
+      return false;
+    }
+    if (!shader) shader = program(vertex, fragment);
+    return shader != 0;
+  }
+
+  GLint uniform(const char *name) const { return glGetUniformLocation(shader, name); }
+};
+
+struct App {
+  Device device;
+};
+
+struct Buffer {
+  GLuint texture = 0, fbo = 0;
+
+  void release() {
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &texture);
+    *this = {};
+  }
+
+  bool allocate(int w, int h) {
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_SRGB8_ALPHA8, w, h);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    if (glGetError() == GL_NO_ERROR &&
+        glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) return true;
+    release();
+    return false;
+  }
+};
+
+struct Target {
+  Device &gpu;
+  int w, h;
+  unsigned generation = 0;
+  Buffer image{};
+  bool accepted = false;
+  nb_damage::Frame previous{};
+  uint64_t painted = 0;
+
+  ~Target() {
+    if (gpu.current() && generation == gpu.generation) image.release();
+  }
+
+  bool ready() {
+    if (!gpu.current()) return false;
+    if (generation != gpu.generation) {
+      image = {};
+      accepted = false;
+      previous = {};
+      generation = gpu.generation;
+    }
+    if (!image.fbo && !image.allocate(w, h)) return false;
+    glBindFramebuffer(GL_FRAMEBUFFER, image.fbo);
+    return true;
+  }
+
+  int submit(const Packet &p);
+};
+
+Rect intersect(Rect r, NbCmdWire c) {
+  auto x = int32_t(c.w1), y = int32_t(c.w2);
+  return {std::clamp(x, r.left, r.right), std::clamp(y, r.top, r.bottom),
+          int(std::clamp<int64_t>(int64_t(x) + std::max(0, int32_t(c.w3)), r.left, r.right)),
+          int(std::clamp<int64_t>(int64_t(y) + std::max(0, int32_t(c.w4)), r.top, r.bottom))};
+}
+
+void scissor(Rect r) {
+  glScissor(r.left, r.top, r.right - r.left, r.bottom - r.top);
+}
+
+void clear(uint32_t rgba) {
+  float a = float(rgba >> 24) / 255;
+  auto channel = [=](unsigned n) {
+    float v = float((rgba >> n) & 255) / 255;
+    return a * (v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f));
+  };
+  glClearColor(channel(0), channel(8), channel(16), a);
+  glClear(GL_COLOR_BUFFER_BIT);
+}
+
+void draw(Device &gpu, const NbQuad &q) {
+  if (q.w <= 0 || q.h <= 0) return;
+  glUniform4f(gpu.uniform("rect"), q.x, q.y, q.w, q.h);
+  glUniform4f(gpu.uniform("radii"), q.r_tl, q.r_tr, q.r_br, q.r_bl);
+  glUniform3ui(gpu.uniform("colors"), q.fill_rgba, q.border_rgba, q.shadow_rgba);
+  glUniform1f(gpu.uniform("lineWidth"), std::max(q.border_width, 0.f));
+  glUniform4f(gpu.uniform("shade"), q.shadow_offset_x, q.shadow_offset_y, q.shadow_blur, 0);
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+int Target::submit(const Packet &p) {
+  const auto &h0 = p.header;
+  if (h0.viewport_w_px != unsigned(w) || h0.viewport_h_px != unsigned(h)) return NB_SUBMIT_NEED_FULL;
+  if (p.sidecar.required_caps & ~caps) return NB_SUBMIT_UNSUPPORTED_FEATURE;
+  if (!ready()) return NB_SUBMIT_RETRY;
+  nb_damage::Frame next;
+  next.header = h0;
+  bool partial = nb_damage::bounded(h0);
+  for (unsigned i = 0; i < h0.cmd_count; ++i) {
+    auto cmd = record<NbCmdWire>(p.commands, i);
+    if (cmd.tag == NB_CMD_DRAW_SHAPE) return NB_SUBMIT_NEED_RESHAPE;
+    if (partial) next.commands.push_back(cmd);
+  }
+  Rect region = next.viewport();
+  if (partial) {
+    next.quads.resize(h0.quad_count);
+    if (h0.quad_count) std::memcpy(next.quads.data(), p.quads, h0.quad_count * sizeof(NbQuad));
+    partial = nb_damage::eligible(next);
+    if (partial && previous.header.flags) region = nb_damage::plan(previous, next);
+  }
+  painted = region.area();
+  if (!painted) return NB_SUBMIT_ACCEPTED;
+  glViewport(0, 0, w, h);
+  glDisable(GL_DITHER);
+  glEnable(GL_SCISSOR_TEST);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glUseProgram(gpu.shader);
+  glUniform2f(gpu.uniform("viewport"), float(w), float(h));
+  Rect stack[kMaxClipDepth + 1]{region};
+  size_t depth = 0;
+  scissor(region);
+  if ((h0.flags & 1) || !accepted) clear(h0.flags & 1 ? h0.clear_rgba : 0);
+  for (unsigned i = 0; i < h0.cmd_count; ++i) {
+    auto c = record<NbCmdWire>(p.commands, i);
+    if (c.tag == NB_CMD_PUSH_CLIP) {
+      stack[depth + 1] = intersect(stack[depth], c);
+      scissor(stack[++depth]);
+    } else if (c.tag == NB_CMD_POP_CLIP) {
+      scissor(stack[--depth]);
+    } else if (stack[depth].area()) {
+      for (unsigned j = 0; j < c.w2; ++j) draw(gpu, record<NbQuad>(p.quads, c.w1 + j));
+    }
+  }
+  if (glGetError() != GL_NO_ERROR) {
+    gpu.lost = true;
+    return NB_SUBMIT_RETRY;
+  }
+  previous = partial ? std::move(next) : nb_damage::Frame{};
+  accepted = true;
+  return NB_SUBMIT_ACCEPTED;
+}
+} // namespace
+
+int32_t nb_host_protocol_versions(uint32_t *out) {
+  if (!out) return 0;
+  uint32_t versions[] = {NB_FRAME_VERSION, NB_SIDECAR_VERSION, NB_EVENT_RING_VERSION,
+                         NB_DISPATCH_LEDGER_VERSION, NB_AX_VERSION, NB_WIRE_ABI_VERSION};
+  std::memcpy(out, versions, sizeof(versions));
+  return 1;
+}
+
+int64_t nb_host_app_create() {
+  std::unique_ptr<App> app(new (std::nothrow) App);
+  return app && app->device.current() ? reinterpret_cast<int64_t>(app.release()) : 0;
+}
+
+void nb_host_app_destroy(int64_t app) { delete reinterpret_cast<App *>(app); }
+uint32_t nb_host_app_caps(int64_t app) { return app ? caps : 0; }
+uint32_t nb_host_shell_caps(int64_t) { return NB_SHELLCAP_NONE; }
+uint32_t nb_host_primary_mod(int64_t) { return NB_MOD_CTRL; }
+
+int64_t nb_host_offscreen_create(int64_t handle, int32_t w, int32_t h) {
+  if (!handle || !good_dimensions(w, h)) return 0;
+  auto &gpu = reinterpret_cast<App *>(handle)->device;
+  std::unique_ptr<Target> t(new (std::nothrow) Target{gpu, w, h});
+  return t && t->ready() ? reinterpret_cast<int64_t>(t.release()) : 0;
+}
+
+void nb_host_offscreen_destroy(int64_t target) { delete reinterpret_cast<Target *>(target); }
+
+int32_t nb_host_offscreen_submit_ext(int64_t handle, const uint8_t *base, int32_t n,
+                                     const uint8_t *extra, int32_t len) {
+  if (!handle) return NB_SUBMIT_RETRY;
+  Packet p;
+  int status = validate(base, n, extra, len, p);
+  if (status != NB_SUBMIT_ACCEPTED) return status;
+  try {
+    return reinterpret_cast<Target *>(handle)->submit(p);
+  } catch (const std::bad_alloc &) {
+    return NB_SUBMIT_RETRY;
+  }
+}
+
+int32_t nb_host_offscreen_submit(int64_t handle, const uint8_t *base, int32_t n) {
+  return nb_host_offscreen_submit_ext(handle, base, n, nullptr, 0);
+}
+
+int32_t nb_host_offscreen_read_rgba(int64_t handle, uint8_t *out, int32_t cap) {
+  auto *t = reinterpret_cast<Target *>(handle);
+  if (!t || !out || cap < t->w * t->h * 4 || !t->ready() || !t->accepted) return 0;
+  glReadPixels(0, 0, t->w, t->h, GL_RGBA, GL_UNSIGNED_BYTE, out);
+  return glGetError() == GL_NO_ERROR ? t->w * t->h * 4 : 0;
+}
+
+uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
+  auto *t = reinterpret_cast<Target *>(handle);
+  if (!t || x < 0 || y < 0 || x >= t->w || y >= t->h || !t->ready() || !t->accepted) return 0;
+  uint32_t pixel = 0;
+  glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &pixel);
+  return glGetError() == GL_NO_ERROR ? pixel : 0;
+}
+
+#ifdef NB_LINUX_TEST
+void nb_test_lose_device(int64_t app) { reinterpret_cast<App *>(app)->device.lost = true; }
+uint64_t nb_test_damage(int64_t target) { return reinterpret_cast<Target *>(target)->painted; }
+#endif

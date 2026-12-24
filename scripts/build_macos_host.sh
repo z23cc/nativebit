@@ -103,7 +103,7 @@ objs_for() {
 for src in "${SHARED_SRCS[@]}" "${MACOS_SRCS[@]}"; do
   flags=("${FLAGS[@]}")
   case "$src" in
-    */nb_notify.m|*/nb_secrets.m|*/nb_machine.m|*/nb_preview.m) flags+=(-fmodules "-fmodules-cache-path=$OUT/modules") ;;
+    */nb_window_macos.m|*/nb_notify.m|*/nb_secrets.m|*/nb_machine.m|*/nb_preview.m) flags+=(-fmodules "-fmodules-cache-path=$OUT/modules") ;;
     */nb_files.m|*/nb_process.m) flags+=(-x objective-c++ -std=c++17 -fcxx-modules -fmodules "-fmodules-cache-path=$OUT/modules") ;;
   esac
   /usr/bin/clang "${flags[@]}" -c "${src}" -o "${OUT}/$(basename "${src}" .m).o"
@@ -129,6 +129,7 @@ if [[ "${BUILD_TESTS}" -eq 1 ]]; then
     -o "${OUT}/test_apple_shared_smoke"
   /usr/bin/clang "${FLAGS[@]}" -I. platform/macos/native/tests/test_video.m \
     "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -o "${OUT}/test_video"
+  FLAGS+=(-fmodules "-fmodules-cache-path=$OUT/modules")
   /usr/bin/clang "${FLAGS[@]}" -I. platform/macos/native/tests/test_views.m \
     "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -o "${OUT}/test_views"
   # The macOS shell suites #include nb_window_macos.m directly, so link every other object.

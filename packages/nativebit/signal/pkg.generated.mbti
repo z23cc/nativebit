@@ -18,6 +18,8 @@ pub let host_edit_bits : Int32
 
 pub let image_default_side : Int32
 
+pub fn key_position(String) -> UInt32?
+
 pub let max_clip_html : Int32
 
 pub fn mount_lazy_list(Scope, NodeHandle, UInt64, Scroll, () -> Int32, item_pt~ : Double, vertical? : Bool, measured? : Bool, headers? : () -> Array[Int32], row_items? : Bool, (Scope, NodeHandle, Int32) -> Unit) -> LazyListHandle
@@ -515,7 +517,9 @@ pub(all) struct KeyInput {
   ime_session : UInt32
 }
 pub fn KeyInput::chord(UInt32, Char, key_code? : UInt32) -> Self
+pub fn KeyInput::code(Self) -> String
 pub fn KeyInput::key(UInt32, mods? : UInt32, chars? : String) -> Self
+pub fn KeyInput::logical(Self) -> String
 pub fn KeyInput::selector(UInt32, mods? : UInt32) -> Self
 pub fn KeyInput::text(String) -> Self
 

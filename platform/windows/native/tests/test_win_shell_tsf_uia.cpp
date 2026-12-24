@@ -2613,9 +2613,16 @@ void test_lone_alt(int64_t app, HWND hwnd) {
   const auto press = [&](bool right, bool chord, UINT wheel = 0U) {
     keys[VK_MENU] = 0x80;
     CHECK(SetKeyboardState(keys));
-    const WORD ext = right ? KF_EXTENDED : 0;
+    const WORD ext = static_cast<WORD>((right ? KF_EXTENDED : 0) | 0x38);
     SendMessageW(hwnd, WM_SYSKEYDOWN, VK_MENU, MAKELPARAM(1, ext));
-    if (chord) SendMessageW(hwnd, WM_SYSKEYDOWN, VK_SHIFT, 1);
+    const auto down = poll_all(app);
+    CHECK(down.size() == 1 && down[0].recs[0].phase == 0 &&
+          down[0].recs[0].keycode == (right ? 61U : 58U));
+    if (chord) {
+      SendMessageW(hwnd, WM_SYSKEYDOWN, VK_SHIFT, MAKELPARAM(1, 0x36));
+      const auto shift = poll_all(app);
+      CHECK(shift.size() == 1 && shift[0].recs[0].keycode == 60U);
+    }
     if (wheel) SendMessageW(hwnd, wheel, MAKEWPARAM(0, WHEEL_DELTA), 0);
     keys[VK_MENU] = 0;
     CHECK(SetKeyboardState(keys));
@@ -2630,6 +2637,8 @@ void test_lone_alt(int64_t app, HWND hwnd) {
   press(false, false);
   keys[VK_LBUTTON] = 0;
   press(true, false);
+  const auto right_up = poll_all(app);
+  CHECK(right_up.size() == 1 && right_up[0].recs[0].keycode == 61U && right_up[0].recs[0].phase == 1);
   press(false, true);
   CHECK(poll_all(app).empty());
   press(false, false);

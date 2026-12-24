@@ -132,9 +132,10 @@ export function createInput(canvas, send, {
     return [event.clientX - rect.left, event.clientY - rect.top];
   }
 
+  const focusTarget = () => field ?? (active && textarea ? textarea : canvas);
   function focus() {
     moving = true;
-    try { (field ?? (active && textarea ? textarea : canvas)).focus({ preventScroll: true }); }
+    try { focusTarget().focus({ preventScroll: true }); }
     finally { moving = false; }
   }
 
@@ -161,7 +162,7 @@ export function createInput(canvas, send, {
     if (left) return;
     if (focused === canvas || (textarea && focused === textarea) || (old && focused === old) ||
         (moved && field && mirrored.owns(focused))) {
-      if (focused !== (field ?? (active && textarea ? textarea : canvas))) focus();
+      if (focused !== focusTarget()) focus();
     }
   }
 
@@ -402,46 +403,38 @@ export function createInput(canvas, send, {
   // `target` is the node ({ lo, hi }) a key is for; without one it goes to the runtime's focus.
   function sendKey(event, phase, target) {
     let mods = modifiers(event);
-    const composing = Boolean(composition || event.isComposing || event.keyCode === 229 ||
-      event.key === "Process");
+    const { key } = event;
+    const composing = !!(composition || event.isComposing || event.keyCode === 229 || key === "Process");
     // Synthetic key events, as an assistive technology sends them, can lack `code`.
-    const code = event.code || (event.key === " " ? "Space" : event.key);
+    const code = event.code || (key === " " ? "Space" : key);
     const vk = keyCode(code);
-    let unmodified = typeof event.key === "string" && [...event.key].length === 1 ? event.key : "";
+    let unmodified = key && [...key].length === 1 ? key : "";
     // With scriptKeymap, AltGraph (Ctrl+Alt on Windows layouts) typing a
     // character is text, never a chord: it goes in as the character, without
     // Ctrl or Alt, and the browser types it.
-    const altGraphText = scriptKeymap && unmodified !== "" && !event.metaKey &&
-      Boolean(event.getModifierState?.("AltGraph"));
-    if (altGraphText) {
-      mods &= ~6;
-    } else if ((mods & 10) && (/^Key[A-Z]$/.test(event.code) ||
-      (scriptKeymap && /^Digit[0-9]$/.test(event.code)))) {
-      // A chord names its physical letter (and, with scriptKeymap, digit), as
-      // macOS reports it under Command: Shift must not turn Mod+Shift+1 into
-      // Mod+Shift+!.
-      unmodified = event.code.slice(-1).toLowerCase();
+    const altGraph = event.getModifierState?.("AltGraph");
+    if (scriptKeymap && unmodified && !event.metaKey && altGraph) mods &= ~6;
+    else if (mods & 10) {
+      unmodified = scriptKeymap && event.shiftKey && code.startsWith("Digit")
+        ? code.slice(-1) : unmodified.toLowerCase();
     }
     // Older entries and a Signal Retry cannot publish focus synchronously.
     // Keep a plain character in the ordered key queue, exactly once. IME,
     // dead keys, AltGr and shortcuts must retain their browser text path.
     const inline = pendingFocus && phase !== 1 && !composing && event.cancelable &&
-      !event.ctrlKey && !event.altKey && !event.metaKey && !event.getModifierState?.("AltGraph") &&
-      event.key?.length === 1;
+      !(mods & 14) && !altGraph &&
+      key?.length === 1;
     const tier = push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, phase, Number(composing),
-      unmodified, inline ? event.key : "", ...(target ? [target.lo, target.hi] : []));
+      unmodified, inline ? key : "", ...(target ? [target.lo, target.hi] : []));
     if (inline && tier !== UNHANDLED_TIER) event.preventDefault();
-    barePaste = phase !== 1 && code === "KeyV" && event.shiftKey &&
-      (event.metaKey || event.ctrlKey);
+    const shortcut = unmodified > "\x7f" && code.startsWith("Key")
+      ? code.slice(-1).toLowerCase() : unmodified;
+    barePaste = !!(mods & 10) && !!(mods & 1) && phase !== 1 && shortcut === "v";
 
     if (phase === 1 || composing) return;
     // The app's keymap took the key, or will once the frame in flight
     // settles: the browser must not act on it too.
-    if (tier === KEYMAP_TIER || tier === QUEUED_KEYMAP_TIER) {
-      event.preventDefault();
-      return;
-    }
-    if (code === "Tab") {
+    if (tier === KEYMAP_TIER || tier === QUEUED_KEYMAP_TIER || code === "Tab") {
       if (tier !== UNHANDLED_TIER) event.preventDefault();
       return;
     }
@@ -456,9 +449,9 @@ export function createInput(canvas, send, {
     // being edited here that is only a function key; any other would edit the browser's copy.
     const editing = active && !target;
     if (tier === UNHANDLED_TIER && (!editing || /^F\d+$/.test(code))) return;
-    const shortcut = (mods & 10) && !event.getModifierState?.("AltGraph");
-    if (shortcut && /^[ackxyz]$/i.test(unmodified)) event.preventDefault();
-    if (code === "Space" ? !editing : vk >= 0 || (secret() && unmodified)) event.preventDefault();
+    if (code === "Space" ? !editing : unmodified
+      ? secret() || ((mods & 10) && !altGraph && /^[ackxyz]$/.test(shortcut))
+      : vk >= 0 && key !== "Dead") event.preventDefault();
   }
 
   // A key can take the focus from its field, and then comes past the mirror as a key of any node.
@@ -511,8 +504,7 @@ export function createInput(canvas, send, {
     const mac = /Mac|iPhone|iPad|iPod/.test(nav?.platform ?? "");
     const mods = (word ? (mac ? 4 : 2) : 0) |
       (history ? (mac ? 8 : 2) : 0) | (event.inputType === "historyRedo" ? 1 : 0);
-    const vk = keyCode(code);
-    push(KEY, vk >= 0 ? vk : UNKNOWN_KEY, mods, 0, 0, history ? "z" : "", "");
+    push(KEY, keyCode(code), mods, 0, 0, history ? "z" : "", "");
     return true;
   }
 
@@ -647,10 +639,6 @@ export function createInput(canvas, send, {
     const focused = document.activeElement;
     if (focused === canvas || (textarea && focused === textarea) || (field && focused === field)) paste(event);
   }, true);
-  if (typeof view.addEventListener === "function") {
-    on(view, "resize", positionIme);
-    on(view, "scroll", positionIme, true);
-  }
 
   let hovered = false, outside = false;
   function leave() {
@@ -662,6 +650,8 @@ export function createInput(canvas, send, {
   }
 
   if (view.addEventListener && document.addEventListener) {
+    on(view, "resize", positionIme);
+    on(view, "scroll", positionIme, true);
     const owns = el => el === canvas || (textarea && el === textarea) || mirror?.contains(el);
     let focused = Boolean(owns(document.activeElement)), blurred = false;
     function updateFocus(next) {
@@ -709,8 +699,9 @@ export function createInput(canvas, send, {
     pointer = { id: event.pointerId, seq: nextSeq, button, touch, deferDown: touch && active,
       initialX: x, initialY: y, x, y, scrolling: false };
     if (!touch) { hovered = true; outside = false; if (!nativeFocused?.()) focus(); }
-    if ((plane ?? canvas).hasPointerCapture?.(event.pointerId) !== true) {
-      try { (plane ?? canvas).setPointerCapture?.(event.pointerId); } catch {}
+    const target = plane ?? canvas;
+    if (!target.hasPointerCapture?.(pointer.id)) {
+      try { target.setPointerCapture?.(pointer.id); } catch {}
     }
     if (!pointer.deferDown) push(POINTER, x, y, 0, button, modifiers(event), pointer.seq);
   }
@@ -718,12 +709,11 @@ export function createInput(canvas, send, {
   function pointerMove(event) {
     const [x, y] = point(event);
     const mods = modifiers(event);
-    if (event.pointerType !== "touch") hovered = true;
-    if (!pointer) {
-      if (event.pointerType !== "touch") push(POINTER, x, y, 1, 0, mods, 0);
-      return;
+    if (event.pointerType !== "touch") {
+      hovered = true;
+      if (!pointer) push(POINTER, x, y, 1, 0, mods, 0);
     }
-    if (pointer.id !== event.pointerId) return;
+    if (!pointer || pointer.id !== event.pointerId) return;
     if (pointer.touch && !pointer.scrolling &&
         Math.hypot(x - pointer.initialX, y - pointer.initialY) >= TOUCH_SLOP_PT) {
       pointer.scrolling = true;
@@ -740,10 +730,11 @@ export function createInput(canvas, send, {
   }
 
   function finishPointer(event, cancelled) {
-    if (pointer?.id !== event.pointerId) return;
+    if (!pointer || pointer.id !== event.pointerId) return;
     const ended = pointer;
     pointer = null;
-    const [x, y] = point(event);
+    const rect = canvas.getBoundingClientRect();
+    const [x, y] = point(event, rect);
     const mods = modifiers(event);
     if (ended.scrolling) {
       push(SCROLL, ended.initialX, ended.initialY, 0, 0, 1, cancelled ? 5 : 4, 0, mods);
@@ -753,10 +744,7 @@ export function createInput(canvas, send, {
       push(POINTER, x, y, cancelled ? 3 : 2, ended.button, mods, ended.seq);
     }
     if (ended.touch) push(POINTER, -1, -1, 1, ended.button, mods, ended.seq);
-    else {
-      const rect = canvas.getBoundingClientRect();
-      if (outside || x < 0 || y < 0 || x >= rect.width || y >= rect.height) leave();
-    }
+    else if (outside || x < 0 || y < 0 || x >= rect.width || y >= rect.height) leave();
   }
 
   function bindPointers(target) {
@@ -764,8 +752,9 @@ export function createInput(canvas, send, {
     on(target, "pointerdown", pointerDown);
     on(target, "pointermove", pointerMove);
     on(target, "pointerup", event => finishPointer(event, false));
-    on(target, "pointercancel", event => finishPointer(event, true));
-    on(target, "lostpointercapture", event => finishPointer(event, true));
+    const cancel = event => finishPointer(event, true);
+    on(target, "pointercancel", cancel);
+    on(target, "lostpointercapture", cancel);
     on(target, "pointerleave", event => {
       if (event.pointerType !== "touch") leave();
     });
@@ -780,7 +769,7 @@ export function createInput(canvas, send, {
         const scale = event.scale;
         if (!Number.isFinite(scale) || scale <= 0) return;
         if (type === "gesturechange" && last && scale !== last) {
-          const [x, y] = point(event, canvas.getBoundingClientRect());
+          const [x, y] = point(event);
           push(SCROLL, x, y, 0, -100 * Math.log(scale / last), 1, 0, 0, 2);
         }
         last = scale;
@@ -794,9 +783,8 @@ export function createInput(canvas, send, {
     const rect = canvas.getBoundingClientRect();
     const [x, y] = point(event, rect);
     const mode = event.deltaMode;
-    const scaleX = mode === 1 ? 32 : mode === 2 ? rect.width : 1;
-    const scaleY = mode === 1 ? 32 : mode === 2 ? rect.height : 1;
-    if (push(SCROLL, x, y, event.deltaX * scaleX, event.deltaY * scaleY, mode === 0 ? 1 : 0,
+    const scale = size => mode === 1 ? 32 : mode === 2 ? size : 1;
+    if (push(SCROLL, x, y, event.deltaX * scale(rect.width), event.deltaY * scale(rect.height), mode === 0 ? 1 : 0,
       0, 0, modifiers(event)) !== 0) event.preventDefault();
   }
 

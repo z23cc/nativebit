@@ -387,3 +387,9 @@ function setup(context) {
 在节点上注册 `driver.on_rotate(node, e => ...)`、`on_pressure` 或 `on_pinch`。接受 Began（返回 true）后，Changed、Ended 或 Cancelled 仍交给该节点。中心 x、y 是节点内的点，缩放不影响逆时针为正的增量角度 degrees、压力所在档 stage 和档内的 pressure（0 到 1）。旋转和压力只在 macOS 设备提供时发送。
 
 Windows 支持时让系统处理[触控板 WM_POINTER](https://learn.microsoft.com/en-us/windows/win32/input-precisiontouchpad/registertouchpadcapable)，把明确标为触控板的缩放滚轮转换为捏合。没有来源信息的 Windows 和浏览器仍沿用 Ctrl + 滚轮，无法可靠区分两者，缺少阶段时每个样本是一组完整手势。
+
+## 键位和键义
+
+`KeyInput.code()` 给出 [W3C 键位](https://www.w3.org/TR/uievents-code/)（如 KeyZ、ShiftRight、Numpad0），未知为 Unidentified。`logical()` 给出宿主报告的字符，可能为空，输入法提交另走文本通道。`repeat` 标记长按。手写记录不需加字段，0 是 KeyA，未知请用 0x100U。
+
+位置绑定用 `@engine.chord_key(mods, @signal.key_position("KeyZ").unwrap())`。快捷键先试布局对应的 `chord_char`，西里尔等非 ASCII 字母可回退到位置上的拉丁字母，数字行可回退到数字，最后才试位置绑定。德国布局的 Y 和 Z 按实际字母处理。录制器只收原键。Web 的 key 受 Shift 影响；Windows 通过扫描码和扩展位认键位，读取布局时保留死键状态。

@@ -201,6 +201,8 @@ pub let key_flag_composing_before : UInt32
 
 pub let key_flag_synthetic_ime_only : UInt32
 
+pub fn latin_chord(UInt32, UInt32) -> UInt32
+
 pub let layer_flag_dismiss_outside : UInt32
 
 pub let layer_flag_exiting : UInt32

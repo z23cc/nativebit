@@ -1,4 +1,6 @@
 #import "nb_internal.h"
+@import Carbon;
+#import <IOKit/hidsystem/IOLLEvent.h>
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
@@ -1688,6 +1690,17 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
   NSString *raw = (translated != nil && translated.length > 0U)
                       ? translated
                       : event.charactersIgnoringModifiers;
+  if (raw && !raw.length && event.keyCode < 48) {
+    TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+    if (source) {
+      CFDataRef data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+      UniChar out[8]; UInt32 dead = 0; UniCharCount count = 0;
+      if (data && UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(data), event.keyCode,
+          kUCKeyActionDown, 0, LMGetKbdType(), 0, &dead, 8, &count, out) == noErr && !dead)
+        raw = [NSString stringWithCharacters:out length:count];
+      CFRelease(source);
+    }
+  }
   return nb_truncate_unmod_u16(raw);
 }
 
@@ -1750,6 +1763,17 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
         ctx.app, ctx.windowId, nb_host_now_ns(), (uint32_t)event.keyCode, mods,
         kphase, 0U, 0U, 0ULL, wire_chars, nil);
   }
+}
+
+- (void)flagsChanged:(NSEvent *)event {
+  static const NSUInteger masks[] = {NX_DEVICERCMDKEYMASK, NX_DEVICELCMDKEYMASK,
+      NX_DEVICELSHIFTKEYMASK, NSEventModifierFlagCapsLock, NX_DEVICELALTKEYMASK,
+      NX_DEVICELCTLKEYMASK, NX_DEVICERSHIFTKEYMASK, NX_DEVICERALTKEYMASK, NX_DEVICERCTLKEYMASK};
+  NbWindowContext *ctx = self.winCtx;
+  unsigned key = event.keyCode;
+  if (!ctx.app || key < 54 || key > 62) return;
+  nb_event_append_key(ctx.app, ctx.windowId, nb_host_now_ns(), key,
+      nb_modifiers_from_ns(event.modifierFlags), !(event.modifierFlags & masks[key-54]), 0, @"");
 }
 
 - (void)keyUp:(NSEvent *)event {

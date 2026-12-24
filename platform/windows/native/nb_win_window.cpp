@@ -10,6 +10,7 @@
 #endif
 
 #include "nb_win_views.h"
+#include "nb_positions.h"
 
 #include <dwmapi.h>
 #include <objbase.h>
@@ -235,17 +236,7 @@ HCURSOR nb_cursor_for_kind(int32_t k) {
   return LoadCursorW(nullptr, MAKEINTRESOURCEW(id));
 }
 
-bool nb_is_modifier_vk(uint32_t vk) {
-  switch (vk) {
-    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
-    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
-    case VK_MENU: case VK_LMENU: case VK_RMENU:
-    case VK_LWIN: case VK_RWIN: case VK_CAPITAL:
-      return true;
-    default:
-      return false;
-  }
-}
+
 
 // Maps editing/navigation keys onto the frozen NSStandardKeyBindings selector codes.
 size_t nb_selectors_for_key(uint32_t vk, uint16_t mods, uint32_t *out) {
@@ -293,8 +284,10 @@ void nb_encode_key(
     const uint16_t *chars,
     size_t nchars,
     const uint16_t *unmod,
-    size_t nunmod) {
-  const uint32_t keycode = nb_win_translate_vk(vk, extended);
+    size_t nunmod, UINT scan = 0) {
+  const auto index = scan | (extended << 8);
+  const uint32_t keycode = !scan ? nb_win_translate_vk(vk, extended) :
+      vk == VK_PAUSE ? 130U : index < std::size(nb_position) ? nb_position[index] : 256U;
   uint32_t sels[1] = {0U};
   size_t nsel = 0U;
   std::vector<uint16_t> text;
@@ -314,7 +307,7 @@ void nb_encode_key(
     }
   }
   std::vector<uint16_t> derived;
-  if (unmod == nullptr || nunmod == 0U) {
+  if (!scan && (unmod == nullptr || nunmod == 0U)) {
     nb_derive_unmod(vk, derived);
     unmod = derived.data();
     nunmod = derived.size();
@@ -577,9 +570,8 @@ void nb_key_message(NbWinWindowContext *win, UINT msg, WPARAM wp, LPARAM lp) {
       // Option key up in the shared virtual-key space, with no text or selectors.
       nb_win_tsf_emit_key(win, 0x3AU, 0U, 1U, nullptr, 0U, nullptr, 0U, nullptr, 0U);
     }
-    return;
+    if (!down) return;
   }
-  if (nb_is_modifier_vk(vk)) return;
   const uint32_t ext = (static_cast<uint32_t>(lp) >> 24) & 1U;
   const uint16_t mods = nb_current_mods();
   std::vector<uint16_t> chars;
@@ -600,13 +592,13 @@ void nb_key_message(NbWinWindowContext *win, UINT msg, WPARAM wp, LPARAM lp) {
   // 0x4: do not mutate the kernel keyboard state (dead keys stay intact).
   int n = ToUnicodeEx(static_cast<UINT>(vk), scan, state, buf, 8, 0x4U, GetKeyboardLayout(0));
   std::vector<uint16_t> unmod;
-  if (n < 0) n = 1;
+  if (n < 0) n = 0;
   for (int i = 0; i < n && i < 8; i++) unmod.push_back(static_cast<uint16_t>(buf[i]));
   const bool repeat = ((static_cast<uint32_t>(lp) >> 30) & 1U) != 0U;
   const uint8_t phase = down ? (repeat ? 2U : 0U) : 1U;
   nb_encode_key(
       win, vk, ext, mods, phase, chars.data(), chars.size(), unmod.empty() ? nullptr : unmod.data(),
-      unmod.size());
+      unmod.size(), scan);
 }
 
 // --- WndProc ---------------------------------------------------------------------------------

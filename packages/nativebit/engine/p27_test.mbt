@@ -24,7 +24,7 @@ test "p27: normalize_chord, chord_char, chord_key & is_cancel_chord bit layout" 
   assert_eq(@engine.normalize_chord(40U, @engine.mod_meta, "k"), cmd_k)
   // CHAR and KEY namespaces never collide.
   assert_true(cmd_k != @engine.chord_key(@engine.mod_meta, 107U))
-  // Non-ASCII / empty / multi-char unmod_chars falls back to KEY(keycode).
+  // Empty / multi-char unmod_chars falls back to KEY(keycode).
   assert_eq(
     @engine.normalize_chord(12U, @engine.mod_meta, ""),
     @engine.chord_key(@engine.mod_meta, 12U),
@@ -35,7 +35,7 @@ test "p27: normalize_chord, chord_char, chord_key & is_cancel_chord bit layout" 
   )
   assert_eq(
     @engine.normalize_chord(12U, @engine.mod_meta, "й"),
-    @engine.chord_key(@engine.mod_meta, 12U),
+    @engine.chord_char(@engine.mod_meta, 'q'),
   )
   // Cancel chord: strictly unmodified Esc or exact meta + '.'; never Cmd+Shift+. or Shift+Esc.
   assert_true(@engine.is_cancel_chord(esc_chord))

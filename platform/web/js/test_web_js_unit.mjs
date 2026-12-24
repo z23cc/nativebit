@@ -1480,7 +1480,9 @@ function testImeRoutes() {
       dispatch(focusTarget, "keydown", { code: "ArrowLeft", key: "ArrowLeft", ctrlKey: true });
       assert.deepEqual(events.at(-1).slice(0, 5), ["key", 123, 2, 0, 0]);
       dispatch(focusTarget, "keydown", { code: "KeyN", key: "N", ctrlKey: true });
-      assert.deepEqual(events.at(-1), ["key", 256, 2, 0, 0, "n", ""]);
+      assert.deepEqual(events.at(-1), ["key", 45, 2, 0, 0, "n", ""]);
+      dispatch(focusTarget, "keydown", {code:"KeyZ", key:"y", ctrlKey:true});
+      assert.deepEqual(events.at(-1), ["key", 6, 2, 0, 0, "y", ""]);
     } finally {
       input.dispose();
     }
@@ -2856,6 +2858,17 @@ async function testRichClipboard() {
       return events.splice(0).filter(([name]) => name !== "key");
     };
     const both = { "text/plain": "a", "text/html": "<b>a</b>" };
+    for (const [code, layout, consumed] of [
+      ["Z", "Яζy", true], ["C", "сψ", true], ["X", "чχ", true], ["A", "фα", true],
+      ["Y", "z", true], ["Q", "a", true], ["A", "q", false],
+    ]) for (const letter of layout) {
+      assert.equal(!key("keydown", { code: "Key" + code, key: letter, ctrlKey: true }), consumed, letter);
+      assert.equal(events.at(-1)[5], letter.toLowerCase());
+    }
+    if (takes && !apple) for (const letter of ["М", "Ω"]) {
+      key("keydown", { key: letter, ctrlKey: true, shiftKey: true });
+      assert.deepEqual(paste(both), [["clip", "a", "<b>a</b>", 1]]);
+    }
     const plain = [["paste", "a"]];
     key("keydown", { metaKey: true });
     assert.deepEqual(paste(both), takes ? [["clip", "a", "<b>a</b>", 0]] : plain);

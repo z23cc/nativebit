@@ -619,7 +619,13 @@ test "secret replacements distinguish insertion, AX replacement and deletion at 
 
 ///|
 test "a Web modifier between strokes is consumed without finishing the sequence" {
-  for code in [0x100U, @engine.key_code_synthetic_ime] {
+  for
+    code in [
+      0x100U,
+      @engine.key_code_synthetic_ime,
+      @signal.key_position("ControlLeft").unwrap(),
+      @signal.key_position("ShiftRight").unwrap(),
+    ] {
     let (d, b, node) = field_fixture(initial="")
     let hits = []
     let ctrl = @engine.mod_ctrl

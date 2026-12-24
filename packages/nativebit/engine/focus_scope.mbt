@@ -292,27 +292,23 @@ fn is_function_keycode(kc : UInt32) -> Bool {
   kc == vk_backspace ||
   kc == vk_escape ||
   kc == vk_keypad_enter ||
-  kc == vk_f5 ||
-  kc == vk_f6 ||
-  kc == vk_f7 ||
-  kc == vk_f3 ||
-  kc == vk_f8 ||
-  kc == vk_f9 ||
+  (kc >= vk_f5 && kc <= vk_f9) ||
   kc == vk_f11 ||
   kc == vk_f10 ||
   kc == vk_f12 ||
-  kc == vk_home ||
-  kc == vk_page_up ||
-  kc == vk_forward_delete ||
-  kc == vk_f4 ||
-  kc == vk_end ||
-  kc == vk_f2 ||
-  kc == vk_page_down ||
-  kc == vk_f1 ||
-  kc == vk_left ||
-  kc == vk_right ||
-  kc == vk_down ||
-  kc == vk_up
+  (kc >= vk_home && kc <= vk_up)
+}
+
+///|
+/// US printable fallback for letter and digit positions, or zero.
+pub fn latin_chord(keycode : UInt32, mods : UInt32) -> UInt32 {
+  if keycode < 48U {
+    let base = LATIN[keycode.reinterpret_as_int()]
+    if base != 45 {
+      return (mods & 0xFU) | (chord_tag_char << 4) | (base.to_uint() << 8)
+    }
+  }
+  0U
 }
 
 ///|
@@ -329,29 +325,33 @@ pub fn normalize_chord(
     return 0U
   }
   let m = mods & 0xFU
-  if is_function_keycode(keycode) {
-    let nk = if keycode == vk_keypad_enter { vk_return } else { keycode }
-    return m | (chord_tag_key << 4) | (nk << 8)
-  }
-  if unmod_chars.length() == 1 {
+  if unmod_chars.length() == 1 && !is_function_keycode(keycode) {
     let cu = unmod_chars.code_unit_at(0).to_uint()
-    if cu >= 0x21U && cu <= 0x7EU {
-      let lower = if cu >= 0x41U && cu <= 0x5AU { cu + 32U } else { cu }
-      return m | (chord_tag_char << 4) | (lower << 8)
+    let c = if cu > 127U { latin_chord(keycode, m) } else { ascii_chord(m, cu) }
+    if c != 0U {
+      return c
     }
   }
-  m | (chord_tag_key << 4) | ((keycode & 0x00FFFFFFU) << 8)
+  let nk = if keycode == vk_keypad_enter {
+    vk_return
+  } else {
+    keycode & 0x00FFFFFFU
+  }
+  m | (chord_tag_key << 4) | (nk << 8)
 }
 
 ///|
 /// Construct a normalized printable-ASCII character key chord binding.
 /// Returns `0U` for non-printable or non-ASCII characters.
 pub fn chord_char(mods : UInt32, ch : Char) -> UInt32 {
-  let cp = ch.to_int()
-  if cp < 0x21 || cp > 0x7E {
+  ascii_chord(mods, ch.to_int().reinterpret_as_uint())
+}
+
+///|
+fn ascii_chord(mods : UInt32, cu : UInt32) -> UInt32 {
+  if cu < 0x21U || cu > 0x7EU {
     return 0U
   }
-  let cu = cp.reinterpret_as_uint()
   let lower = if cu >= 0x41U && cu <= 0x5AU { cu + 32U } else { cu }
   (mods & 0xFU) | (chord_tag_char << 4) | (lower << 8)
 }

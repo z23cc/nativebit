@@ -305,12 +305,7 @@ export function decodeAx(bytes, version = AX_VERSION) {
   return { id:u(8), version, rev, revFlags, focused, nodes };
 }
 
-const vk = Object.freeze({
-  Enter:36, Tab:48, Space:49, Backspace:51, Escape:53, NumpadEnter:76,
-  F5:96,F6:97,F7:98,F3:99,F8:100,F9:101,F11:103,F10:109,F12:111,
-  Home:115,PageUp:116,Delete:117,F4:118,End:119,F2:120,PageDown:121,F1:122,
-  ArrowLeft:123,ArrowRight:124,ArrowDown:125,ArrowUp:126,
-});
-export const keyCode = code => Object.hasOwn(vk, code) ? vk[code] : -1;
+const vk = "KeyA KeyS KeyD KeyF KeyH KeyG KeyZ KeyX KeyC KeyV IntlBackslash KeyB KeyQ KeyW KeyE KeyR KeyY KeyT Digit1 Digit2 Digit3 Digit4 Digit6 Digit5 Equal Digit9 Digit7 Minus Digit8 Digit0 BracketRight KeyO KeyU BracketLeft KeyI KeyP Enter KeyL KeyJ Quote KeyK Semicolon Backslash Comma Slash KeyN KeyM Period Tab Space Backquote Backspace NumpadBackspace Escape MetaRight MetaLeft ShiftLeft CapsLock AltLeft ControlLeft ShiftRight AltRight ControlRight Fn F17 NumpadDecimal  NumpadMultiply  NumpadAdd  NumLock AudioVolumeUp AudioVolumeDown AudioVolumeMute NumpadDivide NumpadEnter  NumpadSubtract F18 F19 NumpadEqual Numpad0 Numpad1 Numpad2 Numpad3 Numpad4 Numpad5 Numpad6 Numpad7 F20 Numpad8 Numpad9 IntlYen IntlRo NumpadComma F5 F6 F7 F3 F8 F9 Lang2 F11 Lang1 F13 F16 F14  F10 ContextMenu F12  F15 Insert Home PageUp Delete F4 End F2 PageDown F1 ArrowLeft ArrowRight ArrowDown ArrowUp  PrintScreen ScrollLock Pause F21 F22 F23 F24".split(" ");
+export const keyCode = code => code ? vk.indexOf(code) : -1;
 export const modifiers = e => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) |
   (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);

@@ -217,7 +217,16 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
     if !focus.is_present() {
       return false
     }
-    let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
+    // A local recorder sees exactly what was pressed, before the shortcut fallback.
+    let chord = @engine.normalize_chord(
+      ev.key_code,
+      ev.mods,
+      if ev.chars.length() == 1 && ev.chars[0] > 127 {
+        ""
+      } else {
+        ev.chars
+      },
+    )
     match find(focus, chord) {
       Some((nk, f)) => carry_out(ev.repeat, chord, nk, f)
       None => false
@@ -327,11 +336,12 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
         return true
       }
     }
-    let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
-    match resolve_keys(chord, ev.repeat) {
-      Some((_, _, run)) => run()
-      None => false
-    }
+    ev.match_binding(chord => {
+      match resolve_keys(chord, ev.repeat) {
+        Some((_, _, run)) => run()
+        None => false
+      }
+    })
   }
   let capturing : Map[UInt64, Bound[() -> Bool]] = Map([])
   let capture = (ev : KeyInput) => {

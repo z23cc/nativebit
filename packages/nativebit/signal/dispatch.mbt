@@ -1258,19 +1258,20 @@ fn SceneDriver::dispatch_keymap(self : SceneDriver, ev : KeyInput) -> Bool {
   if self.native is Some(h) {
     return (h.keys_bubble)(ev)
   }
-  let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
-  match self.scene.resolve_keymap_dispatch(chord) {
-    Command(_, scope, slot, cmd) => {
-      self.outbox.push(Command(cmd, scope, slot))
-      self.log.record(L3)
-      true
+  ev.match_binding(chord => {
+    match self.scene.resolve_keymap_dispatch(chord) {
+      Command(_, scope, slot, cmd) => {
+        self.outbox.push(Command(cmd, scope, slot))
+        self.log.record(L3)
+        true
+      }
+      Dismiss(_, _, _) => {
+        self.log.record(L3)
+        true
+      }
+      NoMatch => false
     }
-    Dismiss(_, _, _) => {
-      self.log.record(L3)
-      true
-    }
-    NoMatch => false
-  }
+  })
 }
 
 ///|
@@ -1348,10 +1349,13 @@ fn SceneDriver::apply_key_inner(
   if self.focus_hook is Some(h) && h.continuation is Some(f) {
     if !ev.repeat {
       let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
-      // Web sends UNKNOWN_KEY (0x100) without text for a modifier pressed alone.
+      // Modifier positions are contiguous from MetaRight through Fn. Older Web
+      // hosts sent UNKNOWN_KEY without text for the same press.
       if ev.key_code == @engine.vk_escape {
         f(0U)
-      } else if chord != 0U && !(ev.key_code == 0x100U && ev.chars.is_empty()) {
+      } else if chord != 0U &&
+        !(ev.key_code >= 54U && ev.key_code <= 63U) &&
+        !(ev.key_code == 0x100U && ev.chars.is_empty()) {
         f(chord)
       }
     }

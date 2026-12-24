@@ -297,7 +297,7 @@ pub(all) struct KeyInput {
 pub fn KeyInput::chord(
   mods : UInt32,
   ch : Char,
-  key_code~ : UInt32 = 0U,
+  key_code~ : UInt32 = 0x100U,
 ) -> KeyInput {
   {
     key_code,
@@ -332,7 +332,7 @@ pub fn KeyInput::key(
 /// An editing or navigation selector, e.g. `@engine.sel_move_left`.
 pub fn KeyInput::selector(sel : UInt32, mods~ : UInt32 = 0U) -> KeyInput {
   {
-    key_code: 0U,
+    key_code: 0x100U,
     mods,
     chars: "",
     selector: sel,
@@ -346,7 +346,7 @@ pub fn KeyInput::selector(sel : UInt32, mods~ : UInt32 = 0U) -> KeyInput {
 /// Plain typed text with no modifiers.
 pub fn KeyInput::text(s : String) -> KeyInput {
   {
-    key_code: 0U,
+    key_code: 0x100U,
     mods: 0U,
     chars: s,
     selector: 0U,

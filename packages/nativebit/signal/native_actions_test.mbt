@@ -95,3 +95,51 @@ test "Space on a focused node without an action reaches its key binding" {
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_space)), L3)
   assert_eq(hits.peek(), 1)
 }
+
+///|
+test "layout bindings win, digits and non-Latin keys fall back, and position remains bindable" {
+  let (driver, node, _) = native_fixture()
+  let pm = @engine.mod_meta
+  let hits = []
+  let take = (ch : Char) => (@engine.chord_char(pm, ch), () => hits.push(ch))
+  let key = (s : String) => @signal.key_position(s).unwrap()
+  assert_true(
+    driver.on_keys(node, () => {
+      [
+        take('y'),
+        take('z'),
+        take('1'),
+        take('&'),
+        (@engine.chord_key(pm, key("KeyQ")), () => hits.push('Q')),
+      ]
+    }),
+  )
+  assert_true(
+    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+  )
+  driver.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+  for
+    k in [
+      ("Digit1", "&"),
+      ("Digit1", "+"),
+      ("KeyZ", "я"),
+      ("KeyZ", "y"),
+      ("KeyY", "z"),
+      ("KeyQ", "a"),
+    ] {
+    let ev = @signal.KeyInput::key(key(k.0), mods=pm, chars=k.1)
+    assert_eq(ev.code(), k.0)
+    assert_eq(ev.logical(), k.1)
+    assert_eq(driver.push_key(ev), L3)
+  }
+  assert_eq(hits, ['&', '1', 'z', 'y', 'z', 'Q'])
+  assert_eq(@signal.KeyInput::text("a").code(), "Unidentified")
+  assert_eq(@signal.KeyInput::key(0U).code(), "KeyA")
+  for
+    name in [
+      "ShiftLeft", "ShiftRight", "MetaRight", "ControlLeft", "AltRight", "Numpad0",
+      "NumpadEnter",
+    ] {
+    assert_eq(@signal.KeyInput::key(key(name)).code(), name)
+  }
+}

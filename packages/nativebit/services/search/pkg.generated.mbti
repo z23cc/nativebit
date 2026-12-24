@@ -1,0 +1,34 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/search"
+
+import {
+  "z23cc/nativebit/services",
+}
+
+// Values
+pub fn connect((Int32, String, (Result[Unit, @services.Failure]) -> Unit) -> () -> Unit) -> @services.Op[Request, Unit]
+
+pub fn unsupported() -> @services.Op[Request, Unit]
+
+// Errors
+
+// Types and methods
+pub(all) struct Item {
+  id : String
+  group : String
+  title : String
+  text : String
+  keywords : Array[String]
+  thumbnail : Bytes?
+  expires : Double?
+}
+
+pub(all) enum Request {
+  Index(Array[Item])
+  Delete(Array[String])
+  DeleteGroup(String)
+}
+
+// Type aliases
+
+// Traits

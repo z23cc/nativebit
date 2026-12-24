@@ -1,0 +1,13 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/services/search"
+
+// Values
+pub fn search(@z23cc/nativebit/platform/services.Desktop) -> @z23cc/nativebit/services.Op[@z23cc/nativebit/services/search.Request, Unit]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

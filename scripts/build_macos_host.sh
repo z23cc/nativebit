@@ -72,6 +72,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_tcp.m
   platform/macos/native/nb_links.m
   platform/macos/native/nb_launch.m
+  platform/macos/native/nb_search.m
   platform/macos/native/nb_indicators.m
   platform/macos/native/nb_notify.m
   platform/macos/native/nb_settings.m
@@ -139,6 +140,8 @@ if [[ "${BUILD_TESTS}" -eq 1 ]]; then
   FLAGS+=(-fmodules "-fmodules-cache-path=$OUT/modules")
   /usr/bin/clang "${FLAGS[@]}" -I. platform/macos/native/tests/test_views.m \
     "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -o "${OUT}/test_views"
+  /usr/bin/clang "${FLAGS[@]}" -I. platform/macos/native/tests/test_search.m \
+    "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -o "${OUT}/test_search"
   # The macOS shell suites #include nb_window_macos.m directly, so link every other object.
   for t in test_f3_key_norm test_ax_bridge test_quit test_popups; do
     test_frameworks=("${FRAMEWORKS[@]}")
@@ -152,6 +155,15 @@ if [[ "${BUILD_TESTS}" -eq 1 ]]; then
 fi
 
 if [[ "${RUN_TESTS}" -eq 1 ]]; then
+  if [[ "${GITHUB_ACTIONS:-}" = true && "${RUNNER_ENVIRONMENT:-}" = github-hosted ]]; then
+    fixture="$OUT/SearchFixture.app/Contents"
+    mkdir -p "$fixture/MacOS"
+    cp "$OUT/test_search" "$fixture/MacOS/search"
+    echo '{ CFBundleIdentifier = "dev.nativebit.searchfixture"; CFBundleExecutable = search; CFBundlePackageType = APPL; }' > "$fixture/Info.plist"
+    plutil -convert xml1 "$fixture/Info.plist"
+    codesign -fs - "$OUT/SearchFixture.app"
+    "$fixture/MacOS/search"
+  fi
   "${OUT}/test_sound"
   "${OUT}/test_hardware"
   "${OUT}/test_text_ranges"

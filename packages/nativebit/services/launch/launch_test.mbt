@@ -123,3 +123,21 @@ test "Dock and jump list tasks share one canonical id on cold and warm starts" {
   cancel()
   source.close()
 }
+
+///|
+test "a cold search arrives once and does not swallow a subsequent URL" {
+  let q = ["sitem:42", "uhttps://example.org", "s"]
+  let src = @launch.Source::new(
+    () => if q.is_empty() { "" } else { q.remove(0) },
+    ["https"],
+  )
+  src.drain()
+  assert_eq(q.length(), 3)
+  let arrivals = []
+  for _ in 0..<2 {
+    let off = (src.events().listen)(event => arrivals.push(event))
+    src.drain()
+    off()
+  }
+  assert_true(arrivals == [Search("item:42"), Url("https://example.org")])
+}

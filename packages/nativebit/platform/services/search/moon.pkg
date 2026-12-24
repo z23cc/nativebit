@@ -1,0 +1,11 @@
+import {
+  "z23cc/nativebit/services/search" @api,
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/platform/services" @desktop,
+}
+
+supported_targets = "-all+native"
+
+options(
+  "native-stub": [ "search.c" ],
+)

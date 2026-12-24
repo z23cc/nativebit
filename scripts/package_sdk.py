@@ -83,6 +83,9 @@ REQUIRED = {
     "platform/web/notify.mjs", "platform/web/notify-worker.mjs", "platform/web/indicators.mjs", "platform/web/machine.mjs",
     *(f"packages/nativebit/{p}/{n}/{f}" for n in SERVICES
       for p in ("services", "platform/services", "platform/web_services") for f in ("moon.pkg", f"{n}.mbt")),
+    "platform/macos/native/nb_search.m", "packages/nativebit/platform/services/search/search.c",
+    *(f"packages/nativebit/{p}/search/{f}" for p in ("services", "platform/services")
+      for f in ("moon.pkg", "search.mbt")),
     "platform/web/gamepad.mjs", "platform/web/insets.mjs", "platform/web/history.mjs",
     *(f"packages/nativebit/{p}/insets/{f}" for p in ("services", "platform/web_services")
       for f in ("moon.pkg", "insets.mbt")),

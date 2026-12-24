@@ -1,3 +1,4 @@
+@import CoreSpotlight;
 #import <AppKit/AppKit.h>
 #import "nb_internal.h"
 #include "../../common/nb_launch.h"
@@ -44,6 +45,22 @@ static bool push_text(uint16_t tag, NSString *value) {
     }
   }
   if (paths.count) push_text('f', [paths componentsJoinedByString:@"\0"]);
+}
+- (BOOL)application:(NSApplication *)app willContinueUserActivityWithType:(NSString *)type {
+  return inbox.active && app.delegate == self &&
+    ([type isEqual:CSSearchableItemActionType] || [type isEqual:NSUserActivityTypeBrowsingWeb]);
+}
+- (BOOL)application:(NSApplication *)app continueUserActivity:(NSUserActivity *)activity
+    restorationHandler:(void (^)(NSArray<id<NSUserActivityRestoring>> *))handler {
+  (void)handler;
+  if (!inbox.active || app.delegate != self) return NO;
+  if ([activity.activityType isEqual:CSSearchableItemActionType]) {
+    id key = activity.userInfo[CSSearchableItemActivityIdentifier];
+    return [key isKindOfClass:NSString.class] && [key length] && push_text('s', key);
+  }
+  if (!activity.webpageURL) return NO;
+  [self application:app openURLs:@[activity.webpageURL]];
+  return YES;
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
   if (inbox.active && app.delegate == self) enqueue(visible ? 'v' : 'r', NULL, 0);

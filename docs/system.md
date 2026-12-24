@@ -278,3 +278,11 @@ macOS 按系统的「查询与数据检测器」设置处理用力点按或三�
 最多四个标准手柄。按钮按浏览器标准排列（A、B、X、Y、肩键、扳机、选择、开始、摇杆按键、上下左右、主页），范围 0–1。轴按左 X、左 Y、右 X、右 Y 排列，向下为正，默认逐轴去掉 ±0.15 后线性映射到 ±1。每帧一次 State，另发连接、断开和按钮变化。macOS 用 GCController，Windows 选 XInput 以便读取按键队列，设备名只有槽号，不含厂商。每帧每个手柄最多处理 64 条边沿。Web 监听 gamepadrawinputchanged，只有快照的浏览器可能漏掉帧间短按。
 
 `navigation=true` 时上下或左右移到前后焦点，A 发空格。支持振动时 `port.rumble(slot, low, high)` 请求约 200 毫秒的反馈，双零停止，返回值只表示已提交。
+
+## 系统搜索
+
+只索引允许公开的项目。标题、正文、关键词和缩略图会离开应用，出现在系统搜索中，应用应逐项决定是否提交。macOS 用 `platform/services/search.search(bus)` 取得操作端口，向 `call` 传入 `services/search` 的 `Index(items)`、`Delete(ids)` 或 `DeleteGroup(group)`。同一 id 覆盖旧记录。每项的 `expires` 是可选的绝对 Unix 秒数。按账号分组，退出登录时用 `DeleteGroup` 清除该组并检查回调结果。
+
+每次最多 1,000 项。id 和 group 不可为空，分别最多 512 字节。标题最多 1 KiB，正文 64 KiB，缩略图 256 KiB。字符串按 UTF-8 计，越界时整批返回 `Invalid`。没有包标识或系统禁用索引时返回 `Unsupported`。Windows Search 面向文件和协议处理程序，没有等价的应用私有条目与激活回调。Windows、Linux 和 Web 可用 `services/search.unsupported()`。
+
+在创建窗口之前调用 `launch.start`，按启动事件的接入方式监听 `Arrival.Search(id)`，即使应用此前没有运行，队列也保留该事件直到第一次监听。打开前按当前账号重新检查访问权限。

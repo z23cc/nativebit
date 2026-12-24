@@ -40,6 +40,7 @@ pub(all) enum Arrival {
   Reopen(Bool)
   Overflow
   Notification(Activation)
+  Search(String)
   Task(UInt32)
 }
 

@@ -7,6 +7,7 @@ pub(all) enum Arrival {
   Reopen(Bool)
   Overflow
   Notification(Activation)
+  Search(String)
   Task(UInt32)
 }
 
@@ -73,6 +74,7 @@ fn Source::decode(self : Source, wire : String) -> Arrival? {
   let body = wire[1:].to_owned()
   match wire[0] {
     116 => task(body)
+    115 => if body.is_empty() { None } else { Some(Search(body)) }
     110 => activation(body.split("\u0000").map(x => x.to_owned()).collect())
     117 => self.url(body)
     102 => Some(Files(body.split("\u0000").map(s => s.to_owned()).collect()))

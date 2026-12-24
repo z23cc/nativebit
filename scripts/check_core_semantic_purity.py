@@ -57,6 +57,7 @@ PURE_PACKAGES = (
     f"{SDK}/services/insets",
     f"{SDK}/services/history",
     f"{SDK}/services/gamepad",
+    f"{SDK}/services/search",
     f"{SDK}/signal",
     f"{SDK}/signal_work",
     "tests/regression",

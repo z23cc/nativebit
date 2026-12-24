@@ -14,18 +14,17 @@ priv struct MotionBook {
 }
 
 ///|
-priv struct ScalarBinding {
+priv struct MotionBinding {
   id : @engine.StableId
   prop : @engine.SpringProp
-  gain : Double
-  bias : Double
+  write : (@engine.Scene, @engine.StableId, Double) -> Unit
 }
 
 ///|
 struct MotionValue {
   ext : WorkbenchExt
   owner : Scope
-  bindings : Array[ScalarBinding]
+  bindings : Array[MotionBinding]
   mut x : Double
   mut start : UInt64
   mut track : @engine.MotionTrack?
@@ -88,7 +87,7 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
         }
         v.bindings.retain(b => d.scene.is_valid(b.id))
         for b in v.bindings {
-          d.scene.apply_motion_scalar(b.id, b.prop, v.x * b.gain + b.bias)
+          (b.write)(d.scene, b.id, v.x)
         }
       }
       // Already inside the frame, so arm against this clock without waiting another frame.
@@ -302,17 +301,28 @@ pub fn MotionValue::bind(
   gain~ : Double = 1,
   bias~ : Double = 0,
 ) -> Bool {
-  guard self.live &&
-    self.ext.motion is Some(m) &&
-    node.is_alive() &&
-    physical_equal(node.scene(), self.ext.driver.scene) &&
-    gain.is_finite() &&
-    bias.is_finite() else {
-    return false
-  }
+  guard gain.is_finite() && bias.is_finite() else { return false }
   match prop {
     Bg | BorderColor | TextColor | OutlineColor | ShadowColor => return false
     _ => ()
+  }
+  self.add_binding(node, prop, (scene, id, x) => {
+    scene.apply_motion_scalar(id, prop, x * gain + bias)
+  })
+}
+
+///|
+fn MotionValue::add_binding(
+  self : MotionValue,
+  node : NodeHandle,
+  prop : @engine.SpringProp,
+  write : (@engine.Scene, @engine.StableId, Double) -> Unit,
+) -> Bool {
+  guard self.live &&
+    self.ext.motion is Some(m) &&
+    node.is_alive() &&
+    physical_equal(node.scene(), self.ext.driver.scene) else {
+    return false
   }
   let id = node.id()
   if (
@@ -322,7 +332,7 @@ pub fn MotionValue::bind(
     m.values.any(v => v.bindings.any(b => b.id == id && b.prop == prop)) {
     return false
   }
-  self.bindings.push({ id, prop, gain, bias, })
+  self.bindings.push({ id, prop, write, })
   m.wake = true
   true
 }

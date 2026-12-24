@@ -8,6 +8,91 @@ fn feedback_page(
   d.section(
     sc,
     page,
+    "Team seats",
+    "Try adding a member when all three seats are taken.",
+    body => {
+      let used = sc.signal(3)
+      let full = sc.signal(false)
+      let meter = ui.surface(
+        sc,
+        body,
+        layout={
+          ..@engine.LayoutStyle::default(),
+          pad_t: 12,
+          pad_b: 12,
+          pad_l: 14,
+          pad_r: 14,
+          gap: 8,
+        },
+        paint=_ => {
+          ..@engine.PaintStyle::default(),
+          bg: @nb.Color::transparent(),
+          radius: @nb.Corners::all(10),
+        },
+      )
+      d.note(sc, meter, () => "\{used.get()} of 3 seats in use")
+      ui.progress(
+        sc,
+        meter,
+        1360UL,
+        "Seats",
+        () => Float::from_int(used.get()) / 3,
+        layout=s => s.with_w(Auto),
+      )
+      |> ignore
+      let pulse = ui.driver.surface_ext().motion_value(sc, 0)
+      if pulse is Some(v) {
+        let red = @nb.Color::rgba(234, 70, 55, 60)
+        v.bind(meter, TranslateX, gain=5) |> ignore
+        v.bind_color(meter, Bg, [
+          (-1, red, Linear),
+          (0, @nb.Color::transparent(), Out),
+          (1, red, In),
+        ])
+        |> ignore
+      }
+      let row = d.line(sc, body)
+      let add = () => {
+        if used.peek() == 3 {
+          full.set(true)
+          if pulse is Some(v) {
+            let stops : Array[(Int32, Double, @engine.Ease)] = [
+              (60, 1, Out),
+              (150, -1, InOut),
+              (220, 0, In),
+            ]
+            v.jump(0) |> ignore
+            v.frames(stops, plays=2, alternate=true) |> ignore
+          }
+        } else {
+          used.update(n => n + 1)
+        }
+      }
+      let remove = () => {
+        full.set(false)
+        used.update(n => n - 1)
+        if pulse is Some(v) {
+          v.jump(0) |> ignore
+        }
+      }
+      ui.button(sc, row, 1361UL, () => "Add member", add, primary=true)
+      |> ignore
+      ui.button(sc, row, 1362UL, () => "Remove", remove, enabled=() => {
+        used.get() > 0
+      })
+      |> ignore
+      d.note(sc, body, () => {
+        if full.get() {
+          "Limit reached. Remove a member first."
+        } else {
+          "Available seats · \{3-used.get()}"
+        }
+      })
+    },
+  )
+  d.section(
+    sc,
+    page,
     "Progress",
     "Show an estimate to try the actions below.",
     body => {

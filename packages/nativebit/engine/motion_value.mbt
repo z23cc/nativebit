@@ -17,6 +17,7 @@ pub(all) enum Curve {
 priv enum Travel {
   Toward(Curve)
   Coast
+  Frames(Array[(Int32, Double, Ease)], UInt64, Bool)
 }
 
 ///|
@@ -44,17 +45,7 @@ pub fn MotionTrack::to(
   let travel = match curve {
     Spring(c) => Toward(Spring(c.sanitize()))
     Timed(ms, ease) => {
-      guard ms >= 0 else { return None }
-      if ease is Bezier(a, b, c, d) {
-        guard a >= 0 &&
-          a <= 1 &&
-          c >= 0 &&
-          c <= 1 &&
-          b.is_finite() &&
-          d.is_finite() else {
-          return None
-        }
-      }
+      guard ms >= 0 && ease.valid() else { return None }
       Toward(curve)
     }
   }
@@ -131,7 +122,29 @@ pub fn MotionTrack::sample(
   elapsed_ns : UInt64,
 ) -> (Double, Double, Bool) {
   let end = (self.target, 0.0, true)
+  if elapsed_ns == 0xffff_ffff_ffff_ffffUL {
+    return end
+  }
   let (x, v) = match self.travel {
+    Frames(stops, plays, alternate) => {
+      let duration = stops[stops.length() - 1].0.to_uint64() * 1_000_000UL
+      let pass = elapsed_ns / duration
+      if plays != 0UL && pass >= plays {
+        return end
+      }
+      let reverse = alternate && pass % 2UL == 1UL
+      let t = elapsed_ns % duration
+      sample_frames(
+        self.x,
+        stops,
+        if reverse {
+          duration - t
+        } else {
+          t
+        },
+        reverse,
+      )
+    }
     Toward(Spring(c)) => {
       if elapsed_ns >= 30_000_000_000UL {
         return end
@@ -212,17 +225,23 @@ pub fn Scene::apply_motion_scalar(
       st.candidate_local_xforms[k] = next
     }
   } else {
-    let p = self.candidate_paint_for(Some(st), id.idx)
-    let next = apply_paint_prop_value(
-      p,
-      prop,
-      x,
-      @nb.Color::transparent(),
-      false,
-    )
-    if next != p {
-      self.grow_cull_reach(paint_reach_pt(next))
-      st.candidate_paints[k] = next
-    }
+    self.apply_motion_paint(id, prop, x, @nb.Color::transparent())
+  }
+}
+
+///|
+fn Scene::apply_motion_paint(
+  self : Scene,
+  id : StableId,
+  prop : SpringProp,
+  x : Double,
+  color : @nb.Color,
+) -> Unit {
+  let st = self.ensure_cold().ensure_springs()
+  let p = self.candidate_paint_for(Some(st), id.idx)
+  let next = apply_paint_prop_value(p, prop, x, color, false)
+  if next != p {
+    self.grow_cull_reach(paint_reach_pt(next))
+    st.candidate_paints[pack_stable_id(id)] = next
   }
 }

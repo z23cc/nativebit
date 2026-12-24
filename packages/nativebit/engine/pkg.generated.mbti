@@ -1197,8 +1197,13 @@ pub(all) enum MomentumPhase {
   Ended
 }
 
+type MotionRamp
+pub fn MotionRamp::color(Self, Double) -> @nativebit.Color
+pub fn MotionRamp::new(Array[(Double, @nativebit.Color, Ease)]) -> Self?
+
 type MotionTrack
 pub fn MotionTrack::coast(Double, Double, Double, Double) -> Self?
+pub fn MotionTrack::frames(Double, Array[(Int32, Double, Ease)], plays? : Int32, alternate? : Bool) -> Self?
 pub fn MotionTrack::sample(Self, UInt64) -> (Double, Double, Bool)
 pub fn MotionTrack::to(Double, Double, Double, Curve) -> Self?
 
@@ -1422,6 +1427,7 @@ pub fn Scene::active_surface_refs(Self) -> Array[(StableId, SurfaceRef)]
 pub fn Scene::append_child(Self, StableId, StableId) -> Bool
 pub fn Scene::apply_code_decorations(Self, StableId, Array[CodeDecoration], Float, Float, &TextLayoutPort) -> Unit
 pub fn Scene::apply_key(Self, UInt32, UInt32, KeyPhase, Bool, String) -> Bool
+pub fn Scene::apply_motion_color(Self, StableId, SpringProp, @nativebit.Color) -> Unit
 pub fn Scene::apply_motion_scalar(Self, StableId, SpringProp, Double) -> Unit
 pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
 pub fn Scene::apply_pointer_ext(Self, UInt32, PointerPhase, Float, Float, preserve_focus? : Bool) -> PointerOutcome

@@ -392,19 +392,26 @@ test "a cell takes text and nothing else" {
   check("a:b- # x\ny/c|:d")
   for
     command in (
-      [
-        SetKind(Heading(H1)),
-        SetKind(Code("")),
-        InsertBlock(Divider),
-        Paste({
-          ..no_slice,
-          blocks: [paragraph(9UL, "x"), paragraph(8UL, "y")],
-        }),
-      ] : Array[Command]) {
+      [SetKind(Heading(H1)), SetKind(Code("")), InsertBlock(Divider)] :
+      Array[Command]) {
     let was = state_of(editor)
     assert_true(!editor.can(command) && !editor.now(command))
     assert_eq(state_of(editor), was)
   }
+  // Blocks come in as lines, with what is in their texts.
+  let bold = Inlines::new("x", style={ ..plain_style, bold: true, })
+  let blocks : ReadOnlyArray[Block] = [
+    Block::new(Heading(H1, bold)),
+    Block::new(Divider),
+    Block::new(Picture(Picture::new("p.png", alt="p"))),
+    Block::new(Code("", "y\nz")),
+  ]
+  assert_true(
+    editor.now(Paste({ ..no_slice, head: Inlines::new("h"), blocks, })),
+  )
+  check("a:b- # x\ny/ch\nx\n\n\u{FFFC}\ny\nz|:d")
+  assert_true(editor.table().text(1, 0).unwrap().style_at(3).unwrap().bold)
+  ignore(editor.undo())
   // What is for blocks takes the table.
   assert_true(editor.now(ToggleList(Bullet)))
   assert_eq(editor.draw(), "p\n- (a:b- # x\ny/c|:d)\nq")
@@ -563,30 +570,24 @@ test "an edit of a table says each row once" {
   let changes : Array[((Table) -> Table, String, String)] = [
     (table => table.without_row(0), "one", "three"),
     (table => table.with_text(2, 0, Inlines::new("x")), "three", "one"),
+    (flipped, "rows", "one"),
   ]
   for one in changes {
     let (f, told, kept) = one
     guard pair.a.alter(f) is Some({ edits, .. }) else { fail("not made") }
     let json = write_edits(edits)
     assert_true(json.contains(told) && !json.contains(kept))
-    ignore(pair.a.undo())
+    assert_true(pair.b.apply_remote(read_edits(json)) is Some(_))
+    assert_eq(pair.b.document(), pair.a.document())
+    ignore(pair.go(true, editor => editor.undo()))
   }
-  // In another order and with other columns all rows are told.
-  let changes : Array[(Table) -> Table] = [
-    table => {
-      let rows = table.rows.iter().collect()
-      rows.rev_in_place()
-      Table::of(table.columns.iter().collect(), rows, table.header)
-    },
-    table => table.with_column(0),
-  ]
-  for f in changes {
-    guard pair.a.alter(f) is Some({ edits, .. }) else { fail("not made") }
-    let back = read_edits(write_edits(edits))
-    assert_eq(back[0].inserted, edits[0].inserted)
-    assert_eq(back[0].removed, edits[0].removed)
-    ignore(pair.a.undo())
+  // With other columns all rows are told.
+  guard pair.a.alter(table => table.with_column(0)) is Some({ edits, .. }) else {
+    fail("not made")
   }
+  let back = read_edits(write_edits(edits))
+  assert_eq(back[0].inserted, edits[0].inserted)
+  assert_eq(back[0].removed, edits[0].removed)
 }
 
 ///|
@@ -611,7 +612,11 @@ test "JSON that is no table is an error" {
     "rows: 8 has not a cell for each column",
   )
   assert_eq(read(column, "\"8\"", 9), "rows: 8 was not in the table")
-  assert_true(read(column, "\{row},\{row}", 9).has_prefix("blocks: two"))
+  assert_true(read(column, "\{row},\{row}", 9).has_prefix("table: two"))
+  assert_true(read("\{column},\{column}", row, 9).has_prefix("rows: 8"))
+  // No edit could name the cell with the name 0.
+  let zero = "{\"id\":\"\{unmixed(0UL) - mixed(8UL)}\"}"
+  assert_true(read(zero, row, 9).has_prefix("table: two"))
   assert_true(
     read("{\"id\":\"7\",\"align\":\"up\"}", row, 9).has_prefix("align"),
   )
@@ -924,6 +929,11 @@ fn late_writer(seed : UInt64) -> (Int32, Int32, Int32) raise {
     }
     guard update is Some({ edits: [edit], .. }) else { continue }
     let now = pair.a.blocks.second()
+    // With nothing to merge it with it is what it was made as.
+    if edit.inserted.table(2UL) is Some(new) {
+      assert_eq(Table::merged(was, new, was), new)
+      assert_eq(Table::merged(was, was, new), new)
+    }
     let expected = match (edit.inserted.table(2UL), now) {
       // It is not late.
       (Some(new), Some(now)) if now == was => Some(new)

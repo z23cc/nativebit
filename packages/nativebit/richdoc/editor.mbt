@@ -677,8 +677,7 @@ pub fn Editor::insert(
   let done = match range {
     Some((from, to)) =>
       self.step(Other, at_ms, () => {
-        guard self.blocks.settle(from, to, Exact) is Some(Range(_) as range) &&
-          !self.blocks.has_cells(range) else {
+        guard self.blocks.range(from, to) is (Range(_) as range) else {
           raise Refused
         }
         let span = self.blocks.span(range)
@@ -737,40 +736,36 @@ fn Editor::put_for(
 ///|
 /// `put` for a rectangle of cells: it clears them and puts the text in the first one.
 fn Editor::fill(self : Editor, text : Inlines) -> Pos raise Stop {
-  guard self.state.selection is Range(a, b) &&
-    self.blocks.cell(a.text) is Some((i, table, a_row, a_column)) &&
-    self.blocks.cell(b.text) is Some((_, _, b_row, b_column)) else {
+  guard self.blocks.area(self.state.selection) is Some((_, table, area)) else {
     raise Refused
   }
-  let top = a_row.min(b_row)
-  let left = a_column.min(b_column)
-  let start : Pos = { text: table.cell(top, left), offset: 0, }
-  let rows = table.rows
-    .iter()
-    .mapi((r, row) => {
-      guard r >= top && r <= a_row.max(b_row) else { return row }
-      let texts = row.texts
-        .iter()
-        .mapi((c, old) => {
-          if c < left || c > a_column.max(b_column) {
-            old
-          } else if r == top && c == left {
-            text
-          } else {
-            no_inlines
-          }
-        })
-      { ..row, texts: ReadOnlyArray::from_iter(texts), }
-    })
-  let block = self.blocks.list[i]
-  let body = Body::Table({ ..table, rows: ReadOnlyArray::from_iter(rows), })
-  self.edit(Before(block.id), self.blocks.boundary(i + 1), {
-    ..no_slice,
-    blocks: [{ ..block, body, }],
-  })
+  self.edit_cells(table, area, _ => no_inlines)
+  let start : Pos = { text: table.cell(area.top, area.left), offset: 0, }
+  // An edit of its own, or what starts as the old text would count as that.
+  self.edit(At(start), At(start), Slice::text(text))
   self.set_caret(start.text, text.length())
   self.place(start)
   start
+}
+
+///|
+/// Gives cells of a table other texts, with an edit of the text for each that changes. So what a peer
+/// does in them meets it as in a paragraph. Another table in place of this one would only say what
+/// the texts are before and after.
+fn Editor::edit_cells(
+  self : Editor,
+  table : Table,
+  area : Area,
+  f : (Inlines) -> Inlines,
+) -> Unit raise Stop {
+  for row in area.top..<=area.bottom {
+    for column in area.left..<=area.right {
+      let was = table.rows[row].texts[column]
+      let start : Pos = { text: table.cell(row, column), offset: 0, }
+      let end = At({ ..start, offset: was.length(), })
+      self.edit(At(start), end, Slice::text(f(was)))
+    }
+  }
 }
 
 ///|
@@ -822,9 +817,9 @@ fn Editor::put_in(
   let spans : Array[Span] = []
   for place in places {
     let (from, to) = place
-    // Places in two cells, or in one and outside, are no text to edit as one.
-    guard self.blocks.settle(from, to, Exact) is Some(selection) &&
-      !self.blocks.has_cells(selection) else {
+    let selection = self.blocks.range(from, to)
+    // It began in the cell of the first place.
+    if self.blocks.has_cells(selection) {
       raise Refused
     }
     spans.push(
@@ -1111,9 +1106,8 @@ pub fn Editor::apply_remote(self : Editor, edits : Array[Edit]) -> Update? {
 }
 
 ///|
-/// The edit with each table that it keeps as that is now and, when that is another one than it was
-/// made for, with what both changes of it lead to. The block behind such a table may be another one
-/// now.
+/// The edit with each table that it keeps as that is now, and with what its own change and those since
+/// then lead to. The block behind such a table may be another one now.
 fn Blocks::caught_up(self : Blocks, late : Edit) -> Edit {
   let mut edit = late
   let blocks = late.removed.blocks
@@ -1124,15 +1118,8 @@ fn Blocks::caught_up(self : Blocks, late : Edit) -> Edit {
       late.inserted.blocks
       .iter()
       .find_first(one => one.id == block.id && one.body is Table(_))
-      is Some(mine) else {
-      continue
-    }
-    let both = if self.list[i] == block {
-      mine
-    } else if Piece::Mark(block).merged(Mark(mine), Mark(self.list[i]))
-      is Mark(both) {
-      both
-    } else {
+      is Some(mine) &&
+      Piece::Mark(block).merged(Mark(mine), Mark(self.list[i])) is Mark(both) else {
       continue
     }
     let with_block = (slice : Slice, block : Block) => {

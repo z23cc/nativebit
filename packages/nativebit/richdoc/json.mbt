@@ -48,7 +48,7 @@ pub fn write_edits(edits : Array[Edit]) -> String {
       Map([
         ("from", edit.from.json()),
         ("to", edit.to.json()),
-        ("removed", edit.removed.json(edit.inserted.in_order_of(edit.removed))),
+        ("removed", edit.removed.json(edit.inserted)),
         ("inserted", edit.inserted.json(edit.removed)),
       ]),
     )
@@ -89,30 +89,6 @@ pub fn read_edits(
       start: Other,
     }
   })
-}
-
-///|
-/// Its tables whose rows are in the order of `was`, but for those that only one of the two has. An
-/// edit that makes another order has to know all of what was there: see `Blocks::caught_up`.
-fn Slice::in_order_of(self : Slice, was : Slice) -> Slice {
-  let blocks = self.blocks
-    .iter()
-    .filter(block => {
-      guard block.body is Table(now) && was.table(block.id) is Some(was) else {
-        return false
-      }
-      let places = Lines(was).rows
-      let mut last = -1
-      now.rows
-      .iter()
-      .all(row => {
-        guard places.get(row.id) is Some(i) else { return true }
-        let is_next = i > last
-        last = i
-        is_next
-      })
-    })
-  { ..self, blocks: ReadOnlyArray::from_iter(blocks), }
 }
 
 ///|
@@ -612,7 +588,16 @@ fn read_table(
     }
     row
   })
-  Table::of(columns, rows, read_flag(table.get("header"), "header"))
+  let table = Table::of(columns, rows, read_flag(table.get("header"), "header"))
+  // To merge it with another table would hide them.
+  let names : Map[UInt64, Unit] = Map([])
+  for name in table.names() {
+    if name == 0UL || names.contains(name) {
+      raise Invalid("table: two cells have one name, or one has none")
+    }
+    names[name] = ()
+  }
+  table
 }
 
 ///|

@@ -136,7 +136,8 @@ pub fn Table::text(self : Table, row : Int32, column : Int32) -> Inlines? {
 
 ///|
 /// What a `Pos` in the text of this cell has as its `text`. It comes from the ids of the row and the
-/// column, so a new row and the new column of a peer have a cell of one name everywhere.
+/// column, so a new row and the new column of a peer have a cell of one name everywhere. Both places
+/// have to be in the table.
 pub fn Table::cell(self : Table, row : Int32, column : Int32) -> UInt64 {
   cell_name(self.rows[row].id, self.columns[column].id)
 }
@@ -234,6 +235,32 @@ fn Table::named(
 }
 
 ///|
+/// A rectangle of cells, from its first to its last row and column.
+priv struct Area {
+  top : Int32
+  left : Int32
+  bottom : Int32
+  right : Int32
+}
+
+///|
+/// The table that only these cells make. Its header is that of this one, if it has that row.
+fn Table::part(self : Table, area : Area) -> Table {
+  let { top, left, bottom, right, } = area
+  Table::of(
+    self.columns.iter().collect()[left:right + 1].to_owned(),
+    self.rows.iter().collect()[top:bottom + 1]
+    .iter()
+    .map(row => {
+      let texts = row.texts.iter().collect()[left:right + 1]
+      { ..row, texts: ReadOnlyArray::from_iter(texts.iter()), }
+    })
+    .collect(),
+    self.header && top == 0,
+  )
+}
+
+///|
 /// The texts with a line for each row and tabs between the cells.
 pub fn Table::plain_text(self : Table) -> String {
   self.rows
@@ -304,8 +331,9 @@ fn Body::has_news(self : Body, old : Body) -> Bool {
 ///|
 /// What two edits of the table `old` lead to, whoever comes first.
 ///
-/// It has the rows and columns of the peer, in the order of the peer, without those that `mine` takes
-/// away, and with those that it brings. One in which the peer put a text stays, and so does the last.
+/// It has the rows and columns of the peer without those that `mine` takes away, and with those that
+/// it brings. One in which the peer put a text stays, and so does the last. They are in the order of
+/// the peer, unless only `mine` changed the order.
 /// Texts, widths and the rest are of whoever changed them. If both did, the texts are joined, and
 /// else the peer has it.
 fn Table::merged(
@@ -317,18 +345,25 @@ fn Table::merged(
   let was = Lines(old)
   let ours = Lines(mine)
   let there = Lines(theirs)
+  let columns = kept_lines(was.columns, ours.columns, there.columns, id => {
+    there.rows.keys().any(row => there.wrote(was, row, id))
+  })
+  let rows = kept_lines(was.rows, ours.rows, there.rows, id => {
+    there.columns.keys().any(column => there.wrote(was, id, column))
+  })
+  // The rows that go make room for columns.
   let columns = merged_lines(
     was.columns,
     ours.columns,
     there.columns,
-    id => there.rows.keys().any(row => there.wrote(was, row, id)),
-    max_columns.min(max_cells / theirs.rows.length()),
+    columns,
+    max_columns.min(max_cells / rows.length().max(1)),
   )
   let rows = merged_lines(
     was.rows,
     ours.rows,
     there.rows,
-    id => there.columns.keys().any(column => there.wrote(was, id, column)),
+    rows,
     max_cells / columns.length(),
   )
   // Whether a row that only one of the two changed is as that one has it.
@@ -393,38 +428,76 @@ fn[T : Eq] newer(old : T, mine : T, theirs : T) -> T {
 }
 
 ///|
-/// The ids of the rows or of the columns: see `Table::merged`. There are no more than `most`, unless
-/// the peer has more.
-fn merged_lines(
+/// The rows or the columns of the peer that stay: see `Table::merged`.
+fn kept_lines(
   old : Map[UInt64, Int32],
   mine : Map[UInt64, Int32],
   theirs : Map[UInt64, Int32],
   wrote : (UInt64) -> Bool,
+) -> Array[UInt64] {
+  theirs
+  .keys()
+  .filter(id => !old.contains(id) || mine.contains(id) || wrote(id))
+  .collect()
+}
+
+///|
+/// Those that stay and what `mine` brings, up to `most` of them.
+fn merged_lines(
+  old : Map[UInt64, Int32],
+  mine : Map[UInt64, Int32],
+  theirs : Map[UInt64, Int32],
+  stay : Array[UInt64],
   most : Int32,
 ) -> Array[UInt64] {
-  let stay = theirs
+  let mut room = most - stay.length()
+  let ours = mine
     .keys()
-    .filter(id => !old.contains(id) || mine.contains(id) || wrote(id))
+    .filter(id => {
+      if theirs.contains(id) {
+        return true
+      }
+      room -= if old.contains(id) { 0 } else { 1 }
+      !old.contains(id) && room >= 0
+    })
     .collect()
+  // Whether those that all three have are in another order than they were.
+  let is_moved = (lines : Map[UInt64, Int32]) => {
+    let mut last = -1
+    lines
+    .keys()
+    .any(id => {
+      guard old.get(id) is Some(i) && mine.contains(id) && theirs.contains(id) else {
+        return false
+      }
+      let is_before = i < last
+      last = i
+      is_before
+    })
+  }
+  let (lead, other) = if is_moved(mine) && !is_moved(theirs) {
+    (ours, stay)
+  } else {
+    (stay, ours)
+  }
   let place : Map[UInt64, Int32] = Map([])
-  for i, id in stay {
+  for i, id in lead {
     place[id] = i
   }
+  // What only the other one has comes behind what it follows there.
   let out = []
   let mut next = 0
-  let mut room = most - stay.length()
-  for id in mine.keys() {
+  for id in other {
     if place.get(id) is Some(i) {
       while next <= i {
-        out.push(stay[next])
+        out.push(lead[next])
         next += 1
       }
-    } else if room > 0 && !old.contains(id) {
+    } else {
       out.push(id)
-      room -= 1
     }
   }
-  out.append(stay[next:])
+  out.append(lead[next:])
   if out.is_empty() {
     theirs.keys().take(1).collect()
   } else {

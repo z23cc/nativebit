@@ -789,7 +789,8 @@ priv struct Splice {
 }
 
 ///|
-/// Whether the same blocks came with the same text, or with labels for the atoms in it.
+/// Whether the same blocks came with the same text, or with labels for the atoms in it. Another table
+/// can have another text in any cell.
 fn Splice::keeps_text(self : Splice) -> Bool {
   let { gone, come, .. } = self
   if gone.is_empty() || gone.length() != come.length() {
@@ -798,6 +799,9 @@ fn Splice::keeps_text(self : Splice) -> Bool {
   for i, was in gone {
     let now = come[i]
     guard was.id == now.id && was.body.is_text() == now.body.is_text() else {
+      return false
+    }
+    if (was.body is Table(_) || now.body is Table(_)) && was.body != now.body {
       return false
     }
     if was.body.raw_text() != now.body.raw_text() &&

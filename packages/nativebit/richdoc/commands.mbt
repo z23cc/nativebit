@@ -71,14 +71,17 @@ pub fn Editor::run(
   at_ms~ : UInt64,
 ) -> Update? {
   if range is Some((from, to)) {
-    self.begin_for(command, Range(from, to))
+    self.begin(text=Range(from, to))
     let done = self.step(Other, at_ms, () => {
-      guard self.blocks.settle(from, to, Exact) is Some(Range(_) as range) else {
+      guard self.blocks.range(from, to) is (Range(_) as range) else {
         raise Refused
       }
       self.set_selection(range)
       if self.caret() is None {
         self.delete_selection()
+      }
+      if command.is_for_blocks() {
+        self.leave_cell()
       }
       self.perform(command)
     })
@@ -87,7 +90,7 @@ pub fn Editor::run(
   if command is Backspace && self.state.rule {
     return self.undo()
   }
-  self.begin_for(command, self.state.selection)
+  self.begin_for(command)
   let kind : StepKind = match command {
     Backspace | Delete if self.caret() is Some(_) => Deleting
     Enter if self.fence() is Some(_) => Rule
@@ -110,25 +113,32 @@ pub fn Editor::run(
 }
 
 ///|
-/// Begins a command at a selection. One for blocks is for the table when that is in a cell.
+/// Whether it is about blocks. In a cell it is for the table then, and not for the text.
+fn Command::is_for_blocks(self : Command) -> Bool {
+  self
+  is (SelectAll
+  | ToggleList(_)
+  | ToggleQuote
+  | SetChecked(_)
+  | Indent
+  | Outdent
+  | MoveUp
+  | MoveDown
+  | MoveTo(_)
+  | SetBody(_))
+}
+
+///|
+/// Begins a command at the selection.
 fn Editor::begin_for(
   self : Editor,
   command : Command,
-  selection : Selection,
   probe~ : Bool = false,
 ) -> Unit {
-  match command {
-    SelectAll
-    | ToggleList(_)
-    | ToggleQuote
-    | SetChecked(_)
-    | Indent
-    | Outdent
-    | MoveUp
-    | MoveDown
-    | MoveTo(_)
-    | SetBody(_) => self.begin(probe~)
-    _ => self.begin(text=selection, probe~)
+  if command.is_for_blocks() {
+    self.begin(probe~)
+  } else {
+    self.begin(text=self.state.selection, probe~)
   }
 }
 
@@ -139,7 +149,7 @@ pub fn Editor::can(self : Editor, command : Command) -> Bool {
   if command is Backspace && self.state.rule {
     return !self.locked
   }
-  self.begin_for(command, self.state.selection, probe=true)
+  self.begin_for(command, probe=true)
   let done = self.step(Other, 0UL, () => self.perform(command))
   ignore(self.finish(false))
   done
@@ -765,6 +775,9 @@ fn Editor::set_kind(self : Editor, kind : TextKind) -> Unit raise Stop {
 
 ///|
 fn Editor::insert_block(self : Editor, body : Body) -> Unit raise Stop {
+  if self.whole is Some(_) {
+    raise Refused
+  }
   let blocks = self.blocks
   // Behind an atom that is selected, not in its place.
   let start = if self.state.selection is Atom(id) {
@@ -810,6 +823,14 @@ pub fn Editor::copy(self : Editor) -> Slice {
     let slice = self.copy()
     self.leave_cell()
     return slice
+  }
+  if self.blocks.area(self.state.selection) is Some((i, table, area)) {
+    let block = { ..self.blocks.list[i], body: Table(table.part(area)), }
+    return {
+      ..no_slice,
+      blocks: [{ ..block, levels: no_levels, }],
+      closed: true,
+    }
   }
   let list = self.blocks.list
   let span = self.blocks.span(self.state.selection)
@@ -874,6 +895,11 @@ pub fn Editor::copy(self : Editor) -> Slice {
 fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
   if slice.is_empty() {
     raise Refused
+  }
+  if self.whole is Some(_) {
+    ignore(self.put(slice.in_one_text()))
+    self.state = { ..self.state, pending: None, }
+    return
   }
   let blocks = self.blocks
   let start = self.start_for_text()
@@ -1064,6 +1090,25 @@ fn Editor::renewed(
     })
   }
   out
+}
+
+///|
+/// For a cell, which takes no blocks: all of it in one text, with a line or more for each block.
+fn Slice::in_one_text(self : Slice) -> Inlines {
+  let out = InlinesBuilder()
+  out.add(self.head, 0, self.head.length())
+  for i, block in self.blocks {
+    if i > 0 || !self.head.is_empty() {
+      out.add_text("\n", plain_style)
+    }
+    match block.body {
+      Paragraph(text) | Heading(_, text) => out.add(text, 0, text.length())
+      Picture(picture) => out.add_atom(Picture(picture), plain_style)
+      Divider => ()
+      body => out.add_text(body.shown_text(), plain_style)
+    }
+  }
+  out.done()
 }
 
 ///|

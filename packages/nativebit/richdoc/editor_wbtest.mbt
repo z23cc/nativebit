@@ -329,6 +329,18 @@ fn random_command(
 
 ///|
 fn random_select(dice : Dice, editor : Editor) -> Unit {
+  let tables = editor.blocks.list.filter(block => block.body is Table(_))
+  if !tables.is_empty() &&
+    dice.below(4) == 0 &&
+    dice.pick(tables).body is Table(table) {
+    // Most often a rectangle.
+    let names = table.names()
+    editor.select({ text: dice.pick(names), offset: 0, }, {
+      text: dice.pick(names),
+      offset: 1,
+    })
+    return
+  }
   let a = dice.pos(editor.blocks)
   let b = if dice.below(3) == 0 { a } else { dice.pos(editor.blocks) }
   editor.select(a, b)

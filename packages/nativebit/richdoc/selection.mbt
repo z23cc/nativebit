@@ -103,6 +103,40 @@ fn Blocks::settle(
 }
 
 ///|
+/// The selection for a range that a host names. One that a table would have to be taken apart for,
+/// with an end in a cell and the other one elsewhere, is refused.
+fn Blocks::range(self : Blocks, from : Pos, to : Pos) -> Selection raise Stop {
+  let leaves_cell = from.text != to.text &&
+    (self.cells.contains(from.text) || self.cells.contains(to.text))
+  guard !leaves_cell && self.settle(from, to, Exact) is Some(selection) else {
+    raise Refused
+  }
+  selection
+}
+
+///|
+/// The table that the selection is in the cells of, with its block and these cells.
+fn Blocks::area(self : Blocks, selection : Selection) -> (Int32, Table, Area)? {
+  guard selection is Range(a, b) &&
+    self.cell(a.text) is Some((i, table, row, column)) &&
+    self.cell(b.text) is Some((_, _, other_row, other_column)) else {
+    return None
+  }
+  Some(
+    (
+      i,
+      table,
+      {
+        top: row.min(other_row),
+        left: column.min(other_column),
+        bottom: row.max(other_row),
+        right: column.max(other_column),
+      },
+    ),
+  )
+}
+
+///|
 fn Blocks::settle_pos(self : Blocks, i : Int32, pos : Pos, edge : Edge) -> Pos {
   let block = self.list[i]
   if block.body.is_text() {

@@ -171,6 +171,16 @@ pub struct BarSlots {
   end : @signal.NodeHandle
 }
 
+#derive(Eq, @debug.Debug)
+pub struct Border {
+  top : (Float, @nativebit.Color)
+  right : (Float, @nativebit.Color)
+  bottom : (Float, @nativebit.Color)
+  left : (Float, @nativebit.Color)
+}
+pub fn Border::all(Float, @nativebit.Color) -> Self
+pub fn Border::new(top? : (Float, @nativebit.Color), right? : (Float, @nativebit.Color), bottom? : (Float, @nativebit.Color), left? : (Float, @nativebit.Color)) -> Self
+
 #derive(Compare, Eq)
 pub struct CalendarDate {
   year : Int32
@@ -1343,6 +1353,7 @@ pub fn Ui::avatar(Self, @signal.Scope, @signal.NodeHandle, () -> String, size_pt
 pub fn Ui::avatar_group(Self, @signal.Scope, @signal.NodeHandle, String, () -> Array[String], max? : Int32, size_pt? : Float, key? : UInt64, images? : () -> Array[@signal.ImageSource?]) -> @signal.NodeHandle
 pub fn Ui::badge(Self, @signal.Scope, @signal.NodeHandle, () -> String, tone? : () -> Tone, variant? : ControlVariant, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::bind_focus_ring(Self, @signal.NodeHandle) -> Unit
+pub fn Ui::bordered(Self, @signal.Scope, @signal.NodeHandle, Border, content? : (@signal.NodeHandle) -> Unit, layout? : @engine.LayoutStyle, paint? : (Palette) -> @engine.PaintStyle, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::breadcrumb(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[Choice], (UInt64) -> Unit, label? : String, limit? : Int32, enabled? : () -> Bool, more_label? : String) -> @signal.NodeHandle
 pub fn Ui::busy_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Bool, () -> Unit, enabled? : () -> Bool, primary? : Bool, focusable? : Bool, variant? : ControlVariant, tone? : Tone, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle, busy_text? : String, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, focusable? : Bool, variant? : ControlVariant, tone? : Tone, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle

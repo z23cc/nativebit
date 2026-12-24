@@ -651,12 +651,15 @@ test "only application text remains in Latin script across the catalog" {
       #|Shift
       #|Clouds
       #|Radial
+      #|Borders
       #|Gradients
+      #|Four sides
       #|Hard edges
       #|With grain
       #|1 pt, gap 7
       #|4 pt, gap 4
       #|Eight stops
+      #|Equal sides
       #|Five colors
       #|Border, 3 pt
       #|Linear, 135°
@@ -679,6 +682,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Soft pictures and grain
       #|Clouds, one turn in 24 s
       #|The same, one turn in 20 s
+      #|The corners join the widths of adjacent sides.
       #|Linear, radial and conic, with two to eight stops.
       #|Line 1 runs on behind the panel and past both of its edges
       #|Line 2 runs on behind the panel and past both of its edges

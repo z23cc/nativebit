@@ -207,3 +207,22 @@ Web 入口从 `./js/box_effects.mjs` 导入 `boxEffects`，传给 `startApp` 的
 第五组起、面积超限的组、内层组、旋转中的组、含宿主视图的组以及宿主不支持的组均按普通节点绘制，
 不做渐隐，组不透明度按 100% 处理，保留节点自身的不透明度。组内背景模糊退回底色。
 读取渲染包时，穷举 `SidecarEntry` 需要处理新增的 `Group`。
+
+## 四边边框
+
+`Ui::bordered` 接收一个 `Border`。传 `Border::all(2, blue)` 得到等宽同色的普通方块，
+帧包与 `Ui::surface` 相同。也可分别指定 `(宽度, 颜色)`，未指定的边宽为零。
+宽度用点，负值和非有限值按零处理。
+
+```moonbit nocheck
+let edges = @widgets.Border::new(top=(4, blue), left=(8, red))
+let outer = ui.bordered(sc, parent, edges, content=body => {
+  ui.text(sc, body, () => "NativeBit", size=14, color=p => p.text_primary) |> ignore
+})
+ui.bind_focus_ring(outer)
+```
+
+四边不同时，相邻颜色沿外角到内角的直线分界。内容排在四条边以内并裁到内框。
+内圆角从外圆角扣掉较宽的相邻边。返回的外框负责焦点环、阴影和命中。
+外框用一张按设备尺寸缓存的画布绘制边框，离开视口即释放。底色用 `paint` 的 `bg`，
+画布占用外框的表面，渐变等其他内容请放到 `content` 的节点上。

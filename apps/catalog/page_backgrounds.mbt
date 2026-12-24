@@ -185,6 +185,42 @@ fn backgrounds_page(
   d.section(
     sc,
     page,
+    "Borders",
+    "The corners join the widths of adjacent sides.",
+    body => {
+      let row = d.swatches(sc, body)
+      let blue = @nb.Color::rgb(48, 115, 211)
+      let sample = (border : @widgets.Border, name : String) => {
+        ui.bordered(
+          sc,
+          row,
+          border,
+          layout={
+            ..@engine.LayoutStyle::default().with_w(Pt(148)).with_h(Pt(84)),
+            flex_shrink: 0,
+            align_items: Center,
+            justify_content: Center,
+          },
+          paint=p => { ..@engine.PaintStyle::default(), bg: p.bg_hover, },
+          content=node => d.note(sc, node, () => name),
+        )
+        |> ignore
+      }
+      sample(@widgets.Border::all(4, blue), "Equal sides")
+      sample(
+        @widgets.Border::new(
+          top=(6, blue),
+          right=(9, @nb.Color::rgb(233, 137, 38)),
+          bottom=(12, @nb.Color::rgb(29, 151, 108)),
+          left=(4, @nb.Color::rgb(139, 89, 203)),
+        ),
+        "Four sides",
+      )
+    },
+  )
+  d.section(
+    sc,
+    page,
     "Slanted lines",
     "Line width, gap and color. The background shows between them.",
     body => {

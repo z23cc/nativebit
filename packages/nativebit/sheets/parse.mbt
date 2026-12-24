@@ -80,6 +80,7 @@ priv struct Area {
 
 ///|
 priv enum Expr {
+  Invalid
   Lit(Value)
   Read(Area, Bool)
   Call(String, Array[Expr])
@@ -227,7 +228,7 @@ fn Parser::atom(p : Parser, d : Int32) -> Expr raise Bad {
           args[2] = Read(target, true)
         }
       }
-      return Call(if name == "_XLFN.XLOOKUP" { "XLOOKUP" } else { name }, args)
+      return Call(file_calls.get_or_default((false, name), name), args)
     }
     guard args.length() == 1 else { raise Bad }
     return args[0]

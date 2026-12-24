@@ -137,7 +137,7 @@ fn Book::insert(b : Book, k : Key, source : String) -> Unit {
     } catch {
       _ => {
         refs.clear()
-        Lit(Error(Value))
+        Invalid
       }
     }
   } else {

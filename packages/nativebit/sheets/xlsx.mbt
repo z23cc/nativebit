@@ -124,20 +124,27 @@ fn Archive::cell(
     let id = f.int("si", or=-1)
     guard id >= 0 else { raise InvalidBook }
     if f.text.is_empty() {
-      guard shared.get(id) is Some((i, j)) && a.doc.book.copy(name, i, j, r, c) else {
-        raise InvalidBook
+      guard shared.get(id) is Some((i, j)) else { raise InvalidBook }
+      if a.doc.book.cells[(name.to_upper(), i, j)].expr is Invalid {
+        a.ignored["shared formula: cached values"] = true
+        if t.one("v") is None {
+          return
+        }
+      } else {
+        guard a.doc.book.copy(name, i, j, r, c) else { raise InvalidBook }
+        a.units += a.doc.book.input(name, r, c).length()
+        guard a.units <= TotalLimit else { raise TooLarge }
+        return
       }
-      a.units += a.doc.book.input(name, r, c).length()
-      guard a.units <= TotalLimit else { raise TooLarge }
-      return
+    } else {
+      guard !shared.contains(id) else { raise InvalidBook }
+      shared[id] = (r, c)
     }
-    guard !shared.contains(id) else { raise InvalidBook }
-    shared[id] = (r, c)
   }
   let v = t.one("v").map_or("", x => x.text)
   let src = if t.one("f") is Some(f) && f.text != "" {
     guard f.text.length() < 8192 else { raise TooLarge }
-    "=" + f.text
+    formula_names("=" + f.text, false)
   } else {
     match t.attr("t") {
       "inlineStr" => "'" + t.one("is").map_or("", s => s.rich())
@@ -309,4 +316,38 @@ pub fn Xlsx::read(data : Bytes, today? : () -> Int32) -> Xlsx raise XlsxError {
   a.doc.warnings.append(a.ignored.keys().to_array())
   a.doc.warnings.sort()
   a.doc
+}
+
+///|
+let file_calls : Map[(Bool, String), String] = {
+  let names = Map([])
+  for
+    entry in [
+      "XLOOKUP", "XMATCH", "CONCAT", "TEXTJOIN", "IFS", "SWITCH", "MAXIFS", "MINIFS",
+      "_xlws.FILTER", "_xlws.SORT", "UNIQUE", "SEQUENCE", "IFNA", "DAYS",
+    ] {
+    let bare = entry.strip_prefix("_xlws.").unwrap_or(entry[:]).to_owned()
+    let file = "_xlfn." + entry
+    names[(true, bare)] = file
+    names[(false, file.to_upper())] = bare
+  }
+  names
+}
+
+///|
+fn formula_names(s : String, write : Bool) -> String {
+  let ts = tokenize(s) catch { _ => return s }
+  let out = StringBuilder()
+  let mut start = 0
+  for i, t in ts {
+    guard !t.is_empty() && ts[i + 1] == "(" else { continue }
+    let name = t.to_upper().to_owned()
+    if file_calls.get((write, name)) is Some(replacement) {
+      out.write_view(s[start:t.start_offset()])
+      out.write_string(replacement)
+      start = t.start_offset() + t.length()
+    }
+  }
+  out.write_view(s[start:])
+  out.to_string()
 }

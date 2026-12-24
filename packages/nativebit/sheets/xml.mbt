@@ -141,6 +141,7 @@ fn Xml::read(x : Xml, depth : Int32) -> Node raise XlsxError {
     "pane" => "xSplit ySplit state topLeftCell activePane"
     "sheetView" => "workbookViewId"
     "t" => "xml:space"
+    "f" => "si ref"
     "Relationships"
     | "worksheet"
     | "workbook"
@@ -152,7 +153,6 @@ fn Xml::read(x : Xml, depth : Int32) -> Node raise XlsxError {
     | "is"
     | "styleSheet"
     | "v"
-    | "f"
     | "workbookPr" => ""
     other => {
       guard x.ignored.length() < 2048 else { raise TooLarge }
@@ -185,7 +185,8 @@ fn Xml::read(x : Xml, depth : Int32) -> Node raise XlsxError {
           raise InvalidXml
         }
         let v = unescape(value[1:value.length() - 1])
-        if !key.has_prefix("xmlns") &&
+        if !(tag == "f" && key == "t" && v is ("shared" | "normal")) &&
+          !key.has_prefix("xmlns") &&
           !allowed.split(" ").any(s => s == key) &&
           !(tag == "xf" && v == "0") {
           x.ignored[tag + "@" + key.to_owned()] = true

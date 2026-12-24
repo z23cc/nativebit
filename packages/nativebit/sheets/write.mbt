@@ -71,8 +71,9 @@ fn cell_xml(
     $|<c r="\{addr}" s="\{style}"
   guard cell is Some(v) else { return start + "/>" }
   if v.source.has_prefix("=") {
-    guard v.source.length() <= 8192 else { raise TooLarge }
-    return start + "><f>" + escape(v.source[1:].to_owned()) + "</f></c>"
+    let formula = formula_names(v.source, true)
+    guard formula.length() <= 8192 else { raise TooLarge }
+    return start + "><f>" + escape(formula[1:].to_owned()) + "</f></c>"
   }
   let (kind, s) = match v.cache {
     Text(t) => {

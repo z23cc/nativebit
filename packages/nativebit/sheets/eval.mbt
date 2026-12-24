@@ -93,6 +93,7 @@ pub fn Book::value(
         }
         vals.push(One(scalar))
       }
+      Eval(Invalid) => vals.push(One(Error(Value)))
       Eval(Lit(v)) => vals.push(One(v))
       Eval(Read(a, range)) => {
         guard b.cols.get(a.sheet) is Some(cols) else {

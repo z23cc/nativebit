@@ -145,7 +145,7 @@ test "reject declarations and invalid XML, addresses and disguised numeric formu
 }
 
 ///|
-test "Excel shared formulas copy mixed references and retain the original function spelling" {
+test "shared formulas copy mixed references and expose plain function names" {
   let files = sample()
   files["xl/worksheets/sheet1.xml"] = (
     #|<worksheet><sheetData><row><c><v>5</v></c>
@@ -153,10 +153,12 @@ test "Excel shared formulas copy mixed references and retain the original functi
     #|<row><c><v>9</v></c><c><f t="shared" si="0"/><v>0</v></c></row>
     #|<row><c><f>_xlfn.XLOOKUP(9,A1:A2,B1:B2)</f></c></row></sheetData></worksheet>
   )
-  let b = Xlsx::read(pack(files)).book
+  let x = Xlsx::read(pack(files))
+  assert_false(x.warnings.any(w => w.has_prefix("f@")))
+  let b = x.book
   assert_eq(b.input("Sheet", 1, 1), "= A2 + $A$1 ")
   assert_eq(b.value("Sheet", 2, 0).display(), "14")
-  assert_eq(b.input("Sheet", 2, 0), "=_xlfn.XLOOKUP(9,A1:A2,B1:B2)")
+  assert_eq(b.input("Sheet", 2, 0), "=XLOOKUP(9,A1:A2,B1:B2)")
 }
 
 ///|
@@ -236,4 +238,82 @@ test "a real high-ratio archive is rejected even when CRC and both sizes are cor
     "UEsDBBQAAAAIACxemF2sw0qWIgAAAABAAAAPAAAAeGwvd29ya2Jvb2sueG1s7cExAQAAAMKgbOtfyhg+QAEAAAAAAAAAAAAAAAAAAABvA1BLAQIUAxQAAAAIACxemF2sw0qWIgAAAABAAAAPAAAAAAAAAAAAAACAAQAAAAB4bC93b3JrYm9vay54bWxQSwUGAAAAAAEAAQA9AAAATwAAAAAA",
   )
   assert_true((Ok(unpack(bomb)) catch { e => Err(e) }) is Err(TooLarge))
+}
+
+///|
+test "only call sites get the file spelling and already prefixed calls stay single" {
+  let b = Book::new()
+  ignore(b.add_sheet("Data"))
+  let names = [
+    "XLOOKUP", "XMATCH", "CONCAT", "TEXTJOIN", "IFS", "SWITCH", "MAXIFS", "MINIFS",
+    "FILTER", "SORT", "UNIQUE", "SEQUENCE", "IFNA", "DAYS",
+  ]
+  let formulas = []
+  for i, name in names {
+    let prefix = if name == "FILTER" || name == "SORT" {
+      "_xlfn._xlws."
+    } else {
+      "_xlfn."
+    }
+    let normal = name + "(A1)"
+    let wire = prefix + normal
+    formulas.push((normal, wire))
+    ignore(b.set("Data", i, 1, "=" + normal))
+    ignore(b.set("Data", i, 2, "=" + wire))
+  }
+  let editor =
+    #|XLOOKUP (1,A1:A2,B1:B2,"XLOOKUP(")&'XLOOKUP('!A1&"a""FILTER("&MYXLOOKUP(1)&XLOOKUP!A1
+  let wire =
+    #|_xlfn.XLOOKUP (1,A1:A2,B1:B2,"XLOOKUP(")&'XLOOKUP('!A1&"a""FILTER("&MYXLOOKUP(1)&XLOOKUP!A1
+  ignore(b.set("Data", 0, 3, "=" + editor))
+  let data = Xlsx::new(b).write()
+  let parts = unpack(data)
+  let rows = xml(parts["xl/worksheets/sheet1.xml"], {})
+    .one("sheetData")
+    .unwrap()
+  let x = Xlsx::read(data)
+  for i, row in rows.children {
+    let (normal, file) = formulas[i]
+    for j in 0..<2 {
+      assert_eq(row.children[j].one("f").unwrap().text, file)
+      assert_eq(x.book.input("Data", i, j + 1), "=" + normal)
+    }
+  }
+  assert_eq(rows.children[0].children[2].one("f").unwrap().text, wire)
+  assert_eq(x.book.input("Data", 0, 3), "=" + editor)
+}
+
+///|
+test "unsupported shared masters keep their source but followers use the cached plain value" {
+  for master in ["Table1[Col]", "{1,2}", "A1#"] {
+    let files = sample()
+    files["xl/worksheets/sheet1.xml"] = (
+      $|<worksheet><sheetData><row><c><f t="shared" si="3" ref="A1:A4">\{master}</f><v>1</v></c></row>
+      #|<row><c><f t="shared" si="3"/><v>17</v></c></row>
+      #|<row><c t="str"><f t="shared" si="3"/><v>=2+3</v></c></row>
+      #|<row><c t="b"><f t="shared" si="3"/></c></row></sheetData></worksheet>
+    )
+    let x = Xlsx::read(pack(files))
+    assert_true(x.warnings.contains("shared formula: cached values"))
+    assert_false(x.warnings.any(w => w.has_prefix("f@")))
+    for b in [x.book, Xlsx::read(x.write()).book] {
+      assert_eq(b.input("Sheet", 0, 0), "=" + master)
+      assert_eq(b.input("Sheet", 1, 0), "17")
+      assert_true(b.value("Sheet", 2, 0) == Text("=2+3"))
+      assert_true(b.value("Sheet", 3, 0) == Blank)
+    }
+  }
+}
+
+///|
+test "only unsupported formula kinds produce a type warning" {
+  for kind in ["normal", "array", "dataTable"] {
+    let files = sample()
+    files["xl/worksheets/sheet1.xml"] = (
+      $|<worksheet><sheetData><row><c><f t="\{kind}" ref="A1">2+2</f></c></row></sheetData></worksheet>
+    )
+    let x = Xlsx::read(pack(files))
+    assert_eq(x.warnings.contains("f@t"), kind != "normal")
+    assert_false(x.warnings.contains("f@ref"))
+  }
 }

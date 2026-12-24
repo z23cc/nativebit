@@ -308,8 +308,8 @@ static int check_backdrop_blur_pixels(int64_t app) {
   NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
   NB_BT_CHECK(nb_bt_compare("tint and opacity", &shot, &page, &blur, 70, 50, 90, 70));
 
-  // The same key shows the same blur, though the page is another one by now: it was not blurred
-  // again. A new key takes up the page.
+  // The same key shows the same blur, though the page is another one by now and so is the tint: it
+  // was not blurred again. A new key takes up the page.
   nb_bt_page(&t, 1);
   NB_BT_CHECK(nb_bt_draw(&t, target, &other));
   nb_bt_page(&t, 0);
@@ -317,7 +317,7 @@ static int check_backdrop_blur_pixels(int64_t app) {
   NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
   for (int pass = 0; pass < 2; pass++) {
     nb_bt_page(&t, 1);
-    blur = nb_bt_blur(&t, 70, 50, 90, 70, 9.0f, 1.0f, 0U, key + (uint64_t)pass);
+    blur = nb_bt_blur(&t, 70, 50, 90, 70, 9.0f, 1.0f, 0x4000F020U, key + (uint64_t)pass);
     NB_BT_CHECK(nb_bt_draw(&t, target, &shot));
     double want[2][3];
     nb_bt_sum(&page, &blur, &sum);

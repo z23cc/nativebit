@@ -1,5 +1,6 @@
 #include "../nb_win_internal.h"
 #include "../../../common/nb_strokes.h"
+#include "../../../common/tests/backdrop_blur_pixels.h"
 #include "image_fixtures.h"
 
 #include <algorithm>
@@ -20,6 +21,8 @@ namespace {
 
 constexpr int32_t kWidth = 160;
 constexpr int32_t kHeight = 120;
+// WARP draws a blur it is sent, but does not offer it.
+constexpr uint32_t kWarpCaps = NB_CAP_ALL & ~NB_CAP_BACKDROP_BLUR;
 
 void require(bool value, const char *condition, int line) {
   if (!value) {
@@ -1569,7 +1572,7 @@ void test_recover(int64_t app, int64_t stale, const uint32_t (&ref)[2]) {
   CHECK(nb_host_app_device_gen(app) == generation + 1U);
   CHECK(nb_host_app_font_epoch(app) == font_epoch + 1U);
   CHECK(nb_host_app_icon_epoch(app) == icon_epoch + 1U);
-  CHECK(nb_host_app_is_warp(app) == 1 && nb_host_app_caps(app) == NB_CAP_ALL);
+  CHECK(nb_host_app_is_warp(app) == 1 && nb_host_app_caps(app) == kWarpCaps);
   CHECK(nb_host_surface_is_alive(app, ref[0], ref[1]) == 0);
   const std::array<uint8_t, 8> bytes{};
   CHECK(nb_host_surface_upload_bgra8(app, ref[0], ref[1], bytes.data(), 8, 2, 1, 8) == 0);
@@ -1594,7 +1597,7 @@ void test_recover(int64_t app, int64_t stale, const uint32_t (&ref)[2]) {
 int main() {
   const int64_t app = nb_host_app_create_warp();
   CHECK(app != 0 && nb_host_app_is_warp(app) == 1 && nb_host_app_d3d11_available(app) == 1);
-  CHECK(nb_host_app_caps(app) == NB_CAP_ALL);
+  CHECK(nb_host_app_caps(app) == kWarpCaps);
   uint32_t counts[5]{};
   CHECK(nb_host_app_resource_counts(0, counts) == 0);
   CHECK(nb_host_app_resource_counts(app, nullptr) == 0);
@@ -1607,6 +1610,7 @@ int main() {
   test_box_fill(target);
   test_fill_jumps(target);
   test_strokes(target);
+  CHECK(check_backdrop_blur_pixels(app));
   test_icon(app, target);
   uint32_t surface[2]{};
   test_surface(app, target, surface);

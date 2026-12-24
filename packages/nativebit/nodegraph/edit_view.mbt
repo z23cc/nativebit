@@ -10,10 +10,10 @@
 /// port. Nodes stop at the lines of `grid`, unless Alt is held.
 ///
 /// The canvas is one stop for Tab, and the keyboard has a cursor in it: the arrows go to the next node
-/// that way, with Shift they select it too, N and P go through all nodes, `[` and `]` go through the edges of the node, Space selects,
-/// Alt and the arrows move what is selected, Delete removes it, C lists the ports to connect to, and
-/// Enter goes to the widgets in the node, where Tab stays until Escape. Several steps of a held key
-/// are one to undo with `Edit::merge`.
+/// that way, with Shift they select it too, N and P go through all nodes and `[` and `]` through the
+/// edges of the node, Space selects, Alt and the arrows move what is selected, Delete removes it, C
+/// lists the ports to connect to, and Enter goes to the widgets in the node, where Tab stays until
+/// Escape. Several steps of a held key are one to undo with `Edit::merge`.
 ///
 /// The list is a layer, so the driver needs a layered root (`mount_layered_root`), and `key` is one that
 /// no other editor has. Otherwise the function aborts.

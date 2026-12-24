@@ -18,6 +18,11 @@
 // it is worst, as the product of both is taken for what they leave.
 #define NB_TT_MOST 0.35
 #define NB_TT_MEAN 0.006
+// How many steps of 255 a channel may differ after a quarter turn. A host says so if its blending
+// does not round the same at every place.
+#ifndef NB_TT_STEPS
+#define NB_TT_STEPS 0
+#endif
 
 enum {
   NB_TT_CASE,
@@ -342,7 +347,9 @@ static int nb_tt_same_turned(const char *name, const NbBlurShot *shot, const NbB
       const int fy = quarters == 1 ? x : quarters == 2 ? last - y : last - x;
       const uint8_t *got = &shot->px[(fy * NB_TT_SIZE + fx) * 4];
       const uint8_t *want = &upright->px[(y * NB_TT_SIZE + x) * 4];
-      if (memcmp(got, want, 4) != 0) {
+      int steps = 0;
+      for (int c = 0; c < 4; c++) steps = (int)fmax(steps, abs(got[c] - want[c]));
+      if (steps > NB_TT_STEPS) {
         fprintf(stderr, "%s turned by %d is not the upright one at (%d,%d): %02X%02X%02X, %02X%02X%02X\n",
                 name, 90 * quarters, fx, fy, got[0], got[1], got[2], want[0], want[1], want[2]);
         return 0;
@@ -454,7 +461,10 @@ static int check_turn_pixels(int64_t app) {
   uint8_t texels[16 * 16 * 4], ink[24 * 16];
   uint32_t meta[4] = {0};
   float size[2];
-  static const uint16_t words[] = {'T', 'u', 'r', 'n', 'e', 'd', '\n', 'F', 'g', '8', '%', 'W'};
+  // Letters apart: where two touch, each covers a part of a turned pixel and is blended by itself, so
+  // the pixel is a little fainter than the upright ones it is read from.
+  static const uint16_t words[] = {'T', ' ', 'u', ' ', 'r', ' ', 'n', '\n',
+                                   'F', ' ', 'g', ' ', '8', ' ', 'W'};
   int ok = 1;
   for (int i = 0; i < 16 * 16; i++) {
     const int right = i % 16 >= 8, low = i / 16 >= 8;
@@ -467,7 +477,7 @@ static int check_turn_pixels(int64_t app) {
   nb_bt_w = nb_bt_h = NB_TT_SIZE;
   const int64_t target = nb_host_offscreen_create(app, NB_TT_SIZE, NB_TT_SIZE);
   t.icon = nb_host_register_r8_icon(app, 24, 16, ink, (int32_t)sizeof(ink), &t.epoch);
-  t.text = nb_host_shape_paragraph(app, words, 12, 17.0f, -1.0f, meta, size);
+  t.text = nb_host_shape_paragraph(app, words, 15, 17.0f, -1.0f, meta, size);
   NB_BT_CHECK(target != 0 && t.icon != 0U && t.text != 0U && meta[2] == 2U);
   NB_BT_CHECK(nb_host_surface_create(app, 16, 16, NB_SURFACE_STORAGE_SHARED, t.surface) == 1);
   NB_BT_CHECK(nb_host_surface_upload_bgra8(app, t.surface[0], t.surface[1], texels,

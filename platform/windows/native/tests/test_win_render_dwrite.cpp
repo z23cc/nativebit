@@ -2,6 +2,8 @@
 #include "../../../common/nb_strokes.h"
 #include "../../../common/tests/backdrop_blur_pixels.h"
 #include "../../../common/tests/line_end_blanks.h"
+// WARP rounds the same blend one step up or down at another place of the target.
+#define NB_TT_STEPS 1
 #include "../../../common/tests/turn_pixels.h"
 #include "image_fixtures.h"
 

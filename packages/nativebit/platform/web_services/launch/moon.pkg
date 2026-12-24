@@ -1,0 +1,6 @@
+import {
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/services/launch" @api,
+}
+
+supported_targets = "wasm-gc"

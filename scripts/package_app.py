@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import plistlib
 import re
 import shutil
@@ -17,6 +18,58 @@ import nativebit
 import sdk_snapshot
 
 DESKTOP_HOSTS = {"macos": "darwin", "windows": "win32"}
+
+
+def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
+    schemes, types = config.get("schemes", []), config.get("types", [])
+    if not schemes and not types:
+        return
+    if target == "macos":
+        path = output / f"{name}.app/Contents/Info.plist"
+        info = plistlib.loads(path.read_bytes())
+        if schemes:
+            info["CFBundleURLTypes"] = [{"CFBundleURLName": info["CFBundleIdentifier"],
+                                         "CFBundleURLSchemes": schemes}]
+        for item in types:
+            uti = info["CFBundleIdentifier"] + "." + item["extensions"][0]
+            info.setdefault("CFBundleDocumentTypes", []).append({
+                "CFBundleTypeName": item["name"], "CFBundleTypeRole": "Viewer",
+                "LSItemContentTypes": [uti], "LSHandlerRank": "Alternate"})
+            info.setdefault("UTImportedTypeDeclarations", []).append({
+                "UTTypeIdentifier": uti, "UTTypeConformsTo": ["public.data"],
+                "UTTypeTagSpecification": {"public.filename-extension": item["extensions"],
+                                           "public.mime-type": item["mime"]}})
+        path.write_bytes(plistlib.dumps(info))
+    elif target == "windows":
+        exe = str((output / f"{name}.exe").resolve())
+        root = r"HKEY_CURRENT_USER\Software\Classes"
+        lines = ["Windows Registry Editor Version 5.00", ""]
+        def handler(key, flag):
+            command = json.dumps(f'"{exe}" --nb-{flag} "%1"', ensure_ascii=False)
+            lines.extend([fr"[{root}\{key}\shell\open\command]", "@" + command, ""])
+        for scheme in schemes:
+            lines.extend([fr"[{root}\{scheme}]", f'@="URL:{scheme}"', '"URL Protocol"=""', ""])
+            handler(scheme, "url")
+        for item in types:
+            progid = "NativeBit." + name + "." + item["extensions"][0]
+            handler(progid, "file")
+            for ext in item["extensions"]:
+                lines.extend([fr"[{root}\.{ext}\OpenWithProgids]", f'"{progid}"=hex(0):', ""])
+        (output / "associations.reg").write_bytes("\r\n".join(lines).encode("utf-16"))
+    else:
+        manifest = {"name": name, "start_url": "./index.html", "display": "standalone",
+                    "launch_handler": {"client_mode": "focus-existing"},
+                    "protocol_handlers": [{"protocol": s, "url": "./index.html?nb-url=%s"}
+                                          for s in schemes if re.fullmatch("web[+][a-z]+", s)],
+                    "file_handlers": [{"action": "./index.html", "accept": {
+                        t["mime"]: ["." + e for e in t["extensions"]]}} for t in types]}
+        (output / "app.webmanifest").write_text(json.dumps(manifest), encoding="utf-8")
+        page = output / "index.html"
+        html = page.read_text(encoding="utf-8")
+        link = '<link rel="manifest" href="./app.webmanifest">'
+        page.write_text(re.sub(r"(?i)(?=</head>|<title\b|<body\b|<main\b)", link, html, count=1)
+                        if re.search(r"(?i)</head>|<title\b|<body\b|<main\b", html) else html + link,
+                        encoding="utf-8")
 
 
 def stage_macos(output: Path, binary: Path, name: str, module: str) -> None:
@@ -51,6 +104,7 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
         raise ValueError("choose an output directory outside the extracted NativeBit SDK")
     project = project.resolve()
     module = nativebit.preflight(project, "package", target, locked=locked)
+    config = nativebit.launch_config(project)
     name = module.rsplit("/", 1)[-1]
     if target in DESKTOP_HOSTS and not re.fullmatch(
         r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name
@@ -80,6 +134,7 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
                 shutil.copy2(binary, output / f"{name}.exe")
             else:
                 nativebit.stage_web(output, project, binary)
+            stage_launch(output, target, name, config)
         except BaseException:
             shutil.rmtree(output)
             raise

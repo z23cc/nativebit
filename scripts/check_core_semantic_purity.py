@@ -33,6 +33,7 @@ PURE_PACKAGES = (
     f"{SDK}/task",
     f"{SDK}/services",
     f"{SDK}/services/links",
+    f"{SDK}/services/launch",
     f"{SDK}/signal",
     f"{SDK}/signal_work",
     "tests/regression",

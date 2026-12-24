@@ -48,3 +48,47 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/links` 为 `@web_links`�
 ## 无副作用测试
 
 `@links.fake((action, value) => log.push((action, value)))` 记录请求并立即答复。组件目录第 313 页 `system` 的四个按钮使用此替身，不会打开外部应用或改动文件。GitHub 托管的桌面测试会打开临时文件夹，定位并回收同一临时目录下的测试文件。Windows 另在临时目录所在卷的用户回收站设置中将容量调为 1 MiB，验证回收 20 MiB 文件及其所在文件夹时均返回错误，文件内容保持完整，随后恢复设置。目标应用、文件选中效果和手动恢复仍需人工确认。
+
+## 启动、文件关联与再次打开
+
+在项目根目录的 `nativebit.json` 中给格式 1 增加可选的 `launch`。省略它时打包输出不变。构建不会安装或注册任何处理程序。
+
+```json
+{
+  "format": 1,
+  "launch": {
+    "schemes": ["web+notes"],
+    "types": [
+      {"name": "Notes", "extensions": ["note"], "mime": "application/x-note"}
+    ]
+  }
+}
+```
+
+| 到达事件 | macOS | Windows | Web |
+|---|---|---|---|
+| Url | AppKit 的 openURLs | 注册命令的 --nb-url 参数 | 协议模板的 nb-url 参数 |
+| Files | 同一次请求的文件路径 | 注册命令的 --nb-file 参数 | launchQueue 提供的文件句柄键 |
+| Args | 参数和启动目录，单实例用 Unix 域套接字 | 参数和启动目录，单实例用本机命名管道 | 无 |
+| Reopen | Dock 再次点击，布尔值表示当前有可见窗口 | 无 | 无 |
+
+共享应用导入 `z23cc/nativebit/services/launch`，接收 `@services.Events[@launch.Arrival]`。桌面入口另导入 `z23cc/nativebit/platform/services/launch` 为 `@startup`。先选主，再创建宿主和窗口。将下例的 `run` 换成应用入口，向 `run_signal` 或 `run_signal_windows` 传递 `services=h => session.attach(h)`。在窗口挂载时订阅，用 `scope.on_cleanup((events.listen)(on_arrival))` 解除订阅。
+
+```moonbit
+match @startup.start(schemes=["web+notes"], single_instance="org.example.notes") {
+  Ok(None) => ()
+  Ok(Some(session)) => {
+    defer session.close()
+    run(session.events, services=h => session.attach(h))
+  }
+  Err(error) => report(error)
+}
+```
+
+运行时的 schemes 应与清单一致，默认拒收所有 URL。首个参数为 `--nb-url` 或 `--nb-file` 时只接受紧随其后的单个值，缺失或多余的参数会使整条消息被丢弃，绝不会转成 Args。浏览器和系统交给应用的内容均为外部数据，框架不执行、不打开，应用仍须校验路由和路径。首次订阅会在当前 UI 线程立即取出积压事件，后续在 UI 轮次中分发。缓冲区最多 64 条、共 1 MiB，满时拒收新事件，在已收事件后报告一次 Overflow。监听多个窗口时先在应用层订阅一次，再分发给目标窗口。
+
+省略 single_instance 时不创建锁、套接字或管道。指定同一用户内唯一的固定标识（1 至 40 个 ASCII 字母、数字、点、下划线或连字符）后，再次启动只转交参数和工作目录。主进程确认入队后，第二个进程收到 Ok(None) 并退出。超过约 3 秒或转交失败时记录错误并独立启动。确认丢失时两端可能都收到事件，应用应避免重复执行。确认表示已入内存队列，不保证进程崩溃后恢复。
+
+`moon run` 可以测试参数、单实例及 Mac 的 Dock 再次打开。系统关联需要安装。macOS 包在 Info.plist 声明协议和文档类型。Windows 的 associations.reg 仅供用户检查后导入，作用于当前用户，引用打包时的绝对路径，移动程序后需重新生成。关联文件会出现在“打开方式”中。
+
+Web 入口导入 `z23cc/nativebit/platform/web_services/launch` 并调用 `events(schemes=["web+notes"])`。在 app.mjs 从 `./js/launch.mjs` 导入 connectLaunch，传 `setup: connectLaunch`。支持相应能力的浏览器安装应用后读取 app.webmanifest，仅为 web+ 后接小写字母的协议生成处理程序。普通页面仅解析 `./index.html?nb-url=%s` 模板。Files 中的键通过 startApp 返回对象的 takeLaunchFile(key) 一次性取出 FileSystemFileHandle，最多保留 4096 个未取句柄，关闭时释放。需在安全上下文中按浏览器要求提供安装图标并获得用户同意。

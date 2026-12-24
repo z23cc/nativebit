@@ -1,0 +1,23 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/services/launch"
+
+import {
+  "z23cc/nativebit/services",
+}
+
+// Values
+pub fn start(schemes? : Array[String], single_instance? : String) -> Result[Session?, @services.Failure]
+
+// Errors
+
+// Types and methods
+pub struct Session {
+  events : @services.Events[@z23cc/nativebit/services/launch.Arrival]
+  // private fields
+}
+pub fn Session::attach(Self, Int64) -> (() -> Unit, () -> Unit)
+pub fn Session::close(Self) -> Unit
+
+// Type aliases
+
+// Traits

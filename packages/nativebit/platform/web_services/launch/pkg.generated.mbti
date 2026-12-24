@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/web_services/launch"
+
+import {
+  "z23cc/nativebit/services",
+}
+
+// Values
+pub fn events(schemes? : Array[String]) -> @services.Events[@z23cc/nativebit/services/launch.Arrival]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

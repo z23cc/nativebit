@@ -361,7 +361,7 @@ def web_assets(project: Path, sdk: Path) -> list[Path]:
         ):
             raise ValueError("missing web/files-worker.mjs required by the Explorer entry point")
     sources = [web / name for name in assets]
-    for adapter in ("http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs", "text_outlines.mjs", "links.mjs"):
+    for adapter in ("http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs", "text_outlines.mjs", "links.mjs", "launch.mjs"):
         if f"./js/{adapter}" in entry:
             sources.append(sdk / "platform/web" / adapter)
     host_files = {sdk / name for name in WEB_HOST_FILES}
@@ -462,6 +462,42 @@ def check_entry_imports(project: Path, source: Path, entries: tuple[str, ...]) -
         )
 
 
+def launch_config(project: Path) -> dict:
+    import sdk_snapshot
+
+    marker = project / "nativebit.json"
+    data = sdk_snapshot.read_json(marker)
+    if (not isinstance(data, dict) or type(data.get("format")) is not int or
+            data["format"] != 1 or data.keys() - {"format", "launch"}):
+        raise ValueError(f"expected a format 1 nativebit.json: {marker}")
+    config = data.get("launch", {})
+    if not isinstance(config, dict) or config.keys() - {"schemes", "types"}:
+        raise ValueError("expected launch.schemes and launch.types")
+    schemes, types = config.get("schemes", []), config.get("types", [])
+    if not isinstance(schemes, list) or not isinstance(types, list):
+        raise ValueError("launch.schemes and launch.types must be arrays")
+    used = set()
+    for scheme in schemes:
+        if (not isinstance(scheme, str) or not re.fullmatch("[a-z][a-z0-9+.-]{1,62}", scheme)
+                or scheme in {"file", "javascript", "data", "http", "https", "shell"} or scheme in used):
+            raise ValueError("invalid or repeated launch scheme")
+        used.add(scheme)
+    used.clear()
+    for item in types:
+        if not isinstance(item, dict) or set(item) != {"name", "extensions", "mime"}:
+            raise ValueError("expected name, extensions and mime for each launch type")
+        name, exts, mime = item["name"], item["extensions"], item["mime"]
+        if (not isinstance(name, str) or not name.isprintable() or not name.strip()
+                or not isinstance(exts, list) or not exts or not isinstance(mime, str)
+                or not re.fullmatch(r"[a-z]+/[a-z0-9][a-z0-9.+-]*", mime)):
+            raise ValueError("invalid launch type")
+        for ext in exts:
+            if not isinstance(ext, str) or not re.fullmatch("[a-z0-9]{1,32}", ext) or ext in used:
+                raise ValueError("invalid or repeated launch extension")
+            used.add(ext)
+    return config
+
+
 def preflight(
     project: Path, command: str, target: str = "", *, sdk: Path = SDK, locked: bool = False
 ) -> str:
@@ -470,9 +506,7 @@ def preflight(
     if within_directory(project, sdk):
         raise ValueError(f"{command} requires a project outside the NativeBit SDK")
     if command not in ("check", "probe") or locked:
-        marker = project / "nativebit.json"
-        if sdk_snapshot.read_json(marker) != {"format": 1}:
-            raise ValueError(f"expected a format 1 nativebit.json: {marker}")
+        launch_config(project)
     metadata, record = inspect_sdk(sdk)
     module = consumer_module((project / "moon.mod").read_text(encoding="utf-8"), metadata)
     require_entry(project, "app")

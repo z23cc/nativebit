@@ -1,6 +1,7 @@
 """Check external NativeBit app packages without launching an app."""
 
 import os
+import json
 import plistlib
 import runpy
 import shutil
@@ -197,11 +198,45 @@ class PackageAppTests(unittest.TestCase):
         ).assert_called_once()
         self.assert_no_output()
 
+    def test_launch_metadata_and_no_registration(self):
+        marker = self.project / "nativebit.json"
+        config = {"schemes": ["web+notes", "notes"], "types": [
+            {"name": "Note", "extensions": ["note", "nt"], "mime": "application/x-note"}]}
+        marker.write_text(json.dumps({"format": 1, "launch": config}), encoding="utf-8")
+        binary = self.root / "binary"
+        binary.write_bytes(b"not executable")
+        def build(*args, **kwargs):
+            return binary
+        for target, host in [("windows", "win32"), ("web", "darwin"), ("macos", "darwin")]:
+            self.output = self.root / ("output " + target)
+            self.invoke_mocked(*self.args(target), host=host, build=build)
+        plist = plistlib.loads((self.output / "counter.app/Contents/Info.plist").read_bytes())
+        self.assertEqual(plist["CFBundleURLTypes"][0]["CFBundleURLSchemes"], config["schemes"])
+        self.assertEqual(plist["UTImportedTypeDeclarations"][0]["UTTypeTagSpecification"]
+                         ["public.filename-extension"], ["note", "nt"])
+        reg = (self.root / "output windows/associations.reg").read_text(encoding="utf-16")
+        self.assertIn(r"HKEY_CURRENT_USER\Software\Classes\web+notes", reg)
+        self.assertIn(r"\.nt\OpenWithProgids", reg)
+        self.assertIn(r'counter.exe\" --nb-url \"%1\"', reg)
+        self.assertIn(r'counter.exe\" --nb-file \"%1\"', reg)
+        site = self.root / "output web"
+        manifest = json.loads((site / "app.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["protocol_handlers"], [{"protocol":"web+notes","url":"./index.html?nb-url=%s"}])
+        self.assertEqual(manifest["file_handlers"][0]["accept"], {"application/x-note":[".note", ".nt"]})
+        self.assertIn("app.webmanifest", (site / "index.html").read_text(encoding="utf-8"))
+
+    def test_launch_rejects_injection_and_duplicate_declarations(self):
+        for config in [{"schemes":["file"]}, {"schemes":["a]\n[bad"]}, {"schemes":["a1","a1"]},
+                       {"types":[{"name":"foo","extensions":["foo\""],"mime":"text/plain"}]}]:
+            (self.project / "nativebit.json").write_text(json.dumps({"format":1,"launch":config}), encoding="utf-8")
+            self.invoke_mocked(*self.args("web"), ok=False).assert_not_called()
+            self.assert_no_output()
+
     def test_web_adapters_are_staged_only_when_imported(self):
         wasm = self.root / "built.wasm"
         wasm.write_bytes(b"\x00asm")
         entry = self.project / "web/app.mjs"
-        adapters = {"http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs", "text_outlines.mjs", "links.mjs"}
+        adapters = {"http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs", "text_outlines.mjs", "links.mjs", "launch.mjs"}
         for name in sorted(adapters):
             with self.subTest(adapter=name):
                 output = self.root / f"site {name}"

@@ -1,0 +1,119 @@
+///|
+#derive(Eq)
+pub(all) enum Arrival {
+  Url(String)
+  Files(Array[String])
+  Args(Array[String], String)
+  Reopen(Bool)
+  Overflow
+}
+
+///|
+pub fn absent() -> @services.Events[Arrival] {
+  { listen: _ => () => (), }
+}
+
+///|
+struct Source {
+  take : () -> String
+  schemes : Array[String]
+  listeners : Map[Int32, (Arrival) -> Unit]
+  mut next : Int32
+  mut draining : Bool
+  mut closed : Bool
+}
+
+///|
+pub fn Source::new(take : () -> String, schemes : Array[String]) -> Source {
+  {
+    take,
+    schemes: schemes.map(s => s.to_lower()),
+    listeners: Map([]),
+    next: 0,
+    draining: false,
+    closed: false,
+  }
+}
+
+///|
+fn Source::url(self : Source, s : String) -> Arrival? {
+  guard s.find(":") is Some(i) &&
+    i > 0 &&
+    self.schemes.contains(s[:i].to_owned().to_lower()) else {
+    return None
+  }
+  Some(Url(s))
+}
+
+///|
+fn Source::decode(self : Source, wire : String) -> Arrival? {
+  let body = wire[1:].to_owned()
+  match wire[0] {
+    117 => self.url(body)
+    102 => Some(Files(body.split("\u0000").map(s => s.to_owned()).collect()))
+    97 => {
+      let fields = body.split("\u0000")
+      guard fields.next() is Some(cwd) else { return None }
+      let args = fields.map(s => s.to_owned()).collect()
+      match args {
+        ["--nb-url", url] => self.url(url)
+        ["--nb-file", path] => Some(Files([path]))
+        ["--nb-url", ..] | ["--nb-file", ..] => None
+        _ => Some(Args(args, cwd.to_owned()))
+      }
+    }
+    118 => Some(Reopen(true))
+    114 => Some(Reopen(false))
+    _ => Some(Overflow)
+  }
+}
+
+///|
+/// Native and browser queues retain cold arrivals until the first listener.
+pub fn Source::drain(self : Source) -> Unit {
+  if self.draining {
+    return
+  }
+  self.draining = true
+  defer {
+    self.draining = false
+  }
+  for _ in 0..<65 {
+    if self.listeners.is_empty() {
+      break
+    }
+    let s = (self.take)()
+    if s.is_empty() {
+      break
+    }
+    if self.decode(s) is Some(event) {
+      for key in self.listeners.keys().collect() {
+        if self.listeners.get(key) is Some(f) {
+          f(event)
+        }
+      }
+    }
+  }
+}
+
+///|
+pub fn Source::events(self : Source) -> @services.Events[Arrival] {
+  {
+    listen: f => {
+      if self.closed {
+        return () => ()
+      }
+      self.next += 1
+      let key = self.next
+      self.listeners[key] = f
+      self.drain()
+      () => self.listeners.remove(key)
+    },
+  }
+}
+
+///|
+pub fn Source::close(self : Source) -> Unit {
+  self.closed = true
+  self.listeners.clear()
+}

@@ -1,0 +1,31 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/launch"
+
+import {
+  "z23cc/nativebit/services",
+}
+
+// Values
+pub fn absent() -> @services.Events[Arrival]
+
+// Errors
+
+// Types and methods
+#derive(Eq)
+pub(all) enum Arrival {
+  Url(String)
+  Files(Array[String])
+  Args(Array[String], String)
+  Reopen(Bool)
+  Overflow
+}
+
+type Source
+pub fn Source::close(Self) -> Unit
+pub fn Source::drain(Self) -> Unit
+pub fn Source::events(Self) -> @services.Events[Arrival]
+pub fn Source::new(() -> String, Array[String]) -> Self
+
+// Type aliases
+
+// Traits

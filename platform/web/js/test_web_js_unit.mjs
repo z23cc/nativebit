@@ -2922,6 +2922,19 @@ async function testPastePng() {
     paste(file);
     assert.deepEqual(calls.filter(([name]) => name === "paste"), [["paste", "alt"]]);
     exports.nb_wb_takes_png = () => 1;
+    exports.nb_wb_takes_html = () => 1;
+    exports.nb_wb_push_clip = (...args) => calls.push(["clip", ...args]);
+    dispatch(document, "paste", { clipboardData: {
+      files: [file], types: ["Files", "text/plain", "text/html"],
+      getData: type => type === "text/html" ? "<b>cell</b>" : "cell",
+    } });
+    await nextTick();
+    assert.deepEqual(calls.filter(([name]) => name === "clip"), [["clip", "cell", "<b>cell</b>", 0]]);
+    assert.deepEqual(got, []);
+    dispatch(document, "paste", { clipboardData: { files: [file], types: ["Files"], getData: () => "" } });
+    await nextTick();
+    assert.equal(got.length, 1);
+    got.length = 0;
     paste(file, file);
     await nextTick();
     assert.equal(reads, 0);
@@ -2938,6 +2951,12 @@ async function testPastePng() {
     host.sync_ime_model(1, 2, 0, "", 0, 0);
     await nextTick();
     assert.equal(got.length, 2);
+    clipboard.read = async () => [{ types: ["text/plain", "text/html", file.type], getType: async () => file }];
+    clipboard.readText = async () => "cells";
+    dispatch(document, "paste");
+    await nextTick();
+    assert.equal(got.length, 2);
+    assert.deepEqual(calls.filter(([name]) => name === "paste").at(-1), ["paste", "cells"]);
   }, { clipboard });
 }
 

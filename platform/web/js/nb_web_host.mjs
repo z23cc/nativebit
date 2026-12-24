@@ -7,8 +7,9 @@ import { AX_VERSION, packBytesU16 } from "./nb_wire.mjs";
 // Optional so an app with only text fields can leave the reader out of its bundle.
 export function pastePng(get, push, nav) {
   const mime = "image/png", limit = 64 * 1024 * 1024;
+  const richText = types => types?.includes("text/plain") && types.includes("text/html");
   return (clipboard, live, fallback) => {
-    if (!get()?.nb_wb_takes_png?.()) return false;
+    if (!get()?.nb_wb_takes_png?.() || richText(clipboard?.types)) return false;
     const file = Array.from(clipboard?.files ?? []).find(f => f.type === mime);
     if (!file && (clipboard?.types?.length || !nav?.clipboard?.read)) return false;
     async function read() {
@@ -16,6 +17,7 @@ export function pastePng(get, push, nav) {
       if (!blob) {
         const items = await nav.clipboard.read();
         if (!live()) return;
+        if (items.some(i => richText(i.types))) return fallback();
         const item = items.find(i => i.types.includes(mime));
         if (!item) return fallback();
         blob = await item.getType(mime);

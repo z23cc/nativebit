@@ -121,7 +121,7 @@ effect 在每次输入后都会运行，长文档要由应用延迟写盘。
 
 ## 复制与粘贴
 
-在 `ui.text_input` 或 `ui.rich_editor` 返回的节点上调用 `ui.driver.on_paste_data(field, take)`。按主键 + V 时，若有图片或文件，`take` 收到一次 `@signal.ClipData`，由应用决定是否插入。未注册时不读图片或路径。密码框、只读编辑器和组字期间不接收附件。
+在 `ui.text_input` 或 `ui.rich_editor` 返回的节点上调用 `ui.driver.on_paste_data(field, take)`。按主键 + V 时，桌面依次优先粘贴文件、文字、图片，Web 仅在同时有纯文本和 HTML 时优先粘贴文字，否则优先取 PNG。粘贴图片或文件时，`take` 收到一次 `@signal.ClipData`，由应用决定是否插入。未注册时不读图片或路径。密码框、只读编辑器和组字期间不接收附件。
 
 - `Png(Bytes)` 是一张 PNG。macOS 也把 TIFF、Windows 也把 CF_DIBV5 转成 PNG。只检查 PNG 签名，应用仍需验证内容。
 - `Files(Array[String])` 是桌面文件路径列表，不读取文件内容。Web 从粘贴事件或 `ClipboardItem` 取第一张 PNG，不提供路径或文件句柄。

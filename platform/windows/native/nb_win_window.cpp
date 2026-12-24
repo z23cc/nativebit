@@ -1176,7 +1176,7 @@ HWND nb_clipboard_owner() {
 }
 
 // WIC's BMP decoder expects the file header that a packed CF_DIBV5 omits.
-static int32_t nb_clip_dib(const void *src, DWORD size, uint8_t *out, int32_t cap, DWORD limit) {
+static int32_t nb_clip_dib(const void *src, DWORD size, Microsoft::WRL::ComPtr<IStream> &stream, DWORD limit) {
   using Microsoft::WRL::ComPtr;
   BITMAPV5HEADER h{};
   if (size < sizeof(h)) return 0;
@@ -1202,7 +1202,6 @@ static int32_t nb_clip_dib(const void *src, DWORD size, uint8_t *out, int32_t ca
   ComPtr<IWICBitmapFrameDecode> pixels;
   ComPtr<IWICBitmapEncoder> encoder;
   ComPtr<IWICBitmapFrameEncode> frame;
-  ComPtr<IStream> stream;
   STATSTG stat{};
   if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) ||
       FAILED(factory->CreateStream(&input)) ||
@@ -1217,10 +1216,7 @@ static int32_t nb_clip_dib(const void *src, DWORD size, uint8_t *out, int32_t ca
       FAILED(frame->WriteSource(pixels.Get(), nullptr)) || FAILED(frame->Commit()) ||
       FAILED(encoder->Commit()) || FAILED(stream->Stat(&stat, STATFLAG_NONAME)) ||
       stat.cbSize.QuadPart > limit) return 0;
-  const int32_t n = static_cast<int32_t>(stat.cbSize.LowPart);
-  if (out && cap >= n && (FAILED(stream->Seek({}, STREAM_SEEK_SET, nullptr)) ||
-      stream->Read(out, stat.cbSize.LowPart, nullptr) != S_OK)) return 0;
-  return n;
+  return static_cast<int32_t>(stat.cbSize.LowPart);
 }
 
 bool nb_open_clipboard() {
@@ -1943,15 +1939,28 @@ static bool nb_read_clipboard(
 }
 
 int32_t nb_host_clipboard_get_data(uint8_t *out, int32_t cap, int32_t limit) {
+  // Keep WIC's encoded stream only between the size probe and its fill.
+  static thread_local Microsoft::WRL::ComPtr<IStream> pending;
+  static thread_local DWORD sequence;
+  static thread_local int32_t encoded;
+  auto saved = std::move(pending);
   {
     NbWinSrwReadGuard g(&g_clip_lock);
     if (g_clip_fallback_valid && g_clip_fallback_seq == GetClipboardSequenceNumber()) return 0;
   }
   if (limit <= 0 || !nb_open_clipboard()) return 0;
   struct Close { ~Close() { CloseClipboard(); } } close;
+  const auto fill = [=](IStream *stream, int32_t n) {
+    if (n > limit || (out && cap >= n && (FAILED(stream->Seek({}, STREAM_SEEK_SET, nullptr)) ||
+        stream->Read(out, static_cast<ULONG>(n), nullptr) != S_OK))) return 0;
+    return n;
+  };
+  if (cap > 0 && saved && sequence == GetClipboardSequenceNumber()) return fill(saved.Get(), encoded);
   const UINT png = RegisterClipboardFormatW(L"PNG");
-  for (UINT fmt : {png, static_cast<UINT>(CF_DIBV5), static_cast<UINT>(CF_HDROP)}) {
-    HANDLE h = fmt ? GetClipboardData(fmt) : nullptr;
+  for (UINT fmt : {static_cast<UINT>(CF_HDROP), static_cast<UINT>(CF_UNICODETEXT), png, static_cast<UINT>(CF_DIBV5)}) {
+    if (!fmt || !IsClipboardFormatAvailable(fmt)) continue;
+    if (fmt == CF_UNICODETEXT) return 0;
+    HANDLE h = GetClipboardData(fmt);
     if (!h) continue;
     const size_t size = GlobalSize(h);
     if (!size || size > static_cast<size_t>(limit)) return 0;
@@ -1977,8 +1986,15 @@ int32_t nb_host_clipboard_get_data(uint8_t *out, int32_t cap, int32_t limit) {
     const void *src = GlobalLock(h);
     if (!src) return 0;
     int32_t n = static_cast<int32_t>(size);
-    if (fmt == CF_DIBV5) n = nb_clip_dib(src, static_cast<DWORD>(size), out, cap, static_cast<DWORD>(limit));
-    else if (out && cap >= n) std::memcpy(out, src, size);
+    if (fmt == CF_DIBV5) {
+      Microsoft::WRL::ComPtr<IStream> stream;
+      n = nb_clip_dib(src, static_cast<DWORD>(size), stream, static_cast<DWORD>(limit));
+      if (n > 0 && !cap) {
+        pending = std::move(stream);
+        sequence = GetClipboardSequenceNumber();
+        encoded = n;
+      } else if (n > 0) n = fill(stream.Get(), n);
+    } else if (out && cap >= n) std::memcpy(out, src, size);
     GlobalUnlock(h);
     return n;
   }

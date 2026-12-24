@@ -4338,10 +4338,12 @@ static NSData *nb_clip_tiff(NSData *data, NSUInteger limit) {
 }
 
 static int32_t nb_read_clip_data(NSPasteboard *pb, uint8_t *out, int32_t cap, NSUInteger limit) {
-  NSData *data = [pb dataForType:NSPasteboardTypePNG];
-  if (!data) data = nb_clip_tiff([pb dataForType:NSPasteboardTypeTIFF], limit);
-  BOOL files = !data;
-  if (files) {
+  // The size probe and fill run consecutively on the AppKit thread.
+  static NSData *pending;
+  static NSInteger version;
+  NSData *data = cap > 0 && pending && version == pb.changeCount ? pending : nil;
+  pending = nil;
+  if (!data) {
     NSMutableData *paths = [NSMutableData data];
     for (NSURL *url in [pb readObjectsForClasses:@[NSURL.class]
                                         options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}]) {
@@ -4350,12 +4352,22 @@ static int32_t nb_read_clip_data(NSPasteboard *pb, uint8_t *out, int32_t cap, NS
       if (paths.length) [paths appendBytes:"" length:1];
       [paths appendData:path];
     }
-    data = paths;
+    if (paths.length) {
+      if (out && cap >= (int32_t)paths.length) [paths getBytes:out length:paths.length];
+      return -(int32_t)paths.length;
+    }
+    if ([pb.types containsObject:NSPasteboardTypeString]) return 0;
+    data = [pb dataForType:NSPasteboardTypePNG];
+    if (!data) {
+      version = pb.changeCount;
+      data = nb_clip_tiff([pb dataForType:NSPasteboardTypeTIFF], limit);
+      if (!cap && data.length <= limit) pending = data;
+    }
   }
   if (data.length > limit) return 0;
   int32_t n = (int32_t)data.length;
   if (out && cap >= n) [data getBytes:out length:data.length];
-  return files ? -n : n;
+  return n;
 }
 
 int32_t nb_host_clipboard_get_data(uint8_t *out, int32_t cap, int32_t limit) {

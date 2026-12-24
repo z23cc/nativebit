@@ -2426,14 +2426,14 @@ void test_silent_pump(int64_t app) {
     // A logical window skips TSF and therefore does not start COM for WIC.
     const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     CHECK(SUCCEEDED(init) || init == RPC_E_CHANGED_MODE);
-    auto put = [holder](UINT format, const void *src, size_t len) {
+    auto put = [holder](UINT format, const void *src, size_t len, bool clear = true) {
       HGLOBAL payload = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, len);
       CHECK(payload != nullptr);
       void *bytes = GlobalLock(payload);
       CHECK(bytes != nullptr);
       std::memcpy(bytes, src, len);
       GlobalUnlock(payload);
-      CHECK(OpenClipboard(holder) && EmptyClipboard());
+      CHECK(OpenClipboard(holder) && (!clear || EmptyClipboard()));
       CHECK(SetClipboardData(format, payload) && CloseClipboard());
     };
     uint8_t out[4096]{};
@@ -2441,6 +2441,9 @@ void test_silent_pump(int64_t app) {
     put(RegisterClipboardFormatW(L"PNG"), png, sizeof(png));
     CHECK(nb_host_clipboard_get_data(out, 4096, 7) == 0);
     CHECK(nb_host_clipboard_get_data(out, 4096, 4096) >= 16 && !std::memcmp(out, png, 16));
+    const wchar_t cells[] = L"one\ttwo";
+    put(CF_UNICODETEXT, cells, sizeof(cells), false);
+    CHECK(nb_host_clipboard_get_data(out, 4096, 4096) == 0);
     struct { BITMAPV5HEADER header; DWORD pixel; } dib{};
     dib.header.bV5Size = sizeof(BITMAPV5HEADER);
     dib.header.bV5Width = dib.header.bV5Height = 1;
@@ -2455,7 +2458,10 @@ void test_silent_pump(int64_t app) {
     struct { DROPFILES header; wchar_t files[16]; } drop{{}, L"C:\\a\0C:\\b\0"};
     drop.header.pFiles = sizeof(DROPFILES);
     drop.header.fWide = TRUE;
+    CHECK(nb_host_clipboard_get_data(nullptr, 0, 4096) == n);
     put(CF_HDROP, &drop, sizeof(drop));
+    put(CF_DIBV5, &dib, sizeof(dib), false);
+    put(CF_UNICODETEXT, cells, sizeof(cells), false);
     CHECK(nb_host_clipboard_get_data(out, 4096, 4096) == -9 && !std::memcmp(out, "C:\\a\0C:\\b", 9));
     if (SUCCEEDED(init)) CoUninitialize();
   }

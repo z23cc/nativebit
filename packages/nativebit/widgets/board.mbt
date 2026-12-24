@@ -597,7 +597,8 @@ pub fn Ui::board(
 }
 
 ///|
-/// Each secondary action names the resulting place, using the board's own words.
+/// Each secondary action names the resulting place, using the board's own words. The list ignores a
+/// card in the hand, so that picking one up does not rebuild the buttons of every visible card.
 fn Board::card_actions(
   self : Board,
   node : @signal.NodeHandle,
@@ -607,9 +608,7 @@ fn Board::card_actions(
 ) -> Unit {
   ignore(
     self.ui.driver.on_ax_actions(node, () => {
-      guard self.held.get() is None && self.rows(c).get(i) == Some(id) else {
-        return []
-      }
+      guard self.rows(c).get(i) == Some(id) else { return [] }
       let out = []
       let add = (key, col, index) => {
         guard (self.columns)().get(col) is Some(name) else { return }
@@ -621,6 +620,7 @@ fn Board::card_actions(
         )
         out.push(
           @signal.AxAction::new(key, place, () => {
+            guard self.held.peek() is None else { return }
             self.pick(c, i)
             if self.held.peek() is Some(h) {
               self.aim(h, col, index, scroll=false)

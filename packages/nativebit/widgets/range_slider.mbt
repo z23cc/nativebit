@@ -6,6 +6,7 @@ priv struct RangeSpec {
   max : Double
   step : Double
   distance : Double
+  scale : SliderScale
 }
 
 ///|
@@ -34,12 +35,18 @@ fn RangeSpec::pair(
 fn RangeSpec::moved(
   self : RangeSpec,
   pair : (Double, Double),
+  bounds : (Double, Double),
   high : Bool,
   v : Double,
 ) -> (Double, Double) {
   let (low_value, high_value) = pair
+  let (lo, hi) = bounds
   if high {
-    let least = low_value + self.distance
+    let least = lo + self.distance
+    if least > (self.scale.decode)(self.max) {
+      return pair
+    }
+    let least = (self.scale.encode)(least)
     // The first grid value at or above `least`; the epsilon is `slider_clamp`'s.
     let least = if self.step > 0.0 {
       self.min + ((least - self.min) / self.step - 1.0e-9).ceil() * self.step
@@ -52,10 +59,11 @@ fn RangeSpec::moved(
     let v = self.snap(v)
     (low_value, if v < least { self.snap(least) } else { v })
   } else {
-    let most = high_value - self.distance
-    if most < self.min {
+    let most = hi - self.distance
+    if most < (self.scale.decode)(self.min) {
       return pair
     }
+    let most = (self.scale.encode)(most)
     (slider_clamp(v, self.min, most, self.step), high_value)
   }
 }
@@ -105,10 +113,44 @@ pub fn Ui::range_slider(
   min_distance~ : Double = 0.0,
   page_steps~ : Int32 = 10,
   enabled~ : () -> Bool = always,
+  vertical~ : Bool = false,
+  logarithmic~ : Bool = false,
   width_pt~ : Float = 220.0,
   format_value~ : (Double) -> String = slider_default_format,
 ) -> @signal.NodeHandle {
+  let scale = slider_scale(min, max, step, logarithmic)
+  let enabled = () => scale.valid && enabled()
+  let original = value
+  let bounds = () => {
+    let (a, b) = original()
+    let a = slider_clamp(a, min, max, 0.0)
+    let b = slider_clamp(b, min, max, 0.0)
+    (a.min(b), a.max(b))
+  }
+  let (min, max, step) = (scale.min, scale.max, scale.step)
+  let value = () => {
+    let p = original()
+    ((scale.encode)(p.0), (scale.encode)(p.1))
+  }
+  // Only the moving thumb crosses back from log coordinates.
+  let change = (p : (Double, Double), high : Bool) => {
+    if !logarithmic {
+      return on_change(p)
+    }
+    let (lo, hi) = bounds()
+    on_change(
+      if high {
+        (lo, (scale.decode)(p.1))
+      } else {
+        ((scale.decode)(p.0), hi)
+      },
+    )
+  }
+  let on_commit = (p : (Double, Double)) => {
+    on_commit(if logarithmic { original() } else { p })
+  }
   let spec : RangeSpec = {
+    scale,
     min,
     max: if max > min {
       max
@@ -123,6 +165,9 @@ pub fn Ui::range_slider(
     },
   }
   let pair = () => spec.pair(value())
+  let moved = (now : (Double, Double), high : Bool, v : Double) => {
+    spec.moved(now, if logarithmic { bounds() } else { now }, high, v)
+  }
   let drag : @signal.Signal[RangeDrag?] = sc.signal(None)
   let unit = if step > 0.0 { step } else { (spec.max - min) / 100.0 }
   let fraction = (v : Double) => {
@@ -135,31 +180,12 @@ pub fn Ui::range_slider(
   }
   let node = self.add_box(sc, parent, key)
   node.bind_layout(() => {
-    ..@engine.LayoutStyle::default()
-    .with_w(Pt(width_pt))
-    .with_h(Pt(self.metrics.get().control_h())),
-    direction: Row,
-    align_items: Center,
-    flex_shrink: 0.0,
+    slider_layout(vertical, width_pt, self.metrics.get().control_h())
   })
   node.bind_control_flags(() => control_flags(enabled(), 0U, focusable=false))
   self.driver.set_ax_role(node, Some(Group)) |> ignore
   self.driver.set_ax_label(node, label) |> ignore
-  let track = (color : (Palette) -> @nb.Color, grow : () -> Float) => {
-    let t = self.add_box(sc, node, 0UL)
-    t.bind_layout(() => {
-      ..@engine.LayoutStyle::default().with_h(Pt(slider_track_h_pt)),
-      flex_grow: grow(),
-      flex_shrink: 1.0,
-    })
-    t.bind_paint(() => {
-      Some({
-        ..@engine.PaintStyle::default(),
-        bg: color(self.palette.get()),
-        radius: @nb.Corners::all(slider_track_h_pt / 2.0),
-      })
-    })
-  }
+  let track = self.slider_track(sc, node, vertical)
   let thumb = (high : Bool) => {
     let of_pair = (p : (Double, Double)) => if high { p.1 } else { p.0 }
     let t = self.add_box(
@@ -217,9 +243,9 @@ pub fn Ui::range_slider(
     let move_to = (v : Double) => {
       if drag.peek() is None {
         let now = pair()
-        let next = spec.moved(now, high, v)
+        let next = moved(now, high, v)
         if next != now {
-          on_change(next)
+          change(next, high)
           on_commit(pair())
         }
       }
@@ -232,7 +258,7 @@ pub fn Ui::range_slider(
       t,
       "\{label} \{part}",
       () => fraction(of_pair(pair())),
-      () => format_value(of_pair(pair())),
+      () => format_value((scale.decode)(of_pair(pair()))),
       n => by(n)(),
       pos => move_to(slider_from_fraction(pos.to_double(), min, spec.max, step)),
       step,
@@ -262,17 +288,34 @@ pub fn Ui::range_slider(
     |> ignore
     t
   }
-  track(p => p.border, () => fraction(pair().0))
-  let low_thumb = thumb(false)
+  let first = () => fraction(pair().0)
+  let last : () -> Float = () => 1.0 - fraction(pair().1)
+  track(p => p.border, if vertical { last } else { first })
+  let start_thumb = thumb(vertical)
   track(p => if enabled() { p.accent } else { p.text_disabled }, () => {
     let (a, b) = pair()
     fraction(b) - fraction(a)
   })
-  let high_thumb = thumb(true)
-  track(p => p.border, () => 1.0 - fraction(pair().1))
+  let end_thumb = thumb(!vertical)
+  let (low_thumb, high_thumb) = if vertical {
+    (end_thumb, start_thumb)
+  } else {
+    (start_thumb, end_thumb)
+  }
+  track(p => p.border, if vertical { first } else { last })
   // The thumbs sit side by side at equal values, so each runs along its own span: the lower one
   // leaves a thumb's width free on the right, the upper one on the left.
-  let span = (ev : @signal.DragEvent) => ev.rect.w - slider_thumb_pt * 2.0
+  let offset = (ev : @signal.DragEvent) => {
+    let (x, length) = track_axis(ev, vertical)
+    if vertical {
+      length - x
+    } else {
+      x
+    }
+  }
+  let span = (ev : @signal.DragEvent) => {
+    track_axis(ev, vertical).1 - slider_thumb_pt * 2.0
+  }
   let inset = (high : Bool) => {
     if high {
       slider_thumb_pt * 1.5
@@ -283,9 +326,9 @@ pub fn Ui::range_slider(
   let move_to = (d : RangeDrag, v : Double) => {
     let now = pair()
     if v != (if d.high { now.1 } else { now.0 }) {
-      let next = spec.moved(now, d.high, v)
+      let next = moved(now, d.high, v)
       if next != now {
-        on_change(next)
+        change(next, d.high)
       }
     }
   }
@@ -293,10 +336,11 @@ pub fn Ui::range_slider(
     let width = span(ev)
     guard width > 0.0 else { return }
     // A thumb still where it was grabbed keeps its exact value, not the one its pixel rounds to.
-    if d.grab is Some(_) && ev.x == ev.start_x {
+    if d.grab is Some(_) &&
+      (if vertical { ev.y == ev.start_y } else { ev.x == ev.start_x }) {
       move_to(d, d.origin)
     } else {
-      let x = ev.x - d.grab.unwrap_or(0.0) - ev.rect.x - inset(d.high)
+      let x = offset(ev) - d.grab.unwrap_or(0.0) - inset(d.high)
       let f = (x / width).to_double()
       move_to(d, slider_from_fraction(f, min, spec.max, step))
     }
@@ -307,7 +351,7 @@ pub fn Ui::range_slider(
         let now = pair()
         let away = (high : Bool) => {
           let v = if high { now.1 } else { now.0 }
-          ev.x - ev.rect.x - inset(high) - fraction(v) * span(ev)
+          offset(ev) - inset(high) - fraction(v) * span(ev)
         }
         let (low_away, high_away) = (away(false), away(true))
         let high = high_away.abs() < low_away.abs()

@@ -1,5 +1,5 @@
 ///|
-/// Controlled horizontal slider: the value lives in the caller's Signal and every change comes
+/// Controlled slider: the value lives in the caller's Signal and every change comes
 /// back through `on_change` (live while dragging, settled after a release or key step) and
 /// `on_commit` (settled only).
 ///
@@ -175,12 +175,120 @@ let slider_thumb_pt : Float = 16.0
 let slider_track_h_pt : Float = 4.0
 
 ///|
-fn slider_fraction(ev : @signal.DragEvent) -> Double {
-  let span = ev.rect.w - slider_thumb_pt
-  if span <= 0.0 {
-    return 0.0
+fn track_axis(ev : @signal.DragEvent, vertical : Bool) -> (Float, Float) {
+  if vertical {
+    (ev.y - ev.rect.y, ev.rect.h)
+  } else {
+    (ev.x - ev.rect.x, ev.rect.w)
   }
-  ((ev.x - ev.rect.x - slider_thumb_pt / 2.0) / span).to_double()
+}
+
+///|
+fn slider_fraction(ev : @signal.DragEvent, vertical : Bool) -> Double {
+  let (offset, length) = track_axis(ev, vertical)
+  let f = ((offset - slider_thumb_pt / 2.0) / (length - slider_thumb_pt).max(1)).to_double()
+  if vertical {
+    1.0 - f
+  } else {
+    f
+  }
+}
+
+///|
+fn slider_layout(
+  vertical : Bool,
+  length : Float,
+  thickness : Float,
+) -> @engine.LayoutStyle {
+  let (width, height) = if vertical {
+    (thickness, length)
+  } else {
+    (length, thickness)
+  }
+  {
+    ..@engine.LayoutStyle::default().with_w(Pt(width)).with_h(Pt(height)),
+    direction: if vertical {
+      Column
+    } else {
+      Row
+    },
+    align_items: Center,
+    flex_shrink: 0.0,
+  }
+}
+
+///|
+priv struct SliderScale {
+  min : Double
+  max : Double
+  step : Double
+  valid : Bool
+  encode : (Double) -> Double
+  decode : (Double) -> Double
+}
+
+///|
+/// Reuse the linear grid and event model in normalized log space.
+fn slider_scale(
+  min : Double,
+  max : Double,
+  step : Double,
+  logarithmic : Bool,
+) -> SliderScale {
+  let step = if step.is_finite() && step > 0 { step } else { 0.0 }
+  if !min.is_finite() ||
+    !max.is_finite() ||
+    (if logarithmic {
+      min <= 0 || max <= min || @math.ln(max) <= @math.ln(min)
+    } else {
+      !(max - min).is_finite()
+    }) {
+    return {
+      min: 0,
+      max: 0,
+      step: 0,
+      valid: false,
+      encode: _ => 0,
+      decode: _ => 0,
+    }
+  }
+  if !logarithmic {
+    return { min, max, step, valid: true, encode: v => v, decode: v => v, }
+  }
+  let base = @math.ln(min)
+  let span = @math.ln(max) - base
+  {
+    min: 0,
+    max: 1,
+    step,
+    valid: true,
+    encode: v => {
+      if v.is_nan() || v <= min {
+        0
+      } else if v >= max {
+        1
+      } else {
+        (@math.ln(v) - base) / span
+      }
+    },
+    decode: x => {
+      if x <= 0 {
+        min
+      } else if x >= 1 {
+        max
+      } else {
+        let v = @math.exp(base + x * span)
+        // Remove log/exp roundoff at grid points without rounding the bounds.
+        let factor = @math.pow(10.0, 11.0 - @math.log10(v).floor())
+        let rounded = if factor.is_finite() {
+          (v * factor).round() / factor
+        } else {
+          v
+        }
+        rounded.clamp(min~, max~)
+      }
+    },
+  }
 }
 
 ///|
@@ -213,9 +321,17 @@ pub fn Ui::slider(
   step~ : Double = 0.0,
   page_steps~ : Int32 = 10,
   enabled~ : () -> Bool = always,
+  vertical~ : Bool = false,
+  logarithmic~ : Bool = false,
   width_pt~ : Float = 160.0,
   format_value~ : (Double) -> String = slider_default_format,
 ) -> @signal.NodeHandle {
+  let scale = slider_scale(min, max, step, logarithmic)
+  let (min, max, step) = (scale.min, scale.max, scale.step)
+  let enabled = () => scale.valid && enabled()
+  let value = () => (scale.encode)(value())
+  let on_change = (x : Double) => on_change((scale.decode)(x))
+  let on_commit = (x : Double) => on_commit((scale.decode)(x))
   let origin : @signal.Signal[Double?] = sc.signal(None)
   let commit = (v : Double) => {
     on_change(v)
@@ -250,12 +366,7 @@ pub fn Ui::slider(
   }
   let node = self.add_box(sc, parent, key)
   node.bind_layout(() => {
-    ..@engine.LayoutStyle::default()
-    .with_w(Pt(width_pt))
-    .with_h(Pt(self.metrics.get().control_h())),
-    direction: Row,
-    align_items: Center,
-    flex_shrink: 0.0,
+    slider_layout(vertical, width_pt, self.metrics.get().control_h())
   })
   node.bind_control_flags(() => control_flags(enabled(), 0U))
   node.bind_style_deltas(() => {
@@ -274,22 +385,16 @@ pub fn Ui::slider(
       []
     }
   })
-  let track = (color : (Palette) -> @nb.Color, grow : () -> Float) => {
-    let t = self.add_box(sc, node, 0UL)
-    t.bind_layout(() => {
-      ..@engine.LayoutStyle::default().with_h(Pt(slider_track_h_pt)),
-      flex_grow: grow(),
-      flex_shrink: 1.0,
-    })
-    t.bind_paint(() => {
-      Some({
-        ..@engine.PaintStyle::default(),
-        bg: color(self.palette.get()),
-        radius: @nb.Corners::all(slider_track_h_pt / 2.0),
-      })
-    })
+  let track = self.slider_track(sc, node, vertical)
+  let filled = () => {
+    track(p => if enabled() { p.accent } else { p.text_disabled }, fraction)
   }
-  track(p => if enabled() { p.accent } else { p.text_disabled }, fraction)
+  let empty = () => track(p => p.border, () => 1.0 - fraction())
+  if vertical {
+    empty()
+  } else {
+    filled()
+  }
   let thumb = self.add_box(sc, node, 0UL)
   thumb.bind_layout(() => {
     ..@engine.LayoutStyle::default()
@@ -320,13 +425,17 @@ pub fn Ui::slider(
       radius: @nb.Corners::all(slider_thumb_pt / 2.0),
     })
   })
-  track(p => p.border, () => 1.0 - fraction())
+  if vertical {
+    filled()
+  } else {
+    empty()
+  }
   self.bind_ax_slider(
     sc,
     node,
     label,
     fraction,
-    () => format_value(slider_clamp(value(), min, max, step)),
+    () => format_value((scale.decode)(slider_clamp(value(), min, max, step))),
     n => apply(Step(n)),
     pos => {
       let v = slider_from_fraction(pos.to_double(), min, max, step)
@@ -357,9 +466,9 @@ pub fn Ui::slider(
   |> ignore
   self.driver.on_drag(node, ev => {
     match ev.phase {
-      Down => apply(DragStart(slider_fraction(ev)))
-      Move => apply(DragMove(slider_fraction(ev)))
-      Up => apply(DragEnd(slider_fraction(ev)))
+      Down => apply(DragStart(slider_fraction(ev, vertical)))
+      Move => apply(DragMove(slider_fraction(ev, vertical)))
+      Up => apply(DragEnd(slider_fraction(ev, vertical)))
       Cancel => apply(DragCancel)
     }
   })
@@ -401,4 +510,32 @@ fn Ui::bind_ax_slider(
   )
   |> ignore
   self.driver.on_ax_set_range(node, set) |> ignore
+}
+
+///|
+fn Ui::slider_track(
+  self : Ui,
+  sc : @signal.Scope,
+  node : @signal.NodeHandle,
+  vertical : Bool,
+) -> ((Palette) -> @nb.Color, () -> Float) -> Unit {
+  (color : (Palette) -> @nb.Color, grow : () -> Float) => {
+    let t = self.add_box(sc, node, 0UL)
+    t.bind_layout(() => {
+      ..(if vertical {
+        @engine.LayoutStyle::default().with_w(Pt(slider_track_h_pt))
+      } else {
+        @engine.LayoutStyle::default().with_h(Pt(slider_track_h_pt))
+      }),
+      flex_grow: grow(),
+      flex_shrink: 1.0,
+    })
+    t.bind_paint(() => {
+      Some({
+        ..@engine.PaintStyle::default(),
+        bg: color(self.palette.get()),
+        radius: @nb.Corners::all(slider_track_h_pt / 2.0),
+      })
+    })
+  }
 }

@@ -39,7 +39,7 @@
 | Checkbox、Switch、Radio、Segmented | 有 | `checkbox`、`toggle_switch`、`radio_group`、`segmented_control`。复选框 `mixed~` 优先于勾选，切换由应用决定。signal 和 host 的 AxRole 新增 MixedCheckBox，穷举匹配需补分支 |
 | Input、Textarea | 有 | `text_input` |
 | Select、Combobox | 有 | `select` 展开后按英文或数字首字符循环定位，跳过禁用项，确认才提交。关闭时保留快捷键。另有 `combo_box` |
-| Slider | 有 | `slider` |
+| Slider | 有 | `slider` 和 `range_slider` 支持 `vertical=true`（从下往上，`width_pt` 为轨道长度）、`logarithmic=true`（需 0 < min < max，非法范围禁用）。对数模式 step 是轨道比例，如 1–100 设 0.5 得 1、10、100。回调、读屏文本和最小间距均为实际值 |
 | Date picker | 有 | `date_picker` |
 | Form | 有 | `FormField` 与校验 |
 | Calendar | 有 | `calendar`、`range_calendar`，日期选择器共用同一月历 |

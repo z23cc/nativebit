@@ -351,3 +351,79 @@ test "slider AX steps and sets commit controlled values" {
   assert_eq(commits.val, [45.0, 80.0])
   assert_eq(value.get(), commits.val[1])
 }
+
+///|
+test "log slider maps pointer and keyboard to real values and clamps hostile input" {
+  let f = fx()
+  let v = f.scope.signal(0.0 / 0.0)
+  let node = f.ui.slider(
+    f.scope,
+    f.root,
+    21UL,
+    "Gain",
+    () => v.get(),
+    x => v.set(x),
+    min=1,
+    max=100,
+    step=0.5,
+    vertical=true,
+    logarithmic=true,
+  )
+  assert_eq(f.ax_of(node).value, "1")
+  v.set(1.0 / 0.0)
+  assert_eq(f.ax_of(node).value, "100")
+  let r = f.scene().abs_rect(node.id()).unwrap()
+  for phase in [@engine.PointerPhase::Down, Up] {
+    f.driver.push_pointer(r.x + r.w / 2, r.y + r.h / 2, phase)
+  }
+  f.frame()
+  assert_eq(f.ax_of(node).value, "10")
+  assert_eq(f.ax_of(node).row_index, 5000)
+  f.step_key(@engine.vk_up)
+  assert_eq(v.get(), 100.0)
+}
+
+///|
+test "nonpositive log bound disables the slider" {
+  let f = fx()
+  let node = f.ui.slider(
+    f.scope,
+    f.root,
+    21UL,
+    "Gain",
+    () => 1.0,
+    _ => (),
+    min=0,
+    max=100,
+    logarithmic=true,
+  )
+  assert_false(has(f.ax_of(node).flags, ax_enabled))
+}
+
+///|
+test "log grid returns clean decades and exact bounds" {
+  for start in [1.0, 20.0] {
+    let f = fx()
+    let v = f.scope.signal(start)
+    let node = f.ui.slider(
+      f.scope,
+      f.root,
+      21UL,
+      "Gain",
+      () => v.get(),
+      x => v.set(x),
+      min=start,
+      max=start * 1000,
+      step=1.0 / 3.0,
+      logarithmic=true,
+    )
+    f.frame()
+    assert_true(f.driver.focus_id(node.id()))
+    for n in [10.0, 100.0, 1000.0] {
+      f.step_key(@engine.vk_up)
+      assert_eq(v.get(), start * n)
+    }
+    f.step_key(@engine.vk_home)
+    assert_eq(v.get(), start)
+  }
+}

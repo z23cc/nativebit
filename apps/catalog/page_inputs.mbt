@@ -75,6 +75,58 @@ fn inputs_page(
   demo.section(
     sc,
     page,
+    "Logarithmic sliders",
+    "Each step doubles the value. Use Up and Down.",
+    body => {
+      let row = ui.row(sc, body, gap=16.0)
+      let gain = sc.signal(8.0)
+      let band = sc.signal((2.0, 32.0))
+      ui.slider(
+        sc,
+        row,
+        105920UL,
+        "Gain",
+        () => gain.get(),
+        v => gain.set(v),
+        min=1,
+        max=64,
+        step=1.0 / 6.0,
+        vertical=true,
+        logarithmic=true,
+        width_pt=140,
+      )
+      |> ignore
+      ui.range_slider(
+        sc,
+        row,
+        105921UL,
+        "Band",
+        () => band.get(),
+        v => band.set(v),
+        min=1,
+        max=64,
+        step=1.0 / 6.0,
+        vertical=true,
+        logarithmic=true,
+        width_pt=140,
+      )
+      |> ignore
+      ui.text(
+        sc,
+        row,
+        () => {
+          let (lo, hi) = band.get()
+          "Gain  \{gain.get().round().to_int()}×\nBand  \{lo.round().to_int()}–\{hi.round().to_int()}"
+        },
+        size=14,
+        color=p => p.text_primary,
+      )
+      |> ignore
+    },
+  )
+  demo.section(
+    sc,
+    page,
     "Number input",
     "Hold a button to repeat. Shift steps by ten.",
     body => {

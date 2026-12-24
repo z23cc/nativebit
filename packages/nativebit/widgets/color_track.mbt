@@ -245,9 +245,8 @@ fn Ui::color_track(
       picker.end_for(id, false)
       return
     }
-    let fx = ((ev.x - ev.rect.x - 8) / (ev.rect.w - 16).max(1)).to_double()
-    let fy = 1.0 -
-      ((ev.y - ev.rect.y - 8) / (ev.rect.h - 16).max(1)).to_double()
+    let fx = slider_fraction(ev, false)
+    let fy = slider_fraction(ev, true)
     let v = read().at(ch, if vertical { fy } else { fx })
     picker.preview(if area { v.at(y, fy) } else { v })
     if ev.phase is Up {

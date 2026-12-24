@@ -243,3 +243,67 @@ test "AX range thumbs respect the minimum gap and commit each accepted move" {
   assert_false(f.driver.push_ax_action_packed(6, hi.packed))
   assert_false(f.driver.push_ax_action_packed(8, lo.packed, position=0.0))
 }
+
+///|
+test "vertical range slider steps and drags in log space" {
+  let f = fx()
+  let v = f.scope.signal((1.0, 100.0))
+  let node = f.ui.range_slider(
+    f.scope,
+    f.root,
+    20UL,
+    "Band",
+    () => v.get(),
+    x => v.set(x),
+    min=1,
+    max=100,
+    step=0.5,
+    vertical=true,
+    logarithmic=true,
+    min_distance=1,
+  )
+  f.frame()
+  assert_true(f.key_rect(range_high).y < f.key_rect(range_low).y)
+  let r = f.scene().abs_rect(node.id()).unwrap()
+  f.driver.push_pointer(r.x + r.w / 2, r.y + r.h * 0.6, Down)
+  f.driver.push_pointer(r.x + r.w / 2, r.y + r.h * 0.6, Up)
+  f.frame()
+  assert_eq(f.ax_by_key(range_low).value, "10")
+  f.step_key(@engine.vk_up)
+  assert_eq(f.ax_by_key(range_low).value, "10")
+  f.step_key(@engine.vk_down)
+  assert_eq(v.get().0, 1.0)
+}
+
+///|
+test "log range keeps the untouched end bit exact over 1000 changes" {
+  let f = fx()
+  let original = 123.456789012345
+  let v = f.scope.signal((1.0, original))
+  let commits = Ref([])
+  f.ui.range_slider(
+    f.scope,
+    f.root,
+    20UL,
+    "Band",
+    () => v.get(),
+    x => v.set(x),
+    min=1,
+    max=1000,
+    step=1.0 / 3.0,
+    logarithmic=true,
+    on_commit=p => commits.val.push(p),
+  )
+  |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  for i in 0..<1000 {
+    f.press(if i % 2 == 0 { @engine.vk_up } else { @engine.vk_down }) |> ignore
+    assert_eq(v.get(), (if i % 2 == 0 { 10.0 } else { 1.0 }, original))
+  }
+  assert_eq(commits.val.length(), 1000)
+  assert_true(commits.val.all(p => p.1 == original))
+  v.set((1.0, 80.0))
+  f.step_key(@engine.vk_end)
+  assert_eq(v.get(), (10.0, 80.0))
+}

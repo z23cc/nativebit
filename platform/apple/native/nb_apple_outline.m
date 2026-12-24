@@ -1,3 +1,4 @@
+#import <Foundation/Foundation.h>
 #include "../../common/nb_outline.h"
 
 #include <CoreText/CoreText.h>
@@ -100,6 +101,29 @@ static CTFontRef nb_family_font(CFStringRef name, double size, int32_t weight, b
 
 CTFontRef nb_named_font(const uint16_t *family, int32_t len, double size, int32_t weight,
                                bool italic) {
+  if (len > 0 && family[0] == 31) {
+    CTFontRef base = NULL;
+    NSMutableArray *list = [NSMutableArray array];
+    for (int i = 1, start = 1; i <= len; ++i) {
+      if (i < len && family[i] != 31) continue;
+      CTFontRef f = i > start ? nb_named_font(family + start, i - start, size, weight, italic) : NULL;
+      start = i + 1;
+      if (!f) continue;
+      if (!base) { base = f; continue; }
+      [list addObject:CFBridgingRelease(CTFontCopyFontDescriptor(f))];
+      CFRelease(f);
+    }
+    if (!base) return CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, NULL);
+    if (!list.count) return base;
+    NSArray *tail = CFBridgingRelease(CTFontCopyDefaultCascadeListForLanguages(base, NULL));
+    if (tail) [list addObjectsFromArray:tail];
+    NSDictionary *attrs = @{(__bridge NSString *)kCTFontCascadeListAttribute:list};
+    CTFontDescriptorRef d = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
+    CTFontRef result = CTFontCreateCopyWithAttributes(base, size, NULL, d);
+    CFRelease(d);
+    CFRelease(base);
+    return result;
+  }
   static const CFStringRef generic[][2] = {
       {CFSTR("serif"), CFSTR("Times")},         {CFSTR("sans-serif"), CFSTR("Helvetica")},
       {CFSTR("monospace"), CFSTR("Menlo")},     {CFSTR("cursive"), CFSTR("Apple Chancery")},

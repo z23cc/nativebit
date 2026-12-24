@@ -932,6 +932,7 @@ type FontBook
 pub fn FontBook::deterministic(DeterministicMetricsShaper) -> Self
 pub fn FontBook::flush(Self) -> Bool
 pub fn FontBook::new(prepare~ : (UInt32, Array[FontFace], (Result[Unit, FontError]) -> Unit) -> Unit, publish~ : () -> Unit) -> Self
+pub fn FontBook::published_slot(Self, FontFamily) -> UInt32?
 pub fn FontBook::ready(Self) -> Bool
 pub fn FontBook::register(Self, Array[FontFace], done~ : (Result[FontFamily, FontError]) -> Unit) -> Unit
 
@@ -953,6 +954,7 @@ pub struct FontFace {
   italic : Bool
   // private fields
 }
+pub fn FontFace::families(Array[String]) -> Self?
 pub fn FontFace::installed(String) -> Self
 pub fn FontFace::new(Bytes, weight? : Int32, max_weight? : Int32, italic? : Bool) -> Self
 pub fn FontFace::setting_words(Self) -> FixedArray[UInt32]

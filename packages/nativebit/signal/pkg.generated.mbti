@@ -12,6 +12,8 @@ import {
 // Values
 pub const MAX_CLIP_BYTES : Int32 = 67108864
 
+pub fn decode_font_names(String) -> Result[Array[(String, String)], FontAccessError]
+
 pub fn for_each_in(Scope, NodeHandle, () -> Array[UInt64], (Scope, UInt64) -> NodeHandle) -> Unit
 
 pub let host_edit_bits : Int32
@@ -341,8 +343,15 @@ pub(all) enum FileDrag {
   Drop(Float, Float, Array[String])
 }
 
+#derive(Eq, @debug.Debug)
+pub enum FontAccessError {
+  Unsupported
+  Denied
+  Unavailable
+}
+
 type FontHost
-pub fn FontHost::new(@engine.FontBook) -> Self
+pub fn FontHost::new(@engine.FontBook, choose? : (UInt32) -> Unit, missing? : (UInt32, UInt32) -> Bool) -> Self
 
 type FontSlices
 pub fn FontSlices::add(Self, Char, Char, ((Bytes?) -> Unit) -> Unit) -> Bool
@@ -1035,6 +1044,7 @@ pub fn SceneDriver::set_ax_value(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?, rich? : () -> Clip, data? : () -> ClipData?) -> Unit
 pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_data_writer(Self, ((Bytes, String, String, (CopyResult) -> Unit) -> Unit)?) -> Unit
+pub fn SceneDriver::set_default_font(Self, @engine.FontFamily) -> Bool
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
 pub fn SceneDriver::set_dictionary(Self, (String, Float, Float, UInt32, Float, String) -> Unit) -> Unit
 pub fn SceneDriver::set_double_click_interval_ns(Self, UInt64) -> Unit
@@ -1536,6 +1546,7 @@ pub fn WorkbenchExt::last_accepted(Self) -> (FixedArray[Byte], FixedArray[Byte]?
 pub fn WorkbenchExt::loop_fill_phase(Self, NodeHandle, from~ : Double, to~ : Double, period_ms~ : UInt64) -> Bool
 pub fn WorkbenchExt::motion_value(Self, Scope, Double) -> MotionValue?
 pub fn WorkbenchExt::new(SceneDriver, host_caps? : UInt32, clock? : () -> UInt64, metrics_gen? : () -> UInt32, icon_port? : &@engine.IconPort) -> Self
+pub fn WorkbenchExt::on_missing_glyphs(Self, NodeHandle, (String) -> Unit) -> Result[Unit, @engine.FontError]
 pub fn WorkbenchExt::part_count(Self) -> Int32
 pub fn[S : @engine.SurfacePort] WorkbenchExt::poll_surfaces(Self, S) -> Bool
 pub fn WorkbenchExt::presented_rect(Self, NodeHandle) -> @nativebit.Rect?
@@ -1567,6 +1578,8 @@ pub using @host {type AxRange}
 pub using @host {type AxSort}
 
 pub using @host {type CursorKind}
+
+pub type FontNames = Result[Array[(String, String)], FontAccessError]
 
 pub type Outlines = (String, String, FixedArray[Double], Bool) -> FixedArray[Double]
 

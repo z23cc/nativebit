@@ -335,6 +335,8 @@ static bool glyphPressure(int64_t app, int size, int count, int frames) {
   return ok;
 }
 
+extern "C" void nb_default_font(int64_t, uint32_t);
+extern "C" int nb_missing_font(int64_t, uint32_t, uint32_t);
 static void fonts(int64_t app) {
   auto stage = [&](int slot, const char *file, int lo, int hi, std::vector<uint32_t> opts = {}) {
     std::ifstream in(std::string("apps/catalog/fonts/") + file, std::ios::binary);
@@ -361,6 +363,9 @@ static void fonts(int64_t app) {
   assert(stage(7,"Flex.woff2",400,400,{0xf7647468,nb_bt_bits(151),0x6c696761,0}));
   assert(stage(8,"Flex.woff2",400,400,{0xf7647468,nb_bt_bits(-500)}));
   assert(stage(9,"Flex.woff2",400,400,{0x706e756d,1}));
+  const char16_t chain[] = u"\037NotNativeBit\037DejaVu Sans Mono";
+  assert(nb_linux_stage_font(app,10,nullptr,0,400,400,0,reinterpret_cast<const uint16_t *>(chain),
+                            sizeof(chain)/2 - 1,nullptr,0));
   assert(nb_host_app_font_epoch(app) == epoch);
   nb_linux_publish_fonts(app);
   assert(nb_host_app_font_epoch(app) == epoch+1);
@@ -373,6 +378,16 @@ static void fonts(int64_t app) {
     nb_host_release_shape(app,id);
     return bounds[0];
   };
+  float chosen = width(10);
+  nb_default_font(app,10);
+  assert(width(0) == chosen);
+  nb_default_font(app,0);
+  uint32_t meta[4];
+  float bounds[2];
+  const uint16_t unsupported[] = {0x378};
+  auto missing = nb_host_shape_paragraph(app,unsupported,1,14,-1,meta,bounds);
+  assert(missing && nb_missing_font(app,0,missing));
+  nb_host_release_shape(app,missing);
   float plain = width(5), narrow = width(6), wide = width(7), limit = width(8), split = width(9);
   std::fprintf(stderr,"private font widths %g %g %g %g %g\n",plain,narrow,wide,limit,split);
   assert(narrow < plain && plain < wide && narrow == limit && plain != split);

@@ -1,4 +1,7 @@
 ///|
+fn choose_font(slot : UInt32) -> Unit = "host" "font_default"
+
+///|
 fn font_bytes(data : String, len : Int32, at : Int32, total : Int32) -> Unit = "host" "font_bytes"
 
 ///|
@@ -51,7 +54,10 @@ pub fn web_fonts(shaper : @web.WebTextShaper) -> WebFonts {
       shaper.font_ready()
     },
   )
-  let host = @signal.FontHost::new(book)
+  let host = @signal.FontHost::new(book, choose=slot => {
+    choose_font(slot)
+    shaper.font_ready()
+  })
   let step = () => {
     // Bound the wasm-gc string bridge cost even when the family contains several large faces.
     let mut budget = 262144
@@ -103,4 +109,33 @@ pub fn web_fonts(shaper : @web.WebTextShaper) -> WebFonts {
     }
   }
   { host, step, clear: font_clear, }
+}
+
+///|
+fn query_fonts() -> Int32 = "host" "font_query"
+
+///|
+fn query_result(id : Int32, cancel : Bool) -> String = "host" "font_result"
+
+///|
+/// Call only under a user gesture. The browser may prompt for local fonts.
+pub fn installed_families(
+  ext : @signal.WorkbenchExt,
+  sc : @signal.Scope,
+  done : (@signal.FontNames) -> Unit,
+) -> Unit {
+  guard !sc.is_disposed() else { return }
+  let id = query_fonts()
+  let owner = sc.child()
+  owner.on_cleanup(() => query_result(id, true) |> ignore)
+  ext.attach(
+    @signal.ExtPart::new(before_layout=_ => {
+      let data = query_result(id, false)
+      if data != "?" {
+        owner.dispose()
+        ext.driver().invoke_app(() => done(@signal.decode_font_names(data)))
+      }
+    }),
+    owner~,
+  )
 }

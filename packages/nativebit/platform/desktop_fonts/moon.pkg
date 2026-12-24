@@ -1,0 +1,7 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/platform/services" @desktop,
+  "z23cc/nativebit/signal",
+}
+
+supported_targets = "-all+native"

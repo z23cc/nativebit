@@ -12,6 +12,15 @@ int nb_win_stage_font(int64_t a,uint32_t slot,const uint8_t *data,int n,int lo,i
 int nb_win_font_state(int64_t a,uint32_t slot) {
   return bookFor(a)->pending.count("nb-app-"+std::to_string(slot)) ? 1 : -1;
 }
+void nb_default_font(int64_t app, uint32_t slot) {
+  bookFor(app)->defaultSlot = slot;
+  nb_host_app_bump_font_epoch(app);
+}
+int nb_missing_font(int64_t app, uint32_t, uint32_t id) {
+  if (auto s = shapeFor(app, id))
+    for (auto &l : s->lines) if (pango_layout_get_unknown_glyphs_count(l.layout.get())) return 1;
+  return 0;
+}
 void nb_win_publish_fonts(int64_t a) { nb_linux_publish_fonts(a); }
 int nb_win_app_outline(int64_t a,const uint16_t *s,int n,const uint16_t *names,int length,
                        const double *spans,int count,int rtl,double *out,int cap) {

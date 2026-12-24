@@ -31,16 +31,18 @@ function verify() {
 let serial = 0;
 export function connectFonts({ shaper, wake, canvas }) {
   const fonts = canvas.ownerDocument.fonts, batches = new Map(), active = new Map();
-  let bytes, worker, next = 0;
-  const pending = new Map();
+  let bytes, worker, next = 0, base = 0;
+  const pending = new Map(), queries = new Map();
   function reset() {
     worker?.terminate();
     worker = null;
     bytes = null;
+    queries.clear();
     pending.clear();
     batches.clear();
-    for (const faces of active.values()) for (const { face } of faces) fonts.delete(face);
+    for (const faces of active.values()) for (const { face } of faces) if (face) fonts.delete(face);
     active.clear();
+    base = 0;
   }
   function check(bytes, weight, high) {
     return new Promise((resolve, reject) => {
@@ -64,6 +66,9 @@ export function connectFonts({ shaper, wake, canvas }) {
     });
   }
   async function load(bytes, name, weight, high, italic, settings) {
+    if (name.startsWith("\x1f")) {
+      return { list: name.slice(1).split("\x1f").map(n => JSON.stringify(n)).join(", ") + ", system-ui, sans-serif" };
+    }
     const alias = "nb-app-face-" + ++serial;
     const url = name ? null : URL.createObjectURL(await check(bytes, weight, high));
     try {
@@ -95,13 +100,34 @@ export function connectFonts({ shaper, wake, canvas }) {
     } finally { if (url) URL.revokeObjectURL(url); }
   }
   shaper.appFamily = (slot, weight = 400, italic = 0) => {
-    const faces = active.get(slot);
+    const faces = active.get(slot || base);
     if (!faces) return;
+    if (faces[0].list) return faces[0].list;
     const distance = f => (f.italic === italic ? 0 : 1000) + Math.max(f.weight - weight, weight - f.high, 0);
     return faces.reduce((a, b) => distance(a) <= distance(b) ? a : b).face.family;
   };
   return { dispose: reset, imports: {
     font_clear: reset,
+    font_query() {
+      const id = ++next, win = canvas.ownerDocument.defaultView;
+      queries.set(id, "?");
+      const finish = data => { if (queries.has(id)) { queries.set(id, data); wake(); } };
+      if (!win?.queryLocalFonts) finish("-");
+      else (async () => {
+        try {
+          const fonts = await win.queryLocalFonts();
+          const names = new Set(fonts.map(f => f.family).filter(s => s && !/[\t\r\n]/.test(s)));
+          finish([...names].map(s => s + "\t" + s).join("\n") + "\n");
+        } catch (e) { finish(["NotAllowedError","SecurityError"].includes(e.name) ? "!" : ""); }
+      })();
+      return id;
+    },
+    font_result(id, cancel) {
+      const data = queries.get(id) ?? "";
+      if (cancel || data !== "?") queries.delete(id);
+      return data;
+    },
+    font_default(slot) { base = slot; },
     font_bytes(packed, length, at, total) {
       if (!at) bytes = new Uint8Array(total);
       for (let i = 0; i < length; i += 2) {
@@ -132,7 +158,7 @@ export function connectFonts({ shaper, wake, canvas }) {
     },
     font_publish() {
       for (const [slot, batch] of batches) if (batch.accepted) {
-        for (const { face } of batch.faces) fonts.add(face);
+        for (const { face } of batch.faces) if (face) fonts.add(face);
         active.set(slot, batch.faces.sort((a, b) => a.weight - b.weight));
         batches.delete(slot);
       }

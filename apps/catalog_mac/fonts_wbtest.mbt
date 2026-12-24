@@ -246,3 +246,94 @@ test "CoreText visual lines starting in Latin inherit the base of the Hebrew par
     assert_true(x(10) > x(14), msg="Latin should be right of Hebrew")
   }
 }
+
+///|
+test "ordered family selects first available name, shares slots and invalidates Ui only on change" {
+  let ctx = @mac.AppContext::new()
+  defer ctx.destroy()
+  let d = font_driver(ctx)
+  defer d.set_surface_host(None)
+  let shaper = @mac.MacosTextShaper::new(ctx)
+  let width = family => {
+    @engine.TextLayoutPort::shape_styled(
+      shaper,
+      @engine.StyledText::new(
+        "WWiiiiii",
+        @engine.TextStyle::default().with_family(family),
+        -1,
+      ),
+    ).width_pt
+  }
+  let base = width(Ui)
+  let register = names => {
+    let mut f = @engine.FontFamily::Ui
+    d.register_font([@engine.FontFace::families(names).unwrap()], done=r => {
+      f = r.unwrap()
+    })
+    d.publish_fonts()
+    f
+  }
+  let mono = register(["NoSuchNativeBitFamily", "Menlo", "Helvetica"])
+  let sans = register(["Helvetica", "Menlo"])
+  assert_true(width(mono) != width(sans))
+  assert_eq(mono, register(["NoSuchNativeBitFamily", "Menlo", "Helvetica"]))
+  assert_eq(width(mono), width(Mono))
+  let epoch = ctx.font_epoch()
+  assert_true(d.set_default_font(mono))
+  assert_eq(width(Ui), width(mono))
+  assert_true(d.set_default_font(mono))
+  assert_eq(ctx.font_epoch(), epoch + 1U)
+  assert_true(d.set_default_font(Ui))
+  assert_eq(width(Ui), base)
+}
+
+///|
+extern "C" fn font_wait(us : Int32) -> Int32 = "usleep"
+
+///|
+test "family directory returns localized names asynchronously on a manual queue" {
+  let bus = @desktop.Desktop::new(f => f())
+  let (drain, stop) = bus.attach(0L)
+  defer stop()
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  let mut entries = None
+  @desktop_fonts.installed_families(bus, sc, r => entries = Some(r))
+  assert_true(entries is None)
+  for _ in 0..<5000 {
+    drain()
+    if entries is Some(_) {
+      break
+    }
+    font_wait(1000) |> ignore
+  }
+  let names = entries.unwrap().unwrap()
+  assert_true(names.any(pair => pair.0 == "Helvetica" && pair.1.length() > 0))
+  sc.dispose()
+  drain()
+}
+
+///|
+extern "C" fn missing_font(
+  app : Int64,
+  window : UInt32,
+  shape : UInt32,
+) -> Bool = "nb_missing_font"
+
+///|
+test "CoreText distinguishes system fallback from a missing character" {
+  let app = @mac.AppContext::new()
+  defer app.destroy()
+  let mut handle = 0L
+  app.attach_services(h => {
+    handle = h
+    (() => (), () => ())
+  })
+  |> ignore
+  let shaper = @mac.MacosTextShaper::new(app)
+  let missing = s => {
+    let p = @engine.TextLayoutPort::shape_paragraph(shaper, s, 20, -1)
+    missing_font(handle, 0U, p.shape_id)
+  }
+  assert_false(missing("Hello 世界"))
+  assert_true(missing("\u0378"))
+}

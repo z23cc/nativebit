@@ -59,6 +59,7 @@ struct Face {
 };
 
 struct Fonts {
+  uint32_t defaultSlot = 0;
   uint64_t serial = 0;
   std::map<std::string, std::vector<Face>> pending, active;
   std::shared_ptr<FcConfig> config;
@@ -73,6 +74,13 @@ struct Fonts {
   }
 
   bool stage(Face &face, const uint8_t *bytes, int n) {
+    if (!face.name.empty() && face.name[0] == 31) {
+      face.name.erase(0, 1);
+      std::replace(face.name.begin(), face.name.end(), char(31), ',');
+      face.name += ",sans";
+      face.lo = 1; face.hi = 1000;
+      return true;
+    }
     if (!face.name.empty()) return installed(face.name);
     if (!boundedFont(bytes, n)) return false;
     if (!config) {
@@ -145,6 +153,7 @@ struct Fonts {
     };
     auto &faces = it->second;
     auto &f = *std::min_element(faces.begin(), faces.end(), [&](auto &a, auto &b) { return rank(a) < rank(b); });
+    if (f.name.find(',') != std::string::npos) { set(f.name.c_str()); return {}; }
     weight = std::clamp(weight, f.lo, f.hi);
     italic = f.italic;
     set(f.name.c_str());

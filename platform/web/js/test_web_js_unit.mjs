@@ -1,4 +1,5 @@
 import "./test_zones.mjs";
+import "./test_families.mjs";
 import "./test_gamepad.mjs";
 import "./test_pointer_lock.mjs";
 import "./test_window.mjs";

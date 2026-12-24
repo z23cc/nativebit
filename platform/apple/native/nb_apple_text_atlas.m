@@ -992,6 +992,7 @@ int32_t nb_app_outline(int64_t handle, const uint16_t *text, int32_t len,
 }
 
 CTFontRef nb_create_face_font(NbAppContext *app, uint32_t face, CGFloat size_pt) {
+  if (app && !(face >> 16) && !(face & NB_FACE_MONO)) face |= app.defaultFontSlot << 16;
   if (face >> 16) {
     CTFontRef font = nb_app_font(app, face >> 16, size_pt, 400 + 100 * (face & 3U), (face & 4U) != 0);
     if (font) return font;

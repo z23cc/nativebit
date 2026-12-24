@@ -64,6 +64,7 @@ HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + (
     "nb_win_secrets.cpp",
     "nb_win_sound.cpp",
     "nb_win_playing.cpp", "nb_win_speech.cpp", "nb_win_hardware.cpp",
+    "nb_win_families.cpp",
     "nb_win_machine.cpp",
     "nb_win_tray.cpp",
     "nb_win_recents.cpp",

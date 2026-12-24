@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import {connectFonts} from "../fonts.mjs";
+const view = {}, shaper = {};
+let wakes = 0;
+const {imports: api, dispose} = connectFonts({shaper, wake: () => wakes++,
+  canvas: {ownerDocument: {fonts: new Set(), defaultView: view}}});
+assert.equal(api.font_result(api.font_query(), false), "-");
+view.queryLocalFonts = async () => { throw new DOMException("denied","NotAllowedError"); };
+const denied = api.font_query();
+await Promise.resolve();
+assert.equal(api.font_result(denied, false), "!");
+view.queryLocalFonts = async () => [{family:"汉字"},{family:"汉字"}];
+const one = api.font_query(), cancelled = api.font_query();
+api.font_result(cancelled, true);
+assert.equal(api.font_result(one, false), "?");
+await Promise.resolve();
+assert.equal(api.font_result(one, false), "汉字\t汉字\n");
+assert.equal(wakes, 3);
+api.font_stage(4, "\x1fLatin\x1f汉字",400,400,false,true,"");
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(api.font_state(4), 1);
+api.font_publish();
+api.font_default(4);
+assert.equal(shaper.appFamily(0), '"Latin", "汉字", system-ui, sans-serif');
+api.font_default(0);
+assert.equal(shaper.appFamily(0), undefined);
+dispose();

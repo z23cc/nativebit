@@ -904,15 +904,20 @@ test "only application text remains in Latin script across the catalog" {
       #|Roboto Flex
       #|Hello, 世界 🌏
       #|Text shadows
+      #|WH 1171   京都
       #|Mixed scripts
+      #|Parcel labels
       #|Regular · 400
       #|Light and shade
+      #|MW 8049   Paris
       #|Aa Bb 0123 {} =>
       #|Unavailable → Ui
+      #|Align tracking numbers
       #|Width, grade and ligatures
       #|wdth 151 · GRAD 150 · liga off
       #|Compare with the interface font
       #|A monospaced family bundled with the catalog.
+      #|First available family, then system fallback.
       #|A sharp offset and a soft glow on the last word.
       #|A damaged file leaves the interface font in place.
       #|Latin on demand · system fallback for Han and emoji

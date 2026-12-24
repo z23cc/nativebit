@@ -265,6 +265,14 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 
 NBAX v7 只为文本框传递选区，所以辅助技术能读到完整文字，但读不到只读文字的选区。全选和复制的快捷键不受影响。
 
+## 字体顺序和缺字
+
+`@engine.FontFace::families(["Menlo", "Consolas", "DejaVu Sans Mono"])` 返回可选的字体描述。用下面的 `register_font` 注册一个描述，成功后把返回的 `family` 传给段落或片段。按顺序尝试安装的字体，最后交给系统。列表不能为空，名称不含逗号、控制符或保留前缀 `nb-app-`，名称和分隔符合计最多 255 个 UTF-16 单元。不同顺序占用不同的注册槽。用 `ui.driver.set_default_font(family)` 替换本应用共享字体表的界面字体，传 `Ui` 恢复；等宽字体不变。输入法组字期间、没有字体宿主或未注册时返回 false。
+
+对文本节点调用 `ext.on_missing_glyphs(node, text => …)`。桌面在帧被接受后检查实际字形，下一帧布局前交付缺字的整段原文。相同文字仍缺字不重复请求；字体补齐后重新计数。订阅随节点作用域释放。Web Canvas 不暴露字形编号，返回 `Err(Unavailable)`。
+
+桌面用 `@desktop_fonts.installed_families(bus, sc, done)` 在后台读取字体目录，收到系统字体变更通知后重读，到作用域或服务关闭为止。参数为桌面服务队列、作用域和回调。Web 在点击事件中调用 `@web_signal.installed_families(ext, sc, done)`，需接入 `connectFonts`，浏览器可能询问权限，每次只读一次。回调收到 `Ok([(注册名, 显示名), …])` 或 `Err(Unsupported | Denied | Unavailable)`。没有本地化名称时显示注册名。
+
 ## 应用字体
 
 macOS 和 Windows 的窗口、macOS 快照以及启用字体的网页可以在挂载时或以后注册字体。每次提交同一字体族的全部字重，加载完成前和失败时保留 `Ui`。例如在[目录第 314 页](../apps/catalog/page_fonts.mbt)中，文字片段读取 `family.get()`。

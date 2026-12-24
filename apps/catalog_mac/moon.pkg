@@ -10,6 +10,8 @@ import {
 
 import {
   "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/platform/services" @desktop,
+  "z23cc/nativebit/platform/desktop_fonts",
   "z23cc/nativebit/platform/services/pdf" @reader,
   "z23cc/nativebit/pdf",
   "z23cc/nativebit" @nb,

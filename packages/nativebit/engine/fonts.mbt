@@ -379,3 +379,36 @@ pub fn FontBook::flush(self : FontBook) -> Bool {
   }
   changed
 }
+
+///|
+/// Ordered installed families, with the system fallback after the last one.
+/// A leading unit separator distinguishes a list on the existing name channel.
+pub fn FontFace::families(names : Array[String]) -> FontFace? {
+  guard !names.is_empty() &&
+    names.all(name => {
+      !name.is_empty() &&
+      !name.has_prefix("nb-app-") &&
+      name.iter().all(c => c >= ' ' && c != ',')
+    }) else {
+    return None
+  }
+  let encoded = "\u001f" + names.join("\u001f")
+  if encoded.length() > 255 {
+    None
+  } else {
+    Some(FontFace::installed(encoded))
+  }
+}
+
+///|
+pub fn FontBook::published_slot(
+  self : FontBook,
+  family : FontFamily,
+) -> UInt32? {
+  match family {
+    Ui => Some(0U)
+    App(id) if self.loads.any(l => l.visible && l.slot == id.slot) =>
+      Some(id.slot)
+    _ => None
+  }
+}

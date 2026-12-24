@@ -62,6 +62,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_sound.m
   platform/macos/native/nb_playing.m
   platform/macos/native/nb_speech.m
+  platform/macos/native/nb_families.m
   platform/macos/native/nb_hardware.m
   platform/macos/native/nb_spell.m
   platform/macos/native/nb_pdf.m
@@ -114,7 +115,7 @@ for src in "${SHARED_SRCS[@]}" "${MACOS_SRCS[@]}"; do
   flags=("${FLAGS[@]}")
   [[ "$src" = platform/macos/* ]] && flags+=(-fmodules "-fmodules-cache-path=$OUT/modules")
   case "$src" in
-    */nb_pdf.m|*/nb_hardware.m|*/nb_files.m|*/nb_process.m) flags+=(-x objective-c++ -std=c++17 -fcxx-modules) ;;
+    */nb_families.m|*/nb_pdf.m|*/nb_hardware.m|*/nb_files.m|*/nb_process.m) flags+=(-x objective-c++ -std=c++17 -fcxx-modules) ;;
   esac
   /usr/bin/clang "${flags[@]}" -c "${src}" -o "${OUT}/$(basename "${src}" .m).o"
 done

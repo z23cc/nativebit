@@ -81,6 +81,7 @@ struct Paragraph {
       }
       PangoFontDescription *font = pango_font_description_new();
       unsigned slot = (face >> 16) & 255;
+      if (!slot && !(face & 8)) slot = book.defaultSlot;
       std::string family = slot ? "nb-app-" + std::to_string(slot) : face & 8 ? "monospace" : "sans";
       auto features = book.describe(font, family, 400 + (face & 3)*100, face & 4);
       if (!features.empty()) put(pango_attr_font_features_new(features.c_str()));

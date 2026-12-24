@@ -480,8 +480,16 @@ const wchar_t *family_of(uint32_t face) {
 // `layout` holds the paragraph text of `[start, end)`, and a `…` after it when `cut`. The `…` has
 // the font of the character before it, or of the first hidden one on a line that shows no text.
 // Next to an inline box it has the font and spacing of the paragraph.
+uint32_t install_cascades(int64_t handle, IDWriteTextLayout *layout);
+
 bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts &fonts,
                  int32_t start, int32_t end, bool cut) {
+  const auto ui = install_cascades(fonts.handle, layout);
+  if (ui == UINT32_MAX) return false;
+  const auto resolve = [ui](uint32_t face) {
+    return face >> 16 || (face & kFaceMono) ? face : face | (ui << 16);
+  };
+  const auto baseFace = resolve(fonts.face);
   bool base_features = false;
   ComPtr<IDWriteTypography> empty;
   const auto app_face = [&](uint32_t face, DWRITE_TEXT_RANGE range) {
@@ -494,7 +502,7 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
       if (FAILED(factory->GetSystemFontCollection(&system))) return false;
       pick.collection = system.Get();
     }
-    if (face == fonts.face) base_features = pick.features != nullptr;
+    if (face == baseFace) base_features = pick.features != nullptr;
     if (base_features && !pick.features) {
       if (!empty && FAILED(factory->CreateTypography(&empty))) return false;
       pick.features = empty.Get();
@@ -502,7 +510,7 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
     return nb_win_apply_font(layout, range, pick);
   };
   const auto length = static_cast<UINT32>(end - start + (cut ? 1 : 0));
-  if ((fonts.face >> 16) && length && !app_face(fonts.face, {0, length})) return false;
+  if ((baseFace >> 16) && length && !app_face(baseFace, {0, length})) return false;
   ComPtr<IDWriteTextLayout1> tracked;
   ComPtr<IDWriteTypography> typography;
   if (fonts.stride > kRunWords) {
@@ -567,15 +575,15 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
         continue;
       }
     }
-    const uint32_t face = run[2] & kFaceMask;
-    const uint32_t changed = face ^ fonts.face;
+    const uint32_t face = resolve(run[2] & kFaceMask);
+    const uint32_t changed = face ^ baseFace;
     float scale = 1.0f;
     std::memcpy(&scale, run + 3, sizeof(scale));
     if (((changed & kFaceWeight) != 0U && FAILED(layout->SetFontWeight(weight_of(face), range))) ||
         ((changed & kFaceItalic) != 0U && FAILED(layout->SetFontStyle(style_of(face), range))) ||
-        (changed && ((face | fonts.face) >> 16) && !app_face(face, range)) ||
+        (changed && ((face | baseFace) >> 16) && !app_face(face, range)) ||
         (tracked && !space(from, to, gap)) ||
-        (!((face | fonts.face) >> 16) && (changed & kFaceMono) != 0U &&
+        (!((face | baseFace) >> 16) && (changed & kFaceMono) != 0U &&
          FAILED(layout->SetFontFamilyName(family_of(face), range))) ||
         (scale != 1.0f && std::isfinite(scale) && scale > 0.0f &&
          FAILED(layout->SetFontSize(clamped_size(fonts.size * scale), range)))) {
@@ -940,6 +948,7 @@ struct PrivateFace {
   ComPtr<IDWriteFontCollection1> collection;
   std::vector<uint8_t> bytes;
   std::wstring family;
+  std::vector<std::wstring> cascade;
   int lo = 0, hi = 0;
   bool italic = false;
 
@@ -949,6 +958,7 @@ struct PrivateFace {
   }
 
   bool prepare(IDWriteFactory *base) {
+    if (!cascade.empty()) return true;
     if (!family.empty()) {
       ComPtr<IDWriteFontCollection> system;
       UINT32 index = 0;
@@ -1026,6 +1036,8 @@ struct NbWinDWriteState {
   ComPtr<IDWriteFactory2> factory2;
   ComPtr<IDWriteFactory4> factory4;
   AppFonts fonts, pending;
+  uint32_t defaultSlot = 0;
+  ComPtr<IDWriteFontFallback> fallback;
   ComPtr<ID2D1DeviceContext> d2d;
   ComPtr<ID2D1DeviceContext4> d2d4;
   std::unordered_map<uint32_t, Shape> shapes;
@@ -1043,6 +1055,36 @@ struct NbWinDWriteState {
 };
 
 namespace {
+uint32_t install_cascades(int64_t handle, IDWriteTextLayout *layout) {
+  if (!handle) return 0;
+  auto &d = *app_from(handle)->dwrite;
+  if (d.fallback) {
+    ComPtr<IDWriteTextLayout2> target;
+    if (FAILED(layout->QueryInterface(IID_PPV_ARGS(&target))) ||
+        FAILED(target->SetFontFallback(d.fallback.Get()))) return UINT32_MAX;
+  }
+  return d.defaultSlot;
+}
+
+// Distinct synthetic base names let a single layout carry different mappings per run.
+void rebuild_cascades(NbWinDWriteState &d) {
+  if (!d.factory2) return;
+  ComPtr<IDWriteFontFallbackBuilder> builder;
+  const DWRITE_UNICODE_RANGE all{0, 0x10ffff};
+  for (const auto &entry : d.fonts) {
+    const auto &face = entry.second->faces.front();
+    if (face->cascade.empty()) continue;
+    if (!builder && FAILED(d.factory2->CreateFontFallbackBuilder(&builder))) return;
+    const wchar_t *names[128];
+    UINT32 count = 0;
+    for (const auto &name : face->cascade) if (count < 128) names[count++] = name.c_str();
+    if (FAILED(builder->AddMapping(&all, 1, names, count, nullptr, nullptr, face->family.c_str(), 1))) return;
+  }
+  ComPtr<IDWriteFontFallback> system;
+  if (builder && SUCCEEDED(d.factory2->GetSystemFontFallback(&system)) &&
+      SUCCEEDED(builder->AddMappings(system.Get()))) builder->CreateFontFallback(d.fallback.ReleaseAndGetAddressOf());
+}
+
 
 const Shape *find_shape(const NbWinDWriteState &d, uint32_t id) {
   const auto it = d.shapes.find(id);
@@ -1493,7 +1535,14 @@ extern "C" int32_t nb_win_stage_font(int64_t handle, uint32_t slot, const uint8_
             {static_cast<DWRITE_FONT_FEATURE_TAG>(tag), settings[i + 1]}))) return 0;
       }
     }
-    if (len > 0) face->family.assign(reinterpret_cast<const wchar_t *>(name), static_cast<size_t>(len));
+    if (len > 0 && name[0] == 31) {
+      for (int i = 1, start = 1; i <= len; ++i) {
+        if (i < len && name[i] != 31) continue;
+        if (i > start) face->cascade.emplace_back(reinterpret_cast<const wchar_t *>(name + start), size_t(i - start));
+        start = i + 1;
+      }
+      face->family = L"nb-app-" + std::to_wstring(slot);
+    } else if (len > 0) face->family.assign(reinterpret_cast<const wchar_t *>(name), static_cast<size_t>(len));
     else if (count > 0) face->bytes.assign(data, data + count);
     batch->faces.push_back(std::move(face));
     if (last) {
@@ -1535,7 +1584,22 @@ extern "C" void nb_win_publish_fonts(int64_t handle) {
     if (it->second->accepted) d.fonts.insert(d.pending.extract(it++));
     else ++it;
   }
+  rebuild_cascades(d);
   nb_host_app_bump_font_epoch(handle);
+}
+
+extern "C" void nb_default_font(int64_t handle, uint32_t slot) {
+  app_from(handle)->dwrite->defaultSlot = slot;
+  nb_host_app_bump_font_epoch(handle);
+}
+
+extern "C" int nb_missing_font(int64_t handle, uint32_t, uint32_t id) {
+  auto *app = app_from(handle);
+  NbWinSrwReadGuard lock(&app->render_lock);
+  if (auto shape = find_shape(*app->dwrite, id))
+    for (const auto &line : shape->lines)
+      for (const auto &glyph : line.glyphs) if (!glyph.index) return 1;
+  return 0;
 }
 
 bool nb_win_pick_font(int64_t handle, uint32_t slot, int weight, bool italic, NbWinPick &pick) {

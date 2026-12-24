@@ -21,6 +21,8 @@ pub fn enable_pointer_lock(@signal.SceneDriver) -> Unit
 
 pub fn page_input(@signal.SceneDriver) -> @signal_page.Port
 
+pub fn installed_families(@signal.WorkbenchExt, @signal.Scope, (Result[Array[(String, String)], @signal.FontAccessError]) -> Unit) -> Unit
+
 pub fn stage_host_views(@signal.HostViews) -> Unit
 
 pub fn web_camera() -> @signal.CameraPort

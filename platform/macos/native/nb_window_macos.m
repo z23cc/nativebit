@@ -5820,6 +5820,34 @@ int32_t nb_mac_stage_font(int64_t handle, uint32_t slot, const uint8_t *bytes, i
   }
 }
 
+void nb_default_font(int64_t handle, uint32_t slot);
+int32_t nb_missing_font(int64_t handle, uint32_t window, uint32_t shape) {
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)handle;
+    NbResourceDomain *d = app.windows[@(window)].domain ?: app.mainDomain;
+    os_unfair_lock_lock(&d->_lock);
+    NbHostShapedParagraph *p = d.shapeTable[@(shape)];
+    os_unfair_lock_unlock(&d->_lock);
+    for (int i = 0; i < p.lineCount; i++) {
+      CTLineRef line = p.lines[i].ct_line;
+      if (!line) continue;
+      for (id item in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
+        CTRunRef r = (__bridge CTRunRef)item;
+        NSDictionary *attrs = (__bridge NSDictionary *)CTRunGetAttributes(r);
+        CTFontRef f = (__bridge CTFontRef)attrs[(__bridge NSString *)kCTFontAttributeName];
+        NSString *name = f ? CFBridgingRelease(CTFontCopyPostScriptName(f)) : nil;
+        if ([name hasSuffix:@"LastResort"]) return 1;
+        for (CFIndex j = 0; j < CTRunGetGlyphCount(r); ++j) {
+          CGGlyph glyph;
+          CTRunGetGlyphs(r, CFRangeMake(j,1), &glyph);
+          if (!glyph) return 1;
+        }
+      }
+    }
+    return 0;
+  }
+}
+
 void nb_mac_publish_fonts(int64_t handle) {
   @autoreleasepool {
     NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)handle;
@@ -5828,6 +5856,14 @@ void nb_mac_publish_fonts(int64_t handle) {
     [next addEntriesFromDictionary:app.pendingFonts];
     app.appFonts = next;
     app.pendingFonts = nil;
+    nb_default_font(handle, app.defaultFontSlot);
+  }
+}
+
+void nb_default_font(int64_t handle, uint32_t slot) {
+  @autoreleasepool {
+    NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)handle;
+    app.defaultFontSlot = slot;
     NSMutableSet *domains = [NSMutableSet setWithObject:app.mainDomain];
     for (NbWindowContext *window in app.windows.allValues) {
       if (window.domain) [domains addObject:window.domain];

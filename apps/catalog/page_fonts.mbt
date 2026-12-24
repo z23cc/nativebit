@@ -22,6 +22,49 @@ fn fonts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       }
     }
   })
+  d.section(
+    sc,
+    page,
+    "Parcel labels",
+    "First available family, then system fallback.",
+    body => {
+      let fixed = sc.signal(true)
+      let order = sc.signal(@engine.FontFamily::Ui)
+      let names = ["Menlo", "Consolas", "DejaVu Sans Mono"]
+      ui.driver.register_font([@engine.FontFace::families(names).unwrap()], done=r => {
+        if !sc.is_disposed() && r is Ok(f) {
+          order.set(f)
+        }
+      })
+      ui.checkbox(
+        sc,
+        body,
+        31410UL,
+        "Align tracking numbers",
+        () => fixed.get(),
+        () => fixed.set(!fixed.peek()),
+      )
+      |> ignore
+      for (code, city) in [("WH 1171", "京都"), ("MW 8049", "Paris")] {
+        ui.rich_text(
+          sc,
+          body,
+          () => {
+            [
+              @widgets.RichRun::new(
+                code,
+                family=if fixed.get() { order.get() } else { Ui },
+              ),
+              @widgets.RichRun::new("   " + city),
+            ]
+          },
+          size=21,
+          color=p => p.text_primary,
+        )
+        |> ignore
+      }
+    },
+  )
   d.section(sc, page, "Roboto Flex", "Width, grade and ligatures", body => {
     let face = @fonts.roboto_flex()
     for

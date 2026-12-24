@@ -1,4 +1,14 @@
 ///|
+extern "C" fn choose_font(app : Int64, slot : UInt32) = "nb_default_font"
+
+///|
+extern "C" fn missing_font(
+  app : Int64,
+  window : UInt32,
+  shape : UInt32,
+) -> Bool = "nb_missing_font"
+
+///|
 #borrow(bytes, name, settings)
 extern "C" fn stage_font(
   handle : Int64,
@@ -91,7 +101,11 @@ pub fn AppContext::fonts(self : AppContext) -> @signal.FontHost {
     },
     publish=() => publish_fonts(self.handle),
   )
-  let host = @signal.FontHost::new(book)
+  let host = @signal.FontHost::new(
+    book,
+    choose=slot => if self.is_alive() { choose_font(self.handle, slot) },
+    missing=(win, id) => self.is_alive() && missing_font(self.handle, win, id),
+  )
   self.fonts = Some(host)
   host
 }

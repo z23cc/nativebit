@@ -1,0 +1,18 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/desktop_fonts"
+
+import {
+  "z23cc/nativebit/platform/services",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn installed_families(@services.Desktop, @signal.Scope, (Result[Array[(String, String)], @signal.FontAccessError]) -> Unit) -> Unit
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

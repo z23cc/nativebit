@@ -276,6 +276,7 @@ typedef struct {
 @property(nonatomic, strong) NbResourceDomain *mainDomain;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSMutableArray *> *pendingFonts;
 @property(atomic, copy) NSDictionary<NSNumber *, NSArray *> *appFonts;
+@property(atomic) uint32_t defaultFontSlot;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbWindowContext *> *windows;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbImeSpillPayload *> *imeSpills;
 @property(nonatomic, strong) NSMutableData *dispatchLedger;

@@ -36,7 +36,7 @@
 
 | 组件 | 状态 | 说明 |
 |---|---|---|
-| Checkbox、Switch、Radio、Segmented | 有 | `checkbox`、`toggle_switch`、`radio_group`、`segmented_control` |
+| Checkbox、Switch、Radio、Segmented | 有 | `checkbox`、`toggle_switch`、`radio_group`、`segmented_control`。复选框 `mixed~` 优先于勾选，切换由应用决定。signal 和 host 的 AxRole 新增 MixedCheckBox，穷举匹配需补分支 |
 | Input、Textarea | 有 | `text_input` |
 | Select、Combobox | 有 | `select`、`combo_box` |
 | Slider | 有 | `slider` |

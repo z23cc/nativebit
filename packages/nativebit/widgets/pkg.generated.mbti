@@ -1193,7 +1193,7 @@ pub fn Ui::callout(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? 
 pub fn Ui::canvas(Self, @signal.Scope, @signal.NodeHandle, (@signal.CanvasSize) -> @engine.PixelBuffer, alt? : String, key? : UInt64, layout? : @engine.LayoutStyle, keep? : Bool) -> @signal.NodeHandle
 pub fn Ui::card(Self, @signal.Scope, @signal.NodeHandle, (@signal.NodeHandle) -> Unit, title? : String, description? : String, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::carousel(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Int32, () -> Int32, (Int32) -> Unit, (@signal.Scope, @signal.NodeHandle, Int32) -> Unit, name? : (Int32) -> String, height? : Float, wrap? : Bool, auto_ms? : () -> Int32, enabled? : () -> Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
-pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::checkbox(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, mixed? : () -> Bool, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::close_swipe_on_scroll(Self, @signal.Scope, @signal.NodeHandle, @signal.Signal[(UInt64, SwipeSide)?]) -> Unit
 pub fn Ui::code_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, CodeEditor, width~ : Float, height~ : Float, find_open? : () -> Bool, size? : () -> (Float, Float), assist? : EditorAssist) -> @signal.NodeHandle
 pub fn Ui::collapsible(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Bool, (Bool) -> Unit, (@signal.Scope, @signal.NodeHandle) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle

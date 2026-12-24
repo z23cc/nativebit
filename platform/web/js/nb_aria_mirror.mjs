@@ -94,14 +94,14 @@ function stateAttributes(n, value) {
     aria["aria-colspan"] = String(n.columns);
     if (n.sort && n.sort !== "none") aria["aria-sort"] = n.sort;
   }
-  if (role === AX_ROLE_MENU_CHECK || role === AX_ROLE_MENU_RADIO) aria["aria-checked"] = flags & AX_NODE_MIXED ? "mixed" : flagState(flags,64);
+  if (role === 11 || role === AX_ROLE_MENU_CHECK || role === AX_ROLE_MENU_RADIO) aria["aria-checked"] = flags & AX_NODE_MIXED ? "mixed" : flagState(flags,64);
   if (role === AX_ROLE_SPIN_BUTTON) {
     aria["aria-valuenow"] = String(n.now);
     if (n.min !== undefined) aria["aria-valuemin"] = String(n.min);
     if (n.max !== undefined) aria["aria-valuemax"] = String(n.max);
     if (value) aria["aria-valuetext"] = value;
   }
-  if (role === 11 || role === 13 || role === 14) aria["aria-checked"] = flagState(flags, 0x40);
+  if (role === 13 || role === 14) aria["aria-checked"] = flagState(flags, 0x40);
   if (role === 26) aria["aria-pressed"] = flagState(flags, 0x40);
   if (role === 16 || role === 20 || role === 36) aria["aria-selected"] = flagState(flags, 0x80);
   if (role === 18 || role === 27 || flags & 0x1000) aria["aria-expanded"] = flagState(flags, 0x100);

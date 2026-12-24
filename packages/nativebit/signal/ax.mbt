@@ -50,6 +50,7 @@ pub(all) enum AxRole {
   Dialog
   /// Checked.
   CheckBox(Bool)
+  MixedCheckBox
   RadioGroup
   /// Checked.
   RadioButton(Bool)
@@ -124,7 +125,7 @@ fn AxRole::code(self : AxRole) -> UInt32 {
     Menu => 8U
     MenuItem => 9U
     Dialog => 10U
-    CheckBox(_) => 11U
+    CheckBox(_) | MixedCheckBox => 11U
     RadioGroup => 12U
     RadioButton(_) => 13U
     Switch(_) => 14U
@@ -207,6 +208,7 @@ fn AxRole::allows_invalid(self : AxRole) -> Bool {
   | TextField
   | TextArea
   | CheckBox(_)
+  | MixedCheckBox
   | RadioButton(_)
   | Switch(_)
   | ComboBox(_))
@@ -219,7 +221,7 @@ fn AxRole::state_flags(self : AxRole, enabled : Bool) -> UInt32 {
     CheckBox(true) | RadioButton(true) | Switch(true) | ToggleButton(true) =>
       FLAG_CHECKED
     CurrentLink(c) | CurrentButton(c) | CurrentText(c) => c.flags()
-    MenuCheck(Mixed, _) => @host.AX_NODE_MIXED
+    MixedCheckBox | MenuCheck(Mixed, _) => @host.AX_NODE_MIXED
     MenuCheck(On, _) | MenuRadio(true, _) => FLAG_CHECKED
     NavItem(true, _) => FLAG_SELECTED | 0x4000U
     CalendarDay(sel, active, _, today) =>
@@ -250,6 +252,7 @@ fn AxRole::state_flags(self : AxRole, enabled : Bool) -> UInt32 {
 fn AxRole::publishes_focusable(self : AxRole) -> Bool {
   self
   is (CheckBox(_)
+  | MixedCheckBox
   | RadioGroup
   | RadioButton(_)
   | Switch(_)
@@ -807,6 +810,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
         | Row
         | MenuItem
         | CheckBox(_)
+        | MixedCheckBox
         | RadioButton(_)
         | Switch(_)
         | Tab(_)

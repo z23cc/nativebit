@@ -178,7 +178,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 | 39 TableRow | 行号、0 | 无 | row，aria-rowindex，活动行由 grid 的 aria-activedescendant 引用 |
 | 40 ColumnHeader | 行号、列号 | 12 字节，行跨度、列跨度、排序（0 无、1 升、2 降） | columnheader，aria-sort |
 | 41 RowHeader、42 Cell | 行号、列号 | 8 字节，行跨度、列跨度 | rowheader、cell 或 gridcell |
-| 43 MenuCheck、44 MenuRadio | 序号、总数 | 无 | menuitemcheckbox、menuitemradio，aria-checked。仅复选允许 0x20000 表示 mixed |
+| 43 MenuCheck、44 MenuRadio | 序号、总数 | 无 | menuitemcheckbox、menuitemradio，aria-checked。复选框（11）和复选菜单项（43）允许 0x20000 表示 mixed |
 | 45 SpinButton | -1、缺省掩码（位 0 无下限，位 1 无上限，缺省处用当前值占位） | 32 字节，小端双精度当前值、下限、上限、步长 | spinbutton，aria-valuenow、aria-valuemin、aria-valuemax、aria-valuetext |
 
 标题和单元格均报告 `aria-rowindex`、`aria-colindex`、`aria-rowspan`、`aria-colspan`。坐标从 1 开始，跨度须大于零且不得越界。数值必须有限，当前值在上下限内，步长为正。

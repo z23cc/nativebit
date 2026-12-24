@@ -734,6 +734,7 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   if (self.axRole == NB_AX_ROLE_COLUMN_HEADER) return nil;
   if (!self.invalidated && nb_ax_role_is_checkable(self.axRole)) {
     [self nbTouchQueried];
+    if (self.axFlags & NB_AX_NODE_MIXED) return @2;
     return @((self.axFlags & NB_AX_NODE_FLAG_CHECKED) != 0U ? 1 : 0);
   }
   if (!self.invalidated && self.axRole == NB_AX_ROLE_TAB) {

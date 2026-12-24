@@ -20,6 +20,25 @@ fn inputs_page(
   demo.section(
     sc,
     page,
+    "Checkbox",
+    "Partial selection. Press to select all.",
+    body => {
+      let state = sc.signal(2)
+      ui.checkbox(
+        sc,
+        body,
+        105900UL,
+        "All notifications",
+        () => state.get() == 1,
+        () => state.set(if state.peek() == 1 { 0 } else { 1 }),
+        mixed=() => state.get() == 2,
+      )
+      |> ignore
+    },
+  )
+  demo.section(
+    sc,
+    page,
     "Number input",
     "Hold a button to repeat. Shift steps by ten.",
     body => {

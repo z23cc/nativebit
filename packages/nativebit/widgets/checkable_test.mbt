@@ -275,3 +275,24 @@ test "segments fill one row, rove past disabled options and expose the selected 
   f.click_key(21UL)
   assert_eq(selected.get(), 23UL)
 }
+
+///|
+test "mixed overrides checked until application handles Space" {
+  let f = fx()
+  let mixed = f.scope.signal(true)
+  let box = f.ui.checkbox(
+    f.scope,
+    f.root,
+    2UL,
+    "All",
+    () => true,
+    () => mixed.set(false),
+    mixed=() => mixed.get(),
+  )
+  let node = f.ax_of(box)
+  assert_eq(node.role, 11U)
+  assert_eq(node.flags & 0x20040U, 0x20000U)
+  f.press(@engine.vk_tab) |> ignore
+  f.press(@engine.vk_space) |> ignore
+  assert_eq(f.ax_of(box).flags & 0x20040U, 0x40U)
+}

@@ -108,6 +108,7 @@ fn Ui::indicator(
   checked : () -> Bool,
   enabled : () -> Bool,
   round : Bool,
+  mixed~ : () -> Bool = () => false,
 ) -> Unit {
   let size = indicator_pt
   let box = self.add_box(sc, parent, key, layout={
@@ -127,6 +128,17 @@ fn Ui::indicator(
       .with_w(Pt(mark_size))
       .with_h(Pt(mark_size)),
   )
+  if !round {
+    mark.bind_layout(() => {
+      if mixed() {
+        @engine.LayoutStyle::default().with_w(Pt(10.0)).with_h(Pt(2.0))
+      } else {
+        @engine.LayoutStyle::default()
+        .with_w(Pt(mark_size))
+        .with_h(Pt(mark_size))
+      }
+    })
+  }
   box.bind_paint(() => {
     let p = self.palette.get()
     let checked = checked()
@@ -175,17 +187,30 @@ pub fn Ui::checkbox(
   label : String,
   checked : () -> Bool,
   on_toggle : () -> Unit,
+  mixed~ : () -> Bool = () => false,
   enabled~ : () -> Bool = always,
 ) -> @signal.NodeHandle {
   let row = self.check_row(sc, parent, key, enabled)
-  self.indicator(sc, row, part_key(key, 0x494E4443UL), checked, enabled, false)
+  self.indicator(
+    sc,
+    row,
+    part_key(key, 0x494E4443UL),
+    () => mixed() || checked(),
+    enabled,
+    false,
+    mixed~,
+  )
   self.check_label(sc, row, part_key(key, 0x4C41424CUL), label, enabled)
   |> ignore
   row.bind_control_flags(() => control_flags(enabled(), 0U))
   self.driver.on_action(row, on_toggle) |> ignore
   self.driver.set_ax_label(row, label) |> ignore
   sc.effect(() => {
-    self.driver.set_ax_role(row, Some(CheckBox(checked()))) |> ignore
+    self.driver.set_ax_role(
+      row,
+      Some(if mixed() { MixedCheckBox } else { CheckBox(checked()) }),
+    )
+    |> ignore
   })
   row
 }

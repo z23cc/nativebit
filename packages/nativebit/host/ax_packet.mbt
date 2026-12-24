@@ -334,6 +334,7 @@ pub(all) enum AxRole {
   MenuItem
   Dialog
   CheckBox(Bool)
+  MixedCheckBox
   RadioGroup
   RadioButton(Bool)
   Switch(Bool)
@@ -398,7 +399,7 @@ pub fn AxRole::to_u32(self : AxRole) -> UInt32 {
     Menu => 8U
     MenuItem => 9U
     Dialog => 10U
-    CheckBox(_) => ax_role_check_box
+    MixedCheckBox | CheckBox(_) => ax_role_check_box
     RadioGroup => ax_role_radio_group
     RadioButton(_) => ax_role_radio_button
     Switch(_) => ax_role_switch
@@ -506,7 +507,12 @@ fn AxRole::with_states(
       )
     TableRow(_) => TableRow(selected)
     Cell(_) => Cell(selected)
-    CheckBox(_) => CheckBox(checked)
+    MixedCheckBox | CheckBox(_) =>
+      if (state & AX_NODE_MIXED) != 0U {
+        MixedCheckBox
+      } else {
+        CheckBox(checked)
+      }
     RadioButton(_) => RadioButton(checked)
     Switch(_) => Switch(checked)
     Tab(_) => Tab(selected)
@@ -534,7 +540,7 @@ fn AxRole::wire_state_flags(self : AxRole) -> UInt32 {
   match self {
     CheckBox(true) | RadioButton(true) | Switch(true) | ToggleButton(true) =>
       ax_node_flag_checked
-    MenuCheck(Mixed) => AX_NODE_MIXED
+    MixedCheckBox | MenuCheck(Mixed) => AX_NODE_MIXED
     MenuRadio(true) | MenuCheck(On) => ax_node_flag_checked
     Tab(true) | TableRow(true) | Cell(true) => ax_node_flag_selected
     CurrentButton(c) | CurrentLink(c) | CurrentText(c) => c.flags()
@@ -811,6 +817,8 @@ fn nbax_valid_role_flags(
   }
   let flags = if role == 2U || role == 5U || role == 16U || role == 20U {
     flags & AX_NODE_CURRENT.lnot()
+  } else if role == ax_role_check_box {
+    flags & AX_NODE_MIXED.lnot()
   } else {
     flags
   }

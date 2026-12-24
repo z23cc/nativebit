@@ -209,7 +209,7 @@ export function decodeAx(bytes, version = AX_VERSION) {
     ids.add(key);
     const [x,y,w,h] = words(f, at+16, 4), flags = u(at+56), mode = (flags >> 4) & 3;
     const target = relationTarget[role], rowIndex = i(at+60), rowCount = i(at+64), rule = axRules[role - 25];
-    const [mask, least = -1, greatest = least] = rule ?? [[2,5,16,20].includes(role) ? AX_NODE_CURRENT | 0xfff : 0xfff];
+    const [mask, least = -1, greatest = least] = rule ?? [[2,5,16,20].includes(role) ? AX_NODE_CURRENT | 0xfff : role === 11 ? AX_NODE_MIXED | 0xfff : 0xfff];
     // A slider's row_count is its small step (low half) and its large one, in basis points.
     check([x,y,w,h].every(Number.isFinite) && w >= 0 && h >= 0 && !(flags & ~mask) && (flags & AX_NODE_CURRENT) <= 0x10000 && (flags & (AX_NODE_MIXED | 0x40)) !== (AX_NODE_MIXED | 0x40) &&
       (!(flags & (rule ? 0x2608 : 0x600)) || (flags & 1)) &&

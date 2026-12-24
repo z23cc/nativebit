@@ -306,6 +306,7 @@ pub(all) enum AxRole {
   MenuItem
   Dialog
   CheckBox(Bool)
+  MixedCheckBox
   RadioGroup
   RadioButton(Bool)
   Switch(Bool)

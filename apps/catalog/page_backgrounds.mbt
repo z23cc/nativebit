@@ -394,4 +394,133 @@ fn backgrounds_page(
       })
     },
   )
+  d.section(
+    sc,
+    page,
+    "Blur what lies behind",
+    "The color of a panel lies over what is behind it, blurred. With less transparency it is opaque.",
+    body => {
+      let motion = ui.driver.surface_ext()
+      let sigma = sc.signal(12.0)
+      let layer = (parent : @signal.NodeHandle, layout) => {
+        ui.surface(sc, parent, layout={ ..layout, flex_shrink: 0.0, })
+      }
+      let fixed = (w : Float, h : Float) => {
+        @engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h))
+      }
+      let glass = (p : @widgets.Palette) => {
+        ..@engine.PaintStyle::default(),
+        bg: p.bg_surface,
+        border_color: blend(p.text_primary, 36),
+        radius: @nb.Corners::all(14.0),
+        shadow_color: @nb.Color::rgba(0, 0, 0, 70),
+        shadow_blur_pt: 18.0,
+        shadow_offset_y_pt: 6.0,
+        backdrop_blur_pt: Float::from_double(sigma.get()),
+        backdrop_tint: blend(p.bg_surface, 150),
+      }
+      let stage = layer(body, {
+        ..fixed(540.0, 260.0),
+        direction: Column,
+        overflow: Clip,
+      })
+      let under = layer(stage, {
+        ..fixed(540.0, 260.0),
+        direction: Row,
+        margin_b: -260.0,
+      })
+      let moving = (width : Float, fill, from, to, period_ms) => {
+        let box = ui.surface(
+          sc,
+          under,
+          layout={ ..fixed(width, 260.0), flex_shrink: 0.0, },
+          paint=p => {
+            ..@engine.PaintStyle::default(),
+            bg: p.bg_hover,
+            fill: fill(p),
+          },
+        )
+        motion.loop_fill_phase(box, from~, to~, period_ms~) |> ignore
+      }
+      moving(
+        270.0,
+        _ => ui.gradient(Conic(center_x=0.5, center_y=0.5, from=0.0, rainbow)),
+        0.0,
+        1.0,
+        6000UL,
+      )
+      moving(270.0, p => ui.stripes(16.0, 16.0, p.accent), 0.0, 1.0, 900UL)
+      let lines = layer(stage, {
+        ..fixed(540.0, 260.0),
+        direction: Column,
+        gap: 14.0,
+        pad_t: 12.0,
+        pad_l: 12.0,
+        margin_b: -260.0,
+      })
+      for i in 0..<8 {
+        ui.text(
+          sc,
+          lines,
+          () => {
+            "Line \{i + 1} runs on behind the panel and past both of its edges"
+          },
+          size=17.0,
+          color=p => p.text_primary,
+          format=@engine.TextFormat::new(weight=Bold),
+        )
+        |> ignore
+      }
+      let panel = ui.surface(
+        sc,
+        stage,
+        key=30641UL,
+        layout={
+          ..fixed(330.0, 170.0),
+          direction: Column,
+          flex_shrink: 0.0,
+          gap: 8.0,
+          border_width: 1.0,
+          margin_t: 45.0,
+          margin_l: 105.0,
+          pad_t: 20.0,
+          pad_l: 22.0,
+          pad_r: 22.0,
+        },
+        paint=glass,
+      )
+      ui.text(
+        sc,
+        panel,
+        () => "Delete 3 files?",
+        size=20.0,
+        color=p => p.text_primary,
+        format=@engine.TextFormat::new(weight=Bold),
+      )
+      |> ignore
+      ui.text(
+        sc,
+        panel,
+        () => {
+          "What moves behind the panel is blurred again in every frame. A change in the panel itself blurs nothing."
+        },
+        size=14.0,
+        color=p => p.text_primary,
+        wrap=true,
+      )
+      |> ignore
+      ui.slider(
+        sc,
+        body,
+        30642UL,
+        "Blur",
+        () => sigma.get(),
+        v => sigma.set(v),
+        min=1.0,
+        max=40.0,
+        step=1.0,
+      )
+      |> ignore
+    },
+  )
 }

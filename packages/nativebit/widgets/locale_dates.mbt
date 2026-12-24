@@ -1,6 +1,14 @@
 ///|
 // Year, month and day positions in the same short form used for editing.
 fn Locale::order(self : Locale) -> (Int32, Int32, Int32, String) {
+  if self.pack is Some(_) {
+    let sep = self.item("sep")
+    return match self.item("order") {
+      "yMd" => (0, 1, 2, sep)
+      "Mdy" => (2, 0, 1, sep)
+      _ => (2, 1, 0, sep)
+    }
+  }
   match (self.language, self.region) {
     ("de", _) => (2, 1, 0, ".")
     ("en", "US") => (2, 0, 1, "/")
@@ -12,6 +20,9 @@ fn Locale::order(self : Locale) -> (Int32, Int32, Int32, String) {
 
 ///|
 fn Locale::month_name(self : Locale, month : Int32, short : Bool) -> String {
+  if self.pack is Some(_) {
+    return self.item((if short { "S" } else { "M" }) + month.to_string())
+  }
   if self.east() {
     return "\{month}月"
   }
@@ -28,6 +39,9 @@ fn Locale::month_name(self : Locale, month : Int32, short : Bool) -> String {
 
 ///|
 pub fn Locale::weekday(self : Locale, d : CalendarDate) -> String {
+  if self.pack is Some(_) {
+    return self.item("W" + d.weekday().to_string())
+  }
   let names = match self.language {
     "de" => "Montag Dienstag Mittwoch Donnerstag Freitag Samstag Sonntag"
     "ja" =>
@@ -53,7 +67,14 @@ pub fn Locale::date(
     parts[year] = y
     parts[month] = m
     parts[date] = day
-    return parts.join(sep)
+    return if self.pack is Some(_) {
+      self.localize(parts.join(sep))
+    } else {
+      parts.join(sep)
+    }
+  }
+  if self.pack is Some(_) {
+    return self.packed_date(d, if style is Medium { "medium" } else { "long" })
   }
   let month = self.month_name(d.month, style is Medium)
   if self.east() {
@@ -118,6 +139,18 @@ pub fn Locale::time(
     ":" +
     date_digits(t.minute, 2) +
     (if seconds { ":" + date_digits(t.second, 2) } else { "" })
+  if self.pack is Some(_) {
+    let token = self.item(if t.hour < 12 { "am" } else { "pm" })
+    return self.localize(
+      if !hour12 {
+        clock
+      } else if self.item("clock").has_prefix("a") {
+        token + " " + clock
+      } else {
+        clock + " " + token
+      },
+    )
+  }
   if !hour12 {
     return clock
   }
@@ -134,6 +167,26 @@ pub fn Locale::list(self : Locale, items : Array[String]) -> String {
   guard items is [.. init, last] && !init.is_empty() else {
     return items.join("")
   }
+  if self.pack is Some(_) {
+    let mut out = items[0]
+    for i = 1; i < items.length(); i = i + 1 {
+      let k = if items.length() == 2 {
+        "2"
+      } else if i == items.length() - 1 {
+        "end"
+      } else if i == 1 {
+        "start"
+      } else {
+        "middle"
+      }
+      let sep = self
+        .item("list" + k)
+        .replace_all(old="{0}", new="")
+        .replace_all(old="{1}", new="")
+      out = out + sep + items[i]
+    }
+    return out
+  }
   let end = match self.language {
     "de" => " und "
     "en" => " and "
@@ -149,6 +202,16 @@ pub fn Locale::relative(
   count : Int32,
   unit : RelativeUnit,
 ) -> String {
+  if self.pack is Some(_) {
+    return self.span(
+      count,
+      match unit {
+        Minutes => Minutes
+        Hours => Hours
+        Days => Days
+      },
+    )
+  }
   let (names, days) = match self.language {
     "de" => ("Minute Minuten Stunde Stunden Tag Tagen", "gestern heute morgen")
     "ja" => ("分 分 時間 時間 日 日", "昨日 今日 明日")

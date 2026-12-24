@@ -16,7 +16,10 @@ test "all packs format dates, prices and relative units" {
       (@pl.locale, "grudzień"),
       (@hi.locale, "दिसंबर"),
     ] {
-    assert_eq(f.month(12), Some(month), msg=f.tag)
+    assert_true(f.parse_date(f.date(d)) == Some(d))
+    assert_eq(f.parse_number(f.number(-1234567.89)), Some(-1234567.89))
+    assert_false(f.percent(0.5).contains("#"))
+    assert_eq(f.month(12), Some(month), msg=f.language)
     assert_eq(f.month(0), None)
     assert_false(f.weekday(d).is_empty())
     assert_true(f.currency(1234.5, "EUR").contains("€"))
@@ -32,7 +35,7 @@ test "all packs format dates, prices and relative units" {
       ] {
       for n in [-2147483648, -21, -1, 0, 1, 2, 3, 5, 11, 1000000] {
         let s = f.span(n, unit)
-        assert_false(s.is_empty() || s.contains("{"), msg=f.tag)
+        assert_false(s.is_empty() || s.contains("{"), msg=f.language)
       }
     }
   }
@@ -57,14 +60,45 @@ test "all packs format dates, prices and relative units" {
 test "an unknown locale falls back as a whole" {
   let d = @widgets.CalendarDate::new(2026, 12, 24).unwrap()
   let packs = [@es.locale, @pt.locale]
-  assert_eq(@format.select("ES_es", packs).tag, "es-ES")
-  assert_eq(@format.select("pt", packs).tag, "pt-BR")
-  for tag in ["xx-ES", "es-MX", "fr-FR", ""] {
+  assert_eq(@format.select("ES_es", packs).region, "ES")
+  assert_eq(@format.select("pt", packs).region, "BR")
+  let mx = @format.select("es-MX", packs)
+  assert_eq(mx.date(d, style=Long), "24 de diciembre de 2026")
+  assert_eq(mx.currency(1234.5, "MXN"), "$1,234.50")
+  assert_eq(@format.select("es-XX", packs).region, "ES")
+  for tag in ["xx-ES", "fr-FR", ""] {
     let f = @format.select(tag, packs)
-    assert_eq(f.tag, "en-US")
+    assert_eq(f.language, "en")
     assert_eq(f.date(d), "12/24/2026")
     assert_eq(f.date(d, style=Long), "December 24, 2026")
     assert_eq(f.currency(1234.5, "EUR"), "€1,234.50")
     assert_eq(f.span(2, Weeks), "in 2 weeks")
   }
+}
+
+///|
+test "regional overrides are resolved together" {
+  for
+    (tag, pack) in [
+      ("es-MX", @es.locale),
+      ("es-US", @es.locale),
+      ("es-AR", @es.locale),
+      ("es-CO", @es.locale),
+      ("fr-CA", @fr.locale),
+      ("fr-CH", @fr.locale),
+      ("fr-BE", @fr.locale),
+      ("pt-PT", @pt.locale),
+      ("it-CH", @it.locale),
+      ("nl-BE", @nl.locale),
+      ("ar-SA", @ar.locale),
+      ("ar-AE", @ar.locale),
+    ] {
+    let l = @format.select(tag, [pack])
+    assert_eq(l.language + "-" + l.region, tag)
+    let d = @widgets.CalendarDate::new(1, 2, 3).unwrap()
+    assert_true(l.parse_date(l.date(d)) == Some(d))
+    assert_eq(l.parse_number(l.number(-12345.6)), Some(-12345.6))
+  }
+  assert_eq(@es.locale.list(["a", "b", "c"]), "a, b y c")
+  assert_eq(@tr.locale.percent(0.5), "%50")
 }

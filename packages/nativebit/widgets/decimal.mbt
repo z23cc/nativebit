@@ -154,6 +154,9 @@ impl Compare for Decimal with fn compare(self, other) {
 ///|
 fn digit_form(c : Char) -> Char {
   let code = c.to_int()
+  if code >= 0x660 && code <= 0x669 {
+    return (code - 0x660 + 48).unsafe_to_char()
+  }
   if code >= 0xFF01 && code <= 0xFF5E {
     (code - 0xFEE0).unsafe_to_char()
   } else if c == '。' {

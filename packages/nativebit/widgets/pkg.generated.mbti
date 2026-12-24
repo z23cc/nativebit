@@ -763,12 +763,14 @@ pub struct Locale {
   region : String
   hour24 : Bool
   first_day : Int32
+  // private fields
 }
 pub fn Locale::bytes(Self, Double) -> String
 pub fn Locale::compact(Self, Double) -> String
 pub fn Locale::currency(Self, Double, String, precision? : Int32) -> String
 pub fn Locale::date(Self, CalendarDate, style? : DateStyle) -> String
 pub fn Locale::list(Self, Array[String]) -> String
+pub fn Locale::month(Self, Int32) -> String?
 pub fn Locale::new(String, region? : String, first_day? : Int32, hour24? : Bool) -> Self
 pub fn Locale::number(Self, Double, precision? : Int32) -> String
 pub fn Locale::parse_date(Self, String) -> CalendarDate?
@@ -776,6 +778,9 @@ pub fn Locale::parse_number(Self, String) -> Double?
 pub fn Locale::percent(Self, Double, precision? : Int32) -> String
 pub fn Locale::range(Self, DateRange, style? : DateStyle) -> String
 pub fn Locale::relative(Self, Int32, RelativeUnit) -> String
+pub fn Locale::select(String, Array[Self], first_day? : Int32, hour24? : Bool) -> Self
+pub fn Locale::span(Self, Int32, SpanUnit, numeric? : Bool) -> String
+pub fn Locale::table(String, String) -> Self
 pub fn Locale::time(Self, TimeOfDay, seconds? : Bool, hour12? : Bool) -> String
 pub fn Locale::weekday(Self, CalendarDate) -> String
 
@@ -1196,6 +1201,16 @@ pub(all) enum Spacing {
   Md
   Lg
   Xl
+}
+
+pub(all) enum SpanUnit {
+  Seconds
+  Minutes
+  Hours
+  Days
+  Weeks
+  Months
+  Years
 }
 
 pub(all) struct SpellPort {

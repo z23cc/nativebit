@@ -5,6 +5,7 @@ pub struct Locale {
   region : String
   hour24 : Bool
   first_day : Int32
+  priv pack : Map[String, String]?
 }
 
 ///|
@@ -41,6 +42,7 @@ pub fn Locale::new(
   }
   {
     language,
+    pack: None,
     region: area.to_upper(),
     first_day,
     hour24: hour24.unwrap_or(
@@ -67,6 +69,9 @@ fn Locale::east(self : Locale) -> Bool {
 
 ///|
 fn Locale::separators(self : Locale) -> (String, String) {
+  if self.pack is Some(_) {
+    return (self.item("group"), self.item("decimal"))
+  }
   match (self.language, self.region) {
     ("de", "CH") => ("’", ".")
     ("de", _) => (".", ",")
@@ -76,6 +81,9 @@ fn Locale::separators(self : Locale) -> (String, String) {
 
 ///|
 fn Locale::group(self : Locale, text : String) -> String {
+  if self.pack is Some(_) {
+    return self.packed_group(text)
+  }
   let (sep, point) = self.separators()
   let parts = text.split(".").to_array()
   let whole = parts[0]
@@ -106,8 +114,14 @@ pub fn Locale::number(self : Locale, n : Double, precision? : Int32) -> String {
 ///|
 pub fn Locale::percent(self : Locale, n : Double, precision? : Int32) -> String {
   guard Decimal::of(n) is Some(d) else { return "" }
-  self.digits({ ..d, coef: d.coef * 100N, }, precision) +
-  (if self.language == "de" { " %" } else { "%" })
+  let value = self.digits({ ..d, coef: d.coef * 100N, }, precision)
+  if self.pack is Some(_) {
+    return self
+      .item("percent")
+      .replace_all(old="#,##,##0", new=value)
+      .replace_all(old="#,##0", new=value)
+  }
+  value + (if self.language == "de" { " %" } else { "%" })
 }
 
 ///|
@@ -117,6 +131,9 @@ pub fn Locale::currency(
   code : String,
   precision? : Int32,
 ) -> String {
+  if self.pack is Some(_) {
+    return self.packed_currency(n, code, precision?)
+  }
   let places = precision.unwrap_or(if code == "JPY" { 0 } else { 2 })
   let value = self.number(n, precision=places)
   guard value != "" else { return "" }
@@ -162,6 +179,9 @@ fn Locale::scaled(
 
 ///|
 pub fn Locale::compact(self : Locale, n : Double) -> String {
+  if self.pack is Some(_) {
+    return self.number(n)
+  }
   match self.language {
     "zh-Hans" => self.scaled(n, 10000, "|万|亿|万亿")
     "ja" => self.scaled(n, 10000, "|万|億|兆")
@@ -185,10 +205,17 @@ fn Locale::decimal(self : Locale, text : String) -> Decimal? {
   guard parts.length() <= 2 else { return None }
   let groups = parts[0].split(sep).to_array()
   if groups.length() > 1 {
+    let step = if self.pack is Some(_) &&
+      self.item("grouping").contains("#,##,") {
+      2
+    } else {
+      3
+    }
     for i, g in groups {
       let sign = i == 0 && (g.has_prefix("-") || g.has_prefix("+"))
       let n = g.length() - (if sign { 1 } else { 0 })
-      guard n >= 1 && n <= 3 && (i == 0 || n == 3) else { return None }
+      let width = if i + 1 == groups.length() { 3 } else { step }
+      guard n >= 1 && n <= width && (i == 0 || n == width) else { return None }
     }
   }
   let fraction = match parts {

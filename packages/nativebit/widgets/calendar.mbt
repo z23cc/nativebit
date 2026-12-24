@@ -601,6 +601,7 @@ fn Ui::calendar_month(
         }
         _ =>
           match self.locale_now() {
+            Some(l) if l.pack is Some(_) => l.packed_date(date, "head")
             Some(l) if l.east() => "\{date.year}年\{date.month}月"
             Some(l) =>
               l.month_name(date.month, true) + " " + date.year.to_string()
@@ -787,7 +788,13 @@ fn Ui::calendar_month(
         s,
         col,
         0UL,
-        () => names[(i + shift) % 7](),
+        () => {
+          match self.locale_now() {
+            Some(l) if l.pack is Some(_) =>
+              l.item("D" + ((i + shift) % 7).to_string())
+            _ => names[(i + shift) % 7]()
+          }
+        },
         size=m => m.label_size_pt,
         color=p => if enabled() { p.text_muted } else { p.text_disabled },
       )

@@ -130,7 +130,7 @@ fields.date_input(sc, body, 2UL, "日期", () => date.get(), d => date.set(d)) |
 
 ## 按需导入的地区格式
 
-需要其他语言时，在应用的 `moon.pkg` 中导入 `z23cc/nativebit/format` 和所需的子包，例如 `z23cc/nativebit/format/es`、`z23cc/nativebit/format/ru`。它们提供只读的显示格式，不改变 `Locale::new`、输入框的解析规则或语言包的既有行为。
+需要其他语言时，在应用的 `moon.pkg` 中导入 `z23cc/nativebit/format` 和所需的子包，例如 `z23cc/nativebit/format/es`、`z23cc/nativebit/format/ru`。每个包提供同一种 `Locale`，直接传给 `ui.with_locale(() => @es.locale)`，或在窗口里用 `@format.from_window(window, packs=[@es.locale, @ru.locale])`。日历、日期范围、金额和编辑框共用它。
 
 ```moonbit
 let f = @format.select("es-ES", [@es.locale, @ru.locale])
@@ -141,11 +141,11 @@ assert_eq(f.span(-1, Days), "ayer")
 assert_eq(@format.span(@format.en_us, 2, Weeks), "in 2 weeks")
 ```
 
-子包名为语言代码，默认地区分别为 es-ES、fr-FR、pt-BR、it-IT、nl-NL、ru-RU、ko-KR、ar-EG、he-IL、tr-TR、pl-PL、hi-IN。可直接用 `@es.locale`。`select` 忽略大小写并接受下划线。单独的语言代码选该包的默认地区。带地区时要求完整匹配，未导入、未知或不支持的标签（包括 es-MX）**整体回退为 en-US**，日期顺序、数字、币种和文字一起切换。
+子包名为语言代码，默认地区分别为 es-ES、fr-FR、pt-BR、it-IT、nl-NL、ru-RU、ko-KR、ar-EG、he-IL、tr-TR、pl-PL、hi-IN。可直接用 `@es.locale`。`select` 忽略大小写并接受下划线。先取精确地区，再取同语言默认地区，未知语言或缺少对应包时整体回退为 en-US。内置五种语言仍按原规则。包内只保存下列地区与默认值不同的行：es-MX、es-US、es-AR、es-CO、fr-CA、fr-CH、fr-BE、pt-PT、it-CH、nl-BE、ar-SA、ar-AE。例如 es-MX 价格为 $1,234.50，es-XX 使用西班牙格式。
 
-`month(1)` 返回独立月份名称，长日期使用句中的月份形式。`span` 接受有符号整数和 Seconds、Minutes、Hours、Days、Weeks、Months、Years。默认对 −1、0、1 使用语言提供的特殊词，传 `numeric=true` 改用数量表达。原来的 `RelativeUnit` 不变。币种范围、精度和舍入沿用上文，分组、数字字符、符号及位置由地区决定。旧的法语翻译包保留轻量数字规则，以免仅使用组件的应用引入格式包。
+`month(1)` 返回独立月份名称，长日期使用句中的月份形式。`span` 接受有符号整数和 Seconds、Minutes、Hours、Days、Weeks、Months、Years。默认对 −1、0、1 使用语言提供的特殊词，传 `numeric=true` 改用数量表达。原来的 `RelativeUnit` 不变。除上述币种外另收录 MXN、ARS、COP、CAD、CHF、BRL、AED、SAR、INR。精度和舍入沿用上文，分组、数字字符、符号及位置由地区决定。短日期按当地顺序和分隔符显示，固定四位年和两位月日，保证输入可逆。百分比、列表连接词、时段位置来自地区数据，时分用冒号。compact 保留完整数值，字节单位采用 IEC 符号。旧的法语翻译包保留轻量数字规则，以免仅使用组件的应用引入格式包。
 
-数据来自 [Unicode CLDR JSON 48.0.0](https://github.com/unicode-org/cldr-json/releases/tag/48.0.0)，许可见 `packages/nativebit/format/LICENSE-UNICODE`。用 `python3 -B scripts/generate_locale.py --check` 离线核对 `scripts/locale48.json` 和生成的包。更新时按脚本说明使用指定版本的三个 npm 数据包。
+数据来自 [Unicode CLDR JSON 48.0.0](https://github.com/unicode-org/cldr-json/releases/tag/48.0.0)，许可见 `packages/nativebit/format/LICENSE-UNICODE`。用 `python3 -B scripts/generate_locale.py --check` 离线核对 `scripts/locale48.json` 和生成的包。更新时按脚本说明使用指定版本的四个 npm 数据包。
 
 ## 阅读方向
 

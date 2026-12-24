@@ -13,15 +13,15 @@ pub let en_gb : @widgets.Locale
 
 pub let en_us : @widgets.Locale
 
-pub fn from_window(@settings.Window) -> @widgets.Locale
+pub fn from_window(@settings.Window, packs? : Array[@widgets.Locale]) -> @widgets.Locale
 
 pub let ja_jp : @widgets.Locale
 
-pub fn select(String, Array[Formatter]) -> Formatter
+pub fn select(String, Array[@widgets.Locale]) -> @widgets.Locale
 
-pub fn span(@widgets.Locale, Int32, SpanUnit, numeric? : Bool) -> String
+pub fn span(@widgets.Locale, Int32, @widgets.SpanUnit, numeric? : Bool) -> String
 
-pub fn table(String, String) -> Formatter
+pub fn table(String, String) -> @widgets.Locale
 
 pub let zh_hans : @widgets.Locale
 
@@ -30,26 +30,6 @@ pub let zh_hant : @widgets.Locale
 // Errors
 
 // Types and methods
-pub struct Formatter {
-  tag : String
-  // private fields
-}
-pub fn Formatter::currency(Self, Double, String, precision? : Int32) -> String
-pub fn Formatter::date(Self, @widgets.CalendarDate, style? : @widgets.DateStyle) -> String
-pub fn Formatter::month(Self, Int32) -> String?
-pub fn Formatter::number(Self, Double, precision? : Int32) -> String
-pub fn Formatter::span(Self, Int32, SpanUnit, numeric? : Bool) -> String
-pub fn Formatter::weekday(Self, @widgets.CalendarDate) -> String
-
-pub(all) enum SpanUnit {
-  Seconds
-  Minutes
-  Hours
-  Days
-  Weeks
-  Months
-  Years
-}
 
 // Type aliases
 pub using @widgets {type DateStyle}
@@ -57,5 +37,7 @@ pub using @widgets {type DateStyle}
 pub using @widgets {type Locale}
 
 pub using @widgets {type RelativeUnit}
+
+pub using @widgets {type SpanUnit}
 
 // Traits

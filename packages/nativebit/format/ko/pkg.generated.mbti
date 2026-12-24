@@ -2,11 +2,11 @@
 package "z23cc/nativebit/format/ko"
 
 import {
-  "z23cc/nativebit/format",
+  "z23cc/nativebit/widgets",
 }
 
 // Values
-pub let locale : @format.Formatter
+pub let locale : @widgets.Locale
 
 // Errors
 

@@ -523,3 +523,84 @@ test "all rows of a wide table scroll sideways as one, and so do those that come
     assert_true(last > 40)
   }
 }
+
+///|
+test "a drag of the line after a cell makes its column wider in every row, as one step" {
+  for is_rtl in [false, true] {
+    let page = RichPage(grid_text(5, 3))
+    if is_rtl {
+      page.driver.bind_direction(page.field.scope(), () => Rtl)
+      page.frame()
+    }
+    let { editor, .. } = page
+    editor.select(editor.in_table(4, 2, 1), editor.in_table(4, 2, 1)) |> ignore
+    page.frame()
+    let caret = editor.spot()
+    let rect = (column : Int32) => {
+      let node = page.editor.view.unwrap().rows.leaves[editor.in_table(
+          2, column, 0,
+        ).text]
+      page.driver.scene().abs_rect(node).unwrap()
+    }
+    // The text of a cell has 12 on each side, and what grows is that.
+    let width = () => (rect(0).w + 24.0).round()
+    let widths = () => {
+      guard editor.doc.block(0).unwrap().body is Table(table) else { return [] }
+      table.columns.iter().map(column => column.width).collect()
+    }
+    let before = width()
+    let out : Float = if is_rtl { -1.0 } else { 1.0 }
+    let x = if is_rtl { rect(0).x - 12.5 } else { rect(1).x - 12.5 }
+    let y = rect(0).y + 5.0
+    let push = (by : Float, phase) => {
+      page.driver.push_pointer(x + by * out, y, phase, now_ns=page.now_ns)
+      page.frame()
+    }
+    push(0.0, Down)
+    push(30.0, Move)
+    assert_eq(width(), before + 30.0)
+    let at = page.lefts(1)
+    assert_true(at.length() == 5 && at.iter().all(row => row.1 == at[0].1))
+    // It is only seen until the release, and nothing is left of it when the drag ends otherwise.
+    assert_eq(widths(), [None, None, None])
+    push(30.0, Cancel)
+    assert_eq(width(), before)
+    push(0.0, Down)
+    push(-400.0, Move)
+    assert_eq(width(), 48.0)
+    push(0.0, Move)
+    push(0.0, Up)
+    assert_eq(widths(), [None, None, None])
+    assert_false(editor.can_undo())
+    push(0.0, Down)
+    push(10.0, Move)
+    push(40.0, Move)
+    push(40.0, Up)
+    assert_eq(width(), before + 40.0)
+    assert_eq(widths(), [Some((before + 40.0).to_int()), None, None])
+    assert_eq(editor.spot(), caret)
+    assert_true(editor.undo())
+    assert_false(editor.can_undo())
+    page.frame()
+    assert_eq(width(), before)
+    // The column goes while it is dragged.
+    push(0.0, Down)
+    push(20.0, Move)
+    editor.select(editor.in_table(0, 0, 0), editor.in_table(0, 0, 0)) |> ignore
+    assert_true(editor.run(Table(DeleteColumns)))
+    page.frame()
+    push(40.0, Up)
+    assert_eq(widths(), [None, None])
+    let grid = editor.view.unwrap().rows.grids.values().collect()[0]
+    assert_true(grid.resized.peek() is None)
+    // Who can only read selects there instead.
+    page.locked.set(true)
+    page.frame()
+    let x = rect(0).x + (if is_rtl { -12.0 } else { rect(0).w + 11.0 })
+    page.driver.push_pointer(x, y, Down, now_ns=page.now_ns)
+    page.driver.push_pointer(x + 60.0 * out, y, Move, now_ns=page.now_ns)
+    page.driver.push_pointer(x + 60.0 * out, y, Up, now_ns=page.now_ns)
+    assert_eq(widths(), [None, None])
+    assert_eq(editor.spot(), "[2,0 2,1]")
+  }
+}

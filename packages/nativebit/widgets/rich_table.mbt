@@ -40,6 +40,8 @@ priv struct RichGrid {
   /// How far they are scrolled sideways.
   offset : @signal.Signal[Double]
   rows : @signal.Signal[Array[RichGridRow]]
+  /// The column whose border is dragged, and its width until the release.
+  resized : @signal.Signal[(UInt64, Int32)?]
 }
 
 ///|
@@ -54,7 +56,11 @@ priv struct RichGridRow {
 fn RichRows::grid(self : RichRows, id : UInt64) -> RichGrid {
   self.grids.get_or_init(id, () => {
     self.grids.retain((id, _) => self.editor.doc.index_of(id) is Some(_))
-    { offset: self.scope.signal(0.0), rows: self.scope.signal([]), }
+    {
+      offset: self.scope.signal(0.0),
+      rows: self.scope.signal([]),
+      resized: self.scope.signal(None),
+    }
   })
 }
 
@@ -92,9 +98,19 @@ fn RichRows::table_row(
   // It may be asked once more while it goes.
   let row = () => if cell.get().body is Row(row) { row } else { first }
   let at = sc.memo(() => row().at)
-  let columns = sc.memo(() => row().columns)
-  let is_header = sc.memo(() => row().header && row().at == 0)
   let grid = self.grid(id)
+  let columns = sc.memo(() => {
+    let columns = row().columns
+    guard grid.resized.get() is Some((resized, width)) else { return columns }
+    columns.map(column => {
+      if column.id == resized {
+        { ..column, width: Some(width), }
+      } else {
+        column
+      }
+    })
+  })
+  let is_header = sc.memo(() => row().header && row().at == 0)
   let mark = sc.signal(None)
   let view = self.ui.new_box(sc, 0UL, layout={
     ..column_layout(),
@@ -250,9 +266,63 @@ fn RichRows::table_row(
         layout={ ..@engine.LayoutStyle::default(), flex_grow: 1.0, },
       )
       |> ignore
+      @signal.show_in(sc, box, () => !(self.read_only)(), sc => {
+        self.column_border(sc, id, grid, box, now.columns[k.peek()].id)
+      })
       box
     },
   )
+}
+
+///|
+/// The end of a cell, where a drag makes the column wider. The document has the width when the
+/// pointer lets go, as one step to undo.
+fn RichRows::column_border(
+  self : RichRows,
+  sc : @signal.Scope,
+  id : UInt64,
+  grid : RichGrid,
+  box : @signal.NodeHandle,
+  column : UInt64,
+) -> @signal.NodeHandle {
+  let { driver, .. } = self.ui
+  // It covers the line after the cell too.
+  let border = self.ui.new_box(
+    sc,
+    1UL,
+    layout=@engine.LayoutStyle::default()
+      .with_w(Pt(8.0))
+      .with_absolute(top=Pt(0.0), bottom=Pt(0.0), end=Pt(-1.0)),
+  )
+  driver.set_ax_hidden(border, true) |> ignore
+  driver.bind_cursor(border, _ => Some(ResizeColumn)) |> ignore
+  let start : Ref[Float?] = Ref(None)
+  driver.on_drag(border, event => {
+    if event.phase is Down {
+      start.val = driver.scene().abs_rect(box.id()).map(rect => rect.w)
+    }
+    guard start.val is Some(width) else { return }
+    let by = self.ui.inline_delta(sc, event.x - event.start_x)
+    if event.phase is Move {
+      grid.resized.set(
+        if by == 0.0 {
+          None
+        } else {
+          Some((column, (width + by).max(least_column).round().to_int()))
+        },
+      )
+    }
+    if event.phase is (Up | Cancel) {
+      start.val = None
+      if event.phase is Up && grid.resized.peek() is Some((_, width)) {
+        self.editor.run(Table(SetWidth(id, column, Some(width)))) |> ignore
+      }
+      grid.resized.set(None)
+    }
+  })
+  |> ignore
+  sc.on_cleanup(() => if start.val is Some(_) { grid.resized.set(None) })
+  border
 }
 
 ///|

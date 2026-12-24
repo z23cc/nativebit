@@ -99,7 +99,7 @@ fn EditorFixture::frame(self : EditorFixture) -> Unit raise {
 
 ///|
 fn EditorFixture::ax(self : EditorFixture, label : String) -> AxView raise {
-  let records = ax_view(self.f.driver.encode_ax_packet_v5(1U).unwrap())
+  let records = ax_view(self.f.driver.encode_ax_packet_v7(1U).unwrap())
   for item in records {
     if item.label == label && has_any(item.flags, ax_settable | ax_press) {
       return item
@@ -420,7 +420,7 @@ test "external reveal refuses while a document or search field holds marked text
 test "find_open mounts only search controls and focuses Find on each opening" {
   let v = EditorFixture::new("hello", toggle=true)
   for i in 0..<2 {
-    let records = ax_view(v.f.driver.encode_ax_packet_v5(1U).unwrap())
+    let records = ax_view(v.f.driver.encode_ax_packet_v7(1U).unwrap())
     assert_false(
       records.any(a => a.label == "Find" || a.label == "Replace with"),
     )
@@ -430,7 +430,7 @@ test "find_open mounts only search controls and focuses Find on each opening" {
     v.frame()
     assert_eq(v.f.focused(), v.control("Find"))
     assert_true(v.control("Replace with").is_present())
-    let records = ax_view(v.f.driver.encode_ax_packet_v5(1U).unwrap())
+    let records = ax_view(v.f.driver.encode_ax_packet_v7(1U).unwrap())
     assert_false(records.any(a => a.label == "Undo" || a.label == "Redo"))
     if i == 0 {
       v.insert("hello")

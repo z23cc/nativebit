@@ -164,6 +164,14 @@ pub fn Ui::pagination(
           lit=here,
           flags=() => if here() { @engine.ctrl_roving_selected } else { 0U },
         )
+        let button = pages[k]
+        s.effect(() => {
+          self.driver.set_ax_role(
+            button,
+            Some(if here() { CurrentButton(Page) } else { Button }),
+          )
+          |> ignore
+        })
         s.on_cleanup(() => pages.remove(k))
       } else {
         let compact = short.peek()
@@ -182,7 +190,7 @@ pub fn Ui::pagination(
           color=p => if enabled() { p.text_muted } else { p.text_disabled },
         )
         if compact {
-          self.driver.set_ax_role(text, Some(StaticText)) |> ignore
+          self.driver.set_ax_role(text, Some(CurrentText(Page))) |> ignore
           // Without pages there is none to name.
           s.effect(() => {
             self.driver.set_ax_hidden(text, count.get() == 0) |> ignore

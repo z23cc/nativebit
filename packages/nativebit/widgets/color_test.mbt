@@ -411,7 +411,7 @@ fn ColorFixture::record(
   label : String,
   role? : UInt32,
 ) -> AxView raise {
-  let records = ax_view(self.f.driver.encode_ax_packet_v6(1U).unwrap())
+  let records = ax_view(self.f.driver.encode_ax_packet_v7(1U).unwrap())
   for rec in records {
     if rec.label == label && (role is None || role == Some(rec.role)) {
       return rec
@@ -1243,7 +1243,7 @@ test "alpha false omits the Alpha control from inline and popover editors" {
       |> ignore
     }
     f.picture_frames()
-    let records = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+    let records = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
     assert_eq(
       records.filter(r => r.role == 28U && r.label == "Hue").length(),
       1,
@@ -1296,7 +1296,7 @@ test "growing recent swatches during a keyboard commit updates selection safely"
   f.picture_frames()
   assert_eq(recent.length(), 2)
   assert_eq(recent[1], value.get())
-  let records = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+  let records = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
   let label = @widgets.format_color(value.get())
   assert_eq(
     records.filter(r => r.label == label && has(r.flags, ax_checked)).length(),
@@ -1360,7 +1360,7 @@ test "a picker shows and names its presets only while there are any" {
   })
   let look = () => {
     f.picture_frames()
-    let presets = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+    let presets = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
       .filter(r => r.label == "Presets")
       .length()
     (f.scene().abs_rect(node.id()).unwrap().h, presets)

@@ -17,7 +17,7 @@ test "a mid-roll reversal through an empty value keeps right-aligned Unicode pla
   assert_eq(r.mounted(), [])
   r.text.set("−18")
   r.frame()
-  let texts = ax_view(r.f.driver.encode_ax_packet_v5(1U).unwrap()).filter(n => {
+  let texts = ax_view(r.f.driver.encode_ax_packet_v7(1U).unwrap()).filter(n => {
     n.role == 5U
   })
   assert_eq(texts.map(n => n.label), ["−18"])
@@ -91,7 +91,7 @@ test "two simultaneous rolls with identical values have independent keys and AX 
     text.set(next)
     r.frame()
     assert_eq(f.scene().duplicate_key_count(), 0)
-    let texts = ax_view(f.driver.encode_ax_packet_v5(1U).unwrap()).filter(n => {
+    let texts = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap()).filter(n => {
       n.role == 5U
     })
     assert_eq(texts.map(n => n.label), [next, next])

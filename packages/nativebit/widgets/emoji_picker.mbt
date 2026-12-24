@@ -580,6 +580,7 @@ pub fn Ui::emoji_picker(
         spec,
         () => grid.get().rows.get(index),
         i => grid.get().cells.get(i),
+        () => grid.get().cells.length(),
         lit,
         hovered,
         enabled,
@@ -762,6 +763,7 @@ fn Ui::emoji_row(
   spec : EmojiPickerSpec,
   row : () -> EmojiRow?,
   code_at : (Int32) -> Int32?,
+  size : () -> Int32,
   lit : @signal.Memo[Int32],
   hovered : @signal.Signal[Int32],
   enabled : () -> Bool,
@@ -879,7 +881,12 @@ fn Ui::emoji_row(
         }
       })
       sc.effect(() => {
-        self.driver.set_ax_role(cell, Some(ListOption(false, is_lit())))
+        self.driver.set_ax_role(
+          cell,
+          @signal.AxPosition::new(index() + 1, size()).map(pos => {
+            OptionItem(false, is_lit(), pos)
+          }),
+        )
         |> ignore
         if code.get() >= 0 {
           self.driver.set_ax_label(cell, set.name(code.get(), spec)) |> ignore

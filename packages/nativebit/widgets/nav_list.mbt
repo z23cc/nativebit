@@ -29,7 +29,7 @@ pub fn Ui::nav_list(
   })
   self.driver.set_ax_role(list, Some(TabList)) |> ignore
   self.driver.set_ax_label(list, label) |> ignore
-  for item in items {
+  for ax_index, item in items {
     let item_on = () => enabled() && !item.disabled
     let is_selected = () => selected() == item.key
     let style = (p : Palette) => {
@@ -86,7 +86,16 @@ pub fn Ui::nav_list(
     self.driver.on_action(row, () => on_select(item.key)) |> ignore
     self.driver.set_ax_label(row, item.label) |> ignore
     sc.effect(() => {
-      self.driver.set_ax_role(row, Some(Tab(is_selected()))) |> ignore
+      self.driver.set_ax_role(
+        row,
+        Some(
+          NavItem(
+            is_selected(),
+            @signal.AxPosition::new(ax_index + 1, items.length()).unwrap(),
+          ),
+        ),
+      )
+      |> ignore
     })
   }
   list

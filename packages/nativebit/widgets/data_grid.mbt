@@ -34,6 +34,8 @@ pub(all) struct DataGridColumn {
   title : String
   width_pt : Float
   sortable : Bool
+  ascending_label : String
+  descending_label : String
 }
 
 ///|
@@ -42,8 +44,10 @@ pub fn DataGridColumn::new(
   title : String,
   width_pt~ : Float = 0.0,
   sortable~ : Bool = false,
+  ascending_label~ : String = "sorted ascending",
+  descending_label~ : String = "sorted descending",
 ) -> DataGridColumn {
-  { id, title, width_pt, sortable, }
+  { id, title, width_pt, sortable, ascending_label, descending_label, }
 }
 
 ///|
@@ -371,18 +375,37 @@ pub fn Ui::data_grid(
     direction: Column,
     flex_shrink: 0.0,
   })
+  sc.effect(() => {
+    let cols = if view is Some(v) {
+      v.order.get().length()
+    } else {
+      columns.length()
+    }
+    let extra = if features is Some({ footer: Some(_), .. }) { 2 } else { 1 }
+    self.driver.set_ax_role(sheet, Some(Grid(total().max(0) + extra, cols)))
+    |> ignore
+  })
   let header = if view is Some(v) {
     let head = self.add_box(sc, sheet, 0UL)
+    self.driver.set_ax_role(head, Some(TableRow(1, false))) |> ignore
     v.band(self, sc, head, Heading, key)
     head
   } else {
-    self.data_grid_header(sc, sheet, key, layout, sort, id => {
-      let model = DataGridModel::new(sort=sort())
-      if data_grid_update(model, ToggleSort(id), 0, _ => 0UL).1
-        is SortChanged(next) {
-        on_sort(next)
-      }
-    })
+    self.data_grid_header(
+      sc,
+      sheet,
+      key,
+      layout,
+      sort,
+      id => {
+        let model = DataGridModel::new(sort=sort())
+        if data_grid_update(model, ToggleSort(id), 0, _ => 0UL).1
+          is SortChanged(next) {
+          on_sort(next)
+        }
+      },
+      in_grid=true,
+    )
   }
   self.hairline(sc, sheet) |> ignore
   let body = self.list(
@@ -395,6 +418,13 @@ pub fn Ui::data_grid(
     active=active_idx,
     selected=selected_idx,
     (rsc, row, index, state) => {
+      rsc.effect(() => {
+        self.driver.set_ax_role(
+          row,
+          Some(TableRow(index + 2, (state.selected)())),
+        )
+        |> ignore
+      })
       row.bind_layout(() => {
         ..@engine.LayoutStyle::default().with_h(
           Pt(Float::from_double(self.metrics.get().row_h_pt)),
@@ -430,6 +460,11 @@ pub fn Ui::data_grid(
             pad_r: self.metrics.get().padding_pt,
           })
           row.append(cell) |> ignore
+          self.driver.set_ax_role(
+            cell,
+            Some(Cell(@signal.AxCell::new(index + 2, c + 1).unwrap(), false)),
+          )
+          |> ignore
           render_cell(rsc, cell, index, c, state)
         }
       }
@@ -460,7 +495,15 @@ pub fn Ui::data_grid(
     let f = v.features
     if f.footer is Some(get) {
       self.hairline(sc, sheet) |> ignore
-      v.band(self, sc, self.add_box(sc, sheet, 0UL), Summary(get), key)
+      let summary = self.add_box(sc, sheet, 0UL)
+      sc.effect(() => {
+        self.driver.set_ax_role(
+          summary,
+          Some(TableRow(total().max(0) + 2, false)),
+        )
+        |> ignore
+      })
+      v.band(self, sc, summary, Summary(get), key)
     }
     v.track(self)
     self.driver.on_row(body, n => {
@@ -612,9 +655,13 @@ pub fn Ui::data_grid_header(
   layout : DataGridLayout,
   sort : () -> DataGridSort?,
   on_toggle : (UInt64) -> Unit,
+  in_grid~ : Bool = false,
   enabled~ : () -> Bool = always,
 ) -> @signal.NodeHandle {
   let header = self.add_box(sc, root, 0UL)
+  if in_grid {
+    self.driver.set_ax_role(header, Some(TableRow(1, false))) |> ignore
+  }
   header.bind_layout(() => {
     ..@engine.LayoutStyle::default().with_w(Pt(layout.content_width.get())),
     direction: Row,
@@ -701,6 +748,13 @@ pub fn Ui::data_grid_header(
       color=p => p.text_primary,
       layout={ ..@engine.LayoutStyle::default(), overflow: Clip, },
     )
+    if in_grid {
+      if !col.sortable {
+        self.driver.set_ax_label(cell, col.title) |> ignore
+      }
+      sc.effect(() => self.ax_column(cell, col, i, dir()))
+      self.driver.set_ax_hidden(text, true) |> ignore
+    }
     if col.sortable {
       let toggle = () => if enabled() { on_toggle(col.id) }
       cell.bind_control_flags(() => control_flags(enabled(), 0U))
@@ -709,12 +763,14 @@ pub fn Ui::data_grid_header(
       })
       self.driver.on_action(cell, toggle, keys=() => [(return_chord(), toggle)])
       |> ignore
-      self.driver.set_ax_role(cell, Some(Button)) |> ignore
+      if !in_grid {
+        self.driver.set_ax_role(cell, Some(Button)) |> ignore
+      }
       self.driver.set_ax_hidden(text, true) |> ignore
       self.bind_ax_label(sc, cell, () => {
         match dir() {
-          Some(Ascending) => col.title + ", sorted ascending"
-          Some(Descending) => col.title + ", sorted descending"
+          Some(Ascending) => col.title + ", " + col.ascending_label
+          Some(Descending) => col.title + ", " + col.descending_label
           None => col.title
         }
       })
@@ -732,4 +788,30 @@ pub fn Ui::data_grid_header(
     }
   }
   header
+}
+
+///|
+fn Ui::ax_column(
+  self : Ui,
+  node : @signal.NodeHandle,
+  col : DataGridColumn,
+  index : Int32,
+  dir : DataGridSortDir?,
+) -> Unit {
+  guard @signal.AxCell::new(1, index + 1) is Some(c) else { return }
+  let sort : @signal.AxSort = match dir {
+    Some(Ascending) => Ascending
+    Some(Descending) => Descending
+    None => Unsorted
+  }
+  self.driver.set_ax_role(node, Some(ColumnHeader(c, sort))) |> ignore
+  self.driver.set_ax_value(
+    node,
+    match sort {
+      Ascending => col.ascending_label
+      Descending => col.descending_label
+      Unsorted => ""
+    },
+  )
+  |> ignore
 }

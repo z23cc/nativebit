@@ -171,7 +171,7 @@ pub fn Ui::toolbar(
           i.reinterpret_as_uint(),
           disabled=!on(item),
         ),
-        checked: item.checked.map(f => f()),
+        checked: item.checked.map(f => Check(if f() { On } else { Off })),
       })
     }
     out

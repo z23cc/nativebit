@@ -81,7 +81,9 @@ fn ax_utf16(b : FixedArray[Byte], off : Int32, cu : Int32) -> String {
 }
 
 ///|
+#derive(Eq)
 priv struct AxView {
+  row_count : Int32
   packed : UInt64
   parent_idx : Int32
   role : UInt32
@@ -106,6 +108,7 @@ fn ax_view(b : FixedArray[Byte]) -> Array[AxView] {
       label: ax_utf16(b, pool + ax_i32(b, r + 32), ax_i32(b, r + 36)),
       value: ax_utf16(b, pool + ax_i32(b, r + 40), ax_i32(b, r + 44)),
       row_index: ax_i32(b, r + 60),
+      row_count: ax_i32(b, r + 64),
     })
   }
   out
@@ -115,7 +118,7 @@ fn ax_view(b : FixedArray[Byte]) -> Array[AxView] {
 /// The AX records of the last accepted frame.
 fn Fx::ax(self : Fx) -> Array[AxView] raise {
   self.frame()
-  ax_view(self.driver.encode_ax_packet_v6(1U).unwrap())
+  ax_view(self.driver.encode_ax_packet_v7(1U).unwrap())
 }
 
 ///|

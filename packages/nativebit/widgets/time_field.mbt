@@ -388,7 +388,18 @@ pub fn Ui::time_field(
       }
     })
     self.driver.set_ax_hidden(glyphs, true) |> ignore
-    self.driver.set_ax_role(node, Some(Group)) |> ignore
+    sc.effect(() => {
+      let (lo, hi) = spec.range(segment)
+      let v = spec.read(shown(), segment)
+      let range = @signal.AxRange::new(
+        v.to_double(),
+        lo.to_double(),
+        hi.to_double(),
+        1.0,
+      ).unwrap()
+      self.driver.set_ax_role(node, Some(SpinButton(range))) |> ignore
+      self.driver.set_ax_value(node, text()) |> ignore
+    })
     self.bind_ax_label(sc, node, () => "\{label} \{segment.name()}, \{text()}")
     self.on_leave(sc, node, enabled, () => settle(i))
     let step = (delta : Int32) => {
@@ -399,6 +410,7 @@ pub fn Ui::time_field(
         }
       }
     }
+    self.driver.on_ax_step(node, delta => step(delta)()) |> ignore
     let go = (to : Int32) => {
       () => {
         settle(i)

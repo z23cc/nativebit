@@ -17,7 +17,7 @@ test "rev1 D02: click uses the published row key before the sorted frame" {
 ///|
 test "rev1 D02: AX Press uses the published row key before the sorted frame" {
   let g = make_grid()
-  let row = g.f.ax().filter(r => r.role == 7U && r.label == "Record 90")[0]
+  let row = g.f.ax().filter(r => r.role == 39U && r.label == "Record 90")[0]
   g.f.click_key(@widgets.data_grid_header_key(dg_key, 10UL))
   assert_true(g.f.driver.push_ax_action_packed(1, row.packed))
   assert_eq(g.outcomes.val, ["sort 10 Ascending", "activate 90 4"])

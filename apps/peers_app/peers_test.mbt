@@ -178,7 +178,7 @@ test "pressing the send button via AxAction dispatches and routes across windows
       assert_eq(peers.app(1U).unwrap().shown_count(), Some("0"))
       assert_eq(peers.app(2U).unwrap().shown_count(), Some("0"))
       let d1 = m.host(1U).unwrap().host().driver()
-      ignore(d1.encode_ax_publish_packet_v5(1U))
+      ignore(d1.encode_ax_publish_packet_v7(1U))
       d1.ax_published()
       let btn = d1.scene().find_by_key(@peers_app.key_button)
       button_pk = (btn.gen.to_uint64() << 32) |

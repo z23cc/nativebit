@@ -220,6 +220,12 @@ pub fn Ui::tab_strip(
         tab_node,
         () => cap.get(),
         () => tab.get(),
+        () => {
+          let all = list.get()
+          all
+          .search_by(t => t.key == tab_key)
+          .bind(i => @signal.AxPosition::new(i + 1, all.length()))
+        },
         () => selected() == tab_key,
         () => stop.get() == tab_key,
         enabled,
@@ -447,6 +453,7 @@ fn Ui::strip_tab(
   key : UInt64,
   cap : () -> Float,
   tab : () -> StripTab,
+  position : () -> @signal.AxPosition?,
   selected : () -> Bool,
   is_stop : () -> Bool,
   enabled : () -> Bool,
@@ -553,7 +560,13 @@ fn Ui::strip_tab(
     [(return_chord(), on_press), ..keys()]
   })
   |> ignore
-  sc.effect(() => self.driver.set_ax_role(node, Some(Tab(selected()))) |> ignore)
+  sc.effect(() => {
+    self.driver.set_ax_role(
+      node,
+      position().map(pos => TabItem(selected(), pos)),
+    )
+    |> ignore
+  })
   self.bind_ax_label(sc, node, () => strip_tab_name(tab()))
   let mark_box = {
     ..@engine.LayoutStyle::default()

@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/debug",
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
   "z23cc/nativebit/markdown",
   "z23cc/nativebit/signal",
 }
@@ -60,7 +61,7 @@ pub fn inspector_status(@engine.InspectorSnapshot?) -> (String, String)
 
 pub fn inspector_tree_label(@engine.InspectorNode) -> String
 
-pub fn menu_action(UInt64, String, UInt32, shortcut_label? : String, disabled? : Bool, checked? : Bool) -> MenuItem
+pub fn menu_action(UInt64, String, UInt32, shortcut_label? : String, disabled? : Bool, checked? : MenuMark) -> MenuItem
 
 pub fn menu_item_key(UInt64, UInt64) -> UInt64
 
@@ -367,8 +368,10 @@ pub(all) struct DataGridColumn {
   title : String
   width_pt : Float
   sortable : Bool
+  ascending_label : String
+  descending_label : String
 }
-pub fn DataGridColumn::new(UInt64, String, width_pt? : Float, sortable? : Bool) -> Self
+pub fn DataGridColumn::new(UInt64, String, width_pt? : Float, sortable? : Bool, ascending_label? : String, descending_label? : String) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum DataGridEvent {
@@ -586,7 +589,7 @@ pub(all) struct MenuItem {
   label : String
   shortcut_label : String
   disabled : Bool
-  checked : Bool?
+  checked : MenuMark?
   kind : MenuItemKind
 }
 
@@ -602,6 +605,12 @@ pub(all) struct MenuLevel {
   menu_id : UInt64
   active : Int32
   parent_item_id : UInt64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuMark {
+  Check(@host.AxCheck)
+  Radio(Bool)
 }
 
 #derive(Eq, @debug.Debug)
@@ -1067,7 +1076,7 @@ pub fn Ui::command_palette(Self, @signal.Scope, UInt64, @signal.Signal[CommandPa
 pub fn Ui::context_menu(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, width? : Float, on_close? : () -> Unit, on_open? : () -> Unit, accepts? : (Float, Float) -> Bool) -> Bool
 pub fn Ui::copy_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, label? : String, done? : String, failed? : String, enabled? : () -> Bool, on_result? : (@signal.ClipboardResult) -> Unit) -> @signal.NodeHandle
 pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, width? : () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], height? : () -> Double, selection? : @signal.Signal[UInt64?], cursor? : @signal.Signal[UInt64?], overscan? : Int32, stride? : Int32, features? : GridFeatures) -> DataGrid
-pub fn Ui::data_grid_header(Self, @signal.Scope, @signal.NodeHandle, UInt64, DataGridLayout, () -> DataGridSort?, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::data_grid_header(Self, @signal.Scope, @signal.NodeHandle, UInt64, DataGridLayout, () -> DataGridSort?, (UInt64) -> Unit, in_grid? : Bool, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, RowState, muted? : Bool) -> @signal.NodeHandle
 pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::description_list(Self, @signal.Scope, @signal.NodeHandle, Array[(String, () -> String)], label_w_pt? : Float, key? : UInt64) -> @signal.NodeHandle

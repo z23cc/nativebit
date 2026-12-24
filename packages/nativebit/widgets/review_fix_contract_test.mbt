@@ -234,7 +234,7 @@ test "ordinary list box children and a separate virtual list retain their AX rol
   )
   f.driver.track_virtual_list(list)
   f.settle_layout()
-  let ax = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+  let ax = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
   let reset = ax.iter().find_first(r => r.label == "Reset").unwrap()
   assert_eq(reset.role, 2U)
   assert_eq(ax[reset.parent_idx].role, 19U)
@@ -330,8 +330,8 @@ test "remounted wheel options keep the correct list box in both packet versions"
   w.rest()
   for
     packet in [
-      w.f.driver.encode_ax_packet_v5(1U).unwrap(),
-      w.f.driver.encode_ax_packet_v6(2U).unwrap(),
+      w.f.driver.encode_ax_packet_v7(1U).unwrap(),
+      w.f.driver.encode_ax_packet_v7(2U).unwrap(),
     ] {
     let ax = ax_view(packet)
     let options = ax.filter(n => n.role == ax_option)

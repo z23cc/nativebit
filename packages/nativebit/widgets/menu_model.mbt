@@ -8,6 +8,13 @@ pub(all) enum MenuItemKind {
 }
 
 ///|
+#derive(Eq, Debug)
+pub(all) enum MenuMark {
+  Check(@signal.AxCheck)
+  Radio(Bool)
+}
+
+///|
 /// One row of a menu. `id` names the row inside its menu, also across reorders. `checked` is
 /// `None` for a row that is not a setting; a menu with one that is keeps room for the mark.
 #derive(Eq, Debug)
@@ -16,7 +23,7 @@ pub(all) struct MenuItem {
   label : String
   shortcut_label : String
   disabled : Bool
-  checked : Bool?
+  checked : MenuMark?
   kind : MenuItemKind
 }
 
@@ -27,7 +34,7 @@ pub fn menu_action(
   command : UInt32,
   shortcut_label~ : String = "",
   disabled~ : Bool = false,
-  checked? : Bool,
+  checked? : MenuMark,
 ) -> MenuItem {
   { id, label, shortcut_label, disabled, checked, kind: Action(command), }
 }

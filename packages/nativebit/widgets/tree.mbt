@@ -85,6 +85,7 @@ pub(all) enum TreeOutcome {
 /// each non-zero key for O(1) lookups.
 #derive(Eq)
 priv struct TreeLayout {
+  siblings : Array[@signal.AxPosition?]
   depths : Array[Int32]
   visible : Array[Int32]
   pos : Array[Int32]
@@ -124,7 +125,23 @@ fn tree_layout(items : Array[TreeItem]) -> TreeLayout {
       hide = d
     }
   }
-  { depths, visible, pos, index_by_key, }
+  let siblings = Array::make(n, None)
+  let parents = Array::make(n + 1, n)
+  let counts = Array::make(n + 1, 0)
+  let ranks = Array::make(n, 0)
+  for i in visible {
+    let d = depths[i]
+    let parent = parents[d]
+    counts[parent] += 1
+    ranks[i] = counts[parent]
+    parents[d + 1] = i
+  }
+  for i in visible {
+    let d = depths[i]
+    siblings[i] = @signal.AxPosition::new(ranks[i], counts[parents[d]])
+    parents[d + 1] = i
+  }
+  { siblings, depths, visible, pos, index_by_key, }
 }
 
 ///|
@@ -1008,7 +1025,7 @@ fn Ui::bind_tree_row(
   row_scope.effect(() => {
     let item = row_item()
     self.driver.set_ax_hidden(row, item is None) |> ignore
-    guard item is Some((_, depth, it)) else { return }
+    guard item is Some((idx, depth, it)) else { return }
     let expanded = match it.branch {
       Leaf => None
       Collapsed => Some(false)
@@ -1018,6 +1035,7 @@ fn Ui::bind_tree_row(
       row,
       Some(
         TreeItem({
+          position: layout.get().siblings[idx],
           level: depth + 1,
           selected: is_selected(),
           active: is_active() && on(),

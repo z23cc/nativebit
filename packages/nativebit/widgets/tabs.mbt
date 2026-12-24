@@ -59,7 +59,7 @@ pub fn Ui::tabs(
     flex_grow: 1.0,
   })
   let tabs : Array[@signal.NodeHandle] = []
-  for item in items {
+  for ax_index, item in items {
     let item_on = () => enabled() && !item.disabled
     let is_selected = () => selected() == item.key
     let tab = self.add_box(sc, strip, item.key)
@@ -145,7 +145,16 @@ pub fn Ui::tabs(
     self.driver.set_ax_hidden(face, true) |> ignore
     self.driver.set_ax_hidden(bar, true) |> ignore
     sc.effect(() => {
-      self.driver.set_ax_role(tab, Some(Tab(is_selected()))) |> ignore
+      self.driver.set_ax_role(
+        tab,
+        Some(
+          TabItem(
+            is_selected(),
+            @signal.AxPosition::new(ax_index + 1, items.length()).unwrap(),
+          ),
+        ),
+      )
+      |> ignore
     })
     tabs.push(tab)
   }

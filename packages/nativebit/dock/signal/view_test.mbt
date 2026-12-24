@@ -98,7 +98,7 @@ fn DockHarness::ax(
   label : String,
   role : @sg.AxRole,
 ) -> DockAx raise {
-  let bytes = self.driver.encode_ax_packet_v6(1U).unwrap()
+  let bytes = self.driver.encode_ax_packet_v7(1U).unwrap()
   let word = (off : Int32) => {
     bytes[off].to_uint() |
     (bytes[off + 1].to_uint() << 8) |

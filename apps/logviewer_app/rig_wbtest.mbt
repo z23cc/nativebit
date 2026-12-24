@@ -169,7 +169,7 @@ fn utf16(b : FixedArray[Byte], off : Int32, cu : Int32) -> String {
 ///|
 /// The NBAX v5 tree the host would publish now, with each node's on-screen rect.
 fn Rig::ax(self : Rig) -> Array[Rec] {
-  let b = self.driver().encode_ax_packet_v5(1U).unwrap()
+  let b = self.driver().encode_ax_packet_v7(1U).unwrap()
   let n = i32(b, 16)
   let pool = i32(b, 20)
   let out = []
@@ -193,7 +193,11 @@ fn Rig::ax(self : Rig) -> Array[Rec] {
       label: utf16(b, pool + i32(b, r + 32), i32(b, r + 36)),
       value: utf16(b, pool + i32(b, r + 40), i32(b, r + 44)),
       flags: u32(b, r + 56),
-      row_index: i32(b, r + 60),
+      row_index: if i32(b, r + 12) == 7 {
+        i32(b, r + 60) - 1
+      } else {
+        i32(b, r + 60)
+      },
       row_count: i32(b, r + 64),
     })
   }

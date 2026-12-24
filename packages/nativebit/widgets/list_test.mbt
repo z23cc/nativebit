@@ -288,3 +288,18 @@ test "clearing the cursor through the list cancels the reveal waiting before lay
   assert_eq(f.driver.list_cursor(list), -1)
   assert_eq(list.window().0, 0)
 }
+
+///|
+test "virtual AX rows keep their position in the full collection" {
+  let f = fx()
+  let (list, _, _) = make_list(f, total=10000)
+  f.frame()
+  f.driver.set_list_cursor(list, 4999)
+  list.reveal_row(4999) |> ignore
+  f.frame()
+  let packet = f.driver.encode_ax_packet_v7(1U).unwrap()
+  let rows = ax_view(packet)
+  let i = rows.search_by(r => r.role == 7U && r.row_index == 5000).unwrap()
+  assert_eq(ax_i32(packet, 32 + i * 72 + 64), 10000)
+  assert_true(rows.length() < 100)
+}

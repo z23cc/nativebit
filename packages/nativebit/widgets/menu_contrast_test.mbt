@@ -18,7 +18,7 @@ test "the active menu row keeps every text at 4.5:1, on strong and on pale fills
           "Wrap",
           1U,
           shortcut_label="⌘W",
-          checked=true,
+          checked=Check(On),
         ),
         @widgets.menu_action(2UL, "Zoom", 2U),
       ]

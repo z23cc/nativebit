@@ -39,10 +39,10 @@ fn rf_frames(
 ///|
 /// The labels of the Buttons the accepted AX tree exposes.
 fn rf_button_labels(wb : Workbench) -> Array[String] raise {
-  guard wb.driver().encode_ax_packet_v5(0U) is Some(bytes) else {
+  guard wb.driver().encode_ax_packet_v7(0U) is Some(bytes) else {
     fail("no AX packet")
   }
-  guard @host.decode_nbax_v5(bytes) is Ok(p) else { fail("bad AX packet") }
+  guard @host.decode_nbax_v7(bytes) is Ok(p) else { fail("bad AX packet") }
   let out = []
   for n in p.nodes {
     if n.role is Button {
@@ -217,10 +217,10 @@ fn rf_ax_rect(
   wb : Workbench,
   want : (@host.DecodedNbaxNode) -> Bool,
 ) -> @nb.Rect raise {
-  guard wb.driver().encode_ax_packet_v5(0U) is Some(bytes) else {
+  guard wb.driver().encode_ax_packet_v7(0U) is Some(bytes) else {
     fail("no AX packet")
   }
-  guard @host.decode_nbax_v5(bytes) is Ok(p) else { fail("bad AX packet") }
+  guard @host.decode_nbax_v7(bytes) is Ok(p) else { fail("bad AX packet") }
   for n in p.nodes {
     if want(n) {
       return n.rect

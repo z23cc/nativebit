@@ -151,13 +151,13 @@ test "the menu button opens for the record that was on screen" {
   w.f.driver.push_pointer(x, y, Down)
   w.f.driver.push_pointer(x, y, Up)
   w.f.settle_layout()
-  let view = ax_view(w.f.driver.encode_ax_packet_v6(1U).unwrap())
+  let view = ax_view(w.f.driver.encode_ax_packet_v7(1U).unwrap())
   assert_false(view.iter().any(n => n.label == "Delete"))
   // The frame has shown it now.
   w.f.driver.push_pointer(x, y, Down)
   w.f.driver.push_pointer(x, y, Up)
   w.f.settle_layout()
-  let view = ax_view(w.f.driver.encode_ax_packet_v6(2U).unwrap())
+  let view = ax_view(w.f.driver.encode_ax_packet_v7(2U).unwrap())
   assert_true(view.iter().any(n => n.label == "Delete"))
 }
 

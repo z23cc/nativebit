@@ -28,12 +28,12 @@ fn Fx::picture_frames(self : Fx) -> Unit raise {
 ///|
 fn Fx::picture_label(self : Fx, node : @signal.NodeHandle) -> String raise {
   // Fx.ax() would submit a base-only frame with an extension installed.
-  let records = ax_view(self.driver.encode_ax_packet_v6(1U).unwrap())
+  let records = ax_view(self.driver.encode_ax_packet_v7(1U).unwrap())
   let id = node.id()
   let packed = (id.gen.to_uint64() << 32) | id.idx.to_uint64()
   for record in records {
     if record.packed == packed {
-      // NBAX v6 image.
+      // NBAX v7 image.
       assert_eq(record.role, 33U)
       return record.label
     }

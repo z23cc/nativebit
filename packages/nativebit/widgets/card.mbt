@@ -102,11 +102,11 @@ pub fn Ui::description_list(
     flex_shrink: 0.0,
     gap: self.metrics.get().space(Sm),
   })
-  for pair in rows {
+  self.driver.set_ax_role(list, Some(Table(rows.length(), 2))) |> ignore
+  for i, pair in rows {
     let (label, value) = pair
     let row = self.row(sc, list, gap=self.metrics.peek().space(Md))
-    self.driver.set_ax_role(row, Some(Group)) |> ignore
-    self.driver.set_ax_label(row, label) |> ignore
+    self.driver.set_ax_role(row, Some(TableRow(i + 1, false))) |> ignore
     let name = self.add_text(
       sc,
       row,
@@ -120,8 +120,12 @@ pub fn Ui::description_list(
         flex_shrink: 0.0,
       },
     )
-    self.driver.set_ax_hidden(name, true) |> ignore
-    self.add_text(
+    self.driver.set_ax_role(
+      name,
+      Some(RowHeader(@signal.AxCell::new(i + 1, 1).unwrap())),
+    )
+    |> ignore
+    let content = self.add_text(
       sc,
       row,
       0UL,
@@ -134,6 +138,10 @@ pub fn Ui::description_list(
         flex_grow: 1.0,
         flex_shrink: 1.0,
       },
+    )
+    self.driver.set_ax_role(
+      content,
+      Some(Cell(@signal.AxCell::new(i + 1, 2).unwrap(), false)),
     )
     |> ignore
   }

@@ -1,7 +1,7 @@
 ///|
 /// The options of an AX packet with the role of what each is directly in.
 fn option_parents(f : Fx) -> Array[(String, UInt32)] {
-  let ax = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+  let ax = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
   ax
   .filter(r => r.role == ax_option)
   .map(r => {

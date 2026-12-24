@@ -196,6 +196,23 @@ fn files_panel(
     .max(1.0)
     .to_double()
   }
+  let siblings = sc.memo(() => {
+    s.watch()
+    let n = s.rows.length()
+    let parents = Array::make(n + 1, n)
+    let counts = Array::make(n + 1, 0)
+    let ranks = Array::make(n, 0)
+    let owners = Array::make(n, n)
+    for i, row in s.rows {
+      let d = row.depth.clamp(min=0, max=i)
+      let parent = parents[d]
+      owners[i] = parent
+      counts[parent] += 1
+      ranks[i] = counts[parent]
+      parents[d + 1] = i
+    }
+    Array::makei(n, i => @signal.AxPosition::new(ranks[i], counts[owners[i]]))
+  })
   let list = ui.list(
     sc,
     wrap,
@@ -215,6 +232,7 @@ fn files_panel(
           row_node,
           Some(
             TreeItem({
+              position: siblings.get()[i],
               level: row.depth + 1,
               selected: (state.selected)(),
               active: (state.active)(),

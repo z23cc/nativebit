@@ -245,15 +245,15 @@ test "data grid keeps 100k rows virtualized while Down reveals the active row" {
 }
 
 ///|
-test "data grid AX reports List, Row, sortable Button and static header text" {
+test "data grid AX reports grid, rows and column headers" {
   let g = make_grid()
   g.click_header(10UL)
   let recs = g.f.ax()
-  let list = recs.filter(r => r.role == 6U)
+  let list = recs.filter(r => r.role == 37U)
   assert_eq(list.length(), 1)
-  assert_true(recs.any(r => r.role == 7U && r.label == "Record 10"))
-  assert_true(recs.any(r => r.role == 2U && r.label == "ID, sorted ascending"))
-  assert_true(recs.any(r => r.role == 5U && r.label == "Status"))
+  assert_true(recs.any(r => r.role == 39U && r.label == "Record 10"))
+  assert_true(recs.any(r => r.role == 40U && r.label == "ID, sorted ascending"))
+  assert_true(recs.any(r => r.role == 40U && r.label == "Status"))
   assert_false(recs.any(r => r.role == 2U && r.label.contains("Status")))
 }
 
@@ -325,4 +325,33 @@ test "data grid reveals the active row when a re-sort moves it out of view" {
   assert_eq(f.driver.list_cursor(g.grid.body), 999)
   f.frame()
   assert_true(g.grid.body.row_id(999) is Some(_))
+}
+
+///|
+test "AX grid uses ordered filtered totals and stays stable on an idle frame" {
+  let g = make_grid()
+  let read = () => ax_view(g.f.driver.encode_ax_packet_v7(1U).unwrap())
+  let before = read()
+  assert_true(
+    before.any(n => n.role == 37U && n.row_index == 6 && n.row_count == 3),
+  )
+  g.click_header(10UL)
+  let sorted = read()
+  assert_true(
+    sorted.any(n => n.role == 39U && n.row_index == 2 && n.label == "Record 10"),
+  )
+  assert_true(sorted.any(n => n.role == 40U && n.value == "sorted ascending"))
+  g.rows.set([50UL, 90UL])
+  g.f.frame()
+  let filtered = read()
+  assert_true(filtered.any(n => n.role == 37U && n.row_index == 3))
+  assert_true(
+    filtered.any(n => {
+      n.role == 39U && n.row_index == 2 && n.label == "Record 50"
+    }),
+  )
+  let revision = g.f.driver.ax_revision()
+  g.f.frame()
+  assert_eq(g.f.driver.ax_revision(), revision)
+  assert_true(read() == filtered)
 }

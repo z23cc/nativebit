@@ -83,7 +83,7 @@ test "AX reads one text with the final value at once" {
   let r = roll_fx("$1,204")
   r.text.set("$998")
   r.frame()
-  let texts = ax_view(r.f.driver.encode_ax_packet_v5(1U).unwrap()).filter(n => {
+  let texts = ax_view(r.f.driver.encode_ax_packet_v7(1U).unwrap()).filter(n => {
     n.role == 5U
   })
   assert_eq(texts.map(n => n.label), ["$998"])

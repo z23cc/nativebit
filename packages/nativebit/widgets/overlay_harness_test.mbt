@@ -53,7 +53,7 @@ fn Fx::resize_host(
 
 ///|
 fn Fx::menu_rows(self : Fx) -> Array[AxView] raise {
-  self.ax().filter(r => r.role == 9U)
+  self.ax().filter(r => r.role is (9U | 43U | 44U))
 }
 
 ///|

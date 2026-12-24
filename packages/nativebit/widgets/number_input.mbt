@@ -315,6 +315,33 @@ pub fn Ui::number_input(
       )
     },
   )
+  self.driver.on_ax_step(field, move_by) |> ignore
+  sc.effect(() => {
+    let lo = spec.min
+      .bind(d => d.to_double())
+      .unwrap_or(-1.7976931348623157e308)
+    let hi = spec.max
+      .bind(d => d.to_double())
+      .unwrap_or(1.7976931348623157e308)
+      .max(lo)
+    let v = current().bind(d => spec.settle(d)).unwrap_or(value())
+    let range = @signal.AxRange::new(
+      v.clamp(min=lo, max=hi),
+      lo,
+      hi,
+      spec.step.to_double().unwrap_or(1.0),
+    )
+    self.driver.set_ax_role(
+      field,
+      Some(
+        match range {
+          Some(r) => SpinButton(r)
+          None => TextField
+        },
+      ),
+    )
+    |> ignore
+  })
   // The caller's value replaces the text unless the user has typed or is composing; it is looked at
   // again once a composition has ended, which may leave nothing typed.
   let shown = sc.memo(() => spec.show(value()))

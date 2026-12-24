@@ -701,7 +701,12 @@ pub fn Ui::command_palette(
               None => ""
             }
             self.driver.set_ax_label(item, name) |> ignore
-            self.driver.set_ax_role(item, Some(ListOption(false, is_active())))
+            self.driver.set_ax_role(
+              item,
+              @signal.AxPosition::new(row() + 1, total()).map(pos => {
+                OptionItem(false, is_active(), pos)
+              }),
+            )
             |> ignore
           })
           item

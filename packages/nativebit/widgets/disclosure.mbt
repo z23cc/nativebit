@@ -248,7 +248,11 @@ pub fn Ui::accordion(
   self.driver.set_ax_role(root, Some(Group)) |> ignore
   self.driver.set_ax_label(root, label) |> ignore
   let headers : Array[@signal.NodeHandle] = []
-  let usable = (i : Int32) => enabled() && !items[i].disabled
+  let usable = (i : Int32) => {
+    enabled() &&
+    !items[i].disabled &&
+    (collapsible || open().length() != 1 || !open().contains(items[i].key))
+  }
   // Wraps at the ends, as a roving group does.
   let move_to = (from : Int32, step : Int32) => {
     let n = headers.length()

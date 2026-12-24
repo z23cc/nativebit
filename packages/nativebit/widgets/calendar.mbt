@@ -662,7 +662,14 @@ fn Ui::calendar_day(
     self.driver.set_ax_label(cell, name) |> ignore
     self.driver.set_ax_role(
       cell,
-      Some(ListOption(!((spec.mark)(date) is Plain), cursor.get() == date)),
+      Some(
+        CalendarDay(
+          !((spec.mark)(date) is Plain),
+          cursor.get() == date,
+          @signal.AxPosition::new(date.day, month_days(date.year, date.month)).unwrap(),
+          is_today(),
+        ),
+      ),
     )
     |> ignore
   })

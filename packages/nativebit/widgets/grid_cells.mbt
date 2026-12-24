@@ -100,6 +100,38 @@ fn GridView::band(
           false
         }
       }
+      cs.effect(() => {
+        let i = index()
+        guard i >= 0 else { return }
+        match band {
+          Heading => {
+            let sorts = f.sorts.get()
+            ui.ax_column(
+              cell,
+              col,
+              i,
+              sorts.search_by(x => x.column == id).map(j => sorts[j].dir),
+            )
+          }
+          Record(n, _, _) =>
+            ui.driver.set_ax_role(
+              cell,
+              Some(Cell(@signal.AxCell::new(n + 2, i + 1).unwrap(), selected())),
+            )
+            |> ignore
+          Summary(_) =>
+            ui.driver.set_ax_role(
+              cell,
+              Some(
+                Cell(
+                  @signal.AxCell::new((self.total)() + 2, i + 1).unwrap(),
+                  false,
+                ),
+              ),
+            )
+            |> ignore
+        }
+      })
       cell.bind_paint(() => {
         // Unpinned cells share the row background. Only pinned cells
         // need an opaque surface over scrolling siblings.
@@ -137,6 +169,7 @@ fn GridView::band(
               col.title
             }
           }
+          ui.bind_ax_label(cs, cell, label)
           ui.add_text(
             cs,
             cell,
@@ -152,8 +185,7 @@ fn GridView::band(
           )
           |> ignore
           cell.bind_control_flags(() => control_flags((f.enabled)(), 0U))
-          ui.driver.set_ax_role(cell, Some(Button)) |> ignore
-          ui.bind_ax_label(cs, cell, label)
+
           let sort = () => {
             guard col.sortable && (f.enabled)() else { return }
             let sorts = f.sorts.peek().copy()

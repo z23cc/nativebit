@@ -14,7 +14,7 @@ pub(all) struct TableColumn {
 
 ///|
 /// Static, equal-height rows. Each column measures all its cells together,
-/// so Content uses the widest shaped value. NBAX exposes named groups.
+/// so Content uses the widest shaped value. AX owners group cells by row independently of the column layout.
 pub fn Ui::table(
   self : Ui,
   sc : @signal.Scope,
@@ -36,10 +36,13 @@ pub fn Ui::table(
     overflow: Clip,
     flex_shrink: 0.0,
   })
-  self.driver.set_ax_role(root, Some(Group)) |> ignore
+  let ncols = columns.length() + (if action is Some(_) { 1 } else { 0 })
+  let end = rows.max(0) + (if footer is Some(_) { 1 } else { 0 })
+  self.driver.set_ax_role(root, Some(Table(end + 1, ncols))) |> ignore
+  let anchors : Array[@signal.NodeHandle] = []
   self.driver.set_ax_label(root, label) |> ignore
   let count = rows.max(0)
-  let column = (width : TableWidth, title : String) => {
+  let column = (width : TableWidth) => {
     let col = self.surface(
       sc,
       root,
@@ -56,8 +59,6 @@ pub fn Ui::table(
         }
       },
     )
-    self.driver.set_ax_role(col, Some(Group)) |> ignore
-    self.driver.set_ax_label(col, title) |> ignore
     col
   }
   let cell = (
@@ -105,9 +106,9 @@ pub fn Ui::table(
     }
     box
   }
-  let end = count + (if footer is Some(_) { 1 } else { 0 })
+
   for j, c in columns {
-    let col = column(c.width, c.title)
+    let col = column(c.width)
     for i = -1; i < end; i = i + 1 {
       let row = i
       let content = () => {
@@ -119,23 +120,62 @@ pub fn Ui::table(
           value(row, j)
         }
       }
-      self.add_text(
+      let box = cell(col, row, c.align)
+      if j == 0 {
+        anchors.push(box)
+        self.driver.set_ax_role(box, Some(TableRow(row + 2, false))) |> ignore
+      }
+      let text = self.add_text(
         sc,
-        cell(col, row, c.align),
+        box,
         0UL,
         content,
         size=m => if row < 0 { m.label_size_pt } else { 13.0 },
         color=p => p.text_primary,
         layout={ ..@engine.LayoutStyle::default(), overflow: Clip, },
       )
+      let loc = @signal.AxCell::new(row + 2, j + 1).unwrap()
+      self.driver.set_ax_role(
+        text,
+        Some(
+          if row < 0 {
+            ColumnHeader(loc, Unsorted)
+          } else if j == 0 {
+            RowHeader(loc)
+          } else {
+            Cell(loc, false)
+          },
+        ),
+      )
       |> ignore
+      self.driver.set_ax_owner(text, Some(anchors[row + 1])) |> ignore
     }
   }
   if action is Some(run) {
-    let col = column(Content, action_label)
+    let col = column(Content)
     for i = -1; i < end; i = i + 1 {
       let row = i
       let box = cell(col, row, Center)
+      if columns.is_empty() {
+        self.driver.set_ax_role(box, Some(TableRow(row + 2, false))) |> ignore
+      } else {
+        let loc = @signal.AxCell::new(row + 2, ncols).unwrap()
+        self.driver.set_ax_role(
+          box,
+          Some(
+            if row < 0 {
+              ColumnHeader(loc, Unsorted)
+            } else {
+              Cell(loc, false)
+            },
+          ),
+        )
+        |> ignore
+        self.driver.set_ax_owner(box, Some(anchors[row + 1])) |> ignore
+        if row < 0 {
+          self.driver.set_ax_label(box, action_label) |> ignore
+        }
+      }
       if row >= 0 && row < count {
         self.button(
           sc,

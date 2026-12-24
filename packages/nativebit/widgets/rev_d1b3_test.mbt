@@ -271,7 +271,7 @@ test "R15 declarations of a replaced layered root stay off the new root" {
   m.set(@widgets.menu_update(m.peek(), Open(100UL), nested_items).0)
   toast.set(30UL)
   d.frame(shaper) |> ignore
-  let records = ax_view(d.encode_ax_packet_v5(1U).unwrap())
+  let records = ax_view(d.encode_ax_packet_v7(1U).unwrap())
   assert_false(records.iter().any(n => n.role == 8U || n.role == 22U))
   d.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore
   assert_eq(calls.val, 0)
@@ -292,7 +292,7 @@ test "R15 declarations of a replaced layered root stay off the new root" {
   toast2.set(31UL)
   d.frame(shaper) |> ignore
   d.frame(shaper) |> ignore
-  let fresh = ax_view(d.encode_ax_packet_v5(1U).unwrap())
+  let fresh = ax_view(d.encode_ax_packet_v7(1U).unwrap())
   assert_true(fresh.iter().any(n => n.role == 8U))
   assert_true(fresh.iter().any(n => n.role == 22U && n.label == "fresh toast"))
   d.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore
@@ -301,7 +301,7 @@ test "R15 declarations of a replaced layered root stay off the new root" {
   old.dispose()
   d.frame(shaper) |> ignore
   assert_true(
-    ax_view(d.encode_ax_packet_v5(1U).unwrap())
+    ax_view(d.encode_ax_packet_v7(1U).unwrap())
     .iter()
     .any(n => n.role == 22U && n.label == "fresh toast"),
   )

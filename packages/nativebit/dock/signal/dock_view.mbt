@@ -76,7 +76,11 @@ fn View::tab(
   })
   sc.effect(() => {
     ui.driver.set_ax_label(node, (self.tab_label)(tab)) |> ignore
-    ui.driver.set_ax_role(node, Some(Tab(selected()))) |> ignore
+    ui.driver.set_ax_role(
+      node,
+      Some(TabItem(selected(), @sg.AxPosition::new(index + 1, count).unwrap())),
+    )
+    |> ignore
   })
   node.bind_paint(() => {
     if self.state.get().drag is Some(d) && d.tab == tab {

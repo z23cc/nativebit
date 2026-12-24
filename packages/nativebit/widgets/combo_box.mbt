@@ -530,6 +530,7 @@ fn Ui::combo_popup(
           row_scope,
           part_key(key, 0x434D425F524F5700UL + slot.to_uint64()),
           () => matches.get().get(row()),
+          () => @signal.AxPosition::new(row() + 1, matches.get().length()),
           () => current() == row(),
           is_selected,
           picked => dispatch(Pick(picked)),
@@ -546,6 +547,7 @@ fn Ui::combo_row(
   sc : @signal.Scope,
   key : UInt64,
   entry : () -> SelectOption?,
+  position : () -> @signal.AxPosition?,
   is_active : () -> Bool,
   in_value : (UInt64) -> Bool,
   pick : (UInt64) -> Unit,
@@ -633,7 +635,10 @@ fn Ui::combo_row(
   self.driver.set_ax_hidden(mark, true) |> ignore
   self.bind_ax_label(sc, item, name)
   sc.effect(() => {
-    self.driver.set_ax_role(item, Some(ListOption(is_selected(), is_active())))
+    self.driver.set_ax_role(
+      item,
+      position().map(pos => OptionItem(is_selected(), is_active(), pos)),
+    )
     |> ignore
   })
   item

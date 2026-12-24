@@ -200,9 +200,9 @@ fn ax_text(b : FixedArray[Byte], off : Int32, count : Int32) -> String {
 }
 
 ///|
-/// NBAX v6 stores the role and its checked, selected and active bits separately.
+/// NBAX v7 stores the role and its checked, selected and active bits separately.
 fn Rig::nodes(self : Rig) -> Array[AxNode] raise {
-  let b = self.driver().encode_ax_packet_v6(1U).unwrap()
+  let b = self.driver().encode_ax_packet_v7(1U).unwrap()
   assert_eq(ax_u32(b, 28) & 0x80000000U, 0U, msg="truncated AX tree")
   let pool = ax_u32(b, 20).reinterpret_as_int()
   let nodes = []
@@ -243,6 +243,7 @@ fn Rig::nodes(self : Rig) -> Array[AxNode] raise {
       35U => Tree
       36U =>
         TreeItem({
+          position: None,
           level: int(60),
           selected: (flags & 128U) != 0U,
           active: (flags & 1024U) != 0U,
@@ -262,7 +263,11 @@ fn Rig::nodes(self : Rig) -> Array[AxNode] raise {
       rect: @nb.Rect::new(float(16), float(20), float(24), float(28)),
       label: ax_text(b, pool + int(32), int(36)),
       value: ax_text(b, pool + int(40), int(44)),
-      row_index: int(60),
+      row_index: if int(12) == 7 {
+        int(60) - 1
+      } else {
+        int(60)
+      },
       row_count: int(64),
     })
   }

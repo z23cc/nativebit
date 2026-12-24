@@ -393,16 +393,16 @@ pub fn run_ax_tree_script() -> Result[String, String] {
     let enc_before = d.staged_frames()
 
     // 2. Idle activation: encode the first AX packet with ZERO extra submission!
-    let pkt1 = match d.encode_ax_publish_packet_v6(1U) {
+    let pkt1 = match d.encode_ax_publish_packet_v7(1U) {
       Some(p) => p
       None => return Err("expected zero-submit idle AX packet on activation")
     }
     if d.staged_frames() != enc_before {
       return Err("idle AX activation must not submit an extra frame")
     }
-    let dec1 = match @host.decode_nbax_v6(pkt1.bytes) {
+    let dec1 = match @host.decode_nbax_v7(pkt1.bytes) {
       Ok(v) => v
-      Err(e) => return Err("decode_nbax_v6 frame 1 failed: \{e}")
+      Err(e) => return Err("decode_nbax_v7 frame 1 failed: \{e}")
     }
     d.ax_published()
 
@@ -464,19 +464,19 @@ pub fn run_ax_tree_script() -> Result[String, String] {
     if frame(2_000_000UL) != Some(Accepted) {
       return Err("expected palette frame Accepted")
     }
-    let pkt2 = match d.encode_ax_publish_packet_v6(2U) {
+    let pkt2 = match d.encode_ax_publish_packet_v7(2U) {
       Some(p) => p
       None => return Err("expected AX packet after palette open")
     }
-    let dec2 = match @host.decode_nbax_v6(pkt2.bytes) {
+    let dec2 = match @host.decode_nbax_v7(pkt2.bytes) {
       Ok(v) => v
-      Err(e) => return Err("decode_nbax_v6 frame 2 failed: \{e}")
+      Err(e) => return Err("decode_nbax_v7 frame 2 failed: \{e}")
     }
     d.ax_published()
     let mut saw_dialog = false
     let mut saw_inert_theme_btn = false
     for nd in dec2.nodes {
-      // NBAX v6 names the palette a modal dialog.
+      // NBAX v7 names the palette a modal dialog.
       if nd.role is ModalDialog {
         saw_dialog = true
       }

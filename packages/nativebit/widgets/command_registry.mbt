@@ -209,7 +209,7 @@ pub fn[A] CommandRegistry::menu_item(
             },
             disabled=!(command.enabled)(),
           ),
-          checked: command.checked.map(on => on()),
+          checked: command.checked.map(on => Check(if on() { On } else { Off })),
         }
       }
     }

@@ -222,7 +222,13 @@ pub fn Ui::breadcrumb(
             }
           },
         )
-        self.driver.set_ax_role(text, Some(StaticText)) |> ignore
+        ts.effect(() => {
+          self.driver.set_ax_role(
+            text,
+            Some(if current.get() { CurrentText(Page) } else { StaticText }),
+          )
+          |> ignore
+        })
         self.bind_ax_label(ts, text, () => {
           if current.get() {
             "\{name()}, current page"

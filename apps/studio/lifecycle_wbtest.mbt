@@ -224,7 +224,7 @@ fn LifecycleReplay::frame(
     }
   }
   self.rev += 1U
-  assert_true(driver.encode_ax_publish_packet_v6(self.rev) is Some(_))
+  assert_true(driver.encode_ax_publish_packet_v7(self.rev) is Some(_))
   driver.ax_published()
 }
 
@@ -329,7 +329,7 @@ fn ax_text(b : FixedArray[Byte], off : Int32, count : Int32) -> String {
 fn LifecycleReplay::snapshot(
   self : LifecycleReplay,
 ) -> (Array[AxNode], Int32) raise {
-  let b = self.studio.driver.encode_ax_packet_v6(self.rev).unwrap()
+  let b = self.studio.driver.encode_ax_packet_v7(self.rev).unwrap()
   assert_eq(ax_u32(b, 28) & 0x80000000U, 0U, msg="truncated AX tree")
   let pool = ax_u32(b, 20).reinterpret_as_int()
   let nodes = []
@@ -379,6 +379,7 @@ fn LifecycleReplay::snapshot(
       35U => Tree
       36U =>
         TreeItem({
+          position: None,
           level: int(60),
           selected: (flags & 128U) != 0U,
           active: (flags & 1024U) != 0U,

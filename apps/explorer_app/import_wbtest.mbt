@@ -316,7 +316,13 @@ test "Runtime keeps the old file visible during partial and cancelled imports" {
   let _ = replay.node(StaticText, "2 files  /  UTF-8")
   let _ = replay.node(Row, "Selected · first.log · 1 · new first line")
   let _ = replay.node(
-    TreeItem({ level: 2, selected: false, active: false, expanded: None, }),
+    TreeItem({
+      position: None,
+      level: 2,
+      selected: false,
+      active: false,
+      expanded: None,
+    }),
     "second.log",
   )
 }

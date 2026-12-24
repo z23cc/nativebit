@@ -521,21 +521,20 @@ fn Ui::menu_row(
       if sep {
         Some(Separator)
       } else {
-        Some(MenuItem)
+        let entries = items(menu_id).filter(x => !(x.kind is Separator))
+        let pos = @signal.AxPosition::new(
+          entries.search_by(x => x.id == item_id).unwrap() + 1,
+          entries.length(),
+        ).unwrap()
+        match it.checked {
+          Some(Check(c)) => Some(MenuCheck(c, pos))
+          Some(Radio(b)) => Some(MenuRadio(b, pos))
+          None => Some(MenuEntry(pos))
+        }
       },
     )
     |> ignore
-    self.driver.set_ax_label(
-      row,
-      if sep {
-        ""
-      } else if it.checked is Some(true) {
-        "\{it.label}, checked"
-      } else {
-        it.label
-      },
-    )
-    |> ignore
+    self.driver.set_ax_label(row, if sep { "" } else { it.label }) |> ignore
   })
   let ink = (p : Palette) => {
     if disabled() {
@@ -571,7 +570,14 @@ fn Ui::menu_row(
       let mark = self.new_text(
         csc,
         0UL,
-        () => if item().checked is Some(true) { "✓" } else { "" },
+        () => {
+          match item().checked {
+            Some(Check(On)) => "✓"
+            Some(Radio(true)) => "●"
+            Some(Check(Mixed)) => "–"
+            _ => ""
+          }
+        },
         size=m => m.font_size_pt,
         color=ink,
         layout={

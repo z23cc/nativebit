@@ -318,7 +318,13 @@ pub fn Ui::select(
         row_scope.effect(() => {
           self.driver.set_ax_role(
             item,
-            Some(ListOption(is_selected(), is_active())),
+            Some(
+              OptionItem(
+                is_selected(),
+                is_active(),
+                @signal.AxPosition::new(i + 1, n).unwrap(),
+              ),
+            ),
           )
           |> ignore
         })

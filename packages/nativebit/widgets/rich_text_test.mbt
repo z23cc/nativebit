@@ -83,7 +83,7 @@ test "links are Tab stops, take Return and Space, and are links for assistive te
   f.press(@engine.vk_space) |> ignore
   assert_eq(pressed, ["docs", "help"])
   f.frame_with(shaper)
-  let ax = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+  let ax = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
   assert_eq(ax.filter(r => r.role == 25U).map(r => r.label), [
     "docs page", "help",
   ])
@@ -360,7 +360,7 @@ test "a disabled link takes no input, looks disabled, and says so to assistive t
     color=p => p.text_primary,
   )
   let link = () => {
-    ax_view(f.driver.encode_ax_packet_v6(1U).unwrap()).filter(r => {
+    ax_view(f.driver.encode_ax_packet_v7(1U).unwrap()).filter(r => {
       r.role == 25U && r.label == "docs"
     })[0]
   }
@@ -396,7 +396,7 @@ test "AX omits the clipped link but keeps the entire paragraph" {
     format=@engine.TextFormat::new(max_lines=1, ellipsis=true),
   )
   f.frame_with(@engine.DeterministicMetricsShaper::new())
-  let ax = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+  let ax = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
   assert_eq(ax.filter(r => r.role == 25U).map(r => r.label), ["docs page"])
   assert_eq(ax.filter(r => r.role == 5U).map(r => r.label + r.value), [
     "see docs page or help.",

@@ -41,7 +41,6 @@ extern "C" fn close(handle : Int64) = "nb_http_close"
 priv struct Transfer {
   handle : Int64
   offer : @http.Offer
-  size : Int64
   mut seq : UInt64
 }
 
@@ -53,10 +52,10 @@ fn Transfer::drain(self : Transfer, info : FixedArray[Int64]) -> Unit {
     3 =>
       Progress({
         uploaded: Some(info[0]),
-        upload_total: if info[0] > self.size {
+        upload_total: if info[0] > info[3] {
           None
         } else {
-          Some(self.size)
+          Some(info[3])
         },
         downloaded: info[1],
         download_total: if info[2] >= 0L {
@@ -100,7 +99,7 @@ fn Transfer::drain(self : Transfer, info : FixedArray[Int64]) -> Unit {
 /// When using a custom run loop, drain services before polling the port.
 pub fn port(bus : @desktop.Desktop, capacity~ : Int32 = 6) -> @http.Port {
   let active : Map[Int32, Transfer] = Map([])
-  let info = FixedArray::make(3, 0L)
+  let info = FixedArray::make(4, 0L)
   let mut watching = false
   let mut handle = 0L
   fn release() {
@@ -131,6 +130,7 @@ pub fn port(bus : @desktop.Desktop, capacity~ : Int32 = 6) -> @http.Port {
             return Err(if e is Busy { Busy } else { Closed })
           }
         }
+        let body = call.payload()
         let fields = call.headers.map(h => h.0 + ":" + h.1).join("\n")
         let request = @utf8.encode(
           call.verb.as_str() + "\n" + call.url + "\n" + fields,
@@ -139,8 +139,12 @@ pub fn port(bus : @desktop.Desktop, capacity~ : Int32 = 6) -> @http.Port {
           handle,
           request,
           request.length(),
-          call.body,
-          call.body.length(),
+          body,
+          if call.upload is Some(_) {
+            -body.length()
+          } else {
+            body.length()
+          },
           if call.event_stream {
             -1
           } else {
@@ -156,12 +160,7 @@ pub fn port(bus : @desktop.Desktop, capacity~ : Int32 = 6) -> @http.Port {
           release()
           return Err(Network)
         }
-        active[id] = {
-          handle: slot,
-          offer,
-          seq: 0UL,
-          size: call.body.length().to_int64(),
-        }
+        active[id] = { handle: slot, offer, seq: 0UL, }
         Ok(())
       },
       ack: id => {

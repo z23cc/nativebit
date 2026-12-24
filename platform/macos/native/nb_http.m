@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 #define NB_HTTP_IMPLEMENTATION
 #include "../../common/nb_http.h"
+#include "../../common/nb_upload.h"
 
 // The task retains the worker through its last delegate callback. The UI
 // holds a separate slot reference and never waits for the delegate queue.
@@ -9,6 +10,10 @@
 @public
   NbHttpSlot *slot;
   NSURLRequest *current;
+  NSData *plan;
+  NbUpload *source;
+  int length;
+  NSInputStream *input;
   __weak NSURLSessionDataTask *task;
   dispatch_queue_t queue;
   dispatch_source_t timer;
@@ -16,8 +21,50 @@
 @end
 
 @implementation NBHTTPWork
+- (NSInputStream *)stream {
+  [input close];
+  CFReadStreamRef read;
+  CFWriteStreamRef write;
+  CFStreamCreateBoundPair(NULL, &read, &write, 65536);
+  input = CFBridgingRelease(read);
+  NSOutputStream *out = CFBridgingRelease(write);
+  int64_t base = slot->upload_total - length;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    [out open];
+    uint8_t buf[65536];
+    for (int at = 0; at < self->source->length;) {
+      int n;
+      @synchronized(self) {
+        n = nb_up_read(self->source, at, buf, sizeof(buf));
+      }
+      if (n <= 0) {
+        NbHttpSlot *s = self->slot;
+        HTTP_LOCK(s->port);
+        http_end(s, HTTP_INVALID);
+        HTTP_UNLOCK(s->port);
+        break;
+      }
+      NSInteger sent = [out write:buf maxLength:n];
+      if (sent <= 0) break;
+      at += (int)sent;
+      // URLSession can omit didSendBodyData entirely on a quick response.
+      NbHttpSlot *s = self->slot;
+      HTTP_LOCK(s->port);
+      if (!s->end && !s->cancelled && base + at > s->uploaded) {
+        s->uploaded = base + at;
+        s->progress = true;
+        http_ready(s);
+      }
+      HTTP_UNLOCK(s->port);
+    }
+    [out close];
+  });
+  return input;
+}
+
 - (void)dealloc {
   if (timer) dispatch_source_cancel(timer);
+  nb_up_free(source);
   http_release(slot);
 }
 @end
@@ -138,6 +185,13 @@ static int port(NSURL *url) {
 }
 
 @implementation NBHTTPDelegate
+- (void)URLSession:(NSURLSession *)session
+                 task:(NSURLSessionTask *)task
+    needNewBodyStream:(void (^)(NSInputStream *))reply {
+  NBHTTPWork *w = job(task);
+  reply(w->source && w->length ? [w stream] : nil);
+}
+
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
     didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
     completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))reply {
@@ -160,9 +214,10 @@ static int port(NSURL *url) {
   BOOL valid = (tls || [b.scheme.lowercaseString isEqual:@"http"]) && b.host.length &&
       !b.user && !b.password && b.absoluteString.length <= 8192 && location.length &&
       ![location containsString:@"\\"];
-  int action = valid ? nb_redirect((int)response.statusCode, s->hops,
-      [a.scheme.lowercaseString isEqual:@"https"], tls, same, old.HTTPMethod.UTF8String,
-      (int)old.HTTPBody.length, s->upload_left) : HTTP_REDIRECT;
+  int action =
+      valid ? nb_redirect((int)response.statusCode, s->hops, [a.scheme.lowercaseString isEqual:@"https"], tls,
+                          same, old.HTTPMethod.UTF8String, w->length, s->upload_left)
+            : HTTP_REDIRECT;
   HTTP_LOCK(s->port);
   int error = action < 0 ? action : head(s, response, true);
   if (!error) error = http_timeout(s, http_now());
@@ -173,12 +228,20 @@ static int port(NSURL *url) {
   if (stop) { reply(nil); return; }
   NSMutableURLRequest *next = [NSMutableURLRequest requestWithURL:b];
   next.HTTPMethod = (action & HTTP_GET) ? @"GET" : old.HTTPMethod;
-  if (!(action & HTTP_GET)) next.HTTPBody = old.HTTPBody;
+  if (action & HTTP_GET)
+    w->length = 0;
+  else if (!w->source)
+    next.HTTPBody = old.HTTPBody;
   for (NSString *key in old.allHTTPHeaderFields)
-    if (nb_keep_header(action, key.UTF8String))
+    if (nb_keep_header(action, key.UTF8String) &&
+        !((action & HTTP_GET) && [key caseInsensitiveCompare:@"Content-Length"] == NSOrderedSame))
       [next setValue:old.allHTTPHeaderFields[key] forHTTPHeaderField:key];
   s->hops--;
-  s->upload_left -= (int)next.HTTPBody.length;
+  s->upload_left -= w->length;
+  HTTP_LOCK(s->port);
+  s->upload_total = s->uploaded + w->length;
+  HTTP_UNLOCK(s->port);
+  if (w->source && w->length) next.HTTPBodyStream = [w stream];
   w->current = next;
   reply(next);
 }
@@ -189,7 +252,7 @@ static int port(NSURL *url) {
   NbHttpSlot *s = job(task)->slot;
   HTTP_LOCK(s->port);
   if (!s->cancelled && !s->end && sent > 0) {
-    s->uploaded += sent;
+    if (!job(task)->source) s->uploaded += sent;
     s->progress = true;
     s->due = http_now() + s->idle;
     http_ready(s);
@@ -231,10 +294,12 @@ static int port(NSURL *url) {
     didCompleteWithError:(NSError *)error {
   NBHTTPWork *w = job(task);
   NbHttpSlot *s = w->slot;
+  [w->input close];
+  bool stable = nb_up_same(w->source);
   dispatch_source_cancel(w->timer);
   HTTP_LOCK(s->port);
   s->work = NULL;
-  int code = failure(error);
+  int code = stable ? failure(error) : HTTP_INVALID;
   if (code == HTTP_DONE && s->expected >= 0 && s->downloaded != s->expected) code = HTTP_NETWORK;
   http_end(s, code);
   HTTP_UNLOCK(s->port);
@@ -295,19 +360,35 @@ int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const u
     NbHttpSlot *s = http_slot(p, limit, head_limit, idle, total);
     if (!s) return 0;
     s->hops = redirects;
-    s->upload_left = upload - length;
+    s->upload_left = upload;
     NSString *fields = [[NSString alloc] initWithBytes:text length:size encoding:NSUTF8StringEncoding];
-    NSData *payload = [NSData dataWithBytes:body length:length];
+    NSData *payload = [NSData dataWithBytes:body length:abs(length)];
     NBHTTPWork *w = [NBHTTPWork new];
     w->slot = s;
     w->queue = session.delegateQueue.underlyingQueue;
     dispatch_async(w->queue, ^{
-      NSMutableURLRequest *request = build(fields, payload);
+      NSMutableURLRequest *request = build(fields, length < 0 ? nil : payload);
+      int error = 0;
+      if (length < 0) {
+        w->plan = payload;
+        error = nb_up_open(&w->source, payload.bytes, -length, upload);
+        if (!error && w->source->delimiter[0])
+          [request setValue:[NSString stringWithFormat:@"multipart/form-data; boundary=%s",
+                                                       w->source->delimiter + 2]
+              forHTTPHeaderField:@"Content-Type"];
+      }
+      w->length = length < 0 ? (error ? 0 : w->source->length) : length;
+      s->upload_left -= w->length;
       HTTP_LOCK(p);
+      s->upload_total = w->length;
       bool stop = s->cancelled;
-      if (!request) http_end(s, HTTP_INVALID);
+      if (error || !request) http_end(s, error ?: HTTP_INVALID);
       HTTP_UNLOCK(p);
-      if (stop || !request) return;
+      if (stop || error || !request) return;
+      if (w->source && w->length) {
+        request.HTTPBodyStream = [w stream];
+        [request setValue:@(w->length).stringValue forHTTPHeaderField:@"Content-Length"];
+      }
       NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
       w->current = request;
       w->task = task;
@@ -330,8 +411,10 @@ int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const u
       s->work = (__bridge void *)w;
       stop = s->cancelled;
       HTTP_UNLOCK(p);
-      if (stop) [task cancel];
-      else [task resume];
+      if (stop)
+        [task cancel];
+      else
+        [task resume];
     });
     return (int64_t)(uintptr_t)s;
   }

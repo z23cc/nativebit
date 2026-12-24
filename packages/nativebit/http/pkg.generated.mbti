@@ -30,6 +30,7 @@ pub struct Call {
   url : String
   headers : Array[(String, String)]
   body : Bytes
+  upload : Upload?
   max_upload : Int32
   max_download : Int32
   max_headers : Int32
@@ -39,7 +40,8 @@ pub struct Call {
   browser_cache : Bool
   event_stream : Bool
 }
-pub fn Call::new(Method, String, headers? : Array[(String, String)], body? : Bytes, max_upload? : Int32, max_download? : Int32, max_headers? : Int32, idle_ms? : Int32, total_ms? : Int32, redirects? : Int32, browser_cache? : Bool) -> Self
+pub fn Call::new(Method, String, headers? : Array[(String, String)], body? : Bytes, upload? : Upload, max_upload? : Int32, max_download? : Int32, max_headers? : Int32, idle_ms? : Int32, total_ms? : Int32, redirects? : Int32, browser_cache? : Bool) -> Self
+pub fn Call::payload(Self) -> Bytes
 
 pub(all) struct Capabilities {
   upload_progress : Bool
@@ -64,6 +66,11 @@ pub(all) enum Failure {
   Tls
   Network
   Protocol
+}
+
+pub(all) enum FormPart {
+  Field(String, String)
+  File(String, String, String)
 }
 
 pub struct JsonIssue {
@@ -118,6 +125,12 @@ pub(all) struct Transport {
   ack : (Int32) -> Unit
   cancel : (Int32) -> Unit
   close : () -> Unit
+}
+
+pub(all) enum Upload {
+  File(String)
+  Range(String, Int64, Int32)
+  Form(Array[FormPart])
 }
 
 // Type aliases

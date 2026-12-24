@@ -258,7 +258,7 @@ REQUIRED = {
     "packages/nativebit/http/sse.mbt",
     "packages/nativebit/platform/desktop_http/moon.pkg",
     "packages/nativebit/platform/desktop_http/transport.mbt",
-    "platform/common/nb_http.h",
+    "platform/common/nb_http.h", "platform/common/nb_upload.h",
     "platform/macos/native/nb_http.m",
     "platform/windows/native/nb_win_http.cpp", "platform/windows/native/nb_win_print.cpp",
     "packages/nativebit/platform/web_http/moon.pkg",

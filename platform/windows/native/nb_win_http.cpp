@@ -3,6 +3,7 @@
 #define NB_HTTP_IMPLEMENTATION
 #include "../../common/nb_http.h"
 #include <winhttp.h>
+#include "../../common/nb_upload.h"
 #include <shlwapi.h>
 #include <algorithm>
 #include <new>
@@ -32,8 +33,12 @@ struct Work {
   std::string fields;
   std::vector<uint8_t> body;
   uint8_t buffer[65536];
+  NbUpload *source = nullptr;
+  bool stream = false;
+  int length = 0;
 
   ~Work() {
+    nb_up_free(source);
     if (wake) CloseHandle(wake);
     if (closed) CloseHandle(closed);
   }
@@ -215,10 +220,15 @@ int follow(Work *w, int code, const std::wstring &location) {
   bool same = a.nScheme == b.nScheme && a.nPort == b.nPort &&
       a.dwHostNameLength == b.dwHostNameLength &&
       CompareStringOrdinal(a.lpszHostName, a.dwHostNameLength, b.lpszHostName, b.dwHostNameLength, TRUE) == CSTR_EQUAL;
-  int action = nb_redirect(code, s->hops, a.nScheme == INTERNET_SCHEME_HTTPS,
-      b.nScheme == INTERNET_SCHEME_HTTPS, same, method.c_str(), (int)w->body.size(), s->upload_left);
+  int action =
+      nb_redirect(code, s->hops, a.nScheme == INTERNET_SCHEME_HTTPS, b.nScheme == INTERNET_SCHEME_HTTPS, same,
+                  method.c_str(), w->length, s->upload_left);
   if (action < 0) return action;
-  if (action & HTTP_GET) { method = "GET"; w->body.clear(); }
+  if (action & HTTP_GET) {
+    method = "GET";
+    w->length = 0;
+    w->stream = false;
+  }
   char address[8193];
   if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, url, -1, address, 8193, nullptr, nullptr))
     return HTTP_REDIRECT;
@@ -235,7 +245,7 @@ int follow(Work *w, int code, const std::wstring &location) {
   }
   w->fields.swap(next);
   s->hops--;
-  s->upload_left -= (int)w->body.size();
+  s->upload_left -= w->length;
   return HTTP_FOLLOW;
 }
 
@@ -313,22 +323,45 @@ int receive_head(Work *w) {
 
 int transfer(Work *w) {
   NbHttpSlot *s = w->slot;
+  if (w->stream && !w->source) {
+    int e = nb_up_open(&w->source, reinterpret_cast<const char *>(w->body.data()), (int)w->body.size(),
+                       s->upload_left);
+    if (e) return e;
+    w->length = w->source->length;
+    if (w->source->delimiter[0]) {
+      if (w->fields.back() != '\n') w->fields += '\n';
+      w->fields += "Content-Type:multipart/form-data; boundary=";
+      w->fields += w->source->delimiter + 2;
+    }
+    s->upload_left -= w->length;
+  }
+  if (!nb_up_same(w->source)) return HTTP_INVALID;
+  HTTP_LOCK(s->port);
+  s->upload_total = s->uploaded + w->length;
+  HTTP_UNLOCK(s->port);
   int result = open_request(w);
   if (result) return result;
-  DWORD length = static_cast<DWORD>(w->body.size());
+  DWORD length = static_cast<DWORD>(w->length);
   if (!WinHttpSendRequest(w->request, nullptr, 0, nullptr, 0, length, reinterpret_cast<DWORD_PTR>(w)))
     return failure(GetLastError());
   result = wait_for(w, WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE);
   if (result) return result;
   for (DWORD at = 0; at < length; at += w->count) {
     DWORD n = std::min<DWORD>(65536, length - at);
-    if (!WinHttpWriteData(w->request, w->body.data() + at, n, nullptr)) return failure(GetLastError());
+    if (w->stream) {
+      int got = nb_up_read(w->source, (int)at, w->buffer, sizeof(w->buffer));
+      if (got <= 0) return HTTP_INVALID;
+      n = (DWORD)got;
+    }
+    if (!WinHttpWriteData(w->request, w->stream ? w->buffer : w->body.data() + at, n, nullptr))
+      return failure(GetLastError());
     result = wait_for(w, WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE);
     if (result || !w->count) return result ? result : HTTP_NETWORK;
   }
   if (!WinHttpReceiveResponse(w->request, nullptr)) return failure(GetLastError());
   result = wait_for(w, WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE);
   if (result) return result;
+  if (!nb_up_same(w->source)) return HTTP_INVALID;
   result = receive_head(w);
   if (result) return result;
   for (;;) {
@@ -423,7 +456,9 @@ int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const u
   if (!w || !w->wake || !w->closed) { delete w; return 0; }
   try {
     w->fields.assign(reinterpret_cast<const char *>(text), size);
-    if (length) w->body.assign(body, body + length);
+    w->stream = length < 0;
+    w->length = w->stream ? 0 : length;
+    if (length) w->body.assign(body, body + (w->stream ? -length : length));
   } catch (const std::bad_alloc &) {
     delete w;
     return 0;
@@ -431,7 +466,7 @@ int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const u
   auto *s = http_slot(p, limit, head_limit, idle, total);
   if (!s) { delete w; return 0; }
   s->hops = hops;
-  s->upload_left = upload - length;
+  s->upload_left = upload - w->length;
   s->work = w;
   w->slot = s;
   InterlockedIncrement(&static_cast<Session *>(p->session)->refs);

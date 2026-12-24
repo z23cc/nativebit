@@ -32,6 +32,7 @@ resume_ids = []
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     other = ""
+    grow: Path
 
     def log_message(self, format, *args):
         pass
@@ -45,6 +46,40 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if self.path.startswith("/up/"):
+            if self.path == "/up/empty":
+                assert self.headers.get("Content-Length","0") == "0"
+                return self.send(b"")
+            size = int(self.headers["Content-Length"])
+            if self.path == "/up/large":
+                assert size == 1 << 30
+                block = bytes(1 << 20)
+                for _ in range(1024):
+                    assert self.rfile.read(len(block)) == block
+            elif self.path == "/up/grow":
+                assert self.rfile.read(1)
+                with open(self.grow, "ab") as f:
+                    f.write(b"!")
+                self.rfile.read(size-1)
+            else:
+                payload = self.rfile.read(size)
+                if self.path == "/up/get":
+                    assert payload == b"a\0\xffbc"
+                    return self.send(b"", 303, Location="/up/after")
+                if self.path == "/up/replay":
+                    assert payload == b"a\0\xffbc"
+                    return self.send(b"", 307, Location="/up/file")
+                if self.path == "/up/form":
+                    boundary = b"--" + self.headers["Content-Type"].split("boundary=")[1].encode()
+                    assert len(boundary) == 34 and payload.split(boundary) == [
+                        b"", b'\r\nContent-Disposition: form-data; name="x%0D%0A%22"\r\n\r\na\r\nb\r\n',
+                        b'\r\nContent-Disposition: form-data; name="pic"; filename="a%22%0A"\r\n'
+                        b'Content-Type: application/octet-stream\r\n\r\na\0\xffbc\r\n', b"--\r\n"]
+                elif self.path == "/up/range":
+                    assert payload == b"\0\xffb"
+                else:
+                    assert self.path == "/up/file" and payload == b"a\0\xffbc"
+            return self.send(b"")
         if self.path in ("/post303", "/post307", "/cross307"):
             assert self.rfile.read(int(self.headers["Content-Length"])) == b"abc"
             if self.path == "/cross307":
@@ -57,6 +92,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send(self.rfile.read(int(self.headers["Content-Length"])), Set_Cookie="test=yes")
 
     def do_GET(self):
+        if self.path == "/up/after":
+            assert not self.headers["Content-Type"] and self.headers.get("Content-Length","0") == "0"
+            return self.send(b"")
         if self.path == "/identity-ok":
             assert self.headers.get("Accept-Encoding") == "identity"
             return self.send(BIG)
@@ -235,6 +273,16 @@ def main():
         for host in (server, tls, other):
             threading.Thread(target=host.serve_forever, daemon=True).start()
         try:
+            file = Path(tmp) / "附件"
+            file.write_bytes(b"a\0\xffbc")
+            Handler.grow = file.with_suffix(".grow")
+            for path, size in [(Handler.grow, 1 << 24), (file.with_suffix(".big"), 1 << 30)]:
+                with path.open("wb") as f:
+                    f.truncate(size)
+            (Path(tmp) / "boundary.bin").write_bytes(bytes(48) + b"0123456789abcdef" * 2 + bytes(16))
+            subprocess.run([exe, "--upload", str(server.server_port)], cwd=tmp, check=True, timeout=140)
+            if "--upload-only" in sys.argv:
+                return
             (Path(tmp) / "Library/Caches").mkdir(parents=True)
             subprocess.run([exe, "--cache", str(server.server_port)], check=True, timeout=10,
                            env=dict(os.environ, LOCALAPPDATA=tmp, HOME=tmp))

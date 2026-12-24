@@ -11,6 +11,7 @@ fn start(
   total : Int32,
   redirects : Int32,
   browser_cache : Bool,
+  max_upload : Int32,
 ) -> Int32 = "host" "http_start"
 
 ///|
@@ -58,6 +59,7 @@ fn Transfer::drain(self : Transfer) -> Unit {
     -2 => End(Err(Timeout(Total)))
     -3 => End(Err(Limit))
     -4 => End(Err(Redirect))
+    -8 => End(Err(Invalid))
     status if status >= 200 => {
       let pairs = []
       for field in value(self.handle).split("\n") {
@@ -89,13 +91,18 @@ pub fn port(capacity~ : Int32 = 6) -> @http.Port {
           }) {
           return Err(Unsupported)
         }
+        let body = call.payload()
         let headers = call.headers.map(h => h.0 + ":" + h.1).join("\n")
         let handle = start(
           call.verb.as_str(),
           call.url,
           headers,
-          @web.pack_bytes_view_u16(call.body[:]),
-          call.body.length(),
+          @web.pack_bytes_view_u16(body[:]),
+          if call.upload is Some(_) {
+            -body.length()
+          } else {
+            body.length()
+          },
           if call.event_stream {
             -1
           } else {
@@ -106,6 +113,7 @@ pub fn port(capacity~ : Int32 = 6) -> @http.Port {
           call.total_ms.unwrap_or(0),
           call.redirects,
           call.browser_cache,
+          call.max_upload,
         )
         guard handle != 0 else { return Err(Closed) }
         active[id] = { handle, offer, seq: 0UL, received: 0L, reported: 0L, }

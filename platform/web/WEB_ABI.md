@@ -340,11 +340,14 @@ Remove the former request exports and snapshot hooks.
 The optional host imports are `http_start` (returns a session-local handle), `http_take`
 (consumes one status, chunk tag or terminal code), `http_value`, `http_length`,
 `http_ack` and `http_cancel`. Uploads use packed little-endian UTF-16 words with
-an explicit byte count. Each download chunk uses one code unit per byte.
+an explicit byte count. A negative count encodes the negated size of the UTF-8
+[upload descriptor](../../packages/nativebit/http/upload.mbt). The adapter resolves
+the keys with the supplied `takeFile(key)` callback and sends Blob slices directly.
+Each download chunk uses one code unit per byte.
 Each request reads ahead up to 1 MiB plus one pending browser read. Ack releases
 up to 256 KiB and immediately exposes the next buffered chunk. Drain until empty
 on each wake. Idle applies during reads. Errors follow all accepted bytes.
-The last argument of `http_start` opts into the browser cache for pictures. Otherwise Fetch uses `no-store`.
+The final two arguments of `http_start` are the picture cache flag and the upload byte limit. Fetch defaults to `no-store`.
 Fetch handles positive redirect limits itself. Set zero to reject redirects.
 A nonempty upload has no observable progress or idle timer until headers arrive.
 Use a total timeout to bound that interval. Dispose aborts all handles.

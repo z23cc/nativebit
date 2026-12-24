@@ -68,6 +68,23 @@ macOS 的 `suspend` 只请求暂停。未读数据达到 1 MiB 后，系统仍�
 
 Fetch 不带 Cookie，默认不使用浏览器缓存，图片请求用 `browser_cache=true` 启用缓存。Fetch 只暴露浏览器可见头。不提供上传进度，带正文时收到响应头前不计静默，可设总时限。默认 `redirects=5`，Web 正数均由浏览器跟随，无法逐跳限制数量、转发头或降级。敏感自定义头建议设 `redirects=0`，遇跳转返回 Redirect。不同源仍受 CORS 限制。
 
+### 文件上传
+
+`@http.Call::new` 的 `upload` 可用于 POST、PUT 和 PATCH，不能同时传入非空 `body`。例如：
+
+```moonbit
+let request = @http.Call::new(
+  @http.Method::post(), url,
+  upload=Form([Field("caption", "冬日"), File("photo", "snow.jpg", source)]),
+  max_upload=32 * 1024 * 1024,
+)
+```
+
+- 上传整个文件用 `upload=File(source)`，从第 1,024 字节偏移处取 4,096 字节用 `upload=Range(source, 1024L, 4096)`。偏移从零起，越界返回 Invalid。
+- 表单按数组顺序发送，最多 128 项。`File(字段名, 文件名, 来源)` 的文件内容类型为 `application/octet-stream`。名称按 HTML 规则处理换行和引号，表单元数据和文本不能含 NUL。框架生成 Content-Type 和随机边界。边界与内容冲突返回 Invalid。
+- 桌面端传应用信任或用户选择的文件路径，后台打开文件并按块读取。长度包括表单包装，超过 `max_upload` 返回 Limit。307、308 重新读取并累计上传量，改用 GET 时去掉正文。文件长度变化会使请求失败，已经发出的字节无法撤回。进度表示送入传输层的字节数，不能证明服务器已经保存文件。
+- Web 端传粘贴、拖入、选择文件或启动事件的一次性键。在 JS 入口给 `connectHttp` 提供取文件的函数，例如 `setup: ctx => connectHttp({ ...ctx, takeFile: key => handle.takePasteFile?.(key) ?? handle.takeLaunchFile?.(key) })`。这里的 `handle` 是 startApp 返回的句柄，使用启动文件时还需安装 launch 适配器。请求开始时取走键，浏览器用 File 和 Blob 发送，文件内容不经过 Wasm。Fetch 不报告上传进度，重定向由浏览器处理，可传 `redirects=0` 禁止跳转。
+
 ### 服务器发送事件（SSE）
 
 `let stop = @http.subscribe(send, driver, scope, url, on_event, done)` 使用上面的绑定发 GET。每个事件有 `id`、`event` 和 `data`，默认类型为 message。接受 200 和 text/event-stream，204 正常结束，其他状态或错误类型返回 Protocol。调用 `stop()` 或销毁作用域会取消请求和重试，不调用 done。

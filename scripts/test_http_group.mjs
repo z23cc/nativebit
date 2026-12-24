@@ -18,6 +18,29 @@ function serve(req, res) {
   if (req.url === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end("HTTP");
   if (req.url === "/module") return res.writeHead(200, { "Content-Type": "text/javascript" }).end(adapter);
   if (req.url === "/wasm") return res.writeHead(200, { "Content-Type": "application/wasm" }).end(wasm);
+  if (req.url.startsWith("/upload/")) {
+    const chunks = [];
+    req.on("data",chunk=>chunks.push(chunk));
+    req.on("end",()=>{
+      const bytes = Buffer.concat(chunks);
+      assert.equal(bytes.length, Number(req.headers["content-length"]));
+      if (req.url === "/upload/17") assert.deepEqual(bytes,Buffer.from([0,255,98]));
+      else if (req.url === "/upload/18") {
+        const marker = "--"+req.headers["content-type"].split("boundary=")[1];
+        assert.equal(marker.length,34);
+        assert.deepEqual(bytes.toString("latin1").split(marker),[
+          "",'\r\nContent-Disposition: form-data; name="x%0D%0A%22"\r\n\r\na\r\nb\r\n',
+          '\r\nContent-Disposition: form-data; name="pic"; filename="a%22%0A"\r\n'+
+          'Content-Type: application/octet-stream\r\n\r\na\0\xffbc\r\n',"--\r\n"]);
+      } else {
+        assert.ok(["/upload/19","/upload/22","/upload/second"].includes(req.url));
+        assert.deepEqual(bytes, Buffer.from([97,0,255,98,99]));
+        if (req.url === "/upload/19") return res.writeHead(307,{Location:"/upload/second"}).end();
+      }
+      res.writeHead(204).end();
+    });
+    return;
+  }
   if (req.url === "/events" || req.url === "/unicode") {
     if (req.headers.accept !== "text/event-stream") return res.writeHead(400).end();
     const cursor = req.headers["last-event-id"];
@@ -92,7 +115,15 @@ async function exercise({ origin, source, engine }) {
   const bytes = await (await fetch(origin + "/wasm")).arrayBuffer();
   const compiled = await WebAssembly.compile(bytes, { builtins: ["js-string"], importedStringConstants: "_" });
   let wake;
-  const hooks = connectHttp({ wake: () => wake?.() });
+  const file = new File([new Uint8Array([97,0,255,98,99])],"sample");
+  const keys = new Map([["paste:1",file],["paste:2",file],["paste:3",file],["launch:1",{getFile:async()=>file}]]);
+  let reads = 0;
+  keys.set("launch:2",{getFile:async()=>reads++ ? new File(["changed"],"sample") : file});
+  const hooks = connectHttp({wake:()=>wake?.(), takeFile(key) {
+    const value = keys.get(key);
+    keys.delete(key);
+    return value;
+  }});
   const { exports: port } = await WebAssembly.instantiate(compiled, { host: hooks.imports });
   const want = (got, expected) => {
     if (got !== expected) throw Error("got " + got + ", expected " + expected);
@@ -277,6 +308,16 @@ async function exercise({ origin, source, engine }) {
       port.ack(16);
     }
     want(buffered, windowSize + 7);
+    for (let id=17;id<=22;id++) {
+      want(port.upload(id,origin+"/upload/"+id),1);
+      if (id>=20) want(await next(),id+(id===20 ? ":limit" : ":error"));
+      else {
+        want(await next(),id+":204/false");
+        port.ack(id);
+        want(await next(),id+":end");
+      }
+    }
+    want(keys.size,0);
     for (const [path, id, end] of [["/events", "resume", "done"], ["/unicode", "值", "unsupported"]]) {
       const { exports: stream } = await WebAssembly.instantiate(compiled, { host: hooks.imports });
       let sends = 0;

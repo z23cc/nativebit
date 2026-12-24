@@ -1,4 +1,10 @@
 ///|
+extern "C" fn boundary() -> Int32 = "loopback_boundary"
+
+///|
+extern "C" fn peak() -> Int64 = "loopback_peak"
+
+///|
 extern "C" fn redirect_rules() -> Int32 = "loopback_redirect_rules"
 
 ///|
@@ -76,13 +82,15 @@ fn Suite::run(
   hold~ : Int32 = 0,
   hops~ : Int32 = 5,
   upload~ : Int32 = 8388608,
+  source? : @http.Upload,
+  sent? : Int64,
 ) -> Unit {
   let { bus, port, drain, base, tls, binary, .. } = self
   println("loopback " + path)
   let echo = path == "/echo"
   let post = path is ("/post303" | "/post307" | "/cross307")
   let request = @http.Call::new(
-    if echo || post {
+    if echo || post || source is Some(_) {
       @http.Method::post()
     } else {
       @http.Method::get()
@@ -107,6 +115,7 @@ fn Suite::run(
       []
     },
     max_upload=upload,
+    upload?=source,
     idle_ms=idle,
     total_ms=total,
     max_download=limit,
@@ -120,6 +129,7 @@ fn Suite::run(
   let mut frames = 0
   let mut bytes = 0
   let mut uploaded = 0L
+  let mut goal = None
   let mut downloaded = 0L
   let mut chunks = 0
   let mut headed = false
@@ -131,7 +141,8 @@ fn Suite::run(
     }
     require(tickets.length() == 63, "leaked service seat")
   }
-  while @bench.monotonic_clock_end(start) < 10000000.0 {
+  while @bench.monotonic_clock_end(start) <
+        (if source is Some(_) { 120000000.0 } else { 10000000.0 }) {
     frames += 1
     let wait = frames * 16000 - @bench.monotonic_clock_end(start).to_int()
     if wait > 0 {
@@ -201,8 +212,15 @@ fn Suite::run(
           require(progress.downloaded >= downloaded, "progress regressed")
           downloaded = progress.downloaded
           uploaded = progress.uploaded.unwrap_or(0L)
+          goal = progress.upload_total
         }
         End(result) => {
+          if sent is Some(n) {
+            require(
+              goal == Some(n) && uploaded == n,
+              "missing total or progress \{uploaded}, want \{n}",
+            )
+          }
           let us = @bench.monotonic_clock_end(start)
           if !tickets.is_empty() {
             let speed = bytes.to_double() / us
@@ -250,6 +268,67 @@ fn Suite::run(
 ///|
 pub fn run(windows~ : Bool) -> Unit {
   require(redirect_rules() == 1, "redirect policy")
+  if @env.args() is [_, "--upload", addr] {
+    require(boundary() == 1, "boundary spanning blocks")
+    let file = "附件"
+    let bus = @desktop.Desktop::new(f => f())
+    let (drain, stop) = bus.attach(1L)
+    defer stop()
+    let port = @desktop_http.port(bus)
+    defer port.close()
+    let suite = {
+      windows,
+      bus,
+      port,
+      drain,
+      base: "http://127.0.0.1:" + addr,
+      tls: "",
+      binary: b"",
+      id: 0,
+    }
+    suite.run("/up/empty", Ok(()), 0, source=Range(file, 5L, 0))
+    suite.run("/up/file", Ok(()), 0, source=File(file), sent=5L)
+    suite.run("/up/range", Ok(()), 0, source=Range(file, 1L, 3), sent=3L)
+    suite.run(
+      "/up/form",
+      Ok(()),
+      0,
+      source=Form([Field("x\n\"", "a\rb"), File("pic", "a\"\n", file)]),
+    )
+    suite.run("/up/get", Ok(()), 0, source=File(file))
+    suite.run("/up/replay", Ok(()), 0, source=File(file), sent=10L)
+    suite.run("/up/replay", Err(Limit), 0, source=File(file), upload=8)
+    suite.run("/up/never", Err(Limit), 0, source=File(file), upload=4)
+    suite.run("/up/never", Err(Invalid), 0, source=Range(file, 3L, 3))
+    suite.run("/up/never", Err(Invalid), 0, source=File(file + ".missing"))
+    suite.run(
+      "/up/grow",
+      Err(Invalid),
+      0,
+      source=File(file + ".grow"),
+      upload=16777216,
+    )
+    let before = peak()
+    suite.run(
+      "/up/large",
+      Ok(()),
+      0,
+      source=File(file + ".big"),
+      upload=1073741824,
+      sent=1073741824L,
+      idle=20000,
+      total=110000,
+    )
+    let after = peak()
+    println(
+      "UPLOAD_PASS sent=1073741824 peak_before=\{before} peak_after=\{after}",
+    )
+    require(
+      before > 0L && after >= before && after - before < 67108864L,
+      "unbounded memory",
+    )
+    return
+  }
   if @env.args() is [_, "--cache", phase] {
     return check_disk(phase)
   }

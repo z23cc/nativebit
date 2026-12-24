@@ -119,3 +119,26 @@ pub fn frame(ms : Int32) -> String {
   scene.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
   messages.to_string()
 }
+
+///|
+#export_name("upload")
+pub fn upload(id : Int32, url : String) -> Bool {
+  let source : @http.Upload = match id {
+    17 => Range("paste:1", 1L, 3)
+    18 => Form([Field("x\n\"", "a\rb"), File("pic", "a\"\n", "launch:1")])
+    19 => File("paste:2")
+    20 => File("paste:3")
+    22 => File("launch:2")
+    _ => File("paste:1")
+  }
+  port.start(
+    id,
+    @http.Call::new(
+      @http.Method::post(),
+      url,
+      upload=source,
+      max_upload=if id == 20 { 4 } else { 4096 },
+    ),
+  )
+  is Ok(_)
+}

@@ -28,3 +28,33 @@ int32_t loopback_redirect_rules(void) {
         nb_redirect(302, 1, true, true, true, "PUT", 10, 10) == 0 &&
         nb_redirect(308, 1, true, true, true, "POST", 10, 9) == HTTP_LIMIT;
 }
+
+#ifdef _WIN32
+#include <psapi.h>
+int64_t loopback_peak(void) {
+  PROCESS_MEMORY_COUNTERS stats;
+  return K32GetProcessMemoryInfo(GetCurrentProcess(), &stats, sizeof(stats)) ?
+      (int64_t)stats.PeakWorkingSetSize : 0;
+}
+#else
+#include <sys/resource.h>
+int64_t loopback_peak(void) {
+  struct rusage usage;
+  return getrusage(RUSAGE_SELF, &usage) ? 0 : usage.ru_maxrss;
+}
+#endif
+
+#include "../../platform/common/nb_upload.h"
+int32_t loopback_boundary(void) {
+  NbUpload *upload = NULL;
+  const char plan[] = "F0:-1:boundary.bin";
+  int valid = !nb_up_open(&upload, plan, sizeof(plan), 128) && nb_up_same(upload);
+  if (valid) {
+    uint8_t block[96];
+    memcpy(upload->delimiter, "--0123456789abcdef0123456789abcdef", 35);
+    valid = nb_up_read(upload, 0, block, 64) == 64 &&
+            nb_up_read(upload, 64, block, 64) < 0;
+  }
+  nb_up_free(upload);
+  return valid;
+}

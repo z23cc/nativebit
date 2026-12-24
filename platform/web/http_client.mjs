@@ -1,5 +1,5 @@
 // Each Wasm port owns its admission queue. Handles here are unique across ports.
-export function connectHttp({ wake }) {
+export function connectHttp({ wake, takeFile }) {
   const live = new Map();
   let serial = 0, closed = false;
 
@@ -16,7 +16,7 @@ export function connectHttp({ wake }) {
     }
   }
 
-  function start(method, url, fields, packed, size, limit, headerLimit, idle, total, hops, browserCache) {
+  function start(method, url, fields, packed, size, limit, headerLimit, idle, total, hops, browserCache, maxUpload) {
     if (closed || serial === 0x7fffffff) return 0;
     if (limit === -1) limit = Infinity; // SSE caps individual lines and events.
     const id = ++serial, controller = new AbortController();
@@ -60,6 +60,44 @@ export function connectHttp({ wake }) {
       return new Promise(resolve => { q.resume = resolve; });
     }
 
+    const snapshots = [];
+    async function upload(descriptor, headers) {
+      const files = new Map(), parts = [];
+      const records = new TextDecoder().decode(descriptor).split("\0");
+      records.pop();
+      const boundary = records[0]==="B" ? Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        x => x.toString(16).padStart(2,"0")).join("") : "";
+      if (boundary) headers.set("Content-Type","multipart/form-data; boundary="+boundary);
+      let remaining = maxUpload;
+      for (const record of records) {
+        if (expired()) return;
+        let part;
+        if (record[0]==="F") {
+          const [,off,count,key] = /^F(\d+):(-?\d+):([\s\S]+)$/.exec(record);
+          if (!files.has(key)) {
+            const item = takeFile?.(key);
+            const file = item?.getFile ? await item.getFile() : item;
+            if (item?.getFile) snapshots.push([item, file.size]);
+            files.set(key, file);
+          }
+          const f = files.get(key);
+          if (!(f instanceof Blob) || +off > f.size || +count > f.size-off) throw -8;
+          part = f.slice(+off, count==="-1" ? f.size : +off + +count);
+        } else part = new Blob([record==="B" ? "--"+boundary : record.slice(1)]);
+        remaining -= part.size;
+        if (remaining < 0) throw -3;
+        if (boundary && record!=="B") {
+          for (let i=0;i<part.size;i+=65536) {
+            if (expired()) return;
+            const chunk=await part.slice(i,i+65536+boundary.length-1).text();
+            if (chunk.includes(boundary)) throw -8;
+          }
+        }
+        parts.push(part);
+      }
+      return new Blob(parts);
+    }
+
     async function send() {
       if (total) totalTimer = setTimeout(() => finish(-2), total);
       if (!size) armIdle();
@@ -68,12 +106,20 @@ export function connectHttp({ wake }) {
         const i = line.indexOf(":");
         headers.append(line.slice(0, i), line.slice(i + 1));
       }
-      const body = /^(POST|PUT|PATCH)$/.test(method) ? new Uint8Array(size) : undefined;
-      for (let i = 0; i < size; ++i) body[i] = packed.charCodeAt(i >> 1) >> (8 * (i & 1));
+      let body = /^(POST|PUT|PATCH)$/.test(method) ? new Uint8Array(Math.abs(size)) : undefined;
+      for (let i = 0; i < Math.abs(size); ++i) body[i] = packed.charCodeAt(i >> 1) >> (8 * (i & 1));
+      if (size<0) {
+        body=await upload(body,headers);
+        if (expired()) return;
+      }
       const response = await fetch(url, {
         method, headers, body, signal: controller.signal, credentials: "omit",
         cache: browserCache ? "default" : "no-store", referrerPolicy: "no-referrer", redirect: hops ? "follow" : "manual",
       });
+      if (expired()) return;
+      for (const [handle, expected] of snapshots) {
+        if ((await handle.getFile()).size !== expected) return finish(-8);
+      }
       if (expired()) return;
       if (response.type === "opaqueredirect" || (!hops && [301,302,303,307,308].includes(response.status))) {
         return finish(-4);
@@ -118,7 +164,7 @@ export function connectHttp({ wake }) {
         if (count < value.length) return finish(-3);
       }
     }
-    send().catch(() => finish(-5));
+    send().catch(e => finish(e===-3 || e===-8 ? e : -5));
     return id;
   }
 

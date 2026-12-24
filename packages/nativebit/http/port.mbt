@@ -29,6 +29,7 @@ pub struct Call {
   url : String
   headers : Headers
   body : Bytes
+  upload : Upload?
   max_upload : Int32
   max_download : Int32
   max_headers : Int32
@@ -45,6 +46,7 @@ pub fn Call::new(
   url : String,
   headers~ : Headers = [],
   body~ : Bytes = b"",
+  upload? : Upload,
   max_upload~ : Int32 = 8388608,
   max_download~ : Int32 = 16777216,
   max_headers~ : Int32 = 32768,
@@ -58,6 +60,7 @@ pub fn Call::new(
     url,
     headers,
     body,
+    upload,
     max_upload,
     max_download,
     max_headers,
@@ -80,6 +83,14 @@ fn Call::validate(self : Call) -> Result[Unit, Failure] {
     self.max_download >= 0 &&
     (self.body.is_empty() || self.verb.allows_body()) &&
     check_url(self.url) else {
+    return Err(Invalid)
+  }
+  if self.upload is Some(u) &&
+    (
+      !self.body.is_empty() ||
+      !self.verb.allows_body() ||
+      !u.valid(self.headers)
+    ) {
     return Err(Invalid)
   }
   guard self.body.length() <= self.max_upload else { return Err(Limit) }
@@ -311,7 +322,14 @@ pub fn Port::start(
   }
   let job = {
     ticket,
-    call: { ..call, headers: call.headers.copy(), },
+    call: {
+      ..call,
+      headers: call.headers.copy(),
+      upload: match call.upload {
+        Some(Form(parts)) => Some(Form(parts.copy()))
+        x => x
+      },
+    },
     credit: Ready,
     remaining: call.max_download,
     ending: None,

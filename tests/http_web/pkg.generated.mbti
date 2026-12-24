@@ -16,6 +16,8 @@ pub fn poll() -> String
 
 pub fn subscribe(String) -> Unit
 
+pub fn upload(Int32, String) -> Bool
+
 // Errors
 
 // Types and methods

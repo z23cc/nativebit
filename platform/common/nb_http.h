@@ -100,7 +100,7 @@ typedef struct {
   NbHttpPort *port;
   void *work;
   int refs, status, end, head_limit, idle, held, offered, hops, upload_left;
-  int64_t due, deadline, limit, uploaded, downloaded, expected;
+  int64_t due, deadline, limit, uploaded, downloaded, expected, upload_total;
   bool paused, cancelled, progress, reported, notified;
   uint8_t *headers;
   NbHttpBlock *first, *last;
@@ -258,6 +258,7 @@ int32_t nb_http_take(int64_t handle, int64_t *info) {
       info[0] = s->uploaded;
       info[1] = s->downloaded;
       info[2] = s->expected;
+      info[3] = s->upload_total;
       s->progress = false;
       s->reported = true;
     } else if (s->end) code = s->held = s->end;

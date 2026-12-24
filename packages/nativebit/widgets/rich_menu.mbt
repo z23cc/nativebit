@@ -22,6 +22,8 @@ pub fn rich_entries(ui? : Ui) -> Array[RichEntry] {
   let tr : (WidgetText, String) -> String = ui
     .map(u => u.words)
     .unwrap_or((_, en) => en)
+  let blank = @richdoc.Inlines::new("")
+  let table = @richdoc.Table::new(Array::make(3, [blank, blank, blank]))
   let commands : Array[(String, @richdoc.Command)] = [
     (tr(Text, "Text"), SetKind(Paragraph)),
     (tr(Heading1, "Heading 1"), SetKind(Heading(H1))),
@@ -33,6 +35,7 @@ pub fn rich_entries(ui? : Ui) -> Array[RichEntry] {
     (tr(Quote, "Quote"), ToggleQuote),
     (tr(CodeBlock, "Code block"), SetKind(Code(""))),
     (tr(Divider, "Divider"), InsertBlock(Divider)),
+    (tr(Table, "Table"), InsertBlock(Table(table))),
   ]
   commands.mapi((i, one) => {
     key: i.to_uint64() + 1UL,
@@ -284,6 +287,15 @@ pub fn Ui::rich_menu(
   let mut found : Array[RichEntry] = []
   let options = sc.memo(() => {
     found = query.get().map_or([], entries)
+    // A cell has no blocks, so most of the entries would only take the text away.
+    if question() is Some(asked) && editor.doc.cell(asked.from.text) is Some(_) {
+      found = found.filter(entry => {
+        match entry.pick {
+          Run(command) => editor.can(command)
+          Call(_) => true
+        }
+      })
+    }
     found.map(entry => SelectOption::new(entry.key, entry.label))
   })
   let model = sc.signal(SelectModel::closed())

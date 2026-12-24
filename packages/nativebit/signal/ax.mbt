@@ -733,6 +733,8 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
     }
     let in_box = parent_export >= 0 && out[parent_export].role is ListBox
     let role : AxRole? = match source {
+      // A row of a list that says so is only a box, and what is in it stands for itself.
+      Some(Group) if is_row && label_note.is_empty() => None
       Some(r) => Some(r)
       None =>
         if field is Some(_) {

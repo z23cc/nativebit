@@ -39,6 +39,8 @@ priv struct FakeWindow {
   mut plain : Array[String]
   /// Whether brackets are left of one of these.
   mut has_brackets : Bool
+  /// The characters in the cells of the table.
+  mut in_cells : Array[Char]
   /// What the app was told: how often in this step, and what it could see then.
   mut calls : Int32
   mut seen_by_app : String
@@ -141,6 +143,7 @@ fn FakeWindow::FakeWindow(
     labels: [],
     plain: [],
     has_brackets: false,
+    in_cells: [],
     calls: 0,
     seen_by_app: "",
     document: editor.doc.document(),
@@ -245,36 +248,74 @@ fn tracked(chars : Array[Char]) -> String {
 }
 
 ///|
-/// The text of each block as it is drawn.
-fn lines_of(doc : @richdoc.Editor) -> Array[String] {
-  Array::makei(doc.count(), i => {
-    match doc.shown(doc.block(i).unwrap().id) {
-      Some(shown) => shown.text
-      None => "\u{FFFC}"
+/// The names of the texts: a block, or each cell of one that is a table.
+fn texts_of(doc : @richdoc.Editor) -> Array[UInt64] {
+  let out = []
+  for i in 0..<doc.count() {
+    let block = doc.block(i).unwrap()
+    if block.body is Table(table) {
+      for r in 0..<table.rows.length() {
+        for c in 0..<table.columns.length() {
+          out.push(table.cell(r, c))
+        }
+      }
+    } else {
+      out.push(block.id)
     }
-  })
+  }
+  out
 }
 
 ///|
-/// What is selected: its first block with the offset there, and its last, all as drawn.
+/// Each of them as it is drawn.
+fn lines_of(doc : @richdoc.Editor) -> Array[String] {
+  texts_of(doc).map(id => doc.shown(id).map_or("\u{FFFC}", shown => shown.text))
+}
+
+///|
+/// Whether cells are selected as a whole, or an atom.
+fn is_one_thing(doc : @richdoc.Editor) -> Bool {
+  match doc.selection() {
+    Atom(_) => true
+    Range(a, b) =>
+      a.text != b.text &&
+      doc.cell(a.text) is Some(_) &&
+      doc.cell(b.text) is Some(_)
+  }
+}
+
+///|
+/// What is selected: its first text with the offset there, and its last, all as drawn. Of cells it is
+/// all of them, for which a table here has one column.
 fn selected_of(doc : @richdoc.Editor) -> (Int32, Int32, Int32, Int32) {
+  let texts = texts_of(doc)
   let at = (pos : @richdoc.Pos) => {
+    let block = doc.block(doc.index_of(pos.text).unwrap()).unwrap()
+    if block.body is Table(table) && pos.text == block.id {
+      let i = texts.search(table.cell(0, 0)).unwrap()
+      return if pos.offset == 0 {
+        (i, 0)
+      } else {
+        let last = i + table.rows.length() * table.columns.length() - 1
+        (last, doc.shown(texts[last]).unwrap().text.length())
+      }
+    }
     let offset = match doc.shown(pos.text) {
       Some(shown) => shown.from_source(pos.offset)
       None => pos.offset
     }
-    (doc.index_of(pos.text).unwrap(), offset)
+    (texts.search(pos.text).unwrap(), offset)
   }
-  match doc.selection() {
-    Atom(id) => {
-      let i = doc.index_of(id).unwrap()
-      (i, 0, i, 1)
-    }
-    Range(a, b) => {
-      let (a, b) = (at(a), at(b))
-      let (from, to) = if a <= b { (a, b) } else { (b, a) }
-      (from.0, from.1, to.0, to.1)
-    }
+  let (a, b) = match doc.selection() {
+    Atom(id) => (at({ text: id, offset: 0, }), at({ text: id, offset: 1, }))
+    Range(a, b) => (at(a), at(b))
+  }
+  let (from, to) = if a <= b { (a, b) } else { (b, a) }
+  if from.0 != to.0 && is_one_thing(doc) {
+    let text = doc.shown(texts[to.0]).unwrap().text
+    (from.0, 0, to.0, text.length())
+  } else {
+    (from.0, from.1, to.0, to.1)
   }
 }
 
@@ -303,9 +344,30 @@ fn shown_now(
 ) -> (String, (Int32, Int32), (Int32, Int32)?) {
   let lines = lines_of(doc)
   let (first, from, last, to) = selected_of(doc)
+  if is_one_thing(doc) {
+    return ("\u{FFFC}", (0, 1), None)
+  }
   if first != last {
-    let text = "\{lines[first][:from]}\u{2029}\{lines[last][to:]}"
-    return (text, (from, from + 1), None)
+    // A table that the selection only comes up to is there as an atom.
+    let texts = texts_of(doc)
+    let part = (line : Int32, at : Int32, is_start : Bool) => {
+      if doc.cell(texts[line]) is Some((i, _, _)) {
+        let id = doc.block(i).unwrap().id
+        if doc.selected_in(id) is Some((0, 1)) {
+          ""
+        } else {
+          "\u{FFFC}"
+        }
+      } else if is_start {
+        lines[line][:at].to_owned()
+      } else {
+        lines[line][at:].to_owned()
+      }
+    }
+    let before = part(first, from, true)
+    let text = "\{before}\u{2029}\{part(last, to, false)}"
+    let at = before.length()
+    return (text, (at, at + 1), None)
   }
   let marked = doc
     .composition()
@@ -580,8 +642,10 @@ fn FakeWindow::meanwhile(self : FakeWindow) -> Unit raise {
   let { editor, .. } = self
   let doc = editor.doc
   let pos = (of : @richdoc.Editor) => {
-    let block = of.block(self.below(of.count())).unwrap()
-    ({ text: block.id, offset: self.below(block.extent() + 1), } : @richdoc.Pos)
+    let texts = texts_of(of)
+    let text = texts[self.below(texts.length())]
+    let extent = of.text(text).map_or(1, text => text.length())
+    ({ text, offset: self.below(extent + 1), } : @richdoc.Pos)
   }
   let id = () => doc.block(self.below(doc.count())).unwrap().id
   let moves = () => {
@@ -633,7 +697,14 @@ fn FakeWindow::meanwhile(self : FakeWindow) -> Unit raise {
     6 => ignore(editor.undo())
     7 => ignore(editor.redo())
     8 | 9 => {
-      let command : @richdoc.Command = match self.below(8) {
+      let in_cell = doc.selection() is Range(a, _) &&
+        doc.cell(a.text) is Some(_)
+      let command : @richdoc.Command = match
+        self.below(if in_cell { 12 } else { 8 }) {
+        8 => Table(AddRow(after=self.below(2) == 0))
+        9 => Table(DeleteRows)
+        10 => Table(NextCell)
+        11 => Table(PreviousCell)
         0 => Enter
         1 => SetKind(Code(""))
         2 => SetKind(Paragraph)
@@ -717,8 +788,13 @@ fn FakeWindow::look(self : FakeWindow) -> Unit raise {
   let there : Map[Char, Bool] = Map([])
   let plain = []
   let mut has_brackets = false
+  let texts = texts_of(doc)
+  self.in_cells = []
   for i, line in lines_of(doc) {
-    let id = doc.block(i).unwrap().id
+    let id = texts[i]
+    if doc.cell(id) is Some(_) {
+      self.in_cells.append(line.iter().filter(is_tracked).collect())
+    }
     let mentions = []
     if doc.shown(id) is Some(shown) {
       for run in shown.runs {
@@ -769,11 +845,7 @@ fn FakeWindow::look(self : FakeWindow) -> Unit raise {
         let end = start + run.length
         let shows = view.text[start:end]
         if run.length > 0 && run.is_exact() && shows != selected_blocks {
-          let block = doc.block(doc.index_of(run.text).unwrap()).unwrap()
-          let text = match block.body {
-            Code(_, text) => text
-            body => body.inlines().map_or("\u{FFFC}", inlines => inlines.text())
-          }
+          let text = doc.text(run.text).map_or("\u{FFFC}", text => text.text())
           let has = text[run.from:run.to]
           for i in 0..<run.length {
             // One character may be what is left of a label.
@@ -791,8 +863,9 @@ fn FakeWindow::look(self : FakeWindow) -> Unit raise {
   }
   // Nothing that is selected is outside of the document.
   let check = (pos : @richdoc.Pos) => {
-    guard doc.index_of(pos.text) is Some(i) else { fail("no such block") }
-    assert_true(pos.offset >= 0 && pos.offset <= doc.block(i).unwrap().extent())
+    guard doc.index_of(pos.text) is Some(_) else { fail("no such block") }
+    let extent = doc.text(pos.text).map_or(1, text => text.length())
+    assert_true(pos.offset >= 0 && pos.offset <= extent)
   }
   match doc.selection() {
     Atom(id) => assert_true(doc.index_of(id) is Some(_))
@@ -825,6 +898,16 @@ fn put_in(
     }
   }
   now
+}
+
+///|
+/// Where the line breaks between the texts are, once they are joined, counted in characters.
+fn ends_of(lines : Array[String]) -> Array[Int32] {
+  let mut at = -1
+  lines.map(line => {
+    at += line.iter().count() + 1
+    at
+  })
 }
 
 ///|
@@ -909,6 +992,15 @@ fn FakeWindow::check_ranged(
       }
     }
   }
+  // A table goes as a whole, with what was written in it since.
+  if !texts_of(self.editor.doc).any(id => self.editor.doc.cell(id) is Some(_)) &&
+    named.range.any(c => c == '\u{FFFC}' || self.in_cells.contains(c)) {
+    for i, c in all {
+      if self.in_cells.contains(c) {
+        out[i] = ()
+      }
+    }
+  }
   if is_unsure {
     for i, c in all {
       if is_tracked(c) && !out.contains(i) && !named.range.contains(c) {
@@ -917,6 +1009,30 @@ fn FakeWindow::check_ranged(
     }
     self.count("unsure")
     return
+  }
+  // A cell is not edited together with a text outside of it.
+  let doc = self.editor.doc
+  if now == was && !out.is_empty() {
+    let names = texts_of(doc)
+    let is_cell = (line : Int32) => doc.cell(names[line]) is Some(_)
+    // It is not known where the others are.
+    let is_open = names.iter().any(id => doc.cell(id) is Some(_)) &&
+      named.range.iter().any(c => !is_tracked(c))
+    let mut line = 0
+    let hit : Map[Int32, Unit] = Map([])
+    for i, c in all {
+      if out.contains(i) {
+        hit[line] = ()
+      }
+      // A line break in a text counts as well, so the lines are counted by their lengths.
+      if c == '\n' && i == ends_of(was)[line] {
+        line += 1
+      }
+    }
+    if is_open || (hit.length() > 1 && hit.keys().any(is_cell)) {
+      self.count("refused")
+      return
+    }
   }
   // Without a place for the text, the others have to be as they were.
   let is_loose = is_loose || at is None
@@ -979,6 +1095,15 @@ fn FakeWindow::deliver(self : FakeWindow, packet : Packet) -> Unit raise {
   let { driver, doc, .. } = editor
   let was = lines_of(doc)
   let open = open_range(doc)
+  let place = match doc.selection() {
+    Range(a, b) if doc.cell(a.text) is Some(_) =>
+      if a.text == b.text {
+        "in a cell"
+      } else {
+        "over cells"
+      }
+    _ => "elsewhere"
+  }
   let repeated = packet.seq > 0UL &&
     packet.seq <= self.seen.get(packet.session).unwrap_or(0UL)
   let valid = packet.session == driver.ime_session() && !repeated
@@ -1017,7 +1142,10 @@ fn FakeWindow::deliver(self : FakeWindow, packet : Packet) -> Unit raise {
   }
   match packet.check {
     Free => ()
-    Typed(text) => self.check_typed(was, now, text, open)
+    Typed(text) => {
+      self.check_typed(was, now, text, open)
+      self.count(place)
+    }
     Ranged(text, named) => self.check_ranged(was, now, text, named)
   }
 }
@@ -1097,8 +1225,15 @@ fn play_seed(
   turns : Int32,
   logs~ : Bool,
 ) -> Map[String, Int32] raise {
+  let text = "㐀㐁㐂\n\n- 㐃㐄\n\n```\n㐅㐆\n```\n\n㐇"
+  // Every other document has a table too.
+  let table = if seed % 2UL == 0UL {
+    "\n\n| 㐈㐉 |\n| --- |\n| 㐊 |\n| 㐋㐌 |\n\n㐍"
+  } else {
+    ""
+  }
   let editor = RichEditor::fixture(
-    @richdoc.read_markdown("㐀㐁㐂\n\n- 㐃㐄\n\n```\n㐅㐆\n```\n\n㐇").document,
+    @richdoc.read_markdown("\{text}\{table}").document,
   )
   let window = FakeWindow(editor, seed, logs~)
   try {
@@ -1144,7 +1279,8 @@ test "a window whose edits come late, twice or from an old session" {
   let counts = play_window(1UL, runs, 120)
   for
     what in [
-      "typed", "ranged", "placed", "deleted", "same", "written", "dropped", "at rest",
+      "typed", "in a cell", "ranged", "placed", "deleted", "same", "written", "dropped",
+      "at rest",
     ] {
     assert_true(counts.get(what).unwrap_or(0) > least, msg="too few \{what}")
   }

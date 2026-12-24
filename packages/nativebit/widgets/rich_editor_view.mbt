@@ -163,6 +163,10 @@ pub fn Ui::rich_editor(
   }
   let focused = driver.watch_focus(field)
   let { layer, .. } = editor
+  let has_tables = sc.memo(() => {
+    editor.rev.get() |> ignore
+    !layer.spans.is_empty()
+  })
   let rows : RichRows = {
     ui: self,
     scope: sc,
@@ -176,6 +180,7 @@ pub fn Ui::rich_editor(
     cells: Map([]),
     leaves: Map([]),
     grids: Map([]),
+    has_tables: () => has_tables.get(),
     sources: Map([]),
     over_link: () => false,
   }

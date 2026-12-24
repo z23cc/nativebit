@@ -9,7 +9,7 @@ fn RichEditor::draw(self : RichEditor) -> String {
     [(first, from, "‹"), (last, to, "›")]
   }
   if doc.composition() is Some((a, b)) {
-    let i = doc.index_of(a.text).unwrap()
+    let i = texts_of(doc).search(a.text).unwrap()
     marks.insert(0, (i, a.offset, "["))
     marks.push((i, b.offset, "]"))
   }

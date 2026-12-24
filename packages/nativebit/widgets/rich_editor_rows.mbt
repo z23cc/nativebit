@@ -16,6 +16,7 @@ priv struct RichRows {
   leaves : Map[UInt64, @engine.StableId]
   /// The tables that had nodes.
   grids : Map[UInt64, RichGrid]
+  has_tables : () -> Bool
   /// What `image` said for each `url`.
   sources : Map[String, @signal.ImageSource?]
   /// Whether a click where the pointer is opens a link.
@@ -260,10 +261,15 @@ fn RichRows::row(
       self.cells.remove(key)
     }
   })
-  if first.body is Row(_) {
-    // The outline of the table has the row and its cells.
-    ui.driver.set_ax_role(parent, Some(Group)) |> ignore
-  }
+  sc.effect(() => {
+    // The outline of a table has its rows, and among them a row of the list has no number to tell.
+    let role : @signal.AxRole? = if (self.has_tables)() {
+      Some(Group)
+    } else {
+      None
+    }
+    ui.driver.set_ax_role(parent, role) |> ignore
+  })
   let line = ui.add_box(sc, parent, 0UL, layout={
     ..column_layout(),
     direction: Row,

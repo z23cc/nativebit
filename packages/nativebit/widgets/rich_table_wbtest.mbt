@@ -80,24 +80,6 @@ fn keys_of(doc : @richdoc.Editor) -> Array[UInt64] {
 }
 
 ///|
-fn texts_of(doc : @richdoc.Editor) -> Array[UInt64] {
-  let out = []
-  for i in 0..<doc.count() {
-    let block = doc.block(i).unwrap()
-    if block.body is Table(table) {
-      for r in 0..<table.rows.length() {
-        for c in 0..<table.columns.length() {
-          out.push(table.cell(r, c))
-        }
-      }
-    } else {
-      out.push(block.id)
-    }
-  }
-  out
-}
-
-///|
 /// One change of any kind at any place.
 fn any_change(doc : @richdoc.Editor, rand : @random.Rand) -> @richdoc.Update? {
   let texts = texts_of(doc)
@@ -340,6 +322,74 @@ test "a drag selects text in a cell, cells, and the table once it leaves it" {
 }
 
 ///|
+test "the list for blocks puts a table in, and in a cell it has what is possible there" {
+  let page = menu_page("")
+  let { editor, .. } = page
+  let enter = () => {
+    page.press(@engine.vk_return, @engine.sel_insert_newline, false)
+  }
+  page.click((0, 0))
+  page.type_each("/tab")
+  assert_eq(page.listed(), "Insert: Table*")
+  enter()
+  assert_eq(editor.spot(), "0,0|0")
+  // Enter is a line break there, and a mention is as good as elsewhere.
+  page.type_each("a")
+  enter()
+  page.type_each("b /")
+  // Only what can be done with the whole table.
+  assert_eq(
+    page.listed(),
+    "Insert: Bulleted list* Numbered list To-do list Quote",
+  )
+  page.keys([@engine.sel_delete_backward])
+  page.type_each("@bo")
+  assert_eq(page.listed(), "People: Bob*")
+  enter()
+  guard editor.doc.text(editor.in_table(0, 0, 0).text) is Some(text) else {
+    fail("no cell")
+  }
+  assert_eq(text.plain_text(), "a\nb Bob")
+}
+
+///|
+test "what is composed in a cell stays there, and typing over cells is one step" {
+  let page = RichPage("ab\n\n\{grid_text(3, 2)}")
+  let { editor, .. } = page
+  page.click((3, 4))
+  assert_eq(editor.spot(), "1,0|4")
+  editor.host([SetMarkedText(-1, 0, 2, 0, "ni", [])])
+  page.frame()
+  let caret = editor.view.unwrap().caret().unwrap()
+  assert_eq((caret.text, caret.edit.marked_start), (page.node(3), 4))
+  editor.host([InsertText(-1, 0, "你")])
+  page.frame()
+  assert_eq(editor.spot(), "1,0|5")
+  let was = editor.document()
+  editor.select(editor.in_table(1, 0, 0), editor.in_table(2, 1, 0)) |> ignore
+  page.frame()
+  page.type_text("x")
+  assert_eq(lines_of(editor.doc), ["ab", "r0c0", "r0c1", "x", "", "", ""])
+  assert_true(editor.undo())
+  assert_eq(editor.document(), was)
+}
+
+///|
+test "a caret in a cell of a right-to-left page goes by what is seen" {
+  let page = RichPage("ab\n\n\{grid_text(3, 3)}")
+  page.driver.bind_direction(page.field.scope(), () => Rtl)
+  page.frame()
+  let { editor, .. } = page
+  let at = page.lefts(0)[0].1
+  assert_true(page.lefts(1)[0].1 < at)
+  page.click((4, 1))
+  let left = @engine.sel_move_left_and_modify_selection
+  editor.select(editor.in_table(1, 0, 0), editor.in_table(1, 1, 0)) |> ignore
+  page.keys([left])
+  assert_eq(editor.spot(), "[1,0 1,2]")
+}
+
+///|
 /// The nodes that an assistive technology has: the role of each, that of its parent, its two numbers,
 /// its label and its height.
 fn RichPage::told(
@@ -385,6 +435,9 @@ test "a screen reader has the table with its rows and cells, wherever it is scro
   for _ in 0..<10 {
     let nodes = page.told()
     let of = (role : Int32) => nodes.filter(node => node.0 == role)
+    // No row of the list, which would count those of the table, and no box without a meaning.
+    assert_eq(of(7).length(), 0)
+    assert_true(of(1).length() < 5)
     assert_eq(of(table).map(node => node.2), [(40, 3)])
     let rows = of(row)
     assert_true(rows.length() > 4)

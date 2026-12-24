@@ -486,6 +486,8 @@ pub(all) struct AcceptedHitEntry {
   text_origin_x : Float
   text_origin_y : Float
   inner_clip : @nativebit.Rect
+  layout_rect : @nativebit.Rect
+  map : Affine2D
 }
 
 #derive(Eq, @debug.Debug)
@@ -1233,7 +1235,7 @@ pub fn Scene::accepted_hits_rebuilds(Self) -> UInt32
 pub fn Scene::accepted_keymap_node_count(Self) -> Int32
 pub fn Scene::accepted_keymap_rebuilds(Self) -> UInt32
 pub fn Scene::accepted_layer_view(Self) -> (Array[(StableId, Int32, UInt32, Int32, Int32)], Int32)
-pub fn Scene::accepted_map(Self, StableId) -> Affine2D
+pub fn Scene::accepted_node(Self, StableId) -> ShownNode?
 pub fn Scene::accepted_text_origin(Self, StableId) -> (Float, Float)?
 pub fn Scene::accepted_text_point(Self, StableId, Float, Float) -> (Float, Float)?
 pub fn Scene::action_ref(Self, StableId) -> (Int32, Int32)?
@@ -1505,6 +1507,14 @@ pub(all) struct ShapedParagraph {
   height_pt : Float
   lines : Array[ShapedLine]
 }
+
+pub struct ShownNode {
+  window_rect : @nativebit.Rect
+  window_clip : @nativebit.Rect
+  layout_rect : @nativebit.Rect
+  map : Affine2D
+}
+pub fn ShownNode::local_point(Self, Float, Float) -> (Float, Float)
 
 type SidecarEncoder
 pub fn SidecarEncoder::finish(Self) -> FixedArray[Byte]

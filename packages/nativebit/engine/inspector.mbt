@@ -118,7 +118,7 @@ fn Scene::collect_inspector_nodes_walk(
   has_stack : Bool,
   accepted_inert_floor : Int32,
   hit_by_pk : Map[UInt64, AcceptedHitEntry],
-  extra_pres_opt : Map[UInt64, @nb.Rect]?,
+  extra_pres_opt : Map[UInt64, ShownNode]?,
   rclip_of_opt : Map[UInt64, UInt32]?,
   spring_counts : Map[UInt64, Int32],
   out : Array[InspectorNode],
@@ -141,7 +141,7 @@ fn Scene::collect_inspector_nodes_walk(
       let pr = match extra_pres_opt {
         Some(m) =>
           match m.get(pk) {
-            Some(r) => r
+            Some(r) => r.window_rect
             None => layout_rect
           }
         None => layout_rect
@@ -258,7 +258,7 @@ pub fn Scene::capture_inspector_report(
   let mut accepted_inert_floor = 0
   let mut layer_count = 0
   let mut negotiated_caps = 0U
-  let mut extra_pres_opt : Map[UInt64, @nb.Rect]? = None
+  let mut extra_pres_opt : Map[UInt64, ShownNode]? = None
   let mut rclip_of_opt : Map[UInt64, UInt32]? = None
   let rclip_floats : Array[Float] = []
   let spring_counts : Map[UInt64, Int32] = Map([])
@@ -271,7 +271,7 @@ pub fn Scene::capture_inspector_report(
       layer_count = scold.accepted_layers.length()
       match scold.springs {
         Some(st) => {
-          extra_pres_opt = Some(st.accepted_extra_presented_rects)
+          extra_pres_opt = Some(st.accepted_extra)
           active_spring_count = st.channels.length()
           for ch in st.channels {
             let pk = pack_stable_id(ch.id)
@@ -399,7 +399,7 @@ fn Scene::collect_ax_scene_nodes_walk(
   has_stack : Bool,
   accepted_inert_floor : Int32,
   hit_by_pk : Map[UInt64, AcceptedHitEntry],
-  extra_pres_opt : Map[UInt64, @nb.Rect]?,
+  extra_pres_opt : Map[UInt64, ShownNode]?,
   out : Array[AxSceneNode],
 ) -> Unit {
   if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
@@ -420,7 +420,7 @@ fn Scene::collect_ax_scene_nodes_walk(
       match extra_pres_opt {
         Some(m) =>
           match m.get(pk) {
-            Some(r) => r
+            Some(r) => r.window_rect
             None => layout_rect
           }
         None => layout_rect
@@ -462,13 +462,13 @@ pub fn Scene::collect_ax_scene_nodes(self : Scene) -> Array[AxSceneNode] {
   }
   let mut has_stack = false
   let mut accepted_inert_floor = 0
-  let mut extra_pres_opt : Map[UInt64, @nb.Rect]? = None
+  let mut extra_pres_opt : Map[UInt64, ShownNode]? = None
   match self.cold {
     Some(scold) => {
       has_stack = scold.has_layer_stack
       accepted_inert_floor = scold.accepted_inert_floor
       match scold.springs {
-        Some(st) => extra_pres_opt = Some(st.accepted_extra_presented_rects)
+        Some(st) => extra_pres_opt = Some(st.accepted_extra)
         None => ()
       }
     }

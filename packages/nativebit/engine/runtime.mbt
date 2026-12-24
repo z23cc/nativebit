@@ -562,6 +562,8 @@ fn Scene::publish_node_snapshot(
     text_origin_x: text_ox,
     text_origin_y: text_oy,
     inner_clip: child_clip,
+    layout_rect: node_rect,
+    map: laid_out,
   })
   if child_clip.is_empty() {
     return

@@ -350,7 +350,7 @@ pub fn Scene::refresh_hover_presented(self : Scene) -> Bool {
 
 ///|
 /// Read-only query returning the frozen `Accepted` presented rectangle for `id`.
-/// Strictly reads frozen `accepted_hits` / `accepted_extra_presented_rects` (never live `rects` or
+/// Strictly reads frozen `accepted_hits` / `accepted_extra` (never live `rects` or
 /// scroll, so a same-generation rejected relayout / `Retry` can never leak candidate geometry).
 pub fn Scene::presented_rect(self : Scene, id : StableId) -> @nb.Rect? {
   if !id.is_present() {
@@ -364,7 +364,8 @@ pub fn Scene::presented_rect(self : Scene, id : StableId) -> @nb.Rect? {
   match self.cold {
     Some(scold) =>
       match scold.springs {
-        Some(st) => st.accepted_extra_presented_rects.get(pack_stable_id(id))
+        Some(st) =>
+          st.accepted_extra.get(pack_stable_id(id)).map(n => n.window_rect)
         None => None
       }
     None => None

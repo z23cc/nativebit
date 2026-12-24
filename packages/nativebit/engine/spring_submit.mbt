@@ -89,9 +89,6 @@ fn Scene::publish_node_snapshot_presented(
     Some(lxf) => compose_node_affine(parent_m, abs_x_d, abs_y_d, w_d, h_d, lxf)
     None => parent_m
   }
-  if st_opt is Some(st) && !m.is_identity() {
-    st.accepted_maps[self.slot_pack(slot)] = m
-  }
   let (px, py, pw, ph) = m.map_rect_d(abs_x_d, abs_y_d, w_d, h_d)
   let node_rect = @nb.Rect::new(
     Float::from_double(px),
@@ -196,6 +193,12 @@ fn Scene::publish_node_snapshot_presented(
     text_origin_x: text_ox,
     text_origin_y: text_oy,
     inner_clip: child_clip,
+    layout_rect: if m.is_identity() {
+      node_rect
+    } else {
+      laid_out_rect(abs_x_d, abs_y_d, r)
+    },
+    map: m,
   })
   if child_clip.is_empty() {
     return
@@ -210,45 +213,26 @@ fn Scene::publish_node_snapshot_presented(
 }
 
 ///|
-fn Scene::freeze_extra_presented_rect(
-  self : Scene,
-  st : SpringState,
-  id : StableId,
-  vp : @nb.Rect,
-) -> @nb.Rect? {
-  if !self.is_valid(id) {
-    return None
+/// `id` as the frame accepted just now shows it, kept for later when no hit entry does.
+fn Scene::freeze_shown(self : Scene, id : StableId, vp : @nb.Rect) -> ShownNode {
+  guard self.cold is Some({ springs: Some(st), .. }) else {
+    return self.shown_in(id.idx, Laid, vp)
   }
   let pk = pack_stable_id(id)
-  if st.accepted_extra_presented_rects.get(pk) is Some(r) {
-    return Some(r)
+  match st.accepted_extra.get(pk) {
+    Some(n) => n
+    None => {
+      let n = self.shown_in(id.idx, Frame(st.accepted_local_xforms), vp)
+      st.accepted_extra[pk] = n
+      n
+    }
   }
-  let (ox, oy, m, _) = self.compose_chain_for_slot(
-    id.idx,
-    Some(st.accepted_local_xforms),
-    vp,
-  )
-  let lr = self.rects[id.idx]
-  let (px, py, pw, ph) = m.map_rect_d(
-    ox,
-    oy,
-    lr.w.to_double(),
-    lr.h.to_double(),
-  )
-  let pr = @nb.Rect::new(
-    Float::from_double(px),
-    Float::from_double(py),
-    Float::from_double(pw),
-    Float::from_double(ph),
-  )
-  st.accepted_extra_presented_rects[pk] = pr
-  Some(pr)
 }
 
 ///|
 /// Single-pass `on_submit_result` for `element::Runtime` (`docs/phase2-p210-spring-spec.md` §5.1 step 8):
 /// - On `Accepted`: commits springs, publishes final layer-filtered & transformed `accepted_hits` /
-///   `accepted_layers` / `accepted_extra_presented_rects` ONCE, then calls `refresh_hover_presented` ONCE.
+///   `accepted_layers` / `accepted_extra` ONCE, then calls `refresh_hover_presented` ONCE.
 /// - On `Retry` / `NeedFull` / `NeedReshape`: preserves `TerminalAwaitingAccept`, `t0_ns`, and
 ///   `accepted_local_xforms`, delegating dirty/reshape handling cleanly.
 pub fn Scene::on_submit_result_presented(
@@ -306,19 +290,12 @@ pub fn Scene::on_submit_result_presented(
   }
 
   match st_opt {
-    Some(st) => {
-      st.accepted_extra_presented_rects.clear()
-      st.accepted_maps.clear()
-    }
+    Some(st) => st.accepted_extra.clear()
     None => ()
   }
   if scold.has_layer_stack && self.is_valid(self.root) {
     scold.accepted_layers.clear()
     scold.accepted_inert_floor = scold.inert_floor
-    let xforms_opt = match st_opt {
-      Some(st) => Some(st.accepted_local_xforms)
-      None => None
-    }
     for li = 0; li < scold.layers.length(); li = li + 1 {
       let layer = scold.layers[li]
       if !self.is_valid(layer.id) {
@@ -349,66 +326,10 @@ pub fn Scene::on_submit_result_presented(
       } else {
         StableId::invalid()
       }
-      let (anc_log_r, has_anc_log) = self.clipped_logical_anchor_rect(layer, vp)
-      let mut anchor_pres = @nb.Rect::zero()
-      let mut has_anchor_pres = false
-      if layer.has_anchor_rect && layer.anchor.anchor_key != 0UL {
-        let aid = self.find_unique_by_key(layer.anchor.anchor_key)
-        if self.is_valid(aid) {
-          match st_opt {
-            Some(st) => {
-              let _ = self.freeze_extra_presented_rect(st, aid, vp)
-              let (aox, aoy, am, a_anc_clip) = self.compose_chain_for_slot(
-                aid.idx,
-                Some(st.accepted_local_xforms),
-                vp,
-              )
-              let alr = self.rects[aid.idx]
-              let (apx, apy, apw, aph) = am.map_rect_d(
-                aox,
-                aoy,
-                alr.w.to_double(),
-                alr.h.to_double(),
-              )
-              let ap_raw = @nb.Rect::new(
-                Float::from_double(apx),
-                Float::from_double(apy),
-                Float::from_double(apw),
-                Float::from_double(aph),
-              )
-              match ap_raw.intersect(a_anc_clip) {
-                Some(cr) if cr.w > 0.0 && cr.h > 0.0 => {
-                  anchor_pres = cr
-                  has_anchor_pres = true
-                }
-                _ => ()
-              }
-            }
-            None => ()
-          }
-        }
-      }
       // Also freeze ancestor-clipped presented rect of layer wrapper itself (for empty-hit fallback)
-      let layer_pres_raw = match xforms_opt {
-        Some(_) => {
-          let (ox, oy, m, _) = self.compose_chain_for_slot(
-            layer.id.idx,
-            xforms_opt,
-            vp,
-          )
-          let (px, py, pw, ph) = m.map_rect_d(
-            ox,
-            oy,
-            r.w.to_double(),
-            r.h.to_double(),
-          )
-          @nb.Rect::new(
-            Float::from_double(px),
-            Float::from_double(py),
-            Float::from_double(pw),
-            Float::from_double(ph),
-          )
-        }
+      let layer_pres_raw = match st_opt {
+        Some(st) =>
+          self.shown_in(layer.id.idx, Frame(st.accepted_local_xforms), vp).window_rect
         None => lrect
       }
       let layer_pres = match layer_pres_raw.intersect(vp) {
@@ -422,10 +343,7 @@ pub fn Scene::on_submit_result_presented(
         logical_parent_layer: layer.logical_parent_layer,
         rect: layer_pres,
         anchor_id,
-        anchor_rect: anc_log_r,
-        has_anchor_rect: has_anc_log,
-        anchor_presented_rect: anchor_pres,
-        has_anchor_presented: has_anchor_pres,
+        anchor_region: self.anchor_region(layer, vp),
         clipped_regions,
         clipped_region_ids,
         action_scope: layer.action_scope,
@@ -444,13 +362,8 @@ pub fn Scene::on_submit_result_presented(
   }
 
   // Freeze focused_node presented rect even if clipped outside viewport (for audit #4 & presented_rect).
-  if self.focused_node.is_present() {
-    match st_opt {
-      Some(st) => {
-        let _ = self.freeze_extra_presented_rect(st, self.focused_node, vp)
-      }
-      None => ()
-    }
+  if st_opt is Some(_) && self.is_valid(self.focused_node) {
+    self.freeze_shown(self.focused_node, vp) |> ignore
   }
 
   let _ = self.refresh_hover_presented()

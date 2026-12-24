@@ -134,24 +134,15 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
         self.pointer_ok(id) else {
         return None
       }
-      // The rect the accepted frame showed (rule G2); a node staged but never accepted falls
-      // back to its layout now.
-      let published = match self.publish {
-        Some(p) => (p.rect)(id)
-        None => None
-      }
-      let rect = match published {
-        Some(r) => r
-        None => self.scene.abs_rect(id).unwrap_or(@nb.Rect::zero())
-      }
-      let map = self.scene.accepted_map(id)
-      let (start_x, start_y) = map.unmap_point(x, y)
+      // As the accepted frame showed it (rule G2).
+      guard self.scene.accepted_node(id) is Some(at) else { return None }
+      let (start_x, start_y) = at.map.unmap_point(x, y)
       Some({
         id,
-        map,
+        map: at.map,
         start_x,
         start_y,
-        rect,
+        rect: at.layout_rect,
         record: self.record_around(id),
         last_x: start_x,
         last_y: start_y,
@@ -235,7 +226,6 @@ pub fn SceneDriver::on_drag(
     })
   }
   hook.handlers[key] = handler
-  self.publish_hook().publish_rect(node)
   true
 }
 
@@ -295,13 +285,9 @@ pub fn SceneDriver::track_drag_bounds(
   guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
     return () => None
   }
-  let hook = self.publish_hook()
-  hook.publish_rect(node)
   () => {
     if node.is_alive() && self.pointer_ok(node.id()) {
-      (hook.rect)(node.id()).map(r => {
-        self.scene.accepted_map(node.id()).map_rect(r)
-      })
+      self.scene.accepted_node(node.id()).map(at => at.window_rect)
     } else {
       None
     }

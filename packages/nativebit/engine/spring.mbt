@@ -446,6 +446,10 @@ pub fn Affine2D::identity() -> Affine2D {
 }
 
 ///|
+/// What everything without a transform around it is mapped by.
+let laid_out : Affine2D = Affine2D::identity()
+
+///|
 pub fn Affine2D::is_identity(self : Affine2D) -> Bool {
   self.tx == 0.0 &&
   self.ty == 0.0 &&

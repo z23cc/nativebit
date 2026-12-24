@@ -1,9 +1,58 @@
 ///|
 /// Zoomed subtrees and where transforms put a node in the window.
 ///
-/// There are two frames to ask. `accepted_map` is what the person sees and points at, frozen with
-/// the hit table. `window_rect` is where the transforms written now put a node once its springs
-/// have settled, for what is about to be placed or loaded.
+/// There are two frames to ask, and each answers for a node as a whole. `accepted_node` is what the
+/// person sees and points at, and so what a pointer is compared with. `window_rect` is where a node
+/// will be once its springs have settled, for what is about to be placed or loaded.
+
+///|
+/// A node as one frame shows it.
+pub struct ShownNode {
+  /// Its box in the window, and what the clips around it leave of the window.
+  window_rect : @nb.Rect
+  window_clip : @nb.Rect
+  /// Its box in the coordinates it was laid out in, and how those became the window's.
+  layout_rect : @nb.Rect
+  map : Affine2D
+}
+
+///|
+/// The window point `(x, y)` from the node's top left corner, in the node's own points.
+pub fn ShownNode::local_point(
+  self : ShownNode,
+  x : Float,
+  y : Float,
+) -> (Float, Float) {
+  (
+    (x - self.window_rect.x) / Float::from_double(self.map.sx),
+    (y - self.window_rect.y) / Float::from_double(self.map.sy),
+  )
+}
+
+///|
+/// The transforms a node's place is worked out with.
+priv enum FrameXforms {
+  /// None: as laid out.
+  Laid
+  /// Those a frame was, or is about to be, drawn with.
+  Frame(Map[UInt64, TransformStyle])
+  /// Those the springs are going to, state deltas included.
+  Settled(SpringState)
+}
+
+///|
+fn Scene::xform_in(
+  self : Scene,
+  frame : FrameXforms,
+  slot : Int32,
+) -> TransformStyle? {
+  match frame {
+    Laid => None
+    Frame(xforms) => xforms.get(self.slot_pack(slot))
+    Settled(st) =>
+      Some(self.effective_logical_xform(st, slot, self.slot_pack(slot)))
+  }
+}
 
 ///|
 /// Draws `id` and all of its subtree `scale` times as large, text included, its top left corner
@@ -44,16 +93,37 @@ fn Scene::is_zoomed(self : Scene, slot : Int32) -> Bool {
 }
 
 ///|
-/// How the accepted frame mapped the layout points of `id` to the window, every transform around
-/// it included.
-pub fn Scene::accepted_map(self : Scene, id : StableId) -> Affine2D {
-  match self.cold {
-    Some({ springs: Some(st), .. }) =>
-      st.accepted_maps
-      .get(pack_stable_id(id))
-      .unwrap_or_else(() => Affine2D::identity())
-    _ => Affine2D::identity()
+/// `id` as the last accepted frame shows it, `None` before there is one. A node that frame clipped
+/// away is worked out here from its transforms, so what was laid out or scrolled since counts.
+pub fn Scene::accepted_node(self : Scene, id : StableId) -> ShownNode? {
+  guard self.is_valid(id) && self.accepted_frame_id != 0U else { return None }
+  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
+    let e = self.accepted_hits[i]
+    if e.id == id {
+      return Some({
+        window_rect: e.rect,
+        window_clip: e.clip,
+        layout_rect: e.layout_rect,
+        map: e.map,
+      })
+    }
   }
+  let vp = @nb.Rect::new(
+    0.0,
+    0.0,
+    self.accepted_viewport_w_pt,
+    self.accepted_viewport_h_pt,
+  )
+  Some(
+    match self.cold {
+      Some({ springs: Some(st), .. }) =>
+        match st.accepted_extra.get(pack_stable_id(id)) {
+          Some(n) => n
+          None => self.shown_in(id.idx, Frame(st.accepted_local_xforms), vp)
+        }
+      _ => self.shown_in(id.idx, Laid, vp)
+    },
+  )
 }
 
 ///|
@@ -65,45 +135,50 @@ pub fn Scene::accepted_text_point(
   x : Float,
   y : Float,
 ) -> (Float, Float)? {
-  guard self.accepted_text_origin(id) is Some((ox, oy)) else { return None }
-  let zoom = Float::from_double(shape_zoom(self.accepted_map(id).text))
+  guard self.accepted_text_origin(id) is Some((ox, oy)) &&
+    self.accepted_node(id) is Some(n) else {
+    return None
+  }
+  let zoom = Float::from_double(shape_zoom(n.map.text))
   Some(((x - ox) / zoom, (y - oy) / zoom))
 }
 
 ///|
-/// Where `slot` is drawn once every spring has settled, and what the clips around it leave of
-/// the window `vp`.
-fn Scene::settled_rect(
-  self : Scene,
-  slot : Int32,
-  vp : @nb.Rect,
-) -> (@nb.Rect, @nb.Rect) {
-  let xforms = match self.cold {
-    Some({ springs: Some(st), .. }) => Some(st.base_xforms)
-    _ => None
-  }
-  self.shown_rect(slot, xforms, vp)
+fn laid_out_rect(x : Double, y : Double, r : LayoutRect) -> @nb.Rect {
+  @nb.Rect::new(Float::from_double(x), Float::from_double(y), r.w, r.h)
 }
 
 ///|
-fn Scene::shown_rect(
+fn Scene::shown_in(
   self : Scene,
   slot : Int32,
-  xforms : Map[UInt64, TransformStyle]?,
+  frame : FrameXforms,
   vp : @nb.Rect,
-) -> (@nb.Rect, @nb.Rect) {
-  let (x, y, m, clip) = self.compose_chain_for_slot(slot, xforms, vp)
+) -> ShownNode {
+  let (x, y, map, window_clip) = self.compose_chain_for_slot(slot, frame, vp)
   let r = self.rects[slot]
-  let (x, y, w, h) = m.map_rect_d(x, y, r.w.to_double(), r.h.to_double())
-  (
-    @nb.Rect::new(
-      Float::from_double(x),
-      Float::from_double(y),
-      Float::from_double(w),
-      Float::from_double(h),
+  let (wx, wy, ww, wh) = map.map_rect_d(x, y, r.w.to_double(), r.h.to_double())
+  {
+    window_rect: @nb.Rect::new(
+      Float::from_double(wx),
+      Float::from_double(wy),
+      Float::from_double(ww),
+      Float::from_double(wh),
     ),
-    clip,
-  )
+    window_clip,
+    layout_rect: laid_out_rect(x, y, r),
+    map,
+  }
+}
+
+///|
+/// `slot` once every spring has settled.
+fn Scene::settled(self : Scene, slot : Int32, vp : @nb.Rect) -> ShownNode {
+  let frame : FrameXforms = match self.cold {
+    Some({ springs: Some(st), .. }) => Settled(st)
+    _ => Laid
+  }
+  self.shown_in(slot, frame, vp)
 }
 
 ///|
@@ -111,5 +186,5 @@ fn Scene::shown_rect(
 /// transforms around it.
 pub fn Scene::window_rect(self : Scene, id : StableId) -> @nb.Rect? {
   guard self.is_valid(id) else { return None }
-  Some(self.settled_rect(id.idx, @nb.Rect::zero()).0)
+  Some(self.settled(id.idx, @nb.Rect::zero()).window_rect)
 }

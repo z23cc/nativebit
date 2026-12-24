@@ -83,8 +83,8 @@ fn SceneDriver::reveal_watch(
     caret = typed
     if focus_at is Some(n) && self.accepted >= n {
       focus_at = None
-      if self.shown_rect(now) is Some(r) &&
-        self.reveal_in(hook, now, r) &&
+      if self.scene.accepted_node(now) is Some(n) &&
+        self.reveal_in(hook, now, n.window_rect) &&
         caret_at is Some(_) {
         // The caret went along: where it is now is only in the next frame.
         caret_at = Some(self.accepted + 1)
@@ -121,34 +121,19 @@ fn SceneDriver::reveal_in(
   let mut r = from
   for at in around {
     guard hook.nodes.get(pack_id(at)) is Some(handler) &&
-      self.shown_rect(at) is Some(box) else {
+      self.scene.accepted_node(at) is Some(view) else {
       break
     }
-    let m = self.scene.accepted_map(at)
-    let sx = Float::from_double(m.sx)
-    let sy = Float::from_double(m.sy)
-    let to = handler(
-      @nb.Rect::new((r.x - box.x) / sx, (r.y - box.y) / sy, r.w / sx, r.h / sy),
-    )
+    let sx = Float::from_double(view.map.sx)
+    let sy = Float::from_double(view.map.sy)
+    let (x, y) = view.local_point(r.x, r.y)
+    let to = handler(@nb.Rect::new(x, y, r.w / sx, r.h / sy))
     r = @nb.Rect::new(
-      box.x + to.x * sx,
-      box.y + to.y * sy,
+      view.window_rect.x + to.x * sx,
+      view.window_rect.y + to.y * sy,
       to.w * sx,
       to.h * sy,
     )
   }
   (r.x - from.x).abs() > 0.01 || (r.y - from.y).abs() > 0.01
-}
-
-///|
-/// Where the accepted frame shows `id`. One that has no place of its own in that frame, a plain box
-/// without an extension installed, is where layout and transforms put it.
-fn SceneDriver::shown_rect(
-  self : SceneDriver,
-  id : @engine.StableId,
-) -> @nb.Rect? {
-  match self.scene.presented_rect(id) {
-    None => self.scene.window_rect(id)
-    r => r
-  }
 }

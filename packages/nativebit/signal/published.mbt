@@ -13,28 +13,25 @@ priv struct TextGeometry {
 
 ///|
 /// What one node showed in a frame (rule G1): its record key, for a data row bound with
-/// `bind_record_key`, its rect, for a drag node, and its text geometry, for a plain text field.
+/// `bind_record_key`, and its text geometry, for a plain text field.
 priv struct Published {
   key : UInt64?
-  rect : @nb.Rect?
   text_geom : TextGeometry?
 }
 
 ///|
 /// The frozen targets of rule G, including plain text fields. Each
-/// staged frame records the key and rect of every registered node; `Accepted` promotes that record
+/// staged frame records the key of every registered node; `Accepted` promotes that record
 /// to the published one, which `Retry` and the other results leave as it was, like the accepted
-/// hit table it goes with. Input found by the published hits reads its key and rect from here.
+/// hit table it goes with. Input found by the published hits reads its key from here.
 priv struct PublishHook {
   keys : Map[UInt64, () -> UInt64?]
-  rects : Map[UInt64, Bool]
   texts : Map[UInt64, Bool]
   /// Records the registered nodes for the frame being staged.
   stage : () -> Unit
   /// Makes the staged record the published one.
   promote : () -> Unit
   key : (@engine.StableId) -> UInt64?
-  rect : (@engine.StableId) -> @nb.Rect?
   text_geom : (@engine.StableId) -> TextGeometry?
 }
 
@@ -44,7 +41,6 @@ fn SceneDriver::publish_hook(self : SceneDriver) -> PublishHook {
     Some(h) => h
     None => {
       let keys : Map[UInt64, () -> UInt64?] = Map([])
-      let rects : Map[UInt64, Bool] = Map([])
       let texts : Map[UInt64, Bool] = Map([])
       let staged : Ref[Map[UInt64, Published]] = Ref(Map([]))
       let published : Ref[Map[UInt64, Published]] = Ref(Map([]))
@@ -53,11 +49,6 @@ fn SceneDriver::publish_hook(self : SceneDriver) -> PublishHook {
         let key = match keys.get(pk) {
           Some(f) => self.graph.untrack(f)
           None => None
-        }
-        let rect = if rects.contains(pk) {
-          self.scene.abs_rect(id)
-        } else {
-          None
         }
         let text_geom = if texts.contains(pk) {
           match self.fields.get(pk) {
@@ -85,21 +76,15 @@ fn SceneDriver::publish_hook(self : SceneDriver) -> PublishHook {
         } else {
           None
         }
-        { key, rect, text_geom, }
+        { key, text_geom, }
       }
       let h : PublishHook = {
         keys,
-        rects,
         texts,
         stage: () => {
           let next : Map[UInt64, Published] = Map([])
           for pk, _ in keys {
             next[pk] = record(pk)
-          }
-          for pk, _ in rects {
-            if !next.contains(pk) {
-              next[pk] = record(pk)
-            }
           }
           for pk, _ in texts {
             if !next.contains(pk) {
@@ -112,12 +97,6 @@ fn SceneDriver::publish_hook(self : SceneDriver) -> PublishHook {
         key: id => {
           match published.val.get(pack_id(id)) {
             Some(p) => p.key
-            None => None
-          }
-        },
-        rect: id => {
-          match published.val.get(pack_id(id)) {
-            Some(p) => p.rect
             None => None
           }
         },
@@ -143,16 +122,6 @@ fn PublishHook::publish_text(self : PublishHook, node : NodeHandle) -> Unit {
   if !self.texts.contains(pk) {
     self.texts[pk] = true
     node.scope().on_cleanup(() => self.texts.remove(pk))
-  }
-}
-
-///|
-/// Registers `node` for its rect to be published; the entry goes with the node's `Scope`.
-fn PublishHook::publish_rect(self : PublishHook, node : NodeHandle) -> Unit {
-  let pk = pack_id(node.id())
-  if !self.rects.contains(pk) {
-    self.rects[pk] = true
-    node.scope().on_cleanup(() => self.rects.remove(pk))
   }
 }
 

@@ -115,10 +115,8 @@ priv struct AcceptedLayerEntry {
   logical_parent_layer : Int32
   rect : @nb.Rect
   anchor_id : StableId
-  anchor_rect : @nb.Rect
-  has_anchor_rect : Bool
-  anchor_presented_rect : @nb.Rect
-  has_anchor_presented : Bool
+  /// Where that frame showed the anchor, as far as the clips around it let it.
+  anchor_region : @nb.Rect
   clipped_regions : Array[@nb.Rect]
   clipped_region_ids : Array[StableId]
   action_scope : Int32
@@ -845,7 +843,6 @@ pub fn Scene::republish_layer_hits(
     } else {
       StableId::invalid()
     }
-    let (anc_log_r, has_anc_log) = self.clipped_logical_anchor_rect(layer, vp)
     let layer_clipped = match lrect.intersect(vp) {
       Some(cr) => cr
       None => @nb.Rect::zero()
@@ -857,10 +854,7 @@ pub fn Scene::republish_layer_hits(
       logical_parent_layer: layer.logical_parent_layer,
       rect: layer_clipped,
       anchor_id,
-      anchor_rect: anc_log_r,
-      has_anchor_rect: has_anc_log,
-      anchor_presented_rect: @nb.Rect::zero(),
-      has_anchor_presented: false,
+      anchor_region: self.anchor_region(layer, vp),
       clipped_regions,
       clipped_region_ids,
       action_scope: layer.action_scope,
@@ -939,30 +933,24 @@ fn Scene::collect_layer_clipped_regions(
 }
 
 ///|
-/// Compute the ancestor-clipped visible rectangle an overlay anchor settles at so
-/// overflow-clipped invisible anchor portions never swallow outside-clicks.
-fn Scene::clipped_logical_anchor_rect(
+/// The part of an overlay's anchor that the frame accepted just now shows, empty when none of it:
+/// a press there is not one outside the overlay. An overlay is placed by where its anchor settles
+/// (`window_rect`), which is not where a pointer finds it meanwhile.
+fn Scene::anchor_region(
   self : Scene,
   layer : LiveLayerEntry,
   vp : @nb.Rect,
-) -> (@nb.Rect, Bool) {
-  if !layer.has_anchor_rect {
-    return (@nb.Rect::zero(), false)
+) -> @nb.Rect {
+  guard layer.has_anchor_rect else { return @nb.Rect::zero() }
+  let (r, clip) = if layer.anchor.anchor_key != 0UL &&
+    self.find_unique_by_key(layer.anchor.anchor_key) is id &&
+    self.is_valid(id) {
+    let n = self.freeze_shown(id, vp)
+    (n.window_rect, n.window_clip)
+  } else {
+    (layer.anchor_rect, vp)
   }
-  if layer.anchor.anchor_key != 0UL {
-    let aid = self.find_unique_by_key(layer.anchor.anchor_key)
-    if self.is_valid(aid) {
-      let (raw, anc_clip) = self.settled_rect(aid.idx, vp)
-      match raw.intersect(anc_clip) {
-        Some(cr) if cr.w > 0.0 && cr.h > 0.0 => return (cr, true)
-        _ => return (@nb.Rect::zero(), false)
-      }
-    }
-  }
-  match layer.anchor_rect.intersect(vp) {
-    Some(cr) if cr.w > 0.0 && cr.h > 0.0 => (cr, true)
-    _ => (@nb.Rect::zero(), false)
-  }
+  r.intersect(clip).unwrap_or(@nb.Rect::zero())
 }
 
 ///|
@@ -1006,7 +994,7 @@ pub fn Scene::has_accepted_popup_for(self : Scene, anchor : StableId) -> Bool {
 ///|
 /// Top-down outside-click check against frozen `accepted_layers`, cross-checked against live
 /// layer validity & `Exiting` state. Excludes the layer's exact accepted clipped union, any
-/// open logical descendant layer's accepted clipped union, and the layer's logical/presented anchor rect.
+/// open logical descendant layer's accepted clipped union, and the layer's anchor as that frame showed it.
 pub fn Scene::check_outside_click_accepted(
   self : Scene,
   x_pt : Float,
@@ -1054,22 +1042,12 @@ pub fn Scene::check_outside_click_accepted(
         return InsideOverlay
       }
     }
-    // Hit inside this layer's logical or presented anchor rect (honoring frozen rounded clips)?
-    let in_pres_anchor = al.has_anchor_presented &&
-      rect_contains_pt(al.anchor_presented_rect, x_pt, y_pt) &&
+    // Hit inside this layer's anchor (honoring frozen rounded clips)?
+    if rect_contains_pt(al.anchor_region, x_pt, y_pt) &&
       (
         !al.anchor_id.is_present() ||
         self.point_in_rclip_for_id(al.anchor_id, x_pt, y_pt)
-      )
-    let in_log_anchor = al.has_anchor_rect &&
-      rect_contains_pt(al.anchor_rect, x_pt, y_pt) &&
-      (if al.has_anchor_presented && al.anchor_rect != al.anchor_presented_rect {
-        true
-      } else {
-        !al.anchor_id.is_present() ||
-        self.point_in_rclip_for_id(al.anchor_id, x_pt, y_pt)
-      })
-    if in_log_anchor || in_pres_anchor {
+      ) {
       return InsideOverlay
     }
     // Outside! Check dismiss_outside first, then modal block.

@@ -259,7 +259,8 @@ pub fn Ui::sortable(
       if group.find(Some(id)) is Some(z) && (z.enabled)() {
         group.target.set(Some(id))
         if z.scroll is Some(s) &&
-          self.scene().window_rect(s.node.id()) is Some(v) {
+          self.scene().accepted_node(s.node.id()) is Some(at) {
+          let v = at.window_rect
           let speed = (n : Float, len : Float) => {
             if n < 18.0 {
               -9.0

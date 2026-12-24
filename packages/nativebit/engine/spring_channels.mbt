@@ -36,9 +36,7 @@ priv struct SpringState {
   candidate_paints : Map[UInt64, PaintProps]
   candidate_local_xforms : Map[UInt64, TransformStyle]
   accepted_local_xforms : Map[UInt64, TransformStyle]
-  /// How the accepted frame mapped each node that was not drawn as laid out.
-  accepted_maps : Map[UInt64, Affine2D]
-  accepted_extra_presented_rects : Map[UInt64, @nb.Rect]
+  accepted_extra : Map[UInt64, ShownNode]
   accepted_animating_xform_ids : Map[UInt64, Bool]
   submitted_terminal_keys : Array[(UInt64, Int32)]
 }
@@ -61,8 +59,7 @@ fn SpringState::new() -> SpringState {
     candidate_paints: Map([]),
     candidate_local_xforms: Map([]),
     accepted_local_xforms: Map([]),
-    accepted_maps: Map([]),
-    accepted_extra_presented_rects: Map([]),
+    accepted_extra: Map([]),
     accepted_animating_xform_ids: Map([]),
     submitted_terminal_keys: [],
   }

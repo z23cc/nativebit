@@ -27,15 +27,18 @@ pub fn Scene::in_view(
   }
   guard at == self.root.idx else { return false }
   let vp = @nb.Rect::new(0.0, 0.0, viewport_w, viewport_h)
-  let shows = (shown : (@nb.Rect, @nb.Rect)) => {
-    let (r, clip) = shown
-    r.w > 0.0 && r.h > 0.0 && r.intersect(clip) is Some(c) && !c.is_empty()
+  let shows = (n : ShownNode) => {
+    let r = n.window_rect
+    r.w > 0.0 &&
+    r.h > 0.0 &&
+    r.intersect(n.window_clip) is Some(c) &&
+    !c.is_empty()
   }
-  shows(self.settled_rect(id.idx, vp)) ||
+  shows(self.settled(id.idx, vp)) ||
   (
     self.cold is Some({ springs: Some(st), .. }) &&
     !st.channels.is_empty() &&
-    shows(self.shown_rect(id.idx, Some(st.candidate_local_xforms), vp))
+    shows(self.shown_in(id.idx, Frame(st.candidate_local_xforms), vp))
   )
 }
 

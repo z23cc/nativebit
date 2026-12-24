@@ -242,8 +242,8 @@ pub fn Scene::apply_scroll_ext(
   }
   let (dx_pt, dy_pt) = match hit_entry {
     Some(e) => {
-      let m = self.accepted_map(e.id)
-      (dx_pt / Float::from_double(m.sx), dy_pt / Float::from_double(m.sy))
+      let { sx, sy, .. } = e.map
+      (dx_pt / Float::from_double(sx), dy_pt / Float::from_double(sy))
     }
     None => (dx_pt, dy_pt)
   }

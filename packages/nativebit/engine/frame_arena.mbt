@@ -339,6 +339,9 @@ pub(all) struct AcceptedHitEntry {
   text_origin_x : Float
   text_origin_y : Float
   inner_clip : @nb.Rect
+  /// The node as it was laid out, and what put it at `rect`.
+  layout_rect : @nb.Rect
+  map : Affine2D
 }
 
 ///|

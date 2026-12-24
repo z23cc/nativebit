@@ -80,17 +80,16 @@ fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
   let mut last = 0UL
   let ask = (id : @engine.StableId, ev : WheelEvent) => {
     let took = Ref(false)
-    if nodes.get(pack_id(id)) is Some(handler) && self.pointer_ok(id) {
-      let m = scene.accepted_map(id)
-      let at = self.shown_rect(id).unwrap_or(@nb.Rect::zero())
-      let sx = Float::from_double(m.sx)
-      let sy = Float::from_double(m.sy)
+    if nodes.get(pack_id(id)) is Some(handler) &&
+      self.pointer_ok(id) &&
+      scene.accepted_node(id) is Some(at) {
+      let (x, y) = at.local_point(ev.x, ev.y)
       let ev = {
         ..ev,
-        x: (ev.x - at.x) / sx,
-        y: (ev.y - at.y) / sy,
-        dx: ev.dx / sx,
-        dy: ev.dy / sy,
+        x,
+        y,
+        dx: ev.dx / Float::from_double(at.map.sx),
+        dy: ev.dy / Float::from_double(at.map.sy),
       }
       self.invoke_app(() => took.val = handler(ev))
     }

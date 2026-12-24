@@ -425,14 +425,8 @@ pub fn SceneDriver::watch_pointer(
   self.watch_hit(node, None, (_, inside) => {
     if inside &&
       self.pointer_at is Some((x, y)) &&
-      self.shown_rect(node.id()) is Some(r) {
-      let m = self.scene.accepted_map(node.id())
-      Some(
-        (
-          (x - r.x) / Float::from_double(m.sx),
-          (y - r.y) / Float::from_double(m.sy),
-        ),
-      )
+      self.scene.accepted_node(node.id()) is Some(at) {
+      Some(at.local_point(x, y))
     } else {
       None
     }

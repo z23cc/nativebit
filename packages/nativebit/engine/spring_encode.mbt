@@ -363,7 +363,7 @@ fn Scene::encode_node_presented(
 fn Scene::compose_chain_for_slot(
   self : Scene,
   slot : Int32,
-  xforms : Map[UInt64, TransformStyle]?,
+  frame : FrameXforms,
   vp : @nb.Rect,
 ) -> (Double, Double, Affine2D, @nb.Rect) {
   let chain : Array[Int32] = []
@@ -387,7 +387,7 @@ fn Scene::compose_chain_for_slot(
     let oy = parent_oy + r.y.to_double()
     let w_d = r.w.to_double()
     let h_d = r.h.to_double()
-    m = match self.local_xform_from(xforms, s) {
+    m = match self.xform_in(frame, s) {
       Some(lxf) => compose_node_affine(m, ox, oy, w_d, h_d, lxf)
       None => m
     }
@@ -457,18 +457,9 @@ pub fn Scene::materialize_presented_caret(
     Some(lc) => lc
     None => return None
   }
-  let xforms_opt : Map[UInt64, TransformStyle]? = match self.cold {
-    Some(scold) =>
-      match scold.springs {
-        Some(st) =>
-          if st.candidate_local_xforms.is_empty() {
-            Option::None
-          } else {
-            Some(st.candidate_local_xforms)
-          }
-        Option::None => Option::None
-      }
-    Option::None => Option::None
+  let frame : FrameXforms = match self.cold {
+    Some({ springs: Some(st), .. }) => Frame(st.candidate_local_xforms)
+    _ => Laid
   }
   let vp = @nb.Rect::new(
     0.0,
@@ -476,9 +467,7 @@ pub fn Scene::materialize_presented_caret(
     max_f(0.0, @nb.sanitize_float(viewport_w_pt)),
     max_f(0.0, @nb.sanitize_float(viewport_h_pt)),
   )
-  let (ox, oy, m, anc_clip) = self.compose_chain_for_slot(
-    text_slot, xforms_opt, vp,
-  )
+  let (ox, oy, m, anc_clip) = self.compose_chain_for_slot(text_slot, frame, vp)
   let tst = self.layouts[text_slot]
   let tbw = max_f(0.0, @nb.sanitize_float(tst.border_width)).to_double()
   let tpad_l = max_f(0.0, @nb.sanitize_float(tst.pad_l)).to_double() + tbw

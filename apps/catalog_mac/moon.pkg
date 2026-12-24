@@ -2,6 +2,7 @@
 import {
   "moonbitlang/core/env",
   "z23cc/nativebit/platform/video",
+  "z23cc/nativebit/platform/services/spelling",
   "z23cc/nativebit_apps/catalog",
   "z23cc/nativebit/platform/macos" @mac,
 }

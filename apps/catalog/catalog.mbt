@@ -23,6 +23,7 @@ let breakpoint : Float = 640.0
 ///|
 /// What a page builder works with. `open` names an overlay that starts open.
 priv struct Demo {
+  spelling : @widgets.SpellPort
   video : @signal.MediaPort
   ui : @widgets.Ui
   open : String
@@ -94,6 +95,7 @@ fn pages() -> Array[Page] {
 ///|
 /// The catalog on a `RuntimeHost`, the app a desktop host runs.
 struct Catalog {
+  spelling : @widgets.SpellPort
   video : @signal.MediaPort
   host : @runtime_abi.RuntimeHost
   start : UInt64
@@ -108,6 +110,7 @@ struct Catalog {
 /// pickers page, `viewer` or `zoom` on the media page, `large` on the nodes page, and `selection` on
 /// the rich editor page.
 pub fn Catalog::load(
+  spelling? : (@signal.SceneDriver) -> @widgets.SpellPort,
   video~ : @signal.MediaPort = { base: Desktop("/"), open: (_, _, _) => None, },
   platform~ : String,
   width~ : Float = 960.0,
@@ -136,6 +139,7 @@ pub fn Catalog::load(
     None => all[0].id
   }
   let app : Catalog = {
+    spelling: spelling.map_or(sample_spelling, make => make(host.driver())),
     video,
     host,
     start,
@@ -210,6 +214,7 @@ fn Catalog::build(
     @words.for_language(() => self.start_open),
   )
   let demo : Demo = {
+    spelling: self.spelling,
     video: self.video,
     ui,
     open: self.start_open,

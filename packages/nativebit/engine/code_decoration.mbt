@@ -145,7 +145,11 @@ pub fn Scene::apply_code_decorations(
             let mut x = max_f(left, s.0)
             let right = min_f(left + clip.w, s.1)
             let base = ln.baseline_y_pt +
-              max_f(0.0, (ln.descent_pt - 2.0) * (0.5 : Float))
+              (if gutter {
+                max_f(0.0, (ln.descent_pt - 2.0) * (0.5 : Float))
+              } else {
+                min_f(ln.descent_pt, size * (0.23 : Float))
+              })
             let mut dy : Float = 0.0
             while x < right && waves > 0 {
               ov.marked_underlines.push({

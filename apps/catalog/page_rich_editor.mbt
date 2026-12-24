@@ -2,7 +2,7 @@
 let editor_text : String =
   #|# Release plan
   #|
-  #|The new editor goes out on **Thursday**. Ask in _#editor_ first, or read the
+  #|The editor pagge is ready for releese on **Thursday**. Ask in _#editor_ first, or read the
   #|[checklist](https://example.com/checklist). The flag is `rich_editor`, and ~~the old one~~ is gone.
   #|中文输入、粗体**加粗**和标点都在同一个段落里。
   #|
@@ -113,7 +113,7 @@ fn rich_editor_page(
           width=300,
           height=360,
           max_height=() => 460,
-          find_open=() => box().w >= 440,
+          find_open=() => d.open == "code" && box().w >= 440,
           size=() => (box().w, if box().w < 440 { 184 } else { 336 }),
         )
         |> ignore
@@ -147,6 +147,7 @@ fn rich_editor_page(
     "Select text to style or link it. Tab changes the level in a list.",
     body => {
       let editor = editor(editor_text)
+      ui.spellcheck_rich(sc, editor, d.spelling) |> ignore
       ui.rich_editor(
         sc,
         body,

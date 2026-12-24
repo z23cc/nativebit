@@ -21,9 +21,13 @@ fn inputs_page(
     sc,
     page,
     "Message",
-    "Write up to four lines before scrolling. Tab back to select all.",
+    "Right-click an underlined word for suggestions. Tab back to select all.",
     body => {
-      let draft = @signal.TextBuffer::new(sc, multiline=true)
+      let draft = @signal.TextBuffer::new(
+        sc,
+        initial="The pagge is ready for releese.",
+        multiline=true,
+      )
       draft.select_all_on_focus()
       let field = ui.text_input(
         sc,
@@ -34,6 +38,7 @@ fn inputs_page(
         show_label=false,
         layout=l => l.with_w(Pct(100.0)),
       )
+      ui.spellcheck(field, demo.spelling) |> ignore
       ui.placeholder(sc, field, () => "Write a message…")
       ui.grow_lines(sc, field, min=2, max=4)
       let hint = sc.signal("Paste a PNG or files to attach them.")
@@ -475,4 +480,22 @@ fn inputs_page(
       |> ignore
     },
   )
+}
+
+///|
+/// A fixed pair for the Web and offscreen pictures. Never writes a dictionary.
+let sample_spelling : @widgets.SpellPort = {
+  check: (_, text, _, done) => {
+    let hits = []
+    for word in ["pagge", "releese"] {
+      if text.find(word) is Some(i) {
+        hits.push((i, i + word.length()))
+      }
+    }
+    done(hits)
+  },
+  suggest: (_, word, _, done) => {
+    done(if word == "pagge" { ["page", "pages"] } else { ["release"] })
+  },
+  learn: (_, _) => (),
 }

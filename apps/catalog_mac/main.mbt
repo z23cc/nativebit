@@ -5,6 +5,11 @@ fn main {
   let run = () => {
     let app = @catalog.Catalog::load(
       platform="macos",
+      spelling?=if @env.args().get(1) == Some("--nb-snapshot") {
+        None
+      } else {
+        Some(@spelling.desktop)
+      },
       video=@video.native_video(),
       width=960,
       height=720,

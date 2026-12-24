@@ -18,6 +18,7 @@ fn app_words(page : Page) -> String raise {
     "«" + english + "»"
   })
   let demo : Demo = {
+    spelling: sample_spelling,
     ui,
     video: { base: Desktop("/"), open: (_, _, _) => None, },
     open: "zh-Hans",
@@ -289,7 +290,6 @@ test "only application text remains in Latin script across the catalog" {
       #|Shortcut input
       #|Copy attachment
       #|Find by initial
-      #|Write a message…
       #|All notifications
       #|At least 10 apart.
       #|Gain  8×
@@ -302,6 +302,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Click, then press the keys.
       #|Paste 123-456 into any cell.
       #|Delete removes the focused tag.
+      #|The pagge is ready for releese.
       #|A single date, weekends refused.
       #|Pick the first day, then the last.
       #|Type digits, or use the arrow keys.
@@ -311,7 +312,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Each step doubles the value. Use Up and Down.
       #|Open the list or focus the tree. Press B twice.
       #|Picked options are tags. Backspace removes the last.
-      #|Write up to four lines before scrolling. Tab back to select all.
+      #|Right-click an underlined word for suggestions. Tab back to select all.
       #|== pickers ==
       #|L
       #|M

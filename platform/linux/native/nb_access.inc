@@ -15,10 +15,12 @@ constexpr GtkAccessibleRole roles[]={
 #undef ROLE
 static_assert(std::size(roles)==NB_AX_ROLE_MAX_V7+1);
 
+struct Readable;
 struct Peer {
   uint64_t id;
   unsigned role;
   GtkWidget *children;
+  std::unique_ptr<Readable> text{};
 };
 
 Peer *peer(GtkWidget *widget) {
@@ -42,12 +44,17 @@ void Window::queueAction(GtkWidget *widget,uint32_t kind,const std::string &valu
   l.entries.emplace(token,std::move(p));
 }
 
+#include "nb_readable.h"
+
 GtkWidget *makePeer(Window *w,const NbAxNodeRecord &r) {
   bool press=r.flags&NB_AX_NODE_FLAG_PRESS;
-  auto widget=GTK_WIDGET(g_object_new(press ? GTK_TYPE_BUTTON : GTK_TYPE_FIXED,
-                                      "accessible-role",roles[r.role],nullptr));
+  auto type=press ? GTK_TYPE_BUTTON : nb_ax_role_is_text(r.role) ? nb_readable_get_type() :
+    r.role==NB_AX_ROLE_SLIDER || r.role==NB_AX_ROLE_SPIN_BUTTON || r.role==NB_AX_ROLE_PROGRESS_BAR
+    ? nb_range_get_type() : GTK_TYPE_FIXED;
+  auto widget=GTK_WIDGET(g_object_new(type,"accessible-role",roles[r.role],nullptr));
   auto p=new Peer{r.packed_id,r.role,press ? nullptr : widget};
   g_object_set_data_full(G_OBJECT(widget),"nb-peer",p,[](void *ptr) { delete static_cast<Peer *>(ptr); });
+  if (GTK_IS_ACCESSIBLE_TEXT(widget)) p->text=std::make_unique<Readable>();
   if (press) g_signal_connect(widget,"clicked",G_CALLBACK(+[](GtkWidget *self,Window *win) {
     win->queueAction(self,NB_AX_ACTION_PRESS);
   }),w);
@@ -68,6 +75,11 @@ void updatePeer(GtkWidget *widget,const AxNode &node) {
   gtk_widget_set_size_request(widget,int(std::clamp(r.w,1.f,65535.f)),int(std::clamp(r.h,1.f,65535.f)));
   gtk_accessible_update_property(a,GTK_ACCESSIBLE_PROPERTY_LABEL,node.label.c_str(),
                                  GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,node.hint.c_str(),-1);
+  if (peer(widget)->text) peer(widget)->text->update(widget,node);
+  if (GTK_IS_ACCESSIBLE_RANGE(widget)) readRange(a,node);
+  if (node.state.position>0 && node.state.size>0)
+    gtk_accessible_update_relation(a,GTK_ACCESSIBLE_RELATION_POS_IN_SET,node.state.position,
+                                   GTK_ACCESSIBLE_RELATION_SET_SIZE,node.state.size,-1);
   if (r.role==NB_AX_ROLE_HEADING || r.role==NB_AX_ROLE_TREE_ITEM)
     gtk_accessible_update_property(a,GTK_ACCESSIBLE_PROPERTY_LEVEL,r.row_index,-1);
   if (r.role==11 || r.role==13 || r.role==14 || r.role==43 || r.role==44 || r.role==26)
@@ -149,11 +161,11 @@ static void updateStatus(GDBusProxy *proxy,GVariant *,const char **,Window *w) {
 // GTK can have a context even without a client. Avoid building an idle tree
 // until the desktop enables accessibility, unless GTK_A11Y explicitly requests it.
 void Window::watchAccess() {
+  g_object_set_data(G_OBJECT(shell),"nb-window",this);
   if (!g_strcmp0(g_getenv("GTK_A11Y"),"atspi")) {
     axActive=true;
     return;
   }
-  g_object_set_data(G_OBJECT(shell),"nb-window",this);
   g_dbus_proxy_new_for_bus(G_BUS_TYPE_SESSION,G_DBUS_PROXY_FLAGS_NONE,nullptr,"org.a11y.Bus",
     "/org/a11y/bus","org.a11y.Status",nullptr,[](GObject *,GAsyncResult *r,void *data) {
       auto p=g_dbus_proxy_new_for_bus_finish(r,nullptr);

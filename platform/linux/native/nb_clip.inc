@@ -3,7 +3,7 @@ constexpr int clipLimit=64<<20;
 struct Clip {
   Units text;
   std::string html,png,paths;
-  bool partial=false;
+  bool partial=false, ready=false, complete=false;
 };
 thread_local Clip clip;
 thread_local unsigned version;
@@ -57,6 +57,7 @@ struct Paste {
     timer=g_timeout_add(4000,[](void *data) {
       auto p=static_cast<Paste *>(data);
       p->timer=0;
+      if (!p->preview && p->start==version) clip.complete=true;
       p->finish(false);
       return G_SOURCE_REMOVE;
     },this);
@@ -65,7 +66,11 @@ struct Paste {
   void finish(bool ok) {
     if (!owner) return;
     auto &l=owner->app->ledger;
-    if (ok && version==start) clip=std::move(result);
+    if (ok && version==start) {
+      result.ready=true;
+      result.complete=!preview;
+      clip=std::move(result);
+    }
     else if (!preview && !l.barriers.count(l.blocked)) l.entries.erase(l.blocked);
     if (!preview) l.blocked=0;
     l.frame=true;
@@ -146,7 +151,7 @@ namespace {
 
 void Window::readClipboard(uint64_t token) {
   auto &l=app->ledger;
-  if (l.blocked || gdk_clipboard_is_local(clipboard())) return;
+  if (l.blocked || clip.complete || (!token && clip.ready) || gdk_clipboard_is_local(clipboard())) return;
   cancelPaste();
   l.blocked=token;
   paste=new Paste(this,!token);

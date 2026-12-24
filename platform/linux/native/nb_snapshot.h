@@ -1,5 +1,12 @@
 #pragma once
+struct AxDocument {
+  int focus=0;
+  std::vector<uint8_t> marks;
+  std::vector<int> lines;
+};
+
 struct AxNode {
+  std::shared_ptr<AxDocument> doc;
   NbAxNodeRecord record{};
   NbAxState state{};
   std::string label, hint;
@@ -11,7 +18,8 @@ struct Snapshot {
   uint32_t revision = 0;
   std::vector<AxNode> nodes;
   std::unordered_map<uint64_t,unsigned> index;
-  uint32_t staging = 0;
+  uint32_t staging = 0,docRev=0;
+  std::map<uint64_t,std::shared_ptr<AxDocument>> docs;
   std::map<uint64_t,std::pair<uint32_t,Value>> staged;
 
   bool newer(uint32_t rev) const {
@@ -65,6 +73,10 @@ struct Snapshot {
       if (r.label_off%2 || r.label_cu>NB_AX_MAX_LABEL_CU || r.label_off+2ull*r.label_cu>bytes) return false;
       node.label = utf8(slice(r.label_off,r.label_cu).data(),r.label_cu);
       node.hint = utf8(slice(node.state.hint_off,node.state.hint_cu).data(),node.state.hint_cu);
+      if (rev==docRev && docs.count(r.packed_id)) {
+        node.doc=docs.at(r.packed_id);
+        if (node.doc->focus>=0 && node.doc->marks.size()!=r.value_total_cu+1ull) return false;
+      }
       uint32_t mode = (r.flags>>4)&3;
       if (mode==NB_AX_VALUE_MODE_INLINE) {
         if (r.value_off%2 || r.value_cu!=r.value_total_cu || 2ull*r.value_cu>NB_AX_MAX_INLINE_VALUE_BYTES ||

@@ -6,6 +6,9 @@
 #include <cstdio>
 #include <cstring>
 
+extern "C" int nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int,int,
+  const uint8_t *,const int *,int,const int *,int,int);
+
 static AtspiAccessible *find(AtspiAccessible *obj,const char *target,int depth=0) {
   auto name=atspi_accessible_get_name(obj,nullptr);
   bool found=name && !std::strcmp(name,target);
@@ -39,6 +42,29 @@ static void client() {
   g_free(name);
   auto states=atspi_accessible_get_state_set(button);
   assert(atspi_state_set_contains(states,ATSPI_STATE_FOCUSED));
+  auto field=find(parent,"Name");
+  auto text=atspi_accessible_get_text_iface(field);
+  assert(text && atspi_text_get_character_count(text,nullptr)==3);
+  auto value=atspi_text_get_text(text,0,-1,nullptr);
+  assert(value && !std::strcmp(value,"A😀B"));
+  g_free(value);
+  int start=-1,end=-1;
+  auto attributes=atspi_text_get_attribute_run(text,0,TRUE,&start,&end,nullptr);
+  assert(attributes && start==0 && end==3);
+  g_hash_table_unref(attributes);
+  assert(atspi_text_get_caret_offset(text,nullptr)==2);
+  auto selection=atspi_text_get_selection(text,0,nullptr);
+  assert(selection && selection->start_offset==1 && selection->end_offset==2);
+  auto secret=atspi_accessible_get_text_iface(find(parent,"Secret"));
+  assert(secret && atspi_text_get_character_count(secret,nullptr)==0);
+  auto slider=atspi_accessible_get_value_iface(find(parent,"Volume"));
+  assert(slider && atspi_value_get_current_value(slider,nullptr)==25.5);
+  assert(atspi_value_set_current_value(slider,71.25,nullptr));
+  if (g_getenv("NB_ORCA_PROBE")) {
+    auto probe=g_subprocess_new(G_SUBPROCESS_FLAGS_NONE,nullptr,"python3",g_getenv("NB_ORCA_PROBE"),nullptr);
+    assert(probe && g_subprocess_wait_check(probe,nullptr,nullptr));
+    g_object_unref(probe);
+  }
   auto action=atspi_accessible_get_action_iface(button);
   assert(action && atspi_action_get_n_actions(action,nullptr)>0);
   assert(atspi_action_do_action(action,0,nullptr));
@@ -47,10 +73,10 @@ static void client() {
 
 struct Packet {
   NbAxHeader h{};
-  NbAxNodeRecord nodes[2]{};
-  char16_t text[11]=u"EditorSave";
+  NbAxNodeRecord nodes[5]{};
+  char16_t text[27]=u"EditorSaveNameSecretVolume";
   Packet() {
-    h={NB_AX_MAGIC,NB_AX_VERSION_V7,32,1,1,2,32+72*2,32+72*2+20,1};
+    h={NB_AX_MAGIC,NB_AX_VERSION_V7,32,1,1,5,32+72*5,32+72*5+52,1};
     auto &root=nodes[0];
     root.packed_id=97;
     root.parent_idx=-1;
@@ -67,6 +93,33 @@ struct Packet {
     button.label_cu=4;
     button.w=120;
     button.h=32;
+    auto &field=nodes[2];
+    field.packed_id=99;
+    field.role=NB_AX_ROLE_TEXT_FIELD;
+    field.flags=NB_AX_NODE_FLAG_ENABLED | (NB_AX_VALUE_MODE_EXTERNAL<<4);
+    field.label_off=20;
+    field.label_cu=4;
+    field.value_total_cu=4;
+    field.sel_start=1;
+    field.sel_len=2;
+    field.w=120;
+    field.y=field.h=32;
+    auto &secret=nodes[3];
+    secret.packed_id=100;
+    secret.role=NB_AX_ROLE_TEXT_FIELD;
+    secret.flags=NB_AX_NODE_FLAG_ENABLED|NB_AX_NODE_SECURE;
+    secret.label_off=28;
+    secret.label_cu=6;
+    auto &slider=nodes[4];
+    slider.packed_id=101;
+    slider.role=NB_AX_ROLE_SLIDER;
+    slider.flags=NB_AX_NODE_FLAG_ENABLED|NB_AX_NODE_FLAG_SETTABLE|NB_AX_NODE_FLAG_FOCUSABLE;
+    slider.label_off=40;
+    slider.label_cu=6;
+    slider.row_index=2550;
+    slider.y=64;
+    slider.w=160;
+    slider.h=32;
   }
 };
 
@@ -98,12 +151,19 @@ int main(int argc,char **) {
   auto surface=gtk_native_get_surface(GTK_NATIVE(top));
   XSetInputFocus(display,gdk_x11_surface_get_xid(surface),RevertToParent,CurrentTime);
   auto publish=[&](Packet &p) {
+    uint16_t s[]={65,0xd83d,0xde00,66};
+    uint8_t marks[]={7,1,0,1,7};
+    bool changed=p.h.rev_flags==1;
+    if (!changed) p.nodes[2].flags=NB_AX_NODE_FLAG_ENABLED|(NB_AX_VALUE_MODE_UNCHANGED<<4);
+    assert(nb_host_window_ax_text_v1(win,p.h.rev_flags,99,s,4,3,0,marks,nullptr,0,nullptr,0,changed));
+    assert(nb_host_window_ax_text_v1(win,p.h.rev_flags,100,nullptr,0,-1,0,nullptr,nullptr,0,nullptr,0,0));
     assert(nb_host_window_publish_ax_snapshot(win,reinterpret_cast<uint8_t *>(&p),p.h.total_bytes));
   };
   Packet packet;
   publish(packet);
   auto save=gtk_window_get_focus(top);
   assert(save && GTK_IS_BUTTON(save));
+  bool set=false;
   auto take=[&](uint32_t version,int ms) {
     NbDispatchEntry entries[64];
     int n=nb_host_peek_dispatch(app,ms,entries,64);
@@ -116,6 +176,13 @@ int main(int argc,char **) {
       uint64_t id=0;
       uint32_t meta[3]{};
       int got=nb_host_take_ax_action(app,e.payload_handle,meta,&id,nullptr,0,nullptr);
+      if (got==NB_POLL_BUFFER_TOO_SMALL) {
+        uint8_t bytes[4];
+        assert(nb_host_take_ax_action(app,e.payload_handle,meta,&id,bytes,4,nullptr)==1);
+        assert(id==101 && meta[0]==NB_AX_ACTION_SET_RANGE && !std::memcmp(bytes,"7125",4));
+        set=true;
+        continue;
+      }
       if (!version) assert(!got);
       else {
         assert(got==1 && meta[0]==NB_AX_ACTION_PRESS && id==98);
@@ -133,6 +200,7 @@ int main(int argc,char **) {
   assert(child);
   auto end=g_get_monotonic_time()+10000000;
   while (!take(2,100)) assert(g_get_monotonic_time()<end);
+  assert(set);
   assert(g_subprocess_wait_check(child,nullptr,nullptr));
   g_object_unref(child);
   enable(false);

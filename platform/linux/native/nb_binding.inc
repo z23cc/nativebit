@@ -55,8 +55,28 @@ int nb_host_window_publish_ax_snapshot(int64_t handle,const uint8_t *data,int le
   }
   catch (const std::bad_alloc &) { return 0; }
 }
-int nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int,int,const uint8_t *,
-                              const int *,int,const int *,int,int) { return 0; }
+int nb_host_window_ax_text_v1(int64_t h,uint32_t rev,uint64_t id,const uint16_t *s,int n,int focus,
+                              int,const uint8_t *marks,const int *lines,int count,const int *,int words,int changed) {
+  if (!h || !id || n<0 || n>8388608 || focus>n || focus < -1 || count<0 || count>n+1 ||
+      words<0 || words%7 || (focus>=0 && (!marks || (n && !s) || (count && !lines)))) return 0;
+  auto &ax=window(h)->ax;
+  if (!ax.newer(rev)) return 0;
+  try {
+    auto doc=std::make_shared<AxDocument>();
+    doc->focus=focus;
+    if (focus>=0) {
+      doc->marks.assign(marks,marks+n+1);
+      if (count) {
+        if (*lines!=0 || lines[count-1]>n || !std::is_sorted(lines,lines+count)) return 0;
+        doc->lines.assign(lines,lines+count);
+      }
+      if (changed && n && !ax.stage(rev,id,0,s,n,n)) return 0;
+    }
+    if (rev!=ax.docRev) { ax.docs.clear(); ax.docRev=rev; }
+    ax.docs[id]=std::move(doc);
+    return 1;
+  } catch (const std::bad_alloc &) { return 0; }
+}
 
 int nb_host_dialog_read(int64_t,uint64_t,uint32_t *,uint32_t *,uint8_t *,int,int *) { return 0; }
 void nb_host_dialog_release(int64_t,uint64_t) {}

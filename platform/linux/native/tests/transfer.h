@@ -56,10 +56,6 @@ static void transfers(int64_t app,int64_t win,GObject *keys) {
   assert(n>20 && !std::memcmp(data+n-10,"<b>中</b>",10));
   if (child) {
     gboolean done=FALSE;
-    g_signal_emit_by_name(keys,"key-pressed",GDK_KEY_v,55,GDK_CONTROL_MASK,&done);
-    nb_test_cancel_paste(win);
-    NbDispatchEntry e{};
-    assert(!nb_host_peek_dispatch(app,0,&e,1));
     g_subprocess_force_exit(child);
     g_subprocess_wait(child,nullptr,nullptr);
     g_object_unref(child);
@@ -79,14 +75,62 @@ static void transfers(int64_t app,int64_t win,GObject *keys) {
     XSetInputFocus(display,gdk_x11_surface_get_xid(surface),RevertToParent,CurrentTime);
     XFlush(display);
     until([&] { return nb_host_window_is_key(win) && nb_test_preview(); });
-    XDestroyWindow(display,other);
+
     std::fprintf(stderr,"focus with 5.7 MB PNG: %ld us, preview skipped PNG\n",long(g_get_monotonic_time()-start));
     NbDispatchEntry entries[64];
     int n=nb_host_poll_dispatch(app,0,entries,64);
     for (int i=0;i<n;++i) nb_host_ack_barrier(app,entries[i].barrier_serial);
     g_signal_emit_by_name(keys,"key-pressed",GDK_KEY_v,55,GDK_CONTROL_MASK,&done);
+    nb_test_cancel_paste(win);
+    assert(!nb_host_peek_dispatch(app,0,entries,64));
+    g_signal_emit_by_name(keys,"key-pressed",GDK_KEY_v,55,GDK_CONTROL_MASK,&done);
     until([&] { return nb_host_clipboard_get_data(nullptr,0,1<<24)>5000000; });
     assert(nb_host_poll_dispatch(app,0,entries,64)>=1);
+    g_subprocess_send_signal(child,SIGSTOP);
+    auto drain=[&]() {
+      int n=nb_host_poll_dispatch(app,0,entries,64);
+      for (int i=0;i<n;++i) nb_host_ack_barrier(app,entries[i].barrier_serial);
+    };
+    for (int i=0;i<3;++i) {
+      XSetInputFocus(display,other,RevertToParent,CurrentTime);
+      XFlush(display);
+      until([&] { return !nb_host_window_is_key(win); });
+      XSetInputFocus(display,gdk_x11_surface_get_xid(surface),RevertToParent,CurrentTime);
+      XFlush(display);
+      until([&] { return nb_host_window_is_key(win); });
+      drain();
+      assert(nb_host_clipboard_get_data(nullptr,0,1<<24)>5000000);
+    }
+    XDestroyWindow(display,other);
+    g_subprocess_force_exit(child);
+    g_subprocess_wait(child,nullptr,nullptr);
+    g_object_unref(child);
+    until([&] { return !nb_host_clipboard_get_data(nullptr,0,1<<24); });
+    child=g_subprocess_new(G_SUBPROCESS_FLAGS_NONE,nullptr,"/proc/self/exe","--image",nullptr);
+    until([&] { return nb_test_preview(); });
+    g_subprocess_send_signal(child,SIGSTOP);
+    drain();
+    auto click=[&]() {
+      auto before=g_get_monotonic_time();
+      auto list=gtk_widget_observe_controllers(widget);
+      for (unsigned i=0;i<g_list_model_get_n_items(list);++i) {
+        auto c=g_list_model_get_item(list,i);
+        if (GTK_IS_GESTURE_CLICK(c)) {
+          g_signal_emit_by_name(c,"pressed",1,10.,10.);
+          g_signal_emit_by_name(c,"released",1,10.,10.);
+        }
+        g_object_unref(c);
+      }
+      g_object_unref(list);
+      until([&] { return nb_host_peek_dispatch(app,0,entries,64)>=2; });
+      drain();
+      return g_get_monotonic_time()-before;
+    };
+    assert(click()>=3900000);
+    gint64 longest=0;
+    for (int i=0;i<10;++i) longest=std::max(longest,click());
+    std::fprintf(stderr,"ten clicks after timeout, longest %ld us\n",long(longest));
+    assert(longest<50000);
     g_subprocess_force_exit(child);
     g_subprocess_wait(child,nullptr,nullptr);
     g_object_unref(child);

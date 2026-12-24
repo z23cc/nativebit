@@ -78,6 +78,30 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       localized.copy_button(sc, row, 1118UL, files) |> ignore
     },
   )
+  d.section(sc, page, "Paragraphs", "Balanced title · justified body", body => {
+    ui.text(
+      sc,
+      body,
+      () => "A beginner’s field guide to the stars at night",
+      size=23,
+      color=p => p.text_primary,
+      wrap=true,
+      format=ui.driver.paragraph_format(Balance),
+    )
+    |> ignore
+    ui.text(
+      sc,
+      body,
+      () => {
+        "After sunset, let your eyes adjust to the dark. Look for the brightest stars first, then trace the lines between them."
+      },
+      size=16,
+      color=p => p.text_primary,
+      wrap=true,
+      format=ui.driver.paragraph_format(Justify),
+    )
+    |> ignore
+  })
   let tones : Array[(String, @widgets.Tone)] = [
     ("Neutral", Neutral),
     ("Accent", Accent),

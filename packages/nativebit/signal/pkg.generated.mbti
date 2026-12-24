@@ -861,6 +861,7 @@ pub fn SceneDriver::on_typed(Self, NodeHandle, (String) -> Bool) -> Bool
 pub fn SceneDriver::on_wheel(Self, NodeHandle, (WheelEvent) -> Bool) -> Bool
 pub fn SceneDriver::on_window_closing(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::owns_scope(Self, Scope) -> Bool
+pub fn SceneDriver::paragraph_format(Self, @engine.ParagraphFlow, format? : @engine.TextFormat) -> @engine.TextFormat
 pub fn SceneDriver::pending_input(Self) -> Int32
 pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::physical_scope(Self, Scope, NodeHandle) -> Scope

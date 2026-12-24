@@ -860,6 +860,7 @@ fn mock_cluster_end(text : String, start : Int32) -> Int32 {
 
 ///|
 priv enum CodeSpacing {
+  Flow(ParagraphFlow)
   Blocks(Array[(Int32, Float)])
   Inline(Array[VirtualText], TextOps?)
 }
@@ -874,6 +875,8 @@ fn same_spacing(a : TextFormat, b : TextFormat) -> Bool {
       Some({ spacing: Some(Blocks(x)), .. }),
       Some({ spacing: Some(Blocks(y)), .. }),
     ) => x == y
+    (Some({ spacing: Some(Flow(x)), .. }), Some({ spacing: Some(Flow(y)), .. })) =>
+      x == y
     (Some({ spacing: Some(_), .. }), _) | (_, Some({ spacing: Some(_), .. })) =>
       false
     _ => true

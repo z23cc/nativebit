@@ -1425,6 +1425,12 @@ pub(all) struct PaintStyle {
 pub fn PaintStyle::default() -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) enum ParagraphFlow {
+  Justify
+  Balance
+}
+
+#derive(Eq, @debug.Debug)
 pub struct PictureMatrix {
   brightness : Float
   contrast : Float
@@ -2155,6 +2161,7 @@ pub fn TextFormat::max_lines(Self) -> Int32
 pub fn TextFormat::new(weight? : FontWeight, italic? : Bool, family? : FontFamily, align? : TextAlign, line_height? : Float, letter_spacing? : Float, max_lines? : Int32, ellipsis? : Bool) -> Self
 pub fn TextFormat::plain() -> Self
 pub fn TextFormat::weight(Self) -> FontWeight
+pub fn TextFormat::with_flow(Self, ParagraphFlow, () -> &TextLayoutPort?) -> Self
 pub impl Eq for TextFormat
 pub impl @debug.Debug for TextFormat
 

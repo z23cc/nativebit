@@ -151,6 +151,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Reviewers
       #|0.2.0-rc.1
       #|File paths
+      #|Paragraphs
       #|Text marks
       #|Alan Turing
       #|Ada Lovelace
@@ -169,6 +170,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Documents/Research/Archi…
       #|Documents/Re…6/Report.pdf
       #|…Archives/2026/Report.pdf
+      #|Balanced title · justified body
       #|Shortcuts next to what they do.
       #|Start, middle and end truncation
       #|Solid  Dotted  Dashed  Wavy  Double
@@ -176,9 +178,11 @@ test "only application text remains in Latin script across the catalog" {
       #|Initials on a colour picked by the name.
       #|One label spans two columns and two rows.
       #|Documents/Research/Archives/2026/Report.pdf
+      #|A beginner’s field guide to the stars at night
       #|Underlines, strikethrough and an inline button
       #|Mirror this page without changing its language.
       #|Switch languages without resetting the file count.
+      #|After sunset, let your eyes adjust to the dark. Look for the brightest stars first, then trace the lines between them.
       #|Signals, retained layout and GPU painting for desktop and web apps written in MoonBit. A long value wraps under itself.
       #|== disclosure ==
       #|Orders

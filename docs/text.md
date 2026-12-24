@@ -41,6 +41,12 @@ ui.text(
 
 直接使用引擎节点时，用 `TextStyle::with_format` 修改已有样式，没有传入的选项保持不变。
 
+### 段落换行
+
+设 `wrap=true`，向 `ui.text` 传 `format=ui.driver.paragraph_format(Justify)`，可将每段除末行外有词间空格的行撑满。标题用 `Balance`，在不增加行数的前提下缩短最长行。可传 `format=@engine.TextFormat::new(weight=Bold)` 设定基本字形。
+
+三端共用同一个断行算法，按各自字体的宽度计算。支持以单个半角空格分词、以换行符分段的纯文本。带样式区间、行数限制、省略号、空行、连续空格、超宽单词或没有空格的文本沿用宿主折行。原文、选区、光标和复制使用相同的 UTF-16 偏移。
+
 ### 字间距
 
 `TextFormat::new(letter_spacing=1.5)` 设置整段文字。`RichRun::new("标题", letter_spacing=2)` 和 `TextRun::new(0, 2, letter_spacing=2)` 可以覆盖段落值，传入零恢复自然间距。片段的 `scale` 同时缩放字号和间距。

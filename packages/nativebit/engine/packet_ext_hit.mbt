@@ -110,39 +110,14 @@ fn point_in_rclip_floats(
 }
 
 ///|
-fn Scene::hit_test_entry_accepted_ext(
-  self : Scene,
-  x_pt : Float,
-  y_pt : Float,
-  require_action : Bool,
-) -> AcceptedHitEntry? {
-  let x = @nb.sanitize_float(x_pt)
-  let y = @nb.sanitize_float(y_pt)
-  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
-    let e = self.accepted_hits[i]
-    let barrier = (e.control_flags & ctrl_pointer_barrier) != 0U
-    if require_action && !e.has_action && !barrier {
-      continue
-    }
-    if e.contains(x, y) {
-      return if require_action && !e.has_action { None } else { Some(e) }
-    }
-  }
-  None
-}
-
-///|
-/// Runtime-only hit test over frozen last-`Accepted` snapshot honoring rounded clip chains.
+/// Hit-test presented clips, respecting press insets and barriers for action queries.
 pub fn Scene::hit_test_accepted_ext(
   self : Scene,
   x_pt : Float,
   y_pt : Float,
   require_action~ : Bool = false,
 ) -> StableId {
-  match self.hit_test_entry_accepted_ext(x_pt, y_pt, require_action) {
-    Some(e) => e.id
-    None => StableId::invalid()
-  }
+  self.hit_test_accepted(x_pt, y_pt, require_action~)
 }
 
 ///|

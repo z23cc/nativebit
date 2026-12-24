@@ -81,3 +81,97 @@ test "a rotated and scaled parent's clip cuts the expanded local press rectangle
     )
   }
 }
+
+///|
+fn inset_in_row(
+  flags : UInt32,
+  ext : Bool,
+  shield~ : Bool = false,
+) -> Unit raise {
+  let (s, row, cell) = direct_ext_scene()
+  let icon = s.create_box(3, {
+    ..@engine.LayoutStyle::default()
+    .with_w(Pt(16))
+    .with_h(Pt(16))
+    .with_press_insets(left=12),
+    margin_l: 24,
+  })
+  let sibling = s.create_box(
+    4,
+    @engine.LayoutStyle::default().with_w(Pt(16)).with_h(Pt(16)),
+  )
+  s.set_layout(row, {
+    ..@engine.LayoutStyle::default().with_w(Pt(300)).with_h(Pt(200)),
+    direction: Row,
+  })
+  |> ignore
+  s.set_layout(cell, {
+    ..@engine.LayoutStyle::default().with_w(Pt(80)).with_h(Pt(40)),
+    margin_l: -16,
+  })
+  |> ignore
+  assert_true(s.replace_children(row, [sibling, cell]))
+  assert_true(s.append_child(cell, icon))
+  for id in [row, sibling, icon] {
+    s.set_action(id, 1, 1) |> ignore
+  }
+  if shield {
+    s.set_control_flags(cell, @engine.ctrl_pointer_barrier) |> ignore
+  }
+  s.set_control_flags(row, flags) |> ignore
+  if ext {
+    direct_ext_frame(s, 1, Accepted)
+  } else {
+    s.layout(300, 200, @engine.DeterministicMetricsShaper::new())
+    s.publish_accepted_snapshot(300, 200)
+  }
+  let press = (p, x) => {
+    if ext {
+      s.apply_pointer_ext(1U, p, x, 8)
+    } else {
+      s.apply_pointer(1U, p, x, 8)
+    }
+  }
+  for
+    point in (
+      [(14, if shield { icon } else { sibling }), (26, icon), (20, icon)] :
+      Array[(Float, @engine.StableId)]) {
+    let (x, target) = point
+    let down = press(Down, x)
+    let up = press(Up, x)
+    if flags == @engine.ctrl_disabled {
+      assert_true(down is NoOp && up is NoOp)
+    } else {
+      assert_true(down is Captured(id, _, _) && id == target)
+      assert_true(up is ClickCompleted(id, _, _) && id == target)
+    }
+  }
+}
+
+///|
+test "an inset beats a clickable row but not a sibling" {
+  for ext in [false, true] {
+    inset_in_row(0U, ext)
+  }
+}
+
+///|
+test "an inset beats its pointer barrier but not a sibling" {
+  for ext in [false, true] {
+    inset_in_row(@engine.ctrl_pointer_barrier, ext)
+  }
+}
+
+///|
+test "disabled ancestors block real and extended press targets equally" {
+  for ext in [false, true] {
+    inset_in_row(@engine.ctrl_disabled, ext)
+  }
+}
+
+///|
+test "an actionless barrier behind the inset stops the search before a covered branch" {
+  for ext in [false, true] {
+    inset_in_row(0U, ext, shield=true)
+  }
+}

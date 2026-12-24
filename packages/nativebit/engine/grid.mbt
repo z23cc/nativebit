@@ -670,7 +670,7 @@ pub fn LayoutStyle::with_gaps(
 }
 
 ///|
-/// Extra distances in local points for presses only. An action's actual box has priority.
+/// Extra distances in local points for presses only. Actual buttons in other branches have priority.
 pub fn LayoutStyle::with_press_insets(
   self : LayoutStyle,
   left~ : Float = 0,

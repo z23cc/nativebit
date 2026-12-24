@@ -67,13 +67,7 @@ pub fn Scene::apply_pointer_ext(
               (
                 (se.control_flags & ctrl_text_input) != 0U ||
                 se.has_style_deltas
-              ) =>
-              self.capture_hit(
-                { ..se, action_scope: -1, action_slot: -1, },
-                seq_id,
-                x,
-                y,
-              )
+              ) => self.capture_hit(se, seq_id, x, y)
             _ => {
               self.clear_pointer_capture()
               self.captured_seq_id = seq_id

@@ -564,6 +564,7 @@ fn Scene::publish_node_snapshot(
     None
   }
   self.accepted_hits.push({
+    parent: self.parents[slot],
     press: self.layouts[slot].grid.press,
     id: { idx: slot, gen: self.slot_gen[slot], },
     rect: node_rect,
@@ -619,39 +620,30 @@ fn Scene::text_start_d(
 }
 
 ///|
-fn Scene::hit_test_entry_accepted(
-  self : Scene,
-  x_pt : Float,
-  y_pt : Float,
-  require_action : Bool,
-) -> AcceptedHitEntry? {
-  let x = @nb.sanitize_float(x_pt)
-  let y = @nb.sanitize_float(y_pt)
-  // Reverse paint order over the frozen snapshot — zero live tree reads!
-  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
-    let e = self.accepted_hits[i]
-    if require_action && !e.has_action {
-      continue
-    }
-    if e.contains(x, y) {
-      return Some(e)
-    }
-  }
-  None
-}
-
-///|
-/// Hit-test the frozen last-`Accepted` snapshot in reverse paint order.
+/// Hit-test the last accepted frame. Action queries respect press insets.
 pub fn Scene::hit_test_accepted(
   self : Scene,
   x_pt : Float,
   y_pt : Float,
   require_action~ : Bool = false,
 ) -> StableId {
-  match self.hit_test_entry_accepted(x_pt, y_pt, require_action) {
-    Some(e) => e.id
-    None => StableId::invalid()
+  let x = @nb.sanitize_float(x_pt)
+  let y = @nb.sanitize_float(y_pt)
+  // Signal asks for an action on both Down and Up. Hover and focus use the actual box.
+  if require_action {
+    if self.down_target(x, y, false, ctrl_disabled | ctrl_pointer_barrier)
+      is Hit(e) {
+      return e.id
+    }
+  } else {
+    for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
+      let e = self.accepted_hits[i]
+      if e.contains(x, y) {
+        return e.id
+      }
+    }
   }
+  StableId::invalid()
 }
 
 ///|
@@ -664,26 +656,38 @@ fn Scene::down_target(
 ) -> HitProbe {
   // Keep only the topmost inset hit and continue looking for an actual box.
   let mut fallback = Miss
+  let mut parent = -1
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
+    // Reverse preorder passes each frozen parent once, including noninteractive wrappers.
+    let ancestor = e.id.idx == parent
+    if ancestor {
+      parent = e.parent
+    }
+    let blocked = (e.control_flags & block) != 0U
+    let target = if focus {
+      (e.control_flags & ctrl_focusable) != 0U
+    } else {
+      e.has_action
+    }
+    if !blocked && !target {
+      continue
+    }
     if e.contains(x, y) {
-      if (e.control_flags & block) != 0U {
-        return BlockedDisabled
-      }
-      if focus {
-        if (e.control_flags & ctrl_focusable) != 0U {
-          return Hit(e)
-        }
-      } else if e.has_action {
-        return Hit(e)
+      return if ancestor {
+        fallback
+      } else if blocked {
+        BlockedDisabled
+      } else {
+        Hit(e)
       }
     } else if !focus &&
       fallback is Miss &&
-      e.has_action &&
-      (e.control_flags & block) == 0U &&
+      !blocked &&
       e.press is Some(_) &&
       e.contains(x, y, press=true) {
       fallback = Hit(e)
+      parent = e.parent
     }
   }
   fallback
@@ -745,7 +749,8 @@ pub fn Scene::apply_pointer(
         }
       }
       // 2. Click / capture target (skips style-only / focusable-only children; Disabled blocks)
-      match self.down_target(x, y, false, ctrl_disabled) {
+      match
+        self.down_target(x, y, false, ctrl_disabled | ctrl_pointer_barrier) {
         BlockedDisabled => {
           self.clear_pointer_capture()
           let _ = self.set_hovered(StableId::invalid())
@@ -759,13 +764,7 @@ pub fn Scene::apply_pointer(
               (
                 (se.control_flags & ctrl_text_input) != 0U ||
                 se.has_style_deltas
-              ) =>
-              self.capture_hit(
-                { ..se, action_scope: -1, action_slot: -1, },
-                seq_id,
-                x,
-                y,
-              )
+              ) => self.capture_hit(se, seq_id, x, y)
             _ => {
               self.clear_pointer_capture()
               self.captured_seq_id = seq_id
@@ -814,7 +813,7 @@ fn Scene::capture_hit(
       let (x, y) = e.text_point(text, x, y)
       TextInputDown(e.id, x, y)
     }
-    None if e.action_slot >= 0 => Captured(e.id, e.action_scope, e.action_slot)
+    None if e.has_action => Captured(e.id, e.action_scope, e.action_slot)
     None => NoOp
   }
 }
@@ -846,7 +845,7 @@ fn Scene::release_captured(
   if captured.is_present() &&
     hit is Some(e) &&
     e.text is None &&
-    e.action_slot >= 0 &&
+    e.has_action &&
     !(self.is_valid(e.id) &&
     (self.control_flags[e.id.idx] & ctrl_disabled) != 0U) &&
     e.contains(x, y, press=true) {

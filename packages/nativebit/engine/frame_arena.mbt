@@ -339,6 +339,7 @@ fn MeasureCache2::empty() -> MeasureCache2 {
 /// or unpresented `action_slot`s after a `Retry`.
 #derive(Eq, Debug)
 pub struct AcceptedHitEntry {
+  priv parent : Int32
   priv press : PressInsets?
   id : StableId
   /// Those of a `ShownNode`, held here because every scan reads them.

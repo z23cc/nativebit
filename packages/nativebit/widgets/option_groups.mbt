@@ -139,28 +139,34 @@ fn Ui::clear_choice(
   trigger : @signal.NodeHandle,
   parts : SelectParts,
   enabled : () -> Bool,
-) -> Array[(UInt32, () -> Unit)] {
-  guard parts.clear is Some(clear) else { return [] }
-  self.button_body(
-    sc,
-    trigger,
-    part_key(trigger.key(), 0x434C52UL),
-    () => "×",
-    () => "Clear",
-    clear,
-    enabled,
-    false,
-    Ghost,
-    Accent,
-    l => { ..l.with_w(Pt(22)).with_h(Pt(22)), pad_l: 0, pad_r: 0, },
-  )
-  |> ignore
-  [
-    (
-      @engine.chord_key(self.driver.primary_mod(), @engine.vk_backspace),
-      () => if enabled() { clear() },
-    ),
+  has_value : () -> Bool,
+) -> () -> Array[(UInt32, () -> Unit)] {
+  guard parts.clear is Some(clear) else { return () => [] }
+  let present = sc.memo(has_value)
+  let has_value = () => present.get()
+  let run = () => if enabled() && has_value() { clear() }
+  @signal.show_in(sc, trigger, has_value, s => {
+    let holder = self.new_box(s, 0UL)
+    self.button_body(
+      s,
+      holder,
+      part_key(trigger.key(), 0x434C52UL),
+      () => "×",
+      () => "Clear",
+      run,
+      enabled,
+      false,
+      Ghost,
+      Accent,
+      l => { ..l.with_w(Pt(22)).with_h(Pt(22)), pad_l: 0, pad_r: 0, },
+    )
+    |> ignore
+    holder
+  })
+  let keys = [
+    (@engine.chord_key(self.driver.primary_mod(), @engine.vk_backspace), run),
   ]
+  () => if has_value() { keys } else { [] }
 }
 
 ///|

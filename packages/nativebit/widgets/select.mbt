@@ -132,7 +132,10 @@ pub fn Ui::select(
       overflow: Clip,
     },
   )
-  let clearing = self.clear_choice(sc, trigger, parts, enabled)
+  let clearing = self.clear_choice(sc, trigger, parts, enabled, () => {
+    let k = selected()
+    options.any(o => o.key == k)
+  })
   let arrow_text = self.add_text(
     sc,
     trigger,
@@ -188,7 +191,7 @@ pub fn Ui::select(
         (entry.0, () => dispatch(ev))
       })
       if !open() {
-        return [..keys, ..clearing]
+        return [..keys, ..clearing()]
       }
       let chords = options.map(o => {
         if o.disabled {

@@ -175,7 +175,10 @@ pub fn Ui::combo_box(
       overflow: Clip,
     },
   )
-  let clearing = self.clear_choice(sc, trigger, parts, enabled)
+  let clearing = self.clear_choice(sc, trigger, parts, enabled, () => {
+    let k = selected()
+    source.get().any(o => o.key == k)
+  })
   let arrow_text = self.add_text(
     sc,
     trigger,
@@ -193,7 +196,7 @@ pub fn Ui::combo_box(
       @engine.chord_key(0U, @engine.vk_up),
       @engine.chord_key(0U, @engine.vk_down),
     ].map(chord => (chord, () => set_open(true)))
-    [..keys, ..clearing]
+    [..keys, ..clearing()]
   })
   |> ignore
   self.driver.on_ax_expand(trigger, set_open) |> ignore

@@ -153,9 +153,14 @@ test "fixed controls stay inside each picker, Tab reaches them and Escape closes
     let f = layered_fx()
     let model = f.scope.signal(@widgets.SelectModel::closed())
     let clears = Ref(0)
+    let value = f.scope.signal(0UL)
+    let chosen = () => value.get()
     let parts = @widgets.SelectParts::new(
       group=k => if k == 31UL { "Europe" } else { "" },
-      clear=() => clears.val += 1,
+      clear=() => {
+        clears.val += 1
+        value.set(0UL)
+      },
       above=(s, p) => f.ui.button(s, p, 61UL, () => "Add", () => ()) |> ignore,
       below=(s, p) => f.ui.button(s, p, 62UL, () => "Help", () => ()) |> ignore,
     )
@@ -167,7 +172,7 @@ test "fixed controls stay inside each picker, Tab reaches them and Escape closes
           50UL,
           "City",
           zones,
-          () => 31UL,
+          chosen,
           _ => (),
           model,
           parts~,
@@ -179,7 +184,7 @@ test "fixed controls stay inside each picker, Tab reaches them and Escape closes
           50UL,
           "City",
           () => zones,
-          () => 31UL,
+          chosen,
           _ => (),
           model,
           parts~,
@@ -191,12 +196,23 @@ test "fixed controls stay inside each picker, Tab reaches them and Escape closes
           50UL,
           "City",
           () => zones,
-          () => [31UL],
+          () => if chosen() == 0UL { [] } else { [chosen()] },
           _ => (),
           model,
           parts~,
         )
     }
+    f.frame()
+    let key = part_key_of(50UL, 0x434C52UL)
+    let chord = () => {
+      f.press(@engine.vk_backspace, mods=f.driver.primary_mod()) |> ignore
+    }
+    assert_true(f.driver.focus_id(trigger.id()))
+    chord()
+    assert_eq(clears.val, 0)
+    assert_false(f.scene().is_valid(f.scene().find_unique_by_key(key)))
+    assert_false(f.ax().any(n => n.label == "Clear"))
+    value.set(31UL)
     f.frame()
     let clear = f.ax_by_key(part_key_of(50UL, 0x434C52UL))
     assert_eq(clear.label, "Clear")
@@ -204,8 +220,17 @@ test "fixed controls stay inside each picker, Tab reaches them and Escape closes
     f.click_key(part_key_of(50UL, 0x434C52UL))
     assert_eq(clears.val, 1)
     assert_false(model.get().open)
+    f.frame()
+    assert_false(f.scene().is_valid(f.scene().find_unique_by_key(key)))
+    assert_false(f.ax().any(n => n.label == "Clear"))
     f.driver.focus_id(trigger.id()) |> ignore
-    f.press(@engine.vk_backspace, mods=f.driver.primary_mod()) |> ignore
+    chord()
+    assert_eq(clears.val, 1)
+    value.set(31UL)
+    f.frame()
+    chord()
+    f.frame()
+    assert_false(f.ax().any(n => n.label == "Clear"))
     assert_eq(clears.val, 2)
     f.step_key(@engine.vk_return)
     f.frame()

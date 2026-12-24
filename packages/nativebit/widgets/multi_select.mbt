@@ -482,7 +482,9 @@ pub fn Ui::multi_select(
     self.driver.set_ax_hidden(text, true) |> ignore
     text
   })
-  let clearing = self.clear_choice(sc, trigger, parts, enabled)
+  let clearing = self.clear_choice(sc, trigger, parts, enabled, () => {
+    !selected().is_empty()
+  })
   let arrow = self.add_text(
     sc,
     trigger,
@@ -501,10 +503,10 @@ pub fn Ui::multi_select(
       (@engine.chord_key(0U, @engine.vk_down), () => set_open(true)),
       (@engine.chord_key(0U, @engine.vk_backspace), erase),
       (@engine.chord_char(primary, 'a'), () => select_all(source.peek())),
-      ..if clearing.is_empty() {
+      ..if parts.clear is None {
         [(@engine.chord_key(primary, @engine.vk_backspace), clear)]
       } else {
-        clearing
+        clearing()
       },
     ]
   })

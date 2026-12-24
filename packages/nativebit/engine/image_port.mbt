@@ -194,9 +194,23 @@ fn png_header(b : Bytes) -> ImageHeader raise ImageError {
   }
   let mut turn = 1
   let mut at = 33
+  let mut animated = false
+  let mut data = false
   while at + 8 <= b.length() && b[at].to_int() < 0x80 {
     if has_tag(b, at + 4, b"acTL") {
-      return animation(b, still(Png, be32(b, 16), be32(b, 20), 0))
+      animated = true
+    } else if has_tag(b, at + 4, b"IDAT") {
+      data = true
+    } else if has_tag(b, at + 4, b"IEND") {
+      if animated {
+        guard data && b.length() - at >= 12 && be32(b, at) == 0 else {
+          raise Corrupt
+        }
+        // Only ancillary animation chunks may fail. The decoder validates the default PNG.
+        let fallback = still(Png, be32(b, 16), be32(b, 20), 0)
+        return animation(b, fallback) catch { _ => fallback }
+      }
+      break
     }
     if has_tag(b, at + 4, b"eXIf") {
       turn = 0
@@ -207,6 +221,7 @@ fn png_header(b : Bytes) -> ImageHeader raise ImageError {
     guard next < b.length().to_int64() else { break }
     at = next.to_int()
   }
+  guard !animated else { raise Corrupt }
   still(
     Png,
     (be16(b, 16) << 16) | be16(b, 18),

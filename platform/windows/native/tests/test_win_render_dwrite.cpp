@@ -800,7 +800,9 @@ std::vector<uint8_t> seek_png() {
 void test_more_images(int64_t app) {
   int32_t wh[4]{};
   for (const auto *bytes : {&kApng, &kAnimatedWebp}) {
-    const int id = open_image(app, *bytes);
+    auto padded = *bytes;
+    padded.insert(padded.end(), 10, 255);
+    const int id = open_image(app, padded);
     const int status = decode_image(app, id, 2, 2048, wh);
     if (status != NB_IMAGE_UNSUPPORTED || bytes != &kAnimatedWebp) {
       CHECK(status == NB_IMAGE_READY && wh[0] == 6 && wh[1] == 2);
@@ -812,6 +814,12 @@ void test_more_images(int64_t app) {
     }
     nb_host_image_close(app, id);
   }
+  auto bad = kApng;
+  bad[44] = 9;
+  const int still = open_image(app, bad);
+  CHECK(decode_image(app, still, 0, 2048, wh) == NB_IMAGE_READY);
+  image_pixel(app, still, wh, 0, 0, {255, 0, 0, 255}, 0);
+  nb_host_image_close(app, still);
   const int seek = open_image(app, seek_png());
   CHECK(decode_image(app, seek, 9999, 2048, wh) == NB_IMAGE_READY);
   image_pixel(app, seek, wh, 2, 0, {255, 0, 0, 255}, 0);

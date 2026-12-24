@@ -93,14 +93,31 @@ bool index_frames(const Data &b, Animation &a) {
   }
   size_t at = a.png ? 33 : 30;
   bool active = !a.png;
-  while (b.size() - at >= 8) {
+  size_t end = b.size();
+  if (!a.png) {
+    end = 8ULL + (le24(&b[4]) | (uint32_t{b[7]} << 24));
+    if (end < at || end > b.size()) return false;
+  }
+  uint32_t count = 0, sequence = 0;
+  while (end - at >= 8) {
     const uint8_t *tag = &b[at] + (a.png ? 4 : 0);
     const uint32_t n = a.png ? be(&b[at]) : le24(tag + 4) | (uint32_t{tag[7]} << 24);
     const size_t next = at + 8 + size_t{n} + (a.png ? 4 : n & 1U);
-    if (next > b.size()) return false;
+    if (next > end) return false;
     const uint8_t *p = b.data() + at + 8;
     if (a.png && !memcmp(tag, "IDAT", 4) && !active) return true;
-    if (a.png && !memcmp(tag, "acTL", 4)) active = true;
+    if (a.png && !memcmp(tag, "IEND", 4)) {
+      end = at;
+      if (n || a.frames.size() != count) return false;
+      break;
+    }
+    if (a.png && !memcmp(tag, "acTL", 4)) {
+      if (n != 8 || active) return false;
+      active = true;
+      count = be(p);
+    }
+    if (a.png && (!memcmp(tag, "fcTL", 4) || !memcmp(tag, "fdAT", 4)) &&
+        (n < 4 || be(p) != sequence++)) return false;
     if (a.png && active && checksum(tag, n + 4) != be(p + n)) return false;
     if (a.png && !memcmp(tag, "fcTL", 4)) {
       if (!active || n != 26 || p[24] > 2 || p[25] > 1) return false;
@@ -125,7 +142,7 @@ bool index_frames(const Data &b, Animation &a) {
         f.end <= f.begin)
       return false;
   }
-  return !a.frames.empty() && at == b.size() && uint64_t{a.w} * a.h <= 67108864;
+  return !a.frames.empty() && at == end && uint64_t{a.w} * a.h <= 67108864;
 }
 
 Data patch(const Data &b, const Animation &a, const Part &f) {
@@ -493,7 +510,10 @@ int32_t decode(Job &job, uint32_t index, uint32_t max_side, Picture &out) {
   }
   if (!job.indexed) {
     job.animation = Animation{};
-    if (!index_frames(job.file, job.animation)) return NB_IMAGE_CORRUPT;
+    if (!index_frames(job.file, job.animation)) {
+      if (!job.animation.png) return NB_IMAGE_CORRUPT;
+      job.animation = Animation{}; // WIC can still decode the default PNG.
+    }
     job.indexed = true;
   }
   if (!job.animation.frames.empty())

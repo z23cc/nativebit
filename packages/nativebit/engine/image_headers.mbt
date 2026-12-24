@@ -105,15 +105,6 @@ fn jxl_size(
 }
 
 ///|
-let png_crc : FixedArray[UInt32] = FixedArray::makei(256, i => {
-  let mut v = i.reinterpret_as_uint()
-  for _ in 0..<8 {
-    v = (v >> 1) ^ (if (v & 1U) == 1U { 0xedb88320U } else { 0U })
-  }
-  v
-})
-
-///|
 fn animation(b : Bytes, header : ImageHeader) -> ImageHeader raise ImageError {
   let png = header.format is Png
   let delays = []
@@ -123,9 +114,12 @@ fn animation(b : Bytes, header : ImageHeader) -> ImageHeader raise ImageError {
   let mut sequence = 0
   let mut pixels = false
   let mut ended = false
-  let end = b.length()
-  guard png || b.unsafe_read_uint32_le(4).reinterpret_as_int() == end - 8 else {
-    raise Corrupt
+  let end = if png {
+    b.length()
+  } else {
+    let len = b.unsafe_read_uint32_le(4).reinterpret_as_int()
+    guard len >= 22 && len <= b.length() - 8 else { raise Corrupt }
+    len + 8
   }
   while end - at >= 8 {
     let len = if png {
@@ -139,14 +133,6 @@ fn animation(b : Bytes, header : ImageHeader) -> ImageHeader raise ImageError {
     guard len >= 0 && len <= end - p - tail else { raise Corrupt }
     at = p + len + tail
     if png {
-      let mut crc = 0xffffffffU
-      for i in tag..<(at - 4) {
-        crc = (crc >> 8) ^
-          png_crc[(crc.reinterpret_as_int() ^ b[i].to_int()) & 255]
-      }
-      guard crc.lnot().reinterpret_as_int() == be32(b, at - 4) else {
-        raise Corrupt
-      }
       if has_tag(b, tag, b"IEND") {
         ended = len == 0
         break
@@ -218,7 +204,7 @@ fn animation(b : Bytes, header : ImageHeader) -> ImageHeader raise ImageError {
     }
     delays.push(if delay <= 10 { 100 } else { delay })
   }
-  guard at == end &&
+  guard (png || at == end) &&
     !delays.is_empty() &&
     (!png || (ended && pixels && count == delays.length())) else {
     raise Corrupt

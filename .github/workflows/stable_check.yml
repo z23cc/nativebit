@@ -80,6 +80,10 @@ jobs:
         run: ${{ env.CORE_PYTHON }} scripts/check_core_semantic_purity.py --github-output "$GITHUB_OUTPUT"
 
       - name: Check generated translations
+        # A generator that names no encoding works everywhere but on Windows.
+        env:
+          PYTHONWARNDEFAULTENCODING: "1"
+          PYTHONWARNINGS: error::EncodingWarning
         run: |
           ${{ env.CORE_PYTHON }} -B scripts/nativebit.py texts apps/catalog --check
           ${{ env.CORE_PYTHON }} -B scripts/generate_words.py --check

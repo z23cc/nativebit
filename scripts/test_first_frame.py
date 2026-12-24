@@ -61,14 +61,17 @@ class FirstFrameTests(unittest.TestCase):
             (assets / "ui.woff").write_bytes((ROOT / "apps/catalog/fonts/Regular.woff").read_bytes())
             (project / "nativebit.json").write_text('{"format":1,"assets":"art"}')
             entry = project / "web/app.mjs"
-            entry.write_text(entry.read_text().replace("try {", 'await document.fonts.load("13px Article"); try {').replace(
-                'setup: (ctx) => connectStore(ctx, "nativebit-dev-state", { devOnly: true }),',
-                '''setup(ctx) {
-        ctx.shaper.setFontFamily(0, "Article");
-        const store = connectStore(ctx, "nativebit-dev-state", { devOnly: true });
-        store.imports.dark = () => Number(matchMedia("(prefers-color-scheme:dark)").matches);
-        return store;
-      },'''))
+            setup = 'setup: page => connectStore(page, "nativebit-dev-state", { devOnly: true }),'
+            script = entry.read_text()
+            self.assertIn(setup, script)
+            entry.write_text(script.replace("try {", 'await document.fonts.load("13px Article"); try {').replace(
+                setup,
+                '''setup(page) {
+          page.shaper.setFontFamily(0, "Article");
+          const store = connectStore(page, "nativebit-dev-state", { devOnly: true });
+          store.imports.dark = () => Number(matchMedia("(prefers-color-scheme:dark)").matches);
+          return store;
+        },'''))
             html = project / "web/index.html"
             html.write_text(html.read_text().replace("<title>", '<base href="/guide/"><title>').replace("<main>", '<input id="outside" hidden aria-label="Search"><main>')
                             .replace("<style>", "<style> @font-face{font-family:Article;src:url(./assets/ui.woff)} #outside{position:fixed;left:0;top:0;z-index:5;width:4px;height:4px}"))

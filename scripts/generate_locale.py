@@ -22,7 +22,7 @@ def extract(root, tag):
 
     def read(kind, name):
         file = root / ("cldr-" + kind + "-full") / "main" / loc / (name + ".json")
-        return json.loads(file.read_text())["main"][loc]
+        return json.loads(file.read_text(encoding="utf-8"))["main"][loc]
 
     fields = read("dates", "dateFields")["dates"]["fields"]
     rows = {}
@@ -56,11 +56,11 @@ def extract(root, tag):
     for k in ("am","pm"):
         rows[k] = cal["dayPeriods"]["format"]["wide"][k]
     rows["clock"] = cal["timeFormats"]["short"]
-    week = json.loads((root/"cldr-core/supplemental/weekData.json").read_text())["supplemental"]["weekData"]["firstDay"]
+    week = json.loads((root/"cldr-core/supplemental/weekData.json").read_text(encoding="utf-8"))["supplemental"]["weekData"]["firstDay"]
     rows["first"] = week.get(tag[-2:],week["001"])
     n = read("numbers", "numbers")["numbers"]
     system = n["defaultNumberingSystem"]
-    rows["digits"] = json.loads((root / "cldr-core/supplemental/numberingSystems.json").read_text())["supplemental"]["numberingSystems"][system]["_digits"]
+    rows["digits"] = json.loads((root / "cldr-core/supplemental/numberingSystems.json").read_text(encoding="utf-8"))["supplemental"]["numberingSystems"][system]["_digits"]
     for key in ("decimal", "group", "minusSign"):
         rows[key] = n["symbols-numberSystem-" + system][key]
     rows["min"] = n["minimumGroupingDigits"]
@@ -85,22 +85,22 @@ def main():
     args = parser.parse_args()
     if args.extract:
         for package in ("cldr-core", "cldr-misc-full", "cldr-dates-full", "cldr-numbers-full"):
-            assert json.loads((args.extract / package / "package.json").read_text())["version"] == "48.0.0"
+            assert json.loads((args.extract / package / "package.json").read_text(encoding="utf-8"))["version"] == "48.0.0"
         (OUT / "LICENSE-UNICODE").write_bytes((args.extract / "cldr-core/LICENSE").read_bytes())
         rows = {tag: extract(args.extract, tag) for tag in TAGS + BASE + REGIONS}
         for tag in REGIONS:
             base = next(t for t in TAGS if t[:2] == tag[:2])
             rows[tag] = {k:v for k,v in rows[tag].items() if rows[base].get(k) != v}
-        DATA.write_text(json.dumps(rows, ensure_ascii=False, separators=(",",":"))+"\n")
-    rows = json.loads(DATA.read_text())
+        DATA.write_text(json.dumps(rows, ensure_ascii=False, separators=(",",":"))+"\n", encoding="utf-8", newline="\n")
+    rows = json.loads(DATA.read_text(encoding="utf-8"))
 
     def write(file, text):
         if args.check:
-            if not file.exists() or file.read_text() != text:
+            if not file.exists() or file.read_text(encoding="utf-8") != text:
                 raise SystemExit(f"Regenerate {file} with scripts/generate_locale.py")
         else:
             file.parent.mkdir(exist_ok=True)
-            file.write_text(text)
+            file.write_text(text, encoding="utf-8", newline="\n")
 
     def literal(tag):
         s = pack(rows[tag])

@@ -121,6 +121,26 @@ let diagram_text : String =
   #|  db --> mail>发送通知]
   #|```
   #|
+  #|Who tells what to whom, and in which order:
+  #|
+  #|```mermaid
+  #|sequenceDiagram
+  #|  autonumber
+  #|  actor 访客
+  #|  participant web as Web shop
+  #|  participant api as Orders
+  #|  访客->>web: 提交订单
+  #|  web->>+api: Create the order
+  #|  alt in stock
+  #|    api-->>web: Accepted
+  #|    Note right of api: Packed within a day
+  #|  else sold out
+  #|    api--xweb: Refused
+  #|  end
+  #|  deactivate api
+  #|  web-)访客: 显示结果
+  #|```
+  #|
   #|> In a quote or a list, too. One that is wider than the view gets smaller, down to 80 %, and scrolls sideways below that:
   #|>
   #|> ```mermaid

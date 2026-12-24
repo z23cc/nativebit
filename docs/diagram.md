@@ -1,6 +1,6 @@
-# 流程图
+# 流程图与时序图
 
-`z23cc/nativebit/diagram` 把 Mermaid 流程图排成节点和连线，用方块、文字和[线条](strokes.md)绘制。它不需要浏览器和 JavaScript，三个宿主的排布规则相同。
+`z23cc/nativebit/diagram` 排布 Mermaid 流程图和时序图，用方块、文字和[线条](strokes.md)绘制。它不需要浏览器和 JavaScript，三个宿主的排布规则相同。
 
 给[文本视图](text-view.md)传入 `fence`，语言是 `mermaid` 的代码块就显示为图：
 
@@ -15,9 +15,11 @@ ui.text_view(
 |> ignore
 ```
 
-`apps/catalog` 的“Text view”页有示例。目前只支持流程图，时序图、状态图等其他类型显示源码。
+`apps/catalog` 的“Text view”页有示例。目前支持流程图和时序图，状态图等其他类型显示源码。
 
-## 支持的写法
+图要么完整显示，要么整个显示源码，不会缺一部分。
+
+## 流程图
 
 | 类别 | 写法 |
 |---|---|
@@ -43,9 +45,7 @@ ui.text_view(
 
 用 2,951 张公开的流程图与 Mermaid 11.17.2 对照：Mermaid 接受 2,845 张，其中 99% 这里也能显示。
 
-### 无法显示的图
-
-图要么完整显示，要么整个显示源码，不会缺一部分。语法有误、使用 `A@{ shape: … }`、连线从子图指向它自己里面的节点，或者超过以下上限时显示源码：
+语法有误、使用 `A@{ shape: … }`、连线从子图指向它自己里面的节点，或者超过以下上限时显示源码：
 
 | 上限 | 数值 |
 |---|---|
@@ -58,31 +58,68 @@ ui.text_view(
 
 长度以 UTF-16 计。标签的长度按显示出来的文字计，节点名和子图标题也算标签。
 
+## 时序图
+
+| 类别 | 写法 |
+|---|---|
+| 参与者 | `participant 名称`、`actor 名称`，可以加 `as 显示的名字`。消息里第一次出现的名称也是参与者 |
+| 消息 | `A->>B: 文字`。实线是 `->` `->>` `-x` `-)` `<<->>`，虚线多一个 `-`，例如 `-->>`。`A->>A` 发给自己 |
+| 备注 | `Note left of A: 文字`、`Note right of A: 文字`、`Note over A,B: 文字` |
+| 激活 | `activate A` 与 `deactivate A`，或者写在消息里：`A->>+B`、`B-->>-A`。可以叠加 |
+| 编号 | `autonumber`、`autonumber 10 5`、`autonumber off` |
+| 框 | `loop`、`alt` 与 `else`、`opt`、`par` 与 `and`、`critical` 与 `option`、`break`、`rect`，以 `end` 结束，可以嵌套 |
+| 分组 | `box 标题` 到 `end`，里面只写参与者 |
+
+文字到行尾、`;` 或 `#` 为止，`#35;` 一类的字符实体除外。文字里只有 `<br/>` 和字符实体起作用，引号、反引号和 `\n` 原样显示。
+
+### 时序图与 Mermaid 不同的地方
+
+- 颜色取自主题。`rect` 和 `box` 后面的颜色不起作用，`box` 的颜色也不算在标题里。
+- 编号写在文字前面，例如 `3. 提交订单`。
+- 框的每一部分都写出关键字，例如 `else [缺货]`。
+- 生命线在文字和备注处断开。消息超过 12 条时，图的下端再画一次参与者。
+- 没有结束的激活一直画到底。`accTitle`、`accDescr` 和 `%%` 注释被跳过。
+
+用 1,165 张公开的时序图与 Mermaid 11.17.2 对照：Mermaid 接受 1,145 张，其中 98.9% 这里也能显示。
+
+以下写法显示源码：`create`、`destroy`、`title`、`link`、`links`、`properties`、`details`、`par_over`、`participant A@{ … }`、半边箭头（如 `-|\`）和 `()`，以及没有参与者或参与者不相邻的 `box`。上限是：
+
+| 上限 | 数值 |
+|---|---|
+| 源码长度 | 50,000 |
+| 每个名称和每段文字的长度 | 1,000 |
+| 语句 | 500 条 |
+| 参与者 | 50 个 |
+| 框 | 嵌套 8 层 |
+
 ## 尺寸、选择与无障碍
 
 - 图比视图宽时先缩小，最多缩到 80%，仍然放不下就横向滚动，操作方式与宽表格相同。
 - 图在选区里是一个字符。复制得到带围栏的 Mermaid 源码。
-- 辅助技术先读出整张图的节点数和连线数，再逐个读出节点，以及它的连线和方向。这些说法默认是英文，用 `say` 翻译：
+- 辅助技术先读出整张图的大小。流程图接着逐个读出节点，以及它的连线和方向；时序图逐条读出消息，带上双方的名字，框是带条件的分组。这些说法默认是英文，用 `say` 翻译：
 
 ```moonbit
 fence=@diagram.markdown(say=said => {
+  let lead = (link : @diagram.NodeLink) => {
+    match link.way {
+      To => "，通往 \{link.node}"
+      Both => "，与 \{link.node} 互通"
+      Plain => "，与 \{link.node} 相连"
+    }
+  }
   match said {
     Flowchart(nodes~, links~) => "流程图，\{nodes} 个节点，\{links} 条连线"
-    Node(name, links) => {
-      let links = links.map(link => {
-        match link.way {
-          To => "，通往 \{link.node}"
-          Both => "，与 \{link.node} 互通"
-          Plain => "，与 \{link.node} 相连"
-        }
-      })
-      name + links.join("")
-    }
+    Node(name, links) => name + links.map(lead).join("")
+    Sequence(participants~, messages~) =>
+      "时序图，\{participants} 个参与者，\{messages} 条消息"
+    Message(from, link) => "\{from}\{lead(link)}：\{link.label}"
+    Note(names, text) => "\{names.join("、")} 的备注：\{text}"
+    Frame(kind, text) => "\{kind} \{text}"
   }
 })
 ```
 
-`links` 里的每一项有另一端节点的标签 `node`、连线文字 `label` 和方向 `way`，没有文字时 `label` 是空字符串。双向的和没有箭头的连线在两端的节点里都有，单向的只在起点有。圆点和叉也算箭头。
+连线和消息都有另一端的名字 `node`、文字 `label` 和方向 `way`，没有文字时 `label` 是空字符串。流程图里双向的和没有箭头的连线在两端的节点里都有，单向的只在起点有。圆点和叉也算箭头。`Frame` 的第一项是 Mermaid 的关键字，例如 `loop` 或 `else`。
 
 流式文本里，结束围栏所在的那一行写完之前显示源码，换行后换成图，只变化一次。文本在结束围栏处收尾时，改传 `Markdown` 后换成图。之后的文字不会让它重新排布。
 

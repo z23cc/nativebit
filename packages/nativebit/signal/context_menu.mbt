@@ -25,7 +25,7 @@ pub(all) struct ContextMenuRequest {
 /// Built by the first context menu registration or request, so a driver without context menus
 /// links none of it.
 priv struct ContextHook {
-  handlers : Map[UInt64, Bound[(Float, Float, UInt32) -> Unit]]
+  handlers : Map[UInt64, MenuHandler]
   /// The scope each registration lives in (rule J3): disposed when the node's scope or the
   /// registration's owner goes, or when a new registration replaces it, and removing only its own
   /// handler, so a late cleanup never takes away a newer binding on the same node.
@@ -36,6 +36,14 @@ priv struct ContextHook {
   mut pending_popup : ContextMenuRequest?
   /// Runs the handler a Secondary press at the point reaches; whether one ran.
   open : (Float, Float, UInt32) -> Bool
+}
+
+///|
+priv struct MenuHandler {
+  scope : Scope
+  /// Whether a press at the point is for this node. Otherwise it goes on to the ancestors.
+  accepts : ((Float, Float) -> Bool)?
+  run : (Float, Float, UInt32) -> Unit
 }
 
 ///|
@@ -65,13 +73,22 @@ fn SceneDriver::ensure_context_hook(self : SceneDriver) -> ContextHook {
 /// `owner`, to that scope too: whichever goes first takes the handler away (rule J2). A new
 /// registration on the node replaces this one. Refuses while a frame is in flight, for a node
 /// that is not alive or not in this scene, and for a disposed owner or one of another graph.
+///
+/// `accepts` is asked with the same position first. Where it says no, on a control inside that
+/// has its own use for the press say, the press goes on to the nodes around `node`.
 pub fn SceneDriver::on_context_menu(
   self : SceneDriver,
   node : NodeHandle,
   handler : (Float, Float) -> Unit,
   owner? : Scope,
+  accepts? : (Float, Float) -> Bool,
 ) -> Bool {
-  self.on_context_menu_with_seq(node, (x, y, _) => handler(x, y), owner?)
+  self.on_context_menu_with_seq(
+    node,
+    (x, y, _) => handler(x, y),
+    owner?,
+    accepts?,
+  )
 }
 
 ///|
@@ -83,6 +100,7 @@ pub fn SceneDriver::on_context_menu_with_seq(
   node : NodeHandle,
   handler : (Float, Float, UInt32) -> Unit,
   owner? : Scope,
+  accepts? : (Float, Float) -> Bool,
 ) -> Bool {
   guard !self.graph.is_write_gate_closed() &&
     physical_equal(node.scene(), self.scene) &&
@@ -96,7 +114,7 @@ pub fn SceneDriver::on_context_menu_with_seq(
   let hook = self.ensure_context_hook()
   let k = pack_id(node.id())
   let scope = node.scope()
-  let bound : Bound[(Float, Float, UInt32) -> Unit] = { scope, run: handler, }
+  let bound : MenuHandler = { scope, accepts, run: handler, }
   let reg = scope.child()
   reg.on_cleanup(() => {
     if hook.handlers.get(k) is Some(b) && physical_equal(b, bound) {
@@ -173,7 +191,7 @@ pub fn SceneDriver::take_context_menu_request(
 /// Runs the context menu handler a Secondary press at `(x, y)` reaches, if any.
 fn SceneDriver::open_context_menu(
   self : SceneDriver,
-  handlers : Map[UInt64, Bound[(Float, Float, UInt32) -> Unit]],
+  handlers : Map[UInt64, MenuHandler],
   x : Float,
   y : Float,
   seq_id : UInt32,
@@ -186,9 +204,7 @@ fn SceneDriver::open_context_menu(
     return false
   }
   let layer = scene.layer_index_of(top)
-  let found : Ref[(@engine.StableId, Bound[(Float, Float, UInt32) -> Unit])?] = Ref(
-    None,
-  )
+  let found : Ref[(@engine.StableId, MenuHandler)?] = Ref(None)
   scene.ax_live_is_hidden(top, p => {
     let at = engine_unpack(p)
     if scene.layer_index_of(at) != layer {
@@ -196,7 +212,9 @@ fn SceneDriver::open_context_menu(
     }
     match handlers.get(pack_id(at)) {
       // A disabled or hidden node passes the press on to its ancestors.
-      Some(b) if self.native_available(at, b.scope) && self.layer_ok(at) => {
+      Some(b) if self.native_available(at, b.scope) &&
+        self.layer_ok(at) &&
+        !(b.accepts is Some(ok) && !ok(x, y)) => {
         found.val = Some((at, b))
         true
       }

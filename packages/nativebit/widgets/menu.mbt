@@ -63,6 +63,7 @@ pub fn Ui::menu(
 /// root menu `menu_id` placed in the window at the press point, otherwise as `Ui::menu`. The
 /// press first ends the primary pointer's session, so a press held through it clicks nothing.
 /// `on_open` runs before the menu opens, so focus moved there is where closing returns it.
+/// `accepts` is `SceneDriver::on_context_menu`'s: a press it refuses is for what is around `target`.
 ///
 /// The menu lives no longer than `sc`, `target` and the layered root mounted now (rule J2):
 /// when any of them goes, the handler is unregistered and an open menu with its submenus is taken
@@ -79,6 +80,7 @@ pub fn Ui::context_menu(
   width~ : Float = 220.0,
   on_close? : () -> Unit,
   on_open? : () -> Unit,
+  accepts? : (Float, Float) -> Bool,
 ) -> Bool {
   guard self.driver.layer_scope(sc) is Some(sc) else { return false }
   // The target's scope takes the declaration down with it; the link goes with whichever is
@@ -117,6 +119,7 @@ pub fn Ui::context_menu(
       model.set_if_changed(next) |> ignore
     },
     owner=sc,
+    accepts?,
   )
   if !registered {
     sc.dispose()

@@ -771,13 +771,20 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     of_url.push((image, source))
     source
   }
+  // A code block that was here is not asked for again.
+  let answers : Map[String, Array[(@markdown.CodeBlock, TextBody)]] = Map([])
+  if self.fence is Some(_) {
+    for row in self.rows[from:] {
+      if row.body is (Code(b) | Fence({ block: b, .. })) {
+        answers.get_or_init(b.code, () => []).push((b, row.body))
+      }
+    }
+  }
   let code = (block : @markdown.CodeBlock) => {
     guard self.fence is Some(fence) && !block.open else { return Code(block) }
-    // One that was here is not asked for again.
-    for row in self.rows[from:] {
-      if row.body is (Code(b) | Fence({ block: b, .. })) && b == block {
-        return row.body
-      }
+    let same = answers.get(block.code).unwrap_or([])
+    if same.iter().find_first(a => a.0 == block) is Some((_, body)) {
+      return body
     }
     fence(block).map_or(TextBody::Code(block), show => Fence({ block, show, }))
   }

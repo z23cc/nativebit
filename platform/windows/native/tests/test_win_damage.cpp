@@ -1,4 +1,4 @@
-#include "../nb_win_damage.h"
+#include "../../../common/nb_damage.h"
 
 #include <cstdio>
 #include <cstdlib>

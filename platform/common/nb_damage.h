@@ -1,7 +1,7 @@
-#ifndef NATIVEBIT_WIN_DAMAGE_H
-#define NATIVEBIT_WIN_DAMAGE_H
+#ifndef NATIVEBIT_DAMAGE_H
+#define NATIVEBIT_DAMAGE_H
 
-#include "../../common/nb_wire.h"
+#include "nb_wire.h"
 
 #include <algorithm>
 #include <cmath>

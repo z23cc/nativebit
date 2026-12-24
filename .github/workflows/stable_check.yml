@@ -97,6 +97,14 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: sh tests/alloc_regression/run.sh
 
+      - name: Test native frame validation and damage
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror platform/common/tests/test_packet.cpp -o "$RUNNER_TEMP/packet"
+          "$RUNNER_TEMP/packet"
+          g++ -std=c++17 -Wall -Wextra -Werror platform/windows/native/tests/test_win_damage.cpp -o "$RUNNER_TEMP/damage"
+          "$RUNNER_TEMP/damage"
+
       - name: Compare SVG drawing with reference pictures
         if: matrix.os == 'ubuntu-24.04'
         run: python3 -B scripts/check_svg_suite.py

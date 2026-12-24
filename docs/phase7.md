@@ -359,7 +359,7 @@ done
 
 启动 Windows x64 工作台或模板前设置 `NATIVEBIT_D3D11_DAMAGE=1`。默认仍整帧绘制。应用继续提交完整的 NBFP v1 和可选的 NBEX v1，无须提供脏矩形。RequestLab 目前只提供 Web 和 macOS 入口。
 
-[范围计算](../platform/windows/native/nb_win_damage.h)在资源预检通过后比较同一目标的两份绘制数据。帧号可以变化。移动或换色时合并新旧四边形和 DirectWrite 字形的实际像素边界，向外留两个物理像素，再与视口相交。内容相同可以跳过绘制。局部更新用 [ClearView](https://learn.microsoft.com/en-us/windows/win32/api/d3d11_1/nf-d3d11_1-id3d11devicecontext1-clearview) 替换区域内的清屏色，在原有裁剪范围内按原顺序重画相交批次。透明内容也需要先清除原像素。
+[范围计算](../platform/common/nb_damage.h)在资源预检通过后比较同一目标的两份绘制数据。帧号可以变化。移动或换色时合并新旧四边形和 DirectWrite 字形的实际像素边界，向外留两个物理像素，再与视口相交。内容相同可以跳过绘制。局部更新用 [ClearView](https://learn.microsoft.com/en-us/windows/win32/api/d3d11_1/nf-d3d11_1-id3d11devicecontext1-clearview) 替换区域内的清屏色，在原有裁剪范围内按原顺序重画相交批次。透明内容也需要先清除原像素。
 
 - 离屏目标直接保留纹理。窗口使用独立纹理保留图像，同一即时上下文按提交顺序处理绘制和复制。使用保留纹理时，即使图像没有变化，也要完整复制到本次交换链缓冲区。
 - 首帧、尺寸、比例、清屏色、字体或图标代次、裁剪、指令结构或扩展条目变化，以及更新面积超过视口 60% 时整帧绘制。连续大范围变化时直接画到窗口目标。恢复小范围绘制前先完整填充保留纹理。

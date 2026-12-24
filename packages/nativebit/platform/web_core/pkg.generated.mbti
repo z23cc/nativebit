@@ -16,7 +16,7 @@ pub fn frame_cost_ms() -> Double
 
 pub fn frame_time(Double) -> UInt64
 
-pub fn host_clipboard_write(String) -> Unit
+pub fn host_clipboard_write(String, String) -> Unit
 
 pub fn key_selector(UInt32, UInt32) -> UInt32
 

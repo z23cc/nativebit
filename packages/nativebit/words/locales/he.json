@@ -272,5 +272,9 @@
   "RecordKey": "הקלטה",
   "ResetKey": "איפוס",
   "ReservedKey": "קיצור שמור",
-  "KeyTaken": "בשימוש על ידי {name}"
+  "KeyTaken": "בשימוש על ידי {name}",
+  "StepPosition": "שלב {index} מתוך {count}",
+  "CurrentStep": "{name}، השלב הנוכחי",
+  "DoneStep": "{name}، הושלם",
+  "ErrorStep": "{name}، שגיאה"
 }

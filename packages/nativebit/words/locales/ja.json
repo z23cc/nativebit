@@ -256,5 +256,9 @@
   "RecordKey": "記録",
   "ResetKey": "リセット",
   "ReservedKey": "予約済みのキー",
-  "KeyTaken": "{name} が使用中"
+  "KeyTaken": "{name} が使用中",
+  "StepPosition": "ステップ {index} / {count}",
+  "CurrentStep": "{name}、現在のステップ",
+  "DoneStep": "{name}、完了",
+  "ErrorStep": "{name}、エラー"
 }

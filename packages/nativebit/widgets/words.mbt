@@ -104,6 +104,10 @@ pub fn words_for_language(
         Page(count) => "第 \{count} 页"
         CurrentPageNumber(count) => "第 \{count} 页，当前页"
         PagePosition(index, count) => "第 \{index} 页，共 \{count} 页"
+        StepPosition(index, count) => "第 \{index} 步，共 \{count} 步"
+        CurrentStep(name) => "\{name}，当前步骤"
+        DoneStep(name) => "\{name}，已完成"
+        ErrorStep(name) => "\{name}，有错误"
         Slide(count) => "幻灯片 \{count}"
         SlidePosition(name, index, count) =>
           "\{name}，第 \{index} 张，共 \{count} 张"
@@ -359,6 +363,10 @@ pub fn words_for_language(
         Page(count) => "第 \{count} 頁"
         CurrentPageNumber(count) => "第 \{count} 頁，目前頁面"
         PagePosition(index, count) => "第 \{index} 頁，共 \{count} 頁"
+        StepPosition(index, count) => "第 \{index} 步，共 \{count} 步"
+        CurrentStep(name) => "\{name}，目前步驟"
+        DoneStep(name) => "\{name}，已完成"
+        ErrorStep(name) => "\{name}，有錯誤"
         Slide(count) => "投影片 \{count}"
         SlidePosition(name, index, count) =>
           "\{name}，第 \{index} 張，共 \{count} 張"
@@ -608,6 +616,10 @@ pub fn words_for_language(
         CurrentPageNumber(count) => "\{count} ページ目、現在のページ"
         PagePosition(index, count) =>
           "全 \{count} ページ中 \{index} ページ目"
+        StepPosition(index, count) => "ステップ \{index} / \{count}"
+        CurrentStep(name) => "\{name}、現在のステップ"
+        DoneStep(name) => "\{name}、完了"
+        ErrorStep(name) => "\{name}、エラー"
         Slide(count) => "スライド \{count}"
         SlidePosition(name, index, count) =>
           "\{name}、全 \{count} 枚中 \{index} 枚目"
@@ -869,6 +881,10 @@ pub fn words_for_language(
         Page(count) => "Seite \{count}"
         CurrentPageNumber(count) => "Seite \{count}, aktuelle Seite"
         PagePosition(index, count) => "Seite \{index} von \{count}"
+        StepPosition(index, count) => "Schritt \{index} von \{count}"
+        CurrentStep(name) => "\{name}, aktueller Schritt"
+        DoneStep(name) => "\{name}, abgeschlossen"
+        ErrorStep(name) => "\{name}, Fehler"
         Slide(count) => "Folie \{count}"
         SlidePosition(name, index, count) => "\{name}, \{index} von \{count}"
         CurrentSlide(name) => "\{name}, aktuelle Folie"
@@ -1161,6 +1177,10 @@ pub fn words_for_language(
         CurrentPageNumber(count) =>
           "الصفحة \{count}، الصفحة الحالية"
         PagePosition(index, count) => "الصفحة \{index} من \{count}"
+        StepPosition(index, count) => "الخطوة \{index} من \{count}"
+        CurrentStep(name) => "\{name}، الخطوة الحالية"
+        DoneStep(name) => "\{name}، مكتملة"
+        ErrorStep(name) => "\{name}، خطأ"
         Slide(count) => "الشريحة \{count}"
         SlidePosition(name, index, count) =>
           "\{name}، الشريحة \{index} من \{count}"
@@ -1469,6 +1489,10 @@ pub fn words_for_language(
         Page(count) => "עמוד \{count}"
         CurrentPageNumber(count) => "עמוד \{count}, העמוד הנוכחי"
         PagePosition(index, count) => "עמוד \{index} מתוך \{count}"
+        StepPosition(index, count) => "שלב \{index} מתוך \{count}"
+        CurrentStep(name) => "\{name}، השלב הנוכחי"
+        DoneStep(name) => "\{name}، הושלם"
+        ErrorStep(name) => "\{name}، שגיאה"
         Slide(count) => "שקופית \{count}"
         SlidePosition(name, index, count) =>
           "\{name}, שקופית \{index} מתוך \{count}"

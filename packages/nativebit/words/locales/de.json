@@ -264,5 +264,9 @@
   "RecordKey": "Aufnehmen",
   "ResetKey": "Zurücksetzen",
   "ReservedKey": "Reserviertes Kürzel",
-  "KeyTaken": "Belegt durch {name}"
+  "KeyTaken": "Belegt durch {name}",
+  "StepPosition": "Schritt {index} von {count}",
+  "CurrentStep": "{name}, aktueller Schritt",
+  "DoneStep": "{name}, abgeschlossen",
+  "ErrorStep": "{name}, Fehler"
 }

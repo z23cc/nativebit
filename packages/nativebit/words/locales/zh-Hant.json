@@ -256,5 +256,9 @@
   "RecordKey": "錄製",
   "ResetKey": "重設",
   "ReservedKey": "系統保留的快速鍵",
-  "KeyTaken": "{name} 已使用"
+  "KeyTaken": "{name} 已使用",
+  "StepPosition": "第 {index} 步，共 {count} 步",
+  "CurrentStep": "{name}，目前步驟",
+  "DoneStep": "{name}，已完成",
+  "ErrorStep": "{name}，有錯誤"
 }

@@ -7,15 +7,23 @@ import {
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
   "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
   "z23cc/nativebit/signal_host",
 }
 
 // Values
-pub fn drive((SignalWindowManager) -> Unit raise, on_turn? : (SignalWindowManager) -> Unit raise, create~ : (WindowRequest) -> NativeWindowOps raise, poll~ : (Int32, (() -> Unit)?) -> @host.DispatchBatch raise, tracking_poll? : () -> @host.DispatchBatch raise, ack~ : (UInt64) -> Unit, cancel_quit~ : (UInt64) -> Unit, confirm_quit? : (UInt64) -> Unit, pace_in_loop? : Bool, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit) -> Unit raise
+pub fn drive((SignalWindowManager) -> Unit raise, on_turn? : (SignalWindowManager) -> Unit raise, window_port? : (UInt32, Int32, FixedArray[Double], String) -> Bool, create~ : (WindowRequest) -> NativeWindowOps raise, poll~ : (Int32, (() -> Unit)?) -> @host.DispatchBatch raise, tracking_poll? : () -> @host.DispatchBatch raise, ack~ : (UInt64) -> Unit, cancel_quit~ : (UInt64) -> Unit, confirm_quit? : (UInt64) -> Unit, pace_in_loop? : Bool, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit) -> Unit raise
 
 // Errors
 pub(all) suberror HeadlessCreateError {
   CreateRefused
+}
+
+pub(all) suberror WindowError {
+  Unsupported
+  InvalidSetting
+  WindowClosed
+  MissingDisplay
 }
 
 #derive(@debug.Debug)
@@ -27,6 +35,15 @@ pub(all) suberror WindowManagerError {
 }
 
 // Types and methods
+#derive(Eq)
+pub struct Display {
+  id : UInt32
+  bounds : @nativebit.Rect
+  work : @nativebit.Rect
+  scale : Float
+  primary : Bool
+}
+
 pub struct HeadlessWindow {
   id : UInt32
   title : String
@@ -84,7 +101,7 @@ pub fn SignalWindowGroup::flush(Self) -> Unit
 pub fn SignalWindowGroup::ids(Self) -> Array[UInt32]
 pub fn SignalWindowGroup::live_count(Self) -> Int32
 pub fn SignalWindowGroup::manager(Self) -> SignalWindowManager
-pub fn SignalWindowGroup::new(create~ : (WindowRequest) -> NativeWindowOps raise, cancel_quit~ : (UInt64) -> Unit, confirm_quit? : (UInt64) -> Unit, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit) -> Self
+pub fn SignalWindowGroup::new(window_port? : (UInt32, Int32, FixedArray[Double], String) -> Bool, create~ : (WindowRequest) -> NativeWindowOps raise, cancel_quit~ : (UInt64) -> Unit, confirm_quit? : (UInt64) -> Unit, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit) -> Self
 pub fn SignalWindowGroup::open_dialogs(Self) -> Int32
 pub fn SignalWindowGroup::pace_frame_demand(Self) -> Bool
 pub fn SignalWindowGroup::quit_state(Self) -> QuitState
@@ -94,13 +111,17 @@ pub fn SignalWindowGroup::wait_ms(Self) -> Int32
 
 type SignalWindowManager
 pub fn SignalWindowManager::close(Self, UInt32) -> Bool
+pub fn SignalWindowManager::configure(Self, UInt32, WindowSetting) -> Unit raise WindowError
+pub fn SignalWindowManager::displays(Self) -> Array[Display] raise WindowError
 pub fn SignalWindowManager::domain(Self, UInt32) -> WindowDomain?
 pub fn SignalWindowManager::host(Self, UInt32) -> @signal_host.SignalHost?
 pub fn SignalWindowManager::ids(Self) -> Array[UInt32]
-pub fn SignalWindowManager::open(Self, () -> @runtime_abi.RuntimeHost raise, title? : String, width? : Int32, height? : Int32, unified_titlebar? : Bool, role? : WindowRole, domain? : WindowDomain, primary? : Bool, toolbar? : ToolbarSpec, on_close? : () -> Bool, on_menu_command? : (UInt64, UInt32) -> Unit, after_step? : (@signal_host.SignalHost) -> Unit, on_closing? : () -> Unit, on_close_done? : () -> Unit, extended_packets? : Bool) -> UInt32 raise
+pub fn SignalWindowManager::open(Self, () -> @runtime_abi.RuntimeHost raise, title? : String, settings? : Array[WindowSetting], width? : Int32, height? : Int32, unified_titlebar? : Bool, role? : WindowRole, domain? : WindowDomain, primary? : Bool, toolbar? : ToolbarSpec, on_close? : () -> Bool, on_menu_command? : (UInt64, UInt32) -> Unit, after_step? : (@signal_host.SignalHost) -> Unit, on_closing? : () -> Unit, on_close_done? : () -> Unit, extended_packets? : Bool) -> UInt32 raise
 pub fn SignalWindowManager::quit_state(Self) -> QuitState
 pub fn SignalWindowManager::request_quit(Self) -> Bool
 pub fn SignalWindowManager::role(Self, UInt32) -> WindowRole?
+pub fn SignalWindowManager::watch_displays(Self, @signal.Scope) -> (() -> Array[Display]) raise WindowError
+pub fn SignalWindowManager::watch_window(Self, UInt32, @signal.Scope) -> (() -> WindowState) raise WindowError
 
 pub(all) struct ToolbarItem {
   label : String
@@ -138,6 +159,32 @@ pub(all) enum WindowRole {
   AuxPanel(UInt32)
 }
 
+pub(all) enum WindowSetting {
+  Title(String)
+  Edited(Bool)
+  RepresentedFile(String?)
+  Restore(@nativebit.Rect)
+  OnDisplay(UInt32)
+  Limits(min~ : @nativebit.Size?, max~ : @nativebit.Size?, aspect~ : Float?)
+  Resizable(Bool)
+  FullScreen(Bool)
+  Minimized(Bool)
+  Zoomed(Bool)
+}
+
+#derive(Eq)
+pub struct WindowState {
+  bounds : @nativebit.Rect
+  min : @nativebit.Size?
+  max : @nativebit.Size?
+  aspect : Float?
+  resizable : Bool
+  full_screen : Bool
+  minimized : Bool
+  zoomed : Bool
+}
+
 // Type aliases
+pub type WindowPort = (UInt32, Int32, FixedArray[Double], String) -> Bool
 
 // Traits

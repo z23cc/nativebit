@@ -124,3 +124,11 @@ QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。
 6. [组件、工具、文件导入与桌面集成](phase6.md)
 7. [窗口后台任务、HTTP、主题控件、代码排版、SDK 快照、UI 测试、动作目录、控件设计系统、视图与布局复用、Web、macOS 和 Windows 局部重绘、桌面多窗口、停靠面板、工作区恢复、目录监听和流式投递](phase7.md)（已集成至 7.21）
 8. [桌面应用](phase8.md)
+
+### 窗口设置
+
+桌面端用 `manager.open(..., settings=[OnDisplay(id)])` 指定显示器，之后调用 `manager.configure(id, Title(name()))`。放在 `scope.effect` 里即可跟随信号，需处理 `WindowError`。macOS 的 `Edited` 和 `RepresentedFile` 分别控制关闭按钮圆点和文件图标。Windows 的 `Edited` 给标题加星号，不支持文件图标。
+
+`displays()` 列出显示器，`watch_displays(scope)` 和 `watch_window(id, scope)` 返回随宿主事件更新的读取函数。外框坐标从主屏左上角向右、向下，macOS 用点，Windows 用像素。`Restore(bounds)` 把外框限制在交叠最多的工作区，屏幕移除后若完全不可见则在主屏居中。`Limits(min=None, max=None, aspect=Some(16.0 / 9))` 限制拖动时的内容比例，最小、最大内容尺寸用逻辑点。用 `Resizable`、`FullScreen`、`Minimized`、`Zoomed` 调整状态。
+
+网页在入口从 `./js/window.mjs` 导入并接入 `connectWindow`，用 `SignalWebEntry::configure` 设置标题或在用户操作时请求全屏。浏览器异步决定，唤醒后用 `full_screen()` 读取结果。拒绝请求和不支持的选项返回 `Unsupported`。

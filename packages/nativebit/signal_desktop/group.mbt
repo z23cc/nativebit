@@ -32,6 +32,8 @@ priv struct Entry {
 /// close windows, its own or others: the group re-reads which windows are open after each one
 /// and acts only on those.
 struct SignalWindowGroup {
+  window_port : WindowPort?
+  watchers : Array[() -> Bool]
   create : (WindowRequest) -> NativeWindowOps raise
   cancel_quit : (UInt64) -> Unit
   confirm_quit : (UInt64) -> Unit
@@ -74,6 +76,7 @@ struct SignalWindowManager {
 /// primary window (else the first open one), after its input; without it they go to the primary
 /// window's `on_menu_command`. `on_window_error` hears a window closed alone because it stalled.
 pub fn SignalWindowGroup::new(
+  window_port? : WindowPort,
   create~ : (WindowRequest) -> NativeWindowOps raise,
   cancel_quit~ : (UInt64) -> Unit,
   confirm_quit~ : (UInt64) -> Unit = _ => (),
@@ -81,6 +84,8 @@ pub fn SignalWindowGroup::new(
   on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
 ) -> SignalWindowGroup {
   {
+    window_port,
+    watchers: [],
     create,
     cancel_quit,
     confirm_quit,
@@ -798,6 +803,7 @@ pub fn SignalWindowGroup::step_all(
   defer {
     self.depth -= 1
   }
+  self.watchers.retain(refresh => refresh())
   for e in self.entries.copy() {
     guard !e.closing && self.may_step(e) else { continue }
     self.step_entry(e) catch {
@@ -931,6 +937,7 @@ pub fn SignalWindowGroup::finish(self : SignalWindowGroup) -> Unit {
     self.mark_closing(e)
   }
   self.flush()
+  self.watchers.clear()
   self.queue.clear()
   match self.quit {
     Pending(t) if t != 0UL => (self.cancel_quit)(t)
@@ -980,6 +987,7 @@ pub fn SignalWindowManager::open(
   self : SignalWindowManager,
   host : () -> @runtime_abi.RuntimeHost raise,
   title~ : String = "NativeBit",
+  settings? : Array[WindowSetting],
   width~ : Int32 = 900,
   height~ : Int32 = 600,
   unified_titlebar~ : Bool = false,
@@ -1043,7 +1051,25 @@ pub fn SignalWindowManager::open(
   if unified_titlebar {
     native.port.set_unified_titlebar(true)
   }
-  (native.show)()
+  if settings is Some(options) {
+    errdefer {
+      rt.close() |> ignore
+      (native.destroy)()
+    }
+    for option in options {
+      if !(option is (Minimized(_) | FullScreen(_) | Zoomed(_))) {
+        self.apply(id, option)
+      }
+    }
+    (native.show)()
+    for option in options {
+      if option is (Minimized(_) | FullScreen(_) | Zoomed(_)) {
+        self.apply(id, option)
+      }
+    }
+  } else {
+    (native.show)()
+  }
   let (width_pt, height_pt, scale) = (native.metrics)()
   let sig = @signal_host.SignalHost::new(
     rt,

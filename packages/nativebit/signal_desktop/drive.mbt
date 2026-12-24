@@ -18,6 +18,7 @@ const LIVE_RESIZE_MAX_BATCHES : Int32 = 8
 pub fn drive(
   start : (SignalWindowManager) -> Unit raise,
   on_turn? : (SignalWindowManager) -> Unit raise,
+  window_port? : WindowPort,
   create~ : (WindowRequest) -> NativeWindowOps raise,
   poll~ : (Int32, (() -> Unit)?) -> @host.DispatchBatch raise,
   tracking_poll? : () -> @host.DispatchBatch raise,
@@ -29,6 +30,7 @@ pub fn drive(
   on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
 ) -> Unit raise {
   let group = SignalWindowGroup::new(
+    window_port?,
     create~,
     cancel_quit~,
     confirm_quit~,

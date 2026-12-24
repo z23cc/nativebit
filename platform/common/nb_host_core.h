@@ -179,6 +179,9 @@ int64_t nb_host_window_create_ex(
     int32_t height_pt);
 void nb_host_window_destroy(int64_t window_handle);
 void nb_host_window_show(int64_t window_handle);
+// signal_desktop/settings.mbt: 0 display by index, 1 state by window id, 2+ apply setting.
+int32_t nb_host_window_op(int64_t app, uint32_t id, int32_t op, double *values13,
+                          const uint16_t *text, int32_t length);
 uint32_t nb_host_window_id(int64_t window_handle);
 int64_t nb_host_window_resource_domain(int64_t window_handle);
 int32_t nb_host_window_is_key(int64_t window_handle);

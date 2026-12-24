@@ -1,0 +1,255 @@
+///|
+pub(all) suberror WindowError {
+  Unsupported
+  InvalidSetting
+  WindowClosed
+  MissingDisplay
+}
+
+///|
+pub(all) enum WindowSetting {
+  Title(String)
+  Edited(Bool)
+  RepresentedFile(String?)
+  Restore(@nb.Rect)
+  OnDisplay(UInt32)
+  Limits(min~ : @nb.Size?, max~ : @nb.Size?, aspect~ : Float?)
+  Resizable(Bool)
+  FullScreen(Bool)
+  Minimized(Bool)
+  Zoomed(Bool)
+}
+
+///|
+/// Outer frames in desktop coordinates (points on macOS, pixels on Windows).
+#derive(Eq)
+pub struct Display {
+  id : UInt32
+  bounds : @nb.Rect
+  work : @nb.Rect
+  scale : Float
+  primary : Bool
+}
+
+///|
+#derive(Eq)
+pub struct WindowState {
+  bounds : @nb.Rect
+  min : @nb.Size?
+  max : @nb.Size?
+  aspect : Float?
+  resizable : Bool
+  full_screen : Bool
+  minimized : Bool
+  zoomed : Bool
+}
+
+///|
+/// Synchronous host bridge. A display or window snapshot fits in 13 doubles.
+pub type WindowPort = (UInt32, Int32, FixedArray[Double], String) -> Bool
+
+///|
+fn bounds(v : FixedArray[Double], i : Int32) -> @nb.Rect {
+  @nb.Rect::new(
+    Float::from_double(v[i]),
+    Float::from_double(v[i + 1]),
+    Float::from_double(v[i + 2]),
+    Float::from_double(v[i + 3]),
+  )
+}
+
+///|
+pub fn SignalWindowManager::displays(
+  self : SignalWindowManager,
+) -> Array[Display] raise WindowError {
+  guard !self.group.stopped else { raise WindowClosed }
+  guard self.group.window_port is Some(call) else { raise Unsupported }
+  let out = []
+  let v = FixedArray::make(13, 0.0)
+  while call(out.length().reinterpret_as_uint(), 0, v, "") {
+    out.push(Display::{
+      id: v[8].to_uint(),
+      bounds: bounds(v, 0),
+      work: bounds(v, 4),
+      scale: Float::from_double(v[9]),
+      primary: v[10] != 0,
+    })
+  }
+  guard !out.is_empty() else { raise MissingDisplay }
+  out
+}
+
+///|
+fn SignalWindowManager::state(
+  self : SignalWindowManager,
+  id : UInt32,
+) -> WindowState raise WindowError {
+  guard self.group.window_port is Some(call) else { raise Unsupported }
+  let v = FixedArray::make(13, 0.0)
+  guard call(id, 1, v, "") else { raise Unsupported }
+  fn size(i : Int32) -> @nb.Size? {
+    guard v[i] != 0 else { return None }
+    Some(@nb.Size::new(Float::from_double(v[i]), Float::from_double(v[i + 1])))
+  }
+  let aspect = Float::from_double(v[8])
+  {
+    bounds: bounds(v, 0),
+    min: size(4),
+    max: size(6),
+    aspect: if aspect > 0 {
+      Some(aspect)
+    } else {
+      None
+    },
+    resizable: v[9] != 0,
+    full_screen: v[10] != 0,
+    minimized: v[11] != 0,
+    zoomed: v[12] != 0,
+  }
+}
+
+///|
+fn[T : Eq] SignalWindowManager::watch(
+  self : SignalWindowManager,
+  scope : @signal.Scope,
+  read : () -> T raise WindowError,
+) -> (() -> T) raise WindowError {
+  let value = scope.signal(read())
+  self.group.watchers.push(() => {
+    guard !scope.is_disposed() else { return false }
+    try value.set_if_changed(read()) |> ignore catch {
+      WindowClosed => return false
+      _ => ()
+    }
+    true
+  })
+  () => value.get()
+}
+
+///|
+pub fn SignalWindowManager::watch_displays(
+  self : SignalWindowManager,
+  scope : @signal.Scope,
+) -> (() -> Array[Display]) raise WindowError {
+  let get = self.watch(scope, () => self.displays())
+  () => get().copy()
+}
+
+///|
+pub fn SignalWindowManager::watch_window(
+  self : SignalWindowManager,
+  id : UInt32,
+  scope : @signal.Scope,
+) -> (() -> WindowState) raise WindowError {
+  self.watch(scope, () => {
+    guard self.group.live(id) is Some(_) else { raise WindowClosed }
+    self.state(id)
+  })
+}
+
+///|
+fn restore(
+  saved : @nb.Rect,
+  screens : Array[Display],
+  target : UInt32?,
+) -> @nb.Rect raise WindowError {
+  guard saved == saved.sanitize() && !saved.is_empty() else {
+    raise InvalidSetting
+  }
+  let mut best = None
+  let mut area = -1.0F
+  for d in screens {
+    if target is Some(id) && id != d.id {
+      continue
+    }
+    let overlap = match saved.intersect(d.work) {
+      Some(r) => r.w * r.h
+      None => 0.0F
+    }
+    if overlap > area || (overlap == area && d.primary) {
+      best = Some(d.work)
+      area = overlap
+    }
+  }
+  guard best is Some(r) else { raise MissingDisplay }
+  let w = saved.w.min(r.w)
+  let h = saved.h.min(r.h)
+  if target is Some(_) || area == 0 {
+    @nb.Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h)
+  } else {
+    @nb.Rect::new(
+      saved.x.clamp(min=r.x, max=r.x + r.w - w),
+      saved.y.clamp(min=r.y, max=r.y + r.h - h),
+      w,
+      h,
+    )
+  }
+}
+
+///|
+pub fn SignalWindowManager::configure(
+  self : SignalWindowManager,
+  id : UInt32,
+  option : WindowSetting,
+) -> Unit raise WindowError {
+  guard self.group.live(id) is Some(_) else { raise WindowClosed }
+  self.apply(id, option)
+}
+
+///|
+fn SignalWindowManager::apply(
+  self : SignalWindowManager,
+  id : UInt32,
+  option : WindowSetting,
+) -> Unit raise WindowError {
+  guard self.group.window_port is Some(call) else { raise Unsupported }
+  let v = FixedArray::make(13, 0.0)
+  fn flag(n : Int32, b : Bool) -> Int32 {
+    v[0] = if b { 1 } else { 0 }
+    n
+  }
+  fn place(r : @nb.Rect) -> Int32 {
+    v[0] = r.x.to_double()
+    v[1] = r.y.to_double()
+    v[2] = r.w.to_double()
+    v[3] = r.h.to_double()
+    5
+  }
+  let op = match option {
+    Title(_) => 2
+    Edited(b) => flag(3, b)
+    RepresentedFile(_) => 4
+    OnDisplay(d) =>
+      place(restore(self.state(id).bounds, self.displays(), Some(d)))
+    Restore(r) => place(restore(r, self.displays(), None))
+    Limits(min~, max~, aspect~) => {
+      let lo = min.unwrap_or(@nb.Size::new(1, 1))
+      let hi = max.unwrap_or(@nb.Size::new(1000000, 1000000))
+      guard lo.w >= 1 && lo.h >= 1 else { raise InvalidSetting }
+      guard hi.w >= lo.w && hi.h >= lo.h else { raise InvalidSetting }
+      guard hi.w <= 1000000 && hi.h <= 1000000 else { raise InvalidSetting }
+      if min is Some(_) {
+        v[0] = lo.w.to_double()
+        v[1] = lo.h.to_double()
+      }
+      if max is Some(_) {
+        v[2] = hi.w.to_double()
+        v[3] = hi.h.to_double()
+      }
+      if aspect is Some(a) {
+        guard a >= lo.w / hi.h && a <= hi.w / lo.h else { raise InvalidSetting }
+        v[4] = a.to_double()
+      }
+      6
+    }
+    Resizable(b) => flag(7, b)
+    FullScreen(b) => flag(8, b)
+    Minimized(b) => flag(9, b)
+    Zoomed(b) => flag(10, b)
+  }
+  let text = match option {
+    Title(s) | RepresentedFile(Some(s)) => s
+    _ => ""
+  }
+  guard call(id, op, v, text) else { raise Unsupported }
+}

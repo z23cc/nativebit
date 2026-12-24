@@ -7,6 +7,7 @@ import {
   "z23cc/nativebit/host",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_desktop",
 }
 
 // Values
@@ -75,9 +76,11 @@ pub fn SignalWebDriver::wait_ms(Self, UInt64) -> Int32
 
 type SignalWebEntry[A]
 pub fn[A] SignalWebEntry::app(Self[A]) -> A?
+pub fn[A] SignalWebEntry::configure(Self[A], @signal_desktop.WindowSetting) -> Unit raise @signal_desktop.WindowError
 pub fn[A] SignalWebEntry::dispose(Self[A]) -> Int32
 pub fn[A] SignalWebEntry::finish_copy(Self[A], Int32, Int32, Int32, Int32) -> Unit
 pub fn[A] SignalWebEntry::font_ready(Self[A]) -> Unit
+pub fn[A] SignalWebEntry::full_screen(Self[A]) -> Bool raise @signal_desktop.WindowError
 pub fn[A] SignalWebEntry::init(Self[A], Float, Float, Float, Int32, Int32, () -> A raise) -> Int32
 pub fn[A] SignalWebEntry::input_settled(Self[A]) -> Int32
 pub fn[A] SignalWebEntry::needs_frame(Self[A]) -> Int32

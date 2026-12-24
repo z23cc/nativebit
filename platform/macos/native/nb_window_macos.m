@@ -1953,6 +1953,10 @@ NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *outTranslatedCo
 @end
 
 @implementation NbAppDelegate
+- (void)applicationDidChangeScreenParameters:(NSNotification *)note {
+  (void)note;
+  nb_post_wake_if_blocking(self.app);
+}
 - (void)answerQuit:(BOOL)accepted {
   NSAppleEventManagerSuspensionID sid = self.quitReply;
   if (!sid) return;
@@ -5422,5 +5426,66 @@ void nb_mac_publish_fonts(int64_t handle) {
     for (NbResourceDomain *domain in domains) {
       nb_host_app_bump_font_epoch((int64_t)(uintptr_t)(__bridge void *)domain);
     }
+  }
+}
+
+// Desktop coordinates start at the upper left of the primary screen.
+static void nb_outer(NSRect r, double top, double *v) {
+  v[0] = r.origin.x; v[1] = top - NSMaxY(r);
+  v[2] = r.size.width; v[3] = r.size.height;
+}
+
+int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
+                          const uint16_t *text, int32_t len) {
+  @autoreleasepool {
+    if (op == 0) {
+      NSArray<NSScreen *> *screens = NSScreen.screens;
+      if (id >= screens.count) return 0;
+      NSScreen *d = screens[id];
+      double top = NSMaxY(screens.firstObject.frame);
+      nb_outer(d.frame, top, v);
+      nb_outer(d.visibleFrame, top, v + 4);
+      v[8] = nb_screen_display_id(d); v[9] = d.backingScaleFactor; v[10] = id == 0;
+      return 1;
+    }
+    NSWindow *w = ((__bridge NbAppContext *)(void *)(uintptr_t)handle).windows[@(id)].nsWindow;
+    if (!w) return 0;
+    BOOL on = v[0] != 0;
+    switch (op) {
+      case 1: {
+        nb_outer(w.frame, NSMaxY(NSScreen.screens.firstObject.frame), v);
+        NSSize lo = w.contentMinSize, hi = w.contentMaxSize, ratio = w.contentAspectRatio;
+        v[4] = lo.width; v[5] = lo.height;
+        if (hi.width <= 1000000) { v[6] = hi.width; v[7] = hi.height; }
+        v[8] = ratio.height ? ratio.width / ratio.height : 0;
+        v[9] = !!(w.styleMask & NSWindowStyleMaskResizable);
+        v[10] = !!(w.styleMask & NSWindowStyleMaskFullScreen);
+        v[11] = w.miniaturized; v[12] = w.zoomed;
+        break;
+      }
+      case 2: w.title = [NSString stringWithCharacters:text length:len]; break;
+      case 3: w.documentEdited = on; break;
+      case 4: w.representedURL = len ? [NSURL fileURLWithPath:
+                [NSString stringWithCharacters:text length:len]] : nil; break;
+      case 5:
+        [w setFrame:NSMakeRect(v[0], NSMaxY(NSScreen.screens.firstObject.frame) - v[1] - v[3],
+                               v[2], v[3]) display:YES];
+        break;
+      case 6:
+        w.contentMinSize = NSZeroSize;
+        w.contentMaxSize = v[2] ? NSMakeSize(v[2], v[3]) : NSMakeSize(FLT_MAX, FLT_MAX);
+        w.contentMinSize = NSMakeSize(v[0], v[1]);
+        w.contentAspectRatio = v[4] ? NSMakeSize(v[4], 1) : NSZeroSize;
+        break;
+      case 7:
+        w.styleMask = on ? w.styleMask | NSWindowStyleMaskResizable
+                         : w.styleMask & ~NSWindowStyleMaskResizable;
+        break;
+      case 8: if (!!(w.styleMask & NSWindowStyleMaskFullScreen) != on) [w toggleFullScreen:nil]; break;
+      case 9: if (w.miniaturized != on) { if (on) [w miniaturize:nil]; else [w deminiaturize:nil]; } break;
+      case 10: if (w.zoomed != on) [w zoom:nil]; break;
+      default: return 0;
+    }
+    return 1;
   }
 }

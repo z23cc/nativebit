@@ -14,6 +14,8 @@
 #include <dwmapi.h>
 #include <objbase.h>
 #include <shellapi.h>
+#include <shellscalingapi.h>
+#pragma comment(lib, "Shcore.lib")
 #include <shobjidl.h>
 #include <windowsx.h>
 
@@ -104,6 +106,10 @@ struct NbWindowExtra {
   bool pointer_inside = false;
   bool in_dpi_change = false;
   bool accepts_file_drops = false;
+  bool edited = false;
+  double limits[5]{};
+  LONG_PTR saved_style = 0;
+  WINDOWPLACEMENT placement{};
 };
 
 SRWLOCK g_shell_lock = SRWLOCK_INIT;
@@ -567,7 +573,7 @@ LRESULT nb_hit_test(NbWinWindowContext *win, HWND hwnd, UINT msg, WPARAM wp, LPA
   POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
   ScreenToClient(hwnd, &pt);
   const float s = (win->scale_factor > 0.0f) ? win->scale_factor : 1.0f;
-  if (win->unified_titlebar && !nb_is_maximized(hwnd)) {
+  if (win->unified_titlebar && !nb_is_maximized(hwnd) && (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME)) {
     const LONG border = static_cast<LONG>(8.0f * s + 0.5f);
     if (pt.y >= 0 && pt.y < border) {
       if (pt.x < border) return HTTOPLEFT;
@@ -635,6 +641,15 @@ void nb_push_files_dropped(NbWinWindowContext *win, HDROP drop) {
   nb_push_dropped_paths(win, ok, paths, pt);
 }
 
+// Fit the client size along the dragged axis, respecting limits on BOTH axes.
+std::pair<long, long> nb_aspect(const double *v, double scale, long w, long h, bool vertical) {
+  const double ratio = v[4];
+  const double lo = std::max({1.0, ratio, v[0] * scale, v[1] * scale * ratio});
+  const double hi = v[2] ? std::min(v[2], v[3] * ratio) * scale : 1000000 * std::min(1.0, ratio) * scale;
+  const double width = std::max(lo, std::min(hi, vertical ? h * ratio : w));
+  return {std::lround(width), std::lround(width / ratio)};
+}
+
 LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_NCCREATE) {
     const CREATESTRUCTW *cs = reinterpret_cast<const CREATESTRUCTW *>(lp);
@@ -670,8 +685,38 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
   }
   switch (msg) {
+    case WM_GETMINMAXINFO:
+    case WM_SIZING: {
+      if (!win->hwnd) break;
+      const auto &ex = nb_extra(win);
+      const double *v = ex.limits;
+      if (ex.saved_style || (!v[0] && !v[2] && !v[4])) break;
+      RECT wr{}, cr{};
+      GetWindowRect(hwnd, &wr);
+      GetClientRect(hwnd, &cr);
+      const LONG dx = wr.right - wr.left - cr.right, dy = wr.bottom - wr.top - cr.bottom;
+      const double s = nb_scale_for_hwnd(hwnd);
+      if (msg == WM_GETMINMAXINFO) {
+        auto &m = *reinterpret_cast<MINMAXINFO *>(lp);
+        if (v[0]) m.ptMinTrackSize = {dx + std::lround(v[0] * s), dy + std::lround(v[1] * s)};
+        if (v[2]) m.ptMaxTrackSize = {dx + std::lround(v[2] * s), dy + std::lround(v[3] * s)};
+        return 0;
+      }
+      if (!v[4]) break;
+      auto &box = *reinterpret_cast<RECT *>(lp);
+      const bool vertical = wp == WMSZ_TOP || wp == WMSZ_BOTTOM;
+      const auto size = nb_aspect(v, s, box.right - box.left - dx, box.bottom - box.top - dy, vertical);
+      if (wp == WMSZ_LEFT || wp == WMSZ_TOPLEFT || wp == WMSZ_BOTTOMLEFT)
+        box.left = box.right - size.first - dx;
+      else box.right = box.left + size.first + dx;
+      if (wp == WMSZ_TOP || wp == WMSZ_TOPLEFT || wp == WMSZ_TOPRIGHT)
+        box.top = box.bottom - size.second - dy;
+      else box.bottom = box.top + size.second + dy;
+      return TRUE;
+    }
     case WM_NCCALCSIZE:
       if (wp == TRUE && win->unified_titlebar) {
+        if (!(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME)) return 0;
         NCCALCSIZE_PARAMS *p = reinterpret_cast<NCCALCSIZE_PARAMS *>(lp);
         const UINT dpi = GetDpiForWindow(hwnd);
         const int32_t fx = nb_frame_px(dpi, SM_CXFRAME);
@@ -1944,3 +1989,106 @@ int32_t nb_win_test_push_files_dropped(
 }
 
 }  // extern "C"
+
+namespace {
+void nb_outer(RECT r, double *v) {
+  v[0] = r.left; v[1] = r.top; v[2] = r.right - r.left; v[3] = r.bottom - r.top;
+}
+
+struct NbMonitorQuery { uint32_t skip; double *v; bool found; };
+
+BOOL CALLBACK nb_monitor(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
+  auto &q = *reinterpret_cast<NbMonitorQuery *>(data);
+  if (q.skip-- != 0) return TRUE;
+  MONITORINFOEXW m{}; m.cbSize = sizeof(m);
+  UINT x = 96, y = 96;
+  if (!GetMonitorInfoW(monitor, &m) || FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &x, &y)))
+    return FALSE;
+  nb_outer(m.rcMonitor, q.v);
+  nb_outer(m.rcWork, q.v + 4);
+  uint32_t id = 0;
+  for (wchar_t ch : m.szDevice) { if (!ch) break; id = id * 31U + ch; }
+  q.v[8] = id; q.v[9] = x / 96.0; q.v[10] = !!(m.dwFlags & MONITORINFOF_PRIMARY);
+  q.found = true;
+  return FALSE;
+}
+}
+
+extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
+                                     const uint16_t *text, int32_t len) {
+  if (!handle) return 0;
+  if (op == 0) {
+    nb_ensure_process_dpi_awareness();
+    NbMonitorQuery query{id, v, false};
+    EnumDisplayMonitors(nullptr, nullptr, nb_monitor, reinterpret_cast<LPARAM>(&query));
+    return query.found;
+  }
+  auto *win = nb_find_window(nb_app_from_handle(handle), id);
+  if (!win || !win->hwnd) return 0;
+  HWND h = win->hwnd;
+  auto &ex = nb_extra(win);
+  const bool on = v[0] != 0;
+  const LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE);
+  constexpr UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+  switch (op) {
+    case 1: {
+      RECT r{};
+      if (!GetWindowRect(h, &r)) return 0;
+      nb_outer(r, v);
+      std::copy_n(ex.limits, 5, v + 4);
+      v[9] = !!((ex.saved_style ? ex.saved_style : style) & WS_THICKFRAME);
+      v[10] = ex.saved_style != 0; v[11] = !!IsIconic(h); v[12] = !!IsZoomed(h);
+      return 1;
+    }
+    case 2:
+    case 3: {
+      std::wstring title;
+      if (op == 2) title.assign(reinterpret_cast<const wchar_t *>(text), static_cast<size_t>(len));
+      else {
+        if (on == ex.edited) return 1;
+        title.resize(static_cast<size_t>(GetWindowTextLengthW(h)) + 1);
+        title.resize(static_cast<size_t>(GetWindowTextW(h, title.data(), static_cast<int>(title.size()))));
+        if (ex.edited) title.erase(0, 2);
+      }
+      const bool edited = op == 2 ? ex.edited : on;
+      if (!SetWindowTextW(h, (edited ? L"* " + title : title).c_str())) return 0;
+      ex.edited = edited;
+      return 1;
+    }
+    case 5:
+      return !ex.saved_style && SetWindowPos(h, nullptr, std::lround(v[0]), std::lround(v[1]),
+                                             std::lround(v[2]), std::lround(v[3]), flags);
+    case 6: std::copy_n(v, 5, ex.limits); return 1;
+    case 7: {
+      constexpr LONG_PTR bits = WS_THICKFRAME | WS_MAXIMIZEBOX;
+      if (ex.saved_style) ex.saved_style = on ? ex.saved_style | bits : ex.saved_style & ~bits;
+      else {
+        SetWindowLongPtrW(h, GWL_STYLE, on ? style | bits : style & ~bits);
+        return SetWindowPos(h, nullptr, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+      }
+      return 1;
+    }
+    case 8: {
+      if (on == (ex.saved_style != 0)) return 1;
+      if (on) {
+        MONITORINFO m{};
+        m.cbSize = sizeof(m);
+        ex.placement.length = sizeof(ex.placement);
+        if (!GetWindowPlacement(h, &ex.placement) ||
+            !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &m)) return 0;
+        ex.saved_style = style;
+        SetWindowLongPtrW(h, GWL_STYLE, style & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
+        const RECT r = m.rcMonitor;
+        return SetWindowPos(h, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                            flags | SWP_FRAMECHANGED);
+      }
+      SetWindowLongPtrW(h, GWL_STYLE, ex.saved_style);
+      ex.saved_style = 0;
+      SetWindowPlacement(h, &ex.placement);
+      return SetWindowPos(h, nullptr, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+    }
+    case 9: if (!!IsIconic(h) != on) ShowWindow(h, on ? SW_MINIMIZE : SW_RESTORE); return 1;
+    case 10: if (!!IsZoomed(h) != on) ShowWindow(h, on ? SW_MAXIMIZE : SW_RESTORE); return 1;
+    default: return 0;
+  }
+}

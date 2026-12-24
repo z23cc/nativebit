@@ -75,6 +75,21 @@ int main(void) {
     NSApp.delegate = delegate;
     [NSApp finishLaunching];
     testReopen();
+    NbWindowContext *probe = [NbWindowContext new];
+    probe.nsWindow = [[ProbeWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 180)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+        backing:NSBackingStoreBuffered defer:NO];
+    app.windows[@1] = probe;
+    double v[13] = {0};
+    assert(nb_host_window_op(h, 0, 0, v, NULL, 0) && v[9] > 0 && v[10]);
+    memset(v, 0, sizeof(v));
+    v[4] = 16.0 / 9;
+    assert(nb_host_window_op(h, 1, 6, v, NULL, 0));
+    const uint16_t title[] = {'A', 0x00E9};
+    assert(nb_host_window_op(h, 1, 2, v, title, 2));
+    assert([probe.nsWindow.title isEqualToString:@"Aé"]);
+    assert(nb_host_window_op(h, 1, 1, v, NULL, 0) && fabs(v[8] - 16.0 / 9) < .001);
+    [app.windows removeObjectForKey:@1];
     app.testSuppressTerminateCall = YES;
     Class cls = NSAppleEventManager.class;
     method_exchangeImplementations(class_getInstanceMethod(cls, @selector(testResume:)),

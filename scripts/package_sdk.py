@@ -212,6 +212,8 @@ REQUIRED = {
     "packages/nativebit/platform/video/player.mbt",
     "packages/nativebit/platform/web_signal/video.mbt",
     "platform/web/video.mjs",
+    "platform/web/window.mjs", "packages/nativebit/signal_desktop/settings.mbt",
+    *(f"packages/nativebit/platform/{p}/settings.mbt" for p in ("macos", "windows/core", "web_signal")),
     "platform/web/host_views.mjs",
     "packages/nativebit/platform/web_signal/host_views.mbt",
     "platform/macos/native/nb_video_macos.m",

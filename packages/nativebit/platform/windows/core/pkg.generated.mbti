@@ -86,6 +86,7 @@ pub fn AppContext::test_create_logical_window(Self, Int32, Int32, Float) -> Nati
 pub fn AppContext::test_enqueue_focus_barrier(Self, UInt32, UInt32) -> UInt64
 pub fn AppContext::test_enqueue_key(Self, UInt32, UInt32, Bool, UInt32, Int32, String) -> Bool
 pub fn AppContext::test_idle_pump_count(Self) -> Int32
+pub fn AppContext::window_port(Self) -> (UInt32, Int32, FixedArray[Double], String) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) enum DomainPolicy {

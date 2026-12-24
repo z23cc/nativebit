@@ -37,6 +37,7 @@ pub fn run_signal_windows(
         f(manager)
       }
     },
+    window_port=ctx.window_port(),
     create=req => signal_window_ops(ctx, req, on_window),
     poll=(ms, resize) => {
       match resize {

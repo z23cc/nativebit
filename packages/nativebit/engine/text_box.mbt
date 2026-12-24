@@ -18,7 +18,7 @@ pub fn TextRun::inline_box(
   }
   text_ops.compare = change_with_boxes
   text_ops.space = space_styled_lines
-  grow_lines_hook.val = grow_lines
+  text_ops.grow = grow_lines
   {
     start: at,
     end: at + 1,

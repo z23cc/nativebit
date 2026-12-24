@@ -516,29 +516,20 @@ def web_consumer_mismatches(newest: int | None) -> list[str]:
 
 def run_face_mismatches() -> list[str]:
     """The bits of a run's face in `StyledText::packed`, which each host names for itself."""
-    engine = "packages/nativebit/engine/text_style.mbt"
-    apple = "platform/apple/native/nb_apple_text_atlas.m"
-    windows = "platform/windows/native/nb_win_dwrite.cpp"
-    web = "platform/web/js/nb_text_shaper.mjs"
     # The engine keeps the two flags four bits higher.
-    names = [
-        (0xF, 0, engine, r"const FaceBits : UInt32 = (\w+)U"),
-        (0xF, 0, apple, r"NB_FACE_MASK = (\w+)U"),
-        (0xF, 0, windows, r"kFaceMask = (\w+)U"),
-        (0x10, 4, engine, r"const RunColorBit : UInt32 = (\w+)U"),
-        (0x10, 0, apple, r"NB_RUN_COLORED = (\w+)U"),
-        (0x10, 0, windows, r"kRunColored = (\w+)U"),
-        (0x10, 0, web, r"\brunColored = (\w+)"),
-        (0x20, 4, engine, r"const RunBoxBit : UInt32 = (\w+)U"),
-        (0x20, 0, apple, r"NB_RUN_BOX = (\w+)U"),
-        (0x20, 0, windows, r"kRunBox = (\w+)U"),
-        (0x20, 0, web, r"\brunBox = (\w+)"),
-    ]
+    names = {
+        "packages/nativebit/engine/text_style.mbt": {"FaceBits": 0xF, "RunColorBit": 0x100, "RunBoxBit": 0x200},
+        "platform/apple/native/nb_apple_text_atlas.m": {"NB_FACE_MASK": 0xF, "NB_RUN_COLORED": 0x10, "NB_RUN_BOX": 0x20},
+        "platform/windows/native/nb_win_dwrite.cpp": {"kFaceMask": 0xF, "kRunColored": 0x10, "kRunBox": 0x20},
+        "platform/web/js/nb_text_shaper.mjs": {"runColored": 0x10, "runBox": 0x20},
+    }
     problems = []
-    for bit, shift, path, pattern in names:
-        found = re.search(pattern, (REPO_ROOT / path).read_text(encoding="utf-8"))
-        if found is None or int(found[1], 0) >> shift != bit:
-            problems.append(f"{path} does not have the run face bit {bit:#x} as {pattern}")
+    for path, bits in names.items():
+        source = (REPO_ROOT / path).read_text(encoding="utf-8")
+        for name, bit in bits.items():
+            found = re.search(rf"\b{name}(?: : UInt32)? = (\w+?)U?\b", source)
+            if found is None or int(found[1], 0) != bit:
+                problems.append(f"{path} does not have {name} = {bit:#x}")
     return problems
 
 

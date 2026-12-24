@@ -458,13 +458,8 @@ fn TextViewBuild::words(
   } else {
     (text_size, 1.7)
   }
-  let color = (p : Palette) => {
-    if soft || header {
-      p.text_muted
-    } else {
-      p.text_primary
-    }
-  }
+  let muted = soft || header
+  let color = (p : Palette) => if muted { p.text_muted } else { p.text_primary }
   let links : TextLinks = { known: [], next: 0UL, }
   let formulas = if self.rows is { math: Some(math), rooms: Some(rooms), .. } {
     Some((math.formulas)(sc, size, rooms))

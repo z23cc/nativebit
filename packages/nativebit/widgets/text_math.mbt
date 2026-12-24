@@ -222,13 +222,10 @@ fn TextFormulas::new(
       (start : Int32) => {
         resized.get() |> ignore
         let none : TextBox = { width: 0.0, ascent: 0.0, descent: 0.0, }
-        let room = (rooms.box)(it.0, size).unwrap_or(none)
-        @engine.TextRun::inline_box(
-          start,
-          room.width,
-          room.ascent,
-          room.descent,
+        let { width, ascent, descent, } = (rooms.box)(it.0, size).unwrap_or(
+          none,
         )
+        @engine.TextRun::inline_box(start, width, ascent, descent)
       }
     })
   }

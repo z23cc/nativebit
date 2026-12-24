@@ -12,6 +12,8 @@ priv struct TextOps {
   /// Does nothing until `TextStyle::with_format` sets a line height or `TextRun::inline_box` makes
   /// a box.
   mut space : (Scene, Int32, ShapedParagraph) -> ShapedParagraph
+  /// The last step of that. Does nothing until there is a box.
+  mut grow : (Scene, Int32, ShapedParagraph) -> ShapedParagraph
   /// Does nothing until `TextStyle::with_format` aligns text or `TextRun::new` draws beside it, so
   /// an app that only colors code links neither.
   // A closure and not the port: a trait object would link all of the port's queries into apps
@@ -35,17 +37,9 @@ let text_ops : TextOps = {
   compare: shape_change,
   request: styled_request,
   space: (_, _, sp) => sp,
+  grow: (_, _, sp) => sp,
   place: (_, _, _, _) => (),
 }
-
-///|
-/// The last step of `space_styled_lines`. Does nothing until `TextRun::inline_box` makes a box.
-let grow_lines_hook : Ref[(Scene, Int32, ShapedParagraph) -> ShapedParagraph] = Ref((
-    _,
-    _,
-    sp,
-  ) => sp,
-)
 
 ///|
 /// One styled paragraph for `TextLayoutPort::shape_styled`.
@@ -58,9 +52,9 @@ let grow_lines_hook : Ref[(Scene, Int32, ShapedParagraph) -> ShapedParagraph] = 
 /// A cut line keeps the longest start of the line that fits `max_w_pt` with a `…` in the font of
 /// its last cluster, less the blanks before the `…`. After an inline box it has the font, spacing
 /// and color of the paragraph instead. The `…` is at the end of the line in reading direction. When
-/// not even one cluster fits beside it, the line keeps what fits without it, and always one cluster. A line reports only the text it shows in `utf16_len`, while its `width_pt`
-/// includes the `…`, and `cut` says what it leaves out. Alignment and line height are not the
-/// port's business.
+/// not even one cluster fits beside it, the line keeps what fits without it, and always one cluster.
+/// A line reports only the text it shows in `utf16_len`, while its `width_pt` includes the `…`, and
+/// `cut` says what it leaves out. Alignment and line height are not the port's business.
 ///
 /// `reuse` is `0` or a live shape of the same text, face and size whose colors alone changed. The
 /// port may answer with that shape's lines under the new colors, but always under a new id: the
@@ -338,7 +332,7 @@ fn space_styled_lines(
 ) -> ShapedParagraph {
   let style = scene.text_styles[slot]
   let line_height = style.format.line_height
-  guard line_height > 0.0 else { return (grow_lines_hook.val)(scene, slot, sp) }
+  guard line_height > 0.0 else { return (text_ops.grow)(scene, slot, sp) }
   let font_size_pt = style.font_size_pt
   let runs = shown_runs(style.format.runs)
   let mut y : Float = 0.0
@@ -370,7 +364,7 @@ fn space_styled_lines(
       y_pt: baseline - ln.baseline_y_pt,
     }
   })
-  (grow_lines_hook.val)(scene, slot, { ..sp, height_pt: y, lines, })
+  (text_ops.grow)(scene, slot, { ..sp, height_pt: y, lines, })
 }
 
 ///|

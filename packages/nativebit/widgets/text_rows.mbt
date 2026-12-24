@@ -190,13 +190,10 @@ fn copied_text(
     let from = (start - at).max(0)
     let to = (end - at).min(shown.length())
     if from < to {
-      out.write_string(
-        if inline is Math(formula) {
-          formula.source
-        } else {
-          shown[from:to].to_owned()
-        },
-      )
+      match inline {
+        Math(formula) => out.write_string(formula.source)
+        _ => out.write_view(shown[from:to])
+      }
     }
     at += shown.length()
   }

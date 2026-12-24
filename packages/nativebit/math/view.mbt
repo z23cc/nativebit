@@ -40,11 +40,8 @@ pub fn markdown() -> @widgets.TextMath {
         color,
         resize~,
       )
-      if resize is None {
-        shown.stand_in()
-      } else {
-        shown.node
-      }
+      guard resize is None else { return shown.node }
+      shown.stand_in()
     },
   )
 }
@@ -250,15 +247,9 @@ fn box_layout(
 ) -> @engine.LayoutStyle {
   let (w, h) = box_size(formula, em)
   let layout = fixed.with_w(Pt(w)).with_h(Pt(h))
-  if inline {
-    {
-      ..layout,
-      margin_l: -Float::from_double(formula.left.max(side) * em),
-      margin_t: -1.0,
-    }
-  } else {
-    layout
-  }
+  guard inline else { return layout }
+  let margin_l = -Float::from_double(formula.left.max(side) * em)
+  { ..layout, margin_l, margin_t: -1.0, }
 }
 
 ///|
@@ -336,11 +327,8 @@ fn View::settle(self : View) -> Bool {
       _ => self.formula.peek()
     }
     self.formula.set(formula)
-    scene.set_layout(
-      self.node.id(),
-      box_layout(formula, em, self.resize is Some(_)),
-    )
-    |> ignore
+    let layout = box_layout(formula, em, self.resize is Some(_))
+    scene.set_layout(self.node.id(), layout) |> ignore
     if self.resize is Some(resize) {
       resize(room(formula, em))
     }

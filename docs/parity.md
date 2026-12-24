@@ -104,7 +104,7 @@
 | 省略号、行数上限、对齐、行高 | 有 | `Ui::text` 的 `format` 参数，三个宿主的截断规则相同 |
 | 字间距 | 有 | [段落和片段](text.md#字间距) 都可以按点设置，三个宿主支持 |
 | Text selection | 有 | `Ui::selectable` 跨段落选择与复制，虚拟列表用 `SceneDriver::text_region`，见[选择与复制](text.md#选择与复制)。触摸屏没有长按选择 |
-| Text view、Markdown | 有 | `Ui::text_view` 显示 Markdown、流式文本和虚拟化的长文档，解析在独立的 `markdown` 包，见[文本视图](text-view.md)。HTML 标签显示为文字，列表和表格没有专门的无障碍角色 |
+| Text view、Markdown | 有 | `Ui::text_view` 显示 Markdown、流式文本和虚拟化的长文档，解析在独立的 `markdown` 包，见[文本视图](text-view.md)。标题、列表和表格有对应的[无障碍角色](text-view.md#无障碍)，HTML 标签显示为文字 |
 | Diff view | 有 | [差异视图](diff-log.md) 支持分栏、统一布局、逐行背景、词级高亮和补丁。评审批注、编辑和按行选择待做 |
 | ANSI log | 有 | [日志视图](diff-log.md) 复用终端解析器，支持有界滚动记录、跟随、过滤和复制 |
 | Rolling text | 有 | `Ui::rolling_text`，按字素逐位滚动到新值，AX 只读最终值；动画需要传入 `WorkbenchExt` |

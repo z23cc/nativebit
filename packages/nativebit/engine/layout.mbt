@@ -452,41 +452,33 @@ fn[T : TextLayoutPort] Scene::measure_node(
   } else {
     None
   }
+  let requested = resolve_dim(st.w(), pct_w)
   let explicit_w = match forced_w_opt {
     Some(fw) => Some(fw)
-    None => resolve_dim(st.w(), pct_w)
+    None => requested
   }
   let explicit_h = resolve_dim(st.h(), pct_h)
 
+  let clamped_ew : Float? = match forced_w_opt {
+    Some(fw) => Some(fw)
+    None =>
+      match explicit_w {
+        Some(ew) => Some(clamp_min_max(ew, st.min_w(), st.max_w(), pct_w))
+        None => None
+      }
+  }
+  let inner_avail_w = if clamped_ew is Some(w) {
+    max_f(0, w - pad_h)
+  } else if avail_w >= 0 {
+    max_f(0, clamp_min_max(avail_w, st.min_w(), st.max_w(), pct_w) - pad_h)
+  } else if resolve_dim(st.max_w(), pct_w) is Some(mx) {
+    max_f(0, clamp_min_max(mx, st.min_w(), Auto, pct_w) - pad_h)
+  } else {
+    -1
+  }
   let (raw_w, raw_h) = match self.kinds[slot] {
     Text => {
-      // Apply min_w / max_w BEFORE shaping unless forced_w already carries the clamped flex width.
-      let outer_wrap_w : Float = match forced_w_opt {
-        Some(fw) => fw
-        None => {
-          let max_w_opt = resolve_dim(st.max_w(), pct_w)
-          let min_w_opt = resolve_dim(st.min_w(), pct_w)
-          let mut w0 : Float = match explicit_w {
-            Some(ew) => ew
-            None => if avail_w >= 0.0 { avail_w } else { -1.0 }
-          }
-          match max_w_opt {
-            Some(mx) => w0 = if w0 >= 0.0 { min_f(w0, mx) } else { mx }
-            None => ()
-          }
-          match min_w_opt {
-            Some(mn) => if w0 >= 0.0 && w0 < mn { w0 = mn }
-            None => ()
-          }
-          w0
-        }
-      }
-      let inner_max_w : Float = if outer_wrap_w >= 0.0 {
-        max_f(0.0, outer_wrap_w - pad_h)
-      } else {
-        -1.0
-      }
-      let sp = self.ensure_text_shaped(slot, inner_max_w, shaper)
+      let sp = self.ensure_text_shaped(slot, inner_avail_w, shaper)
       let is_editable = (self.control_flags[slot] & ctrl_editable_text) != 0U
       let caret_reserve : Float = if is_editable { 2.0 } else { 0.0 }
       let extra_h : Float = if is_editable {
@@ -512,67 +504,22 @@ fn[T : TextLayoutPort] Scene::measure_node(
       match (explicit_w, explicit_h) {
         (Some(ew), Some(eh)) => (ew, eh)
         _ => {
-          let clamped_ew : Float? = match forced_w_opt {
-            Some(fw) => Some(fw)
-            None =>
-              match explicit_w {
-                Some(ew) =>
-                  Some(clamp_min_max(ew, st.min_w(), st.max_w(), pct_w))
-                None => None
-              }
-          }
           let clamped_eh : Float? = match explicit_h {
             Some(eh) => Some(clamp_min_max(eh, st.min_h(), st.max_h(), pct_h))
             None => None
           }
-          let inner_avail_w : Float = match clamped_ew {
-            Some(ew) => max_f(0.0, ew - pad_h)
-            None => {
-              let mut w_cap : Float = if avail_w >= 0.0 {
-                avail_w
-              } else {
-                -1.0
-              }
-              match resolve_dim(st.max_w(), pct_w) {
-                Some(mx) =>
-                  w_cap = if w_cap >= 0.0 { min_f(w_cap, mx) } else { mx }
-                None => ()
-              }
-              if w_cap >= 0.0 {
-                // Placement widens the box up to `min_w`, so its content gets that width too.
-                match resolve_dim(st.min_w(), pct_w) {
-                  Some(mn) => w_cap = max_f(w_cap, mn)
-                  None => ()
-                }
-                max_f(0.0, w_cap - pad_h)
-              } else {
-                -1.0
-              }
-            }
-          }
-          let inner_avail_h : Float = match clamped_eh {
-            Some(eh) => max_f(0.0, eh - pad_v)
-            None => {
-              let mut h_cap : Float = if avail_h >= 0.0 {
-                avail_h
-              } else {
-                -1.0
-              }
-              match resolve_dim(st.max_h(), pct_h) {
-                Some(mx) =>
-                  h_cap = if h_cap >= 0.0 { min_f(h_cap, mx) } else { mx }
-                None => ()
-              }
-              if h_cap >= 0.0 {
-                max_f(0.0, h_cap - pad_v)
-              } else {
-                -1.0
-              }
-            }
+          let inner_avail_h = if clamped_eh is Some(h) {
+            max_f(0, h - pad_v)
+          } else if avail_h >= 0 {
+            max_f(0, clamp_min_max(avail_h, Auto, st.max_h(), pct_h) - pad_v)
+          } else if resolve_dim(st.max_h(), pct_h) is Some(mx) {
+            max_f(0, mx - pad_v)
+          } else {
+            -1
           }
           // A grid assigns its items a definite width. A flex remeasurement alone does not.
           let parent = self.parents[slot]
-          let child_pct_w : Float = if resolve_dim(st.w(), pct_w) is None &&
+          let child_pct_w : Float = if requested is None &&
             !(forced_w >= 0 &&
             parent >= 0 &&
             self.layouts[parent].grid.tracks is Some(_)) {
@@ -589,18 +536,11 @@ fn[T : TextLayoutPort] Scene::measure_node(
           // VirtualList containers ignore mounted children during measure (M2) so bucket swaps never
           // oscillate container size.
           let first = self.first_child[slot]
-          if first < 0 || (self.control_flags[slot] & ctrl_virtual_list) != 0U {
-            let w = match clamped_ew {
-              Some(ew) => ew
-              None => pad_h
-            }
-            let h = match clamped_eh {
-              Some(eh) => eh
-              None => pad_v
-            }
-            (w, h)
+          let (cw, ch) = if first < 0 ||
+            (self.control_flags[slot] & ctrl_virtual_list) != 0U {
+            (0.0F, 0.0F)
           } else if st.grid.tracks is Some(grid) {
-            let (gw, gh) = (grid.solve)(
+            (grid.solve)(
               self,
               slot,
               inner_avail_w,
@@ -611,20 +551,8 @@ fn[T : TextLayoutPort] Scene::measure_node(
               },
               None,
             )
-            (
-              if clamped_ew is Some(v) {
-                v
-              } else {
-                gw + pad_h
-              },
-              if clamped_eh is Some(v) {
-                v
-              } else {
-                gh + pad_v
-              },
-            )
           } else {
-            let (content_w, content_h) = self.flex_layout(
+            self.flex_layout(
               slot,
               inner_avail_w,
               inner_avail_h,
@@ -634,16 +562,19 @@ fn[T : TextLayoutPort] Scene::measure_node(
               clamped_eh is None,
               shaper,
             )
-            let w = match clamped_ew {
-              Some(ew) => ew
-              None => content_w + pad_h
-            }
-            let h = match clamped_eh {
-              Some(eh) => eh
-              None => content_h + pad_v
-            }
-            (w, h)
           }
+          (
+            if clamped_ew is Some(w) {
+              w
+            } else {
+              cw + pad_h
+            },
+            if clamped_eh is Some(h) {
+              h
+            } else {
+              ch + pad_v
+            },
+          )
         }
       }
   }

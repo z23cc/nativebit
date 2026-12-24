@@ -1,6 +1,8 @@
 """Run the actual desktop MoonBit port against disposable loopback servers."""
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import base64
+import hashlib
 import os
 import gzip
 import socket
@@ -17,6 +19,15 @@ ROOT = Path(__file__).resolve().parents[1]
 BIG = bytes(8 << 20)
 cancel_seen = threading.Event()
 paused = threading.Event()
+EXPECTED_CLOSE = (0x88, b"\x0b\xb9bye")
+close_seen = {mode: threading.Event() for mode in (2, 6, 18, 19)}
+wrong_close = []
+
+
+def check_closes():
+    # A handler assertion alone only fails its server thread.
+    missing = [mode for mode, seen in close_seen.items() if not seen.wait(1)]
+    assert not missing and not wrong_close, (missing, wrong_close)
 
 
 def make_burst():
@@ -96,6 +107,95 @@ class Handler(BaseHTTPRequestHandler):
         assert self.path == "/echo"
         self.send(self.rfile.read(int(self.headers["Content-Length"])), Set_Cookie="test=yes")
 
+    def socket_peer(self, mode):
+        # Only the short, fixed test messages below. All transports use OS codecs.
+        self.connection.settimeout(5)
+        self.close_connection = True
+        assert self.headers["X-Probe"] == (None if "--socket-web" in sys.argv or mode == 16 else "local")
+        assert self.headers.get("Sec-WebSocket-Protocol", "").replace(" ", "") == ("" if mode == 16 else "unused,chat")
+        if mode == 9:
+            return time.sleep(.5)
+        if mode in (20, 21):
+            return self.send(b"", 401 if mode == 20 else 404)
+        if mode == 23:
+            assert self.path == "/socket/23?left=a%2Fb&right=ok", self.path
+        if mode == 13:
+            return self.send(b"", 302, Location=self.other + "/socket-redirect")
+        key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+        if mode != 16:
+            self.send_header("Sec-WebSocket-Protocol", "chat")
+        self.end_headers()
+
+        def read():
+            while True:
+                pair = self.rfile.read(2)
+                if not pair:
+                    return None
+                op, n = pair
+                assert 128 <= n < 254
+                mask = self.rfile.read(4)
+                data = bytes(b ^ mask[i%4] for i, b in enumerate(self.rfile.read(n-128)))
+                if op != 0x89:
+                    return op, data
+                self.wfile.write(bytes([0x8a, len(data)]) + data)
+
+        def expect_close():
+            frame = read()
+            if frame != EXPECTED_CLOSE:
+                wrong_close.append((mode, frame))
+            close_seen[mode].set()
+            print(f"[ws-peer] mode={mode} close={frame!r}", flush=True)
+            assert frame == EXPECTED_CLOSE, (mode, frame)
+
+        peer = b"\x88\x06\x0b\xbapeer"
+        if mode == 17:
+            time.sleep(3)
+            self.wfile.write(b"\x81\x05awake" + peer)
+        if mode in (18, 19):
+            if mode == 18:
+                for i in range(100):
+                    item = read()
+                    assert item == (0x81, str(i).encode()), (i, item)
+            expect_close()
+            if mode == 18:
+                return self.wfile.write(b"\x88\x05\x0b\xb9bye")
+            return time.sleep(12)  # Outlast even the test driver without replying or closing.
+        if mode == 16:
+            self.wfile.write(b"\x81\x00\x82\x00" + peer)
+        if mode == 15:
+            return
+        if mode == 3:
+            assert read() == (0x81, "hi👋".encode())
+        if mode in (3, 4, 5, 6, 7):
+            self.wfile.write(b"\x01\x03hi\xf0\x80\x03\x9f\x91\x8b")
+        if mode in (2, 6):
+            expect_close()
+            return self.wfile.write(b"\x88\x05\x0b\xb9bye")
+        if mode in (3, 7):
+            assert read() == (0x82, b"\0\xff")
+            self.wfile.write(b"\x82\x02\0\xff" + peer)
+        if mode == 8:
+            self.wfile.write(b"\x82\x41" + bytes(65))
+        if mode in (22, 24, 27):
+            self.wfile.write(b"\x82\x07" + (b"" if mode == 24 else b"cut"))
+            if mode == 27:
+                import struct
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            return
+        if mode in (25, 26):
+            self.wfile.write(bytes([mode-24, 2]) + b"ab\x00\x02cd\x80\x00\x81\x02ok" + peer)
+        if mode in (10, 23):
+            self.wfile.write(peer)
+        if mode == 11:
+            self.wfile.write(b"\x81\x01\xff")
+        if mode == 12:
+            self.wfile.write((b"\x82\x14" + bytes(20)) * 2)
+        read()
+
     def do_GET(self):
         if self.path == "/up/after":
             assert not self.headers["Content-Type"] and self.headers.get("Content-Length","0") == "0"
@@ -106,6 +206,16 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/identity":
             assert self.headers.get("Accept-Encoding") == "identity"
             return self.send(gzip.compress(b"encoded"), Content_Encoding="gzip")
+        if self.path == "/favicon.ico":
+            return self.send(b"", 204)
+        if self.path == "/socket-redirect":
+            assert not self.headers["X-Probe"]
+            return self.send(b"", 403)
+        if self.path == "/socket-test":
+            return self.send(b"socket", Content_Type="text/html")
+        if self.path.startswith("/socket/"):
+            assert not self.headers.get("Cookie")
+            return self.socket_peer(int(self.path.partition("?")[0].split("/")[-1]))
         if "Cookie" in self.headers:
             return self.send(b"", 400)
         if self.path.startswith("/chain/"):
@@ -227,7 +337,8 @@ def check_link_table():
 
         expected = members(lib)
         expected.remove("nb_http.o")
-        subprocess.run(["/usr/bin/ar", "-d", stripped, "nb_http.o"], check=True)
+        expected.remove("nb_socket.o")
+        subprocess.run(["/usr/bin/ar", "-d", stripped, "nb_http.o", "nb_socket.o"], check=True)
         assert members(stripped) == expected, "failed to isolate the HTTP archive member"
 
         def links(archive):
@@ -239,12 +350,22 @@ def check_link_table():
                            input=b"extern long nb_host_app_create(void); int main(void){return !nb_host_app_create();}", check=True)
             symbols = subprocess.check_output(["/usr/bin/nm", exe])
             assert b"nb_http_" not in symbols and b"NBHTTP" not in symbols
+            assert b"nb_ws_" not in symbols and b"NBSocket" not in symbols
             return subprocess.check_output(["otool", "-L", exe]), subprocess.check_output(["/usr/bin/nm", "-u", exe])
-        assert links(stripped) == links(lib)
+        actual = links(lib)
+        assert b"/Network.framework/" not in actual[0]
+        assert links(stripped) == actual
         print("HTTP_EMPTY_APP_LINKS_UNCHANGED", flush=True)
 
 
 def main():
+    if "--socket-web" in sys.argv:
+        with Server(("127.0.0.1", 0), Handler) as server:
+            Handler.other = f"http://127.0.0.1:{server.server_port}"
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            subprocess.run(["node", "scripts/test_socket.mjs", Handler.other], cwd=ROOT, check=True, timeout=90)
+            check_closes()
+        return
     if not WINDOWS:
         check_link_table()
     name = "win" if WINDOWS else "mac"
@@ -280,16 +401,21 @@ def main():
         for host in (server, tls, other):
             threading.Thread(target=host.serve_forever, daemon=True).start()
         try:
-            file = Path(tmp) / "附件"
-            file.write_bytes(b"a\0\xffbc")
-            Handler.grow = file.with_suffix(".grow")
-            for path, size in [(Handler.grow, 1 << 24), (file.with_suffix(".big"), 1 << 30)]:
-                with path.open("wb") as f:
-                    f.truncate(size)
-            (Path(tmp) / "boundary.bin").write_bytes(bytes(48) + b"0123456789abcdef" * 2 + bytes(16))
-            subprocess.run([exe, "--upload", str(server.server_port)], cwd=tmp, check=True, timeout=140)
-            assert Handler.manual_count == 1
-            if "--upload-only" in sys.argv:
+            if "--socket-only" not in sys.argv:
+                file = Path(tmp) / "附件"
+                file.write_bytes(b"a\0\xffbc")
+                Handler.grow = file.with_suffix(".grow")
+                for path, size in [(Handler.grow, 1 << 24), (file.with_suffix(".big"), 1 << 30)]:
+                    with path.open("wb") as f:
+                        f.truncate(size)
+                (Path(tmp) / "boundary.bin").write_bytes(bytes(48) + b"0123456789abcdef" * 2 + bytes(16))
+                subprocess.run([exe, "--upload", str(server.server_port)], cwd=tmp, check=True, timeout=140)
+                assert Handler.manual_count == 1
+                if "--upload-only" in sys.argv:
+                    return
+            subprocess.run([exe, "--socket", str(server.server_port), str(tls.server_port)], check=True, timeout=45)
+            check_closes()
+            if "--socket-only" in sys.argv:
                 return
             (Path(tmp) / "Library/Caches").mkdir(parents=True)
             subprocess.run([exe, "--cache", str(server.server_port)], check=True, timeout=10,

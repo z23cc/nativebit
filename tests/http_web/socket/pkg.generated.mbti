@@ -1,0 +1,15 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit_tests/http_web/socket"
+
+// Values
+pub fn frame(Int32) -> Bool
+
+pub fn start(String, Int32) -> Unit
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

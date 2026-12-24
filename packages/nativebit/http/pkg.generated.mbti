@@ -10,6 +10,8 @@ import {
 }
 
 // Values
+pub fn connect((String, Int32, Int32, Int32) -> Result[SocketWire, Failure], @signal_work.FrameWork, @signal.Scope, String, (SocketEvent) -> Unit, headers? : Array[(String, String)], protocols? : Array[String], max_message? : Int32, max_pending? : Int32, timeout_ms? : Int32) -> Result[Socket, Failure]
+
 pub fn fake((Int32, Call, (@streams.Update[Part, Progress, Failure]) -> @streams.PostResult) -> Unit, capacity? : Int32, ack? : (Int32) -> Unit, cancel? : (Int32) -> Unit) -> Port
 
 pub fn font_source((@signal.Scope, Call, (@streams.Update[Part, Progress, Failure]) -> Unit) -> Result[() -> Unit, Failure], @signal.Scope, String) -> ((Bytes?) -> Unit) -> Unit
@@ -80,6 +82,11 @@ pub struct JsonIssue {
   offset : Int32?
 }
 
+pub(all) enum Message {
+  Text(String)
+  Binary(Bytes)
+}
+
 #derive(Eq, @debug.Debug)
 type Method
 pub fn Method::allows_body(Self) -> Bool
@@ -116,6 +123,23 @@ pub(all) struct Progress {
   download_total : Int64?
 }
 
+type Socket
+pub fn Socket::cancel(Self) -> Unit
+pub fn Socket::close(Self, code? : Int32, reason? : String) -> Result[Unit, Failure]
+pub fn Socket::pending_bytes(Self) -> Int32
+pub fn Socket::send(Self, Message) -> Result[Unit, Failure]
+
+pub(all) enum SocketEvent {
+  Open(String?)
+  Received(Message)
+  End(Result[(Int32, String), Failure])
+}
+
+pub(all) struct SocketWire {
+  take : () -> (Int32, Bytes)?
+  control : (Int32, Bytes) -> Int32
+}
+
 #derive(Eq, @debug.Debug)
 pub struct SseEvent {
   id : String
@@ -143,6 +167,8 @@ pub type Headers = Array[(String, String)]
 pub type Offer = (@streams.Update[Part, Progress, Failure]) -> @streams.PostResult
 
 pub type Send = (@signal.Scope, Call, (@streams.Update[Part, Progress, Failure]) -> Unit) -> Result[() -> Unit, Failure]
+
+pub type SocketPort = (String, Int32, Int32, Int32) -> Result[SocketWire, Failure]
 
 pub type Update = @streams.Update[Part, Progress, Failure]
 

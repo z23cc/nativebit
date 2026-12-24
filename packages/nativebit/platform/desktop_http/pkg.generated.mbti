@@ -9,6 +9,8 @@ import {
 // Values
 pub fn port(@services.Desktop, capacity? : Int32) -> @http.Port
 
+pub fn sockets(@services.Desktop) -> (String, Int32, Int32, Int32) -> Result[@http.SocketWire, @http.Failure]
+
 // Errors
 
 // Types and methods

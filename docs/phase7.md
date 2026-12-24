@@ -87,6 +87,20 @@ let request = @http.Call::new(
 - 桌面端传应用信任或用户选择的文件路径，后台打开文件并按块读取。长度包括表单包装，超过 `max_upload` 返回 Limit。307、308 重新读取并累计上传量，改用 GET 时去掉正文。文件长度变化会使请求失败，已经发出的字节无法撤回。进度表示送入传输层的字节数，不能证明服务器已经保存文件。
 - Web 端传粘贴、拖入、选择文件或启动事件的一次性键。在 JS 入口给 `connectHttp` 提供取文件的函数，例如 `setup: ctx => connectHttp({ ...ctx, takeFile: key => handle.takePasteFile?.(key) ?? handle.takeLaunchFile?.(key) })`。这里的 `handle` 是 startApp 返回的句柄，使用启动文件时还需安装 launch 适配器。请求开始时取走键，浏览器用 File 和 Blob 发送，文件内容不经过 Wasm。Fetch 不报告上传进度，重定向由浏览器处理，可传 `redirects=0` 禁止跳转。
 
+### WebSocket
+
+桌面用 `@desktop_http.sockets(bus)`，每条连接占一个桌面服务名额。Web 用 `@web_http.sockets()`，从 `./js/socket.mjs` 导入 `connectSockets`，传给 startApp 的 `setup`。把得到的端口传给 `@http.connect(port, work, scope, url, receive, protocols=["chat"])`。用窗口的 FrameWork 和作用域，连接返回后再在 UI 线程交付事件。
+
+只接受 ws 和 wss，`timeout_ms` 只限制握手（默认 30 秒），超时为 `Timeout(Total)`。连接建立后可以长时间静默。系统负责 TLS、ping 和 pong。桌面允许传 `headers`，沿用 Call 的头校验，拒绝重定向，不发送 Cookie 或系统保存的凭据。Web 自定义头返回 Unsupported，浏览器按自己的策略处理重定向并附带 Cookie。
+
+- `Open(protocol)` 给出协商的子协议。之后用 `send(Text(s))` 或 `send(Binary(b))`，成功只表示已接收待发数据。用 `pending_bytes()` 查积压字节，超过 `max_pending`（默认 8 MiB）返回 Busy。
+- `Received(message)` 按序交付消息。收发每条最多 `max_message`（默认 8 MiB），超限为 Limit。桌面每次只读一条，回调返回后再读。Web 不能暂停读取，收件箱另限 `max_pending` 字节和 1,024 条，溢出时关闭连接，交付已接收的消息后以 Busy 结束。可辨认的非法 UTF-8 为 Protocol。浏览器只报告 1006 时统一为 Network。
+- `close(code=1000, reason="")` 排在已接收的发送请求之后，代码可用 1000 或 3000–4999，原因最多 123 个 UTF-8 字节。`End(Ok((code, reason)))` 给出关闭信息，无代码时为 1005。等待关闭超出 3 秒以 `Timeout(Total)` 结束。`cancel()`、销毁作用域或关窗会触发 `End(Err(Closed))`，可在回调内调用。每条连接只发一次 End，之后不再回调。重连由应用决定。
+
+macOS 通过 Network.framework 建立连接。握手遭拒时，系统没有区分 401、404 和重定向，统一返回 Network。连接沿用系统默认代理策略，[preferNoProxies](https://developer.apple.com/documentation/network/nwparameters/prefernoproxies) 默认为 false。Apple 明确说明 [NSURLSession](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/connectionproxydictionary) 默认使用系统代理设置，但没有保证两者在 PAC、代理选择或认证方面行为一致。
+
+macOS 能接收以空尾片结束的分片消息。若对端在帧中途正常结束 TCP 字节流，系统可能把已有字节当作一条消息交付，只有帧头时可能交付空消息，随后以 Network 结束。若系统明确报告连接重置或 TLS 错误，框架丢弃出错的消息。需要完整性保证的协议可在应用层校验长度。
+
 ### 服务器发送事件（SSE）
 
 `let stop = @http.subscribe(send, driver, scope, url, on_event, done)` 使用上面的绑定发 GET。每个事件有 `id`、`event` 和 `data`，默认类型为 message。接受 200 和 text/event-stream，204 正常结束，其他状态或错误类型返回 Protocol。调用 `stop()` 或销毁作用域会取消请求和重试，不调用 done。

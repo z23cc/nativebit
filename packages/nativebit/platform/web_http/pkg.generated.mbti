@@ -8,6 +8,8 @@ import {
 // Values
 pub fn port(capacity? : Int32) -> @http.Port
 
+pub fn sockets() -> (String, Int32, Int32, Int32) -> Result[@http.SocketWire, @http.Failure]
+
 // Errors
 
 // Types and methods

@@ -1,3 +1,4 @@
+#include "../nb_linux.h"
 #include <gtk/gtk.h>
 #include <cassert>
 #include <cmath>
@@ -16,6 +17,9 @@ int nb_sound_play(int64_t,int,int,double,double,double,int);
 int64_t nb_mic_open(int);
 int nb_mic_cmd(int64_t,int);
 int nb_mic_pull(int64_t,uint8_t*,int);
+int64_t nb_video_open(int64_t,const uint16_t*,int);
+int nb_video_changed(int64_t,int);
+int nb_video_place(int64_t,uint32_t,uint32_t);
 int64_t nb_track_open(int64_t,const uint16_t*,int);
 void nb_video_close(int64_t);
 void nb_video_seek(int64_t,int,double);
@@ -67,6 +71,54 @@ static void monitor(){
   nb_mic_cmd(m,2);assert(nb_mic_cmd(m,0)==3);
   nb_mic_cmd(m,3);nb_sound_cmd(h,6,0);
 }
+static void video(){
+  int64_t app=nb_host_app_create();
+  assert(app);
+  auto open=[&](const char *s){
+    auto path=std::filesystem::absolute(s).u16string();
+    return nb_video_open(app,(const uint16_t*)path.data(),path.size());
+  };
+  double a[8]{};
+  auto h=open("scripts/test_linux_media.sh");
+  wait([&]{return nb_video_sample(h,a)==5;});
+  nb_video_close(h);
+  h=open("apps/catalog/sunrise.mp4");
+  auto ready=[&]{
+    if(!nb_video_changed(h,0))return false;
+    int error=nb_video_sample(h,a);
+    if(error)fprintf(stderr,"video error=%d\n",error);
+    assert(!error);
+    return a[5]==1;
+  };
+  wait(ready);
+  assert(a[0]==320&&a[1]==180&&a[3]>3.9);
+  uint32_t ref[2];
+  assert(nb_host_surface_create(app,320,180,NB_SURFACE_STORAGE_SHARED,ref));
+  auto place=[&]{
+    auto before=nb_host_surface_revision(app,ref[0],ref[1]);
+    assert(!nb_video_place(h,ref[0],ref[1]+1));
+    assert(nb_video_place(h,ref[0],ref[1]));
+    assert(nb_host_surface_revision(app,ref[0],ref[1])==before+1);
+    assert(!nb_video_place(h,ref[0],ref[1]));
+  };
+  place();
+  assert(!nb_video_sample(h,a)&&a[5]==2);
+  nb_video_seek(h,1,1);nb_video_seek(h,2,3.25);
+  wait([&]{return ready()&&a[4]==2;});
+  assert(fabs(a[2]-3.25)<.1);
+  place();
+  nb_video_control(h,1,0,1.5);
+  int count=0;
+  wait([&]{if(ready()){place();++count;}return a[7]!=0;});
+  assert(count>1);
+  nb_video_seek(h,3,0);
+  wait([&]{return ready()&&a[4]==3;});
+  assert(a[7]==0);place();
+  nb_video_close(h);
+  nb_host_surface_destroy(app,ref[0],ref[1]);
+  nb_host_app_destroy(app);
+  puts("LINUX_VIDEO_PASS");
+}
 static void track(){
   auto open=[](std::string s){std::vector<uint16_t> u(s.begin(),s.end());return nb_track_open(0,u.data(),u.size());};
   double a[8]={};
@@ -109,7 +161,18 @@ static void panel(){
 }
 extern "C" void test_devices();
 int main(){
-  test_devices();
   assert(getenv("NB_PRIVATE_AUDIO")&&!strcmp(getenv("PULSE_SINK"),"nb_null"));
-  monitor();track();panel();puts("LINUX_MEDIA_PASS");
+  if(getenv("NB_NO_MEDIA_SERVER")){
+    auto mix=nb_sound_new();
+    nb_sound_cmd(mix,1,0);
+    wait([&]{return nb_sound_cmd(mix,0,0)==4;});
+    nb_sound_cmd(mix,6,0);
+    auto path=std::filesystem::absolute("apps/catalog/sunrise.mp4").u16string();
+    auto h=nb_video_open(0,(const uint16_t*)path.data(),path.size());
+    double a[8]{};
+    wait([&]{return nb_video_sample(h,a)==3;});
+    nb_video_close(h);
+    puts("LINUX_MISSING_MEDIA_PASS");return 0;
+  }
+  test_devices();monitor();track();panel();video();puts("LINUX_MEDIA_PASS");
 }

@@ -23,6 +23,8 @@
 
 `Ui::video` 在布局盒子里播放本地文件或 HTTPS 视频。画面和图片一样经过外部表面绘制，可随页面滚动、缩放和裁切。按钮、字幕和菜单可以画在视频上方。应用负责提供控件和可访问名称。
 
+Linux 用 GStreamer playbin 播放本地文件或 HTTP、HTTPS 地址。appsink 保留最新的 BGRA 帧，由界面线程上传到当前代的表面。暂停定位后也能显示目标帧。系统缺少播放器或所需的解码插件时返回 `MissingDecoder`，文件损坏时返回 `LoadFailed`。安装包见[运行库表](sound.md#linux-运行库)。已用软件解码验证本地 H.264 文件，未验证远程流和硬件解码。
+
 ## 播放和定位
 
 桌面应用在入口的 `moon.pkg` 导入 `"z23cc/nativebit/platform/video"`，把 `@video.native_video()` 传给界面。下面的 `port` 就是这个值。macOS 和 Windows 分别使用 `run_signal` 和 `run_signal_windows`。

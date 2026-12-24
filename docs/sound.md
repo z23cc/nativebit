@@ -127,6 +127,7 @@ let result = speech.speak(text, rate=1.0, pitch=1.0, volume=0.8, on_word=word =>
 | 短音效混音、单声道录音 | libpulse-simple.so.0 | libpulse0 |
 | 压缩短音效 | libsndfile.so.1 | libsndfile1 |
 | 文件、HTTP 和 HTTPS 音轨 | libgstreamer-1.0.so.0、playbin | libgstreamer1.0-0、gstreamer1.0-plugins-base、gstreamer1.0-plugins-good、gstreamer1.0-pulseaudio |
+| 视频帧、H.264 解码 | libgstapp-1.0.so.0、libgstvideo-1.0.so.0、libav 插件 | libgstreamer-plugins-base1.0-0、gstreamer1.0-libav |
 | MIDI | libasound.so.2 | libasound2t64 |
 | 朗读 | libspeechd.so.2 | libspeechd2、speech-dispatcher |
 

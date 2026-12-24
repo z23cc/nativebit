@@ -320,8 +320,11 @@ fn Scanner::ident(t : Scanner) -> String? {
 }
 
 ///|
-fn has_word(s : String, word : String) -> Bool {
-  s.contains(word) && s.split(" ").any(w => w == word)
+/// Splitting costs far more for each character than to search or to compare.
+fn has_word(s : String, word : String, work : Work) -> Bool {
+  s.contains(word) &&
+  work.spend(s.length() / 3) &&
+  s.split(" ").any(w => w == word)
 }
 
 ///|
@@ -338,7 +341,7 @@ fn Compound::matches(
       Class(name) =>
         n.attrs.get("class") is Some(v) &&
         work.spend(v.length() / 16) &&
-        has_word(v, name)
+        has_word(v, name, work)
       First =>
         match parent {
           Some(p) => p.children.get(0) is Some(k) && physical_equal(k, n)
@@ -352,7 +355,7 @@ fn Compound::matches(
             match op {
               0 => true
               '=' => v == value
-              '~' => has_word(v, value)
+              '~' => has_word(v, value, work)
               '^' => v.has_prefix(value)
               '$' => v.has_suffix(value)
               '*' => v.contains(value)

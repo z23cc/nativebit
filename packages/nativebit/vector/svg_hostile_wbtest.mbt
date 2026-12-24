@@ -372,6 +372,18 @@ test "long lists cost what they are charged" {
     ] {
     ignore(survives(k.0, k.1))
   }
+  // Every rule finds its name in the list of the group, for every element in it.
+  let names = chain(500, i => "a\{i} ")
+  assert_true(
+    !survives(
+      "many class names",
+      "<style>" +
+      chain(500, i => ".a\{i} rect{fill:red}") +
+      "</style><g class='\{names}'>" +
+      r.repeat(500) +
+      "</g>",
+    ),
+  )
   // The table of a gradient is made in one go.
   let stops = "<stop offset='.5'/>".repeat(50000)
   ignore(

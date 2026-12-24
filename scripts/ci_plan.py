@@ -1,8 +1,8 @@
 """Choose the jobs of stable_check.yml for this run. Writes `jobs` and `systems` as JSON lines for GITHUB_OUTPUT.
 
-A commit is checked on a candidate branch before it lands. The candidate commit is a child of it and differs only in
-the workflow file that starts the run. Main does not repeat a job that passed there. Candidates leave out the macOS
-part of the portable packages, so main always runs that part.
+A commit is checked before it lands: on a candidate branch, whose commit is a child of it and differs only in the
+workflow file that starts the run, and on a Mac by scripts/local_ci.py, which leaves a commit status. Main does not
+repeat a job that passed in one of the two places. The macOS part of the portable packages counts only from the Mac.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +26,13 @@ def job_ids() -> list[str]:
 
 
 def github(path: str) -> dict:
-    return json.loads(subprocess.check_output(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"]))
+    ask = ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"]
+    # Without an answer everything runs again, so one lost request gets a second try.
+    try:
+        return json.loads(subprocess.check_output(ask))
+    except subprocess.CalledProcessError:
+        time.sleep(3)
+        return json.loads(subprocess.check_output(ask))
 
 
 def passed(sha: str, api=github) -> set[str]:
@@ -44,20 +51,30 @@ def passed(sha: str, api=github) -> set[str]:
     return done
 
 
+def local(sha: str, api=github) -> set[str]:
+    """The jobs that scripts/local_ci.py reported for exactly this commit."""
+    found = api(f"commits/{sha}/status")["statuses"]
+    return {s["context"][6:] for s in found if s["context"].startswith("local/") and s["state"] == "success"}
+
+
 def plan(event: str, sha: str, wanted: str, api=github) -> tuple[list[str], list[str]]:
     jobs = job_ids()
     if event == "workflow_dispatch":
         names = wanted.split()
         systems = SYSTEMS if "macos-core" in names else SYSTEMS[:2]
         return [name for name in jobs if not names or name in names], list(systems)
-    done = set()
+    done: set[str] = set()
+    here: set[str] = set()
     if event == "push":
         try:
-            done = passed(sha, api)
+            done, here = passed(sha, api), local(sha, api)
         except (subprocess.CalledProcessError, KeyError, ValueError) as error:
-            print(f"cannot read the candidate runs, running everything: {error!r}")
-    core = done.issuperset(CORE)
-    return [name for name in jobs if name in CORE or name not in done], list(SYSTEMS[2:] if core else SYSTEMS)
+            print(f"cannot read what passed before, running everything: {error!r}")
+            done = set()
+    systems = (() if done.issuperset(CORE) else SYSTEMS[:2]) + (() if here.issuperset(CORE) else SYSTEMS[2:])
+    left = [name for name in jobs if (systems if name in CORE else name not in done | here)]
+    # A matrix may not be empty, even in a job that is left out.
+    return left, list(systems or SYSTEMS)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,15 @@ python3 -B scripts/test_dev_nativebit.py -v
 python3 -B scripts/test_package_app.py -v
 ```
 
+### CI Jobs on a Mac
+
+`scripts/local_ci.py` runs the macOS jobs of the workflow on your Mac: the portable packages in debug and release, the SDK and packaging tools, and the WebKit checks. It reads the steps from the workflow file and opens no window. `--report` records each passed job as a commit status, and `main` leaves out what passed there or on a candidate branch. Push the commit to any branch before you report.
+
+```sh
+python3 -B scripts/local_ci.py macos-tools macos-webkit
+python3 -B scripts/local_ci.py --report
+```
+
 ### Browser Preview
 
 From the source checkout, run the same [Web preview checks](../scripts/check_web_preview.py) as Ubuntu CI. This builds a stripped Wasm-GC module, enforces the [size and import limits](benchmarks.md#web-size-budgets) and exercises interactions in Node.js. The full [Web workbench](#web-workbench) has separate browser tests.

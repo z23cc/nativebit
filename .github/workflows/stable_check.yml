@@ -7,7 +7,7 @@ on:
   pull_request:
 
 jobs:
-  # A commit that passed on a candidate branch does not repeat those jobs on main (scripts/ci_plan.py).
+  # What passed on a candidate branch or on a Mac (scripts/local_ci.py) is not repeated on main (scripts/ci_plan.py).
   plan:
     name: plan (ubuntu-latest)
     runs-on: ubuntu-latest
@@ -293,6 +293,17 @@ jobs:
       - name: Verify the native Explorer
         run: python3 -B scripts/test_explorer.py -v
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # The menu of Chrome sends a paste without formatting only on macOS. This is the real clipboard of the machine.
+      - name: Check who gets a paste in WebKit and Chromium
+        run: |
+          npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
+          PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
+          node bench/web/verify_clipboard.mjs
+
   # The SDK archive, the command line and the packaging tools.
   macos-tools:
     name: macos-tools (macos-latest)
@@ -411,12 +422,6 @@ jobs:
 
       - name: Check DOM views beneath the canvas in WebKit
         run: node bench/web/verify_views.mjs
-
-      # In both browsers: the menu of Chrome sends a paste without formatting only on macOS.
-      - name: Check who gets a paste in WebKit and Chromium
-        env:
-          NATIVEBIT_BROWSER: ""
-        run: node bench/web/verify_clipboard.mjs
 
       - name: Type into the fields of the canvas and of the mirror
         run: node bench/web/verify_typing.mjs

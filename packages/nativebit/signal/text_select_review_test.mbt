@@ -249,3 +249,94 @@ test "bottom anchoring tracks a smaller and larger viewport until the user scrol
     (false, 600.0),
   ])
 }
+
+///|
+test "word selection crosses a whole grapheme in either direction" {
+  for cluster in ["👩‍💻", "🇺🇸", "e\u{301}"] {
+    let (d, root) = watch_fx()
+    selection_text(root, 2UL, cluster) |> ignore
+    let region = d.text_region(root, color=selection_color)
+    watch_frame(d, 1UL)
+    region.select_all()
+    let (a, b) = region.selection().unwrap()
+    for (from, to, key) in [(a, b, @engine.vk_right), (b, a, @engine.vk_left)] {
+      assert_true(region.select(from, from))
+      d.push_key(
+        @signal.KeyInput::key(key, mods=@engine.mod_shift | @engine.mod_alt),
+      )
+      |> ignore
+      assert_eq(region.selected_text(), cluster)
+      assert_true(region.selection() == Some((from, to)))
+    }
+  }
+}
+
+///|
+test "losing an endpoint to hiding, skipping or a nested region updates readers without a frame" {
+  for change in ["hide", "skip", "nest"] {
+    for endpoint in [false, true] {
+      let (d, root) = watch_fx()
+      let sc = root.scope()
+      let box = @signal.NodeHandle::box(sc.child(), d.scene(), 2UL)
+      assert_true(root.append(box))
+      selection_text(box, 3UL, "one") |> ignore
+      selection_text(root, 4UL, "two") |> ignore
+      let region = d.text_region(root, color=selection_color)
+      watch_frame(d, 1UL)
+      region.select_all()
+      let (a, b) = region.selection().unwrap()
+      let start = if endpoint { a } else { { ..b, offset: 0, } }
+      assert_true(region.select(start, b))
+      let seen = Ref(false)
+      sc.effect(() => seen.val = region.has_selection())
+      sc.graph().flush() |> ignore
+      assert_true(seen.val)
+      match change {
+        "hide" => assert_true(d.set_hidden(box, true))
+        "skip" => assert_true(d.skip_selection(box))
+        _ => d.text_region(box, color=selection_color) |> ignore
+      }
+      sc.graph().flush() |> ignore
+      assert_eq(seen.val, !endpoint, msg=change)
+      assert_eq(
+        region.selected_text(),
+        if endpoint {
+          ""
+        } else {
+          "two"
+        },
+        msg=change,
+      )
+    }
+  }
+}
+
+///|
+test "a pinned list tracks an append and each frame of a resize until the user scrolls up" {
+  let f = var_parity_fx(
+    make_var_items(0, 100, _ => 60.0),
+    initial_est_pt=60.0,
+    anchor_mode=BottomAnchor,
+    viewport_h=250.0,
+  )
+  f.list.scroll_to(1.0e12)
+  for _ in 0..<4 {
+    var_parity_frame(f) |> ignore
+  }
+  assert_true(f.list.pinned_bottom())
+  var_parity_append(f, make_var_items(100, 3, _ => 60.0))
+  for i in 0..<10 {
+    let height = 150.0 + i.to_double() * 10.0
+    assert_true(f.list.set_viewport_h(height))
+    var_parity_frame(f) |> ignore
+    assert_true(f.list.pinned_bottom())
+    assert_eq(f.list.scroll_y(), 6180.0 - height)
+  }
+  assert_true(f.driver.push_scroll(60.0, 60.0, 0.0, -180.0, phase=Began))
+  assert_true(f.list.set_viewport_h(200.0))
+  for _ in 0..<4 {
+    var_parity_frame(f) |> ignore
+  }
+  assert_false(f.list.pinned_bottom())
+  assert_eq(f.list.scroll_y(), 5760.0)
+}

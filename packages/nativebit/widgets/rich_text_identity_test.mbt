@@ -154,3 +154,32 @@ test "the links of a disabled paragraph or box take no input until it is enabled
     pressed.clear()
   }
 }
+
+///|
+test "a keyed link keeps a held press when the preceding text changes length" {
+  let f = layered_fx()
+  let prefix = f.scope.signal("old ")
+  let mut calls = 0
+  let node = f.ui.rich_text(
+    f.scope,
+    f.root,
+    () => {
+      [
+        @widgets.RichRun::new(prefix.get()),
+        @widgets.RichRun::new("Read this now", key=17UL, on_press=() => {
+          calls += 1
+        }),
+      ]
+    },
+    size=10.0,
+    color=p => p.text_primary,
+  )
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  f.frame_with(shaper)
+  let (x, y) = center(f.driver.text_range_rects(node, 10, 11)[0])
+  f.driver.push_pointer(x, y, Down)
+  prefix.set("newer ")
+  f.frame_with(shaper)
+  f.driver.push_pointer(x, y, Up)
+  assert_eq(calls, 1)
+}

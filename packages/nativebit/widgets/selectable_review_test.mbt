@@ -213,3 +213,280 @@ test "keyboard selection reveals the moving end through the zoom viewport" {
     msg=shown.x.to_string(),
   )
 }
+
+///|
+test "double click and dragging back into the middle of an emoji take the whole character" {
+  for emoji in ["👩‍💻", "🇺🇸"] {
+    let f = layered_fx()
+    let area = f.ui.selectable(f.scope, f.root, 10UL)
+    let line = f.selection_line(area.node, "a " + emoji + " b")
+    f.frame()
+    let end = 2 + emoji.length()
+    let r = f.driver.text_range_rects(line, 2, end)[0]
+    let (x, y) = center(r)
+    for t in [100_000_000UL, 200_000_000UL] {
+      f.driver.push_pointer(x, y, Down, now_ns=t)
+      f.driver.push_pointer(x, y, Up)
+    }
+    check_selection(area.region, 2, end, emoji)
+    area.region.clear()
+    f.drag((r.x + r.w, y), (x, y))
+    check_selection(area.region, end, 2, emoji)
+  }
+}
+
+///|
+test "an editable field owns select all and shift arrows inside a selectable" {
+  let f = layered_fx()
+  let area = f.ui.selectable(f.scope, f.root, 10UL)
+  f.selection_line(area.node, "outside") |> ignore
+  let buffer = @signal.TextBuffer::new(f.scope, initial="edit")
+  let field = f.ui.text_input(f.scope, area.node, 11UL, buffer)
+  f.frame()
+  f.click(field)
+  f.driver.push_key(@signal.KeyInput::chord(f.driver.primary_mod(), 'a'))
+  |> ignore
+  assert_eq(buffer.selected_text(), "edit")
+  assert_true(area.region.selection() is None)
+  for
+    (key, selector, expected) in [
+      (@engine.vk_left, @engine.sel_move_left_and_modify_selection, "edi"),
+      (@engine.vk_right, @engine.sel_move_right_and_modify_selection, "edit"),
+    ] {
+    let event = {
+      ..@signal.KeyInput::key(key, mods=@engine.mod_shift),
+      selector,
+    }
+    assert_eq(f.driver.push_key(event), L1)
+    assert_eq(buffer.selected_text(), expected)
+    assert_true(area.region.selection() is None)
+  }
+}
+
+///|
+test "a region takes context presses on padding and skipped markers but passes a drag control to its parent" {
+  for target in ["marker", "padding", "drag"] {
+    let f = layered_fx()
+    let outer = f.ui.column(f.scope, f.root)
+    let area = f.ui.selectable(
+      f.scope,
+      outer,
+      10UL,
+      layout={
+        ..@engine.LayoutStyle::default(),
+        direction: Column,
+        pad_b: 30.0,
+      },
+      copy_label="Region copy",
+      select_all_label="Region all",
+    )
+    let marker = f.selection_line(area.node, "marker")
+    let handle = f.selection_line(area.node, "drag")
+    f.selection_line(area.node, "text") |> ignore
+    assert_true(f.driver.skip_selection(marker))
+    assert_true(f.driver.on_drag(handle, _ => ()))
+    assert_true(
+      f.ui.context_menu(
+        f.scope,
+        outer,
+        51UL,
+        f.scope.signal(@widgets.MenuModel::closed()),
+        _ => [@widgets.menu_action(1UL, "Parent", 1U)],
+        _ => (),
+      ),
+    )
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    f.frame_with(shaper)
+    let r = f.scene().abs_rect(area.node.id()).unwrap()
+    let (x, y) = match target {
+      "padding" => (r.x + 10.0, r.y + r.h - 5.0)
+      "marker" => center(f.driver.text_range_rects(marker, 0, 1)[0])
+      _ => center(f.driver.text_range_rects(handle, 0, 1)[0])
+    }
+    f.driver.push_pointer(x, y, Down, button=Secondary)
+    f.frame_with(shaper)
+    f.frame_with(shaper)
+    let rows = ax_view(f.driver.encode_ax_packet_v6(1U).unwrap())
+      .filter(a => a.role == 9U)
+      .map(a => a.label)
+    assert_eq(
+      rows,
+      if target == "drag" {
+        ["Parent"]
+      } else {
+        ["Region copy", "Region all"]
+      },
+      msg=target,
+    )
+  }
+}
+
+///|
+test "the last paragraph of one column is not followed down into another column" {
+  let f = layered_fx()
+  let area = f.ui.selectable(f.scope, f.root, 10UL)
+  let row = f.ui.row(f.scope, area.node, gap=32.0)
+  let cells = []
+  for column in [["one", "two", "last"], ["right", "middle", "end"]] {
+    let box = f.ui.surface(f.scope, row, layout={
+      ..zoom_box_layout(100.0, 90.0),
+      direction: Column,
+    })
+    for word in column {
+      cells.push(f.selection_line(box, word))
+    }
+  }
+  f.frame()
+  let r = f.driver.text_range_rects(cells[2], 0, 1)[0]
+  f.click_at(r.x + 1.0, r.y + 4.0)
+  f.press(@engine.vk_down, mods=@engine.mod_shift) |> ignore
+  check_selection(area.region, 0, 4, "last")
+}
+
+///|
+test "Shift Down steps over the stack in the adjacent cell" {
+  let f = layered_fx()
+  let area = f.ui.selectable(f.scope, f.root, 10UL)
+  let top = f.ui.row(f.scope, area.node)
+  let cell = (row : @signal.NodeHandle) => {
+    f.ui.surface(f.scope, row, layout={
+      ..zoom_box_layout(90.0, 32.0),
+      direction: Column,
+    })
+  }
+  let a = f.selection_line(cell(top), "A")
+  let stack = cell(top)
+  f.selection_line(stack, "B1") |> ignore
+  f.selection_line(stack, "B2") |> ignore
+  let below = f.ui.row(f.scope, area.node)
+  f.selection_line(cell(below), "C") |> ignore
+  f.selection_line(cell(below), "D") |> ignore
+  f.frame()
+  let r = f.driver.text_range_rects(a, 0, 1)[0]
+  f.click_at(r.x + 1.0, r.y + 4.0)
+  f.press(@engine.vk_down, mods=@engine.mod_shift) |> ignore
+  check_selection(area.region, 0, 0, "A\nB1\nB2\n")
+}
+
+///|
+fn selection_scroller(
+  f : Fx,
+  parent : @signal.NodeHandle,
+  width : Double,
+) -> @widgets.ScrollArea {
+  let holder = f.ui.surface(f.scope, parent, layout={
+    ..zoom_box_layout(width, 50.0),
+    direction: Column,
+  })
+  f.ui.scroll_area(
+    f.scope,
+    holder,
+    101UL,
+    height=50.0,
+    horizontal=true,
+    vertical=false,
+  )
+}
+
+///|
+test "a short line and a horizontal scroll preserve the goal column at normal and double scale" {
+  for zoomed in [false, true] {
+    let (f, _) = picture_fx()
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    let pages = []
+    let zoom = if zoomed {
+      let (z, _) = zoom_view(f, 400.0, 200.0, fitted=false, build=(_, page) => {
+        pages.push(page)
+      })
+      Some(z)
+    } else {
+      pages.push(f.root)
+      None
+    }
+    let scroller = selection_scroller(f, pages[0], 90.0)
+    let area = f.ui.selectable(f.scope, scroller.viewport, 102UL, layout={
+      ..zoom_box_layout(300.0, 42.0),
+      direction: Column,
+    })
+    let line = f.selection_line(area.node, "abcdefghijklmnopqrstuvwxyz")
+    f.selection_line(area.node, "x") |> ignore
+    f.selection_line(area.node, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") |> ignore
+    f.text_frames(shaper)
+    if zoom is Some(z) {
+      z.zoom_to(2.0)
+      z.pan_by(1000.0, 1000.0) |> ignore
+      f.text_frames(shaper)
+    }
+    let map = f.scene().accepted_map(line.id())
+    assert_eq(map.sx, if zoomed { 2.0 } else { 1.0 })
+    let r = map.map_rect(f.driver.text_range_rects(line, 12, 13)[0])
+    f.click_at(r.x + 1.0, r.y + r.h / 2.0)
+    f.press(@engine.vk_down, mods=@engine.mod_shift) |> ignore
+    check_selection(area.region, 12, 1, "mnopqrstuvwxyz\nx")
+    scroller.scroll.set_offset(48.0, 0.0)
+    f.text_frames(shaper)
+    assert_eq(scroller.scroll.offset().0, 48.0)
+    f.press(@engine.vk_down, mods=@engine.mod_shift) |> ignore
+    check_selection(area.region, 12, 12, "mnopqrstuvwxyz\nx\nABCDEFGHIJKL")
+  }
+}
+
+///|
+test "Shift Right reveals the caret through a zoom and a scroll area in either order" {
+  for zoom_inside in [false, true] {
+    let (f, _) = picture_fx()
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    let scrolls = []
+    let scroller = (parent : @signal.NodeHandle) => {
+      let box = selection_scroller(f, parent, 130.0)
+      scrolls.push(box)
+      box.viewport
+    }
+    let parent = if zoom_inside { scroller(f.root) } else { f.root }
+    let zoom = @widgets.ZoomPan::new(f.scope, fitted=false)
+    let pages = []
+    let viewport = f.ui.zoom_pan(
+      f.scope,
+      parent,
+      10UL,
+      () => "Plan",
+      zoom,
+      (_, page) => pages.push(page),
+      size=() => (400.0, 100.0),
+      layout=zoom_box_layout(200.0, 50.0),
+    )
+    let body = if zoom_inside { pages[0] } else { scroller(pages[0]) }
+    let area = f.ui.selectable(
+      f.scope,
+      body,
+      12UL,
+      layout=zoom_box_layout(300.0, 24.0),
+    )
+    let line = f.selection_line(area.node, "0123456789".repeat(4))
+    f.text_frames(shaper)
+    zoom.zoom_to(2.0)
+    zoom.pan_by(1000.0, 1000.0) |> ignore
+    f.text_frames(shaper)
+    area.region.select_all()
+    let p = { ..area.region.selection().unwrap().0, offset: 29, }
+    assert_true(area.region.select(p, p))
+    f.text_frames(shaper)
+    f.press(@engine.vk_right, mods=@engine.mod_shift) |> ignore
+    f.text_frames(shaper)
+    check_selection(area.region, 29, 30, "9")
+    let scene = f.scene()
+    let caret = scene.text_caret_rect(shaper, line.id(), 30).unwrap()
+    let shown = scene.accepted_map(line.id()).map_rect(caret)
+    for box in [viewport, scrolls[0].viewport] {
+      let r = scene.window_rect(box.id()).unwrap()
+      assert_true(
+        shown.x >= r.x &&
+        shown.x + shown.w <= r.x + r.w &&
+        shown.y >= r.y &&
+        shown.y + shown.h <= r.y + r.h,
+        msg="zoom inside=\{zoom_inside}, caret x=\{shown.x}, box x=\{r.x}, width=\{r.w}",
+      )
+    }
+    assert_true(zoom.offset().0 < 0.0 && scrolls[0].scroll.offset().0 > 0.0)
+  }
+}

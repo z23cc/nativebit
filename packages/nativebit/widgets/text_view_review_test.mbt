@@ -199,24 +199,39 @@ test "a disabled linked image cannot be opened or tabbed to until reenabled" {
     let r = reader(
       Markdown("[![photo](pic)](/go)"),
       bounded,
-      w=24.0,
       image=_ => Some(Data("pic", widget_png)),
       on_link=l => calls.push(l.url),
     )
     let scene = r.f.scene()
     let id = r.view.node.id()
     let flags = scene.control_flags_of(id)
-    for mask in [flags | @engine.ctrl_disabled, flags] {
+    for mask in [flags, flags | @engine.ctrl_disabled, flags] {
       scene.set_control_flags(id, mask) |> ignore
       r.frame()
-      let (x, y) = center(scene.window_rect(r.named("photo")).unwrap())
+      // A virtual row can have the same label as the link it contains.
+      let link = r
+        .ax()
+        .iter()
+        .find_first(a => a.role == 25U && a.label == "photo")
+        .unwrap()
+      let picture = r
+        .nodes()
+        .iter()
+        .find_first(n => {
+          ((n.gen.to_uint64() << 32) | n.idx.to_uint64()) == link.packed
+        })
+        .unwrap()
+      let rect = scene.window_rect(picture).unwrap()
+      assert_eq((rect.w, rect.h), (40.0, 20.0))
+      let (x, y) = center(rect)
       r.f.click_at(x, y)
       r.frame()
       let stops = r.link_stops()
       got.push((stops, calls.length()))
     }
   }
-  assert_eq(got, [([], 0), (["photo"], 1), ([], 0), (["photo"], 1)])
+  let cycle = [(["photo"], 1), ([], 1), (["photo"], 2)]
+  assert_eq(got, cycle + cycle)
 }
 
 ///|
@@ -568,4 +583,38 @@ test "a wheel handler leaves the transparent margin of a popup open to the page"
   assert_eq(f.scene().hit_test_accepted_ext(x, y), wrapper)
   assert_true(f.driver.push_scroll(x, y, 0.0, 24.0, phase=Began))
   assert_eq(f.scene().scroll_offset(page.viewport.id()), Some((0.0, 24.0)))
+}
+
+///|
+test "a held link survives an edit before its first styled run" {
+  for bounded in [false, true] {
+    let link = "[Read **this** now](/go)"
+    let calls = []
+    let r = reader(Markdown("old " + link), bounded, on_link=l => {
+      calls.push(l.url)
+    })
+    let (x, y) = r.point("old Read this now", 10)
+    r.f.driver.push_pointer(x, y, Down)
+    r.source.set(Markdown("newer " + link))
+    r.frame()
+    r.f.driver.push_pointer(x, y, Up)
+    assert_eq(calls, ["/go"])
+  }
+}
+
+///|
+test "Shift Up from the first body cell bypasses the second line of a neighbouring header" {
+  for bounded in [false, true] {
+    let header = "a longer column heading"
+    let r = reader(Markdown("A|" + header + "\n-|-\nC|D"), bounded, w=230.0)
+    let scene = r.f.scene()
+    assert_true(
+      scene.abs_rect(r.text_id(header)).unwrap().h >
+      scene.abs_rect(r.text_id("A")).unwrap().h,
+    )
+    let (x, y) = r.point("C", 0)
+    r.f.click_at(x, y)
+    r.f.press(@engine.vk_up, mods=@engine.mod_shift) |> ignore
+    check_selection(r.view.region.unwrap(), 0, 0, "A\t" + header + "\n")
+  }
 }

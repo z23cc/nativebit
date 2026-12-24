@@ -12,12 +12,16 @@
 #include <filesystem>
 #include <fstream>
 #include <thread>
+#include <vector>
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
 #include <shellapi.h>
 #include <sherrors.h>
-#include "../../platform/windows/native/nb_host_win.h"
+#include "../../platform/windows/native/nb_win_internal.h"
+#include <wtsapi32.h>
+#else
+#import <AppKit/AppKit.h>
 #endif
 extern "C" void nb_links_send(int64_t, int32_t, int, const char16_t *, int);
 
@@ -133,6 +137,55 @@ static void oversize(int64_t app, int64_t q) {
 }
 #endif
 
+extern "C" int64_t nb_machine_start(int64_t);
+extern "C" int nb_machine_next(int64_t,char16_t *,int);
+extern "C" void nb_machine_stop(int64_t);
+extern "C" int64_t nb_machine_hold(int,const char16_t *,int);
+extern "C" void nb_machine_release(int64_t);
+
+static void machine(int64_t app) {
+  auto h = nb_machine_start(app);
+  assert(h);
+  bool power = false, keys = false, network = false;
+  std::vector<int> edges;
+  auto drain = [&]() {
+    char16_t text[2048];
+    while (int code = nb_machine_next(h, text, 2048)) {
+      if (code >= 256) power = true;
+      if (code >= 16 && code < 32) network = true;
+      if (code < 0) {
+        keys = true;
+        assert(std::count(text, text-code, u'\n') == 37);
+      }
+      if (code > 0 && code <= 6) edges.push_back(code);
+    }
+  };
+  for (int i=0; i<100 && !network; i++) { poll(app, 20); drain(); }
+  assert(power);
+  assert(keys);
+  assert(network);
+  edges.clear();
+#ifdef _WIN32
+  auto hwnd = reinterpret_cast<NbWinAppContext *>(app)->machine;
+  for (WPARAM e : {PBT_APMSUSPEND, PBT_APMRESUMEAUTOMATIC}) SendMessageW(hwnd, WM_POWERBROADCAST,e,0);
+  for (WPARAM e : {WTS_SESSION_LOCK,WTS_SESSION_UNLOCK}) SendMessageW(hwnd,WM_WTSSESSION_CHANGE,e,0);
+#else
+  for (NSString *name in @[NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification,
+         NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceSessionDidBecomeActiveNotification]) {
+    [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:name object:nil];
+  }
+#endif
+  drain();
+  assert((edges == std::vector<int>{1,2,5,6}));
+  for (int mode : {0,1}) {
+    auto hold = nb_machine_hold(mode,u"NativeBit CI",12);
+    assert(hold);
+    nb_machine_release(hold);
+  }
+  nb_machine_stop(h);
+  std::puts("MACHINE_READ_INJECT_LEASE_PASS");
+}
+
 int main(int argc, char **argv) {
   const char *runner = std::getenv("RUNNER_ENVIRONMENT");
   if (!runner || std::string(runner) != "github-hosted") return 77;
@@ -157,6 +210,7 @@ int main(int argc, char **argv) {
   (void)argv;
 #endif
   settings(app);
+  machine(app);
   wake(app, q, 1);
   auto win = nb_host_window_create(app, nullptr, 0, 240, 200);
   assert(win);

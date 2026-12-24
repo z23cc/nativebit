@@ -1,5 +1,6 @@
 ///|
 fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  machine_section(d, sc, page)
   let last = sc.signal("Choose an action")
   let links = @links.fake((verb, value) => last.set("\{verb} · \{value}"))
   let file = "/demo/notes.txt"
@@ -209,5 +210,27 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       let sound = if audio.muted() { "Muted" } else { "Sound on" }
       "\{elapsed} / 12 s · \{sound}"
     })
+  })
+}
+
+///|
+fn machine_section(
+  d : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let s = @machine.Source::new(desktop=true)
+  let view = s.watch(sc)
+  let asleep = () => view.session.get().unwrap().sleeping
+  let toggle = () => {
+    let wake = asleep()
+    s.publish(if wake { Wake } else { Sleep })
+    s.accept(if wake { 17 } else { 16 }, "")
+  }
+  d.section(sc, page, "Device status", "Simulated sleep and network changes.", body => {
+    let label = () => if asleep() { "Wake" } else { "Sleep" }
+    d.ui.button(sc, d.line(sc, body), 31380UL, label, toggle) |> ignore
+    let offline = () => view.network.get() is Some({ online: false, .. })
+    d.note(sc, body, () => if offline() { "Offline" } else { "Online" })
   })
 }

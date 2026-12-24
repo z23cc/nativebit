@@ -1,0 +1,15 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/services/machine"
+
+// Values
+pub fn attach(@z23cc/nativebit/services/machine.Source, Int64) -> (() -> Unit, () -> Unit)
+
+pub fn source() -> @z23cc/nativebit/services/machine.Source
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

@@ -699,16 +699,19 @@ test "only application text remains in Latin script across the catalog" {
       #|Mute
       #|Play
       #|Allow
+      #|Sleep
       #|Trash
       #|de-DE
       #|zh-TW
       #|Notify
+      #|Online
       #|Reveal
       #|Seconds
       #|Open URL
       #|Open file
       #|Update app
       #|Voice memo
+      #|Device status
       #|Notifications
       #|System services
       #|Choose an action
@@ -718,6 +721,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Permission not requested
       #|Full motion · Normal contrast
       #|Silent simulation · 12 seconds
+      #|Simulated sleep and network changes.
       #|Simulation only. Files stay untouched.
       #|Simulated permission and app indicators.
       #|Switch profiles here without changing the system.

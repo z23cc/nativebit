@@ -56,6 +56,7 @@ HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + (
     "nb_win_http.cpp",
     "nb_win_secrets.cpp",
     "nb_win_sound.cpp",
+    "nb_win_machine.cpp",
 )
 
 # Lane A (D3D11 / DXGI / DirectWrite / D2D / WIC) + Lane B (Win32 shell / DWM / IMM / TSF / UIA).

@@ -159,3 +159,11 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/settings` 为 `@web_sett
 每个应用打开一次，所有窗口共享。调用 get、names 同步读取，set、remove、clear 串行保存，成功后才更新 `store.watch(scope, name)` 返回的信号。最多 256 项，序列化后不超过 64 KiB，名称 1 至 128、值 0 至 32767 个 UTF-16 单元，不能含 NUL。超额报 Limit，空间不足报 DiskFull，关闭后报 Closed。文件损坏时保留带 .broken. 后缀的副本，从空表开始，recovered 为 Some(BrokenFile)。多进程或多标签同时写入时最后一次完整保存生效。
 
 桌面用 `platform/services/secrets` 的 `secrets("org.example.notes")`，按应用服务名和键访问钥匙串或 Windows 凭据管理器。两种名称均限 1 至 64 个 ASCII 字母、数字或 `._-`。用 `(vault.set.call)((name, @secrets.Secret::new(bytes)), done)` 写入最多 2560 字节。get 缺失返回 Ok(None)，只在需要时调用 reveal()，remove 可重复。调用同步完成，系统可能要求解锁。Failure 新增 Locked、Refused 和 Cancelled。Web 无等价的安全存储，返回 Unsupported。测试用 `@store.fake()` 和仅记录键名的 `@secrets.fake(record)`。
+
+## 设备状态
+
+共享代码导入 `services/machine`。桌面入口导入 `platform/services/machine` 为 `@device`，每个应用创建一个 `let source = @device.source()`，把 `services=h => @device.attach(source, h)` 交给运行器。首次接入时读现状并安装观察者，退出时停止。每个窗口通过 `let view = source.watch(scope)` 读取 `session`、`power`、`network`、`layout` 四个 Memo，未取得或不支持的值为 `None`。回调不在系统通知里执行。`scope.on_cleanup((source.events().listen)(on_event))` 按顺序接收睡眠、唤醒、屏幕和会话切换。每次最多积压 256 条，溢出或系统读取失败报告 `Unavailable`。macOS 的会话事件指用户切换，Windows 还报告锁屏。
+
+`power.on_battery` 表示正由电池供电，台式机没有电池或电量未知时 `percent` 为 `None`。网络在线不保证服务器可达，费用和流量限制未知时为 `None`。`layout.printed('A')` 以美式键盘字母、数字的位置查询无修饰字符，例如法语 AZERTY 会得到 `q`。Windows 用布局标识和本地化语言名。
+
+`source.keep_awake(scope, Display, "正在演示")` 或 `System` 成功时返回租约。`lease.state.get()` 读取状态，`(lease.release)()`、作用域销毁或服务关闭均能释放。Web 入口把 `./js/machine.mjs` 的 `connectMachine` 交给 `startApp` 的扩展钩子，使用 `platform/web_services/machine` 的 `source()`。Web 仅报告网络及浏览器允许读取的键位（不提供标识和名称），系统休眠事件与电源不可用。只可请求屏幕防休眠，状态从 `Pending` 到 `Held` 或 `Denied`，页面隐藏时为 `Suspended`，再次显示时重试。页面隐藏不算系统休眠。

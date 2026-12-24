@@ -1,0 +1,102 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/machine"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub(all) enum Event {
+  Unavailable
+  End
+  DisplayLock(WakeState)
+  Sleep
+  Wake
+  Screen(Bool)
+  Active(Bool)
+  Supply(Power)
+  Path(Network)
+  Keyboard(Layout)
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Layout {
+  id : String
+  name : String
+  // private fields
+}
+pub fn Layout::printed(Self, Char) -> String?
+
+pub struct Lease {
+  state : @signal.Memo[WakeState]
+  release : () -> Unit
+}
+
+pub(all) enum Mode {
+  Display
+  System
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Network {
+  online : Bool
+  expensive : Bool?
+  constrained : Bool?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Power {
+  on_battery : Bool
+  percent : Int32?
+  low_power : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Session {
+  sleeping : Bool
+  screen_on : Bool
+  active : Bool
+}
+
+pub(all) struct Snapshot {
+  session : Session?
+  power : Power?
+  network : Network?
+  layout : Layout?
+}
+
+type Source
+pub fn Source::accept(Self, Int32, String) -> Unit
+pub fn Source::close(Self) -> Unit
+pub fn Source::events(Self) -> @services.Events[Event]
+pub fn Source::keep_awake(Self, @signal.Scope, Mode, String) -> Result[Lease, @services.Failure]
+pub fn Source::new(desktop? : Bool, acquire? : (Mode, String) -> Result[() -> Unit, @services.Failure]) -> Self
+pub fn Source::publish(Self, Event) -> Unit
+pub fn Source::snapshot(Self) -> Snapshot
+pub fn Source::watch(Self, @signal.Scope) -> Window
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WakeState {
+  Pending
+  Held
+  Suspended
+  Denied
+  Released
+}
+
+pub struct Window {
+  session : @signal.Memo[Session?]
+  power : @signal.Memo[Power?]
+  network : @signal.Memo[Network?]
+  layout : @signal.Memo[Layout?]
+}
+
+// Type aliases
+
+// Traits

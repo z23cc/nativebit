@@ -71,7 +71,7 @@ def main():
             build = ["cl", "/std:c++17", "/EHsc", "/MT", "/D_CRT_SECURE_NO_WARNINGS",
                      source, root / LIB, *SYSTEM_LIBS, "/Fe:" + str(exe)]
         else:
-            build = ["clang++", "-std=c++17", source, root / "_build/macos/libnb_host_macos.a", "-o", exe]
+            build = ["clang++", "-std=c++17", "-x", "objective-c++", source, "-x", "none", root / "_build/macos/libnb_host_macos.a", "-o", exe]
             for name in "Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers".split():
                 build.extend(["-framework", name])
         subprocess.run(build, check=True, cwd=cwd)

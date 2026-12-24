@@ -866,6 +866,9 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       return 0;
     }
+    case WM_INPUTLANGCHANGE:
+      if (win->app->machine) SendMessageW(win->app->machine, msg, wp, lp);
+      break;
     case WM_SETTINGCHANGE:
       if (lp != 0 && std::wcscmp(reinterpret_cast<const wchar_t *>(lp), L"ImmersiveColorSet") == 0) {
         DWORD light = 1U;

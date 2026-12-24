@@ -1,0 +1,135 @@
+#define _WIN32_WINNT 0x0A00
+#include "nb_win_internal.h"
+#include <ocidl.h>
+#include <netlistmgr.h>
+#include <wtsapi32.h>
+#include <wrl.h>
+#include <deque>
+#pragma comment(lib, "wtsapi32.lib")
+#pragma comment(lib, "uuid.lib")
+using namespace Microsoft::WRL;
+
+namespace {
+struct Changes : RuntimeClass<RuntimeClassFlags<ClassicCom>, INetworkListManagerEvents, INetworkCostManagerEvents> {
+  std::atomic<HWND> target{nullptr};
+  HRESULT changed() { if (auto hwnd = target.load()) PostMessageW(hwnd, WM_APP, 0, 0); return S_OK; }
+  HRESULT STDMETHODCALLTYPE ConnectivityChanged(NLM_CONNECTIVITY) override { return changed(); }
+  HRESULT STDMETHODCALLTYPE CostChanged(DWORD, NLM_SOCKADDR *) override { return changed(); }
+  HRESULT STDMETHODCALLTYPE DataPlanStatusChanged(NLM_SOCKADDR *) override { return changed(); }
+};
+struct Machine {
+  NbWinAppContext *app;
+  std::deque<int> queue{7, 8, 9};
+  HPOWERNOTIFY power[4]{};
+  bool owns_com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+  ComPtr<INetworkListManager> network;
+  ComPtr<Changes> changes = Make<Changes>();
+  ComPtr<IConnectionPoint> subscriptions[2];
+  DWORD cookie[2]{};
+  void push(int code) {
+    if (queue.size() < 256) queue.push_back(code);
+    else if (queue.size() == 256) queue.push_back(10);
+    nb_win_ledger_wake_ui(app);
+  }
+};
+LRESULT CALLBACK receive(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+  auto *s = reinterpret_cast<Machine *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (!s) return DefWindowProcW(hwnd, msg, w, l);
+  if (msg == WM_APP) s->push(8);
+  if (msg == WM_INPUTLANGCHANGE) s->push(9);
+  if (msg == WM_WTSSESSION_CHANGE) {
+    if (w == WTS_SESSION_LOCK || w == WTS_CONSOLE_DISCONNECT || w == WTS_REMOTE_DISCONNECT) s->push(5);
+    if (w == WTS_SESSION_UNLOCK || w == WTS_CONSOLE_CONNECT || w == WTS_REMOTE_CONNECT) s->push(6);
+  }
+  if (msg == WM_POWERBROADCAST) {
+    if (w == PBT_APMSUSPEND) s->push(1);
+    if (w == PBT_APMRESUMEAUTOMATIC) s->push(2);
+    auto *setting = reinterpret_cast<POWERBROADCAST_SETTING *>(l);
+    if (w == PBT_POWERSETTINGCHANGE && setting && setting->PowerSetting == GUID_CONSOLE_DISPLAY_STATE)
+      s->push(setting->Data[0] ? 4 : 3);
+    else s->push(7);
+    return TRUE;
+  }
+  return DefWindowProcW(hwnd, msg, w, l);
+}
+}
+extern "C" int64_t nb_machine_start(int64_t h) {
+  auto *app = reinterpret_cast<NbWinAppContext *>(h);
+  if (!app || app->machine) return 0;
+  HWND hwnd = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0,0,0,0,nullptr,nullptr,nullptr,nullptr);
+  if (!hwnd) return 0;
+  auto *s = new Machine();
+  s->app = app;
+  app->machine = hwnd;
+  SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s));
+  SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(receive));
+  WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+  const GUID *settings[] = {&GUID_ACDC_POWER_SOURCE, &GUID_BATTERY_PERCENTAGE_REMAINING, &GUID_CONSOLE_DISPLAY_STATE, &GUID_POWER_SAVING_STATUS};
+  for (int i=0; i<4; ++i) s->power[i] = RegisterPowerSettingNotification(hwnd, settings[i], DEVICE_NOTIFY_WINDOW_HANDLE);
+  ComPtr<IConnectionPointContainer> container;
+  if (SUCCEEDED(CoCreateInstance(CLSID_NetworkListManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&s->network))) &&
+      SUCCEEDED(s->network.As(&container)) && s->changes) {
+    s->changes->target = hwnd;
+    const IID ids[] = {__uuidof(INetworkListManagerEvents), __uuidof(INetworkCostManagerEvents)};
+    for (int i=0; i<2; ++i) if (SUCCEEDED(container->FindConnectionPoint(ids[i], &s->subscriptions[i])))
+      s->subscriptions[i]->Advise(static_cast<INetworkListManagerEvents *>(s->changes.Get()), &s->cookie[i]);
+  }
+  return reinterpret_cast<int64_t>(s);
+}
+extern "C" int nb_machine_next(Machine *s, wchar_t *buf, int cap) {
+  if (s->queue.empty()) return 0;
+  int code = s->queue.front();
+  s->queue.pop_front();
+  if (code == 7) {
+    SYSTEM_POWER_STATUS p{};
+    if (!GetSystemPowerStatus(&p)) return 10;
+    return 256 | (p.ACLineStatus == 0 ? 128 : 0) | (p.SystemStatusFlag ? 512 : 0) |
+           (p.BatteryLifePercent <= 100 && !(p.BatteryFlag & 128) ? p.BatteryLifePercent : 127);
+  }
+  if (code == 8) {
+    VARIANT_BOOL online = VARIANT_FALSE;
+    if (!s->network || FAILED(s->network->get_IsConnectedToInternet(&online))) return 10;
+    ComPtr<INetworkCostManager> cost;
+    DWORD c = 0;
+    if (SUCCEEDED(s->network.As(&cost))) cost->GetCost(&c, nullptr);
+    return 16 | (online ? 1 : 0) | (c ? 8 : 0) | ((c & 6) ? 2 : 0) | ((c & 0x70000) ? 4 : 0);
+  }
+  if (code != 9) return code;
+  wchar_t id[KL_NAMELENGTH]{}, name[128]{};
+  HKL layout = GetKeyboardLayout(0);
+  GetKeyboardLayoutNameW(id);
+  GetLocaleInfoW(LOWORD(reinterpret_cast<ULONG_PTR>(layout)), LOCALE_SLOCALIZEDDISPLAYNAME, name, 128);
+  std::wstring text = std::wstring(id) + L"\n" + name;
+  const UINT scans[] = {30,48,46,32,18,33,34,35,23,36,37,38,50,49,24,25,16,19,31,20,22,47,17,45,21,44,11,2,3,4,5,6,7,8,9,10};
+  for (UINT scan : scans) {
+    BYTE keys[256]{}; wchar_t out[8]{};
+    int n = ToUnicodeEx(MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, layout), scan, keys, out, 8, 4, layout);
+    text += L'\n';
+    if (n) text.append(out, n < 0 ? 1 : n);
+  }
+  if (static_cast<int>(text.size()) > cap) return 10;
+  memcpy(buf, text.data(), text.size()*2);
+  return -static_cast<int>(text.size());
+}
+extern "C" void nb_machine_stop(Machine *s) {
+  if (s->changes) s->changes->target = nullptr;
+  for (int i=0; i<2; ++i) if (s->cookie[i]) s->subscriptions[i]->Unadvise(s->cookie[i]);
+  for (auto p : s->power) if (p) UnregisterPowerSettingNotification(p);
+  WTSUnRegisterSessionNotification(s->app->machine);
+  DestroyWindow(s->app->machine);
+  s->app->machine = nullptr;
+  bool uninitialize = s->owns_com;
+  delete s;
+  if (uninitialize) CoUninitialize();
+}
+extern "C" int64_t nb_machine_hold(int display, const wchar_t *text, int n) {
+  std::wstring reason(text, n);
+  REASON_CONTEXT r{};
+  r.Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING;
+  r.Reason.SimpleReasonString = reason.data();
+  HANDLE h = PowerCreateRequest(&r);
+  if (h == INVALID_HANDLE_VALUE) return 0;
+  if (!PowerSetRequest(h, display ? PowerRequestDisplayRequired : PowerRequestSystemRequired)) { CloseHandle(h); return 0; }
+  return reinterpret_cast<int64_t>(h);
+}
+extern "C" void nb_machine_release(HANDLE h) { CloseHandle(h); }

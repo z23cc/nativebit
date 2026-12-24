@@ -676,6 +676,7 @@ pub fn SceneDriver::bind_effect(Self, NodeHandle, @effect.Effect, inputs? : () -
 pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool, size? : () -> (Float, Float)) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_strokes(Self, NodeHandle, () -> Array[@engine.Stroke]) -> Bool
+pub fn SceneDriver::bind_text_marks(Self, Scope, () -> Array[(@engine.StableId, Int32, Int32, @nativebit.Color)]) -> Unit
 pub fn SceneDriver::bind_video(Self, NodeHandle, NodeHandle, MediaPort, () -> MediaWish) -> Media
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
 pub fn SceneDriver::blur_cost(Self) -> @engine.BlurCost
@@ -1031,8 +1032,10 @@ pub struct TextRegion {
   node : NodeHandle
   // private fields
 }
+pub fn TextRegion::bounds(Self) -> @nativebit.Rect?
 pub fn TextRegion::clear(Self) -> Unit
 pub fn TextRegion::copy(Self) -> Unit
+pub fn TextRegion::dragging(Self) -> Bool
 pub fn TextRegion::has_selection(Self) -> Bool
 pub fn TextRegion::select(Self, TextPoint, TextPoint) -> Bool
 pub fn TextRegion::select_all(Self) -> Unit
@@ -1040,6 +1043,7 @@ pub fn TextRegion::selected_text(Self) -> String
 pub fn TextRegion::selection(Self) -> (TextPoint, TextPoint)?
 pub fn TextRegion::take_focus(Self) -> Unit
 pub fn TextRegion::takes_press(Self, Float, Float) -> Bool
+pub fn TextRegion::text_items(Self) -> TextItems
 
 pub(all) struct TextTarget {
   mirror : (UInt32) -> TextMirror

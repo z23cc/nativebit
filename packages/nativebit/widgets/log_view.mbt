@@ -2,6 +2,7 @@
 /// Follow is a property of the viewport. While paused, eviction moves the offset
 /// by the height of the removed prefix and never reassigns a selected line key.
 pub struct LogView {
+  finder : TextFinder
   pane : CodePane
   priv following : @signal.Signal[Bool]
 }
@@ -203,7 +204,13 @@ pub fn Ui::log_view(
     () => self.word(Log, "Log"),
   )
   let following = sc.signal(true)
-  let view : LogView = { pane, following, }
+  let finder = TextFinder::new(
+    self,
+    sc,
+    () => pane.region.text_items(),
+    log=buffer,
+  )
+  let view : LogView = { pane, following, finder, }
   let dirty = sc.signal(0)
   let mut pending = false
   sc.on_cleanup(

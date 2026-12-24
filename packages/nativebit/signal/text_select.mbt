@@ -820,6 +820,7 @@ fn TextRegion::pointer(self : TextRegion, ev : DragEvent) -> Unit {
       p.reach.y = y
       if !p.dragging && (x - p.x).abs().max((y - p.y).abs()) >= select_slop_pt {
         p.dragging = true
+        self.hook.changed.update(n => n + 1)
         // The press has become a selection, so its release follows no link.
         self.driver.claim_drag() |> ignore
         self.take_focus()
@@ -837,7 +838,11 @@ fn TextRegion::pointer(self : TextRegion, ev : DragEvent) -> Unit {
 
 ///|
 fn TextRegion::end_press(self : TextRegion) -> Unit {
+  let notify = self.hook.press is Some(p) && p.dragging
   self.hook.press = None
+  if notify {
+    self.hook.changed.update(n => n + 1)
+  }
   self.timer.stop()
 }
 
@@ -1556,4 +1561,73 @@ fn SceneDriver::scroll_to_rect(
   })
   |> ignore
   scrolled
+}
+
+///|
+/// The logical items used for selection and reveal, including unmounted ones.
+pub fn TextRegion::text_items(self : TextRegion) -> TextItems {
+  (self.items)()
+}
+
+///|
+/// True only while the pointer is extending this region's selection.
+pub fn TextRegion::dragging(self : TextRegion) -> Bool {
+  self.hook.changed.get() |> ignore
+  self.hook.press is Some(p) && physical_equal(p.region, self) && p.dragging
+}
+
+///|
+/// Visible selection in window points. Read after layout to follow scrolling.
+pub fn TextRegion::bounds(self : TextRegion) -> @nb.Rect? {
+  self.hook.changed.get() |> ignore
+  let d = self.driver
+  guard self.live() is Some((_, items, a, b)) &&
+    a != b &&
+    d.text_shaper is Some(shaper) else {
+    return None
+  }
+  let mut result : @nb.Rect? = None
+  for (i, id) in (items.shown)() {
+    guard i >= a.0 &&
+      i <= b.0 &&
+      d.settled_node(id) is Some(n) &&
+      n.visible_rect() is Some(clip) else {
+      continue
+    }
+    let lo = if i == a.0 { a.1 } else { 0 }
+    let hi = if i == b.0 { b.1 } else { (items.text)(i).length() }
+    for r in d.scene.text_range_rects(shaper, id, lo, hi) {
+      guard n.map.map_rect(r).intersect(clip) is Some(rect) else { continue }
+      result = Some(
+        match result {
+          None => rect
+          Some(prev) => {
+            let x = prev.x.min(rect.x)
+            let y = prev.y.min(rect.y)
+            @nb.Rect::new(
+              x,
+              y,
+              (prev.x + prev.w).max(rect.x + rect.w) - x,
+              (prev.y + prev.h).max(rect.y + rect.h) - y,
+            )
+          }
+        },
+      )
+    }
+  }
+  result
+}
+
+///|
+/// Paint UTF-16 ranges behind mounted text without changing its runs or its selection.
+pub fn SceneDriver::bind_text_marks(
+  self : SceneDriver,
+  sc : Scope,
+  marks : () -> Array[(@engine.StableId, Int32, Int32, @nb.Color)],
+) -> Unit {
+  self.add_painter(sc, shaper => {
+    for (id, a, b, c) in marks() {
+      self.scene.paint_text_selection(shaper, id, a, b, c, self.vw, self.vh)
+    }
+  })
 }

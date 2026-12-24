@@ -205,6 +205,8 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 
 `area.region` 提供 `selection`、`has_selection`、`selected_text`、`select`、`select_all`、`copy` 和 `clear`。前两个可以在响应式函数里读取。文本框有焦点时，`select` 返回 `false`。
 
+`region.dragging()` 可在响应式函数中读取，指针结束拖选时变为 false。布局后读取 `region.bounds()` 得到可见选区在窗口中的包围矩形（逻辑点），无可见选区返回 `None`。滚动时用 `on_layout` 重新读取。
+
 ### 复制的内容
 
 每段文字占一行，用换行符连接。复制结果取自完整的文字：两端之间被 `…` 或 `max_lines` 隐藏的部分也会复制，`…` 本身不会。选到被截断的行尾，等于选到这一行隐藏部分的末尾。

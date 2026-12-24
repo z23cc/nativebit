@@ -67,6 +67,12 @@ ui.text_view(
 
 `TextView::region` 可以读取选区或从代码发起复制，`TextView::scroll` 可以读取和改变滚动位置。
 
+## 在正文中查找
+
+`view.finder.find("total", ignore_case=true, whole_word=true)` 查找显示的文字，保留原样式、焦点和选区。可用 `regex=true`。三个选项和[编辑器的限制](editor.md#查找选项)相同，超限或表达式无效时清空结果，`find_error()` 给出原因。
+
+`plain_text()` 按阅读顺序连接各块，单元格之间用制表符，公式和自定义围栏的位置用一个对象字符表示。匹配限于一个段落、单元格或代码块。`matches()` 返回按项键和项内 UTF-16 起止位置记录的快照。`step()` 和 `step(backward=true)` 循环定位，`current()` 返回从零开始的序号或 `None`。`reveal(hit)` 定位到指定结果，过期返回 false。有高度的视图滚到对应的行。改写或移除文字会丢弃失效结果，流式追加保留原有前缀的结果。要搜索新内容请重新调用 `find`。
+
 ## 链接、图片与代码
 
 **链接** 视图从不打开链接，只把 `Link` 交给 `on_link`。地址原样来自文本，打开之前请检查协议，拒绝 `javascript:` 之类的地址。文字中间换了字重或字体的链接仍是一个链接：只占一个 Tab 停靠点，按任何一段都有效。按下之后内容更新，链接被移除或地址改变时，松开不会触发 `on_link`。自己构造 `Document` 时，用 `Link::new` 的 `number` 区分地址相同又紧挨着的两个链接。

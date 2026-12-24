@@ -303,11 +303,14 @@ pub fn CodeEditor::find_options(
   whole_word~ : Bool = false,
   regex~ : Bool = false,
 ) -> Unit {
-  self.options.set(
-    (if ignore_case { 1 } else { 0 }) +
-    (if whole_word { 2 } else { 0 }) +
-    (if regex { 4 } else { 0 }),
-  )
+  self.options.set(find_flags(ignore_case, whole_word, regex))
+}
+
+///|
+fn find_flags(ignore_case : Bool, whole_word : Bool, regex : Bool) -> Int32 {
+  (if ignore_case { 1 } else { 0 }) +
+  (if whole_word { 2 } else { 0 }) +
+  (if regex { 4 } else { 0 })
 }
 
 ///|
@@ -353,6 +356,9 @@ fn fold_unit(u : UInt16) -> UInt16 {
   }
   (cp + read(row + 5)).to_uint16()
 }
+
+///|
+let find_max_units = 65536
 
 ///|
 fn find_all(
@@ -408,7 +414,7 @@ fn find_all(
   // The DFA has no cancellation hook. Charge each search its entire remaining
   // input before entering core. Disallow nested counted expansion.
   let limit = "Search limit"
-  guard query.length() <= 128 && text.length() <= 65536 else {
+  guard query.length() <= 128 && text.length() <= find_max_units else {
     return ([], limit)
   }
   let mut pattern = query

@@ -12,6 +12,7 @@ pub(all) enum TextSource {
 
 ///|
 pub struct TextView {
+  finder : TextFinder
   node : @signal.NodeHandle
   /// The selection, unless the view was made without one.
   region : @signal.TextRegion?
@@ -203,7 +204,8 @@ pub fn Ui::text_view(
     driver.skip_selection(node) |> ignore
     None
   }
-  { node, region, scroll, }
+  let finder = TextFinder::new(self, sc, () => rows.items(reveal))
+  { node, region, scroll, finder, }
 }
 
 ///|

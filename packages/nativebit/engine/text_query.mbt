@@ -266,7 +266,12 @@ pub fn[T : TextLayoutPort] Scene::paint_text_selection(
     caret_rect: None,
     caret_color: color,
   }
-  self.text_overlays[slot] = ov
+  // Find and selection are independent painters on the same text in one frame.
+  if self.text_overlays.get(slot) is Some(previous) {
+    previous.selection_rects.append(quads)
+  } else {
+    self.text_overlays[slot] = ov
+  }
   self.grow_cull_reach(
     self.text_anchor_inset_pt(slot) + text_overlay_reach_pt(ov),
   )

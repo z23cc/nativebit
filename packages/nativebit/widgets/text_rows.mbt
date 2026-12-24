@@ -857,7 +857,9 @@ fn TextRows::replace(
     a += 1
   }
   let mut tail = 0
-  while tail < most - a &&
+  // An appended duplicate cannot be the former last paragraph. Its prefix grew in place.
+  while !grew &&
+        tail < most - a &&
         rows[rows.length() - 1 - tail].has_content_of(
           now[now.length() - 1 - tail],
         ) {

@@ -670,6 +670,7 @@ pub(all) struct InspectorGeometryLayout {
 }
 
 pub struct LogView {
+  finder : TextFinder
   pane : CodePane
   // private fields
 }
@@ -1109,6 +1110,23 @@ pub(all) struct TextBox {
   descent : Float
 }
 
+type TextFinder
+pub fn TextFinder::current(Self) -> Int32?
+pub fn TextFinder::find(Self, String, ignore_case? : Bool, whole_word? : Bool, regex? : Bool) -> Unit
+pub fn TextFinder::find_error(Self) -> String
+pub fn TextFinder::matches(Self) -> Array[TextMatch]
+pub fn TextFinder::plain_text(Self) -> String
+pub fn TextFinder::reveal(Self, TextMatch) -> Bool
+pub fn TextFinder::step(Self, backward? : Bool) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub struct TextMatch {
+  key : UInt64
+  start : Int32
+  end : Int32
+  // private fields
+}
+
 type TextMath
 pub fn TextMath::new(@markdown.MathSyntax, measure~ : (@markdown.Formula, Float) -> TextBox?, show~ : (Ui, @signal.Scope, @signal.NodeHandle, @markdown.Formula, Float, (Palette) -> @nativebit.Color, ((TextBox) -> Unit)?) -> @signal.NodeHandle) -> Self
 
@@ -1119,6 +1137,7 @@ pub(all) enum TextSource {
 }
 
 pub struct TextView {
+  finder : TextFinder
   node : @signal.NodeHandle
   region : @signal.TextRegion?
   scroll : @signal.Scroll?

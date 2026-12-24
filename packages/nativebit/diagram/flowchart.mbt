@@ -60,6 +60,7 @@ priv struct Edge {
 ///|
 priv struct Graph {
   mut flow : Flow
+  styles : Styles
   tables : Map[Int32, Table]
   nodes : Array[Node]
   edges : Array[Edge]
@@ -73,6 +74,7 @@ priv struct Graph {
 ///|
 fn Graph::new() -> Graph {
   {
+    styles: Styles::new(),
     tables: Map([]),
     flow: Down,
     nodes: [],
@@ -136,7 +138,7 @@ fn read_flowchart(r : Reader) -> Graph raise Refused {
     let blank = is_blank(r.peek())
     match word {
       "style" | "classDef" | "linkStyle" | "class" | "click" if blank => {
-        r.statement() |> ignore
+        g.styles.read(word.to_lower(), r.statement())
         continue
       }
       "accTitle" | "accDescr" =>
@@ -289,9 +291,7 @@ fn Graph::read_nodes(self : Graph, r : Reader) -> Array[Int32] raise Refused {
         break
       }
     }
-    if r.take(":::") {
-      r.id() |> ignore
-    }
+    self.styles.suffix(id, r)
     r.blanks()
     guard r.take("&") else { break }
   }

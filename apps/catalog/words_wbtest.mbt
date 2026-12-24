@@ -960,10 +960,12 @@ test "only application text remains in Latin script across the catalog" {
       #|Drag nodes to move and ports to connect, or use arrows, Space, Alt with arrows, and C.
       #|== text-view ==
       #|FK
+      #|No
       #|PK
       #|UK
       #|id
       #|no
+      #|Yes
       #|end
       #|int
       #|yes
@@ -1008,8 +1010,10 @@ test "only application text remains in Latin script across the catalog" {
       #|mermaid
       #|moonbit
       #|Diagrams
+      #|Dispatch
       #|Formulas
       #|Markdown
+      #|Refunded
       #|Shelf<T>
       #|Variance
       #|Web shop
@@ -1017,7 +1021,9 @@ test "only application text remains in Latin script across the catalog" {
       #|declined
       #|of all n
       #|of all ￼
+      #|Collected
       #|Inventory
+      #|Requested
       #|Streaming
       #|parcel_id
       #|sums to 1
@@ -1026,6 +1032,7 @@ test "only application text remains in Latin script across the catalog" {
       #|scanned_at
       #|+dispatch()
       #|3. Accepted
+      #|Scan parcel
       #|Start again
       #|start → 待付款
       #|Cart → Paid?
@@ -1041,6 +1048,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Weekly report
       #|alt: in stock
       #|label printed
+      #|Address valid?
       #|Clearer errors
       #|Find in report
       #|Pack the order
@@ -1059,11 +1067,13 @@ test "only application text remains in Latin script across the catalog" {
       #|Collect the data
       #|Picking a parcel
       #|Read the numbers
+      #|Review address ↗
       #|Streaming report
       #|待付款 → choice: 付款
       #|Approve → Publish
       #|Publish → Archive
       #|Write the summary
+      #|start → Requested
       #|+String trackingId
       #|+take(int count) T
       #|Find in a document
@@ -1071,9 +1081,13 @@ test "only application text remains in Latin script across the catalog" {
       #|2. Create the order
       #|Cards and transfers
       #|Packed within a day
+      #|Tracking the return
+      #|A delivery exception
+      #|Collected → Refunded
       #|Being fulfilled → end
       #|Ends after 30 minutes
       #|Pack the order → Ship
+      #|Requested → Collected
       #|Quoted inside a quote.
       #|Send a reminder → Cart
       #|Web shop → 访客: 5. 显示结果
@@ -1082,9 +1096,11 @@ test "only application text remains in Latin script across the catalog" {
       #|One page instead of three
       #|https://example.com/report
       #|A line of text with ￼ in it
+      #|Flowchart, 4 nodes, 3 links
       #|Flowchart, 7 nodes, 7 links
       #|Flowchart, 8 nodes, 7 links
       #|Flowchart, 8 nodes, 8 links
+      #|Scan parcel → Address valid?
       #|HTML stays text: <b>bold</b>.
       #|It needs an owner and a date.
       #|Orders → Web shop: 4. Refused
@@ -1100,6 +1116,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Class diagram, 2 classes, 1 relation
       #|\frac{1}{n} \sum_i (x_i - \bar{x})^2
       #|An order, from the page to the parcel
+      #|State diagram, 3 states, 3 transitions
       #|State diagram, 4 states, 8 transitions
       #|Web shop → Orders: 2. Create the order
       #|\sigma(z)_i = e^{z_i} / \sum_j e^{z_j}
@@ -1109,6 +1126,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Orders per week, highest in the last one
       #|Paid? → Stock: yes, → Send a reminder: no
       #|A line of text with e^{i\pi} + 1 = 0 in it
+      #|Choose Review address to see its link here.
       #|Who tells what to whom, and in which order:
       #|A formula in a quote takes its softer color:
       #|Sequence diagram, 3 participants, 5 messages
@@ -1119,6 +1137,7 @@ test "only application text remains in Latin script across the catalog" {
       #|  "South" : 986
       #|Right-click the dashboard link to copy its address.
       #|choice → 待付款: declined, → Being fulfilled: accepted
+      #|Address valid? → Dispatch: Yes, → Review address ↗: No
       #|10,000 blocks, of which only those on screen are built.
       #|What an order can be, and what makes it something else:
       #|PARCEL, int id PK, string code UK – SCAN: 1 -- 0..* tracks

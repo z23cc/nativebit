@@ -16,6 +16,7 @@ fn Reader::class_node(self : Reader, g : Graph) -> Int32 raise Refused {
     g.nodes[i].label = self.label(["]"]).0
     self.blanks()
   }
+  g.styles.suffix(name, self)
   ignore(g.table(i))
   i
 }
@@ -37,15 +38,27 @@ fn Table::add_member(self : Table, text : String) -> Unit raise Refused {
     !text.contains("}") else {
     raise Refused
   }
-  let parts = text.split("~").to_array()
-  guard parts.length() % 2 == 1 else { raise Refused }
   let out = StringBuilder()
+  let mut depth = 0
+  let parts = text.split("~").to_array()
   for i, part in parts {
     if i > 0 {
-      out.write_string(if i % 2 == 1 { "<" } else { ">" })
+      if i == 1 && parts[0].is_empty() {
+        out.write_char('~')
+      } else if part.is_empty() ||
+        " ,)]".contains_char(part.iter().next().unwrap()) {
+        depth -= 1
+        guard depth >= 0 else { raise Refused }
+        out.write_char('>')
+      } else {
+        depth += 1
+        guard depth <= max_depth else { raise Refused }
+        out.write_char('<')
+      }
     }
     out.write_string(part.to_owned())
   }
+  guard depth == 0 else { raise Refused }
   let rows = if text.contains("(") { self.methods } else { self.fields }
   rows.push([out.to_string()])
 }
@@ -80,6 +93,16 @@ fn Reader::class_link(
   self.blanks()
   let b = if self.has("\"") { self.quoted() } else { "" }
   let to = self.class_node(g)
+  // A lollipop names a fresh interface on each relation.
+  for pair in [(from, start), (to, end)] {
+    let (i, tip) = pair
+    if tip is Relation("()") {
+      let name = g.nodes[i].label
+      guard g.index.get(name) == Some(i) else { raise Refused }
+      g.index.remove(name)
+      g.index[":interface:\{i}"] = i
+    }
+  }
   let text = if self.take(":") { clean(self.statement()) } else { "" }
   let label = if a == "" && b == "" {
     text
@@ -97,9 +120,14 @@ fn read_classes(r : Reader) -> Graph raise Refused {
   r.blanks()
   guard r.is_done() else { raise Refused }
   let mut count = 0
+  let outer : Array[Int32] = []
+  let paths = [":"]
   for ;; {
     r.skip_lines()
     guard r.at < r.text.length() else { break }
+    if g.open.is_empty() && r.record_directive(g) {
+      continue
+    }
     let pos = r.at
     let word = r.id()
     r.blanks()
@@ -109,16 +137,26 @@ fn read_classes(r : Reader) -> Graph raise Refused {
     match word {
       "direction" => r.record_direction(g)
       "namespace" => {
-        guard g.open.length() < max_depth else { raise Refused }
-        let name = r.record_id()
-        let i = g.mention(":" + name)
-        let n = g.nodes[i]
-        guard !n.group else { raise Refused }
-        n.group = true
-        n.label = if r.take("[") { r.label(["]"]).0 } else { name }
+        outer.push(g.open.length())
+        for part in r.record_id().split(".") {
+          guard !part.is_empty() && g.open.length() < max_depth else {
+            raise Refused
+          }
+          let path = paths.last().unwrap() + "." + part.to_owned()
+          paths.push(path)
+          let i = g.mention(path)
+          let n = g.nodes[i]
+          if !n.group {
+            n.group = true
+            n.label = part.to_owned()
+          }
+          g.open.push(i)
+        }
+        if r.take("[") {
+          g.nodes[g.open.last().unwrap()].label = r.label(["]"]).0
+        }
         r.blanks()
         guard r.take("{") else { raise Refused }
-        g.open.push(i)
         continue
       }
       "class" => {
@@ -159,7 +197,11 @@ fn read_classes(r : Reader) -> Graph raise Refused {
           g.nodes[i].label = r.quoted()
         }
       "" if r.take("}") => {
-        guard g.open.pop() is Some(_) else { raise Refused }
+        guard outer.pop() is Some(before) else { raise Refused }
+        while g.open.length() > before {
+          ignore(g.open.pop())
+          ignore(paths.pop())
+        }
       }
       "" if r.has("<<") => {
         let text = r.annotation()

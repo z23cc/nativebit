@@ -123,6 +123,32 @@ let diagram_text : String =
   #|  }
   #|```
   #|
+  #|### A delivery exception
+  #|
+  #|```mermaid
+  #|flowchart TD
+  #|  A[Scan parcel] --> B{Address valid?}
+  #|  B -->|Yes| C[Dispatch]
+  #|  B -->|No| D[Review address ↗]:::issue
+  #|  classDef issue fill:#fee4bf,stroke:#c87412,color:#642808
+  #|  style C fill:#c0f0dd,stroke:#21906b,color:#144b39
+  #|  linkStyle 2 stroke:#d38821,stroke-dasharray:4 3
+  #|  click D href "https://example.org/address" "Review address"
+  #|```
+  #|
+  #|### Tracking the return
+  #|
+  #|```mermaid
+  #|stateDiagram-v2
+  #|  [*] --> Requested
+  #|  Requested --> Collected
+  #|  Collected --> Refunded:::paid
+  #|  classDef paid fill:#274bae,color:#fff,stroke:#779cf1
+  #|  class Requested,Collected pending
+  #|  classDef pending fill:#dae7ff,stroke:#779cf1,color:#182b53
+  #|  style Requested stroke-dasharray:5 3
+  #|```
+  #|
   #|### An order, from the page to the parcel
   #|
   #|```mermaid
@@ -437,12 +463,14 @@ fn text_view_page(
     "Diagrams",
     "Mermaid diagrams. A diagram is one character to the selection, and copies as its source.",
     body => {
+      let address = sc.signal("Choose Review address to see its link here.")
+      d.note(sc, body, () => address.get())
       ui.text_view(
         sc,
         body,
         4016UL,
         () => Markdown(diagram_text),
-        fence=@diagram.markdown(),
+        fence=@diagram.markdown(on_link=link => address.set(link.url)),
         label="Diagrams",
       )
       |> ignore

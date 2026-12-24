@@ -163,3 +163,42 @@ test "attribute quota, nesting and source limits are checked before layout" {
   }
   assert_false(ok)
 }
+
+///|
+test "qualified namespaces, nested returns and an interface per lollipop" {
+  let g = read_classes(
+    Reader::new(
+      "classDiagram\naccTitle: Index\nnamespace Store.Remote {\nclass Reader:::remote {\n +rows() Array~List~Item~~\n}\n}\nnamespace Store {\nclass Cache\n}\nReader --() read\nCache --() read\nclassDef remote fill:#222",
+    ),
+  )
+  assert_eq(g.nodes.filter(n => n.group).map(n => n.label), ["Store", "Remote"])
+  assert_eq(g.nodes.filter(n => n.label == "read").length(), 2)
+  assert_true(g.edges[0].to != g.edges[1].to)
+  let d = g.diagram(in_english, kind="class")
+  let i = d.texts.length() - 1
+  assert_eq(d.texts[i].text, "+rows() Array<List<Item>>")
+  assert_eq(g.styles.labels[i].fill, Some(@nb.Color::rgb(34, 34, 34)))
+  check_records(g)
+}
+
+///|
+test "ER subgraphs preserve aliases, direction, nullable attributes and written cardinalities" {
+  let g = read_er(
+    Reader::new(
+      "erDiagram\naccDescr: Cargo\nsubgraph Freight\ndirection LR\nShip[Vessel] {string? code UK}\nShip one or more optionally to zero or one Dock : enters\nend\nDock many(0) to 1 Ship : receives\nstyle Dock stroke-dasharray:2 3",
+    ),
+  )
+  assert_true(g.nodes[0].group)
+  assert_eq(g.nodes[1].label, "Vessel")
+  assert_eq(g.tables[1].fields, [["string?", "code", "UK", ""]])
+  assert_true(
+    g.edges[0]
+    is { start: Relation("1..*"), end: Relation("0..1"), pen: Dotted, .. },
+  )
+  assert_true(
+    g.edges[1]
+    is { start: Relation("0..*"), end: Relation("1"), pen: Solid, .. },
+  )
+  check_records(g)
+  assert_eq(g.styles.labels[2].dash, Some((23.0, 23.0)))
+}

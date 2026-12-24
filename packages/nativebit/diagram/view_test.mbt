@@ -398,3 +398,61 @@ test "record diagrams read totals, members, keys and relationship ends" {
     ],
   )
 }
+
+///|
+fn Page::link_ids(p : Page) -> Array[UInt64] {
+  let b = p.ui.driver.encode_ax_packet_v7(1U).unwrap()
+  let unit = i => b[i].to_int() | (b[i + 1].to_int() << 8)
+  let read = i => unit(i) | (unit(i + 2) << 16)
+  let links = []
+  for i in 0..<read(16) {
+    let r = 32 + i * 72
+    if read(r + 12) == 25 && (read(r + 56) & 4) != 0 {
+      links.push(
+        (read(r + 4).reinterpret_as_uint().to_uint64() << 32) |
+        read(r).reinterpret_as_uint().to_uint64(),
+      )
+    }
+  }
+  links
+}
+
+///|
+test "an opted-in node answers pointer, Return, Space and AX once each" {
+  let code = "graph\nA[Review] --> B\nclick A href \"https://example.org/check\" \"Check\" _blank"
+  let md = @widgets.Markdown("```mermaid\n" + code + "\n```")
+  assert_eq(page(md).link_ids(), [])
+  let sent = []
+  let fence = Some(@diagram.markdown(on_link=l => sent.push(l)))
+  let p = page(md, fence~)
+  let d = p.ui.driver
+  let ids = p.link_ids()
+  assert_eq(ids.length(), 1)
+  assert_eq(p.names().filter(s => s.contains("Review")), ["Review → B"])
+  let id = p
+    .nodes()
+    .iter()
+    .find_first(n => ((n.gen.to_uint64() << 32) | n.idx.to_uint64()) == ids[0])
+    .unwrap()
+  let b = p.scene.window_rect(id).unwrap()
+  for phase in [@engine.PointerPhase::Down, Up] {
+    d.push_pointer(b.x + b.w / 2, b.y + b.h / 2, phase) |> ignore
+  }
+  assert_eq(sent.length(), 1)
+  assert_true(d.focus_id(id))
+  for key in [@engine.vk_return, @engine.vk_space] {
+    d.push_key(@signal.KeyInput::key(key)) |> ignore
+  }
+  assert_eq(sent.length(), 3)
+  assert_true(d.push_ax_action_packed(1, ids[0]))
+  assert_eq(
+    sent,
+    Array::make(
+      4,
+      @markdown.Link::new("https://example.org/check", title="Check"),
+    ),
+  )
+  p.source.set(Markdown("done"))
+  p.frame()
+  assert_false(d.push_ax_action_packed(1, ids[0]))
+}

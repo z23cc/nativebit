@@ -224,7 +224,9 @@ fn Edge::draw(
   path : Array[Curve],
   color : @nb.Color,
   out : Array[@engine.Stroke],
+  ink~ : Ink = theme,
 ) -> Unit {
+  let color = ink.stroke.unwrap_or(color)
   let path = path.copy()
   self.end.draw(path, color, out)
   turn(path)
@@ -234,7 +236,9 @@ fn Edge::draw(
     curve.stroke(if self.pen is Thick { 2.5 } else { 1.2 }, color)
   })
   out.append(
-    if self.pen is Dotted {
+    if ink.dash is Some((dash, gap)) {
+      @engine.dash_route(line, dash, gap)
+    } else if self.pen is Dotted {
       @engine.dash_route(line, 3, 3)
     } else {
       line
@@ -350,8 +354,10 @@ fn Graph::diagram(
     let width = label_width
     texts.push({ text, size: 12.0, muted: false, width, said, within: -1, })
   }
-  let grids = self.cells(texts)
   let layers = self.layers()
+  let styles = self.styles
+  let pens = styles.resolve(self.index, layers, named)
+  let grids = self.cells(texts)
   let place = (sizes : Array[(Double, Double)]) => {
     let items : Array[Item] = nodes.mapi((i, node) => {
       let { parent, group, flow, shape, .. } = node
@@ -421,13 +427,26 @@ fn Graph::diagram(
     let strokes = (p : @widgets.Palette) => {
       let out = rules.map(c => c.stroke(1, p.border))
       for i, node in nodes {
-        if !node.group {
-          node.shape.draw(boxes[i], p, out)
-        }
+        let ink = styles.labels.get(i).unwrap_or(theme)
+        ink.draw(node, boxes[i], p, out)
       }
       for i, edge in edges {
         if !(edge.pen is Hidden) {
-          edge.draw(routes[i].curves, p.text_muted, out)
+          if named[i] >= 0 && pens[i].fill is Some(color) {
+            let (x, y) = routes[i].label
+            let (w, h) = sizes[named[i]]
+            out.push(
+              @engine.Stroke::line(
+                x - w / 2 - 4,
+                y,
+                x + w / 2 + 4,
+                y,
+                width=h + 2,
+                color~,
+              ),
+            )
+          }
+          edge.draw(routes[i].curves, p.text_muted, out, ink=pens[i])
         }
       }
       for route in routes[edges.length():] {
@@ -447,17 +466,28 @@ fn Graph::diagram(
   let paints = layers.map(layer => {
     let node = nodes[layer.1]
     (p, b) => {
-      guard node.group else { return node.shape.paint(p, b) }
-      {
-        ..@engine.PaintStyle::default(),
-        // One within another stands out from it.
-        bg: if layer.0 % 2 == 0 {
-          p.bg_hover
-        } else {
-          p.bg_surface
-        },
-        border_color: p.border,
-        radius: @nb.Corners::all(6.0),
+      let ink = styles.labels.get(layer.1).unwrap_or(theme)
+      let paint = if !node.group {
+        node.shape.paint(ink.palette(p), b)
+      } else {
+        {
+          ..@engine.PaintStyle::default(),
+          // One within another stands out from it.
+          bg: ink.fill.unwrap_or(
+            if layer.0 % 2 == 0 {
+              p.bg_hover
+            } else {
+              p.bg_surface
+            },
+          ),
+          border_color: ink.stroke.unwrap_or(p.border),
+          radius: @nb.Corners::all(6.0),
+        }
+      }
+      if ink.dash is Some(_) {
+        { ..paint, border_color: @nb.Color::transparent(), }
+      } else {
+        paint
       }
     }
   })

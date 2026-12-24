@@ -59,7 +59,11 @@ fn Reader::relation_pen(self : Reader) -> Pen raise Refused {
 ///|
 fn Reader::record_direction(self : Reader, g : Graph) -> Unit raise Refused {
   guard flow_of(self.statement()) is Some(flow) else { raise Refused }
-  g.flow = flow
+  if g.open.last() is Some(i) {
+    g.nodes[i].flow = Some(flow)
+  } else {
+    g.flow = flow
+  }
 }
 
 ///|
@@ -146,6 +150,9 @@ fn Graph::cells(self : Graph, texts : Array[Label]) -> Array[(Int32, Grid)] {
     )
     for row in rows {
       for j, text in row {
+        if self.styles.labels.get(i) is Some(ink) {
+          self.styles.labels[texts.length()] = ink
+        }
         texts.push({
           text,
           size: 12,
@@ -216,4 +223,33 @@ fn record_tip(
       }
     }
   }
+}
+
+///|
+fn Reader::record_directive(
+  self : Reader,
+  g : Graph,
+  er~ : Bool = false,
+) -> Bool raise Refused {
+  let before = self.at
+  if (self.take("accTitle") && self.skip_told(brace=false)) ||
+    (self.take("accDescr") && self.skip_told(brace=true)) {
+    return true
+  }
+  self.at = before
+  for word in ["classDef", "style"] {
+    if self.take(word + " ") {
+      // The ER grammar joins whitespace-separated style tokens before dispatch.
+      let line = if er {
+        self.blanks()
+        let target = self.id()
+        target + " " + self.statement().replace_all(old=" ", new="")
+      } else {
+        self.statement()
+      }
+      g.styles.read(word.to_lower(), line)
+      return true
+    }
+  }
+  false
 }

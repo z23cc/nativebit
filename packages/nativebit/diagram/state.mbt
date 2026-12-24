@@ -1,5 +1,5 @@
 ///|
-/// Reads a state diagram as Mermaid does. Styles, classes and clicks are read over.
+/// Reads a state diagram as Mermaid does. Clicks have no effect.
 fn read_states(r : Reader) -> Graph raise Refused {
   let g = Graph::new()
   guard r.id() is ("stateDiagram-v2" | "stateDiagram") else { raise Refused }
@@ -41,8 +41,12 @@ fn read_states(r : Reader) -> Graph raise Refused {
           continue
         }
       "accdescr" if r.skip_told(brace=true) => continue
-      "style" | "classdef" | "class" | "click" if blank => {
-        r.run(c => c != '\n') |> ignore
+      "style" | "classdef" | "class" | "linkstyle" | "click" if blank => {
+        let raw = r.run(c => c != '\n')
+        if word != "click" {
+          g.styles.read(word, raw.trim(chars=" ;").to_owned())
+        }
+        guard !g.styles.defs.contains("default") else { raise Refused }
         continue
       }
       "direction" if blank => {
@@ -68,7 +72,9 @@ fn read_states(r : Reader) -> Graph raise Refused {
           guard r.word() == "as" else { raise Refused }
           r.blanks()
         }
-        let i = g.state(r.state_name(dashes=true))
+        let name = r.state_name(dashes=true)
+        let i = g.state(name)
+        g.styles.suffix(name, r)
         describe(i, title)
         g.read_kind(r, i, described.contains(i))
         continue
@@ -185,14 +191,13 @@ fn Graph::read_state(
     self.nodes[i].label = ""
     i
   } else {
-    self.state(r.state_name())
+    let name = r.state_name()
+    let i = self.state(name)
+    self.styles.suffix(name, r)
+    i
   }
   r.blanks()
-  if r.take(":::") {
-    r.blanks()
-    r.word() |> ignore
-    r.blanks()
-  }
+
   i
 }
 

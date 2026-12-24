@@ -10,7 +10,10 @@ fn Reader::entity_node(self : Reader, g : Graph) -> Int32 raise Refused {
     g.nodes[i].label = title
     self.blanks()
   }
-  ignore(g.table(i))
+  g.styles.suffix(name, self)
+  if !g.nodes[i].group {
+    ignore(g.table(i))
+  }
   i
 }
 
@@ -22,7 +25,7 @@ fn Reader::column_word(self : Reader) -> String raise Refused {
   let word = self.run(c => {
     c.is_ascii_alphabetic() ||
     c.is_ascii_digit() ||
-    "_-[]()*".contains_char(c) ||
+    "_-[]()*?".contains_char(c) ||
     (c.to_int() >= 128 && !is_blank(c))
   })
   guard word != "" &&
@@ -57,15 +60,29 @@ fn Reader::attribute(self : Reader) -> Array[String] raise Refused {
 
 ///|
 fn Reader::cardinality(self : Reader, left : Bool) -> Tip raise Refused {
-  if self.take("||") {
+  self.blanks()
+  if self.take("||") || self.take("only one") {
     Relation("1")
-  } else if self.take(if left { "|o" } else { "o|" }) ||
-    self.take(if left { "o|" } else { "|o" }) {
+  } else if self.take("|o") ||
+    self.take("o|") ||
+    self.take("one or zero") ||
+    self.take("zero or one") {
     Relation("0..1")
-  } else if self.take(if left { "}|" } else { "|{" }) {
+  } else if self.take(if left { "}|" } else { "|{" }) ||
+    self.take("one or more") ||
+    self.take("one or many") ||
+    self.take("many(1)") ||
+    self.take("1+") {
     Relation("1..*")
-  } else if self.take(if left { "}o" } else { "o{" }) {
+  } else if self.take("}o") ||
+    self.take("o{") ||
+    self.take("zero or more") ||
+    self.take("zero or many") ||
+    self.take("many(0)") ||
+    self.take("0+") {
     Relation("0..*")
+  } else if self.take("1") {
+    Relation("1")
   } else {
     raise Refused
   }
@@ -81,12 +98,26 @@ fn read_er(r : Reader) -> Graph raise Refused {
   for ;; {
     r.skip_lines()
     guard r.at < r.text.length() else { break }
+    if r.record_directive(g, er=true) {
+      continue
+    }
+    if r.take("subgraph ") {
+      guard g.open.length() < max_depth else { raise Refused }
+      g.read_group(r)
+      continue
+    }
+    if !g.open.is_empty() && r.take("end") {
+      guard r.is_done() else { raise Refused }
+      ignore(g.open.pop())
+      continue
+    }
     if r.take("direction ") {
       r.record_direction(g)
       continue
     }
     let from = r.entity_node(g)
     if r.take("{") {
+      guard !g.nodes[from].group else { raise Refused }
       let t = g.table(from)
       for ;; {
         r.skip_lines()
@@ -100,7 +131,14 @@ fn read_er(r : Reader) -> Graph raise Refused {
     } else if !r.is_done() {
       guard g.edges.length() < max_links else { raise Refused }
       let start = r.cardinality(true)
-      let pen = r.relation_pen()
+      r.blanks()
+      let pen : Pen = if r.take("optionally to ") {
+        Dotted
+      } else if r.take("to ") {
+        Solid
+      } else {
+        r.relation_pen()
+      }
       let end = r.cardinality(false)
       r.blanks()
       let to = r.entity_node(g)

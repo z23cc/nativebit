@@ -88,26 +88,39 @@ fn NodeLink::in_english(self : NodeLink) -> String {
 ///
 /// A code block whose language is `mermaid` shows as a diagram. One that this package cannot show
 /// whole stays a code block. `say` gives the words for assistive technology, in English without it.
+/// With on_link, HTTP, HTTPS and mailto destinations in flowcharts are interactive.
 pub fn markdown(
+  on_link? : (@markdown.Link) -> Unit,
   say~ : (Said) -> String = in_english,
 ) -> (@markdown.CodeBlock) -> @widgets.ShowFence? {
   block => {
     guard block.language == "mermaid" else { return None }
     try {
       let reader = Reader::new(block.code)
+      let mut styles = Styles::new()
       let diagram = if reader.has("sequenceDiagram") {
         read_sequence(reader).diagram(say)
       } else if reader.has("stateDiagram") {
-        read_states(reader).diagram(say, states=true)
+        let g = read_states(reader)
+        styles = g.styles
+        g.diagram(say, states=true)
       } else if reader.has("erDiagram") {
-        read_er(reader).diagram(say, kind="er")
+        let g = read_er(reader)
+        styles = g.styles
+        g.diagram(say, kind="er")
       } else if reader.has("classDiagram") {
-        read_classes(reader).diagram(say, kind="class")
+        let g = read_classes(reader)
+        styles = g.styles
+        g.diagram(say, kind="class")
       } else {
-        read_flowchart(reader).diagram(say)
+        let g = read_flowchart(reader)
+        styles = g.styles
+        g.diagram(say)
       }
       let first = (diagram.place)(diagram.texts.map(guess_size))
-      Some((ui, sc, parent, width) => diagram.show(first, ui, sc, parent, width))
+      Some((ui, sc, parent, width) => {
+        diagram.show(first, ui, sc, parent, width, styles, on_link)
+      })
     } catch {
       Refused => None
     }
@@ -194,6 +207,8 @@ fn Diagram::show(
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
   width : () -> Float,
+  styles : Styles,
+  on_link : ((@markdown.Link) -> Unit)?,
 ) -> Unit {
   let scene = ui.driver.scene()
   let fixed = {
@@ -215,7 +230,9 @@ fn Diagram::show(
     .strokes(sc, sheet, () => (placed.get().strokes)(ui.palette.get()))
     .node()
   let groups = []
-  let texts = self.texts.map(label => {
+  let hits = []
+  let texts = self.texts.mapi((i, label) => {
+    let ink = styles.labels.get(i).unwrap_or(theme)
     while groups.length() <= label.within {
       let { said, within, .. } = self.groups[groups.length()]
       let parent = if within < 0 { lines } else { groups[within] }
@@ -233,14 +250,30 @@ fn Diagram::show(
       },
       () => label.text,
       size=label.size,
-      color=p => if label.muted { p.text_muted } else { p.text_primary },
+      color=p => {
+        ink.text(if label.muted { p.text_muted } else { p.text_primary })
+      },
       wrap=true,
       format=@engine.TextFormat::new(align=Center, line_height~),
       layout=fixed.with_max_w(Pt(Float::from_double(label.width))),
     )
     // The diagram is one character of a selection, and its texts are none.
     ui.driver.skip_selection(text) |> ignore
-    if label.said == "" {
+    if on_link is Some(open) && styles.hits.get(i) is Some((index, link)) {
+      ui.driver.set_ax_hidden(text, true) |> ignore
+      let node = ui.surface(sc, lines, layout=fixed, deltas=p => {
+        p.control_style(Ghost, disabled=false).deltas(2.0)
+      })
+      node.bind_control_flags(() => @engine.ctrl_focusable)
+      ui.driver.set_ax_role(node, Some(Link)) |> ignore
+      ui.driver.set_ax_label(node, label.said) |> ignore
+      let press = () => open(link)
+      ui.driver.on_action(node, press, keys=() => {
+        [(@engine.chord_key(0U, @engine.vk_return), press)]
+      })
+      |> ignore
+      hits.push((node, index))
+    } else if label.said == "" {
       ui.driver.set_ax_hidden(text, true) |> ignore
     } else {
       ui.driver.set_ax_label(text, label.said) |> ignore
@@ -275,6 +308,11 @@ fn Diagram::show(
     put(lines, 0, 0, all.width, all.height)
     for i, box in all.boxes {
       put(boxes[i], box.x, box.y, box.w, box.h)
+    }
+    for pair in hits {
+      let (node, i) = pair
+      let b = all.boxes[i]
+      put(node, b.x, b.y, b.w, b.h)
     }
     // Places in a group count from its corner.
     let corner = within => {

@@ -8,7 +8,7 @@ import {
 }
 
 // Values
-pub fn markdown(say? : (Said) -> String) -> (@markdown.CodeBlock) -> ((@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> Float) -> Unit)?
+pub fn markdown(on_link? : (@markdown.Link) -> Unit, say? : (Said) -> String) -> (@markdown.CodeBlock) -> ((@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> Float) -> Unit)?
 
 // Errors
 

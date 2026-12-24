@@ -82,7 +82,7 @@
 |---|---|---|
 | List、Tree | 有 | `list`、`tree`、`tree_view`，均支持虚拟化，树按首字符循环定位可见层级中的可用项，自动滚入视口 |
 | Lazy list | 有 | [虚拟列表](lists.md)支持固定行高、实测行高、分组吸顶、共用页面滚动和定宽横排。滚动停止后可按固定间距或整页对齐 |
-| Split view、Resizable、Dock | 有 | `split_pane` 横向两栏，`panels` 纵横多栏，`dock/signal` 停靠 |
+| Split view、Resizable、Dock | 有 | `split_pane` 横向两栏，`panels` 纵横多栏，[Dock](dock.md) 支持四向分组、三边停靠、整组放大、锁定、窄屏抽屉和 v1 布局迁移。拖出窗口需应用提供屏幕原点。 |
 | Responsive | 有 | `responsive_stack`、`adaptive_columns` |
 | Data table | 有 | `Ui::data_grid` 的 `GridFeatures` 支持固定、隐藏和拖动列，Alt + 左右键调序，多列排序，分组、汇总、范围复制和行内校验。分组和排序由调用方提供显示行 |
 | Table | 有 | `Ui::table` 支持固定、按比例和按内容分配列宽，支持条纹、汇总和行操作 |

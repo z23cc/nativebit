@@ -7,6 +7,65 @@ fn navigation_page(
   d.section(
     sc,
     page,
+    "Dock",
+    "Drag a tab to a side to split. Shift+F10 opens its menu.",
+    body => {
+      let ui = d.ui
+      let pane = d.pane(sc, body, height=282)
+      let area = ui.driver.watch_layout(pane)
+      let tabs = ["Notes", "Review", "Tasks", "Files"]
+      let model = @dock.DockLayout::new(Tabs("work", tabs, Some("Notes")))
+        .drop_tab("Files", ToEdge(Left))
+        .set_edge(Left, size=150) catch {
+          _ => return
+        }
+      let start = @dock.DockState::new(model)
+      let state = sc.signal(
+        match d.open {
+          "zoom" if model.edge(Left) is Some({ root: Tabs(g, _, _), .. }) =>
+            start.zoom(Some(g))
+          "drag" =>
+            start.preview_drop("Tasks", Some(Beside("work", Horizontal, false)))
+          _ => start
+        },
+      )
+      @dock.dock_view(
+        ui,
+        sc,
+        pane,
+        202880UL,
+        state,
+        () => @nb.Rect::new(0, 0, area().w - 2, 280),
+        id => id,
+        (c, b, id) => {
+          let text = match id {
+            "Files" => "Outline.md\nNotes.md\nTasks.md"
+            "Tasks" => "Send draft\nUpdate schedule"
+            "Review" => "Check the new layout"
+            _ => "Reminders\n\nTeam meeting at 10:30\nReview release notes"
+          }
+          ui.text_input(
+            c,
+            b,
+            id.hash().to_uint64(),
+            @signal.TextBuffer::new(c, initial=text, multiline=true),
+            label=id,
+            show_label=false,
+            input_h=155,
+            layout=style => style.with_w(Pct(1.0)),
+          )
+          |> ignore
+        },
+        narrow_at=440,
+        sheet=sc.signal(if d.open == "sheet" { Some(Left) } else { None }),
+        policy=id => { close: id != "Files", zoom: true, hidden: false, },
+      )
+      |> ignore
+    },
+  )
+  d.section(
+    sc,
+    page,
     "Resizable panels",
     "Drag a divider or double-click to reset. Use ↑ and ↓ in Tools.",
     body => {

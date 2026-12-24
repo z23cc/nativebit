@@ -250,12 +250,12 @@ Web 在安全上下文中接入 `./js/panels.mjs` 的 `connectPanels(ctx, resolv
 桌面应用用 `platform/services/process` 的 `processes(bus)` 取得
 `services/process.Port`，Web 用 `unsupported()`，启动返回 `Err(Unsupported)`。
 调用 `port.spawn(scope, program, args, receive, max_bytes~, cwd?, env?)`。
-传可执行文件的绝对路径。参数逐项传递，不经 shell，允许空参数。
+传可执行文件的绝对路径。参数逐项传递，不经 shell，允许空参数。Windows 拒绝启动 .bat 和 .cmd 文件。
 省略工作目录或环境时继承应用的值。指定 `env` 会替换整个环境。
 字段不可含 NUL，单项最多 32767 个 UTF-16 单元。
 
 启动成功受理后返回 `Ok(child)`。在应用线程上依次收到 `Stdout` 和 `Stderr`
-字节块（每块最多 16 KiB，可跨字符）。回调返回后才取下一块，消费慢会让管道暂停。
+字节块（每块最多 64 KiB，可跨字符）。回调返回后才取下一块，消费慢会让管道暂停。
 两个流共用字节上限，超限时只交付限额内的部分，终止进程树并报告 `Limit`。
 正常结束在输出排空后报告 `Exited(code)`，启动或读取出错报告 `Failed`。
 

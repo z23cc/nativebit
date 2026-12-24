@@ -47,7 +47,7 @@ struct Process {
     return n == size;
   }
   void read(int stream) {
-    char data[16384];
+    char data[65536];
     while (int n = os.read(stream, data, sizeof data)) {
       Guard lock(mutex);
       if (n < 0) { failure = -3; kill(); break; }
@@ -105,6 +105,15 @@ struct Process {
 };
 
 using Ref = std::shared_ptr<Process>;
+extern "C" int nb_proc_absolute(const char16_t *block) {
+  // The executable follows the NUL-terminated working directory.
+  auto program = block + std::char_traits<char16_t>::length(block) + 1;
+#ifdef _WIN32
+  return std::filesystem::path(program).is_absolute();
+#else
+  return *program == u'/';
+#endif
+}
 extern "C" int64_t nb_proc_start(const char16_t *block, int n, int argc, int inherit, int64_t limit) {
   auto p = std::make_shared<Process>();
   p->remaining = limit;

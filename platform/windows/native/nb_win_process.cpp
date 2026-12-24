@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <string>
+#include <filesystem>
 #include <vector>
 
 namespace nbproc {
@@ -26,6 +27,12 @@ struct Native {
   bool start(const std::vector<std::u16string> &args, int argc, bool inherit) {
     std::vector<std::wstring> raw;
     for (auto &s : args) raw.emplace_back(s.begin(),s.end());
+    // CreateProcess can delegate batch files to cmd, which has different quoting.
+    auto end = raw[1].find_last_not_of(L" .");
+    if (end != std::wstring::npos && end >= 3) {
+      auto ext = raw[1].substr(end - 3, 4);
+      if (!_wcsicmp(ext.c_str(),L".cmd") || !_wcsicmp(ext.c_str(),L".bat")) return false;
+    }
     auto first = raw.begin() + 1 + argc;
     std::sort(first,raw.end(),[](auto &a, auto &b){ return _wcsicmp(a.c_str(),b.c_str()) < 0; });
     std::wstring cmd = quote(raw[1]), env;
@@ -72,7 +79,9 @@ struct Native {
   }
   int read(int i, char *data, int n) {
     DWORD count;
-    if (ReadFile(pipe[i],data,DWORD(n),&count,nullptr)) return int(count);
+    while (ReadFile(pipe[i],data,DWORD(n),&count,nullptr)) {
+      if (count) return int(count);
+    }
     return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
   }
   bool write(const char *data, int n) {

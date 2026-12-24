@@ -212,3 +212,45 @@ async test "a queued peer exit cannot overtake a readable frame" {
   }
   fail("no peer output")
 }
+
+///|
+async test "a 1 MiB frame needs at most 25 empty polls once ready" {
+  let root = @fs.tmpdir(prefix="nativebit-frame")
+  defer @fs.remove(root, recursive=true)
+  let executable = root + "/frame.py"
+  @fs.write_binary(
+    executable,
+    b"#!/usr/bin/python3\nimport sys\nsys.stdout.buffer.write(b'Content-Length: 1048576\\r\\n\\r\\n'+b'x'*1048576)\n",
+    permission=0o700,
+  )
+  guard @lsp.Client::start(executable, root) is Some(client) else {
+    fail("failed to start test peer")
+  }
+  defer client.close()
+  let mut empty = 0
+  for _ in 0..<1000 {
+    if client.ready() {
+      if client.poll() is Some(reply) {
+        assert_eq(reply.length(), 1048576)
+        assert_true(empty <= 25)
+        return
+      }
+      empty += 1
+    }
+    ignore(pause_for_server(5000U))
+  }
+  fail("no reply")
+}
+
+///|
+test "native spawn rejects a relative program synchronously" {
+  let scope = @signal.Scope::root(@signal.Graph::new())
+  defer scope.dispose()
+  let bus = @desktop.Desktop::new(f => f())
+  let (_, close) = bus.attach(0L)
+  defer close()
+  assert_true(
+    @native.processes(bus).spawn(scope, "./missing", [], _ => (), max_bytes=0L)
+    is Err(Invalid),
+  )
+}

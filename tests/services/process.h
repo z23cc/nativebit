@@ -18,6 +18,7 @@
 #endif
 
 extern "C" {
+int nb_proc_absolute(const char16_t*);
 int64_t nb_proc_start(const char16_t*, int, int, int, int64_t);
 void nb_proc_next(int64_t, int64_t, int);
 int nb_proc_result(int64_t, char*);
@@ -41,6 +42,10 @@ static int helper(int argc, char **argv) {
         std::string(argv[5]) != "a\\\"c" || std::string(argv[6]) != "trailing \\") return 12;
     auto value = std::getenv("NB_PROBE");
     if (!value || std::string(value) != "yes=ok" || !fs::exists("here")) return 13;
+#ifdef _WIN32
+    DWORD written;
+    if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),"",0,&written,nullptr)) return 16;
+#endif
     std::fwrite("a\0b",1,3,stderr);
     for (int c; (c = std::getc(stdin)) != EOF; ) std::putc(c,stdout);
     return 37;
@@ -108,11 +113,33 @@ static void verify(const fs::path &exe, const fs::path &dir) {
     return 0;
   };
   auto bytes = [&] {
-    char data[16384];
+    char data[65536];
     auto n = nb_proc_result(id,data);
     assert(n > 0 && n <= int(sizeof data));
     return std::string(data,size_t(n));
   };
+  assert(!nb_proc_absolute(u"\0relative\0"));
+#ifdef _WIN32
+  assert(nb_proc_absolute(u"\0C:\\app.exe\0"));
+  assert(nb_proc_absolute(u"\0\\\\server\\share\\app.exe\0"));
+  assert(!nb_proc_absolute(u"\0C:app.exe\0"));
+  assert(!nb_proc_absolute(u"\0/app.exe\0"));
+  for (auto file : {"probe.cmd", "probe.BaT"}) {
+    auto script = dir / file;
+    std::ofstream(script) << "@echo ran > unexpected.txt\n";
+    for (auto suffix : {u"", u". "}) {
+      auto block = dir.u16string() + u'\0' + script.u16string() + suffix + u'\0';
+      block += u"\"&";
+      block += u'\0';
+      id = nb_proc_start(block.data(),int(block.size()),2,1,1000);
+      assert(id && next() == -1 && !fs::exists(dir/"unexpected.txt"));
+      nb_proc_drop(id);
+    }
+  }
+#else
+  assert(nb_proc_absolute(u"\0/app\0"));
+  assert(!nb_proc_absolute(u"\0C:\\app\0"));
+#endif
   start(u"missing",1);
   assert(next() == -1);
   nb_proc_drop(id);

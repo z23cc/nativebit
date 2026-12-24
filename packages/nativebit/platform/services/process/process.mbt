@@ -1,5 +1,9 @@
 ///|
 #borrow(block)
+extern "C" fn absolute(block : String) -> Bool = "nb_proc_absolute"
+
+///|
+#borrow(block)
 extern "C" fn start(
   block : String,
   n : Int32,
@@ -28,6 +32,7 @@ pub fn processes(bus : @desktop.Desktop) -> @api.Port {
   bus.on_close(() => live.values().to_array().each(f => f()))
   @api.connect((scope, block, argc, use_parent, max, receive) => {
     guard bus.handle != 0L else { return Err(Closed) }
+    guard absolute(block) else { return Err(Invalid) }
     let child = scope.child()
     let mut id = 0L
     let mut cancel = () => ()
@@ -56,7 +61,7 @@ pub fn processes(bus : @desktop.Desktop) -> @api.Port {
         fn(reply) {
           let event : @api.Event = match reply {
             Ok(1 | 2) => {
-              let buf = Bytes::make(16384, 0)
+              let buf = Bytes::make(65536, 0)
               let data = buf[:result(id, buf)].to_owned()
               if reply is Ok(1) {
                 Stdout(data)

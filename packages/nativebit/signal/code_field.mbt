@@ -32,6 +32,7 @@ priv struct CodeField {
   tab_inserts : Bool
   mut commands : CodeCommands?
   mut hover_code : ((Float, Float, Bool) -> Unit)?
+  mut definition : ((Int32) -> Unit)?
   mut decorated : Bool
   mut reveal : Bool
   /// What the focused field last revealed: its IME session, buffer version
@@ -630,6 +631,14 @@ fn SceneDriver::code_press(
     cf.clicks = 0
     return
   }
+  if cf.definition is Some(go) &&
+    (mods & (@engine.mod_ctrl | @engine.mod_meta)) != 0U &&
+    !b.is_composing() &&
+    self.scene.accepted_text(cf.id) is Some(at) &&
+    self.code_glyph_offset(cf.id, at, x, y) is Some(offset) {
+    go(offset)
+    return
+  }
   if (mods & @engine.mod_shift) != 0U && !b.is_composing() {
     cf.clicks = 0
     guard self.text_drag(cf.id, b.state.text) is Some(ts) &&
@@ -880,6 +889,7 @@ pub fn SceneDriver::mount_code_field(
     tab_inserts,
     commands: None,
     hover_code: None,
+    definition: None,
     decorated: false,
     reveal: false,
     shown: (0U, -1, -1),
@@ -1015,6 +1025,7 @@ pub fn SceneDriver::bind_code_decorations(
   field : NodeHandle,
   read : () -> Array[@engine.CodeDecoration],
   on_hover? : (Int32?) -> Unit,
+  definition? : (Int32) -> Unit,
 ) -> Bool {
   guard !self.graph.is_write_gate_closed() &&
     field.is_alive() &&
@@ -1026,13 +1037,13 @@ pub fn SceneDriver::bind_code_decorations(
   let cf = hook.fields[index]
   guard !cf.decorated else { return false }
   cf.decorated = true
+  cf.definition = definition
   let buffer = cf.buffer
   let sc = field.scope()
   let items : Ref[Array[@engine.CodeDecoration]] = Ref([])
   if on_hover is Some(notify) {
     cf.hover_code = Some((x, y, moving) => {
       let offset = if moving &&
-        !items.val.is_empty() &&
         !buffer.is_composing() &&
         self.focus_target(self.hit_accepted(x, y, false)) == cf.id &&
         self.layer_ok(cf.id) &&

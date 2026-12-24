@@ -199,3 +199,64 @@ test "an additional caret cancels pending and open completions" {
   assert_eq(ed.text(), "ret ret")
   assert_eq(ed.selections().length(), 2)
 }
+
+///|
+test "tracked marks shift across UTF-16 edits and disappear with deleted text" {
+  let (_, ed, a) = assist_fx("xy bad")
+  assert_true(a.set_marks([assist_issue(3, 6)]))
+  ed.buffer().set_text("😀xy bad") |> ignore
+  assert_true(a.next_diagnostic())
+  assert_eq(ed.selection_range(), (5, 8))
+  ed.buffer().set_text("😀xy ") |> ignore
+  assert_true(a.diagnostics().is_empty())
+}
+
+///|
+test "unmarked symbol requests from the keyboard expire on edits" {
+  let f = layered_fx(w=640, h=360)
+  let ed = @widgets.CodeEditor::new(f.driver, f.scope, "word")
+  let requests = []
+  let mut go = -1
+  let mut menu = -1
+  let assist = @widgets.EditorAssist::new(
+    f.scope,
+    ed,
+    hover=(_, reply) => requests.push(reply),
+    definition=i => go = i,
+    actions=i => {
+      menu = i
+      [@widgets.menu_action(2UL, "Refactor", 4U)]
+    },
+  )
+  let field = f.ui.code_editor(
+    f.scope,
+    f.root,
+    81UL,
+    ed,
+    width=640,
+    height=360,
+    assist~,
+  )
+  f.frame()
+  f.click(field)
+  assist_caret(f, ed, 2)
+  f.frame()
+  f.step_key(@engine.vk_f12)
+  assert_eq(go, 2)
+  f.step_key(@engine.vk_f1)
+  assert_eq(requests.length(), 1)
+  ed.buffer().set_text("word!") |> ignore
+  let mut made = 0
+  requests[0](0, 4, (_, _) => made += 1)
+  f.frame()
+  assert_eq(made, 0)
+  assist_caret(f, ed, 2)
+  f.step_key(@engine.vk_f1)
+  requests[1](0, 4, (_, _) => made += 1)
+  f.frame()
+  assert_eq(made, 1)
+  f.step_key(@engine.vk_escape)
+  f.driver.push_key(@signal.KeyInput::chord(@engine.mod_ctrl, '.')) |> ignore
+  f.frame()
+  assert_eq(menu, 2)
+}

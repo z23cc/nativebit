@@ -27,6 +27,7 @@ priv enum DiagnosticState {
   NoDiagnostics
   Checking(DiagnosticRequest)
   Checked(String, Array[EditorDiagnostic])
+  Tracked(() -> Array[EditorDiagnostic])
 }
 
 ///|
@@ -78,15 +79,14 @@ pub fn EditorAssist::publish_diagnostics(
 
 ///|
 fn EditorAssist::issues(self : EditorAssist) -> Array[EditorDiagnostic] {
-  guard !self.scope.is_disposed() &&
-    self.diagnostics.get() is Checked(source, issues) else {
-    return []
-  }
+  guard !self.scope.is_disposed() else { return [] }
   self.revision.get() |> ignore
-  guard !self.editor.is_composing() && source == self.editor.text() else {
-    return []
+  guard !self.editor.is_composing() else { return [] }
+  match self.diagnostics.get() {
+    Tracked(get) => get()
+    Checked(source, issues) if source == self.editor.text() => issues
+    _ => []
   }
-  issues
 }
 
 ///|

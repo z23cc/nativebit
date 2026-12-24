@@ -233,5 +233,6 @@
   "WholeWord": "Ganzes Wort",
   "Regex": "Regulärer Ausdruck",
   "InvalidRegex": "Ungültiger regulärer Ausdruck",
-  "SearchLimit": "Suchlimit erreicht"
+  "SearchLimit": "Suchlimit erreicht",
+  "CodeInformation": "Codeinformationen"
 }

@@ -2,6 +2,8 @@
 priv struct EditorTools {
   ui : Ui
   assist : EditorAssist
+  mut inspect : () -> Unit
+  mut actions : () -> Unit
   folds : @signal.Signal[(FoldMap, Int32)?]
 }
 
@@ -73,7 +75,19 @@ fn EditorTools::bindings(
   keys : Array[(UInt32, () -> Unit)],
 ) -> Unit {
   let editor = self.assist.editor
+  if self.assist.definition is Some(go) {
+    keys.push(
+      (
+        @engine.chord_key(0U, @engine.vk_f12),
+        () => go(editor.doc.state().focus),
+      ),
+    )
+  }
+  keys.push((@engine.chord_key(0U, @engine.vk_f1), self.inspect))
   for m in [@engine.mod_meta, @engine.mod_ctrl] {
+    if self.assist.actions is Some(_) {
+      keys.push((@engine.chord_char(m, '.'), self.actions))
+    }
     keys.push(
       (
         @engine.chord_char(m, 'd'),

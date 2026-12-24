@@ -74,7 +74,13 @@ pub fn Ui::code_editor(
 ) -> @signal.NodeHandle {
   let tools = assist
     .filter(a => physical_equal(a.editor, editor))
-    .map(a => EditorTools::{ ui: self, assist: a, folds: sc.signal(None), })
+    .map(a => EditorTools::{
+      ui: self,
+      assist: a,
+      inspect: () => (),
+      actions: () => (),
+      folds: sc.signal(None),
+    })
   let root = self.add_box(sc, parent, key)
   root.bind_layout(() => {
     let (w, h) = match size {
@@ -142,31 +148,7 @@ pub fn Ui::code_editor(
   |> ignore
   self.bind_ax_label(sc, field, () => self.word(CodeEditor, "Code editor"))
   if tools is Some(t) {
-    let hover : @signal.Signal[EditorDiagnostic?] = sc.signal(None)
-    self.driver.bind_code_decorations(
-      field,
-      () => t.decorations(self.palette.get()),
-      on_hover=offset => {
-        let issue = match offset {
-          Some(at) => {
-            let issues = t.assist.issues()
-            issues
-            .search_by(d => d.start <= at && at < d.end)
-            .map(i => issues[i])
-          }
-          None => None
-        }
-        hover.set_if_changed(issue) |> ignore
-      },
-    )
-    |> ignore
-    self.tooltip(
-      sc,
-      part_key(key, 0x454440UL),
-      outer,
-      () => if hover.get() is Some(d) { d.message } else { "" },
-      when=() => hover.get() is Some(d) && t.assist.issues().contains(d),
-    )
+    self.editor_marks(sc, key, t, outer, field)
     self.editor_tools(sc, root, key, field, t)
   }
   let inline = find_open is None

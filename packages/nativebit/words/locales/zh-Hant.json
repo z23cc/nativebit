@@ -226,5 +226,6 @@
   "WholeWord": "全字相符",
   "Regex": "規則運算式",
   "InvalidRegex": "規則運算式無效",
-  "SearchLimit": "已達搜尋上限"
+  "SearchLimit": "已達搜尋上限",
+  "CodeInformation": "程式碼資訊"
 }

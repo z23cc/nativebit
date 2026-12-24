@@ -63,3 +63,7 @@ Call `editor.reveal_range(hit.start, query)` after checking document identity. C
 ## 查找选项
 
 查找栏或 `editor.find_options(ignore_case=true, whole_word=true, regex=true)` 设置选项。全词按标识符及数字判断。正则使用 MoonBit 核心库语法，数字用 `[0-9]`，替换支持 `$0` 到 `$9`。忽略零宽匹配。正则与忽略大小写模式限制为 128 单元模式、65536 单元文档，正则至多一个左花括号。核心库不支持中断，按每次匹配前剩余输入长度预扣 200 万单元预算，超限整批取消，查找栏及 `find_error()` 提示 Search limit。
+
+## 标记和语言服务
+
+`assist.set_marks` 设置随编辑移动的诊断；删除整个范围也会删除标记。一次性 `publish_diagnostics` 仍在文本变化后失效。波浪线和行号旁的色点提示问题，F8 跳转。悬停 400 毫秒或按 F1 时，`hover` 收到 UTF-16 偏移和回复函数；在 UI 线程回复半开区间和视图构建器，或不回复。诊断在卡片上方，过期回复丢弃。F12 或 Ctrl/Cmd 单击调用 `definition`，Ctrl/Cmd 加句点打开 `actions` 返回的菜单，`on_action` 接收操作编号。

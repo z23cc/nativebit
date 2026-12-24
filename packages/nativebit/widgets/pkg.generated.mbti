@@ -538,7 +538,7 @@ pub fn EditorAssist::decorate(Self, Array[@engine.TextRun]) -> Array[@engine.Tex
 pub fn EditorAssist::diagnose(Self, ui? : Ui) -> Bool
 pub fn EditorAssist::diagnostic_at_caret(Self) -> EditorDiagnostic?
 pub fn EditorAssist::diagnostics(Self) -> Array[EditorDiagnostic]
-pub fn EditorAssist::new(@signal.Scope, CodeEditor, provider? : (CompletionRequest) -> Bool, provider_status? : () -> String) -> Self
+pub fn EditorAssist::new(@signal.Scope, CodeEditor, provider? : (CompletionRequest) -> Bool, provider_status? : () -> String, hover? : (Int32, (Int32, Int32, (@signal.Scope, @signal.NodeHandle) -> Unit) -> Unit) -> Unit, definition? : (Int32) -> Unit, actions? : (Int32) -> Array[MenuItem], on_action? : (UInt32) -> Unit) -> Self
 pub fn EditorAssist::next_completion(Self) -> Bool
 pub fn EditorAssist::next_diagnostic(Self) -> Bool
 pub fn EditorAssist::previous_completion(Self) -> Bool
@@ -547,6 +547,7 @@ pub fn EditorAssist::publish_completions(Self, CompletionRequest, Array[String])
 pub fn EditorAssist::publish_diagnostics(Self, DiagnosticRequest, Array[EditorDiagnostic]) -> Bool
 pub fn EditorAssist::request_completion(Self) -> CompletionRequest?
 pub fn EditorAssist::request_diagnostics(Self) -> DiagnosticRequest?
+pub fn EditorAssist::set_marks(Self, Array[EditorDiagnostic]) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) struct EditorDiagnostic {
@@ -1397,6 +1398,7 @@ pub struct WheelColumn {
 pub fn WheelColumn::new(String, () -> Int32, (Int32) -> String, () -> Int32, (Int32) -> Unit, disabled? : (Int32) -> Bool, wrap? : Bool, width? : Float) -> Self
 
 pub enum WidgetText {
+  CodeInformation
   SearchLimit
   InvalidRegex
   Regex

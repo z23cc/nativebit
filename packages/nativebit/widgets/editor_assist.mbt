@@ -26,6 +26,13 @@ struct EditorAssist {
   completion : @signal.Signal[CompletionState]
   provider : ((CompletionRequest) -> Bool)?
   provider_status : (() -> String)?
+  hover : ((
+    Int32,
+    (Int32, Int32, (@signal.Scope, @signal.NodeHandle) -> Unit) -> Unit,
+  ) -> Unit)?
+  definition : ((Int32) -> Unit)?
+  actions : ((Int32) -> Array[MenuItem])?
+  on_action : (UInt32) -> Unit
   diagnostics : @signal.Signal[DiagnosticState]
 }
 
@@ -38,6 +45,13 @@ pub fn EditorAssist::new(
   editor : CodeEditor,
   provider? : (CompletionRequest) -> Bool,
   provider_status? : () -> String,
+  hover? : (
+    Int32,
+    (Int32, Int32, (@signal.Scope, @signal.NodeHandle) -> Unit) -> Unit,
+  ) -> Unit,
+  definition? : (Int32) -> Unit,
+  actions? : (Int32) -> Array[MenuItem],
+  on_action~ : (UInt32) -> Unit = _ => (),
 ) -> EditorAssist {
   // Even a caret excursion or a cancelled composition can end with identical
   // text and selection. Invalidate on the buffers' writes, including batched ones.
@@ -56,6 +70,10 @@ pub fn EditorAssist::new(
     revision: observed,
     provider,
     provider_status,
+    hover,
+    definition,
+    actions,
+    on_action,
     completion: scope.signal(Closed),
     diagnostics: scope.signal(NoDiagnostics),
   }

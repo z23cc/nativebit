@@ -16,6 +16,7 @@ pub fn for_language(
       tag.has_prefix("zh-my-") ||
       tag == "zh" {
       return match key {
+        CodeInformation => "代码信息"
         SearchLimit => "达到搜索上限"
         InvalidRegex => "正则表达式无效"
         Regex => "正则表达式"
@@ -242,6 +243,7 @@ pub fn for_language(
       tag == "zh-mo" ||
       tag.has_prefix("zh-mo-") {
       return match key {
+        CodeInformation => "程式碼資訊"
         SearchLimit => "已達搜尋上限"
         InvalidRegex => "規則運算式無效"
         Regex => "規則運算式"
@@ -461,6 +463,7 @@ pub fn for_language(
     }
     if tag == "ja" || tag.has_prefix("ja-") {
       return match key {
+        CodeInformation => "コード情報"
         SearchLimit => "検索上限に到達"
         InvalidRegex => "無効な正規表現"
         Regex => "正規表現"
@@ -682,6 +685,7 @@ pub fn for_language(
     }
     if tag == "de" || tag.has_prefix("de-") {
       return match key {
+        CodeInformation => "Codeinformationen"
         SearchLimit => "Suchlimit erreicht"
         InvalidRegex => "Ungültiger regulärer Ausdruck"
         Regex => "Regulärer Ausdruck"

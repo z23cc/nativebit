@@ -226,5 +226,6 @@
   "WholeWord": "単語単位",
   "Regex": "正規表現",
   "InvalidRegex": "無効な正規表現",
-  "SearchLimit": "検索上限に到達"
+  "SearchLimit": "検索上限に到達",
+  "CodeInformation": "コード情報"
 }

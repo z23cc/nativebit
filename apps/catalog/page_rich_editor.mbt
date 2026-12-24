@@ -71,6 +71,32 @@ fn rich_editor_page(
           comment=";",
           pairs="[]",
         )
+        let assist = @widgets.EditorAssist::new(
+          sc,
+          ini,
+          hover=(at, show) => {
+            if at >= 26 && at < 30 {
+              show(26, 30, (sub, panel) => {
+                ui.text(sub, panel, () => "Listening port", size=14, color=p => {
+                  p.text_primary
+                })
+                |> ignore
+              })
+            }
+          },
+          definition=_ => ini.reveal_range(0, "[server]") |> ignore,
+          actions=_ => [@widgets.menu_action(1UL, "Toggle comment", 1U)],
+          on_action=_ => ini.toggle_comment() |> ignore,
+        )
+        assist.set_marks([
+          {
+            start: 33,
+            end: 37,
+            severity: Warning,
+            message: "Development port",
+          },
+        ])
+        |> ignore
         let slot = ui.column(sc, body)
         let box = ui.driver.watch_layout(slot)
         ui.code_editor(
@@ -78,6 +104,7 @@ fn rich_editor_page(
           slot,
           4055UL,
           ini,
+          assist~,
           width=300,
           height=300,
           find_open=() => box().w >= 440,

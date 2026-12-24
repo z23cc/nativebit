@@ -95,6 +95,16 @@ pub fn Scene::apply_code_decorations(
         break
       }
       visits -= 1
+      if color is Some(c) &&
+        lo <= start &&
+        start <= hi &&
+        self.layouts[slot].pad_l >= 8.0 &&
+        (start < hi || !is_soft_wrap_boundary(lines, li)) {
+        ov.marked_underlines.push({
+          rect: @nb.Rect::new(-6.0, ln.baseline_y_pt - 6.0, 4.0, 4.0),
+          color: c,
+        })
+      }
       if item is Secondary(_, focus) &&
         focus >= lo &&
         (focus < hi || (focus == hi && !is_soft_wrap_boundary(lines, li))) &&

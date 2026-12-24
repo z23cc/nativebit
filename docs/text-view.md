@@ -95,6 +95,14 @@ highlight=(block, palette) => {
 
 **图** 传入 `fence=@diagram.markdown()` 后，Mermaid 流程图、时序图和状态图的代码块显示为图，见[流程图、时序图与状态图](diagram.md)。`fence` 也可以把其他代码块换成自己的内容。不传时它们都是普通的代码块。
 
+## 阅读操作
+
+把 `options=@widgets.TextViewOptions::new(...)` 传给 `text_view`。不传时只响应原来的链接和复制操作。
+
+- `link_menu=true` 在分层根下支持右键和 Shift+F10 打开菜单。打开只调用 `on_link`，复制只写入地址。菜单文字通过 `Ui::with_words` 的 `OpenLink` 和 `CopyLink` 提供。
+- `on_task(index, checked)` 报告按文档顺序从零开始的任务序号和新状态，应用负责更新文档。`on_image(image)` 响应不带链接的图片，带链接时仍走 `on_link`。
+- `code_actions(scope, bar, read)` 和 `table_actions(scope, bar, read)` 在代码栏和表格上方添加控件。调用 `read()` 获取最新的代码块或表格。代码默认显示语言、保留长行。用 `show_language=false` 隐藏语言，`wrap_code=true` 开启软换行。
+
 ## 支持的 Markdown
 
 `z23cc/nativebit/markdown` 是独立的包，不依赖控件，支持 native、JS、Wasm 和 Wasm GC。`parse` 解析完整文本，`Stream` 供增长的文本使用。

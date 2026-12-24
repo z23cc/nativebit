@@ -23,6 +23,7 @@ pub struct TextView {
 ///|
 /// What the rows of one view share.
 priv struct TextViewBuild {
+  options : TextViewOptions
   ui : Ui
   rows : TextRows
   padding : Float
@@ -65,6 +66,7 @@ pub fn Ui::text_view(
   parent : @signal.NodeHandle,
   key : UInt64,
   source : () -> TextSource,
+  options~ : TextViewOptions = TextViewOptions::new(),
   height? : () -> Float,
   padding~ : Float = 0.0,
   follow_end~ : Bool = false,
@@ -92,6 +94,7 @@ pub fn Ui::text_view(
     sc.graph().untrack(() => sc.graph().batch(() => rows.update(now)))
   })
   let build : TextViewBuild = {
+    options,
     ui: self,
     rows,
     padding,
@@ -283,7 +286,34 @@ fn TextViewBuild::row(
     ui.driver.set_ax_role(line, Some(Group)) |> ignore
   }
   for i, level in first.levels {
-    ui.text_level(sc, line, level, top, () => cell.get().tasks[i])
+    let on_task = if level.marker is Some(Task(done)) &&
+      self.options.on_task is Some(toggle) {
+      Some(() => {
+        // Earlier list edits can retain this row, so read its ordinal at activation.
+        let mut index = 0
+        for row in rows.rows {
+          for j, l in row.levels {
+            if row.key == key && i == j {
+              return toggle(index, !done)
+            }
+            if l.marker is Some(Task(_)) {
+              index += 1
+            }
+          }
+        }
+      })
+    } else {
+      None
+    }
+    ui.text_level(
+      sc,
+      line,
+      level,
+      top,
+      () => cell.get().tasks[i],
+      on_task?,
+      focus_task=true,
+    )
   }
   let content = ui.add_box(sc, line, 0UL)
   content.bind_layout(() => { ..rest_layout(), pad_t: top(), })
@@ -359,6 +389,7 @@ fn Ui::text_level(
   top : () -> Float,
   task : () -> String,
   on_task? : () -> Unit,
+  focus_task~ : Bool = false,
 ) -> Unit {
   let ui = self
   let slot = ui.add_box(
@@ -444,7 +475,17 @@ fn Ui::text_level(
       ui.driver.set_ax_role(box, Some(CheckBox(done))) |> ignore
       ui.bind_ax_label(sc, box, task)
       if on_task is Some(press) {
-        ui.driver.on_action(box, press) |> ignore
+        // The rich editor keeps the caret when a task is clicked.
+        if !focus_task {
+          ui.driver.on_action(box, press) |> ignore
+          return
+        }
+        box.bind_control_flags(() => @engine.ctrl_focusable)
+        box.bind_style_deltas(() => {
+          ui.palette.get().control_style(Ghost).deltas(0)
+        })
+        ui.driver.on_action(box, press, keys=() => [(return_chord(), press)])
+        |> ignore
       }
     }
   }
@@ -498,6 +539,15 @@ fn TextViewBuild::words(
     ),
     key=0UL,
     layout=@engine.LayoutStyle::default(),
+    menu?=if self.options.link_menu {
+      Some((owner, link, k) => {
+        if links.known.iter().find_first(l => l.key == k) is Some(l) {
+          self.link_menu(owner, link, l.link)
+        }
+      })
+    } else {
+      None
+    },
   )
   if formulas is Some(formulas) {
     (formulas.mount)(ui, text, inlines, color, cell || header)
@@ -684,8 +734,13 @@ fn TextViewBuild::code(
     pad_r: 4.0,
     pad_t: 4.0,
   })
-  ui.text(sc, bar, () => code().language, size=12.0, color=p => p.text_muted)
-  |> ignore
+  if self.options.show_language {
+    ui.text(sc, bar, () => code().language, size=12.0, color=p => p.text_muted)
+    |> ignore
+  }
+  if self.options.code_actions is Some(add) {
+    add(sc, bar, code)
+  }
   ui.copy_button(
     sc,
     bar,
@@ -695,11 +750,17 @@ fn TextViewBuild::code(
     done?=self.copied_label,
   )
   |> ignore
-  let view = self.sideways(sc, frame, () => code().language)
+  let wrap = self.options.wrap_code
+  let view = if wrap {
+    frame
+  } else {
+    self.sideways(sc, frame, () => code().language)
+  }
   let text = ui.text(
     sc,
     view,
     () => code().code,
+    wrap~,
     size=13.0,
     color=p => p.text_primary,
     format=@engine.TextFormat::new(family=Mono, line_height=1.6),
@@ -812,7 +873,21 @@ fn TextViewBuild::picture(
       flex_shrink: 0.0,
     },
   )
-  guard image.link is Some(link) else { return }
+  guard image.link is Some(link) else {
+    if self.options.on_image is Some(show) {
+      let press = () => show(image)
+      picture.bind_control_flags(() => {
+        @engine.ctrl_focusable | @engine.ctrl_clip_rounded
+      })
+      picture.bind_style_deltas(() => {
+        ui.palette.get().control_style(Ghost).deltas(0)
+      })
+      driver.set_ax_role(picture, Some(Button)) |> ignore
+      driver.on_action(picture, press, keys=() => [(return_chord(), press)])
+      |> ignore
+    }
+    return
+  }
   let press = () => {
     if !driver.is_disabled_within(parent) {
       (self.on_link)(link)
@@ -829,6 +904,9 @@ fn TextViewBuild::picture(
         image.alt
       }
     })
+  }
+  if self.options.link_menu {
+    self.link_menu(sc, picture, link)
   }
   // As for the links in a text: they follow what is disabled around them.
   driver.on_layout(picture, _ => {
@@ -906,6 +984,14 @@ fn TextViewBuild::table(
 ) -> Unit {
   let ui = self.ui
   let frame = ui.text_frame(sc, parent)
+  if self.options.table_actions is Some(add) {
+    let bar = ui.add_box(sc, frame, 0UL, layout={
+      ..column_layout(),
+      direction: Row,
+      align_items: Center,
+    })
+    add(sc, bar, table)
+  }
   let view = self.sideways(sc, frame, () => "")
   sc.effect(() => {
     let t = table()

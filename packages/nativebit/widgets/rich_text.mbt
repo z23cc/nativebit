@@ -208,6 +208,7 @@ fn Ui::rich_paragraph(
   format~ : @engine.TextFormat,
   key~ : UInt64,
   layout~ : @engine.LayoutStyle,
+  menu? : (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit,
 ) -> (@signal.NodeHandle, @signal.NodeHandle) {
   let node = self.add_box(sc, parent, key, layout={
     ..layout,
@@ -238,9 +239,12 @@ fn Ui::rich_paragraph(
     lsc,
     id,
   ) => {
-    self.rich_link(lsc, node, text, () => {
-      content.get().links.iter().find_first(l => l.id == id)
-    })
+    let read = () => content.get().links.iter().find_first(l => l.id == id)
+    let link = self.rich_link(lsc, node, text, read)
+    if menu is Some(install) && read() is Some({ key: Some(key), .. }) {
+      install(lsc, link, key)
+    }
+    link
   })
   (node, text)
 }

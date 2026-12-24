@@ -311,6 +311,8 @@ pub enum WidgetText {
   Regex
   WholeWord
   IgnoreCase
+  OpenLink
+  CopyLink
   CommandTitle
   SearchPrompt
   NoCommands

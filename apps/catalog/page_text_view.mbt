@@ -240,6 +240,127 @@ fn text_view_page(
   let color = (code : @markdown.CodeBlock, palette : @widgets.Palette) => {
     highlight(code.code, palette)
   }
+  d.section(
+    sc,
+    page,
+    "Find in a document",
+    "Press Enter for the next match. Select a task to update it.",
+    body => {
+      let bar = d.line(sc, body)
+      let query = @signal.TextBuffer::new(sc, initial="orders")
+      let checked = sc.signal([true, false, false])
+      let report = () => {
+        let tasks = [
+          "Check the orders by region", "Review the query", "Send the summary",
+        ]
+        let list = tasks
+          .mapi((i, t) => {
+            let mark = if checked.get()[i] { "x" } else { " " }
+            "- [\{mark}] " + t
+          })
+          .join("\n")
+        let summary =
+          #|## Weekly orders
+          #|
+          #|Orders grew **12%** this week. See the [dashboard](https://example.com/orders) for details.
+          #|
+        let results =
+          #|Region | Orders | Change
+          #|:-- | --: | --:
+          #|North | 1,204 | +8%
+          #|South | 986 | +21%
+          #|
+          #|```sql
+          #|SELECT region, count(*)
+          #|FROM orders
+          #|GROUP BY region
+          #|```
+          #|
+          #|### How we count orders
+          #|
+          #|We count each confirmed purchase once. Returns appear in the week they are processed.
+          #|
+          #|### Weekly breakdown
+          #|
+        let weeks = Array::makei(12, i => {
+          let n = 12 - i
+          "Week \{n} · \{1822 + n*31} orders, including \{263+n*9} from new customers."
+        }).join("\n\n")
+        @widgets.TextSource::Markdown(
+          summary + "\n" + list + "\n\n" + results + "\n" + weeks,
+        )
+      }
+      let options = @widgets.TextViewOptions::new(link_menu=true, on_task=(
+        i,
+        on,
+      ) => {
+        checked.update(old => {
+          let next = old.copy()
+          next[i] = on
+          next
+        })
+      })
+      let view = ui.text_view(
+        sc,
+        d.pane(sc, body, height=560),
+        4018UL,
+        report,
+        height=() => 558,
+        padding=14,
+        options~,
+        on_link=open,
+        label="Order report",
+      )
+      let find = view.finder
+      sc.effect(() => {
+        let text = query.display()
+        sc
+        .graph()
+        .untrack(() => {
+          find.find(text, ignore_case=true)
+          find.step() |> ignore
+        })
+      })
+      ui.text_input(
+        sc,
+        bar,
+        4019UL,
+        query,
+        label="Find in report",
+        show_label=false,
+        show_clear=true,
+        width=135,
+        on_submit=_ => find.step() |> ignore,
+      )
+      |> ignore
+      d.note(sc, bar, () => {
+        if find.find_error() != "" {
+          return find.find_error()
+        }
+        let n = find.matches().length()
+        let at = find.current().map_or(0, i => i + 1)
+        "\{at} / \{n}"
+      })
+      for i, label in ["Prev", "Next"] {
+        ui.button(
+          sc,
+          bar,
+          4020UL + i.to_uint64(),
+          () => label,
+          () => find.step(backward=i == 0) |> ignore,
+          enabled=() => !find.matches().is_empty(),
+        )
+        |> ignore
+      }
+      d.note(sc, body, () => {
+        if pressed.get() == "" {
+          "Right-click the dashboard link to copy its address."
+        } else {
+          pressed.get()
+        }
+      })
+    },
+  )
   d.section(sc, page, "Markdown", "Select across blocks, then copy.", body => {
     ui.text_view(
       sc,

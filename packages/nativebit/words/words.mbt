@@ -16,6 +16,8 @@ pub fn for_language(
       tag.has_prefix("zh-my-") ||
       tag == "zh" {
       return match key {
+        DiffChanges(count) => "\{count} 处更改"
+        DiffOverview => "更改概览"
         CodeInformation => "代码信息"
         SearchLimit => "达到搜索上限"
         InvalidRegex => "正则表达式无效"
@@ -243,6 +245,8 @@ pub fn for_language(
       tag == "zh-mo" ||
       tag.has_prefix("zh-mo-") {
       return match key {
+        DiffChanges(count) => "\{count} 處變更"
+        DiffOverview => "變更概覽"
         CodeInformation => "程式碼資訊"
         SearchLimit => "已達搜尋上限"
         InvalidRegex => "規則運算式無效"
@@ -463,6 +467,8 @@ pub fn for_language(
     }
     if tag == "ja" || tag.has_prefix("ja-") {
       return match key {
+        DiffChanges(count) => "\{count} 件の変更"
+        DiffOverview => "変更の概要"
         CodeInformation => "コード情報"
         SearchLimit => "検索上限に到達"
         InvalidRegex => "無効な正規表現"
@@ -685,6 +691,12 @@ pub fn for_language(
     }
     if tag == "de" || tag.has_prefix("de-") {
       return match key {
+        DiffChanges(count) =>
+          match texts_one(count) {
+            0 => "\{count} Änderung"
+            _ => "\{count} Änderungen"
+          }
+        DiffOverview => "Änderungsübersicht"
         CodeInformation => "Codeinformationen"
         SearchLimit => "Suchlimit erreicht"
         InvalidRegex => "Ungültiger regulärer Ausdruck"

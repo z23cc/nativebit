@@ -1087,10 +1087,17 @@ test "only application text remains in Latin script across the catalog" {
       #|Notes
       #|Entry 1
       #|Document
+      #|INI editor
+      #|Select port
       #|Release plan
       #|Long document
+      #|Use Ctrl or Cmd + / to toggle a comment.
       #|Grows as you type. / lists blocks and @ lists people.
       #|10,000 blocks, of which only those on screen are built.
+      #|[server]
+      #|host = localhost
+      #|port = 8080
+      #|; Restart to apply
       #|Select text to style or link it. Tab changes the level in a list.
       #|== diff ==
       #|Send

@@ -23,6 +23,8 @@ test "P1-5 wrap fragments borrow the original line including LF" {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let sc = driver.root_scope()
   let state : DiffState = {
+    target: None,
+    ready: () => true,
     pick: sc.signal(None),
     undrag: None,
     map: LineMap::new(),

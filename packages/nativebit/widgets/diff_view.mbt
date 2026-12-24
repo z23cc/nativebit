@@ -99,12 +99,25 @@ priv enum Change {
 }
 
 ///|
+priv struct DiffRead {
+  input : DiffInput
+}
+
+///|
+/// A new read invalidates the old line map even before the rows are rebuilt.
+impl Eq for DiffRead with fn equal(a, b) {
+  physical_equal(a, b)
+}
+
+///|
 priv struct DiffState {
+  mut ready : () -> Bool
   files : @signal.Signal[Array[DiffFile]]
   pick : @signal.Signal[LinePick?]
   // The selection before the open drag, which a cancelled one gives back.
   mut undrag : LinePick?
   mut map : LineMap
+  mut target : (Section, DiffSide, Int32)?
   comments : DiffComments
   context : Int32
   collapsed : Map[String, Bool]
@@ -120,9 +133,23 @@ priv struct DiffState {
 
 ///|
 pub fn DiffView::stats(self : DiffView) -> (Int32, Int32) {
+  diff_totals(self.state.files.get())
+}
+
+///|
+/// Added and deleted lines, including every file of a patch, without mounting a view.
+pub fn DiffInput::stats(
+  self : DiffInput,
+  ignore_whitespace~ : Bool = false,
+) -> (Int32, Int32) {
+  diff_totals(diff_files(self, "", ignore_whitespace))
+}
+
+///|
+fn diff_totals(files : Array[DiffFile]) -> (Int32, Int32) {
   let mut a = 0
   let mut d = 0
-  for file in self.state.files.get() {
+  for file in files {
     a += file.added
     d += file.deleted
   }
@@ -832,6 +859,7 @@ pub fn Ui::diff_view(
   context_lines~ : Int32 = 3,
   ignore_whitespace~ : Bool = false,
   soft_wrap~ : () -> Bool = () => false,
+  overview~ : Bool = false,
   highlight? : (DiffLine) -> Array[@engine.TextRun],
   on_change? : (String, String) -> Unit,
   actions? : (@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit,
@@ -847,10 +875,14 @@ pub fn Ui::diff_view(
     overflow: Clip,
   })
   let size = self.driver.watch_layout(root)
+  let strip : Float = if overview { 14 } else { 0 }
+  let width = () => (size().w - strip).max(0)
   let cache = CutCache::new()
   let split = () => layout() == Split
   let state : DiffState = {
     files: sc.signal([]),
+    target: None,
+    ready: () => false,
     pick: sc.signal(None),
     undrag: None,
     map: LineMap::new(),
@@ -871,7 +903,10 @@ pub fn Ui::diff_view(
     current: -1,
     change: None,
   }
-  sc.on_cleanup(() => state.change = None)
+  sc.on_cleanup(() => {
+    state.change = None
+    state.ready = () => false
+  })
   let mark : Ref[(Int32, DiffSide?) -> LineMark] = Ref((_, _) => {
     selected: false,
     cursor: false,
@@ -929,6 +964,12 @@ pub fn Ui::diff_view(
     // The panes meet in the frame that shows one of them moved, not in the next.
     let moved = down()
     let moved = across() || moved
+    if state.target is Some((s, side, line)) {
+      state.target = None
+      if state.map.rows_of(s, side, line) is Some((row, _)) {
+        desired = Some(row.to_double() * pane.row_h_pt)
+      }
+    }
     if desired is Some(y) {
       desired = None
       view.move_to(y)
@@ -946,8 +987,11 @@ pub fn Ui::diff_view(
     moved
   })
   |> ignore
+  let snapshot = sc.memo(() => DiffRead::{ input: source(), })
   sc.effect(() => {
-    let input = source()
+    let read = snapshot.get()
+    state.ready = () => read == snapshot.peek()
+    let input = read.input
     let files = diff_files(
       input,
       name.unwrap_or("Changes"), // Stable path for collapse and comments.
@@ -1011,6 +1055,7 @@ pub fn Ui::diff_view(
       state.pick.set(p.follow(files))
     }
     state.undrag = state.undrag.bind(p => p.follow(files))
+    state.target = None
     state.files.set(files)
   })
   let threads = sc.memo(state.comments.list)
@@ -1022,7 +1067,7 @@ pub fn Ui::diff_view(
     let layout = layout()
     let soft_wrap = soft_wrap()
     let columns = if soft_wrap {
-      let width = size().w.to_double() /
+      let width = width().to_double() /
         (if layout == Split { 2.0 } else { 1.0 })
       ((width - 80.0) / 7.5).to_int().max(8)
     } else {
@@ -1185,7 +1230,7 @@ pub fn Ui::diff_view(
       view,
       viewport_h,
       side => {
-        let w = size().w
+        let w = width()
         if split() {
           (if side is Before { 0.0 } else { w / 2.0 }, w / 2.0)
         } else {
@@ -1194,6 +1239,9 @@ pub fn Ui::diff_view(
       },
       comment.unwrap_or((_, _, _) => ()),
     )
+  }
+  if overview {
+    self.diff_overview(sc, root, view, strip, h)
   }
   view
 }

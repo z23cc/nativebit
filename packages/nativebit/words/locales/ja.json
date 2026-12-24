@@ -227,5 +227,9 @@
   "Regex": "正規表現",
   "InvalidRegex": "無効な正規表現",
   "SearchLimit": "検索上限に到達",
-  "CodeInformation": "コード情報"
+  "CodeInformation": "コード情報",
+  "DiffOverview": "変更の概要",
+  "DiffChanges": {
+    "other": "{count} 件の変更"
+  }
 }

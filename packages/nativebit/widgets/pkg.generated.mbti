@@ -471,6 +471,7 @@ pub(all) enum DiffInput {
   Texts(String, String)
   Patch(Array[@diff.FilePatch])
 }
+pub fn DiffInput::stats(Self, ignore_whitespace? : Bool) -> (Int32, Int32)
 
 #derive(Eq)
 pub(all) enum DiffLayout {
@@ -514,6 +515,7 @@ pub fn DiffView::next_change(Self) -> Unit
 pub fn DiffView::next_comment(Self) -> Unit
 pub fn DiffView::previous_change(Self) -> Unit
 pub fn DiffView::previous_comment(Self) -> Unit
+pub fn DiffView::reveal_line(Self, Int32, side? : DiffSide, path? : String) -> Bool
 pub fn DiffView::revert_all(Self) -> Unit
 pub fn DiffView::revert_hunk(Self, Int32) -> Unit
 pub fn DiffView::revert_lines(Self) -> Unit
@@ -1275,7 +1277,7 @@ pub fn Ui::date_range_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, St
 pub fn Ui::date_time_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDateTime?, (CalendarDateTime?) -> Unit, min? : CalendarDateTime, max? : CalendarDateTime, seconds? : Bool, hour12? : Bool, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, open? : @signal.Signal[Bool], width? : Float) -> @signal.NodeHandle
 pub fn Ui::description_list(Self, @signal.Scope, @signal.NodeHandle, Array[(String, () -> String)], label_w_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
-pub fn Ui::diff_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> DiffInput, viewport_h~ : Double, row_h_pt? : Double, layout? : () -> DiffLayout, name? : String, context_lines? : Int32, ignore_whitespace? : Bool, soft_wrap? : () -> Bool, highlight? : (DiffLine) -> Array[@engine.TextRun], on_change? : (String, String) -> Unit, actions? : (@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit, open_lines? : (DiffRange) -> Unit, comments? : () -> Array[DiffComment], comment? : (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit) -> DiffView
+pub fn Ui::diff_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> DiffInput, viewport_h~ : Double, row_h_pt? : Double, layout? : () -> DiffLayout, name? : String, context_lines? : Int32, ignore_whitespace? : Bool, soft_wrap? : () -> Bool, overview? : Bool, highlight? : (DiffLine) -> Array[@engine.TextRun], on_change? : (String, String) -> Unit, actions? : (@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit, open_lines? : (DiffRange) -> Unit, comments? : () -> Array[DiffComment], comment? : (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit) -> DiffView
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn[T] Ui::draggable(Self, @signal.NodeHandle, DragGroup[T], () -> T, enabled? : () -> Bool) -> Bool
 pub fn[T] Ui::drop_target(Self, @signal.NodeHandle, DragGroup[T], (T) -> Bool, (T) -> Unit) -> () -> Bool
@@ -1401,6 +1403,8 @@ pub struct WheelColumn {
 pub fn WheelColumn::new(String, () -> Int32, (Int32) -> String, () -> Int32, (Int32) -> Unit, disabled? : (Int32) -> Bool, wrap? : Bool, width? : Float) -> Self
 
 pub enum WidgetText {
+  DiffChanges(Int32)
+  DiffOverview
   CodeInformation
   SearchLimit
   InvalidRegex

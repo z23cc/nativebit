@@ -227,5 +227,9 @@
   "Regex": "規則運算式",
   "InvalidRegex": "規則運算式無效",
   "SearchLimit": "已達搜尋上限",
-  "CodeInformation": "程式碼資訊"
+  "CodeInformation": "程式碼資訊",
+  "DiffOverview": "變更概覽",
+  "DiffChanges": {
+    "other": "{count} 處變更"
+  }
 }

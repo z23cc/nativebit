@@ -227,5 +227,9 @@
   "Regex": "正则表达式",
   "InvalidRegex": "正则表达式无效",
   "SearchLimit": "达到搜索上限",
-  "CodeInformation": "代码信息"
+  "CodeInformation": "代码信息",
+  "DiffOverview": "更改概览",
+  "DiffChanges": {
+    "other": "{count} 处更改"
+  }
 }

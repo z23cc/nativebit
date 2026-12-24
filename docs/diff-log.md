@@ -24,6 +24,9 @@ let view = ui.diff_view(sc, parent, 402UL,
 
 - `Split` 默认左右对照，两边横向和纵向同步。`Unified` 先列出删除行，再列出新增行。`soft_wrap=() => true` 根据可用宽度估算等宽字符列数，长行分成连续的显示行。制表符按八列、宽字符按两列估算，实际宽度依赖字体。布局和换行回调可读取信号，切换时保留文件折叠和阅读位置。
 - 新增和删除行有整行底色、行号和符号，改动的词有更深的底色。`highlight` 接收 `DiffLine`，其中 `path` 是该侧的路径，`side` 为 `Before` 或 `After`，`number` 从 1 起算，`text` 是去掉末尾 LF 的单行字符串，返回按 UTF-16 位置排列、不重叠的 `Array[@engine.TextRun]`。视图使用其中的前景色。
+- `view.reveal_line(42)` 展开文件和必要的上下文，定位到新文本第 42 行，保留选择和焦点。旧文本用 `side=Before`，多文件补丁还要给出该侧的 `path`。行号从 1 起算。文件尚未加载、行不存在或无法唯一定位时返回 `false`。
+- `overview=true` 在右侧显示所有改动，左列标出删除，右列标出新增。点按跳到最近的改动。聚焦后用上下键逐处跳转，Home 和 End 跳到首尾。读屏只停一次，用 `Ui::with_words` 的 `DiffOverview` 和 `DiffChanges(n)` 翻译名称与改动数。
+- 无需创建视图即可调用 `input.stats()`，其中 `input` 是 `DiffInput`，支持与视图相同的 `ignore_whitespace`。
 - `stats()` 返回新增、删除的行数，包含折叠文件。`next_change()` 和 `previous_change()` 在展开文件中的改动之间循环。`scroll_to_file(i)` 定位文件头，`toggle_file(i)` 切换展开状态。文件和改动索引都从零开始。
 - 每处改动前后默认保留三行。第 `i` 处改动前的空隙编号为 `i`，最后一处之后的编号等于改动总数。`expand(i, Down)` 从上往下展开 20 行，`Up` 从下往上展开 20 行，`All` 全展开。修改输入会重置已展开的上下文。
 - `accept_hunk(i)` 把第 `i` 处新内容写到旧文本，`revert_hunk(i)` 把原内容写回新文本。两者都通过 `on_change` 报告结果，应用更新信号后画面才变化。若应用在同一事件中已经修改任一文本，旧操作失效。全部接受或撤销用 `accept_all()` 或 `revert_all()`，只写回一次。自定义操作行在同时传入 `actions` 和 `on_change` 时显示。

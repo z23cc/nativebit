@@ -189,6 +189,7 @@ pub fn DiffView::go_to_comment(
     return false
   }
   state.open_line(s, c.side, c.line)
+  state.target = None
   state.comments.current = Some(key)
   let from = self.left.list.node().scene().focused_id()
   state.comments.goal = Some((key, focus, from))

@@ -238,6 +238,7 @@ fn diff_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         () => Texts(pair.get().0, pair.get().1),
         name="config.mbt",
         viewport_h=374.0,
+        overview=true,
         layout=() => if unified.get() { Unified } else { Split },
         soft_wrap=() => true,
         context_lines=2,

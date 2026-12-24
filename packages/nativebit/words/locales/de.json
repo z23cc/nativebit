@@ -234,5 +234,10 @@
   "Regex": "Regulärer Ausdruck",
   "InvalidRegex": "Ungültiger regulärer Ausdruck",
   "SearchLimit": "Suchlimit erreicht",
-  "CodeInformation": "Codeinformationen"
+  "CodeInformation": "Codeinformationen",
+  "DiffOverview": "Änderungsübersicht",
+  "DiffChanges": {
+    "one": "{count} Änderung",
+    "other": "{count} Änderungen"
+  }
 }

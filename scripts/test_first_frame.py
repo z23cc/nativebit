@@ -22,6 +22,20 @@ class FirstFrameTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "NATIVEBIT_CHROMIUM"):
                 package_app.first_frame_options("20x20")
 
+    def test_browser_that_exits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            site = Path(folder)
+            (site / "js").mkdir()
+            (site / "js/nb_web_host.mjs").touch()
+            (site / "index.html").write_text("<head></head><canvas></canvas>")
+            browser = site / "browser"
+            browser.write_text("#!/bin/sh\necho No usable sandbox >&2\nexit 1\n")
+            browser.chmod(0o755)
+            result = subprocess.run(["node", ROOT / "scripts/first_frame.mjs", browser, site, "[[20,20]]"],
+                                    text=True, capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("exited during capture\nNo usable sandbox", result.stderr)
+
     def test_package(self):
         with tempfile.TemporaryDirectory() as folder:
             dest = Path(folder)

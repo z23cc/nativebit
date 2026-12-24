@@ -36,24 +36,27 @@ async function sample(width, height, theme) {
   const profile = mkdtempSync(join(tmpdir(),"nb-first-"));
   const child = spawn(browser, ["--headless","--disable-background-networking","--no-first-run",
     "--use-mock-keychain","--disable-component-update","--disable-search-engine-choice-screen","--disable-sync","--no-default-browser-check","--disable-extensions","--remote-debugging-pipe","--user-data-dir="+profile,"about:blank"],
-    {stdio:["ignore","ignore","ignore","pipe","pipe"]});
+    {stdio:["ignore","ignore","pipe","pipe","pipe"]});
   const pending = new Map();
-  let sequence = 0, sessionId, buffer = "";
+  let sequence = 0, sessionId, buffer = "", said = "", failed;
   function send(method, params = {}) {
     const id = ++sequence;
     return new Promise((resolve,reject) => {
+      if (failed) return reject(failed);
       pending.set(id,{resolve,reject});
       child.stdio[3].write(JSON.stringify({id,sessionId,method,params})+"\0");
     });
   }
   function abort(error) {
-    for (const p of pending.values()) p.reject(error);
+    failed ??= error;
+    for (const p of pending.values()) p.reject(failed);
     pending.clear();
   }
   child.on("error",abort);
-  child.once("exit",() => abort(Error("Chromium exited during capture")));
-  // Both ends may be reset while Chromium is being stopped.
-  for (const pipe of child.stdio.slice(3)) pipe.on("error",abort);
+  child.stderr.setEncoding("utf8").on("data",text => { said = (said+text).slice(0,2000); });
+  child.once("close",() => abort(Error("Chromium exited during capture\n"+said)));
+  // A pipe breaks before the exit is known. Only the exit tells why.
+  for (const pipe of child.stdio.slice(3)) pipe.on("error",() => {});
   const deadline = setTimeout(() => child.kill("SIGKILL"), 20000);
   child.stdio[4].setEncoding("utf8").on("data",data => {
     const parts = (buffer+data).split("\0");

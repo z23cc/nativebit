@@ -1,6 +1,7 @@
 #include "../nb_win_internal.h"
 #include "../../../common/nb_strokes.h"
 #include "../../../common/tests/backdrop_blur_pixels.h"
+#include "../../../common/tests/line_end_blanks.h"
 #include "image_fixtures.h"
 
 #include <algorithm>
@@ -1398,12 +1399,12 @@ void test_right_to_left_cut(int64_t app) {
   CHECK(spans[0] > 4.0f && std::abs(spans[1] - measures[0]) < 0.05f);
   release(app, s.id);
 
-  // A blank at the end of a line is left of its text, and x stays 0 at the left edge.
+  // A blank at the end of a line is left of its text, which starts at 0.
   const auto wrapped = shape_styled(app, text, 20.0f, 60.0f, {0, 0});
   CHECK(wrapped.lines > 1);
   CHECK(nb_host_shape_read_lines(app, wrapped.id, range, measures, 1) == 1);
   CHECK(nb_host_shape_line_spans(app, wrapped.id, 0, 0, range[1], spans, 2) == 1);
-  CHECK(std::abs(spans[0]) < 0.05f && spans[1] + 0.05f >= measures[0]);
+  CHECK(text[range[1] - 1] == ' ' && spans[0] < -2.0f && std::abs(spans[1] - measures[0]) < 0.05f);
   int32_t hit = -1;
   CHECK(nb_host_shape_utf16_for_x(app, wrapped.id, 0, spans[1] - 0.5f, &hit) == 1 && hit == 0);
   release(app, wrapped.id);
@@ -1669,6 +1670,7 @@ int main() {
   test_styled_cut_state(app);
   test_right_to_left_cut(app);
   test_line_spans(app);
+  CHECK(check_line_end_blanks(app));
   CHECK(nb_host_app_shape_count(app) == 0);
   test_logical_window(app);
   test_recover(app, target, surface);

@@ -55,8 +55,9 @@ priv struct TextViewBuild {
 /// table cells always, the alternative text is part of the text. It is asked once for each image of
 /// a text and should only name the source: `ImageSource` does the loading. `math` shows formulas, and
 /// without it `$` is text: see `@math.markdown`. A formula in a line that is wider than the view shows
-/// its source. `highlight` colors code: ranges in order,
-/// over the plain text of the block.
+/// its source. `fence` shows something else in place of a code block, such as a diagram: see
+/// `@diagram.markdown`. In a text that grows it is asked when the block is closed. `highlight` colors
+/// code: ranges in order, over the plain text of the block.
 pub fn Ui::text_view(
   self : Ui,
   sc : @signal.Scope,
@@ -69,6 +70,7 @@ pub fn Ui::text_view(
   on_link~ : (@markdown.Link) -> Unit = _ => (),
   image? : (@markdown.Image) -> @signal.ImageSource?,
   math? : TextMath,
+  fence? : (@markdown.CodeBlock) -> ShowFence?,
   highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun],
   selectable~ : Bool = true,
   label~ : String = "",
@@ -82,6 +84,7 @@ pub fn Ui::text_view(
     sc,
     picture => image.bind(ask => ask(picture)),
     math~,
+    fence~,
   )
   sc.effect(() => {
     let now = source()
@@ -316,7 +319,7 @@ fn TextViewBuild::row(
       self.code(sc, content, item_key(key, 0, 0), () => {
         match cell.get().body {
           Code(code) => code
-          _ => { language: "", code: "", }
+          _ => { language: "", code: "", open: false, }
         }
       })
     Grid(table) =>
@@ -329,6 +332,7 @@ fn TextViewBuild::row(
     Picture(image) => self.picture(sc, content, image)
     Formula(formula, soft~) =>
       self.formula(sc, content, item_key(key, 0, 0), formula, soft)
+    Fence(fence) => self.fence(sc, content, item_key(key, 0, 0), fence)
     Rule => {
       let rule = ui.surface(
         sc,

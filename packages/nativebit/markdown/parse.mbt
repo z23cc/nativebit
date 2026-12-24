@@ -132,9 +132,14 @@ fn Blocks::build(self : Blocks, node : Node) -> Block {
       while end < info.length() && !is_space(at(info, end)) {
         end += 1
       }
-      Code({ language: slice(info, 0, end), code: node_code(node, false), })
+      Code({
+        language: slice(info, 0, end),
+        code: node_code(node, false),
+        open: node.growing,
+      })
     }
-    Indented => Code({ language: "", code: node_code(node, true), })
+    Indented =>
+      Code({ language: "", code: node_code(node, true), open: false, })
     Table(align, header) => {
       let columns = align.length()
       let last = node.lines.length() - 1

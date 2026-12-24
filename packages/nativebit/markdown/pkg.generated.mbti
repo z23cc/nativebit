@@ -36,6 +36,7 @@ pub(all) enum Block {
 pub(all) struct CodeBlock {
   language : String
   code : String
+  open : Bool
 }
 
 #derive(Eq, @debug.Debug)

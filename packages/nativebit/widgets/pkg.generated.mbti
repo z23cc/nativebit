@@ -1230,7 +1230,7 @@ pub fn Ui::tag(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, on
 pub fn Ui::tag_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[Choice], (UInt64) -> Unit, tone? : Tone, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::text_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.TextBuffer, label? : String, show_label? : Bool, error? : () -> String, enabled? : () -> Bool, on_submit? : (String) -> Unit, show_clear? : Bool, width? : Float, input_h? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
-pub fn Ui::text_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> TextSource, height? : () -> Float, padding? : Float, follow_end? : Bool, on_link? : (@markdown.Link) -> Unit, image? : (@markdown.Image) -> @signal.ImageSource?, math? : TextMath, highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun], selectable? : Bool, label? : String, copy_label? : String, copied_label? : String, select_all_label? : String, on_copy? : (@signal.ClipboardResult) -> Unit) -> TextView
+pub fn Ui::text_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> TextSource, height? : () -> Float, padding? : Float, follow_end? : Bool, on_link? : (@markdown.Link) -> Unit, image? : (@markdown.Image) -> @signal.ImageSource?, math? : TextMath, fence? : (@markdown.CodeBlock) -> ((Self, @signal.Scope, @signal.NodeHandle, () -> Float) -> Unit)?, highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun], selectable? : Bool, label? : String, copy_label? : String, copied_label? : String, select_all_label? : String, on_copy? : (@signal.ClipboardResult) -> Unit) -> TextView
 pub fn Ui::theme(Self) -> Theme
 pub fn Ui::tiled(Self, @signal.Scope, @signal.NodeHandle, (Palette) -> @engine.PixelBuffer, radius? : Float, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::time_field(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> TimeOfDay, (TimeOfDay) -> Unit, min? : TimeOfDay, max? : TimeOfDay, seconds? : Bool, hour12? : Bool, enabled? : () -> Bool, error? : () -> String, show_label? : Bool) -> @signal.NodeHandle
@@ -1289,6 +1289,8 @@ pub fn ZoomPan::zoom_to(Self, Double, center? : (Double, Double)) -> Unit
 pub using @nativebit {type ColorChannels}
 
 pub using @nativebit {type ColorSpace}
+
+pub type ShowFence = (Ui, @signal.Scope, @signal.NodeHandle, () -> Float) -> Unit
 
 pub type ShowFormula = (Ui, @signal.Scope, @signal.NodeHandle, @markdown.Formula, Float, (Palette) -> @nativebit.Color, ((TextBox) -> Unit)?) -> @signal.NodeHandle
 

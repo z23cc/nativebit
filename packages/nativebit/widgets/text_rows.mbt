@@ -54,6 +54,8 @@ priv enum TextBody {
   Picture(TextPicture)
   /// A formula of its own line, which can be shown. `soft` as above.
   Formula(soft~ : Bool, @markdown.Formula)
+  /// A code block that shows as something else.
+  Fence(TextFence)
   Rule
   /// The room below the last block. It is always there, so the rows before it only grow in number.
   End
@@ -73,6 +75,17 @@ impl Eq for TextPicture with fn equal(self, other) {
 }
 
 ///|
+priv struct TextFence {
+  block : @markdown.CodeBlock
+  show : ShowFence
+}
+
+///|
+impl Eq for TextFence with fn equal(self, other) {
+  self.block == other.block
+}
+
+///|
 /// Whether a row can turn into the other one in place, with the nodes it has.
 fn TextRow::is_like(self : TextRow, other : TextRow) -> Bool {
   self.levels == other.levels &&
@@ -82,6 +95,7 @@ fn TextRow::is_like(self : TextRow, other : TextRow) -> Bool {
     (Picture(a), Picture(b)) => a == b
     // Another formula gets nodes of its own, so nothing measured for one is ever used for another.
     (Formula(soft=a, b), Formula(soft=x, y)) => a == x && b == y
+    (Fence(a), Fence(b)) => a == b
     (Code(_), Code(_)) | (Grid(_), Grid(_)) | (Rule, Rule) | (End, End) => true
     _ => false
   })
@@ -131,7 +145,7 @@ fn TextBody::goes_on_as(self : TextBody, now : TextBody) -> Bool {
 /// How many texts of the row can be selected: one, or one per cell of a table.
 fn TextBody::items(self : TextBody) -> Int32 {
   match self {
-    Words(_, ..) | Code(_) | Formula(_, ..) => 1
+    Words(_, ..) | Code(_) | Formula(_, ..) | Fence(_) => 1
     Grid(table) => table.align.length() * (table.rows.length() + 1)
     Picture(_) | Rule | End => 0
   }
@@ -220,7 +234,7 @@ fn TextBody::item_inlines(
 fn TextBody::item_text(self : TextBody, i : Int32) -> String {
   match self {
     Code(block) => block.code
-    Formula(_, ..) => object_character
+    Formula(_, ..) | Fence(_) => object_character
     _ => self.item_inlines(i).map_or("", shown_text)
   }
 }
@@ -231,6 +245,7 @@ fn TextBody::written(self : TextBody, i : Int32) -> String {
   match (self, self.item_inlines(i)) {
     (_, Some(inlines)) => text_with(inlines, f => f.source)
     (Formula(formula, ..), _) => formula.source
+    (Fence(fence), _) => fence.source()
     _ => self.item_text(i)
   }
 }
@@ -415,6 +430,7 @@ fn trim_run(
 priv struct TextApart {
   picture : (@markdown.Image) -> @signal.ImageSource?
   rooms : FormulaRooms?
+  code : (@markdown.CodeBlock) -> TextBody
 }
 
 ///|
@@ -521,7 +537,7 @@ fn add_rows(
     }
     Heading(level, inlines) =>
       add(words(level, heading_metrics(level).0, inlines))
-    Code(code) => add(Code(code))
+    Code(code) => add((apart.code)(code))
     Table(table) => {
       // A column is as wide as the formulas in it, and a wide table scrolls.
       let cells = (row : Array[Array[@markdown.Inline]], size) => {
@@ -641,6 +657,7 @@ priv struct TextRows {
   /// The app's picture for an image. Without one its alternative text is part of the paragraph.
   ask : (@markdown.Image) -> @signal.ImageSource?
   math : TextMath?
+  fence : ((@markdown.CodeBlock) -> ShowFence?)?
   /// What it said for the images of the text, by their address.
   mut asked : Map[String, Array[(@markdown.Image, @signal.ImageSource?)]]
   /// What `math` said of the formulas of the text.
@@ -670,10 +687,12 @@ fn TextRows::new(
   sc : @signal.Scope,
   ask : (@markdown.Image) -> @signal.ImageSource?,
   math~ : TextMath? = None,
+  fence~ : ((@markdown.CodeBlock) -> ShowFence?)? = None,
 ) -> TextRows {
   {
     ask,
     math,
+    fence,
     asked: Map([]),
     rooms: math.map(m => (m.rooms)()),
     stream: @markdown.Stream::new(math?=math.map(m => m.syntax)),
@@ -752,7 +771,17 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     of_url.push((image, source))
     source
   }
-  let apart : TextApart = { picture, rooms: self.rooms, }
+  let code = (block : @markdown.CodeBlock) => {
+    guard self.fence is Some(fence) && !block.open else { return Code(block) }
+    // One that was here is not asked for again.
+    for row in self.rows[from:] {
+      if row.body is (Code(b) | Fence({ block: b, .. })) && b == block {
+        return row.body
+      }
+    }
+    fence(block).map_or(TextBody::Code(block), show => Fence({ block, show, }))
+  }
+  let apart : TextApart = { picture, rooms: self.rooms, code, }
   let mut before = None
   for i, block in blocks {
     self.blocks.push(from + now.length())
@@ -962,7 +991,12 @@ fn TextRows::items(
     copied: Some((i, start, end) => {
       let (row, k) = self.locate(i)
       match self.rows[row].body {
-        Formula(formula, ..) => if start < end { formula.source } else { "" }
+        Formula(_, ..) | Fence(_) as body =>
+          if start < end {
+            body.written(k)
+          } else {
+            ""
+          }
         body =>
           match body.item_inlines(k) {
             Some(inlines) => copied_text(inlines, start, end)

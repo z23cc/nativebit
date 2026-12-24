@@ -44,6 +44,8 @@ pub(all) struct CodeBlock {
   language : String
   /// The lines without the last line break.
   code : String
+  /// More of it may come: the text grows, and nothing has closed the block.
+  open : Bool
 }
 
 ///|

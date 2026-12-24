@@ -137,6 +137,19 @@ fn TextViewBuild::formula(
   soft : Bool,
 ) -> Unit {
   guard self.rows.math is Some(math) else { return }
+  let (_, line) = self.wide_line(sc, parent)
+  let color = (p : Palette) => if soft { p.text_muted } else { p.text_primary }
+  let text = (math.show)(self.ui, sc, line, formula, text_size, color, None)
+  self.add_leaf(sc, key, text)
+}
+
+///|
+/// A line that scrolls sideways when what stands in the middle of it is wider, and what scrolls it.
+fn TextViewBuild::wide_line(
+  self : TextViewBuild,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+) -> (@signal.NodeHandle, @signal.NodeHandle) {
   let view = self.sideways(sc, parent, () => "")
   let line = self.ui.add_box(sc, view, 0UL, layout={
     ..@engine.LayoutStyle::default(),
@@ -148,9 +161,7 @@ fn TextViewBuild::formula(
     pad_t: 4.0,
     pad_b: 8.0,
   })
-  let color = (p : Palette) => if soft { p.text_muted } else { p.text_primary }
-  let text = (math.show)(self.ui, sc, line, formula, text_size, color, None)
-  self.add_leaf(sc, key, text)
+  (view, line)
 }
 
 ///|

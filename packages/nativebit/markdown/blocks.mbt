@@ -925,7 +925,7 @@ fn Blocks::read(self : Blocks, growing~ : Bool) -> Int32 {
       }
     }
   }
-  if growing && self.tip().kind is Paragraph {
+  if growing && self.tip().kind is (Paragraph | Fenced(_, _, _, _)) {
     self.tip().growing = true
     self.expect_table()
   }

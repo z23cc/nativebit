@@ -115,6 +115,32 @@ test "without install_svg an SVG says what to do" {
 }
 
 ///|
+test "an SVG in a window with a host view is drawn too" {
+  let w = svg_window()
+  let ext = @signal.WorkbenchExt::new(
+    w.ui.driver,
+    host_caps=@engine.host_cap_all,
+  )
+  let views = ext.install_host_views(session=5, window=7).unwrap()
+  let factory : @signal.HostViewFactory = {
+    create: _ => Ready(true),
+    suspend: (_, _) => (),
+    enter: (_, _) => (),
+    destroy: _ => (),
+    give_up: _ => (),
+  }
+  let layout = @engine.LayoutStyle::default().with_w(Pt(40)).with_h(Pt(20))
+  ignore(
+    views.host_view(w.root.scope(), w.root, 3, factory, label="Map", layout~),
+  )
+  let (node, status) = w.show(2, () => data("a", RedAndBlue), () => (40, 20))
+  ignore(w.settle())
+  assert_true(status() is Shown(_))
+  assert_true(w.surface(node) is Some(_))
+  assert_eq(views.accepted().unwrap().placements.length(), 1)
+}
+
+///|
 test "an SVG is as sharp as its node, and the old picture stays until the new one is there" {
   let w = svg_window()
   let size = w.root.scope().signal((40.0F, 20.0F))

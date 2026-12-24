@@ -205,6 +205,15 @@ static int nb_tt_draw(NbTurnTest *t, int64_t target, const NbTurnStep *steps, in
       entry->p[2] = 65535U;
       nb_tt_round(nb_tt_quad(t, v, 0U), v[4]);
     } else if (steps[i].op == NB_TT_TEXT) {
+      if (v[2] != 0.0) {
+        const NbSidecarStop stops[2] = {{0.0f, (uint32_t)v[2]}, {1.0f, (uint32_t)v[3]}};
+        NbSidecarEntry *entry = nb_bt_entry(&t->t, NB_EXT_FILL_QUAD, NB_CAP_BOX_FILL | NB_CAP_INK_FILL);
+        entry->p[0] = NB_FILL_LINEAR | (2U << 8);
+        entry->p[1] = t->t.stop_count;
+        entry->p[3] = nb_bt_bits(1.0f / 64.0f);
+        memcpy(&t->t.stops[t->t.stop_count], stops, sizeof(stops));
+        t->t.stop_count += 2U;
+      }
       NbCmdWire *cmd = nb_bt_cmd(&t->t, NB_CMD_DRAW_SHAPE);
       cmd->w1 = t->text;
       cmd->w3 = 2U;
@@ -363,11 +372,17 @@ static int nb_tt_same_turned(const char *name, const NbBlurShot *shot, const NbB
 static int nb_tt_check_text(NbTurnTest *t, int64_t target) {
   static NbBlurShot upright, shot;
   const NbTurnStep text = {NB_TT_TEXT, NULL, {20, 28}};
-  int ok = nb_tt_draw(t, target, &text, 1, NULL, 0xFF000000U, &upright), ink = 0;
-  for (int quarters = 1; quarters < 4; quarters++) {
-    const double outer[12] = {90.0 * quarters, 0, NB_TT_SIZE / 2, NB_TT_SIZE / 2};
-    NB_BT_CHECK(nb_tt_draw(t, target, &text, 1, outer, 0xFF000000U, &shot));
-    ok &= nb_tt_same_turned("text", &shot, &upright, quarters);
+  const NbTurnStep filled = {NB_TT_TEXT, NULL, {20, 28, 0xFF0040FF, 0xFFFF8000}};
+  int ok = 1, ink = 0;
+  // The plain one last, for what follows.
+  for (int plain = 0; plain < 2; plain++) {
+    const NbTurnStep *step = plain ? &text : &filled;
+    NB_BT_CHECK(nb_tt_draw(t, target, step, 1, NULL, 0xFF000000U, &upright));
+    for (int quarters = 1; quarters < 4; quarters++) {
+      const double outer[12] = {90.0 * quarters, 0, NB_TT_SIZE / 2, NB_TT_SIZE / 2};
+      NB_BT_CHECK(nb_tt_draw(t, target, step, 1, outer, 0xFF000000U, &shot));
+      ok &= nb_tt_same_turned(plain ? "text" : "filled text", &shot, &upright, quarters);
+    }
   }
   const double outer[12] = {30, 0, NB_TT_SIZE / 2, NB_TT_SIZE / 2};
   const NbTurnMatrix window = {{1, 0, 0, 1, 0, 0}}, m = nb_tt_turned(&window, outer);

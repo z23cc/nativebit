@@ -211,7 +211,7 @@ pub fn Scene::apply_pointer_ext(
 ///
 /// `target` scrolls in place of what is under the pointer: a gesture stays with what it began on.
 /// The distances are the window's; what scrolls moves by as many of its own points as follow the
-/// finger.
+/// finger, so a list drawn at half its size by any transform scrolls twice as many.
 pub fn Scene::apply_scroll_ext(
   self : Scene,
   now_ns : UInt64,

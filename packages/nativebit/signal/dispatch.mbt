@@ -921,20 +921,31 @@ fn SceneDriver::apply_scroll(
   if self.trace is Some(t) {
     (t.node)(Wheel, self.hit_accepted(x, y, false))
   }
-  let mut taken : Bool? = None
-  if self.wheel_hook is Some(h) {
-    let ev : WheelEvent = { x, y, dx, dy, mods, precise, phase, momentum, }
-    match (h.take)(ev, now_ns) {
-      Used => return true
-      Scrolls(id) => taken = Some((h.scroll)(ev, now_ns, id))
-      Open => ()
+  let plain = (dx : Float, dy : Float) => {
+    match self.ext {
+      Some({ scroll: Some(f), .. }) =>
+        f(now_ns, phase, momentum, precise, x, y, dx, dy)
+      _ =>
+        self.scene.apply_scroll(now_ns, phase, momentum, precise, x, y, dx, dy)
     }
   }
-  let moved = match (taken, self.ext) {
-    (Some(moved), _) => moved
-    (None, Some({ scroll: Some(f), .. })) =>
-      f(now_ns, phase, momentum, precise, x, y, dx, dy)
-    _ => self.scene.apply_scroll(now_ns, phase, momentum, precise, x, y, dx, dy)
+  let moved = match self.wheel_hook {
+    None => plain(dx, dy)
+    Some(h) => {
+      let ev : WheelEvent = { x, y, dx, dy, mods, precise, phase, momentum, }
+      match (h.take)(ev, now_ns) {
+        Used => return true
+        Stays => plain(0.0, 0.0)
+        Scrolls(id) => (h.scroll)(ev, now_ns, id)
+        Plain => {
+          let moved = plain(dx, dy)
+          if moved {
+            h.owner.val = Plain
+          }
+          moved
+        }
+      }
+    }
   }
   if moved && self.scroll_hook is Some(h) {
     (h.wheeled)()

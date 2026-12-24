@@ -15,20 +15,35 @@ pub struct WheelEvent {
 }
 
 ///|
-/// Who gets a wheel event.
-priv enum WheelRoute {
-  /// A handler used it, or the one it belongs to is gone.
-  Used
-  /// This node scrolls, wherever the pointer is.
-  Scrolls(@engine.StableId)
-  /// Nobody claims it.
-  Open
+/// Whose a gesture is, from the first movement to the end of its momentum.
+priv enum WheelOwner {
+  Nobody
+  /// The handler bound to this node.
+  Handler(@engine.StableId)
+  /// This node, which scrolls by itself. It can have a handler too, one that declined.
+  Scroller(@engine.StableId)
+  /// The scene, as without handlers: what is under the pointer scrolls.
+  Plain
 }
 
 ///|
-/// Made by the first `on_wheel`.
+/// Where one event goes.
+priv enum WheelRoute {
+  /// A handler used it, or the one it belongs to is gone.
+  Used
+  /// Nothing wants it and nothing may scroll. The scene hears its phase only.
+  Stays
+  /// This node scrolls, wherever the pointer is.
+  Scrolls(@engine.StableId)
+  /// The scene decides, as without handlers.
+  Plain
+}
+
+///|
+/// Made by the first `on_wheel`, gone with the last handler and its gesture.
 priv struct WheelHook {
   nodes : Map[UInt64, (WheelEvent) -> Bool]
+  owner : Ref[WheelOwner]
   take : (WheelEvent, UInt64) -> WheelRoute
   /// Scrolls the node named, wherever the pointer is.
   scroll : (WheelEvent, UInt64, @engine.StableId) -> Bool
@@ -38,7 +53,7 @@ priv struct WheelHook {
 /// Gives `handler` the wheel over `node` before anything scrolls; it answers whether it used the
 /// event. The closest handler around the pointer is asked, then the next one out. A plain wheel
 /// over something that scrolls by itself inside the node goes there; with Ctrl or the primary
-/// modifier held only handlers count. The handler goes with the node's `Scope`.
+/// modifier held only handlers count, and nothing scrolls. The handler goes with the node's `Scope`.
 ///
 /// Whoever takes the first movement of a trackpad gesture, handler or scroller, keeps the gesture
 /// to its end, momentum included. Browsers do not say where a gesture begins: there, precise
@@ -51,8 +66,8 @@ pub fn SceneDriver::on_wheel(
   guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
     return false
   }
-  let nodes = match self.wheel_hook {
-    Some(h) => h.nodes
+  let hook = match self.wheel_hook {
+    Some(h) => h
     None => {
       let h = self.make_wheel_hook()
       self.wheel_hook = Some(h)
@@ -60,22 +75,36 @@ pub fn SceneDriver::on_wheel(
         self.wheel_hook = None
         h.nodes.clear()
       })
-      h.nodes
+      h
     }
   }
   let key = pack_id(node.id())
-  if !nodes.contains(key) {
-    node.scope().on_cleanup(() => nodes.remove(key))
+  if !hook.nodes.contains(key) {
+    node
+    .scope()
+    .on_cleanup(() => {
+      hook.nodes.remove(key)
+      self.drop_idle_wheel()
+    })
   }
-  nodes[key] = handler
+  hook.nodes[key] = handler
   true
+}
+
+///|
+/// Without a handler and an open gesture, the wheel goes the way it goes in an app that never had
+/// any.
+fn SceneDriver::drop_idle_wheel(self : SceneDriver) -> Unit {
+  if self.wheel_hook is Some({ owner: { val: Nobody, }, nodes, .. }) &&
+    nodes.is_empty() {
+    self.wheel_hook = None
+  }
 }
 
 ///|
 fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
   let nodes : Map[UInt64, (WheelEvent) -> Bool] = Map([])
   let scene = self.scene
-  let mut owner = @engine.StableId::invalid()
   let mut mods = 0U
   let mut last = 0UL
   let ask = (id : @engine.StableId, ev : WheelEvent) => {
@@ -95,9 +124,37 @@ fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
     }
     took.val
   }
+  let owner : Ref[WheelOwner] = Ref(Nobody)
+  let first = (ev : WheelEvent) => {
+    // A finger that only touches has not chosen yet.
+    guard ev.dx != 0.0 || ev.dy != 0.0 else { return WheelRoute::Plain }
+    let zooms = (ev.mods & (@engine.mod_ctrl | self.primary_mod)) != 0U
+    for id in self.drop_path(ev.x, ev.y) {
+      if ask(id, ev) {
+        owner.val = Handler(id)
+        return Used
+      }
+      let (mx, my) = scene.scroll_limits(id)
+      // What only scrolls the other way does not want it.
+      let far = if ev.dx.abs() > ev.dy.abs() { mx } else { my }
+      if !zooms && far > 0.0 {
+        owner.val = Scroller(id)
+        return Scrolls(id)
+      }
+    }
+    if zooms {
+      Stays
+    } else {
+      Plain
+    }
+  }
   {
     nodes,
+    owner,
     scroll: (ev, now, id) => {
+      // One that is gone or takes no input stays where it is, but the scene has to hear the
+      // gesture end.
+      let ok = self.pointer_ok(id)
       scene.apply_scroll_ext(
         now,
         ev.phase,
@@ -105,8 +162,16 @@ fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
         ev.precise,
         ev.x,
         ev.y,
-        ev.dx,
-        ev.dy,
+        if ok {
+          ev.dx
+        } else {
+          0.0
+        },
+        if ok {
+          ev.dy
+        } else {
+          0.0
+        },
         target=id,
       )
     },
@@ -119,34 +184,31 @@ fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
       }
       last = if unmarked && ev.precise { now } else { 0UL }
       if !goes_on {
-        owner = @engine.StableId::invalid()
+        owner.val = Nobody
         mods = ev.mods
+        if nodes.is_empty() {
+          self.wheel_hook = None
+          return Plain
+        }
       }
       let ev = { ..ev, mods, }
-      if owner.is_present() {
-        if nodes.contains(pack_id(owner)) {
-          ask(owner, ev) |> ignore
-          return Used
+      let route = match owner.val {
+        Nobody => first(ev)
+        Handler(id) => {
+          ask(id, ev) |> ignore
+          Used
         }
-        return if self.pointer_ok(owner) { Scrolls(owner) } else { Used }
+        Scroller(id) => Scrolls(id)
+        Plain => Plain
       }
-      // A finger that only touches has not chosen yet.
-      guard ev.dx != 0.0 || ev.dy != 0.0 else { return Open }
-      let zooms = (mods & (@engine.mod_ctrl | self.primary_mod)) != 0U
-      for id in self.drop_path(ev.x, ev.y) {
-        if ask(id, ev) {
-          owner = id
-          return Used
-        }
-        let (mx, my) = scene.scroll_limits(id)
-        // What only scrolls the other way does not want it.
-        let far = if ev.dx.abs() > ev.dy.abs() { mx } else { my }
-        if !zooms && far > 0.0 {
-          owner = id
-          return Scrolls(id)
-        }
+      // A click of a wheel is a gesture of its own.
+      if ev.momentum is Ended ||
+        ev.phase is Cancelled ||
+        (unmarked && !ev.precise) {
+        owner.val = Nobody
+        self.drop_idle_wheel()
       }
-      Open
+      route
     },
   }
 }

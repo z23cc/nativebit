@@ -200,6 +200,70 @@ export async function checkRender(scale) {
   compareFrame("large damage", "full", [[2, 0, 2]], [fixed, quad(0, 0, 84, 68, blue)],
     { width: 100, height: 76, clear: red });
 
+  // A write to one of the app's surfaces repaints its box, under what lies over it, and no more.
+  const pictureCanvas = document.createElement("canvas");
+  const pictureDamage = inspectFrames(pictureCanvas).damage;
+  const picture = createRenderer(pictureCanvas, createShaper()), pictures = picture.imports;
+  const pictureGen = pictures.surface_device(), pictureId = pictures.surface_create(2, 2);
+  const paintPicture = (port, color) => check(port.surface_upload(pictureId, pictureGen, 0, 0, 2, 2,
+    pack(new Uint32Array(4).fill(color))) === 1, "surface upload");
+  const pictureBase = encodeFrame([drawFixed, [2, 1, 1], [2, 2, 1]],
+    [fixed, quad(8, 8, 32, 32, 0, 10), overlay], { width: 96, height: 72 });
+  const pictureFrame = (id, kind, label) => {
+    const ext = encodeExtensions([[1, 3, id, pictureGen, 65535, 0]], 1, 4);
+    check(submit(picture, pictureBase, ext) === 0, label + ": submit failed");
+    check(pictureDamage.last.kind === kind, `${label}: ${JSON.stringify(pictureDamage.last)}`);
+    return ext;
+  };
+  paintPicture(pictures, 0xffff0000);
+  pictureFrame(pictureId, "full", "first picture");
+  pictureFrame(pictureId, "unchanged", "same picture");
+  const firstPicture = read(pictureCanvas);
+  paintPicture(pictures, 0xff00ff00);
+  const pictureExt = pictureFrame(pictureId, "partial", "next picture");
+  const drawn = pictureDamage.last.rect;
+  check(drawn.x === 8 * scale - 1 && drawn.y === drawn.x && drawn.w === 32 * scale + 2 &&
+    drawn.h === drawn.w, "wrong picture damage bounds");
+  check(picture.surfaceRect === null, "an app surface was named as the page's");
+  const freshCanvas = document.createElement("canvas"), fresh = createRenderer(freshCanvas, createShaper());
+  check(fresh.imports.surface_create(2, 2) === pictureId, "surface numbering");
+  paintPicture(fresh.imports, 0xff00ff00);
+  check(submit(fresh, pictureBase, pictureExt) === 0 && samePixels(read(pictureCanvas), read(freshCanvas)) &&
+    !samePixels(read(pictureCanvas), firstPicture), "partial picture differs from full render");
+  pictures.surface_release(pictureId, pictureGen);
+  pictureFrame(pictureId, "partial", "released picture");
+  picture.registerSurface(9, pictureGen, surface, 1);
+  pictureFrame(9, "full", "page surface");
+  pictureFrame(9, "full", "same page surface");
+  check(picture.surfaceRect?.w === 32, "the page's surface was not named");
+  // A tile goes over the box again and again from its top left, pixel for pixel: behind hard edges,
+  // round ones and an opacity, and where a small damage redraws part of it.
+  const tiles = [blue, 0xff00ff00, 0xff7f3311, 0xff010203, red, 0], tileId = pictures.surface_create(3, 2);
+  check(pictures.surface_upload(tileId, pictureGen, 0, 0, 3, 2, pack(new Uint32Array(tiles))) === 1, "tile upload");
+  // surface_upload takes BGRA.
+  const swap = c => (c & 0xff00ff00 | c >>> 16 & 255 | (c & 255) << 16) >>> 0;
+  for (const [radius, alpha, bg] of [[0, 65535, 0xff336699], [10, 65535, 0xff336699], [0, 32768, 0]]) {
+    const ext = encodeExtensions([[0, 3, tileId, pictureGen, alpha, 2]], 1, 36);
+    for (const over of [red, blue]) {
+      const base = encodeFrame([[2, 0, 1], [2, 1, 1]], [quad(8, 4, 41, 33, bg, radius), quad(20, 12, 4, 4, over)],
+        { width: 64, height: 48 });
+      check(submit(picture, base, ext) === 0, "tile submit");
+    }
+    check(pictureDamage.last.kind === "partial", "a tile was redrawn for the box over it");
+    const shownPixels = new Uint32Array(read(pictureCanvas).buffer);
+    let wrong = 0;
+    for (let y = 12 * scale; y < 30 * scale; ++y) for (let x = 24 * scale; x < 40 * scale; ++x) {
+      const color = swap(tiles[(y - 4 * scale) % 2 * 3 + (x - 8 * scale) % 3]);
+      const got = shownPixels[y * pictureCanvas.width + x];
+      wrong += alpha === 65535 ? got !== (color || bg) : (got >>> 24) !== (color ? 128 : 0);
+    }
+    check(!wrong, `${wrong} wrong pixels of a tile, radius ${radius}, opacity ${alpha}`);
+  }
+  check(submit(picture, encodeFrame([[2, 0, 1]], [quad(0, 0, 8, 8, 0)]),
+    encodeExtensions([[0, 3, tileId, pictureGen, 65535, 2]], 1, 4)) !== 0, "a tile without its bit");
+  // A browser with a coarse clock can call every one of these frames free.
+  check(pictures.frame_cost() >= 0, "no cost of a frame");
+
   const fillCanvas = document.createElement("canvas");
   const fillFrames = inspectFrames(fillCanvas);
   const painter = createRenderer(fillCanvas, createShaper());

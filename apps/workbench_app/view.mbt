@@ -1268,6 +1268,7 @@ fn Workbench::build_surface_pane(
       match s.surface_fit.get() {
         TopLeft1to1 => "Fit: 1:1"
         Stretch => "Fit: Stretch"
+        Tile => "Fit: Tile"
       }
     },
     () => s.surface_fit.get() is Stretch,
@@ -1275,7 +1276,7 @@ fn Workbench::build_surface_pane(
       s.surface_fit.update(f => {
         match f {
           TopLeft1to1 => Stretch
-          Stretch => TopLeft1to1
+          Stretch | Tile => TopLeft1to1
         }
       })
     },

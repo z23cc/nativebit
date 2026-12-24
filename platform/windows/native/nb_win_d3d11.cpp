@@ -454,6 +454,8 @@ float4 ps_surface(Varying input) : SV_Target {
     } else {
       uv = local / q.tex_size;
     }
+  } else if ((q.mode & 2u) != 0u) {
+    uv = frac(local / q.tex_size);
   }
   float4 result = float4(0.0, 0.0, 0.0, 0.0);
   if (clip_out) {
@@ -715,8 +717,12 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
       const bool icon = entry.kind == NB_EXT_ICON_QUAD;
       caps |= icon ? NB_CAP_R8_ICON_ATLAS : NB_CAP_OFFSCREEN_SURFACE;
       if (cmd.tag != NB_CMD_DRAW_QUAD_RANGE || cmd.w2 != 1 || entry.p[0] == 0 ||
-          (entry.p[2] >> 16) != 0 || (!icon && (entry.p[1] == 0 || (entry.p[3] & ~0x101U) != 0))) {
+          (entry.p[2] >> 16) != 0 ||
+          (!icon && (entry.p[1] == 0 || (entry.p[3] & ~0x100U) > NB_SURFACE_FIT_TILE))) {
         return NB_SUBMIT_RETRY;
+      }
+      if (!icon && (entry.p[3] & 0xFFU) == NB_SURFACE_FIT_TILE) {
+        caps |= NB_CAP_SURFACE_TILE;
       }
       const auto q = record<NbQuad>(packet.quads, cmd.w1);
       if (q.w <= 0.0f || q.h <= 0.0f ||

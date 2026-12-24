@@ -149,7 +149,7 @@
    - `host_cap_offscreen_surface = 1U << 2`（`4U`），`host_cap_all = 0x7U`；`ext_node_count` 计入表面节点。
    - **C / MoonBit 100% 双射校验**：
      - 仅含 `SurfaceQuad`（无 `IconQuad`）的帧**必须 `icon_epoch == 0U`**；
-     - `p0 = surface_id (> 0)`、`p1 = surface_gen (> 0)`、`p2 = opacity_u16 ((p2 >> 16) == 0U)`、`p3 = fit | (straight_alpha << 8)` 严查 **`p3 ∈ {0U, 1U, 256U, 257U}`**（即 `(p3 & ~0x101U) == 0U`）、`p4..p9 == 0U`，任一非法即报 `InvalidEntryPayload` / `NB_SUBMIT_RETRY`。
+     - `p0 = surface_id (> 0)`、`p1 = surface_gen (> 0)`、`p2 = opacity_u16 ((p2 >> 16) == 0U)`、`p3 = fit | (straight_alpha << 8)` 严查 **`p3 ∈ {0U, 1U, 256U, 257U}`**（即 `(p3 & ~0x101U) == 0U`；P37 起 fit 可以是 `2`，重复铺满，须同时带能力位 `32`）、`p4..p9 == 0U`，任一非法即报 `InvalidEntryPayload` / `NB_SUBMIT_RETRY`。
    - **单一缓存能力真源**：原生 `NbAppContext` 在管线构建期由核心 PSO（`quadPSO`/`glyphPSO`/samplers）与逐项可选 PSO（`iconPSO`/`surfacePSO`）一次性计算并缓存唯一 `supportedCaps`，供 `nb_host_app_caps`、`nb_window_macos.m` preflight、`nb_metal_renderer.m` 与离屏目标共用；仅 `surfacePSO` 构建失败绝不拖垮基础窗口创建或制造 preflight/render 分叉；同步将 `nb_metal_renderer.m:1357-1367` 的 `DrawQuadRange` 游标推进通用化以适配 `kind = 2 | 3`（覆盖 `icon → surface → icon` 与空裁剪场景）。
    - **Fit 与色彩契约**：`TopLeft1to1` 在物理像素空间取源纹理与目标矩形交集（未覆盖区回退基础占位背景，UV 按源像素精确映射；非恒等缩放变换下回退线性采样）；预乘源须线性预乘后再 sRGB 编码，`p2` 不透明度仅应用一次且独立于占位背景 Alpha。
    - **工具链同步**：`nbfp_to_svg_ext` 输出确定性 `<rect data-surface-id=... data-surface-gen=... data-fit=... data-opacity=.../>`；`audit_scene_ext` 与 `InspectorNode.has_surface` 同步覆盖；穷举更新 `SidecarEntry` 匹配点。

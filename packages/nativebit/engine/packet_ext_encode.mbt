@@ -304,7 +304,8 @@ fn Scene::encode_node_ext(
           shadow_offset_y: 0.0,
           shadow_offset_x: 0.0,
         }
-        let cap_surface_on = (effective_caps & host_cap_offscreen_surface) != 0U
+        let need = spec.fit.caps()
+        let cap_surface_on = (effective_caps & need) == need
         if cap_surface_on && spec.surface.is_valid() {
           let ord = enc.push_surface_quad(squad, eff_opacity)
           if ord >= 0 {

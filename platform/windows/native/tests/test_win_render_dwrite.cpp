@@ -644,6 +644,39 @@ void test_surface(int64_t app, int64_t target, uint32_t (&ref)[2]) {
   CHECK(nb_host_surface_debug_state(app, ref[0], ref[1], after) == 1 && after[0] != before[0]);
 }
 
+// A tile goes over the box again and again from its top left, pixel for pixel.
+void test_surface_tile(int64_t app, int64_t target) {
+  uint32_t ref[2]{};
+  CHECK(nb_host_surface_create(app, 3, 2, NB_SURFACE_STORAGE_SHARED, ref) == 1);
+  constexpr uint32_t colors[] = {rgba(10, 200, 30),  rgba(250, 0, 90), rgba(0, 0, 255),
+                                 rgba(77, 140, 210), rgba(33, 66, 99), rgba(255, 255, 255)};
+  std::array<uint8_t, 24> bgra{};
+  for (size_t i = 0; i < 6; ++i) {
+    for (size_t c = 0; c < 4; ++c) {
+      bgra[4 * i + c] = static_cast<uint8_t>(colors[i] >> (c == 3 ? 24 : 16 - 8 * c));
+    }
+  }
+  CHECK(nb_host_surface_upload_bgra8(app, ref[0], ref[1], bgra.data(), 24, 3, 2, 12) == 1);
+  const auto bytes = base_packet(0, {draw_quads(0)}, {quad(16, 11, 17, 9, 0)});
+  const auto side = [&](uint32_t fit, uint32_t caps) {
+    const NbSidecarEntry draw{0, NB_EXT_SURFACE_QUAD, {ref[0], ref[1], 65535, 0x100U | fit}};
+    return sidecar(caps, 0, {draw});
+  };
+  constexpr uint32_t caps = NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE;
+  CHECK(submit(target, bytes, side(NB_SURFACE_FIT_TILE, caps)) == NB_SUBMIT_ACCEPTED);
+  for (int y = 11; y < 20; ++y) {
+    for (int x = 16; x < 33; ++x) {
+      pixel(target, x, y, colors[(y - 11) % 2 * 3 + (x - 16) % 3]);
+    }
+  }
+  pixel(target, 33, 15, 0);
+  CHECK(submit(target, bytes, side(NB_SURFACE_FIT_TILE, NB_CAP_OFFSCREEN_SURFACE)) ==
+        NB_SUBMIT_RETRY);
+  CHECK(submit(target, bytes, side(NB_SURFACE_FIT_STRETCH, caps)) == NB_SUBMIT_RETRY);
+  CHECK(submit(target, bytes, side(3, caps)) == NB_SUBMIT_RETRY);
+  nb_host_surface_destroy(app, ref[0], ref[1]);
+}
+
 void test_upload_pixels(int64_t app, int64_t target) {
   uint32_t ref[2]{};
   CHECK(nb_host_surface_create(app, 2, 1, NB_SURFACE_STORAGE_SHARED, ref) == 1);
@@ -1514,6 +1547,7 @@ int main() {
   test_icon(app, target);
   uint32_t surface[2]{};
   test_surface(app, target, surface);
+  test_surface_tile(app, target);
   test_upload_pixels(app, target);
   test_dwrite(app, target);
   test_zoom(app, target);

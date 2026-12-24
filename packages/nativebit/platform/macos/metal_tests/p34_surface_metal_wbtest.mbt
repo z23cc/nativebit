@@ -88,7 +88,9 @@ test "p34_metal_kind3_bijective_validation_parity" {
     (32 + 8, 0U), // surface_id = 0 -> Retry
     (32 + 12, 0U), // surface_gen = 0 -> Retry
     (32 + 16, 0x10000U), // p2 high bits -> Retry
-    (32 + 20, 2U), // invalid fit -> Retry
+    (32 + 20, 2U), // a repeat that required_caps does not name -> Retry
+    (12, 36U), // the bit of a repeat without one -> Retry
+    (32 + 20, 3U), // invalid fit -> Retry
     (32 + 20, 0x200U), // invalid reserved flag bit -> Retry
     (32 + 24, 1U), // p4 != 0 -> Retry
     (32 + 44, 1U), // p9 != 0 -> Retry
@@ -110,6 +112,73 @@ test "p34_metal_kind3_bijective_validation_parity" {
 
   target.destroy()
   app.destroy()
+}
+
+///|
+test "Metal repeats a tile from the top left, pixel for pixel and over the background" {
+  let app = @macos_host.AppContext::new()
+  defer app.destroy()
+  let surfaces = @macos_host.MacosSurfacePort::new(app)
+  let target = @macos_host.OffscreenTarget::new(app, 64, 48)
+  defer target.destroy()
+  // 5 x 3, no two alike, and the last one clear.
+  let tile = FixedArray::makei(5 * 3 * 4, i => {
+    let n = i / 4
+    if n == 14 {
+      b'\x00'
+    } else {
+      [(17 * n).to_byte(), (250 - 9 * n).to_byte(), (40 + n).to_byte(), b'\xFF'][i %
+      4]
+    }
+  })
+  let s = surfaces.create(5, 3, storage=Shared)
+  assert_true(surfaces.upload_bgra8(s, tile, 5, 3, 20))
+  let enc = @engine.PacketEncoder::new(1U, 64, 48, 1, @nb.Color::rgb(0, 0, 0))
+  let side = @engine.SidecarEncoder::new(1U, 0U)
+  let ord = enc.push_surface_quad(
+    {
+      x: 7,
+      y: 4,
+      w: 42,
+      h: 38,
+      r_tl: 0,
+      r_tr: 0,
+      r_br: 0,
+      r_bl: 0,
+      fill: @nb.Color::rgb(9, 80, 200),
+      border: @nb.Color::transparent(),
+      border_width: 0,
+      shadow_blur: 0,
+      shadow: @nb.Color::transparent(),
+      shadow_offset_y: 0,
+      shadow_offset_x: 0,
+    },
+    1,
+  )
+  side.push_surface_quad(
+    ord.reinterpret_as_uint(),
+    s.id,
+    s.gen,
+    65535U,
+    Tile,
+    straight_alpha=true,
+  )
+  assert_eq(target.submit_packet_ext(enc.finish(), side.finish()), Accepted)
+  for y in 0..<48 {
+    for x in 0..<64 {
+      let want = if x < 7 || y < 4 || x >= 49 || y >= 42 {
+        (0, 0, 0, 255)
+      } else {
+        let n = (y - 4) % 3 * 5 + (x - 7) % 5
+        if n == 14 {
+          (9, 80, 200, 255)
+        } else {
+          (40 + n, 250 - 9 * n, 17 * n, 255)
+        }
+      }
+      assert_eq(p34_unpack_rgba(target.read_pixel(x, y)), want)
+    }
+  }
 }
 
 ///|

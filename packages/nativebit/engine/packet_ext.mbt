@@ -14,7 +14,11 @@ pub let host_cap_r8_icon_atlas : UInt32 = 2U
 pub let host_cap_offscreen_surface : UInt32 = 4U
 
 ///|
-pub let host_cap_all : UInt32 = 287U
+/// `SurfaceFit::Tile`. Never set without `host_cap_offscreen_surface`.
+pub let host_cap_surface_tile : UInt32 = 32U
+
+///|
+pub let host_cap_all : UInt32 = 319U
 
 ///|
 /// Little-endian `"NBEX"` magic (`0x5845424EU`).
@@ -67,7 +71,7 @@ pub(all) enum SidecarEntry {
     UInt32, // surface_gen (> 0)
     UInt32, // opacity_u16 (0..65535)
     UInt32,
-  ) // p3: fit (0=Stretch, 1=TopLeft1to1) | (straight_alpha << 8)
+  ) // p3: fit (0=Stretch, 1=TopLeft1to1, 2=Tile) | (straight_alpha << 8)
   FillQuad(
     UInt32, // cmd_ordinal -> NB_CMD_DRAW_QUAD_RANGE(first, 1)
     FillShape,
@@ -248,7 +252,7 @@ pub fn SidecarEncoder::push_surface_quad(
   fit : SurfaceFit,
   straight_alpha~ : Bool = false,
 ) -> Unit {
-  self.req_caps = self.req_caps | host_cap_offscreen_surface
+  self.req_caps = self.req_caps | fit.caps()
   let op = opacity_u16 & 0xFFFFU
   let flags = fit.to_wire() | (if straight_alpha { 0x100U } else { 0U })
   self.entries.push(
@@ -685,7 +689,6 @@ pub fn decode_sidecar_ext(
       ci = ord_i + 1
       entries.push(IconQuad(ord, icon_id, tint, op_word))
     } else if kind == ext_kind_surface_quad {
-      seen_caps = seen_caps | host_cap_offscreen_surface
       match base.cmds[ord_i] {
         DrawQuadRange(first, count) if count == 1U => {
           let q = base.quads[first.reinterpret_as_int()]
@@ -702,9 +705,13 @@ pub fn decode_sidecar_ext(
       if surface_id == 0U ||
         surface_gen == 0U ||
         op_word >> 16 != 0U ||
-        (flags_word & 0x101U.lnot()) != 0U {
+        flags_word >> 9 != 0U {
         raise InvalidEntryPayload(ei)
       }
+      guard SurfaceFit::from_wire(flags_word & 0xFFU) is Some(fit) else {
+        raise InvalidEntryPayload(ei)
+      }
+      seen_caps = seen_caps | fit.caps()
       for pi = 4; pi < 10; pi = pi + 1 {
         if pkt_read_u32_le(sidecar_bytes, off + 8 + pi * 4) != 0U {
           raise InvalidEntryPayload(ei)

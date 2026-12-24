@@ -93,7 +93,7 @@ export function decodeFrame(bytes) {
 
 // The capability an entry of each kind needs. Bits 16 to 128 and kinds 5 and 6 are other paint.
 const kindCaps = { 1: 1, 2: 2, 3: 4, 4: 8, 7: 256 };
-const knownCaps = 287;
+const knownCaps = 319;
 
 export function decodeExt(bytes) {
   const { u, f, short } = reader(bytes, 0x5845424e, 32);
@@ -141,7 +141,9 @@ export function decodeExt(bytes) {
       check(floats.slice(0,8).every(Number.isFinite) && floats[2] > 0 && floats[3] > 0 &&
         radii.every(v => v >= 0) && radii.some(v => v > 0) && !p[8] && !p[9], "invalid rounded clip");
     }
-    else check(p[0] && (kind !== 3 || (p[1] && !(p[3] & ~0x101))) && p[2] <= 65535 && p.slice(kind === 2 ? 3 : 4).every(v => !v), "invalid extension payload");
+    // Fit 2 repeats the surface.
+    else if (kind === 3 && (p[3] & 255) === 2) observed |= 32;
+    if (kind !== 1) check(p[0] && (kind !== 3 || (p[1] && (p[3] & ~0x100) >>> 0 <= 2)) && p[2] <= 65535 && p.slice(kind === 2 ? 3 : 4).every(v => !v), "invalid extension payload");
     entries.push({ ordinal, kind, p, f:floats });
   }
   check(nextStop === stopCount, "unused colour stops", 4);

@@ -159,6 +159,8 @@ pub let host_cap_rounded_clip : UInt32
 
 pub let host_cap_strokes : UInt32
 
+pub let host_cap_surface_tile : UInt32
+
 pub fn icon_source_key(IconSource) -> String
 
 pub let image_max_pixels : Int64
@@ -1797,6 +1799,7 @@ pub(all) enum SubmitResult {
 pub(all) enum SurfaceFit {
   Stretch
   TopLeft1to1
+  Tile
 }
 pub fn SurfaceFit::from_wire(UInt32) -> Self?
 pub fn SurfaceFit::to_wire(Self) -> UInt32

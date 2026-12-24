@@ -16,6 +16,59 @@ fn p34_clone_bytes(src : FixedArray[Byte]) -> FixedArray[Byte] {
 }
 
 ///|
+test "a tile needs a bit of its own, and a host without it gets the background" {
+  let layout = @engine.LayoutStyle::default().with_w(Pt(80)).with_h(Pt(60))
+  let blue = @nb.Color::rgb(0, 0, 255)
+  let scene = @engine.Scene::new()
+  let node = scene.create_box(1UL, layout, paint={
+    ..@engine.PaintStyle::default(),
+    bg: blue,
+  })
+  scene.set_root_node(node) |> ignore
+  let surface = @engine.SurfaceRef::{ id: 7U, gen: 3U, }
+  scene.set_node_surface(
+    node,
+    Some({ surface, fit: Tile, straight_alpha: true, }),
+  )
+  |> ignore
+  scene.layout(80, 60, @engine.DeterministicMetricsShaper::new())
+  scene.evaluate_springs_and_xforms(0UL) |> ignore
+  let both = @engine.host_cap_offscreen_surface | @engine.host_cap_surface_tile
+  for caps in [@engine.host_cap_all, both, 31U, @engine.host_cap_surface_tile] {
+    let known = (caps & both) == both
+    let (base, side, need) = scene.encode_ext(
+      80,
+      60,
+      1,
+      @nb.Color::rgb(0, 0, 0),
+      caps,
+    )
+    assert_eq(need, if known { both } else { 0U })
+    let (packet, ext) = @engine.decode_sidecar_ext(base, side, caps)
+    assert_true(packet.quads.iter().any(q => q.fill == blue))
+    guard known else {
+      assert_true(ext is None)
+      continue
+    }
+    assert_true(
+      ext.unwrap().entries is [SurfaceQuad(_, 7U, 3U, 65535U, 0x102U)],
+    )
+    // The flag and the bit go together.
+    for (at, word) in [(12, both & 4U), (32 + 20, 0x100U), (32 + 20, 0x103U)] {
+      let bad = side.copy()
+      bad.unsafe_write_uint32_le(at, word)
+      let result = try {
+        @engine.decode_sidecar_ext(base, bad, caps) |> ignore
+        @engine.SubmitResult::Accepted
+      } catch {
+        e => e.to_submit_result()
+      }
+      assert_eq(result, Retry)
+    }
+  }
+}
+
+///|
 test "p34_push_surface_quad_transparent_not_culled_and_kind3_validation" {
   // 1. PacketEncoder::push_surface_quad MUST NOT cull transparent placeholder bg,
   //    while culling empty_clip_depth > 0, w/h <= 0, and opacity <= 0.
@@ -124,7 +177,7 @@ test "p34_push_surface_quad_transparent_not_culled_and_kind3_validation" {
     (32 + 8, 0U), // surface_id = 0
     (32 + 12, 0U), // surface_gen = 0
     (32 + 16, 0x10000U), // opacity_u16 high bits non-zero
-    (32 + 20, 2U), // invalid fit enum
+    (32 + 20, 3U), // invalid fit enum
     (32 + 20, 0x200U), // invalid p3 reserved bit
     (32 + 24, 1U), // p4 non-zero
     (32 + 44, 1U), // p9 non-zero

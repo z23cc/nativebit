@@ -652,6 +652,7 @@ def main() -> int:
         ("NB_CAP_OFFSCREEN_SURFACE", "host_cap_offscreen_surface"),
         ("NB_CAP_BOX_FILL", "host_cap_box_fill"),
         ("NB_CAP_INK_FILL", "host_cap_ink_fill"),
+        ("NB_CAP_SURFACE_TILE", "host_cap_surface_tile"),
         ("NB_CAP_STROKES", "host_cap_strokes"),
         # NBEX entry kinds and box fills
         ("NB_EXT_ROUNDED_CLIP", "ext_kind_rounded_clip"),

@@ -34,10 +34,11 @@
 #define NB_CAP_OFFSCREEN_SURFACE (1U << 2)
 #define NB_CAP_BOX_FILL (1U << 3)
 #define NB_CAP_INK_FILL (1U << 4) // NB_EXT_FILL_QUAD on borders and text
+#define NB_CAP_SURFACE_TILE (1U << 5) // NB_SURFACE_FIT_TILE in an NB_EXT_SURFACE_QUAD
 #define NB_CAP_STROKES (1U << 8)
 #define NB_CAP_ALL                                                                        \
   (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BOX_FILL | \
-   NB_CAP_INK_FILL | NB_CAP_STROKES)
+   NB_CAP_INK_FILL | NB_CAP_SURFACE_TILE | NB_CAP_STROKES)
 #define NB_EXT_ROUNDED_CLIP 1U
 #define NB_EXT_ICON_QUAD 2U
 #define NB_EXT_SURFACE_QUAD 3U
@@ -57,6 +58,10 @@
 #define NB_STROKE_JOINS_END 2U
 #define NB_STROKE_ROUND_ENDS 4U // alone: a solid stroke of one width with round ends
 #define NB_MAX_ROUNDED_CLIP_DEPTH 8
+// The low byte of p3 in an NB_EXT_SURFACE_QUAD; bit 8 above it says straight alpha.
+#define NB_SURFACE_FIT_STRETCH 0U
+#define NB_SURFACE_FIT_TOP_LEFT 1U
+#define NB_SURFACE_FIT_TILE 2U
 #define NB_SURFACE_STORAGE_SHARED 0U
 #define NB_SURFACE_STORAGE_PRIVATE 1U
 

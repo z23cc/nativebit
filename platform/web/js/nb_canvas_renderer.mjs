@@ -258,7 +258,7 @@ function shapeBounds(command, shape) {
 
 // Flatten ranges so moving a quad between batches doesn't invalidate its
 // neighbours. Keep only scalar paint inputs, never live shaper resources.
-function paintList(frame, entries, shaper) {
+function paintList(frame, entries, shaper, surfaceFor) {
   if (frame.commands.length + frame.quads.length > 16384) return null;
   // A fill counts by its numbers and stops: where its stops lie in the packet depends on the
   // fills before it.
@@ -279,12 +279,17 @@ function paintList(frame, entries, shaper) {
       if (!box) return null;
       items.push({ box, clip, values: entry ? [...words, ...flat(entry.fill)] : words.slice() });
     } else {
-      if (entry?.kind === surfaceQuad) return null;
+      let paint = entry?.fill ? flat(entry.fill) : !entry || entry.strokes ? [] : entry.p;
+      if (entry?.kind === surfaceQuad) {
+        // A page may draw on its own surfaces at any time; every write to one of the app's counts.
+        const surface = surfaceFor(paint[0], paint[1]);
+        if (surface && !surface.owned) return null;
+        paint = [...paint, surface?.rev];
+      }
       for (let j = words[1]; j < words[1] + words[2]; ++j) {
         const q = frame.quads[j];
         if (q.shadow >>> 24) return null;
-        const values = [tag, q.x, q.y, q.w, q.h, ...q.radii, q.fill, q.border, q.borderWidth];
-        if (entry && !entry.strokes) values.push(...(entry.fill ? flat(entry.fill) : entry.p));
+        const values = [tag, q.x, q.y, q.w, q.h, ...q.radii, q.fill, q.border, q.borderWidth, ...paint];
         items.push({ box: { x: q.x, y: q.y, w: q.w, h: q.h }, clip, values, strokes: entry?.strokes });
       }
     }
@@ -379,6 +384,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
   const timings = new Float64Array(120);
   let timingIndex = 0;
   let timingCount = 0;
+  let frameCost = 0;
 
   function makeScratch() {
     maskAtlas = createAtlas(2);
@@ -643,6 +649,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     ctx.globalAlpha = 1;
   }
 
+  // Whether it showed a surface of the page's own.
   function paintSurface(q, entry) {
     const [id, gen, alpha, fit] = entry.p;
     const surface = surfaceFor(id, gen);
@@ -658,15 +665,25 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       surface.prepare = null;
     }
     const { x, y, w, h, fill } = q;
-    const stretch = (fit & 1) === 0;
-    const width = stretch ? w : Math.min(w, source.width);
-    const height = stretch ? h : Math.min(h, source.height);
-    const srcWidth = stretch ? source.width : width;
-    const srcHeight = stretch ? source.height : height;
+    const topLeft = (fit & 255) === 1, tile = (fit & 255) === 2;
+    const width = topLeft ? Math.min(w, source.width) : w;
+    const height = topLeft ? Math.min(h, source.height) : h;
+    const srcWidth = topLeft ? width : source.width;
+    const srcHeight = topLeft ? height : source.height;
     const opacity = alpha / 65535;
+    const paint = (target, left, top) => {
+      if (!tile) return target.drawImage(source, 0, 0, srcWidth, srcHeight, left, top, width, height);
+      target.save();
+      target.translate(left, top);
+      target.fillStyle = target.createPattern(source, "repeat");
+      target.fillRect(0, 0, w, h);
+      target.restore();
+    };
     ctx.save();
     ctx.clip(pathFor(x, y, w, h, q.radii));
-    if (fill >>> 24) {
+    // With hard edges and no opacity, one layer over the other is what the two make together.
+    const layered = opacity === 1 && !q.radii.some(Boolean);
+    if (fill >>> 24 && !layered) {
       ctx.fillStyle = cssColor(fill);
       if (width < w) ctx.fillRect(x + width, y, w - width, h);
       if (height < h) ctx.fillRect(x, y + height, width, h - height);
@@ -681,16 +698,20 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
         surfaceCtx.clearRect(0, 0, backingW, backingH);
         surfaceCtx.fillStyle = cssColor(fill, Math.min(1, (fill >>> 24) / 255 / opacity));
         surfaceCtx.fillRect(0, 0, backingW, backingH);
-        surfaceCtx.drawImage(source, 0, 0, srcWidth, srcHeight, x - l, y - t, width, height);
+        paint(surfaceCtx, x - l, y - t);
         ctx.globalAlpha = opacity;
         ctx.drawImage(surfaceScratch, l, t);
       }
     } else {
+      if (fill >>> 24) {
+        ctx.fillStyle = cssColor(fill);
+        ctx.fillRect(x, y, w, h);
+      }
       ctx.globalAlpha = opacity;
-      ctx.drawImage(source, 0, 0, srcWidth, srcHeight, x, y, width, height);
+      paint(ctx, x, y);
     }
     ctx.restore();
-    return true;
+    return !surface.owned;
   }
 
   function validateExtensions(frame, ext) {
@@ -787,7 +808,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
           const [id, color, alpha] = entry.p;
           if (visible()) paintIcon(id, color, alpha / 65535, q);
         } else if (entry?.kind === surfaceQuad) {
-          if (paintSurface(q, entry) && surfaceRect === null) {
+          if (visible() && paintSurface(q, entry) && surfaceRect === null) {
             surfaceRect = Object.freeze({ x: q.x / scale, y: q.y / scale, w: q.w / scale, h: q.h / scale });
           }
         } else if (entry?.strokes) {
@@ -824,7 +845,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
 
     const { width, height, scale, clear } = frame;
     const entries = ext?.entries ?? [];
-    const items = paintList(frame, entries, shaper);
+    const items = paintList(frame, entries, shaper, surfaceFor);
     const next = { width, height, scale, clear, epoch: shaper.epoch, items };
     const intact = canvasOwners.get(canvas) === owner && canvas.width === width && canvas.height === height;
     const plan = planDamage(intact ? previousPaint : null, next);
@@ -876,7 +897,9 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       icons.delete(id);
       releasedIcons.delete(id);
     }
-    timings[timingIndex] = performance.now() - start;
+    const cost = performance.now() - start;
+    frameCost += (cost - frameCost) / 5;
+    timings[timingIndex] = cost;
     timingIndex = (timingIndex + 1) % timings.length;
     timingCount = Math.min(timingCount + 1, timings.length);
     return accepted;
@@ -911,6 +934,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       surface_upload,
       surface_release,
       surface_device: () => surfaceDevice,
+      frame_cost: () => frameCost,
       submit_frame_ext,
     },
     registerSurface,

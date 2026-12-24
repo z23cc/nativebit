@@ -579,6 +579,13 @@ function testExtensions() {
   assert.deepEqual(Array.from(entries[1].p.slice(0, 3)), [99, 0xff3f2f1f, 0x9800]);
   assert.deepEqual(Array.from(entries[2].p.slice(0, 4)), [23, 51, 0x9801, 1]);
   assert.throws(() => decodeExt(bytes.subarray(0, -1)), RangeError);
+  // A repeated surface and its bit go together.
+  for (const [caps, fit, ok] of [[39, 0x102, true], [39, 2, true], [7, 2, false], [39, 1, false], [39, 3, false], [39, 0x202, false]]) {
+    u32(12, caps);
+    u32(surface + 20, fit);
+    if (ok) assert.equal(decodeExt(bytes).entries[2].p[3], fit);
+    else assert.throws(() => decodeExt(bytes), RangeError);
+  }
   u16(4, 2);
   assert.throws(() => decodeExt(bytes), { name: "RangeError", submitResult: 4 });
 }
@@ -648,7 +655,7 @@ function testBoxFill() {
   assert.equal(decodeExt(ink).entries[0].fill.onBorder, false);
   badWord(ink, 68, 2);
   badWord(ink, 12, 16, 2);
-  badWord(ink, 12, 56);
+  badWord(ink, 12, 88);
   new DataView(ink.buffer).setUint32(68, 1, true);
   assert.equal(decodeExt(ink).entries[0].fill.onBorder, true);
 

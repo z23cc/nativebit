@@ -521,7 +521,7 @@ struct NbSurfaceUniform {
   float2 tex_size;      // source texture width, height (physical px)
   uint fill_rgba;       // placeholder bg (already scaled by eff_opacity in base NbQuad)
   float opacity;        // p2 / 65535.0
-  uint fit;             // 0 = Stretch, 1 = TopLeft1to1
+  uint fit;             // 0 = Stretch, 1 = TopLeft1to1, 2 = Tile
   uint straight_alpha;  // 0 = premultiplied linear-sRGB, 1 = straight alpha sRGB
   uint pad0;
   uint pad1;
@@ -621,6 +621,8 @@ fragment float4 nb_surface_fragment(
       return float4(bg_lin * bg_a, bg_a);
     }
     uv = local / su.tex_size;
+  } else if (su.fit == 2u) {
+    uv = fract(local / su.tex_size);
   } else {
     uv = clamp(local / su.rect.zw, 0.0f, 1.0f);
   }
@@ -828,7 +830,7 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     sfdesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
     app.surfacePSO = [app.device newRenderPipelineStateWithDescriptor:sfdesc error:&err];
     if (app.surfacePSO != nil) {
-      caps |= NB_CAP_OFFSCREEN_SURFACE;
+      caps |= NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE;
     }
   }
 
@@ -1277,8 +1279,11 @@ static int32_t nb_validate_ext_packet(
         return NB_SUBMIT_RETRY;
       }
       if (ent.p[0] == 0U || ent.p[1] == 0U || (ent.p[2] >> 16) != 0U ||
-          (ent.p[3] & ~0x101U) != 0U) {
+          (ent.p[3] & ~0x100U) > NB_SURFACE_FIT_TILE) {
         return NB_SUBMIT_RETRY;
+      }
+      if ((ent.p[3] & 0xFFU) == NB_SURFACE_FIT_TILE) {
+        seen_caps |= NB_CAP_SURFACE_TILE;
       }
       for (int k = 4; k < 10; k++) {
         if (ent.p[k] != 0U) {

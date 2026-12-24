@@ -77,6 +77,11 @@ Entries made with `SignalWebEntry::with_surfaces` or `SignalWebExtEntry::with_su
   Replaces a rectangle with `w * h` premultiplied BGRA8 pixels, packed without row padding. JS converts them to straight RGBA for `putImageData`. The caller has checked the rectangle.
 - `host.surface_release(surface_id: UInt32, surface_gen: UInt32) -> Unit`
 - `host.device_scale() -> Double` reads `devicePixelRatio`, and `host.reduced_motion() -> Int32` whether `prefers-reduced-motion` asks for less.
+- `host.frame_cost() -> Double` is how many milliseconds the page lately took to draw a frame, averaged over about five. A canvas that moves by itself redraws less often when that is long.
+
+An `NB_EXT_SURFACE_QUAD` with fit `2` in the low byte of `p3` repeats the surface from the top left of the box, one of its pixels for one of the output. It needs capability bit `32` (`host_cap_surface_tile`, `NB_CAP_SURFACE_TILE`) next to `4`. A host without the bit is sent the background alone.
+
+A write to a surface the app created repaints the boxes that show it. A frame that shows a surface the page registered is repainted whole, because the page may draw on that at any time.
 
 `surface_resize` and `surface_upload` return `1` and move the revision, or return `0` when nothing was written. They and `surface_release` ignore surfaces the page registered.
 

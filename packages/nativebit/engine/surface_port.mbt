@@ -29,6 +29,19 @@ pub fn SurfaceRef::pack(self : SurfaceRef) -> UInt64 {
 pub(all) enum SurfaceFit {
   Stretch
   TopLeft1to1
+  /// The surface over and over from the top left, one of its pixels for one of the screen. A host
+  /// without `host_cap_surface_tile` shows the background alone.
+  Tile
+}
+
+///|
+/// What a host needs to draw a surface this way.
+fn SurfaceFit::caps(self : SurfaceFit) -> UInt32 {
+  if self is Tile {
+    host_cap_offscreen_surface | host_cap_surface_tile
+  } else {
+    host_cap_offscreen_surface
+  }
 }
 
 ///|
@@ -36,6 +49,7 @@ pub fn SurfaceFit::to_wire(self : SurfaceFit) -> UInt32 {
   match self {
     Stretch => 0U
     TopLeft1to1 => 1U
+    Tile => 2U
   }
 }
 
@@ -44,6 +58,7 @@ pub fn SurfaceFit::from_wire(code : UInt32) -> SurfaceFit? {
   match code {
     0U => Some(Stretch)
     1U => Some(TopLeft1to1)
+    2U => Some(Tile)
     _ => None
   }
 }

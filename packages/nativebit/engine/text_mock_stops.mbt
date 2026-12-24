@@ -140,7 +140,17 @@ fn mock_hit(
   let start = ln.utf16_start
   let end = start + ln.utf16_len
   guard !x.is_nan() && start < end else { return start }
-  let at = x.clamp(min=0, max=ln.width_pt)
+  // A wrapped line hangs trailing blanks outside its measured width.
+  let mut right = ln.width_pt
+  if x > right {
+    for i in start..<end {
+      let a = edges[2 * i]
+      if !a.is_nan() {
+        right = right.max(a).max(edges[2 * i + 1])
+      }
+    }
+  }
+  let at = x.clamp(min=0, max=right)
   let mut distance = 1.0e30F
   let mut nearest = start
   for i in start..<end {

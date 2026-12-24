@@ -73,3 +73,28 @@ test "the packed paragraph direction leaves family, wrap and automatic defaults 
     assert_eq(box.text[0].to_int() == 0x5D0, dir is Rtl)
   }
 }
+
+///|
+test "a hit beyond a wrapped line reaches the caret after its hanging space" {
+  let host = DeterministicMetricsShaper::new()
+  let style = { ..TextStyle::default(), font_size_pt: 10.0, wrap: true, }
+  for dir in [WritingDirection::Ltr, Rtl] {
+    let req = StyledText::new(
+      if dir is Ltr {
+        "ab cd"
+      } else {
+        "אב גד"
+      },
+      style,
+      18,
+      direction=dir,
+    )
+    let sp = TextLayoutPort::shape_styled(host, req)
+    let ln = sp.lines[0]
+    assert_eq(ln.utf16_len, 3)
+    let edge = host.caret_x_for_utf16(sp.shape_id, 0, 3).unwrap()
+    assert_eq(host.utf16_for_x(sp.shape_id, 0, edge), Some(3))
+    let outside = if dir is Ltr { 1.0F / 0.0F } else { -1.0F / 0.0F }
+    assert_eq(host.utf16_for_x(sp.shape_id, 0, outside), Some(3))
+  }
+}

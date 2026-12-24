@@ -79,6 +79,7 @@ struct Player {
   LONGLONG pts = -1, shown = -1;
   HRESULT tick = S_FALSE, transfer_result = S_FALSE;
   bool frame = false;
+  bool needs_tick = false;
   bool remote = false;
   ~Player() {
     if (events) {
@@ -176,7 +177,9 @@ extern "C" int32_t nb_video_changed(int64_t h, int32_t delay) {
   auto *v = video(h);
   std::lock_guard<std::mutex> guard(v->events->lock);
   v->events->waiting = delay < 0 ? nullptr : reinterpret_cast<NbWinAppContext *>(v->app);
-  return v->events->changed.load();
+  // MF may deliver only the preroll notification and wait for our next tick
+  // to finish a seek. With no data, sleep until the engine signals again.
+  return v->needs_tick || v->events->changed.load();
 }
 
 extern "C" int32_t nb_video_sample(int64_t h, double *out) {
@@ -199,10 +202,15 @@ extern "C" int32_t nb_video_sample(int64_t h, double *out) {
   // stream tick on SEEKED, and never treat a notification as a new picture.
   LONGLONG pts = -1;
   if (video_track && ready >= MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA) {
+    const bool seeking = v->in_flight && e->IsSeeking();
+#ifdef NB_VIDEO_TICK
+    NB_VIDEO_TICK();
+#endif
     v->tick = e->OnVideoStreamTick(&pts);
     if (v->tick == S_OK) {
       v->pts = pts;
-      v->frame = true;
+      // A preroll tick is not the target, even if SEEKED arrives before the next tick.
+      v->frame = !seeking || std::abs(double(pts) / 1e7 - v->seeking_to) < 0.001;
     }
   }
   if (v->in_flight) {
@@ -236,6 +244,8 @@ extern "C" int32_t nb_video_sample(int64_t h, double *out) {
       (v->shown >= 0 && video_track ? 2 : 0);
   out[6] = ready < MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA;
   if (out[6] && v->remote && e->GetNetworkState() == MF_MEDIA_ENGINE_NETWORK_LOADING) out[6] = 2;
+  v->needs_tick = v->in_flight && video_track && ready >= MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA &&
+      out[6] != 2;
   out[7] = e->IsEnded() != FALSE;
   return 0;
 }

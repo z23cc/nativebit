@@ -15,6 +15,8 @@ static void record_event(DWORD event) {
   if (trace.size() < 256) trace.push_back(event);
 }
 #define NB_VIDEO_TRACE record_event
+static int ticks;
+#define NB_VIDEO_TICK() (++ticks)
 #include "../nb_win_video.cpp"
 
 static void diagnose(int64_t player) {
@@ -50,6 +52,25 @@ static int64_t open_player(int64_t app, const wchar_t *path) {
   return nb_video_open(app, path, static_cast<int32_t>(std::wcslen(path)));
 }
 
+static void seek_to(int64_t player, int request, double seconds, double *out) {
+  ticks = 0;
+  nb_video_seek(player, request, seconds);
+  for (int i = 0; i < 1000; ++i) {
+    if (!i || nb_video_changed(player, 10000)) {
+      const int error = nb_video_sample(player, out);
+      if (error) diagnose(player);
+      CHECK(!error);
+      if (out[4] == request) break;
+    }
+    Sleep(10);
+  }
+  const bool ready = out[4] == request && (out[5] == 1 || (request == 2 && out[5] == 2)) &&
+      std::abs(out[2] - seconds) < 0.1;
+  if (!ready) diagnose(player);
+  CHECK(ready);
+  printf("WARP seek %d to %.1fs passed: %d ticks, pts=%lld\n", request, seconds, ticks, video(player)->pts);
+}
+
 static void decode(int64_t app) {
   constexpr auto clip = L"apps/catalog/sunrise.mp4";
   CHECK(GetFileAttributesW(clip) != INVALID_FILE_ATTRIBUTES);
@@ -65,18 +86,7 @@ static void decode(int64_t app) {
   for (int pass = 0; pass < 3; ++pass) {
     CHECK(player);
     nb_video_control(player, 0, 0.0, 1.0);
-    nb_video_seek(player, 1, 1.0);
-    for (int i = 0; i < 1000; ++i) {
-      if (i && !nb_video_changed(player, 10000)) { Sleep(10); continue; }
-      const int error = nb_video_sample(player, out);
-      if (error) diagnose(player);
-      CHECK(!error);
-      if (out[4] == 1 && out[5]) break;
-      Sleep(10);
-    }
-    const bool ready = out[4] == 1 && out[5] == 1 && std::abs(out[2] - 1.0) < 0.1;
-    if (!ready) diagnose(player);
-    CHECK(ready);
+    seek_to(player, 1, 1.0, out);
     CHECK(out[0] == 320 && out[1] == 180);
     uint32_t ref[2] = {};
     CHECK(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, ref));
@@ -85,14 +95,12 @@ static void decode(int64_t app) {
     CHECK(placed);
     CHECK(video_pixels(app, ref));
     // A repeat seek can refer to the existing picture, but cannot spin forever.
-    nb_video_seek(player, 2, 1.0);
-    for (int i = 0; i < 1000; ++i) {
-      CHECK(!nb_video_sample(player, out));
-      if (out[4] == 2) break;
-      Sleep(10);
-    }
-    if (out[4] != 2 || !out[5]) diagnose(player);
-    CHECK(out[4] == 2 && out[5]);
+    seek_to(player, 2, 1.0, out);
+    seek_to(player, 3, 0.0, out);
+    CHECK(nb_video_place(player, ref[0], ref[1]));
+    // At 0 s the sky here is at least 30 green levels darker than the sun at 1 s.
+    const int sky[][5] = {{130,94,247,208,169}};
+    CHECK(check_video_pixels(app, ref, sky, 1));
     if (pass < 2) {
       if (pass == 1) nb_video_control(player, 1, 0.0, 1.0);
       CHECK(nb_host_app_simulate_device_lost(app));

@@ -1,8 +1,8 @@
-import { startApp } from "./js/nb_web_host.mjs";
+import { startApp, pastePng } from "./js/nb_web_host.mjs";
 
 try {
   await startApp(document.querySelector("#app"), document.querySelector("#mirror"),
-    new URL("./web.wasm", import.meta.url), { debugGlobal: "__nbWebHost" });
+    new URL("./web.wasm", import.meta.url), { debugGlobal: "__nbWebHost", pastePng });
 } catch (error) {
   const output = document.querySelector("#failure");
   output.hidden = false;

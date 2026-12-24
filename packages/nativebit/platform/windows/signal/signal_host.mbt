@@ -113,6 +113,26 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn read_clip(_) 
 }
 
 ///|
+#borrow(out)
+extern "C" fn read_data(
+  out : FixedArray[Byte],
+  cap : Int32,
+  limit : Int32,
+) -> Int32 = "nb_host_clipboard_get_data"
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn read_clip_data(
+  _,
+) {
+  @clip_codec.read_data(
+    read_data,
+    @signal_core.MAX_CLIP_BYTES,
+    bytes => @signal_core.Png(bytes),
+    paths => @signal_core.Files(paths),
+  )
+}
+
+///|
 pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn ax_active(
   self,
 ) {

@@ -36,6 +36,24 @@ fn inputs_page(
       )
       ui.placeholder(sc, field, () => "Write a message…")
       ui.grow_lines(sc, field, min=2, max=4)
+      let hint = sc.signal("Paste a PNG or files to attach them.")
+      ui.driver.on_paste_data(field, data => {
+        hint.set(
+          match data {
+            Png(bytes) => "PNG · \{bytes.length()} bytes"
+            Files(paths) => "Files · \{paths.length()}"
+          },
+        )
+      })
+      ui.text(
+        sc,
+        body,
+        () => hint.get(),
+        size=14,
+        color=p => p.text_primary,
+        wrap=true,
+      )
+      |> ignore
       ui.field_colors(sc, field, caret=() => ui.palette.get().accent, selection=() => {
         ui.palette.get().selection()
       })

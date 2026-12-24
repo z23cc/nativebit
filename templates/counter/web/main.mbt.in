@@ -155,6 +155,18 @@ pub fn nb_wb_takes_html() -> Int32 {
 }
 
 ///|
+#export_name("nb_wb_takes_png")
+pub fn nb_wb_takes_png() -> Int32 {
+  driver.takes_png().to_int()
+}
+
+///|
+#export_name("nb_wb_push_png")
+pub fn nb_wb_push_png(data : String, size : Int32) -> Unit {
+  driver.push_png(data, size)
+}
+
+///|
 #export_name("nb_wb_push_ax_action")
 pub fn nb_wb_push_ax_action(
   action_kind : Int32,

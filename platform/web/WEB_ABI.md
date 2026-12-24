@@ -144,6 +144,8 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
   Enqueues synthetic IME `Key` (`InsertText` + clears active composition).
 - `nb_wb_push_ime_unmark() -> Unit`
   Enqueues synthetic IME `Key` (`UnmarkText`).
+- Optional `nb_wb_takes_png() -> Int32` and `nb_wb_push_png(data: String, size: Int32) -> Unit`
+  With the `pastePng` option on `startApp`, a focused field returning 1 can take one PNG from paste event files or a ClipboardItem. The data is packed by `packBytesU16` with the exact byte length in `size`, up to 64 MiB. A changed IME session drops the result. No file paths are exposed.
 - `nb_wb_push_paste(text: String) -> Unit`
   JS checks the session when an asynchronous clipboard read resolves. Wasm captures the current IME session when it queues a paste, marked text, commit, or unmark. If an earlier event in the same frame transfers focus, the runtime discards stale input before editing the new field.
 - `nb_wb_push_clip(text: String, html: String, bare: Int32) -> Unit` (optional)

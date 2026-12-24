@@ -10,6 +10,8 @@ import {
 }
 
 // Values
+pub const MAX_CLIP_BYTES : Int32 = 67108864
+
 pub fn for_each_in(Scope, NodeHandle, () -> Array[UInt64], (Scope, UInt64) -> NodeHandle) -> Unit
 
 pub let host_edit_bits : Int32
@@ -154,6 +156,12 @@ pub(all) struct Clip {
   html : String
 }
 pub fn Clip::text(String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ClipData {
+  Png(Bytes)
+  Files(Array[String])
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ClipboardResult {
@@ -759,6 +767,7 @@ pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit) -> Bool
 pub fn SceneDriver::on_files_dropped(Self, Scope, (Array[String]) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_layout(Self, NodeHandle, (Bool) -> Bool) -> Bool
+pub fn SceneDriver::on_paste_data(Self, NodeHandle, (ClipData) -> Unit) -> Unit
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::on_reveal(Self, NodeHandle, (@nativebit.Rect) -> @nativebit.Rect) -> Bool
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
@@ -786,6 +795,7 @@ pub fn SceneDriver::push_ime_marked(Self, String, session~ : UInt32, sel_start? 
 pub fn SceneDriver::push_ime_unmark(Self, session~ : UInt32) -> Bool
 pub fn SceneDriver::push_key(Self, KeyInput, target? : @engine.StableId) -> KeyTier
 pub fn SceneDriver::push_paste(Self, String, html? : String, bare? : Bool, session? : UInt32) -> Bool
+pub fn SceneDriver::push_png(Self, UInt32, Bytes) -> Unit
 pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton, now_ns? : UInt64, seq_id? : UInt32, mods? : UInt32) -> Unit
 pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool, mods? : UInt32) -> Bool
 pub fn SceneDriver::push_window_focus(Self, Bool) -> Unit
@@ -810,7 +820,7 @@ pub fn SceneDriver::set_ax_label(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_ax_owner(Self, NodeHandle, NodeHandle?) -> Bool
 pub fn SceneDriver::set_ax_role(Self, NodeHandle, AxRole?) -> Bool
 pub fn SceneDriver::set_ax_value(Self, NodeHandle, String) -> Bool
-pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?, rich? : () -> Clip) -> Unit
+pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?, rich? : () -> Clip, data? : () -> ClipData?) -> Unit
 pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
 pub fn SceneDriver::set_double_click_interval_ns(Self, UInt64) -> Unit
@@ -842,6 +852,7 @@ pub fn SceneDriver::surface_host(Self) -> SurfaceHost?
 pub fn SceneDriver::take_actions(Self) -> Array[HostAction]
 pub fn SceneDriver::take_clipboard_writes(Self) -> Array[Clip]
 pub fn SceneDriver::take_context_menu_request(Self) -> ContextMenuRequest?
+pub fn SceneDriver::takes_clip_data(Self) -> Bool
 pub fn SceneDriver::takes_html(Self) -> Bool
 pub fn SceneDriver::test_name(Self, UInt64) -> String?
 pub fn SceneDriver::text_position_at(Self, NodeHandle, Float, Float) -> Int32?

@@ -18,6 +18,8 @@
 #pragma comment(lib, "Shcore.lib")
 #include <shobjidl.h>
 #include <windowsx.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1173,6 +1175,54 @@ HWND nb_clipboard_owner() {
   return owner;
 }
 
+// WIC's BMP decoder expects the file header that a packed CF_DIBV5 omits.
+static int32_t nb_clip_dib(const void *src, DWORD size, uint8_t *out, int32_t cap, DWORD limit) {
+  using Microsoft::WRL::ComPtr;
+  BITMAPV5HEADER h{};
+  if (size < sizeof(h)) return 0;
+  std::memcpy(&h, src, sizeof(h));
+  if (h.bV5Size != sizeof(h) || h.bV5Width <= 0 || !h.bV5Height ||
+      h.bV5Height == LONG_MIN || h.bV5Planes != 1 ||
+      (h.bV5Compression != BI_RGB && h.bV5Compression != BI_BITFIELDS)) return 0;
+  const UINT w = static_cast<UINT>(h.bV5Width), ht = static_cast<UINT>(std::abs(h.bV5Height));
+  if (w > limit / 4 / ht) return 0;
+  DWORD colors = h.bV5ClrUsed;
+  if (!colors && h.bV5BitCount <= 8) colors = 1U << h.bV5BitCount;
+  if (colors > (size - sizeof(h)) / sizeof(RGBQUAD)) return 0;
+  BITMAPFILEHEADER file{};
+  file.bfType = 0x4d42;
+  file.bfSize = size + static_cast<DWORD>(sizeof(file));
+  file.bfOffBits = static_cast<DWORD>(sizeof(file) + sizeof(h) + colors * sizeof(RGBQUAD));
+  std::vector<BYTE> bmp(file.bfSize);
+  std::memcpy(bmp.data(), &file, sizeof(file));
+  std::memcpy(bmp.data()+sizeof(file), src, size);
+  ComPtr<IWICImagingFactory> factory;
+  ComPtr<IWICStream> input;
+  ComPtr<IWICBitmapDecoder> decoder;
+  ComPtr<IWICBitmapFrameDecode> pixels;
+  ComPtr<IWICBitmapEncoder> encoder;
+  ComPtr<IWICBitmapFrameEncode> frame;
+  ComPtr<IStream> stream;
+  STATSTG stat{};
+  if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) ||
+      FAILED(factory->CreateStream(&input)) ||
+      FAILED(input->InitializeFromMemory(bmp.data(), file.bfSize)) ||
+      FAILED(factory->CreateDecoder(GUID_ContainerFormatBmp, nullptr, &decoder)) ||
+      FAILED(decoder->Initialize(input.Get(), WICDecodeMetadataCacheOnDemand)) ||
+      FAILED(decoder->GetFrame(0, &pixels)) ||
+      FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) ||
+      FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) ||
+      FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
+      FAILED(encoder->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr)) ||
+      FAILED(frame->WriteSource(pixels.Get(), nullptr)) || FAILED(frame->Commit()) ||
+      FAILED(encoder->Commit()) || FAILED(stream->Stat(&stat, STATFLAG_NONAME)) ||
+      stat.cbSize.QuadPart > limit) return 0;
+  const int32_t n = static_cast<int32_t>(stat.cbSize.LowPart);
+  if (out && cap >= n && (FAILED(stream->Seek({}, STREAM_SEEK_SET, nullptr)) ||
+      stream->Read(out, stat.cbSize.LowPart, nullptr) != S_OK)) return 0;
+  return n;
+}
+
 bool nb_open_clipboard() {
   HWND owner = nb_clipboard_owner();
   for (int i = 0; i < 10; i++) {
@@ -1890,6 +1940,49 @@ static bool nb_read_clipboard(
   }
   CloseClipboard();
   return true;
+}
+
+int32_t nb_host_clipboard_get_data(uint8_t *out, int32_t cap, int32_t limit) {
+  {
+    NbWinSrwReadGuard g(&g_clip_lock);
+    if (g_clip_fallback_valid && g_clip_fallback_seq == GetClipboardSequenceNumber()) return 0;
+  }
+  if (limit <= 0 || !nb_open_clipboard()) return 0;
+  struct Close { ~Close() { CloseClipboard(); } } close;
+  const UINT png = RegisterClipboardFormatW(L"PNG");
+  for (UINT fmt : {png, static_cast<UINT>(CF_DIBV5), static_cast<UINT>(CF_HDROP)}) {
+    HANDLE h = fmt ? GetClipboardData(fmt) : nullptr;
+    if (!h) continue;
+    const size_t size = GlobalSize(h);
+    if (!size || size > static_cast<size_t>(limit)) return 0;
+    if (fmt == CF_HDROP) {
+      auto drop = static_cast<HDROP>(h);
+      const UINT count = DragQueryFileW(drop, 0xFFFFFFFFU, nullptr, 0U);
+      std::string paths;
+      for (UINT i = 0; i < count; ++i) {
+        const UINT len = DragQueryFileW(drop, i, nullptr, 0U);
+        if (!len || len > kMaxDroppedPathUnits) return 0;
+        std::wstring path(len + 1U, L'\0');
+        std::string utf8;
+        if (DragQueryFileW(drop, i, path.data(), len + 1U) != len ||
+            !nb_path_to_utf8(path.c_str(), &utf8)) return 0;
+        if (i) paths.push_back('\0');
+        if (paths.size() + utf8.size() > static_cast<size_t>(limit)) return 0;
+        paths += utf8;
+      }
+      int32_t n = static_cast<int32_t>(paths.size());
+      if (out && cap >= n) std::memcpy(out, paths.data(), paths.size());
+      return -n;
+    }
+    const void *src = GlobalLock(h);
+    if (!src) return 0;
+    int32_t n = static_cast<int32_t>(size);
+    if (fmt == CF_DIBV5) n = nb_clip_dib(src, static_cast<DWORD>(size), out, cap, static_cast<DWORD>(limit));
+    else if (out && cap >= n) std::memcpy(out, src, size);
+    GlobalUnlock(h);
+    return n;
+  }
+  return 0;
 }
 
 int32_t nb_host_clipboard_get_rich(uint8_t *out_bytes, int32_t cap, int32_t max_html) {

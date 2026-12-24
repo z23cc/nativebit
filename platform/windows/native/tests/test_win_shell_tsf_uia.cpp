@@ -16,6 +16,7 @@
 #include "../nb_win_internal.h"
 
 #include <ole2.h>
+#include <shlobj.h>
 #include <uiautomation.h>
 
 #include <cstdio>
@@ -2420,6 +2421,43 @@ void test_silent_pump(int64_t app) {
     CHECK(CloseClipboard());
     CHECK(nb_host_clipboard_get_rich(rich, 64, 32) == 6 && rich[0] == 1 && rich[4] == 'x');
     CHECK(nb_host_clipboard_get_utf16(back, 8) == 1 && back[0] == 'x');
+  }
+  if (std::getenv("GITHUB_ACTIONS")) {
+    // A logical window skips TSF and therefore does not start COM for WIC.
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    CHECK(SUCCEEDED(init) || init == RPC_E_CHANGED_MODE);
+    auto put = [holder](UINT format, const void *src, size_t len) {
+      HGLOBAL payload = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, len);
+      CHECK(payload != nullptr);
+      void *bytes = GlobalLock(payload);
+      CHECK(bytes != nullptr);
+      std::memcpy(bytes, src, len);
+      GlobalUnlock(payload);
+      CHECK(OpenClipboard(holder) && EmptyClipboard());
+      CHECK(SetClipboardData(format, payload) && CloseClipboard());
+    };
+    uint8_t out[4096]{};
+    const char png[16] = "\x89PNG\r\n\x1a\n";
+    put(RegisterClipboardFormatW(L"PNG"), png, sizeof(png));
+    CHECK(nb_host_clipboard_get_data(out, 4096, 7) == 0);
+    CHECK(nb_host_clipboard_get_data(out, 4096, 4096) >= 16 && !std::memcmp(out, png, 16));
+    struct { BITMAPV5HEADER header; DWORD pixel; } dib{};
+    dib.header.bV5Size = sizeof(BITMAPV5HEADER);
+    dib.header.bV5Width = dib.header.bV5Height = 1;
+    dib.header.bV5Planes = 1;
+    dib.header.bV5BitCount = 32;
+    dib.header.bV5CSType = LCS_sRGB;
+    dib.pixel = 0xFFFFFFFFU;
+    put(CF_DIBV5, &dib, sizeof(dib));
+    const int32_t n = nb_host_clipboard_get_data(nullptr, 0, 4096);
+    CHECK(n > 8 && n <= 4096 && nb_host_clipboard_get_data(out, n, 4096) == n);
+    CHECK(!std::memcmp(out, png, 8));
+    struct { DROPFILES header; wchar_t files[16]; } drop{{}, L"C:\\a\0C:\\b\0"};
+    drop.header.pFiles = sizeof(DROPFILES);
+    drop.header.fWide = TRUE;
+    put(CF_HDROP, &drop, sizeof(drop));
+    CHECK(nb_host_clipboard_get_data(out, 4096, 4096) == -9 && !std::memcmp(out, "C:\\a\0C:\\b", 9));
+    if (SUCCEEDED(init)) CoUninitialize();
   }
   CHECK(DestroyWindow(holder));
   nb_host_window_destroy(w);

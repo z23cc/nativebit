@@ -8,7 +8,7 @@ import { drawStrokes, sameStrokes } from "./nb_strokes.mjs";
 import { createRenderer } from "./nb_canvas_renderer.mjs";
 import { createInput } from "./nb_input_ime.mjs";
 import { createShaper } from "./nb_text_shaper.mjs";
-import { startApp } from "./nb_web_host.mjs";
+import { startApp, pastePng } from "./nb_web_host.mjs";
 import { decodeAx, decodeExt, decodeFrame, keyCode, modifiers, packBytesU16, unpackU16Bytes } from "./nb_wire.mjs";
 
 function packet(length, magic) {
@@ -1704,6 +1704,7 @@ async function withWebHostFixture(test, {
   async function start(dispose) {
     const handle = await startApp(canvas, mirror, "workbench.wasm", {
       debugGlobal: "__testHost",
+      pastePng,
       setup({ shaper }) {
         const { setFontFamily } = shaper;
         shaper.setFontFamily = (...args) => {
@@ -2901,6 +2902,45 @@ async function testRichClipboard() {
   });
 }
 
+async function testPastePng() {
+  let reads = 0;
+  const file = new Blob([Uint8Array.of(137,80,78,71,13,10,26,10,255)], { type: "image/png" });
+  const clipboard = { read: async () => {
+    reads++;
+    return [{ types: [file.type], getType: async type => type === file.type ? file : null }];
+  }};
+  await withWebHostFixture(async ({ start, sessions, canvas, document }) => {
+    const { exports } = await start();
+    const [{ host, calls }] = sessions;
+    const got = [];
+    exports.nb_wb_push_png = (data, size) => got.push([data, size]);
+    host.sync_ime_model(1, 1, 0, "", 0, 0);
+    canvas.focus();
+    const paste = (...files) => dispatch(document, "paste", { clipboardData: {
+      files, types: ["Files", "text/plain"], getData: () => "alt",
+    } });
+    paste(file);
+    assert.deepEqual(calls.filter(([name]) => name === "paste"), [["paste", "alt"]]);
+    exports.nb_wb_takes_png = () => 1;
+    paste(file, file);
+    await nextTick();
+    assert.equal(reads, 0);
+    const expected = [packBytesU16(new Uint8Array(await file.arrayBuffer())), 9];
+    assert.deepEqual(got, [expected]);
+    let copied = false;
+    paste({ type: file.type, size: 67108865, arrayBuffer() { copied = true; } });
+    dispatch(document, "paste");
+    await nextTick();
+    assert.equal(reads, 1);
+    assert.equal(copied, false);
+    assert.deepEqual(got, [expected, expected]);
+    paste(file);
+    host.sync_ime_model(1, 2, 0, "", 0, 0);
+    await nextTick();
+    assert.equal(got.length, 2);
+  }, { clipboard });
+}
+
 async function testPasteAcrossWebHostRestart() {
   await withWebHostFixture(async ({ start, sessions, canvas, document, view }) => {
     const { promise, resolve } = Promise.withResolvers();
@@ -3367,6 +3407,7 @@ await testWebHostSignalStepRefusal();
 await testWebHostWakesOnContextRestored();
 await testWebHostDisposeAndRestart();
 await testRichClipboard();
+await testPastePng();
 await testPasteAcrossWebHostRestart();
 await testWebHostCommandCopyCompletion();
 await testWebHostCommandCopySyncFailure();

@@ -8,6 +8,29 @@
 let max_html_bytes : Int32 = 6100000
 
 ///|
+/// Positive byte counts denote PNG, negative counts a NUL-separated UTF-8 path list.
+pub fn[A] read_data(
+  read : (FixedArray[Byte], Int32, Int32) -> Int32,
+  limit : Int32,
+  png : (Bytes) -> A,
+  files : (Array[String]) -> A,
+) -> A? {
+  let n = read([], 0, limit)
+  guard limit > 0 && n != 0 && n >= -limit && n <= limit else { return None }
+  let buf = FixedArray::make(n.abs(), b'\x00')
+  guard read(buf, buf.length(), limit) == n else { return None }
+  let bytes = Bytes::from_array(buf)
+  if n > 0 {
+    guard bytes.has_prefix(b"\x89PNG\r\n\x1a\n") else { return None }
+    return Some(png(bytes))
+  }
+  let list = @utf8.decode(bytes) catch { _ => return None }
+  let paths = list.split("\u{0}").map(p => p.to_owned()).to_array()
+  guard !paths.any(p => p.is_empty()) else { return None }
+  Some(files(paths))
+}
+
+///|
 /// The UTF-16 text of the clipboard and the bytes of its HTML, from one call of the host, so that
 /// they are of one version. Each call of `read(buffer, size, max_html_bytes)` says how many bytes it
 /// has for both and fills the buffer when that has room for them, see `nb_host_clipboard_get_rich`.

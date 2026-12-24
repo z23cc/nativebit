@@ -36,9 +36,9 @@ priv struct HostKey {
   chars : String
   interps : Array[@engine.KeyInterp]
   batch : UInt64
-  /// The clipboard as it was when the key of a paste arrived, and whether it
-  /// was read for a field that takes HTML.
-  paste : (Clip, Bool)?
+  /// Snapshot at key arrival, whether the field takes HTML, and the optional
+  /// attachment delivery bound to its input session.
+  paste : (Clip, Bool, (() -> Unit)?)?
 }
 
 ///|
@@ -46,7 +46,7 @@ priv struct HostKey {
 /// typed, and for a host key its input batch and the clipboard it saw.
 priv struct KeyOrigin {
   batch : UInt64
-  paste : (Clip, Bool)?
+  paste : (Clip, Bool, (() -> Unit)?)?
   types : Bool
 }
 
@@ -116,7 +116,16 @@ pub fn SceneDriver::push_host_key(
         self.keys.read_batch = batch
       }
       let rich = self.takes_html()
-      Some((self.read_clip(read, rich), rich))
+      let owner = self.ime_session
+      if source is Window &&
+        !ime &&
+        self.clipboard_data is Some(get) &&
+        self.takes_clip_data() &&
+        get() is Some(data) {
+        Some((Clip::text(""), rich, Some(() => self.deliver_data(owner, data))))
+      } else {
+        Some((self.read_clip(read, rich), rich, None))
+      }
     }
     _ => None
   }
@@ -241,12 +250,14 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
           // Ctrl+Alt. Chords without text never carry InsertText.
           key(text, 0U, false, k.mods & text_mods_mask, true) |> ignore
         }
-      Selector(sel) =>
+      Selector(sel) => {
         // A key that the field took as a chord is done, whatever else the platform has for it.
-        if key(k.chars, sel, k.ime, k.mods, types) is L3 &&
-          self.focused_field() is Some(Doc(_, _)) {
+        let tier = key(k.chars, sel, k.ime, k.mods, types)
+        if (tier is L2 && k.paste is Some((_, _, Some(_)))) ||
+          (tier is L3 && self.focused_field() is Some(Doc(_, _))) {
           break
         }
+      }
       SetMarkedText(start, len, sel_start, sel_len, text, clauses) =>
         self.apply_ime_marked(
           text, sel_start, sel_len, clauses, stamp, start, len,
@@ -284,7 +295,7 @@ fn SceneDriver::pasted(
   if origin.batch != 0UL && origin.batch == self.keys.clip_batch {
     return self.keys.clip
   }
-  if origin.paste is Some((clip, for_rich)) && (for_rich || !rich) {
+  if origin.paste is Some((clip, for_rich, _)) && (for_rich || !rich) {
     return clip
   }
   let wrote = self.outbox
@@ -297,7 +308,7 @@ fn SceneDriver::pasted(
     _ => self.read_clip(read, rich)
   }
   match origin.paste {
-    Some((clip, _)) if clip.text != now.text => clip
+    Some((clip, _, _)) if clip.text != now.text => clip
     _ => now
   }
 }

@@ -1,5 +1,6 @@
 #import "nb_internal.h"
 #import <AppKit/AppKit.h>
+#import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <math.h>
@@ -4317,6 +4318,49 @@ int32_t nb_host_clipboard_set_rich(
   @autoreleasepool {
     return nb_pasteboard_set_rich(
         [NSPasteboard generalPasteboard], utf16, len, html, html_len);
+  }
+}
+
+static NSData *nb_clip_tiff(NSData *data, NSUInteger limit) {
+  if (!data.length || data.length > limit) return nil;
+  CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+  if (!src) return nil;
+  NSDictionary *p = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
+  NSUInteger w = [p[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedIntegerValue];
+  NSUInteger h = [p[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedIntegerValue];
+  CGImageRef image = w && h && w <= limit / 4 / h ?
+      CGImageSourceCreateImageAtIndex(src, 0, NULL) : NULL;
+  CFRelease(src);
+  if (!image) return nil;
+  NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+  CGImageRelease(image);
+  return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+}
+
+static int32_t nb_read_clip_data(NSPasteboard *pb, uint8_t *out, int32_t cap, NSUInteger limit) {
+  NSData *data = [pb dataForType:NSPasteboardTypePNG];
+  if (!data) data = nb_clip_tiff([pb dataForType:NSPasteboardTypeTIFF], limit);
+  BOOL files = !data;
+  if (files) {
+    NSMutableData *paths = [NSMutableData data];
+    for (NSURL *url in [pb readObjectsForClasses:@[NSURL.class]
+                                        options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}]) {
+      NSData *path = [url.path dataUsingEncoding:NSUTF8StringEncoding];
+      if (!path.length || paths.length + (paths.length ? 1 : 0) + path.length > limit) return 0;
+      if (paths.length) [paths appendBytes:"" length:1];
+      [paths appendData:path];
+    }
+    data = paths;
+  }
+  if (data.length > limit) return 0;
+  int32_t n = (int32_t)data.length;
+  if (out && cap >= n) [data getBytes:out length:data.length];
+  return files ? -n : n;
+}
+
+int32_t nb_host_clipboard_get_data(uint8_t *out, int32_t cap, int32_t limit) {
+  @autoreleasepool {
+    return limit > 0 ? nb_read_clip_data(NSPasteboard.generalPasteboard, out, cap, (NSUInteger)limit) : 0;
   }
 }
 

@@ -2,7 +2,32 @@ import { createRenderer } from "./nb_canvas_renderer.mjs";
 import { createShaper } from "./nb_text_shaper.mjs";
 import { createInput, startClipboardWrite } from "./nb_input_ime.mjs";
 import { createMirror } from "./nb_aria_mirror.mjs";
-import { AX_VERSION } from "./nb_wire.mjs";
+import { AX_VERSION, packBytesU16 } from "./nb_wire.mjs";
+
+// Optional so an app with only text fields can leave the reader out of its bundle.
+export function pastePng(get, push, nav) {
+  const mime = "image/png", limit = 64 * 1024 * 1024;
+  return (clipboard, live, fallback) => {
+    if (!get()?.nb_wb_takes_png?.()) return false;
+    const file = Array.from(clipboard?.files ?? []).find(f => f.type === mime);
+    if (!file && (clipboard?.types?.length || !nav?.clipboard?.read)) return false;
+    async function read() {
+      let blob = file;
+      if (!blob) {
+        const items = await nav.clipboard.read();
+        if (!live()) return;
+        const item = items.find(i => i.types.includes(mime));
+        if (!item) return fallback();
+        blob = await item.getType(mime);
+      }
+      if (!live() || !blob.size || blob.size > limit) return;
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (live() && bytes.length === blob.size) push("nb_wb_push_png", packBytesU16(bytes), bytes.length);
+    }
+    read().catch(() => {});
+    return true;
+  };
+}
 
 // Arm before startApp, as with inspectFrames.
 const actionInspections = new WeakMap();
@@ -68,7 +93,7 @@ function readActions(readJson) {
  * `debugGlobal` names a window property that exposes the handle until disposal.
  */
 export async function startApp(canvas, mirror, wasmURL, {
-  forceTextarea = false, initArgs = [], setup, debugGlobal,
+  forceTextarea = false, initArgs = [], setup, debugGlobal, pastePng,
 } = {}) {
   const view = canvas.ownerDocument.defaultView;
   const actionInspection = actionInspections.get(canvas);
@@ -244,6 +269,7 @@ export async function startApp(canvas, mirror, wasmURL, {
     input = createInput(canvas, push, {
       mirror, forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true,
       takesClip: () => Boolean(wasm?.nb_wb_takes_html?.()),
+      pasteImage: pastePng?.(() => wasm, push, view.navigator),
     });
     mirrorHost = createMirror(mirror, input);
     hooks = setup?.({

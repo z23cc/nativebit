@@ -62,7 +62,7 @@ function buttonOf(button) {
 
 export function createInput(canvas, send, {
   mirror = null, forceTextarea = false, pasteWhileImeInactive = false, scriptKeymap = false,
-  takesClip = () => false,
+  takesClip = () => false, pasteImage,
 } = {}) {
   const document = canvas.ownerDocument;
   const view = document.defaultView ?? globalThis;
@@ -478,6 +478,9 @@ export function createInput(canvas, send, {
     event.preventDefault();
     textareaCommit = null;
     const clipboard = event.clipboardData;
+    const at = session;
+    if (active && !barePaste && pasteImage?.(clipboard, () => !disposed && active && session === at,
+      () => pasteText(false))) return;
     const text = clipboard?.getData("text/plain");
     let html = takesClip() && clipboard?.getData("text/html") || "";
     if (html.length > MAX_HTML) html = "";

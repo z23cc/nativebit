@@ -25,6 +25,60 @@ fn RichEditor::chord(
 }
 
 ///|
+test "one attachment callback on either field, only when paste is wanted" {
+  let page = RichPage("rich")
+  let { driver, editor, field, around, .. } = page
+  let sc = around.scope()
+  let draft = @signal.TextBuffer::new(sc, initial="draft", multiline=true)
+  let plain = Ui::new(driver, sc).text_input(sc, around, 40UL, draft)
+  let secret = driver
+    .mount_secret_field(sc, around, 41UL, @signal.SecretBuffer::new(sc))
+    .unwrap()
+  page.frame()
+  assert_true(driver.focus_id(field.id()))
+  let png = b"\x89PNG\r\n\x1a\n\xff"
+  let paths = ["/a", "/b"]
+  let mut reads = 0
+  let got : Array[@signal.ClipData] = []
+  driver.set_clipboard_reader(Some(() => ""), data=() => {
+    reads += 1
+    if reads == 1 {
+      Some(Png(png))
+    } else {
+      Some(Files(paths))
+    }
+  })
+  editor.chord('v')
+  assert_eq(reads, 0)
+  for node in [field, plain, secret] {
+    driver.on_paste_data(node, data => got.push(data))
+  }
+  editor.chord('v', shift=true)
+  assert_eq(reads, 0)
+  driver.push_host_key(Window, 0U, driver.primary_mod(), chars="v", interps=[
+    Selector(0U),
+    Selector(0U),
+  ])
+  assert_eq(got, [Png(png)])
+  assert_eq(editor.markdown(), "rich")
+  page.locked.set(true)
+  page.frame()
+  editor.chord('v')
+  let old = driver.ime_session()
+  assert_true(driver.focus_id(plain.id()))
+  driver.push_png(old, png)
+  driver.push_png(driver.ime_session(), b"bad")
+  editor.chord('v')
+  assert_eq(draft.text(), "draft")
+  assert_true(driver.push_ime_marked("a", session=driver.ime_session()))
+  assert_false(driver.takes_clip_data())
+  assert_true(driver.focus_id(secret.id()))
+  editor.chord('v')
+  assert_eq(reads, 2)
+  assert_eq(got, [Png(png), Files(paths)])
+}
+
+///|
 test "a copy is one write of text and HTML, and comes back as it was" {
   let markdown =
     #|# **a** [b](https://a.b)

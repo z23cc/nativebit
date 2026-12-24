@@ -35,6 +35,34 @@ fn rich_frame(
 }
 
 ///|
+test "packed PNG paste validates byte counts and waits for the pending frame" {
+  let entry = mounted_entry()
+  let web = entry.web.unwrap()
+  let d = web.driver()
+  let root = d.root().unwrap()
+  let sc = root.scope()
+  let field = d
+    .mount_text_field(sc, root, 7UL, @signal.TextBuffer::new(sc))
+    .unwrap()
+  let got : Array[@signal.ClipData] = []
+  assert_true(d.focus_id(field.id()))
+  rich_frame(entry, Accepted)
+  web.last_ime = d.ime_model()
+  assert_false(entry.takes_png())
+  d.on_paste_data(field, data => got.push(data))
+  assert_true(entry.takes_png())
+  let packed = "\u{5089}\u{474e}\u{a0d}\u{a1a}\u{ff}"
+  entry.push_png(packed, 11)
+  entry.push_png(packed, -1)
+  d.scene().mark_dirty(@engine.dirty_paint)
+  rich_frame(entry, Retry)
+  entry.push_png(packed, 9)
+  assert_eq(got.length(), 0)
+  rich_frame(entry, Accepted)
+  assert_eq(got, [Png(b"\x89PNG\r\n\x1a\n\xff")])
+}
+
+///|
 test "a chord of the editor behind a frame in flight is claimed at once and runs once" {
   let (entry, editor) = rich_page("abc")
   let web = entry.web.unwrap()

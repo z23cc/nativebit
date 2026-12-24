@@ -121,6 +121,13 @@ effect 在每次输入后都会运行，长文档要由应用延迟写盘。
 
 ## 复制与粘贴
 
+在 `ui.text_input` 或 `ui.rich_editor` 返回的节点上调用 `ui.driver.on_paste_data(field, take)`。按主键 + V 时，若有图片或文件，`take` 收到一次 `@signal.ClipData`，由应用决定是否插入。未注册时不读图片或路径。密码框、只读编辑器和组字期间不接收附件。
+
+- `Png(Bytes)` 是一张 PNG。macOS 也把 TIFF、Windows 也把 CF_DIBV5 转成 PNG。只检查 PNG 签名，应用仍需验证内容。
+- `Files(Array[String])` 是桌面文件路径列表，不读取文件内容。Web 从粘贴事件或 `ClipboardItem` 取第一张 PNG，不提供路径或文件句柄。
+
+图片数据或 UTF-8 路径列表超过 `@signal.MAX_CLIP_BYTES`（64 MiB）时不交给应用。自建 Web 入口参照 `templates/counter/web`，导出 `nb_wb_takes_png` 和 `nb_wb_push_png` 并给 `startApp` 传入 `pastePng`。
+
 复制时剪贴板里同时有纯文本和 HTML。在编辑器之间粘贴，块、样式、列表、任务状态和代码语言都不变，只选中一个完整的块时也一样。单独一个块粘贴到已有文字的段落里时，只接入它的文字。只收文字的应用得到的内容与以前相同。
 
 从网页、Google Docs、Notion 和 VS Code 粘贴时，读取规则见 [HTML](rich-document.md#html)。以下情况只粘贴文字，每行是一个段落：

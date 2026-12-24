@@ -80,6 +80,24 @@ pub impl SignalWindowPort for NativeWindow with fn read_clip(_) {
 }
 
 ///|
+#borrow(out)
+extern "C" fn read_data(
+  out : FixedArray[Byte],
+  cap : Int32,
+  limit : Int32,
+) -> Int32 = "nb_host_clipboard_get_data"
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn read_clip_data(_) {
+  @clip_codec.read_data(
+    read_data,
+    @signal.MAX_CLIP_BYTES,
+    bytes => @signal.Png(bytes),
+    paths => @signal.Files(paths),
+  )
+}
+
+///|
 pub impl SignalWindowPort for NativeWindow with fn ax_active(self) {
   self.ax_is_active()
 }

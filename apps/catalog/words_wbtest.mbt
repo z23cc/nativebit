@@ -300,6 +300,7 @@ test "only application text remains in Latin script across the catalog" {
       #|A single date, weekends refused.
       #|Pick the first day, then the last.
       #|Type digits, or use the arrow keys.
+      #|Paste a PNG or files to attach them.
       #|Partial selection. Press to select all.
       #|Hold a button to repeat. Shift steps by ten.
       #|Each step doubles the value. Use Up and Down.

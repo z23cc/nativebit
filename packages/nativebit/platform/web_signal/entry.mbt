@@ -414,6 +414,33 @@ pub fn[A] SignalWebEntry::takes_html(self : SignalWebEntry[A]) -> Bool {
 }
 
 ///|
+pub fn[A] SignalWebEntry::takes_png(self : SignalWebEntry[A]) -> Bool {
+  self.web is Some(web) &&
+  web.published_session() != 0U &&
+  web.published_session() == web.driver().ime_session() &&
+  web.driver().takes_clip_data()
+}
+
+///|
+pub fn[A] SignalWebEntry::push_png(
+  self : SignalWebEntry[A],
+  data : String,
+  size : Int32,
+) -> Unit {
+  if size > 0 &&
+    size <= @signal.MAX_CLIP_BYTES &&
+    data.length() == (size + 1) / 2 &&
+    self.web is Some(web) &&
+    self.takes_png() {
+    let bytes = Bytes::makei(size, i => {
+      (data.code_unit_at(i / 2).to_int() >> (i % 2 * 8)).to_byte()
+    })
+    web.driver().push_png(web.published_session(), bytes)
+    self.input_boundary()
+  }
+}
+
+///|
 /// An AX request on the node the NBAX v7 packet stamped `ax_rev` names `(id_hi << 32) | id_lo`.
 pub fn[A] SignalWebEntry::push_ax_action(
   self : SignalWebEntry[A],

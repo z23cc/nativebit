@@ -31,6 +31,7 @@ pub(open) trait SignalWindowPort {
   /// The text there and its HTML as one read, for a field that takes both. Without it only the text
   /// comes.
   fn read_clip(Self) -> @signal.Clip = _
+  fn read_clip_data(Self) -> @signal.ClipData? = _
   /// Whether an assistive client is reading the window's AX tree. A query
   /// with no side effect.
   fn ax_active(Self) -> Bool
@@ -96,6 +97,11 @@ impl SignalWindowPort with fn write_clip(self, clip) {
 ///|
 impl SignalWindowPort with fn read_clip(self) {
   @signal.Clip::text(self.read_clipboard())
+}
+
+///|
+impl SignalWindowPort with fn read_clip_data(_) {
+  None
 }
 
 ///|
@@ -314,9 +320,11 @@ pub fn SignalHost::new(
 ) -> SignalHost {
   host
   .driver()
-  .set_clipboard_reader(Some(() => window.read_clipboard()), rich=() => {
-    window.read_clip()
-  })
+  .set_clipboard_reader(
+    Some(() => window.read_clipboard()),
+    rich=() => window.read_clip(),
+    data=() => window.read_clip_data(),
+  )
   // The window's file events live in its own session (rule K). A driver drives one window at
   // a time: `bind_window` before the window shows reports a second one as an error.
   let files = match host.driver().attach_window(window.window_id()) {

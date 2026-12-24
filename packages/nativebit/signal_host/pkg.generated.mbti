@@ -80,6 +80,7 @@ pub(open) trait SignalWindowPort {
   fn read_clipboard(Self) -> String
   fn write_clip(Self, @signal.Clip) -> Unit = _
   fn read_clip(Self) -> @signal.Clip = _
+  fn read_clip_data(Self) -> @signal.ClipData? = _
   fn ax_active(Self) -> Bool
   fn ax_expire(Self, UInt64) -> Bool
   fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool

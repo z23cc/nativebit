@@ -13,6 +13,80 @@ pub(all) struct Clip {
 pub let max_clip_html : Int32 = 2000000
 
 ///|
+/// A single non-text paste, offered only to a field that registered for it.
+#derive(Eq, Debug)
+pub(all) enum ClipData {
+  Png(Bytes)
+  Files(Array[String])
+}
+
+///|
+pub const MAX_CLIP_BYTES : Int32 = 67108864
+
+///|
+/// Register on the field returned by text_input or rich_editor.
+pub fn SceneDriver::on_paste_data(
+  self : SceneDriver,
+  field : NodeHandle,
+  take : (ClipData) -> Unit,
+) -> Unit {
+  guard field.is_alive() && physical_equal(self.scene, field.scene()) else {
+    return
+  }
+  let id = pack_id(field.id())
+  let handlers = self.paste_handlers.unwrap_or(Map([]))
+  handlers[id] = take
+  self.paste_handlers = Some(handlers)
+  field.scope().on_cleanup(() => handlers.remove(id))
+}
+
+///|
+fn SceneDriver::paste_handler(self : SceneDriver) -> ((ClipData) -> Unit)? {
+  guard self.paste_handlers is Some(handlers) &&
+    self.focused_field() is Some(field) &&
+    !field_composing(field) else {
+    return None
+  }
+  match field {
+    Secret(_, _) => None
+    Doc(t, _) if (t.is_read_only)() => None
+    _ => handlers.get(pack_id(self.input_focus()))
+  }
+}
+
+///|
+pub fn SceneDriver::takes_clip_data(self : SceneDriver) -> Bool {
+  self.paste_handler() is Some(_)
+}
+
+///|
+fn SceneDriver::deliver_data(
+  self : SceneDriver,
+  session : UInt32,
+  data : ClipData,
+) -> Unit {
+  if session == self.ime_session && self.paste_handler() is Some(take) {
+    self.invoke_app(() => take(data))
+  }
+}
+
+///|
+pub fn SceneDriver::push_png(
+  self : SceneDriver,
+  session : UInt32,
+  png : Bytes,
+) -> Unit {
+  guard png.length() <= MAX_CLIP_BYTES && png.has_prefix(b"\x89PNG\r\n\x1a\n") else {
+    return
+  }
+  let apply = () => self.deliver_data(session, Png(png))
+  if self.begin_consume(Deliver(apply)) {
+    apply()
+    self.end_consume()
+  }
+}
+
+///|
 pub fn Clip::text(text : String) -> Clip {
   { text, html: "", }
 }

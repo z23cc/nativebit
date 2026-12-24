@@ -291,6 +291,8 @@ int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);
 int32_t nb_host_clipboard_set_rich(
     const uint16_t *utf16, int32_t len, const uint8_t *html, int32_t html_len);
 int32_t nb_host_clipboard_get_rich(uint8_t *out_bytes, int32_t cap, int32_t max_html);
+// Positive PNG size, negative NUL-separated UTF-8 path size, or zero. Fill only when cap suffices.
+int32_t nb_host_clipboard_get_data(uint8_t *out, int32_t cap, int32_t limit);
 
 // On-demand NBAX v1 accessibility bridge
 int32_t nb_host_window_ax_is_active(int64_t window_handle);

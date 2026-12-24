@@ -327,6 +327,45 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
   [app.windows removeObjectForKey:@1];
 }
 
+@interface NbTestClip : NSObject
+@property(nonatomic, strong) NSData *png;
+@property(nonatomic, strong) NSData *tiff;
+@end
+
+@implementation NbTestClip
+- (NSData *)dataForType:(NSString *)type {
+  if ([type isEqual:NSPasteboardTypePNG]) return self.png;
+  assert([type isEqual:NSPasteboardTypeTIFF]);
+  return self.tiff;
+}
+- (NSArray *)readObjectsForClasses:(NSArray *)classes options:(NSDictionary *)options {
+  assert([classes isEqual:@[NSURL.class]] && [options[NSPasteboardURLReadingFileURLsOnlyKey] boolValue]);
+  return @[[NSURL fileURLWithPath:@"/a" isDirectory:NO], [NSURL fileURLWithPath:@"/é" isDirectory:NO]];
+}
+@end
+
+static void test_clip_data(void) {
+  NbTestClip *clip = [NbTestClip new];
+  NSPasteboard *pb = (id)clip;
+  uint8_t out[4096] = {};
+  assert(nb_read_clip_data(pb, out, sizeof(out), 5) == 0);
+  NSData *path = [[NSURL fileURLWithPath:@"/é" isDirectory:NO].path dataUsingEncoding:NSUTF8StringEncoding];
+  assert(nb_read_clip_data(pb, out, sizeof(out), sizeof(out)) == -(3 + (int32_t)path.length));
+  assert(!memcmp(out, "/a\0", 3) && !memcmp(out + 3, path.bytes, path.length));
+  NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+      pixelsWide:1 pixelsHigh:1 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+      isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:4 bitsPerPixel:32];
+  memset(rep.bitmapData, 0xff, 4);
+  clip.tiff = rep.TIFFRepresentation;
+  int32_t n = nb_read_clip_data(pb, NULL, 0, sizeof(out));
+  assert(n > 8 && n <= (int32_t)sizeof(out));
+  assert(nb_read_clip_data(pb, out, n, sizeof(out)) == n && !memcmp(out, "\x89PNG\r\n\x1a\n", 8));
+  clip.png = [NSData dataWithBytes:out length:8];
+  assert(nb_read_clip_data(pb, out, sizeof(out), 7) == 0);
+  assert(nb_read_clip_data(pb, out, sizeof(out), 8) == 8);
+  puts("CLIP_DATA_OK");
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -338,6 +377,7 @@ int main(int argc, char **argv) {
     NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)appH;
     assert(app != nil);
     test_ranges(appH,app);
+    test_clip_data();
     if (argc == 2 && !strcmp(argv[1],"--ranges-only")) return 0;
 
     // Create a headless borderless window positioned at a negative-origin multi-monitor coordinate!

@@ -188,13 +188,16 @@ pub fn SceneDriver::primary_mod(self : SceneDriver) -> UInt32 {
 /// Installs the synchronous clipboard read primary-mod `V` pastes from. A host
 /// without one (the Web) leaves it unset and delivers pastes through
 /// `push_paste`. `rich` reads the text and its HTML in one call, for a field that takes both.
+/// `data` is queried first when the field registered for attachments.
 pub fn SceneDriver::set_clipboard_reader(
   self : SceneDriver,
   reader : (() -> String)?,
   rich? : () -> Clip,
+  data? : () -> ClipData?,
 ) -> Unit {
   self.clipboard_reader = reader
   self.clipboard_rich = rich
+  self.clipboard_data = data
 }
 
 ///|
@@ -1133,6 +1136,11 @@ fn SceneDriver::apply_clipboard_chord(
   ev : KeyInput,
   origin : KeyOrigin,
 ) -> Bool {
+  if origin.paste is Some((_, _, Some(deliver))) &&
+    (origin.batch == 0UL || origin.batch != self.keys.clip_batch) {
+    deliver()
+    return true
+  }
   if field is Doc(t, k) {
     return self.target_chord(t, k, ev, origin)
   }

@@ -141,6 +141,24 @@ let diagram_text : String =
   #|  web-)访客: 显示结果
   #|```
   #|
+  #|What an order can be, and what makes it something else:
+  #|
+  #|```mermaid
+  #|stateDiagram-v2
+  #|  [*] --> 待付款
+  #|  待付款 --> pay : 付款
+  #|  state pay <<choice>>
+  #|  pay --> 待付款 : declined
+  #|  pay --> Fulfil : accepted
+  #|  state "Being fulfilled" as Fulfil {
+  #|    [*] --> Packing
+  #|    Packing --> Shipped : label printed
+  #|    Shipped --> [*]
+  #|  }
+  #|  note right of 待付款 : Ends after 30 minutes
+  #|  Fulfil --> [*]
+  #|```
+  #|
   #|> In a quote or a list, too. One that is wider than the view gets smaller, down to 80 %, and scrolls sideways below that:
   #|>
   #|> ```mermaid
@@ -264,7 +282,7 @@ fn text_view_page(
     sc,
     page,
     "Diagrams",
-    "Mermaid flowcharts. A diagram is one character to the selection, and copies as its source.",
+    "Mermaid flowcharts, sequence and state diagrams. A diagram is one character to the selection, and copies as its source.",
     body => {
       ui.text_view(
         sc,

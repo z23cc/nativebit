@@ -53,7 +53,7 @@
 | 在界面里编辑富文本 | [富文本编辑器](rich-editor.md) 介绍 `Ui::rich_editor`、快捷键、只读和协作 |
 | 读写富文本的 JSON、Markdown 和 HTML | [富文本文档模型](rich-document.md) 介绍文档、命令、撤销、协作和格式 |
 | 显示 TeX 公式 | [数学公式](math.md) 介绍 `math` 包、支持的命令和字体许可 |
-| 把 Mermaid 代码块显示为图 | [流程图与时序图](diagram.md) 介绍 `diagram` 包、支持的写法，以及用 `fence` 显示其他代码块 |
+| 把 Mermaid 代码块显示为图 | [流程图、时序图与状态图](diagram.md) 介绍 `diagram` 包、支持的写法，以及用 `fence` 显示其他代码块 |
 | 自定义控件外观、搜索选择器、弹层与菜单 | [Signal 控件](../packages/nativebit/widgets/pkg.generated.mbti) |
 | 浏览全部控件，查看还缺哪些 | [组件对照表](parity.md) 和 `apps/catalog` |
 | 组织多个标签页、快捷键与命令面板 | [快捷键、命令面板与多标签应用](actions.md) |

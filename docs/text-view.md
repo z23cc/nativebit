@@ -87,7 +87,7 @@ highlight=(block, palette) => {
 
 **公式** 传入 `math=@math.markdown()` 后，`$…$` 显示为行内公式，`$$…$$` 显示为单独成行的公式，见[数学公式](math.md)。不传时 `$` 是普通文字，应用也不会链接数学字体。
 
-**图** 传入 `fence=@diagram.markdown()` 后，Mermaid 流程图和时序图的代码块显示为图，见[流程图与时序图](diagram.md)。`fence` 也可以把其他代码块换成自己的内容。不传时它们都是普通的代码块。
+**图** 传入 `fence=@diagram.markdown()` 后，Mermaid 流程图、时序图和状态图的代码块显示为图，见[流程图、时序图与状态图](diagram.md)。`fence` 也可以把其他代码块换成自己的内容。不传时它们都是普通的代码块。
 
 ## 支持的 Markdown
 

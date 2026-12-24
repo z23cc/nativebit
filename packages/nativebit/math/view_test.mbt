@@ -254,7 +254,7 @@ test "changing a formula replaces its nodes and changing its neighbour reuses th
 }
 
 ///|
-test "math is opt in and unsupported or inline formulas keep their source as code" {
+test "math is opt in and unsupported formulas keep their source as code" {
   let plain = page(Markdown("$$x$$"), math=false)
   assert_eq(plain.pixels.create_count(), 0)
   let id = plain.text("$$x$$")
@@ -262,10 +262,10 @@ test "math is opt in and unsupported or inline formulas keep their source as cod
   for
     (md, value) in [
       ("$$\\unknown$$", "$$\\unknown$$"),
-      ("$x$", "$x$"),
-      ("# $$x$$", "$$x$$"),
-      ("a|b\n-|-\n$$x$$|c", "$$x$$"),
-      ("[$$x$$](/go)", "$$x$$"),
+      ("$\\no$", "$\\no$"),
+      ("# $$\\no$$", "$$\\no$$"),
+      ("a|b\n-|-\n$$\\no$$|c", "$$\\no$$"),
+      ("[$$\\no$$](/go)", "$$\\no$$"),
     ] {
     let p = page(Markdown(md))
     assert_eq(p.pixels.create_count(), 0, msg=md)

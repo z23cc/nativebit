@@ -3,6 +3,8 @@
 pub struct RichRun {
   text : String
   on_press : (() -> Unit)?
+  /// What the text is in the name of a link.
+  priv said : String
   priv key : UInt64?
   priv joined : Bool
   priv enabled : () -> Bool
@@ -42,6 +44,7 @@ pub fn RichRun::new(
   {
     text,
     on_press,
+    said: text,
     key,
     joined,
     enabled,
@@ -129,7 +132,7 @@ fn RichContent::new(
       link.end == start &&
       link.key == run.key {
       styles.push((run.style)(start, end, palette, link.enabled))
-      links[links.length() - 1] = { ..link, end, text: link.text + run.text, }
+      links[links.length() - 1] = { ..link, end, text: link.text + run.said, }
       continue
     }
     let enabled = (run.enabled)()
@@ -139,7 +142,7 @@ fn RichContent::new(
       key: run.key,
       start,
       end,
-      text: run.text,
+      text: run.said,
       enabled,
       press,
     })
@@ -179,6 +182,33 @@ pub fn Ui::rich_text(
   key~ : UInt64 = 0UL,
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
 ) -> @signal.NodeHandle {
+  self.rich_paragraph(
+    sc,
+    parent,
+    runs,
+    size~,
+    color~,
+    wrap~,
+    format~,
+    key~,
+    layout~,
+  ).0
+}
+
+///|
+/// The box of `Ui::rich_text`, and the text in it.
+fn Ui::rich_paragraph(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  runs : () -> Array[RichRun],
+  size~ : Float,
+  color~ : (Palette) -> @nb.Color,
+  wrap~ : Bool,
+  format~ : @engine.TextFormat,
+  key~ : UInt64,
+  layout~ : @engine.LayoutStyle,
+) -> (@signal.NodeHandle, @signal.NodeHandle) {
   let node = self.add_box(sc, parent, key, layout={
     ..layout,
     direction: Column,
@@ -212,7 +242,7 @@ pub fn Ui::rich_text(
       content.get().links.iter().find_first(l => l.id == id)
     })
   })
-  node
+  (node, text)
 }
 
 ///|

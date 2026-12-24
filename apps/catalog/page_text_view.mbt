@@ -54,6 +54,17 @@ let reading_text : String =
 
 ///|
 let formula_text : String =
+  #|### A line of text with $e^{i\pi} + 1 = 0$ in it
+  #|
+  #|A formula stands on the baseline of its line, and a comma stays with it: $f(x)$, $x_1$, ($y^2$). One that is higher than its line, like $\sum_{i=1}^{n} \frac{x_i}{n}$, makes room for itself. It has [the color of its link $a^2 + b^2$](https://example.com).
+  #|
+  #|中文里的公式，例如 $\sigma^2$，与正文对齐；设样本量为$n$，均值为$\bar{x}$。$\text{转化率} = \frac{a}{b}$ 里的中文用界面字体。
+  #|
+  #|| Name | Formula | Note |
+  #||:--|:-:|:--|
+  #|| Variance | $\frac{1}{n} \sum_i (x_i - \bar{x})^2$ | of all $n$ |
+  #|| Softmax | $\sigma(z)_i = e^{z_i} / \sum_j e^{z_j}$ | sums to $1$ |
+  #|
   #|The mean moves with the sample, and its error shrinks with the root of $n$:
   #|
   #|$$\bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i, \qquad \mathrm{SE} = \frac{s}{\sqrt{n}}$$

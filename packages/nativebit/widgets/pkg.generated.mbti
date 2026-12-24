@@ -989,8 +989,15 @@ pub(all) enum TableWidth {
   Content
 }
 
+#derive(Eq)
+pub(all) struct TextBox {
+  width : Float
+  ascent : Float
+  descent : Float
+}
+
 type TextMath
-pub fn TextMath::new(@markdown.MathSyntax, accepts~ : (@markdown.Formula, Float) -> Bool, show~ : (Ui, @signal.Scope, @signal.NodeHandle, @markdown.Formula, Float, (Palette) -> @nativebit.Color) -> @signal.NodeHandle) -> Self
+pub fn TextMath::new(@markdown.MathSyntax, measure~ : (@markdown.Formula, Float) -> TextBox?, show~ : (Ui, @signal.Scope, @signal.NodeHandle, @markdown.Formula, Float, (Palette) -> @nativebit.Color, ((TextBox) -> Unit)?) -> @signal.NodeHandle) -> Self
 
 pub(all) enum TextSource {
   Markdown(String)

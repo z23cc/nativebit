@@ -54,7 +54,8 @@ priv struct TextViewBuild {
 /// on its own between the text around it. Without it, or where it gives none, and in headings and
 /// table cells always, the alternative text is part of the text. It is asked once for each image of
 /// a text and should only name the source: `ImageSource` does the loading. `math` shows formulas, and
-/// without it `$` is text: see `@math.markdown`. `highlight` colors code: ranges in order,
+/// without it `$` is text: see `@math.markdown`. A formula in a line that is wider than the view shows
+/// its source. `highlight` colors code: ranges in order,
 /// over the plain text of the block.
 pub fn Ui::text_view(
   self : Ui,
@@ -103,6 +104,20 @@ pub fn Ui::text_view(
   driver.set_ax_role(node, Some(Group)) |> ignore
   if label != "" {
     driver.set_ax_label(node, label) |> ignore
+  }
+  if math is Some(_) {
+    // What a layout tells about formulas is for this frame: how wide the view is, and the words in them.
+    let after_layout = _ => {
+      let graph = sc.graph()
+      if driver.scene().layout_rect(node.id()) is Some(rect) &&
+        rect.w > 0.0 &&
+        !graph.is_write_gate_closed() &&
+        rows.set_width(rect.w - 2.0 * padding) {
+        graph.untrack(() => graph.batch(() => rows.update(source())))
+      }
+      graph.pending_effects() > 0
+    }
+    driver.surface_ext().attach(@signal.ExtPart::new(after_layout~), owner=sc)
   }
   let mut reveal : (Int32) -> Unit = _ => ()
   let mut focus = node
@@ -435,25 +450,57 @@ fn TextViewBuild::words(
     let (size, line_height, _) = heading_metrics(level)
     (size, line_height)
   } else if header {
-    (13.0, 1.5)
+    (header_size, 1.5)
   } else if cell {
-    (14.0, 1.5)
+    (cell_size, 1.5)
   } else {
     (text_size, 1.7)
   }
+  let color = (p : Palette) => {
+    if soft || header {
+      p.text_muted
+    } else {
+      p.text_primary
+    }
+  }
   let links : TextLinks = { known: [], next: 0UL, }
-  let node = ui.rich_text(
+  let formulas = self.rows.math.map(math => TextFormulas::{
+    math,
+    scope: sc,
+    size,
+    known: Map([]),
+    next: 0UL,
+    keys: sc.signal([]),
+  })
+  let (node, text) = ui.rich_paragraph(
     sc,
     parent,
-    () => self.runs(inlines(), links, ui.palette.get(), struck),
+    () => self.runs(inlines(), links, formulas, ui.palette.get(), struck),
     size~,
-    color=p => if soft || header { p.text_muted } else { p.text_primary },
+    color~,
+    wrap=true,
     format=@engine.TextFormat::new(
       weight=if level > 0 || header { Semibold } else { Regular },
       line_height~,
       align~,
     ),
+    key=0UL,
+    layout=@engine.LayoutStyle::default(),
   )
+  if formulas is Some(formulas) {
+    formulas.mount(ui, node, text, color)
+    sc.effect(() => {
+      let inlines = inlines()
+      let some = inlines.any(inline => inline is Math(_))
+      if cell || header {
+        // The cell has the same name.
+        ui.driver.set_ax_hidden(text, some) |> ignore
+      } else {
+        let name = if some { text_with(inlines, f => f.tex) } else { "" }
+        ui.driver.set_ax_label(text, name) |> ignore
+      }
+    })
+  }
   self.add_leaf(sc, key, node)
   node
 }
@@ -561,10 +608,13 @@ fn TextViewBuild::runs(
   self : TextViewBuild,
   inlines : Array[@markdown.Inline],
   links : TextLinks,
+  formulas : TextFormulas?,
   palette : Palette,
   struck : Bool,
 ) -> Array[RichRun] {
   links.update(inlines)
+  let shown = formulas.map_or([], f => f.update(inlines))
+  let mut formulas_seen = 0
   let runs = []
   let mut at = -1
   let mut before = None
@@ -573,38 +623,49 @@ fn TextViewBuild::runs(
       Text(span) => (span, false)
       Image(image) => (@markdown.Span::new(image.alt, link?=image.link), true)
       Math(formula) =>
-        (
-          @markdown.Span::new(formula.source, code=true, link?=formula.link),
-          false,
-        )
+        (@markdown.Span::new(object_character, link?=formula.link), false)
     }
     let joined = span.link is Some(_) && span.link == before
     if span.link is Some(_) && !joined {
       at += 1
     }
     before = span.link
+    let run = RichRun::new(
+      span.text,
+      color?=if picture && span.link is None {
+        Some(palette.text_muted)
+      } else {
+        None
+      },
+      background=if span.code {
+        mix_color(palette.bg_hover, palette.bg_input, 128)
+      } else {
+        @nb.Color::transparent()
+      },
+      weight?=if span.strong { Some(Semibold) } else { None },
+      italic?=if span.emphasis || picture { Some(true) } else { None },
+      family?=if span.code { Some(Mono) } else { None },
+      scale=if span.code { 0.88 } else { 1.0 },
+      strikethrough=span.strikethrough || struck,
+      on_press?=span.link.map(link => () => (self.on_link)(link)),
+      key?=if span.link is Some(_) { Some(links.known[at].key) } else { None },
+      joined~,
+    )
     runs.push(
-      RichRun::new(
-        span.text,
-        color?=if picture && span.link is None {
-          Some(palette.text_muted)
-        } else {
-          None
-        },
-        background=if span.code {
-          mix_color(palette.bg_hover, palette.bg_input, 128)
-        } else {
-          @nb.Color::transparent()
-        },
-        weight?=if span.strong { Some(Semibold) } else { None },
-        italic?=if span.emphasis || picture { Some(true) } else { None },
-        family?=if span.code { Some(Mono) } else { None },
-        scale=if span.code { 0.88 } else { 1.0 },
-        strikethrough=span.strikethrough || struck,
-        on_press?=span.link.map(link => () => (self.on_link)(link)),
-        key?=if span.link is Some(_) { Some(links.known[at].key) } else { None },
-        joined~,
-      ),
+      if inline is Math(formula) && self.rows.math is Some(math) {
+        let room = shown[formulas_seen].room
+        formulas_seen += 1
+        {
+          ..run,
+          said: formula.tex,
+          style: (start, _, _, _) => {
+            let room = room.get()
+            (math.run)(start, room.width, room.ascent, room.descent)
+          },
+        }
+      } else {
+        run
+      },
     )
   }
   runs
@@ -807,25 +868,35 @@ fn guess_width(text : String, size : Float) -> Float {
 ///|
 /// The least width of each column, and its share of the room that is left. A column may wrap down
 /// to about half of its widest text. All rows get the same widths, so they line up.
-fn column_widths(table : @markdown.Table) -> Array[(Float, Float)] {
-  let widest = table.header.map(cell => {
-    guess_width(@markdown.plain_text(cell), 14.0)
-  })
-  for row in table.rows {
+fn TextRows::column_widths(
+  self : TextRows,
+  table : @markdown.Table,
+) -> Array[(Float, Float)] {
+  // The widest text, and the widest formula: that one does not wrap.
+  let widest : Array[(Float, Float)] = table.header.map(_ => (0.0, 0.0))
+  for row in [table.header, ..table.rows] {
     for i, cell in row {
       // An app's own document may have a row that is too long.
       guard i < widest.length() else { break }
-      widest[i] = widest[i].max(guess_width(@markdown.plain_text(cell), 14.0))
+      let mut whole = guess_width(text_with(cell, _ => ""), cell_size)
+      let mut formula : Float = 0.0
+      for inline in cell {
+        if inline is Math(f) && self.text_box(f, cell_size) is Some(box) {
+          whole += box.width
+          formula = formula.max(box.width)
+        }
+      }
+      widest[i] = (widest[i].0.max(whole), widest[i].1.max(formula))
     }
   }
   widest.map(w => {
-    let whole = w + 26.0
+    let whole = w.0 + 26.0
     let least = if whole <= 160.0 {
       whole.max(48.0)
     } else {
       (whole * 0.5).clamp(min=160.0, max=420.0)
     }
-    (least, whole)
+    (least.max(w.1 + 26.0), whole)
   })
 }
 
@@ -848,7 +919,7 @@ fn TextViewBuild::table(
     )
     |> ignore
   })
-  let widths = sc.memo(() => column_widths(table()))
+  let widths = sc.memo(() => self.rows.column_widths(table()))
   // The lines between the rows are what shows of it.
   let grid = ui.surface(sc, view, paint=p => {
     ..@engine.PaintStyle::default(),
@@ -923,7 +994,7 @@ fn TextViewBuild::table(
           })
           // While a table grows, the cells that are there do nothing.
           let inlines = csc.memo(() => table_cell(table(), r, c))
-          ui.bind_ax_label(csc, cell, () => @markdown.plain_text(inlines.get()))
+          ui.bind_ax_label(csc, cell, () => text_with(inlines.get(), f => f.tex))
           self.words(
             csc,
             cell,

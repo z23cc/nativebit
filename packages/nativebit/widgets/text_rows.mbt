@@ -115,8 +115,8 @@ fn TextBody::goes_on_as(self : TextBody, now : TextBody) -> Bool {
       let mut shared = false
       for r in 0..<(a.rows.length().min(b.rows.length()) + 1) {
         for c in 0..<a.align.length().min(b.align.length()) {
-          let was = @markdown.plain_text(table_cell(a, r, c))
-          let is_now = @markdown.plain_text(table_cell(b, r, c))
+          let was = shown_text(table_cell(a, r, c))
+          let is_now = shown_text(table_cell(b, r, c))
           guard begins(was, is_now) else { return false }
           shared = shared || (was != "" && is_now != "")
         }
@@ -152,16 +152,79 @@ fn TextBody::columns(self : TextBody) -> Int32 {
 let object_character : String = "\u{FFFC}"
 
 ///|
-fn TextBody::item_text(self : TextBody, i : Int32) -> String {
+/// The text of the pieces, with `say` for a formula in it.
+fn text_with(
+  inlines : Array[@markdown.Inline],
+  say : (@markdown.Formula) -> String,
+) -> String {
+  if !inlines.any(inline => inline is Math(_)) {
+    return @markdown.plain_text(inlines)
+  }
+  @markdown.plain_text(
+    inlines.map(inline => {
+      match inline {
+        Math(formula) => Text(@markdown.Span::new(say(formula)))
+        _ => inline
+      }
+    }),
+  )
+}
+
+///|
+/// The text of the pieces as the view has it: a formula in it is one character.
+fn shown_text(inlines : Array[@markdown.Inline]) -> String {
+  text_with(inlines, _ => object_character)
+}
+
+///|
+/// What a copy of `[start, end)` of a text gives: the source of each formula in it.
+fn copied_text(
+  inlines : Array[@markdown.Inline],
+  start : Int32,
+  end : Int32,
+) -> String {
+  let out = StringBuilder()
+  let mut at = 0
+  for inline in inlines {
+    let shown = shown_text([inline])
+    let from = (start - at).max(0)
+    let to = (end - at).min(shown.length())
+    if from < to {
+      out.write_string(
+        if inline is Math(formula) {
+          formula.source
+        } else {
+          shown[from:to].to_owned()
+        },
+      )
+    }
+    at += shown.length()
+  }
+  out.to_string()
+}
+
+///|
+/// The pieces of item `i` of a paragraph, a heading or a table.
+fn TextBody::item_inlines(
+  self : TextBody,
+  i : Int32,
+) -> Array[@markdown.Inline]? {
   match self {
-    Words(inlines, ..) => @markdown.plain_text(inlines)
-    Code(block) => block.code
+    Words(inlines, ..) => Some(inlines)
     Grid(table) => {
       let columns = table.align.length()
-      @markdown.plain_text(table_cell(table, i / columns, i % columns))
+      Some(table_cell(table, i / columns, i % columns))
     }
+    _ => None
+  }
+}
+
+///|
+fn TextBody::item_text(self : TextBody, i : Int32) -> String {
+  match self {
+    Code(block) => block.code
     Formula(_, ..) => object_character
-    Picture(_) | Rule | End => ""
+    _ => self.item_inlines(i).map_or("", shown_text)
   }
 }
 
@@ -178,6 +241,17 @@ fn table_cell(
 
 ///|
 let text_size : Float = 15.0
+
+///|
+/// The size of the text in a table.
+let header_size : Float = 13.0
+
+///|
+let cell_size : Float = 14.0
+
+///|
+/// More than a view or a formula ever has.
+let any_width : Float = 1.0e9
 
 ///|
 /// The room between two blocks, and between the items of a list without blank lines.
@@ -322,6 +396,27 @@ fn trim_run(
 priv struct TextApart {
   picture : (@markdown.Image) -> @signal.ImageSource?
   formula : (@markdown.Formula) -> Bool
+  /// Whether one shows within a text of a size, with so much room beside the text.
+  within : (@markdown.Formula, Float, Float) -> Bool
+}
+
+///|
+/// The pieces of a text, with a formula that cannot be shown in it as its source. So every formula in
+/// a row is one that shows.
+fn TextApart::pieces(
+  self : TextApart,
+  inlines : Array[@markdown.Inline],
+  size : Float,
+  beside : Float,
+) -> Array[@markdown.Inline] {
+  guard inlines.any(inline => inline is Math(_)) else { return inlines }
+  inlines.map(inline => {
+    match inline {
+      Math(formula) if !(self.within)(formula, size, beside) =>
+        Text(@markdown.Span::new(formula.source, code=true, link?=formula.link))
+      _ => inline
+    }
+  })
 }
 
 ///|
@@ -335,11 +430,14 @@ fn add_rows(
   apart : TextApart,
 ) -> Unit {
   let add = (body : TextBody) => out.push(place.row(top, body))
+  let words = (level, size, inlines) => {
+    let beside = place.levels.fold(init=(0.0 : Float), (sum, l) => sum + l.width)
+    let pieces = apart.pieces(inlines, size, beside)
+    TextBody::Words(level~, soft=place.soft, struck=place.struck, pieces)
+  }
   match block {
     Paragraph(inlines) => {
-      let words = inlines => {
-        TextBody::Words(level=0, soft=place.soft, struck=place.struck, inlines)
-      }
+      let words = inlines => words(0, text_size, inlines)
       let alone : Array[TextBody?] = inlines.mapi((i, inline) => {
         match inline {
           Image(image) =>
@@ -399,9 +497,21 @@ fn add_rows(
       }
     }
     Heading(level, inlines) =>
-      add(Words(level~, soft=place.soft, struck=place.struck, inlines))
+      add(words(level, heading_metrics(level).0, inlines))
     Code(code) => add(Code(code))
-    Table(table) => add(Grid(table))
+    Table(table) => {
+      // A column is as wide as the formulas in it, and a wide table scrolls.
+      let cells = (row : Array[Array[@markdown.Inline]], size) => {
+        row.map(cell => apart.pieces(cell, size, -any_width))
+      }
+      add(
+        Grid({
+          ..table,
+          header: cells(table.header, header_size),
+          rows: table.rows.map(row => cells(row, cell_size)),
+        }),
+      )
+    }
     Rule => add(Rule)
     Quote(blocks) => {
       let level : TextLevel = { width: quote_width, bar: Below, marker: None, }
@@ -506,8 +616,13 @@ priv struct TextRows {
   math : TextMath?
   /// What it said for the images of the text, by their address.
   mut asked : Map[String, Array[(@markdown.Image, @signal.ImageSource?)]]
-  /// Whether `math` accepts the formulas of the text, by their TeX.
-  mut accepted : Map[String, Bool]
+  /// What `math` said of the formulas of the text, by what is written and the size of the text.
+  mut boxes : Map[(String, Float), TextBox?]
+  /// How wide the view is, once it is laid out.
+  mut width : Float
+  /// The most of it that a text needs for a formula, and the least that was too much.
+  mut fits : Float
+  mut over : Float
   mut stream : @markdown.Stream
   /// Whether the rows are those of `stream`.
   mut streamed : Bool
@@ -538,7 +653,10 @@ fn TextRows::new(
     ask,
     math,
     asked: Map([]),
-    accepted: Map([]),
+    boxes: Map([]),
+    width: any_width,
+    fits: 0.0,
+    over: any_width,
     stream: @markdown.Stream::new(math?=math.map(m => m.syntax)),
     streamed: false,
     rows: [],
@@ -551,6 +669,29 @@ fn TextRows::new(
     leaves: Map([]),
     log: sc.signal(@engine.VarListEditLog::empty()),
   }
+}
+
+///|
+/// The room that a formula takes in a text of `size` points, if it can be shown.
+fn TextRows::text_box(
+  self : TextRows,
+  formula : @markdown.Formula,
+  size : Float,
+) -> TextBox? {
+  guard self.math is Some(math) else { return None }
+  self.boxes.get_or_init((formula.source, size), () => {
+    (math.measure)(formula, size)
+  })
+}
+
+///|
+/// Takes the width of the view, and says whether another formula than before is too wide for it. Then
+/// the source has to be read again.
+fn TextRows::set_width(self : TextRows, width : Float) -> Bool {
+  self.width = width
+  guard width < self.fits || width >= self.over else { return false }
+  self.streamed = false
+  true
 }
 
 ///|
@@ -582,10 +723,12 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
   let place = { levels: [], tasks: [], soft: false, struck: false, lists: 0, }
   // The answers for a text that is replaced go with it, but for what is in both.
   let old = self.asked
-  let old_accepted = self.accepted
+  let old_boxes = self.boxes
   if !grew {
     self.asked = Map([])
-    self.accepted = Map([])
+    self.boxes = Map([])
+    self.fits = 0.0
+    self.over = any_width
   }
   let picture = (image : @markdown.Image) => {
     let of_url = self.asked.get_or_init(image.url, () => [])
@@ -602,15 +745,28 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     of_url.push((image, source))
     source
   }
-  let formula = (formula : @markdown.Formula) => {
-    guard self.math is Some(math) else { return false }
-    self.accepted.get_or_init(formula.tex, () => {
-      old_accepted
-      .get(formula.tex)
-      .unwrap_or_else(() => (math.accepts)(formula, text_size))
-    })
+  let box = (formula : @markdown.Formula, size : Float) => {
+    let name = (formula.source, size)
+    if old_boxes.get(name) is Some(known) {
+      self.boxes[name] = known
+    }
+    self.text_box(formula, size)
   }
-  let apart : TextApart = { picture, formula, }
+  let apart : TextApart = {
+    picture,
+    formula: formula => box(formula, text_size) is Some(_),
+    within: (formula, size, beside) => {
+      guard box(formula, size) is Some(box) else { return false }
+      let needs = box.width + beside
+      if needs <= self.width {
+        self.fits = self.fits.max(needs)
+        true
+      } else {
+        self.over = self.over.min(needs)
+        false
+      }
+    },
+  }
   let mut before = None
   for i, block in blocks {
     self.blocks.push(from + now.length())
@@ -818,7 +974,11 @@ fn TextRows::items(
       let (row, k) = self.locate(i)
       match self.rows[row].body {
         Formula(formula, ..) => if start < end { formula.source } else { "" }
-        body => body.item_text(k)[start:end].to_owned()
+        body =>
+          match body.item_inlines(k) {
+            Some(inlines) => copied_text(inlines, start, end)
+            None => body.item_text(k)[start:end].to_owned()
+          }
       }
     }),
     shown: () => {

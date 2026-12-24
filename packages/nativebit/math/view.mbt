@@ -18,15 +18,17 @@ let max_area : Float = 800000.0
 ///|
 /// Shows the formulas of a text view: pass it as `math` to `Ui::text_view`.
 ///
-/// `$$...$$` or `\[...\]` around a formula gives it a line of its own. A formula within a line, and
-/// one that this package cannot set, shows its source.
+/// `$...$` or `\(...\)` around a formula leaves it in its line, `$$...$$` or `\[...\]` gives it one of
+/// its own. A formula that this package cannot set shows its source.
 pub fn markdown() -> @widgets.TextMath {
   @widgets.TextMath::new(
     @markdown.MathSyntax::tex(),
-    accepts=(formula, size) => {
-      first_try(formula.tex, formula.display, size) is Some(_)
+    measure=(formula, size) => {
+      first_try(formula.tex, formula.display, size).map(first => {
+        room(first, size.to_double() * font_scale)
+      })
     },
-    show=(ui, sc, parent, formula, size, color) => {
+    show=(ui, sc, parent, formula, size, color, resize) => {
       let shown = View::new(
         ui,
         sc,
@@ -36,8 +38,13 @@ pub fn markdown() -> @widgets.TextMath {
         formula.display,
         size,
         color,
+        resize~,
       )
-      shown.stand_in()
+      if resize is None {
+        shown.stand_in()
+      } else {
+        shown.node
+      }
     },
   )
 }
@@ -113,6 +120,8 @@ priv struct View {
   formula : @signal.Signal[Formula]
   /// The texts the host draws, and how wide the formula was laid out for.
   words : Array[(@signal.NodeHandle, Word, Ref[Double?])]
+  /// Hears the room of a formula that is in a line of text.
+  resize : ((@widgets.TextBox) -> Unit)?
   mut text : @signal.NodeHandle?
   /// The width that the host's font gives U+FFFC in it, in points.
   mut own : Float
@@ -128,6 +137,7 @@ fn View::new(
   display : Bool,
   size : Float,
   color : (@widgets.Palette) -> @nb.Color,
+  resize~ : ((@widgets.TextBox) -> Unit)? = None,
 ) -> View {
   let formula = sc.signal(first)
   let em = size.to_double() * font_scale
@@ -145,7 +155,7 @@ fn View::new(
       weigh(canvas.bitmap, ink)
     },
     alt=tex,
-    layout=box_layout(formula.peek(), em),
+    layout=box_layout(first, em, resize is Some(_)),
     keep=false,
   )
   let words = first.words.map(word => {
@@ -174,6 +184,7 @@ fn View::new(
     size,
     formula,
     words,
+    resize,
     text: None,
     own: 0.0,
   }
@@ -212,9 +223,33 @@ fn box_size(formula : Formula, em : Double) -> (Float, Float) {
 }
 
 ///|
-fn box_layout(formula : Formula, em : Double) -> @engine.LayoutStyle {
+/// The room of the formula in a line of text, without that of its box for ink that stands out.
+fn room(formula : Formula, em : Double) -> @widgets.TextBox {
+  {
+    width: Float::from_double(formula.width * em),
+    ascent: Float::from_double(baseline(formula, em) - 1),
+    descent: Float::from_double((formula.descent * em).ceil()),
+  }
+}
+
+///|
+/// The box, and in a line of text (`inline`) around the room there.
+fn box_layout(
+  formula : Formula,
+  em : Double,
+  inline : Bool,
+) -> @engine.LayoutStyle {
   let (w, h) = box_size(formula, em)
-  fixed.with_w(Pt(w)).with_h(Pt(h))
+  let layout = fixed.with_w(Pt(w)).with_h(Pt(h))
+  if inline {
+    {
+      ..layout,
+      margin_l: -Float::from_double(formula.left.max(side) * em),
+      margin_t: -1.0,
+    }
+  } else {
+    layout
+  }
 }
 
 ///|
@@ -292,7 +327,14 @@ fn View::settle(self : View) -> Bool {
       _ => self.formula.peek()
     }
     self.formula.set(formula)
-    scene.set_layout(self.node.id(), box_layout(formula, em)) |> ignore
+    scene.set_layout(
+      self.node.id(),
+      box_layout(formula, em, self.resize is Some(_)),
+    )
+    |> ignore
+    if self.resize is Some(resize) {
+      resize(room(formula, em))
+    }
     if self.text is Some(text) {
       scene.set_text_style(text.id(), self.stand_in_style()) |> ignore
     }

@@ -1,9 +1,18 @@
 ///|
+fn room_if(shown : Bool) -> TextBox? {
+  if shown {
+    Some({ width: 20.0, ascent: 10.0, descent: 4.0, })
+  } else {
+    None
+  }
+}
+
+///|
 test "formulas split at arbitrary marks grow into the same rows as a single read" {
   let math = TextMath::new(
     @markdown.MathSyntax::tex(),
-    accepts=(f, _) => !f.tex.contains("\\no"),
-    show=(_, _, parent, _, _, _) => parent,
+    measure=(f, _) => room_if(!f.tex.contains("\\no")),
+    show=(_, _, parent, _, _, _, _) => parent,
   )
   let seed = Ref(713U)
   let pick = n => {
@@ -11,8 +20,9 @@ test "formulas split at arbitrary marks grow into the same rows as a single read
     (seed.val >> 8).reinterpret_as_int() % n
   }
   let pieces = [
-    "$$x$$", "\\[a+b\\]", "$$\\no$$", "a $$z$$ b", "word", " $y$ ", "\n\n", "\n",
-    "> ", "- ", "> - $$q$$", "~~~\n$$k$$\n~~~", "`$m$`", "$$", "\\[", "\\]", "x\n- y\n= z",
+    "$$x$$", "\\[a+b\\]", "$$\\no$$", "a $$z$$ b", "word", " $y$ ", "\\(p\\),", "$\\no$",
+    "[$q$](u)", "# ", "|$a$|b|\n|-|-|\n|c|$d$|\n", "\n\n", "\n", "> ", "- ", "> - $$q$$",
+    "~~~\n$$k$$\n~~~", "`$m$`", "$$", "\\[", "\\]", "x\n- y\n= z",
   ]
   for i in 0..<1000 {
     let sc = @signal.Scope::root(@signal.Graph::new())
@@ -52,11 +62,11 @@ test "a text that grows asks once for each of its formulas" {
   let calls = Ref(0)
   let math = TextMath::new(
     @markdown.MathSyntax::tex(),
-    accepts=(_, size) => {
+    measure=(_, size) => {
       calls.val += 1
-      size == text_size
+      room_if(size == text_size)
     },
-    show=(_, _, parent, _, _, _) => parent,
+    show=(_, _, parent, _, _, _, _) => parent,
   )
   let sc = @signal.Scope::root(@signal.Graph::new())
   let rows = TextRows::new(sc, _ => None, math=Some(math))
@@ -76,8 +86,8 @@ test "a text that grows asks once for each of its formulas" {
 test "blanks go beside a formula, and stay beside a picture and in code" {
   let math = TextMath::new(
     @markdown.MathSyntax::tex(),
-    accepts=(_, _) => true,
-    show=(_, _, parent, _, _, _) => parent,
+    measure=(_, _) => room_if(true),
+    show=(_, _, parent, _, _, _, _) => parent,
   )
   let source = @signal.ImageSource::bytes(b"a")
   for

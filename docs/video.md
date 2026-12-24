@@ -2,7 +2,7 @@
 
 ## 摄像头
 
-桌面端用 `let cam = driver.watch_camera(sc, @video.native_camera())`。Web 端把 `connectCamera(context, video)` 的 imports 和 dispose 与 `video = connectVideo(context)` 一起接入，传 `@web.web_camera()`。Linux 暂时返回 `Unsupported`。
+桌面端用 `let cam = driver.watch_camera(sc, @video.native_camera())`。Web 端把 `connectCamera(context, video)` 的 imports 和 dispose 与 `video = connectVideo(context)` 一起接入，传 `@web.web_camera()`。Linux 通过 GStreamer DeviceMonitor 列举 V4L2 视频设备。Flatpak 和 Snap 只列出一个系统相机入口，打开时通过 [Camera 门户](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Camera.html) 请求授权并连接 PipeWire。拒绝或缺少门户时不会直接打开设备。预览通过 appsink 输出 BGRA，尺寸和帧率为转换后的值。仅验证了测试源、窗口隐藏和模拟权限路径，未连接实体摄像头或真实门户。
 
 读取 `cam.devices()` 获取当前设备的标识和名称，插拔自动刷新。授权前名称可能为空。挂载、列举设备和快照都不会请求权限。只在用户点击后调用 `cam.open(id=device.id, width=1280, height=720, fps=30)`，省略 id 选默认设备。用 `ui.frames(sc, parent, () => cam.frames(), alt="摄像头预览", layout~)` 显示。尺寸和帧率是期望值，`Live(w,h,fps)` 报告实际值，帧率未知时为 0。摄像头和视频都由系统按源色彩信息将视频范围的 Rec.709 转成显示 RGB，不再二次扩展亮度。Windows 对系统内存中的 RGB32 校正行方向和透明度后上传一次。
 

@@ -76,6 +76,7 @@ static void monitor(){
   nb_mic_cmd(m,2);assert(nb_mic_cmd(m,0)==3);
   nb_mic_cmd(m,3);nb_sound_cmd(h,6,0);
 }
+extern "C" void test_camera(int64_t);
 static void video(){
   int64_t app=nb_host_app_create();
   assert(app);
@@ -121,6 +122,7 @@ static void video(){
   assert(a[7]==0);place();
   nb_video_close(h);
   nb_host_surface_destroy(app,ref[0],ref[1]);
+  test_camera(app);
   nb_host_app_destroy(app);
   puts("LINUX_VIDEO_PASS");
 }

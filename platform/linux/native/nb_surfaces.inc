@@ -50,17 +50,6 @@ uint64_t nb_host_surface_revision(int64_t app, uint32_t id, uint32_t gen) {
 
 #include "../../common/nb_frames.inc"
 
-// Keep the native port linkable on Linux. A missing session maps to Unsupported.
-extern "C" {
-int64_t nb_camera_watch(int64_t, uint32_t) { return 0; }
-void nb_camera_open(int64_t, const uint16_t *, int, int, int, int, int) {}
-void nb_camera_stop(int64_t) {}
-void nb_camera_close(int64_t) {}
-int nb_camera_read(int64_t, int) { return 0; }
-int nb_camera_text(int64_t, int, void *, int) { return 0; }
-void nb_camera_attach(int64_t, int64_t) {}
-}
-
 static bool frame_context(int64_t app) {
   auto *d = device(app);
   if (!d || !d->current()) return false;

@@ -750,6 +750,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 #include "nb_panels.inc"
 #include "nb_audio.inc"
 #include "nb_player.inc"
+#include "nb_camera.inc"
 #include "nb_speech.inc"
 #include "nb_playing.inc"
 #include "nb_gamepad.inc"

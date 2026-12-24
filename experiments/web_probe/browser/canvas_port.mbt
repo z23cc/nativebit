@@ -52,6 +52,7 @@ impl @engine.TextLayoutPort for CanvasPort with fn shape_paragraph(
         ink_top_pt: -canvas_metric(id, 4),
         ink_right_pt: canvas_metric(id, 5),
         ink_bottom_pt: canvas_metric(id, 6),
+        gap_after_pt: 0,
         x_pt: 0.0,
         y_pt: 0.0,
         cut: Whole,

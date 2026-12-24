@@ -1017,7 +1017,7 @@ pub fn SceneDriver::set_edit_state(
 ///|
 /// Bind one reactive annotation source to the inner field returned by
 /// `mount_code_field`. Keeping this opt-in lets plain code fields link without
-/// the decoration renderer. At most 1024 entries are drawn, none during IME.
+/// the decoration renderer. At most 1024 visible entries are drawn, none during IME.
 /// The optional hover callback receives a glyph offset from the accepted
 /// text geometry or None on exit or press.
 pub fn SceneDriver::bind_code_decorations(
@@ -1060,8 +1060,7 @@ pub fn SceneDriver::bind_code_decorations(
     if buffer.is_composing() {
       items.val = []
     } else {
-      let next = read()
-      items.val = next[:next.length().min(1024)].to_owned()
+      items.val = read()
     }
     self.scene.mark_dirty(@engine.dirty_paint)
   })

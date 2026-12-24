@@ -28,6 +28,7 @@ struct EditorAssist {
   mut marks : Array[EditorDiagnostic]
   mut folds : Array[(Int32, Int32)]
   revision : @signal.Memo[Int32]
+  scroll : @signal.Signal[Int32]
   completion : @signal.Signal[CompletionState]
   provider : ((CompletionRequest) -> Bool)?
   provider_status : (() -> String)?
@@ -61,7 +62,9 @@ pub fn EditorAssist::new(
   // Even a caret excursion or a cancelled composition can end with identical
   // text and selection. Invalidate on the buffers' writes, including batched ones.
   let mut revision = 0
+  let scroll = scope.signal(0)
   let observed = scope.memo(() => {
+    scroll.get() |> ignore
     editor.doc.display() |> ignore
     editor.multi.get() |> ignore
     editor.query.display() |> ignore
@@ -76,6 +79,7 @@ pub fn EditorAssist::new(
     marks: [],
     folds: [],
     revision: observed,
+    scroll,
     blocks: scope.signal([]),
     serial: 0UL,
     provider,
@@ -87,7 +91,10 @@ pub fn EditorAssist::new(
     completion: scope.signal(Closed),
     diagnostics: scope.signal(NoDiagnostics),
   }
-  editor.moved = Some((edits, undo) => assist.sync(edits~, undo~))
+  editor.moved = Some((edits, undo) => {
+    assist.sync(next=editor.known)
+    assist.sync(edits~, undo~)
+  })
   scope.on_cleanup(() => editor.moved = None)
   assist
 }

@@ -22,7 +22,7 @@ async test "Late definition responses cannot move the selection after cancel, mo
       wait_language(replay, () => {
         replay
         .nodes()
-        .any(n => n.label == "Definition processed" || n.label == "1 issues")
+        .any(n => n.label == "Definition processed" || n.label == "1 issue")
       })
       if action == "accept" {
         assert_eq(editor.selection_range(), (0, 11))

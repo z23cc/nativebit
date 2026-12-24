@@ -208,16 +208,16 @@ pub fn CodeEditor::record(self : CodeEditor, op : @engine.EditOp) -> Unit {
   let now = self.doc.text()
   let at = op.start_u16
   let rest = at + op.inserted.length()
-  let held = at >= 0 &&
-    rest <= now.length() &&
-    now.unsafe_substring(start=0, end=at) +
+  guard at >= 0 && rest <= now.length() else { return }
+  let before = now.unsafe_substring(start=0, end=at) +
     op.removed +
-    now.unsafe_substring(start=rest, end=now.length()) ==
-    self.known
+    now.unsafe_substring(start=rest, end=now.length())
+  let held = before == self.known
   if held && self.multi_hooks is Some(hooks) && (hooks.mirror)(self, op) {
     return
   }
   if !held {
+    self.known = before
     self.history = @engine.EditHistory::empty()
     self.steps.clear()
   }
@@ -242,7 +242,6 @@ fn CodeEditor::show(self : CodeEditor, state : @engine.TextEditState) -> Bool {
     return false
   }
   self.keep_ranges([])
-  self.known = self.doc.text()
   self.driver.reveal_selection(self.doc) |> ignore
   true
 }
@@ -257,9 +256,7 @@ pub fn CodeEditor::undo(self : CodeEditor) -> Bool {
   }
   let (edit, history, applied) = self.history.undo(self.doc.state())
   guard applied && self.show(edit) else { return false }
-  if self.moved is Some(f) {
-    f(self.history.changes(true), true)
-  }
+  self.did_edit(self.history.changes(true), true)
   self.restore_ranges(self.history.undo_len(), true)
   self.set_history(history)
   true
@@ -273,9 +270,7 @@ pub fn CodeEditor::redo(self : CodeEditor) -> Bool {
   }
   let (edit, history, applied) = self.history.redo(self.doc.state())
   guard applied && self.show(edit) else { return false }
-  if self.moved is Some(f) {
-    f(self.history.changes(false), false)
-  }
+  self.did_edit(self.history.changes(false), false)
   self.restore_ranges(history.undo_len(), false)
   self.set_history(history)
   true
@@ -335,6 +330,51 @@ pub fn CodeEditor::find_error(self : CodeEditor) -> String {
 }
 
 ///|
+/// Single-unit folds in Latin-1, Greek and Cyrillic. Adjacent pairs are
+/// source and target, using Unicode 16.0.0 casefold, or lowercase if it expands.
+let search_folds : Map[UInt16, UInt16] = {
+  let pairs = [
+    "µμÀàÁáÂâÃãÄäÅåÆæÇçÈèÉéÊêËëÌìÍíÎî", "ÏïÐðÑñÒòÓóÔôÕõÖöØøÙùÚúÛûÜüÝýÞþŸÿ",
+    "ͅιͰͱͲͳͶͷͿϳΆάΈέΉήΊίΌόΎύΏώΑαΒβΓγΔδ", "ΕεΖζΗηΘθΙιΚκΛλΜμΝνΞξΟοΠπΡρΣσΤτΥυ",
+    "ΦφΧχΨψΩωΪϊΫϋςσϏϗϐβϑθϕφϖπϘϙϚϛϜϝϞϟ", "ϠϡϢϣϤϥϦϧϨϩϪϫϬϭϮϯϰκϱρϴθϵεϷϸϹϲϺϻϽͻ",
+    "ϾͼϿͽЀѐЁёЂђЃѓЄєЅѕІіЇїЈјЉљЊњЋћЌќЍѝ", "ЎўЏџАаБбВвГгДдЕеЖжЗзИиЙйКкЛлМмНн",
+    "ОоПпРрСсТтУуФфХхЦцЧчШшЩщЪъЫыЬьЭэ", "ЮюЯяѠѡѢѣѤѥѦѧѨѩѪѫѬѭѮѯѰѱѲѳѴѵѶѷѸѹѺѻ",
+    "ѼѽѾѿҀҁҊҋҌҍҎҏҐґҒғҔҕҖҗҘҙҚқҜҝҞҟҠҡҢң", "ҤҥҦҧҨҩҪҫҬҭҮүҰұҲҳҴҵҶҷҸҹҺһҼҽҾҿӀӏӁӂ",
+    "ӃӄӅӆӇӈӉӊӋӌӍӎӐӑӒӓӔӕӖӗӘәӚӛӜӝӞӟӠӡӢӣ", "ӤӥӦӧӨөӪӫӬӭӮӯӰӱӲӳӴӵӶӷӸӹӺӻӼӽӾӿԀԁԂԃ",
+    "ԄԅԆԇԈԉԊԋԌԍԎԏԐԑԒԓԔԕԖԗԘԙԚԛԜԝԞԟԠԡԢԣ", "ԤԥԦԧԨԩԪԫԬԭԮԯᲀвᲁдᲂоᲃсᲄтᲅтᲆъᲇѣᲈꙋᲉᲊ",
+    "ẞßἈἀἉἁἊἂἋἃἌἄἍἅἎἆἏἇἘἐἙἑἚἒἛἓἜἔἝἕἨἠ",
+    "ἩἡἪἢἫἣἬἤἭἥἮἦἯἧἸἰἹἱἺἲἻἳἼἴἽἵἾἶἿἷὈὀ",
+    "ὉὁὊὂὋὃὌὄὍὅὙὑὛὓὝὕὟὗὨὠὩὡὪὢὫὣὬὤὭὥὮὦ",
+    "Ὧὧᾈᾀᾉᾁᾊᾂᾋᾃᾌᾄᾍᾅᾎᾆᾏᾇᾘᾐᾙᾑᾚᾒᾛᾓᾜᾔᾝᾕᾞᾖ",
+    "ᾟᾗᾨᾠᾩᾡᾪᾢᾫᾣᾬᾤᾭᾥᾮᾦᾯᾧᾸᾰᾹᾱᾺὰΆάᾼᾳιιῈὲ",
+    "ΈέῊὴΉήῌῃῘῐῙῑῚὶΊίῨῠῩῡῪὺΎύῬῥῸὸΌόῺὼ",
+    "ΏώῼῳΩωꙀꙁꙂꙃꙄꙅꙆꙇꙈꙉꙊꙋꙌꙍꙎꙏꙐꙑꙒꙓꙔꙕꙖꙗꙘꙙ",
+    "ꙚꙛꙜꙝꙞꙟꙠꙡꙢꙣꙤꙥꙦꙧꙨꙩꙪꙫꙬꙭꚀꚁꚂꚃꚄꚅꚆꚇꚈꚉꚊꚋ",
+    "ꚌꚍꚎꚏꚐꚑꚒꚓꚔꚕꚖꚗꚘꚙꚚꚛ",
+  ]
+  let table = Map([])
+  for row in pairs {
+    for i = 0; i < row.length(); i = i + 2 {
+      table[row[i]] = row[i + 1]
+    }
+  }
+  table
+}
+
+///|
+fn fold_unit(u : UInt16) -> UInt16 {
+  if u < 128 {
+    if u is (65..<=90) {
+      u + 32
+    } else {
+      u
+    }
+  } else {
+    search_folds.get_or_default(u, u)
+  }
+}
+
+///|
 fn find_all(
   text : String,
   query : String,
@@ -348,17 +388,40 @@ fn find_all(
     i < text.length() &&
     (identifier_unit(text[i]) || ascii_digit(text[i]))
   }
-  fn add(start : Int32, end : Int32, groups : Array[StringView]) -> Unit {
+  fn add(start : Int32, end : Int32, groups : Array[StringView]) -> Bool {
     if start < end && ((flags & 2) == 0 || (!word(start - 1) && !word(end))) {
       hits.push({ start, end, groups, })
+      return true
     }
+    false
   }
-  if (flags & 5) == 0 {
-    for offset = 0; offset < text.length(); {
-      guard text[offset:].find(query[:]) is Some(n) else { break }
-      let at = offset + n
-      add(at, at + query.length(), [])
-      continue at + query.length()
+  if !regex {
+    // KMP retains the overlapping suffix only when a boundary rejected a hit.
+    let lower = (flags & 1) != 0
+    let unit = (u : UInt16) => if lower { fold_unit(u) } else { u }
+    let n = query.length()
+    let needle = FixedArray::makei(n, i => unit(query[i]))
+    let borders = FixedArray::make(n, 0)
+    fn advance(from : Int32, u : UInt16) -> Int32 {
+      let mut j = from
+      while j > 0 && needle[j] != u {
+        j = borders[j - 1]
+      }
+      if needle[j] == u {
+        j + 1
+      } else {
+        0
+      }
+    }
+    for i in 1..<n {
+      borders[i] = advance(borders[i - 1], needle[i])
+    }
+    let mut j = 0
+    for i in 0..<text.length() {
+      j = advance(j, unit(text[i]))
+      if j == n {
+        j = if add(i + 1 - n, i + 1, []) { 0 } else { borders[j - 1] }
+      }
     }
     return (hits, "")
   }
@@ -369,16 +432,7 @@ fn find_all(
     return ([], limit)
   }
   let mut pattern = query
-  if !regex {
-    let b = StringBuilder()
-    for c in query {
-      if "\\.^$|?*+()[]{}".contains(c.to_string()) {
-        b.write_char('\\')
-      }
-      b.write_char(c)
-    }
-    pattern = b.to_string()
-  } else if query.split("{").count() > 2 {
+  if query.split("{").count() > 2 {
     return ([], limit)
   }
   if (flags & 1) != 0 {
@@ -392,19 +446,11 @@ fn find_all(
     guard re.execute(text[:], last_index=i) is Some(m) else { break }
     let at = m.before().length()
     let end = at + m.content().length()
-    add(
-      at,
-      end,
-      if regex {
-        Array::makei(10, j => m.group(j).unwrap_or(""))
-      } else {
-        []
-      },
-    )
-    if end == text.length() {
+    let accepted = add(at, end, Array::makei(10, j => m.group(j).unwrap_or("")))
+    if at == text.length() {
       break
     }
-    continue if end == at { @engine.next_code_point(text, end) } else { end }
+    continue if accepted { end } else { @engine.next_code_point(text, at) }
   }
   (hits, "")
 }
@@ -499,6 +545,10 @@ pub fn CodeEditor::replace_current(self : CodeEditor) -> Bool {
     matches[index]
   } else {
     next_match(matches, finish)
+  }
+  if self.text()[at.start:at.end] == at.expand(self.replacement.text())[:] {
+    let next = next_match(matches, at.end)
+    return self.select_range(next.start, next.end)
   }
   guard self.replace_hits([at]) else { return false }
   let after = self.results().peek().0
@@ -620,10 +670,20 @@ fn CodeEditor::push_single(self : CodeEditor, op : @engine.EditOp) -> Unit {
   if self.multi_hooks is Some(hooks) {
     (hooks.push)(self, op)
   } else {
-    self.known = self.doc.text()
-    if self.moved is Some(f) {
-      f([op], false)
-    }
+    self.did_edit([op], false)
     self.set_history(self.history.push(op))
   }
+}
+
+///|
+/// Notify anchors while known still holds the source of these exact edits.
+fn CodeEditor::did_edit(
+  self : CodeEditor,
+  edits : Array[@engine.EditOp],
+  undo : Bool,
+) -> Unit {
+  if self.moved is Some(f) {
+    f(edits, undo)
+  }
+  self.known = self.doc.text()
 }

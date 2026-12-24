@@ -82,23 +82,52 @@ pub fn CodeEditor::toggle_comment(self : CodeEditor) -> Bool {
     None => if self.language is MoonBit { "//" } else { "" }
   }
   guard !prefix.is_empty() && !self.is_composing() else { return false }
-  let st = self.doc.state()
-  let (a, b) = self.selection_range()
-  let lo = @engine.paragraph_range_at(st.text, a).0
-  let end = @engine.paragraph_range_at(st.text, if b > a { b - 1 } else { a }).1
-  let hi = if end > lo && st.text[end - 1] == 10 { end - 1 } else { end }
-  let lines = st.text[lo:hi].split("\n").to_array()
-  let remove = lines.iter().all(l => l.has_prefix(prefix[:]))
-  let text = lines
-    .map(l => {
-      if remove {
-        l[prefix.length():].to_owned()
-      } else {
-        prefix + l.to_owned()
+  self.resync() |> ignore
+  let source = self.known
+  let ranges = self.selections()
+  let mut indent = source.length()
+  let mut remove = true
+  let lines = Map([])
+  for (a, b) in ranges {
+    let mut line = @engine.paragraph_range_at(source, a)
+    while true {
+      let (start, end) = line
+      let mut at = start
+      while at < end && source[at] is (9 | 32) {
+        at += 1
       }
-    })
-    .join("\n")
-  self.replace_range(lo, hi, text, select=true)
+      if at < end && !(source[at] is (10 | 13)) {
+        indent = indent.min(at - start)
+        remove = remove && source[at:end].has_prefix(prefix[:])
+        lines[start] = at
+      }
+      if end >= b {
+        break
+      }
+      line = @engine.paragraph_range_at(source, end)
+    }
+  }
+  guard !lines.is_empty() else { return false }
+  let targets = []
+  for start, at in lines {
+    targets.push(
+      if remove {
+        (at, at + prefix.length())
+      } else {
+        (start + indent, start + indent)
+      },
+    )
+  }
+  self.apply_ranges(
+    ranges,
+    targets,
+    if remove {
+      ""
+    } else {
+      prefix
+    },
+    preserve=true,
+  )
 }
 
 ///|
@@ -107,10 +136,9 @@ fn CodeEditor::replace_range(
   lo : Int32,
   hi : Int32,
   text : String,
-  select~ : Bool = false,
 ) -> Bool {
   self.resync() |> ignore
-  self.apply_ranges([self.selection_range()], [(lo, hi)], text, select~)
+  self.apply_ranges([self.selection_range()], [(lo, hi)], text)
 }
 
 ///|

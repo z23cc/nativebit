@@ -111,15 +111,19 @@ async test "Studio hover identifies the diagnostic under the glyph without movin
     let (x, y) = text.map_point(2.0, 6.0)
     studio.driver.push_pointer(x, y, Move)
     replay.frame()
+    assert_false(replay.nodes().any(n => n.label == "Code information"))
+    replay.now += 400_000_000UL
+    replay.frame()
+    assert_true(replay.node("Code information").role is Dialog)
     assert_true(
       replay
       .nodes()
-      .any(n => n.role is Tooltip && n.label.contains("Unexpected closing")),
+      .any(n => n.role is StaticText && n.label.contains("Unexpected closing")),
     )
     replay.assert_editor_focus(editor)
     studio.driver.push_pointer(x + 28.0, y + 6.0, Move)
     replay.frame()
-    assert_false(replay.nodes().any(n => n.role is Tooltip))
+    assert_false(replay.nodes().any(n => n.label == "Code information"))
     assert_eq(
       studio.documents[studio.path].buffer.buffer().selected_text(),
       "let",

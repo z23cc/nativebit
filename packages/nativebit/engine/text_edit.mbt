@@ -721,6 +721,7 @@ pub fn editable_visual_lines(
       ink_top_pt: -ascent,
       ink_right_pt: 0.0,
       ink_bottom_pt: descent + leading,
+      gap_after_pt: 0,
       x_pt: 0.0,
       y_pt: 0.0,
       cut: Whole,
@@ -741,11 +742,12 @@ pub fn editable_visual_lines(
         ascent_pt: last.ascent_pt,
         descent_pt: last.descent_pt,
         leading_pt: last.leading_pt,
-        baseline_y_pt: last.baseline_y_pt + line_h,
+        baseline_y_pt: last.baseline_y_pt + line_h + last.gap_after_pt,
         ink_left_pt: 0.0,
         ink_top_pt: -last.ascent_pt,
         ink_right_pt: 0.0,
         ink_bottom_pt: last.descent_pt + last.leading_pt,
+        gap_after_pt: 0,
         x_pt: 0.0,
         y_pt: 0.0,
         cut: Whole,
@@ -772,7 +774,7 @@ pub fn editable_extra_height_pt(
 }
 
 ///|
-/// Seamless vertical band `[top_pt, bot_pt)` for visual line `idx`, shared identically by
+/// Vertical band `[top_pt, bot_pt)` for visual line `idx`, shared identically by
 /// pointer hit-testing, drag-selection, selection quad painting, and caret geometry.
 pub fn visual_line_band(
   lines : Array[ShapedLine],
@@ -785,7 +787,7 @@ pub fn visual_line_band(
   let i = clamp_i32(idx, 0, n - 1)
   let ln = lines[i]
   let top = ln.baseline_y_pt - ln.ascent_pt
-  let bot = if i + 1 < n {
+  let bot = if ln.gap_after_pt == 0 && i + 1 < n {
     let next = lines[i + 1]
     max_f(top, next.baseline_y_pt - next.ascent_pt)
   } else {

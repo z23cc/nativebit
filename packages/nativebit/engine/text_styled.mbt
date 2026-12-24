@@ -2,6 +2,7 @@
 /// The styled text layout. A `TextFormat` carries it, and the plain text path only sees `None`,
 /// so an app without styled text links nothing of this file.
 priv struct TextOps {
+  gaps : Array[(Int32, Float)]
   equal : (TextFormat, TextFormat) -> Bool
   restyle : (Scene, Int32, TextStyle) -> Unit
   /// The style a slot is shaped from, once its control flags have had their say.
@@ -31,6 +32,7 @@ priv enum ShapeChange {
 
 ///|
 let text_ops : TextOps = {
+  gaps: [],
   equal: same_format,
   restyle: restyle_slot,
   effective: effective_style,
@@ -646,6 +648,7 @@ fn shape_deterministic(
       ink_top_pt: -ascent,
       ink_right_pt: width_pt,
       ink_bottom_pt: below + below,
+      gap_after_pt: 0,
       x_pt: 0.0,
       y_pt: 0.0,
       cut,
@@ -811,7 +814,8 @@ fn mock_cluster_end(text : String, start : Int32) -> Int32 {
 // Only a paragraph with inserted blocks owns a private spacing operation.
 fn same_spacing(a : TextFormat, b : TextFormat) -> Bool {
   match (a.ops, b.ops) {
-    (Some(x), Some(y)) => physical_equal(x, y)
+    (Some(x), Some(y)) => physical_equal(x, y) || x.gaps == y.gaps
+    (None, Some(x)) | (Some(x), None) => x.gaps.is_empty()
     _ => true
   }
 }
@@ -828,22 +832,28 @@ pub fn TextStyle::with_code_gaps(
   ordered.sort_by((a, b) => a.0.compare(b.0))
   let ops = {
     ..text_ops,
+    gaps: ordered,
     space: (scene, slot, raw) => {
       let sp = (text_ops.space)(scene, slot, raw)
       let mut y : Float = 0
       let mut i = 0
-      let lines = sp.lines.map(ln => {
-        while i < ordered.length() && ordered[i].0 < ln.utf16_start {
+      let lines = sp.lines.mapi((index, ln) => {
+        let before = y
+        let until = sp.lines
+          .get(index + 1)
+          .map_or(scene.texts[slot].length() + 1, n => n.utf16_start)
+        while i < ordered.length() && ordered[i].0 < until {
           y += ordered[i].1
           i += 1
         }
-        { ..ln, baseline_y_pt: ln.baseline_y_pt + y, y_pt: ln.y_pt + y, }
+        {
+          ..ln,
+          baseline_y_pt: ln.baseline_y_pt + before,
+          y_pt: ln.y_pt + before,
+          gap_after_pt: y - before,
+        }
       })
-      {
-        ..sp,
-        lines,
-        height_pt: sp.height_pt + ordered.fold(init=0.0, fn(h, p) { h + p.1 }),
-      }
+      { ..sp, lines, height_pt: sp.height_pt + y, }
     },
   }
   { ..self, format: { ..self.format, ops: Some(ops), }, }

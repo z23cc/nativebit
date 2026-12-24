@@ -1,6 +1,7 @@
 ///|
 priv struct EditorShaper {
   inner : @engine.DeterministicMetricsShaper
+  mut calls : Int32
   code_shapes : Map[UInt32, (String, Array[@engine.TextRun])]
 }
 
@@ -21,6 +22,7 @@ impl @engine.TextLayoutPort for EditorShaper with fn shape_paragraph(
 
 ///|
 impl @engine.TextLayoutPort for EditorShaper with fn shape_styled(self, req) {
+  self.calls += 1
   let shape = @engine.TextLayoutPort::shape_styled(self.inner, req)
   self.code_shapes[shape.shape_id] = (req.text, req.runs.copy())
   shape
@@ -82,6 +84,7 @@ fn EditorFixture::new(
   )
   let shaper : EditorShaper = {
     inner: @engine.DeterministicMetricsShaper::new(),
+    calls: 0,
     code_shapes: Map([]),
   }
   assert_true(
@@ -611,6 +614,7 @@ test "a reveal asked before the editor mounts scrolls in its first frame" {
     }
     let shaper : EditorShaper = {
       inner: @engine.DeterministicMetricsShaper::new(),
+      calls: 0,
       code_shapes: Map([]),
     }
     ignore(f.driver.frame(shaper, viewport_w=640.0, viewport_h=200.0))

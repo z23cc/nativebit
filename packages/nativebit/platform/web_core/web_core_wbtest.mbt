@@ -56,6 +56,7 @@ test "decode two 48-byte metrics lines" {
     ink_top_pt: -8.0,
     ink_right_pt: 16.0,
     ink_bottom_pt: 2.0,
+    gap_after_pt: 0,
     cut: Whole,
   })
   assert_eq(para.lines[1].cut, Dotted)

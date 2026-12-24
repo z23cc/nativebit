@@ -51,8 +51,9 @@ pub fn Scene::apply_code_decorations(
   // Bound both range work and packet growth, even for overlapping diagnostics.
   let mut visits = 4096
   let mut waves = 2048
-  for item in items[:items.length().min(1024)] {
-    if visits == 0 {
+  let mut remaining = 1024
+  for item in items {
+    if visits == 0 || remaining == 0 {
       break
     }
     let (start, end, color) = match item {
@@ -86,6 +87,12 @@ pub fn Scene::apply_code_decorations(
         last = mid
       }
     }
+    guard lines.get(first) is Some(line) &&
+      line.utf16_start <= end &&
+      line.baseline_y_pt - line.ascent_pt < top + clip.h else {
+      continue
+    }
+    remaining -= 1
     for li in first..<lines.length() {
       let ln = lines[li]
       let lo = ln.utf16_start

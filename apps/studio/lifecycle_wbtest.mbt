@@ -349,6 +349,8 @@ fn LifecycleReplay::snapshot(
       7U => Row
       8U => Menu
       9U => MenuItem
+      10U => Dialog
+      11U => CheckBox((flags & 64U) != 0U)
       14U => Switch((flags & 64U) != 0U)
       15U => TabList
       16U => Tab((flags & 128U) != 0U)

@@ -151,14 +151,19 @@ test "block moves with editor scroll and removal of final line retires it" {
     false
   })
   |> ignore
-  f.frame()
+  // Reused shape ids must be queried through the shaper that created them.
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  fn frame() -> Unit raise {
+    assert_true(f.driver.frame(shaper) is (Staged(_) | Unchanged))
+  }
+  frame()
   let y = f.key_rect(91UL).y
   assert_true(ed.reveal_range(prefix.length(), "tail"))
-  f.frame()
+  frame()
   assert_true(f.key_rect(91UL).y < y)
   ed.set_selections([(prefix.length() - 1, ed.text().length())]) |> ignore
   assert_true(ed.replace_selections(""))
-  f.frame()
+  frame()
   assert_false(f.scene().find_by_key(91UL).is_present())
 }
 

@@ -199,7 +199,6 @@ fn CodeEditor::apply_ranges(
   insert : String,
   preserve~ : Bool = false,
   hits? : Array[FindHit],
-  select~ : Bool = false,
 ) -> Bool {
   let source = self.known
   let sorted = targets.copy()
@@ -232,8 +231,6 @@ fn CodeEditor::apply_ranges(
   let text = out.to_string()
   let carets = if hits is Some(_) {
     [after[0]]
-  } else if select {
-    [(targets[0].0, after[0].1)]
   } else if preserve {
     // Map original endpoints through the ordered indentation edits.
     let ordered = before.copy()
@@ -352,9 +349,6 @@ fn CodeEditor::push_edit(
   after~ : Array[(Int32, Int32)] = [],
   group? : Array[@engine.EditOp],
 ) -> Unit {
-  if self.moved is Some(f) {
-    f(group.unwrap_or([op]), false)
-  }
   let history = if group is Some(edits) {
     self.history.push_group(edits)
   } else {
@@ -386,7 +380,7 @@ fn CodeEditor::push_edit(
   if depth > 0 && before.length() > 1 {
     self.steps.push({ depth, before, after, })
   }
-  self.known = self.doc.text()
+  self.did_edit(group.unwrap_or([op]), false)
   self.set_history(history)
 }
 

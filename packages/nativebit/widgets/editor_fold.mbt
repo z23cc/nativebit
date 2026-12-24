@@ -31,7 +31,7 @@ pub fn FoldMap::new(text : String) -> FoldMap {
       stack.push(line)
     } else if ch == 0x7d {
       if stack.pop() is Some(open) && line > open + 1 {
-        ends[open] = line
+        ends[open] = line - 1
       }
     }
   }
@@ -50,7 +50,7 @@ fn FoldMap::project(self : FoldMap) -> Unit {
       self.inverse[i] = self.rows.length()
       self.rows.push(i)
       if self.is_folded(i) {
-        hidden_until = self.ends[i]
+        hidden_until = self.ends[i] + 1
       }
     }
   }
@@ -86,7 +86,7 @@ pub fn FoldMap::reveal(self : FoldMap, line : Int32) -> Unit {
     return
   }
   for start in self.folded.keys().to_array() {
-    if start < line && line < self.ends[start] {
+    if start < line && line <= self.ends[start] {
       self.folded.remove(start)
     }
   }
@@ -166,7 +166,7 @@ pub fn EditorAssist::fold_map(self : EditorAssist) -> FoldMap {
   }
   for (a, b) in self.folds {
     if line(a) < line(b) {
-      map.ends[line(a)] = line(b) + 1
+      map.ends[line(a)] = line(b)
     }
   }
   map

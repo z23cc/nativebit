@@ -301,6 +301,7 @@ fn WinTextShaper::read_shaped(
         ink_top_pt: self.floats_buf[foff + 6],
         ink_right_pt: self.floats_buf[foff + 7],
         ink_bottom_pt: self.floats_buf[foff + 8],
+        gap_after_pt: 0,
         x_pt: 0.0,
         y_pt: 0.0,
         cut: @engine.LineCut::from_code(self.ints_buf[ioff + 2]),

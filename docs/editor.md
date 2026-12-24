@@ -34,7 +34,7 @@ Use a layered root for the two dialogs. Omit `assist` to keep the original compa
 | Complete | Ctrl+Space | Choose a MoonBit keyword or document identifier with the arrows. Return applies it and Escape cancels. The button also works when the OS uses this chord for input sources. |
 | Issues | F8 or Shift+F8 | Check delimiters and visit the next or previous issue. Hover over the underlined glyph to read the message. |
 
-`editor.selections()` returns the primary range first. Use `set_selections` or `add_selection` to set ranges and `replace_selections` to edit them as one undo step. Composition previews stay on the primary caret. The committed edit is mirrored once. Tab indents each selected line once. Copy and Cut put the selected text on the clipboard in source order, separated by newlines. Moving the primary caret independently clears secondary ranges. Rendering is bounded to the first 1,024 annotations per field.
+`editor.selections()` returns the primary range first. Use `set_selections` or `add_selection` to set ranges and `replace_selections` to edit them as one undo step. Composition previews stay on the primary caret. The committed edit is mirrored once. Tab indents each selected line once. Copy and Cut put the selected text on the clipboard in source order, separated by newlines. Moving the primary caret independently clears secondary ranges. Rendering is bounded to the first 1,024 visible annotations per field.
 
 `FoldMap::new(source)` keeps a separate projection with zero-based lines. `toggle` takes a source line. Use `source_line` to map a visible row back, `visible_line` for the reverse, and `reveal` to open the ancestors of a hidden line. A fold never changes saved text or search offsets.
 
@@ -62,7 +62,7 @@ Call `editor.reveal_range(hit.start, query)` after checking document identity. C
 
 ## 查找选项
 
-查找栏或 `editor.find_options(ignore_case=true, whole_word=true, regex=true)` 设置选项。全词按标识符及数字判断。正则使用 MoonBit 核心库语法，数字用 `[0-9]`，替换支持 `$0` 到 `$9`。忽略零宽匹配。正则与忽略大小写模式限制为 128 单元模式、65536 单元文档，正则至多一个左花括号。核心库不支持中断，按每次匹配前剩余输入长度预扣 200 万单元预算，超限整批取消，查找栏及 `find_error()` 提示 Search limit。
+查找栏或 `editor.find_options(ignore_case=true, whole_word=true, regex=true)` 设置选项。全词按标识符及数字判断。正则使用 MoonBit 核心库语法，数字用 `[0-9]`，替换支持 `$0` 到 `$9`。忽略零宽匹配。普通查找按 UTF-16 单元线性扫描，不限长度。忽略大小写时折叠 ASCII、Latin-1、希腊和西里尔字母的单单元大小写，保留原始偏移。不做规范化、语言特定转换或多单元展开（如 ß 与 ss），其他文字和补充平面按原文匹配。只有正则模式限制为 128 单元模式、65536 单元文档，正则至多一个左花括号。核心库不支持中断，按每次匹配前剩余输入长度预扣 200 万单元预算，超限整批取消，查找栏及 `find_error()` 提示 Search limit。
 
 ## 标记和语言服务
 

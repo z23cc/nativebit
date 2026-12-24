@@ -1743,6 +1743,7 @@ pub(all) struct ShapedLine {
   ink_top_pt : Float
   ink_right_pt : Float
   ink_bottom_pt : Float
+  gap_after_pt : Float
   x_pt : Float
   y_pt : Float
   cut : LineCut

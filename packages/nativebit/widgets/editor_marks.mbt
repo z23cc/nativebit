@@ -4,10 +4,10 @@
 fn EditorAssist::sync(
   self : EditorAssist,
   edits~ : Array[@engine.EditOp] = [],
+  next~ : String = self.editor.source.get(),
   undo~ : Bool = false,
 ) -> Unit {
   let old = self.source
-  let next = self.editor.source.get()
   guard old != next else { return }
   self.source = next
   if edits.is_empty() &&
@@ -133,7 +133,26 @@ fn Ui::editor_marks(
       })
     }
   }
-  let timer = self.driver.timer(sc, () => if target is Some(at) { request(at) })
+  let scroll = self.driver.watch_scroll(outer)
+  let mut last = scroll.offset()
+  sc.effect(() => {
+    let now = scroll.offset()
+    if last != now {
+      last = now
+      a.scroll.update(n => n + 1)
+    }
+  })
+  let timer = self.driver.timer(sc, () => {
+    if target is Some(at) && version.peek() == a.revision.peek() {
+      request(at)
+    }
+  })
+  sc.effect(() => {
+    if a.revision.get() != version.peek() {
+      timer.stop()
+      clear()
+    }
+  })
   t.inspect = () => {
     clear()
     request(ed.selection_range().0)
@@ -148,6 +167,7 @@ fn Ui::editor_marks(
         timer.stop()
         target = offset
         if offset is Some(_) {
+          version.set(a.revision.peek())
           timer.start(400)
         }
       }
@@ -194,8 +214,21 @@ fn Ui::editor_marks(
     let model = sc.signal(MenuModel::closed())
     let items = sc.signal([])
     let read = (_ : UInt64) => items.get()
-    self.menu(sc, model, read, a.on_action, anchor_key=outer.key())
+    let mut revision = -1
+    sc.effect(() => {
+      if a.revision.get() != revision {
+        model.set(MenuModel::closed())
+      }
+    })
+    self.menu(
+      sc,
+      model,
+      read,
+      id => if a.revision.peek() == revision { (a.on_action)(id) },
+      anchor_key=outer.key(),
+    )
     t.actions = () => {
+      revision = a.revision.peek()
       items.set(actions(ed.doc.state().focus))
       model.set(
         menu_update(MenuModel::closed(), Open(part_key(key, 0x414354UL)), read).0,

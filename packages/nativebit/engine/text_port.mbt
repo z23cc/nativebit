@@ -36,6 +36,8 @@ pub(all) struct ShapedLine {
   ink_top_pt : Float
   ink_right_pt : Float
   ink_bottom_pt : Float
+  /// Space reserved below this visual line. Custom text ports must supply zero.
+  gap_after_pt : Float
   // Where the engine moved the line from its place in the shape, for alignment and line height.
   // A port returns 0 for both, and its x queries stay relative to the unmoved line.
   x_pt : Float
@@ -272,6 +274,7 @@ pub fn DeterministicMetricsShaper::shape_paragraph(
         ink_top_pt: -ascent,
         ink_right_pt: line_w,
         ink_bottom_pt: descent + leading,
+        gap_after_pt: 0,
         x_pt: 0.0,
         y_pt: 0.0,
         cut: Whole,

@@ -414,6 +414,11 @@ function testStyledPieces() {
     const alone = shape_styled("I", 10, -1, 1, packedStyle(gap, 0, [[0, 1, box, 1, undefined, 30]]));
     const [only] = shaper.get(alone).lines;
     assert.equal(only.ascent + only.descent + only.leading, 10);
+    // No number is no width, and without a spacing word the letter stays one.
+    for (const [flags, spacing, width] of [[gap, NaN, 0], [gap, Infinity, 0], [0, undefined, 8]]) {
+      const odd = shape_styled("I", 10, -1, 1, packedStyle(flags, 0, [[0, 1, box, 1, undefined, spacing]]));
+      assert.equal(shaper.get(odd).lines[0].width, width);
+    }
     const dots = shape_styled("aIbc", 10, 48, 1, packedStyle(gap | faceMono | noWrap | ellipsis,
       0, [[0, 1, 0, 1, 0xff332211], inline]));
     tints.length = 0;

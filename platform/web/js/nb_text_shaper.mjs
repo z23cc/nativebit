@@ -71,12 +71,10 @@ const breakRows = [
 ];
 const breakClasses = new Map();
 function breakClass(character) {
-  let row = breakClasses.get(character);
-  if (row === undefined) {
-    row = breakRows.findIndex(([characters]) => characters.test(character));
-    breakClasses.set(character, row);
+  if (!breakClasses.has(character)) {
+    breakClasses.set(character, breakRows.findIndex(([characters]) => characters.test(character)));
   }
-  return row;
+  return breakClasses.get(character);
 }
 const lastCharacter = /([^\p{M}\u200d])[\p{M}\u200d]*$/u;
 const wide = /(?!\p{RI})[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uffe6\p{Emoji_Presentation}]/u;
@@ -330,13 +328,16 @@ function unpackStyle(style) {
   const colors = [];
   const fonts = [];
   const extra = (flags >> 6) & 1;
-  const spacing = extra ? f32[2] : 0;
+  // Without a spacing word a run is no box, and one that is no number counts as 0.
+  const faceBits = extra ? 15 | runBox : 15;
+  const spacingAt = i => extra && Number.isFinite(f32[i]) ? f32[i] : 0;
+  const spacing = spacingAt(2);
   for (let i = 2 + extra; i + 5 + extra <= u32.length; i += 5 + extra) {
-    const gap = extra ? f32[i + 5] : 0;
+    const gap = spacingAt(i + 5);
     const start = u32[i], end = u32[i + 1], face = u32[i + 2], scale = f32[i + 3];
     if (face & runColored) colors.push({ start, end, color: u32[i + 4] });
-    if ((face & (15 | runBox)) !== (flags & 15) || scale !== 1 || gap !== spacing) {
-      fonts.push({ start, end, face: `${face & (15 | runBox)}:${scale}:${gap}` });
+    if ((face & faceBits) !== (flags & 15) || scale !== 1 || gap !== spacing) {
+      fonts.push({ start, end, face: `${face & faceBits}:${scale}:${gap}` });
     }
   }
   return { flags, limit, fonts, colors, spacing };

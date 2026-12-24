@@ -40,7 +40,7 @@ Any byte buffer of length `byte_len` crosses the Wasm ↔ JS boundary as `(packe
 
   When bit `6` of word `0` is set, the header and each run end in one additional `f32` word. These are the paragraph letter spacing and the resolved, scaled run spacing in points. A nonzero spacing splits that run into graphemes and adds the spacing to each advance, including the final one.
 
-  An inline box is one letter that stands for a box in the line. The host draws nothing for it and makes it exactly as wide as its spacing word, whatever the letter's own width. Lines break around it as around a letter, and the whole box counts as its glyph in hit tests. A `…` right after it takes the font, spacing and color of the paragraph.
+  An inline box is one letter that stands for a box in the line. The host draws nothing for it and makes it exactly as wide as its spacing word, whatever the letter's own width. A spacing word that is no finite number counts as `0`, and without bit `6` of word `0` there is no box. Lines break around it as around a letter, and the whole box counts as its glyph in hit tests. A `…` right after it takes the font, spacing and color of the paragraph.
 
   A nonzero `reuse_shape` names a live shape that differs in run colors alone. The host returns a new ID that shares its lines, and Wasm releases the old ID itself. Alignment, line height, backgrounds and lines through or under the text stay in Wasm.
   Unspaced runs of one face are drawn in one call, so shaping and color glyphs survive a color change. Each grapheme takes the face and color at its starting offset, with the DrawShape tint filling gaps. A line with runs of several sizes sits on the baseline of its largest ascent.

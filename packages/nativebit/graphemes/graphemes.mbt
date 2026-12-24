@@ -1,6 +1,7 @@
 ///|
 /// The first boundary of an extended grapheme cluster after `offset`, or the end of `text`. A
-/// cluster is what a reader takes for one character: UAX #29 of Unicode 18.0 without tailoring.
+/// cluster is what a reader takes for one character: UAX #29 of Unicode 18.0, tailored in one place.
+/// U+FFFC stands for a picture or a formula in the text, so a mark behind it does not join it.
 ///
 /// Offsets are UTF-16 code units. One outside the text counts as the nearest end, and one inside a
 /// surrogate pair as the start of the pair. Half a pair alone is read as a letter is, so a mark
@@ -150,6 +151,8 @@ fn class_at(text : String, i : Int32) -> Int32 {
     class_in_runs(0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00))
   } else if unit is (0x20..<0x7F) || unit is (0x4E00..<0xA000) {
     Other
+  } else if unit == 0xFFFC {
+    Control
   } else if unit is (0xAC00..<=0xD7A3) {
     if (unit - 0xAC00) % 28 == 0 {
       HangulLV

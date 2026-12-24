@@ -13,7 +13,9 @@ pub fn TextRun::inline_box(
   ascent : Float,
   descent : Float,
 ) -> TextRun {
-  text_ops.request = request_with_boxes
+  text_ops.request = (text, style, wrap_w, reuse) => {
+    styled_request(text, style, wrap_w, reuse).with_boxes()
+  }
   text_ops.compare = change_with_boxes
   text_ops.space = space_styled_lines
   grow_lines_hook.val = grow_lines
@@ -66,15 +68,13 @@ fn change_with_boxes(held : TextStyle, next : TextStyle) -> ShapeChange {
 }
 
 ///|
+/// `req` with its boxes as a host takes them. Every request goes through this once.
+///
 /// Hosts break lines on both sides of U+FFFC, even before a comma, so they get a letter in its place.
-/// Fonts have no ligature with this one.
-fn request_with_boxes(
-  text : String,
-  style : TextStyle,
-  wrap_w : Float,
-  reuse : UInt32,
-) -> StyledText {
-  let req = styled_request(text, style, wrap_w, reuse)
+/// Fonts have no ligature with this one. A mark or a joiner behind it would become one character with
+/// the letter, so U+2060 stands in for that.
+fn StyledText::with_boxes(req : StyledText) -> StyledText {
+  let text = req.text
   let boxes = []
   let runs = req.runs.filter_map(run => {
     if (run.attrs & RunBoxBit) == 0U {
@@ -93,6 +93,12 @@ fn request_with_boxes(
     out.write_view(text[from:boxes[i]])
     out.write_char(if rtl { '\u{5D0}' } else { 'I' })
     from = boxes[i] + 1
+    while text.get_char(from) is Some(c) &&
+          (c is ('\u{200C}' | '\u{200D}') || extends_cluster(c.to_int())) {
+      let next = next_code_point(text, from)
+      out.write_string("\u{2060}".repeat(next - from))
+      from = next
+    }
   }
   out.write_view(text[from:])
   { ..req, text: out.to_string(), runs, }
@@ -123,14 +129,24 @@ fn box_directions(text : String, boxes : Array[Int32]) -> Array[Bool] {
       close(None)
       first = None
       before = None
-    } else {
+    } else if !extends_cluster(c) {
+      // Letters alone say a direction. Marks, digits and signs take the one around them.
       let rtl = c
-        is (0x590..<=0x8FF
-        | 0xFB1D..<=0xFEFC
+        is (0x5BE..<=0x5FF
+        | 0x61B..<=0x65F
+        | 0x66D..<=0x6D5
+        | 0x6FA..<=0x8FF
+        | 0xFB1D..<=0xFDFF
+        | 0xFE70..<=0xFEFC
         | 0xD802..<=0xD803
         | 0xD83A..<=0xD83B)
       if rtl ||
-        c is (0x41..<=0x5A | 0x61..<=0x7A | 0xC0..<=0x1FFF | 0x3040..<=0xD7FF) {
+        c
+        is (0x41..<=0x5A
+        | 0x61..<=0x7A
+        | 0xC0..<=0x58F
+        | 0x900..<=0x1FFF
+        | 0x3040..<=0xD7FF) {
         if first is None {
           first = Some(rtl)
         }
@@ -179,7 +195,8 @@ fn grow_lines(
 
 ///|
 /// Where the inline box at offset `at` of the text of `id` is. `None` when there is none, and when
-/// `max_lines` or an ellipsis hides it.
+/// `max_lines` or an ellipsis hides it. Like the text, the boxes have no answers from a change of them
+/// to the next layout.
 pub fn[T : TextLayoutPort] Scene::inline_box_rect(
   self : Scene,
   shaper : T,
@@ -187,6 +204,8 @@ pub fn[T : TextLayoutPort] Scene::inline_box_rect(
   at : Int32,
 ) -> @nb.Rect? {
   guard self.laid_out_text(id) is Some((slot, sp, x, y)) &&
+    !(change_with_boxes(self.shaped_style[slot], effective_style(self, slot))
+    is Lines) &&
     shown_runs(self.text_styles[slot].format.runs)
     .iter()
     .find_first(run => run.start == at)

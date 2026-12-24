@@ -1248,6 +1248,13 @@ void test_inline_box(int64_t app, int64_t target) {
     release(app, s.id);
   }
 
+  // A width that is no number is none.
+  constexpr uint16_t letter[]{'I'};
+  const auto none = shape_styled(app, letter, 20.0f, -1.0f,
+                                 {64U, 0, 0, 0, 1, kBox, bits(1.0f), 0, 0x7FC00000U});
+  CHECK(std::abs(none.width) < 0.05f);
+  release(app, none.id);
+
   // The line has the height of the paragraph's font, and the comma stays with the box.
   constexpr uint16_t text[]{'a', 'a', ' ', '(', 'I', ')', ',', ' ', 'I'};
   const auto s = shape_styled(app, text, 20.0f, 95.0f,

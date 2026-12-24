@@ -511,7 +511,7 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
         if (FAILED(layout->SetTypography(typography.Get(), range))) {
           return false;
         }
-        boxes.push_back({range, gap});
+        boxes.push_back({range, std::isfinite(gap) ? gap : 0.0f});
         continue;
       }
     }
@@ -724,7 +724,8 @@ std::vector<ColorRange> run_colors(const Fonts &fonts, int32_t length) {
 void drop_box_letters(Shape &shape, const Fonts &fonts) {
   for (int32_t i = 0; i <= fonts.run_words - fonts.stride; i += fonts.stride) {
     const uint32_t *run = fonts.runs + i;
-    if ((run[2] & kRunBox) == 0U) {
+    // Without a spacing word it is no box.
+    if ((run[2] & kRunBox) == 0U || fonts.stride == kRunWords) {
       continue;
     }
     const auto from = static_cast<int32_t>(run[0]);

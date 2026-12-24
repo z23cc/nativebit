@@ -87,4 +87,7 @@ test "what a user takes for one character" {
     assert_eq(@graphemes.next_boundary(text, 0), text.length(), msg=text)
     assert_eq(@graphemes.prev_boundary(text, text.length()), 0, msg=text)
   }
+  // An object in the text stays one of its own.
+  assert_eq(@graphemes.next_boundary("\u{FFFC}\u{301}a", 0), 1)
+  assert_eq(@graphemes.prev_boundary("\u{FFFC}\u{200D}", 2), 1)
 }

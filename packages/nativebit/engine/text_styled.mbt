@@ -11,9 +11,9 @@ priv struct TextOps {
   mut request : (String, TextStyle, Float, UInt32) -> StyledText
   /// Does nothing until `TextStyle::with_format` sets a line height or `TextRun::inline_box` makes
   /// a box.
+  mut space : (Scene, Int32, ShapedParagraph) -> ShapedParagraph
   /// Does nothing until `TextStyle::with_format` aligns text or `TextRun::new` draws beside it, so
   /// an app that only colors code links neither.
-  mut space : (Scene, Int32, ShapedParagraph) -> ShapedParagraph
   // A closure and not the port: a trait object would link all of the port's queries into apps
   // that only lay text out.
   mut place : (Scene, Int32, Float, (SpanQuery) -> Array[(Float, Float)]) -> Unit
@@ -76,7 +76,7 @@ pub struct StyledText {
 }
 
 ///|
-/// Without `runs` it takes those of the style.
+/// Without `runs` it takes those of the style. An inline box in them asks for the same as in a scene.
 pub fn StyledText::new(
   text : String,
   style : TextStyle,
@@ -88,7 +88,7 @@ pub fn StyledText::new(
     (Some(runs), _) | (None, Some({ raw: runs, .. })) => runs
     (None, None) => []
   }
-  {
+  let req : StyledText = {
     text,
     font_size_pt: style.font_size_pt,
     max_w_pt,
@@ -97,6 +97,7 @@ pub fn StyledText::new(
     runs: checked_runs(text, runs),
     reuse,
   }
+  req.with_boxes()
 }
 
 ///|
@@ -762,6 +763,23 @@ fn shape_deterministic(
 }
 
 ///|
+/// Whether this is a mark or an emoji modifier, which belongs to the character before it.
+fn extends_cluster(cp : Int32) -> Bool {
+  cp
+  is (0x300..<=0x36F
+  | 0x591..<=0x5BD
+  | 0x64B..<=0x65F
+  | 0x1AB0..<=0x1AFF
+  | 0x1DC0..<=0x1DFF
+  | 0x20D0..<=0x20FF
+  | 0xFE00..<=0xFE0F
+  | 0xFE20..<=0xFE2F
+  | 0x1F3FB..<=0x1F3FF
+  | 0xE0020..<=0xE007F
+  | 0xE0100..<=0xE01EF)
+}
+
+///|
 /// Keep marks, emoji modifiers, flag pairs and joined pictographs in one mock cell.
 fn mock_cluster_end(text : String, start : Int32) -> Int32 {
   let mut i = next_code_point(text, start)
@@ -781,19 +799,7 @@ fn mock_cluster_end(text : String, start : Int32) -> Int32 {
     }
     if cp == 0x200D && j < text.length() && text[j] != '\n' {
       i = next_code_point(text, j)
-    } else if (flag && cp is (0x1F1E6..<=0x1F1FF)) ||
-      cp
-      is (0x300..<=0x36F
-      | 0x591..<=0x5BD
-      | 0x64B..<=0x65F
-      | 0x1AB0..<=0x1AFF
-      | 0x1DC0..<=0x1DFF
-      | 0x20D0..<=0x20FF
-      | 0xFE00..<=0xFE0F
-      | 0xFE20..<=0xFE2F
-      | 0x1F3FB..<=0x1F3FF
-      | 0xE0020..<=0xE007F
-      | 0xE0100..<=0xE01EF) {
+    } else if (flag && cp is (0x1F1E6..<=0x1F1FF)) || extends_cluster(cp) {
       i = j
     } else {
       break

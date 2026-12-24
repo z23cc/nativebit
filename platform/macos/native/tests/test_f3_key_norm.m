@@ -763,6 +763,8 @@ static void test_failed_first_window_claims_nothing(void) {
   int64_t appB = nb_host_app_create();
   assert(appB != 0);
   NbAppContext *b = (__bridge NbAppContext *)(void *)(uintptr_t)appB;
+  assert(nb_host_prepare_pump(appB) && b.appBootstrapped && b.windows.count == 0);
+  assert(nb_host_prepare_pump(appB) && !nb_host_prepare_pump(appA));
   int64_t winB = nb_host_window_create(appB, NULL, 0, 64, 48);
   assert(winB != 0);
   assert(b.appBootstrapped && b.ownsForegroundPump && g_nb_foreground_app == b);

@@ -1,4 +1,7 @@
 ///|
+extern "C" fn prepare_pump(handle : Int64) -> Int32 = "nb_host_prepare_pump"
+
+///|
 /// Runs Signal windows on one AppKit ledger until the last window and hold are gone or the app quits
 /// (`@signal_desktop.drive`). `start` opens the first windows and `on_turn` runs after each
 /// turn's input and steps; only they may open and close windows. Each window gets its own
@@ -27,6 +30,7 @@ pub fn run_signal_windows(
   let drain = services.map(f => ctx.attach_services(f))
   // Signal windows publish NBAX v7 packets and take AX actions by their `packed_id`.
   @host.check_nbax_v7(ctx.shell_caps())
+  let mut first_poll = true
   @signal_desktop.drive(
     start,
     on_turn=manager => {
@@ -40,6 +44,11 @@ pub fn run_signal_windows(
     window_port=ctx.window_port(),
     create=req => signal_window_ops(ctx, req, on_window),
     poll=(ms, resize) => {
+      // A hold can start the foreground loop before either a window or a service exists.
+      if first_poll {
+        guard prepare_pump(ctx.handle) != 0 else { raise AppInitFailed }
+        first_poll = false
+      }
       match resize {
         Some(cb) => ctx.poll_dispatch(wait_ms=ms, on_live_resize=cb)
         None => ctx.poll_dispatch(wait_ms=ms)

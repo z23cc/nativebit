@@ -2559,6 +2559,12 @@ BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
   return YES;
 }
 
+int32_t nb_host_prepare_pump(int64_t handle) {
+  @autoreleasepool {
+    return nb_bootstrap_nsapp_if_needed((__bridge NbAppContext *)(void *)(uintptr_t)handle);
+  }
+}
+
 void nb_apple_cleanup_app_on_destroy(NbAppContext *app) {
   if (app == nil) return;
   [app.appDelegate answerQuit:NO];

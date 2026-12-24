@@ -320,6 +320,7 @@ pub fn Ui::slider(
   max~ : Double = 1.0,
   step~ : Double = 0.0,
   page_steps~ : Int32 = 10,
+  haptics~ : Bool = false,
   enabled~ : () -> Bool = always,
   vertical~ : Bool = false,
   logarithmic~ : Bool = false,
@@ -347,6 +348,12 @@ pub fn Ui::slider(
       step~,
       page_steps~,
     )
+    if haptics &&
+      step > 0 &&
+      event is (DragStart(_) | DragMove(_) | DragEnd(_)) &&
+      model.value != next.value {
+      self.driver.haptic(LevelChange) |> ignore
+    }
     origin.set_if_changed(next.drag_origin) |> ignore
     match outcome {
       Idle => ()

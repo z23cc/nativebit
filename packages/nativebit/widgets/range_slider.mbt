@@ -112,6 +112,7 @@ pub fn Ui::range_slider(
   step~ : Double = 0.0,
   min_distance~ : Double = 0.0,
   page_steps~ : Int32 = 10,
+  haptics~ : Bool = false,
   enabled~ : () -> Bool = always,
   vertical~ : Bool = false,
   logarithmic~ : Bool = false,
@@ -339,6 +340,9 @@ pub fn Ui::range_slider(
     if v != (if d.high { now.1 } else { now.0 }) {
       let next = moved(now, d.high, v)
       if next != now {
+        if haptics && step > 0 {
+          self.driver.haptic(LevelChange) |> ignore
+        }
         change(next, d.high)
       }
     }

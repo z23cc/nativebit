@@ -99,6 +99,7 @@ fn make_split(
   f : Fx,
   size : @signal.Signal[Float],
   commits : Ref[Array[Float]],
+  haptics~ : Bool = false,
   enabled~ : () -> Bool = () => true,
 ) -> @widgets.SplitPane {
   let pane = f.ui.split_pane(
@@ -113,6 +114,7 @@ fn make_split(
     step_pt=5.0,
     page_pt=30.0,
     label="Resize sidebar",
+    haptics~,
     enabled~,
   )
   pane.start.bind_layout(() => {
@@ -159,7 +161,12 @@ test "split divider drag resizes by the pointer delta, lays the panes out and co
   let f = fx()
   let size = f.scope.signal((100.0 : Float))
   let commits = Ref([])
-  let pane = make_split(f, size, commits)
+  let pulses = []
+  f.driver.set_haptic_output(p => {
+    pulses.push(p)
+    true
+  })
+  let pane = make_split(f, size, commits, haptics=true)
   f.frame()
   let r = f.scene().abs_rect(pane.divider.id()).unwrap()
   let x = r.x + r.w / 2.0
@@ -176,6 +183,7 @@ test "split divider drag resizes by the pointer delta, lays the panes out and co
   assert_eq(end_x, r.x + 30.0 + r.w)
   assert_eq(commits.val.length(), 0)
   f.driver.push_pointer(x + 500.0, y, Up)
+  assert_true(pulses == [Alignment])
   assert_eq(size.get(), 160.0)
   assert_true(commits.val == [160.0])
 }

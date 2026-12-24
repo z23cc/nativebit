@@ -427,3 +427,33 @@ test "log grid returns clean decades and exact bounds" {
     assert_eq(v.get(), start)
   }
 }
+
+///|
+test "haptics are opt in and only fire at new drag stops" {
+  let f = fx()
+  assert_false(f.driver.haptic(Generic))
+  let pulses = []
+  f.driver.set_haptic_output(p => {
+    pulses.push(p)
+    true
+  })
+  let v = f.scope.signal(0.0)
+  let node = f.ui.slider(
+    f.scope,
+    f.root,
+    31UL,
+    "Volume",
+    () => v.get(),
+    x => v.set(x),
+    step=0.25,
+    haptics=true,
+  )
+  f.frame()
+  let r = f.scene().abs_rect(node.id()).unwrap()
+  let y = r.y + r.h / 2
+  f.driver.push_pointer(r.x + 80, y, Down)
+  f.driver.push_pointer(r.x + 81, y, Move)
+  f.driver.push_pointer(r.x + 120, y, Move)
+  f.driver.push_pointer(r.x + 120, y, Up)
+  assert_true(pulses == [LevelChange, LevelChange])
+}

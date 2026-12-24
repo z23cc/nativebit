@@ -143,6 +143,7 @@ struct SceneDriver {
   pending_input : Array[PendingInput]
   mut outbox : Array[HostAction]
   mut drag_hook : DragHook?
+  mut haptic_output : (Haptic) -> Bool
   mut wheel_hook : WheelHook?
   /// The frame in which a wheel last scrolled, by `accepted`.
   mut wheeled : Int32
@@ -319,6 +320,7 @@ pub fn SceneDriver::new(
     pending_input: [],
     outbox: [],
     drag_hook: None,
+    haptic_output: _ => false,
     wheel_hook: None,
     wheeled: -1,
     code: None,

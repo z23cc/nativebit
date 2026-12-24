@@ -147,6 +147,7 @@ pub fn Ui::split_pane(
   step_pt~ : Float = 8.0,
   page_pt~ : Float = 64.0,
   label? : String,
+  haptics~ : Bool = false,
   enabled~ : () -> Bool = always,
   handle_pt~ : Float = 6.0,
 ) -> SplitPane {
@@ -168,6 +169,12 @@ pub fn Ui::split_pane(
       step_pt~,
       page_pt~,
     )
+    if haptics &&
+      event is (DragMove(_) | DragEnd(_)) &&
+      next.size_pt != model.size_pt &&
+      (next.size_pt == min_pt || next.size_pt == max_pt) {
+      self.driver.haptic(Alignment) |> ignore
+    }
     origin.set_if_changed(next.drag_origin_pt) |> ignore
     match outcome {
       Idle => ()

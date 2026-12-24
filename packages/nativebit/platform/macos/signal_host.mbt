@@ -382,6 +382,7 @@ pub fn run_signal(
   let shaper = MacosTextShaper::for_window(ctx, win)
   // Keymaps resolve `Mod` when they are bound, so this precedes the mount.
   host.driver().set_primary_mod(ctx.primary_mod())
+  host.driver().set_haptic_output(haptic)
   // Installed before the driver binds the window, so a refused toolbar leaves nothing bound.
   if toolbar is Some(bar) {
     bar.install(win)

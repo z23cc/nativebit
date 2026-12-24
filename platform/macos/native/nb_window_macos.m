@@ -5891,3 +5891,13 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
     return 1;
   }
 }
+
+int32_t nb_perform_haptic(int32_t pattern) {
+  if (![NSThread isMainThread]) return 0;
+  id<NSHapticFeedbackPerformer> device = NSHapticFeedbackManager.defaultPerformer;
+  if (!device) return 0;
+  [device performFeedbackPattern:pattern == 0 ? NSHapticFeedbackPatternAlignment :
+      pattern == 1 ? NSHapticFeedbackPatternLevelChange : NSHapticFeedbackPatternGeneric
+      performanceTime:NSHapticFeedbackPerformanceTimeNow];
+  return 1;
+}

@@ -331,6 +331,13 @@ pub fn Graph::total_effect_runs(Self) -> Int32
 pub fn[T] Graph::untrack(Self, () -> T) -> T
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Haptic {
+  Alignment
+  LevelChange
+  Generic
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum HostAction {
   Invoke(Int32, String, UInt64)
   Command(UInt32, Int32, Int32)
@@ -821,6 +828,7 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::frame_ext(Self, T, viewport_w? :
 pub fn SceneDriver::frame_ext_hook(Self) -> FrameExtHook?
 pub fn SceneDriver::frame_ms(Self) -> UInt64
 pub fn SceneDriver::graph(Self) -> Graph
+pub fn SceneDriver::haptic(Self, Haptic) -> Bool
 pub fn SceneDriver::has_key_meaning(Self, KeyInput) -> Bool
 pub fn SceneDriver::has_pending_action(Self, (HostAction) -> Bool) -> Bool
 pub fn SceneDriver::has_proposal(Self) -> Bool
@@ -941,6 +949,7 @@ pub fn SceneDriver::set_edit_state(Self, TextBuffer, @engine.TextEditState) -> B
 pub fn SceneDriver::set_frame_ext(Self, FrameExtHook?) -> Bool
 pub fn SceneDriver::set_frame_time(Self, UInt64) -> Unit
 pub fn SceneDriver::set_frame_time_ns(Self, UInt64) -> Unit
+pub fn SceneDriver::set_haptic_output(Self, (Haptic) -> Bool) -> Unit
 pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_list_cursor(Self, VirtualListHandle, Int32) -> Unit
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit

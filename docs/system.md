@@ -189,3 +189,24 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/settings` 为 `@web_sett
 先接入 launch，在桌面 services 钩子内由 `platform/services/recents` 的 `recents(h)` 取得端口。`tasks(rows)` 接收 MenuRow 数组，空数组清除菜单。macOS 用作 Dock 菜单，Windows 跳转列表只接受可用的一级普通动作，标题只作显示。应用需有稳定安装路径。`Arrival` 新增 `Task(UInt32)`，Windows 启动参数保留 `--nb-task 正整数`，冷启动与单实例转发均按同一规则解析。应用仅处理已知且当前可用的任务编号。
 
 `add(path)` 报告已打开文档的绝对路径，`clear()` 清除当前应用的最近记录，Windows 同时清除该应用的常用记录。是否显示由系统隐私设置决定。按前文注册文档关联，打开时仍接收 Files。目录页只用替身。
+
+## 系统面板
+
+桌面端将已连接的服务队列和窗口传给 `platform/services/panels`。请求从 UI 线程发起，回调沿用队列的生命周期。
+
+```moonbit
+let panels : @native.Panels = { bus, app: h, window: id }
+let pick = panels.pick()
+ui.color_picker(sc, parent, key, "Accent", picker, pick?) |> ignore
+```
+
+| 入口 | macOS | Windows | Web |
+| --- | --- | --- | --- |
+| `pick()` | NSColorSampler | 无 | EyeDropper |
+| `share()` | NSSharingServicePicker | 系统分享面板 | navigator.share |
+| `preview()` | Quick Look | 无 | 无 |
+| `message()` | NSAlert 窗口表单 | TaskDialogIndirect | 用 `Ui::alert_dialog` |
+
+无需打包。取色不可用时省略按钮，取消时保持原色。分享参数为 `(Text(text) | Url(url) | Files(paths), rect)`，锚点为窗口内的逻辑坐标，仅 macOS 使用。桌面文件传绝对路径，最多 64 项。`Submitted` 只表示已提交。快速查看用 `Show(paths, index)`，前后翻页时重发当前下标，退出时传 `Close`。消息框指定样式和 1 到 3 个按钮，默认、取消和返回值都是从零开始的下标，Esc 返回取消按钮。响铃见 `@sound.Audio::alert`。
+
+Web 在安全上下文中接入 `./js/panels.mjs` 的 `connectPanels(ctx, resolveFile)`，从用户手势调用 `platform/web_services/panels` 的 `pick()` 或 `share()`。文件以应用的键传递，由 `resolveFile(key)` 同步返回浏览器的 File。测试可给 `services/panels` 的同名操作传 `fake` 或 `None` 模拟结果或不支持。

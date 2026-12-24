@@ -215,6 +215,35 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       "\{elapsed} / 12 s · \{sound}"
     })
   })
+  system_color(d, sc, page)
+}
+
+///|
+fn system_color(
+  d : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let store = @store.fake()
+  sc.on_cleanup(() => store.close())
+  let saved = try! store.watch(sc, "accent")
+  let get = () => {
+    @widgets.parse_color(saved.get().unwrap_or("#2786da")).unwrap()
+  }
+  let picker = @widgets.ColorPicker::new(sc, get, c => {
+    try! store.set("accent", @widgets.format_color(c))
+  })
+  let pick = @panels.picker(@panels.fake(_ => 0xe04d58))
+  d.section(
+    sc,
+    page,
+    "Screen color",
+    "Simulate a sample and save it in memory.",
+    body => {
+      d.ui.color_picker(sc, body, 31341UL, "Accent", picker, pick?) |> ignore
+      d.note(sc, body, () => @widgets.format_color(get()))
+    },
+  )
 }
 
 ///|

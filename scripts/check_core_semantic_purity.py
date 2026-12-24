@@ -41,6 +41,7 @@ PURE_PACKAGES = (
     f"{SDK}/services/machine",
     f"{SDK}/services/tray",
     f"{SDK}/services/recents",
+    f"{SDK}/services/panels",
     f"{SDK}/services/indicators",
     f"{SDK}/services/settings",
     f"{SDK}/signal",

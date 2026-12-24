@@ -60,6 +60,8 @@ HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + (
     "nb_win_machine.cpp",
     "nb_win_tray.cpp",
     "nb_win_recents.cpp",
+    "nb_win_share.cpp",
+    "nb_win_alert.cpp",
 )
 
 # Lane A (D3D11 / DXGI / DirectWrite / D2D / WIC) + Lane B (Win32 shell / DWM / IMM / TSF / UIA).
@@ -95,7 +97,7 @@ CI_SMOKE_MARKER = "WIN_WORKBENCH_CI_SMOKE_PASS"
 
 def cl_flags(source: Path) -> tuple[str, ...]:
     # C++/WinRT needs standard coroutines with current MSVC.
-    standard = "/std:c++20" if source.name == "nb_win_notify.cpp" else "/std:c++17"
+    standard = "/std:c++20" if source.name in ("nb_win_notify.cpp", "nb_win_share.cpp") else "/std:c++17"
     return "/nologo", "/c", "/W4", "/WX", "/EHsc", standard, "/MT"
 
 

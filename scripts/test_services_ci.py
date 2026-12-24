@@ -75,6 +75,11 @@ def main():
             for name in "Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers".split():
                 build.extend(["-framework", name])
         subprocess.run(build, check=True, cwd=cwd)
+        if sys.platform == "win32":
+            # Like a packaged app, take just the EXE, leaving any linker sidecar behind.
+            package = Path(cwd) / "packaged"
+            package.mkdir()
+            exe = exe.rename(package / exe.name)
         try:
             subprocess.run([exe], check=True, cwd=cwd, timeout=60)
         finally:

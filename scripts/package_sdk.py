@@ -23,6 +23,7 @@ SERVICES = (
     "store",
     "secrets",
     "machine",
+    "panels",
 )
 HOST_FILES = (
     "services",
@@ -35,6 +36,8 @@ HOST_FILES = (
     "machine",
     "tray",
     "recents",
+    "share",
+    "alert",
 )
 REQUIRED = {
     "LICENSE",
@@ -59,6 +62,7 @@ REQUIRED = {
     "packages/nativebit/platform/macos/snapshot.mbt",
     "bench/web/package.json",
     "bench/web/package-lock.json",
+    "platform/common/nb_panels.h", "platform/web/panels.mjs",
     "platform/web/store.mjs", "packages/nativebit/platform/services/store/store.c",
     "platform/web/notify.mjs", "platform/web/notify-worker.mjs", "platform/web/indicators.mjs", "platform/web/machine.mjs",
     *(f"packages/nativebit/{p}/{n}/{f}" for n in SERVICES
@@ -69,6 +73,7 @@ REQUIRED = {
     "platform/common/nb_launch.h", "platform/web/launch.mjs", "platform/web/settings.mjs",
     "docs/system.md", "platform/common/nb_services.h", "platform/web/links.mjs",
     *(f"platform/macos/native/nb_{n}.m" for n in HOST_FILES),
+    "platform/macos/native/nb_sample.m", "platform/macos/native/nb_preview.m",
     *(f"platform/windows/native/nb_win_{n}.cpp" for n in HOST_FILES),
     *(f"packages/nativebit/{p}/{n}" for p, src in (
         ("services/settings", "settings"), ("platform/services/settings", "settings"), ("platform/web_services/settings", "settings"),

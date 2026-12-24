@@ -71,6 +71,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_machine.m
   platform/macos/native/nb_tray.m
   platform/macos/native/nb_recents.m
+  platform/macos/native/nb_{sample,preview,share,alert}.m
   platform/macos/native/nb_views_macos.m
 )
 FRAMEWORKS=(
@@ -100,7 +101,7 @@ objs_for() {
 for src in "${SHARED_SRCS[@]}" "${MACOS_SRCS[@]}"; do
   flags=("${FLAGS[@]}")
   case "$src" in
-    */nb_notify.m|*/nb_secrets.m|*/nb_machine.m) flags+=(-fmodules "-fmodules-cache-path=$OUT/modules") ;;
+    */nb_notify.m|*/nb_secrets.m|*/nb_machine.m|*/nb_preview.m) flags+=(-fmodules "-fmodules-cache-path=$OUT/modules") ;;
   esac
   /usr/bin/clang "${flags[@]}" -c "${src}" -o "${OUT}/$(basename "${src}" .m).o"
 done

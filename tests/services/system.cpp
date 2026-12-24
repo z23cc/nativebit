@@ -17,6 +17,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <shellapi.h>
+#include <commctrl.h>
 #include <sherrors.h>
 #include "../../platform/windows/native/nb_win_internal.h"
 #include <wtsapi32.h>
@@ -45,6 +46,14 @@ static void settings(int64_t app) {
   assert(n > 0 && n <= 32768 && std::count(buf, buf + n, 10) == 6);
   nb_settings_stop(handle);
 }
+
+struct ProbePanel { int64_t queue, ticket, app, window, length; };
+extern "C" void nb_alert(const ProbePanel *, const char16_t *);
+extern "C" void nb_share(const ProbePanel *, const char16_t *);
+#ifndef _WIN32
+extern "C" void nb_sample(const ProbePanel *, const char16_t *);
+extern "C" void nb_preview(const ProbePanel *, const char16_t *);
+#endif
 
 using namespace std::chrono;
 namespace fs = std::filesystem;
@@ -100,6 +109,62 @@ static void wake(int64_t app, int64_t q, int id) {
 }
 
 #ifdef _WIN32
+static unsigned ticks;
+static void CALLBACK tick(HWND, UINT, UINT_PTR, DWORD) { ++ticks; }
+
+static BOOL CALLBACK find_alert(HWND h, LPARAM out) {
+  DWORD pid;
+  DWORD thread = GetWindowThreadProcessId(h, &pid);
+  if (pid != GetCurrentProcessId() || thread == GetCurrentThreadId() || !IsWindowVisible(h)) return TRUE;
+  HWND owner = GetWindow(h, GW_OWNER);
+  if (!owner || GetWindowThreadProcessId(owner, nullptr) != GetCurrentThreadId()) return TRUE;
+  wchar_t name[64]{};
+  if (!GetClassNameW(h, name, 64) || wcscmp(name, L"#32770")) return TRUE;
+  *reinterpret_cast<HWND *>(out) = h;
+  return FALSE;
+}
+
+static void alert(int64_t app, int64_t q, int64_t win, int ticket, int expected) {
+  const char16_t input[] = u"0\0" u"0\0" u"2\0" u"Sync\0\0First\0Second\0Cancel";
+  ProbePanel panel{q, ticket, app, nb_host_window_id(win), sizeof(input)/sizeof(char16_t)-1};
+  std::fprintf(stderr, "[alert] opening ticket=%d\n", ticket);
+  nb_alert(&panel, input);
+  HWND dialog = nullptr;
+  auto limit = steady_clock::now() + seconds(8);
+  while (!dialog) {
+    poll(app, 20);
+    int32_t code;
+    if (int id = nb_services_take(q, &code)) {
+      std::fprintf(stderr, "[alert] early ticket=%d code=0x%08X\n", id, unsigned(code));
+      assert(false);
+    }
+    EnumWindows(find_alert, reinterpret_cast<LPARAM>(&dialog));
+    assert(steady_clock::now() < limit);
+  }
+  HWND owner = GetWindow(dialog, GW_OWNER);
+  ticks = 0;
+  auto timer = SetTimer(nullptr, 0, 20, tick);
+  assert(timer);
+  while (ticks < 5 && steady_clock::now() < limit) poll(app, 50);
+  KillTimer(nullptr, timer);
+  std::fprintf(stderr, "[alert] ticket=%d ticks=%u disabled=%d\n", ticket, ticks, !IsWindowEnabled(owner));
+  assert(ticks >= 5 && IsWindowVisible(dialog) && !IsWindowEnabled(owner));
+  if (expected == 1) {
+    panel.ticket = 18;
+    nb_alert(&panel, input);
+    expect("alert/busy", app, q, 18, -3);
+    assert(PostMessageW(dialog, TDM_CLICK_BUTTON, 11, 0));
+  } else if (expected == 2) {
+    assert(PostMessageW(dialog, WM_KEYDOWN, VK_ESCAPE, 1));
+  } else {
+    nb_host_window_destroy(win);
+  }
+  expect(expected == 1 ? "alert/second" : expected == 2 ? "alert/esc" : "alert/owner-gone",
+         app, q, ticket, expected);
+  assert(!IsWindow(dialog));
+  if (expected >= 0) assert(IsWindowEnabled(owner));
+}
+
 static long long bin_items() {
   SHQUERYRBINFO info{};
   info.cbSize = sizeof(info);
@@ -340,6 +405,21 @@ int main(int argc, char **argv) {
   machine(app);
   tray(app);
   wake(app, q, 1);
+  // No live owner. Every adapter must reject the request before showing UI.
+  ProbePanel panel{q, 11, app, 0, 0};
+  nb_share(&panel, u"");
+  expect("share/no-window", app, q, 11, -4);
+  panel.ticket++;
+  nb_alert(&panel, u"");
+  expect("alert/no-window", app, q, 12, -4);
+#ifndef _WIN32
+  panel.ticket++;
+  nb_sample(&panel, u"");
+  expect("sample/no-window", app, q, 13, -4);
+  panel.ticket++;
+  nb_preview(&panel, u"");
+  expect("preview/no-window", app, q, 14, -4);
+#endif
   auto win = nb_host_window_create(app, nullptr, 0, 240, 200);
   assert(win);
   wake(app, q, 2);
@@ -353,6 +433,8 @@ int main(int argc, char **argv) {
     assert(!code);
   }
 #ifdef _WIN32
+  alert(app, q, win, 15, 1);
+  alert(app, q, win, 16, 2);
   const auto root = fs::current_path().root_path();
   SHQUERYRBINFO bin{};
   bin.cbSize = sizeof(bin);
@@ -383,9 +465,13 @@ int main(int argc, char **argv) {
   nb_links_send(q, 4, 4, s.data(), static_cast<int>(s.size()));
   expect("trash", app, q, 4, 0);
   assert(!fs::exists(path));
+#ifdef _WIN32
+  alert(app, q, win, 17, -1);
+#else
+  nb_host_window_destroy(win);
+#endif
   nb_services_hold(q);
   nb_services_close(q);
-  nb_host_window_destroy(win);
   nb_host_app_destroy(app);
   std::thread late([=] { nb_services_done(q, 5, 1); });
   late.join();

@@ -1,0 +1,57 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/panels"
+
+import {
+  "z23cc/nativebit",
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/services/links",
+}
+
+// Values
+pub fn decode(Int32) -> Result[Int32, @services.Failure]
+
+pub fn fake((String) -> Int32) -> ((String, (Result[Int32, @services.Failure]) -> Unit) -> (() -> Unit))?
+
+pub fn message(((String, (Result[Int32, @services.Failure]) -> Unit) -> (() -> Unit))?) -> @services.Op[Message, Int32]
+
+pub fn picker(((String, (Result[Int32, @services.Failure]) -> Unit) -> (() -> Unit))?) -> (((@nativebit.Color?) -> Unit) -> Unit)?
+
+pub fn preview(((String, (Result[Int32, @services.Failure]) -> Unit) -> (() -> Unit))?) -> @services.Op[Preview, @links.Receipt]
+
+pub fn share(((String, (Result[Int32, @services.Failure]) -> Unit) -> (() -> Unit))?) -> @services.Op[(Share, @nativebit.Rect), @links.Receipt]
+
+// Errors
+
+// Types and methods
+pub(all) struct Message {
+  title : String
+  text : String
+  buttons : Array[String]
+  primary : Int32
+  cancel : Int32
+  style : Style
+}
+
+pub(all) enum Preview {
+  Show(Array[String], Int32)
+  Close
+}
+
+pub(all) enum Share {
+  Text(String)
+  Url(String)
+  Files(Array[String])
+}
+
+pub(all) enum Style {
+  Info
+  Warning
+  Error
+}
+
+// Type aliases
+pub using @links {type Receipt}
+
+pub type Wire = ((String, (Result[Int32, @services.Failure]) -> Unit) -> (() -> Unit))?
+
+// Traits

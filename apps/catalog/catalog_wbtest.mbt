@@ -372,7 +372,7 @@ test "an edit replaces only its lines" {
 }
 
 ///|
-test "page 313 exercises simulated links and sound without a native adapter" {
+test "page 313 exercises simulated operations without a native adapter" {
   let app = Catalog::load(platform="test", page="313", height=900.0)
   defer app.host().close() |> ignore
   assert_eq(app.host().mount(), 0)
@@ -392,6 +392,7 @@ test "page 313 exercises simulated links and sound without a native adapter" {
       (31308UL, "TW · Sun · 12h · 100%"),
       (31311UL, "0 / 12 s · Sound on"),
       (31312UL, "0 / 12 s · Muted"),
+      (@widgets.part_key(31341UL, 7UL), "#e04d58"),
     ] {
     assert_true(driver.focus_id(scene.find_unique_by_key(key)))
     driver.push_key(

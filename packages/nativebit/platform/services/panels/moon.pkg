@@ -1,0 +1,8 @@
+import {
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/services/panels" @api,
+  "z23cc/nativebit/platform/services" @desktop,
+}
+
+supported_targets = "native"

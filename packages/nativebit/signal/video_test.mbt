@@ -537,6 +537,19 @@ test "unrelated edits cannot poll a paused player waiting on the network" {
 }
 
 ///|
+test "page video forwards blob and inline video sources only" {
+  let f = player_probe(base=Page)
+  for src in ["blob:https://example.test/clip", "data:video/mp4;base64,AAAA"] {
+    f.wish.set({ ..f.wish.peek(), src, })
+    f.tick(40UL + f.sources.length().to_uint64())
+    assert_eq(f.sources.last(), Some(src))
+  }
+  f.wish.set({ ..f.wish.peek(), src: "data:text/html,hello", })
+  f.tick(50UL)
+  assert_true(f.video.state().error is Some(_))
+}
+
+///|
 test "source base is resolved before the desktop backend is called" {
   let f = player_probe(base=Desktop("C:\\app"))
   for src in ["clips/a.mp4", "D:\\clips\\a.mp4"] {

@@ -2,6 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { connectVideo } from "../video.mjs";
 
+test("an inline video reaches the media element, other data URLs stay out", () => {
+  const { api, dispose } = fixture();
+  assert.equal(api.video_open("data:text/html,hello"), 0);
+  assert.ok(api.video_open("data:video/mp4;base64,AAAA"));
+  dispose();
+});
+
 function fixture() {
   const doc = new EventTarget();
   doc.baseURI = "https://example.test/";

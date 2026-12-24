@@ -96,6 +96,9 @@ fn VideoBase::resolve(base : VideoBase, src : String) -> String? {
   guard !src.is_empty() && !src.iter().any(c => c.is_ascii_control()) else {
     return None
   }
+  if base is Page && src.has_prefix("data:video/") {
+    return Some(src)
+  }
   if src.to_lower().has_prefix("https://") {
     let rest = src[8:]
     guard !rest.is_empty() &&

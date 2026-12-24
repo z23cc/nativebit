@@ -71,6 +71,7 @@ export function connectVideo(context) {
         let url;
         try { url = new URL(src, doc.baseURI); } catch { return 0; }
         if (url.protocol !== "https:" && url.protocol !== "blob:" &&
+            !url.href.startsWith("data:video/") &&
             !(url.protocol === "http:" && url.origin === doc.location.origin)) return 0;
         const el = doc.createElement("video");
         if (!el.play || !el.canPlayType) return 0;

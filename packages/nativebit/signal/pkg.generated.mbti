@@ -796,6 +796,7 @@ pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32, baseline? : Bool) 
 pub fn SceneDriver::encode_ax_text_v1(Self, UInt32, Bool, (UInt32, AxText) -> Bool) -> FixedArray[Byte]?
 pub fn SceneDriver::ext_needs_frame(Self) -> Bool
 pub fn SceneDriver::field_hint(Self, NodeHandle, String) -> String
+pub fn SceneDriver::fit_text(Self, NodeHandle, size~ : Float, min_scale~ : Float) -> Unit
 pub fn SceneDriver::flush_commands(Self) -> Bool
 pub fn SceneDriver::focus_id(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::fonts_ready(Self) -> Bool

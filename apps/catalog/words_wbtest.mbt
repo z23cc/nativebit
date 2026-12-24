@@ -170,6 +170,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Documents/Research/Archi…
       #|Documents/Re…6/Report.pdf
       #|…Archives/2026/Report.pdf
+      #|OBSERVATION LOG · 21:45 UTC
       #|Balanced title · justified body
       #|Shortcuts next to what they do.
       #|Start, middle and end truncation

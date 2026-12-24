@@ -109,7 +109,7 @@
 | Find bar | 有 | 编辑器查找与替换，[文本视图](text-view.md#在正文中查找)和日志查找与定位，支持忽略大小写、全词和正则 |
 | Terminal | 有 | [只读终端](terminal.md#只读终端输出)、有界带样式历史、屏幕模型与 Studio 终端 |
 | 字重、斜体、字体族、下划线 | 有 | `Ui::rich_text`、`TextRun`，另有背景、删除线、字号倍数和行内链接，见[文本样式](text.md)。Web 端含双向控制字符的段落按单一方向近似排布。`Ui::styled_text` 配合 `inline_control` 在行内放置控件。片段不能隐藏并保留占位 |
-| 省略号、行数上限、对齐、行高 | 有 | `Ui::text` 的 `format` 参数，三个宿主的截断规则相同。`Ui::ellipsized_text` 可在单行开头、中间或末尾省略。`paragraph_format` 支持按词两端对齐和标题均衡换行。下划线和删除线各有五种样式，可设置粗细和颜色 |
+| 省略号、行数上限、对齐、行高 | 有 | `Ui::text` 的 `format` 参数，三个宿主的截断规则相同。`Ui::ellipsized_text` 可在单行开头、中间或末尾省略。`paragraph_format` 支持按词两端对齐和标题均衡换行。`fit_text` 可按宽度或矩形缩小字号。下划线和删除线各有五种样式，可设置粗细和颜色 |
 | 字间距 | 有 | [段落和片段](text.md#字间距) 都可以按点设置，三个宿主支持 |
 | Text selection | 有 | `Ui::selectable` 跨段落选择与复制，虚拟列表用 `SceneDriver::text_region`，见[选择与复制](text.md#选择与复制)。触摸屏没有长按选择 |
 | Text view、Markdown | 有 | `Ui::text_view` 支持任务勾选、图片操作、链接菜单、代码和表格操作，显示 Markdown、流式文本和虚拟化的长文档，解析在独立的 `markdown` 包，见[文本视图](text-view.md)。标题、列表和表格有对应的[无障碍角色](text-view.md#无障碍)，HTML 标签显示为文字 |

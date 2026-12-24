@@ -41,6 +41,10 @@ ui.text(
 
 直接使用引擎节点时，用 `TextStyle::with_format` 修改已有样式，没有传入的选项保持不变。
 
+### 缩小字号
+
+对无内边距的纯文本节点调用 `ui.driver.fit_text(label, size=24, min_scale=0.6)`。宽度由父布局给出。单行设 `wrap=false`，多行设 `wrap=true` 并给出高度。不要同时限制行数或启用省略号。每次从原字号试排，最多二分 12 次，布局只采用最终字号。下限仍放不下时按下限显示，容器决定是否裁剪。缩放下限应在 (0, 1] 内，无效值不缩放。
+
 ### 段落换行
 
 设 `wrap=true`，向 `ui.text` 传 `format=ui.driver.paragraph_format(Justify)`，可将每段除末行外有词间空格的行撑满。标题用 `Balance`，在不增加行数的前提下缩短最长行。可传 `format=@engine.TextFormat::new(weight=Bold)` 设定基本字形。

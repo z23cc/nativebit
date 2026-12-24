@@ -101,6 +101,15 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       format=ui.driver.paragraph_format(Justify),
     )
     |> ignore
+    let label = ui.text(
+      sc,
+      body,
+      () => "OBSERVATION LOG · 21:45 UTC",
+      size=24,
+      color=p => p.text_muted,
+      wrap=false,
+    )
+    ui.driver.fit_text(label, size=24, min_scale=0.55)
   })
   let tones : Array[(String, @widgets.Tone)] = [
     ("Neutral", Neutral),

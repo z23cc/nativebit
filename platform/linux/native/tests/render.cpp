@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <chrono>
 #include "../nb_linux.h"
+#include "../../../common/tests/matrix_pixels.h"
+#include "../../../common/tests/video_pixels.h"
 #include "../../../common/tests/shadow_pixels.h"
 #include <cassert>
 #include <cstdio>
@@ -137,11 +139,56 @@ static void batch(int64_t app) {
   nb_host_offscreen_destroy(t);
 }
 
+static void textures(int64_t app) {
+  uint32_t ref[2], epoch;
+  uint8_t frame[320 * 180 * 4];
+  assert(std::fread(frame, 1, sizeof(frame), stdin) == sizeof(frame));
+  assert(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, ref));
+  assert(nb_host_surface_upload_bgra8(app, ref[0], ref[1], frame, sizeof(frame), 320, 180, 1280));
+  assert(video_pixels(app, ref));
+  assert(nb_host_surface_resize(app, ref[0], ref[1], 2, 1));
+  const uint8_t row[] = {0, 0, 255, 255, 0, 255, 0, 255};
+  assert(!nb_host_surface_upload_pixels(app, ref[0], ref[1], row, 8, 1, 8, 0, 0, 2, 1));
+  assert(nb_host_surface_upload_pixels(app, ref[0], ref[1], row, 8, 0, 8, 0, 0, 2, 1));
+  auto target = nb_host_offscreen_create(app, nb_bt_w, nb_bt_h);
+  NbBlurTest t{};
+  auto e = nb_bt_entry(&t, NB_EXT_SURFACE_QUAD, NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE);
+  e->p[0] = ref[0];
+  e->p[1] = ref[1];
+  e->p[2] = 65535;
+  e->p[3] = NB_SURFACE_FIT_TILE;
+  nb_bt_quad(&t, 0, 0, 24, 10, 0);
+  uint8_t mask[] = {255, 0};
+  auto icon = nb_host_register_r8_icon(app, 2, 1, mask, 2, &epoch);
+  assert(icon);
+  for (int i = 0; i < 2; ++i) {
+    e = nb_bt_entry(&t, NB_EXT_ICON_QUAD, NB_CAP_R8_ICON_ATLAS);
+    e->p[0] = icon;
+    e->p[1] = i ? 0xff00ff00 : 0xffff0000;
+    e->p[2] = 65535;
+    t.icon_epoch = epoch;
+    nb_bt_quad(&t, i*2, 11, 2, 1, 0);
+  }
+  assert(nb_bt_submit(&t, target) == NB_SUBMIT_ACCEPTED);
+  auto at = [&](int x, int y) { return nb_host_offscreen_read_pixel(target, x, y); };
+  assert(at(20, 4) == 0xff0000ff && at(21, 4) == 0xff00ff00);
+  assert(at(0, 11) == 0xffff0000 && !at(1, 11) && at(2, 11) == 0xff00ff00);
+  nb_host_release_icon(app, icon, epoch);
+  assert(nb_bt_submit(&t, target) == NB_SUBMIT_NEED_ICON_REFRESH && at(2, 11) == 0xff00ff00);
+  nb_host_surface_destroy(app, ref[0], ref[1]);
+  assert(!nb_host_surface_is_alive(app, ref[0], ref[1]));
+  nb_host_offscreen_destroy(target);
+}
+
 int main() {
   int64_t app = nb_host_app_create();
   assert(app);
   std::printf("%s · %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
-  assert(nb_host_app_caps(app) == (NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW | NB_CAP_BOX_FILL));
+  assert(nb_host_app_caps(app) == (NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW | NB_CAP_BOX_FILL |
+                                   NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE |
+                                   NB_CAP_R8_ICON_ATLAS | NB_CAP_PICTURE_MATRIX));
+  assert(check_matrix_pixels(app));
+  textures(app);
   boxes(app);
   assert(check_shadow_pixels(app));
   if (nb_host_app_caps(app) & NB_CAP_BACKDROP_BLUR) assert(check_backdrop_blur_pixels(app, nullptr));

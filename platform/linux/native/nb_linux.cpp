@@ -1,4 +1,6 @@
 #include "nb_linux.h"
+#include "../../common/nb_pixels.h"
+#include <unordered_map>
 #include "../../common/nb_clips.h"
 #include "../../common/nb_damage.h"
 #include "../../common/nb_packet.h"
@@ -13,7 +15,9 @@ namespace {
 using namespace nb_packet;
 using nb_damage::Rect;
 
-constexpr uint32_t caps = NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW | NB_CAP_BOX_FILL;
+constexpr uint32_t caps = NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW | NB_CAP_BOX_FILL |
+                          NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE |
+                          NB_CAP_PICTURE_MATRIX;
 
 GLuint program(const char *vs, const char *fs) {
   GLuint id = glCreateProgram();
@@ -45,12 +49,15 @@ GLuint program(const char *vs, const char *fs) {
   return 0;
 }
 
-struct Device {
+#include "nb_textures.h"
+
+struct Device : Textures {
   EGLDisplay display = EGL_NO_DISPLAY;
   EGLContext context = EGL_NO_CONTEXT;
   GLuint shader = 0, instances = 0;
   struct {
     GLint viewport, inset, shadowOnly, spread, clipCount, clipBox, clipRadii;
+    GLint mode, opacity, matrix;
     GLint fill, fill4, fillKind, offsets, stops, fillCount;
   } u{};
   unsigned generation = 0;
@@ -63,6 +70,8 @@ struct Device {
     eglDestroyContext(display, context);
     context = EGL_NO_CONTEXT;
     shader = 0;
+    atlas = 0;
+    surfaces.clear();
   }
 
   ~Device() {
@@ -99,6 +108,9 @@ struct Device {
     if (shader) return true;
     shader = program(vertex, fragment);
     if (!shader) return false;
+    u.mode = glGetUniformLocation(shader, "mode");
+    u.opacity = glGetUniformLocation(shader, "opacity");
+    u.matrix = glGetUniformLocation(shader, "adjustment");
     u.viewport = glGetUniformLocation(shader, "viewport");
     u.inset = glGetUniformLocation(shader, "inset");
     u.shadowOnly = glGetUniformLocation(shader, "shadowOnly");
@@ -239,6 +251,28 @@ int Target::submit(const Packet &p) {
   if (h0.viewport_w_px != unsigned(w) || h0.viewport_h_px != unsigned(h)) return NB_SUBMIT_NEED_FULL;
   if (p.sidecar.required_caps & ~caps) return NB_SUBMIT_UNSUPPORTED_FEATURE;
   if (!ready()) return NB_SUBMIT_RETRY;
+  std::vector<NbQuad> prepared;
+  if (p.sidecar.icon_epoch) {
+    if (p.sidecar.icon_epoch != gpu.epoch) return NB_SUBMIT_NEED_ICON_REFRESH;
+    if (!gpu.pack()) return NB_SUBMIT_RETRY;
+    prepared.resize(h0.quad_count);
+    std::memcpy(prepared.data(), p.quads, h0.quad_count * sizeof(NbQuad));
+    for (unsigned i = 0; i < p.sidecar.entry_count; ++i) {
+      auto e = record<NbSidecarEntry>(p.entries, i);
+      if (e.kind != NB_EXT_ICON_QUAD) continue;
+      auto it = gpu.icons.find(e.p[0]);
+      if (it == gpu.icons.end()) return NB_SUBMIT_NEED_ICON_REFRESH;
+      auto &q = prepared[record<NbCmdWire>(p.commands, e.cmd_ordinal).w1];
+      auto &icon = it->second;
+      // Icons use the four corner fields as their atlas rectangle.
+      q.r_tl = icon.x;
+      q.r_tr = icon.y;
+      q.r_br = float(icon.w);
+      q.r_bl = float(icon.h);
+      q.fill_rgba = e.p[1];
+      q.border_width = e.p[2] / 65535.f;
+    }
+  }
   nb_damage::Frame next;
   next.header = h0;
   bool partial = nb_damage::bounded(h0) && !p.sidecar.entry_count;
@@ -263,7 +297,8 @@ int Target::submit(const Packet &p) {
   glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   glUseProgram(gpu.shader);
   glBindBuffer(GL_ARRAY_BUFFER, gpu.instances);
-  glBufferData(GL_ARRAY_BUFFER, h0.quad_count * sizeof(NbQuad), p.quads, GL_STREAM_DRAW);
+  glBufferData(GL_ARRAY_BUFFER, h0.quad_count * sizeof(NbQuad),
+               prepared.empty() ? p.quads : static_cast<const void *>(prepared.data()), GL_STREAM_DRAW);
   glUniform2f(gpu.u.viewport, float(w), float(h));
   Rect stack[kMaxClipDepth + 1]{region};
   NbClipMark marks[kMaxClipDepth]{};
@@ -290,6 +325,29 @@ int Target::submit(const Packet &p) {
     } else if (stack[depth].area()) {
       setClip(gpu, clip);
       setFill(gpu, p, e, c.tag);
+      int mode = 0;
+      if (e.kind == NB_EXT_ICON_QUAD) {
+        glBindTexture(GL_TEXTURE_2D, gpu.atlas);
+        mode = 1;
+        while (ordinal < p.sidecar.entry_count) {
+          auto nextIcon = record<NbSidecarEntry>(p.entries, ordinal);
+          if (nextIcon.kind != NB_EXT_ICON_QUAD || nextIcon.cmd_ordinal != i + 1) break;
+          ++i;
+          ++ordinal;
+          ++c.w2;
+        }
+      } else if (e.kind == NB_EXT_SURFACE_QUAD) {
+        auto it = gpu.surfaces.find(e.p[0]);
+        if (e.p[1] == gpu.generation && it != gpu.surfaces.end() && it->second.revision > 1) {
+          glBindTexture(GL_TEXTURE_2D, it->second.texture);
+          mode = 4 | e.p[3];
+          glUniform1f(gpu.u.opacity, e.p[2] / 65535.f);
+          float m[3];
+          std::memcpy(m, e.p + 5, sizeof(m));
+          glUniform4f(gpu.u.matrix, m[0], m[1], m[2], float(e.p[4]));
+        }
+      }
+      glUniform1i(gpu.u.mode, mode);
       while (!e.kind && i + 1 < h0.cmd_count) {
         if (ordinal < p.sidecar.entry_count &&
             record<NbSidecarEntry>(p.entries, ordinal).cmd_ordinal == i + 1) break;
@@ -369,6 +427,8 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
   glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &pixel);
   return glGetError() == GL_NO_ERROR ? pixel : 0;
 }
+
+#include "nb_surfaces.inc"
 
 #ifdef NB_LINUX_TEST
 void nb_test_lose_device(int64_t app) { reinterpret_cast<App *>(app)->device.lost = true; }

@@ -36,6 +36,10 @@ flat in vec4 rect, radii, shade;
 flat in uvec3 colors;
 flat in float lineWidth;
 uniform bool inset;
+uniform highp sampler2D image;
+uniform int mode;
+uniform float opacity;
+uniform vec4 adjustment;
 uniform int clipCount, fillCount, fillKind;
 uniform vec4 clipBox[8], clipRadii[8], stops[8], fill;
 uniform float offsets[8], fill4;
@@ -89,6 +93,38 @@ vec4 gradient(vec2 p) {
   }
   return vec4(clamp(c.rgb / max(c.a, 1e-30), 0.0, 1.0), c.a);
 }
+vec4 tap(ivec2 p, ivec2 last) {
+  vec4 c = texelFetch(image, clamp(p, ivec2(0), last), 0);
+  return vec4(c.rgb * c.a, c.a);
+}
+vec4 sampleImage(vec2 uv, vec2 size) {
+  if ((mode & 256) == 0) return textureLod(image, uv, 0.0);
+  vec2 pos = uv * size - 0.5, f = fract(pos);
+  ivec2 b = ivec2(floor(pos)), m = ivec2(size) - 1;
+  return mix(mix(tap(b,m), tap(b+ivec2(1,0),m), f.x),
+             mix(tap(b+ivec2(0,1),m), tap(b+1,m), f.x), f.y);
+}
+vec4 picture(vec2 p, vec4 bg) {
+  vec2 size = vec2(textureSize(image, 0));
+  vec2 uv = clamp(p / rect.zw, 0.0, 1.0);
+  if (mode == 1) {
+    float a = textureLod(image, (radii.xy + uv * radii.zw) / size, 0.0).r;
+    return premul(bg, a * lineWidth);
+  }
+  if ((mode & 1) != 0) {
+    if (any(lessThan(p, vec2(0))) || any(greaterThanEqual(p, size))) return premul(bg, 1.0);
+    uv = p / size;
+  } else if ((mode & 2) != 0) uv = fract(p / size);
+  vec4 c = sampleImage(uv, size);
+  if (adjustment.w > 0.0 && c.a > 0.0) {
+    vec3 l = clamp(c.rgb / c.a, 0.0, 1.0);
+    vec3 rgb = mix(1.055 * pow(l, vec3(1.0/2.4)) - 0.055, 12.92*l, lessThanEqual(l, vec3(0.0031308)));
+    rgb = mix(rgb, vec3(dot(rgb, vec3(0.2126, 0.7152, 0.0722))), adjustment.z);
+    c = premul(vec4(clamp((rgb * adjustment.x - 0.5) * adjustment.y + 0.5, 0.0, 1.0), c.a), 1.0);
+  }
+  bg.a = opacity > 1e-5 ? sat(bg.a / opacity) : 0.0;
+  return (c + premul(bg, 1.0 - c.a)) * opacity;
+}
 float erfApprox(float x) {
   float t = 1.0 / (1.0 + 0.3275911 * abs(x));
   float y = ((((1.061405429*t - 1.453152027)*t + 1.421413741)*t - 0.284496736)*t + 0.254829592)*t;
@@ -96,7 +132,11 @@ float erfApprox(float x) {
 }
 void main() {
   vec2 p = gl_FragCoord.xy;
-  float d = distanceTo(p, rect, radii);
+  float d = distanceTo(p, rect, mode == 1 ? vec4(0) : radii);
+  if (mode != 0) {
+    pixel = picture(p - rect.xy, rgba(colors.x)) * sat(0.5 - d) * clipMask(p);
+    return;
+  }
   float body = sat(0.5 - d), inner = sat(0.5 - d - lineWidth);
   vec4 bg = fillCount > 0 ? gradient(p - rect.xy - rect.zw * 0.5) : rgba(colors.x);
   pixel = premul(bg, inner) + premul(rgba(colors.y), body - inner);

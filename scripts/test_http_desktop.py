@@ -118,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
                 while True:
                     self.wfile.write(bytes(8192))
                     time.sleep(0.005)
-            except (ConnectionResetError, BrokenPipeError):
+            except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
                 cancel_seen.set()
             return
         raise AssertionError(self.path)
@@ -126,7 +126,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
-        if not isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+        if not isinstance(sys.exc_info()[1], (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
             super().handle_error(request, client_address)
 
 
@@ -180,11 +180,15 @@ def main():
         tls.socket = context.wrap_socket(tls.socket, server_side=True)
         for host in (server, tls):
             threading.Thread(target=host.serve_forever, daemon=True).start()
-        subprocess.run([exe, str(server.server_port), str(tls.server_port)], check=True, timeout=45)
-        assert paused.is_set(), "server saw no backpressure"
-        assert cancel_seen.wait(2), "server did not observe cancellation"
-        assert resume_ids == ["值".encode()]
-        print("HTTP_CANCEL_TLS_UTF8_PASS")
+        try:
+            subprocess.run([exe, str(server.server_port), str(tls.server_port)], check=True, timeout=45)
+            assert paused.is_set(), "server saw no backpressure"
+            assert cancel_seen.wait(2), "server did not observe cancellation"
+            assert resume_ids == ["值".encode()]
+            print("HTTP_CANCEL_TLS_UTF8_PASS")
+        finally:
+            server.shutdown()
+            tls.shutdown()
 
 
 if __name__ == "__main__":

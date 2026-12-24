@@ -166,15 +166,20 @@ int open_request(Work *w) {
       !WinHttpSetOption(req, WINHTTP_OPTION_DECOMPRESSION, &decompress, sizeof(decompress)) ||
       !WinHttpSetOption(req, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)))
     return failure(GetLastError());
-  // WinHTTP serializes these code units as Latin-1. Widen each wire byte
-  // independently so Last-Event-ID reaches the server as its original UTF-8.
-  std::wstring headers;
-  for (unsigned char c : text.substr(last + 1)) {
-    if (c == '\n') headers += L'\r';
-    headers += static_cast<wchar_t>(c);
+  // Invert WinHTTP's Windows-1252 header encoding to preserve UTF-8 wire bytes.
+  // In particular, byte 0x80 in Last-Event-ID must be U+20AC, not U+0080.
+  std::string wire;
+  for (char c : text.substr(last + 1)) {
+    if (c == '\n') wire += '\r';
+    wire += c;
   }
-  if (!headers.empty() && !WinHttpAddRequestHeaders(req, headers.c_str(), DWORD(-1), WINHTTP_ADDREQ_FLAG_ADD))
-    return failure(GetLastError());
+  if (!wire.empty()) {
+    int n = static_cast<int>(wire.size());
+    std::wstring headers(n, L'\0');
+    if (MultiByteToWideChar(1252, 0, wire.data(), n, headers.data(), n) != n ||
+        !WinHttpAddRequestHeaders(req, headers.c_str(), n, WINHTTP_ADDREQ_FLAG_ADD))
+      return HTTP_INVALID;
+  }
   DWORD events = WINHTTP_CALLBACK_FLAG_HANDLES | WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE |
       WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE | WINHTTP_CALLBACK_STATUS_READ_COMPLETE |
       WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE | WINHTTP_CALLBACK_STATUS_REQUEST_ERROR;

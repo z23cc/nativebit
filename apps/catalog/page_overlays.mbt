@@ -46,6 +46,25 @@ fn menus_section(
         command(7U, "About", true),
       ])
       |> ignore
+      let commands = sc.signal({
+        ..@widgets.CommandPaletteModel::closed(),
+        open: d.open == "commands",
+      })
+      registry.palette(ui, sc, 3190UL, commands, details=id => {
+        @widgets.CommandDetails::new(
+          group=match id {
+            1U | 2U => "File"
+            3U | 4U => "Share"
+            _ => "View"
+          },
+          keywords=if id == 5U { ["break"] } else { [] },
+        )
+      })
+      |> ignore
+      ui.button(sc, body, 3191UL, () => "Commands", () => {
+        commands.set({ ..@widgets.CommandPaletteModel::closed(), open: true, })
+      })
+      |> ignore
       let items = (id : UInt64) => {
         match id {
           3101UL | 3111UL =>

@@ -1,6 +1,6 @@
 ///|
 /// A command with a typed action. `id` is what a palette runs and what `shortcut` must name.
-/// `enabled` is a reactive read: a disabled command is neither listed nor run.
+/// `enabled` is a reactive read: a disabled command is omitted from items() and never run.
 pub struct Command[A] {
   id : UInt32
   title : String
@@ -263,4 +263,58 @@ fn[A] CommandRegistry::dispatch(
     send(command.action)
     true
   })
+}
+
+///|
+/// Unlike the enabled-only items projection, this palette also shows disabled commands.
+pub fn[A] CommandRegistry::palette(
+  self : CommandRegistry[A],
+  ui : Ui,
+  sc : @signal.Scope,
+  key : UInt64,
+  model : @signal.Signal[CommandPaletteModel],
+  details~ : (UInt32) -> CommandDetails = _ => CommandDetails::new(),
+) -> Bool {
+  let entries = sc.memo(() => {
+    let index : Map[UInt32, (Int32, Int32)] = Map([])
+    let rows = []
+    if !self.owner.is_disposed() {
+      for g, group in self.groups.get() {
+        for i, entry in group.entries {
+          if entry.live() is Some(c) {
+            index[c.id] = (g, i)
+            rows.push(
+              CommandItem::new(
+                c.id,
+                c.title,
+                subtitle=c.subtitle,
+                shortcut_label=c.shortcut.map_or("", k => k.label),
+              ),
+            )
+          }
+        }
+      }
+    }
+    (index, rows)
+  })
+  let read = (id : UInt32) => {
+    guard entries.get().0.get(id) is Some((g, i)) &&
+      self.groups.get()[g].entries[i].live() is Some(c) else {
+      return CommandDetails::new(enabled=false)
+    }
+    let d = details(id)
+    {
+      ..d,
+      enabled: (c.enabled)(),
+      checked: c.checked.map(on => Check(if on() { On } else { Off })),
+    }
+  }
+  ui.command_palette(
+    sc,
+    key,
+    model,
+    () => entries.get().1,
+    id => self.run(id) |> ignore,
+    options=CommandOptions::new(details=read),
+  )
 }

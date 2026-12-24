@@ -25,6 +25,10 @@ let command = @widgets.CommandItem::new(12U, "跳转", shortcut_label=hint)
 
 在 `items` 内读取 Signal 的 `get()`，更新数据时发布新值。查询不变时，重排后仍按 ID 选中原命令。若命令消失，选中位置会收进新的有效范围。查询改变后从首项开始。方向键和翻页复用当前排序，输入法组字期间保留已提交文本的结果。
 
+给 `command_palette` 传 `options=CommandOptions::new(details=...)`，按 ID 返回 `CommandDetails::new(group~, keywords~, enabled~, checked~)`。相邻同组共用标题，空组名不显示标题。搜索时平铺结果，避免组名打断相关性排序，隐藏关键词匹配排在可见文字之后。禁用项可见，光标跳过，全部禁用时回车无效。使用 `registry.palette(ui, sc, key, model)` 可直接显示命令的启用与勾选状态，原有 `registry.items()` 只列可用命令。
+
+应用自行检索时，传入 `CommandOptions::new(searching=() => busy.get())`，读取 `model.get().query` 发起检索。等待期间保留上一批结果，完成后按 `items` 原顺序显示，保留仍存在的活动 ID。应用负责丢弃过期响应。
+
 ## 按窗口注册扩展
 
 [Studio 的实现](../apps/studio/extensions.mbt)把项目、编辑器和控制台分别注册到一个

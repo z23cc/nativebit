@@ -136,6 +136,7 @@ fn rank_commands(
   items : Array[CommandItem],
   q : String,
   candidates : Array[CommandMatch]?,
+  keywords? : Array[Array[String]],
 ) -> Array[CommandMatch] {
   if q.is_empty() {
     return items.mapi((i, it) => { index: i, id: it.id, score: 0, })
@@ -143,6 +144,7 @@ fn rank_commands(
   let q_raw = string_to_codepoints(q)
   let q_folded = q_raw.map(fold_ascii_cp)
   let out : Array[CommandMatch] = []
+  let aliases : Array[CommandMatch] = []
   let count = match candidates {
     Some(ms) => ms.length()
     None => items.length()
@@ -168,6 +170,9 @@ fn rank_commands(
     }
     if best is Some(score) {
       out.push({ index: i, id: it.id, score, })
+    } else if keywords is Some(words) &&
+      words[i].any(k => fuzzy_match_codepoints(q_raw, q_folded, k) is Some(_)) {
+      aliases.push({ index: i, id: it.id, score: 0, })
     }
   }
   out.sort_by((a, b) => {
@@ -183,6 +188,10 @@ fn rank_commands(
       }
     }
   })
+  if keywords is Some(_) && !aliases.is_empty() {
+    aliases.sort_by((a, b) => a.index.compare(b.index))
+    out.append(aliases)
+  }
   out
 }
 
@@ -327,14 +336,31 @@ fn palette_search(
   scope : @signal.Scope,
   source : @signal.Memo[Array[CommandItem]],
   committed : @signal.Memo[String],
+  details? : (UInt32) -> CommandDetails,
 ) -> @signal.Memo[Array[CommandMatch]] {
   let mut last_source : Array[CommandItem] = []
+  let words = details.map(read => {
+    scope.memo(() => source.get().map(it => read(it.id).keywords))
+  })
+  let mut previous_words : Array[Array[String]]? = None
   let mut last_query = ""
   let mut last_matches : Array[CommandMatch] = []
   scope.memo(() => {
     let items = source.get()
     let q = trim_spaces(committed.get())
-    let narrowed = physical_equal(items, last_source) &&
+    let keywords = if words is None || q.is_empty() {
+      None
+    } else {
+      words.map(m => m.get())
+    }
+    let unchanged = match (previous_words, keywords) {
+      (Some(a), Some(b)) => physical_equal(a, b)
+      (None, None) => true
+      _ => false
+    }
+    previous_words = keywords
+    let narrowed = unchanged &&
+      physical_equal(items, last_source) &&
       !last_query.is_empty() &&
       q.has_prefix(last_query[:])
     let result = rank_commands(
@@ -345,6 +371,7 @@ fn palette_search(
       } else {
         None
       },
+      keywords?,
     )
     last_source = items
     last_query = q
@@ -402,9 +429,13 @@ pub fn Ui::command_palette(
   title~ : () -> String = () => "Command Palette",
   placeholder~ : String = "Type a command",
   empty_text~ : () -> String = () => "No matching commands",
+  options? : CommandOptions,
   width~ : Float = 460.0,
   visible_rows~ : Int32 = 8,
 ) -> Bool {
+  let details = options.map(o => o.details)
+  let external = options.bind(o => o.searching)
+  let busy = () => external is Some(read) && read()
   let rows = visible_rows.max(1)
   // The results that fit the window now, at most `rows`: the window less the layer margins, the
   // panel's padding and border, the header, the field and the gaps between them.
@@ -418,7 +449,8 @@ pub fn Ui::command_palette(
       palette_header_h(m) +
       palette_field_h +
       2.0 * m.padding_pt
-    let row_h = Float::from_double(m.row_h_pt)
+    let row_h = Float::from_double(m.row_h_pt) +
+      (if details is Some(_) { 22.0 } else { 0.0 })
     let n = if row_h > 0.0 { ((vh - chrome) / row_h).to_int() } else { rows }
     let n = n.clamp(min=1, max=rows)
     fit.set_if_changed(n) |> ignore
@@ -446,47 +478,79 @@ pub fn Ui::command_palette(
         buffer.display() |> ignore
         buffer.text()
       })
-      let source = s.memo(() => items().copy())
-      let matches = palette_search(s, source, committed)
+      let source = match external {
+        None => s.memo(() => items().copy())
+        Some(searching) => retained_commands(s, items, searching)
+      }
+      let matches = if external is Some(_) {
+        s.memo(() => rank_commands(source.get(), "", None))
+      } else {
+        palette_search(s, source, committed, details?)
+      }
       let total = () => matches.get().length()
       // Synchronize on input too: a source can change before the next effect flush.
       let mut previous : Array[CommandMatch] = []
       let reconcile = (ms : Array[CommandMatch], q : String, count : Int32) => {
         let m = model.peek()
         let mut next = m.at(q, ms.length(), count)
-        if m.query == q && !physical_equal(previous, ms) {
+        if (external is Some(_) || m.query == q) &&
+          (!physical_equal(previous, ms) || m.query != q) {
           if previous.get(m.active) is Some(old) {
             if ms.search_by(hit => hit.id == old.id) is Some(index) {
-              next = { ..m, active: index, }.at(q, ms.length(), count)
+              next = { ..m, query: q, active: index, }.at(q, ms.length(), count)
             }
           }
         }
         previous = ms
-        next
+        if details is Some(read) {
+          command_cursor(next, ms, read, 1, count)
+        } else {
+          next
+        }
       }
       s.effect(() => {
         let q = committed.get()
         let ms = matches.get()
-        s
-        .graph()
-        .untrack(() => {
-          if model.peek().open {
-            model.set_if_changed(reconcile(ms, q, refit())) |> ignore
-          }
-        })
+        if details is Some(_) {
+          model.get() |> ignore
+        }
+        if model.peek().open {
+          model.set_if_changed(reconcile(ms, q, refit())) |> ignore
+        }
       })
       let dispatch = (ev : CommandPaletteEvent) => {
         guard model.peek().open else { return }
         let q = committed.peek()
         let ms = matches.peek()
         let count = refit()
-        let (next, outcome) = palette_transition(
-          reconcile(ms, q, count),
-          ev,
-          ms,
-          q,
-          count,
-        )
+        let before = model.peek()
+        let old = previous
+        let current = reconcile(ms, q, count)
+        if details is Some(read) &&
+          ev is Activate &&
+          (
+            current.active < 0 ||
+            (
+              before.query == q &&
+              old.get(before.active) is Some(hit) &&
+              !read(hit.id).enabled
+            )
+          ) {
+          return
+        }
+        let (next, outcome) = palette_transition(current, ev, ms, q, count)
+        let next = if details is Some(read) && next.open {
+          let dir = match ev {
+            Step(d) | Page(d) if d < 0 => -1
+            _ => 1
+          }
+          command_cursor(next, ms, read, dir, count)
+        } else {
+          next
+        }
+        if outcome is Run(id) && details is Some(read) && !read(id).enabled {
+          return
+        }
         model.set_if_changed(next) |> ignore
         if outcome is Run(id) {
           // Restore focus before letting the command move it again.
@@ -517,7 +581,13 @@ pub fn Ui::command_palette(
         s,
         panel,
         part_key(key, 0x50414C5F48454144UL),
-        () => "\{title()} · \{total()} results",
+        () => {
+          if busy() {
+            "Searching…"
+          } else {
+            "\{title()} · \{total()} results"
+          }
+        },
         size=m => m.label_size_pt,
         color=p => p.text_muted,
         layout={
@@ -528,7 +598,9 @@ pub fn Ui::command_palette(
           overflow: Clip,
         },
       )
-      self.driver.set_ax_hidden(header, true) |> ignore
+      if external is None {
+        self.driver.set_ax_hidden(header, true) |> ignore
+      }
       let field = self.text_input(
         s,
         panel,
@@ -594,7 +666,22 @@ pub fn Ui::command_palette(
               None
             }
           }
-          let is_active = () => view().active == row()
+          let info = () => {
+            match (details, entry()) {
+              (Some(read), Some(it)) => read(it.id)
+              _ => CommandDetails::new()
+            }
+          }
+          let is_active = () => view().active == row() && info().enabled
+          if details is Some(_) {
+            item.bind_control_flags(() => {
+              if info().enabled {
+                0U
+              } else {
+                @engine.ctrl_disabled
+              }
+            })
+          }
           item.bind_layout(() => {
             let m = self.metrics.get()
             {
@@ -622,7 +709,7 @@ pub fn Ui::command_palette(
             })
           })
           item.bind_style_deltas(() => {
-            if is_active() {
+            if is_active() || !info().enabled {
               []
             } else {
               [
@@ -650,13 +737,20 @@ pub fn Ui::command_palette(
             0UL,
             () => {
               match entry() {
-                Some(it) => it.title
+                Some(it) =>
+                  if details is None {
+                    it.title
+                  } else {
+                    command_mark(info().checked) + it.title
+                  }
                 None => ""
               }
             },
             size=m => m.font_size_pt,
             color=p => {
-              if is_active() {
+              if !info().enabled {
+                p.text_disabled
+              } else if is_active() {
                 p.text_selected(under=p.bg_elevated)
               } else {
                 p.text_primary
@@ -686,7 +780,9 @@ pub fn Ui::command_palette(
             },
             size=m => m.label_size_pt,
             color=p => {
-              if is_active() {
+              if !info().enabled {
+                p.text_disabled
+              } else if is_active() {
                 p.text_selected(under=p.bg_elevated)
               } else {
                 p.text_muted
@@ -698,10 +794,24 @@ pub fn Ui::command_palette(
           self.driver.set_ax_hidden(detail, true) |> ignore
           row_scope.effect(() => {
             let name = match entry() {
-              Some(it) => it.title
+              Some(it) =>
+                match info().checked {
+                  Some(Check(On)) | Some(Radio(true)) => it.title + ", checked"
+                  Some(Check(Mixed)) => it.title + ", mixed"
+                  Some(_) => it.title + ", unchecked"
+                  None => it.title
+                }
               None => ""
             }
-            self.driver.set_ax_label(item, name) |> ignore
+            self.driver.set_ax_label(
+              item,
+              if details is None {
+                name
+              } else {
+                grouped_name(info().group, name)
+              },
+            )
+            |> ignore
             self.driver.set_ax_role(
               item,
               @signal.AxPosition::new(row() + 1, total()).map(pos => {
@@ -710,7 +820,25 @@ pub fn Ui::command_palette(
             )
             |> ignore
           })
-          item
+          match details {
+            None => item
+            Some(read) =>
+              self.group_row(row_scope, item, () => {
+                guard (
+                    external is Some(_) ||
+                    trim_spaces(committed.get()).is_empty()
+                  ) &&
+                  entry() is Some(it) else {
+                  return ""
+                }
+                let group = read(it.id).group
+                if slot > 0 && read(matches.get()[row() - 1].id).group == group {
+                  ""
+                } else {
+                  group
+                }
+              })
+          }
         })
       }
     },
@@ -718,4 +846,21 @@ pub fn Ui::command_palette(
       model.set_if_changed({ ..model.peek(), open: false, }) |> ignore
     },
   )
+}
+
+///|
+fn retained_commands(
+  s : @signal.Scope,
+  items : () -> Array[CommandItem],
+  searching : () -> Bool,
+) -> @signal.Memo[Array[CommandItem]] {
+  let mut retained : Array[CommandItem]? = None
+  s.memo(() => {
+    if searching() && retained is Some(previous) {
+      return previous
+    }
+    let next = items().copy()
+    retained = Some(next)
+    next
+  })
 }

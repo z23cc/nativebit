@@ -44,6 +44,7 @@ pub fn Ui::select(
   selected : () -> UInt64,
   on_pick : (UInt64) -> Unit,
   model : @signal.Signal[SelectModel],
+  parts~ : SelectParts = SelectParts::new(),
   placeholder~ : String = "",
   enabled~ : () -> Bool = always,
   visible_rows~ : Int32 = 8,
@@ -106,6 +107,9 @@ pub fn Ui::select(
     ""
   })
   let shown = () => selected_label.get()
+  if parts.before is Some(build) {
+    build(sc, trigger)
+  }
   let value_text = self.add_text(
     sc,
     trigger,
@@ -128,6 +132,7 @@ pub fn Ui::select(
       overflow: Clip,
     },
   )
+  let clearing = self.clear_choice(sc, trigger, parts, enabled)
   let arrow_text = self.add_text(
     sc,
     trigger,
@@ -140,8 +145,28 @@ pub fn Ui::select(
   // The trigger's own value and arrow are drawn text: the combo box already carries the value.
   self.driver.set_ax_hidden(value_text, true) |> ignore
   self.driver.set_ax_hidden(arrow_text, true) |> ignore
-  // Leaving the select by Tab, Shift+Tab, Ctrl+Tab or a press elsewhere closes the list.
-  self.driver.on_blur(trigger, () => dispatch(Close)) |> ignore
+  // With auxiliary controls, Tab moves inside the open panel until Escape or an outside press.
+  if parts.interactive() {
+    wrap.bind_focus_scope(() => if open() { @engine.scope_trap } else { 0U })
+    self.driver.on_keys(wrap, () => {
+      if open() {
+        [
+          (
+            @engine.chord_key(0U, @engine.vk_escape),
+            () => {
+              self.driver.focus_id(trigger.id()) |> ignore
+              dispatch(Close)
+            },
+          ),
+        ]
+      } else {
+        []
+      }
+    })
+    |> ignore
+  } else {
+    self.driver.on_blur(trigger, () => dispatch(Close)) |> ignore
+  }
   // An open list takes the press that closes it, as the Elm popup does, so it does not also land
   // on the control below.
   self.driver.on_press_outside(wrap, () => {
@@ -163,7 +188,7 @@ pub fn Ui::select(
         (entry.0, () => dispatch(ev))
       })
       if !open() {
-        return keys
+        return [..keys, ..clearing]
       }
       let chords = options.map(o => {
         if o.disabled {
@@ -226,6 +251,9 @@ pub fn Ui::select(
     // A click on the panel's padding must not fall through to what lies below it.
     self.driver.on_action(panel, () => dispatch(Open)) |> ignore
     self.driver.set_ax_role(panel, Some(Group)) |> ignore
+    if parts.above is Some(build) {
+      build(panel_scope, panel)
+    }
     let pager = (previous : Bool) => {
       self.select_pager(
         panel_scope,
@@ -259,101 +287,24 @@ pub fn Ui::select(
       (row_scope, index) => {
         let i = index.to_int()
         let opt = options[i]
-        let item = self.new_box(row_scope, part_key(key, opt.key + 0x4F5054UL))
-        item.bind_layout(() => {
-          let m = self.metrics.get()
-          {
-            ..@engine.LayoutStyle::default().with_h(
-              Pt(Float::from_double(m.row_h_pt)),
-            ),
-            direction: Row,
-            align_items: Center,
-            flex_shrink: 0.0,
-            gap: m.padding_pt,
-            pad_l: m.padding_pt,
-            pad_r: m.padding_pt,
-          }
-        })
-        let is_selected = () => selected() == opt.key
-        let is_active = () => current() == i
-        item.bind_paint(() => {
-          let p = self.palette.get()
-          Some({
-            ..@engine.PaintStyle::default(),
-            bg: if is_active() && !opt.disabled {
-              p.bg_active
-            } else {
-              @nb.Color::transparent()
-            },
-            radius: @nb.Corners::all(self.metrics.get().radius(Sm)),
-          })
-        })
-        item.bind_style_deltas(() => {
-          if opt.disabled {
-            []
-          } else {
-            [
-              {
-                mask: @engine.StateMask::hover(),
-                patch: @engine.patch().bg(self.palette.get().bg_hover),
-              },
-            ]
-          }
-        })
-        item.bind_control_flags(() => {
-          if opt.disabled {
-            @engine.ctrl_disabled
-          } else {
-            0U
-          }
-        })
-        let text = self.add_text(
+        let item = self.combo_row(
           row_scope,
-          item,
-          0UL,
-          () => opt.label,
-          size=m => m.font_size_pt,
-          color=p => if opt.disabled { p.text_disabled } else { p.text_primary },
-          layout={
-            ..@engine.LayoutStyle::default(),
-            flex_grow: 1.0,
-            flex_shrink: 1.0,
-            overflow: Clip,
-          },
+          part_key(key, opt.key + 0x4F5054UL),
+          () => Some(opt),
+          () => @signal.AxPosition::new(i + 1, n),
+          () => current() == i,
+          k => selected() == k,
+          k => dispatch(Pick(k)),
+          parts~,
         )
-        let mark = self.add_text(
-          row_scope,
-          item,
-          0UL,
-          () => if is_selected() { "✓" } else { "" },
-          size=m => m.font_size_pt,
-          color=p => if opt.disabled { p.text_disabled } else { p.accent },
-          layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
-        )
-        self.driver.set_ax_hidden(text, true) |> ignore
-        self.driver.set_ax_hidden(mark, true) |> ignore
-        if !opt.disabled {
-          self.driver.on_action(item, () => dispatch(Pick(opt.key))) |> ignore
-        }
-        self.driver.set_ax_label(item, opt.label) |> ignore
-        row_scope.effect(() => {
-          self.driver.set_ax_role(
-            item,
-            Some(
-              OptionItem(
-                is_selected(),
-                is_active(),
-                @signal.AxPosition::new(i + 1, n).unwrap(),
-              ),
-            ),
-          )
-          |> ignore
-        })
-        item
+        self.option_row(row_scope, item, parts, () => options, () => i, top)
       },
     )
     if n > rows {
       pager(false)
+    }
+    if parts.below is Some(build) {
+      build(panel_scope, panel)
     }
     panel
   })

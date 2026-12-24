@@ -263,6 +263,7 @@ pub fn Ui::multi_select(
   selected : () -> Array[UInt64],
   on_change : (Array[UInt64]) -> Unit,
   model : @signal.Signal[SelectModel],
+  parts~ : SelectParts = SelectParts::new(),
   placeholder~ : String = "",
   search_label~ : String = "Search",
   empty_label~ : String = "No matches",
@@ -393,6 +394,7 @@ pub fn Ui::multi_select(
     update,
     rows,
     width,
+    parts,
     enabled,
     Some({ is_selected: k => selected().contains(k), header, erase, }),
   )
@@ -421,6 +423,9 @@ pub fn Ui::multi_select(
   trigger.bind_control_flags(() => control_flags(enabled(), 0U))
   // Keys without an option have no name to show; they stay in the value.
   let named = sc.memo(() => selected().filter(k => option(k) is Some(_)))
+  if parts.before is Some(build) {
+    build(sc, trigger)
+  }
   let strip = self.add_box(sc, trigger, 0UL, layout={
     ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
     direction: Row,
@@ -477,6 +482,7 @@ pub fn Ui::multi_select(
     self.driver.set_ax_hidden(text, true) |> ignore
     text
   })
+  let clearing = self.clear_choice(sc, trigger, parts, enabled)
   let arrow = self.add_text(
     sc,
     trigger,
@@ -495,7 +501,11 @@ pub fn Ui::multi_select(
       (@engine.chord_key(0U, @engine.vk_down), () => set_open(true)),
       (@engine.chord_key(0U, @engine.vk_backspace), erase),
       (@engine.chord_char(primary, 'a'), () => select_all(source.peek())),
-      (@engine.chord_key(primary, @engine.vk_backspace), clear),
+      ..if clearing.is_empty() {
+        [(@engine.chord_key(primary, @engine.vk_backspace), clear)]
+      } else {
+        clearing
+      },
     ]
   })
   |> ignore

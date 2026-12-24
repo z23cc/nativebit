@@ -63,6 +63,7 @@ pub fn Ui::combo_box(
   selected : () -> UInt64,
   on_pick : (UInt64) -> Unit,
   model : @signal.Signal[SelectModel],
+  parts~ : SelectParts = SelectParts::new(),
   placeholder~ : String = "",
   search_label~ : String = "Search",
   empty_label~ : String = "No matches",
@@ -108,6 +109,7 @@ pub fn Ui::combo_box(
     update,
     rows,
     width,
+    parts,
     enabled,
     None,
   )
@@ -141,6 +143,9 @@ pub fn Ui::combo_box(
       None => ""
     }
   })
+  if parts.before is Some(build) {
+    build(sc, trigger)
+  }
   let value_text = self.add_text(
     sc,
     trigger,
@@ -170,6 +175,7 @@ pub fn Ui::combo_box(
       overflow: Clip,
     },
   )
+  let clearing = self.clear_choice(sc, trigger, parts, enabled)
   let arrow_text = self.add_text(
     sc,
     trigger,
@@ -182,11 +188,12 @@ pub fn Ui::combo_box(
   self.driver.set_ax_hidden(value_text, true) |> ignore
   self.driver.set_ax_hidden(arrow_text, true) |> ignore
   self.driver.on_action(trigger, () => set_open(!model.peek().open), keys=() => {
-    [
+    let keys = [
       return_chord(),
       @engine.chord_key(0U, @engine.vk_up),
       @engine.chord_key(0U, @engine.vk_down),
     ].map(chord => (chord, () => set_open(true)))
+    [..keys, ..clearing]
   })
   |> ignore
   self.driver.on_ax_expand(trigger, set_open) |> ignore
@@ -227,6 +234,7 @@ fn Ui::combo_layer(
   update : (SelectEvent, Array[SelectOption], Int32) -> Unit,
   rows : Int32,
   width : Float,
+  parts : SelectParts,
   enabled : () -> Bool,
   many : ComboMany?,
 ) -> Bool {
@@ -248,7 +256,7 @@ fn Ui::combo_layer(
     (s, mount) => {
       self.combo_popup(
         s, mount, trigger, key, label, search_label, empty_label, source, selected,
-        model, update, rows, width, many,
+        model, update, rows, width, many, parts,
       )
     },
     on_dismiss=_ => update(Close, source.peek(), rows),
@@ -273,6 +281,7 @@ fn Ui::combo_popup(
   rows : Int32,
   width : Float,
   many : ComboMany?,
+  parts : SelectParts,
 ) -> Unit {
   mount.write_layout({ ..@engine.LayoutStyle::default(), direction: Row, })
   |> ignore
@@ -307,7 +316,14 @@ fn Ui::combo_popup(
           0.0
         }
         let chrome : Float = 3.0 * m.padding_pt + 2.0 + field_h + header
-        ((room - chrome).to_double() / m.row_h_pt)
+        let extra = (if parts.above is Some(_) {
+            field_h + m.padding_pt
+          } else {
+            0
+          }) +
+          (if parts.below is Some(_) { field_h + m.padding_pt } else { 0 })
+        ((room - chrome - extra).to_double() /
+        (m.row_h_pt + (if parts.group is Some(_) { 22 } else { 0 })))
         .to_int()
         .clamp(min=1, max=rows)
       }
@@ -458,8 +474,10 @@ fn Ui::combo_popup(
     }
     pair
   })
-  // The field is the trap's only stop, so Tab and Shift+Tab wrap onto it, which counts as a blur.
-  self.driver.on_blur(field, () => dispatch(Close)) |> ignore
+  // With no additional controls Tab wraps onto the field, which counts as a blur.
+  if !parts.interactive() {
+    self.driver.on_blur(field, () => dispatch(Close)) |> ignore
+  }
   self.driver.on_keys(
     field,
     () => {
@@ -489,6 +507,9 @@ fn Ui::combo_popup(
     })
     (m.header)(sc, header, () => matches.get())
   }
+  if parts.above is Some(build) {
+    build(sc, panel)
+  }
   let is_selected = match many {
     Some(m) => m.is_selected
     None => k => k == selected()
@@ -498,9 +519,25 @@ fn Ui::combo_popup(
   // side of the trigger.
   list.bind_layout(() => {
     let count = fit.get().min(source.get().length()).max(1)
+    let mut headings = 0
+    if parts.group is Some(group) {
+      let mut prev = ""
+      for i in top()..<(top() + count).min(matches.get().length()) {
+        let g = group(matches.get()[i].key)
+        if g != prev && !g.is_empty() {
+          headings += 1
+        }
+        prev = g
+      }
+    }
     {
       ..@engine.LayoutStyle::default().with_h(
-        Pt(Float::from_double(self.metrics.get().row_h_pt * count.to_double())),
+        Pt(
+          Float::from_double(
+            self.metrics.get().row_h_pt * count.to_double() +
+            22.0 * headings.to_double(),
+          ),
+        ),
       ),
       direction: Column,
       flex_shrink: 0.0,
@@ -526,7 +563,7 @@ fn Ui::combo_popup(
       list,
       () => slot < fit.get() && row() < matches.get().length(),
       row_scope => {
-        self.combo_row(
+        let item = self.combo_row(
           row_scope,
           part_key(key, 0x434D425F524F5700UL + slot.to_uint64()),
           () => matches.get().get(row()),
@@ -534,9 +571,14 @@ fn Ui::combo_popup(
           () => current() == row(),
           is_selected,
           picked => dispatch(Pick(picked)),
+          parts~,
         )
+        self.option_row(row_scope, item, parts, () => matches.get(), row, top)
       },
     )
+  }
+  if parts.below is Some(build) {
+    build(sc, panel)
   }
 }
 
@@ -551,6 +593,7 @@ fn Ui::combo_row(
   is_active : () -> Bool,
   in_value : (UInt64) -> Bool,
   pick : (UInt64) -> Unit,
+  parts~ : SelectParts = SelectParts::new(),
 ) -> @signal.NodeHandle {
   let item = self.new_box(sc, key)
   let name = () => entry().map_or("", opt => opt.label)
@@ -633,7 +676,12 @@ fn Ui::combo_row(
   )
   self.driver.set_ax_hidden(text, true) |> ignore
   self.driver.set_ax_hidden(mark, true) |> ignore
-  self.bind_ax_label(sc, item, name)
+  self.bind_ax_label(sc, item, () => {
+    match (parts.group, entry()) {
+      (Some(group), Some(opt)) => grouped_name(group(opt.key), opt.label)
+      _ => name()
+    }
+  })
   sc.effect(() => {
     self.driver.set_ax_role(
       item,

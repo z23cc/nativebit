@@ -61,6 +61,107 @@ fn pickers_page(
       |> ignore
     },
   )
+  d.section(
+    sc,
+    page,
+    "Destinations",
+    "Choose a city. Clear with ⌘ Backspace.",
+    body => {
+      let ui = d.ui
+      let cities = sc.signal(["Berlin", "London", "Osaka", "Tokyo"])
+      let options = () => {
+        cities
+        .get()
+        .mapi((i, name) => @widgets.SelectOption::new((i + 1).to_uint64(), name))
+      }
+      let single = sc.signal(2UL)
+      let many = sc.signal([1UL, 3UL])
+      for i, name in ["select", "combo", "multi"] {
+        let key = 53000UL + i.to_uint64()
+        let model = sc.signal({
+          ..@widgets.SelectModel::closed(),
+          open: d.open == name,
+        })
+        let parts = @widgets.SelectParts::new(
+          group=k => if k <= 2UL { "Europe" } else { "Japan" },
+          before=(s, p) => {
+            ui.text(s, p, () => "◎", size=16, color=c => c.accent) |> ignore
+          },
+          clear=() => if i == 2 { many.set([]) } else { single.set(0UL) },
+          above=(s, p) => {
+            ui.text(s, p, () => "Popular cities", size=12, color=c => {
+              c.text_muted
+            })
+            |> ignore
+          },
+          below=(s, p) => {
+            ui.button(
+              s,
+              p,
+              key + 10UL,
+              () => "Use Tokyo",
+              () => {
+                if i == 2 {
+                  many.set([4UL])
+                } else {
+                  single.set(4UL)
+                }
+                model.set(@widgets.SelectModel::closed())
+              },
+              variant=Soft,
+            )
+            |> ignore
+          },
+        )
+        if i == 0 {
+          ui.select(
+            sc,
+            body,
+            key,
+            "Destination",
+            options(),
+            () => single.get(),
+            v => single.set(v),
+            model,
+            parts~,
+            placeholder="City",
+            width=260,
+          )
+          |> ignore
+        } else if i == 1 {
+          ui.combo_box(
+            sc,
+            body,
+            key,
+            "Search cities",
+            options,
+            () => single.get(),
+            v => single.set(v),
+            model,
+            parts~,
+            placeholder="Search cities",
+            width=260,
+          )
+          |> ignore
+        } else {
+          ui.multi_select(
+            sc,
+            body,
+            key,
+            "Cities",
+            options,
+            () => many.get(),
+            v => many.set(v),
+            model,
+            parts~,
+            placeholder="Cities",
+            width=260,
+          )
+          |> ignore
+        }
+      }
+    },
+  )
   emoji_section(d, sc, page)
   wheel_section(d, sc, page)
   pad_section(d, sc, page)

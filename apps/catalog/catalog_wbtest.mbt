@@ -162,7 +162,11 @@ test "the emoji table of the SDK fills the picker and answers a search" {
   let scene = driver.scene()
   let anchor = scene.abs_rect(scene.find_unique_by_key(5101UL)).unwrap()
   let picker = scene.abs_rect(scene.find_unique_by_key(5103UL)).unwrap()
-  assert_true(picker.x >= anchor.x && picker.y > anchor.y + anchor.h)
+  // Below the button, or above it where the page leaves no room below.
+  assert_true(
+    picker.x >= anchor.x &&
+    (picker.y > anchor.y + anchor.h || picker.y + picker.h < anchor.y),
+  )
   for c in "rocket" {
     driver.push_key(@signal.KeyInput::chord(0U, c)) |> ignore
   }

@@ -281,6 +281,14 @@ pub struct Command[A] {
 }
 pub fn[A] Command::new(UInt32, String, A, subtitle? : String, shortcut? : Shortcut[UInt32], enabled? : () -> Bool, checked? : () -> Bool) -> Self[A]
 
+pub struct CommandDetails {
+  group : String
+  keywords : Array[String]
+  enabled : Bool
+  checked : MenuMark?
+}
+pub fn CommandDetails::new(group? : String, keywords? : Array[String], enabled? : Bool, checked? : MenuMark) -> Self
+
 #derive(Eq, @debug.Debug)
 pub(all) struct CommandItem {
   id : UInt32
@@ -296,6 +304,9 @@ pub(all) struct CommandMatch {
   id : UInt32
   score : Int32
 }
+
+type CommandOptions
+pub fn CommandOptions::new(details? : (UInt32) -> CommandDetails, searching? : () -> Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum CommandPaletteEvent {
@@ -331,6 +342,7 @@ pub fn[A] CommandRegistry::bindings(Self[A]) -> Array[(UInt32, () -> Unit)]
 pub fn[A] CommandRegistry::items(Self[A]) -> Array[CommandItem]
 pub fn[A] CommandRegistry::menu_item(Self[A], UInt32, label? : String) -> MenuItem
 pub fn[A] CommandRegistry::new(@signal.Scope, (A) -> Unit) -> Self[A]
+pub fn[A] CommandRegistry::palette(Self[A], Ui, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], details? : (UInt32) -> CommandDetails) -> Bool
 pub fn[A] CommandRegistry::register(Self[A], @signal.Scope, Array[Command[A]]) -> Bool
 pub fn[A] CommandRegistry::run(Self[A], UInt32) -> Bool
 
@@ -904,6 +916,9 @@ pub(all) enum SelectOutcome {
   Closed
 }
 
+type SelectParts
+pub fn SelectParts::new(group? : (UInt64) -> String, before? : (@signal.Scope, @signal.NodeHandle) -> Unit, above? : (@signal.Scope, @signal.NodeHandle) -> Unit, below? : (@signal.Scope, @signal.NodeHandle) -> Unit, clear? : () -> Unit) -> Self
+
 pub struct Selectable {
   node : @signal.NodeHandle
   region : @signal.TextRegion
@@ -1227,8 +1242,8 @@ pub fn Ui::color_slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String,
 pub fn Ui::color_swatch(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @nativebit.Color, size? : Float, label? : String) -> @signal.NodeHandle
 pub fn Ui::color_swatches(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, ColorPicker, () -> Array[@nativebit.Color], size? : Float) -> @signal.NodeHandle
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
-pub fn Ui::combo_box(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, search_label? : String, empty_label? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
-pub fn Ui::command_palette(Self, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], () -> Array[CommandItem], (UInt32) -> Unit, title? : () -> String, placeholder? : String, empty_text? : () -> String, width? : Float, visible_rows? : Int32) -> Bool
+pub fn Ui::combo_box(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], parts? : SelectParts, placeholder? : String, search_label? : String, empty_label? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
+pub fn Ui::command_palette(Self, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], () -> Array[CommandItem], (UInt32) -> Unit, title? : () -> String, placeholder? : String, empty_text? : () -> String, options? : CommandOptions, width? : Float, visible_rows? : Int32) -> Bool
 pub fn Ui::context_menu(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, width? : Float, on_close? : () -> Unit, on_open? : () -> Unit, accepts? : (Float, Float) -> Bool) -> Bool
 pub fn Ui::copy_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, label? : String, done? : String, failed? : String, enabled? : () -> Bool, on_result? : (@signal.ClipboardResult) -> Unit) -> @signal.NodeHandle
 pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[DataGridColumn], () -> Int32, viewport_h~ : Double, (Int32) -> UInt64, (UInt64) -> Int32?, (@signal.Scope, @signal.NodeHandle, Int32, Int32, RowState) -> Unit, () -> DataGridSort?, on_sort? : (DataGridSort) -> Unit, on_activate? : (UInt64, Int32) -> Unit, row_label? : (Int32) -> String, width_pt? : Float, width? : () -> Float, column_width? : (UInt64) -> Float?, column_sizes? : @signal.Signal[Map[UInt64, Float]], height? : () -> Double, selection? : @signal.Signal[UInt64?], cursor? : @signal.Signal[UInt64?], overscan? : Int32, stride? : Int32, features? : GridFeatures) -> DataGrid
@@ -1262,7 +1277,7 @@ pub fn Ui::media_viewer(Self, @signal.Scope, UInt64, () -> Bool, () -> Array[Med
 pub fn Ui::menu(Self, @signal.Scope, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, anchor_key? : UInt64, placement? : @engine.Placement, width? : Float, topmost? : Bool, on_close? : () -> Unit) -> Unit
 pub fn Ui::menu_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[Choice], @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, label? : String, width? : Float) -> MenuBar
 pub fn Ui::menu_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, enabled? : () -> Bool, variant? : ControlVariant, placement? : @engine.Placement, width? : Float, on_close? : () -> Unit) -> @signal.NodeHandle
-pub fn Ui::multi_select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> Array[UInt64], (Array[UInt64]) -> Unit, @signal.Signal[SelectModel], placeholder? : String, search_label? : String, empty_label? : String, max_tags? : Int32, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
+pub fn Ui::multi_select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> Array[UInt64], (Array[UInt64]) -> Unit, @signal.Signal[SelectModel], parts? : SelectParts, placeholder? : String, search_label? : String, empty_label? : String, max_tags? : Int32, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::nav_list(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::nav_stack(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[UInt64], (Array[UInt64]) -> Unit, (UInt64) -> String, (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit, header? : Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::new(@signal.SceneDriver, @signal.Scope, palette? : Palette, metrics? : Metrics) -> Self
@@ -1288,7 +1303,7 @@ pub fn Ui::row(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UIn
 pub fn Ui::scroll_area(Self, @signal.Scope, @signal.NodeHandle, UInt64, height~ : Float, label? : String, horizontal? : Bool, vertical? : Bool, enabled? : () -> Bool, auto_hide? : Bool, reduced_motion? : () -> Bool) -> ScrollArea
 pub fn Ui::scrollbar(Self, @signal.Scope, @signal.NodeHandle, @signal.Scroll, horizontal? : Bool, enabled? : () -> Bool, auto_hide? : Bool, min_thumb? : Float, reserve_height? : Bool) -> @signal.NodeHandle
 pub fn Ui::segmented_control(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
-pub fn Ui::select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], placeholder? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
+pub fn Ui::select(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], parts? : SelectParts, placeholder? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::selectable(Self, @signal.Scope, @signal.NodeHandle, UInt64, layout? : @engine.LayoutStyle, label? : String, menu? : Bool, copy_label? : String, select_all_label? : String, on_copy? : (@signal.ClipboardResult) -> Unit) -> Selectable
 pub fn Ui::set_metrics(Self, Metrics) -> Unit
 pub fn Ui::set_palette(Self, Palette) -> Unit

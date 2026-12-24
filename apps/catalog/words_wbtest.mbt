@@ -104,14 +104,18 @@ test "only app text stays in Latin script on Feedback" {
       #|Save
       #|Sync
       #|Saved
+      #|Seats
       #|Delete
+      #|Remove
       #|Upload
       #|Callout
       #|Show me
       #|Download
       #|Progress
       #|Skeleton
+      #|Add member
       #|Refreshing
+      #|Team seats
       #|Empty state
       #|New version
       #|Alert dialog
@@ -122,7 +126,9 @@ test "only app text stays in Latin script on Feedback" {
       #|Show estimate
       #|Low disk space
       #|No projects yet
+      #|3 of 3 seats in use
       #|A note in the page.
+      #|Available seats · 0
       #|Close with changes…
       #|All files are on disk.
       #|2 errors in apps/studio.
@@ -134,6 +140,8 @@ test "only app text stays in Latin script on Feedback" {
       #|Less than 1 GB is left on this volume.
       #|Show an estimate to try the actions below.
       #|A question that must be answered. Escape cancels.
+      #|Try adding a member when all three seats are taken.
+
     ),
   )
 }

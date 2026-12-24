@@ -425,13 +425,15 @@ pub fn Canvas::stroke(
   paint : Paint,
   style : StrokeStyle,
 ) -> Unit {
-  c.stroke_impl(p, paint, style, None)
+  c.add_stroke(p, style)
+  let shape = c.shape(NonZero, shader(paint, c.state.matrix), paint~)
+  c.draw_rows(shape, shape.top, shape.bottom)
 }
 
 ///|
 priv struct Outline {
   path : Path
-  style : Map[String, String]
+  style : StrokeStyle
   matrix : Affine
   width : Int32
   height : Int32
@@ -440,21 +442,48 @@ priv struct Outline {
 }
 
 ///|
-fn Outline::capture(o : Outline, c : Canvas) -> Unit {
-  for y in 0..<o.height {
-    let l = c.lo[y]
-    let h = c.hi[y]
+fn StrokeStyle::same(s : StrokeStyle, t : StrokeStyle) -> Bool {
+  s.width == t.width &&
+  s.miter_limit == t.miter_limit &&
+  s.dash_offset == t.dash_offset &&
+  s.dash == t.dash &&
+  (s.cap, t.cap) is ((Butt, Butt) | (Round, Round) | (Square, Square)) &&
+  (s.join, t.join) is ((Miter, Miter) | (Round, Round) | (Bevel, Bevel))
+}
+
+///|
+fn Affine::same(m : Affine, t : Affine) -> Bool {
+  t.a == m.a &&
+  t.b == m.b &&
+  t.c == m.c &&
+  t.d == m.d &&
+  t.e == m.e &&
+  t.f == m.f
+}
+
+///|
+/// Keep the finished rows `top` to `bottom`, unless they have too many cells.
+fn Outline::capture(
+  o : Outline,
+  c : Canvas,
+  top : Int32,
+  bottom : Int32,
+) -> Unit {
+  let { lo, hi, coverage, .. } = c.raster
+  for y in top..<bottom {
+    let l = lo[y]
+    let h = hi[y]
     if l > h {
       continue
     }
     o.ranges.push((y, l, h))
     for x in l..<(h + 2).min(o.width + 1) {
       let i = y * (o.width + 1) + x
-      if c.coverage[i] != 0 {
+      if coverage[i] != 0 {
         if o.cells.length() >= 2048 {
           return
         }
-        o.cells.push((i, c.coverage[i]))
+        o.cells.push((i, coverage[i]))
       }
     }
   }
@@ -465,42 +494,49 @@ fn Outline::capture(o : Outline, c : Canvas) -> Unit {
 }
 
 ///|
-fn Canvas::stroke_svg(
+/// The stroke of a parsed path. Such paths never change, so the sparse coverage of small ones is
+/// kept, before clip and paint: a repeated icon can change its color and opacity.
+fn Canvas::stroke_shape(
   c : Canvas,
   p : Path,
   paint : Paint,
-  style : Map[String, String],
-) -> Unit {
-  // Parsed SVG paths are immutable. Keep only sparse coverage deltas, before
-  // clipping and paint, so repeated icons can change color and opacity.
+  style : StrokeStyle,
+) -> Shape {
   let m = c.state.matrix
   let width = c.bitmap.width_px
   let height = c.bitmap.height_px
+  let shade = shader(paint, m)
   for entry in c.outlines {
-    let t = entry.matrix
     if physical_equal(entry.path, p) &&
       entry.width == width &&
       entry.height == height &&
-      t.a == m.a &&
-      t.b == m.b &&
-      t.c == m.c &&
-      t.d == m.d &&
-      t.e == m.e &&
-      t.f == m.f &&
-      entry.style == style {
-      for (i, v) in entry.cells {
-        c.coverage[i] = v
+      entry.matrix.same(m) &&
+      entry.style.same(style) {
+      let { lo, hi, coverage, .. } = c.raster
+      for cell in entry.cells {
+        coverage[cell.0] = cell.1
       }
-      for (y, l, h) in entry.ranges {
-        c.lo[y] = l
-        c.hi[y] = h
+      for range in entry.ranges {
+        let (y, l, h) = range
+        lo[y] = l
+        hi[y] = h
       }
-      c.shade_rows(shader(paint, m), None, Some(paint), None)
-      return
+      if entry.ranges is [first, .., last] {
+        c.raster.touch(first.0, last.0 + 1)
+      } else if entry.ranges is [only] {
+        c.raster.touch(only.0, only.0 + 1)
+      }
+      return c.shape(NonZero, shade, paint~, finished=true)
     }
   }
-  let record = if p.commands.length() <= 64 && height <= 2048 {
-    Some(Outline::{
+  c.add_stroke(p, style)
+  if p.commands.length() > 64 || height > 2048 {
+    return c.shape(NonZero, shade, paint~)
+  }
+  let shape = c.shape(NonZero, shade, paint~, finished=true)
+  c.finish_rows(NonZero, shape.top, shape.bottom)
+  if c.spend(0) {
+    let entry : Outline = {
       path: p,
       style,
       matrix: m,
@@ -508,28 +544,20 @@ fn Canvas::stroke_svg(
       height,
       cells: [],
       ranges: [],
-    })
-  } else {
-    None
+    }
+    entry.capture(c, shape.top, shape.bottom)
   }
-  c.stroke_impl(p, paint, stroke_style(style), record)
+  shape
 }
 
 ///|
-fn Canvas::stroke_impl(
-  c : Canvas,
-  p : Path,
-  paint : Paint,
-  style : StrokeStyle,
-  record : Outline?,
-) -> Unit {
+fn Canvas::add_stroke(c : Canvas, p : Path, style : StrokeStyle) -> Unit {
   let width = safe(style.width)
   if width <= 0 {
     return
   }
   let s = { ..style, width, }
   let scale = c.state.matrix.size()
-  let sweep = Sweep::new(c)
   for contour in stroke_runs(p, scale) {
     if !c.spend(32 * contour.edges.length()) {
       break
@@ -556,7 +584,7 @@ fn Canvas::stroke_impl(
               points.push(run.start.add(v))
             }
         }
-        sweep.add(c, points)
+        c.add_edges(points)
         continue
       }
       let mut first : Point? = None
@@ -564,7 +592,7 @@ fn Canvas::stroke_impl(
         if first is None {
           first = Some(chunk[0])
         }
-        sweep.add(c, chunk, from=chunk[0])
+        c.add_edges(chunk, from=chunk[0])
         let last = chunk[chunk.length() - 1]
         chunk.clear()
         chunk.push(last)
@@ -574,9 +602,9 @@ fn Canvas::stroke_impl(
         if run.closed || reverse {
           if first is Some(start) {
             points.push(start)
-            sweep.add(c, points, from=points[0])
+            c.add_edges(points, from=points[0])
           } else {
-            sweep.add(c, points)
+            c.add_edges(points)
           }
           points.clear()
           first = None
@@ -584,13 +612,4 @@ fn Canvas::stroke_impl(
       }
     }
   }
-  c.raster(
-    [],
-    NonZero,
-    shader(paint, c.state.matrix),
-    None,
-    sweep~,
-    paint~,
-    record?,
-  )
 }

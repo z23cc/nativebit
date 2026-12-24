@@ -1,0 +1,362 @@
+///|
+/// Apply clip, filter, mask, opacity and blend mode around the content of `n`.
+fn SvgJob::effects(
+  j : SvgJob,
+  n : Node,
+  v : View,
+  opacity : Double,
+) -> Unit raise SvgError {
+  let alpha = opacity * unit_of(n.attrs, "opacity")
+  if alpha <= 0 {
+    return
+  }
+  guard j.reference(n, "clip-path", v.chain)
+    is Some({ tag: "clipPath", .. } as target) else {
+    j.painted(n, v, alpha)
+    return
+  }
+  let mask = j.mask_for(v.canvas)
+  j.run([
+    j => j.clip(target, v, () => j.object_box(n), v.clip, mask),
+    j => j.painted(n, { ..v, clip: Some(mask), }, alpha),
+    _ => v.canvas.masks.push(mask),
+  ])
+}
+
+///|
+fn unit_of(a : Map[String, String], key : String) -> Double {
+  match a.get(key) {
+    Some(s) => opacity(s).unwrap_or(1)
+    None => 1
+  }
+}
+
+///|
+/// The element that `key` refers to. A missing one or one that is being drawn is no reference.
+fn SvgJob::reference(
+  j : SvgJob,
+  n : Node,
+  key : String,
+  chain : Chain,
+) -> Node? {
+  guard n.attrs.get(key) is Some(s) &&
+    url(s) is Some((id, _)) &&
+    j.svg.ids.get(id) is Some(target) &&
+    !chain.has(target) else {
+    return None
+  }
+  Some(target)
+}
+
+///|
+/// Add the shapes of a `clipPath` to `mask`, each inside of `base`.
+fn SvgJob::clip(
+  j : SvgJob,
+  target : Node,
+  v : View,
+  bounds : () -> VectorRect?,
+  base : Mask?,
+  mask : Mask,
+) -> Unit raise SvgError {
+  if target.matrix.invert() is None {
+    return
+  }
+  let m = v.matrix.multiply(target.matrix)
+  let m = if attr(target.attrs, "clipPathUnits") == "objectBoundingBox" {
+    guard unit_box(bounds()) is Some(t) else { return }
+    m.multiply(t)
+  } else {
+    m
+  }
+  let v = { ..v, chain: Link(target, v.chain), }
+  let inner = {
+    ..v,
+    matrix: m,
+    style: Style::new(j.color).with_props(target.outer),
+  }
+  let shapes = (j : SvgJob, base : Mask?) => {
+    j.run(
+      target.children.map(k => j => j.clip_node(k, inner, base, mask, false)),
+    )
+  }
+  match j.reference(target, "clip-path", v.chain) {
+    Some({ tag: "clipPath", .. } as next) => {
+      let outer = j.mask_for(v.canvas)
+      j.run([
+        j => j.clip(next, v, bounds, base, outer),
+        j => shapes(j, Some(outer)),
+        _ => v.canvas.masks.push(outer),
+      ])
+    }
+    _ => shapes(j, base)
+  }
+}
+
+///|
+fn SvgJob::clip_node(
+  j : SvgJob,
+  n : Node,
+  v : View,
+  base : Mask?,
+  mask : Mask,
+  used : Bool,
+) -> Unit raise SvgError {
+  if !n.shown {
+    return
+  }
+  j.spend(128)
+  let v = {
+    ..v,
+    matrix: v.matrix.multiply(n.matrix),
+    style: v.style.with_props(n.props),
+  }
+  let add = (j : SvgJob, base : Mask?) => {
+    if n.path is Some(p) {
+      if v.style.visible {
+        j.clip_shape(v.canvas, p, v.style.clip_rule, v.matrix, base, mask)
+      }
+    } else if n.tag == "use" &&
+      !used &&
+      j.svg.target(n, v.chain) is Some(target) {
+      let m = Affine::translate(n.num("x"), n.num("y"))
+      let v = {
+        ..v,
+        matrix: v.matrix.multiply(m),
+        chain: Link(target, v.chain),
+      }
+      j.clip_node(target, v, base, mask, true)
+    }
+  }
+  match j.reference(n, "clip-path", v.chain) {
+    Some({ tag: "clipPath", .. } as next) => {
+      let own = j.mask_for(v.canvas)
+      j.run([
+        j => j.clip(next, v, () => j.object_box(n), base, own),
+        j => add(j, Some(own)),
+        _ => v.canvas.masks.push(own),
+      ])
+    }
+    _ => add(j, base)
+  }
+}
+
+///|
+/// Whether a node paints its pixels once, so that opacity can go into the paint.
+fn Node::paints_once(n : Node, s : Style) -> Bool {
+  n.path is Some(_) &&
+  (s.fill is NoInk || s.stroke is NoInk) &&
+  s.marker_start == "" &&
+  s.marker_mid == "" &&
+  s.marker_end == ""
+}
+
+///|
+/// The content of `n` with everything but its clip.
+fn SvgJob::painted(
+  j : SvgJob,
+  n : Node,
+  v : View,
+  alpha : Double,
+) -> Unit raise SvgError {
+  let mode = blend_mode(attr(n.attrs, "mix-blend-mode"))
+  let mask = j.reference(n, "mask", v.chain)
+  if mask is Some(target) && target.tag != "mask" {
+    return
+  }
+  let isolate = attr(n.attrs, "isolation") == "isolate"
+  if mask is None &&
+    mode is Normal &&
+    !isolate &&
+    (alpha == 1 || n.paints_once(v.style)) {
+    j.content(n, v, alpha)
+    return
+  }
+  guard j.painted_box(n, v) is Some(box) && j.layer(v, box) is Some(inner) else {
+    return
+  }
+  let steps : Array[(SvgJob) -> Unit raise SvgError] = [
+    j => j.content(n, inner, 1),
+  ]
+  if mask is Some(target) {
+    let alpha = masks_by_alpha(n, target)
+    steps.push(j => j.masked(target, inner, () => j.object_box(n), alpha))
+  }
+  steps.push(j => j.composite(inner, v, alpha, mode))
+  steps.push(j => j.release(inner.canvas))
+  j.run(steps)
+}
+
+///|
+/// An empty canvas over the part of `box` that can reach the pixels of `v`.
+fn SvgJob::layer(
+  j : SvgJob,
+  v : View,
+  box : VectorRect,
+) -> View? raise SvgError {
+  let b = v.canvas.bitmap
+  let (top, bottom) = match v.clip {
+    Some(k) => (k.top.min(b.height_px), k.bottom)
+    None => (0, b.height_px)
+  }
+  let x = box.x.floor().to_int().max(0)
+  let y = box.y.floor().to_int().max(top)
+  let w = (box.x + box.w).ceil().to_int().min(b.width_px) - x
+  let h = (box.y + box.h).ceil().to_int().min(bottom) - y
+  if w <= 0 || h <= 0 {
+    return None
+  }
+  Some(j.layer_at(v, x, y, w, h))
+}
+
+///|
+fn SvgJob::layer_at(
+  j : SvgJob,
+  v : View,
+  x : Int32,
+  y : Int32,
+  w : Int32,
+  h : Int32,
+) -> View raise SvgError {
+  let o = pt(x.to_double(), y.to_double())
+  {
+    ..v,
+    canvas: j.surface(v.canvas, w, h),
+    origin: v.origin.add(o),
+    matrix: Affine::translate(-o.x, -o.y).multiply(v.matrix),
+    clip: None,
+  }
+}
+
+///|
+/// Draw the layer `inner` onto the canvas of `v`.
+fn SvgJob::composite(
+  j : SvgJob,
+  inner : View,
+  v : View,
+  opacity : Double,
+  mode : Blend,
+) -> Unit raise SvgError {
+  let src = inner.canvas
+  guard src.dirty is Some(d) else { return }
+  let dst = v.canvas.bitmap
+  let ox = (inner.origin.x - v.origin.x).to_int()
+  let oy = (inner.origin.y - v.origin.y).to_int()
+  let x0 = d.x.to_int()
+  let x1 = (d.x + d.w).to_int()
+  let y0 = d.y.to_int()
+  let y1 = (d.y + d.h).to_int()
+  v.canvas.mark(ox + x0, oy + y0, ox + x1, oy + y1)
+  let bytes = src.bitmap.bytes
+  j.rows(y0, y1, x1 - x0, (top, bottom) => {
+    for y in top..<bottom {
+      for x in x0..<x1 {
+        let from = y * src.bitmap.stride + x * 4
+        if bytes[from + 3] == 0 {
+          continue
+        }
+        let at = (y + oy) * dst.width_px + x + ox
+        let k = match v.clip {
+          Some(mask) => opacity * mask.bytes[at].to_int().to_double() / 255
+          None => opacity
+        }
+        if k <= 0 {
+          continue
+        }
+        let p = src.bitmap.read(x, y, false)
+        if mode is Normal {
+          dst.blend(at * 4, p, k)
+        } else {
+          let under = dst.read(x + ox, y + oy, false)
+          dst.write(at * 4, mode.mix(under, p, k))
+        }
+      }
+    }
+  })
+}
+
+///|
+/// `mask-mode` of the masked element goes before `mask-type` of the mask.
+fn masks_by_alpha(n : Node, mask : Node) -> Bool {
+  match attr(n.attrs, "mask-mode").split(",").head().unwrap_or("").trim() {
+    "alpha" => true
+    "luminance" => false
+    _ => attr(mask.attrs, "mask-type") == "alpha"
+  }
+}
+
+///|
+/// Multiply the layer of `v` with the mask `target`.
+fn SvgJob::masked(
+  j : SvgJob,
+  target : Node,
+  v : View,
+  bounds : () -> VectorRect?,
+  alpha : Bool,
+) -> Unit raise SvgError {
+  let a = target.attrs
+  let user = attr(a, "maskUnits") == "userSpaceOnUse"
+  let relative = attr(a, "maskContentUnits") == "objectBoundingBox"
+  let get = (key, fallback) => j.svg.coordinate(target, key, user, fallback)
+  let area : VectorRect = {
+    x: get("x", "-10%"),
+    y: get("y", "-10%"),
+    w: get("width", "120%"),
+    h: get("height", "120%"),
+  }
+  let box = if user && !relative {
+    Some(Affine::identity())
+  } else {
+    unit_box(bounds())
+  }
+  let next = j.reference(target, "mask", Link(target, v.chain))
+  // A mask that cannot be drawn lets nothing through.
+  guard box is Some(box) &&
+    area.w > 0 &&
+    area.h > 0 &&
+    !(next is Some({ tag, .. }) && tag != "mask") else {
+    v.canvas.clear()
+    return
+  }
+  let bitmap = v.canvas.bitmap
+  let inner = {
+    ..j.layer_at(v, 0, 0, bitmap.width_px, bitmap.height_px),
+    style: Style::new(j.color).with_props(target.outer),
+    chain: Link(target, v.chain),
+    context: None,
+  }
+  let area = if user { area } else { box.map_box(area) }
+  let steps : Array[(SvgJob) -> Unit raise SvgError] = [
+    j => {
+      j.clipped(inner, Some(area), (j, v) => {
+        let matrix = if relative { v.matrix.multiply(box) } else { v.matrix }
+        j.each(target.children, 0, { ..v, matrix, })
+      })
+    },
+  ]
+  if next is Some(next) {
+    steps.push(j => j.masked(next, inner, bounds, masks_by_alpha(target, next)))
+  }
+  steps.push(j => {
+    let mask = inner.canvas.bitmap.bytes
+    let bytes = bitmap.bytes
+    j.rows(0, bitmap.height_px, bitmap.width_px, (top, bottom) => {
+      for i = top * bitmap.stride; i < bottom * bitmap.stride; i = i + 4 {
+        if bytes[i + 3] == 0 {
+          continue
+        }
+        let k = if alpha {
+          mask[i + 3].to_int().to_double()
+        } else {
+          0.0721 * mask[i].to_int().to_double() +
+          0.7154 * mask[i + 1].to_int().to_double() +
+          0.2125 * mask[i + 2].to_int().to_double()
+        }
+        for z in i..<(i + 4) {
+          bytes[z] = byte(bytes[z].to_int().to_double() * k / 255)
+        }
+      }
+    })
+  })
+  steps.push(j => j.release(inner.canvas))
+  j.run(steps)
+}

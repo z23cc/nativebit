@@ -75,8 +75,8 @@ pub fn svg(
         Some(f) => f()
         None => ui.palette.get().text_primary
       }
-      if !source().render(canvas, { x: 0, y: 0, w, h, }, ink) {
-        canvas.clear()
+      source().render(canvas, { x: 0, y: 0, w, h, }, ink) catch {
+        _ => canvas.clear()
       }
     },
     alt~,

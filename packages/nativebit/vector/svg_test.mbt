@@ -4,9 +4,7 @@ fn svg_path(data : String) -> @vector.Bitmap raise {
     "<svg viewBox='0 0 16 16'><path d='\{data}'/></svg>",
   )
   let c = surface(16, 16)
-  assert_true(
-    doc.render(c, { x: 0, y: 0, w: 16, h: 16, }, @nb.Color::rgb(0, 0, 0)),
-  )
+  doc.render(c, { x: 0, y: 0, w: 16, h: 16, }, @nb.Color::rgb(0, 0, 0))
   c.bitmap
 }
 
@@ -81,26 +79,42 @@ fn expect_invalid(source : String) -> Unit raise {
 }
 
 ///|
-test "SVG rejects malformed documents, attributes and transforms" {
+test "SVG rejects malformed documents and attributes" {
   for
     source in [
       "", "<g/>", "<svg><g></svg>", "<svg/> <svg/>", "<svg><g>", "<svg><!-- unterminated</svg>",
       "<svg width=1/>", "<svg width='1' width='2'/>", "<svg width='1'height='2'/>",
-      "<svg><polygon points='0 0 1'/></svg>", "<svg><g transform='matrix(1 2 3)'/></svg>",
+      "<svg>&missing;</svg>", "<svg>&#0;</svg>", "<svg a='&#xzz;'/>", "<svg/>text",
     ] {
     expect_invalid(source)
   }
 }
 
 ///|
-test "SVG rejects incomplete path commands, numbers, separators and flags" {
+test "SVG draws path data and points up to the first mistake" {
+  let good = "M2 2H10V9Z"
   for
-    data in [
-      "L1 2", "M0", "M0 0L1", "M1 1Z2 3", "M. 1", "M1e+ 2", "M0 0X1 2", "M1,,2",
-      "M1 2,", "M1 2A3 4 0 21 4 5", "M1 2A3 4 0 0 -1 4 5", "M,1 2", "M1 2L,3 4",
+    bad in [
+      "2 3", "L1", "X1 2", "L1,,2", "L,3 4", "A3 4 0 21 4 5", "A3 4 0 0 -1 4 5",
+      "L1e+ 2", "L. 1",
     ] {
-    expect_invalid("<svg><path d='\{data}'/></svg>")
+    same_path(good + bad, good)
   }
+  for data in ["L1 2", "M0", "M. 1", "M1,,2", "M,1 2"] {
+    assert_eq(area(svg_path(data)), 0.0, msg=data)
+  }
+  let b = svg_feature("<polygon points='0 0 8 0 8 8 0 8 1'/>")
+  assert_eq(area(b), 64.0)
+}
+
+///|
+test "SVG ignores a transform it cannot read and hides what is scaled to nothing" {
+  let b = svg_feature("<rect width='4' height='4' transform='matrix(1 2 3)'/>")
+  assert_eq(area(b), 16.0)
+  let b = svg_feature(
+    "<g transform='scale(0)'><rect width='4' height='4'/></g>",
+  )
+  assert_eq(area(b), 0.0)
 }
 
 ///|
@@ -109,7 +123,7 @@ fn expect_limit(source : String) -> Unit raise {
     ignore(@vector.parse_svg(source))
     fail("expected SVG resource limit")
   } catch {
-    @vector.SvgError::Limit(pos) =>
+    @vector.SvgError::Limit(pos, _) =>
       assert_true(pos >= 0 && pos < source.length())
     e => raise e
   }
@@ -131,13 +145,10 @@ test "SVG bounds deep group nesting and recursive use expansion" {
     if depth == 32 {
       let doc = @vector.parse_svg(s.to_string())
       let c = surface(2, 2)
-      assert_true(
-        doc.render(c, { x: 0, y: 0, w: 2, h: 2, }, @nb.Color::rgb(0, 0, 0)),
-      )
+      doc.render(c, { x: 0, y: 0, w: 2, h: 2, }, @nb.Color::rgb(0, 0, 0))
       assert_eq(area(c.bitmap), 4.0)
     } else {
       expect_limit(s.to_string())
     }
   }
-  expect_limit("<svg><g id='a'><use href='#a'/></g></svg>")
 }

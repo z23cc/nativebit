@@ -2,4 +2,7 @@ import {
   "moonbitlang/core/string",
   "z23cc/nativebit" @nb,
   "moonbitlang/core/math",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/encoding/percent",
+  "moonbitlang/core/encoding/utf8",
 }

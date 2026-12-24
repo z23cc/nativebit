@@ -144,7 +144,7 @@ fn Gradient::span(
   y : Int32,
   exact : (Double, Double) -> Pixel,
 ) -> Unit {
-  let ids = c.indices
+  let ids = c.raster.indices
   let m = g.inv
   let h = y.to_double() + 0.5
   let origin = m.apply(x.to_double() + 0.5, h)
@@ -236,7 +236,9 @@ fn Gradient::span(
       let t = match c.state.clip {
         None => c.state.opacity
         Some(mask) =>
-          c.state.opacity * mask[y * b.width_px + i].to_int().to_double() / 255
+          c.state.opacity *
+          mask.bytes[y * b.width_px + i].to_int().to_double() /
+          255
       }
       if t <= 0 {
         continue
@@ -315,21 +317,25 @@ fn Gradient::span(
 fn Gradient::draw(
   g : Gradient,
   c : Canvas,
-  exact : (Double, Double) -> Pixel,
+  s : Shape,
+  top : Int32,
+  bottom : Int32,
 ) -> Unit {
   let b = c.bitmap
   let w = b.width_px
-  let mut residual = 0.0
-  for y in 0..<b.height_px {
+  let exact = s.shade
+  let { lo, hi, coverage, .. } = c.raster
+  let mut residual = s.residual
+  for y in top..<bottom {
     let base = y * (w + 1)
-    let mut x = c.lo[y]
-    let limit = (c.hi[y] + 2).min(w + 1)
+    let mut x = lo[y]
+    let limit = (hi[y] + 2).min(w + 1)
     let mut sum = 0.0
     let mut first = w
     let mut last = 0
     while x < limit {
-      sum += c.coverage[base + x]
-      c.coverage[base + x] = 0
+      sum += coverage[base + x]
+      coverage[base + x] = 0
       if x == w {
         break
       }
@@ -340,7 +346,7 @@ fn Gradient::draw(
         continue
       }
       if area >= 1.0 - 1.0e-12 {
-        while x < limit && x < w && c.coverage[base + x] == 0 {
+        while x < limit && x < w && coverage[base + x] == 0 {
           x += 1
         }
         g.span(c, start, x, y, exact)
@@ -352,7 +358,7 @@ fn Gradient::draw(
         let i = y * w + start
         let clip = match c.state.clip {
           None => 1.0
-          Some(mask) => mask[i].to_int().to_double() / 255
+          Some(mask) => mask.bytes[i].to_int().to_double() / 255
         }
         let p = exact(start.to_double() + 0.5, y.to_double() + 0.5)
         if alpha * clip * c.state.opacity * p.a <= 0 {
@@ -364,7 +370,8 @@ fn Gradient::draw(
       last = x
     }
     c.mark(first, y, last, y + 1)
-    c.lo[y] = w
-    c.hi[y] = 0
+    lo[y] = NoRow
+    hi[y] = -1
   }
+  s.residual = residual
 }

@@ -79,6 +79,6 @@ test "vector native raster costs" {
   )
   let small = @vector.Canvas::new(try! @vector.Bitmap::new(48, 48), scale=2)
   vector_sample("vector icon", () => {
-    ignore(icon.render(small, { x: 0, y: 0, w: 24, h: 24, }, blue))
+    try! icon.render(small, { x: 0, y: 0, w: 24, h: 24, }, blue)
   })
 }

@@ -149,16 +149,27 @@ test "long round and miter joins never close a partial outline" {
 }
 
 ///|
+fn limited(doc : Svg, c : Canvas, d : VectorRect) -> Bool {
+  try {
+    doc.render(c, d, @nb.Color::rgb(0, 0, 0))
+    false
+  } catch {
+    Limit(pos, _) => pos > 0
+    _ => false
+  }
+}
+
+///|
 test "render work is shared across references and reset for the next draw" {
   let doc = parse_svg(
     "<svg viewBox='0 0 256 256'><defs><rect id='r' width='256' height='256'/></defs>" +
-    "<use href='#r'/>".repeat(500) +
+    "<use href='#r'/>".repeat(2100) +
     "</svg>",
   )
   let c = Canvas::new(try! Bitmap::new(256, 256))
   let d : VectorRect = { x: 0, y: 0, w: 256, h: 256, }
   let color = @nb.Color::rgb(0, 0, 0)
-  assert_false(doc.render(c, d, color))
+  assert_true(limited(doc, c, d))
   let small = parse_svg(
     "<svg viewBox='0 0 24 24'>" +
     "<g opacity='.9'>".repeat(12) +
@@ -166,7 +177,7 @@ test "render work is shared across references and reset for the next draw" {
     "</g>".repeat(12) +
     "</svg>",
   )
-  assert_true(small.render(c, { x: 5, y: 5, w: 16, h: 16, }, color))
+  small.render(c, { x: 5, y: 5, w: 16, h: 16, }, color)
   assert_eq(c.stack.length(), 0)
 }
 
@@ -194,12 +205,10 @@ test "SVG stroke cache preserves clip, transform and paint on reuse" {
   for i in 0..<30 {
     c.clear()
     let offset = i % 2 * 8
-    assert_true(
-      doc.render(
-        c,
-        { x: offset.to_double(), y: 0, w: 16, h: 16, },
-        @nb.Color::rgb(i, 0, 0),
-      ),
+    doc.render(
+      c,
+      { x: offset.to_double(), y: 0, w: 16, h: 16, },
+      @nb.Color::rgb(i, 0, 0),
     )
     assert_eq(c.bitmap.read(offset + 3, 8, false).r, i.to_double())
     assert_eq(c.bitmap.read(offset + 10, 8, false).a, 0.0)
@@ -209,46 +218,23 @@ test "SVG stroke cache preserves clip, transform and paint on reuse" {
 }
 
 ///|
-test "validation follows nested clip and gradient references" {
-  let k = 6
-  // clip subtree has 2^12 leaves via a doubling chain; the drawn tree has 2^k.
+test "references that double at every level stop at the work limit" {
   let b = StringBuilder()
   b.write_string(
     "<svg viewBox='0 0 24 24'><defs><path id='c0' d='M0 0H9V9L3 4H1V7Z'/>",
   )
-  for i in 1..<=12 {
+  for i in 1..<=30 {
     b.write_string(
       "<g id='c\{i}'><use href='#c\{i - 1}'/><use href='#c\{i - 1}'/></g>",
     )
   }
   b.write_string(
-    "<clipPath id='k'><use href='#c12'/></clipPath><rect id='d0' width='9' height='9' clip-path='url(#k)'/>",
+    "</defs><use href='#c30'/><use href='#c30' opacity='.5'/></svg>",
   )
-  for i in 1..<=k {
-    b.write_string(
-      "<g id='d\{i}'><use href='#d\{i - 1}'/><use href='#d\{i - 1}'/></g>",
-    )
-  }
-  b.write_string("</defs><use href='#d\{k}'/></svg>")
-
-  assert_true(
-    try {
-      ignore(parse_svg(b.to_string()))
-      false
-    } catch {
-      Limit(_) => true
-      _ => false
-    },
-  )
-  assert_true(
-    try {
-      ignore(parse_svg("<svg><linearGradient id='g' href='#g'/></svg>"))
-      false
-    } catch {
-      Limit(_) => true
-      _ => false
-    },
-  )
+  let doc = parse_svg(b.to_string())
+  let c = Canvas::new(try! Bitmap::new(24, 24))
+  let d : VectorRect = { x: 0, y: 0, w: 24, h: 24, }
+  assert_true(limited(doc, c, d))
 }
 
 ///|
@@ -263,8 +249,6 @@ test "tiny repeated dashed SVGs finish without empty run expansion" {
       "' stroke='red' stroke-dasharray='0 .0001'/>",
     ] {
     let doc = parse_svg("<svg viewBox='0 0 24 24'>" + body + "</svg>")
-    assert_true(
-      doc.render(c, { x: 0, y: 0, w: 48, h: 48, }, @nb.Color::rgb(0, 0, 0)),
-    )
+    doc.render(c, { x: 0, y: 0, w: 48, h: 48, }, @nb.Color::rgb(0, 0, 0))
   }
 }

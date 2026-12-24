@@ -16,7 +16,7 @@ pub suberror BitmapError {
 
 pub suberror SvgError {
   Invalid(Int32)
-  Limit(Int32)
+  Limit(Int32, String)
 }
 
 // Types and methods
@@ -147,9 +147,21 @@ pub struct Svg {
   height : Double
   view_box : VectorRect
   unsupported : Array[String]
+  pictures : Array[SvgPicture]
   // private fields
 }
-pub fn Svg::render(Self, Canvas, VectorRect, @nativebit.Color) -> Bool
+pub fn Svg::render(Self, Canvas, VectorRect, @nativebit.Color) -> Unit raise SvgError
+pub fn Svg::start(Self, Canvas, VectorRect, @nativebit.Color) -> SvgJob
+
+type SvgJob
+pub fn SvgJob::step(Self, () -> Bool) -> Bool raise SvgError
+
+pub struct SvgPicture {
+  mime : String
+  bytes : Bytes
+  // private fields
+}
+pub fn SvgPicture::set(Self, Bitmap) -> Unit
 
 pub(all) struct VectorRect {
   x : Double

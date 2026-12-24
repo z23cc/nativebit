@@ -2,9 +2,7 @@
 fn svg_feature(body : String, prefix~ : String = "") -> @vector.Bitmap raise {
   let doc = @vector.parse_svg("\{prefix}<svg viewBox='0 0 24 16'>\{body}</svg>")
   let c = surface(24, 16)
-  assert_true(
-    doc.render(c, { x: 0, y: 0, w: 24, h: 16, }, @nb.Color::rgb(0, 0, 0)),
-  )
+  doc.render(c, { x: 0, y: 0, w: 24, h: 16, }, @nb.Color::rgb(0, 0, 0))
   c.bitmap
 }
 
@@ -161,12 +159,11 @@ test "SVG inline CSS rotate accepts degrees and rotates about the origin" {
 test "SVG reports unsupported CSS effects even without effect elements" {
   let source =
     #|<svg><rect width="1" height="1"
-    #|  style="filter:blur(2px);mix-blend-mode:multiply;mask:url(#m)"/>
-    #|</svg>
-  let doc = @vector.parse_svg(source)
-  let properties = ["filter", "mix-blend-mode", "mask"]
-  let missing = properties.filter(key => !doc.unsupported.contains(key))
-  debug_inspect(missing, content="[]")
+    #|  style="filter:blur(2px);clip-path:circle(3px);background-color:red"/>
+    #|<text>a</text><image href="a.png"/></svg>
+  assert_eq(@vector.parse_svg(source).unsupported, [
+    "background-color", "clip-path: circle(3px)", "text", "image: not in the file",
+  ])
 }
 
 ///|

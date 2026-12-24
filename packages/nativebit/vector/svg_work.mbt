@@ -1,121 +1,179 @@
 ///|
+const WorkLimit = "more work than one file may cost"
+
+///|
 priv struct Work {
-  mut left : Int32
+  mut left : Int64
+}
+
+///|
+fn Work::spend(w : Work, n : Int32) -> Bool {
+  w.left -= n.to_int64()
+  w.left >= 0
 }
 
 ///|
 fn Canvas::spend(c : Canvas, n : Int32) -> Bool {
-  if c.work is Some(work) {
-    if work.left < 0 {
-      return false
-    }
-    work.left -= n
-    return work.left >= 0
+  match c.work {
+    Some(work) => work.spend(n)
+    None => true
   }
+}
+
+///|
+/// The drawing of an SVG in steps.
+///
+/// What is left to do is a stack of closures, the next one last. A closure gets the job as an
+/// argument and never captures it: counted references would keep both alive.
+struct SvgJob {
+  /// The document being drawn: an image in it may be another one.
+  mut svg : Svg
+  /// Shares its pixels with `target`, which only learns what changed.
+  canvas : Canvas
+  target : Canvas
+  work : Work
+  tasks : Array[(SvgJob) -> Unit raise SvgError]
+  mut color : @nb.Color
+  tiles : Array[Tile]
+  /// The element that is being drawn.
+  mut pos : Int32
+  mut layer_bytes : Int64
+  max_layer_bytes : Int64
+}
+
+///|
+fn SvgJob::push(j : SvgJob, task : (SvgJob) -> Unit raise SvgError) -> Unit {
+  j.tasks.push(task)
+}
+
+///|
+/// Run `steps` in this order before everything that already waits.
+fn SvgJob::run(
+  j : SvgJob,
+  steps : Array[(SvgJob) -> Unit raise SvgError],
+) -> Unit {
+  for i in 0..<steps.length() {
+    j.tasks.push(steps[steps.length() - 1 - i])
+  }
+}
+
+///|
+/// Charge work that is about to be done.
+fn SvgJob::spend(j : SvgJob, n : Int32) -> Unit raise SvgError {
+  if !j.work.spend(n) {
+    raise Limit(j.pos, WorkLimit)
+  }
+}
+
+///|
+/// Draw until `stop` answers true or nothing is left. True means finished.
+///
+/// `stop` is asked after about every half millisecond of work. When this raises, the job is over;
+/// the canvas can be used again, with whatever was drawn so far on it.
+pub fn SvgJob::step(j : SvgJob, stop : () -> Bool) -> Bool raise SvgError {
+  let mut next = j.work.left - StepUnits
+  while j.tasks.pop() is Some(task) {
+    let error = try {
+      task(j)
+      if j.work.left < 0 {
+        Some(SvgError::Limit(j.pos, WorkLimit))
+      } else {
+        None
+      }
+    } catch {
+      e => Some(e)
+    }
+    if error is Some(e) {
+      j.tasks.clear()
+      j.canvas.raster.reset()
+      j.target.dirty = j.canvas.dirty
+      raise e
+    }
+    if j.work.left <= next && !j.tasks.is_empty() {
+      if stop() {
+        j.target.dirty = j.canvas.dirty
+        return false
+      }
+      next = j.work.left - StepUnits
+    }
+  }
+  j.target.dirty = j.canvas.dirty
   true
 }
 
 ///|
-fn Svg::bounds(
-  svg : Svg,
+const StepUnits : Int64 = 50000
+
+///|
+/// Rows of `width` pixels from `y` on that make one task.
+fn band(y : Int32, bottom : Int32, width : Int32) -> Int32 {
+  bottom.min(y + (65536 / width.max(1)).max(1))
+}
+
+///|
+/// Do `rows` for the rows from `top` to `bottom` in bands. Each row costs `cost` units.
+fn SvgJob::rows(
+  j : SvgJob,
+  top : Int32,
+  bottom : Int32,
+  cost : Int32,
+  rows : (Int32, Int32) -> Unit,
+) -> Unit raise SvgError {
+  if top >= bottom {
+    return
+  }
+  let end = band(top, bottom, cost)
+  if end < bottom {
+    j.push(j => j.rows(end, bottom, cost, rows))
+  }
+  j.spend((end - top) * cost)
+  rows(top, end)
+}
+
+///|
+/// Draw the rows of `s` in bands. Nothing else may use the scratch rows in between.
+fn SvgJob::shape_rows(j : SvgJob, c : Canvas, s : Shape, top : Int32) -> Unit {
+  let end = band(top, s.bottom, c.bitmap.width_px)
+  if end < s.bottom {
+    j.push(j => j.shape_rows(c, s, end))
+  }
+  c.draw_rows(s, top, end)
+}
+
+///|
+/// A canvas for a layer or a tile, with the scratch rows of `c` when they are large enough.
+fn SvgJob::surface(
+  j : SvgJob,
   c : Canvas,
-  n : Node,
-  m : Affine,
-  width : Double,
-  limit : Double,
-  geometry_only~ : Bool = false,
-) -> VectorRect? {
-  if !c.spend(32) {
-    return None
+  width : Int32,
+  height : Int32,
+) -> Canvas raise SvgError {
+  let bytes = width.to_int64() * height.to_int64() * 4
+  if j.layer_bytes + bytes > j.max_layer_bytes {
+    raise Limit(j.pos, "more pixels in layers than one file may use")
   }
-  let a = n.attrs
-  let width = num(a, "stroke-width", fallback=width)
-  let limit = num(a, "stroke-miterlimit", fallback=limit)
-  let mut x = 1.0e10
-  let mut y = 1.0e10
-  let mut r = -1.0e10
-  let mut b = -1.0e10
-  let extend_box = fn(p : Point) {
-    x = x.min(p.x)
-    r = r.max(p.x)
-    y = y.min(p.y)
-    b = b.max(p.y)
+  j.spend(width * height)
+  let bitmap = Bitmap::new(width, height) catch {
+    _ => raise Limit(j.pos, "a layer larger than an image may be")
   }
-  if n.path is Some(p) {
-    if !c.spend(p.commands.length() * 8) {
-      return None
-    }
-    if geometry_only {
-      return Some(p.transform(m).bounds())
-    }
-    for cmd in p.commands {
-      match cmd {
-        Move(a) | Line(a) => extend_box(m.map(a))
-        Curve(a, b, d) => {
-          extend_box(m.map(a))
-          extend_box(m.map(b))
-          extend_box(m.map(d))
-        }
-        Close => ()
-      }
-    }
-    let pad = 1.0 + width * m.size() * limit.max(2) / 2
-    x -= pad
-    y -= pad
-    r += pad
-    b += pad
-  } else if n.tag == "use" && svg.ids.get(href(a)) is Some(target) {
-    return svg.bounds(
-      c,
-      target,
-      m.multiply(instance_matrix(a, target)).multiply(target.matrix),
-      width,
-      limit,
-      geometry_only~,
-    )
+  j.layer_bytes += bytes
+  let raster = if width <= c.raster.width && height <= c.raster.height {
+    c.raster
   } else {
-    for child in n.children {
-      if child.tag == "defs" || child.tag == "symbol" {
-        continue
-      }
-      let t = m.multiply(child.matrix)
-      let t = if child.nested is Some(dst) {
-        t.multiply(
-          viewport(
-            child.viewport,
-            dst,
-            attr(child.attrs, "preserveAspectRatio"),
-          ),
-        )
-      } else {
-        t
-      }
-      if svg.bounds(c, child, t, width, limit, geometry_only~) is Some(d) {
-        extend_box(pt(d.x, d.y))
-        extend_box(pt(d.x + d.w, d.y + d.h))
-      }
-    }
+    Raster::new(width, height)
   }
-  if r <= x || b <= y {
-    None
-  } else {
-    Some({ x, y, w: r - x, h: b - y, })
+  {
+    ..c,
+    bitmap,
+    raster,
+    dirty: None,
+    masks: [],
+    stack: [],
+    state: { matrix: Affine::identity(), opacity: 1, clip: None, },
   }
 }
 
 ///|
-fn instance_matrix(a : Map[String, String], target : Node) -> Affine {
-  let t = Affine::translate(num(a, "x"), num(a, "y"))
-  if target.tag == "symbol" && target.attrs.contains("viewBox") {
-    let v = target.viewport
-    let d : VectorRect = {
-      x: 0,
-      y: 0,
-      w: num(a, "width", fallback=v.w),
-      h: num(a, "height", fallback=v.h),
-    }
-    t.multiply(viewport(v, d, attr(target.attrs, "preserveAspectRatio")))
-  } else {
-    t
-  }
+fn SvgJob::release(j : SvgJob, c : Canvas) -> Unit {
+  j.layer_bytes -= c.bitmap.bytes.length().to_int64()
 }

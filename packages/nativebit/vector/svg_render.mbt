@@ -1,385 +1,469 @@
 ///|
-fn Svg::url(svg : Svg, s : String) -> Node? {
-  if s.strip_prefix("url(") is Some(t) &&
-    t.strip_suffix(")") is Some(v) &&
-    v.trim(chars=" \"'").strip_prefix("#") is Some(id) {
-    svg.ids.get(id.to_owned())
-  } else {
-    None
-  }
+/// The definitions and named elements around what is being drawn, to find cycles.
+priv enum Chain {
+  End
+  Link(Node, Chain)
 }
 
 ///|
-fn Svg::paint(
-  svg : Svg,
-  canvas : Canvas,
-  text : String,
-  current : @nb.Color,
-  path : Path,
-) -> Paint {
-  guard svg.url(text) is Some(node) else { return Solid(color(text, current)) }
-  let a = node.attrs.copy()
-  let mut children = node.children
-  let mut link = href(a)
-  for _ in 0..<32 {
-    guard link != "" && svg.ids.get(link) is Some(parent) else { break }
-    for k, v in parent.attrs {
-      if !a.contains(k) {
-        a[k] = v
-      }
-    }
-    if children.is_empty() {
-      children = parent.children
-    }
-    link = href(parent.attrs)
-  }
-  if !canvas.spend(128 * children.length()) {
-    return Solid(@nb.Color::transparent())
-  }
-  let stops : Array[Stop] = []
-  let mut last = 0.0
-  for child in children {
-    if child.tag != "stop" {
-      continue
-    }
-    let style = child.attrs
-    last = last.max(unit(num(style, "offset")))
-    let c = color(attr(style, "stop-color"), current)
-    let alpha = unit(num(style, "stop-opacity", fallback=1))
-    stops.push({
-      offset: last,
-      color: @nb.Color::rgba(
-        c.r(),
-        c.g(),
-        c.b(),
-        byte(c.a().to_double() * alpha).to_int(),
-      ),
-    })
-  }
-  let spread : Spread = match attr(a, "spreadMethod") {
-    "repeat" => Repeat
-    "reflect" => Reflect
-    _ => Pad
-  }
-  let user = attr(a, "gradientUnits") == "userSpaceOnUse"
-  let v = if user {
-    svg.view_box
-  } else {
-    VectorRect::{ x: 0, y: 0, w: 1, h: 1, }
-  }
-  let x = (key, k) => value(attr(a, key), k, extent=v.w)
-  let y = (key, k) => value(attr(a, key), k, extent=v.h)
-  let paint : Paint = if node.tag == "radialGradient" {
-    let center = pt(x("cx", v.w / 2), y("cy", v.h / 2))
-    let r = ((v.w * v.w + v.h * v.h) / 2).sqrt()
-    Radial(
-      center,
-      value(attr(a, "r"), r / 2, extent=r),
-      pt(x("fx", center.x), y("fy", center.y)),
-      stops,
-      spread,
-    )
-  } else {
-    Linear(
-      pt(x("x1", 0), y("y1", 0)),
-      pt(x("x2", v.w), y("y2", 0)),
-      stops,
-      spread,
-    )
-  }
-  let m = parse_matrix(attr(a, "gradientTransform")) catch {
-    _ => Affine::identity()
-  }
-  if user {
-    Transformed(paint, m)
-  } else {
-    let b = path.bounds()
-    Transformed(
-      paint,
-      Affine::translate(b.x, b.y).multiply(Affine::scale(b.w, b.h)).multiply(m),
-    )
-  }
-}
-
-///|
-fn stroke_style(a : Map[String, String]) -> StrokeStyle {
-  let cap : Cap = match attr(a, "stroke-linecap") {
-    "round" => Round
-    "square" => Square
-    _ => Butt
-  }
-  let join : Join = match attr(a, "stroke-linejoin") {
-    "round" => Round
-    "bevel" => Bevel
-    _ => Miter
-  }
-  let dash = numbers(attr(a, "stroke-dasharray")) catch { _ => [] }
-  StrokeStyle::new(
-    num(a, "stroke-width", fallback=1),
-    cap~,
-    join~,
-    dash~,
-    dash_offset=num(a, "stroke-dashoffset"),
-    miter_limit=num(a, "stroke-miterlimit", fallback=4),
-  )
-}
-
-///|
-fn rule_of(v : String) -> FillRule {
-  if v == "evenodd" {
-    EvenOdd
-  } else {
-    NonZero
-  }
-}
-
-///|
-fn Svg::clip(
-  svg : Svg,
-  n : Node,
-  c : Canvas,
-  mask : FixedArray[Byte],
-  m : Affine,
-  inherited : String,
-) -> Unit {
-  if !c.spend(128) {
-    return
-  }
-  let t = m.multiply(n.matrix)
-  let rule = attr(n.attrs, "clip-rule", fallback=inherited)
-  if n.path is Some(p) {
-    if !c.spend(16 * p.commands.length() + c.bitmap.height_px) {
-      return
-    }
-    c.raster(
-      c.flat(p.transform(t)),
-      rule_of(rule),
-      (_, _) => pixel(@nb.Color::transparent()),
-      Some(mask),
-    )
-  }
-  if n.tag == "use" && svg.ids.get(href(n.attrs)) is Some(target) {
-    svg.clip(
-      target,
-      c,
-      mask,
-      t.multiply(instance_matrix(n.attrs, target)),
-      rule,
-    )
-  }
-  for child in n.children {
-    svg.clip(child, c, mask, t, rule)
-  }
-}
-
-///|
-fn Svg::draw(
-  svg : Svg,
-  c : Canvas,
-  n : Node,
-  parent : Map[String, String],
-  current : @nb.Color,
-  instance : Bool,
-) -> Unit {
-  if !c.spend(128 + c.bitmap.height_px) {
-    return
-  }
-  let a = n.attrs
-  if attr(a, "display") == "none" || (n.tag == "symbol" && !instance) {
-    return
-  }
-  let style = parent.copy()
-  for k, v in a {
-    match k {
-      "fill"
-      | "visibility"
-      | "stroke"
-      | "fill-rule"
-      | "stroke-width"
-      | "stroke-linecap"
-      | "stroke-linejoin"
-      | "stroke-miterlimit"
-      | "stroke-dasharray"
-      | "stroke-dashoffset"
-      | "fill-opacity"
-      | "stroke-opacity" => if v != "inherit" { style[k] = v }
-      _ => ()
-    }
-  }
-  if n.path is Some(_) && attr(style, "visibility") is ("hidden" | "collapse") {
-    return
-  }
-  let ink = if a.get("color") is Some(v) { color(v, current) } else { current }
-  c.save()
-  c.transform(n.matrix)
-  if n.nested is Some(dst) {
-    if dst.w <= 0 || dst.h <= 0 {
-      c.restore()
-      return
-    }
-    let box = Path::new()
-    box.rect(dst)
-    if !c.spend(c.bitmap.width_px * c.bitmap.height_px) {
-      c.restore()
-      return
-    }
-    c.clip_path(box)
-    c.transform(viewport(n.viewport, dst, attr(a, "preserveAspectRatio")))
-  }
-  let alpha = c.state.opacity * unit(num(a, "opacity", fallback=1))
-  let parent_canvas = c
-  // Overlapping children and fill/stroke must share one opacity operation.
-  let isolated = alpha < 1 &&
-    (n.path is None || a.contains("stroke") || parent.contains("stroke"))
-  let mut ox = 0
-  let mut oy = 0
-  let c = if isolated {
-    guard svg.bounds(
-        c,
-        n,
-        c.state.matrix,
-        num(style, "stroke-width", fallback=1),
-        num(style, "stroke-miterlimit", fallback=4),
-      )
-      is Some(d) else {
-      c.restore()
-      return
-    }
-    ox = d.x.floor().to_int().max(0)
-    oy = d.y.floor().to_int().max(0)
-    let w = (d.x + d.w).ceil().to_int().min(c.bitmap.width_px) - ox
-    let h = (d.y + d.h).ceil().to_int().min(c.bitmap.height_px) - oy
-    if w <= 0 || h <= 0 || !c.spend(w * h) {
-      c.restore()
-      return
-    }
-    let matrix = Affine::translate(-ox.to_double(), -oy.to_double()).multiply(
-      c.state.matrix,
-    )
-    Canvas::{
-      ..c,
-      bitmap: try! Bitmap::new(w, h),
-      lo: FixedArray::make(h, w),
-      hi: FixedArray::make(h, 0),
-      dirty: None,
-      masks: [],
-      stack: [],
-      state: { matrix, opacity: 1, clip: None, },
-    }
-  } else {
-    c
-  }
-  let alpha = if isolated { 1.0 } else { alpha }
-  c.set_opacity(alpha)
-  if svg.url(attr(a, "clip-path")) is Some(node) {
-    let size = c.bitmap.width_px * c.bitmap.height_px
-    if !c.spend(size) {
-      parent_canvas.restore()
-      return
-    }
-    let mask = c.take_mask()
-    let t = if attr(node.attrs, "clipPathUnits") == "objectBoundingBox" {
-      let box = if n.path is Some(p) {
-        p.bounds()
-      } else {
-        svg
-        .bounds(c, n, Affine::identity(), 0, 0, geometry_only=true)
-        .unwrap_or(svg.view_box)
-      }
-      Affine::translate(box.x, box.y).multiply(Affine::scale(box.w, box.h))
-    } else {
-      Affine::identity()
-    }
-    svg.clip(node, c, mask, t, "nonzero")
-    c.state = { ..c.state, clip: Some(mask), }
-  }
-  if n.path is Some(path) {
-    let fill = attr(style, "fill", fallback="black")
-    if fill != "none" {
-      c.set_opacity(alpha * num(style, "fill-opacity", fallback=1))
-      c.fill(
-        path,
-        svg.paint(c, fill, ink, path),
-        rule=rule_of(attr(style, "fill-rule")),
-      )
-    }
-    let stroke = attr(style, "stroke", fallback="none")
-    if stroke != "none" {
-      c.set_opacity(alpha * num(style, "stroke-opacity", fallback=1))
-      c.stroke_svg(path, svg.paint(c, stroke, ink, path), style)
-    }
-  } else if n.tag == "use" {
-    if svg.ids.get(href(a)) is Some(target) {
-      c.transform(instance_matrix(a, target))
-      svg.draw(c, target, style, ink, true)
-    }
-  } else if n.tag == "g" || n.tag == "svg" || n.tag == "symbol" {
-    for child in n.children {
-      svg.draw(c, child, style, ink, false)
-    }
-  }
-  if isolated {
-    if c.dirty is Some(d) {
-      let dst = parent_canvas.bitmap
-      let opacity = parent_canvas.state.opacity *
-        unit(num(a, "opacity", fallback=1))
-      for y in d.y.to_int()..<(d.y + d.h).to_int() {
-        for x in d.x.to_int()..<(d.x + d.w).to_int() {
-          let i = (y + oy) * dst.width_px + x + ox
-          let k = match parent_canvas.state.clip {
-            None => opacity
-            Some(mask) => opacity * mask[i].to_int().to_double() / 255
-          }
-          if c.bitmap.bytes[(y * c.bitmap.width_px + x) * 4 + 3] != 0 && k > 0 {
-            dst.blend(i * 4, c.bitmap.read(x, y, false), k)
-          }
+fn Chain::has(c : Chain, n : Node) -> Bool {
+  for rest = c {
+    match rest {
+      End => break false
+      Link(k, next) =>
+        if physical_equal(k, n) {
+          break true
+        } else {
+          continue next
         }
-      }
-      if opacity > 0 {
-        parent_canvas.mark(
-          ox + d.x.to_int(),
-          oy + d.y.to_int(),
-          ox + (d.x + d.w).to_int(),
-          oy + (d.y + d.h).to_int(),
-        )
-      }
     }
   }
-  parent_canvas.restore()
 }
 
 ///|
+/// Where and how to draw.
+priv struct View {
+  canvas : Canvas
+  /// The pixel of the whole picture at the top left of `canvas`.
+  origin : Point
+  /// User space to pixels of `canvas`.
+  matrix : Affine
+  clip : Mask?
+  style : Style
+  chain : Chain
+  context : Context?
+  /// The size that a `use` gives to an `svg` it refers to.
+  size : (Double?, Double?)
+}
+
+///|
+/// The paint that `context-fill` and `context-stroke` stand for.
+priv struct Context {
+  fill : Ink
+  stroke : Ink
+  color : @nb.Color
+  bounds : VectorRect?
+  /// Its user space to pixels of the whole picture.
+  matrix : Affine
+  outer : Context?
+}
+
+///|
+/// Draw into `dst` until done. On `Limit` a part of the picture is on the canvas.
 pub fn Svg::render(
   svg : Svg,
   c : Canvas,
   dst : VectorRect,
   current_color : @nb.Color,
-) -> Bool {
-  if dst.w <= 0 || dst.h <= 0 || svg.view_box.w <= 0 || svg.view_box.h <= 0 {
-    return true
-  }
-  let work : Work = { left: 24000000, }
-  let original = c
-  let c = { ..c, work: Some(work), }
-  c.save()
-  let aspect = attr(svg.root.attrs, "preserveAspectRatio")
-  if aspect.contains("slice") {
-    let p = Path::new()
-    p.rect(dst)
-    c.clip_path(p)
-  }
-  c.transform(viewport(svg.view_box, dst, aspect))
-  svg.draw(c, svg.root, Map([]), current_color, false)
-  c.restore()
-  original.dirty = c.dirty
-  work.left >= 0
+) -> Unit raise SvgError {
+  ignore(svg.start(c, dst, current_color).step(() => false))
 }
 
 ///|
-fn color(s : String, current : @nb.Color) -> @nb.Color {
-  if s.trim().to_lower() == "currentcolor" {
-    current
-  } else {
-    @nb.parse_color(s).unwrap_or(@nb.Color::rgb(0, 0, 0))
+/// Begin to draw into `dst`. Nothing is drawn before the first step, and nothing else may draw
+/// on `c` before the last one.
+pub fn Svg::start(
+  svg : Svg,
+  c : Canvas,
+  dst : VectorRect,
+  current_color : @nb.Color,
+) -> SvgJob {
+  let work : Work = { left: svg.work, }
+  let canvas = { ..c, work: Some(work), }
+  let output = c.bitmap.bytes.length().to_int64()
+  let j : SvgJob = {
+    svg,
+    canvas,
+    target: c,
+    work,
+    tasks: [],
+    color: current_color,
+    tiles: [],
+    pos: 0,
+    layer_bytes: 0,
+    max_layer_bytes: (output * 4).max(67108864),
   }
+  if dst.w > 0 && dst.h > 0 {
+    let v : View = {
+      canvas,
+      origin: pt(0, 0),
+      matrix: c.state.matrix,
+      clip: c.state.clip,
+      style: Style::new(current_color),
+      chain: Link(svg.root, End),
+      context: None,
+      size: (None, None),
+    }
+    j.push(j => j.document(svg, v, dst, c.state.opacity))
+  }
+  j
+}
+
+///|
+fn SvgJob::document(
+  j : SvgJob,
+  svg : Svg,
+  v : View,
+  dst : VectorRect,
+  opacity : Double,
+) -> Unit raise SvgError {
+  let root = svg.root
+  if !root.shown {
+    return
+  }
+  let aspect = attr(root.attrs, "preserveAspectRatio")
+  let clip = if aspect.contains("slice") { Some(dst) } else { None }
+  j.clipped(v, clip, (j, v) => {
+    let matrix = if root.attrs.contains("transform") {
+      // Seen from outside the root is a box of a page: its transform applies between its size and
+      // its view box, about the middle.
+      let size : VectorRect = { x: 0, y: 0, w: svg.width, h: svg.height, }
+      let turn = root.transform("transform", view=size, origin="50% 50%")
+      v.matrix
+      .multiply(viewport(size, dst, aspect))
+      .multiply(turn)
+      .multiply(viewport(svg.view_box, size, aspect))
+    } else {
+      v.matrix.multiply(viewport(svg.view_box, dst, aspect))
+    }
+    let v = { ..v, matrix, style: v.style.with_props(root.props), }
+    if root.effects || opacity != 1 {
+      j.effects(root, v, opacity)
+    } else {
+      j.each(root.children, 0, v)
+    }
+  })
+}
+
+///|
+fn SvgJob::each(
+  j : SvgJob,
+  nodes : Array[Node],
+  from : Int32,
+  v : View,
+) -> Unit raise SvgError {
+  let mut i = from
+  while i < nodes.length() && !nodes[i].shown {
+    i += 1
+  }
+  if i < nodes.length() {
+    let n = nodes[i]
+    if i + 1 < nodes.length() {
+      j.push(j => j.each(nodes, i + 1, v))
+    }
+    if n.tag != "symbol" {
+      j.draw(n, v)
+    }
+  }
+}
+
+///|
+fn SvgJob::draw(j : SvgJob, n : Node, v : View) -> Unit raise SvgError {
+  if !n.shown {
+    return
+  }
+  j.pos = n.pos
+  j.spend(128)
+  let v = {
+    ..v,
+    matrix: v.matrix.multiply(n.matrix),
+    style: v.style.with_props(n.props),
+  }
+  if n.effects {
+    j.effects(n, v, 1)
+  } else {
+    j.content(n, v, 1)
+  }
+}
+
+///|
+/// Draw what is in `n` or its shape. `alpha` is for a node that paints only once.
+fn SvgJob::content(
+  j : SvgJob,
+  n : Node,
+  v : View,
+  alpha : Double,
+) -> Unit raise SvgError {
+  if n.path is Some(p) {
+    j.shape(n, p, v, alpha)
+    return
+  }
+  match n.tag {
+    "image" => j.image(n, v, alpha)
+    "g" | "a" | "switch" | "symbol" => {
+      let chain = if n.attrs.contains("id") {
+        Link(n, v.chain)
+      } else {
+        v.chain
+      }
+      j.each(n.children, 0, { ..v, chain, })
+    }
+    "svg" => {
+      if physical_equal(n, j.svg.root) {
+        j.each(n.children, 0, v)
+        return
+      }
+      guard placement(n, n, v.size) is Some((m, clip)) else { return }
+      j.clipped({ ..v, size: (None, None), }, clip, (j, v) => {
+        j.each(n.children, 0, { ..v, matrix: v.matrix.multiply(m), })
+      })
+    }
+    "use" => {
+      guard j.svg.target(n, v.chain) is Some(target) else { return }
+      let context : Context = {
+        fill: v.style.fill,
+        stroke: v.style.stroke,
+        color: v.style.color,
+        bounds: j.object_box(n),
+        matrix: v.matrix_in_picture(),
+        outer: v.context,
+      }
+      let v = { ..v, chain: Link(target, v.chain), context: Some(context), }
+      if target.tag == "symbol" {
+        guard placement(target, n, (None, None)) is Some((m, clip)) else {
+          return
+        }
+        j.clipped(v, clip, (j, v) => {
+          j.draw(target, { ..v, matrix: v.matrix.multiply(m), })
+        })
+      } else {
+        let matrix = v.matrix.multiply(
+          Affine::translate(n.num("x"), n.num("y")),
+        )
+        let size = (n.length("width"), n.length("height"))
+        j.draw(target, { ..v, matrix, size, })
+      }
+    }
+    _ => ()
+  }
+}
+
+///|
+fn View::matrix_in_picture(v : View) -> Affine {
+  Affine::translate(v.origin.x, v.origin.y).multiply(v.matrix)
+}
+
+///|
+/// The element a `use` shows, unless that would show the `use` again.
+fn Svg::target(svg : Svg, n : Node, chain : Chain) -> Node? {
+  guard link(attr(n.attrs, "href")) is Some(id) &&
+    svg.ids.get(id) is Some(target) else {
+    return None
+  }
+  if physical_equal(target, n) || chain.has(target) {
+    None
+  } else {
+    Some(target)
+  }
+}
+
+///|
+fn link(href : String) -> String? {
+  href.trim().strip_prefix("#").map(id => id.to_owned())
+}
+
+///|
+/// The space inside an `svg` or `symbol` that is placed by the size attributes of `by`, and the
+/// rectangle it is clipped to outside of that space.
+fn placement(
+  n : Node,
+  by : Node,
+  size : (Double?, Double?),
+) -> (Affine, VectorRect?)? {
+  let get = key => {
+    match by.length(key) {
+      None => n.length(key)
+      v => v
+    }
+  }
+  let own_w = get("width")
+  let own_h = get("height")
+  let moved = n.tag == "symbol"
+  let d : VectorRect = {
+    x: by.num("x") + (if moved { n.num("x") } else { 0 }),
+    y: by.num("y") + (if moved { n.num("y") } else { 0 }),
+    w: size.0.unwrap_or(own_w.unwrap_or(by.view.w)),
+    h: size.1.unwrap_or(own_h.unwrap_or(by.view.h)),
+  }
+  if d.w <= 0 || d.h <= 0 {
+    return None
+  }
+  let m = match box_of(n.attrs) {
+    Some(b) => viewport(b, d, attr(n.attrs, "preserveAspectRatio"))
+    None => Affine::translate(d.x, d.y)
+  }
+  let sized = moved ||
+    size is ((Some(_), _) | (_, Some(_))) ||
+    (own_w is Some(_) && own_h is Some(_))
+  let open = attr(n.attrs, "overflow") is ("visible" | "auto")
+  Some((m, if sized && !open { Some(d) } else { None }))
+}
+
+///|
+/// Run `draw` with its output clipped to a rectangle in user space.
+fn SvgJob::clipped(
+  j : SvgJob,
+  v : View,
+  rect : VectorRect?,
+  draw : (SvgJob, View) -> Unit raise SvgError,
+) -> Unit raise SvgError {
+  guard rect is Some(r) else {
+    draw(j, v)
+    return
+  }
+  let c = v.canvas
+  let m = v.matrix
+  if (m.b == 0 && m.c == 0) || (m.a == 0 && m.d == 0) {
+    let d = m.map_box(r)
+    if d.x <= 0 &&
+      d.y <= 0 &&
+      d.x + d.w >= c.bitmap.width_px.to_double() &&
+      d.y + d.h >= c.bitmap.height_px.to_double() {
+      draw(j, v)
+      return
+    }
+  }
+  let p = Path::new()
+  p.rect(r)
+  let mask = j.mask_for(c)
+  j.run([
+    j => j.clip_shape(c, p, NonZero, m, v.clip, mask),
+    j => draw(j, { ..v, clip: Some(mask), }),
+    _ => c.masks.push(mask),
+  ])
+}
+
+///|
+fn SvgJob::mask_for(j : SvgJob, c : Canvas) -> Mask raise SvgError {
+  j.spend(c.bitmap.width_px * c.bitmap.height_px / 8)
+  c.take_mask()
+}
+
+///|
+/// Add a shape to `mask`, inside of `clip`.
+fn SvgJob::clip_shape(
+  j : SvgJob,
+  c : Canvas,
+  p : Path,
+  rule : FillRule,
+  matrix : Affine,
+  clip : Mask?,
+  mask : Mask,
+) -> Unit {
+  c.state = { matrix, opacity: 1, clip, }
+  for contour in c.flat(p) {
+    c.add_edges(contour.points)
+  }
+  let s = c.shape(
+    rule,
+    (_, _) => pixel(@nb.Color::transparent()),
+    mask=Some(mask),
+  )
+  j.shape_rows(c, s, s.top)
+}
+
+///|
+fn SvgJob::shape(
+  j : SvgJob,
+  n : Node,
+  p : Path,
+  v : View,
+  alpha : Double,
+) -> Unit raise SvgError {
+  let s = v.style
+  if !s.visible {
+    return
+  }
+  let part = (k : Int32) => {
+    (j : SvgJob) => {
+      match k {
+        0 =>
+          j.with_paint(s.fill, v, () => j.object_box(n), (j, paint) => {
+            j.fill(v, p, paint, s.fill_rule, alpha * s.fill_opacity)
+          })
+        1 =>
+          j.with_paint(s.stroke, v, () => j.object_box(n), (j, paint) => {
+            j.stroke(n, v, p, paint, alpha * s.stroke_opacity)
+          })
+        _ => j.markers(n, p, v)
+      }
+    }
+  }
+  let marked = s.marker_start != "" || s.marker_mid != "" || s.marker_end != ""
+  if marked {
+    j.run([part(s.order.0), part(s.order.1), part(s.order.2)])
+  } else if s.stroke is NoInk {
+    part(0)(j)
+  } else if s.fill is NoInk {
+    part(1)(j)
+  } else if s.order is ((1, _, _) | (2, 1, _)) {
+    j.run([part(1), part(0)])
+  } else {
+    j.run([part(0), part(1)])
+  }
+}
+
+///|
+fn SvgJob::fill(
+  j : SvgJob,
+  v : View,
+  p : Path,
+  paint : Paint,
+  rule : FillRule,
+  opacity : Double,
+) -> Unit {
+  let c = v.canvas
+  c.state = { matrix: v.matrix, opacity, clip: v.clip, }
+  if c.opaque_rect(p, paint) {
+    return
+  }
+  for contour in c.flat(p) {
+    c.add_edges(contour.points)
+  }
+  let s = c.shape(rule, shader(paint, v.matrix), paint~)
+  j.shape_rows(c, s, s.top)
+}
+
+///|
+fn SvgJob::stroke(
+  j : SvgJob,
+  n : Node,
+  v : View,
+  p : Path,
+  paint : Paint,
+  opacity : Double,
+) -> Unit {
+  let c = v.canvas
+  let line = match n.length("pathLength") {
+    Some(0) => { ..v.style.line, dash: [], }
+    Some(whole) if whole > 0 && !v.style.line.dash.is_empty() => {
+      let k = p.length(tolerance=0.01) / whole
+      let line = v.style.line
+      {
+        ..line,
+        dash: line.dash.map(d => d * k),
+        dash_offset: line.dash_offset * k,
+      }
+    }
+    _ => v.style.line
+  }
+  if line.width <= 0 {
+    return
+  }
+  let s = if n.attrs.get("vector-effect") is Some("non-scaling-stroke") {
+    // The width counts in the space around the picture: move the path there instead.
+    let host = Affine::translate(-v.origin.x, -v.origin.y).multiply(
+      j.target.state.matrix,
+    )
+    guard host.invert() is Some(inv) else { return }
+    let m = inv.multiply(v.matrix)
+    c.state = { matrix: host, opacity, clip: v.clip, }
+    c.add_stroke(p.transform(m), line)
+    let paint = Transformed(paint, m)
+    c.shape(NonZero, shader(paint, host), paint~)
+  } else {
+    c.state = { matrix: v.matrix, opacity, clip: v.clip, }
+    c.stroke_shape(p, paint, line)
+  }
+  j.shape_rows(c, s, s.top)
 }

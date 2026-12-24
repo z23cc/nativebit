@@ -1,13 +1,52 @@
 ///|
+/// An element with everything that can be worked out before it is drawn.
+///
+/// There is no link to the parent: with counted references it would never be freed. A definition
+/// is drawn far from its place in the tree, so it carries the properties it inherits (`outer`).
 priv struct Node {
+  name : String
+  /// The local name in the SVG namespace, or "" for a foreign element.
   tag : String
-  viewport : VectorRect
-  nested : VectorRect?
   attrs : Map[String, String]
   children : Array[Node]
-  matrix : Affine
-  path : Path?
   pos : Int32
+  /// What its percentages refer to.
+  mut view : VectorRect
+  mut font : Double
+  mut props : Array[Prop]
+  mut outer : Array[Prop]
+  mut matrix : Affine
+  mut shown : Bool
+  mut effects : Bool
+  mut path : Path?
+  mut bounds : VectorRect?
+  mut picture : Picture?
+}
+
+///|
+fn Node::new(
+  name : String,
+  tag : String,
+  attrs : Map[String, String],
+  pos : Int32,
+) -> Node {
+  {
+    name,
+    tag,
+    attrs,
+    children: [],
+    pos,
+    view: { x: 0, y: 0, w: 0, h: 0, },
+    font: 16,
+    props: [],
+    outer: [],
+    matrix: Affine::identity(),
+    shown: true,
+    effects: false,
+    path: None,
+    bounds: None,
+    picture: None,
+  }
 }
 
 ///|
@@ -15,9 +54,14 @@ pub struct Svg {
   width : Double
   height : Double
   view_box : VectorRect
+  /// Elements and properties of the file that are left out or drawn without their effect.
   unsupported : Array[String]
+  /// The pixel images in the file. They are left out until they are decoded.
+  pictures : Array[SvgPicture]
   priv root : Node
   priv ids : Map[String, Node]
+  /// Work that is left for drawing.
+  priv work : Int64
 }
 
 ///|
@@ -30,75 +74,94 @@ fn attr(
 }
 
 ///|
-fn value(s : String, default_value : Double, extent~ : Double = 1) -> Double {
-  let t = scan(s)
-  let v = t.num() catch { _ => return default_value }
-  if t.take(37) {
-    v * extent / 100
-  } else {
-    v
+/// A length that is there and can be read.
+fn Node::length(n : Node, key : String, view~ : VectorRect = n.view) -> Double? {
+  guard n.attrs.get(key) is Some(s) else { return None }
+  let extent = match key {
+    "x"
+    | "x1"
+    | "x2"
+    | "cx"
+    | "dx"
+    | "fx"
+    | "rx"
+    | "refX"
+    | "width"
+    | "markerWidth" => view.w
+    "y"
+    | "y1"
+    | "y2"
+    | "cy"
+    | "dy"
+    | "fy"
+    | "ry"
+    | "refY"
+    | "height"
+    | "markerHeight" => view.h
+    _ => diagonal(view)
   }
+  measure(s, extent, n.font)
 }
 
 ///|
-fn num(a : Map[String, String], key : String, fallback~ : Double = 0) -> Double {
-  value(attr(a, key), fallback)
+fn Node::num(n : Node, key : String, fallback~ : Double = 0) -> Double {
+  n.length(key).unwrap_or(fallback)
 }
 
 ///|
-fn shape(
-  tag : String,
-  a : Map[String, String],
-  pos : Int32,
-) -> Path? raise SvgError {
+fn Node::shape(n : Node) -> Path? {
   let p = Path::new()
-  match tag {
-    "path" => return Some(path_data(scan(attr(a, "d"), base=pos)))
+  match n.tag {
+    "path" => return Some(path_data(scan(attr(n.attrs, "d"))))
     "rect" => {
-      let r : VectorRect = {
-        x: num(a, "x"),
-        y: num(a, "y"),
-        w: num(a, "width"),
-        h: num(a, "height"),
-      }
-      let rx = num(a, "rx", fallback=num(a, "ry")).min(r.w / 2)
-      let ry = num(a, "ry", fallback=num(a, "rx")).min(r.h / 2)
-      if r.w <= 0 || r.h <= 0 {
+      let w = n.num("width")
+      let h = n.num("height")
+      if w <= 0 || h <= 0 {
         return None
       }
-      if rx > 0 && ry > 0 {
-        let q = Path::new()
-        q.round_rect({ x: 0, y: 0, w: r.w / rx, h: r.h / ry, }, 1, 1, 1, 1)
-        return Some(
-          q.transform(
-            Affine::translate(r.x, r.y).multiply(Affine::scale(rx, ry)),
-          ),
-        )
+      let x = n.num("x")
+      let y = n.num("y")
+      let (rx, ry) = n.radii()
+      let rx = rx.min(w / 2)
+      let ry = ry.min(h / 2)
+      if rx <= 0 || ry <= 0 {
+        p.rect({ x, y, w, h, })
       } else {
-        p.rect(r)
+        p.round_rect({ x: 0, y: 0, w: w / rx, h: h / ry, }, 1, 1, 1, 1)
+        return Some(
+          p.transform(Affine::translate(x, y).multiply(Affine::scale(rx, ry))),
+        )
       }
     }
-    "circle" => p.circle(num(a, "cx"), num(a, "cy"), num(a, "r"))
-    "ellipse" =>
-      p.ellipse(num(a, "cx"), num(a, "cy"), num(a, "rx"), num(a, "ry"))
+    "circle" | "ellipse" => {
+      let (rx, ry) = if n.tag == "circle" {
+        (n.num("r"), n.num("r"))
+      } else {
+        n.radii()
+      }
+      if rx <= 0 || ry <= 0 {
+        return None
+      }
+      p.ellipse(n.num("cx"), n.num("cy"), rx, ry)
+    }
     "line" => {
-      p.move_to(num(a, "x1"), num(a, "y1"))
-      p.line_to(num(a, "x2"), num(a, "y2"))
+      p.move_to(n.num("x1"), n.num("y1"))
+      p.line_to(n.num("x2"), n.num("y2"))
     }
     "polyline" | "polygon" => {
-      let t = scan(attr(a, "points"), base=pos)
-      t.space()
-      while t.peek() >= 0 {
-        let x = t.num()
-        let y = t.num()
+      let t = scan(attr(n.attrs, "points"))
+      // A point that cannot be read ends the list.
+      while (Some(t.pair(pt(0, 0))) catch { _ => None }) is Some(a) {
         if p.commands.is_empty() {
-          p.move_to(x, y)
+          p.move_to(a.x, a.y)
         } else {
-          p.line_to(x, y)
+          p.line_to(a.x, a.y)
         }
-        t.space()
       }
-      if tag == "polygon" {
+      if p.commands.length() < 2 {
+        return None
+      }
+      if n.tag == "polygon" {
         p.close()
       }
     }
@@ -108,280 +171,349 @@ fn shape(
 }
 
 ///|
+fn Node::radii(n : Node) -> (Double, Double) {
+  let get = key => {
+    match n.length(key) {
+      Some(v) if v >= 0 => Some(v)
+      _ => None
+    }
+  }
+  match (get("rx"), get("ry")) {
+    (Some(a), Some(b)) => (a, b)
+    (Some(a), None) | (None, Some(a)) => (a, a)
+    _ => (0, 0)
+  }
+}
+
+///|
 fn Scanner::until(t : Scanner, end : String) -> Unit raise SvgError {
   guard t.s[t.i:].find(end[:]) is Some(k) else { raise Invalid(t.i) }
   t.i += k + end.length()
 }
 
 ///|
-fn box_of(a : Map[String, String]) -> VectorRect? raise SvgError {
+/// The view box of an element. One without an area counts as absent.
+fn box_of(a : Map[String, String]) -> VectorRect? {
   guard a.get("viewBox") is Some(s) else { return None }
-  guard numbers(s) is [x, y, w, h] && w > 0 && h > 0 else { raise Invalid(0) }
-  Some({ x, y, w, h, })
+  match numbers(s) {
+    [x, y, w, h] if w > 0 && h > 0 => Some({ x, y, w, h, })
+    _ => None
+  }
 }
 
 ///|
+const SourceLimit = 4194304
+
+///|
+/// Units of work for one file, from its first character to its last pixel. A unit is a pixel, a
+/// filter sample or about that much, near 10 ns.
+const WorkUnits : Int64 = 134217728
+
+///|
+/// Read a document. Scripts are not run and nothing outside the text is loaded.
 pub fn parse_svg(s : String) -> Svg raise SvgError {
-  if s.length() > 4194304 {
-    raise Limit(0)
+  parse_within(s, { left: WorkUnits, }, 0)
+}
+
+///|
+fn parse_within(s : String, work : Work, depth : Int32) -> Svg raise SvgError {
+  if s.length() > SourceLimit {
+    raise Limit(0, "more than \{SourceLimit} characters")
   }
-  let t = scan(s)
-  ignore(t.take(65279))
-  let ids : Map[String, Node] = Map([])
-  let stack : Array[Node] = []
-  let unsupported : Array[String] = []
-  let mut root : Node? = None
-  let mut count = 0
-  while t.peek() >= 0 {
-    t.space()
-    if t.peek() < 0 {
-      break
-    }
-    if !t.take(60) {
-      if stack.is_empty() {
-        raise Invalid(t.i)
-      }
-      t.i += 1
-      continue
-    }
-    if t.take(63) {
-      t.until("?>")
-      continue
-    }
-    if t.take(33) {
-      if t.take(45) && t.take(45) {
-        t.until("-->")
-      } else {
-        let mut depth = 0
-        while true {
-          let k = t.peek()
-          if k < 0 {
-            raise Invalid(t.i)
-          }
-          t.i += 1
-          if k == 34 || k == 39 {
-            while !t.take(k) {
-              if t.peek() < 0 {
-                raise Invalid(t.i)
-              }
-              t.i += 1
-            }
-          } else if k == 91 {
-            depth += 1
-          } else if k == 93 {
-            depth -= 1
-          } else if k == 62 && depth == 0 {
-            break
-          }
-        }
-      }
-      continue
-    }
-    if t.take(47) {
-      let tag = t.name()
-      t.space()
-      guard stack.pop() is Some(n) && n.tag == tag && t.take(62) else {
-        raise Invalid(t.i)
-      }
-      continue
-    }
-    count += 1
-    if stack.length() >= 64 || count > 32768 {
-      raise Limit(t.i)
-    }
-    let pos = t.i
-    let tag = t.name()
-    let a : Map[String, String] = Map([])
-    let mut base = pos
-    t.space()
-    while t.peek() != 47 && t.peek() != 62 {
-      let key = t.name()
-      t.space()
-      if !t.take(61) {
-        raise Invalid(t.i)
-      }
-      t.space()
-      let q = t.peek()
-      if q != 34 && q != 39 {
-        raise Invalid(t.i)
-      }
-      t.i += 1
-      let start = t.i
-      if key == "d" || key == "points" {
-        base = start
-      }
-      while t.peek() >= 0 && t.peek() != q {
-        t.i += 1
-      }
-      if t.peek() < 0 || a.contains(key) {
-        raise Invalid(t.i)
-      }
-      a[key] = t.slice(start)
-      t.i += 1
-      if t.peek() > 32 && t.peek() != 47 && t.peek() != 62 {
-        raise Invalid(t.i)
-      }
-      t.space()
-    }
-    let empty = t.take(47)
-    if !t.take(62) {
-      raise Invalid(t.i)
-    }
-    for item in attr(a, "style").split(";") {
-      if item.split_once(":") is Some((key, v)) {
-        a[key.trim().to_owned()] = v.trim().to_owned()
-      }
-    }
-    for prop in ["filter", "mask", "mix-blend-mode"] {
-      if a.contains(prop) && !unsupported.contains(prop) {
-        unsupported.push(prop)
-      }
-    }
-    let parent = if stack.last() is Some(n) {
-      n.viewport
-    } else {
-      VectorRect::{ x: 0, y: 0, w: 300, h: 150, }
-    }
-    if tag is ("svg" | "rect" | "ellipse" | "circle" | "line" | "use") {
-      for
-        key in [
-          "x", "y", "cx", "cy", "rx", "ry", "x1", "x2", "y1", "y2", "r", "width",
-          "height",
-        ] {
-        if a.get(key) is Some(v) && v.strip_suffix("%") is Some(_) {
-          let extent = match key {
-            "r" => ((parent.w * parent.w + parent.h * parent.h) / 2).sqrt()
-            "y" | "cy" | "ry" | "y1" | "y2" | "height" => parent.h
-            _ => parent.w
-          }
-          a[key] = value(v, 0, extent~).to_string()
-        }
-      }
-    }
-    let nested = if tag == "svg" && !stack.is_empty() {
-      Some(VectorRect::{
-        x: num(a, "x"),
-        y: num(a, "y"),
-        w: num(a, "width", fallback=parent.w),
-        h: num(a, "height", fallback=parent.h),
-      })
-    } else {
-      None
-    }
-    let viewport = if tag == "svg" || tag == "symbol" {
-      box_of(a).unwrap_or({
-        x: 0,
-        y: 0,
-        w: num(a, "width", fallback=parent.w),
-        h: num(a, "height", fallback=parent.h),
-      })
-    } else if tag == "clipPath" &&
-      attr(a, "clipPathUnits") == "objectBoundingBox" {
-      VectorRect::{ x: 0, y: 0, w: 1, h: 1, }
-    } else {
-      parent
-    }
-    let path = shape(tag, a, base)
-    if path is None {
-      match tag {
-        "svg"
-        | "g"
-        | "defs"
-        | "symbol"
-        | "use"
-        | "clipPath"
-        | "linearGradient"
-        | "radialGradient"
-        | "stop"
-        | "rect" => ()
-        _ => if !unsupported.contains(tag) { unsupported.push(tag) }
-      }
-    }
-    if tag == "symbol" || tag == "svg" {
-      ignore(box_of(a))
-    }
-    let node : Node = {
-      tag,
-      viewport,
-      nested,
-      attrs: a,
-      children: [],
-      matrix: parse_matrix(attr(a, "transform")),
-      path,
-      pos,
-    }
-    if a.get("id") is Some(id) {
-      ids[id] = node
-    }
-    if stack.last() is Some(parent) {
-      parent.children.push(node)
-    } else if root is None && tag == "svg" {
-      root = Some(node)
-    } else {
-      raise Invalid(pos)
-    }
-    if !empty {
-      stack.push(node)
-    }
+  if !work.spend(s.length()) {
+    raise Limit(0, WorkLimit)
   }
-  guard root is Some(node) && stack.is_empty() else { raise Invalid(t.i) }
-  let a = node.attrs
+  let (root, sheet) = read_xml(s, work)
+  let b : Builder = {
+    rules: style_rules(sheet),
+    ids: Map([]),
+    path: [],
+    work,
+    unsupported: [],
+    pictures: [],
+    depth,
+  }
+  let a = root.attrs
   let vb = box_of(a)
-  let fallback = vb.unwrap_or({ x: 0, y: 0, w: 300, h: 150, })
-  let width = value(attr(a, "width"), fallback.w, extent=fallback.w)
-  let height = value(attr(a, "height"), fallback.h, extent=fallback.h)
+  // Percentages of the root refer to its view box.
+  root.view = vb.unwrap_or({ x: 0, y: 0, w: 300, h: 150, })
+  let given = key => {
+    match root.length(key) {
+      Some(v) if v > 0 => Some(v)
+      _ => None
+    }
+  }
+  let (width, height) = match (given("width"), given("height"), vb) {
+    (Some(w), Some(h), _) => (w, h)
+    (Some(w), None, Some(v)) => (w, v.h * w / v.w)
+    (None, Some(h), Some(v)) => (v.w * h / v.h, h)
+    (None, None, Some(v)) => (v.w, v.h)
+    (w, h, None) => (w.unwrap_or(300), h.unwrap_or(150))
+  }
   let view_box = vb.unwrap_or({ x: 0, y: 0, w: width, h: height, })
-  let svg : Svg = { width, height, view_box, unsupported, root: node, ids, }
-  let budget = [65536, 262144]
-  svg.validate(node, 0, budget)
+  b.build(root, view_box, 16, [])
+  let svg : Svg = {
+    width,
+    height,
+    view_box,
+    unsupported: b.unsupported,
+    pictures: b.pictures,
+    root,
+    ids: b.ids,
+    work: work.left,
+  }
   svg
 }
 
 ///|
-fn href(a : Map[String, String]) -> String {
-  let link = attr(a, "href", fallback=attr(a, "xlink:href"))
-  if link.strip_prefix("#") is Some(id) {
-    id.to_owned()
-  } else {
-    ""
-  }
+priv struct Builder {
+  rules : Array[Rule]
+  ids : Map[String, Node]
+  path : Array[Node]
+  work : Work
+  unsupported : Array[String]
+  pictures : Array[SvgPicture]
+  depth : Int32
 }
 
 ///|
-fn Svg::validate(
-  svg : Svg,
-  node : Node,
-  depth : Int32,
-  budget : Array[Int32],
+fn Builder::build(
+  b : Builder,
+  n : Node,
+  view : VectorRect,
+  font : Double,
+  outer : Array[Prop],
 ) -> Unit raise SvgError {
-  budget[0] -= 1
-  if node.path is Some(p) {
-    budget[1] -= p.commands.length()
+  if !b.work.spend(64 + b.rules.length() * 2 + b.path.length()) {
+    raise Limit(n.pos, WorkLimit)
   }
-  if depth > 64 || budget[0] < 0 || budget[1] < 0 {
-    raise Limit(node.pos)
+  let a = n.attrs
+  let parent = b.path.last()
+  b.path.push(n)
+  cascade(b.rules, b.path, b.work)
+  if a.get("id") is Some(id) && !b.ids.contains(id) {
+    b.ids[id] = n
   }
-  if node.tag is ("use" | "linearGradient" | "radialGradient") &&
-    svg.ids.get(href(node.attrs)) is Some(target) {
-    svg.validate(target, depth + 1, budget)
-  }
-  for key in ["clip-path", "fill", "stroke"] {
-    if svg.url(attr(node.attrs, key)) is Some(link) {
-      svg.validate(link, depth + 1, budget)
+  // The inherited properties pass on by themselves. The others take the value of the parent.
+  if parent is Some(p) {
+    for
+      key in [
+        "clip-path", "display", "filter", "flood-color", "flood-opacity", "mask",
+        "opacity", "overflow", "stop-color", "stop-opacity", "transform",
+      ] {
+      if a.get(key) is Some("inherit") {
+        match p.attrs.get(key) {
+          Some(v) => a[key] = v
+          None if key == "overflow" => a[key] = "visible"
+          None => a.remove(key)
+        }
+      }
     }
   }
-  for child in node.children {
-    svg.validate(child, depth + 1, budget)
+  n.view = view
+  n.font = if a.get("font-size") is Some(s) && s != "inherit" {
+    font_size(s, font)
+  } else {
+    font
+  }
+  n.props = n.props_of(b.unsupported)
+  // One that cannot be used counts as absent, also for those that refer to this element.
+  for key in ["gradientTransform", "patternTransform"] {
+    if a.get(key) is Some(s) &&
+      (s == "none" || (parse_matrix(s) catch { _ => zero }).invert() is None) {
+      a.remove(key)
+    }
+  }
+  // `symbol` takes no transform.
+  if n.tag != "symbol" &&
+    (a.contains("transform") || a.contains("transform-origin")) {
+    n.matrix = n.transform("transform")
+  }
+  n.shown = attr(a, "display") != "none" &&
+    n.matrix.invert() is Some(_) &&
+    allowed(a)
+  for
+    key in [
+      "opacity", "clip-path", "mask", "filter", "mix-blend-mode", "isolation",
+    ] {
+    if a.get(key) is Some(v) && !(v is ("none" | "normal" | "auto" | "1")) {
+      n.effects = true
+    }
+  }
+  n.path = n.shape()
+  if n.tag == "image" {
+    n.picture = b.picture(n)
+  }
+  if n.tag == "use" &&
+    a.get("href") is Some(href) &&
+    href != "" &&
+    link(href) is None {
+    report(b.unsupported, "use: not in the file")
+  }
+  for item in left_out {
+    let (key, value) = item
+    if a.get(key) is Some(v) && (value == "" || v == value) {
+      report(b.unsupported, key)
+    }
+  }
+  for key in ["clip-path", "mask"] {
+    if a.get(key) is Some(v) && v != "none" && url(v) is None {
+      report(b.unsupported, "\{key}: \{v}")
+    }
+  }
+  if n.path is None && !is_known(n.tag) {
+    report(b.unsupported, n.tag)
+  }
+  let view = match n.tag {
+    "svg" | "symbol" | "marker" | "pattern" =>
+      match box_of(a) {
+        Some(v) => v
+        None if n.tag == "svg" && parent is Some(_) =>
+          {
+            x: 0,
+            y: 0,
+            w: n.num("width", fallback=view.w),
+            h: n.num("height", fallback=view.h),
+          }
+        _ => view
+      }
+    "clipPath" if attr(a, "clipPathUnits") == "objectBoundingBox" =>
+      { x: 0, y: 0, w: 1, h: 1, }
+    _ => view
+  }
+  let outer = if n.props.is_empty() { outer } else { outer + n.props }
+  if n.tag
+    is ("clipPath"
+    | "mask"
+    | "pattern"
+    | "marker"
+    | "linearGradient"
+    | "radialGradient") {
+    n.outer = outer
+  }
+  for child in n.children {
+    b.build(child, view, n.font, outer)
+  }
+  if n.tag == "switch" {
+    let first = n.children.iter().find_first(k => allowed(k.attrs))
+    n.children.clear()
+    if first is Some(k) {
+      n.children.push(k)
+    }
+  }
+  ignore(b.path.pop())
+}
+
+///|
+fn is_known(tag : String) -> Bool {
+  match tag {
+    "svg"
+    | "g"
+    | "a"
+    | "defs"
+    | "symbol"
+    | "use"
+    | "switch"
+    | "clipPath"
+    | "mask"
+    | "pattern"
+    | "marker"
+    | "linearGradient"
+    | "radialGradient"
+    | "stop"
+    | "image"
+    | "rect"
+    | "circle"
+    | "ellipse"
+    | "polyline"
+    | "polygon"
+    | "style"
+    | "title"
+    | "desc"
+    | "metadata" => true
+    _ => false
   }
 }
 
 ///|
+/// Properties that change nothing here, with the value that would, or "" for any.
+let left_out : Array[(String, String)] = [
+  ("background-color", ""),
+  ("clip", ""),
+  ("color-interpolation", "linearRGB"),
+  ("enable-background", ""),
+  ("shape-rendering", "crispEdges"),
+  ("shape-rendering", "optimizeSpeed"),
+]
+
+///|
+let zero : Affine = Affine::scale(0, 0)
+
+///|
+/// The conditions of an element, for a reader of English and no extensions.
+fn allowed(a : Map[String, String]) -> Bool {
+  if a.contains("requiredExtensions") {
+    return false
+  }
+  if a.get("requiredFeatures") is Some(s) {
+    for word in s.split(" ") {
+      if !word.has_prefix("http://www.w3.org/TR/SVG11/feature#") {
+        return false
+      }
+    }
+  }
+  match a.get("systemLanguage") {
+    None => true
+    Some(s) =>
+      s.split(",").any(v => v.trim() == "en" || v.trim().has_prefix("en-"))
+  }
+}
+
+///|
+/// A transform attribute about its origin. One that cannot be read changes nothing.
+fn Node::transform(
+  n : Node,
+  key : String,
+  view~ : VectorRect = n.view,
+  origin~ : String = "",
+) -> Affine {
+  let m = parse_matrix(attr(n.attrs, key)) catch { _ => Affine::identity() }
+  let s = attr(n.attrs, "transform-origin", fallback=origin)
+  if s == "" {
+    return m
+  }
+  let words = s
+    .split(" ")
+    .map(w => w.to_owned())
+    .filter(w => w != "")
+    .to_array()
+  let mut x = "50%"
+  let mut y = "50%"
+  for i, word in words {
+    match word {
+      "left" => x = "0"
+      "right" => x = "100%"
+      "top" => y = "0"
+      "bottom" => y = "100%"
+      "center" => ()
+      _ => if i == 0 { x = word } else if i == 1 { y = word }
+    }
+  }
+  guard measure(x, view.w, n.font) is Some(x) &&
+    measure(y, view.h, n.font) is Some(y) else {
+    return m
+  }
+  Affine::translate(x, y).multiply(m).multiply(Affine::translate(-x, -y))
+}
+
+///|
+/// Place the view box `v` in `d`.
 fn viewport(v : VectorRect, d : VectorRect, aspect : String) -> Affine {
   let x = d.w / v.w
   let y = d.h / v.h
   let k = if aspect.contains("slice") { x.max(y) } else { x.min(y) }
-  let sx = if aspect == "none" { x } else { k }
-  let sy = if aspect == "none" { y } else { k }
+  let sx = if aspect.has_prefix("none") { x } else { k }
+  let sy = if aspect.has_prefix("none") { y } else { k }
   let dx = if aspect.contains("xMin") {
     0.0
   } else if aspect.contains("xMax") {

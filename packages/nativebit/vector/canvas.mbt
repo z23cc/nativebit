@@ -2,7 +2,70 @@
 priv struct State {
   matrix : Affine
   opacity : Double
-  clip : FixedArray[Byte]?
+  clip : Mask?
+}
+
+///|
+/// Coverage of one clip. Only the rows from `top` to `bottom` hold anything.
+priv struct Mask {
+  bytes : FixedArray[Byte]
+  mut top : Int32
+  mut bottom : Int32
+}
+
+///|
+const NoRow : Int32 = 0x3fffffff
+
+///|
+/// Scratch rows of one shape at a time, shared by a canvas and the layers above it.
+priv struct Raster {
+  width : Int32
+  height : Int32
+  rows : FixedArray[Array[Boundary]?]
+  coverage : FixedArray[Double]
+  lo : FixedArray[Int32]
+  hi : FixedArray[Int32]
+  indices : FixedArray[Int32]
+  mut top : Int32
+  mut bottom : Int32
+}
+
+///|
+fn Raster::new(width : Int32, height : Int32) -> Raster {
+  {
+    width,
+    height,
+    rows: FixedArray::make(height, None),
+    coverage: FixedArray::make((width + 1) * height, 0),
+    lo: FixedArray::make(height, NoRow),
+    hi: FixedArray::make(height, -1),
+    indices: FixedArray::make(width, 0),
+    top: NoRow,
+    bottom: 0,
+  }
+}
+
+///|
+fn Raster::touch(r : Raster, top : Int32, bottom : Int32) -> Unit {
+  if top < bottom {
+    r.top = r.top.min(top)
+    r.bottom = r.bottom.max(bottom)
+  }
+}
+
+///|
+/// Forget a shape whose rows were not all drawn.
+fn Raster::reset(r : Raster) -> Unit {
+  r.coverage.fill(0)
+  for y in 0..<r.height {
+    r.lo[y] = NoRow
+    r.hi[y] = -1
+    if r.rows[y] is Some(row) {
+      row.clear()
+    }
+  }
+  r.top = NoRow
+  r.bottom = 0
 }
 
 ///|
@@ -11,14 +74,10 @@ pub struct Canvas {
   priv mut state : State
   priv outlines : Array[Outline]
   priv ramps : Array[RampTable]
-  priv indices : FixedArray[Int32]
   priv work : Work?
-  priv masks : Array[FixedArray[Byte]]
+  priv masks : Array[Mask]
   priv stack : Array[State]
-  priv rows : FixedArray[Array[Boundary]?]
-  priv coverage : FixedArray[Double]
-  priv lo : FixedArray[Int32]
-  priv hi : FixedArray[Int32]
+  priv raster : Raster
   priv mut dirty : VectorRect?
 }
 
@@ -32,11 +91,7 @@ pub fn Canvas::new(bitmap : Bitmap, scale~ : Double = 1) -> Canvas {
     work: None,
     outlines: [],
     ramps: [],
-    indices: FixedArray::make(bitmap.width_px, 0),
-    rows: FixedArray::make(bitmap.height_px, None),
-    coverage: FixedArray::make((bitmap.width_px + 1) * bitmap.height_px, 0),
-    lo: FixedArray::make(bitmap.height_px, bitmap.width_px),
-    hi: FixedArray::make(bitmap.height_px, 0),
+    raster: Raster::new(bitmap.width_px, bitmap.height_px),
     dirty: None,
   }
 }
@@ -131,28 +186,30 @@ fn Canvas::edge_part(
   let r = x0.max(x1)
   let i = l.to_int().clamp(min=0, max=w)
   let j = r.to_int().clamp(min=0, max=w)
+  let raster = c.raster
+  let coverage = raster.coverage
   let base = y * (w + 1)
   let h = (bot - top) * sign
-  c.lo[y] = c.lo[y].min(i)
-  c.hi[y] = c.hi[y].max(j)
+  raster.lo[y] = raster.lo[y].min(i)
+  raster.hi[y] = raster.hi[y].max(j)
   if i == j && !(l < 0 && r > 0) {
     let tail = h * ((l + r) * 0.5 - i.to_double()).max(0)
     if i < w {
-      c.coverage[base + i] += h - tail
-      c.coverage[base + i + 1] += tail
+      coverage[base + i] += h - tail
+      coverage[base + i + 1] += tail
     }
   } else {
     let k = h / (r - l)
     if l < 0 {
-      c.coverage[base] += -l * k
+      coverage[base] += -l * k
     }
     for x in i..<(j + 1).min(w) {
       let left = l.max(x.to_double())
       let right = r.min(x.to_double() + 1)
       let area = k * (right - left)
       let tail = area * ((left + right) * 0.5 - x.to_double())
-      c.coverage[base + x] += area - tail
-      c.coverage[base + x + 1] += tail
+      coverage[base + x] += area - tail
+      coverage[base + x + 1] += tail
     }
   }
 }
@@ -163,74 +220,93 @@ fn Canvas::raster(
   paths : Array[Contour],
   rule : FillRule,
   shade : (Double, Double) -> Pixel,
-  mask : FixedArray[Byte]?,
-  sweep? : Sweep,
-  record? : Outline,
+  mask : Mask?,
   paint? : Paint,
 ) -> Unit {
-  let rows = match sweep {
-    Some(s) => s
-    None => Sweep::new(c)
-  }
   for path in paths {
-    rows.add(c, path.points)
+    c.add_edges(path.points)
   }
-  if c.spend(0) {
-    rows.finish(c, rule)
-  }
-  c.shade_rows(shade, mask, paint, record)
+  let shape = c.shape(rule, shade, mask~, paint?)
+  c.draw_rows(shape, shape.top, shape.bottom)
 }
 
 ///|
-fn Canvas::shade_rows(
+/// A shape between its outline and its pixels. Its rows can be drawn in several bands.
+priv struct Shape {
+  rule : FillRule
+  shade : (Double, Double) -> Pixel
+  mask : Mask?
+  gradient : Gradient?
+  finished : Bool
+  top : Int32
+  bottom : Int32
+  mut residual : Double
+}
+
+///|
+/// Take the edges added so far.
+fn Canvas::shape(
   c : Canvas,
+  rule : FillRule,
   shade : (Double, Double) -> Pixel,
-  mask : FixedArray[Byte]?,
-  paint : Paint?,
-  record : Outline?,
+  mask~ : Mask? = None,
+  paint? : Paint,
+  finished~ : Bool = false,
+) -> Shape {
+  let top = c.raster.top
+  let bottom = c.raster.bottom
+  c.raster.top = NoRow
+  c.raster.bottom = 0
+  if mask is Some(k) && top < bottom {
+    k.top = k.top.min(top)
+    k.bottom = k.bottom.max(bottom)
+  }
+  let gradient = if mask is None && paint is Some(p) {
+    c.prepare(p, c.state.matrix)
+  } else {
+    None
+  }
+  { rule, shade, mask, gradient, finished, top, bottom, residual: 0, }
+}
+
+///|
+fn Canvas::draw_rows(
+  c : Canvas,
+  s : Shape,
+  top : Int32,
+  bottom : Int32,
 ) -> Unit {
-  let m = c.state.matrix
+  if !s.finished {
+    c.finish_rows(s.rule, top, bottom)
+  }
+  let { lo: los, hi: his, coverage, .. } = c.raster
+  if c.work is Some(_) {
+    for y in top..<bottom {
+      if !c.spend((his[y] - los[y] + 1).max(0)) {
+        return
+      }
+    }
+  }
+  if s.gradient is Some(g) {
+    g.draw(c, s, top, bottom)
+    return
+  }
+  let shade = s.shade
   let b = c.bitmap
   let w = b.width_px
-  if c.work is Some(_) {
-    for y in 0..<b.height_px {
-      if !c.spend((c.hi[y] - c.lo[y] + 1).max(0)) {
-        break
-      }
-    }
-  }
-  if !c.spend(0) {
-    for y in 0..<b.height_px {
-      if c.hi[y] >= c.lo[y] {
-        c.coverage.fill(0, start=y * (w + 1), end=(y + 1) * (w + 1))
-      }
-      c.lo[y] = w
-      c.hi[y] = 0
-    }
-    return
-  }
-  if record is Some(o) {
-    o.capture(c)
-  }
-  if paint is Some(p) && mask is None && c.prepare(p, m) is Some(g) {
-    g.draw(c, shade)
-    return
-  }
-  let mut left = w
-  let mut top = b.height_px
-  let mut right = 0
-  let mut bottom = 0
-  let mut residual = 0.0
-  for y in 0..<b.height_px {
-    let lo = c.lo[y]
-    let hi = c.hi[y]
+  let mut box_left = w
+  let mut box_top = b.height_px
+  let mut box_right = 0
+  let mut box_bottom = 0
+  let mut residual = s.residual
+  for y in top..<bottom {
     let base = y * (w + 1)
     let mut sum = 0.0
     let mut first = w
     let mut last = 0
-    for x in lo..<(hi + 2).min(w + 1) {
-      sum += c.coverage[base + x]
-      c.coverage[base + x] = 0
+    for x in los[y]..<(his[y] + 2).min(w + 1) {
+      sum += coverage[base + x]
+      coverage[base + x] = 0
       if x == w {
         break
       }
@@ -252,13 +328,13 @@ fn Canvas::shade_rows(
       }
       let i = y * w + x
       let t = match c.state.clip {
-        Some(k) => alpha * k[i].to_int().to_double() / 255
+        Some(k) => alpha * k.bytes[i].to_int().to_double() / 255
         None => alpha
       }
-      if mask is Some(k) {
+      if s.mask is Some(k) {
         let v = byte(t * 255)
-        if v > k[i] {
-          k[i] = v
+        if v > k.bytes[i] {
+          k.bytes[i] = v
         }
       } else if t * c.state.opacity > 0 {
         let p = shade(x.to_double() + 0.5, y.to_double() + 0.5)
@@ -270,15 +346,16 @@ fn Canvas::shade_rows(
       }
     }
     if first < last {
-      left = left.min(first)
-      right = right.max(last)
-      top = top.min(y)
-      bottom = y + 1
+      box_left = box_left.min(first)
+      box_right = box_right.max(last)
+      box_top = box_top.min(y)
+      box_bottom = y + 1
     }
-    c.lo[y] = w
-    c.hi[y] = 0
+    los[y] = NoRow
+    his[y] = -1
   }
-  c.mark(left, top, right, bottom)
+  s.residual = residual
+  c.mark(box_left, box_top, box_right, box_bottom)
 }
 
 ///|
@@ -293,13 +370,23 @@ fn Canvas::flat(c : Canvas, p : Path) -> Array[Contour] {
 }
 
 ///|
-fn Canvas::take_mask(c : Canvas) -> FixedArray[Byte] {
+fn Canvas::take_mask(c : Canvas) -> Mask {
+  let w = c.bitmap.width_px
   match c.masks.pop() {
     Some(mask) => {
-      mask.fill(0)
+      if mask.top < mask.bottom {
+        mask.bytes.fill(0, start=mask.top * w, end=mask.bottom * w)
+      }
+      mask.top = NoRow
+      mask.bottom = 0
       mask
     }
-    None => FixedArray::make(c.bitmap.width_px * c.bitmap.height_px, 0)
+    None =>
+      {
+        bytes: FixedArray::make(w * c.bitmap.height_px, 0),
+        top: NoRow,
+        bottom: 0,
+      }
   }
 }
 
@@ -477,26 +564,33 @@ pub fn Canvas::draw_bitmap(
   if src.w <= 0 || src.h <= 0 {
     return
   }
+  let p = Path::new()
+  p.rect(dst)
+  c.raster(c.flat(p), NonZero, bitmap_shader(b, src, dst, filter, m), None)
+}
+
+///|
+/// The pixels of `src` in `b` stretched over `dst`. `inv` leads from pixels to the space of `dst`.
+fn bitmap_shader(
+  b : Bitmap,
+  src : VectorRect,
+  dst : VectorRect,
+  filter : Filter,
+  inv : Affine,
+) -> (Double, Double) -> Pixel {
   let x0 = src.x + src.w.min(1) / 2
   let y0 = src.y + src.h.min(1) / 2
   let x1 = (src.x + src.w - src.w.min(1) / 2).max(x0)
   let y1 = (src.y + src.h - src.h.min(1) / 2).max(y0)
-  let p = Path::new()
-  p.rect(dst)
-  c.raster(
-    c.flat(p),
-    NonZero,
-    (x, y) => {
-      let q = m.apply(x, y)
-      b.sample(
-        pt(
-          (src.x + (q.x - dst.x) * src.w / dst.w).clamp(min=x0, max=x1),
-          (src.y + (q.y - dst.y) * src.h / dst.h).clamp(min=y0, max=y1),
-        ),
-        filter,
-        false,
-      )
-    },
-    None,
-  )
+  (x, y) => {
+    let q = inv.apply(x, y)
+    b.sample(
+      pt(
+        (src.x + (q.x - dst.x) * src.w / dst.w).clamp(min=x0, max=x1),
+        (src.y + (q.y - dst.y) * src.h / dst.h).clamp(min=y0, max=y1),
+      ),
+      filter,
+      false,
+    )
+  }
 }

@@ -38,6 +38,8 @@ pub fn wake_after(Int32) -> Unit
 
 pub let web_host_caps : UInt32
 
+pub fn web_outlines(String, String, FixedArray[Double], Bool) -> FixedArray[Double]
+
 // Errors
 
 // Types and methods

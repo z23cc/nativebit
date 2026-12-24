@@ -201,7 +201,7 @@ class PackageAppTests(unittest.TestCase):
         wasm = self.root / "built.wasm"
         wasm.write_bytes(b"\x00asm")
         entry = self.project / "web/app.mjs"
-        adapters = {"http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs"}
+        adapters = {"http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs", "text_outlines.mjs"}
         for name in sorted(adapters):
             with self.subTest(adapter=name):
                 output = self.root / f"site {name}"

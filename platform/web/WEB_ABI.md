@@ -678,3 +678,25 @@ pixels, as if nothing were turned.
 - A host checks every rule before it draws and answers `UnsupportedFeature` to an
   entry that breaks one. `check_wire_abi_parity.py` puts the entries of
   `turn_test.mbt` through `nb_wire_turn`.
+
+## 19. Optional text outlines
+
+An entry that is given [`web_outlines`](../../packages/nativebit/platform/web_core/outline_port.mbt)
+needs the [outline adapter](text_outlines.mjs): `connectOutlines` from
+`./js/text_outlines.mjs`, passed to `startApp` as the decoder of section 11 is. It
+answers for text in SVG pictures what CoreText and DirectWrite answer on the
+desktops, described in [`nb_outline.h`](../common/nb_outline.h).
+
+| Import | Contract |
+|---|---|
+| `text_outline(text: String, families: String, spans_u16: String, rtl: Bool) -> String` | Lay out one line and return the outlines of its letters. Both number lists are packed `f32`. Without text the answer is the work that a new letter costs, in units of 10 ns, or empty when the family is not installed. |
+
+- A browser gives no outlines, so the adapter draws each new letter once at 128
+  pixels to the em on a hidden 1024 by 1024 canvas and traces it. No other canvas
+  is made. Outlines are kept until a web font loads, about two million numbers.
+- Places come from a line of hidden text in the page, in a shadow root that the
+  styles of the page do not reach.
+- Arabic, Syriac, Mongolian and N'Ko letters join, so a word is traced as one.
+- A glyph with colors of its own is reported as such and has no outline.
+- A browser does not tell where underlines and raised letters go. The adapter
+  answers what most fonts have.

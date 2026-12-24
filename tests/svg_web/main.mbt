@@ -16,12 +16,23 @@ let shown : @signal.Signal[(String, Bytes, Float)] = root
   .signal(("", b"", 1.0))
 
 ///|
+let shaper : @engine.DeterministicMetricsShaper = @engine.DeterministicMetricsShaper::new()
+
+///|
+/// As the page does it when a web font has loaded.
+#export_name("fonts_changed")
+pub fn fonts_changed() -> Unit {
+  ignore(shaper.bump_font_epoch())
+}
+
+///|
 let status : () -> @signal.ImageStatus = {
   driver.set_surface_host(
     Some(
       @signal.SurfaceHost::new(
         @web_core.WebPixelPort::new(),
         images=@web_core.WebImagePort::new(),
+        outlines=@web_core.web_outlines,
       ),
     ),
   )
@@ -57,7 +68,7 @@ pub fn step(ms : Int32) -> Int32 {
       2000.0,
       1.0,
       @nb.Color::rgb(0, 0, 0),
-      @engine.DeterministicMetricsShaper::new(),
+      shaper,
     )
     is Staged(_) {
     driver.on_submit_result_ext(Accepted)

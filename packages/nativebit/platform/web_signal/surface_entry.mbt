@@ -15,15 +15,18 @@ priv struct SurfaceLoan {
 /// calls `connectImages`. Without it `Ui::image` shows its placeholder.
 /// `effects` draws `Ui::effect`: `@web_core.WebEffectPort::new()` in a page that
 /// calls `connectEffects`. Without it an effect shows its `paint`.
+/// `outlines` is for text in SVG pictures: `@web_core.web_outlines` in a page that
+/// calls `connectOutlines`. Without it that text is left out.
 pub fn[A] SignalWebEntry::with_surfaces(
   host : (A) -> @runtime_abi.RuntimeHost,
   images? : &@engine.ImagePort,
   effects? : &@engine.EffectPort,
+  outlines? : @signal.Outlines,
 ) -> SignalWebEntry[A] {
   let self = SignalWebEntry::new(host)
   let icons = @web.WebIconPort::new()
   self.on_session = web => {
-    web.lend_surfaces(icons, images, effects)
+    web.lend_surfaces(icons, images, effects, outlines)
     web.flush = Some((web, vw, vh, scale) => {
       web.host.flush_ext(
         web.shaper,
@@ -50,18 +53,19 @@ pub fn[A] SignalWebEntry::with_surfaces(
 
 ///|
 /// `SignalWebExtEntry::new` for an app that shows canvases or images besides
-/// what its own extension draws. `images` and `effects` are those of
-/// `SignalWebEntry::with_surfaces`.
+/// what its own extension draws. `images`, `effects` and `outlines`
+/// are those of `SignalWebEntry::with_surfaces`.
 pub fn[A] SignalWebExtEntry::with_surfaces(
   host : (A) -> @runtime_abi.RuntimeHost,
   ext : (A) -> @signal.WorkbenchExt,
   images? : &@engine.ImagePort,
   effects? : &@engine.EffectPort,
+  outlines? : @signal.Outlines,
 ) -> SignalWebExtEntry[A] {
   let self = SignalWebExtEntry::new(host, ext)
   let on_session = self.entry.on_session
   self.entry.on_session = web => {
-    web.lend_surfaces(self.icons, images, effects)
+    web.lend_surfaces(self.icons, images, effects, outlines)
     on_session(web)
   }
   self
@@ -90,6 +94,7 @@ fn SignalWebDriver::lend_surfaces(
   icons : @web.WebIconPort,
   images : &@engine.ImagePort?,
   effects : &@engine.EffectPort?,
+  outlines : @signal.Outlines?,
 ) -> Unit {
   let d = self.driver()
   self.loan = Some({
@@ -107,6 +112,7 @@ fn SignalWebDriver::lend_surfaces(
         icons~,
         images?,
         effects?,
+        outlines?,
         reduced_motion=@web.prefers_reduced_motion,
         reduced_transparency=@web.prefers_reduced_transparency,
         frame_cost_ms=@web.frame_cost_ms,

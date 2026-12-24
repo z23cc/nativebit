@@ -24,6 +24,7 @@ pub(all) enum WindowSetting {
   Material(WindowMaterial?)
   PassThrough(Bool)
   Taskbar(Bool)
+  ExcludeFromCapture(Bool)
 }
 
 ///|
@@ -280,6 +281,7 @@ fn SignalWindowManager::apply(
     }
     PassThrough(b) => flag(13, b)
     Taskbar(b) => flag(15, b)
+    ExcludeFromCapture(b) => flag(16, b)
   }
   let text = match option {
     Title(s) | RepresentedFile(Some(s)) | TabGroup(Some(s)) => s

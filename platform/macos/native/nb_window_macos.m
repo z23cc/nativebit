@@ -6270,6 +6270,9 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
         SEL action = nb_standard_action((int)v[0]);
         return action && w.isKeyWindow && [NSApp sendAction:action to:nil from:w];
       }
+      case 16:
+        w.sharingType = on ? NSWindowSharingNone : NSWindowSharingReadOnly;
+        break;
       default: return 0;
     }
     return 1;

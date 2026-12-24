@@ -51,6 +51,7 @@ test "settings before show, display removal, signal title and native readback" {
         20 => tabs.push(v[0].to_int())
         22 => materials.push((v[0], v[1], v[2], v[3], v[4], v[7]))
         15 => return v[0] == 0
+        16 => state[11] = v[0]
         _ => return false
       }
       true
@@ -143,6 +144,10 @@ test "settings before show, display removal, signal title and native readback" {
       (1, 4, 1, 0xff2a170fU.to_double(), 3, 300),
       (0, 0, 0, 0, 0, 0),
     ])
+    m.configure(id, ExcludeFromCapture(true))
+    assert_eq(state[11], 1.0)
+    m.configure(id, ExcludeFromCapture(false))
+    assert_eq(state[11], 0.0)
     // The second screen is left of the primary. Anchor inside its work area.
     for icon in [@nb.Rect::new(-30, 0, 20, 20), @nb.Rect::new(-30, 780, 20, 20)] {
       let screen = m.displays().filter(d => d.bounds.intersect(icon) is Some(_))[0]

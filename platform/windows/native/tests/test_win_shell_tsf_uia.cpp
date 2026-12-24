@@ -3114,6 +3114,13 @@ void test_physical_peer_windows(int64_t app) {
   }
   limits[4] = 0;
   CHECK(nb_host_window_op(app, first_id, 6, limits, nullptr, 0));
+  double capture[14]{1.0};
+  CHECK(nb_host_window_op(app, first_id, 16, capture, nullptr, 0));
+  DWORD affinity = 0;
+  CHECK(GetWindowDisplayAffinity(first_hwnd, &affinity) && affinity == 0x00000011);
+  capture[0] = 0.0;
+  CHECK(nb_host_window_op(app, first_id, 16, capture, nullptr, 0));
+  CHECK(GetWindowDisplayAffinity(first_hwnd, &affinity) && affinity == WDA_NONE);
   test_pointer_leave(app, first_hwnd);
   // A precision touchpad reports Ctrl and fractions of a notch.
   float previous = 0;

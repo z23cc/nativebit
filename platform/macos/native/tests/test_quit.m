@@ -44,11 +44,16 @@ static int resumes, result;
 @interface ProbeWindow : NSWindow
 @property(nonatomic) BOOL minimized;
 @property(nonatomic) BOOL quiet;
+@property(nonatomic) NSWindowSharingType lastSharingType;
 @end
 @implementation ProbeWindow
 - (void)orderFront:(id)sender { (void)sender; self.quiet = YES; }
 - (BOOL)isMiniaturized { return self.minimized; }
 - (void)deminiaturize:(id)sender { (void)sender; self.minimized = NO; }
+- (void)setSharingType:(NSWindowSharingType)type {
+  self.lastSharingType = type;
+  [super setSharingType:type];
+}
 - (void)orderWindow:(NSWindowOrderingMode)mode relativeTo:(NSInteger)other {
   if (mode == NSWindowOut) [super orderWindow:mode relativeTo:other];
 }
@@ -126,6 +131,14 @@ int main(void) {
     assert(nb_host_window_op(h, 1, 11, v, NULL, 0) && probe.nsWindow.level == NSFloatingWindowLevel);
     assert(nb_host_window_op(h, 1, 12, v, NULL, 0) &&
         (probe.nsWindow.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces));
+    ProbeWindow *pw = (ProbeWindow *)probe.nsWindow;
+    assert(pw.sharingType == NSWindowSharingReadOnly);
+    assert(nb_host_window_op(h, 1, 16, v, NULL, 0) &&
+        pw.sharingType == NSWindowSharingNone &&
+        pw.lastSharingType == NSWindowSharingNone);
+    v[0] = 0;
+    assert(nb_host_window_op(h, 1, 16, v, NULL, 0) &&
+        pw.lastSharingType == NSWindowSharingReadOnly);
     [app.windows removeObjectForKey:@1];
     app.testSuppressTerminateCall = YES;
     Class cls = NSAppleEventManager.class;

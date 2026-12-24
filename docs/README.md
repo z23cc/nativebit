@@ -143,7 +143,9 @@ QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。
 
 用 `open(..., role=AuxPanel(owner), settings=[Topmost(true)])` 打开不抢焦点的浮动面板。面板跟随所属窗口关闭。
 
-macOS 普通窗口可在打开时传 `TabGroup(Some("docs"))`，将相同标识的窗口编入原生标签组；传 `TabGroup(None)` 禁止编组。用 `manager.tab(id, MergeAll)` 合并，也可用 `MoveToNewWindow` 拆出当前标签、`Next` 或 `Previous` 切换。其他平台返回 `Unsupported`。穷举 `WindowSetting` 时需补上 `TabGroup`。
+macOS 普通窗口可在打开时传 `TabGroup(Some("docs"))`，将相同标识的窗口编入原生标签组；传 `TabGroup(None)` 禁止编组。用 `manager.tab(id, MergeAll)` 合并，也可用 `MoveToNewWindow` 拆出当前标签、`Next` 或 `Previous` 切换。其他平台返回 `Unsupported`。
+
+`ExcludeFromCapture(true)` 在截屏和录屏中隐藏窗口（macOS 使用 `NSWindowSharingNone`，Windows 10 2004 及以上使用 `WDA_EXCLUDEFROMCAPTURE`，更低版本与网页返回 `Unsupported`），可在打开时传入或运行中切换。穷举 `WindowSetting` 时需补上新增项。
 
 默认关闭最后一个窗口后退出。服务可用 `let release = manager.hold()` 保持运行，在界面线程调用 `release()` 或交给服务作用域的 `on_cleanup`。重复释放无效，最后一个持有者释放后若没有窗口就退出，确认退出时忽略持有数。需要从 Dock 重开时，在窗口作用域之外订阅[启动事件](system.md)，收到 `Reopen(false)` 后在 `on_turn` 里调用 `manager.open`。
 

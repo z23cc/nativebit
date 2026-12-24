@@ -2899,6 +2899,24 @@ BOOL CALLBACK nb_monitor(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
   q.found = true;
   return FALSE;
 }
+
+#ifndef WDA_EXCLUDEFROMCAPTURE
+#define WDA_EXCLUDEFROMCAPTURE 0x00000011
+#endif
+
+static bool nb_win_supports_capture_exclusion() {
+  using RtlGetVersionFn = LONG(WINAPI *)(OSVERSIONINFOW *);
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  auto fn = ntdll ? reinterpret_cast<RtlGetVersionFn>(
+                        GetProcAddress(ntdll, "RtlGetVersion"))
+                  : nullptr;
+  if (!fn) return false;
+  OSVERSIONINFOW info{};
+  info.dwOSVersionInfoSize = sizeof(info);
+  return fn(&info) == 0 &&
+         (info.dwMajorVersion > 10 ||
+          (info.dwMajorVersion == 10 && info.dwBuildNumber >= 19041));
+}
 }
 
 extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
@@ -3080,6 +3098,11 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
       bool ok = SetWindowLongPtrW(h, GWL_EXSTYLE, bits | (on ? WS_EX_APPWINDOW : WS_EX_TOOLWINDOW)) || !GetLastError();
       if (visible) ShowWindow(h, SW_SHOWNA);
       return ok;
+    }
+    case 16: {
+      if (!nb_win_supports_capture_exclusion()) return 0;
+      return SetWindowDisplayAffinity(
+                 h, on ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE) != FALSE;
     }
     case 14: {
       const int code = static_cast<int>(v[0]);

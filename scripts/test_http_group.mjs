@@ -12,6 +12,7 @@ const wasm = await readFile(new URL("_build/wasm-gc/release/build/z23cc/nativebi
 const moduleURL = new URL("platform/web/http_client.mjs", root);
 const adapter = await readFile(moduleURL);
 
+let heldBack = false, truncated;
 function serve(req, res) {
   res.setHeader("Cache-Control", "no-store");
   if (req.url === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end("HTTP");
@@ -21,6 +22,33 @@ function serve(req, res) {
   if (req.url === "/empty") return res.writeHead(204).end();
   if (req.url === "/slow") return;
   if (req.url === "/bad") return req.socket.end("HTTP/1.1 200 OK\r\nX: bad\x00header\r\n\r\n");
+  if (req.url === "/big" || req.url === "/held") {
+    if (req.url === "/held") heldBack = false;
+    let left = 8 << 20;
+    const data = Buffer.alloc(65536);
+    function pump() {
+      while (left) {
+        left -= data.length;
+        if (!res.write(data)) {
+          if (req.url === "/held") heldBack = true;
+          return res.once("drain", pump);
+        }
+      }
+      res.end();
+    }
+    return pump();
+  }
+  if (req.url === "/held-back") return res.end(String(heldBack));
+  if (req.url === "/truncated") {
+    res.writeHead(200, { "Content-Length": 400 * 1024 });
+    truncated = res;
+    res.write(Buffer.alloc(300 * 1024));
+    return;
+  }
+  if (req.url === "/cut-now") {
+    truncated.destroy();
+    return res.end();
+  }
   if (req.url === "/large") return res.end(Buffer.alloc(20000));
   if (req.url === "/unknown") { res.write("data"); return res.end(); }
   if (req.url === "/cut") {
@@ -103,10 +131,19 @@ async function exercise({ origin, source }) {
     await pause(550);
     want(port.poll(), "");
     port.ack(7);
-    want(await next(), "7:total");
+    for (;;) {
+      const u = await next();
+      if (u === "7:total") break;
+      if (u.startsWith("7:progress/")) continue;
+      if (!u.startsWith("7:chunk/")) throw Error(u);
+      port.ack(7);
+    }
     start(8, "/unknown", { limit: 3 });
     want(await next(), "8:200/false");
     port.ack(8);
+    want(await next(), "8:chunk/3");
+    port.ack(8);
+    want(await next(), "8:progress/3");
     want(await next(), "8:limit");
     start(9, "/large", { limit: 19999 });
     want(await next(), "9:limit");
@@ -124,6 +161,108 @@ async function exercise({ origin, source }) {
     port.cancel(12);
     await pause(40);
     want(port.poll(), "");
+    // A wake requests a turn. Only acknowledgements within that turn may
+    // release more buffered data without paying another 16 ms.
+    const big = 8 << 20, windowSize = 1 << 20;
+    let turns = 0, sum = 0, scheduled = false;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error("transfer stalled")), 20000);
+      wake = () => {
+        if (scheduled) return;
+        scheduled = true;
+        setTimeout(() => {
+          scheduled = false;
+          turns++;
+          for (let u; (u = port.poll());) {
+            if (u === "13:end") { clearTimeout(timer); return resolve(); }
+            if (u.startsWith("13:progress/")) continue;
+            if (u.startsWith("13:chunk/")) sum += Number(u.split("/")[1]);
+            else if (u !== "13:200/false") { clearTimeout(timer); return reject(Error(u)); }
+            port.ack(13);
+          }
+        }, 16);
+      };
+      start(13, "/big", { limit: big, total: 19000 });
+    });
+    want(sum, big);
+    wake = null;
+    // Measure bytes accepted at the reader boundary, independently of
+    // browser and kernel receive buffers.
+    const original = globalThis.fetch;
+    let received = 0, last = 0;
+    const observe = async (...args) => {
+      const r = await original(...args);
+      const pipe = r.body.getReader();
+      const read = pipe.read.bind(pipe);
+      pipe.read = async () => {
+        const item = await read();
+        last = item.value?.length ?? 0;
+        received += last;
+        return item;
+      };
+      r.body.getReader = () => pipe;
+      return r;
+    };
+    globalThis.fetch = observe;
+    start(14, "/truncated", { limit: big, idle: 4000 });
+    globalThis.fetch = original;
+    want(await next(), "14:200/false");
+    // A completed server write can still be inside the browser. Cut only
+    // once the driver owns the entire prefix, before the first app ack.
+    for (let i = 0; received < 300 * 1024 && i < 250; ++i) await pause(10);
+    await fetch(origin + "/cut-now");
+    want(received, 300 * 1024);
+    await pause(100);
+    port.ack(14);
+    let cut = 0;
+    for (;;) {
+      const u = await next();
+      if (u === "14:network") break;
+      if (u.startsWith("14:progress/")) continue;
+      if (u.startsWith("14:chunk/")) cut += Number(u.split("/")[1]);
+      else want(u, "14:200/false");
+      await pause(100);
+      port.ack(14);
+    }
+    received = last = 0;
+    globalThis.fetch = observe;
+    start(15, "/held", { limit: big, idle: 150 });
+    want(await next(), "15:200/false");
+    globalThis.fetch = original;
+    await pause(500);
+    const held = received, tail = last;
+    want(await (await fetch(origin + "/held-back")).text(), "true");
+    port.ack(15);
+    let resumed = 0;
+    for (;;) {
+      const u = await next();
+      if (u === "15:end") break;
+      if (u.startsWith("15:progress/")) continue;
+      if (!u.startsWith("15:chunk/")) throw Error(u);
+      resumed += Number(u.split("/")[1]);
+      port.ack(15);
+    }
+    want(resumed, big);
+    // One browser read can straddle the window. Its tail precedes Total too.
+    globalThis.fetch = async () => new Response(new Uint8Array(windowSize + 7));
+    start(16, "/held", { limit: big, total: 100 });
+    globalThis.fetch = original;
+    want(await next(), "16:200/false");
+    await pause(150);
+    port.ack(16);
+    let buffered = 0;
+    for (;;) {
+      const u = port.poll();
+      if (u === "16:total") break;
+      if (u.startsWith("16:progress/")) continue;
+      if (!u.startsWith("16:chunk/")) throw Error("missing buffered data: " + u);
+      buffered += Number(u.split("/")[1]);
+      port.ack(16);
+    }
+    want(buffered, windowSize + 7);
+    if (turns > 128 || cut !== 300 * 1024 || held < windowSize || held > windowSize + tail) {
+      throw Error(JSON.stringify({ turns, cut, held, tail }));
+    }
   } finally {
     port.close();
     hooks.dispose();
@@ -135,7 +274,7 @@ test("HTTP Wasm queue, binary stream, limits, redirects, idle, total and cancell
   await once(server, "listening");
   const origin = "http://127.0.0.1:" + server.address().port;
   t.after(() => { server.close(); server.closeAllConnections(); });
-  await exercise({ origin, source: moduleURL.href });
+  await t.test("node", () => exercise({ origin, source: moduleURL.href }));
   if (process.env.NATIVEBIT_BROWSER !== undefined) {
     const { engines } = await import("../bench/web/engines.mjs");
     assert.ok(engines.length);

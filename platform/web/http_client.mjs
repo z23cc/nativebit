@@ -3,10 +3,24 @@ export function connectHttp({ wake }) {
   const live = new Map();
   let serial = 0, closed = false;
 
+  // Retain the tail of the last browser read even if a deadline expires
+  // while the window is full. Ack moves it into the window synchronously.
+  function fill(q) {
+    const cap = q.ring.length;
+    while (q.tail && q.used < cap) {
+      const at = (q.offset + q.used) % cap;
+      const n = Math.min(q.tail.length, cap - at, cap - q.used);
+      q.ring.set(q.tail.subarray(0, n), at);
+      q.used += n;
+      q.tail = n === q.tail.length ? null : q.tail.subarray(n);
+    }
+  }
+
   function start(method, url, fields, packed, size, limit, headerLimit, idle, total, hops) {
     if (closed || serial === 0x7fffffff) return 0;
     const id = ++serial, controller = new AbortController();
-    const q = { code: 0, value: "", resume: null, length: -1 };
+    const q = { code: 0, value: "", resume: null, length: -1, end: 0,
+      ring: null, offset: 0, used: 0, held: 0 };
     live.set(id, q);
     let reader, idleTimer, totalTimer, ended = false;
     const deadline = total ? performance.now() + total : Infinity;
@@ -23,8 +37,7 @@ export function connectHttp({ wake }) {
       }
       q.resume?.();
       q.resume = null;
-      q.value = "";
-      q.code = code;
+      q.end = code;
       if (code) wake();
     }
     q.cancel = () => finish(0);
@@ -38,15 +51,12 @@ export function connectHttp({ wake }) {
       quiet = performance.now() + idle;
       idleTimer = setTimeout(() => finish(-1), idle);
     }
-    function offer(code, value) {
+    function stopIdle() {
       clearTimeout(idleTimer);
       quiet = Infinity;
-      q.code = code;
-      q.value = value;
-      return new Promise(resolve => {
-        q.resume = resolve;
-        wake();
-      });
+    }
+    function room() {
+      return new Promise(resolve => { q.resume = resolve; });
     }
 
     async function send() {
@@ -80,22 +90,31 @@ export function connectHttp({ wake }) {
         if (Number(length) > limit) return finish(-3);
         q.length = Number(length);
       }
-      await offer(response.status, head);
-      if (expired()) return;
+      stopIdle();
+      q.code = response.status;
+      q.value = head;
+      wake();
       if (!response.body) return finish(2);
       reader = response.body.getReader();
-      armIdle();
+      const capacity = Math.min(limit, 1 << 20);
       for (;;) {
+        if (capacity && q.used === capacity) await room();
+        if (expired()) return;
+        armIdle();
         const { done, value } = await reader.read();
         if (expired()) return;
+        stopIdle();
         if (done) return finish(2);
-        if (value.length > limit) return finish(-3);
-        limit -= value.length;
-        for (let i = 0; i < value.length; i += 16384) {
-          await offer(1, String.fromCharCode(...value.subarray(i, i + 16384)));
-          if (expired()) return;
-          armIdle();
+        const count = Math.min(value.length, limit);
+        limit -= count;
+        if (count) {
+          const notify = !q.used && !q.held && !q.code;
+          q.ring ??= new Uint8Array(capacity);
+          q.tail = value.subarray(0, count);
+          fill(q);
+          if (notify) wake();
         }
+        if (count < value.length) return finish(-3);
       }
     }
     send().catch(() => finish(-5));
@@ -111,18 +130,42 @@ export function connectHttp({ wake }) {
       http_start: start,
       http_take(id) {
         const q = live.get(id);
-        if (!q) return 0;
-        const code = q.code;
-        q.code = 0;
-        return code;
+        if (!q || q.held) return 0;
+        if (q.code) {
+          const head = q.code;
+          q.code = 0;
+          q.held = -1;
+          return head;
+        }
+        if (!q.used) {
+          const end = q.end;
+          q.end = 0;
+          return end;
+        }
+        q.held = Math.min(q.used, 256 << 10);
+        for (let i = 0; i < q.held;) {
+          const at = (q.offset + i) % q.ring.length;
+          const n = Math.min(16384, q.held - i, q.ring.length - at);
+          q.value += String.fromCharCode(...q.ring.subarray(at, at + n));
+          i += n;
+        }
+        return 1;
       },
       http_length: id => live.get(id)?.length ?? -1,
       http_value: id => live.get(id)?.value ?? "",
       http_ack(id) {
         const q = live.get(id);
-        if (!q?.resume) return;
-        q.resume();
-        q.resume = null;
+        if (!q?.held) return;
+        if (q.held > 0) {
+          q.offset = (q.offset + q.held) % q.ring.length;
+          q.used -= q.held;
+          fill(q);
+          if (q.used < q.ring.length) {
+            q.resume?.();
+            q.resume = null;
+          }
+        }
+        q.held = 0;
         q.value = "";
       },
       http_cancel: cancel,

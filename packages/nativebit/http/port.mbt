@@ -124,7 +124,11 @@ pub(all) struct Capabilities {
 
 ///|
 /// All callbacks run on the owner thread. Start returns before the first offer.
-/// Check limits before copying host data. After accepted data wait for ack.
+/// Check limits before copying. Read ahead up to 1 MiB per request, including
+/// the unacknowledged chunk. Stop at capacity and run idle only during reads.
+/// Ack synchronously exposes buffered bytes in batches (up to 256 KiB) so one
+/// turn can drain the window. All ends, including failures, follow buffered
+/// data. Only cancel and close may discard it.
 pub(all) struct Transport {
   capabilities : Capabilities
   start : (Int32, Call, Offer) -> Result[Unit, Failure]
@@ -324,8 +328,11 @@ fn Port::retire(self : Port, ticket : Int32) -> Unit {
 /// Signal apps use bind instead. Its frame callback polls and acknowledges.
 pub fn Port::poll(self : Port) -> (Int32, Update)? {
   guard !self.closed else { return None }
-  (self.drain)()
-  let item = self.group.poll()
+  let mut item = self.group.poll()
+  if item is None {
+    (self.drain)()
+    item = self.group.poll()
+  }
   match item {
     Some((ticket, Data(_, _))) => self.running[ticket].credit = Taken
     Some((ticket, End(_))) => self.retire(ticket)

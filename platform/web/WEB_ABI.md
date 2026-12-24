@@ -336,7 +336,9 @@ The optional host imports are `http_start` (returns a session-local handle), `ht
 (consumes one status, chunk tag or terminal code), `http_value`, `http_length`,
 `http_ack` and `http_cancel`. Uploads use packed little-endian UTF-16 words with
 an explicit byte count. Each download chunk uses one code unit per byte.
-The adapter wakes the host and waits for acknowledgement before reading again.
+Each request reads ahead up to 1 MiB plus one pending browser read. Ack releases
+up to 256 KiB and immediately exposes the next buffered chunk. Drain until empty
+on each wake. Idle applies during reads. Errors follow all accepted bytes.
 Fetch handles positive redirect limits itself. Set zero to reject redirects.
 A nonempty upload has no observable progress or idle timer until headers arrive.
 Use a total timeout to bound that interval. Dispose aborts all handles.

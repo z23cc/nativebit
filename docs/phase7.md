@@ -42,7 +42,7 @@ let request = @http.Call::new(
 let cancel = send(scope, request, receive).unwrap()
 ```
 
-`receive` 依次接收 `Data(1UL, Head(status, headers))`、零或多个 `Data(seq, Chunk(bytes))` 和一次 `End(result)`。传输可在头前失败。4xx/5xx 仍有正文。进度 `Progress` 可合并，未知数量为 None。回调返回即确认消费。手写循环用正递增编号 `port.start(id, request)`，每次唤醒在 UI 线程反复 `poll()` 到 None。只在处理完每条 Data 后调用 `ack(id)`，延后确认即可暂停读取。取消丢弃未交付事件，服务端可能已经处理请求。
+`receive` 依次接收 `Data(1UL, Head(status, headers))`、零或多个 `Data(seq, Chunk(bytes))` 和一次 `End(result)`。传输可在头前失败。4xx/5xx 仍有正文。进度 `Progress` 可合并，未知数量为 None。回调返回即确认消费。手写循环用正递增编号 `port.start(id, request)`，每次唤醒在 UI 线程反复 `poll()` 到 None。只在处理完每条 Data 后调用 `ack(id)`，每票预读至多 1 MiB，满后暂停读取。确认后同一帧可继续取至多 256 KiB 一块的已收数据，失败也会先交付已收字节。取消丢弃未交付事件，服务端可能已经处理请求。
 
 GET 和 DELETE 不能带正文。文本用 `@utf8.encode` 和 [跨块解码](streams.md#resume-and-utf-8)，JSON 校验用 `@http.parse_json_body`。只接受无内嵌凭据的 HTTP(S) URL、合法头名和可打印 ASCII 值。禁止手填 Cookie、Host、Content-Length 等受控字段。默认上传 8 MiB、下载 16 MiB、每侧头 32 KiB，可用 `max_upload`、`max_download`、`max_headers` 按字节调整。默认静默 60 秒，背压期间停计，`total_ms` 默认无限。只记录状态、计数和耗时。
 

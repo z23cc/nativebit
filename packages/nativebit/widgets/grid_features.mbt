@@ -534,6 +534,7 @@ fn GridView::editor(
       flex_grow: 1.0,
     })
     .unwrap()
+  let bounds = ui.driver.watch_layout(input)
   e.input = Some(input)
   sc.on_cleanup(() => {
     if e.input is Some(current) && current.id() == input.id() {
@@ -556,8 +557,11 @@ fn GridView::editor(
     ui.driver.set_ax_invalid(input, !msg.is_empty()) |> ignore
     ui.driver.set_ax_label(message, msg) |> ignore
     if e.focus {
-      e.focus = false
-      ui.driver.focus_id(input.id()) |> ignore
+      // A nested grid can still be detached during this effect. Retry at layout.
+      e.focus = !ui.driver.focus_id(input.id())
+      if e.focus {
+        ignore(bounds())
+      }
     }
   })
   ui.driver.on_keys(input, () => {

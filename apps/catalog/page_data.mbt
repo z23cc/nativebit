@@ -4,6 +4,9 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   if d.open == "rtl" {
     ui.driver.bind_direction(sc, () => Rtl, root=page)
   }
+  if d.open == "sheets" {
+    sheet_demo(d, sc, page)
+  }
   d.section(
     sc,
     page,
@@ -548,6 +551,80 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         1405UL,
         () => features.tsv(grid.body.total_rows()),
         label="Copy range",
+      )
+      |> ignore
+    },
+  )
+  if d.open != "sheets" {
+    sheet_demo(d, sc, page)
+  }
+}
+
+///|
+fn sheet_demo(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let ui = d.ui
+  d.section(
+    sc,
+    page,
+    "Invoice",
+    "Double-click a cell or press F2 to edit its formula. Enter saves it.",
+    body => {
+      let b = @sheets.Book::new()
+      ignore(b.add_sheet("Items"))
+      for
+        r, row in [
+          ["3", "48", "=A1*B1"],
+          ["2", "65", "=A2*B2"],
+          ["8", "12", "=A3*B3"],
+          ["Total", "", "=SUM(C1:C3)"],
+        ] {
+        for c, s in row {
+          ignore(b.set("Items", r, c, s))
+        }
+      }
+      let rev = sc.signal(0)
+      let columns = ["A · Units", "B · Rate", "C · Total"].mapi((i, t) => {
+        @widgets.DataGridColumn::new(i.to_uint64() + 1UL, t)
+      })
+      let features = @widgets.GridFeatures::new(
+        sc,
+        columns,
+        (i, col) => b.input("Items", i, col.to_int() - 1),
+        commit=(row, col, s, done) => {
+          ignore(b.set("Items", row.to_int() - 1, col.to_int() - 1, s))
+          rev.set(rev.peek() + 1)
+          done(None)
+        },
+      )
+      let wrap = ui.surface(sc, body, layout={
+        ..@engine.LayoutStyle::default(),
+        flex_shrink: 0,
+      })
+      let bounds = ui.driver.watch_layout(wrap)
+      ui.data_grid(
+        sc,
+        wrap,
+        1440UL,
+        columns,
+        () => 4,
+        viewport_h=112,
+        i => i.to_uint64() + 1UL,
+        k => if k >= 1UL && k <= 4UL { Some(k.to_int() - 1) } else { None },
+        (s, cell, i, j, state) => {
+          ui.data_grid_text(
+            s,
+            cell,
+            () => {
+              ignore(rev.get())
+              b.value("Items", i, j).display()
+            },
+            state,
+          )
+          |> ignore
+        },
+        () => None,
+        width=() => bounds().w.max(1),
+        features~,
       )
       |> ignore
     },

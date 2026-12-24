@@ -1,0 +1,52 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/sheets"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+type Book
+pub fn Book::add_sheet(Self, String) -> Bool
+pub fn Book::copy(Self, String, Int32, Int32, Int32, Int32) -> Bool
+pub fn Book::input(Self, String, Int32, Int32) -> String
+pub fn Book::new(today? : () -> Int32) -> Self
+pub fn Book::refresh_today(Self) -> Unit
+pub fn Book::remove_sheet(Self, String) -> Bool
+pub fn Book::rename_sheet(Self, String, String) -> Bool
+pub fn Book::set(Self, String, Int32, Int32, String) -> Bool
+pub fn Book::sheets(Self) -> Array[String]
+pub fn Book::splice_columns(Self, String, Int32, Int32, Int32) -> Bool
+pub fn Book::splice_rows(Self, String, Int32, Int32, Int32) -> Bool
+pub fn Book::value(Self, String, Int32, Int32, budget? : Int32) -> Value
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Failure {
+  Div0
+  Ref
+  Name
+  Value
+  NotAvailable
+  Cycle
+  Num
+}
+pub fn Failure::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Value {
+  Blank
+  Number(Double)
+  Text(String)
+  Boolean(Bool)
+  Error(Failure)
+  Pending
+}
+pub fn Value::display(Self) -> String
+
+// Type aliases
+
+// Traits

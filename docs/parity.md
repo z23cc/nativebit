@@ -125,6 +125,7 @@
 | Rolling text | 有 | `Ui::rolling_text`，按字素逐位滚动到新值，AX 只读最终值；动画需要传入 `WorkbenchExt` |
 | Rich editor | 有 | `Ui::rich_editor` 编辑标题、列表、任务、引用、代码和图片，支持撤销、协作、只读和长文档，复制和粘贴带格式，图片和文件交给应用处理，见[富文本编辑器](rich-editor.md)。可选[拼写检查](#拼写检查) |
 | Math | 有 | `math` 包显示行内公式和单独成行的公式，自带数学字体，不用的应用不链接，见[数学公式](math.md) |
+| 电子表格 | 有 | [sheets](sheets.md) 按需重算公式，支持跨表引用、插删行列和复制；目录 Data 页的发票用现有网格编辑公式。 |
 | Mermaid | 有 | `diagram` 包在文本视图里显示流程图、时序图、状态图、类图和实体关系图。流程图和状态图可指定配色，流程图支持[扩展形状](diagram.md#流程图的扩展形状)和链接回调。不用的应用不链接，见[Mermaid 图](diagram.md)。未支持的类型显示源码 |
 
 ## 图形与媒体
@@ -219,6 +220,7 @@ moon run --target native apps/catalog_mac
 | 窗口材质 | 有 | [跟随主题的全窗或局部背景](README.md#窗口材质)支持 macOS 视觉效果与玻璃、Windows 11 云母与亚克力。减少透明度时显示应用底色 |
 | 浮动面板 | 有 | [桌面窗口](README.md#窗口设置)支持不抢焦点的浮动面板和透明边缘。Windows 分层窗口每个变化帧有一次复制 |
 | 网页标题与安全区 | 有 | 运行时标题用 SignalWindow；打包的链接预览文字由 `nativebit.json` 的 `page` 写入 index.html；安全区与键盘边距见 `services/insets`（桌面为 0） |
+| Web 按需拆包 | 暂不支持 | 打包仍是单个 wasm，工具链暂不支持拆分。 |
 | 系统文字大小 | 有 | [`prefs.text_scale`](system.md#窗口偏好) 给出相对默认大小的倍数，应用自己决定哪些字号跟随 |
 | 键盘布局 | 有 | [桌面与 Web](system.md#设备状态)的无修饰键位和布局变化，Web 取决于浏览器支持 |
 | 应用级快捷键表 | 有 | [CommandRegistry](actions.md#应用级快捷键表) 按作用域列出命令，支持搜索、录制、冲突查询、用户改绑与导入导出、两键序列及后续键提示。浏览器保留的组合键除外 |

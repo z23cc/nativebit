@@ -29,6 +29,7 @@ PURE_PACKAGES = (
     f"{SDK}/exr",
     f"{SDK}/digest",
     f"{SDK}/richdoc",
+    f"{SDK}/sheets",
     f"{SDK}/cmd/main",
     f"{SDK}/engine",
     f"{SDK}/host",

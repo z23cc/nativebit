@@ -605,11 +605,15 @@ test "only application text remains in Latin script across the catalog" {
       #|Studio
       #|Target
       #|History
+      #|Invoice
       #|Project
       #|Skipped
       #|Windows
+      #|B · Rate
       #|Platform
       #|Timeline
+      #|A · Units
+      #|C · Total
       #|Data grid
       #|Run tests
       #|Universal
@@ -640,6 +644,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Scroll sideways to snap to a build.
       #|Scroll through 5,000 builds by month, or use the arrow keys.
       #|Drag a step, or press Space and use the arrow keys. Escape cancels.
+      #|Double-click a cell or press F2 to edit its formula. Enter saves it.
       #|Refresh the build report in one second. The last result stays visible.
       #|Sort by multiple headers. Use F2 to edit and Shift with arrows to select a range.
       #|== color ==

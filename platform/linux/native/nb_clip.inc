@@ -7,12 +7,16 @@ struct Clip {
 };
 thread_local Clip clip;
 thread_local unsigned version;
+// A foreign Wayland selection supersedes GTK's last seat serial. GDK's
+// set_content() can still return true for that stale serial.
+thread_local bool copyInput;
 
 GdkClipboard *clipboard() {
   auto c=gdk_display_get_clipboard(gdk_display_get_default());
   if (!g_object_get_data(G_OBJECT(c),"nb-change")) {
     g_object_set_data(G_OBJECT(c),"nb-change",c);
-    g_signal_connect(c,"changed",G_CALLBACK(+[](GdkClipboard *,void *) {
+    g_signal_connect(c,"changed",G_CALLBACK(+[](GdkClipboard *sender,void *) {
+      if (!gdk_clipboard_is_local(sender)) copyInput=false;
       ++version;
       clip={};
     }),nullptr);
@@ -247,6 +251,12 @@ int nb_host_clipboard_get_rich(uint8_t *out,int cap,int limit) {
     }
   }
   return length+html;
+}
+
+extern "C" int nb_host_clipboard_write_system_utf16(const uint16_t *s,int n) {
+  auto display=gdk_display_get_default();
+  if (!display || (GDK_IS_WAYLAND_DISPLAY(display) && !copyInput)) return 0;
+  return nb_host_clipboard_set_utf16(s,n)==1;
 }
 
 int nb_host_clipboard_set_utf16(const uint16_t *s,int n) { return nb_host_clipboard_set_rich(s,n,nullptr,0); }

@@ -29,6 +29,7 @@ void nb_views_begin(int64_t,uint32_t,uint32_t,float);
 int nb_views_place(int64_t,uint64_t,uint64_t,uint32_t,int,const float *,int);
 }
 
+int64_t nb_test_window_target(int64_t);
 static void views(int64_t app) {
   auto w=nb_host_window_create(app,nullptr,0,320,120);
   assert(w && nb_views_enable(w) && !nb_views_enable(w));
@@ -140,6 +141,24 @@ static void views(int64_t app) {
   assert(submit(17,1)==NB_SUBMIT_ACCEPTED && GTK_IS_GL_AREA(pick(50,60)));
   nb_views_action(w,1,2);
   assert(!gtk_widget_get_visible(entry));
+  auto redraw=[&] {
+    nb_views_begin(w,17,nb_host_window_metrics_gen(w),scale);
+    assert(nb_host_window_submit(w,reinterpret_cast<uint8_t *>(&frame),sizeof frame)==NB_SUBMIT_ACCEPTED);
+    return nb_test_damage(nb_test_window_target(w));
+  };
+  auto full=redraw();
+  assert(full==uint64_t(px[0]*px[1]) && !gtk_widget_get_visible(entry));
+  shade.fill_rgba=0xff00ff00;
+  auto area=redraw();
+  assert(area && area<full/10 && !redraw());
+  auto reference=nb_host_offscreen_create(app,px[0],px[1]);
+  assert(reference && nb_host_offscreen_submit(reference,reinterpret_cast<uint8_t *>(&frame),sizeof frame)==NB_SUBMIT_ACCEPTED);
+  std::vector<uint8_t> actual(full*4),expected(full*4);
+  assert(nb_host_offscreen_read_rgba(reference,expected.data(),expected.size()));
+  assert(nb_host_offscreen_read_rgba(nb_test_window_target(w),actual.data(),actual.size()));
+  assert(actual==expected);
+  nb_host_offscreen_destroy(reference);
+  puts("LINUX_VIEW_DAMAGE_PASS");
   g_object_ref(entry);
   gtk_widget_unparent(entry);
   assert(nb_views_failed(w)==1 && !nb_views_failed(w));

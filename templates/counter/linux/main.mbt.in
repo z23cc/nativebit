@@ -1,12 +1,23 @@
 ///|
 fn run() -> Unit raise {
   @@NB_DESKTOP_SETUP@@let app = @@NB_LOAD@@(platform="linux")
+  let host = app.host()
   let args = @env.args()
   if args.contains("--probe") {
+    guard host.mount() == 0 && host.dispatch_pending() >= 0 else {
+      fail("Could not mount the application")
+    }
+    let frame = host.flush(
+      @engine.DeterministicMetricsShaper::new(),
+      viewport_w=@@NB_WIDTH@@.0,
+      viewport_h=@@NB_HEIGHT@@.0,
+    )
+    guard frame is Frame(_, Some(Accepted)) else {
+      fail(@debug.to_string(frame))
+    }
     @@NB_LINUX_PROBE@@
     return
   }
-  let host = app.host()
   let smoke = args.contains("--smoke")
   @gtk.run_signal_windows(
     m => {

@@ -5,9 +5,33 @@ static bool launch_visible(int64_t app) {
     if (gtk_widget_get_visible(GTK_WIDGET(w->shell))) return true;
   return false;
 }
+static bool linux_args(const uint16_t *,unsigned);
 #include "../../common/nb_launch.h"
 #undef ENTRY
 static void signal_launch(int64_t app) { nb_services_wake(app); }
+// %U may supply absolute paths or file URIs. Preserve one batch in the
+// native Files wire format on cold launch and on a forwarded launch alike.
+static bool linux_args(const uint16_t *s,unsigned bytes) {
+  auto end=s+bytes/2;
+  auto flag=std::find(s,end,0);
+  if (flag==end || end-flag<13 || memcmp(flag+1,u"--nb-files",22)) return enqueue('a',s,bytes);
+  Units files;
+  for (auto path=flag+12;path<end;) {
+    auto next=std::find(path,end,0);
+    auto text=utf8(path,next-path);
+    if (text.empty()) return false;
+    g_autoptr(GFile) file=g_file_new_for_commandline_arg(text.c_str());
+    g_autofree char *local=g_file_get_path(file);
+    if (!local || (!g_path_is_absolute(text.c_str()) && !g_str_has_prefix(text.c_str(),"file:"))) return false;
+    auto name=utf16(local);
+    if (name.empty() || files.size()+name.size()>=LIMIT/2) return false;
+    if (!files.empty()) files.push_back(0);
+    files.insert(files.end(),name.begin(),name.end());
+    if (next==end) break;
+    path=next+1;
+  }
+  return enqueue('f',files.data(),2*files.size());
+}
 static constexpr char iface[]="org.nativebit.Arrivals";
 static constexpr char path[]="/org/nativebit/Arrivals";
 static GDBusConnection *bus=nullptr;

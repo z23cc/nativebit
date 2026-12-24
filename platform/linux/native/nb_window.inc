@@ -297,6 +297,10 @@ int64_t nb_host_window_create(int64_t app, const uint8_t *title, int n, int w, i
   return nb_host_window_create_ex(app,NB_WINDOW_ROLE_PEER,NB_DOMAIN_MAIN_SHARED,0,title,n,w,h);
 }
 
+extern "C" int64_t nb_win_window_create_standard(int64_t app,const uint8_t *title,int n,int w,int h) {
+  return nb_host_window_create(app,title,n,w,h);
+}
+
 void nb_host_window_destroy(int64_t handle) { delete window(handle); }
 void nb_host_window_show(int64_t handle) {
   auto w=window(handle);
@@ -460,6 +464,7 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const 
 }
 
 #ifdef NB_LINUX_TEST
+int64_t nb_test_window_target(int64_t handle) { return reinterpret_cast<int64_t>(window(handle)->target.get()); }
 unsigned nb_test_mismatches(int64_t handle) { return window(handle)->mismatches; }
 unsigned nb_test_iterations(int64_t handle) { return reinterpret_cast<App *>(handle)->ledger.iterations; }
 uint32_t nb_test_presented(int64_t handle,int row) { return window(handle)->samples[row]; }

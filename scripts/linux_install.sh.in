@@ -1,0 +1,93 @@
+#!/bin/sh
+# The archive is the uninstall inventory. Never glob through a user's destination.
+set -eu
+umask 022
+CDPATH= cd -P "$(dirname "$0")"
+name=@NAME@
+id=@ID@
+data=${XDG_DATA_HOME:-"$HOME/.local/share"}
+case "$data" in /*) ;; *) echo "XDG_DATA_HOME must be absolute" >&2; exit 1;; esac
+base=$data/nativebit/$id
+bin=$HOME/.local/bin/$name
+exe=$base/$name
+owned=$base/.install
+fail() { printf 'Refusing to replace %s\n' "$1" >&2; exit 1; }
+exists() { [ -e "$1" ] || [ -L "$1" ]; }
+[ ! -L "$base" ] || fail "$base"
+if exists "$owned"; then
+  [ -f "$owned" ] && [ ! -L "$owned" ] && cmp -s "$owned" install.sh || fail "$base"
+  installed=yes
+else
+  installed=no
+fi
+case ${1:-} in
+  --remove) [ "$installed" = yes ] || exit 0; phase=remove ;;
+  '') phase=check ;;
+  *) exit 2 ;;
+esac
+
+# Desktop files have two escape layers, key-file strings and Exec arguments.
+entry() {
+  EXE=$exe awk '
+    /^Exec=/ {
+      printf "Exec=\""
+      for (i=1;i<=length(ENVIRON["EXE"]);i++) {
+        c=substr(ENVIRON["EXE"],i,1)
+        if (c=="%") printf "%%"
+        if (c ~ /["$`\\]/) printf "%c%c",92,92
+        if (c=="\\") printf "%c",92
+        printf "%s",c
+      }
+      sub(/^Exec=[^ ]*/,"")
+      printf "\""
+    }
+    {print}
+  ' "$1"
+}
+content() {
+  case "$1" in
+    "$id.desktop"|"$id-url.desktop"|"$id-file.desktop") entry "$1" ;;
+    *) cat "$1" ;;
+  esac
+}
+file() {
+  src=$1
+  dst=$2
+  if exists "$dst"; then
+    if [ "$installed" = yes ] && [ ! -L "$dst" ] && [ -f "$dst" ] && content "$src" | cmp -s - "$dst"; then
+      if [ "$phase" = remove ]; then rm "$dst"; fi
+    elif [ "$phase" != remove ]; then fail "$dst"
+    fi
+  elif [ "$phase" = write ]; then
+    mkdir -p "$(dirname "$dst")"
+    (set -C; content "$src" > "$dst")
+  fi
+}
+files() {
+@FILES@
+}
+if [ "$phase" = check ]; then
+  if exists "$bin"; then
+    [ "$installed" = yes ] && [ -L "$bin" ] && [ "$(readlink "$bin")" = "$exe" ] || fail "$bin"
+  fi
+  if [ "$installed" = no ] && exists "$base"; then fail "$base"; fi
+  files
+  mkdir -p "$base" "$(dirname "$bin")"
+  if [ "$installed" = no ]; then (set -C; cat install.sh > "$owned"); fi
+  phase=write
+  files
+  chmod 755 "$exe"
+  if ! exists "$bin"; then ln -s "$exe" "$bin"; fi
+else
+  if [ -L "$bin" ] && [ "$(readlink "$bin")" = "$exe" ]; then rm "$bin"; fi
+  files
+  rm "$owned"
+@RMDIRS@
+  rmdir "$base" 2>/dev/null || :
+fi
+if [ -f "$id.xml" ] && command -v update-mime-database >/dev/null; then
+  update-mime-database "$data/mime"
+fi
+if command -v update-desktop-database >/dev/null; then
+  update-desktop-database "$data/applications"
+fi

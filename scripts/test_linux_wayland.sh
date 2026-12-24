@@ -33,7 +33,10 @@ r=$!
 await_event READY recv "$r"
 xdotool mousemove 800 300 click 1
 printf 'copy中' | wl-copy --type 'text/plain;charset=utf-8'
+await_event CLIP_READ recv "$r"
+xdotool key F2
 await_event CLIP_OK recv "$r"
+test "$(wl-paste -n)" = "Copy中"
 xdotool mousemove 300 300 mousedown 1
 await_event DRAG send "$s"
 for x in 400 600 800 900;do xdotool mousemove "$x" 300;sleep .1;done

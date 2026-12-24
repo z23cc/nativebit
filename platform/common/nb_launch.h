@@ -96,7 +96,11 @@ static bool accept_args(const uint16_t *s, unsigned n) {
       if (s[i] >= 0xdc00 || ++i == n / 2 || s[i] < 0xdc00 || s[i] > 0xdfff) return false;
     }
   }
+#ifdef __linux__
+  return linux_args(s, n);
+#else
   return enqueue('a', s, n);
+#endif
 }
 
 // A lost acknowledgement can duplicate an arrival. Never silently lose it.

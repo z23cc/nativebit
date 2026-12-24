@@ -132,7 +132,7 @@ def module_name(manifest: Path) -> str:
 def template_files(name: str) -> dict[Path, bytes]:
     starter = TEMPLATES[name]
     values = (
-        {"LINUX_ENTRY": "app", "LINUX_PROBE": 'println("NATIVEBIT_PROBE_UNSUPPORTED")\n    @env.exit(1)',
+        {"LINUX_ENTRY": "app", "LINUX_PROBE": 'println("NATIVEBIT_PROBE_OK")',
          "DESKTOP_SETUP": "", "MACOS_PROBE_IMPORTS": "", "WINDOWS_PROBE_IMPORTS": ""}
         | starter.values
     )

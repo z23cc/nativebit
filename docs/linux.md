@@ -24,7 +24,7 @@ tar -xzf ../dist/counter-linux-x64.tar.gz -C ../dist
 ../dist/counter/counter
 ```
 
-`probe` 在无窗口环境验证 Counter。运行时默认使用当前桌面，必要时指定 `GDK_BACKEND=wayland` 或 `x11`。源码仓库还可以一次打包 Counter、组件目录和工作台。
+`probe` 无需显示服务器，会挂载 Counter、Gallery、LogViewer 或 Explorer 模板并验证首帧提交。Counter 还检查计数变化。运行时默认使用当前桌面，必要时指定 `GDK_BACKEND=wayland` 或 `x11`。源码仓库还可以一次打包 Counter、组件目录和工作台。
 
 ```sh
 python3 -B scripts/package_linux_examples.py ../examples.tar.gz
@@ -36,12 +36,15 @@ tar -xzf ../examples.tar.gz -C ..
 
 ## 启动与关联
 
-程序、`nativebit.info` 和 `assets/` 一起保留。把程序所在目录加入 `PATH`，或在已有搜索路径中创建指向程序的符号链接。归档不会安装关联或改动默认程序。需要时检查并安装下列文件。用户数据目录为 `$XDG_DATA_HOME`，默认为 `~/.local/share`。
+在解压的应用目录运行 `sh install.sh`，卸载时在同一目录运行 `sh uninstall.sh`。保留这份归档以供卸载。两个脚本均可重复运行，只操作当前用户的文件，无需管理员权限或网络。程序、`nativebit.info` 和 `assets/` 安装到 `$XDG_DATA_HOME/nativebit/<应用标识>/`，默认使用 `~/.local/share`。命令链接放在 `~/.local/bin`。
 
-- 把 `.desktop` 文件放到用户数据目录的 `applications/`。带 `-url`、`-file` 后缀的条目分别接收单个 URL、文件。程序只能更新有自身标记的主条目中的一级启动任务。
-- 有文档类型时把 `.xml` 放到 `mime/packages/`，有应用图标时把对应的 `.png` 放到 `icons/hicolor/1024x1024/apps/`。按桌面环境需要运行 `update-mime-database` 和 `update-desktop-database` 更新相应目录。
+脚本安装桌面入口、配置的图标和文件类型。有 `update-mime-database` 和 `update-desktop-database` 时刷新索引，否则可能需要桌面自行刷新。脚本不指定默认处理程序。URL 入口接收单个 URL。文件入口用 `%U` 接收一批本地路径或文件 URI。程序可更新主入口的一级启动任务。
+
+若同名文件已存在且不属于此次安装，脚本退出并报告冲突。卸载只删除与归档一致的文件和仍指向本程序的命令链接，保留已修改的入口和资源。替换版本前请用原版本卸载。
 
 ## 桌面能力与验证范围
+
+- Wayland 下，请在按键或点击后请求写入系统剪贴板。失去焦点或收到外部剪贴板更新后，要求系统确认的写入会返回失败，直到下一次输入。GTK 只能同步确认接收了请求，合成器没有最终确认信号。
 
 - 窗口使用 GTK 装饰。统一标题栏由 GTK 放置窗口按钮，按桌面配置留出左右空间，双击、中键和右键操作遵循窗口管理器或 GTK 设置。弹层用 GtkPopover，不抢主窗口的键盘焦点。需要读取下层背景时退回窗内绘制。菜单栏在窗内，警告和错误对话框在标题中分别标记 ⚠ 和 ⛔。没有 macOS 式全局菜单栏。
 - X11 可按工作区恢复窗口、定位托盘窗口、显示不激活的辅助面板，向窗口管理器请求置顶、跨桌面显示、隐藏任务栏按钮、最大尺寸和宽高比。管理器可忽略这些提示。Wayland 由合成器决定顶层位置、层级、辅助面板焦点和弹层翻转，工作区按整屏估算，不提供上述 X11 控制。两端都可按帧的透明像素设置输入区域，会增加读回成本。

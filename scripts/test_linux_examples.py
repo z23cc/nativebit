@@ -21,11 +21,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert library not in links, links
     probe = subprocess.check_output([apps / "counter", "--probe"], text=True)
     assert "NATIVEBIT_PROBE_OK count=1" in probe
+    for name in ("gallery", "logviewer", "explorer"):
+        output = subprocess.check_output([apps / name, "--probe"], timeout=30, text=True)
+        assert "NATIVEBIT_PROBE_OK" in output, output
     for backend in ("x11", "wayland"):
         prefix = ["dbus-run-session", "--"]
         if backend == "x11":
             prefix.extend(["xvfb-run", "-a"])
-        for args in (["counter"], ["catalog"], ["catalog", "--workbench"]):
+        for args in (["counter"], ["gallery"], ["logviewer"], ["explorer"], ["catalog"], ["catalog", "--workbench"]):
             command = [*prefix, f"./{args[0]}", *args[1:], "--smoke"]
             output = subprocess.check_output(command, cwd=apps, timeout=30, text=True,
                                              env=dict(os.environ, GDK_BACKEND=backend))

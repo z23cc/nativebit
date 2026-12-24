@@ -74,6 +74,7 @@ void Window::listen() {
   g_signal_connect(shell,"notify::is-active",G_CALLBACK(+[](GtkWindow *s,GParamSpec *,Window *w) {
     bool focus = gtk_window_is_active(s);
     if (!focus) {
+      copyInput=false;
       w->releasePointer();
       if (!w->planes.empty()) w->closing=1;
     }
@@ -97,6 +98,7 @@ void Window::listen() {
   gtk_event_controller_set_propagation_phase(keys,GTK_PHASE_CAPTURE);
   g_signal_connect(keys,"key-pressed",G_CALLBACK(+[](GtkEventControllerKey *c,guint sym,guint code,
                                                     GdkModifierType state,Window *w)->gboolean {
+    if (gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(c))) copyInput=true;
     if (w->nativeKey(sym,state)) return FALSE;
     w->key(c,sym,code,state,true);
     return TRUE;
@@ -127,6 +129,7 @@ void Window::listenPointer(GtkWidget *widget) {
     auto event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(g));
     auto c=GTK_EVENT_CONTROLLER(g);
     translate(c,x,y);
+    if (down && event) copyInput=true;
     if (down && event && gtk_event_controller_get_widget(c)==GTK_WIDGET(w->area)) {
       for (size_t i=0;i<w->controls.size();i+=5) {
         auto r=w->controls.data()+i;

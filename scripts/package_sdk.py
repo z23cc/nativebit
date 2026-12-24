@@ -234,7 +234,7 @@ REQUIRED = {
     "scripts/check_web_preview.py",
     "scripts/check_web_preview.cjs",
     "scripts/package_sdk.py",
-    "scripts/package_app.py",
+    "scripts/package_app.py", "scripts/linux_install.sh.in",
     "scripts/first_frame.mjs", "scripts/static_page.mjs",
     "scripts/dev_nativebit.py",
     "scripts/local_server.py",

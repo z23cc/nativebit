@@ -1,3 +1,4 @@
+#include <unistd.h>
 #include <fstream>
 #include <vector>
 #include "../../../common/tests/line_end_blanks.h"
@@ -22,6 +23,9 @@ int nb_test_fail_blur(int);
 
 #include "effect.h"
 
+#include <gdk-pixbuf/gdk-pixbuf.h>
+extern "C" uint64_t nb_host_thread_cpu_ns();
+extern "C" int nb_host_clipboard_write_system_utf16(const uint16_t *,int);
 static void basic(int64_t app) {
   struct {
     NbFrameHeader h;
@@ -80,6 +84,26 @@ static void basic(int64_t app) {
   nb_test_lose_device(app);
   assert(!read(sizeof(bytes)));
   assert(send() == NB_SUBMIT_ACCEPTED && nb_test_damage(t) == 4096 && at(7, 3) == mix);
+  a.w=32;
+  c[1].w1=30;
+  b.x=30;
+  h.clear_rgba=0x8000ff00;
+  assert(send()==NB_SUBMIT_ACCEPTED);
+  g_autofree char *path=nullptr;
+  int fd=g_file_open_tmp("nb 截图-XXXXXX",&path,nullptr);
+  assert(fd>=0);
+  close(fd);
+  auto file=reinterpret_cast<uint8_t *>(path);
+  assert(!nb_host_offscreen_save_png(t,file,strlen(path)+1));
+  assert(nb_host_offscreen_save_png(t,file,strlen(path)));
+  g_autoptr(GdkPixbuf) saved=gdk_pixbuf_new_from_file(path,nullptr);
+  assert(saved && gdk_pixbuf_get_width(saved)==64 && gdk_pixbuf_get_height(saved)==64);
+  auto pix=reinterpret_cast<uint32_t *>(gdk_pixbuf_get_pixels(saved));
+  assert(pix[0]==a.fill_rgba && pix[3*64+30]==mix && pix[63]==0x8000ff00);
+  auto blend=pix[3*64+33];
+  assert((blend>>24)==192 && !(blend&255));
+  assert(std::abs(int((blend>>8)&255)-156)<3 && std::abs(int((blend>>16)&255)-213)<3);
+  assert(!unlink(path));
   nb_host_offscreen_destroy(t);
 }
 
@@ -439,7 +463,14 @@ int main() {
   assert(check_group_pixels(app));
   assert(check_backdrop_blur_pixels(app, nb_test_fail_blur));
   assert(check_turn_pixels(app));
+  assert(!nb_host_clipboard_write_system_utf16(nullptr,0));
+  auto cpu=nb_host_thread_cpu_ns();
+  g_usleep(30000);
+  auto slept=nb_host_thread_cpu_ns();
+  assert(cpu && slept>=cpu && slept-cpu<10000000);
   basic(app);
+  assert(nb_host_thread_cpu_ns()>slept);
+  puts("LINUX_CORE_FFI_PASS");
   batch(app);
   nb_host_app_destroy(app);
   puts("LINUX_RENDER_PASS");

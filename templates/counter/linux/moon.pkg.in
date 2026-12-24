@@ -1,6 +1,7 @@
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/env",
+  "z23cc/nativebit/engine",
   "@@NB_MODULE@@/@@NB_LINUX_ENTRY@@",
   "z23cc/nativebit/platform/linux" @gtk,
 }

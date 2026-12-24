@@ -15,14 +15,18 @@ template<class F> void wait_for(F condition) {
   }
 }
 
+extern "C" int nb_host_clipboard_write_system_utf16(const uint16_t *,int);
+extern "C" int64_t nb_win_window_create_standard(int64_t,const uint8_t *,int,int,int);
+
 int main(int argc,char **argv) {
   assert(argc==2);
   setbuf(stdout,nullptr);
   std::string mode=argv[1];
   auto app=nb_host_app_create();
-  auto window=nb_host_window_create(app,(const uint8_t *)argv[1],mode.size(),321,203);
+  auto window=nb_win_window_create_standard(app,(const uint8_t *)argv[1],mode.size(),321,203);
   assert(window);
   auto top=GTK_WINDOW(g_list_model_get_item(gtk_window_get_toplevels(),0));
+  assert(gtk_window_get_decorated(top) && mode==gtk_window_get_title(top));
   gtk_window_set_decorated(top,false);
   if (mode=="receiver") {
     auto target=gtk_drop_target_new(GDK_TYPE_FILE_LIST,GDK_ACTION_COPY);
@@ -72,6 +76,24 @@ int main(int argc,char **argv) {
     puts("READY");
     uint16_t text[20]{};
     wait_for([&]{return nb_host_clipboard_get_utf16(text,20)==5 && !memcmp(text,u"copy中",10);});
+    // A foreign offer supersedes the previous Wayland input serial. Copy
+    // from a new key event, as the app does when its user presses Ctrl+C.
+    text[0]='C';
+    assert(!nb_host_clipboard_write_system_utf16(text,5));
+    bool copy=false;
+    auto key=gtk_event_controller_key_new();
+    gtk_event_controller_set_propagation_phase(key,GTK_PHASE_CAPTURE);
+    g_signal_connect(key,"key-pressed",G_CALLBACK(+[](GtkEventControllerKey *,guint k,guint,
+            GdkModifierType,void *p)->gboolean {
+      if (k==GDK_KEY_F2) *static_cast<bool *>(p)=true;
+      return FALSE;
+    }),&copy);
+    gtk_widget_add_controller(GTK_WIDGET(top),key);
+    puts("CLIP_READ");
+    wait_for([&]{return copy;});
+    gtk_widget_remove_controller(GTK_WIDGET(top),key);
+    assert(nb_host_clipboard_write_system_utf16(text,5));
+    gdk_display_sync(gdk_display_get_default());
     puts("CLIP_OK");
     while (true) g_main_context_iteration(nullptr,TRUE);
   } else {

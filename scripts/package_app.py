@@ -11,6 +11,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -37,15 +38,16 @@ def linux_entries(folder: Path, name: str, config: dict) -> None:
     if "icon" in config:
         shutil.copyfile(config["icon"], folder / f"{key}.png")
         common += f"Icon={key}\n"
-    # The user installs the executable on PATH. The extraction path isn't known yet.
+    # install.sh resolves Exec when the XDG user directory is known.
     (folder / f"{key}.desktop").write_text(common + f"Exec={name}\n", encoding="utf-8")
     types = config.get("types", [])
     for flag, token, values in (
         ("url", "%u", ["x-scheme-handler/" + x for x in config.get("schemes", [])]),
-        ("file", "%f", [x["mime"] for x in types]),
+        ("file", "%U", [x["mime"] for x in types]),
     ):
         if values:
-            entry = f"NoDisplay=true\nExec={name} --nb-{flag} {token}\nMimeType={';'.join(values)};\n"
+            option = "files" if flag == "file" else flag
+            entry = f"NoDisplay=true\nExec={name} --nb-{option} {token}\nMimeType={';'.join(values)};\n"
             (folder / f"{key}-{flag}.desktop").write_text(common + entry, encoding="utf-8")
     if types:
         root = xml.Element("mime-info", xmlns="http://www.freedesktop.org/standards/shared-mime-info")
@@ -55,6 +57,27 @@ def linux_entries(folder: Path, name: str, config: dict) -> None:
             for suffix in item["extensions"]:
                 xml.SubElement(node, "glob", pattern="*." + suffix)
         xml.ElementTree(root).write(folder / f"{key}.xml", encoding="utf-8")
+
+    manifest = [name, "nativebit.info"]
+    assets = folder / "assets"
+    paths = sorted(assets.rglob("*"))
+    manifest.extend(p.relative_to(folder).as_posix() for p in paths if p.is_file())
+    lines = [f'  file "{f}" "$base/{f}"' for f in manifest]
+    for suffix, directory in ((".desktop", "applications"), ("-url.desktop", "applications"),
+                              ("-file.desktop", "applications"), (".xml", "mime/packages"),
+                              (".png", "icons/hicolor/1024x1024/apps")):
+        if (folder / (key + suffix)).is_file():
+            lines.append(f'  file "{key}{suffix}" "$data/{directory}/{key}{suffix}"')
+    directories = [p.relative_to(folder) for p in [*reversed(paths), assets] if p.is_dir()]
+    source = Path(__file__).with_name("linux_install.sh.in").read_text(encoding="utf-8")
+    script = (source.replace("@NAME@", shlex.quote(name)).replace("@ID@", shlex.quote(key))
+              .replace("@FILES@", "\n".join(lines))
+              .replace("@RMDIRS@", "\n".join(f'  rmdir "$base/{d.as_posix()}" 2>/dev/null || :' for d in directories)))
+    for filename, body in (("install.sh", script),
+                           ("uninstall.sh", '#!/bin/sh\nexec sh "$(dirname "$0")/install.sh" --remove\n')):
+        with (folder / filename).open("x", encoding="utf-8", newline="\n") as dest:
+            dest.write(body)
+        (folder / filename).chmod(0o755)
 
 
 def stage_launch(output: Path, target: str, name: str, config: dict) -> None:

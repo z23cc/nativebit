@@ -783,6 +783,35 @@ int32_t nb_host_offscreen_read_rgba(int64_t handle, uint8_t *out, int32_t cap) {
   return glGetError() == GL_NO_ERROR ? t->w * t->h * 4 : 0;
 }
 
+int32_t nb_host_offscreen_save_png(int64_t handle,const uint8_t *path,int len) {
+  auto t=reinterpret_cast<Target *>(handle);
+  auto name=reinterpret_cast<const char *>(path);
+  if (!t || !name || len<=0 || !g_utf8_validate(name,len,nullptr)) return 0;
+  g_autofree char *dest=g_strndup(name,len);
+  g_autoptr(GdkPixbuf) image=gdk_pixbuf_new(GDK_COLORSPACE_RGB,true,8,t->w,t->h);
+  if (!image) return 0;
+  auto data=gdk_pixbuf_get_pixels(image);
+  int n=nb_host_offscreen_read_rgba(handle,data,t->w*t->h*4);
+  if (!n) return 0;
+  // The render target stores sRGB-encoded, linear-premultiplied channels.
+  for (int i=0;i<n;i+=4) {
+    int alpha=data[i+3];
+    if (alpha==255) continue;
+    for (int c=0;c<3;++c) {
+      float s=data[i+c]/255.f;
+      float linear=s<=.04045f ? s/12.92f : std::pow((s+.055f)/1.055f,2.4f);
+      float v=alpha ? std::min(1.f,linear*255/alpha) : 0.f;
+      data[i+c]=std::lround(255*(v<=.0031308f ? v*12.92f : 1.055f*std::pow(v,1/2.4f)-.055f));
+    }
+  }
+  return gdk_pixbuf_save(image,dest,"png",nullptr,nullptr);
+}
+
+extern "C" uint64_t nb_host_thread_cpu_ns() {
+  timespec t{};
+  return clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t)==0 ? t.tv_sec*1000000000ULL+t.tv_nsec : 0;
+}
+
 uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
   auto *t = reinterpret_cast<Target *>(handle);
   if (!t || x < 0 || y < 0 || x >= t->w || y >= t->h || !t->ready() || !t->accepted) return 0;

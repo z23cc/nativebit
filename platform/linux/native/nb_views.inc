@@ -132,7 +132,7 @@ struct Views {
       auto q=record<NbQuad>(p.quads,c.w1);
       if (r.x!=q.x || r.y!=q.y || r.w!=q.w || r.h!=q.h) return false;
     }
-    target.views=&rows;
+    target.views=rows.empty() ? nullptr : &rows;
     return true;
   }
 

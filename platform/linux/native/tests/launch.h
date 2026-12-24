@@ -37,6 +37,10 @@ static void launch(const char *exe,int64_t app) {
   int status;
   assert(g_spawn_sync(nullptr,args,nullptr,G_SPAWN_DEFAULT,nullptr,nullptr,nullptr,nullptr,&status,nullptr));
   assert(status==0 && ends(arrival(),u"\0--nb-file\0/a b"s));
+  gchar *files[]={args[0],const_cast<char *>("--nb-files"),const_cast<char *>("file:///x%20y"),
+                  const_cast<char *>("/two 三"),nullptr};
+  assert(g_spawn_sync(nullptr,files,nullptr,G_SPAWN_DEFAULT,nullptr,nullptr,nullptr,nullptr,&status,nullptr));
+  assert(!status && arrival()==u"f/x y\0/two 三"s);
   args[1]=nullptr;
   g_auto(GStrv) env=g_environ_setenv(g_get_environ(),"NB_TEST_SECOND","1",true);
   assert(g_spawn_sync(nullptr,args,env,G_SPAWN_DEFAULT,nullptr,nullptr,nullptr,nullptr,&status,nullptr));

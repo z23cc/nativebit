@@ -267,9 +267,10 @@ class PackageAppTests(unittest.TestCase):
                                                         "extensions": ["note", "note2"]}]})
             self.assertIn("Exec=counter\n", (dest / "org.notes.desktop").read_text())
             for flag, pattern, mime in [("url", "%u", "x-scheme-handler/web+notes"),
-                                        ("file", "%f", "text/x-note")]:
+                                        ("file", "%U", "text/x-note")]:
                 entry = (dest / f"org.notes-{flag}.desktop").read_text()
-                self.assertIn(f"Exec=counter --nb-{flag} {pattern}\nMimeType={mime};", entry)
+                option = "files" if flag == "file" else flag
+                self.assertIn(f"Exec=counter --nb-{option} {pattern}\nMimeType={mime};", entry)
             doc = xml.parse(dest / "org.notes.xml")
             self.assertEqual([n.get("pattern") for n in doc.findall(".//{*}glob")], ["*.note", "*.note2"])
 

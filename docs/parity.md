@@ -258,7 +258,7 @@ moon run --target native apps/catalog_mac
 
 | 服务 | 状态 | 说明 |
 |---|---|---|
-| Linux 桌面 | 有 | [Linux x64](linux.md) 应用可打包为 `tar.gz`，支持 X11、Wayland、HTTP、WebSocket、TCP、桌面启动项、着色效果、捏合和指针锁 |
+| Linux 桌面 | 有 | [Linux x64](linux.md) 应用可打包为 `tar.gz` 并按用户安装和卸载，支持 X11、Wayland、HTTP、WebSocket、TCP、桌面启动项、着色效果、捏合和指针锁 |
 | 打开链接 | 有 | `Links.open_url`，Web 需要用户手势 |
 | PDF | 有 | [多页矢量文档、文字子集和链接](pdf.md) |
 | PDF 阅读器 | 部分 | [pdf_viewer](pdf.md#阅读-pdf) 支持翻页、缩放、缩略图和单页位图打印。macOS 和带 Poppler 的 Linux 还提供分层目录、查找、单页选择复制和链接。Windows 部分支持，仅提供页面图像。Web 由应用提供文档端口 |
